@@ -60,13 +60,12 @@
       "requirement": "CS-REQ-003",
       "scenario": "CS-SCN-004",
       "implementation": [
-        "src/main/scala/nebflow/core/RecallEngine.scala",
         "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala"
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/gateway/session/LocateNormalizedAndArchiveMarkSpec.scala",
-          "name": "RecallEngine queryChatSearch marks hits outside the .ui.json replay window as archive/unreplayable"
+          "path": "src/test/scala/nebflow/core/search/chat/ChatSearchAdapterSpec.scala",
+          "name": "压缩前归档段：窗口外的 user/assistant 入索引（origin=archive、负行号），tool 不抽"
         }
       ]
     },

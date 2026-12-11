@@ -16,8 +16,11 @@
   `String.contains` 比对 ⇒ 正文前 80 字里有换行就失配 ⇒ `found=false` ⇒ 失败 toast。
 - `SessionStore.MaxStoredUiMessages` 裁剪 `.ui.json`，而索引源是 `<sid>.json`（未裁剪）
   ⇒ 存在「搜得到、回放窗口无原位」的命中，而生产路径上 `extra.origin` 恒为
-  `"memory-db"`，前端**无法区分**这类命中，只能走定位腿并失败。
+  `"memory-db"`，前端无法区分这类命中。（批0 首版据此让后端逐命中读 `.ui.json` 打
+  `replayable:false`——该判据经作者裁定属误判并已在同一分支撤回；归档/不可回放判定
+  改由批1 以 `locateHistoryAnchor` 为唯一真源重做，见 design.md「批0 裁定撤回」。）
 - 消息页 Bot 腿逐 Bot 拉 `/api/sessions/{sid}/history?latest=true&limit=200` 在前端
   `includes`：既慢又只覆盖最新 200 条。
 
-批0 只做**止血**（三项），不改检索排序/分词/索引 schema，不删旧全扫腿。
+批0 只做**止血**（归一化定位 + 可读展示字段 + Bot 索引腿），不改检索排序/分词/索引
+schema，不删旧全扫腿。

@@ -12,6 +12,9 @@
 //      逐 Bot 扫描（history 请求 > 0）且结果行照常出现。
 //   ③ 归档/不可回放命中（`extra.origin=archive` / `replayable=false`）：
 //      点击**不发** locateHistoryAnchor、**不弹**失败 toast，就地展开可读原文。
+//      该载荷由本文件注入（拦截 `/api/search/chat` 应答），钉的是前端契约，
+//      不依赖后端是否产出标记——`RecallEngine` 侧探针已撤回（见 design.md
+//      「批0 裁定撤回」），`ChatSearchAdapter` 归档段仍产出该字段。
 //
 // 夹具与真后端的分工（读这份文件的第二件事）：
 //   · 浏览器腿钉的是**前端契约**——它发什么、命中后怎么处置；WS 的

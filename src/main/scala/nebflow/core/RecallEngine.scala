@@ -1128,9 +1128,6 @@ object RecallEngine:
     val db = dbPathOf(dataRoot)
     if !os.isFile(db) then Left("memory-db not initialized")
     else
-      // 回放可定位性探针（批0）：本查询内按会话 memo，跨查询不缓存（.ui.json 会被
-      // 持续裁剪/追加，跨查询复用会给出陈旧判据）。
-      val replayProbe = new ReplayProbe(dataRoot)
       try
         var syncFailed = false
         sid.map(_.trim).filter(_.nonEmpty).foreach { targetSid =>
@@ -1202,7 +1199,7 @@ object RecallEngine:
                 hasSourceCol,
                 hasNameCol
               )
-            else queryChatMessages(conn, sid, since, until, trimmedQ, effLimit, cursor, gen, replayProbe)
+            else queryChatMessages(conn, sid, since, until, trimmedQ, effLimit, cursor, gen)
 
           val etagSeed =
             s"$gen|$watermark|$isDegraded|${trimmedQ}|${kinds.mkString(",")}|${sid.getOrElse("")}|${since.getOrElse(0L)}|${until.getOrElse(0L)}|${cursor.map(c => s"${c.stableId}:${c.rowId.getOrElse(-1L)}").getOrElse("")}|$effLimit"
@@ -1221,58 +1218,6 @@ object RecallEngine:
         }
       catch case e: Throwable => Left(s"memory-db query failed: ${e.getMessage}")
 
-  /**
-   * 回放可定位性探针（聊天检索统一批0 止血，2026-12-11）。
-   *
-   * == 为什么需要 ==
-   * `messages` 表的索引源 = `<sid>.json`（LLM 侧全量历史）+ 压缩前快照，而**回放面**
-   * 只有 `<sid>.ui.json`（且被 `SessionStore.MaxStoredUiMessages` 裁剪过）。因此
-   * 「搜得到」与「跳得到」是两个集合：只在历史/快照里、`.ui.json` 无原位的命中
-   * 前端定位必然失败并弹「未能在会话中定位该消息」。批0 把这件事变成数据：
-   * 这类命中带 `replayable:false` + `origin:"archive"`，前端据此直接展示原文而
-   * 不是走定位腿。
-   *
-   * == 判据与代价 ==
-   * 判据 = 该 `(ts, 角色)` 是否出现在 `.ui.json` 里（唯一真源，不做时间窗推断：
-   * 中间被裁掉的洞同样要判 false）。文件按会话**每查询只读一次**（同查询内 memo），
-   * 且只对返回页的命中求值——不改变「命中越多越慢」的性质，但每次检索的量级 =
-   * 结果页涉及的会话数（≤ limit），不是全会话数。
-   * 解不出的 `.ui.json`（损坏/旧形状）⇒ 当 `None`，即**不**声称不可回放（保守）。
-   */
-  private final class ReplayProbe(dataRoot: os.Path):
-    import ReplayProbe.*
-
-    private val memo = scala.collection.mutable.HashMap.empty[String, Option[Set[String]]]
-
-    /** 该会话在 `.ui.json` 里可定位的消息键集合（`ts:uiRole`）；缺席/不可读 ⇒ None。 */
-    private def replayKeys(sid: String): Option[Set[String]] =
-      if memo.size > 64 then memo.clear() // 粗粒度上界：单次检索涉及的会话远小于此
-      memo.getOrElseUpdate(sid, load(sid))
-
-    def replayable(sid: String, ts: Long, role: String): Boolean =
-      replayKeys(sid).exists(_.contains(key(ts, uiRoleOf(role))))
-
-    private def load(sid: String): Option[Set[String]] =
-      val f = dataRoot / "sessions" / s"$sid.ui.json"
-      if !os.isFile(f) then None
-      else
-        io.circe.parser
-          .decode[List[nebflow.shared.UiMessage]](os.read(f))
-          .toOption
-          .map { msgs =>
-            msgs.flatMap {
-              case u: nebflow.shared.UiMessage.User => Some(key(u.timestamp, "user"))
-              case a: nebflow.shared.UiMessage.Ai => Some(key(a.timestamp, "ai"))
-              case _ => None
-            }.toSet
-          }
-
-  private object ReplayProbe:
-    def key(ts: Long, uiRole: String): String = s"$ts:$uiRole"
-
-    /** db 角色 → 回放面词汇（`assistant` ⇒ `ai`），与前端 role 词汇对齐。 */
-    def uiRoleOf(role: String): String = if role == "assistant" then "ai" else role
-
   private def queryChatMessages(
     conn: Connection,
     sid: Option[String],
@@ -1281,8 +1226,7 @@ object RecallEngine:
     q: String,
     limit: Int,
     cursor: Option[SearchIndexService.Cursor],
-    gen: String,
-    replayProbe: ReplayProbe
+    gen: String
   ): (List[SearchIndexService.Hit], Int, Option[SearchIndexService.Cursor]) =
     val where = new StringBuilder(s"s.kind IN $ChatSearchKindsSql")
     val params = List.newBuilder[Any]
@@ -1343,16 +1287,7 @@ object RecallEngine:
         val text = rs.getString("text")
         val stableId = sha256Hex(s"msg:$rSid:$id")
         val uiRole = if role == "assistant" then "ai" else role
-        // 回放可定位性（批0）：`.ui.json` 无原位 ⇒ origin=archive + replayable=false，
-        // 前端据此直接展示原文、不再走定位腿（见 ReplayProbe 头注）。
-        val replayable = replayProbe.replayable(rSid, ts, role)
-        val extra = Json
-          .obj(
-            "role" -> Json.fromString(uiRole),
-            "origin" -> Json.fromString(if replayable then "memory-db" else "archive"),
-            "replayable" -> Json.fromBoolean(replayable)
-          )
-          .noSpaces
+        val extra = Json.obj("role" -> Json.fromString(uiRole), "origin" -> Json.fromString("memory-db")).noSpaces
         (
           SearchIndexService.Hit(
             sid = rSid,

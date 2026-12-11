@@ -1,11 +1,9 @@
 package nebflow.gateway.session
 
 import cats.effect.unsafe.implicits.global
-import io.circe.syntax.*
 import munit.FunSuite
-import nebflow.core.{RecallEngine, SessionStore}
+import nebflow.core.SessionStore
 import nebflow.shared.UiMessage
-
 
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
@@ -13,17 +11,21 @@ import scala.jdk.CollectionConverters.*
 /**
  * 聊天检索「搜到却定位不了」批0（`feat/unified-chat-search-b0-20261211`）的后端验收腿。
  *
- * 两条腿各自钉住一个真实缺陷（都用**真** SessionStore / RecallEngine，不模拟）：
+ * 钉住一个真实缺陷（用**真** SessionStore，不模拟）：
  *
- *   ① `SessionStore.locateUiMessageIndex` 拿索引 snippet 当 `textPrefix` 比对的原始
- *      `String.contains` 口径 ⇒ 正文前 80 字含换行/连续空白即失配（索引 snippet 由
- *      `RecallEngine.trim` 压平空白后产出，见 RecallEngine 同文件的 `trim`）。本腿
- *      直接用「压平后截断」的串去定位多行正文，正是 `chatSearch.js#scrollToMessage`
- *      发给 `locateHistoryAnchor` 的那个串。
- *   ② `RecallEngine.queryChatSearch` 的命中恒报 `origin=memory-db`：`.ui.json` 回放
- *      窗口外的消息（只在 `<sid>.json`/压缩前快照里）搜得到却没有原位，前端只能
- *      走定位腿并弹「未能在会话中定位该消息」。本腿要求这类命中带
- *      `origin=archive` / `replayable=false`，回放窗口内的命中带 `replayable=true`。
+ *   `SessionStore.locateUiMessageIndex` 拿索引 snippet 当 `textPrefix` 比对的原始
+ *   `String.contains` 口径 ⇒ 正文前 80 字含换行/连续空白即失配（索引 snippet 由
+ *   `RecallEngine.trim` 压平空白后产出，见 RecallEngine 同文件的 `trim`）。本腿
+ *   直接用「压平后截断」的串去定位多行正文，正是 `chatSearch.js#scrollToMessage`
+ *   发给 `locateHistoryAnchor` 的那个串。
+ *
+ * == 已移除的腿（2026-12-11 作者裁定）==
+ * 批0 曾另有一条 `RecallEngine` 侧「`.ui.json` 回放窗口外 ⇒ `origin=archive` /
+ * `replayable=false`」的标记腿，由私有 `RecallEngine.ReplayProbe` 承担。该判定
+ * 属误判（把「回放文件被裁剪」当成消息不可回放的唯一真源），已整条移除：
+ * `queryChatMessages` 的命中恢复为恒报 `origin=memory-db`、不再读 `.ui.json`。
+ * 归档/不可回放判定改由批1 以 `locateHistoryAnchor` 为唯一真源重做；
+ * `ChatSearchAdapter` 的压缩前归档段兜底仍照旧产出 `replayable=false`。
  */
 class LocateNormalizedAndArchiveMarkSpec extends FunSuite:
 
@@ -44,6 +46,7 @@ class LocateNormalizedAndArchiveMarkSpec extends FunSuite:
     if flat.length <= width then flat else flat.take(width) + "…"
 
   private val Needle = "anchor-multiline-needle"
+
   private val MultiLineBody =
     s"多行正文第一行 $Needle\n第二行：换行会把索引 snippet 压平\n第三行：结束"
 
@@ -88,62 +91,4 @@ class LocateNormalizedAndArchiveMarkSpec extends FunSuite:
         store.locateUiMessageIndex(sid, None, None, Some(s"prompt-40-body-${40 * 13}")).unsafeRunSync(),
         Some((40, 200))
       )
-    }
-
-  test("RecallEngine queryChatSearch marks hits outside the .ui.json replay window as archive/unreplayable"):
-    withTempDir { root =>
-      val dataRoot = os.Path(root.toAbsolutePath.toString)
-      val sessionsDir = dataRoot / "sessions"
-      os.makeDir.all(sessionsDir)
-
-      val sid = "33333333-4444-5555-6666-777777777701"
-      val created = 1700007000000L
-      val archivedTs = created + 1000L // 只在 LLM 历史 / 压缩前快照里
-      val replayTs = created + 9_000_000L // 回放窗口内（.ui.json 里）
-
-      os.write(
-        sessionsDir / "_index.json",
-        s"""{"activeId":"$sid","sessions":[{"agentName":"Nebula","id":"$sid","name":"Archive Mark","createdAt":$created,"updatedAt":$replayTs,"hasUnread":false}],"folders":[]}"""
-      )
-      // LLM 侧历史（未裁剪）：老消息 + 新消息都在。
-      os.write(
-        sessionsDir / s"$sid.json",
-        s"""[{"role":"user","content":"replayneedle 老消息 只在历史里","timestamp":$archivedTs},""" +
-          s"""{"role":"assistant","content":"replayneedle 新消息 在回放窗口里","timestamp":$replayTs}]"""
-      )
-      // 回放面（.ui.json）：只有新消息 —— 老消息已被 MaxStoredUiMessages 裁掉。
-      val replayMsgs: List[UiMessage] = List(
-        UiMessage.Ai("replayneedle 新消息 在回放窗口里", timestamp = replayTs)
-      )
-      os.write(sessionsDir / s"$sid.ui.json", replayMsgs.asJson.noSpaces)
-
-      RecallEngine.update(dataRoot, rebuild = true)
-
-      val res = RecallEngine
-        .queryChatSearch(dataRoot = dataRoot, q = "replayneedle", kinds = List("message"), sid = Some(sid), limit = 50)
-        .toOption
-        .getOrElse(fail("Expected Right(QueryResult)"))
-      assertEquals(res.hits.size, 2, s"两条命中都必须在索引里：${res.hits.map(h => (h.ts, h.extra))}")
-
-      def extraOf(ts: Long): io.circe.Json =
-        res.hits.find(_.ts == ts).flatMap(h => io.circe.parser.parse(h.extra).toOption).getOrElse(io.circe.Json.obj())
-
-      val archivedExtra = extraOf(archivedTs)
-      assertEquals(
-        archivedExtra.hcursor.downField("replayable").as[Boolean].toOption,
-        Some(false),
-        "回放窗口外的命中必须标 replayable=false"
-      )
-      assertEquals(
-        archivedExtra.hcursor.downField("origin").as[String].toOption,
-        Some("archive"),
-        "回放窗口外的命中必须标 origin=archive（前端据此改显示面而不是弹失败 toast）"
-      )
-      val replayExtra = extraOf(replayTs)
-      assertEquals(
-        replayExtra.hcursor.downField("replayable").as[Boolean].toOption,
-        Some(true),
-        "回放窗口内的命中必须标 replayable=true（跳转腿照常走）"
-      )
-      assertEquals(replayExtra.hcursor.downField("origin").as[String].toOption, Some("memory-db"))
     }

@@ -41,19 +41,22 @@ initially rendered window MUST resolve in one request instead of a paged walk.
 
 ### Requirement: [CS-REQ-003] Non-replayable hits are marked and shown, never reported as missing
 
-Index hits for messages that have no in-place row in the replay file (`<sid>.ui.json`, trimmed to
-`SessionStore.MaxStoredUiMessages`) or in a pre-compaction archive segment SHALL carry an explicit
-non-replayable marker (`replayable:false` plus `origin:"archive"`; hits inside the replay window carry
-`replayable:true`). Clients SHALL use that marker to skip the jump leg entirely for such hits and to show
+Index hits that cannot be replayed SHALL carry an explicit non-replayable marker (`replayable:false` plus
+`origin:"archive"`). Clients SHALL use that marker to skip the jump leg entirely for such hits and to show
 the stored readable text in place, with at most an informational notice. A click on a marked hit MUST NOT
 produce the "could not locate the message in the session" failure notice.
 
-#### Scenario: [CS-SCN-004] Backend marks out-of-window hits
+The marker's source of truth SHALL be a locating authority — the pre-compaction archive segment, and from
+batch 1 on the actual `locateHistoryAnchor` / `SessionStore.locateUiMessageIndex` outcome. Absence from the
+replay file (`<sid>.ui.json`, trimmed to `SessionStore.MaxStoredUiMessages`) is a storage detail and MUST NOT
+by itself be treated as proof that a hit is unreplayable.
 
-- **WHEN** a message is indexed from the LLM history or a pre-compaction snapshot but is absent from the
-  session's replay file
-- **THEN** its hit carries `replayable:false` and `origin:"archive"`, while a hit present in the replay file
-  carries `replayable:true` and keeps `origin:"memory-db"`.
+#### Scenario: [CS-SCN-004] Non-replayable hits carry the marker from a locating authority
+
+- **WHEN** a hit comes from a pre-compaction archive segment (or, from batch 1 on, when the locate leg cannot
+  resolve it inside the session)
+- **THEN** it carries `replayable:false` and `origin:"archive"`, while a hit resolved inside the session keeps
+  `origin:"memory-db"` and is not marked non-replayable merely because the replay file lacks its row.
 
 #### Scenario: [CS-SCN-005] Client shows the original text instead of failing
 
