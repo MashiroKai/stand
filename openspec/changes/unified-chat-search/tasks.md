@@ -43,6 +43,16 @@
 - [x] 顺带修正 6 条与批1 无关但已失效的 `search-full-paging` 夹具（`SEARCH_PAGE` 25、cursor 续取 +
   `indexGeneration` 形状、手机层首页改为 messages 后的入口、browse 预取与关键词腿的区分）。
 
+### 批1 验收打回修复（2026-12-12，同一分支新提交）
+
+- [x] 跨会话跳转退化（验收实测 8530ms）：`revealLocator` 改「先切会话（`enterSessionForLocate`，
+  3s 前置预算）→ 再定位」，落页不再被判 `applied=false`；应答仍判未应用时**立刻**补发一次，
+  绝不等满 8s；跨会话的 `currentOffset` 取目标会话自己的分页档（非旧会话的）。
+- [x] `scrollToMessage` 补发帧补上 `mid`（深历史唯一的定位请求必须带身份锚）。
+- [x] 新增回归 `tests/chat-search-xsession-b1.spec.mjs`：跨会话 + 首屏 50 条之外，断言 <3000ms
+  高亮、定位帧带 `mid`、无失败提示/无归档展开；支持 `XS_CHATSEARCH_JS` 指向旧版脚本做基线对照
+  （旧版实测 8639ms、补发帧 `mid` 为空 ⇒ 用例真能抓到退化）。
+
 ### 批1 未做（诚实清单）
 
 - [ ] `sessions` 表回放水位列（`ui_first_ts`）与批量筛选：本批改用「按下标定位时实测」，

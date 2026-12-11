@@ -184,6 +184,27 @@
           "name": "③ archived hit issues no locateHistoryAnchor request"
         }
       ]
+    },
+    {
+      "requirement": "CS-REQ-006",
+      "scenario": "CS-SCN-010",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "cross-session hit highlights within the 3s budget"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the locate frame carries the hit mid (identity leg, not the legacy prefix leg)"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the located row is the replay-side row of that session"
+        }
+      ]
     }
   ]
 }

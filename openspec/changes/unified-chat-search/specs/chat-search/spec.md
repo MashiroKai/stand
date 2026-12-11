@@ -110,3 +110,20 @@ restores it) so a row re-render between the click and the paint cannot lose the 
 - **THEN** it keeps `origin:"archive"` / `replayable:false` and takes the in-place expansion leg, while hits
   from the production path (`RecallEngine` / `memory.db`) carry no such marker and are judged only by the locate
   leg — the marker is never re-derived from `<sid>.ui.json` membership.
+
+### Requirement: [CS-REQ-006] A cross-session jump switches first, then locates, and stays sub-second
+
+Activating a hit that lives in a session other than the active one SHALL switch to the target session
+**before** issuing the locate request, because the client only applies a located page while the target session
+is active (an earlier answer is discarded as `applied:false` and the locate would have to be repeated).
+If an answered locate is nevertheless reported as not applied while the target session is active, the client
+SHALL re-issue it immediately and MUST NOT wait out the switch budget. Every locate frame — including the
+re-send issued from the paged deep-history leg — SHALL carry the hit's `mid`. Click to highlight for a
+cross-session hit outside the target session's first screen SHALL stay in the sub-second range (bounded at 3 s
+by the regression gate) instead of degenerating to seconds.
+
+#### Scenario: [CS-SCN-010] Cross-session deep hit highlights in the sub-second range
+
+- **WHEN** the active session is `s1` and the activated hit is message 25 of 200 in `s2`
+- **THEN** the client switches to `s2` first, sends exactly one locate frame carrying that hit's `mid`,
+  highlights the replay row within the 3 s bound, and shows no failure notice or archived expansion.

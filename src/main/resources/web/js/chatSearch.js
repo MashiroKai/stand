@@ -3561,10 +3561,48 @@ const JUMP_DEADLINE_MS = 25000;   // overall budget
 // 会话内定位），且「能不能回放」的判定只由定位腿（`locateHistoryAnchor` by `mid`）
 // 在**真实回放列表**上做——搜索期不做任何预判。
 //
-// 顺序刻意是「先定位、后导航」：判定失败时调用方还能把完整原文就地摊开（面板不出
-// 画面），而不是先把用户甩到聊天页再弹一句「未能在会话中定位该消息」。
+// 顺序是硬约束，分两种会话关系（验收打回项 2026-12-12）：
+//   · 跨会话 ⇒ **先切会话、再定位**。反过来时定位应答回到 `main.js` 会因
+//     `activeSessionId !== sid` 被判 `applied=false`（页面不替换），前端只能等满预算
+//     再补发（实测点击到高亮 8.5s）。
+//   · 同会话 ⇒ 直接定位；判定失败不关面板，调用方把完整原文就地摊开（不把用户甩到
+//     聊天页再弹「未能在会话中定位该消息」）。
 const LOCATE_BUDGET_MS = 8000;    // 单次服务端定位预算（一次 .ui.json 扫描）
 const SWITCH_BUDGET_MS = 8000;    // 切会话 + 首屏就绪预算
+// 跨会话跳转的**前置**预算：切会话 + 首屏就绪是用户动作（亚秒级常态）。它只决定
+// 「等多久再发定位」，到点也照发——定位腿只需要会话已切换，不需要首屏已画完。
+const XSWITCH_BUDGET_MS = 3000;
+
+/**
+ * 跨会话跳转的前置动作：切到目标会话并等首屏就绪。
+ *
+ * 顺序是硬约束（验收打回项 2026-12-12）：**先切会话、再发定位**。反过来的话，
+ * 定位应答回到 `main.js` 时 `state.activeSessionId` 还不是目标会话，落页被判
+ * `applied=false`（不会替换），前端只能等满 8s 预算再补发——点击到高亮实测 8.5s。
+ * @param {string} sid 目标会话
+ * @returns {Promise<boolean>} false = 切换没落地（调用方按找不到收口）
+ */
+async function enterSessionForLocate(sid) {
+  if (state.activeSessionId === sid) return true;
+  if (document.body.classList.contains('mobile-layer')) {
+    try {
+      const m = await import('./mobile/navController.js');
+      m.popToPage('chat');
+      if (!m.navState().stack.includes('chat')) m.navigateTo('chat');
+    } catch { /* 导航缺席：聊天根本就在场 */ }
+  }
+  try {
+    const { switchToSession } = await import('./sidebar.js');
+    switchToSession(sid);
+  } catch { /* 切换失败：下面按「找不到」收口 */ }
+  if (!(await waitUntil(() => state.activeSessionId === sid, XSWITCH_BUDGET_MS))) return false;
+  // 首屏就绪（避免首屏落页与定位落页互相覆盖）；超时也继续，定位只依赖会话已切换。
+  await waitUntil(() => {
+    const p = chatViews.primary?.pagination;
+    return !p || (!p.pendingInitialLoad && !p.loading);
+  }, XSWITCH_BUDGET_MS);
+  return true;
+}
 
 /**
  * 有界轮询（命中即返回；超时返回 false）。禁无限等待：定位腿是用户动作，不是后台任务。
@@ -3713,38 +3751,37 @@ export async function revealLocator(locator, opts = {}) {
     sessionId: sid, kind: locator.role === 'user' ? 'user' : 'ai',
     text: locator.textPrefix || '', ts: locator.ts || 0, mid: locator.messageId || '',
   };
+  const hitInDom = () =>
+    /** @type {HTMLElement|null} */ (rowByMid(locator.messageId) || rowByLegacyAnchor(probe));
 
   // 1. 已在当前 DOM（同会话、行已载入）：零请求直查身份面。
-  if (state.activeSessionId === sid) {
-    const hit = rowByMid(locator.messageId) || rowByLegacyAnchor(probe);
-    if (hit) { flashRow(hit, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
+  // 2. 跨会话：**切会话必须排在定位之前**。切换前发的定位帧回来时 `main.js` 因
+  //    `state.activeSessionId !== sid` 判 `applied=false`（页面不会替换），旧顺序
+  //    因此白等满 `SWITCH_BUDGET_MS` 再补发一次——验收打回项：点击到高亮 8.5s。
+  const crossSession = state.activeSessionId !== sid;
+  if (crossSession) {
+    if (!(await enterSessionForLocate(sid))) return { ok: false, reason: 'no-session' };
   }
+  const already = hitInDom();
+  if (already) { flashRow(already, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
 
-  // 2. 定位腿（服务端在真实回放列表上判定）——先判定，后导航。
-  const anchor = await requestHistoryAnchor(sid, locator, opts.currentOffset || 0);
+  // 3. 定位腿（服务端在真实回放列表上判定；此时已是目标会话，落页会被真正替换）。
+  //    `currentOffset` 必须是**目标会话**的分页档：跨会话时调用方手里那一份是旧会话
+  //    的，照发会让后端按「当前窗口」判 replace=false（落页变成前置拼接）。
+  const frameOffset = crossSession
+    ? (chatViews.primary?.pagination?.offset || 0)
+    : (opts.currentOffset || 0);
+  let anchor = await requestHistoryAnchor(sid, locator, frameOffset);
+  // 竞态兜底：应答被判 `applied=false`（切会话刚落地、页面还没就绪）⇒ **立刻补发
+  // 一次**，绝不把 8s 预算等满。
+  if (anchor && anchor.found && anchor.applied === false && state.activeSessionId === sid) {
+    anchor = await requestHistoryAnchor(sid, locator, opts.currentOffset || 0);
+  }
   if (!anchor) return { ok: false, reason: 'timeout' };
   if (!anchor.found) return { ok: false, reason: 'not-found' };
 
-  // 3. 服务端说找到了：切会话 / 回聊天根，等首屏就绪后再按**回放面身份**直查
-  //    （服务端回传的 canonical mid 才是 DOM 上的那一份——入参 mid 可能差几毫秒）。
-  if (document.body.classList.contains('mobile-layer')) {
-    import('./mobile/navController.js').then((m) => {
-      m.popToPage('chat');
-      if (!m.navState().stack.includes('chat')) m.navigateTo('chat');
-    }).catch(() => { /* 导航缺席：聊天根本就在场 */ });
-  }
-  if (state.activeSessionId !== sid) {
-    try {
-      const { switchToSession } = await import('./sidebar.js');
-      switchToSession(sid);
-    } catch { /* 切换失败：下面按「找不到」收口 */ }
-    await waitUntil(() => state.activeSessionId === sid, SWITCH_BUDGET_MS);
-  }
-  await waitUntil(() => {
-    const p = chatViews.primary?.pagination;
-    return !p || (!p.pendingInitialLoad && !p.loading);
-  }, SWITCH_BUDGET_MS);
-
+  // 4. 服务端说找到了：按**回放面身份**直查（服务端回传的 canonical mid 才是 DOM
+  //    上的那一份——入参 mid 可能差几毫秒）。
   const canonical = anchor.mid || locator.messageId;
   const landed = await waitUntil(
     () => !!(rowByMid(canonical) || rowByMid(locator.messageId) || rowByLegacyAnchor(probe)),
@@ -3753,7 +3790,7 @@ export async function revealLocator(locator, opts = {}) {
   const row = landed ? (rowByMid(canonical) || rowByMid(locator.messageId) || rowByLegacyAnchor(probe)) : null;
   if (row) { flashRow(row, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
 
-  // 4. 服务端找到了、但当前窗口没这行（深历史）：交既有分页腿翻页找人。
+  // 5. 服务端找到了、但当前窗口没这行（深历史）：交既有分页腿翻页找人。
   const st = { pages: 0, start: Date.now(), settleTicks: 0 };
   scrollToMessage({ ...probe, kind: probe.kind, text: probe.text, summary: '', content: '',
     full: locator.fullText, mid: canonical }, st);
@@ -3997,6 +4034,10 @@ function scrollToMessage(res, st) {  if (st.done) return;
       type: 'locateHistoryAnchor',
       sessionId: res.sessionId,
       requestId,
+      // 身份锚必须随帧走（验收打回项 2026-12-12）：这里漏 `mid` 就只能走旧
+      // textPrefix 腿——多行正文/几毫秒落戳差都会失配，而补发帧恰恰是深历史
+      // 唯一还活着的定位请求。
+      ...(res.mid ? { mid: res.mid } : {}),
       ...(res.ts ? { ts: res.ts } : {}),
       ...(role ? { role } : {}),
       ...(textPrefix ? { textPrefix } : {}),

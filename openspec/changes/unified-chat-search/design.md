@@ -121,6 +121,26 @@
 不再能吃掉展开态，偶发被结构性消除（`chat-search-unified-b0.spec.mjs` ③ 连跑 5 次验证，见
 交付报告）。
 
+### 打回修复：跨会话跳转必须先切会话（2026-12-12 验收）
+
+验收方实测「活动会话 s1、命中在 s2 第 25 条」的点击到高亮 = 8530ms（5/5 稳定复现）。根因链是设计顺序
+错，不是性能问题：
+
+1. `revealLocator` 先发 `locateHistoryAnchor`（此时活动会话还是 s1）；
+2. 应答回到 `main.js` 的 `historyAnchorResult`，因 `state.activeSessionId !== sid` 判 `applied=false`，
+   **页面不替换**（`main.js:2905`）；
+3. 前端接着切会话、等首屏，然后按身份直查 DOM——行不在（它在第 25 条，首屏是最新 50 条），
+   `waitUntil` 把 8000ms 的 `SWITCH_BUDGET_MS` 等满；
+4. 超时后落 `scrollToMessage` 翻页腿，该腿再发一次定位（旧代码漏 `mid`，只能走 textPrefix 腿）。
+
+修法（顺序即契约）：**先切会话（`enterSessionForLocate`，3s 前置预算，到点不阻塞定位）→ 发一次定位
+（带 `mid`，`currentOffset` 取目标会话自己的分页档）→ 应答若仍判未应用则立刻补发一次**。实测从 8639ms
+（旧脚本，同一条用例）降到 428ms，且全程只有一帧定位、帧内 `mid` 非空。
+
+为什么不是「加大预算」或「先等首屏再定位」就够了：预算只是把症状等得更久；而「先等首屏」在首屏慢时
+依然会把定位拖后。真正的前提只有「会话已切换（`activeSessionId === sid`）」，首屏只是避免落页被首屏
+覆盖，因此它是**有界**的等待且超时照发。
+
 ### 顺带修掉的既有夹具腐化（与本批无关但挡门禁）
 
 `tests/search-full-paging.spec.mjs` 的 8 条腿在 base 上同样红，原因是三处**有日期的**契约变更没跟上：
