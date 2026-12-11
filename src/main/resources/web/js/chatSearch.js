@@ -66,7 +66,7 @@ import { ticketUrl } from './nfTicket.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：媒体网格的 agent 引用**图片**缩略字节
 // 改经 nfFileCache 账本单点（nfViewerSource）——命中零抓取 / 未命中取数即入账。
 import { nfViewerSource } from './nfFileCache.js';
-import { attachmentImageUrl } from './persistence.js';
+import { attachmentImageUrl, releaseHistoryAnchor } from './persistence.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
@@ -3882,6 +3882,50 @@ export async function revealSessionMessage({
  * @param {HTMLElement} el
  * @param {string} [matchedSnippet]
  */
+/** 行是否**完整**落在容器可视区内（留 2px 边，避免贴边被裁一行）。 */
+function rowFullyVisible(scroller, row) {
+  if (!row || !row.isConnected) return false;
+  const sr = scroller.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  return rr.height > 0 && rr.top >= sr.top + 2 && rr.bottom <= sr.bottom - 2;
+}
+
+/** 瞬时把行居中到容器可视区，返回落地 scrollTop（供回位胶囊判到位）。 */
+function centerRowInScroller(scroller, row) {
+  const fr = scroller.getBoundingClientRect();
+  const nr = row.getBoundingClientRect();
+  const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const top = Math.max(0, Math.min(max,
+    scroller.scrollTop + (nr.top - fr.top) - Math.max(0, (scroller.clientHeight - nr.height) / 2)));
+  scroller.scrollTop = top;
+  return top;
+}
+
+/**
+ * 落点守护（批1 复审打回项 2026-12-12）：显式跳转落地后，前置补页仍可能分块挂载，
+ * 每一块都可能按「锚点还原」再改一次 scrollTop。行只要离开可视区就瞬时对齐回来，
+ * 有界（1.2s）收手，不长期劫持用户的滚动。
+ * @param {HTMLElement} scroller 聊天滚动容器
+ * @param {HTMLElement} row 目标行
+ */
+function holdRowInView(scroller, row) {
+  const startedAt = performance.now();
+  let stableFrames = 0;
+  const step = () => {
+    if (!row.isConnected) return;
+    if (rowFullyVisible(scroller, row)) stableFrames += 1;
+    else {
+      stableFrames = 0;
+      armReturnPill(centerRowInScroller(scroller, row));
+    }
+    const elapsed = performance.now() - startedAt;
+    // 连续 8 帧在可视区内（≈130ms）且已过 400ms ⇒ 认为落点稳了，收手。
+    if (stableFrames >= 8 && elapsed > 400) return;
+    if (elapsed < 1200) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function flashRow(el, matchedSnippet = '') {
   const chat = chatViews.primary?.dom?.chat;
   const row = /** @type {HTMLElement} */ (el.closest('.row') || el);
@@ -3915,15 +3959,25 @@ function flashRow(el, matchedSnippet = '') {
     scroller = scroller.parentElement;
   }
   if (scroller && scroller !== document.body) {
+    // 显式导航让路（批1 复审打回项 2026-12-12）：阅读位守护会为前置补页的布局增长
+    // 回写 scrollTop，把即将发起/正在进行的跳转滚动当场取消（实测 +781ms 发起、
+    // +783ms 被拉回底部 ⇒ 目标行停在视口上方 −5522px）。先叫停它，再滚。
+    releaseHistoryAnchor(scroller);
     const fr = scroller.getBoundingClientRect();
     const nr = el.getBoundingClientRect();
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const top = Math.max(0, Math.min(max,
       scroller.scrollTop + (nr.top - fr.top) - Math.max(0, (scroller.clientHeight - nr.height) / 2)));
-    scroller.scrollTo({ top, behavior: 'smooth' });
+    // 远距离（>1.5 屏）直接落位：平滑滚动在长距离上本就慢，且任何一次外来回写都会
+    // 把它取消；近距离仍用平滑，观感不变。
+    if (Math.abs(top - scroller.scrollTop) > scroller.clientHeight * 1.5) scroller.scrollTop = top;
+    else scroller.scrollTo({ top, behavior: 'smooth' });
     // 跳转回位胶囊（作者令 2026-11-01）：定位成功即落地出胶囊；top = 落地滚动的
     // 目标位（searchReturnPill 的到位豁免用它区分「程序滚动」与「用户滚离」）。
     armReturnPill(top);
+    // 落点守护：后续分块挂载仍可能按「锚点还原」改 scrollTop（前置补页是分块进行的），
+    // 所以落地后在一段有界时间内盯着这一行——一离开可视区就瞬时对齐回来。
+    holdRowInView(scroller, /** @type {HTMLElement} */ (row));
   }
   el.classList.remove('search-hit-flash');
   void el.offsetWidth;   // restart the flash animation on repeat jumps

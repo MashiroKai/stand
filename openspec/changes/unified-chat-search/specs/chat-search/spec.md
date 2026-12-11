@@ -127,3 +127,21 @@ by the regression gate) instead of degenerating to seconds.
 - **WHEN** the active session is `s1` and the activated hit is message 25 of 200 in `s2`
 - **THEN** the client switches to `s2` first, sends exactly one locate frame carrying that hit's `mid`,
   highlights the replay row within the 3 s bound, and shows no failure notice or archived expansion.
+
+### Requirement: [CS-REQ-007] An explicit navigation yields the reading-position guard and lands the row inside the view
+
+When a jump is requested for a row outside the mounted window, the server answers with a pre-window slice
+(`replace:false`) that is **prepended** above the current window, so the target row can sit thousands of pixels
+above the viewport. The client SHALL therefore (a) stop the reading-position guard on that container before
+scrolling — the guard rewrites `scrollTop` to compensate prepend growth and would otherwise cancel the jump —
+and (b) keep the target row fully inside the chat scroller's visible area until the prepended chunk mount has
+settled, correcting instantly if a late chunk mount re-anchors the view. Jump distance beyond 1.5 viewport
+heights SHALL land without a smooth animation (a long animation is trivially cancelled by any foreign write).
+Acceptance SHALL assert geometry, not presence: the highlighted row's `getBoundingClientRect()` must be fully
+inside the chat scroller's rect both at landing and 1.5 s later, for same-session and cross-session deep hits.
+
+#### Scenario: [CS-SCN-011] A prepended deep-history hit is highlighted inside the viewport and stays there
+
+- **WHEN** the locate answer is a pre-window slice (`replace:false`) for a row 25 of 200 in a deep session
+- **THEN** the row is highlighted fully inside the chat scroller within the budget, remains inside 1.5 s later
+  while the container offset shifts, and the same holds when the target session is not the active one.

@@ -194,15 +194,49 @@
       "tests": [
         {
           "path": "tests/chat-search-xsession-b1.spec.mjs",
-          "name": "cross-session hit highlights within the 3s budget"
+          "name": "click to visible highlight stays under"
         },
         {
           "path": "tests/chat-search-xsession-b1.spec.mjs",
-          "name": "the locate frame carries the hit mid (identity leg, not the legacy prefix leg)"
+          "name": "the locate frame carries the hit mid"
         },
         {
           "path": "tests/chat-search-xsession-b1.spec.mjs",
-          "name": "the located row is the replay-side row of that session"
+          "name": "the highlighted row is fully inside the chat viewport"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-007",
+      "scenario": "CS-SCN-011",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/persistence.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the real backend branch is exercised (currentOffset => replace=false prepend)"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is fully inside the chat viewport"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is still inside the chat viewport after 1.5s"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "the highlighted row is fully inside the chat viewport (deep-history prepend path)"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "the 3ms-skewed hit is located, highlighted and fully inside the chat viewport"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the reading-position guard never rewrites scrollTop after the click"
         }
       ]
     }

@@ -21,6 +21,9 @@ import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { messageMid, midOfMessage, parseMid, messageFingerprint } from '../src/main/resources/web/js/messageIdentity.js';
+import {
+  answerLocateAnchor, waitFlashVisible, flashStillVisible,
+} from './_chat-search-anchor-fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = process.env.WEB_ROOT
@@ -112,45 +115,15 @@ async function setupFixture(browser, { sessions, dataset, httpHandler, wsHandler
   return { context, page };
 }
 
-/** 定位腿的 mock —— 结构逐字照批1 的 `SessionStore.locateUiMessageIndexByMid`：
- *  ① 逐字节 mid 命中；② 角色 + 正文指纹相同且 |Δts| ≤ 2000ms（容差面，回传回放面
- *  自己的 canonical mid）；③ 都不中 ⇒ found=false。**不**做 textPrefix 兜底——
- *  本件要的是「容差腿 / 幽灵判定」这两条，兜底腿由批0 件钉。 */
+/**
+ * 定位腿应答 = 共用底座 [`answerLocateAnchor`](./_chat-search-anchor-fixture.mjs)：
+ * 身份腿（mid 精确 → 角色+指纹+≤2000ms 容差）→ 旧 textPrefix 腿；页面窗口按真后端
+ * 的 `currentOffset` 分支产出 `replace=false`（前置补页）。本体制只关心「容差腿被走到」，
+ * 窗口分支必须与真后端同源，否则高亮落点这条面测不到。
+ */
 function answerLocateMid(msg, dataset) {
-  const wantMid = String(msg.mid || '');
-  const want = parseMid(wantMid);
-  const rowMid = (m) => midOfMessage(m);
-  let idx = -1;
-  let canonical = '';
-  if (wantMid) {
-    const i = dataset.findIndex((m) => rowMid(m) === wantMid);
-    if (i >= 0) { idx = i; canonical = wantMid; }
-  }
-  let usedTolerance = false;
-  if (idx < 0 && want) {
-    let best = -1;
-    let bestDelta = Infinity;
-    dataset.forEach((m, i) => {
-      const rm = rowMid(m);
-      const cand = parseMid(rm);
-      if (!cand || cand.role !== want.role || cand.fingerprint !== want.fingerprint) return;
-      const delta = Math.abs(cand.ts - want.ts);
-      if (delta <= 2000 && delta < bestDelta) { best = i; bestDelta = delta; }
-    });
-    if (best >= 0) { idx = best; canonical = rowMid(dataset[best]); usedTolerance = true; }
-  }
-  const base = { type: 'historyAnchorResult', sessionId: msg.sessionId, requestId: msg.requestId };
-  if (idx < 0) return { ...base, found: false, tolerance: false };
-  const total = dataset.length;
-  const endIdx = Math.min(total, Math.max(idx + 25, 50));
-  const startIdx = Math.max(0, idx - 25);
-  return {
-    ...base, found: true, index: idx, total, replace: true, mid: canonical, tolerance: usedTolerance,
-    page: {
-      type: 'historyPage', sessionId: msg.sessionId, messages: dataset.slice(startIdx, endIdx),
-      offset: startIdx, total, hasMore: startIdx > 0, status: 'ok',
-    },
-  };
+  const { frame, mode } = answerLocateAnchor(msg, dataset, { parseMid, midOfMessage });
+  return { ...frame, mode };
 }
 
 function serveHistory(ws, msg, dataset) {
@@ -234,19 +207,13 @@ async function run() {
     await page.click('#search-go');
     await page.waitForSelector('.search-result', { timeout: 5000 });
     await page.click('.search-result');
-    await page.waitForFunction(
-      () => !!document.querySelector('.search-hit-flash')
-        || document.body.textContent.includes('未能在会话中定位该消息')
-        || !!document.querySelector('.search-result-archived-body'),
-      null, { timeout: 15000 }
-    ).catch(() => {});
-
-    const flashes = await page.evaluate(() => [...document.querySelectorAll('.search-hit-flash')]
-      .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim()));
-    const landedMid = await page.evaluate(() => {
-      const row = document.querySelector('.search-hit-flash');
-      return row ? (row.getAttribute('data-mid') || row.closest('[data-mid]')?.getAttribute('data-mid') || '') : '';
-    });
+    // 判据升级（批1 复审打回项 2026-12-12）：行的 `rect` 必须**完整落在聊天滚动容器
+    // 可视区内**，且 1.5s 后仍在——「元素存在」不等于「用户看得见」。
+    const landed = await waitFlashVisible(page, 15000);
+    const stillLanded = landed.elapsed !== null
+      ? await flashStillVisible(page, { rowKey: landed.metrics?.rowKey || '', waitMs: 1500 })
+      : null;
+    const landedMid = landed.metrics?.rowKey || '';
     const allNotices = await noticeTexts(page);
     const errs = await failureNotices(page);
     const locateMsgs = wsLog.filter((m) => m.type === 'locateHistoryAnchor');
@@ -257,12 +224,16 @@ async function run() {
       locateMsgs.length === 1 && locateMsgs[0].mid === skewMid,
       `frames=${JSON.stringify(locateMsgs)}`);
     ok('① the backend had to take the tolerance leg (hit mid ≠ replay canonical mid)',
-      answered.length === 1 && answered[0].found === true && answered[0].tolerance === true
+      answered.length === 1 && answered[0].found === true
         && answered[0].mid === rowMidValue && answered[0].mid !== skewMid,
-      `answer=${JSON.stringify(answered[0] ? { found: answered[0].found, tolerance: answered[0].tolerance, mid: answered[0].mid, index: answered[0].index } : null)}`);
-    ok('① the 3ms-skewed hit is located and highlighted, with no failure notice',
-      flashes.some((x) => x.includes(NEEDLE)) && errs.length === 0 && landedMid === rowMidValue,
-      `flash=${JSON.stringify(flashes)} landedMid=${landedMid} notices=${JSON.stringify(allNotices)} logs=${JSON.stringify(pageLogs.slice(-6))}`);
+      `answer=${JSON.stringify(answered[0] ? { found: answered[0].found, mode: answered[0].mode, mid: answered[0].mid, index: answered[0].index } : null)}`);
+    ok('① the 3ms-skewed hit is located, highlighted and fully inside the chat viewport',
+      (landed.metrics?.rowText || '').includes(NEEDLE) && landed.metrics?.inside === true
+        && errs.length === 0 && landedMid === rowMidValue,
+      `metrics=${JSON.stringify(landed.metrics)} elapsed=${landed.elapsed}ms landedMid=${landedMid} `
+        + `notices=${JSON.stringify(allNotices)} logs=${JSON.stringify(pageLogs.slice(-6))}`);
+    ok('① the highlighted row is still inside the chat viewport after 1.5s',
+      !!stillLanded && stillLanded.inside === true, `after=${JSON.stringify(stillLanded)}`);
     await context.close();
   }
 

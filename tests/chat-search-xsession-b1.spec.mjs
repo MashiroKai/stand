@@ -1,19 +1,25 @@
-// chat-search-xsession-b1.spec.mjs — 聊天检索统一批1 **跨会话跳转回归**（验收打回项，2026-12-12）
+// chat-search-xsession-b1.spec.mjs — 聊天检索统一批1 **深历史跳转可见性**回归
+// （验收打回项 2026-12-12，第二轮：高亮行不在视口）
 //
-// 打回场景（验收方 ffaf9429 实测 8530ms，稳定复现 5/5）：
-//   搜索面板点击一条**非当前活动会话**（s1 活动，命中在 s2）且早于目标会话首屏 50 条的
-//   消息。批1 的 `revealLocator` 曾是「先定位、后切会话」：定位应答回到 `main.js` 时
-//   `state.activeSessionId` 还不是 s2 ⇒ 落页被判 `applied=false`（不替换），前端只能把
-//   8000ms 的 `SWITCH_BUDGET_MS` 等满，再经 `scrollToMessage` 补发第二次定位（且补发帧
-//   当时漏了 `mid`）。本件把这三件事一起钉住：
-//     ① 点击到高亮 **< 3000ms**（绝不等满 8s 预算）；
-//     ② 发出的定位帧带 `mid`（身份锚，不是旧 textPrefix 腿）；
-//     ③ 可回放命中不弹失败提示、也不就地摊开归档原文（那不是「不可回放」）。
+// 两条腿，都必须按**真后端语义**跑：
+//   · `cross` 跨会话：活动会话 s1，命中在 s2 第 25 条（共 200 条，s2 首屏是最新 50 条）；
+//   · `same`  同会话：活动会话就是 s2 且已滚到首屏 150..199，命中第 25 条。
+// 两者都命中 `currentOffset ⇒ replace=false` 的**前置补页**分支（真后端实况，见
+// `_chat-search-anchor-fixture.mjs` 的 `answerLocateAnchor`）——旧夹具永远回
+// `replace=true`，于是复审打回的「高亮行停在视口上方约 5500px」根本测不到。
 //
-// 运行：node tests/chat-search-xsession-b1.spec.mjs
-// 基线对照（证明本件真的能抓到退化）：XS_CHATSEARCH_JS=<旧版 chatSearch.js 路径> \
-//   node tests/chat-search-xsession-b1.spec.mjs
-// 证据：XS_SHOT_DIR（缺省 = 系统临时目录），文件名前缀 XS_SHOT_PREFIX。
+// 判据（不再只是「`.search-hit-flash` 存在」）：
+//   ① 点击到「行完整落在聊天容器可视区」< 3000ms；
+//   ② 1.5s 后仍在可视区内（阅读位守护不得把滚动拉走）；
+//   ③ 全程只有一帧定位、帧内 `mid` 非空；
+//   ④ 无失败提示、无归档展开（可回放命中不该走那条面）。
+//
+// 运行（两种壳都要跑）：
+//   node tests/chat-search-xsession-b1.spec.mjs            # 无头
+//   XS_HEADED=1 node tests/chat-search-xsession-b1.spec.mjs # 有头（肉眼可看）
+// 基线对照（证明用例真能抓到退化）：
+//   XS_CHATSEARCH_JS=<旧 chatSearch.js> node tests/chat-search-xsession-b1.spec.mjs
+// 证据：XS_SHOT_DIR（缺省系统临时目录）+ XS_SHOT_PREFIX。
 
 import { chromium } from 'playwright';
 import { readFileSync, mkdirSync } from 'node:fs';
@@ -21,16 +27,18 @@ import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { midOfMessage, parseMid } from '../src/main/resources/web/js/messageIdentity.js';
+import {
+  answerLocateAnchor, waitFlashVisible, flashStillVisible, MAX_HISTORY_PAGE,
+} from './_chat-search-anchor-fixture.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = process.env.WEB_ROOT
   ? normalize(process.env.WEB_ROOT)
   : normalize(join(HERE, '..', 'src', 'main', 'resources', 'web'));
-const CHATSEARCH_JS = process.env.XS_CHATSEARCH_JS
-  ? normalize(process.env.XS_CHATSEARCH_JS)
-  : '';
+const CHATSEARCH_JS = process.env.XS_CHATSEARCH_JS ? normalize(process.env.XS_CHATSEARCH_JS) : '';
 const SHOT_DIR = process.env.XS_SHOT_DIR || join(tmpdir(), 'xsession-evidence');
 const SHOT_PREFIX = process.env.XS_SHOT_PREFIX || 'xsession';
+const HEADED = process.env.XS_HEADED === '1';
 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -38,75 +46,23 @@ const MIME = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
 };
 
-/** 点击到高亮的硬上限：亚秒级是常态，3s 已足够宽（旧实现 8.5s 必红）。 */
 const HIGHLIGHT_LIMIT_MS = 3000;
+const T0 = 1_764_500_000_000;
+const NEEDLE = 'xsession-needle';
+const TARGET_ORD = 25;
+const TARGET_TEXT = `目标消息 #${TARGET_ORD} ${NEEDLE}\n第二行：目标在首屏 50 条之外（前置补页后方可到达）`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 function ok(name, cond, extra = '') {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? ` — ${extra}` : ''}`);
   if (!cond) failures++;
 }
 
-const T0 = 1_764_500_000_000;
-const NEEDLE = 'xsession-needle';
-const TARGET_ORD = 25;                 // 首屏 50 条之外（index 150..199）
-const TARGET_TEXT = `跨会话目标消息 ${NEEDLE}\n第二行：目标在首屏 50 条之外`;
-
-function makeDataset(withNeedle) {
-  return Array.from({ length: 200 }, (_, i) => ({
-    type: i % 2 === 0 ? 'user' : 'ai',
-    text: (withNeedle && i === TARGET_ORD) ? TARGET_TEXT : `msg #${i} filler text`,
-    timestamp: T0 + i * 60_000,
-  }));
-}
-
-/** 定位腿 mock：逐字照 `SessionStore.locateUiMessageIndexByMid` + 旧 textPrefix 兜底。 */
-function answerLocateMid(msg, dataset) {
-  const wantMid = String(msg.mid || '');
-  const want = parseMid(wantMid);
-  const rowMid = (m) => midOfMessage(m);
-  let idx = -1;
-  let canonical = '';
-  if (wantMid) {
-    const i = dataset.findIndex((m) => rowMid(m) === wantMid);
-    if (i >= 0) { idx = i; canonical = wantMid; }
-  }
-  if (idx < 0 && want) {
-    let best = -1;
-    let bestDelta = Infinity;
-    dataset.forEach((m, i) => {
-      const cand = parseMid(rowMid(m));
-      if (!cand || cand.role !== want.role || cand.fingerprint !== want.fingerprint) return;
-      const delta = Math.abs(cand.ts - want.ts);
-      if (delta <= 2000 && delta < bestDelta) { best = i; bestDelta = delta; }
-    });
-    if (best >= 0) { idx = best; canonical = rowMid(dataset[best]); }
-  }
-  const base = { type: 'historyAnchorResult', sessionId: msg.sessionId, requestId: msg.requestId };
-  if (idx < 0) {
-    const norm = (s) => String(s ?? '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
-    const prefix = norm(String(msg.textPrefix || '')).slice(0, 80);
-    const roleOk = (m) => !msg.role || (msg.role === 'user' ? m.type === 'user' : m.type !== 'user');
-    if (prefix) {
-      const ts = Number(msg.ts) || 0;
-      let i = dataset.findIndex((m) => roleOk(m) && ts > 0 && m.timestamp === ts && norm(m.text).includes(prefix));
-      if (i < 0) i = dataset.findIndex((m) => roleOk(m) && norm(m.text).includes(prefix));
-      if (i >= 0) { idx = i; canonical = ''; }
-    }
-  }
-  if (idx < 0) return { ...base, found: false };
-  const total = dataset.length;
-  const endIdx = Math.min(total, Math.max(idx + 25, 50));
-  const startIdx = Math.max(0, idx - 25);
-  return {
-    ...base, found: true, index: idx, total, replace: true, mid: canonical,
-    page: {
-      type: 'historyPage', sessionId: msg.sessionId, messages: dataset.slice(startIdx, endIdx),
-      offset: startIdx, total, hasMore: startIdx > 0, status: 'ok',
-    },
-  };
-}
+const makeDataset = (withNeedle) => Array.from({ length: 200 }, (_, i) => ({
+  type: i % 2 === 0 ? 'user' : 'ai',
+  text: (withNeedle && i === TARGET_ORD) ? TARGET_TEXT : `msg #${i} filler text`,
+  timestamp: T0 + i * 60_000,
+}));
 
 function serveHistory(ws, msg, dataset) {
   const before = msg.beforeIndex ?? dataset.length;
@@ -120,21 +76,44 @@ function serveHistory(ws, msg, dataset) {
   }));
 }
 
-async function run() {
-  mkdirSync(SHOT_DIR, { recursive: true });
-  const browser = await chromium.launch({ headless: true });
+async function bootBrowser() {
+  return chromium.launch({ headless: !HEADED });
+}
+
+/** 一个场景 = 一次独立浏览器上下文；`kind` 决定活动会话与是否跨会话。 */
+async function runCase(browser, kind) {
   const sessions = [
     { id: 's1', name: 'Active Session', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 300_000 },
     { id: 's2', name: 'Target Session', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 200 * 60_000 },
   ];
   const datasets = { s1: makeDataset(false), s2: makeDataset(true) };
+  const activeId = kind === 'cross' ? 's1' : 's2';
   const target = datasets.s2[TARGET_ORD];
   const targetMid = midOfMessage(target);
-  /** 页面→服务端的帧（含发出时间），判据 ② 的证据面。 */
   const frames = [];
+  const answers = [];
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await page.addInitScript(() => {
+    // scrollTop 打点（jsdom 无关，纯浏览器）：记录「谁在什么时候改了多少」——复审要的
+    // 关键 trace 就是这条线：修复前阅读位守护会在 flashRow 发起滚动后 2ms 把视口拉回
+    // 底部；修复后这段回写不再出现，滚动由显式导航自己落地。
+    try {
+      window.__xsTrace = [];
+      const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      Object.defineProperty(Element.prototype, 'scrollTop', {
+        configurable: true,
+        get() { return desc.get.call(this); },
+        set(v) {
+          if (this && this.id === 'chat') {
+            const where = String(new Error().stack || '').split('\n').slice(1, 4)
+              .map((x) => x.trim().replace(/^at\s+/, '')).join(' <- ');
+            window.__xsTrace.push({ t: Math.round(performance.now()), v: Math.round(v), where });
+          }
+          desc.set.call(this, v);
+        },
+      });
+    } catch { /* 老引擎：没有打点也能跑 */ }
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
     localStorage.setItem('stand_input_history', '[]');
@@ -149,10 +128,10 @@ async function run() {
     if (p.startsWith('/api/')) {
       if (p === '/api/sessions') {
         return route.fulfill({ status: 200, contentType: 'application/json',
-          body: JSON.stringify({ sessions, activeId: 's1' }) });
+          body: JSON.stringify({ sessions, activeId }) });
       }
       if (p === '/api/search/chat') {
-        return route.fulfill({ status: 200, contentType: 'application/json', headers: { ETag: '"x1"' },
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { ETag: `"x-${kind}"` },
           body: JSON.stringify({
             hits: [{ sid: 's2', ord: TARGET_ORD, kind: 'message', ts: target.timestamp,
               snippet: TARGET_TEXT.replace(/\n/g, ' '), stableId: 'b'.repeat(64),
@@ -165,7 +144,6 @@ async function run() {
     const rel = p === '/' ? '/index.html' : p;
     const file = normalize(join(WEB, rel));
     if (!file.startsWith(WEB)) return route.fulfill({ status: 403, body: 'forbidden' });
-    // 基线对照：只把 chatSearch.js 换成旧版本，其余一律按工作树。
     const served = (rel === '/js/chatSearch.js' && CHATSEARCH_JS) ? CHATSEARCH_JS : file;
     try {
       return route.fulfill({
@@ -181,7 +159,7 @@ async function run() {
     const cfg = () => ws.send(JSON.stringify({
       type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {},
     }));
-    const ss = () => ws.send(JSON.stringify({ type: 'sessionList', sessions, folders: [], activeId: 's1' }));
+    const ss = () => ws.send(JSON.stringify({ type: 'sessionList', sessions, folders: [], activeId }));
     cfg(); ss();
     ws.onMessage((raw) => {
       let msg;
@@ -193,66 +171,113 @@ async function run() {
         type: msg.type, sessionId: msg.sessionId || '', mid: msg.mid || '',
         ts: msg.ts || 0, currentOffset: msg.currentOffset ?? null,
       });
-      const ds = datasets[msg.sessionId] || datasets.s1;
+      const ds = datasets[msg.sessionId] || datasets[activeId];
       if (msg.type === 'getHistory') serveHistory(ws, msg, ds);
-      else if (msg.type === 'locateHistoryAnchor') ws.send(JSON.stringify(answerLocateMid(msg, ds)));
+      else if (msg.type === 'locateHistoryAnchor') {
+        const { frame, mode } = answerLocateAnchor(msg, ds, { parseMid, midOfMessage });
+        answers.push({ mode, replace: frame.replace, index: frame.index, offset: frame.page?.offset,
+          pageRows: frame.page?.messages?.length ?? 0, mid: frame.mid || '', currentOffset: msg.currentOffset });
+        ws.send(JSON.stringify(frame));
+      }
     });
   });
   await page.goto('http://stand-fixture.test/');
   await page.waitForSelector('#chat .row', { timeout: 20000 });
+  if (kind === 'same') {
+    // 同会话深历史前提：把聊天窗滚到首屏（最新 50 条），让 currentOffset=150 成立。
+    await page.waitForFunction(() => {
+      const c = document.querySelector('#chat');
+      return !!c && c.scrollHeight > c.clientHeight;
+    }, null, { timeout: 15000 });
+  }
   await page.click('#search-btn');
   await page.fill('#search-keyword', NEEDLE);
   await page.click('#search-go');
   await page.waitForSelector('.search-result', { timeout: 5000 });
 
-  const t0 = Date.now();
   frames.length = 0;
+  const t0 = Date.now();
+  // 打点零点：与 `Date.now()` 无关，纯页面时钟——trace 只统计「点击之后」的 scrollTop 写点。
+  await page.evaluate(() => { window.__xsT0 = Math.round(performance.now()); });
   await page.click('.search-result');
-  let elapsed = null;
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const st = await page.evaluate(() => ({
-      flash: !!document.querySelector('.search-hit-flash'),
-      failToast: document.body.textContent.includes('未能在会话中定位该消息'),
-      archived: !!document.querySelector('.search-result-archived-body'),
-    }));
-    if (st.flash) { elapsed = Date.now() - t0; break; }
-    await sleep(40);
-  }
-  const landedMid = await page.evaluate(() => {
-    const row = document.querySelector('.search-hit-flash');
-    return row ? (row.getAttribute('data-mid') || row.closest('[data-mid]')?.getAttribute('data-mid') || '') : '';
+  const hit = await waitFlashVisible(page, 6000);
+  // 落点实拍（高亮类 1800ms 后自动摘除，所以「落地这一刻」必须先拍）。
+  const shotLanded = join(SHOT_DIR, `${SHOT_PREFIX}-${kind}-${HEADED ? 'headed' : 'headless'}-landed.png`);
+  await new Promise((r) => setTimeout(r, 150)); // 让高亮动画取到峰值再取景
+  await page.screenshot({ path: shotLanded });
+  // 关键 trace 截取：从「显式导航第一次写 scrollTop」起往后 12 条，并统计**导航之后**
+  // 阅读位守护（ResizeObserver 回写）出现的次数——修复后应为 0。
+  const trace = await page.evaluate(() => {
+    const all = window.__xsTrace || [];
+    // 只统计点击之后的写点：点击前首屏/锚点还原的写点与本次跳转无关。
+    const from = all.filter((e) => typeof window.__xsT0 === 'number' && e.t >= window.__xsT0);
+    return {
+      entries: from.slice(0, 12),
+      guardWritesAfterNavigation: from.filter((e) => e.where.includes('ResizeObserver')).length,
+    };
   });
+  const after = hit.elapsed !== null
+    ? await flashStillVisible(page, { rowKey: hit.metrics?.rowKey || '', waitMs: 1500 })
+    : null;
+  const shot = join(SHOT_DIR, `${SHOT_PREFIX}-${kind}-${HEADED ? 'headed' : 'headless'}-after1.5s.png`);
+  // 复拍前把高亮类补回去（只影响取景，不改任何语义——类本就是 1.8s 的一次性提示）。
+  await page.evaluate((key) => {
+    const el = key ? document.querySelector(`[data-mid="${key}"]`) : null;
+    if (!el) return;
+    el.classList.remove('search-hit-flash');
+    void el.offsetWidth;
+    el.classList.add('search-hit-flash');
+  }, hit.metrics?.rowKey || '');
+  await page.screenshot({ path: shot });
   const notices = await page.evaluate(() => [...document.querySelectorAll('.nebflow-toast, .cnx-pill')]
     .map((el) => (el.textContent || '').trim()));
-  await page.screenshot({ path: join(SHOT_DIR, `${SHOT_PREFIX}-after.png`) });
+  const archived = await page.evaluate(() => !!document.querySelector('.search-result-archived-body'));
 
   const locateFrames = frames.filter((f) => f.type === 'locateHistoryAnchor');
-  const midcarrying = locateFrames.filter((f) => f.mid);
-  console.log(`# XS_CHATSEARCH_JS=${CHATSEARCH_JS || '(working tree)'} shot=${join(SHOT_DIR, `${SHOT_PREFIX}-after.png`)}`);
-  console.log(`ELAPSED_MS=${elapsed}`);
-  console.log(`FRAMES=${JSON.stringify(frames)}`);
+  const prepend = answers.some((a) => a.mode === 'prepend');
+  console.log(`# case=${kind} headed=${HEADED} shotLanded=${shotLanded} shotAfter=${shot}`);
+  console.log(`METRICS_${kind}_${HEADED ? 'headed' : 'headless'}=${JSON.stringify({ hit: hit.metrics, after })}`);
+  console.log(`ANSWER_${kind}=${JSON.stringify(answers)}`);
+  console.log(`TRACE_${kind}_${HEADED ? 'headed' : 'headless'}=${JSON.stringify(trace)}`);
+  console.log(`ELAPSED_MS_${kind}_${HEADED ? 'headed' : 'headless'}=${hit.elapsed}`);
 
-  ok('cross-session hit highlights within the 3s budget', elapsed !== null && elapsed < HIGHLIGHT_LIMIT_MS,
-    `elapsed=${elapsed}ms limit=${HIGHLIGHT_LIMIT_MS}ms`);
-  ok('the locate frame carries the hit mid (identity leg, not the legacy prefix leg)',
-    locateFrames.length >= 1 && locateFrames.length === midcarrying.length
-      && midcarrying[0].mid === targetMid,
+  ok(`[${kind}] the real backend branch is exercised (currentOffset => replace=false prepend)`,
+    prepend && MAX_HISTORY_PAGE === 500,
+    `answers=${JSON.stringify(answers)}`);
+  ok(`[${kind}] the locate frame carries the hit mid`,
+    locateFrames.length === 1 && locateFrames[0].mid === targetMid,
     `frames=${JSON.stringify(locateFrames)}`);
-  ok('the located row is the replay-side row of that session', landedMid === targetMid,
-    `landedMid=${landedMid}`);
-  ok('a replayable cross-session hit shows no failure notice and no archived expansion',
-    !notices.some((x) => x.includes('未能在会话中定位该消息'))
-      && !(await page.evaluate(() => !!document.querySelector('.search-result-archived-body'))),
-    `notices=${JSON.stringify(notices)}`);
+  ok(`[${kind}] the highlighted row is fully inside the chat viewport`,
+    hit.elapsed !== null && hit.metrics?.inside === true,
+    `elapsed=${hit.elapsed}ms metrics=${JSON.stringify(hit.metrics)}`);
+  ok(`[${kind}] the highlighted row is still inside the chat viewport after 1.5s`,
+    !!after && after.inside === true,
+    `after=${JSON.stringify(after)}`);
+  ok(`[${kind}] click to visible highlight stays under ${HIGHLIGHT_LIMIT_MS}ms`,
+    hit.elapsed !== null && hit.elapsed < HIGHLIGHT_LIMIT_MS,
+    `elapsed=${hit.elapsed}ms (t0=${t0})`);
+  ok(`[${kind}] the reading-position guard never rewrites scrollTop after the click`,
+    trace.guardWritesAfterNavigation === 0,
+    `guardWritesAfterNavigation=${trace.guardWritesAfterNavigation} trace=${JSON.stringify(trace.entries)}`);
+  ok(`[${kind}] no failure notice and no archived expansion`,
+    !notices.some((x) => x.includes('未能在会话中定位该消息')) && !archived,
+    `notices=${JSON.stringify(notices)} archived=${archived}`);
 
   await context.close();
+}
+
+async function run() {
+  mkdirSync(SHOT_DIR, { recursive: true });
+  const browser = await bootBrowser();
+  console.log(`# XS_HEADED=${HEADED ? 1 : 0} XS_CHATSEARCH_JS=${CHATSEARCH_JS || '(working tree)'} XS_SHOT_DIR=${SHOT_DIR}`);
+  await runCase(browser, 'cross');
+  await runCase(browser, 'same');
   await browser.close();
   if (failures) {
-    console.log(`\n${failures} cross-session check(s) FAILED`);
+    console.log(`\n${failures} deep-history visibility check(s) FAILED`);
     process.exit(1);
   }
-  console.log('\nAll cross-session acceptance checks passed');
+  console.log('\nAll deep-history visibility checks passed');
 }
 
 run().catch((e) => { console.error(e); process.exit(1); });

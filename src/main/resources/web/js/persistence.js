@@ -2052,7 +2052,7 @@ function watchHistoryPrepend(chat, page, anchor) {
         stable = 0;
       }
     });
-    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
+    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, stop, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
     historyAnchorSessions.set(chat, session);
     chat.addEventListener('scroll', onScroll, { passive: true });
     for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
@@ -2071,6 +2071,27 @@ function watchHistoryPrepend(chat, page, anchor) {
   session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
   session.observer.observe(page);
   return () => { const state = session.pages.get(page); if (state) state.done = true; };
+}
+
+/**
+ * 显式导航让路（批1 复审打回项，2026-12-12）。
+ *
+ * 阅读位守护的存在意义是「前置补页时把读者的阅读位置钉住」——它会为补页造成的布局
+ * 增长**回写 `scrollTop`**。而搜索结果跳转是**显式导航**：目标行可能在上万像素之外，
+ * 守护的这次回写会把发起中的滚动当场取消（实测：`flashRow` +781ms 发起平滑滚动，
+ * +783ms 被 `ResizeObserver` 拉回底部，目标行停在视口上方 −5522px）。
+ *
+ * 因此显式导航在滚动前必须先叫停它：本函数停掉该容器上的守护并摘除会话记录（之后
+ * 若有新的补页挂载再建守护，它会以**当时**的布局为锚，不再回拉已经对齐的视口）。
+ * @param {HTMLElement|null} chat 聊天滚动容器
+ * @returns {boolean} 是否真的叫停了一个守护（测试与诊断用）
+ */
+export function releaseHistoryAnchor(chat) {
+  if (!chat) return false;
+  const session = historyAnchorSessions.get(chat);
+  if (!session) return false;
+  session.stop();
+  return true;
 }
 
 /** rAF 换帧（后台标签 rAF 节流时 120ms 兜底 —— 挂载永不卡死）。 */

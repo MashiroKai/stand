@@ -31,6 +31,10 @@
 //   B0_SHOT_DIR 指向证据目录（缺省 = 系统临时目录），截图文件名前缀取 B0_SHOT_PREFIX。
 
 import { chromium } from 'playwright';
+import { parseMid, midOfMessage } from '../src/main/resources/web/js/messageIdentity.js';
+import {
+  answerLocateAnchor, waitFlashVisible, flashStillVisible,
+} from './_chat-search-anchor-fixture.mjs';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -139,42 +143,20 @@ async function setupFixture(browser, { sessions, dataset, httpHandler, wsHandler
 }
 
 /**
- * WS `locateHistoryAnchor` 的模拟实现——结构逐字照 `SessionStore.locateUiMessageIndex`
- * （先按 ts+role 找，再退化到 textPrefix 单条腿，取 lastIndexWhere），
- * 匹配规则由 BACKEND 决定（见文件头注）。
+ * WS `locateHistoryAnchor` 的模拟实现——**按 Scala 真语义**（批1 复审打回项
+ * 2026-12-12）：身份腿（mid 精确 → 角色+指纹+≤2000ms 容差）→ 旧 textPrefix 腿；
+ * 页面窗口按 `currentOffset` 分支产出 `replace=true|false`（后者是**前置补页**，
+ * 真后端在「命中早于当前窗口、且差距 ≤ MaxHistoryPage」时就走这条）。
+ * 旧夹具永远回 replace=true，于是前置补页路径从未被跑到——高亮停在视口外 5500px
+ * 这个缺陷正是只在这条路径上出现。
+ * `B0_BACKEND=prefix` 仍保留原「压平形态」对照腿（正文按原文直比，不做规范化）。
  */
 function answerLocate(msg, dataset) {
   const prefix = String(msg.textPrefix || '');
-  const ts = Number(msg.ts) || 0;
-  const role = msg.role || '';
-  const roleOf = (m) => (m.type === 'user' ? 'user' : 'ai');
-  const roleOk = (m) => !role || role === roleOf(m) || (role === 'assistant' && roleOf(m) === 'ai');
-  const textOk = (m) => {
-    if (!prefix) return true;
-    if (BACKEND === 'prefix') return String(m.text).includes(prefix);
-    return stripForMatch(m.text).includes(stripForMatch(prefix));
-  };
-  const hitAt = (requireTs) =>
-    dataset.reduce((acc, m, i) => {
-      const tsOk = !requireTs || (ts > 0 && m.timestamp === ts);
-      return roleOk(m) && tsOk && textOk(m) ? i : acc;
-    }, -1);
-  let idx = ts > 0 ? hitAt(true) : -1;
-  if (idx < 0 && prefix) idx = hitAt(false);
-  if (idx < 0) {
-    return { type: 'historyAnchorResult', sessionId: msg.sessionId, requestId: msg.requestId, found: false };
-  }
-  const total = dataset.length;
-  const endIdx = Math.min(total, Math.max(idx + 25, 50));
-  const startIdx = Math.max(0, idx - 25);
-  return {
-    type: 'historyAnchorResult', sessionId: msg.sessionId, requestId: msg.requestId,
-    found: true, index: idx, total, replace: true,
-    page: {
-      type: 'historyPage', sessionId: msg.sessionId, messages: dataset.slice(startIdx, endIdx),
-      offset: startIdx, total, hasMore: startIdx > 0, status: 'ok',
-    },
-  };
+  const textMatcher = BACKEND === 'prefix'
+    ? (m) => String(m.text).includes(prefix)
+    : (m) => stripForMatch(m.text).includes(stripForMatch(prefix));
+  return answerLocateAnchor(msg, dataset, { parseMid, midOfMessage }, { textMatcher }).frame;
 }
 
 /** WS 历史分页 Mock（首屏 = 最新 50 条；滚动/定位翻旧页）。 */
@@ -255,47 +237,16 @@ async function run() {
     await page.waitForSelector('.search-result', { timeout: 5000 });
     const locateBefore = wsLog.filter((m) => m.type === 'locateHistoryAnchor').length;
     await page.click('.search-result');
-    // 两个结局任一出现即收尾（成功 = 命中行 .search-hit-flash；失败 = 失败提示）。
-    // 不能用定时 sleep：提示 4s 自动消失，睡过了就把症状本身睡没了。
-    await page.waitForFunction(
-      () => !!document.querySelector('.search-hit-flash')
-        || document.body.textContent.includes('未能在会话中定位该消息'),
-      null, { timeout: 10000 }
-    ).catch(() => {});
-    // 把命中行滚到视口中央再截图（快照要能看见「定位到哪条」）。逐帧直写 scrollTop
-    // 持续 1.5s：定位落页的 settle-to-bottom 会在其后若干拍把视口拽回底部（实拍
-    // 证实 #chat 停在 scrollHeight-clientHeight），单次写入会被它盖掉。
-    // 行句柄用 data-ts（闪烁类 1800ms 后会摘）。
-    const targetTs = dataset[TARGET_ORD].timestamp;
-    await page.evaluate(async (t) => {
-      const chat = /** @type {HTMLElement|null} */ (document.getElementById('chat'));
-      const row = () => /** @type {HTMLElement|null} */ (
-        document.querySelector(`[data-ts="${t}"]`)?.closest('.row, .tool-card')
-        || document.querySelector('.search-hit-flash'));
-      if (!chat) return;
-      const end = Date.now() + 1500;
-      while (Date.now() < end) {
-        const el = row();
-        if (el) {
-          const r = el.getBoundingClientRect();
-          const fr = chat.getBoundingClientRect();
-          chat.scrollTop += (r.top - fr.top) - Math.max(0, (chat.clientHeight - r.height) / 2);
-        }
-        await new Promise(requestAnimationFrame);
-      }
-    }, targetTs);
-    // 截图前确保高亮在场（闪烁窗已过 ⇒ 重放同一 class，不改任何语义）。
-    await page.evaluate((t) => {
-      const el = /** @type {HTMLElement|null} */ (document.querySelector(`[data-ts="${t}"]`)?.closest('.row, .tool-card'));
-      if (!el) return;
-      el.classList.remove('search-hit-flash');
-      void el.offsetWidth;
-      el.classList.add('search-hit-flash');
-    }, targetTs);
-    await sleep(80);
+    // 判据升级（批1 复审打回项）：不只看「`.`search-hit-flash` 存在」，而是**目标行
+    // 完整落在聊天滚动容器可视区内**，并且 1.5s 后仍在（阅读位守护不得把滚动拉走）。
+    // 旧写法用「逐帧直写 scrollTop 持续 1.5s」把行硬拖进视口再截图，恰好把这个缺陷
+    // 掩护掉了——现在由产品自己保证落点，用例只做断言。
+    const landed = await waitFlashVisible(page, 10000);
+    const stillLanded = landed.elapsed !== null
+      ? await flashStillVisible(page, { rowKey: landed.metrics?.rowKey || '', waitMs: 1500 })
+      : null;
 
-    const flashes = await page.evaluate(() => [...document.querySelectorAll('.search-hit-flash')]
-      .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim()));
+    // 行句柄此刻可能已过高亮时限（类 1800ms 摘除），读的是落点时的读数（landed）。
     const allNotices = await noticeTexts(page);
     const errs = await failureNotices(page);
     const locateMsgs = wsLog.filter((m) => m.type === 'locateHistoryAnchor');
@@ -308,8 +259,17 @@ async function run() {
       BACKEND !== 'prefix' || errs.length > 0,
       `notices=${JSON.stringify(allNotices)}`);
     ok('① magnifier lands on the off-screen multi-line message and highlights it',
-      flashes.some((x) => x.includes(NEEDLE)) && errs.length === 0,
-      `flash=${JSON.stringify(flashes)} notices=${JSON.stringify(allNotices)} logs=${JSON.stringify(pageLogs.slice(-8))}`);
+      (landed.metrics?.rowText || '').includes(NEEDLE),
+      `metrics=${JSON.stringify(landed.metrics)} notices=${JSON.stringify(allNotices)}`);
+    ok('① the highlighted row is fully inside the chat viewport (deep-history prepend path)',
+      landed.elapsed !== null && landed.metrics?.inside === true,
+      `elapsed=${landed.elapsed}ms metrics=${JSON.stringify(landed.metrics)}`);
+    ok('① the highlighted row is still inside the chat viewport after 1.5s',
+      !!stillLanded && stillLanded.inside === true,
+      `after=${JSON.stringify(stillLanded)}`);
+    ok('① the landing stays within budget and shows no failure notice',
+      landed.elapsed !== null && landed.elapsed < 5000 && errs.length === 0,
+      `elapsed=${landed.elapsed}ms notices=${JSON.stringify(allNotices)} logs=${JSON.stringify(pageLogs.slice(-8))}`);
     await context.close();
   }
 

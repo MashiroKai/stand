@@ -53,6 +53,20 @@
   高亮、定位帧带 `mid`、无失败提示/无归档展开；支持 `XS_CHATSEARCH_JS` 指向旧版脚本做基线对照
   （旧版实测 8639ms、补发帧 `mid` 为空 ⇒ 用例真能抓到退化）。
 
+### 批1 复审打回修复（2026-12-12 第二轮：高亮行不在视口）
+
+- [x] `flashRow` 显式导航前调用 `persistence.releaseHistoryAnchor()` 叫停阅读位守护（它会为
+  前置补页的布局增长回写 `scrollTop`，实测 +781ms 发起滚动、+783ms 被拉回底部）；
+  长距离（>1.5 屏）直接落位、近距离仍平滑；落地后 `holdRowInView()` 有界守住落点
+  （分块挂载再锚也不让行离开可视区）。
+- [x] 判据升级：`tests/_chat-search-anchor-fixture.mjs` 统一提供 `waitFlashVisible` /
+  `flashStillVisible`——高亮行 `rect` 必须完整落在聊天容器可视区内，且 1.5s 后仍在
+  （按 `data-mid` 追同一行，不依赖 1.8s 就摘的高亮类）。b0/复用件与跨会话用例全部改用它。
+- [x] mock 对齐真后端：`answerLocateAnchor` 按 `handleLocateHistoryAnchor` 的 `currentOffset`
+  分支产出 `replace=false` 前置补页（旧夹具永远 `replace=true`，这条真路径从未被跑到）。
+- [x] 跨会话用例扩成两腿（`cross` / `same`），并支持 `XS_HEADED=1` 有头实拍；
+  同会话深历史一并覆盖。
+
 ### 批1 未做（诚实清单）
 
 - [ ] `sessions` 表回放水位列（`ui_first_ts`）与批量筛选：本批改用「按下标定位时实测」，
