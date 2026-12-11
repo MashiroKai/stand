@@ -269,6 +269,97 @@ flowchart TD
 
 **主会话铁律**：`rootFreezeExempt` 保留（`LoopGuard.scala:145`），且 KillGate 对 `depth == 0` 结构性拒绝 `freeze`/`cancel`/`restart`（不是靠调用方自觉）。
 
+### 6.1 表 A 逐条改造卡（A1–A12，逐条给「触发证据 / 判官可判结果 / 每种结果做什么 / 失败转人工 / 测试设计」）
+
+> 下表所有「现状锚点」都已按符号名在本 base 复核过（命令与读数见交付证据 `line-anchors`）。
+> 「判官可判结果」只列该会话类别**允许**的动作（见 §6 表），越级由 KillGate 降级。
+
+**A1 看门狗对 Delegate / 子代理**
+- 触发证据：`classify` 判类① 真卡死（`:381`/`:395`）+ `parentRef` 存在（`:1672`）+ `stopCounts` 计数 + 工具相位/空闲读数。
+- 判官可判结果：`pass` / `act(remind|inject|restart|freeze|cancel)` / `escalate_human`。
+- 每种结果：`pass` ⇒ 只提醒并进静默窗；`act(remind/inject)` ⇒ 注入后续跑；`act(restart)` ⇒ 落盘后重启一次，第 3 次同形转人工；`act(freeze)` ⇒ 冻结（现 `freezeAndHold` 语义，持票执行）；`act(cancel)` ⇒ 桥 `Cancelled` 终态；`escalate` ⇒ 出卡（§7）。
+- 失败转人工：五种失败形态一律出卡，**不 Stop、不 hard-cancel**（现状 raw Stop + `cancelInflightFor` 改为持票）。
+- 测试设计：三种 stub（pass / act / 全失败）接线测试；负控「stub 恒 pass ⇒ `stuck-fire` 计数为 0」；12-11 段离线回放零 stop。
+
+**A2 看门狗对 Flow 节点 / 分发器**
+- 触发证据：`classify` 类① + `kind == Flow` + `supervisorRef` 定义（`:1460`）+ `stopCounts`。
+- 判官可判结果：`pass` / `act(remind|inject|restart)` / `act(freeze)`（挂起节点）/ `escalate_human`；L1 维持退役状态（零动作，`:1579`）。
+- 每种结果：`act(restart)` ⇒ L2 `transportAbort`（transport abort + `reclaimSession`，护栏 `:1731` 保留）与 L3 `suspendNode`+`hardResumeNode`（`NodeRecovery.scala:571`/`845`）**持票**执行；`act(freeze)` ⇒ 只暂停该节点不终态化；`escalate` ⇒ 出卡给项目属主。
+- 失败转人工：出卡，阶梯停在当前拍（不进 L4）。
+- 测试设计：L1–L4 阶梯逐拍测试 + 持票断言（无票时四个原语零调用）+ 负控。
+
+**A3 工作目录消失（类③）**
+- 触发证据：`cwdProbe` 返回 `Some(false)` + 静默 ≥ `EnvLostGraceMs`（`:190`/`:833`）。
+- 判官可判结果：**不问判官**（O-5 推荐）：硬事实无判断空间。
+- 每种结果：直接出卡，卡上默认按钮预选「标记该节点失败」（`NodeRecovery.failEnvLostNode`，`NodeRecovery.scala:733`，持 HumanPermit 执行）；人可改选「继续等（我修目录）」。
+- 失败转人工：本就是转人工；人不可达 ⇒ 保持等待 + 提醒阶梯，**不再 60 秒直接终态**。
+- 测试设计：`cwdProbe` 三态注入正负控；「卡未答 ⇒ 节点仍 Running」负控；「点了失败 ⇒ failed 且带明确错误文本」。
+
+**A4 LoopGuard 对 depth > 0**
+- 触发证据：`LoopGuard.evaluate` 产出 `Freeze`/`Terminate`（`LoopGuard.scala:327`/`:330`）+ `depth > 0`。
+- 判官可判结果：`pass` / `act(rewind|inject|freeze|restart|cancel)` / `escalate_human`（`LoopJudgeLeg` 现有三种判词 + 扩 action 字段）。
+- 每种结果：`pass` ⇒ `Warn` + reminder（现状）；`act(rewind)` ⇒ 走既有护栏回滚 + 注入（`validateRewind` 原样）；`act(freeze)` ⇒ 冻结（子会话允许，持票）；`escalate` ⇒ 卡，**卡期间不冻结不终止**（现状 `Escalate ⇒ 保留原判` 被替换）。
+- 失败转人工：五种形态出卡（现状 fail-open 放行改掉）。
+- 测试设计：12-03 事故回放（主会话不冻结）；`depth>0` 与 `depth=0` 同一链的接线钉；负控「关闭全深度开关 ⇒ 恢复旧作用域」。
+
+**A5 重启预算 / 空烧重试耗尽**
+- 触发证据：`restartHistory` 同形重启计数（`:1346`）+ 重启后无新进展信号；空烧预算（`:1169`–`:1185`）。
+- 判官可判结果：`act(restart|freeze|cancel)` / `escalate_human`。
+- 每种结果：`act(restart)` ⇒ 显式清零同形计数再重启；`act(freeze)` ⇒ 冻结等人工；`escalate` ⇒ 卡（不再自动 `failed`，见 O-4）。
+- 失败转人工：出卡，会话保持当前状态（不自动 `freezeAndHold`、不自动 failed）。
+- 测试设计：形态计数纯函数单测（跨时间窗不再失算）+ 「第 3 次同形必出卡」接线测试 + 负控「有新进展 ⇒ 计数清零」。
+
+**A6 子代理原语（120s 活性窗 / 15 min 硬超时）**
+- 触发证据：`SubagentPrimitives.awaitResult` 段一超时（无首帧）；段二 15 min 到点（`SubagentPrimitives.scala:63`）。
+- 判官可判结果：`pass`（还在启，再等）/ `act(cancel)`（判子死）/ `escalate_human`。
+- 每种结果：`pass` ⇒ 延长一次活性窗（上限 2 次）；`act(cancel)` ⇒ Stop 子会话 + 结构化失败 `subagent-never-started`；`escalate` ⇒ 卡给父会话属主。
+- 失败转人工：出卡；**不**因为「回答慢」而把子代理掐掉。
+- 测试设计：虚拟时钟推进段一/段二；判官 stub 三态；负控「子会话有首帧 ⇒ 永不判子死」。
+
+**A7 单轮重试预算（`MaxTurnLlmCalls=4`，`fallback.scala:104`）**
+- 触发证据：一轮内 `TurnBudgetExceeded`。
+- 判官可判结果：`act(restart)`（换候选再来一轮）/ `act(freeze|cancel)` / `escalate_human`。
+- 每种结果：按 O-6 推荐 = **保留本轮失败**但**落一张卡**告知（人可以换模型再跑）。
+- 失败转人工：出卡（卡不阻塞本轮失败结论，属「门控式兜底」）。
+- 测试设计：预算耗尽路径测试 + 卡帧断言；负控「未触顶不落卡」。
+
+**A8 Loop 节点轮次帽（`NodeLoopRunner.scala:413`）**
+- 触发证据：`roundNum > maxRounds` 且 verify 连续 FAIL。
+- 判官可判结果：`act(restart)`（再给 K 轮）/ `act(freeze)`（暂停等人工）/ `escalate_human`。
+- 每种结果：`act(restart)` ⇒ 提高本轮帽再跑（记审计）；`act(freeze)` ⇒ 节点挂起不终态；`escalate` ⇒ 卡（按钮：再跑 K 轮 / 接受现有产出 / 终止节点）。
+- 失败转人工：出卡，节点保持 Running（不自动 `failNode`）。
+- 测试设计：`loopRound` 桩 + 「触帽不 failed」负控 + 卡按钮映射完整性断言。
+
+**A9 桥猝死 / 僵尸节点 / 恢复耗尽**
+- 触发证据：`settleStaleRunningNodes`（`NodeEngine.scala:441`，死会话 + 无在飞后台任务）、恢复闸门耗尽（`reportExhausted` → `NodeRecovery.failStuckRecovery`）。
+- 判官可判结果：僵尸腿 = 维持「只提醒」（09-23 已裁，合规）；恢复耗尽腿 = `act(freeze)` / `escalate_human`。
+- 每种结果：僵尸 ⇒ 只写 `dead-session-reaped` 事件 + 广播；恢复耗尽 ⇒ 持票终态化，或转人工。
+- 失败转人工：出卡。
+- 测试设计：僵尸腿回归钉（现状已绿，防回退）+ 恢复耗尽腿的正负控。
+
+**A10 SleepPollGuard**（定性：不属强杀，维持）
+- 触发证据：第 3 次前台长 `sleep`（`SleepPollGuard.scala`，冷却 30 min）。
+- 判官可判结果：不需要（它**不杀会话**，只拒绝这一条命令；拒绝是零损失、可立即重试）。
+- 每种结果：拒绝 + 文案说明（模型可改 `run_in_background`）。
+- 失败转人工：不适用。
+- 测试设计：回归钉（既有用例保持绿）+ 一条「拒绝不动会话状态」的断言。
+
+**A11 前台 no-progress ceiling / 300s 自动转后台**（定性：工具自身授权，维持）
+- 触发证据：单条前台命令 600s 无输出 / 300s 自动转后台。
+- 判官可判结果：不需要（判死权归工具授权，2026-08-30 裁定）。
+- 每种结果：转后台继续跑，不杀会话。
+- 失败转人工：不适用。
+- 测试设计：回归钉。
+
+**A12 分发器空闲拆除（4 h）**（定性：资源回收，维持，补一次提醒）
+- 触发证据：`DispatcherIdleWindowMs`（`Defaults.scala:750`）到点且任务到终态。
+- 判官可判结果：不需要；但建议拆除前发一次 `attention` 提醒（廉价，可立即见）。
+- 每种结果：拆除 → 记 `dispatcher-idle-expired`（`FlowMapEventLog`）。
+- 失败转人工：不适用。
+- 测试设计：回归钉 + 「拆除前有提醒行」断言。
+
+**表 A 的完整性声明**：A1–A12 里 **A1、A2、A4、A5、A6、A8、A9（恢复耗尽腿）** 需要许可证；**A3** 直接转人工；**A7** 门控式兜底；**A10、A11、A12** 维持纯规则并写明理由（它们不终止、不冻结、不毁在飞工作）。
+
 ## 7. 转人工卡写全（D6 / 问题 4）
 
 ### 7.1 卡弹给谁、怎么冒泡
