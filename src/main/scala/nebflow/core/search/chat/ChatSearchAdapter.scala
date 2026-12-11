@@ -299,12 +299,18 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
 
   end extractArchiveDocs
 
-  /** 归档段角色投影（含 origin 标记——前端据此区分「归档命中」与回放命中）。 */
+  /**
+   * 归档段角色投影（含 origin / replayable 标记——前端据此区分「归档命中」与回放
+   * 命中，并对归档命中直接展示原文而不走定位腿）。归档段按定义在回放窗口之外
+   * （`ts` 严格早于回放最早行），所以 `replayable` 恒 false；字段词汇与
+   * `RecallEngine.queryChatSearch` 的同类标记逐字一致（前端单一判据）。
+   */
   private def archiveExtra(role: String): String =
     io.circe.Json
       .obj(
         "role" -> io.circe.Json.fromString(role),
-        "origin" -> io.circe.Json.fromString("archive")
+        "origin" -> io.circe.Json.fromString("archive"),
+        "replayable" -> io.circe.Json.fromBoolean(false)
       )
       .noSpaces
 

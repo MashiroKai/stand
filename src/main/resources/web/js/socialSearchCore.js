@@ -247,6 +247,9 @@ export function buildBotMsgResultRow(bot, match, q, log = logEvent) {
         sessionId: sid,
         text: match.rawText || match.body,
         ts: Number(match.timestamp) || 0,
+        // 归档/不可回放命中不带定位腿（回放窗口无原位 ⇒ 必然失配）
+        origin: match.origin || '',
+        replayable: match.replayable !== false,
       });
     } catch {
       window.__showToast?.(t('mhsearch.jumpFail'), 'error');
@@ -286,6 +289,63 @@ async function fetchBotHistoryPage(sid, opts, signal) {
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json();
   return data && Array.isArray(data.messages) ? data : null;
+}
+
+/** 索引快路单 Bot 取数上限（服务端 clamp ≤200，与历史腿的 BOT_LATEST_LIMIT 同档）。 */
+const BOT_INDEX_LIMIT = 200;
+
+/**
+ * Bot 腿的**索引快路**（聊天检索统一批0，2026-12-11）：`GET /api/search/chat`
+ * 带 `sid` 谓词直查 FTS5 索引，命中直接来自该 Bot 会话的**全部历史**。
+ *
+ * 为什么换掉 `/history?latest=true&limit=200`（作者报障「消息页搜索很慢」）：
+ * 旧腿必须把最新 200 条正文整段拉到前端再做 `includes`，于是「慢」与「不全」
+ * 是同一个设计的两个面——越过 200 条的老消息永远搜不到，且每个 Bot 一次全量
+ * 传输。索引腿只回命中行（通常 0~几条），覆盖全部历史，请求体量小两三个数量级。
+ *
+ * 返回 `null` = 索引不可用/形状不合（503 未就绪、5xx、非 JSON、hits 缺失）——
+ * 调用方按既有**逐 Bot history 扫描**回落，行为与接入索引前逐字一致。
+ * @returns {Promise<{bot:any,matches:any[],hasOlder:boolean,viaIndex:boolean}|null>}
+ */
+async function scanBotSessionViaIndex(bot, q, signal) {
+  const sid = botSessionIdOf(bot);
+  if (!sid) return null;
+  const params = new URLSearchParams({
+    q, kinds: 'message', sid, limit: String(BOT_INDEX_LIMIT),
+  });
+  let resp;
+  try {
+    resp = await fetch(`/api/search/chat?${params.toString()}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+      signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+    return null; // 单 Bot 取数失败不拖垮全局 ⇒ 交回落腿
+  }
+  if (!resp.ok) return null;
+  let body = null;
+  try { body = await resp.json(); } catch { return null; }
+  if (!body || !Array.isArray(body.hits)) return null;
+  const matches = [];
+  for (const h of body.hits) {
+    if (!h || h.kind !== 'message' || h.sid !== sid) continue;
+    const extra = (h.extra && typeof h.extra === 'object') ? h.extra : {};
+    const text = typeof h.snippet === 'string' ? h.snippet : '';
+    if (!text) continue;
+    matches.push({
+      type: extra.role === 'user' ? 'user' : 'ai',
+      body: text,
+      rawText: text,
+      timestamp: Number(h.ts) || 0,
+      // 归档/不可回放标记原样透传（点击时的定位门，见 chatSearch#revealSessionMessage）。
+      origin: extra.origin || '',
+      replayable: extra.replayable !== false,
+    });
+  }
+  return { bot, matches, hasOlder: false, viaIndex: true };
 }
 
 async function scanBotSessionHistory(bot, q, signal, bounded) {
@@ -549,6 +609,19 @@ export function createSocialMessageSearch(host) {
       for (const conv of descHits) resultsHost.appendChild(buildDescHitRow(conv, log));
     }
 
+    // Bot 腿（批0：索引快路优先，2026-12-11）。同一次检索内一旦索引腿判不可用
+    // （503/形状不合/网络失败）就整轮回落逐 Bot history 扫描——不逐 Bot 重试一个
+    // 已知挂掉的端点（那正是「搜索很慢」的一半成因）。
+    let botIndexUsable = true;
+    const scanBotLeg = async (bot, bounded) => {
+      if (botIndexUsable) {
+        const viaIndex = await scanBotSessionViaIndex(bot, q, signal);
+        if (viaIndex) return viaIndex;
+        botIndexUsable = false;
+      }
+      return scanBotSessionHistory(bot, q, signal, bounded);
+    };
+
     if (host.boundedGateway && !fullScan) {
       const botScanPromise = wantBot && bots.length
         ? (async () => {
@@ -558,7 +631,7 @@ export function createSocialMessageSearch(host) {
               while (idx < bots.length) {
                 if (mySeq !== seq || signal.aborted) return;
                 const b = bots[idx++];
-                out.push(await scanBotSessionHistory(b, q, signal, true));
+                out.push(await scanBotLeg(b, true));
               }
             }));
             return out;
@@ -626,7 +699,7 @@ export function createSocialMessageSearch(host) {
           while (botCursor < bots.length) {
             if (mySeq !== seq || signal.aborted) return;
             const b = bots[botCursor++];
-            const res = await scanBotSessionHistory(b, q, signal, false);
+            const res = await scanBotLeg(b, false);
             if (mySeq !== seq || signal.aborted) return;
             if (res.matches.length) {
               total += paintBotResultGroup(res.bot, res.matches, q);

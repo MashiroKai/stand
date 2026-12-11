@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "change": "unified-chat-search",
+  "mappings": [
+    {
+      "requirement": "CS-REQ-001",
+      "scenario": "CS-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/socialSearchCore.js",
+        "src/main/resources/web/js/mobile/socialSearch.js",
+        "openspec/changes/unified-chat-search/proposal.md",
+        "openspec/changes/unified-chat-search/design.md",
+        "openspec/changes/unified-chat-search/tasks.md",
+        "openspec/changes/unified-chat-search/trace.json",
+        "openspec/changes/unified-chat-search/specs/chat-search/spec.md"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "② bot scope uses the index fast path with zero per-bot /history requests"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-001",
+      "scenario": "CS-SCN-002",
+      "implementation": [
+        "src/main/resources/web/js/socialSearchCore.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "② index 503 falls back to per-bot history scan and still lists hits"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-002",
+      "scenario": "CS-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateNormalizedAndArchiveMarkSpec.scala",
+          "name": "locateUiMessageIndex matches a whitespace-flattened index snippet against a multi-line message"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/session/HistorySidecarAndRecallP1Spec.scala",
+          "name": "locateUiMessageIndex finds middle, oldest, and missing messages accurately"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "① magnifier lands on the off-screen multi-line message and highlights it"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-003",
+      "scenario": "CS-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/RecallEngine.scala",
+        "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateNormalizedAndArchiveMarkSpec.scala",
+          "name": "RecallEngine queryChatSearch marks hits outside the .ui.json replay window as archive/unreplayable"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-003",
+      "scenario": "CS-SCN-005",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/socialSearchCore.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js",
+        "src/main/resources/web/css/modal.css"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit expands the readable original text in place"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit issues no locateHistoryAnchor request"
+        },
+        {
+          "path": "tests/history-search-anchor-and-degraded.spec.mjs",
+          "name": "archived hit takes no locateHistoryAnchor, walks no pages, and reports no failure"
+        }
+      ]
+    }
+  ]
+}

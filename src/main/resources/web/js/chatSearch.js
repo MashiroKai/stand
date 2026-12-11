@@ -2066,6 +2066,10 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
       // 压缩前归档段（adapter 的 origin='archive'）：回放窗口外的老消息，命中
       // 行照常出结果与排序，跳转退化为「归档提示」（见 jumpToResult 注释）。
       origin: (h.extra && h.extra.origin) || '',
+      // 回放可定位性（批0）：后端把 `.ui.json` 里没有原位的命中标成
+      // `replayable:false` —— 前端对这种行**不发起定位**，就地展开原文
+      // （见 revealArchivedResult）。缺字段 = 旧索引体 = 照旧可定位。
+      replayable: !(h.extra && h.extra.replayable === false),
       attachments: [],
     });
   }
@@ -2518,6 +2522,11 @@ function wrapItem(s, viewIdx) {
     content: m.content || '',
     ts: m.ts,
     ord: m.ord,
+    // 批0：行级标记必须随包装体走——wrapItem 是点击载荷的唯一构造点，漏一个字段
+    // 就等于把它从点击路径上抹掉（旧代码 `res.origin==='archive'` 的三元一直读不到
+    // 值，正是这个白名单漏项造成的）。
+    origin: m.origin || '',
+    replayable: m.replayable !== false,
     attachments: m.attachments || [],
     key: `${s.id}:${m.ord}`,
   };
@@ -2876,12 +2885,17 @@ function resultElement(r) {
         ? escapeHtml(t('search.typeAgent'))
         : escapeHtml(t('search.typeAi'));
   const time = r.ts ? formatTime(r.ts) : '';
+  // 归档/不可回放命中（批0）：行头挂「归档」标识，点击就地展开原文而不是跳转。
+  const archived = r.replayable === false || r.origin === 'archive';
+  const archivedBadge = archived
+    ? `<span class="search-result-archived-badge">${escapeHtml(t('search.archivedBadge'))}</span>`
+    : '';
   const attTypes = (r.attachments || []).map(a => a.type).filter(Boolean).join(' ');
   const tpl = document.createElement('template');
-  tpl.innerHTML = `<div class="search-result" id="sr-${escapeHtml(r.key)}" data-key="${escapeHtml(r.key)}" data-ts="${r.ts}" data-kind="${escapeHtml(r.kind)}" data-attachments="${escapeHtml(attTypes)}" data-artifact="${artifact}" role="option" aria-selected="false" tabindex="-1">
+  tpl.innerHTML = `<div class="search-result" id="sr-${escapeHtml(r.key)}" data-key="${escapeHtml(r.key)}" data-ts="${r.ts}" data-kind="${escapeHtml(r.kind)}" data-attachments="${escapeHtml(attTypes)}" data-artifact="${artifact}" data-archived="${archived ? '1' : ''}" role="option" aria-selected="false" tabindex="-1">
     <div class="search-result-head">
       <span class="search-result-session">${escapeHtml(r.sessionName)}</span>
-      <span class="search-result-type type-${escapeHtml(r.kind)}">${typeBadge}</span>
+      <span class="search-result-type type-${escapeHtml(r.kind)}">${typeBadge}</span>${archivedBadge}
       <span class="search-result-time">${escapeHtml(time)}</span>
     </div>
     <div class="search-result-preview">${highlightPreview(r.text, kw)}</div>
@@ -3424,7 +3438,51 @@ function activateResult(res) {
     openPopArtifact(art.filePath, art.title);
     return;
   }
+  // 归档/不可回放命中（批0）：回放窗口里根本没有它的原位，走定位腿必然失配并弹
+  // 「未能在会话中定位该消息」——那正是作者报障。改成**就地展开可读原文**，
+  // 面板不关（原文要看得见），提示降为信息级。
+  if (isUnreplayableHit(res)) {
+    revealArchivedResult(res);
+    return;
+  }
   jumpToResult(res);
+}
+
+/**
+ * 该命中在回放面（`.ui.json`）里有没有原位。
+ * 判据单一：后端标记 `replayable:false`（含压缩前归档段的 `origin:'archive'`）⇒ 没有。
+ * @param {any} res 结果行
+ */
+function isUnreplayableHit(res) {
+  return !!res && (res.replayable === false || res.origin === 'archive');
+}
+
+/**
+ * 归档/不可回放命中的落地：把该行展开成「完整可读原文」块（索引里存的就是
+ * 压平后的全文片段），再次点击收起；配一条信息级提示说明为什么没跳。
+ * @param {any} res 结果行
+ */
+function revealArchivedResult(res) {
+  const host = searchResultsEl;
+  const rows = host ? [...host.querySelectorAll('.search-result')] : [];
+  const el = rows.find((r) => /** @type {HTMLElement} */ (r).dataset.key === res.key) || null;
+  if (!el) {
+    window.__showToast?.(t('search.jumpArchived'), 'info');
+    return;
+  }
+  const existing = el.querySelector('.search-result-archived-body');
+  if (existing) {
+    el.classList.remove('is-expanded');
+    existing.remove();
+    return;
+  }
+  const body = document.createElement('div');
+  body.className = 'search-result-archived-body';
+  // 原文逐字展示（不压平、不再截断）——用户拿到的就是索引里那份可读文本。
+  body.textContent = res.text || '';
+  el.appendChild(body);
+  el.classList.add('is-archived', 'is-expanded');
+  window.__showToast?.(t('search.jumpArchived'), 'info');
 }
 
 // ── Jump to message（弹窗退场批①：考古回退 21fab56d5 口径 + msgQuote 滚动纪律）──
@@ -3502,10 +3560,18 @@ async function jumpToConvResult(res) {
 
 /**
  * 在主会话/Bot 会话窗口内定位并高亮一条已切换到该会话的消息（供 socialSearchCore 跳转复用）。
- * @param {{ sessionId: string, text?: string, ts?: number }} opts
+ *
+ * 归档/不可回放命中（批0）：`replayable:false` 或 `origin:'archive'` ⇒ 回放窗口里
+ * 没有原位，定位腿必然失配 ⇒ **不发** locateHistoryAnchor，改为信息级归档提示
+ * （结果行本身已经展示可读原文）。
+ * @param {{ sessionId: string, text?: string, ts?: number, origin?: string, replayable?: boolean }} opts
  */
-export function revealSessionMessage({ sessionId, text = '', ts = 0 }) {
+export function revealSessionMessage({ sessionId, text = '', ts = 0, origin = '', replayable = true }) {
   if (!sessionId) return;
+  if (replayable === false || origin === 'archive') {
+    window.__showToast?.(t('search.jumpArchived'), 'info');
+    return;
+  }
   scrollToMessage(
     { sessionId, kind: 'message', text: String(text || ''), ts: Number(ts) || 0 },
     { pages: 0, start: Date.now(), settleTicks: 0 }
@@ -3642,7 +3708,7 @@ function scrollToMessage(res, st) {
       if (detail.found === false && !detail.error) {
         st.done = true;
         (/** @type {any} */ (window)).__showToast?.(
-          t(res.origin === 'archive' ? 'search.jumpArchived' : 'search.jumpFailed'), 'error');
+          t('search.jumpFailed'), 'error');
         return;
       }
       st.anchorFallback = true;
@@ -3678,13 +3744,13 @@ function scrollToMessage(res, st) {
     if (++st.settleTicks > 4) {
       st.done = true;
       (/** @type {any} */ (window)).__showToast?.(
-        t(res.origin === 'archive' ? 'search.jumpArchived' : 'search.jumpFailed'), 'error');
+        t('search.jumpFailed'), 'error');
       return;
     }
   } else if (expired) {
     st.done = true;
     (/** @type {any} */ (window)).__showToast?.(
-      t(res.origin === 'archive' ? 'search.jumpArchived' : 'search.jumpFailed'), 'error');
+      t('search.jumpFailed'), 'error');
     return;
   }
   setTimeout(() => scrollToMessage(res, st), JUMP_TICK_MS);
