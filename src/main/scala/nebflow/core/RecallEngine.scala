@@ -3,6 +3,7 @@ package nebflow.core
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.search.SearchIndexService
+import nebflow.shared.ChatMessageIdentity
 import nebflow.shared.SessionScope
 
 import java.security.MessageDigest
@@ -1287,7 +1288,18 @@ object RecallEngine:
         val text = rs.getString("text")
         val stableId = sha256Hex(s"msg:$rSid:$id")
         val uiRole = if role == "assistant" then "ai" else role
-        val extra = Json.obj("role" -> Json.fromString(uiRole), "origin" -> Json.fromString("memory-db")).noSpaces
+        // 命中身份与完整原文（聊天检索统一批1）：`mid` 是**可定位的**消息身份
+        // （与回放面/DOM 同配方，见 ChatMessageIdentity），`full` 是未压平的原文——
+        // 定位腿判 found=false 时前端就地展开它，绝不弹「未能定位」失败 toast
+        // （批0 的 `replayable` 预判已撤回：那份判定归定位腿，不归搜索腿）。
+        val extra = Json
+          .obj(
+            "role" -> Json.fromString(uiRole),
+            "origin" -> Json.fromString("memory-db"),
+            "mid" -> Json.fromString(ChatMessageIdentity.mid(ts, role, text))
+          )
+          .deepMerge(SearchIndexService.fullTextFields(text))
+          .noSpaces
         (
           SearchIndexService.Hit(
             sid = rSid,

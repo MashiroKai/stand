@@ -1046,6 +1046,22 @@ body:not(.mobile-layer) #settings-modal #settings-content {
   overflow-y: auto;
 }
 
+/* 消息页 Bot 行的同款「完整原文」摊开块（聊天检索统一批1）：语义与
+   .search-result-archived-body 逐条一致，只是宿主不是搜索面板的结果行。 */
+.mh-sr-archived-body {
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-left: 2px solid rgba(127, 127, 127, 0.4);
+  border-radius: var(--ds-radius-badge);
+  background: rgba(127, 127, 127, 0.08);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.6;
+  color: var(--color-frame-text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
 /* Group header — session name + hit count (scope=all only).
    Reuses .search-result-session for the name (600/12px, ellipsis). */
 .search-group-header {

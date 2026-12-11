@@ -63,3 +63,50 @@ by itself be treated as proof that a hit is unreplayable.
 - **WHEN** a result row marked non-replayable is activated
 - **THEN** no locate request is sent, no failure notice appears, the row is tagged as archived and expands the
   stored readable text, and an informational archive notice is shown.
+
+### Requirement: [CS-REQ-004] Index hits carry a replay-side message identity, and locating tolerates timestamp skew
+
+Indexed chat hits SHALL carry the message identity `mid = "<ts>:<role>:<fingerprint>"`
+(`fingerprint = fnv1a64(normalize(text))`, `normalize` = keep `\p{L}`/`\p{Nd}` only, then lowercase), and the
+client SHALL send that identity on `locateHistoryAnchor`. The server SHALL match the exact `mid` first and,
+failing that, MUST accept a row of the same role whose fingerprint is equal and whose own timestamp differs by
+no more than 2000 ms, answering with that replay-side row's canonical `mid`. Both the Scala and the browser
+implementation SHALL compute the same `mid` for the same text (shared test vectors), and a hit whose
+identity differs from the replay row only by such a skew MUST still be located and highlighted. A hit whose
+body was rewritten after indexing (fingerprint mismatch, no equal-`mid` row) SHALL resolve to "not found"
+rather than being forced onto a neighbouring row.
+
+#### Scenario: [CS-SCN-006] A 3 ms-skewed hit is located through the tolerance leg
+
+- **WHEN** an index hit's `mid` carries a timestamp 1–5 ms away from the replay row's own timestamp and the
+  role and body fingerprint match
+- **THEN** `locateHistoryAnchor` answers `found` with the replay row's canonical `mid`, the client adopts that
+  canonical identity, and the row is highlighted with no failure notice.
+
+#### Scenario: [CS-SCN-007] A rewritten body resolves to not-found, not to a neighbour
+
+- **WHEN** the hit's fingerprint matches no row of the same role (body rewritten after indexing)
+- **THEN** the locate answer is `found:false`, and the client does not highlight an unrelated row.
+
+### Requirement: [CS-REQ-005] An unreplayable outcome expands the full original in place, never a failure toast
+
+When the locate leg reports an unreplayable hit (server `found:false`, or the locate budget elapses), the client
+SHALL keep the search panel open, expand that result row into the stored original text in place, and show at
+most an informational notice. It MUST NOT show the "could not locate the message in the session" failure notice.
+The expanded text SHALL be the uncapped original (`extra.full`, produced by the index query) and MUST fall back
+to the hit text only when that field is absent; the expanded body is model state (re-rendering the result list
+restores it) so a row re-render between the click and the paint cannot lose the expansion.
+
+#### Scenario: [CS-SCN-008] Unreplayable outcome expands the full original with the panel still open
+
+- **WHEN** a hit is judged unreplayable by the locate leg
+- **THEN** the search panel stays open, the row shows `extra.full` (strictly more than the flattened snippet),
+  and no failure notice appears in either the desktop or the mobile notice surface.
+
+#### Scenario: [CS-SCN-009] The archive marker stays where it is constructed
+
+- **WHEN** a hit is produced by the pre-compaction archive segment (whose rows are constructed strictly older
+  than the replay window's earliest row)
+- **THEN** it keeps `origin:"archive"` / `replayable:false` and takes the in-place expansion leg, while hits
+  from the production path (`RecallEngine` / `memory.db`) carry no such marker and are judged only by the locate
+  leg — the marker is never re-derived from `<sid>.ui.json` membership.

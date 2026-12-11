@@ -16,11 +16,38 @@
 - [x] 同步删除 `LocateNormalizedAndArchiveMarkSpec` 的 archive-mark 用例（保留归一化定位腿）；本文件与 `design.md` 标注「归档/不可回放判定改由批1 以 `locateHistoryAnchor` 为唯一真源重做」。
 - [x] **保留**：`SessionStore.normalizeForMatch` 归一化定位、`socialSearchCore.js` Bot 腿索引快路与整轮回落、前端 `chatSearch.js` 对显式 `replayable:false` / `origin:"archive"` 命中的处理（`ChatSearchAdapter` 兜底仍产出该字段）。
 
-## 批1（归档判定重做 + 索引与回放窗口一致性，未开始）
+## 批1（归档判定重做 + 身份锚 + 失败面收敛，本 diff 已落地）
 
-- [ ] 以 `locateHistoryAnchor` 的实际定位结果为唯一真源产出归档/不可回放标记（替代批0 已撤回的 `ReplayProbe` 文件成员判据），字段词汇与前端处置不变。
-- [ ] `sessions` 表增加回放水位列（或等价物）并在 upsert 时落库，供批量筛选，附迁移与旧库兼容路径。
-- [ ] `RecallEngine` 同步清理回放面已不存在的索引行（或明确记录「只增不删」的检索语义并据此调整 total）。
+作者令 2026-12-12（批1 指令更正）：定位腿为**生产路径**唯一真源；`ChatSearchAdapter` 归档段
+的标记**保留不动**（其命中按「时间戳早于回放最早行」构造，天然在回放窗口外，标记成立）。
+
+- [x] 消息身份 `mid` 双端单点配方：`nebflow.shared.ChatMessageIdentity`（Scala）与
+  `web/js/messageIdentity.js`（浏览器）逐字节互逆，共享测试向量
+  （`ChatMessageIdentitySpec` / `tests/message-identity.test.mjs`）。
+- [x] 索引命中携带身份与完整原文：`SearchIndexService.fullTextFields`、`ChatSearchAdapter.roleExtraFor`、
+  `RecallEngine` 命中 `extra` 补 `mid`/`full`/`fullCapped`（归档段同补，标记不变）。
+- [x] 定位腿按身份定位：`SessionStore.locateUiMessageIndexByMid`（精确 `mid` → 角色+指纹+≤2000ms 容差，
+  回传回放面 canonical `mid`）、`handleLocateHistoryAnchor` 优先身份腿；`LocateByMidSpec` 钉住
+  3ms 落戳差可定位、改写正文（幽灵）返 `None`、tool 行不参与、容差有界。
+- [x] 前端唯一跳转腿 `revealLocator`：先定位后导航，服务端回传的 canonical `mid` 被采纳；
+  `jumpToResult` / Bot 行 / 会话内定位三条旧腿全部收口到它（禁各写一套）。
+- [x] 失败面收敛（批1 作者报障：不可回放时弹「未能在会话中定位该消息」）：定位判定失败 ⇒
+  面板不关、就地摊开 `extra.full` 完整原文（`.search-result-archived-body`）+ 信息级提示；
+  **展开态进模型**（`archivedExpanded`，重绘自动恢复）——这是批0 归档腿 `expanded=null`
+  偶发（4 次 1 次）的根因（点击与 `data-key` 直查之间存在重绘窗口），已根治。
+- [x] `wrapItem` 白名单补齐 `mid`/`full`/`fullCapped`（点击载荷唯一构造点；漏字段 = 定位腿收不到
+  身份、摊开的是压平片段）。该缺陷由新增 E2E `chat-search-unified-b1.spec.mjs` ① 实测捕获后修复。
+- [x] 验收：`chat-search-unified-b1.spec.mjs`（3ms 容差定位 / 幽灵命中就地摊开完整原文，7 项全绿）、
+  `chat-search-unified-b0.spec.mjs` 连跑 5 次逐次汇报、`search-full-paging.spec.mjs` 8 项全绿、
+  Scala 单测 + `scalafmtCheckAll`、`npm run build` 与静态门禁。
+- [x] 顺带修正 6 条与批1 无关但已失效的 `search-full-paging` 夹具（`SEARCH_PAGE` 25、cursor 续取 +
+  `indexGeneration` 形状、手机层首页改为 messages 后的入口、browse 预取与关键词腿的区分）。
+
+### 批1 未做（诚实清单）
+
+- [ ] `sessions` 表回放水位列（`ui_first_ts`）与批量筛选：本批改用「按下标定位时实测」，
+  未加列（列只用于**批量**预判，属批2 检索面统一的性能项）。
+- [ ] `RecallEngine` 清理回放面已不存在的索引行：语义仍是「只增不删」，本批不改 schema/删除路径。
 
 ## 批2（统一检索面，未开始）
 

@@ -21,6 +21,8 @@
 // 搜索，与此无关）。
 
 import { t } from './i18n.js';
+// 消息身份（批1）：扫描腿也要带 mid/full，与索引腿同形（点击腿只有一条）。
+import { midOfCarrier } from './messageIdentity.js';
 import * as api from './friendsApi.js';
 import { authHeaders } from './flowHelpers.js';
 import { botEnabled } from './featureFlags.js';
@@ -243,19 +245,47 @@ export function buildBotMsgResultRow(bot, match, q, log = logEvent) {
     try {
       openBotSession(bot);
       const { revealSessionMessage } = await import('./chatSearch.js');
-      revealSessionMessage({
+      const outcome = await revealSessionMessage({
         sessionId: sid,
         text: match.rawText || match.body,
         ts: Number(match.timestamp) || 0,
+        role: match.type === 'user' ? 'user' : 'assistant',
+        mid: match.mid || '',
+        full: match.full || '',
         // 归档/不可回放命中不带定位腿（回放窗口无原位 ⇒ 必然失配）
         origin: match.origin || '',
         replayable: match.replayable !== false,
       });
+      // 定位腿判定不可回放（或服务端没找到）⇒ 就地摊开**完整原文**，绝不弹失败 toast。
+      if (!outcome || outcome.ok !== true) showArchivedTextUnderRow(row, match);
     } catch {
       window.__showToast?.(t('mhsearch.jumpFail'), 'error');
     }
   });
   return row;
+}
+
+/**
+ * 消息页 Bot 行下方摊开完整原文（批1 的「不可回放」落地形态）。
+ *
+ * 与搜索面板的 `.search-result-archived-body` 同语义：摊开的是命中携带的**完整
+ * 原文**（`full`，未压平；缺字段才退回落窗体），不是 `trim(text,100)` 的 snippet。
+ * 再次点击收起（幂等切换，不追加第二份）。
+ * @param {HTMLElement} row 命中的 Bot 结果行
+ * @param {any} match 命中对象（含 `full` / `body`）
+ */
+function showArchivedTextUnderRow(row, match) {
+  const existing = row.nextElementSibling;
+  if (existing && existing.classList && existing.classList.contains('mh-sr-archived-body')) {
+    existing.remove();
+    return;
+  }
+  const body = document.createElement('div');
+  body.className = 'mh-sr-archived-body';
+  body.textContent = (match && typeof match.full === 'string' && match.full.length)
+    ? match.full
+    : ((match && match.body) || '');
+  row.insertAdjacentElement('afterend', body);
 }
 
 function extractBotMessageBody(m) {
@@ -267,7 +297,13 @@ function extractBotMessageBody(m) {
     : '';
   const body = [rawText, thinking, attNames].filter(Boolean).join('\n');
   if (!body) return null;
-  return { type: m.type, body, rawText: rawText || body, timestamp: m.timestamp || 0 };
+  return {
+    type: m.type, body, rawText: rawText || body, timestamp: m.timestamp || 0,
+    // 扫描腿同样带身份与完整原文（批1）：与索引腿同形，点击腿只是一条。
+    mid: midOfCarrier(m) || '',
+    full: rawText || body,
+    fullCapped: false,
+  };
 }
 
 async function fetchBotHistoryPage(sid, opts, signal) {

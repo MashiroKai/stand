@@ -68,6 +68,14 @@ object SessionStore:
       extends RuntimeException(s"History read unconfirmed for $sessionId: $reason")
 
   /**
+   * **时间戳容差**（ms）：LLM 侧历史行与回放面同一条消息的时间戳实测可差
+   * 1~5ms（两侧各自取时/序列化），`mid` 里带 ts ⇒ 逐字节相等只覆盖「两侧同源」的
+   * 情形。此容差只用于 `mid` 的**降级段**（角色 + 正文指纹相同、ts 最接近者），
+   * 不用于指纹本身：指纹仍必须逐字节相等。见 [[SessionStore.locateUiMessageIndexByMid]]。
+   */
+  val MidTsToleranceMs: Long = 2000L
+
+  /**
    * Max chars of a tool's `content` field to persist in `.ui.json` (the frontend
    * rendering history). Aligned with `Defaults.DefaultMaxResultSizeChars`. Tool
    * content with a card marker (`___*_HTML___` / `___*_JSON___`) is NEVER
@@ -3246,6 +3254,51 @@ class SessionStore(
         idx.map(i => (i, total))
       }
       .handleErrorWith(_ => IO.pure(None))
+
+  /**
+   * 以消息身份 `mid` 定位（聊天检索统一批1，2026-12-12）。
+   *
+   * 与 [[locateUiMessageIndex]] 的分工：那条腿以「压平文本前缀」为锚（批0 的兼容面，
+   * 索引 snippet 的产物）；本腿以 [[nebflow.shared.ChatMessageIdentity]] 为锚——
+   * `mid` 是**可从同一真源两侧独立算出**的身份，不再需要「截 80 字 + 归一化包含」。
+   *
+   * 三段匹配（从严到宽，命中即返回）：
+   *   1. `mid` 完全相等（两侧 ts 同源）；
+   *   2. 角色 + 正文指纹相等、且 |Δts| ≤ [[MidTsToleranceMs]] 里Δts 最小者
+   *      （LLM 侧与 UI 侧取时差 1~5ms 的实测场景）；
+   *   3. 无。
+   *
+   * 返回 `(index, total, canonicalMid)`：`canonicalMid` 是**回放面这一行自己**的
+   * `mid`（可能因降级段而与入参不同），前端据此在 `data-mid` 上直查高亮——这正是
+   * 「入参 mid 与 DOM 逐字节不同（ts 差几毫秒）仍要定位并高亮」的实现方式。
+   */
+  def locateUiMessageIndexByMid(sessionId: String, mid: String): IO[Option[(Int, Int, String)]] =
+    ChatMessageIdentity.split(mid) match
+      case None => IO.pure(None)
+      case Some((targetTs, targetRole, targetFp)) =>
+        loadHistoryMessagesStrict(sessionId)
+          .map { all =>
+            val total = all.size
+            var exact = -1
+            var best = -1
+            var bestDelta = Long.MaxValue
+            var i = 0
+            while i < total do
+              ChatMessageIdentity.partsOf(all(i)).foreach { case (mTs, mRole, mText) =>
+                if mRole == targetRole && ChatMessageIdentity.fingerprint(mText) == targetFp then
+                  if mTs == targetTs && exact < 0 then exact = i
+                  else
+                    val delta = math.abs(mTs - targetTs)
+                    if delta <= SessionStore.MidTsToleranceMs && delta < bestDelta then
+                      best = i
+                      bestDelta = delta
+              }
+              i += 1
+            val idx = if exact >= 0 then exact else best
+            if idx < 0 then None
+            else ChatMessageIdentity.midOf(all(idx)).map(m => (idx, total, m))
+          }
+          .handleErrorWith(_ => IO.pure(None))
 
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand

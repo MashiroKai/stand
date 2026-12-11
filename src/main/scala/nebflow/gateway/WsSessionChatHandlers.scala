@@ -2306,11 +2306,28 @@ private[gateway] object WsSessionChatHandlers:
     val ts = c.downField("ts").as[Option[Long]].getOrElse(None).filter(_ > 0L)
     val role = c.downField("role").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
     val textPrefix = c.downField("textPrefix").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
+    val mid = c.downField("mid").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
     val currentOffset = c.downField("currentOffset").as[Option[Int]].getOrElse(None)
     if sessionId.isEmpty then IO.unit
     else
-      sharedResources.sessionStore
-        .locateUiMessageIndex(sessionId, ts, role, textPrefix)
+      // 定位腿（聊天检索统一批1）：`mid` 是**唯一真源**的锚（消息身份，可从两侧
+      // 独立算出），先按它定位；未命中或旧客户端没带 mid 时才回落批0 的
+      // textPrefix 兼容腿。两条腿产出同一形状，只是 `mid` 回传有无。
+      val located: IO[Option[(Int, Int, Option[String])]] =
+        mid match
+          case Some(m) =>
+            sharedResources.sessionStore
+              .locateUiMessageIndexByMid(sessionId, m)
+              .map(_.map((idx, total, canonical) => (idx, total, Some(canonical))))
+          case None => IO.pure(None)
+      located
+        .flatMap {
+          case Some(found) => IO.pure(Some(found))
+          case None =>
+            sharedResources.sessionStore
+              .locateUiMessageIndex(sessionId, ts, role, textPrefix)
+              .map(_.map((idx, total) => (idx, total, Option.empty[String])))
+        }
         .flatMap {
           case None =>
             wsSend(
@@ -2322,7 +2339,7 @@ private[gateway] object WsSessionChatHandlers:
                 )
                 .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
             )
-          case Some((idx, total)) =>
+          case Some((idx, total, canonicalMid)) =>
             val (targetBefore, targetLimit, replaceMode) = currentOffset match
               case Some(curOff) if idx < curOff && (curOff - math.max(0, idx - 10)) <= MaxHistoryPage =>
                 val startIdx = math.max(0, idx - 10)
@@ -2352,6 +2369,7 @@ private[gateway] object WsSessionChatHandlers:
                     "replace" -> replaceMode.asJson,
                     "page" -> pageFrame
                   )
+                  .deepMerge(canonicalMid.fold(Json.obj())(m => Json.obj("mid" -> m.asJson)))
                   .deepMerge(requestId.fold(Json.obj())(rid => Json.obj("requestId" -> rid.asJson)))
               )
             }

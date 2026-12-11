@@ -39,7 +39,11 @@ const MIME = {
 
 const SID = 'paging-root-session';
 const TOTAL = 520;             // 命中总数（= 服务端 total）
-const PAGE = 50;               // 前端首屏/每页条数（chatSearch SEARCH_PAGE）
+// 每页条数 = 前端真实 SEARCH_PAGE。
+// ⚠ 2026-12-03 7c8f2c99a（检索轻量化批）把 chatSearch.js 的 SEARCH_PAGE 从 50 改成
+// 25，本 spec 写于 2026-11-07 时仍是 50 ⇒「首屏 50 条 / offset +50」两条判据过期。
+// 现按 25 判（判据本身不动：仍要求逐段前进、不跳页、能翻到最早一条）。
+const PAGE = 25;               // 前端首屏/每页条数（chatSearch SEARCH_PAGE）
 const EARLIEST_KEY = `${SID}:1`;
 
 // ── 真数据模式（SEARCH_REAL_API=1）──────────────────────────────────────────
@@ -68,11 +72,16 @@ const HITS = Array.from({ length: TOTAL }, (_, i) => {
   };
 });
 
-/** 路由侧读数：前端实际发出的 offset 序列（判据 ② 的证据面）。 */
+/** 路由侧读数：前端实际发出的 **检索** 页 offset 序列（判据 ② 的证据面）。
+ *  只记带 q 的请求——搜索面打开时 chatSearch 会先跑一次 browse 流（q= 空、
+ *  索引页 limit 25，2026-12-05 之后手机/桌面都有），它不是「检索一页」。 */
 let offsets = [];
+/** 路由侧读数：出现过的 q 值（输入去抖是否真的落到检索腿的证据面）。 */
+let reqQs = [];
 
 async function bootApp(page) {
   offsets = [];
+  reqQs = [];
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
@@ -88,9 +97,18 @@ async function bootApp(page) {
       });
     }
     if (p === '/api/search/chat') {
-      const offset = Number(url.searchParams.get('offset') || 0);
+      // ⚠ 续取契约已改为 **cursor** 分页（chatSearch.js#indexPageUrl 只发 cursor，
+      // 不发 offset），且服务端应答必须带 `indexGeneration`——chatSearch.js 的形状
+      // 把关（2026-11-16 1bd3c54b0 引入）拒收缺该字段的 200 体并回落旧全扫。
+      // 本 spec 写于 2026-11-07，两处都过期，导致「0 条结果 · 旧版服务」而非索引腿。
+      // 现按现契约模拟：cursor = `c<offset>`（本桩自己签发的形状），并回 nextCursor。
+      const rawCursor = url.searchParams.get('cursor') || '';
+      const offset = Number(rawCursor.replace(/^c/, '') || 0);
       const limit = Number(url.searchParams.get('limit') || PAGE);
-      offsets.push(offset);
+      const q = url.searchParams.get('q') || '';
+      reqQs.push(q);
+      await page.evaluate((list) => { window.__pagingQs = list; }, reqQs);
+      if (q) offsets.push(offset);
       if (REAL) {
         // 真数据腿：直连本机网关（真索引/真 total），只把 Authorization 补上。
         const qs = url.search || '';
@@ -104,12 +122,15 @@ async function bootApp(page) {
           headers: { 'Access-Control-Allow-Origin': '*' },
         });
       }
+      const next = offset + limit < TOTAL ? `c${offset + limit}` : null;
       return route.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({
           hits: HITS.slice(offset, offset + limit),
           total: TOTAL,
           degraded: false,
+          indexGeneration: 'gen-e2e',
+          nextCursor: next,
         }),
       });
     }
@@ -174,9 +195,67 @@ async function bootApp(page) {
   await page.waitForTimeout(300);
 }
 
+/**
+ * 打开搜索面。手机层必须先进**聊天页**：12-08 d3b4044f7 把默认首页改成 'messages'
+ * 后，聊天页 chrome 的搜索键被消息页的 `.mh-search-input` 盖住（本 spec 写于
+ * 2026-11-07 时首页是 'chat'，直接点 `[data-chrome="search"]` 会被 Playwright 判
+ * 「元素被遮挡」而 180s 超时）⇒ 用例过期，先行导航到聊天页再点，判据不变。
+ */
+async function enterSearch(page, mobile) {
+  if (mobile) {
+    await page.evaluate(async () => {
+      const m = await import('/js/mobile/navController.js');
+      if (!m.navState().stack.includes('chat')) m.navigateTo('chat');
+    });
+    await page.waitForTimeout(200);
+    await page.locator('[data-chrome="search"]').click();
+    // 搜索页是异步挂载进页面体的：挂载完成前输入框的 input 事件会丢（页面
+    // open 时还会清空输入并自己跑一次 browse 检索）⇒ 必须先等挂载完成。
+    // 判据同 tests/mobile-search-and-session-more.spec.mjs#openSearchPage。
+    await page.waitForFunction(() => {
+      const md = document.getElementById('search-modal');
+      return !!md && md.closest('.mobile-page-body') && md.getBoundingClientRect().width > 200;
+    }, null, { timeout: 15000 });
+    return;
+  }
+  await page.locator('#search-btn').click();
+}
+
+/** 输入关键词并确认它真的落到了检索腿（去抖/挂载清空都可能吞掉一次 input）。 */
+async function enterKeyword(page, kw = '检索') {
+  await page.waitForTimeout(400);
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate((v) => {
+      const el = document.getElementById('search-keyword');
+      if (!el) return;
+      el.focus();
+      if (el.value !== v) el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, kw);
+    try {
+      await page.waitForFunction((v) => window.__pagingQs && window.__pagingQs.includes(v),
+        kw, { timeout: 2500 });
+      return;
+    } catch { /* 重投一次 */ }
+  }
+}
+
+/** 投一次关键词 input（不重试）：供「路由已接管关键词腿」的用例使用 ——
+ *  那种局面下 bootApp 的桩不再落 __pagingQs，落地证据要由用例自己的计数给。 */
+async function dispatchKeyword(page, kw = '检索') {
+  await page.waitForTimeout(300);
+  await page.evaluate((v) => {
+    const el = document.getElementById('search-keyword');
+    if (!el) return;
+    el.focus();
+    el.value = v;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, kw);
+}
+
 /** 跑一次「输入关键词 → 首屏」，返回状态行文本与首屏行数。 */
 async function openAndSearch(page) {
-  await page.locator('#search-keyword').fill('检索');
+  await enterKeyword(page);
   await page.waitForFunction(
     () => document.querySelectorAll('#search-results .search-result').length > 0,
     null, { timeout: 15000 });
@@ -230,7 +309,7 @@ test.describe('手机 375×812', () => {
     const errors = watchErrors(page);
     await bootApp(page);
     // 手机层：聊天根 chrome 搜索键 → 搜索页（面收编进页面体）。
-    await page.locator('[data-chrome="search"]').click();
+    await enterSearch(page, true);
     await expect(page.locator('#search-overlay')).toHaveClass(/on/);
     await expect(page.locator('#search-modal')).toBeVisible();
 
@@ -307,15 +386,20 @@ for (const mobile of [true, false]) {
     test('hung index ends in retryable error; retry succeeds', async ({ page }) => {
       test.setTimeout(45000);
       await bootApp(page);
-      await page.locator(mobile ? '[data-chrome="search"]' : '#search-btn').click();
+      await enterSearch(page, mobile);
       let calls = 0;
       await page.route('**/api/search/chat?**', async route => {
+        // 开面时的 browse 预取（q=）不是本次判据的对象 ⇒ 交回 bootApp 的桩，
+        // 否则它会占掉 calls===1 的「永不完成」名额（旧写法正是这样把关键词腿
+        // 放过去、状态行落成「0 条结果」而不是「搜索超时」）。
+        if (!new URL(route.request().url()).searchParams.get('q')) return route.fallback();
         calls++;
         if (calls === 1) return; // deliberately never complete the intercepted request
         await route.fulfill({ status: 200, contentType: 'application/json',
-          body: JSON.stringify({ hits: [], total: 0, degraded: false }) });
+          body: JSON.stringify({ hits: [], total: 0, degraded: false, indexGeneration: 'gen-e2e' }) });
       });
-      await page.locator('#search-keyword').fill('检索');
+      await dispatchKeyword(page);
+      await expect.poll(() => calls, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
       await expect(page.locator('#search-status')).toContainText('正在搜索');
       await expect(page.locator('#search-status')).toContainText('搜索超时', { timeout: 20000 });
       await expect(page.locator('#search-results')).not.toHaveAttribute('data-loading', 'true');
@@ -327,7 +411,7 @@ for (const mobile of [true, false]) {
     test('late non-cooperative index response cannot overwrite timeout', async ({ page }) => {
       test.setTimeout(45000);
       await bootApp(page);
-      await page.locator(mobile ? '[data-chrome="search"]' : '#search-btn').click();
+      await enterSearch(page, mobile);
       await page.evaluate(() => {
         const original = window.fetch;
         window.fetch = (input, options) => {
@@ -336,6 +420,7 @@ for (const mobile of [true, false]) {
               window.__releaseLateSearch = () => resolve(new Response(JSON.stringify({
                 hits: [{ sid: 'paging-root-session', ord: 1, kind: 'message', ts: 1,
                   snippet: 'late result', extra: { role: 'user' } }], total: 1, degraded: false,
+                indexGeneration: 'gen-e2e',
               }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
             });
           }
@@ -357,10 +442,10 @@ for (const mobile of [true, false]) {
     test('index 500 and hanging fallback also reaches retryable timeout', async ({ page }) => {
       test.setTimeout(45000);
       await bootApp(page);
-      await page.locator(mobile ? '[data-chrome="search"]' : '#search-btn').click();
+      await enterSearch(page, mobile);
       await page.route('**/api/search/chat?**', route => route.fulfill({ status: 500, body: 'error' }));
       await page.route(`**/api/sessions/${SID}/history*`, () => {});
-      await page.locator('#search-keyword').fill('检索');
+      await dispatchKeyword(page);
       await expect(page.locator('#search-status')).toContainText('搜索超时', { timeout: 20000 });
       await expect(page.locator('#search-results')).not.toHaveAttribute('data-loading', 'true');
       await expect(page.locator('#search-status button')).toBeEnabled();

@@ -129,6 +129,11 @@ const searchEtagCache = new Map();
 let multiSelected = new Set();
 let multiAnchor = -1;        // Shift 范围选择的锚点（lastResults 下标）
 let fileSelectionMode = false;
+/**
+ * 已展开「完整原文」的结果行键（聊天检索统一批1）：展开态是模型状态，重绘后由
+ * `resultElement` 恢复——见 `revealArchivedResult` 的偶发失败根因注。
+ */
+let archivedExpanded = new Set();
 
 /** 条目选择 id：媒体卡 = entry.id；结果行 = key。 */
 function selIdOf(res) { return (res && (res.key || res.id)) || ''; }
@@ -717,6 +722,8 @@ function resetSearchState() {
   renderedCount = 0;
   lastTotal = 0;
   activeIndex = -1;
+  // 完整原文展开态随「本次打开」清零（批1）；同一次检索内的重绘不清。
+  archivedExpanded = new Set();
   currentTab = 'all';
   fileSelectionMode = false;
   resetMulti();
@@ -2066,10 +2073,15 @@ function applyIndexResults(body, sessions, sessionNameById, mySeq, statusEl, res
       // 压缩前归档段（adapter 的 origin='archive'）：回放窗口外的老消息，命中
       // 行照常出结果与排序，跳转退化为「归档提示」（见 jumpToResult 注释）。
       origin: (h.extra && h.extra.origin) || '',
-      // 回放可定位性（批0）：后端把 `.ui.json` 里没有原位的命中标成
-      // `replayable:false` —— 前端对这种行**不发起定位**，就地展开原文
-      // （见 revealArchivedResult）。缺字段 = 旧索引体 = 照旧可定位。
+      // 回放可定位性（批0）：仅有归档段这一处**构造事实**（adapter 的
+      // origin='archive'）会带 false；生产路径不再预判（批1）。
       replayable: !(h.extra && h.extra.replayable === false),
+      // 消息身份与完整原文（批1）：`mid` 是定位腿的唯一锚（贯穿索引行 → 命中 →
+      // locateHistoryAnchor → DOM data-mid）；`full` 是未压平原文，定位腿判定
+      // 不可回放时就地摊开它。缺字段 = 旧索引体 ⇒ 走旧 textPrefix 兼容腿。
+      mid: (h.extra && typeof h.extra.mid === 'string') ? h.extra.mid : '',
+      full: (h.extra && typeof h.extra.full === 'string') ? h.extra.full : '',
+      fullCapped: !!(h.extra && h.extra.fullCapped === true),
       attachments: [],
     });
   }
@@ -2527,6 +2539,12 @@ function wrapItem(s, viewIdx) {
     // 值，正是这个白名单漏项造成的）。
     origin: m.origin || '',
     replayable: m.replayable !== false,
+    // 批1：消息身份与完整原文同样是行级字段，必须随包装体走（同上一条同源）。
+    // 漏 `mid` = 定位腿收到的帧里没有身份（只能退回 textPrefix 扫描，几毫秒落戳
+    // 差就失配）；漏 `full` = 「就地摊开完整原文」摊出来的是压平 snippet。
+    mid: m.mid || '',
+    full: m.full || '',
+    fullCapped: m.fullCapped === true,
     attachments: m.attachments || [],
     key: `${s.id}:${m.ord}`,
   };
@@ -2901,6 +2919,13 @@ function resultElement(r) {
     <div class="search-result-preview">${highlightPreview(r.text, kw)}</div>
   </div>`;
   const el = /** @type {HTMLElement} */ (tpl.content.firstElementChild);
+  // 展开态从模型恢复（批1）：重绘/续取/整片刷新都不得丢掉用户已经摊开的原文。
+  const expanded = archivedExpanded.has(String(r.key));
+  if (archived) el.classList.add('is-archived');
+  if (expanded) {
+    el.appendChild(archivedBodyElement(r));
+    el.classList.add('is-expanded');
+  }
   // Card-bearing messages get their card body expanded right under the
   // preview; every other row keeps its exact previous DOM (zero new nodes).
   const payload = cardPayloadOf(r);
@@ -3458,31 +3483,61 @@ function isUnreplayableHit(res) {
 }
 
 /**
- * 归档/不可回放命中的落地：把该行展开成「完整可读原文」块（索引里存的就是
- * 压平后的全文片段），再次点击收起；配一条信息级提示说明为什么没跳。
+ * 归档/不可回放命中的落地：把该行展开成「完整可读原文」块，再次点击收起；配一条
+ * 信息级提示说明为什么没跳。
+ *
+ * 展开态是**模型状态**（`archivedExpanded` 按行键记住），不是一次性 DOM 补丁：
+ * 批0 的实测偶发失败（`expanded=null`，4 次中 1 次）根因是「点击瞬间行被重绘
+ * 摘掉 ⇒ 按 data-key 找不到活行 ⇒ 只弹提示、正文没进去」。把状态放进模型后，
+ * 任何一次重绘（renderStreamFresh / 续取段）都会把展开态重新渲染出来，行被摘掉
+ * 也不再丢内容。
  * @param {any} res 结果行
  */
 function revealArchivedResult(res) {
+  const key = String(res.key || '');
+  if (!key) return;
+  if (archivedExpanded.has(key)) {
+    archivedExpanded.delete(key);
+    const live = liveResultRow(key);
+    if (live) {
+      live.classList.remove('is-expanded');
+      live.querySelector('.search-result-archived-body')?.remove();
+    }
+    return;
+  }
+  archivedExpanded.add(key);
+  const el = liveResultRow(key);
+  if (el) {
+    el.appendChild(archivedBodyElement(res));
+    el.classList.add('is-expanded');
+  } else if (searchResultsEl && searchStatusEl) {
+    // 活行已被重绘摘掉：按模型整片重绘，展开态由 resultElement 从状态里恢复。
+    renderStreamFresh(searchResultsEl, searchStatusEl);
+  }
+  window.__showToast?.(t('search.jumpArchived'), 'info');
+}
+
+/** 结果区里该键的活行（无 ⇒ null）。 */
+function liveResultRow(key) {
   const host = searchResultsEl;
-  const rows = host ? [...host.querySelectorAll('.search-result')] : [];
-  const el = rows.find((r) => /** @type {HTMLElement} */ (r).dataset.key === res.key) || null;
-  if (!el) {
-    window.__showToast?.(t('search.jumpArchived'), 'info');
-    return;
-  }
-  const existing = el.querySelector('.search-result-archived-body');
-  if (existing) {
-    el.classList.remove('is-expanded');
-    existing.remove();
-    return;
-  }
+  if (!host) return null;
+  return /** @type {HTMLElement|null} */ (
+    [...host.querySelectorAll('.search-result')].find((r) => /** @type {HTMLElement} */ (r).dataset.key === key) || null
+  );
+}
+
+/**
+ * 「完整原文」块：命中行携带的 `full`（服务端未压平原文，见
+ * `SearchIndexService.fullTextFields`）优先，缺字段才退回 `text`（旧索引体的压平
+ * snippet）。**绝不**再对全文做压平/截断——这正是批0 与批1 的分界线。
+ */
+function archivedBodyElement(res) {
   const body = document.createElement('div');
   body.className = 'search-result-archived-body';
-  // 原文逐字展示（不压平、不再截断）——用户拿到的就是索引里那份可读文本。
-  body.textContent = res.text || '';
-  el.appendChild(body);
-  el.classList.add('is-archived', 'is-expanded');
-  window.__showToast?.(t('search.jumpArchived'), 'info');
+  const full = typeof res.full === 'string' && res.full.length ? res.full : (res.text || '');
+  body.textContent = full;
+  if (res.fullCapped) body.dataset.capped = '1';
+  return body;
 }
 
 // ── Jump to message（弹窗退场批①：考古回退 21fab56d5 口径 + msgQuote 滚动纪律）──
@@ -3500,34 +3555,230 @@ const JUMP_TICK_MS = 250;
 const JUMP_MAX_PAGES = 40;        // 40 × 50 = 2000 messages of lookback
 const JUMP_DEADLINE_MS = 25000;   // overall budget
 
-function jumpToResult(res) {
-  // 3(b)：会话档行跳会话窗（jumpToConvResult）——主会话锚点/分页机制全不适用。
-  if (convScope) { jumpToConvResult(res); return; }
-  // 跳转回位胶囊（作者令 2026-11-01）：先于任何 DOM/滚动变更捕获跳转前锚点
-  // （跨会话跳转在模块内主动清锚 = 不设胶囊，锚住在另一条会话流里无法保真）。
-  captureReturnAnchor(res);
-  closeSearchModal();
-  // 手机层：检索面收编在「搜索」页里——关闭后回**聊天根**再定位。首版走 goHome，
-  // 当时 home='chat'，语义等价；12-08 d3b4044f7（点消息 Tab 回消息列表批）把
-  // 默认首页改为 'messages' 后，goHome 会把聊天页一并弹出 ⇒ 定位发生在被消息
-  // 列表盖住的 #main 里，作者看到的就是「点结果没跳转、直接退出了」（2026-12-08
-  // 报障；tmp/mobile-jump-repro 取证：栈 ['messages','chat','search'] →
-  // ['messages']，mf-page-open=true）。改 popToPage('chat')：只弹搜索页及其上
-  // 的层，聊天页保留原地；聊天页不在栈（理论边缘）再 navigateTo('chat') 兜底。
+// ── 唯一跳转腿（聊天检索统一批1，2026-12-12）─────────────────────────────
+//
+// 作者令：`revealLocator(locator)` 收口三条旧跳转腿（聊天页放大镜 / 消息页 Bot 行 /
+// 会话内定位），且「能不能回放」的判定只由定位腿（`locateHistoryAnchor` by `mid`）
+// 在**真实回放列表**上做——搜索期不做任何预判。
+//
+// 顺序刻意是「先定位、后导航」：判定失败时调用方还能把完整原文就地摊开（面板不出
+// 画面），而不是先把用户甩到聊天页再弹一句「未能在会话中定位该消息」。
+const LOCATE_BUDGET_MS = 8000;    // 单次服务端定位预算（一次 .ui.json 扫描）
+const SWITCH_BUDGET_MS = 8000;    // 切会话 + 首屏就绪预算
+
+/**
+ * 有界轮询（命中即返回；超时返回 false）。禁无限等待：定位腿是用户动作，不是后台任务。
+ * @param {() => any} pred
+ * @param {number} budgetMs
+ * @param {number} [tickMs]
+ * @returns {Promise<boolean>}
+ */
+function waitUntil(pred, budgetMs, tickMs = 80) {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const step = () => {
+      let ok = false;
+      try { ok = !!pred(); } catch { ok = false; }
+      if (ok) { resolve(true); return; }
+      if (Date.now() - start >= budgetMs) { resolve(false); return; }
+      setTimeout(step, tickMs);
+    };
+    step();
+  });
+}
+
+/**
+ * 结果行 → 定位符（`nfmsg://bot/<sid>?m=<mid>` 的结构化形态，见 socialLocator.js）。
+ * `fullText` 不在定位符线上形态里——它是命中的展示兜底，随调用一起带过来。
+ * @param {any} res
+ * @returns {{kind:string, conversationId:string, messageId:string, ts:number, role:string, textPrefix:string, fullText:string}}
+ */
+export function locatorOfResult(res) {
+  const r = res && typeof res === 'object' ? res : {};
+  return {
+    kind: 'bot',
+    conversationId: String(r.sessionId || ''),
+    messageId: typeof r.mid === 'string' ? r.mid : '',
+    ts: Number(r.ts) || 0,
+    role: r.kind === 'user' ? 'user' : ((r.kind === 'ai' || r.kind === 'agent') ? 'assistant' : ''),
+    textPrefix: String(r.text || '').trim().slice(0, 80),
+    fullText: typeof r.full === 'string' ? r.full : '',
+  };
+}
+
+/** 当前主聊天视图的 DOM 宿主（单例；无视图 ⇒ null）。 */
+function primaryChatEl() {
+  return chatViews.primary?.dom?.chat || null;
+}
+
+/** DOM 按 `data-mid` 直查（批1 的唯一身份面）。 */
+function rowByMid(mid) {
+  const chat = primaryChatEl();
+  if (!chat || !mid) return null;
+  const esc = (window.CSS && typeof CSS.escape === 'function') ? CSS.escape(mid) : mid;
+  return /** @type {HTMLElement|null} */ (chat.querySelector(`[data-mid="${esc}"]`))?.closest('.row, .tool-card') || null;
+}
+
+/**
+ * 旧兼容面：文本片段/时间戳扫描（`data-mid` 打标缺席的老行、会话窗 DOM、tool 卡）。
+ * @param {any} res
+ * @returns {HTMLElement|null}
+ */
+function rowByLegacyAnchor(res) {
+  const chat = primaryChatEl();
+  if (!chat) return null;
+  const candidates = res.kind === 'tool' ? [res.content, res.summary, res.text] : [res.text];
+  const snippets = [];
+  for (const cand of candidates) {
+    const s = stripForMatch(cand).slice(0, 40);
+    if (s.length >= 4 && !snippets.includes(s)) snippets.push(s);
+  }
+  for (const snippet of snippets) {
+    for (const el of chat.querySelectorAll('.row, .tool-card')) {
+      if (stripForMatch(el.textContent).includes(snippet)) return /** @type {HTMLElement} */ (el);
+    }
+  }
+  if (res.ts) {
+    const badge = chat.querySelector(`[data-ts="${res.ts}"]`);
+    const row = badge?.closest('.row, .tool-card');
+    if (row) return /** @type {HTMLElement} */ (row);
+  }
+  return null;
+}
+
+/**
+ * 发一次 `locateHistoryAnchor`（by `mid`，保留 `ts`/`role`/`textPrefix` 兼容字段）并等结果。
+ * @returns {Promise<{found:boolean, applied:boolean, mid:string, error?:string}|null>} null = 超时/无应答
+ */
+function requestHistoryAnchor(sid, locator, currentOffset) {
+  return new Promise((resolve) => {
+    const requestId = `ha-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    let timer = 0;
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('nf-history-anchor-result', onResult);
+      if (timer) { clearTimeout(timer); timer = 0; }
+    };
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(v);
+    };
+    const onResult = (ev) => {
+      const detail = ev?.detail;
+      if (!detail || detail.requestId !== requestId) return;
+      done({
+        found: detail.found === true,
+        applied: detail.applied === true,
+        mid: typeof detail.mid === 'string' ? detail.mid : '',
+        error: typeof detail.error === 'string' ? detail.error : '',
+      });
+    };
+    window.addEventListener('nf-history-anchor-result', onResult);
+    timer = setTimeout(() => done(null), LOCATE_BUDGET_MS);
+    sendWs({
+      type: 'locateHistoryAnchor',
+      sessionId: sid,
+      requestId,
+      ...(locator.messageId ? { mid: locator.messageId } : {}),
+      ...(locator.ts ? { ts: locator.ts } : {}),
+      ...(locator.role ? { role: locator.role } : {}),
+      ...(locator.textPrefix ? { textPrefix: locator.textPrefix } : {}),
+      ...(currentOffset ? { currentOffset } : {}),
+    });
+  });
+}
+
+/**
+ * **唯一跳转腿**：定位符 → 真实回放列表上定位 → 高亮 + 回位胶囊。
+ *
+ * 收口面（三条旧腿都改调这里，禁各自再写一套）：
+ *   · 聊天页放大镜命中行（`jumpToResult`）；
+ *   · 消息页 Bot 消息行（`socialSearchCore.buildBotMsgResultRow` → `revealSessionMessage`）；
+ *   · 会话内既有定位缝（同上，同一入口）。
+ *
+ * 返回值语义：`{ok:true}` = 已定位并高亮；`{ok:false, reason}` = **定位腿判定不可
+ * 回放**（服务端 found=false 或本轮预算内仍未找到）。调用方据此就地摊开完整原文，
+ * 绝不再弹「未能在会话中定位该消息」的失败 toast。
+ *
+ * @param {ReturnType<typeof locatorOfResult>} locator
+ * @param {{currentOffset?:number}} [opts]
+ * @returns {Promise<{ok:boolean, reason?:string}>}
+ */
+export async function revealLocator(locator, opts = {}) {
+  const sid = locator?.conversationId || '';
+  if (!sid) return { ok: false, reason: 'no-session' };
+  const probe = {
+    sessionId: sid, kind: locator.role === 'user' ? 'user' : 'ai',
+    text: locator.textPrefix || '', ts: locator.ts || 0, mid: locator.messageId || '',
+  };
+
+  // 1. 已在当前 DOM（同会话、行已载入）：零请求直查身份面。
+  if (state.activeSessionId === sid) {
+    const hit = rowByMid(locator.messageId) || rowByLegacyAnchor(probe);
+    if (hit) { flashRow(hit, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
+  }
+
+  // 2. 定位腿（服务端在真实回放列表上判定）——先判定，后导航。
+  const anchor = await requestHistoryAnchor(sid, locator, opts.currentOffset || 0);
+  if (!anchor) return { ok: false, reason: 'timeout' };
+  if (!anchor.found) return { ok: false, reason: 'not-found' };
+
+  // 3. 服务端说找到了：切会话 / 回聊天根，等首屏就绪后再按**回放面身份**直查
+  //    （服务端回传的 canonical mid 才是 DOM 上的那一份——入参 mid 可能差几毫秒）。
   if (document.body.classList.contains('mobile-layer')) {
     import('./mobile/navController.js').then((m) => {
       m.popToPage('chat');
       if (!m.navState().stack.includes('chat')) m.navigateTo('chat');
     }).catch(() => { /* 导航缺席：聊天根本就在场 */ });
   }
-  // 跨会话：切会话是异步腿（history 重放落后一拍），scrollToMessage 的
-  // pendingInitialLoad 闸保证初载完成前不发分页请求。
-  if (res.sessionId && res.sessionId !== state.activeSessionId) {
-    import('./sidebar.js').then(({ switchToSession }) => {
-      switchToSession(res.sessionId);
-    }).catch(() => { /* 切换失败：scrollToMessage 的同会话守卫会静默收口 */ });
+  if (state.activeSessionId !== sid) {
+    try {
+      const { switchToSession } = await import('./sidebar.js');
+      switchToSession(sid);
+    } catch { /* 切换失败：下面按「找不到」收口 */ }
+    await waitUntil(() => state.activeSessionId === sid, SWITCH_BUDGET_MS);
   }
-  scrollToMessage(res, { pages: 0, start: Date.now(), settleTicks: 0 });
+  await waitUntil(() => {
+    const p = chatViews.primary?.pagination;
+    return !p || (!p.pendingInitialLoad && !p.loading);
+  }, SWITCH_BUDGET_MS);
+
+  const canonical = anchor.mid || locator.messageId;
+  const landed = await waitUntil(
+    () => !!(rowByMid(canonical) || rowByMid(locator.messageId) || rowByLegacyAnchor(probe)),
+    SWITCH_BUDGET_MS
+  );
+  const row = landed ? (rowByMid(canonical) || rowByMid(locator.messageId) || rowByLegacyAnchor(probe)) : null;
+  if (row) { flashRow(row, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
+
+  // 4. 服务端找到了、但当前窗口没这行（深历史）：交既有分页腿翻页找人。
+  const st = { pages: 0, start: Date.now(), settleTicks: 0 };
+  scrollToMessage({ ...probe, kind: probe.kind, text: probe.text, summary: '', content: '',
+    full: locator.fullText, mid: canonical }, st);
+  return { ok: true };
+}
+
+async function jumpToResult(res) {
+  // 3(b)：会话档行跳会话窗（jumpToConvResult）——主会话锚点/分页机制全不适用。
+  if (convScope) { jumpToConvResult(res); return; }
+  // 跳转回位胶囊（作者令 2026-11-01）：先于任何 DOM/滚动变更捕获跳转前锚点
+  // （跨会话跳转在模块内主动清锚 = 不设胶囊，锚住在另一条会话流里无法保真）。
+  captureReturnAnchor(res);
+  try {
+    // 聊天检索统一批1：唯一跳转腿。**面板先不关**——定位腿判定「不可回放」时，
+    // 完整原文必须就地摊开，面板在场上才看得见（旧行为是先关面板再弹失败 toast）。
+    const currentOffset = chatViews.primary?.pagination?.offset || 0;
+    const outcome = await revealLocator(locatorOfResult(res), { currentOffset });
+    if (outcome.ok) { closeSearchModal(); return; }
+    // 判定不可回放（服务端 found=false / 预算内未找到）⇒ 原位展开完整原文，
+    // 信息级提示说明原因；绝不弹「未能在会话中定位该消息」的失败 toast。
+    revealArchivedResult(res);
+  } catch (e) {
+    console.debug('[chatSearch] revealLocator failed', e && e.message);
+    revealArchivedResult(res);
+  }
 }
 
 /**
@@ -3559,23 +3810,35 @@ async function jumpToConvResult(res) {
 }
 
 /**
- * 在主会话/Bot 会话窗口内定位并高亮一条已切换到该会话的消息（供 socialSearchCore 跳转复用）。
+ * 消息页 Bot 行 / 会话内定位的**统一入口**（聊天检索统一批1）：把入参折成定位符，
+ * 交 [[revealLocator]] 这一条腿。
  *
- * 归档/不可回放命中（批0）：`replayable:false` 或 `origin:'archive'` ⇒ 回放窗口里
- * 没有原位，定位腿必然失配 ⇒ **不发** locateHistoryAnchor，改为信息级归档提示
- * （结果行本身已经展示可读原文）。
- * @param {{ sessionId: string, text?: string, ts?: number, origin?: string, replayable?: boolean }} opts
+ * 为什么保留归档短路：压缩前归档段（`origin:'archive'` / `replayable:false`）的
+ * 「无原位」是**构造事实**（该段按 `ts < 回放最早行` 抽取），不是搜索期猜测——
+ * 这类命中直接信息级提示、不发定位请求，省一次往返。（生产路径的消息命中不再带
+ * 这两个字段，一律走定位腿判定。）
+ *
+ * @param {{sessionId:string, text?:string, ts?:number, role?:string, mid?:string,
+ *          full?:string, origin?:string, replayable?:boolean}} opts
+ * @returns {Promise<{ok:boolean, reason?:string}>}
  */
-export function revealSessionMessage({ sessionId, text = '', ts = 0, origin = '', replayable = true }) {
-  if (!sessionId) return;
+export async function revealSessionMessage({
+  sessionId, text = '', ts = 0, role = '', mid = '', full = '', origin = '', replayable = true,
+}) {
+  if (!sessionId) return { ok: false, reason: 'no-session' };
   if (replayable === false || origin === 'archive') {
     window.__showToast?.(t('search.jumpArchived'), 'info');
-    return;
+    return { ok: false, reason: 'archived' };
   }
-  scrollToMessage(
-    { sessionId, kind: 'message', text: String(text || ''), ts: Number(ts) || 0 },
-    { pages: 0, start: Date.now(), settleTicks: 0 }
-  );
+  return revealLocator({
+    kind: 'bot',
+    conversationId: String(sessionId),
+    messageId: typeof mid === 'string' ? mid : '',
+    ts: Number(ts) || 0,
+    role: role === 'user' ? 'user' : (role ? 'assistant' : ''),
+    textPrefix: String(text || '').trim().slice(0, 80),
+    fullText: typeof full === 'string' ? full : '',
+  });
 }
 
 /**
@@ -3635,13 +3898,19 @@ function flashRow(el, matchedSnippet = '') {
  * @param {any} res search result ({sessionId, kind, text, summary, content, ts})
  * @param {{pages:number, start:number, settleTicks:number}} st jump state
  */
-function scrollToMessage(res, st) {
-  if (st.done) return;
+function scrollToMessage(res, st) {  if (st.done) return;
   const pv = chatViews.primary;
   const chat = pv?.dom?.chat;
   if (!chat) return;
   // User navigated away mid-jump — abort silently.
   if (state.activeSessionId !== res.sessionId) return;
+
+  // 0. 身份直查（聊天检索统一批1）：DOM 行有 `data-mid` ⇒ 零猜测命中，优先于任何
+  //    文本/时间戳扫描（文本归一化包含在本会话内可能同时命中多条，身份不会）。
+  if (res.mid) {
+    const byMid = rowByMid(res.mid);
+    if (byMid) { st.done = true; flashRow(byMid, stripForMatch(res.text).slice(0, 40)); return; }
+  }
 
   // 1. Text-snippet match (primary, human-meaningful). Tool cards localize
   //    label/summary at render time, so under a non-English UI the raw summary
@@ -3702,6 +3971,9 @@ function scrollToMessage(res, st) {
       if (state.activeSessionId !== res.sessionId) { st.done = true; return; }
       if (detail.applied) {
         st.anchorApplied = true;
+        // 服务端回传的是**回放面这一行**的身份（mid 可能因 ts 差几毫秒而与入参
+        // 不同）：优先按它直查，再回落既有文本/时间戳扫描。
+        if (typeof detail.mid === 'string' && detail.mid) res.mid = detail.mid;
         setTimeout(() => scrollToMessage(res, st), 0);
         return;
       }

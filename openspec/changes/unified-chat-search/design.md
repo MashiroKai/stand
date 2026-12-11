@@ -83,12 +83,55 @@
 - **批0 一并让 `RecallEngine` 删除被裁消息的索引行**：推迟到批1。批0 只做可读展示，
   不动索引 schema/删除路径（回滚面最小）。
 
-## 四批路线图（批1–批3 未落地）
+## 批1 决定（本 diff，2026-12-12）
 
-- 批1（归档/不可回放判定重做 + 索引与回放窗口一致性）：以 `locateHistoryAnchor` 为唯一
-  真源产出归档标记（定位不到才算不可回放，替代批0 已撤回的 `ReplayProbe` 文件成员判据）；
-  `RecallEngine` 同步删除回放面已不存在的行，或在 `sessions` 表记录回放水位
-  （`ui_first_ts`）以便批量筛选。
+作者令（批1 指令更正）把两件事定死：
+
+1. **`ChatSearchAdapter` 归档标记保留不动**：`extractArchiveDocs` 按「时间戳早于回放最早行」构造，
+   其命中天然落在回放窗口外，产出 `origin:"archive"` / `replayable:false` 是成立的构造事实；
+   「定位腿为唯一真源」只约束**生产路径**（`RecallEngine` / `memory.db`）——那里不预判、不读
+   `.ui.json`，一律由 `locateHistoryAnchor` 的实测结果决定能否回放。
+2. **失败面收敛**：定位判定不成立时，前端就地摊开完整原文（面板不关、信息级提示），
+   绝不弹「未能在会话中定位该消息」。
+
+### 身份锚：`mid` 双端单点配方
+
+批1 的落地锚是消息身份而不是文本片段：`mid = <ts>:<role>:fnv1a64(normalize(text))`，
+`normalize` 只留 `\p{L}`/`\p{Nd}` 再小写。Scala（`nebflow.shared.ChatMessageIdentity`）与浏览器
+（`web/js/messageIdentity.js`）**逐字节互逆**，两侧用同一组测试向量钉住（`ChatMessageIdentitySpec` /
+`tests/message-identity.test.mjs`）。为什么不用 `crypto.subtle`：它是异步 API，而打标与构符都在同步
+渲染腿上；FNV-1a 是纯算术，双端可逐字节复刻。
+
+定位腿（`SessionStore.locateUiMessageIndexByMid`）的匹配顺序刻意是「精确 `mid` → 角色 + 指纹 +
+|Δts| ≤ 2000ms 容差 → 都没有则 `None`」：
+
+- **为什么需要容差**：LLM 侧落戳（索引行 `ts`）与 UI 侧落戳（`.ui.json` 行 `timestamp`）不同源，
+  实测会差 1–5ms。逐字节 `mid` 在这种差下必然失配——这正是作者报障的「搜到却定位不了」的另一半。
+- **为什么容差必须有界**：同一段正文可能在多轮里重复出现（重发、引用），无界容差会把命中拉到
+  几个月前的同文行；指纹相同 + 2s 内才是同一行的可信证据。
+- **为什么改写正文必须判 `None`**：指纹不等说明「索引里那一份」在回放面已被改写（编辑/压缩重写），
+  硬指到最近一行会把用户带到内容不同的位置——不可回放才是诚实结论，前端据此就地摊开原文。
+
+### 失败面：展开态进模型（`expanded=null` 偶发的根因与根治）
+
+批0 的归档腿在 4 次里失败 1 次（`expanded=null`），根因不在「点击没生效」而在**渲染时序**：
+旧实现点击时直接按 `data-key` 直查 DOM，若结果列表在这两步之间被重绘（去抖检索、分页合并、
+来源筛选重绘都会），直查拿不到活行，只有提示落地。批1 改成模型状态驱动：`archivedExpanded`
+（按行键）是唯一真源，`resultElement` 在渲染时恢复展开态；活行不在场时整片重绘。于是「重绘」
+不再能吃掉展开态，偶发被结构性消除（`chat-search-unified-b0.spec.mjs` ③ 连跑 5 次验证，见
+交付报告）。
+
+### 顺带修掉的既有夹具腐化（与本批无关但挡门禁）
+
+`tests/search-full-paging.spec.mjs` 的 8 条腿在 base 上同样红，原因是三处**有日期的**契约变更没跟上：
+`SEARCH_PAGE` 50→25（`7c8f2c99a`，2026-12-03）、续取改 cursor + 应答必须带 `indexGeneration`
+（`1bd3c54b0`，2026-11-16）、手机层默认首页改 `messages` 后 `[data-chrome="search"]` 被消息页搜索条
+遮挡（`d3b4044f7`，2026-12-08）。改夹具不改判据（仍要求首屏一页、逐段前进、翻到最早一条）。
+
+## 四批路线图（批2–批3 未落地）
+
+- 批1（已落地）：身份锚 `mid` + 定位腿容差、唯一跳转腿 `revealLocator`、失败面收敛
+  （就地摊开完整原文）。回放水位列与索引行清理推迟（见 tasks.md 的批1 未做清单）。
 - 批2（统一检索面）：手机搜索页、桌面消息面板、`stand recall` 与聊天页放大镜共用同一
   查询构造与结果形状（当前 Bot 腿已是索引腿，社交会话腿仍走 `/api/search/social`）。
 - 批3（性能与体验）：命中计数/分页语义统一、归档命中的「跳到压缩前快照」只读视图、

@@ -93,6 +93,97 @@
           "name": "archived hit takes no locateHistoryAnchor, walks no pages, and reports no failure"
         }
       ]
+    },
+    {
+      "requirement": "CS-REQ-004",
+      "scenario": "CS-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/shared/ChatMessageIdentity.scala",
+        "src/main/resources/web/js/messageIdentity.js",
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateByMidSpec.scala",
+          "name": "① LLM 侧与 UI 侧时间戳差 3ms 的 AI 行必须可定位（回传回放面自己的 mid）"
+        },
+        {
+          "path": "src/test/scala/nebflow/shared/ChatMessageIdentitySpec.scala",
+          "name": "mid 向量（与 tests/message-identity.test.mjs 逐字相同）"
+        },
+        {
+          "path": "tests/message-identity.test.mjs",
+          "name": "mid 向量（与 ChatMessageIdentitySpec.scala 逐字相同）"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "① the backend had to take the tolerance leg"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-004",
+      "scenario": "CS-SCN-007",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateByMidSpec.scala",
+          "name": "② 幽灵命中（正文被改写 ⇒ 指纹不等）必须返回 None，不硬指到别的行"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "② the ghost hit is judged unreplayable by the locate leg (found=false)"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-005",
+      "scenario": "CS-SCN-008",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js",
+        "src/main/resources/web/css/modal.css",
+        "src/main/scala/nebflow/core/search/SearchIndexService.scala"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "② the ghost hit expands the FULL original (not the flattened snippet) in place, panel open"
+        },
+        {
+          "path": "tests/chat-search-unified-b1.spec.mjs",
+          "name": "② the ghost hit shows no \"未能在会话中定位该消息\" failure notice"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit expands the readable original text in place"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-005",
+      "scenario": "CS-SCN-009",
+      "implementation": [
+        "src/main/scala/nebflow/core/search/chat/ChatSearchAdapter.scala",
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/search/chat/ChatSearchAdapterSpec.scala",
+          "name": "压缩前归档段：窗口外的 user/assistant 入索引（origin=archive、负行号），tool 不抽"
+        },
+        {
+          "path": "tests/chat-search-unified-b0.spec.mjs",
+          "name": "③ archived hit issues no locateHistoryAnchor request"
+        }
+      ]
     }
   ]
 }
