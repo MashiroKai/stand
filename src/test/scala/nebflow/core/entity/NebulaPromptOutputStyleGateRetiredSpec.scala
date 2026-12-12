@@ -61,8 +61,8 @@ class NebulaPromptOutputStyleGateRetiredSpec extends FunSuite:
       val p = nebulaPrompt
       assert(p.contains("<report>...</report>"), "the bullet survives a false kill-switch value")
       assert(p.contains("## Voice"), "Voice section stays")
-      assert(p.contains("Sound like a real human chatting on WeChat"), "style bullet intact")
-      assert(p.contains("Terse does not mean robotic"), "terse bullet intact")
+      assert(p.contains("Sound like a real human chatting"), "style bullet intact")
+      assert(p.contains("Conclusion first"), "conclusion-first bullet intact")
 
   test("退役键写 true / 垃圾类型 / 无键：基座逐字节相同"):
     // Baseline and every variant are read under their own temp data root — the

@@ -101,25 +101,28 @@ object MermaidRender:
     timeoutMillis: Long = DefaultTimeoutMillis
   ): Render =
     source =>
-      IO.blocking(source.trim.isEmpty).flatMap { empty =>
-        if empty then IO.pure(Left("empty mermaid source"))
-        else
-          exchange(urlFor(source, endpoint))
-            .timeout(timeoutMillis.millis)
-            .map {
-              case Left(reason) =>
-                logger.warnSync(s"mermaid render: $reason")
-                Left(reason)
-              case Right((code, bytes)) =>
-                if code != 200 then
-                  logger.warnSync(s"mermaid render: HTTP $code from ${endpoint.stripSuffix("/")}")
-                  Left(s"mermaid render HTTP $code")
-                else if bytes.length < MinPngBytes || !startsWithPng(bytes) then
-                  logger.warnSync(s"mermaid render: response is not a PNG (${bytes.length} bytes)")
-                  Left("mermaid render returned no PNG")
-                else Right(write(bytes, outputDir() / s"mermaid-${java.util.UUID.randomUUID().toString.take(12)}.png"))
-            }
-      }.handleErrorWith(e => IO.pure(Left(failureReason(e))))
+      IO.blocking(source.trim.isEmpty)
+        .flatMap { empty =>
+          if empty then IO.pure(Left("empty mermaid source"))
+          else
+            exchange(urlFor(source, endpoint))
+              .timeout(timeoutMillis.millis)
+              .map {
+                case Left(reason) =>
+                  logger.warnSync(s"mermaid render: $reason")
+                  Left(reason)
+                case Right((code, bytes)) =>
+                  if code != 200 then
+                    logger.warnSync(s"mermaid render: HTTP $code from ${endpoint.stripSuffix("/")}")
+                    Left(s"mermaid render HTTP $code")
+                  else if bytes.length < MinPngBytes || !startsWithPng(bytes) then
+                    logger.warnSync(s"mermaid render: response is not a PNG (${bytes.length} bytes)")
+                    Left("mermaid render returned no PNG")
+                  else
+                    Right(write(bytes, outputDir() / s"mermaid-${java.util.UUID.randomUUID().toString.take(12)}.png"))
+              }
+        }
+        .handleErrorWith(e => IO.pure(Left(failureReason(e))))
 
   /**
    * mermaid.ink 的路径形状：`/img/<base64url(源码)>?type=png`。

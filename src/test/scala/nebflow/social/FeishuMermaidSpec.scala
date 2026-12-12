@@ -175,6 +175,7 @@ class FeishuMermaidSpec extends FunSuite:
     val plugin: FeishuBridgePlugin,
     val chatId: String
   ):
+
     def reply(text: String): Unit =
       (plugin.routesRef.set(Map(chatId -> "s1")) *> plugin.reply("s1", text)).unsafeRunSync()
 
@@ -290,7 +291,10 @@ class FeishuMermaidSpec extends FunSuite:
    * 打印出来供人工抽检，判据只读 PNG magic 与大小。
    */
   test("live: 真实渲染产物是 PNG（NEBFLOW_LIVE_MERMAID=1 才跑）") {
-    assume(sys.env.get("NEBFLOW_LIVE_MERMAID").contains("1"), "live mermaid render skipped (set NEBFLOW_LIVE_MERMAID=1)")
+    assume(
+      sys.env.get("NEBFLOW_LIVE_MERMAID").contains("1"),
+      "live mermaid render skipped (set NEBFLOW_LIVE_MERMAID=1)"
+    )
     val dir = os.pwd / "target" / "mermaid-live-probe"
     val render = MermaidRender.live(outputDir = () => dir)
     render("flowchart TD\n  A[开始] --> B{判断}\n  B -->|是| C[发送]").unsafeRunSync() match

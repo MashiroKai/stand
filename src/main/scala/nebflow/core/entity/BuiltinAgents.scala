@@ -229,21 +229,12 @@ object BuiltinAgents:
    * 正文里的 `"Nebula"` 是**机制地址**（Mail 拒收自身地址所用的判据键），
    * 属于身份键白名单，**恒不替换**（以参数化之名改它会让 Mail 地址判据漂移）。
    * 模板以 `{{agent_display_name}}` 占位，渲染在 [[NebulaPrompt]] 内完成。
-   *
-   * **Voice 分档也是装配点**（output-style-tier 批，作者令 2026-12-12）：模板的
-   * `## Voice` 节留 `{{voice_tiers}}` 占位，两档文案（作者 terse / 其他人 detailed）
-   * 单源在 [[PromptCatalog.Shared.VoiceTierBlock]]，在这里替换进正文——分档不是
-   * 一句写死在模板里的散文，而是与显示名同一面的装配步骤。判据为什么不在装配期
-   * 二选一（会话级组装 vs 按消息变的说话人）写在该常量注释里。
    */
   private val NebulaPromptTemplate: String = PromptCatalog.Roles.NebulaPromptTemplate
 
-  /** 渲染后的 Nebula 提示词（自报家门 = 用户起的显示名；Voice 分档块按判据装配）。 */
+  /** 渲染后的 Nebula 提示词（自报家门 = 用户起的显示名）。 */
   private def NebulaPrompt: String =
-    NebulaPromptTemplate
-      .replace("{{agent_display_name}}", displayNameForRoot)
-      // 连占位所在的那一个换行一起替换：块自带尾部换行，逐字替换会多出一行空行。
-      .replace("\n{{voice_tiers}}\n", "\n" + PromptCatalog.Shared.VoiceTierBlock)
+    NebulaPromptTemplate.replace("{{agent_display_name}}", displayNameForRoot)
 
   private val NebflowDelegatePrompt: String = PromptCatalog.Roles.NebflowDelegatePrompt
 // 🔴 上两串常量 = 提示词来源拆分批（2026-10-08 作者令）的两个独立来源——

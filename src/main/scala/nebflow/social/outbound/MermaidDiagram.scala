@@ -94,11 +94,13 @@ object MermaidDiagram:
 
   /** 正文里出现的每一块图，带其在 Diagram 序列里的序号。 */
   def diagrams(parts: List[Part]): List[(Int, Diagram)] =
-    parts.foldLeft((List.empty[(Int, Diagram)], 0)) { case ((acc, idx), part) =>
-      part match
-        case d: Diagram => (acc :+ (idx -> d), idx + 1)
-        case _ => (acc, idx)
-    }._1
+    parts
+      .foldLeft((List.empty[(Int, Diagram)], 0)) { case ((acc, idx), part) =>
+        part match
+          case d: Diagram => (acc :+ (idx -> d), idx + 1)
+          case _ => (acc, idx)
+      }
+      ._1
 
   private def isMermaidOpen(line: String): Boolean =
     val t = line.trim

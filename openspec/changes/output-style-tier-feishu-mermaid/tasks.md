@@ -1,16 +1,20 @@
 # Tasks
 
-## 任务 1：提示词 Voice 分档（作者裁定 2026-12-12）
+## 任务 1：Voice 节定稿（作者令 2026-12-12，19:52 补充裁定覆盖初版）
 
-- [x] 两档文案（terse / detailed）+ 问题类型分流 + 纯文本渠道适配上收为 `PromptCatalog.Shared.VoiceTierBlock` 单源。
-- [x] `Roles.NebulaPromptTemplate` 留 `{{voice_tiers}}` 占位；`BuiltinAgents.NebulaPrompt` 与显示名同一装配面替换。
-- [x] 100 字上限原样搬进 terse 档（只约束作者本人），detailed 档显式声明无该上限、200~500 字、允许完整分析。
-- [x] 分析/教学型问题的推导写全且写进 `<report>` 块内；任务型汇报维持 terse + 过程折叠。
-- [x] 微信/飞书 detailed 档禁用 GFM 表格与 mermaid 围栏，改短段落 + 编号列表。
-- [x] `NebulaPromptOutputStyleSpec` 增机械断言（两档、判据、分流、渠道限制、装配路径与占位消费）。
-- [x] 红线零接触：`OutputBlock` 块闸、「无块不回退发全文」、作者 100 字上限。
+- [x] 撤销 100 字硬上限：不设上限、不设数字区间，长度跟着问题需要走；文案内注明
+      `author ruling 2026-12-12, superseding the 2026-11-05 100-character cap`。
+- [x] 删除说话人身份分档：回撤 `Shared.VoiceTierBlock`、`{{voice_tiers}}` 占位与 `BuiltinAgents` 里的分档装配。
+- [x] 提示词改动范围内零作者个人信息：无名字、无 `kai/K4` 画像路径、无第三人称指称。
+- [x] 按问题类型分流：解释/分析/教学型问题推导即交付物（`<report>` 块内，含前提/权衡/否决理由）；
+      任务/状态汇报天生精简（优先级，不是上限）。
+- [x] 纯文本渠道适配：微信/飞书禁用 GFM 表格、mermaid 围栏与 HTML；改短段落 + 编号列表；控制台形态不变。
+- [x] 三处冲突表述清理：无差别砍过程句删除、「默认简洁」改中性友好默认、100 字上限整句移除。
+- [x] `NebulaPromptOutputStyleSpec` 换成新机械断言（无上限/无分档/零个人信息/分流/渠道/结构/折叠），
+      并同步两个相邻锚点 spec（`NebulaPromptOutputStyleGateRetiredSpec`、`SleepPollStartupRuleSpec`）。
+- [x] 红线零接触：`OutputBlock` 块闸、「无块不回退发全文」。
 
-## 任务 2：飞书腿 mermaid 渲染
+## 任务 2：飞书腿 mermaid 渲染（成果原样保留）
 
 - [x] 核查既有面后选型：`mermaid.ink` 在线渲染（零新增依赖，本机实测 200 + 真 PNG），复用 `RichFeishuAdapter` 的 image 腿发图。
 - [x] `MermaidDiagram`：围栏拆解/回拼（纯函数，未闭合围栏按原文保留，非 mermaid 代码块零改动）。
@@ -20,7 +24,7 @@
 
 ## 验证
 
-- [x] `sbt compile` / `Test/compile` 通过。
-- [x] `testOnly nebflow.social.FeishuMermaidSpec nebflow.core.entity.NebulaPromptOutputStyleSpec` 全绿。
-- [x] 相关回归（`FeishuBridgePluginSpec` 等出站腿既有钉子）与本批改动同面，跑过。
+- [x] `sbt compile` / `Test/compile` / `scalafmtCheckAll` 通过。
+- [x] `NebulaPromptOutputStyleSpec`、`FeishuMermaidSpec` 与相关回归全绿。
+- [x] 真实 mermaid.ink 渲染产物 PNG 抽检（`NEBFLOW_LIVE_MERMAID=1`）。
 - [ ] 合入 `feat/base`、push、发版：本批只交付分支，交由主控串行合入。

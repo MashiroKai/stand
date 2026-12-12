@@ -4,21 +4,18 @@ import munit.FunSuite
 
 /**
  * 输出风格约束（output-style 批，作者令 2026-11-05 08:56「很好，把这些对你输出的要求，
- * 写进提示词里。」＋ 09:01 修正令「不是强制要求每个都有过程……也不是必须要都用带颜色的
- * 字体」；09:13 追加令「对段落内容，要有缩进。」段落缩进条目已由**撤回批**
- * 2026-11-05 16:43 作者令「你发的消息不加缩进功能……把缩进的优化撤回吧。效果并不好」
- * 整条删除 —— 本 spec 对应的断言同步翻转为「撤回锚」）：根 Nebula 提示词 `## Voice`
- * 节的防回退锚。
+ * 写进提示词里。」）：根 Nebula 提示词 `## Voice` 节的防回退锚。
  *
- * 断言面 = `entry("Nebula")` 公开读路（与 [[NebulaPromptVoiceRoutingSpec]] /
- * [[NebulaPromptOutputStyleGateRetiredSpec]] 同一单点）——不是读源文件文本：断言必须证明**加载
- * 路径上的那份提示词**真的带着这些句子，否则「写进提示词」只是改了一个文件。
+ * **2026-12-12 作者补充裁定（覆盖本批初版的一档文案）**：
+ *  - 撤销 100 字硬上限 —— 不做任何长度上限、也不设数字区间，长度跟着问题需要走；
+ *  - 删除说话人身份分档（不再有 terse/detailed 两档、不再有 `{{voice_tiers}}` 装配层）；
+ *  - 提示词改动范围内**零作者个人信息**（不出现名字、画像库路径、「the author」式指称）。
+ * 本 spec 的断言同步翻转为上面三条的机械形态，并保留未被裁定的既有钉子（Card/Pop 指针、
+ * 停教态、缩进撤回、`<report>` 红线）。
  *
- * 两处刻意的**反向**断言（作者 09:01 修正令的机械形态）：
- *  - 过程折叠 = **触发式**，不是每条消息必做 ⇒ 断言「短消息不得强制」子句在位，且
- *    过程相关行里不出现 every message / must always 这类普遍强制措辞；
- *  - 颜色 = 仅在情绪/强强调场景，默认加粗 ⇒ 断言「bold by default」与「不是满篇彩色」
- *    两句子在位，且不存在「必须用颜色」措辞。
+ * 断言面 = `entry("Nebula")` 公开读路（与 [[NebulaPromptOutputStyleGateRetiredSpec]] /
+ * [[SleepPollStartupRuleSpec]] 同一单点）——不是读源文件文本：断言必须证明**加载路径上
+ * 的那份提示词**真的带着这些句子，否则「写进提示词」只是改了一个文件。
  */
 class NebulaPromptOutputStyleSpec extends FunSuite:
 
@@ -34,67 +31,123 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
     assert(i >= 0, "prompt must carry the `## Voice` section")
     prompt.substring(i)
 
-  test("长度硬上限：正文 ≤100 字在位（并与「结构是默认形态」合并进同一条 bullet）"):
+  // ============================================================
+  // 2026-12-12 补充裁定：无长度上限
+  // ============================================================
+
+  test("无长度上限：不设任何字数上限/区间，长度跟着问题走，且注明取代了 2026-11-05 的 100 字上限"):
     val v = voiceSection(nebulaPrompt)
-    assert(v.contains("at most 100 characters"), "the 100-character cap is stated")
-    assert(v.contains("over that is a defect"), "an over-length body is named a defect, not a preference")
+    assert(v.contains("No hard length caps"), "无硬上限是明写的判据，不是含糊措辞")
+    assert(v.contains("length follows the question"), "长度由问题决定")
     assert(
-      v.contains("Structure is the default shape of a report, not a last resort"),
-      "旧「Plain flowing sentences by default」被合并改写（结构=默认形态），不是两套并存"
+      v.contains("author ruling 2026-12-12, superseding the 2026-11-05 100-character cap"),
+      "取代关系逐字在位（裁定编号 + 被取代的那条上限）"
+    )
+    // 反向：旧的固定上限表述不得残留
+    assert(!v.contains("at most 100 characters"), "旧的 100 字硬上限整句已移除")
+    assert(!v.contains("over that is a defect"), "旧上限的配套判据一并移除")
+    assert(!v.contains("200-500 characters"), "不设数字区间（区间也是上限）")
+
+  test("目标是一件事：让人读得懂 —— 友好措辞在位，不求简短也不求长篇"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("a human reader's ease of understanding"), "唯一优化目标被点名")
+    assert(v.contains("Optimize for one thing only"), "单目标句式在位")
+    assert(v.contains("absent a profile, default to plain, friendly direct Chinese"), "无画像时中性友好默认（不偏简洁）")
+    assert(!v.contains("default to concise direct Chinese"), "旧的「默认简洁」倾向已改掉")
+
+  // ============================================================
+  // 2026-12-12 补充裁定：按问题类型分流
+  // ============================================================
+
+  test("分析/解释/教学型问题：推导就是交付物，写全且写进 <report> 块内"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("Conclusion first"), "结论先行仍在")
+    assert(v.contains("the reasoning IS the deliverable"), "推导即交付物")
+    assert(v.contains("For explain/analyze/teach questions"), "问题类型被点名")
+    assert(v.contains("为什么") && v.contains("帮我分析") && v.contains("怎么做"), "三个中文判据样例在位")
+    assert(v.contains("write the full derivation inside the `<report>` block"), "推导写进 report 块内")
+    assert(v.contains("premises, trade-offs, and why the rejected options were rejected"), "推导要含前提/权衡/否决理由")
+    assert(v.contains("Never amputate the reasoning to look brief"), "反「砍过程求短」")
+    assert(v.contains("never pad to look thorough"), "反「凑篇幅求全」")
+    // 旧的「无差别砍过程」表述必须消失（按问题类型分流取代它）
+    assert(
+      !v.contains("anything the user did not ask to be walked through is left out entirely"),
+      "无差别的砍过程表述已删除"
     )
 
-  test("重要度顺序：三行判据 + 最重要在最上"):
+  test("任务/状态汇报：天生精简是优先级，不是长度上限"):
     val v = voiceSection(nebulaPrompt)
-    assert(v.contains("Order is importance"), "the ordering rule is stated")
-    assert(v.contains("the most important at the top"), "most-important-first is explicit")
-    assert(v.contains("what blocks him"), "criterion (1) blocking him")
-    assert(v.contains("what he can see right now"), "criterion (2) a visible result")
-    assert(v.contains("what needs his decision but blocks nothing yet"), "criterion (3) decision, non-blocking")
-    assert(v.contains("plain progress reporting"), "criterion (4) plain progress")
+    assert(v.contains("Task/status reports stay lean by nature"), "任务汇报的精简体被保留")
+    assert(v.contains("facts and decisions only"), "只讲事实与决策")
+    assert(v.contains("the most important at the top"), "最重要在最上")
+    assert(v.contains("That is prioritization, not a length cap"), "明确「是优先级不是上限」")
 
-  test("强调：默认加粗，颜色是情绪/强强调（非默认手段，且不得满篇彩色）"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("Emphasis is **bold** by default"), "bold is the default emphasis")
-    assert(v.contains("<span style=\"color:#d93025\">"), "the restrained colour form is named for escalation only")
-    assert(v.contains("Ordinary content never gets colour"), "colour is not the default carrier of emphasis")
-    assert(v.contains("never mostly colour"), "a message must not be page-wide colour")
-    assert(!v.toLowerCase.contains("must use colour"), "no mandatory-colour wording may exist")
+  // ============================================================
+  // 2026-12-12 补充裁定：纯文本渠道适配
+  // ============================================================
 
-  test("可视化：mermaid 围栏 + GFM 表在位，ASCII 框图禁止并带理由"):
+  test("纯文本渠道：微信/飞书禁用 GFM 表格、mermaid 围栏与 HTML；改短段落 + 编号列表；控制台不降级"):
     val v = voiceSection(nebulaPrompt)
-    assert(v.contains("fenced block tagged `mermaid`"), "mermaid fence is the structure surface")
-    assert(v.contains("GFM table"), "GFM table is the tabular surface")
-    assert(v.contains("Never draw a diagram out of characters"), "ASCII art ban")
-    assert(v.contains("collapses on the first narrow screen"), "the ban carries its reason (unreadable when narrow)")
-    // 禁止的形态必须点名，否则模型不知道 `+---+` 也算
-    assert(v.contains("`+---+`") && v.contains("├─"), "the banned glyph families are named")
+    assert(v.contains("Plain-text channels (WeChat / Feishu)"), "渠道被点名")
+    assert(v.contains("no GFM tables, no mermaid fences, no HTML"), "三类禁用形态都在")
+    assert(v.contains("pipe-character garbage on a chat bubble"), "退化成乱码的理由在位")
+    assert(v.contains("Short paragraphs and numbered lists carry structure instead"), "替代形态 = 短段落 + 编号列表")
+    assert(v.contains("Console/desktop surfaces keep mermaid / GFM / Pop as-is"), "控制台不降级")
 
-  test("过程折叠：`<details>` 在最底部，且为触发式（短消息不得强制）"):
+  test("结构服务扫读，不是仪式；强调只加粗，颜色仅真升级"):
     val v = voiceSection(nebulaPrompt)
-    assert(v.contains("<details><summary>过程</summary>"), "the fold block form is named")
-    assert(v.contains("ABSOLUTE BOTTOM"), "bottom placement is a hard constraint, not an afterthought")
-    assert(v.contains("never inside the body, never mid-message"), "body/mid-message placement refused")
-    // 触发式判据（作者 09:01 修正令）：长 ∧ 会顶破上限 才折；短消息零折叠块
-    assert(v.contains("genuinely long"), "the trigger requires genuinely long process detail")
-    assert(v.contains("push the body past the length cap"), "the trigger pairs length with the cap")
-    assert(v.contains("a short message carries no process block at all"), "short messages must NOT be forced to fold")
-    assert(v.contains("padding block added to look thorough is a defect"), "a ritual fold is itself a defect")
+    assert(v.contains("Structure serves scanning, not ritual"), "结构判据是中性的（扫读 vs 理解）")
+    assert(v.contains("flowing short paragraphs when the reader needs understanding"), "理解型问题用连贯短段落")
+    assert(v.contains("Emphasis is **bold** on the keyword that carries the point"), "默认加粗")
+    assert(v.contains("colour only for a real escalation"), "颜色仅真升级")
+    assert(!v.toLowerCase.contains("must use colour"), "不存在「必须用颜色」的措辞")
+
+  test("过程折叠：仅在渲染它的面折叠；纯文本渠道要么不出现，要么并入正文"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("<details><summary>过程</summary>...</details>"), "折叠块形态在位")
+    assert(v.contains("at the bottom"), "位置在底部")
+    assert(v.contains("only on surfaces that render it"), "只在会渲染它的面上折")
+    assert(v.contains("either stays out (task reports) or joins the report body"), "纯文本渠道的两种归宿")
     val processLines = v.linesIterator
       .filter(l => l.toLowerCase.contains("details") || l.toLowerCase.contains("process detail"))
       .toList
-    assert(processLines.nonEmpty, "the process rule must be locatable")
-    val mandatory = List("every message", "always fold", "must always", "每条消息")
-    mandatory.foreach { phrase =>
+    assert(processLines.nonEmpty, "过程规则可定位")
+    List("every message", "always fold", "must always", "每条消息").foreach { phrase =>
       assert(
         !processLines.exists(_.toLowerCase.contains(phrase)),
-        s"no universal mandate may ride the process rule (found '$phrase'): ${processLines.mkString(" | ")}"
+        s"过程规则上不得挂普遍强制（found '$phrase'）: ${processLines.mkString(" | ")}"
       )
     }
 
+  // ============================================================
+  // 2026-12-12 补充裁定：零作者个人信息 + 无说话人分档残留
+  // ============================================================
+
+  test("零作者个人信息：Voice 节不出现名字 / 画像库 / 第三人称指称"):
+    val v = voiceSection(nebulaPrompt)
+    val forbidden = List("Kai", "kai", "K4", "作者", "画像")
+    forbidden.foreach(p => assert(!v.contains(p), s"Voice 节不得出现个人信息（found '$p'）"))
+    // 第三人称指称（the author 的裁定编号除外）：he / him / his 一律不出现
+    val pronouns = List("\\bhe\\b", "\\bhim\\b", "\\bhis\\b").map(_.r)
+    pronouns.foreach(p => assert(!p.findFirstIn(v).isDefined, s"不得用第三人称指称读者（found '${p.regex}'）"))
+    assert(v.contains("(author ruling 2026-12-12"), "「author ruling …」是裁定编号，不是人称指称")
+
+  test("无说话人分档残留：不再有 terse/detailed 两档、不再有 {{voice_tiers}} 装配层"):
+    val v = voiceSection(nebulaPrompt)
+    assert(!v.toLowerCase.contains("terse tier"), "旧 terse 档措辞已删")
+    assert(!v.toLowerCase.contains("detailed tier"), "旧 detailed 档措辞已删")
+    assert(!v.contains("Settle the tier before you write"), "旧分档判据句已删")
+    val template = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
+    assert(!template.contains("{{voice_tiers}}"), "模板不再有分档占位（分档层已回撤）")
+    assert(nebulaPrompt.contains("## Voice"), "Voice 节本身仍在")
+    assert(!nebulaPrompt.contains("{{agent_display_name}}"), "显示名占位仍按原装配面渲染")
+
+  // ============================================================
+  // 保留的既有钉子：缩进撤回 / Card 指针 / report 红线
+  // ============================================================
+
   test("缩进：层级缩进规则已撤回（撤回批 2026-11-05 16:43 作者令「你发的消息不加缩进功能」）"):
     val v = voiceSection(nebulaPrompt)
-    // 撤回的判据 = 原文消失，且没有改写成「不要缩进」这类反向规则（作者令：删掉该条，
-    // 不留解释性残留）。消息正文回到普通段落 / 单层列表形态。
     val retired = List(
       "Indentation carries hierarchy",
       "Indent by nesting",
@@ -104,24 +157,15 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
       "a third level means this should have been a second message"
     )
     retired.foreach(phrase => assert(!v.contains(phrase), s"the retired indent rule fragment is gone ('$phrase')"))
-    // 反向堆叠也不许：不写「不要缩进」的同义规则
-    val reverseWording = List("never indent", "no indentation", "do not indent", "不要缩进", "禁止缩进")
-    reverseWording.foreach(phrase =>
+    List("never indent", "no indentation", "do not indent", "不要缩进", "禁止缩进").foreach(phrase =>
       assert(!v.toLowerCase.contains(phrase.toLowerCase), s"no reverse rule may replace it ('$phrase')")
     )
 
-  test("结论优先 + 只讲关键信息与决策（Terse bullet 合并而非并列）"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("Terse does not mean robotic"), "the pre-existing terse bullet stays (merged, not replaced)")
-    assert(v.contains("Conclusion first"), "conclusion-first is stated")
-    assert(v.contains("anything the user did not ask to be walked through is left out"), "key-information-only rule")
-
-  test("语气：像真人在微信聊天（emoji 表情绪，短不等于机器人腔）"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("Sound like a real human chatting on WeChat"), "the WeChat-human tone anchor stays")
-    assert(v.contains("never stiff, never templated"), "no templated voice")
-    assert(v.contains("an emoji"), "emoji for mood is allowed")
-    assert(v.contains("Short is not robotic"), "short ≠ robotic")
+  test("report 红线：块闸教条与「零块允许」原样保留"):
+    val p = nebulaPrompt
+    assert(p.contains("paired `<report>...</report>` tags"), "块闸教条仍在")
+    assert(p.contains("Zero blocks is allowed"), "零块允许（闸的语义）原样")
+    assert(p.contains("agent-to-agent handoffs remain complete"), "agent 间交接不受影响")
 
   test("Card 指针已同步为 2026-12-09 全会话恢复口径（Card = 演示，Pop = 交付）"):
     val p = nebulaPrompt
@@ -155,78 +199,6 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
     finally
       nebflow.shared.PathUtil.setDataRoot(prevRoot)
       os.remove.all(tempRoot)
-
-  // ============================================================
-  // Voice 分档批（作者裁定 2026-12-12）：说话人分档（作者 terse / 其他人 detailed）+
-  // 问题类型分流 + 纯文本渠道适配。断言面仍是**组装路径**（`entry("Nebula")`）——
-  // 分档文案单源在 `PromptCatalog.Shared.VoiceTierBlock`，由 BuiltinAgents 替换模板
-  // 的 `{{voice_tiers}}` 占位装配进正文：所以这里既断言两档文案真的进了装配结果，
-  // 也断言模板本体只留占位（否则"分档"就退化成模板里的一段散文）。
-  // ============================================================
-
-  test("分档 a) 作者 terse 档：100 字上限原样保留，且全节只出现一次（不被两档共用）"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("reads the **terse tier**"), "terse 档被点名")
-    assert(v.contains("the body he reads is at most 100 characters"), "对作者本人的 100 字上限逐字保留")
-    assert(v.contains("over that is a defect"), "超限仍是缺陷，不是偏好")
-    assertEquals(
-      v.sliding("at most 100 characters".length).count(_ == "at most 100 characters"),
-      1,
-      "100 字上限只能出现在 terse 档：detailed 档不得被它约束"
-    )
-
-  test("分档 a) 其他对话对象 detailed 档：200~500 字、允许完整分析，且明确无 100 字上限"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("reads the **detailed tier**"), "detailed 档被点名")
-    assert(v.contains("external friend on WeChat or Feishu"), "外部好友是 detailed 档的具名对象")
-    assert(v.contains("a user with no profile"), "无画像用户同档")
-    assert(v.contains("no 100-character cap"), "detailed 档显式声明不受 100 字上限约束")
-    assert(v.contains("200-500 characters"), "200~500 字的量级被写死")
-    assert(v.contains("a full analysis is allowed"), "允许完整分析（外部反馈的问题形态）")
-    assert(v.contains("conclusion first"), "detailed 档仍是结论先行")
-
-  test("分档 a) 说话人判据写进提示词：作者画像 `kai` / 维度 `K4` 命中"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("`kai`"), "画像名进提示词")
-    assert(v.contains("`K4`"), "维度 K4 进提示词")
-    assert(v.contains("Settle the tier before you write"), "分档是写作前的第一步，不是事后裁剪")
-
-  test("分档 b) 问题类型分流：解释/分析/教学型问题推导写全且写进 <report> 块；任务汇报维持 terse + 过程折叠"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("The question type sets the shape"), "问题类型分流句在位")
-    assert(v.contains("teaching question"), "教学型问题被点名")
-    assert(v.contains("written out IN FULL"), "推导过程写全")
-    assert(v.contains("INSIDE the `<report>` block"), "推导写进 report 块内")
-    assert(v.contains("the conclusion opens the block, the reasoning follows it"), "结论开头、过程随后")
-    assert(v.contains("A task report (what landed, what is blocked, what comes next)"), "任务型汇报的形态被点名")
-    assert(v.contains("keeps the terse shape with the process folded away"), "任务型汇报维持 terse + 过程折叠")
-
-  test("分档 c) 纯文本渠道适配：微信/飞书禁用 GFM 表格与 mermaid 围栏，改短段落 + 编号列表"):
-    val v = voiceSection(nebulaPrompt)
-    assert(v.contains("Plain-text channels render neither GFM tables nor mermaid fences"), "渠道限制句在位")
-    assert(v.contains("wall of `|` characters"), "表格退化成管道符乱码的理由在位")
-    assert(v.contains("mermaid fence arrives as raw code"), "围栏退化成裸代码的理由在位")
-    assert(v.contains("SHORT PARAGRAPHS"), "替代形态 = 短段落")
-    assert(v.contains("NUMBERED LIST"), "替代形态 = 编号列表")
-    assert(v.contains("The console keeps the rich forms"), "控制台不降级（分档只作用于渠道）")
-
-  test("装配：两档文案来自 Shared 单源，BuiltinAgents 替换占位而不是模板内联"):
-    val template = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
-    assert(template.contains("{{voice_tiers}}"), "模板留占位（分档不在模板里内联）")
-    assert(!template.contains("reads the **detailed tier**"), "模板本体不含 detailed 档文案")
-    val assembled = nebulaPrompt
-    assert(!assembled.contains("{{voice_tiers}}"), "装配结果不得残留占位")
-    assert(!assembled.contains("{{agent_display_name}}"), "显示名占位同样已渲染")
-    assert(
-      assembled.contains(nebflow.prompts.PromptCatalog.Shared.VoiceTierBlock.trim),
-      "装配结果逐字携带 VoiceTierBlock（分档文案的真身）"
-    )
-    // 红线：report 块闸与「无块不回退发全文」不因分档而变。
-    assert(assembled.contains("`<report>...</report>`"), "report 块闸的教条仍在")
-    assert(
-      assembled.contains("Zero blocks is allowed"),
-      "零块允许（闸的语义）在分档改造后原样保留"
-    )
 
   test("组装出的 Nebula 提示词不含 `<voice>` 教段（停教态）"):
     withIsolatedDataRoot {
