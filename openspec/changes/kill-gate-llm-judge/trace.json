@@ -10,11 +10,24 @@
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
         "src/main/scala/nebflow/core/project/NodeEngine.scala"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/processor/KillGateSpec.scala",
+          "name": "execute with no port assembled is a fail-safe: zero action, no error"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/processor/KillGateSpec.scala",
+          "name": "execute in strict mode raises on a rejected permit and performs nothing"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/processor/KillGateSpec.scala",
+          "name": "request without a judge leg only triggers (zero action, zero notification)"
+        }
+      ],
       "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 15.2 for KG-SCN-001: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-001 holds."
+        "reason": "『没有票就跑不到原语』这一步在 P1 由两层守：编译期（签名强制带票）+ 运行期（KillGate.execute 的绑定校验）。编译期那一层无法在 Scala 单测里断言（它是编译器行为），故此条以具名单测钉运行期面，编译期面由 KG-SCN-034 的 manual 正控记录。",
+        "steps": "跑 KillGateSpec；正控编译面按 KG-SCN-034 的步骤手验一次。",
+        "expected": "门在无票/无端口时一个动作都不执行，只留一行 kill-gate 审计。"
       }
     },
     {
@@ -25,12 +38,36 @@
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
         "src/main/scala/nebflow/core/project/NodeEngine.scala"
       ],
-      "tests": [],
-      "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 15.2 for KG-SCN-002: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-002 holds."
-      }
+      "tests": [
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: a call site in an unregistered file turns the gate red"
+        },
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: lifecycle with a free-text cause turns the gate red"
+        },
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: a detector file using the lifecycle alias turns the gate red"
+        },
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: an action enum that drifted from the manifest turns the gate red"
+        },
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: a lifecycle cause missing from the closed enum turns the gate red"
+        },
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: mining a judge permit outside KillGate turns the gate red"
+        },
+        {
+          "path": "scripts/tests/check-kill-gate.test.mjs",
+          "name": "negative control: dropping the permit argument turns the gate red"
+        }
+      ]
     },
     {
       "requirement": "KG-REQ-001",
@@ -529,9 +566,9 @@
       ],
       "tests": [],
       "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 2.2.1 for KG-SCN-034: thread the permit parameter through the destructive primitives listed there and delete one call-site argument locally. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "Removing one permit argument fails compilation (positive control), a permit constructed outside the gate package fails compilation (negative control), and the static gate plus the runtime binding assertions stay in place as supplements."
+        "reason": "『少传一个 Permit 实参 ⇒ 编译失败』是编译器行为，单测无法断言（除非引入双编译工程）。本批用一次**手工正控**取证，并把静态面锁在 check-kill-gate.mjs 的 V5（构造实参数 + 票表达式在场）。",
+        "steps": "1) 在 TaskStuckWatcher 的任意 Stop 调里删掉 permit 实参 → `sbt compile` 必须报 E006/E007 缺参；2) 恢复后编译绿；3) `node scripts/check-kill-gate.mjs` 必须在删参形态下红（V5），恢复后 exit 0。",
+        "expected": "删一处票实参 = 编译失败；恢复 = 编译绿 + 门禁 exit 0。"
       }
     },
     {

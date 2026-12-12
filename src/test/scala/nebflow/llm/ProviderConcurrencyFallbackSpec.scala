@@ -1,5 +1,7 @@
 package nebflow.llm
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
@@ -323,7 +325,7 @@ class ProviderConcurrencyFallbackSpec extends CatsEffectSuite:
           ),
           "supervised-window-parent"
         )
-        _ <- first ! AgentCommand.Stop("test-stop")
+        _ <- first ! AgentCommand.Stop("test-stop", TestPermit.any())
         _ <- entered.get.timeout(10.seconds)
         held <- ledger.ruleSnapshot
         _ <- gate.complete(())

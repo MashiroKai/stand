@@ -1218,7 +1218,12 @@ object FlowDagExecutor:
         case None => IO.unit
       }
       .guarantee(
-        nebflow.core.tools.BgTaskRegistry.reclaimSession(Some(sessionId), routedWsSend, effectiveRootSessionId)
+        nebflow.core.tools.BgTaskRegistry.reclaimSession(
+          Some(sessionId),
+          routedWsSend,
+          effectiveRootSessionId,
+          nebflow.shared.killgate.KillPermit.retiredTeardown(sessionId)
+        )
       )
     for
       eventResult <- (for
@@ -1310,10 +1315,22 @@ object FlowDagExecutor:
           _ <- raceResult match
             case Right(Left(_)) =>
               logger.info(s"Flow '$flowName' node '$nodeId' cancelled by user — stopping agent")
-              (ref ! AgentCommand.Stop("Flow cancelled by user")).void
+              (ref ! AgentCommand.Stop(
+                "Flow cancelled by user",
+                nebflow.shared.killgate.KillPermit.human(
+                  s"flow-cancel-$flowName-$nodeId",
+                  "flow-cancel",
+                  nodeId,
+                  nebflow.shared.killgate.KillPermit.Action.StopChild,
+                  System.currentTimeMillis()
+                )
+              )).void
             case Right(Right(_)) =>
               logger.info(s"Flow '$flowName' node '$nodeId' aborted (sibling branch failed) — stopping agent")
-              (ref ! AgentCommand.Stop(AbortSentinel)).void
+              (ref ! AgentCommand.Stop(
+                AbortSentinel,
+                nebflow.shared.killgate.KillPermit.retiredTeardown(nodeId)
+              )).void
             case Left(_) => IO.unit
           eventResult = raceResult match
             case Left(r) => r

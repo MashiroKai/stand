@@ -1,5 +1,7 @@
 package nebflow.core.project
 
+import nebflow.TestPermit
+
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -234,7 +236,7 @@ class UplinkRefusedLedgerSpec extends FunSuite:
       put(store, n)
       // real failure entry: failStuckRecovery → failNode → deliverFailed is the engine's real
       // failed leg (the node's sessionRef names it the owner of the failing session)
-      engine.failStuckRecovery("u1-session-0001", "boom").unsafeRunSync()
+      engine.failStuckRecovery("u1-session-0001", "boom", TestPermit.any()).unsafeRunSync()
       val rs = refusals(ws)
       assert(
         rs.nonEmpty,

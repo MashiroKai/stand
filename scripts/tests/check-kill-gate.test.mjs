@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+// kill-gate 静态门禁的**负控**（tasks.md P1「门禁负控：故意在 TaskStuckWatcher 里直接调
+// cancelInflightFor ⇒ 门禁必须变红」的同型断言，外加枚举漂移、构造丢票、lifecycle 误用、
+// 判官票伪造五面）。每条都构造一个最小 fixture 树，断言门禁变红并给出**可读的**违规行。
+const script = fileURLToPath(new URL('../check-kill-gate.mjs', import.meta.url));
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const realManifest = fs.readFileSync(path.join(repoRoot, 'openspec/kill-gate-primitives.json'), 'utf8');
+const realPermit = fs.readFileSync(
+  path.join(repoRoot, 'src/main/scala/nebflow/shared/killgate/KillPermit.scala'),
+  'utf8'
+);
+
+function fixture(t, extraFiles = {}, manifestPatch = null) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stand-killgate-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const manifest = manifestPatch ? manifestPatch(JSON.parse(realManifest)) : JSON.parse(realManifest);
+  const write = (name, value) => {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), value);
+  };
+  write('openspec/kill-gate-primitives.json', JSON.stringify(manifest, null, 2));
+  write('src/main/scala/nebflow/shared/killgate/KillPermit.scala', realPermit);
+  for (const [name, value] of Object.entries(extraFiles)) write(name, value);
+  return root;
+}
+
+function run(root) {
+  return spawnSync(process.execPath, [script, '--root', root], { encoding: 'utf8' });
+}
+
+const cleanWatcher = (body) => `package nebflow.core.processor
+
+object TaskStuckWatcher {
+  def tick: cats.effect.IO[Unit] =
+    ${body}
+}
+`;
+
+test('a registered call site passes the gate', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': cleanWatcher(
+      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.detectorKill("s", KillPermit.Action.CancelInflight, "spec"))'
+    ),
+  });
+  const r = run(root);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /\[OK\]/);
+});
+
+test('negative control: a call site in an unregistered file turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': cleanWatcher(
+      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.detectorKill("s", KillPermit.Action.CancelInflight, "spec"))'
+    ),
+    // 新写的杀法面：没登记
+    'src/main/scala/nebflow/agent/SomeNewThing.scala': `package nebflow.agent
+
+object SomeNewThing {
+  def kill: cats.effect.IO[Int] =
+    nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.detectorKill("s", KillPermit.Action.CancelInflight, "x"))
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V4 cancelInflightFor: unregistered call site file\(s\) src\/main\/scala\/nebflow\/agent\/SomeNewThing\.scala/);
+});
+
+test('negative control: dropping the permit argument turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': `package nebflow.core.processor
+
+object TaskStuckWatcher {
+  def stop(ref: nebflow.actor.ActorRef[nebflow.actor.AgentCommand]): cats.effect.IO[Unit] =
+    ref ! nebflow.actor.AgentCommand.Stop("stuck")
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V5 AgentCommand\.Stop .*no permit expression among the arguments/);
+});
+
+test('negative control: lifecycle with a free-text cause turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/agent/SessionChildCascade.scala': `package nebflow.agent
+
+object SessionChildCascade {
+  def teardown(sid: String): nebflow.shared.killgate.KillPermit.Permit =
+    nebflow.shared.killgate.KillPermit.lifecycle(
+      nebflow.shared.killgate.KillPermit.Action.StopChild,
+      "parent session deleted",
+      sid,
+      0L
+    )
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V6 .*cause must be Cause\.<member>/);
+});
+
+test('negative control: a detector file using the lifecycle alias turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': `package nebflow.core.processor
+
+object TaskStuckWatcher {
+  def stop(sid: String): nebflow.shared.killgate.KillPermit.Permit =
+    nebflow.shared.killgate.KillPermit.retiredTeardown(sid)
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V6 .*detector file must not use the lifecycle alias retiredTeardown/);
+});
+
+test('negative control: mining a judge permit outside KillGate turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/agent/SomeNewThing.scala': `package nebflow.agent
+
+object SomeNewThing {
+  def fake: nebflow.shared.killgate.KillPermit.Permit =
+    nebflow.shared.killgate.KillPermit.judge("v1", "s", nebflow.shared.killgate.KillPermit.Action.StopChild, "m", "r", 0L)
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V7 .*KillPermit\.judge\(\.\.\.\) may only be called from/);
+});
+
+test('negative control: an action enum that drifted from the manifest turns the gate red', (t) => {
+  const root = fixture(t, {}, (m) => {
+    m.actions = [...m.actions, 'DroppedAction'];
+    return m;
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V2 Action enum must equal the manifest exactly/);
+});
+
+test('negative control: a lifecycle cause missing from the closed enum turns the gate red', (t) => {
+  const root = fixture(t, {}, (m) => {
+    m.lifecycleCauses = [...m.lifecycleCauses, 'TurnOver'];
+    return m;
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V3 Cause enum must equal lifecycleCauses exactly/);
+});

@@ -120,7 +120,10 @@ object SubagentCrashRecovery:
                 resources.agentRegistry
                   .update(_ - childId)
                   .handleErrorWith(e => logger.warn(s"orphan $childId registry remove failed: ${e.getMessage}")) *>
-                  (rec.ref ! AgentCommand.Stop("orphaned-by-parent-crash"))
+                  (rec.ref ! AgentCommand.Stop(
+                    "orphaned-by-parent-crash",
+                    nebflow.shared.killgate.KillPermit.parentDeleted(childId)
+                  ))
                     .handleErrorWith(e => logger.warn(s"orphan $childId stop offer failed: ${e.getMessage}"))
               case None => IO.unit
             }

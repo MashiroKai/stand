@@ -280,7 +280,7 @@ object LlmInterface extends LlmRuntime:
    * layer). Returns how many requests were aborted. Used by TaskStuckWatcher
    * after repeated Stop mailbox messages went unconsumed.
    */
-  def cancelInflightFor(sessionId: String): IO[Int] =
+  def cancelInflightFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
     inflight.get.flatMap { m =>
       val matching = m.toList.collect { case (k, e) if e.sessionId.contains(sessionId) => (k, e) }
       matching.traverse_ { case (_, e) =>
@@ -300,7 +300,7 @@ object LlmInterface extends LlmRuntime:
    * deterministically RecoverableAbort). No-op (0 aborted) when
    * PerRequestTransport is disabled — callers verify and escalate (设计 P2).
    */
-  def transportAbortFor(sessionId: String): IO[Int] =
+  def transportAbortFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
     inflight.get.flatMap { m =>
       val matching = m.toList.collect { case (k, e) if e.sessionId.contains(sessionId) => (k, e) }
       matching.traverse_ { case (_, e) =>

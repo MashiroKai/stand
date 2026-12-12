@@ -301,7 +301,9 @@ object ProjectUnmount:
           s"[$canonical] unmount stop: cancelling ${
               if r.kind == AgentKind.Flow then "dispatcher" else "delegate"
             } session ${r.sessionId}"
-        ) *> r.supervisorRef.traverse_(sup => sup ! AgentEvent.Cancelled(r.sessionId, UnmountReason))
+        ) *> r.supervisorRef.traverse_(sup =>
+          sup ! AgentEvent.Cancelled(r.sessionId, UnmountReason, nebflow.shared.killgate.KillPermit.retiredTeardown(r.sessionId))
+        )
       }
       // ── 排空：节点面（硬要求）→ 会话面（硬要求）──
       nodeDrain <- drainNodes(rt)

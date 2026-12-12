@@ -194,7 +194,7 @@ private[agent] object AgentProcessing:
         ProtectedAgentExecution.suspend(handle, "failed-round-review-required") *>
           IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
 
-      case LlmFailed(error, replyTo, turnId, msg) =>
+      case LlmFailed(error, replyTo, turnId, msg, _) =>
         // pi-logic 接线点 2（轮 A 织入）：stale 判定经 TurnNumber 类型化（数值语义不变）。
         if PiLoopWiring.isStaleTurn(turnId, state.currentTurnId) then
           logAgentEvent(
@@ -837,7 +837,12 @@ private[agent] object AgentProcessing:
             stoppedState.sessionId.getOrElse(""),
             reason = "source-stopped"
           )
-          _ <- killSessionShellProcesses(stoppedState)
+          _ <- killSessionShellProcesses(
+            stoppedState,
+            // 延迟取消在批边界兑现：票已在 Stop 消息上，这里按「会话退休」收殓进程树
+            // （同一动作的第二段，不重复消费票面语义）
+            nebflow.shared.killgate.KillPermit.retiredTeardown(stoppedState.sessionId.getOrElse(""))
+          )
           _ <- fireLifecycleStopHooks(resources, stoppedState)
         yield Behaviors.stopped
         end for
@@ -1545,7 +1550,7 @@ private[agent] object AgentProcessing:
               reason = "source-stopped"
             )
 
-            _ <- killSessionShellProcesses(state)
+            _ <- killSessionShellProcesses(state, stop.permit)
             _ <- fireLifecycleStopHooks(resources, state)
           yield Behaviors.stopped
         end if
@@ -2508,7 +2513,20 @@ private[agent] object AgentProcessing:
             "freeze-enter",
             s"resumeAt=${window.nextChangeAt.map(_.toString).getOrElse("none")}"
           )
-          enterFrozen(agentDef, resources, depth, parentRef, state, replyTo, window.nextChangeAt)
+          enterFrozen(
+            agentDef,
+            resources,
+            depth,
+            parentRef,
+            state,
+            replyTo,
+            window.nextChangeAt,
+            permit = nebflow.shared.killgate.KillPermit.detectorKill(
+              state.sessionId.getOrElse(""),
+              nebflow.shared.killgate.KillPermit.Action.FreezeSession,
+              "schedule window closed"
+            )
+          )
         else
           AgentActor.corePipeLlmCall(
             agentDef,

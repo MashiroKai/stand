@@ -1,5 +1,7 @@
 package nebflow.core.ask
 
+import nebflow.TestPermit
+
 import cats.effect.{Deferred, IO, Resource}
 import fs2.Stream
 import io.circe.syntax.*
@@ -191,7 +193,7 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
           )
           assert(!os.exists(directory / "leak.txt"), "redirection must not create files")
         }
-        _ <- actor ! AgentCommand.Stop("ask-bash-refusal-complete")
+        _ <- actor ! AgentCommand.Stop("ask-bash-refusal-complete", TestPermit.any())
       yield ()).guarantee(system.stopAll.guarantee(ShellSession.destroySession(sessionId)))
     }
   }
@@ -309,7 +311,7 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
         }
         shell <- ShellSession.peekSession(sessionId)
         _ <- IO(assert(shell.nonEmpty, "ordinary Bash uses the persistent session shell"))
-        _ <- actor ! AgentCommand.Stop("ask-bash-test-complete")
+        _ <- actor ! AgentCommand.Stop("ask-bash-test-complete", TestPermit.any())
       yield ()).guarantee(system.stopAll.guarantee(ShellSession.destroySession(sessionId)))
     }
   }

@@ -1061,7 +1061,12 @@ object TaskStuckWatcher:
           .map(alive => Option.when(alive)(sup))
     stopCounts.update(_ - rec.sessionId) *> cancelAskHost *> checkSupLive.flatMap {
       case Some(sup) =>
-        (sup ! AgentEvent.Cancelled(rec.sessionId, detail)).handleErrorWith(e =>
+        (sup ! AgentEvent.Cancelled(
+          rec.sessionId,
+          detail,
+          nebflow.shared.killgate.KillPermit
+            .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.CancelSession, detail)
+        )).handleErrorWith(e =>
           logger.warn(s"[dead-processing-care] supervisor Cancelled for ${rec.sessionId} failed: ${e.getMessage}")
         ) *> panelDone
       case None =>
@@ -1069,13 +1074,31 @@ object TaskStuckWatcher:
         val stopIfLive =
           nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
             case true =>
-              (rec.ref ! AgentCommand.Stop(s"stuck-task-${rec.sessionId}")).handleErrorWith(_ => IO.unit)
+              (rec.ref ! AgentCommand.Stop(
+                s"stuck-task-${rec.sessionId}",
+                nebflow.shared.killgate.KillPermit.detectorKill(
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.StopChild,
+                  detail
+                )
+              )).handleErrorWith(_ => IO.unit)
             case false => IO.unit
           }
         val settleByKind =
           if rec.kind == AgentKind.Flow then
             runtimeOwning(rec.sessionId)
-              .flatMap(_.traverse_(_.engine.failEnvLostNode(rec.sessionId, detail).void))
+              .flatMap(
+                _.traverse_(
+                  _.engine
+                    .failEnvLostNode(
+                      rec.sessionId,
+                      detail,
+                      nebflow.shared.killgate.KillPermit
+                        .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, detail)
+                    )
+                    .void
+                )
+              )
               .handleErrorWith(e =>
                 logger.warn(s"[dead-processing-care] flow failEnvLostNode for ${rec.sessionId} failed: ${e.getMessage}")
               )
@@ -1482,7 +1505,12 @@ object TaskStuckWatcher:
           case None => IO.unit
           case Some(rt) =>
             rt.engine
-              .failEnvLostNode(rec.sessionId, err)
+              .failEnvLostNode(
+                rec.sessionId,
+                err,
+                nebflow.shared.killgate.KillPermit
+                  .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, err)
+              )
               .void
               .handleErrorWith(e =>
                 logger.warn(s"TaskStuckWatcher: env-lost fast-fail for ${rec.sessionId} failed: ${e.getMessage}")
@@ -1533,7 +1561,14 @@ object TaskStuckWatcher:
           .flatMap { attempts =>
             def hardCancel() =
               LlmRuntimePort
-                .cancelInflightFor(rec.sessionId)
+                .cancelInflightFor(
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.detectorKill(
+                    rec.sessionId,
+                    nebflow.shared.killgate.KillPermit.Action.CancelInflight,
+                    "hard-cancel in-flight LLM"
+                  )
+                )
                 .flatMap { n =>
                   logger.warn(
                     s"TaskStuckWatcher: ${rec.sessionId} attempt $attempts — hard-cancelled $n in-flight LLM request(s)"
@@ -1565,14 +1600,30 @@ object TaskStuckWatcher:
                 )
               else
                 LlmRuntimePort
-                  .transportAbortFor(rec.sessionId)
+                  .transportAbortFor(
+                    rec.sessionId,
+                    nebflow.shared.killgate.KillPermit.detectorKill(
+                      rec.sessionId,
+                      nebflow.shared.killgate.KillPermit.Action.TransportAbort,
+                      "L2 transport abort"
+                    )
+                  )
                   .flatMap { n =>
                     logger.warn(
                       s"TaskStuckWatcher: ${rec.sessionId} attempt $attempts (L2) — transport-aborted $n in-flight LLM request(s)"
                     ) *>
                       (if n > 0 && cls.destructiveAllowed then
                          nebflow.core.tools.BgTaskRegistry
-                           .reclaimSession(Some(rec.sessionId), wsHub.broadcast, rec.rootSessionId)
+                           .reclaimSession(
+                             Some(rec.sessionId),
+                             wsHub.broadcast,
+                             rec.rootSessionId,
+                             nebflow.shared.killgate.KillPermit.detectorKill(
+                               rec.sessionId,
+                               nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
+                               "ladder reclaim"
+                             )
+                           )
                            .handleErrorWith(e =>
                              logger
                                .warn(s"TaskStuckWatcher: session reclaim for ${rec.sessionId} failed: ${e.getMessage}")
@@ -1599,7 +1650,9 @@ object TaskStuckWatcher:
                 case Some(sup) =>
                   (sup ! AgentEvent.Cancelled(
                     rec.sessionId,
-                    s"stuck for ${idleSecs}s ($reason) — released by TaskStuckWatcher"
+                    s"stuck for ${idleSecs}s ($reason) — released by TaskStuckWatcher",
+                    nebflow.shared.killgate.KillPermit
+                      .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.CancelSession, reason)
                   )).handleErrorWith(e =>
                     logger.warn(s"TaskStuckWatcher: bridge Cancelled for ${rec.sessionId} failed: ${e.getMessage}")
                   )
@@ -1754,7 +1807,14 @@ object TaskStuckWatcher:
                 val escalate =
                   if attempts >= StopAttempts then
                     LlmRuntimePort
-                      .cancelInflightFor(rec.sessionId)
+                      .cancelInflightFor(
+                        rec.sessionId,
+                        nebflow.shared.killgate.KillPermit.detectorKill(
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.CancelInflight,
+                          "stop attempts exhausted"
+                        )
+                      )
                       .flatMap { n =>
                         logger.warn(
                           s"TaskStuckWatcher: ${rec.sessionId} ignored $attempts Stops — hard-cancelled $n in-flight LLM request(s) (agent was suspended on its LLM fiber)"
@@ -1781,7 +1841,14 @@ object TaskStuckWatcher:
                       )
                     else
                       LlmRuntimePort
-                        .transportAbortFor(rec.sessionId)
+                        .transportAbortFor(
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.detectorKill(
+                            rec.sessionId,
+                            nebflow.shared.killgate.KillPermit.Action.TransportAbort,
+                            "L2 transport abort (attempts)"
+                          )
+                        )
                         .flatMap { n =>
                           logger.warn(
                             s"TaskStuckWatcher: ${rec.sessionId} attempt $attempts (L2) — transport-aborted $n in-flight LLM request(s)"
@@ -1790,7 +1857,16 @@ object TaskStuckWatcher:
                             // （类①/②/④ 均为 false ⇒ 结构性收回；见 [[classify]]）。
                             (if n > 0 && cls.destructiveAllowed then
                                nebflow.core.tools.BgTaskRegistry
-                                 .reclaimSession(Some(rec.sessionId), wsHub.broadcast, rec.rootSessionId)
+                                 .reclaimSession(
+                                   Some(rec.sessionId),
+                                   wsHub.broadcast,
+                                   rec.rootSessionId,
+                                   nebflow.shared.killgate.KillPermit.detectorKill(
+                                     rec.sessionId,
+                                     nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
+                                     "ladder reclaim"
+                                   )
+                                 )
                                  .handleErrorWith(e =>
                                    logger.warn(
                                      s"TaskStuckWatcher: session reclaim for ${rec.sessionId} failed: ${e.getMessage}"
@@ -1819,7 +1895,16 @@ object TaskStuckWatcher:
                                    "three-ineffective-Stops + judged-dead gate)"
                                ) *>
                                  nebflow.core.tools.BgTaskRegistry
-                                   .reclaimSession(Some(rec.sessionId), wsHub.broadcast, rec.rootSessionId)
+                                   .reclaimSession(
+                                     Some(rec.sessionId),
+                                     wsHub.broadcast,
+                                     rec.rootSessionId,
+                                     nebflow.shared.killgate.KillPermit.detectorKill(
+                                       rec.sessionId,
+                                       nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
+                                       "controlled-kill reclaim"
+                                     )
+                                   )
                                    .handleErrorWith(e =>
                                      logger.warn(
                                        s"TaskStuckWatcher: controlled-kill reclaim for ${rec.sessionId} failed: ${e.getMessage}"
@@ -1861,7 +1946,15 @@ object TaskStuckWatcher:
                               s"TaskStuckWatcher: ${rec.sessionId} still stuck after hard-cancel (attempt $attempts) — " +
                                 "releasing parent barrier via supervisor Cancelled (Stop and hard-cancel both ineffective)"
                             ) *>
-                              (sup ! AgentEvent.Cancelled(rec.sessionId, detail)).handleErrorWith(e =>
+                              (sup ! AgentEvent.Cancelled(
+                                rec.sessionId,
+                                detail,
+                                nebflow.shared.killgate.KillPermit.detectorKill(
+                                  rec.sessionId,
+                                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                                  detail
+                                )
+                              )).handleErrorWith(e =>
                                 logger.warn(
                                   s"TaskStuckWatcher: supervisor Cancelled for ${rec.sessionId} failed: ${e.getMessage}"
                                 )
@@ -1896,7 +1989,14 @@ object TaskStuckWatcher:
                   recordFire("stop", attempts) *>
                   act(escalate *> transportEscalate *> giveUp) *>
                   act(
-                    (rec.ref ! AgentCommand.Stop(s"stuck-task-${rec.sessionId}"))
+                    (rec.ref ! AgentCommand.Stop(
+                      s"stuck-task-${rec.sessionId}",
+                      nebflow.shared.killgate.KillPermit.detectorKill(
+                        rec.sessionId,
+                        nebflow.shared.killgate.KillPermit.Action.StopChild,
+                        "watchdog stop after ladder escalation"
+                      )
+                    ))
                       .handleErrorWith(e =>
                         logger
                           .warn(s"TaskStuckWatcher: Stop to stuck sub-agent ${rec.sessionId} failed: ${e.getMessage}")
@@ -1956,7 +2056,14 @@ object TaskStuckWatcher:
                            )
                          else
                            LlmRuntimePort
-                             .transportAbortFor(rec.sessionId)
+                             .transportAbortFor(
+                               rec.sessionId,
+                               nebflow.shared.killgate.KillPermit.detectorKill(
+                                 rec.sessionId,
+                                 nebflow.shared.killgate.KillPermit.Action.TransportAbort,
+                                 "L2 transport abort"
+                               )
+                             )
                              .flatMap { n =>
                                logger.warn(
                                  s"TaskStuckWatcher: L2 aborted $n in-flight LLM request(s) of ${rec.sessionId}"
@@ -1968,7 +2075,16 @@ object TaskStuckWatcher:
                                  // `destructiveAllowed` 类上执行。
                                  (if n > 0 && cls.destructiveAllowed then
                                     nebflow.core.tools.BgTaskRegistry
-                                      .reclaimSession(Some(rec.sessionId), wsHub.broadcast, rec.rootSessionId)
+                                      .reclaimSession(
+                                        Some(rec.sessionId),
+                                        wsHub.broadcast,
+                                        rec.rootSessionId,
+                                        nebflow.shared.killgate.KillPermit.detectorKill(
+                                          rec.sessionId,
+                                          nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
+                                          "L2 reclaim"
+                                        )
+                                      )
                                       .handleErrorWith(e =>
                                         logger.warn(
                                           s"TaskStuckWatcher: L2 reclaim for ${rec.sessionId} failed: ${e.getMessage}"
@@ -2509,7 +2625,15 @@ object TaskStuckWatcher:
                   // 挂起 = **只停 actor，不终态化**（R-1=B）。同步发出（不 fork）——
                   // 「开火 ⇒ 中断信号」必须确定性成立；其后的「等终止确认 + resume」
                   // 才交给后台 fiber（见下方 .start），扫描循环不等。
-                  _ <- rt.engine.suspendNode(rec.sessionId, s"stuck ${assessment.secs}s (${assessment.branch})")
+                  _ <- rt.engine.suspendNode(
+                    rec.sessionId,
+                    s"stuck ${assessment.secs}s (${assessment.branch})",
+                    nebflow.shared.killgate.KillPermit.detectorKill(
+                      rec.sessionId,
+                      nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
+                      "watchdog L3 suspend"
+                    )
+                  )
                   // 挂起**已同步发出**（上一行，不 fork）——「L3 开火 ⇒ 中断信号已发出」
                   // 必须确定性成立，不依赖 fiber 调度时序。此处只把「等终止确认 +
                   // resume」交给后台 fiber（扫描循环不等它）。
@@ -2547,30 +2671,41 @@ object TaskStuckWatcher:
                                 s"${nebflow.shared.Defaults.StuckRecoveryCooldownMs / 60000}min + 互斥点 2 指纹基线" +
                                 s"已在恢复接受瞬间置位（hasOutput=${anchor.hasOutput}；不等被恢复会话终态）"
                             )
-                        rt.engine.hardResumeNode(rec.sessionId, Some(anchor), onResumed).flatMap {
-                          case Some(nodeId) =>
-                            // 账本写点已在 `onResumed`（CAS 接受瞬间）完成；此处只记
-                            // 「恢复腿已跑完（被恢复会话返回终态）」这一进度事实——不得再
-                            // 承载冷却窗口径（那会把它重新拖回会话终态时点）。
-                            logger.info(
-                              s"TaskStuckWatcher: ${rec.sessionId} recovery OK — node '$nodeId' resumed run " +
-                                s"returned (hasOutput=${anchor.hasOutput}; ledger baseline written at CAS accept)"
+                        rt.engine
+                          .hardResumeNode(
+                            rec.sessionId,
+                            Some(anchor),
+                            onResumed,
+                            permit = nebflow.shared.killgate.KillPermit.detectorKill(
+                              rec.sessionId,
+                              nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
+                              "auto-resume after cooldown"
                             )
-                          case None =>
-                            logger.error(
-                              s"TaskStuckWatcher: ${rec.sessionId} recovery resume not effective (CAS rejected / " +
-                                "transcript vanished) — single report"
-                            )
-                            reportExhausted(
-                              wsHub,
-                              rec,
-                              assessment,
-                              cls,
-                              attempts,
-                              List("suspend → hard-resume CAS/transcript leg"),
-                              "resume not effective"
-                            )
-                        }
+                          )
+                          .flatMap {
+                            case Some(nodeId) =>
+                              // 账本写点已在 `onResumed`（CAS 接受瞬间）完成；此处只记
+                              // 「恢复腿已跑完（被恢复会话返回终态）」这一进度事实——不得再
+                              // 承载冷却窗口径（那会把它重新拖回会话终态时点）。
+                              logger.info(
+                                s"TaskStuckWatcher: ${rec.sessionId} recovery OK — node '$nodeId' resumed run " +
+                                  s"returned (hasOutput=${anchor.hasOutput}; ledger baseline written at CAS accept)"
+                              )
+                            case None =>
+                              logger.error(
+                                s"TaskStuckWatcher: ${rec.sessionId} recovery resume not effective (CAS rejected / " +
+                                  "transcript vanished) — single report"
+                              )
+                              reportExhausted(
+                                wsHub,
+                                rec,
+                                assessment,
+                                cls,
+                                attempts,
+                                List("suspend → hard-resume CAS/transcript leg"),
+                                "resume not effective"
+                              )
+                          }
                       case false =>
                         reportExhausted(
                           wsHub,
@@ -2662,7 +2797,13 @@ object TaskStuckWatcher:
         s"The engine suspended (not killed) the session and could not revive it from the on-disk transcript; $settlement"
     val rendered = s"cancelled[source=engine]: reason=$text" // 仅日志/事件用，不改节点状态
     runtimeOwning(rec.sessionId).flatMap {
-      case Some(rt) => rt.engine.failStuckRecovery(rec.sessionId, text)
+      case Some(rt) =>
+        rt.engine.failStuckRecovery(
+          rec.sessionId,
+          text,
+          nebflow.shared.killgate.KillPermit
+            .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, text)
+        )
       case None =>
         logger.error(s"TaskStuckWatcher: $text — but no runtime owns the session; report could not be recorded")
     } *>

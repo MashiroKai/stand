@@ -225,7 +225,15 @@ object BlockingSubagent:
           started = started,
           done = done,
           childId = childId,
-          stopChild = (reason: String) => (ref ! AgentCommand.Stop(reason)).attempt.void,
+          stopChild = (reason: String) =>
+            (ref ! AgentCommand.Stop(
+              reason,
+              nebflow.shared.killgate.KillPermit.detectorKill(
+                childId,
+                nebflow.shared.killgate.KillPermit.Action.StopChild,
+                reason
+              )
+            )).attempt.void,
           emitPanelDone = childWsSend(
             io.circe.Json.obj("type" -> "agentDone".asJson, "agentId" -> childId.asJson)
           ).attempt.void

@@ -1,5 +1,7 @@
 package nebflow.core.tools
 
+import nebflow.TestPermit
+
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import io.circe.JsonObject
@@ -146,7 +148,7 @@ class BgOwnershipSessionLifecycleSpec extends CatsEffectSuite:
         _ <- s1.executeBackground("sleep 45", description = Some("own-1193-reclaim"), jobIdOverride = Some(job))
         _ <- BgTaskRegistry.register(job, sid, "own-1193-reclaim", "local")
         _ <- pollUntil(s1.getBackgroundJobHealth(job).map(_.exists(_.isAlive)))
-        _ <- BgTaskRegistry.reclaimSession(Some(sid), _ => IO.unit, rootSessionId = "")
+        _ <- BgTaskRegistry.reclaimSession(Some(sid), _ => IO.unit, rootSessionId = "", TestPermit.any())
         peeked <- ShellSession.peekSession(sid)
         row <- BgTaskRegistry.find(job)
         _ <- IO {

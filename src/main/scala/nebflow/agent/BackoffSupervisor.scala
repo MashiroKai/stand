@@ -213,7 +213,17 @@ object BackoffSupervisor:
       // TaskStuckWatcher 无进展判据（与 node 节点同哲学：无超时、只治真卡死）。
       val budgetArmedIO: IO[Unit] =
         if source == "delegate" then
-          DelegateBudget.register(subagentId)(ctx.self ! AgentEvent.Cancelled(subagentId, "timeout"))
+          DelegateBudget.register(subagentId)(
+            ctx.self ! AgentEvent.Cancelled(
+              subagentId,
+              "timeout",
+              nebflow.shared.killgate.KillPermit.detectorKill(
+                subagentId,
+                nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                "delegate budget timeout"
+              )
+            )
+          )
         else IO.unit
       // sleep-poll 禁令批 A 段（等待屏障）：hold 期状态——首 hold 单发标记 +
       // 兜底计时器句柄（每等待期重臂，NodeStarter 桥 bg-wait 同款形态）+ cap
@@ -402,7 +412,11 @@ object BackoffSupervisor:
               case Some(run) =>
                 resources.subAgentTaskStore.findByTaskId(subagentId).flatMap {
                   case Some(task) if task.runId.contains(run) => receiveCurrent(ctx, event)
-                  case _ => (childRef ! AgentCommand.Stop(s"$source-stale-run")).as(Behaviors.stopped[AgentEvent])
+                  case _ =>
+                    (childRef ! AgentCommand.Stop(
+                      s"$source-stale-run",
+                      nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                    )).as(Behaviors.stopped[AgentEvent])
                 }
           case nebflow.shared.ExecutionProtection.Protected(List(run)) if event.isInstanceOf[AgentEvent.Completed] =>
             resources.executionCommitPort.committedTerminal(subagentId, run).flatMap {
@@ -1306,7 +1320,7 @@ object BackoffSupervisor:
           case _: AgentEvent.BgCompletionCapTick =>
             IO.pure(this) // 别家子会话的 Tick（本监督者是 per-child 实例，正常到不了这里）
 
-          case AgentEvent.Cancelled(_, reason) =>
+          case AgentEvent.Cancelled(_, reason, _) =>
             // 错误冻结批（2026-11-01）：**配额/额度类取消**是「外部条件不足」而非作者
             // 意图——delegate 轨就地冻结（可等额度恢复后唤醒续做），显式取消（作者
             // AgentControl cancel / 项目卸载 / 父会话删除 / 卡死硬取消）仍走 cancelled
@@ -2065,7 +2079,17 @@ object BackoffSupervisor:
                 )
                 _ <-
                   if source == "delegate" then
-                    DelegateBudget.register(subagentId)(ctx.self ! AgentEvent.Cancelled(subagentId, "timeout"))
+                    DelegateBudget.register(subagentId)(
+                      ctx.self ! AgentEvent.Cancelled(
+                        subagentId,
+                        "timeout",
+                        nebflow.shared.killgate.KillPermit.detectorKill(
+                          subagentId,
+                          nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                          "delegate budget timeout"
+                        )
+                      )
+                    )
                   else IO.unit
               yield active(
                 newChild,
@@ -2657,13 +2681,20 @@ object BackoffSupervisor:
                   case Some(record) if record.ref == childRef => registry - subagentId
                   case _ => registry
               } *>
-                (childRef ! AgentCommand.Stop(s"$source-stale-round")) *>
+                (childRef ! AgentCommand.Stop(
+                  s"$source-stale-round",
+                  nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                )) *>
                 IO.pure(Behaviors.stopped[AgentEvent]))
                 .handleErrorWith(_ => IO.pure(Behaviors.stopped[AgentEvent]))
           else
             falseCompleteGuard *> taskUpdate
               .flatMap { accepted =>
-                if !accepted then (childRef ! AgentCommand.Stop(s"$source-stale-run")).as(Behaviors.stopped[AgentEvent])
+                if !accepted then
+                  (childRef ! AgentCommand.Stop(
+                    s"$source-stale-run",
+                    nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                  )).as(Behaviors.stopped[AgentEvent])
                 else
                   (delegateCleanup *> clearCancelledDebt *> roundSettleWrite) *>
                     // P0-2（2026-12-12 作者令）：台账的「结果已回投派发会话」注记必须等
@@ -2679,7 +2710,10 @@ object BackoffSupervisor:
                       ) *>
                         DelegateBudget.release(subagentId) *>
                         resources.agentRegistry.update(_ - subagentId) *>
-                        (childRef ! AgentCommand.Stop(s"$source-complete")) *>
+                        (childRef ! AgentCommand.Stop(
+                          s"$source-complete",
+                          nebflow.shared.killgate.KillPermit.retiredTeardown(subagentId)
+                        )) *>
                         nebflow.core.delegate.DelegateLedgerReconcile
                           .ledgerSettlementNote(
                             resources.subAgentTaskStore,

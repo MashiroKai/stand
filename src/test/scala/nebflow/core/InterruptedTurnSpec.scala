@@ -132,15 +132,17 @@ class InterruptedTurnSpec extends FunSuite:
         completed = List(InterruptedTurn.CompletedCall("Read", false)),
         dispatchedChildren = Nil
       )
-      val written = InterruptedTurn.recordStop(
-        sessionId,
-        InterruptedTurn.Cause.WatchdogStop,
-        record.at,
-        record.attempt,
-        record.inflightTool,
-        record.inflightElapsedMs,
-        transcript = Some(List(toolUse("c1", "Read"), toolResult("c1")))
-      ).unsafeRunSync()
+      val written = InterruptedTurn
+        .recordStop(
+          sessionId,
+          InterruptedTurn.Cause.WatchdogStop,
+          record.at,
+          record.attempt,
+          record.inflightTool,
+          record.inflightElapsedMs,
+          transcript = Some(List(toolUse("c1", "Read"), toolResult("c1")))
+        )
+        .unsafeRunSync()
       assert(written.isDefined, "台账必须落盘")
       assert(os.exists(InterruptedTurn.pathFor(sessionId)), "台账路径 = <dataRoot>/sessions/<sid>/interrupted-turn.json")
       val loaded = InterruptedTurn.load(sessionId).unsafeRunSync()

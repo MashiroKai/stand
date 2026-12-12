@@ -550,7 +550,17 @@ object DelegateRevival:
               )
             // ⑦ 预算重挂（respawn 同款——机制现值为 no-op，调用保结构同位，机制重挂时
             //    复活腿自动正确）。
-            _ <- DelegateBudget.register(task.taskId)(adapterRef ! AgentEvent.Cancelled(task.taskId, "timeout"))
+            _ <- DelegateBudget.register(task.taskId)(
+              adapterRef ! AgentEvent.Cancelled(
+                task.taskId,
+                "timeout",
+                nebflow.shared.killgate.KillPermit.detectorKill(
+                  task.taskId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  "delegate budget timeout"
+                )
+              )
+            )
             // ⑧ ChainStore 审计行（delegate-spawn 行族同构；#1228 链视图数据源可见）。
             _ <- IO
               .blocking(

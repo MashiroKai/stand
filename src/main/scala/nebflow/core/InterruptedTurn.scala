@@ -180,8 +180,7 @@ object InterruptedTurn:
               completed = completedCallsOf(transcript),
               dispatchedChildren = dispatchedChildrenOf(transcript),
               inflightTool = prev.inflightTool.orElse(inflightTool),
-              inflightElapsedMs =
-                if prev.inflightElapsedMs > 0L then prev.inflightElapsedMs else inflightElapsedMs
+              inflightElapsedMs = if prev.inflightElapsedMs > 0L then prev.inflightElapsedMs else inflightElapsedMs
             )
           )
         case _ =>
@@ -246,9 +245,8 @@ object InterruptedTurn:
 
   /** 读台账（fail-soft：读不到 / 坏 JSON ⇒ None）。 */
   def load(sessionId: String): IO[Option[Record]] =
-    IO.blocking(loadSync(sessionId)).handleErrorWith(e =>
-      logger.warn(s"[interrupted-turn] read failed for $sessionId: ${e.getMessage}").as(None)
-    )
+    IO.blocking(loadSync(sessionId))
+      .handleErrorWith(e => logger.warn(s"[interrupted-turn] read failed for $sessionId: ${e.getMessage}").as(None))
 
   /** 清台账（该会话正常收尾时调用；不存在 = 无操作）。 */
   def clear(sessionId: String): IO[Unit] =

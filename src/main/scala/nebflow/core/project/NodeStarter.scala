@@ -925,7 +925,12 @@ private[project] trait NodeStarter:
                       suspendNode(
                         sessionId,
                         s"background task wait cap exceeded (${backgroundWaitCapMs / 1000}s): " +
-                          s"still waiting for ${waiting.map(t => s"'${t.description}' (${t.jobId})").mkString(", ")}"
+                          s"still waiting for ${waiting.map(t => s"'${t.description}' (${t.jobId})").mkString(", ")}",
+                        nebflow.shared.killgate.KillPermit.detectorKill(
+                          sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
+                          "background task wait cap exceeded"
+                        )
                       ) *>
                       armBackgroundWaitRecheck(nodeId, sessionId, waiting)
                   capBody.start.flatMap(f => waitCapFiber.set(Some(f)))
@@ -1116,7 +1121,7 @@ private[project] trait NodeStarter:
                           .complete(Left(FailOutcome(Option(err.message).getOrElse("unknown error"))))
                           .void
                           .as(Behaviors.stopped)
-                    case AgentEvent.Cancelled(_, reason) =>
+                    case AgentEvent.Cancelled(_, reason, _) =>
                       setNodeBackgroundWait(nodeId, Nil) *>
                         resultDeferred.complete(Left(FailOutcome(s"cancelled: $reason"))).void.as(Behaviors.stopped)
 
@@ -1215,7 +1220,7 @@ private[project] trait NodeStarter:
           logger.info(
             s"Node '$nodeName' cancelled — deferred stop signalled (tool batch in flight is allowed to finish)"
           ) *>
-            (ref ! AgentCommand.Stop()).void *>
+            (ref ! AgentCommand.Stop(nebflow.shared.killgate.KillPermit.retiredTeardown(sessionId))).void *>
             settleDeferredCancel(ref).flatMap { sessionStopped =>
               IO.whenA(!sessionStopped)(
                 logger.warn(
@@ -1236,7 +1241,12 @@ private[project] trait NodeStarter:
           //   相同，只改时点）。NodeCancel 路径（Right）由 `Stop→killSessionShellProcesses`
           //   覆盖（即时，见下方登记段的排除说明）。
           if suspended then
-            (BgTaskRegistry.reclaimSession(Some(sessionId), wsSendFn, rootSessionId) *>
+            (BgTaskRegistry.reclaimSession(
+              Some(sessionId),
+              wsSendFn,
+              rootSessionId,
+              nebflow.shared.killgate.KillPermit.retiredTeardown(sessionId)
+            ) *>
               FlowMapEventLog.append(
                 workspace,
                 projectName,

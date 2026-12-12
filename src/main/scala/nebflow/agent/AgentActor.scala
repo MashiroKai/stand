@@ -1400,10 +1400,13 @@ object AgentActor extends AgentCore with AgentSession:
    * 需手动 pkill。killSessionProcesses 直接杀注册的进程树，断掉这条链。
    * 不碰：其他 session 的进程、JVM 自身（ProcessTree 只操作注册的 ProcessHandle）。
    */
-  private[agent] def killSessionShellProcesses(state: AgentState): IO[Unit] =
+  private[agent] def killSessionShellProcesses(
+    state: AgentState,
+    permit: nebflow.shared.killgate.KillPermit.Permit
+  ): IO[Unit] =
     // 抽公共收殓函数（孤儿后台任务收割 D1）：杀进程树 + 注销 BgTaskRegistry +
     // WS cancelled 帧三件事合一，与 NodeEngine 终态出口共用（去重）。
-    BgTaskRegistry.reclaimSession(state.sessionId, state.wsSend, state.rootSessionId)
+    BgTaskRegistry.reclaimSession(state.sessionId, state.wsSend, state.rootSessionId, permit)
 
   /**
    * 归属命名批（2026-11-05 作者令「问题卡片要显示 delegate / node 的名字」）：
@@ -2148,9 +2151,10 @@ object AgentActor extends AgentCore with AgentSession:
     replyTo: Option[ActorRef[AgentEvent]],
     resumeAt: Option[Long],
     reason: FreezeReason = FreezeReason.Schedule,
-    detail: Option[String] = None
+    detail: Option[String] = None,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
-    AgentFrozen.enterFrozen(agentDef, resources, depth, parentRef, state, replyTo, resumeAt, reason, detail)
+    AgentFrozen.enterFrozen(agentDef, resources, depth, parentRef, state, replyTo, resumeAt, reason, detail, permit)
 
   private[agent] def frozen(
     agentDef: AgentDef,

@@ -568,7 +568,7 @@ private[project] trait NodeRecovery:
    * 与 `cancelNode`（终态化）的关系：两条路**互斥且语义不同**——`cancelled` 保持
    * 真终态（不可重激活），挂起只是本代次的中断点。
    */
-  def suspendNode(sessionId: String, reason: String): IO[Boolean] =
+  def suspendNode(sessionId: String, reason: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Boolean] =
     store.snapshot.map(snap => NodeEngine.findNodeForSession(snap, sessionId)).flatMap {
       case None =>
         // ③ 恢复路径语义（#159/#176，2026-09-14；取证件 §4.4「恢复失败路径」）：
@@ -589,7 +589,11 @@ private[project] trait NodeRecovery:
       case Some(n) =>
         resources.agentRegistry.get.map(_.get(sessionId).flatMap(_.supervisorRef)).flatMap {
           case Some(sup) =>
-            (sup ! AgentEvent.Cancelled(sessionId, s"${NodeEngine.SuspendReasonPrefix}): $reason"))
+            (sup ! AgentEvent.Cancelled(
+              sessionId,
+              s"${NodeEngine.SuspendReasonPrefix}): $reason",
+              nebflow.shared.killgate.KillPermit.detectorKill(sessionId, nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, reason)
+            ))
               .as(true)
               .handleErrorWith(e =>
                 logger.warn(s"[stuck-recovery] suspend signal for $sessionId failed: ${e.getMessage}").as(false)
@@ -730,7 +734,7 @@ private[project] trait NodeRecovery:
    * `flow-map-events.jsonl` 上可 join；`DispatchNotify.releaseTerminalNotify` 归还
    * 可能的回流占位（与 [[failStuckRecovery]] 逐字同款）。
    */
-  def failEnvLostNode(sessionId: String, reason: String): IO[Boolean] =
+  def failEnvLostNode(sessionId: String, reason: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Boolean] =
     store.snapshot.flatMap { snap =>
       NodeEngine.findNodeForSession(snap, sessionId) match
         case None =>
@@ -790,7 +794,7 @@ private[project] trait NodeRecovery:
    * 零写）——保证「恰好一次回流」在两种形态下都成立（挂起腿本不写占位，R5 旧形态
    * 会写，两者都在此归还）。
    */
-  def failStuckRecovery(sessionId: String, err: String): IO[Unit] =
+  def failStuckRecovery(sessionId: String, err: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Unit] =
     store.snapshot.flatMap { snap =>
       NodeEngine.findNodeForSession(snap, sessionId) match
         case None =>
@@ -845,7 +849,8 @@ private[project] trait NodeRecovery:
   def hardResumeNode(
     sessionId: String,
     anchor: Option[NodeEngine.RecoveryAnchor] = None,
-    onResumed: IO[Unit] = IO.unit
+    onResumed: IO[Unit] = IO.unit,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   ): IO[Option[String]] =
     // 互斥点 1(a)（P3，设计 §3.4）：**恢复路径禁止唤醒冻结会话**。
     // 冻结态的自动出口是「用户输入唤醒」那条路——它会调 `resetCrossTurn` 清零跨轮

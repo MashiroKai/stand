@@ -164,7 +164,14 @@ object SubagentPrimitives:
         case None => IO.unit
       }
       .handleErrorWith(e => logger.warn(s"subagent $childId ask-slot cleanup failed: ${e.getMessage}"))
-    val stop = (childRef ! nebflow.actor.AgentCommand.Stop(s"subagent-terminal($status)"))
+    val stop = (childRef ! nebflow.actor.AgentCommand.Stop(
+      s"subagent-terminal($status)",
+      nebflow.shared.killgate.KillPermit.detectorKill(
+        childId,
+        nebflow.shared.killgate.KillPermit.Action.StopChild,
+        s"subagent reaped at terminal: status=$status"
+      )
+    ))
       .handleErrorWith(e => logger.warn(s"subagent $childId stop offer failed: ${e.getMessage}"))
     taskUpdate *> registryRemove *> askCleanup *> stop *>
       logger.info(s"subagent $childId reaped at terminal: status=$status, registry entry removed, actor stopped")

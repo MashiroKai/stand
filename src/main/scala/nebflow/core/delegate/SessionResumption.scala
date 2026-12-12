@@ -447,7 +447,17 @@ object SessionResumption:
                       .as(None)
                   )
                 // ⑥ 预算重挂（respawn 同款结构同位）。
-                _ <- nebflow.agent.DelegateBudget.register(id)(adapterRef ! AgentEvent.Cancelled(id, "timeout"))
+                _ <- nebflow.agent.DelegateBudget.register(id)(
+                  adapterRef ! AgentEvent.Cancelled(
+                    id,
+                    "timeout",
+                    nebflow.shared.killgate.KillPermit.detectorKill(
+                      id,
+                      nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                      "delegate budget timeout"
+                    )
+                  )
+                )
                 // ⑦a 审计行（#1228 链视图可见；payload 自带位形词）。
                 _ <- IO
                   .blocking(

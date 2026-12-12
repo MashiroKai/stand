@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
  * 真实 AgentActor + 恒败 Read 工具（同一 file_path 不存在）+ 收紧阈值
  * （soft=1 / hard=3，nebflow.json supervision.loopGuard 热读路径）：
  *   L0 — soft 警告以 <system-reminder> 注入下一轮请求消息
- *   L1 — depth≥1 的 hard 命中走 LlmFailed(LoopDetectedError) fatal 链
+ *   L1 — depth≥1 的 hard 命中走 LlmFailed(LoopDetectedError, None, None, None, None) fatal 链
  *        （WS error 帧 + busy=false + LLM 请求停止增长）
  *   root 豁免 — depth=0 的 L1 被降级为 L0，turn 不自动终止
  *   L2 — L1 终止过的 fp 在后续 turn 复发 → LoopFreezeDetected → Frozen(loop)

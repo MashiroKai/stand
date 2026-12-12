@@ -18,8 +18,10 @@ trait LlmRuntime:
   def inflightFor(sessionId: String): IO[Int]
   def inflightCount: IO[Int]
   def cancelAllInflightSync(): Unit
-  def cancelInflightFor(sessionId: String): IO[Int]
-  def transportAbortFor(sessionId: String): IO[Int]
+  // kill-gate P1（2026-12-12，作者裁定 O-2）：破坏性原语必须显式携带许可证。
+  // 票在执行处被逐字校验（`KillGate.execute`），实现侧只读不判。
+  def cancelInflightFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int]
+  def transportAbortFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int]
 end LlmRuntime
 
 object LlmRuntimePort:
@@ -51,13 +53,13 @@ object LlmRuntimePort:
       case Some(r) => r.cancelAllInflightSync()
       case None => ()
 
-  def cancelInflightFor(sessionId: String): IO[Int] =
+  def cancelInflightFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
     runtime.get match
-      case Some(r) => r.cancelInflightFor(sessionId)
+      case Some(r) => r.cancelInflightFor(sessionId, permit)
       case None => IO.pure(0)
 
-  def transportAbortFor(sessionId: String): IO[Int] =
+  def transportAbortFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
     runtime.get match
-      case Some(r) => r.transportAbortFor(sessionId)
+      case Some(r) => r.transportAbortFor(sessionId, permit)
       case None => IO.pure(0)
 end LlmRuntimePort

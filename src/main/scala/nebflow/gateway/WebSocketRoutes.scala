@@ -639,7 +639,16 @@ class WebSocketRoutes(
           case Some(ref) =>
             (
               agents - sessionId,
-              ref ! AgentCommand.Stop(s"session $sessionId deleted")
+              ref ! AgentCommand.Stop(
+                s"session $sessionId deleted",
+                nebflow.shared.killgate.KillPermit.human(
+                  s"session-delete-$sessionId",
+                  "session-delete",
+                  sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  System.currentTimeMillis()
+                )
+              )
             )
           case None => (agents, IO.unit)
       }.flatten
@@ -1009,7 +1018,14 @@ class WebSocketRoutes(
                 s"${idleMs / 1000}s — force-aborting in-flight LLM transport"
             ) *>
               nebflow.llm.LlmInterface
-                .transportAbortFor(sessionId)
+                .transportAbortFor(
+                  sessionId,
+                  nebflow.shared.killgate.KillPermit.detectorKill(
+                    sessionId,
+                    nebflow.shared.killgate.KillPermit.Action.TransportAbort,
+                    s"SessionKick ($trigger): no agent-side activity for ${idleMs / 1000}s"
+                  )
+                )
                 .flatMap { n =>
                   logger.info(s"SessionKick ($trigger): aborted $n in-flight LLM request(s) of $sessionId")
                 }

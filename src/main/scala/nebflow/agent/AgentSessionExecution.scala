@@ -1594,7 +1594,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                       .forName("nebflow.agent")
                                       .warn("Protected model runner unavailable; review required")
                                   case _ =>
-                                    IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(e, replyTo, turnId))
+                                    IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(
+                                      e,
+                                      replyTo,
+                                      turnId,
+                                      None,
+                                      None
+                                    ))
                             }
                             .handleErrorWith { e =>
                               NebflowLogger
@@ -1613,7 +1619,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                       IO.raiseError(new IllegalStateException("protected-runner-unavailable", e))
                                     case _ =>
                                       PiLoopWiring
-                                        .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(e, replyTo, turnId))
+                                        .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(
+                                        e,
+                                        replyTo,
+                                        turnId,
+                                        None,
+                                        None
+                                      ))
                                 }
                             }
                       )
@@ -1659,7 +1671,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         s"(file lock or blocking read?): ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
                     ),
                     replyTo,
-                    turnId
+                    turnId,
+                    None, // 供应商/上下文失败腿：不是杀，无票
+                    None
                   )) *>
                   IO.pure(
                     processing(
@@ -2415,7 +2429,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             LoopDetectedError(t.msg, salvagedText = result.text),
             replyTo,
             state.currentTurnId,
-            Some(loopCounters)
+            Some(loopCounters),
+            // LoopGuard L1 = 检测器判死腿 ⇒ 必须持票（P2 换成判官票，此处不动）
+            Some(
+              nebflow.shared.killgate.KillPermit.detectorKill(
+                state.sessionId.getOrElse(""),
+                nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                s"loop-detected: ${t.msg}"
+              )
+            )
           )
         case w: nebflow.core.processor.LoopGuard.Verdict.Warn =>
           // L0：正常续轮 + loopReminder（下一轮 user system-reminder 注入，D3）。
@@ -2522,7 +2544,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               (ctx.self ! LlmFailed(
                 ToolPipelineError(s"Tool execution pipeline failed: $msg"),
                 replyTo,
-                state.currentTurnId
+                state.currentTurnId,
+                None,
+                None
               ))
         end match
       })

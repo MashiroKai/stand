@@ -162,7 +162,13 @@ private[agent] object AgentFrozen:
           replyTo,
           Some(System.currentTimeMillis() + resumeInMs),
           reason,
-          Some(Option(error.getMessage).getOrElse("unknown").take(200))
+          Some(Option(error.getMessage).getOrElse("unknown").take(200)),
+          // 错误族冻结 = 引擎自身判定的 FreezeSession（检测器腿的过渡票；判官腿在 P2 接管）
+          nebflow.shared.killgate.KillPermit.detectorKill(
+            state.sessionId.getOrElse(""),
+            nebflow.shared.killgate.KillPermit.Action.FreezeSession,
+            s"error-family freeze: ${reasonStr(reason)}"
+          )
         )
     yield result
 
@@ -181,7 +187,8 @@ private[agent] object AgentFrozen:
     replyTo: Option[ActorRef[AgentEvent]],
     resumeAt: Option[Long],
     reason: FreezeReason = FreezeReason.Schedule,
-    detail: Option[String] = None
+    detail: Option[String] = None,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     val isErrorFamily = reason != FreezeReason.Schedule
     // 连续计数：Schedule 不参与；错误族 reason 相同则 +1（跨恢复累计），变化重置为 1
@@ -648,7 +655,7 @@ private[agent] object AgentFrozen:
           idle(agentDef, resources, depth, parentRef, interruptedState)
         end for
 
-      case AgentCommand.Stop(_) =>
+      case AgentCommand.Stop(_, stopPermit) =>
         logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "stop", "reason=user-during-frozen")
         logFreezeTransition(agentDef, depth, state, "frozen", "stopped", reason, "stop", None, escalation)
         for
@@ -661,7 +668,7 @@ private[agent] object AgentFrozen:
             reason = "source-stopped"
           )
 
-          _ <- killSessionShellProcesses(state)
+          _ <- killSessionShellProcesses(state, stopPermit)
           _ <- touchRegistryActivity(resources, state.sessionId, AgentStatus.Idle)
           _ <- updateRegistryFrozenReason(resources, state.sessionId, None)
           _ <- fireLifecycleStopHooks(resources, state)

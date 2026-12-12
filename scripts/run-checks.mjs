@@ -537,6 +537,11 @@ export const CHECKS = [
     ['permission-gate', 'check-permission-gate'],
     // ask 写面收窄闸：ask 身份只能编辑它绑定的那份文档。
     ['ask-write-scope', 'check-ask-write-scope'],
+    // kill-gate 静态门禁（kill-gate 变更 P1，2026-12-12；design §2.2 L-2/L-3）：
+    // 破坏性原语只准持票调用，调用面文件清单是棘轮（openspec/kill-gate-primitives.json），
+    // `lifecycle` 只给无授权人的收尾腿（cause 是封闭枚举、检测器文件禁用），判官票只由
+    // KillGate 签发。负控见 scripts/tests/check-kill-gate.test.mjs。
+    ['kill-gate', 'check-kill-gate'],
   ].map(([name, script, options]) => nodeCheck(name, script, ['static'], options)),
   // 审批卡三要素前端闸；负控验证断言有效。
   { name: 'perm-card-detail', profiles: ['frontend'], timeoutMs: 180_000,

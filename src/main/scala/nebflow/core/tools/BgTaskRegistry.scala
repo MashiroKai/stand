@@ -642,7 +642,8 @@ object BgTaskRegistry:
   def reclaimSession(
     sessionId: Option[String],
     wsSend: Json => IO[Unit],
-    rootSessionId: String
+    rootSessionId: String,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   ): IO[Unit] =
     ShellSession.killSessionProcesses(sessionId) *>
       unregisterSession(sessionId).flatMap { removed =>

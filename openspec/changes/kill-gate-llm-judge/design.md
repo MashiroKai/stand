@@ -145,7 +145,7 @@
 
 | 层 | 做法 | 能挡住什么 | 成本 |
 |---|---|---|---|
-| **L-1 编译器级（主锁，必做）** | 破坏性原语签名改为 `def stopChild(child: ActorRef, permit: KillGate.Permit, reason: String)` 一类形态；`KillGate.Permit` 构造函数 `private[core]`，只有 `KillGate` 能签发 | **编译期**挡住「忘了取票」：新增调用点不传 `Permit` ⇒ 编译失败 | 见下「调用点清单 + 工期评估」 |
+| **L-1 编译器级（主锁，必做）** | 破坏性原语签名改为 `def stopChild(child: ActorRef, permit: KillPermit.Permit, reason: String)` 一类形态；票据词表落 `nebflow.shared.killgate.KillPermit`（**P1 实测修正**：第一号调用点是 `AgentCommand.Stop`（`actor` 层），而层序是 `shared` < `actor` < `core`，故 `private[core]` 在 Scala 上不成立——构造器改为 `private[killgate]`，签发口只剩四个工厂 `judge`/`human`/`lifecycle`/`detector`，且 `judge(` 只准出现在 `KillGate.scala`，由 L-3 门禁断言） | **编译期**挡住「忘了取票」：新增调用点不传 `Permit` ⇒ 编译失败 | 见下「调用点清单 + 工期评估」 |
 | L-2 原语清单 | `openspec/kill-gate-primitives.json` 列出**唯一允许的破坏性原语符号**（9 个 ADT 名 + 其 Scala 实现符号），文件受 SDD 覆盖 | 新增「另一种杀法」（**新写一个私有 kill 方法**）时必须在清单里登记并写理由——编译器管不到这一面 | 一行 JSON |
 | L-3 静态门禁 | 新增 `scripts/check-kill-gate.mjs`（仓内 `check-*.mjs` 已是惯例，接 `run-checks.mjs --profile static`）：扫 `src/main/scala/**`，凡调用清单内原语而其文件不在 `allowedCallers`（只允许 `KillGate.scala` 与端口实现）⇒ 失败；同时断言每个原语在 `KillGate.Action` 里有对应 case，且 `source=lifecycle` 只出现在非检测器调用点 | 绕过 KillGate 直接把票转发、或在 watcher 里新写 `cancelInflightFor` | 一个脚本 + 80 行 |
 | L-4 运行时断言 | `KillGate.execute` 内：动作执行前必须持非空 `Permit`，且 `permit.suspectId/action` 与本次动作**逐字匹配**、未过期、未使用过，否则抛（dev 期直接失败，prod 期记 ERROR 并跳过动作） | 「票是这张票，但不是给这件事的」——**编译器原理上无法校验**的绑定面 | 1 个模式匹配 |

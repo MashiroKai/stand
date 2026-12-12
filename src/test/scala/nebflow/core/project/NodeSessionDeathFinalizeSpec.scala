@@ -1,5 +1,7 @@
 package nebflow.core.project
 
+import nebflow.TestPermit
+
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -364,7 +366,7 @@ class NodeSessionDeathFinalizeSpec extends FunSuite:
         // 生产 L3 文本（TaskStuckWatcher.bridgeCancelled 逐字同源：含 "(L3 hard-recovery:"）
         l3Reason =
           "stuck for 1500s (L3 hard-recovery: true resume from transcript breakpoint) — released by TaskStuckWatcher"
-        _ <- (sup ! AgentEvent.Cancelled(rec.sessionId, l3Reason)).void
+        _ <- (sup ! AgentEvent.Cancelled(rec.sessionId, l3Reason, TestPermit.any())).void
         // 确定性等待中间态的**两个写点**都可见（不猜时长）：status=Cancelled 是桥的终态写点，
         // 而回流占位（holdTerminalNotify）在取消尾链**末尾**（emit → 审计事件 → cleanupPendingAsks
         // → checkBarriersNow → 占位）——只等 status 会采样到「尾链未走完 ⇒ 无占位」的假象
@@ -381,7 +383,7 @@ class NodeSessionDeathFinalizeSpec extends FunSuite:
         //   stub LLM 流是 `IO.never` ⇒ 一旦 resume 真成功，那个续跑 turn 永不结束、无界 await
         //   永久挂死。加 30s 上界：**断言语义不变**（仍要求返回 None），仅把无界等待换成
         //   「超时即红」——超时（raced 为 Right）不得被当作通过（见 returnedInTime 断言）。
-        raced <- IO.race(engine.hardResumeNode(rec.sessionId), IO.sleep(30.seconds))
+        raced <- IO.race(engine.hardResumeNode(rec.sessionId, permit = TestPermit.any()), IO.sleep(30.seconds))
         returnedInTime = raced.isLeft
         resumed = raced.fold(identity, _ => None) // Left = 引擎返回值；Right = 30s 超时 ⇒ None 使断言红
         // 改判腿（引擎侧唯一收口）
@@ -449,8 +451,7 @@ class NodeSessionDeathFinalizeSpec extends FunSuite:
         // 仍以旧形态覆盖该分支的占位归还，见上一个用例）。
         _ <- (sup ! AgentEvent.Cancelled(
           rec.sessionId,
-          s"${NodeEngine.SuspendReasonPrefix}): stuck 1500s (agent-stale)"
-        )).void
+          s"${NodeEngine.SuspendReasonPrefix}): stuck 1500s (agent-stale)", TestPermit.any())).void
         // 确定性等挂起腿的**可观测写点**：三表清理 = 会话从 agentRegistry 摘除（不猜时长）
         _ <- waitUntil(30.seconds)(nodeSession(resources).map(_.isEmpty))
         suspended <- store.getNode("n-l3sus").map(_.get)
@@ -460,7 +461,7 @@ class NodeSessionDeathFinalizeSpec extends FunSuite:
         // 节点**整个会话终态**（NodeEngine.forkStart 头注），本 fixture 的 stub LLM 流是
         // `IO.never` ⇒ 续跑 turn 永不结束 ⇒ await 会挂死整轮，见 impl-r3/22_threaddump_*.txt）。
         // 生产侧不受影响：`TaskStuckWatcher.runRecoveryLeg` 整体 `.start`（扫描循环不等）。
-        _ <- engine.hardResumeNode(rec.sessionId, Some(anchor)).start
+        _ <- engine.hardResumeNode(rec.sessionId, Some(anchor), permit = TestPermit.any()).start
         // 可观测写点 = CAS（Running→Pending）之后的 startNode 重开会话 ⇒ registry 重新登记
         _ <- waitUntil(30.seconds)(nodeSession(resources).map(_.isDefined))
         revived <- store.getNode("n-l3sus").map(_.get)

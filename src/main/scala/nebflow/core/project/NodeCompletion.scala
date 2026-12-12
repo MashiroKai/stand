@@ -521,8 +521,12 @@ private[project] trait NodeCompletion:
    * Loop 各腿 / 看门狗 / 取消链）零改动——它们的失败面与申报消费无关；
    * [[failNodeR]] 的落地判词只被申报消费点与 `circuitBreakLoopR` 取用。
    */
-  private[project] def failNode(nodeId: String, err: String): IO[Unit] =
-    failNodeR(nodeId, err).void
+  private[project] def failNode(
+      nodeId: String,
+      err: String,
+      permit: Option[nebflow.shared.killgate.KillPermit.Permit] = None
+  ): IO[Unit] =
+    failNodeR(nodeId, err, permit = permit).void
 
   /**
    * failed 终态化「落地判词」版（#239①）：返回 `true` = 本次真的写下了 failed；
@@ -533,7 +537,8 @@ private[project] trait NodeCompletion:
     nodeId: String,
     err: String,
     expectedRun: Option[(Option[String], Option[Long])] = None,
-    verdict: Option[String] = None
+    verdict: Option[String] = None,
+    permit: Option[nebflow.shared.killgate.KillPermit.Permit] = None
   ): IO[Boolean] =
     // ── draining 守卫（中断恢复语义批 2026-09-13，spec §2.3-3）────────────────
     // 优雅关机窗口内，abort 钩子（GracefulInterruptHook 第 3 腿 / ShutdownAbort）

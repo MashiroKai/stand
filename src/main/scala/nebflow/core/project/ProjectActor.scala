@@ -1246,7 +1246,10 @@ object ProjectActor:
     def teardown: IO[Behavior[AgentEvent]] =
       (pendingFor(active, sessionId).flatMap(p => auditDispatcherQueueDrop(cfg, sessionId, "session-teardown", p)) *>
         cfg.resources.agentRegistry.update(_ - sessionId) *>
-        (ref ! AgentCommand.Stop("dispatcher turn done")).void *>
+        (ref ! AgentCommand.Stop(
+          "dispatcher turn done",
+          nebflow.shared.killgate.KillPermit.dispatcherFinished(sessionId)
+        )).void *>
         logger.info(s"Project '${cfg.project.name}' dispatcher session $sessionId finished — unregistered"))
         .as(Behaviors.stopped)
     Behaviors.receive[AgentEvent] { (_, event) =>
@@ -1334,7 +1337,7 @@ object ProjectActor:
               if teardownNow then teardown
               else IO.pure(dispatcherBridge(cfg, active, ref, rootSessionId, sessionId))
             }
-        case AgentEvent.Failed(_, _) | AgentEvent.Cancelled(_, _) =>
+        case AgentEvent.Failed(_, _) | AgentEvent.Cancelled(_, _, _) =>
           // 面板实时终态帧（Sub-Agents 面板取消/终止实时刷新修复）：取消与
           // 致命失败此前零 WS 出口（会话级 done 只走正常完成路径）→ 面板行由
           // agentStart 创建后幽灵滞留到浏览器刷新。这里是分发器全部异常终态
@@ -1921,7 +1924,10 @@ object ProjectActor:
     val taskId = a.taskId.getOrElse("")
     auditDispatcherQueueDrop(cfg, a.sessionId, "task-terminal", a.pendingTaskTexts) *>
       cfg.resources.agentRegistry.update(_ - a.sessionId) *>
-      (a.agentRef ! AgentCommand.Stop(s"dispatcher task #$taskId reached '$state'")).void *>
+      (a.agentRef ! AgentCommand.Stop(
+        s"dispatcher task #$taskId reached '$state'",
+        nebflow.shared.killgate.KillPermit.dispatcherFinished(a.sessionId)
+      )).void *>
       cfg.system.stop(a.bridgeRef).handleErrorWith(_ => IO.unit) *>
       logger
         .info(
@@ -1958,7 +1964,8 @@ object ProjectActor:
     auditDispatcherQueueDrop(cfg, a.sessionId, "revive", a.pendingTaskTexts) *>
       cfg.resources.agentRegistry.update(_ - a.sessionId) *>
       (a.agentRef ! AgentCommand.Stop(
-        s"dispatcher task #$taskId revived via Mail — a fresh session takes over"
+        s"dispatcher task #$taskId revived via Mail — a fresh session takes over",
+        nebflow.shared.killgate.KillPermit.dispatcherFinished(a.sessionId)
       )).void *>
       cfg.system.stop(a.bridgeRef).handleErrorWith(_ => IO.unit) *>
       logger
@@ -1990,7 +1997,10 @@ object ProjectActor:
   ): IO[Unit] =
     auditDispatcherQueueDrop(cfg, a.sessionId, "idle-window-expired", a.pendingTaskTexts) *>
       cfg.resources.agentRegistry.update(_ - a.sessionId) *>
-      (a.agentRef ! AgentCommand.Stop("dispatcher idle window expired")).void *>
+      (a.agentRef ! AgentCommand.Stop(
+        "dispatcher idle window expired",
+        nebflow.shared.killgate.KillPermit.dispatcherFinished(a.sessionId)
+      )).void *>
       cfg.system.stop(a.bridgeRef).handleErrorWith(_ => IO.unit) *>
       logger
         .info(

@@ -1356,13 +1356,39 @@ When to use:
             rec.project.traverse_ { project =>
               nebflow.core.project.ProjectRuntimeRegistry
                 .get(project)
-                .flatMap(_.traverse_(_.engine.failEnvLostNode(rec.sessionId, s"cancelled by $by$reasonSuffix").void))
+                .flatMap(
+                  _.traverse_(
+                    _.engine
+                      .failEnvLostNode(
+                        rec.sessionId,
+                        s"cancelled by $by$reasonSuffix",
+                        nebflow.shared.killgate.KillPermit.human(
+                          s"agent-control-cancel-${rec.sessionId}",
+                          by,
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
+                          System.currentTimeMillis()
+                        )
+                      )
+                      .void
+                  )
+                )
                 .handleErrorWith(_ => IO.unit)
             }
           else IO.unit
         val stopIfLive =
           nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
-            case true => rec.ref ! AgentCommand.Stop(s"agent-control-cancel$reasonSuffix")
+            case true =>
+              rec.ref ! AgentCommand.Stop(
+                s"agent-control-cancel$reasonSuffix",
+                nebflow.shared.killgate.KillPermit.human(
+                  s"agent-control-cancel-${rec.sessionId}",
+                  by,
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  System.currentTimeMillis()
+                )
+              )
             case false => IO.unit
           }
         tombstoneWrite *> notify *> taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
@@ -1399,7 +1425,17 @@ When to use:
                   }
               val rowReceiptApplies = rec.kind == AgentKind.Delegate
               val verifyBudget = nebflow.core.delegate.CancelReceipt.verifyBudgetMs
-              tombstoneWrite *> (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).flatMap { _ =>
+              tombstoneWrite *> (sup ! AgentEvent.Cancelled(
+                rec.sessionId,
+                reason,
+                nebflow.shared.killgate.KillPermit.human(
+                  s"agent-control-cancel-${rec.sessionId}",
+                  by,
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                  System.currentTimeMillis()
+                )
+              )).flatMap { _ =>
                 val panelFrame =
                   if rec.kind == AgentKind.Flow && rec.sessionId.startsWith(
                       nebflow.core.project.NodeEngine.SessionPrefix
@@ -1453,7 +1489,17 @@ When to use:
                           else IO.unit
                         val stopIfLive =
                           nebflow.core.delegate.DelegateLiveness.isRefLive(resources.actorSystem, rec.ref).flatMap {
-                            case true => rec.ref ! AgentCommand.Stop(s"agent-control-cancel-fallback$reasonSuffix")
+                            case true =>
+                              rec.ref ! AgentCommand.Stop(
+                                s"agent-control-cancel-fallback$reasonSuffix",
+                                nebflow.shared.killgate.KillPermit.human(
+                                  s"agent-control-cancel-fallback-${rec.sessionId}",
+                                  by,
+                                  rec.sessionId,
+                                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
+                                  System.currentTimeMillis()
+                                )
+                              )
                             case false => IO.unit
                           }
                         taskUpdate *> resources.agentRegistry.update(_ - rec.sessionId) *>
@@ -1547,7 +1593,12 @@ When to use:
           val stopStaleChild =
             if childAlive then
               (rec.ref ! AgentCommand.Stop(
-                s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}"
+                s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}",
+                nebflow.shared.killgate.KillPermit.detectorKill(
+                  rec.sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.StopChild,
+                  s"agent-control restart: stale child orphan${if reason.nonEmpty then s": $reason" else ""}"
+                )
               )).handleErrorWith(_ => IO.unit)
             else IO.unit
           stopStaleChild *>
@@ -1594,7 +1645,14 @@ When to use:
                         .transitionObserved(task, "restarting")
                         .handleErrorWith(e => logger.warn(s"restart taskStore update failed: ${e.getMessage}"))
                       _ <- rec.ref ! AgentCommand.Stop(
-                        s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}"
+                        s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}",
+                        nebflow.shared.killgate.KillPermit.human(
+                          s"agent-control-restart-${rec.sessionId}",
+                          "agent-control",
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                          System.currentTimeMillis()
+                        )
                       )
                       // 父决策销账（v2 反推送风暴批）：restart 即关闭其未决升级事件。
                       _ <- clearRegistryEscalation(resources, rec.sessionId)
