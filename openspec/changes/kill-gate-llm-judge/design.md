@@ -178,6 +178,23 @@
 
 **必须一并给的合法出口（否则编译器级会逼出假票）**：47 处里有相当一部分**不是检测器的杀**，而是生命周期收尾或人点动作——会话被删除、父会被删、dispatcher 收工、用户点「取消」、MCP/写卡拒绝。它们由 `KillGate` 提供两条显式入口：`Permit.human(clickId, action)`（人点）与 `Permit.lifecycle(action, cause)`（生命周期收尾，审计 `source=lifecycle`）。**`lifecycle` 只允许出现在非检测器调用点**（检测器 = 看门狗 / LoopGuard / 子代理原语 / 节点帽 / 预算器），这条由 L-3 静态门禁断言。
 
+**`lifecycle.cause` 是封闭枚举，不是自由文本（2026-12-12 作者裁定，写死）**：
+
+```scala
+// nebflow.shared.killgate.KillPermit.Cause —— 封闭枚举，仅三个成员，别处不许新增、不许写字符串
+enum Cause:
+  case SessionDeleted          // 会话被删除
+  case ParentSessionDeleted    // 父会话被删除（级联拆除）
+  case DispatcherTurnFinished  // 分发器收工（本 turn 正常结束后的收尾）
+```
+
+三条配套铁律：
+
+1. **`cause` 形参类型就是这个枚举**（`def lifecycle(action: Action, cause: Cause): Permit`），传字符串编译不过——枚举封闭性由编译器管，不需要运行期校验；
+2. **「用户点取消」归 `human`，不归 `lifecycle`**：人点「终止会话」是有明确点击主体的动作，必须走 `Permit.human(clickId, CancelSession)` 并落 `clickId`；把它记成 `lifecycle` 会把「谁授权的」这一栏抹掉。`lifecycle` 只留给**没有授权人也无需授权**的收尾腿（删除/父删/收工）；
+3. **静态门禁断言**（`scripts/check-kill-gate.mjs`，与 L-3 同一脚本）：① 每个 `lifecycle` 调用点的 `cause` 实参必须是 `Cause.<成员>` 形态（出现字符串字面量或其它类型 ⇒ 红）；② `Cause` 枚举的成员集合必须与 `openspec/kill-gate-primitives.json` 的 `lifecycleCauses` 逐字相等（多一个少一个都红）；③ `lifecycle` 调用点所在文件不得在检测器清单里。
+
+
 #### 2.2.2 工期评估（相对 B 案）
 
 | 工序 | 内容 | 估时 |
@@ -196,7 +213,7 @@
 flowchart TD
   A["检测器（看门狗/LoopGuard/子代理原语/节点帽）"] -->|"Suspect + 证据包，零副作用"| B{"KillGate.request"}
   B --> C["判官（小模型，KernelCallSites.KillJudge）"]
-  C -->|"pass"| D["放行：只提醒，同一段内不再问（去重，O-8）"]
+  C -->|"pass"| D["放行：零动作、零人通知（只落 kill-gate-verdict 日志）；同一段内不再问（去重，O-8）"]
   C -->|"act(action)"| E{"动作在会话类别允许集内？"}
   E -->|"是"| F["签发 JudgePermit → 执行恰好一个动作"]
   E -->|"否（判官要求越级）"| G["降级到允许集内最接近的动作；越级再记录"]
@@ -205,7 +222,20 @@ flowchart TD
   H -->|"人一直不来"| J["保持等待：不动作、不计预算、看门狗豁免、阶梯提醒"]
 ```
 
-四件套的**执行顺序不可交换**（这是本方案的验收口径之一）：触发（无副作用）→ 判定（小模型）→ 许可证（票据）→ 执行（单动作）。任何一环缺失，KillGate 必须回到「只提醒」。
+四件套的**执行顺序不可交换**（这是本方案的验收口径之一）：触发（无副作用）→ 判定（小模型）→ 许可证（票据）→ 执行（单动作）。任何一环缺失，KillGate 必须回到**零动作**（至多一条日志，不发通知）。
+
+**`pass` 的输出口径（2026-12-12 作者裁定，写死）**：作者原话「判官过了 不需要通知人 只在需要人决策的地方通知，可以落log」。因此
+`decision=pass` 的落地面是**零动作 + 零人通知**：
+
+| 面 | `pass` 时做什么 |
+|---|---|
+| 动作（杀/冻结/重启/终态化） | **一个都不做** |
+| 人可见通知（卡、提醒 system-reminder、弹出、桌面通知、面板徽标） | **一个都不发** |
+| 审计日志 | 落一行 `kill-gate-verdict`（`suspectId`、`decision=pass`、`reason`、`model`、耗时、去重键）——这是 `pass` 的唯一痕迹 |
+| 同一段后续命中 | 零动作、零通知，只落 `kill-gate-dedup`（判官不再被问）；**不进入提醒阶梯** |
+
+人应当被通知的地方只有一处：**需要人做决策的卡态**（`escalate_human` 出的卡及其提醒阶梯，§7、§9）。
+`pass` 把「这是正常等待」这个判断默默做完，不打扰人；判词里的 `reason` 留在日志里供事后校准。
 
 ## 3. 判官规格（D9 / 问题 2）
 
@@ -247,7 +277,7 @@ flowchart TD
 但去重是**强制**的，否则看门狗 30s 一拍会每拍都问同一件事。去重写成显式规则
 （不是闸门：它只决定「这一段还问不问」，不限制总量）：
 
-| 形态 | 去重键（同一键 ⇒ 只问一次，之后只提醒） | 换新段的判据 | 取数口 |
+| 形态 | 去重键（同一键 ⇒ 只问一次；该段已判 `pass` 之后零动作零通知） | 换新段的判据 | 取数口 |
 |---|---|---|---|
 | 在飞调用类（看门狗 A1/A2/A6） | `sessionId + currentToolName + currentToolStartedAt` | 换了新的工具调用（工具名变化或起始时刻变化）才算新的一段 | `AgentRecord.currentToolName` / `currentToolStartedAt`（`AgentState.scala` 既有字段） |
 | 无在飞调用的空闲类 | `sessionId + turnStartedAt` | 新的一轮（`turnStartedAt` 变化）才算新的一段 | `AgentRecord.turnStartedAt` |
@@ -255,11 +285,11 @@ flowchart TD
 
 去重的**行为约定**（写死）：
 
-1. 同一键第二次命中 ⇒ **不再调判官、不再出第二张卡**，只走提醒阶梯（与 §7.1「同一嫌疑只出一张卡」同一条账）；
-2. 判官判 `pass` 之后同一键继续命中 ⇒ 只提醒，不重问；键换新 ⇒ 重新问一次（**不问历史、不看时长**）；
+1. 同一键第二次命中 ⇒ **不再调判官、不再出第二张卡**；该段**若已有 `pass` 判词 ⇒ 连提醒都不发（零动作零通知，只落 `kill-gate-dedup`）**，该段若已有 `act`/`escalate` ⇒ 走提醒阶梯（与 §7.1「同一嫌疑只出一张卡」同一条账）；
+2. 判官判 `pass` 之后同一键继续命中 ⇒ **零动作、零人通知**（只落日志），不重问；键换新 ⇒ 重新问一次（**不问历史、不看时长**）；
 3. 去重只按「段」计，**不按时间**计：一段持续两小时也只问过一次；
 4. 卡上「再问一次判官」按钮 = **显式绕过去重**（人去点才有第二次询问，不是配额）；
-5. 去重命中落审计行 `kill-gate-dedup`（键、命中次数、本次只提醒），供以后评估去重是否过粗。
+5. 去重命中落审计行 `kill-gate-dedup`（键、命中次数、本次是否只提醒、该段判词），供以后评估去重是否过粗。
 
 | 参数 | 值 | 说明 |
 |---|---|---|
@@ -327,7 +357,8 @@ flowchart TD
 | `bot` | `SessionMeta.sessionKind` 等于 `bot`（`BotIdentityResolver.isBotSession`） | `BotIdentityResolver.scala:23`；会话层面投影 `AgentSessionExecution.toolExecutionIdentityRole`（`:4227`）落 `bot` |
 | `temp` | `sessionKind` 等于 `temp`，或 agent 名 = `temp` | `BotIdentityResolver.scala:26`、`:35`；`AgentSessionExecution.scala:4239` |
 | `ask` | 会话 id `ask:<hash>`（`AskSessions` 的会话唯一键）+ agent 名 `ask` / `ask-gitviz` | `AskSessions.scala:18`、`:205`；`AskGatewayServices.scala:76`；`AgentSessionExecution.scala:4240`（把它并入 `bot` 执行身份角色） |
-| `delegate` / 子代理 / `flow` / `dispatcher` | `AgentKind`（现只剩 `Root`/`Flow`/`Delegate`/`External`）+ `depth` + `SubAgentTask.source`（`delegate`/`subagent`/`subtask`） | `AgentState.scala:36`（枚举）、`SubAgentTaskModels.scala:67`（source 值域） |
+| `delegate` / 子代理 / `flow` 节点 | `AgentKind`（现只剩 `Root`/`Flow`/`Delegate`/`External`）+ `depth` + `SubAgentTask.source`（`delegate`/`subagent`/`subtask`） | `AgentState.scala:36`（枚举）、`SubAgentTaskModels.scala:67`（source 值域） |
+| `dispatcher`（分发器会话） | **`AgentRecord.isDispatcher == true`**（`SessionContext.isDispatcher` 的 registry 投影，`ProjectActor` spawn 点置位）——**唯一取数口**；不取 `sessionKind`、不取 `AgentKind` | `AgentState.scala:543`（字段定义「isDispatcher = 分发器会话标记（`ProjectActor` spawn 点置位）」）、`:1250`（`def isDispatcher` 投影）、`AgentCore.scala:52`（透传链：`AgentState/session.isDispatcher` ⟵ `ProjectActor` spawn） |
 
 **明确不取 `AgentKind.Root` 作保护判据**（两条硬理由都在源码里）：
 
@@ -339,13 +370,23 @@ flowchart TD
 
 | 会话类别 | 有判官 | 允许动作 | 转人工卡送至 |
 |---|---|---|---|
-| `bot`（含 Nebula 本体、用户可见 bot、分发器会话） | 是 | 提醒 / 注入换策略 / 回滚重做 / **终止本轮**（O-14，走 §10.2.1 最小损失续跑）/ 出卡 | 该会话窗口（人就在看） |
+| `bot`（含 Nebula 本体、用户可见 bot；**不含分发器会话** —— 分发器是独立结构类，见下行） | 是 | 提醒 / 注入换策略 / 回滚重做 / **终止本轮**（O-14，走 §10.2.1 最小损失续跑）/ 出卡 | 该会话窗口（人就在看） |
 | `temp` | 是 | 同上 | 该会话窗口 |
 | `ask`（Canvas 文件问答 / GitViz） | 是 | 提醒 / 注入 / 回滚 / 终止本轮 / 出卡 | 该会话窗口 + 根窗口 |
-| 三类的**结构铁律**（共同） | — | 结构性拒绝 `freeze`、`restart`（看门狗触发）、`cancel`（机器触发）；`cancel` 只接受人点（O-11，口径待批二） | — |
+| 三类的**结构铁律**（共同） | — | 结构性拒绝 `freeze`、`restart`（看门狗触发）、`cancel`（机器触发）；`cancel` 只接受人点（O-11 定案：批二已裁「三类会话不自动重启」，唯一例外是 O-14 续跑，**无待裁项**） | — |
 | `delegate`（`delegate:` 内核） | 是 | 提醒 / 注入 / 回滚 / **冻结等我来** / 重启 / 取消 | 派发方窗口 + 根窗口 |
 | 子代理（`Subagent` 工具派生的 node- 会话） | 是 | 提醒 / 注入 / 重启 / 取消（**父会话的等待不算卡死**，见 §8.4） | 根窗口（卡上标明来自哪个子会话） |
-| Flow 节点 / Dispatcher | 是 | 提醒 / 注入 / 重试本轮 / 挂起待人工 / 终态化（**随 Flow 退役消失，只做最小设计**，见 §6.1 A2 末） | 项目属主 + 根窗口 |
+| Flow 节点 / **分发器会话（`isDispatcher`）** | 是 | 提醒 / 注入 / 重试本轮 / 挂起待人工 / 终态化（**随 Flow 退役消失，只做最小设计**，见 §6.1 A2 末） | 项目属主 + 根窗口 |
+
+**分发器会话只归一行（2026-12-12 消除 §5.2 两表冲突，结论写死）**：分发器会话的结构判定
+**唯一取 `AgentRecord.isDispatcher`**（`AgentState.scala:543`、`:1250`；`ProjectActor` spawn 点置位，
+`AgentCore.scala:52` 透传），动作集取上一行（`Dispatcher` 列）——**不再同时挂在 `bot` 行**。
+两表冲突的原始形态是「`bot` 行写含分发器会话」而「`Flow 节点 / Dispatcher` 行另给一套动作集」，
+即同一结构类被登记两次且动作集不同；现按「一处登记」消解：`bot` 行删去「分发器会话」，
+`dispatcher` 在自己的行里给动作集。**判定字段不取 `sessionKind`**（分发器会话的 `sessionKind`
+可能为空或别的值，`isDispatcher` 才是 spawn 点写入的身份），**不取 `AgentKind`**（`AgentKind`
+只剩 `Root`/`Flow`/`Delegate`/`External`，表达不出分发器）。
+
 
 ![会话类别 × 动作集上限：bot/temp/ask 三类结构性拒绝机器触发的 freeze/restart/cancel，terminateTurn 按 O-14 允许](figs/session-class-matrix.png)
 
@@ -373,7 +414,7 @@ flowchart TD
 **A1 看门狗对 Delegate / 子代理**
 - 触发证据：`classify` 判类① 真卡死（`:381`/`:395`）+ `parentRef` 存在（`:1672`）+ `stopCounts` 计数 + 工具相位/空闲读数。
 - 判官可判结果：`pass` / `act(remind|inject|restart|freeze|cancel)` / `escalate_human`。
-- 每种结果：`pass` ⇒ 只提醒（同一段去重，不重问，O-8）；`act(remind/inject)` ⇒ 注入后续跑；`act(restart)` ⇒ 落盘后重启一次，第 3 次同形转人工；`act(freeze)` ⇒ 冻结（现 `freezeAndHold` 语义，持票执行）；`act(cancel)` ⇒ 桥 `Cancelled` 终态；`escalate` ⇒ 出卡（§7）。
+- 每种结果：`pass` ⇒ **零动作、零人通知**，只落 `kill-gate-verdict` 日志（同一段去重，不重问，O-8；§2.3）；`act(remind/inject)` ⇒ 注入后续跑；`act(restart)` ⇒ 落盘后重启一次，第 3 次同形转人工；`act(freeze)` ⇒ 冻结（现 `freezeAndHold` 语义，持票执行）；`act(cancel)` ⇒ 桥 `Cancelled` 终态；`escalate` ⇒ 出卡（§7）。
 - 失败转人工：五种失败形态一律出卡，**不 Stop、不 hard-cancel**（现状 raw Stop + `cancelInflightFor` 改为持票）。
 - 测试设计：三种 stub（pass / act / 全失败）接线测试；负控「stub 恒 pass ⇒ `stuck-fire` 计数为 0」；12-11 段离线回放零 stop。
 
@@ -554,6 +595,11 @@ flowchart LR
 
 ## 9. 人一直不来怎么办（问题 6）
 
+> **本节的提醒阶梯只服务「需要人决策」的卡态**（`escalate_human` 出的卡）。**判官判 `pass` 不进本节**：
+> `pass` 是「引擎自己判断完了、不需要人」的出口，只落 `kill-gate-verdict` 日志，零动作零人通知（§2.3，
+> 作者 2026-12-12 裁定「判官过了 不需要通知人 只在需要人决策的地方通知，可以落log」）。
+> 换言之：本节的每一行都以「已经有一张卡挂在那里」为前提；没有卡（`pass`）就没有本节。
+
 ### 9.1 推荐做法
 
 **保持等待、不自动动手、按阶梯再提醒**。自动动作只允许一种：**提醒**（零损失）。这是**作者裁定（批一 O-3）写死的默认值**：等卡永不自动放行，只提醒——不是「推荐的默认值、可改」。
@@ -653,7 +699,7 @@ flowchart LR
 |---|---|---|
 | ① 进展信号只有一个写点，父会话等 `Subagent` 永远「never seen」 | —— | **P0-a 桥接**：子会话工具活动投影为父会话进展 ⇒ 父会话根本进不了嫌疑态。断 ①。 |
 | ② 看门狗抢在工具自身授权之前（600s vs 15min） | —— | **P0-b 授权上报**（有效阈值 960s > 15min 工具授权，工具自己先动手）+ **KillGate 判官**（即便命中，也由判官看证据：子会话在动 ⇒ `pass`）。断 ②。 |
-| ③ 判成真卡死就开火（纯规则） | `stuck-fire level=stop` | KillGate 改造后：`stop` 必须持票；判官判 `pass` ⇒ 只剩提醒；判 `act(restart)` ⇒ 允许重启一次，第 3 次同形 ⇒ 转人工。断 ③。 |
+| ③ 判成真卡死就开火（纯规则） | `stuck-fire level=stop` | KillGate 改造后：`stop` 必须持票；判官判 `pass` ⇒ 零动作零通知（只落日志）；判 `act(restart)` ⇒ 允许重启一次，第 3 次同形 ⇒ 转人工。断 ③。 |
 | ④ 被掐那一轮不落盘，模型原样再派 | —— | **P0-c 落盘 + 恢复提示语如实**：模型看得到「上次派过、被中断」。断 ④。 |
 | ⑤ 恢复提示语说「crashed」 | —— | 同 P0-c。 |
 | ⑥ 熔断器对不上周期（5 min 窗 vs 10.5 min 周期） | —— | §10.1 形态计数 ⇒ 第 3 次同形即转人工，人来了才知道要不要继续。断 ⑥。 |
@@ -695,7 +741,7 @@ flowchart LR
 |---|---|---|
 | `kill-gate-suspect` | suspectId、sessionId、kind、depth、suspicion、指纹、证据包摘要 | 「触发」面统计 |
 | `kill-gate-verdict` | suspectId、verdict（pass/act/escalate）、action、reason、model、耗时、去重键、是否人显式绕过（`retryByHuman`/`retryAfterProviderChange`） | 判官效果与成本（费用只记 `judge-cost`，不设闸，O-8） |
-| `kill-gate-permit` | permitId、**source（`judge`/`human`/`lifecycle`）**、cardId/verdictId、action、suspectId；`lifecycle` 必须带 `cause`（会话删除/父会被删/dispatcher 收工/人点取消） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
+| `kill-gate-permit` | permitId、**source（`judge`/`human`/`lifecycle`）**、cardId/verdictId、action、suspectId；`lifecycle` **必须带封闭枚举 `cause`**（`SessionDeleted`/`ParentSessionDeleted`/`DispatcherTurnFinished` —— 自由文本编译不过；「用户点取消」走 `human` 并带 `clickId`，不记 `lifecycle`，§2.2.1） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
 | `kill-gate-exec` | permitId、action、结果（成功/失败原因）、被掐轮落的 `interruptedTurn` 引用、**续跑台账路径（`revival-checkpoint.json`）与 `resumeHandoff` 是否交付** | 动作面 + O-14 的可取证面 |
 | `kill-gate-wait-tick` | cardId、suspectId、已等时长、本拍为何没有动作（`no-deadline`/`remind-ladder`）、是否被误套权限等待定时器（`permission-timer-applied=false` 断言位） | 审稿 A 的取证面：证明等卡**没有**走 10 分钟 deny 腿 |
 | `kill-gate-card` | cardId、suspectId、出卡/提醒/点击（含点了哪个按钮、谁点的、等了多久、按钮后果是否被展开过） | 人的沉淀 ⇒ 将来校准判官（也是 D12「人点了什么」） |

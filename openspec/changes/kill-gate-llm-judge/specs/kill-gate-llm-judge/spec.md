@@ -4,7 +4,9 @@
 
 ### Requirement: [KG-REQ-001] Destructive actions require a permit
 
-The engine SHALL perform every terminate / cancel / freeze / hard-recover / terminalize action only while holding a permit issued either by the small-model judge verdict or by an explicit human click, or — for the non-detector lifecycle legs only (session deletion, parent session deleted, dispatcher turn finished, explicit user cancel) — a permit with the explicit `lifecycle` origin. A permit SHALL be single-use, bound to one suspicion identity and one action, and SHALL expire 60 seconds after issuance. Detectors SHALL NOT execute destructive actions themselves.
+The engine SHALL perform every terminate / cancel / freeze / hard-recover / terminalize action only while holding a permit issued either by the small-model judge verdict or by an explicit human click, or — for the non-detector lifecycle legs only (session deletion, parent session deleted, dispatcher turn finished) — a permit with the explicit `lifecycle` origin. A permit SHALL be single-use, bound to one suspicion identity and one action, and SHALL expire 60 seconds after issuance. Detectors SHALL NOT execute destructive actions themselves.
+
+The `lifecycle` origin SHALL carry a `cause` drawn from a closed enumeration of exactly those three legs; free text SHALL NOT be accepted, and the static gate SHALL assert that the enumeration and the primitive manifest agree member for member. An explicit user cancel is a human click and SHALL take the `human` origin with its click id — it is never a `lifecycle` leg, because a lifecycle row erases the authorising subject.
 
 The destructive primitives SHALL require the permit at the type level: a call site that omits the permit argument SHALL NOT compile, and the permit constructor SHALL NOT be visible outside the gate's package.
 
@@ -20,8 +22,8 @@ The destructive primitives SHALL require the permit at the type level: a call si
 
 #### Scenario: [KG-SCN-002] Static gate rejects a bypass caller
 
-- **WHEN** a source file outside the permitted caller list invokes a registered destructive primitive
-- **THEN** `scripts/check-kill-gate.mjs` exits non-zero naming the file and the primitive
+- **WHEN** a source file outside the permitted caller list invokes a registered destructive primitive, or a detector call site emits the `lifecycle` origin, or a `lifecycle` cause is written as free text instead of a member of the closed enumeration
+- **THEN** `scripts/check-kill-gate.mjs` exits non-zero naming the file and the primitive (or the offending cause), and the enumeration is asserted to match the primitive manifest member for member
 
 #### Scenario: [KG-SCN-003] Uninstalled port degrades to trigger-only
 
@@ -32,10 +34,12 @@ The destructive primitives SHALL require the permit at the type level: a call si
 
 Detectors (watchdog, loop guard, sub-agent primitives, node round cap, retry budgets) SHALL be pure suspicion producers carrying an evidence packet. They SHALL NOT contain a destructive branch. The gate SHALL validate the judge's requested action against the session class action set and downgrade an over-reaching verdict to the nearest permitted action while recording the overreach.
 
-#### Scenario: [KG-SCN-004] Detector hit with a pass verdict produces zero actions
+A `pass` verdict SHALL be a zero-effect, zero-notification outcome: the judge having found the session healthy is not a thing a human needs to be told. The only human-facing notifications are those attached to a decision the human must make (an escalation card and its reminder ladder), and a passing verdict never enters that ladder.
+
+#### Scenario: [KG-SCN-004] Detector hit with a pass verdict produces zero actions and zero notifications
 
 - **WHEN** the watchdog classifies a session as true-stuck and the judge verdicts `pass`
-- **THEN** the round ends with a reminder only: no stop, no cancel, no restart, no terminal state
+- **THEN** the round ends with no stop, no cancel, no restart, no freeze and no terminal state; **no** reminder is injected, **no** card is raised and **no** badge is shown to the human; the session is not parked; and the only trace of the verdict is one `kill-gate-verdict` audit row carrying the decision, the reason and the judge model (repeated hits in the same segment emit nothing at all beyond a `kill-gate-dedup` row)
 
 #### Scenario: [KG-SCN-005] Over-reaching verdict is downgraded
 
@@ -61,7 +65,7 @@ Re-asking SHALL be suppressed by de-duplication on the segment identity, not by 
 #### Scenario: [KG-SCN-008] The same segment is never asked twice
 
 - **WHEN** the watchdog fires again while the same in-flight call (or the same loop fingerprint) is still current
-- **THEN** the judge is not called again and only a reminder is emitted; a changed call, turn or fingerprint is a new segment and is asked afresh, while an explicit human click may force one more question
+- **THEN** the judge is not called again and only a `kill-gate-dedup` row is written — a segment whose earlier verdict was `pass` emits no reminder at all, a segment whose earlier verdict was `act` or `escalate` follows the reminder ladder — while a changed call, turn or fingerprint is a new segment and is asked afresh, and an explicit human click may force one more question
 
 ### Requirement: [KG-REQ-004] Every judge failure form escalates to a human
 
@@ -193,7 +197,7 @@ A kill-gate card SHALL NOT expire into an action (author ruling: never auto-rele
 
 ### Requirement: [KG-REQ-010] Every destructive action records its permit source
 
-Every executed destructive action SHALL emit an audit row carrying the permit id and its source (`judge`, `human`, or the explicit `lifecycle` origin reserved for the non-detector legs: session deletion, parent deleted, dispatcher turn finished, explicit user cancel), the suspicion id, the action, and the outcome. A detector call site emitting `lifecycle` SHALL be a static-gate failure. A log-scan assertion SHALL fail when an execution lacks a permit source. Human clicks SHALL be persisted as a calibration corpus.
+Every executed destructive action SHALL emit an audit row carrying the permit id and its source (`judge`, `human`, or the explicit `lifecycle` origin reserved for the non-detector legs: session deletion, parent session deleted, dispatcher turn finished), the suspicion id, the action, and the outcome. The `lifecycle` cause SHALL be a member of a closed three-member enumeration rather than free text, and an explicit user cancel SHALL be recorded as a `human` permit with its click id. A detector call site emitting `lifecycle` SHALL be a static-gate failure. A log-scan assertion SHALL fail when an execution lacks a permit source. Human clicks SHALL be persisted as a calibration corpus.
 
 #### Scenario: [KG-SCN-026] Execution rows carry the permit source
 
@@ -209,7 +213,7 @@ Every executed destructive action SHALL emit an audit row carrying the permit id
 
 The restart breaker SHALL count consecutive same-shape restarts that produced no new progress signal, and on reaching the threshold SHALL escalate to a human instead of failing or freezing. The interrupted round SHALL be persisted before the action executes, the recovery prompt SHALL state the true cause and source, and sub-agent tool activity SHALL count as the parent's progress signal.
 
-A judge-authorised `terminateTurn` on a protected class SHALL resume from the existing minimal-progress-loss machinery: a machine-readable completed-work checkpoint and a resume handoff are written before the turn is terminated, the boundary is pinned to the last completed tool call, and the resume SHALL re-send that call's result once as the trigger for the next model call (not a system prompt), so no completed tool call is re-run. When the boundary holds no completed tool call at all the gate SHALL escalate to a card instead of resuming. The recovery prompt SHALL state the real cause and that finished work must not be redone, and the resume SHALL be capped with growing gaps; once the cap is exhausted the outcome is a human card rather than another automatic resume. Automatic restarts by rules or the watchdog remain forbidden for those classes: resuming the current turn by re-sending the tool result is the only automatic exception.
+A judge-authorised `terminateTurn` on a protected class SHALL resume from the existing minimal-progress-loss machinery: a machine-readable completed-work checkpoint and a resume handoff are written before the turn is terminated, the boundary is pinned to the last completed tool call, and the resume SHALL re-send that call's result once as the trigger for the next model call (not a system prompt), so no completed tool call is re-run. When the boundary holds no completed tool call at all the gate SHALL escalate to a card instead of resuming. The recovery prompt SHALL state the real cause and that finished work must not be redone, and the resume SHALL be capped with growing gaps; once the cap is exhausted the outcome is a human card rather than another automatic resume. Automatic restarts by rules or the watchdog remain forbidden for those classes: resuming the current turn by re-sending the tool result is the only automatic exception, and it SHALL end the turn in place — the supervisor's crash-restart leg SHALL NOT be entered (no restart, no actor replacement, no prompt re-injection, no restart-budget increment), so a judge-authorised termination is distinguishable from a crash in the trace.
 
 #### Scenario: [KG-SCN-028] Third same-shape restart without progress escalates
 
@@ -235,6 +239,11 @@ A judge-authorised `terminateTurn` on a protected class SHALL resume from the ex
 
 - **WHEN** the judge verdict is `act(terminateTurn)` on a `bot`, `temp` or `ask` session
 - **THEN** the completed-work checkpoint and the resume handoff exist before the turn is terminated, the boundary is pinned to the last completed tool call, that call's result is re-sent once as the trigger for the next model call (completed tool calls are not re-run), the recovery prompt names the real cause instead of a crash — and a round with no completed tool call escalates to a card instead of resuming, with the resume capped and a human card once the cap is exhausted
+
+#### Scenario: [KG-SCN-039] Terminated turn never enters the crash-restart leg
+
+- **WHEN** the judge authorises `act(terminateTurn)` for a `bot`, `temp` or `ask` session
+- **THEN** the turn ends inside the same session and the same actor: the crash-restart leg of `BackoffSupervisor` is NOT entered — no restart, no actor replacement, no re-injection of the original prompt, no restart-budget increment — the minimal-progress-loss resume re-dispatches the last completed tool result instead, and `trace.json` records the termination as a judge-authorised turn end (`cause=judge-verdict`) rather than a crash (negative control: a genuine crash of the same session still takes the restart leg)
 
 ### Requirement: [KG-REQ-012] Existing rulings are preserved and every change point is switchable
 

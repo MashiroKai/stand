@@ -548,6 +548,21 @@
       }
     },
     {
+      "requirement": "KG-REQ-011",
+      "scenario": "KG-SCN-039",
+      "implementation": [
+        "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+        "src/main/scala/nebflow/agent/RevivalCheckpoint.scala",
+        "src/main/scala/nebflow/core/ResumeHandoff.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "The crash-restart leg of BackoffSupervisor is only reachable through a real fiber termination, so this scenario is pinned by a wiring test in the supervisor's owning suite during P4 together with the O-14 resume; until then the negative control is stated but not wired.",
+        "steps": "Implement per design.md section 10.2.1 and spec KG-SCN-039: a judge-authorised terminateTurn ends the turn inside the same session and actor, then the resume re-sends the last completed tool result. Add a positive control (genuine crash still takes the restart leg) in the BackoffSupervisor suite and a negative control (judge termination does not) in the resume suite, then run sbt testOnly on both suites plus scalafmtCheckAll.",
+        "expected": "A judge-authorised termination leaves restartCount and restartHistory unchanged and keeps the same actor, while a genuine crash of the same session still increments them and re-spawns the child."
+      }
+    },
+    {
       "requirement": "KG-REQ-008",
       "scenario": "KG-SCN-038",
       "implementation": [
