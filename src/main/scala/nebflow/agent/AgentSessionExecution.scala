@@ -2131,7 +2131,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // R6（取消静默死锁修复批 2026-09-10）：工具自己声明的授权时长
                         // （入参 `timeout`，只读声明值）随工具相位一并登记 —— 判据据此
                         // 尊重「命令被允许跑多久」，不再对带长授权的前台命令误杀。
-                        toolDeadlineMs = nebflow.shared.Defaults.declaredToolTimeoutMs(call.input),
+                        // P0-b 止血（kill-gate 变更 2026-12-12）：`Subagent` 未显式声明
+                        // `timeout` 时把**工具自身默认授权**（15min）一并上报——等子代理
+                        // 这件事的合法时长由工具自己兜底（`core/tools` 的 `Subagent`
+                        // 原语常量 `Timeout` 到点自会 stopChild），看门狗不得抢在它前面开火。
+                        // 取数口单点 = `Defaults.toolAuthorizationMs`（值镜像由单测断言）。
+                        toolDeadlineMs = nebflow.shared.Defaults.toolAuthorizationMs(call.name, call.input),
                         toolCallId = Some(call.id)
                       ) *>
                         // 审计 20260903 子项①：工具执行期心跳包裹（仅实际执行段——

@@ -240,6 +240,19 @@ case class AgentRecord(
    */
   lastProgressSignalAt: Long = 0L,
   /**
+   * 进展信号（[[lastProgressSignalAt]]）的**来源标记**（kill-gate 变更 P0-a 止血，
+   * 2026-12-12）。写点仍是 [[markToolProgress]] 单点，只多带一个来源参数——存在的
+   * 理由是可取证：`child-activity` 表示这次推进是**子会话的工具活动被代理写进父会话**
+   * （父在等 `Subagent` 时，子会话的任何工具进展都证明「这一家子还在动」，父会话因此
+   * 不得被判死），`tool` 表示本会话自己的工具活动（既有形态）。
+   *
+   * **方向性不变**：与 [[lastProgressSignalAt]] 同一条红线——**只阻止判死、绝不促成
+   * 判死**。本字段只是标签，不参与任何判死不等式（消费点仍是 `classify` 的类②
+   * 分流）；唯一额外用途是事件面能把「这次豁免是子会话代理来的」与「本会话自己动的」
+   * 分开统计，用于验证 P0-a 是否真的在止血。
+   */
+  lastProgressSignalSource: String = "",
+  /**
    * LoopGuard 跨轮指纹**只读投影**（stuck 自动恢复批 P1：互斥点 2 的可见性缺口，
    * 设计 §3.4/§3.8）。`AgentState.loopCounters` 在 actor 内不可读，而 watcher 需要
    * 「本会话是否处于循环形态」的只读快照来识别「恢复 → 立刻又被 LoopGuard 冻结」
@@ -944,6 +957,17 @@ case class AgentState(
   slotModelRunActive: Boolean
 )
 
+object ProgressSignalSource:
+  /** 本会话自己的工具活动（既有传感器：`BashTool.touchProcessActivity` 的活动桥采样）。 */
+  val Tool: String = "tool"
+
+  /**
+   * 子会话的工具活动被代理写进父会话（kill-gate P0-a）：父在等 `Subagent` 时，子会话
+   * 的任何工具进展都是「这一家子还在动」的事实 ⇒ 父会话的正信号推进。
+   */
+  val ChildActivity: String = "child-activity"
+end ProgressSignalSource
+
 object AgentState:
 
   // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-F):本纯函数自 agent.AgentCore 下沉
@@ -966,8 +990,40 @@ object AgentState:
    * 与 [[AgentRecord.processActivityMs]] 的区别：后者是「子进程还活着」的旁证且被
    * 明文禁止被 watcher 读取；本函数写的是语义明确的「有进展」证据通道。
    */
-  def markToolProgress(rec: AgentRecord, now: Long = System.currentTimeMillis()): AgentRecord =
-    if rec.lastProgressSignalAt >= now then rec else rec.copy(lastProgressSignalAt = now)
+  def markToolProgress(
+    rec: AgentRecord,
+    now: Long = System.currentTimeMillis(),
+    source: String = ProgressSignalSource.Tool
+  ): AgentRecord =
+    if rec.lastProgressSignalAt >= now then rec
+    else rec.copy(lastProgressSignalAt = now, lastProgressSignalSource = source)
+
+  /**
+   * **P0-a 止血（kill-gate 变更 2026-12-12）：把子会话的工具活动代理写进父会话的正信号。**
+   *
+   * 纯函数（registry 原地投影，零 IO），使「子会话在动 ⇒ 父会话有进展」这条判据可以脱离
+   * 进程与 actor 单测。语义边界：
+   *   - 只在子会话**确有**父会话（`parentSessionId` 非空）且父记录在场时推进；
+   *   - 写入仍走 [[markToolProgress]] 单点（唯一语义落点），只多带来源标记
+   *     [[ProgressSignalSource.ChildActivity]]；
+   *   - 父记录不在 registry（已被收殓 / 从未登记）⇒ 原样返回，不造第二条写路径；
+   *   - **不推进父会话的 `processActivityMs`**：那是「子进程还活着」的旁证，不是进展证据。
+   */
+  def bridgeChildProgress(
+    registry: Map[String, AgentRecord],
+    childId: String,
+    now: Long
+  ): Map[String, AgentRecord] =
+    registry.get(childId) match
+      case Some(child) if child.parentSessionId.nonEmpty =>
+        registry.get(child.parentSessionId) match
+          case Some(parent) =>
+            registry.updated(
+              child.parentSessionId,
+              markToolProgress(parent, now, ProgressSignalSource.ChildActivity)
+            )
+          case None => registry
+      case _ => registry
 
   def apply(
     messages: List[Message] = Nil,

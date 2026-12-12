@@ -405,11 +405,20 @@
         "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/agent/RestartBreakerSpec.scala",
+          "name": "consecutive same-shape restarts without progress reach the cap and trip"
+        },
+        {
+          "path": "src/test/scala/nebflow/agent/RestartBreakerSpec.scala",
+          "name": "new progress resets the count (negative control: does not trip on a healthy loop)"
+        }
+      ],
       "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 15.2 for KG-SCN-028: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-028 holds."
+        "reason": "The breaker decision (trip instead of restarting again) is covered by the named tests, but the human-facing card at the tripping point is P2/P4 work: at P0 the escalation surface is a WARN plus a subagentBreaker frame, so the card assertion belongs to the escalation batch.",
+        "steps": "Run RestartBreakerSpec. In P2/P4, drive three same-shape restarts with no progress on a real supervisor and assert exactly one kill-gate card is raised and no further respawn occurs.",
+        "expected": "The third same-shape restart without progress never respawns and produces exactly one human-facing escalation."
       }
     },
     {
@@ -421,12 +430,16 @@
         "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
-      "tests": [],
-      "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 15.2 for KG-SCN-029: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-029 holds."
-      }
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/InterruptedTurnSpec.scala",
+          "name": "the recovery nudge names the real cause instead of a crash"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/InterruptedTurnSpec.scala",
+          "name": "the ledger round-trips through the data root and the cause enum is closed"
+        }
+      ]
     },
     {
       "requirement": "KG-REQ-011",
@@ -437,11 +450,20 @@
         "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/actor/ChildProgressBridgeSpec.scala",
+          "name": "a child session's tool activity advances the parent's progress signal with the child-activity source"
+        },
+        {
+          "path": "src/test/scala/nebflow/actor/ChildProgressBridgeSpec.scala",
+          "name": "no child activity leaves the parent's progress signal untouched (negative control)"
+        }
+      ],
       "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 15.2 for KG-SCN-030: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-030 holds."
+        "reason": "The pure bridge predicate is covered by the two named tests; the live sensor wiring (BashTool activity-bridge sampling calling the bridge inside the registry modify) is pinned when the P2 judge leg re-uses the same evidence field on a real actor.",
+        "steps": "Run the ChildProgressBridgeSpec plus TaskStuckWatcherSpec; when P2 lands, assert the evidence packet field childActivity reflects a child-activity row written by the live sensor.",
+        "expected": "The parent signal advances with source=child-activity when the child progresses, and stays untouched when the child is silent."
       }
     },
     {
@@ -453,11 +475,20 @@
         "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/shared/SubagentAuthorizationReportSpec.scala",
+          "name": "the reported Subagent authorisation yields an effective watchdog threshold of 960s, not 600s"
+        },
+        {
+          "path": "src/test/scala/nebflow/shared/SubagentAuthorizationReportSpec.scala",
+          "name": "a tool without a declared timeout keeps the 600s default (negative control)"
+        }
+      ],
       "manual": {
-        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
-        "steps": "Implement per design.md section 15.2 for KG-SCN-031: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
-        "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-031 holds."
+        "reason": "The threshold derivation and the negative control run as pure unit tests; the end-to-end effect (a live Subagent call declaring 900s into AgentRecord.currentToolDeadlineMs) is reachable only through a real session, asserted in P2's wiring test together with the judge leg.",
+        "steps": "Run SubagentAuthorizationReportSpec. Once a live session harness is in place, assert AgentRecord.currentToolDeadlineMs == 900000 while the Subagent tool is in flight.",
+        "expected": "The effective tool-phase threshold is max(600s, 900s+60s)=960s for the Subagent tool and unchanged at 600s for every other tool."
       }
     },
     {

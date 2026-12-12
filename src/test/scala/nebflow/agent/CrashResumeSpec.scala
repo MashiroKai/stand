@@ -148,9 +148,16 @@ class CrashResumeSpec extends CatsEffectSuite:
       assertEquals(spawnMsgs.head.size, 3, "should recover all 3 persisted messages")
       assertEquals(spawnMsgs.head.head.textContent, "original task prompt")
 
-      // The new child must receive a "continue" instruction, not the original prompt
+      // The new child must receive a "continue" instruction, not the original prompt.
+      // P0-c（kill-gate 变更 2026-12-12）：具体措辞改由 `nebflow.core.InterruptedTurn`
+      // 台账生成（逐字给出真实掐断来源 + 已完成/在飞调用），因此断言改为**大小写无关**地
+      // 命中 continue 指令——本 spec 的意图（"续跑而不是重投原始提示"）逐字不变，
+      // 文案的如实性由 `InterruptedTurnSpec` 单独钉。
       assertEquals(inputs.size, 1, "new child should receive exactly one UserInput")
-      assert(inputs.head.contains("continue"), s"expected 'continue' instruction, got: ${inputs.head}")
+      assert(
+        inputs.head.toLowerCase.contains("continue"),
+        s"expected a 'continue' instruction, got: ${inputs.head}"
+      )
       assert(!inputs.head.equals("original task prompt"), "must not re-inject original prompt when messages recovered")
     finally
       PathUtil.setDataRoot(prevRoot)

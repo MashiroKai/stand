@@ -1482,7 +1482,22 @@ Git safety:
           m.get(sid) match
             case Some(rec) =>
               // 纯函数已下沉 actor.AgentState(AgentCore 不留转发别名)。
-              (m.updated(sid, AgentState.markToolProgress(rec.copy(processActivityMs = now), now)), ())
+              // kill-gate P0-a 止血（2026-12-12）：子会话的工具活动**同时代理写父会话**
+              // 的正信号——父在等 `Subagent` 时，「这一家子还在动」本身就是进展事实，
+              // 父会话不该被判死（12-11/12-12 两起事故的主导形态）。写点仍只有
+              // `markToolProgress` 一个，只是多了来源标记 `child-activity`；父会话不在
+              // registry（已移除/未注册）⇒ 只写子会话，fail-soft。开关 =
+              // `nebflow.stuck.childActivityBridge`（灰度 §14，缺省开）。
+              // kill-gate P0-a 止血（2026-12-12）：子会话的工具活动**同时代理写父会话**
+              // 的正信号——父在等 `Subagent` 时，「这一家子还在动」本身就是进展事实，
+              // 父会话不该被判死（12-11/12-12 两起事故的主导形态）。写点仍只有
+              // `markToolProgress` 一个（经纯函数 `bridgeChildProgress` 投影），只多了
+              // 来源标记 `child-activity`；父会话不在 registry（已移除/未注册）⇒ 只写子
+              // 会话，fail-soft。开关 = `nebflow.stuck.childActivityBridge`（灰度 §14，
+              // 缺省开）。
+              val bridged =
+                if Defaults.ChildActivityBridgeEnabled then AgentState.bridgeChildProgress(m, sid, now) else m
+              (bridged.updated(sid, AgentState.markToolProgress(rec.copy(processActivityMs = now), now)), ())
             case None => (m, ())
         }
       case _ => IO.unit

@@ -556,6 +556,28 @@ object TaskStuckWatcher:
   private val scannedKinds: Set[AgentKind] = taskKinds + AgentKind.Root
 
   /**
+   * **P0-e 止血（kill-gate 变更 2026-12-12）：该会话是否有「活跃子会话」**。
+   *
+   * 判据（纯函数，registry 只读投影）：存在 `parentSessionId == rec.sessionId` 的记录，
+   * 且其状态是「在干活」或「在等人」——`Processing` / `WaitingForUser`。`Idle` 的子会话
+   * **不算**活跃（它已经停手了；父若此时仍无进展，那是真该判）。
+   *
+   * 为什么需要它（与 P0-a 互为兜底的双保险，设计 §11.1）：12-11 / 12-12 两起事故的
+   * 主导形态是「父在等 `Subagent` 子会话」——父会话自身零事件帧，于是被读成卡死。P0-a
+   * 让子会话的工具活动代理写父的正信号（能覆盖「子在动」的绝大多数拍），P0-e 补上
+   * **子会话正在跑但本拍还没采到活动**（bps 采样窗之间的空档、子会话在 LLM 流里等
+   * provider、子会话在等人答问题）的形态。两条都不引入新判据、只减少误判。
+   *
+   * 纪律：**单拍豁免**（每拍重算，不进任何跨拍状态）；豁免不写 stopCounts（该会话本拍
+   * 根本不算卡死，计数随之复位）。开关 `nebflow.stuck.childActiveExempt`（缺省开）。
+   */
+  def hasActiveChild(registry: Map[String, AgentRecord], rec: AgentRecord): Boolean =
+    registry.values.exists(child =>
+      child.parentSessionId == rec.sessionId &&
+        (child.status == AgentStatus.Processing || child.status == AgentStatus.WaitingForUser)
+    )
+
+  /**
    * 周期扫描循环：scan → sleep(interval) → 递归。由 GatewayMain 以 fiber 启动
    * （.start），错误被 handleErrorWith 吞掉防止 fiber 崩溃——扫描器必须自愈。
    */
@@ -823,7 +845,15 @@ object TaskStuckWatcher:
           // 二者都不引用进程 CPU）。旧行 `now - rec.lastActivityMs > thresholdMs`
           // 保留为 assess 的判据 ①，其余语义不变。
           // R8 ①：改用详情版（assess 的投影），事件面取分支身份与原始读数。
-          val stuck = candidates.flatMap(rec => assessDetailed(rec, now, thresholdMs).map((rec, _)))
+          val stuckAll = candidates.flatMap(rec => assessDetailed(rec, now, thresholdMs).map((rec, _)))
+          // ── P0-e 止血：有活跃子会话的父会话单拍豁免（设计 §11.1，与 P0-a 双保险）─────
+          // 判据见 [[hasActiveChild]]。豁免只减动作、不加判据：本拍不进 stuck 集 ⇒ 不
+          // 消耗 attempt、不写 stopCounts；每拍重算（不存在跨拍豁免状态）。留一行
+          // `stuck-exempt-child-active` 事件，使「豁免了多少拍」在审计面可数。
+          val (childExempt, stuck) =
+            if nebflow.shared.Defaults.ChildActiveWatchdogExemptEnabled then
+              stuckAll.partition((rec, _) => hasActiveChild(registry, rec))
+            else (List.empty[(AgentRecord, StuckAssessment)], stuckAll)
           val stuckIds = stuck.map(_._1.sessionId).toSet
           // ── 类③ 环境失效探针（wtsurv 批，2026-09-14；#159/#176）───────────────────
           // 取数面收窄（成本纪律）：只对**已静默满 [[EnvLostGraceMs]]** 的候选探一次
@@ -839,7 +869,8 @@ object TaskStuckWatcher:
               // Drop counters for sessions that recovered (fresh activity / different
               // status / gone) so a future stuck episode starts from Stop attempt 1.
               // D3-④ 首环：Waiting 死停靠看护 + Processing 无句柄死会话看护（活性判据，零时间阈值）。
-              careWaitingDock(resources, wsHub, registry, now) *>
+              childExempt.traverse_((rec, a) => recordChildActiveExempt(rec, a)) *>
+                careWaitingDock(resources, wsHub, registry, now) *>
                 careDeadProcessing(resources, wsHub, registry, stopCounts, now).flatMap { deadSettled =>
                   val activeStuck = stuck.filterNot((rec, _) => deadSettled.contains(rec.sessionId))
                   val activeStuckIds = stuckIds -- deadSettled
@@ -1386,6 +1417,34 @@ object TaskStuckWatcher:
     /** R8 ①：开火留痕（含 shadow 标记，使标定窗口内的行自解释）。 */
     def recordFire(level: String, attempt: Int): IO[Unit] =
       recordStuckFire(rec, assessment, level, attempt, hard, shadow)
+
+    /**
+     * P0-c（kill-gate 变更 2026-12-12）：**动手之前**把「被掐那一轮」落盘
+     * （design §10.2「落盘时机：动手之前」）。
+     *
+     * 为什么由看门狗写：它是**掐断方**，只有它知道「谁掐的、第几拍、在飞的是哪个工具、
+     * 已经飞了多久」。已完成调用与已派出的子代理两栏由监督者在重启前用转录补齐
+     * （`nebflow.core.InterruptedTurn.recordCrash`），因此这里不需要读会话转录——
+     * 少一次盘上 IO，也就少一次可能失败的面。
+     *
+     * **错误原因固定写 `watchdog-stop`**（`InterruptedTurn.Cause` 封闭词表的成员）：
+     * 恢复提示语据此说「by the stuck-task watchdog (a rule-based stop, not a crash)」，
+     * 不再冒充崩溃（12-11 事故第 ⑤ 环）。
+     */
+    def recordInterrupted(attempt: Int): IO[Unit] =
+      act(
+        nebflow.core.InterruptedTurn
+          .recordStop(
+            rec.sessionId,
+            nebflow.core.InterruptedTurn.Cause.WatchdogStop,
+            System.currentTimeMillis(),
+            attempt,
+            rec.currentToolName,
+            if rec.currentToolStartedAt > 0L then math.max(0L, System.currentTimeMillis() - rec.currentToolStartedAt)
+            else 0L
+          )
+          .void
+      )
     // ── 判据序留痕（P1，2026-09-11）──────────────────────────────────────────
     // 每一次判定命中都留一行 `stuck-detected`（含**零动作**的类② 拍与交棒 LLM 层的
     // 类④ 拍）——fire-per-fire，与 R8 的 `stuck-fire` 同纪律、同面可按 (sessionId, ts)
@@ -1549,6 +1608,7 @@ object TaskStuckWatcher:
               // 回滚形态（HardRecoveryEnabled=false）：维持本批前行为——每轮
               // hard-cancel，StopAttempts+2 轮后 bridge Cancelled 终态收殓。
               classifyNote *>
+                recordInterrupted(attempts) *>
                 recordFire("stop", attempts) *>
                 act(hardCancel()) *> {
                   if attempts >= StopAttempts + 2 then
@@ -1832,6 +1892,7 @@ object TaskStuckWatcher:
                           forceSettleDeadSession(resources, wsHub, rec, stopCounts, detail, System.currentTimeMillis())
                   else IO.unit
                 classifyNote *>
+                  recordInterrupted(attempts) *>
                   recordFire("stop", attempts) *>
                   act(escalate *> transportEscalate *> giveUp) *>
                   act(
@@ -2007,6 +2068,31 @@ object TaskStuckWatcher:
    * 避免为一个新类型改动 R8 已落地的审计模块（本批文件面纪律）。
    */
   val StuckDetectedType: String = "stuck-detected"
+
+  /**
+   * P0-e 豁免事件（kill-gate 变更 2026-12-12）：本拍「本该进嫌疑但因为有活跃子会话而
+   * 零动作」的留痕。与 `stuck-detected`（检出面）/`stuck-fire`（动作面）同 join 键，
+   * 用途 = 数「豁免挡掉了多少拍」，从而证明 P0-e 真的在生效（而不是没接线）。
+   */
+  val ChildActiveExemptType: String = "stuck-exempt-child-active"
+
+  private def recordChildActiveExempt(rec: AgentRecord, a: StuckAssessment): IO[Unit] =
+    WatchdogEventLog.append(
+      io.circe.Json.obj(
+        "ts" -> io.circe.Json.fromLong(System.currentTimeMillis()),
+        "type" -> io.circe.Json.fromString(ChildActiveExemptType),
+        "sessionId" -> io.circe.Json.fromString(rec.sessionId),
+        "kind" -> io.circe.Json.fromString(rec.kind.toString),
+        "branch" -> io.circe.Json.fromString(a.branch),
+        "agentIdleMs" -> io.circe.Json.fromLong(a.agentIdleMs),
+        "toolPhaseMs" -> io.circe.Json.fromLong(a.toolPhaseMs),
+        "toolName" -> a.toolName.fold(io.circe.Json.Null)(io.circe.Json.fromString),
+        "note" -> io.circe.Json.fromString(
+          "an active child session (Processing/WaitingForUser) under this parent proves the family is still " +
+            "working — zero action this tick (P0-e)"
+        )
+      )
+    )
 
   /**
    * 判据序的分流留痕（**无条件**，含类②/④ 的零动作拍）：一行结构化事件，字段 =
