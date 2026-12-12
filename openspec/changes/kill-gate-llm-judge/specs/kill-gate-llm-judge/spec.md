@@ -44,7 +44,9 @@ Detectors (watchdog, loop guard, sub-agent primitives, node round cap, retry bud
 
 ### Requirement: [KG-REQ-003] Judge evidence packet and verdict contract
 
-The judge input SHALL contain at least: session identity and class/depth, task summary, in-flight tool name with elapsed and declared deadline plus remaining authorisation, age of the last progress signal, child/sub-agent activity, background job state, condensed recent rounds, restart/stop history, irreversible side effects, and working-directory liveness. The verdict SHALL be strict single-line JSON; `undecided` SHALL be treated exactly like a malformed reply. A `pass` verdict SHALL suppress re-asking the same fingerprint for the configured quiet window.
+The judge input SHALL contain at least: session identity and class/depth, task summary, in-flight tool name with elapsed and declared deadline plus remaining authorisation, age of the last progress signal, child/sub-agent activity, background job state, condensed recent rounds, restart/stop history, irreversible side effects, and working-directory liveness. The verdict SHALL be strict single-line JSON; `undecided` SHALL be treated exactly like a malformed reply.
+
+Re-asking SHALL be suppressed by de-duplication on the segment identity, not by a budget or a quiet window: one in-flight call is asked at most once (key = session, tool name and call start), an idle session is asked once per turn (key = session and turn start), and a loop fingerprint is asked once per segment (key = session and fingerprint). A new segment (a changed call, turn or fingerprint) is a new question; the same segment never asks twice. A human button MAY explicitly bypass the de-duplication.
 
 #### Scenario: [KG-SCN-006] Incomplete packet skips the judge and escalates
 
@@ -56,24 +58,24 @@ The judge input SHALL contain at least: session identity and class/depth, task s
 - **WHEN** the judge replies with invalid JSON or with `decision: undecided`
 - **THEN** the outcome is human escalation and no destructive action is taken
 
-#### Scenario: [KG-SCN-008] Pass verdict quiets the fingerprint
+#### Scenario: [KG-SCN-008] The same segment is never asked twice
 
-- **WHEN** the judge has already verdict `pass` for a fingerprint within the quiet window
-- **THEN** the next suspicion of the same fingerprint does not call the judge again, and only a reminder is emitted
+- **WHEN** the watchdog fires again while the same in-flight call (or the same loop fingerprint) is still current
+- **THEN** the judge is not called again and only a reminder is emitted; a changed call, turn or fingerprint is a new segment and is asked afresh, while an explicit human click may force one more question
 
 ### Requirement: [KG-REQ-004] Every judge failure form escalates to a human
 
-Timeout, candidate-chain exhaustion (including rate limiting), malformed reply, thrown exception, and an `undecided` reply SHALL all produce exactly one outcome: human escalation. The legacy fail-open (release) and the legacy silent-refusal semantics SHALL be removed from the four existing judge legs.
+Timeout, no verdict (rate limiting or the provider being unavailable — the judge uses one fixed small-model slot and SHALL NOT switch provider on its own), malformed reply, thrown exception, and an `undecided` reply SHALL all produce exactly one outcome: human escalation. The card SHALL offer a "change judge provider and re-ask" button, and the judge provider SHALL change only after the human clicks it. The legacy fail-open (release), the legacy silent-refusal and the automatic candidate chain SHALL be removed from the four existing judge legs. Judge cost SHALL be logged but SHALL NOT gate anything (no hourly cap, no quiet window, no per-episode cap).
 
 #### Scenario: [KG-SCN-009] Timeout escalates instead of releasing
 
 - **WHEN** the judge call exceeds the configured timeout
 - **THEN** a card is raised and the session keeps running untouched
 
-#### Scenario: [KG-SCN-010] Rate-limit exhausted chain escalates
+#### Scenario: [KG-SCN-010] Rate-limited judge escalates without switching provider
 
-- **WHEN** every judge candidate fails with transient/rate-limit errors
-- **THEN** a card is raised, the provider is put on a judge cooldown, and no verdict is recorded
+- **WHEN** the judge call fails on rate limiting or provider unavailability
+- **THEN** a card is raised, no verdict is recorded, the provider configuration is unchanged, and the card offers "change judge provider and re-ask" — the second question only runs after the human confirms
 
 #### Scenario: [KG-SCN-011] Thrown exception escalates
 
@@ -140,11 +142,13 @@ Escalation SHALL reuse the interaction hub: the card carries source session, roo
 #### Scenario: [KG-SCN-020] Every button maps to an action
 
 - **WHEN** a card button is clicked
-- **THEN** the click resolves to exactly one gate action and one human permit (unmapped button is a test failure)
+- **THEN** the click resolves to exactly one gate action, one resume, or one judge-provider change — each with its matching permit or config write (an unmapped button is a test failure)
 
 ### Requirement: [KG-REQ-008] Awaiting a human is not a freeze
 
-While a card is open the session SHALL keep the existing human-in-the-loop wait status, SHALL NOT be frozen, SHALL NOT consume stall or loop recovery budgets, SHALL be exempt from the watchdog, SHALL accept user messages, and SHALL let a running child sub-agent continue. A parent waiting on a child that is itself awaiting a human decision SHALL NOT be judged stuck.
+While a card is open the session SHALL keep the existing human-in-the-loop wait status, SHALL NOT be frozen, SHALL NOT consume stall or loop recovery budgets, SHALL be exempt from the watchdog, SHALL accept user messages, and SHALL pause a running child sub-agent until a human clicks continue. A parent waiting on a child that is itself awaiting a human decision SHALL NOT be judged stuck.
+
+The pause SHALL be minimal-loss: the in-flight tool call is allowed to finish (its result is persisted and never re-run), the child stops before the next model call, the pause is not a freeze (no TTL, no auto-resume), and while paused the child SHALL stay exempt from the sub-agent liveness window, from its own watchdog and from the parent's watchdog.
 
 The kill-gate wait SHALL be a distinct wait type whose deadline is absent by default. The bounded permission wait (default 600 s, fail-closed deny, `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`) SHALL NOT apply to it: expiring that timer into a denial would otherwise be an implicit release, which the ruling on never-auto-releasing forbids. An explicitly configured kill-gate deadline SHALL only add a reminder, never a release and never a denial.
 
@@ -167,6 +171,11 @@ The kill-gate wait SHALL be a distinct wait type whose deadline is absent by def
 
 - **WHEN** a kill-gate card stays open across three 10-minute permission-wait periods
 - **THEN** the session is neither denied nor released, only reminders are emitted, and the audit row states that the permission timer was not applied
+
+#### Scenario: [KG-SCN-038] Running child sub-agent is paused and resumes only on a click
+
+- **WHEN** a session with an in-flight child sub-agent escalates to a kill-gate card
+- **THEN** the child finishes its current tool call, persists the result, stops before the next model call, is exempt from the liveness window and both watchdogs while paused, and continues from that point only after a human clicks "continue" (no completed tool call is re-run)
 
 ### Requirement: [KG-REQ-009] Nobody comes: wait forever, remind on a ladder
 
@@ -200,7 +209,7 @@ Every executed destructive action SHALL emit an audit row carrying the permit id
 
 The restart breaker SHALL count consecutive same-shape restarts that produced no new progress signal, and on reaching the threshold SHALL escalate to a human instead of failing or freezing. The interrupted round SHALL be persisted before the action executes, the recovery prompt SHALL state the true cause and source, and sub-agent tool activity SHALL count as the parent's progress signal.
 
-A judge-authorised `terminateTurn` on a protected class SHALL resume from the existing minimal-progress-loss machinery: a machine-readable completed-work checkpoint and a resume handoff are written before the turn is terminated, the model receives the tool result at the interruption boundary, the recovery prompt states that finished work must not be redone, and the resume is capped with growing gaps; once the cap is exhausted the outcome is a human card rather than another automatic resume. Automatic restarts by rules or the watchdog remain forbidden for those classes: resuming the current turn from the checkpoint is the only automatic exception.
+A judge-authorised `terminateTurn` on a protected class SHALL resume from the existing minimal-progress-loss machinery: a machine-readable completed-work checkpoint and a resume handoff are written before the turn is terminated, the boundary is pinned to the last completed tool call, and the resume SHALL re-send that call's result once as the trigger for the next model call (not a system prompt), so no completed tool call is re-run. When the boundary holds no completed tool call at all the gate SHALL escalate to a card instead of resuming. The recovery prompt SHALL state the real cause and that finished work must not be redone, and the resume SHALL be capped with growing gaps; once the cap is exhausted the outcome is a human card rather than another automatic resume. Automatic restarts by rules or the watchdog remain forbidden for those classes: resuming the current turn by re-sending the tool result is the only automatic exception.
 
 #### Scenario: [KG-SCN-028] Third same-shape restart without progress escalates
 
@@ -222,10 +231,10 @@ A judge-authorised `terminateTurn` on a protected class SHALL resume from the ex
 - **WHEN** the `Subagent` tool runs without an explicit timeout
 - **THEN** its own default budget is reported as the current tool deadline, so the effective watchdog threshold never undercuts the tool's own authorisation
 
-#### Scenario: [KG-SCN-037] Terminated turn resumes without redoing finished work
+#### Scenario: [KG-SCN-037] Terminated turn resumes by re-sending the last tool result
 
 - **WHEN** the judge verdict is `act(terminateTurn)` on a `bot`, `temp` or `ask` session
-- **THEN** the completed-work checkpoint and the resume handoff exist before the turn is terminated, the resumed turn starts at the first unfinished step (the completed tool calls are not re-sent), and the recovery prompt names the real cause instead of a crash — with the resume capped and a human card once the cap is exhausted
+- **THEN** the completed-work checkpoint and the resume handoff exist before the turn is terminated, the boundary is pinned to the last completed tool call, that call's result is re-sent once as the trigger for the next model call (completed tool calls are not re-run), the recovery prompt names the real cause instead of a crash — and a round with no completed tool call escalates to a card instead of resuming, with the resume capped and a human card once the cap is exhausted
 
 ### Requirement: [KG-REQ-012] Existing rulings are preserved and every change point is switchable
 

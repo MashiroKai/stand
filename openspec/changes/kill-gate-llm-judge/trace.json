@@ -546,6 +546,21 @@
         "steps": "Implement per design.md section 10.2.1 for KG-SCN-037: on a judge-authorised terminateTurn write the completed-work checkpoint and the resume handoff before the turn ends, then resume at the first unfinished step. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
         "expected": "The checkpoint exists before termination and the resumed turn does not re-send finished tool calls (positive control); a missing checkpoint refuses the resume with RECOVERY_UNVERIFIED (negative control)."
       }
+    },
+    {
+      "requirement": "KG-REQ-008",
+      "scenario": "KG-SCN-038",
+      "implementation": [
+        "src/main/scala/nebflow/agent/AgentProcessing.scala",
+        "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+        "steps": "Implement per design.md section 8.2.2 for KG-SCN-038: pause the child at the tool-batch boundary, exempt it from the liveness window and both watchdogs while paused, and resume only on the human continue click. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+        "expected": "The completed tool call is not re-run after resume (positive control), and a paused child crossing the 120 s liveness window is not judged dead (negative control)."
+      }
     }
   ]
 }

@@ -2,9 +2,11 @@
 
 > 本变更是方案变更：`src/` 未改一行。下面每项都是「实施期要做的事」，因此全部未勾选。
 > 勾选口径：代码 + 正控/负控测试 + 开关默认值三件齐了才允许勾。
-> **作者裁定批一（2026-12-12）已落本表**：O-9 不先发（P0 不单独发版）、O-3 永不自动
-> 放行只提醒、O-2 直接做到编译器级、保护范围改 `bot`/`temp`/`ask`、O-14 允许终止本轮
-> 但走最小损失续跑。**全部期次同一批交付**，分期只表示实施顺序。
+> **作者批一 5 项 + 批二 10 项裁定（2026-12-12）已全部落本表**，逐项附作者原话见
+> `proposal.md`「已裁记录」。要点：O-9 不先发（P0 不单独发版）、O-3 永不自动放行只提醒、
+> O-2 直接做到编译器级、保护范围改 `bot`/`temp`/`ask`、O-1 同批改直接生效（无影子期）、
+> O-8 不设闸门但必须去重、O-12 等卡先暂停子代理、O-13 判官单槽挂即弹卡、
+> O-14 从上一个正常运行点重发工具结果续跑。**全部期次同一批交付**，分期只表示实施顺序。
 
 ## P0 — 止血（不依赖小模型；**不单独发版**，随整体交付，作者裁定 O-9）
 
@@ -13,7 +15,7 @@
 - [ ] P0-c 被中断那一轮落盘（`interruptedTurn` 记录）+ 恢复提示语如实（删除固定 "interrupted by a crash"，逐字列出已完成调用与在飞调用；与 §10.2.1 的 `RevivalCheckpoint`/`ResumeHandoff` 同一套台账）。
 - [ ] P0-d 熔断改「连续同形重启且无新进展」计数，触顶转人工提醒；`withinTimeRange` 只作日志描述。
 - [ ] P0-e（与 P0-a 二选一即可）看门狗对「有活跃子会话」的会话单拍豁免，附 AVOID 双保险测试。
-- [ ] P0 验收：用 `D:\stand-data\logs\watchdog\*_events.jsonl` 的 11-28…12-12 段做离线回放，`stuck-fire level=stop` 计数为 0（12-11 00:23 段必为零）。
+- [ ] P0 验收：用 `D:\stand-data\logs\watchdog\*_events.jsonl` 做离线回放，两段都必须 `stuck-fire level=stop` 计数为 0：**12-11 00:23 段** 与 **12-12 01:18–06:30 段**（CZT `#4627` 30 次 / `#4628` 29 次双循环，父等 Subagent 形态；证据 `D:\stand-data\delegates\delegate-nebflow-9096abe3.json`、`delegate-nebflow-0471faeb.json` 及同名 `.rounds.jsonl`）。回放工具须能同时吃这两段，缺任一段视为未验收。
 
 ## P1 — 立约束（含编译器级强制，作者裁定 O-2）
 
@@ -31,12 +33,15 @@
 
 ## P2 — 看门狗接判官（A1/A2/A3）
 
-- [ ] 判官腿 `KillGateJudge`：证据包（design.md §3.1 字段全）+ 严格 JSON 判词 + 越级降级 + 缓存/静默窗/配额。
+- [ ] 判官腿 `KillGateJudge`：证据包（design.md §3.1 字段全）+ 严格 JSON 判词 + 越级降级。**不设费用闸**（作者裁定 O-8：无每小时上限、无静默窗、无每段次数上限），**但必须去重**（design §3.3）：段键三选一 `sessionId+currentToolName+currentToolStartedAt` / `sessionId+turnStartedAt` / `sessionId+fp`，同段第二拍只提醒不再调判官，换新调用才开新段，扣 `kill-gate-dedup` 审计；卡面「再问一次判官」是唯一显式绕过口。正控：换新调用必再问；负控：同段第二拍零判官调用。
+- [ ] 判官腿**单槽**（作者裁定 O-13）：不设候选链、不自动 failover；失败一律出卡（`kill-gate-judge-failure`），人点「更换判官 provider 并重问」才用新配置重问一次。负控：配置未变时不会自动重问。
 - [ ] `TaskStuckWatcher` 的分类结果改为 `Suspect`（不再直接进 L1→L4 阶梯）；阶梯本身保留为「可请求动作集」。
 - [ ] 子代理轨 raw Stop / hard-cancel / transportAbort / bridge Cancelled 四处改为持票执行。
 - [ ] Flow 轨 L2/L3 改为持票执行；L1 退役状态保持。
-- [ ] 类③ 环境失效：`failEnvLostNode` 改为持票（判官判「环境已失效」才终态化）或直接转人工（两种口径见 O-5）。
-- [ ] 转人工卡接线（复用 `InteractionHub`，`waitKind=kill-gate`），卡面九块内容齐全；破坏类按钮集含「终止本轮（续跑保留已完成工作）」。
+- [ ] 类③ 环境失效：`failEnvLostNode` 改为持票；**cwd 消失 = 硬事实，不问判官、直接出卡**（作者裁定 O-5）。
+- [ ] 转人工卡接线（复用 `InteractionHub`，`waitKind=kill-gate`），卡面九块内容齐全；破坏类按钮集含「终止本轮（续跑保留已完成工作）」、「继续」、「更换判官 provider 并重问」。诚实文案：等卡期间不自动放行、不自动换 provider。
+- [ ] **在飞子代理先暂停**（作者裁定 O-12，design §8.2.2）：`KillGateWait` 生效时子代理在**工具批次边界**停下（不打断在飞工具），置 `WaitingForUser` + `waitKind="kill-gate-paused"`；**不进 `enterFrozen`、不吃 TTL、不判死**。人点「继续」→ 清暂停标记、按原工具结果续；不点则一直停（不自动恢复）。负控：暂停跨 3×120s 活性窗仍不判死（`SubagentPrimitives` 活性判据加暂停豁免）。
+- [ ] **暂停不判死三口径**（design §8.2.2）：看门狗、120s 活性判据、`Delegate` 父链三条都不得因「子代理暂停」判其死亡；三条各一条负控；进程重启后恢复仍处 paused 态（不自动续跑）。
 - [ ] **等卡独立等待类型**（审稿 A）：新增 `KillGateWait` / `awaitKillGateDecision(deadline: Option[Long])`，缺省 `None` = 永不超时；开关 `supervision.killGate.waitTimeoutMs` 缺省 `0`；`>0` 只加提醒、**不放行**。
 - [ ] **`scripts/check-permission-gate.mjs` 同步**：新等待原语要么改名避开 `def await*Decision` 谓词并单独登记，要么在 `auditWaitTimeout` 里加「`deadline: Option[Long]` 显式 `None` 分支」的合法形态；两个方向都必须同时改其实例测试 `scripts/tests/check-permission-gate.test.mjs`，否则 CI 红。
 - [ ] 等卡负控：跨 3×10 min 仍不动、不 deny、只提醒（证明**没有**误套权限等待定时器）；`waitTimeoutMs>0` 时只多一条提醒。
@@ -47,37 +52,40 @@
 
 - [ ] 删 `judgeScopeEnabled = judgeEnabled && depth == 0`（`AgentSessionExecution.scala:2275` 及 `:2266`–`:2270` 注释），改为全深度。
 - [ ] 四处判定腿失败语义统一到「转人工」：写闸灰区、Bash 警告灰区、`AskBashGuard`、`LoopJudgeLeg`。
-- [ ] `AskBashGuard` 灰区失败改出卡（行为变更，需作者确认 O-1 同批）。
+- [ ] `AskBashGuard` 灰区失败改出卡（行为变更；**作者裁定 O-1「同批改，直接生效」——与 LoopGuard 同批（P3）改，不做影子观察期**）。
 - [ ] `escalate_human` 真正出卡（现状只是保留原判，design.md §1.3 结论 1）。
 - [ ] **三类会话结构动作集**（`bot`/`temp`/`ask`，按批一裁定）：禁 `freeze`/`restart`（看门狗触发）/机器 `cancel`，越级降级留痕；判定取 `sessionKind`/ask 会话身份，**不取 `AgentKind.Root`**（design §5.2）；`RootAgentIdentity` 单点不得复制。
 - [ ] 12-03 事故回放：三类会话不冻结仍成立（回归钉），子会话 `depth>0` 走同一链（接线钉）。
 
 ## P4 — 表 A 其余
 
-- [ ] A5 重启预算：形态计数熔断 + 触顶转人工（`freezeAndHold` / `failed` 两种现状出口都改）。
+- [ ] A5 重启预算：形态计数熔断 + 触顶转人工（`freezeAndHold` / `failed` 两种现状出口都改）。**空烧（`empty-final-turn`）预算用完转人工卡、不自动判 failed**（作者裁定 O-4）。
 - [ ] A6 子代理原语：120s 活性窗保留判据但改持票 Stop；15 min 硬超时改触发（与 10-09 裁定一致）。
-- [ ] A7 单轮重试预算触顶：改转人工（或保留 Permanant 失败但落卡；见 O-6）。
-- [ ] A8 节点轮次帽：改「暂停该节点 + 出卡」，不自动 failed（见 O-6）。
-- [ ] **A(O-14) 终止本轮 + 最小损失续跑**：判官 `act(terminateTurn)` 走 `RevivalCheckpoint.write`（终止前）→ `ResumeHandoff` 交接单 → nudge 逐字含「已完成的不重做」；次数上限 `DelegateRevivalMaxPerTask` / 递增间隔 `DelegateFreezeAutoResumeBackoffMs` 同款；用尽转人工卡。负控：台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`）。
+- [ ] A7 单轮重试预算：重试用完**保留失败并落告知卡**（作者裁定 O-6），不静默吞。
+- [ ] A8 节点轮次帽：改「暂停该节点 + 弹卡」，不自动 failed（作者裁定 O-6）。
+- [ ] **A(O-14) 终止本轮 + 最小损失续跑**（作者原话：「从上次正常运行的节点，重新发一次工具结果来触发LLM」）：判官 `act(terminateTurn)` → 定位**上一个正常完成点**（最后一条已完成工具调用 / `rollbackToCheckpoint` 边界，design §10.2.1 步骤 4）→ `RevivalCheckpoint.write`（终止前）+ `ResumeHandoff` 交接单 → **重发该次调用的 `tool_result` 作为触发**让 LLM 接着往下走；提示语逐字含「已完成的不重做」。次数上限 `DelegateRevivalMaxPerTask` / 递增间隔 `DelegateFreezeAutoResumeBackoffMs` 同款；用尽转人工卡。负控 ×2：台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`）；**无已完成调用 ⇒ 出卡不续跑**（不重造成本）。
+- [ ] **Flow 退役期最小设计**（作者裁定 O-10）：不新增 Flow 专属判定腿；Flow 列条目随 Flow 退役一起消失（design §5.2、§6.1 A2 已列消失项/留存项），实施时按「计划中退役」处理，不得为 Flow 单独加重。
 - [ ] A9/A10/A11/A12：逐项定性写入文档并给出「不改造的理由」（维持类要有反例证据）。
 
 ## P5 — 权限卡对齐（D8）
 
 - [ ] D8 核对表逐行复核：写闸、Bash 灰区、`AskBashGuard`、桌面写卡、MCP 卡、`AskHost`/`AskUserQuestion`。
-- [ ] 桌面写卡与 MCP 卡评估补小模型预判腿（见 O-7），补「先小模型、失败弹卡」或写明不补的理由。
+- [ ] 桌面写卡（`DesktopWriteGate.scala:445`）与 MCP 卡（`McpToolGate.scala:396`–`400`）**不补判官腿**（作者裁定 O-7：「不加，现在已经在改为跟工具权限卡一样，全部放行模式就直接放行了」）——与工具权限卡**同口径、由权限模式决定**（`AutoAll`/`AllowAll` 直接放行，其余走既有权限卡）；文档里写清这是刻意不补，并注记插件挂载审批与权限卡统一在 `#4663` 在途。
 - [ ] 复核 `AskHost` 既有 600s 有界等待（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`）与等卡新等待类型**互不套用**（design §8.2.1）。
 
 ## P6 — 可观测与验收
 
-- [ ] 事件词表落地：`kill-gate-suspect|verdict|permit|exec|card|judge-failure|wait-tick`（字段见 design.md §13；`permit.source` 含 `lifecycle` 且只出现在非检测器调用点）。
+- [ ] 事件词表落地：`kill-gate-suspect|verdict|permit|exec|card|judge-failure|dedup|wait-tick`（字段见 design.md §13；`permit.source` 含 `lifecycle` 且只出现在非检测器调用点；`kill-gate-verdict` 带去重段键字段、`kill-gate-judge-failure` 不带判词）。
 - [ ] 「盲杀为零」日志扫描断言脚本 + CI 接线（无 permit 的执行 ⇒ 非零退出）。
 - [ ] 人的点击沉淀为 `decisions.jsonl` 校准集（放行/终止 + 判官原文）。
-- [ ] 灰度开关全部落地（design.md §14 表，含 `supervision.killGate.waitTimeoutMs`、`noAutoRestartForBotTempAsk`），每个开关一条「关掉恢复旧路径」的回归测试。
-- [ ] 离线回放工具（回放判据链，不真调 LLM），验收口径：12-11 段零 stop。
+- [ ] 灰度开关全部落地（design.md §14 表，含 `supervision.killGate.waitTimeoutMs`、`noAutoRestartForBotTempAsk`），每个开关一条「关掉恢复旧路径」的回归测试。**灰度节奏 = 影子记录 → 一次全开**（作者裁定 O-10「全开」+ O-1「同批改，直接生效」）：不设分档放量；编译级约束不设运行时开关。
+- [ ] 离线回放工具（回放判据链，不真调 LLM），验收口径：**12-11 段与 12-12 01:18–06:30 段都必须零 stop**（同 P0 验收，两段缺一不可）。
 
-## 批二待裁（不在本批范围）
+## 裁定状态
 
-- [ ] O-11 最终口径（三类不自动重启 vs O-14 续跑例外的边界）由作者批二决定后回写 design §6、§10.2.1、§12。
+> **无待裁项。** 批一 5 项 + 批二 10 项共 14 项已全部裁完并落入本表与 `design.md`、`spec.md`，
+> 逐项原话见 `proposal.md`「已裁记录」。O-11 与 O-14 的边界已定案：三类会话不自动重启是结构
+> 约束，唯一例外是判官授权终止本轮后按 O-14 重发工具结果续跑（design §6、§10.2.1、§12）。
 
 ## Verification gates
 
