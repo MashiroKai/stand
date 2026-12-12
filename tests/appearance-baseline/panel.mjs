@@ -32,7 +32,13 @@ function compare(id) {
   if (base.approved !== true || !base.approvedBy || !base.approvedAt || !base.sourceCommit) throw new Error(`${id}: 批准字段无效`);
   mkdirSync(results, { recursive: true });
   const candidate = join(results, `${id}-actual.json`);
-  capture(id, candidate, results);
+  // 采集腿失败（元素不可见 / 夹具报错）记成面板级 FAIL，不打断整批 —— 否则第一个
+  // 出问题的面板会吞掉后面所有面板的读数，门禁只剩一条 stderr 堆栈可看。
+  try {
+    capture(id, candidate, results);
+  } catch (error) {
+    return { panel: id, status: 'FAIL', reason: `采集中断：${error.message.split('\n')[0]}` };
+  }
   const actual = JSON.parse(readFileSync(candidate, 'utf8'));
   const differences = [];
   for (const [theme, variant] of Object.entries(base.variants)) {
