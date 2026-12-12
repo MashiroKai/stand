@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// project-open-detect.spec.mjs — 项目卡「打开方式」下拉：本机编辑器**自动检测**（editor-auto-detect 批 2026-12-12）
+// project-open-detect.spec.mjs — 项目卡「打开方式」下拉：本机编辑器**自动检测 + 专属图标**（editor-auto-detect 批 2026-12-12；
+// 作者 2026-12-12 二审：去掉「重新检测」按钮、每个编辑器显示自己的图标）。
 //
-// 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」
+// 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」／「不需要重新检测的按钮，然后这些编辑器都应该显示它们自己的图标」。
 // 由此钉住的合同（改前是「内置 + 选择其他编辑器… + 手输可执行文件路径」）：
-//   D1 下拉 = 「内置」+ 后端探测到的本机已安装编辑器（标签/顺序/路径提示全部来自 API）
+//   D1 下拉 = 「内置」+ 后端探测到的本机已安装编辑器（标签/顺序/路径提示全部来自 API）；无手动重检按钮，
+//      每次打开下拉静默重探（`?refresh=1`）
 //   D2 手输路径区**不存在**（输入框/提交钮/「选择其他编辑器…」行全退役）
-//   D3 点选探测项 → POST open-in-app 只带 {path, app:<id>}，偏好落 localStorage 并写回按钮
-//   D4 探测为空/失败 → 空态说明 + 「重新检测」入口（走 `?refresh=1` 绕过服务端缓存）
+//   D3 点选探测项 → POST open-in-app 只带 {path, app:<id>}，偏好落 localStorage 并写回按钮（按钮沿用同一专属标志）
+//   D4 探测为空 → 单行空态说明（无按钮）；重开菜单即静默重探出结果
 //   D5 旧偏好 `custom`（手输路径年代）回落「内置」，不再向服务端要路径
+//   D6 每个编辑器渲染**各自专属标志**（互不相同），内置仍是文件夹，未登记 id 回落通用面
 //
 // 零实例、零端口：静态资源来自仓内 web 树，API 走 createSession 打桩（与
 // tests/project-open-contract.test.mjs 同一装置）。
@@ -24,6 +27,8 @@ const DETECTED_APPS = [
   { id: 'cursor', label: 'Cursor', kind: 'editor', path: 'C:\\Users\\dev\\AppData\\Local\\Programs\\cursor\\Cursor.exe', source: 'install-dir', icon: null },
   { id: 'jetbrains-idea', label: 'IntelliJ IDEA', kind: 'editor', path: 'C:\\Users\\dev\\AppData\\Local\\JetBrains\\Toolbox\\scripts\\idea.cmd', source: 'toolbox', icon: null },
   { id: 'file-manager', label: 'File manager', kind: 'system', path: 'C:\\Windows\\explorer.exe', source: null, icon: null },
+  // 未登记的新编辑器：图标必须回落到通用面，绝不冒用别人家的标志。
+  { id: 'future-editor', label: 'Future Editor', kind: 'editor', path: 'C:\\Tools\\future-editor.exe', source: 'install-dir', icon: null },
 ];
 
 let checks = 0;
@@ -85,10 +90,34 @@ try {
     await openMenu(page);
 
     const labels = await page.locator('.project-open-menu button[role="menuitemradio"] .project-open-app-label').allInnerTexts();
-    check(`[${theme}] D1 下拉列出内置 + 4 项探测结果`, JSON.stringify(labels) === JSON.stringify(['内置', ...DETECTED_APPS.map((a) => a.label)]), JSON.stringify(labels));
+    check(`[${theme}] D1 下拉列出内置 + 探测结果`, JSON.stringify(labels) === JSON.stringify(['内置', ...DETECTED_APPS.map((a) => a.label)]), JSON.stringify(labels));
     check(`[${theme}] D1 探测项带路径提示（title = 后端返回的 path）`, await page.locator('.project-open-menu [data-app-id="vscode"]').getAttribute('title') === DETECTED_APPS[0].path);
     check(`[${theme}] D1 探测到的系统入口（file-manager）也在列`, await page.locator('.project-open-menu [data-app-id="file-manager"]').count() === 1);
-    check(`[${theme}] D1 探测接口被请求一次且不带 refresh`, s.requests.filter((r) => r.url.includes('/api/project-open-apps')).length === 1 && !s.requests[0].url.includes('refresh'));
+    // 作者 2026-12-12 二审：没有手动「重新检测」按钮 —— 每次打开下拉静默重探（refresh=1）。
+    check(`[${theme}] D1 下拉无「重新检测」按钮`, await page.locator('.project-open-menu [data-rescan-open-apps]').count() === 0 && (await page.locator('.project-open-menu').innerText()).includes('重新检测') === false);
+    check(`[${theme}] D1 打开下拉即静默重探（refresh=1）`, s.requests.filter((r) => r.url.includes('/api/project-open-apps')).length === 1 && s.requests[0].url.includes('refresh=1'), JSON.stringify(s.requests.map((r) => r.url)));
+
+    // D6：每个编辑器渲染自己的专属图标（不再是统一的 `</>`），内置仍是文件夹。
+    const iconReport = await page.evaluate((apps) => {
+      const iconOf = (id) => {
+        const row = document.querySelector(`.project-open-menu [data-app-id="${id}"]`);
+        const svg = row && row.querySelector('[data-editor-icon]');
+        return svg ? { kind: svg.getAttribute('data-editor-icon'), html: svg.outerHTML } : null;
+      };
+      const builtin = document.querySelector('.project-open-menu [data-app-id="builtin"] [data-editor-icon]');
+      return {
+        perApp: Object.fromEntries(apps.map((a) => [a.id, iconOf(a.id)])),
+        builtin: builtin ? builtin.getAttribute('data-editor-icon') : null,
+      };
+    }, DETECTED_APPS);
+    check(`[${theme}] D6 内置仍是文件夹图标`, iconReport.builtin === 'folder', JSON.stringify(iconReport.builtin));
+    const editorApps = DETECTED_APPS.filter((a) => a.kind === 'editor' && a.id !== 'future-editor');
+    const wrongIcons = editorApps.filter((a) => iconReport.perApp[a.id]?.kind !== a.id);
+    check(`[${theme}] D6 各编辑器渲染各自专属图标（${editorApps.map((a) => a.id).join('/')}）`, wrongIcons.length === 0, JSON.stringify(wrongIcons));
+    const editorHtml = editorApps.map((a) => iconReport.perApp[a.id].html);
+    check(`[${theme}] D6 编辑器图标互不相同（不再是统一代码图标）`, new Set(editorHtml).size === editorHtml.length, `unique=${new Set(editorHtml).size}/${editorHtml.length}`);
+    check(`[${theme}] D6 未知编辑器回落到通用图标`, iconReport.perApp['future-editor']?.kind === 'generic', JSON.stringify(iconReport.perApp['future-editor']?.kind));
+    check(`[${theme}] D6 编辑器图标不等于内置/系统入口的图标`, !editorHtml.includes(iconReport.perApp['file-manager'].html), 'editor icon collapsed to folder glyph');
 
     // D2：手输路径整区退役（输入框 / 提交钮 / 「选择其他编辑器…」行都不许回来）
     check(`[${theme}] D2 无手输路径输入框`, await page.locator('.project-custom-editor-input').count() === 0);
@@ -120,28 +149,44 @@ try {
     await openMenu(page);
     check(`[${theme}] D3 重开下拉时探测项为已选态`, await page.locator('.project-open-menu [data-app-id="vscode"]').getAttribute('aria-checked') === 'true');
     await page.keyboard.press('Escape');
+    // 已选编辑器在卡片按钮上显示同一个专属标志（不是通用代码图标）。
+    const chosenIcon = await page.evaluate(() => {
+      const split = document.querySelector('.project-card .project-open-split');
+      const svg = split?.querySelector('.project-open-primary-icon [data-editor-icon]');
+      return { kind: svg?.getAttribute('data-editor-icon') || null, label: split?.querySelector('.project-open-primary-label')?.textContent?.trim() || '' };
+    });
+    check(`[${theme}] D3 已选编辑器在按钮上沿用同一专属图标`, chosenIcon.kind === 'vscode' && chosenIcon.label === 'VS Code', JSON.stringify(chosenIcon));
+    const headerClip = await page.evaluate(() => {
+      const r = document.querySelector('.project-card').getBoundingClientRect();
+      return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(Math.min(r.height, 130)) };
+    });
+    await page.screenshot({ path: `${EVIDENCE}/project-open-detect-${theme}-chosen.png`, clip: headerClip, animations: 'disabled' });
     check(`[${theme}] 无 JS 异常`, s.errors.length === 0, JSON.stringify(s.errors.slice(0, 3)));
     await s.close();
   }
 
-  // ── D4：探测为空 → 空态 +「重新检测」→ 走 refresh=1 并重建列表 ──────────────
+  // ── D4：探测为空 → 仅一行空态说明（无「重新检测」按钮）；重开菜单即静默重探 ──────
   {
     const s = await session({ apps: [] });
     const { page } = s;
     await openMenu(page);
     check('D4 空态说明可见', await page.locator('.project-open-empty').isVisible());
     const emptyText = await page.locator('.project-open-empty').innerText();
-    check('D4 空态文案指向「重新检测」', emptyText.includes('未检测到本机已安装的编辑器') && emptyText.includes('重新检测'), emptyText);
+    check('D4 空态只有一行简洁提示（不指向任何按钮）', emptyText.trim() === '未检测到本机已安装的编辑器', emptyText);
+    check('D4 空态没有任何按钮式补救入口', await page.locator('.project-open-menu [data-rescan-open-apps]').count() === 0);
     check('D4 空态下仍只剩「内置」可点', await page.locator('.project-open-menu button[role="menuitemradio"]').count() === 1);
     await page.locator('.project-open-menu').first().screenshot({ path: `${EVIDENCE}/project-open-detect-empty.png`, animations: 'disabled' });
 
+    // 重开菜单 = 静默重探（refresh=1），装好编辑器后无需任何手动按钮
     s.appsStub.body = { apps: [DETECTED_APPS[0], DETECTED_APPS[2]] };
-    await page.locator('.project-open-menu [data-rescan-open-apps]').click();
+    await page.keyboard.press('Escape');
+    await openMenu(page);
     await page.waitForFunction(() => document.querySelectorAll('.project-open-menu button[role="menuitemradio"]').length === 3);
-    const refreshed = s.requests.filter((r) => r.url.includes('/api/project-open-apps'));
-    check('D4「重新检测」带 refresh=1 绕过缓存', refreshed.length === 2 && refreshed[1].url.includes('refresh=1'), JSON.stringify(refreshed.map((r) => r.url)));
+    const reopened = s.requests.filter((r) => r.url.includes('/api/project-open-apps'));
+    check('D4 重开菜单即静默重探（每次都带 refresh=1）', reopened.length === 2 && reopened.every((r) => r.url.includes('refresh=1')), JSON.stringify(reopened.map((r) => r.url)));
     const labels = await page.locator('.project-open-menu button[role="menuitemradio"] .project-open-app-label').allInnerTexts();
-    check('D4 重检后列表刷新为新探测结果', JSON.stringify(labels) === JSON.stringify(['内置', 'VS Code', 'IntelliJ IDEA']), JSON.stringify(labels));
+    check('D4 重开后列表刷新为新探测结果', JSON.stringify(labels) === JSON.stringify(['内置', 'VS Code', 'IntelliJ IDEA']), JSON.stringify(labels));
+    check('D4 空态消失', await page.locator('.project-open-empty').count() === 0);
     check('D4 无 JS 异常', s.errors.length === 0, JSON.stringify(s.errors.slice(0, 3)));
     await s.close();
   }

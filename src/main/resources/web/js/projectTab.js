@@ -6,6 +6,7 @@ import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botIdentityPill.js';
+import { openAppIconSvg } from './openAppIcons.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -1361,12 +1362,9 @@ function updateProjectOpenSplit(split) {
   primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
   if (!iconSlot) return;
   iconSlot.innerHTML = '';
-  if (selectedProjectApp === 'builtin') {
-    const icon = document.createElement('i');
-    icon.dataset.lucide = 'folder-open';
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
-  } else if (selectedProjectIcon) {
+  // 图标单源（作者令 2026-12-12）：真实应用图标（后端 URL）优先，其余走 `openAppIcons.js`
+  // 的专属标志 —— 已选编辑器与下拉里那一条必须是同一个标志。
+  if (selectedProjectIcon) {
     const image = document.createElement('img');
     image.className = 'project-open-current-icon';
     image.alt = '';
@@ -1374,13 +1372,7 @@ function updateProjectOpenSplit(split) {
     image.onerror = () => image.remove();
     iconSlot.append(image);
   } else {
-    const iconName = selectedProjectApp === 'terminal'
-      ? 'terminal'
-      : (selectedProjectApp === 'file-manager' ? 'folder-open' : 'code-2');
-    const icon = document.createElement('i');
-    icon.dataset.lucide = iconName;
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
+    iconSlot.innerHTML = openAppIconSvg(selectedProjectApp);
   }
 }
 
@@ -1404,11 +1396,12 @@ async function openWorkspaceWithSelection(name, path, sel) {
   if (!response.ok) throw new Error(result.error || 'Open failed');
 }
 
-/** 本机编辑器自动检测结果（后端跨平台探测；`refresh` = 「重新检测」绕过服务端缓存）。 */
-async function fetchInstalledOpenApps(refresh) {
-  const url = refresh ? '/api/project-open-apps?refresh=1' : '/api/project-open-apps';
+/** 本机编辑器自动检测结果（后端跨平台探测）。固定带 `?refresh=1`：下拉每次打开都
+ *  静默重探（服务端 60s 缓存只服务 `POST open-in-app` 的 id 解析），因此没有「重新
+ *  检测」按钮也不会有陈旧列表。 */
+async function fetchInstalledOpenApps() {
   try {
-    const response = await fetch(url, { headers: authHeaders() });
+    const response = await fetch('/api/project-open-apps?refresh=1', { headers: authHeaders() });
     if (!response.ok) return { apps: [], error: `HTTP ${response.status}` };
     const data = await response.json();
     const apps = Array.isArray(data?.apps)
@@ -1420,7 +1413,9 @@ async function fetchInstalledOpenApps(refresh) {
   }
 }
 
-/** 下拉行（yield 首列图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。 */
+/** 下拉行（首列专属图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。
+ *  图标单源 = `openAppIcons.js`（作者令 2026-12-12：每个编辑器显示自己的图标）；后端
+ *  给出真实应用图标 URL（mac .icns 转 png）时优先渲染它。 */
 function buildProjectOpenAppItem(app, isChecked, name, path) {
   const item = document.createElement('button');
   item.type = 'button';
@@ -1430,15 +1425,12 @@ function buildProjectOpenAppItem(app, isChecked, name, path) {
   item.dataset.appKind = app.kind || '';
   if (app.path) item.title = app.path;
   item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
+  const iconSlot = item.firstElementChild;
   if (app.iconUrl) {
     const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
-    image.onerror = () => image.remove(); item.firstElementChild.append(image);
+    image.onerror = () => image.remove(); iconSlot.append(image);
   } else {
-    const iconName = app.id === 'builtin' || app.id === 'file-manager'
-      ? 'folder-open'
-      : (app.id === 'terminal' ? 'terminal' : 'code-2');
-    item.firstElementChild.innerHTML = `<i data-lucide="${iconName}"></i>`;
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(item));
+    iconSlot.innerHTML = openAppIconSvg(app.id);
   }
   item.addEventListener('click', async () => {
     closeProjectOpenMenu();
@@ -1453,11 +1445,14 @@ function buildProjectOpenAppItem(app, isChecked, name, path) {
 }
 
 let closeProjectOpenMenu = () => {};
-async function showProjectOpenMenu(caretBtn, name, refresh = false) {
+/** 下拉内容 = 「内置」+ 后端探测到的本机编辑器。
+ *  作者令 2026-12-12：去掉手动「重新检测」按钮 —— 每次打开下拉都**静默重探**一次
+ *  （`?refresh=1` 绕过服务端 60s 缓存），用户装完编辑器重开下拉即可看到，无需额外操作。 */
+async function showProjectOpenMenu(caretBtn, name) {
   closeProjectOpenMenu();
   const path = caretBtn.getAttribute('data-open-menu') || '';
   if (!path) return;
-  const detected = await fetchInstalledOpenApps(refresh);
+  const detected = await fetchInstalledOpenApps();
   await Promise.all(detected.apps.map(async app => { app.iconUrl = await projectAppIcon(app); }));
   const menu = document.createElement('div');
   menu.className = 'project-open-menu';
@@ -1473,29 +1468,9 @@ async function showProjectOpenMenu(caretBtn, name, refresh = false) {
     const empty = document.createElement('div');
     empty.className = 'project-open-empty';
     empty.dataset.openAppsEmpty = '1';
-    empty.innerHTML = `
-      <div class="project-open-empty-title">未检测到本机已安装的编辑器</div>
-      <div class="project-open-empty-hint">${esc(detected.error ? `检测失败：${detected.error}` : '仅「内置」可用。安装编辑器后点「重新检测」。')}</div>
-    `;
+    empty.textContent = detected.error ? '检测本机编辑器失败，可稍后重开本菜单' : '未检测到本机已安装的编辑器';
     menu.append(empty);
   }
-
-  const sep = document.createElement('div');
-  sep.className = 'project-open-menu-sep';
-  sep.setAttribute('role', 'separator');
-  const rescan = document.createElement('button');
-  rescan.type = 'button';
-  rescan.className = 'project-open-rescan';
-  rescan.setAttribute('role', 'menuitem');
-  rescan.dataset.rescanOpenApps = '1';
-  rescan.innerHTML = '<span class="project-open-app-icon"><i data-lucide="refresh-cw"></i></span><span class="project-open-app-label">重新检测</span><span aria-hidden="true"></span>';
-  import('./utils.js').then(({ createIconsIn }) => createIconsIn(rescan));
-  rescan.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    rescan.disabled = true;
-    showProjectOpenMenu(caretBtn, name, true);
-  });
-  menu.append(sep, rescan);
 
   closeProjectOpenMenu = openDropdownMenu(caretBtn, menu);
 }

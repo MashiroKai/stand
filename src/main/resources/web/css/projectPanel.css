@@ -256,34 +256,13 @@
   margin: 4px 6px;
 }
 
-/* 空态与「重新检测」（editor-auto-detect 批 2026-12-12）：下拉内容改为后端自动
-   探测到的本机编辑器，手输路径区退役；探测为空/失败时给说明 + 唯一的补救入口。 */
+/* 空态（editor-auto-detect 批 2026-12-12；作者 2026-12-12 二审：去掉「重新检测」按钮，
+   打开下拉即静默重探）：只留一行说明，不再放补救按钮。 */
 .project-open-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px 4px;
-}
-
-.project-open-empty-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--menu-fg);
-}
-
-.project-open-empty-hint {
+  padding: 8px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--menu-muted);
-}
-
-.project-open-menu button.project-open-rescan {
-  color: var(--menu-muted);
-}
-
-.project-open-menu button.project-open-rescan:hover,
-.project-open-menu button.project-open-rescan:focus-visible {
-  color: var(--menu-fg);
 }
 
 .project-custom-editor-box {

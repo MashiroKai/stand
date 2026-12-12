@@ -285,15 +285,29 @@ try {
     return {
       hasCustomEditor: Boolean(menu.querySelector('[data-open-custom-editor], .project-custom-editor-input')),
       hasRescan: Boolean(menu.querySelector('[data-rescan-open-apps]')),
+      menuText: menu.innerText,
       hasEmpty: Boolean(menu.querySelector('[data-open-apps-empty]')),
+      builtinIcon: menu.querySelector('[data-app-id="builtin"] [data-editor-icon]')?.getAttribute('data-editor-icon') || null,
       detected: Array.from(menu.querySelectorAll('button[role="menuitemradio"][data-app-id]'))
         .filter((b) => b.dataset.appId !== 'builtin')
-        .map((b) => ({ id: b.dataset.appId, kind: b.dataset.appKind, label: b.textContent.trim() })),
+        .map((b) => ({
+          id: b.dataset.appId,
+          kind: b.dataset.appKind,
+          label: b.textContent.trim(),
+          icon: b.querySelector('[data-editor-icon]')?.getAttribute('data-editor-icon') || null,
+          iconHtml: b.querySelector('[data-editor-icon]')?.outerHTML || '',
+        })),
     };
   });
-  assert('下拉不再有手输路径区（自动检测取代用户指定）', !menuShape.hasCustomEditor, JSON.stringify(menuShape));
-  assert('下拉带「重新检测」入口', menuShape.hasRescan, JSON.stringify(menuShape));
-  assert('本机检测结果为空时给空态说明，否则列出探测项', menuShape.hasEmpty ? menuShape.detected.length === 0 : menuShape.detected.length > 0, JSON.stringify(menuShape));
+  assert('下拉不再有手输路径区（自动检测取代用户指定）', !menuShape.hasCustomEditor, JSON.stringify(menuShape.detected));
+  // 作者 2026-12-12 二审：去掉手动「重新检测」按钮（打开下拉即静默重探）。
+  assert('下拉无「重新检测」按钮', !menuShape.hasRescan && !menuShape.menuText.includes('重新检测'), menuShape.menuText.replace(/\s+/g, ' ').slice(0, 120));
+  assert('本机检测结果为空时给空态说明，否则列出探测项', menuShape.hasEmpty ? menuShape.detected.length === 0 : menuShape.detected.length > 0, JSON.stringify(menuShape.detected));
+  // 作者 2026-12-12 二审：每个编辑器显示自己的图标（内置仍是文件夹）。
+  const editorRows = menuShape.detected.filter((d) => d.kind === 'editor');
+  assert('内置打开方式仍是文件夹图标', menuShape.builtinIcon === 'folder', String(menuShape.builtinIcon));
+  assert('探测到的编辑器各有专属图标（不是统一代码图标）', editorRows.length === 0 || editorRows.every((d) => d.icon === d.id), JSON.stringify(editorRows.map((d) => ({ id: d.id, icon: d.icon }))));
+  assert('编辑器图标互不相同', new Set(editorRows.map((d) => d.iconHtml)).size === editorRows.length, JSON.stringify(editorRows.map((d) => d.icon)));
 
   // 实拍：真后端 + 真机探测结果的「打开方式」下拉（editor-auto-detect 批 2026-12-12 交付证据）
   const menuClip = await page.evaluate(() => {
