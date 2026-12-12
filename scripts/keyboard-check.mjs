@@ -994,7 +994,7 @@ console.log('J 规则表');
     const why = `${surfaceHint()}（${r.unavailable}）`;
     for (const n of ['规则表条数（本批目标 10–20，实测 24 = 22 业务 + 2 键盘层）', '每条规则都有非空 when', '每个 when 都能编译并返回布尔', '模式挂在上下文键 keyboardMode 上', '注册表对外暴露 when']) skip(n, why);
   } else {
-    check('规则表条数（本批目标 10–20；实测 24 = 22 业务 + 2 键盘层）', r.count >= 10 && r.count <= 30, `count=${r.count}`);
+    check('规则表条数（下限 10 / 上限 40；三期 24 + filetree-batch A 六项基础操作 5）', r.count >= 10 && r.count <= 40, `count=${r.count}`);
     check('每条规则都有非空 when 且 combo 非空', r.bad.length === 0, r.bad.join(' | '));
     check('模式挂在上下文键 keyboardMode 上（setMode → contextKey）', r.inEdit === 'edit' && r.inMeta === 'meta', `edit=${r.inEdit} meta=${r.inMeta}`);
     check('注册表对外暴露 when（面板/速查共用一份真相）',

@@ -134,6 +134,29 @@ export const KEY_RULES = [
     id: 'explorer.tree.activate', key: 'Enter', when: 'explorerTreeFocus', group: '文件树',
     description: '文件树：打开文件 / 切换目录', run: () => treeKeyAction('activate'),
   },
+  // filetree-batch A（2026-12-12，作者拍板）：六项基础操作的键位。键名字面量只在本
+  // 表白名单里（explorer.js 的 treeKeyAction 只认动作名），右列提示由 prettyCombo
+  // 从同一条 key 生成（macOS 自动 ⌘）。
+  {
+    id: 'explorer.node.rename', key: 'F2', when: 'explorerTreeFocus', group: '文件树',
+    description: '文件树：重命名', run: () => treeKeyAction('rename'),
+  },
+  {
+    id: 'explorer.clip.cut', key: 'Mod+X', when: 'explorerTreeFocus', group: '文件树',
+    description: '文件树：剪切', run: () => treeKeyAction('cut'),
+  },
+  {
+    id: 'explorer.clip.copy', key: 'Mod+C', when: 'explorerTreeFocus', group: '文件树',
+    description: '文件树：复制', run: () => treeKeyAction('copy'),
+  },
+  {
+    id: 'explorer.clip.paste', key: 'Mod+V', when: 'explorerTreeFocus', group: '文件树',
+    description: '文件树：粘贴到选中目录', run: () => treeKeyAction('paste'),
+  },
+  {
+    id: 'explorer.node.delete', key: 'Delete', when: 'explorerTreeFocus', group: '文件树',
+    description: '文件树：删除', run: () => treeKeyAction('delete'),
+  },
   // Esc 清选择（原 explorer.js:2013 文档级监听）。**这条是 EDIT 模式穿透的
   // 典型现场**：改造前在对话输入框里按 Esc 也会把文件树的选中项清掉（那条腿只排除了
   // 「焦点在新建输入行内」），三期的 when 把「输入态」显式写进条件。

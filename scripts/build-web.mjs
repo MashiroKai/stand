@@ -49,6 +49,13 @@ const OUT = join(ROOT, 'build', 'web-dist');
 // Every entry MUST carry a reason.
 const ORPHAN_EXEMPTIONS = new Map([
   // ['js/example.js', 'reason'],
+  // filetree-batch B (2026-12-12, author-ordered): the explorer header's
+  // 「打开外部文件」button was replaced by 「添加文件到项目」 ⇒ this dialog lost its
+  // only user face and now has zero live importers. Kept on disk (not deleted here)
+  // because the family is backend-backed: /api/nf-external/open (ExternalOpenRoutes
+  // + policy specs), scripts/verify-external-open.sh and tests/external-open-shots.mjs
+  // are all still in tree — retiring the whole family is a separate batch, not this one.
+  ['js/externalOpen.js', 'filetree-batch B: explorer entry replaced by add-files; whole external-open family (routes + verify script + shots test) still in tree — deletion is a separate batch'],
   // imgpreview decoupled package (eaa9221c9) — friends/group family, flag-sealed; wiring intentionally deferred pending neblink-server attachment DTO leg. Do not delete, do not wire while sealed.
   ['js/attachImagePreview.js', 'imgpreview decoupled package (eaa9221c9): flag-sealed family, wiring intentionally deferred (see comment above)'],
   ['js/attachPreviewField.js', 'imgpreview decoupled package (eaa9221c9): flag-sealed family, wiring intentionally deferred (see comment above)'],
