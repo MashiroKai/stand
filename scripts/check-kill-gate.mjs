@@ -314,7 +314,8 @@ for (const prim of json.primitives) {
     // 票必须在场：单实参形态（延迟取消 `Stop(permit)`）与双实参形态都必须有一个实参
     // 是「票表达式」——否则 `Stop("reason")` 这种少传票的写法在语法上仍有 1 个实参，
     // 只靠个数会漏过（正是本门禁要挡的形态）。
-    const PERMIT_EXPR = /(Permit|retiredTeardown|parentDeleted|dispatcherFinished|detectorKill|TestPermit|KillPermit\.(human|lifecycle|judge|detector)\()/;
+    const PERMIT_EXPR =
+      /(Permit|retiredTeardown|parentDeleted|dispatcherFinished|detectorKill|TestPermit|KillPermit\.(human|humanCommand|agent|lifecycle|judge|detector)\()/;
     // `LlmFailed` 有独立口径（末位必须是 None/Some(...)）：供应商失败腿显式 `None` 是
     // **合法决定**（不是杀），故不走「必须有票表达式」这条通用规则。
     if (!/LlmFailed/.test(prim.symbol) && !args.some((a) => PERMIT_EXPR.test(a)))
@@ -436,7 +437,7 @@ const detectorTotal = ratchet(
 const humanTotal = ratchet(
   { id: 9, key: 'humanSignSites', label: 'human' },
   json.humanSignSites || [],
-  /KillPermit\.human\s*\(|(?<![A-Za-z0-9_.])human\s*\(/g,
+  /KillPermit\.human(?:Command)?\s*\(|(?<![A-Za-z0-9_.])human(?:Command)?\s*\(/g,
   0
 );
 

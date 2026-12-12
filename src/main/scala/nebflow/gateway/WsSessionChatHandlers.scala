@@ -1087,12 +1087,11 @@ private[gateway] object WsSessionChatHandlers:
                     case (true, true) =>
                       (rec.ref ! nebflow.actor.AgentCommand.Stop(
                         s"parent-restart",
-                        nebflow.shared.killgate.KillPermit.human(
-                          s"parent-restart-${rec.sessionId}",
-                          "parent-restart",
+                        nebflow.shared.killgate.KillPermit.humanCommand(
+                          s"ws:restartSession:${rec.sessionId}",
                           rec.sessionId,
                           nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
-                          System.currentTimeMillis()
+                          s"parent restart of ${rec.sessionId} requested by the user (WS)"
                         )
                       )) *>
                         nebflow.core.tools.AgentControlTool.clearRegistryEscalation(sharedResources, rec.sessionId) *>

@@ -641,12 +641,11 @@ class WebSocketRoutes(
               agents - sessionId,
               ref ! AgentCommand.Stop(
                 s"session $sessionId deleted",
-                nebflow.shared.killgate.KillPermit.human(
-                  s"session-delete-$sessionId",
-                  "session-delete",
+                nebflow.shared.killgate.KillPermit.humanCommand(
+                  s"ws:deleteSession:$sessionId",
                   sessionId,
                   nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                  System.currentTimeMillis()
+                  s"session $sessionId deleted by the user (WS deleteSession)"
                 )
               )
             )

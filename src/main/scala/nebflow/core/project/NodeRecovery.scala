@@ -587,25 +587,32 @@ private[project] trait NodeRecovery:
         ) *>
           logger.warn(s"[stuck-recovery] suspend skipped — no node owns session $sessionId").as(false)
       case Some(n) =>
-        resources.agentRegistry.get.map(_.get(sessionId).flatMap(_.supervisorRef)).flatMap {
-          case Some(sup) =>
-            (sup ! AgentEvent.Cancelled(
-              sessionId,
-              s"${NodeEngine.SuspendReasonPrefix}): $reason",
-              nebflow.shared.killgate.KillPermit.detectorKill(sessionId, nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, reason)
-            ))
-              .as(true)
-              .handleErrorWith(e =>
-                logger.warn(s"[stuck-recovery] suspend signal for $sessionId failed: ${e.getMessage}").as(false)
-              )
-          case None =>
-            logger
-              .warn(
-                s"[stuck-recovery] suspend skipped for node '${n.name}' (${n.id}) — no supervisor bridge registered " +
-                  "(session already gone or never bound)"
-              )
-              .as(false)
-        }
+        // 执行处验票（C5）：挂起的实现点——票在这里恰好消费一次并落审计行。
+        nebflow.core.processor.KillGate
+          .consume(permit, nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sessionId) *>
+          resources.agentRegistry.get.map(_.get(sessionId).flatMap(_.supervisorRef)).flatMap {
+            case Some(sup) =>
+              (sup ! AgentEvent.Cancelled(
+                sessionId,
+                s"${NodeEngine.SuspendReasonPrefix}): $reason",
+                nebflow.shared.killgate.KillPermit.detectorKill(
+                  sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
+                  reason
+                )
+              ))
+                .as(true)
+                .handleErrorWith(e =>
+                  logger.warn(s"[stuck-recovery] suspend signal for $sessionId failed: ${e.getMessage}").as(false)
+                )
+            case None =>
+              logger
+                .warn(
+                  s"[stuck-recovery] suspend skipped for node '${n.name}' (${n.id}) — no supervisor bridge registered " +
+                    "(session already gone or never bound)"
+                )
+                .as(false)
+          }
     }
 
   /**
@@ -758,7 +765,15 @@ private[project] trait NodeRecovery:
               s"session=$sessionId cwd=${FlowMapEventLog.noWs(dir)} judge=J1 " +
                 "(dir missing; a git worktree registration may remain ⇒ recursive delete outside git)"
             ) *>
-            failNode(n.id, reason).as(true)
+            // 执行处验票（C5）：终态化的实现点——票在这里恰好消费一次（TerminalizeNode 绑
+            // 会话 id），随后把**同一张票**交到 `failNode` 的审计面（C4：失败事件能区分
+            // 「被授权终止」与「启动失败」）。
+            nebflow.core.processor.KillGate.consume(
+              permit,
+              nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
+              sessionId
+            ) *>
+            failNode(n.id, reason, permit = Some(permit)).as(true)
     }
 
   private def noteWorktreeMissingOnce(nodeId: String, bare: String, dir: String): IO[Unit] =
@@ -816,7 +831,13 @@ private[project] trait NodeRecovery:
               "hard-recovery",
               s"stuck recovery FAILED (session=$sessionId) — node re-judged as failed: ${err.take(200)}"
             ) *>
-            failNode(n.id, err)
+            // 执行处验票（C5）+ C4：票在这里消费一次，同一张票交 failNode 的审计面。
+            nebflow.core.processor.KillGate.consume(
+              permit,
+              nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
+              sessionId
+            ) *>
+            failNode(n.id, err, permit = Some(permit))
     }
 
   /**
@@ -871,7 +892,11 @@ private[project] trait NodeRecovery:
           )
           .as(None)
       else
-        store.snapshot.flatMap { snap =>
+        // 执行处验票（C5）：硬恢复的实现点——票在这里恰好消费一次并落审计行。冻结守卫
+        // 在**验票之前**：拒绝恢复 = 动作不发生 ⇒ 票不消耗（这一轮恢复尝试零动作）。
+        nebflow.core.processor.KillGate
+          .consume(permit, nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sessionId) *>
+          store.snapshot.flatMap { snap =>
           NodeEngine.findNodeForSession(snap, sessionId) match
             case None =>
               // R5（取消静默死锁修复批）：此前静默 `IO.pure(None)`——L3 6/6 零留痕的一个

@@ -1317,12 +1317,11 @@ object FlowDagExecutor:
               logger.info(s"Flow '$flowName' node '$nodeId' cancelled by user — stopping agent")
               (ref ! AgentCommand.Stop(
                 "Flow cancelled by user",
-                nebflow.shared.killgate.KillPermit.human(
-                  s"flow-cancel-$flowName-$nodeId",
-                  "flow-cancel",
+                nebflow.shared.killgate.KillPermit.humanCommand(
+                  s"ws:cancelFlow:$instanceId",
                   nodeId,
                   nebflow.shared.killgate.KillPermit.Action.StopChild,
-                  System.currentTimeMillis()
+                  s"Flow '$flowName' cancelled by the user (instance $instanceId)"
                 )
               )).void
             case Right(Right(_)) =>

@@ -645,9 +645,20 @@ object BgTaskRegistry:
     rootSessionId: String,
     permit: nebflow.shared.killgate.KillPermit.Permit
   ): IO[Unit] =
-    ShellSession.killSessionProcesses(sessionId) *>
-      unregisterSession(sessionId).flatMap { removed =>
-        removed.traverse_ { t =>
+    // 执行处验票（C5）：进程树回收的**唯一**实现点——票在这里恰好消费一次并落审计行；
+    // 被拒（宽松模式）⇒ 整条回收链不发生。
+    nebflow.core.processor.KillGate
+      .checkAndConsume(
+        permit,
+        nebflow.shared.killgate.KillPermit.Action.StopChild,
+        sessionId.getOrElse(rootSessionId)
+      )
+      .flatMap { ok =>
+        if !ok then IO.unit
+        else
+          ShellSession.killSessionProcesses(sessionId) *>
+            unregisterSession(sessionId).flatMap { removed =>
+              removed.traverse_ { t =>
           // 收割的挂起任务同为终态——输出留存区翻转
           // 为 cancelled，详情卡可回看收割时刻为止的输出。幂等 no-op 当已完成。
           nebflow.core.tools.BgTaskOutputStore
@@ -668,7 +679,8 @@ object BgTaskRegistry:
                 "ownerName" -> t.ownerName.asJson
               )
             ).handleErrorWith(_ => IO.unit)
-        }
+              }
+            }
       }
 
   /**

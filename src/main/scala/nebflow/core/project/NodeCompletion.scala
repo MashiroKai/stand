@@ -565,6 +565,25 @@ private[project] trait NodeCompletion:
         IO.pure(false)
     else
       for
+        // C4（2026-12-12 验收意见）：`failNodeR` **必须真用到**这张票——被授权终止与启动
+        // 失败要在账上可区分。有票 ⇒ 落一行 `kill-gate-permit` 审计（来源 + 票 id + 绑定的
+        // suspect）与一行 flow-map 事件 `authorized-terminate`；无票（启动失败等非杀面）⇒ 零行。
+        _ <- permit match
+          case Some(p) =>
+            nebflow.core.processor.KillGate.logPermit(
+              p,
+              nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
+              nodeId
+            ) *>
+              FlowMapEventLog.append(
+                workspace,
+                projectName,
+                nodeId,
+                "authorized-terminate",
+                s"failed write authorized: source=${p.source.toString.toLowerCase} permitId=${p.id} " +
+                  s"suspectId=${p.suspectId} reason=${p.reason.take(120)}"
+              )
+          case None => IO.unit
         now <- IO(System.currentTimeMillis())
         (_, transition) <- store.mutateWithResult { st =>
           st.nodes.get(nodeId) match

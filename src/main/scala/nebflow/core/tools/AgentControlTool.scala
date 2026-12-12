@@ -1362,12 +1362,11 @@ When to use:
                       .failEnvLostNode(
                         rec.sessionId,
                         s"cancelled by $by$reasonSuffix",
-                        nebflow.shared.killgate.KillPermit.human(
-                          s"agent-control-cancel-${rec.sessionId}",
+                        nebflow.shared.killgate.KillPermit.agent(
                           by,
                           rec.sessionId,
                           nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
-                          System.currentTimeMillis()
+                          s"agent-control cancel by $by$reasonSuffix"
                         )
                       )
                       .void
@@ -1381,12 +1380,11 @@ When to use:
             case true =>
               rec.ref ! AgentCommand.Stop(
                 s"agent-control-cancel$reasonSuffix",
-                nebflow.shared.killgate.KillPermit.human(
-                  s"agent-control-cancel-${rec.sessionId}",
+                nebflow.shared.killgate.KillPermit.agent(
                   by,
                   rec.sessionId,
                   nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                  System.currentTimeMillis()
+                  s"agent-control cancel by $by$reasonSuffix"
                 )
               )
             case false => IO.unit
@@ -1428,12 +1426,11 @@ When to use:
               tombstoneWrite *> (sup ! AgentEvent.Cancelled(
                 rec.sessionId,
                 reason,
-                nebflow.shared.killgate.KillPermit.human(
-                  s"agent-control-cancel-${rec.sessionId}",
+                nebflow.shared.killgate.KillPermit.agent(
                   by,
                   rec.sessionId,
                   nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                  System.currentTimeMillis()
+                  s"agent-control cancel by $by$reasonSuffix"
                 )
               )).flatMap { _ =>
                 val panelFrame =
@@ -1492,12 +1489,11 @@ When to use:
                             case true =>
                               rec.ref ! AgentCommand.Stop(
                                 s"agent-control-cancel-fallback$reasonSuffix",
-                                nebflow.shared.killgate.KillPermit.human(
-                                  s"agent-control-cancel-fallback-${rec.sessionId}",
+                                nebflow.shared.killgate.KillPermit.agent(
                                   by,
                                   rec.sessionId,
                                   nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                                  System.currentTimeMillis()
+                                  s"agent-control cancel fallback by $by$reasonSuffix"
                                 )
                               )
                             case false => IO.unit
@@ -1594,7 +1590,8 @@ When to use:
             if childAlive then
               (rec.ref ! AgentCommand.Stop(
                 s"agent-control-restart-orphan${if reason.nonEmpty then s": $reason" else ""}",
-                nebflow.shared.killgate.KillPermit.detectorKill(
+                nebflow.shared.killgate.KillPermit.agent(
+                  ctx.sessionId.getOrElse(""),
                   rec.sessionId,
                   nebflow.shared.killgate.KillPermit.Action.StopChild,
                   s"agent-control restart: stale child orphan${if reason.nonEmpty then s": $reason" else ""}"
@@ -1646,12 +1643,11 @@ When to use:
                         .handleErrorWith(e => logger.warn(s"restart taskStore update failed: ${e.getMessage}"))
                       _ <- rec.ref ! AgentCommand.Stop(
                         s"agent-control-restart${if reason.nonEmpty then s": $reason" else ""}",
-                        nebflow.shared.killgate.KillPermit.human(
-                          s"agent-control-restart-${rec.sessionId}",
-                          "agent-control",
+                        nebflow.shared.killgate.KillPermit.agent(
+                          ctx.sessionId.getOrElse(""),
                           rec.sessionId,
                           nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
-                          System.currentTimeMillis()
+                          s"agent-control restart by ${callerLabel(ctx)}${if reason.nonEmpty then s": $reason" else ""}"
                         )
                       )
                       // 父决策销账（v2 反推送风暴批）：restart 即关闭其未决升级事件。

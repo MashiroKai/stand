@@ -1298,6 +1298,57 @@ object TaskStuckWatcher:
         logger.warn(s"TaskStuckWatcher: protected or unknown execution ${rec.sessionId}; automatic recovery deferred")
     }
 
+  /**
+   * P2：看门狗的「检出 ⇒ 嫌疑」投影 + 判官闸（design §3.1/§3.3，作者裁定 O-8/O-12）。
+   *
+   * 返回 `true` = **本拍零动作**（判官 pass / 要转人工出卡 / 同段去重命中）；`false` = 走
+   * 既有全部分支（判官 act，或判官腿未装配 ⇒ `Triggered`，P1 行为逐字）。
+   *
+   * 证据包只读：全部取 `AgentRecord` / `StuckAssessment` 的现成读数，**不新增判死不等式**。
+   * 段键取 `toolName + turnStartedAt`（`AgentRecord` 没有 `currentToolStartedAt`，用轮次起始
+   * 时刻 + 工具名作为同一段的判据，偏差在此写明）。
+   */
+  private[processor] def suspectGate(
+      rec: AgentRecord,
+      assessment: StuckAssessment,
+      cls: StuckClassification
+  ): cats.effect.IO[Boolean] =
+    import io.circe.Json
+    val evidence = io.circe.JsonObject.fromIterable(
+      List(
+        "toolName" -> Json.fromString(rec.currentToolName.getOrElse("")),
+        // `AgentRecord` 无 currentToolStartedAt：同段判据退化到「工具名 + 轮次起始」。
+        "toolStartedAt" -> Json.fromString(rec.turnStartedAt.toString),
+        "turnStartedAt" -> Json.fromString(rec.turnStartedAt.toString),
+        "idleSecs" -> Json.fromString(assessment.secs.toString),
+        "branch" -> Json.fromString(assessment.branch),
+        "reason" -> Json.fromString(assessment.reason.take(200)),
+        "status" -> Json.fromString(rec.status.toString),
+        "class" -> Json.fromString(cls.cls)
+      )
+    )
+    val ladder = List(
+      nebflow.shared.killgate.KillPermit.Action.CancelInflight,
+      nebflow.shared.killgate.KillPermit.Action.TransportAbort,
+      nebflow.shared.killgate.KillPermit.Action.StopChild
+    )
+    val suspect = KillGate.Suspect(
+      suspectId = rec.sessionId,
+      sessionId = rec.sessionId,
+      kind = rec.kind.toString,
+      suspicion = KillGate.Suspicion.Stuck,
+      requestedLadder = ladder,
+      evidence = evidence
+    )
+    KillGate.request(suspect, ladder).map {
+      case KillGate.Outcome.Allowed => true
+      case KillGate.Outcome.Escalated(_) => true
+      case KillGate.Outcome.Deduplicated(_, _) => true
+      case KillGate.Outcome.Triggered => false
+      case KillGate.Outcome.Authorized(_, _) => false
+      case KillGate.Outcome.Acted(_, _) => false
+    }
+
   private def recoverLegacy(
     resources: AgentRuntimePort,
     wsHub: EventSink,
@@ -1328,18 +1379,31 @@ object TaskStuckWatcher:
         else IO.unit
       announce *> (recoveryGate(rec, led, now) match
         case None =>
-          recoverUngated(
-            resources,
-            wsHub,
-            rec,
-            assessment,
-            cls,
-            stopCounts,
-            pendingL3,
-            l3VerifyDelayMs,
-            ledger,
-            hardRecovery
-          )
+          // P2：**看门狗归类为嫌疑**——判官腿装配时，本拍先出一份 `Suspect` 走
+          // `KillGate.request`（去重 → 判官 → 判词）。判官说 pass / 要转人工 / 同段去重
+          // ⇒ **本拍零动作**（判官腿接管）；判官说 act 或判官腿未装配 ⇒ 走既有全部分支
+          // （P1 行为逐字：`Triggered` 是 fail-safe 的零动作态，看门狗仍按原阶梯动手，
+          // 但那时的票是检测器过渡票——P3/P4 继续归零）。
+          suspectGate(rec, assessment, cls).flatMap { skipThisRound =>
+            if skipThisRound then
+              logger.info(
+                s"TaskStuckWatcher: ${rec.sessionId} suspect judged by the kill gate — zero action this round " +
+                  "(pass / escalate / dedup; see kill-gate-* audit lines)"
+              )
+            else
+              recoverUngated(
+                resources,
+                wsHub,
+                rec,
+                assessment,
+                cls,
+                stopCounts,
+                pendingL3,
+                l3VerifyDelayMs,
+                ledger,
+                hardRecovery
+              )
+          }
         case Some(gate) =>
           gateActions(wsHub, rec, assessment, cls, led, gate, stopCounts, ledger))
     }

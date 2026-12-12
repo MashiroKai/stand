@@ -58,17 +58,21 @@ object KillPermit:
   /**
    * 授权来源（审计面，落 `kill-gate-permit` 行）。
    *
-   * `Detector` 是 **P1 过渡态**：P1 先把「动手必须持票」做成编译期硬约束，而判官腿要到 P2
-   * 才装配（`KillGate.request` 在 P1 一律零动作）。因此检测器（看门狗 / LoopGuard / 子代理
-   * 原语 / 节点帽 / 预算器）在 P1 用自己的决定签票，来源如实记为 `detector`——P2 把这四处
-   * 「改为持票执行」时，票的**签发点**从 detector 换成 `judge`，调用点不动。
+   * `Detector` 是 **P1/P2 过渡态**：检测器（看门狗 / LoopGuard / 子代理原语 / 节点帽 /
+   * 预算器）在判官腿接管前用自己的决定签票，来源如实记为 `detector`——P2/P3/P4 把这四处
+   * 「改为持票执行」时，票的**签发点**从 detector 换成 `judge`，调用点不动。最终归零。
+   *
+   * `Agent` 是作者 2026-12-12 新裁定（R2）：另一个会话的模型经 `agent_control` 工具发起的
+   * 取消/重启**不再记成 `human`**——模型不是人。票上带发起会话 id（`initiator`），
+   * 让「谁让它死的」在审计面可查；现有「管理范围」权限检查照旧，不另加卡。调用方是用户
+   * 面板时仍记 `human`（操作者取真实用户身份）。
    */
   enum Source:
-    case Judge, Human, Lifecycle, Detector
+    case Judge, Human, Lifecycle, Detector, Agent
 
   /** 票据校验拒绝理由（`KillGate.execute` 据此决定 dev 抛错 / prod 跳过）。 */
   enum Rejection:
-    case ActionMismatch, SuspectMismatch, Expired, AlreadyUsed
+    case ActionMismatch, SuspectMismatch, Expired, AlreadyUsed, UnknownCard, UnknownVerdict
 
   /** 缺省时效（60s，design §2.1）。 */
   val DefaultTtlMs: Long = 60_000L
@@ -110,11 +114,25 @@ object KillPermit:
         "reason" -> reason
       )
 
+    /**
+     * 这张票所依据的**已答卡**（C2 第 3 条）：`Some(cardId)` ⇒ 执行前必须能在
+     * [[KillCardLedger]] 里查到「确为已答卡」，查不到即拒绝执行；`None` = 非卡驱动的
+     * 用户直接命令（WS 删除/取消/重启），没有卡可验。
+     */
+    def cardId: Option[String] = None
+
+    /**
+     * 这张票所依据的**判官判词**（C3 第 2 条）：`Some(verdictId)` ⇒ 执行前必须能在
+     * [[JudgeVerdictLedger]] 里查到这条判词，且 `suspectId`/`action`/判什么 三项都对得上，
+     * 否则拒绝执行（判官台账是唯一真值，票只是它的一张凭据）。
+     */
+    def verdictId: Option[String] = None
+
   private final case class JudgePermitImpl(
       id: String,
       suspectId: String,
       action: Action,
-      verdictId: String,
+      judgeVerdictId: String,
       model: String,
       reason: String,
       issuedAtMs: Long,
@@ -122,17 +140,27 @@ object KillPermit:
   ) extends Permit:
     val source: Source = Source.Judge
 
+    override def verdictId: Option[String] = Some(judgeVerdictId)
+
+    override def auditFields: List[(String, String)] =
+      super.auditFields ++ List("verdictId" -> judgeVerdictId, "model" -> model)
+
   private final case class HumanPermitImpl(
       id: String,
       suspectId: String,
       action: Action,
-      cardId: String,
+      answeredCardId: String,
       clickedBy: String,
       reason: String,
       issuedAtMs: Long,
       expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Human
+
+    override def cardId: Option[String] = Some(answeredCardId).filter(_.nonEmpty)
+
+    override def auditFields: List[(String, String)] =
+      super.auditFields ++ List("cardId" -> answeredCardId, "clickedBy" -> clickedBy)
 
   private final case class LifecyclePermitImpl(
       id: String,
@@ -154,6 +182,21 @@ object KillPermit:
       expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Detector
+
+  /** 代理来源票（作者 2026-12-12 裁定 R2）：发起者 = 另一个会话里的模型。 */
+  private final case class AgentPermitImpl(
+      id: String,
+      suspectId: String,
+      action: Action,
+      initiatorSessionId: String,
+      reason: String,
+      issuedAtMs: Long,
+      expiresAtMs: Long
+  ) extends Permit:
+    val source: Source = Source.Agent
+
+    override def auditFields: List[(String, String)] =
+      super.auditFields :+ ("initiator" -> initiatorSessionId)
 
   /**
    * 检测器签票（**P1 过渡态**，P2 起由判官票取代）：见 [[Source]] 的说明。
@@ -194,7 +237,7 @@ object KillPermit:
   def dispatcherFinished(suspectId: String, nowMs: Long = System.currentTimeMillis()): Permit =
     lifecycle(Action.StopChild, Cause.DispatcherTurnFinished, suspectId, nowMs)
 
-  /** 检测器动手（P1 过渡态；P2 换成判官票，调用点不动）。 */
+  /** 检测器动手（P1/P2 过渡态；判官腿接管后调用点不动、签发点换掉）。 */
   def detectorKill(
       suspectId: String,
       action: Action,
@@ -231,6 +274,56 @@ object KillPermit:
       cardId,
       clickedBy,
       s"human clicked '$action' on card $cardId",
+      nowMs,
+      nowMs + ttlMs
+    )
+
+  /**
+   * **用户直接命令**（非卡驱动：WS 上点「删除会话 / 取消 Flow / 重启父会话」）。
+   *
+   * 这三种动作**没有卡**可验——用户是在面板/连接上直接下的命令。因此 `cardId` 为空
+   * （执行处的「必须确为已答卡」校验对它们不适用），但**操作者仍取真实来源**：
+   * `actor` 必须是真实用户身份/连接标识，不许写死动作名。
+   */
+  def humanCommand(
+      actor: String,
+      suspectId: String,
+      action: Action,
+      reason: String,
+      nowMs: Long = System.currentTimeMillis(),
+      ttlMs: Long = DefaultTtlMs
+  ): Permit =
+    HumanPermitImpl(
+      s"human-command-$actor-${action.toString}-$suspectId",
+      suspectId,
+      action,
+      "",
+      actor,
+      reason,
+      nowMs,
+      nowMs + ttlMs
+    )
+
+  /**
+   * **代理授权**（作者 2026-12-12 裁定 R2）：另一个会话里的模型经 `agent_control` 工具发起
+   * 的取消/重启。与 `human` 的区别只在来源与「谁发起的」：票上带 `initiatorSessionId`，
+   * 审计行多一个 `initiator=` 字段（模型不是人，不能记成 `human`；也不能算无授权人的
+   * `lifecycle`）。现有「管理范围」权限检查照旧，不因此多出一张卡。
+   */
+  def agent(
+      initiatorSessionId: String,
+      suspectId: String,
+      action: Action,
+      reason: String,
+      nowMs: Long = System.currentTimeMillis(),
+      ttlMs: Long = DefaultTtlMs
+  ): Permit =
+    AgentPermitImpl(
+      s"agent-$initiatorSessionId-${action.toString}-$suspectId",
+      suspectId,
+      action,
+      initiatorSessionId,
+      reason,
       nowMs,
       nowMs + ttlMs
     )

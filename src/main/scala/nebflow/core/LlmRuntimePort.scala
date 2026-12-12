@@ -19,7 +19,8 @@ trait LlmRuntime:
   def inflightCount: IO[Int]
   def cancelAllInflightSync(): Unit
   // kill-gate P1（2026-12-12，作者裁定 O-2）：破坏性原语必须显式携带许可证。
-  // 票在执行处被逐字校验（`KillGate.execute`），实现侧只读不判。
+  // kill-gate P2（C5）：票在本对象的 trampoline（真实执行点）由 `KillGate.checkAndConsume`
+  // 逐字校验并消费一次；`llm.LlmInterface` 实现侧不判票、只做事。
   def cancelInflightFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int]
   def transportAbortFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int]
 end LlmRuntime
@@ -54,12 +55,27 @@ object LlmRuntimePort:
       case None => ()
 
   def cancelInflightFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
-    runtime.get match
-      case Some(r) => r.cancelInflightFor(sessionId, permit)
-      case None => IO.pure(0)
+    // 执行处验票（C5）：本 trampoline 是 cancelInflightFor 的**唯一**生产实现入口，票在这里
+    // 恰好消费一次并落 `kill-gate-permit` 审计行；被拒（宽松模式）⇒ 不取消、返回 0。
+    nebflow.core.processor.KillGate
+      .checkAndConsume(permit, nebflow.shared.killgate.KillPermit.Action.CancelInflight, sessionId)
+      .flatMap { ok =>
+        if !ok then IO.pure(0)
+        else
+          runtime.get match
+            case Some(r) => r.cancelInflightFor(sessionId, permit)
+            case None => IO.pure(0)
+      }
 
   def transportAbortFor(sessionId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Int] =
-    runtime.get match
-      case Some(r) => r.transportAbortFor(sessionId, permit)
-      case None => IO.pure(0)
+    // 同上：传输层硬中断的唯一生产实现入口（SessionKick / 看门狗 L2 / 会话取消腿共用）。
+    nebflow.core.processor.KillGate
+      .checkAndConsume(permit, nebflow.shared.killgate.KillPermit.Action.TransportAbort, sessionId)
+      .flatMap { ok =>
+        if !ok then IO.pure(0)
+        else
+          runtime.get match
+            case Some(r) => r.transportAbortFor(sessionId, permit)
+            case None => IO.pure(0)
+      }
 end LlmRuntimePort

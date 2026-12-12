@@ -2,7 +2,7 @@
   "version": 1,
   "change": "kill-gate-llm-judge",
   "batch": "P1",
-  "note": "破坏性原语清单（唯一允许的『杀法』）。本文件由 scripts/check-kill-gate.mjs 读取：新增一种杀法必须在 primitives 里登记（符号 + 动作 + 允许调用它的文件），否则门禁红。allowedCallers 是棘轮：文件可以删、不能悄悄新增（新增即须在此登记并写理由）。",
+  "note": "破坏性原语清单（唯一允许的『杀法』）。本文件由 scripts/check-kill-gate.mjs 读取：新增一种杀法必须在 primitives 里登记（符号 + 动作 + 允许调用它的文件），否则门禁红。allowedCallers / detectorSignSites / humanSignSites / killgateImportFiles / failNodeNoPermitSites 都是**棘轮**：只准收紧、新增即红。",
   "permitSourceFile": "src/main/scala/nebflow/shared/killgate/KillPermit.scala",
   "judgeMintFile": "src/main/scala/nebflow/core/processor/KillGate.scala",
   "gateFile": "src/main/scala/nebflow/core/processor/KillGate.scala",
@@ -17,7 +17,11 @@
     "TerminalizeNode",
     "CancelSession"
   ],
-  "lifecycleCauses": ["SessionDeleted", "ParentSessionDeleted", "DispatcherTurnFinished"],
+  "lifecycleCauses": [
+    "SessionDeleted",
+    "ParentSessionDeleted",
+    "DispatcherTurnFinished"
+  ],
   "lifecycleAllowedFiles": [
     "src/main/scala/nebflow/shared/killgate/KillPermit.scala",
     "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
@@ -85,11 +89,6 @@
       "reason": "节点帽（轮次帽）——P4 A8 改「暂停 + 弹卡」后归零"
     },
     {
-      "file": "src/main/scala/nebflow/core/tools/AgentControlTool.scala",
-      "count": 1,
-      "reason": "restart-orphan 停子腿（R2 之后来源应为 agent；P2 先按 agent 票改造）"
-    },
-    {
       "file": "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
       "count": 1,
       "reason": "阻塞子代理超时 stopChild——P4 A6 改判官票后归零"
@@ -110,12 +109,7 @@
     {
       "file": "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
       "count": 1,
-      "reason": "用户点 Flow 取消（flow-cancel）——用户直接操作入口；卡号/操作者 P2 起取真实来源"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/tools/AgentControlTool.scala",
-      "count": 5,
-      "reason": "agent_control 工具发起的取消/重启——R2 裁定改走 agent 来源，本项随 P2 递减至 0"
+      "reason": "用户点 Flow 取消——非卡驱动的用户直接命令（P2 起 `humanCommand`，操作者带 WS 命令来源；无卡可验）"
     },
     {
       "file": "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
@@ -131,7 +125,9 @@
   "killgateImportFiles": [
     {
       "file": "src/main/scala/nebflow/core/processor/KillGate.scala",
-      "names": ["KillPermit"],
+      "names": [
+        "KillPermit"
+      ],
       "reason": "门禁本体是唯一判官签票点（judge(...)），也是唯一需要 import killgate 的文件；其余文件一律写全限定名"
     }
   ],
@@ -170,16 +166,6 @@
       "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
       "function": "releaseNow",
       "reason": "释放占位（dispatch notify 失败）收口：非授权终止"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-      "function": "failEnvLostNode",
-      "reason": "杀腿：票在本函数内消费后传给 failNodeR（P2 起 permit = Some(permit)）"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-      "function": "failStuckRecovery",
-      "reason": "杀腿：票在本函数内消费后传给 failNodeR（P2 起 permit = Some(permit)）"
     }
   ],
   "primitives": [
@@ -187,7 +173,10 @@
       "symbol": "AgentCommand.Stop",
       "action": "StopChild",
       "kind": "constructor",
-      "permitArgs": [1, 2],
+      "permitArgs": [
+        1,
+        2
+      ],
       "reason": "停一个会话/子会话。P1 起构造必须带票（`Stop(reason, permit)`；延迟取消变体 `Stop(permit)`）。",
       "allowedCallers": [
         "src/main/scala/nebflow/actor/AgentCommand.scala",
@@ -213,7 +202,9 @@
       "symbol": "AgentEvent.Cancelled",
       "action": "CancelSession",
       "kind": "constructor",
-      "permitArgs": [3],
+      "permitArgs": [
+        3
+      ],
       "reason": "经监督者取消一个会话（bridge 取消腿）。构造必须带票。",
       "allowedCallers": [
         "src/main/scala/nebflow/actor/AgentEvent.scala",
@@ -338,7 +329,9 @@
       "action": "TerminateTurn",
       "kind": "constructor",
       "permitArg": "permit",
-      "arityExemptFiles": ["src/main/scala/nebflow/core/errors.scala"],
+      "arityExemptFiles": [
+        "src/main/scala/nebflow/core/errors.scala"
+      ],
       "arityExemptReason": "同名不同类型：core/errors.scala 的 `LlmFailed` 是供应商侧错误 case class（4 个字段，与许可证无关），与 `AgentCommand.LlmFailed` 同名。",
       "reason": "终止本轮。**只有循环判死腿给票**（`Some(detector/judge)`）；供应商失败腿显式 `None`（不是杀）。",
       "allowedCallers": [

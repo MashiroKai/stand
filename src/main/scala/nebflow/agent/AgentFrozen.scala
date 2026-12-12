@@ -221,7 +221,14 @@ private[agent] object AgentFrozen:
         (Some(esc), notifyEscalation(resources, agentDef, depth, state, parentRef, reason, count, esc))
       else (state.escalation, IO.unit)
     end val
-    escalateNotify *>
+    // 执行处验票（C5）：冻结的唯一实现点——票在这里恰好消费一次并落 `kill-gate-permit`
+    // 审计行（单次使用 / 绑 `suspectId` / 60s 时效；严格模式被拒即抛，动作不发生）。
+    nebflow.core.processor.KillGate.consume(
+      permit,
+      nebflow.shared.killgate.KillPermit.Action.FreezeSession,
+      state.sessionId.getOrElse("")
+    ) *>
+      escalateNotify *>
       // 迁移留痕（冻结态误报批）：置入的一瞬记一行 from=running to=frozen + 判定分类。
       IO {
         logFreezeTransition(

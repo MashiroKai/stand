@@ -741,7 +741,7 @@ flowchart LR
 |---|---|---|
 | `kill-gate-suspect` | suspectId、sessionId、kind、depth、suspicion、指纹、证据包摘要 | 「触发」面统计 |
 | `kill-gate-verdict` | suspectId、verdict（pass/act/escalate）、action、reason、model、耗时、去重键、是否人显式绕过（`retryByHuman`/`retryAfterProviderChange`） | 判官效果与成本（费用只记 `judge-cost`，不设闸，O-8） |
-| `kill-gate-permit` | permitId、**source（`judge`/`human`/`lifecycle`）**、cardId/verdictId、action、suspectId；`lifecycle` **必须带封闭枚举 `cause`**（`SessionDeleted`/`ParentSessionDeleted`/`DispatcherTurnFinished` —— 自由文本编译不过；「用户点取消」走 `human` 并带 `clickId`，不记 `lifecycle`，§2.2.1） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
+| `kill-gate-permit` | permitId、**source（`judge`/`human`/`agent`/`lifecycle`）**、cardId/verdictId、`human` 的 `clickedBy`、`agent` 的 `initiator`（发起会话 id，作者 2026-12-12 裁定 R2）、action、suspectId；`lifecycle` **必须带封闭枚举 `cause`**（`SessionDeleted`/`ParentSessionDeleted`/`DispatcherTurnFinished` —— 自由文本编译不过；「用户点取消」走 `human` 并带 `clickId`，不记 `lifecycle`，§2.2.1） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
 | `kill-gate-exec` | permitId、action、结果（成功/失败原因）、被掐轮落的 `interruptedTurn` 引用、**续跑台账路径（`revival-checkpoint.json`）与 `resumeHandoff` 是否交付** | 动作面 + O-14 的可取证面 |
 | `kill-gate-wait-tick` | cardId、suspectId、已等时长、本拍为何没有动作（`no-deadline`/`remind-ladder`）、是否被误套权限等待定时器（`permission-timer-applied=false` 断言位） | 审稿 A 的取证面：证明等卡**没有**走 10 分钟 deny 腿 |
 | `kill-gate-card` | cardId、suspectId、出卡/提醒/点击（含点了哪个按钮、谁点的、等了多久、按钮后果是否被展开过） | 人的沉淀 ⇒ 将来校准判官（也是 D12「人点了什么」） |
