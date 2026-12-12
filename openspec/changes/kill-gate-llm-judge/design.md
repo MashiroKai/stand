@@ -1,10 +1,16 @@
 # Design — 强杀许可证化（引擎只触发、小模型判、失败转人工弹卡）
 
-> 本文件是**方案文档**，不含实现。所有行号读数取自本变更分支的 base 提交
-> `915050156`（`feat/base` 尖端）上的工作树；任务书里的行号取自 `effc5a89d`
-> （`dev/main`），两者在 `AgentSessionExecution.scala` 上有 122/47 行差异，故
-> 本文一律**按符号名复核并要求以符号名为准**，行号只作定位辅助。
+> 本文件是**方案文档**，不含实现。所有行号读数取自本变更分支变基后的 base
+> 提交 `437710ecc`（`feat/base` 尖端，2026-12-12 逐符号复核并更新）；任务书里
+> 的行号取自 `effc5a89d`（`dev/main`），两处在 `AgentSessionExecution.scala` 上
+> 差异很大，故本文一律**按符号名复核并要求以符号名为准**，行号只作定位辅助。
 > 事故统计与时间戳沿用任务书 §2（`D:\stand-data\logs\watchdog\*_events.jsonl`）。
+>
+> **作者裁定批一（2026-12-12）已落本文**：O-9 不先发（§11、§11.1、§15.1）、
+> O-3 永不自动放行只提醒（§8.2、§9.1、§9.3）、O-2 直接做到编译器级（§2.2）、
+> 保护范围去「主会话」语义改按 `bot`/`temp`/`ask` 三类（§5.2、§6、§12）、
+> O-14 允许终止本轮但走最小进度损失续跑（§10.2.1）。审稿三项（等卡不得套 10
+> 分钟定时器、两处笔误、变基复核）见 §8.2 末、§6、§15。
 
 ## 0. 术语（全文统一，避免歧义）
 
@@ -26,9 +32,9 @@
 
 | 事实 | 位置（本 base） |
 |---|---|
-| 扫描周期 30s，阈值默认 600s | `Defaults.scala:1001`（`StuckThresholdMs`）、`:1005`（`StuckWatcherIntervalSec=30`） |
+| 扫描周期 30s，阈值默认 600s | `Defaults.scala:1004`（`StuckThresholdMs`）、`:1008`（`StuckWatcherIntervalSec=30`） |
 | 判据序纯函数：类④ provider-hang / 类② 假阳性 / 类③ 环境失效 / 类① 真卡死 | `TaskStuckWatcher.scala:306 classify`（分支 `:340`/`:348`/`:363`/`:381`/`:395`） |
-| 有效工具相位阈值 = `max(默认600s, 声明+60s宽限)`；未声明 ⇒ 600s | `TaskStuckWatcher.scala:2644 ToolStuckJudgment.effectiveToolPhaseMs`、`Defaults.scala:1418`（`ToolPhaseStuckMs`）、`:1446`（`ToolDeadlineSlackMs`） |
+| 有效工具相位阈值 = `max(默认600s, 声明+60s宽限)`；未声明 ⇒ 600s | `TaskStuckWatcher.scala:2644 ToolStuckJudgment.effectiveToolPhaseMs`、`Defaults.scala:1421`（`ToolPhaseStuckMs`）、`:1449`（`ToolDeadlineSlackMs`） |
 | 豁免：`AskHost` 等答复、`Bash(bgwait)` 等后台作业、`WaitingForUser` 状态 | `TaskStuckWatcher.scala:418 waitingForAskHost`、`:426 waitingForBgWait`、扫描过滤 `:811`–`:813` |
 | `Subagent` 在飞**不在**豁免名单内 | 同上三行（唯一三处过滤） |
 | 类② 假阳性 ⇒ 本拍零动作（只留痕） | `:1399` |
@@ -57,17 +63,17 @@
 
 | 事实 | 位置（本 base） |
 |---|---|
-| 判官只在 `depth == 0` 装配：`judgeScopeEnabled = judgeEnabled && depth == 0` | `AgentSessionExecution.scala:2258`（注释 `:2248`–`:2252` 明说 depth>0 走确定性硬阈值） |
-| Freeze/Terminate 命中后先问 `LoopJudgeLeg`；`EscalateVerdict` ⇒ **保留原判**（即仍 Freeze/Terminate），其余一律降级为 `Warn` | `:2270`–`:2351`；`:2328`（Freeze + Escalate ⇒ Freeze）、`:2341`（Terminate + Escalate ⇒ Terminate） |
+| 判官只在 `depth == 0` 装配：`judgeScopeEnabled = judgeEnabled && depth == 0` | `AgentSessionExecution.scala:2275`（注释 `:2266`–`:2270` 明说 depth>0 走确定性硬阈值） |
+| Freeze/Terminate 命中后先问 `LoopJudgeLeg`；`EscalateVerdict` ⇒ **保留原判**（即仍 Freeze/Terminate），其余一律降级为 `Warn` | `:2289`–`:2363`；`:2345`（Freeze + Escalate ⇒ Freeze）、`:2358`（Terminate + Escalate ⇒ Terminate） |
 | `Unavailable`（超时/链耗尽/回文坏/异常）⇒ 与 `Pass` 同路，降级 `Warn` 放行（fail-open） | `LoopJudgeLeg.scala:134 judge`（四类失败全部折叠 `Unavailable`）、`:152`/`:158`/`:167` |
-| Freeze 的执行 = `ToolsComplete(freezeAfter=...)` ⇒ `AgentProcessing.scala:1236` 起 `enterFrozen(Loop)`，TTL `LoopGuard.Config.freezeTtlMs` 默认 30 分钟到期自动续跑 | `AgentSessionExecution.scala:2375`、`AgentProcessing.scala:1236`、`LoopGuard.scala:152` |
-| Terminate 的执行 = `AgentCommand.LlmFailed(LoopDetectedError)` ⇒ 本轮失败；有 supervisor 的子会话走 crash 恢复（= 重启） | `AgentSessionExecution.scala:2378`–`:2395` |
+| Freeze 的执行 = `ToolsComplete(freezeAfter=...)` ⇒ `AgentProcessing.scala:1257`（`tc.freezeAfter match`）起 `enterFrozen(Loop)`（调用点 `AgentProcessing.scala:2507`），TTL `LoopGuard.Config.freezeTtlMs` 默认 30 分钟到期自动续跑 | `AgentSessionExecution.scala:2392`、`AgentProcessing.scala:1257`/`:2507`、`LoopGuard.scala:152` |
+| Terminate 的执行 = `AgentCommand.LlmFailed(LoopDetectedError)` ⇒ 本轮失败；有 supervisor 的子会话走 crash 恢复（= 重启） | `AgentSessionExecution.scala:2407`–`:2408`（构造）、`:2417` 起（回滚腿） |
 | 判官配置：`supervision.loopGuard.judgeEnabled`（默认 true）／`judgeTimeoutMs`（默认 15s）／`rootFreezeExempt`（默认 true）／`freezeTtlMs`（默认 30min） | `LoopGuard.scala:145`/`:152`/`:158`/`:160`、读取 `:215`–`:233` |
 | 判官调用点：`KernelCallSites.LoopJudge`，`CandidateSource.SmallLlmModel`，`retrySameCandidateOnTransportError=false` | `KernelCallSites.scala:138`、`LoopJudgeLeg.scala:134`–`:147` |
 
 **三个硬结论**：
 1. **`escalate_human` 从来没有弹过卡**。它只是「保留原判」，Root 上再被 `downgradeForRoot` 降成 Warn（`LoopGuard.scala:687`），子会话上则真的冻结/终止。所以「转人工」这条路**只有名字，没有实体**。
-2. **`Unavailable` = 放行**。这符合 12-03 裁定②（主会话 fail-open），但**不合 12-12 新规矩**：小模型判不出来时必须转人工。
+2. **`Unavailable` = 放行**。这符合 12-03 裁定②（`bot`/`temp`/`ask` fail-open，原表述「主会话 fail-open」），但**不合 12-12 新规矩**：小模型判不出来时必须转人工。
 3. **`depth > 0` 完全不问判官**。子会话与 Delegate 是 12-03 代裁 Q2=A 的另一半（「子会话走确定性硬阈值、fail-closed」），与「永远不系统强杀」直接冲突 ⇒ 本方案推翻这半边（D4）。
 
 ### 1.4 子代理原语与单轮重试（A6/A7）
@@ -75,7 +81,7 @@
 | 事实 | 位置（本 base） |
 |---|---|
 | `Subagent` 硬超时 15 分钟；活性窗 120s 内零帧 ⇒ 判子死 ⇒ **Stop 子会话** + 结构化失败 `subagent-never-started` | `SubagentPrimitives.scala`（`val Timeout = 15.minutes`、`startBudget`、`awaitResult` 段一/段二注释） |
-| 子代理超时**不**向看门狗申报 `currentToolDeadlineMs`（未声明 `timeout` 入参 ⇒ 有效相位仍 600s） | `TaskStuckWatcher.scala:2644` + `AgentRecord.currentToolDeadlineMs` 唯一写入点 = 工具入参 `Defaults.declaredToolTimeoutMs`（`AgentSessionExecution.scala:2119`） |
+| 子代理超时**不**向看门狗申报 `currentToolDeadlineMs`（未声明 `timeout` 入参 ⇒ 有效相位仍 600s） | `TaskStuckWatcher.scala:2644` + `AgentRecord.currentToolDeadlineMs` 唯一写入点 = 工具入参 `Defaults.declaredToolTimeoutMs`（`AgentSessionExecution.scala:2132`） |
 | 单轮 LLM 重试预算 `MaxTurnLlmCalls=4`，超 ⇒ `TurnBudgetExceeded`（Permanent，本轮失败） | `fallback.scala:104`（`MaxTurnLlmCalls`）、`:110` 文档 |
 
 **定性**：A6 的 15 分钟与作者 2026-10-09「从来不加超时限制」冲突；但 120s 活性窗不同——它是「等不到活性事实」的对端死亡判定（哲学 #692），方案里**保留判据但不直接动手**（改走许可证，见 §6）。
@@ -104,12 +110,12 @@
 |---|---|---|---|
 | AGENTS.md / 受保护文件写（透明形态） | 结构化 `RequireCard` ⇒ `PermissionDecision.Ask` **直接出卡** | 不适用（不问小模型） | 合规（红线直接出卡） |
 | AGENTS.md 写（Bash 不透明形态） | `RuleGuardJudge.writeGateAmbiguous` ⇒ `RuleJudgeLeg`；allow 免卡 + 审计，deny/失败保留卡 | 保留卡，交人 | 合规 |
-| `BashTool` 警告级五条 git 规则 | `bashWarningGreyZoneDecision`（`AgentSessionExecution.scala:2871`）⇒ `RuleJudgeLeg` | 保留 `Ask` 卡 | 合规 |
+| `BashTool` 警告级五条 git 规则 | `bashWarningGreyZoneDecision`（`AgentSessionExecution.scala:2888` 定义，调用 `:2875`）⇒ `RuleJudgeLeg` | 保留 `Ask` 卡 | 合规 |
 | `AskBashGuard` 词法误拒 | `AskBashGuard.scala` 灰区 ⇒ `RuleJudgeLeg` | **直接 refused（人看不到）** | **不合**，应转人工 |
-| LoopGuard 循环 | `LoopJudgeLeg`（`AgentSessionExecution.scala:2270`） | **降级放行（fail-open）** | **不合**，应转人工 |
-| 桌面写动词最高审卡 | `DesktopWriteGate` 前置判定 + `PermissionDecision.Ask`（`AgentSessionExecution.scala:2843`） | 不适用（无小模型腿） | 现状可接受，方案建议补小模型预判（O-7） |
-| MCP 工具审批卡 | `McpToolGate.decide` + `AskMcp(outcome)`（`:2834`） | 不适用 | 同上 |
-| `AskHost` / `AskUserQuestion`（人在环提问） | `InteractionHub` 全局单点，任何 agent 直发（无 relay 链），卡在 Nebula 窗口渲染，按 `requestId` 路由答复；等待期 `WaitingForUser`（看门狗豁免）；**有界等待 600s**（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`），到期 fail-closed deny | — | **这就是转人工卡的现成地基**（§7 直接复用） |
+| LoopGuard 循环 | `LoopJudgeLeg`（`AgentSessionExecution.scala:2289`） | **降级放行（fail-open）** | **不合**，应转人工 |
+| 桌面写动词最高审卡 | `DesktopWriteGate` 前置判定 `preCardDecision`（`AgentSessionExecution.scala:2989`）+ `PermissionDecision.Ask` | 不适用（无小模型腿） | 现状可接受，方案建议补小模型预判（O-7） |
+| MCP 工具审批卡 | `McpToolGate.decide` + `AskMcp(outcome)`（`:2851`） | 不适用 | 同上 |
+| `AskHost` / `AskUserQuestion`（人在环提问） | `InteractionHub` 全局单点，任何 agent 直发（无 relay 链，注释 `AgentSessionExecution.scala:3086`–`:3093`），卡在 Nebula 窗口渲染，按 `requestId` 路由答复；等待期 `WaitingForUser`（看门狗豁免）；**有界等待 600s**（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`，`AgentCore.scala:134`–`:141` `permissionWaitTimeoutMs`，等待原语 `awaitPermissionDecisionBounded`，调用点 `AgentSessionExecution.scala:3130`），到期 fail-closed deny | — | **这就是转人工卡的现成地基**（§7 直接复用）；但**它的 10 分钟定时器不得套到等卡上**（§8.2 末、审稿 A） |
 | 升级确认卡（permission upgrade） | `askPermission` 帧带 `safetyMode` 与升级项 | — | 与本次无关 |
 
 **D8 的结论**：作者记忆里的「小模型判、失败弹卡」已经在**两处**做成（AGENTS.md 不透明写、Bash 警告灰区），`AskBashGuard` 与 LoopGuard 两处**不合**，其余确认卡没有小模型腿。卡面基础设施（`InteractionHub`）已经能接受任何会话的卡并送到根窗口，**不需要新建传输链**——这是本方案能小的关键事实。
@@ -130,17 +136,59 @@
 
 **为什么单点必须在这一层**：现有的破坏性原语分散在 4 个模块（`TaskStuckWatcher`、`AgentSessionExecution`、`SubagentPrimitives`、`NodeLoopRunner`/`NodeEngine`），共 9 个动作。既然作者要「统一统计」，就把「谁能动手」收成一个人——**所有检测器降级为 `Suspect` 生产者**（D2）。
 
-### 2.2 防新增旁路（问题 1 的静态门禁）
+### 2.2 防新增旁路：编译器级强制为主锁（作者裁定 O-2）
 
-三层，从便宜到严格：
+**作者裁定（2026-12-12 批一）：「直接做到编译器级」** —— 原语签名必须显式携带
+`Permit` 才能编译通过。原文「不做编译器级」的取舍**反转**，理由与代价如下表实算。
+
+四层防线，编译器级是第一层也是主锁（其余三层是它的补充，**不可移除**）：
 
 | 层 | 做法 | 能挡住什么 | 成本 |
 |---|---|---|---|
-| L-a 清单 | `openspec/kill-gate-primitives.json` 列出**唯一允许的破坏性原语符号**（9 个 ADT 名 + 其 Scala 实现符号），文件受 SDD 覆盖 | 新增「另一种杀法」时必须在清单里登记并写理由 | 一行 JSON |
-| L-b 静态门禁 | 新增 `scripts/check-kill-gate.mjs`（仓内 `check-*.mjs` 已是惯例，接 `run-checks.mjs --profile static`）：扫 `src/main/scala/**`，凡调用清单内原语而其文件不在 `allowedCallers`（只允许 `KillGate.scala` 与端口实现）⇒ 失败；同时断言每个原语在 `KillGate.Action` 里有对应 case | 绕过 KillGate 直接 `ctx.self ! Stop`、或在 watcher 里新写 `cancelInflightFor` | 一个脚本 + 40 行 |
-| L-c 运行时断言 | `KillGate.execute` 内：动作执行前必须持非空 `Permit`，否则抛（dev 期直接失败，prod 期记 ERROR 并跳过动作） | 未来任何新的执行路径忘了取票 | 1 个模式匹配 |
+| **L-1 编译器级（主锁，必做）** | 破坏性原语签名改为 `def stopChild(child: ActorRef, permit: KillGate.Permit, reason: String)` 一类形态；`KillGate.Permit` 构造函数 `private[core]`，只有 `KillGate` 能签发 | **编译期**挡住「忘了取票」：新增调用点不传 `Permit` ⇒ 编译失败 | 见下「调用点清单 + 工期评估」 |
+| L-2 原语清单 | `openspec/kill-gate-primitives.json` 列出**唯一允许的破坏性原语符号**（9 个 ADT 名 + 其 Scala 实现符号），文件受 SDD 覆盖 | 新增「另一种杀法」（**新写一个私有 kill 方法**）时必须在清单里登记并写理由——编译器管不到这一面 | 一行 JSON |
+| L-3 静态门禁 | 新增 `scripts/check-kill-gate.mjs`（仓内 `check-*.mjs` 已是惯例，接 `run-checks.mjs --profile static`）：扫 `src/main/scala/**`，凡调用清单内原语而其文件不在 `allowedCallers`（只允许 `KillGate.scala` 与端口实现）⇒ 失败；同时断言每个原语在 `KillGate.Action` 里有对应 case，且 `source=lifecycle` 只出现在非检测器调用点 | 绕过 KillGate 直接把票转发、或在 watcher 里新写 `cancelInflightFor` | 一个脚本 + 80 行 |
+| L-4 运行时断言 | `KillGate.execute` 内：动作执行前必须持非空 `Permit`，且 `permit.suspectId/action` 与本次动作**逐字匹配**、未过期、未使用过，否则抛（dev 期直接失败，prod 期记 ERROR 并跳过动作） | 「票是这张票，但不是给这件事的」——**编译器原理上无法校验**的绑定面 | 1 个模式匹配 |
 
-**不做**：不追求「编译器级强制」（Scala 里把原语签名改成 `def stop(permit: Permit)`）——那是**更正确**但更贵的做法，会把 `allowedCallers` 之外的测试与既有调用点全部改写。建议把它登记为 **O-2「后续可选加强」**，先按 L-a/L-b/L-c 落地，等第一次真出现旁路再加。
+**为什么三层补充不能删（逐条理由，作者裁定「保留作补充」）**：
+
+1. 编译器只能强制「**已登记**原语的调用点必须持票」，挡不住新写一条私有 kill 路径（L-2/L-3 管这一面）；
+2. 编译器证明不了票的**绑定与时效**（单次使用、绑定 `suspectId + action`、签发 60s 失效），那是运行时语义（L-4）；
+3. 端口未装配时的 fail-safe（只 trigger 不 act）本身就是运行时形态（L-4）；
+4. `scripts/check-permission-gate.mjs` 已确立仓内「不变式用源码扫描守」的先例，删掉 L-2/L-3 等于把这条先例在 kill 面丢掉。
+
+#### 2.2.1 编译器级强制会被牵动的调用点（`437710ecc` 实测）
+
+> 读数方法：`grep -rn` 逐符号计数；「调用点」= 真正发送/调用表达式（不含注释、类型定义、case 匹配）。
+
+| # | 原语（`KillGate.Action` 对应项） | main 调用点 | 落点文件 | 测试文件（需改签名/构造票） |
+|---|---|---|---|---|
+| 1 | `AgentCommand.Stop`（`StopChild`/`CancelSession`） | 22 处命中，**14 处真实发送** | `BackoffSupervisor`(3)、`ProjectActor`(4)、`TaskStuckWatcher`(2)、`FlowDagExecutor`(2)、`AgentControlTool`(2)、`SessionChildCascade`、`SubagentCrashRecovery`、`ChildOrphanWatch`、`NodeStarter`、`BlockingSubagent`、`SubagentPrimitives`、`WebSocketRoutes`、`WsSessionChatHandlers` | **20** |
+| 2 | `cancelInflightFor`（`CancelInflight`） | 3 | `TaskStuckWatcher`、端口定义 `LlmRuntimePort`/`llm.interface` | 1 |
+| 3 | `transportAbortFor`（`TransportAbort`） | 5 | `TaskStuckWatcher`、`WebSocketRoutes`、端口定义 ×2 | 1 |
+| 4 | `reclaimSession`（`ReclaimProcesses`） | 8 | `TaskStuckWatcher`(3)、`AgentActor`、`FlowDagExecutor`、`NodeCanceller`、`NodeStarter`、`BgTaskRegistry` | 3 |
+| 5 | `enterFrozen`（`FreezeSession`） | 8 | `AgentActor:2153`、`AgentFrozen:156`、`AgentProcessing:2507` 等 | 0（经 agent 行为间接覆盖） |
+| 6 | `AgentCommand.LlmFailed`（`TerminateTurn`） | 5 处构造，其中**只有 1 处**是循环判死（`AgentSessionExecution.scala:2407`），其余 4 处是供应商失败腿（非杀） | `AgentSessionExecution` | 0 |
+| 7 | `failEnvLostNode` / `failStuckRecovery`（`TerminalizeNode`） | 3 + 1 | `TaskStuckWatcher`(3)、`AgentControlTool`(1)、`NodeRecovery`(定义) | 0 / 1 |
+| 8 | `suspendNode` / `hardResumeNode`（`SuspendAndResume`） | 2 / 1 | `TaskStuckWatcher`(2/1)、`NodeRecovery`(定义) | 0 / 5 |
+| 9 | `bridgeCancelled`（`CancelSession`） | 1 | `TaskStuckWatcher:1538` | 0 |
+| 10 | `failNode`（`TerminalizeNode` 的节点腿，**多数不是杀**） | 17 | `NodeLoopRunner`、`NodeRecovery`、`NodeEngine`、`FlowDagExecutor` 等 | 0（须逐个定性：只给「卡死/轮次帽/恢复耗尽」那几条加 `Permit`） |
+
+**合计**：main 侧需改签名的真实调用点 **47 处**（含 `failNode` 17 处需逐个定性，其中约 5 处属杀），跨 **17 个生产文件**；测试侧 **≥26 个文件**需补 `Permit` 构造或注入 test gate。
+
+**必须一并给的合法出口（否则编译器级会逼出假票）**：47 处里有相当一部分**不是检测器的杀**，而是生命周期收尾或人点动作——会话被删除、父会被删、dispatcher 收工、用户点「取消」、MCP/写卡拒绝。它们由 `KillGate` 提供两条显式入口：`Permit.human(clickId, action)`（人点）与 `Permit.lifecycle(action, cause)`（生命周期收尾，审计 `source=lifecycle`）。**`lifecycle` 只允许出现在非检测器调用点**（检测器 = 看门狗 / LoopGuard / 子代理原语 / 节点帽 / 预算器），这条由 L-3 静态门禁断言。
+
+#### 2.2.2 工期评估（相对 B 案）
+
+| 工序 | 内容 | 估时 |
+|---|---|---|
+| 签名与端口 | `Permit`/`Action` ADT + 9 类原语签名 + `KillGatePort` 装配面 | 2–3 人日 |
+| 调用点定性 | 47 个站点逐个判「这是杀吗 / 谁授权 / 是否生命周期腿」，含 `failNode` 17 处的非杀甄别 | 1–1.5 人日 |
+| 测试适配 | ≥26 个测试文件补票构造或 test gate 注入 | 1–1.5 人日 |
+| 门禁与负控 | `check-kill-gate.mjs`（含 `lifecycle` 来源断言）+ 故意旁路变红负控 | 0.5–1 人日 |
+| **合计** | — | **5–7 人日** |
+
+对比 B 案（静态门禁 + 运行时断言，`allowedCallers` 不动）约 **1 人日**：编译器级多花 4–6 人日，买到的是「**新写的杀法不传票就编译不过**」——这是作者裁定认可的代价。落地纪律：P1 期一次做完，**不留半强制中间态**（只给部分原语加 `Permit` 会让调用点同时存在两种形态，比不做更糟）；确实需要分批时按第 6/10 项（`LlmFailed`、`failNode` 的非杀区分）最后收尾。
 
 ### 2.3 触发-判定-执行-失败四件套（通用形态）
 
@@ -218,7 +266,7 @@ flowchart TD
 | 写闸灰区（`AgentInstructionWriteGate` + `writeGateAmbiguous`） | 保留卡（人看得见） | 保留卡 + 卡上标注「小模型没说成，原因是 X」 | 仅卡面文案与审计字段，行为不变 |
 | `Bash` 警告灰区（`bashWarningGreyZoneDecision`） | 保留 `Ask` 卡 | 同上 | 同上 |
 | `AskBashGuard` 灰区（词法误拒） | **直接拒绝，人看不到** | 出「允许这条只读命令？」卡；人不可达/超时 ⇒ 维持拒绝并写明（门控类不允许无限等） | **行为变更** |
-| `LoopJudgeLeg`（循环） | **放行 + 强提醒（fail-open）** | 出「疑似循环，你要怎么处理？」卡；Root 卡期间**照常跑**（主会话永不冻结），子会话卡期间**挂住不杀** | **行为变更** |
+| `LoopJudgeLeg`（循环） | **放行 + 强提醒（fail-open）** | 出「疑似循环，你要怎么处理？」卡；`bot`/`temp`/`ask` 卡期间**照常跑**（三类不冻结，§5.2），子会话卡期间**挂住不杀** | **行为变更** |
 | 新增：看门狗类（本方案新接线） | 今天不存在 | 出「会话可能卡死，你要怎么处理？」卡；卡期间**不杀、不重启** | 新增 |
 
 **关键的语义区分（必须写进契约，否则会被读成「所有失败都停下」）**：
@@ -236,38 +284,63 @@ flowchart TD
 
 | `loop-guard-v2` 12-03 代裁 Q2 | 内容 | 本方案 |
 |---|---|---|
-| 前半：**Root 失败即放行（fail-open），永不冻结** | 主会话不因判官失败而停 | **保留但改写**：失败不再「放行」，而是「出卡 + 主会话照常跑」（比放行更接近作者原话，且效果等价：不停） |
-| 后半：**子会话走确定性硬阈值 + fail-closed 终止** | depth>0 不问判官 | **推翻**：`depth > 0`（子会话、Delegate、Bot、Temp、Flow）与主会话走同一条判定链；区别只在**允许的动作集**（§6），不在「有没有判官」 |
-| Q2 涉及的具体接线 `judgeScopeEnabled = judgeEnabled && depth == 0`（`AgentSessionExecution.scala:2258`） | — | 改为 `judgeEnabled`（全深度），并删掉那段「depth>0 严格维持确定性硬阈值」的注释（`:2248`–`:2252`） |
+| 前半：**Root 失败即放行（fail-open），永不冻结** | 受保护类别不因判官失败而停 | **保留但改写**：失败不再「放行」，而是「出卡 + 该会话照常跑」（比放行更接近作者原话，且效果等价：不停）；受保护类别按批一裁定改写为 `bot`/`temp`/`ask`（§5.2） |
+| 后半：**子会话走确定性硬阈值 + fail-closed 终止** | depth>0 不问判官 | **推翻**：`depth > 0`（子会话、Delegate、Flow 节点）与 `bot`/`temp`/`ask` 走同一条判定链；区别只在**允许的动作集**（§6），不在「有没有判官」 |
+| Q2 涉及的具体接线 `judgeScopeEnabled = judgeEnabled && depth == 0`（`AgentSessionExecution.scala:2275`） | — | 改为 `judgeEnabled`（全深度），并删掉那段「depth>0 严格维持确定性硬阈值」的注释（`:2266`–`:2270`） |
 | Q1（回滚边界与不可逆副作用护栏） | Root 只在不跨副作用时可自动回滚 | **保留**，并**推广到全深度** |
 | Q3（冻结 30 分钟 TTL / 用户消息可唤醒） | — | 保留给「真的冻结」；**转人工等卡不适用**（§8） |
 | Q5（只覆盖三处灰区） | — | 扩展到四处 + 看门狗（表 A） |
 
-### 5.2 覆盖矩阵
+### 5.2 覆盖矩阵（按现行会话分类：`bot` / `temp` / `ask` 为受保护三类）
+
+**作者裁定（批一）**：保护范围按现行会话分类定义为 `bot`、`temp`、`ask` 三类，
+**不再按「Root／主会话／Nebula」划分和命名**（作者原话：「现在已经在去主会话这个
+语义了 就是bot temp ask」）。
+
+**结构判定取哪个字段（2026-12-12 在 `437710ecc` 上逐符号核实）**：
+
+| 分类 | 结构判定（唯一取数口） | 现状锚点 |
+|---|---|---|
+| `bot` | `SessionMeta.sessionKind` 等于 `bot`（`BotIdentityResolver.isBotSession`） | `BotIdentityResolver.scala:24`；会话层面投影 `AgentSessionExecution.toolExecutionIdentityRole`（`:4227`）落 `bot` |
+| `temp` | `sessionKind` 等于 `temp`，或 agent 名 = `temp` | `BotIdentityResolver.scala:27`、`:35`；`AgentSessionExecution.scala:4239` |
+| `ask` | 会话 id `ask:<hash>`（`AskSessions` 的会话唯一键）+ agent 名 `ask` / `ask-gitviz` | `AskSessions.scala:18`、`:205`；`AskGatewayServices.scala:76`；`AgentSessionExecution.scala:4240`（把它并入 `bot` 执行身份角色） |
+| `delegate` / 子代理 / `flow` / `dispatcher` | `AgentKind`（现只剩 `Root`/`Flow`/`Delegate`/`External`）+ `depth` + `SubAgentTask.source`（`delegate`/`subagent`/`subtask`） | `AgentState.scala:36`（枚举）、`SubAgentTaskModels.scala:67`（source 值域） |
+
+**明确不取 `AgentKind.Root` 作保护判据**（两条硬理由都在源码里）：
+
+1. `AgentKind` 现在只有 `Root, Flow, Delegate, External` 四个值——`Bot`/`Temp` 早已不是 kind（`AgentState.scala:31`–`:37` 记明阶段 B5 删值），按 kind 划分**表达不出** bot/temp/ask；
+2. `kind == AgentKind.Root` 的口径比「根会话」宽：standalone 的非 Nebula 根会话也置 `kind=Root`。`RootAgentIdentity` 注释逐字写明「**不采用** `AgentRecord.kind == AgentKind.Root` 与 `rootSessionId == sessionId`」（`RootAgentIdentity.scala:42`–`:45`），身份判据是 `name == "Nebula" && depth == 0`（`:47`–`:48`）。同理看门狗侧 `rec.kind == AgentKind.Root`（`TaskStuckWatcher.scala:1443`）只是「Mail 激活的 Root」这一条**豁免**分支，不是保护范围的分类器。
+
+**与「去主会话」相关改动的对应关系**（本次不是造新词，而是跟上代码已走的这步）
+：`RootAgentIdentity.isRootAgent` 已把「主会话」换成身份判据（名 + 深度）；`toolExecutionIdentityRole` 已把会话层面投影成 `root`/`temp`/`bot`/`subagent` 四类（`AgentSessionExecution.scala:4227`–`:4240`）；`AgentKind` 已删 `Bot`/`Temp` 值。因此本文的保护集合一律写 `bot`/`temp`/`ask`，**不再把「Root／主会话／Nebula 主会话」当保护主体**；`root`（Nebula 本体）作为 `bot` 侧既有身份判据保留在 `RootAgentIdentity` 单点，**不新增第二份实现**（该对象注释明令「禁第二份同表达式」）。
 
 | 会话类别 | 有判官 | 允许动作 | 转人工卡送至 |
 |---|---|---|---|
-| Root（Nebula 主会话） | 是 | 提醒 / 注入换策略 / 回滚重做 / 出卡 | 本窗口（人就在看） |
-| Bot / Temp | 是 | 提醒 / 注入 / 回滚 / 重启 / 出卡 | 属主窗口 |
-| Delegate（`delegate:` 内核） | 是 | 提醒 / 注入 / 回滚 / **冻结等我来** / 重启 / 取消 | 派发方窗口 + 根窗口 |
+| `bot`（含 Nebula 本体、用户可见 bot、分发器会话） | 是 | 提醒 / 注入换策略 / 回滚重做 / **终止本轮**（O-14，走 §10.2.1 最小损失续跑）/ 出卡 | 该会话窗口（人就在看） |
+| `temp` | 是 | 同上 | 该会话窗口 |
+| `ask`（Canvas 文件问答 / GitViz） | 是 | 提醒 / 注入 / 回滚 / 终止本轮 / 出卡 | 该会话窗口 + 根窗口 |
+| 三类的**结构铁律**（共同） | — | 结构性拒绝 `freeze`、`restart`（看门狗触发）、`cancel`（机器触发）；`cancel` 只接受人点（O-11，口径待批二） | — |
+| `delegate`（`delegate:` 内核） | 是 | 提醒 / 注入 / 回滚 / **冻结等我来** / 重启 / 取消 | 派发方窗口 + 根窗口 |
 | 子代理（`Subagent` 工具派生的 node- 会话） | 是 | 提醒 / 注入 / 重启 / 取消（**父会话的等待不算卡死**，见 §8.4） | 根窗口（卡上标明来自哪个子会话） |
 | Flow 节点 / Dispatcher | 是 | 提醒 / 注入 / 重试本轮 / 挂起待人工 / 终态化 | 项目属主 + 根窗口 |
 
+![会话类别 × 动作集上限：bot/temp/ask 三类结构性拒绝机器触发的 freeze/restart/cancel，terminateTurn 按 O-14 允许](figs/session-class-matrix.png)
+
 ## 6. 判「确实有问题」后各类会话能做什么（D5 / 问题 3）
 
-动作按损失从小到大，**判官只能在 `requestedLadder` 里选**，且受会话类别上限约束：
+动作按损失从小到大，**判官只能在 `requestedLadder` 里选**，且受会话类别上限约束（类别按批一裁定取 `bot`/`temp`/`ask`，判定字段见 §5.2）：
 
-| 动作 | 损失 | Root | Bot/Temp | Delegate | 子代理 | Flow/Dispatcher |
-|---|---|---|---|---|---|---|
-| `remind` 注入提醒 | 零 | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `inject` 注入「换策略」指令 | 零（多耗一次上下文） | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `rewind` 回滚本轮重做 | 中（丢本轮文本/工具结果，护栏见 §3.2） | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `freeze` 冻结等我来 | 中（停住但不丢工作） | ❌（主会话永不冻结） | ✅ | ✅ | ✅ | ✅（挂起节点） |
-| `restart` 重启/硬恢复 | 高（丢在飞轮次，落盘后重放） | ❌ 不主动重启（除人手点） | ✅ | ✅ | ✅ | ✅ |
-| `terminate` 终止本轮 | 高 | ⚠ 仅当本轮明确死循环时以 `terminateTurn` 表达（等价于现在的 L1 失败链）——**建议记为 O-1 待裁** | ✅ | ✅ | ✅ | ✅ |
-| `cancel` 取消会话 | 最高 | ❌（人手） | ✅ | ✅ | ✅ | ✅ |
+| 动作 | 损失 | `bot` | `temp` | `ask` | Delegate | 子代理 | Flow/Dispatcher |
+|---|---|---|---|---|---|---|---|
+| `remind` 注入提醒 | 零 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `inject` 注入「换策略」指令 | 零（多耗一次上下文） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `rewind` 回滚本轮重做 | 中（丢本轮文本/工具结果，护栏见 §3.2） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `freeze` 冻结等我来 | 中（停住但不丢工作） | ❌（三类结构性拒绝） | ❌ | ❌ | ✅ | ✅ | ✅（挂起节点） |
+| `restart` 重启/硬恢复 | 高（丢在飞轮次，落盘后重放） | ❌（除人手点） | ❌ | ❌ | ✅ | ✅ | ✅ |
+| `terminate` 终止**本轮** | 中（本轮在飞调用作废，已完成工作按 §10.2.1 续跑保留） | ✅（**O-14 已裁：允许**，走最小损失续跑） | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `cancel` 取消会话 | 最高 | ❌（仅人点） | ❌（仅人点） | ❌（仅人点） | ✅ | ✅ | ✅ |
 
-**主会话铁律**：`rootFreezeExempt` 保留（`LoopGuard.scala:145`），且 KillGate 对 `depth == 0` 结构性拒绝 `freeze`/`cancel`/`restart`（不是靠调用方自觉）。
+**三类保护铁律（`bot`/`temp`/`ask`）**：`rootFreezeExempt` 保留（`LoopGuard.scala:145`，语义仍是「Nebula 本体不冻结」，但它现在是 `bot` 类里的一个身份分支，不是保护范围的分类器）；KillGate 对这三类**结构性拒绝** `freeze`/`restart`（看门狗触发）/`cancel`（机器触发）——不是靠调用方自觉，而是 `Permit` 签发时就校验动作集。唯一允许的「打断」是 `terminateTurn`（O-14，本轮，续跑保留已完成工作）。
 
 ### 6.1 表 A 逐条改造卡（A1–A12，逐条给「触发证据 / 判官可判结果 / 每种结果做什么 / 失败转人工 / 测试设计」）
 
@@ -300,7 +373,7 @@ flowchart TD
 - 判官可判结果：`pass` / `act(rewind|inject|freeze|restart|cancel)` / `escalate_human`（`LoopJudgeLeg` 现有三种判词 + 扩 action 字段）。
 - 每种结果：`pass` ⇒ `Warn` + reminder（现状）；`act(rewind)` ⇒ 走既有护栏回滚 + 注入（`validateRewind` 原样）；`act(freeze)` ⇒ 冻结（子会话允许，持票）；`escalate` ⇒ 卡，**卡期间不冻结不终止**（现状 `Escalate ⇒ 保留原判` 被替换）。
 - 失败转人工：五种形态出卡（现状 fail-open 放行改掉）。
-- 测试设计：12-03 事故回放（主会话不冻结）；`depth>0` 与 `depth=0` 同一链的接线钉；负控「关闭全深度开关 ⇒ 恢复旧作用域」。
+- 测试设计：12-03 事故回放（三类会话不冻结）；`depth>0` 与 `depth=0` 同一链的接线钉；负控「关闭全深度开关 ⇒ 恢复旧作用域」。
 
 **A5 重启预算 / 空烧重试耗尽**
 - 触发证据：`restartHistory` 同形重启计数（`:1346`）+ 重启后无新进展信号；空烧预算（`:1169`–`:1185`）。
@@ -393,7 +466,7 @@ flowchart LR
 
 | 卡类型 | 按钮 |
 |---|---|
-| 看门狗/循环（破坏类） | `放行（继续跑）`、`再提醒一次`、`回滚本轮重做`、`重启它`、`冻结，等我来`、`终止会话`、`再问一次判官`（消耗一次配额） |
+| 看门狗/循环（破坏类） | `放行（继续跑）`、`再提醒一次`、`回滚本轮重做`、`终止本轮（续跑保留已完成工作，O-14）`、`重启它`、`冻结，等我来`、`终止会话`、`再问一次判官`（消耗一次配额）；`bot`/`temp`/`ask` 上 `重启它`/`冻结`/`终止会话` 只出现在人手点语境（机器触发被结构性拒绝） |
 | 写闸/词法闸（门控类） | `允许这条命令`、`拒绝`、`允许并升级安全档`（仅写闸） |
 | 节点帽（`maxRounds`） | `再跑 K 轮`、`接受现有产出`、`终止节点` |
 
@@ -417,11 +490,35 @@ flowchart LR
 | 用户消息能进 | 复用既有邮箱语义：等卡期间用户消息照常入队，并可作为答复来源（用户直接说「继续跑」等同于点 `放行`） |
 | 在飞子代理 | **继续跑**（推荐）：杀子代理本身就是待决选项之一，提前挂起等于替人做了决定。只有人点了「冻结/终止」才动它。反向风险：子代理继续烧 token——由卡面第三块如实显示其消耗，让人自己权衡 |
 
+#### 8.2.1 等卡**不是**权限等待（审稿 A：绝不能误套 10 分钟定时器）
+
+现状的权限/写卡/`AskHost` 等待是**有界**的：`AgentCore.permissionWaitTimeoutMs`
+读 `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`（缺省 600s，`AgentCore.scala:134`–`:141`），
+等待原语 `awaitPermissionDecisionBounded`（调用点 `AgentSessionExecution.scala:3124`，
+`:3154` 是超时文案）到期**失败关闭 deny**；写类卡另有 120s 未决超时
+（`DesktopWriteGate.ConfirmTimeoutMs`，`:3123`）。而且仓内有静态门禁把这条不变式钉死：
+`scripts/check-permission-gate.mjs` 的 `auditWaitTimeout` 要求**每个 `def await*Decision`
+内部必须出现 `.timeout`/`.timeoutTo`**，否则红。
+
+**风险（审稿 A 原话）**：如果 kill-gate 的等卡直接复用 `WaitingForUser` 的等待原语，
+那 10 分钟定时器到期就会把「等卡」判成 deny —— 等于**又变成没人决定就放行**，与
+作者裁定 O-3 直接冲突。
+
+**方案（必须是显式形态，不许依赖调用方自觉）**：
+
+| 项 | 口径 |
+|---|---|
+| 独立等待类型 | 新增 `KillGateWait`（不是 `PermissionWait`）与其等待原语 `awaitKillGateDecision(deadline: Option[Long])`：`None` = **永不超时**（缺省），`Some(ms)` = 只有显式开启超时才生效 |
+| 显式开关 | `supervision.killGate.waitTimeoutMs`，缺省 `0` = 永不超时；>0 才设截止，且到期行为是**再提醒一次**（不是放行、不是 deny） |
+| 与权限等待物理隔离 | 不放宽 `permissionWaitTimeoutMs` 的 600s 缺省，也不让它参与 kill-gate 决策；两类等待各自写各自的审计行（`permission-wait-timeout` vs `kill-gate-wait-tick`） |
+| 静态门禁同步 | `auditWaitTimeout` 的谓词是「`def await*Decision` 必须含 `.timeout`」⇒ 新原语要么**改名**避开该谓词并单独登记，要么在该谓词里加一条「`deadline: Option[Long]` 且显式 `None` 分支」的合法形态。**两者择一必须在 P2 落地时同时改门禁与其单测**，否则 CI 直接红 |
+| 负控测试 | 「等卡跨 3 个 10 分钟周期仍不动、仍不 deny」+「把 `waitTimeoutMs` 设成 >0 时只多一条提醒、仍不放行」 |
+
 ## 9. 人一直不来怎么办（问题 6）
 
 ### 9.1 推荐做法
 
-**保持等待、不自动动手、按阶梯再提醒**。自动动作只允许一种：**提醒**（零损失）。
+**保持等待、不自动动手、按阶梯再提醒**。自动动作只允许一种：**提醒**（零损失）。这是**作者裁定（批一 O-3）写死的默认值**：等卡永不自动放行，只提醒——不是「推荐的默认值、可改」。
 
 | 时刻 | 动作 | 渠道 |
 |---|---|---|
@@ -448,9 +545,9 @@ flowchart LR
 
 本方案的处理：
 
-1. 「真的冻结」（判官或人明确选了 `freeze`）**保留 TTL**（冻结是动作，TTL 是它的授权期限）；
-2. 「等卡」**不设 TTL 动作**：到期只发提醒，不续跑、不杀、不判；
-3. 如果作者希望「等太久就自动放行」，那是一个**显式裁定**（O-3），而不是现状这种默认行为；实现上也应写成「TTL 到期 ⇒ 记 `auto-release` 审计行 + 放行」，绝不留白。
+1. 「真的冻结」（判官或人明确选了 `freeze`，只可能发生在 Delegate/子代理/Flow 节点）**保留 TTL**（冻结是动作，TTL 是它的授权期限）；
+2. 「等卡」**不设 TTL 动作**：到期只发提醒，不续跑、不杀、不判；也**不套用**权限等待的 10 分钟定时器（§8.2.1）；
+3. **作者裁定（批一 O-3）：永不自动放行，只提醒**——已从「方案默认值」升级为**写死口径**，且实现上明令：卡态没有任何 TTL 出口；「真冻结」的 TTL 到期放行仍必须记 `auto-release` 审计行（含 TTL 值），绝不留白。
 
 ## 10. 熔断、落盘与恢复提示语（问题 8、9、10）
 
@@ -474,6 +571,33 @@ flowchart LR
 | 恢复提示语 | 逐字如实：`[system] Your previous turn was stopped by <来源> after <N>s: <原因原文>. Completed tool calls: …; the in-flight call was <tool> (<state>). Continue from here — do not re-dispatch what already finished.` 现状那句固定的 `interrupted by a crash` 必须删掉（`BackoffSupervisor.scala` 的 `nudgeText`） |
 | 已派出的子代理 | 恢复提示里**显式列出**「上次派了 X（session id），被中断，未返回」——这是 12-11 循环的第 4 环（模型不知道上次派过） |
 
+### 10.2.1 判官授权终止本轮之后：最小进度损失续跑（O-14，作者裁定批一）
+
+**作者裁定**：「允许 但是要做好我们之前那种最小进度损失的重启设计」。仓内**已有**
+这套设计，本方案不新造，只做接线与引用（下表全部在 `437710ecc` 上核实）：
+
+| 既有件 | 做什么 | 出处 |
+|---|---|---|
+| `ResumeHandoff` | 断点交接单：停在工具调用中途时，模型收到的是**那次调用的 `tool_result`**（不是一条系统提示）；另有 `rollbackToCheckpoint`（回滚到最近可验证边界）与 `formatCheckpointRollbackNotice`（如实说明回滚了什么） | `src/main/scala/nebflow/core/ResumeHandoff.scala:63`（object）、`:630`（rollbackToCheckpoint）、`:650`（formatCheckpointRollbackNotice）、`:661`（recoverableAskHostOnly） |
+| `RevivalCheckpoint` | **机器可读的「已完成到哪」台账**（`sessions/<id>/revival-checkpoint.json`：转录游标 + 已完成回合/工具回合 + 步骤摘要 + `describe`），复活后模型据此机械区分「已完成/待做」，**不重做已完成步骤的副作用** | `src/main/scala/nebflow/agent/RevivalCheckpoint.scala:42`、`:47`（FileName）、`:68`（describe）、`:116`（write，fail-soft） |
+| `DelegateRevival` | 同 id 续跑的执行腿：先校验检查点（`RECOVERY_UNVERIFIED` 则拒绝复活），再写台账、注入交接单，nudge 文案逐字含「从冻结点继续，**已完成的不重做**，别从头重规划」 | `src/main/scala/nebflow/agent/DelegateRevival.scala:386`–`:440`（`:392` nudge 口径、`:425` 台账交付、`:580` 唤醒横幅） |
+| `DelegateWakeLeg` | 唤醒唯一腿：先投 `wakeBanner`（冻结点 + 原因 + 「已完成的不重做」），再 `onWoken` 清冻结槽；幂等键 `frozen-wake:<delegateId>:<frozenSince>` | `src/main/scala/nebflow/agent/DelegateWakeLeg.scala:9`–`:24`、`:51`、`:123`（工具批次中途冻结 = 断点留无 result 的 tool_use） |
+| 次数与间隔上限 | `DelegateRevivalMaxPerTask`（缺省 2）、`DelegateFreezeAutoResumeMax`（缺省 3）、`DelegateFreezeAutoResumeBackoffMs`（缺省 60s 递增）——**「最小损失」不是无限重试，有次数上限与递增间隔** | `Defaults.scala:1750`、`:1281`、`:1289`；开关 `nebflow.delegate.freeze.autoResume`（`Defaults.scala:1260`–`:1263`） |
+| 自动续跑的既有腿 | `FreezeAlertSweep.autoResumeTick`：provider 恢复后按健康读数自动续跑同一会话（「续在检查点、已完成的不重做」），**只作用于被冻结的 delegate** | `src/main/scala/nebflow/agent/FreezeAlertSweep.scala:18`–`:30` |
+| 对用户/模型的口径 | 「供应商恢复后引擎会自动续跑（同一会话、续在检查点，已完成的不重做，有次数上限与递增间隔）」——O-14 的恢复提示语按同一口径写 | `AgentEvent.scala:309`（`InfraHintZh`） |
+
+**bat/`bot`/`temp`/`ask` 上 O-14 的落地时序（与现有链逐条对齐）**：
+
+1. 判官判 `act(terminateTurn)` 且 `KillGate` 校验该类别允许 ⇒ 签发 `JudgePermit(action=TerminateTurn)`；
+2. **动手之前**先落盘（§10.2 的 `interruptedTurn` 记录：本轮已完成工具调用清单、在飞调用与耗时、被掐原因、`verdictId`/`permitId`、拍次），并写 `RevivalCheckpoint.write`（台账 fail-soft：写失败只 WARN，不阻塞终止）；
+3. 执行 `AgentCommand.LlmFailed(LoopDetectedError)`（本轮失败，**不冻结会话、不落终态**）——三类会话不冻结，所以这一步之后会话回到 idle 等下一轮输入；
+4. 续跑入口与既有复活腿同一个：写续跑交接单（`ResumeHandoff`）→ 注入 nudge（逐字含「已完成的不重做」）→ 模型从第一个未完成步骤继续；
+5. 次数与间隔按 `DelegateRevivalMaxPerTask`／`DelegateFreezeAutoResumeBackoffMs` 的同款上限执行；用尽则**转人工卡**（不再自动续跑），卡面写明「续跑 N 次仍死循环」+ 台账摘要。
+
+**「已完成的工作不重做」是这三条一起保障的**（缺一条就退化成「重启重做」）：① 终止前落 `RevivalCheckpoint` 台账（机器可读，不是靠提示语）；② `ResumeHandoff` 在工具边界交付 `tool_result`（断点处不重发那次调用）；③ nudge 与卡片文案逐字声明「已完成的不重做、别从头重规划」。因此**恢复提示语不得再说「interrupted by a crash」**（现状 `BackoffSupervisor` 的 `nudgeText` 必须删，§10.2 已列）。
+
+**与 O-11 的对齐（口径必须写死，避免自相矛盾）**：O-11 禁止的是**规则与看门狗的自动重启**（`restart`），不是「本轮失败后按最小损失接着做」。唯一例外 = **判官授权 `terminateTurn` 之后的最小损失续跑**——它不重启进程、不换 actor、不重放整段上下文，只在同一会话内从台账续做。既有的 `FreezeAlertSweep.autoResumeTick` 自动续跑**只作用于被冻结的 delegate**，而 `bot`/`temp`/`ask` 从不冻结 ⇒ 天然不受它影响，两条规则因此不冲突。**O-11 的最终口径等批二**（作者已表示保护范围语义还要收）。
+
 ### 10.3 子代理活动桥接成父会话进展（问题 10）
 
 | 改动 | 内容 | 依赖小模型？ |
@@ -492,9 +616,9 @@ flowchart LR
 | ⑤ 恢复提示语说「crashed」 | —— | 同 P0-c。 |
 | ⑥ 熔断器对不上周期（5 min 窗 vs 10.5 min 周期） | —— | §10.1 形态计数 ⇒ 第 3 次同形即转人工，人来了才知道要不要继续。断 ⑥。 |
 
-**结论**：六环里 ①②④⑥ 由 P0（不依赖小模型）就能断；③ 需要 P2（看门狗接判官）；⑤ 是文案。**任何一种单独上都能打断循环**，这正是可以「先发止血、后发改造」的依据。
+**结论**：六环里 ①②④⑥ 由 P0（不依赖小模型）就能断；③ 需要 P2（看门狗接判官）；⑤ 是文案。**任何一种单独上都能打断循环**——但按**作者裁定批一（O-9）：不先发，整体一起上**，所以六环的断点只作为**实施顺序**（P0 先做、判官腿随后），不构成两批发版。
 
-### 11.1 可先发的止血项（不依赖小模型，是否先发请作者裁 —— O-9）
+### 11.1 止血项（不依赖小模型；P0 不单独发版 —— 作者裁定 O-9）
 
 | 项 | 内容 | 改动量 | 风险 | 收益 |
 |---|---|---|---|---|
@@ -515,10 +639,12 @@ flowchart LR
 | 2026-09-23 | 6 条 8 项，包括：后台 idle/连坐判死改只提醒；节点等后台转挂起再评、仍无人接手只告警转人工；死会话看护降为只提醒；分发器 30min→4h | 不回退（A9/A12 定性维持；「只提醒」正是本方案的默认出口） | `NodeEngine.scala:481` 已落；`Defaults.scala:750` |
 | 2026-10-09 | 拆 Delegate 3600s 预算：「从来不加超时限制」 | 不回退；顺带把 A6 的 15 min 从「杀」改成「触发」 | `BackoffSupervisor.scala` 的 `DelegateBudget` 墓碑注释 |
 | 2026-10-20 起 | loop 预算「量工作不量等待」 | 不回退；等卡期间**不计预算**正是这条的延伸 | — |
-| 2026-12-03 | 主会话永不冻结（`rootFreezeExempt`） | 不回退，且改成结构性保证（§6 表：Root 无 `freeze`/`cancel` 动作） | `LoopGuard.scala:145` |
+| 2026-12-03 | bot/temp/ask 会话永不冻结（原表述「主会话永不冻结」，实现为 `rootFreezeExempt` + 冻结降级） | 不回退，且改成结构性保证（§6 表：`bot`/`temp`/`ask` 无 `freeze`/`restart`/机器 `cancel` 动作）；命名按批一裁定改为三类，不再写「主会话」 | `LoopGuard.scala:145`、`AgentSessionExecution.scala:4227`–`:4240` |
 | 2026-12-03 Q1 | 回滚护栏（不跨 turn/不跨不可逆副作用/≤20 条） | 不回退，推广到全深度 | `LoopJudgeLeg.validateRewind` |
-| 2026-12-03 Q3 | 冻结 30 min TTL + 用户消息可唤醒 | 冻结保留；**等卡不复用 TTL**（§9.3，需裁定 O-3） | `LoopGuard.scala:152` |
-| 2026-12-03 Q2 | fail-open（主会话）/ 子会话硬阈值 | **推翻后半、改前半**（§5.1） | `AgentSessionExecution.scala:2258` |
+| 2026-12-03 Q3 | 冻结 30 min TTL + 用户消息可唤醒 | 冻结保留（只给 Delegate/子代理/Flow 节点）；**等卡不复用 TTL，且永不自动放行**（§9.3，**O-3 已裁**） | `LoopGuard.scala:152` |
+| 2026-12-12（批一 O-11） | 三类会话是否「永不自动重启」 | **加强**：是（结构约束）；唯一自动例外 = 判官授权终止本轮后的最小损失续跑（§10.2.1）。**最终口径等批二** | `Defaults.scala:1260`–`:1263`（既有自动续跑只作用于冻结 delegate） |
+| 2026-12-12（批一 O-14） | 判官可对三类会话请求终止**本轮** | 不回退：允许，且必须走既有最小损失续跑设计（§10.2.1） | `ResumeHandoff.scala:630`、`RevivalCheckpoint.scala:116` |
+| 2026-12-03 Q2 | fail-open（`bot`/`temp`/`ask`）/ 子会话硬阈值 | **推翻后半、改前半**（§5.1） | `AgentSessionExecution.scala:2275` |
 | 2026-12-12 | 引擎只触发、小模型判、失败转人工 | 本方案的实施对象 | 任务书 §1 |
 
 ## 13. 可观测（D12 / 验收 1、3）
@@ -527,8 +653,9 @@ flowchart LR
 |---|---|---|
 | `kill-gate-suspect` | suspectId、sessionId、kind、depth、suspicion、指纹、证据包摘要 | 「触发」面统计 |
 | `kill-gate-verdict` | suspectId、verdict（pass/act/escalate）、action、reason、model、耗时、是否缓存命中 | 判官效果与成本 |
-| `kill-gate-permit` | permitId、source（`judge`/`human`）、cardId/verdictId、action、suspectId | **取证核心**：谁授权的 |
-| `kill-gate-exec` | permitId、action、结果（成功/失败原因）、被掐轮落的 `interruptedTurn` 引用 | 动作面 |
+| `kill-gate-permit` | permitId、**source（`judge`/`human`/`lifecycle`）**、cardId/verdictId、action、suspectId；`lifecycle` 必须带 `cause`（会话删除/父会被删/dispatcher 收工/人点取消） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
+| `kill-gate-exec` | permitId、action、结果（成功/失败原因）、被掐轮落的 `interruptedTurn` 引用、**续跑台账路径（`revival-checkpoint.json`）与 `resumeHandoff` 是否交付** | 动作面 + O-14 的可取证面 |
+| `kill-gate-wait-tick` | cardId、suspectId、已等时长、本拍为何没有动作（`no-deadline`/`remind-ladder`）、是否被误套权限等待定时器（`permission-timer-applied=false` 断言位） | 审稿 A 的取证面：证明等卡**没有**走 10 分钟 deny 腿 |
 | `kill-gate-card` | cardId、suspectId、出卡/提醒/点击（含点了哪个按钮、谁点的、等了多久、按钮后果是否被展开过） | 人的沉淀 ⇒ 将来校准判官（也是 D12「人点了什么」） |
 | `kill-gate-judge-failure` | 失败形态（timeout/chain-exhausted/bad-reply/exception/undecided）、原文头部 | 验收 2 |
 
@@ -551,8 +678,11 @@ flowchart LR
 | 子会话活动桥接 | `nebflow.stuck.childActivityBridge` | `true`（P0-a，独立于 KillGate） | 关 ⇒ 现状 |
 | `Subagent` 授权上报 | `nebflow.stuck.subagentDeadlineReport` | `true`（P0-b） | 关 ⇒ 现状 |
 | 卡态提醒阶梯 | `supervision.killGate.remindLadderMs` | `[600000,1800000,3600000]` | 置空 ⇒ 只在出卡时提醒一次 |
+| **等卡等待上限（独立类型，不套权限等待 10 min）** | `supervision.killGate.waitTimeoutMs` | `0` = **永不超时**（作者裁定 O-3）；`>0` 只用来加提醒，不放行 | 改成 `>0` 也仍然永不自动放行；`0` 是唯一交付默认值 |
+| 三类会话不自动重启（O-11） | `supervision.killGate.noAutoRestartForBotTempAsk` | `true`（结构约束，开关只为回退与灰度；最终口径等批二） | 关 ⇒ 恢复「看门狗可重启任何会话」的旧路径 |
+| 编译器级强制 | 无开关（编译期形态）；灰度靠「KillGate 影子模式」控制执行面 | — | 编译期强制不可运行时关闭；执行面由 `supervision.killGate.shadow` 控制（只记不动作） |
 
-**灰度顺序（B 版口径）**：影子（只记）→ 主会话真实生效（受 `rootFreezeExempt` 保护）→ 子代理 → Delegate → Flow 节点。每一档观察 24 h 的 `kill-gate-*` 与 `stuck-fire` 计数。
+**灰度顺序（B 版口径，按批一「去主会话」重写）**：影子（只记）→ `bot`/`temp`/`ask` 三类真实生效（受结构性动作集保护，§5.2/§6）→ 子代理 → Delegate → Flow 节点（O-10 的档序）。每一档观察 24 h 的 `kill-gate-*` 与 `stuck-fire` 计数。
 
 ## 15. 迁移顺序、测试与离线回放（问题 12 / 验收 4、5）
 
@@ -560,10 +690,10 @@ flowchart LR
 
 | 期 | 交付物 | 前置 | 验收 |
 |---|---|---|---|
-| P0 | P0-a…P0-e 五项（§11.1） | 无（不依赖判官） | 离线回放零 stop；六环推演 ①②④⑥ 有对应测试 |
-| P1 | `KillGate` 契约 + `KillGatePort` + 静态门禁 `check-kill-gate.mjs` + `kill-gate-primitives.json` | 无 | 门禁在故意旁路时变红（负控）；`KillGate` 无票执行抛错有测 |
+| P0 | P0-a…P0-e 五项（§11.1） | 无（不依赖判官） | 离线回放零 stop；六环推演 ①②④⑥ 有对应测试。**不单独发版**（O-9），随整体交付 |
+| P1 | `KillGate` 契约 + `KillGatePort` + **编译器级 `Permit` 强制**（47 调用点、≥26 测试文件，§2.2.1–§2.2.2）+ 静态门禁 `check-kill-gate.mjs` + `kill-gate-primitives.json` | 无 | 门禁在故意旁路时变红（负控）；`KillGate` 无票执行抛错有测；**删掉 `Permit` 实参 ⇒ 编译失败**（正控：改坏一处本地验证） |
 | P2 | 看门狗 A1/A2/A3 接 KillGate（影子 → 生效）+ 转人工卡 | P1 | 判官三种判词 × 五种失败形态的接线测试；卡态不计预算/看门狗豁免有测 |
-| P3 | LoopGuard 全深度 + 四处失败语义统一 + `AskBashGuard` 出卡 | P1 | 12-03 事故回放（主会话不冻结）；子会话接线测试（`depth>0` 走同一链） |
+| P3 | LoopGuard 全深度 + 四处失败语义统一 + `AskBashGuard` 出卡 | P1 | 12-03 事故回放（三类会话不冻结）；子会话接线测试（`depth>0` 走同一链） |
 | P4 | A5–A8 其余（熔断、子代理原语、单轮重试、节点帽） | P1 | 每一项一条触发/判定/执行/失败四件套测试 |
 | P5 | 权限卡核对与对齐（D8 表）；桌面写卡/MCP 卡补判官腿（O-7） | 无 | 核对表逐行 PASS/FAIL |
 | P6 | 可观测与验收（§13）+ 离线回放工具 + 校准集 | P2、P3 | 「盲杀为零」脚本断言；回放零 stop |
@@ -577,6 +707,10 @@ flowchart LR
 | 负控（必须存在） | 判官 stub 恒定 `pass` ⇒ 引擎**一次都不该杀**；判官 stub 恒定 `act(terminate)` ⇒ 该杀的必须被杀；判官 stub 恒定 `unavailable` ⇒ 必须出卡且**零动作** | 上述三条是防止「接了线但没生效」的关键 |
 | 离线回放 | 以 `D:\stand-data\logs\watchdog\*_events.jsonl` 11-28…12-12 的事件为输入，重放判据链（不含真实 LLM：判官用录制判词或规则 stub），统计 `stop` 次数 | 12-11 00:23 段必须 0 次 `stop` |
 | 验收断言 | 日志扫描：任何 `kill-gate-exec` 无 permit ⇒ 失败 | CI 静态 + 一次回放 |
+| 编译期强制（O-2） | 破坏性原语签名携带 `Permit`：删掉实参 ⇒ **编译失败**（正控）；`Permit` 构造对包外不可见（负控：包外 `new` 不出来）；`source=lifecycle` 只出现在非检测器调用点 | `sbt compile` + L-3 静态门禁 + 一次故意改坏本地验证 |
+| 类别结构（保护范围） | 用 `sessionKind=bot`/`sessionKind=temp`/`ask:<hash>` 三种夹具，判官请求 `freeze`/`restart`/机器 `cancel` ⇒ 结构性拒绝（降级为 `remind` + 出卡）；`delegate`/子代理仍可冻结 | 三态夹具 + 动作集断言 + `RootAgentIdentity` 单点未被复制（grep 级断言） |
+| 等卡不超时（审稿 A） | 等卡跨 3×10 min 仍不动、不 deny、只提醒（负控）；`waitTimeoutMs>0` 时只多一条提醒且仍不放行 | 虚拟时钟接线测试 + `check-permission-gate.mjs` 与其实例测试同步改动 |
+| 最小损失续跑（O-14） | 判官 `act(terminateTurn)` 后：`RevivalCheckpoint` 台账先于终止存在、`ResumeHandoff` 在工具边界交付 `tool_result`、已完成工具调用不重发；台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`，负控） | 桩会话 + 台账断言 + 恢复提示语逐字断言 |
 
 ### 15.3 「不改 src」的边界（本次交付的诚实说明）
 
@@ -585,26 +719,38 @@ flowchart LR
 - `trace.json` 的 `implementation` 指向**将要改的文件**（都已存在，路径校验通过）；
 - 每个 scenario 的 `tests` 用 `manual` 记载「实施后必须有哪条自动化测试」，理由是「本变更是方案变更，测试文件在实施期才创建，路径校验当前无法引用尚不存在的文件」。实施时把 `manual` 换成真实 `tests` 条目。
 
+### 15.4 本批（批一裁定 + 审稿 3 项）的校验记录
+
+| 校验 | 命令 | 结果 |
+|---|---|---|
+| SDD 链路完整性 | `node scripts/check-sdd.mjs` | 本变更目录的 `proposal/design/tasks/specs/trace` 链完整；仓库全量校验仍被 `openspec/changes/frontend-forms-repairs` 的**既有**缺失用例拦红（非本批引入：`git diff feat/base HEAD -- openspec/changes/frontend-forms-repairs/` 为空） |
+| SDD 校验器自测 | `node --test scripts/tests/check-sdd.test.mjs` | 见交付回报 |
+| 文档图内联 | `python3 scripts/check-doc-figures.py` 对四个文档 | 本批补 `figs/permit-loop.png`（§底层规矩内联）与 `figs/session-class-matrix.png`（§5.2 内联）后通过 |
+| 行号复核 | 逐锚点 `sed -n "<N>p" <file>` 对照 | 31 个主锚点里 12 个随 `437710ecc` 漂移，已按实测改写（`AgentSessionExecution`、`AgentProcessing`、`Defaults`、`LoopGuard` 各自表内），其余不变 |
+| 变基 | `git rebase feat/base`（`feat/base` = `437710ecc`） | 无冲突落地；变基后重跑上表全部校验 |
+
+**图**：本文件的两张图由工具生成（matplotlib）后内联，数据取自本文件与 §5.2 的分类矩阵——`figs/permit-loop.png`（许可证闭环与失败出口）、`figs/session-class-matrix.png`（三类保护 × 动作集矩阵）。
+
 ## 16. 待作者裁定（权威表在 `proposal.md`，此处只给索引）
 
-| ID | 一句话 | 方案默认 |
+| ID | 一句话 | 方案默认 / 裁定 |
 |---|---|---|
-| O-1 | `AskBashGuard` 与 LoopGuard 的「失败转人工」是否同批上 | 同批（P3），先影子 24h |
-| O-2 | 是否做编译器级许可证强制 | 先不做，静态门禁 + 运行时断言 |
-| O-3 | 等卡是否允许自动放行 | 永不；真冻结 TTL 保留且留 `auto-release` 账 |
-| O-4 | 空烧预算触顶 | 转人工，人不可达则继续等待 |
-| O-5 | cwd 消失是否问判官 | 不问，直接转人工 |
-| O-6 | 节点轮次帽 / 单轮重试预算 | 轮次帽转人工；重试预算保留失败 + 落卡 |
-| O-7 | 桌面写卡 / MCP 卡是否补判官腿 | 补（P5） |
-| O-8 | 判官费用闸数值 | 60 次/小时、20 min 静默窗、每 episode 3 次 |
-| O-9 | P0 止血是否先发 | 先发 P0-a/b/e |
-| O-10 | 全深度覆盖生效顺序 | 子代理 → Delegate → Flow |
-| O-11 | 主会话是否「永不自动重启」 | 是（结构约束） |
-| O-12 | 等卡期间在飞子代理 | 继续跑，卡面如实显示消耗 |
-| O-13 | 判官是否允许跨 provider 候选链 | 允许，全挂转人工 |
-| O-14 | 判官能否对主会话请求 `terminateTurn` | 允许（等价现有 L1 本轮失败） |
+| O-1 | `AskBashGuard` 与 LoopGuard 的「失败转人工」是否同批上 | 同批（P3），先影子 24h（**仍待裁**） |
+| O-2 | 是否做编译器级许可证强制 | **已裁：做**（原语签名必须带 `Permit`，§2.2）；静态门禁与运行时断言保留作补充 |
+| O-3 | 等卡是否允许自动放行 | **已裁：永不自动放行，只提醒**（写死）；真冻结 TTL 保留且留 `auto-release` 账 |
+| O-4 | 空烧预算触顶 | 转人工，人不可达则继续等待（待裁） |
+| O-5 | cwd 消失是否问判官 | 不问，直接转人工（待裁） |
+| O-6 | 节点轮次帽 / 单轮重试预算 | 轮次帽转人工；重试预算保留失败 + 落卡（待裁） |
+| O-7 | 桌面写卡 / MCP 卡是否补判官腿 | 补（P5）（待裁） |
+| O-8 | 判官费用闸数值 | 60 次/小时、20 min 静默窗、每 episode 3 次（待裁） |
+| O-9 | P0 止血是否先发 | **已裁：不先发，整体一起上**（P0 不单独发版；分期只作实施顺序） |
+| O-10 | 全深度覆盖生效顺序 | 子代理 → Delegate → Flow（待裁） |
+| O-11 | 三类会话是否「永不自动重启」 | **已裁：是**（结构约束）；唯一自动例外 = 判官授权终止本轮后的最小损失续跑（§10.2.1）；**最终口径等批二** |
+| O-12 | 等卡期间在飞子代理 | 继续跑，卡面如实显示消耗（待裁） |
+| O-13 | 判官是否允许跨 provider 候选链 | 允许，全挂转人工（待裁） |
+| O-14 | 判官能否对 `bot`/`temp`/`ask` 请求 `terminateTurn` | **已裁：允许**，但走 §10.2.1 最小损失续跑（台账 + 交接单 + 如实提示语） |
 
-裁定前的工作边界：文档与验收按上表默认值书写；作者改任一默认值只需改对应表格与开关默认值，不改变架构。
+裁定后的工作边界：批一 5 项（O-2/O-3/O-9/O-11 主口径/O-14）已写死在本文与 `spec.md`；其余项仍按上表默认值书写。作者改任一默认值只需改对应表格与开关默认值，不改变架构。**O-11 最终口径等批二**（涉及 §9.3 与 O-14 的续跑例外边界）。
 
 
 ### 8.3 连带要求：父会话不能因为子会话等卡而被判死

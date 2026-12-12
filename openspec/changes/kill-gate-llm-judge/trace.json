@@ -487,6 +487,65 @@
         "steps": "Implement per design.md section 15.2 for KG-SCN-033: add a positive control and a negative control in the owning suite of the mapped module, then run sbt testOnly on that suite plus scalafmtCheckAll.",
         "expected": "The positive control fails when the wiring is absent, the negative control fails when the wiring bypasses the gate, and both pass once the behaviour described by KG-SCN-033 holds."
       }
+    },
+    {
+      "requirement": "KG-REQ-001",
+      "scenario": "KG-SCN-034",
+      "implementation": [
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+        "src/main/scala/nebflow/core/project/NodeEngine.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+        "steps": "Implement per design.md section 2.2.1 for KG-SCN-034: thread the permit parameter through the destructive primitives listed there and delete one call-site argument locally. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+        "expected": "Removing one permit argument fails compilation (positive control), a permit constructed outside the gate package fails compilation (negative control), and the static gate plus the runtime binding assertions stay in place as supplements."
+      }
+    },
+    {
+      "requirement": "KG-REQ-006",
+      "scenario": "KG-SCN-035",
+      "implementation": [
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+        "src/main/scala/nebflow/actor/RootAgentIdentity.scala",
+        "src/main/scala/nebflow/agent/BotIdentityResolver.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+        "steps": "Implement per design.md section 5.2 for KG-SCN-035: resolve the session class from sessionKind / ask identity and structuralise the protected action set. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+        "expected": "A temp or ask session downgrades act(restart) and act(freeze) to remind (positive control), a delegate still freezes (negative control), and no second copy of the root identity predicate appears."
+      }
+    },
+    {
+      "requirement": "KG-REQ-008",
+      "scenario": "KG-SCN-036",
+      "implementation": [
+        "src/main/scala/nebflow/agent/AgentCore.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+        "steps": "Implement per design.md section 8.2.1 for KG-SCN-036: introduce the distinct kill-gate wait type with an absent deadline by default and keep the bounded permission wait unchanged. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+        "expected": "A card open across three permission-wait periods is neither denied nor released and only reminds (positive control), while an explicitly configured kill-gate deadline still never releases or denies (negative control)."
+      }
+    },
+    {
+      "requirement": "KG-REQ-011",
+      "scenario": "KG-SCN-037",
+      "implementation": [
+        "src/main/scala/nebflow/agent/RevivalCheckpoint.scala",
+        "src/main/scala/nebflow/core/ResumeHandoff.scala",
+        "src/main/scala/nebflow/agent/DelegateRevival.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "This change is a proposal: no production code is modified, so every named implementation path already exists while its acceptance test file is created during implementation; a manual exception keeps the trace honest until then.",
+        "steps": "Implement per design.md section 10.2.1 for KG-SCN-037: on a judge-authorised terminateTurn write the completed-work checkpoint and the resume handoff before the turn ends, then resume at the first unfinished step. Add a positive control and a negative control in the owning suite, then run sbt testOnly on that suite plus scalafmtCheckAll.",
+        "expected": "The checkpoint exists before termination and the resumed turn does not re-send finished tool calls (positive control); a missing checkpoint refuses the resume with RECOVERY_UNVERIFIED (negative control)."
+      }
     }
   ]
 }

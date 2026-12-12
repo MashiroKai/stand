@@ -4,12 +4,19 @@
 
 ### Requirement: [KG-REQ-001] Destructive actions require a permit
 
-The engine SHALL perform every terminate / cancel / freeze / hard-recover / terminalize action only while holding a permit issued either by the small-model judge verdict or by an explicit human click. A permit SHALL be single-use, bound to one suspicion identity and one action, and SHALL expire 60 seconds after issuance. Detectors SHALL NOT execute destructive actions themselves.
+The engine SHALL perform every terminate / cancel / freeze / hard-recover / terminalize action only while holding a permit issued either by the small-model judge verdict or by an explicit human click, or — for the non-detector lifecycle legs only (session deletion, parent session deleted, dispatcher turn finished, explicit user cancel) — a permit with the explicit `lifecycle` origin. A permit SHALL be single-use, bound to one suspicion identity and one action, and SHALL expire 60 seconds after issuance. Detectors SHALL NOT execute destructive actions themselves.
+
+The destructive primitives SHALL require the permit at the type level: a call site that omits the permit argument SHALL NOT compile, and the permit constructor SHALL NOT be visible outside the gate's package.
 
 #### Scenario: [KG-SCN-001] Action without a permit is never executed
 
 - **WHEN** any detector asks for a destructive action and the gate holds no permit for it
 - **THEN** no primitive is invoked, an audit row records the trigger, and the caller receives a "deferred" outcome
+
+#### Scenario: [KG-SCN-034] Compiler rejects a permit-less primitive call
+
+- **WHEN** a destructive primitive is invoked without a permit argument, or a caller outside the gate's package constructs a permit itself
+- **THEN** compilation fails (positive control: removing one permit argument turns the build red), while the static gate and the runtime binding assertions remain in place as supplements
 
 #### Scenario: [KG-SCN-002] Static gate rejects a bypass caller
 
@@ -94,17 +101,22 @@ Sessions at every depth (root, bot, temp, delegate, sub-agent, flow node, dispat
 
 ### Requirement: [KG-REQ-006] Session-class action sets are enforced structurally
 
-The gate SHALL reject actions outside the class set before asking: a root session SHALL allow only remind / inject / rewind-and-retry / escalate, and SHALL structurally reject freeze, restart-by-watchdog and cancel. Delegates and sub-agents SHALL additionally allow freeze, restart and cancel.
+The gate SHALL reject actions outside the class set before asking. The protected classes are the three current session classes `bot`, `temp` and `ask` (identified structurally: `sessionKind` equal to `bot` or `temp`, or an `ask:<hash>` session identity / `ask` agent name — never the registry `AgentKind`), and they SHALL allow only remind / inject / rewind-and-retry / terminate-the-current-turn / escalate, while structurally rejecting machine-triggered freeze, watchdog restart and cancel (a human click may still cancel). Delegates, sub-agents and flow nodes SHALL additionally allow freeze, restart and cancel.
 
-#### Scenario: [KG-SCN-015] Root never freezes even when the judge asks
+#### Scenario: [KG-SCN-015] A protected class never freezes even when the judge asks
 
-- **WHEN** the judge returns `act(freeze)` for a root session
+- **WHEN** the judge returns `act(freeze)` for a `bot` session
 - **THEN** the executed action is `remind`, and the card is offered as the human-facing alternative
 
 #### Scenario: [KG-SCN-016] Delegate may freeze and wait for a human
 
 - **WHEN** the judge returns `act(freeze)` for a delegate session
 - **THEN** the session is frozen with the verdict reason and a card is raised so a human can choose otherwise
+
+#### Scenario: [KG-SCN-035] Temp and ask sessions share the protected action set
+
+- **WHEN** a session with `sessionKind = temp` or an `ask:<hash>` identity receives `act(restart)` or `act(freeze)` from the judge
+- **THEN** the action is downgraded to `remind` (no restart, no freeze), the class is resolved from the session metadata rather than `AgentKind`, and the root identity predicate is not duplicated outside its single definition
 
 ### Requirement: [KG-REQ-007] Human escalation card is complete and routed to the root window
 
@@ -134,6 +146,8 @@ Escalation SHALL reuse the interaction hub: the card carries source session, roo
 
 While a card is open the session SHALL keep the existing human-in-the-loop wait status, SHALL NOT be frozen, SHALL NOT consume stall or loop recovery budgets, SHALL be exempt from the watchdog, SHALL accept user messages, and SHALL let a running child sub-agent continue. A parent waiting on a child that is itself awaiting a human decision SHALL NOT be judged stuck.
 
+The kill-gate wait SHALL be a distinct wait type whose deadline is absent by default. The bounded permission wait (default 600 s, fail-closed deny, `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`) SHALL NOT apply to it: expiring that timer into a denial would otherwise be an implicit release, which the ruling on never-auto-releasing forbids. An explicitly configured kill-gate deadline SHALL only add a reminder, never a release and never a denial.
+
 #### Scenario: [KG-SCN-021] Waiting on a card does not restart or terminalize
 
 - **WHEN** a session is parked on a kill-gate card across many watchdog ticks
@@ -149,9 +163,14 @@ While a card is open the session SHALL keep the existing human-in-the-loop wait 
 - **WHEN** a parent is waiting on a `Subagent` call whose child session is parked on a kill-gate card
 - **THEN** the parent produces no suspicion that round (activity fact present), documented as a trigger-free tick
 
+#### Scenario: [KG-SCN-036] The permission wait timer never applies to a kill-gate card
+
+- **WHEN** a kill-gate card stays open across three 10-minute permission-wait periods
+- **THEN** the session is neither denied nor released, only reminders are emitted, and the audit row states that the permission timer was not applied
+
 ### Requirement: [KG-REQ-009] Nobody comes: wait forever, remind on a ladder
 
-A kill-gate card SHALL NOT expire into an action. Reminders SHALL escalate on a ladder (for example 10 min, 30 min, then every 2 hours) and SHALL be the only automatic effect. A genuine freeze chosen by the judge or a human MAY keep its TTL, and a TTL-based release SHALL be recorded as an explicit auto-release row.
+A kill-gate card SHALL NOT expire into an action (author ruling: never auto-release, remind only — fixed, not a configurable default). Reminders SHALL escalate on a ladder (for example 10 min, 30 min, then every 2 hours) and SHALL be the only automatic effect. A genuine freeze chosen by the judge or a human MAY keep its TTL, and a TTL-based release SHALL be recorded as an explicit auto-release row.
 
 #### Scenario: [KG-SCN-024] Card never auto-releases
 
@@ -165,7 +184,7 @@ A kill-gate card SHALL NOT expire into an action. Reminders SHALL escalate on a 
 
 ### Requirement: [KG-REQ-010] Every destructive action records its permit source
 
-Every executed destructive action SHALL emit an audit row carrying the permit id and its source (`judge` or `human`), the suspicion id, the action, and the outcome. A log-scan assertion SHALL fail when an execution lacks a permit source. Human clicks SHALL be persisted as a calibration corpus.
+Every executed destructive action SHALL emit an audit row carrying the permit id and its source (`judge`, `human`, or the explicit `lifecycle` origin reserved for the non-detector legs: session deletion, parent deleted, dispatcher turn finished, explicit user cancel), the suspicion id, the action, and the outcome. A detector call site emitting `lifecycle` SHALL be a static-gate failure. A log-scan assertion SHALL fail when an execution lacks a permit source. Human clicks SHALL be persisted as a calibration corpus.
 
 #### Scenario: [KG-SCN-026] Execution rows carry the permit source
 
@@ -180,6 +199,8 @@ Every executed destructive action SHALL emit an audit row carrying the permit id
 ### Requirement: [KG-REQ-011] Breaker, interrupted-round persistence and progress bridging
 
 The restart breaker SHALL count consecutive same-shape restarts that produced no new progress signal, and on reaching the threshold SHALL escalate to a human instead of failing or freezing. The interrupted round SHALL be persisted before the action executes, the recovery prompt SHALL state the true cause and source, and sub-agent tool activity SHALL count as the parent's progress signal.
+
+A judge-authorised `terminateTurn` on a protected class SHALL resume from the existing minimal-progress-loss machinery: a machine-readable completed-work checkpoint and a resume handoff are written before the turn is terminated, the model receives the tool result at the interruption boundary, the recovery prompt states that finished work must not be redone, and the resume is capped with growing gaps; once the cap is exhausted the outcome is a human card rather than another automatic resume. Automatic restarts by rules or the watchdog remain forbidden for those classes: resuming the current turn from the checkpoint is the only automatic exception.
 
 #### Scenario: [KG-SCN-028] Third same-shape restart without progress escalates
 
@@ -200,6 +221,11 @@ The restart breaker SHALL count consecutive same-shape restarts that produced no
 
 - **WHEN** the `Subagent` tool runs without an explicit timeout
 - **THEN** its own default budget is reported as the current tool deadline, so the effective watchdog threshold never undercuts the tool's own authorisation
+
+#### Scenario: [KG-SCN-037] Terminated turn resumes without redoing finished work
+
+- **WHEN** the judge verdict is `act(terminateTurn)` on a `bot`, `temp` or `ask` session
+- **THEN** the completed-work checkpoint and the resume handoff exist before the turn is terminated, the resumed turn starts at the first unfinished step (the completed tool calls are not re-sent), and the recovery prompt names the real cause instead of a crash — with the resume capped and a human card once the cap is exhausted
 
 ### Requirement: [KG-REQ-012] Existing rulings are preserved and every change point is switchable
 
