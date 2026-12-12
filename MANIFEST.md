@@ -53,9 +53,10 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - `npm run build`：**OK**（assets/app-GQBVGFE5.js、294 lazy chunks、61 css）。
 - `node tests/project-open-detect.spec.mjs`：**33 pass / 0 fail**（浅/深 × D1–D3 + D4 + D5）。
 - `node tests/project-open-contract.test.mjs`：**PASS**（浅/深各 20 次迭代的菜单元数据不变）。
-- `node tests/panel-restructure.spec.mjs`（隔离实例，真后端）：打开方式腿 7 条全 PASS，
-  真机探测结果 = `file-manager`(system) + `zcode`(editor)，点选 ZCode 得 200 + 持久化；
-  其后**与本次改动无关**的 `.cq-inline-notice` 可视性断言超时（基线复核见下）。
+- `node tests/panel-restructure.spec.mjs`（隔离实例，真后端）：**25/25 passed，exit 0**；其中打开方式腿
+  真机探测结果 = `file-manager`(system) + `zcode`(editor)，点选 ZCode 得 200 + 持久化 `{"id":"zcode"}`。
+  该 spec 的 `.cq-inline-notice` 等待改为 `state:'attached'`（行内提示已由 canvasNotify 统一接管并隐藏为
+  toast；同一断言在未改动的基线 worktree@437710ecc 上同样超时，非本批回归）。
 - 门禁：`check-dropdown.mjs` PASS / `check-ui-kit.mjs` PASS / `check-css-structure.mjs` PASS /
   `check-selector-standard.mjs` PASS / `check-no-hover-radius-morph.mjs` PASS / `check-js-types.mjs` exit 0。
 
@@ -65,3 +66,5 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 - `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-dark.png`（暗色）
 - `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-menu-light.png` / `-menu-dark.png`（下拉本体）
 - `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-empty.png`（空态 + 重新检测）
+- `D:\stand\stand\.stand\tmp\task-4659-fa8e1042\evidence\project-open-detect-realhost-light.png`
+  （**真后端 + 真机探测**：隔离实例上本机实检结果 `File manager` + `ZCode`）

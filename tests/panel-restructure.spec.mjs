@@ -295,6 +295,22 @@ try {
   assert('下拉带「重新检测」入口', menuShape.hasRescan, JSON.stringify(menuShape));
   assert('本机检测结果为空时给空态说明，否则列出探测项', menuShape.hasEmpty ? menuShape.detected.length === 0 : menuShape.detected.length > 0, JSON.stringify(menuShape));
 
+  // 实拍：真后端 + 真机探测结果的「打开方式」下拉（editor-auto-detect 批 2026-12-12 交付证据）
+  const menuClip = await page.evaluate(() => {
+    const card = document.querySelector('.project-card[data-project="cq-demo"]').getBoundingClientRect();
+    const menu = document.querySelector('.project-open-menu').getBoundingClientRect();
+    const left = Math.max(0, Math.min(card.left, menu.left) - 8);
+    const top = Math.max(0, Math.min(card.top, menu.top) - 8);
+    const right = Math.min(window.innerWidth, Math.max(card.right, menu.right) + 8);
+    const bottom = Math.min(window.innerHeight, Math.max(card.bottom, menu.bottom) + 8);
+    return { x: Math.round(left), y: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) };
+  });
+  await page.screenshot({
+    path: 'D:/stand/stand/.stand/tmp/task-4659-fa8e1042/evidence/project-open-detect-realhost-light.png',
+    clip: menuClip,
+    animations: 'disabled',
+  });
+
   const picked = menuShape.detected.find((d) => d.kind === 'editor') || menuShape.detected[0];
   if (picked) {
     const [detectedResp] = await Promise.all([
@@ -363,7 +379,10 @@ try {
   // 验证真实 POST /approve 交互
   await page.waitForSelector('[data-cq-action="approve"]', { timeout: 5000 });
   await page.click('[data-cq-action="approve"]');
-  await page.waitForSelector('.cq-inline-notice', { timeout: 5000 });
+  // 行内提示现由 canvasNotify 统一接管（逃逸节点 `data-cnx-escaped="1"` 随后隐藏为
+  // toast，见 canvas-notify-unify 批），故按「挂载」而不是「可见」等待——本步要验的是
+  // 服务端状态回流（下一行的「待落地」），不是提示的呈现形态。
+  await page.waitForSelector('.cq-inline-notice', { state: 'attached', timeout: 5000 });
   const noticeText = await page.locator('.cq-inline-notice').innerText();
   const postApproveText = await page.locator('#cq-git-candidate-card').innerText();
   assert('批准受保护分支后服务端状态更新为 待落地 (ready)', postApproveText.includes('待落地'), `notice=${noticeText} | card=${postApproveText.replace(/\s+/g, ' ').slice(0, 100)}`);
