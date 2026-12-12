@@ -50,6 +50,7 @@ import { diffTheme } from './theme.js';
 import { parseUnifiedDiffFiles, unifiedDiffToDocs } from './unifiedDiff.js';
 import { mountShell, renderDiffCounts, allActionButtons, DIFF_VIEW_CHROME } from './shell.js';
 import { setHtmlTree } from '../dom.js';
+import { mountPageActionFabs } from '../components/viewportFabs.js';
 
 export { unifiedDiffToDocs, parseUnifiedDiffFiles } from './unifiedDiff.js';
 export { DIFF_VIEW_CHROME, chromeButton, allActionButtons } from './shell.js';
@@ -238,11 +239,11 @@ export async function mountDiff(host, opts = {}) {
   // allActionButtons 单源产出与 Diff 视角页签级圆钮**同形同字**的 `✓✓` / `✕`
   // 图标圆钮（同材质、同几何、同六态）；键位说明挂 tooltip / 长按提示，
   // aria-keyshortcuts 留给读屏（快捷键所有权仍在 askEditReview.js）。
-  const band = document.createElement('div');
-  band.className = 'nf-dv-allbar';
-  band.setAttribute('role', 'group');
-  band.setAttribute('aria-label', tt('审阅动作', 'Review actions'));
-  let bandEl = /** @type {HTMLDivElement|null} */ (null);
+  // 三令（2026-12-11 作者打回 2/3）：全量动作 = **左下角视角悬浮胶囊组**（单源
+  // 挂载器 mountPageActionFabs；同角 ≥2 枚自动合成 `.stand-fab-group.is-pill.
+  // action-pill-group.stand-fab-group--bl`，子钮 `.stand-fab-pill-btn` 透明无边框），
+  // 与右侧胶囊组同底线；**不再占流内一行** ⇒ 代码区通底滚动，不被硬底带截断。
+  /** @type {ReturnType<typeof mountPageActionFabs>|null} */ let fabs = null;
 
   const editorHost = document.createElement('div');
   editorHost.className = 'nf-dv-editor';
@@ -263,11 +264,16 @@ export async function mountDiff(host, opts = {}) {
   //    `✓✓`/`✕` 图标圆钮（allActionButtons 单源）——文字条与键位提示串退役。
   //    read 模式根本不建这些节点 ⇒ DOM 零残留（模式闸门）。
   //    tab 外壳形态不建（动作区 = 页签级 chrome 圆钮；DOM 零残留）。
+  let reviewActionItems = null;
   if (mode === 'review' && !tabChrome) {
     const [acceptAllBtn, rejectAllBtn] = allActionButtons({ tt, conf: DIFF_VIEW_CHROME[isMobileLayer() ? 'mobile' : 'desktop'] });
-    band.append(acceptAllBtn, rejectAllBtn);
-    root.append(band);
-    bandEl = band;
+    reviewActionItems = [
+      { el: acceptAllBtn, label: acceptAllBtn.getAttribute('aria-label') || tt('全部接受', 'Accept all') },
+      { el: rejectAllBtn, label: rejectAllBtn.getAttribute('aria-label') || tt('全部拒绝', 'Reject all') },
+    ];
+    // 实际挂载推迟到 root 已入文档之后（见下 onAllClick 处）——此刻 root 尚未
+    // `host.append`，`closest('.canvas-tab-pane')` 必为 null，组会落进卡片内部（实测）。
+
   }
   host.append(root);
 
@@ -420,14 +426,31 @@ export async function mountDiff(host, opts = {}) {
     if (onChunkAction) onChunkAction(null, action);
   };
   root.addEventListener('click', onAllClick);
-
+  // 动作组挂载（此刻 root 已在文档里）：单源挂页面级并与右组同底缘（helper 内注释
+  // 说明包含块/均衡/门控三项约束）。事件只经 onAllClick 一处实现。
+  if (reviewActionItems) {
+    fabs = mountPageActionFabs(reviewActionItems, {
+      groupClassName: 'nf-dv-allbar',
+      label: tt('审阅动作', 'Review actions'),
+      onClick: onAllClick,
+      hostId: host.id || '',
+      host: /** @type {HTMLElement|null} */ (root.closest('.canvas-tab-pane') || root),
+    });
+  }
   // 等待面（防双发）：整组动作钮禁用；文件切换不动（可继续观察）。
   const setWaiting = (w) => {
     const on = !!w;
     root.setAttribute('data-waiting', on ? '1' : '0');
-    root.querySelectorAll('.nf-dv-chunkbtn, .nf-dv-actionbtn').forEach((el) => {
+    root.querySelectorAll('.nf-dv-chunkbtn').forEach((el) => {
       /** @type {HTMLButtonElement} */ (el).disabled = on;
     });
+    // 全量钮在**页面级**组内（root 之外）⇒ 经单源组句柄取，否则等待面漏禁用（可双发）。
+    const group = fabs && fabs.group;
+    if (group) {
+      group.querySelectorAll('.nf-dv-actionbtn').forEach((el) => {
+        /** @type {HTMLButtonElement} */ (el).disabled = on;
+      });
+    }
   };
   setWaiting(opts.waiting);
 
@@ -446,7 +469,9 @@ export async function mountDiff(host, opts = {}) {
   // 退场，不留一组点了无事发生的圆钮。逐块/全量动作落地后即时重判。
   const syncReviewEntryGates = () => {
     const left = chunkList().length;
-    if (bandEl) bandEl.hidden = left === 0;
+    // 门控（同令 d）：账清 ⇒ 胶囊组整枚退场（单源挂载器 setCorner([]) 会移除节点，
+    // 不靠 hidden 藏 —— 与「入口只在有未审变更时存在」同一读法）。
+    if (fabs && reviewActionItems) fabs.update(left === 0 ? [] : reviewActionItems);
   };
   syncReviewEntryGates();
   let navCb = null;
@@ -610,6 +635,10 @@ export async function mountDiff(host, opts = {}) {
     tt,
   });
 
+  // 左右均衡（作者令「左右的按钮是要保持均衡的」）：右组座位随 #mobile-dock /
+  // safe-area / 视口变化，纯 CSS 读不到同一基准 ⇒ 这里实测右组底缘，把左下组的
+  // 座位写成同一读数（`--nf-dv-fab-bottom`）。单点测量 + resize 重测，不复制布局。
+  document.body.classList.add('nf-diff-face');
   const destroy = () => {
     shellApi.destroy();
     adapter.destroy();
@@ -621,8 +650,12 @@ export async function mountDiff(host, opts = {}) {
     editorHost.removeEventListener('click', onFoldClickCapture, true);
     editorHost.removeEventListener('mousedown', onMouseDown, true);
     root.removeEventListener('click', onAllClick);
+    if (fabs) { try { fabs.destroy(); } catch { /* 页面级节点已摘除 */ } fabs = null; }
     if (mountGen.get(host) === gen) { try { view.destroy(); } catch { /* noop */ } }
     host.textContent = '';
+    // 「做笔记」浮钮（#canvas-notes-fab，页面级）在 diff/审阅面隐藏 —— 判据是
+    // **页内是否还有 diff 面在挂**（本批两处面都经本函数挂载，故单点即覆盖）。
+    if (!document.querySelector('.nf-dv')) document.body.classList.remove('nf-diff-face');
   };
 
   // 挂载后若已被后续 mount 取代，立即拆掉（切换文件竞态）。

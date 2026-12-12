@@ -112,7 +112,9 @@ const BAND_PROBE = `(() => {
   const chunkButtons = [...document.querySelectorAll('.nf-dv-chunkbtn')].filter(vis)
     .map((b) => ({ cls: label(b), box: R(b), dockOverlapPx: ov(R(b), dockBox) }));
   return { viewport: { w: innerWidth, h: innerHeight }, mobileLayer: document.body.classList.contains('mobile-layer'),
-    dock: dockBox, band: bar ? { box: R(bar), marginBottom: getComputedStyle(bar).marginBottom,
+    bars: [...document.querySelectorAll('.nf-dv-allbar')].map((b) => ({ host: b.getAttribute('data-nf-face-host'),
+      box: R(b), kids: b.querySelectorAll('.nf-dv-actionbtn').length, pos: getComputedStyle(b).position })),
+    dock: dockBox, band: bar ? { box: R(bar), marginBottom: getComputedStyle(bar).marginBottom, bottom: getComputedStyle(bar).bottom,
       position: getComputedStyle(bar).position, display: getComputedStyle(bar).display } : null,
     groups, chunkButtons };
 })()`;
@@ -210,10 +212,13 @@ function bandProblems(probe, scene) {
     if (f.scene === scene && (!visible.length || (f.min && visible.length < f.min))) {
       problems.push(`${f.fam}:${f.sel} coverage=${visible.length}${f.min ? `<${f.min}` : ''}`);
     }
-    const minTap = (scene === 'entry' || scene === 'diffview') && f.fam.startsWith('diff-') ? 47.5 : 0;
+    // 三令 2026-12-11：Diff/审阅面的左下动作钮已并入**胶囊组合件**，尺寸归胶囊成员档
+    // （panel-spec §3.2：手机 36 / 桌面 32，与右侧 ask 胶囊组同档），不再按独立 48 圆钮判；
+    // 命中要求不减（hitSelf / 零 dock 交叠 / 在视口内照判）。
+    const minTap = (scene === 'entry' || scene === 'diffview') && f.fam.startsWith('diff-') ? 31.5 : 0;
     for (const it of visible) {
       if (minTap && (it.box.w < minTap || it.box.h < minTap)) {
-        problems.push(`${f.fam}:${f.sel} ${it.cls} tap<48 box=${JSON.stringify(it.box)}`);
+        problems.push(`${f.fam}:${f.sel} ${it.cls} tap<32(胶囊成员档) box=${JSON.stringify(it.box)}`);
       }
       if (it.problem) {
         problems.push(`${f.fam}:${f.sel} ${it.cls} ${it.problem} box=${JSON.stringify(it.box)}`
@@ -255,7 +260,9 @@ async function docScene(page) {
 }
 async function reviewScene(page) {
   await page.evaluate(OPEN_REVIEW_SCENE);
-  await page.waitForSelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-actionbtn', { state: 'attached', timeout: 20000 });
+  // 三令 2026-12-11 后全量钮已离流、挂页面级胶囊组（与右侧胶囊组同底缘），故不再
+  // 锚在 pane 里查；归属仍可追溯（data-nf-face-host）。
+  await page.waitForSelector('.nf-dv-allbar .nf-dv-actionbtn', { state: 'attached', timeout: 20000 });
   // 50bd658e3 起（作者令「自动事件一律后台落地，只有人主动才切激活」）：自动帧开出的
   // 审阅页签为 background（active 不转移 ⇒ pane 仍 display:none）——本闸装置改模拟
   // 「人点签」（setActiveTab 到审阅页签）后再探针；B2/B3 判据（allbar 成员命中）不变。
@@ -281,10 +288,14 @@ try {
   // 2026-11-23：mobile-diff-ux-fix 4cee1af6a 按作者截图在共享尺上加 48 圆钮+8 呼吸，
   // calc(var(--mf-row-bottom) + …) 仍是同一把尺的消费者）。
   const cssSrc = readFileSync(join(webRoot(), 'css', 'mobileLayer.css'), 'utf8');
-  const hasRule = /body\.mobile-layer #mobile-pages \.mf-cv-host > \.canvas-tab-pane \.nf-dv-allbar\s*\{[^}]*margin-bottom:[^;]*var\(--mf-row-bottom/.test(cssSrc);
+  // 座位单源已迁到 diffView.css（组离流、页面级、读 --mobile-dock-top 的规范 dock 顶线）：
+  // 「进带」不再是 margin-bottom 消费 --mf-row-bottom，而是底部安全位的同一口径。
+  const dvCss = readFileSync(join(webRoot(), 'css', 'diffView.css'), 'utf8');
+  const hasRule = /body\.mobile-layer \.nf-dv-allbar\.stand-fab-group\s*\{[^}]*bottom:\s*calc\(var\(--mobile-dock-top/.test(dvCss)
+    && /\.nf-dv-allbar\.stand-fab-group\s*\{[^}]*bottom:\s*var\(--ask-fab-bottom/.test(dvCss);
   const hasFamilyDoc = cssSrc.includes('底部控件带') && cssSrc.includes('进带判据');
-  record('B0', '静态单源：`.nf-dv-allbar` 进带规则（margin-bottom 消费 `--mf-row-bottom`，calc 内亦可）+ 族清单注释在场',
-    hasRule && hasFamilyDoc, `rule=${hasRule} familyDoc=${hasFamilyDoc} css=${join(webRoot(), 'css', 'mobileLayer.css')}`);
+  record('B0', '静态单源：`.nf-dv-allbar` 座位规则（桌面读 --ask-fab-bottom / 手机读 --mobile-dock-top）+ 族清单注释在场',
+    hasRule && hasFamilyDoc, `rule=${hasRule} familyDoc=${hasFamilyDoc} css=${join(webRoot(), 'css', 'diffView.css')}`);
 
   // ── B1/B2/B3/B4/B5/B6：正腿（真前端源码树，亮 + 暗）─────────────────────
   let docFixedDark = null;
@@ -308,17 +319,19 @@ try {
     const btns = (review.groups.find((g) => g.fam === 'review-band') || { items: [] }).items.filter((i) => i.visible);
     record(`B3-${theme}`, '审阅动作带成员数 = 2（全部接受 / 全部拒绝），且两颗中心可点',
       btns.length === 2 && btns.every((b) => b.hitSelf && b.problem === null),
-      btns.map((b) => `${b.text || b.cls}@${JSON.stringify(b.box)} hit=${b.hitTarget}`).join(' | '));
+      btns.map((b) => `${b.text || b.cls}@${JSON.stringify(b.box)} hit=${b.hitTarget}`).join(' | ') + ' bars=' + JSON.stringify(review.bars));
 
-    record(`B4-${theme}`, '设计不变量：审阅动作带仍是流内带（`position:static`）',
-      !!review.band && review.band.position === 'static',
+    // 三令打回 3（底部无截断）：组必须**离流**（absolute/fixed），流内硬底带正是
+    // 「把代码区硬切、底部截断」的来源，故判据反向重钉。
+    record(`B4-${theme}`, '设计不变量：审阅动作组离流悬浮（`position` = absolute/fixed，零流内底带）',
+      !!review.band && (review.band.position === 'absolute' || review.band.position === 'fixed'),
       `band=${JSON.stringify(review.band)}`);
 
     record(`B5-${theme}`, '内容件不进带：`.nf-dv-chunkbtn` 与 dock 零交叠（随正文流，不是页底件）',
       review.chunkButtons.every((c) => c.dockOverlapPx <= 0.5),
       review.chunkButtons.map((c) => `${c.cls}@y${c.box.y} ov=${c.dockOverlapPx}`).join(' | ') || 'no visible chunk button');
 
-    const chunks = await page.evaluate(() => document.querySelector('.canvas-tab-pane[data-type="askreview"] .nf-dv-allbar .nf-dv-actionbtn[disabled]') !== null);
+    const chunks = await page.evaluate(() => document.querySelector('.nf-dv-allbar .nf-dv-actionbtn[disabled]') !== null);
     record(`B6-${theme}`, '无 JS 异常（打桩未覆盖的 404 不计）', session.errors.length === 0,
       `errors=${JSON.stringify(session.errors)} disabledAcceptAll=${chunks}`);
     await ctx.close();
@@ -338,7 +351,7 @@ try {
           .map((i) => `${i.text || i.cls}@${JSON.stringify(i.box)} hit=${i.hitTarget}`).join(' | '));
 
     const diffProbs = bandProblems(diffProbe, 'diffview');
-    record(`M14b-${theme}`, 'Diff 视角：全部接受/拒绝（底带左段）+ 回原视角（右缘）逐钮命中自身（零 dock 交叠 / ≥48px）',
+    record(`M14b-${theme}`, 'Diff 视角：全部接受/拒绝（底带左段）+ 回原视角（右缘）逐钮命中自身（零 dock 交叠 / 胶囊成员档 ≥32px）',
       diffProbs.length === 0, diffProbs.length ? diffProbs.join(' | ')
         : ['diff-left', 'diff-exit'].map((fam) => (diffProbe.groups.find((g) => g.fam === fam) || { items: [] }).items.filter((i) => i.visible)
           .map((i) => `${i.cls}@${JSON.stringify(i.box)} hit=${i.hitTarget}`).join(' ')).join(' | '));
@@ -363,14 +376,15 @@ try {
   }
 
   // ── B7/B8：负控（撤掉本次修复 ⇒ 同一判据必红）────────────────────────────
-  const NEG = 'body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-dv-allbar{margin-bottom:0 !important}';
+  // 中和真源座位（把组钉回视口底 ⇒ 落进 #mobile-dock 带）：负控必须复现红灯。
+  const NEG = 'body.mobile-layer .nf-dv-allbar.stand-fab-group{bottom:0 !important;position:fixed !important}';
   const { ctx: nctx, page: npage } = await bootScene(browser, { theme: 'dark', unfixCss: NEG });
   const docNeg = await docScene(npage);
   const neg = await reviewScene(npage);
   readings.push({ scene: 'band-negative-control', doc: docNeg, review: neg });
 
-  record('B8', '负控装置自检：中和后审阅带 computed `margin-bottom` == `0px`（中和真生效）',
-    !!neg.band && neg.band.marginBottom === '0px', `marginBottom=${JSON.stringify(neg.band && neg.band.marginBottom)}`);
+  record('B8', '负控装置自检：中和后审阅组 computed `bottom` == `0px`（中和真生效）',
+    !!neg.band && neg.band.bottom === '0px', `bottom=${JSON.stringify(neg.band && neg.band.bottom)}`);
 
   const negProbs = bandProblems(neg, 'review');
   const negBandBtns = (neg.groups.find((g) => g.fam === 'review-band') || { items: [] }).items.filter((i) => i.visible);
@@ -381,8 +395,8 @@ try {
   await nctx.close();
 
   // ── M14-neg（canvas-diff-p0）：撤掉底带左段抬升 ⇒ 接受/拒绝钮落 dock 带（红）──
-  const NEG14 = 'body.mobile-layer .canvas-tab-pane > .canvas-diff-accept-all,'
-    + 'body.mobile-layer .canvas-tab-pane > .canvas-diff-reject-all{bottom:0px !important}';
+  // 三令后左下动作钮已并入页面级胶囊组（不再作为 pane 子节点定位）⇒ 负控改为把组钉下。
+  const NEG14 = 'body.mobile-layer .nf-dv-allbar.stand-fab-group{bottom:0 !important;position:fixed !important}';
   const neg14 = await bootScene(browser, { theme: 'dark', width: 390, height: 844, unfixCss: NEG14 });
   await diffEntryScene(neg14.page);
   const neg14Probe = await diffViewScene(neg14.page);
