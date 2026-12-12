@@ -145,3 +145,32 @@ inside the chat scroller's rect both at landing and 1.5 s later, for same-sessio
 - **WHEN** the locate answer is a pre-window slice (`replace:false`) for a row 25 of 200 in a deep session
 - **THEN** the row is highlighted fully inside the chat scroller within the budget, remains inside 1.5 s later
   while the container offset shifts, and the same holds when the target session is not the active one.
+
+### Requirement: [CS-REQ-008] The in-window shortcut resolves rows by identity, never by first text hit
+
+For a hit whose row is already mounted, the client SHALL resolve the row by identity in the same order as the
+locate leg: a byte-equal `mid` first (request-free fast path, no extra round trip), otherwise the nearest row of
+the same role whose fingerprint equals the hit's and whose timestamp differs by no more than
+`MID_TS_TOLERANCE_MS` (a single named constant in `web/js/messageIdentity.js`, equal to the server's
+`MidTsToleranceMs`; no scattered literals). It MUST NOT fall back to a text scan while identity is available:
+a first text hit can be an earlier message with the same text, or the same text in the other role. A hit whose
+fingerprint matches no mounted row (body rewritten) SHALL resolve to nothing and let the locate leg decide,
+consistent with CS-SCN-007. Text scanning is reserved for rows without `data-mid` (legacy data) and for hits
+that carry no identity at all, and it SHALL be role-filtered.
+
+#### Scenario: [CS-SCN-012] An in-window hit with a timestamp skew highlights the target, not the earlier duplicate
+
+- **WHEN** the hit is already mounted, its `mid` differs from the mounted row's by 1–5 ms, and an earlier row
+  in the same window carries byte-identical text (same role, or the other role)
+- **THEN** the target row is highlighted with no locate round trip, and the earlier duplicate is not.
+
+### Requirement: [CS-REQ-009] The landing guard yields to user input and accepts row-top visibility for tall rows
+
+The post-jump landing guard SHALL stop at the first user input on the surface (`wheel`, `touchmove`,
+`pointerdown`, `keydown`) so it never locks scrolling; and for a row taller than the scroller it SHALL treat
+"row top visible" as satisfied (aligning the row top, not centring), so a tall hit does not pin the viewport.
+
+#### Scenario: [CS-SCN-013] A user scroll right after landing is not overridden
+
+- **WHEN** the user scrolls immediately after the highlighted row has landed
+- **THEN** the viewport keeps the user's offset (the guard has released) and a tall row shows its top.

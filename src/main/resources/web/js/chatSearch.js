@@ -67,6 +67,7 @@ import { ticketUrl } from './nfTicket.js';
 // 改经 nfFileCache 账本单点（nfViewerSource）——命中零抓取 / 未命中取数即入账。
 import { nfViewerSource } from './nfFileCache.js';
 import { attachmentImageUrl, releaseHistoryAnchor } from './persistence.js';
+import { parseMid, MID_TS_TOLERANCE_MS } from './messageIdentity.js';
 // ⑤ 中文输入收归（作者裁定 2026-09-12）：组字判定唯一来源 = imeGuard.js。
 import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
@@ -3658,6 +3659,75 @@ function rowByMid(mid) {
 }
 
 /**
+ * 已渲染 DOM 里按**身份**取行——顺序与定位腿严格同序（二审阻塞项 2026-12-12）。
+ *
+ * 1) `mid` 逐字节命中 ⇒ 直接用（零请求快路径，不得因为容差腿而多一次往返）；
+ * 2) 否则「同角色 + 同指纹 + |Δts| ≤ MID_TS_TOLERANCE_MS 取最近」——LLM 侧落戳与
+ *    UI 侧落戳不同源，实测差 1–5ms，逐字节 `mid` 必然失配，这一步才是同一行的证据；
+ * 3) 指纹不等（正文被索引后改写）⇒ 返回 null，**不硬指**到别的行（CS-SCN-007）；
+ * 4) 只有没有 `data-mid` 的旧行才退回文本扫描，且至少按角色过滤。
+ * @param {{messageId?: string, role?: string, textPrefix?: string, ts?: number, kind?: string}} locator
+ * @returns {HTMLElement|null}
+ */
+function rowByIdentity(locator) {
+  const chat = primaryChatEl();
+  if (!chat) return null;
+  const mid = String(locator?.messageId || '');
+  const exact = rowByMid(mid);
+  if (exact) return exact;
+  const want = mid ? parseMid(mid) : null;
+  if (want) {
+    const scope = want.role === 'user' ? '.row.user[data-mid]' : '.row[data-mid]:not(.user)';
+    let best = null;
+    let bestDelta = Infinity;
+    for (const el of chat.querySelectorAll(scope)) {
+      const cand = parseMid(el.getAttribute('data-mid') || '');
+      if (!cand || cand.role !== want.role || cand.fingerprint !== want.fingerprint) continue;
+      const delta = Math.abs(cand.ts - want.ts);
+      if (delta <= MID_TS_TOLERANCE_MS && delta < bestDelta) { best = el; bestDelta = delta; }
+    }
+    // 身份面在场 ⇒ 无论命中与否都不再退到文本扫描（「同文案不同角色/不同轮」会把
+    // 命中带到隔壁行，正是二审的错行现象）。
+    return /** @type {HTMLElement|null} */ (best);
+  }
+  return rowByLegacyAnchorFiltered(locator);
+}
+
+/**
+ * 身份缺席时的文本兜底（**只在命中没有 `mid` 时**才会走到——老索引行/老客户端）。
+ *
+ * 顺序：① 时间戳精确命中（最强锚，且按角色过滤）→ ② 只扫**没有 `data-mid` 的旧行**
+ * 的正文片段 → ③ 角色过滤后扫全部行。带 `data-mid` 的行优先让身份腿处理，这里只是
+ * 兜底，不抢它的活。
+ */
+function rowByLegacyAnchorFiltered(locator) {
+  const chat = primaryChatEl();
+  if (!chat) return null;
+  const wantUser = locator?.role === 'user' || locator?.kind === 'user';
+  const wantAi = locator?.role === 'assistant' || locator?.kind === 'ai';
+  const roleOk = (el) => {
+    if (!wantUser && !wantAi) return true;
+    const isUser = el.classList.contains('user');
+    return wantUser ? isUser : !isUser;
+  };
+  if (locator?.ts) {
+    const badge = chat.querySelector(`[data-ts="${locator.ts}"]`);
+    const row = badge?.closest('.row, .tool-card');
+    if (row && roleOk(row)) return /** @type {HTMLElement} */ (row);
+  }
+  const snippet = stripForMatch(locator?.textPrefix || '').slice(0, 40);
+  if (snippet.length >= 4) {
+    for (const el of chat.querySelectorAll('.row:not([data-mid]), .tool-card:not([data-mid])')) {
+      if (roleOk(el) && stripForMatch(el.textContent).includes(snippet)) return /** @type {HTMLElement} */ (el);
+    }
+    for (const el of chat.querySelectorAll('.row, .tool-card')) {
+      if (roleOk(el) && stripForMatch(el.textContent).includes(snippet)) return /** @type {HTMLElement} */ (el);
+    }
+  }
+  return null;
+}
+
+/**
  * 旧兼容面：文本片段/时间戳扫描（`data-mid` 打标缺席的老行、会话窗 DOM、tool 卡）。
  * @param {any} res
  * @returns {HTMLElement|null}
@@ -3751,8 +3821,9 @@ export async function revealLocator(locator, opts = {}) {
     sessionId: sid, kind: locator.role === 'user' ? 'user' : 'ai',
     text: locator.textPrefix || '', ts: locator.ts || 0, mid: locator.messageId || '',
   };
-  const hitInDom = () =>
-    /** @type {HTMLElement|null} */ (rowByMid(locator.messageId) || rowByLegacyAnchor(probe));
+  // 首屏内命中：按身份取行（精确 mid → 同角色+同指纹+容差取最近）。**不得**直接退到
+  // 文本扫描取首条——那会把命中带到更早的同文案行（二审阻塞项）。
+  const hitInDom = () => rowByIdentity(locator);
 
   // 1. 已在当前 DOM（同会话、行已载入）：零请求直查身份面。
   // 2. 跨会话：**切会话必须排在定位之前**。切换前发的定位帧回来时 `main.js` 因
@@ -3783,11 +3854,9 @@ export async function revealLocator(locator, opts = {}) {
   // 4. 服务端说找到了：按**回放面身份**直查（服务端回传的 canonical mid 才是 DOM
   //    上的那一份——入参 mid 可能差几毫秒）。
   const canonical = anchor.mid || locator.messageId;
-  const landed = await waitUntil(
-    () => !!(rowByMid(canonical) || rowByMid(locator.messageId) || rowByLegacyAnchor(probe)),
-    SWITCH_BUDGET_MS
-  );
-  const row = landed ? (rowByMid(canonical) || rowByMid(locator.messageId) || rowByLegacyAnchor(probe)) : null;
+  const findLanded = () => rowByMid(canonical) || rowByIdentity({ ...locator, messageId: canonical }) || null;
+  const landed = await waitUntil(() => !!findLanded(), SWITCH_BUDGET_MS);
+  const row = landed ? findLanded() : null;
   if (row) { flashRow(row, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
 
   // 5. 服务端找到了、但当前窗口没这行（深历史）：交既有分页腿翻页找人。
@@ -3882,21 +3951,29 @@ export async function revealSessionMessage({
  * @param {HTMLElement} el
  * @param {string} [matchedSnippet]
  */
-/** 行是否**完整**落在容器可视区内（留 2px 边，避免贴边被裁一行）。 */
-function rowFullyVisible(scroller, row) {
+/** 行是否**完整**落在容器可视区内（留 2px 边，避免贴边被裁一行）。
+ *  行比容器还高时「完整落在」永不成立 ⇒ 判据降级为「行顶可见、且底下还有可读内容」
+ *  （否则守护会每帧把行顶拉回容器顶，用户在 1.2s 内滚不动——二审建议项）。 */
+function rowVisibleEnough(scroller, row) {
   if (!row || !row.isConnected) return false;
   const sr = scroller.getBoundingClientRect();
   const rr = row.getBoundingClientRect();
-  return rr.height > 0 && rr.top >= sr.top + 2 && rr.bottom <= sr.bottom - 2;
+  if (rr.height <= 0) return false;
+  if (rr.height > sr.height - 4) return rr.top >= sr.top - 0.5 && rr.top <= sr.bottom - 24;
+  return rr.top >= sr.top + 2 && rr.bottom <= sr.bottom - 2;
 }
 
-/** 瞬时把行居中到容器可视区，返回落地 scrollTop（供回位胶囊判到位）。 */
+/** 把行对齐到容器可视区，返回落地 scrollTop（供回位胶囊判到位）。
+ *  超高行对齐**行顶**（居中会让行首被切掉）。 */
 function centerRowInScroller(scroller, row) {
   const fr = scroller.getBoundingClientRect();
   const nr = row.getBoundingClientRect();
   const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-  const top = Math.max(0, Math.min(max,
-    scroller.scrollTop + (nr.top - fr.top) - Math.max(0, (scroller.clientHeight - nr.height) / 2)));
+  const tall = nr.height > fr.height - 4;
+  const delta = tall
+    ? (nr.top - fr.top)
+    : (nr.top - fr.top) - Math.max(0, (scroller.clientHeight - nr.height) / 2);
+  const top = Math.max(0, Math.min(max, scroller.scrollTop + delta));
   scroller.scrollTop = top;
   return top;
 }
@@ -3905,23 +3982,34 @@ function centerRowInScroller(scroller, row) {
  * 落点守护（批1 复审打回项 2026-12-12）：显式跳转落地后，前置补页仍可能分块挂载，
  * 每一块都可能按「锚点还原」再改一次 scrollTop。行只要离开可视区就瞬时对齐回来，
  * 有界（1.2s）收手，不长期劫持用户的滚动。
+ *
+ * 二审补充（2026-12-12）：**用户一动就收手**（wheel / touchmove / pointerdown /
+ * keydown 任一，捕获阶段监听）——否则超高行会让守护把行顶反复拉回，用户滚不动。
  * @param {HTMLElement} scroller 聊天滚动容器
  * @param {HTMLElement} row 目标行
  */
 function holdRowInView(scroller, row) {
   const startedAt = performance.now();
   let stableFrames = 0;
+  let stopped = false;
+  const events = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+  const onUserInput = () => { stopped = true; };
+  const release = () => {
+    for (const type of events) window.removeEventListener(type, onUserInput, true);
+  };
+  for (const type of events) window.addEventListener(type, onUserInput, { capture: true, passive: true });
   const step = () => {
-    if (!row.isConnected) return;
-    if (rowFullyVisible(scroller, row)) stableFrames += 1;
+    if (stopped || !row.isConnected) { release(); return; }
+    if (rowVisibleEnough(scroller, row)) stableFrames += 1;
     else {
       stableFrames = 0;
       armReturnPill(centerRowInScroller(scroller, row));
     }
     const elapsed = performance.now() - startedAt;
-    // 连续 8 帧在可视区内（≈130ms）且已过 400ms ⇒ 认为落点稳了，收手。
-    if (stableFrames >= 8 && elapsed > 400) return;
+    // 连续 8 帧满足（≈130ms）且已过 400ms ⇒ 认为落点稳了，收手。
+    if (stableFrames >= 8 && elapsed > 400) { release(); return; }
     if (elapsed < 1200) requestAnimationFrame(step);
+    else release();
   };
   requestAnimationFrame(step);
 }

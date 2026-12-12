@@ -22,6 +22,16 @@
 export const MID_ROLES = Object.freeze(['user', 'assistant']);
 export const MID_MAX_LENGTH = 96;
 
+/**
+ * 身份容差上限（毫秒）——与 Scala `nebflow` 侧 `SessionStore.MidTsToleranceMs` 同值。
+ *
+ * LLM 侧落戳（索引行）与 UI 侧落戳（`.ui.json` 行）不同源，实测会差 1–5ms，逐字节
+ * `mid` 在这种差下必然失配；「同角色 + 同指纹 + |Δts| ≤ 本值取最近」才是同一行的
+ * 可信证据。上限必须**有界**（同文案可能跨轮重复），也不得在调用处散写字面量——
+ * 前端一切身份容差判定都从这里取。
+ */
+export const MID_TS_TOLERANCE_MS = 2000;
+
 const FNV_OFFSET_BASIS = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
 const MASK64 = 0xffffffffffffffffn;

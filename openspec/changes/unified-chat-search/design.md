@@ -160,6 +160,22 @@
 1.8s 自动摘除，用类做 1.5s 复检会自欺）。mock 也改真语义：`currentOffset` 在场且命中在窗口之前 ⇒
 `replace=false`；不这么改，前置补页这条路径在任何用例里都跑不到。
 
+### 二审打回：首屏内的身份解析（2026-12-12 第三轮）
+
+`revealLocator` 之前在「行已在 DOM」时用 `rowByMid(mid) || rowByLegacyAnchor(text)`——第一条
+失配（LLM 侧与 UI 侧落戳差 1–5ms 是常态）就直接退到**文本扫描取首条**，于是更早的同文案行
+（甚至另一角色的同文案行）被当成命中：探针实测 51ms、零请求、高亮第 393 条而目标在第 395 条。
+
+修法把这条捷径换成与定位腿**同序**的判定：逐字节 `mid` → 同角色+同指纹+|Δts| ≤
+`MID_TS_TOLERANCE_MS` 取最近 → 指纹不等就返回 null（交给定位腿/就地摊开，与 CS-SCN-007
+一致）。文本扫描降级为「命中没有身份」或「行没有 `data-mid`」的兜底，并按角色过滤。
+容差上限是 `web/js/messageIdentity.js` 的具名常量（与 Scala `MidTsToleranceMs` 同值 2000），
+`chatSearch.js` 里不再出现字面量。快速路径保持**零请求**：容差腿只在精确 mid 未命中时走。
+
+落点守护同时按建议修了两处：遇到用户输入（wheel/touchmove/pointerdown/keydown）立刻收手；
+行比容器高时以「行顶可见」为满足条件并对齐行顶（此前 `rowFullyVisible` 永不成立，守护会把
+行顶每帧拉回容器顶，用户约 1.2s 内滚不动）。
+
 ### 顺带修掉的既有夹具腐化（与本批无关但挡门禁）
 
 `tests/search-full-paging.spec.mjs` 的 8 条腿在 base 上同样红，原因是三处**有日期的**契约变更没跟上：

@@ -239,6 +239,37 @@
           "name": "the reading-position guard never rewrites scrollTop after the click"
         }
       ]
+    },
+    {
+      "requirement": "CS-REQ-008",
+      "scenario": "CS-SCN-012",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js",
+        "src/main/resources/web/js/messageIdentity.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the highlighted row is the TARGET row, not the earlier same-text row"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the in-window fast path stays request-free (no locate round trip)"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-009",
+      "scenario": "CS-SCN-013",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the landing guard yields to the first user scroll (no 1.2s scroll lock)"
+        }
+      ]
     }
   ]
 }

@@ -26,7 +26,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { midOfMessage, parseMid } from '../src/main/resources/web/js/messageIdentity.js';
+import { messageMid, midOfMessage, parseMid } from '../src/main/resources/web/js/messageIdentity.js';
 import {
   answerLocateAnchor, waitFlashVisible, flashStillVisible, MAX_HISTORY_PAGE,
 } from './_chat-search-anchor-fixture.mjs';
@@ -51,6 +51,18 @@ const T0 = 1_764_500_000_000;
 const NEEDLE = 'xsession-needle';
 const TARGET_ORD = 25;
 const TARGET_TEXT = `目标消息 #${TARGET_ORD} ${NEEDLE}\n第二行：目标在首屏 50 条之外（前置补页后方可到达）`;
+
+// ── 首屏内命中（二审阻塞项：mid 毫秒偏差 + 更早的同文案行 ⇒ 高亮错行）──
+// 400 行、首屏 = 350..399（命中与重复行都在已加载窗口里），刻意不出网：
+// 修好后应当**零定位请求**、按身份容差直查命中目标行。
+const INWIN_TOTAL = 400;
+const INWIN_TARGET = 395;
+const DUP_TEXT = '重复文案 dup-needle：这条正文在窗口里出现了两次，逐字节相同。';
+const INWIN_SCENARIOS = Object.freeze([
+  { kind: 'inwin-dupe-same', hitSid: 's1', activeId: 's1', skewMs: 3, dupOrd: 393, dupRole: 'ai' },
+  { kind: 'inwin-dupe-cross', hitSid: 's2', activeId: 's1', skewMs: 3, dupOrd: 393, dupRole: 'ai' },
+  { kind: 'inwin-role', hitSid: 's1', activeId: 's1', skewMs: 5, dupOrd: 380, dupRole: 'user' },
+]);
 
 let failures = 0;
 function ok(name, cond, extra = '') {
@@ -81,7 +93,7 @@ async function bootBrowser() {
 }
 
 /** 一个场景 = 一次独立浏览器上下文；`kind` 决定活动会话与是否跨会话。 */
-async function runCase(browser, kind) {
+async function runCase(browser, kind, opts = {}) {
   const sessions = [
     { id: 's1', name: 'Active Session', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 300_000 },
     { id: 's2', name: 'Target Session', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 200 * 60_000 },
@@ -216,10 +228,27 @@ async function runCase(browser, kind) {
       guardWritesAfterNavigation: from.filter((e) => e.where.includes('ResizeObserver')).length,
     };
   });
-  const after = hit.elapsed !== null
+  // 落点守护必须**用户一动就收手**（二审建议项）：落地后立刻发一次 wheel 并把
+  // scrollTop 推走 60px；若守护还攥着，它会把视口拉回居中位（≈落地位）。
+  // 这一项与「1.5s 后仍在视口」互斥（用户接手后，后续分块增长会正常顶动内容），
+  // 所以放在**独立场景**里跑：`[cross+wheel]`。
+  let wheelKept = null;
+  if (opts.wheel && hit.elapsed !== null) {
+    const baseTop = hit.metrics?.container?.scrollTop || 0;
+    await page.evaluate((top) => {
+      const chat = /** @type {HTMLElement|null} */ (document.getElementById('chat'));
+      if (!chat) return;
+      chat.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true }));
+      chat.scrollTop = top + 60;
+    }, baseTop);
+    await new Promise((r) => setTimeout(r, 250));
+    const nowTop = await page.evaluate(() => Math.round(document.getElementById('chat')?.scrollTop || 0));
+    wheelKept = { baseTop, nowTop, kept: nowTop >= baseTop + 40 };
+  }
+  const after = (hit.elapsed !== null && !opts.wheel)
     ? await flashStillVisible(page, { rowKey: hit.metrics?.rowKey || '', waitMs: 1500 })
     : null;
-  const shot = join(SHOT_DIR, `${SHOT_PREFIX}-${kind}-${HEADED ? 'headed' : 'headless'}-after1.5s.png`);
+  const shot = join(SHOT_DIR, `${SHOT_PREFIX}-${kind}${opts.wheel ? '-wheel' : ''}-${HEADED ? 'headed' : 'headless'}-after1.5s.png`);
   // 复拍前把高亮类补回去（只影响取景，不改任何语义——类本就是 1.8s 的一次性提示）。
   await page.evaluate((key) => {
     const el = key ? document.querySelector(`[data-mid="${key}"]`) : null;
@@ -250,19 +279,164 @@ async function runCase(browser, kind) {
   ok(`[${kind}] the highlighted row is fully inside the chat viewport`,
     hit.elapsed !== null && hit.metrics?.inside === true,
     `elapsed=${hit.elapsed}ms metrics=${JSON.stringify(hit.metrics)}`);
-  ok(`[${kind}] the highlighted row is still inside the chat viewport after 1.5s`,
-    !!after && after.inside === true,
-    `after=${JSON.stringify(after)}`);
+  if (!opts.wheel) {
+    ok(`[${kind}] the highlighted row is still inside the chat viewport after 1.5s`,
+      !!after && after.inside === true,
+      `after=${JSON.stringify(after)}`);
+  }
   ok(`[${kind}] click to visible highlight stays under ${HIGHLIGHT_LIMIT_MS}ms`,
     hit.elapsed !== null && hit.elapsed < HIGHLIGHT_LIMIT_MS,
     `elapsed=${hit.elapsed}ms (t0=${t0})`);
   ok(`[${kind}] the reading-position guard never rewrites scrollTop after the click`,
     trace.guardWritesAfterNavigation === 0,
     `guardWritesAfterNavigation=${trace.guardWritesAfterNavigation} trace=${JSON.stringify(trace.entries)}`);
+  if (wheelKept) {
+    ok(`[${kind}+wheel] the landing guard yields to the first user scroll (no 1.2s scroll lock)`,
+      wheelKept.kept === true, `wheel=${JSON.stringify(wheelKept)}`);
+  }
   ok(`[${kind}] no failure notice and no archived expansion`,
     !notices.some((x) => x.includes('未能在会话中定位该消息')) && !archived,
     `notices=${JSON.stringify(notices)} archived=${archived}`);
 
+  await context.close();
+}
+
+/**
+ * 首屏内命中（二审阻塞项）：命中行**已在已加载窗口里**，`mid` 只有毫秒偏差，窗口里
+ * 还有更早的同文案行（同角色 / 不同角色两种）。修复前 `hitInDom()` 直接退到文本扫描
+ * 取首条 ⇒ 高亮更早的那条、零请求；修复后必须按「同角色 + 同指纹 + |Δts| ≤ 2000ms
+ * 取最近」命中目标行，且**依旧零定位请求**（快路径不得因修复变慢）。
+ */
+async function runInWindowCase(browser, sc) {
+  const { kind, hitSid, activeId, skewMs, dupOrd, dupRole } = sc;
+  const sessions = [
+    { id: 's1', name: 'Session One', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 400 * 60_000 },
+    { id: 's2', name: 'Session Two', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 400 * 60_000 },
+  ];
+  const make = () => Array.from({ length: INWIN_TOTAL }, (_, i) => {
+    if (i === INWIN_TARGET) return { type: 'ai', text: DUP_TEXT, timestamp: T0 + i * 60_000 };
+    if (i === dupOrd) return { type: dupRole, text: DUP_TEXT, timestamp: T0 + i * 60_000 };
+    return { type: i % 2 === 0 ? 'user' : 'ai', text: `msg #${i} filler text`, timestamp: T0 + i * 60_000 };
+  });
+  const datasets = { s1: make(), s2: make() };
+  const target = datasets[hitSid][INWIN_TARGET];
+  const targetMid = midOfMessage(target);
+  const skewMid = messageMid({
+    ts: target.timestamp - skewMs, role: 'assistant', text: target.text,
+  });
+  const dupMid = midOfMessage(datasets[hitSid][dupOrd]);
+  const frames = [];
+  const answers = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    localStorage.setItem('nebflow_token', 'e2e-token');
+    localStorage.setItem('nebflow_locale', 'zh-CN');
+    localStorage.setItem('stand_input_history', '[]');
+    localStorage.setItem('stand_sw', '0');
+    if (navigator.serviceWorker) {
+      Object.defineProperty(navigator.serviceWorker, 'register', { value: () => Promise.resolve(), configurable: true });
+    }
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const p = decodeURIComponent(url.pathname);
+    if (p.startsWith('/api/')) {
+      if (p === '/api/sessions') {
+        return route.fulfill({ status: 200, contentType: 'application/json',
+          body: JSON.stringify({ sessions, activeId }) });
+      }
+      if (p === '/api/search/chat') {
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { ETag: `"iw-${kind}"` },
+          body: JSON.stringify({
+            hits: [{ sid: hitSid, ord: INWIN_TARGET, kind: 'message', ts: target.timestamp - skewMs,
+              snippet: DUP_TEXT, stableId: 'd'.repeat(64),
+              extra: { role: 'ai', mid: skewMid, full: DUP_TEXT } }],
+            total: 1, degraded: false, indexGeneration: 'gen-iw', nextCursor: null,
+          }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    }
+    const rel = p === '/' ? '/index.html' : p;
+    const file = normalize(join(WEB, rel));
+    if (!file.startsWith(WEB)) return route.fulfill({ status: 403, body: 'forbidden' });
+    const served = (rel === '/js/chatSearch.js' && CHATSEARCH_JS) ? CHATSEARCH_JS : file;
+    try {
+      return route.fulfill({
+        status: 200,
+        contentType: MIME[extname(served)] || 'application/octet-stream',
+        body: readFileSync(served),
+      });
+    } catch {
+      return route.fulfill({ status: 404, body: 'not found' });
+    }
+  });
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const cfg = () => ws.send(JSON.stringify({
+      type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {},
+    }));
+    const ss = () => ws.send(JSON.stringify({ type: 'sessionList', sessions, folders: [], activeId }));
+    cfg(); ss();
+    ws.onMessage((raw) => {
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return; }
+      if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
+      if (msg.type === 'getConfig') { cfg(); return; }
+      if (msg.type === 'getSessions' || msg.type === 'listSessions') { ss(); return; }
+      if (msg.type === 'getHistory') { serveHistory(ws, msg, datasets[msg.sessionId] || datasets[activeId]); return; }
+      frames.push({ type: msg.type, sessionId: msg.sessionId || '', mid: msg.mid || '' });
+      if (msg.type === 'locateHistoryAnchor') {
+        const { frame, mode } = answerLocateAnchor(msg, datasets[msg.sessionId] || datasets[activeId],
+          { parseMid, midOfMessage });
+        answers.push({ mode, index: frame.index, mid: frame.mid || '' });
+        ws.send(JSON.stringify(frame));
+      }
+    });
+  });
+  await page.goto('http://stand-fixture.test/');
+  await page.waitForSelector('#chat .row', { timeout: 20000 });
+  await page.waitForFunction(
+    (mid) => !!document.querySelector(`[data-mid="${mid}"]`),
+    targetMid, { timeout: 15000 }
+  );
+  await page.click('#search-btn');
+  await page.fill('#search-keyword', 'dup-needle');
+  await page.click('#search-go');
+  await page.waitForSelector('.search-result', { timeout: 5000 });
+
+  frames.length = 0;
+  const t0 = Date.now();
+  await page.click('.search-result');
+  const hit = await waitFlashVisible(page, 6000);
+  const shotLanded = join(SHOT_DIR, `${SHOT_PREFIX}-${kind}-landed.png`);
+  await new Promise((r) => setTimeout(r, 150));
+  await page.screenshot({ path: shotLanded });
+  const after = hit.elapsed !== null
+    ? await flashStillVisible(page, { rowKey: hit.metrics?.rowKey || '', waitMs: 1500 })
+    : null;
+  const notices = await page.evaluate(() => [...document.querySelectorAll('.nebflow-toast, .cnx-pill')]
+    .map((el) => (el.textContent || '').trim()));
+  const locateFrames = frames.filter((f) => f.type === 'locateHistoryAnchor');
+  const flashedMid = hit.metrics?.rowKey || '';
+  console.log(`# in-window case=${kind} shot=${shotLanded}`);
+  console.log(`INWIN_${kind}=${JSON.stringify({
+    flashedMid, targetMid, dupMid, elapsed: hit.elapsed, frames: locateFrames,
+    answers, inside: hit.metrics?.inside === true, afterInside: after?.inside === true, notices,
+  })}`);
+
+  ok(`[${kind}] the highlighted row is the TARGET row, not the earlier same-text row`,
+    flashedMid === targetMid,
+    `flashed=${flashedMid} target=${targetMid} dup=${dupMid} elapsed=${hit.elapsed}ms`);
+  ok(`[${kind}] the in-window fast path stays request-free (no locate round trip)`,
+    locateFrames.length === 0, `frames=${JSON.stringify(locateFrames)} answers=${JSON.stringify(answers)}`);
+  ok(`[${kind}] the target row is fully inside the chat viewport`,
+    hit.metrics?.inside === true, `metrics=${JSON.stringify(hit.metrics)}`);
+  ok(`[${kind}] the target row is still inside the chat viewport after 1.5s`,
+    after?.inside === true, `after=${JSON.stringify(after)}`);
+  ok(`[${kind}] no failure notice and total time under the 3s budget`,
+    !notices.some((x) => x.includes('未能在会话中定位该消息'))
+      && hit.elapsed !== null && hit.elapsed < HIGHLIGHT_LIMIT_MS,
+    `notices=${JSON.stringify(notices)} elapsed=${hit.elapsed}ms (t0=${t0})`);
   await context.close();
 }
 
@@ -272,12 +446,14 @@ async function run() {
   console.log(`# XS_HEADED=${HEADED ? 1 : 0} XS_CHATSEARCH_JS=${CHATSEARCH_JS || '(working tree)'} XS_SHOT_DIR=${SHOT_DIR}`);
   await runCase(browser, 'cross');
   await runCase(browser, 'same');
+  await runCase(browser, 'cross', { wheel: true });
+  for (const sc of INWIN_SCENARIOS) await runInWindowCase(browser, sc);
   await browser.close();
   if (failures) {
-    console.log(`\n${failures} deep-history visibility check(s) FAILED`);
+    console.log(`\n${failures} chat-search jump check(s) FAILED`);
     process.exit(1);
   }
-  console.log('\nAll deep-history visibility checks passed');
+  console.log('\nAll chat-search jump checks passed');
 }
 
 run().catch((e) => { console.error(e); process.exit(1); });
