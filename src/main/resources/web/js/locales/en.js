@@ -2333,6 +2333,13 @@ export default {
   'bgagent.detail.plugins': 'Plugins',
   'bgagent.detail.noWorktree': 'In place (no worktree)',
   'bgagent.historyLoadFailed': 'Load failed · Tap to retry',
+  // #4703 (author ruling 2026-12-12 "changes while running are allowed, take
+  // effect next turn"): running-session note in the bottom-bar menus + readable
+  // labels for the ⤢ expand button (both keys were missing, so the tooltip
+  // echoed the raw key).
+  'bgagent.appliesNextTurn': 'Applies next turn',
+  'bgagent.expand': 'Expand',
+  'bgagent.restore': 'Restore',
   // 后台智能体对话窗口「信息头」批（2026-12-05）：缺字段一律 "Not provided"——不猜、
   // 不留空（与 zh-CN 逐键对位）。
   'aih.aria': 'Session info header',

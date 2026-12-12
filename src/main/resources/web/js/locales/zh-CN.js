@@ -2276,6 +2276,11 @@ export default {
   'bgagent.detail.plugins': '插件',
   'bgagent.detail.noWorktree': '就地（未分配工作树）',
   'bgagent.historyLoadFailed': '加载失败 · 点击重试',
+  // #4703（2026-12-12 作者裁定「运行中也允许改，下一轮生效」）：底栏思考/模型
+  // 下拉的运行中副注 + 头部 ⤢ 展开钮的可读标签（此前两键缺位，标题直接回显键名）。
+  'bgagent.appliesNextTurn': '下一轮生效',
+  'bgagent.expand': '展开',
+  'bgagent.restore': '还原',
   // 后台智能体对话窗口「信息头」批（2026-12-05 作者令「智能体对话窗口，也缺少了比如
   // 说插件，任务，等细节」）。词面纪律：缺字段一律「未提供」——不猜、不留空。
   'aih.aria': '会话信息头',

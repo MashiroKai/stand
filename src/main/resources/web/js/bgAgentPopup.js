@@ -247,7 +247,14 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   transition: width var(--ds-dur-panel, 220ms) var(--ds-ease-std, cubic-bezier(0.2, 0.8, 0.2, 1)),
               height var(--ds-dur-panel, 220ms) var(--ds-ease-std, cubic-bezier(0.2, 0.8, 0.2, 1));
 }
-.bgagent-overlay .flow-agent-modal.is-expanded {
+/* #4703 修复批（作者令 2026-12-12「⤢ 存在同权重双写竞争隐患」）：原选择器
+   「.bgagent-overlay .flow-agent-modal.is-expanded」（0,3,0）与 flowAgentPopup 的
+   「.flow-agent-overlay.fullscreen .flow-agent-modal」（width:90%/max-width:720px/
+   height:80vh/max-height:85vh）**权重完全相等**，两个弹窗模块同载、样式按注入
+   顺序决定谁赢 ⇒ 展开钮是否真的放大取决于模块加载先后（随机态）。加 html
+   元素前缀把本规则抬到 (0,3,1)，顺序无关地压过共享层规则；新值一并覆盖
+   max-width/max-height 两项，收口只在声明面上做（不改 flowAgentPopup）。 */
+html .bgagent-overlay .flow-agent-modal.is-expanded {
   width: calc(100vw - 32px);
   height: calc(100vh - 32px);
   max-width: none;
@@ -428,6 +435,31 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 .bgagent-bottom-pill .bgagent-think-chip[aria-expanded="true"],
 .bgagent-bottom-pill .bgagent-model-chip[aria-expanded="true"] {
   background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
+}
+/* ── #4703 修复批（作者令 2026-12-12「思考/模型点击看似无反应」）──────────
+   真缺陷：两个下拉挂 body、复用全局 .composer-model-menu（css/input.css
+   层带单源 z-index: 262），而本弹窗浮层
+   「.bgagent-overlay.flow-agent-overlay.fullscreen」 = z-index: 1000 且是不透明
+   实底 modal ⇒ 菜单其实已经渲染并定位正确，却整块被弹窗压在底下：看不见，
+   也点不到（elementFromPoint 命中 .flow-agent-modal）。
+   修法：**只在本模块作用域**给这两个菜单 id 抬到浮层之上；全局单源
+   .composer-model-menu（262）一字不动 —— 层带台账不因本弹窗改口。 */
+#bgagent-think-menu,
+#bgagent-model-menu {
+  z-index: 1001;
+}
+/* 运行中改选口径（作者裁定 2026-12-12 23:53「运行中也允许改，下一轮生效」）：
+   菜单顶部一行副注，把生效时机写明，点击选项既不被它挡也不被它选中
+   （非 button ⇒ 菜单 click 分支的 closest('button') 取不到行）。 */
+#bgagent-think-menu .bgagent-menu-note,
+#bgagent-model-menu .bgagent-menu-note {
+  padding: var(--ds-space-half) var(--ds-space-2) var(--ds-space-1);
+  margin-bottom: var(--ds-space-half);
+  border-bottom: var(--ds-border-width) solid var(--ds-border-hairline);
+  color: var(--ds-text-dim);
+  font-size: var(--ds-fs-hint);
+  line-height: var(--ds-lh-body);
+  pointer-events: none;
 }
 body.mobile-layer .bgagent-overlay .bgagent-bottom-bar {
   gap: 8px;
@@ -2102,6 +2134,28 @@ function makeCapsuleMenuRow({ text, sub = '', current = false, ref = '' }) {
   return row;
 }
 
+// 运行中改选口径（作者裁定 2026-12-12 23:53「运行中也允许改，下一轮生效」）：
+// 弹窗底栏的思考/模型是**会话级改写**，对已在跑的轮次不回溯，只对下一轮生效。
+// 终态（done/failed/stopped）的会话没有「下一轮」可言，副注不挂——避免把一句
+// 永远兑现不了的承诺印在已结束的对话上。
+const BG_TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped']);
+
+function bgSessionAwaitsNextTurn(sessionId) {
+  const sid = sessionId || currentStepId;
+  const entry = sid ? stepViews.get(sid) : null;
+  return !BG_TERMINAL_STATUSES.has(String(entry?.meta?.status || ''));
+}
+
+/** 菜单顶部「下一轮生效」副注（非 button ⇒ 既不被选中也不挡选项命中）。 */
+function prependNextTurnNote(menuEl, sessionId) {
+  if (!menuEl || !bgSessionAwaitsNextTurn(sessionId)) return;
+  const note = document.createElement('div');
+  note.className = 'bgagent-menu-note';
+  note.setAttribute('role', 'note');
+  note.textContent = t('bgagent.appliesNextTurn');
+  menuEl.prepend(note);
+}
+
 function renderBgThinkChip(sessionId) {
   const chip = popupOverlay?.querySelector('#bgagent-think-chip');
   if (!chip) return;
@@ -2122,6 +2176,7 @@ function renderBgThinkMenu(sessionId) {
   if (!bgThinkMenuEl) return;
   const snap = bgThinkSnapshot(sessionId);
   bgThinkMenuEl.textContent = '';
+  prependNextTurnNote(bgThinkMenuEl, sessionId);
   for (const effort of EFFORT_OPTIONS) {
     const label = effort === 'off' ? t('settings.thinkingEffort.off') : t('composer.think.level.' + effort);
     const row = makeCapsuleMenuRow({ ref: effort, text: label, current: snap.effort === effort });
@@ -2138,6 +2193,7 @@ function renderBgModelMenu(sessionId) {
   const refs = (state.allModelRefs || []).slice();
   if (currentRef && !refs.includes(currentRef)) refs.unshift(currentRef);
   bgModelMenuEl.textContent = '';
+  prependNextTurnNote(bgModelMenuEl, sessionId);
   if (bgModelMenuLevel === 'models') {
     const back = document.createElement('button');
     back.type = 'button';
