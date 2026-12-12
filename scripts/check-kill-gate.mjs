@@ -14,6 +14,17 @@
 //      必须是 `Cause.<成员>` 形态（字符串字面量/其它类型即红）。
 //   V7 票据签发单点：`KillPermit.judge(` 只准在 KillGate.scala；`PermitImpl(`（私有构造器）只准
 //      在 KillPermit.scala——包外 `new Permit` 编译不过之外，再挡一层「核心直接伪造判官票」。
+//   V8 检测器过渡票**处数棘轮**（验收意见 C1，2026-12-12）：`detectorKill(` 的签发点逐文件登记
+//      处数，实际处数不得超过登记值（只减不增；减少必须同步改清单，倒计时在 diff 里可见）。
+//      —— 补死旁路探针③：已在册文件里新加一条杀腿并自签检测器票，处数超登记 ⇒ 红。
+//   V9 `human` 票签发点棘轮（验收意见 C2）：同上，`human(` 只准出现在用户直接操作的入口文件，
+//      处数只减不增。—— 补死旁路探针②：检测器文件里签 `human(...)` ⇒ 该文件未登记 ⇒ 红。
+//   V10 killgate 导入棘轮（验收意见 C3）：`import` 行凡涉及 `killgate` 的只准出现在册文件，且
+//      导入名必须在册；包外文件一律写全限定名。—— 补死旁路探针①：`import …KillPermit.judge`
+//      后直接调 `judge(...)`（文本扫描只认 `KillPermit.judge(`）⇒ 导入行未登记 ⇒ 红。
+//   V11 `failNode` 无票调用点**封闭清单**（验收意见 C4）：不带 `permit` 的 `failNode(` 调用必须
+//      逐条在册（文件 + 所在函数 + 非杀理由），新增即红；清单里有、代码里没有 ⇒ 也红（清单必须
+//      与代码逐条对齐）。—— 补死旁路探针④：经 `failNode` 新加一条不带票的杀腿。
 //
 // 为什么是源码扫描而不是纯类型检查：编译器能保证「有票」，保证不了「票是哪一种、谁发的」；
 // 本仓先例 = scripts/check-permission-gate.mjs / check-subagent-primitive-visibility.mjs。
@@ -357,6 +368,187 @@ const implsOutside = files.filter((f) => /PermitImpl\(/.test(f.text) && f.rel !=
 if (implsOutside.length > 0)
   bad(`V7 permit constructors are only mintable in ${json.permitSourceFile}; also seen in: ${implsOutside.join(', ')}`);
 else ok('V7 permit minting is confined to the single source file (judge() only in KillGate.scala)');
+
+// ── V8/V9 签票处数棘轮（检测器过渡票 + human 票）──
+// 处数口径：文件中 `detectorKill(` / `human(` 的出现次数（剥注释与字符串后），逐文件与清单
+// 登记值比较。只准减少：减少时同步改清单，倒计时（32 → 0）才会在 diff 里可见。
+const partialTree = rootIdx >= 0;
+
+function countSignSites(text, matchRe) {
+  let n = 0;
+  matchRe.lastIndex = 0;
+  let m;
+  while ((m = matchRe.exec(text)) !== null) {
+    // 定义行（`def detectorKill(` / `def human(`）是签发口本身，不计入调用点。
+    if (/\bdef\s+[\w.]*$/.test(linePrefix(text, m.index))) continue;
+    n += 1;
+  }
+  return n;
+}
+
+function ratchet(kind, registry, matchRe, countdownTarget) {
+  const reg = new Map(registry.map((r) => [r.file, r]));
+  const actual = new Map();
+  for (const f of files) {
+    const n = countSignSites(f.text, matchRe);
+    if (n > 0) actual.set(f.rel, n);
+  }
+  let total = 0;
+  for (const [file, n] of actual) {
+    total += n;
+    const r = reg.get(file);
+    if (!r) {
+      bad(
+        `V${kind.id} ${file}: ${n} ${kind.label} sign site(s) but the file is not registered — ` +
+          `register it in openspec/kill-gate-primitives.json (${kind.key}) with a count and a reason`
+      );
+    } else if (n > r.count) {
+      bad(
+        `V${kind.id} ${file}: ${n} ${kind.label} sign site(s) exceed the registered ratchet ${r.count} — ` +
+          `the count may only go DOWN (a new kill leg must take a judge/human permit, not mint its own)`
+      );
+    }
+  }
+  for (const r of registry) {
+    if (!existsSync(join(root, r.file))) {
+      if (!partialTree) bad(`V${kind.id} registered ${kind.label} sign file is missing: ${r.file}`);
+      continue;
+    }
+    if (!actual.has(r.file))
+      bad(
+        `V${kind.id} ${r.file}: registered with ${r.count} ${kind.label} sign site(s) but none found — ` +
+          `lower the registered count (the ratified countdown must stay honest)`
+      );
+  }
+  ok(
+    `V${kind.id} ${kind.label} sign-site ratchet: ${total} actual / ` +
+      `${registry.reduce((a, r) => a + r.count, 0)} registered — countdown ${total} -> ${countdownTarget}`
+  );
+  return total;
+}
+
+const detectorTotal = ratchet(
+  { id: 8, key: 'detectorSignSites', label: 'detector' },
+  json.detectorSignSites || [],
+  /detectorKill\s*\(/g,
+  0
+);
+const humanTotal = ratchet(
+  { id: 9, key: 'humanSignSites', label: 'human' },
+  json.humanSignSites || [],
+  /KillPermit\.human\s*\(|(?<![A-Za-z0-9_.])human\s*\(/g,
+  0
+);
+
+// ── V10 killgate 导入棘轮（包外一律写全限定名）──
+const importRegistry = new Map((json.killgateImportFiles || []).map((r) => [r.file, r]));
+for (const f of files) {
+  const imports = f.text.match(/^[ \t]*import[^\n]*killgate[^\n]*$/gm) || [];
+  if (imports.length === 0) continue;
+  const r = importRegistry.get(f.rel);
+  if (!r) {
+    bad(
+      `V10 ${f.rel}: imports a killgate symbol (${imports.map((s) => s.trim()).join(' ; ')}) but the file is ` +
+        `not registered — either write the fully-qualified name, or register the file in ` +
+        `openspec/kill-gate-primitives.json (killgateImportFiles) with the imported names`
+    );
+    continue;
+  }
+  const allowed = new Set(r.names || []);
+  for (const line of imports) {
+    const m = /^[ \t]*import\s+(.+)$/.exec(line);
+    const spec = (m ? m[1] : '').trim();
+    const names = /[{}]/.test(spec)
+      ? spec
+          .replace(/^[^{]*\{/, '')
+          .replace(/\}.*$/, '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [spec.split('.').pop()];
+    for (const n of names) {
+      if (!allowed.has(n))
+        bad(
+          `V10 ${f.rel}: imports '${n}' from killgate but only ${JSON.stringify([...allowed])} is registered ` +
+            `for this file — widen the registration (and its reason) or use the qualified name`
+        );
+    }
+  }
+}
+// 别名导入的第二道闸：**导入了 killgate 的文件**里出现的裸 `judge(` 调用只准在判官签票文件
+// （防 `import …judge` 之后 `judge(...)` 绕过 V7 的文本指纹）。没导入 killgate 的文件里
+// `judge(` 是本地同名函数（`RuleJudgeLeg` 等处），不归本门禁管。
+for (const f of files) {
+  const imports = f.text.match(/^[ \t]*import[^\n]*killgate[^\n]*$/gm) || [];
+  if (imports.length === 0 || f.rel === judgeMint) continue;
+  let bare = 0;
+  const re = /(?<![A-Za-z0-9_.])judge\s*\(/g;
+  let m;
+  while ((m = re.exec(f.text)) !== null) {
+    if (/\bdef\s+[\w.]*$/.test(linePrefix(f.text, m.index))) continue;
+    bare += 1;
+  }
+  if (bare > 0)
+    bad(
+      `V10 ${f.rel}: imports killgate and calls bare judge(...) ${bare} time(s) — only ${judgeMint} may ` +
+        `call judge(); everywhere else the judge permit arrives through KillGate`
+    );
+}
+ok(
+  `V10 killgate imports confined to ${(json.killgateImportFiles || []).length} registered file(s) ` +
+    `(bare judge(...) only in the gate)`
+);
+
+// ── V11 failNode 无票调用点封闭清单 ──
+const enclosingDef = (src, idx) => {
+  const before = src.slice(0, idx);
+  const dm = [
+    ...before.matchAll(/\n[ \t]*(?:private(?:\[[\w]*\])?[ \t]+|protected[ \t]+)?def[ \t]+([A-Za-z_][\w]*)/g),
+  ];
+  return dm.length ? dm[dm.length - 1][1] : '?';
+};
+const failNodeRegistry = new Map((json.failNodeNoPermitSites || []).map((r) => [`${r.file}#${r.function}`, r]));
+const seenNoPermit = new Set();
+for (const f of files) {
+  let idx = 0;
+  for (;;) {
+    const at = f.text.indexOf('failNode(', idx);
+    if (at < 0) break;
+    idx = at + 1;
+    const before = f.text[at - 1];
+    if (before && /[A-Za-z0-9_]/.test(before)) continue;
+    const args = topLevelArgs(f.text, at + 'failNode'.length);
+    if (!args) {
+      bad(`V11 failNode: unbalanced parentheses at ${f.rel}:${at}`);
+      continue;
+    }
+    if (args.some((a) => /permit/.test(a))) continue;
+    const fn = enclosingDef(f.text, at);
+    const key = `${f.rel}#${fn}`;
+    seenNoPermit.add(key);
+    if (!failNodeRegistry.has(key))
+      bad(
+        `V11 ${f.rel}: failNode(...) inside '${fn}' carries no permit and is not on the closed list — ` +
+          `either thread the authorizing permit (permit = Some(p)) or register the call site in ` +
+          `openspec/kill-gate-primitives.json (failNodeNoPermitSites) with a non-kill reason`
+      );
+  }
+}
+for (const [key, r] of failNodeRegistry) {
+  if (!existsSync(join(root, r.file))) {
+    if (!partialTree) bad(`V11 registered no-permit failNode file is missing: ${r.file}`);
+    continue;
+  }
+  if (!seenNoPermit.has(key))
+    bad(
+      `V11 ${r.file}: registered no-permit failNode call in '${r.function}' but none found — ` +
+        `the closed list must match the code exactly (a permitting change must shrink this list)`
+    );
+}
+ok(
+  `V11 failNode no-permit call sites are a closed list of ${(json.failNodeNoPermitSites || []).length} ` +
+    `entr(ies) (all ${seenNoPermit.size} actual sites registered; any new one turns this red)`
+);
 
 // ── 报告 ──
 if (failures.length === 0) {

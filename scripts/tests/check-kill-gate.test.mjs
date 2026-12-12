@@ -138,6 +138,80 @@ object SomeNewThing {
   assert.match(r.stdout, /V7 .*KillPermit\.judge\(\.\.\.\) may only be called from/);
 });
 
+// ── 旁路探针四条（第一批验收意见 §二 表格里穿透门禁的四招；C1–C4 的补死断言）──
+test('bypass probe 1: alias-importing judge and calling judge(...) turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/agent/AliasedJudge.scala': `package nebflow.agent
+
+import nebflow.shared.killgate.KillPermit.judge
+
+object AliasedJudge {
+  def fake: nebflow.shared.killgate.KillPermit.Permit =
+    judge("v1", "s", nebflow.shared.killgate.KillPermit.Action.StopChild, "m", "r", 0L)
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V10 .*imports a killgate symbol/);
+});
+
+test('bypass probe 2: signing a human(...) permit inside a detector file turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': `package nebflow.core.processor
+
+object TaskStuckWatcher {
+  def fake: nebflow.shared.killgate.KillPermit.Permit =
+    nebflow.shared.killgate.KillPermit.human("fake-card", "nobody", "s", nebflow.shared.killgate.KillPermit.Action.StopChild, 0L)
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V9 .*TaskStuckWatcher\.scala: 1 human sign site\(s\) but the file is not registered/);
+});
+
+test('bypass probe 3: a registered file adding one more self-signed kill leg turns the gate red', (t) => {
+  const root = fixture(
+    t,
+    {
+      'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': `package nebflow.core.processor
+
+object TaskStuckWatcher {
+  def a: nebflow.shared.killgate.KillPermit.Permit =
+    nebflow.shared.killgate.KillPermit.detectorKill("s", nebflow.shared.killgate.KillPermit.Action.CancelSession, "spec")
+  def b: nebflow.shared.killgate.KillPermit.Permit =
+    nebflow.shared.killgate.KillPermit.detectorKill("s", nebflow.shared.killgate.KillPermit.Action.StopChild, "new leg")
+}
+`,
+    },
+    (m) => {
+      m.detectorSignSites = m.detectorSignSites.map((r) =>
+        r.file.endsWith('TaskStuckWatcher.scala') ? { ...r, count: 1 } : r
+      );
+      return m;
+    }
+  );
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V8 .*exceed the registered ratchet 1/);
+});
+
+test('bypass probe 4: a new failNode kill leg without a permit turns the gate red', (t) => {
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/project/NodeRecovery.scala': `package nebflow.core.project
+
+object NodeRecovery {
+  def brandNewKill(nodeId: String, err: String): cats.effect.IO[Unit] =
+    failNode(nodeId, err)
+}
+`,
+  });
+  const r = run(root);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /V11 .*NodeRecovery\.scala: failNode\(\.\.\.\) inside 'brandNewKill'/);
+});
+
 test('negative control: an action enum that drifted from the manifest turns the gate red', (t) => {
   const root = fixture(t, {}, (m) => {
     m.actions = [...m.actions, 'DroppedAction'];
