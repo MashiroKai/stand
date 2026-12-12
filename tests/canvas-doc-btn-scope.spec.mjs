@@ -95,6 +95,9 @@ function makePdfBytes(pages = 1) {
   return out;
 }
 const PDF_TEXT = makePdfBytes(1);
+/** 1×1 透明 PNG（32B）：非文档图片用例要有**真能解码**的字节，否则截图里是加载失败态，
+ *  不构成「该类型本就不支持」的干净证据。 */
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 
 /* ══ 静态服务 + 夹具腿（零后端）══════════════════════════════════════════ */
 const server = createServer((req, res) => {
@@ -254,7 +257,7 @@ const MD_BODY = '# Sample\n\nSample paragraph body text for the notes gate.\n\n-
   /* D4-a 空态：无文件卡 ⇒ 零挂载 */
   let r = await page.evaluate(READ);
   ok('D4a 空态：圆钮零挂载', r.fabInDom === false && r.fabCount === 0, JSON.stringify({ inDom: r.fabInDom, count: r.fabCount }));
-  await shot(page, '10-empty-hidden');
+  await shot(page, '00-empty-hidden');
 
   /* D2 受支持文档（可见可用） */
   const SUPPORTED = [
@@ -297,13 +300,13 @@ const MD_BODY = '# Sample\n\nSample paragraph body text for the notes gate.\n\n-
 
   /* D3 非受支持文件类型（零挂载零可见） */
   const UNSUPPORTED = [
-    { absPath: '/tmp/docbtn/pic.png', itemType: 'image', content: '' },
+    { absPath: '/tmp/docbtn/pic.png', itemType: 'image', content: '', blob: { mime: 'image/png', b64: PNG_1X1 } },
     { absPath: '/tmp/docbtn/a.ts', itemType: 'code', content: 'export const a = 1;\n' },
     { absPath: '/tmp/docbtn/a.json', itemType: 'code', content: '{"a":1}\n' },
     { absPath: '/tmp/docbtn/a.txt', itemType: 'code', content: 'plain text\n' },
     { absPath: '/tmp/docbtn/a.csv', itemType: 'code', content: 'a,b\n1,2\n' },
     { absPath: '/tmp/docbtn/a.yaml', itemType: 'code', content: 'a: 1\n' },
-    { absPath: '/tmp/docbtn/a.svg', itemType: 'image', content: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>' },
+    { absPath: '/tmp/docbtn/a.svg', itemType: 'image', content: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>', blob: { mime: 'image/svg+xml', b64: null } },
     { absPath: '/tmp/docbtn/clip.mp4', itemType: 'video', content: '' },
     { absPath: '/tmp/docbtn/report.docx', itemType: 'office', content: '' },
     { absPath: '/tmp/docbtn/sheet.xlsx', itemType: 'office', content: '' },
@@ -313,12 +316,19 @@ const MD_BODY = '# Sample\n\nSample paragraph body text for the notes gate.\n\n-
   let idx = 0;
   for (const c of UNSUPPORTED) {
     currentCase = c.absPath.slice(c.absPath.lastIndexOf('.') + 1);
-    await openFile(page, c);
+    let u = null;
+    if (c.blob) {
+      u = await page.evaluate(({ mime, b64, text }) => {
+        const bytes = b64 ? Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)) : new TextEncoder().encode(text);
+        return URL.createObjectURL(new Blob([bytes], { type: mime }));
+      }, { mime: c.blob.mime, b64: c.blob.b64 || null, text: c.blob.b64 ? null : c.content });
+    }
+    await openFile(page, { ...c, objectUrl: u });
     r = await page.evaluate(READ);
     const label = c.absPath.slice(c.absPath.lastIndexOf('.') + 1);
     ok(`D3 非支持 ${label}：圆钮零挂载零可见`, r.fabInDom === false && r.fabVisible === false, JSON.stringify({ inDom: r.fabInDom, visible: r.fabVisible }));
     ok(`D8 ${label}：DOM 内圆钮 ≤ 1 枚`, r.fabCount <= 1, 'count=' + r.fabCount);
-    await shot(page, `1${idx}-${label}-hidden`);
+    await shot(page, `${10 + idx}-${label}-hidden`);
     idx += 1;
   }
 
