@@ -88,6 +88,13 @@ final class FeishuBridgePlugin(
   buildRichAdapter: (FeishuCredentials.Credential, String, String) => RichFeishuAdapter =
     FeishuBridgePlugin.defaultRichAdapter,
   /**
+   * mermaid 渲染缝（feishu-mermaid 批，作者令 2026-12-12）。生产 =
+   * [[MermaidRender.live]]（在线渲染 PNG）；离线 spec 注假实现 ⇒ 测试零网络。
+   * 缝的语义是「源码 → `Right(png 路径)` | `Left(原因)`」，**永不抛**：抛异常就
+   * 等于打断一条已经排好的出站消息，而本批的硬要求是失败只降级、绝不吞消息。
+   */
+  renderMermaid: MermaidRender.Render = MermaidRender.live(),
+  /**
    * The document extension authority handed to [[RichKind.of]] — the endpoint
    * table reached through the existing same-package adapter
    * ([[FeishuOutboundAdapter.defaultTable]]), so no second table exists.
@@ -2005,31 +2012,125 @@ final class FeishuBridgePlugin(
             // 凭据 ⇒ 这条回复注定送不出去。原文是一句不带渠道/to 的 WARN。
             case None => noteOutboundFailure(sessionId, chatId, -1, "no-credential-resolved", 1)
             case Some(c) =>
-              // Channel-adapter-side text conversion (socoutbound batch, author
-              // ruling #299): the OUTBOUND copy is de-marked-up so Feishu shows
-              // no bare markdown syntax and keeps links alive as bare URLs. The
-              // in-session original above is never rewritten — only this copy is.
-              val outbound = nebflow.social.outbound.OutboundText.toPlain(FeishuTableText.render(text))
-              // 有界退避（作者令③）：`retryPolicy` 默认 Single ⇒ 既有单次调用面
-              // 逐字不变；生产装配点传 Bounded ⇒ 一次失败不再等于放弃。判定只认
-              // 确定性未送达（[[FeishuBridgePlugin.retryableFailure]]）。
-              OutboundRetry
-                .run(retryPolicy) { attempt =>
-                  send(c.appId, c.appSecret, region, chatId, outbound).flatTap { res =>
-                    // 每一次失败都落一条 ERROR（不是只有最后一次）——作者铁律②
-                    // 要的是「每次发送失败」，不是「最终失败」。
-                    if res.ok then IO.unit
-                    else noteOutboundFailure(sessionId, chatId, res.code, "send-rejected", attempt)
-                  }
-                }(ok = _.ok, retryable = res => FeishuBridgePlugin.retryableFailure(res.code))
-                .flatMap { res =>
-                  if res.ok then
-                    segmentFailNoted.update(_ - sessionId) *> clearOutboundStrike(sessionId) *>
-                      logger.info("feishu bridge: reply delivered", "to" -> chatId)
-                  else if isSegment then noteSegmentFailure(sessionId, s"[上一条推送失败 code=${res.code}]")
-                  else IO.unit
+              // feishu-mermaid 批（作者令 2026-12-12）：飞书不渲染 mermaid 围栏，
+              // 出站正文里的围栏先渲染成 PNG 图随文发出。顺序 = 图先、文字殿后
+              // （与 rich 腿「media first」同序）。
+              //
+              // 🔴 降级的判据是**投递结果**，不是"渲染成功"：只有图真的发出去了，
+              // 那块围栏才从正文里摘掉；渲染失败 / 超时 / 上传被拒 / 发图被拒 ⇒
+              // 该块围栏原文逐字留在正文里（降级 = 现状裸文本）。因此这里既不会
+              // 多一条空消息，也不会少一个字。
+              val parts = MermaidDiagram.split(text)
+              val blocks = MermaidDiagram.diagrams(parts)
+              if blocks.isEmpty then sendOutboundText(sessionId, c, chatId, text, isSegment)
+              else
+                deliverMermaidBlocks(sessionId, c, chatId, blocks).flatMap { delivered =>
+                  val rest = MermaidDiagram.textWith(parts, delivered)
+                  // 正文被图整条取代（消息只有围栏）⇒ 文字腿熄灭；图本身已经出网，
+                  // 不是"吞消息"。
+                  if rest.trim.isEmpty then IO.unit
+                  else sendOutboundText(sessionId, c, chatId, rest, isSegment)
                 }
     }
+
+  /**
+   * 文字腿本体（逐字保留既有语义：渠道侧 markdown 降级 + 有界退避 + 失败可见面）。
+   * mermaid 批只是把"发什么"从原文换成了回拼结果，发送面一寸不碰。
+   */
+  private def sendOutboundText(
+    sessionId: String,
+    c: FeishuCredentials.Credential,
+    chatId: String,
+    text: String,
+    isSegment: Boolean
+  ): IO[Unit] =
+    // Channel-adapter-side text conversion (socoutbound batch, author
+    // ruling #299): the OUTBOUND copy is de-marked-up so Feishu shows
+    // no bare markdown syntax and keeps links alive as bare URLs. The
+    // in-session original above is never rewritten — only this copy is.
+    val outbound = nebflow.social.outbound.OutboundText.toPlain(FeishuTableText.render(text))
+    // 有界退避（作者令③）：`retryPolicy` 默认 Single ⇒ 既有单次调用面
+    // 逐字不变；生产装配点传 Bounded ⇒ 一次失败不再等于放弃。判定只认
+    // 确定性未送达（[[FeishuBridgePlugin.retryableFailure]]）。
+    OutboundRetry
+      .run(retryPolicy) { attempt =>
+        send(c.appId, c.appSecret, region, chatId, outbound).flatTap { res =>
+          // 每一次失败都落一条 ERROR（不是只有最后一次）——作者铁律②
+          // 要的是「每次发送失败」，不是「最终失败」。
+          if res.ok then IO.unit
+          else noteOutboundFailure(sessionId, chatId, res.code, "send-rejected", attempt)
+        }
+      }(ok = _.ok, retryable = res => FeishuBridgePlugin.retryableFailure(res.code))
+      .flatMap { res =>
+        if res.ok then
+          segmentFailNoted.update(_ - sessionId) *> clearOutboundStrike(sessionId) *>
+            logger.info("feishu bridge: reply delivered", "to" -> chatId)
+        else if isSegment then noteSegmentFailure(sessionId, s"[上一条推送失败 code=${res.code}]")
+        else IO.unit
+      }
+
+  /**
+   * mermaid 块 → 图片（feishu-mermaid 批）。返回"真的发出去了"的块序号集合。
+   *
+   * 三条失败容错都在这里落定，且**一条都不外抛**（外抛就是打断出站）：
+   *  - 渲染 `Left`（超时 / 非 200 / 非 PNG / 离线）⇒ 记 WARN，该块不消费；
+   *  - 上传或发图被拒（[[RichFeishuAdapter]] 的既有降级面会自己发一行说明）⇒
+   *    记 WARN + 该块不消费，围栏原文留在正文里；
+   *  - adapter 抛异常 ⇒ `handleErrorWith` 收成 `false`。
+   *
+   * 上限 [[FeishuBridgePlugin.MermaidBlocksPerMessage]]：一次消息渲太多图会把
+   * 这条已排队的出站拖住太久，超出的块按现状裸文本出网（不丢内容）。
+   * 同一条消息里逐字相同的源码只渲一次（第二处复用结果，不多花一次往返）。
+   */
+  private def deliverMermaidBlocks(
+    sessionId: String,
+    c: FeishuCredentials.Credential,
+    chatId: String,
+    blocks: List[(Int, MermaidDiagram.Diagram)]
+  ): IO[Set[Int]] =
+    val distinct = blocks.map(_._2.source).distinct
+    val (renderable, overflow) = distinct.splitAt(FeishuBridgePlugin.MermaidBlocksPerMessage)
+    if overflow.nonEmpty then
+      logger.warn(
+        s"feishu bridge: ${overflow.size} mermaid block(s) kept as text (per-message cap ${FeishuBridgePlugin.MermaidBlocksPerMessage})"
+      )
+    renderable
+      .foldLeft(IO.pure(Map.empty[String, Boolean])) { (acc, source) =>
+        acc.flatMap { known =>
+          renderMermaidBlock(sessionId, c, chatId, source).map(ok => known.updated(source, ok))
+        }
+      }
+      .map { known =>
+        blocks.collect { case (idx, d) if known.get(d.source).contains(true) => idx }.toSet
+      }
+
+  /** 单块：渲染 → 走既有图片腿（大小闸 / 上传 / 发图 / 降级）。返回是否送达。 */
+  private def renderMermaidBlock(
+    sessionId: String,
+    c: FeishuCredentials.Credential,
+    chatId: String,
+    source: String
+  ): IO[Boolean] =
+    renderMermaid(source)
+      .flatMap {
+        case Left(reason) =>
+          logger.warn(s"feishu bridge: mermaid block kept as text ($reason)").as(false)
+        case Right(png) =>
+          buildRichAdapter(c, region, chatId)
+            .deliver(RichKind.Image, Some(png), "")
+            .map { results =>
+              val sent = results.exists(r =>
+                r.ok && (r.call match
+                  case RichCall.UploadImage(_, _) => true
+                  case _ => false)
+              )
+              if !sent then logger.warnSync("feishu bridge: mermaid image leg did not deliver — fence kept as text")
+              sent
+            }
+      }
+      .handleErrorWith { e =>
+        logger.warn(s"feishu bridge: mermaid leg raised (${e.getClass.getSimpleName}) — fence kept as text").as(false)
+      }
 
 end FeishuBridgePlugin
 
@@ -2037,6 +2138,13 @@ object FeishuBridgePlugin:
 
   /** BridgePlugin.name — also the platform key in SessionMeta.bridges. */
   val Name = "feishu"
+
+  /**
+   * (feishu-mermaid 批) 一条消息最多渲几张 mermaid 图。渲染是同步网络往返（宽裕
+   * 上界 10 s/块，见 [[MermaidRender.DefaultTimeoutMillis]]），而这条消息已在
+   * pacer 队列里按时序等它——超出的块按现状裸文本出网（内容不丢，只是不转图）。
+   */
+  val MermaidBlocksPerMessage: Int = 4
 
   /** (demotion-boundary batch) Production bound for the stop drain wait (§ stop). */
   val DrainBoundMillis: Long = 2000L

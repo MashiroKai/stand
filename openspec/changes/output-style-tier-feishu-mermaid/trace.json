@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "change": "output-style-tier-feishu-mermaid",
+  "mappings": [
+    {
+      "requirement": "OST-REQ-001",
+      "scenario": "OST-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/prompts/PromptCatalog.scala",
+        "src/main/scala/nebflow/core/entity/BuiltinAgents.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "分档 a) 作者 terse 档：100 字上限原样保留，且全节只出现一次（不被两档共用）"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "分档 a) 其他对话对象 detailed 档：200~500 字、允许完整分析，且明确无 100 字上限"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "分档 a) 说话人判据写进提示词：作者画像 `kai` / 维度 `K4` 命中"
+        }
+      ]
+    },
+    {
+      "requirement": "OST-REQ-001",
+      "scenario": "OST-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/prompts/PromptCatalog.scala",
+        "src/main/scala/nebflow/core/entity/BuiltinAgents.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "装配：两档文案来自 Shared 单源，BuiltinAgents 替换占位而不是模板内联"
+        }
+      ]
+    },
+    {
+      "requirement": "OST-REQ-002",
+      "scenario": "OST-SCN-003",
+      "implementation": ["src/main/scala/nebflow/prompts/PromptCatalog.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "分档 b) 问题类型分流：解释/分析/教学型问题推导写全且写进 <report> 块；任务汇报维持 terse + 过程折叠"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "分档 c) 纯文本渠道适配：微信/飞书禁用 GFM 表格与 mermaid 围栏，改短段落 + 编号列表"
+        }
+      ]
+    },
+    {
+      "requirement": "OST-REQ-002",
+      "scenario": "OST-SCN-004",
+      "implementation": ["src/main/scala/nebflow/prompts/PromptCatalog.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
+          "name": "装配：两档文案来自 Shared 单源，BuiltinAgents 替换占位而不是模板内联"
+        }
+      ]
+    },
+    {
+      "requirement": "OST-REQ-003",
+      "scenario": "OST-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/social/outbound/MermaidDiagram.scala",
+        "src/main/scala/nebflow/social/outbound/MermaidRender.scala",
+        "src/main/scala/nebflow/social/FeishuBridgePlugin.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "接线：单块 mermaid 渲成图发出，正文完整、围栏被摘掉"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "接线：同一段源码出现两次只渲一次，两处围栏都摘掉"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "接线：超过每条上限的图块按裸文本出网（内容不丢）"
+        }
+      ]
+    },
+    {
+      "requirement": "OST-REQ-003",
+      "scenario": "OST-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/social/outbound/MermaidRender.scala",
+        "src/main/scala/nebflow/social/FeishuBridgePlugin.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "接线：渲染失败 ⇒ 不吞消息、围栏原文留在正文、零图片零异常"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "接线：上传被拒 ⇒ 围栏原文留在正文（图未送达就不能摘）"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "渲染超时 ⇒ Left（有界，不抛、不挂）"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "HTTP 非 200 ⇒ Left，且不落盘"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "200 但不是 PNG（错误页 / JPEG）⇒ Left，且不落盘"
+        }
+      ]
+    },
+    {
+      "requirement": "OST-REQ-003",
+      "scenario": "OST-SCN-007",
+      "implementation": ["src/main/scala/nebflow/social/outbound/MermaidDiagram.scala"],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "非 mermaid 代码块不受影响：不切、不上图、内容逐字保留"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "未闭合的围栏按原文留在正文里（流式中间态不得被吃掉）"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuMermaidSpec.scala",
+          "name": "接线：非 mermaid 代码块完全不经渲染腿，正文照旧出网"
+        }
+      ]
+    }
+  ]
+}

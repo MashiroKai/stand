@@ -156,6 +156,78 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
       nebflow.shared.PathUtil.setDataRoot(prevRoot)
       os.remove.all(tempRoot)
 
+  // ============================================================
+  // Voice 分档批（作者裁定 2026-12-12）：说话人分档（作者 terse / 其他人 detailed）+
+  // 问题类型分流 + 纯文本渠道适配。断言面仍是**组装路径**（`entry("Nebula")`）——
+  // 分档文案单源在 `PromptCatalog.Shared.VoiceTierBlock`，由 BuiltinAgents 替换模板
+  // 的 `{{voice_tiers}}` 占位装配进正文：所以这里既断言两档文案真的进了装配结果，
+  // 也断言模板本体只留占位（否则"分档"就退化成模板里的一段散文）。
+  // ============================================================
+
+  test("分档 a) 作者 terse 档：100 字上限原样保留，且全节只出现一次（不被两档共用）"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("reads the **terse tier**"), "terse 档被点名")
+    assert(v.contains("the body he reads is at most 100 characters"), "对作者本人的 100 字上限逐字保留")
+    assert(v.contains("over that is a defect"), "超限仍是缺陷，不是偏好")
+    assertEquals(
+      v.sliding("at most 100 characters".length).count(_ == "at most 100 characters"),
+      1,
+      "100 字上限只能出现在 terse 档：detailed 档不得被它约束"
+    )
+
+  test("分档 a) 其他对话对象 detailed 档：200~500 字、允许完整分析，且明确无 100 字上限"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("reads the **detailed tier**"), "detailed 档被点名")
+    assert(v.contains("external friend on WeChat or Feishu"), "外部好友是 detailed 档的具名对象")
+    assert(v.contains("a user with no profile"), "无画像用户同档")
+    assert(v.contains("no 100-character cap"), "detailed 档显式声明不受 100 字上限约束")
+    assert(v.contains("200-500 characters"), "200~500 字的量级被写死")
+    assert(v.contains("a full analysis is allowed"), "允许完整分析（外部反馈的问题形态）")
+    assert(v.contains("conclusion first"), "detailed 档仍是结论先行")
+
+  test("分档 a) 说话人判据写进提示词：作者画像 `kai` / 维度 `K4` 命中"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("`kai`"), "画像名进提示词")
+    assert(v.contains("`K4`"), "维度 K4 进提示词")
+    assert(v.contains("Settle the tier before you write"), "分档是写作前的第一步，不是事后裁剪")
+
+  test("分档 b) 问题类型分流：解释/分析/教学型问题推导写全且写进 <report> 块；任务汇报维持 terse + 过程折叠"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("The question type sets the shape"), "问题类型分流句在位")
+    assert(v.contains("teaching question"), "教学型问题被点名")
+    assert(v.contains("written out IN FULL"), "推导过程写全")
+    assert(v.contains("INSIDE the `<report>` block"), "推导写进 report 块内")
+    assert(v.contains("the conclusion opens the block, the reasoning follows it"), "结论开头、过程随后")
+    assert(v.contains("A task report (what landed, what is blocked, what comes next)"), "任务型汇报的形态被点名")
+    assert(v.contains("keeps the terse shape with the process folded away"), "任务型汇报维持 terse + 过程折叠")
+
+  test("分档 c) 纯文本渠道适配：微信/飞书禁用 GFM 表格与 mermaid 围栏，改短段落 + 编号列表"):
+    val v = voiceSection(nebulaPrompt)
+    assert(v.contains("Plain-text channels render neither GFM tables nor mermaid fences"), "渠道限制句在位")
+    assert(v.contains("wall of `|` characters"), "表格退化成管道符乱码的理由在位")
+    assert(v.contains("mermaid fence arrives as raw code"), "围栏退化成裸代码的理由在位")
+    assert(v.contains("SHORT PARAGRAPHS"), "替代形态 = 短段落")
+    assert(v.contains("NUMBERED LIST"), "替代形态 = 编号列表")
+    assert(v.contains("The console keeps the rich forms"), "控制台不降级（分档只作用于渠道）")
+
+  test("装配：两档文案来自 Shared 单源，BuiltinAgents 替换占位而不是模板内联"):
+    val template = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
+    assert(template.contains("{{voice_tiers}}"), "模板留占位（分档不在模板里内联）")
+    assert(!template.contains("reads the **detailed tier**"), "模板本体不含 detailed 档文案")
+    val assembled = nebulaPrompt
+    assert(!assembled.contains("{{voice_tiers}}"), "装配结果不得残留占位")
+    assert(!assembled.contains("{{agent_display_name}}"), "显示名占位同样已渲染")
+    assert(
+      assembled.contains(nebflow.prompts.PromptCatalog.Shared.VoiceTierBlock.trim),
+      "装配结果逐字携带 VoiceTierBlock（分档文案的真身）"
+    )
+    // 红线：report 块闸与「无块不回退发全文」不因分档而变。
+    assert(assembled.contains("`<report>...</report>`"), "report 块闸的教条仍在")
+    assert(
+      assembled.contains("Zero blocks is allowed"),
+      "零块允许（闸的语义）在分档改造后原样保留"
+    )
+
   test("组装出的 Nebula 提示词不含 `<voice>` 教段（停教态）"):
     withIsolatedDataRoot {
       val joined = nebflow.agent.PromptSections.assembleSystemPrompt(
