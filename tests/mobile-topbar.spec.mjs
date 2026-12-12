@@ -177,7 +177,8 @@ test('T2 头像搬家：工作台顶部 hero 是身份唯一展示，设置页�
   await expect(page.locator('.mobile-page[data-page="contacts"] .fm-devices-entry[data-devices-entry="1"]')).toHaveCount(1);
 });
 
-test('T3 个人主页单页：子页与空动作整族退役，身份读数与设备清单为真实读数', async ({ page }) => {
+// 作者 2026-12-12 裁定① 后：本页只读设备清单已退役，标题与 ④ 判据同步换口径。
+test('T3 个人主页单页：子页与空动作整族退役，身份读数与只读设备清单均为零残留', async ({ page }) => {
   await bootApp(page);
   await dockTo(page, 'workbench');
   await page.locator('.mobile-page[data-page="workbench"] .mf-me-entry').click();
@@ -204,6 +205,13 @@ test('T3 个人主页单页：子页与空动作整族退役，身份读数与�
   await expect(me.locator('.neblink-account-ro')).toHaveCount(0);
   await expect(me.locator('.neblink-logged-in')).toHaveCount(0);
   await expect(me.locator('.neblink-login-section')).toHaveCount(0);
+
+  // ④ 设备面（作者 2026-12-12 裁定①）：本页**只读设备清单整件退役**——`profileDevices.js`
+  //    与 `.pd-device-*` 行结构不再存在于本页（DOM 零命中，不是隐藏）。设备切换只活在
+  //    桌面头像菜单与工作台如地下拉（`deviceSwitch.js` 单点取数），本页零复述。
+  await expect(me.locator('[data-device-list]')).toHaveCount(0);
+  await expect(me.locator('.pd-device-row')).toHaveCount(0);
+  await expect(me.locator('[data-device-signout]')).toHaveCount(0);
 
   // ③ 只读身份读数（件四口径不变）：字段 = 账号服务真实读数；零可编辑控件、官网
   //    编辑指引为纯文本。⚠️ profile-complete 批（2026-11-18）改了两处，判据同步更新：
@@ -233,20 +241,6 @@ test('T3 个人主页单页：子页与空动作整族退役，身份读数与�
   await expect(values.nth(3)).toHaveText('MashiroKai');
   // 读到的 GitHub 不出缺口句；缺口句只对确实读不到的字段出（此夹具全部读到 GitHub）。
   await expect(me.locator('.mf-me-gapnote')).toBeHidden();
-
-  // ④ 设备清单（读数 = neblink status 夹具：本机 d1 + 对端 d2）：本机在首位并带
-  //    「本机」标记；退出键各带**该行自己的** deviceId。
-  const rows = me.locator('[data-device-list="1"] .pd-device-row');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0)).toHaveAttribute('data-device-id', 'd1');
-  await expect(rows.nth(0)).toHaveAttribute('data-device-current', '1');
-  await expect(rows.nth(0).locator('.pd-device-name-text')).toHaveText('本机');
-  await expect(rows.nth(0).locator('.pd-device-badge')).toHaveText('本机');
-  await expect(rows.nth(1)).toHaveAttribute('data-device-id', 'd2');
-  await expect(rows.nth(1).locator('.pd-device-name-text')).toHaveText('笔记本');
-  await expect(rows.nth(1).locator('.pd-device-meta')).toContainText('在线');
-  await expect(rows.nth(0).locator('[data-device-signout]')).toHaveAttribute('data-device-signout', 'd1');
-  await expect(rows.nth(1).locator('[data-device-signout]')).toHaveAttribute('data-device-signout', 'd2');
 
   // ⑤ 苹果层级壳不变：左上「<」回工作台根页（大标题仍退役）。
   await expect(me.locator('.mobile-page-title')).toHaveCount(0);

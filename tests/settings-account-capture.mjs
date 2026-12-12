@@ -150,6 +150,7 @@ async function runMobile(browser) {
       loginRoLine: me ? me.querySelectorAll('.neblink-account-ro').length : -1,
       loginRoText: (me?.querySelector('.neblink-account-ro')?.textContent || '').trim(),
       fieldValues: me ? [...me.querySelectorAll('.mf-me-field-value')].map((n) => n.textContent.trim()) : [],
+      // 只读设备清单已退役（2026-12-12 裁定①）⇒ 恒 0；读数留档用于证明零残留。
       deviceRows: me ? me.querySelectorAll('[data-device-list="1"] .pd-device-row').length : -1,
       childOrder: kids,
     };

@@ -83,7 +83,6 @@ const TYPES = {
       'dropbox-notice',
       'nf-fence-notice',
       'neblink-kicked-notice',
-      'pd-device-notice',
       'settings-identity-notice',
       'mig-claim-banner', 'mig-claim-banner-text', 'mig-claim-banner-title', 'mig-claim-banner-desc',
       'nf-watch-notice',

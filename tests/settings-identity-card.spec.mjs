@@ -48,7 +48,8 @@ test('mobile workbench entry opens the single profile page (no edit action, no s
   // profile-multidevice：单页资料 —— 无「编辑资料」空动作、无层级子页入口。
   await expect(page.locator('#me-edit-profile')).toHaveCount(0);
   await expect(page.locator('.mobile-page[data-page="me"] [data-me-page]')).toHaveCount(0);
-  await expect(page.locator('.mobile-page[data-page="me"] [data-device-list="1"]')).toHaveCount(1);
+  // 裁定①（作者 2026-12-12）：只读设备清单面整件退役 ⇒ 本页零列表容器。
+  await expect(page.locator('.mobile-page[data-page="me"] [data-device-list="1"]')).toHaveCount(0);
 });
 
 for (const mobile of [false, true]) {

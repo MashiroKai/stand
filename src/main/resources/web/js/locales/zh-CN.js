@@ -3993,27 +3993,19 @@ export default {
   'schedCard.errEngine': '引擎拒绝：{detail}',
   'schedCard.errGeneric': '写入失败，改动未保存',
   // ── profile-multidevice 批（单页资料 / 只读身份 / 设备清单含逐设备退出）──
-  'profile.deviceSection': '设备',
+  // 设备切换批（作者 2026-12-12 裁定①②④）：可切换行不出可见「切换」二字、也不出
+  // `›` 箭头（可直接点击的行高亮承担可点性），离线/未知对端整行不渲染 ⇒ 只读清单整族
+  // 退役。随之零引用的死键一并清除：`deviceSwitch`（可见动词）、`deviceSection` /
+  // `deviceSignOut*`（入口迁移与 C7 只读化后的残留）、`deviceUnavailable` /
+  // `deviceOffline`（离线行不再渲染）、`deviceLastSeen` / `deviceSeen*`（只读清单的
+  // 「最近活动」列随清单退役）。
   'profile.deviceConsole': '切换设备控制台',
   'profile.deviceCurrent': '本机',
-  'profile.deviceSwitch': '切换',
   'profile.deviceSwitchTo': '切换到 {name}',
-  'profile.deviceUnavailable': '不可用',
   'settings.profileAccountSection': '账号信息',
   'settings.profileMemorySection': '个人资料与记忆',
-  'profile.deviceSignOut': '退出',
-  'profile.deviceSignOutCurrent': '退出本机登录',
   'profile.deviceOnline': '在线',
-  'profile.deviceOffline': '离线',
-  'profile.deviceLastSeen': '最近活动 {when}',
-  'profile.deviceSeenNow': '刚刚',
-  'profile.deviceSeenMinutes': '{n} 分钟前',
-  'profile.deviceSeenHours': '{n} 小时前',
-  'profile.deviceSeenDays': '{n} 天前',
   'profile.deviceNone': '账号服务暂未返回设备清单。',
-  'profile.deviceSignOutQueued': '已向该设备发出退出请求；对端上是否生效以该设备自身登录态为准。',
-  'profile.deviceSignOutFailed': '退出请求未送达，该设备登录态未改变。',
-  'profile.deviceSignOutRemoteUnsupported': '该设备的凭据在其本机保存，本机无法代为退出；请到那台设备上退出登录。',
   // profile-complete 批（作者令 2026-11-18「信息很多都没获取全…不许留未知而不解释」）：
   // 绑定读数的缺口说明，逐字段出句（zh/en 同键对称）。
   'profile.githubUnavailable': '账号服务未返回 GitHub 绑定用户名（该读数来自登录时下发的 GitHub 账号）。',

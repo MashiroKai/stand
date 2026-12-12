@@ -399,8 +399,8 @@ function notifyStatusSubscribers() {
 // 「底部的账户栏 功能重复 信息重复 …不要有重复的功能和信息」整体删除：
 //   · 其唯一内容 = 只读「登录账号：<名>」行（`neblink.loggedInAs`），与工作台 hero、
 //     个人主页读数组（用户名/昵称/邮箱/GitHub/Google）及设备行身份完全重复；
-//   · 逐设备登出与身份读数各有权威面（个人主页设备清单 `profileDevices.js` /
-//     工作台 hero），本文件不再持有任何账号卡渲染。
+//   · 身份读数各有权威面（个人主页读数组 `settingsIdentity.js` / 工作台 hero），
+//     本文件不再持有任何账号卡渲染。
 // 连带退役的独占面：`#account-card` / `#settings-devices-slot` / `.neblink-logged-in`
 // / `.neblink-account-ro` / `.neblink-kicked-*` / `.neblink-logged-out-hint` /
 // `.neblink-pairing-status` / `.neblink-error` / `.neblink-account-actions` /

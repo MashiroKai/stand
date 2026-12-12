@@ -28,6 +28,8 @@
 //   ④ 设备清单：`profileDevices.js` 单点（本机 + 对端；名称/平台/最近活动/状态/
 //      本机标记；登录架构落地批 A 起只读 —— 退出/移除设备 = 官网设备页，与桌面
 //      资料面同一份标记、同一只读语义）。
+//      ⚠ 设备切换器打磨批（2026-12-12 作者裁定①）起：该只读清单**整件退役**，
+//      本页不再有设备清单（清单只活在切换两面：桌面头像菜单 / 手机工作台下拉）。
 //   （原 ⑤「账号卡」= 底部「登录账号」栏，整件退役：作者令 2026-11-18 16:45
 //     「底部的账户栏 功能重复 信息重复」——与上方读数组 + 设备行身份完全重复。）
 //
@@ -61,11 +63,11 @@
 // 「编辑资料」键点了也只开一个同样只读的面。三个层级页 + 一个空动作 = 四条通往
 // 同一张纸的路。本批收成单页：读数一次说完，编辑指引直说官网。
 //
-// 数据纪律：全部字段 = `settingsIdentity.js getIdentityReadout()` + `profileDevices.js`；
+// 数据纪律：全部字段 = `settingsIdentity.js getIdentityReadout()`（设备清单已退役）；
 // 头像绘制与设置页/Activity Bar 同池（avatarViewState 双态 + paintAvatarSlot 就绪门）。
 //
 // 模块纪律：叶子模块（只 import neblink / brand / utils / settingsIdentity /
-// profileDevices / i18n / dom）。不 import navController / activityBar。
+// i18n / dom）。不 import navController / activityBar。
 
 import { avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus, fetchNeblinkStatus } from '../neblink.js';
 import { brand, getHomeUrl } from '../brand.js';
@@ -251,8 +253,8 @@ function buildMeHome(body, teardowns = [], nav = null) {
   // ⑤ 底部「登录账号」账户卡**整件退役**（作者令 2026-11-18 16:45「底部的账户栏
   //    功能重复 信息重复 …不要有重复的功能和信息」）：它与上方「账号」读数组
   //    （用户名/昵称/邮箱/GitHub/Google）**完全重复**，也与设备行身份信息重复。
-  //    本页身份/头像的权威展示 = 资料卡 + 只读读数组；逐设备登出 = 设备清单
-  //    （`profileDevices.js`）——账户卡移除后本页零新增、零残留。
+  //    本页身份/头像的权威展示 = 资料卡 + 只读读数组；逐设备登出 = 官网设备页
+  //    ——账户卡移除后本页零新增、零残留。
 
   const paintIdentity = () => {
     const s = getIdentityReadout();

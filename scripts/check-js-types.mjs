@@ -35,7 +35,10 @@ export function parseCompilerResult(result) {
     const match = line.match(/^(.+?)\(\d+,\d+\): error (TS(\d+)): .+$/);
     if (!match) {
       // tsc indents explanatory continuation lines after a source diagnostic.
-      if (total > 0 && /^\s+(?:Type |Types of property |Property |The types of |Index signature for type |Target signature provides too few arguments)/.test(line) && !/error TS\d+/.test(line)) continue;
+      // `'T' could be instantiated with an arbitrary type which could be unrelated to
+      // 'boolean'` 是 TS 对泛型实参判定的**续行**（随 5.5.x 输出形态），不是独立诊断；
+      // 本闸此前没有这一族前缀 ⇒ 合法输出被当成环境失败（整闸 exit 2）。
+      if (total > 0 && /^\s+(?:Type |Types of property |Property |The types of |Index signature for type |Target signature provides too few arguments|'[^']*' could be )/.test(line) && !/error TS\d+/.test(line)) continue;
       throw new Error(`Unrecognized TypeScript output: ${line}`);
     }
     const [, file, code, number] = match;

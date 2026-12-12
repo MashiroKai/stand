@@ -905,8 +905,8 @@ function effortFromConfig() {
 // 账户栏整件退役（作者令 2026-11-18 16:36「设置里的账户这一栏完全移除」）：
 // 设置页原有 `[data-panel-group="account"]` 分组（`<h2>账号</h2>` + `accountCardHTML`
 // 账号卡）**整栏移除**——不是隐藏、不留空容器、不留死样式/i18n 键。账号读数与设备子区
-// 的权威展示 = 工作台 hero（`.mf-me-entry`）+ 个人主页（`mobile/meFace.js`）；逐设备登出
-// 仍在个人主页设备清单（`profileDevices.js`）与桌面个人资料面，设置页零复述。
+// 的权威展示 = 工作台 hero（`.mf-me-entry`）+ 个人主页（`mobile/meFace.js`）；设备切换
+// 只在桌面头像菜单与手机工作台下拉（`deviceSwitch.js`），设置页零复述。
 // 由此：正文不再有 `mobileAccountLayer` 数据集/层切换重渲（那套机制只服务账号卡两档
 // 形态）——设置页 HTML 自此与层无关，`settingsLayerObserver` 一并退役。
 export function renderSettings() {

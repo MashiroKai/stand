@@ -37,8 +37,8 @@ import { t } from './i18n.js';
 import { friendsEnabled } from './featureFlags.js';
 import { key } from './branding.js';
 // 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网 + 设备切换）。
-import { showPopupMenu } from './contextMenu.js';
-import { getDeviceList, switchToDevice } from './profileDevices.js';
+import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
+import { getDeviceList, switchToDevice } from './deviceSwitch.js';
 // 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
 import { jumpOfficialProfile } from './officialSite.js';
 
@@ -604,6 +604,9 @@ export function activateAccountEntry(anchorEl) {
  * Logged-in account menu:
  *   · 个人主页（`activity.profile`）→ `openProfileFace()`
  *   · 打开官网（`activity.openOfficialSite`）→ `openOfficialProfile()`（复用 officialSite.js 单点）
+ *   · 设备行（`profile.deviceConsole` 段）→ 在线对端整行点击即 `switchToDevice`
+ *     （作者 2026-12-12 裁定一/④：行上不出「切换」二字、右槽也不留箭头，可点暗示
+ *     只靠行悬停/按压高亮；裁定②：离线与未知对端**整行不渲染**）。
  * @param {Element|null} anchorEl
  */
 function openAccountMenu(anchorEl) {
@@ -612,23 +615,25 @@ function openAccountMenu(anchorEl) {
   const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
   const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
   const { current, peers } = getDeviceList();
-  const devices = current ? [current, ...peers] : peers;
+  // 裁定②（作者 2026-12-12 16:25 拍板）：清单只显示 **本机 + 在线对端**——离线与
+  // 未知对端整行不渲染（不置灰、不出状态词）。只剩本机时照常出本机行，零空态文案。
+  const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
   const deviceItems = devices.length
     ? devices.map((dev) => {
-        const switchable = !dev.current && dev.online === true;
+        const switchable = !dev.current;
         return {
           label: dev.name,
           online: dev.online,
           checked: !!dev.current,
           badge: dev.current ? t('profile.deviceCurrent') : undefined,
-          meta: dev.current
-            ? undefined
-            : (dev.online === true ? t('profile.deviceSwitch') : t('profile.deviceOffline')),
+          // 可切换行右槽彻底清空（裁定④：`›` 易被误读为二级目录）：可点性只由行
+          // 悬停/按压高亮承担，语义只走 aria-label（`profile.deviceSwitchTo`）。
+          ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
           disabled: !switchable,
           data: {
             deviceId: dev.id,
             deviceCurrent: dev.current ? '1' : '0',
-            deviceOnline: dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown',
+            deviceOnline: 'online',
             deviceSwitchable: switchable ? '1' : '0',
           },
           onClick: switchable ? () => switchToDevice(dev.id) : undefined,
@@ -648,7 +653,15 @@ function openAccountMenu(anchorEl) {
     { divider: true },
     { header: true, label: t('profile.deviceConsole') },
     ...deviceItems,
-  ]);
+  ], {
+    onClose: () => { if (anchor instanceof HTMLElement) anchor.setAttribute('aria-expanded', 'false'); },
+  });
+  // 开合态镜像到触发元素（键盘/读屏用户可判「菜单现在开着」）；`aria-haspopup`
+  // 只在真的开了菜单时声明（未登录态点头像是跳官网，那不是菜单）。
+  if (anchor instanceof HTMLElement) {
+    anchor.setAttribute('aria-haspopup', 'menu');
+    anchor.setAttribute('aria-expanded', 'true');
+  }
 }
 
 /**
@@ -671,7 +684,15 @@ export function openOfficialProfile() {
 function bindAvatar() {
   const avatar = document.getElementById('activity-avatar');
   if (!avatar) return;
+  // 再点头像 = 收起（开合手感）。判据必须在 pointerdown 捕获取：菜单的全局点外
+  // 监听（contextMenu.js，capture）在 click 阶段已经先关掉了菜单，等 click 处理
+  // 跑起来再问 isPopupMenuOpen() 永远是 false ⇒ 旧行为是「关了又立刻重开」。
+  let wasOpen = false;
+  avatar.addEventListener('pointerdown', () => { wasOpen = isPopupMenuOpen(); }, true);
   avatar.addEventListener('click', () => {
+    const openBefore = wasOpen;
+    wasOpen = false;
+    if (openBefore) return; // 这一次点击已由点外流程收起 ⇒ 不再重开
     activateAccountEntry(avatar);
   });
 }

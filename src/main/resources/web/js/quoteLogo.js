@@ -71,8 +71,8 @@ export function quoteEntryIcon() {
  *  为什么需要它：宿主若需要的是**节点**（例如把钮面直接建出来），拿字符串灌进元素的
  *  历史形态会被门禁拦下 —— `scripts/check-component-contract.mjs` R5 判裸 HTML 串赋值，
  *  且该判据是**文本级、不剥注释**（引此条时连注释里的字面量形态也不写）。
- *  解析走 XML 文档 + `importNode`（与 profileDevices.js 的「SVG 串 → 节点」同口径：
- *  不经活 DOM 的 HTML 解析面），解析失败 ⇒ `null`（图标缺位；不抛、不假造节点）。
+ *  解析走 XML 文档 + `importNode`（SVG 串 → 节点，不经活 DOM 的 HTML 解析面），
+ *  解析失败 ⇒ `null`（图标缺位；不抛、不假造节点）。
  *  @returns {Element|null} */
 export function quoteEntryIconNode() {
   try {

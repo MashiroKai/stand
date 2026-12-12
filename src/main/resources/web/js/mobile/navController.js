@@ -77,7 +77,7 @@ import { ensureSocialPage, syncSocialFaces } from './socialFaces.js';
 // 本模块只写 + 在 activateNav 挂 window（见该定义处注释）。
 import { logEvent, navLayerEvents } from './navEvents.js';
 import { buildMeFace } from './meFace.js';
-import { getDeviceList, switchToDevice } from '../profileDevices.js';
+import { getDeviceList, switchToDevice } from '../deviceSwitch.js';
 import { placeStandPopover, trackPopoverPosition, createStandMenuRow } from '../components/standSelect.js';
 import { pushLayer } from '../focusTrap.js';
 import { t } from '../i18n.js';
@@ -172,8 +172,9 @@ export const PAGES = [
   { id: 'conversation', tabId: null,   icon: 'message-circle',  zh: '会话',   en: 'Conversation' },
   // 手机顶栏批（2026-10-31 作者令④）：个人主页。内容面 = 账号读数
   // （/api/neblink/status 的 id_token claims + /api/users/search 自证探针，
-  // 单点 = settingsIdentity.js getIdentityReadout）+ 官网编辑指引 + 设备清单
-  // （单点 = profileDevices.js，含逐设备独立退出）。
+  // 单点 = settingsIdentity.js getIdentityReadout）+ 官网编辑指引。只读设备清单
+  // 已随设备切换器打磨批（2026-12-12 作者裁定①）退役，切换清单只活在桌面头像
+  // 菜单与手机工作台下拉，两端同源 = deviceSwitch.js getDeviceList。
   // 🔴 profile-multidevice 批（单页资料）：`me-user` / `me-avatar` / `me-bind`
   // 三个层级子页**整族退役** —— 它们只读同一份读数、各带一句「接口暂无」，
   // 加上「编辑资料」空动作 = 四条通往同一张纸的路。本页成为唯一资料页。
@@ -390,35 +391,34 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
 
   const renderRows = () => {
     const { current, peers } = getDeviceList();
-    const devices = current ? [current, ...peers] : peers;
+    // 裁定②（作者 2026-12-12 16:25 拍板）：只显示 **本机 + 在线对端**；离线与未知
+    // 对端整行不渲染。只剩本机时照常出本机行，零空态文案。
+    const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
     list.replaceChildren();
     if (!devices.length) {
       list.appendChild(createStandMenuRow({ value: '', label: t('profile.deviceNone'), disabled: true }));
       return;
     }
     for (const dev of devices) {
-      const switchable = !dev.current && dev.online === true;
-      const statusText = dev.current
-        ? t('profile.deviceCurrent')
-        : (dev.online === true
-            ? t('profile.deviceOnline')
-            : (dev.online === false ? t('profile.deviceOffline') : t('settings.identityUnknown')));
+      const switchable = !dev.current;
       const rowEl = createStandMenuRow({
         value: dev.id,
         label: dev.name,
-        desc: statusText,
-        mark: switchable ? t('profile.deviceSwitch') : undefined,
+        desc: dev.current ? t('profile.deviceCurrent') : t('profile.deviceOnline'),
+        // 裁定④（作者 2026-12-12 16:25 拍板）：右槽 `›` 也退了——mark 恒不传，
+        // 可点性只由行悬停/按压高亮承担；语义交给 aria-label（`profile.deviceSwitchTo`）。
+        ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
         selected: !!dev.current,
         disabled: !switchable,
         extraClass: 'mf-device-switch-item',
       });
       rowEl.dataset.deviceId = dev.id;
       rowEl.dataset.deviceCurrent = dev.current ? '1' : '0';
-      rowEl.dataset.deviceOnline = dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown';
+      rowEl.dataset.deviceOnline = 'online';
       rowEl.dataset.deviceSwitchable = switchable ? '1' : '0';
       if (dev.current) rowEl.setAttribute('aria-current', 'true');
       const dot = document.createElement('span');
-      dot.className = `fm-menu-dot ${dev.online === true ? 'is-online' : dev.online === false ? 'is-offline' : 'is-unknown'}`;
+      dot.className = 'fm-menu-dot is-online';
       dot.setAttribute('aria-hidden', 'true');
       rowEl.prepend(dot);
       if (switchable) {

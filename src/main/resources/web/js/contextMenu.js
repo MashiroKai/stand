@@ -24,14 +24,22 @@ import { pushLayer } from './focusTrap.js';
 let menuEl = null;
 /** @type {import('./focusTrap.js').Layer|null} */
 let menuLayer = null;
+/** 关闭回调（触发元素的开合态镜像用；`showPopupMenu` 的第四个参数）。 */
+/** @type {(() => void)|null} */
+let menuOnClose = null;
 
 /** Hide the open menu (if any). Safe to call unconditionally. */
 export function hidePopupMenu() {
   // 先出栈（回焦到触发元素）再摘 DOM：反序会让回焦目标是一次性的游离节点。
   const l = menuLayer;
   menuLayer = null;
+  const onClose = menuOnClose;
+  menuOnClose = null;
   if (l) l.release();
   if (menuEl) { menuEl.remove(); menuEl = null; }
+  if (onClose) {
+    try { onClose(); } catch { /* 关闭回调不得让收尾链抛错 */ }
+  }
 }
 
 /** Is a menu currently open? (Additive read-only probe, 2026-09-18 msgmenu batch.)
@@ -46,11 +54,15 @@ export function isPopupMenuOpen() { return !!menuEl; }
  * Show a popup menu at (x, y).
  * @param {number} x clientX
  * @param {number} y clientY
- * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, online?: boolean | null, data?: Record<string, string>, onClick?: () => void}>} items
+ * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, onClick?: () => void}>} items
+ *   `ariaLabel` = 该行的**无障碍名**（可见文案被删时唯一的语义来源，不与可见文案争夺角色）。
+ * @param {{ onClose?: () => void }} [opts] `onClose` = 任意关闭路径（点外 / Esc /
+ *   选项点击 / resize / blur）都会调一次；用于把触发元素的 `aria-expanded` 收回 false。
  */
-export function showPopupMenu(x, y, items) {
+export function showPopupMenu(x, y, items, opts = {}) {
   hidePopupMenu();
   if (!items || items.length === 0) return;
+  menuOnClose = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
   menuEl = document.createElement('div');
   menuEl.className = 'fm-context-menu';
   menuEl.setAttribute('role', 'menu');
@@ -77,6 +89,7 @@ export function showPopupMenu(x, y, items) {
     btn.type = 'button';
     btn.setAttribute('role', 'menuitem');
     if (item.danger) btn.classList.add('danger');
+    if (item.ariaLabel) btn.setAttribute('aria-label', item.ariaLabel);
     if (item.disabled) {
       btn.classList.add('disabled');
       btn.setAttribute('aria-disabled', 'true');
