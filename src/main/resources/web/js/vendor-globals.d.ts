@@ -383,5 +383,5 @@ interface Window {
 
 /** 前端报障环形缓冲的只读快照入口（frontendErrorReport.js 装配）。 */
 interface Window {
-  __nfJsErrors?: () => Array<Record<string, any>>;
+  __nfJsErrors?: () => { reports: any[], reportCount: number, suppressedCount: number };
 }

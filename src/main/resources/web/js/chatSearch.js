@@ -3566,8 +3566,16 @@ function flashRow(el, matchedSnippet = '') {
 }
 
 /**
+ * 跳转状态：settleTicks/pages/start 是定位预算，其余是本轮跳转的运行标记
+ * （anchor* 为锚点回退链，done 为已落地）。
+ * @typedef {{pages:number, start:number, settleTicks:number,
+ *   done?:boolean, anchorPending?:boolean, anchorRequested?:boolean,
+ *   anchorRequestId?:string, anchorApplied?:boolean, anchorFallback?:boolean}} JumpState
+ */
+
+/**
  * @param {any} res search result ({sessionId, kind, text, summary, content, ts})
- * @param {{pages:number, start:number, settleTicks:number}} st jump state
+ * @param {JumpState} st jump state
  */
 function scrollToMessage(res, st) {
   if (st.done) return;

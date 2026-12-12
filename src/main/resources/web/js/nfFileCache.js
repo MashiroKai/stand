@@ -499,7 +499,8 @@ export async function nfCacheReconcile(entries) {
 /**
  * 读数面（测试/诊断 seam）：引擎面板、spec 断言用。
  * @returns {{ enabled: boolean, backend: 'caches'|'memory', entries: number, bytes: number,
- *   maxBytes: number, ttlMs: number, buckets: {local: number, device: number, server: number},
+ *   maxBytes: number, ttlMs: number, mediaTtlMs: number,
+ *   buckets: {local: number, device: number, server: number},
  *   bucketBudgets: {local: number, device: number, server: number} }}
  */
 export function nfCacheStats() {

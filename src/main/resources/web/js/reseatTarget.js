@@ -58,7 +58,7 @@ export function readReseatContext(search) {
  *   ④ target 不可解析成 URL ⇒ 原样返回（调用方拿到的仍是现状值）。
  *
  * @param {string} target consoleUrl / 本机票 URL
- * @param {{cardWindow: boolean, path: string, title: string}} ctx 见 readReseatContext
+ * @param {{cardWindow: boolean, path: string, title: string, device?: string}} ctx 见 readReseatContext
  * @param {string} base 解析相对 target 用的基址（调用方传 location.href）
  * @returns {string} 要导航到的绝对 URL（或原样 target）
  */

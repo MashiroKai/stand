@@ -37,6 +37,7 @@ const EYE_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none
  */
 export function createMdDocToggle(opts = {}) {
   let value = typeof opts.value === 'string' ? opts.value : '';
+  /** @type {'preview' | 'source'} */
   let mode = 'preview';
   let emptyText = opts.emptyText || '暂无内容';
   let placeholder = opts.placeholder || '';

@@ -405,7 +405,7 @@ export const MAX_PENDING_QUOTES = 8;
  *  写成 null/别的会话 ⇒ 引用按钮与右键引用静默 return false）。统一走
  *  chatView.viewForUserAction（DOM 归属 → 载荷 sessionId → 当前会话 → 主窗）。 */
 function quoteView(d, anchorEl) {
-  const helper = state.viewForUserAction;
+  const helper = /** @type {any} */ (state.viewForUserAction);
   if (!helper) return (state.getActiveView && state.getActiveView()) || null;
   return helper(anchorEl || null, (d && d.sessionId) || '') || null;
 }

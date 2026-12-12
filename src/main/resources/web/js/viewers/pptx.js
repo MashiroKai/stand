@@ -355,9 +355,9 @@ export async function viewPptx(pane, ctx) {
     titleEl.textContent = s.title;
     docNameEl.textContent = fileName || 'presentation.pptx';
     pageEl.textContent = `第 ${currentIdx + 1} 页 / 共 ${slides.length} 页`;
-    if (prevPageBtn) prevPageBtn.disabled = currentIdx <= 0;
-    if (nextPageBtn) nextPageBtn.disabled = currentIdx >= slides.length - 1;
-    notesInput.value = s.notes || '';
+    if (prevPageBtn) /** @type {HTMLButtonElement} */ (prevPageBtn).disabled = currentIdx <= 0;
+    if (nextPageBtn) /** @type {HTMLButtonElement} */ (nextPageBtn).disabled = currentIdx >= slides.length - 1;
+    /** @type {HTMLInputElement} */ (notesInput).value = s.notes || '';
 
     let bodyHtml = '';
     if (s.bullets.length) {
@@ -491,7 +491,7 @@ export async function viewPptx(pane, ctx) {
 
   if (canEdit) {
     notesInput.addEventListener('input', () => {
-      const val = notesInput.value;
+      const val = /** @type {HTMLInputElement} */ (notesInput).value;
       slides[currentIdx].notes = val;
       dirtyNotes[String(currentIdx + 1)] = val;
       shell.setDirty(true);

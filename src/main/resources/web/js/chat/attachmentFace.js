@@ -22,7 +22,7 @@ import { setHtmlTree } from '../dom.js';
 /** ✕ 删除圆盘（`.att-remove`）：附件条与引用 chip 同一枚角标（input.css 单块）。
  *  图形 = 几何对称 SVG ✕（修正②，作者 2026-09-19 04:22）—— 形心 == 圆盘中心。
  *  点击行为由调用方注入（各面的移除语义不同，本组件只造面）。
- *  @param {() => void} onRemove
+ *  @param {(e?: Event) => void} onRemove
  *  @param {string} [label] 可访问名（缺省 = common.remove）
  */
 export function attachmentRemoveButton(onRemove, label) {

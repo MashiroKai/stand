@@ -348,7 +348,7 @@ export function activateChatChrome() {
     botMobilePill.hidden = !isBot;
     tempMobilePill.hidden = !isTemp;
     const tempSearchBtn = tempMobilePill.querySelector('[data-temp-action="search"]');
-    if (tempSearchBtn) tempSearchBtn.hidden = !canUseChatSearch();
+    if (tempSearchBtn) /** @type {HTMLElement} */ (tempSearchBtn).hidden = !canUseChatSearch();
     searchBtn.hidden = (isBot || isTemp) ? true : !canUseChatSearch();
     const badge = botMobilePill.querySelector('[data-bot-action="bg-agents"] .bot-pill-badge');
     if (badge) {
@@ -364,7 +364,7 @@ export function activateChatChrome() {
         }
       }
       badge.textContent = count > 99 ? '99+' : String(count);
-      badge.hidden = count <= 0;
+      /** @type {HTMLElement} */ (badge).hidden = count <= 0;
     }
     const tempBadge = tempMobilePill.querySelector('[data-temp-action="bg-tasks"] .bot-pill-badge');
     if (tempBadge) {
@@ -383,7 +383,7 @@ export function activateChatChrome() {
         }).length;
       }
       tempBadge.textContent = taskCount > 99 ? '99+' : String(taskCount);
-      tempBadge.hidden = taskCount <= 0;
+      /** @type {HTMLElement} */ (tempBadge).hidden = taskCount <= 0;
     }
   };
 

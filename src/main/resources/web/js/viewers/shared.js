@@ -644,10 +644,10 @@ const CROSSHAIR_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill
  *  Source → rendered: pull the latest content from the Monaco model (survives
  *  edits), dispose the editor, re-run the viewer — which re-attaches this
  *  toggle with the updated ctx.
- *  @param {HTMLElement & {_editorHandle?: any, _dirty?: boolean}} pane — canvas tab pane
- *    (the expando pair is this toggle's own per-pane bookkeeping)
- *  @param {Function} renderFn — viewer function (viewMarkdown / viewHtml)
- *  @param {Object} ctx — { content, absPath, fileName } */
+ * @param {HTMLElement} pane canvas tab pane
+ * @param {HTMLElement} btn the button to mount
+ * @param {boolean} [prepend] mount before existing group children
+ */
 function mountBottomLeftButton(pane, btn, prepend = false) {
   let group = pane.querySelector(':scope > .canvas-bl-group');
   if (!group) {
@@ -674,6 +674,16 @@ function mountBottomLeftButton(pane, btn, prepend = false) {
   }
 }
 
+/** Add a floating rendered↔source toggle button to a viewer pane.
+ *  Rendered → source: clear the render, mount a Monaco editor with the source.
+ *  Source → rendered: pull the latest content from the Monaco model (survives
+ *  edits), dispose the editor, re-run the viewer — which re-attaches this
+ *  toggle with the updated ctx.
+ *  @param {HTMLElement & {_editorHandle?: any, _dirty?: boolean}} pane — canvas tab pane
+ *    (the expando pair is this toggle's own per-pane bookkeeping)
+ *  @param {Function} renderFn — viewer function (viewMarkdown / viewHtml)
+ *  @param {Object} ctx — { content, absPath, fileName }
+ */
 export function addSourceToggle(pane, renderFn, ctx) {
   pane.querySelector('.canvas-source-toggle')?.remove();
   // The button is absolutely positioned — the pane must be a positioning

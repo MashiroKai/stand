@@ -317,8 +317,8 @@ export async function openDiffBatch(payload, opts = {}) {
   currentBatchKey = key;
   currentPayload = payload;
   currentBatchCtx = {
-    sessionId: opts?.sessionId || '',
-    messageTimestamp: opts?.messageTimestamp,
+    sessionId: /** @type {any} */ (opts)?.sessionId || '',
+    messageTimestamp: /** @type {any} */ (opts)?.messageTimestamp,
   };
   ensurePanelDom();
   try {

@@ -116,9 +116,9 @@ export function installFrontendErrorReport() {
     // 资源加载失败（img/script/link）走同一事件但 target !== window：不算 JS 报错，
     // 但**记一条**（message 为空时用资源名兜底），否则「图挂了」这一类无迹可寻。
     const target = ev && ev.target;
-    if (target && target !== window && target.tagName) {
+    if (target && target !== window && /** @type {Element} */ (target).tagName) {
       reportFrontendError('error', {
-        message: `resource load failed: <${String(target.tagName).toLowerCase()}> ${target.src || target.href || ''}`,
+        message: `resource load failed: <${String(/** @type {Element} */ (target).tagName).toLowerCase()}> ${/** @type {HTMLImageElement} */ (/** @type {any} */ (target)).src || /** @type {HTMLAnchorElement} */ (/** @type {any} */ (target)).href || ''}`,
       });
       return;
     }

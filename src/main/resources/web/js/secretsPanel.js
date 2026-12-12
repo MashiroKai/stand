@@ -542,7 +542,7 @@ async function collapseRow(row, opts = {}) {
   const known = secrets.find((x) => x.name === name);
   const knownDesc = known ? known.description : '';
   const knownTags = known ? known.tags.join(',') : '';
-  const knownScope = known && known.scope === 'device' ? 'device' : 'account';
+  const knownScope = known && /** @type {any} */ (known).scope === 'device' ? 'device' : 'account';
   const metaChanged = !!known && (descValue !== knownDesc || tagsValue.join(',') !== knownTags || scopeValue !== knownScope);
   if (!valueChanged && !metaChanged) {
     closeRowFace(row, name);
@@ -609,7 +609,7 @@ function rowScope(row) {
 }
 
 function scopeBadgeHTML(s) {
-  const isDev = s.scope === 'device';
+  const isDev = /** @type {any} */ (s).scope === 'device';
   const label = isDev ? `仅 ${s.deviceName || s.deviceId || '当前设备'}` : '账户通用';
   return `<span class="secrets-scope-badge" data-scope="${isDev ? 'device' : 'account'}">${escapeHtml(label)}</span>`;
 }
@@ -702,7 +702,7 @@ function detailHTML(s) {
     </div>`;
   const field = `<textarea class="secrets-input secrets-value masked" rows="1" data-edit="${name}" placeholder="${escapeHtml(maskPlaceholder(s.size))}" title="${escapeHtml(t('secrets.overwriteHint'))}" aria-label="${escapeHtml(t('secrets.value'))}: ${escapeHtml(s.name)}" autocomplete="off" spellcheck="false"></textarea>`;
   const eye = `<button type="button" class="secrets-value-eye" data-eye="${name}" aria-label="${escapeHtml(t('secrets.showValue'))}" aria-pressed="false" title="${escapeHtml(t('secrets.showValue'))}">${eyeSvg}</button>`;
-  const isDev = s.scope === 'device';
+  const isDev = /** @type {any} */ (s).scope === 'device';
   const metaBlock = `<div class="secrets-row-metablock">
       <input type="text" class="secrets-input" data-edit-desc="${name}" value="${escapeHtml(s.description)}" placeholder="${escapeHtml(t('secrets.descriptionPlaceholder'))}" aria-label="${escapeHtml(t('secrets.description'))}" autocomplete="off" spellcheck="false">
       <div class="secrets-tags-mount" data-tags-mount="edit"></div>
@@ -1051,7 +1051,7 @@ async function submitDraft() {
   // secret is queryable from its first second (no second round trip). Both
   // are metadata — the value stays the only secret in the body.
   const description = descEl instanceof HTMLInputElement ? descEl.value.trim() : '';
-  const scopeEl = form?.querySelector('[data-draft-scope]');
+  const scopeEl = row.querySelector('[data-draft-scope]');
   const scope = scopeEl instanceof HTMLSelectElement && scopeEl.value === 'device' ? 'device' : 'account';
   const tagsTi = getTagInput(tagsEl);
   const tags = tagsTi ? tagsTi.getTags({ includePending: true }) : (tagsEl instanceof HTMLInputElement ? parseTags(tagsEl.value) : []);

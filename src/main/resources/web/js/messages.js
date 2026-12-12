@@ -1277,7 +1277,7 @@ function getBotAndTempSessions() {
   if (!botEnabled()) return [];
   if (!botCacheListenerBound) {
     botCacheListenerBound = true;
-    window.addEventListener(EVENTS.BOT_ARCHIVE_VIEW_OPEN, (e) => {
+    window.addEventListener(EVENTS.BOT_ARCHIVE_VIEW_OPEN, (/** @type {CustomEvent} */ e) => {
       setArchiveViewOpen(e?.detail?.open !== false);
     });
     window.addEventListener(EVENTS.BOT_SESSION_ARCHIVE_CHANGED, () => {
@@ -1296,7 +1296,7 @@ function getBotAndTempSessions() {
     window.addEventListener(EVENTS.BOT_DELETED, () => {
       if (typeof renderList === 'function') renderList();
     });
-    window.addEventListener(EVENTS.FM_FRIEND_REMOVED, (e) => {
+    window.addEventListener(EVENTS.FM_FRIEND_REMOVED, (/** @type {CustomEvent} */ e) => {
       const uid = e?.detail?.userId;
       if (!uid) return;
       friendsCache = friendsCache.filter((f) => String(f.userId) !== String(uid));
@@ -1307,7 +1307,7 @@ function getBotAndTempSessions() {
         closeChat({ focusRow: false });
       }
     });
-    window.addEventListener(EVENTS.FM_GROUP_LEFT, (e) => {
+    window.addEventListener(EVENTS.FM_GROUP_LEFT, (/** @type {CustomEvent} */ e) => {
       const gid = e?.detail?.groupId;
       if (!gid) return;
       conversations = conversations.filter((c) => !(c && c.kind === 'group' && String(c.conversationId) === String(gid)));
@@ -1549,10 +1549,10 @@ function botSessionRow(s, opts = {}) {
       const cur = row.__session || s;
       const curBots = getCachedBots();
       const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
-      openPopoutWindow({
+      openPopoutWindow(/** @type {any} */ ({
         sessId: cur.id,
         botId: curBot ? curBot.id : (cur.botId || ''),
-      });
+      }));
     },
     onToggleRead: archived ? null : () => {
       const cur = row.__session || s;
@@ -1649,7 +1649,7 @@ function renderArchiveHeader() {
   if (backBtn) {
     backBtn.classList.add('fm-archive-back-btn');
     backBtn.setAttribute('aria-label', t('messages.back'));
-    backBtn.title = t('messages.back');
+    /** @type {HTMLElement} */ (backBtn).title = t('messages.back');
   }
   return header;
 }
@@ -2046,7 +2046,7 @@ function convRow(conv) {
       deleteKind: conv.kind || 'direct',
       title: rowName,
       onTogglePin: () => toggleConvPin(row.__conv || conv),
-      onPopout: () => openPopoutWindow({ convId: conv.conversationId }),
+      onPopout: () => openPopoutWindow(/** @type {any} */ ({ convId: conv.conversationId })),
       onToggleRead: () => {
         const cur = row.__conv || conv;
         const curUnread = effectiveConvUnread(cur);
@@ -5319,7 +5319,7 @@ export function bubbleEl(m, conv) {
   let wrap = null;
   // 行装配 = js/chat/messageRow.js **单点**（行壳 / 作者槽 / 引用块 / 气泡 / 附件区 /
   // footer 归属 / 叠卡展开态监听）。本处只给数据，禁再写任何行结构（R1）。
-  wrap = messageRow(friendRowSpec(m, conv, () => wrap));
+  wrap = messageRow(/** @type {any} */ (friendRowSpec(m, conv, () => wrap)));
 
   // msgmenu 一期：被引消息 id 挂**气泡节点** dataset（🔴「跳转」的**唯一**预留挂点；
   // 跳转逻辑本批不写）。同一函数也在 `keyedDiff` 复用分支调用（收敛点单一）。
@@ -6379,7 +6379,7 @@ function quoteBlockEl(q, coord) {
   paintJumpAffordance(box);
   // 一次性挂载（节点复用安全）：处理函数按当前 dataset 判活。
   box.addEventListener('click', (e) => {
-    if (e.target instanceof Element && e.target.closest('.msg-token-chip, .delegate-ref-chip')) return;
+    if (e.target instanceof Element && /** @type {Element} */ (e.target).closest('.msg-token-chip, .delegate-ref-chip')) return;
     void jumpToQuote(box);
   });
   box.addEventListener('keydown', (e) => {
@@ -7765,7 +7765,7 @@ export function initMessages() {
   });
   window.addEventListener('bot-temp-session-created', () => renderList());
   window.addEventListener('fm-conv-pinned-changed', (ev) => {
-    const detail = ev && ev.detail;
+    const detail = ev && /** @type {CustomEvent} */ (ev).detail;
     if (detail && detail.friendUserId) {
       for (const c of conversations) {
         if (c && c.friend && c.friend.userId === detail.friendUserId) {
@@ -7791,7 +7791,7 @@ export function initMessages() {
       void refreshConversations({ friends: 'force' });
     }
   }
-  window.addEventListener(EVENTS.USER_MESSAGE_SENT, (ev) => {
+  window.addEventListener(EVENTS.USER_MESSAGE_SENT, (/** @type {CustomEvent} */ ev) => {
     const detail = ev && ev.detail;
     if (!detail || !detail.sessionId) return;
     const sid = detail.sessionId;

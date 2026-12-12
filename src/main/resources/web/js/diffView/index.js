@@ -603,10 +603,10 @@ export async function mountDiff(host, opts = {}) {
     adapter,
     info: titleInfo,
     hasOwnTitle: !!(titleInfo && !tabChrome),   // 组件已自建标题胶囊（页/流形态）——壳层据此把浮动胶囊挂到标题胶囊下方
-    capsule: {
+    capsule: /** @type {any} */ ({
       state: capsuleState,
       pending: capsuleState === 'pending' ? (titleInfo ? titleInfo.status : '') : '',
-    },
+    }),
     tt,
   });
 

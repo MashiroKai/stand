@@ -735,7 +735,7 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
     const next = !expanded;
     disclosureBtn.setAttribute('aria-expanded', String(next));
     detailsEl.hidden = !next;
-    if (previewEl) previewEl.hidden = next || !previewEl.textContent;
+    if (previewEl) /** @type {HTMLElement} */ (previewEl).hidden = next || !previewEl.textContent;
     if (disclosureLabel) disclosureLabel.textContent = next ? t('perception.hideDetails') : t('perception.showDetails');
   });
 
@@ -800,7 +800,7 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
     if (!d) {
       const bodyEl = detailsEl.querySelector('.pdraft-body');
       if (bodyEl) bodyEl.textContent = t('perception.draftGone');
-      if (previewEl) { previewEl.textContent = t('perception.draftGone'); previewEl.hidden = false; }
+      if (previewEl) { previewEl.textContent = t('perception.draftGone'); /** @type {HTMLElement} */ (previewEl).hidden = false; }
       disclosureBtn.hidden = true;
       btnrow.querySelectorAll('button').forEach(b => { b.disabled = true; });
       return;

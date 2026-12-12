@@ -386,7 +386,7 @@ function readDomSelection() {
     paneEl: /** @type {HTMLElement} */ (activePane),
     absPath: entry?.absPath || entry?.filePath || '',
     fileName: entry?.title || '',
-    project: entry?.project || activePane.dataset?.project || null,
+    project: /** @type {any} */ (entry)?.project || /** @type {HTMLElement} */ (activePane).dataset?.project || null,
   };
   if (isPdf) pdfSnapshot = snap;
   return snap;
@@ -396,6 +396,7 @@ function readDomSelection() {
 
 let explainSeq = 0;
 /** @type {{ requestId: string, sel: any, virtualAnchor: any }|null} */
+/** @type {any} */
 let pendingExplain = null;
 
 function createVirtualAnchor(rect) {
@@ -586,7 +587,7 @@ function handleIframeMessage(e) {
   const iframes = document.querySelectorAll('.canvas-tab-pane iframe[data-nf-canvas-html]');
   let matchedIframe = null;
   for (const f of iframes) {
-    if (f.contentWindow === e.source) {
+    if (/** @type {HTMLIFrameElement} */ (f).contentWindow === e.source) {
       matchedIframe = /** @type {HTMLIFrameElement} */ (f);
       break;
     }
@@ -630,7 +631,7 @@ function handleIframeMessage(e) {
     paneEl,
     absPath: entry?.absPath || entry?.filePath || '',
     fileName: entry?.title || '',
-    project: entry?.project || paneEl.dataset?.project || null,
+    project: /** @type {any} */ (entry)?.project || paneEl.dataset?.project || null,
   });
 }
 

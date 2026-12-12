@@ -199,7 +199,7 @@ export function attachAvatarFallback(img, host, fallbackText) {
 /**
  * 渲染用节点：src = `avatarSrc(person)`，节点走**同一**解码复用池
  * （objectURL 与远端 URL 同池同语义 ⇒ 命中本地层时零网络、零解码）。
- * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
+ * @param {{userId?: string, avatarUrl?: string, displayName?: string, name?: string}|undefined|null} person
  * @returns {HTMLImageElement|null} null = 无头像（调用方走首字母/字形兜底）
  */
 export function avatarNodeFor(person) {

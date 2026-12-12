@@ -275,14 +275,14 @@ function ensureToolbar() {
 
   bar.addEventListener('click', async (e) => {
     e.stopPropagation();
-    const colorBtn = e.target.closest('.cn-color-dot');
+    const colorBtn = /** @type {Element} */ (e.target).closest('.cn-color-dot');
     if (colorBtn) {
-      await handleColorPick(colorBtn.dataset.color);
+      await handleColorPick(/** @type {HTMLElement} */ (colorBtn).dataset.color);
       return;
     }
-    const actBtn = e.target.closest('[data-act]');
+    const actBtn = /** @type {Element} */ (e.target).closest('[data-act]');
     if (!actBtn) return;
-    const act = actBtn.dataset.act;
+    const act = /** @type {HTMLElement} */ (actBtn).dataset.act;
     if (act === 'note') openComposer();
     else if (act === 'ask') {
       const sel = pendingSel;
@@ -335,10 +335,10 @@ function ensureComposer() {
     saveComposerNote();
   });
   composerInputEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (/** @type {KeyboardEvent} */ (e).key === 'Enter' && !/** @type {KeyboardEvent} */ (e).shiftKey) {
       e.preventDefault();
       saveComposerNote();
-    } else if (e.key === 'Escape') {
+    } else if (/** @type {KeyboardEvent} */ (e).key === 'Escape') {
       hideComposer();
     }
   });
@@ -537,11 +537,11 @@ function ensurePopover() {
   notesListEl = pop.querySelector('.cn-notes-list');
 
   pop.querySelector('.cn-notes-filter-row').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-filter]');
+    const btn = /** @type {Element} */ (e.target).closest('[data-filter]');
     if (!btn) return;
-    activeFilter = btn.dataset.filter;
+    activeFilter = /** @type {HTMLElement} */ (btn).dataset.filter;
     pop.querySelectorAll('[data-filter]').forEach((el) => {
-      el.classList.toggle('is-active', el.dataset.filter === activeFilter);
+      el.classList.toggle('is-active', /** @type {HTMLElement} */ (el).dataset.filter === activeFilter);
     });
     renderPopoverList();
   });
@@ -586,10 +586,10 @@ function renderPopoverList() {
     `;
 
     card.addEventListener('click', async (e) => {
-      const actBtn = e.target.closest('[data-act]');
+      const actBtn = /** @type {Element} */ (e.target).closest('[data-act]');
       if (actBtn) {
         e.stopPropagation();
-        if (actBtn.dataset.act === 'del') {
+        if (/** @type {HTMLElement} */ (actBtn).dataset.act === 'del') {
           editingNoteId = item.id;
           pendingSel = { absPath: currentDocPath };
           await handleRemoveHighlight();
@@ -769,14 +769,14 @@ export function initCanvasNotes() {
 
   // Click on existing highlight in Markdown or PDF
   document.addEventListener('click', (e) => {
-    const mark = e.target.closest('mark.nf-cn-hl');
+    const mark = /** @type {Element} */ (e.target).closest('mark.nf-cn-hl');
     if (!mark) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 1) return;
     const pane = mark.closest('.canvas-tab-pane');
     if (!pane) return;
     e.stopPropagation();
-    const id = mark.dataset.cnId;
+    const id = /** @type {HTMLElement} */ (mark).dataset.cnId;
     const rect = mark.getBoundingClientRect();
     showToolbar(
       {
@@ -797,7 +797,7 @@ export function initCanvasNotes() {
     const iframes = document.querySelectorAll('.canvas-tab-pane iframe[data-nf-canvas-html]');
     let matched = null;
     for (const f of iframes) {
-      if (f.contentWindow === e.source) { matched = f; break; }
+      if (/** @type {HTMLIFrameElement} */ (f).contentWindow === e.source) { matched = f; break; }
     }
     if (!matched) return;
     const pane = matched.closest('.canvas-tab-pane');
@@ -827,10 +827,10 @@ export function initCanvasNotes() {
 
   // Light dismiss (click outside / Escape)
   document.addEventListener('pointerdown', (e) => {
-    if (popoverEl && !popoverEl.hidden && !popoverEl.contains(e.target) && !e.target.closest('#canvas-notes-fab')) {
+    if (popoverEl && !popoverEl.hidden && !popoverEl.contains(e.target) && !/** @type {Element} */ (e.target).closest('#canvas-notes-fab')) {
       popoverEl.hidden = true;
     }
-    if (toolbarEl && !toolbarEl.hidden && !toolbarEl.contains(e.target) && !e.target.closest('mark.nf-cn-hl')) {
+    if (toolbarEl && !toolbarEl.hidden && !toolbarEl.contains(e.target) && !/** @type {Element} */ (e.target).closest('mark.nf-cn-hl')) {
       hideToolbar();
     }
     if (composerEl && !composerEl.hidden && !composerEl.contains(e.target)) {
@@ -855,12 +855,12 @@ export function initCanvasNotes() {
   document.addEventListener('canvas-tab-switched', onTabOrViewChange);
   document.addEventListener('canvas-tab-closed', onTabOrViewChange);
   document.addEventListener('nf:mobile-nav', onTabOrViewChange);
-  document.addEventListener('nf-reader-panel-toggle', (e) => {
+  document.addEventListener('nf-reader-panel-toggle', (/** @type {CustomEvent} */ e) => {
     const d = (/** @type {CustomEvent<{open?: boolean}>} */ (e)).detail;
     readerPanelOpen = !!(d && d.open);
     syncActiveDocument();
   });
-  document.addEventListener('nf-pdf-textlayer-rendered', (e) => {
+  document.addEventListener('nf-pdf-textlayer-rendered', (/** @type {CustomEvent} */ e) => {
     const pane = e.detail?.pane;
     const tl = e.detail?.textLayer;
     const pageNum = Number(e.detail?.page || 0);
@@ -869,13 +869,13 @@ export function initCanvasNotes() {
     const pageNotes = notes.filter((n) => !n.quote?.page || n.quote.page === pageNum);
     applyNotesToRoot(tl, pageNotes);
   });
-  document.addEventListener('nf-md-rendered', (e) => {
+  document.addEventListener('nf-md-rendered', (/** @type {CustomEvent} */ e) => {
     const md = e.detail?.mdHost;
     if (!md) return;
     const notes = notesCache.get(currentDocPath) || [];
     applyNotesToRoot(md, notes);
   });
-  document.addEventListener('nf-html-iframe-ready', (e) => {
+  document.addEventListener('nf-html-iframe-ready', (/** @type {CustomEvent} */ e) => {
     const iframe = e.detail?.iframe;
     if (!iframe?.contentWindow) return;
     const notes = notesCache.get(currentDocPath) || [];

@@ -1499,8 +1499,8 @@ async function showProjectOpenMenu(caretBtn, name) {
     customBox.hidden = !customBox.hidden;
     if (!customBox.hidden) {
       const input = customBox.querySelector('.project-custom-editor-input');
-      input?.focus();
-      input?.select();
+      /** @type {HTMLElement} */ (input)?.focus();
+      /** @type {HTMLInputElement} */ (input)?.select();
     }
   });
   customBox.addEventListener('submit', async (ev) => {
@@ -1509,13 +1509,13 @@ async function showProjectOpenMenu(caretBtn, name) {
     const input = customBox.querySelector('.project-custom-editor-input');
     const errEl = customBox.querySelector('.project-custom-editor-error');
     const submitBtn = customBox.querySelector('.project-custom-editor-submit');
-    const customPath = (input?.value || '').trim();
+    const customPath = (/** @type {HTMLInputElement} */ (input)?.value || '').trim();
     if (!customPath) {
-      if (errEl) { errEl.textContent = '请输入编辑器可执行文件路径'; errEl.hidden = false; }
+      if (errEl) { errEl.textContent = '请输入编辑器可执行文件路径'; /** @type {HTMLElement} */ (errEl).hidden = false; }
       return;
     }
-    if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
-    if (submitBtn) submitBtn.disabled = true;
+    if (errEl) { errEl.textContent = ''; /** @type {HTMLElement} */ (errEl).hidden = true; }
+    if (submitBtn) /** @type {HTMLButtonElement} */ (submitBtn).disabled = true;
     try {
       await openWorkspaceWithSelection(name, path, { id: 'custom', customPath });
       selectedProjectIcon = '';
@@ -1529,10 +1529,10 @@ async function showProjectOpenMenu(caretBtn, name) {
     } catch (error) {
       if (errEl) {
         errEl.textContent = error.message || t('project.openWorkspaceFail');
-        errEl.hidden = false;
+        /** @type {HTMLElement} */ (errEl).hidden = false;
       }
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      if (submitBtn) /** @type {HTMLButtonElement} */ (submitBtn).disabled = false;
     }
   });
 

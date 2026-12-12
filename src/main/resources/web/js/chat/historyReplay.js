@@ -52,7 +52,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
   if (sid && view.sessionId && sid !== view.sessionId) return;
   view.pagination.pendingInitialLoad = false;
   if (!msg._fromCache && sid) {
-    setCachedSessionHistory(sid, msg);
+    setCachedSessionHistory(sid, /** @type {any} */ (msg));
   }
 
   // ── 幂等重放签名 ─────────────────────────────────────────────────────

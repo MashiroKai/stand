@@ -484,7 +484,7 @@ export function createStandSelect(config = {}) {
     const opts = /** @type {HTMLButtonElement[]} */ ([...menuEl.querySelectorAll('.stand-select-item:not(:disabled)')]);
     if (!opts.length) return;
     e.preventDefault();
-    const idx = opts.indexOf(document.activeElement);
+    const idx = opts.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     let next = 0;
     if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = opts.length - 1;

@@ -3,6 +3,9 @@
 
 import { getActiveDeviceId, appendDeviceRouteQuery } from '../deviceScope.js';
 
+/** 上传错误富字段（HTTP status / 服务端 code / 可重试位）：老链路的既有运行时形态。
+ * @typedef {Error & {status?: number, code?: any, retryable?: boolean}} RichError */
+
 export const UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB (relay-friendly, zero base64 overhead)
 export const UPLOAD_MAX_CONCURRENT = 4;
 export const UPLOAD_MAX_RETRIES = 3;
@@ -82,7 +85,7 @@ function isRetryableStatus(status) {
   return status === 0 || status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
-function xhrUploadBinary(url, method, bodyBlob, { timeoutMs = REQUEST_TIMEOUT_MS, signal, onProgress } = {}) {
+function xhrUploadBinary(url, method, bodyBlob, { timeoutMs = REQUEST_TIMEOUT_MS, signal = null, onProgress = null } = {}) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) {
       reject(new DOMException('Upload aborted', 'AbortError'));
@@ -121,7 +124,7 @@ function xhrUploadBinary(url, method, bodyBlob, { timeoutMs = REQUEST_TIMEOUT_MS
         resolve(json);
       } else {
         const msg = (json && (json.error || json.message)) || `HTTP ${xhr.status}`;
-        const err = new Error(msg);
+        /** @type {RichError} */ const err = new Error(msg);
         err.status = xhr.status;
         err.code = json && json.code;
         err.retryable = isRetryableStatus(xhr.status);
@@ -131,7 +134,7 @@ function xhrUploadBinary(url, method, bodyBlob, { timeoutMs = REQUEST_TIMEOUT_MS
 
     xhr.onerror = () => {
       cleanup();
-      const err = new Error('Network error during upload');
+      /** @type {RichError} */ const err = new Error('Network error during upload');
       err.status = 0;
       err.retryable = true;
       reject(err);
@@ -139,7 +142,7 @@ function xhrUploadBinary(url, method, bodyBlob, { timeoutMs = REQUEST_TIMEOUT_MS
 
     xhr.ontimeout = () => {
       cleanup();
-      const err = new Error('Upload request timed out');
+      /** @type {RichError} */ const err = new Error('Upload request timed out');
       err.status = 408;
       err.retryable = true;
       reject(err);
@@ -223,14 +226,14 @@ export async function uploadAttachmentBinary({ sessionId, blob, name, mimeType, 
       });
     } catch (netErr) {
       if (netErr && netErr.name === 'AbortError') throw netErr;
-      const err = new Error((netErr && netErr.message) || 'Network error during upload');
+      /** @type {RichError} */ const err = new Error((netErr && netErr.message) || 'Network error during upload');
       err.status = 0;
       err.retryable = true;
       throw err;
     }
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok || !json.ok) {
-      const err = new Error(json.error || `${fallbackLabel} (HTTP ${resp.status})`);
+      /** @type {RichError} */ const err = new Error(json.error || `${fallbackLabel} (HTTP ${resp.status})`);
       err.status = resp.status;
       err.code = json.code;
       err.retryable = isRetryableStatus(resp.status);

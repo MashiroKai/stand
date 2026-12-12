@@ -301,17 +301,17 @@ export function createOfficeShell(pane, opts) {
         </div>
       `;
       const customInput = customForm.querySelector('.project-custom-editor-input');
-      if (pref.customPath) customInput.value = pref.customPath;
+      if (pref.customPath) /** @type {HTMLInputElement} */ (customInput).value = pref.customPath;
 
       otherBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         customForm.hidden = !customForm.hidden;
-        if (!customForm.hidden) customInput.focus();
+        if (!customForm.hidden) /** @type {HTMLElement} */ (customInput).focus();
       });
 
       customForm.addEventListener('submit', (ev) => {
         ev.preventDefault();
-        const val = customInput.value.trim();
+        const val = /** @type {HTMLInputElement} */ (customInput).value.trim();
         if (!val) return;
         savePref(fmt, 'custom', val);
         renderPrimaryApp();

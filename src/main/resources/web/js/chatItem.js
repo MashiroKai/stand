@@ -88,7 +88,7 @@ export function attachmentArea(cls) {
  * 分隔符**永远是分隔符**：只在「时间/徽标」与「复制/动作」之间插入，不做首尾孤儿。
  * @param {{
  *   extraClass?: string, dividerClass?: string, timeClass?: string,
- *   badges?: Array<{className: string, text: string}>,
+ *   badges?: Array<{className?: string, text?: string, node?: Node}>,
  *   duration?: {phrase: string, model?: string},
  *   timestamp?: number, timeText?: string, timeFormat?: 'clock'|'day',
  *   alwaysTime?: boolean, bindToggle?: boolean,

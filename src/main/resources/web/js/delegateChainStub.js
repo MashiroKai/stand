@@ -113,6 +113,7 @@ const PENDING_N1_KINDS = new Set([FRAME_KINDS.CHAIN_REGISTERED, FRAME_KINDS.CHAI
  * @property {number|null} restartInterruptedAt  重启打断旗（对账批 2026-10-22，epoch ms；
  *                                      null = 未打断）——引擎 boot 对账单写，行显示态
  *                                      （徽标/灰态/折叠）的判据字段
+ * @property {boolean} [stale]          面板残行清理批（2026-12-05）：已失效位原样透传
  * @property {string} continuedBy       接续者 delegateId（引擎读面 continuationLinks
  *                                      推导；'' = 未被接续）——旧行折叠进新行的指针
  */

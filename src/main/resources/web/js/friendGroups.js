@@ -224,7 +224,7 @@ function gridCellInitial(cell) {
  *   · `total > 9` ⇒ **最后一格**（真实球位）显示 `+N`，N = total − 9，零遮挡
  *     （旧形态是右下角叠加角标 ⇒ 会压住第 9 枚头像）
  *
- * @param {Array<{userId?: string, avatarUrl?: string, name?: string}>} cells
+ * @param {Array<{userId?: string, avatarUrl?: string, name?: string, displayName?: string}>} cells
  *        已归一格子（**禁**传 wire 行；只消费 userId/avatarUrl/name 三个内部键）
  * @param {number} size 容器边长（px；本批落点档 = 40）
  * @param {number} [total] 成员总数（>9 时最后一格出 `+N`；缺省 = cells.length）
@@ -250,9 +250,9 @@ export function groupAvatarGrid(cells, size, total) {
         c.textContent = `+${more}`;
       } else {
         const fallback = gridCellInitial(cell);
-        const node = cell.avatarUrl
-          ? avatarNodeFor({ userId: cell.userId, avatarUrl: cell.avatarUrl, displayName: cell.displayName || cell.name })
-          : null;
+        /** 头像件载荷（含展示名；模块参数面只声明身份两键）。@type {any} */
+        const person = { userId: cell.userId, avatarUrl: cell.avatarUrl, displayName: cell.displayName || cell.name };
+        const node = cell.avatarUrl ? avatarNodeFor(person) : null;
         if (node) {
           attachAvatarFallback(node, c, fallback);
           c.appendChild(node);

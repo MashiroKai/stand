@@ -194,7 +194,7 @@ function applyFooterAttribution(row, attArea, meta, state) {
   let footer = null;
   if (gf && plan.appendGroupFooter) {
     row.appendChild(gf);
-    attArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
+    attArea.addEventListener(EVENTS.NF_POP_EXPANDED, (/** @type {CustomEvent} */ e) => {
       const d = /** @type {CustomEvent} */ (e).detail;
       gf.style.display = d && d.expanded ? 'none' : '';
     });
@@ -256,13 +256,12 @@ function buildMeta(variantKey, V, spec, f) {
  *     timeText?: string, timeFormat?: 'clock'|'day', alwaysTime?: boolean,
  *     duration?: {phrase?:string,model?:string},
  *   },
- *   senderBot?: {id:string,name?:string}|null, // 代发身份（数据位）：仅落 `agent-row` 标记，
- *                                             // 呈现（头像+名字）在 footer 徽章里
- *   dataset?: Record<string, string>,         // 行 dataset（QA 断言面，纯数据）
+ *   senderBot?: {id:string,name?:string}|null,  // 代发身份（数据位）：仅落 `agent-row` 标记，呈现见 footer 徽章
+ *   dataset?: Record<string, string>,           // 行 dataset（QA 断言面，纯数据）
  * }} spec
  * @returns {HTMLElement} 行根（气泡节点带 `data-nf-bubble="1"` 供后续流式/重填定位）
  */
-export function messageRow(spec = {}) {
+export function messageRow(spec = /** @type {any} */ ({})) {
   const row = el('div');
   fillRow(row, spec);
   return row;

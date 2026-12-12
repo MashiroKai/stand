@@ -91,7 +91,7 @@ function subscribePreview(fn) {
   return () => previewListeners.delete(fn);
 }
 
-function previewEventTask({ originalInput, cron, timeZone } = {}) {
+function previewEventTask({ originalInput = null, cron = null, timeZone = null } = {}) {
   const frame = {
     type: FRAME.previewEvent,
     originalInput: String(originalInput || cron || '').trim(),

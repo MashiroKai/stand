@@ -1568,6 +1568,7 @@ function syncProjectFilterUI() {
   if (projectFilterMenuEl && !projectFilterMenuEl.hidden) renderProjectFilterMenuContent();
 }
 
+/** @type {{align: 'left'|'center'|'right', fitWidth: boolean, minWidth: number, maxWidth: number}} */
 const PROJECT_FILTER_PLACE_OPTS = {
   align: 'right',
   fitWidth: true,
@@ -1800,7 +1801,7 @@ function bindPanelBarClickDelegation() {
   if (!bar) return;
   panelBarClickBound = true;
   bar.addEventListener('click', (e) => {
-    const btn = e.target instanceof Element ? e.target.closest('button') : null;
+    const btn = e.target instanceof Element ? /** @type {Element} */ (e.target).closest('button') : null;
     if (!btn) return;
     for (const [tabId, def] of panelButtons) {
       if (def.buttonId === btn.id) {
@@ -2633,7 +2634,7 @@ function tabForPath(absPath) {
 // 外部改动广播（main.js 的 nf-cache-invalidate 处理器转派，见 main.js 同批注释）。
 // 挂在 **window** 上：转派方就是 `window.dispatchEvent`，而事件不向下传播到
 // document —— 挂 document 收不到（首版就是这么静默丢的，实测 bar 恒 false）。
-window.addEventListener('nf-file-external-change', (e) => {
+window.addEventListener('nf-file-external-change', (/** @type {CustomEvent} */ e) => {
   const path = /** @type {any} */ (e).detail?.path;
   const entry = tabForPath(path);
   if (!entry) return;                      // 没开这个文件 ⇒ 无事可做（账本已由 main.js 淘汰）
@@ -3138,7 +3139,7 @@ function renderUrlPane(pane, url) {
     }
   };
 
-  pane._nfViewerDispose = () => {
+  /** @type {{_nfViewerDispose?: (() => void)|null}} */ (pane)._nfViewerDispose = () => {
     disposed = true;
     if (abortCtrl) abortCtrl.abort();
     if (streamHandle) {
@@ -3866,7 +3867,7 @@ export async function openWorkspaceItem(item) {
   const pane = entry.paneEl;
 
   // Listen for dirty state changes from Monaco editor
-  pane.addEventListener(EVENTS.EDITOR_DIRTY_CHANGE, (e) => {
+  pane.addEventListener(EVENTS.EDITOR_DIRTY_CHANGE, (/** @type {CustomEvent} */ e) => {
     const tabEl = entry.tabEl;
     const labelEl = tabEl.querySelector('.canvas-tab-label');
     if (labelEl) {
@@ -5939,12 +5940,12 @@ export function deckKeyAction(action, e) {
     case 'activateCard': {
       // 复用 `.deck-card` 的既有 click 语义（前景卡放大换入 / 深处卡翻到该卡），
       // 不另写一份换签逻辑。
-      const card = e && e.target instanceof Element ? e.target.closest('.deck-card') : null;
+      const card = e && e.target instanceof Element ? /** @type {Element} */ (e.target).closest('.deck-card') : null;
       if (card instanceof HTMLElement) card.click();
       return;
     }
     case 'closeCard': {
-      const card = e && e.target instanceof Element ? e.target.closest('.deck-card') : null;
+      const card = e && e.target instanceof Element ? /** @type {Element} */ (e.target).closest('.deck-card') : null;
       const id = card instanceof HTMLElement ? card.dataset.tab : '';
       if (id) deckRequestClose(id);
       return;

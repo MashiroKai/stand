@@ -207,7 +207,7 @@ export function createScrollPill(opts) {
 
   /**
    * 唯一同步点（滚动 / 到达计数 / 回底三路都汇到这里；幂等、自愈）。
-   * @param {{count?: number, atBottom?: boolean}} o
+   * @param {{count?: number, atBottom?: boolean, persistAtBottom?: boolean}} o
    */
   function sync(o = {}) {
     if (typeof o.count === 'number') count = Math.max(0, o.count);
