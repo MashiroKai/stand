@@ -82,15 +82,12 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
+      // editor-auto-detect 批（2026-12-12）：下拉内容 = 自动探测到的本机编辑器
+      // （`?refresh=1` 绕过 60s 缓存，供前端「重新检测」）；不再需要用户手输路径。
       case req @ GET -> Root / "project-open-apps" =>
         withAuth(req) {
-          IO.blocking(ProjectOpenApps.detect().map { a =>
-            Json.obj(
-              "id" -> a.id.asJson,
-              "label" -> a.label.asJson,
-              "icon" -> ProjectOpenApps.iconPath(a).map(_ => s"/api/project-open-apps/${a.id}/icon").asJson
-            )
-          }).flatMap(apps => Ok(Json.obj("apps" -> apps.asJson)))
+          val force = req.uri.query.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+          IO.blocking(ProjectOpenApps.detect(force)).flatMap(apps => Ok(ProjectOpenApps.appsJson(apps)))
         }
 
       case req @ GET -> Root / "project-open-apps" / id / "icon" =>
@@ -102,6 +99,7 @@ private[gateway] object ProjectsRoutes:
               .flatMap(ProjectOpenApps.iconPath)
               .map(java.nio.file.Files.readAllBytes(_))
           ).flatMap {
+
             case None => NotFound()
             case Some(bytes) =>
               IO.pure(
@@ -119,7 +117,6 @@ private[gateway] object ProjectsRoutes:
           req.as[Json].flatMap { body =>
             val path = body.hcursor.get[String]("path").getOrElse("")
             val appId = body.hcursor.get[String]("app").getOrElse("")
-            val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
             ProjectStore.list().flatMap { projects =>
               projects.find(_.name == name) match
                 case None => NotFound(Json.obj("error" -> "Project not found".asJson))
@@ -129,11 +126,8 @@ private[gateway] object ProjectsRoutes:
                   ProjectOpenApps.registeredPath(path, project.workspace) match
                     case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
                     case Right(real) =>
-                      val resolvedApp: Either[String, ProjectOpenApps.App] =
-                        if appId == "custom" || customPath.nonEmpty then
-                          ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
-                        else ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available")
-                      resolvedApp match
+                      // 只接受探测面里真实存在的 id（无手输路径 → 无第二套解析分支）。
+                      ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available") match
                         case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                         case Right(app) =>
                           IO.blocking(ProjectOpenApps.launch(app, real)).attempt.flatMap {
