@@ -175,7 +175,7 @@ class ShellKillOnRestartSpec extends CatsEffectSuite:
           Some("e5-session"),
           (j: io.circe.Json) => wsFrames.update(_ :+ j),
           "nebula-root",
-          TestPermit.any()
+          TestPermit(nebflow.shared.killgate.KillPermit.Action.StopChild, "e5-session")
         )
         _ <- waitFor(procAlive(pid).map(!_), 10000, s"fg pid $pid dead after reclaimSession")
         _ <- fiber.join.timeout(5.seconds).attempt.void

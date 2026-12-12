@@ -321,7 +321,10 @@ class StuckRecoveryLegSpec extends CatsEffectSuite:
         sid,
         List(Message(role = MessageRole.User, content = Left("fixture transcript")))
       )
-      cached <- rt.engine.hardResumeNode(sid, permit = TestPermit.any())
+      cached <- rt.engine.hardResumeNode(
+        sid,
+        permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sid)
+      )
       nodeAfter <- rt.store.getNode("n-cas")
       _ <- IO(system.stopAll.attempt.void.unsafeRunSync())
       _ <- ProjectRuntimeRegistry.clear
@@ -348,7 +351,11 @@ class StuckRecoveryLegSpec extends CatsEffectSuite:
         List(Message(role = MessageRole.User, content = Left("fixture transcript")))
       )
       anchor <- rt.engine.probeRecoveryAnchors(sid)
-      ok <- rt.engine.hardResumeNode(sid, Some(anchor), permit = TestPermit.any())
+      ok <- rt.engine.hardResumeNode(
+        sid,
+        Some(anchor),
+        permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sid)
+      )
       _ <- IO.sleep(300.millis)
       nodeAfter <- rt.store.getNode("n-casok")
       _ <- IO(system.stopAll.attempt.void.unsafeRunSync())

@@ -59,12 +59,12 @@ object KillGate:
    * @param evidence       design §3.1 的证据包（P1 只定字段容器；P2 由检测器填全）
    */
   final case class Suspect(
-      suspectId: String,
-      sessionId: String,
-      kind: String,
-      suspicion: Suspicion,
-      requestedLadder: List[KillPermit.Action],
-      evidence: JsonObject = JsonObject.empty
+    suspectId: String,
+    sessionId: String,
+    kind: String,
+    suspicion: Suspicion,
+    requestedLadder: List[KillPermit.Action],
+    evidence: JsonObject = JsonObject.empty
   )
 
   /** `request` 的结果（封闭；`Triggered` 是 fail-safe 的零动作态）。 */
@@ -101,7 +101,18 @@ object KillGate:
    * 的函数。未装配 ⇒ `Escalated("")`：仍然零动作，只是没卡可看（审计行照落，诚实标注）。
    */
   trait CardFace:
-    def escalate(suspect: Suspect, ladder: List[KillPermit.Action], reason: String): IO[String]
+
+    /**
+     * 出卡。`onApprove(cardId, clickedBy)` 由[[KillGate]] 提供：**人点了「动手」之后**由卡面
+     * 调用它（卡面负责把点击变成这两参数），门禁在里面签发 human 票并执行该动作。
+     * 卡面**不得**替人决定：没人点就一直不出手（等卡不是超时 deny，design §8）。
+     */
+    def escalate(
+      suspect: Suspect,
+      ladder: List[KillPermit.Action],
+      reason: String,
+      onApprove: (String, String) => IO[Unit]
+    ): IO[String]
 
   private val cardFace = new java.util.concurrent.atomic.AtomicReference[Option[CardFace]](None)
 
@@ -161,18 +172,21 @@ object KillGate:
    * @param bypassDedup 卡面「再问一次判官」= 人显式绕过去重（不是配额）。
    */
   def request(
-      suspect: Suspect,
-      ladder: List[KillPermit.Action],
-      port: Option[Port] = None,
-      bypassDedup: Boolean = false,
-      nowMs: Long = System.currentTimeMillis()
+    suspect: Suspect,
+    ladder: List[KillPermit.Action],
+    port: Option[Port] = None,
+    bypassDedup: Boolean = false,
+    escalateWhenJudgeAbsent: Boolean = false,
+    nowMs: Long = System.currentTimeMillis()
   ): IO[Outcome] =
     val normalized = ladder.distinct
     val key = SegmentLedger.keyOf(suspect)
     def dedupHit(entry: SegmentLedger.Entry): IO[Outcome] =
-      logger.info(
-        s"kill-gate-dedup key=$key hits=${entry.hits} prior=${entry.decision} thisRound=no-judge-call"
-      ).as(Outcome.Deduplicated(key, entry.decision))
+      logger
+        .info(
+          s"kill-gate-dedup key=$key hits=${entry.hits} prior=${entry.decision} thisRound=no-judge-call"
+        )
+        .as(Outcome.Deduplicated(key, entry.decision))
 
     logger.info(
       s"kill-gate-suspect suspect=${suspect.suspectId} session=${suspect.sessionId} kind=${suspect.kind} " +
@@ -180,9 +194,17 @@ object KillGate:
     ) *>
       (judgeFace.get match
         case None =>
-          logger
-            .info(s"kill-gate-trigger suspect=${suspect.suspectId} (judge leg not assembled - zero action)")
-            .as(Outcome.Triggered)
+          if escalateWhenJudgeAbsent then
+            // 作者裁定 R1（2026-12-12）：「判官不可用按 O-13 出卡」。会话踢（SessionKick）是
+            // **用户可感知**的动作（消息在队列里等着），判官腿没装配就等于「不可用」——不许
+            // 静默零动作，转人工卡；卡面也没装配时 `escalate` 自己落审计行并零动作。
+            logger
+              .info(s"kill-gate-trigger suspect=${suspect.suspectId} (judge leg not assembled - escalate to human)")
+              .flatMap(_ => escalate(suspect, normalized, "judge leg not assembled (O-13)", nowMs, port))
+          else
+            logger
+              .info(s"kill-gate-trigger suspect=${suspect.suspectId} (judge leg not assembled - zero action)")
+              .as(Outcome.Triggered)
         case Some(face) =>
           (if !bypassDedup then SegmentLedger.hit(key) else None) match
             case Some(entry) => dedupHit(entry)
@@ -191,7 +213,7 @@ object KillGate:
                 case Left(err) =>
                   val why = s"judge unavailable: ${err.getClass.getSimpleName}"
                   SegmentLedger.record(key, "escalate_human", None)
-                  escalate(suspect, normalized, why, nowMs)
+                  escalate(suspect, normalized, why, nowMs, port)
                 case Right(raw) =>
                   val verdict = KillGateJudge.parseVerdict(raw, normalized)
                   val decisionName = verdict.decision match
@@ -216,7 +238,7 @@ object KillGate:
                     (verdict.decision match
                       case KillGateJudge.Decision.Pass => IO.pure(Outcome.Allowed)
                       case KillGateJudge.Decision.Escalate =>
-                        escalate(suspect, normalized, verdict.reason, nowMs)
+                        escalate(suspect, normalized, verdict.reason, nowMs, port)
                       case KillGateJudge.Decision.Act =>
                         val action = verdict.action.getOrElse(normalized.head)
                         val overreachNote =
@@ -243,15 +265,35 @@ object KillGate:
 
   /** 转人工（卡面装配未装 ⇒ 仍然零动作，审计行如实标注「无卡可看」）。 */
   private def escalate(
-      suspect: Suspect,
-      ladder: List[KillPermit.Action],
-      reason: String,
-      nowMs: Long
+    suspect: Suspect,
+    ladder: List[KillPermit.Action],
+    reason: String,
+    nowMs: Long,
+    port: Option[Port]
   ): IO[Outcome] =
+    // 人点了「动手」：签一张 human 票（cardId/clickedBy 取真实来源）并执行阶梯第一级。
+    // 卡面把点击变成 (cardId, clickedBy) 两个参数；门禁**不替人决定**，没人点就不动。
+    val onApprove: (String, String) => IO[Unit] = (cardId, clickedBy) =>
+      ladder.headOption match
+        case None => IO.unit
+        case Some(action) =>
+          val permit = KillPermit.human(
+            cardId,
+            clickedBy,
+            suspect.suspectId,
+            action,
+            System.currentTimeMillis()
+          )
+          logger
+            .info(
+              s"kill-gate-card suspect=${suspect.suspectId} cardId=$cardId clickedBy=$clickedBy " +
+                s"approved action=$action"
+            ) *>
+            execute(permit, action, suspect.suspectId, port)
     cardFace.get match
       case Some(face) =>
         face
-          .escalate(suspect, ladder, reason)
+          .escalate(suspect, ladder, reason, onApprove)
           .handleErrorWith(e =>
             logger
               .error(s"kill-gate-card FAILED suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}")
@@ -286,10 +328,10 @@ object KillGate:
    * 共用同一套校验与审计口径，**同一张票只能被其中一个消费一次**。
    */
   def consume(
-      permit: KillPermit.Permit,
-      action: KillPermit.Action,
-      suspectId: String,
-      nowMs: Long = System.currentTimeMillis()
+    permit: KillPermit.Permit,
+    action: KillPermit.Action,
+    suspectId: String,
+    nowMs: Long = System.currentTimeMillis()
   ): IO[Unit] =
     checkAndConsume(permit, action, suspectId, nowMs).void
 
@@ -298,10 +340,10 @@ object KillGate:
    * 处于宽松模式（ERROR 已落，调用方**必须跳过动作**）。严格模式拒绝时直接抛错。
    */
   def checkAndConsume(
-      permit: KillPermit.Permit,
-      action: KillPermit.Action,
-      suspectId: String,
-      nowMs: Long = System.currentTimeMillis()
+    permit: KillPermit.Permit,
+    action: KillPermit.Action,
+    suspectId: String,
+    nowMs: Long = System.currentTimeMillis()
   ): IO[Boolean] =
     IO.defer {
       def reject(rejection: KillPermit.Rejection): IO[Boolean] =
@@ -336,11 +378,11 @@ object KillGate:
    * 端口执行这一个动作。端口未装配 ⇒ WARN + 零动作（fail-safe）。
    */
   def execute(
-      permit: KillPermit.Permit,
-      action: KillPermit.Action,
-      suspectId: String,
-      port: Option[Port],
-      nowMs: Long = System.currentTimeMillis()
+    permit: KillPermit.Permit,
+    action: KillPermit.Action,
+    suspectId: String,
+    port: Option[Port],
+    nowMs: Long = System.currentTimeMillis()
   ): IO[Unit] =
     checkAndConsume(permit, action, suspectId, nowMs).flatMap {
       case false => IO.unit // 宽松模式：已记 ERROR，动作不发生

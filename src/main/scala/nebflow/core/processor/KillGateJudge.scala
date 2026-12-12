@@ -34,12 +34,12 @@ object KillGateJudge:
     case Pass, Act, Escalate
 
   final case class Verdict(
-      decision: Decision,
-      action: Option[KillPermit.Action],
-      reason: String,
-      raw: String,
-      /** 判官要了一个阶梯外的动作、被降级到阶梯内（`judge-overreach` 审计行据此落账）。 */
-      overreach: Boolean = false
+    decision: Decision,
+    action: Option[KillPermit.Action],
+    reason: String,
+    raw: String,
+    /** 判官要了一个阶梯外的动作、被降级到阶梯内（`judge-overreach` 审计行据此落账）。 */
+    overreach: Boolean = false
   )
 
   /**
@@ -48,10 +48,11 @@ object KillGateJudge:
    * 恒 `act` / 恒失败的桩（三个方向各一条负控，否则「接了线但没生效」查不出来）。
    */
   trait Face:
+
     def verdict(
-        suspect: KillGate.Suspect,
-        ladder: List[KillPermit.Action],
-        timeoutMs: Long
+      suspect: KillGate.Suspect,
+      ladder: List[KillPermit.Action],
+      timeoutMs: Long
     ): IO[String]
 
   /** 判官超时（design §3.3：看门狗类 10s；观感上「等判官」不得比「直接杀」更久）。 */
@@ -76,8 +77,8 @@ object KillGateJudge:
 
   /** 判官请求的动作越级时，降到阶梯内不高于它的最近一项（`true` = 发生了降级）。 */
   def clampToLadder(
-      requested: KillPermit.Action,
-      ladder: List[KillPermit.Action]
+    requested: KillPermit.Action,
+    ladder: List[KillPermit.Action]
   ): (KillPermit.Action, Boolean) =
     if ladder.contains(requested) then (requested, false)
     else
@@ -99,7 +100,9 @@ object KillGateJudge:
        |suspicion: ${suspect.suspicion}
        |allowed actions (in increasing loss), pick ONLY one of these: ${ladder.mkString(", ")}
        |evidence:
-       |${if evidence.isEmpty then "  (none)" else evidence}
+       |${
+        if evidence.isEmpty then "  (none)" else evidence
+      }
        |
        |Reply with EXACTLY one line of JSON and nothing else:
        |{"decision":"pass|act|escalate_human","action":"<one allowed action>","reason":"<at most 40 chars>"}

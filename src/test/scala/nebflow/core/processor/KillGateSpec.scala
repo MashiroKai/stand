@@ -48,7 +48,10 @@ class KillGateSpec extends FunSuite:
 
   test("a permit expires 60s after issuance") {
     val p = permitOf()
-    assertEquals(p.consume(Action.StopChild, "s-1", now + KillPermit.DefaultTtlMs + 1), Left(KillPermit.Rejection.Expired))
+    assertEquals(
+      p.consume(Action.StopChild, "s-1", now + KillPermit.DefaultTtlMs + 1),
+      Left(KillPermit.Rejection.Expired)
+    )
     val q = permitOf()
     assertEquals(q.consume(Action.StopChild, "s-1", now + KillPermit.DefaultTtlMs), Right(()))
   }
@@ -92,7 +95,11 @@ class KillGateSpec extends FunSuite:
     val p = permitOf()
     val prev = sys.props.get("nebflow.killgate.strict")
     sys.props.update("nebflow.killgate.strict", "false")
-    try assertEquals(KillGate.execute(p, Action.CancelInflight, "s-1", Some(port), now).attempt.unsafeRunSync(), Right(()))
+    try
+      assertEquals(
+        KillGate.execute(p, Action.CancelInflight, "s-1", Some(port), now).attempt.unsafeRunSync(),
+        Right(())
+      )
     finally
       prev match
         case Some(v) => sys.props.update("nebflow.killgate.strict", v)

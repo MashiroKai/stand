@@ -1,37 +1,39 @@
-# Worktree Manifest — card-mobile-fit-20261212
+# Worktree Manifest — kill-gate P2（`#4670` 强杀改造）
 
-- Branch: `fix/card-mobile-fit-20261212`
-- Base: `1d202424a` (local `feat/base`), worktree `task-4637-e278df0a`
-- Task: `C:\Users\admin\.stand\projects\_diag_card\TASK-card-mobile-fit.md` (author ruling: ① write-card spec + ② platform card shell together)
-- Scope: phone-width card fit — writing spec for card authors, sandboxed-frame self-fit (native → `.nf-narrow` relief → zoom ≥ 0.8 → whole-card swipe + hint), regression gate. Payload protocol untouched.
+- Branch: `task-4670-b380bace`（本地工作分支，基线 `feat/base` = `6331262a6`）
+- Worktree: `.stand/worktrees/task-4670-b380bace`
+- Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
+- Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
 
-## Modified / Added Files
+## Modified / Added Files（本批，`P2-c`）
 
-### Platform (card shell — no payload protocol change)
-- `src/main/resources/web/js/cardRegistry.js` (+240/−2): `buildFitScript(id)` — overflow probe (`#nf-wrap` visual right edge as boundary, clip/scroll ancestors skipped, self-clipping elements use box edge), `setNarrow(on)` → `.nf-narrow`, fit ladder (relief → zoom iterations ≤3 floor 0.8 → `overflow-x:auto` whole-card swipe, relief reverted on the scroll branch), `report()` → `{_nfCardWide,id}` on resize/load/fonts.ready/ResizeObserver/`_nfCardRemeasure`; srcdoc head `#nf-wrap{min-width:0;max-width:100%}` + on-demand `.nf-narrow :where(*){min-width:0}`; srcdoc tail appends the fit script; parent-page `_nfCardWide` → `.html-card-wrap.is-wide`; render appends `.html-card-wide-hint`; `buildHeightScript` exposes `window.__nfCardResend` / `window.__nfCardScanLayout` (the 2 replaced lines).
-- `src/main/resources/web/css/chat.css` (+39): `.html-card-wrap{--card-wide-hint-h:26px}`, `.html-card-wide-hint{display:none}`, `.is-wide::after` right-edge fade, `.is-wide .html-card-wide-hint` reveal.
-- `src/main/resources/web/js/locales/zh-CN.js` / `en.js` (+1 each): `card.wideHint` = `内容较宽 · 可左右滑动` / `Wide content · swipe sideways`.
+### 门禁（C1）
+- `scripts/check-kill-gate.mjs`：V8 检测器签票处数棘轮 / V9 human 棘轮 / V10 killgate 导入棘轮 + 裸 `judge(` 归口 / V11 `failNode` 无票封闭清单；`PERMIT_EXPR` 增 `humanCommand|agent|derived(`。
+- `scripts/tests/check-kill-gate.test.mjs`：4 条旁路探针负控（别名 judge、检测器签 human、登记文件多一条杀腿、`failNode` 新杀腿）⇒ 12 条负控全绿。
+- `openspec/kill-gate-primitives.json`：`detectorSignSites` 32 → 30（`AgentControlTool` 与 `WebSocketRoutes` 移出）、`humanSignSites`、`killgateImportFiles`、`failNodeNoPermitSites`、`nonPrimitives` 文字订正。
 
-### Write-card spec (author-facing, byte-identical in both places)
-- `src/main/scala/nebflow/core/tools/CardTool.scala` (+10, `### Phone width is the hard constraint` section after the desktop-sizing guidance)
-- `C:\Users\admin\.stand\card-design-prompt.md` (+10, same section, verbatim equal — 817 bytes each)
+### 判官腿与执行处验票（C2/C3/C4/C5）
+- `src/main/scala/nebflow/core/processor/KillGate.scala`：`consume`/`checkAndConsume`（单次 + 绑动作 + 绑对象 + 60s 时效 + 判官票/卡票台账校验）、`SegmentLedger`、`request(suspect, ladder, port, bypassDedup, escalateWhenJudgeAbsent)`（判词解析、越级下调、`Deduplicated`/`Authorized`/`Acted`/`Escalated`/`Triggered`）。
+- `src/main/scala/nebflow/llm/decision/KillJudgeLeg.scala`（新）：判官生产装配（`KernelCallSites.KillJudge`、小模型、超时/失败 `raiseError` ⇒ 门禁转人工）。
+- `src/main/scala/nebflow/core/processor/KillGateJudge.scala`、`src/main/scala/nebflow/llm/kernel/KernelCallSites.scala`、`src/main/scala/nebflow/gateway/GatewayMain.scala`：装配面与 `KillJudge` 调用点。
+- `src/main/scala/nebflow/agent/KillGateCardFace.scala`（新）：转人工卡（`InteractionHubCommand.Request` + `PermissionReply`），`true` ⇒ `onApprove(cardId, "user:kill-gate-card")`。
+- `src/main/scala/nebflow/shared/killgate/JudgeVerdictLedger.scala`、`KillCardLedger.scala`（新）：判词台账 / 已答卡台账。
+- `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Source.Agent`、`agent(...)`、`humanCommand(...)`、`Permit.cardId/verdictId/derived(...)`、`Rejection.UnknownCard/UnknownVerdict`。
+- 执行点：`LlmRuntimePort`（`cancelInflightFor`/`transportAbortFor`）、`BgTaskRegistry.reclaimSession`、`AgentFrozen.enterFrozen`、`NodeRecovery`（suspend/hardResume/failEnvLost/failStuckRecovery）、`NodeCompletion.failNodeR`（`kill-gate-permit` + `authorized-terminate`）。
 
-### Tests & Gate
-- `tests/card-mobile-fit-probe.mjs` (new): single-source-of-truth fit probe (`probeCardFrame()`), run inside the card frame; boundary/clip rules documented in-file.
-- `tests/card-mobile-fit.spec.mjs` (new): M1–M7 + M5e, 25 assertions — M1 real shell geometry, M2 native, M3 element-level scroll + hint text, M4 zoom, M5 rotation recompute, M5e desktop reset, M6 desktop zero-change, M7 corpus.
-- `tests/fixtures/card-mobile-fit/`: `wide-table.html`, `phone-mockup.html` (400px fixed), `corpus-*.html` (author-data copies: bot / d11 / permcard / StandJSON / 020405).
-- `scripts/run-checks.mjs` (+6): gate `card-mobile-fit` (frontend profile, 300 s).
+### 看门狗与裁定
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`suspectGate`（证据包 + 三阶阶梯 + 端口）、`approvalPort`（票 `derived()` 交真实原语）。
+- `src/main/scala/nebflow/gateway/WebSocketRoutes.scala`：R1 SessionKick 改走 `KillGate.request`（阶梯 `TransportAbort`、`kickPort`、判官未装配 ⇒ `escalateWhenJudgeAbsent` 出卡）。
+- `src/main/scala/nebflow/core/tools/AgentControlTool.scala`：R2 六处改 `agent(...)`（带发起会话 id）。
 
-## Verification
+### 文档与任务表（C6）
+- `openspec/changes/kill-gate-llm-judge/tasks.md`：P0/P1/P2 已落项补勾（21 项 + R1/R2 两条）。
+- `openspec/changes/kill-gate-llm-judge/design.md` §13 + `openspec/specs/agent-supervision/spec.md`：`source` 词表加 `agent`。
 
-- `node tests/card-mobile-fit.spec.mjs`: **CARD MOBILE FIT: 25 pass / 0 fail**.
-- Historical corpus sweep (149 cards, `C:\Users\admin\.stand\cards`, 393×852, real registry + real chat.css): unreachable overflow **baseline 10 → 0**; relief modes after = native 142 / whole-card swipe 5 / zoom 2 (k 0.923–0.975); `.is-wide` hint 38; pageerror 0.
-- Desktop 1280 control: 3 cards show core-pixel diffs that reproduce identically baseline-vs-baseline (render jitter; after-vs-after = 0).
-- `sbt -batch "testOnly *CardTool*"`: 8/8 passed.
-- Static gates + `npm run build`: see the delivery report (same worktree).
-- Pre-existing red outside this batch's files: `scalafmtCheckAll` flags `BotDefaultSlotMigration.scala` + `BotDefaultSlotMigrationSpec.scala` (introduced by `c81d84f57` on `feat/base`); the card specs `card-image-zoom` (47/55), `card-ticket-credential` (52/54), `card-persist-fe-search` (3/13), `cardwin-content-only` (22/23), `cardwin-local-direct` fail **identically on the unmodified baseline** (verified by stash-and-rerun).
+### 测试
+- 新增：`KillGateExecutionSpec`（9 条真实执行点负控）、`KillGateJudgeSpec`（14 条判词/去重/台账/R1）。
+- 适配：`TestPermit` 增加带 `suspectId` 的显式票；`StuckRecovery*`、`NodePluginChainSpec`、`NodeSessionDeathFinalizeSpec`、`UplinkRefusedLedgerSpec`、`NodeBgReclaimSpec`、`BgOwnershipSessionLifecycleSpec`、`ShellKillOnRestartSpec`、`HardRecoveryTransportSpec`、`LlmInflightAbortSpec`、`DeferredCancelWireSpec`、`KillGateSpec`。
 
 ## Evidence
-
-- `D:\stand\stand\.stand\tmp\task-4637-e278df0a\evidence\` — `sweep-baseline-393x852.json`, `sweep-after-393x852.json`, `compare\` (before/after + diff composites), `compare-ctl\` (baseline-vs-baseline control), `phone-before|after\`, `desk-before|after*\`, `spec-shots\`.
-- Process scripts: `sweep.mjs`, `diff.mjs`, `diffbox.mjs` (same dir).
+- `../../tmp/task-4670-b380bace/evidence/`（门禁 19 项、负控 12/12、三批测试实数）、
+  `../../tmp/task-4670-b380bace/delivery/P2 回报__*.md`。

@@ -383,7 +383,7 @@ class NodeSessionDeathFinalizeSpec extends FunSuite:
         //   stub LLM 流是 `IO.never` ⇒ 一旦 resume 真成功，那个续跑 turn 永不结束、无界 await
         //   永久挂死。加 30s 上界：**断言语义不变**（仍要求返回 None），仅把无界等待换成
         //   「超时即红」——超时（raced 为 Right）不得被当作通过（见 returnedInTime 断言）。
-        raced <- IO.race(engine.hardResumeNode(rec.sessionId, permit = TestPermit.any()), IO.sleep(30.seconds))
+        raced <- IO.race(engine.hardResumeNode(rec.sessionId, permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, rec.sessionId)), IO.sleep(30.seconds))
         returnedInTime = raced.isLeft
         resumed = raced.fold(identity, _ => None) // Left = 引擎返回值；Right = 30s 超时 ⇒ None 使断言红
         // 改判腿（引擎侧唯一收口）
@@ -461,7 +461,7 @@ class NodeSessionDeathFinalizeSpec extends FunSuite:
         // 节点**整个会话终态**（NodeEngine.forkStart 头注），本 fixture 的 stub LLM 流是
         // `IO.never` ⇒ 续跑 turn 永不结束 ⇒ await 会挂死整轮，见 impl-r3/22_threaddump_*.txt）。
         // 生产侧不受影响：`TaskStuckWatcher.runRecoveryLeg` 整体 `.start`（扫描循环不等）。
-        _ <- engine.hardResumeNode(rec.sessionId, Some(anchor), permit = TestPermit.any()).start
+        _ <- engine.hardResumeNode(rec.sessionId, Some(anchor), permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, rec.sessionId)).start
         // 可观测写点 = CAS（Running→Pending）之后的 startNode 重开会话 ⇒ registry 重新登记
         _ <- waitUntil(30.seconds)(nodeSession(resources).map(_.isDefined))
         revived <- store.getNode("n-l3sus").map(_.get)

@@ -17,6 +17,7 @@ import nebflow.shared.killgate.KillPermit
  * 真实的会话/节点 id（伪造票在严格模式下会抛）。
  */
 object TestPermit:
+
   /** 任意动作的测试票（缺省动作 = `StopChild`，`suspectId` 缺省 `"test"`）。 */
   def any(suspectId: String = "test"): KillPermit.Permit =
     KillPermit.detectorKill(suspectId, KillPermit.Action.StopChild, "test permit")

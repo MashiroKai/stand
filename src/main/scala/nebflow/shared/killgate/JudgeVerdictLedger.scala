@@ -19,24 +19,24 @@ object JudgeVerdictLedger:
 
   /** 一条判词（写死三类决策名，与 design §3.2 的判词词表逐字一致）。 */
   final case class Verdict(
-      verdictId: String,
-      suspectId: String,
-      action: Option[KillPermit.Action],
-      decision: String,
-      model: String,
-      atMs: Long
+    verdictId: String,
+    suspectId: String,
+    action: Option[KillPermit.Action],
+    decision: String,
+    model: String,
+    atMs: Long
   )
 
   private val ledger = new ConcurrentHashMap[String, Verdict]()
 
   /** 落一条判词（`decision` 用判词原文的枚举名：pass / act / escalate_human）。 */
   def record(
-      verdictId: String,
-      suspectId: String,
-      action: Option[KillPermit.Action],
-      decision: String,
-      model: String,
-      atMs: Long = System.currentTimeMillis()
+    verdictId: String,
+    suspectId: String,
+    action: Option[KillPermit.Action],
+    decision: String,
+    model: String,
+    atMs: Long = System.currentTimeMillis()
   ): Verdict =
     val v = Verdict(verdictId, suspectId, action, decision, model, atMs)
     ledger.put(verdictId, v)

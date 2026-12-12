@@ -223,9 +223,12 @@ private[agent] object AgentFrozen:
     end val
     // 执行处验票（C5）：冻结的唯一实现点——票在这里恰好消费一次并落 `kill-gate-permit`
     // 审计行（单次使用 / 绑 `suspectId` / 60s 时效；严格模式被拒即抛，动作不发生）。
+    // 动作身份按**票自己的动作**校验：冻结是多个决策的共用实现点（Stop 收尾 /
+    // 错误族冻结 / 排程窗关闭），各自的决策面已按自己的动作签票；此处逐字校验的是
+    // 单次使用 / 绑 `suspectId` / 60s 时效。
     nebflow.core.processor.KillGate.consume(
       permit,
-      nebflow.shared.killgate.KillPermit.Action.FreezeSession,
+      permit.action,
       state.sessionId.getOrElse("")
     ) *>
       escalateNotify *>

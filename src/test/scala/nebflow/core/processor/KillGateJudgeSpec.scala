@@ -30,11 +30,17 @@ class KillGateJudgeSpec extends FunSuite:
       )
     )
 
-  override def beforeEach(context: munit.BeforeEach): Unit =
+  private def resetGate(): Unit =
     KillGate.clearJudge()
     KillGate.clearCard()
     KillGate.SegmentLedger.clear()
     JudgeVerdictLedger.clear()
+
+  override def beforeEach(context: munit.BeforeEach): Unit = resetGate()
+
+  // 同一 JVM 里后续 spec 的看门狗拍会读全局装配面：本 spec 用完必须还原（否则残留桩让
+  // 别人的看门狗「零动作」，表现为莫名其妙的比较失败）。
+  override def afterAll(): Unit = resetGate()
 
   // ── 判词解析（严格单行 JSON）──
   test("parse: pass / act / escalate / undecided / bad JSON") {
@@ -89,9 +95,10 @@ class KillGateJudgeSpec extends FunSuite:
   // ── request：三种判词 × 失败形态 ──
   test("judge pass means zero action and zero notification (Allowed)") {
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO(calls.incrementAndGet()).as("""{"decision":"pass","reason":"normal wait"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO(calls.incrementAndGet()).as("""{"decision":"pass","reason":"normal wait"}""")
     )
     val out = KillGate.request(suspect("toolName" -> "Bash"), ladder).unsafeRunSync()
     assertEquals(out, KillGate.Outcome.Allowed)
@@ -99,9 +106,10 @@ class KillGateJudgeSpec extends FunSuite:
   }
 
   test("judge act without a port hands back a judge permit that the verdict ledger authorizes") {
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO.pure("""{"decision":"act","action":"CancelInflight","reason":"hung"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO.pure("""{"decision":"act","action":"CancelInflight","reason":"hung"}""")
     )
     KillGate.request(suspect("toolName" -> "Bash"), ladder).unsafeRunSync() match
       case KillGate.Outcome.Authorized(action, permit) =>
@@ -119,9 +127,10 @@ class KillGateJudgeSpec extends FunSuite:
     val port = new KillGate.Port:
       def perform(action: Action, suspectId: String, permit: KillPermit.Permit): IO[Unit] =
         IO(performed.incrementAndGet()).void
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO.pure("""{"decision":"act","action":"StopChild","reason":"done"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO.pure("""{"decision":"act","action":"StopChild","reason":"done"}""")
     )
     KillGate.request(suspect("toolName" -> "Bash"), ladder, Some(port)).unsafeRunSync() match
       case KillGate.Outcome.Acted(action, _) =>
@@ -135,9 +144,10 @@ class KillGateJudgeSpec extends FunSuite:
     val port = new KillGate.Port:
       def perform(action: Action, suspectId: String, permit: KillPermit.Permit): IO[Unit] =
         IO(performed.incrementAndGet()).void
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO.raiseError(new RuntimeException("small-llm 429"))
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO.raiseError(new RuntimeException("small-llm 429"))
     )
     assertEquals(
       KillGate.request(suspect("toolName" -> "Bash"), ladder, Some(port)).unsafeRunSync(),
@@ -148,9 +158,10 @@ class KillGateJudgeSpec extends FunSuite:
 
   test("dedup: the same segment asks the judge exactly once and the second hit never calls it") {
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO(calls.incrementAndGet()).as("""{"decision":"pass","reason":"normal"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO(calls.incrementAndGet()).as("""{"decision":"pass","reason":"normal"}""")
     )
     val s = suspect("toolName" -> "Bash", "turnStartedAt" -> "1700")
     assertEquals(KillGate.request(s, ladder).unsafeRunSync(), KillGate.Outcome.Allowed)
@@ -164,9 +175,10 @@ class KillGateJudgeSpec extends FunSuite:
 
   test("dedup: a new tool call in the same session is a new segment (judge asked again)") {
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO(calls.incrementAndGet()).as("""{"decision":"pass","reason":"normal"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO(calls.incrementAndGet()).as("""{"decision":"pass","reason":"normal"}""")
     )
     KillGate.request(suspect("toolName" -> "Bash", "turnStartedAt" -> "1"), ladder).unsafeRunSync()
     KillGate.request(suspect("toolName" -> "Read", "turnStartedAt" -> "1"), ladder).unsafeRunSync()
@@ -177,14 +189,30 @@ class KillGateJudgeSpec extends FunSuite:
     assertEquals(KillGate.request(suspect(), ladder).unsafeRunSync(), KillGate.Outcome.Triggered)
   }
 
-  test("escalation goes through the card face when it is assembled (cardId is returned)") {
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
-        IO.pure("""{"decision":"escalate_human","reason":"unsure"}""")
+  test("R1: session kick semantics — judge absent + escalateWhenJudgeAbsent ⇒ Escalated (never zero action)") {
+    // 作者裁定 R1「判官不可用按 O-13 出卡」：会话踢是用户可感知的动作，判官腿没装配
+    // 不许静默零动作。卡面也没装配时仍 Escalated("")（escalate 自己落审计行）。
+    assertEquals(
+      KillGate.request(suspect(), ladder, escalateWhenJudgeAbsent = true).unsafeRunSync(),
+      KillGate.Outcome.Escalated("")
     )
-    KillGate.setCard(new KillGate.CardFace:
-      def escalate(s: KillGate.Suspect, l: List[Action], reason: String): IO[String] =
-        IO.pure("card-42")
+  }
+
+  test("escalation goes through the card face when it is assembled (cardId is returned)") {
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[Action], timeoutMs: Long): IO[String] =
+          IO.pure("""{"decision":"escalate_human","reason":"unsure"}""")
+    )
+    KillGate.setCard(
+      new KillGate.CardFace:
+        def escalate(
+          s: KillGate.Suspect,
+          l: List[Action],
+          reason: String,
+          onApprove: (String, String) => IO[Unit]
+        ): IO[String] =
+          IO.pure("card-42")
     )
     assertEquals(KillGate.request(suspect(), ladder).unsafeRunSync(), KillGate.Outcome.Escalated("card-42"))
   }

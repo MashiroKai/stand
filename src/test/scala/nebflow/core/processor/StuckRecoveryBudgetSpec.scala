@@ -629,7 +629,11 @@ class StuckRecoveryBudgetSpec extends CatsEffectSuite:
         )
       )
       anchor <- rt.engine.probeRecoveryAnchors(sid)
-      res0 <- rt.engine.hardResumeNode(sid, Some(anchor), permit = TestPermit.any())
+      res0 <- rt.engine.hardResumeNode(
+        sid,
+        Some(anchor),
+        permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sid)
+      )
       nodeAfter <- rt.store.getNode("n-frozen")
       _ <- IO(system.stopAll.attempt.void.unsafeRunSync())
       _ <- ProjectRuntimeRegistry.clear

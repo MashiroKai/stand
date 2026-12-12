@@ -648,9 +648,11 @@ object BgTaskRegistry:
     // 执行处验票（C5）：进程树回收的**唯一**实现点——票在这里恰好消费一次并落审计行；
     // 被拒（宽松模式）⇒ 整条回收链不发生。
     nebflow.core.processor.KillGate
+      // 动作身份按**票自己的动作**校验（本原语服务两条腿：Stop 的 StopChild 与阶梯的
+      // ReclaimProcesses）；单次使用 / 绑对象 / 时效三项照旧逐字校验。
       .checkAndConsume(
         permit,
-        nebflow.shared.killgate.KillPermit.Action.StopChild,
+        permit.action,
         sessionId.getOrElse(rootSessionId)
       )
       .flatMap { ok =>
@@ -659,26 +661,26 @@ object BgTaskRegistry:
           ShellSession.killSessionProcesses(sessionId) *>
             unregisterSession(sessionId).flatMap { removed =>
               removed.traverse_ { t =>
-          // 收割的挂起任务同为终态——输出留存区翻转
-          // 为 cancelled，详情卡可回看收割时刻为止的输出。幂等 no-op 当已完成。
-          nebflow.core.tools.BgTaskOutputStore
-            .finalizeTask(t.jobId, "cancelled", None, Some("Session reclaimed"))
-            .handleError(_ => IO.unit) *>
-            wsSend(
-              Json.obj(
-                "type" -> "backgroundTaskUpdate".asJson,
-                "sessionId" -> sessionId.asJson,
-                // 权威分键（计数/列表分叉修复）：与 BashTool/RemoteExecutor
-                // 发射点一致携带 rootSessionId，收割帧按根会话分桶直达归属视图
-                // （前端已删 bgTaskRootFor 启发式逆向分键）。
-                "rootSessionId" -> rootSessionId.asJson,
-                "taskId" -> t.jobId.asJson,
-                "description" -> t.description.asJson,
-                "status" -> "cancelled".asJson,
-                // 归属短名随收割帧携带（与注册帧同键；缺省空串，前端零渲染）。
-                "ownerName" -> t.ownerName.asJson
-              )
-            ).handleErrorWith(_ => IO.unit)
+                // 收割的挂起任务同为终态——输出留存区翻转
+                // 为 cancelled，详情卡可回看收割时刻为止的输出。幂等 no-op 当已完成。
+                nebflow.core.tools.BgTaskOutputStore
+                  .finalizeTask(t.jobId, "cancelled", None, Some("Session reclaimed"))
+                  .handleError(_ => IO.unit) *>
+                  wsSend(
+                    Json.obj(
+                      "type" -> "backgroundTaskUpdate".asJson,
+                      "sessionId" -> sessionId.asJson,
+                      // 权威分键（计数/列表分叉修复）：与 BashTool/RemoteExecutor
+                      // 发射点一致携带 rootSessionId，收割帧按根会话分桶直达归属视图
+                      // （前端已删 bgTaskRootFor 启发式逆向分键）。
+                      "rootSessionId" -> rootSessionId.asJson,
+                      "taskId" -> t.jobId.asJson,
+                      "description" -> t.description.asJson,
+                      "status" -> "cancelled".asJson,
+                      // 归属短名随收割帧携带（与注册帧同键；缺省空串，前端零渲染）。
+                      "ownerName" -> t.ownerName.asJson
+                    )
+                  ).handleErrorWith(_ => IO.unit)
               }
             }
       }

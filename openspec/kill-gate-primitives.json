@@ -46,7 +46,7 @@
     {
       "file": "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
       "count": 19,
-      "reason": "P2 过渡：看门狗阶梯腿仍自签（P2 只把 A1/A2/A3 + 桥取消/中止本轮四副判官腿换票，剩余随 P3/P4 归零）"
+      "reason": "P2 过渡：看门狗阶梯腿仍自签（P2 只把 A1/A2/A3 + 桥取消/中止本轮四副判官腿换票，SessionKick 已按 R1 走 KillGate.request；剩余随 P3/P4 归零）"
     },
     {
       "file": "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
@@ -97,11 +97,6 @@
       "file": "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
       "count": 1,
       "reason": "subagent reaped at terminal——定性请示项（lifecycle 候选，见 P2 回报）"
-    },
-    {
-      "file": "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
-      "count": 1,
-      "reason": "SessionKick（maybeSessionKick :1023）——R1 裁定 P2 改走 KillGate.request 后归零"
     }
   ],
   "detectorSignCountdownTarget": 0,
@@ -120,15 +115,50 @@
       "file": "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
       "count": 1,
       "reason": "用户重启父会话（parent-restart）——WS 用户入口；操作者取真实连接身份"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/KillGate.scala",
+      "count": 1,
+      "reason": "判官转人工卡的「人点了动手」= 唯一合法的卡驱动 human 票签发点（cardId = InteractionHub requestId，C2 台账可验）"
     }
   ],
   "killgateImportFiles": [
     {
       "file": "src/main/scala/nebflow/core/processor/KillGate.scala",
       "names": [
+        "KillPermit",
+        "KillCardLedger",
+        "JudgeVerdictLedger"
+      ],
+      "reason": "门禁本体是唯一判官签票点，并要查两张台账（已答卡、判官判词）"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/KillGateJudge.scala",
+      "names": [
         "KillPermit"
       ],
-      "reason": "门禁本体是唯一判官签票点（judge(...)），也是唯一需要 import killgate 的文件；其余文件一律写全限定名"
+      "reason": "判官腿的提示词与判词解析只认封闭动作枚举（纯函数，不签票）"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+      "names": [
+        "Action"
+      ],
+      "reason": "审批端口按动作分派到真实原语（局部 import 只取枚举名）"
+    },
+    {
+      "file": "src/main/scala/nebflow/agent/KillGateCardFace.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "转人工卡面：卡面按阶梯动作枚举写按钮语义，不出票"
+    },
+    {
+      "file": "src/main/scala/nebflow/llm/decision/KillJudgeLeg.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "判官腿生产装配：只把动作枚举转成提示词阶梯，不签票"
     }
   ],
   "failNodeNoPermitSites": [

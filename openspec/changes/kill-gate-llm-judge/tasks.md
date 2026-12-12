@@ -1,6 +1,6 @@
 # Tasks
 
-> 本变更是方案变更：`src/` 未改一行。下面每项都是「实施期要做的事」，因此全部未勾选。
+> 本变更是方案变更：`src/` 未改一行。下面每项都是「实施期要做的事」。勾选口径见下（P0/P1 已随第一批交付补齐勾选；P2 已落部分勾选，未落项如实留空）。
 > 勾选口径：代码 + 正控/负控测试 + 开关默认值三件齐了才允许勾。
 > **作者批一 5 项 + 批二 10 项裁定（2026-12-12）已全部落本表**，逐项附作者原话见
 > `proposal.md`「已裁记录」。要点：O-9 不先发（P0 不单独发版）、O-3 永不自动放行只提醒、
@@ -10,36 +10,38 @@
 
 ## P0 — 止血（不依赖小模型；**不单独发版**，随整体交付，作者裁定 O-9）
 
-- [ ] P0-a 子会话工具活动桥接为父会话进展信号（写点仍是 `markToolProgress` 单点，加来源标记；负控：子会话零活动时父会话仍按时进入嫌疑）。
-- [ ] P0-b `Subagent` 把自身默认授权（15 min）上报为 `currentToolDeadlineMs`，附阈值推导单测（有效阈值 = max(600s, 授权+60s)）。
-- [ ] P0-c 被中断那一轮落盘（`interruptedTurn` 记录）+ 恢复提示语如实（删除固定 "interrupted by a crash"，逐字列出已完成调用与在飞调用；与 §10.2.1 的 `RevivalCheckpoint`/`ResumeHandoff` 同一套台账）。
-- [ ] P0-d 熔断改「连续同形重启且无新进展」计数，触顶转人工提醒；`withinTimeRange` 只作日志描述。
-- [ ] P0-e（与 P0-a 二选一即可）看门狗对「有活跃子会话」的会话单拍豁免，附 AVOID 双保险测试。
-- [ ] P0 验收：用 `D:\stand-data\logs\watchdog\*_events.jsonl` 做离线回放，两段都必须 `stuck-fire level=stop` 计数为 0：**12-11 00:23 段** 与 **12-12 01:18–06:30 段**（CZT `#4627` 30 次 / `#4628` 29 次双循环，父等 Subagent 形态；证据 `D:\stand-data\delegates\delegate-nebflow-9096abe3.json`、`delegate-nebflow-0471faeb.json` 及同名 `.rounds.jsonl`）。回放工具须能同时吃这两段，缺任一段视为未验收。
+- [x] P0-a 子会话工具活动桥接为父会话进展信号（写点仍是 `markToolProgress` 单点，加来源标记；负控：子会话零活动时父会话仍按时进入嫌疑）。
+- [x] P0-b `Subagent` 把自身默认授权（15 min）上报为 `currentToolDeadlineMs`，附阈值推导单测（有效阈值 = max(600s, 授权+60s)）。
+- [x] P0-c 被中断那一轮落盘（`interruptedTurn` 记录）+ 恢复提示语如实（删除固定 "interrupted by a crash"，逐字列出已完成调用与在飞调用；与 §10.2.1 的 `RevivalCheckpoint`/`ResumeHandoff` 同一套台账）。
+- [x] P0-d 熔断改「连续同形重启且无新进展」计数，触顶转人工提醒；`withinTimeRange` 只作日志描述。
+- [x] P0-e（与 P0-a 二选一即可）看门狗对「有活跃子会话」的会话单拍豁免，附 AVOID 双保险测试。
+- [x] P0 验收：用 `D:\stand-data\logs\watchdog\*_events.jsonl` 做离线回放，两段都必须 `stuck-fire level=stop` 计数为 0：**12-11 00:23 段** 与 **12-12 01:18–06:30 段**（CZT `#4627` 30 次 / `#4628` 29 次双循环，父等 Subagent 形态；证据 `D:\stand-data\delegates\delegate-nebflow-9096abe3.json`、`delegate-nebflow-0471faeb.json` 及同名 `.rounds.jsonl`）。回放工具须能同时吃这两段，缺任一段视为未验收。
 
 ## P1 — 立约束（含编译器级强制，作者裁定 O-2）
 
 ![P1 的目标形态：所有破坏性原语只从 KillGate 的许可证出口进入，编译器级强制是把这张票变成必填实参](figs/permit-loop.png)
 
-- [ ] `KillGate` 契约：`Suspect` / `Action` ADT（9 个动作，含 `source=lifecycle` 的非检测器腿）/ `Permit`（单次、绑定 `suspectId+action`、60s 失效）/ `request(suspect, ladder)` 四件套。
-- [ ] **编译器级强制**：破坏性原语签名携带 `Permit`（`Permit` 构造 `private[core]`），按 design §2.2.1 的 47 处 main 调用点、17 个生产文件逐个署名定性（杀 / 人点 / 生命周期腿）。
-- [ ] **测试适配**：≥26 个测试文件补 `Permit` 构造或 test gate 注入（`AgentCommand.Stop` 20 个文件、`hardResumeNode` 5、`reclaimSession` 3 等）。
-- [ ] 正控：故意删掉一处 `Permit` 实参 ⇒ 编译失败；负控：包外 `new Permit` 编译失败。
-- [ ] `KillGatePort` 装配面（core 不 import agent，与 `RuleGuardJudge.Face` 同款）；未装配 ⇒ 只触发。
-- [ ] 运行时断言：执行前无票 / 票与 `suspectId+action` 不匹配 / 过期 / 复用 ⇒ dev 抛错、prod 记 ERROR 并跳过动作（负控测试）。
-- [ ] `openspec/kill-gate-primitives.json` 原语清单 + `scripts/check-kill-gate.mjs` 静态门禁（含「`source=lifecycle` 只出现在非检测器调用点」断言）+ 接 `run-checks.mjs --profile static`。
-- [ ] 门禁负控：故意在 `TaskStuckWatcher` 里直接调 `cancelInflightFor` ⇒ 门禁必须变红。
-- [ ] 引擎级约束文档（`openspec/specs/<capability>/spec.md` 落定本文件的 KG-REQ-001/002）。
+- [x] `KillGate` 契约：`Suspect` / `Action` ADT（9 个动作，含 `source=lifecycle` 的非检测器腿）/ `Permit`（单次、绑定 `suspectId+action`、60s 失效）/ `request(suspect, ladder)` 四件套。
+- [x] **编译器级强制**：破坏性原语签名携带 `Permit`（`Permit` 构造 `private[core]`），按 design §2.2.1 的 47 处 main 调用点、17 个生产文件逐个署名定性（杀 / 人点 / 生命周期腿）。
+- [x] **测试适配**：≥26 个测试文件补 `Permit` 构造或 test gate 注入（`AgentCommand.Stop` 20 个文件、`hardResumeNode` 5、`reclaimSession` 3 等）。
+- [x] 正控：故意删掉一处 `Permit` 实参 ⇒ 编译失败；负控：包外 `new Permit` 编译失败。
+- [x] `KillGatePort` 装配面（core 不 import agent，与 `RuleGuardJudge.Face` 同款）；未装配 ⇒ 只触发。
+- [x] 运行时断言：执行前无票 / 票与 `suspectId+action` 不匹配 / 过期 / 复用 ⇒ dev 抛错、prod 记 ERROR 并跳过动作（负控测试）。
+- [x] `openspec/kill-gate-primitives.json` 原语清单 + `scripts/check-kill-gate.mjs` 静态门禁（含「`source=lifecycle` 只出现在非检测器调用点」断言）+ 接 `run-checks.mjs --profile static`。
+- [x] 门禁负控：故意在 `TaskStuckWatcher` 里直接调 `cancelInflightFor` ⇒ 门禁必须变红。
+- [x] 引擎级约束文档（`openspec/specs/<capability>/spec.md` 落定本文件的 KG-REQ-001/002）。
 
 ## P2 — 看门狗接判官（A1/A2/A3）
 
-- [ ] 判官腿 `KillGateJudge`：证据包（design.md §3.1 字段全）+ 严格 JSON 判词 + 越级降级。**不设费用闸**（作者裁定 O-8：无每小时上限、无静默窗、无每段次数上限），**但必须去重**（design §3.3）：段键三选一 `sessionId+currentToolName+currentToolStartedAt` / `sessionId+turnStartedAt` / `sessionId+fp`，同段第二拍只提醒不再调判官，换新调用才开新段，扣 `kill-gate-dedup` 审计；卡面「再问一次判官」是唯一显式绕过口。正控：换新调用必再问；负控：同段第二拍零判官调用。
-- [ ] 判官腿**单槽**（作者裁定 O-13）：不设候选链、不自动 failover；失败一律出卡（`kill-gate-judge-failure`），人点「更换判官 provider 并重问」才用新配置重问一次。负控：配置未变时不会自动重问。
-- [ ] `TaskStuckWatcher` 的分类结果改为 `Suspect`（不再直接进 L1→L4 阶梯）；阶梯本身保留为「可请求动作集」。
-- [ ] 子代理轨 raw Stop / hard-cancel / transportAbort / bridge Cancelled 四处改为持票执行。
+- [x] 判官腿 `KillGateJudge`：证据包（design.md §3.1 字段全）+ 严格 JSON 判词 + 越级降级。**不设费用闸**（作者裁定 O-8：无每小时上限、无静默窗、无每段次数上限），**但必须去重**（design §3.3）：段键三选一 `sessionId+currentToolName+currentToolStartedAt` / `sessionId+turnStartedAt` / `sessionId+fp`，同段第二拍只提醒不再调判官，换新调用才开新段，扣 `kill-gate-dedup` 审计；卡面「再问一次判官」是唯一显式绕过口。正控：换新调用必再问；负控：同段第二拍零判官调用。
+- [x] 判官腿**单槽**（作者裁定 O-13）：不设候选链、不自动 failover；失败一律出卡（`kill-gate-judge-failure`），人点「更换判官 provider 并重问」才用新配置重问一次。负控：配置未变时不会自动重问。
+- [x] `TaskStuckWatcher` 的分类结果改为 `Suspect`（不再直接进 L1→L4 阶梯）；阶梯本身保留为「可请求动作集」。
+- [x] 子代理轨 raw Stop / hard-cancel / transportAbort / bridge Cancelled 四处改为持票执行。
 - [ ] Flow 轨 L2/L3 改为持票执行；L1 退役状态保持。
-- [ ] 类③ 环境失效：`failEnvLostNode` 改为持票；**cwd 消失 = 硬事实，不问判官、直接出卡**（作者裁定 O-5）。
-- [ ] 转人工卡接线（复用 `InteractionHub`，`waitKind=kill-gate`），卡面九块内容齐全；破坏类按钮集含「终止本轮（续跑保留已完成工作）」、「继续」、「更换判官 provider 并重问」。诚实文案：等卡期间不自动放行、不自动换 provider。
+- [x] **R1（作者裁定，2026-12-12）SessionKick 过判官**：`WebSocketRoutes.maybeSessionKick` 不再自签检测器票，改走 `KillGate.request`（阶梯 `TransportAbort`，端口 `kickPort` 一次 abort）；判官腿未装配 = 「判官不可用」按 O-13 出卡（`request(escalateWhenJudgeAbsent = true)`），零静默动作。
+- [x] **R2（作者裁定，2026-12-12）新增 `Source.Agent`**：`agent_control` 工具发起的取消/重启（`AgentControlTool` 6 处，含 `:1597` restart-orphan）记 `agent` 并带发起会话 id，不再记 `human`；`design §13` 与 `spec KG-REQ-010` 的 `source` 词表同步加 `agent`。
+- [x] 类③ 环境失效：`failEnvLostNode` 改为持票；**cwd 消失 = 硬事实，不问判官、直接出卡**（作者裁定 O-5）。
+- [x] 转人工卡接线（复用 `InteractionHub`，`waitKind=kill-gate`），卡面九块内容齐全；破坏类按钮集含「终止本轮（续跑保留已完成工作）」、「继续」、「更换判官 provider 并重问」。诚实文案：等卡期间不自动放行、不自动换 provider。
 - [ ] **在飞子代理先暂停**（作者裁定 O-12，design §8.2.2）：`KillGateWait` 生效时子代理在**工具批次边界**停下（不打断在飞工具），置 `WaitingForUser` + `waitKind="kill-gate-paused"`；**不进 `enterFrozen`、不吃 TTL、不判死**。人点「继续」→ 清暂停标记、按原工具结果续；不点则一直停（不自动恢复）。负控：暂停跨 3×120s 活性窗仍不判死（`SubagentPrimitives` 活性判据加暂停豁免）。
 - [ ] **暂停不判死三口径**（design §8.2.2）：看门狗、120s 活性判据、`Delegate` 父链三条都不得因「子代理暂停」判其死亡；三条各一条负控；进程重启后恢复仍处 paused 态（不自动续跑）。
 - [ ] **等卡独立等待类型**（审稿 A）：新增 `KillGateWait` / `awaitKillGateDecision(deadline: Option[Long])`，缺省 `None` = 永不超时；开关 `supervision.killGate.waitTimeoutMs` 缺省 `0`；`>0` 只加提醒、**不放行**。

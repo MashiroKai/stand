@@ -303,7 +303,7 @@ class NodeBgReclaimSpec extends CatsEffectSuite:
       reg <- res.agentRegistry.get
       supRef = reg(nodeSid).supervisorRef
       // 模拟 TaskStuckWatcher giveUp / AgentControl cancel（supervisorRef Cancelled 同链）
-      _ <- supRef.traverse_(sup => (sup ! AgentEvent.Cancelled(nodeSid, "stuck — cancelled by spec", TestPermit.any())).void)
+      _ <- supRef.traverse_(sup => (sup ! AgentEvent.Cancelled(nodeSid, "stuck — cancelled by spec", TestPermit.any(nodeSid))).void)
       _ <- waitUntil(20.seconds)(
         for
           n <- byName(rt, "cancel-a")
@@ -490,7 +490,7 @@ class NodeBgReclaimSpec extends CatsEffectSuite:
       _ <- shell.executeBackground("sleep 300", jobIdOverride = Some("r3-bg"), healthCheckIntervalSec = 1)
       _ <- BgTaskRegistry.register("r3-bg", "r3-session", "r3-bg-desc", "local")
       _ <- waitUntil(5.seconds)(BgTaskRegistry.waitingFor("r3-session").map(_.nonEmpty))
-      _ <- BgTaskRegistry.reclaimSession(Some("r3-session"), (j: Json) => wsFrames.update(_ :+ j), "nebula-root", TestPermit.any())
+      _ <- BgTaskRegistry.reclaimSession(Some("r3-session"), (j: Json) => wsFrames.update(_ :+ j), "nebula-root", TestPermit(nebflow.shared.killgate.KillPermit.Action.StopChild, "r3-session"))
       stillWaiting <- BgTaskRegistry.waitingFor("r3-session")
       frames <- wsFrames.get
       _ <- shell.cancelBackgroundJob("r3-bg").attempt.void // 防御清理

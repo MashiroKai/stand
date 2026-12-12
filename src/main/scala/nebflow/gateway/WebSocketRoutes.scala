@@ -1014,25 +1014,63 @@ class WebSocketRoutes(
             val idleMs = System.currentTimeMillis() - rec.lastActivityMs
             logger.info(
               s"SessionKick ($trigger): session $sessionId Processing with no agent-side activity for " +
-                s"${idleMs / 1000}s — force-aborting in-flight LLM transport"
+                s"${idleMs / 1000}s — asking the kill gate for a transport abort"
             ) *>
-              nebflow.llm.LlmInterface
-                .transportAbortFor(
-                  sessionId,
-                  nebflow.shared.killgate.KillPermit.detectorKill(
-                    sessionId,
-                    nebflow.shared.killgate.KillPermit.Action.TransportAbort,
-                    s"SessionKick ($trigger): no agent-side activity for ${idleMs / 1000}s"
+              // 作者裁定 R1（2026-12-12）：会话踢**不再自己签票**（那是检测器自签，等于
+              // 「系统自己判自己」），改走 `KillGate.request` 的嫌疑面——判官说 pass 就不踢，
+              // 说 act 就由门禁派活；判官不可用按 O-13 出卡（`escalateWhenJudgeAbsent`），
+              // 用户看得到卡面，人在回路。
+              nebflow.core.processor.KillGate
+                .request(
+                  suspect = nebflow.core.processor.KillGate.Suspect(
+                    suspectId = sessionId,
+                    sessionId = sessionId,
+                    kind = rec.kind.toString,
+                    suspicion = nebflow.core.processor.KillGate.Suspicion.Stuck,
+                    requestedLadder = List(nebflow.shared.killgate.KillPermit.Action.TransportAbort),
+                    evidence = io.circe.JsonObject.fromIterable(
+                      List(
+                        "trigger" -> io.circe.Json.fromString(trigger),
+                        "idleMs" -> io.circe.Json.fromLong(idleMs),
+                        "toolName" -> io.circe.Json.fromString(rec.currentToolName.getOrElse("")),
+                        "status" -> io.circe.Json.fromString(rec.status.toString),
+                        "source" -> io.circe.Json.fromString("session-kick")
+                      )
+                    )
+                  ),
+                  ladder = List(nebflow.shared.killgate.KillPermit.Action.TransportAbort),
+                  port = Some(kickPort(sessionId)),
+                  escalateWhenJudgeAbsent = true
+                )
+                .flatMap(outcome =>
+                  logger.info(
+                    s"SessionKick ($trigger): kill gate outcome for $sessionId = $outcome " +
+                      s"(idle ${idleMs / 1000}s)"
                   )
                 )
-                .flatMap { n =>
-                  logger.info(s"SessionKick ($trigger): aborted $n in-flight LLM request(s) of $sessionId")
-                }
                 .handleErrorWith(e =>
-                  logger.warn(s"SessionKick ($trigger) transport abort failed for $sessionId: ${e.getMessage}")
+                  logger.warn(s"SessionKick ($trigger) kill gate failed for $sessionId: ${e.getMessage}")
                 )
           case _ => IO.unit
       }
+
+  /** SessionKick 的执行端口：门禁授权后**恰好一次** transport abort（动作只此一条腿）。 */
+  private def kickPort(sessionId: String): nebflow.core.processor.KillGate.Port =
+    new nebflow.core.processor.KillGate.Port:
+      def perform(
+        action: nebflow.shared.killgate.KillPermit.Action,
+        suspectId: String,
+        permit: nebflow.shared.killgate.KillPermit.Permit
+      ): IO[Unit] =
+        action match
+          case nebflow.shared.killgate.KillPermit.Action.TransportAbort =>
+            nebflow.core.LlmRuntimePort.transportAbortFor(suspectId, permit.derived()).flatMap { n =>
+              logger.info(s"SessionKick: aborted $n in-flight LLM request(s) of $suspectId")
+            }
+          case other =>
+            logger
+              .info(s"SessionKick: kill-gate approved '$other' for $suspectId — not a kick leg (ignored)")
+              .void
 
   /**
    * **口径如实（wd-fix 批 2026-09-12 实读订正）**：本函数**不调用**

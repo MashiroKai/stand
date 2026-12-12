@@ -128,15 +128,36 @@ object KillPermit:
      */
     def verdictId: Option[String] = None
 
+    /**
+     * 由**同一授权**派生的另一张单次票（`derived`）。
+     *
+     * 用途：一次授权（判官判词 / 人点的卡）可能要在真实执行点被**一个**原语消费——而门禁
+     * 自己也可能先为「授权落账」消费一张。派生票与母票**同源同目标同动作**（来源、cardId、
+     * verdictId 都继承），各自单次使用：一票一动作的约束不松，只是「一次授权驱动一条阶梯」
+     * 时每一级动作各有一张自己的票。派生票不改变授权面（台账/已答卡校验照旧）。
+     */
+    def derived(nowMs: Long = System.currentTimeMillis(), ttlMs: Long = DefaultTtlMs): Permit =
+      this match
+        case p: JudgePermitImpl =>
+          p.copy(id = s"${p.id}#d$nowMs", issuedAtMs = nowMs, expiresAtMs = nowMs + ttlMs)
+        case p: HumanPermitImpl =>
+          p.copy(id = s"${p.id}#d$nowMs", issuedAtMs = nowMs, expiresAtMs = nowMs + ttlMs)
+        case p: LifecyclePermitImpl =>
+          p.copy(id = s"${p.id}#d$nowMs", issuedAtMs = nowMs, expiresAtMs = nowMs + ttlMs)
+        case p: DetectorPermitImpl =>
+          p.copy(id = s"${p.id}#d$nowMs", issuedAtMs = nowMs, expiresAtMs = nowMs + ttlMs)
+        case p: AgentPermitImpl =>
+          p.copy(id = s"${p.id}#d$nowMs", issuedAtMs = nowMs, expiresAtMs = nowMs + ttlMs)
+
   private final case class JudgePermitImpl(
-      id: String,
-      suspectId: String,
-      action: Action,
-      judgeVerdictId: String,
-      model: String,
-      reason: String,
-      issuedAtMs: Long,
-      expiresAtMs: Long
+    id: String,
+    suspectId: String,
+    action: Action,
+    judgeVerdictId: String,
+    model: String,
+    reason: String,
+    issuedAtMs: Long,
+    expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Judge
 
@@ -146,14 +167,14 @@ object KillPermit:
       super.auditFields ++ List("verdictId" -> judgeVerdictId, "model" -> model)
 
   private final case class HumanPermitImpl(
-      id: String,
-      suspectId: String,
-      action: Action,
-      answeredCardId: String,
-      clickedBy: String,
-      reason: String,
-      issuedAtMs: Long,
-      expiresAtMs: Long
+    id: String,
+    suspectId: String,
+    action: Action,
+    answeredCardId: String,
+    clickedBy: String,
+    reason: String,
+    issuedAtMs: Long,
+    expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Human
 
@@ -163,35 +184,35 @@ object KillPermit:
       super.auditFields ++ List("cardId" -> answeredCardId, "clickedBy" -> clickedBy)
 
   private final case class LifecyclePermitImpl(
-      id: String,
-      suspectId: String,
-      action: Action,
-      cause: Cause,
-      reason: String,
-      issuedAtMs: Long,
-      expiresAtMs: Long
+    id: String,
+    suspectId: String,
+    action: Action,
+    cause: Cause,
+    reason: String,
+    issuedAtMs: Long,
+    expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Lifecycle
 
   private final case class DetectorPermitImpl(
-      id: String,
-      suspectId: String,
-      action: Action,
-      reason: String,
-      issuedAtMs: Long,
-      expiresAtMs: Long
+    id: String,
+    suspectId: String,
+    action: Action,
+    reason: String,
+    issuedAtMs: Long,
+    expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Detector
 
   /** 代理来源票（作者 2026-12-12 裁定 R2）：发起者 = 另一个会话里的模型。 */
   private final case class AgentPermitImpl(
-      id: String,
-      suspectId: String,
-      action: Action,
-      initiatorSessionId: String,
-      reason: String,
-      issuedAtMs: Long,
-      expiresAtMs: Long
+    id: String,
+    suspectId: String,
+    action: Action,
+    initiatorSessionId: String,
+    reason: String,
+    issuedAtMs: Long,
+    expiresAtMs: Long
   ) extends Permit:
     val source: Source = Source.Agent
 
@@ -205,11 +226,11 @@ object KillPermit:
    * `KillGate.execute` 处被逐字校验——写错就抛（严格模式）。
    */
   def detector(
-      suspectId: String,
-      action: Action,
-      reason: String,
-      nowMs: Long,
-      ttlMs: Long = DefaultTtlMs
+    suspectId: String,
+    action: Action,
+    reason: String,
+    nowMs: Long,
+    ttlMs: Long = DefaultTtlMs
   ): Permit =
     DetectorPermitImpl(
       s"detector-${action.toString}-$suspectId-$nowMs",
@@ -239,33 +260,33 @@ object KillPermit:
 
   /** 检测器动手（P1/P2 过渡态；判官腿接管后调用点不动、签发点换掉）。 */
   def detectorKill(
-      suspectId: String,
-      action: Action,
-      reason: String,
-      nowMs: Long = System.currentTimeMillis()
+    suspectId: String,
+    action: Action,
+    reason: String,
+    nowMs: Long = System.currentTimeMillis()
   ): Permit =
     detector(suspectId, action, reason, nowMs)
 
   /** 判官授权（唯一合法调用点是 `core.processor.KillGate`，静态门禁断言）。 */
   def judge(
-      verdictId: String,
-      suspectId: String,
-      action: Action,
-      model: String,
-      reason: String,
-      nowMs: Long,
-      ttlMs: Long = DefaultTtlMs
+    verdictId: String,
+    suspectId: String,
+    action: Action,
+    model: String,
+    reason: String,
+    nowMs: Long,
+    ttlMs: Long = DefaultTtlMs
   ): Permit =
     JudgePermitImpl(s"judge-$verdictId", suspectId, action, verdictId, model, reason, nowMs, nowMs + ttlMs)
 
   /** 人点击授权（`cardId`/`clickedBy` 必留：把「谁授权的」这一栏保住）。 */
   def human(
-      cardId: String,
-      clickedBy: String,
-      suspectId: String,
-      action: Action,
-      nowMs: Long,
-      ttlMs: Long = DefaultTtlMs
+    cardId: String,
+    clickedBy: String,
+    suspectId: String,
+    action: Action,
+    nowMs: Long,
+    ttlMs: Long = DefaultTtlMs
   ): Permit =
     HumanPermitImpl(
       s"human-$cardId-${action.toString}",
@@ -286,12 +307,12 @@ object KillPermit:
    * `actor` 必须是真实用户身份/连接标识，不许写死动作名。
    */
   def humanCommand(
-      actor: String,
-      suspectId: String,
-      action: Action,
-      reason: String,
-      nowMs: Long = System.currentTimeMillis(),
-      ttlMs: Long = DefaultTtlMs
+    actor: String,
+    suspectId: String,
+    action: Action,
+    reason: String,
+    nowMs: Long = System.currentTimeMillis(),
+    ttlMs: Long = DefaultTtlMs
   ): Permit =
     HumanPermitImpl(
       s"human-command-$actor-${action.toString}-$suspectId",
@@ -311,12 +332,12 @@ object KillPermit:
    * `lifecycle`）。现有「管理范围」权限检查照旧，不因此多出一张卡。
    */
   def agent(
-      initiatorSessionId: String,
-      suspectId: String,
-      action: Action,
-      reason: String,
-      nowMs: Long = System.currentTimeMillis(),
-      ttlMs: Long = DefaultTtlMs
+    initiatorSessionId: String,
+    suspectId: String,
+    action: Action,
+    reason: String,
+    nowMs: Long = System.currentTimeMillis(),
+    ttlMs: Long = DefaultTtlMs
   ): Permit =
     AgentPermitImpl(
       s"agent-$initiatorSessionId-${action.toString}-$suspectId",
@@ -333,11 +354,11 @@ object KillPermit:
    * 分发器收工）。cause 是封闭枚举；人点取消**不**走这里。
    */
   def lifecycle(
-      action: Action,
-      cause: Cause,
-      suspectId: String,
-      nowMs: Long,
-      ttlMs: Long = DefaultTtlMs
+    action: Action,
+    cause: Cause,
+    suspectId: String,
+    nowMs: Long,
+    ttlMs: Long = DefaultTtlMs
   ): Permit =
     LifecyclePermitImpl(
       s"lifecycle-$cause-${action.toString}-$suspectId",

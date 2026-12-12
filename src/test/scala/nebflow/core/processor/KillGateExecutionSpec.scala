@@ -26,8 +26,10 @@ class KillGateExecutionSpec extends FunSuite:
     def inflightFor(sessionId: String): IO[Int] = IO.pure(0)
     def inflightCount: IO[Int] = IO.pure(0)
     def cancelAllInflightSync(): Unit = ()
+
     def cancelInflightFor(sessionId: String, permit: KillPermit.Permit): IO[Int] =
       IO(cancels.incrementAndGet())
+
     def transportAbortFor(sessionId: String, permit: KillPermit.Permit): IO[Int] =
       IO(aborts.incrementAndGet())
 
@@ -35,7 +37,10 @@ class KillGateExecutionSpec extends FunSuite:
     val runtime = new CountingRuntime
     nebflow.core.LlmRuntimePort.set(runtime)
     try body(runtime)
-    finally nebflow.core.LlmRuntimePort.clear()
+    // 还原生产注册面（**不是** clear）：端口是全局单例，clear 会让同 JVM 里后续 spec
+    // 的 `inflightFor` 全读成 0（实测：看门狗类④ 被误判成类①，L3 误开火）。
+    // 触碰 `LlmInterface` 对象即完成自我注册（interface.scala 的对象初始化点）。
+    finally nebflow.core.LlmRuntimePort.set(nebflow.llm.LlmInterface)
 
   test("cancelInflightFor consumes the permit at the real execution point and cancels once") {
     withRuntime { runtime =>

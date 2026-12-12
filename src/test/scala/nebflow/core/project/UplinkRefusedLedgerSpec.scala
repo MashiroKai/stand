@@ -236,7 +236,7 @@ class UplinkRefusedLedgerSpec extends FunSuite:
       put(store, n)
       // real failure entry: failStuckRecovery → failNode → deliverFailed is the engine's real
       // failed leg (the node's sessionRef names it the owner of the failing session)
-      engine.failStuckRecovery("u1-session-0001", "boom", TestPermit.any()).unsafeRunSync()
+      engine.failStuckRecovery("u1-session-0001", "boom", TestPermit(nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, "u1-session-0001")).unsafeRunSync()
       val rs = refusals(ws)
       assert(
         rs.nonEmpty,

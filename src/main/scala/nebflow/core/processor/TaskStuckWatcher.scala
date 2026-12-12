@@ -1309,9 +1309,9 @@ object TaskStuckWatcher:
    * 时刻 + 工具名作为同一段的判据，偏差在此写明）。
    */
   private[processor] def suspectGate(
-      rec: AgentRecord,
-      assessment: StuckAssessment,
-      cls: StuckClassification
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification
   ): cats.effect.IO[Boolean] =
     import io.circe.Json
     val evidence = io.circe.JsonObject.fromIterable(
@@ -1340,7 +1340,7 @@ object TaskStuckWatcher:
       requestedLadder = ladder,
       evidence = evidence
     )
-    KillGate.request(suspect, ladder).map {
+    KillGate.request(suspect, ladder, Some(approvalPort(rec))).map {
       case KillGate.Outcome.Allowed => true
       case KillGate.Outcome.Escalated(_) => true
       case KillGate.Outcome.Deduplicated(_, _) => true
@@ -1348,6 +1348,32 @@ object TaskStuckWatcher:
       case KillGate.Outcome.Authorized(_, _) => false
       case KillGate.Outcome.Acted(_, _) => false
     }
+
+  /**
+   * 人点了「动手」之后，门禁要执行的阶梯第一级落在这里（P2 的看门狗轨）。
+   *
+   * **不重复消费同一张票**：`KillGate.execute` 已消费授权票，端口驱动真实原语时用
+   * `permit.derived()`（同源同目标的另一张单次票），原语在自己的执行点消费它（C5）。
+   */
+  private def approvalPort(rec: AgentRecord): KillGate.Port =
+    new KillGate.Port:
+      def perform(
+        action: nebflow.shared.killgate.KillPermit.Action,
+        suspectId: String,
+        permit: nebflow.shared.killgate.KillPermit.Permit
+      ): cats.effect.IO[Unit] =
+        import nebflow.shared.killgate.KillPermit.Action
+        action match
+          case Action.CancelInflight =>
+            LlmRuntimePort.cancelInflightFor(suspectId, permit.derived()).void
+          case Action.TransportAbort =>
+            LlmRuntimePort.transportAbortFor(suspectId, permit.derived()).void
+          case Action.StopChild =>
+            cats.effect.IO(rec.ref ! nebflow.actor.AgentCommand.Stop("kill-gate: approved", permit.derived())).void
+          case other =>
+            logger
+              .info(s"TaskStuckWatcher: kill-gate approved '$other' for $suspectId — no ladder leg wired yet (P3)")
+              .void
 
   private def recoverLegacy(
     resources: AgentRuntimePort,

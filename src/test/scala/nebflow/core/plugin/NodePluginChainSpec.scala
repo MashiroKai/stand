@@ -412,7 +412,10 @@ class NodePluginChainSpec extends CatsEffectSuite:
           .map(_.nodes.values.exists(n => n.name == "browser-node" && n.status == NodeLifecycle.Completed))
       )
       _ <- waitUntil(30.seconds)(res.agentRegistry.get.map(!_.contains(sid)))
-      resumed <- rt.engine.hardResumeNode(sid, permit = TestPermit.any())
+      resumed <- rt.engine.hardResumeNode(
+        sid,
+        permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sid)
+      )
       _ = assertEquals(resumed, None, "terminal session cannot be recovered through the product entry")
       _ = assert(
         nebflow.core.plugin.PluginRegistry.engineGrantFor(List("plugin_browser-use_engine")).contains("browser_open"),
@@ -467,7 +470,10 @@ class NodePluginChainSpec extends CatsEffectSuite:
       _ <- rt.engine.cancelNodeById(node.id)
       _ <- waitUntil(30.seconds)(res.agentRegistry.get.map(!_.contains(sid)))
       _ <- waitUntil(30.seconds)(res.pluginMcp.runningServers.map(!_.contains("plugin_echo-mcp_srv")))
-      resumed <- rt.engine.hardResumeNode(sid, permit = TestPermit.any())
+      resumed <- rt.engine.hardResumeNode(
+        sid,
+        permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sid)
+      )
       _ = assertEquals(resumed, None, "cancelled session cannot be recovered through the product entry")
       _ = assert(PluginRegistry.engineGrantFor(List("plugin_browser-use_engine")).contains("browser_open"))
     yield ()).guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
