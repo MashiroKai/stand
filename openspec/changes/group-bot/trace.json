@@ -1,0 +1,458 @@
+{
+  "version": 1,
+  "change": "group-bot",
+  "mappings": [
+    {
+      "requirement": "GBP-REQ-001",
+      "scenario": "GBP-SCN-001",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "名册与成员口径的分离需要在两阶段流程实现后对照真实接口响应核验，本提案尚无可执行端点。",
+        "steps": "在测试群先记录 GET /api/groups/{gid}/members 的 members 数组与 member_count 基线；走完申请、批准、激活三步后再次拉取 members 与 bots 两个接口，并在 bootstrap 的 groups[] 行中核对角标计数。",
+        "expected": "bots 返回该 Bot 且含 displayName、创建者与托管设备在线态；members 数组与 member_count 与基线逐项相同；角标计数取自服务端字段而非前端统计。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-001",
+      "scenario": "GBP-SCN-002",
+      "implementation": [
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "并发下的唯一性必须落在库索引上才能证明，需实现后以两个并发申请压测，当前仅有规格。",
+        "steps": "在同一群先让 Bot A 以显示名「小红薯」达到 active；再让 Bot B 以同名发起申请，随后并发重放两次同显示名申请并观察返回码与库内行数。",
+        "expected": "两次均返回 409 bot_name_taken，group_bots 无新增行，group_bot_events 无新记录；并发场景下也不出现两行同名活动态。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-002",
+      "scenario": "GBP-SCN-003",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "三段状态机的可见性时序只能在服务端与前端都实现后按真实推送顺序观察。",
+        "steps": "创建者发起申请并截获群 owner 侧收到的 group_bot_invite；批准后截获创建者设备的 group_bot_changed；在调用 activate 之前先拉一次 GET …/bots，activate 之后再拉一次。",
+        "expected": "activate 之前 bots 不含该 Bot、群成员无法 @ 到它；activate 成功后出现 bot_activated 事件且 bots 立即包含它；两次 push 分别到达群侧与创建者设备。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-002",
+      "scenario": "GBP-SCN-004",
+      "implementation": [
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "7 天失效需要可控时钟或改库时间戳，只能在实现后以时间注入验证。",
+        "steps": "申请一条记录后把 created_ms 与 expires_ms 同时前移 8 天，再分别尝试查询名册与调用 activate；检查 group_bot_events 是否新增 bot_invite_expired。",
+        "expected": "查询与激活均返回 410 bot_invite_expired；该 Bot 从未产生 bot_activated 事件；群成员视角从未出现该 Bot。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-002",
+      "scenario": "GBP-SCN-005",
+      "implementation": [
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "非成员拒绝路径需要真实登录态与群成员表配合，属集成行为。",
+        "steps": "用一个不在该群 conversation_members 中的账号调用 POST /api/groups/{gid}/bots，同时在群 owner 设备上监听推送，最后检查 group_bots 与 group_bot_events 是否为空。",
+        "expected": "返回 403 not_member；群 owner 未收到任何 group_bot_invite；两张表均无写入。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-003",
+      "scenario": "GBP-SCN-006",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "移除权限组合（创建者/群主/管理员/无权限者）需逐角色实测。",
+        "steps": "分别以创建者、群 owner、群 admin、普通成员身份调用 DELETE …/bots/{owner}/{botId}；每次后拉名册、查事件账本并检查全群是否各收到一次 group_bot_changed。",
+        "expected": "前三者成功且 removed_by 记录真实操作者、产生 bot_removed；普通成员返回 403 forbidden 且无写入；名册即时不再返回该 Bot。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-003",
+      "scenario": "GBP-SCN-007",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "级联事务的原子性需要在真实群操作中注入失败才能证明。",
+        "steps": "给创建者配两个 active Bot，然后分别触发被踢、主动退群、群解散三条路径；每条路径后查 group_bots 与 group_bot_events，并在解散路径上人为让其中一个 Bot 的写入失败以观察事务。",
+        "expected": "三条路径下其 Bot 全部 removed 且各有一条 bot_removed；解散路径 removed_by 为 system:disband；单点失败不导致解散整体回滚。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-004",
+      "scenario": "GBP-SCN-008",
+      "implementation": [
+        "src/main/resources/web/js/composerBotChips.js",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "结构化 mentions 的端到端裁决需服务端实现后按帧核对。",
+        "steps": "在 composer 中通过 @ 选择器选中一个群内 active Bot 并发送，截获 message_new 帧与服务端消息行，再让另一成员从服务端历史补拉同一行。",
+        "expected": "mentions_json 保存服务端确认后的集合；帧带 mentions 条件键；扇出路径与普通消息一致；补拉行与实时帧同形。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-004",
+      "scenario": "GBP-SCN-009",
+      "implementation": [
+        "src/main/resources/web/js/composerBotChips.js",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "文本兜底的最长匹配与边界规则需与前端同语义，只能实现后对具体文案逐条比对。",
+        "steps": "构造四种正文：精确 @ 显示名、显示名作为更长词的前缀、显示名出现在标点边界、以及两个 Bot 显示名互为前缀；每种都去掉结构化 mentions 后发送。",
+        "expected": "四种情况下解析结果与前端选择器一致（最长匹配、边界成立才命中）；歧义时 mentions 为空且请求成功返回 200 系。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-004",
+      "scenario": "GBP-SCN-010",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "归属校验必须服务端有 group_bots 数据才能测。",
+        "steps": "用 origin=agent 与一个不属于本群的 senderBot（或已被移除的 Bot）发送群消息；核对返回码，并检查 messages 表与扇出。",
+        "expected": "返回 403 bot_not_in_group；无消息行写入；所有成员设备均未收到 message_new。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-004",
+      "scenario": "GBP-SCN-011",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "用户来源冒用 Bot 身份需要与既有 7 步错误码同时回归。",
+        "steps": "用 origin=user 携带 senderBot 发送；再分别构造超长正文、超限速率、非法 origin 三种请求，比较各错误码与判定先后。",
+        "expected": "冒用返回 422 invalid_sender_bot；长度仍 413、限速仍 429、非法 origin 仍 422，且这些判定都先于 bot 判定发生。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-005",
+      "scenario": "GBP-SCN-012",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/core/NeblinkModel.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "8 键不变式是红线，必须在实现后对真实帧做逐字节比对。",
+        "steps": "改造前后各抓一条普通人类成员消息的 message_new 帧，规范化为排序后的键值集合后逐字节比较；同时跑既有钉死 8 键的测试。",
+        "expected": "两帧键集合完全相同且恰为 8 键，不含 senderBot 与 mentions；既有 8 键测试保持通过。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-005",
+      "scenario": "GBP-SCN-013",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/core/NeblinkModel.scala",
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "回放与实时同形涉及两处代码路径，须实现后交叉比对。",
+        "steps": "让一个 Bot 发一条群消息，一边抓实时 message_new，一边从历史接口补拉同一行并写入本地 social.db；用老版本前端解码该行。",
+        "expected": "两处 senderBot 均含 id、name、owner.userId、owner.name；老客户端仅取 id/name 解码不报错，owner 键被忽略。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-006",
+      "scenario": "GBP-SCN-014",
+      "implementation": [
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "只读态与旁路投递（转交/@Bot/派活/Mail）需真实会话操作验证。",
+        "steps": "Bot 处于 active 且本机有 neblink-group 绑定时进入该会话：尝试直接输入、发送一条 Mail、触发一次转交、发起一次项目派活，并向上滚动历史。",
+        "expected": "直接输入被禁用；Mail、转交、派活均正常到达；历史完整无缺口且入口可进入。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-006",
+      "scenario": "GBP-SCN-015",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "openspec/changes/group-bot/figs/bridge-flow.svg",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "注入与回群的唯一落点只能在两端实现后按实际消息流确认。",
+        "steps": "群里由他人 @ 该 Bot，观察托管设备是否经 handleBridgeMessage 注入一条用户消息并核对 footer 来源；让 Bot 回复一段超过 4000 字的内容，检查群内分段与段序。",
+        "expected": "注入只有一处、footer 标注群名与发言人头像/名字；回复以 senderBot 身份回群并按段切分且顺序正确。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-006",
+      "scenario": "GBP-SCN-016",
+      "implementation": [
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "出群恢复与历史不分叉需要真实移除动作配合会话历史比对。",
+        "steps": "记录移除前的会话消息总数与 sessionId；执行移除或解散后用同一 Bot 重新打开会话，尝试直接输入，并比对历史。",
+        "expected": "桥绑定已清除、输入恢复、BotRecord.group 为空；消息总数与 sessionId 未变，未出现第二个会话。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-007",
+      "scenario": "GBP-SCN-017",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "幂等需在同一 message_id 经两条路径重复到达时观察，属运行态行为。",
+        "steps": "让同一 @ 消息先经实时推送到达、再经补拉再次到达托管设备；检查会话消息数与 bot_group_triggers 行。",
+        "expected": "会话中只有一条对应用户消息；bot_group_triggers 中该 message_id 只有一行；第二次不产生新消息。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-007",
+      "scenario": "GBP-SCN-018",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "防互刷依赖服务端清空与前端不另判两处同时成立。",
+        "steps": "让 Bot A 在群里发一条正文含 @Bot B 的消息；检查服务端行内 mentions 是否为空，并检查两台托管设备的注入台账。",
+        "expected": "服务端行内 mentions 为空；两条发送的帧均带 senderBot；两台设备都不注入、台账无新增。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-007",
+      "scenario": "GBP-SCN-019",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "30 分钟窗口与 missed 记账需可控时间与真实离线场景。",
+        "steps": "让托管设备离线，期间产生两条 @ 该 Bot 的消息（一条在 30 分钟内、一条更早）；上线后检查注入台账与会话。",
+        "expected": "较新一条自动补触发并登记 injected；更早一条仅登记 missed，不注入也不补发解释消息。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-008",
+      "scenario": "GBP-SCN-020",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "多人跨题作答的聚合视图需要真实多设备操作。",
+        "steps": "同一 requestId 下由两名成员各答不同题目；再由第三人回答已被答过的题目，观察返回码与卡片视图显示。",
+        "expected": "两条 ask_answer 各带真实答者 sender_id 并在卡片上显示各自头像与名字；第三人收到 409 already_answered 且界面展示既有答者。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-008",
+      "scenario": "GBP-SCN-021",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/AskUserQuestionTool.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "secret 题的分流涉及问询构造与群卡渲染两端。",
+        "steps": "发起一次同时含普通题与 secret 题的问询，检查群内 ask 卡的 questions 与所有者会话中的待答内容；答完后检查回灌 Bot 的 payload。",
+        "expected": "群卡不含 secret 题（或整卡退回会话）；所有者会话可答该题；最终 payload 含该题答案且来源标注为所有者。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-008",
+      "scenario": "GBP-SCN-022",
+      "implementation": [
+        "src/main/scala/nebflow/agent/InteractionHub.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "自动送回与失效路径需与真实 turn 生命周期配合。",
+        "steps": "答完全部群内题目后检查是否自动回灌；再重放一次只答部分题并点「提前送回」；最后让 turn 超时后继续作答观察卡片状态。",
+        "expected": "全题答完自动回灌且每题带 answeredBy、Bot 侧答案带答者；提前送回可用；turn 超时后卡片置失效且不再接受作答。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-009",
+      "scenario": "GBP-SCN-023",
+      "implementation": [
+        "src/main/scala/nebflow/cli/MessagesCommand.scala",
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "CLI 与 SocialRead 的同形性需两侧输出实测比对。",
+        "steps": "分别执行 stand messages read --conv <id> --json 与 SocialRead 的 read_messages，规范化后比对字段；再执行裸 stand messages --window <name> 确认旧输出。",
+        "expected": "两处 JSON 字段名与结构一致；裸命令输出与改造前完全相同，仍走保留消息窗口。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-009",
+      "scenario": "GBP-SCN-024",
+      "implementation": [
+        "src/main/scala/nebflow/core/tools/SocialReadAudit.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "只读连接与审计落盘需在引擎运行时（持有写连接）实测。",
+        "steps": "在引擎运行且写连接活跃时执行四个新子命令，检查是否出现写租约争用或行变更，并查审计文件新增记录。",
+        "expected": "命令全部成功、social.db 无行变更、无写租约争用；审计新增 SocialReadAudit(source=cli) 记录。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-010",
+      "scenario": "GBP-SCN-025",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "openspec/changes/group-bot/figs/phase-deps.svg",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "降级行为需要一台不具备群 Bot 能力的旧服务端才能观察。",
+        "steps": "让前端与引擎指向未实现 …/bots 的旧服务端，触发一次能力探测与一次 Bot 会话打开，检查界面状态与桥绑定。",
+        "expected": "探测收到 404 后进入降级态且不抛错、不写桥绑定；群聊与 Bot 单聊既有功能保持可用。"
+      }
+    }
+  ]
+}
