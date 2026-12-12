@@ -6622,9 +6622,10 @@ object.search-media-thumb { object-fit: initial; }
   .row.quote-target-flash { animation-duration: 0.01s; }
 }
 /* 引用 chip 宿主（2026-10-09 用户反馈改版）：原独立宿主 #msg-quote-strip（输入框
-   下方整宽条）退役 —— 引用 chip 与附件 chip 同条带落 #attachment-preview（渲染单点
-   = chat.js renderAttachmentPreview），尺寸作用域规则见 input.css「quote-message
-   引用 chip」段。 */
+   下方整宽条）退役 —— 引用 chip 落 #attachment-preview（渲染单点 = chat.js
+   renderAttachmentPreview）。⚠ 2026-12-12 返修（作者验收打回）：条带已是**两行
+   结构**（第一行只放引用胶囊 / 第二行全部附件同行），即「同条带」成立、「同一行」
+   不再成立；几何作用域规则见 input.css 的 .att-strip-quotes / .att-strip-atts 段。 */
 
 /* ═══════════════════════════════════════════════════════════════════════
    会话头头像 + profile 面板（mobile-mockup-375 v3 实施批 · 扩展③）
