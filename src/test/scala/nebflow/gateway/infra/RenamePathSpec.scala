@@ -5,9 +5,11 @@ import nebflow.gateway.*
 
 import java.nio.file.Files as JFiles
 
-/** filetree-batch A（2026-12-12）: explorer 重命名端点的工作区边界校验。
+/**
+ * filetree-batch A（2026-12-12）: explorer 重命名端点的工作区边界校验。
  *  判据与 MovePathSpec 同族：源与目标都必须落在项目根内、绝不覆盖、
- *  名字必须是单一路径段（含分隔符一律拒绝，不当移动解释）。 */
+ *  名字必须是单一路径段（含分隔符一律拒绝，不当移动解释）。
+ */
 class RenamePathSpec extends FunSuite:
 
   private def withTempRoot(f: os.Path => Unit): Unit =

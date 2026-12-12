@@ -5,9 +5,11 @@ import nebflow.gateway.*
 
 import java.nio.file.Files as JFiles
 
-/** filetree-batch A（2026-12-12）: explorer 复制/粘贴端点。
+/**
+ * filetree-batch A（2026-12-12）: explorer 复制/粘贴端点。
  *  判据：目标目录必须在项目根内、绝不覆盖（冲突自动改名）、
- *  逐项故障隔离（坏项进 failed，其余照落）。 */
+ *  逐项故障隔离（坏项进 failed，其余照落）。
+ */
 class CopyPathsSpec extends FunSuite:
 
   private def withTempRoot(f: os.Path => Unit): Unit =
