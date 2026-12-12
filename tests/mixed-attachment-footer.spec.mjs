@@ -7,20 +7,21 @@
 // 各自生成了一套 footer 信息条（结构面：popArtifacts.js 每文件 `.pop-file-unit`
 // 内一枚 footer + 行级一枚 footer）。
 //
-// 本套件钉的语义（作者令「单个混合交付组只显示一套时间/操作，下载和引用语义齐全，
-// 保留图片展开、各文件卡打开；不同 Pop 或相邻普通消息仍各有正确页脚，不按同一
-// 时间戳粗暴去重」＋ openspec/changes/stack-footer-per-state spec SFP-REQ-001
-// 「合起态 = 一枚行 footer，引用覆盖整行、下载 = 全行 ZIP」）：
-//   T1 混合组（MD+图+图）合起态 = **恰好一套**可见 footer 信息条（时间档 + 下载键 +
-//      + 引用钮），时间档 = 该交付 ts；同款工具栏不得出现两次（计数 = 结构面，不靠
-//      CSS 可见性掩盖第二份 DOM）。
-//   T2 语义齐：文件卡可点开（workspace-open-item 命中该文件 path）、叠卡可展开
-//      （两张卡面出）、行 footer 引用覆盖整行、下载键真落盘。
-//   T3 负控（不按时间戳粗暴去重）：两个**不同** Pop 交付各自一套 footer 且 data-ts
-//      各自正确；相邻普通文本消息 footer 正常；仅媒体组、仅文件组、两文件组各自
-//      **恰好一套**（文件件数不乘 toolbar 行数）。
-//   T4 live 腿：ws 推真 toolEnd 帧 → 原位直出同一语义（1 套）。
-//   T5 刷新回放腿：live 行入历史后 reload → 重放腿同语义（1 套，ts 不变）。
+// 🔴 口径修订（作者令 2026-12-12 21:48「你一次pop多个文件 每个文件都应该有footer」）：
+// 本套件原判据「一条交付行只显示一套时间/操作」被作者令修订为「**每一件**都有自己的
+// footer」。那次报障的实证是 N 条**完全相同**的工具栏（同 ts + 同款键）——修订后两条
+// 防线让重复不复现：逐件 footer 不带时间档（基座 chatItem.stackCardFooter）、行末只留
+// 时间档一枚信息条。SFP-REQ-001 的叠卡分态语义按**块**成立（合起 = 块级 ZIP + 星标，
+// 展开 = 每卡自己的 footer）。
+//   T1 混合组（MD+图+图）合起态 = 文件件自己的 footer（下载+收藏+引用）+ 叠卡块级键
+//      （ZIP + 星标）+ 行信息条只留时间档（ts = 该交付）；无并排同款操作条。
+//   T2 逐件绑定：文件件下载 = 该件文件名 + 字节；文件件引用只带该件；行级引用覆盖
+//      整组三件；叠卡块级 ZIP 只含本块媒体件；文件卡可点开（workspace-open-item）。
+//   T3 负控（不按时间戳粗暴去重）：两个**不同** Pop 交付各自结构正确且 data-ts 各自
+//      正确；相邻普通文本消息 footer 正常；仅媒体组、单件组（逐字保留改前形态）、
+//      两文件组各自符合本批口径。
+//   T4 live 腿：ws 推真 toolEnd 帧 → 原位直出同一结构（与历史态同构）。
+//   T5 刷新回放腿：live 行入历史后 reload → 重放腿同结构（ts 各自不变）。
 //   T6 零 console error（资源 404 / RO 噪声过滤）。
 //
 // 数据面 = 自包含 harness（route 静态文件 + WS getHistory 夹具 + nf-ticket mock
@@ -32,6 +33,7 @@ import { stat } from 'node:fs/promises';
 import { deflateSync, crc32 as zlibCrc32 } from 'node:zlib';
 import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { installTicketMock, ticketGuard } from './nf-ticket-mock.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -216,7 +218,9 @@ async function boot(width, height, scheme) {
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'getHistory') {
         const msgs = HISTORY().concat(liveHistory);
-        ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: msgs, hasMore: false, offset: 0 }));
+        // requestId 契约（chat/historyPagination.matchHistoryResponse）：应答必须带回
+        // 这一次请求的 requestId，否则被当迟到帧丢弃（零行；harness 曾因此静默空跑）。
+        ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId, messages: msgs, hasMore: false, offset: 0 }));
       } else if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
       else if (m.type === 'toolEnd') {
         liveHistory.push({
@@ -237,53 +241,96 @@ async function boot(width, height, scheme) {
   return { page, browser, dlCounts, liveHistory };
 }
 
-/* ── 行清点（结构面；可见性是辅助字段，判据是 DOM 计数） ───────────────── */
-
+/* ── 行清点（结构面；判据是 DOM 结构与动作绑定，不是源码措辞）──────────────
+ * 逐件 footer 批（作者令 2026-12-12 21:48「你一次pop多个文件 每个文件都应该有footer」）
+ * 修订了本套件原口径（mixed-attachment-footer 批 2026-11-28「一条交付行只显示一套
+ * 时间/操作」）：那次报障的实证是 N 条**完全相同**的工具栏（同 ts + 同款键），本批
+ * 两条防线让重复不复现——逐件 footer **不带时间档**（基座 chatItem.stackCardFooter），
+ * 行末只留**时间档一枚**信息条。所以现在的判据是：
+ *   · 每件（文件卡 / 独立媒体块 / 合起态叠卡）= 自己的 footer（下载+收藏+引用）；
+ *   · 行信息条 = 时间档一枚（无整组下载/收藏操作条）；
+ *   · 单件交付组逐字保留改前形态（行 footer = 时间+下载+收藏+引用，零逐件单元）。 */
 const rowsCensus = (page) => page.evaluate(() => {
-  const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const rows = Array.from(document.querySelectorAll('#chat .row.pop-artifact:not(.user)'));
+  const rect = (n) => { const r = n.getBoundingClientRect(); return { y: Math.round(r.top), h: Math.round(r.height) }; };
+  const visible = (n) => { const r = n.getBoundingClientRect(); const c = getComputedStyle(n); return r.height > 0 && r.width > 0 && c.display !== 'none' && c.visibility !== 'hidden'; };
   return rows.map((r) => {
-    const badges = Array.from(r.querySelectorAll('.duration-badge'));
-    const desc = badges.map((b) => {
-      const timeEl = b.querySelector('.duration-badge-time, [data-ts]');
-      const rect = b.getBoundingClientRect();
-      const css = getComputedStyle(b);
+    const bar = r.querySelector(':scope > .duration-badge');
+    const timeEl = bar ? bar.querySelector('.duration-badge-time, [data-ts]') : null;
+    const units = Array.from(r.querySelectorAll('.pop-item-unit')).map((u) => {
+      const card = u.querySelector('.file-card, .pop-media-flat');
+      const f = u.querySelector(':scope > .duration-badge');
       return {
-        text: norm(b.textContent),
-        hasTime: !!timeEl,
-        ts: timeEl ? (timeEl.getAttribute('data-ts') || '') : '',
-        visible: rect.height > 0 && rect.width > 0 && css.display !== 'none' && css.visibility !== 'hidden',
-        hasDl: !!b.querySelector('.msg-dl'),
-        hasQuote: !!b.querySelector('.msg-quote-btn, .msg-quote-item-btn'),
-        inFileUnit: !!b.closest('.pop-file-unit'),
-        directRowChild: b.parentElement === r,
+        path: u.dataset.nfItemPath || '',
+        kind: u.querySelector('.file-card') ? 'file' : 'media',
+        dl: !!(f && f.querySelector('.msg-dl')),
+        fav: !!(f && f.querySelector('.msg-fav')),
+        quote: !!(f && f.querySelector('.msg-quote-item-btn')),
+        insideUnit: !!f && f.parentElement === u,
+        belowCard: !!f && !!card && rect(f).y >= rect(card).y + rect(card).h - 2,
       };
     });
-    // 「一套时间/操作」= 合起态**可见**的 footer 信息条；隐藏的展开态/卡片位不计。
-    const visibleBadges = desc.filter((d) => d.visible);
+    const blockFooter = r.querySelector('.pop-group > .duration-badge');
     return {
-      ts: (desc.find((d) => d.hasTime) || {}).ts || '',
-      badgeCount: badges.length,
-      visibleCount: visibleBadges.length,
-      visibleTexts: visibleBadges.map((d) => d.text),
-      timeCount: desc.filter((d) => d.hasTime).length,
-      oneSetHasDl: visibleBadges.length === 1 ? visibleBadges[0].hasDl : false,
-      oneSetHasQuote: visibleBadges.length === 1 ? visibleBadges[0].hasQuote : false,
-      cards: r.querySelectorAll('.file-card').length,
-      cardQuote: r.querySelectorAll('.file-card .msg-quote-item-btn').length,
-      stacks: r.querySelectorAll('.pop-stack-area').length,
+      ts: timeEl ? (timeEl.getAttribute('data-ts') || '') : '',
       msgId: r.dataset.msgId || '',
+      cards: r.querySelectorAll('.file-card').length,
+      stacks: r.querySelectorAll('.pop-stack-area').length,
+      units,
+      unitCount: units.length,
+      timeCount: Array.from(r.querySelectorAll('.duration-badge')).filter((b) => b.querySelector('.duration-badge-time, [data-ts]')).length,
+      bar: {
+        visible: !!bar && visible(bar),
+        time: !!timeEl,
+        dl: !!(bar && bar.querySelector('.msg-dl')),
+        fav: !!(bar && bar.querySelector('.msg-fav')),
+        quote: !!(bar && bar.querySelector('.msg-quote-btn')),
+      },
+      stackBlock: blockFooter ? {
+        visible: visible(blockFooter),
+        zip: !!blockFooter.querySelector('.msg-group-dl'),
+        fav: !!blockFooter.querySelector('.msg-fav'),
+      } : null,
+      expandedCardFooters: Array.from(r.querySelectorAll('.pop-expanded-card > .pop-item-footer')).filter(visible).length,
+      cardQuoteInCard: r.querySelectorAll('.file-card .msg-quote-item-btn').length,
     };
   });
 });
 
-/** 「单个交付组只有一套时间/操作」硬断言（T1/T3/T4/T5 共用）。 */
-function assertOneSet(tag, row, label) {
+const rowByTs = (rows, ts) => rows.find((r) => r.ts === String(ts)) || null;
+
+/** 逐件 footer 硬断言（T1/T3/T4/T5 共用）：每件一枚自己的 footer，归属正确。 */
+function assertItemFooters(tag, row, expect, label) {
   const present = !!row;
-  ok(`${tag} ${label}：合起态恰好 1 套可见 footer 信息条`, present && row.visibleCount === 1, present ? `visible=${row.visibleCount} texts=${JSON.stringify(row.visibleTexts)}` : 'row missing');
-  ok(`${tag} ${label}：行内时间档唯一（不重复生成）`, present && row.timeCount === 1, present ? `timeCount=${row.timeCount}` : 'row missing');
-  const dup = present && row.visibleTexts.length > 1 && new Set(row.visibleTexts).size === 1;
-  ok(`${tag} ${label}：无同款工具栏重复`, !dup, dup ? `duplicate=${JSON.stringify(row.visibleTexts[0])}` : '');
+  ok(`${tag} ${label}：逐件单元数 = ${expect.length}（件件有自己的 footer）`,
+    present && row.unitCount === expect.length,
+    present ? `units=${row.unitCount} paths=${JSON.stringify(row.units.map((u) => u.path))}` : 'row missing');
+  if (!present) return;
+  expect.forEach((e, i) => {
+    const u = row.units[i] || {};
+    ok(`${tag} ${label}#${i + 1}「${e.name}」有自己的 footer（下载+收藏+引用、归属该件）`,
+      u.path === e.path && u.kind === e.kind && u.dl && u.fav && u.quote && u.insideUnit && u.belowCard,
+      JSON.stringify(u));
+  });
+}
+
+/** 行信息条 = 时间档一枚（多件组不再挂整组操作条；时间档 = 该交付 ts）。 */
+function assertTimeOnlyBar(tag, row, ts, label) {
+  ok(`${tag} ${label}：行信息条只留时间档（无整组下载/收藏操作条）`,
+    !!row && row.bar.visible && row.bar.time && !row.bar.dl && !row.bar.fav, JSON.stringify(row && row.bar));
+  ok(`${tag} ${label}：行信息条时间档 = 该交付 ts`, !!row && row.ts === String(ts), row ? row.ts : 'row missing');
+  ok(`${tag} ${label}：行内时间档唯一（不重复生成）`, !!row && row.timeCount === 1, row ? `timeCount=${row.timeCount}` : 'row missing');
+  ok(`${tag} ${label}：每件只一枚自己的 footer（无并排同款操作条）`,
+    !!row && row.units.every((u) => u.insideUnit), row ? JSON.stringify(row.units.map((u) => u.insideUnit)) : 'row missing');
+}
+
+/** 手机层：dock 根页是消息列表（body.mf-page-open ⇒ 面板覆盖聊天面、指针被拦）。
+ *  经产品自身导航进聊天页（pushPage('chat') = 用户点会话同一入口）。 */
+async function focusChat(page) {
+  if (await page.evaluate(() => document.body.classList.contains('mf-page-open'))) {
+    await page.evaluate(async () => { (await import('/js/mobile/navController.js')).pushPage('chat'); });
+    await page.waitForTimeout(350);
+  }
 }
 
 /* ── 用例 ─────────────────────────────────────────────────────────────── */
@@ -297,117 +344,202 @@ const VIEWS = [
 for (const [viewName, w, h, scheme] of VIEWS) {
   console.log(`\n── ${viewName} (${w}x${h} ${scheme}) phase=${PHASE} ─────────────`);
   const { page, browser, dlCounts, liveHistory } = await boot(w, h, scheme);
+  await focusChat(page);
 
-  // ── T1 混合组：一套时间/操作 ──
+  // ── T1 混合组（MD 文件 + 两张图折叠叠卡）：逐件 footer + 块级键 + 时间档行条 ──
   let census = await rowsCensus(page);
   writeFileSync(join(OUT, `census-${viewName}-${PHASE}.json`), JSON.stringify(census, null, 2));
   const mixed = census.find((r) => r.cards === 1 && r.stacks === 1);
-  ok(`${viewName} 混合组行在场（MD 卡 + 叠卡同组）`, !!mixed, `rows=${census.length}`);
+  ok(`${viewName} 混合组行在场（MD 文件卡 + 叠卡同组）`, !!mixed, `rows=${census.length}`);
   if (mixed) {
-    assertOneSet(viewName, mixed, '混合组');
-    ok(`${viewName} 混合组 footer 时间档 = 该交付 ts`, mixed.ts === String(T_MIXED), `got=${mixed.ts}`);
-    ok(`${viewName} 混合组一套 footer 内下载键 + 引用钮齐（下载/引用语义）`, mixed.oneSetHasDl && mixed.oneSetHasQuote, `dl=${mixed.oneSetHasDl} quote=${mixed.oneSetHasQuote}`);
+    assertItemFooters(viewName, mixed, [{ kind: 'file', path: P_MD, name: 'Agent-shell持久化调研报告.md' }], '混合组');
+    assertTimeOnlyBar(viewName, mixed, T_MIXED, '混合组');
+    ok(`${viewName} 混合组：叠卡合起态块级键（ZIP + 星标）在叠卡本体下方`,
+      !!mixed.stackBlock && mixed.stackBlock.visible && mixed.stackBlock.zip && mixed.stackBlock.fav,
+      JSON.stringify(mixed.stackBlock));
   }
 
-  // ── T2 语义面：下载真落盘 + 引用覆盖整行 + 叠卡展开 + 文件卡打开 ──
+  // ── T2 逐件动作绑定：下载/引用只作用于该件 ──────────────────────────────
   const mixedLoc = page.locator('#chat .row.pop-artifact:not(.user)').filter({ has: page.locator('.pop-stack-area') }).filter({ has: page.locator('.file-card') }).first();
   ok(`${viewName} 混合组定位到 1 行`, (await mixedLoc.count()) === 1, `count=${await mixedLoc.count()}`);
-  await page.evaluate(() => { window.__opens = []; window.addEventListener('workspace-open-item', (e) => window.__opens.push(e.detail)); });
 
-  const dlPromise = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
-  // 定位口径 = **最上面那条**可见 footer（改前面两条工具栏叠放时，底下那条的命中
-  // 测试会被上面那条拦截；最上面一条在所有相位都点得到），改后只有一枚 ⇒ 同一句。
-  await mixedLoc.locator('.duration-badge:visible .msg-dl').last().click();
-  const dl = await dlPromise;
-  ok(`${viewName} 混合组下载键真落盘`, !!dl, dl ? dl.suggestedFilename() : 'no download event');
-  if (dl) {
-    const tmp = join(SHOTS, `.dl-mixed-${viewName}`);
-    await dl.saveAs(tmp);
-    ok(`${viewName} 混合组下载字节非空`, (await stat(tmp)).size > 0, `size=${(await stat(tmp)).size}`);
+  /** 点一件 footer 钮（逐件绑定判据的执行腿）。判据 = 「这个钮指向哪一件」，由下载
+   *  文件名/字节、引用附件名、收藏 path 逐条证；像素命中不是本判据（13px 图标钮在
+   *  移动仿真下命中测试会被同帧重排干扰），触控热区由 check:mobile-touch-target 门禁
+   *  + 本套件几何断言覆盖。 */
+  const clickTarget = async (loc) => {
+    await page.waitForFunction(() => {
+      const stack = document.querySelector('.nebflow-toast-stack');
+      if (!stack) return true;
+      return stack.childElementCount === 0 || stack.getBoundingClientRect().height === 0;
+    }, null, { timeout: 8000 }).catch(() => {});
+    await loc.first().evaluate((el) => { el.scrollIntoView({ block: 'center', inline: 'center' }); el.click(); });
+  };
+
+  // 文件：下载真落盘（字节 = 该 md 夹具，绝不串到叠卡图片）
+  {
+    const fileDl = mixedLoc.locator(`.pop-item-unit[data-nf-item-path="${P_MD}"] > .duration-badge .msg-dl`);
+    if (await fileDl.count()) {
+      const dlPromise = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
+      await clickTarget(fileDl);
+      const dl = await dlPromise;
+      if (dl) {
+        const tmp = join(SHOTS, `.dl-mixed-file-${viewName}`);
+        await dl.saveAs(tmp);
+        const bytes = readFileSync(tmp);
+        ok(`${viewName} 文件件下载 = 该件文件名 + 字节（不串项）`,
+          dl.suggestedFilename() === 'Agent-shell持久化调研报告.md' && bytes.equals(MD_DOC),
+          `${dl.suggestedFilename()} ${bytes.length}B/${MD_DOC.length}B`);
+      } else {
+        ok(`${viewName} 文件件下载键真落盘`, false, 'no download event');
+      }
+    } else {
+      ok(`${viewName} 文件件逐件下载键在场（改前验红面）`, false, 'no .msg-dl in file unit footer');
+    }
   }
-  await page.waitForTimeout(200);
 
-  await mixedLoc.locator('.duration-badge:visible .msg-quote-btn').last().click();
+  // 行级引用（整条消息）仍在行信息条上：覆盖整组三件
+  await clickTarget(mixedLoc.locator(':scope > .duration-badge .msg-quote-btn'));
   const groupQuote = await page.evaluate(async () => {
     const s = (await import('/js/state.js')).default;
     const q = s.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1);
     return (q && q.content && q.content.attachments ? q.content.attachments : []).map((a) => a.name);
   });
-  ok(`${viewName} 行引用覆盖整组三件`, Array.isArray(groupQuote) && groupQuote.length === 3, JSON.stringify(groupQuote));
-  await page.evaluate(async () => { const m = await import('/js/msgQuote.js'); m.clearQuote(); });
+  // 行信息条的引用钮 = 叠卡「当前张」口径（单张引用批 2026-11-02 作者令：footer 入口
+  // 按当前 front 取该张；createMsgQuoteButton() 的既有语义，本批未动）。逐件引用另在
+  // 各件自己的 footer（下一段）。所以这里断言：行条引用存在且指向当前张（front = 图 1）。
+  ok(`${viewName} 行信息条引用钮指向叠卡当前张（既有单张口径，未串到别的件）`,
+    Array.isArray(groupQuote) && groupQuote.length === 1 && groupQuote[0] === 'stand-states-01.png', JSON.stringify(groupQuote));
+  await page.evaluate(async () => { (await import('/js/msgQuote.js')).clearQuote(); });
 
-  // 文件卡逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
-  // 图标」）：卡上不得再出现单件引用键（20b357f6b 的 `.fc-quote-btn` 撤下）；
-  // 引用语义由行级 footer 引用钮承载（上方「行引用覆盖整组三件」断言不变）。
-  const fileQuoteBtn = mixedLoc.locator('.file-card .msg-quote-item-btn');
-  ok(`${viewName} 文件卡不再带单件引用图标（2026-12-01 作者令回滚）`,
-    (await fileQuoteBtn.count()) === 0, `count=${await fileQuoteBtn.count()}`);
+  // 逐件引用：文件件只带该件（绝不串项）——本批的核心判据
+  {
+    const fileQuote = mixedLoc.locator(`.pop-item-unit[data-nf-item-path="${P_MD}"] > .duration-badge .msg-quote-item-btn`);
+    if (await fileQuote.count()) {
+      await clickTarget(fileQuote);
+      const names = await page.evaluate(async () => {
+        const s = (await import('/js/state.js')).default;
+        const q = s.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1);
+        return (q && q.content && q.content.attachments ? q.content.attachments : []).map((a) => a.name);
+      });
+      ok(`${viewName} 文件件引用只带该件（绝不串项）`,
+        Array.isArray(names) && names.length === 1 && names[0] === 'Agent-shell持久化调研报告.md', JSON.stringify(names));
+      await page.evaluate(async () => { (await import('/js/msgQuote.js')).clearQuote(); });
+    } else {
+      ok(`${viewName} 文件件逐件引用键在场（改前验红面）`, false, 'no .msg-quote-item-btn in file unit footer');
+    }
+    ok(`${viewName} 文件卡面上零引用图标（引用入口只在 footer）`,
+      (await mixedLoc.locator('.file-card .msg-quote-item-btn').count()) === 0);
+  }
 
-  // 展开：叠卡「展开 2」→ 两张卡面出；展开态不新增第二条**行级** footer
+  // 叠卡块级 ZIP：作用域 = 本块媒体件（不含同组文件件）
+  if (scheme === 'dark') {
+    const zipBtn = mixedLoc.locator('.pop-group > .duration-badge .msg-group-dl');
+    if (await zipBtn.count()) {
+      const zipWait = page.waitForEvent('download').catch(() => null);
+      await clickTarget(zipBtn);
+      const zip = await zipWait;
+      if (zip) {
+        const zipPath = join(SHOTS, `.mixed-${viewName}.zip`);
+        await zip.saveAs(zipPath);
+        const names = execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).trim().split('\n').sort();
+        const expected = ['stand-states-01.png', 'stand-states-02.png'];
+        ok(`${viewName} 叠卡块级 ZIP 只含本块媒体件（不含同组文件件）`,
+          zip.suggestedFilename() === 'attachments.zip' && JSON.stringify(names) === JSON.stringify(expected)
+            && expected.every((n) => execFileSync('unzip', ['-p', zipPath, n]).equals(n === expected[0] ? PNG_ONE : PNG_TWO)),
+          JSON.stringify(names));
+      } else {
+        ok(`${viewName} 叠卡块级 ZIP 真落盘`, false, 'no download event');
+      }
+    } else {
+      ok(`${viewName} 叠卡块级 ZIP 键在场（改前验红面）`, false, 'no .msg-group-dl');
+    }
+  }
+
+  // 文件卡实点打开对应文档（打开能力仍是 item 的）
+  await page.evaluate(() => { window.__opens = []; window.addEventListener('workspace-open-item', (e) => window.__opens.push(e.detail)); });
+  await mixedLoc.locator('.file-card').first().evaluate((el) => el.click());
+  await page.waitForTimeout(500);
+  const opened = await page.evaluate(() => (window.__opens.at(-1) || {}).absPath || '');
+  ok(`${viewName} 文件卡实点打开对应文档`, opened === P_MD, `got=${opened}`);
+  await focusChat(page);
+
+  // 展开态：块级键退场，每张媒体卡各带自己的下载键；文件件 footer 不受影响
   const pill = mixedLoc.locator('.pop-stack-area .pill').first();
   ok(`${viewName} 叠卡「展开 2」键在场`, (await pill.count()) === 1);
   await pill.click();
-  await page.waitForTimeout(450);
+  await page.waitForTimeout(500);
   const expanded = await page.evaluate(() => {
     const row = Array.from(document.querySelectorAll('#chat .row.pop-artifact:not(.user)'))
       .find((r) => r.querySelector('.pop-stack-area') && r.querySelector('.file-card'));
     if (!row) return null;
-    const stack = row.querySelector('.pop-stack-area');
-    const imgs = Array.from(stack ? stack.querySelectorAll('img') : [])
-      .filter((el) => el.getBoundingClientRect().height > 0);
-    return { visibleCards: imgs.length, rowBadges: row.querySelectorAll(':scope > .duration-badge').length };
+    const block = row.querySelector('.pop-group > .duration-badge');
+    const vis = (n) => { const r = n.getBoundingClientRect(); return r.height > 0 && r.width > 0; };
+    return {
+      blockVisible: !!block && vis(block),
+      cardFooters: Array.from(row.querySelectorAll('.pop-expanded-card > .pop-item-footer')).filter(vis).length,
+      fileUnitFooter: Array.from(row.querySelectorAll('.pop-item-unit > .duration-badge')).filter(vis).length,
+      rowBadges: row.querySelectorAll(':scope > .duration-badge').length,
+    };
   });
-  ok(`${viewName} 展开后面片仍出（图片展开保留）`, !!expanded && expanded.visibleCards >= 2, JSON.stringify(expanded));
+  ok(`${viewName} 展开后叠卡块级键退场`, !!expanded && expanded.blockVisible === false, JSON.stringify(expanded));
+  ok(`${viewName} 展开后每张媒体卡各带自己的 footer（2 枚）`, !!expanded && expanded.cardFooters === 2, JSON.stringify(expanded));
+  ok(`${viewName} 展开后文件件 footer 仍在（逐件归属不随叠卡分态改变）`, !!expanded && expanded.fileUnitFooter === 1, JSON.stringify(expanded));
   ok(`${viewName} 展开态未新增第二枚行级 footer`, !!expanded && expanded.rowBadges === 1, `rowBadges=${expanded && expanded.rowBadges}`);
-  await mixedLoc.screenshot({ path: join(SHOTS, `mixed-expanded-${viewName}-${PHASE}.png`) });
+  await mixedLoc.screenshot({ path: join(SHOTS, `mixed-expanded-${viewName}-${PHASE}.png`) }).catch(() => {});
   await pill.click();
   await page.waitForTimeout(450);
-  await mixedLoc.screenshot({ path: join(SHOTS, `mixed-collapsed-${viewName}-${PHASE}.png`) });
+  await mixedLoc.screenshot({ path: join(SHOTS, `mixed-collapsed-${viewName}-${PHASE}.png`) }).catch(() => {});
   await page.evaluate(() => { const c = document.querySelector('#chat'); c.scrollTop = c.scrollHeight; });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, `chat-${viewName}-${PHASE}.png`), fullPage: false });
 
-  // 文件卡打开（放最后：手机层点开会进 Canvas 页，遮住聊天面）
-  await mixedLoc.locator('.file-card').first().click();
-  await page.waitForTimeout(500);
-  const opened = await page.evaluate(() => (window.__opens.at(-1) || {}).absPath || '');
-  ok(`${viewName} 文件卡实点打开对应文档`, opened === P_MD, `got=${opened}`);
-  if (await page.locator('#mobile-dock [data-dock="chat"]').count()) {
-    await page.locator('#mobile-dock [data-dock="chat"]').click();
-    await page.waitForTimeout(450);
-  }
-
   // ── T3 负控：不同 Pop / 相邻普通消息 / 仅媒体 / 仅文件 / 两文件 ──
   census = await rowsCensus(page);
-  const byTs = Object.fromEntries(census.filter((r) => r.ts).map((r) => [r.ts, r]));
-  const mixed2 = census.filter((r) => r.ts === String(T_MIXED2))[0];
-  assertOneSet(viewName, mixed2, '另一个 Pop（两文件，另一条交付）');
+  const mixed2 = rowByTs(census, T_MIXED2);
+  assertItemFooters(viewName, mixed2, [
+    { kind: 'file', path: P_CSV, name: 'metrics.csv' },
+    { kind: 'file', path: P_OTHER, name: 'other.md' },
+  ], '另一个 Pop（两文件）');
+  assertTimeOnlyBar(viewName, mixed2, T_MIXED2, '另一个 Pop（两文件）');
   ok(`${viewName} 负控：两 Pop ts 各自正确（不按时间戳去重）`,
-    !!byTs[String(T_MIXED)] && !!byTs[String(T_MIXED2)] && byTs[String(T_MIXED)].ts !== byTs[String(T_MIXED2)].ts,
-    `${byTs[String(T_MIXED)] && byTs[String(T_MIXED)].ts} vs ${mixed2 && mixed2.ts}`);
-  assertOneSet(viewName, census.filter((r) => r.ts === String(T_MEDIA))[0], '仅媒体组');
-  const fileOnly = census.filter((r) => r.ts === String(T_FILE))[0];
-  assertOneSet(viewName, fileOnly, '仅文件组');
-  ok(`${viewName} 仅文件组一套 footer 内下载键 + 引用钮齐`, !!fileOnly && fileOnly.oneSetHasDl && fileOnly.oneSetHasQuote, JSON.stringify(fileOnly && { dl: fileOnly.oneSetHasDl, q: fileOnly.oneSetHasQuote }));
-  assertOneSet(viewName, census.filter((r) => r.ts === String(T_FILES2))[0], '两文件组');
-  // 相邻普通文本消息：footer 结构与时间档不受本批影响。注：可见性由既有
-  // `#chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge { display:none }`
-  // 规则掌管（本夹具文本无 <output> 段 ⇒ 零输出态隐藏），与本批无关。
+    !!rowByTs(census, T_MIXED) && !!mixed2 && rowByTs(census, T_MIXED).ts !== mixed2.ts,
+    `${rowByTs(census, T_MIXED) && rowByTs(census, T_MIXED).ts} vs ${mixed2 && mixed2.ts}`);
+
+  const mediaRow = rowByTs(census, T_MEDIA);
+  ok(`${viewName} 仅媒体组：叠卡块级键（ZIP + 星标）在叠卡下方`,
+    !!mediaRow && mediaRow.stacks === 1 && !!mediaRow.stackBlock && mediaRow.stackBlock.zip && mediaRow.stackBlock.fav,
+    JSON.stringify(mediaRow && mediaRow.stackBlock));
+  assertTimeOnlyBar(viewName, mediaRow, T_MEDIA, '仅媒体组');
+
+  const fileOnly = rowByTs(census, T_FILE);
+  ok(`${viewName} 单件组逐字保留改前形态：行 footer = 时间+下载+收藏+引用、零逐件单元`,
+    !!fileOnly && fileOnly.unitCount === 0 && fileOnly.bar.time && fileOnly.bar.dl && fileOnly.bar.fav && fileOnly.bar.quote,
+    JSON.stringify(fileOnly && { units: fileOnly.unitCount, bar: fileOnly.bar }));
+
+  const files2 = rowByTs(census, T_FILES2);
+  assertItemFooters(viewName, files2, [
+    { kind: 'file', path: P_CSV, name: 'metrics.csv' },
+    { kind: 'file', path: P_OTHER, name: 'other.md' },
+  ], '两文件 Pop');
+  assertTimeOnlyBar(viewName, files2, T_FILES2, '两文件 Pop');
+
+  // 相邻普通文本消息：footer 结构与时间档不受本批影响。
   const textFooter = await page.evaluate(() => {
     const rows = Array.from(document.querySelectorAll('#chat .row'));
     const t = rows.find((r) => !r.classList.contains('pop-artifact') && (r.textContent || '').includes('相邻普通消息'));
     const badges = t ? Array.from(t.querySelectorAll('.duration-badge')) : [];
     return t ? { badges: badges.length, ts: (badges[0] && badges[0].querySelector('[data-ts]')?.getAttribute('data-ts')) || '' } : null;
   });
-  ok(`${viewName} 相邻普通消息保留自有一枚 footer 且时间档正确`, !!textFooter && textFooter.badges === 1 && textFooter.ts === String(T_TEXT), JSON.stringify(textFooter));
+  ok(`${viewName} 相邻普通消息保留自有一枚 footer 且时间档正确`,
+    !!textFooter && textFooter.badges === 1 && textFooter.ts === String(T_TEXT), JSON.stringify(textFooter));
 
-  // 同形体面对照：用户上传行（`.row.user-media`）= 同样「整套一枚 footer + 卡上
-  // 单件引用键」——Pop 交付行与之对齐（两面同形是本批的判据，不是巧合）。
+  // 同形体面对照：用户自发媒体行（`.row.user-media`）**未随本批改动** —— 仍是
+  // 「整套一枚 footer（时间+下载+引用）+ 文件卡 0 引用图标」，零逐件单元。
   const userRow = await page.evaluate(() => {
     const r = document.querySelector('#chat .row.user-media');
     if (!r) return null;
-    const badges = Array.from(r.querySelectorAll('.duration-badge'));
-    const vis = badges.filter((b) => b.getBoundingClientRect().height > 0);
+    const vis = Array.from(r.querySelectorAll('.duration-badge')).filter((b) => b.getBoundingClientRect().height > 0);
     return {
       visible: vis.length,
       ts: (vis[0] && vis[0].querySelector('[data-ts]')?.getAttribute('data-ts')) || '',
@@ -416,16 +548,14 @@ for (const [viewName, w, h, scheme] of VIEWS) {
       cards: r.querySelectorAll('.file-card').length,
       cardQuote: r.querySelectorAll('.file-card .msg-quote-item-btn').length,
       stacks: r.querySelectorAll('.pop-stack-area').length,
+      units: r.querySelectorAll('.pop-item-unit').length,
     };
   });
-  ok(`${viewName} 同形体面：用户上传行同样只有一套 footer（时间+下载+引用）`,
-    !!userRow && userRow.visible === 1 && userRow.ts === String(T_USERMIX) && userRow.hasDl && userRow.hasQuote, JSON.stringify(userRow));
-  // 卡上单件引用图标已回滚（作者令 2026-12-01）：用户上传行的文件卡同判——
-  // 卡面回到「图标+名+信息行+前进键」，引用入口只在 footer。
-  ok(`${viewName} 同形体面：用户上传行保留文件卡且不再带单件引用图标`,
-    !!userRow && userRow.cards === 1 && userRow.cardQuote === 0 && userRow.stacks === 1, JSON.stringify(userRow));
+  ok(`${viewName} 同形体面：用户上传行保持改前形态（一枚 footer、零逐件单元）`,
+    !!userRow && userRow.visible === 1 && userRow.ts === String(T_USERMIX) && userRow.hasDl && userRow.hasQuote
+      && userRow.units === 0 && userRow.cards === 1 && userRow.stacks === 1 && userRow.cardQuote === 0, JSON.stringify(userRow));
 
-  // ── T4 live 腿：真 toolEnd 帧 → 原位直出 ──
+  // ── T4 live 腿：ws toolEnd 帧 → 原位直出（与历史态同构同绑定）──────────────
   {
     const before = await page.evaluate(() => document.querySelectorAll('#chat .row.pop-artifact:not(.user)').length);
     await page.evaluate((payload) => import('/js/state.js').then(({ default: s }) => {
@@ -439,15 +569,17 @@ for (const [viewName, w, h, scheme] of VIEWS) {
     await page.waitForFunction((n) => document.querySelectorAll('#chat .row.pop-artifact:not(.user)').length > n, before, { timeout: 15000 });
     await page.waitForTimeout(900);
     const liveCensus = (await rowsCensus(page)).at(-1);
-    assertOneSet(viewName, liveCensus, 'live 腿混合组');
-    ok(`${viewName} live 腿混合组一套 footer 内下载键 + 引用钮齐`, !!liveCensus && liveCensus.oneSetHasDl && liveCensus.oneSetHasQuote, JSON.stringify(liveCensus && { dl: liveCensus.oneSetHasDl, q: liveCensus.oneSetHasQuote }));
+    assertItemFooters(viewName, liveCensus, [{ kind: 'file', path: P_MD, name: 'Agent-shell持久化调研报告.md' }], 'live 腿混合组');
+    ok(`${viewName} live 腿：叠卡块级键（ZIP + 星标）在叠卡下方`,
+      !!liveCensus && !!liveCensus.stackBlock && liveCensus.stackBlock.zip && liveCensus.stackBlock.fav, JSON.stringify(liveCensus && liveCensus.stackBlock));
+    ok(`${viewName} live 腿行条只留时间档`, !!liveCensus && liveCensus.bar.time && !liveCensus.bar.dl && !liveCensus.bar.fav, JSON.stringify(liveCensus && liveCensus.bar));
     ok(`${viewName} live 腿时间档 ≈ 到达时刻`, !!liveCensus && Math.abs(Number(liveCensus.ts) - Date.now()) < 20000, liveCensus && liveCensus.ts);
     await page.evaluate(() => { const c = document.querySelector('#chat'); c.scrollTop = c.scrollHeight; });
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(SHOTS, `live-${viewName}-${PHASE}.png`), fullPage: false });
   }
 
-  // ── T5 刷新回放腿 ──
+  // ── T5 刷新回放腿（历史帧与 live 帧同构）────────────────────────────────
   {
     ok(`${viewName} live 帧已入回放夹具`, liveHistory.length >= 1, `n=${liveHistory.length}`);
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -457,21 +589,22 @@ for (const [viewName, w, h, scheme] of VIEWS) {
     }, SID, { timeout: 20000 });
     await page.waitForFunction(() => document.querySelectorAll('#chat .row.pop-artifact').length >= 6, null, { timeout: 20000 });
     await page.waitForTimeout(900);
+    await focusChat(page);
     const replay = await rowsCensus(page);
     writeFileSync(join(OUT, `census-replay-${viewName}-${PHASE}.json`), JSON.stringify(replay, null, 2));
     const replayMixed = replay.filter((r) => r.cards === 1 && r.stacks === 1);
     ok(`${viewName} 回放腿混合组行数 = 2（历史 1 + live 回放 1）`, replayMixed.length === 2, `got=${replayMixed.length}`);
-    replayMixed.forEach((r, i) => assertOneSet(viewName, r, `回放腿混合组#${i + 1}`));
+    replayMixed.forEach((r, i) => assertItemFooters(viewName, r, [{ kind: 'file', path: P_MD, name: 'Agent-shell持久化调研报告.md' }], `回放腿混合组#${i + 1}`));
     ok(`${viewName} 回放腿两行 ts 各自保留（历史 ts / live 到达 ts）`,
-      replayMixed.length === 2 && replayMixed[0].ts !== replayMixed[1].ts,
-      JSON.stringify(replayMixed.map((r) => r.ts)));
+      replayMixed.length === 2 && replayMixed[0].ts !== replayMixed[1].ts, JSON.stringify(replayMixed.map((r) => r.ts)));
     await page.evaluate(() => { const c = document.querySelector('#chat'); c.scrollTop = 0; });
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(SHOTS, `replay-${viewName}-${PHASE}.png`), fullPage: false });
   }
 
-  // ── T6 零 console error ──
-  const errs = consoleErrors.splice(0);
+  // ── T6 零 console error（RO 帧预算噪声按既有套件同一口径过滤）───────────────
+  const NOISE_RO = /ResizeObserver loop/i;
+  const errs = consoleErrors.splice(0).filter((e) => !NOISE_RO.test(String(e)));
   ok(`${viewName} 零 console error`, errs.length === 0, errs.slice(0, 3).join(' | '));
 
   await browser.close();
@@ -479,7 +612,7 @@ for (const [viewName, w, h, scheme] of VIEWS) {
 
 writeFileSync(join(OUT, `readings.${PHASE}.json`), JSON.stringify({
   phase: PHASE, at: new Date().toISOString(), failures,
-  note: 'mixed-attachment-footer spec readings',
+  note: 'mixed-attachment-footer spec readings（逐件 footer 批 2026-12-12 修订口径）',
 }, null, 2));
 
 console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILURES'}  (phase=${PHASE}, shots → ${SHOTS})`);

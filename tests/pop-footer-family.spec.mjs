@@ -257,7 +257,9 @@ async function boot(width, height, scheme, engine) {
       if (m.type === 'getConfig') sendConfig();
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'getHistory') {
-        ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: HISTORY(), hasMore: false, offset: 0 }));
+        // 回带 requestId（chat/historyPagination.matchHistoryResponse 的契约）——
+        // 不回带则历史帧被丢弃、行数恒 0（静默空跑）。
+        ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId, messages: HISTORY(), hasMore: false, offset: 0 }));
       } else if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
       else if (m.type === 'toolEnd') ws.send(raw); // T4 live 腿：客户端推帧 → mock 回显服务器帧（ws.js 服务器帧派发面）
     });
@@ -291,13 +293,33 @@ const census = (page) => page.evaluate(() => {
     popBadgeTs: rows.map((r) => r.querySelector('.duration-badge .duration-badge-time')?.getAttribute('data-ts') || ''),
     popDl: rows.map((r) => !!Array.from(r.querySelectorAll('.duration-badge')).find((b) => b.getBoundingClientRect().height > 0)?.querySelector('.msg-dl')),
     popQuote: rows.map((r) => !!Array.from(r.querySelectorAll('.duration-badge')).find((b) => b.getBoundingClientRect().height > 0)?.querySelector('.msg-quote-btn, .msg-quote-item-btn')),
-    // 一套 footer 判据（mixed-attachment-footer 批 2026-11-28）：一个 Pop 交付行
-    // 只有**一枚可见** footer 信息条——混合组/多文件组都不得逐件再生成同款工具栏；
-    // 卡上逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的图标，
-    // 这个样式需要回滚」——20b357f6b 的 `.fc-quote-btn` 撤下），逐件引用由行 footer
-    // 整组引用钮承载。
-    visibleFooters: rows.map((r) => Array.from(r.querySelectorAll('.duration-badge'))
+    // footer 判据（作者令 2026-12-12 21:48「一次 pop 多个文件，每个文件都应该有
+    // footer」逐件 footer 批——修订 mixed-attachment-footer 批 2026-11-28 的「整套
+    // 一枚」）：多件交付组 = 每件一枚自己的 footer（`.pop-item-unit` 内，不带时间档）
+    // + 行末信息条只留时间档；单件交付组 = 行信息条一枚全套（改前形态逐字保留）。
+    // 卡面本身仍不带图标（2026-12-01 回滚有效）：引用键在卡**下方**的该件 footer 里。
+    rowBars: rows.map((r) => Array.from(r.querySelectorAll(':scope > .duration-badge'))
       .filter((b) => b.getBoundingClientRect().height > 0).length),
+    // 行信息条**自身**的键（不含逐件 footer 里的键——census.popDl/popQuote 是「行内任一枚
+    // 可见徽章」，逐件 footer 也是徽章家族，故多件组必须另看行条本体）。
+    rowBarKeys: rows.map((r) => {
+      const bar = Array.from(r.querySelectorAll(':scope > .duration-badge'))
+        .find((b) => b.getBoundingClientRect().height > 0);
+      return { dl: !!bar?.querySelector('.msg-dl'), fav: !!bar?.querySelector('.msg-fav'), time: !!bar?.querySelector('.duration-badge-time') };
+    }),
+    unitFooters: rows.map((r) => Array.from(r.querySelectorAll('.pop-item-unit > .duration-badge.pop-item-footer'))
+      .filter((b) => b.getBoundingClientRect().height > 0).length),
+    units: rows.map((r) => Array.from(r.querySelectorAll('.pop-item-unit')).map((u) => u.dataset.nfItemPath || '')),
+    itemKeys: rows.map((r) => Array.from(r.querySelectorAll('.pop-item-unit')).map((u) => {
+      const f = u.querySelector(':scope > .duration-badge.pop-item-footer');
+      return {
+        path: u.dataset.nfItemPath || '',
+        dl: !!f?.querySelector('.msg-dl'),
+        fav: !!f?.querySelector('.msg-fav'),
+        quote: !!f?.querySelector('.msg-quote-item-btn'),
+        ts: !!f?.querySelector('.duration-badge-time'),
+      };
+    })),
     fileCards: rows.map((r) => Array.from(r.querySelectorAll('.file-card')).map((card) => ({
       quote: !!card.querySelector('.msg-quote-item-btn'),
       geometry: (() => {
@@ -308,6 +330,14 @@ const census = (page) => page.evaluate(() => {
     popMsgIds: rows.map((r) => r.dataset.msgId || ''),
   };
 });
+
+/** 手机层：把聊天页设为当前页（`#fm-conversations` 等浮层只在当前页时拦截指针——
+ *  指针交互前调用；桌面档空操作）。 */
+async function ensureChatPage(page, width) {
+  if (width >= 800) return;
+  await page.evaluate(() => import('/js/mobile/navController.js').then((m) => m.pushPage('chat'))).catch(() => {});
+  await page.waitForTimeout(250);
+}
 
 /** 主断言组：四行同框 + footer 家族齐整（时间档同源 + 下载键档位 + 引用钮）。 */
 async function assertFamily(page, tag) {
@@ -321,8 +351,15 @@ async function assertFamily(page, tag) {
   ok(`${tag} Pop 多件行时间档（重放腿 m.timestamp 三腿）`, c.popBadgeTs[0] === String(T.multiTs), `got ${c.popBadgeTs[0]}`);
   ok(`${tag} Pop 文件卡行时间档`, c.popBadgeTs[1] === String(T.popTs), `got ${c.popBadgeTs[1]}`);
   ok(`${tag} Pop 图片行时间档`, c.popBadgeTs[2] === String(T.imgTs), `got ${c.popBadgeTs[2]}`);
-  ok(`${tag} 多文件组 = 两张卡 + 整套一枚 footer（下载+引用）`, c.fileCards[0].length === 2 && c.visibleFooters[0] === 1 && c.popDl[0] === true && c.popQuote[0] === true, JSON.stringify({ cards: c.fileCards[0].length, footers: c.visibleFooters[0], dl: c.popDl[0], quote: c.popQuote[0] }));
-  ok(`${tag} 文档卡在视口宽度内且不再带单件引用图标（2026-12-01 作者令回滚）`, c.fileCards.slice(0, 2).flat().every((f) => f.geometry && !f.quote), JSON.stringify(c.fileCards.slice(0, 2)));
+  // 多件交付组：两件 → 两个逐件单元，各自 footer（下载+收藏+引用）+ 行条只留时间档。
+  ok(`${tag} 多文件组 = 两张卡 + 每卡各自 footer（下载+收藏+引用、各自标件）`,
+    c.fileCards[0].length === 2 && c.units[0].length === 2 && c.unitFooters[0] === 2
+    && c.itemKeys[0].every((k) => k.path && k.dl && k.fav && k.quote && !k.ts)
+    && c.rowBars[0] === 1 && c.rowBarKeys[0].dl === false && c.rowBarKeys[0].fav === false
+    && c.rowBarKeys[0].time === true && c.popQuote[0] === true,
+    JSON.stringify({ cards: c.fileCards[0].length, units: c.units[0], keys: c.itemKeys[0], rowBars: c.rowBars[0], bar: c.rowBarKeys[0], quote: c.popQuote[0] }));
+  ok(`${tag} 多文件组逐件单元路径唯一（两件不串项）`, new Set(c.units[0]).size === 2, JSON.stringify(c.units[0]));
+  ok(`${tag} 文档卡在视口宽度内且卡面不带图标（引用键在卡下该件 footer 里）`, c.fileCards.slice(0, 2).flat().every((f) => f.geometry && !f.quote), JSON.stringify(c.fileCards.slice(0, 2)));
   ok(`${tag} Pop 文件卡行下载键 + 引用钮`, c.popDl[1] === true && c.popQuote[1] === true, `dl=${c.popDl[1]} quote=${c.popQuote[1]}`);
   ok(`${tag} Pop 图片行下载键 + 引用钮`, c.popDl[2] === true && c.popQuote[2] === true, `dl=${c.popDl[2]} quote=${c.popQuote[2]}`);
   ok(`${tag} Pop 行 msgId 齐备（引用寻址锚）`, c.popMsgIds.every((id) => !!id));
@@ -377,50 +414,69 @@ for (const [engineName, engine] of ENGINES) {
     // T1 三类卡片同框 footer 家族。
     await assertFamily(page, tag);
     const mixed = page.locator('#chat .row.pop-artifact:not(.user)').filter({ has: page.locator('.pop-stack-area') });
-    const groupFooter = mixed.locator(':scope > .duration-badge');
-    ok(`${tag} 混合行折叠整组下载与引用`, await groupFooter.locator('.msg-group-dl').count() === 1 && await groupFooter.locator('.msg-quote-btn').count() === 1);
-    ok(`${tag} 混合行只有一套 footer（无逐件 footer 工具栏）`, await mixed.locator('.duration-badge:visible').count() === 1 && await mixed.locator('.pop-file-unit').count() === 0);
-    await groupFooter.locator('.msg-quote-btn').click();
+    // 行信息条（`:scope > .duration-badge`）= 只留时间档 + 行级引用（整条消息）；
+    // 块级动作条（ZIP + 星标）= 组内叠卡块下（合起态作用域 = 块内各件）。
+    const rowBar = mixed.locator(':scope > .duration-badge');
+    const blockKeys = mixed.locator('.pop-group > .duration-badge');
+    ok(`${tag} 混合行行条只留时间档（无整组下载/收藏）`,
+      await rowBar.locator('.duration-badge-time').count() === 1
+      && await rowBar.locator('.msg-dl').count() === 0 && await rowBar.locator('.msg-fav').count() === 0,
+      JSON.stringify({ time: await rowBar.locator('.duration-badge-time').count(), dl: await rowBar.locator('.msg-dl').count(), fav: await rowBar.locator('.msg-fav').count() }));
+    ok(`${tag} 混合行块级键（ZIP + 星标）挂叠卡块下`, await blockKeys.locator('.msg-group-dl').count() === 1 && await blockKeys.locator('.msg-fav').count() === 1);
+    ok(`${tag} 混合行文件件有自己的一枚 footer（下载+收藏+引用）`, await mixed.locator('.pop-item-unit[data-nf-item-path$="metrics.csv"] > .duration-badge.pop-item-footer').count() === 1);
+    // 行级引用 = 叠卡「当前张」口径（单张引用批既有语义，未动）：绝不串到别的件。
+    // DOM 直点：手机层 ZIP 下载后的 toast 栈会压住 13px 按钮，指针点击在层内被拦
+    // （`#fm-conversations` intercepts pointer events）——绑定正确性由引用的 payload
+    // 证明，不由命中测试证明（见逐件 footer 批口径）。
+    await rowBar.locator('.msg-quote-btn').evaluate((el) => el.click());
     const groupQuote = await page.evaluate(async () => (await import('/js/state.js')).default.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1)?.content?.attachments?.map((a) => a.name));
-    ok(`${tag} 折叠引用覆盖整行`, JSON.stringify(groupQuote) === JSON.stringify(['site-photo.png', 'second-photo.png', 'metrics.csv']), JSON.stringify(groupQuote));
+    ok(`${tag} 行条引用钮指向叠卡当前张（既有单张口径）`, JSON.stringify(groupQuote) === JSON.stringify(['site-photo.png']), JSON.stringify(groupQuote));
     await page.evaluate(async () => (await import('/js/msgQuote.js')).clearQuote());
     if (scheme === 'dark') {
-      const zipWait = page.waitForEvent('download');
-      await groupFooter.locator('.msg-group-dl').click();
+      const zipWait = page.waitForEvent('download', { timeout: 20000 });
+      // DOM 直点（同上：手机层浮层会拦指针命中，绑定性由落盘字节证明）。
+      await blockKeys.locator('.msg-group-dl').evaluate((el) => el.click());
       const zip = await zipWait;
       const zipPath = join(SHOTS, `.mixed-${engineName}.zip`);
       await zip.saveAs(zipPath);
       const bytes = readFileSync(zipPath);
-      ok(`${tag} 混合行 ZIP 含全部文件名和原始字节`, zip.suggestedFilename() === 'attachments.zip' && ['site-photo.png', 'second-photo.png', 'metrics.csv'].every((n) => bytes.includes(Buffer.from(n))) && bytes.includes(PNG) && bytes.includes(CSV_BYTES));
+      ok(`${tag} 混合行块级 ZIP 含块内全部媒体件文件名和原始字节`, zip.suggestedFilename() === 'attachments.zip' && ['site-photo.png', 'second-photo.png'].every((n) => bytes.includes(Buffer.from(n))) && bytes.includes(PNG));
       const names = execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).trim().split('\n').sort();
-      const expected = ['metrics.csv', 'second-photo.png', 'site-photo.png'];
+      const expected = ['second-photo.png', 'site-photo.png'];
       const zipExact = JSON.stringify(names) === JSON.stringify(expected) && expected.every((name) =>
-        execFileSync('unzip', ['-p', zipPath, name]).equals(name === 'metrics.csv' ? CSV_BYTES : PNG));
+        execFileSync('unzip', ['-p', zipPath, name]).equals(PNG));
       ok(`${tag} ZIP 逐条解包且每项字节与原件一致`, zipExact);
       await page.evaluate(() => { window.__fixtureOpens = []; window.addEventListener('workspace-open-item', (e) => window.__fixtureOpens.push(e.detail)); });
+      await ensureChatPage(page, width);
       await mixed.locator('.file-card').click();
       const opened = await page.evaluate(() => window.__fixtureOpens.at(-1)?.absPath);
       ok(`${tag} 文档实点打开对应 Canvas`, opened === PATH_CSV, String(opened));
       if (await page.locator('#mobile-dock [data-dock="chat"]').count()) await page.locator('#mobile-dock [data-dock="chat"]').click();
     }
+    await ensureChatPage(page, width);
     await mixed.locator('.pop-stack-area .pill').click();
     await page.waitForTimeout(500);
-    ok(`${tag} 展开隐藏整组 footer`, !(await groupFooter.isVisible()));
-    ok(`${tag} 展开后每张媒体卡各带自己的下载键（逐件动作在展开态）`, await mixed.locator('.pop-item-footer .msg-dl:visible').count() === 2);
-    ok(`${tag} 展开后文件卡仍在且保留单件引用键`, await mixed.locator('.file-card .msg-quote-item-btn').isVisible());
-    await mixed.locator('.file-card .msg-quote-item-btn').click();
+    ok(`${tag} 展开隐藏块级键（ZIP+星标）`, !(await blockKeys.first().isVisible()));
+    // 展开态：叠卡每张卡各自 footer（2 枚）+ 文件件自己那枚（1 枚）= 3 枚逐件下载键。
+    ok(`${tag} 展开后每件各带自己的下载键（2 张叠卡 + 1 个文件件）`,
+      await mixed.locator('.pop-expanded-card > .pop-item-footer .msg-dl:visible').count() === 2
+      && await mixed.locator('.pop-item-unit[data-nf-item-path$="metrics.csv"] > .pop-item-footer .msg-dl:visible').count() === 1);
+    const csvQuote = mixed.locator('.pop-item-unit[data-nf-item-path$="metrics.csv"] > .pop-item-footer .msg-quote-item-btn');
+    ok(`${tag} 展开后文件件保留自己那一枚引用键`, await csvQuote.isVisible());
+    await csvQuote.evaluate((el) => el.click());
     const fileQuote = await page.evaluate(async () => (await import('/js/state.js')).default.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1)?.content?.attachments?.map((a) => a.name));
     ok(`${tag} 文件卡引用仅本文件`, JSON.stringify(fileQuote) === JSON.stringify(['metrics.csv']), JSON.stringify(fileQuote));
     await page.evaluate(async () => (await import('/js/msgQuote.js')).clearQuote());
     if (scheme === 'dark') {
-      const fileWait = page.waitForEvent('download');
-      await mixed.locator('.pop-item-footer .msg-dl:visible').first().click();
+      const fileWait = page.waitForEvent('download', { timeout: 20000 });
+      await mixed.locator('.pop-item-unit[data-nf-item-path$="metrics.csv"] > .pop-item-footer .msg-dl').evaluate((el) => el.click());
       const file = await fileWait;
       const filePath = join(SHOTS, `.mixed-file-${engineName}`);
       await file.saveAs(filePath);
-      ok(`${tag} 展开态单卡下载仅本件`, file.suggestedFilename() === 'site-photo.png' && readFileSync(filePath).equals(PNG), file.suggestedFilename());
+      ok(`${tag} 逐件下载仅本件（文件件 = metrics.csv 原字节）`, file.suggestedFilename() === 'metrics.csv' && readFileSync(filePath).equals(CSV_BYTES), `${file.suggestedFilename()} ${readFileSync(filePath).length}B`);
     }
     await mixed.screenshot({ path: join(SHOTS, `mixed-expanded-${tag}.png`) });
+    await ensureChatPage(page, width);
     await mixed.locator('.pop-stack-area .pill').click();
     await page.waitForTimeout(500);
     await mixed.screenshot({ path: join(SHOTS, `mixed-collapsed-${tag}.png`) });
@@ -451,7 +507,7 @@ for (const [engineName, engine] of ENGINES) {
       // T3 引用真实断言：Pop 文件卡行 footer 引用钮 → chip → 发送 → 引用块 → 跳转。
       // 改前（PHASE=before）引用钮缺席 ⇒ 记 FAIL 即跳过整链（验红面，不悬挂）。
       const popMsgId = (await census(page)).popMsgIds[1];
-      const quoteBtn = page.locator(`#chat .row.pop-artifact[data-msg-id="${popMsgId}"] .file-card .msg-quote-item-btn`);
+      const quoteBtn = page.locator(`#chat .row.pop-artifact[data-msg-id="${popMsgId}"] > .duration-badge .msg-quote-btn`);
       if ((await quoteBtn.count()) === 0) {
         ok(`${tag} footer 引用钮在场（改前验红面）`, false, 'no .msg-quote-btn on Pop row');
       } else {
@@ -499,8 +555,8 @@ for (const [engineName, engine] of ENGINES) {
       await page.waitForFunction(() => {
         const rows = Array.from(document.querySelectorAll('#chat .row.pop-artifact:not(.user)'));
         const r = rows[rows.length - 1];
-        // live 腿行 = 整套一枚 footer（行级引用钮 .msg-quote-btn；mixed-attachment-footer
-        // 批 2026-11-28 起纯文件行不再逐件生成 .msg-quote-item-btn）——两种类名都算在场。
+        // live 腿行 = 单件交付 ⇒ 行信息条一枚全套（下载 + 行级引用 .msg-quote-btn）；
+        // 多件交付才逐件生成 .pop-item-unit footer（作者令 2026-12-12）——两种类名都算在场。
         return !!r && !!r.querySelector('.duration-badge .msg-quote-btn, .duration-badge .msg-quote-item-btn');
       }, null, { timeout: 5000 }).catch(() => {});
       const liveRow = await page.evaluate(() => {
