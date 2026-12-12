@@ -249,6 +249,10 @@ export async function createSession(browser, opts = {}) {
     const stub = stubKey ? stubs[stubKey] : null;
     if (stub) {
       const status = stub.status ?? 200;
+      // 非 JSON 桩（图片等原始体）：`raw` + `contentType` 直出，不经过 JSON.stringify。
+      if (stub.raw !== undefined) {
+        return route.fulfill({ status, contentType: stub.contentType ?? 'application/octet-stream', body: stub.raw });
+      }
       // 无 body 的桩 = 只回状态码（204 之类），别硬塞 JSON 空对象
       if (stub.body === undefined) return route.fulfill({ status, body: '' });
       return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(stub.body) });

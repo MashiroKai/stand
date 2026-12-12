@@ -90,22 +90,27 @@ private[gateway] object ProjectsRoutes:
           IO.blocking(ProjectOpenApps.detect(force)).flatMap(apps => Ok(ProjectOpenApps.appsJson(apps)))
         }
 
+      // 原生图标（作者令 2026-12-12）：只按已探测到的 appId 查表返回本机应用的真实图标。
+      // 路由不接收任何路径参数 ⇒ 不存在任意文件读取面；未探测到的 id 一律 404。
       case req @ GET -> Root / "project-open-apps" / id / "icon" =>
         withAuth(req) {
           IO.blocking(
             ProjectOpenApps
               .detect()
               .find(_.id == id)
-              .flatMap(ProjectOpenApps.iconPath)
-              .map(java.nio.file.Files.readAllBytes(_))
+              .flatMap(ProjectOpenApps.iconBytes)
           ).flatMap {
-
             case None => NotFound()
-            case Some(bytes) =>
+            case Some((bytes, contentType)) =>
               IO.pure(
                 Response[IO](
                   status = Status.Ok,
-                  headers = Headers(org.http4s.headers.`Content-Type`(MediaType.image.png)),
+                  headers = Headers(
+                    org.http4s.headers.`Content-Type`(
+                      if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+                    ),
+                    "Cache-Control" -> "private, max-age=300"
+                  ),
                   body = fs2.Stream.emits(bytes).covary[IO]
                 )
               )

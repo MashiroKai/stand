@@ -525,7 +525,7 @@ object NfOfficeRoutes:
           Json.obj(
             "id" := a.id,
             "label" := a.label,
-            "icon" := ProjectOpenApps.iconPath(a).map(_ => s"/api/office-open-apps/${a.id}/icon")
+            "icon" := a.icon.map(_ => s"/api/office-open-apps/${a.id}/icon")
           )
         }).map(apps => jsonResp(Status.Ok, Json.obj("ext" := ext, "apps" := apps)).putHeaders(CorsHeaders*))
 
@@ -534,15 +534,18 @@ object NfOfficeRoutes:
         IO.blocking(
           allExtApps
             .find(_.id == id)
-            .flatMap(ProjectOpenApps.iconPath)
-            .map(Files.readAllBytes)
+            .flatMap(ProjectOpenApps.iconBytes)
         ).flatMap {
           case None => NotFound()
-          case Some(bytes) =>
+          case Some((bytes, contentType)) =>
             IO.pure(
               Response[IO](
                 status = Status.Ok,
-                headers = Headers(`Content-Type`(MediaType.image.png)),
+                headers = Headers(
+                  `Content-Type`(
+                    if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+                  )
+                ),
                 body = fs2.Stream.emits(bytes).covary[IO]
               )
             )

@@ -2,15 +2,20 @@
 // project-open-detect.spec.mjs — 项目卡「打开方式」下拉：本机编辑器**自动检测 + 专属图标**（editor-auto-detect 批 2026-12-12；
 // 作者 2026-12-12 二审：去掉「重新检测」按钮、每个编辑器显示自己的图标）。
 //
-// 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」／「不需要重新检测的按钮，然后这些编辑器都应该显示它们自己的图标」。
-// 由此钉住的合同（改前是「内置 + 选择其他编辑器… + 手输可执行文件路径」）：
+// 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」／「不需要重新检测的按钮」／
+// 「为什么要自己绘制，我是说用它们的原图标。它们原生的图标」。给出钉住的合同（改前是「内置 + 选择其他编辑器… + 手输可执行文件路径」）：
 //   D1 下拉 = 「内置」+ 后端探测到的本机已安装编辑器（标签/顺序/路径提示全部来自 API）；无手动重检按钮，
 //      每次打开下拉静默重探（`?refresh=1`）
 //   D2 手输路径区**不存在**（输入框/提交钮/「选择其他编辑器…」行全退役）
-//   D3 点选探测项 → POST open-in-app 只带 {path, app:<id>}，偏好落 localStorage 并写回按钮（按钮沿用同一专属标志）
+//   D3 点选探测项 → POST open-in-app 只带 {path, app:<id>}，偏好落 localStorage 并写回按钮（按钮沿用同一张原生图标）
 //   D4 探测为空 → 单行空态说明（无按钮）；重开菜单即静默重探出结果
 //   D5 旧偏好 `custom`（手输路径年代）回落「内置」，不再向服务端要路径
-//   D6 每个编辑器渲染**各自专属标志**（互不相同），内置仍是文件夹，未登记 id 回落通用面
+//   D6 每行渲染后端按 appId 下发的**真实原生图标**（`<img src=/api/project-open-apps/<id>/icon>`，
+//      前端零手绘品牌 SVG）；提不到图标的行回落通用面；内置仍是文件夹
+//
+// 说明：图标字节由 JVM 侧从本机 exe/.app/.desktop 提取（Windows 走 PrivateExtractIcons，
+// 单测 ProjectOpenAppsSpec 的真机用例钉 64×64），本 spec 打桩在浏览器侧，故用可辨识的
+// SVG 色块代表「每个 appId 各自一份不同字节」。
 //
 // 零实例、零端口：静态资源来自仓内 web 树，API 走 createSession 打桩（与
 // tests/project-open-contract.test.mjs 同一装置）。
@@ -23,13 +28,33 @@ const EVIDENCE = 'D:/stand/stand/.stand/tmp/task-4659-fa8e1042/evidence';
 mkdirSync(EVIDENCE, { recursive: true });
 
 const DETECTED_APPS = [
-  { id: 'vscode', label: 'VS Code', kind: 'editor', path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe', source: 'install-dir', icon: null },
-  { id: 'cursor', label: 'Cursor', kind: 'editor', path: 'C:\\Users\\dev\\AppData\\Local\\Programs\\cursor\\Cursor.exe', source: 'install-dir', icon: null },
-  { id: 'jetbrains-idea', label: 'IntelliJ IDEA', kind: 'editor', path: 'C:\\Users\\dev\\AppData\\Local\\JetBrains\\Toolbox\\scripts\\idea.cmd', source: 'toolbox', icon: null },
-  { id: 'file-manager', label: 'File manager', kind: 'system', path: 'C:\\Windows\\explorer.exe', source: null, icon: null },
-  // 未登记的新编辑器：图标必须回落到通用面，绝不冒用别人家的标志。
+  { id: 'vscode', label: 'VS Code', kind: 'editor', path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe', source: 'install-dir', icon: '/api/project-open-apps/vscode/icon' },
+  { id: 'cursor', label: 'Cursor', kind: 'editor', path: 'C:\\Users\\dev\\AppData\\Local\\Programs\\cursor\\Cursor.exe', source: 'install-dir', icon: '/api/project-open-apps/cursor/icon' },
+  { id: 'jetbrains-idea', label: 'IntelliJ IDEA', kind: 'editor', path: 'C:\\Users\\dev\\AppData\\Local\\JetBrains\\Toolbox\\scripts\\idea.cmd', source: 'toolbox', icon: '/api/project-open-apps/jetbrains-idea/icon' },
+  { id: 'file-manager', label: 'File manager', kind: 'system', path: 'C:\\Windows\\explorer.exe', source: null, icon: '/api/project-open-apps/file-manager/icon' },
+  // 后端提不出原生图标（`icon` 为 null）⇒ 前端必须回落通用面，绝不冒用别人家的标志。
   { id: 'future-editor', label: 'Future Editor', kind: 'editor', path: 'C:\\Tools\\future-editor.exe', source: 'install-dir', icon: null },
+  // 有图标 URL 但服务端提不出字节（真机形态：WindowsApps 的 wt.exe 别名 exe 无图标资源
+  // ⇒ 端点 404）⇒ `<img>` onerror 必须降级为通用面，不留空槽。
+  { id: 'windows-alias', label: 'Windows Terminal', kind: 'system', path: 'C:\\Users\\dev\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe', source: 'path', icon: '/api/project-open-apps/windows-alias/icon' },
 ];
+
+/** 图标端点桩：后端真实出的是 PNG（Windows 提取）/SVG（linux 主题）；这里用可辨识的
+ *  矢量色块代表「每个 appId 各自一份不同字节」，因为本 spec 打桩在浏览器侧，不跑 JVM。 */
+const iconStub = (color) => ({
+  raw: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${color}"/><circle cx="32" cy="32" r="12" fill="#fff" opacity=".85"/></svg>`,
+  contentType: 'image/svg+xml',
+});
+const ICON_STUBS = {
+  '/api/project-open-apps/vscode/icon': iconStub('#0E7CCA'),
+  '/api/project-open-apps/cursor/icon': iconStub('#4B5563'),
+  '/api/project-open-apps/jetbrains-idea/icon': iconStub('#E4553F'),
+  '/api/project-open-apps/file-manager/icon': iconStub('#F5B301'),
+  // 真机同形：别名 exe 无图标资源 ⇒ 端点 404，前端必须走 onerror 降级。
+  '/api/project-open-apps/windows-alias/icon': { status: 404, body: { error: 'icon unavailable' } },
+};
+/** 有 URL 但取不到字节的 appId（只验证降级路径）。 */
+const ICONLESS_IDS = new Set(['windows-alias']);
 
 let checks = 0;
 let failures = 0;
@@ -53,12 +78,14 @@ async function session({ theme = 'light', apps = DETECTED_APPS, storedPref = nul
       '/api/projects': { body: { projects: [{ name: 'Example', workspace: '/example/workspace', description: 'Project workspace' }] } },
       '/api/project-open-apps': appsStub,
       '/api/projects/Example/open-in-app': { body: { opened: true } },
+      ...ICON_STUBS,
     },
   });
   const requests = [];
   s.page.on('request', (req) => {
     const url = req.url();
-    if (url.includes('/api/project-open-apps')) requests.push({ url, method: req.method() });
+    // 只记列表端点调用：`/api/project-open-apps/<id>/icon` 是图标字节请求，不算「重探」。
+    if (url.includes('/api/project-open-apps') && !url.includes('/icon')) requests.push({ url, method: req.method() });
     if (url.includes('/open-in-app')) requests.push({ url, method: req.method(), body: req.postData() });
   });
   if (storedPref) {
@@ -97,12 +124,15 @@ try {
     check(`[${theme}] D1 下拉无「重新检测」按钮`, await page.locator('.project-open-menu [data-rescan-open-apps]').count() === 0 && (await page.locator('.project-open-menu').innerText()).includes('重新检测') === false);
     check(`[${theme}] D1 打开下拉即静默重探（refresh=1）`, s.requests.filter((r) => r.url.includes('/api/project-open-apps')).length === 1 && s.requests[0].url.includes('refresh=1'), JSON.stringify(s.requests.map((r) => r.url)));
 
-    // D6：每个编辑器渲染自己的专属图标（不再是统一的 `</>`），内置仍是文件夹。
+    // D6：每行渲染后端从**本机应用本体**提取的原生图标（作者令 2026-12-12：
+    // 「为什么要自己绘制，我是说用它们的原图标」）。前端不再手绘任何品牌图形。
     const iconReport = await page.evaluate((apps) => {
+      const rowOf = (id) => document.querySelector(`.project-open-menu [data-app-id="${id}"]`);
       const iconOf = (id) => {
-        const row = document.querySelector(`.project-open-menu [data-app-id="${id}"]`);
+        const row = rowOf(id);
+        const img = row && row.querySelector('.project-open-app-icon img');
         const svg = row && row.querySelector('[data-editor-icon]');
-        return svg ? { kind: svg.getAttribute('data-editor-icon'), html: svg.outerHTML } : null;
+        return { src: img?.getAttribute('src') || null, svg: svg?.getAttribute('data-editor-icon') || null };
       };
       const builtin = document.querySelector('.project-open-menu [data-app-id="builtin"] [data-editor-icon]');
       return {
@@ -110,14 +140,33 @@ try {
         builtin: builtin ? builtin.getAttribute('data-editor-icon') : null,
       };
     }, DETECTED_APPS);
-    check(`[${theme}] D6 内置仍是文件夹图标`, iconReport.builtin === 'folder', JSON.stringify(iconReport.builtin));
-    const editorApps = DETECTED_APPS.filter((a) => a.kind === 'editor' && a.id !== 'future-editor');
-    const wrongIcons = editorApps.filter((a) => iconReport.perApp[a.id]?.kind !== a.id);
-    check(`[${theme}] D6 各编辑器渲染各自专属图标（${editorApps.map((a) => a.id).join('/')}）`, wrongIcons.length === 0, JSON.stringify(wrongIcons));
-    const editorHtml = editorApps.map((a) => iconReport.perApp[a.id].html);
-    check(`[${theme}] D6 编辑器图标互不相同（不再是统一代码图标）`, new Set(editorHtml).size === editorHtml.length, `unique=${new Set(editorHtml).size}/${editorHtml.length}`);
-    check(`[${theme}] D6 未知编辑器回落到通用图标`, iconReport.perApp['future-editor']?.kind === 'generic', JSON.stringify(iconReport.perApp['future-editor']?.kind));
-    check(`[${theme}] D6 编辑器图标不等于内置/系统入口的图标`, !editorHtml.includes(iconReport.perApp['file-manager'].html), 'editor icon collapsed to folder glyph');
+    check(`[${theme}] D6 内置仍是文件夹图标（通用面，非品牌）`, iconReport.builtin === 'folder', JSON.stringify(iconReport.builtin));
+    const withIcon = DETECTED_APPS.filter((a) => a.icon && !ICONLESS_IDS.has(a.id));
+    const wrongIcons = withIcon.filter((a) => iconReport.perApp[a.id]?.src !== a.icon);
+    check(
+      `[${theme}] D6 有原生图标的行渲染 <img src=/api/project-open-apps/<id>/icon>（${withIcon.map((a) => a.id).join('/')}）`,
+      wrongIcons.length === 0,
+      JSON.stringify(wrongIcons.map((a) => [a.id, iconReport.perApp[a.id]]))
+    );
+    const srcs = withIcon.map((a) => iconReport.perApp[a.id].src);
+    check(`[${theme}] D6 每个应用的图标各自独立（src 互不相同）`, new Set(srcs).size === srcs.length, JSON.stringify(srcs));
+    const noBrandSvg = withIcon.filter((a) => iconReport.perApp[a.id]?.svg !== null);
+    check(
+      `[${theme}] D6 有原生图标的行不再渲染任何手绘 SVG`,
+      noBrandSvg.length === 0,
+      JSON.stringify(noBrandSvg.map((a) => [a.id, iconReport.perApp[a.id].svg]))
+    );
+    check(
+      `[${theme}] D6 提不到原生图标的行回落通用图标`,
+      iconReport.perApp['future-editor']?.src === null && iconReport.perApp['future-editor']?.svg === 'generic',
+      JSON.stringify(iconReport.perApp['future-editor'])
+    );
+    // 图标 404（真机 wt.exe 别名 exe 形态）⇒ onerror 降级，不许留空槽。
+    check(
+      `[${theme}] D6 图标请求失败的行降级为通用图标（不留空槽）`,
+      !iconReport.perApp['windows-alias']?.src && iconReport.perApp['windows-alias']?.svg === 'generic',
+      JSON.stringify(iconReport.perApp['windows-alias'])
+    );
 
     // D2：手输路径整区退役（输入框 / 提交钮 / 「选择其他编辑器…」行都不许回来）
     check(`[${theme}] D2 无手输路径输入框`, await page.locator('.project-custom-editor-input').count() === 0);
@@ -149,13 +198,21 @@ try {
     await openMenu(page);
     check(`[${theme}] D3 重开下拉时探测项为已选态`, await page.locator('.project-open-menu [data-app-id="vscode"]').getAttribute('aria-checked') === 'true');
     await page.keyboard.press('Escape');
-    // 已选编辑器在卡片按钮上显示同一个专属标志（不是通用代码图标）。
+    // 已选编辑器在卡片按钮上显示同一张原生图标（不是通用代码图标、不是手绘 SVG）。
     const chosenIcon = await page.evaluate(() => {
       const split = document.querySelector('.project-card .project-open-split');
-      const svg = split?.querySelector('.project-open-primary-icon [data-editor-icon]');
-      return { kind: svg?.getAttribute('data-editor-icon') || null, label: split?.querySelector('.project-open-primary-label')?.textContent?.trim() || '' };
+      const img = split?.querySelector('.project-open-primary-icon img');
+      return {
+        src: img?.getAttribute('src') || null,
+        svg: split?.querySelector('.project-open-primary-icon [data-editor-icon]')?.getAttribute('data-editor-icon') || null,
+        label: split?.querySelector('.project-open-primary-label')?.textContent?.trim() || '',
+      };
     });
-    check(`[${theme}] D3 已选编辑器在按钮上沿用同一专属图标`, chosenIcon.kind === 'vscode' && chosenIcon.label === 'VS Code', JSON.stringify(chosenIcon));
+    check(
+      `[${theme}] D3 已选编辑器在按钮上沿用同一原生图标`,
+      chosenIcon.src === '/api/project-open-apps/vscode/icon' && chosenIcon.svg === null && chosenIcon.label === 'VS Code',
+      JSON.stringify(chosenIcon)
+    );
     const headerClip = await page.evaluate(() => {
       const r = document.querySelector('.project-card').getBoundingClientRect();
       return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(Math.min(r.height, 130)) };

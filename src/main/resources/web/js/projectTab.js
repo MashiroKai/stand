@@ -1335,18 +1335,8 @@ function saveSelectedProjectApp(sel) {
 const initialOpenApp = loadSelectedProjectApp();
 let selectedProjectApp = initialOpenApp.id;
 let selectedProjectLabel = initialOpenApp.label;
+// 已选项的原生图标 URL（后端按 appId 下发；空串 = 没有可提取的原生图标 ⇒ 通用回落）。
 let selectedProjectIcon = '';
-const projectIconCache = new Map();
-
-async function projectAppIcon(app) {
-  if (!app.icon) return '';
-  if (!projectIconCache.has(app.icon)) {
-    projectIconCache.set(app.icon, fetch(app.icon, { headers: authHeaders() })
-      .then(response => response.ok ? response.blob() : Promise.reject())
-      .then(blob => URL.createObjectURL(blob)).catch(() => ''));
-  }
-  return projectIconCache.get(app.icon);
-}
 
 function updateProjectOpenSplit(split) {
   if (!split) return;
@@ -1362,14 +1352,14 @@ function updateProjectOpenSplit(split) {
   primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
   if (!iconSlot) return;
   iconSlot.innerHTML = '';
-  // 图标单源（作者令 2026-12-12）：真实应用图标（后端 URL）优先，其余走 `openAppIcons.js`
-  // 的专属标志 —— 已选编辑器与下拉里那一条必须是同一个标志。
+  // 图标单源（作者令 2026-12-12）：渲染后端从本机已安装应用本体提取的**真实原生图标**；
+  // 已选编辑器与下拉里那一条必须是同一张图。取不到就回落通用图标（不手绘任何品牌图形）。
   if (selectedProjectIcon) {
     const image = document.createElement('img');
     image.className = 'project-open-current-icon';
     image.alt = '';
     image.src = selectedProjectIcon;
-    image.onerror = () => image.remove();
+    image.onerror = () => { iconSlot.innerHTML = openAppIconSvg(selectedProjectApp); };
     iconSlot.append(image);
   } else {
     iconSlot.innerHTML = openAppIconSvg(selectedProjectApp);
@@ -1413,9 +1403,9 @@ async function fetchInstalledOpenApps() {
   }
 }
 
-/** 下拉行（首列专属图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。
- *  图标单源 = `openAppIcons.js`（作者令 2026-12-12：每个编辑器显示自己的图标）；后端
- *  给出真实应用图标 URL（mac .icns 转 png）时优先渲染它。 */
+/** 下拉行（首列原生图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。
+ *  图标单源 = 后端按 appId 下发的**本机应用真实图标**（作者令 2026-12-12：用它们的原图标）；
+ *  只有提取不到时 `openAppIcons.js` 才给通用回落。 */
 function buildProjectOpenAppItem(app, isChecked, name, path) {
   const item = document.createElement('button');
   item.type = 'button';
@@ -1427,8 +1417,13 @@ function buildProjectOpenAppItem(app, isChecked, name, path) {
   item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
   const iconSlot = item.firstElementChild;
   if (app.iconUrl) {
-    const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
-    image.onerror = () => image.remove(); iconSlot.append(image);
+    const image = document.createElement('img');
+    image.src = app.iconUrl;
+    image.alt = '';
+    image.decoding = 'async';
+    // 加载失败 ⇒ 降级为通用回落图标（不留空槽）。
+    image.onerror = () => { iconSlot.innerHTML = openAppIconSvg(app.id); };
+    iconSlot.append(image);
   } else {
     iconSlot.innerHTML = openAppIconSvg(app.id);
   }
@@ -1453,7 +1448,14 @@ async function showProjectOpenMenu(caretBtn, name) {
   const path = caretBtn.getAttribute('data-open-menu') || '';
   if (!path) return;
   const detected = await fetchInstalledOpenApps();
-  await Promise.all(detected.apps.map(async app => { app.iconUrl = await projectAppIcon(app); }));
+  // 图标直连（同源会话 cookie；与 `/api/bots/<id>/avatar` 同一条通路）：后端只按 appId 出图。
+  detected.apps.forEach(app => { app.iconUrl = app.icon || ''; });
+  // 已选项的原生图标：把持久化的选择与本次探测结果对齐，触发钮与下拉里那一条渲染同一张图。
+  const current = detected.apps.find(app => app.id === selectedProjectApp);
+  if (current && current.iconUrl && current.iconUrl !== selectedProjectIcon) {
+    selectedProjectIcon = current.iconUrl;
+    updateAllProjectOpenSplits();
+  }
   const menu = document.createElement('div');
   menu.className = 'project-open-menu';
   menu.setAttribute('role', 'menu');

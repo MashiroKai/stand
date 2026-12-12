@@ -294,8 +294,8 @@ try {
           id: b.dataset.appId,
           kind: b.dataset.appKind,
           label: b.textContent.trim(),
-          icon: b.querySelector('[data-editor-icon]')?.getAttribute('data-editor-icon') || null,
-          iconHtml: b.querySelector('[data-editor-icon]')?.outerHTML || '',
+          iconSrc: b.querySelector('.project-open-app-icon img')?.getAttribute('src') || null,
+          iconSvg: b.querySelector('[data-editor-icon]')?.getAttribute('data-editor-icon') || null,
         })),
     };
   });
@@ -303,11 +303,37 @@ try {
   // 作者 2026-12-12 二审：去掉手动「重新检测」按钮（打开下拉即静默重探）。
   assert('下拉无「重新检测」按钮', !menuShape.hasRescan && !menuShape.menuText.includes('重新检测'), menuShape.menuText.replace(/\s+/g, ' ').slice(0, 120));
   assert('本机检测结果为空时给空态说明，否则列出探测项', menuShape.hasEmpty ? menuShape.detected.length === 0 : menuShape.detected.length > 0, JSON.stringify(menuShape.detected));
-  // 作者 2026-12-12 二审：每个编辑器显示自己的图标（内置仍是文件夹）。
+  // 作者 2026-12-12 三审：「为什么要自己绘制，我是说用它们的原图标。它们原生的图标」。
+  // 真后端 + 真机探测：有原生图标的行必须是 `<img src=/api/project-open-apps/<id>/icon>`
+  // （字节由 JVM 从本机 exe/.app/.desktop 提取），提不到的行回落通用面；前端零手绘品牌 SVG。
   const editorRows = menuShape.detected.filter((d) => d.kind === 'editor');
+  const nativeRows = menuShape.detected.filter((d) => d.iconSrc);
   assert('内置打开方式仍是文件夹图标', menuShape.builtinIcon === 'folder', String(menuShape.builtinIcon));
-  assert('探测到的编辑器各有专属图标（不是统一代码图标）', editorRows.length === 0 || editorRows.every((d) => d.icon === d.id), JSON.stringify(editorRows.map((d) => ({ id: d.id, icon: d.icon }))));
-  assert('编辑器图标互不相同', new Set(editorRows.map((d) => d.iconHtml)).size === editorRows.length, JSON.stringify(editorRows.map((d) => d.icon)));
+  assert(
+    '有原生图标的行渲染 <img src=/api/project-open-apps/<id>/icon>',
+    nativeRows.length > 0 && nativeRows.every((d) => d.iconSrc === `/api/project-open-apps/${d.id}/icon`),
+    JSON.stringify(nativeRows.map((d) => ({ id: d.id, iconSrc: d.iconSrc })))
+  );
+  assert(
+    '有原生图标的行不再渲染任何手绘 SVG',
+    nativeRows.every((d) => d.iconSvg === null),
+    JSON.stringify(nativeRows.map((d) => ({ id: d.id, iconSvg: d.iconSvg })))
+  );
+  assert(
+    '每个应用的原生图标各自独立',
+    new Set(nativeRows.map((d) => d.iconSrc)).size === nativeRows.length,
+    JSON.stringify(nativeRows.map((d) => d.iconSrc))
+  );
+  assert(
+    '提不到原生图标的行回落通用面（不留空槽）',
+    menuShape.detected.filter((d) => !d.iconSrc).every((d) => d.iconSvg !== null),
+    JSON.stringify(menuShape.detected.filter((d) => !d.iconSrc))
+  );
+  assert(
+    '本机实装的编辑器提取到了真实原生图标',
+    editorRows.length === 0 || editorRows.some((d) => d.iconSrc),
+    JSON.stringify(editorRows.map((d) => ({ id: d.id, iconSrc: d.iconSrc, iconSvg: d.iconSvg })))
+  );
 
   // 实拍：真后端 + 真机探测结果的「打开方式」下拉（editor-auto-detect 批 2026-12-12 交付证据）
   const menuClip = await page.evaluate(() => {
