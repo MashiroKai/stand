@@ -54,9 +54,8 @@ export function isPopupMenuOpen() { return !!menuEl; }
  * Show a popup menu at (x, y).
  * @param {number} x clientX
  * @param {number} y clientY
- * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, chevron?: boolean, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, onClick?: () => void}>} items
- *   `chevron` = 行右槽只放一枚右向箭头（可点暗示；文案零占用），`ariaLabel` =
- *   该行的**无障碍名**（视觉文字被删/被省略时唯一的语义来源，不与可见文案争夺角色）。
+ * @param {Array<{label?: string, divider?: boolean, header?: boolean, danger?: boolean, checked?: boolean, disabled?: boolean, badge?: string, meta?: string, ariaLabel?: string, online?: boolean | null, data?: Record<string, string>, onClick?: () => void}>} items
+ *   `ariaLabel` = 该行的**无障碍名**（可见文案被删时唯一的语义来源，不与可见文案争夺角色）。
  * @param {{ onClose?: () => void }} [opts] `onClose` = 任意关闭路径（点外 / Esc /
  *   选项点击 / resize / blur）都会调一次；用于把触发元素的 `aria-expanded` 收回 false。
  */
@@ -100,7 +99,7 @@ export function showPopupMenu(x, y, items, opts = {}) {
         if (v !== undefined && v !== null) btn.dataset[k] = String(v);
       }
     }
-    const hasRichMeta = typeof item.online === 'boolean' || item.online === null || item.badge || item.meta || item.chevron;
+    const hasRichMeta = typeof item.online === 'boolean' || item.online === null || item.badge || item.meta;
     if (hasRichMeta) {
       btn.classList.add('fm-context-menu-item--rich');
       if (item.checked) {
@@ -131,16 +130,6 @@ export function showPopupMenu(x, y, items, opts = {}) {
         metaEl.className = 'fm-menu-meta';
         metaEl.textContent = item.meta;
         row.appendChild(metaEl);
-      }
-      // 可点暗示（作者 2026-12-12 裁定一）：可切换行右槽只留一枚右向箭头——
-      // 可见的「切换」二字退役后，行的可点性由箭头 + 悬停/按压态承担；箭头对
-      // 读屏无声（aria-hidden），语义由该行 aria-label 承担。
-      if (item.chevron) {
-        const chev = document.createElement('span');
-        chev.className = 'fm-menu-chev';
-        chev.setAttribute('aria-hidden', 'true');
-        chev.textContent = '\u203A';
-        row.appendChild(chev);
       }
       btn.appendChild(row);
     } else if (item.checked) {

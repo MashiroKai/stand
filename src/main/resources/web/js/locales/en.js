@@ -4084,27 +4084,19 @@ export default {
   'schedCard.errEngine': 'Engine rejected: {detail}',
   'schedCard.errGeneric': 'Write failed — change not saved',
   // ── profile-multidevice batch (single-page profile / read-only identity / device list) ──
-  // Device-switch batch (author ruling 2026-12-12): switchable rows no longer carry a
-  // visible "Switch" label (`›` chevron + whole-row click carry the affordance), so
-  // `profile.deviceSwitch` retires; `deviceSection` / `deviceSignOut*` lost their last
-  // call sites when the entries moved to the avatar menu and the workbench.
+  // Device-switch batch (author rulings 2026-12-12 ①/②/④): switchable rows carry neither a
+  // visible "Switch" label nor a `›` chevron (row hover/press highlight carries the affordance),
+  // and offline/unknown peers are not rendered at all, so the read-only list retires outright.
+  // Keys left without a call site retire with it: `deviceSwitch`, `deviceSection` /
+  // `deviceSignOut*`, `deviceUnavailable` / `deviceOffline` (offline rows are gone),
+  // `deviceLastSeen` / `deviceSeen*` (the "last active" column goes with the list).
   'profile.deviceConsole': 'Switch device console',
   'profile.deviceCurrent': 'This device',
   'profile.deviceSwitchTo': 'Switch to {name}',
-  'profile.deviceUnavailable': 'Unavailable',
   'settings.profileAccountSection': 'Account',
   'settings.profileMemorySection': 'Profile & Memory',
   'profile.deviceOnline': 'Online',
-  'profile.deviceOffline': 'Offline',
-  'profile.deviceLastSeen': 'Last active {when}',
-  'profile.deviceSeenNow': 'just now',
-  'profile.deviceSeenMinutes': '{n} min ago',
-  'profile.deviceSeenHours': '{n} h ago',
-  'profile.deviceSeenDays': '{n} d ago',
   'profile.deviceNone': 'The account service returned no device list.',
-  'profile.deviceSignOutQueued': 'Sign-out request sent to that device; whether it takes effect is decided by that device own session.',
-  'profile.deviceSignOutFailed': 'The sign-out request was not delivered; that device session is unchanged.',
-  'profile.deviceSignOutRemoteUnsupported': 'That device keeps its own credential locally, so this device cannot sign it out - sign out on that device itself.',
   'profile.githubUnavailable': 'The account service returned no GitHub username (that reading comes from the GitHub account sent at sign-in).',
   // `profile.signedIn` removed with the me-page name block: identity readings live in one place only.
 

@@ -592,10 +592,11 @@ private[gateway] object NeblinkRoutes:
           AuthRoutes.performLocalLogout(ms) *> Ok(ApiJson.ok)
         }
 
-      // 设备域退出（profile-multidevice 批）：个人资料页设备清单里「逐设备独立退出」
-      // 的**唯一**后端面。前端 profileDevices.js 对**除本机外**的每一行按该行自己的
-      // `deviceId` 调本端点（本机行走上面那条既有登出链 —— 它额外承担 provider RP
-      // 登出，见 openEndSessionHandoff 的注记）。
+      // 设备域退出（profile-multidevice 批）：按设备撤销该设备会话的**唯一**后端面，
+      // 按调用方给出的 `deviceId` 定向撤销（本机行走上面那条既有登出链 —— 它额外承担
+      // provider RP 登出，见 openEndSessionHandoff 的注记）。
+      // 注：原先唯一前端消费者 = 个人主页只读设备清单，该面已随设备切换器打磨批
+      // （2026-12-12 作者裁定①）退役；本端点保留为设备域撤销的公共面。
       //
       // 判据（授权 + 隔离，本批红线）：
       //   · 授权 = `withNeblink`（与 /neblink/logout 同一凭据门）—— 控制台未带令牌

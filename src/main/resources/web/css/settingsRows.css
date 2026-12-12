@@ -891,132 +891,13 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   }
 }
 
-/* ── 设备清单行（profile-multidevice 批）──────────────────────────────────
-   共享标记：桌面个人资料面（#settings-profile-overlay）与手机个人资料页
-   （mobile/meFace.js）逐字同一份 `.pd-*` 结构，避免两套列表在两条 CSS 里漂移。
-   材质/颜色全部消费既有 token（零裸色值、零新灰底 —— 行分隔线走
-   --color-frame-border-light，与 .sp-field 同一条）。 */
-/* 「切换账号」（2026-11-26 18:20 作者令）：个人资料面里的一枚全宽次操作键 ——
-   与 .pd-device-row 同横距（--mpad-x/--ds-space-4），材质走既有 glass-control 次档，
-   零新色值/零新 token。它是**动作**不是字段行，故不进 .sp-fields。 */
-.sp-switch-account {
-  display: block;
-  width: calc(100% - var(--ds-space-4) * 2);
-  margin: var(--ds-space-3) var(--ds-space-4);
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border-radius: var(--ds-radius-input);
-  font-size: var(--ds-fs-body);
-  text-align: center;
-}
-.pd-section-label {
-  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-1);
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted);
-}
-.pd-devices { display: flex; flex-direction: column; min-width: 0; }
-.pd-device-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-height: 44px;
-  padding: var(--ds-space-2) var(--ds-space-1);
-  border-top: 1px solid var(--color-frame-border-light);
-  border-radius: var(--ds-radius-sm, 6px);
-  min-width: 0;
-  transition: background-color 0.14s ease;
-}
-.pd-device-row:first-child { border-top: none; }
-.pd-device-row.is-current {
-  cursor: default;
-}
-.pd-device-row.is-current .pd-device-badge {
-  color: var(--color-text);
-  border-color: var(--color-text-muted);
-  font-weight: 500;
-}
-.pd-device-row.is-switchable {
-  cursor: pointer;
-}
-.pd-device-row.is-switchable:hover,
-.pd-device-row.is-switchable:active {
-  background: var(--color-hover, rgba(127, 127, 127, 0.08));
-}
-.pd-device-row.is-switchable:focus-visible {
-  outline: 1.5px solid var(--color-text-muted);
-  outline-offset: -1.5px;
-}
-.pd-device-row.is-offline,
-.pd-device-row.is-unavailable {
-  opacity: 0.52;
-  cursor: not-allowed;
-}
-.pd-device-action {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.pd-device-action[hidden] { display: none; }
-.pd-device-action svg { display: block; }
-.pd-device-row.is-switchable:hover .pd-device-action {
-  color: var(--color-text);
-}
-.pd-device-action.is-disabled {
-  color: var(--color-text-muted);
-}
-.pd-device-icon {
-  flex: none;
-  display: flex;
-  align-items: center;
-  color: var(--color-text-muted);
-}
-.pd-device-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.pd-device-name {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  min-width: 0;
-  font-size: var(--ds-fs-body);
-  color: var(--color-text);
-}
-.pd-device-name-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 本机标记：纯文字 + 既有边框色描边（零新色、零灰底）。 */
-.pd-device-badge {
-  flex: none;
-  padding: 0 var(--ds-space-1);
-  border: 1px solid var(--color-frame-input-border);
-  border-radius: var(--ds-radius-chip);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-}
-.pd-device-meta {
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pd-device-signout { flex: none; }
-.pd-device-notice,
-.pd-device-empty {
-  margin: 0;
-  padding: var(--ds-space-2) 0;
-  font-size: var(--ds-fs-hint);
-  color: var(--color-text-muted);
-}
+/* ── 设备清单行（profile-multidevice 批）—— 2026-12-12 整族退役 ────────────
+   本节原有 `.pd-*` 共享标记（桌面个人资料面 + 手机个人资料页共用一份只读清单）
+   与 `.sp-switch-account`（2026-11-26 的「切换账号」全宽次操作键）。两处的入口都
+   先退役：个人资料面的设备清单在入口迁移批（e0266201e）撤挂载，切换账号键在登录
+   架构批（2026-12-02）撤 UI ⇒ 标记与样式零命中。作者 2026-12-12 16:25 裁定①
+   「只读清单退役删除」，本块随之整族清除（清单渲染实现见 js/deviceSwitch.js 的
+   读数与切换本体，渲染各归消费面）。 */
 
 /* ── 资料弹窗共享设置页风格（Bot 资料页 & 好友/群资料页同源）─────────────── */
 .profile-hero {

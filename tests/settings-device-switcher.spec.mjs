@@ -1,13 +1,16 @@
-// settings-device-switcher.spec.mjs — 设置内设备切换器双端（桌面 1440×900 亮/暗 + 手机 390×844）回归验收
+// settings-device-switcher.spec.mjs — 设备切换器双端（桌面 1440×900 亮/暗 + 手机 390×844）回归验收
 //
-// 判据：
-//   1. 设备区复用 profileDevices.js（/api/neblink/status），正确标出：
-//      - 当前设备（.is-current + aria-current="true" + 本机标记，不可重复点击切换）；
-//      - 其他在线设备（.is-switchable，可点击直达）；
-//      - 离线设备（.is-offline + aria-disabled="true" + 不可直达提示，点击不跳转）；
-//      - 零移除/退出按钮（[data-device-signout] 计数为 0）。
-//   2. 点击其他在线设备 → 更新 URL ?device=<targetDeviceId>、触发 WS 重连到目标设备、
-//      关闭/收起设置页进入目标设备控制台，且 Canvas 严格隔离（零残留设备 A 页签/内容）。
+// 判据（作者 2026-12-12 16:25 追加裁定四条后的口径）：
+//   1. 两面切换清单（桌面头像菜单设备段 / 手机工作台就地下拉）只显示 **本机 + 在线对端**：
+//      - 当前设备（.is-current + aria-current="true"/aria-checked="true" + 本机标记，不可重复点击切换）；
+//      - 其他在线对端（可整行点击直达）；
+//      - 离线对端与未知对端**整行不渲染**（裁定②；不是置灰、不出状态词）；
+//      - 只剩本机时照常出本机一行，**零空态文案**；
+//      - 行上不出现可见「切换」二字（裁定① 的前序批），右槽也不出现 `›` 箭头（裁定④），
+//        可点语义只走 aria-label（`profile.deviceSwitchTo`「切换到 {name}」）；
+//      - 零移除/退出按钮（[data-device-signout] 计数为 0 —— 只读清单面已随裁定① 退役）。
+//   2. 点击其他在线对端 → 更新 URL ?device=<targetDeviceId>、触发 WS 重连到目标设备、
+//      作用域键换到目标设备、Canvas 严格隔离（零残留设备 A 页签/内容）、**不整页刷新**。
 //   3. 桌面 1440×900 亮/暗、手机 390×844 零横向溢出。
 
 import { test, expect } from '@playwright/test';
@@ -55,14 +58,16 @@ const DOCS = {
   '/dev-b/beta.md': { title: 'beta.md', content: '# Device B Beta\n\nIndependent content of device B beta.' },
 };
 
-const SELF_DEVICE = { id: 'dev-a', deviceId: 'dev-a', deviceName: 'Workstation-A', platform: 'windows', displayName: 'Tester', email: 'tester@example.test' };
+// 上游 `/api/neblink/status` 的本机形状 = `device.id` + `device.name`（neblink.js
+// `neblinkState.device` 逐字段迁移：deviceId←id、deviceName←name）。夹具必须按真形状
+// 写，否则本机名回落成 deviceId，断言会对着假读数取证。
+const SELF_DEVICE = { id: 'dev-a', name: 'Workstation-A', platform: 'windows', displayName: 'Tester', email: 'tester@example.test' };
 const PEER_DEVICES = [
   { deviceId: 'dev-b', deviceName: 'MacBook-B', platform: 'macos', lastSeen: Date.now() - 120_000, online: true, directOnline: true },
   { deviceId: 'dev-c', deviceName: 'Linux-C', platform: 'linux', lastSeen: Date.now() - 3600_000, online: false, directOnline: false },
 ];
-// 裁定二自查面（2026-12-12 设备切换批）用的两个对端：未知态（online 缺读数）与超长
-// 设备名（下拉宽度纪律）。只在 polish 用例里加进状态拍 —— 主体回归面的读数与高度
-// 阈值不因新增行数漂移。
+// 裁定②的旁证对端：未知态（online 缺读数）与超长设备名（下拉宽度纪律 / 长名行零箭头）。
+// 只在 polish 用例里加进状态拍 —— 主体回归面的读数与高度阈值不因新增行数漂移。
 const UNKNOWN_PEER = { deviceId: 'dev-d', deviceName: 'Tablet-D', platform: 'android', lastSeen: null, online: null };
 const LONG_NAME_PEER = {
   deviceId: 'dev-e',
@@ -228,7 +233,7 @@ for (const scheme of ['light', 'dark']) {
   test.describe(`settings device switcher desktop 1440x900 (${scheme})`, () => {
     test.use({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
 
-    test(`lists current/online/offline devices, switches cleanly to dev-b, and isolates Canvas (${scheme})`, async ({ browser }) => {
+    test(`lists current + online peers only (offline hidden), switches cleanly to dev-b, and isolates Canvas (${scheme})`, async ({ browser }) => {
       const state = makeBackendState();
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
       const { page, errors } = await setupConsolePage(context, state);
@@ -246,46 +251,48 @@ for (const scheme of ['light', 'dark']) {
       await expect(menu.getByRole('menuitem', { name: '个人主页' })).toBeVisible();
       await expect(menu.getByRole('menuitem', { name: '打开官网' })).toBeVisible();
 
-      // Current device: dev-a
+      // 当前设备行：dev-a
       const rowA = menu.locator('[data-device-id="dev-a"]');
       await expect(rowA).toHaveAttribute('data-device-current', '1');
+      // 本机行名 = 上游 `device.name` 真读数（禁回落成 deviceId —— 夹具形状踩过一次）。
+      await expect(rowA).toContainText('Workstation-A');
       await expect(rowA).toHaveAttribute('aria-checked', 'true');
       await expect(rowA).toHaveAttribute('data-device-switchable', '0');
 
-      // Online peer: dev-b
+      // 在线对端行：dev-b（可整行点击切换）
       const rowB = menu.locator('[data-device-id="dev-b"]');
+      await expect(rowB).toHaveAttribute('data-device-online', 'online');
       await expect(rowB).toHaveAttribute('data-device-switchable', '1');
 
-      // Offline peer: dev-c
-      const rowC = menu.locator('[data-device-id="dev-c"]');
-      await expect(rowC).toHaveAttribute('aria-disabled', 'true');
-      await expect(rowC).toHaveAttribute('data-device-switchable', '0');
+      // ── 裁定②（作者 2026-12-12 16:25）：离线对端整行不渲染 ─────────────────
+      // 不是置灰、不是「离线」状态词，而是**这一行根本不存在**。
+      await expect(menu.locator('[data-device-id="dev-c"]')).toHaveCount(0);
+      await expect(menu).not.toContainText('离线');
+      await expect(menu).not.toContainText('未知');
 
-      // ── 裁定一（作者 2026-12-12）：可切换行上不再有可见「切换」二字 ──────────
-      // 可点暗示 = 右槽 `›` 箭头；语义只走 aria-label（`profile.deviceSwitchTo`）。
-      await expect(rowB.locator('.fm-menu-chev')).toHaveCount(1);
-      await expect(rowB.locator('.fm-menu-chev')).toHaveText('›');
+      // ── 裁定① 前序 + 裁定④（作者 2026-12-12）：行上无可见「切换」、右槽无 `›` ──
+      // 可点语义只走 aria-label（`profile.deviceSwitchTo`）；可点暗示靠行悬停/按压高亮。
       await expect(rowB).toHaveAttribute('aria-label', '切换到 MacBook-B');
       await expect(rowB).not.toContainText('切换');
-      // 不可用行零箭头：死行不得长得像活行。
-      await expect(rowC.locator('.fm-menu-chev')).toHaveCount(0);
-      await expect(rowA.locator('.fm-menu-chev')).toHaveCount(0);
-      // 离线文案保留（只删动词，不删状态）。
-      await expect(rowC).toContainText('离线');
-      // 三态点：离线 = 空心环（透明底），在线 = 实心，未知 = 警示黄（见下方 polish 用例）。
-      expect(await rowC.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
-      expect(await rowB.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+      await expect(rowA).not.toContainText('切换');
+      // 整张菜单零 chevron（DOM 与字符两层都判：可切换行右槽已彻底清空）。
+      await expect(menu.locator('.fm-menu-chev')).toHaveCount(0);
+      await expect(menu).not.toContainText('›');
+      // 行内零状态词（在线也不写词）：无 meta、无离线/未知文案。
+      await expect(rowA.locator('.fm-menu-meta')).toHaveCount(0);
+
+      // 状态点：清单里剩下的一律是在线档（离线/未知已被整行过滤）。
+      expect(await rowB.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor))
+        .not.toBe('rgba(0, 0, 0, 0)');
+      await expect(menu.locator('.fm-menu-dot.is-offline')).toHaveCount(0);
+      await expect(menu.locator('.fm-menu-dot.is-unknown')).toHaveCount(0);
       // 触发元素开合态镜像（菜单开着 ⇒ aria-expanded=true）。
       await expect(page.locator('#activity-avatar')).toHaveAttribute('aria-expanded', 'true');
 
       await saveShot(page, `desktop-avatar-menu-1440-${scheme}.png`);
 
-      // Clicking current device or offline device must NOT switch
+      // 点击当前设备不切换，菜单不收起。
       await rowA.click({ force: true });
-      await expect(menu).toBeVisible();
-      expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
-
-      await rowC.click({ force: true });
       await expect(menu).toBeVisible();
       expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
 
@@ -297,12 +304,14 @@ for (const scheme of ['light', 'dark']) {
       await page.locator('#activity-avatar').click();
       await expect(menu).toBeVisible();
 
-      // 2. Open personal profile modal: device switcher removed, centered hero + settings-style groups
+      // 2. Open personal profile modal: read-only device list retired, centered hero + settings-style groups
       await menu.getByRole('menuitem', { name: '个人主页' }).click();
       await page.waitForSelector('#settings-profile-overlay:not([hidden])', { timeout: 10000 });
       const overlay = page.locator('#settings-profile-overlay');
       await expect(overlay.locator('#settings-profile-devices')).toHaveCount(0);
+      // 裁定①：只读清单面（`profileDevices.js` / `.pd-device-*`）整件退役 ⇒ 该面已不存在。
       await expect(overlay.locator('.pd-device-row')).toHaveCount(0);
+      await expect(overlay.locator('[data-device-list]')).toHaveCount(0);
       await expect(overlay.locator('.sp-hero .sp-avatar-frame')).toBeVisible();
       await expect(overlay.locator('.set-card')).toHaveCount(2);
       await expect(overlay.locator('#settings-profile-memory .md-doc-toolbar')).toHaveCount(0);
@@ -385,6 +394,11 @@ for (const scheme of ['light', 'dark']) {
       await expect(menu).toBeVisible();
       await expect(menu.locator('[data-device-id="dev-b"]')).toHaveAttribute('data-device-current', '1');
       await expect(menu.locator('[data-device-id="dev-a"]')).toHaveAttribute('data-device-switchable', '1');
+      // 换到对端后清单仍是「当前（dev-b）+ 在线对端（本机 dev-a）」，离线 dev-c 依旧不出现。
+      await expect(menu.locator('[data-device-id="dev-c"]')).toHaveCount(0);
+
+      // 裁定① 连带：只读清单面退役后，两面零逐设备退出钮。
+      await expect(menu.locator('[data-device-signout]')).toHaveCount(0);
 
       expect(errors).toEqual([]);
       await context.close();
@@ -405,12 +419,13 @@ for (const scheme of ['light', 'dark']) {
       await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
       await openDocInCanvas(page, '/dev-a/alpha.md');
 
-      // 1. Navigate to workbench -> me page: verify device list is removed from me page
+      // 1. Navigate to workbench -> me page: 只读设备清单已随裁定① 退役，本页零设备行
       await page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
       await page.locator('.mobile-page[data-page="workbench"] .mf-me-entry').click();
       await page.waitForFunction(() => document.querySelector('.mobile-page[data-page="me"]')?.classList.contains('live'), null, { timeout: 15000 });
       const mePage = page.locator('.mobile-page[data-page="me"]');
       await expect(mePage.locator('.pd-device-row')).toHaveCount(0);
+      await expect(mePage.locator('[data-device-list]')).toHaveCount(0);
       await saveShot(page, `mobile-me-390-${scheme}.png`);
       await page.locator('.mobile-page[data-page="me"] .mobile-back-btn').click();
 
@@ -446,35 +461,38 @@ for (const scheme of ['light', 'dark']) {
 
       const rowA = menu.locator('.mf-device-switch-item[data-device-id="dev-a"]');
       const rowB = menu.locator('.mf-device-switch-item[data-device-id="dev-b"]');
-      const rowC = menu.locator('.mf-device-switch-item[data-device-id="dev-c"]');
       await expect(rowA).toHaveAttribute('data-device-current', '1');
+      await expect(rowA).toContainText('Workstation-A');
       await expect(rowA).toHaveAttribute('aria-current', 'true');
+      await expect(rowB).toHaveAttribute('data-device-online', 'online');
       await expect(rowB).toHaveAttribute('data-device-switchable', '1');
-      await expect(rowC).toHaveAttribute('aria-disabled', 'true');
 
-      // ── 裁定一（作者 2026-12-12）：就地下拉的可切换行同样不再有可见「切换」二字 ──
-      // mark 槽只剩 `›`（accent 墨色）；语义走 aria-label：`profile.deviceSwitchTo`。
-      const markB = rowB.locator('.stand-select-item-mark');
-      await expect(markB).toHaveCount(1);
-      await expect(markB).toHaveText('›');
+      // ── 裁定②（作者 2026-12-12 16:25）：手机下拉同口径，离线整行不渲染 ─────
+      await expect(menu.locator('.mf-device-switch-item[data-device-id="dev-c"]')).toHaveCount(0);
+      await expect(menu).not.toContainText('离线');
+      await expect(menu).not.toContainText('未知');
+
+      // ── 裁定① 前序 + 裁定④：行上无可见「切换」、右槽无 `›`（mark 槽整件不传）──
       await expect(rowB).toHaveAttribute('aria-label', '切换到 MacBook-B');
       await expect(rowB).not.toContainText('切换');
-      // 箭头墨色 ≠ 副行 muted 档（= 明确的 accent 可点信号，跨明暗两档都成立）。
-      expect(await markB.evaluate((n) => getComputedStyle(n).color))
-        .not.toBe(await rowB.locator('.stand-select-item-desc').evaluate((n) => getComputedStyle(n).color));
-      // 当前 / 离线行零 mark（只出状态词），且被真实禁用（不可点击保护）。
-      await expect(rowA.locator('.stand-select-item-mark')).toHaveCount(0);
-      await expect(rowC.locator('.stand-select-item-mark')).toHaveCount(0);
-      await expect(rowC).toContainText('离线');
-      await expect(rowC).toBeDisabled();
-      // 三态点：离线 = 空心环，在线 = 实心。
-      expect(await rowC.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
-      expect(await rowB.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+      await expect(rowA).not.toContainText('切换');
+      await expect(menu.locator('.stand-select-item-mark')).toHaveCount(0);
+      await expect(menu).not.toContainText('›');
+      // 可切换行的副行只写状态词「在线」（不是「切换」）。
+      await expect(rowB.locator('.stand-select-item-desc')).toHaveText('在线');
+      // 当前行不可点（真实禁用），可切换行可点。
+      await expect(rowA).toBeDisabled();
+      await expect(rowB).not.toBeDisabled();
+      // 状态点一律在线档。
+      expect(await rowB.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor))
+        .not.toBe('rgba(0, 0, 0, 0)');
+      await expect(menu.locator('.fm-menu-dot.is-offline')).toHaveCount(0);
+      await expect(menu.locator('.fm-menu-dot.is-unknown')).toHaveCount(0);
 
       await saveShot(page, `mobile-device-switch-390-${scheme}.png`);
 
-      // Tapping offline device keeps dropdown open and stays on dev-a
-      await rowC.click({ force: true });
+      // 点当前设备不切换、下拉不收起。
+      await rowA.click({ force: true });
       await page.waitForTimeout(150);
       await expect(menu).toBeVisible();
       expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
@@ -498,18 +516,18 @@ for (const scheme of ['light', 'dark']) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// 裁定二自查面（作者 2026-12-12「整面不完善处自查与落实」）：
-//   D1 桌面：未知态**不得画成离线**（文案 + 点色双判据）、禁用行不可点、Esc 收菜单
-//      并把焦点还给触发元素；O1 移动端：超长设备名在视口内省略成一行、下拉不越界、
-//      Esc 收起 + 焦点回归。
-// 改前红读数（本批前）：未知行文案 = 「离线」、`.fm-menu-dot.is-unknown` 无样式（与离线
-// 同色）；手机下拉的长名单行不省略（换行撑高）；Esc 收起后的焦点回归此前无断言。
+// 裁定②自查面（作者 2026-12-12 16:25 追加裁定②）：
+//   D1 桌面：未知对端（online 缺读数）与离线对端同口径**整行不渲染**；Esc 收菜单并把
+//      焦点还给触发元素；O1 移动端：超长设备名在视口内省略成一行、下拉不越界、
+//      行右槽零 `›`；Esc 收起 + 焦点回归。
+// 改前读数（本批前）：未知行画成第三态（警示点 + 「未知」词）、离线行置灰常驻；
+// 手机下拉长名单行右槽挂 `›` 箭头（易被误读为二级目录）。
 // ════════════════════════════════════════════════════════════════════════════
 
-test.describe('device switcher polish — desktop unknown state, esc + focus (light)', () => {
+test.describe('device switcher polish — desktop unknown/offline hidden, esc + focus (light)', () => {
   test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
 
-  test('unknown peer is drawn as unknown (never offline), stays unclickable, esc restores trigger focus', async ({ browser }) => {
+  test('unknown and offline peers are not rendered at all, esc restores trigger focus', async ({ browser }) => {
     const state = makeBackendState();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const { page, errors } = await setupConsolePage(context, state, { peers: [...PEER_DEVICES, UNKNOWN_PEER] });
@@ -520,22 +538,14 @@ test.describe('device switcher polish — desktop unknown state, esc + focus (li
     const menu = page.locator('.fm-context-menu[role="menu"]');
     await expect(menu).toBeVisible({ timeout: 10000 });
 
-    const rowD = menu.locator('[data-device-id="dev-d"]');
-    await expect(rowD).toHaveAttribute('data-device-online', 'unknown');
-    await expect(rowD).toHaveAttribute('data-device-switchable', '0');
-    await expect(rowD).toHaveAttribute('aria-disabled', 'true');
-    // 未知 ≠ 离线：文案与点色都必须与离线档分开（卡片②「未知不画成离线」）。
-    await expect(rowD).toContainText('未知');
-    await expect(rowD).not.toContainText('离线');
-    const unknownDot = await rowD.locator('.fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor);
-    const offlineDot = await menu.locator('[data-device-id="dev-c"] .fm-menu-dot').evaluate((n) => getComputedStyle(n).backgroundColor);
-    expect(unknownDot).not.toBe(offlineDot);
-    expect(unknownDot).not.toBe('rgba(0, 0, 0, 0)');
-    // 不可用行零箭头、点不动、菜单不收起、设备不变。
-    await expect(rowD.locator('.fm-menu-chev')).toHaveCount(0);
-    await rowD.click({ force: true });
-    await expect(menu).toBeVisible();
-    expect(new URL(page.url()).searchParams.get('device')).toBe('dev-a');
+    // 未知（online 缺读数）不渲染、不示警、不置灰 —— 与离线同一口径（裁定②）。
+    await expect(menu.locator('[data-device-id="dev-d"]')).toHaveCount(0);
+    await expect(menu.locator('[data-device-id="dev-c"]')).toHaveCount(0);
+    await expect(menu).not.toContainText('未知');
+    await expect(menu).not.toContainText('离线');
+    // 行数 = 本机 1 + 在线对端 1（dev-b）—— 不确定态没有多出第三行。
+    await expect(menu.locator('[data-device-id]')).toHaveCount(2);
+    await expect(menu.locator('[data-device-id="dev-b"]')).toHaveAttribute('data-device-switchable', '1');
     await saveShot(page, 'desktop-avatar-menu-unknown-1440-light.png');
 
     // Esc：菜单收起 + 焦点回触发元素 + 开合态收回。
@@ -552,7 +562,7 @@ test.describe('device switcher polish — desktop unknown state, esc + focus (li
 test.describe('device switcher polish — mobile long device name + esc + focus (light)', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
 
-  test('long device name elides inside the viewport, dropdown never overflows, esc restores trigger focus', async ({ browser }) => {
+  test('long device name elides inside the viewport with no arrow, dropdown never overflows, esc restores trigger focus', async ({ browser }) => {
     const state = makeBackendState();
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
     const { page, errors } = await setupConsolePage(context, state, { peers: [...PEER_DEVICES, LONG_NAME_PEER] });
@@ -569,7 +579,9 @@ test.describe('device switcher polish — mobile long device name + esc + focus 
     const rowE = menu.locator('.mf-device-switch-item[data-device-id="dev-e"]');
     await expect(rowE).toHaveAttribute('data-device-switchable', '1');
     await expect(rowE).toHaveAttribute('aria-label', `切换到 ${LONG_NAME_PEER.deviceName}`);
-    await expect(rowE.locator('.stand-select-item-mark')).toHaveText('›');
+    // 裁定④：长名行右槽同样零 mark、零 `›`。
+    await expect(rowE.locator('.stand-select-item-mark')).toHaveCount(0);
+    await expect(menu).not.toContainText('›');
     await expect(rowE).not.toContainText('切换');
 
     // 宽度纪律：下拉四边在视口内、文档零横向溢出、长名单行省略（scrollWidth 溢出且
@@ -617,5 +629,72 @@ test.describe('device switcher polish — mobile long device name + esc + focus 
 
     expect(errors).toEqual([]);
     await context.close();
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// 裁定②极端用例（作者 2026-12-12 16:25：「另加『仅剩本机』极端用例一张」）：
+// 上游只返回本机、零在线对端 ⇒ 两面照常出**本机一行**，不出空态文案、不出空容器、
+// 不出占位灰行。双面同一条用例取证（桌面 1440 + 手机 390，同一份读数）。
+// ════════════════════════════════════════════════════════════════════════════
+test.describe('device switcher — only the local device remains (light)', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+
+  test('both faces render exactly the local row, with zero empty-state copy', async ({ browser }) => {
+    const state = makeBackendState();
+
+    // —— 桌面头像菜单 ——
+    const dctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+    const desk = await setupConsolePage(dctx, state, { peers: [] });
+    await desk.page.goto(`${BASE}/?device=dev-a`);
+    await desk.page.waitForSelector('#activity-avatar', { timeout: 20000 });
+    await desk.page.locator('#activity-avatar').click();
+    const dmenu = desk.page.locator('.fm-context-menu[role="menu"]');
+    await expect(dmenu).toBeVisible({ timeout: 10000 });
+    await expect(dmenu.locator('[data-device-id]')).toHaveCount(1);
+    const only = dmenu.locator('[data-device-id="dev-a"]');
+    await expect(only).toHaveAttribute('data-device-current', '1');
+    await expect(only).toHaveAttribute('data-device-switchable', '0');
+    await expect(only).toContainText('Workstation-A');
+    await expect(only).toContainText('本机');
+    // 零空态文案 / 零 `›` / 零「切换」/ 零 chevron。
+    await expect(dmenu).not.toContainText('账号服务暂未返回设备清单');
+    await expect(dmenu).not.toContainText('›');
+    await expect(only).not.toContainText('切换');
+    await expect(dmenu.locator('.fm-menu-chev')).toHaveCount(0);
+    // 标题保留（裁定③）。
+    await expect(dmenu).toContainText('切换设备控制台');
+    await saveShot(desk.page, 'desktop-avatar-menu-only-self-1440-light.png');
+    expect(desk.errors).toEqual([]);
+    await dctx.close();
+
+    // —— 手机工作台就地下拉 ——
+    const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
+    const mob = await setupConsolePage(mctx, state, { peers: [] });
+    await mob.page.goto(`${BASE}/?device=dev-a`);
+    await mob.page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 20000 });
+    await mob.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
+    const switchRow = mob.page.locator('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="device-switch"]');
+    await expect(switchRow).toBeVisible();
+    // 行名保留（裁定③）。
+    await expect(switchRow).toContainText('切换设备控制台');
+    await switchRow.tap();
+    const mmenu = mob.page.locator('#mobile-device-switch-menu');
+    await expect(mmenu).toBeVisible({ timeout: 10000 });
+    await expect(mmenu.locator('.mf-device-switch-item[data-device-id]')).toHaveCount(1);
+    const monly = mmenu.locator('.mf-device-switch-item[data-device-id="dev-a"]');
+    await expect(monly).toHaveAttribute('data-device-current', '1');
+    await expect(monly).toHaveAttribute('data-device-switchable', '0');
+    await expect(monly).toContainText('Workstation-A');
+    await expect(monly).toContainText('本机');
+    await expect(mmenu).not.toContainText('账号服务暂未返回设备清单');
+    await expect(mmenu).not.toContainText('›');
+    await expect(monly).not.toContainText('切换');
+    await expect(mmenu.locator('.stand-select-item-mark')).toHaveCount(0);
+    // 零横向溢出（一行也不许撑破视口）。
+    expect(await mob.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await saveShot(mob.page, 'mobile-device-switch-only-self-390-light.png');
+    expect(mob.errors).toEqual([]);
+    await mctx.close();
   });
 });

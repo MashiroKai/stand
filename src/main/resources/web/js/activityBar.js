@@ -38,7 +38,7 @@ import { friendsEnabled } from './featureFlags.js';
 import { key } from './branding.js';
 // 已登录态头像菜单壳：复用既有 contextMenu.js `showPopupMenu`（个人主页 + 打开官网 + 设备切换）。
 import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
-import { getDeviceList, switchToDevice } from './profileDevices.js';
+import { getDeviceList, switchToDevice } from './deviceSwitch.js';
 // 跳官网单点（登录架构批 2026-12-02）：同窗导航 + 隔离闸判据都在彼处。
 import { jumpOfficialProfile } from './officialSite.js';
 
@@ -605,8 +605,8 @@ export function activateAccountEntry(anchorEl) {
  *   · 个人主页（`activity.profile`）→ `openProfileFace()`
  *   · 打开官网（`activity.openOfficialSite`）→ `openOfficialProfile()`（复用 officialSite.js 单点）
  *   · 设备行（`profile.deviceConsole` 段）→ 在线对端整行点击即 `switchToDevice`
- *     （作者 2026-12-12 裁定一：行上不再显示「切换」二字，只留 `›` 箭头）；
- *     离线 / 未知行置灰禁用，只出状态文案，不响应点击。
+ *     （作者 2026-12-12 裁定一/④：行上不出「切换」二字、右槽也不留箭头，可点暗示
+ *     只靠行悬停/按压高亮；裁定②：离线与未知对端**整行不渲染**）。
  * @param {Element|null} anchorEl
  */
 function openAccountMenu(anchorEl) {
@@ -615,29 +615,25 @@ function openAccountMenu(anchorEl) {
   const x = r ? Math.round(r.right + 8) : Math.round(window.innerWidth / 2);
   const y = r ? Math.round(r.top) : Math.round(window.innerHeight / 2);
   const { current, peers } = getDeviceList();
-  const devices = current ? [current, ...peers] : peers;
+  // 裁定②（作者 2026-12-12 16:25 拍板）：清单只显示 **本机 + 在线对端**——离线与
+  // 未知对端整行不渲染（不置灰、不出状态词）。只剩本机时照常出本机行，零空态文案。
+  const devices = [...(current ? [current] : []), ...peers.filter((p) => p.online === true)];
   const deviceItems = devices.length
     ? devices.map((dev) => {
-        const switchable = !dev.current && dev.online === true;
+        const switchable = !dev.current;
         return {
           label: dev.name,
           online: dev.online,
           checked: !!dev.current,
           badge: dev.current ? t('profile.deviceCurrent') : undefined,
-          // 作者 2026-12-12 裁定一：可切换行**不再显示「切换」二字**（整行点击是唯一
-          // 交互），可点性由右槽箭头 `.fm-menu-chev` + 行悬停/按压态承担；语义留给
-          // aria-label（`profile.deviceSwitchTo`）。不可用行只出状态文案，且**未知不得
-          // 画成离线**（三态各自成词：在线行无文案、离线「离线」、未知「未知」）。
-          meta: dev.current || dev.online === true
-            ? undefined
-            : (dev.online === false ? t('profile.deviceOffline') : t('settings.identityUnknown')),
-          chevron: switchable,
+          // 可切换行右槽彻底清空（裁定④：`›` 易被误读为二级目录）：可点性只由行
+          // 悬停/按压高亮承担，语义只走 aria-label（`profile.deviceSwitchTo`）。
           ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
           disabled: !switchable,
           data: {
             deviceId: dev.id,
             deviceCurrent: dev.current ? '1' : '0',
-            deviceOnline: dev.online === true ? 'online' : dev.online === false ? 'offline' : 'unknown',
+            deviceOnline: 'online',
             deviceSwitchable: switchable ? '1' : '0',
           },
           onClick: switchable ? () => switchToDevice(dev.id) : undefined,

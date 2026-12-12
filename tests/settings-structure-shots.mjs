@@ -145,6 +145,7 @@ const MEASURE = () => {
   const advBtns = adv ? [...adv.querySelectorAll('button')].map((b) => ({
     text: (b.textContent || '').trim(), cls: b.className, id: b.id || null, face: face(b),
   })) : [];
+  // 逐设备退出键随只读清单整件退役（2026-12-12 裁定①）⇒ 恒 null（读数留档，不再断言形态）。
   const signout = q('.pd-device-signout');
   const retry = q('.fa-mgmt-btn.fa-mgmt-retry') || q('.bgagent-sheet-retry');
   const chainBody = q('#model-chain-section-body');
@@ -282,7 +283,8 @@ async function openDeviceSurfaceMobile(s) {
   await s.page.locator('#mobile-dock .dock-key[data-dock="workbench"]').click();
   await s.page.waitForTimeout(250);
   await s.page.locator('.mobile-page[data-page="workbench"] .mf-me-entry').click();
-  await s.page.waitForSelector('.mobile-page[data-page="me"] .pd-devices', { timeout: 8000 });
+  // 只读设备清单已随 2026-12-12 裁定① 退役 —— 等页面本体 live 即可（不再等 `.pd-devices`）。
+  await s.page.waitForFunction(() => document.querySelector('.mobile-page[data-page="me"]')?.classList.contains('live'), null, { timeout: 8000 });
   await settle(s.page, 250);
 }
 
@@ -291,7 +293,7 @@ async function openDeviceSurfaceDesktop(s) {
     const m = await import('/js/settingsIdentity.js');
     m.openProfileFace();
   });
-  await s.page.waitForSelector('#settings-profile-overlay:not([hidden]) .pd-devices', { timeout: 8000 });
+  await s.page.waitForSelector('#settings-profile-overlay:not([hidden])', { timeout: 8000 });
   await settle(s.page, 250);
 }
 

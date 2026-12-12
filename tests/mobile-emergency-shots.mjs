@@ -173,7 +173,8 @@ for (const scheme of ['dark', 'light']) {
   // 5e-me-bind，点击 `.mf-hub-row[data-me-page=…]`）—— 这三个子页已随
   // profile-multidevice 批整族退役（入口行不在场 ⇒ 旧脚本在此必超时）。
   // 改为单页 face 的两个真实取景：设备清单（本批新增面）+ 身份读数区。
-  await page.locator('.mobile-page[data-page="me"] [data-device-list="1"]').scrollIntoViewIfNeeded();
+  // 只读设备清单已退役（2026-12-12 裁定①）——本页没有可滚动到的清单，滚页体本身。
+  await page.locator('.mobile-page[data-page="me"]').evaluate((n) => n.scrollIntoView({ block: 'start' }));
   await sleep(400);
   await shot(page, '5c-me-devices', scheme);
   await page.locator('.mobile-page[data-page="me"] .mf-me-card').scrollIntoViewIfNeeded();

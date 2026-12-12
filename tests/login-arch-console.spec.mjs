@@ -13,8 +13,8 @@
 //     则落既有横幅 + reload（双支全覆盖详见 tests/session-gate.spec.mjs ⑥）。
 //   C5 external-open 401/403 —— submit 遇 401/403 ⇒ sessionGate 统一收口
 //     （data-source=external-open），`credential-required` 文案键退役零残留。
-//   C7 设备清单只读化 —— buildDeviceList 产出零 <button> / 零退出键（动作面 =
-//     官网设备页与 CLI）；rows 读数（名称/平台/在线态）照旧渲染。
+//   C7 设备清单只读化 —— 原钉 `profileDevices.buildDeviceList()` 零 <button> /
+//     零退出键；该只读清单面已随 2026-12-12 裁定① 整件退役 ⇒ C7 块删除。
 //
 // C6（social-scan 401/403 收口）由 tests/social-panel.spec.mjs 的 SAG 套件覆盖
 // （SOCIAL_SUITE=scanauth 独立入口），此处不重复。
@@ -217,28 +217,11 @@ await sleep(400);
   await page.evaluate(() => { const d = document.querySelector('.xopen-overlay'); if (d) d.remove(); });
 }
 
-// ── C7：设备清单只读化 —— buildDeviceList 产出零按钮 ──
-await page.evaluate(async () => {
-  const pd = await import('/js/profileDevices.js');
-  const host = document.createElement('div');
-  host.id = 'c7-host';
-  document.body.appendChild(host);
-  host.replaceChildren(pd.buildDeviceList());
-});
-{
-  const t = await page.evaluate(() => {
-    const host = document.getElementById('c7-host');
-    const rows = host.querySelectorAll('.pd-device-row').length;
-    return {
-      rows,
-      buttons: host.querySelectorAll('button').length,
-      signout: host.querySelectorAll('[data-device-signout]').length,
-    };
-  });
-  ok('C7 设备清单 rows 读数照旧渲染（桩清单可为 0 行 = 未登录形态）', t.rows >= 0, `rows=${t.rows}`);
-  ok('C7 清单零 <button>（退出键退役，动作面 = 官网设备页 / CLI）', t.buttons === 0, `buttons=${t.buttons}`);
-  ok('C7 清单零 data-device-signout（禁死键）', t.signout === 0, `signout=${t.signout}`);
-}
+// ── C7 已退役（作者 2026-12-12 16:25 裁定①）──────────────────────────────
+// C7 原判据取证的对象 = 只读设备清单面（`profileDevices.js buildDeviceList()`：
+// 「rows 照旧渲染 / 零 <button> / 零 data-device-signout」）。该面整件退役后
+// 三问都没有对象了 ⇒ 整块删除（不留对空气生效的假绿灯）；只读化这条产品裁定
+// 本身仍成立，只是不再有可渲染的清单面。
 
 // ── C1 汇总钉：整轮零 PKCE 发起 + 零 popup ──
 ok('C1 整轮零 auth/start（控制台零 PKCE 发起面）', authStartCalls === 0, `startCalls=${authStartCalls}`);

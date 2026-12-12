@@ -77,7 +77,8 @@ for (const scheme of ['dark', 'light']) {
   // （`.mf-hub-row[data-me-page="me-user"]`）—— me-user / me-avatar / me-bind 三个
   // 层级子页已随 profile-multidevice 批整族退役（入口行不在场 ⇒ 旧脚本在此必超时）。
   // 改为单页 face 的第二个取景：设备清单（本批新增面，逐设备独立退出）。
-  await m.locator('.mobile-page[data-page="me"] [data-device-list="1"]').scrollIntoViewIfNeeded();
+  // 只读设备清单已退役（2026-12-12 裁定①）——滚页体本身即可。
+  await m.locator('.mobile-page[data-page="me"]').evaluate((n) => n.scrollIntoView({ block: 'start' }));
   await sleep(400);
   await m.screenshot({ path: join(OUT, `me-devices-${scheme}.png`) });
   await m.locator('.mobile-page[data-page="me"] .mobile-back-btn').click();
