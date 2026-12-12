@@ -113,7 +113,8 @@ async function injectLive(harness) {
 }
 
 async function openBgDropdown(page) {
-  await page.locator('#bg-indicator').click();
+  // 合并面板单一化批（2026-12-12）：入口改为后台智能体键（JS 点击，0 态也可达）。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
 }
 

@@ -58,7 +58,9 @@ const LADDER = [];
 for (let w = 360; w <= 1920; w += 20) LADDER.push(w);
 // 优先级链（生存优先级 高→低）——与 main.js CHAIN 严格同步
 // （header-model-info 用量环 2026-10-23 随上下文用量显示退役移出链条）
-const CHAIN = ['bg-indicator', 'bgagent-indicator', 'pending-asks-indicator',
+// 合并面板单一化批（2026-12-12）：原 'bg-indicator'（后台任务键）退役——后台任务与
+// 后台智能体共用唯一入口 'bgagent-indicator'，链条与 main.js CHAIN 严格同步。
+const CHAIN = ['bgagent-indicator', 'pending-asks-indicator',
   'memory-btn', 'reminder-btn',
   'search-btn', 'voice-toggle-btn', 'bypass-dropdown'];
 // 迟滞带宽——与 main.js HYST_PX 严格同步
@@ -76,12 +78,12 @@ if (MODE === 'before') {
 /** In-page probe: header geometry + all assertions' raw data (DOM-derived,
  *  works on both old and new implementations — no __headerLayout dependency). */
 const PROBE = () => {
-  const CHAIN = ['bg-indicator', 'bgagent-indicator', 'pending-asks-indicator',
+  const CHAIN = ['bgagent-indicator', 'pending-asks-indicator',
     'memory-btn', 'reminder-btn',
     'search-btn', 'voice-toggle-btn', 'bypass-dropdown'];
   const LEAVES = ['sidebar-toggle', 'session-name', 'memory-btn',
     'search-btn', 'bypass-toggle', 'voice-toggle-btn', 'reminder-btn',
-    'bg-indicator', 'pending-asks-indicator', 'bgagent-indicator', 'canvas-toggle-btn'];
+    'pending-asks-indicator', 'bgagent-indicator', 'canvas-toggle-btn'];
   const vis = (el) => {
     if (!el) return false;
     const cs = getComputedStyle(el);
@@ -113,8 +115,12 @@ const PROBE = () => {
   });
   const chainShown = chainContent.filter((id) => vis(document.getElementById(id)));
   // O3 pills
-  const bgVisible = vis(document.getElementById('bg-indicator'));
-  const baVisible = vis(document.getElementById('bgagent-indicator'));
+  // 合并面板单一化批（2026-12-12）：后台任务/后台智能体读数面合一 —— 唯一入口即
+  // #bgagent-indicator（旧键 #bg-indicator 已从 DOM 移除）。两枚键保留为同一读数
+  // （调用面断言语义 = 「后台面板入口在场/退场」），不再是两枚独立胶囊。
+  const mergedEntryVisible = vis(document.getElementById('bgagent-indicator'));
+  const bgVisible = mergedEntryVisible;
+  const baVisible = mergedEntryVisible;
   // O5 session-name full width (Range = rendered text box)
   const name = document.getElementById('session-name');
   const range = document.createRange();
@@ -134,7 +140,7 @@ const PROBE = () => {
   const wOf = (id) => { const el = document.getElementById(id); return el ? el.offsetWidth : 0; };
   const nameW = Math.round(range.getBoundingClientRect().width);
   const extent = padR + wOf('canvas-toggle-btn') + gapR
-    + wOf('bgagent-indicator') + gapR + wOf('bg-indicator');
+    + wOf('bgagent-indicator');
   const floor = Math.ceil(nameW + 2 * extent);
   return {
     hw: Math.round(hr.width), hh: Math.round(hr.height), overlaps, chainContent, chainShown,

@@ -91,7 +91,8 @@ export const BORDER_SCENES = [
         startedAt: t.startedAt, heartbeat: null, kind: t.kind, origin: t.origin, originLabel: t.originLabel, ownerMode: t.ownerMode,
       });
       await s.page.waitForTimeout(300);
-      await s.page.click('#bg-indicator');
+      // 合并面板单一化批（2026-12-12）：任务键退役，入口 = 后台智能体键（面板同一面）。
+      await s.page.click('#bgagent-indicator');
       await s.page.waitForSelector('#bg-dropdown:not(.hidden) .bg-task-row', { timeout: 8000 });
     },
   },

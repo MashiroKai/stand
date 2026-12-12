@@ -280,7 +280,7 @@ const SCENARIOS = [
         });
       }
       await s.page.waitForTimeout(300);
-      await s.page.click('#bg-indicator');
+      await s.page.click('#bgagent-indicator');
       await s.page.waitForSelector('#bg-dropdown:not(.hidden) .bg-task-row', { timeout: 8000 });
       await settle(s.page, 250);
     },

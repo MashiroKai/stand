@@ -34,6 +34,8 @@ import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+// 合并面板单一化批（2026-12-12）：后台任务计数单点（面板徽章/空态/行集同源）。
+import { countLiveBgTasks } from './bgMergedPanel.js';
 import {
   PIXEL_GRID_SIZE,
   PIXEL_PALETTE_PRESETS,
@@ -2959,30 +2961,18 @@ function countActiveBgAgentsForSession(sid) {
   return n;
 }
 
-function countActiveBgTasksForSession(sid) {
-  if (!sid) return 0;
-  if (state.bgTaskCountBySession && typeof state.bgTaskCountBySession[sid] === 'number') {
-    return state.bgTaskCountBySession[sid];
-  }
-  const tasks = (state.sessionBgTasks && state.sessionBgTasks[sid]) || null;
-  if (!Array.isArray(tasks)) return 0;
-  const now = Date.now();
-  return tasks.filter((t) => {
-    if (!t) return false;
-    if (t.evictAt && now >= t.evictAt) return false;
-    return t.status === 'running' || t.status === 'cancelling' ||
-      t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled' ||
-      (t.finishedAt && (now - t.finishedAt < 3000));
-  }).length;
-}
-
 export function syncBotPillBadges(sid = state.activeSessionId) {
-  const count = countActiveBgAgentsForSession(sid);
+  // 合并面板单一化批（2026-12-12 · 作者令「电脑端 Bot 后台智能体面板点开来也应该像
+  // 手机那样可以看到后台任务」+「桌面端徽章计数同步覆盖」）：本枚胶囊即后台面板入口，
+  // 徽章 = 面板会渲染的全部内容（智能体活跃行 + 后台任务行）。任务侧计数只走
+  // bgMergedPanel.countLiveBgTasks 单点（原 countActiveBgTasksForSession 是第二份
+  // 状态集合，本批删除——它的 3s finishedAt 子句与面板行集不同判据）。
+  const taskCount = countLiveBgTasks(sid);
+  const count = countActiveBgAgentsForSession(sid) + taskCount;
   document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((badge) => {
     badge.textContent = count > 99 ? '99+' : String(count);
     badge.hidden = count <= 0;
   });
-  const taskCount = countActiveBgTasksForSession(sid);
   document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((badge) => {
     badge.textContent = taskCount > 99 ? '99+' : String(taskCount);
     badge.hidden = taskCount <= 0;

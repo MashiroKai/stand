@@ -6,6 +6,9 @@
 // 族）沿用远端抽取形态。
 import state from '../state.js';
 import { sendWs, onMessage } from '../ws.js';
+// 合并面板单一化批（2026-12-12）：任务侧计数只从 bgMergedPanel 的单点取（countLiveBgTasks
+// / isBgTaskTerminal）——合并面板的徽章、空态与任务行集同源，禁第二份状态集合。
+import { countLiveBgTasks } from '../bgMergedPanel.js';
 import { t } from '../i18n.js';
 import { key } from '../branding.js';
 // 术语统一批（2026-11-06 作者令逐字「统一 根据英文」）：身份/类型徽标词**只**从单源
@@ -134,8 +137,13 @@ export function updateBgAgentIndicator(targetSid, opts) {
   // list (visibleBgAgentEntries) — the two must never disagree (see the view
   // resolution note above: count>0 with an empty dropdown was a real defect).
   const model = bgPanelModel(sid);
-  const count = model.activeCount;
-  if (model.total > 0) {
+  // 合并面板单一化批（2026-12-12 · 作者令「电脑端 Bot 后台智能体面板点开来也应该像
+  // 手机那样可以看到后台任务」+「桌面端徽章计数同步覆盖」）：本键 = 后台面板的**唯一**
+  // 桌面入口，徽章数字 = 面板会渲染的全部行（智能体活跃行 + 后台任务行）。任务侧数字
+  // 走 countLiveBgTasks 单点（与 renderBgDropdown 行过滤同判据），不在此再写第二份。
+  const taskCount = countLiveBgTasks(sid);
+  const count = model.activeCount + taskCount;
+  if (model.total + taskCount > 0) {
     el.classList.remove('hidden');
     el.querySelector('.bgagent-count').textContent = count;
   } else {
@@ -161,6 +169,19 @@ export function updateBgAgentIndicator(targetSid, opts) {
     lastBgAgentsDispatch.set(sid, { count, total: model.total });
     window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
   }
+}
+
+/**
+ * 面板智能体行数（05 收敛模型的 total）——供**别的模块**判断「面板里还有没有
+ * 智能体行」（合并面板单一化批 2026-12-12：任务归零时是否该收面板，必须两侧都空；
+ * main.js 的 updateBgTasksUI 读本缝，不自己数一遍 state.sessionBgAgents）。
+ *
+ * @param {string} bucketSid 主会话桶 id（视图 sessionId）
+ * @returns {number} 行数（0 = 面板无智能体侧内容）
+ */
+export function bgPanelRowCount(bucketSid) {
+  if (!bucketSid) return 0;
+  return bgPanelModel(bucketSid).total;
 }
 
 /**

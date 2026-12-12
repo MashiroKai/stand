@@ -653,7 +653,6 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
 
 /* Hide engineering/orchestration controls only in lightweight temp sessions */
 #main[data-session-kind="temp"] #reminder-btn,
-#main[data-session-kind="temp"] #bg-indicator,
 #main[data-session-kind="temp"] #held-receipts-indicator,
 #main[data-session-kind="temp"] #bgagent-indicator,
 #main[data-session-kind="temp"] #task-list,
@@ -2871,12 +2870,11 @@ body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #he
   display: none !important;
 }
 
-body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header :is(#bypass-dropdown, #voice-toggle-btn, #reminder-btn, #bg-indicator, #pending-asks-indicator, #held-receipts-indicator, #bgagent-indicator, #canvas-toggle-btn) {
+body:not(.mobile-layer) #main:not(.fm-social-main)[data-session-kind="temp"] #header.bot-frameless-header :is(#bypass-dropdown, #voice-toggle-btn, #reminder-btn, #pending-asks-indicator, #held-receipts-indicator, #bgagent-indicator, #canvas-toggle-btn) {
   display: none !important;
 }
 
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #header-actions-pill,
-#main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #bg-indicator,
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #pending-asks-indicator,
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #held-receipts-indicator,
 #main:not(.fm-social-main)[data-session-kind="bot"] #header .header-right > #bgagent-indicator,

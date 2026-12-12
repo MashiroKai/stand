@@ -3,7 +3,7 @@
 // 真渲染探针（2026-09-14 面板可见性批）。
 //
 // 挂点理由：既有前端 e2e 面都不覆盖 Sub-Agents 面板（`bg-dropdown`）的行准入/计数
-// 口径 —— `e2e-bgtask-panel-lifecycle.cjs` 打的是**后台任务面板**（`#bg-indicator` /
+// 口径 —— `e2e-bgtask-panel-lifecycle.cjs` 打的是**后台任务面板**（现与后台智能体共用唯一入口
 // `#bg-dropdown`，key space 天然分离，见 main.js bgTaskOrigin 注释）；`shot-bgtask-panel.cjs`
 // 同类；`tests/*.spec.mjs` 无 Sub-Agents 面板准入用例。故本探针自包含直打真渲染。
 //

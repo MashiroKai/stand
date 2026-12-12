@@ -300,7 +300,7 @@ for (const locale of ['zh-CN', 'en']) {
       });
     }
     await page.waitForTimeout(400);
-    await page.locator('#bg-indicator').click();
+    await page.evaluate(() => document.getElementById('bgagent-indicator').click());
     await expect(page.locator('#bg-dropdown')).toBeVisible();
     const chips = await page.evaluate(() => [...document.querySelectorAll('#bg-dropdown .bg-task-row')].map((el) => ({
       taskId: el.getAttribute('data-task-id') || '',

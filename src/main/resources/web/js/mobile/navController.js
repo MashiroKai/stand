@@ -812,15 +812,11 @@ async function ensurePanelContent(pageId) {
       const isTemp = document.getElementById('main')?.dataset.sessionKind === 'temp';
       const bgDropdown = document.getElementById('bg-dropdown');
       if (bgDropdown) bgDropdown.classList.toggle('bg-temp-tasks', isTemp);
-      if (document.querySelector('#bg-dropdown.hidden')) clickDesktopBtn('bg-indicator');
-      if (!isTemp) {
-        // dock 批：手机层 bgagent 键属退场桌面簇 —— 载体开时补跑子智能体列表
-        // 渲染（桌面键开面分支同款 fetch + render；幂等，收编列表随节点走）。
-        import('../main/bgAgents.js').then((m) => {
-          m.fetchActiveAgentsOnOpen();
-          m.renderBgAgentDropdown();
-        }).catch(() => { /* 未载即无行 */ });
-      }
+      // 合并面板单一化批（2026-12-12）：桌面后台任务键（#bg-indicator）退役，唯一
+      // 入口 = 后台智能体键（同一 #bg-dropdown 载体；开面臂同时拉智能体与任务快照）。
+      // 开面臂本身已含智能体（fetch + render）与后台任务（getActiveBgTasks）两路快照，
+      // 手机层不再自行补跑渲染（dock 批的补渲腿随之删除 —— 同一开面两套入口是分叉源）。
+      if (document.querySelector('#bg-dropdown.hidden')) clickDesktopBtn('bgagent-indicator');
       break;
     }
     case 'profile':

@@ -107,9 +107,13 @@ function watchErrors(page) {
 }
 
 async function openCard(page, taskId) {
-  await page.click('#bg-indicator');
+  // 合并面板单一化批（2026-12-12）：原后台任务键退役，入口 = 后台智能体键
+  // （同一 #bg-dropdown 载体；JS 点击不必可视，0 态下键本身是隐藏的）。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
-  const row = page.locator('#bg-dropdown > .bg-dropdown-list').first()
+  // 选择器清欠（合并面单一化批 2026-12-12）：任务行落 .bg-section-tasks 节内，
+  // 原直接子代选择器（`#bg-dropdown > .bg-dropdown-list`）自分区批起就落了空。
+  const row = page.locator('#bg-dropdown .bg-section-tasks .bg-dropdown-list').first()
     .locator(`.bg-task-row[data-task-id="${taskId}"]`);
   await expect(row).toHaveCount(1);
   await row.click();

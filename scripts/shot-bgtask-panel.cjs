@@ -116,7 +116,7 @@ const AGENT_FRAMES = [
     await page.waitForTimeout(300);
 
     // ── 截图 1：后台任务面板（三类来源标签 + 状态阶梯）──
-    await page.click('#bg-indicator');
+    await page.evaluate(() => document.getElementById('bgagent-indicator').click());
     await page.waitForSelector('#bg-dropdown:not(.hidden) .bg-task-row', { timeout: 5000 });
     await page.waitForTimeout(250);
 
@@ -136,7 +136,7 @@ const AGENT_FRAMES = [
         listRole: dd.querySelector('.bg-dropdown-list')?.getAttribute('role'),
         rowA11y: rows.every((r) => r.getAttribute('role') === 'listitem' && r.tabIndex === 0),
         nameLines: dd.querySelectorAll('.bg-task-name-line .bg-task-name').length,
-        indicatorA11y: (() => { const i = document.querySelector('#bg-indicator'); return i.getAttribute('role') === 'button' && i.getAttribute('aria-expanded') === 'true'; })(),
+        indicatorA11y: (() => { const i = document.querySelector('#bgagent-indicator'); return i.getAttribute('role') === 'button' && i.getAttribute('aria-expanded') === 'true'; })(),
       };
     });
     if (colorScheme === 'dark') {
@@ -160,8 +160,8 @@ const AGENT_FRAMES = [
     //    编排非样式改动；两下拉本就同锚点（top:50px right:24px）互斥打开。
     //    空白启动 fallback 会自动打开 canvas 插件页（main.js:3179 openPlugins），
     //    取景时隐藏 canvas 列避免遮挡下拉。
-    await page.click('#bg-indicator'); // close bg
-    await page.click('#bgagent-indicator'); // open subagent
+    await page.evaluate(() => document.getElementById('bgagent-indicator').click()); // close bg
+    await page.evaluate(() => document.getElementById('bgagent-indicator').click()); // open subagent
     await page.waitForSelector('#bgagent-dropdown:not(.hidden) .bg-task-row', { timeout: 5000 });
     await page.evaluate(() => {
       const bg = document.querySelector('#bg-dropdown');
@@ -205,7 +205,7 @@ const AGENT_FRAMES = [
     await df({ type: 'activeBgTasks', tasks: {} });
     await page.waitForTimeout(200);
     await page.evaluate(() => {
-      const ind = document.querySelector('#bg-indicator');
+      const ind = document.querySelector('#bgagent-indicator');
       ind.classList.remove('hidden'); // 空态验收：强制可达（平时 count=0 指示器隐藏）
       ind.click();
     });
@@ -214,7 +214,8 @@ const AGENT_FRAMES = [
       const dd = document.querySelector('#bg-dropdown');
       return { empty: dd.querySelector('.bg-dropdown-empty')?.textContent || '', visible: !dd.classList.contains('hidden') };
     });
-    if (colorScheme === 'dark') ok('empty state renders i18n line', probe3.visible && probe3.empty.includes('后台任务'));
+    // 合并面板单一化批（2026-12-12）：空态文案 = 载体级唯一合并语（原任务语只在临时会话用）。
+    if (colorScheme === 'dark') ok('empty state renders merged i18n line', probe3.visible && probe3.empty.includes('暂无后台智能体与任务'));
     const shot3 = join(OUT_DIR, `20260907_bgtask-panel-empty-${colorScheme}.png`);
     await page.locator('#bg-dropdown').screenshot({ path: shot3 });
     console.log(`saved ${shot3}`);
