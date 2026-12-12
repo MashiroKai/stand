@@ -1627,7 +1627,7 @@ export default {
   'migration.barEphemeral': 'Tier B · With history toggle',
   'migration.barExpired': 'Tier C · Excluded',
   'migration.allSessions': 'Include all past background sessions',
-  'migration.allSessionsHint': 'When off, packs Tier A user data (including social-db; the server keeps no chat history, so history is lost on disk loss unless backed up or packed). Turn on to also pack Tier B cold archives, delegate attachments, and social-media attachment mirrors',
+  'migration.allSessionsHint': 'Off: required data only (no server-side history). On: also packs cold archives, delegate and social media attachments.',
   'migration.exportBtn': 'Export Data Pack',
   'migration.importBtn': 'Import Data Pack',
   'migration.previewBtn': 'Preview Contents',
@@ -3758,7 +3758,7 @@ export default {
   'social.weixinIlink.archive.hint': 'Unbind: stops the channel and returns the card to the not-created state. Credentials are kept — nothing is deleted.',
   'social.feishu.name': 'Feishu',
   // social-fix (2026-09-28): the manual-fill instruction is gone with the form.
-  'social.feishu.desc': '1) Create a custom enterprise app in the Feishu Open Platform and add the bot capability. 2) Copy App ID and App Secret from the credentials page into the matching fields below. 3) Select “Verify and save” to check the configuration and connect. Add an event-subscription token according to the app settings. Messages enter the bound session and replies return to Feishu.',
+  'social.feishu.desc': 'Create an enterprise app with the bot capability, paste App ID and secret below, then verify and save. Replies return to Feishu.',
   'social.feishu.field.appId': 'App ID',
   'social.feishu.field.appSecret': 'App secret',
   'social.feishu.field.verificationToken': 'Verification token',
