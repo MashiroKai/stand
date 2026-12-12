@@ -8,10 +8,10 @@ Super Agent 之后，是组织智能：多人多机的虚拟工作空间——�
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/MashiroKai/stand?include_prereleases&label=release)](https://github.com/MashiroKai/stand/releases)
-[![Stars](https://img.shields.io/github/stars/MashiroKai/stand)](https://github.com/MashiroKai/stand/stargazers)
+[![Stars](https://img.shields.io/github/stars/MashiroKai/stand)](https://github.com/MashiroKai/stand)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)
 
-[官网](https://mystand.space) · [Releases](https://github.com/MashiroKai/stand/releases) · [文档](https://mystand.space/docs)
+[官网](https://mystand.space) · [Releases](https://github.com/MashiroKai/stand/releases) · [文档](https://mystand.space/zh/docs)
 
 **简体中文 | [English](README.en.md)**
 
@@ -98,7 +98,7 @@ Stand 用 **Scala 3** 写，跑在自有 actor 运行时上（消息传递与状
 - **微信（iLink）**：通过官方 ClawBot 插件接入，插件挂在你的 OpenClaw host 上；Stand 只提供接缝，不实现 iLink 协议。扫码即可完成绑定，凭据不进仓、不进日志。细节见 [微信（iLink）渠道](WEIXIN-ILINK.md)。
 - **飞书**：在飞书开放平台建企业自建应用并加机器人能力，把 App ID / App Secret 填进社交面板的飞书卡片，验证保存后绑定会话；飞书消息进该会话，回复原路发回。
 
-更多接入细节与截图在官网文档：[mystand.space/docs](https://mystand.space/docs)。
+更多接入细节与截图在官网文档：[mystand.space/zh/docs](https://mystand.space/zh/docs)。
 
 ## 插件与技能
 

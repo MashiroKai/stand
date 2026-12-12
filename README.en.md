@@ -8,10 +8,10 @@ Beyond the super agent comes organizational intelligence — a shared workspace 
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/MashiroKai/stand?include_prereleases&label=release)](https://github.com/MashiroKai/stand/releases)
-[![Stars](https://img.shields.io/github/stars/MashiroKai/stand)](https://github.com/MashiroKai/stand/stargazers)
+[![Stars](https://img.shields.io/github/stars/MashiroKai/stand)](https://github.com/MashiroKai/stand)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)
 
-[Website](https://mystand.space) · [Releases](https://github.com/MashiroKai/stand/releases) · [Docs](https://mystand.space/docs)
+[Website](https://mystand.space) · [Releases](https://github.com/MashiroKai/stand/releases) · [Docs](https://mystand.space/en/docs)
 
 **[简体中文](README.md) | English**
 
@@ -98,7 +98,7 @@ Stand is written in **Scala 3** on a self-developed actor runtime (message passi
 - **Weixin (iLink)**: connected through the official ClawBot plugin attached to your OpenClaw host; Stand hosts only the seam and does not implement the iLink protocol. Scan to bind, and no credential is ever stored in the repo or printed in a log. Details: [Weixin (iLink) channel](WEIXIN-ILINK.md).
 - **Feishu**: create an enterprise self-built app with the bot capability, paste its App ID / App Secret into the Feishu card in the social panel, verify and save, then bind the conversation — Feishu messages enter that session and replies go back the same way.
 
-More integration detail and screenshots live in the website docs: [mystand.space/docs](https://mystand.space/docs).
+More integration detail and screenshots live in the website docs: [mystand.space/en/docs](https://mystand.space/en/docs).
 
 ## Plugins and skills
 
