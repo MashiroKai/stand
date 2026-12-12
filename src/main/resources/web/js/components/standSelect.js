@@ -151,7 +151,9 @@ export function trackPopoverPosition(menuEl, triggerEl, placeOpts, onClose) {
 
 /**
  * 构建菜单选项行（与主会话 .composer-model-item 同款）。
- * @param {{value: string, label: string, desc?: string, mark?: string, selected?: boolean, disabled?: boolean, extraClass?: string}} spec
+ * @param {{value: string, label: string, desc?: string, mark?: string, ariaLabel?: string, selected?: boolean, disabled?: boolean, extraClass?: string}} spec
+ *   `ariaLabel` = 该行的**无障碍名**（可见文案被删/被省略时唯一的语义来源；
+ *   未给 = 行内文字自成语义，与既有消费面逐字等价）。
  * @returns {HTMLButtonElement}
  */
 export function createStandMenuRow(spec) {
@@ -161,6 +163,7 @@ export function createStandMenuRow(spec) {
   row.dataset.value = spec.value;
   row.setAttribute('role', 'option');
   row.setAttribute('aria-selected', spec.selected ? 'true' : 'false');
+  if (spec.ariaLabel) row.setAttribute('aria-label', spec.ariaLabel);
 
   const body = document.createElement('span');
   body.className = 'stand-select-item-body';

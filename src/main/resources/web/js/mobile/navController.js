@@ -407,7 +407,11 @@ function toggleMobileDeviceSwitchDropdown(triggerEl) {
         value: dev.id,
         label: dev.name,
         desc: statusText,
-        mark: switchable ? t('profile.deviceSwitch') : undefined,
+        // 作者 2026-12-12 裁定一：可切换行的 mark 槽只放 `›`（可见「切换」二字退役，
+        // 整行点击是唯一交互）；语义交给 aria-label（`profile.deviceSwitchTo`）。
+        // 不可用行（当前 / 离线 / 未知）零 mark，只出 desc 状态词。
+        mark: switchable ? '\u203A' : undefined,
+        ariaLabel: switchable ? t('profile.deviceSwitchTo', { name: dev.name }) : undefined,
         selected: !!dev.current,
         disabled: !switchable,
         extraClass: 'mf-device-switch-item',

@@ -4084,16 +4084,16 @@ export default {
   'schedCard.errEngine': 'Engine rejected: {detail}',
   'schedCard.errGeneric': 'Write failed — change not saved',
   // ── profile-multidevice batch (single-page profile / read-only identity / device list) ──
-  'profile.deviceSection': 'Devices',
+  // Device-switch batch (author ruling 2026-12-12): switchable rows no longer carry a
+  // visible "Switch" label (`›` chevron + whole-row click carry the affordance), so
+  // `profile.deviceSwitch` retires; `deviceSection` / `deviceSignOut*` lost their last
+  // call sites when the entries moved to the avatar menu and the workbench.
   'profile.deviceConsole': 'Switch device console',
   'profile.deviceCurrent': 'This device',
-  'profile.deviceSwitch': 'Switch',
   'profile.deviceSwitchTo': 'Switch to {name}',
   'profile.deviceUnavailable': 'Unavailable',
   'settings.profileAccountSection': 'Account',
   'settings.profileMemorySection': 'Profile & Memory',
-  'profile.deviceSignOut': 'Sign out',
-  'profile.deviceSignOutCurrent': 'Sign out on this device',
   'profile.deviceOnline': 'Online',
   'profile.deviceOffline': 'Offline',
   'profile.deviceLastSeen': 'Last active {when}',

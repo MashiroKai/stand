@@ -3986,16 +3986,15 @@ export default {
   'schedCard.errEngine': '引擎拒绝：{detail}',
   'schedCard.errGeneric': '写入失败，改动未保存',
   // ── profile-multidevice 批（单页资料 / 只读身份 / 设备清单含逐设备退出）──
-  'profile.deviceSection': '设备',
+  // 设备切换批（作者 2026-12-12 裁定一）：可切换行不再出可见「切换」二字（`›` 箭头 +
+  // 整行点击承担可点性），语义键 `profile.deviceSwitch` 随之退役；`deviceSection` /
+  // `deviceSignOut*` 三键在入口迁移到头像菜单与工作台后已零引用，同批清除（死键）。
   'profile.deviceConsole': '切换设备控制台',
   'profile.deviceCurrent': '本机',
-  'profile.deviceSwitch': '切换',
   'profile.deviceSwitchTo': '切换到 {name}',
   'profile.deviceUnavailable': '不可用',
   'settings.profileAccountSection': '账号信息',
   'settings.profileMemorySection': '个人资料与记忆',
-  'profile.deviceSignOut': '退出',
-  'profile.deviceSignOutCurrent': '退出本机登录',
   'profile.deviceOnline': '在线',
   'profile.deviceOffline': '离线',
   'profile.deviceLastSeen': '最近活动 {when}',

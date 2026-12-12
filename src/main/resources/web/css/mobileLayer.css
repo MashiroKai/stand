@@ -5547,6 +5547,9 @@ body.mobile-layer #settings-profile-overlay .settings-profile-modal {
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item {
   min-height: 44px;
 }
+/* 三态点（作者 2026-12-12 卡②「在线实心 / 离线空心灰 / 未知黄，未知不画成离线」）：
+   本面是 `.stand-select-menu`，吃不到 split.css 的 `.fm-context-menu .fm-menu-dot`
+   族 ⇒ 本块自持一份，三态逐条与桌面同口径（未知 = 警示黄，绝不落到离线档）。 */
 body.mobile-layer #mobile-device-switch-menu .fm-menu-dot {
   width: 7px;
   height: 7px;
@@ -5558,8 +5561,38 @@ body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-online {
   background: var(--status-ok, #3dd68c);
 }
 body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-offline {
-  background: var(--color-text-muted, #8b8e96);
-  opacity: 0.55;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-text-muted, #8b8e96);
+  opacity: 0.75;
+}
+body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-unknown {
+  background: var(--color-warning, #ff9800);
+}
+/* 可点暗示（作者 2026-12-12 裁定一）：可切换行右槽只剩 `›`，整行点击是唯一交互。
+   箭头恒 accent 墨色（可点信号），按压时右移 2px；禁用行（本机/离线/未知）零 mark。 */
+body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled) .stand-select-item-mark {
+  color: var(--accent, #4c8dff);
+  font-size: 16px;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled):active {
+  background: var(--ds-etched-bg);
+}
+body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled):active .stand-select-item-mark {
+  transform: translateX(2px);
+}
+/* 宽度纪律（裁定二·移动端下拉不越界）：长设备名单行省略，行宽由菜单 maxWidth 封顶
+   （placeStandPopover 已把 left/maxWidth 钳在视口内）⇒ 名称再长也不撑破下拉。 */
+body.mobile-layer #mobile-device-switch-menu .stand-select-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled) .stand-select-item-mark {
+    transition: none;
+  }
 }
 /* 手机层：返回腿 = 注入的左上「<」(`mobileSheetBack`)，右上「×」重复 ⇒ 收掉。 */
 body.mobile-layer .ui-close-btn { display: none; }

@@ -960,6 +960,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   white-space: nowrap;
 }
 .pd-device-action[hidden] { display: none; }
+.pd-device-action svg { display: block; }
 .pd-device-row.is-switchable:hover .pd-device-action {
   color: var(--color-text);
 }

@@ -550,9 +550,16 @@
 .fm-context-menu .fm-menu-dot.is-online {
   background: var(--status-ok, #3dd68c);
 }
+/* 三态必须彼此可辨（作者 2026-12-12 卡②「在线实心 / 离线空心灰 / 未知黄，未知不画成
+   离线」）：离线 = 空心环，未知 = 警示黄实心。改前两条都落在 muted 档（离线只是
+   opacity .55，未知连类都没有 ⇒ 与离线同色）——「未知」被画成了「离线」。 */
 .fm-context-menu .fm-menu-dot.is-offline {
-  background: var(--color-text-muted, #8b8e96);
-  opacity: 0.55;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-text-muted, #8b8e96);
+  opacity: 0.75;
+}
+.fm-context-menu .fm-menu-dot.is-unknown {
+  background: var(--color-warning, #ff9800);
 }
 .fm-context-menu .fm-menu-label {
   flex: 1 1 auto;
@@ -574,6 +581,31 @@
   flex: none;
   font-size: var(--ds-fs-meta, 11px);
   color: var(--color-text-muted, #8b8e96);
+}
+/* 可点暗示（作者 2026-12-12 裁定一）：可切换行右槽的右向箭头。可见的「切换」二字
+   退役后，行的可点性由箭头 + 悬停/按压态承担 ⇒ 保留 hover 位移与墨色升档，禁用行
+   恒 muted 且无位移（死行不得长得像活行）。屏上排版留档：箭头与行名之间是行内
+   gap，不新增槽位。 */
+.fm-context-menu .fm-menu-chev {
+  flex: none;
+  margin-left: 2px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--color-text-muted, #8b8e96);
+  transition: color 120ms ease, transform 120ms ease;
+}
+.fm-context-menu button.fm-context-menu-item--rich:not(.disabled):hover .fm-menu-chev,
+.fm-context-menu button.fm-context-menu-item--rich:not(.disabled):focus-visible .fm-menu-chev,
+.fm-context-menu button.fm-context-menu-item--rich:not(.disabled):active .fm-menu-chev {
+  color: var(--accent, #4c8dff);
+  transform: translateX(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fm-context-menu .fm-menu-chev { transition: none; }
+}
+.fm-context-menu button.disabled .fm-menu-chev {
+  color: var(--color-text-muted, #8b8e96);
+  transform: none;
 }
 @media (hover: hover) {
   .explorer-context-menu button.disabled:hover,

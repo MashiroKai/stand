@@ -156,8 +156,11 @@ export function switchToDevice(deviceId, onSwitch) {
   const peer = peers.find((p) => p.id === targetId);
   if (!peer || peer.online !== true) return;
   if (typeof onSwitch === 'function') onSwitch(peer);
+  // 设备作用域重建的**唯一**总线 = `deviceScope.setActiveDeviceId`（内部按
+  // `branding.setDeviceScopeId` 通知全部订阅面 + 派 `nf-device-switched`）⇒ 本函
+  // 不再另派一次自定义事件（`nf-device-switcher-select` 全仓零监听，2026-12-12
+  // 设备切换批清除）。
   setActiveDeviceId(targetId);
-  document.dispatchEvent(new CustomEvent('nf-device-switcher-select', { detail: { deviceId: targetId } }));
   void import('./ws.js').then((m) => {
     if (typeof m.forceReconnect === 'function') m.forceReconnect();
   }).catch(() => {});
@@ -213,10 +216,11 @@ function applyRowState(row, dev) {
     } else if (switchable) {
       actionEl.hidden = false;
       actionEl.classList.remove('is-disabled');
-      actionEl.replaceChildren(
-        h('span', { class: 'pd-device-action-text', text: t('profile.deviceSwitch') }),
-        svgNode(CHEVRON_RIGHT_SVG),
-      );
+      // 作者 2026-12-12 裁定一：可切换行右槽只留右向箭头（可见「切换」二字退役；
+      // 整行点击是唯一交互，语义由行 aria-label `profile.deviceSwitchTo` 承担）。
+      const chev = svgNode(CHEVRON_RIGHT_SVG);
+      if (chev) actionEl.replaceChildren(chev);
+      else actionEl.replaceChildren();
     } else {
       actionEl.hidden = false;
       actionEl.classList.add('is-disabled');
