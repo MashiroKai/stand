@@ -203,7 +203,12 @@ export async function mountDiff(host, opts = {}) {
   const capsuleState = tabChrome ? 'nav'
     : (titleInfo && (titleInfo.counts || titleInfo.status) ? 'pending' : 'nav');
   const pillKeepsCounts = capsuleState !== 'pending';
-  if (titleInfo && !tabChrome) {
+  //    标题重复（作者打回 2026-12-12）：canvas 面（审阅页签 / Diff 视角）的顶栏胶囊
+  //    已经写了「<文件名> · 审阅」，单文件时再挂一颗只写文件名的胶囊就是同一件事说
+  //    两遍（实拍 `notes.md · 审阅` 之下又一枚 `notes.md`）。⇒ 单文件 + canvas 宿主
+  //    不建标题胶囊；多文件审阅才建（那时文件名是"我在看哪一个"的唯一标识）。
+  const dupCanvasTitle = !multi && !!(typeof host.closest === 'function' && host.closest('.canvas-tab-pane'));
+  if (titleInfo && !tabChrome && !dupCanvasTitle) {
     const head = document.createElement('div');
     head.className = 'nf-dv-head';
     const pill = document.createElement('div');

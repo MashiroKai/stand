@@ -128,7 +128,9 @@ try {
 
   // ── G 破坏·去掉 canvas 顶部标题（G8a 判据）──────────────────────────────────
   leg('G 破坏（去掉审阅面 canvas 顶部标题段）→ 红', true, () => withMutation(
-    IDX, 'if (titleInfo && !tabChrome) {', 'if (false) {', () => runSpec(mWeb)));
+    // 顶部去重批（2026-12-12）：条件新增 canvas 宿主单文件去重项 ⇒ 锚换字面；
+    // 破坏语义不变 —— 自建标题胶囊的面（非 canvas 宿主）不再建标题胶囊 ⇒ G8a 红。
+    IDX, 'if (titleInfo && !tabChrome && !dupCanvasTitle) {', 'if (false) {', () => runSpec(mWeb)));
 
   // ── H 破坏·动作带退回旧容器类名（G8b/G8c 判据：不再是 canvas 右下角控件带）──
   leg('H 破坏（全部接受/拒绝带退回旧工具条容器类名）→ 红', true, () => withMutation(

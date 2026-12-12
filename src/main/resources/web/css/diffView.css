@@ -1053,12 +1053,12 @@ body.mobile-layer .nf-dv-allbar.stand-fab-group {
 }
 /* 带清退场（响应式门控：无未审变更 ⇒ 组退场）。 */
 .nf-dv-allbar[hidden] { display: none; }
-/* 两端同吃运行时实测值（--nf-dv-fab-top / --nf-dv-fab-bottom 由 js 写，见
-   js/diffView/index.js alignActionBand）：右组座位随 #mobile-dock / safe-area /
-   视口变化，任何纯 CSS 公式都只是猜测，故不再按端分叉。 */
 /* 底部无截断（作者打回 3）：代码滚动区**不设上限、不留硬底带**，滚动体底部只留
-   净空让最后一行能完整滚到浮钮上方（通底滚动 + 底角悬浮，非裁切）。 */
-.nf-dv { position: relative; }
+   净空让最后一行能完整滚到浮钮上方（通底滚动 + 底角悬浮，非裁切）。
+   注：`.nf-dv` 本身**不设 `position: relative`** —— 设了就把 `.nf-dv-subbar`
+   （`.canvas-tab-pane .nf-dv-subbar` 是 absolute）的包含块从 pane 改成本体，
+   胶囊被推到「本体顶 + --dv-subbar-top」= 又多一层标题带高度（作者实拍
+   「顶部这么大一块空着」的根因之一，实测 +82px）。 */
 .nf-dv .cm-scroller { padding-bottom: var(--nf-dv-scroll-end, 96px); }
 /* 「做笔记」浮钮（#canvas-notes-fab = .cn-notes-fab）在审阅/Diff 面**不挂用**：
    作者原话「明显多了一个做笔记的按钮（这个明显是没用的）」。

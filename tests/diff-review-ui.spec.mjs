@@ -550,6 +550,32 @@ try {
       && chrome.pillGlass !== 'none' && Math.abs(chrome.headCenter) <= 1,
     JSON.stringify({ head: chrome.headPresent, text: chrome.titleText, counts: chrome.titleHasCounts, status: chrome.titleHasStatus, glass: chrome.pillGlass, center: chrome.headCenter }));
 
+  // 顶部去重（作者打回 2026-12-12「顶部为什么这么大一块空着？而且好像有标题重复」）：
+  // canvas 宿主的单文件审阅面（真实审阅页签的挂载链）**零重复文件条** —— Canvas 顶栏
+  // 胶囊已经写「<文件> · 审阅」；多文件面保留文件条（那时文件名是"在看哪一个"的唯一
+  // 标识）。同时判分组把重复的标题带整块摘掉，而不是藏起来（DOM 零残留）。
+  await page.evaluate(() => window.__showPage('review-canvas'));
+  await page.waitForTimeout(120);
+  const dupTitle = await page.evaluate(() => {
+    const pane = document.querySelector('#page-review-canvas .canvas-tab-pane');
+    const read = (el) => (el ? 1 : 0);
+    return {
+      singleTitle: read(pane.querySelector('.nf-dv-title')),
+      singleHead: read(pane.querySelector('.nf-dv-head')),
+      singleDv: read(pane.querySelector('.nf-dv')),
+      capPresent: read(pane.querySelector('.nf-dv-subbar-capsule')),
+      subbarTop: getComputedStyle(pane).getPropertyValue('--dv-subbar-top').trim() || null,
+      clearTop: getComputedStyle(pane).getPropertyValue('--dv-clear-top').trim() || null,
+      multiTitle: read(document.querySelector('#page-multi .nf-dv-title')),
+    };
+  });
+  ok('G8j 单文件 canvas 审阅面零重复标题条（多文件面仍留文件条）+ 顶部占位变量在场',
+    dupTitle.singleDv === 1 && dupTitle.singleTitle === 0 && dupTitle.singleHead === 0
+      && dupTitle.capPresent === 1 && dupTitle.multiTitle === 1,
+    JSON.stringify(dupTitle));
+  await page.evaluate(() => window.__showPage('review'));
+  await page.waitForTimeout(80);
+
   ok('G8b 底栏 = 与 Diff 视角同形的 ✓✓ / ✕ 图标圆钮（零文字条、零组玻璃、恰 2 钮带图标）',
     chrome.barPresent && !chrome.bandGroup && chrome.bandBtns !== 0
       && chrome.bandBtnText === '' && chrome.bandBtnIcon

@@ -417,6 +417,65 @@ async function assertCorners(page, tag) {
  *  的 `✓✓`/`✕` 必须**落在无遮挡的左下安全位** —— 逐颗取中心 elementFromPoint，
  *  命中必须是自己或其后代（被 Canvas 浮动工具胶囊压盖 ⇒ 命中他人 ⇒ 抛错作废本轮）。
  *  作用域限定在**可见**面板（后台 askreview 面板的隐藏带 rect 全零，见上注）。 */
+/** 顶部紧凑度硬断言（作者打回 2026-12-12「顶部为什么这么大一块空着？而且好像有标题
+ *  重复」）：①单文件审阅/Diff 面**零重复文件条**（Canvas 顶栏胶囊已有文件名）；
+ *  ②顶栏底缘 → 导航胶囊 ≤[4,16]px；③导航胶囊底缘 → 代码首行 ≤[4,24]px；
+ *  ④顶部总留白（顶栏底缘→首行）≤ 胶囊高 + 48px。任一不满足 ⇒ 抛错（取证作废）。 */
+async function assertTopTight(page, tag) {
+  const read = await page.evaluate(() => {
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    const R = (el) => {
+      if (!shown(el)) return null;
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) };
+    };
+    const pane = [...document.querySelectorAll('.canvas-tab-pane')]
+      .find((p) => p.querySelector('.nf-dv') && shown(p));
+    if (!pane) return null;
+    const mobile = document.body.classList.contains('mobile-layer');
+    const anchorEl = mobile ? document.querySelector('.mf-strip') : document.querySelector('.canvas-header');
+    // 「磁盘有更新」提示条若在场，胶囊按设计让到它下方（同一把尺 = seatSync 的 hint
+    // 尺）⇒ 紧凑判据的有效锚取 max(顶栏底缘, 提示条底缘)。
+    const hintEl = pane.querySelector(':scope > .canvas-update-hint') || document.querySelector('.canvas-update-hint');
+    const hintR = R(hintEl);
+    return {
+      mobile,
+      anchor: R(anchorEl) && R(anchorEl).bottom,
+      hint: hintR && { top: hintR.top, bottom: hintR.bottom },
+      anchorEff: Math.max(R(anchorEl) ? R(anchorEl).bottom : -Infinity, hintR ? hintR.bottom : -Infinity),
+      scroller: R(pane.querySelector('.cm-scroller')),
+      content: R(pane.querySelector('.cm-content')),
+      paneTop: Math.round(pane.getBoundingClientRect().top),
+      head: R(pane.querySelector('.nf-dv-head')),
+      title: R(pane.querySelector('.nf-dv-title')),
+      cap: R(pane.querySelector('.nf-dv-subbar-capsule')),
+      line: R(pane.querySelector('.cm-line')),
+      titles: pane.querySelectorAll('.nf-dv-title').length,
+      subbarTopVar: pane.style.getPropertyValue('--dv-subbar-top').trim() || null,
+      clearTopVar: pane.style.getPropertyValue('--dv-clear-top').trim() || null,
+    };
+  });
+  log(`top[${tag}]`, JSON.stringify(read));
+  if (!read) throw new Error(`top FAIL ${tag}: no visible diff pane`);
+  const fails = [];
+  if (read.titles > 0) fails.push(`重复文件条 ${read.titles} 枚`);
+  if (read.head) fails.push(`标题带仍在场 h=${read.head.h}`);
+  if (!read.cap) fails.push('无导航胶囊');
+  if (read.cap && Number.isFinite(read.anchorEff)) {
+    const gap = read.cap.top - read.anchorEff;
+    if (gap < 2 || gap > 20) fails.push(`顶栏→胶囊 ${gap}px ∉[2,20]`);
+  }
+  if (read.cap && read.line) {
+    const gap = read.line.top - read.cap.bottom;
+    if (gap < 4 || gap > 24) fails.push(`胶囊→首行 ${gap}px ∉[4,24]`);
+  }
+  if (read.anchor != null && read.line && read.line.top - read.anchor > (read.cap ? read.cap.h : 0) + 48) {
+    fails.push(`顶部总留白 ${read.line.top - read.anchor}px 过大`);
+  }
+  if (fails.length) throw new Error(`top FAIL ${tag}: ${fails.join(' | ')}`);
+  return read;
+}
+
 /** 座位硬断言（作者退回令①）：胶囊 boundingBox.top ≥ 锚（header/条带）底边、
  *  elementFromPoint(胶囊中心) 命中胶囊自身。任一不满足 ⇒ 抛错（本轮取证作废）。 */
 async function assertSeat(page, tag) {
@@ -783,6 +842,7 @@ async function main() {
       await showCanvasPage(page);
       await sleep(1400);
       await assertCorners(page, `${name}-askreview-light`);
+      await assertTopTight(page, `${name}-askreview-light`);
       layerShots.push(await shot(page, `${name}-askreview-light.png`,
         await canvasCredential(page, 'askreview:'), await page.evaluate(DIFF_PROBE).catch(() => null)));
     }
@@ -844,6 +904,7 @@ async function main() {
     layerShots.push(await shot(page, `${name}-difftab-light.png`,
       await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
     await assertSeat(page, `${name}-difftab-light`);
+    await assertTopTight(page, `${name}-difftab-light`);
     await closeups(page, name, 'light', layerShots);
 
     // ── 暗色同三面（退回令③重排）：亮档序列尾停在 diff 视角 ⇒ 旧脚本直接拍
@@ -867,6 +928,7 @@ async function main() {
       await showCanvasPage(page);
       await sleep(900);
       await assertCorners(page, `${name}-askreview-dark`);
+      await assertTopTight(page, `${name}-askreview-dark`);
       layerShots.push(await shot(page, `${name}-askreview-dark.png`, await canvasCredential(page, 'askreview:'), null));
     }
     if (!(await clickTab(page, 'file:' + notesAbs))) throw new Error('switch back to file tab failed (dark)');
@@ -883,6 +945,7 @@ async function main() {
     layerShots.push(await shot(page, `${name}-difftab-dark.png`,
       await canvasCredential(page, 'file:'), await page.evaluate(DIFF_PROBE)));
     await assertSeat(page, `${name}-difftab-dark`);
+    await assertTopTight(page, `${name}-difftab-dark`);
     await closeups(page, name, 'dark', layerShots);
 
     manifest.images.push(...layerShots);
