@@ -3373,7 +3373,7 @@ function reconcileBgList(listEl, html) {
     return;
   }
   const tpl = document.createElement('template');
-  setHtmlTree(tpl, html);
+  setHtmlTree(tpl.content, html);
   const nextChildren = [...tpl.content.children];
   const curChildren = [...listEl.children];
   const curByKey = new Map();

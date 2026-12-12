@@ -808,7 +808,7 @@ function applyPluginUpdates(content, updates) {
       return;
     }
     const tpl = document.createElement('template');
-    setHtmlTree(tpl, nextHtml.trim());
+    setHtmlTree(tpl.content, nextHtml.trim());
     const nextEl = tpl.content.firstElementChild;
     if (!nextEl) return;
     if (existing) {
@@ -1220,7 +1220,7 @@ function domCardSignature(card) {
  *  name, then rejected block sorted by name). Returns the inserted element. */
 function insertCardSorted(list, cardHtml, name, isRejected) {
   const tpl = document.createElement('template');
-  setHtmlTree(tpl, cardHtml.trim());
+  setHtmlTree(tpl.content, cardHtml.trim());
   const el = tpl.content.firstElementChild;
   const groupOf = (c) => (c.classList.contains('rejected') ? 1 : 0);
   const group = isRejected ? 1 : 0;

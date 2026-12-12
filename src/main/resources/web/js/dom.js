@@ -118,7 +118,9 @@ export function frag(...children) {
  * `<link>` 会被吸进 document.head（于是从子树消失），前导空白会被丢弃；加前缀后
  * 它们与 innerHTML（in-body 片段解析）落在同一位置，子树逐字节一致。
  *
- * @param {Element} node 目标节点（其全部子节点被替换）
+ * @param {Element | DocumentFragment} node 目标节点（其全部子节点被替换；`<template>`
+ *   写入必须指向 `.content` —— template 自身不挂子节点，`template.replaceChildren`
+ *   会把子树写进模板元素、`template.content.children` 仍为空）
  * @param {string|null|undefined} html
  */
 export function setHtmlTree(node, html) {

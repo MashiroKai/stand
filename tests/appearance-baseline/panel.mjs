@@ -65,7 +65,11 @@ try {
     const records = (name === 'all' ? ids : [valid(name)]).map(compare);
     mkdirSync(results, { recursive: true });
     writeFileSync(join(results, 'compare.json'), JSON.stringify(records, null, 2) + '\n');
-    for (const row of records) console.log(`${row.status} ${row.panel}${row.reason ? `: ${row.reason}` : ''}`);
+    // 差异必须报数：只打 FAIL 而不给读数时，重批决策没有任何依据。
+    for (const row of records) {
+      const tail = row.reason ? `: ${row.reason}` : (row.differences?.length ? `: ${row.differences.length} 处差异（${row.differences.slice(0, 3).map(d => `${d.theme}/${d.element}/${d.property}`).join('，')}${row.differences.length > 3 ? '，…' : ''}）` : '');
+      console.log(`${row.status} ${row.panel}${tail}`);
+    }
     if (records.some(row => row.status === 'FAIL')) process.exitCode = 1;
   } else if (operation === 'batch') {
     mkdirSync(results, { recursive: true });

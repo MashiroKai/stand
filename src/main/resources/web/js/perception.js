@@ -820,7 +820,7 @@ async function loadDraft(draftId) {
 
 function mailHtmlToSnippet(html) {
   const tpl = document.createElement('template');
-  setHtmlTree(tpl, sanitizeMailHtml(html || ''));
+  setHtmlTree(tpl.content, sanitizeMailHtml(html || ''));
   return (tpl.content.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
@@ -913,7 +913,7 @@ function showReceipt(face, ok, data, errMsg, doc) {
 /** 快照/引用 HTML 白化：剥 script/style/事件属性（卡面只读展示）。 */
 function sanitizeMailHtml(html) {
   const tpl = document.createElement('template');
-  setHtmlTree(tpl, String(html || ''));
+  setHtmlTree(tpl.content, String(html || ''));
   tpl.content.querySelectorAll('script,style,link,iframe,object,embed').forEach(el => el.remove());
   tpl.content.querySelectorAll('*').forEach(el => {
     [...el.attributes].forEach(attr => {
