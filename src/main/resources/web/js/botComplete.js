@@ -95,6 +95,7 @@ function collectRosterDevices(roster) {
  * @returns {Array<{kind: 'bot'|'friend'|'group'|'device', id: string, name: string, avatarUrl?: string, avatar?: any, platform?: string, online?: boolean, isSelf?: boolean, raw: any}>}
  */
 export function getMentionTargetsSnapshot() {
+  /** @type {Array<{kind: 'bot'|'friend'|'group'|'device', id: string, name: string, avatarUrl?: string, avatar?: any, platform?: string, online?: boolean, isSelf?: boolean, raw: any}>} */
   const out = [];
   for (const b of getBotsSnapshot()) {
     out.push({ kind: 'bot', id: b.id || '', name: b.name, avatarUrl: b.avatarUrl, avatar: b.avatar, raw: b });

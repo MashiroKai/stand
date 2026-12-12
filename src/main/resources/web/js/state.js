@@ -497,6 +497,15 @@ onDeviceSwitch(() => {
  *   getMobileDockRect?: () => DOMRect|null,
  *   focusMobileChatDock?: () => void,
  *   setMobileChromeTaskHidden?: (hidden: boolean) => void,
+ *   openAskWithSelection?: (selText?: string) => Promise<boolean>,
+ *   getBotForSession?: (sid: string) => any,
+ *   getBotDisplayNameForSession?: (s: any) => string,
+ *   getActiveSessionBotScope?: () => {isResidentBot: boolean, botId: string|null, projectIds: string[]|null},
+ *   renderBotAvatarNode?: (botOrAvatar: any, size?: number) => HTMLElement | SVGSVGElement,
+ *   openBotProfileModal?: (bot: any) => void,
+ *   isMobileChatActive?: () => boolean,
+ *   openMobileMePage?: () => void,
+ *   popMobilePage?: () => void,
  * }}
  */
 export const uiBridge = {};

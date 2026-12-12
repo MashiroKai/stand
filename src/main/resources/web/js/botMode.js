@@ -509,6 +509,11 @@ export async function fetchBotProfile(id) {
   return data;
 }
 
+/**
+ * 保存 Bot 资料（未传的字段不下发，交由服务端保持原值）。
+ * @param {string} id
+ * @param {{ name?: any, soul?: any, intro?: any, projectIds?: any, plugins?: any, modelRef?: any, subagentModelRef?: any }} patch
+ */
 export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins, modelRef, subagentModelRef }) {
   /** @type {Record<string, any>} */
   const payload = { name, soul };
@@ -852,8 +857,8 @@ function createBotPixelAvatarEditor(opts = {}) {
   pixelGridEl.addEventListener('pointermove', (e) => {
     if (!isDrawing) return;
     const hit = document.elementFromPoint(e.clientX, e.clientY);
-    const cell = hit && hit.closest ? hit.closest('.bot-pixel-cell') : null;
-    if (!cell || !pixelGridEl.contains(cell)) return;
+    const cell = hit instanceof Element ? hit.closest('.bot-pixel-cell') : null;
+    if (!(cell instanceof HTMLElement) || !pixelGridEl.contains(cell)) return;
     const key = `${cell.dataset.r},${cell.dataset.c}`;
     if (key === lastPaintedKey) return;
     lastPaintedKey = key;
@@ -1179,6 +1184,7 @@ function openBotFormModal(opts = {}) {
     },
   });
 
+  /** @type {HTMLElement} */
   let hostEl = backdrop;
   let modalFrameEl = null;
   let mobileSaveBtn = null;
@@ -2406,6 +2412,7 @@ export function openBotProfileModal(bot) {
       errEl.textContent = e?.message || '加载资料失败';
     });
 
+  /** @type {HTMLElement} */
   let hostEl = backdrop;
   /** @type {HTMLDivElement | null} */
   let modalFrameEl = null;
@@ -2413,7 +2420,7 @@ export function openBotProfileModal(bot) {
   let backHandle = null;
   /** @type {{ destroy: () => void } | null} */
   let cornerFabs = null;
-  /** @type {{ close: () => void } | null} */
+  /** @type {{ id: string, close: () => void } | null} */
   let activeSubPage = null;
   const close = () => {
     activeSubPage?.close();
@@ -2518,6 +2525,10 @@ export function openBotProfileModal(bot) {
     },
   };
 
+  /**
+   * @param {{ id: string, title: string, mountBody: (container: HTMLElement) => void,
+   *   onEnter?: (fabHost: HTMLElement) => any, onLeave?: () => void }} opts
+   */
   const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => {
     activeSubPage?.close();
     if (isMobile) {
@@ -2978,12 +2989,12 @@ function countActiveBgTasksForSession(sid) {
 
 export function syncBotPillBadges(sid = state.activeSessionId) {
   const count = countActiveBgAgentsForSession(sid);
-  document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((badge) => {
+  document.querySelectorAll('.bot-topbar-pill [data-bot-action="bg-agents"] .bot-pill-badge').forEach((/** @type {HTMLElement} */ badge) => {
     badge.textContent = count > 99 ? '99+' : String(count);
     badge.hidden = count <= 0;
   });
   const taskCount = countActiveBgTasksForSession(sid);
-  document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((badge) => {
+  document.querySelectorAll('#temp-bg-tasks-btn .bot-pill-badge, #temp-mobile-topbar-pill [data-temp-action="bg-tasks"] .bot-pill-badge').forEach((/** @type {HTMLElement} */ badge) => {
     badge.textContent = taskCount > 99 ? '99+' : String(taskCount);
     badge.hidden = taskCount <= 0;
   });

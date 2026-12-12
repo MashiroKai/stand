@@ -282,6 +282,7 @@ function num(v, fallback) {
  *     timedOut?: boolean,       // 看门已判超时
  *     unconfirmed?: boolean,    // 已发出但断连、无任何回执（结果未知；重连回放对账后清）
  *     settledAt?: number,       // 终态落定时刻（done/aborted 驻留用）
+ *     stickyTerminal?: boolean, // 终态常驻（失败/超时等「须用户行动」的终态不随驻留到期回空闲）
  *   },
  *   now?: number,               // 当前时刻
  *   settleDwellMs?: number,     // 终态驻留时长（缺省 DONE_DWELL_MS）

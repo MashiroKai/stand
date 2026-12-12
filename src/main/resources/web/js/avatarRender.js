@@ -118,7 +118,8 @@ export function avatarCellsSignature(list, total, label) {
 
 /**
  * 头像 src 的单点解析（渲染路径；**同步、零 await**）。
- * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
+ * @param {{userId?: string, avatarUrl?: string, avatar?: string}|undefined|null} person
+ *   `avatar` 是若干上游（bot / friend 快照）里的别名槽位——解析与 `avatarUrl` 等价。
  * @returns {string} objectURL（本地层命中）或远端 URL；无头像 ⇒ `''`
  */
 export function avatarSrc(person) {

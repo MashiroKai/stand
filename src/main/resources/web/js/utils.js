@@ -286,7 +286,9 @@ export function looksLikeMarkdown(text) {
 
 /**
  * A configured bot as exposed by the shared bot-mention list.
- * @typedef {{id?: string, name: string, intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
+ * `kind` 是引用来源标记（`'device'` 走设备图标分支，其余/缺席按 `'bot'` 渲染），
+ * 写进 `data-mention-kind` 以保留徽记语义。
+ * @typedef {{id?: string, name: string, kind?: string, intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
  */
 
 /** @type {null | (() => {projects: MentionProject[], gen: number})} */
