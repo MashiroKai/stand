@@ -28,7 +28,7 @@ Organizational intelligence has three legs, and all three live in this one works
 ![Three legs](docs/assets/readme/org-intelligence-en.png)
 
 - **Humans & bots.** One resident bot keeps one project. It has its own persona, avatar and model profile, plus one continuous single-project memory — project background, engineering habits and past decisions stay in it, so you pick up where you left off instead of re-explaining. New ideas and unsettled technical questions go to a **temp session**: read-only discussion that neither pollutes the resident context nor touches your files. When the plan holds up, one `@` hands it to the project's resident bot to execute (`HandoffToBot`) — thinking and doing stay separate and still connect.
-- **Humans.** Add friends by account or email, start a group chat, and align on the work in the same workspace — everyone can bring their own bot along, and an agreed task goes straight to an agent. Friend messages travel over device interconnect and are **best-effort**, not guaranteed delivery.
+- **Humans.** Add friends by account or email, and start a group chat. The conversation is between people; the agent sits behind the door — it can read back the history and draft a reply, and it asks with an **allow-send** card before it speaks for you. Friend messages travel via device linking and are **best-effort**, not guaranteed delivery.
 - **Devices.** The device roster shows each machine's online state and transport (direct P2P or relay). Every device is an independent entry: open the console on another machine and take over the running work. Updates roll out to all devices at once.
 
 ### Humans & bots: talk in a temp session, hand off with one @
