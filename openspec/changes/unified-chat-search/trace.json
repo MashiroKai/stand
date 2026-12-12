@@ -270,6 +270,37 @@
           "name": "the landing guard yields to the first user scroll (no 1.2s scroll lock)"
         }
       ]
+    },
+    {
+      "requirement": "CS-REQ-010",
+      "scenario": "CS-SCN-014",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+        "tests/_chat-search-anchor-fixture.mjs"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/LocateLegSelectionSpec.scala",
+          "name": "带 mid 且身份腿 None ⇒ 裁决为 found=false（不回落文本腿）"
+        },
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "the server answers found=false when the identity leg misses"
+        }
+      ]
+    },
+    {
+      "requirement": "CS-REQ-011",
+      "scenario": "CS-SCN-015",
+      "implementation": [
+        "src/main/resources/web/js/chatSearch.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/chat-search-xsession-b1.spec.mjs",
+          "name": "click to highlight stays under 1000ms (no 8s identity wait)"
+        }
+      ]
     }
   ]
 }

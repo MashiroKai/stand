@@ -81,6 +81,22 @@
   逐项列出涉及改动文件的失败项、`sdd` 两侧真实状态与失败消息原样保留；全部原始日志在
   最终提交上重跑落盘。
 
+### 批1 三审打回修复（2026-12-12 第四轮：文本腿判定后前端等满 8 秒）
+
+- [x] 服务端（阻塞项）：`handleLocateHistoryAnchor` 带 `mid` 且身份腿 `None` ⇒ **直接
+  `found=false`，不回落 `textPrefix` 腿**（裁决收口在 `shouldUseTextFallback`，单测
+  `LocateLegSelectionSpec` 用真 SessionStore 钉住「身份腿 None 而文本腿确有命中」这一
+  真实数据形态）；`textPrefix` 腿只服务没带 `mid` 的请求。顺带关掉幽灵命中被文本腿
+  硬指到同文案邻近行的既有问题（CS-SCN-007）。
+- [x] 前端（防混部兜底）：第 4 步收到 `found=true` 但应答不带 canonical `mid`（文本腿
+  判定）时不再按身份等落地，立刻文本落点（`rowByLegacyAnchorFiltered`，缺行才交翻页
+  文本腿）；身份等待只留给带 canonical `mid` 的应答。
+- [x] 夹具同步：`_chat-search-anchor-fixture.mjs#answerLocateAnchor` 改为「带 mid 未命中
+  不回落」的新语义，文本腿改 `lastIndexWhere` 语义（取最后一条，与 Scala 对齐）。
+- [x] 入仓回归 2 例：`textleg-ghost-new`（带 mid + 指纹不等 + 邻行旧文案 ⇒ found=false、
+  零高亮、5ms 就地摊开原文）、`textleg-nomid-legacy`（found=true 但不带 canonical mid ⇒
+  点击到高亮 < 1s）。在 `2baef1b3b` 前端上留红日志自证（8111ms 且落到更早的同文案行）。
+
 ### 批1 未做（诚实清单）
 
 - [ ] `sessions` 表回放水位列（`ui_first_ts`）与批量筛选：本批改用「按下标定位时实测」，

@@ -67,6 +67,19 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val MaxHistorySingleMessageBytes: Int = 1024 * 1024
   private[gateway] val MaxHistoryPageFrameBytes: Int = 3 * 1024 * 1024
 
+  /**
+   * 定位腿选择：`handleLocateHistoryAnchor` 的**纯判定**，单测钉在
+   * `nebflow.gateway.session.LocateLegSelectionSpec`。
+   *
+   * 请求**没带** `mid`（旧客户端 / 其它入口）才准回落批0 的 `textPrefix` 兼容腿。
+   * 带了 `mid` 时身份腿是唯一裁决者——`None` 即「不可回放」`found=false`，**不得**
+   * 用文本腿顶替：文本腿应答不带 canonical `mid`，前端只能按身份把 8s 预算等满
+   * （三审打回 2026-12-12：8138ms / 8402ms 高亮）；而且正文被索引后改写时它会
+   * 把命中硬指到同文案的邻近行（违背 CS-SCN-007「幽灵命中不得硬指」）。
+   */
+  private[gateway] def shouldUseTextFallback(requestMid: Option[String]): Boolean =
+    requestMid.isEmpty
+
   private val TruncatableTextFields = List("output", "text", "thinking", "content", "result", "error", "input")
   private val WsTruncateSuffix = "\n… [truncated for WebSocket frame size]"
 
@@ -2311,23 +2324,20 @@ private[gateway] object WsSessionChatHandlers:
     if sessionId.isEmpty then IO.unit
     else
       // 定位腿（聊天检索统一批1）：`mid` 是**唯一真源**的锚（消息身份，可从两侧
-      // 独立算出），先按它定位；未命中或旧客户端没带 mid 时才回落批0 的
-      // textPrefix 兼容腿。两条腿产出同一形状，只是 `mid` 回传有无。
+      // 独立算出）。请求带了 `mid` ⇒ 只认身份腿，`None` 就是 `found=false`，
+      // **不回落**文本腿（三审打回：回落会让应答缺 canonical mid，前端把 8s 预算
+      // 等满，并把幽灵命中硬指到同文案的邻近行）；`textPrefix` 腿只服务没带 `mid`
+      // 的请求（旧客户端 / 其它入口）。两条腿产出同一形状，只是 `mid` 回传有无。
       val located: IO[Option[(Int, Int, Option[String])]] =
-        mid match
-          case Some(m) =>
-            sharedResources.sessionStore
-              .locateUiMessageIndexByMid(sessionId, m)
-              .map(_.map((idx, total, canonical) => (idx, total, Some(canonical))))
-          case None => IO.pure(None)
+        if WsSessionChatHandlers.shouldUseTextFallback(mid) then
+          sharedResources.sessionStore
+            .locateUiMessageIndex(sessionId, ts, role, textPrefix)
+            .map(_.map((idx, total) => (idx, total, Option.empty[String])))
+        else
+          sharedResources.sessionStore
+            .locateUiMessageIndexByMid(sessionId, mid.getOrElse(""))
+            .map(_.map((idx, total, canonical) => (idx, total, Some(canonical))))
       located
-        .flatMap {
-          case Some(found) => IO.pure(Some(found))
-          case None =>
-            sharedResources.sessionStore
-              .locateUiMessageIndex(sessionId, ts, role, textPrefix)
-              .map(_.map((idx, total) => (idx, total, Option.empty[String])))
-        }
         .flatMap {
           case None =>
             wsSend(

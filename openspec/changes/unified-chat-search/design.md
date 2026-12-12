@@ -202,3 +202,22 @@
   「搜得到但定位不到」的其余情形要等批1 用 `locateHistoryAnchor` 的实测结果补标记。
 - `tests/chat-search-unified-b0.spec.mjs` 的归档用例（③）用**注入的** `extra` 载荷
   （`origin:'archive'` / `replayable:false`）驱动前端，不依赖后端探针——撤回后仍成立。
+
+## 三审打回：文本腿裁决（2026-12-12）
+
+阻塞项是**一个回落**：`handleLocateHistoryAnchor` 在身份腿 `None` 时仍走 `textPrefix`
+腿，应答于是不带 canonical `mid`；前端第 4 步把 `canonical` 退回成命中的 `mid`，而那个
+身份的指纹与任何 DOM 行都不等 ⇒ 只能把 `SWITCH_BUDGET_MS`(8000ms) 等满（实测 8138ms /
+8402ms，`3b13c4bef` 是 40ms）。
+
+裁定：**回落到此为止**。带 `mid` 的请求只认身份腿，`None` = 不可回放 = `found=false`
+（与「指纹相同 + 2s 内才是同一行的可信证据」「不可回放才是诚实结论」一致，前端按
+CS-REQ-005 就地摊开原文）；`textPrefix` 腿只服务没带 `mid` 的请求。同一处回收也顺手关掉
+第二个后果：正文被索引后改写时，文本腿会把幽灵命中硬指到同文案的邻近行（CS-SCN-007）。
+
+前端留一条**防混部**兜底（旧后端 + 新前端）：应答 `found=true` 但不带 canonical `mid`
+时立刻文本落点，不再按身份等——不能为一个永远不来的 `mid` 付 8 秒。
+
+代价记账：带 `mid` 的幽灵命中从此不再有「文本腿猜一行」的机会，答案从「可能错的高亮」
+变成「确定的不回放 + 就地摊开原文」。这是用**可预期**换掉**碰运气**，且与
+CS-REQ-003 / CS-REQ-005 的失败面收敛一致。

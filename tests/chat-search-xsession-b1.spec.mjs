@@ -440,6 +440,179 @@ async function runInWindowCase(browser, sc) {
   await context.close();
 }
 
+// ── 文本腿裁决（三审阻塞项 2026-12-12：指纹被索引后改写 ⇒ 前端等满 8s / 幽灵命中被
+// 硬指到邻近行）──
+// 数据面：命中正文在**索引之后被改写**（前 80 字与回放行逐字节相同、尾巴不同）⇒ 身份
+// 腿必然失配；窗口里还有一条更早的同文案行（CS-SCN-007 的幽灵命中面）。两种后端：
+//   · `backend:'new'`    —— 新语义（本提交）：请求带 mid 且身份腿 None ⇒ found=false、
+//     零高亮、就地摊开原文；
+//   · `backend:'legacy'` —— 旧后端 / 混部：应答 found=true 但**不带 canonical mid** ⇒
+//     前端必须立刻按文本落点（< 1s），不得按身份把 SWITCH_BUDGET_MS(8s) 等满。
+const GHOST_TOTAL = 400;
+const GHOST_TARGET = 395;
+const GHOST_DUP = 393;
+const GHOST_HEAD = ('幽灵命中 ghost-needle：这段正文在索引之后被改写过一次，前八十个字符与回放行逐字节完全相同，'
+  + '所以按文本扫描一定找得到它而按身份指纹一定认不出它，这正是三审打回的那个组合。').slice(0, 80);
+const GHOST_OLD = `${GHOST_HEAD}【回放行的尾巴：原文】`;
+const GHOST_NEW = `${GHOST_HEAD}【索引里的尾巴：改写后】`;
+const TEXTLEG_SCENARIOS = Object.freeze([
+  { kind: 'textleg-ghost-new', backend: 'new' },
+  { kind: 'textleg-nomid-legacy', backend: 'legacy' },
+]);
+
+/**
+ * 文本腿裁决回归（三审阻塞项）：见上方数据面说明。
+ * @param {import('playwright').Browser} browser
+ * @param {{kind: string, backend: 'new'|'legacy'}} sc
+ */
+async function runTextLegCase(browser, sc) {
+  const { kind, backend } = sc;
+  const sessions = [
+    { id: 's1', name: 'Ghost Session', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 400 * 60_000 },
+    { id: 's2', name: 'Other Session', agentName: 'Nebula', createdAt: T0, updatedAt: T0 + 400 * 60_000 },
+  ];
+  const make = () => Array.from({ length: GHOST_TOTAL }, (_, i) => {
+    if (i === GHOST_TARGET || i === GHOST_DUP) {
+      return { type: 'ai', text: GHOST_OLD, timestamp: T0 + i * 60_000 };
+    }
+    return { type: i % 2 === 0 ? 'user' : 'ai', text: `msg #${i} filler text`, timestamp: T0 + i * 60_000 };
+  });
+  const dataset = make();
+  const target = dataset[GHOST_TARGET];
+  const targetMid = midOfMessage(target);                                  // 回放行身份（DOM 打标）
+  const indexMid = messageMid({ ts: target.timestamp, role: 'assistant', text: GHOST_NEW }); // 索引后身份
+  const frames = [];
+  const answers = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    localStorage.setItem('nebflow_token', 'e2e-token');
+    localStorage.setItem('nebflow_locale', 'zh-CN');
+    localStorage.setItem('stand_input_history', '[]');
+    localStorage.setItem('stand_sw', '0');
+    if (navigator.serviceWorker) {
+      Object.defineProperty(navigator.serviceWorker, 'register', { value: () => Promise.resolve(), configurable: true });
+    }
+  });
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const p = decodeURIComponent(url.pathname);
+    if (p.startsWith('/api/')) {
+      if (p === '/api/sessions') {
+        return route.fulfill({ status: 200, contentType: 'application/json',
+          body: JSON.stringify({ sessions, activeId: 's1' }) });
+      }
+      if (p === '/api/search/chat') {
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { ETag: `"tl-${kind}"` },
+          body: JSON.stringify({
+            hits: [{ sid: 's1', ord: GHOST_TARGET, kind: 'message', ts: target.timestamp,
+              snippet: GHOST_HEAD, stableId: 'e'.repeat(64),
+              extra: { role: 'ai', mid: indexMid, full: GHOST_NEW } }],
+            total: 1, degraded: false, indexGeneration: 'gen-tl', nextCursor: null,
+          }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    }
+    const rel = p === '/' ? '/index.html' : p;
+    const file = normalize(join(WEB, rel));
+    if (!file.startsWith(WEB)) return route.fulfill({ status: 403, body: 'forbidden' });
+    const served = (rel === '/js/chatSearch.js' && CHATSEARCH_JS) ? CHATSEARCH_JS : file;
+    try {
+      return route.fulfill({
+        status: 200,
+        contentType: MIME[extname(served)] || 'application/octet-stream',
+        body: readFileSync(served),
+      });
+    } catch {
+      return route.fulfill({ status: 404, body: 'not found' });
+    }
+  });
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const cfg = () => ws.send(JSON.stringify({
+      type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {},
+    }));
+    const ss = () => ws.send(JSON.stringify({ type: 'sessionList', sessions, folders: [], activeId: 's1' }));
+    cfg(); ss();
+    ws.onMessage((raw) => {
+      let msg;
+      try { msg = JSON.parse(raw); } catch { return; }
+      if (msg.type === 'ping') { ws.send(JSON.stringify({ type: 'pong' })); return; }
+      if (msg.type === 'getConfig') { cfg(); return; }
+      if (msg.type === 'getSessions' || msg.type === 'listSessions') { ss(); return; }
+      if (msg.type === 'getHistory') { serveHistory(ws, msg, dataset); return; }
+      frames.push({ type: msg.type, sessionId: msg.sessionId || '', mid: msg.mid || '' });
+      if (msg.type === 'locateHistoryAnchor') {
+        // `legacy`：模拟旧后端——请求里的 mid 被丢掉，服务端走 textPrefix 兼容腿
+        // （应答 found=true 但**不带** canonical mid）。这正是混部部署的应答形状。
+        const ask = backend === 'legacy' ? { ...msg, mid: '' } : msg;
+        const { frame, mode } = answerLocateAnchor(ask, dataset, { parseMid, midOfMessage });
+        answers.push({ mode, found: frame.found === true, index: frame.index ?? null, mid: frame.mid || '',
+          replace: frame.replace === true, sentMid: msg.mid || '' });
+        ws.send(JSON.stringify(frame));
+      }
+    });
+  });
+  await page.goto('http://stand-fixture.test/');
+  await page.waitForSelector('#chat .row', { timeout: 20000 });
+  await page.waitForFunction((mid) => !!document.querySelector(`[data-mid="${mid}"]`), targetMid, { timeout: 15000 });
+  await page.click('#search-btn');
+  await page.fill('#search-keyword', 'ghost-needle');
+  await page.click('#search-go');
+  await page.waitForSelector('.search-result', { timeout: 5000 });
+
+  frames.length = 0;
+  const t0 = Date.now();
+  await page.click('.search-result');
+  let hit = null;
+  let archivedAt = null;
+  if (backend === 'legacy') {
+    hit = await waitFlashVisible(page, 12000);
+  } else {
+    const at = Date.now();
+    archivedAt = await page.waitForSelector('.search-result-archived-body', { timeout: 12000 })
+      .then(() => Date.now() - at).catch(() => null);
+    hit = await waitFlashVisible(page, 1500);           // 该组合**不该**有高亮
+  }
+  const shot = join(SHOT_DIR, `${SHOT_PREFIX}-${kind}-${HEADED ? 'headed' : 'headless'}.png`);
+  await page.screenshot({ path: shot });
+  const notices = await page.evaluate(() => [...document.querySelectorAll('.nebflow-toast, .cnx-pill')]
+    .map((el) => (el.textContent || '').trim()));
+  const archived = await page.evaluate(() => !!document.querySelector('.search-result-archived-body'));
+  const flashedMid = hit.metrics?.rowKey || '';
+  const locateFrames = frames.filter((f) => f.type === 'locateHistoryAnchor');
+  console.log(`# text-leg case=${kind} backend=${backend} shot=${shot} headLen=${GHOST_HEAD.length}`);
+  console.log(`TEXTLEG_${kind}=${JSON.stringify({
+    backend, indexMid, targetMid, flashedMid, elapsed: hit.elapsed, archivedAt, archived,
+    answers, frames: locateFrames.length, notices,
+  })}`);
+
+  ok(`[${kind}] the rewritten index text really breaks the identity face (DOM lookup misses)`,
+    indexMid !== targetMid, `indexMid=${indexMid} targetMid=${targetMid}`);
+  ok(`[${kind}] the locate request carried the index mid`,
+    locateFrames.length === 1 && locateFrames[0].mid === indexMid,
+    `frames=${JSON.stringify(locateFrames)}`);
+  if (backend === 'legacy') {
+    ok(`[${kind}] the legacy answer carries no canonical mid (text-leg decision)`,
+      answers.length === 1 && answers[0].found === true && answers[0].mid === '',
+      `answers=${JSON.stringify(answers)}`);
+    ok(`[${kind}] click to highlight stays under 1000ms (no 8s identity wait)`,
+      hit.elapsed !== null && hit.elapsed < 1000, `elapsed=${hit.elapsed}ms (t0=${t0})`);
+    ok(`[${kind}] the text landing lands on the replay row that carries the old text`,
+      flashedMid === targetMid, `flashed=${flashedMid} target=${targetMid}`);
+  } else {
+    ok(`[${kind}] the server answers found=false when the identity leg misses`,
+      answers.length === 1 && answers[0].found === false && answers[0].mode === 'not-found',
+      `answers=${JSON.stringify(answers)}`);
+    ok(`[${kind}] no row is highlighted at all`, flashedMid === '' && hit.elapsed === null,
+      `flashed=${flashedMid} elapsed=${hit.elapsed}ms`);
+    ok(`[${kind}] the original text is expanded in place within 3s`,
+      archivedAt !== null && archivedAt < 3000, `archivedAt=${archivedAt}ms archived=${archived}`);
+  }
+  ok(`[${kind}] no "cannot locate" failure toast`,
+    !notices.some((x) => x.includes('未能在会话中定位该消息')), `notices=${JSON.stringify(notices)}`);
+  await context.close();
+}
+
 async function run() {
   mkdirSync(SHOT_DIR, { recursive: true });
   const browser = await bootBrowser();
@@ -448,6 +621,7 @@ async function run() {
   await runCase(browser, 'same');
   await runCase(browser, 'cross', { wheel: true });
   for (const sc of INWIN_SCENARIOS) await runInWindowCase(browser, sc);
+  for (const sc of TEXTLEG_SCENARIOS) await runTextLegCase(browser, sc);
   await browser.close();
   if (failures) {
     console.log(`\n${failures} chat-search jump check(s) FAILED`);

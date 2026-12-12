@@ -3,7 +3,9 @@
 // 两件事必须三份用例（b0 / b1 / 跨会话）**同源**，否则各测各的、mock 与真后端漂移：
 //
 // ① `answerLocateAnchor()` —— 按 **Scala 真实语义**实现 `locateHistoryAnchor` 的应答：
-//    身份腿（`mid` 精确 → 角色+指纹+≤2000ms 容差）→ 旧 textPrefix 腿；页面窗口按
+//    带 `mid` ⇒ 只走身份腿（`mid` 精确 → 角色+指纹+≤2000ms 容差），未命中即
+//    `found=false`；**不回落** textPrefix 腿。只有没带 `mid` 的请求才走批0 的
+//    textPrefix 兼容腿（`lastIndexWhere` 语义：取最后一条命中）。页面窗口按
 //    `WsSessionChatHandlers.handleLocateHistoryAnchor` 的 `currentOffset` 分支：
 //      · `currentOffset` 在场且 `idx < curOff && curOff - max(0, idx-10) <= MaxHistoryPage`
 //        ⇒ `replace=false`（**前置补页**：before=curOff，startIdx=max(0, idx-10)，limit=curOff-startIdx）；
@@ -43,20 +45,22 @@ function matchByMid(dataset, wantMid, parseMid, midOfRow) {
 }
 
 /** 旧 textPrefix 腿：先要求时间戳也相同，再放宽（与批0 夹具一致）。
+ *  **取最后一条命中**——Scala `SessionStore.locateUiMessageIndex` 用的是 `lastIndexWhere`
+ *  （`SessionStore.scala:3245-3253`），取首条会把命中带到更早的同文案行。
  *  `textMatcher` 可覆盖正文比对（批0 需要保留 `B0_BACKEND=prefix` 的「压平形态」对照腿）。 */
 function matchByPrefix(dataset, msg, textMatcher) {
   const prefix = String(msg.textPrefix || '');
   if (!prefix) return -1;
   const sameText = textMatcher || ((m) => norm(m.text).includes(norm(prefix)));
   const ts = Number(msg.ts) || 0;
-  const hitAt = (requireTs) => dataset.reduce((acc, m, i) => {
-    if (acc >= 0) return acc;
-    if (!roleOk(m, msg.role)) return -1;
-    if (requireTs && !(ts > 0 && m.timestamp === ts)) return -1;
-    return sameText(m) ? i : -1;
+  // `lastIndexWhere` 语义：扫到底、留最后一条命中。
+  const lastAt = (requireTs) => dataset.reduce((acc, m, i) => {
+    if (!roleOk(m, msg.role)) return acc;
+    if (requireTs && !(ts > 0 && m.timestamp === ts)) return acc;
+    return sameText(m) ? i : acc;
   }, -1);
-  const strict = ts > 0 ? hitAt(true) : -1;
-  return strict >= 0 ? strict : hitAt(false);
+  const strict = ts > 0 ? lastAt(true) : -1;
+  return strict >= 0 ? strict : lastAt(false);
 }
 
 /**
@@ -71,11 +75,15 @@ export function answerLocateAnchor(msg, dataset, midApi, opts = {}) {
   let canonical = '';
   const wantMid = String(msg.mid || '');
   if (wantMid) {
+    // 带 mid ⇒ 身份腿是**唯一**裁决者：未命中即 `found=false`，**不回落** textPrefix
+    // 腿（与 `WsSessionChatHandlers.shouldUseTextFallback` 逐字同语义，三审打回项）。
     const hit = matchByMid(dataset, wantMid, parseMid, midOfMessage);
     idx = hit.idx;
     canonical = hit.canonical;
+  } else {
+    // 没带 mid（旧客户端 / 其它入口）才走批0 的 textPrefix 兼容腿。
+    idx = matchByPrefix(dataset, msg, opts.textMatcher);
   }
-  if (idx < 0) idx = matchByPrefix(dataset, msg, opts.textMatcher);
   if (idx < 0) return { frame: { ...base, found: false }, mode: 'not-found', idx: -1 };
 
   const total = dataset.length;

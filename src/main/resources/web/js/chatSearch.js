@@ -3851,15 +3851,26 @@ export async function revealLocator(locator, opts = {}) {
   if (!anchor) return { ok: false, reason: 'timeout' };
   if (!anchor.found) return { ok: false, reason: 'not-found' };
 
-  // 4. 服务端说找到了：按**回放面身份**直查（服务端回传的 canonical mid 才是 DOM
-  //    上的那一份——入参 mid 可能差几毫秒）。
-  const canonical = anchor.mid || locator.messageId;
-  const findLanded = () => rowByMid(canonical) || rowByIdentity({ ...locator, messageId: canonical }) || null;
-  const landed = await waitUntil(() => !!findLanded(), SWITCH_BUDGET_MS);
-  const row = landed ? findLanded() : null;
-  if (row) { flashRow(row, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
+  // 4. 服务端说找到了，分两种裁决面：
+  //    a) **身份裁决**（应答带 canonical mid）：按回放面身份直查——服务端回传的
+  //       canonical mid 才是 DOM 上的那一份（入参 mid 可能差几毫秒）；深历史要先等
+  //       落页被真正替换，故走 `SWITCH_BUDGET_MS`。
+  //    b) **文本腿裁决**（应答不带 canonical mid —— 旧后端 / 混部部署）：身份面无从
+  //       谈起，**立刻**按文本落点，绝不按身份把预算等满（三审阻塞项 2026-12-12：
+  //       指纹被索引后改写时，按身份等 = 8138ms 才高亮）。
+  const canonical = anchor.mid || '';
+  if (canonical) {
+    const findLanded = () => rowByMid(canonical) || rowByIdentity({ ...locator, messageId: canonical }) || null;
+    const landed = await waitUntil(() => !!findLanded(), SWITCH_BUDGET_MS);
+    const row = landed ? findLanded() : null;
+    if (row) { flashRow(row, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
+  } else {
+    const textRow = rowByLegacyAnchorFiltered(locator);
+    if (textRow) { flashRow(textRow, stripForMatch(probe.text).slice(0, 40)); return { ok: true }; }
+  }
 
   // 5. 服务端找到了、但当前窗口没这行（深历史）：交既有分页腿翻页找人。
+  //    文本腿裁决时 `canonical` 为空，分页腿按 `probe` 的文本/时间戳找人。
   const st = { pages: 0, start: Date.now(), settleTicks: 0 };
   scrollToMessage({ ...probe, kind: probe.kind, text: probe.text, summary: '', content: '',
     full: locator.fullText, mid: canonical }, st);

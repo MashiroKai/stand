@@ -174,3 +174,33 @@ The post-jump landing guard SHALL stop at the first user input on the surface (`
 
 - **WHEN** the user scrolls immediately after the highlighted row has landed
 - **THEN** the viewport keeps the user's offset (the guard has released) and a tall row shows its top.
+
+### Requirement: [CS-REQ-010] A locate request that carries `mid` is decided by the identity leg alone
+
+When a locate request carries `mid`, the server SHALL resolve it only through the identity leg
+(`SessionStore.locateUiMessageIndexByMid`) and SHALL answer `found=false` when that leg misses; it MUST NOT fall
+back to the `textPrefix` compatibility leg. The compatibility leg serves only requests **without** `mid`
+(older clients, other entries) and SHALL pick the last matching message (`lastIndexWhere`), matching
+`SessionStore.locateUiMessageIndex`. Rationale: a text-leg answer carries no canonical `mid`, so the client can
+only wait out its identity budget before falling back (measured 8138 ms / 8402 ms), and the text leg hard-points
+a body rewritten after indexing at a neighbouring message with the same text (CS-SCN-007).
+
+#### Scenario: [CS-SCN-014] A `mid` request whose body was rewritten after indexing ends as unreplayable
+
+- **WHEN** the request carries `mid`, the replay body no longer matches that identity, and a neighbouring row
+  carries the old text
+- **THEN** the server answers `found=false`, no row is highlighted, and the client expands the full original in
+  place (CS-REQ-005).
+
+### Requirement: [CS-REQ-011] A text-leg answer is never awaited by identity
+
+When a locate answer reports `found=true` but carries no canonical `mid` (a text-leg decision, e.g. a mixed
+deployment of an older server with a newer client), the client SHALL land by text immediately — the mounted-row
+text scan when the row is already present, otherwise the paging text leg — and MUST NOT wait out the identity
+budget (`SWITCH_BUDGET_MS`) for a `mid` that will never arrive.
+
+#### Scenario: [CS-SCN-015] A text-leg answer highlights within one second
+
+- **WHEN** the answer is `found=true` without a canonical `mid` while the replay row is already mounted
+- **THEN** the highlight appears in well under one second (regression: 8111 ms before this fix) on the replay row
+  that carries the old text.
