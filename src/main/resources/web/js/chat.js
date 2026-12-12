@@ -44,7 +44,7 @@ import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine
 import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from './chat/attachmentFace.js';
 // composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
 // 成组」的**唯一**装配点（消息窗三面 composer 消费同一实现；数据面仍各自的 store）。
-import { renderComposerQuote, removeQuoteAttachment, isMessageQuoteRef } from './input/quoteAttachmentGroup.js';
+import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input/quoteAttachmentGroup.js';
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
@@ -4601,6 +4601,11 @@ function renderAttachmentPreviewInner(target) {
   // 顺序号在这里现算（不落数据面：移除中间一条后幸存者按新序重排，牌面与现实一致）。
   const quoteRefs = attachments.filter(a => a && a.type === 'ref' && a.refType === 'chat-message');
   const compactQuotes = quoteRefs.length >= 2;
+  // 两行装配点（作者验收打回 2026-12-12 返修：「第一行独占整行只放引用胶囊；第二行
+  // 所有附件（引用携带组 + 直接附件）排在同一水平行内」）。行结构唯一产出处 =
+  // js/input/quoteAttachmentGroup.js composerStrip；本文件不再自拼第二套。
+  const strip = composerStrip(attPreview);
+  strip.reset();
   attachments.forEach((att, idx) => {
     // ── 全局引用（#303 v1.1）：type='ref'（新统一模型）与旧 type='taskRef'
     // 都走 renderRefBlock —— 输入框引用块定高/截断/可展开（A1-A6）。旧 taskRef
@@ -4620,8 +4625,8 @@ function renderAttachmentPreviewInner(target) {
       // 「胶囊（上）+ 其归属附件独立成组（下）」**单一实现**
       // （js/input/quoteAttachmentGroup.js；消息窗三面 composer 走同一个），
       // 本文件不再自拼第二套结构。
-      const card = isMessageQuoteRef(att)
-        ? renderComposerQuote(att, {
+      if (isMessageQuoteRef(att)) {
+        strip.addQuote(att, {
           compact: compactQuotes,
           order: quoteOrder,
           // 点牌回看原消息：与气泡引用块点击同一条定位/高亮实现（msgQuote 单点）。
@@ -4631,9 +4636,10 @@ function renderAttachmentPreviewInner(target) {
           ),
           onRemoveQuote: remove,
           onRemoveAttachment: (qatt, qidx) => removeQuotedAttachmentFromStrip(att, qatt, qidx, target),
-        })
-        : renderRefBlock(ref, { mode: 'input' }, remove);
-      attPreview.appendChild(card);
+        });
+      } else {
+        strip.quotesRow.appendChild(renderRefBlock(ref, { mode: 'input' }, remove));
+      }
     } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && (att.preview.startsWith('data:') || att.preview.startsWith('blob:'))) {
       // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
       const rm = attachmentRemoveButton(() => {
@@ -4646,7 +4652,7 @@ function renderAttachmentPreviewInner(target) {
         { rm, iconOnly: true },
       );
       decorateUploadState(wrap, att, idx);
-      attPreview.appendChild(wrap);
+      strip.addDirect(wrap);
     } else {
       const nameText = String(att.name || '');
       const rm = attachmentRemoveButton(() => {
@@ -4655,7 +4661,7 @@ function renderAttachmentPreviewInner(target) {
       });
       const wrap = renderAttachmentFace({ name: nameText }, { rm, iconOnly: true });
       decorateUploadState(wrap, att, idx);
-      attPreview.appendChild(wrap);
+      strip.addDirect(wrap);
     }
   });
   renderUploadSummaryEl(attPreview, attachments);

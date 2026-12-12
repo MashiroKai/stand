@@ -3408,8 +3408,12 @@ body.mobile-layer .mf-social-sealed-sub {
    就行」）：.mf-notify-* / .mf-msgrow* 四条样式随段落一起摘除，零残留死样式。
    站内通知仍由桌面 #notification-banner（#top-overlays 内）承载。 */
 
-/* ── 附件条 v4（uifix 批 2026-10-22）：手机层单行 + 「+N」折叠差异 ── */
-body.mobile-layer #attachment-preview { flex-wrap: nowrap; }
+/* ── 附件条 v4（uifix 批 2026-10-22）：手机层单行 + 「+N」折叠差异 ──
+   composer-quote-attachment-unify 批返修（作者验收打回 2026-12-12）：条带已是两行
+   结构（第一行胶囊 / 第二行全部附件，见 css/input.css），「单行 + 折叠」语义落在
+   **第二行**上 —— 本作用域令牌与折叠腿（js/attachStripFold.js）同改该行。 */
+body.mobile-layer #attachment-preview .att-strip-atts,
+body.mobile-layer .fm-quote-strip .att-strip-atts { flex-wrap: nowrap; }
 
 /* ── 待办入口**端区分**（作者令 2026-11-05 09:28，逐字）──────────────────
    「手机端的待办…跟电脑端的区分开，电脑端是一个胶囊，手机端还是需要是之前那个
@@ -4714,11 +4718,11 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-pct {
    （.att-remove 基座），但圆盘随盒缩一档（16 → 13px，与 composer 内
    chat-message 引用 chip 的 ✕ 同档），命中域外扩同步收一档。 */
 body.mobile-layer #attachment-preview .att-file .att-remove {
-  /* 标准批：删除角标视觉盘 13 → 22（与 44 盒比例协调；13px 的 ✕ 已落在
-     最小档之下）。attachment-thumb-unify 批 2026-11-05：盘径改为**单点 token
-     值**——位置偏移由 calc(--att-remove-size / -2) 自动跟随（圆心恒压盒右上角，
-     不再手写 -8px），命中盒由 ::after 外扩到 --mtap（44×44）同法算。 */
-  --att-remove-size: 22px;
+  /* 标准批：删除角标视觉盘 13 → 22；**返修 2026-12-12**：22 → 18px —— 作者令第 4
+     条「红色 × 圆钮过大，盖住 1/4 图标面积，还压到相邻件与上方胶囊底边」，且要与
+     桌面小盘档同比例（盒径 44 的 41%，桌面 28 的 43%）。位置偏移由
+     calc(--att-remove-size / -2) 自动跟随，命中盒仍由 ::after 外扩到 --mtap。 */
+  --att-remove-size: 18px;
   font-size: var(--mfs-min);
   display: flex;
   align-items: center;
@@ -4733,7 +4737,8 @@ body.mobile-layer #attachment-preview .att-file .att-remove svg {
   height: var(--mfs-min);
 }
 body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove {
-  --att-remove-size: 22px;
+  /* 返修 2026-12-12：与文件图标项同一小盘档（22 → 18），两类件严格同款。 */
+  --att-remove-size: 18px;
   font-size: var(--mfs-min);
 }
 body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove::after {
@@ -4753,8 +4758,27 @@ body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
    是**单行 + 「+N」折叠**（attachStripFold.js），基座的 `flex-basis: 100%`（成组自占
    一行）会把同行其余 chip 全挤进折叠 —— 手机层改回内容宽，让整组与其余 chip 同处一
    行、由既有折叠腿按需收起（一折不拆组：组是 bundle 的子节点）。 */
-body.mobile-layer #attachment-preview .att-quote-bundle.has-atts,
-body.mobile-layer .fm-quote-strip .att-quote-bundle.has-atts { flex-basis: auto; }
+/* 载体（composer-quote-attachment-unify 批返修 2026-12-12）：手机层第二行的唯一
+   边长令牌 ---- 图片缩略帧与文件类型图标**同一值**（作者令第 1 条：严格等宽等高；
+   改前文件盒被交互标准抬到 --mtap(44) 而缩略帧仍 28 ⇒ 大小不一的实际成因）。
+   件间距按小盘档外溢算：18/2 + 4 = 13 → 取 18px 留净空（作者令第 4 条零碰撞）。 */
+body.mobile-layer #attachment-preview .att-strip-atts,
+body.mobile-layer .fm-quote-strip .att-strip-atts {
+  --att-face-size: var(--mtap);
+  --att-quote-gap: 18px;
+  margin-top: calc(var(--att-remove-size, 18px) / 2 + 4px);
+}
+body.mobile-layer #attachment-preview .att-thumb-wrap,
+body.mobile-layer .fm-quote-strip .att-thumb-wrap,
+body.mobile-layer #attachment-preview .att-thumb,
+body.mobile-layer .fm-quote-strip .att-thumb {
+  width: var(--att-face-size);
+  height: var(--att-face-size);
+}
+/* ✕ 小盘档（手机层）：盒径 44 的 41% ⇒ 18px（主会话两条既有规则已给同值；本行补
+   fm 宿主）。盘心仍压角，外溢 9px 被 18px 件间距与 11px 上留白吸收 —— 零压盖相邻件、
+   零压上方胶囊底边。 */
+body.mobile-layer .fm-quote-strip .att-remove { --att-remove-size: 18px; }
 /* 消息面引用胶囊（好友/群/设备 composer）：与主会话引用牌同一触控档
    （--mtap；触控标准「所有可点元素 ≥44×44pt」）。 */
 body.mobile-layer .fm-quote-strip .att-ref {

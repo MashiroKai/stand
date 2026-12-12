@@ -111,12 +111,12 @@ function truncate(str, n) {
  * @param {(ref:Object)=>void} [onRemove]  input-mode local remove callback
  * @returns {HTMLElement}
  */
-export function renderRefBlock(ref, { mode = 'input', closeStyle = 'glyph', compact = false, order = 0, onOpen = null } = {}, onRemove) {
+export function renderRefBlock(ref, { mode = 'input', closeStyle = 'glyph', compact = false, order = 0, onOpen = null, capsuleThumb = true } = {}, onRemove) {
   if (mode === 'message') return renderMessageRef(ref);
   // 紧凑档只对 chat-message 引用牌开放（其余 refType 的多卡形态不存在：一条回复
   // 只引消息），且必须显式请求 —— 默认面零变化。
   if (compact && ref && ref.refType === 'chat-message') return renderCompactInputRef(ref, onRemove, order, onOpen);
-  return renderInputRef(ref, onRemove, closeStyle);
+  return renderInputRef(ref, onRemove, closeStyle, capsuleThumb);
 }
 
 /**
@@ -279,7 +279,7 @@ function chipMetaText(ref) {
   return lines.filter(Boolean).join('\n');
 }
 
-function renderInputRef(ref, onRemove, closeStyle) {
+function renderInputRef(ref, onRemove, closeStyle, capsuleThumb = true) {
   const wrap = document.createElement('div');
   wrap.className = 'att-ref';
   wrap.dataset.refType = ref.refType || '';
@@ -300,7 +300,12 @@ function renderInputRef(ref, onRemove, closeStyle) {
   // 原样 —— 本函数同时被历史 ref 卡（persistence.js mode:'message' 不走这里，但
   // 好友窗 pending chip messages.js:4020 走）消费，作用域收在 refType 上。
   // 类型判定/字形/缩略取用同一单点 = quoteLogo.quoteTypeIcon（与气泡引用块同源）。
-  if (ref.refType === 'chat-message') {
+  // composer-quote-attachment-unify 批返修（作者验收打回 2026-12-12
+  // 「引用胶囊左侧不要再重复渲染一张小缩略图」）：composer 面把 `capsuleThumb:false`
+  // 传下来 —— 被引消息的附件已在胶囊下方的附件行里逐件出缩略图/类型图标，胶囊里再挂
+  // 一张缩略图就是**同一件渲染两次**。该档退回类型图标（消息 = message-circle），
+  // 胶囊仍一眼可辨「这是一条消息引用」，信息零丢失（缩略图在下方那一行）。
+  if (ref.refType === 'chat-message' && capsuleThumb) {
     icon.appendChild(quoteTypeIcon(
       { excerpt: ref.content?.excerpt, attachments: ref.content?.attachments, itemIndex: ref.content?.itemIndex },
       'att-ref-qicon',

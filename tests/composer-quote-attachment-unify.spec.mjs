@@ -345,3 +345,76 @@ test.describe('统一引用/附件面 — 手机层', () => {
     }
   });
 });
+
+/* ══ 几何硬门（作者验收打回 2026-12-12 返修，逐条落成机械判据）══════════════════
+ * ①「图标大小都不统一」 ⇒ 缩略帧与文件类型图标项**严格等宽等高**（差 ≤1px）；
+ * ②「不在同一行」 ⇒ 第二行所有附件项 top/bottom 偏差 ≤1px（同排、同基线）；
+ * ③「重复显示」 ⇒ 引用胶囊内**零缩略图**（被引附件只在第二行各出一件）；
+ * ④「× 角标压盖」 ⇒ 任一 ✕ 盒与其它附件项盒、与第一行任一胶囊盒**零交叠**。
+ * 四端四态全测：桌面/手机 × 亮/暗（colorScheme 只影响配色，几何同一份声明，仍逐态验）。 */
+const boxInter = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+
+async function assertStripGeometry(page, label) {
+  const st = await page.evaluate(() => window.__composerFaceState());
+  const items = st.items;
+  expect(items.length, `${label}：第二行至少 2 件附件`).toBeGreaterThanOrEqual(2);
+  const thumb = items.find(i => i.kind === 'thumb');
+  const fileIcon = items.find(i => i.kind === 'file-icon');
+  expect(thumb, `${label}：图片缩略帧在场`).toBeTruthy();
+  expect(fileIcon, `${label}：文件类型图标在场`).toBeTruthy();
+  // ① 等宽等高（作者判据字面：Math.abs(imgBox.w - fileBox.w) <= 1 && h 同）。
+  expect(Math.abs(thumb.rect.width - fileIcon.rect.width), `${label}：缩略帧与图标等宽 ≤1px`)
+    .toBeLessThanOrEqual(1);
+  expect(Math.abs(thumb.rect.height - fileIcon.rect.height), `${label}：缩略帧与图标等高 ≤1px`)
+    .toBeLessThanOrEqual(1);
+  // ② 同排：所有附件项 top/bottom 偏差 ≤1px。
+  const tops = items.map(i => i.rect.top);
+  const bottoms = items.map(i => i.rect.bottom);
+  expect(Math.max(...tops) - Math.min(...tops), `${label}：第二行所有附件项 top 偏差 ≤1px`)
+    .toBeLessThanOrEqual(1);
+  expect(Math.max(...bottoms) - Math.min(...bottoms), `${label}：第二行所有附件项 bottom 偏差 ≤1px`)
+    .toBeLessThanOrEqual(1);
+  // ③ 胶囊零缩略图（同一件不得在胶囊与附件行各渲染一次）。
+  for (const [i, cap] of st.capsules.entries()) {
+    expect(cap.hasThumb, `${label}：第 ${i + 1} 条胶囊内无缩略图（不重复渲染）`).toBe(false);
+  }
+  // ④ ✕ 零碰撞：角标 vs 其它附件项、vs 任一胶囊。
+  const hits = [];
+  items.forEach((a, i) => items.forEach((b, j) => {
+    if (i !== j && a.badge && boxInter(a.badge, b.rect)) hits.push(`✕#${i + 1}×附件#${j + 1}`);
+  }));
+  st.capsules.forEach((c, ci) => items.forEach((b, j) => {
+    if (b.badge && boxInter(b.badge, c.rect)) hits.push(`✕#${j + 1}×胶囊#${ci + 1}`);
+  }));
+  expect(hits, `${label}：✕ 角标零压盖`).toEqual([]);
+  // 条带不横向溢出（两行结构不得把条带撑出容器）。
+  expect(st.hostScrollX, `${label}：条带零横向溢出`).toBe(false);
+  // 实测读数带出，便于报告逐值引用。
+  return { w: thumb.rect.width, h: thumb.rect.height, badge: items[0].badge, top: tops[0] };
+}
+
+test.describe('几何硬门 — 双端 × 明暗（返修 2026-12-12）', () => {
+  for (const [name, viewport, mobileLayer, hasTouch] of [
+    ['桌面 1280×800', { width: 1280, height: 800 }, false, false],
+    ['手机 375×812', { width: 375, height: 812 }, true, true],
+  ]) {
+    test(`${name}：等宽等高 ≤1px / 同排 ≤1px / ✕ 零碰撞 / 胶囊零缩略图`, async ({ browser }) => {
+      for (const scheme of ['light', 'dark']) {
+        const { context, page, pageErrors } = await openHarness(browser, { viewport, hasTouch, mobileLayer });
+        try {
+          await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: scheme });
+          await quoteWithAtts(page);
+          await attachDirect(page, ['我自己的-草稿.pdf']);
+          // 第二个直接图片件（跨类型对照：图片档与文件档在同一行）
+          await page.evaluate(() => window.__attachPlainImage('my-photo.png'));
+          await settle(page);
+          const r = await assertStripGeometry(page, `${name}/${scheme}`);
+          console.log(`[geom] ${name}/${scheme}: face=${r.w}×${r.h} badge=${r.badge.width}×${r.badge.height} top=${r.top}`);
+          expect(pageErrors).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      }
+    });
+  }
+});

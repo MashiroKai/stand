@@ -74,7 +74,11 @@ test.describe('输入框引用图片关闭回归（双端同交付）', () => {
       const chip = page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]');
       await expect(chip).toBeVisible();
       await page.waitForTimeout(250);
-      await expect(chip.locator('.nf-qicon.is-thumb img')).toBeVisible();
+      // 作者验收打回 2026-12-12 返修（逐字：「引用胶囊左侧不要再重复渲染一张小缩略图」）
+      // ⇒ 胶囊内不再挂缩略图；被引图片的缩略帧改在**第二行附件行**里出（同一件只渲染
+      // 一次）。判据仍必须落在真缩略帧上，只是换了位置。
+      await expect(chip.locator('.nf-qicon')).toHaveCount(0);
+      await expect(page.locator('#attachment-preview .att-strip-atts .att-thumb').first()).toBeVisible();
 
       const beforeMetrics = await page.evaluate(() => {
         const rm = document.querySelector('#attachment-preview .att-ref .fm-quote-remove');

@@ -220,3 +220,65 @@ test.describe('全场景一致 — 手机层', () => {
     }
   });
 });
+
+/* ══ 几何硬门（返修 2026-12-12，作者令第 1/2/4 条落到**消息面宿主**上）══════════
+ * 同一份 CSS 必须在 `.fm-quote-strip` 里给出与主会话逐值相同的答案：缩略帧与类型
+ * 图标等宽等高 ≤1px、第二行附件同排（top/bottom 偏差 ≤1px）、✕ 角标与相邻件/胶囊
+ * 零交叠、胶囊内零缩略图。 */
+const boxInter = (a, b) => !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+
+async function assertHostGeometry(page, hostKey, label) {
+  const st = await page.evaluate((key) => window.__faceState(key), hostKey);
+  expect(st, `${label}：宿主读数在场`).toBeTruthy();
+  const items = st.items;
+  const thumb = items.find(i => i.kind === 'thumb');
+  const fileIcon = items.find(i => i.kind === 'file-icon');
+  expect(thumb && fileIcon, `${label}：图片缩略帧与文件类型图标同时在场`).toBeTruthy();
+  expect(Math.abs(thumb.rect.width - fileIcon.rect.width), `${label}：等宽 ≤1px`).toBeLessThanOrEqual(1);
+  expect(Math.abs(thumb.rect.height - fileIcon.rect.height), `${label}：等高 ≤1px`).toBeLessThanOrEqual(1);
+  const tops = items.map(i => i.rect.top);
+  const bottoms = items.map(i => i.rect.bottom);
+  expect(Math.max(...tops) - Math.min(...tops), `${label}：同排 top 偏差 ≤1px`).toBeLessThanOrEqual(1);
+  expect(Math.max(...bottoms) - Math.min(...bottoms), `${label}：同排 bottom 偏差 ≤1px`).toBeLessThanOrEqual(1);
+  for (const [i, cap] of st.capsules.entries()) {
+    expect(cap.hasThumb, `${label}：第 ${i + 1} 条胶囊内无缩略图`).toBe(false);
+  }
+  const hits = [];
+  items.forEach((a, i) => items.forEach((b, j) => {
+    if (i !== j && a.badge && boxInter(a.badge, b.rect)) hits.push(`✕#${i + 1}×附件#${j + 1}`);
+  }));
+  st.capsules.forEach((c, ci) => items.forEach((b, j) => {
+    if (b.badge && boxInter(b.badge, c.rect)) hits.push(`✕#${j + 1}×胶囊#${ci + 1}`);
+  }));
+  expect(hits, `${label}：✕ 零压盖`).toEqual([]);
+  expect(st.hostScrollX, `${label}：零横向溢出`).toBe(false);
+  return { w: thumb.rect.width, h: thumb.rect.height, badge: items[0].badge };
+}
+
+test.describe('几何硬门 — 消息面宿主（双端 × 明暗）', () => {
+  for (const [name, viewport, mobileLayer, hasTouch] of [
+    ['桌面 1280×900', { width: 1280, height: 900 }, false, false],
+    ['手机 375×812', { width: 375, height: 812 }, true, true],
+  ]) {
+    test(`${name}：fm 宿主与主会话同值几何`, async ({ browser }) => {
+      for (const scheme of ['light', 'dark']) {
+        const { context, page, pageErrors } = await openHarness(browser, { viewport, hasTouch, mobileLayer });
+        try {
+          await page.emulateMedia({ colorScheme: scheme });
+          await page.evaluate((atts) => {
+            window.__mountQuote('main', 'chat-message', atts, 'msg-main');
+            window.__mountQuote('fm', 'chat-message', atts, 'msg-fm');
+          }, QUOTE_ATTS);
+          await settle(page);
+          const fm = await assertHostGeometry(page, 'fm', `${name}/${scheme} fm`);
+          const main = await assertHostGeometry(page, 'main', `${name}/${scheme} 主会话`);
+          expect([fm.w, fm.h], `${name}/${scheme}：两宿主边长逐值相等`).toEqual([main.w, main.h]);
+          console.log(`[geom-fm] ${name}/${scheme}: face=${fm.w}×${fm.h} badge=${fm.badge.width}×${fm.badge.height} (main=${main.w}×${main.h})`);
+          expect(pageErrors).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      }
+    });
+  }
+});

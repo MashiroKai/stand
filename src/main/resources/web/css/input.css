@@ -352,13 +352,64 @@ body.mobile-layer .input-recovery-btn {
   overflow: visible;
   scrollbar-width: none;
 }
+/* 主会话条带 = **两行结构**（composer-quote-attachment-unify 批返修，作者验收打回
+   2026-12-12 逐字：「第一行（独占整行）：仅放引用胶囊；第二行（下方独立一行）：所有
+   附件（被引用附件组 + 直接附件）整齐排在同一水平行内」）。行结构唯一产出处 =
+   js/input/quoteAttachmentGroup.js 的 composerStrip；本段只定几何，禁第二套拼法。
+   ⚠ 改前是「胶囊连同其附件组自占一枚 flex item」⇒ 直接附件被挤到引用块右侧、与
+   左下角引用附件上下错位（作者截图点名的形态）。 */
+#attachment-preview {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  flex-wrap: nowrap;
+}
+.att-strip-quotes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  max-width: 100%;
+}
+/* 第二行 = 所有附件同排：引用携带组 + 直接附件逐像素同款、同基线。
+   · `--att-face-size` = 本行所有附件面的唯一边长（图片缩略帧与文件类型图标**严格
+     等宽等高**，作者令第 1 条）；
+   · `--att-quote-gap` = 件间距，取值必须 ≥ ✕ 角标半盘外溢（`--att-remove-size`/2）
+     再留 4px 净空 ⇒ 角标与相邻件零重叠（作者令第 4 条；手机层按同式放大）；
+   · `margin-top` 同理给上排胶囊留出角标外溢的净空，角标不压胶囊底边。 */
+.att-strip-atts {
+  --att-face-size: 28px;
+  --att-quote-gap: calc(var(--att-remove-size, 12px) + 4px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--att-quote-gap);
+  /* 上留白 = 角标半盘 + 4px 净空（作者令第 4 条：✕ 不得压上方胶囊底边）。 */
+  margin-top: calc(var(--att-remove-size, 12px) / 2 + 4px);
+  max-width: 100%;
+}
+/* 分组暗示（作者令第 2 条「最多用……微小分组间距」）：引用携带组与其后的**直接
+   附件**之间只加一档间距，不画分隔线、不拆行 —— 归属一眼可辨，条面零新增元素。 */
+.att-strip-atts > .att-quote-atts + .att-thumb-wrap,
+.att-strip-atts > .att-quote-atts + .att-file { margin-left: calc(var(--att-quote-gap) * 0.6); }
+/* 引用携带附件组（第二行内的一组成员，与直接附件同款同基线；组本身不换行，
+   溢出交给条带折叠腿 —— 一折不拆组）。 */
+.att-quote-atts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--att-quote-gap);
+  max-width: 100%;
+}
 /* 空条带不占任何行高/边距（发送清空后 composer 高度精确回落）。 */
 #attachment-preview:empty,
 .fm-att-strip:empty { margin: 0; }
 #attachment-preview::-webkit-scrollbar,
 .fm-att-strip::-webkit-scrollbar { display: none; }
-/* +N 折叠键（手机层折叠腿 attachStripFold.js 建；样式为两层基座）。 */
-#attachment-preview.mh-att-expanded { overflow-x: auto; }
+/* +N 折叠键（手机层折叠腿 attachStripFold.js 建；样式为两层基座）。折叠作用于
+   条带**第二行**（.att-strip-atts，返修 2026-12-12 两行结构），展开态开该行横向
+   滚动 —— 第一行（引用胶囊）恒不折叠、恒不滚动。 */
+#attachment-preview .att-strip-atts.mh-att-expanded { overflow-x: auto; }
 .mh-att-more {
   flex: none;
   min-width: 28px;
@@ -387,7 +438,7 @@ body.mobile-layer .input-recovery-btn {
    在 overlay 时代被 max-height:30px 裁成 50×30 杂交形态）。文件卡材质 =
    --glass-etched-* token（主题自适应；旧硬编码 #e0e0e0 暗色下发白）。 */
 .att-thumb {
-  width: 28px; height: 28px;
+  width: var(--att-face-size, 28px); height: var(--att-face-size, 28px);
   object-fit: cover;
   border-radius: var(--ds-radius-input);
   border: 1px solid var(--glass-border);
@@ -405,6 +456,10 @@ body.mobile-layer .input-recovery-btn {
   position: relative;
   display: flex;
   flex: none;
+  /* 边长 = 条带第二行的唯一令牌（作者令第 1 条：图片缩略帧与文件类型图标严格等宽
+     等高）；未声明该令牌的宿主（卡区）回落 28px 既有档，逐值不变。 */
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
   max-width: 100%;
   min-width: 0;
 }
@@ -461,8 +516,8 @@ body.mobile-layer .input-recovery-btn {
    作者令「桌面/手机一致」⇒ 本档是**桌面基座**，手机层只在既有 body.mobile-layer
    作用域里把盒升到 --mtap（触控标准），几何语言仍同一份。── */
 .att-file.is-icon {
-  width: 28px;
-  height: 28px;
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
   padding: 0;
   gap: 0;
   flex: none;
@@ -472,8 +527,8 @@ body.mobile-layer .input-recovery-btn {
 }
 .att-file.is-icon > .att-file-icon {
   display: flex;
-  width: 28px;
-  height: 28px;
+  width: var(--att-face-size, 28px);
+  height: var(--att-face-size, 28px);
   box-sizing: border-box;
   border-radius: var(--ds-radius-button);
   border: 1px solid var(--glass-border);
@@ -676,6 +731,12 @@ body.mobile-layer .input-recovery-btn {
    chip（file/document/task/html-element）维持 .att-ref 基座 28px 档逐值不变。
    溢出处理 = 折叠腿「+N」收展（attachStripFold.js；B12 断言的「换行不横向溢出」
    由折叠态 display:none 同判成立 —— 条带 scrollWidth 恒 ≤ clientWidth）。── */
+/* ✕ 角标在条带第二行按**小盘档**（作者令第 4 条：16px 盘在 28px 盒上占 1/4 且压
+   相邻件 ⇒ 盒径 43%）：盘心仍压盒右上角（既有裁定不动），外溢 6px 由
+   `--att-quote-gap`(≥16px) 与 `.att-strip-atts` 的 margin-top(≥6px) 吸收 ⇒ 零碰撞。
+   卡区（无该前缀）继续用 .att-remove 的 16px 原值，逐字节不变。 */
+#attachment-preview .att-remove,
+.fm-quote-strip .att-remove { --att-remove-size: 12px; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] {
   gap: var(--ds-space-1);
   padding: 0 var(--ds-space-1h) 0 var(--ds-space-2);
@@ -771,33 +832,6 @@ body.mobile-layer .input-recovery-btn {
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg { width: 7px; height: 7px; }
 
-/* ── 引用胶囊 + 引用携带附件组（composer-quote-attachment-unify 批 2026-12-12）─────
-   作者已确认规格逐字：「引用胶囊在上；引用携带的附件独立成组，使用与普通附件相同的
-   纯缩略图/类型图标」。装配单点 = js/input/quoteAttachmentGroup.js（主会话附件条与
-   消息窗三面 composer 同一份），本段只定两件几何：
-   ① 无附件时 = **零变化**（胶囊仍是条带里的一枚 flex item，盒/间距/换行与既有引用牌
-      逐值同一份 —— B12 的「引用 chip 与附件 chip 同一行 / 高度同档」断言继续成立）；
-   ② 带附件时 = 该引用自占一行（胶囊在上、组在其下），组内件与直接附件逐像素同款
-      （.att-thumb / .att-file.is-icon 同一批声明，本段零重叠）。 */
-.att-quote-bundle {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--ds-space-1);
-  flex: none;
-  max-width: 100%;
-}
-.att-quote-bundle.has-atts {
-  /* 引用携带附件 ⇒ 成组占一行：胶囊在上、组在下（与其余 chip 分行，不挤同一行）。 */
-  flex-basis: 100%;
-}
-.att-quote-atts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ds-space-1h);
-  max-width: 100%;
-}
 /* 附件内联错误行（输入框错误态极简批 2026-10-31：红底色块/红字退役 → 中性
    etched 底 + 2px 红左缘唯一载体 + 中性字，同 error-escalation-card 极简范式）。 */
 .att-error {

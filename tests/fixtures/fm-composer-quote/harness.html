@@ -10,7 +10,7 @@
      产出的 DOM 类别/几何必须逐项相等 —— 本壳把两个宿主放在同一页、同一视口里量。
 
      真实件：buildFmComposer（真三面 composer 工厂，含 `.fm-att-strip` 预发送条）/
-     renderComposerQuote（唯一装配点）/ makeReference（唯一引用工厂）。
+     composerStrip（唯一装配点：第一行胶囊 / 第二行全部附件）/ makeReference（唯一引用工厂）。
      非真实件：messages.js 的会话窗本体（它拖 REST/WS；本批消息面调用点只做
      「取 pendingQuoteRef → 本装配点 + 两个移除回调」，静态等价见批文档）。 -->
 <html lang="zh-CN">
@@ -49,7 +49,7 @@
     const WEB = '/src/main/resources/web/js';
 
     const { buildFmComposer } = await import(`${WEB}/messages/fmComposer.js`);
-    const { renderComposerQuote, removeQuoteAttachment } = await import(`${WEB}/input/quoteAttachmentGroup.js`);
+    const { composerStrip, removeQuoteAttachment } = await import(`${WEB}/input/quoteAttachmentGroup.js`);
     const { makeReference } = await import(`${WEB}/refModel.js`);
 
     const fmComposer = buildFmComposer({
@@ -93,8 +93,10 @@
       const render = () => {
         host.innerHTML = '';
         host.hidden = false;
+        // 两行装配点（作者验收打回 2026-12-12 返修）：胶囊第一行、归属附件第二行。
+        const rows = composerStrip(host);
         for (const r of pendingQuotes[hostKey]) {
-          host.appendChild(renderComposerQuote(r, {
+          rows.addQuote(r, {
             onRemoveQuote: (q) => {
               const i = pendingQuotes[hostKey].indexOf(q);
               if (i >= 0) pendingQuotes[hostKey].splice(i, 1);
@@ -104,7 +106,7 @@
               if (!removeQuoteAttachment(q, att, idx)) return;
               render();
             },
-          }));
+          });
         }
       };
       render();
@@ -150,33 +152,52 @@
     window.__faceState = (hostKey) => {
       const h = hosts[hostKey];
       if (!h) return null;
-      const bundles = Array.from(h.querySelectorAll('.att-quote-bundle'));
-      const direct = Array.from(h.querySelectorAll('.att-thumb-wrap, .att-file'))
-        .filter(el => !el.closest('.att-quote-atts'));
+      // 两行结构（作者验收打回 2026-12-12 返修）：第一行胶囊 / 第二行全部附件。
+      const qRow = h.querySelector(':scope > .att-strip-quotes');
+      const aRow = h.querySelector(':scope > .att-strip-atts');
+      const capsules = qRow ? Array.from(qRow.querySelectorAll('.att-ref')) : [];
+      const groups = aRow ? Array.from(aRow.querySelectorAll(':scope > .att-quote-atts')) : [];
+      const items = aRow
+        ? Array.from(aRow.querySelectorAll(':scope > .att-quote-atts > *, :scope > .att-thumb-wrap, :scope > .att-file'))
+        : [];
+      const inGroupOf = (el) => {
+        const g = el.closest('.att-quote-atts');
+        return g ? (g.dataset.refId || '') : null;
+      };
       return {
         host: rectOf(h),
         hostScrollX: h.scrollWidth > h.clientWidth + 1,
-        bundles: bundles.map(b => {
-          const capsule = b.querySelector('.att-ref');
-          const group = b.querySelector('.att-quote-atts');
-          const chips = group ? Array.from(group.children) : [];
-          const capRect = rectOf(capsule);
-          const grpRect = rectOf(group);
+        rows: { quotes: rectOf(qRow), atts: rectOf(aRow) },
+        items: items.map(el => ({ kind: el.classList.contains('att-thumb-wrap') ? 'thumb' : 'file-icon',
+          inGroup: inGroupOf(el), rect: rectOf(el), badge: rectOf(el.querySelector('.att-remove')),
+          text: visText(el) })),
+        capsules: capsules.map(c => ({ refType: c.dataset.refType || '', refId: c.dataset.refId || '',
+          text: visText(c), hasRemove: !!c.querySelector('.att-ref-remove'),
+          hasThumb: !!c.querySelector('img, .nf-qicon.is-thumb'), rect: rectOf(c) })),
+        // 兼容视图（与 quote-message/harness.html 同形，便于跨宿主逐项对比）
+        bundles: capsules.map((c) => {
+          const refId = c.dataset.refId || '';
+          const g = groups.find(x => (x.dataset.refId || '') === refId) || null;
+          const chips = g ? Array.from(g.children) : [];
+          const capRect = rectOf(c);
+          const grpRect = rectOf(g);
           return {
-            refType: b.dataset.refType || '',
-            hasAtss: b.classList.contains('has-atts'),
-            groupAria: group ? (group.getAttribute('aria-label') || '') : '',
-            capsule: capsule ? {
-              text: visText(capsule),
-              compact: capsule.classList.contains('is-compact'),
-              hasRemove: !!capsule.querySelector('.att-ref-remove'),
-              rect: capRect,
-            } : null,
-            chips: chips.map(faceInfo),
+            refType: c.dataset.refType || '',
+            refId,
+            hasAtss: !!g,
+            groupAria: g ? (g.getAttribute('aria-label') || '') : '',
             capsuleAboveGroup: !!(capRect && grpRect && capRect.bottom <= grpRect.top + 1),
+            capsule: {
+              text: visText(c),
+              compact: c.classList.contains('is-compact'),
+              hasRemove: !!c.querySelector('.att-ref-remove'),
+              hasThumb: !!c.querySelector('img, .nf-qicon.is-thumb'),
+              rect: capRect,
+            },
+            chips: chips.map(faceInfo),
           };
         }),
-        direct: direct.map(faceInfo),
+        direct: items.filter(el => !inGroupOf(el)).map(faceInfo),
       };
     };
 
@@ -194,8 +215,8 @@
 
     window.__removeQuotedAtt = (hostKey, bundleIdx = 0, attIdx = 0) => {
       const h = hosts[hostKey];
-      const b = h && h.querySelectorAll('.att-quote-bundle')[bundleIdx];
-      const chip = b && b.querySelectorAll('.att-quote-atts > *')[attIdx];
+      const g = h && h.querySelectorAll('.att-quote-atts')[bundleIdx];
+      const chip = g && g.querySelectorAll(':scope > *')[attIdx];
       const x = chip && chip.querySelector('.att-remove');
       if (!x) return { ok: false, why: 'no remove control' };
       x.click();
@@ -204,11 +225,13 @@
 
     window.__removeWholeQuote = (hostKey, bundleIdx = 0) => {
       const h = hosts[hostKey];
-      const b = h && h.querySelectorAll('.att-quote-bundle')[bundleIdx];
-      const x = b && b.querySelector('.att-ref .att-ref-remove');
+      const cap = h && h.querySelectorAll(':scope > .att-strip-quotes .att-ref')[bundleIdx];
+      const x = cap && cap.querySelector('.att-ref-remove');
       if (!x) return { ok: false, why: 'no capsule remove' };
       x.click();
-      return { ok: true, quotes: window.__pendingQuoteAtts(hostKey), bundles: h.querySelectorAll('.att-quote-bundle').length };
+      // 读数以「胶囊数量」为准（两行结构下 bundle 层已不存在；卡片 ≡ 胶囊）。
+      return { ok: true, quotes: window.__pendingQuoteAtts(hostKey),
+        bundles: h.querySelectorAll(':scope > .att-strip-quotes .att-ref').length };
     };
 
     window.__ready = true;

@@ -8,8 +8,8 @@
 //     的 content.attachments **只活在 wire 里**，输入框面根本不显示（作者报障的形态）；
 //   · 消息窗三面（messages.js renderQuoteStrip）：走 reference.js 的 `.att-ref-fm` 双行卡，
 //     与主会话胶囊两种形态，且同样不显示被引消息的附件。
-// 现在「胶囊 + 其归属附件组」由**本模块单一实现**产出，两面的差异只剩调用方给的
-// 回调（数据面各在自己的 store 里）。
+// 现在条带的两行结构（第一行胶囊 / 第二行全部附件）由**本模块单一实现**产出
+// （composerStrip），两面的差异只剩调用方给的回调（数据面各在自己的 store 里）。
 //
 // 纪律（本模块只造面，不持有数据）：
 //   · 胶囊本体 = reference.js `renderRefBlock(mode:'input')` 单源（图标/短名/✕/回看
@@ -74,27 +74,58 @@ function attFaceInput(att) {
 }
 
 /**
- * 装配「引用胶囊 + 独立成组的引用携带附件」（两 composer 面唯一实现）。
+ * composer 附件条的**两行装配点**（composer-quote-attachment-unify 批返修，作者验收
+ * 打回 2026-12-12 逐字：「第一行（独占整行）：仅放引用胶囊；第二行（下方独立一行）：
+ * 所有附件（被引用附件组 + 直接附件）整齐排在同一水平行内」）。
  *
- * @param {Object} ref 统一 Reference（chat-message / friend-message）
- * @param {{
- *   order?: number, compact?: boolean,
- *   onOpen?: (ref:Object)=>boolean,
- *   onRemoveQuote?: (ref:Object)=>void,
- *   onRemoveAttachment?: (att:Object, index:number, ref:Object)=>void,
- * }} [opts]
- * @returns {HTMLElement}
+ * 为什么必须两行：改前把「胶囊 + 其附件组」当成条带里一枚 flex item，直接附件是它的
+ * 兄弟 —— 于是直接附件被挤到引用块右侧、与左下角的引用附件**上下错位**（作者截图）。
+ * 现在行结构由本函数唯一产出：`.att-strip-quotes`（只放胶囊）+ `.att-strip-atts`
+ * （所有附件同处一行，组内件与直接件逐像素同款）。两个宿主（主会话 #attachment-preview
+ * 与消息窗 .fm-quote-strip）都只经本函数拿行，杜绝第二套拼法。
+ *
+ * 幂等：重复调用复用既有两行（换内容 = 调用方先清空各自行，或走 strip.reset()）。
+ * @param {HTMLElement} host 条带宿主
+ * @returns {{quotesRow: HTMLElement, attsRow: HTMLElement,
+ *   addQuote: (ref:Object, opts:Object)=>HTMLElement|null,
+ *   addDirect: (el:HTMLElement)=>HTMLElement,
+ *   reset: ()=>void}}
  */
-export function renderComposerQuote(ref, opts = {}) {
-  const o = opts || {};
-  const bundle = document.createElement('div');
-  bundle.className = 'att-quote-bundle';
-  bundle.dataset.quoteBundle = '1';
-  bundle.dataset.refType = String(ref && ref.refType || '');
-  bundle.dataset.refId = String((ref && ref.id) || '');
+export function composerStrip(host) {
+  const quotesRow = /** @type {HTMLElement} */ (host.querySelector(':scope > .att-strip-quotes')
+    || host.appendChild(Object.assign(document.createElement('div'), { className: 'att-strip-quotes' })));
+  const attsRow = /** @type {HTMLElement} */ (host.querySelector(':scope > .att-strip-atts')
+    || host.appendChild(Object.assign(document.createElement('div'), { className: 'att-strip-atts' })));
+  return {
+    quotesRow,
+    attsRow,
+    /**
+     * 挂一条消息引用：胶囊进第一行，其归属附件组进第二行（无附件则只有胶囊）。
+     * @returns {HTMLElement} 胶囊元素（调用方常拿它做读数/焦点）
+     */
+    addQuote(ref, opts = {}) {
+      const capsule = renderQuoteCapsule(ref, opts);
+      quotesRow.appendChild(capsule);
+      const group = renderQuoteAttGroup(ref, opts);
+      if (group) attsRow.appendChild(group);
+      return capsule;
+    },
+    /** 挂一件直接附件（面本体由调用方按单源组件造好）。 */
+    addDirect(el) {
+      attsRow.appendChild(el);
+      return el;
+    },
+    reset() {
+      quotesRow.textContent = '';
+      attsRow.textContent = '';
+    },
+  };
+}
 
-  // ① 胶囊（在上）= reference.js 的输入框引用牌单源。
-  const capsule = renderRefBlock(
+/** 第一行：引用胶囊（输入框既有牌单源；`capsuleThumb:false` ⇒ 不重复挂缩略图）。 */
+export function renderQuoteCapsule(ref, opts = {}) {
+  const o = opts || {};
+  return renderRefBlock(
     ref,
     {
       mode: 'input',
@@ -102,17 +133,22 @@ export function renderComposerQuote(ref, opts = {}) {
       compact: !!o.compact,
       order: o.order || 0,
       onOpen: o.onOpen || null,
+      // 作者令（返修 ③）：被引附件在下方附件行逐件展示 ⇒ 胶囊里不再挂第二张缩略图。
+      capsuleThumb: false,
     },
     () => o.onRemoveQuote?.(ref),
   );
-  bundle.appendChild(capsule);
+}
 
-  // ② 归属附件组（在下）：与普通附件逐像素同款 —— 图片缩略帧 / 其余类型图标，零文件名。
+/** 第二行：某条引用自己的归属附件组（无附件 ⇒ null，不占位）。 */
+export function renderQuoteAttGroup(ref, opts = {}) {
+  const o = opts || {};
   const atts = quoteAttachmentsOf(ref);
-  if (!atts.length) return bundle;
-  bundle.classList.add('has-atts');
+  if (!atts.length) return null;
   const group = document.createElement('div');
   group.className = 'att-quote-atts';
+  group.dataset.refType = String((ref && ref.refType) || '');
+  group.dataset.refId = String((ref && ref.id) || '');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', t('att.quoteAtts'));
   atts.forEach((att, index) => {
@@ -128,8 +164,7 @@ export function renderComposerQuote(ref, opts = {}) {
     if (!face.getAttribute('aria-label')) face.setAttribute('aria-label', name);
     group.appendChild(face);
   });
-  bundle.appendChild(group);
-  return bundle;
+  return group;
 }
 
 /**

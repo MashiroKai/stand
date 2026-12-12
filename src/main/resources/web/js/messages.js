@@ -73,7 +73,7 @@ import {
 import { makeReference } from './reference.js';
 // composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
 // 成组」的**唯一**装配点（主会话附件条与三面 composer 同一实现；本模块只给数据与回调）。
-import { renderComposerQuote, removeQuoteAttachment, quoteAttsFromMessage } from './input/quoteAttachmentGroup.js';
+import { composerStrip, removeQuoteAttachment, quoteAttsFromMessage } from './input/quoteAttachmentGroup.js';
 import { appendRefToActiveView } from './input.js';
 import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 // 会话页头同构批（件二+件三，作者令 2026-11-02）：好友/群/设备会话页的**悬浮身份头**
@@ -6640,13 +6640,16 @@ function renderQuoteStrip() {
   if (!strip) return;
   strip.innerHTML = '';
   if (!pendingQuoteRef) { strip.hidden = true; return; }
-  strip.appendChild(renderComposerQuote(pendingQuoteRef, {
+  // 两行装配点（作者验收打回 2026-12-12 返修）：胶囊独占第一行，其归属附件在其下方
+  // 同一附件行内 —— 与主会话逐像素同款（同一 composerStrip）。
+  const rows = composerStrip(strip);
+  rows.addQuote(pendingQuoteRef, {
     onRemoveQuote: clearQuote,
     onRemoveAttachment: (att, index, ref) => {
       if (!removeQuoteAttachment(ref, att, index)) return;
       renderQuoteStrip();
     },
-  }));
+  });
   strip.hidden = false;
   createIconsIn(strip);
 }
