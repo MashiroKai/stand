@@ -543,6 +543,9 @@ export default {
   'chat.quoteCompactAria': '引用 {n}：{name}',
   'chat.quoteCompactOpenAria': '回看原消息：{name}',
   'chat.quoteCompactHint': '点击回看原消息',
+  // composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用携带的附件」成组的
+  // 可访问名（组容器 role=group 的 aria-label；件名不在此，逐件进 title/aria-label）。
+  'att.quoteAtts': '引用携带的附件',
   // 引用态条数上限（MAX_PENDING_QUOTES）触顶提示。
   'chat.quoteLimitReached': '同时最多引用 {n} 条消息',
   // ── msgchip 批（消息身份牌带短名引用，作者令 2026-11-01）新增键 ─────────────

@@ -4669,8 +4669,7 @@ body.mobile-layer #attachment-preview .att-file {
      圆角剪影由色块自身的 8px 圆角承担，与 .att-thumb 同剪影。 */
 }
 /* ② 旧内联 glyph（12px 线框文件图标）退场：色块自身即图标语言。 */
-body.mobile-layer #attachment-preview .att-file > .att-file-glyph { display: none; }
-/* ③ 色块 = 28×28 图标盒（.fc-icon 色族单源；这里补满格几何与角标字级）。
+body.mobile-layer #attachment-preview .att-file > .att-file-glyph { display: none; }/* ③ 色块 = 28×28 图标盒（.fc-icon 色族单源；这里补满格几何与角标字级）。
    色族档（.fc-icon.pdf/.doc/.xls/.ppt/.zip/.code/.data/.epub/.html/.md）
    定义在 css/chat.css，桌面同一套 token，手机层零第二张色表。 */
 body.mobile-layer #attachment-preview .att-file > .att-file-icon {
@@ -4690,9 +4689,10 @@ body.mobile-layer #attachment-preview .att-file > .att-file-icon {
   user-select: none;
   -webkit-user-select: none;
 }
-/* ④ 文件名文字褪出条面（信息不丢：chip title + 色块 aria-hidden 的面文本
-   仍在 DOM，读屏走 chip 的 title；发送链零触碰 —— 名字不出 UI 面即本令）。 */
-body.mobile-layer #attachment-preview .att-file > .att-file-name { display: none; }
+/* ④ 文件名文字褪出条面（composer-quote-attachment-unify 批 2026-12-12 起：桌面与
+   手机同标准 —— 输入框附件只有缩略图/类型图标，文件名只进 title 与 aria-label，
+   故本条对「带名 chip」的兜底已无条带内消费者；AskUser 卡区的同名规则在下方各
+   自作用域里独立存在）。 */
 body.mobile-layer #attachment-preview .att-file.att-uploading { padding-left: 0; }
 body.mobile-layer #attachment-preview .att-file.att-uploading > .att-file-icon { opacity: 0.45; }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-ring {
@@ -4744,6 +4744,20 @@ body.mobile-layer #attachment-preview .att-thumb-wrap .att-remove svg {
   height: var(--mfs-min);
 }
 body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
+  height: var(--mtap);
+  min-height: var(--mtap);
+  padding: 0 var(--ds-space-2);
+  gap: var(--ds-space-1h);
+}
+/* 引用胶囊 + 携带附件组（composer-quote-attachment-unify 批 2026-12-12）：手机层条带
+   是**单行 + 「+N」折叠**（attachStripFold.js），基座的 `flex-basis: 100%`（成组自占
+   一行）会把同行其余 chip 全挤进折叠 —— 手机层改回内容宽，让整组与其余 chip 同处一
+   行、由既有折叠腿按需收起（一折不拆组：组是 bundle 的子节点）。 */
+body.mobile-layer #attachment-preview .att-quote-bundle.has-atts,
+body.mobile-layer .fm-quote-strip .att-quote-bundle.has-atts { flex-basis: auto; }
+/* 消息面引用胶囊（好友/群/设备 composer）：与主会话引用牌同一触控档
+   （--mtap；触控标准「所有可点元素 ≥44×44pt」）。 */
+body.mobile-layer .fm-quote-strip .att-ref {
   height: var(--mtap);
   min-height: var(--mtap);
   padding: 0 var(--ds-space-2);

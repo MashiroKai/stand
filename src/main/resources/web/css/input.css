@@ -454,6 +454,42 @@ body.mobile-layer .input-recovery-btn {
    成 28×28 图标盒并隐藏文件名。display:none 在此 = 桌面零回归的唯一闸门。 */
 .att-file .att-file-icon { display: none; }
 
+/* ── 输入框附件的「纯类型图标」档（composer-quote-attachment-unify 批 2026-12-12，
+   作者已确认规格逐字：「只显示图片纯缩略图或文件类型图标，**不显示文件名**」）──
+   形态 = 与 `.att-thumb` 逐值同盒的 28px 图标盒（尺寸/圆角/描边同档），面上只有
+   色族扩展名块；文件名退到 title 与 aria-label（hover/读屏可读全名，禁静默丢信息）。
+   作者令「桌面/手机一致」⇒ 本档是**桌面基座**，手机层只在既有 body.mobile-layer
+   作用域里把盒升到 --mtap（触控标准），几何语言仍同一份。── */
+.att-file.is-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  gap: 0;
+  flex: none;
+  border: none;
+  background: transparent;
+  justify-content: center;
+}
+.att-file.is-icon > .att-file-icon {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  border-radius: var(--ds-radius-button);
+  border: 1px solid var(--glass-border);
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-ink-inverse);
+  /* 图标盒字形档 = 具名例外槽（design-system.css --ds-fs-glyph；与引用牌照内
+     18px 图标盒同一 token，零新字号）。 */
+  font-size: var(--ds-fs-glyph);
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* v2 §5.2: task return reference chip — sapphire tint (distinct from the
    grey .att-file), zero new color tokens (sapphire alpha variants only).
    rgb(var(--sapphire) / a) form — the triplet is space-separated, rgba()
@@ -595,65 +631,8 @@ body.mobile-layer .input-recovery-btn {
   overflow-y: auto;
 }
 
-/* ── #290 A2A 好友消息引用块（addendum §3.4）: etched 面（--glass-etched-*，
-   零新色 token）、header「来自 {好友名}」+ 日期角标、正文摘要 2 行截断、
-   ⤢ 展开显示全文（content.fullText）。定高 footprint，不随内容变长。── */
-.att-ref-fm {
-  height: auto;
-  min-height: 36px;
-  max-height: 56px;              /* header + 2 行摘要的固定 footprint */
-  background: var(--glass-etched-bg);
-  border: 1px solid var(--glass-etched-border);
-  border-radius: var(--ds-radius-input);
-  padding: var(--ds-space-1h) var(--ds-space-2);
-  align-items: flex-start;
-}
-.att-ref-fm .att-ref-icon { margin-top: var(--ds-space-half); }
-.att-ref-fm-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ds-space-hair);
-  min-width: 0;
-  flex: 1;
-}
-.att-ref-fm-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  min-width: 0;
-}
-.att-ref-fm-name {
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.att-ref-fm-date {
-  color: var(--color-text-muted);
-  font-size: var(--ds-fs-meta);
-  flex-shrink: 0;
-}
-.att-ref-fm-text {
-  color: var(--color-text-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
-  word-break: break-word;
-}
-.att-ref-fm.expanded {
-  max-height: 120px;
-  overflow-y: auto;
-}
-.att-ref-fm.expanded .att-ref-fm-text {
-  display: block;
-  -webkit-line-clamp: unset;
-  color: var(--color-text);
-}
-.att-ref-expand,
+/* 引用牌的 ✕ 钮（composer-quote-attachment-unify 批 2026-12-12：旧 `.att-ref-expand`
+   随 `.att-ref-fm` 双行卡退役 —— 输入框面的引用牌不再有第二枚展开键，点牌即回看）。 */
 .att-ref-remove {
   position: relative;
   z-index: 1;
@@ -670,11 +649,10 @@ body.mobile-layer .input-recovery-btn {
   /* 多选引用批合并期修正（2026-11-22）：本块原取 --ds-radius-badge（4px），低于
      focus-ring-spec §2.6 标准档 —— 本批给 ✕ 钮新加了焦点环（可 Tab），环基座必须
      ≥6px（--ds-radius-chip 档 = 「28px 图标钮、chip」）。18px 方形钮取 6px 与全站
-     图标钮同档；.att-ref-expand 与本钮同块同形，随之一并升档（不做半档分裂）。 */
+     图标钮同档。 */
   border-radius: var(--ds-radius-chip);
   padding: 0;
 }
-.att-ref-expand:hover,
 .att-ref-remove:hover {
   color: var(--color-text);
   background: var(--color-frame-hover);
@@ -792,6 +770,34 @@ body.mobile-layer .input-recovery-btn {
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove { width: 13px; height: 13px; position: relative; z-index: 2; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
 #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove svg { width: 7px; height: 7px; }
+
+/* ── 引用胶囊 + 引用携带附件组（composer-quote-attachment-unify 批 2026-12-12）─────
+   作者已确认规格逐字：「引用胶囊在上；引用携带的附件独立成组，使用与普通附件相同的
+   纯缩略图/类型图标」。装配单点 = js/input/quoteAttachmentGroup.js（主会话附件条与
+   消息窗三面 composer 同一份），本段只定两件几何：
+   ① 无附件时 = **零变化**（胶囊仍是条带里的一枚 flex item，盒/间距/换行与既有引用牌
+      逐值同一份 —— B12 的「引用 chip 与附件 chip 同一行 / 高度同档」断言继续成立）；
+   ② 带附件时 = 该引用自占一行（胶囊在上、组在其下），组内件与直接附件逐像素同款
+      （.att-thumb / .att-file.is-icon 同一批声明，本段零重叠）。 */
+.att-quote-bundle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  flex: none;
+  max-width: 100%;
+}
+.att-quote-bundle.has-atts {
+  /* 引用携带附件 ⇒ 成组占一行：胶囊在上、组在下（与其余 chip 分行，不挤同一行）。 */
+  flex-basis: 100%;
+}
+.att-quote-atts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  max-width: 100%;
+}
 /* 附件内联错误行（输入框错误态极简批 2026-10-31：红底色块/红字退役 → 中性
    etched 底 + 2px 红左缘唯一载体 + 中性字，同 error-escalation-card 极简范式）。 */
 .att-error {

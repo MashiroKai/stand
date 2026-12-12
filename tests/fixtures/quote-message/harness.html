@@ -184,9 +184,12 @@
       const input = document.getElementById('input');
       const cr = chip ? chip.getBoundingClientRect() : null;
       const ir = input ? input.getBoundingClientRect() : null;
+      // 归属宿主：引用可能挂在 .att-quote-bundle 内（引用+携带附件成组），
+      // 语义上仍属附件条，故向上找最近的附件条宿主。
+      const band = chip ? chip.closest('#attachment-preview') : null;
       return {
         hidden: !chip,
-        hostId: chip ? (chip.parentElement.id || chip.parentElement.className || '') : '',
+        hostId: band ? band.id : (chip ? (chip.parentElement.id || chip.parentElement.className || '') : ''),
         chipText: chip ? (chip.textContent || '') : '',
         chipTitle: chip ? chip.getAttribute('aria-label') || '' : '',
         refType: chip ? (chip.dataset.refType || '') : '',
@@ -376,6 +379,121 @@
       const ok = quoteMod.startQuote(d);
       await new Promise(r => setTimeout(r, 20));
       return ok;
+    };
+
+    /* ── composer-quote-attachment-unify 批（作者令 2026-12-12）─────────────
+     * 「引用胶囊在上 + 引用携带附件独立成组」与「直接附件只有纯缩略图/类型图标」的
+     * 机械读数面：全部读**渲染后的真 DOM** 与**真 pendingAttachments**（探针不自造
+     * 结构），移除动作走真实 ✕ 点击。 */
+    const attHost = () => document.getElementById('attachment-preview');
+    const visText = (el) => (el ? String(el.innerText || '').replace(/\s+/g, ' ').trim() : '');
+    const rectOf = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left),
+        right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height) };
+    };
+    const faceInfo = (el) => ({
+      cls: el.className,
+      kind: el.classList.contains('att-thumb-wrap') ? 'thumb' : 'file-icon',
+      // 可见文字 = 文件名不得出现的判据面（innerText 不含 display:none 文本）
+      text: visText(el),
+      title: el.getAttribute('title') || '',
+      aria: el.getAttribute('aria-label') || '',
+      hasRemove: !!el.querySelector('.att-remove'),
+      thumbLoaded: !!el.querySelector('img.att-thumb'),
+      rect: rectOf(el),
+    });
+
+    /** 输入条落面读数：直接附件 / 引用 bundle（胶囊 + 归属组）分层与几何。 */
+    window.__composerFaceState = () => {
+      const h = attHost();
+      const bundles = h ? Array.from(h.querySelectorAll('.att-quote-bundle')) : [];
+      const direct = h
+        ? Array.from(h.children).filter(el => el.classList.contains('att-thumb-wrap') || el.classList.contains('att-file'))
+        : [];
+      return {
+        host: rectOf(h),
+        hostText: visText(h),
+        hostScrollX: !!(h && h.scrollWidth > h.clientWidth + 1),
+        bundles: bundles.map(b => {
+          const capsule = b.querySelector('.att-ref');
+          const group = b.querySelector('.att-quote-atts');
+          const chips = group ? Array.from(group.children) : [];
+          const capRect = rectOf(capsule);
+          const grpRect = rectOf(group);
+          return {
+            refType: b.dataset.refType || '',
+            refId: b.dataset.refId || '',
+            hasAtss: b.classList.contains('has-atts'),
+            groupRole: group ? (group.getAttribute('role') || '') : '',
+            groupAria: group ? (group.getAttribute('aria-label') || '') : '',
+            capsule: capsule ? {
+              text: visText(capsule),
+              title: capsule.getAttribute('title') || '',
+              compact: capsule.classList.contains('is-compact'),
+              hasRemove: !!capsule.querySelector('.att-ref-remove'),
+              rect: capRect,
+            } : null,
+            chips: chips.map(faceInfo),
+            // 排列定案判据：引用胶囊在上、其附件组在下方独立成组
+            capsuleAboveGroup: !!(capRect && grpRect && capRect.bottom <= grpRect.top + 1),
+            groupBelowCapsuleInDom: !!(capsule && group
+              && (capsule.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0),
+          };
+        }),
+        direct: direct.map(faceInfo),
+      };
+    };
+
+    /** 真数据面读数：引用态里每条引用**自己的**归属附件（顺序 = 组内顺序）。 */
+    window.__pendingQuoteAtts = () => quoteMod.quoteAttsOf(view.pendingAttachments).map(q => ({
+      refType: q.refType,
+      messageId: (q.source && q.source.messageId) || '',
+      atts: (q.content && Array.isArray(q.content.attachments) ? q.content.attachments : [])
+        .map(a => ({ type: a.type, name: a.name, path: a.path || '' })),
+    }));
+    /** 直接附件（非 ref）的名字清单 —— 「不串位」判据：引用附件移除不得动它们。 */
+    window.__pendingDirectNames = () => (view.pendingAttachments || [])
+      .filter(a => a && a.type !== 'ref' && a.type !== 'taskRef')
+      .map(a => String(a.name || ''));
+
+    /** 点某条引用的第 attIdx 件归属附件的 ✕（单件移除，真实点击）。 */
+    window.__removeQuotedAtt = async (bundleIdx = 0, attIdx = 0) => {
+      const h = attHost();
+      const b = h && h.querySelectorAll('.att-quote-bundle')[bundleIdx];
+      const chip = b && b.querySelectorAll('.att-quote-atts > *')[attIdx];
+      const x = chip && chip.querySelector('.att-remove');
+      if (!x) return { ok: false, why: 'no remove control' };
+      x.click();
+      await new Promise(r => setTimeout(r, 60));
+      return { ok: true, quotes: window.__pendingQuoteAtts(), direct: window.__pendingDirectNames() };
+    };
+
+    /** 真发送腿：走 input.js 的 send()（同一装帧链），返回 refs 载荷（= 发送语义读数）。 */
+    window.__sendWithQuotePayload = async (text) => {
+      if (!window.__inputMod) window.__inputMod = await import(`${WEB}/input.js`);
+      const m = window.__inputMod;
+      if (!view.dom.sendBtn) {
+        const btn = document.createElement('button');
+        btn.id = 'send-btn';
+        document.getElementById('input-bar').appendChild(btn);
+        view.dom.sendBtn = btn;
+        view.dom.inputBar = document.getElementById('input-bar');
+      }
+      const inputEl = document.getElementById('input');
+      inputEl.value = text || '带引用的正文';
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      window.__sentFrames.length = 0;
+      m.send();
+      await new Promise(r => setTimeout(r, 150));
+      const withRefs = window.__sentFrames.find(f => f && Array.isArray(f.refs));
+      return {
+        frameTypes: window.__sentFrames.map(f => f.type),
+        refs: withRefs ? withRefs.refs : null,
+        content: withRefs ? withRefs.content : null,
+        quoteLeft: window.__pendingQuoteCount(),
+      };
     };
 
     /* ── 选区 Ask（2026-11-18 选区收敛批）探针 ─────────────────────────────

@@ -122,7 +122,9 @@ export function buildFmComposer(opts) {
       });
       attStrip.appendChild(renderAttachmentFace(
         { name: item.file.name, src: pendingUrls.get(item.file) || '', mime: item.file.type || '' },
-        { rm },
+        // composer-quote-attachment-unify 批（作者令 2026-12-12）：与主会话附件条同一
+        // 形态 —— 只有纯缩略图 / 类型图标，文件名只进 title/aria-label。
+        { rm, iconOnly: true },
       ));
     }
   };

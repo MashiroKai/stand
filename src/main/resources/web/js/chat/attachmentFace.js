@@ -57,8 +57,17 @@ export function attachmentRemoveButton(onRemove, label) {
  *  走卡语言 220px 媒体卡 —— 竖图被放大成 220×476 的大卡，见批文档前后对照）。
  *  可点面（role/tabIndex/Enter·Space）与 ✕ 角标**两档同法**挂根元素 ⇒ 图片档与
  *  文件档的交互语义同源，不各写一套。
- *  @param {{name:string, src?:string, mime?:string, path?:string}} att
- *  @param {{rm?:HTMLElement, onClick?:EventListener, className?:string, ariaLabel?:string}} [opts]
+ *  composer-quote-attachment-unify 批（作者令 2026-12-12）—— 输入框内的附件只有
+ *  **纯缩略图 / 文件类型图标**两态，文件名不上屏（只在 title / aria-label 里作
+ *  hover 与读屏提示）：`opts.iconOnly` 开关由输入框族（主会话附件条 / 消息窗三面
+ *  composer 预发送条 / 引用携带附件组）显式打开；AskUser 卡仍走带名 chip（缺省
+ *  `iconOnly:false`），本轮不动卡区语义。
+ *  @param {{name:string, src?:string, mime?:string, path?:string, fill?:(img:HTMLImageElement, onFail:()=>void)=>void}} att
+ *    fill = **dry 字节腿**（无同步 URL 的鉴权 id 路由：好友/群附件的取字节只走应用内
+ *    鉴权路由，前端拼不出可直读的 URL）——面先出，调用方随后填 `img.src`；失败交回
+ *    本组件既有的失败态（虚线盒 + 重试钮），故传 `onFail` 让调用方落同一终态。
+ *  @param {{rm?:HTMLElement, onClick?:EventListener, className?:string, ariaLabel?:string,
+ *           iconOnly?:boolean}} [opts]
  *  @returns {HTMLElement}
  */
 export function renderAttachmentFace(att, opts) {
@@ -66,12 +75,16 @@ export function renderAttachmentFace(att, opts) {
   const nameText = String(att.name || '');
   const src = String(att.src || '');
   const pathText = String(att.path || '');
+  const dryFill = typeof att.fill === 'function' ? att.fill : null;
   const isMedia = /^image\//.test(String(att.mime || '')) || itemTypeForFileName(nameText) === 'image';
   const withClass = (cls) => cls + (o.className ? ' ' + o.className : '');
   let root;
-  if (isMedia && (src || pathText)) {
+  if (isMedia && (src || pathText || dryFill)) {
     root = document.createElement('div');
     root.className = withClass('att-thumb-wrap');
+    // 纯缩略图档（输入框族）：面上没有文件名，名字退到 title（hover）——
+    // 图片档的读屏名由 img.alt 承担（同一名字，零静默丢失）。
+    if (o.iconOnly) root.title = nameText;
     const img = document.createElement('img');
     img.className = 'att-thumb';
     img.alt = nameText;
@@ -109,9 +122,12 @@ export function renderAttachmentFace(att, opts) {
         if (src) {
           img.removeAttribute('src');
           img.src = src;
-        } else {
+        } else if (pathText) {
           clearMediaFailure(img);
           hydrateMedia(img, { path: pathText }, showThumbFailed);
+        } else {
+          clearMediaFailure(img);
+          dryFill(img, showThumbFailed);
         }
       });
       thumbRoot.appendChild(retry);
@@ -119,30 +135,50 @@ export function renderAttachmentFace(att, opts) {
     if (src) {
       img.src = src;
       img.onerror = showThumbFailed;
-    } else {
+    } else if (pathText) {
       // Ticket / ledger leg (popArtifacts.hydrateMedia); its terminal failure lands in the same failed item.
       hydrateMedia(img, { path: pathText }, showThumbFailed);
+    } else {
+      // Dry leg: the caller owns the bytes (authenticated id route) and reports failure back
+      // through the same failed item, so a failed quoted thumbnail stays retryable in place.
+      dryFill(img, showThumbFailed);
     }
     root.appendChild(img);
   } else {
     root = document.createElement('div');
-    root.className = withClass('att-file');
     const iconSpec = fileIconStyle(extOf(nameText));
+    // 纯类型图标档（输入框族：主会话附件条 / 消息窗 composer 附件条 / 引用携带附件组）：
+    // 面上只有色族扩展名块（fileIconStyle 单源），**无文件名** —— 名称只进 title 与
+    // aria-label（hover/读屏仍可读全名，禁静默丢信息）。
+    if (o.iconOnly) {
+      root.className = withClass('att-file is-icon');
+      root.title = nameText;
+      setHtmlTree(root, '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">'
+        + escapeHtml(iconSpec.label) + '</span>');
+      root.setAttribute('aria-label', nameText);
+      return finishFace(root);
+    }
+    root.className = withClass('att-file');
     root.title = nameText;
     setHtmlTree(root, '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
       + '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">' + escapeHtml(iconSpec.label) + '</span>'
       + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>');
   }
-  if (o.onClick) {
-    root.classList.add('is-clickable');
-    root.setAttribute('role', 'button');
-    root.tabIndex = 0;
-    if (o.ariaLabel) root.setAttribute('aria-label', o.ariaLabel);
-    root.addEventListener('click', /** @type {EventListener} */ (/** @type {any} */ (o.onClick)));
-    root.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(e); }
-    });
+  return finishFace(root);
+
+  /** 可点面（role/tabIndex/Enter·Space）与 ✕ 角标：两档同法挂根元素。 */
+  function finishFace(el) {
+    if (o.onClick) {
+      el.classList.add('is-clickable');
+      el.setAttribute('role', 'button');
+      el.tabIndex = 0;
+      if (o.ariaLabel) el.setAttribute('aria-label', o.ariaLabel);
+      el.addEventListener('click', /** @type {EventListener} */ (/** @type {any} */ (o.onClick)));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(e); }
+      });
+    }
+    if (o.rm) el.appendChild(o.rm);
+    return el;
   }
-  if (o.rm) root.appendChild(o.rm);
-  return root;
 }
