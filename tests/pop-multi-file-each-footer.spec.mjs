@@ -235,17 +235,19 @@ for (const [viewName, width, height, scheme] of VIEWS) {
     return route.fulfill({ status: 200, contentType: type, body });
   }));
 
-  const bootOnce = async (messages = HISTORY()) => {    // 共享装置先注入一版空历史（含 sessionList/configData 初始化帧）。
-    await boot({ sessionId: 'pmf-root', messages: [] });
-    // requestId 契约（chat/historyPagination.matchHistoryResponse）：historyPage 必须
-    // 带回**这一次** getHistory 的 requestId，否则被当迟到帧丢弃（零行）。装置注入的
-    // 帧不带 requestId ⇒ 按客户端实发帧补投一次真实应答（与真后端同形）。
-    const reqId = await page.evaluate(() => {
-      const sent = window.__wsSent || [];
-      const g = [...sent].reverse().find((f) => f.type === 'getHistory');
-      return g ? (g.requestId || '') : '';
-    });
-    await session.frame({ type: 'historyPage', sessionId: 'pmf-root', requestId: reqId, messages, hasMore: false, offset: 0 });
+  const rowsNow = () => page.evaluate(() => document.querySelectorAll('#chat > .row.pop-artifact:not(.user)').length);
+  const bootOnce = async (messages = HISTORY()) => {
+    // 共享装置自己按契约回带 getHistory 的 requestId（historyPagination.matchHistoryResponse）
+    // ⇒ 直接把夹具交给它；万一是老路径（未回带、帧被丢弃）再按客户端实发帧补投一次。
+    await boot({ sessionId: 'pmf-root', messages });
+    if ((await rowsNow()) < 4) {
+      const reqId = await page.evaluate(() => {
+        const sent = window.__wsSent || [];
+        const g = [...sent].reverse().find((f) => f.type === 'getHistory');
+        return g ? (g.requestId || '') : '';
+      });
+      await session.frame({ type: 'historyPage', sessionId: 'pmf-root', requestId: reqId, messages, hasMore: false, offset: 0 });
+    }
     await page.waitForFunction(() => document.querySelectorAll('#chat > .row.pop-artifact:not(.user)').length >= 4, null, { timeout: 20000 });
     await settle(page, 500);
     // 手机层：dock 根页是「消息」列表页（body.mf-page-open ⇒ 其面板覆盖聊天面，
