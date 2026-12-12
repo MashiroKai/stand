@@ -998,8 +998,18 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 .stand-fab-group--tr { top: var(--fab-corner-top, 12px); right: var(--fab-corner-right, 14px); left: auto; bottom: auto; }
 .stand-fab-group--bl { bottom: var(--fab-corner-bottom, 24px); left: var(--fab-corner-left, 16px); right: auto; top: auto; }
 .stand-fab-group--br { bottom: var(--fab-corner-bottom, 24px); right: var(--fab-corner-right, 14px); left: auto; top: auto; }
+/* Canvas 面板胶囊组几何单源（canvas-buttons-standard-audit-20261212 批，作者实拍
+   报障「canvas 里还有按钮没按面板设计标准」）：`.canvas-zoom-bar`（图片/PDF 缩放
+   条）此前自带一份**第二档**几何（高 48 = --ds-hit-tap-lg / bottom 11 / gap
+   normal / padding 0），而同一面板内其余角位组（.stand-fab-group.is-pill：文档
+   工具簇 / ask 簇 / 右上角控制组）走 40 = --cv-size-circle、内距 5 / 缝 2。同一
+   面板两条底角带因此一高一矮、中线不齐，正是作者两张实拍（md 源码面 32px 散装
+   单钮 vs 图片面 48px 高条）里被指出的一类「大小不一」。本批把缩放条并入**这一
+   条**组几何声明（一份实现、N 个成员；材质仍在下方按钮组共享声明里，几何不再
+   分摊两份）。手机档（--band-d 48）在紧随其后的 mobile 块里同律。 */
 .stand-fab-group.is-pill,
-.action-pill-group {
+.action-pill-group,
+.canvas-zoom-bar {
   height: var(--fab-size, var(--cv-size-circle, 40px));
   padding: 0 5px;
   gap: 2px;
@@ -1008,16 +1018,21 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   overflow: visible;
 }
 body.mobile-layer .stand-fab-group.is-pill,
-body.mobile-layer .action-pill-group {
+body.mobile-layer .action-pill-group,
+body.mobile-layer .canvas-zoom-bar {
   height: var(--band-d, 48px);
   padding: 0 6px;
 }
 .stand-fab-group.is-pill .stand-fab-pill-btn:nth-child(n+4) {
   display: none !important;
 }
+/* 胶囊成员面（唯一一份）：Canvas 缩放条成员 `.canvas-zoom-btn` 自 2026-12-12 批起
+   也在这条声明里 —— 此前它自带宽高/边/底/圆角一份复制（split.css），成员尺寸
+   因此可能与同一面板的其它组成员分家（作者报障的「大小不一」根因之一）。 */
 .stand-fab-pill-btn,
 .stand-fab-group.is-pill > .stand-fab-pill-btn,
-.action-pill-group > .stand-fab-pill-btn {
+.action-pill-group > .stand-fab-pill-btn,
+.canvas-zoom-btn {
   width: 32px;
   height: 32px;
   min-width: 32px;
@@ -1044,13 +1059,15 @@ body.mobile-layer .action-pill-group {
   backdrop-filter: none;
 }
 body.mobile-layer .stand-fab-pill-btn,
-body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
+body.mobile-layer .action-pill-group > .stand-fab-pill-btn,
+body.mobile-layer .canvas-zoom-btn {
   width: 36px;
   height: 36px;
   min-width: 36px;
   min-height: 36px;
 }
-.stand-fab-pill-btn svg {
+.stand-fab-pill-btn svg,
+.canvas-zoom-btn svg {
   display: block;
   width: var(--fab-icon-size, var(--cv-icon, 18px));
   height: var(--fab-icon-size, var(--cv-icon, 18px));
@@ -1107,7 +1124,6 @@ body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
 .canvas-button.ask-fab,
 .canvas-button.ask-fab-base,
 .canvas-button.g2-fab,
-.canvas-button.canvas-pop-btn,
 .canvas-button.canvas-refback-btn,
 .canvas-button.canvas-merge-btn,
 .canvas-button.canvas-tab-close,
@@ -1133,7 +1149,15 @@ body.mobile-layer .action-pill-group > .stand-fab-pill-btn {
   box-shadow: var(--btn-shadow);
 }
 
-/* The nested capsule action follows the concentric end-control geometry. */
+/* The nested capsule action follows the concentric end-control geometry.
+   标题胶囊两端钮同面（canvas-buttons-standard-audit-20261212 批）：`.canvas-pop-btn`
+   自本批起**退出上面的浮件投影例外清单**，只留圆角。理由不是口味而是同一胶囊内
+   的一致性 —— 左端 `.canvas-fav-btn`（无 `.canvas-button` 钩子）按其族规则
+   `box-shadow: none`、右端 `.canvas-pop-btn` 因在例外清单里被补上 var(--btn-shadow)
+   ⇒ 同一颗玻璃胶囊的两个端钮一个有影一个没有（实拍可见的高低错觉）。胶囊自身
+   已带 --cv-shadow，端钮再叠一层等于同一处两层浮起；split.css 该族注释的原始
+   意图也是「Match the flat Ask FAB button treatment; the capsule face retains
+   its own --cv-shadow」，本批把实现改回与意图一致。 */
 .canvas-button.canvas-pop-btn { border-radius: var(--ds-capsule-end-radius); }
 
 /* 玻璃药丸 .g2-pill（消费方 = 接管卡次级【退出】；类名零改动，材质归包）：

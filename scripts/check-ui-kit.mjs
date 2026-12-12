@@ -107,7 +107,9 @@ assert(/\.bot-btn-primary\s*\{[^}]*rgb\(var\(--sapphire\)\)/s.test(botModeCss), 
 // ── 4. 连续悬浮/顶栏图标按钮胶囊组审计 ──────────────────────────────────────
 // 4a. 胶囊组内部子按钮不得自带独立边框
 assert(/\.ui-pill-btn,\s*\.ui-pill-group > \.ui-btn\s*\{[^}]*border:\s*0/s.test(uiKitCss), 'css/ui-kit.css .ui-pill-btn 必须设置 border: 0（禁止独立边框）');
-assert(/\.stand-fab-pill-btn\s*\{[^}]*border:\s*0/s.test(glassCss), 'css/glass.css .stand-fab-pill-btn 必须设置 border: 0');
+// 成员面可以是选择器列表的一员（2026-12-12 批把 .canvas-zoom-btn 并入同一份共享
+// 声明，列表首位仍是 .stand-fab-pill-btn）—— 判据是「该块声明了 border: 0」。
+assert(/\.stand-fab-pill-btn[\s,>~+][^{}]*\{[^}]*border:\s*0/s.test(glassCss), 'css/glass.css .stand-fab-pill-btn 必须设置 border: 0');
 
 // 4b. 扫描 mountCornerFabs 调用：2+ 按钮的角落自动合入 .stand-fab-group.is-pill；禁止手工拼装多颗 .g2-fab 相邻兄弟
 const jsFiles = [];

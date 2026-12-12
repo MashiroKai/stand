@@ -3931,26 +3931,22 @@ body.mobile-layer .cvv-time {
 .canvas-zoom-bar {
   position: absolute;
   top: auto;
-  bottom: 11px;
-  left: 16px;
+  /* 底锚 = 角位组同一 token（canvas-buttons-standard-audit-20261212 批）：此前是
+     写死的 11px（「条中线对齐同排 48 圆钮中线」时代的派生值）。组几何回到
+     --cv-size-circle 40 档后，11 会让条比同面板其余角位组低 13px；改用四角
+     token 后左右两条底角带同锚。 */
+  bottom: var(--fab-corner-bottom, 24px);
+  left: var(--fab-corner-left, 16px);
   z-index: 5;
   display: flex;
   align-items: center;
-  /* 组规格 = 手机待办右上角胶囊（作者令「多个按钮的组合…使用手机端待办顶端
-     右上角那样的样式」，canvas-button-unify 收口 2026-11-18）：内距 0 / 成员
-     零缝并排（gap normal）/ 胶囊圆角 999 / 胶囊高 = 成员径 48（--band-d 同源
-     = --ds-hit-tap-lg）。逐值对照 .ta-pill（mobile-todo-apple.css:320）：
-     实测两族 radius/pad/gap/border/玻璃底逐字符串相等
-     （tests/canvas-button-unify-diff.spec.mjs C1）。整体宽度随钮数，不比对。 */
-  gap: normal;
-  padding: 0;
-  height: var(--ds-hit-tap-lg, 48px);
-  box-sizing: border-box;
-  border-radius: var(--cv-radius-pill, 999px);
-  /* 材质（background / border / backdrop-filter）不在本文件 —— 本按钮组已并入
-     glass.css「按钮组：一份实现、两个消费族」那条共享声明（与手机待办组
-     .ta-pill 同一条规则，canvas-button-unify 批 2026-11-18）。此处零复制。
-     投影仍走 --cv-shadow 单源（与 .nf-glass 同 token 同值，不构成第二套材质）。 */
+  /* 组几何（height / padding / gap / border-radius / box-sizing / overflow）=
+     glass.css 那条「四角悬浮组合容器几何」共享声明（本批并入 `.canvas-zoom-bar`）：
+     与同面板 .stand-fab-group.is-pill 同一份实现 —— 桌面 40 高、内距 5、缝 2、
+     999 圆角；手机档 48 / 6。此处零复制（改组规格只改 glass.css 一条）。
+     材质（background / border / backdrop-filter）同样不在本文件 —— 本按钮组是
+     glass.css「按钮组：一份实现、两个消费族」那条共享声明的成员之一（与手机
+     待办组 .ta-pill 同一条规则）。投影仍走 --cv-shadow 单源（不构成第二套材质）。 */
   box-shadow: var(--cv-shadow);
 }
 /* 冷启动批③（2026-10-30）：控件条玻璃对齐主对话输入框 #input-bar 同款 ——
@@ -3971,27 +3967,16 @@ body.mobile-layer .cvv-time {
   );
   pointer-events: none;
 }
-.canvas-zoom-btn {
-  /* 成员规格 = 手机待办胶囊成员 .ta-pill-btn（作者令同上，2026-11-18 收口）：
-     径 48（--band-d 同源 --ds-hit-tap-lg）/ 圆角 999 / 边 0 / 底透明 /
-     字色 frame-text-bright / 图标 18（实测两族 svg 计算值相等）。hover/active
-     走胶囊成员语义 = **零声明**（参考 .ta-pill-btn 无 hover 无形变；实测
-     hover bg=transparent、active transform=none，diff spec C3）——条内
-     「hover 抬亮 + 按下缩放」档随组重设计一并退役。投影 = glass.css
-     「Canvas 单钮共享面」同一条（回归修复：退役钩子的 float 影自族层供给）。 */
-  width: var(--ds-hit-tap-lg, 48px);
-  height: var(--ds-hit-tap-lg, 48px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: var(--cv-radius-pill, 999px);
-  background: transparent;
-  color: var(--color-frame-text-bright, var(--color-frame-text));
-  cursor: pointer;
-  transition: background .15s ease, color .15s ease;
-}
+/* 组成员几何自 2026-12-12 批起单源在 glass.css 的「胶囊成员面」声明
+   （`.stand-fab-pill-btn` 同一条，含宽高/零边/透明底/999 圆角/居中/hover-active
+   语义与图标档）—— 本族此前在这里复制过一份（宽高 48 / 边 none / 底 transparent /
+   圆角 999），复制件随「Canvas 面板按钮统一」批删除：同一面板的组成员只许一种
+   尺寸档（桌面 32 / 手机 36 → 手机另见下方 body.mobile-layer 钉）。
+   语义注释保留（材质归包、几何留共享成员声明）：
+     成员规格 = 手机待办胶囊成员 .ta-pill-btn 同族；径走成员档（桌面 32），
+     圆角 999 / 边 0 / 底透明 / 字色 frame-text-bright / 图标 --cv-icon 18。
+     hover/active 走胶囊成员语义 = 零声明位移（参考 .ta-pill-btn 无 hover 无形变），
+     投影 = 无（组成员档）。 */
 /* 抓手开关 is-on 档 = 胶囊选中档（与 .ta-pill-btn.on 同配方：sapphire 14% 底
    + sapphire 字；latch 态常亮可读，非一次性反馈）。 */
 .canvas-zoom-btn.canvas-pan-toggle.is-on {
@@ -3999,7 +3984,7 @@ body.mobile-layer .cvv-time {
   color: rgb(var(--sapphire));
   box-shadow: var(--btn-shadow);
 }
-.canvas-zoom-btn svg { width: var(--cv-icon); height: var(--cv-icon); }
+/* 图标档随成员档单源（glass.css 胶囊成员面里的 `.canvas-zoom-btn svg` = --cv-icon） */
 .canvas-zoom-pct {
   min-width: 44px;
   text-align: center;
@@ -4024,19 +4009,14 @@ body.mobile-layer .cvv-time {
    （source/ref/find）槽位与布局零触碰；图片/PDF 查看器的共用条
    （上方 .canvas-zoom-bar 通用块 + .canvas-zoom-btn）原样不动。 */
 
-/* ── 件3 手机 375 档逐值钉回（2026-11-05）：手机档尺寸/图标按 48 档尺
-   （= --mtap-lg / --micon-sm 20）原值保留。圆角 7px 钉随 canvas-button-unify
-   收口（2026-11-18）退役：退役钩子 `.canvas-button.canvas-button` 的 999px
-   自始覆盖该钉（(0,2,0) > (0,1,1)），实际渲染从未见过 7px；回归修复后
-   999px 由 glass.css「Canvas 单钮共享面」供给，本钉成死值故删。 */
-body.mobile-layer .canvas-zoom-btn {
-  width: var(--mtap-lg, 48px);
-  height: var(--mtap-lg, 48px);
-}
-body.mobile-layer .canvas-zoom-btn svg {
-  width: var(--micon-sm, 20px);
-  height: var(--micon-sm, 20px);
-}
+/* ── 件3 手机 375 档：组高 48（--mtap-lg，mobileLayer.css 那条 pdf 条规则给），
+   成员径/图标随**成员档**（glass.css 胶囊成员面：手机 36 / --cv-icon 18）——
+   canvas-buttons-standard-audit-20261212 批把这里的两条 48/20 钉删除：同一手机
+   画布面上其余组成员（ask 簇 / 工具簇）实测 36/18，缩放条成员却是 48/20，等于
+   把「一档尺寸」拆成两档（正是作者报障的「大小不一」在手机腿的同一根因）。
+   圆角 7px 钉随 canvas-button-unify 收口（2026-11-18）退役：退役钩子
+   `.canvas-button.canvas-button` 的 999px 自始覆盖该钉（(0,2,0) > (0,1,1)），
+   实际渲染从未见过 7px；回归修复后 999px 由 glass.css 供给，本钉成死值故删。 */
 /* 引用钮槽位（手机 48 档 = 边 16 + 1×槽距(48+8) = 72；桌面档由 token 派生 = 64） */
 body.mobile-layer .canvas-ref-select {
   left: calc(var(--ds-space-4) + var(--mtap-lg, 48px) + var(--ds-space-2));
