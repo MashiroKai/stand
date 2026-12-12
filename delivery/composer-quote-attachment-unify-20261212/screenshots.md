@@ -59,6 +59,8 @@ npx playwright test tests/composer-quote-attachment-fm-unify.spec.mjs
 - `D:\stand\stand\.stand\tmp\task-4674-3e5b2d8e\evidence\composer-quote-attachment\after-mobile-dark.png`
 - `D:\stand\stand\.stand\tmp\task-4674-3e5b2d8e\evidence\composer-quote-attachment\fm-light.png`（好友 composer，仅改后）
 - `D:\stand\stand\.stand\tmp\task-4674-3e5b2d8e\evidence\composer-quote-attachment\fm-dark.png`（好友 composer，仅改后）
+- `D:\stand\stand\.stand\tmp\task-4674-3e5b2d8e\evidence\composer-quote-attachment\spec-desktop-light.png` / `spec-desktop-dark.png`（断言腿自带的实拍，同一场景；与 `after-*` 是不同采集腿，故单列不混用）
+- `D:\stand\stand\.stand\tmp\task-4674-3e5b2d8e\evidence\composer-quote-attachment\spec-mobile-light.png` / `spec-mobile-dark.png`（同上，手机档）
 
 ## 截图没表达、但验收要的读数
 

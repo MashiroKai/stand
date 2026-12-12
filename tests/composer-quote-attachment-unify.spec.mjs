@@ -265,7 +265,7 @@ test.describe('统一引用/附件面 — 桌面', () => {
       for (const scheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.waitForTimeout(220);
-        const shot = path.join(EVIDENCE_DIR, `desktop-${scheme}.png`);
+        const shot = path.join(EVIDENCE_DIR, `spec-desktop-${scheme}.png`);
         await page.locator('#input-bar').screenshot({ path: shot });
         expect(fs.statSync(shot).size, `${scheme} 截图非空`).toBeGreaterThan(2000);
       }
@@ -308,7 +308,7 @@ test.describe('统一引用/附件面 — 手机层', () => {
       for (const scheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.waitForTimeout(220);
-        const shot = path.join(EVIDENCE_DIR, `mobile-${scheme}.png`);
+        const shot = path.join(EVIDENCE_DIR, `spec-mobile-${scheme}.png`);
         await page.locator('#input-bar').screenshot({ path: shot });
         expect(fs.statSync(shot).size, `${scheme} 手机截图非空`).toBeGreaterThan(2000);
       }
