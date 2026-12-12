@@ -131,10 +131,18 @@ for (const mobile of [false, true]) {
       await expect(overlay.locator('.pd-device-row')).toHaveCount(0);
     }
 
-    // ② 只读身份 + 官网编辑指引（纯文本；零可编辑控件 / 零 <a href> / 零 window.open）。
+    // ② 只读身份 + 官网编辑指引（纯文本）；零身份可编辑控件 / 零 <a href> / 零 window.open。
+    //    ⚠️ 2026-12-12 判据重锚（bot-unify 相 3，be4639798 2026-12-07）：本面此后挂了
+    //    共享「个人资料与记忆」编辑器（`#settings-profile-memory` →
+    //    `mountSharedPersonalMemory`），其源码编辑框是一枚真实 `<textarea>` ⇒ 旧判据
+    //    「整面零 input/select/textarea/switch」与产品现状不符。身份读数面**仍**零
+    //    可编辑控件，故判据收窄而不放宽：input/select/switch/contenteditable 恒 0，
+    //    `<textarea>` 恰 1 枚且必须落在 `.shared-personal-memory` 内（记忆编辑器本体）。
     if (!mobile) {
       const overlay = page.locator('#settings-profile-overlay');
-      await expect(overlay.locator('input, select, textarea, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+      await expect(overlay.locator('input, select, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+      await expect(overlay.locator('textarea')).toHaveCount(1);
+      await expect(overlay.locator('.shared-personal-memory textarea')).toHaveCount(1);
       await expect(overlay.locator('a[href]')).toHaveCount(0);
       // profile-page-cleanup 批：桌面面的「修改请前往官网账号页」句已撤；只剩只读说明句。
       const guidance = await overlay.locator('.sp-note').allTextContents();
@@ -142,7 +150,11 @@ for (const mobile of [false, true]) {
       expect(await page.evaluate(() => window.__openCalls.length)).toBe(0);
     } else {
       const me = page.locator('.mobile-page[data-page="me"]');
-      await expect(me.locator('input, select, textarea, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+      // 同上（手机面 2026-12-07 e6ded8a3c 挂入同一编辑器）：身份读数零可编辑控件，
+      // 唯一 `<textarea>` = 记忆编辑器。
+      await expect(me.locator('input, select, [contenteditable="true"], [role="switch"]')).toHaveCount(0);
+      await expect(me.locator('textarea')).toHaveCount(1);
+      await expect(me.locator('.shared-personal-memory textarea')).toHaveCount(1);
       // ⚠️ profile-complete 批（2026-11-18）：手机个人主页**恰有一枚**外链 = 资料卡
       //    大头像（官网出口，作者令「在个人主页再次点击头像要能跳转官网」）。旧判据
       //    「零 <a href>」按新裁定收窄为「外链只有头像这一枚」；桌面资料面仍零外链。
