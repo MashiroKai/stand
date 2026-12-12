@@ -115,7 +115,7 @@
 | LoopGuard 循环 | `LoopJudgeLeg`（`AgentSessionExecution.scala:2289`） | **降级放行（fail-open）** | **不合**，应转人工 |
 | 桌面写动词最高审卡 | `DesktopWriteGate` 前置判定 `preCardDecision`（`AgentSessionExecution.scala:2989`）+ `PermissionDecision.Ask` | 不适用（无小模型腿） | 现状可接受，方案建议补小模型预判（O-7） |
 | MCP 工具审批卡 | `McpToolGate.decide` + `AskMcp(outcome)`（`:2851`） | 不适用 | 同上 |
-| `AskHost` / `AskUserQuestion`（人在环提问） | `InteractionHub` 全局单点，任何 agent 直发（无 relay 链，注释 `AgentSessionExecution.scala:3086`–`:3093`），卡在 Nebula 窗口渲染，按 `requestId` 路由答复；等待期 `WaitingForUser`（看门狗豁免）；**有界等待 600s**（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`，`AgentCore.scala:134`–`:141` `permissionWaitTimeoutMs`，等待原语 `awaitPermissionDecisionBounded`，调用点 `AgentSessionExecution.scala:3130`），到期 fail-closed deny | — | **这就是转人工卡的现成地基**（§7 直接复用）；但**它的 10 分钟定时器不得套到等卡上**（§8.2 末、审稿 A） |
+| `AskHost` / `AskUserQuestion`（人在环提问） | `InteractionHub` 全局单点，任何 agent 直发（无 relay 链，注释 `AgentSessionExecution.scala:3086`–`:3093`），卡在 Nebula 窗口渲染，按 `requestId` 路由答复；等待期 `WaitingForUser`（看门狗豁免）；**有界等待 600s**（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`，`AgentCore.scala:137`–`:141` `permissionWaitTimeoutMs`，等待原语 `awaitPermissionDecisionBounded`，调用点 `AgentSessionExecution.scala:3124`），到期 fail-closed deny | — | **这就是转人工卡的现成地基**（§7 直接复用）；但**它的 10 分钟定时器不得套到等卡上**（§8.2.1、审稿 A） |
 | 升级确认卡（permission upgrade） | `askPermission` 帧带 `safetyMode` 与升级项 | — | 与本次无关 |
 
 **D8 的结论**：作者记忆里的「小模型判、失败弹卡」已经在**两处**做成（AGENTS.md 不透明写、Bash 警告灰区），`AskBashGuard` 与 LoopGuard 两处**不合**，其余确认卡没有小模型腿。卡面基础设施（`InteractionHub`）已经能接受任何会话的卡并送到根窗口，**不需要新建传输链**——这是本方案能小的关键事实。
@@ -301,8 +301,8 @@ flowchart TD
 
 | 分类 | 结构判定（唯一取数口） | 现状锚点 |
 |---|---|---|
-| `bot` | `SessionMeta.sessionKind` 等于 `bot`（`BotIdentityResolver.isBotSession`） | `BotIdentityResolver.scala:24`；会话层面投影 `AgentSessionExecution.toolExecutionIdentityRole`（`:4227`）落 `bot` |
-| `temp` | `sessionKind` 等于 `temp`，或 agent 名 = `temp` | `BotIdentityResolver.scala:27`、`:35`；`AgentSessionExecution.scala:4239` |
+| `bot` | `SessionMeta.sessionKind` 等于 `bot`（`BotIdentityResolver.isBotSession`） | `BotIdentityResolver.scala:23`；会话层面投影 `AgentSessionExecution.toolExecutionIdentityRole`（`:4227`）落 `bot` |
+| `temp` | `sessionKind` 等于 `temp`，或 agent 名 = `temp` | `BotIdentityResolver.scala:26`、`:35`；`AgentSessionExecution.scala:4239` |
 | `ask` | 会话 id `ask:<hash>`（`AskSessions` 的会话唯一键）+ agent 名 `ask` / `ask-gitviz` | `AskSessions.scala:18`、`:205`；`AskGatewayServices.scala:76`；`AgentSessionExecution.scala:4240`（把它并入 `bot` 执行身份角色） |
 | `delegate` / 子代理 / `flow` / `dispatcher` | `AgentKind`（现只剩 `Root`/`Flow`/`Delegate`/`External`）+ `depth` + `SubAgentTask.source`（`delegate`/`subagent`/`subtask`） | `AgentState.scala:36`（枚举）、`SubAgentTaskModels.scala:67`（source 值域） |
 
@@ -493,7 +493,7 @@ flowchart LR
 #### 8.2.1 等卡**不是**权限等待（审稿 A：绝不能误套 10 分钟定时器）
 
 现状的权限/写卡/`AskHost` 等待是**有界**的：`AgentCore.permissionWaitTimeoutMs`
-读 `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`（缺省 600s，`AgentCore.scala:134`–`:141`），
+读 `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`（缺省 600s，`AgentCore.scala:137`–`:141`），
 等待原语 `awaitPermissionDecisionBounded`（调用点 `AgentSessionExecution.scala:3124`，
 `:3154` 是超时文案）到期**失败关闭 deny**；写类卡另有 120s 未决超时
 （`DesktopWriteGate.ConfirmTimeoutMs`，`:3123`）。而且仓内有静态门禁把这条不变式钉死：
