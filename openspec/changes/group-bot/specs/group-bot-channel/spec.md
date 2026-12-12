@@ -26,7 +26,9 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 ### Requirement: [GBP-REQ-002] 两阶段入群与激活可见性
 
 系统 SHALL 以 `pending → approved → active` 三段状态机完成入群，且只有 `active` 状态对群成员可见可 `@`；
-申请者必须是该群成员；`bot_activated` 事件是「对群可见」的唯一开关；`pending`/`approved` 超过 7 天失效。
+申请者必须是该群成员；`bot_activated` 事件是「对群可见」的唯一开关；`pending`/`approved` 超过 7 天失效；
+默认 Bot（`isDefault`）同样可以入群，但仍须走完整两阶段审批，并**显式指定**群内显示名（不继承默认名）
+（作者 2026-12-12 23:54 定案 3）。
 
 #### Scenario: [GBP-SCN-003] 申请到激活的完整链路
 - **WHEN** 群成员创建者调用 `POST /api/groups/{gid}/bots`，随后群 owner 批准、创建者设备调用 `activate`
@@ -43,10 +45,16 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 - **THEN** 服务端返回 `403 not_member`
 - **AND** 校验发生在写库之前，群端收不到任何 `group_bot_invite`
 
+#### Scenario: [GBP-SCN-028] 默认 Bot 入群不跳过审批与命名
+- **WHEN** 创建者为自己的默认 Bot（`isDefault=true`）申请入群，且未提供 `displayName` 或提供了与默认名不同的显式名
+- **THEN** 未提供 `displayName` 时申请被拒（`422 invalid_display_name`），不产生 `pending` 行
+- **AND** 提供显式名后仍进入 `pending`，必须经群 owner/admin 批准才继续；群内显示名以显式值为准，不继承默认名
+
 ### Requirement: [GBP-REQ-003] 移除与级联
 
 系统 SHALL 允许创建者本人或群 owner/admin 移除该群的 Bot；创建者退群、被踢或群解散时，其在该群的 Bot
-必须在同一事务内级联置为 `removed` 并写 `bot_removed` 事件。
+必须在同一事务内级联置为 `removed` 并写 `bot_removed` 事件。群 owner/admin 的移除权覆盖**他人创建的** Bot，
+而档案修改（`displayName`/`intro`/`avatar`）仍仅限创建者（作者 2026-12-12 23:54 定案 4）。
 
 #### Scenario: [GBP-SCN-006] 移除后名册与事件一致
 - **WHEN** 有权者调用 `DELETE /api/groups/{gid}/bots/{ownerUserId}/{botId}`
@@ -62,7 +70,8 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 
 服务端 SHALL 是 `@` 解析与 Bot 归属的唯一裁决点：优先采用结构化 `mentions`，缺失时按群内活动态
 `display_name` 做最长匹配 + 边界文本兜底；既有 7 步校验序的位置一字不变，新增两步只追加在 `origin`
-校验之后、附件解析之前：`senderBot` 归属校验、`mentions` 补全与清洗。
+校验之后、附件解析之前：`senderBot` 归属校验、`mentions` 补全与清洗。带 `senderBot` 的行**强制清空**
+`mentions`，即 Bot 之间**不能**互相 `@`（作者 2026-12-12 23:54 定案 1）。
 
 #### Scenario: [GBP-SCN-008] 结构化 mentions 命中在册 Bot
 - **WHEN** 群成员发送带 `mentions:[{ownerUserId,botId}]` 的消息，且该 Bot 在本群为 `active`
@@ -83,6 +92,11 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 - **WHEN** `origin=user` 的消息携带 `senderBot`
 - **THEN** 服务端返回 `422 invalid_sender_bot`
 - **AND** 既有 7 步的错误码与判定位置保持不变（长度 `413`、限速 `429`、`origin` 非法 `422` 均先于此判定）
+
+#### Scenario: [GBP-SCN-029] Bot 行不得互相唤起
+- **WHEN** 一个 `active` 的 Bot 发出内容含 `@另一个Bot显示名` 的群消息，且请求体携带了结构化 `mentions`
+- **THEN** 服务端强制清空该行的 `mentions_json`，落库行与 `message_new` 帧均不含 `mentions`
+- **AND** 被 `@` 的那个 Bot 的托管设备据此判定为不触发（不产生注入、不写 `bot_group_triggers` 的 `injected`）
 
 ### Requirement: [GBP-REQ-005] 消息行持久化与 8 键 wire 兼容
 
@@ -147,7 +161,8 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 系统 SHALL 以群消息承载问题卡：`kind='ask'` 的 `body` 载 `{requestId,questions:[{id,question,options,multiple}]}`，
 `kind='ask_answer'` 的 `body` 载 `{requestId,questionId,answer}` 且 `sender_id` 为答者本人；每题独立、可不同人回答、
 已答题展示答者身份；`secret` 题不进群；全题答完默认自动送回，payload 每题携带 `answeredBy`；
-未知 `kind` 的旧客户端降级为文本。
+未知 `kind` 的旧客户端降级为文本。送回时机与冲突规则为**定案**：全题答完自动送回 + 保留「提前送回」；
+同题**先答先得**（作者 2026-12-12 23:54 定案 2）。
 
 #### Scenario: [GBP-SCN-020] 多人分别回答不同题目
 - **WHEN** 群内两名成员先后回答同一 `requestId` 下的不同 `questionId`
@@ -190,3 +205,22 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 - **WHEN** 前端或引擎请求任一 `…/bots` 路由并收到 `404`
 - **THEN** 判定该服务端无群 Bot 能力并进入降级态，不抛错、不写桥绑定
 - **AND** 群聊与 Bot 单聊的既有功能保持可用
+
+### Requirement: [GBP-REQ-011] 注入前文上下文（固定前 N 条）
+
+系统 SHALL 在群桥注入时附带前文上下文（作者 2026-12-12 23:54 定案 5：**固定附带前 N 条**）：
+托管设备从本地 `social.db` 读取**同群**、时间早于触发消息的最近 N 条有效消息（N 默认 **10**），
+按时间正序拼为上下文块并置于触发消息本体之前，经**唯一注入点** `handleBridgeMessage` 一次投递；
+必须排除触发消息自身、带 `senderBot` 的 Bot 行、系统类事件行与空正文行；单条正文截断 500 字符、
+上下文块总量上限 4000 字符（超限从最早条目丢弃并在块尾标注省略数）；N 条内无有效消息时不输出空上下文块；
+服务端协议字段不得改动；`SocialRead` 保留用于读取更早上下文；上下文拼装不得改变按 `message_id` 的注入幂等。
+
+#### Scenario: [GBP-SCN-026] 触发消息附带固定 N 条前文
+- **WHEN** 一条命中本机 Bot 的 `@` 消息在群内已有超过 N 条历史消息时被判定触发
+- **THEN** 注入体的用户消息由「上下文块 + 触发消息本体」构成，上下文块按时间正序含最近 N 条有效消息（默认 N=10），并标注群名与「共 k 条」
+- **AND** 上下文块不含触发消息自身、不含带 `senderBot` 的消息、不含系统事件行与空正文行；注入仍只经 `handleBridgeMessage` 一次发生
+
+#### Scenario: [GBP-SCN-027] 截断、空上下文与更早上下文的退路
+- **WHEN** 前 N 条中存在超长正文或总量超限，或 N 条内没有有效消息，或 Bot 需要早于 N 条的上下文
+- **THEN** 单条超 500 字符被截断、总量超 4000 字符时从最早条目丢弃并标注「已省略更早 M 条」；无有效消息时不输出空上下文块，注入退化为原单条形态
+- **AND** 早于 N 条的内容由 `SocialRead` 按需读取；服务端帧与历史接口字段不变（`8-key` 红线不受影响），同一 `message_id` 仍只注入一次

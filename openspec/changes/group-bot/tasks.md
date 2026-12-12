@@ -7,11 +7,11 @@
 
 - [ ] 新增 `group_bots` 表与两条部分唯一索引（群内活动态显示名唯一；`(owner_user_id,bot_id)` 非 removed 唯一），加性迁移不改既有表。验收：`GBP-SCN-001`、`GBP-SCN-002`。
 - [ ] 新增 `group_bot_events` 表（5 种 `kind` 的 CHECK），不动 `group_member_events` 的 6 值 CHECK。验收：`GBP-SCN-003`、`GBP-SCN-006`。
-- [ ] 实现两阶段 API：申请、批准、激活、移除、名册（`GET …/bots`）、对账（`GET /api/my-group-bots`）、档案（`PATCH`）；全部复用 `group_gate` 的错误码族。验收：`GBP-SCN-003`、`GBP-SCN-005`。
+- [ ] 实现两阶段 API：申请、批准、激活、移除、名册（`GET …/bots`）、对账（`GET /api/my-group-bots`）、档案（`PATCH`）；全部复用 `group_gate` 的错误码族。定案 3：默认 Bot 同走两阶段且**必须显式**群内显示名（缺 `displayName` ⇒ `422`）；定案 4：移除权覆盖他人创建的 Bot，档案修改仍仅创建者。验收：`GBP-SCN-003`、`GBP-SCN-005`、`GBP-SCN-028`、`GBP-SCN-006`。
 - [ ] 实现 7 天失效懒判与 `bot_invite_expired` 记账。验收：`GBP-SCN-004`。
 - [ ] 在退群/踢人/解散三处的同一事务内实现级联移除，验证解散不因单点失败回滚。验收：`GBP-SCN-007`。
 - [ ] `messages` 加性四列并把 `insert_message_bound` 扩为唯一写入点（含 `sender_bot*` 与 `mentions_json`）。验收：`GBP-SCN-013`。
-- [ ] 在 `group_send_message` 冻结序链尾追加两步（`senderBot` 归属、`mentions` 补全与清洗），不改既有 7 步位置；`origin=user` 带 `senderBot` 判 `422`。验收：`GBP-SCN-008`、`GBP-SCN-010`、`GBP-SCN-011`。
+- [ ] 在 `group_send_message` 冻结序链尾追加两步（`senderBot` 归属、`mentions` 补全与清洗），不改既有 7 步位置；`origin=user` 带 `senderBot` 判 `422`；带 `senderBot` 的行**强制清空** `mentions`（定案 1：Bot 不得互相 `@`）。验收：`GBP-SCN-008`、`GBP-SCN-010`、`GBP-SCN-011`、`GBP-SCN-029`。
 - [ ] `message_new_payload` 加两个条件键（有值才出现），钉住纯人类消息仍为 8 键；实时与回放共用同一构造器。验收：`GBP-SCN-012`、`GBP-SCN-013`。
 - [ ] `group_summaries` 单点加性输出 `@Bot ×N` 计数与 `latestBotEvent`；同步 bootstrap 的 `groups[]` 行。验收：`GBP-SCN-001`。
 - [ ] 文本兜底解析与前端同语义（最长匹配 + 边界），歧义不报错。验收：`GBP-SCN-009`。
@@ -29,6 +29,7 @@
 - [ ] `BotRecord` 加性 `group` 字段与 `SessionMeta.bridges["neblink-group"]` 绑定写入，启动用 `GET /api/my-group-bots` 对账；真源在服务端。验收：`GBP-SCN-014`。
 - [ ] 所有者直聊只读态：入群关闭直接输入、保留入口与历史；转交/`@Bot`/派活/Mail 不受影响；出群恢复。验收：`GBP-SCN-014`、`GBP-SCN-016`。
 - [ ] 群桥注入：在补拉后的 `MessageSummary` 上判定并调用 `handleBridgeMessage`，不得旁路第二注入点。验收：`GBP-SCN-015`。
+- [ ] **前文附带（定案 5，批 2 核心交付）**：在唯一注入点内拼装「上下文块 + 触发消息本体」，从本地 `social.db` 取同群、早于触发消息的最近 N 条（默认 N=10），排除触发消息自身/Bot 行/系统事件行/空正文；单条截断 500、总量 4000 且块尾标注省略数；无有效消息则不出空块；不改服务端协议字段。验收：`GBP-SCN-026`、`GBP-SCN-027`。
 - [ ] 出群回复：`sendGroupAsAgent` 带 `senderBot`，超 4000 字按段切分并保持段序。验收：`GBP-SCN-015`。
 - [ ] ⚠ 为群桥提供「预授权直发」路径：跳过逐条确认（裁定 B），**不改** `FriendMessagingGuard` 的 20/h 与 60/h 数值、不新增桶。验收：`GBP-SCN-015`（与 `design.md` D4 的风险项一致）。
 - [ ] 触发幂等台账 `bot_group_triggers`（`message_id` 主键、`injected|missed|failed`）与 30 分钟补触发窗口。验收：`GBP-SCN-017`、`GBP-SCN-019`。
@@ -47,15 +48,15 @@
 
 ## 批 4 · 增强（依赖批 2、3，拍板项落地后）
 
-- [ ] 按 §12-1 结论落地 Bot 间 `@`（默认不放开；放开需轮次上限，不与裁定 F 冲突）。
-- [ ] 按 §12-2 结论落地「提前送回」入口的完整交互与同题冲突提示。
-- [ ] 按 §12-5 结论落地 `@` 触发附带前文（默认不附带，Bot 用 `SocialRead` 自取）。
+- [ ] 按定案 1 做回归确认：Bot 行 `mentions` 强制清空的分支由批 1 交付，本批只验证引擎侧不另判（无新代码）。验收：`GBP-SCN-029`。
+- [ ] 按定案 2 落地「提前送回」入口的完整交互与同题冲突提示。验收：`GBP-SCN-020`、`GBP-SCN-022`。
+- [ ] 按定案 5 的可选增强：把 N=10 改为可配置，并按需精筛上下文（固定附带本体已在批 2 交付）。验收：`GBP-SCN-026`、`GBP-SCN-027`。
 - [ ] 过期 `group_bots`/`group_bot_events` 行的清理策略（仅当实测有体积压力，不预先建后台任务）。
 
-## 待作者拍板（阻塞项，不阻塞批 1 主体）
+## 五项定案（作者 2026-12-12 23:54 已闭合，无阻塞项）
 
-- [ ] §12-1 Bot 间互相 `@`（默认：不能）→ 影响 `GBP-SCN-008` 的清洗分支。
-- [ ] §12-2 送回时机与同题冲突（默认：全题答完自动 + 先答先得）→ 影响 `GBP-SCN-020`、`GBP-SCN-022`。
-- [ ] §12-3 默认 Bot 可否入群（默认：可，仍需两阶段）→ 影响 `GBP-SCN-003` 前置校验。
-- [ ] §12-4 群主可否移出 Bot（默认：可）→ 影响 `GBP-SCN-006` 权限判定。
-- [ ] §12-5 `@` 是否附带前文（默认：不附带）→ 影响 `GBP-SCN-015` 注入形态。
+- [x] 定案 1 · Bot 之间**不能**互相 `@`：带 `senderBot` 的行强制清空 `mentions` → 落地在批 1（`GBP-SCN-029`）。
+- [x] 定案 2 · 问题卡**全题答完自动送回** + 保留「提前送回」；同题**先答先得** → 落地在批 1（`GBP-SCN-020`、`GBP-SCN-022`）。
+- [x] 定案 3 · 默认 Bot **可以**入群，仍须两阶段审批 + **显式群内显示名** → 落地在批 1（`GBP-SCN-028`）。
+- [x] 定案 4 · 群主/管理员**可以移出**他人创建的 Bot；改档案仍仅创建者 → 落地在批 1（`GBP-SCN-006`）。
+- [x] 定案 5 · `@Bot` 触发**固定附带前 N 条**（推翻原「不附带」默认）→ 落地在**批 2**（`GBP-SCN-026`、`GBP-SCN-027`）。

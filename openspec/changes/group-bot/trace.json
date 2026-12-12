@@ -453,6 +453,81 @@
         "steps": "让前端与引擎指向未实现 …/bots 的旧服务端，触发一次能力探测与一次 Bot 会话打开，检查界面状态与桥绑定。",
         "expected": "探测收到 404 后进入降级态且不抛错、不写桥绑定；群聊与 Bot 单聊既有功能保持可用。"
       }
+    },
+    {
+      "requirement": "GBP-REQ-011",
+      "scenario": "GBP-SCN-026",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "openspec/changes/group-bot/figs/bridge-flow.svg",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "前文附带的拼装发生在引擎侧唯一注入点，需引擎实现后按注入体逐条核对内容与顺序。",
+        "steps": "在测试群预置 15 条历史消息（含普通消息、一条 Bot 发的消息、一条系统事件行、一条空正文行），再发一条 @ 该 Bot 的触发消息；抓取注入到 Bot 会话的用户消息全文，逐条比对来源与顺序。",
+        "expected": "注入体含上下文块与触发本体，块内按时间正序为最近 10 条有效消息并标注群名与共 k 条；不含触发消息自身、不含 Bot 行/系统行/空正文行；注入只发生一次。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-011",
+      "scenario": "GBP-SCN-027",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "截断与退化分支需要构造超长正文、超量历史和空历史三种输入，属引擎运行态行为。",
+        "steps": "分别构造三类输入：某条前文正文 800 字符、前文总量超 4000 字符、以及 N 条范围内只有 Bot 行与空正文行；逐一触发并检查注入体边界标记与退化形态；再用 SocialRead 读取 N 条之前的消息。",
+        "expected": "单条被截断到 500 并带省略标记；总量超限时从最早条目丢弃且块尾标注省略条数；无有效消息时不出空上下文块、注入退化为单条形态；SocialRead 能取到更早消息；服务端帧字段未变。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-002",
+      "scenario": "GBP-SCN-028",
+      "implementation": [
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "默认 Bot 的命名与审批要求属服务端校验行为，需两阶段 API 实现后按请求逐一验证。",
+        "steps": "用默认 Bot（isDefault=true）发起两次申请：一次不带 displayName，一次带与默认名不同的显式名；随后检查群 owner 侧是否收到待批与最终名册显示名。",
+        "expected": "缺 displayName 返回 422 invalid_display_name 且不产生 pending 行；带显式名后进入 pending 并需群 owner/admin 批准；名册显示名为显式值而非默认名。"
+      }
+    },
+    {
+      "requirement": "GBP-REQ-004",
+      "scenario": "GBP-SCN-029",
+      "implementation": [
+        "src/main/scala/nebflow/neblink/social/FriendService.scala",
+        "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
+        "openspec/changes/group-bot/proposal.md",
+        "openspec/changes/group-bot/design.md",
+        "openspec/changes/group-bot/tasks.md",
+        "openspec/changes/group-bot/specs/group-bot-channel/spec.md",
+        "openspec/changes/group-bot/trace.json"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Bot 行强制清空 mentions 需服务端落库、帧构造与引擎触发判定三处同时验证。",
+        "steps": "让一个 active Bot 发出正文含 @ 另一个 Bot 显示名、且请求体带结构化 mentions 的群消息；检查落库 mentions_json 与 message_new 帧，再检查被 @ 那台托管设备的注入台账。",
+        "expected": "落库与帧均无 mentions；被 @ 的 Bot 设备不注入、台账无 injected 记录；该消息本身仍正常扇出与显示。"
+      }
     }
   ]
 }
