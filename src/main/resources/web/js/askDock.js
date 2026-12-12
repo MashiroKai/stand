@@ -170,8 +170,26 @@ import {
  * 拿这些类名当选择器即红（tests/** 除外：15 个既有 spec 直查它们是验收面，不是违规）。
  * @type {string[]}
  */
-export const INTERNAL_CLASSES = [
-  'ask-fab', 'ask-dock', 'ask-col', 'ask-colwrap', 'ask-input',
+/**
+ * 组件方法面：取 `scope` 内可见的问答浮钮。`.ask-fab` 是本组件私有类名，
+ * 宿主（如 viewers/officeShell.js 的问句浮钮避让）只调本方法，不直写选择器
+ * （component-contract R4）。
+ * @param {ParentNode} [scope]
+ * @returns {Element|null}
+ */
+export function visibleAskFabIn(scope) {
+  return (scope || document).querySelector('.ask-fab:not(.gate-off):not([hidden])');
+}
+
+/**
+ * 组件方法面：问答 / 记事本停靠区（`.ask-dock` / `.note-dock`）的选择器族。
+ * 宿主想判「这个节点在不在组件里」时拼进自己的 closest 选择器，不直写类名
+ * （component-contract R4）。
+ * @type {string}
+ */
+export const DOCK_SELECTOR = '.ask-dock, .note-dock';
+
+export const INTERNAL_CLASSES = [  'ask-fab', 'ask-dock', 'ask-col', 'ask-colwrap', 'ask-input',
   'ask-bub', 'ask-send', 'ask-stop', 'ask-sess-dot',
   // 状态可见性与失败上报批（2026-11-18）：状态行三段仍只在本模块内建/查
   //（唯一写点 = syncTurnStatus；`.ask-state-line` 是组件私有身份，不是通知族）。

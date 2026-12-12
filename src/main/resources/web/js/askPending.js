@@ -103,7 +103,7 @@ let permissionCovered = false;
 function notifyPendingAsksChanged(sessionId = '') {
   try {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new CustomEvent('nf:pending-asks-changed', { detail: { sessionId } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.NF_PENDING_ASKS_CHANGED, { detail: { sessionId } }));
     }
   } catch { /* ignore in non-DOM test env */ }
 }

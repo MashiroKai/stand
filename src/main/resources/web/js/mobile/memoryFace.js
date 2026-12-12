@@ -26,6 +26,7 @@
 
 import { t } from '../i18n.js';
 
+import { setHtmlTree } from '../dom.js';
 /** @type {HTMLElement|null} 卡读态容器。 */
 let cardsEl = null;
 /** @type {HTMLButtonElement|null} 头部「编辑/完成」钮。 */
@@ -111,7 +112,7 @@ function setEditing(on) {
     editBtn.title = label;
     editBtn.setAttribute('aria-label', label);
     editBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    editBtn.innerHTML = `<i data-lucide="${on ? 'check' : 'pencil'}" aria-hidden="true"></i>`;
+    setHtmlTree(editBtn, `<i data-lucide="${on ? 'check' : 'pencil'}" aria-hidden="true"></i>`);
     if (typeof window.lucide !== 'undefined') window.lucide.createIcons({ nodes: [editBtn] });
   }
 }

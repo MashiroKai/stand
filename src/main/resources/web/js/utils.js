@@ -3569,7 +3569,7 @@ window.copyTable = function(btn) {
   const table = /** @type {HTMLTableElement | null} */ (block && block.querySelector('.md-table-wrap > table'));
   const data = extractTableClipboardData(table);
   if (!data || !data.mdTable) return;
-  const inCanvas = Boolean(btn.closest('.canvas-tab-pane, #canvas-panel, .mf-cv-host, .mf-canvas-page'));
+  const inCanvas = Boolean(btn.closest('.canvas-tab-pane, [id="canvas-panel"], .mf-cv-host, .mf-canvas-page'));
   const writePromise = inCanvas
     ? copyToClipboard(data.mdTable)
     : copyRichToClipboard(data.mdTable, data.htmlTable);

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // Collapse consecutive `Bash(bgwait ...)` tool call cards for the same `jobId`
 // into a single expandable summary card in the chat stream (live + history).
 
@@ -92,13 +93,13 @@ function buildGroupCard(jobId, memberRows, existingGroup) {
 
   const expanded = groupRow.dataset.nfBgwaitExpanded === '1';
 
-  groupRow.innerHTML = '';
+  setHtmlTree(groupRow, '');
   const card = document.createElement('div');
   card.className = 'tool-card ds-tool-card ds-bgwait-group-card';
 
   const icon = document.createElement('span');
   icon.className = 'icon ok';
-  icon.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>';
+  setHtmlTree(icon, '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>');
 
   const content = document.createElement('div');
   content.className = 'content';

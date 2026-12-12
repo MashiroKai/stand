@@ -1,5 +1,6 @@
 // handoffCards.js — Phase 3: HandoffToBot receipt card & Bot selection card renderers (pure leaf module).
 import { appendTextWithRefs } from './utils.js';
+import { setHtmlTree } from './dom.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
 import { createBotIdentityPill, resolveBotDisplayName } from './components/botIdentityPill.js';
@@ -69,7 +70,7 @@ function renderUnifiedTargetAvatar(receipt, kind, displayName, size = 36) {
 
 export function renderHandoffReceiptCard(container, receipt, opts = {}) {
   if (!container || !receipt) return false;
-  container.innerHTML = '';
+  setHtmlTree(container, '');
 
   const kind = receipt.targetKind || (receipt.botId || receipt.botSessionId ? 'bot' : 'bot');
   const targetId = receipt.targetId || receipt.botId || '';
@@ -320,7 +321,7 @@ function unlockSelectionCard(card) {
 
 export function renderBotSelectionCard(container, payload, opts = {}) {
   if (!container || !payload) return false;
-  container.innerHTML = '';
+  setHtmlTree(container, '');
 
   const bots = Array.isArray(payload.availableBots) ? payload.availableBots : [];
 
@@ -567,7 +568,7 @@ function resolveIncomingSourceMeta(sourceSessionId) {
  */
 export function renderIncomingHandoffMiniCard(container, parsed, opts = {}) {
   if (!container || !parsed) return false;
-  container.innerHTML = '';
+  setHtmlTree(container, '');
 
   const srcMeta = resolveIncomingSourceMeta(parsed.sourceSessionId);
   const card = document.createElement('div');

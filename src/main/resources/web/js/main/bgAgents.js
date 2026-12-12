@@ -5,6 +5,7 @@
 // 过滤、两级组头/子行、空态自动收起），本文件骨架（indicator/uptime/fetch/stuck
 // 族）沿用远端抽取形态。
 import state from '../state.js';
+import { setHtmlTree } from '../dom.js';
 import { sendWs, onMessage } from '../ws.js';
 import { t } from '../i18n.js';
 import { key } from '../branding.js';
@@ -159,7 +160,7 @@ export function updateBgAgentIndicator(targetSid, opts) {
   const prev = lastBgAgentsDispatch.get(sid);
   if (!prev || prev.count !== count || prev.total !== model.total) {
     lastBgAgentsDispatch.set(sid, { count, total: model.total });
-    window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_BG_AGENTS_UPDATED, { detail: { sessionId: sid, activeCount: count, total: model.total } }));
   }
 }
 
@@ -3372,7 +3373,7 @@ function reconcileBgList(listEl, html) {
     return;
   }
   const tpl = document.createElement('template');
-  tpl.innerHTML = html;
+  setHtmlTree(tpl, html);
   const nextChildren = [...tpl.content.children];
   const curChildren = [...listEl.children];
   const curByKey = new Map();

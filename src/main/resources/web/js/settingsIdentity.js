@@ -60,6 +60,8 @@
 // mobile/popSheet，均为既有无回边依赖），不 import activityBar / sidebar / navController。
 
 import { getNeblinkState, avatarViewState, paintAvatarSlot, noteAvatarFailure, onNeblinkStatus } from './neblink.js';
+import { EVENTS } from './events.js';
+import { setHtmlTree } from './dom.js';
 import { nfIconHtml } from './iconButtons.js';
 import { searchUser } from './friendsApi.js';
 import { escapeHtml, createIconsIn } from './utils.js';
@@ -271,7 +273,7 @@ function ensureProfileFace() {
   overlay.id = 'settings-profile-overlay';
   overlay.className = 'cfg-modal-overlay';
   overlay.hidden = true;
-  overlay.innerHTML = `
+  setHtmlTree(overlay, `
     <div class="cfg-modal settings-profile-modal ds-layer sp-panel" role="dialog" aria-modal="true"
       aria-label="${escapeHtml(t('settings.profileSelf'))}">
       <div class="cfg-modal-title sp-panel-header sp-modal-head">
@@ -309,7 +311,7 @@ function ensureProfileFace() {
           <div class="sp-memory-card" id="settings-profile-memory"></div>
         </div>
       </div>
-    </div>`;
+    </div>`);
   document.body.appendChild(overlay);
 
   const close = () => closeProfileFace();
@@ -463,7 +465,7 @@ export function openProfileFace() {
       });
     });
   }
-  document.dispatchEvent(new CustomEvent('profile-face-change', { detail: { open: true } }));
+  document.dispatchEvent(new CustomEvent(EVENTS.PROFILE_FACE_CHANGE, { detail: { open: true } }));
   return overlay;
 }
 
@@ -477,5 +479,5 @@ export function closeProfileFace() {
   if (overlay instanceof HTMLElement) overlay.hidden = true;
   const settingsModal = document.getElementById('settings-modal');
   if (settingsModal instanceof HTMLElement) settingsModal.style.visibility = '';
-  document.dispatchEvent(new CustomEvent('profile-face-change', { detail: { open: false } }));
+  document.dispatchEvent(new CustomEvent(EVENTS.PROFILE_FACE_CHANGE, { detail: { open: false } }));
 }

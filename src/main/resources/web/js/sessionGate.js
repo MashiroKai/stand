@@ -190,7 +190,7 @@ let reseatVerdict = null;
  *  主题无关恒可读）+ 行首一枚 --status-error-icon 红图标（错误色的唯一载体）
  *  + 中性白字。形态 = 一行说明（「正在重新进入」已是自愈动作，无需按钮）。 */
 function showBanner(source) {
-  if (document.getElementById('stand-session-gate')) return;
+  if (document.querySelector('[data-session-gate]')) return;
   const bar = document.createElement('div');
   bar.id = 'stand-session-gate';
   bar.dataset.sessionGate = '1';

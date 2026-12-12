@@ -75,6 +75,58 @@ export const EVENTS = Object.freeze({
   CANVAS_TAB_META_UPDATED: 'canvas-tab-meta-updated',
   CANVAS_INDEPENDENT_CHANGED: 'canvas-independent-changed',
   CANVAS_TAB_RESTORE: 'canvas-tab-restore',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  COMPOSER_TEXT_SET: 'composer-text-set',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  FM_ATTACHMENT_FAILED: 'fm-attachment-failed',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  FM_CONV_PINNED_CHANGED: 'fm-conv-pinned-changed',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  FM_REFS_SENT: 'fm-refs-sent',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NEBFLOW_AGENT_IDENTITY_CHANGED: 'nebflow-agent-identity-changed',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_DEVICE_SWITCHED: 'nf-device-switched',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_FILE_EXTERNAL_CHANGE: 'nf-file-external-change',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_HISTORY_ANCHOR_RESULT: 'nf-history-anchor-result',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_HTML_IFRAME_READY: 'nf-html-iframe-ready',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_MD_RENDERED: 'nf-md-rendered',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_PDF_TEXTLAYER_RENDERED: 'nf-pdf-textlayer-rendered',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_BACK_STACK_CHANGE: 'nf:back-stack-change',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_BG_AGENTS_UPDATED: 'nf:bg-agents-updated',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_BG_TASKS_UPDATED: 'nf:bg-tasks-updated',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_CONFIG_UPDATED: 'nf:config-updated',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_FREEZE_CHANGED: 'nf:freeze-changed',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_MOBILE_DRAWER_EXPANDED: 'nf:mobile-drawer-expanded',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_OPEN_SETTINGS_MODELS: 'nf:open-settings-models',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_PENDING_ASKS_CHANGED: 'nf:pending-asks-changed',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_SESSION_RUNTIME_UPDATED: 'nf:session-runtime-updated',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_SESSION_SWITCHED: 'nf:session-switched',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  NF_SIDE_PANEL_CHANGED: 'nf:side-panel-changed',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  PROFILE_FACE_CHANGE: 'profile-face-change',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  SESSION_COMPACTING: 'session-compacting',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  SESSION_UNREAD: 'session-unread',
+  // 2026-12-12 component-contract 收口：存量字面量事件名单点化
+  STAND_OPEN_LIVE_SESSIONS: 'stand:open-live-sessions',
 });
 
 /** 常量名 → 事件名的查表别名（供 emit 解析；类型收窄到可索引形态）。 */

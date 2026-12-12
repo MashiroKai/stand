@@ -1,6 +1,8 @@
 // officeShell.js — Stand 轻量 Office Canvas 原生外壳（复用 Canvas 顶栏、左下角组胶囊 + 打开方式 + 外部保存自动刷新）
 import { openDropdownMenu } from '../dropdownMenu.js';
 
+import { setHtmlTree } from '../dom.js';
+import { visibleAskFabIn } from '../askDock.js';
 const ICONS = {
   word: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#2B579A"/><path d="M7.5 8l2 8 2.5-6 2.5 6 2-8" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   wps: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#E64A19"/><path d="M7 8.5l2.8 7 2.2-4.8 2.2 4.8L17 8.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -103,7 +105,7 @@ export function createOfficeShell(pane, opts) {
   let activeMenu = null;
   let detectedApps = [];
 
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
   const shellEl = document.createElement('section');
   shellEl.className = 'office-shell';
   shellEl.setAttribute('aria-label', 'Stand 轻量 Office 视图');
@@ -172,7 +174,7 @@ export function createOfficeShell(pane, opts) {
 
     const primaryIcon = document.createElement('span');
     primaryIcon.className = 'project-open-primary-icon';
-    primaryIcon.innerHTML = ICONS.sys;
+    setHtmlTree(primaryIcon, ICONS.sys);
 
     const primaryLabel = document.createElement('span');
     primaryLabel.className = 'project-open-primary-label';
@@ -199,11 +201,11 @@ export function createOfficeShell(pane, opts) {
       const pref = loadPref(fmt);
       if (pref.appId === 'custom' && pref.customPath) {
         const base = pref.customPath.split(/[\\/]/).pop().replace(/\.(exe|app|cmd|bat)$/i, '') || '自定义应用';
-        primaryIcon.innerHTML = ICONS.sys;
+        setHtmlTree(primaryIcon, ICONS.sys);
         primaryLabel.textContent = base;
       } else {
         const found = detectedApps.find((a) => a.id === pref.appId) || detectedApps[0] || { id: 'system', label: '系统默认应用' };
-        primaryIcon.innerHTML = iconHtmlForApp(found);
+        setHtmlTree(primaryIcon, iconHtmlForApp(found));
         primaryLabel.textContent = found.label;
       }
     };
@@ -268,7 +270,7 @@ export function createOfficeShell(pane, opts) {
         item.className = 'project-open-menu-item';
         item.setAttribute('role', 'menuitemradio');
         item.setAttribute('aria-checked', app.id === selId ? 'true' : 'false');
-        item.innerHTML = `<span class="project-open-app-icon">${iconHtmlForApp(app)}</span><span></span><span class="project-open-check">${app.id === selId ? '✓' : ''}</span>`;
+        setHtmlTree(item, `<span class="project-open-app-icon">${iconHtmlForApp(app)}</span><span></span><span class="project-open-check">${app.id === selId ? '✓' : ''}</span>`);
         item.children[1].textContent = app.label;
         item.addEventListener('click', () => {
           savePref(fmt, app.id, '');
@@ -288,18 +290,18 @@ export function createOfficeShell(pane, opts) {
       otherBtn.type = 'button';
       otherBtn.setAttribute('role', 'menuitem');
       otherBtn.className = 'project-open-menu-item project-open-other-btn';
-      otherBtn.innerHTML = '<span class="project-open-app-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span><span>选择其他应用…</span>';
+      setHtmlTree(otherBtn, '<span class="project-open-app-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span><span>选择其他应用…</span>');
 
       const customForm = document.createElement('form');
       customForm.className = 'project-custom-editor-box';
       customForm.hidden = true;
-      customForm.innerHTML = `
+      setHtmlTree(customForm, `
         <div class="project-custom-editor-hint">输入本地可执行文件路径</div>
         <div class="project-custom-editor-row">
           <input class="project-custom-editor-input" type="text" placeholder="C:\\Program Files\\...\\app.exe" />
           <button class="project-custom-editor-submit" type="submit">确定</button>
         </div>
-      `;
+      `);
       const customInput = customForm.querySelector('.project-custom-editor-input');
       if (pref.customPath) /** @type {HTMLInputElement} */ (customInput).value = pref.customPath;
 
@@ -338,7 +340,7 @@ export function createOfficeShell(pane, opts) {
 
   function syncCanvasDirtyIndicator(isDirty) {
     if (!pane.classList.contains('active')) return;
-    const canvasTitle = document.getElementById('canvas-title');
+    const canvasTitle = document.querySelector('[id="canvas-title"]');
     if (canvasTitle) canvasTitle.classList.toggle('is-dirty', !!isDirty);
     const mobileTitle = document.querySelector('.mf-cv-title');
     if (mobileTitle) mobileTitle.classList.toggle('is-dirty', !!isDirty);
@@ -358,7 +360,7 @@ export function createOfficeShell(pane, opts) {
   }
 
   function renderPillGroup(groupEl, items) {
-    groupEl.innerHTML = '';
+    setHtmlTree(groupEl, '');
     const valid = (items || []).filter(Boolean).slice(0, 2);
     groupEl.hidden = valid.length === 0;
     valid.forEach((item) => {
@@ -366,7 +368,7 @@ export function createOfficeShell(pane, opts) {
       btn.type = 'button';
       btn.className = 'stand-fab-pill-btn canvas-button ' + (item.family === 'nf-pptx-slides-fab' ? 'nf-pptx-slides-fab' : 'nf-office-toolbox-fab') + (item.primary ? ' ui-pill-btn-primary' : '');
       if (item.iconHtml) {
-        btn.innerHTML = item.iconHtml;
+        setHtmlTree(btn, item.iconHtml);
       } else {
         btn.textContent = item.label || '';
       }
@@ -385,8 +387,8 @@ export function createOfficeShell(pane, opts) {
   }
 
   function syncAskFabAvoidance() {
-    const scope = pane.closest('#canvas-slide, .mf-cv-page') || document;
-    const askFab = scope.querySelector('.ask-fab:not(.gate-off):not([hidden])');
+    const scope = pane.closest('[id="canvas-slide"], .mf-cv-page') || document;
+    const askFab = visibleAskFabIn(scope);
     const hasVisibleAsk = !!(askFab && getComputedStyle(askFab).display !== 'none' && getComputedStyle(askFab).visibility !== 'hidden');
     fabRowRight.classList.toggle('has-ask-offset', hasVisibleAsk);
   }

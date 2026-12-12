@@ -12,6 +12,8 @@
 //     and "open in wiki graph".
 
 import { addSourceToggle, addFindToggle, routeLocalHref, openLocalFileTab, openExternalUrlTab } from './shared.js';
+import { EVENTS } from '../events.js';
+import { setHtmlTree } from '../dom.js';
 import { publish as publishCanvasNotice } from '../canvasNotify.js';
 import { showDocumentTermCard } from '../documentTermCard.js';
 //（readerChrome 挂载已随 Canvas 改造批⑦退役：2026-10-31 作者令「阅读器视角
@@ -1601,14 +1603,14 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     const fail = /** @type {any} */ (window).__nfMdImgFail;
     if (event.target instanceof HTMLImageElement && fail) fail(event.target);
   }, true);
-  mdHost.innerHTML = sanitizeMarkdownHtml(html);
+  setHtmlTree(mdHost, sanitizeMarkdownHtml(html));
   mdHost.querySelectorAll('img[src]').forEach((node) => {
     const img = /** @type {HTMLImageElement} */ (node);
     const match = /^__NF_TRUSTED_IMAGE_(\d+)__$/.exec(img.getAttribute('src') || '');
     if (match && trustedImageUrls[Number(match[1])]) img.src = trustedImageUrls[Number(match[1])];
   });
   try {
-    pane.dispatchEvent(new CustomEvent('nf-md-rendered', {
+    pane.dispatchEvent(new CustomEvent(EVENTS.NF_MD_RENDERED, {
       bubbles: true,
       detail: { pane, mdHost },
     }));

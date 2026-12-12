@@ -7,6 +7,7 @@
 import { sendWs } from './ws.js';
 import { getLocale } from './i18n.js';
 import { createAskFab } from './askFab.js';
+import { DOCK_SELECTOR } from './askDock.js';
 import { showTermTipCustom, updateTermTipCustom, hideTermTip } from './termTip.js';
 import { authHeaders } from './flowHelpers.js';
 import { uiBridge } from './state.js';
@@ -307,7 +308,7 @@ function placeAnchor(sel) {
 function isIgnoredTarget(node) {
   const el = node && node.nodeType === 1 ? /** @type {Element} */ (node) : node?.parentElement;
   if (!el) return true;
-  if (el.closest('input, textarea, select, [contenteditable="true"], .ask-dock, .note-dock, .document-term-card, .canvas-selection-ask-btn, .cn-sel-toolbar, .cn-note-composer, .cn-notes-popover')) {
+  if (el.closest(`input, textarea, select, [contenteditable="true"], ${DOCK_SELECTOR}, .document-term-card, .canvas-selection-ask-btn, .cn-sel-toolbar, .cn-note-composer, .cn-notes-popover`)) {
     return true;
   }
   return false;

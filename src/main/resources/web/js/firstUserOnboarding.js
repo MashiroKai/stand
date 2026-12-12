@@ -221,7 +221,7 @@ function buildOnboardingCard(surface) {
     'model',
     !modelDone,
     () => {
-      window.dispatchEvent(new CustomEvent('nf:open-settings-models'));
+      window.dispatchEvent(new CustomEvent(EVENTS.NF_OPEN_SETTINGS_MODELS));
     }
   );
   stepsWrap.appendChild(

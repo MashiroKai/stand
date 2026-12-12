@@ -9,6 +9,7 @@
 
 import { key, getDeviceScopeId, setDeviceScopeId } from './branding.js';
 
+import { EVENTS } from './events.js';
 const TAB_DEVICE_KEY = key('tab_device_id');
 
 function readInitialDeviceId() {
@@ -101,7 +102,7 @@ export function setActiveDeviceId(nextId) {
     }
     try {
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('nf-device-switched', { detail: { deviceId: clean, prevDeviceId: prev } }));
+        window.dispatchEvent(new CustomEvent(EVENTS.NF_DEVICE_SWITCHED, { detail: { deviceId: clean, prevDeviceId: prev } }));
       }
     } catch { /* ignore */ }
     return true;

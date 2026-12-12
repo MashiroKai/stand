@@ -46,6 +46,7 @@
 // null ⇒ 回退既有纯文本（Edit 载荷兜底腿契约不破）。
 import { formatDiff } from './utils.js';
 
+import { setHtmlTree } from './dom.js';
 /** 折叠态默认可见行数（CSS 侧 `--perm-cmd-lines` 的唯一写点）。 */
 export const PERM_CMD_FOLD_LINES = 6;
 
@@ -360,7 +361,7 @@ export function renderPermDetail(host, detail, t, opts = {}) {
         // 返回 null（无 `@@` 头：Edit 载荷兜底腿、旧引擎）⇒ 逐字纯文本，契约不破。
         const formatted = formatDiff(diffText);
         const innerHtml = formatted ? formatDiffInner(formatted) : null;
-        if (innerHtml !== null) pre.innerHTML = innerHtml;
+        if (innerHtml !== null) setHtmlTree(pre, innerHtml);
         else pre.textContent = diffText;
         pre.tabIndex = 0;
         pre.setAttribute('aria-label', title.textContent);

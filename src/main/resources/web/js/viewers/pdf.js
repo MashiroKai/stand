@@ -12,6 +12,8 @@
 // 可断言护栏（下方常量，改值必须连测试一起改：tests/pdf-lazy-render.spec.mjs）。
 
 import { renderCanvasError } from '../canvasNotify.js';
+import { EVENTS } from '../events.js';
+import { setHtmlTree } from '../dom.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { enableViewerZoom } from './zoom.js';
 
@@ -52,7 +54,7 @@ const SIZE_SAMPLE_COUNT = 50;
  *  `objectUrl` = 附件预览腿（attachmentPreview.js）：整件字节已由鉴权路由取回，
  *  blob: URL 直接交给 pdf.js（它自己发 Range，blob 后端同样支持）⇒ 不触票据链。 */
 async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
   pane.classList.remove('scrollable'); // .pdf-pages is the scroll region
   const wrap = document.createElement('div');
   wrap.className = 'canvas-pdf-viewer';
@@ -302,7 +304,7 @@ async function viewPdf(pane, { absPath, fileName, anchor, objectUrl }) {
     }
     tl.dataset.textLayerScale = String(scale);
     try {
-      pane.dispatchEvent(new CustomEvent('nf-pdf-textlayer-rendered', {
+      pane.dispatchEvent(new CustomEvent(EVENTS.NF_PDF_TEXTLAYER_RENDERED, {
         bubbles: true,
         detail: { pane, page: n, textLayer: tl },
       }));

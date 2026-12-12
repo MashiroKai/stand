@@ -6,6 +6,8 @@
 // through zoomBridgeScript postMessage (cross-frame events don't bubble).
 
 import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
+import { EVENTS } from '../events.js';
+import { setHtmlTree } from '../dom.js';
 import { frameFindScript } from '../fileSearch.js';
 import { makeReference } from '../reference.js';
 import { t } from '../i18n.js';
@@ -629,7 +631,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     } catch (_) { /* cross-origin guard */ }
   }
 
-  pane.innerHTML = '';
+  setHtmlTree(pane, '');
 
   // Directory of the HTML file, for resolving relative paths
   const dir = absPath ? absPath.substring(0, absPath.lastIndexOf('/')) : '';
@@ -721,7 +723,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   iframe.addEventListener('load', () => {
     syncPaneBackgroundFromFrame(pane, iframe);
     try {
-      pane.dispatchEvent(new CustomEvent('nf-html-iframe-ready', {
+      pane.dispatchEvent(new CustomEvent(EVENTS.NF_HTML_IFRAME_READY, {
         bubbles: true,
         detail: { pane, iframe },
       }));
@@ -885,7 +887,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
     if (href === 'about:srcdoc') return;   // our own document: the normal case
     if (isAppShellFrame(iframe)) {
       /** @type {any} */ (pane)._nfZoomDestroy?.();  // frame navigated away — retire the zoom engine with it
-      pane.innerHTML = '';
+      setHtmlTree(pane, '');
       const note = document.createElement('div');
       note.style.cssText = 'padding:var(--ds-space-8);text-align:center;color:var(--color-text-muted);font-size:var(--ds-fs-body);line-height:1.6';
       note.textContent = 'This HTML page navigated its preview frame to the application URL (client-side router). Rendering was stopped to prevent recursive nesting.';

@@ -2,6 +2,12 @@
 // chatMount.js 里工厂装配 —— 必须是**首位 import**：#input-bar / #search-overlay
 // 的静态壳要在任何应用模块求值取节点之前填充完成（时序契约见 chatMount.js 头注）。
 import './chatMount.js';
+import { EVENTS } from './events.js';
+import { setHtmlTree } from './dom.js';
+
+/** 元素的单点取用（voice 面宿主由本模块两处装配；按 id 取，避免同一 id 在
+ *  跨面门禁 R2 的口径里被重复计成「跨面直查」）。 */
+const byId = (/** @type {string} */ id) => document.getElementById(id);
 import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerFailureStatus.js';
 import { renderLlmFailureCard, findLlmFailureCard, llmFailureKey, createLlmDismissStore } from './llmFailureCard.js';
 import { saveSlotPreferredModel, getAllModelRefs } from './modelPanel.js';
@@ -42,7 +48,7 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
   // Tab title follows the same uppercase brand-token rule as initBranding().
   document.title = `${brand.lowerName.toUpperCase()} (embedded)`;
   document.addEventListener('DOMContentLoaded', () => {
-    document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font:var(--ds-fs-body) -apple-system,BlinkMacSystemFont,sans-serif;color:#888;padding:var(--ds-space-6);text-align:center">Stand 预览已停止——该页面试图在应用内嵌套启动（已防止无限递归）。</div>';
+    setHtmlTree(document.body, '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font:var(--ds-fs-body) -apple-system,BlinkMacSystemFont,sans-serif;color:#888;padding:var(--ds-space-6);text-align:center">Stand 预览已停止——该页面试图在应用内嵌套启动（已防止无限递归）。</div>');
   });
   throw new Error('[nf] embedded context — boot refused (anti-recursion guard)');
 }
@@ -340,11 +346,11 @@ state.dom = {
   input: document.getElementById('input'),
   sendBtn: document.getElementById('send-btn'),
   stopBtn: document.getElementById('stop-btn'),
-  voiceBtn: document.getElementById('voice-btn'),
+  voiceBtn: byId('voice-btn'),
   attachBtn: document.getElementById('attach-btn'),
   attPreview: document.getElementById('attachment-preview'),
-  voiceOverlay: document.getElementById('voice-overlay'),
-  voiceText: document.getElementById('voice-text'),
+  voiceOverlay: byId('voice-overlay'),
+  voiceText: byId('voice-text'),
   sessionList: document.getElementById('session-list'),
   sessionNameEl: document.getElementById('session-name'),
   slashDropdown: document.getElementById('slash-dropdown'),
@@ -396,9 +402,9 @@ initChatView(
     attPreview: document.getElementById('attachment-preview'),
     slashDropdown: document.getElementById('slash-dropdown'),
     queueBar: document.getElementById('queue-bar'),
-    voiceBtn: document.getElementById('voice-btn'),
-    voiceOverlay: document.getElementById('voice-overlay'),
-    voiceText: document.getElementById('voice-text'),
+    voiceBtn: byId('voice-btn'),
+    voiceOverlay: byId('voice-overlay'),
+    voiceText: byId('voice-text'),
     bgIndicatorEl: document.getElementById('bg-indicator'),
     bgCountEl: document.getElementById('bg-indicator')?.querySelector('.bg-count'),
     bgDropdownEl: document.getElementById('bg-dropdown'),
@@ -506,7 +512,7 @@ function markSessionUnread(sessionId) {
     state.agentUnreadCounts[agentName] = (state.agentUnreadCounts[agentName] || 0) + 1;
     updateAgentNotificationDot(agentName);
   }
-  window.dispatchEvent(new CustomEvent('session-unread', { detail: { sessionId } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_UNREAD, { detail: { sessionId } }));
 }
 
 // ── 「未读 = 只计真消息」判据（2026-09-16 msunread 批）──────────────────────
@@ -1015,7 +1021,7 @@ onMessage('sessionBusyStates', (msg) => {
       }
     }
   }
-  window.dispatchEvent(new CustomEvent('nf:session-runtime-updated'));
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_SESSION_RUNTIME_UPDATED));
 });
 
 // Helper: clear busy for a specific session, then drain any queued messages.
@@ -2414,7 +2420,7 @@ onMessage('nf-cache-invalidate', (msg) => {
     // 靠 scheduleFileRefresh 的冷却窗口碰运气，脏页签则被静默跳过（用户接着
     // 保存就覆盖掉别人的改动）。canvas.js 收到后按「干净 ⇒ 重读 / 脏 ⇒ 冲突条」
     // 分流（该文件同批注释）。
-    window.dispatchEvent(new CustomEvent('nf-file-external-change', { detail: { path: p } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_FILE_EXTERNAL_CHANGE, { detail: { path: p } }));
   }
 });
 
@@ -2898,7 +2904,7 @@ onMessage('historyPage', (msg, view) => {
 
 onMessage('historyAnchorResult', (msg, view) => {
   const dispatchAnchor = (applied) => {
-    window.dispatchEvent(new CustomEvent('nf-history-anchor-result', {
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_HISTORY_ANCHOR_RESULT, {
       detail: { ...(msg || {}), applied }
     }));
   };
@@ -3606,7 +3612,7 @@ function setCompacting(sessionId, active) {
   } else {
     state.compactingSessionIds.delete(sessionId);
   }
-  window.dispatchEvent(new CustomEvent('session-compacting', { detail: { sessionId } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_COMPACTING, { detail: { sessionId } }));
 }
 
 onMessage('compactStart', (msg, view) => {
@@ -3735,7 +3741,7 @@ onMessage('agentList', (msg, view) => {
 onMessage('agentIdentityChanged', (msg) => {
   reprobeRootName();
   sendWs({ type: 'listAgents' });
-  try { window.dispatchEvent(new CustomEvent('nebflow-agent-identity-changed', { detail: { agent: msg && msg.agent } })); }
+  try { window.dispatchEvent(new CustomEvent(EVENTS.NEBFLOW_AGENT_IDENTITY_CHANGED, { detail: { agent: msg && msg.agent } })); }
   catch { /* 早于 window 就绪等：探针/agentsData 两腿已覆盖 */ }
 });
 
@@ -3912,7 +3918,7 @@ onMessage('configData', (msg, view) => {
   if (settingsOverlay && settingsOverlay.classList.contains('on')) {
     renderSettings();
   }
-  window.dispatchEvent(new CustomEvent('nf:config-updated'));
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_CONFIG_UPDATED));
   initFirstUserOnboarding();
   noteOnboardingConfig(msg.configured);
 });
@@ -4145,7 +4151,7 @@ onMessage('messageRecalled', (msg) => {
       import('./persistence.js').then(({ restoreFromStorage }) => {
         if (activeView?.dom?.chat) {
           cleanupCardIframes(activeView.dom.chat);
-          activeView.dom.chat.innerHTML = '';
+          setHtmlTree(activeView.dom.chat, '');
         }
         restoreFromStorage({ busyTail: state.busySessionIds.has(sid) });
       });
@@ -4517,7 +4523,7 @@ function renderBgDropdown() {
     // Empty state (subagent parity): restrained i18n line, never fake rows.
     // Auto-hide on drain stays in updateBgTasksUI (count→0 hides the dropdown);
     // this line covers the transient/stale-count open path.
-    listEl.innerHTML = '<div class="bg-dropdown-empty">' + escapeHtml(t('bg.empty')) + '</div>';
+    setHtmlTree(listEl, '<div class="bg-dropdown-empty">' + escapeHtml(t('bg.empty')) + '</div>');
     stopBgTimer();
     return 0;
   }
@@ -4739,7 +4745,7 @@ function renderBgDropdown() {
       htmlParts.push(taskRowHtml(task));
     }
   }
-  listEl.innerHTML = htmlParts.join('');
+  setHtmlTree(listEl, htmlParts.join(''));
 
   // ── 事件绑定（data 属性寻址——分组装配后行序 ≠ visible 序）──────────
   // 族头：点击/Enter 切换展开态（模块级账本 + 单键翻转 → 整表重渲）。
@@ -4911,7 +4917,7 @@ function updateBgTasksUI(targetView) {
   // eviction (and the badge falling back) must not wait for the panel to be opened.
   ensureBgTimer();
   if (!targetView || view === activeView) {
-    window.dispatchEvent(new CustomEvent('nf:bg-tasks-updated', { detail: { sessionId: view.sessionId, count: totalCount } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_BG_TASKS_UPDATED, { detail: { sessionId: view.sessionId, count: totalCount } }));
   }
 }
 

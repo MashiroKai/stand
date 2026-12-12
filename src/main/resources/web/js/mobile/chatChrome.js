@@ -44,6 +44,7 @@
 // navController paneAnchors：记录原 parent + next，teardown insertBefore 还原）。
 
 import { t } from '../i18n.js';
+import { setHtmlTree } from '../dom.js';
 import { createIconsIn } from '../utils.js';
 import { pushPage, popPage, touchLayer } from './navController.js';
 import { buildPanelBackButton } from './panelHeader.js';
@@ -86,9 +87,8 @@ function paintAgentSlotLogo(slot) {
   }
   const pic = document.createElement('picture');
   pic.className = 'agent-avatar-stand-logo';
-  pic.innerHTML =
-    `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
-    `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`;
+  setHtmlTree(pic, `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
+    `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`);
   slot.replaceChildren(pic);
 }
 
@@ -255,7 +255,7 @@ export function activateChatChrome() {
   searchBtn.dataset.chrome = 'search';
   searchBtn.title = t('search.placeholder') || '搜索聊天记录';
   searchBtn.setAttribute('aria-label', searchBtn.title);
-  searchBtn.innerHTML = '<i data-lucide="search"></i>';
+  setHtmlTree(searchBtn, '<i data-lucide="search"></i>');
   searchBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     touchLayer();
@@ -281,7 +281,7 @@ export function activateChatChrome() {
   botMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
   botMobilePill.setAttribute('role', 'toolbar');
   botMobilePill.setAttribute('aria-label', 'Bot Actions');
-  botMobilePill.innerHTML = [
+  setHtmlTree(botMobilePill, [
     '<button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
     '</button>',
@@ -293,7 +293,7 @@ export function activateChatChrome() {
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>'
-  ].join('');
+  ].join(''));
   botMobilePill.addEventListener('click', (e) => {
     const btn = e.target instanceof Element ? e.target.closest('[data-bot-action]') : null;
     if (!btn) return;
@@ -318,7 +318,7 @@ export function activateChatChrome() {
   tempMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
   tempMobilePill.setAttribute('role', 'toolbar');
   tempMobilePill.setAttribute('aria-label', 'Temp Session Actions');
-  tempMobilePill.innerHTML = [
+  setHtmlTree(tempMobilePill, [
     '<button type="button" class="bot-pill-btn" data-temp-action="search" title="搜索" aria-label="搜索">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
     '</button>',
@@ -326,7 +326,7 @@ export function activateChatChrome() {
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>'
-  ].join('');
+  ].join(''));
   tempMobilePill.addEventListener('click', (e) => {
     const btn = e.target instanceof Element ? e.target.closest('[data-temp-action]') : null;
     if (!btn) return;

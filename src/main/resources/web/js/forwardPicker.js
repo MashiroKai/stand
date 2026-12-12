@@ -15,6 +15,8 @@
  */
 
 import { t } from './i18n.js';
+import { EVENTS } from './events.js';
+import { setHtmlTree } from './dom.js';
 import state from './state.js';
 import * as api from './friendsApi.js';
 import { sendDeviceText } from './dropbox.js';
@@ -99,9 +101,9 @@ function renderTargetAvatar(item, size = 36) {
     const wrap = el('div', 'nf-fwd-avatar-fallback');
     wrap.style.width = `${size}px`;
     wrap.style.height = `${size}px`;
-    wrap.innerHTML = item.botSubKind === 'temp'
+    setHtmlTree(wrap, item.botSubKind === 'temp'
       ? '<i data-lucide="message-square"></i>'
-      : '<i data-lucide="bot"></i>';
+      : '<i data-lucide="bot"></i>');
     return wrap;
   }
   if (item.targetKind === 'device') {
@@ -236,7 +238,7 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
     }
     const ids = payload.refs.map((r) => r && r.source && r.source.messageId).filter(Boolean);
     if (ids.length) {
-      window.dispatchEvent(new CustomEvent('fm-refs-sent', { detail: { messageIds: ids } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_REFS_SENT, { detail: { messageIds: ids } }));
     }
     return;
   }
@@ -345,7 +347,7 @@ export async function openForwardPicker(input) {
   const searchWrap = el('div', 'nf-fwd-search-wrap');
   const searchBox = el('div', 'nf-fwd-search-box');
   const searchIcon = el('span', 'nf-fwd-search-icon');
-  searchIcon.innerHTML = '<i data-lucide="search"></i>';
+  setHtmlTree(searchIcon, '<i data-lucide="search"></i>');
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'nf-fwd-search-input';
@@ -356,7 +358,7 @@ export async function openForwardPicker(input) {
   clearBtn.type = 'button';
   clearBtn.hidden = true;
   clearBtn.setAttribute('aria-label', t('forwardPicker.cancel'));
-  clearBtn.innerHTML = '<i data-lucide="x"></i>';
+  setHtmlTree(clearBtn, '<i data-lucide="x"></i>');
   searchBox.append(searchIcon, searchInput, clearBtn);
   searchWrap.appendChild(searchBox);
   dialog.appendChild(searchWrap);
@@ -526,7 +528,7 @@ export async function openForwardPicker(input) {
   };
 
   const renderList = () => {
-    listWrap.innerHTML = '';
+    setHtmlTree(listWrap, '');
     const q = searchInput.value || '';
     clearBtn.hidden = !q.trim();
     const filtered = filterForwardTargets(allGroups, q);
@@ -563,7 +565,7 @@ export async function openForwardPicker(input) {
         row.appendChild(mid);
 
         const chev = el('span', 'nf-fwd-item-chev');
-        chev.innerHTML = '<i data-lucide="chevron-right"></i>';
+        setHtmlTree(chev, '<i data-lucide="chevron-right"></i>');
         row.appendChild(chev);
 
         row.addEventListener('click', () => openConfirmCard(item));

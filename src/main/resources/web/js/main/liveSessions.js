@@ -1,5 +1,6 @@
 // CU M2 统一活动现场列表 + Windows 窗口选择器（只读观察入口，严禁暴露人工输入/接管按钮）。
 import { sendWs, onMessage } from '../ws.js';
+import { setHtmlTree } from '../dom.js';
 import { escapeHtml, createIconsIn } from '../utils.js';
 import { nfIconHtml } from '../iconButtons.js';
 import { cuWatchTabKey } from '../viewers/cuWatch.js';
@@ -24,8 +25,7 @@ function ensureSheet() {
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', '活动现场与窗口观察');
   el.hidden = true;
-  el.innerHTML =
-    '<div class="live-sessions-dialog">'
+  setHtmlTree(el, '<div class="live-sessions-dialog">'
     + '<div class="live-sessions-head">'
     + '<div class="live-sessions-title-wrap">'
     + '<span class="live-sessions-icon" aria-hidden="true">' + nfIconHtml('monitor', 16) + '</span>'
@@ -49,7 +49,7 @@ function ensureSheet() {
     + '<div class="live-sessions-cu-area" data-cu-windows-area="1"></div>'
     + '</section>'
     + '</div>'
-    + '</div>';
+    + '</div>');
   el.addEventListener('click', e => {
     if (e.target === el || /** @type {Element} */ (e.target).closest('.live-sessions-close')) {
       closeLiveSessionsPanel();
@@ -113,9 +113,9 @@ function renderSheet() {
   const listEl = sheetEl.querySelector('[data-live-sessions-list]');
   if (listEl) {
     if (!lastSessions.length) {
-      listEl.innerHTML = '<div class="live-sessions-empty">暂无活动现场目标</div>';
+      setHtmlTree(listEl, '<div class="live-sessions-empty">暂无活动现场目标</div>');
     } else {
-      listEl.innerHTML = lastSessions
+      setHtmlTree(listEl, lastSessions
         .map((s, idx) => {
           const kindBadge = s.kind === 'cu' ? 'CU' : 'BU';
           const title = escapeHtml(s.title || s.targetKey || '未命名目标');
@@ -142,7 +142,7 @@ function renderSheet() {
             + '</div>'
           );
         })
-        .join('');
+        .join(''));
     }
   }
 
@@ -150,13 +150,13 @@ function renderSheet() {
   if (cuArea) {
     if (!lastCapabilities?.cu?.observe) {
       const reason = escapeHtml(lastCapabilities?.cu?.reason || '当前平台未验证 CU 实时窗口观察，默认不开放');
-      cuArea.innerHTML = '<div class="live-sessions-unsupported">' + reason + '</div>';
+      setHtmlTree(cuArea, '<div class="live-sessions-unsupported">' + reason + '</div>');
     } else if (cuListError) {
-      cuArea.innerHTML = '<div class="live-sessions-unsupported">' + escapeHtml(cuListError) + '</div>';
+      setHtmlTree(cuArea, '<div class="live-sessions-unsupported">' + escapeHtml(cuListError) + '</div>');
     } else if (!lastWindows.length) {
-      cuArea.innerHTML = '<div class="live-sessions-empty">点击「枚举窗口」选择要只读观察的 Windows 窗口</div>';
+      setHtmlTree(cuArea, '<div class="live-sessions-empty">点击「枚举窗口」选择要只读观察的 Windows 窗口</div>');
     } else {
-      cuArea.innerHTML = lastWindows
+      setHtmlTree(cuArea, lastWindows
         .map((w, idx) => {
           const title = escapeHtml(w.title || w.app || '窗口');
           const app = escapeHtml(w.app || '');
@@ -182,7 +182,7 @@ function renderSheet() {
             + '</div>'
           );
         })
-        .join('');
+        .join(''));
     }
   }
   createIconsIn(sheetEl);

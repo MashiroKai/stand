@@ -1,4 +1,5 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
+import { setHtmlTree } from './dom.js';
 import { mountProjectDeliveryPanel, setDeliveryProjects } from './changeQueuePanel.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
@@ -26,7 +27,7 @@ import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botId
 // (d) FLIP 进本批（唯一零跳变路径，辅助模块 = web/js/listFlip.js）。
 // (e) 两身份事件（不采单 projectsChanged：需前端拉全量分辨、语义不清）。
 //
-// 🔴 渲染出口硬约束（取证 §F-2）：旧出口是 `scroll.innerHTML = projects.map(...)`
+// 🔴 渲染出口硬约束（取证 §F-2）：旧出口是 `setHtmlTree(scroll, projects.map(...)`
 // **全量替换**——退场动画与全量替换互斥（重拉返回会把动画中的 DOM 直接换掉）。
 // 本批改为**名单差集 → 按名定点增删**：新增 = 只插该卡的节点（anchor.after / prepend），
 // 移除 = 退场动画结束后定点 el.remove()，刷新 = 只定点写该卡的摘要槽；
@@ -66,7 +67,7 @@ function openProjectTab() {
   const pane = getTabPane('projects');
   if (!pane) return;
   ensureFlowCss();
-  if (pane.querySelector('.flowmap-nav-bar')) pane.innerHTML = '';
+  if (pane.querySelector('.flowmap-nav-bar')) setHtmlTree(pane, '');
   const scroll = ensureScroll(pane); // mounts the unified delivery panel + "+" FAB at one single point
   resetProjectsRetry(); // 用户动作打开面板 = 新一轮序列，重试预算重置
   renderProjectsInto(scroll);
@@ -76,7 +77,7 @@ function openProjectTab() {
 function ensureScroll(pane) {
   let scroll = pane.querySelector('.team-scroll');
   if (!scroll) {
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     const live = document.createElement('div');
     live.className = 'project-live-status';
     live.setAttribute('role', 'status');
@@ -165,7 +166,7 @@ function closeProjectsCreateDialog(restoreFocus) {
  *  被调用，重建会换节点、抢焦点）；② 视图守卫——就地 Flow Map 视图摘钮并早退
  *  （该视图自带 `.fm-fab`，同角落 16/16，两枚同锚点圆钮会互相遮挡）。
  *
- *  🔴 调用点必须落在 `ensureScroll` 内 `return scroll;` **之前**（见该处注释与
+ *  🔴 调用点必须落在 `ensureScroll` 内 `return scroll);` **之前**（见该处注释与
  *  §二 可达性硬约束：落在之后 = 静默死代码，零报警）。 */
 function attachProjectsCreateFab(pane) {
   if (!pane) return;
@@ -203,15 +204,14 @@ function openProjectsCreateDialog(trigger) {
   const overlay = document.createElement('div');
   // 弹层层族批：`ds-overlay` 遮罩形单点 / `.wsp-overlay` 保留为寻址钩子。
   overlay.className = `wsp-overlay ds-overlay ${PROJECT_CREATE_OVERLAY}`;
-  overlay.innerHTML =
-    '<div class="wsp-panel proj-create-panel ds-layer" role="dialog" aria-modal="true"' +
+  setHtmlTree(overlay, '<div class="wsp-panel proj-create-panel ds-layer" role="dialog" aria-modal="true"' +
       ` aria-label="${esc(t('project.createTitle'))}">` +
       '<div class="wsp-header">' +
         (isMobileLayer() ? '' : `<button type="button" class="ui-close-btn nf-glass wsp-close" data-proj-create-close aria-label="${esc(t('modal.cancel'))}" title="${esc(t('modal.cancel'))}">${nfIconHtml('delete', 12)}</button>`) +
         `<div class="wsp-title">${esc(t('project.createTitle'))}</div>` +
       '</div>' +
       `<label class="proj-create-label" for="${PROJECT_CREATE_DESC_ID}">${esc(t('project.createDescLabel'))}</label>` +
-      // 🔴 placeholder = C1 逐字（含作者 2026-09-20 08:04 令原句）
+      // 🔴 placeholder = C1 逐字（含作者 2026-09-20 08:04 令原句）)
       `<textarea id="${PROJECT_CREATE_DESC_ID}" class="modal-input proj-create-desc" rows="5"` +
         ` placeholder="${esc(t('project.createDescPlaceholder'))}"></textarea>` +
       '<div class="proj-create-meter">' +
@@ -257,7 +257,7 @@ function openProjectsCreateDialog(trigger) {
           `<button type="button" class="wsp-pick">${esc(t('project.createSubmit'))}</button>` +
         '</span>' +
       '</div>' +
-    '</div>';
+    '</div>');
   document.body.appendChild(overlay);
   mobileSheetBack(overlay, () => closeProjectsCreateDialog(), { title: t('project.createTitle') });
 
@@ -283,14 +283,14 @@ function openProjectsCreateDialog(trigger) {
    *  数字转中性，行首 triangle-alert 琥珀图标（非阻断超量 = 警示档）。 */
   const renderCount = () => {
     const n = projectCreateLength(descEl.value);
-    countEl.innerHTML = (n > PROJECT_CREATE_MAX ? statusIcon('triangle-alert', 11, 'st-warn') : '') + esc(t('project.createDescCount', { n: String(n) }));
+    setHtmlTree(countEl, (n > PROJECT_CREATE_MAX ? statusIcon('triangle-alert', 11, 'st-warn') : '') + esc(t('project.createDescCount', { n: String(n) })));
     countEl.classList.toggle('is-over', n > PROJECT_CREATE_MAX);
   };
   /** Report an error: `role="alert"` row shown in place, NEVER silently swallowed
    *  (the dialog stays open and the values are not cleared).
    *  ui-status-redesign（盘点 #35，S9 同族）：行首 circle-alert 红图标 + 中性正文。 */
   const showError = (msg) => {
-    errorEl.innerHTML = statusIcon('circle-alert', 12, 'st-err') + '<span>' + esc(msg) + '</span>';
+    setHtmlTree(errorEl, statusIcon('circle-alert', 12, 'st-err') + '<span>' + esc(msg) + '</span>');
     errorEl.hidden = false;
   };
   /** 面A A6（远端失败）：错误行升级为「中性正文 + 错误码尾注 + 行内动作链接」。
@@ -303,7 +303,7 @@ function openProjectsCreateDialog(trigger) {
     const m = /\(([A-Z][A-Z0-9_]+)\)\s*$/.exec(msg);
     const code = m ? m[1] : null;
     const body = m ? msg.slice(0, m.index).trimEnd() : msg;
-    errorEl.innerHTML = statusIcon('circle-alert', 12, 'st-err');
+    setHtmlTree(errorEl, statusIcon('circle-alert', 12, 'st-err'));
     const span = document.createElement('span');
     span.appendChild(document.createTextNode(body));
     if (code) {
@@ -338,13 +338,12 @@ function openProjectsCreateDialog(trigger) {
   };
   const clearError = () => {
     errorEl.hidden = true;
-    errorEl.innerHTML = '';
+    setHtmlTree(errorEl, '');
   };
   const renderPath = () => {
     // 面A A3：远端模式路径回显前缀设备 chip（.path-chip，材质 = .project-empty-tag 族）。
     if (pickedDevice) {
-      pathEl.innerHTML =
-        `<span class="path-chip">${DEV_ICON_DEVICE}${esc(pickedDevice.name)}</span>`;
+      setHtmlTree(pathEl, `<span class="path-chip">${DEV_ICON_DEVICE}${esc(pickedDevice.name)}</span>`);
       pathEl.appendChild(document.createTextNode(pickedPath || t('project.createWorkspaceNone')));
     } else {
       pathEl.textContent = pickedPath || t('project.createWorkspaceNone');
@@ -380,7 +379,7 @@ function openProjectsCreateDialog(trigger) {
   const renderDeviceUI = () => {
     const remote = !!pickedDevice;
     const ic = devBtn.querySelector('.dev-ic');
-    if (ic) ic.innerHTML = DEV_ICON_DEVICE;
+    if (ic) setHtmlTree(ic, DEV_ICON_DEVICE);
     const nm = devBtn.querySelector('.dev-nm');
     if (nm) nm.textContent = remote ? pickedDevice.name : (selfRow?.name || t('project.deviceSelf'));
     devBtn.setAttribute('aria-expanded', String(deviceMenuOpen));
@@ -393,7 +392,7 @@ function openProjectsCreateDialog(trigger) {
     // 语义提示行：self/远端同一行位（菜单展开时让位）。文案按存放关系陈述、
     // 不点名「本机」——远端多一句「仅登记指针」的事实说明（平级设计语言 2026-10-30）。
     devHint.hidden = deviceMenuOpen;
-    devHint.innerHTML = DEV_ICON_INFO;
+    setHtmlTree(devHint, DEV_ICON_INFO);
     devHint.appendChild(document.createTextNode(
       remote
         ? t('project.createDeviceHintline', { device: pickedDevice.name })
@@ -417,7 +416,7 @@ function openProjectsCreateDialog(trigger) {
     if (!deviceMenuOpen) return;
     deviceMenuOpen = false;
     devMenu.hidden = true;
-    devMenu.innerHTML = '';
+    setHtmlTree(devMenu, '');
     renderDeviceUI();
   };
 
@@ -433,7 +432,7 @@ function openProjectsCreateDialog(trigger) {
       .then(({ getDeviceRoster }) => getDeviceRoster())
       .then((roster) => {
         if (!deviceMenuOpen) return;
-        devMenu.innerHTML = '';
+        setHtmlTree(devMenu, '');
         // self 与 peers 同一视觉权重：self 显示名 = 花名册本名（平级设计语言——
         // 不再有本地化「本机（这台 Mac）」特殊行）；isSelf 只服务提交线 device 键语义。
         if (roster.self) selfRow = { id: roster.self.id, name: roster.self.name };
@@ -450,9 +449,8 @@ function openProjectsCreateDialog(trigger) {
           if (!row.online) item.disabled = true;
           // 连接方式弱化：不进行间标签，只作次级说明（tooltip）——不与设备名抢视觉。
           item.title = row.direct ? 'direct' : 'relay';
-          item.innerHTML =
-            `<span class="dot${row.online ? '' : ' off'}"></span>` +
-            `<span class="nm">${esc(row.name)}</span>`;
+          setHtmlTree(item, `<span class="dot${row.online ? '' : ' off'}"></span>` +
+            `<span class="nm">${esc(row.name)}</span>`);
           if (selected) item.innerHTML += DEV_ICON_CHECK;
           else if (!row.online) item.innerHTML += `<span class="off-tag">${esc(t('project.deviceOfflineTag'))}</span>`;
           if (row.online) item.addEventListener('click', (e) => { e.stopPropagation(); selectDevice(row); });
@@ -466,7 +464,7 @@ function openProjectsCreateDialog(trigger) {
       .catch(() => {
         // 花名册不可得 = 回落 self 单选（现状形态），不弹错误（可继续 self 创建）。
         if (!deviceMenuOpen) return;
-        devMenu.innerHTML = '';
+        setHtmlTree(devMenu, '');
         selectDevice(null);
       });
   };
@@ -584,15 +582,14 @@ function openProjectsCreateDialog(trigger) {
       // 控件随提交一并禁用（防中途改语义）。
       devBtn.setAttribute('disabled', 'disabled');
       pickEl.setAttribute('disabled', 'disabled');
-      hint.innerHTML =
-        '<span class="creating-row">' +
+      setHtmlTree(hint, '<span class="creating-row">' +
           '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' +
           '<span class="creating-txt"></span>' +
           '<span class="step"><span class="step-n">1</span><span class="step-t"></span></span><span class="step-sep">→</span>' +
           '<span class="step"><span class="step-n">2</span><span class="step-t"></span></span><span class="step-sep">→</span>' +
           '<span class="step"><span class="step-n">3</span><span class="step-t"></span></span><span class="step-sep">→</span>' +
           '<span class="step"><span class="step-n">4</span><span class="step-t"></span></span>' +
-        '</span>';
+        '</span>');
       hint.querySelector('.creating-txt').textContent = t('project.createRemotePending', { device: device.name });
       const stepNames = [t('project.createStep1'), t('project.createStep2'), t('project.createStep3'), t('project.createStep4')];
       hint.querySelectorAll('.step-t').forEach((el, i) => { el.textContent = stepNames[i] || ''; });
@@ -771,7 +768,7 @@ async function renderProjectsInto(scroll) {
       clearPlaceholders(scroll);
       const errEl = document.createElement('div');
       errEl.className = 'team-empty';
-      errEl.innerHTML = `<div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div><div class="hint">${esc(e?.message || '')}</div>`;
+      setHtmlTree(errEl, `<div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.loadFail'))}</div><div class="hint">${esc(e?.message || '')}</div>`);
       scroll.appendChild(errEl);
       scheduleProjectsRetry(scroll);
     }
@@ -971,11 +968,11 @@ function renderEmptyState(scroll) {
   const ctaHint = hasBot ? t('project.emptyCtaHint') : t('project.emptyCtaNoBotHint');
   const emptyEl = document.createElement('div');
   emptyEl.className = 'team-empty';
-  emptyEl.innerHTML = `
+  setHtmlTree(emptyEl, `
       <div style="font:600 var(--ds-fs-subtitle) -apple-system;color:var(--color-text-muted)">${esc(t('project.empty'))}</div>
       <div class="hint">${esc(t('project.emptyHint'))}</div>
       <button class="glass-control team-empty-cta" type="button" data-projects-empty-cta="1"><i data-lucide="message-circle"></i>${esc(ctaText)}</button>
-      <div class="hint team-empty-cta-note">${esc(ctaHint)}</div>`;
+      <div class="hint team-empty-cta-note">${esc(ctaHint)}</div>`);
   scroll.appendChild(emptyEl);
   bindEmptyCta(scroll);
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(scroll));
@@ -1216,7 +1213,7 @@ function projectCardHtml(p) {
 /** 建卡元素（含该卡自身的图标与事件绑定——按卡一次，不重绑）。 */
 function createProjectCard(p) {
   const wrap = document.createElement('div');
-  wrap.innerHTML = projectCardHtml(p).trim();
+  setHtmlTree(wrap, projectCardHtml(p).trim());
   const card = wrap.firstElementChild;
   if (!card) return null;
   bindProjectCard(card);
@@ -1241,12 +1238,12 @@ function applyCardSummary(card, state, summary) {
     slot.classList.toggle('running', running > 0);
     slot.classList.toggle('is-pending', state === 'pending');
     if (state === 'pending') {
-      slot.innerHTML = '<span class="dot"></span><span class="project-summary-skeleton" aria-hidden="true"></span>';
+      setHtmlTree(slot, '<span class="dot"></span><span class="project-summary-skeleton" aria-hidden="true"></span>');
     } else {
       const brief = state === 'ok'
         ? (summary?.notMounted ? t('project.notMounted') : (summary?.brief || t('project.idle')))
         : t('project.idle');
-      slot.innerHTML = `<span class="dot"></span>${esc(brief)}`;
+      setHtmlTree(slot, `<span class="dot"></span>${esc(brief)}`);
     }
   }
   if (state === 'pending') return; // 在途：不判定「无节点」，title 保持可点
@@ -1366,7 +1363,7 @@ function updateProjectOpenSplit(split) {
   primary.title = `使用 ${displayLabel} 打开工作区`;
   primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
   if (!iconSlot) return;
-  iconSlot.innerHTML = '';
+  setHtmlTree(iconSlot, '');
   if (selectedProjectApp === 'builtin') {
     const icon = document.createElement('i');
     icon.dataset.lucide = 'folder-open';
@@ -1442,7 +1439,7 @@ async function showProjectOpenMenu(caretBtn, name) {
     item.setAttribute('role', 'menuitemradio');
     item.setAttribute('aria-checked', String(isChecked));
     item.dataset.appId = app.id;
-    item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
+    setHtmlTree(item, `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`);
     if (app.iconUrl) {
       const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
       image.onerror = () => image.remove(); item.firstElementChild.append(image);
@@ -1450,7 +1447,7 @@ async function showProjectOpenMenu(caretBtn, name) {
       const iconName = app.id === 'builtin' || app.id === 'file-manager'
         ? 'folder-open'
         : (app.id === 'terminal' ? 'terminal' : 'code-2');
-      item.firstElementChild.innerHTML = `<i data-lucide="${iconName}"></i>`;
+      setHtmlTree(item.firstElementChild, `<i data-lucide="${iconName}"></i>`);
       import('./utils.js').then(({ createIconsIn }) => createIconsIn(item));
     }
     item.addEventListener('click', async () => {
@@ -1479,20 +1476,20 @@ async function showProjectOpenMenu(caretBtn, name) {
   otherBtn.className = 'project-open-other-btn';
   otherBtn.setAttribute('role', 'menuitem');
   otherBtn.dataset.openCustomEditor = '1';
-  otherBtn.innerHTML = '<span class="project-open-app-icon"><i data-lucide="sliders-horizontal"></i></span><span class="project-open-app-label">选择其他编辑器…</span><span aria-hidden="true"></span>';
+  setHtmlTree(otherBtn, '<span class="project-open-app-icon"><i data-lucide="sliders-horizontal"></i></span><span class="project-open-app-label">选择其他编辑器…</span><span aria-hidden="true"></span>');
   import('./utils.js').then(({ createIconsIn }) => createIconsIn(otherBtn));
 
   const customBox = document.createElement('form');
   customBox.className = 'project-custom-editor-box';
   customBox.hidden = true;
-  customBox.innerHTML = `
+  setHtmlTree(customBox, `
     <div class="project-custom-editor-hint">输入本机编辑器可执行文件路径</div>
     <div class="project-custom-editor-row">
       <input type="text" class="project-custom-editor-input" placeholder="例如 C:\\Program Files\\...\\Code.exe" value="${esc(selectedCustomPath || '')}" />
       <button type="submit" class="project-custom-editor-submit">打开</button>
     </div>
     <div class="project-custom-editor-error" hidden></div>
-  `;
+  `);
   customBox.addEventListener('click', (ev) => ev.stopPropagation());
   otherBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();

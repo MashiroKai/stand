@@ -36,6 +36,7 @@
 // 调用方给节点（卡组件在 popArtifacts / messages.js），本模块只管容器、顺序与 footer 归属。
 
 import { messageBubbleNode, attachmentArea, messageFooter, resolveLineFooterPlan } from '../chatItem.js';
+import { setHtmlTree } from '../dom.js';
 import { mainBubbleClass, fmBubbleRowClass } from '../chatUi.js';
 import { bubbleClass, bubbleSideOfOutgoing } from '../bubbleSide.js';
 import { EVENTS } from '../events.js';
@@ -147,7 +148,7 @@ function textNodeOf(text) {
   if (text.node && text.node.nodeType === 1) return text.node;
   if (text.html != null && text.html !== '') {
     const n = el('div', 'fm-msg-text');
-    n.innerHTML = String(text.html);
+    setHtmlTree(n, String(text.html));
     return n;
   }
   return null;

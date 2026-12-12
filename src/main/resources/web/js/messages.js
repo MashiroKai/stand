@@ -3,6 +3,7 @@
 // cfg-modal chat window (560px glass), forward-to-agent (one-way), agent-sent
 // chips, pure-badge notifications (no sound/banner/title — [U3]).
 import { t } from './i18n.js';
+import { setHtmlTree } from './dom.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { createMessageSelect } from './messageSelect.js';
 import { attachMessageLongPress } from './messageLongPress.js';
@@ -679,7 +680,7 @@ function toggleConvPin(conv) {
     }
     setConvPinnedLocal(convKey, next);
     renderList();
-    window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+    window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
       detail: { key: convKey, friendUserId: conv.friend.userId, pinned: next },
     }));
     api.setFriendPinned(conv.friend.userId, next).catch(() => {});
@@ -687,7 +688,7 @@ function toggleConvPin(conv) {
   }
   setConvPinnedLocal(convKey, next);
   renderList();
-  window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+  window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
     detail: { key: convKey, pinned: next },
   }));
   api.setConversationPinned(convKey, next).catch(() => {});
@@ -698,7 +699,7 @@ function toggleSessionPin(s) {
   const sessKey = convItemKey('sess', s.id);
   setConvPinnedLocal(sessKey, next);
   renderList();
-  window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', {
+  window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, {
     detail: { key: sessKey, sessionId: s.id, pinned: next },
   }));
   api.setConversationPinned(sessKey, next).catch(() => {});
@@ -725,7 +726,7 @@ async function syncPinnedConversations() {
       replaceConvPinnedLocal(res.pinnedKeys);
       renderListIfChanged();
       for (const k of res.pinnedKeys) {
-        window.dispatchEvent(new CustomEvent('fm-conv-pinned-changed', { detail: { key: k, pinned: true } }));
+        window.dispatchEvent(new CustomEvent(EVENTS.FM_CONV_PINNED_CHANGED, { detail: { key: k, pinned: true } }));
       }
     }
   } catch { /* 离线或旧服务端降级保留本地缓存 */ }
@@ -1230,7 +1231,7 @@ let archiveHeaderEl = null;
 
 function getArchiveHeaderHost() {
   const box = document.getElementById('fm-conversations');
-  const mobilePage = box?.closest('#mobile-pages .mobile-page[data-page="messages"]');
+  const mobilePage = box?.closest('.mobile-page[data-page="messages"]');
   if (mobilePage) return mobilePage;
   return document.getElementById('panel-messages');
 }
@@ -1254,7 +1255,7 @@ function syncArchiveHeader() {
 function syncArchiveViewHostClasses() {
   const panel = document.getElementById('panel-messages');
   if (panel) panel.classList.toggle('is-archive-view', archiveViewOpen);
-  const mobilePage = document.querySelector('#mobile-pages .mobile-page[data-page="messages"]');
+  const mobilePage = document.querySelector('.mobile-page[data-page="messages"]');
   if (mobilePage) mobilePage.classList.toggle('is-archive-view', archiveViewOpen);
   syncArchiveHeader();
 }
@@ -1487,7 +1488,7 @@ function botSessionRow(s, opts = {}) {
     }
   } else {
     av.classList.add('bot-avatar-temp');
-    av.innerHTML = '<i data-lucide="message-square"></i>';
+    setHtmlTree(av, '<i data-lucide="message-square"></i>');
   }
   const st = botStatusPresentation(s.id);
   const statusBadge = el('span', 'bot-conv-status');
@@ -1505,7 +1506,7 @@ function botSessionRow(s, opts = {}) {
     const pinEl = el('span', `fm-pin-indicator${ts ? '' : ' is-push'}`);
     pinEl.setAttribute('aria-label', '已置顶');
     pinEl.title = '已置顶';
-    pinEl.innerHTML = '<i data-lucide="pin"></i>';
+    setHtmlTree(pinEl, '<i data-lucide="pin"></i>');
     top.appendChild(pinEl);
   }
   main.appendChild(top);
@@ -1675,7 +1676,7 @@ function syncRowTopMeta(top, timeClass, timeStr, isPinned) {
       pinEl = el('span', `fm-pin-indicator${timeStr ? '' : ' is-push'}`);
       pinEl.setAttribute('aria-label', '已置顶');
       pinEl.title = '已置顶';
-      pinEl.innerHTML = '<i data-lucide="pin"></i>';
+      setHtmlTree(pinEl, '<i data-lucide="pin"></i>');
       top.appendChild(pinEl);
     }
   } else if (pinEl) {
@@ -1837,7 +1838,7 @@ function renderListInner() {
   const botTempSessions = getBotAndTempSessions();
 
   if (!loggedIn()) {
-    box.innerHTML = '';
+    setHtmlTree(box, '');
     // 三态分离（报障批 2026-12-06）：`authExpired`（鉴权被判失效：status 端点
     // 自己吃 401/403）= 与「从来没有登录」**不同的事实**，必须不同文案 + 可点重登。
     // 修前两条分支都印 `messages.loginRequired`（「登录 stand 账号后使用消息与
@@ -1847,7 +1848,7 @@ function renderListInner() {
     return;
   }
   if (convListError) {
-    box.innerHTML = '';
+    setHtmlTree(box, '');
     if (convListError === 'auth') {
       // 列表腿自身 401/403 = 会话已失效（同一事实，同一文案面）。
       mountAuthNotice(box, 'expired', 'fm-list-auth');
@@ -1880,7 +1881,7 @@ function renderListInner() {
       .map((s, idx) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: sessionSortTimestamp(s), idx, item: s }))
       .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts) || (a.idx - b.idx));
     if (archivedBotTemp.length === 0) {
-      box.innerHTML = '';
+      setHtmlTree(box, '');
       box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
     } else {
       const desiredNodes = [];
@@ -1914,7 +1915,7 @@ function renderListInner() {
     return !isBotSessionArchived(s.id, s);
   });
   if (visibleConvs.length === 0 && visibleBotTemp.length === 0) {
-    box.innerHTML = '';
+    setHtmlTree(box, '');
     box.appendChild(el('div', 'fm-empty', t('messages.empty')));
     renderedListSig = sig;
     return;
@@ -2006,7 +2007,7 @@ function convRow(conv) {
     const pinEl = el('span', `fm-pin-indicator${timeStr ? '' : ' is-push'}`);
     pinEl.setAttribute('aria-label', '已置顶');
     pinEl.title = '已置顶';
-    pinEl.innerHTML = '<i data-lucide="pin"></i>';
+    setHtmlTree(pinEl, '<i data-lucide="pin"></i>');
     top.appendChild(pinEl);
   }
   meta.appendChild(top);
@@ -2342,7 +2343,7 @@ function modalRoot() {
  *
  *  🔴 2026-09-17 uifix 批（作者令「群头像没有被缓存，我每次点进群……都会闪一下」）：
  *  **重绘前先比内容签名**，签名相同 ⇒ **零 DOM 操作**直接返回。
- *  · 改前恒 `host.innerHTML = ''` + 重建 ⇒ 每次进群一次全量替换（实测
+ *  · 改前恒 `setHtmlTree(host, ''` + 重建 ⇒ 每次进群一次全量替换（实测
  *    `rebuild=1`/`imgCreate=6`/节点复用 `0/6`）；名册腿到达后的那次重绘与首帧
  *    内容**逐字相同**却照样重造全部 `<img>` ⇒ 新节点重新解码 ⇒ 可见闪。
  *  · 签名 = `avatarCellsSignature`（`avatarRender.js`，纳入 userId/avatarUrl/
@@ -2358,7 +2359,7 @@ function paintGroupAvatarInto(host, conv, cells) {
   const sig = avatarCellsSignature(list, total, label);
   if (host.dataset.avatarSig === sig) return; // 内容未变 ⇒ 不碰 DOM（禁「先清空再赋值」）
   host.dataset.avatarSig = sig;
-  host.innerHTML = '';
+  setHtmlTree(host, '');
   host.appendChild(groupAvatarGrid(list, 40, total) || avatarEl({ name: label }, 40));
 }
 
@@ -2874,7 +2875,7 @@ function renderChatModal(conv) {
     const badge = presenceBadgeHTML({ ...(conv.device || {}), isLocal: false });
     if (badge) {
       const pslot = el('span', 'fm-device-presence fm-modal-presence');
-      pslot.innerHTML = badge;
+      setHtmlTree(pslot, badge);
       title.appendChild(pslot);
     }
   } else {
@@ -2894,7 +2895,7 @@ function renderChatModal(conv) {
   if (conv.kind === 'group') {
     const settingsBtn = el('button', 'fm-gs-open');
     settingsBtn.type = 'button';
-    settingsBtn.innerHTML = '<i data-lucide="users"></i>';
+    setHtmlTree(settingsBtn, '<i data-lucide="users"></i>');
     settingsBtn.title = t('messages.groupSettings');
     settingsBtn.setAttribute('aria-label', t('messages.groupSettings'));
     mountDrawer = () => {
@@ -3362,7 +3363,7 @@ function buildDeviceDescToggle(conv, row) {
   btn.className = 'glass-control fm-device-desc-btn';
   // ⑤ R2：**图标键**形态（零新文案）——图标 + 既有键标题；无障碍名与 title 同源，
   // 禁「只剩图形、无字可读」的裸图标键。
-  btn.innerHTML = '<i data-lucide="pencil-line"></i>';
+  setHtmlTree(btn, '<i data-lucide="pencil-line"></i>');
   btn.title = t('neblink.deviceDescHint');
   btn.setAttribute('aria-label', t('neblink.deviceDescHint'));
   btn.setAttribute('aria-expanded', 'false');
@@ -3471,10 +3472,10 @@ function updateModalTitle(conv) {
 function updateTrustBadge(conv) {
   const slot = modalEls && headRoot()?.querySelector('.fm-trust-slot');
   if (!slot) return;
-  slot.innerHTML = '';
+  setHtmlTree(slot, '');
   if (!conv || !conv.friend || !isFriendTrusted(conv.friend.userId)) return;
   const badge = el('span', 'fm-trust-badge');
-  badge.innerHTML = '<i data-lucide="shield-check"></i>';
+  setHtmlTree(badge, '<i data-lucide="shield-check"></i>');
   badge.appendChild(el('span', '', t('messages.trusted')));
   badge.title = t('messages.trustedHint');
   slot.appendChild(badge);
@@ -3892,7 +3893,7 @@ function buildStackGroupDownloadKey(entrys) {
 // 下载键字形单点（唯一行内写入点，裸 innerHTML 计数不增）：叠卡整组键与单件键
 // 共用同一枚字形，禁第二处 `innerHTML = DOWNLOAD_SVG`。
 function setDownloadIcon(btn) {
-  btn.innerHTML = DOWNLOAD_SVG;
+  setHtmlTree(btn, DOWNLOAD_SVG);
 }
 
 /** 文件/状态附件卡：主会话文件面（`.file-card`：图标 + 名称 + footer 信息行）。
@@ -4066,7 +4067,7 @@ function buildDownloadKey(att, kind, src, opts = {}) {
 /** 下载键闪色反馈（`.copied` 绿勾 / `.copy-failed` 红键，主会话同节奏）。 */
 function flashDownloadKey(btn, ok) {
   if (!btn || !btn.isConnected) return;
-  btn.innerHTML = ok ? DL_CHECK_SVG : DOWNLOAD_SVG;
+  setHtmlTree(btn, ok ? DL_CHECK_SVG : DOWNLOAD_SVG);
   btn.classList.add(ok ? 'copied' : 'copy-failed');
   setTimeout(() => {
     if (!btn.isConnected) return;
@@ -4756,7 +4757,7 @@ async function downloadAttachment(att, card, btn) {
     }
     // 传输/本地失败：**可重试**（§B.7 ③ 表第二行），绝不标成「已过期」。
     flashDownloadKey(btn, false);
-    window.dispatchEvent(new CustomEvent('fm-attachment-failed'));
+    window.dispatchEvent(new CustomEvent(EVENTS.FM_ATTACHMENT_FAILED));
   } finally {
     if (card.isConnected) card.dataset.busy = '0';
     btn.disabled = false;
@@ -5112,7 +5113,7 @@ function resolveOut(m, conv) {
   return hasDirectionEvidence(m, conv) ? true : false;
 }
 
-// ── Bubbles ──────────────────────────────────────────────
+// ── Bubbles ──────────────────────────────────────────────)
 function bindClickableAvatar(target, label, onOpen) {
   if (!target || typeof onOpen !== 'function') return;
   target.classList.add('chat-avatar-clickable');
@@ -5192,7 +5193,7 @@ function fmAuthorSpec(m, conv, out) {
 function fmRowActions(getWrap, conv, m) {
   const actions = el('span', 'fm-msg-actions');
   const copyBtn = el('button', 'fm-msg-act msg-copy');
-  copyBtn.innerHTML = '<i data-lucide="copy"></i>';
+  setHtmlTree(copyBtn, '<i data-lucide="copy"></i>');
   copyBtn.title = t('messages.copy');
   copyBtn.setAttribute('aria-label', t('messages.copy')); // title 不保证被 AT 播报
   // 三窗口 footer 统一（2026-09-14 作者七答）：复制成功反馈 + await/catch（未处理
@@ -5201,12 +5202,12 @@ function fmRowActions(getWrap, conv, m) {
   copyBtn.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(m.body || '');
-      copyBtn.innerHTML = '<i data-lucide="check"></i>';
+      setHtmlTree(copyBtn, '<i data-lucide="check"></i>');
       copyBtn.classList.add('copied');
       createIconsIn(copyBtn);
       clearTimeout(copyResetTimer);
       copyResetTimer = setTimeout(() => {
-        copyBtn.innerHTML = '<i data-lucide="copy"></i>';
+        setHtmlTree(copyBtn, '<i data-lucide="copy"></i>');
         copyBtn.classList.remove('copied');
         createIconsIn(copyBtn);
       }, 1500);
@@ -5216,7 +5217,7 @@ function fmRowActions(getWrap, conv, m) {
     }
   });
   const fwd = el('button', 'fm-msg-act');
-  fwd.innerHTML = '<i data-lucide="forward"></i>';
+  setHtmlTree(fwd, '<i data-lucide="forward"></i>');
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(getWrap(), conv));
@@ -6583,7 +6584,7 @@ function startQuote(wrap, conv, item = null) {
 function clearQuote() {
   pendingQuoteRef = null;
   const strip = modalEls && modalEls.quoteStrip;
-  if (strip) { strip.innerHTML = ''; strip.hidden = true; }
+  if (strip) { setHtmlTree(strip, ''); strip.hidden = true; }
 }
 
 /** 引用态落面：复用既有输入框渲染器（含 ✕ 取消 ⇒ onRemove = clearQuote）。
@@ -6593,7 +6594,7 @@ function clearQuote() {
 function renderQuoteStrip() {
   const strip = modalEls && modalEls.quoteStrip;
   if (!strip) return;
-  strip.innerHTML = '';
+  setHtmlTree(strip, '');
   if (!pendingQuoteRef) { strip.hidden = true; return; }
   strip.appendChild(renderRefBlock(pendingQuoteRef, { mode: 'input', closeStyle: 'disc' }, clearQuote));
   strip.hidden = false;
@@ -9103,7 +9104,7 @@ function refreshOpenDevicePresence() {
   const slot = headRoot()?.querySelector('.fm-modal-presence');
   if (slot) {
     const badge = presenceBadgeHTML({ ...(conv.device || {}), isLocal: false });
-    slot.innerHTML = badge;
+    setHtmlTree(slot, badge);
   }
 }
 

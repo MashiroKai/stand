@@ -10,6 +10,7 @@
 
 import { topBackHandler, runTopBack } from './gesture/backSwipe.js';
 
+import { setHtmlTree } from './dom.js';
 const EDGE_HOTSPOT_PX = 40;
 const LOCK_DX_PX = 8;
 const LOCK_VERTICAL_PX = 12;
@@ -122,7 +123,7 @@ function findHighestStandaloneBack() {
   }
   if (!best) return null;
   const container = best.closest(
-    '#canvas-fav-page, .mobile-subpage, #fm-group-create-overlay, .ds-overlay, .mfs-overlay, section',
+    '[id="canvas-fav-page"], .mobile-subpage, #fm-group-create-overlay, .ds-overlay, .mfs-overlay, section',
   ) || best.parentElement;
   return {
     el: container instanceof HTMLElement ? container : null,
@@ -177,7 +178,7 @@ function ensurePill() {
   pillEl.id = 'mobile-edge-swipe-pill';
   pillEl.className = 'mobile-edge-swipe-pill';
   pillEl.setAttribute('aria-hidden', 'true');
-  pillEl.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>';
+  setHtmlTree(pillEl, '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>');
   document.body.appendChild(pillEl);
   return pillEl;
 }

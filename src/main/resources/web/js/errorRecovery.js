@@ -21,6 +21,7 @@
 //   resumed       { sessionId }  (shared with schedule — main.js owns it)
 
 import state, { getLsSessionsKey } from './state.js';
+import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { sendWs } from './ws.js';
 import { escapeHtml } from './utils.js';
@@ -343,7 +344,7 @@ export function syncCenterRecoveryOverlay() {
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.className = 'ui-btn ui-btn-primary input-recovery-btn input-recovery-retry';
-    retryBtn.innerHTML = `${RETRY_ICON_SVG}<span>${escapeHtml(t('chat.recovery.retry'))}</span>`;
+    setHtmlTree(retryBtn, `${RETRY_ICON_SVG}<span>${escapeHtml(t('chat.recovery.retry'))}</span>`);
     if (!lastUserMessageText(activeSid)) {
       retryBtn.disabled = true;
       retryBtn.setAttribute('aria-disabled', 'true');
@@ -361,7 +362,7 @@ export function syncCenterRecoveryOverlay() {
     const unfreezeBtn = document.createElement('button');
     unfreezeBtn.type = 'button';
     unfreezeBtn.className = 'ui-btn ui-btn-primary input-recovery-btn input-recovery-unfreeze';
-    unfreezeBtn.innerHTML = `${UNFREEZE_ICON_SVG}<span>${escapeHtml(t('chat.recovery.release'))}</span>`;
+    setHtmlTree(unfreezeBtn, `${UNFREEZE_ICON_SVG}<span>${escapeHtml(t('chat.recovery.release'))}</span>`);
     unfreezeBtn.title = t('chat.recovery.releaseFreezeTitle');
     unfreezeBtn.addEventListener('click', () => skipCurrentFreeze());
     slot.appendChild(unfreezeBtn);
@@ -430,9 +431,8 @@ export function renderEscalationCard(msg) {
 
   const header = document.createElement('div');
   header.className = 'error-escalation-header';
-  header.innerHTML =
-    `<span class="error-recovery-icon">${errorIcon(msg.reason, 'error-icon')}</span>` +
-    `<span class="error-escalation-title-text"></span>`;
+  setHtmlTree(header, `<span class="error-recovery-icon">${errorIcon(msg.reason, 'error-icon')}</span>` +
+    `<span class="error-escalation-title-text"></span>`);
   header.querySelector('.error-escalation-title-text').textContent =
     t('chat.errorEscalatedTitle', { agent: msg.agentId || '' });
 

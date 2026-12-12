@@ -19,6 +19,7 @@
 // stays visible when the sidebar is collapsed.
 
 import { openSettingsPanel, closeSettingsPanel, isSettingsPanelActive } from './sidebar.js';
+import { EVENTS } from './events.js';
 // 远程轻量档的「侧栏按需展开」判据（档位读数单源在 deviceTier；本模块只读不问来源）。
 import { getDeviceTier } from './deviceTier.js';
 // 登录架构批（2026-12-02）C1/C2/C7：startPkceLogin / pollPkceState / cancelPkceFlow /
@@ -197,7 +198,7 @@ export function setSideBarCollapsed(collapsed) {
   // expansion on a phone viewport is announced; canvas.js closes the canvas
   // drawer on it (canvas.js owns that close path).
   if (!collapsed && isMobileViewport()) {
-    document.dispatchEvent(new CustomEvent('nf:mobile-drawer-expanded'));
+    document.dispatchEvent(new CustomEvent(EVENTS.NF_MOBILE_DRAWER_EXPANDED));
   }
 }
 
@@ -283,7 +284,7 @@ function syncPanelDom() {
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   }
-  window.dispatchEvent(new CustomEvent('nf:side-panel-changed', {
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_SIDE_PANEL_CHANGED, {
     detail: { collapsed, activePanelId },
   }));
 }

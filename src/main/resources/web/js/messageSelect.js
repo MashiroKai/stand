@@ -20,6 +20,7 @@
  */
 
 import { t } from './i18n.js';
+import { setHtmlTree } from './dom.js';
 import { createIconsIn } from './utils.js';
 
 /** @returns {any} 与 `messages.js` / `chat.js` 的同名装配助手同型（免逐处窄化推导）。 */
@@ -135,7 +136,7 @@ export function createMessageSelect(cfg) {
     const label = t('messages.selectItem');
     btn.title = label;
     btn.setAttribute('aria-label', label);
-    btn.innerHTML = '<i data-lucide="check"></i>';
+    setHtmlTree(btn, '<i data-lucide="check"></i>');
     btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(row); });
     row.appendChild(btn);
   };

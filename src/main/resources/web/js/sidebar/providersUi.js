@@ -727,11 +727,11 @@ export function showProviderForm({title, fields, onCancel, onConfirm, extraActio
     if (typeof onCancel === 'function') onCancel();
   };
   document.getElementById('cfg-modal-cancel').addEventListener('click', close);
-  document.getElementById('cfg-modal-close')?.addEventListener('click', close);
+  overlay.querySelector('[id="cfg-modal-close"]')?.addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   const saveButton = /** @type {HTMLButtonElement} */ (document.getElementById('cfg-modal-save'));
   if (isMobileLayer()) {
-    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not(#cfg-modal-cancel):not(#cfg-modal-save)');
+    const extraBtn = overlay.querySelector('.cfg-modal-actions > button:not([id="cfg-modal-cancel"]):not([id="cfg-modal-save"])');
     /** @type {Parameters<typeof mountCornerFabs>[1]} */
     const corners = {
       tr: [{

@@ -4,6 +4,7 @@
 //   2. `botOnboardingModel`: Model configuration status + jump to Settings model/provider section
 
 import { authHeaders } from './flowHelpers.js';
+import { EVENTS } from './events.js';
 import state from './state.js';
 import { key } from './branding.js';
 import { syncUpdatedBotCache } from './botMode.js';
@@ -348,7 +349,7 @@ function renderModelCard(container) {
   jumpBtn.type = 'button';
   jumpBtn.className = 'nf-bot-ob-primary-btn';
   jumpBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('nf:open-settings-models'));
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_OPEN_SETTINGS_MODELS));
   });
   actions.appendChild(jumpBtn);
   card.appendChild(actions);

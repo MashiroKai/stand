@@ -15,6 +15,7 @@
 // CSS handles all transitions via flex-basis.
 
 import { requestFile, closeFileReadTab, hasPopFileRead, isManagedKey } from './fileReadFlight.js';
+import { setHtmlTree } from './dom.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createIconsIn } from './utils.js';
 // 画布钉宽查询（panel-width-reset 批 2026-12-01）：窗口 resize 守卫改问 colResizer
@@ -2037,7 +2038,7 @@ export function openTab(id, title, opts = {}) {
   const closeHtml = closable
     ? `<button class="canvas-tab-close ds-close-btn canvas-button" title="${t('canvas.closeTab')}">${nfIconHtml('delete', 12)}</button>`
     : '';
-  tab.innerHTML = `<span class="canvas-tab-label">${title}</span>${closeHtml}`;
+  setHtmlTree(tab, `<span class="canvas-tab-label">${title}</span>${closeHtml}`);
 
   // Drag-to-reorder (per-tab; click/dblclick/close are delegated to #canvas-tab-bar
   // in initCanvas — immune to listener loss on rebuilt/restored tabs).
@@ -2930,7 +2931,7 @@ function renderUrlPane(pane, url) {
     btn.type = 'button';
     btn.className = `ui-pill-btn canvas-url-nav-btn${extraClass ? ` ${extraClass}` : ''}`;
     btn.dataset.nav = action;
-    btn.innerHTML = `<i data-lucide="${iconName}"></i>`;
+    setHtmlTree(btn, `<i data-lucide="${iconName}"></i>`);
     btn.title = title;
     btn.setAttribute('aria-label', title);
     btn.disabled = true;
@@ -2953,7 +2954,7 @@ function renderUrlPane(pane, url) {
   openLink.rel = 'noopener noreferrer';
   openLink.title = '在新窗口打开';
   openLink.setAttribute('aria-label', '在新窗口打开');
-  openLink.innerHTML = '<i data-lucide="external-link"></i>';
+  setHtmlTree(openLink, '<i data-lucide="external-link"></i>');
 
   const navMoreBtn = document.createElement('button');
   navMoreBtn.type = 'button';
@@ -2961,7 +2962,7 @@ function renderUrlPane(pane, url) {
   navMoreBtn.title = '更多导航';
   navMoreBtn.setAttribute('aria-label', '更多导航');
   navMoreBtn.setAttribute('aria-expanded', 'false');
-  navMoreBtn.innerHTML = '<i data-lucide="ellipsis"></i>';
+  setHtmlTree(navMoreBtn, '<i data-lucide="ellipsis"></i>');
 
   const navMoreMenu = document.createElement('div');
   navMoreMenu.className = 'live-viewer-more-menu live-viewer-more-menu--left nf-glass';
@@ -4275,7 +4276,7 @@ function initDeck() {
   deckFab.setAttribute('aria-pressed', 'false');
   deckFab.setAttribute('title', t('canvas.stackToggle'));
   deckFab.setAttribute('aria-label', '叠卡切换');
-  deckFab.innerHTML = DECK_ICONS.deck;
+  setHtmlTree(deckFab, DECK_ICONS.deck);
 
   trPill.append(deckFab, filterBtn);
 
@@ -4571,7 +4572,7 @@ function syncHeaderActions() {
     closeBtn.id = 'canvas-head-close';
     closeBtn.className = 'g2-fab canvas-button';   // 左移批：材质/尺寸与堆叠钮同款（左右对称判据）
     /** @type {HTMLButtonElement} */ (closeBtn).type = 'button';
-    closeBtn.innerHTML = HEAD_CLOSE_SVG;
+    setHtmlTree(closeBtn, HEAD_CLOSE_SVG);
     closeBtn.setAttribute('title', t('canvas.closeTab'));
     closeBtn.setAttribute('aria-label', t('canvas.closeTab'));
     closeBtn.addEventListener('click', (e) => {
@@ -4850,8 +4851,7 @@ function deckMakeCardEl(entry, r, cls) {
     card.dataset.focusKey = `deck:${entry.id}`;
     card.tabIndex = -1;
   }
-  card.innerHTML =
-    '<div class="card-top">' +
+  setHtmlTree(card, '<div class="card-top">' +
       '<span class="n-icon">' + deckIconOf(family) + '</span>' +
       '<span class="n-dot"></span>' +
       '<span class="n-text">' + escapeDeckText(entry.title || entry.id) + '</span>' +
@@ -4864,7 +4864,7 @@ function deckMakeCardEl(entry, r, cls) {
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
       '</button>' +
     '</div>' +
-    '<div class="card-shade"></div>';
+    '<div class="card-shade"></div>');
   /* UI 批⑧：环卡卡头独立/合并 toggle（文件卡；× 左侧同族小钮）。 */
   if (entry.absPath) {
     const pop = document.createElement('button');
@@ -4872,7 +4872,7 @@ function deckMakeCardEl(entry, r, cls) {
     pop.className = 'deck-card-pop canvas-button ui-pill-btn';
     pop.title = '独立窗口打开';
     pop.setAttribute('aria-label', '独立窗口打开');
-    pop.innerHTML = CARD_POP_SVG;
+    setHtmlTree(pop, CARD_POP_SVG);
     pop.addEventListener('pointerdown', (e) => e.stopPropagation());
     pop.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -5223,7 +5223,7 @@ function deckLiveSync() {
     if (!slot) continue;
     slot.dataset.snap = 'pending';                // 重建（保留 mock 兜底可见）
     slot.classList.remove('has-snap');
-    slot.innerHTML = deckThumbMock(deckTypeFamily(tabs.get(id)));
+    setHtmlTree(slot, deckThumbMock(deckTypeFamily(tabs.get(id))));
     deckSnapshots.delete(id);
     deckMountSnapshot(el, id);
   }
@@ -6570,8 +6570,8 @@ function initCapsuleRing() {
       b.setAttribute('role', 'button');
       b.dataset.tabId = id;
       const title = entry.title || entry.id;
-      b.innerHTML = '<span class="cr-icon">' + deckIconOf(deckTypeFamily(entry)) + '</span>' +
-        '<span class="cr-dot"></span><span class="cr-name"></span>';
+      setHtmlTree(b, '<span class="cr-icon">' + deckIconOf(deckTypeFamily(entry)) + '</span>' +
+        '<span class="cr-dot"></span><span class="cr-name"></span>');
       if (entry.buStatus === 'takingOver' || entry.buStatus === 'pending') {
         const badge = document.createElement('span');
         badge.className = 'bu-header-status';
@@ -7782,7 +7782,7 @@ function initCardWindowMode() {
     b.id = 'canvas-merge-btn';
     b.title = '合并回主窗';
     b.setAttribute('aria-label', '合并回主窗');
-    b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><path d="M14 10 21 3"/><path d="M3 21l7-7"/></svg>';
+    setHtmlTree(b, '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><path d="M14 10 21 3"/><path d="M3 21l7-7"/></svg>');
     b.addEventListener('click', () => requestMergeSelf());
     hdr.appendChild(b);
   }

@@ -141,6 +141,7 @@
 // PluginRegistry.scala (approvalManifest).
 
 import { openTab, getTabPane, hasTab, setActiveTab, isCanvasOpen, openCanvas, registerCanvasPanelButton } from './canvas.js';
+import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { contentText } from './contentI18n.js';
 import { escapeHtml, statusIcon } from './utils.js';
@@ -807,7 +808,7 @@ function applyPluginUpdates(content, updates) {
       return;
     }
     const tpl = document.createElement('template');
-    tpl.innerHTML = nextHtml.trim();
+    setHtmlTree(tpl, nextHtml.trim());
     const nextEl = tpl.content.firstElementChild;
     if (!nextEl) return;
     if (existing) {
@@ -845,7 +846,7 @@ function renderPluginsFromData(content, registry, updates, mountedProjects) {
         : `<span class="plugins-none" data-cv-hint="empty">${esc(t('plugins.empty'))}</span>`}</div>
     </div>`;
 
-  content.innerHTML = `
+  setHtmlTree(content, `
     <div class="plugins-topbar">
       <span class="plugins-title">${esc(t('activity.plugins'))}</span>
       ${topStatsHtml(plugins)}
@@ -874,7 +875,7 @@ function renderPluginsFromData(content, registry, updates, mountedProjects) {
       <span data-install-link-id></span> <span data-install-link-version></span>
       <button type="button" data-install-link-install>Install</button>
       <button type="button" data-install-link-dismiss>Cancel</button>
-    </div>`;
+    </div>`);
 
   content.dataset.pluginsRenderSig = pluginsRenderSignature(registry, mountedProjects);
   bindPluginsEvents(content);
@@ -893,7 +894,7 @@ export function renderPlugins() {
     // SWR 热开：有内存缓存时 0ms 立即渲染，绝不回退到 loading 占位。
     renderPluginsFromData(content, pluginRegistryCache, cachedUpdates, mountedProjectsCache);
   } else {
-    content.innerHTML = `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`;
+    setHtmlTree(content, `<div class="plugins-loading" data-cv-hint="loading">${esc(t('plugins.loading'))}</div>`);
   }
 
   // 异步后台拉取更新面（不阻塞主列表渲染）
@@ -935,7 +936,7 @@ export function renderPlugins() {
  *  `contacts.js` 的 `auth` 分态：`fm-empty` 语义文案；批 A 起不再有重登键，
  *  只**复用**既有 `fm-*` 类：零新 class 形态、零新 token、零新色值。 */
 function renderAuthRequired(content) {
-  content.innerHTML = `
+  setHtmlTree(content, `
     <div class="plugins-topbar">
       <span class="plugins-title">${esc(t('activity.plugins'))}</span>
     </div>
@@ -943,7 +944,7 @@ function renderAuthRequired(content) {
       <div class="fm-result-card fm-search-error" role="alert" data-plugins-auth-card>
         <div class="fm-empty" data-cv-hint="empty">${esc(t('plugins.authRequired'))}</div>
       </div>
-    </div>`;
+    </div>`);
 }
 
 /** The per-card dispatch-toggle view（单 toggle 定版 2026-10-29）：详情区 actions 行
@@ -1100,7 +1101,7 @@ function applyPluginCardState(card, manifest) {
   if (!pill.text) {
     pillEl?.remove();
   } else if (pillEl) {
-    pillEl.innerHTML = pillInnerHtml(pill);
+    setHtmlTree(pillEl, pillInnerHtml(pill));
     pillEl.classList.remove('on', 'blocked');
     pillEl.classList.add(pill.key);
   } else {
@@ -1108,7 +1109,7 @@ function applyPluginCardState(card, manifest) {
     if (stateBox) {
       pillEl = document.createElement('span');
       pillEl.className = `plugins-state-pill ${pill.key}`;
-      pillEl.innerHTML = pillInnerHtml(pill);
+      setHtmlTree(pillEl, pillInnerHtml(pill));
       stateBox.insertBefore(pillEl, stateBox.firstChild);
     }
   }
@@ -1121,7 +1122,7 @@ function applyPluginCardState(card, manifest) {
     const scopeEl = card.querySelector('[data-plugin-scope-pill]');
     if (scopeEl) {
       const tmp = document.createElement('div');
-      tmp.innerHTML = nextBuiltinHtml;
+      setHtmlTree(tmp, nextBuiltinHtml);
       if (tmp.firstElementChild) scopeEl.parentNode?.insertBefore(tmp.firstElementChild, scopeEl);
     }
   }
@@ -1129,7 +1130,7 @@ function applyPluginCardState(card, manifest) {
   const scopePillEl = card.querySelector('[data-plugin-scope-pill]');
   if (scopePillEl) {
     const tmp = document.createElement('div');
-    tmp.innerHTML = scopePillHtml(manifest);
+    setHtmlTree(tmp, scopePillHtml(manifest));
     if (tmp.firstElementChild) scopePillEl.replaceWith(tmp.firstElementChild);
   }
   const scopeBox = card.querySelector('[data-plugin-projects]');
@@ -1185,7 +1186,7 @@ function setCardHint(card, kind, show, text) {
     el.className = `plugins-card-hint ${kind}`;
     card.insertBefore(el, card.querySelector('.plugins-item-skills'));
   }
-  el.innerHTML = (kind === 'blocked' ? statusIcon('ban', 11, 'st-err') : '') + escapeHtml(text);
+  setHtmlTree(el, (kind === 'blocked' ? statusIcon('ban', 11, 'st-err') : '') + escapeHtml(text));
 }
 
 /** Derived per-card rendering signature (status + dispatch面). Convergence
@@ -1219,7 +1220,7 @@ function domCardSignature(card) {
  *  name, then rejected block sorted by name). Returns the inserted element. */
 function insertCardSorted(list, cardHtml, name, isRejected) {
   const tpl = document.createElement('template');
-  tpl.innerHTML = cardHtml.trim();
+  setHtmlTree(tpl, cardHtml.trim());
   const el = tpl.content.firstElementChild;
   const groupOf = (c) => (c.classList.contains('rejected') ? 1 : 0);
   const group = isRejected ? 1 : 0;

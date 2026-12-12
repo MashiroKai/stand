@@ -1,5 +1,6 @@
 // main.js 抽取(FE组件化批次七 2026-09-28):冻结窗口族 模块(行为保持)。
 import state from '../state.js';
+import { EVENTS } from '../events.js';
 import { sendWs } from '../ws.js';
 import { t } from '../i18n.js';
 import { formatResumeClock } from '../chat.js';
@@ -85,13 +86,13 @@ export function applyLocalFreeze() {
       bar.classList.add('frozen');
       bar.dataset.frozen = 'true';
       setFrozenBarState(v, true);
-      window.dispatchEvent(new CustomEvent('nf:freeze-changed'));
+      window.dispatchEvent(new CustomEvent(EVENTS.NF_FREEZE_CHANGED));
     }
   } else if ((!win || busy || skipped) && !parked && bar.classList.contains('frozen')) {
     bar.classList.remove('frozen');
     delete bar.dataset.frozen;
     setFrozenBarState(v, false);
-    window.dispatchEvent(new CustomEvent('nf:freeze-changed'));
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_FREEZE_CHANGED));
   }
 }
 
@@ -147,5 +148,5 @@ export function skipCurrentFreeze() {
   if (v && v.dom && v.dom.input) {
     import('../input.js').then(({ applyInputModes }) => applyInputModes());
   }
-  window.dispatchEvent(new CustomEvent('nf:freeze-changed'));
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_FREEZE_CHANGED));
 }

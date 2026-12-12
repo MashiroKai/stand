@@ -1,5 +1,6 @@
 // WebSearch & WebFetch settings panel — reuses model provider card + modal design.
 import { t } from '../i18n.js';
+import { setHtmlTree } from '../dom.js';
 import { authHeaders } from '../flowHelpers.js';
 import { setRow } from '../settingsRows.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
@@ -130,7 +131,7 @@ function renderActiveSelect(active, provs) {
     const label = `${name} (${typeDisplayName(p?.type)})`;
     opts.push(`<option value="${esc(name)}">${esc(label)}</option>`);
   }
-  sel.innerHTML = opts.join('');
+  setHtmlTree(sel, opts.join(''));
   sel.value = active && provs?.[active] ? active : 'builtin';
 }
 
@@ -139,10 +140,10 @@ function renderProviderCards(active, provs) {
   if (!list) return;
   const entries = Object.entries(provs || {});
   if (entries.length === 0) {
-    list.innerHTML = `<div class="set-row-hint">${esc(t('settings.webSearchEmptyList'))}</div>`;
+    setHtmlTree(list, `<div class="set-row-hint">${esc(t('settings.webSearchEmptyList'))}</div>`);
     return;
   }
-  list.innerHTML = entries.map(([name, p]) => {
+  setHtmlTree(list, entries.map(([name, p]) => {
     const tpe = normalizeVendor(p?.type);
     const keyBadge = p?.keyConfigured
       ? `<span class="cfg-card-badge">${esc(t('settings.webSearchKeyOk'))}</span>`
@@ -157,7 +158,7 @@ function renderProviderCards(active, provs) {
       models: [],
       active: name === active,
     });
-  }).join('');
+  }).join(''));
 
   bindCardSelect(list, (name) => openWebSearchProviderModal(name));
   bindCardRemove(list, (name) => {
@@ -297,14 +298,14 @@ function openWebSearchProviderModal(existingName = null) {
         if (opts.length === 0) {
           planGroup.hidden = true;
           planSelect.disabled = true;
-          planSelect.innerHTML = '';
+          setHtmlTree(planSelect, '');
           return;
         }
         planGroup.hidden = false;
         planSelect.disabled = false;
-        planSelect.innerHTML = opts
+        setHtmlTree(planSelect, opts
           .map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`)
-          .join('');
+          .join(''));
         const target = preferredPlan && opts.some((o) => o.value === preferredPlan)
           ? preferredPlan
           : opts[0].value;

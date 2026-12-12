@@ -84,6 +84,7 @@
 // (.wsp-panel); layout/control styles (.wsp-*) live in chat.css — values follow
 // the app's directory-browser baseline, token-driven, both themes.
 import { sendWs, onMessage } from './ws.js';
+import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { escapeHtml, statusIcon } from './utils.js';
 import state from './state.js';
@@ -298,12 +299,11 @@ export function openPicker(opts = {}) {
   // （design-system.css 层类族），`wsp-overlay` 保留为 DOM 寻址钩子
   // （workspacePicker.js / projectTab.js 的 querySelector('.wsp-overlay')）。
   overlay.className = 'wsp-overlay ds-overlay ds-overlay--top';
-  overlay.innerHTML =
-    '<div class="wsp-panel ds-layer" role="dialog" aria-modal="true">' +
+  setHtmlTree(overlay, '<div class="wsp-panel ds-layer" role="dialog" aria-modal="true">' +
       '<div class="wsp-title-slot"></div>' +
       // 设备选择行（picker-device-switch 批）：标题下、面包屑上。行类复用
       // projectPanel.css 全局 .dev-row/.dev-btn/.dev-menu 族（零新样式面，仅
-      // .wsp-dev-row 间距微调在 chat.css）。deviceSwitch=false 时整行不挂。
+      // .wsp-dev-row 间距微调在 chat.css）。deviceSwitch=false 时整行不挂。)
       (ctx.deviceSwitch
         ? '<div class="wsp-dev-row dev-row">' +
             '<button type="button" class="dev-btn wsp-dev-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="' + escapeHtml(t('workspacePicker.deviceSelectAria')) + '">' +
@@ -328,7 +328,7 @@ export function openPicker(opts = {}) {
           '<button type="button" class="wsp-pick"' + (ctx.mode === 'file' ? ' disabled' : '') + '>' + escapeHtml(opts.pickLabel || (ctx.mode === 'file' ? (t('workspacePicker.selectFile') || '选择此文件') : t('workspacePicker.selectHere'))) + '</button>' +
         '</span>' +
       '</div>' +
-    '</div>';
+    '</div>');
   const wspHeader = document.createElement('div');
   wspHeader.className = 'wsp-header';
   if (!isMobileLayer()) {
@@ -381,7 +381,7 @@ export function openPicker(opts = {}) {
     if (!devBtn) return;
     devBtn.classList.toggle('is-remote', !!ctx.device);
     const ic = devBtn.querySelector('.dev-ic');
-    if (ic) ic.innerHTML = ctx.device ? DEV_ICON_REMOTE : DEV_ICON_SELF;
+    if (ic) setHtmlTree(ic, ctx.device ? DEV_ICON_REMOTE : DEV_ICON_SELF);
     const nm = devBtn.querySelector('.dev-nm');
     if (nm) nm.textContent = ctx.device ? ctx.deviceName : (ctx.rosterSelf?.name || t('workspacePicker.thisDevice'));
     devBtn.title = ctx.device ? ctx.deviceName : (ctx.rosterSelf?.name || t('workspacePicker.thisDevice'));
@@ -391,14 +391,14 @@ export function openPicker(opts = {}) {
   const closeDevMenu = () => {
     if (!ctx.devMenuOpen) return;
     ctx.devMenuOpen = false;
-    if (devMenu) { devMenu.hidden = true; devMenu.innerHTML = ''; }
+    if (devMenu) { devMenu.hidden = true; setHtmlTree(devMenu, ''); }
     renderDevBtn();
   };
 
   /** 菜单行填充：self（花名册名，平级呈现）+ peers；离线行禁选 + 离线 tag。 */
   const fillDevMenu = (rows) => {
     if (!devMenu) return;
-    devMenu.innerHTML = '';
+    setHtmlTree(devMenu, '');
     const currentId = ctx.device || (ctx.rosterSelf && ctx.rosterSelf.id) || null;
     for (const row of rows) {
       const selected = row.id === currentId;
@@ -406,9 +406,8 @@ export function openPicker(opts = {}) {
       item.type = 'button';
       item.className = 'dev-item' + (selected ? ' active' : '') + (row.online ? '' : ' disabled');
       if (!row.online) item.disabled = true;
-      item.innerHTML =
-        '<span class="dot' + (row.online ? '' : ' off') + '"></span>' +
-        '<span class="nm">' + escapeHtml(row.name) + '</span>';
+      setHtmlTree(item, '<span class="dot' + (row.online ? '' : ' off') + '"></span>' +
+        '<span class="nm">' + escapeHtml(row.name) + '</span>');
       if (selected) item.innerHTML += DEV_ICON_CHECK;
       else if (!row.online) item.innerHTML += '<span class="off-tag">' + escapeHtml(t('project.deviceOfflineTag')) + '</span>';
       if (row.online) item.addEventListener('click', (e) => { e.stopPropagation(); selectDevice(row); });
@@ -506,8 +505,8 @@ export function openPicker(opts = {}) {
   // mkdir **不挂 DOM**（不是 hidden）——既有断言与查询不受污染；切回本机时重挂并
   // 重新绑定输入处理。
   function mountChrome() {
-    chromeEl.innerHTML = '';
-    footSlot.innerHTML = '';
+    setHtmlTree(chromeEl, '');
+    setHtmlTree(footSlot, '');
     gotoEl = null;
     searchEl = null;
     if (ctx.device) {
@@ -519,14 +518,13 @@ export function openPicker(opts = {}) {
       footSlot.appendChild(note);
       return;
     }
-    chromeEl.innerHTML =
-      '<div class="wsp-goto">' +
+    setHtmlTree(chromeEl, '<div class="wsp-goto">' +
         '<input class="wsp-goto-input" type="text" spellcheck="false" autocomplete="off" placeholder="' + escapeHtml(t('workspacePicker.gotoPlaceholder')) + '" />' +
         '<button type="button" class="wsp-goto-btn">' + escapeHtml(t('workspacePicker.go')) + '</button>' +
       '</div>' +
       '<div class="wsp-search">' +
         '<input class="wsp-search-input" type="text" spellcheck="false" autocomplete="off" placeholder="' + escapeHtml(t('workspacePicker.searchPlaceholder')) + '" />' +
-      '</div>';
+      '</div>');
     gotoEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-goto-input'));
     searchEl = /** @type {HTMLInputElement} */ (chromeEl.querySelector('.wsp-search-input'));
     if (ctx.mode !== 'file') {
@@ -568,12 +566,12 @@ export function openPicker(opts = {}) {
   const clearBtn = /** @type {HTMLElement|null} */ (overlay.querySelector('.wsp-clear'));
   if (clearBtn) clearBtn.onclick = () => finish({ type: 'clear' }); // legacy parity: Clear closes WITHOUT onCancel
 
-  function hideErr() { errEl.hidden = true; errEl.innerHTML = ''; }
+  function hideErr() { errEl.hidden = true; setHtmlTree(errEl, ''); }
   function hideNote() { noteEl.hidden = true; noteEl.textContent = ''; }
 
   function showErr(msg) {
     // ui-status-redesign（S9 同族 / 盘点 #34）：行首 circle-alert 红图标 + 中性正文。
-    errEl.innerHTML = statusIcon('circle-alert', 13, 'st-err') + '<span>' + escapeHtml(msg) + '</span>';
+    setHtmlTree(errEl, statusIcon('circle-alert', 13, 'st-err') + '<span>' + escapeHtml(msg) + '</span>');
     errEl.hidden = false;
   }
 
@@ -581,13 +579,12 @@ export function openPicker(opts = {}) {
    *  Device mode: the chip prefix names the ORIGIN device — the path space is that
    *  machine's disk, and the chip is the one constant "where am I" cue (设计稿 A4). */
   function renderCrumbs() {
-    crumbsEl.innerHTML = '';
+    setHtmlTree(crumbsEl, '');
     if (ctx.device) {
       const chip = document.createElement('span');
       chip.className = 'path-chip';
-      chip.innerHTML =
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>';
+      setHtmlTree(chip, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>');
       chip.appendChild(document.createTextNode(ctx.deviceName));
       chip.title = ctx.deviceName;
       crumbsEl.appendChild(chip);
@@ -695,7 +692,7 @@ export function openPicker(opts = {}) {
     if (origin !== 'goto') {
       // goto keeps the current listing + breadcrumbs on screen while the jump
       // is in flight (error must not wipe what the user was looking at).
-      listEl.innerHTML = '<div class="wsp-row wsp-empty">' + escapeHtml(t('workspacePicker.loading')) + '</div>';
+      setHtmlTree(listEl, '<div class="wsp-row wsp-empty">' + escapeHtml(t('workspacePicker.loading')) + '</div>');
     }
     const res = ctx.device
       // DEVICE MODE: one channel only — wsBrowse.list with the additive `device`
@@ -729,7 +726,7 @@ export function openPicker(opts = {}) {
         // Navigation-origin failure: the target listing never arrived, so the
         // picking face is unavailable — say so in the list AND raise it to the
         // caller (caller decides degradation; never a silent dead end).
-        listEl.innerHTML = '<div class="wsp-row wsp-empty">' + escapeHtml(t('workspacePicker.readFail')) + '</div>';
+        setHtmlTree(listEl, '<div class="wsp-row wsp-empty">' + escapeHtml(t('workspacePicker.readFail')) + '</div>');
         ctx.onListUnavailable(detail || 'unavailable');
       }
       // goto-origin: keep the previous listing + breadcrumbs untouched (the
@@ -762,15 +759,14 @@ export function openPicker(opts = {}) {
     const total = typeof res.total === 'number' ? res.total : entries.length;
     const hiddenCount = Math.max(0, total - entries.length);
     if (res.truncated && hiddenCount > 0) {
-      noteEl.innerHTML =
-        '<div>' + escapeHtml(t('workspacePicker.truncated', { count: hiddenCount, total })) + '</div>' +
-        '<div class="wsp-note-hint">' + escapeHtml(t('workspacePicker.hint.truncated')) + '</div>';
+      setHtmlTree(noteEl, '<div>' + escapeHtml(t('workspacePicker.truncated', { count: hiddenCount, total })) + '</div>' +
+        '<div class="wsp-note-hint">' + escapeHtml(t('workspacePicker.hint.truncated')) + '</div>');
       noteEl.hidden = false;
     } else {
       hideNote();
     }
 
-    listEl.innerHTML = '';
+    setHtmlTree(listEl, '');
     // Parent row first: supports both Windows (C:\Users -> C:\ -> / drive list)
     // and POSIX (/Users -> /) across both local and remote devices.
     const upPath = parentPath(ctx.current);
@@ -779,9 +775,8 @@ export function openPicker(opts = {}) {
       const parentRow = document.createElement('button');
       parentRow.type = 'button';
       parentRow.className = 'wsp-row wsp-dir wsp-up-row';
-      parentRow.innerHTML =
-        '<span class="wsp-row-icon">..</span>' +
-        '<span class="wsp-row-name">..</span>';
+      setHtmlTree(parentRow, '<span class="wsp-row-icon">..</span>' +
+        '<span class="wsp-row-name">..</span>');
       parentRow.onclick = () => {
         if (upPath !== null) navigate(upPath);
       };
@@ -817,13 +812,12 @@ export function openPicker(opts = {}) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = isDrive ? 'wsp-row wsp-dir wsp-drive' : 'wsp-row wsp-dir';
-      row.innerHTML =
-        '<span class="wsp-row-icon">' +
+      setHtmlTree(row, '<span class="wsp-row-icon">' +
           (isDrive
             ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>'
             : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2.2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>') +
         '</span>' +
-        '<span class="wsp-row-name">' + escapeHtml(entry.name) + '</span>';
+        '<span class="wsp-row-name">' + escapeHtml(entry.name) + '</span>');
       const child = entry.path || childPath(ctx.current, entry.name);
       row.onclick = () => navigate(child);
       listEl.appendChild(row);
@@ -832,11 +826,10 @@ export function openPicker(opts = {}) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'wsp-row wsp-file';
-      row.innerHTML =
-        '<span class="wsp-row-icon">' +
+      setHtmlTree(row, '<span class="wsp-row-icon">' +
           '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>' +
         '</span>' +
-        '<span class="wsp-row-name">' + escapeHtml(fileName) + '</span>';
+        '<span class="wsp-row-name">' + escapeHtml(fileName) + '</span>');
       const sep = ctx.current.indexOf('\\') >= 0 ? '\\' : '/';
       const filePath = (ctx.current === '/' || ctx.current.endsWith(sep) ? ctx.current : ctx.current + sep) + fileName;
       row.onclick = () => {

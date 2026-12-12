@@ -1,5 +1,6 @@
 // pptx.js — PowerPoint (.pptx) Stand 原生 16:9 幻灯片 + 缩略图目录 + 演讲备注实时编辑写回
 import { reMint } from '../nfTicket.js';
+import { setHtmlTree } from '../dom.js';
 import { escapeHtml } from '../utils.js';
 import { nfViewerSource } from '../nfFileCache.js';
 import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
@@ -233,7 +234,7 @@ export async function viewPptx(pane, ctx) {
   const { absPath, fileName, size, objectUrl, readOnly } = ctx;
   const objectUrls = [];
 
-  pane.innerHTML = '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 PPT 幻灯片中…</div>';
+  setHtmlTree(pane, '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 PPT 幻灯片中…</div>');
 
   let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
   if (absPath && !objectUrl && blob.size === 0) {
@@ -253,7 +254,7 @@ export async function viewPptx(pane, ctx) {
       absPath,
       readOnly: true
     });
-    shell.mainEl.innerHTML = `<div class="ppt-workspace"><div class="ppt-stage-col"><div class="ppt-slide-frame"><div class="ppt-slide-title">${escapeHtml(fileName || 'presentation.ppt')}</div><div class="ppt-slide-body"><p class="ppt-empty-hint">旧版 .ppt 二进制格式暂不支持内嵌预览，请使用右上角「打开方式」在本地 PowerPoint / WPS 中打开查看。</p></div></div></div></div>`;
+    setHtmlTree(shell.mainEl, `<div class="ppt-workspace"><div class="ppt-stage-col"><div class="ppt-slide-frame"><div class="ppt-slide-title">${escapeHtml(fileName || 'presentation.ppt')}</div><div class="ppt-slide-body"><p class="ppt-empty-hint">旧版 .ppt 二进制格式暂不支持内嵌预览，请使用右上角「打开方式」在本地 PowerPoint / WPS 中打开查看。</p></div></div></div></div>`);
     shell.setFabItems([]);
     return;
   }
@@ -289,20 +290,20 @@ export async function viewPptx(pane, ctx) {
   const thumbsDrawer = document.createElement('aside');
   thumbsDrawer.className = 'ppt-thumbs-drawer nf-glass';
   thumbsDrawer.setAttribute('aria-label', '幻灯片缩略图目录');
-  thumbsDrawer.innerHTML = `
+  setHtmlTree(thumbsDrawer, `
     <div class="ppt-thumbs-header">
       <span>幻灯片目录</span>
       <span class="ppt-count-badge">1 / ${slides.length}</span>
     </div>
     <div class="ppt-thumb-list"></div>
-  `;
+  `);
 
   const stageCol = document.createElement('div');
   stageCol.className = 'ppt-stage-col';
 
   const slideFrame = document.createElement('div');
   slideFrame.className = 'ppt-slide-frame';
-  slideFrame.innerHTML = `
+  setHtmlTree(slideFrame, `
     <div>
       <div class="ppt-slide-kicker"></div>
       <h2 class="ppt-slide-title"></h2>
@@ -316,14 +317,14 @@ export async function viewPptx(pane, ctx) {
         <button class="ppt-pager-btn" type="button" data-ppt-nav="next" aria-label="下一页" title="下一页">›</button>
       </div>
     </div>
-  `;
+  `);
 
   const notesBar = document.createElement('div');
   notesBar.className = 'ppt-notes-bar nf-glass';
-  notesBar.innerHTML = `
+  setHtmlTree(notesBar, `
     <span class="ppt-notes-label">演讲备注</span>
     <textarea class="ppt-notes-input" rows="2" placeholder="点击输入当前页演讲备注…" ${canEdit ? '' : 'readonly'}></textarea>
-  `;
+  `);
 
   stageCol.append(slideFrame, notesBar);
   workspace.append(thumbsDrawer, stageCol);
@@ -369,14 +370,14 @@ export async function viewPptx(pane, ctx) {
     if (!bodyHtml) {
       bodyHtml = '<p class="ppt-empty-hint">（当前页无正文文本）</p>';
     }
-    bodyEl.innerHTML = bodyHtml;
+    setHtmlTree(bodyEl, bodyHtml);
 
-    thumbList.innerHTML = '';
+    setHtmlTree(thumbList, '');
     slides.forEach((slide, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ppt-thumb-item' + (idx === currentIdx ? ' is-active' : '');
-      btn.innerHTML = `
+      setHtmlTree(btn, `
         <div class="ppt-thumb-mini">
           <div class="ppt-thumb-mini-title">${escapeHtml(slide.title)}</div>
           <div class="ppt-thumb-mini-lines">
@@ -385,7 +386,7 @@ export async function viewPptx(pane, ctx) {
           </div>
         </div>
         <div class="ppt-thumb-label"><span>第 ${idx + 1} 页</span></div>
-      `;
+      `);
       btn.addEventListener('click', () => {
         currentIdx = idx;
         renderSlide();
