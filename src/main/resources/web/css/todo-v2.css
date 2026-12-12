@@ -351,6 +351,7 @@
   min-height: 0;
   min-width: 0;
   overflow-x: clip;
+  overflow-y: auto;
 }
 
 #reminder-panel .v2-auto-shell {
@@ -359,6 +360,7 @@
   min-height: 0;
   min-width: 0;
   overflow-x: clip;
+  overflow-y: auto;
 }
 
 #reminder-panel .v2-auto-scroll {
@@ -369,6 +371,7 @@
   scroll-padding-bottom: var(--cc-bottom-clearance);
   min-width: 0;
   overflow-x: clip;
+  overflow-y: auto;
 }
 
 body:not(.mobile-layer) #reminder-panel .v2-auto-shell {

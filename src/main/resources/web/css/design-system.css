@@ -1085,9 +1085,6 @@ html[data-theme="dark"] {
 .ds-bgwait-group-card__title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--ds-text-muted);
   font-size: var(--ds-fs-hint);
 }

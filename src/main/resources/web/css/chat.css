@@ -1995,12 +1995,13 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   font-weight: 600;
   line-height: 1;
 }
+/* 浮层不截断（铁律 9）：省略号退役；`@bot` 胶囊是行内单行实体（max-width:100%
+   已把它钳在气泡宽内，折行会破坏胶囊形态）⇒ 硬边收，全名由胶囊点击/DOM 文本给。 */
 .bot-mention-name {
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   min-width: 0;
 }
 /* `#` 待办引用 chip（待办结构化批 2026-11-05）：与 @ 提及同一蓝色系（同

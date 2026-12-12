@@ -104,8 +104,6 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 0;
-  min-height: 0;
   padding: 0;
   z-index: 20;
   pointer-events: none;
@@ -116,16 +114,16 @@
   top: var(--cc-corner-inset, 12px);
   left: 50%;
   transform: translateX(-50%);
-  height: var(--cc-corner-size, 40px);
+  /* 浮层不截断（铁律 9）：胶囊高度是下限，长标题折行、胶囊增高；
+     不再「定高 + 单行省略号」（同 .bot-profile-modal 标题口径）。 */
+  min-height: var(--cc-corner-size, 40px);
   padding: 0 var(--ds-space-4, 16px);
   border-radius: var(--ds-radius-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   max-width: calc(100% - 128px);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   font-size: var(--ds-fs-body);
   font-weight: 600;
   color: var(--color-text);

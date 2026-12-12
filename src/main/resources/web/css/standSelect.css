@@ -62,11 +62,13 @@
   white-space: nowrap;
 }
 
+/* 浮层不截断（铁律 9）：省略号退役；本件是触发器上的单行值（触发盒定高，折行会
+   撑高控件）⇒ 保留 nowrap + overflow:hidden 硬边收，全量值由弹出菜单的行项承担
+   （.stand-select-item-name 已改折行）。 */
 .stand-select-val {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .stand-select-wrap.is-full .stand-select-val {

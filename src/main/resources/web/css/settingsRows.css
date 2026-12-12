@@ -568,9 +568,6 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 }
 .set-row-label-with-info .set-row-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .set-row .set-row-ctrl > .settings-safety-default-picker {
   width: auto;
@@ -734,7 +731,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   top: 0;
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
-  height: 1px;
+  min-height: 1px;
   background: var(--ds-border-hairline);
 }
 #settings-content .about-update-status.is-available { color: var(--accent); font-weight: 500; }
@@ -753,7 +750,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   box-sizing: border-box;
   max-width: 100%;
   min-width: 0;
-  overflow: hidden;
+  /* 浮层不截断（铁律 9）：面板本身不再裁内容，子件的进度条自带 overflow: hidden。 */
+  overflow: visible;
 }
 #settings-content .update-progress-head {
   display: flex;
@@ -809,7 +807,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 #settings-content .update-step-item.is-done { color: var(--status-ok, var(--ds-text)); }
 #settings-content .update-step-item.is-failed { color: var(--status-err); font-weight: 600; }
 #settings-content .update-step-mark { flex-shrink: 0; width: 14px; text-align: center; }
-#settings-content .update-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 浮层不截断（铁律 9）：步骤名不再省略号截断，长名折行、行高自增。 */
+#settings-content .update-step-name { min-width: 0; overflow-wrap: anywhere; }
 #settings-content .update-error-box {
   margin-top: var(--ds-space-2);
   padding: var(--ds-space-2);
@@ -929,9 +928,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   font-weight: 600;
   color: var(--ds-text);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .profile-hero-pill {
   display: inline-flex;
@@ -945,13 +942,13 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   line-height: 1.4;
   white-space: nowrap;
 }
+/* 浮层不截断（铁律 9）：副标题与 .profile-hero-name 同配方——折行 + 任意处断词，
+   不再单行省略号（长机构名/长签名全量可读）。 */
 .profile-hero-sub {
   font-size: var(--ds-fs-hint);
   color: var(--ds-text-muted);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .profile-hero-actions {
   display: flex;
@@ -1008,7 +1005,9 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 .profile-set-card {
   border: 1px solid var(--ds-border-hairline);
   padding: 0;
-  overflow: hidden;
+  /* 浮层不截断（铁律 9）：卡片本身不再静默裁内容 —— 纵向给可滚轴，横向维持圆角硬裁。 */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .profile-row {
   position: relative;
@@ -1030,7 +1029,9 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   top: 0;
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
-  height: 1px;
+  /* 1px 发丝分隔线：用 min-height（不是定高上限）——与本文件 #about-update-block
+     同配方，分隔线本身无内容可裁。 */
+  min-height: 1px;
   background: var(--ds-border-hairline);
 }
 .profile-row--stack {
@@ -1084,9 +1085,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   font-size: var(--ds-fs-hint);
   color: var(--ds-text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 浮层不截断（铁律 9）：等宽值（会话 id / 指纹）折行全量可读，不再省略号截断。 */
+  overflow-wrap: anywhere;
 }
 .profile-set-card > .set-nav {
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
@@ -1147,9 +1147,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 .profile-card-ap-shell .set-row.profile-card-row .set-row-label {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 浮层不截断（铁律 9）：行标签折行，长名不再单行省略号。 */
+  overflow-wrap: anywhere;
 }
 
 .profile-card-ap-shell .set-row.profile-card-row .set-row-ctrl {
@@ -1215,7 +1214,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   top: 0;
   left: calc(var(--set-row-pad-x) + var(--set-icon-box) + var(--set-row-gap));
   right: var(--set-row-pad-x);
-  height: 1px;
+  min-height: 1px;
   background: var(--ds-border-hairline);
 }
 
@@ -1240,7 +1239,8 @@ body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop {
 body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop .pf-modal-frame {
   width: min(560px, 92vw);
   height: auto;
-  max-height: 88vh;
+  /* 浮层不截断（铁律 9）：高度上限只留一处（.pf-modal 自带滚动轴），
+     外壳不再压一道无轴上限（同 .bot-profile-modal-frame 口径）。 */
 }
 
 body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop .pf-modal {
@@ -1248,6 +1248,7 @@ body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop .pf-modal {
   max-width: 100%;
   height: auto;
   max-height: 88vh;
+  overflow-y: auto;
   border-radius: var(--ds-radius-card-lg);
 }
 
@@ -1274,9 +1275,9 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   font-size: var(--ds-fs-title, 15px);
   font-weight: 600;
   color: var(--ds-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 浮层不截断（铁律 9）：标题折行、标题带随内容增高，不再单行省略号。 */
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .profile-subpage-back-btn {
@@ -1325,7 +1326,9 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   top: 0;
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
-  height: 1px;
+  /* 1px 发丝分隔线：写 min-height 而不是 height —— 浮层的「高度上限」判据不该
+     被一根线误伤（同 #settings-content .set-nav::before 口径）。 */
+  min-height: 1px;
   background: var(--ds-border-hairline);
 }
 
@@ -1355,9 +1358,9 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
 }
 
 .profile-member-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 浮层不截断（铁律 9）：成员名折行，长名不再单行省略号。 */
+  overflow-wrap: anywhere;
+  min-width: 0;
   font-size: var(--ds-fs-body);
   color: var(--ds-text);
 }

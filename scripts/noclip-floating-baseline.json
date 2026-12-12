@@ -103,26 +103,6 @@
       "owner": "rules-panel-v4-accept"
     },
     {
-      "key": "src/main/resources/web/css/settingsRows.css::cap-without-scroll::#settings-modal:has(.mr-root) .settings-modal-header::after",
-      "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 8,
-      "rule": "cap-without-scroll",
-      "selector": "#settings-modal:has(.mr-root) .settings-modal-header::after",
-      "severity": "exempt",
-      "reason": "作者 2026-11-26 20:10 裁定登记：空伪元素渐变带（content:\"\"、height 10px、绝对定位），无文本无容器可滚；与既有的 .set-card > * + *::before 空装饰伪元素同类",
-      "owner": "rules-panel-v4-accept"
-    },
-    {
-      "key": "src/main/resources/web/css/ask.css::cap-without-scroll::body.mobile-layer .ask-fab",
-      "file": "src/main/resources/web/css/ask.css",
-      "line": 740,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .ask-fab",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/ask.css::float-overflow-hidden::.note-dock .note-body",
       "file": "src/main/resources/web/css/ask.css",
       "line": 394,
@@ -278,16 +258,6 @@
       "line": 5131,
       "rule": "cap-without-scroll",
       "selector": ".nf-video-cover",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/chat.css::cap-without-scroll::.ob-flow-skip-wrap",
-      "file": "src/main/resources/web/css/chat.css",
-      "line": 2774,
-      "rule": "cap-without-scroll",
-      "selector": ".ob-flow-skip-wrap",
       "severity": "P3",
       "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
@@ -1023,16 +993,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/diffView.css::text-truncation::.nf-ar-file",
-      "file": "src/main/resources/web/css/diffView.css",
-      "line": 609,
-      "rule": "text-truncation",
-      "selector": ".nf-ar-file",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/diffView.css::text-truncation::.nf-fc-path",
       "file": "src/main/resources/web/css/diffView.css",
       "line": 47,
@@ -1140,26 +1100,6 @@
       "selector": ".executor-card-path",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::cap-without-scroll::.fm-archive-badge",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 922,
-      "rule": "cap-without-scroll",
-      "selector": ".fm-archive-badge",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/flowMap.css::cap-without-scroll::.fm-fab",
-      "file": "src/main/resources/web/css/flowMap.css",
-      "line": 891,
-      "rule": "cap-without-scroll",
-      "selector": ".fm-fab",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
@@ -1313,26 +1253,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/friends.css::cap-without-scroll::.activity-badge",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 8,
-      "rule": "cap-without-scroll",
-      "selector": ".activity-badge",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/friends.css::cap-without-scroll::.fm-fwd-note",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 863,
-      "rule": "cap-without-scroll",
-      "selector": ".fm-fwd-note",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/friends.css::cap-without-scroll::.fm-msg-check",
       "file": "src/main/resources/web/css/friends.css",
       "line": 1991,
@@ -1363,16 +1283,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/friends.css::clip-no-scroll::.fm-fwd-modal",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 847,
-      "rule": "clip-no-scroll",
-      "selector": ".fm-fwd-modal",
-      "severity": "exempt",
-      "reason": "exempt: 壳层裁切 + 内部滚动体（friends.css:860 .fm-fwd-list）",
-      "owner": "—"
-    },
-    {
       "key": "src/main/resources/web/css/friends.css::clip-no-scroll::.fm-modal",
       "file": "src/main/resources/web/css/friends.css",
       "line": 640,
@@ -1380,16 +1290,6 @@
       "selector": ".fm-modal",
       "severity": "exempt",
       "reason": "exempt: 壳层裁切 + 内部滚动体（friends.css:268 .fm-modal-body）",
-      "owner": "—"
-    },
-    {
-      "key": "src/main/resources/web/css/friends.css::float-overflow-hidden::.fm-fwd-modal",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 847,
-      "rule": "float-overflow-hidden",
-      "selector": ".fm-fwd-modal",
-      "severity": "exempt",
-      "reason": "exempt: 壳层裁切 + 内部滚动体（friends.css:860 .fm-fwd-list）",
       "owner": "—"
     },
     {
@@ -1418,36 +1318,6 @@
       "line": 629,
       "rule": "text-truncation",
       "selector": ".fm-conv-summary",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-fwd-row-name",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 959,
-      "rule": "text-truncation",
-      "selector": ".fm-fwd-row-name",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-fwd-row-sub",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 966,
-      "rule": "text-truncation",
-      "selector": ".fm-fwd-row-sub",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-fwd-target-name",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 986,
-      "rule": "text-truncation",
-      "selector": ".fm-fwd-target-name",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
@@ -1498,16 +1368,6 @@
       "line": 2562,
       "rule": "text-truncation",
       "selector": ".fm-msg-sender",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/friends.css::text-truncation::.fm-req-row .fm-row-name, .fm-req-row .fm-row-sub, .fm-result-card .fm-row-name, .fm-result-card .fm-row-sub, .fm-friend-row .fm-row-name, .fm-friend-row .fm-row-sub",
-      "file": "src/main/resources/web/css/friends.css",
-      "line": 137,
-      "rule": "text-truncation",
-      "selector": ".fm-req-row .fm-row-name, .fm-req-row .fm-row-sub, .fm-result-card .fm-row-name, .fm-result-card .fm-row-sub, .fm-friend-row .fm-row-name, .fm-friend-row .fm-row-sub",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
@@ -1883,76 +1743,6 @@
       "owner": "—"
     },
     {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::cap-without-scroll::body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-card-ico",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 136,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-card-ico",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::cap-without-scroll::body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-cluster, body.mobile-layer .mobile-page[data-page=\"todo-apple-list\"] .ta-cluster, body.mobile-layer .mobile-page[data-page=\"todo-apple-item\"] .ta-cluster",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 312,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-cluster, body.mobile-layer .mobile-page[data-page=\"todo-apple-list\"] .ta-cluster, body.mobile-layer .mobile-page[data-page=\"todo-apple-item\"] .ta-cluster",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::cap-without-scroll::body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-row::after",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 231,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-row::after",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::cap-without-scroll::body.mobile-layer .mobile-page[data-page=\"todo-apple-list\"] .ta-item.is-done .ta-check-circle::after",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 537,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .mobile-page[data-page=\"todo-apple-list\"] .ta-item.is-done .ta-check-circle::after",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::float-overflow-hidden::body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-listcard",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 200,
-      "rule": "float-overflow-hidden",
-      "selector": "body.mobile-layer .mobile-page[data-page=\"tasks\"] .ta-listcard",
-      "severity": "exempt",
-      "reason": "exempt: 圆角裁切（列表卡，非滚动体；行长高、不裁内容）",
-      "owner": "—"
-    },
-    {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::text-truncation::body.mobile-layer .mobile-page:is([data-page=\"todo-apple-item\"], [data-page=\"todo-quick-decision\"]) .ta-tool-label",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 786,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer .mobile-page:is([data-page=\"todo-apple-item\"], [data-page=\"todo-quick-decision\"]) .ta-tool-label",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobile-todo-apple.css::float-overflow-hidden::body.mobile-layer .mobile-page[data-page=\"todo-quick-decision\"] .ta-qd-card",
-      "file": "src/main/resources/web/css/mobile-todo-apple.css",
-      "line": 923,
-      "rule": "float-overflow-hidden",
-      "selector": "body.mobile-layer .mobile-page[data-page=\"todo-quick-decision\"] .ta-qd-card",
-      "severity": "exempt",
-      "reason": "exempt: 壳层裁切 + 内部滚动体（本文件 :949 .ta-qd-scroll 是卡片直接子级、overflow-y:auto + -webkit-overflow-scrolling:touch + overscroll-behavior:contain，长题/长选项在里面自滚；卡片本体只有 min-height:0 无 height/max-height 上限，且无 position，裁切只服 --ds-radius-2xl 圆角。作者裁定 1（2026-11-19）按既有豁免族具名登记）",
-      "owner": "—"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .dock-badge",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 746,
@@ -2048,16 +1838,6 @@
       "line": 2130,
       "rule": "cap-without-scroll",
       "selector": "body.mobile-layer .mf-swipe-ring",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/mobileLayer.css::cap-without-scroll::body.mobile-layer .mh-chrome-badge",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 557,
-      "rule": "cap-without-scroll",
-      "selector": "body.mobile-layer .mh-chrome-badge",
       "severity": "P3",
       "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
@@ -2503,16 +2283,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer.mobile-layer :is( .fm-conv-summary, .todo-entry-summary, .entry-name, .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val, .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name, .settings-identity-username, .tp-stats )",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5109,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer.mobile-layer :is( .fm-conv-summary, .todo-entry-summary, .entry-name, .dock-key .dock-label, .mf-me-name, .mf-me-sub, .mf-me-field-value, .mf-hub-row-val, .tfl-row-badge, .tfl-row-notes, .ud-card-label, .ud-card-value, .fm-row-name, .settings-identity-username, .tp-stats )",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/modal.css::cap-without-scroll::.model-panel",
       "file": "src/main/resources/web/css/modal.css",
       "line": 1183,
@@ -2773,26 +2543,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/projectPanel.css::cap-without-scroll::.proj-create-fab",
-      "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 353,
-      "rule": "cap-without-scroll",
-      "selector": ".proj-create-fab",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/projectPanel.css::cap-without-scroll::.proj-flowmap-fab",
-      "file": "src/main/resources/web/css/projectPanel.css",
-      "line": 391,
-      "rule": "cap-without-scroll",
-      "selector": ".proj-flowmap-fab",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/projectPanel.css::clip-no-scroll::.project-live-status",
       "file": "src/main/resources/web/css/projectPanel.css",
       "line": 332,
@@ -2910,16 +2660,6 @@
       "selector": ".project-field-value",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/reminder.css::cap-without-scroll::.reminder-badge",
-      "file": "src/main/resources/web/css/reminder.css",
-      "line": 36,
-      "rule": "cap-without-scroll",
-      "selector": ".reminder-badge",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
@@ -3080,26 +2820,6 @@
       "selector": ".set-nav + .set-nav::before, .set-nav + .set-row::before, .set-row + .set-nav::before, .set-row + .set-row::before",
       "severity": "P3",
       "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.pd-device-meta",
-      "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 430,
-      "rule": "text-truncation",
-      "selector": ".pd-device-meta",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/settingsRows.css::text-truncation::.pd-device-name-text",
-      "file": "src/main/resources/web/css/settingsRows.css",
-      "line": 416,
-      "rule": "text-truncation",
-      "selector": ".pd-device-name-text",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
@@ -3313,16 +3033,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-comp",
-      "file": "src/main/resources/web/css/sidebar.css",
-      "line": 2505,
-      "rule": "text-truncation",
-      "selector": ".plugins-comp",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/sidebar.css::text-truncation::.plugins-item-detail .plugins-card-desc",
       "file": "src/main/resources/web/css/sidebar.css",
       "line": 2384,
@@ -3518,26 +3228,6 @@
       "line": 3084,
       "rule": "cap-without-scroll",
       "selector": ".cvv-scrub-track, .cvv-vol-track",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::cap-without-scroll::.deck-card .deck-card-pop",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 4461,
-      "rule": "cap-without-scroll",
-      "selector": ".deck-card .deck-card-pop",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/split.css::cap-without-scroll::.deck-card .deck-card-x",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 1848,
-      "rule": "cap-without-scroll",
-      "selector": ".deck-card .deck-card-x",
       "severity": "P3",
       "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
@@ -3813,16 +3503,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/split.css::text-truncation::.explorer-title",
-      "file": "src/main/resources/web/css/split.css",
-      "line": 17,
-      "rule": "text-truncation",
-      "selector": ".explorer-title",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/taskList.css::clip-no-scroll::#task-list",
       "file": "src/main/resources/web/css/taskList.css",
       "line": 1,
@@ -3943,76 +3623,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/todo-face.css::cap-without-scroll::.tfl-chip-swipe-ic",
-      "file": "src/main/resources/web/css/todo-face.css",
-      "line": 540,
-      "rule": "cap-without-scroll",
-      "selector": ".tfl-chip-swipe-ic",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/todo-face.css::cap-without-scroll::.tfl-edit-detail",
-      "file": "src/main/resources/web/css/todo-face.css",
-      "line": 971,
-      "rule": "cap-without-scroll",
-      "selector": ".tfl-edit-detail",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/todo-face.css::cap-without-scroll::.tfl-mount.is-open .tfl-capsule",
-      "file": "src/main/resources/web/css/todo-face.css",
-      "line": 170,
-      "rule": "cap-without-scroll",
-      "selector": ".tfl-mount.is-open .tfl-capsule",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/todo-face.css::float-overflow-hidden::.tfl-card",
-      "file": "src/main/resources/web/css/todo-face.css",
-      "line": 275,
-      "rule": "float-overflow-hidden",
-      "selector": ".tfl-card",
-      "severity": "P1",
-      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/todo-face.css::float-overflow-hidden::.tfl-edit-wrap > .tfl-edit-panel",
-      "file": "src/main/resources/web/css/todo-face.css",
-      "line": 924,
-      "rule": "float-overflow-hidden",
-      "selector": ".tfl-edit-wrap > .tfl-edit-panel",
-      "severity": "P1",
-      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/todo-face.css::text-truncation::.tfl-row-badge",
-      "file": "src/main/resources/web/css/todo-face.css",
-      "line": 839,
-      "rule": "text-truncation",
-      "selector": ".tfl-row-badge",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/todo-page.css::float-overflow-hidden::#todo-page",
-      "file": "src/main/resources/web/css/todo-page.css",
-      "line": 13,
-      "rule": "float-overflow-hidden",
-      "selector": "#todo-page",
-      "severity": "P1",
-      "reason": "浮动定位（fixed/absolute/sticky）+ overflow hidden/clip：浮层自身或被祖先裁切（铁律 9·①）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/usage.css::cap-without-scroll::#usage-dashboard::before",
       "file": "src/main/resources/web/css/usage.css",
       "line": 34,
@@ -4070,16 +3680,6 @@
       "selector": ".ud-table td",
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
-      "key": "src/main/resources/web/css/voiceMode.css::cap-without-scroll::.vmo-exit",
-      "file": "src/main/resources/web/css/voiceMode.css",
-      "line": 154,
-      "rule": "cap-without-scroll",
-      "selector": ".vmo-exit",
-      "severity": "P3",
-      "reason": "有高度上限却无可滚轴：内容可能溢出容器或被祖先裁切，逐处判定",
       "owner": "noclip-unified-fix (作者排期)"
     },
     {

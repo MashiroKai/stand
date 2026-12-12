@@ -471,10 +471,6 @@
 .ud-keylabel { display: inline-flex; align-items: center; gap: var(--ds-space-1); min-width: 0; }
 .ud-keyname {
   display: inline-block;
-  max-width: 18ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   vertical-align: middle;
 }
 .ud-cat-toggle {

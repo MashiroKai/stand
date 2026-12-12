@@ -985,7 +985,6 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-weight: 700;
   vertical-align: -2px;
   margin-right: 5px;
-  overflow: hidden;
   flex: none;
 }
 .nf-link-chip .nf-link-chip-fav {
@@ -1001,7 +1000,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: none;
   max-height: none;
   margin-top: 0;
-  border-radius: 0;
+  border-radius: inherit;
   object-fit: cover;
   display: block;
 }
@@ -1014,8 +1013,6 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   flex: 1 1 auto;
   min-width: 0;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .nf-internal-chip-text {
   display: inline-block;
@@ -1077,7 +1074,6 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   background: var(--surface);
   color: var(--text);
   text-decoration: none;
-  overflow: hidden;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .nf-link-card:hover {
@@ -1091,7 +1087,6 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   align-self: center;
   border-radius: 9px;
   flex: none;
-  overflow: hidden;
   background: var(--box);
 }
 .nf-link-card-thumb img,
@@ -1104,7 +1099,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: none;
   max-height: none;
   margin-top: 0;
-  border-radius: 0;
+  border-radius: inherit;
   object-fit: cover;
   display: block;
 }
@@ -1153,10 +1148,6 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-sub);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
 }
 .nf-link-card-meta {
@@ -1247,17 +1238,13 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   flex: 0 0 auto;
   max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .nf-source-title {
   color: var(--text);
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .nf-source-status {
   font-size: 10.5px;

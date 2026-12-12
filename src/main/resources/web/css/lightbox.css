@@ -395,7 +395,7 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   right: 16px;
   z-index: 3;
   width: 30px;
-  height: 30px;
+  min-height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;

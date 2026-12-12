@@ -145,9 +145,11 @@
   object-fit: contain;
 }
 
+/* 浮层不截断（铁律 9）：省略号退役；本行是 26px 定高的主按钮标签（盒高由
+   .project-open-primary 钉死、128px 宽上限），折行会撑破按钮 ⇒ 保留 nowrap +
+   overflow:hidden 的硬边收，全名走 title/DOM 文本通道。 */
 .project-open-primary-label {
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

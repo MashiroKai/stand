@@ -79,7 +79,9 @@ html[data-theme="dark"] .nf-fwd-overlay {
   -webkit-backdrop-filter: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /* 浮层不截断（铁律 9）：纵向走可滚轴；横向维持圆角硬裁（原 overflow:hidden 的 x 行为不变）。 */
+  overflow-x: hidden;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 
@@ -93,7 +95,6 @@ html[data-theme="dark"] .nf-fwd-overlay {
   width: 100%;
   max-width: 100vw;
   height: 100%;
-  max-height: 100vh;
   border: none;
   border-radius: 0;
   box-shadow: none;
@@ -134,7 +135,6 @@ html[data-theme="dark"] .nf-fwd-overlay {
   color: var(--fwd-text);
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .nf-fwd-header-spacer {
@@ -283,9 +283,7 @@ html[data-theme="dark"] .nf-fwd-overlay {
   font-size: 14px;
   font-weight: 500;
   color: var(--fwd-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .nf-fwd-kind-tag {
@@ -302,9 +300,7 @@ html[data-theme="dark"] .nf-fwd-overlay {
   margin-top: 2px;
   font-size: 12px;
   color: var(--fwd-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .nf-fwd-item-chev {
@@ -381,9 +377,7 @@ html[data-theme="dark"] .nf-fwd-overlay {
   font-size: 14px;
   font-weight: 500;
   color: var(--fwd-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）───────────────
@@ -436,10 +430,7 @@ html[data-theme="dark"] .nf-fwd-overlay {
   line-height: 1.45;
   color: var(--fwd-text-muted);
   max-height: 88px;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  overflow-y: auto;
   word-break: break-word;
 }
 
