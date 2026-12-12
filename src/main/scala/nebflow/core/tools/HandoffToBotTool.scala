@@ -25,8 +25,10 @@ object HandoffToBotTool extends Tool:
 
   override def description: String =
     "Hand off an implementation, code/file-modification, deployment, or Bot-owned task to a resident Bot session. " +
-      "In Temp sessions, do NOT call this for non-modification tasks (solution discussions, read-only code/doc inventory, " +
-      "architecture analysis, status research, Q&A) even if #<project> is mentioned — handle those directly. " +
+      "In Temp sessions, hand off ONLY when the user explicitly asks for it (the user requests a handoff/transfer, or " +
+      "names a Bot with @<Bot> to take over) — never on your own initiative: discussions, read-only inventory, " +
+      "architecture analysis, status research, Q&A, and even code/file modifications stay in the current session " +
+      "unless the user asked; #<project> alone is never a handoff trigger. " +
       "Supports targetBotId or targetBotName; in Canvas Ask sessions, automatically resolves a single project-bound Bot " +
       "when omitted, or returns candidate Bots for user selection when 0 or multiple Bots match. " +
       "`delivered` 仅表示送达；接收方有回执义务；超时未回执可用 `Mail(address=botSessionId)` 催办。"

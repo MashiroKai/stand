@@ -917,6 +917,27 @@ class AllowedToolSetSpec extends FunSuite:
       rendered.contains("Default Self-Handling"),
       "temp session prompt must default non-modification tasks to self-handling"
     )
+    // 交接口径收紧（作者 2026-12-12 19:46 令）：只有用户明确要求才交接，禁止自行主动交接。
+    assert(
+      rendered.contains("Explicit-Request-Only Handoff (Hard Rule)"),
+      "temp session prompt must carry the explicit-request-only handoff hard rule"
+    )
+    assert(
+      rendered.contains("ONLY when the user explicitly asks for it in this conversation"),
+      "temp session prompt must scope handoff to an explicit user request"
+    )
+    assert(
+      rendered.contains("NEVER initiate a handoff on your own initiative"),
+      "temp session prompt must forbid self-initiated handoff"
+    )
+    assert(
+      rendered.contains("Requiring a modification is **not by itself** a handoff trigger"),
+      "temp session prompt must not treat a modification task as an auto handoff reason"
+    )
+    assert(
+      !rendered.contains("2. The task requires"),
+      "the modification-based auto-handoff clause must be gone from the temp prompt"
+    )
     assert(
       rendered.contains("non-modification / read-only task"),
       "temp session prompt must explicitly cover non-modification / read-only tasks"
