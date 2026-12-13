@@ -5,7 +5,7 @@
 import { t } from './i18n.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { createMessageSelect } from './messageSelect.js';
-import { attachMessageLongPress } from './messageLongPress.js';
+import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
@@ -80,7 +80,7 @@ import { makeReference } from './reference.js';
 // 成组」的**唯一**装配点（主会话附件条与三面 composer 同一实现；本模块只给数据与回调）。
 import { composerStrip, removeQuoteAttachment, quoteAttsFromMessage } from './input/quoteAttachmentGroup.js';
 import { appendRefToActiveView } from './input.js';
-import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
+import { showPopupMenu, showAnchoredMenu, isPopupMenuOpen } from './contextMenu.js';
 // 会话页头同构批（件二+件三，作者令 2026-11-02）：好友/群/设备会话页的**悬浮身份头**
 // 组件唯一属主 = `mobile/sessionHead.js`（与主对话 `chatChrome.js` 消费同一工厂、
 // 同一 CSS 块 —— 差异只来自数据；身份头常显，本模块不接任何滚动显示/隐藏腿，
@@ -5375,14 +5375,24 @@ export function bubbleEl(m, conv) {
   // msgmenu 一期（作者 2026-09-18 四答）：菜单壳扩为 4 项 —— 复制 / 转发给智能助手
   // （**既有项保留、行为一字不变**）/ 引用 / 多选转发。
   // 🔴 零删除、零撤回项（含文案键）：本批硬禁，禁在此回填。
+  // 🔴 菜单不加「删除」（task#4749 阶段 2 作者令 2026-12-14 拍板④）。
+  // icon 字段（task#4749 阶段 2，加性）：手机锚定浮层网格的图标位；桌面玻璃面板
+  // 路径忽略之（DOM 逐字节不变）。
   const openBubbleMenu = (x, y) => {
-    showPopupMenu(x, y, [
-      { label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
-      { label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
-      { label: t('messages.forwardToAgent'), onClick: () => forwardBubble(wrap, conv) },
-      { label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
-      { label: t('messages.multiSelect'), onClick: () => enterSelection() },
-    ]);
+    const items = [
+      { icon: 'copy', label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
+      { icon: 'forward', label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
+      { icon: 'bot', label: t('messages.forwardToAgent'), onClick: () => forwardBubble(wrap, conv) },
+      { icon: 'quote', label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
+      { icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterSelection() },
+    ];
+    // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
+    // 锚 = 气泡本体（.bubble，三角尾指向长按的那只气泡）；桌面右键玻璃面板逐字不变。
+    if (isMobileInteractionLayer()) {
+      showAnchoredMenu(wrap.querySelector('.bubble') || wrap, x, y, items);
+      return true;
+    }
+    showPopupMenu(x, y, items);
   };
   // 消息菜单：**同一份**入口给桌面右键与手机长按（裁定 2）。双平台两条触发腿、
   // 让路规则（选区优先 / 交互子树 / 位移阈值 / 系统菜单抑制）全部收在

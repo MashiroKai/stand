@@ -84,7 +84,8 @@ import { attachQuoteMenu, nextChatMsgId, createMsgQuoteButton, quoteMenuItemForR
 // 支持在所在设备的文件浏览器打开」）：菜单壳 = 全站通用 showPopupMenu（手机层
 // 自动变全屏动作表）；「在文件管理器打开」的 REST 单点 = revealPath.js（canvas
 // 页签同一份，含远端 device 腿）。两模块都不回 import 本文件（零环）。
-import { showPopupMenu } from './contextMenu.js';
+import { showPopupMenu, showAnchoredMenu } from './contextMenu.js';
+import { isMobileInteractionLayer } from './messageLongPress.js';
 import { revealCapability, revealNow, revealProbe, revealRefusalText, REVEAL_LABEL_KEY } from './revealPath.js';
 // footer 信息条族（手机端长按退役批 2026-10-31 作者令）：媒体行 footer 与文本
 // 消息底部信息条同族徽章（时间 + 常用操作），durationBadges 是唯一 builder。
@@ -1257,6 +1258,7 @@ function attachFileCardContextMenu(card, item) {
       const items = [];
       if (copyText) {
         items.push({
+          icon: 'copy',
           label: t('chat.popCopyPath'),
           onClick: () => {
             navigator.clipboard?.writeText(copyText)
@@ -1273,6 +1275,7 @@ function attachFileCardContextMenu(card, item) {
         // 引擎侧——远端卡在对端跑同一套闸）。
         const probe = revealProbe(revealPath, isRemote ? device : undefined);
         items.push({
+          icon: 'external-link',
           label,
           onClick: () => {
             Promise.resolve(probe).then((v) => {
@@ -1284,6 +1287,7 @@ function attachFileCardContextMenu(card, item) {
       }
       if (isRemote) {
         items.push({
+          icon: 'save',
           label: t('chat.popSaveSourceCopy'),
           onClick: async () => {
             try {
@@ -1305,8 +1309,15 @@ function attachFileCardContextMenu(card, item) {
       // ⇒ 回落行级描述符（改前语义，零回归）。
       const itemDesc = /** @type {any} */ (card).__nfItemQuoteDesc || null;
       const quoteItem = rowEl ? quoteMenuItemForRow(rowEl, itemDesc) : null;
-      if (quoteItem) items.push(quoteItem);
-      if (items.length) showPopupMenu(x, y, items);
+      // icon 字段（task#4749 阶段 2，加性）：锚定浮层网格的图标位；桌面玻璃面板路径忽略。
+      if (quoteItem) items.push({ ...quoteItem, icon: 'quote' });
+      if (items.length) {
+        // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
+        // 锚 = 文件卡本体（桌面右键 + Android 原生补发 contextmenu、iOS 计时腿
+        // 同一 openMenu 收口，两条腿都命中本分支）；桌面右键玻璃面板逐字不变。
+        if (isMobileInteractionLayer()) showAnchoredMenu(card, x, y, items);
+        else showPopupMenu(x, y, items);
+      }
     });
   };
 
