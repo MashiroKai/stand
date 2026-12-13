@@ -1299,7 +1299,12 @@ function attachFileCardContextMenu(card, item) {
         });
       }
       const rowEl = card.closest('.row');
-      const quoteItem = rowEl ? quoteMenuItemForRow(rowEl) : null;
+      // 逐件批（作者令 2026-12-12「每个文件都应该有 footer」·「绝不串项」）：卡下
+      // footer 的引用钮与右键菜单「引用」必须指同一件——描述符由装配点挂在卡上
+      // （`__nfItemQuoteDesc`，与叠卡展开卡同一载荷名）；无标注（旧行/非 Pop 调用方）
+      // ⇒ 回落行级描述符（改前语义，零回归）。
+      const itemDesc = /** @type {any} */ (card).__nfItemQuoteDesc || null;
+      const quoteItem = rowEl ? quoteMenuItemForRow(rowEl, itemDesc) : null;
       if (quoteItem) items.push(quoteItem);
       if (items.length) showPopupMenu(x, y, items);
     });
@@ -1921,28 +1926,66 @@ export function buildPopArtifactRow(payload, opts) {
   const group = attachmentArea('pop-group');
   row.appendChild(group);
 
+  // ── 逐件 footer（作者令 2026-12-12 21:48「你一次pop多个文件 每个文件都应该有
+  // footer」+ 手机暗色截图：图片 + preview.html + docs-plan.md 三件里只有末尾那件
+  // 下方挂了 footer）────────────────────────────────────────────────────────
+  // 判据：**交付组内每一件（文件卡 / 独立媒体块 / 合起态叠卡）各有自己的 footer**，
+  // 且按钮作用于**它自己**那一件（DOM 包含关系 = 动作归属关系：footer 挂在
+  // `.pop-item-unit`（卡/媒体块 + footer 的竖列单元）内，`data-nf-item-path` 记身份）。
+  // 与 mixed-attachment-footer 批 2026-11-28（「同一条交付行只显示一套时间/操作」）
+  // 的关系 = **作者令修订**，不是回退：那次报障的实证是「N 条**完全相同**的工具栏
+  // （同 ts + 同款键）」——本批两条防线让重复不再发生：
+  //   ① 逐件 footer **不带时间档**（时间只在行信息条出现一次；基座 =
+  //      chatItem.stackCardFooter，与叠卡展开态每卡 footer 同一枚组件）；
+  //   ② 行末信息条退成**时间档一枚**（多件组不再挂整组下载/收藏/引用操作条——它
+  //      紧贴最末一张卡，正是被误读成「最后一件的 footer」的那一条）。
+  // 单件交付组（items.length === 1）**逐字保留**改前形态：行信息条 = 该件的
+  // 时间+下载+收藏+引用（该件的 footer 与行 footer 同作用域，无需第二枚）。
+  // 叠卡（多张图折叠）合起态 = 一个可见块 ⇒ 它的块级键（ZIP + 星标）挂在本块
+  // 下方，作用域 = 叠卡内各件（SFP-REQ-001 的「合起态整组下载」语义按块成立）；
+  // 展开态仍是每卡自己的 footer（组件既有分态，未改）。行级引用（整条消息）由
+  // msgQuote 的 rAF 收敛挂在行信息条上（逐件引用在各自 footer，互不串项）。
+  const multi = items.length > 1;
+  const descOf = (item) => stackItemQuoteDesc(item, items.indexOf(item), items.length);
+  /** 逐件 footer（唯一样式基座 = chatItem.stackCardFooter：下载 / 收藏 / 引用）。 */
+  const perItemFooter = (item, desc) => stackCardFooter({
+    download: createMediaDownloadButton(item),
+    favorite: (item && typeof item.path === 'string' && item.path) ? createPopFavoriteStarButton([item]) : null,
+    quote: desc ? createMsgQuoteButton(desc) : null,
+  });
+
   let stackArea = null;
-  if (media.length === 1) group.appendChild(buildMediaFlat(media[0]));
-  else if (media.length > 1) {
+  let stackFooter = null;
+  if (media.length === 1) {
+    const box = buildMediaFlat(media[0]);
+    if (multi) group.appendChild(buildItemUnit(box, perItemFooter(media[0], descOf(media[0])), media[0]));
+    else group.appendChild(box);
+  } else if (media.length > 1) {
     // 单张引用入口：叠卡每张各有描述符，footer 入口按当前 front 取该张。
     stackArea = buildMediaStack(media, {
       quoteDescFor: (it, i) => stackItemQuoteDesc(it, i, media.length),
     });
     group.appendChild(stackArea);
+    // 合起态块级键（ZIP + 星标）：作用域 = 本叠卡内的媒体件（块 = 本叠卡的可见面）。
+    if (multi) {
+      stackFooter = buildMediaRowFooterBadge(media, 0, media);
+      if (stackFooter) group.appendChild(stackFooter);
+    }
   }
-  // 文件卡**不出自己的 footer**（mixed-attachment-footer 批 2026-11-28 作者报障
-  // 「会有 footer 重复的问题」）：一次 Pop 交付 = **一个**交付组 = 行末**一套**
-  // 时间/操作（下面那枚行 footer）。per-document 的动作不靠第二套 footer 承载——
-  // 卡上的逐件引用图标已回滚（作者令 2026-12-01「pop 的文件旁边多了一个引用的
-  // 图标，这个样式需要回滚」：20b357f6b 的 `quoteRef` ⇒ `.fc-quote-btn` 撤下），
-  // 下载由行 footer 的整组键覆盖（SFP-REQ-001：合起态「下载 = 全行 ZIP」），媒体
-  // 逐件下载键在叠卡**展开态**的每卡 footer（组件 `stackCardFooter`）。
-  // 历史：81a06ef0e（"WIP preserve per-document Pop footer draft"）曾给每份文件
-  // 加一枚含时间+下载+引用的 `.pop-file-footer`，与行 footer 同 ts 同款 ⇒ 混合组
-  // 与 N 文件组各出现 N 条相同工具栏（作者手机截图实证）。
   // ctxMenu（pop-file-card-ctx 批 2026-12-01 作者令）：Pop 交付卡右键 = 复制路径 +
   // 在所在设备的文件浏览器打开（跨机卡经 device 通道让对端定位；本机卡 argv 直执行）。
-  files.forEach(f => group.appendChild(buildFileCard(f, { ctxMenu: true })));
+  // 逐件引用描述符同时挂在卡上（`__nfItemQuoteDesc` = 右键菜单「引用」的对象，
+  // 与卡下 footer 的引用钮同一件，绝不串项）。
+  files.forEach((f) => {
+    const card = buildFileCard(f, { ctxMenu: true });
+    if (!multi) {
+      group.appendChild(card);
+      return;
+    }
+    const desc = descOf(f);
+    /** @type {any} */ (card).__nfItemQuoteDesc = desc;
+    group.appendChild(buildItemUnit(card, perItemFooter(f, desc), f));
+  });
 
   const failed = payload.fileRefs && Number(payload.fileRefs.failed) > 0;
   if (failed) {
@@ -1956,20 +1999,40 @@ export function buildPopArtifactRow(payload, opts) {
     warn.textContent = t('chat.popFailed', { n: Number(payload.fileRefs.failed) }) + (reasons ? ' — ' + reasons : '');
     group.appendChild(warn);
   }
-  // footer 信息条（作者令 2026-11-01 16:19）：与文件/图片消息同族徽章，装配
-  // 单点 buildMediaRowFooterBadge（用户媒体行同一装配器）。**整个交付组只有这一枚**
-  // ——不论 items 是纯媒体、纯文件还是混合（mixed-attachment-footer 批 2026-11-28：
-  // 此处曾收窄成 `media.length ? … : null`，把纯文件行推给每文件 footer ⇒ N 件 N 条
-  // 相同时间工具栏；恢复为整组一枚）。
-  const badge = buildMediaRowFooterBadge(items, ts, items);
-  if (badge) {
+  // 行信息条：单件组 = 该件的全套（装配单点 buildMediaRowFooterBadge，逐字保留改前
+  // 形态）；多件组 = **只留时间档**（动作逐件归各自 footer，见上方逐件批注）。
+  const badge = multi
+    ? stackGroupFooter({ items: [], ts })
+    : buildMediaRowFooterBadge(items, ts, items);
+  if (badge && badge.childElementCount > 0) {
     row.appendChild(badge);
-    if (stackArea) stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
-      const d = /** @type {CustomEvent} */ (e).detail;
-      badge.style.display = d && d.expanded ? 'none' : '';
-    });
+    // 合起态块级键的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级键退场，逐卡 footer 承担）。
+    if (stackArea && stackFooter) {
+      stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
+        const d = /** @type {CustomEvent} */ (e).detail;
+        stackFooter.style.display = d && d.expanded ? 'none' : '';
+      });
+    }
   }
   return row;
+}
+
+/** 逐件单元（Pop 多件交付组）：卡/媒体块 + **它自己的 footer** 的竖列容器。
+ *  DOM 包含关系 = 动作归属关系（作者令 2026-12-12「每个文件都应该有 footer」：
+ *  点哪一件的 footer 就作用于哪一件）。单元只做竖排与身份标注（`data-nf-item-path`），
+ *  卡面/媒体盒几何仍由 `.file-card` / `.pop-media-flat` 既有规则给（零新几何）。
+ *  @param {HTMLElement} card 卡节点或媒体块
+ *  @param {HTMLElement|null} footer 该件的 footer（chatItem.stackCardFooter 产物）
+ *  @param {any} item 该件的 Pop 条目（取身份路径）
+ *  @returns {HTMLElement} `.pop-item-unit` */
+function buildItemUnit(card, footer, item) {
+  const unit = document.createElement('div');
+  unit.className = 'pop-item-unit';
+  const p = item && typeof item.path === 'string' ? item.path : '';
+  if (p) unit.dataset.nfItemPath = p;
+  unit.appendChild(card);
+  if (footer) unit.appendChild(footer);
+  return unit;
 }
 
 /**

@@ -5685,6 +5685,19 @@ body.nf-stack-dragging {
 .pop-expand-view.show { display: flex; }
 .pop-expanded-card { display: flex; flex-direction: column; align-items: flex-start; }
 .pop-item-footer { margin-top: var(--ds-space-1); }
+/* 逐件单元（作者令 2026-12-12「你一次pop多个文件 每个文件都应该有 footer」）：
+   多件 Pop 交付组里「卡/媒体块 + 它自己的 footer」的竖列容器——DOM 包含关系即动作
+   归属关系（点哪一件的 footer 就作用于哪一件，`data-nf-item-path` 记身份）。
+   基线排布 = 列向 + 起缘对齐（与 `.pop-expanded-card` 同一族），单元内零新几何：
+   卡面仍由 `.file-card { width: 300px; max-width: 100% }`、媒体盒仍由 fitLayer 内联
+   宽度给；单元间距由 `.pop-group` 既有 gap 承担（本批零新增间距值）。 */
+.pop-item-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
 .row.pop-artifact > .duration-badge > .msg-copy[hidden],
 .row.pop-artifact > .duration-badge > .pop-download-reason[hidden] { display: none; }
 

@@ -320,7 +320,19 @@ export async function createSession(browser, opts = {}) {
       config: typeof base.config === 'string' ? base.config : JSON.stringify(base.config ?? { llm: { providers: {} }, features: { friends: false } }),
       configured: true, onboarding: 'done',
     });
-    await frame({ type: 'historyPage', sessionId: sid, messages: base.messages ?? [], hasMore: false, offset: 0 });
+    // historyPage 必须**回带该次 getHistory 的 requestId**：main.js 的 historyPage 派发面
+    // 走 chat/historyPagination.matchHistoryResponse（activeRequestId 在位时，无 requestId
+    // 或 requestId 不等 ⇒ 帧整条丢弃）。mock 不回带 = 历史帧静默丢掉、行数恒 0
+    // （「规格全红但看着像产品坏了」的假红源，2026-12-12 逐件 footer 批查明并修正）。
+    await page.waitForFunction(() => (window.__wsSent || []).some((f) => f && f.type === 'getHistory'),
+      null, { timeout: 8000 }).catch(() => {});
+    const histReqId = await page.evaluate(() => {
+      const f = (window.__wsSent || []).filter((x) => x && x.type === 'getHistory').at(-1);
+      return f ? (f.requestId ?? null) : null;
+    });
+    const histFrame = { type: 'historyPage', sessionId: sid, messages: base.messages ?? [], hasMore: false, offset: 0 };
+    if (histReqId) histFrame.requestId = histReqId;
+    await frame(histFrame);
     await settle(page);
     return sid;
   };
