@@ -349,15 +349,17 @@ object KillGate:
             ) *>
             // 校准集（design §13）：人点了「动手」= 判官这次没白多疑；人点「放行」是误报样本
             // （由卡面在 `Decided(false)` 分支落同一文件）。两边都带判官原话，供以后标定阈值。
-            IO(nebflow.shared.killgate.KillDecisionLog.record(
-              "approve",
-              "cardId" -> cardId,
-              "clickedBy" -> clickedBy,
-              "suspectId" -> suspect.suspectId,
-              "kind" -> suspect.kind,
-              "action" -> action.toString,
-              "judgeReason" -> reason
-            )) *>
+            IO(
+              nebflow.shared.killgate.KillDecisionLog.record(
+                "approve",
+                "cardId" -> cardId,
+                "clickedBy" -> clickedBy,
+                "suspectId" -> suspect.suspectId,
+                "kind" -> suspect.kind,
+                "action" -> action.toString,
+                "judgeReason" -> reason
+              )
+            ) *>
             execute(permit, action, suspect.suspectId, port) *>
             // 人点了「动手」= 决策已落地：解本卡暂停的会话（O-12「继续」的同一条出口）。
             KillGatePauses

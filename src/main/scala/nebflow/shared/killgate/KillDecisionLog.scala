@@ -40,13 +40,13 @@ object KillDecisionLog:
   private def escape(v: String): String =
     val b = new StringBuilder
     v.foreach {
-      case '"'          => b.append("\\\"")
-      case '\\'         => b.append("\\\\")
-      case '\n'         => b.append("\\n")
-      case '\r'         => b.append("\\r")
-      case '\t'         => b.append("\\t")
+      case '"' => b.append("\\\"")
+      case '\\' => b.append("\\\\")
+      case '\n' => b.append("\\n")
+      case '\r' => b.append("\\r")
+      case '\t' => b.append("\\t")
       case c if c < ' ' => b.append(f"\\u${c.toInt}%04x")
-      case c            => b.append(c)
+      case c => b.append(c)
     }
     b.toString
 

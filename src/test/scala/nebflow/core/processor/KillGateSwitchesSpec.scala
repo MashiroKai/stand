@@ -35,6 +35,7 @@ class KillGateSwitchesSpec extends FunSuite:
       IO.pure(s"""{"decision":"act","action":"${ladder.head}","reason":"spec-acting-judge"}""")
 
   private val countingPort = new java.util.concurrent.atomic.AtomicInteger(0)
+
   private def port: KillGate.Port = new KillGate.Port:
     def perform(action: Action, suspectId: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Unit] =
       IO(countingPort.incrementAndGet()).void
@@ -80,7 +81,11 @@ class KillGateSwitchesSpec extends FunSuite:
       try
         val outcome =
           KillGate
-            .request(suspectFor("sw-disabled", ladder = List(Action.CancelInflight)), List(Action.CancelInflight), Some(port))
+            .request(
+              suspectFor("sw-disabled", ladder = List(Action.CancelInflight)),
+              List(Action.CancelInflight),
+              Some(port)
+            )
             .unsafeRunSync()
         assertEquals(outcome, KillGate.Outcome.Triggered, "kill gate off must be zero-action")
         assertEquals(countingPort.get(), 0, "a disabled gate must not touch the port")
@@ -96,7 +101,11 @@ class KillGateSwitchesSpec extends FunSuite:
       try
         val outcome =
           KillGate
-            .request(suspectFor("sw-shadow", ladder = List(Action.CancelInflight)), List(Action.CancelInflight), Some(port))
+            .request(
+              suspectFor("sw-shadow", ladder = List(Action.CancelInflight)),
+              List(Action.CancelInflight),
+              Some(port)
+            )
             .unsafeRunSync()
         outcome match
           case KillGate.Outcome.Authorized(action, permit) =>
@@ -125,7 +134,7 @@ class KillGateSwitchesSpec extends FunSuite:
       try
         KillGate.request(suspect, suspect.requestedLadder, Some(port)).unsafeRunSync() match
           case KillGate.Outcome.Acted(a, _) => assertEquals(a, Action.FreezeSession, "clamp off must keep freeze")
-          case other                        => fail(s"expected the gate to perform the unclamped action, got $other")
+          case other => fail(s"expected the gate to perform the unclamped action, got $other")
         assertEquals(countingPort.get(), 1)
       finally KillGate.clearJudge()
     }

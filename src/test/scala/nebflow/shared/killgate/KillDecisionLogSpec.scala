@@ -21,7 +21,7 @@ class KillDecisionLogSpec extends FunSuite:
     finally
       prev match
         case Some(v) => sys.props.update("nebflow.killgate.decisionsFile", v)
-        case None    => sys.props.remove("nebflow.killgate.decisionsFile")
+        case None => sys.props.remove("nebflow.killgate.decisionsFile")
 
   test("a recorded sample is one JSON line with the forensic fields and survives hostile text") {
     withFile { file =>
@@ -67,6 +67,6 @@ class KillDecisionLogSpec extends FunSuite:
     finally
       prev match
         case Some(v) => sys.props.update("nebflow.killgate.decisionsFile", v)
-        case None    => sys.props.remove("nebflow.killgate.decisionsFile")
+        case None => sys.props.remove("nebflow.killgate.decisionsFile")
   }
 end KillDecisionLogSpec

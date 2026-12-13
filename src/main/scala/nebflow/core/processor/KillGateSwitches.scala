@@ -26,9 +26,9 @@ object KillGateSwitches:
       .orElse(sys.env.get(env))
       .map(_.trim.toLowerCase)
       .flatMap {
-        case "1" | "true" | "on" | "yes"  => Some(true)
+        case "1" | "true" | "on" | "yes" => Some(true)
         case "0" | "false" | "off" | "no" => Some(false)
-        case _                            => None
+        case _ => None
       }
 
   /** 总闸：关 ⇒ 门禁只落嫌疑行、零动作（回退到「检测器自己动手」的旧路径）。 */
