@@ -591,12 +591,65 @@
    打开」）：禁用项必须**看得见原因**（任务书「置灰并带原因」）。副行继承条目自身
    颜色（muted 档由上面 .disabled 定），字号走 meta 档、间距走栅格 token ⇒ 零新色值
    零新字面量；只有本菜单用，别族菜单不加 span 即零变化。 */
-.canvas-tab-context-menu button .ctm-reason {
+.canvas-tab-context-menu button .ctm-reason,
+/* filetree-batch A（2026-12-12）：文件树右键菜单同一条原因副行契约。 */
+.explorer-context-menu button .ctm-reason {
   display: block;
   margin-top: var(--ds-space-half);
   font-size: var(--ds-fs-meta);
   font-weight: 400;
   opacity: 0.9;
+}
+
+/* filetree-batch A（2026-12-12）：文件树右键菜单改为富条目 —— 左列动作文案、
+   右列键位提示（与 .fm-context-menu 同一族 .fm-menu-row/.fm-menu-label/
+   .fm-menu-meta，作者令 §4①「复用」）。零新色值：全部走既有点名 token。 */
+.explorer-context-menu .fm-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+  width: 100%;
+  min-width: 0;
+}
+.explorer-context-menu .fm-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer-context-menu .fm-menu-meta {
+  flex: none;
+  font-size: var(--ds-fs-meta, 11px);
+  color: var(--color-text-muted, #8b8e96);
+  font-variant-numeric: tabular-nums;
+}
+/* 禁用项：恒渲染但不可点（远端只读 / 剪贴板为空 / 能力不支持），点击零反馈
+   ⇒ 视觉必须与可用项分开，且 hover 不再提亮。 */
+.explorer-context-menu button:disabled,
+.explorer-context-menu button[aria-disabled="true"] {
+  color: var(--color-text-muted, #8b8e96);
+  cursor: default;
+  opacity: 0.62;
+}
+@media (hover: hover) {
+  .explorer-context-menu button:disabled:hover,
+  .explorer-context-menu button[aria-disabled="true"]:hover {
+    background: none;
+  }
+}
+
+/* 剪切中的树行（作者令 §4②：.is-cut 半透明）。只降不淡：不可点到「消失」，
+   0.55 与 movePath 拖拽中的行同档观感。 */
+.explorer-item.is-cut {
+  opacity: 0.55;
+}
+
+/* 表头写操作钮在远端只读根下置灰（作者令 §4③）：与 ui-pill-btn 的 hover 反馈
+   互斥（:not(:disabled) 已在 ui-kit 里收口），这里只补灰阶与光标。 */
+.explorer-action-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 /* 危险菜单项 — 2026-09-16 按钮批：本节原字面量红退役，改 `--btn-danger-*`
@@ -617,6 +670,18 @@
   .canvas-tab-context-menu button.danger:hover {
     background: var(--btn-danger-tint);
     color: var(--btn-danger-ink);
+  }
+}
+/* 危险项禁用（远端只读根的「删除」）：红框在禁用态会读成「更危险/更醒目」，
+   与「置灰」语义相反 ⇒ 去掉描边、跟随 muted 文字（作者令 §4③ 同一档观感）。 */
+.explorer-context-menu button.danger:disabled {
+  color: var(--color-text-muted, #8b8e96);
+  outline-color: transparent;
+}
+@media (hover: hover) {
+  .explorer-context-menu button.danger:disabled:hover {
+    background: none;
+    color: var(--color-text-muted, #8b8e96);
   }
 }
 

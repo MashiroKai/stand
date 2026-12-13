@@ -60,6 +60,10 @@ private[gateway] object WsFileOpsHandlers:
     "createDir" -> handleCreateDir,
     "deletePath" -> handleDeletePath,
     "movePath" -> handleMovePath,
+    // filetree-batch A（2026-12-12）：重命名 = 原地换 basename；复制 = 逐项
+    // 不覆盖地拷进目标目录。移动沿用既有 movePath。
+    "renamePath" -> handleRenamePath,
+    "copyPaths" -> handleCopyPaths,
     "deletePaths" -> handleDeletePaths,
     "writeFile" -> handleWriteFile,
     "browsePath" -> handleBrowsePath,
@@ -344,14 +348,7 @@ private[gateway] object WsFileOpsHandlers:
     else if rdSessionId.nonEmpty && filePath.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten.filter(_.nonEmpty)
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(rdSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, rdSessionId)
         basePath <-
           if pr.nonEmpty && os.Path(pr, os.pwd).segments.nonEmpty then
             IO.blocking { PathUtil.resolvePath(filePath, os.Path(pr, os.pwd)) }
@@ -1102,14 +1099,7 @@ private[gateway] object WsFileOpsHandlers:
     if cfSessionId.nonEmpty && cfPath.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(cfSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, cfSessionId)
         basePath = PathUtil.resolvePath(cfPath, os.Path(pr))
         canonicalBase = basePath.toIO.getCanonicalPath
         canonicalRoot = os.Path(pr).toIO.getCanonicalPath
@@ -1151,14 +1141,7 @@ private[gateway] object WsFileOpsHandlers:
     if cdSessionId.nonEmpty && cdPath.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(cdSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, cdSessionId)
         basePath = PathUtil.resolvePath(cdPath, os.Path(pr))
         canonicalBase = basePath.toIO.getCanonicalPath
         canonicalRoot = os.Path(pr).toIO.getCanonicalPath
@@ -1192,14 +1175,7 @@ private[gateway] object WsFileOpsHandlers:
     if dpSessionId.nonEmpty && dpPath.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(dpSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, dpSessionId)
         basePath = PathUtil.resolvePath(dpPath, os.Path(pr))
         canonicalBase = basePath.toIO.getCanonicalPath
         canonicalRoot = os.Path(pr).toIO.getCanonicalPath
@@ -1264,14 +1240,7 @@ private[gateway] object WsFileOpsHandlers:
     if mpSessionId.nonEmpty && mpPath.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(mpSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, mpSessionId)
         rootPath = os.Path(pr)
         newPath <- IO
           .blocking(FsOps.movePathSafely(mpPath, mpTargetDir, rootPath))
@@ -1299,6 +1268,120 @@ private[gateway] object WsFileOpsHandlers:
     end if
   end handleMovePath
 
+  /**
+   * Resolve the project root for a file-op frame: explicit `rootPath` override
+   *  (remote/other-root trees) wins; otherwise the session's project root, then
+   *  the projects container. Extracted for the filetree-batch A handlers below
+   *  (movePath/deletePaths keep their inline copy — same expression).
+   */
+  private def resolveOpRoot(
+    ctx: WsDispatchCtx,
+    overrideRoot: Option[String],
+    sessionId: String
+  ): IO[String] =
+    import ctx.*
+    overrideRoot match
+      case Some(root) => IO.pure(root)
+      case None =>
+        for
+          metaOpt <- sessionStore.getSessionMeta(sessionId)
+          folderId = metaOpt.flatMap(_.folderId)
+          prOpt <- sessionStore.resolveProjectRoot(folderId)
+        yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+
+  /**
+   * filetree-batch A: rename one explorer-relative path in place (basename
+   *  change only). Emits the existing `pathMoved` frame with `op:"rename"` so
+   *  tabs/selection/refresh reuse the move leg unchanged.
+   */
+  private def handleRenamePath(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val hc = json.hcursor
+    val rnSessionId = hc.downField("sessionId").as[String].getOrElse("")
+    val rnPath = hc.downField("path").as[String].getOrElse("")
+    val rnName = hc.downField("newName").as[String].getOrElse("")
+    if rnSessionId.nonEmpty && rnPath.nonEmpty && rnName.nonEmpty then
+      val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
+      (for
+        pr <- resolveOpRoot(ctx, overrideRoot, rnSessionId)
+        newPath <- IO
+          .blocking(FsOps.renamePathSafely(rnPath, rnName, os.Path(pr)))
+          .flatMap {
+            case Right(np) => IO.pure(np)
+            case Left(err) => IO.raiseError(new RuntimeException(err))
+          }
+      yield (rnPath, newPath))
+        .flatMap { case (oldPath, newPath) =>
+          NfCacheInvalidator.invalidated(oldPath) *> NfCacheInvalidator.invalidated(newPath) *>
+            wsSend(
+              io.circe.Json.obj(
+                "type" -> "pathMoved".asJson,
+                "op" -> "rename".asJson,
+                "oldPath" -> oldPath.asJson,
+                "newPath" -> newPath.asJson
+              )
+            )
+        }
+        .handleErrorWith { e =>
+          logger.warn(s"renamePath failed: ${e.getMessage}")
+          wsSend(io.circe.Json.obj("type" -> "fileOpError".asJson, "error" -> e.getMessage.asJson))
+        }
+    else IO.unit
+  end handleRenamePath
+
+  /**
+   * filetree-batch A: copy the selected paths into one target directory
+   *  (paste). Collisions are auto-uniquified server-side ("foo copy.txt"), so a
+   *  paste never overwrites; per-item failures are reported individually.
+   */
+  private def handleCopyPaths(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    import ctx.*
+    val json = parsedJson(text)
+    val hc = json.hcursor
+    val cpSessionId = hc.downField("sessionId").as[String].getOrElse("")
+    val cpPaths = hc.downField("paths").as[List[String]].getOrElse(Nil)
+    val cpTargetDir = hc.downField("targetDir").as[String].getOrElse("")
+    if cpSessionId.nonEmpty && cpPaths.nonEmpty then
+      val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
+      (for
+        pr <- resolveOpRoot(ctx, overrideRoot, cpSessionId)
+        result <- IO.blocking(FsOps.copyPathsSafely(cpPaths, cpTargetDir, os.Path(pr)))
+      yield result)
+        .flatMap { case (copied, failed) =>
+          val invalidate =
+            copied.foldLeft(IO.unit) { case (acc, (oldRel, newRel)) =>
+              acc *> NfCacheInvalidator.invalidated(oldRel) *> NfCacheInvalidator.invalidated(newRel)
+            }
+          invalidate *> wsSend(
+            io.circe.Json.obj(
+              "type" -> "pathsCopied".asJson,
+              "copied" -> copied.map { case (o, n) =>
+                io.circe.Json.obj("oldPath" -> o.asJson, "newPath" -> n.asJson)
+              }.asJson,
+              "failed" -> failed.map { case (p, err) =>
+                io.circe.Json.obj("path" -> p.asJson, "error" -> err.asJson)
+              }.asJson
+            )
+          )
+        }
+        .handleErrorWith { e =>
+          logger.warn(s"copyPaths failed: ${e.getMessage}")
+          wsSend(io.circe.Json.obj("type" -> "fileOpError".asJson, "error" -> e.getMessage.asJson))
+        }
+    else IO.unit
+  end handleCopyPaths
+
   private def handleDeletePaths(
     ctx: WsDispatchCtx,
     text: String,
@@ -1316,14 +1399,7 @@ private[gateway] object WsFileOpsHandlers:
     if dpsSessionId.nonEmpty && dpsPaths.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(dpsSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, dpsSessionId)
         (deleted, failed) <- FsOps.deletePathsSafely(dpsPaths, os.Path(pr), dpsSessionId)
       yield (deleted, failed))
         .flatMap { case (deleted, failed) =>
@@ -1364,14 +1440,7 @@ private[gateway] object WsFileOpsHandlers:
     if wrSessionId.nonEmpty && wrFilePath.nonEmpty then
       val overrideRoot = hc.downField("rootPath").as[Option[String]].toOption.flatten
       (for
-        pr <- overrideRoot match
-          case Some(root) => IO.pure(root)
-          case None =>
-            for
-              metaOpt <- sessionStore.getSessionMeta(wrSessionId)
-              folderId = metaOpt.flatMap(_.folderId)
-              prOpt <- sessionStore.resolveProjectRoot(folderId)
-            yield prOpt.getOrElse((PathUtil.dataRoot / "projects").toString)
+        pr <- resolveOpRoot(ctx, overrideRoot, wrSessionId)
         basePath = PathUtil.resolvePath(wrFilePath, os.Path(pr))
         canonicalBase = basePath.toIO.getCanonicalPath
         canonicalRoot = os.Path(pr).toIO.getCanonicalPath
