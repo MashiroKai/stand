@@ -91,7 +91,7 @@ Bot 不写入 `conversation_members`，不占 `GROUP_MEMBER_CAP`（50），不�
 #### Scenario: [GBP-SCN-011] 用户来源不得冒用 Bot 身份
 - **WHEN** `origin=user` 的消息携带 `senderBot`
 - **THEN** 服务端返回 `422 invalid_sender_bot`
-- **AND** 既有 7 步的错误码与判定位置保持不变（长度 `413`、限速 `429`、`origin` 非法 `422` 均先于此判定）
+- **AND** 既有 7 步的错误码与判定位置保持不变（长度 `422 invalid_length`、限速 `429 rate_limited`、`origin` 非法 `422 invalid_origin` 均先于此判定）
 
 #### Scenario: [GBP-SCN-029] Bot 行不得互相唤起
 - **WHEN** 一个 `active` 的 Bot 发出内容含 `@另一个Bot显示名` 的群消息，且请求体携带了结构化 `mentions`

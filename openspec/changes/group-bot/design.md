@@ -30,7 +30,7 @@
 | 群发冻结校验序（7 步）与「不得重排」注释 | `groups.rs:24-27`、`480-485` |
 | `group_gate`：群不存在 `404 group_not_found`、已解散 `403 group_disbanded`、非成员 `403` | `groups.rs:76-84` |
 | 「404 = 路由/服务缺席 ⇒ 前端 `neblinkOff`」能力探测先例 | `groups.rs:68-73` |
-| 发信：长度上限 4000（`413`）→ `{uid}:msg` 30/60s（`429`）→ `origin` 枚举 `agent|user`（缺省 `user`，非法 `422`）→ 附件解析 | `groups.rs:513-567` |
+| 发信：长度上限 4000（`422 invalid_length`）→ `{uid}:msg` 30/60s（`429`）→ `origin` 枚举 `agent|user`（缺省 `user`，非法 `422 invalid_origin`）→ 附件解析 | `groups.rs:513-567` |
 | 发信落库：`insert_message_bound`（单写入点，含 reply 目标参数） | `groups.rs:580-593` |
 | 扇出：逐成员 `message_new`，`eventId = message_event_id(mid)`（确定性） | `groups.rs:624-643` |
 | 成员面：`GET …/members` 以 `conversation_members` 为准 | `groups.rs:451-478` |
@@ -185,6 +185,10 @@ ALTER TABLE messages ADD COLUMN mentions_json    TEXT;   -- [{"ownerUserId":…,
 - composer 侧：`@` 选择器命中候选项时产出 `mentions: [{ownerUserId, botId}]`（候选来自既有快照 `botComplete.js:97-108`），正文仍保留 `@显示名` 供人类阅读。
 - 服务端：有结构化 `mentions` ⇒ 逐项校验 `(ownerUserId,botId)` 在**本群** `state IN ('approved','active')`；无结构化 ⇒ 文本兜底扫 `@<显示名>`，规则与前端同日（**最长匹配 + 边界**，`composerBotChips.js:18-40` 的同语义），命中唯一 `display_name` 即解析；命中不到或歧义 ⇒ 不解析（不报错，`mentions` 为空）。
 - 前端是**提示**，服务端是**裁决**：结构化字段不合规时服务端以自身判断为准并可修正（返回的 `mentions` 是权威值）。
+- **已知例外（批 1 复审核实，记录为已知行为，不改语义）**：
+  - **等长大小写变体**（如 `"ABC"` / `"abc"` 并存）：前端 composer 与服务端兜底**都解析为单个 Bot**——群内显示名唯一索引（`idx_group_bots_name`）与文本兜底匹配均为**大小写敏感**（BINARY collation），等长变体互不为前缀、不触最长匹配歧义，两个名字各自唯一命中；两端同语义、无漂移。
+  - **`\ufeff`（BOM）**：前端边界判定算边界、服务端 `char::is_whitespace` 不视作空白 ⇒ 紧贴 BOM 的 `@显示名` 两端解析结果可能不同（一端命中、另一端不命中）。
+  - 处置：本批**不统一**。统一需改显示名 collation 或统一两端边界字符类，波及既有行与 composer 语义，收益限于极端输入；如需统一待作者裁定后单独立项。
 
 ### 4.2 校验序：链尾追加，既有 7 步不动
 
@@ -280,7 +284,7 @@ stand messages mentions [--bot] [--state]
 ```
 
 - **旧用法逐字不变**：裸 `stand messages [--window …]` 仍是 `query` 默认动作。
-- 查询函数**自 `SocialHistoryStore` 抽出共用**（前三个子命令直接映射既有 `listConversations`/`readMessages`/`searchMessages`，`SocialHistoryStore.scala:757-767` 已支持一一对应的参数）；`mentions` 是唯一新查询，**实现一次**，工具与 CLI 共用（今天本地库无 `mentions` 查询）。
+- 查询函数**自 `SocialHistoryStore` 抽出共用**（前三个子命令直接映射既有查询——实核实体名为 `listOfflineConversations` / `listMessagesWindow` / `searchMessages`（`SocialHistoryStore.scala:991` / `:510` / `:692`）；§10 初稿写的 `listConversations` / `readMessages` 在源码中无此名，批 0 按实核实体映射，查询面未新增 SQL——参数一一对应）；`mentions` 是唯一新查询，**实现一次**，工具与 CLI 共用（今天本地库无 `mentions` 查询）。
 - 独立进程**只读**打开（`SQLite open readonly`），落 `SocialReadAudit(source=cli)`（`SocialReadAudit.scala:1-30`），`--json` 输出与 `SocialRead` 同形。
 
 ## 11. 分期与可并行边界

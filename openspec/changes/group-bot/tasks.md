@@ -18,11 +18,13 @@
 
 ## 批 0 · 只读 CLI（与批 1 并行；字段名与批 1 一次对齐）
 
-- [ ] 从 `SocialHistoryStore` 抽出共用查询面，`convs`/`read`/`search` 直接映射既有函数，不新增 SQL 路径。验收：`GBP-SCN-023`。
-- [ ] 新增 `mentions` 查询（本地库今天没有），实现一次、工具与 CLI 共用。验收：`GBP-SCN-023`。
-- [ ] `stand messages` 子命令注册：保留裸命令与 `query` 默认动作不变，新增四子命令。验收：`GBP-SCN-023`。
-- [ ] 只读连接 + `SocialReadAudit(source=cli)`；`--json` 与 `SocialRead` 同形。验收：`GBP-SCN-024`。
-- [ ] 本地 `social.db` 加性迁移：`mentions_json`、`roster_group_bots`（schema 3，`columnExists` 补列套路）。验收：`GBP-SCN-023`。
+> 落地分支：`feat/group-bot-cli-20261214` @ `cc2add9e5c5d97d89f9d9fbcfe82b79abea109ff`（基线 feat/base `4365d179a`，干净树开工收尾一致）。证据：affected spec 66/66 → 90/90，`MessagesSocialCommandsSpec` 8/8，compile / Test compile 绿，scalafmtCheckAll 零红（批 0 evidence `verification-summary.md`）。合入 feat/base 的合并 SHA 由合入批补记。
+
+- [x] 从 `SocialHistoryStore` 抽出共用查询面，`convs`/`read`/`search` 直接映射既有函数，不新增 SQL 路径。验收：`GBP-SCN-023`。（`convs`→`listOfflineConversations` `SocialHistoryStore.scala:991`、`read`→`listMessagesWindow` `:510`、`search`→`searchMessages` `:692`；CLI JSON 与 `SocialReadTool.call` 同形逐字节相等——read 四游标 + list_conversations + search_messages 三面）
+- [x] 新增 `mentions` 查询（本地库今天没有），实现一次、工具与 CLI 共用。验收：`GBP-SCN-023`。（唯一实现 = `SocialHistoryStore.queryMentions` `SocialHistoryStore.scala:902`；bot/owner 两侧精确过滤，`--state` 按名册缓存 state 过滤，refs 形态 `{ownerUserId,botId}`）
+- [x] `stand messages` 子命令注册：保留裸命令与 `query` 默认动作不变，新增四子命令。验收：`GBP-SCN-023`。（`MessagesCommand.scala:28` `subcommands = List(Query, ConvList, Read, Search, Mentions)`，`defaultSubcommand=Some("query")`，四子命令离线归类）
+- [x] 只读连接 + `SocialReadAudit(source=cli)`；`--json` 与 `SocialRead` 同形。验收：`GBP-SCN-024`。（四子命令走只读连接，每次落 `SocialReadAudit.recordCli` `SocialReadAudit.scala:129` / `MessagesCommand.scala:127`；全库逐表快照不变 + social.db mtime 不变；失败路径落 `status=error`）
+- [x] 本地 `social.db` 加性迁移：`mentions_json`、`roster_group_bots`（schema 3，`columnExists` 补列套路）。验收：`GBP-SCN-023`。（迁移只走引擎写路径 `runDdl` `SocialHistoryStore.scala:215`，`mentions_json` 补列 `:227-228`，`roster_group_bots` 表 `:121-133` 主键 `(conversation_id, owner_user_id, bot_id)`；CLI 只读连接不迁移，schema 2 旧库 mentions 查询空结果不崩溃；二次打开幂等）
 
 ## 批 2 · 引擎（依赖批 1）
 
@@ -56,7 +58,7 @@
 ## 五项定案（作者 2026-12-12 23:54 已闭合，无阻塞项）
 
 - [x] 定案 1 · Bot 之间**不能**互相 `@`：带 `senderBot` 的行强制清空 `mentions` → 落地在批 1（`GBP-SCN-029`）。
-- [x] 定案 2 · 问题卡**全题答完自动送回** + 保留「提前送回」；同题**先答先得** → 落地在批 1（`GBP-SCN-020`、`GBP-SCN-022`）。
+- [x] 定案 2 · 问题卡**全题答完自动送回** + 保留「提前送回」；同题**先答先得**。**规格已定案（2026-12-12 23:54），落地拆分**：服务端先答先得裁决（后到者 `409 already_answered`）= **批 1 补修 D9**（link-server）；群聊窗问题卡渲染 = **批 3**；「提前送回」完整交互与同题冲突提示 = **批 4**。（批 1 原条目误勾为整项落地批 1，复审 D5 更正；`GBP-SCN-020`、`GBP-SCN-022`）
 - [x] 定案 3 · 默认 Bot **可以**入群，仍须两阶段审批 + **显式群内显示名** → 落地在批 1（`GBP-SCN-028`）。
 - [x] 定案 4 · 群主/管理员**可以移出**他人创建的 Bot；改档案仍仅创建者 → 落地在批 1（`GBP-SCN-006`）。
 - [x] 定案 5 · `@Bot` 触发**固定附带前 N 条**（推翻原「不附带」默认）→ 落地在**批 2**（`GBP-SCN-026`、`GBP-SCN-027`）。
