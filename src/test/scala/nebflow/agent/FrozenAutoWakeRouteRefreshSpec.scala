@@ -213,7 +213,8 @@ class FrozenAutoWakeRouteRefreshSpec extends CatsEffectSuite:
           fx.sessionStore.loadMessagesForSession(child).map { t =>
             val texts = t.map(_.textContent)
             texts.exists(_.contains("original brief")) &&
-            texts.exists(t => t.contains("must NOT be redone") || (t.contains("frozen-wake") && t.contains("do NOT redo")))
+            texts
+              .exists(t => t.contains("must NOT be redone") || (t.contains("frozen-wake") && t.contains("do NOT redo")))
           }
         }
         _ = assert(
@@ -233,38 +234,39 @@ class FrozenAutoWakeRouteRefreshSpec extends CatsEffectSuite:
     // 生产想要的防风暴，不是缺陷。
     val key = "nebflow.delegate.freeze.autoWake.sameSessionGapMs"
     System.setProperty(key, "200")
-    try withFx("no-storm") { fx =>
-      val parent = "refresh-parent-2"
-      val child = "delegate-refresh-wake-2"
-      for
-        _ <- seedFrozen(fx, child, parent, DelegateFreeze.Reason.LlmFailure)
-        _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None) // 首观测记锚
-        _ <- switchProvider("Zai/glm-5.3-flash")
-        _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
-        _ <- waitUntil(30.seconds)(stillFrozen(child).map(!_)) // 唤醒落地
-        // 唤醒后再失败：同一指纹下重新冻结（park = 盘面唯一冻结写点）。
-        _ <- DelegateFreeze.park(
-          fx.resources,
-          child,
-          parent,
-          DelegateFreeze.Reason.LlmFailure,
-          "ExceededBudget again (raw error in card)",
-          trigger = "failed-event"
-        )
-        _ <- waitUntil(5.seconds)(stillFrozen(child))
-        // 同指纹的刷新 kick ⇒ 绝不重复唤醒（防风暴）。
-        again <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
-        _ = assertEquals(again, 0, "re-freeze under the same fingerprint must not re-wake")
-        _ <- waitUntil(5.seconds)(stillFrozen(child))
-        // 下一次真正的配置变更 ⇒ 恰好再试一次（计划恰好一条；唤醒本身可能被
-        // RECOVERY_UNVERIFIED 诚实拒绝——echo 回合已完整收口、检查点无法回滚验证，
-        // 这同样是正确行为：计划语义与执行结果分开断言）。
-        _ <- switchProvider("deepseek/deepseek-v4.1")
-        retry <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
-        _ = assertEquals(retry, 1, "a NEW route refresh plans exactly one retry")
-      yield ()
-      end for
-    }
+    try
+      withFx("no-storm") { fx =>
+        val parent = "refresh-parent-2"
+        val child = "delegate-refresh-wake-2"
+        for
+          _ <- seedFrozen(fx, child, parent, DelegateFreeze.Reason.LlmFailure)
+          _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None) // 首观测记锚
+          _ <- switchProvider("Zai/glm-5.3-flash")
+          _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
+          _ <- waitUntil(30.seconds)(stillFrozen(child).map(!_)) // 唤醒落地
+          // 唤醒后再失败：同一指纹下重新冻结（park = 盘面唯一冻结写点）。
+          _ <- DelegateFreeze.park(
+            fx.resources,
+            child,
+            parent,
+            DelegateFreeze.Reason.LlmFailure,
+            "ExceededBudget again (raw error in card)",
+            trigger = "failed-event"
+          )
+          _ <- waitUntil(5.seconds)(stillFrozen(child))
+          // 同指纹的刷新 kick ⇒ 绝不重复唤醒（防风暴）。
+          again <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
+          _ = assertEquals(again, 0, "re-freeze under the same fingerprint must not re-wake")
+          _ <- waitUntil(5.seconds)(stillFrozen(child))
+          // 下一次真正的配置变更 ⇒ 恰好再试一次（计划恰好一条；唤醒本身可能被
+          // RECOVERY_UNVERIFIED 诚实拒绝——echo 回合已完整收口、检查点无法回滚验证，
+          // 这同样是正确行为：计划语义与执行结果分开断言）。
+          _ <- switchProvider("deepseek/deepseek-v4.1")
+          retry <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
+          _ = assertEquals(retry, 1, "a NEW route refresh plans exactly one retry")
+        yield ()
+        end for
+      }
     finally System.clearProperty(key)
   }
 
