@@ -53,6 +53,8 @@ import { paintSlot } from '../agentProfile.js';
 import { brand } from '../brand.js';
 import { canUseChatSearch } from '../deviceTier.js';
 import state, { uiBridge } from '../state.js';
+// 合并面板单一化批（2026-12-12）：后台任务计数单点（与桌面徽章/面板行集同源）。
+import { countLiveBgTasks } from '../bgMergedPanel.js';
 
 /** @type {HTMLButtonElement|null} */
 let taskBtn = null;
@@ -350,11 +352,15 @@ export function activateChatChrome() {
     const tempSearchBtn = tempMobilePill.querySelector('[data-temp-action="search"]');
     if (tempSearchBtn) tempSearchBtn.hidden = !canUseChatSearch();
     searchBtn.hidden = (isBot || isTemp) ? true : !canUseChatSearch();
+    // 合并面板单一化批（2026-12-12）：手机 pill 与桌面同一枚面板入口，徽章口径
+    // 逐字同源（智能体活跃行 + 后台任务行；任务侧走 countLiveBgTasks 单点）——
+    // 原两段各自拼的过滤表达式（含 3s finishedAt 子句）随之删除。
+    const taskCount = countLiveBgTasks(state.activeSessionId);
     const badge = botMobilePill.querySelector('[data-bot-action="bg-agents"] .bot-pill-badge');
     if (badge) {
       const sid = state.activeSessionId;
       const agents = (sid && state.sessionBgAgents && state.sessionBgAgents[sid]) || null;
-      let count = 0;
+      let count = taskCount;
       if (agents) {
         for (const aid of Object.keys(agents)) {
           const a = agents[aid];
@@ -368,20 +374,6 @@ export function activateChatChrome() {
     }
     const tempBadge = tempMobilePill.querySelector('[data-temp-action="bg-tasks"] .bot-pill-badge');
     if (tempBadge) {
-      const sid = state.activeSessionId;
-      let taskCount = 0;
-      if (sid && state.bgTaskCountBySession && typeof state.bgTaskCountBySession[sid] === 'number') {
-        taskCount = state.bgTaskCountBySession[sid];
-      } else if (sid && Array.isArray(state.sessionBgTasks?.[sid])) {
-        const now = Date.now();
-        taskCount = state.sessionBgTasks[sid].filter((task) => {
-          if (!task) return false;
-          if (task.evictAt && now >= task.evictAt) return false;
-          return task.status === 'running' || task.status === 'cancelling' ||
-            task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled' ||
-            (task.finishedAt && (now - task.finishedAt < 3000));
-        }).length;
-      }
       tempBadge.textContent = taskCount > 99 ? '99+' : String(taskCount);
       tempBadge.hidden = taskCount <= 0;
     }

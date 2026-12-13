@@ -95,7 +95,8 @@ const C_C2_CHROMA_MIN = 1.5;     // C2 合成 chroma ≥ 相邻底色 chroma × 
  * ref 固定 outer（见文件头 C 组注），axis = 色相族轴（Lab a*b* 度数：绿 180° / 蓝 270°）。
  */
 const COLORED_RING_FACES = [
-  { key: 'dropdown|div#bg-indicator|border', name: '后台任务指示环(绿)', axis: 180 },
+  // 合并面板单一化批（2026-12-12）：原 `div#bg-indicator`（绿色后台任务胶囊）随独立
+  // 任务键整链退役 —— 该面已不存在，绿彩边令牌仍由 mcp-card 消费，故只撤本面探针。
   { key: 'dropdown|span.bg-task-origin.bg-origin-delegate|border', name: 'delegate 归属环(蓝)', axis: 270 },
   { key: 'dropdown|div#bgagent-indicator|border', name: '后台 agent 指示环(蓝)', axis: 270 },
   // dark-border-family 批（2026-11-18 作者令「#colored-edge-family-rest 做」）：与
@@ -120,7 +121,6 @@ const COLORED_TINT_RES = {
 };
 /** 彩色语义面（CSS 侧唯一写点）：只许写 var(--nf-hairline-tint-*)，零字面量。 */
 const COLORED_CONSUMER_SITES = [
-  { file: 'css/chat.css', selector: '#bg-indicator', token: '--nf-hairline-tint-green' },
   { file: 'css/chat.css', selector: '#bgagent-indicator', token: '--nf-hairline-tint-sapphire' },
   { file: 'css/chat.css', selector: '.bg-task-origin.bg-origin-delegate', token: '--nf-hairline-tint-sapphire' },
   // dark-border-family 批：两枚同族面并入同一消费面清单（C4 零字面量 + 单源）

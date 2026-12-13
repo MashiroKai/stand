@@ -2317,6 +2317,9 @@ export default {
   'aih.noRecord': '无 delegate 记录',
   'bg.sectionAgents': '智能体',
   'bg.empty': '当前无运行中的后台任务',
+  // 合并面板单一化批（2026-12-12 · 作者令「后台没有智能体的话点击会有一条白线」）：
+  // 两节皆空 = 面板唯一空态行（临时会话仍走上面的任务语，它本来就没有智能体侧）。
+  'bg.emptyMerged': '暂无后台智能体与任务',
   // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：bg.kind.local /
   // bg.kind.remote 两键随徽标整对删除——跑在哪由设备名 chip 承载（bg.runsOn）。
   'bg.openedBy': '由 {origin} 开启',

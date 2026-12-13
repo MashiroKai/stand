@@ -860,13 +860,13 @@
           </button>
           <button id="reminder-btn" title="Scheduled Tasks"><i data-lucide="clock"></i></button>
         </div>
-        <div id="bg-indicator" class="hidden" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" aria-controls="bg-dropdown">
-          <span class="bg-dot"></span>
-          <span class="bg-count">0</span>
-        </div>
-        <!-- D6 批 F2: pending AskUser count — same capsule pattern as bg-indicator,
-             warning hue (pending question = blocked task chain). Click jumps to
-             the oldest pending card. -->
+        <!-- 后台合并面板单入口（2026-12-12 作者令）：原绿色「后台任务」胶囊已整链
+             退役 —— 后台任务并入下面的后台智能体键（同一 #bg-dropdown 载体、同一
+             合并面板），桌面/手机一个入口一套数据面。防复活钉：
+             tests/bg-desktop-unify.spec.mjs。 -->
+        <!-- D6 批 F2: pending AskUser count — same capsule pattern as the retired
+             bg-indicator, warning hue (pending question = blocked task chain).
+             Click jumps to the oldest pending card. -->
         <div id="pending-asks-indicator" class="hidden" role="button" tabindex="0" aria-live="polite">
           <span class="pa-dot"></span>
           <span class="pa-count">0</span>

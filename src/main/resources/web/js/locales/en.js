@@ -2376,6 +2376,7 @@ export default {
   'aih.noRecord': 'No delegate record',
   'bg.sectionAgents': 'Sub-agents',
   'bg.empty': 'No background tasks running',
+  'bg.emptyMerged': 'No background agents or tasks',
   // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：bg.kind.local /
   // bg.kind.remote 两键随徽标整对删除——跑在哪由设备名 chip 承载（bg.runsOn）。
   'bg.openedBy': 'Started by {origin}',

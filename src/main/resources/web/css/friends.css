@@ -3207,7 +3207,6 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
 #main.fm-social-main .header-right #bypass-dropdown,
 #main.fm-social-main .header-right #voice-toggle-btn,
 #main.fm-social-main .header-right #reminder-btn,
-#main.fm-social-main .header-right #bg-indicator,
 #main.fm-social-main .header-right #pending-asks-indicator,
 #main.fm-social-main .header-right #held-receipts-indicator,
 #main.fm-social-main .header-right #bgagent-indicator { display: none !important; }

@@ -133,7 +133,7 @@ async function driveOpen(p) {
 
 async function openPanel(p) {
   return p.evaluate(async () => {
-    const ind = document.getElementById('bg-indicator');
+    const ind = document.getElementById('bgagent-indicator');
     const d = document.getElementById('bg-dropdown');
     if (ind && ind.classList.contains('hidden')) ind.classList.remove('hidden');
     for (let i = 0; i < 3 && d && d.classList.contains('hidden'); i++) {

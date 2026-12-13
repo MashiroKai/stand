@@ -152,7 +152,7 @@ const SNAPSHOT_AGENTS = [
     await page.waitForTimeout(300);
 
     // ════ A. 后台任务面板：族聚合（收起态）════
-    await page.click('#bg-indicator');
+    await page.evaluate(() => document.getElementById('bgagent-indicator').click());
     await page.waitForSelector('#bg-dropdown:not(.hidden) .bg-task-row', { timeout: 5000 });
     await page.waitForTimeout(250);
     const probeA = await page.evaluate(() => {

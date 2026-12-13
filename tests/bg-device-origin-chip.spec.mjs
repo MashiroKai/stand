@@ -134,7 +134,9 @@ test.beforeEach(async ({ page }) => {
 
 test('T1 device-origin row: chip = device name, bg-origin-device class, 「跑在」title, no local/remote kind chip', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.click('#bg-indicator');
+  // 合并面板单一化批（2026-12-12）：原后台任务键退役，入口 = 后台智能体键
+  // （同一 #bg-dropdown 载体；JS 点击不必可视，0 态下键本身是隐藏的）。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
   const row = page.locator('#bg-dropdown .bg-section-tasks .bg-dropdown-list').first()
     .locator('.bg-task-row[data-task-id="job-kai"]');
@@ -153,7 +155,9 @@ test('T1 device-origin row: chip = device name, bg-origin-device class, 「跑�
 
 test('T2 legacy snapshot fallback: no origin fields → device name extracted from "[KAI] " description prefix', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.click('#bg-indicator');
+  // 合并面板单一化批（2026-12-12）：原后台任务键退役，入口 = 后台智能体键
+  // （同一 #bg-dropdown 载体；JS 点击不必可视，0 态下键本身是隐藏的）。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
   const row = page.locator('#bg-dropdown .bg-section-tasks .bg-dropdown-list').first()
     .locator('.bg-task-row[data-task-id="job-legacy"]');
@@ -167,7 +171,9 @@ test('T2 legacy snapshot fallback: no origin fields → device name extracted fr
 
 test('T3 control: root-agent-origin row keeps Started-by chip (display name) AND gains the local device-name chip', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.click('#bg-indicator');
+  // 合并面板单一化批（2026-12-12）：原后台任务键退役，入口 = 后台智能体键
+  // （同一 #bg-dropdown 载体；JS 点击不必可视，0 态下键本身是隐藏的）。
+  await page.evaluate(() => document.getElementById('bgagent-indicator').click());
   await expect(page.locator('#bg-dropdown')).toBeVisible();
   const row = page.locator('#bg-dropdown .bg-section-tasks .bg-dropdown-list').first()
     .locator('.bg-task-row[data-task-id="job-local"]');

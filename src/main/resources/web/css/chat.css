@@ -203,37 +203,12 @@
   0%, 100% { opacity: 0.4; }
   50% { opacity: 1; }
 }
-/* Background task indicator — in header */
-#bg-indicator {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-1);
-  background: rgba(7,193,96,0.15);
-  /* Capsule + thin ring — the "oval ring" around the count.
-     dark-border-color 批（2026-11-18 作者令「只收敛第一项」）：指示环改走**语义彩边族**
-     单源（--nf-hairline-tint-green：通道 7 193 96 + 明暗两档 α 只在
-     css/stand-tokens.css 给一次）。改前这里的字面量 rgba(7,193,96,.35) 无暗档覆写，
-     暗档落在 #14171e 上被放大到 1.972 / ΔE00 28.831；现暗档 α .105 ⇒ 1.171 / 13.670
-     （色相保留：合成 h* 180.6°，距绿轴 0.6°）。亮档 α 仍是 .35，逐值不变。
-     纪律：本面零字面量（机检 B3/C4）。动画（.bg-dot 的 bg-pulse）与亮/灭、状态绑定不变。 */
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--nf-hairline-tint-green);
-  padding: var(--ds-space-half) var(--ds-space-2);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-primary);
-  cursor: pointer;
-  transition: background 0.2s;
-}
-#bg-indicator:hover { background: rgba(7,193,96,0.25); }
-#bg-indicator.hidden { display: none; }
-.bg-dot {
-  width: 7px; height: 7px;
-  border-radius: 50%;
-  background: var(--color-success);
-  animation: bg-pulse 1.5s ease-in-out infinite;
-}
+/* 合并面板单一化批（2026-12-12 · 作者令）：原绿色「后台任务」胶囊（#bg-indicator +
+   .bg-dot + .bg-count）整链退役——后台任务并入后台智能体键的合并面板，任务不在头部
+   再占第二枚胶囊（桌面/手机一个入口）。绿彩边令牌本身仍被 mcp-card.css 消费，token
+   不动；本文件不再有它的消费点。 */
 /* BU 按需围观入口批 · 支2（2026-12-02 · 设计稿 §二）：围观钮「接管中」状态点——
-   品牌绿（--color-primary）右上小点，尺寸同既有状态点 7px 档（.bg-dot 同族）。 */
+   品牌绿（--color-primary）右上小点，7px 状态点档。 */
 .bg-watch-dot {
   position: absolute;
   top: 1px; right: 1px;
@@ -246,11 +221,10 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
-.bg-count { font-weight: 500; }
 
-/* Background sub-agent indicator — same pattern as bg-indicator, sapphire accent.
-   Visually distinct from the green bg-indicator (background tasks): sapphire is
-   reserved for background agents, green for shell/background tasks. */
+/* Background sub-agent indicator — 后台合并面板的**唯一**桌面入口（合并面板单一化批
+   2026-12-12：原绿色任务胶囊退役，本键 = 智能体 + 后台任务同一面，徽章数字 = 两面行数
+   之和）。sapphire 仍是智能体档；绿档留给 mcp 卡等其它语义面。 */
 #bgagent-indicator {
   display: flex;
   align-items: center;
@@ -375,6 +349,18 @@
   color: var(--ds-text-muted);
   text-align: center;
 }
+/* 合并面板空态（2026-12-12 · 作者报障「后台没有智能体的话，点击之后会有一条白线」）：
+   两节皆空时本行是面板**唯一**内容，也是该形态的几何兜底 —— min-height 取自既有
+   间距档（32px = --ds-space-8），让载体在任何字体/缩放下都撑出真实高度。
+   白线的根因是载体 border(1px) + ::before(1px 折射线) 仍在画、而两节内容高度为 0
+   （实测 rect.height = 2），空态行缺席时面板就只剩这两像素发丝。 */
+.bg-merged-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ds-space-8);
+}
+.bg-merged-empty[hidden] { display: none; }
 .bg-task-row { cursor: pointer; }
 .bg-task-row.done { opacity: 0.6; }
 /* 面板高亮极低调档（作者令 2026-11-03 10:11 ⑤「面板键盘焦点/选中高亮改为非常
@@ -1336,12 +1322,12 @@
   z-index: 1;
 }
 #bg-dropdown.hidden { display: none; }
-/* 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端两顶键各开单族面板——任务键
-   只显任务节（bg-view-tasks 隐智能体节）、智能体键只显智能体节（bg-view-agents
-   隐任务节）；视图类由 main.js 在开合时挂载体。手机端（body.mobile-layer）维持
-   合并单面板——:not 闸外规则不生效，零移动面改动。 */
-body:not(.mobile-layer) #bg-dropdown.bg-view-tasks .bg-section-agents { display: none; }
-body:not(.mobile-layer) #bg-dropdown.bg-view-agents .bg-section-tasks { display: none; }
+/* 合并面板单一化批（2026-12-12 · 作者令「电脑端的 Bot 后台智能体面板点开来也应该
+   像手机那样可以看到后台任务，之前单独的后台任务面板删掉」）：桌面端单族视图拆分
+   （2026-10-31 ④ 的 bg-view-tasks / bg-view-agents 两枚视图类）整链退役——载体恒为
+   一张合并面板，桌面与手机（页面收编同一节点）零分叉。节显隐此后由**行集**决定：
+   某节 0 行 ⇒ 该节 [hidden]（bgMergedPanel.js syncBgMergedChrome 挂属性）。 */
+#bg-dropdown .bg-section[hidden] { display: none; }
 /* 面板版式批（2026-10-31 ③ · 作者报障「面板要左右拖」）：禁横向滚动——面板宽度
    钳在视口内（right:24px 对称留白），信息列全槽位（主行/次行/工具行/停靠行）
    收进列宽、溢出省略（全文 tooltip 既有承载），桌面 + 375 双端一屏装完。 */
@@ -3689,7 +3675,7 @@ body.mobile-layer #notification-banner .notif-item {
    Rows share the notif-item glass-control material (semi-transparent tint +
    backdrop blur + whisper border + 3D edges) so pending questions stay
    readable over chat content in both themes — token-driven, no theme
-   overrides needed. The header capsule reuses the bg-indicator pattern with
+   overrides needed. The header capsule reuses the (retired) bg-indicator pattern with
    the existing --color-warning token (pending question = blocked task
    chain). No new color values beyond the existing token set. */
 #ask-pending-bar {

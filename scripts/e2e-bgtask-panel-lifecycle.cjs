@@ -98,7 +98,7 @@ async function newPanelPage(browser) {
 async function readPanel(p) {
   return p.evaluate(async () => {
     const d = document.getElementById('bg-dropdown');
-    const ind = document.getElementById('bg-indicator');
+    const ind = document.getElementById('bgagent-indicator');
     if (ind && ind.classList.contains('hidden')) ind.classList.remove('hidden'); // read the badge even at count 0
     if (d && !d.classList.contains('hidden')) { ind?.click(); await new Promise((r) => setTimeout(r, 120)); }
     for (let i = 0; i < 3 && d && d.classList.contains('hidden'); i++) { ind?.click(); await new Promise((r) => setTimeout(r, 150)); }
@@ -113,7 +113,8 @@ async function readPanel(p) {
     return {
       dropdownHidden: d ? d.classList.contains('hidden') : null,
       header: (document.querySelector('#bg-dropdown .bg-dropdown-header')?.textContent || '').trim(),
-      badgeCount: (document.querySelector('#bg-indicator .bg-count')?.textContent || '').trim(),
+      // 合并面板单一化批（2026-12-12）：徽章 = 后台面板唯一入口（智能体行 + 任务行）。
+      badgeCount: (document.querySelector('#bgagent-indicator .bgagent-count')?.textContent || '').trim(),
       indicatorHidden: ind ? ind.classList.contains('hidden') : null,
       rows,
       bucket,
@@ -162,7 +163,7 @@ const domIds = (read) => read.rows.map((r) => r.taskId);
 
       // L6 前置：真实 UI 路径打开终态乙的详情卡（面板行 click → openBgTaskOutput）
       const openRes = await p.evaluate(async (tid) => {
-        const ind = document.getElementById('bg-indicator');
+        const ind = document.getElementById('bgagent-indicator');
         const d = document.getElementById('bg-dropdown');
         for (let i = 0; i < 3 && d && d.classList.contains('hidden'); i++) { ind?.click(); await new Promise((r) => setTimeout(r, 150)); }
         const row = [...document.querySelectorAll('#bg-dropdown .bg-task-row')]

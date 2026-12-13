@@ -180,7 +180,12 @@ import { bgStatusHtml } from './bgRowStatus.js';
 // （local/self）的解析第二源（花名册 self 为第一源），两源皆缺不渲染、绝不「local」。
 import { noteSelfDeviceName, currentSelfDeviceName } from './deviceRoster.js';
 import { showMemoryButton, handleMemoryData, handleMemoryChanged, initMemory, clearMemoryCache } from './memory.js';
-import { initBgMergedPanel } from './bgMergedPanel.js';
+import {
+  initBgMergedPanel,
+  syncBgMergedChrome,
+  countLiveBgTasks,
+  isBgTaskTerminal,
+} from './bgMergedPanel.js';
 import { addNotification } from './notificationBanner.js';
 import { handleRulesData, handleRulesSaved, handleRulesDeleted, initRulesModal } from './sidebar.js';
 import { t, getLocale } from './i18n.js';
@@ -305,7 +310,7 @@ import { applyVoiceSeal } from './voiceSeal.js';
 import { stopThinkingTimer } from './main/thinkingTimer.js';
 import { applyLocalFreeze, setFrozenBarState, skipCurrentFreeze } from './main/freeze.js';
 import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
-import { updateBgAgentIndicator, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
+import { updateBgAgentIndicator, bgPanelRowCount, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
 // 术语统一批（2026-11-06 作者令「统一 根据英文」）：身份/类型徽标词只从单源词表取
 // （js/termWords.js）——后台任务面板的 mode chip 不再走 locale 键。
 import { badgeWord } from './termWords.js';
@@ -363,8 +368,8 @@ state.dom = {
   agentSystemInput: document.getElementById('agent-system-input'),
   agentModalCancel: document.getElementById('agent-modal-cancel'),
   agentModalSave: document.getElementById('agent-modal-save'),
-  bgIndicatorEl: document.getElementById('bg-indicator'),
-  bgCountEl: document.getElementById('bg-indicator')?.querySelector('.bg-count'),
+  // 合并面板批（2026-12-12）：原 #bg-indicator（绿色后台任务胶囊）整链退役——
+  // 后台任务并入后台智能体键 / 合并面板，本视图dom不再有其槽位。
   bgDropdownEl: document.getElementById('bg-dropdown'),
   bgDropdownListEl: document.getElementById('bg-dropdown')?.querySelector('.bg-dropdown-list'),
   // Header status indicators — surfaced on state.dom for ws.js indicator updates.
@@ -399,8 +404,6 @@ initChatView(
     voiceBtn: document.getElementById('voice-btn'),
     voiceOverlay: document.getElementById('voice-overlay'),
     voiceText: document.getElementById('voice-text'),
-    bgIndicatorEl: document.getElementById('bg-indicator'),
-    bgCountEl: document.getElementById('bg-indicator')?.querySelector('.bg-count'),
     bgDropdownEl: document.getElementById('bg-dropdown'),
     bgDropdownListEl: document.getElementById('bg-dropdown')?.querySelector('.bg-dropdown-list'),
     bgagentIndicatorEl: document.getElementById('bgagent-indicator'),
@@ -3007,6 +3010,9 @@ state.updateBgAgentIndicator = updateBgAgentIndicator;
 // 后台合并批（2026-10-23 ⑥）：bgagent 键与 bg 键开**同一个**后台面板
 // （#bg-dropdown，含「智能体」分节 —— bgMergedPanel.js 收编）；
 // 旧幽灵面 #bgagent-dropdown 恒 display:none，不再被解隐。
+// 合并面板单一化批（2026-12-12 · 作者令）：本键 = 后台面板的**唯一**桌面入口，
+// 开面即两节同显（旧桌面单族视图类退役）——任务侧同时拉一次权威快照
+// （getActiveBgTasks），与手机层页面收编同一数据面，零分叉。
 Object.values(chatViews).forEach(v => {
   const indicator = v.dom.bgagentIndicatorEl;
   const dropdown = v.dom.bgDropdownEl;
@@ -3017,19 +3023,18 @@ Object.values(chatViews).forEach(v => {
     const opening = dropdown.classList.contains('hidden');
     if (opening) {
       fetchActiveAgentsOnOpen();
-      // 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端两键各开单族视图——本键
-      // （智能体键）只显智能体节；手机端（mobile-layer）维持合并单面板不变，视图
-      // 类由 CSS（body:not(.mobile-layer) 闸）兜住不生效。
-      if (!document.body.classList.contains('mobile-layer')) {
-        dropdown.classList.remove('bg-view-tasks');
-        dropdown.classList.add('bg-view-agents');
-      }
+      sendWs({ type: 'getActiveBgTasks' });
+      // 先解隐再渲两节：两渲染器都以「载体在场」为前提（renderBgAgentDropdown 在
+      // 载体 hidden 时直接早退）——顺序反了就是空壳面板（本批实测）。
       dropdown.classList.remove('hidden');
+      renderBgDropdown();
       renderBgAgentDropdown();
       armBgUptimeTick(v);
     } else {
       dropdown.classList.add('hidden');
     }
+    // 节显隐 + 空态在开合与重渲后各对一轮（行集为空时开面 = 合规空态，不是空壳）。
+    syncBgMergedChrome();
     indicator.setAttribute('aria-expanded', String(opening));
   };
   indicator.addEventListener('click', toggle);
@@ -4298,9 +4303,9 @@ const TERMINAL_ROW_TTL_MS = 60000;
 const TERMINAL_ROW_MAX = 5;
 
 /** The terminal triple (same set the row state machine treats as ended). */
-function isTerminalBgStatus(status) {
-  return status === 'completed' || status === 'failed' || status === 'cancelled';
-}
+// 终态判定收编 bgMergedPanel 单点（合并面板单一化批 2026-12-12）：任务状态集合
+// 只写一次——面板行过滤、寿命清扫、徽章计数、空态判据全读它，禁止第二份。
+const isTerminalBgStatus = isBgTaskTerminal;
 
 /** taskId of the row whose output detail card is currently open — the popup
  *  stamps `data-task-id` on its overlay (bgTaskOutputPopup.js) — else null.
@@ -4535,11 +4540,12 @@ function renderBgDropdown() {
   const headerEl = dropdown.querySelector('.bg-dropdown-header');
   if (headerEl) headerEl.textContent = t('bg.header', { count: visible.length });
   if (visible.length === 0) {
-    // Empty state (subagent parity): restrained i18n line, never fake rows.
-    // Auto-hide on drain stays in updateBgTasksUI (count→0 hides the dropdown);
-    // this line covers the transient/stale-count open path.
-    listEl.innerHTML = '<div class="bg-dropdown-empty">' + escapeHtml(t('bg.empty')) + '</div>';
+    // 空态归载体级单点（合并面板单一化批 2026-12-12）：任务节不再写自己的空态行
+    // ——节 0 行即整节不出镜，两节皆空由 bgMergedPanel 出**唯一**空态文案（临时会话
+    // 走任务语）。节内空态与载体空态并存会出两行字，只写一行才是「干净空态」。
+    listEl.innerHTML = '';
     stopBgTimer();
+    syncBgMergedChrome();
     return 0;
   }
   const now = Date.now();
@@ -4904,30 +4910,30 @@ function updateBgTasksUI(targetView) {
     (task.finishedAt && (now - task.finishedAt < 3000))
   );
   const totalCount = active.length;
-  if (!state.bgTaskCountBySession) state.bgTaskCountBySession = {};
-  if (view.sessionId) state.bgTaskCountBySession[view.sessionId] = totalCount;
-  const isTempSession = document.getElementById('main')?.dataset.sessionKind === 'temp';
-  const el = view.dom.bgIndicatorEl;
-  const countEl = view.dom.bgCountEl;
   const dropdown = view.dom.bgDropdownEl;
-  if (!el || !countEl) return;
-  if (totalCount > 0) {
-    el.classList.remove('hidden');
-    countEl.textContent = totalCount;
-  } else {
-    el.classList.add('hidden');
-    el.setAttribute('aria-expanded', 'false');
-    // §3 invariant (badge count == listed rows): the TTL sweep now drives the
-    // count to 0 as a NORMAL path (a lone terminal row expiring), so the stale
-    // last value must be zeroed — otherwise the hidden badge keeps counting a
-    // row that no longer exists (0 rows ⇔ badge "0", hidden).
-    countEl.textContent = '0';
-    if (dropdown && !isTempSession) dropdown.classList.add('hidden');
+  if (totalCount === 0) {
+    // 面板收合判据（合并面板单一化批 2026-12-12）：自动收起只在**排空这一跳**发生
+    // ——合并前面板只有任务一节，任务归零无条件收起安全；合并后同显智能体节，无条件
+    // 收起会把用户正看的一面关掉，而**刚打开就已空**的面板又必须在场（作者令：空态
+    // 干干净净地摆出来，不是点一下什么都没有）。故判据 = 「原本有行 ∧ 现在两侧皆空」。
+    const agentCount = bgPanelRowCount(view.sessionId);
+    const hadRows = !!(dropdown && dropdown.querySelector('.bg-task-row'));
+    if (dropdown && !dropdown.classList.contains('hidden') && agentCount === 0 && hadRows) {
+      dropdown.classList.add('hidden');
+      const indicator = view.dom.bgagentIndicatorEl;
+      if (indicator) indicator.setAttribute('aria-expanded', 'false');
+    }
     stopBgTimer();
   }
   if (dropdown && !dropdown.classList.contains('hidden')) {
     renderBgDropdown();
+    syncBgMergedChrome();
   }
+  // 合并面板单一化批（2026-12-12）：任务侧变化同样驱动那枚**唯一**入口徽标
+  // （#bgagent-indicator）——它的数字 = 智能体活跃行 + 后台任务行，任务起落必须
+  // 立刻反映，否则「徽章 == 面板内容」不变式在任务侧失效（旧绿色任务胶囊曾独自
+  // 承担这一读数，退休后由本键接管）。
+  if (view.sessionId) updateBgAgentIndicator(view.sessionId);
   // R1/R3: keep the retention ticker alive whenever any bucket holds rows — the
   // eviction (and the badge falling back) must not wait for the panel to be opened.
   ensureBgTimer();
@@ -4946,48 +4952,6 @@ function refreshBgBadgeFor(sid) {
 }
 state.updateBgTasksUI = updateBgTasksUI;
 
-// Toggle dropdown on indicator click — register for ALL views
-Object.values(chatViews).forEach(v => {
-  const indicator = v.dom.bgIndicatorEl;
-  const dropdown = v.dom.bgDropdownEl;
-  if (!indicator || !dropdown) return;
-  const toggle = (e) => {
-    e.stopPropagation();
-    setActiveView(v);
-    const opening = dropdown.classList.contains('hidden');
-    if (opening) {
-      // renderBgDropdown renders rows or the i18n empty-state line (2026-09-07
-      // redesign — subagent parity; the stale-count empty-dropdown fork fixed
-      // 2026-09-05 now surfaces as a proper empty state instead of nothing).
-      renderBgDropdown();
-      const isTemp = document.getElementById('main')?.dataset.sessionKind === 'temp';
-      dropdown.classList.toggle('bg-temp-tasks', isTemp);
-      // 面板拆分批（2026-10-31 ④ · 作者追加令）：桌面端本键（后台任务键）只显
-      // 任务节；手机端 mobile-layer 维持合并单面板（CSS 闸兜住视图类）。
-      if (!document.body.classList.contains('mobile-layer')) {
-        dropdown.classList.remove('bg-view-agents');
-        dropdown.classList.add('bg-view-tasks');
-      }
-      dropdown.classList.remove('hidden');
-      // Any retained row (terminal included) keeps the 1s sweep running while the
-      // panel is open; ensureBgTimer() also covers the bucket-non-empty case.
-      ensureBgTimer();
-    } else {
-      dropdown.classList.add('hidden');
-      // The retention ticker keeps running while the bucket is non-empty (the
-      // sweep must not depend on the panel being open) — see ensureBgTimer().
-    }
-    indicator.setAttribute('aria-expanded', String(opening));
-    const tempBtn = document.getElementById('temp-bg-tasks-btn');
-    if (tempBtn) tempBtn.setAttribute('aria-expanded', String(opening));
-  };
-  indicator.addEventListener('click', toggle);
-  // role=button keyboard parity (subagent indicator precedent).
-  indicator.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e); }
-  });
-});
-
 // Temp session topbar background-tasks button — opens the same #bg-dropdown
 // restricted to the current temp session's background tasks (no bg-agents section).
 const tempBgTasksBtnEl = document.getElementById('temp-bg-tasks-btn');
@@ -5002,16 +4966,15 @@ if (tempBgTasksBtnEl) {
     if (opening) {
       sendWs({ type: 'getActiveBgTasks' });
       renderBgDropdown();
+      // 临时会话本就没有智能体侧：bg-temp-tasks 让空态走任务语文案（合并面板
+      // 单一化批 2026-12-12 —— 旧桌面单族视图类退役，节显隐由行集决定）。
       dropdown.classList.add('bg-temp-tasks');
-      if (!document.body.classList.contains('mobile-layer')) {
-        dropdown.classList.remove('bg-view-agents');
-        dropdown.classList.add('bg-view-tasks');
-      }
       dropdown.classList.remove('hidden');
       ensureBgTimer();
     } else {
       dropdown.classList.add('hidden');
     }
+    syncBgMergedChrome();
     tempBgTasksBtnEl.setAttribute('aria-expanded', String(opening));
   };
   tempBgTasksBtnEl.addEventListener('click', toggleTempBgTasks);
@@ -5021,11 +4984,13 @@ if (tempBgTasksBtnEl) {
 }
 
 // Close dropdown when clicking outside — check all views' dropdowns
+// 合并面板单一化批（2026-12-12）：入口 = 后台智能体键（原任务键退役），外点守卫
+// 随之改读该键；临时会话任务键仍在守卫名单里。
 document.addEventListener('click', (e) => {
   const tempBtn = document.getElementById('temp-bg-tasks-btn');
   Object.values(chatViews).forEach(v => {
     const dropdown = v.dom.bgDropdownEl;
-    const indicator = v.dom.bgIndicatorEl;
+    const indicator = v.dom.bgagentIndicatorEl;
     if (dropdown && !dropdown.contains(e.target) && indicator && !indicator.contains(e.target) && (!tempBtn || !tempBtn.contains(e.target))) {
       dropdown.classList.add('hidden');
       if (indicator) indicator.setAttribute('aria-expanded', 'false');
@@ -5328,8 +5293,9 @@ onMessage('forkComplete', (msg, view) => {
   // not enumerated in the 11:36 ruling text but is the same content-driven
   // capsule family (D6 批 F2, AskUser pending) → top tier beside bg/bgagent.
   const CHAIN = [
-    'bg-indicator',            // v2 tier 1 — hides LAST (11:36 裁定)
-    'bgagent-indicator',       // v2 tier 1
+    // 合并面板单一化批（2026-12-12）：原 'bg-indicator'（后台任务键）退役，tier 1 首位
+    // 由后台面板唯一入口接替（11:36 裁定的「最后才隐藏」语义随键移交给它）。
+    'bgagent-indicator',       // v2 tier 1 — hides LAST
     'pending-asks-indicator',  // v2 tier 1 (same capsule family)
     'held-receipts-indicator', // v2 tier 1 (held-receipt 投递可靠性批 2026-10-21，同胶囊族)
     'reminder-btn',            // v2 tier 3 — survives longest …
@@ -5483,7 +5449,7 @@ onMessage('forkComplete', (msg, view) => {
   // loop-safe: layout() toggling nb-header-hide changes their size, which
   // fires one extra observer pass that converges (a steady-state pass changes
   // nothing → no further observer events).
-  ['sidebar-toggle', 'session-name', 'bg-indicator', 'bgagent-indicator',
+  ['sidebar-toggle', 'session-name', 'bgagent-indicator',
     'pending-asks-indicator', 'canvas-toggle-btn']
     .forEach(id => { const el = byId(id); if (el) ro.observe(el); });
   layout();
