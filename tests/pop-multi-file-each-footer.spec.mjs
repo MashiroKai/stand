@@ -154,7 +154,11 @@ const census = (page) => page.evaluate(() => {
   });
   return rows.map((row) => {
     const bar = row.querySelector(':scope > .duration-badge');
-    const barTime = bar ? bar.querySelector('.duration-badge-time') : null;
+    // 行时间节点：叠卡行按作者令（2026-12-13 19:47「把时间并进叠卡条，去掉多余时间行」）
+    // 时间挂在**卡区叠卡条**内（与用户发送的叠卡单行同形），不再另出孤立时间条 ⇒
+    // ts 读「行内时间节点」，与它所在层级无关；逐件 footer 不带时间档，故节点唯一。
+    const rowTimeEl = row.querySelector('.duration-badge .duration-badge-time, .duration-badge [data-ts]');
+    const barTime = rowTimeEl;
     const units = Array.from(row.querySelectorAll('.pop-item-unit')).map((u) => {
       const card = u.querySelector('.file-card, .pop-media-flat');
       const footer = u.querySelector(':scope > .duration-badge');
@@ -180,18 +184,29 @@ const census = (page) => page.evaluate(() => {
       unitCount: units.length,
       bar: {
         present: !!bar,
-        hasTime: !!barTime,
+        hasTime: !!bar && !!bar.querySelector('.duration-badge-time'),
         directChild: !!bar && bar.parentElement === row,
         buttons: bar ? buttons(bar) : { dl: false, fav: false, quote: false },
         rect: bar ? rect(bar) : null,
       },
+      // 行末孤立时间条条数 / 行内时间节点枚数：叠卡行按作者令 = 0 / 1（不丢、不重复）。
+      barCount: Array.from(row.querySelectorAll(':scope > .duration-badge'))
+        .filter((b) => b.getBoundingClientRect().height > 0).length,
+      timeCount: Array.from(row.querySelectorAll('.duration-badge'))
+        .filter((b) => b.querySelector('.duration-badge-time, [data-ts]')).length,
       // 行内所有可见 footer（诊断用）
       visibleBadges: Array.from(row.querySelectorAll('.duration-badge'))
         .filter((b) => b.getBoundingClientRect().height > 0).length,
       stackFooter: (() => {
         const sf = row.querySelector('.pop-group > .duration-badge');
         if (!sf) return null;
-        return { visible: sf.getBoundingClientRect().height > 0, dl: !!sf.querySelector('.msg-dl'), fav: !!sf.querySelector('.msg-fav') };
+        return {
+          visible: sf.getBoundingClientRect().height > 0,
+          dl: !!sf.querySelector('.msg-dl'),
+          fav: !!sf.querySelector('.msg-fav'),
+          time: !!sf.querySelector('.duration-badge-time, [data-ts]'),
+          quote: !!sf.querySelector('.msg-quote-btn, .msg-quote-item-btn'),
+        };
       })(),
       cards: row.querySelectorAll('.file-card').length,
       medias: row.querySelectorAll('.pop-media-flat').length,
@@ -341,10 +356,15 @@ for (const [viewName, width, height, scheme] of VIEWS) {
     JSON.stringify(singleRow && { units: singleRow.unitCount, bar: singleRow.bar }));
 
   const stackRow = rowByTs(rows, T.stack);
-  ok(`${viewName} 对照组叠卡行：合起态块级键（ZIP + 星标）在叠卡下方、行条只留时间`,
+  // 作者令 2026-12-13 19:47「把时间并进叠卡条，去掉多余时间行」：叠卡行的卡区条 =
+  // 单行「时间 + ZIP + 星标 + 引用」（与用户发送的叠卡同形），行末零孤立时间条。
+  ok(`${viewName} 对照组叠卡行：卡区叠卡条 = 单行（时间 + ZIP + 星标 + 引用入口）、行末零孤立时间条`,
     !!stackRow && stackRow.stacks === 1 && !!stackRow.stackFooter && stackRow.stackFooter.visible
-      && stackRow.stackFooter.dl && stackRow.stackFooter.fav && stackRow.bar.hasTime && !stackRow.bar.buttons.dl,
-    JSON.stringify(stackRow && { stack: stackRow.stackFooter, bar: stackRow.bar }));
+      && stackRow.stackFooter.time && stackRow.stackFooter.dl && stackRow.stackFooter.fav && stackRow.stackFooter.quote
+      && stackRow.barCount === 0 && stackRow.timeCount === 1,
+    JSON.stringify(stackRow && { stack: stackRow.stackFooter, barCount: stackRow.barCount, timeCount: stackRow.timeCount }));
+  ok(`${viewName} 对照组叠卡行时间档 = 该交付 ts（时间不丢）`,
+    !!stackRow && stackRow.ts === String(T.stack), stackRow ? `ts=${stackRow.ts}` : 'row missing');
 
   await page.evaluate(() => { const c = document.querySelector('#chat'); c.scrollTop = c.scrollHeight; });
   await settle(page, 300);

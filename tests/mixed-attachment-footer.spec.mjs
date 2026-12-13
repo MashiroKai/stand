@@ -247,8 +247,11 @@ async function boot(width, height, scheme) {
  * 时间/操作」）：那次报障的实证是 N 条**完全相同**的工具栏（同 ts + 同款键），本批
  * 两条防线让重复不复现——逐件 footer **不带时间档**（基座 chatItem.stackCardFooter），
  * 行末只留**时间档一枚**信息条。所以现在的判据是：
- *   · 每件（文件卡 / 独立媒体块 / 合起态叠卡）= 自己的 footer（下载+收藏+引用）；
- *   · 行信息条 = 时间档一枚（无整组下载/收藏操作条）；
+ *   · 每件（文件卡 / 独立媒体块）= 自己的 footer（下载+收藏+引用）；
+ *   · 叠卡在场（合起态可见块）= 该块的**卡区条**就是这行唯一操作行：**时间 + ZIP +
+ *     星标 + 引用**（作者令 2026-12-13 19:47「把时间并进叠卡条，去掉多余时间行」，
+ *     与用户发送的叠卡单行逐字同形）——行末**零**孤立时间条，全行时间节点恒为 1；
+ *   · 无叠卡的多件组 = 行信息条只留时间档一枚（无整组下载/收藏操作条）；
  *   · 单件交付组逐字保留改前形态（行 footer = 时间+下载+收藏+引用，零逐件单元）。 */
 const rowsCensus = (page) => page.evaluate(() => {
   const rows = Array.from(document.querySelectorAll('#chat .row.pop-artifact:not(.user)'));
@@ -256,7 +259,11 @@ const rowsCensus = (page) => page.evaluate(() => {
   const visible = (n) => { const r = n.getBoundingClientRect(); const c = getComputedStyle(n); return r.height > 0 && r.width > 0 && c.display !== 'none' && c.visibility !== 'hidden'; };
   return rows.map((r) => {
     const bar = r.querySelector(':scope > .duration-badge');
-    const timeEl = bar ? bar.querySelector('.duration-badge-time, [data-ts]') : null;
+    // 行时间节点：读「行里有没有时间」，不看它在哪一层——叠卡行的时间按作者令挂在
+    // 卡区条内（合起态单行），展开态同一节点搬到行末时间条（节点搬迁，绝不复制）。
+    // 逐件 footer 不带时间档 ⇒ 行内唯一时间节点必属本交付行。
+    const rowTimeEl = r.querySelector('.duration-badge .duration-badge-time, .duration-badge [data-ts]');
+    const timeEl = rowTimeEl;
     const units = Array.from(r.querySelectorAll('.pop-item-unit')).map((u) => {
       const card = u.querySelector('.file-card, .pop-media-flat');
       const f = u.querySelector(':scope > .duration-badge');
@@ -279,6 +286,8 @@ const rowsCensus = (page) => page.evaluate(() => {
       units,
       unitCount: units.length,
       timeCount: Array.from(r.querySelectorAll('.duration-badge')).filter((b) => b.querySelector('.duration-badge-time, [data-ts]')).length,
+      // 行末孤立时间条（`:scope > .duration-badge`）条数：叠卡行按作者令 = 0。
+      barCount: Array.from(r.querySelectorAll(':scope > .duration-badge')).filter((b) => b.getBoundingClientRect().height > 0).length,
       bar: {
         visible: !!bar && visible(bar),
         time: !!timeEl,
@@ -290,6 +299,10 @@ const rowsCensus = (page) => page.evaluate(() => {
         visible: visible(blockFooter),
         zip: !!blockFooter.querySelector('.msg-group-dl'),
         fav: !!blockFooter.querySelector('.msg-fav'),
+        // 作者令 2026-12-13 19:47：时间档并入卡区条 ⇒ 该条即单行「时间 + ⭳ ☆ ❞」。
+        time: !!blockFooter.querySelector('.duration-badge-time, [data-ts]'),
+        quote: !!blockFooter.querySelector('.msg-quote-btn, .msg-quote-item-btn'),
+        kids: Array.from(blockFooter.children).map((n) => n.className || n.tagName),
       } : null,
       expandedCardFooters: Array.from(r.querySelectorAll('.pop-expanded-card > .pop-item-footer')).filter(visible).length,
       cardQuoteInCard: r.querySelectorAll('.file-card .msg-quote-item-btn').length,
@@ -314,12 +327,29 @@ function assertItemFooters(tag, row, expect, label) {
   });
 }
 
-/** 行信息条 = 时间档一枚（多件组不再挂整组操作条；时间档 = 该交付 ts）。 */
+/** 无叠卡的多件组：行信息条 = 时间档一枚（不挂整组操作条；时间档 = 该交付 ts）。
+ *  叠卡在场的行改走 assertStackMergedBar（时间并进卡区叠卡条，作者令 2026-12-13 19:47）。 */
 function assertTimeOnlyBar(tag, row, ts, label) {
   ok(`${tag} ${label}：行信息条只留时间档（无整组下载/收藏操作条）`,
     !!row && row.bar.visible && row.bar.time && !row.bar.dl && !row.bar.fav, JSON.stringify(row && row.bar));
   ok(`${tag} ${label}：行信息条时间档 = 该交付 ts`, !!row && row.ts === String(ts), row ? row.ts : 'row missing');
   ok(`${tag} ${label}：行内时间档唯一（不重复生成）`, !!row && row.timeCount === 1, row ? `timeCount=${row.timeCount}` : 'row missing');
+  ok(`${tag} ${label}：每件只一枚自己的 footer（无并排同款操作条）`,
+    !!row && row.units.every((u) => u.insideUnit), row ? JSON.stringify(row.units.map((u) => u.insideUnit)) : 'row missing');
+}
+
+/** 叠卡行（作者令 2026-12-13 19:47）= 卡区叠卡条单行：时间 + ZIP + 星标 + 引用，
+ *  行末**零**孤立时间条、全行时间节点恒为 1（与用户发送的叠卡单行逐字同形）。 */
+function assertStackMergedBar(tag, row, ts, label) {
+  ok(`${tag} ${label}：卡区叠卡条 = 单行（时间 + 整组下载 + 星标 + 引用入口）`,
+    !!row && !!row.stackBlock && row.stackBlock.visible && row.stackBlock.time
+      && row.stackBlock.zip && row.stackBlock.fav && row.stackBlock.quote,
+    JSON.stringify(row && row.stackBlock));
+  ok(`${tag} ${label}：叠卡条时间档 = 该交付 ts`, !!row && row.ts === String(ts), row ? `ts=${row.ts}` : 'row missing');
+  ok(`${tag} ${label}：行末零孤立时间条（时间已并入卡区条，不另出一行）`,
+    !!row && row.barCount === 0, row ? `barCount=${row.barCount}` : 'row missing');
+  ok(`${tag} ${label}：全行时间节点恒为 1（不重复、不累加）`,
+    !!row && row.timeCount === 1, row ? `timeCount=${row.timeCount}` : 'row missing');
   ok(`${tag} ${label}：每件只一枚自己的 footer（无并排同款操作条）`,
     !!row && row.units.every((u) => u.insideUnit), row ? JSON.stringify(row.units.map((u) => u.insideUnit)) : 'row missing');
 }
@@ -353,7 +383,8 @@ for (const [viewName, w, h, scheme] of VIEWS) {
   ok(`${viewName} 混合组行在场（MD 文件卡 + 叠卡同组）`, !!mixed, `rows=${census.length}`);
   if (mixed) {
     assertItemFooters(viewName, mixed, [{ kind: 'file', path: P_MD, name: 'Agent-shell持久化调研报告.md' }], '混合组');
-    assertTimeOnlyBar(viewName, mixed, T_MIXED, '混合组');
+    // 叠卡在场 ⇒ 时间已并进卡区叠卡条（作者令 2026-12-13 19:47），行末不再另出时间条。
+    assertStackMergedBar(viewName, mixed, T_MIXED, '混合组');
     ok(`${viewName} 混合组：叠卡合起态块级键（ZIP + 星标）在叠卡本体下方`,
       !!mixed.stackBlock && mixed.stackBlock.visible && mixed.stackBlock.zip && mixed.stackBlock.fav,
       JSON.stringify(mixed.stackBlock));
@@ -398,8 +429,11 @@ for (const [viewName, w, h, scheme] of VIEWS) {
     }
   }
 
-  // 行级引用（整条消息）仍在行信息条上：覆盖整组三件
-  await clickTarget(mixedLoc.locator(':scope > .duration-badge .msg-quote-btn'));
+  // 叠卡引用入口仍在（作用域 = 整组三件）：叠卡引用入口对齐批 2026-12-13（作者令
+  // 「助手叠卡视角要有引用按钮，与用户侧对齐」）把挂点从行末信息条下移到**卡区块级
+  // 动作条**（与用户媒体行同一挂点 mountQuoteFooterButton、同一枚组件）——行末信息条
+  // 只剩时间档（零重复入口）。
+  await clickTarget(mixedLoc.locator('.pop-group > .duration-badge .msg-quote-btn'));
   const groupQuote = await page.evaluate(async () => {
     const s = (await import('/js/state.js')).default;
     const q = s.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1);
@@ -408,7 +442,7 @@ for (const [viewName, w, h, scheme] of VIEWS) {
   // 行信息条的引用钮 = 叠卡「当前张」口径（单张引用批 2026-11-02 作者令：footer 入口
   // 按当前 front 取该张；createMsgQuoteButton() 的既有语义，本批未动）。逐件引用另在
   // 各件自己的 footer（下一段）。所以这里断言：行条引用存在且指向当前张（front = 图 1）。
-  ok(`${viewName} 行信息条引用钮指向叠卡当前张（既有单张口径，未串到别的件）`,
+  ok(`${viewName} 叠卡块级条引用钮指向叠卡当前张（既有单张口径，未串到别的件）`,
     Array.isArray(groupQuote) && groupQuote.length === 1 && groupQuote[0] === 'stand-states-01.png', JSON.stringify(groupQuote));
   await page.evaluate(async () => { (await import('/js/msgQuote.js')).clearQuote(); });
 
@@ -480,12 +514,18 @@ for (const [viewName, w, h, scheme] of VIEWS) {
       cardFooters: Array.from(row.querySelectorAll('.pop-expanded-card > .pop-item-footer')).filter(vis).length,
       fileUnitFooter: Array.from(row.querySelectorAll('.pop-item-unit > .duration-badge')).filter(vis).length,
       rowBadges: row.querySelectorAll(':scope > .duration-badge').length,
+      // 展开态：整组条退场后时间**不丢**（同一节点搬到行末条），全行仍恒为 1 枚。
+      timeNodes: row.querySelectorAll('.duration-badge-time, .duration-badge [data-ts]').length,
+      rowTimeVisible: Array.from(row.querySelectorAll(':scope > .duration-badge')).filter(vis).length,
     };
   });
   ok(`${viewName} 展开后叠卡块级键退场`, !!expanded && expanded.blockVisible === false, JSON.stringify(expanded));
   ok(`${viewName} 展开后每张媒体卡各带自己的 footer（2 枚）`, !!expanded && expanded.cardFooters === 2, JSON.stringify(expanded));
   ok(`${viewName} 展开后文件件 footer 仍在（逐件归属不随叠卡分态改变）`, !!expanded && expanded.fileUnitFooter === 1, JSON.stringify(expanded));
   ok(`${viewName} 展开态未新增第二枚行级 footer`, !!expanded && expanded.rowBadges === 1, `rowBadges=${expanded && expanded.rowBadges}`);
+  ok(`${viewName} 展开态时间不丢、全行时间节点仍为 1（同一节点搬到行末条，绝不复制）`,
+    !!expanded && expanded.timeNodes === 1 && expanded.rowTimeVisible === 1,
+    JSON.stringify({ timeNodes: expanded && expanded.timeNodes, rowTimeVisible: expanded && expanded.rowTimeVisible }));
   await mixedLoc.screenshot({ path: join(SHOTS, `mixed-expanded-${viewName}-${PHASE}.png`) }).catch(() => {});
   await pill.click();
   await page.waitForTimeout(450);
@@ -510,7 +550,7 @@ for (const [viewName, w, h, scheme] of VIEWS) {
   ok(`${viewName} 仅媒体组：叠卡块级键（ZIP + 星标）在叠卡下方`,
     !!mediaRow && mediaRow.stacks === 1 && !!mediaRow.stackBlock && mediaRow.stackBlock.zip && mediaRow.stackBlock.fav,
     JSON.stringify(mediaRow && mediaRow.stackBlock));
-  assertTimeOnlyBar(viewName, mediaRow, T_MEDIA, '仅媒体组');
+  assertStackMergedBar(viewName, mediaRow, T_MEDIA, '仅媒体组');
 
   const fileOnly = rowByTs(census, T_FILE);
   ok(`${viewName} 单件组逐字保留改前形态：行 footer = 时间+下载+收藏+引用、零逐件单元`,
@@ -572,7 +612,11 @@ for (const [viewName, w, h, scheme] of VIEWS) {
     assertItemFooters(viewName, liveCensus, [{ kind: 'file', path: P_MD, name: 'Agent-shell持久化调研报告.md' }], 'live 腿混合组');
     ok(`${viewName} live 腿：叠卡块级键（ZIP + 星标）在叠卡下方`,
       !!liveCensus && !!liveCensus.stackBlock && liveCensus.stackBlock.zip && liveCensus.stackBlock.fav, JSON.stringify(liveCensus && liveCensus.stackBlock));
-    ok(`${viewName} live 腿行条只留时间档`, !!liveCensus && liveCensus.bar.time && !liveCensus.bar.dl && !liveCensus.bar.fav, JSON.stringify(liveCensus && liveCensus.bar));
+    ok(`${viewName} live 腿：叠卡块级条 = 单行（时间 + ZIP + 星标 + 引用入口；行末零孤立时间条、时间节点唯一）`,
+      !!liveCensus && !!liveCensus.stackBlock && liveCensus.stackBlock.visible && liveCensus.stackBlock.time
+        && liveCensus.stackBlock.zip && liveCensus.stackBlock.fav && liveCensus.stackBlock.quote
+        && liveCensus.barCount === 0 && liveCensus.timeCount === 1,
+      JSON.stringify(liveCensus && { stack: liveCensus.stackBlock, barCount: liveCensus.barCount, timeCount: liveCensus.timeCount }));
     ok(`${viewName} live 腿时间档 ≈ 到达时刻`, !!liveCensus && Math.abs(Number(liveCensus.ts) - Date.now()) < 20000, liveCensus && liveCensus.ts);
     await page.evaluate(() => { const c = document.querySelector('#chat'); c.scrollTop = c.scrollHeight; });
     await page.waitForTimeout(300);
