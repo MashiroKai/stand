@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import nebflow.agent.BotIdentityResolver
 import nebflow.core.plugin.PluginRegistry
 import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore, SafetyMode}
-import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil}
+import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil, ThinkingConfig}
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -168,6 +168,14 @@ private[gateway] object BotRoutes:
         if subagentModelRefField.succeeded then
           Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
+      // Bot 级思考（thinking-mode-gap 阶段 2 批）：字段在场才写（与 modelRef 同一
+      // presence 纪律——缺席 = 不动存量）；null = 清空（跟随下层）。
+      val mainThinkingField = c.downField("mainThinking")
+      val mainThinking =
+        if mainThinkingField.succeeded then mainThinkingField.as[Option[ThinkingConfig]].toOption else None
+      val subagentThinkingField = c.downField("subagentThinking")
+      val subagentThinking =
+        if subagentThinkingField.succeeded then subagentThinkingField.as[Option[ThinkingConfig]].toOption else None
       val safetyModeField = c.downField("safetyMode")
       val parsedSafetyMode: Either[String, Option[Option[String]]] =
         if !safetyModeField.succeeded then Right(None)
@@ -210,7 +218,9 @@ private[gateway] object BotRoutes:
                   subagentModelRef = subagentModelRef,
                   avatarUrl = avatarUrl,
                   projectIds = projectIds,
-                  safetyMode = safetyMode
+                  safetyMode = safetyMode,
+                  mainThinking = mainThinking,
+                  subagentThinking = subagentThinking
                 )
                 .flatMap {
                   case Right(bot) =>
@@ -292,6 +302,9 @@ private[gateway] object BotRoutes:
             val modelRef = c.downField("modelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val subagentModelRef =
               c.downField("subagentModelRef").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+            // Bot 级思考（thinking-mode-gap 阶段 2 批）：缺省 None = 跟随下层。
+            val mainThinking = c.downField("mainThinking").as[Option[ThinkingConfig]].toOption.flatten
+            val subagentThinking = c.downField("subagentThinking").as[Option[ThinkingConfig]].toOption.flatten
             val rawSafetyMode =
               c.downField("safetyMode").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             val parsedSafetyMode: Either[String, Option[String]] = rawSafetyMode match
@@ -324,7 +337,9 @@ private[gateway] object BotRoutes:
                         subagentModelRef = subagentModelRef,
                         avatarUrl = avatarUrl,
                         projectIds = projectIds,
-                        safetyMode = safetyMode
+                        safetyMode = safetyMode,
+                        mainThinking = mainThinking,
+                        subagentThinking = subagentThinking
                       )
                       .flatMap {
                         case Right(bot) =>
