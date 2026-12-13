@@ -3652,6 +3652,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       IO.raiseError(new IllegalStateException("protected-tool-dispatch-not-integrated"))
     else if call.name == nebflow.llm.SearchProviderResolver.KimiWebSearchToolName then
       IO.pure(ToolExecResult(nebflow.llm.SearchProviderResolver.kimiEchoContent(call)))
+    else if call.name == "Bash" && nebflow.core.ask.AskSessions.isAskSession(ctx.sessionId) then
+      // **P5：`AskBashFace.runAskBash` 的生产接线**（ask-scope 批 2026-11-18 设计的
+      // 「post-hook pre-routing 边界的 ask Bash 单点（AgentSessionExecution 消费）」此前只有
+      // 壳、没有生产调用方）。ask 会话（Canvas 文件问答 / GitViz）的 Bash 只能是**只读查询**：
+      //  - 白名单外的命令 ⇒ 拒绝（fail-closed），每次拒绝落 `AskWriteAudit`（越权尝试留痕）；
+      //  - 灰区（只读白名单内、但词法闸因 `>`/`<`/`$` 等拒绝）⇒ P3 起改走判官腿 + 转人工卡，
+      //    判官不可用时出卡且仍按 fail-closed 拒绝（作者裁定 O-1「同批改，直接生效」）。
+      // 放在 registry 查表之前：这条面上「Bash」的语义就是只读查询，不该再被通用 BashTool 的
+      // 权限/设备/后台语义重新解释一遍（设备面 ask 恒本机，`AskPathBoundary` 管绑定文档）。
+      nebflow.core.ask.AskBashFace
+        .runAskBash(call.input, ctx)
+        .map { case (out, isErr) => ToolExecResult(out, isError = isErr) }
+        .handleErrorWith(e => IO.pure(ToolExecResult(s"Ask Bash failed: ${e.getMessage}", isError = true)))
     else
       // Issue #18: adapters mark tool calls whose arguments JSON could not be
       // parsed (rescued past repair). Executing them would surface a misleading
