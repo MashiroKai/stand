@@ -25,7 +25,7 @@ import scala.collection.mutable
  *  2. 熔断：每会话执行上限 3 次；连败 2 次停 10 分钟（注入时钟）；卡超时/用户拒绝
  *     同入连败；成功清零连败；会话终态 clear 零残留。
  *  3. 卡面派生：dangerLevel=2 横幅标签（桌面键入（desktop_type））；动作摘要脱敏
- *     （键入内容只有字符数，值本体永不上卡）；cardExtra 字段（第 N 次/上限/120s/scope）。
+ *     （键入内容只有字符数，值本体永不上卡）；cardExtra 字段（第 N 次/生效上限/确认卡时限/scope）。
  *  4. key 动词白名单翻译：命名键→SendKeys 形；修饰键组合；未知多字符段拒绝
  *     （key 不是自由文本通道——防绕过凭据形状检查）；SendKeys 特殊字符全量转义。
  *  5. 工具面（假执行器注入）：开关关→拒；宿主→HOST-PROTECTED；凭据形状→拒；
@@ -284,7 +284,7 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
     assert(!s2.contains("login-password"), s2)
   }
 
-  test("卡面：cardExtra 字段（第 N 次/熔断上限/120s/single-action）") {
+  test("卡面：cardExtra 字段（第 N 次/熔断上限/确认卡时限/single-action）") {
     DesktopWriteGate.DesktopWriteBreaker.recordApproved(sid)
     val extra = DesktopWriteGate.cardExtra(sid)
     assertEquals(extra("sessionCount").flatMap(_.asNumber).flatMap(_.toInt), Some(2))

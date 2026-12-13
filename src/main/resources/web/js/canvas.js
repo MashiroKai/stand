@@ -3029,7 +3029,15 @@ function renderUrlPane(pane, url) {
     body.replaceChildren(box);
   };
 
-  const showFallback = (reason) => {
+  // bu-owner-restore-20261213（作者 12-13 拍板 P1 方案 B）：引擎重启后进程内归属登记
+  // 丢失，旧卡标题是硬编码「无法通过内置浏览器打开该页面」、原因行是服务端原文
+  // 「该浏览器会话没有归属记录」，而「重试」只会重跑同一段失败链路 —— 现象就是
+  // 「重试必然再失败」。现在按服务端加性 `code` 分档：归属类失败如实说「引擎刚重启
+  // 过，这个页面需要重开一次」，主按钮改成「重新打开页面」（真重开：先 browser-close
+  // 掉旧签，再走 /api/canvas/browser-open 全链路拿新票，不复现旧错误）；其余失败仍
+  // 按「真故障」口径给原因 + 在新窗口打开 + 重试。
+  const REOPEN_CODES = new Set(['browser-session-unowned', 'browser-session-owner-mismatch']);
+  const showFallback = (reason, code) => {
     if (disposed) return;
     if (streamHandle) {
       try { streamHandle.dispose(); } catch (_) {}
@@ -3041,37 +3049,54 @@ function renderUrlPane(pane, url) {
     mFwd.disabled = true;
     reloadBtn.disabled = true;
 
+    const needReopen = REOPEN_CODES.has(String(code || ''));
+
     const card = document.createElement('div');
     card.className = 'canvas-url-fallback';
     card.setAttribute('role', 'status');
 
     const title = document.createElement('div');
     title.className = 'canvas-url-fallback-title';
-    title.textContent = '无法通过内置浏览器打开该页面';
+    title.textContent = needReopen
+      ? '引擎刚重启过，这个页面需要重开一次'
+      : '无法通过内置浏览器打开该页面';
 
     const msg = document.createElement('div');
     msg.className = 'canvas-url-fallback-reason';
-    msg.textContent = String(reason || '内置浏览器不可用或连接中断');
+    msg.textContent = needReopen
+      ? '内置浏览器还在，只是引擎重启后丢了它的归属登记。点下面按钮重开一次即可，登录状态不会丢。'
+      : String(reason || '内置浏览器不可用或连接中断');
 
     const actions = document.createElement('div');
     actions.className = 'canvas-url-fallback-actions';
 
     const extBtn = document.createElement('a');
-    extBtn.className = 'canvas-url-fallback-primary';
+    extBtn.className = needReopen ? 'canvas-url-fallback-retry' : 'canvas-url-fallback-primary';
     extBtn.href = currentUrl;
     extBtn.target = '_blank';
     extBtn.rel = 'noopener noreferrer';
     extBtn.textContent = '在新窗口打开';
 
-    const retryBtn = document.createElement('button');
-    retryBtn.type = 'button';
-    retryBtn.className = 'canvas-url-fallback-retry';
-    retryBtn.textContent = '重试';
-    retryBtn.addEventListener('click', () => {
-      if (!disposed) startStream();
-    });
+    if (needReopen) {
+      const reopenBtn = document.createElement('button');
+      reopenBtn.type = 'button';
+      reopenBtn.className = 'canvas-url-fallback-primary';
+      reopenBtn.textContent = '重新打开页面';
+      reopenBtn.addEventListener('click', () => {
+        if (!disposed) startStream();
+      });
+      actions.append(reopenBtn, extBtn);
+    } else {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'canvas-url-fallback-retry';
+      retryBtn.textContent = '重试';
+      retryBtn.addEventListener('click', () => {
+        if (!disposed) startStream();
+      });
+      actions.append(extBtn, retryBtn);
+    }
 
-    actions.append(extBtn, retryBtn);
     card.append(title, msg, actions);
     body.replaceChildren(card);
   };
@@ -3092,7 +3117,7 @@ function renderUrlPane(pane, url) {
       const data = await resp.json().catch(() => ({}));
       if (disposed) return;
       if (!resp.ok || !data.ok || !data.ticket) {
-        showFallback(data.error || `打开失败（HTTP ${resp.status}）`);
+        showFallback(data.error || `打开失败（HTTP ${resp.status}）`, data.code);
         return;
       }
 
@@ -3128,8 +3153,8 @@ function renderUrlPane(pane, url) {
             mFwd.disabled = !msg.canGoForward;
           }
         },
-        onFallback: (reason) => {
-          showFallback(reason);
+        onFallback: (reason, code) => {
+          showFallback(reason, code);
         },
       });
     } catch (err) {

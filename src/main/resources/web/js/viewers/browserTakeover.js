@@ -235,7 +235,7 @@ export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
 /**
  * Mount a direct BU browser stream inside a Canvas `url` tab (no AskHost correlationId).
  * @param {HTMLElement} pane
- * @param {{ ticket: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string) => void }} opts
+ * @param {{ ticket: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void }} opts
  */
 export function mountCanvasBrowserStream(pane, opts = {}) {
   let navFn = () => false;
@@ -255,7 +255,7 @@ export function mountCanvasBrowserStream(pane, opts = {}) {
 
 /**
  * @param {HTMLElement} pane
- * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string) => void, onNavReady?: (fn: (action: string) => boolean) => void }} opts
+ * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void, onNavReady?: (fn: (action: string) => boolean) => void }} opts
  */
 function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId, canvasUrlMode = false, onReady, onUrlChange, onFallback, onNavReady }) {
   const watch = mode === 'watch';
@@ -634,7 +634,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
           if (msg.error) {
             inputRevoked = true;
             if (canvasUrlMode && onFallback) {
-              onFallback(msg.error);
+              // bu-owner-restore-20261213：把服务端加性 `code` 一并交回调用方，供
+              // fallback 卡分档（未登记归属 ⇒ 「引擎刚重启过，需重开一次」）。
+              onFallback(msg.error, msg.code);
               return;
             }
             setDisconnectedBanner(true);

@@ -18,6 +18,12 @@ import scala.util.Try
 /**
  * 会话注册表记录。字段与格式同种子插件 `sessions/<name>.json`（port/pid/chromePath/
  * userDataDir/startedAt），两侧读写同一份文件：守护进程与种子脚本共享同一批会话。
+ *
+ * `owner`（bu-owner-restore-20261213，作者 2026-12-13 拍板 P1 方案 B）是**加性字段**：
+ * 归属登记本体是进程内存态（[[BrowserTakeoverRegistry]]），引擎重启即失，而 Chrome 与
+ * 本文件仍在——重启后唯一的可信归属来源就是它。种子脚本按已知键读取，未知键忽略。
+ * `None` = 本改动前写下的旧记录 / 无 creator 的开会话路径（此时维持「无主」口径，
+ * 不猜、不认领）。
  */
 final case class BrowserRecord(
   name: String,
@@ -25,17 +31,22 @@ final case class BrowserRecord(
   pid: Option[Long],
   chromePath: String,
   userDataDir: String,
-  startedAt: String
+  startedAt: String,
+  owner: Option[String] = None
 ):
 
-  def toJson: Json = Json.obj(
-    "name" -> name.asJson,
-    "port" -> port.asJson,
-    "pid" -> pid.asJson,
-    "chromePath" -> chromePath.asJson,
-    "userDataDir" -> userDataDir.asJson,
-    "startedAt" -> startedAt.asJson
-  )
+  def toJson: Json =
+    val base = Json.obj(
+      "name" -> name.asJson,
+      "port" -> port.asJson,
+      "pid" -> pid.asJson,
+      "chromePath" -> chromePath.asJson,
+      "userDataDir" -> userDataDir.asJson,
+      "startedAt" -> startedAt.asJson
+    )
+    owner.filter(_.nonEmpty) match
+      case Some(o) => base.mapObject(_.add("owner", o.asJson))
+      case None => base
 
 /**
  * 守护进程侧常驻浏览器会话管理器（P0 一等工具面的运行期核心）。
@@ -125,7 +136,8 @@ object BrowserSessions:
               pid = h.get[Long]("pid").toOption,
               chromePath = h.get[String]("chromePath").getOrElse(""),
               userDataDir = h.get[String]("userDataDir").getOrElse(""),
-              startedAt = h.get[String]("startedAt").getOrElse("")
+              startedAt = h.get[String]("startedAt").getOrElse(""),
+              owner = h.get[String]("owner").toOption.map(_.trim).filter(_.nonEmpty)
             )
           }
         }
@@ -269,10 +281,65 @@ object BrowserSessions:
       Option(tabHandles.remove(k)).foreach(h => Try(h.page.close()))
     }
 
+  // ── 归属自愈（bu-owner-restore-20261213 · 作者 12-13 拍板 P1 方案 B）────────
+  //
+  // 缺陷（845bd77a1 实测）：归属登记是进程内存态，引擎重启即空；而 Chrome 与会话记录
+  // 仍在 ⇒ ensure 走 live-attach 分支、该分支不补登记 ⇒ 直连（Canvas）与围观（watch）
+  // 全部报「该浏览器会话没有归属记录」，且前端重试必然再失败。归属判据本身没有错，
+  // 错在「重启后没人重新登记」。
+  //
+  // 三条复原口径（**不放松任何 owner 判据**）：
+  //   ① 来源 = `sessions/<name>.json` 里开会话时持久化的 `owner`（Canvas 固定
+  //      `__canvas__` / agent 会话 id，均为服务端上下文，模型与请求不可传）；
+  //   ② 写入一律经 `BrowserTakeoverRegistry.created`（**仅空位写**，首个 owner 不变，
+  //      异主不会被覆盖，`begin/beginDirect` 的归属不匹配分支原样保留）；
+  //   ③ 只复原登记位，不恢复租约、不复活会话——在线与否仍由 `isLive`/`existing`
+  //      的既有判据决定（旧记录指向已退出的 Chrome 时照旧报「已不在线」）。
+
+  /** 记录里的持久化 owner → 登记位（仅空位写；无 owner 的旧记录维持「无主」）。 */
+  private def restoreOwnership(rec: BrowserRecord): Unit =
+    rec.owner.filter(_.nonEmpty).foreach(o => takeoverRegistry.created(rec.name, o))
+
+  /** 当前线程 creator（`withCreator`）→ 登记位（与 launch 分支同一句话，仅空位写）。 */
+  private def registerCreatorOwner(name: String): Unit =
+    Option(creator.get()).filter(_.nonEmpty).foreach(o => takeoverRegistry.created(name, o))
+
+  /**
+   * 读侧自愈：按 `sessions/<name>.json` 复原单个会话的归属登记（无记录则无副作用）。
+   * 调用点 = 所有以「有无归属」为闸的入口（ensure / existing / watchPage / 接管直连），
+   * 使重启后的首个人为入口自行恢复，而不是报一句无从自救的错误。
+   */
+  def restoreOwnershipFromRecord(name: String, home: Path = homeRoot()): Unit =
+    readRecord(home, name).foreach(restoreOwnership)
+
+  /**
+   * 枚举侧自愈：扫描 `sessions` 目录下的全部 `*.json`，把持久化了 owner 的记录补进登记。
+   * 围观索票（`watchableSessionsOf`）必须先过这一道——重启后登记表为空、而面板
+   * 是按「登记反查」枚举的，否则会一直显示「暂无活跃浏览器会话」。
+   */
+  def restoreOwnershipFromDisk(home: Path = homeRoot()): Unit =
+    val dir = home.resolve("sessions")
+    if Files.isDirectory(dir) then
+      val stream = Files.list(dir)
+      try
+        stream
+          .iterator()
+          .asScala
+          .filter(p => p.getFileName.toString.endsWith(".json"))
+          .toList
+          .foreach { p =>
+            val n = p.getFileName.toString
+            restoreOwnershipFromRecord(n.dropRight(".json".length), home)
+          }
+      finally stream.close()
+
   /** 已有在线会话则复用（必要时重连页面），否则启动新浏览器。 */
   def ensure(name: String, home: Path = homeRoot()): Handle =
     readRecord(home, name) match
       case Some(rec) if isLive(rec) =>
+        // 归属自愈：记录里的 owner 与 creator 依次补登记（均仅空位写）。
+        restoreOwnership(rec)
+        registerCreatorOwner(name)
         Option(handles.get(name)).filter(h => h.page.isOpen && h.record.port == rec.port) match
           case Some(h) => h
           case None =>
@@ -282,8 +349,9 @@ object BrowserSessions:
         closeHandle(name)
         closeTabHandlesForSession(name)
         takeoverRegistry.remove(name)
-        val rec = launch(name, home)
-        Option(creator.get()).filter(_.nonEmpty).foreach(owner => takeoverRegistry.created(name, owner))
+        val ownerOpt = Option(creator.get()).filter(_.nonEmpty)
+        val rec = launch(name, home).copy(owner = ownerOpt)
+        ownerOpt.foreach(owner => takeoverRegistry.created(name, owner))
         writeRecord(home, rec)
         attach(rec)
 
@@ -296,6 +364,7 @@ object BrowserSessions:
       throw new IllegalStateException(
         s"浏览器会话 '$name' 已不在线（进程或调试端口已退出）。调用 browser_open 重开；登录态保存在其 profile 中。"
       )
+    restoreOwnership(rec)
     Option(handles.get(name)).filter(h => h.page.isOpen && h.record.port == rec.port).getOrElse {
       closeHandle(name)
       attach(rec)
@@ -310,6 +379,7 @@ object BrowserSessions:
       throw new IllegalStateException(
         s"浏览器会话 '$name' 已不在线（进程或调试端口已退出）。调用 browser_open 重开；登录态保存在其 profile 中。"
       )
+    restoreOwnership(rec)
     Option(tabHandles.get((name, tabId))).filter(h => h.page.isOpen && h.record.port == rec.port).getOrElse {
       closeTabHandle(name, tabId)
       attachTabHandle(rec, tabId)
@@ -333,16 +403,25 @@ object BrowserSessions:
    * BU 按需围观入口批 · 支1：某 agent 会话名下**在线**的浏览器会话名——归属登记为
    * 主（`sessionsOwnedBy`，登记 ≈ 开着）、在线探测为辅（兜引擎重启后登记被清的窗口，
    * 与接管同款「重启后归属全失」口径）。围观票发放判据：空集 = 暂无活跃浏览器会话。
+   *
+   * bu-owner-restore-20261213：重启后登记表为空，故先按 `sessions` 目录里记录的持久化
+   * owner 复原（`restoreOwnershipFromDisk`）——这句就是上面「在线探测为辅」缺失的
+   * 那半边兜底；在线仍由 `isSessionLive` 判（死会话不进结果集）。
    */
   def watchableSessionsOf(owner: String): List[String] =
+    restoreOwnershipFromDisk()
     takeoverRegistry.sessionsOwnedBy(owner).filter(isSessionLive)
 
   /**
    * BU 按需围观入口批 · 支1：围观路径的页面获取——闸 = 可信归属登记（`isOwned`，
    * 无主会话拒围观，同接管口径），**不读接管租约**（围观不持租约、不挡动词）。
    * Caller must pass the watch gate; callbacks must not block the CDP listener.
+   *
+   * bu-owner-restore-20261213：闸之前先按记录复原登记（否则重启后围观恒被判无主）；
+   * 闸判据与文案不动——确实没有 owner 的会话照旧拒围观。
    */
   private[nebflow] def watchPage(name: String, tabId: Option[String] = None): CdpConnection =
+    restoreOwnershipFromRecord(name)
     if !takeoverRegistry.isOwned(name) then throw new IllegalStateException("该浏览器会话没有归属记录")
     tabId.map(_.trim).filter(_.nonEmpty) match
       case Some(tid) => existingForTab(name, tid).page
