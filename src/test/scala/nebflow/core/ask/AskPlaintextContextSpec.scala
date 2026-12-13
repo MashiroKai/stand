@@ -22,7 +22,10 @@ import java.nio.file.Files
  *   P1 真源读盘：小/中文件**完整**进上下文 + 明写「以上为目标文件全文…无截断」；
  *   P2 超预算：客观给「已附前 N 字符 / 全文共 M 字符 / 其余用 Read 取」，禁旧字样；
  *   P3 文件腿失败：说「本轮未附正文，可 Read 取」，**不得**命令模型宣告读不到；
- *   P4 PDF：身份行不是全文 ⇒ 不得错报「全文无截断」（范围由 PDF 补章承担）。
+ *   P4 PDF：身份行不是全文 ⇒ 不得错报「全文无截断」（范围由 PDF 补章承担）；
+ *   P5 单路预算 32000（作者 2026-12-13 12:29 裁定）+ 总上下文上界不变式；
+ *   P5b 实盘 20k 字符级文档在 32000 下完整注入；P5c 预算边界（=32000 不截断，
+ *   +1 字符即客观标注未附起点）。
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 final class AskPlaintextContextSpec extends munit.FunSuite:
@@ -120,6 +123,45 @@ final class AskPlaintextContextSpec extends munit.FunSuite:
     assert(!block.contains("超预算截断"), "旧标记不得再出现")
     assert(block.contains("甲" * 200), "已附文本必须仍是原文前段（不得换成省略号）")
     assert(!block.contains("乙"), "超出预算的尾部不附上（预算语义不变，只改说明）")
+  }
+
+  // ── P5 单路预算 = 32000（作者裁定 2026-12-13 12:29，产品参数变更硬钉）──────
+
+  test("P5 单路预算 FileMaxChars = 32000（作者裁定值；改动须同看总上下文上界）") {
+    assertEquals(AskBudgets.FileMaxChars, 32000, "作者 2026-12-13 12:29 裁定「调大到 32000 字符」")
+    // 总上下文不变式：文件路 + 图谱路 + 记忆路的最坏上界（改动任一路都要重算）。
+    val worst =
+      AskBudgets.FileMaxChars + AskBudgets.NeighborMax * AskBudgets.NeighborSnippetMax +
+        AskBudgets.RecallMax * AskBudgets.RecallExcerptMax
+    assertEquals(worst, 38600, "最坏总上下文上界 = 32000 + 6×600 + 5×600")
+  }
+
+  test("P5b 实盘中大型文档（≈20,000 字符）在 32000 预算下**完整**注入，不再要求 Read 补读") {
+    // 实盘口径：这台开发机上 ask 目标文档最大约 60 KB（中文 ≈ 20k 字符）——正是
+    // 本次上调要覆盖的尺寸；16000 时代这类文档一律被截断。
+    val marker = "PLAINTEXT-MID-MARK"
+    val text = "甲" * 10000 + marker + "乙" * 9982
+    assert(text.length > 16000, "该样例必须超过旧预算（否则测不到本次上调）")
+    assert(text.length < 32000, "该样例必须落在新预算内")
+    val block = blockFor(Some(text))
+    assert(block.contains(marker), "中段内容必须在上下文块里（完整注入）")
+    assert(block.contains(s"以上为目标文件全文，共 ${text.length} 字符"), block.takeRight(200))
+    assert(block.contains("无截断"), "新预算内必须客观声明无截断")
+  }
+
+  test("P5c 32000 边界：恰好等于预算不截断；超出 1 字符即按客观范围标注") {
+    val exact = "丁" * AskBudgets.FileMaxChars
+    val exactBlock = blockFor(Some(exact))
+    assert(exactBlock.contains(s"以上为目标文件全文，共 ${AskBudgets.FileMaxChars} 字符"), exactBlock.takeRight(200))
+    assert(exactBlock.contains("无截断"), "恰好等于预算 ⇒ 仍是完整注入")
+    val over = "丁" * AskBudgets.FileMaxChars + "戊"
+    val overBlock = blockFor(Some(over))
+    assert(
+      overBlock.contains(s"本段为前 ${AskBudgets.FileMaxChars} 字符，全文共 ${AskBudgets.FileMaxChars + 1} 字符"),
+      overBlock.takeRight(240)
+    )
+    assert(!overBlock.contains("无截断"), "超出 1 字符即不得声称无截断")
+    assert(overBlock.contains(s"第 ${AskBudgets.FileMaxChars + 1} 字符之后未附"), "未附起点必须精确到字符")
   }
 
   // ── P3 文件腿失败：不命令模型宣告读不到 ───────────────────────────────────

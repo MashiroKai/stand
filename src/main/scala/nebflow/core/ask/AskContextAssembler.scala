@@ -17,8 +17,20 @@ import cats.syntax.all.*
 
 /** 单路预算（机制稿 §3.2「截断上限 = 单路预算」）。 */
 object AskBudgets:
-  /** 文件全文入上下文上限（chars）。超出截断 + 标注。 */
-  val FileMaxChars: Int = 16000
+  /**
+   * 文件全文入上下文上限（chars）。超出截断 + 标注（标注口径见 [[AskContextAssembler.renderBlock]]）。
+   *
+   * 16000 → 32000（作者裁定 2026-12-13 12:29「调大到 32000 字符再追并」）：实盘 ask
+   * 目标文档 11–60 KB（含中文时约 4k–20k 字符），16000 会把中大型文档一律截断，明文
+   * 问答因此频繁落到「其余请 Read」的补救腿；32000 覆盖上述全部实盘目标，一次性完整
+   * 注入。
+   *
+   * 单路预算不变式（本值是与另外两路共同构成的总预算，改动须同看）：
+   * 最坏总上下文 = 本值 + [[NeighborMax]]×[[NeighborSnippetMax]] + [[RecallMax]]×
+   * [[RecallExcerptMax]] = 32000 + 6×600 + 5×600 = 38600 字符（≈30k tokens 量级，
+   * 中文按近似 1 字符 1 token 估）；任何一路预算上调都要重算这条上界。
+   */
+  val FileMaxChars: Int = 32000
 
   /** 图谱邻接段条数上限（1-2 跳去重后）。 */
   val NeighborMax: Int = 6
