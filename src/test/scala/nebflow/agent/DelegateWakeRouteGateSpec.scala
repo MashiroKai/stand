@@ -2,7 +2,7 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.effect.std.Dispatcher
-import cats.effect.{Ref}
+import cats.effect.Ref
 import cats.syntax.all.*
 import fs2.Stream
 import munit.CatsEffectSuite
