@@ -60,9 +60,13 @@ const KIND_KEYS = {
   budget: 'provider.quota.kind.budget',
 };
 
-function kindLabel(kind) {
-  const key = KIND_KEYS[String(kind || '')];
-  return key ? t(key) : String(kind || '');
+function kindLabel(w) {
+  // LiteLLM 平台多层预算窗（2026-12-14 UTSC 实测 3h/12h/24h 三层）：带 duration
+  // 的预算窗直接以时长为标签（"3h"/"12h"/"24h"——窗的身份就是周期），无 duration
+  // 的预算窗维持「预算」。其余种类走 locale 键单源；未登记种类露原词面，漂移可见。
+  if (String(w?.kind) === 'budget' && w?.duration) return String(w.duration);
+  const key = KIND_KEYS[String(w?.kind || w || '')];
+  return key ? t(key) : String(w?.kind || w || '');
 }
 
 /**
@@ -89,19 +93,28 @@ function toneOf(pct) {
   return 'ok';
 }
 
-function windowCellHTML(w) {
+/** 金额速读格式（litellm budget 窗 / totalSpend：≥100 取整，<100 一位小数）。 */
+function fmtMoney(n) {
+  return '$' + (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+}
+
+function windowCellHTML(w, money = false) {
   const pct = typeof w.usedPercent === 'number' ? Math.round(w.usedPercent) : null;
   const tone = toneOf(pct);
   const fill = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  // 卡面 = 窗口种类 + 百分比（用户令②2026-12-14：「只显示百分比，不用显示具体
+  // 限了多少」）；used/limit 数值全部回 title 悬浮完整语义层。
   const detail = [];
   if (typeof w.used === 'number' && typeof w.limit === 'number') {
-    detail.push(`${w.used}/${w.limit}`);
+    // title 悬浮的 used 可读化：整数原样（554），小数两位（35.56）。
+    const used = Number.isInteger(w.used) ? String(w.used) : w.used.toFixed(2);
+    detail.push(`${used}/${w.limit}`);
   }
   const reset = resetText(w.resetAt);
   if (reset) detail.push(`${t('provider.quota.resetAt')}${reset}`);
   const title = detail.join(' · ');
   return `<span class="cfg-quota-cell"${tone ? ` data-tone="${tone}"` : ''}${title ? ` title="${escapeHtml(title)}"` : ''}>`
-    + `<span class="cfg-quota-kind">${escapeHtml(kindLabel(w.kind))}</span>`
+    + `<span class="cfg-quota-kind">${escapeHtml(kindLabel(w))}</span>`
     + (pct == null
       ? ''
       : `<span class="cfg-quota-bar"><span class="cfg-quota-fill" style="width:${fill}%"></span></span>`
@@ -111,16 +124,20 @@ function windowCellHTML(w) {
 
 /**
  * 额度徽标 HTML（ unsupported / 失败 / 零窗口 = ''——安静纪律）。
+ * 卡面 = 窗口（种类+条+百分比）+ 限额（limit 有数才显：限 4000 / 限 $100）；
+ * used 数值 / 累计消费 / 预算周期全部只在 title 悬浮（完整语义层）——
+ * 用户令（2026-12-14）：「百分比已经够用了，要的是细致的窗口限制」。
  * @param {any|null} data /api/provider/quota 响应
  * @returns {string}
  */
 export function quotaChipHTML(data) {
   if (!data || !data.ok || !data.supported) return '';
   const q = data.quota || {};
-  const cells = Array.isArray(q.windows) ? q.windows.map(windowCellHTML).join('') : '';
+  const money = String(q.family || '') === 'litellm'; // budget 窗 limit 的计价语义
+  const cells = Array.isArray(q.windows) ? q.windows.map((w) => windowCellHTML(w, money)).join('') : '';
   if (!cells) return '';
   const extra = [];
-  if (typeof q.totalSpend === 'number') extra.push(`${t('provider.quota.totalSpend')}${q.totalSpend}`);
+  if (typeof q.totalSpend === 'number') extra.push(`${t('provider.quota.totalSpend')}$${q.totalSpend.toFixed(2)}`);
   if (q.budgetDuration) extra.push(`${t('provider.quota.budgetDuration')} ${q.budgetDuration}`);
   const title = extra.join(' · ');
   return `<span class="cfg-quota-chip"${title ? ` title="${escapeHtml(title)}"` : ''}>${cells}</span>`;

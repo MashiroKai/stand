@@ -217,6 +217,42 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
     assertEquals(s2.hcursor.downField("windows").as[List[io.circe.Json]].getOrElse(Nil), Nil)
   }
 
+  test("parseLitellm: 平台多层预算窗（budget_limits 3h/12h + key 预算 24h）→ 三窗 duration 升序；2026-12-14 UTSC 实测形状") {
+    val body = json("""{"info":{"spend":35.56,"total_spend":705.71,"max_budget":100.0,"budget_duration":"24h",
+        "budget_reset_at":"2026-12-14T16:00:00+00:00",
+        "budget_limits":[
+          {"reset_at":"2026-12-14T03:00:00+08:00","max_budget":30.0,"budget_duration":"3h"},
+          {"reset_at":"2026-12-14T12:00:00+08:00","max_budget":70.0,"budget_duration":"12h"}],
+        "budget_limits_usage":{"3h":{"current_spend":30.0002},"12h":{"current_spend":30.0002}}}}""")
+    val snapshot = ProviderQuotaProbe.parseLitellm(body).getOrElse(fail("should parse"))
+    val windows = snapshot.hcursor.downField("windows").as[List[io.circe.Json]].getOrElse(Nil)
+    // 三窗齐：duration 升序（3h 最紧最显眼 → 12h → 24h）
+    assertEquals(
+      windows.map(_.hcursor.downField("duration").as[Option[String]].toOption.getOrElse(None)),
+      List(Some("3h"), Some("12h"), Some("24h"))
+    )
+    assertEquals(windows.map(_.hcursor.downField("kind").as[String].getOrElse("")), List("budget", "budget", "budget"))
+    // 3h 窗：30.0002/30 → clamp 100；12h 窗 43%；24h 窗 35.56%
+    assertEquals(
+      windows(0).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0),
+      Right(100.0)
+    )
+    assertEquals(windows(0).hcursor.downField("limit").as[Double], Right(30.0))
+    assertEquals(windows(1).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0), Right(42.9))
+    assertEquals(windows(1).hcursor.downField("limit").as[Double], Right(70.0))
+    assertEquals(
+      windows(2).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0),
+      Right(35.6)
+    )
+    // resetAt ISO（带 +08:00 偏移）→ ms；3h 窗 reset = 2026-12-14T03:00:00+08:00
+    assert(windows(0).hcursor.downField("resetAt").as[Option[Long]].toOption.flatten.isDefined)
+    // 兼容腿：无 budget_limits 字段 = 仅 key 预算窗（旧行为不回归）
+    val legacy = ProviderQuotaProbe.parseLitellm(json("""{"info":{"spend":1.0,"max_budget":10.0,"budget_duration":"24h"}}""")).getOrElse(fail("should parse"))
+    val lw = legacy.hcursor.downField("windows").as[List[io.circe.Json]].getOrElse(Nil)
+    assertEquals(lw.length, 1)
+    assertEquals(lw(0).hcursor.downField("duration").as[Option[String]], Right(Some("24h")))
+  }
+
   // ── 4. 真实 HTTP 一击（本地 stub）────────────────────────────
 
   private def withStub[A](handler: com.sun.net.httpserver.HttpExchange => Unit)(f: String => A): A =
