@@ -1694,6 +1694,12 @@
    结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
 .nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
 .nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
+/* 主窗零块角标批（作者裁定 2026-12-14「主窗零块角标可点开」）：角标展开 ⇒ 零块行
+   回显——上一条收起规则的展开态豁免（展开戳双形态：行侧键 + 气泡侧 `:has`，同
+   1540-1543 口径；本条紧随其后同特异性 ⇒ 展开态胜）。setZeroBlockExpanded 收回
+   即摘戳，行回收起档；footer 仍不显（1522/1542 口径不动）。 */
+.nf-hide-main-non-report #chat .row[data-nf-zero-expanded],
+.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-expanded]) { display: flex; }
 /* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
    nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
 .nf-hide-main-non-report #chat .row.ai.thinking-row,

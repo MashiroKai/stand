@@ -121,12 +121,21 @@ function stampRow(bubble, key) {
  *  bubbles never stamped. */
 export function setZeroBlockExpanded(bubble, expanded) {
   if (!bubble || bubble._nfZeroFull === undefined) return;
+  const row = bubble.closest ? bubble.closest('.row') : null;
   if (expanded) {
     bubble.hidden = false;
+    // 主窗零块角标批（作者裁定 2026-12-14）：展开态行回显戳——
+    // nf-hide-main-non-report 档下零块行整行 display:none，泡揭了行还藏着；
+    // 行侧 + 气泡侧双形态戳（stampRow 同款双路）让 chat.css 的展开回显规则
+    // 把行掀开。收回即摘戳，行回到收起档。
+    bubble.dataset.nfZeroExpanded = '1';
+    if (row && row.dataset) row.dataset.nfZeroExpanded = '1';
     bubble.classList.add('nf-output-raw');
     setHtmlTree(bubble, '<pre class="nf-output-raw-pre">' + escapeHtml(bubble._nfZeroFull) + '</pre>');
   } else {
     bubble.classList.remove('nf-output-raw');
+    delete bubble.dataset.nfZeroExpanded;
+    if (row && row.dataset) delete row.dataset.nfZeroExpanded;
     bubble.hidden = true;
     setHtmlTree(bubble, window.renderMarkdown(bubble._nfZeroFull, { report: true }));
   }

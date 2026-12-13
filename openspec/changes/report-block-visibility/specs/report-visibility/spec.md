@@ -55,6 +55,13 @@ The report discipline SHALL be injected on the sessions a user reads — the roo
 - **AND** a non-root temp session keeps its free face verbatim (the frame stamp for temp is always false, so the discipline never swallows it)
 - **AND** the temp shell's CSS restore档 (botMode.css) exempts rows carrying the zero/empty stamps — the `!important` conversational restores must never force a folded row open
 
+#### Scenario: [RV-SCN-008] Main-window zero-block badge unfolds and refolds (author ruling 2026-12-14: 修成可点开)
+
+- **WHEN** a root-agent or temp session reply without a report block is folded in the main window (`#chat`), for either the live done path or the history rebuild path
+- **THEN** the turn carries a clickable badge header (built for pure zero-block turns; turns containing a report block keep their headerless main-window face unchanged)
+- **AND** one click unfolds the zero-block full source via the shared `setZeroBlockExpanded` primitive and reveals the collapsed row (the `data-nf-zero-expanded` stamp, dual row/bubble form, exempts the row from the hide-process-text collapse); a second click refolds it
+- **AND** the toggle swaps zero-block bubbles ONLY — report bubbles keep their block-body face and tucked process rows stay tucked (no process drawer in the main window)
+
 ### Requirement: [RV-REQ-005] Child progress carries block bodies only
 
 Child progress SHALL stay limited to report block bodies (author rollback order 2026-12-14 restored the pre-2026-12-11 verdict; the 2026-12-11 full-text fallback made every tool-gap narration a progress event and was the root cause of the parent-wake incident fixed in #4710). A message without a balanced non-empty report block, with an unterminated one, or with only an empty pair SHALL produce no progress event; markers SHALL never reach the user-visible progress face.

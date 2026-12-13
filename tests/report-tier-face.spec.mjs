@@ -8,8 +8,10 @@
 //      块内正文可见、**块外文字不可见**、转录零裸标签（补注入后提示词与显示面同
 //      等级——注入不得把标签泄漏到用户眼前）。
 //   R2 temp 零块回复 ⇒ 默认折进角标（气泡 hidden、正文留 DOM），与根会话同口径；
-//      空块对整行收起。展开原语与根共用（turnGroup swapOutputFaces 读同一戳；
-//      主窗 turn-header 为展示档不绑 toggle——根会话同样如此，见 F2 基线红）。
+//      空块对整行收起。展开原语与根共用（turnGroup swapOutputFaces 读同一戳）。
+//      主窗角标自 2026-12-14 主窗零块角标批起可点开（turnGroup #chat 仅零块
+//      toggle）；此前为展示档不绑 toggle（F2/F4 基线红的 F2 半边）。本用例仍以
+//      原语断言展开机制本体，点击链路由 footer-empty-turn F2 钉。
 //   R3 后台过程腿（child-report 注入泡）载荷 = 引擎实际会送的**块内正文**（无标记）
 //      ⇒ 逐字可见；「无块 ⇒ 无事件」由 ChildReportSpec（Scala 侧）钉死，前端无此
 //      形态可测。
