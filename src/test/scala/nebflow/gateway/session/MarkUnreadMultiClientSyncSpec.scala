@@ -74,16 +74,22 @@ class MarkUnreadMultiClientSyncSpec extends CatsEffectSuite:
   test("SessionStore.setSessionUnread persists hasUnread across restart reload") {
     val sessionsDir = PathUtil.dataRoot / "sessions"
     val tasksDir = PathUtil.dataRoot / "tasks"
+    // 会话索引耐久批（2026-12-13，作者令 5-4）：未读标记改走「2s 窗口合并写」，
+    // 落盘点从「每次 setSessionUnread 立即 fsync 整档」变成 durability 点
+    // `flushPendingIndex`（切会话/保存消息/关机同点）。本用例的语义（跨重启持久）
+    // 不变，只是必须走真实落盘点 —— 这正是它现在钉住的东西。
     for
       meta <- sessionStore.createSession("Bot Alpha", sessionKind = Some("bot"))
       missing <- sessionStore.setSessionUnread("non-existent", unread = true)
       marked <- sessionStore.setSessionUnread(meta.id, unread = true)
+      _ <- sessionStore.flushPendingIndex
       reloaded1 <- IO {
         val s2 = SessionStore(sessionsDir, tasksDir)
         s2.load.unsafeRunSync()
         s2
       }.flatMap(_.getSessionMeta(meta.id))
       cleared <- sessionStore.setSessionUnread(meta.id, unread = false)
+      _ <- sessionStore.flushPendingIndex
       reloaded2 <- IO {
         val s3 = SessionStore(sessionsDir, tasksDir)
         s3.load.unsafeRunSync()

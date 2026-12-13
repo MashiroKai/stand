@@ -137,6 +137,31 @@ object SessionStore:
       .getOrElse(1600)
 
   /**
+   * `sessions/_index.json` 滚动备份代数（会话索引耐久批 2026-12-13，作者令 5-4）：
+   * 第 1 代 = 最近一次**可解析**落盘前的主档快照，最高代 = 最旧。
+   *
+   * 为什么需要：2026-12 本机 `_index.json` 被写坏为空字节并隔离，`loadFromIndex`
+   * 退回 `Json.obj()` ⇒ `recoverOrphans` 拿不到名字 ⇒ 478 个会话批量变
+   * `"Recovered Session"`。孤儿恢复腿只能重建**磁盘上还有转写文件的**会话，且
+   * 名字/文件夹/归档全靠猜；备份是「整档族」唯一能原样救回的来源。
+   *
+   * 落盘顺序（[[SessionStore.saveIndexDurable]]）：先按代轮换（把当前**能解析**的
+   * 主档推为第 1 代），再用 durable 写替换主档 —— 任何时刻主档坏掉，前 3 次成功
+   * 落盘的内容仍在。
+   */
+  private val IndexBackupGenerations: Int = 3
+
+  /**
+   * 索引合并写窗口（ms）。高频元数据写点（未读标记，见 [[SessionStore.setSessionUnread]]）
+   * 只标脏，窗口内合并成一次落盘；durability 点（切会话 / 保存消息 / 关机）调
+   * [[SessionStore.flushPendingIndex]] 立即落盘。
+   *
+   * 为什么不在每次 markUnread 都 fsync：索引实测约 240KB，逐条未读重写 + fsync
+   * 在慢盘上把「收到一条后台消息」放大成明显卡顿（作者令 5-4）。
+   */
+  private val IndexFlushDelayMs: Long = 2000L
+
+  /**
    * 定位比对归一化（聊天检索统一批0，2026-12-11）：去掉一切非字母/非数字字符并
    * 小写。与前端 `chatSearch.js#stripForMatch`（`/[^\p{L}\p{N}]/gu` + `toLowerCase`）
    * **逐字同口径**——两侧必须是同一条规则，否则「前端能定位的行」与「后端能定位的
@@ -596,9 +621,68 @@ class SessionStore(
   private val indexFile = sessionsDir / "_index.json"
   private val indexTempFile = sessionsDir / "_index.json.tmp"
 
+  /** 第 `gen` 代索引备份（1 = 最近一次可解析落盘前的主档；见 [[SessionStore.IndexBackupGenerations]]）。 */
+  private def indexBackupFile(gen: Int): os.Path = sessionsDir / s"_index.json.bak.$gen"
+
+  /** 备份档，按新→旧排列（恢复腿的尝试顺序）。 */
+  private def indexBackupFilesNewestFirst: List[os.Path] =
+    (1 to SessionStore.IndexBackupGenerations).map(indexBackupFile).toList
+
+  /**
+   * 把主档推为第 1 代备份并整体下移。**只有当前主档确实能解析时才轮换** ——
+   * 崩坏的主档绝不能顶掉还好的备份（作者令 5-4「绝不把刚解析失败的那份当作备份
+   * 来源」）。轮换失败（权限/占用）不阻断主档写入：备份是加固面，不是写前置。
+   */
+  private def rotateIndexBackups(): Unit =
+    try
+      val currentOk =
+        os.exists(indexFile) && (scala.util.Try(os.read(indexFile)) match
+          case scala.util.Success(raw) => parser.parse(raw).isRight
+          case scala.util.Failure(_) => false)
+      if currentOk then
+        for gen <- (SessionStore.IndexBackupGenerations - 1) to 1 by -1 do
+          val from = indexBackupFile(gen)
+          if os.exists(from) then os.copy.over(from, indexBackupFile(gen + 1), replaceExisting = true)
+        os.copy.over(indexFile, indexBackupFile(1), replaceExisting = true)
+    catch case e: Throwable => logger.warnSync(s"index backup rotation failed (non-fatal): ${e.getMessage}")
+
+  /** 备份档是否「可用」：能解析且带 `sessions` 数组（截断但可解析的档不算数）。 */
+  private def usableIndexBackup(f: os.Path): Option[Json] =
+    scala.util.Try(os.read(f)) match
+      case scala.util.Success(raw) =>
+        parser.parse(raw) match
+          case Right(j) if j.hcursor.downField("sessions").as[List[SessionMeta]].isRight => Some(j)
+          case _ => None
+      case scala.util.Failure(_) => None
+
+  /**
+   * 主档不可用时从滚动备份恢复（新→旧），并把救回的档写回主档位（durable，**不再
+   * 轮换**——轮换会把这份救回档推成第 1 代、把更旧的代挤掉，无必要）。
+   * 全军覆没 ⇒ `None`，调用方退回空索引 + `recoverOrphans` 重建腿。
+   */
+  private def restoreIndexFromBackups: Option[Json] =
+    indexBackupFilesNewestFirst.iterator
+      .flatMap(f => if os.exists(f) then usableIndexBackup(f).map(f -> _) else None)
+      .nextOption() match
+      case Some((from, json)) =>
+        logger.warnSync(
+          s"sessions/_index.json unusable — restored from rolling backup ${from.last} " +
+            s"(${json.hcursor.downField("sessions").as[List[SessionMeta]].toOption.map(_.size).getOrElse(0)} session(s))"
+        )
+        try AtomicJson.writeSyncDurable(indexFile, json.spaces2)
+        catch
+          case e: Throwable =>
+            logger.warnSync(s"index backup restore could not rewrite the primary (non-fatal): ${e.getMessage}")
+        Some(json)
+      case None => None
+
   def load: IO[Unit] =
     IO.blocking {
       if !os.exists(sessionsDir) then os.makeDir.all(sessionsDir)
+      // 主档整个丢了（隔离/误删）但滚动备份还在 ⇒ 先救回，再走正常加载腿；
+      // 没有备份可救才落到 legacy 迁移（旧单档 `last.json` 时代）。
+      if !os.exists(indexFile) then restoreIndexFromBackups.foreach(_ => ())
+      ()
     } *> (
       if os.exists(indexFile) then loadFromIndex
       else migrateFromLegacy
@@ -677,8 +761,10 @@ class SessionStore(
           parser.parse(os.read(indexFile)) match
             case Right(j) => j
             case Left(err) =>
+              // 顺序不可颠倒（作者令 5-4）：先隔离坏主档（rename 走，字节保全），
+              // 再从新到旧试滚动备份，最后才退回空索引 + 孤儿恢复腿。
               quarantineEvidence(indexFile, "sessions/_index.json", s"parse: ${err.getMessage}")
-              Json.obj()
+              restoreIndexFromBackups.getOrElse(Json.obj())
       val activeId = json.hcursor.downField("activeId").as[String].getOrElse("")
       val sessions = json.hcursor.downField("sessions").as[List[SessionMeta]].getOrElse(Nil)
       val folders = json.hcursor.downField("folders").as[List[Folder]].getOrElse(Nil)
@@ -763,6 +849,27 @@ class SessionStore(
   end recoverFolderName
 
   /**
+   * 孤儿会话取名来源 ②：主转录首条 user 消息前 50 字。
+   *
+   * db 接线收编（D-5 实测 :513 形）：坏档不再静默取 Nil——三态读（取证面②：隔离后
+   * 按缺席 ⇒ 交给下一档来源，字节已保全）。
+   */
+  private def orphanNameFromTranscript(f: os.Path): Option[String] =
+    readMessagesDocThreeState[Message](f, s"orphan-recovery ${f.last}")
+      .find(_.role == MessageRole.User)
+      .map(_.textContent.take(50).trim)
+      .filter(_.nonEmpty)
+
+  /**
+   * 孤儿会话取名来源 ③：`.ui.json` 首条用户帧前 50 字（最弱来源——回放面受
+   * `MaxStoredUiMessages` 裁剪，且主转录压缩后它与转录不再同形）。
+   */
+  private def orphanNameFromUi(id: String): Option[String] =
+    readMessagesDocThreeState[UiMessage](uiFile(id), s"orphan-recovery-ui $id")
+      .collectFirst { case u: UiMessage.User => u.text.take(50).trim }
+      .filter(_.nonEmpty)
+
+  /**
    * Scan disk for session files not in the index and recover them.
    *
    * ⚠ T-2/R1 = C（2026-09-12 作者裁定）：恢复出的会话档位**显式**取全局权威源
@@ -793,12 +900,13 @@ class SessionStore(
           if id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}") then
             IO.blocking {
               val mtime = os.mtime(f)
-              // Try to extract name from first user message
-              // db 接线收编（D-5 实测 :513 形）：坏档不再静默取 Nil——三态读
-              // （取证面②：隔离后按缺席 ⇒ "Recovered Session" 命名，字节已保全）。
-              val name = readMessagesDocThreeState[Message](f, s"orphan-recovery ${f.last}")
-                .find(_.role == MessageRole.User)
-                .map(_.textContent.take(50))
+              // 取名顺序（名字防丢批 2026-12-13，作者令 5-5）：sidecar `<id>.meta.json`
+              // （按会话分片，索引整档坏不到它）→ 主转录首条 user 消息（主会话完整
+              // 压缩后首条可能已不在）→ `<id>.ui.json` 首条用户帧（受 MaxStoredUiMessages
+              // 裁剪影响，最弱）→ 才是 "Recovered Session"。
+              val name = readMetaSidecarName(id)
+                .orElse(orphanNameFromTranscript(f))
+                .orElse(orphanNameFromUi(id))
                 .getOrElse("Recovered Session")
               // Restore folderId from sidecar (if it exists)
               val folderId = readMetaSidecar(id)
@@ -872,15 +980,30 @@ class SessionStore(
    */
   private def metaSidecarFile(id: String): os.Path = sessionsDir / s"$id.meta.json"
 
-  /** Sidecar 保留 folderId，同时承载可选的运行 pin；空对象时移除文件。 */
-  private def writeMetaSidecar(id: String, folderId: Option[String], pin: Option[SlotModelPin] = None): IO[Unit] =
+  /**
+   * Sidecar 保留 folderId，同时承载可选的运行 pin 与**会话名**
+   * （`name`：名字防丢批 2026-12-13，作者令 5-5）。
+   *
+   * 为什么名字要落在 sidecar：`_index.json` 整档坏掉时，`recoverOrphans` 只能从
+   * 转写文件猜名字——主转录压缩后首条 user 消息可能已不在，`.ui.json` 又受裁剪，
+   * 于是批量变 `"Recovered Session"`。sidecar 是**按会话**分片的小档，整档坏不到它。
+   * `name = None` ⇒ 保留盘上已有的名字（folder 移动 / pin 写不会抹掉它）。
+   */
+  private def writeMetaSidecar(
+    id: String,
+    folderId: Option[String],
+    pin: Option[SlotModelPin] = None,
+    name: Option[String] = None
+  ): IO[Unit] =
     IO.blocking {
       val f = metaSidecarFile(id)
       val old = readMetaSidecarJson(id)
       val fields = old.asObject.toList.flatMap(_.toList).filterNot { case (key, _) =>
-        key == "folderId" || key == "slotModelPin"
+        key == "folderId" || key == "slotModelPin" || key == "name"
       } ++
-        folderId.map(v => "folderId" -> v.asJson).toList ++ pin.map(v => "slotModelPin" -> v.asJson).toList
+        folderId.map(v => "folderId" -> v.asJson).toList ++
+        pin.map(v => "slotModelPin" -> v.asJson).toList ++
+        name.map(v => "name" -> v.asJson).toList
       if fields.nonEmpty then AtomicJson.writeSync(f, Json.obj(fields*).noSpaces)
       else if os.exists(f) then os.remove(f)
     }
@@ -888,6 +1011,15 @@ class SessionStore(
   /** Read folderId from sidecar file (if it exists). Used by orphan recovery. */
   private def readMetaSidecar(id: String): Option[String] =
     readMetaSidecarJson(id).hcursor.downField("folderId").as[String].toOption
+
+  /** Read the durable session name from the sidecar (orphan-recovery naming source #1). */
+  private def readMetaSidecarName(id: String): Option[String] =
+    readMetaSidecarJson(id).hcursor
+      .downField("name")
+      .as[String]
+      .toOption
+      .map(_.trim)
+      .filter(_.nonEmpty)
 
   private def readMetaSidecarJson(id: String): Json =
     readJsonDocThreeState(metaSidecarFile(id), s"meta-sidecar $id")
@@ -983,8 +1115,13 @@ class SessionStore(
     if dropped.isEmpty then None
     else Some(dropped.sorted.mkString(" "))
 
+  /**
+   * 索引落盘 = durable（fsync + 原子替换）+ 代际备份。**结构性写点**走这里：
+   * 建/删/改名/归档/切会话/文件夹变更。高频元数据写点走
+   * [[saveIndexCoalesced]]（作者令 5-4）。
+   */
   private def saveIndex: IO[Unit] =
-    indexRef.get.flatMap { case (activeId, sessions, folders) =>
+    dirtyIndex.set(false) *> indexRef.get.flatMap { case (activeId, sessions, folders) =>
       val dropped = droppedBridgeWarnings(sessions)
       val warnDropped =
         dropped.fold(IO.unit)(d =>
@@ -999,16 +1136,51 @@ class SessionStore(
             "sessions" -> sessions.asJson,
             "folders" -> folders.asJson
           )
-          // Atomic rename(2) via AtomicJson — the unique temp file per call also
-          // avoids the old shared-temp race when multiple flow agents call
-          // createSession → saveIndex simultaneously.
-          AtomicJson.writeSync(indexFile, json.spaces2)
+          // 索引耐久（会话索引耐久批 2026-12-13）：先轮换备份（只推可解析的主档），
+          // 再 durable 写替换主档。AtomicJson 的 per-call 唯一临时文件同时保住
+          // 「多 flow agent 并发 createSession → saveIndex」不共享 tmp 的既有性质。
+          rotateIndexBackups()
+          AtomicJson.writeSyncDurable(indexFile, json.spaces2)
         }
         .handleErrorWith(e =>
-          // If even the atomic write fails (extremely unlikely), log and
+          // If even the durable write fails (extremely unlikely), log and
           // continue — the in-memory Ref is the source of truth.
           logger.warn(s"saveIndex failed (non-fatal): ${e.getMessage}")
         )
+    }
+
+  // ── 索引合并写（作者令 5-4：不在高频写点逐次 fsync）─────────────────────
+  //
+  // 为什么：`_index.json` 实测约 240KB，而 `markUnread` 在每条后台消息到达时都会
+  // 触发一次整档重写。逐次 fsync 在慢盘上把「收到一条后台消息」放大成可感知卡顿。
+  // 形态：高频写点只标脏 + 起 2s 窗口定时器（与 UI/消息 flush 同一套 fiber 模式），
+  // 窗口内多次写合并成一次 durable 落盘；durability 点（切会话 / 保存消息 / 关机）
+  // 调 [[flushPendingIndex]] 立即落盘。窗口内崩溃最多丢「未读标记」这一格——会话
+  // 结构本身仍走 [[saveIndex]] 即时 durable，不受影响。
+  private val dirtyIndex: Ref[IO, Boolean] = Ref.unsafe[IO, Boolean](false)
+
+  private val indexFlushFiber: Ref[IO, Option[cats.effect.kernel.Fiber[IO, Throwable, Unit]]] =
+    Ref.unsafe[IO, Option[cats.effect.kernel.Fiber[IO, Throwable, Unit]]](None)
+
+  private def saveIndexCoalesced: IO[Unit] = dirtyIndex.set(true) *> scheduleIndexFlush
+
+  private def scheduleIndexFlush: IO[Unit] =
+    indexFlushFiber.get.flatMap {
+      case Some(prev) => prev.cancel *> startIndexTimer
+      case None => startIndexTimer
+    }
+
+  private def startIndexTimer: IO[Unit] =
+    (IO.sleep(SessionStore.IndexFlushDelayMs.millis) *> runIndexFlush()).start
+      .flatMap(fiber => indexFlushFiber.set(Some(fiber)))
+
+  private def runIndexFlush(): IO[Unit] =
+    indexFlushFiber.set(None) *> flushPendingIndex
+
+  /** durability 点入口：把窗口内的索引变更立即落盘（切会话/保存消息/关机）。 */
+  def flushPendingIndex: IO[Unit] =
+    dirtyIndex.get.flatMap { dirty =>
+      if dirty then saveIndex else IO.unit
     }
 
   def getActiveMessages: IO[List[Message]] = activeMessagesRef.get
@@ -1434,8 +1606,9 @@ class SessionStore(
       if initialMsgs.isEmpty then IO.unit
       else saveSessionMessages(id, initialMsgs)
     val writeSidecar =
-      if folderId.isEmpty then IO.unit
-      else writeMetaSidecar(id, folderId)
+      // 名字防丢（2026-12-13，作者令 5-5）：建会话即写 sidecar 名字（+ 可选 folderId），
+      // 索引整档损坏时名字仍有分片来源；空名不写键（folder 移动等写点不会抹掉它）。
+      writeMetaSidecar(id, folderId, name = Some(name).filter(_.trim.nonEmpty))
     writeInitialMsgs *>
       writeSidecar *>
       indexRef.update { case (activeId, sessions, folders) =>
@@ -1690,6 +1863,10 @@ class SessionStore(
           saveIndex
       }
 
+  /**
+   * 已读/未读标记（高频写点）。落盘走 [[saveIndexCoalesced]]：2s 窗口合并 + 在
+   * durability 点（[[flushPendingIndex]]）落盘，不逐条 fsync 整档索引（作者令 5-4）。
+   */
   def setSessionUnread(id: String, unread: Boolean): IO[Option[SessionMeta]] =
     indexRef
       .modify { case (activeId, sessions, folders) =>
@@ -1704,18 +1881,27 @@ class SessionStore(
         ((activeId, updated, folders), matched)
       }
       .flatTap {
-        case Some(_) => saveIndex
+        case Some(_) => saveIndexCoalesced
         case None => IO.unit
       }
 
   def markUnread(id: String): IO[Unit] =
     setSessionUnread(id, unread = true).void
 
+  /**
+   * 改名（人工改名与自动起名同走此口）。除索引外**同步写 sidecar 名字**
+   * （名字防丢批 2026-12-13，作者令 5-5）：索引整档坏掉时，孤儿恢复腿从
+   * `<id>.meta.json` 取回真名而不是造 `"Recovered Session"`。
+   */
   def renameSession(id: String, newName: String): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>
       val updated = sessions.map(s => if s.id == id then s.copy(name = newName) else s)
       (activeId, updated, folders)
-    } *> saveIndex
+    } *> saveIndex *> writeMetaSidecarName(id, newName)
+
+  /** 只更新 sidecar 里的名字，保留 folderId / slotModelPin。 */
+  private def writeMetaSidecarName(id: String, name: String): IO[Unit] =
+    writeMetaSidecar(id, readMetaSidecar(id), name = Some(name).filter(_.trim.nonEmpty))
 
   /**
    * Persist session archive state (`archived` / `archivedAt`) to `sessions/_index.json`.
@@ -2676,8 +2862,13 @@ class SessionStore(
         if remaining.nonEmpty then scheduleMsgFlush else IO.unit
       }
 
-  /** Flush all pending message writes to disk. Call at durability points (session switch, shutdown). */
-  def flushPendingMessages: IO[Unit] = drainDirtyMsgs
+  /**
+   * Flush all pending message writes to disk. Call at durability points (session switch, shutdown).
+   *
+   * 索引合并写同点 flush（会话索引耐久批 2026-12-13）：切会话与 HotRestart 的关机序
+   * 都经这里，未读标记等窗口内变更在此落盘，绝不跨重启丢。
+   */
+  def flushPendingMessages: IO[Unit] = drainDirtyMsgs *> flushPendingIndex
 
   /** External UI history is a read-only projection of the authoritative transcript. */
   private def loadHistoryMessages(sessionId: String): IO[List[UiMessage]] =
