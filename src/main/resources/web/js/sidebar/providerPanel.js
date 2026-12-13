@@ -53,6 +53,7 @@ import { createUiSegmentedBar, bindUiSegmentedBar } from '../uiKit.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
 import { showProviderForm, showProviderModal, protocolFormLabel, saveProviderWithAck, flushConfigToServer } from './providersUi.js';
 import { imagegenTestButtonHTML, imagegenTestResultsHTML, bindImagegenTestButtons } from './imagegenTestButton.js';
+import { decorateQuotaCards } from './quotaChip.js';
 
 /** 面板宿主 id（sidebar.js renderSettings 里唯一挂点）。 */
 export const PROVIDER_PANEL_HOST_ID = 'provider-panel-host';
@@ -460,6 +461,13 @@ export function paintProviderPanel() {
   if (!host) return;
   host.replaceChildren(providerPanelDOM());
   bindPanelEvents(host);
+  // 额度徽标（provider-quota-chip 批 2026-12-13）：llm 面专用惰性追加；面板/列表
+  // 选择器是本文件（唯一实现面）的职责，quotaChip.js 零面板结构知识。宿主跨重画
+  // 持久 ⇒ 每次重画都重跑装饰（卡片节点全新；读数由前端缓存兜住，零额外打点）。
+  if (currentType() === 'llm') {
+    const listEl = document.getElementById('provider-list');
+    if (listEl) void decorateQuotaCards(Array.from(listEl.querySelectorAll('.cfg-card[data-provider]')));
+  }
 }
 
 // ── 表单开合（唯一入口：新增/编辑都走这里）─────────────────────────────────

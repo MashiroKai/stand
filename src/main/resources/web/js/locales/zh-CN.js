@@ -1294,6 +1294,17 @@ export default {
   'provider.testModelOk': '可用（{ms}ms）',
   'provider.testModelFailedHttp': '测试失败（HTTP {code}）',
   'provider.testModelFailedIo': '网络错误——无法到达引擎',
+  // provider-quota-chip 批（2026-12-13）：provider 卡片套餐额度徽标（读数 =
+  // POST /api/provider/quota，引擎侧 cc-switch 移植探测；不支持面/失败零注入）。
+  'provider.quota.kind.fiveHour': '5h',
+  'provider.quota.kind.weekly': '周',
+  'provider.quota.kind.monthlyTools': '月工具',
+  'provider.quota.kind.monthlyTotal': '月总',
+  'provider.quota.kind.monthlyCode': '月编码',
+  'provider.quota.kind.budget': '预算',
+  'provider.quota.resetAt': '重置 ',
+  'provider.quota.totalSpend': '累计 ',
+  'provider.quota.budgetDuration': '预算周期',
   // executors panel（executor-registry 批，2026-10-03）
   'executors.hint': 'Delegate 任务由下方默认执行器执行。检测扫描 PATH 与常用安装前缀；外部 CLI 以 headless 模式在项目目录内运行。',
   'executors.empty': '尚无在册执行器。',

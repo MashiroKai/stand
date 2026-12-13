@@ -1151,6 +1151,47 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
 .cfg-card[data-active="1"] { border-color: rgb(var(--sapphire) / 0.55); }
 .cfg-card-action-row { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
 
+/* provider 卡片 · 套餐额度徽标（provider-quota-chip 批 2026-12-13）：
+   卡 meta 尾部的惰性增值读数（quotaChip.js 注入，supported=false/失败零注入）。
+   零新造型语言：字号/间距用 --ds-* 档，三档语气复用 st-badge 同款
+   --ds-success/warn/danger-icon token + color-mix 配方；条形 = 迷你进度条，
+   用量 ≥85% 危、≥60% 警、其余绿。徽标永不顶宽（meta 行允许换行）。 */
+.cfg-quota-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.cfg-quota-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-frame-text-muted);
+  cursor: default;
+}
+.cfg-quota-kind { flex-shrink: 0; }
+.cfg-quota-bar {
+  width: 34px;
+  height: 4px;
+  border-radius: var(--ds-radius-pill, 999px);
+  background: color-mix(in srgb, var(--color-frame-text-muted) 22%, transparent);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.cfg-quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ds-success-icon);
+}
+.cfg-quota-cell[data-tone="warn"] .cfg-quota-fill { background: var(--ds-warn-icon); border-radius: inherit; }
+.cfg-quota-cell[data-tone="danger"] .cfg-quota-fill { background: var(--ds-danger-icon); border-radius: inherit; }
+.cfg-quota-pct { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
 /* ── 服务商面板（provider-add-tabs 批 2026-11-06）──────────────────────────
    作者令：「在『添加服务商』顶部加几个标签，支持选择添加比如生图模型的服务商等，
    样式保持一致」+「我们添加的模型都会集中显示在同一个面板里」。

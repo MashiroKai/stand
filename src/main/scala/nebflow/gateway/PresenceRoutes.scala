@@ -72,6 +72,18 @@ private[gateway] object PresenceRoutes:
 
   private val imagegenTestGate = new ImageGenProbe.Gate
 
+  // provider 套餐额度查询（provider-quota-chip 批 2026-12-13）的进程内缓存 + 每
+  // provider 单飞闸：60s 成功读数 / 15s 失败读数（失败短缓存——设置页多卡片同刷
+  // 不至于打满上游，又不至于每次重画都重探）。形态照 subagentSnapshotCache /
+  // modelTestGate 同族：进程内存态（重启即空，无害）。
+  private val quotaCache =
+    new java.util.concurrent.ConcurrentHashMap[String, (Long, io.circe.Json, Boolean)]()
+
+  private val quotaGates =
+    new java.util.concurrent.ConcurrentHashMap[String, ProviderModelProbe.Gate]()
+  private val QuotaOkTtlMs: Long = 60_000L
+  private val QuotaFailTtlMs: Long = 15_000L
+
   /**
    * Shared probe shell for POST /provider/test（fourfix 批 ②件起为存储配置腿
    * 与表单覆写腿两条共用）：单飞闸 → 一次最小真实调用 → 脱敏判决。
@@ -3588,6 +3600,96 @@ private[gateway] object PresenceRoutes:
                 }
             end if
           }
+        }
+
+      // POST /provider/quota — provider 套餐额度查询（provider-quota-chip 批
+      // 2026-12-13，用户令「拿 cc-switch 的实现只做额度探测这一块……让每个
+      // provider 能够显示额度」）。只支持**存储配置腿**（设置页卡片显示的是已保存
+      // provider 的额度）：body {name}。探测语义照 runProviderTest 同族
+      // （ExecutorRoleGate 门 + 每 provider 单飞闸 + 错误面脱敏），出站一击在
+      // [[ProviderQuotaProbe]]（cc-switch MIT 移植：智谱 / Kimi / MiniMax +
+      // LiteLLM /key/info 兜底；端点恒挂 baseUrl 同源，key 不多送一个域）。
+      // 响应形状：
+      //   {ok:true, supported:true, quota:{family, plan, windows[]}}   支持且有读数
+      //   {ok:true, supported:false}                                   该面无已知额度端点
+      //   {ok:false, error, authDenied?}                               确定性失败（错误面已脱敏）
+      // 读数进进程内缓存（成功 60s / 失败 15s），设置页多卡片/重画零重复打点。
+      case req @ POST -> Root / "provider" / "quota" =>
+        withAuth(req) {
+          // worker-executor-only 批同族：额度探测是对 LLM 供应商的出站调用；门关闭
+          // 时明确拒绝（从机设置面板不向供应商发任何请求）。
+          if !nebflow.core.ExecutorRoleGate.allowed then
+            Forbidden(
+              Json.obj(
+                "error" -> "executor_role_denied".asJson,
+                "reason" -> s"this instance runs as a pure executor (${nebflow.core.ExecutorRoleGate.current.statusWire}); provider quota probes make outbound provider calls and are refused".asJson
+              )
+            )
+          else
+            // 额度读数腿（configRef 在 routes 域内可见 ⇒ 本 def 落在路由块内；缓存/
+            // 单飞闸状态在对象级 = 上方 quotaCache / quotaGates）。Unknown provider 腿
+            // 用 NotFound(...).map(Left(_))——http4s DSL 构造器返回 IO[Response[IO]] 而
+            // 非 Response[IO]，不能 IO.pure(Left(NotFound(...)))（compile 事故实录
+            // 2026-12-13 23:25，handoff 补报为准）。
+            def providerQuotaResponse(name: String): IO[Response[IO]] =
+              val now = System.currentTimeMillis()
+              Option(quotaCache.get(name))
+                .collect { case (at, json, ok) if now - at < (if ok then QuotaOkTtlMs else QuotaFailTtlMs) => json }
+                .map(json => Ok(json))
+                .getOrElse {
+                  val gate = quotaGates.computeIfAbsent(name, _ => new ProviderModelProbe.Gate)
+                  if !gate.tryAcquire() then
+                    Conflict(Json.obj("error" -> "a quota query for this provider is already in flight".asJson))
+                  else
+                    configRef.get
+                      .flatMap { cfg =>
+                        cfg.llm.providers.get(name) match
+                          case None =>
+                            NotFound(Json.obj("error" -> s"unknown provider '$name'".asJson)).map(resp => Left(resp))
+                          case Some(p) =>
+                            // keyRef → 实体 key（ConfigCredentialStore 单点）；脱敏池同时
+                            // 收解析出的 key 与 keyRef 字面（错误回显任一都抹掉）。
+                            IO.blocking {
+                              val key = nebflow.core.secrets.ConfigCredentialStore
+                                .resolveManaged(nebflow.shared.PathUtil.dataRoot, p.apiKey, "provider-quota")
+                              (ProviderQuotaProbe.call(p.baseUrl, key), List(key, p.apiKey))
+                            }.map { case (verdict, pool) => Right((verdict, pool)) }
+                      }
+                      .flatMap {
+                        case Left(resp) => IO.pure(resp): IO[Response[IO]]
+                        case Right((verdict, sanitizePool)) =>
+                          val out = verdict match
+                            case ProviderQuotaProbe.Verdict.Ok(snapshot) =>
+                              Json.obj("ok" -> true.asJson, "supported" -> true.asJson, "quota" -> snapshot)
+                            case ProviderQuotaProbe.Verdict.Unsupported =>
+                              Json.obj("ok" -> true.asJson, "supported" -> false.asJson)
+                            case ProviderQuotaProbe.Verdict.Failed(detail, authDenied) =>
+                              val detail2 =
+                                sanitizePool.foldLeft(detail)((acc, k) => ProviderModelProbe.sanitize(acc, k))
+                              val base = Json.obj("ok" -> false.asJson, "error" -> detail2.asJson)
+                              if authDenied then base.deepMerge(Json.obj("authDenied" -> true.asJson)) else base
+                          val cacheOk = verdict match
+                            case ProviderQuotaProbe.Verdict.Failed(_, _) => false
+                            case _ => true
+                          quotaCache.put(name, (System.currentTimeMillis(), out, cacheOk))
+                          Ok(out): IO[Response[IO]]
+                      }
+                      .guarantee(IO.blocking(gate.release()))
+                }
+            req
+              .as[Json]
+              .flatMap { body =>
+                val name = body.hcursor.downField("name").as[String].toOption.map(_.trim).getOrElse("")
+                if name.isEmpty then BadRequest(Json.obj("error" -> "Missing required field: name".asJson))
+                else providerQuotaResponse(name)
+              }
+              .handleErrorWith {
+                case e: IllegalStateException if e.getMessage == "Credential reference is missing" =>
+                  BadRequest(Json.obj("error" -> "Credential reference is missing".asJson))
+                case e: IllegalStateException if e.getMessage == "Credential reference is unreadable" =>
+                  BadRequest(Json.obj("error" -> "Credential reference is unreadable".asJson))
+                case e => IO.raiseError(e)
+              }
         }
 
       // ── 生图 provider 连接性测试（同批同令③件）——两级：轻探活（GET
