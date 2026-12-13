@@ -672,11 +672,13 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
 }
 
 /* 🔴 2026-12-14 三批（作者裁定：temp 的显示面与根会话完全同口径）：temp 会话从此
-   走 isReportDisciplineFace 纪律面，行会带上零块/空面行戳（data-nf-zero-row /
-   data-nf-empty-row）——temp 复原档在 bot 档豁免的基础上**再豁免零块行戳**：
-   零块行与空块对在缺省「隐藏过程文本」档下由 chat.css 整行收起（与根会话同口径），
-   这里的 !important 不得再把它掀开。未盖戳的行（非根 temp 的自由面）照旧复原。 */
-#main[data-session-kind="temp"] #chat .row.ai:not([data-nf-empty-row]):not([data-nf-zero-row]),
+   走 isReportDisciplineFace 纪律面，行会带上零块/空面行戳——戳与 chat.css 同批口径
+   **双形态**（2026-12-13 修复批先例）：行侧键 `data-nf-*-row` + 气泡侧键（延迟升级腿
+   在 appendChild 前盖面，行键以 `:has(> .bubble[…])` 形式存活）。temp 复原档在 bot 档
+   豁免的基础上**再豁免零块/空面戳**（两种形态都豁）：零块行与空块对在缺省「隐藏过程
+   文本」档下由 chat.css 整行收起（与根会话同口径），这里的 !important 不得再把它掀开。
+   未盖戳的行（非根 temp 的自由面）照旧复原。 */
+#main[data-session-kind="temp"] #chat .row.ai:not([data-nf-empty-row]):not([data-nf-zero-row]):not(:has(> .bubble[data-nf-empty-row])):not(:has(> .bubble[data-nf-zero-row])),
 #main[data-session-kind="temp"] #chat .row.nf-main-no-report {
   display: flex !important;
 }
@@ -696,10 +698,11 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   display: block !important;
 }
 
-/* temp 档（三批收窄）：原文泡复原只作用在**未盖纪律行戳**的行——盖了戳的行即使
-   （回归事故里）带出 .nf-main-original，`hidden` 折叠也不得被 !important 掀开
-   （display:block !important 会压过 UA 的 [hidden]）。 */
-#main[data-session-kind="temp"] #chat .row:not([data-nf-empty-row]):not([data-nf-zero-row]) .nf-main-original {
+/* temp 档（三批收窄）：原文泡复原只作用在**未盖纪律戳**的行（行侧键与气泡侧键
+   双形态同豁，见上段头注）——盖了戳的行即使（回归事故里）带出 .nf-main-original，
+   `hidden` 折叠也不得被 !important 掀开（display:block !important 会压过 UA 的
+   [hidden]）。 */
+#main[data-session-kind="temp"] #chat .row:not([data-nf-empty-row]):not([data-nf-zero-row]):not(:has(> .bubble[data-nf-empty-row])):not(:has(> .bubble[data-nf-zero-row])) .nf-main-original {
   display: block !important;
 }
 
