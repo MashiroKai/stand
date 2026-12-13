@@ -125,6 +125,7 @@
 
 ## P4 — 表 A 其余
 
+- [x] **签票清零 6 → 3（作者裁定 ②，2026-12-13 11:38）**：新增封闭枚举 `Cause.DeadBodySettled`（死体收殓/硬事实终态化）并把 `AgentFrozen:167`（错误族冻结）、`TaskStuckWatcher.ladderTicket`（阶梯唯一取票口）、`NodeRecovery:598`（L3 挂起收尾）三处改记 `lifecycle`；`kill-gate-primitives.json` 同步（`lifecycleCauses` 六员、`lifecycleAllowedFiles` +3、`detectorSignSites` −3）⇒ 实测 `sum(detectorSignSites)=3`。**未接线的三处留 P4 余项**（A6/A7/A8）。
 - [ ] A5 重启预算：形态计数熔断 + 触顶转人工（`freezeAndHold` / `failed` 两种现状出口都改）。**空烧（`empty-final-turn`）预算用完转人工卡、不自动判 failed**（作者裁定 O-4）。
 - [ ] A6 子代理原语：120s 活性窗保留判据但改持票 Stop；15 min 硬超时改触发（与 10-09 裁定一致）。
 - [ ] A7 单轮重试预算：重试用完**保留失败并落告知卡**（作者裁定 O-6），不静默吞。
@@ -132,6 +133,32 @@
 - [ ] **A(O-14) 终止本轮 + 最小损失续跑**（作者原话：「从上次正常运行的节点，重新发一次工具结果来触发LLM」）：判官 `act(terminateTurn)` → 定位**上一个正常完成点**（最后一条已完成工具调用 / `rollbackToCheckpoint` 边界，design §10.2.1 步骤 4）→ `RevivalCheckpoint.write`（终止前）+ `ResumeHandoff` 交接单 → **重发该次调用的 `tool_result` 作为触发**让 LLM 接着往下走；提示语逐字含「已完成的不重做」。次数上限 `DelegateRevivalMaxPerTask` / 递增间隔 `DelegateFreezeAutoResumeBackoffMs` 同款；用尽转人工卡。负控 ×2：台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`）；**无已完成调用 ⇒ 出卡不续跑**（不重造成本）。
 - [ ] **Flow 退役期最小设计**（作者裁定 O-10）：不新增 Flow 专属判定腿；Flow 列条目随 Flow 退役一起消失（design §5.2、§6.1 A2 已列消失项/留存项），实施时按「计划中退役」处理，不得为 Flow 单独加重。
 - [ ] A9/A10/A11/A12：逐项定性写入文档并给出「不改造的理由」（维持类要有反例证据）。
+### P4 落地记录（第一批 · 2026-12-13，作者放行令「现在就放行进入 P4（推进签票清零）」+ 裁定 ②）
+
+- **裁定 ② 落地**：`KillPermit.Cause` 新增第 6 员 `DeadBodySettled`；新增工厂
+  `KillPermit.deadBodySettled(suspectId, action, reason, nowMs)`（= `lifecycle(..., cause=DeadBodySettled)`，
+  `reason` 必留并进审计行——它替代判官判词）；`lifecycle(...)` 增可选 `reason: String = ""`
+  （空则保留「no authorization needed」原句，既有调用点零改动）。
+- **三处改记（判定口径写进 design §2.2.1，防后人来「再解释」）**：
+  1. `AgentFrozen:167` 错误族冻结——会话已因确定性错误族（`LlmTransient`/`Network`/`ProviderDown`/
+     `RestartRecovery`）连续失败到硬阈值，无嫌疑人可问、无人可点；
+  2. `TaskStuckWatcher.ladderTicket`——阶梯动作只发生在「已被判死且在收殓」的会话上，
+     `recoverUngated` 的先决条件就是本拍硬判据命中且判官闸（`suspectGate`）没拦下（拦下则不进本函数）；
+  3. `NodeRecovery:598` L3 挂起信号——外层票已在 `:591` 被 `consume`（一票一动作），随
+     `AgentEvent.Cancelled` 走的这张是同一收尾动作的第二张凭据，属「恢复已不可能」的收殓。
+- **门禁加固（实证失效 + 负控）**：`check-kill-gate.mjs` 的枚举扫描器原先遇到「成员之间的注释/
+  空行」即收工——写一段说明注释就能把后面的成员从 V3 断言里藏掉（本次加第 6 员时先红后查出）。
+  已修：注释与空行不再截断扫描；新增负控「注释不得截断枚举扫描」（真清单 + 枚举内夹注释 ⇒ 必须全绿），
+  负控 **12 → 13 项**，`check-kill-gate.mjs` 19 项 exit 0。
+- **棘轮读数**：`detectorSignSites` 合计 **6 → 3**；余三处 = `AgentSessionExecution:2440`（A7 轮次重试帽）、
+  `NodeStarter:929`（A8 节点轮次帽）、`BlockingSubagent:231`（A6 阻塞子代理超时 stopChild）。
+- **实测**：`testOnly nebflow.core.processor.*` + 冻结/看门狗/恢复相关面 = **393/393 绿**
+  （`KillGateSpec` 12/12，含新增「deadBodySettled 票面留 reason」与「cause 六员封闭枚举」两条钉）；
+  `check-kill-gate.mjs` 19 项 exit 0；负控 13/13。
+- **本批刻意未做（红线/顺延）**：A6/A7/A8 的行为改造（换判官票 / 保留失败落卡 / 暂停节点弹卡）——
+  它们各自涉及「谁在什么条件下被判」的语义扩张，按作者「遇歧义先停报」留到 P4 下一批；
+  `AskBashFace.runAskBash` 的生产接线仍留 P5（D8 核对表）。
+
 
 ## P5 — 权限卡对齐（D8）
 

@@ -5,6 +5,18 @@
 - Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
 - Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
 
+## 本批（P4 第一批：作者裁定 ② 死体收殓 + 签票清零 6 → 3，2026-12-13）
+
+- `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Cause` 新增第 6 员 `DeadBodySettled`（死体收殓/硬事实终态化，作者 2026-12-13 裁定 ②）；新工厂 `deadBodySettled(suspectId, action, reason, nowMs)`；`lifecycle(...)` 增可选 `reason`（空则保留原句 ⇒ 既有调用点零改动）。
+- `src/main/scala/nebflow/agent/AgentFrozen.scala`：错误族冻结（`:167`）`detectorKill` → `deadBodySettled`（硬阈值已命中、无嫌疑人可问）。
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`ladderTicket`（阶梯唯一取票口）→ `deadBodySettled`（`recoverUngated` 先决条件是判官闸未拦下 ⇒ 只对已判死会话收殓）。
+- `src/main/scala/nebflow/core/project/NodeRecovery.scala`：L3 挂起信号（`:598`）→ `deadBodySettled`（外层票已在 `:591` 消费，随 `AgentEvent.Cancelled` 走的是同一收尾动作的第二张凭据）。
+- `openspec/kill-gate-primitives.json`：`lifecycleCauses` + `DeadBodySettled`（六员）、`lifecycleAllowedFiles` + 上述三文件、`detectorSignSites` −3 ⇒ 实测 `sum=3`（余 `AgentSessionExecution:2440` / `NodeStarter:929` / `BlockingSubagent:231` = P4 A7/A8/A6）。
+- `scripts/check-kill-gate.mjs`：枚举扫描器不再被成员之间的注释/空行截断（实证失效：加注释即可把后面的成员藏出 V3 断言）。
+- `scripts/tests/check-kill-gate.test.mjs`：新增负控「注释不得截断枚举扫描」+ 两处 fixture 改 `deadBodySettled`（`TaskStuckWatcher` 已退出检测器名单）⇒ 负控 **13/13**。
+- `src/test/scala/nebflow/core/processor/KillGateSpec.scala`：封闭枚举钉改六员 + 新增「`deadBodySettled` 票面留 reason、`source=lifecycle`」钉。
+- 文档：`tasks.md`（P4 勾选「签票清零 6 → 3」+「P4 落地记录（第一批）」）、`design.md §2.2.1`（cause 六员 + 裁定 ② 注记 + 判定口径）、`openspec/specs/agent-supervision/spec.md`（`lifecycle.cause` 六员）。
+
 ## 本批（P3：全深度判定链 + 失败语义统一 + 签票清零推进，2026-12-13）
 
 - `src/main/scala/nebflow/core/processor/SessionStructure.scala`（新）：三类会话（bot/temp/ask）结构动作集单点（`kindOf`/`permitted`/`clamp`/`clampVerdict`），判定取 sessionKind/ask 身份、不取 `AgentKind.Root`。
