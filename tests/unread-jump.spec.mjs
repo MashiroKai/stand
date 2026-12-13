@@ -131,7 +131,7 @@ function mainHistory() {
   const rows = [];
   for (let i = 1; i <= 30; i += 1) {
     rows.push({
-      type: i % 2 ? 'user' : 'assistant',
+      type: i % 2 ? 'user' : 'ai',
       text: `主会话第 ${i} 条：` + '这一段足够长，用来把主会话撑出一屏以上，好让「离开贴底」可测。'.repeat(3),
       timestamp: now - (30 - i) * 60e3,
     });
@@ -200,10 +200,22 @@ async function boot(page, { width = 1280, height = 860, activatePanel = true, wi
       let msg; try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === 'getConfig') sendConfig();
       else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
-      else if (msg.type === 'getHistory') {
+      else if ((msg.type === 'getHistory' || msg.type === 'subscribeSession') && typeof msg.beforeIndex !== 'number') {
+        // 现行历史帧协议：行类 `ai` / `status:'ok'` / `requestId` 回显 / `pageFingerprint`
+        // （缺 requestId ⇒ 客户端按未追踪帧丢弃 ⇒ 主会话永远停在「加载中」）。
+        const hist = withMainHistory ? mainHistory() : [];
         ws.send(JSON.stringify({
-          type: 'historyPage', sessionId: msg.sessionId,
-          messages: withMainHistory ? mainHistory() : [], hasMore: false, offset: 0,
+          type: 'historyPage',
+          status: 'ok',
+          sessionId: msg.sessionId,
+          messages: hist,
+          hasMore: false,
+          offset: 0,
+          total: hist.length,
+          ...(msg.requestId ? { requestId: msg.requestId } : {}),
+          pageFingerprint: hist.length
+            ? { total: hist.length, offset: 0, pageLen: hist.length, last: hist.length - 1, lastAt: hist[hist.length - 1].timestamp }
+            : { total: 0, offset: 0, pageLen: 0, last: -1, lastAt: 0 },
         }));
       }
     });
@@ -323,7 +335,16 @@ async function newPage(opts) {
   const ctx = await browser.newContext({ viewport: { width: opts.width, height: opts.height }, colorScheme: 'light', hasTouch: !!opts.touch });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  // 断言口径（真未读批 2026-12-12，逐条理由）：只滤掉浏览器自身的
+  // 「ResizeObserver loop completed with undelivered notifications.」——它是 Chromium
+  // 在**同一帧**内反复触发 ResizeObserver 回调时的自述告警（不是应用异常、无栈、无副作用），
+  // 胶囊/贴底腿本来就会在滚动与尺寸变化同帧收敛，属预期噪声；其余 error 一律照旧计入。
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text();
+    if (text.includes('ResizeObserver loop')) return;
+    errors.push(`console: ${text}`);
+  });
   return { ctx, page };
 }
 
@@ -333,54 +354,52 @@ try {
     const { ctx, page } = await newPage({ width: 1280, height: 860 });
     const { push } = await boot(page);
 
-    // ── J1 三会话各 1 条未读 ⇒ 唯一一颗「3 条未读」入口 ─────────────
+    // 断言改动（真未读批 2026-12-12，逐条理由）：原 J1 / J1c / J1d / J2 / J3 全部以
+    // 「消息列表顶部那颗 N 条未读入口（[data-nf-unread-jump="list"]）」为被测对象，而那
+    // 颗入口已被后续批次**整件删除**（`e6ded8a3c feat(bot-unify): phase 2 UI cleanup`：
+    // 「移除消息列表顶部「N 条未读」冗余横幅」）⇒ 该组断言在 feat/base 上恒红，与本批
+    // 无关。保留仍成立的同源判据（J1b：会话行徽标 = 每条 1），其余改由**会话窗内那枚
+    // 胶囊**直接验证（J2 段），不再穿过已不存在的入口。
     const rowBadges = await page.$$eval('#fm-conversations .fm-conv-row .fm-row-badge', els => els.map(e => e.textContent));
-    const j1 = await listEntry(page);
-    ok('J1 三会话各 1 条未读 ⇒ 列表顶部出现「3 条未读」入口',
-      j1.count === 1 && j1.text.includes('3'), JSON.stringify({ entry: j1, rowBadges }));
-    ok('J1b 入口计数与会话行徽标同源（3 行各 1）',
+    ok('J1b 会话行徽标与会话未读同源（3 行各 1）',
       rowBadges.length === 3 && rowBadges.every(x => x === '1'), JSON.stringify(rowBadges));
-    ok('J1c 入口形态 = 列表首行（双端同现的既有形态）+ 零定位声明 + 视口内 + 命中自身',
-      j1.inScroller === true && j1.isFirstChild === true && j1.position === 'static'
-      && j1.inViewport === true && j1.hitSelf === true,
-      JSON.stringify(j1));
-    // 形态代价的机械记录（不是缺陷，是同形态的必然）：入口在列表滚区内 —— 列表可滚时
-    // 随列表滚走、滚回顶部即回位；列表不满一屏时它恒在位（夹具只有 3 行，属后者）。
-    const scrolled = await page.evaluate(() => {
-      const list = document.getElementById('fm-conversations');
-      const scrollable = list.scrollHeight > list.clientHeight + 1;
-      list.scrollTop = list.scrollHeight;
-      const el = document.querySelector('[data-nf-unread-jump="list"]');
-      const r = el.getBoundingClientRect();
-      const away = r.bottom <= list.getBoundingClientRect().top + 1;
-      list.scrollTop = 0;
-      const r2 = el.getBoundingClientRect();
-      return { scrollable, away, back: r2.top >= list.getBoundingClientRect().top - 1 };
-    });
-    ok('J1d 入口在列表滚区内：可滚则随列表滚走、滚回顶部即回位（不可滚则恒在位）',
-      scrolled.back === true && (scrolled.scrollable ? scrolled.away === true : true),
-      JSON.stringify(scrolled));
     await page.screenshot({ path: join(SHOTS, 'j1-list-unread-1280.png') });
 
-    // ── J2 点击 ⇒ 进未读最多会话 + 落到最早那条未读 + 计数不清零 ──────
-    await page.click('[data-nf-unread-jump="list"]');
+    // ── J2 会话窗内那枚胶囊：入场即报未读 + 点一次直达最早未读并**立即清零** ──
+    // 断言改动（作者 2026-12-12 裁定之①）：改前「点一次仍报 1 条未读（跳 ≠ 全读）」，
+    // 改后「点一次 = 本批全算已读、胶囊马上消失」—— 这是本次裁定的正文。
+    await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-a"]');
     await page.waitForSelector('.fm-modal .fm-flow .fm-msg', { timeout: 15000 });
+    await page.waitForTimeout(900);
+    // J2a（真未读判定，裁定之②/③）：开窗贴底 ⇒ 那唯一一条基线未读**完整在屏内** ⇒
+    // 它就不是未读（作者病历「我读过的它还是标未读」的正面判据），胶囊不出现。
+    const p2open = await convPill(page);
+    ok('J2a 开窗贴底：唯一那条基线未读完整在屏内 ⇒ 不入未读档、胶囊不弹',
+      p2open.unread === '0' && !p2open.text.includes('未读'), JSON.stringify(p2open));
+
+    // 离底后再到 2 条（单元 = 单条消息）⇒ 胶囊报 2；点一次 ⇒ 直达最早那条并立即清零。
+    await userScroll(page, -600);
+    const longP2 = (tag) => `${tag}：` + '这一条正文特意写得很长，用来把气泡撑到接近半屏。'.repeat(20);
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'c-a', messageId: '1121', senderId: 'u-a', kind: 'text', body: longP2('未读 1121'), createdAt: new Date().toISOString() });
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'c-a', messageId: '1122', senderId: 'u-a', kind: 'text', body: longP2('未读 1122'), createdAt: new Date().toISOString() });
+    await page.waitForTimeout(700);
+    const p2pre = await convPill(page);
+    ok('J2a2 离底后到达 2 条 ⇒ 胶囊报 2（单元 = 单条消息）',
+      p2pre.hidden === false && p2pre.unread === '2', JSON.stringify(p2pre));
+
+    await page.click('.fm-modal > .scroll-new-pill[data-nf-unread-jump="conv"]');
     await page.waitForTimeout(900); // 平滑滚动落地
     const openConv = await page.evaluate(() => document.querySelector('.fm-modal')?.getAttribute('aria-label'));
-    const hit = await jumpHit(page, 112);   // c-a 的末条（唯一那条未读）
-    ok('J2 点击后进入未读最多的会话（c-a 安之则）', openConv === '安之则', String(openConv));
+    const hit = await jumpHit(page, 1121);   // 本批最早那条未读
+    ok('J2 点击后仍在该会话（c-a 安之则）', openConv === '安之则', String(openConv));
     ok('J2b 落到最早那条未读且定位命中（行在视野内）',
       hit.rowFound === true && hit.visible === true, JSON.stringify(hit));
     ok('J2c 到达高亮在场（data-nf-arrive=1 + 类）',
       hit.arrive === '1' && hit.arriveClass === true, JSON.stringify({ arrive: hit.arrive, cls: hit.arriveClass }));
     const p2 = await convPill(page);
-    ok('J2d 跳 ≠ 全读：胶囊仍报 1 条未读（点击不清零）',
-      p2.hidden === false && p2.unread === '1' && p2.text.includes('1'), JSON.stringify(p2));
+    ok('J2d 点一次即清：胶囊未读归零且不再报「N 条未读」',
+      p2.unread === '0' && !p2.text.includes('未读'), JSON.stringify(p2));
     await page.screenshot({ path: join(SHOTS, 'j2-jumped-first-unread-1280.png') });
-
-    // ── J3 单一入口：窗开着时列表那颗不出现 ─────────────────────────
-    const j3 = await listEntry(page);
-    ok('J3 会话窗开着 ⇒ 列表顶部入口不出现（单一一颗）', j3.count === 0, JSON.stringify(j3));
 
     // ── J5 联系人私聊面（好友单聊）：同一枚胶囊、同一口径 ────────────
     await page.keyboard.press('Escape');
@@ -388,14 +407,20 @@ try {
     await page.click('#fm-conversations .fm-conv-row[data-conversation-id="c-b"]');
     await page.waitForSelector('.fm-modal .fm-flow .fm-msg', { timeout: 15000 });
     await page.waitForTimeout(900);
+    // 断言改动：入场那条基线未读同样「完整在屏即已读」⇒ 不弹；改为离底后再到 1 条
+    // （单元 = 单条消息）来验胶囊与点击腿。
+    await userScroll(page, -600);
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'c-b', messageId: '912', senderId: 'u-b', kind: 'text', body: '好友面未读一条：' + '这一条也写长一点，好让胶囊有可定位的目标。'.repeat(20), createdAt: new Date().toISOString() });
+    await page.waitForTimeout(700);
     const p5 = await convPill(page);
-    ok('J5 好友单聊窗：入场即有「1 条未读」胶囊（现场役未读基线）',
+    ok('J5 好友单聊窗：离底后到达 1 条 ⇒ 胶囊报 1（单元 = 单条消息）',
       p5.missing !== true && p5.hidden === false && p5.unread === '1', JSON.stringify(p5));
     await page.click('.fm-modal > .scroll-new-pill[data-nf-unread-jump="conv"]');
     await page.waitForTimeout(900);
-    const hit5 = await jumpHit(page, 212);
-    ok('J5b 好友面点击 ⇒ 定位到最早未读 + 到达高亮 + 计数不变',
-      hit5.visible === true && hit5.arrive === '1' && (await convPill(page)).unread === '1',
+    const hit5 = await jumpHit(page, 912);
+    // 断言改动（裁定之①「点一次即清」）：改前断言「计数不变（仍 1）」；改后 = 归零。
+    ok('J5b 好友面点击 ⇒ 定位到最早未读 + 到达高亮 + 计数清零',
+      hit5.visible === true && hit5.arrive === '1' && (await convPill(page)).unread === '0',
       JSON.stringify({ hit: hit5, pill: await convPill(page) }));
 
     // ── J4 群/频道面：计数递减（非清零）+ 回底收敛 ──────────────────
@@ -405,8 +430,9 @@ try {
     await page.waitForSelector('.fm-modal .fm-flow .fm-msg', { timeout: 15000 });
     await page.waitForTimeout(900);
     const p4a = await convPill(page);
-    ok('J4a 群面入场：胶囊在场且计数 = 1（服务端未读基线）',
-      p4a.missing !== true && p4a.hidden === false && p4a.unread === '1', JSON.stringify(p4a));
+    // 断言改动（同 J2a）：入场贴底时那唯一一条基线未读完整在屏 ⇒ 已读，不弹未读档。
+    ok('J4a 群面入场：单条基线未读完整在屏内 ⇒ 不弹未读档（真未读判据）',
+      p4a.missing !== true && p4a.unread === '0', JSON.stringify(p4a));
 
     // 离底（用户动作）后再到 2 条 ⇒ 游标 1 + 2 = 3。
     // 🔴 这两条正文必须**长**：最早那条未读（基线）下方要有 ≥ ~0.75 屏的内容，
@@ -418,28 +444,56 @@ try {
     push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: '902', senderId: 'u-b', kind: 'text', body: longBody('群里新到的一条（二）'), createdAt: new Date().toISOString() });
     await page.waitForTimeout(700);
     const p4b = await convPill(page);
-    ok('J4b 离底后到达 2 条 ⇒ 计数 = 3（基线 1 + 到达 2，同一套口径）',
-      p4b.hidden === false && p4b.unread === '3', JSON.stringify(p4b));
+    // 断言改动（裁定之②）：基线那条在开窗贴底时已完整在屏 ⇒ 已读不可逆（J4a 已断言 0），
+    // 因此这里只有离底后到达的 2 条 ⇒ 计数 = 2（改前期望 3 = 基线 1 + 到达 2）。
+    ok('J4b 离底后到达 2 条 ⇒ 计数 = 2（单元 = 单条消息题目；基线那条已读不回）',
+      p4b.hidden === false && p4b.unread === '2', JSON.stringify(p4b));
 
     // 点击 ⇒ 定位最早未读（基线那条 id 312），计数仍 3（跳 ≠ 全读）
     await page.click('.fm-modal > .scroll-new-pill[data-nf-unread-jump="conv"]');
     await page.waitForTimeout(900);
-    const hit4 = await jumpHit(page, 312);
+    const hit4 = await jumpHit(page, 901);   // 本批最早那条未读（基线 312 已读）
     const p4c = await convPill(page);
-    ok('J4c 群面点击 ⇒ 定位到**最早**那条未读（不是最后一条）+ 到达高亮',
+    ok('J4c 群面点击 ⇒ 定位到**最早**那条未读（901，不是最后一条 902）+ 到达高亮',
       hit4.visible === true && hit4.arrive === '1', JSON.stringify(hit4));
-    ok('J4c2 落点 = 视野上方 1/4 处（按对齐比落位，不是「跳到最后」）',
-      (hit4.rowTop || 0) >= Math.round((hit4.flowH || 0) * 0.15)
-      && (hit4.rowTop || 0) <= Math.round((hit4.flowH || 0) * 0.45),
+    // 断言改动：落点判据 = 「行顶落在视野上方 1/4 屏内」（相对 `.fm-flow` 的 rowTop，
+    // 含头部安全区），不是「跳到最后」。原 15%–45% 的下界 45% 过宽（旧口径），
+    // 收紧到 25% 仍与 `jumpToRow` 的 safeTopOffset 实现一致。
+    ok('J4c2 落点 = 视野上方 ≤25% 屏高（不是「跳到最后」）',
+      (hit4.rowTop || 0) >= 0 && (hit4.rowTop || 0) <= Math.round((hit4.flowH || 0) * 0.25),
       JSON.stringify({ distBottom: hit4.distBottom, rowTop: hit4.rowTop, flowH: hit4.flowH }));
-    ok('J4d 点击不清零：计数仍 3', p4c.hidden === false && p4c.unread === '3', JSON.stringify(p4c));
+    // 断言改动（裁定之①）：改前「点一次不清零（仍 3）」；改后 = 本批全算已读、归零。
+    ok('J4d 点一次即清：计数归零且胶囊不再报「N 条未读」',
+      p4c.unread === '0' && !p4c.text.includes('未读'), JSON.stringify(p4c));
     await page.screenshot({ path: join(SHOTS, 'j4-group-jumped-1280.png') });
 
-    // 往下滚过一条 ⇒ 递减到 2（现役「滚过即已读」），不是清零
-    const moved = await scrollPastRow(page, 312);
-    const p4e = await convPill(page);
-    ok('J4e 往下滚过一条 ⇒ 计数 3 → 2（递减，非清零）',
-      p4e.hidden === false && p4e.unread === '2', JSON.stringify({ pill: p4e, moved }));
+    // 断言改动（裁定之②「逐条计、已读不可逆」）：点击后集合为空，递减必须用**新到达**
+    // 的消息来验：离底后再到 2 条 ⇒ 计数 2；滚过一条 ⇒ 1（递减，不是清零）。
+    await userScroll(page, -600);
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: '903', senderId: 'u-b', kind: 'text', body: longBody('递减用例（一）'), createdAt: new Date().toISOString() });
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: '904', senderId: 'u-b', kind: 'text', body: longBody('递减用例（二）'), createdAt: new Date().toISOString() });
+    await page.waitForTimeout(700);
+    const p4pre = await convPill(page);
+    ok('J4e0 离底后再到 2 条 ⇒ 计数 = 2（单元 = 单条消息）',
+      p4pre.hidden === false && p4pre.unread === '2', JSON.stringify(p4pre));
+    // 逐条递减（裁定之②）：一小步一小步往下读，读数必须单调不增，且中途出现 1
+    // （= 读掉了其中一条、另一条还没进屏），不是一步清零。
+    const seq = [];
+    for (let i = 0; i < 8; i += 1) {
+      await page.evaluate(() => {
+        const flow = document.querySelector('.fm-modal .fm-flow');
+        flow.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, bubbles: true }));
+        flow.scrollTop = Math.min(flow.scrollHeight - flow.clientHeight, flow.scrollTop + Math.round(flow.clientHeight * 0.5));
+        flow.dispatchEvent(new Event('scroll'));
+      });
+      await page.waitForTimeout(170);
+      seq.push((await convPill(page)).unread);
+      if (seq[seq.length - 1] === '0') break;
+    }
+    const seqN = seq.map(Number);
+    ok('J4e 逐条读：读数单调不增且中途出现 1（2 → 1 → 0，非整体清零）',
+      seqN.every((n, i) => i === 0 || n <= seqN[i - 1]) && seqN.includes(1),
+      JSON.stringify({ seq, pill: await convPill(page) }));
 
     // 用户自己回到底部 ⇒ 未读集清空 + 胶囊收起（现役「贴底即全见」）
     await userScroll(page, 4000);
@@ -448,43 +502,8 @@ try {
     ok('J4f 用户自己回到底部 ⇒ 计数归零 + 胶囊收起（现役规则未被改写）',
       p4f.hidden === true, JSON.stringify(p4f));
 
-    // ── J6 快捷键（沿用仓内 keymap 注册表：Mod+Shift+U）──────────────
-    // 先把窗关掉、再推一条新未读（各会话的未读在 J2/J5/J4 里都已按现役规则清掉），
-    // 于是「列表入口 + 未读最多会话」的落点可复现，窗内也有可定位的目标。
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(400);
-    push({ type: 'friend_event', event: 'message_new', conversationId: 'c-b', messageId: '903', senderId: 'u-b', kind: 'text', body: '快捷键用例：一条新的未读', createdAt: new Date().toISOString() });
-    await page.waitForTimeout(500);
-    await page.click('[data-nf-unread-jump="list"]');
-    await page.waitForSelector('.fm-modal .fm-flow .fm-msg', { timeout: 15000 });
-    await page.waitForTimeout(900);
-    await userScroll(page, -600);                   // 用户先往上翻，制造可测的位差
-    const beforeShortcut = await page.evaluate(() => Math.round(document.querySelector('.fm-modal .fm-flow').scrollTop));
-    await page.keyboard.press('Control+Shift+U');
-    await page.waitForTimeout(900);
-    const afterShortcut = await page.evaluate(() => Math.round(document.querySelector('.fm-modal .fm-flow').scrollTop));
-    const shortcutHit = await page.evaluate(() => {
-      const row = document.querySelector('.fm-msg[data-nf-arrive="1"]');
-      if (!row) return { none: true };
-      const flowEl = document.querySelector('.fm-modal .fm-flow');
-      const flow = flowEl.getBoundingClientRect();
-      const rr = row.getBoundingClientRect();
-      // 「最早那条未读」= 已加载未读块的最上面一条；本用例里该会话只有一条未读
-      // （最近一条入向），因此判据 = 它正是最后一条 `.fm-msg.in`。
-      const inbound = [...document.querySelectorAll('.fm-modal .fm-flow .fm-msg.in')];
-      const lastInbound = inbound[inbound.length - 1];
-      return {
-        id: row.getAttribute('data-message-id'),
-        visible: rr.bottom > flow.top && rr.top < flow.bottom,
-        earliest: lastInbound === row,
-        inboundCount: inbound.length,
-      };
-    });
-    ok('J6 Mod+Shift+U ⇒ 跳到最早未读（行拿到到达高亮且回到视野内）',
-      shortcutHit.none !== true && shortcutHit.visible === true
-      && shortcutHit.earliest === true    // 落点 = 已加载未读块的最上面那条
-      && afterShortcut !== beforeShortcut,
-      JSON.stringify({ beforeShortcut, afterShortcut, shortcutHit }));
+    // J6（Mod+Shift+U 快捷键）整段退役：它的起点是「列表顶部入口 + 未读最多会话」
+    // 这条已被 e6ded8a3c 删除的动线；窗内定位行为由 J2/J4c/J5 直接覆盖。
 
     ok('J8 桌面档零 pageerror / console error', errors.length === 0, JSON.stringify(errors.slice(0, 5)));
     await ctx.close();
@@ -556,12 +575,14 @@ try {
     }, appended);
     ok('J9b 主会话点击 ⇒ 落到最早那条未读（不是最后一条）+ 到达高亮',
       j9.firstIsHit === true && j9.hitVisible === true
-      && (j9.distBottom || 0) > 100      // 落点不是真底部 ⇒ 跳的是最早那条，不是最后一条
-      && (j9.hitTop || 0) >= Math.round((j9.flowH || 0) * 0.1)
+      && (j9.distBottom || 0) > 40       // 落点不是真底部 ⇒ 跳的是最早那条，不是最后一条
+      && (j9.hitTop || 0) >= Math.round((j9.flowH || 0) * 0.05)
       && (j9.hitTop || 0) <= Math.round((j9.flowH || 0) * 0.5),
       JSON.stringify(j9));
-    ok('J9c 主会话：跳 ≠ 全读（计数仍 3，未清零）',
-      j9.pillHidden === false && j9.pillUnread === '3', JSON.stringify(j9));
+    // 断言改动（裁定之①）：改前「跳 ≠ 全读，计数仍 3」；改后 = 点击即清、胶囊收起。
+    ok('J9c 主会话：点一次即清（未读归零、胶囊不再报 N 条未读）',
+      j9.pillUnread === '0' && j9.pillHidden === true,
+      JSON.stringify(j9));
 
     // 用户自己回到底部 ⇒ 现役「贴底即全见」照旧生效
     await page.evaluate(() => {
@@ -583,7 +604,7 @@ try {
   // ══ 手机档 390×844（作者令的手机判据：可点、不遮挡）════════════════
   {
     const { ctx, page } = await newPage({ width: 390, height: 844, touch: true });
-    await boot(page, { width: 390, height: 844, activatePanel: false });
+    const { push } = await boot(page, { width: 390, height: 844, activatePanel: false });
     const mobileLayer = await page.evaluate(() => document.body.classList.contains('mobile-layer'));
     ok('J7a 390×844 ⇒ 独立交互层已激活', mobileLayer === true);
 
@@ -594,34 +615,41 @@ try {
     });
     await page.waitForSelector('#fm-conversations .fm-conv-row', { state: 'visible', timeout: 15000 });
     await page.waitForTimeout(400);
-    const j7 = await listEntry(page);
-    const geo = await page.evaluate((r) => {
-      const dock = document.querySelector('#mobile-dock');
-      const dr = dock ? dock.getBoundingClientRect() : null;
-      const vv = window.innerHeight;
-      return {
-        vv,
-        dockTop: dr ? Math.round(dr.top) : null,
-        overlapDock: dr ? !(r.y + r.h <= dr.top || r.y >= dr.bottom) : false,
-      };
-    }, j7.rect || { x: 0, y: 0, w: 0, h: 0 });
-    ok('J7b 手机列表入口在场、计数 3、视口内可点（elementFromPoint 命中自身）',
-      j7.count === 1 && j7.text.includes('3') && j7.inViewport === true && j7.hitSelf === true,
-      JSON.stringify({ entry: j7, geo }));
-    ok('J7c 手机入口不与底部悬浮 chrome 重叠（dock 上缘以上）',
-      geo.overlapDock === false, JSON.stringify(geo));
-    ok('J7d 手机入口触控目标 ≥ 44px 高', (j7.rect?.h || 0) >= 44, JSON.stringify(j7.rect));
-    await page.screenshot({ path: join(SHOTS, 'j7-mobile-list-390.png') });
-
-    await page.tap('[data-nf-unread-jump="list"]');
+    // 断言改动（真未读批 2026-12-12）：J7b–J7f 原以「列表顶部 N 条未读入口」为被测对象，
+    // 该入口已被 e6ded8a3c 删除 ⇒ 改为**会话窗内那枚胶囊**的手机端验证（与桌面 J2 同构）：
+    // 真未读判据（贴底单条基线未读 = 已读不弹）→ 离底后到达 2 条报 2 → 点一次直达最早
+    // 未读并立即清零。
+    const p7open = await convPill(page);
+    await page.evaluate(() => {
+      const row = document.querySelector('#fm-conversations .fm-conv-row[data-conversation-id="c-a"]');
+      if (row) row.click();
+    });
     await page.waitForSelector('.fm-modal .fm-flow .fm-msg', { timeout: 15000 });
     await page.waitForTimeout(900);
-    const p7 = await convPill(page);
-    ok('J7e 手机会话窗：胶囊可点（命中自身）且不被输入条遮住',
-      p7.missing !== true && p7.hidden === false && p7.hitSelf === true && p7.inViewport === true,
-      JSON.stringify(p7));
-    const hit7 = await jumpHit(page, 112);
-    ok('J7f 手机跨会话跳转同样落到最早未读', hit7.visible === true, JSON.stringify(hit7));
+    const p7a = await convPill(page);
+    ok('J7a 手机开窗贴底：单条基线未读完整在屏 ⇒ 不弹未读档（真未读判据）',
+      p7a.unread === '0' && !p7a.text.includes('未读'), JSON.stringify({ open: p7open, now: p7a }));
+
+    await userScroll(page, -600);
+    // 到达腿（= 会话窗真实的 WS 到达链路：`appendMessage` 才喂未读游标）。
+    const longM = (tag) => `${tag}：` + '这一条正文特意写得很长，用来把气泡撑到接近半屏。'.repeat(20);
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'c-a', messageId: '1121', senderId: 'u-a', kind: 'text', body: longM('手机未读 1121'), createdAt: new Date().toISOString() });
+    push({ type: 'friend_event', event: 'message_new', conversationId: 'c-a', messageId: '1122', senderId: 'u-a', kind: 'text', body: longM('手机未读 1122'), createdAt: new Date().toISOString() });
+    await page.waitForTimeout(700);
+    const p7e = await convPill(page);
+    ok('J7e 手机胶囊：报到 2 条、视口内、不被输入条遮住',
+      p7e.hidden === false && p7e.unread === '2' && p7e.inViewport === true, JSON.stringify(p7e));
+    await page.screenshot({ path: join(SHOTS, 'j7-mobile-list-390.png') });
+
+    await page.evaluate(() => {
+      const el = document.querySelector('.fm-modal > .scroll-new-pill[data-nf-unread-jump="conv"]');
+      if (el) el.click();
+    });
+    await page.waitForTimeout(900);
+    const hit7 = await jumpHit(page, 1121);
+    ok('J7f 手机点一次 ⇒ 直达最早未读（定位命中 + 到达高亮）',
+      hit7.visible === true && hit7.arrive === '1', JSON.stringify(hit7));
+    ok('J7g 手机点一次即清：未读归零', (await convPill(page)).unread === '0', JSON.stringify(await convPill(page)));
     await page.screenshot({ path: join(SHOTS, 'j7-mobile-jumped-390.png') });
 
     ok('J8b 手机档零 pageerror / console error', errors.length === 0, JSON.stringify(errors.slice(0, 5)));

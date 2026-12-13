@@ -23,7 +23,7 @@ import { countUnread } from './unreadCount.js';
 // 「N 条未读 → 跳到最上面那条未读」唯一实现（unreadjump 批 2026-12-05）：游标只是
 // 「未读行集合」的持有者（本文件仍是 `rec.unreadRows` 那一份，禁第二套计数），本行
 // 取的是定位 + 到达高亮两个原语。
-import { jumpToRow, flashArrival, PRUNE_STEP_PX, hasReachedEarliestTop, areRowsCompletelyVisible, getEffectiveVisibleRect } from './unreadJump.js';
+import { jumpToRow, flashArrival, PRUNE_STEP_PX, areRowsCompletelyVisible, getEffectiveVisibleRect } from './unreadJump.js';
 
 // ── Exported protocol typedefs (P2-3 core contracts) ──────────────────────
 
@@ -2812,7 +2812,10 @@ function viewChat(view) {
 function pillRecord(view) {
   let rec = _pillRecords.get(view);
   if (!rec) {
-    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), recentRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0 };
+    // 真未读批（2026-12-12 作者三项裁定）：turnOpen/pendingTurnRows = 回合单元暂存腿（G2）；
+    // suppressReturn = 程序化跳转后抑制「回到底部」档的闩（G1）；seenTops = 长消息行顶
+    // 「进过可视区」的证据（G5，与 unreadJump.createUnreadCursor 同一判据）。
+    rec = { el: null, pill: null, count: 0, unreadRows: new Set(), recentRows: new Set(), unreadTrack: { seenAbove: false }, persistOnOpen: false, atBottom: true, obs: null, userScrolled: false, pruneAt: 0, turnOpen: false, pendingTurnRows: new Set(), suppressReturn: false, seenTops: new WeakSet() };
     _pillRecords.set(view, rec);
   }
   // Mirror onto the view's own stream state (per-view, as specified).
@@ -2941,6 +2944,41 @@ export function countsAsRealMessage(row) {
   return true;
 }
 
+// ── 角标同源（G6，2026-12-12 作者裁定之①）：胶囊与角标读**同一份**未读行集 ─────────
+// 角标（`js/botUnread.js` 的 sessionUnreadCounts / 活动栏「N 条未读消息」）过去按
+// 「回合 +1」独立计数，胶囊按行计数 ⇒ 多行回合两边必然对不上（开窗时拿回合数当行数
+// 取尾部 n 条 = 作者病历「读过的还标未读」的错位源）。本报告腿让**主窗这一侧**的
+// 唯一事实（rec.unreadRows.size）成为角标的事实源：读一条减一、点一次清空、开窗
+// 种入多少就是多少 —— 两边不可能再分叉。主窗未在场时的回合计数见 main.js
+// `turnRealRowCount`（同样的「行」口径，绝不再按回合 +1）。
+let _mainUnreadReporter = null;
+let _reportingUnread = false;
+
+/** main.js 注册角标写入口（幂等）。 */
+export function setMainUnreadReporter(fn) {
+  _mainUnreadReporter = typeof fn === 'function' ? fn : null;
+}
+
+function reportMainUnread(view, rec) {
+  if (!_mainUnreadReporter || _reportingUnread || !rec) return;
+  const n = Math.max(0, rec.count | 0);
+  if (rec.lastReported === n) return;
+  rec.lastReported = n;
+  _reportingUnread = true;
+  try { _mainUnreadReporter(n, view); } catch { /* 角标写失败不得影响未读判据 */ }
+  finally { _reportingUnread = false; }
+}
+
+/** 该行此刻是否完整落在有效可视区内（G4「到达即完整在屏内 ⇒ 直接已读」的唯一判据）。 */
+function isRowFullyVisible(chat, row) {
+  if (!chat || !row || !row.isConnected) return false;
+  const vis = getEffectiveVisibleRect(chat);
+  if (!vis || vis.height <= 0) return false;
+  const b = row.getBoundingClientRect();
+  if (b.width === 0 && b.height === 0) return false;
+  return b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2;
+}
+
 /** Recompute pill visibility + count from live geometry for one view.
  *
  *  `atBottom`, when passed, is a judgement already made this frame against the
@@ -2971,7 +3009,10 @@ export function syncScrollPill(view, atBottom) {
   const displayCount = (liveUnread.length > 0 && !areRowsCompletelyVisible(chat, liveUnread))
     ? liveUnread.length
     : 0;
-  pill.sync({ count: displayCount, atBottom, persistAtBottom: rec.persistOnOpen });
+  // G1：程序化跳转后闩住「回到底部」档 —— 胶囊只能由**用户之后真实滚动**重新拿起
+  // 320px 规则（跳转自身的滚动不是用户意图）。
+  pill.sync({ count: displayCount, atBottom, persistAtBottom: rec.persistOnOpen, allowReturn: !rec.suppressReturn });
+  reportMainUnread(view, rec);
 }
 
 /** Pill click 腿已上抬组件（`scrollPill.js` 的 `scrollToBottom`：平滑贴底 +
@@ -2991,50 +3032,91 @@ function jumpToFirstUnreadRow(view) {
   if (!jumpToRow(chat, row)) return false;
   flashArrival(row);
   // 点一次直达最早未读顶部即完成：立即清空未读行集并同步胶囊，绝不逐条往下步进。
+  // G1/G3：清空后**不得原地变脸**为「回到底部」（suppressReturn 闩到用户下一次真实
+  // 滚动），也不得被增量补齐/重放把点击前已存在的行重新计入 —— recentRows 是补齐腿
+  // 的唯一入口，清掉它就等于给点击前那一批划了道线。
   rec.unreadRows.clear();
   if (rec.recentRows) rec.recentRows.clear();
+  rec.seenTops = new WeakSet();
   rec.count = 0;
   rec.unreadTrack.seenAbove = false;
   rec.persistOnOpen = false;
   rec.userScrolled = false;
+  rec.suppressReturn = true;
   rec.pruneAt = chat.scrollTop;
   syncScrollPill(view);
   return true;
 }
 
-/** 消费腿：用户已经看到（或全部完整落在有效可视区内）⇒ 清空并收起跳转胶囊。 */
+/** 消费腿（真未读批 2026-12-12 作者裁定之②）：**逐条**已读、不可逆。
+ *
+ *  判据 = 该行完整进过有效可视区；高于可视区的长消息 = 行顶进过可视区且随后被滚过。
+ *  旧实现是「全有全无」（全部未读同时完整可见或到达最早顶部才整体清空）—— 中间读过
+ *  的不减、滚快时把没看的算成读过，正是作者病历「我读过的它还是标未读」／「一滚就全清」。
+ *  @returns {number} 本次消费条数 */
 function pruneMainUnread(view, chat) {
   const rec = pillRecord(view);
   if (!chat || !rec.unreadRows || !rec.unreadRows.size) return 0;
-  /** @type {HTMLElement|null} */
-  let first = null;
-  const liveList = [];
-  for (const r of rec.unreadRows) {
-    if (r && r.isConnected) {
-      if (!first) first = r;
-      liveList.push(r);
-    } else {
-      rec.unreadRows.delete(r);
+  const vis = getEffectiveVisibleRect(chat);
+  if (!vis || vis.height <= 0) return 0;
+  let removed = 0;
+  for (const r of [...rec.unreadRows]) {
+    if (!r || !r.isConnected) { rec.unreadRows.delete(r); removed += 1; continue; }
+    const b = r.getBoundingClientRect();
+    if (b.width === 0 && b.height === 0) continue;
+    if (b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2) {   // 完整在屏 ⇒ 这一条已读
+      rec.unreadRows.delete(r); removed += 1; continue;
     }
+    if (b.top < vis.top - 2 && rec.seenTops.has(r)) {           // 长消息：顶缘进过屏后滚过 ⇒ 已读
+      rec.unreadRows.delete(r); removed += 1; continue;
+    }
+    if (b.top >= vis.top - 2 && b.top < vis.bottom - 12) rec.seenTops.add(r);
   }
-  if (!first) {
-    const had = rec.count > 0;
+  if (!removed) return 0;
+  rec.count = rec.unreadRows.size;
+  if (!rec.count) {
     if (rec.recentRows) rec.recentRows.clear();
-    rec.count = 0;
-    rec.unreadTrack.seenAbove = false;
     rec.persistOnOpen = false;
-    return had ? 1 : 0;
-  }
-  if (areRowsCompletelyVisible(chat, liveList) || hasReachedEarliestTop(chat, first, rec.unreadTrack)) {
-    const n = rec.unreadRows.size || rec.count;
-    rec.unreadRows.clear();
-    if (rec.recentRows) rec.recentRows.clear();
-    rec.count = 0;
     rec.unreadTrack.seenAbove = false;
-    rec.persistOnOpen = false;
-    return n || 1;
   }
-  return 0;
+  return removed;
+}
+
+// ── 回合单元（G2，作者裁定之①后半）：主会话以「回合」为提示单元 ─────────────────
+// 回合进行中到达的真实行先进暂存集（不弹、不计）；回合终态一次性判未读并只弹一次。
+// 好友/群/设备会话窗的单元是「单条消息」（messages.js 的 append 腿），不走这里。
+export function beginMainTurn(view) {
+  if (!view) return;
+  const rec = pillRecord(view);
+  rec.turnOpen = true;
+  rec.pendingTurnRows = new Set();
+  // 注意：**不动** suppressReturn —— 跳转后的「回到底部」抑制只由用户真实滚动解除（G1）。
+}
+
+/** 回合终态：把暂存行按真未读判据一次结算（完整在屏 ⇒ 已读；否则计一条）。 */
+export function endMainTurn(view) {
+  const rec = view ? _pillRecords.get(view) : null;
+  if (!rec) return 0;
+  rec.turnOpen = false;
+  const staged = rec.pendingTurnRows ? [...rec.pendingTurnRows] : [];
+  rec.pendingTurnRows = new Set();
+  const chat = viewChat(view);
+  if (!chat || !staged.length) { syncScrollPill(view); return 0; }
+  const vis = getEffectiveVisibleRect(chat);
+  let added = 0;
+  for (const r of staged) {
+    if (!r || !r.isConnected || rec.unreadRows.has(r)) continue;
+    if (!vis || vis.height <= 0) continue;
+    const b = r.getBoundingClientRect();
+    if (b.width === 0 && b.height === 0) continue;
+    if (b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2) { rec.seenTops.add(r); continue; }
+    if (rec.recentRows && rec.recentRows.size < 20) rec.recentRows.add(r);
+    rec.unreadRows.add(r);
+    added += 1;
+  }
+  rec.count = rec.unreadRows.size;
+  syncScrollPill(view);
+  return added;
 }
 
 let _pendingMainUnread = null;
@@ -3061,7 +3143,11 @@ export function seedMainUnreadOnOpen(view, sessionId) {
   const rec = pillRecord(view);
   rec.unreadRows.clear();
   if (rec.recentRows) rec.recentRows.clear();
+  rec.seenTops = new WeakSet();
   rec.unreadTrack.seenAbove = false;
+  rec.turnOpen = false;
+  rec.pendingTurnRows = new Set();
+  rec.suppressReturn = false;
   if (areRowsCompletelyVisible(chat, pick)) return 0;
   for (const r of pick) rec.unreadRows.add(r);
   rec.count = rec.unreadRows.size;
@@ -3105,10 +3191,15 @@ export function initScrollFollow(view, opts = {}) {
     if (!vis) return;
     for (const r of recentRows) {
       if (!r || !r.isConnected) { recentRows.delete(r); continue; }
+      // 回合单元（G2）：回合进行中流式行只入暂存集 —— 这条腿（子节点/字符变更触发的
+      // 补算）也必须同一口径，否则流式正文每来一帧就把本回合行提前算成未读。
+      if (rec.turnOpen) { rec.pendingTurnRows.add(r); continue; }
+      if (rec.unreadRows.has(r)) continue;
       const b = r.getBoundingClientRect();
-      if (b.bottom > vis.bottom + 2 && !rec.unreadRows.has(r)) {
-        rec.unreadRows.add(r);
-      }
+      if (b.width === 0 && b.height === 0) continue;
+      // 真未读（G4）：完整在屏 ⇒ 读过，不进未读集。
+      if (b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2) continue;
+      rec.unreadRows.add(r);
     }
   };
   const scheduleSubSync = () => {
@@ -3156,9 +3247,15 @@ export function initScrollFollow(view, opts = {}) {
           const oldest = recentRows.values().next().value;
           if (oldest) recentRows.delete(oldest);
         }
-        if (n.isConnected && rec.atBottom === false && !rec.unreadRows.has(n)) {
-          rec.unreadRows.add(n);
-          arrived.push({ role: 'ai' });
+        if (n.isConnected && !rec.unreadRows.has(n)) {
+          // 回合单元（G2）：回合进行中到达的行先进暂存集 —— 期间不弹、不计，
+          // 由 endMainTurn 在回合终态一次性结算并只弹一次。
+          if (rec.turnOpen) { rec.pendingTurnRows.add(n); continue; }
+          // 真未读（G4）：到达即完整在屏内 ⇒ 直接算已读，不进未读集。
+          if (rec.atBottom === false && !isRowFullyVisible(chat, n)) {
+            rec.unreadRows.add(n);
+            arrived.push({ role: 'ai' });
+          }
         }
       }
     }
@@ -3182,8 +3279,12 @@ export function initScrollFollow(view, opts = {}) {
         if (vis) {
           for (const n of candidateRows) {
             if (!n.isConnected || rec.unreadRows.has(n)) continue;
+            // G3：点击（或大幅上滑）已把 recentRows 清空 —— 只有在「点击之后仍然在场」
+            // 的行才有资格补进未读集，点击前那批绝不会被这一帧复活。
+            if (!recentRows.has(n)) continue;
+            if (rec.turnOpen) { rec.pendingTurnRows.add(n); continue; }
             const r = n.getBoundingClientRect();
-            if (r.bottom > vis.bottom + 2) rec.unreadRows.add(n);
+            if (!(r.top >= vis.top - 2 && r.bottom <= vis.bottom + 2)) rec.unreadRows.add(n);
           }
         }
       }
@@ -3221,6 +3322,7 @@ export function initScrollFollow(view, opts = {}) {
   let lastUserDownAt = 0;
   chat.addEventListener('wheel', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     if (e.deltaY < 0) {
       pauseScrollFollow(view);
       syncScrollPill(view);
@@ -3234,10 +3336,12 @@ export function initScrollFollow(view, opts = {}) {
   }, { passive: true });
   chat.addEventListener('touchstart', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     lastTouchY = e.touches && e.touches.length ? e.touches[0].clientY : null;
   }, { passive: true });
   chat.addEventListener('touchmove', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     const y = e.touches && e.touches.length ? e.touches[0].clientY : null;
     if (y !== null && lastTouchY !== null) {
       const dy = y - lastTouchY;
@@ -3252,10 +3356,12 @@ export function initScrollFollow(view, opts = {}) {
   }, { passive: true });
   chat.addEventListener('pointerdown', () => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     lastUserDownAt = Date.now();
   }, { passive: true });
   chat.addEventListener('keydown', (e) => {
     rec.userScrolled = true;
+    rec.suppressReturn = false;   // G1：用户真实滚动 ⇒ 解除跳转后的「回到底部」抑制闩
     if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home' || (e.key === ' ' && e.shiftKey)) {
       pauseScrollFollow(view);
       syncScrollPill(view);
@@ -3280,6 +3386,7 @@ export function initScrollFollow(view, opts = {}) {
     }
     lastScrollTop = curTop;
     updateScrollSnapped(view, chat);
+    if (rec.suppressReturn && dist <= 4) rec.suppressReturn = false;
     // 消费腿（读几何在 pruneMainUnread 内是一整批纯读；按滚动增量节流）。
     if (rec.userScrolled && !isNearBottom(chat)
       && Math.abs(chat.scrollTop - rec.pruneAt) >= PRUNE_STEP_PX) {

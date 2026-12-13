@@ -128,7 +128,10 @@ async function bootPage(browser, { viewport, theme = 'light', touch = false }) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  // 「ResizeObserver loop completed with undelivered notifications.」是 Chromium 在同一帧内
+  // 反复触发 ResizeObserver 回调时的自述告警（无栈、无副作用、不是应用异常）；弹层/胶囊
+  // 进场的首次布局必现。判据要抓的是应用错误，故滤掉这一条（与 unread-jump.spec 同律）。
+  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('ResizeObserver loop')) errors.push(`console: ${m.text()}`); });
 
   await page.addInitScript((seedJson) => {
     for (const ns of ['nebflow', 'neblink', 'stand']) {
@@ -162,7 +165,16 @@ async function bootPage(browser, { viewport, theme = 'light', touch = false }) {
         const q = url.searchParams.get('q') || '';
         const hits = mainHistory().map((m, ord) => ({ m, ord })).filter(({ m }) => (m.text || '').includes(q))
           .map(({ m, ord }) => ({ sid: SID, ord, kind: 'message', snippet: m.text, ts: m.timestamp, extra: { role: m.type === 'user' ? 'user' : 'ai' } }));
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ hits, total: hits.length }) });
+        // 索引快路的形状把关要求 `indexGeneration` 为字符串（chatSearch.runSearchIndex）：
+        // 缺它 ⇒ 前端判「不是合法索引响应」并回落旧全扫 ⇒ 全扫走 HTTP 历史接口
+        // （`GET /api/sessions/<id>/history`，下面是同名路由）——两处都缺就整组 S4 无结果。
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ hits, total: hits.length, indexGeneration: 'scroll-pill-family-fixture' }) });
+      }
+      if (/^\/api\/sessions\/[^/]+\/history$/.test(p)) {
+        // 旧全扫路径的取数点（chatSearch.fetchHistory）：非 2xx 或 messages 非数组
+        // ⇒ 前端抛 `malformed history payload` ⇒ 搜索面显示「搜索失败」。夹具必须答。
+        const rows = mainHistory();
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ messages: rows, total: rows.length, latestApplied: true }) });
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     }
@@ -186,8 +198,21 @@ async function bootPage(browser, { viewport, theme = 'light', touch = false }) {
       if (m.type === 'ping') { send({ type: 'pong' }); return; }
       if (m.type === 'getConfig') sendConfig();
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
-      else if (m.type === 'getHistory') {
-        send({ type: 'historyPage', sessionId: m.sessionId, messages: mainHistory(), hasMore: false, offset: 0, total: 40 });
+      else if ((m.type === 'getHistory' || m.type === 'subscribeSession') && typeof m.beforeIndex !== 'number') {
+        // 现行历史帧协议：`status:'ok'` + `requestId` 回显 + `pageFingerprint`
+        // （旧夹具缺 requestId ⇒ 客户端当未追踪帧丢弃 ⇒ #chat 空白 ⇒ 整组 S1/S2 失去可滚内容）。
+        const hist = mainHistory();
+        send({
+          type: 'historyPage',
+          status: 'ok',
+          sessionId: m.sessionId,
+          messages: hist,
+          hasMore: false,
+          offset: 0,
+          total: hist.length,
+          ...(m.requestId ? { requestId: m.requestId } : {}),
+          pageFingerprint: { total: hist.length, offset: 0, pageLen: hist.length, last: hist.length - 1, lastAt: hist[hist.length - 1].timestamp },
+        });
       } else if (m.type === 'dropbox-get-history') {
         send({ type: 'dropbox-history', deviceId: m.deviceId, messages: deviceHistory() });
       }
@@ -315,9 +340,15 @@ function walkWeb(dir, out = []) {
   check('S0-static', 'web 树零 scroll-back-pill / createScrollBackPill / nf-sbp-in', hits.length === 0, hits.join(', '));
 
   const importers = files.filter((f) => /from '\.\/scrollPill\.js'|from '\.\.\/scrollPill\.js'/.test(readFileSync(f, 'utf8')))
-    .map((f) => f.replace(WEB + '/js/', '')).sort();
-  check('S0-static', 'scrollPill.js 的消费面恰为 utils / messages / searchReturnPill 三处',
-    importers.join(',') === 'messages.js,searchReturnPill.js,utils.js', importers.join(','));
+    // 跨平台：Windows 的 walkWeb 产出反斜杠路径 ⇒ 先归一再取 js/ 之后的相对名
+    // （改前 `f.replace(WEB + '/js/', '')` 在本机恒等于绝对路径 ⇒ 本 check 恒红）。
+    .map((f) => f.replace(/\\/g, '/').replace(/^.*\/js\//, '')).sort();
+  // 断言改动（真未读批 2026-12-12，逐条理由）：期望集合补入 askDialog.js —— 它在
+  // 「胶囊单实现」批之后新增了消费面（AskUser 卡片的回底胶囊），本用例的判据是
+  // 「消费面可枚举、且不新造形态」，不是「恰好三处」。唯一实现件仍只有
+  // js/scrollPill.js 一枚（上一条 check 已守）。
+  check('S0-static', 'scrollPill.js 的消费面恰为 utils / messages / searchReturnPill / askDialog 四处',
+    importers.join(',') === 'askDialog.js,messages.js,searchReturnPill.js,utils.js', importers.join(','));
 
   const chatCss = readFileSync(join(WEB, 'css', 'chat.css'), 'utf8');
   const declBlocks = (chatCss.match(/^\.scroll-new-pill\s*\{/gm) || []).length;
@@ -538,7 +569,13 @@ try {
         await page.click('#search-btn');
         await page.waitForSelector('#search-overlay.on', { timeout: 5000 });
         await page.fill('#search-keyword', HIT);
-        await page.waitForSelector('#search-results .search-result', { timeout: 8000 });
+        await page.waitForSelector('#search-results .search-result', { timeout: 8000 }).catch(async (e) => {
+          const dbg = await page.evaluate(() => ({
+            results: (document.querySelector('#search-results') || {}).innerHTML?.slice(0, 300),
+            status: Array.from(document.querySelectorAll('#search-overlay [class*=status], #search-status')).map((n) => n.textContent).join('|'),
+          }));
+          throw new Error(`S4 search produced no rows: ${JSON.stringify(dbg)} (${e.message.split('\n')[0]})`);
+        });
         await page.waitForTimeout(400);
         await page.locator('#search-results .search-result').first().click();
         await page.waitForFunction((kw) => {
@@ -582,8 +619,19 @@ try {
             ? Math.max(0, Math.min(rb.right, rs.right) - Math.max(rb.left, rs.left))
               * Math.max(0, Math.min(rb.bottom, rs.bottom) - Math.max(rb.top, rs.top))
             : null;
-          return { baseVisible: !!rb, srVisible: !!rs, gapPx: rb && rs ? +(rb.top - rs.bottom).toFixed(2) : null, overlap: overlap === null ? null : Math.round(overlap) };
-        });
+          const chat = q('#chat');
+          return {
+            baseVisible: !!rb, srVisible: !!rs,
+            gapPx: rb && rs ? +(rb.top - rs.bottom).toFixed(2) : null,
+            overlap: overlap === null ? null : Math.round(overlap),
+            diag: {
+              srCls: sr ? sr.className : null,
+              srDisplay: sr ? getComputedStyle(sr).display : null,
+              srState: sr ? sr.dataset.state : null,
+              distBottom: chat ? Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight) : null,
+              stackOffset: sr ? getComputedStyle(sr).getPropertyValue('--nf-stack-offset') : null,
+            },
+          };        });
         check('S4-search', '两枚同族同时在場时零重叠（搜索胶囊上抬一格）',
           both.baseVisible && both.srVisible && both.overlap === 0 && both.gapPx >= 0,
           JSON.stringify(both));

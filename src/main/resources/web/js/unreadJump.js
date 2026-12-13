@@ -179,30 +179,6 @@ export function areRowsCompletelyVisible(scrollEl, rows, opts = {}) {
   return hasAny ? true : true;
 }
 
-/**
- * 判断「最早那条未读消息的顶部」是否已经被用户看到或向上越过。
- * - 进入有效可视区内（`rect.top >= vis.top - 2 && rect.top < vis.bottom - 12`）⇒ 已看到；
- * - 此前在安全顶缘之上，现已越过安全顶缘（`track.seenAbove && rect.top >= vis.top - 2`）⇒ 已越过。
- *
- * @param {HTMLElement|null} scrollEl
- * @param {HTMLElement|null} firstRow
- * @param {{seenAbove?: boolean}} [track]
- * @returns {boolean}
- */
-export function hasReachedEarliestTop(scrollEl, firstRow, track = null) {
-  if (!scrollEl || !firstRow || !firstRow.isConnected) return false;
-  const vis = getEffectiveVisibleRect(scrollEl);
-  if (!vis) return false;
-  const rect = firstRow.getBoundingClientRect();
-  if (rect.top < vis.top - 2) {
-    if (track) track.seenAbove = true;
-    return false;
-  }
-  if (rect.top < vis.bottom - 12) return true;
-  if (track && track.seenAbove) return true;
-  return false;
-}
-
 /** 尊重 `prefers-reduced-motion`（每次动作现读：用户可运行中切换）。 */
 function reduceMotion() {
   try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
@@ -219,6 +195,8 @@ export function createUnreadCursor() {
   /** @type {HTMLElement[]} */
   let rows = [];
   const track = { seenAbove: false };
+  /** 行顶缘「进过可视区」的证据（长消息滚过判据；`clear()` 时整张丢弃）。 @type {WeakSet<HTMLElement>} */
+  let topSeen = new WeakSet();
 
   /** 去掉已离树 / 重复的节点（幂等；调用方不必自己判）。 */
   function live() {
@@ -257,7 +235,7 @@ export function createUnreadCursor() {
       if (i >= 0) rows.splice(i, 1);
     },
     /** 清空（点一次跳转完成 / 用户看到最早未读顶部 / 回到底部）。 */
-    clear() { rows = []; track.seenAbove = false; },
+    clear() { rows = []; track.seenAbove = false; topSeen = new WeakSet(); },
     /**
      * 当前未读消息是否不能在有效可视区内完整展示（需要显示跳转入口）。
      * @param {HTMLElement|null} scrollEl
@@ -269,27 +247,38 @@ export function createUnreadCursor() {
       return !areRowsCompletelyVisible(scrollEl, list);
     },
     /**
-     * 消费游标：
-     * - 若所有未读行都已完整落在有效可视区内 ⇒ 已完整展示，清空游标；
-     * - 若为用户手动滚动且已看到或向上越过最早那条未读消息顶部 ⇒ 清空游标。
+     * 消费游标 —— **逐条**已读（真未读批，2026-12-12 作者裁定之②）：
+     * - 某行完整落在有效可视区内 ⇒ 这一条已读，立即摘掉（逐条递减，不再整体清空）；
+     * - 高于可视区的长消息：顶缘进过可视区、随后被滚过安全顶缘 ⇒ 这一条已读（不永久挂起）；
+     * - 已读不可逆：摘掉的行不会再被加回（调用方的补齐腿必须按 id/节点去重）。
+     *
      * @param {HTMLElement} scrollEl 滚区（`#chat` / `.fm-flow`）
-     * @param {{userScrolled?: boolean}} [opts]
+     * @param {{userScrolled?: boolean}} [opts] 保留字段：逐条判据不再区分来源（离屏即未读、
+     *   进屏即已读），用户滚动只影响节流频率，不影响判据。
      * @returns {number} 本次消费条数（0 = 未读集无变化，调用方据此决定是否重画）
      */
     prune(scrollEl, opts = {}) {
       if (!scrollEl) return 0;
       const list = live();
       if (!list.length) return 0;
-      const reached = opts.userScrolled
-        ? (areRowsCompletelyVisible(scrollEl, list) || hasReachedEarliestTop(scrollEl, list[0], track))
-        : areRowsCompletelyVisible(scrollEl, list);
-      if (reached) {
-        const n = list.length;
-        rows = [];
-        track.seenAbove = false;
-        return n;
+      // 判据不区分来源（开窗钉底 / 用户滚动 / 到达后重算同一把尺）：作者裁定之②
+      // 「该行完整进过有效可视区即算」——「进过」包含开窗那一刻就在屏内的行。
+      // 这正是病历「我读过的它还是标未读」的反面：读过就不再回来（已读不可逆）。
+      const vis = getEffectiveVisibleRect(scrollEl);
+      if (!vis || vis.height <= 0) return 0;
+      let removed = 0;
+      for (const row of list) {
+        if (!(row instanceof HTMLElement) || !row.isConnected) { this.drop(row); removed += 1; continue; }
+        const rect = row.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        const fullyIn = rect.top >= vis.top - 2 && rect.bottom <= vis.bottom + 2;
+        if (fullyIn) { this.drop(row); removed += 1; continue; }
+        // 长消息（行高于可视区）：顶缘进过可视区后被滚过 ⇒ 已读。
+        if (rect.top < vis.top - 2 && topSeen.has(row)) { this.drop(row); removed += 1; continue; }
+        if (rect.top >= vis.top - 2 && rect.top < vis.bottom - 12) topSeen.add(row);
       }
-      return 0;
+      if (removed) track.seenAbove = false;
+      return removed;
     },
   };
 }

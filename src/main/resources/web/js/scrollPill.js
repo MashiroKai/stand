@@ -207,16 +207,23 @@ export function createScrollPill(opts) {
 
   /**
    * 唯一同步点（滚动 / 到达计数 / 回底三路都汇到这里；幂等、自愈）。
-   * @param {{count?: number, atBottom?: boolean}} o
+   * @param {{count?: number, atBottom?: boolean, persistAtBottom?: boolean, allowReturn?: boolean}} o
+   *   `allowReturn:false` —— 「回到底部」这一档**此刻不许出现**（G1：程序化跳转刚落地，
+   *   用户还没动过手；跳转自身的滚动不是用户意图）。计数档不受影响。缺省 true = 既有行
+   *   为逐字不变。
    */
   function sync(o = {}) {
     if (typeof o.count === 'number') count = Math.max(0, o.count);
     const atBottom = o.atBottom === undefined ? bottomDistance(scrollEl) < AT_BOTTOM_PX : !!o.atBottom;
     const persist = o.persistAtBottom !== undefined ? !!o.persistAtBottom : persistAtBottom;
-    if (atBottom && !persist) { count = 0; hide(); return; }
-    if (count >= 1 || (!atBottom && scrolledUpBeyond(scrollEl))) show();
+    const allowReturn = o.allowReturn === undefined ? true : !!o.allowReturn;
+    if (atBottom && !persist) { count = 0; hide(); paint(); return; }
+    if (count >= 1 || (allowReturn && !atBottom && scrolledUpBeyond(scrollEl))) show();
     else hide();
-    if (visible) paint();
+    // 隐藏态也落一次文案/计数（真值可见于 aria 与 data-unread）：G1 要求点击后胶囊
+    // 不许「原地变脸」成回到底部，读数也必须同时归零 —— 不画的话 dataset 还挂着旧
+    // 计数，等于对外说谎。
+    paint();
   }
 
   /** 贴底（点击胶囊 / 本机发送共用）。`smooth` 缺省 = 尊重 reduced-motion。 */
