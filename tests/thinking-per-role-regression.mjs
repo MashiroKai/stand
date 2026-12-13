@@ -216,18 +216,21 @@ async function chooseModel(page, provider, modelRef, expectText) {
   );
 }
 
-async function openThinkMenu(page) {
-  await page.click('#composer-think-chip');
+async function openThinkMenu(page, mobile = false) {
+  // 手机层点击必须走域内 evaluate（#mobile-pages 子树拦截 pointer 事件——同 B 腿披露点按规约）。
+  if (mobile) await page.evaluate(() => document.getElementById('composer-think-chip')?.click());
+  else await page.click('#composer-think-chip');
   await page.waitForSelector('#composer-think-menu:not([hidden]) button[data-effort]', { timeout: 8000 });
-  // 能力表按当前会话模型渲染标注——菜单开后等 caps 数据源在位（无条目 = 无标注）。
+  // off 禁用判定按当前会话模型的能力条目——菜单开后等 caps 数据源在位。
   await page.waitForFunction(() => {
     const menu = document.getElementById('composer-think-menu');
     return !!menu && menu.querySelectorAll('button[data-effort]').length >= 6;
   }, null, { timeout: 8000 });
 }
 
-async function closeThinkMenu(page) {
-  await page.click('#composer-think-chip'); // toggle 再点 = 收起
+async function closeThinkMenu(page, mobile = false) {
+  if (mobile) await page.evaluate(() => document.getElementById('composer-think-chip')?.click());
+  else await page.click('#composer-think-chip'); // toggle 再点 = 收起
   await page.waitForFunction(() => {
     const menu = document.getElementById('composer-think-menu');
     return !menu || menu.hidden;
@@ -321,6 +324,34 @@ async function selectOptionStable(page, selector, value, attempts = 4) {
   }
 }
 
+/** 实拍：把「模型（按会话类别）」节滚进视口（三槽思考下拉 + Temp 行同框）。
+ *  桌面滚设置弹窗体；手机滚收编页体（scope=手机域时滚那个 body）。 */
+async function scrollChainSectionIntoView(page, mobile = false) {
+  await page.evaluate((scope) => {
+    const root = scope ? document.querySelector(scope) : document;
+    const section = root.querySelector('#model-chain-section');
+    section?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, mobile ? MOBILE_SETTINGS_BODY : null);
+  await page.waitForTimeout(600); // 滚动/重绘 settle
+}
+
+/** 实拍：把某槽思考下拉展开（真实样貌）。原生 select 已被 dropdown.js「换脸」——
+ *  透明 select（dropdown.css:41 opacity:0）叠在 .nf-select-trigger 上，选项单 =
+ *  .nf-select-menu 组件（收编器对 size>1 真列表框显式跳过，size 方案拍到的
+ *  只是透明层 = 空白框，轮次实拍实证）。所以直接点 trigger 开组件单——用户
+ *  实见 UI；手机层点按走域内 evaluate（#mobile-pages 拦 pointer 的既有规约）。 */
+async function shotSelectOpenMenu(page, id, shotPath, mobile = false) {
+  // id 由脚本字面量传入（纯字母连字符），Node 侧无 CSS 全局，无需 escape。
+  const triggerSel = `.nf-select:has(#${id}) .nf-select-trigger`;
+  if (mobile) await page.evaluate((s) => document.querySelector(s)?.click(), triggerSel);
+  else await page.click(triggerSel);
+  await page.waitForSelector('.nf-select-menu', { timeout: 6000 });
+  await page.waitForTimeout(300); // 展开动画/定位 settle
+  await page.screenshot({ path: shotPath });
+  await page.keyboard.press('Escape'); // 选项单 Esc 独占关闭
+  await page.waitForSelector('.nf-select-menu', { state: 'detached', timeout: 5000 }).catch(() => {});
+}
+
 /** B/C/G 腿的活 DOM 快照（原子读数，免疫 WS echo 整建披露体的渲染竞态）。
  *  手机腿 scope = 手机页面体（收编后 #settings-modal 的宿主）——同一 id 在桌面
  *  overlay 里也有副本，getElementById 会命中错误的树。 */
@@ -348,11 +379,6 @@ const settingsSnapshot = (page, scopeSel = null) => page.evaluate((scope) => {
     tempSelectVisible: (() => {
       const el = q('thinking-slot-select-temp');
       return !!el && el.getBoundingClientRect().width > 0;
-    })(),
-    slotNote: (() => {
-      const sel = q('thinking-slot-select-bot-default');
-      const row = sel?.closest('.mp-roleblock');
-      return row?.querySelector('.mp-thinking-note')?.textContent || '';
     })(),
     botDefaultModel: q('model-role-select-bot-default')?.value || '',
   };
@@ -471,21 +497,12 @@ try {
   ok('B5. Temp 行思考下拉在位', snapB.tempSelectPresent && snapB.tempSelectVisible);
 
   // ── C. 槽位思考写路只认角色（PUT → GET 回读）──────────────────────────────
-  const botDefaultValue = snapB.botDefaultModel;
   await selectOptionStable(page, '#thinking-slot-select-bot-default', 'high');
   const bdRead = await pollApi('GET', '/api/agents/bot-default/thinking',
     (j) => j?.thinking && j.thinking.enabled === true && j.thinking.effort === 'high');
   ok('C1. bot-default 槽改 high → GET 回读 {enabled:true,effort:high}',
     !!(bdRead?.json?.thinking?.enabled && bdRead?.json?.thinking?.effort === 'high'),
     JSON.stringify(bdRead?.json));
-  // 模型 × 档位成对标注：槽内有模型 → 选档后注记应给出引擎实发旋钮。
-  if (botDefaultValue) {
-    const noteSnap = await settingsSnapshot(page);
-    ok('C2. 槽内档位注记给引擎实发（output_config.effort）', (noteSnap.slotNote || '').includes('output_config.effort'),
-      `slotModel=${botDefaultValue} note=${(noteSnap.slotNote || '').slice(0, 120)}`);
-  } else {
-    console.log('SKIP C2（bot-default 槽无模型，注记如实为空）');
-  }
   await selectOptionStable(page, '#thinking-slot-select-temp', 'off');
   const tempRead = await pollApi('GET', '/api/agents/temp/thinking',
     (j) => j?.thinking && j.thinking.enabled === false);
@@ -501,39 +518,58 @@ try {
   const tempReset = await pollApi('GET', '/api/agents/temp/thinking', (j) => j?.thinking === null);
   ok('C5. Temp 回置跟随 → thinking=null', tempReset?.json?.thinking === null, JSON.stringify(tempReset?.json));
 
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-desktop-light.png') });
+  // 补拍（经理令）：三槽 + Temp 行同框（滚进视口）→ 下拉展开实拍（组件选项单）。
+  await scrollChainSectionIntoView(page);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-desktop-light.png') });
+  await shotSelectOpenMenu(page, 'thinking-slot-select-bot-default',
+    path.join(EVIDENCE_DIR, 'slot-dropdown-desktop-light.png'));
   // 关设置面板再进 D/E 腿——ds-overlay 是全屏模态，开着会拦截 composer/contacts 的点击。
   await page.evaluate(() => document.getElementById('settings-modal-close')?.click());
   await page.waitForFunction(() => !document.getElementById('settings-overlay')?.classList.contains('on'), null, { timeout: 5000 });
 
-  // ── D. 输入栏浮层如实标注 ─────────────────────────────────────────────────
-  // D1. zhipu/glm-5.4（不可关）：「关」行 disabled + 不可关短标记 + tooltip 原因。
+  // ── D. 输入栏思考浮层（作者令 2026-12-14：无小字说明 + 口径 A off 禁用）──────
+  // D1. zhipu/glm-5.4（不可关）：「关」行 disabled，但**无任何小字**（不写「不可关」）。
   await chooseModel(page, 'zhipu', 'zhipu/glm-5.4', 'glm-5.4');
   await openThinkMenu(page);
   const offRow = page.locator('#composer-think-menu button[data-effort="off"]');
   ok('D1a. glm-5.4 浮层「关」行 disabled（点不出假关态）', await offRow.isDisabled());
   ok('D1b. 「关」行 aria-disabled + restricted', (await offRow.getAttribute('aria-disabled')) === 'true'
     && ((await offRow.getAttribute('class')) || '').includes('restricted'));
-  const offMark = await offRow.locator('.composer-model-item-mark').textContent().catch(() => '');
-  ok('D1c. 「关」行短标记 =「不可关」', (offMark || '').trim() === '不可关', `mark=${offMark}`);
-  const offTitle = (await offRow.getAttribute('title')) || '';
-  ok('D1d. 「关」行 tooltip 带不可关原因（offNote）', offTitle.includes('不可关'), `title=${offTitle.slice(0, 120)}`);
+  const menuSubless = await page.evaluate(() => {
+    const menu = document.getElementById('composer-think-menu');
+    const rows = [...menu.querySelectorAll('button[data-effort]')];
+    return {
+      rows: rows.length,
+      subs: menu.querySelectorAll('.composer-model-item-sub').length,
+      marks: menu.querySelectorAll('.composer-model-item-mark').length,
+      titles: rows.filter((r) => r.hasAttribute('title')).length,
+      texts: rows.map((r) => (r.textContent || '').trim()),
+    };
+  });
+  ok('D1c. 浮层内无小字说明（零 sub / 零 mark / 零 tooltip）',
+    menuSubless.rows >= 6 && menuSubless.subs === 0 && menuSubless.marks === 0 && menuSubless.titles === 0,
+    JSON.stringify({ subs: menuSubless.subs, marks: menuSubless.marks, titles: menuSubless.titles }));
+  ok('D1d. 菜单行文案 = 纯档位名（关闭/最小/低/中/高/最高）',
+    menuSubless.texts.join('|') === '关闭|最小|低|中|高|最高',
+    menuSubless.texts.join('|'));
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-glm54-off-blocked.png') });
   await closeThinkMenu(page);
 
-  // D2. irical/deepseek-flash（端点 400 档）：minimal 行 sub = 映射去向。
+  // D2. irical/deepseek-flash（可关）：「关」行可点 + 同样零小字。
   await chooseModel(page, 'irical', 'irical/deepseek-flash', 'deepseek-flash');
   await openThinkMenu(page);
-  const minRow = page.locator('#composer-think-menu button[data-effort="minimal"]');
-  const minSub = (await minRow.locator('.composer-model-item-sub').textContent().catch(() => '')) || '';
-  ok('D2a. deepseek-flash minimal 行如实标注端点 400 自动映射', minSub.includes('自动映射') && minSub.includes('400') && minSub.includes('low'),
-    `sub=${minSub}`);
   const offRow2 = page.locator('#composer-think-menu button[data-effort="off"]');
-  const offSub2 = (await offRow2.locator('.composer-model-item-sub').textContent().catch(() => '')) || '';
-  ok('D2b. deepseek-flash「关」行可点 + 真关态标注（reasoning_effort:none）',
-    !(await offRow2.isDisabled()) && offSub2.includes('reasoning_effort:none'),
-    `disabled=${await offRow2.isDisabled()} sub=${offSub2.slice(0, 120)}`);
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-deepseek-mapped.png') });
+  ok('D2a. deepseek-flash「关」行可点（可关模型不做假禁用）', !(await offRow2.isDisabled()));
+  const dskSubless = await page.evaluate(() => {
+    const menu = document.getElementById('composer-think-menu');
+    return {
+      subs: menu.querySelectorAll('.composer-model-item-sub').length,
+      marks: menu.querySelectorAll('.composer-model-item-mark').length,
+    };
+  });
+  ok('D2b. deepseek 浮层同样零小字（无映射去向展示——映射在后端做）',
+    dskSubless.subs === 0 && dskSubless.marks === 0, JSON.stringify(dskSubless));
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-deepseek-light.png') });
   await closeThinkMenu(page);
 
   // ── E. Bot 创建弹窗成对字段 → 回读 ─────────────────────────────────────────
@@ -569,7 +605,8 @@ try {
 
   await page.emulateMedia({ colorScheme: 'dark' });
   await openSettingsModelsSection(page);
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-desktop-dark.png') });
+  await scrollChainSectionIntoView(page);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-desktop-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
 
   // ── G. 手机 390 组合（reload 后走 nav.pushPage('settings')）────────────────
@@ -600,10 +637,43 @@ try {
     JSON.stringify(snapG.slots.map((s) => ({ id: s.id, visible: s.visible }))));
   const mobOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   ok('G3. 手机 390 零横向溢出', mobOverflow <= 0, `scrollWidth-innerWidth=${mobOverflow}`);
+  // 补拍（经理令）：手机三槽 + Temp 行同框亮暗 + 下拉展开（暗色）。
+  // 390 视口放不下三卡 + Temp 行（Temp 被 dock 裁半）——Temp 行补单独同框两张。
+  const tempRowIntoView = () => page.evaluate((scope) => {
+    const root = document.querySelector(scope);
+    root?.querySelector('#temp-thinking-settings-row')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, MOBILE_SETTINGS_BODY);
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-mobile-dark.png') });
+  await scrollChainSectionIntoView(page, true);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-mobile-dark.png') });
+  await shotSelectOpenMenu(page, 'thinking-slot-select-bot-default',
+    path.join(EVIDENCE_DIR, 'slot-dropdown-mobile-dark.png'), true);
+  await tempRowIntoView();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-mobile-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-mobile-light.png') });
+  await scrollChainSectionIntoView(page, true);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-mobile-light.png') });
+  await tempRowIntoView();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-mobile-light.png') });
+
+  // ── G+. 手机 390 思考浮层亮暗（作者令：改回后的浮层各拍一张）────────────────
+  // reload 甩掉设置页全屏面（手机层设置面会拦截 composer 点击）；先关 onboarding
+  // 引导卡（裸键名既有缺口，与本批无关，不入实拍）；会话模型沿用 D2 的
+  // deepseek-flash——「关」可点，正是改回后样貌。
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#composer-think-chip', { timeout: 20_000 });
+  await page.evaluate(() => document.querySelector('.nf-ob-close')?.click());
+  await page.waitForTimeout(600);
+  await openThinkMenu(page, true);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-mobile-light.png') });
+  await closeThinkMenu(page, true);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openThinkMenu(page, true);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-mobile-dark.png') });
+  await closeThinkMenu(page, true);
+  await page.emulateMedia({ colorScheme: 'light' });
 
   // ── H. 零 console error（全程收集，URL 归因）─────────────────────────────
   // 「Failed to load resource」不带 URL——用 response 事件的 httpErrors 归因：

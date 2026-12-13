@@ -21,11 +21,15 @@
 //   R2 思考写路只认**槽位**：modelPanel.js 的思考写面 = PUT /api/agents/<slot>/
 //      thinking（角色键）；全仓无「按模型写思考」的任何通道
 //   R3 Bot 页成对字段（样张视图③）：botMode.js 建/编两表单的
-//      mainThinking/subagentThinking 下拉 + 写路字段
-//   R4 浮层单点实现 + 口径 A：composerCapsules.js 档位菜单合并为
-//      buildThinkMenuInto 单点（无第二份行循环）；不可关模型「关」行禁用
-//      （offBlockedMark）；能力标注来自 thinking-caps 投影（只读、无写路）
-//   R5 阶段 2 双语键齐全（thinking.slotFollow/tempTitle/…、bot.mainThinking/…）
+//      mainThinking/subagentThinking 下拉 + 写路字段；说明行 hint 已去（作者令）
+//   R4 浮层单点实现 + 口径 A + **浮层内无小字说明**（作者令 2026-12-14：样式
+//      照基线 b2bda4f6b，映射在后端做、前端不展示实发去向）：buildThinkMenuInto
+//      单点；菜单行只有档位名（无 mark/sub/tooltip）；不可关模型「关」行禁用
+//      但无字；弹层宽度照基线（主 180/140、ask 200/132）；能力表仍只读投影
+//      （唯一消费面 = off 禁用判定）
+//   R5 阶段 2 双语键齐全（thinking.slotFollow/tempTitle/…、bot.mainThinking/…）；
+//      小字标注键已退役（capUnverified/capKnob/capMapped/offBlockedMark/
+//      wireNote/mappedNote/tempInfo/mainThinkingHint/subagentThinkingHint 不存在）
 //
 // Run: npx playwright test tests/settings-thinking-global-only.spec.mjs
 
@@ -113,8 +117,9 @@ test('R2. 思考写路只认槽位，全仓无按模型写思考通道', () => {
   expect(mp).toContain('/api/agents/${encodeURIComponent(role)}/thinking');
   // 读面 = GET /api/agents/temp/thinking（Temp 独立面）。
   expect(mp).toContain('/api/agents/temp/thinking');
-  // 能力标注只读（thinking-caps 投影），不是配置面。
-  expect(mp).toContain('/api/models/thinking-caps');
+  // 作者令 2026-12-14：能力表只剩 composerCapsules 的 off 禁用判定消费面——
+  // modelPanel 不再拉取/标注（无 thinking-caps 引用）。
+  expect(mp).not.toContain('/api/models/thinking-caps');
   // 🔴 红线：写思考的 URL 模板不得出现「模型 ref」插值——槽位名才出现在
   // thinking 写路里（putSlotThinking 的 role 参数只来自槽名字面量）。
   for (const call of mp.matchAll(/\/api\/agents\/\$\{[^}]+\}\/thinking/g)) {
@@ -153,9 +158,12 @@ test('R3. Bot 页成对字段：mainThinking / subagentThinking 两格 + 写路'
   expect(src).toContain('function botThinkingValueToWire(');
   expect(src).toContain('payload.mainThinking = mainThinking');
   expect(src).toContain('payload.subagentThinking = subagentThinking');
+  // 作者令 2026-12-14：两表单思考行的说明 hint 已去（控件保留）。
+  expect(src).not.toContain('mainThinkingHint');
+  expect(src).not.toContain('subagentThinkingHint');
 });
 
-test('R4. 浮层单点实现 + 口径 A（「关」禁用）+ 能力标注只读', () => {
+test('R4. 浮层单点实现 + 口径 A（「关」禁用无字）+ 浮层内无小字说明', () => {
   const src = read(path.join('js', 'composerCapsules.js'));
   // 菜单单点：主 composer 与 ask-dock 共用 buildThinkMenuInto（无第二份行循环）。
   expect(src).toContain('function buildThinkMenuInto(');
@@ -164,36 +172,66 @@ test('R4. 浮层单点实现 + 口径 A（「关」禁用）+ 能力标注只读
   // 无第二份档位行循环：EFFORT_OPTIONS 的行循环在文件内恰好出现一次（单点实现）。
   const loopMatches = [...src.matchAll(/for \(const effort of EFFORT_OPTIONS\)/g)];
   expect(loopMatches).toHaveLength(1);
-  // 口径 A：不可关模型 off 行禁用（mark = 短标记 + tooltip 原因）。
-  expect(src).toContain('offBlocked');
-  expect(src).toContain("mark: t('thinking.offBlockedMark')");
-  // 能力数据 = 只读投影（GET），无写路。
+  // 作者令 2026-12-14：浮层内无小字说明——菜单行只有档位名（menuRow 只给
+  // ref/text/current 三参，无 mark/sub/tooltip），小字标注函数已删。
+  const rowAt = src.indexOf('function thinkMenuRow(');
+  expect(rowAt).toBeGreaterThan(-1);
+  const rowBlock = src.slice(rowAt, rowAt + 900);
+  expect(rowBlock).toContain('menuRow({ ref: effort, text: label, current:');
+  expect(rowBlock).not.toContain('mark:');
+  expect(rowBlock).not.toContain('sub:');
+  expect(rowBlock).not.toContain('title');
+  expect(src).not.toContain('function thinkTierNote(');
+  expect(src).not.toContain('function offWireLabel(');
+  expect(rowBlock).not.toContain('t(\'thinking.');
+  // 口径 A 保留：不可关模型 off 行禁用（disabled + restricted + aria-disabled），
+  // 但不写「不可关」——禁用态语言与模型菜单 restricted 同款。
+  expect(rowBlock).toContain('offBlocked');
+  expect(rowBlock).toContain('row.disabled = true');
+  expect(rowBlock).toContain("row.classList.add('restricted')");
+  expect(rowBlock).toContain("row.setAttribute('aria-disabled', 'true')");
+  // 能力数据 = 只读投影（GET），唯一消费面 = off 禁用判定；无写路。
   expect(src).toContain('/api/models/thinking-caps');
-  // off 的 wire（可关模型）= 真关态标注来源 offWireLabel。
-  expect(src).toContain('function offWireLabel(');
+  // 弹层宽度照基线 b2bda4f6b：主 composer 180/140、ask-dock 200/132。
+  expect(src).toContain('placePopover(thinkMenuEl, thinkChipEl, { maxWidth: 180, minWidth: 140, align: \'center\' })');
+  expect(src).toContain('placePopover(thinkMenu, thinkChip, { maxWidth: 200, minWidth: 132, align: \'center\' })');
 });
 
-test('R5. 阶段 2 双语键齐全', () => {
+test('R5. 阶段 2 双语键齐全；小字标注键已退役', () => {
   const keys = [
     'thinking.slotFollow',
     'thinking.followDefault',
     'thinking.tempTitle',
-    'thinking.tempInfo',
     'thinking.tempModelFollow',
     'thinking.tempModelFollowsEmpty',
+    'bot.mainThinking',
+    'bot.subagentThinking',
+  ];
+  // 作者令 2026-12-14：小字说明一律去——标注键随其 UI 面退役，两份 locale 均不得存在。
+  const retired = [
     'thinking.capUnverified',
     'thinking.capKnob',
     'thinking.capMapped',
     'thinking.offBlockedMark',
     'thinking.wireNote',
     'thinking.mappedNote',
-    'bot.mainThinking',
-    'bot.subagentThinking',
+    'thinking.tempInfo',
+    'bot.mainThinkingHint',
+    'bot.subagentThinkingHint',
   ];
   for (const f of ['js/locales/zh-CN.js', 'js/locales/en.js']) {
     const src = read(f);
     for (const key of keys) {
       expect(src).toContain(`'${key}':`);
+    }
+    for (const key of retired) {
+      expect(src).not.toContain(`'${key}':`);
+    }
+  }
+  // 源级反查：退役键在全部 web js 中零消费（防死键回流）。
+  for (const key of retired) {
+    for (const f of ['js/composerCapsules.js', 'js/modelPanel.js', 'js/botMode.js']) {
+      expect(read(f)).not.toContain(`t('${key}'`);
     }
   }
 });
