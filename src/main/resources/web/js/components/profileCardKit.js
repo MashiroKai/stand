@@ -238,10 +238,13 @@ export function openProfileSubPage({
   subPanel.dataset.profileSubpage = id;
 
   let subFabs = null;
+  /** @type {{ release?: () => void } | null} */
+  let subBack = null;
   const closeSub = () => {
     const cur = getActive();
     if (!cur || cur.id !== id) return;
     setActive(null);
+    subBack?.release?.();
     subFabs?.destroy?.();
     subFabs = null;
     onLeave?.();
@@ -274,5 +277,10 @@ export function openProfileSubPage({
   const actionsBarEl = fabBarSelector ? modalFrameEl.querySelector(fabBarSelector) : null;
   modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
   subFabs = onEnter?.(modalFrameEl) || null;
+  // Esc/返回链（task#4749 阶段 2）：桌面腿与手机腿（:230）同一条注册——子页在
+  // backSwipe 栈顶 ⇒ Esc / 返回手势**先退子页**再关父面板；release 由 closeSub
+  // 收口。此前桌面腿不注册 ⇒ 栈顶停在本面板的注册上，Esc 一次关掉整个面板
+  // （子页先退语义在桌面从未真正生效——基线既有缺口，本批随并回补齐）。
+  subBack = registerOverlayBack(`${subpagePrefix}-${id}`, closeSub, subPanel);
   setActive({ id, close: closeSub });
 }

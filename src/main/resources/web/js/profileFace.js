@@ -253,6 +253,9 @@ function ensureShell() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && overlay && !overlay.hidden) {
+      // backSwipe 已消费的 Esc 在此静立（子页先退由 kit 子页 back 注册承载，
+      // task#4749 阶段 2 并回批同款守卫）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;

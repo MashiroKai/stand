@@ -1350,6 +1350,8 @@ function openBotFormModal(opts = {}) {
   };
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      // 同 :2453 资料页面：backSwipe 已消费的 Esc 在此静立（表单弹窗同批守卫）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
@@ -2451,6 +2453,10 @@ export function openBotProfileModal(bot) {
 
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      // backSwipe 层（gesture/backSwipe.js 的文档级 onKey 先注册先跑）已消费的
+      // Esc（子页/面板的 registerOverlayBack 桩顶）在此静立——否则一次 Esc 会
+      // 先退子页又立刻关掉整个面板（task#4749 阶段 2 并回批）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
