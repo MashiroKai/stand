@@ -356,6 +356,51 @@ final case class SocialSearchScanOutcome(
   failed: Boolean
 )
 
+/**
+ * 群聊 Bot 通道（group-bot 批0，2026-12-14，design §2.3/§4.1）：一条 `@` 提及目标
+ * —— 复合身份 `(ownerUserId, botId)`，与服务端 `MentionRef` / `messages.mentions_json`
+ * 的 wire 形态同源（`bot-<8hex>` 非全局唯一 ⇒ 裸 `botId` 不足以命名一个 Bot，
+ * design D10）。
+ */
+final case class SocialMentionRef(ownerUserId: String, botId: String)
+
+object SocialMentionRef:
+
+  /**
+   * `mentions_json` 解码单点（camelCase wire 键，无 derive codec —— 手写解析）。
+   * 损坏/缺键的 ref 丢弃、不抛 —— 列值是服务端权威数据的本地镜像，坏行按
+   * 「无提及」降级（历史行零风险）。
+   */
+  def decodeJson(raw: String): List[SocialMentionRef] =
+    if raw == null || raw.trim.isEmpty then Nil
+    else
+      io.circe.parser
+        .parse(raw)
+        .toOption
+        .flatMap(_.asArray)
+        .getOrElse(Vector.empty)
+        .flatMap { j =>
+          for
+            o <- j.asObject
+            owner <- o("ownerUserId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+            bot <- o("botId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+          yield SocialMentionRef(owner, bot)
+        }
+        .toList
+end SocialMentionRef
+
+/**
+ * `mentions` 查询命中行（group-bot 批0，2026-12-14，design §10）：本地
+ * `messages.mentions_json` 的唯一新查询（实现一次，工具与 CLI 共用）。
+ */
+final case class SocialMentionHit(
+  hit: SocialSearchMessageHit,
+  /** 该行的服务端裁决提及集（`[{ownerUserId,botId}]`）。 */
+  mentions: List[SocialMentionRef],
+  /** 首个提及目标在本地名册 `roster_group_bots` 的当前 state（无缓存行 = None）。 */
+  botState: Option[String] = None
+)
+
 trait FriendServicePort:
   def searchUser(q: String): IO[Either[String, Json]]
 
