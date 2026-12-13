@@ -93,13 +93,20 @@ async function bootSpecialSession(page, { sessionId, sessionKind, history }) {
     }));
     const sendSessions = () => ws.send(JSON.stringify({
       type: 'sessionList',
-      sessions: [{
-        id: sessionId,
-        name: sessionKind === 'temp' ? '新对话' : 'TestBot',
-        agentName: sessionKind === 'temp' ? 'Nebula' : 'TestBot',
-        sessionKind,
-        botId: sessionKind === 'bot' ? 'bot-1' : undefined,
-      }],
+      sessions: [(() => {
+        const row = {
+          id: sessionId,
+          name: sessionKind === 'temp' ? '新对话' : 'TestBot',
+          sessionKind,
+          botId: sessionKind === 'bot' ? 'bot-1' : undefined,
+        };
+        // 🔴 真机形态批（2026-12-14，#4754 验收退回单）：temp 行**不带 agentName**
+        // ——真机 temp 清单行的身份事实只有 `sessionKind: 'temp'`（_index.json 实测
+        // 127 条 temp 行 0 条带 agentName）；此前写死的 'Nebula' 把 temp 建模成根
+        // Agent 会话，真机不生效被测成绿。非根 bot 对照行带 'TestBot'。
+        if (sessionKind !== 'temp') row.agentName = 'TestBot';
+        return row;
+      })()],
       folders: [],
       activeId: sessionId,
     }));
@@ -180,8 +187,14 @@ test.describe('临时会话与常驻 Bot 对话窗同源及 footer 一致性', (
   //   · 无 durationMs 的零块存量行 ⇒ 无角标不折（fold=false），全文可见 footer 照旧
   //     （2026-12-13 二批跨批回归口径，root 同款）。
   // 常驻 Bot 会话（agentName='TestBot' ⇒ 非根）不走纪律面，逐字维持自由面作对照。
+  // 🔴 真机形态批（同日，#4754 验收退回单）：temp 组 = **真机形态**——会话行无
+  // agentName、历史行 isRoot:false（stampSourceIdentity 仍排除 temp，真机落盘恒
+  // false）。纪律面判真只能来自会话清单行的 sessionKind——这正是退回单的真机场景
+  // （此前夹具行带 'Nebula'，真机上不成立的形态被测成绿）。
   test('历史回放：temp 走根会话同口径面（零块终态折进角标），bot 自由面零回归', async ({ page }) => {
-    const history = buildMixedHistory();
+    // 真机形态（#4754）：temp 行无 agentName + 历史行 isRoot:false（真机落盘恒
+    // false）——纪律面判真只能来自清单行 sessionKind。
+    const history = buildMixedHistory({ legacyRoot: false });
 
     await bootSpecialSession(page, { sessionId: 'temp-session-1', sessionKind: 'temp', history });
     const tempStats = await collectRowFooterStats(page);
@@ -238,7 +251,9 @@ test.describe('临时会话与常驻 Bot 对话窗同源及 footer 一致性', (
     // 🔴 夹具口径（2026-12-14 批）：非根 bot 对照用**真机非根形态**（isRoot:false）——
     // 判据契约③（2026-12-13 二批定稿，与本批无关）本就是「非根 + 服务端明示 true ⇒
     // 纪律面」，带 legacy isRoot:true 的行在 bot 壳同样落纪律面；原夹具的 isRoot:true
-    // 会把对照组误变成第二支纪律面。temp 组保留 legacy 戳 = 验「会话身份纠正戳错否」。
+    // 会把对照组误变成第二支纪律面。temp 组自真机形态批起同样 isRoot:false（真机
+    // 落盘恒 false，见上方批注）——「会话身份纠正戳错否」如今由更强的真机场景承担：
+    // 戳 false + 无 agentName ⇒ 纪律面只能来自清单行 sessionKind。
     await bootSpecialSession(page, { sessionId: 'bot-session-1', sessionKind: 'bot', history: buildMixedHistory({ legacyRoot: false }) });
     const botStats = await collectRowFooterStats(page);
     expect(botStats.mainKind).toBe('bot');
@@ -274,7 +289,8 @@ test.describe('临时会话与常驻 Bot 对话窗同源及 footer 一致性', (
       history: [],
     });
 
-    // 通过 WS 桩模拟实时两轮对话（含 isRoot:true + 无/有 <report>）
+    // 通过 WS 桩模拟实时两轮对话（真机戳形态：temp 帧恒 isRoot:false——
+    // stampSourceIdentity 仍排除 temp；同口径面来自会话身份，与落盘腿同据）。
     const ws = getWs();
     expect(ws).toBeTruthy();
 
@@ -285,8 +301,8 @@ test.describe('临时会话与常驻 Bot 对话窗同源及 footer 一致性', (
     ws.send(JSON.stringify({ type: 'status', status: 'Processing', sessionId: 'temp-session-live' }));
     // 直播增量字段 = `delta`（live 契约，reply-empty-face.pushLiveReply 同款）；`text`
     // 字段不在增量腿上（基线实测：被丢、渲染出字面 undefined）。
-    ws.send(JSON.stringify({ type: 'textDelta', delta: '实时普通文本回复（无 report）。', sessionId: 'temp-session-live', isRoot: true }));
-    ws.send(JSON.stringify({ type: 'done', sessionId: 'temp-session-live', durationMs: 320, model: 'stub-m', isRoot: true }));
+    ws.send(JSON.stringify({ type: 'textDelta', delta: '实时普通文本回复（无 report）。', sessionId: 'temp-session-live', isRoot: false }));
+    ws.send(JSON.stringify({ type: 'done', sessionId: 'temp-session-live', durationMs: 320, model: 'stub-m', isRoot: false }));
     ws.send(JSON.stringify({ type: 'status', status: 'Idle', sessionId: 'temp-session-live' }));
     await page.waitForTimeout(300);
 
@@ -295,8 +311,8 @@ test.describe('临时会话与常驻 Bot 对话窗同源及 footer 一致性', (
     await page.waitForTimeout(150);
 
     ws.send(JSON.stringify({ type: 'status', status: 'Processing', sessionId: 'temp-session-live' }));
-    ws.send(JSON.stringify({ type: 'textDelta', delta: '<report>\n实时带 report 块回复。\n</report>', sessionId: 'temp-session-live', isRoot: true }));
-    ws.send(JSON.stringify({ type: 'done', sessionId: 'temp-session-live', isRoot: true }));
+    ws.send(JSON.stringify({ type: 'textDelta', delta: '<report>\n实时带 report 块回复。\n</report>', sessionId: 'temp-session-live', isRoot: false }));
+    ws.send(JSON.stringify({ type: 'done', sessionId: 'temp-session-live', isRoot: false }));
     ws.send(JSON.stringify({ type: 'status', status: 'Idle', sessionId: 'temp-session-live' }));
     await page.waitForTimeout(300);
 

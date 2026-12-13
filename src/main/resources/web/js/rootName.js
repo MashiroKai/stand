@@ -102,6 +102,27 @@ export function isRootAgentSession(sessionId) {
   return !!(meta && String(meta.agentName || '') === ROOT_AGENT_KEY);
 }
 
+/** temp 壳会话判据（真机形态批 2026-12-14，验收退回单 #4754）：会话清单行明示
+ *  `sessionKind === 'temp'`。真机 temp 清单行只有这个身份事实——`agentName` 不在
+ *  （实读 `sessions/_index.json`：temp 行 127 条，带 agentName 的 0 条），落盘行戳
+ *  恒 false（`AgentActor.stampSourceIdentity` 仍排除 temp）。temp 显示面同口径的
+ *  认会话路 = 本函数（消费点：`outputTag.isReportDisciplineFace` 的 `tempSession`
+ *  分量，四条腿同走）。
+ *
+ *  🔴 只读**清单行**，不走 [[sessionKindOf]] 的 DOM-first 读：重放腿（弹窗重放 /
+ *  会话切换 / 重连重放）的目标会话 ≠ 主窗活动会话，`#main[data-session-kind]`
+ *  属于主窗**当前**壳，读它会把主窗的壳误配给任意 sid（主窗=temp 时弹窗里的
+ *  非 temp 会话会被误判成 temp，反向亦然）。清单行是会话创建 API 明示写入的
+ *  身份事实（`POST /api/sessions` 带 `sessionKind: 'temp'`，服务端 `SessionMeta`
+ *  持久化并在清单帧原样下发），跨视图、跨会话恒成立。纯读取、绝不抛。 */
+export function isTempSessionRow(sessionId) {
+  const sid = sessionId || state.activeSessionId;
+  if (!sid) return false;
+  const list = Array.isArray(state.sessions) ? state.sessions : [];
+  const meta = list.find(s => s && s.id === sid);
+  return !!(meta && meta.sessionKind === 'temp');
+}
+
 /** 会话**壳类型**读取单点（`bot` / `temp` / 空串）——「这是什么壳」的判据，
  *  与 [[isRootAgentSession]]（「说话人是不是根本体」）**正交**：
  *

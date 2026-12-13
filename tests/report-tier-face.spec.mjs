@@ -3,10 +3,14 @@
 // 沿革：等级泄露修复批（2026-12-11）建 R1–R4；作者 2026-12-14 回滚令撤其后台腿
 // （后台三处注入恢复、ChildReport.body 退回「无块/未闭合/空块 ⇒ 不产出进度件」，
 // 见 ChildReportSpec），本 spec 同步翻回。🔴 2026-12-14 作者裁定（temp 会话内点选）：
-// **temp 的显示面与根会话完全同口径**——本批 R1/R2 翻转为同口径判：
-//   R1 temp（sessionKind=temp，根 Agent 会话）带平衡 `<report>` 块 ⇒ 只渲染块内正文：
+// **temp 的显示面与根会话完全同口径**——本批 R1/R2 翻转为同口径判。🔴 同日真机形态批
+// （验收退回单 #4754）：R1/R2 的 temp 会话行 = **真机形态**（不带 agentName——真机
+// temp 清单行只有 sessionKind:'temp'；此前夹具缺省 agentName='Nebula' 把 temp 建模成
+// 根会话，真机上不成立的形态被测成了绿）。判据落点 = 会话清单行：
+//   R1 temp（sessionKind=temp，无 agentName）带平衡 `<report>` 块 ⇒ 只渲染块内正文：
 //      块内正文可见、**块外文字不可见**、转录零裸标签（补注入后提示词与显示面同
-//      等级——注入不得把标签泄漏到用户眼前）。
+//      等级——注入不得把标签泄漏到用户眼前）。历史行 isRoot:false（真机落盘形态：
+//      stampSourceIdentity 仍排除 temp）。
 //   R2 temp 零块回复 ⇒ 默认折进角标（气泡 hidden、正文留 DOM），与根会话同口径；
 //      空块对整行收起。展开原语与根共用（turnGroup swapOutputFaces 读同一戳）。
 //      主窗角标自 2026-12-14 主窗零块角标批起可点开（turnGroup #chat 仅零块
@@ -110,6 +114,16 @@ test.describe('report 块可见面：temp 同口径（作者裁定 2026-12-14）
   test('R1/R2：temp 带块只显块内正文（块外不可见）；零块折进角标；空块对整行收起', async ({ page, browser }) => {
     await bootChat(page, { history: tempHistory(), sessionKind: 'temp' });
     await page.waitForTimeout(500);
+    // 🔴 真机形态守卫（#4754 验收退回单）：temp 会话行必须**不带 agentName**——
+    // 夹具若漂回根形态（行上重新出现 agentName='Nebula'），本批 R1/R2 会经
+    // isRootAgentSession 路判真而假绿，真机（只有 sessionKind='temp' 可用）复发。
+    const rowShape = await page.evaluate(async () => {
+      const st = (await import('/js/state.js')).default;
+      const meta = (st.sessions || []).find((s) => s && s.id === st.activeSessionId) || {};
+      return { agentName: meta.agentName === undefined ? null : meta.agentName, sessionKind: meta.sessionKind || null };
+    });
+    expect(rowShape.agentName, 'temp 会话行不带 agentName（真机形态，防夹具漂回根形态假绿）').toBeNull();
+    expect(rowShape.sessionKind, 'temp 会话行 sessionKind=temp').toBe('temp');
     const faces = await page.evaluate(visibleFaceOf);
     const block = faces.find((f) => f.text.includes('注入面已按可见性分级'));
     const zero = faces.find((f) => f.text.includes('temp 会话的零块纯文字'));
@@ -170,9 +184,11 @@ test.describe('report 块可见面：temp 同口径（作者裁定 2026-12-14）
     expect(emptyRow.rowEmptyStamp, '空块对盖行级收起戳').toBe(true);
     expect(emptyRow.rowDisplay, '空块对整行收起（同根会话）').toBe('none');
 
-    // 同口径对照：同一夹具在根会话壳（无 sessionKind）下跑出的结构面向量逐一相等。
+    // 同口径对照：同一夹具在根会话壳（无 sessionKind、显式 agentName='Nebula'——
+    // 真机形态批起根会话用例显式带根身份，不再吃 harness 缺省）下跑出的结构面向量
+    // 逐一相等。
     const rootPage = await browser.newPage();
-    await bootChat(rootPage, { history: tempHistory() });
+    await bootChat(rootPage, { history: tempHistory(), agentName: 'Nebula' });
     await rootPage.waitForTimeout(500);
     const tempVectors = await page.evaluate(faceVectors);
     const rootVectors = await rootPage.evaluate(faceVectors);
