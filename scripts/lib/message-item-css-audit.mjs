@@ -62,8 +62,11 @@ export const FAMILY = {
       'width', 'backdrop-filter', '-webkit-backdrop-filter'],
   },
   attach: {
+    // 统一批 2026-12-14：容器名收敛为单一 `.pop-group`（旧 `.fm-att-list` 变体别名
+    // 随行词表退役）——成员表随之单成员化；identityProps 判据对单成员族恒绿，
+    // 「共享几何必须命名两侧面」的分叉检查保留给将来可能新增的第二容器名。
     label: '附件区',
-    members: ['.pop-group', '.fm-att-list'],
+    members: ['.pop-group'],
     identityProps: ['display', 'flex-direction', 'align-items', 'min-width'],
     variantProps: ['align-items', 'max-width', 'gap', 'margin-top'],
   },

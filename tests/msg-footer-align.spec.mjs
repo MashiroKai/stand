@@ -254,7 +254,7 @@ function readFooterGeometry() {
     const meta = wrap.querySelector('.fm-msg-meta');
     if (!meta) continue;
     const forms = wrap.querySelector('.fm-quote-block') ? 'quote'
-      : (wrap.querySelector('.fm-att-list') ? 'image'
+      : (wrap.querySelector('.pop-group') ? 'image'
         : (wrap.querySelector('.fm-msg-agent-badge') ? 'agent' : 'plain'));
     const metaRect = rectOf(meta);
     const metaCS = getComputedStyle(meta);
@@ -389,7 +389,7 @@ async function boot(browser, profile) {
   await page.waitForFunction((n) => document.querySelectorAll('.fm-flow .fm-msg').length >= n, MSGS.length, { timeout: 15000 });
   // 附件字节到位（<img> 有 naturalSize 后卡片几何才稳定）
   await page.waitForFunction(() => {
-    const imgs = [...document.querySelectorAll('.fm-flow .fm-att-list img')];
+    const imgs = [...document.querySelectorAll('.fm-flow .pop-group img')];
     return imgs.length >= 2 && imgs.every((i) => i.complete && i.naturalWidth > 0);
   }, null, { timeout: 15000 }).catch(() => console.log('WARN 附件卡片未全部出帧（不影响 footer 几何）'));
   await sleep(400);

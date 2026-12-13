@@ -74,14 +74,19 @@ const VOCAB = {
     alwaysTime: false,
     attachRowMarker: '',
   },
-  /** 好友/群/设备三面：行壳 = .row + 既有 .fm-msg 钩子；气泡 = fm 外壳类族。 */
+  /** 好友/群/设备三面（统一批 2026-12-14 · 作者令「完全统一到 bot 会话，不能有另一套框架」）：
+   *  行壳 = .row + 既有 .fm-msg 钩子（QA/行为寻址，适配层标记）；气泡 = 归属方词汇
+   *  （bubbleClass 单点，ours/theirs 与 bot 同一枚 glass.css 单点块）；附件容器与
+   *  引用块摆放 = **bot 词表同值**（.pop-group / 泡外复合盒）——三面不再有第二套
+   *  容器名与第二套引用摆放。footer 标记类（fm-msg-meta/time/divider）为 QA/移动端
+   *  热区钩子，基座 = chatItem.messageFooter 同一份。 */
   friend: {
     rowClass: () => 'fm-msg',
     bubble: (side) => fmBubbleRowClass(bubbleClass(side === 'user' ? 'user' : 'peer')),
     bubbleExtra: (side) => bubbleSideOfOutgoing(side === 'user'),
     dropEmptyBubble: true, // 既有形态：无正文且无附件的空泡不上屏
-    attArea: 'fm-att-list',
-    quotePlacement: 'inside', // 泡内首子节点（好友窗既有形态）
+    attArea: 'pop-group',
+    quotePlacement: 'above', // 泡外复合盒（.msg-quote-composite）—— 与 bot 窗同构
     footerExtra: 'fm-msg-meta',
     footerTimeClass: 'fm-msg-time',
     footerDividerClass: 'fm-msg-divider',

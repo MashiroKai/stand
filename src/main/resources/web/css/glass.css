@@ -448,11 +448,11 @@ html[data-theme="light"] {
 /* 媒体卡面镜像**本向**气泡（作者令 2026-11-04「社交窗口对话 气泡颜色不统一
    应该和文字的气泡一个颜色」；本批再收一档：出向 = 我方绿）。 */
 .row.user-media .pop-media-flat,
-.fm-msg .fm-att-list .pop-media-flat { background: var(--nf-bub-ours-bg); }
-.fm-msg.in .fm-att-list .pop-media-flat { background: var(--nf-bub-theirs-bg); }
+.fm-msg .pop-group .pop-media-flat { background: var(--nf-bub-ours-bg); }
+.fm-msg.in .pop-group .pop-media-flat { background: var(--nf-bub-theirs-bg); }
 .row.user-media .pop-stack-view .media-layer,
-.fm-msg .fm-att-list .pop-stack-view .media-layer { background: var(--nf-bub-ours-bg); }
-.fm-msg.in .fm-att-list .pop-stack-view .media-layer { background: var(--nf-bub-theirs-bg); }
+.fm-msg .pop-group .pop-stack-view .media-layer { background: var(--nf-bub-ours-bg); }
+.fm-msg.in .pop-group .pop-stack-view .media-layer { background: var(--nf-bub-theirs-bg); }
 /* canvas ask 气泡 = **不透明消息面**（canvas-ask-glass 批 2026-12-01，作者令逐字
    「canvas ask……现在是背景透明，消息毛玻璃，改为，背景毛玻璃，消息不透明，输入框
    毛玻璃」）——玻璃成员资格随本令移交面板本体（.ask-dock 入册，见下方成员表与
