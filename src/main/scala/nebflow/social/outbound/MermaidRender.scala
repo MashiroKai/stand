@@ -6,6 +6,7 @@ import sttp.client4.*
 
 import java.nio.file.{Files, Path}
 import java.util.Base64
+
 import scala.concurrent.duration.*
 
 /**

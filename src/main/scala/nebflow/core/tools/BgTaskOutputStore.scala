@@ -2,12 +2,11 @@ package nebflow.core.tools
 
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
+import nebflow.shared.SecretKeys
 
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
-
-import nebflow.shared.SecretKeys
 
 /**
  * 后台任务输出查看批（2026-09-09 作者需求「点进后台任务能看具体输出」）：

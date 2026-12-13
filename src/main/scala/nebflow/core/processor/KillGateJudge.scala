@@ -1,8 +1,7 @@
 package nebflow.core.processor
 
 import cats.effect.IO
-import io.circe.Json
-import io.circe.parser
+import io.circe.{Json, parser}
 import nebflow.shared.killgate.KillPermit
 
 /**
