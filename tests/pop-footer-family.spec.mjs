@@ -414,21 +414,28 @@ for (const [engineName, engine] of ENGINES) {
     // T1 三类卡片同框 footer 家族。
     await assertFamily(page, tag);
     const mixed = page.locator('#chat .row.pop-artifact:not(.user)').filter({ has: page.locator('.pop-stack-area') });
-    // 行信息条（`:scope > .duration-badge`）= 只留时间档 + 行级引用（整条消息）；
-    // 块级动作条（ZIP + 星标）= 组内叠卡块下（合起态作用域 = 块内各件）。
+    // 行信息条（`:scope > .duration-badge`）= 只留时间档；
+    // 块级动作条（ZIP + 星标 + **引用入口**）= 组内叠卡块下（合起态作用域 = 块内各件）。
+    // 🔴 叠卡引用入口对齐批 2026-12-13（作者令「助手叠卡视角要有引用按钮，与用户侧
+    // 对齐」）：引用钮的宿主从「行末信息条」下移到**卡区块级动作条**（与用户媒体行的
+    // 整组徽章同一挂点 mountQuoteFooterButton、同一枚组件）——叠卡视角下卡片旁就是入口；
+    // 行信息条因此只剩时间档（零重复入口）。
     const rowBar = mixed.locator(':scope > .duration-badge');
     const blockKeys = mixed.locator('.pop-group > .duration-badge');
-    ok(`${tag} 混合行行条只留时间档（无整组下载/收藏）`,
+    ok(`${tag} 混合行行条只留时间档（无整组下载/收藏/引用）`,
       await rowBar.locator('.duration-badge-time').count() === 1
-      && await rowBar.locator('.msg-dl').count() === 0 && await rowBar.locator('.msg-fav').count() === 0,
-      JSON.stringify({ time: await rowBar.locator('.duration-badge-time').count(), dl: await rowBar.locator('.msg-dl').count(), fav: await rowBar.locator('.msg-fav').count() }));
-    ok(`${tag} 混合行块级键（ZIP + 星标）挂叠卡块下`, await blockKeys.locator('.msg-group-dl').count() === 1 && await blockKeys.locator('.msg-fav').count() === 1);
+      && await rowBar.locator('.msg-dl').count() === 0 && await rowBar.locator('.msg-fav').count() === 0
+      && await rowBar.locator('.msg-quote-btn').count() === 0,
+      JSON.stringify({ time: await rowBar.locator('.duration-badge-time').count(), dl: await rowBar.locator('.msg-dl').count(), fav: await rowBar.locator('.msg-fav').count(), quote: await rowBar.locator('.msg-quote-btn').count() }));
+    ok(`${tag} 混合行块级键（ZIP + 星标 + 引用入口）挂叠卡块下`,
+      await blockKeys.locator('.msg-group-dl').count() === 1 && await blockKeys.locator('.msg-fav').count() === 1
+      && await blockKeys.locator('.msg-quote-btn').count() === 1);
     ok(`${tag} 混合行文件件有自己的一枚 footer（下载+收藏+引用）`, await mixed.locator('.pop-item-unit[data-nf-item-path$="metrics.csv"] > .duration-badge.pop-item-footer').count() === 1);
-    // 行级引用 = 叠卡「当前张」口径（单张引用批既有语义，未动）：绝不串到别的件。
+    // 叠卡引用 = 「当前张」口径（单张引用批既有语义，未动）：绝不串到别的件。
     // DOM 直点：手机层 ZIP 下载后的 toast 栈会压住 13px 按钮，指针点击在层内被拦
     // （`#fm-conversations` intercepts pointer events）——绑定正确性由引用的 payload
     // 证明，不由命中测试证明（见逐件 footer 批口径）。
-    await rowBar.locator('.msg-quote-btn').evaluate((el) => el.click());
+    await blockKeys.locator('.msg-quote-btn').evaluate((el) => el.click());
     const groupQuote = await page.evaluate(async () => (await import('/js/state.js')).default.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1)?.content?.attachments?.map((a) => a.name));
     ok(`${tag} 行条引用钮指向叠卡当前张（既有单张口径）`, JSON.stringify(groupQuote) === JSON.stringify(['site-photo.png']), JSON.stringify(groupQuote));
     await page.evaluate(async () => (await import('/js/msgQuote.js')).clearQuote());

@@ -284,12 +284,30 @@ export function quoteRow(rowEl, itemDesc = null) {
   return startQuote(resolveQuoteDesc(rowEl, base || {}), rowEl);
 }
 
-/** 徽章收敛：行内每个直属 footer 徽章补一枚引用按钮（复制钮右侧；徽章级幂等）。
- *  无徽章的行（工具卡/AskUser 活卡）不动 —— 按钮 ⊆ footer（见文件头顶注）。 */
+/** 徽章收敛：把行内**可见的叠卡操作条**补一枚引用按钮（复制钮右侧同族；徽章级幂等）。
+ *  无徽章的行（工具卡/AskUser 活卡）不动 —— 按钮 ⊆ footer（见文件头顶注）。
+ *
+ *  🔴 引用入口位单点（作者令 2026-12-13「助手/Pop 图片叠卡视角的引用体验与用户发送的
+ *  叠卡完全对齐」—— 报障「你发的图片叠卡视角没有引用按钮，我发的是有的」）：
+ *  两个面的「叠卡操作条」是**同一枚组件产物**（chatItem.stackGroupFooter，
+ *  `data-nf-stack-footer="group"`），但落在不同的宿主位置：
+ *    · 用户媒体行 = 行直属徽章（messageRow 的整组 footer 归属 → `.row > .duration-badge`）；
+ *    · 助手 Pop 交付行 = 卡区操作条（`.pop-group > .pop-stack-group-footer`，与卡片
+ *      同层、紧贴卡下 —— 见 popArtifacts.buildPopArtifactRow 的块级键段）。
+ *  改前本函数只认 `:scope > .duration-badge`（行直属），因此：
+ *    ① Pop 叠卡卡旁的块级操作条（下载/星标那条）永远拿不到引用钮，卡片旁零入口，
+ *       能拿到钮的是**行末时间条**（离卡片一条街，叠卡视角下看着不像叠卡的按钮）；
+ *    ② 没有时间戳的行（历史重放缺 ts ⇒ 行末时间条 childElementCount === 0 被弃）
+ *       连行末钮也没有 ⇒ 整行零引用入口。
+ *  收敛口径：**卡区叠卡操作条优先**，缺席才回落行直属徽章 —— 两面对同一挂点、零第二套
+ *  装配；动作面仍是 `createMsgQuoteButton()` 的既有语义（合起态取 `popQuoteState()`
+ *  的当前张 = 拖动/横滑翻到的最顶层那张；展开态各卡 footer 自己的钮承担）。 */
 export function mountQuoteFooterButton(rowEl) {
   if (!rowEl || !rowEl.__nfQuoteDesc) return;
-  rowEl.querySelectorAll(':scope > .duration-badge').forEach((badge) => {
-    if (badge.querySelector('.msg-quote-btn')) return;
+  const stackBar = rowEl.querySelector('.pop-group > .pop-stack-group-footer');
+  const badges = stackBar ? [stackBar] : Array.from(rowEl.querySelectorAll(':scope > .duration-badge'));
+  badges.forEach((badge) => {
+    if (!badge || badge.querySelector('.msg-quote-btn')) return;
     const btn = createMsgQuoteButton();
     btn.hidden = Array.from(rowEl.querySelectorAll('.pop-stack-area')).some(stack => stack.popExpanded?.());
     badge.appendChild(btn);

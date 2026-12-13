@@ -1621,7 +1621,9 @@ export function buildUserMediaRow(attachments, opts) {
  * 用户媒体行（buildUserMediaRow）与 LLM Pop 交付行（buildPopArtifactRow）共用：
  * 时间档 + 下载键，视觉逐字同族（.duration-badge / .duration-badge-divider /
  * .msg-copy.msg-dl 全站既有规则，零新 CSS）。引用钮不在此装配——由
- * attachQuoteMenu 的 rAF 收敛（mountQuoteFooterButton）挂进已入行的徽章。
+ * attachQuoteMenu 的 rAF 收敛（mountQuoteFooterButton）挂进该条；Pop 交付行的这条
+ * 落在卡区内（`.pop-group > .pop-stack-group-footer`），因此那里就是叠卡视角的
+ * 引用入口位（与用户媒体行的整组徽章同一点装配，见 mountQuoteFooterButton 头注）。
  * 下载键只在**单件行**挂：一枚键对叠卡/多文件里哪一件负责说不清，宁缺毋假
  * （多件行 footer 仍带时间档）。字节两腿（path / 内联 data:）皆缺 ⇒ 不挂键
  * （零假按钮；attachmentsSaved 补丁腿重渲后 path 到位即补挂）。 */
@@ -1943,8 +1945,11 @@ export function buildPopArtifactRow(payload, opts) {
   // 时间+下载+收藏+引用（该件的 footer 与行 footer 同作用域，无需第二枚）。
   // 叠卡（多张图折叠）合起态 = 一个可见块 ⇒ 它的块级键（ZIP + 星标）挂在本块
   // 下方，作用域 = 叠卡内各件（SFP-REQ-001 的「合起态整组下载」语义按块成立）；
-  // 展开态仍是每卡自己的 footer（组件既有分态，未改）。行级引用（整条消息）由
-  // msgQuote 的 rAF 收敛挂在行信息条上（逐件引用在各自 footer，互不串项）。
+  // 展开态仍是每卡自己的 footer（组件既有分态，未改）。行级引用（整条消息）与逐件
+  // 引用在 msgQuote 的 rAF 收敛里分流：叠卡在场 ⇒ 引用钮挂在**本条卡区操作条**
+  // （`.pop-group > .pop-stack-group-footer`，与用户媒体行的整组徽章同一枚组件、
+  // 同一个挂点函数 ⇒ 叠卡视角下卡片旁就是引用入口，作者令 2026-12-13 对齐）；
+  // 文件件各件自己的 footer 承载逐件引用，互不串项。
   const multi = items.length > 1;
   const descOf = (item) => stackItemQuoteDesc(item, items.indexOf(item), items.length);
   /** 逐件 footer（唯一样式基座 = chatItem.stackCardFooter：下载 / 收藏 / 引用）。 */
@@ -2004,15 +2009,18 @@ export function buildPopArtifactRow(payload, opts) {
   const badge = multi
     ? stackGroupFooter({ items: [], ts })
     : buildMediaRowFooterBadge(items, ts, items);
-  if (badge && badge.childElementCount > 0) {
-    row.appendChild(badge);
-    // 合起态块级键的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级键退场，逐卡 footer 承担）。
-    if (stackArea && stackFooter) {
-      stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
-        const d = /** @type {CustomEvent} */ (e).detail;
-        stackFooter.style.display = d && d.expanded ? 'none' : '';
-      });
-    }
+  if (badge && badge.childElementCount > 0) row.appendChild(badge);
+  // 合起态块级键的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级键退场，逐卡 footer 承担）。
+  // 🔴 监听挂在**块级键本身的存在性**上，不挂在行信息条上（叠卡引用入口对齐批
+  // 2026-12-13）：叠卡卡区操作条现在是引用钮的宿主（msgQuote.mountQuoteFooterButton
+  // 对 `.pop-group > .pop-stack-group-footer` 优先挂钮），无时间戳的行信息条会被弃
+  // （childElementCount === 0）——若仍按 `badge` 是否入行来决定是否挂监听，这类行的
+  // 块级条在展开后就不会退场，会与逐卡 footer 重复显示（作者报障的「一套工具栏」形态）。
+  if (stackArea && stackFooter) {
+    stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
+      const d = /** @type {CustomEvent} */ (e).detail;
+      stackFooter.style.display = d && d.expanded ? 'none' : '';
+    });
   }
   return row;
 }

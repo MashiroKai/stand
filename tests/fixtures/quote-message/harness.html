@@ -81,6 +81,7 @@
 
     const chatMod = await import(`${WEB}/chat.js`);
     const popMod = await import(`${WEB}/popArtifacts.js`);
+    window.__popMod = popMod;
     const quoteMod = await import(`${WEB}/msgQuote.js`);
     const persistMod = await import(`${WEB}/persistence.js`);
     const view = chatViews.primary;

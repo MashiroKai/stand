@@ -398,8 +398,11 @@ for (const [viewName, w, h, scheme] of VIEWS) {
     }
   }
 
-  // 行级引用（整条消息）仍在行信息条上：覆盖整组三件
-  await clickTarget(mixedLoc.locator(':scope > .duration-badge .msg-quote-btn'));
+  // 叠卡引用入口仍在（作用域 = 整组三件）：叠卡引用入口对齐批 2026-12-13（作者令
+  // 「助手叠卡视角要有引用按钮，与用户侧对齐」）把挂点从行末信息条下移到**卡区块级
+  // 动作条**（与用户媒体行同一挂点 mountQuoteFooterButton、同一枚组件）——行末信息条
+  // 只剩时间档（零重复入口）。
+  await clickTarget(mixedLoc.locator('.pop-group > .duration-badge .msg-quote-btn'));
   const groupQuote = await page.evaluate(async () => {
     const s = (await import('/js/state.js')).default;
     const q = s.getActiveView().pendingAttachments.filter((a) => a.refType === 'chat-message').at(-1);
@@ -408,7 +411,7 @@ for (const [viewName, w, h, scheme] of VIEWS) {
   // 行信息条的引用钮 = 叠卡「当前张」口径（单张引用批 2026-11-02 作者令：footer 入口
   // 按当前 front 取该张；createMsgQuoteButton() 的既有语义，本批未动）。逐件引用另在
   // 各件自己的 footer（下一段）。所以这里断言：行条引用存在且指向当前张（front = 图 1）。
-  ok(`${viewName} 行信息条引用钮指向叠卡当前张（既有单张口径，未串到别的件）`,
+  ok(`${viewName} 叠卡块级条引用钮指向叠卡当前张（既有单张口径，未串到别的件）`,
     Array.isArray(groupQuote) && groupQuote.length === 1 && groupQuote[0] === 'stand-states-01.png', JSON.stringify(groupQuote));
   await page.evaluate(async () => { (await import('/js/msgQuote.js')).clearQuote(); });
 
