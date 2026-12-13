@@ -4,10 +4,11 @@
 // 附图：桌面「消息」面板顶部搜索框被填成 `kaimashiro@qq.com`（浅蓝底 = 浏览器
 // 自动填充着色），下方范围条与「搜索中…」双双入场。
 //
-// 根因（详见 js/searchFieldGuard.js 头注）：全站零 `<form>` + 页面存在
-// `type="password"` ⇒ 浏览器把散落输入并成**合成登录表单**；搜索框当时是
-// `type='text'` + `autocomplete='off'` + 无 name（Chrome/Edge 对凭据候选无视 off）
-// ⇒ 被当用户名候选静默填邮箱；填充会派发 input 事件 ⇒ 引擎去抖检索 ⇒ 「搜索中…」。
+// 根因（详见 js/searchFieldGuard.js 头注）：`index.html` 全文无 `<form>`（散落输入 =
+// 浏览器的「无主输入」）+ 页面面里存在 `type="password"`（设置面渲染后实测 1 个）
+// ⇒ 浏览器把本页当「有账号面」；搜索框当时是 `type='text'` + `autocomplete='off'` +
+// 无 name（Chrome/Edge 对凭据候选无视 off）⇒ 被当用户名候选静默填邮箱；填充派发
+// input 事件 ⇒ 引擎去抖检索 ⇒ 「搜索中…」。
 //
 // 本 spec 的判据（改后绿口径；每一条都钉在改动上，不是恒真断言）：
 //   A 结构/属性防线：消息搜索框 type=search + autocomplete=new-password +

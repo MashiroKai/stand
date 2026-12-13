@@ -7,16 +7,18 @@
 // 同时下方范围条（全部/Bot/好友/设备/群聊）与「搜索中…」双双入场。
 //
 // ── 根因（本批查证到行；不是猜测）────────────────────────────────────────────
-// ① 全站**零 `<form>`**（`src/main/resources/web/index.html` 无 form 标签）⇒ 浏览器
-//    把页面里散落的输入件按「无主输入」并进同一个**合成表单**做启发式判定。
-// ② 页面里确实有 `type="password"`：AskUser 密钥选项（js/chat.js）、设置面 STT key
-//    （js/sidebar.js）、社交凭据（js/socialPanel.js）、迁移面板（js/migrationPanel.js）
-//    ⇒ 合成表单被浏览器当成**登录表单**，保存过本站凭据（或邮箱个人资料）的浏览器
-//    就把用户名/邮箱写进它的第一个「用户名候选」。
-// ③ 搜索框当初是 `type='text'` + `autocomplete='off'` + 无 name（js/panelSearch.js:44-45，
+// ① `src/main/resources/web/index.html` 全文**没有 `<form>` 标签**⇒ 页面里散落的输入件
+//    对浏览器是「无主输入」，会被并进同一个**合成表单**做启发式判定（页面里少数
+//    局部 `<form>` 只属于项目树/画布等自有件，与搜索框无关）。
+// ② 页面面里确实有 `type="password"`：设置面 STT key（js/sidebar.js）、社交凭据
+//    （js/socialPanel.js）、迁移面板（js/migrationPanel.js）、AskUser 密钥选项
+//    （js/chat.js）—— 实测：打开设置面后 DOM 里 `input[type="password"]` = 1（本批
+//    回归 spec 的 [sag-evidence] 读数）。⇒ 浏览器把本页当「有账号面」，
+//    无主的搜索框正是它旁边第一个用户名候选。
+// ③ 搜索框当初是 `type='text'` + `autocomplete='off'` + 无 name（改前 js/panelSearch.js:44-45，
 //    同 mobile/socialSearch.js:118-119、contacts.js:1015-1016、canvasFavoritesPage.js:171-172）
-//    ⇒ 正是用户名/邮箱的最佳候选；而 Chrome/Edge 对**凭据候选**直接无视
-//    `autocomplete="off"`（已知行为：浏览器自认「我知道这是登录字段」时 off 不作数）。
+//    ⇒ 实测在启动态 DOM 的 12 个输入件里排第 3、`name=null`；而 Chrome/Edge 对**凭据候选**
+//    直接无视 `autocomplete="off"`（已知行为：浏览器自认「我知道这是登录字段」时 off 不作数）。
 // ④ 填充是静默的（不聚焦）但**会派发 input 事件** ⇒ 引擎 onValueInput ⇒ 300ms 去抖
 //    ⇒ runSearch ⇒ `setStatus(t('mhsearch.searching'))` =「搜索中…」
 //    （js/socialSearchCore.js:365-371 / :517）⇒ 作者看到的「卡在搜索中」。
