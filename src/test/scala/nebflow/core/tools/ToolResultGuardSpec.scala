@@ -68,6 +68,30 @@ class ToolResultGuardSpec extends CatsEffectSuite:
     val guarded = ToolResultGuard.guardResult(toolCall("Read"), result(small), "sess-c").unsafeRunSync()
     assertEquals(guarded.content, small)
 
+  // ---- B·全链路脱敏（Bash 溢写治理批 · 作者拍板 2026-12-14）----
+  // 盘面（persisted-output 文件）与进上下文的预览同源过 SecretKeys.redactText；
+  // frontendContent（WS 用户展示面）兜底保持原文——本批范围 = 写盘点 + 模型上下文。
+
+  test("persisted-output disk file and LLM-visible preview are redacted; frontend fallback keeps the original"):
+    val secret =
+      "config:\n  apiKey: sk-GUARD-SECRET-9876543210\n  password: hunter2\n" + "x" * (Defaults.DefaultMaxResultSizeChars + 10_000)
+    val guarded =
+      ToolResultGuard.guardResult(toolCall("Read", "call-redact"), result(secret), "sess-redact").unsafeRunSync()
+
+    assert(guarded.content.startsWith("<persisted-output>"), "仍走落盘+预览路径")
+    assert(guarded.content.contains("<redacted>"), "进上下文的预览必须脱敏")
+    assert(!guarded.content.contains("sk-GUARD-SECRET"), "apiKey 明文漏进模型上下文")
+    assert(!guarded.content.contains("hunter2"), "password 明文漏进模型上下文")
+
+    val persisted = resultDir.resolve("sess-redact").resolve("call-redact.txt")
+    assert(Files.exists(persisted), "persisted file must exist")
+    val disk = new String(Files.readAllBytes(persisted), "UTF-8")
+    assert(!disk.contains("sk-GUARD-SECRET"), "apiKey 明文落盘")
+    assert(!disk.contains("hunter2"), "password 明文落盘")
+    assert(disk.contains("<redacted>"), "盘面应带脱敏标记")
+
+    assertEquals(guarded.frontendContent, Some(secret), "frontendContent 兜底保持原文（用户面口径不变）")
+
   test("unknown tool falls back to the default cap (no tool is exempt)"):
     val big = "z" * (Defaults.DefaultMaxResultSizeChars + 5_000)
     val guarded = ToolResultGuard.guardResult(toolCall("NoSuchTool"), result(big), "sess-d").unsafeRunSync()

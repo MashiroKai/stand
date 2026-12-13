@@ -617,6 +617,13 @@ object GatewayMain extends IOApp:
       // 启动腿 `.start`（fire-and-forget）：子进程绝不允许拖住 boot。
       nebflow.shared.WorkspaceTmpSweep.sweepOnce().start.void *>
       nebflow.shared.WorkspaceTmpSweep.launch(24.hours).start.void *>
+      // Bash 溢写日志治理批（作者拍板 2026-12-14）：`stand-bash-*.log` 溢写镜像 7 天
+      // TTL + `stand-evidence-process-*` 孤儿进程根回收（进程已退出 / 整树 7 天无人
+      // 写）——启动一次 + 每 24 小时，与 EvidenceTempSweep / WorkspaceTmpSweep 同形。
+      // 启动腿 fire-and-forget（首轮清历史积压可能秒级，绝不拖 boot）；命名空间纪律
+      // （严格只扫 Stand 自有前缀，不碰外来文件）单源在 TempNamespaceSweep。
+      nebflow.shared.TempNamespaceSweep.sweepOnce().start.void *>
+      nebflow.shared.TempNamespaceSweep.launch(24.hours).start.void *>
       // 磁盘 A 档水位闸（hostprotect-p2 · 方案稿 4.4）：启动腿 + 60 秒周期腿读数据根
       // 可用空间；低于水位（缺省 max(2GiB, 5%总容量)，`disk.watermarkGb` 可覆盖，
       // 0＝关闸）⇒ WARN + health 面暴露（/api/health/disk）+ 写闸暂停**新**附件上传

@@ -4,7 +4,7 @@ import cats.effect.*
 import cats.effect.std.Mutex
 import cats.syntax.all.*
 import nebflow.core.util.ProcessTree
-import nebflow.shared.{Defaults, NebflowLogger}
+import nebflow.shared.{Defaults, NebflowLogger, SecretKeys}
 
 import java.io.File
 import java.lang.Process
@@ -2128,16 +2128,17 @@ end ShellSession
  * **不**接入 store，避免同一输出双写双账。
  *
  * 目录取舍：溢写落 OS tmp 而非 dataRoot——文件是「本命令上下文的延伸」，进程级
- * 生命期，无跨命令价值。🔴 清理口径（修正）：OS tmp 对这些文件**没有任何保证的
- * TTL/自清**（macOS/Linux 的 tmp 清理策略随版本/配置/挂载而异，不可依赖）——文件
- * 由读取面单命令生命期覆盖；崩溃/中断残留**无引擎回收**，只受常规临时区卫生处
- * 置（这是已登记的边界，不是「OS 会自清」的假设）。
+ * 生命期，无跨命令价值。清理口径（Bash 溢写治理批 · 作者拍板 2026-12-14）：文件
+ * 由读取面单命令生命期覆盖 + `nebflow.shared.TempNamespaceSweep` 补 7 天 TTL 自动
+ * 清扫（启动一次 + 每 24 小时，只扫 `stand-bash-` 前缀，mtime 早于 7 天的回收）——
+ * 崩溃 / 中断残留不再「无引擎回收」，回执路径在 7 天内可事后 Read。
  */
 private[tools] object OutputSpill:
 
   /**
-   * 溢写目录单点（`java.io.tmpdir`）。无清理任务——文件为单命令生命期；崩溃残
-   * 留无引擎回收、亦无 OS TTL 保证（见上方清理口径）。
+   * 溢写目录单点（`java.io.tmpdir`）。7 天 TTL 清扫由 `nebflow.shared.TempNamespaceSweep`
+   * 负责（启动一次 + 每 24 小时，严格只扫 `stand-bash-` 前缀，不碰外来文件）；
+   * 文件为单命令生命期 + 7 天兜底窗口（回执路径 7 天内可事后 Read）。
    */
   def defaultDir: os.Path = os.Path(java.nio.file.Paths.get(sys.props.getOrElse("java.io.tmpdir", "/tmp")))
 
@@ -2154,6 +2155,10 @@ private[tools] object OutputSpill:
  *
  * 失败容忍：溢写不可写（磁盘满 / 权限）→ 标 `spillFailed`，退化为「尾窗 +
  * 明示丢弃注记」，**绝不向上抛异常**（命令本身的成败不能被输出采集拖垮）。
+ *
+ * 脱敏（Bash 溢写治理批 · 作者拍板 2026-12-14）：[[append]] 入口单点过
+ * `SecretKeys.redactText`——尾窗与溢写镜像同源消费已脱敏文本（Q1 拍板：进上下文
+ * 的尾窗同样脱敏，密钥既不落盘也不进上下文）。
  */
 private[tools] final class OutputTailWindow(
   tailKeepLines: Int,
@@ -2182,13 +2187,18 @@ private[tools] final class OutputTailWindow(
   def overflowed: Boolean = lock.synchronized(spillPath != null)
 
   def append(line: String): Unit = lock.synchronized {
-    val len = line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1 // +\n
+    // B·全链路脱敏 + Q1 尾窗同步脱敏（作者拍板 2026-12-14）单点：进容器的每一行先过
+    // SecretKeys.redactText——尾窗（result() 直进模型上下文）与溢写镜像（盘面）消费
+    // 同一份已脱敏文本，密钥既不进上下文也不落盘。逐行口径与三处写盘点一致；脱敏幂
+    // 等；非敏感行逐字节原样（SecretKeys 文本腿的「不误伤」判据，普通输出零变化）。
+    val safe = SecretKeys.redactText(line)
+    val len = safe.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1 // +\n
     totalBytes += len
     totalLines += 1
     // 溢出判据：累计输出已越过尾窗预算 ⇒ 从此行起整流镜像（含头段——writer 落
     // 地时先回放已读的尾窗行，保证盘上是**完整**输出、从第一行起）。
-    if totalBytes > tailKeepBytes || totalLines > tailKeepLines then spill(line)
-    tail.addLast(line)
+    if totalBytes > tailKeepBytes || totalLines > tailKeepLines then spill(safe)
+    tail.addLast(safe)
     tailLines += 1
     tailBytes += len
     // 尾窗裁剪：行数与字节双上限，行粒度回退（至少留一行——单行超限也保它）
