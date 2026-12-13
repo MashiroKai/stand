@@ -64,10 +64,14 @@ export function attachMarkdownExpandButtons(stage, msgs, truncatedMap) {
   let matchIdx = 0;
   for (const bubble of aiBubbles) {
     if (matchIdx >= fullTexts.length) break;
+    // #4703（2026-12-12）：索引随气泡推进，与「这一条要不要挂按钮」无关。
+    // 原实现在下面那条 continue 之前不推进 matchIdx ⇒ 已带按钮的气泡不消费
+    // 对应的截断原文，后续气泡整体错位一档，点「继续展开」拉出来的是**别人**
+    // 的全文（跨次挂接时原文错配）。先取位、再判跳过。
+    const fullText = fullTexts[matchIdx++];
     const row = bubble.closest('.row');
     if (row && row.querySelector('.bgagent-md-expand-btn')) continue;
 
-    const fullText = fullTexts[matchIdx++];
     let shownChars = MD_COLLAPSE_CHARS;
 
     const btn = document.createElement('button');

@@ -52,6 +52,12 @@ export const CHECKS = [
   // 需真 Chromium（触屏横拖/滚轮横滑 + 真实布局读数）⇒ frontend 闸，不随 static 跑。
   { name: 'ask-dock-no-horizontal-overflow', profiles: ['frontend'], timeoutMs: 420_000,
     argv: [process.execPath, 'tests/ask-dock-no-horizontal-overflow.spec.mjs'] },
+  // #4703 委托/后台智能体详情弹窗四钮回归（作者令 2026-12-12）：底栏思考/模型菜单
+  // 命中（elementFromPoint 必须落在菜单上，而不是被 1000 层浮层压住）+ 选项生效 +
+  // 运行中「下一轮生效」副注 + 右上 ⤢ 真实放大/还原 + 「继续展开」全文与跨次挂接
+  // 索引。判据依赖真实排版读数 ⇒ frontend 闸，不随 static 跑。
+  { name: 'bgagent-popup-capsule-menus', profiles: ['frontend'], timeoutMs: 480_000,
+    argv: [process.execPath, 'tests/bgagent-popup-capsule-menus.spec.mjs'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),
