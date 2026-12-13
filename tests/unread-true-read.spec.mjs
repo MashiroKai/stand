@@ -118,6 +118,18 @@ async function bootApp(page, viewport) {
   await page.goto('http://127.0.0.1/');
   await page.waitForSelector('#chat .row', { timeout: 20000 });
   await page.waitForTimeout(500);
+  // 手机层进场（批 A 2026-12-13）：应用真实入口 = `uiBridge.focusMobileChatDock`
+  // （js/mobile/navController.js:3461 → openMobileChat）。不进这一步就停在 `.live` 的
+  // 「消息」根页（不透明全屏 z=156）上 —— 聊天根被整层盖住，胶囊看不见、坐标点击
+  // 落在别页上（改前正是靠 `el.click()` 绕过遮挡才「通过」）。桌面无手机层，零命中。
+  if (await page.evaluate(() => document.body.classList.contains('mobile-layer'))) {
+    await page.evaluate(async () => {
+      const s = await import('/js/state.js');
+      s.uiBridge.focusMobileChatDock?.();
+    });
+    await page.waitForFunction(() => (window.__nfMobileNav?.top) === 'chat', null, { timeout: 15000 });
+    await page.waitForTimeout(400);
+  }
   const push = (frame) => { for (const s of sockets) s.send(JSON.stringify(frame)); };
   return { push };
 }
@@ -177,28 +189,64 @@ async function pillState(page) {
   }, pillSel);
 }
 
-/** 点胶囊：元素级 click（手机层会把 #main 里的胶囊罩在 .mobile-page-body 之下 ——
- *  命中测试会判给上层节点，但胶囊的语义仍是它自己的 click 监听）。 */
+/** 点胶囊：**真实坐标级点击**（批 A 2026-12-13 作者令：严禁 `el.click()` 绕过遮挡）。
+ *  先在胶囊中心做 `document.elementFromPoint` 命中读数 —— 落点不是胶囊或其子元素就
+ *  直接失败（那说明它被上层节点压住，真人的手指点不到），命中自证后才发真实指针事件。
+ *  命中失败 = 用例红，**不再**用元素级 click 掩盖。 */
 async function clickPill(page) {
-  await page.evaluate((sel) => {
+  const h = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
-    if (el) el.click();
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const at = document.elementFromPoint(cx, cy);
+    const stack = (document.elementsFromPoint(cx, cy) || []).slice(0, 4).map((n) => ({
+      tag: n.tagName, id: n.id || null,
+      cls: (typeof n.className === 'string' ? n.className : '').trim().slice(0, 48) || null,
+      z: getComputedStyle(n).zIndex,
+    }));
+    return {
+      cx: +cx.toFixed(1), cy: +cy.toFixed(1),
+      w: +r.width.toFixed(1), h: +r.height.toFixed(1),
+      inViewport: r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      hitSelf: at === el || !!(at && el.contains(at)),
+      atCls: at ? (String(at.className || '') || at.tagName) : null,
+      stack,
+    };
   }, pillSel);
+  expect(h, '胶囊不存在').not.toBeNull();
+  expect(h.inViewport, `胶囊不在视口内：${JSON.stringify(h)}`).toBe(true);
+  expect(h.hitSelf, `胶囊中心被上层节点压住（命中=${h.atCls}）：${JSON.stringify(h.stack)}`).toBe(true);
+  await page.mouse.click(h.cx, h.cy);
+  return h;
 }
 
-/** 证据截图（可选）：`NF_UNREAD_SHOTS=<dir>` 时落盘，常规跑测零副作用。 */
+/** 证据截图（可选）：`NF_UNREAD_SHOTS=<dir>` 时落盘，常规跑测零副作用。
+ *  实拍前置（作者令 批 A 2026-12-13）：`#chat` 必须可见、可视尺寸非零，且其中心点上
+ *  的命中节点仍在 `#main` 子树内 —— 否则拍出来是「别的页 / 空白整页」，不算证据。
+ *  前置不成立直接失败，不再退回整页截图冒充。 */
 async function shot(page, name) {
   const dir = process.env.NF_UNREAD_SHOTS;
   if (!dir) return;
   const { mkdirSync } = await import('node:fs');
   mkdirSync(dir, { recursive: true });
-  // 手机层里 `#chat` 可能不在当前激活的 mobile page 上（整页截图会拍到消息列表），
-  // 所以优先拍 `#chat` 元素本身；元素不可拍（display:none）再退回整页。
-  try {
-    await page.locator('#chat').screenshot({ path: `${dir}/${name}.png`, timeout: 5000 });
-    return;
-  } catch { /* fall through */ }
-  await page.screenshot({ path: `${dir}/${name}.png` });
+  const ready = await page.evaluate(() => {
+    const chat = document.querySelector('#chat');
+    const main = document.getElementById('main');
+    if (!chat || !main) return { ok: false, why: '#chat/#main 缺件' };
+    const c = getComputedStyle(chat);
+    const b = chat.getBoundingClientRect();
+    const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return {
+      ok: c.display !== 'none' && c.visibility === 'visible' && b.width > 0 && b.height > 0
+        && !!at && (at === main || main.contains(at)),
+      w: +b.width.toFixed(1), h: +b.height.toFixed(1), display: c.display, visibility: c.visibility,
+      atCls: at ? (String(at.className || '') || at.tagName) : null,
+    };
+  });
+  expect(ready.ok, `实拍前置不成立（#chat 不可拍/被整层盖住）：${JSON.stringify(ready)}`).toBe(true);
+  await page.locator('#chat').screenshot({ path: `${dir}/${name}.png`, timeout: 5000 });
 }
 
 const VIEWPORTS = [
