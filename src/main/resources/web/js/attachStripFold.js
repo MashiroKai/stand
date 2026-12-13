@@ -25,13 +25,22 @@ let attRow = { ro: null, mo: null, more: null };
 /** chip 实测宽缓存（折叠态 display:none 无盒 —— 用上次可见时的宽度参算）。 */
 const attChipW = new WeakMap();
 
-function syncAttachmentStrip() {
+/** 行解析单点（sync 与 +N click 共用；禁第二套兜底）。 */
+function stripRow() {
   const host = document.getElementById('attachment-preview');
-  if (!host) return;
+  if (!host) return null;
+  return host.querySelector(':scope > .att-strip-atts') || host;
+}
+
+function syncAttachmentStrip() {
   // composer-quote-attachment-unify 批返修（作者验收打回 2026-12-12）：条带已是两行
   // （第一行引用胶囊 / 第二行全部附件），「单行 + +N 折叠」的作用对象 = **第二行**
   // （.att-strip-atts）。折叠仍是行级语义：胶囊永不折叠（它在第一行）。
-  const row = /** @type {HTMLElement} */ (host.querySelector(':scope > .att-strip-atts') || host);
+  // 🔴 行必须在**每次** sync 时重解析：首启时（main.js 启动挂观察链）宿主还是空的，
+  //    兜底会把 row 解析成宿主本身；两行结构（quoteAttachmentGroup.composerStrip）
+  //    是**有内容才建**的 —— 若任何闭包沿用「创建瞬间」的 row，就会永远指向宿主。
+  const row = /** @type {HTMLElement|null} */ (stripRow());
+  if (!row) return;
   // 层自适配闸（uifix 批 2026-10-22）：换行条带（桌面基座 flex-wrap:wrap，CSS
   // 同批）chip 自行换行、无「装不下」⇒ 折叠腿不介入（误介入会把换行尾件藏掉）；
   // 单行条带（手机层 nowrap 覆盖）才折叠。读计算值 = 层语义的真源，本模块零
@@ -47,8 +56,18 @@ function syncAttachmentStrip() {
     more = document.createElement('button');
     more.type = 'button';
     more.className = 'mh-att-more';
+    // 🔴 展开腿必须在**点击瞬间**重解析行（2026-12-14 作者报障「输入框的滚动还做的
+    //    是有问题」批次的 (b) 面实测根因）：本按钮由首启 sync 创建，那时两行结构
+    //    尚不存在（composerStrip 有内容才建），闭包里的 row 是**宿主兜底** ——
+    //    沿用旧闭包 = toggle 挂到 `#attachment-preview` 上，而展开态滚动口的选择器
+    //    是 `#attachment-preview .att-strip-atts.mh-att-expanded`（css/input.css
+    //    同名块）⇒ 手机层点 +N 永远展开不了（capsule 条横向滚动从不启用）。
+    //    桌面不受影响纯属侥幸：桌面行的 flex-wrap:wrap 让折叠腿自禁，错位按钮从未
+    //    被追加过。修法 = 点击时走与 sync 同一份 stripRow() 单点。
     more.addEventListener('click', () => {
-      row.classList.toggle('mh-att-expanded');
+      const target = stripRow();
+      if (!target) return;
+      target.classList.toggle('mh-att-expanded');
       resyncAttachmentStrip();
     });
     attRow.more = more;
