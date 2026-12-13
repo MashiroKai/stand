@@ -98,6 +98,38 @@ end FriendPullTrigger
  */
 final case class FriendPullStats(pulled: Long, dispatched: Long, skipped: Long)
 
+/**
+ * `ConversationSummary → SocialConversationEntry` 投影单点（group-bot 批0，2026-12-14）：
+ * `FriendService.listConversationEntries`（`SocialRead` 工具 convs 面的数据源）与
+ * `stand messages` 新只读子命令（`convs`/`read`）共用同一映射 —— 显示名回落链
+ * （remark → displayName → username → conversationId）与 kind 归一
+ * （ValidKinds 内取原值，否则 `grp-` 前缀 ⇒ `group`，其余 ⇒ `friend`）只此一处
+ * （design §10 / D9 禁双实现）。
+ */
+object SocialConversationProjection:
+
+  def entryOf(c: ConversationSummary): nebflow.shared.SocialConversationEntry =
+    val kind = c.kind
+      .filter(nebflow.shared.SocialMessageLocator.ValidKinds.contains)
+      .getOrElse(if c.conversationId.startsWith("grp-") then "group" else "friend")
+    val disp = c.friend.remark
+      .filter(_.nonEmpty)
+      .orElse(Option(c.friend.displayName).filter(_.nonEmpty))
+      .orElse(Option(c.friend.username).filter(_.nonEmpty))
+      .getOrElse(c.conversationId)
+    nebflow.shared.SocialConversationEntry(
+      conversationId = c.conversationId,
+      kind = kind,
+      displayName = disp,
+      remark = c.friend.remark.filter(_.nonEmpty),
+      peerId = c.friend.userId,
+      unreadCount = c.unreadCount,
+      lastMessageId = c.lastMessage.map(_.id),
+      lastMessageAt = c.lastMessage.map(_.createdAt).getOrElse(0L),
+      lastMessagePreview = c.lastMessage.map(_.body)
+    )
+end SocialConversationProjection
+
 final class FriendService(
   currentClient: IO[Option[NeblinkClient]],
   config: AgentMessagingConfig,
@@ -2408,29 +2440,7 @@ final class FriendService(
     historyStore.listMessages(conversationId, after, limit).map(_.left.map(_.asStructuredJson.noSpaces))
 
   override def listConversationEntries: IO[Either[String, List[nebflow.shared.SocialConversationEntry]]] =
-    listConversations.map(_.map(_.map { c =>
-      val kind = c.kind
-        .filter(nebflow.shared.SocialMessageLocator.ValidKinds.contains)
-        .getOrElse(if c.conversationId.startsWith("grp-") then "group" else "friend")
-      val disp =
-        c.friend.remark
-          .filter(_.nonEmpty)
-          .orElse(Option(c.friend.displayName).filter(_.nonEmpty))
-          .orElse(Option(c.friend.username).filter(_.nonEmpty))
-          .getOrElse(c.conversationId)
-      val lastTs = c.lastMessage.map(_.createdAt).getOrElse(0L)
-      nebflow.shared.SocialConversationEntry(
-        conversationId = c.conversationId,
-        kind = kind,
-        displayName = disp,
-        remark = c.friend.remark.filter(_.nonEmpty),
-        peerId = c.friend.userId,
-        unreadCount = c.unreadCount,
-        lastMessageId = c.lastMessage.map(_.id),
-        lastMessageAt = lastTs,
-        lastMessagePreview = c.lastMessage.map(_.body)
-      )
-    }))
+    listConversations.map(_.map(_.map(SocialConversationProjection.entryOf)))
 
   override def listMessagesWindow(
     conversationId: String,

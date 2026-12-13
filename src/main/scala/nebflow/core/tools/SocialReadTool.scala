@@ -27,7 +27,6 @@ object SocialReadTool extends Tool:
   val MaxReadLimit = 100
   val MaxSearchLimit = 50
   val MaxQueryChars = 512
-  val MaxPreviewChars = 160
 
   private val ValidActions = Set("list_conversations", "read_messages", "search_messages")
   private val ValidKinds = Set("all", "friend", "group", "device")
@@ -123,9 +122,15 @@ object SocialReadTool extends Tool:
       AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(SessionScope.isMainSession)
 
-  private def previewBody(body: String): String =
-    val s = body.trim.replaceAll("\\s+", " ")
-    if s.length <= MaxPreviewChars then s else s.take(MaxPreviewChars - 3) + "..."
+  /**
+   * JSON 投影收拢（group-bot 批0 2026-12-14）：全部输出面经 `SocialReadRender` 单点
+   * 构造（`stand messages` 新只读子命令共用同一构造点 ⇒ `--json` 与本工具同形，
+   * GBP-SCN-023）。本函数只做取值映射与 notes 追加。
+   */
+  private def foldNotes(base: Json, notes: List[(String, Json)]): Json =
+    Json.fromJsonObject(notes.foldLeft(base.asObject.getOrElse(JsonObject.empty)) { case (acc, (k, v)) =>
+      acc.add(k, v)
+    })
 
   private def stringField(input: JsonObject, key: String): Option[String] =
     input(key)
@@ -232,19 +237,16 @@ object SocialReadTool extends Tool:
                 case Right(convs) =>
                   val filtered = convs.filter(c => kind == "all" || c.kind == kind)
                   val items = filtered.map { c =>
-                    val lastLoc =
-                      c.lastMessageId.map(mid => SocialMessageLocator.formatUri(c.kind, c.conversationId, mid.toString))
-                    Json.obj(
-                      "conversationId" -> c.conversationId.asJson,
-                      "kind" -> c.kind.asJson,
-                      "displayName" -> c.displayName.asJson,
-                      "remark" -> c.remark.filter(_.nonEmpty).asJson,
-                      "peerId" -> Option(c.peerId).filter(_.nonEmpty).asJson,
-                      "unreadCount" -> c.unreadCount.asJson,
-                      "lastMessageAt" -> c.lastMessageAt.asJson,
-                      "lastMessageId" -> c.lastMessageId.map(_.toString).asJson,
-                      "lastMessagePreview" -> c.lastMessagePreview.map(previewBody).asJson,
-                      "lastMessageLocator" -> lastLoc.asJson
+                    SocialReadRender.conversationJson(
+                      conversationId = c.conversationId,
+                      kind = c.kind,
+                      displayName = c.displayName,
+                      remark = c.remark,
+                      peerId = c.peerId,
+                      unreadCount = c.unreadCount,
+                      lastMessageAt = c.lastMessageAt,
+                      lastMessageId = c.lastMessageId.map(_.toString),
+                      lastMessagePreview = c.lastMessagePreview
                     )
                   }
                   (items, identity, None)
@@ -267,21 +269,19 @@ object SocialReadTool extends Tool:
                     val lastOpt = sorted.lastOption
                     val disp = peerMap.get(devId).map(_.deviceName).filter(_.nonEmpty).getOrElse(devId)
                     val lastBody = lastOpt.map(m => if m.text.nonEmpty then m.text else m.fileName).getOrElse("")
-                    val lastLoc = lastOpt.map(m => SocialMessageLocator.formatUri("device", devId, m.msgId))
                     val lastTs = lastOpt.map(_.ts).getOrElse(0L)
                     (
                       lastTs,
-                      Json.obj(
-                        "conversationId" -> devId.asJson,
-                        "kind" -> "device".asJson,
-                        "displayName" -> disp.asJson,
-                        "remark" -> Json.Null,
-                        "peerId" -> devId.asJson,
-                        "unreadCount" -> 0.asJson,
-                        "lastMessageAt" -> lastTs.asJson,
-                        "lastMessageId" -> lastOpt.map(_.msgId).asJson,
-                        "lastMessagePreview" -> lastOpt.map(_ => previewBody(lastBody)).asJson,
-                        "lastMessageLocator" -> lastLoc.asJson
+                      SocialReadRender.conversationJson(
+                        conversationId = devId,
+                        kind = "device",
+                        displayName = disp,
+                        remark = None,
+                        peerId = devId,
+                        unreadCount = 0,
+                        lastMessageAt = lastTs,
+                        lastMessageId = lastOpt.map(_.msgId),
+                        lastMessagePreview = lastOpt.map(_ => lastBody)
                       )
                     )
                   }
@@ -305,13 +305,7 @@ object SocialReadTool extends Tool:
               socialNote.map("socialNote" -> _.asJson),
               deviceNote.map("deviceNote" -> _.asJson)
             ).flatten
-            val obj = JsonObject(
-              "action" -> "list_conversations".asJson,
-              "kind" -> kind.asJson,
-              "total" -> merged.size.asJson,
-              "conversations" -> merged.asJson
-            )
-            val finalJson = Json.fromJsonObject(notes.foldLeft(obj) { case (acc, (k, v)) => acc.add(k, v) })
+            val finalJson = foldNotes(SocialReadRender.conversationsJson(kind, merged), notes)
             Right((finalJson, merged.size))
         auditAndReturn(ctx, "list_conversations", Some(kind), None, None, dataRootOverride)(result)
 
@@ -434,30 +428,26 @@ object SocialReadTool extends Tool:
                     val disp = convNameOpt.getOrElse(convId)
                     val msgJsons = window.map { m =>
                       val body = if m.text.nonEmpty then m.text else s"[file: ${m.fileName}]"
-                      val loc = SocialMessageLocator.formatUri("device", convId, m.msgId)
-                      Json.obj(
-                        "messageId" -> m.msgId.asJson,
-                        "conversationId" -> convId.asJson,
-                        "kind" -> "device".asJson,
-                        "senderId" -> m.direction.asJson,
-                        "displayName" -> disp.asJson,
-                        "createdAt" -> m.ts.asJson,
-                        "msgKind" -> m.kind.asJson,
-                        "body" -> body.asJson,
-                        "locator" -> loc.asJson
+                      SocialReadRender.messageJson(
+                        kind = "device",
+                        conversationId = convId,
+                        messageId = m.msgId,
+                        senderId = m.direction,
+                        displayName = disp,
+                        createdAt = m.ts,
+                        msgKind = m.kind,
+                        body = body
                       )
                     }
-                    val json = Json.obj(
-                      "action" -> "read_messages".asJson,
-                      "conversationId" -> convId.asJson,
-                      "kind" -> "device".asJson,
-                      "displayName" -> disp.asJson,
-                      "hasBefore" -> hasBefore.asJson,
-                      "hasAfter" -> hasAfter.asJson,
-                      "oldestMessageId" -> window.headOption.map(_.msgId).asJson,
-                      "newestMessageId" -> window.lastOption.map(_.msgId).asJson,
-                      "total" -> window.size.asJson,
-                      "messages" -> msgJsons.asJson
+                    val json = SocialReadRender.readMessagesJson(
+                      conversationId = convId,
+                      kind = "device",
+                      displayName = disp,
+                      messages = msgJsons,
+                      hasBefore = hasBefore,
+                      hasAfter = hasAfter,
+                      oldestMessageId = window.headOption.map(_.msgId),
+                      newestMessageId = window.lastOption.map(_.msgId)
                     )
                     Right((json, window.size))
                   }
@@ -492,30 +482,26 @@ object SocialReadTool extends Tool:
                         case Right(win) =>
                           val disp = convNameOpt.getOrElse(convId)
                           val msgJsons = win.messages.map { m =>
-                            val loc = SocialMessageLocator.formatUri(resolvedKind, convId, m.id.toString)
-                            Json.obj(
-                              "messageId" -> m.id.toString.asJson,
-                              "conversationId" -> convId.asJson,
-                              "kind" -> resolvedKind.asJson,
-                              "senderId" -> m.senderId.asJson,
-                              "displayName" -> disp.asJson,
-                              "createdAt" -> m.createdAt.asJson,
-                              "msgKind" -> m.kind.asJson,
-                              "body" -> m.body.asJson,
-                              "locator" -> loc.asJson
+                            SocialReadRender.messageJson(
+                              kind = resolvedKind,
+                              conversationId = convId,
+                              messageId = m.id.toString,
+                              senderId = m.senderId,
+                              displayName = disp,
+                              createdAt = m.createdAt,
+                              msgKind = m.kind,
+                              body = m.body
                             )
                           }
-                          val json = Json.obj(
-                            "action" -> "read_messages".asJson,
-                            "conversationId" -> convId.asJson,
-                            "kind" -> resolvedKind.asJson,
-                            "displayName" -> disp.asJson,
-                            "hasBefore" -> win.hasBefore.asJson,
-                            "hasAfter" -> win.hasAfter.asJson,
-                            "oldestMessageId" -> win.messages.headOption.map(_.id.toString).asJson,
-                            "newestMessageId" -> win.messages.lastOption.map(_.id.toString).asJson,
-                            "total" -> win.messages.size.asJson,
-                            "messages" -> msgJsons.asJson
+                          val json = SocialReadRender.readMessagesJson(
+                            conversationId = convId,
+                            kind = resolvedKind,
+                            displayName = disp,
+                            messages = msgJsons,
+                            hasBefore = win.hasBefore,
+                            hasAfter = win.hasAfter,
+                            oldestMessageId = win.messages.headOption.map(_.id.toString),
+                            newestMessageId = win.messages.lastOption.map(_.id.toString)
                           )
                           Right((json, win.messages.size))
                       }
@@ -604,20 +590,18 @@ object SocialReadTool extends Tool:
                 case Left(err) => (Nil, false, Some(err))
                 case Right(outcome) =>
                   val mapped = outcome.hits.map { h =>
-                    val kind = if SocialMessageLocator.ValidKinds.contains(h.scope) then h.scope else "friend"
+                    val kind = SocialReadRender.scopeKind(h.scope)
                     val disp = if h.sourceName.nonEmpty then h.sourceName else h.conversationId
-                    val loc = SocialMessageLocator.formatUri(kind, h.conversationId, h.messageId.toString)
                     (
                       h.createdAt,
-                      Json.obj(
-                        "kind" -> kind.asJson,
-                        "conversationId" -> h.conversationId.asJson,
-                        "displayName" -> disp.asJson,
-                        "senderId" -> h.senderId.asJson,
-                        "messageId" -> h.messageId.toString.asJson,
-                        "createdAt" -> h.createdAt.asJson,
-                        "snippet" -> h.body.asJson,
-                        "locator" -> loc.asJson
+                      SocialReadRender.searchHitJson(
+                        kind = kind,
+                        conversationId = h.conversationId,
+                        displayName = disp,
+                        senderId = h.senderId,
+                        messageId = h.messageId.toString,
+                        createdAt = h.createdAt,
+                        snippet = h.body
                       )
                     )
                   }
@@ -649,19 +633,17 @@ object SocialReadTool extends Tool:
                       msgs.flatMap { m =>
                         val body = if m.text.nonEmpty then m.text else m.fileName
                         if body.toLowerCase(Locale.ROOT).contains(qLower) then
-                          val loc = SocialMessageLocator.formatUri("device", devId, m.msgId)
                           Some(
                             (
                               m.ts,
-                              Json.obj(
-                                "kind" -> "device".asJson,
-                                "conversationId" -> devId.asJson,
-                                "displayName" -> disp.asJson,
-                                "senderId" -> m.direction.asJson,
-                                "messageId" -> m.msgId.asJson,
-                                "createdAt" -> m.ts.asJson,
-                                "snippet" -> body.asJson,
-                                "locator" -> loc.asJson
+                              SocialReadRender.searchHitJson(
+                                kind = "device",
+                                conversationId = devId,
+                                displayName = disp,
+                                senderId = m.direction,
+                                messageId = m.msgId,
+                                createdAt = m.ts,
+                                snippet = body
                               )
                             )
                           )
@@ -686,15 +668,7 @@ object SocialReadTool extends Tool:
               socialNote.map("socialNote" -> _.asJson),
               deviceNote.map("deviceNote" -> _.asJson)
             ).flatten
-            val obj = JsonObject(
-              "action" -> "search_messages".asJson,
-              "query" -> query.asJson,
-              "scope" -> scope.asJson,
-              "total" -> merged.size.asJson,
-              "truncated" -> socialTruncated.asJson,
-              "results" -> merged.asJson
-            )
-            val finalJson = Json.fromJsonObject(notes.foldLeft(obj) { case (acc, (k, v)) => acc.add(k, v) })
+            val finalJson = foldNotes(SocialReadRender.searchMessagesJson(query, scope, socialTruncated, merged), notes)
             Right((finalJson, merged.size))
         auditAndReturn(ctx, "search_messages", Some(scope), None, Some(query), dataRootOverride)(result)
 end SocialReadTool
