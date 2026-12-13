@@ -730,10 +730,14 @@ async function writeExternalLeaf(relPath, file) {
 
 /** 3-choice conflict resolution for one dropped item. Resolves
  *  'replace' | 'keepboth' | 'cancel'. */
+/** 3-choice conflict resolution for one dropped item. Resolves
+ *  'replace' | 'keepboth' | 'cancel'.
+ *  兜底 = **cancel**（作者拍板 2026-12-13 08:02）：对话框不可用时绝不静默覆盖
+ *  同名项，宁可跳过并让用户重试（同一批其余项照常导入）。 */
 function confirmImportConflict(name) {
   return new Promise((resolve) => {
     const api = /** @type {any} */ (window).__showConflict;
-    if (typeof api !== 'function') { resolve('replace'); return; }  // dialog unavailable
+    if (typeof api !== 'function') { resolve('cancel'); return; }  // dialog unavailable → safe skip
     api(t('explorer.conflictTitle'), t('explorer.conflictMsg', { name }), {
       onReplace: () => resolve('replace'),
       onKeepBoth: () => resolve('keepboth'),

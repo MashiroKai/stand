@@ -399,6 +399,29 @@ test.describe('文件浏览器批 A+B', () => {
     expect(errors, errors.join(' | ')).toEqual([]);
   });
 
+  test('⑧ 冲突弹窗 API 不可用 ⇒ 兜底走「取消」（跳过该条、绝不静默覆盖）', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const { sent, toasts } = await bootApp(page);
+
+    // 拆掉对话框 API（模拟 modal.js 未初始化 / 弹窗宿主缺失的降级现场）。
+    await page.evaluate(() => { delete (/** @type {any} */ (window)).__showConflict; });
+
+    // 一条同名（README.md 已存在）+ 一条新名（fresh.txt）：兜底是 cancel ⇒
+    // 同名的这条被**跳过**（无 writeFile、无覆盖），其余项照常导入。
+    await page.setInputFiles('#explorer-add-file-input', [
+      { name: 'README.md', mimeType: 'text/markdown', buffer: Buffer.from('# dropped\n') },
+      { name: 'fresh.txt', mimeType: 'text/plain', buffer: Buffer.from('new\n') },
+    ]);
+
+    await expect.poll(() => sent.filter((m) => m.type === 'writeFile').length).toBe(1);
+    const writes = sent.filter((m) => m.type === 'writeFile').map((m) => m.path);
+    expect(writes).toEqual(['fresh.txt']); // 同名项未被写入 = 未被覆盖
+    await expect(page.locator('#conflict-box')).toBeHidden();
+    await expect.poll(async () => (await toasts()).some((x) => x.message === '已导入 1 项')).toBe(true);
+    expect(errors, errors.join(' | ')).toEqual([]);
+  });
+
   test('⑦ 远端根只读：写操作钮与右键写项一律置灰 + 原因', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
