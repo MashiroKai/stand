@@ -241,7 +241,7 @@ class SleepPollStartupRuleSpec extends FunSuite:
       s"no retired tag may remain: ${prompt.linesIterator.filter(_.contains("output")).mkString("\n")}"
     )
     assert(prompt.contains("## Voice"), "Voice section stays")
-    assert(prompt.contains("Sound like a real human chatting on WeChat"), "neighboring bullet (style) intact")
-    assert(prompt.contains("Terse does not mean robotic"), "neighboring bullet (terse) intact")
+    assert(prompt.contains("Sound like a real human chatting"), "neighboring bullet (style) intact")
+    assert(prompt.contains("Conclusion first"), "neighboring bullet (conclusion-first) intact")
   }
 end SleepPollStartupRuleSpec
