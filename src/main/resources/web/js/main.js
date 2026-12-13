@@ -244,6 +244,12 @@ import { initExplorer, refreshExplorer } from './explorer.js';
 import { initChatView, chatViews, findViewBySessionId, activeView, setActiveView } from './chatView.js';
 // 前端未捕获报错上报（作者 2026-12-12 批 ⑥）。
 import { installFrontendErrorReport } from './frontendErrorReport.js';
+// 刷新恢复当前会话（会话「刷新即消失」修复批 2026-12-13）：本窗口落点记账/读回。
+import {
+  installActiveSessionRestore,
+  readActiveSessionRestore,
+  forgetActiveSession,
+} from './activeSessionRestore.js';
 // 🔴 引用入口移入 footer 批（2026-11-02 11:00）的 initQuoteItemButton 接线随
 // 2026-11-03 10:11 ②（输入框引用图标移除）整链退役：本文件不再 import 该装配面。
 // 回合活动流条（turnActivity.js，对话层活性批 2026-10-22）已整链退役 ——
@@ -384,6 +390,10 @@ state.dom = {
 // 前端未捕获报错上报（作者 2026-12-12 批 ⑥）：组合根最先安装 —— 之后每一个
 // 装配步骤的异常都留得下定位信息（单行 `[nf-js-error]` + 环形缓冲/localStorage）。
 installFrontendErrorReport();
+// 刷新恢复当前会话（2026-12-13）：装在组合根 —— 之后每一次 `nebflow-session-change`
+// 都会被记账（单一监听点覆盖 sidebar/botMode 全部切换路径），整页刷新后由
+// `sessionList` 帧的落点判定读回。
+installActiveSessionRestore();
 initLightbox();
 // Single view instance for the main panel. The chatViews registry supports
 // future multi-view expansion — additional views can register via
@@ -2513,10 +2523,41 @@ onMessage('sessionList', (msg, view) => {
   const popoutBotId = isPopoutWin ? (popoutParams.get('botId') || '') : '';
   const forcePopoutSess = Boolean(popoutSessId && !restoredSessionId);
   const keepCur = Boolean(curId && (curIsSpecial || mergedSessions.some(s => s.id === curId)));
-  const activeId = forcePopoutSess ? popoutSessId : (keepCur ? curId : msg.activeId);
+
+  // ── 刷新恢复当前会话（会话「刷新即消失」修复批，2026-12-13，作者令 P0/5-2/5-3）──
+  // 修前：整页刷新后 curId 为 null ⇒ keepCur 假 ⇒ activeId = msg.activeId，即**服务端
+  // 全局唯一槽位**成了本窗口的落点。临时/Bot 会话在主窗口打开不走 switchSession，
+  // 槽位不动 ⇒ 刷新后落回另一个会话，用户看到「刚才的会话消失了」。
+  // 现在：只有在**没有本窗口记录**（冷启动/新标签页且无持久记录）时才让服务端槽位
+  // 兜底；有记录且该会话仍在列表里 ⇒ 回到它；记录指向 bot/temp 而列表里没有 ⇒ 乐观
+  // 恢复（这类会话本就不一定落索引）。列表帧语义不变（服务端仍发全局 activeId），
+  // 落点判定只在前端这一处（作者令 5-3 的最小形态）。
+  const restoreRec = (!curId && !forcePopoutSess) ? readActiveSessionRestore() : null;
+  const restoreKind = restoreRec ? String(restoreRec.kind || '') : '';
+  const restoreIsSpecial = Boolean(
+    restoreRec && (restoreKind === 'bot' || restoreKind === 'temp' || restoreRec.id.startsWith('bot-sess-'))
+  );
+  const restoreInList = Boolean(restoreRec && mergedSessions.some(s => s && s.id === restoreRec.id));
+  const restoredRec = (restoreRec && (restoreInList || restoreIsSpecial)) ? restoreRec : null;
+  const activeId = forcePopoutSess
+    ? popoutSessId
+    : (keepCur ? curId : (restoredRec ? restoredRec.id : msg.activeId));
   let sessionsForSidebar = (curIsSpecial && curMeta && !mergedSessions.some(s => s.id === curId))
     ? [curMeta, ...mergedSessions]
     : mergedSessions;
+  if (restoredRec && !restoreInList && !sessionsForSidebar.some(s => s && s.id === restoredRec.id)) {
+    // 临时/Bot 会话可能不在索引里：补一条最小 meta，否则单会话架构画不出它
+    // （`renderSessionSidebarInner` 只画 active 那一条）。
+    sessionsForSidebar = [{
+      id: restoredRec.id,
+      ...(restoreKind === 'bot' || restoredRec.id.startsWith('bot-sess-')
+        ? { sessionKind: 'bot' }
+        : { sessionKind: 'temp' }),
+      name: restoreKind === 'bot' || restoredRec.id.startsWith('bot-sess-') ? 'Bot' : '新对话',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }, ...sessionsForSidebar];
+  }
   if (forcePopoutSess && !sessionsForSidebar.some(s => s && s.id === popoutSessId)) {
     sessionsForSidebar = [{
       id: popoutSessId,
