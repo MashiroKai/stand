@@ -37,6 +37,30 @@ export function hasOutputBlock(text) {
   return extractOutputInner(text) !== null;
 }
 
+/**
+ * 报告纪律面判据**单点**（2026-12-13 修复批，作者实机打回 Bug 2 根因）。
+ *
+ * 等级泄露修复批把纪律面挂在**逐条消息的服务端身份戳**上（`m.isRoot === true`）。
+ * 该戳只在 WS 帧上由 `AgentActor.stampSourceIdentity` 打，落盘面（`UiMessage.Ai`）
+ * 从不写它——全仓唯一写 `isRoot` 的落盘点是 BotOnboardingService 的引导卡。于是
+ * 历史回放/重连渲染时 `m.isRoot` 恒缺席 ⇒ 纪律面判假 ⇒ 0 块过程叙述整段露成正式
+ * 气泡、空 `<report></report>` 露成空白气泡 + 空白 footer（作者 11:39~12:12 实拍）。
+ *
+ * 判据改为「戳优先、缺席才按会话身份兜底」：
+ *   · `stamp === true`  ⇒ 纪律面（服务端明示，逐字保留旧行为）；
+ *   · `stamp === false` ⇒ **非**纪律面（服务端明示的消息级否定，绝不推翻）；
+ *   · `stamp` 缺席      ⇒ 退回**会话身份**：该会话属于根 Agent（`rootAgentSession`）
+ *     就是纪律面。纪律是 root-only 的产品规则（openspec report-block-visibility），
+ *     会话身份是客户端本来就知道的事实，缺失的只是落盘时没写的那一位。
+ * 纯函数、绝不抛；非对话型会话（bot/temp）恒假——它们的回复本来就不走本纪律。
+ */
+export function isReportDisciplineFace({ stamp, conversational, rootAgentSession }) {
+  if (conversational) return false;
+  if (stamp === true) return true;
+  if (stamp === false) return false;
+  return rootAgentSession === true;
+}
+
 /** Zero-block root face (作者令 2026-11-22 裁定 C，修订 2026-11-21 零块可见性批).
  *  A ROOT text bubble whose source has no balanced pair is a process narration —
  *  the report-block design (openspec report-block-visibility) says outside text
@@ -50,6 +74,23 @@ export function markZeroBlockFace(bubble, fullText) {
   bubble._nfZeroFull = fullText;
   bubble.classList.remove('nf-output-raw');
   bubble.hidden = true;
+  stampRow(bubble, 'nfZeroRow');
+}
+
+/**
+ * Row-level admission stamp for the two fold faces（2026-12-13 修复批）。
+ *
+ * 旧的收起判据写在 CSS 的 `:has(> .bubble[...])` 上——它要求气泡是 `.row` 的**直接**
+ * 子元素，且只在 `#chat` 作用域内成立；历史分页面（`.history-page`）与任何中间包一层
+ * 的渲染腿都漏判，于是「空块」行照旧留一枚空白 footer（作者 12:12 实拍）。改为在
+ * **同一处**（面盖章点）把行也标出来：容器/层级再怎么变，`[data-nf-*] .row` 都命中。
+ */
+function stampRow(bubble, key) {
+  // 气泡侧恒打（面盖章点往往早于 `row.appendChild(bubble)`，此时 closest 还拿不到行）：
+  // CSS 同时接受 `:has(> .bubble[key])` 与行侧键两条路。
+  if (bubble.dataset) bubble.dataset[key] = '1';
+  const row = bubble.closest ? bubble.closest('.row') : null;
+  if (row && row.dataset) row.dataset[key] = '1';
 }
 
 /** Fold/unfold swap for a zero-block root bubble (driven by the turn-header badge,
@@ -159,8 +200,14 @@ export function applyOutputFace(bubble, fullText, mainChat = false) {
   setHtmlTree(bubble, inner.trim() ? window.renderMarkdown(inner) : '');
   // 主会话不再提供过程抽屉；保留 human 卡片并移除其框外过程。
   if (mainChat || bubble.closest('#chat')) bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
-  if (isOutputFaceEmpty(bubble)) bubble.dataset.nfEmptyOutput = '1';
-  else delete bubble.dataset.nfEmptyOutput;
+  if (isOutputFaceEmpty(bubble)) {
+    bubble.dataset.nfEmptyOutput = '1';
+    stampRow(bubble, 'nfEmptyRow');
+  } else {
+    delete bubble.dataset.nfEmptyOutput;
+    const row = bubble.closest ? bubble.closest('.row') : null;
+    if (row && row.dataset) delete row.dataset.nfEmptyRow;
+  }
   bubble.hidden = !inner.trim();
   return true;
 }

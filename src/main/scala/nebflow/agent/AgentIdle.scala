@@ -826,6 +826,26 @@ private[agent] object AgentIdle:
               )
             yield result
             end for
+          else if TurnBoundaryDrains.isProgressNotice(event) then
+            // ═══ 过程件（非终态 child-report progress）：只进上下文 + 上气泡，
+            //     **绝不唤醒父会话**（2026-12-13 作者实机打回 P0，本批根治）════════
+            // 机制：本分支此前属于下方 else 的「immediate result」腿 ⇒ 每条中间文本
+            // 都走 pipeLlmCall + withNextLoopTurn，父会话被强行开一个新 turn。过程件
+            // 是背景叙述，不是结果：落进 state.messages（父会话下一个回合自然读到）
+            // 并保留可见注入泡（作者裁定③「delegate 过程全部显示」），然后回 idle。
+            // 无 turn = 无 LLM 调用 = 无「Noted (…)」对白；终态腿零改动。
+            val progressed =
+              state.withMessages(
+                state.messages :+ immediateEventMessage(injectionText, event, visSource.orElse(Some("external")))
+              )
+            for
+              _ <- receiveVisibility(waiting = false)
+              // 投递台账照记（同 identity 的过程件重投在这里折掉，防上下文重复堆积）。
+              _ <- DeliveredReceiptLedger.markDelivered(
+                state.sessionId.getOrElse(""),
+                DeliveredReceiptLedger.identityKeys(event)
+              )
+            yield idle(agentDef, resources, depth, parentRef, progressed)
           else
             // Single immediate result (no batch in flight) or non-subagent event.
             // ═══ 节点完成闸（bgtask-completion-gate 批，作者 2026-09-05 18:29 裁定）═══

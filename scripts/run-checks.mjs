@@ -142,6 +142,13 @@ export const CHECKS = [
   // 冲突框三钮文案（取消/保留两者/替换）、>20MB 错误条、远端根只读置灰原因。
   { name: 'explorer-ab-batch', profiles: ['frontend'], timeoutMs: 300_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/explorer-ab-batch.spec.mjs', '--workers=1'] },
+  // 根会话「无可见正文」回复绝不成泡（2026-12-13 作者实机打回 Bug 2：11:39~11:44 把
+  // 后台过程叙述的应答「Noted (intermediate output …)」渲染成正式气泡；12:12 改发空
+  // `<report></report>` 后渲染出空白小气泡 + 空白 footer）。两条发射腿都判：直播
+  // （textDelta/textDone ⇒ chat.js finishAi）与历史回放（historyPage ⇒ persistence.js），
+  // 判据 = 真排版读数（getBoundingClientRect / getComputedStyle）⇒ frontend 闸。
+  { name: 'reply-empty-face', profiles: ['frontend'], timeoutMs: 300_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/reply-empty-face.spec.mjs', '--workers=1'] },
   // Card 手机横向截断（作者 2026-12-12 01:45 报障，裁定「①写卡规范 + ②平台卡壳」）：
   // 卡壳把「排不下」当「裁掉」——不滚、不缩、不提示，页面还 user-scalable=no。真壳
   // 393×852 / 1280 两档 M1–M8：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡

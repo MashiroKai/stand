@@ -25,7 +25,7 @@ import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserT
 import { setHtmlTree } from './dom.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
-import { applyOutputFace, hasOutputBlock, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
+import { applyOutputFace, hasOutputBlock, isReportDisciplineFace, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
 import { isBotOnboardingMarker, renderBotOnboardingMessage, applyDiscreteOnboardingPop } from './botOnboardingCard.js';
 import { syncFirstUserOnboarding } from './firstUserOnboarding.js';
@@ -61,7 +61,7 @@ import { renderGateBegin, renderGateEnd } from './chat/renderGate.js'; // perf �
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 // quote-message 一期：被引用者名（助手/工具/提问行）= agent 显示名 —— ownAgentName
 // （会话行）缺席时回落 rootDisplayName（叶模块，只读 state，无环）。
-import { rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootAgentSession, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 // ---------- AI message badge (no duration) ----------
 // Builds the unified v1.2 footer pill (time + copy), matching finishAi() in
@@ -832,7 +832,11 @@ export function restoreFromStorage(opts = {}) {
           // 摘除面生效（`m.isRoot === true`，缺席 = 旧存量/子会话 ⇒ 全文渲染，
           // 与改前逐字一致）。无平衡块 ⇒ 全文，但 root 面照过 `report:true` 管线
           // （散标签转义字面，防 marked 当 HTML 块吞文）。
-          const rootFace = !isConversationalSession(state.activeSessionId, chat) && m.isRoot === true;
+          const rootFace = isReportDisciplineFace({
+            stamp: m.isRoot,
+            conversational: isConversationalSession(state.activeSessionId, chat),
+            rootAgentSession: isRootAgentSession(state.activeSessionId),
+          });
           if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
             if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
@@ -1386,7 +1390,11 @@ function buildHistoryRow(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
-          const rootFace = !isConversationalSession(ownerSessionId, chatEl) && m.isRoot === true;
+          const rootFace = isReportDisciplineFace({
+            stamp: m.isRoot,
+            conversational: isConversationalSession(ownerSessionId, chatEl),
+            rootAgentSession: isRootAgentSession(ownerSessionId),
+          });
           if (chatEl.id === 'chat' && !rootFace) {
             const filtered = document.createElement('div');
             filtered.className = 'bubble ai nf-main-filtered';
@@ -1406,7 +1414,12 @@ function buildHistoryRow(m, i, ctx) {
               // 仅含过程块的行仍由升级批 applyOutputFace 盖戳（第一相短暂现过程
               // 文本，与既有两相行为一致）。
               const inner0 = extractOutputInner(m.text);
-              if (inner0 !== null && !inner0.trim()) bubble.dataset.nfEmptyOutput = '1';
+              if (inner0 !== null && !inner0.trim()) {
+                bubble.dataset.nfEmptyOutput = '1';
+                // 行级空面戳（2026-12-13 修复批）：容器/层级无关的收起判据，历史分页
+                // 面同样命中（见 outputTag 的 stampRow 说明与 chat.css 同批规则）。
+                bubble.dataset.nfEmptyRow = '1';
+              }
             }
             else markZeroBlockFace(bubble, m.text); // 零块 root：折进角标（戳 + hidden；角标展开见原文）
           }
