@@ -20,7 +20,9 @@
   "lifecycleCauses": [
     "SessionDeleted",
     "ParentSessionDeleted",
-    "DispatcherTurnFinished"
+    "DispatcherTurnFinished",
+    "ScheduleWindowClosed",
+    "ChildTerminalReap"
   ],
   "lifecycleAllowedFiles": [
     "src/main/scala/nebflow/shared/killgate/KillPermit.scala",
@@ -34,7 +36,8 @@
     "src/main/scala/nebflow/core/project/ProjectActor.scala",
     "src/main/scala/nebflow/core/project/ProjectUnmount.scala",
     "src/main/scala/nebflow/agent/AgentActor.scala",
-    "src/main/scala/nebflow/agent/AgentProcessing.scala"
+    "src/main/scala/nebflow/agent/AgentProcessing.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala"
   ],
   "detectorFiles": [
     "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
@@ -57,11 +60,6 @@
       "file": "src/main/scala/nebflow/agent/AgentFrozen.scala",
       "count": 1,
       "reason": "错误族冻结（error-family freeze）——P3/P4 改判官票后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/agent/AgentProcessing.scala",
-      "count": 1,
-      "reason": "排程窗口关闭冻结——定性请示项（lifecycle 候选，见 P2 回报）"
     },
     {
       "file": "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
@@ -92,11 +90,6 @@
       "file": "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
       "count": 1,
       "reason": "阻塞子代理超时 stopChild——P4 A6 改判官票后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
-      "count": 1,
-      "reason": "subagent reaped at terminal——定性请示项（lifecycle 候选，见 P2 回报）"
     }
   ],
   "detectorSignCountdownTarget": 0,

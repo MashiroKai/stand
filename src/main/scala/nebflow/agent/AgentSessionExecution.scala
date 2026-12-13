@@ -1439,6 +1439,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               )
             else IO.unit
           for
+            // ── 等卡暂停停点（作者裁定 O-12 / design §8.2.2）──────────────────────────
+            // 本会话被 kill-gate 卡暂停时，**下一步 LLM 派发**在这里等：在飞的工具批次
+            // 与 LLM 流都已结束（本 for 是新一轮派的入口），结果已落盘；人点「继续」
+            // （或卡被清除）才放行。无 TTL、无人就一直等——不冻结、不判死、不烧 token。
+            _ <- sessionIdOpt.fold(IO.unit)(sid => nebflow.core.processor.KillGatePauses.awaitResumed(sid))
             _ <- agentStartIO
             // P0 阶段 3：LLM 调用开始——registry 状态快照置 Processing 并 touch
             // 活动戳（流 chunk 期间由 evalTap 持续刷新，见下方 sendStream 管道）。

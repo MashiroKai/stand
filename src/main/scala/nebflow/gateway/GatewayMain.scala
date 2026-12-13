@@ -1268,7 +1268,18 @@ object GatewayMain extends IOApp:
                                                       nebflow.core.processor.KillGate.setCard(
                                                         new nebflow.agent.KillGateCardFace(() => Some(hubRef))
                                                       )
-                                                    )
+                                                    ) *>
+                                                    // 等卡暂停台账的 boot 重建（O-12 / design §8.2.2）：上一进程
+                                                    // 里被卡暂停的会话重启后**仍处暂停态**，直到人点（不自动续跑）。
+                                                    IO.delay {
+                                                      val restored =
+                                                        nebflow.core.processor.KillGatePauses.restoreFromDisk()
+                                                      if restored.nonEmpty then
+                                                        logger.info(
+                                                          s"kill-gate-pauses: restored ${restored.size} paused session(s) " +
+                                                            s"from the previous process: ${restored.mkString(",")}"
+                                                        )
+                                                    }
                                                 }
                                             // recorderSetup（process-recorder 批 F1）：recorder 上 hub 监听者位
                                             // ＋ 孤儿缓冲扫描纤维起跑（24h idle 冲刷+清除，设计稿 §2.2；TTL 值

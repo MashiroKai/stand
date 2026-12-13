@@ -344,7 +344,9 @@ for (const f of files) {
       bad(`V6 ${f.rel}: lifecycle(...) is not allowed here — add the file to lifecycleAllowedFiles with a reason`);
     const args = topLevelArgs(text, m.index + m[0].length - 1);
     const causeArg = args && args[1] ? args[1].trim() : '';
-    if (!/^Cause\.[A-Za-z]+$/.test(causeArg) && !/^[A-Za-z]+\.Cause\.[A-Za-z]+$/.test(causeArg))
+    // 认可三种写法：`Cause.<m>` / `KillPermit.Cause.<m>` / 全限定 `a.b.Cause.<m>`
+    // （2026-12-13 裁定 1/3 扩枚举时补充全限定形态——不得因包名长而被迫加 import）。
+    if (!/^(?:[A-Za-z_][\w.]*\.)?Cause\.[A-Za-z]+$/.test(causeArg))
       bad(
         `V6 ${f.rel}: lifecycle cause must be ` +
           `Cause.<member> (closed enum), got '${causeArg || '(missing)'}'`

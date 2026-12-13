@@ -39,9 +39,9 @@ final class KillJudgeLeg private[decision] (
       |Answer with ONLY one line of JSON as instructed in the user message.""".stripMargin
 
   def verdict(
-      suspect: KillGate.Suspect,
-      ladder: List[KillPermit.Action],
-      timeoutMs: Long
+    suspect: KillGate.Suspect,
+    ladder: List[KillPermit.Action],
+    timeoutMs: Long
   ): IO[String] =
     val prompt = KillGateJudge.prompt(suspect, ladder)
     val session = s"kill-gate:${suspect.sessionId}"

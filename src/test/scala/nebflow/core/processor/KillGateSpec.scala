@@ -56,10 +56,17 @@ class KillGateSpec extends FunSuite:
     assertEquals(q.consume(Action.StopChild, "s-1", now + KillPermit.DefaultTtlMs), Right(()))
   }
 
-  test("cause is a closed enum of exactly three lifecycle teardown causes") {
+  test("cause is a closed enum of exactly five lifecycle teardown causes (3 + author ruling 2026-12-13)") {
     assertEquals(
       Cause.values.map(_.toString).toSet,
-      Set("SessionDeleted", "ParentSessionDeleted", "DispatcherTurnFinished")
+      Set(
+        "SessionDeleted",
+        "ParentSessionDeleted",
+        "DispatcherTurnFinished",
+        // 作者 2026-12-13 裁定（1/3）：两处确定性收尾归入 lifecycle，封闭枚举随之扩两员。
+        "ScheduleWindowClosed",
+        "ChildTerminalReap"
+      )
     )
   }
 

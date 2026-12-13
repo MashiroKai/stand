@@ -85,9 +85,22 @@ object SubagentPrimitives:
     stopChild: String => IO[Unit],
     emitPanelDone: IO[Unit]
   ): IO[Either[ToolError, String]] =
-    started.get
-      .timeout(startBudget)
-      .attempt
+    // **等卡暂停豁免**（作者裁定 O-12「暂停不判死三口径」①）：子代理被 kill-gate 卡暂停时，
+    // 零帧是合法态（它在等人在卡上点「继续」），120s 活性窗对它不成立——否则暂停两分钟就
+    // 自己把子代理判死，暂停变成另一种强杀。
+    def waitStarted: IO[Either[Throwable, Unit]] =
+      started.get
+        .timeout(startBudget)
+        .attempt
+        .flatMap {
+          case Left(_) if nebflow.core.processor.KillGatePauses.isPaused(childId) =>
+            logger.info(
+              s"subagent $childId paused by a kill-gate card — the $startBudget liveness window does not apply, " +
+                "waiting for the human's 'resume' (paused children are never judged dead)"
+            ) *> started.get.attempt
+          case other => IO.pure(other)
+        }
+    waitStarted
       .flatMap {
         case Left(_) =>
           val budget = startBudget
@@ -166,10 +179,13 @@ object SubagentPrimitives:
       .handleErrorWith(e => logger.warn(s"subagent $childId ask-slot cleanup failed: ${e.getMessage}"))
     val stop = (childRef ! nebflow.actor.AgentCommand.Stop(
       s"subagent-terminal($status)",
-      nebflow.shared.killgate.KillPermit.detectorKill(
-        childId,
+      // 作者 2026-12-13 裁定 1/3：子代理在父终局后收割 = 确定性随动（无授权人、无嫌疑判断）
+      // ⇒ `lifecycle` + `cause=ChildTerminalReap`，不再记检测器自签。
+      nebflow.shared.killgate.KillPermit.lifecycle(
         nebflow.shared.killgate.KillPermit.Action.StopChild,
-        s"subagent reaped at terminal: status=$status"
+        nebflow.shared.killgate.KillPermit.Cause.ChildTerminalReap,
+        childId,
+        System.currentTimeMillis()
       )
     ))
       .handleErrorWith(e => logger.warn(s"subagent $childId stop offer failed: ${e.getMessage}"))

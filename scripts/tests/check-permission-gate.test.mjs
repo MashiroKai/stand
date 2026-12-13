@@ -56,3 +56,43 @@ test('permission waits without a timeout are rejected, with one they pass', () =
   assert.ok(auditWaitTimeout(bounded.replace('permissionWaitTimeoutMs: Long = 600_000L', 'other: Long = 1L')).length);
   assert.ok(auditWaitTimeout(bounded.replace('"NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC"', '"other.key"')).length);
 });
+
+test('the explicit-unbounded shape: deadline: Option[Long] needs a real Some timeout AND a spelled-out None case', () => {
+  const head = [
+    'object Core:',
+    '  def killGateWaitDeadline: Long = 0L',
+    '  val permissionWaitTimeoutMs: Long = 0L',
+    '  val K = "NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC"',
+    '  def awaitPermissionDecisionBounded(d: Int, timeoutMs: Long): Int =',
+    '    d.get.timeoutTo(120L, 0)',
+    '  def awaitMcpPermissionDecisionBounded(d: Int, timeoutMs: Long): Int =',
+    '    d.get.timeoutTo(120L, 0)',
+  ];
+  const shape = (body) => [...head, '  def awaitKillGateDecision(decision: Int, deadline: Option[Long], remind: Int): Int =', ...body].join('\n');
+
+  // 合法：Some 分支真超时 + 显式 None 分支
+  assert.deepEqual(
+    auditWaitTimeout(
+      shape([
+        '    deadline match',
+        '      case None => decision',
+        '      case Some(ms) => decision.timeoutTo(ms, remind)',
+      ])
+    ),
+    []
+  );
+
+  // 非法①：有 Option[Long] 形态，但 Some 分支没有超时（unbounded 溜进来了）
+  assert.ok(
+    auditWaitTimeout(shape(['    deadline match', '      case None => decision', '      case Some(ms) => decision'])).some(p =>
+      p.includes('without a timeout')
+    )
+  );
+
+  // 非法②：有 Option[Long] 形态，但没有写出 None 分支（无界不是显式决定）
+  assert.ok(
+    auditWaitTimeout(shape(['    deadline match', '      case Some(ms) => decision.timeoutTo(ms, remind)'])).some(p =>
+      p.includes('case None')
+    )
+  );
+});

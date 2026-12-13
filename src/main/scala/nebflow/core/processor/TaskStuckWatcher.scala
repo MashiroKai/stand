@@ -571,6 +571,28 @@ object TaskStuckWatcher:
    * 纪律：**单拍豁免**（每拍重算，不进任何跨拍状态）；豁免不写 stopCounts（该会话本拍
    * 根本不算卡死，计数随之复位）。开关 `nebflow.stuck.childActiveExempt`（缺省开）。
    */
+  /**
+   * 等卡暂停台账 → 注册表投影（作者裁定 O-12，design §8.2.2）：暂停中的会话行标
+   * `WaitingForUser` + `waitKind = kill-gate-paused`（看门狗扫描过滤 / 面板文案的取数面）；
+   * 台账里已经没有的会话把 `waitKind` 清回 `None`（状态由 actor 的下一拍 LLM 派发自行恢复）。
+   *
+   * **不冻结**：只改注册表投影，不动 actor 状态、不发帧、不设 `resumeAt`、无 TTL。
+   */
+  private[processor] val KillGatePausedWaitKind = "kill-gate-paused"
+
+  private[processor] def projectKillGatePauses(resources: AgentRuntimePort, now: Long): IO[Unit] =
+    val paused = KillGatePauses.pausedSessionIds.toSet
+    resources.agentRegistry.update { m =>
+      m.map { (sid, rec) =>
+        val wanted = paused.contains(sid)
+        val marked = rec.waitKind.contains(KillGatePausedWaitKind)
+        if wanted && !marked then
+          sid -> rec.copy(status = AgentStatus.WaitingForUser, waitKind = Some(KillGatePausedWaitKind))
+        else if !wanted && marked then sid -> rec.copy(waitKind = None)
+        else sid -> rec
+      }
+    }
+
   def hasActiveChild(registry: Map[String, AgentRecord], rec: AgentRecord): Boolean =
     registry.values.exists(child =>
       child.parentSessionId == rec.sessionId &&
@@ -801,6 +823,9 @@ object TaskStuckWatcher:
     // 恢复动作」时序更直观）。
     verifyL3Outcomes(resources, pendingL3, now, l3VerifyDelayMs) *>
       (for
+        // 等卡暂停台账 → 注册表投影（O-12）：被暂停的会话标成 `WaitingForUser` +
+        // `waitKind=kill-gate-paused`（不是冻结、无 TTL）；卡被解除后清标记。
+        _ <- projectKillGatePauses(resources, now)
         registry <- resources.agentRegistry.get
         askHostRequests <- nebflow.core.tools.AskHostLedger.recover
         aliveBgWaitSessions <- activeAliveBgWaitSessions(registry.values.toList)
@@ -815,9 +840,14 @@ object TaskStuckWatcher:
           // 合并队列被尸体持窗整队陪站。判据 = 活性/事件（actor 注册表在否），零时间
           // 判据——活停靠零动作，死停靠由下方 IO 链首环 careWaitingDock 处置（释放
           // 合并队列窗 + 台账翻 failed + 事件升级）。
+          // **等卡暂停豁免**（O-12「暂停不判死三口径」②③）：被暂停的会话与「有暂停子会话的
+          // 父会话」都不进本拍卡死候选——暂停是合法零进展（推进者 = 卡上的人）。
+          val pausedIds = KillGatePauses.pausedSessionIds.toSet
           val candidates = registry.values.toList
             .filter(rec => scannedKinds.contains(rec.kind))
             .filter(rec => rec.status == AgentStatus.Processing)
+            .filterNot(rec => pausedIds.contains(rec.sessionId))
+            .filterNot(rec => pausedIds.exists(pid => registry.get(pid).exists(_.parentSessionId == rec.sessionId)))
             // R2 (wait-timeout-fix, 2026-09-03 作者裁定): WaitingForUser is a
             // first-class human-in-the-loop wait (AskUser pending / permission
             // card) — a person, not the process, is the progress driver. Never a
@@ -1311,42 +1341,65 @@ object TaskStuckWatcher:
   private[processor] def suspectGate(
     rec: AgentRecord,
     assessment: StuckAssessment,
-    cls: StuckClassification
+    cls: StuckClassification,
+    resources: Option[AgentRuntimePort] = None
   ): cats.effect.IO[Boolean] =
     import io.circe.Json
-    val evidence = io.circe.JsonObject.fromIterable(
-      List(
-        "toolName" -> Json.fromString(rec.currentToolName.getOrElse("")),
-        // `AgentRecord` 无 currentToolStartedAt：同段判据退化到「工具名 + 轮次起始」。
-        "toolStartedAt" -> Json.fromString(rec.turnStartedAt.toString),
-        "turnStartedAt" -> Json.fromString(rec.turnStartedAt.toString),
-        "idleSecs" -> Json.fromString(assessment.secs.toString),
-        "branch" -> Json.fromString(assessment.branch),
-        "reason" -> Json.fromString(assessment.reason.take(200)),
-        "status" -> Json.fromString(rec.status.toString),
-        "class" -> Json.fromString(cls.cls)
+    val childrenIo: cats.effect.IO[List[String]] = resources match
+      case Some(r) =>
+        r.agentRegistry.get.map(
+          _.values.toList
+            .filter(child =>
+              child.sessionId != rec.sessionId &&
+                child.parentSessionId == rec.sessionId &&
+                (child.status == AgentStatus.Processing || child.status == AgentStatus.WaitingForUser)
+            )
+            .map(_.sessionId)
+            .sorted
+        )
+      case None => cats.effect.IO.pure(Nil)
+    childrenIo.flatMap { children =>
+      val evidence = io.circe.JsonObject.fromIterable(
+        List(
+          "toolName" -> Json.fromString(rec.currentToolName.getOrElse("")),
+          "children" -> Json.fromString(children.mkString(",")),
+          // `AgentRecord` 无 currentToolStartedAt：同段判据退化到「工具名 + 轮次起始」。
+          "toolStartedAt" -> Json.fromString(rec.turnStartedAt.toString),
+          "turnStartedAt" -> Json.fromString(rec.turnStartedAt.toString),
+          "idleSecs" -> Json.fromString(assessment.secs.toString),
+          "branch" -> Json.fromString(assessment.branch),
+          "reason" -> Json.fromString(assessment.reason.take(200)),
+          "status" -> Json.fromString(rec.status.toString),
+          "class" -> Json.fromString(cls.cls)
+        )
       )
-    )
-    val ladder = List(
-      nebflow.shared.killgate.KillPermit.Action.CancelInflight,
-      nebflow.shared.killgate.KillPermit.Action.TransportAbort,
-      nebflow.shared.killgate.KillPermit.Action.StopChild
-    )
-    val suspect = KillGate.Suspect(
-      suspectId = rec.sessionId,
-      sessionId = rec.sessionId,
-      kind = rec.kind.toString,
-      suspicion = KillGate.Suspicion.Stuck,
-      requestedLadder = ladder,
-      evidence = evidence
-    )
-    KillGate.request(suspect, ladder, Some(approvalPort(rec))).map {
-      case KillGate.Outcome.Allowed => true
-      case KillGate.Outcome.Escalated(_) => true
-      case KillGate.Outcome.Deduplicated(_, _) => true
-      case KillGate.Outcome.Triggered => false
-      case KillGate.Outcome.Authorized(_, _) => false
-      case KillGate.Outcome.Acted(_, _) => false
+      val ladder = List(
+        nebflow.shared.killgate.KillPermit.Action.CancelInflight,
+        nebflow.shared.killgate.KillPermit.Action.TransportAbort,
+        nebflow.shared.killgate.KillPermit.Action.StopChild
+      )
+      val suspect = KillGate.Suspect(
+        suspectId = rec.sessionId,
+        sessionId = rec.sessionId,
+        kind = rec.kind.toString,
+        suspicion = KillGate.Suspicion.Stuck,
+        requestedLadder = ladder,
+        evidence = evidence
+      )
+      KillGate.request(suspect, ladder, Some(approvalPort(rec))).flatMap { outcome =>
+        val skip = outcome match
+          case KillGate.Outcome.Allowed => true
+          case KillGate.Outcome.Escalated(_) => true
+          case KillGate.Outcome.Deduplicated(_, _) => true
+          case KillGate.Outcome.Triggered => false
+          case KillGate.Outcome.Authorized(_, _) => false
+          case KillGate.Outcome.Acted(_, _) => false
+        // AS-SCN-001「检测器只产嫌疑、且嫌疑可审计」：**门禁拦下本拍**（pass / 转人工 / 去重）
+        // 时，既有判据序留痕（`stuck-detected`）不会再走到 `recoverUngated`，因此在这里补一行——
+        // 否则「判官说 pass」的那一拍在事件面完全消失（审计缺口）。Triggered/Acted 仍由
+        // `recover*` 的黑匣子路径写同一行，避免重复计数（既有断言逐字不变）。
+        (if skip then recordClassification(rec, assessment, cls) else IO.unit).as(skip)
+      }
     }
 
   /**
@@ -1410,7 +1463,7 @@ object TaskStuckWatcher:
           // ⇒ **本拍零动作**（判官腿接管）；判官说 act 或判官腿未装配 ⇒ 走既有全部分支
           // （P1 行为逐字：`Triggered` 是 fail-safe 的零动作态，看门狗仍按原阶梯动手，
           // 但那时的票是检测器过渡票——P3/P4 继续归零）。
-          suspectGate(rec, assessment, cls).flatMap { skipThisRound =>
+          suspectGate(rec, assessment, cls, Some(resources)).flatMap { skipThisRound =>
             if skipThisRound then
               logger.info(
                 s"TaskStuckWatcher: ${rec.sessionId} suspect judged by the kill gate — zero action this round " +

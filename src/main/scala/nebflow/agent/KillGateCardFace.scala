@@ -31,10 +31,10 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
   private val logger = NebflowLogger.forName("nebflow.killgate.card")
 
   def escalate(
-      suspect: KillGate.Suspect,
-      ladder: List[KillPermit.Action],
-      reason: String,
-      onApprove: (String, String) => IO[Unit]
+    suspect: KillGate.Suspect,
+    ladder: List[KillPermit.Action],
+    reason: String,
+    onApprove: (String, String) => IO[Unit]
   ): IO[String] =
     hub() match
       case None =>
@@ -58,12 +58,34 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
               )
             )
           )
-          // 人在卡上点了「动手 / 继续」之后：动手 = 签 human 票执行阶梯第一级；继续 = 零动作。
-          _ <- deferred.get
+          // 等卡 = **独立等待类型**（design §8.2.1 / 审稿 A）：缺省无界（永不超时、永不自动放行），
+          // 只有显式开关 `supervision.killGate.waitTimeoutMs > 0` 才设截止，且到期只提醒一次、
+          // 继续等。**绝不套**权限等待的 600s deny 定时器。
+          _ <- AgentCore
+            .awaitKillGateDecision(
+              deferred,
+              AgentCore.killGateWaitDeadline,
+              remind = logger.info(
+                s"kill-gate-wait-tick cardId=$requestId suspect=${suspect.suspectId} " +
+                  s"waited=${AgentCore.killGateWaitTimeoutMs}ms — still waiting (reminder only, never auto-release)"
+              )
+            )
             .flatMap {
-              case true => onApprove(requestId, s"user:kill-gate-card")
-              case false =>
-                logger.info(s"kill-gate card $requestId answered 'keep waiting' — zero action")
+              case AgentCore.KillGateWaitOutcome.Decided(true) =>
+                onApprove(requestId, s"user:kill-gate-card")
+              case AgentCore.KillGateWaitOutcome.Decided(false) =>
+                logger.info(s"kill-gate card $requestId answered 'keep waiting' — zero action (pause stays)")
+              case AgentCore.KillGateWaitOutcome.StillWaiting(ms) =>
+                // 提醒已落；继续无界等待（同一次 flatMap 链上再等一轮决策）。
+                logger.info(s"kill-gate-wait-tick cardId=$requestId continued after ${ms}ms") *>
+                  AgentCore
+                    .awaitKillGateDecision(deferred, None, IO.unit)
+                    .flatMap {
+                      case AgentCore.KillGateWaitOutcome.Decided(true) =>
+                        onApprove(requestId, s"user:kill-gate-card")
+                      case _ =>
+                        logger.info(s"kill-gate card $requestId answered 'keep waiting' — zero action (pause stays)")
+                    }
             }
             .handleErrorWith(e =>
               logger.error(s"kill-gate card $requestId approval handler failed: ${e.getClass.getSimpleName}")
@@ -80,10 +102,10 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
    * ⑨ 按钮语义。payload 同时带 `killGate: true` 供前端区分。
    */
   private def payloadOf(
-      suspect: KillGate.Suspect,
-      ladder: List[KillPermit.Action],
-      reason: String,
-      requestId: String
+    suspect: KillGate.Suspect,
+    ladder: List[KillPermit.Action],
+    reason: String,
+    requestId: String
   ): Json =
     val evidence = suspect.evidence.toList.map((k, v) => s"$k=${v.noSpaces.take(120)}").mkString("; ")
     Json.obj(

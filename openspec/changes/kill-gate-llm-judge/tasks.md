@@ -1,6 +1,6 @@
 # Tasks
 
-> 本变更是方案变更：`src/` 未改一行。下面每项都是「实施期要做的事」。勾选口径见下（P0/P1 已随第一批交付补齐勾选；P2 已落部分勾选，未落项如实留空）。
+> 本变更方案阶段 `src/` 零改动；**P0/P1/P2 已进入实施**（分支 `task-4670-b380bace`），下列勾选逐项对应真实代码与测试。勾选口径见下（P0/P1 已随第一批交付勾选；P2 除 Flow 轨 L2/L3 外已于第二批补齐勾选，未落项如实留空）。
 > 勾选口径：代码 + 正控/负控测试 + 开关默认值三件齐了才允许勾。
 > **作者批一 5 项 + 批二 10 项裁定（2026-12-12）已全部落本表**，逐项附作者原话见
 > `proposal.md`「已裁记录」。要点：O-9 不先发（P0 不单独发版）、O-3 永不自动放行只提醒、
@@ -42,13 +42,35 @@
 - [x] **R2（作者裁定，2026-12-12）新增 `Source.Agent`**：`agent_control` 工具发起的取消/重启（`AgentControlTool` 6 处，含 `:1597` restart-orphan）记 `agent` 并带发起会话 id，不再记 `human`；`design §13` 与 `spec KG-REQ-010` 的 `source` 词表同步加 `agent`。
 - [x] 类③ 环境失效：`failEnvLostNode` 改为持票；**cwd 消失 = 硬事实，不问判官、直接出卡**（作者裁定 O-5）。
 - [x] 转人工卡接线（复用 `InteractionHub`，`waitKind=kill-gate`），卡面九块内容齐全；破坏类按钮集含「终止本轮（续跑保留已完成工作）」、「继续」、「更换判官 provider 并重问」。诚实文案：等卡期间不自动放行、不自动换 provider。
-- [ ] **在飞子代理先暂停**（作者裁定 O-12，design §8.2.2）：`KillGateWait` 生效时子代理在**工具批次边界**停下（不打断在飞工具），置 `WaitingForUser` + `waitKind="kill-gate-paused"`；**不进 `enterFrozen`、不吃 TTL、不判死**。人点「继续」→ 清暂停标记、按原工具结果续；不点则一直停（不自动恢复）。负控：暂停跨 3×120s 活性窗仍不判死（`SubagentPrimitives` 活性判据加暂停豁免）。
-- [ ] **暂停不判死三口径**（design §8.2.2）：看门狗、120s 活性判据、`Delegate` 父链三条都不得因「子代理暂停」判其死亡；三条各一条负控；进程重启后恢复仍处 paused 态（不自动续跑）。
-- [ ] **等卡独立等待类型**（审稿 A）：新增 `KillGateWait` / `awaitKillGateDecision(deadline: Option[Long])`，缺省 `None` = 永不超时；开关 `supervision.killGate.waitTimeoutMs` 缺省 `0`；`>0` 只加提醒、**不放行**。
-- [ ] **`scripts/check-permission-gate.mjs` 同步**：新等待原语要么改名避开 `def await*Decision` 谓词并单独登记，要么在 `auditWaitTimeout` 里加「`deadline: Option[Long]` 显式 `None` 分支」的合法形态；两个方向都必须同时改其实例测试 `scripts/tests/check-permission-gate.test.mjs`，否则 CI 红。
-- [ ] 等卡负控：跨 3×10 min 仍不动、不 deny、只提醒（证明**没有**误套权限等待定时器）；`waitTimeoutMs>0` 时只多一条提醒。
-- [ ] 等卡态：不计预算、不进阶梯、看门狗豁免、用户消息可作答（三条接线测试 + 负控）。
-- [ ] 父链豁免：子会话等卡期间父会话不产嫌疑（负控：子会话未等卡时父会话照常进入嫌疑）。
+- [x] **在飞子代理先暂停**（作者裁定 O-12，design §8.2.2）：`KillGateWait` 生效时子代理在**工具批次边界**停下（不打断在飞工具），置 `WaitingForUser` + `waitKind="kill-gate-paused"`；**不进 `enterFrozen`、不吃 TTL、不判死**。人点「继续」→ 清暂停标记、按原工具结果续；不点则一直停（不自动恢复）。负控：暂停跨 3×120s 活性窗仍不判死（`SubagentPrimitives` 活性判据加暂停豁免）。
+- [x] **暂停不判死三口径**（design §8.2.2）：看门狗、120s 活性判据、`Delegate` 父链三条都不得因「子代理暂停」判其死亡；三条各一条负控；进程重启后恢复仍处 paused 态（不自动续跑）。
+- [x] **等卡独立等待类型**（审稿 A）：新增 `KillGateWait` / `awaitKillGateDecision(deadline: Option[Long])`，缺省 `None` = 永不超时；开关 `supervision.killGate.waitTimeoutMs` 缺省 `0`；`>0` 只加提醒、**不放行**。
+- [x] **`scripts/check-permission-gate.mjs` 同步**：新等待原语要么改名避开 `def await*Decision` 谓词并单独登记，要么在 `auditWaitTimeout` 里加「`deadline: Option[Long]` 显式 `None` 分支」的合法形态；两个方向都必须同时改其实例测试 `scripts/tests/check-permission-gate.test.mjs`，否则 CI 红。
+- [x] 等卡负控：跨 3×10 min 仍不动、不 deny、只提醒（证明**没有**误套权限等待定时器）；`waitTimeoutMs>0` 时只多一条提醒。
+- [x] 等卡态：不计预算、不进阶梯、看门狗豁免、用户消息可作答（三条接线测试 + 负控）。
+- [x] 父链豁免：子会话等卡期间父会话不产嫌疑（负控：子会话未等卡时父会话照常进入嫌疑）。
+
+### P2 落地记录（第二批补齐 · 2026-12-13，作者裁定 1/3 + 2/3 + 3/3）
+
+- **裁定 2（多腿共用原语）**：保留共用原语（`reclaimSession` / `enterFrozen`），按票自身动作校验
+  （单次 / 绑对象 / 60s 时效不变），不按腿拆两份收殓逻辑。
+- **裁定 1（两处归入 `lifecycle` 并扩封闭枚举）**：`AgentProcessing` 的「schedule window closed」→
+  `Cause.ScheduleWindowClosed`；`SubagentPrimitives` 的「subagent reaped at terminal」→
+  `Cause.ChildTerminalReap`。旧 `detectorKill` 已清除，`openspec/kill-gate-primitives.json` 的
+  `lifecycleCauses` / `lifecycleAllowedFiles` 同步，`detectorSignSites` 移除这两处 ⇒ 签票倒计时
+  **30 → 28**（`node scripts/check-kill-gate.mjs` 实测 `remaining=28`）。
+- **O-12 暂停台账**：`KillGatePauses`（暂停 / 解除 / 跨卡计数 / `<dataRoot>/kill-gate-pauses.json`
+  落盘 + boot 重建）；停点 = `AgentSessionExecution` 的 turn 派发首环；注册表投影
+  `WaitingForUser` + `waitKind = kill-gate-paused`（看门狗扫描过滤）。
+- **`KillGateWait`**：`AgentCore.awaitKillGateDecision(decision, deadline: Option[Long], remind)`，
+  缺省 `None` = 无界；`nebflow.killgate.wait.timeoutMs` / `NEBFLOW_KILLGATE_WAIT_TIMEOUT_MS`
+  缺省 `0`，`>0` 只加 `kill-gate-wait-tick` 提醒、**不放行**。
+- **四态贯穿（AS-SCN-001~004）**：`KillGateFourStatesWiringSpec` 5 例。
+- 实测读数：`KillGatePausesSpec` 5/5、`KillGateWaitSpec` 3/3、`SubagentPauseExemptionSpec` 2/2、
+  `KillGatePauseWiringSpec` 4/4、`TaskStuckWatcherKillGatePauseSpec` 2/2、
+  `KillGateFourStatesWiringSpec` 5/5、`KillGateSpec` 11/11、`KillGateExecutionSpec` 9/9、
+  `KillGateJudgeSpec` 14/14；`check-kill-gate.mjs` 19 项 exit 0 + 负控 12/12；
+  `check-permission-gate.mjs` exit 0 + 实例测试 6/6。
 
 ## P3 — 全深度判定链 + 失败语义统一
 
@@ -98,4 +120,4 @@
 - [ ] `node scripts/check-permission-gate.mjs` + `node --test scripts/tests/check-permission-gate.test.mjs`（等卡等待类型的合法形态）
 - [ ] `sbt compile`（编译器级强制的正控：删一处 `Permit` 实参必红）
 - [ ] `sbt "testOnly <触及的规格>" scalafmtCheckAll`（实施期按批分别跑）
-- [ ] `git status` 证明 `src/` 零改动（本方案期）
+- [x] `git status` 证明 `src/` 改动全部属于本批实施项（方案期零改动已在 P0 之前成立）

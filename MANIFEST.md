@@ -5,7 +5,35 @@
 - Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
 - Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
 
-## Modified / Added Files（本批，`P2-c`）
+## 本批（P2 第二批补齐：作者裁定 1/3 + 2/3 + 3/3，2026-12-13）
+
+### O-12 等卡暂停（`KillGatePauses` 台账）
+- 新 `src/main/scala/nebflow/core/processor/KillGatePauses.scala`：暂停/解除/按卡计数/`awaitResumed` 停点/`drop`/`<dataRoot>/kill-gate-pauses.json` 落盘 + `restoreFromDisk` 重建（测试注入 `-Dnebflow.killgate.pauseStore`）。
+- `KillGate.scala`：`escalate` 先 pause 再挂卡（`IO.defer` 保证顺序）、`onApprove` 执行动作后 `resume`、「无卡可看」兜底 resume。
+- `AgentSessionExecution.scala`：turn 派发首环 `KillGatePauses.awaitResumed(sid)`。
+- `TaskStuckWatcher.scala`：`pauseTargets`/`projectKillGatePauses`（`WaitingForUser` + `waitKind = kill-gate-paused`）、扫描与父链过滤、门禁拦下本拍补 `recordClassification`。
+- `AgentIdle.scala`：Stop 时 `drop`；`GatewayMain.scala`：boot `restoreFromDisk`。
+- `SubagentPrimitives.scala`：`awaitResult` 暂停豁免（暂停不收窄 120s 活性窗）。
+
+### 等卡独立等待类型（审稿 A）
+- `AgentCore.scala`：`KillGateWaitOutcome`(`Decided`/`StillWaiting`)、`killGateWaitTimeoutMs`（`nebflow.killgate.wait.timeoutMs` / `NEBFLOW_KILLGATE_WAIT_TIMEOUT_MS`，缺省 0）、`awaitKillGateDecision(decision, deadline: Option[Long], remind)`（`None` = 无界；到期只提醒）。
+- `KillGateCardFace.scala`：改走该原语（`StillWaiting` ⇒ `kill-gate-wait-tick` 后继续等）。
+- `scripts/check-permission-gate.mjs`：`auditWaitTimeout` 增加「`deadline: Option[Long]` 形态必须显式写 `case None`」合法形态；`scripts/tests/check-permission-gate.test.mjs` 正/负控各一。
+
+### `lifecycle` 扩封闭枚举（作者裁定 1/3）
+- `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Cause` 加 `ScheduleWindowClosed`/`ChildTerminalReap`（共 5 员）。
+- `AgentProcessing.scala`（schedule window closed）与 `SubagentPrimitives.scala`（subagent reaped at terminal）：改 `lifecycle(...)`，旧 `detectorKill` 清除。
+- `openspec/kill-gate-primitives.json`：`lifecycleCauses` +2、`lifecycleAllowedFiles` + `SubagentPrimitives.scala`、`detectorSignSites` −2 ⇒ 签票倒计时 30 → **28**。
+- `scripts/check-kill-gate.mjs`：V6 cause 形态正则放宽为全限定 `Cause.<成员>`（`^(?:[A-Za-z_][\w.]*\.)?Cause\.[A-Za-z]+$`）。
+
+### 测试（新增 6 个 spec）
+- `KillGatePausesSpec`（5）、`KillGateWaitSpec`（3）、`SubagentPauseExemptionSpec`（2）、`KillGatePauseWiringSpec`（4）、`TaskStuckWatcherKillGatePauseSpec`（2）、`KillGateFourStatesWiringSpec`（5，AS-SCN-001~004 四态贯穿）；`KillGateJudgeSpec` +1（R1）、`KillGateSpec` 封闭枚举 5 员。
+
+### 文档
+- `tasks.md`：P2 留空 7 项勾选 + 「P2 落地记录」小节（裁定 1/2/3 + 实测读数）。
+- `design.md` §2.2.1（cause 五员 + 裁定 1/3 注记）、§8.2.2（落地锚点）、§13（`kill-gate-permit` cause 词表五员）；`spec.md`（`lifecycle.cause` 成员列举）。
+
+## Modified / Added Files（第一批，`P2-c`）
 
 ### 门禁（C1）
 - `scripts/check-kill-gate.mjs`：V8 检测器签票处数棘轮 / V9 human 棘轮 / V10 killgate 导入棘轮 + 裸 `judge(` 归口 / V11 `failNode` 无票封闭清单；`PERMIT_EXPR` 增 `humanCommand|agent|derived(`。

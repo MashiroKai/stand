@@ -271,6 +271,20 @@ object KillGate:
     nowMs: Long,
     port: Option[Port]
   ): IO[Outcome] =
+    // 等卡期间要暂停哪些会话：证据包 `children`（逗号分隔的子会话 id）——作者裁定 O-12
+    // 「在飞子代理先暂停，人点继续再恢复」。没有该字段 ⇒ 不暂停任何人（零行为变化）。
+    val pauseTargets: List[String] =
+      suspect
+        .evidence("children")
+        .flatMap(_.asString)
+        .toList
+        .flatMap(_.split(',').toList)
+        .map(_.trim)
+        .filter(_.nonEmpty)
+    // 暂停键 = **一嫌疑一卡**（`design §7.1`）：卡号要等卡面返回，而人的点击可能在返回前
+    // 就到达（同步卡面 / 极快的人），所以登记面用嫌疑键——这样 pause 与 resume 与
+    // 调用顺序无关（顺序反过来也不会留下永挂的暂停）。同一嫌疑的第二张卡本来就被去重。
+    val pauseKey = s"kill-gate:${suspect.suspectId}"
     // 人点了「动手」：签一张 human 票（cardId/clickedBy 取真实来源）并执行阶梯第一级。
     // 卡面把点击变成 (cardId, clickedBy) 两个参数；门禁**不替人决定**，没人点就不动。
     val onApprove: (String, String) => IO[Unit] = (cardId, clickedBy) =>
@@ -289,17 +303,53 @@ object KillGate:
               s"kill-gate-card suspect=${suspect.suspectId} cardId=$cardId clickedBy=$clickedBy " +
                 s"approved action=$action"
             ) *>
-            execute(permit, action, suspect.suspectId, port)
+            execute(permit, action, suspect.suspectId, port) *>
+            // 人点了「动手」= 决策已落地：解本卡暂停的会话（O-12「继续」的同一条出口）。
+            KillGatePauses
+              .resume(pauseKey)
+              .flatMap(freed =>
+                IO.whenA(freed.nonEmpty)(
+                  logger.info(s"kill-gate-resumed key=$pauseKey cardId=$cardId sessions=${freed.mkString(",")}")
+                )
+              )
     cardFace.get match
       case Some(face) =>
-        face
-          .escalate(suspect, ladder, reason, onApprove)
-          .handleErrorWith(e =>
-            logger
-              .error(s"kill-gate-card FAILED suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}")
-              .as("")
-          )
-          .map(cardId => Outcome.Escalated(cardId))
+        // 卡面在场 ⇒ **先**暂停（人等卡的这段时间不烧 token），再挂卡。
+        //
+        // `IO.defer` 是这里的**顺序保证**，不是风格：卡面的 `escalate` 可能同步调用
+        // `onApprove`（同步卡面 / 极快的人），若在构造这条链时就把 `escalate` 求值掉，
+        // 人的点击会跑到 `pause` 之前（先 resume 后 pause ⇒ 暂停永远解不开）。用 `IO.defer`
+        // 把「挂卡」推迟到 `pauseNow` **执行之后**，两种点击时序都收敛到「先暂停、后解除」。
+        val pauseNow =
+          if pauseTargets.isEmpty then IO.unit
+          else
+            IO {
+              (KillGatePauses.pause(pauseTargets, pauseKey), pauseTargets.mkString(","))
+            }.flatMap((added, targets) =>
+              IO.whenA(added.nonEmpty)(logger.info(s"kill-gate-paused key=$pauseKey sessions=$targets"))
+            )
+        pauseNow *>
+          IO.defer(face.escalate(suspect, ladder, reason, onApprove))
+            .handleErrorWith(e =>
+              logger
+                .error(s"kill-gate-card FAILED suspect=${suspect.suspectId}: ${e.getClass.getSimpleName}")
+                .as("")
+            )
+            .flatMap { cardId =>
+              // 卡**没真的挂出来**（`cardId` 空 = 没有卡可看 ⇒ 没人会点「继续」）⇒ 立即解除暂停：
+              // 宁可按旧行为继续跑，也不制造无人能解的等待。
+              if cardId.isEmpty then
+                KillGatePauses
+                  .resume(pauseKey)
+                  .flatMap(freed =>
+                    IO.whenA(freed.nonEmpty)(
+                      logger
+                        .info(s"kill-gate-resumed key=$pauseKey (no card was created) sessions=${freed.mkString(",")}")
+                    )
+                  )
+                  .as(Outcome.Escalated(""))
+              else IO.pure(Outcome.Escalated(cardId))
+            }
       case None =>
         logger
           .info(

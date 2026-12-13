@@ -276,7 +276,14 @@ case class AgentRecord(
    * 归属 Bot ID（如 `bot-default` / `bot-xxxxxxxx`）：创建子代理/Delegate/Flow 节点时
    * 显式继承自父级或根会话，避免子级误回退为默认主控 Bot（Spider）。
    */
-  ownerBotId: Option[String] = None
+  ownerBotId: Option[String] = None,
+  /**
+   * 等待类别标记（等卡暂停批，作者裁定 O-12，2026-12-13）：`WaitingForUser` 的具体成因。
+   * 当前唯一取值 `"kill-gate-paused"` = 该会话被一张 kill-gate 卡暂停（等人在卡上点「继续」；
+   * **不是冻结**、无 TTL、不自动续跑）。默认 `None` = 既有各等待点行为逐字不变。
+   * 消费面：看门狗暂停豁免/面板文案；写入 = 看门狗侧按 `KillGatePauses` 台账投影。
+   */
+  waitKind: Option[String] = None
 )
 
 object AgentRecord:

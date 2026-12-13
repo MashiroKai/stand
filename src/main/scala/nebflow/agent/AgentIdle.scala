@@ -541,6 +541,8 @@ private[agent] object AgentIdle:
             reason = "source-stopped"
           )
 
+          // 等卡暂停闸的收尾（O-12）：会话真要退场了，挂在暂停闸上的等待 fiber 没有意义。
+          _ <- state.sessionId.fold(IO.unit)(sid => nebflow.core.processor.KillGatePauses.drop(sid))
           _ <- killSessionShellProcesses(state, stopPermit)
           _ <- fireLifecycleStopHooks(resources, state)
         yield Behaviors.stopped

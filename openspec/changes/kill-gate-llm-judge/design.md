@@ -178,15 +178,24 @@
 
 **必须一并给的合法出口（否则编译器级会逼出假票）**：47 处里有相当一部分**不是检测器的杀**，而是生命周期收尾或人点动作——会话被删除、父会被删、dispatcher 收工、用户点「取消」、MCP/写卡拒绝。它们由 `KillGate` 提供两条显式入口：`Permit.human(clickId, action)`（人点）与 `Permit.lifecycle(action, cause)`（生命周期收尾，审计 `source=lifecycle`）。**`lifecycle` 只允许出现在非检测器调用点**（检测器 = 看门狗 / LoopGuard / 子代理原语 / 节点帽 / 预算器），这条由 L-3 静态门禁断言。
 
-**`lifecycle.cause` 是封闭枚举，不是自由文本（2026-12-12 作者裁定，写死）**：
+**`lifecycle.cause` 是封闭枚举，不是自由文本（2026-12-12 作者裁定，写死；2026-12-13 裁定 1/3 扩至五员）**：
 
 ```scala
-// nebflow.shared.killgate.KillPermit.Cause —— 封闭枚举，仅三个成员，别处不许新增、不许写字符串
+// nebflow.shared.killgate.KillPermit.Cause —— 封闭枚举，仅五个成员，别处不许新增、不许写字符串
 enum Cause:
   case SessionDeleted          // 会话被删除
   case ParentSessionDeleted    // 父会话被删除（级联拆除）
   case DispatcherTurnFinished  // 分发器收工（本 turn 正常结束后的收尾）
+  case ScheduleWindowClosed    // 调度窗关闭（AgentProcessing 的 turn 派发收尾，2026-12-13 作者裁定 1/3）
+  case ChildTerminalReap       // 子代理在终局被收殓（SubagentPrimitives 的 reap 收尾，2026-12-13 作者裁定 1/3）
 ```
+
+> **2026-12-13 作者裁定 1/3（扩枚举）**：`AgentProcessing` 的「schedule window closed」与
+> `SubagentPrimitives` 的「subagent reaped at terminal」两处此前记 `detectorKill` 是错记——
+> 它们**不是检测器的杀**，而是终局收尾（检测器已判完、会话已终局）。两处改记 `lifecycle` 并各扩一个
+> `cause` 成员，旧 `detectorKill` 调用清除；`openspec/kill-gate-primitives.json` 的
+> `lifecycleCauses` / `lifecycleAllowedFiles` 同步，`detectorSignSites` 移出这两个文件 ⇒
+> 签票倒计时 **30 → 28**。
 
 三条配套铁律：
 
@@ -593,6 +602,12 @@ flowchart LR
 | **卡面如实** | 显示「已暂停 N 分钟；停在：<工具名>（结果已成/仍在飞）」，让「继续」成为可判断的动作；同时写明暂停期间消耗不再增长 | §7.2 |
 | **进程在暂停期间重启** | 卡本身在 `InteractionHub` 台账（§9.2），子代理按 boot 复活腿（`SubAgentStartupRecovery`）同 id 续跑，重建后**仍处于暂停态**直到人点 | `SubAgentStartupRecovery.scala:111`–`:135` |
 
+**落地锚点（2026-12-13，P2 第二批）**：暂停台账 `KillGatePauses`（按卡计数 + `<dataRoot>/kill-gate-pauses.json`
+落盘，boot 由 `GatewayMain` 重建）；停点 = `AgentSessionExecution` 的 turn 派发首环 `awaitResumed`；
+暂停豁免 = `SubagentPrimitives.awaitResult`；注册表投影与扫描过滤 = `TaskStuckWatcher`
+（`WaitingForUser` + `waitKind = kill-gate-paused`，父链同拍不产嫌疑）；解除出口 = 卡面「继续」/「动手」
+经 `KillGate` 的 `onApprove` 与「无卡可看」兜底两条路径。
+
 ## 9. 人一直不来怎么办（问题 6）
 
 > **本节的提醒阶梯只服务「需要人决策」的卡态**（`escalate_human` 出的卡）。**判官判 `pass` 不进本节**：
@@ -741,7 +756,7 @@ flowchart LR
 |---|---|---|
 | `kill-gate-suspect` | suspectId、sessionId、kind、depth、suspicion、指纹、证据包摘要 | 「触发」面统计 |
 | `kill-gate-verdict` | suspectId、verdict（pass/act/escalate）、action、reason、model、耗时、去重键、是否人显式绕过（`retryByHuman`/`retryAfterProviderChange`） | 判官效果与成本（费用只记 `judge-cost`，不设闸，O-8） |
-| `kill-gate-permit` | permitId、**source（`judge`/`human`/`agent`/`lifecycle`）**、cardId/verdictId、`human` 的 `clickedBy`、`agent` 的 `initiator`（发起会话 id，作者 2026-12-12 裁定 R2）、action、suspectId；`lifecycle` **必须带封闭枚举 `cause`**（`SessionDeleted`/`ParentSessionDeleted`/`DispatcherTurnFinished` —— 自由文本编译不过；「用户点取消」走 `human` 并带 `clickId`，不记 `lifecycle`，§2.2.1） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
+| `kill-gate-permit` | permitId、**source（`judge`/`human`/`agent`/`lifecycle`）**、cardId/verdictId、`human` 的 `clickedBy`、`agent` 的 `initiator`（发起会话 id，作者 2026-12-12 裁定 R2）、action、suspectId；`lifecycle` **必须带封闭枚举 `cause`**（`SessionDeleted`/`ParentSessionDeleted`/`DispatcherTurnFinished`/`ScheduleWindowClosed`/`ChildTerminalReap` —— 自由文本编译不过；「用户点取消」走 `human` 并带 `clickId`，不记 `lifecycle`，§2.2.1） | **取证核心**：谁授权的（`lifecycle` 只允许出现在非检测器调用点，§2.2.1） |
 | `kill-gate-exec` | permitId、action、结果（成功/失败原因）、被掐轮落的 `interruptedTurn` 引用、**续跑台账路径（`revival-checkpoint.json`）与 `resumeHandoff` 是否交付** | 动作面 + O-14 的可取证面 |
 | `kill-gate-wait-tick` | cardId、suspectId、已等时长、本拍为何没有动作（`no-deadline`/`remind-ladder`）、是否被误套权限等待定时器（`permission-timer-applied=false` 断言位） | 审稿 A 的取证面：证明等卡**没有**走 10 分钟 deny 腿 |
 | `kill-gate-card` | cardId、suspectId、出卡/提醒/点击（含点了哪个按钮、谁点的、等了多久、按钮后果是否被展开过） | 人的沉淀 ⇒ 将来校准判官（也是 D12「人点了什么」） |

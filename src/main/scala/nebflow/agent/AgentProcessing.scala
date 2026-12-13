@@ -2521,10 +2521,13 @@ private[agent] object AgentProcessing:
             state,
             replyTo,
             window.nextChangeAt,
-            permit = nebflow.shared.killgate.KillPermit.detectorKill(
-              state.sessionId.getOrElse(""),
+            // 作者 2026-12-13 裁定 1/3：排程关窗 = 系统按排程表确定性收工（无授权人、无嫌疑
+            // 判断）⇒ `lifecycle` + `cause=ScheduleWindowClosed`，不再记检测器自签。
+            permit = nebflow.shared.killgate.KillPermit.lifecycle(
               nebflow.shared.killgate.KillPermit.Action.FreezeSession,
-              "schedule window closed"
+              nebflow.shared.killgate.KillPermit.Cause.ScheduleWindowClosed,
+              state.sessionId.getOrElse(""),
+              System.currentTimeMillis()
             )
           )
         else

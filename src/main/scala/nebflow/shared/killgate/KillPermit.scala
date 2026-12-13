@@ -46,7 +46,8 @@ object KillPermit:
     case CancelSession // 取消整个会话
 
   /**
-   * `lifecycle` 收尾腿的 cause：**封闭枚举，只此三个**。别处不许新增、不许写字符串
+   * `lifecycle` 收尾腿的 cause：**封闭枚举**（作者 2026-12-13 裁定扩两员：排程关窗与
+   * 子代理终态收割——两处「系统自己按确定性规则收尾、无授权人、无嫌疑判断」）。别处不许新增、不许写字符串
    * （静态门禁 ②：本枚举成员集合必须与 `kill-gate-primitives.json` 的 `lifecycleCauses`
    * 逐字相等；门禁 ①：`lifecycle(...)` 的 cause 实参必须是 `Cause.<成员>` 形态）。
    */
@@ -54,6 +55,8 @@ object KillPermit:
     case SessionDeleted // 会话被删除
     case ParentSessionDeleted // 父会话被删除（级联拆除）
     case DispatcherTurnFinished // 分发器收工（本 turn 正常结束后的收尾）
+    case ScheduleWindowClosed // 排程窗口关闭（schedule window closed：系统按排程表收工）
+    case ChildTerminalReap // 子代理终态收割（subagent reaped at terminal：父终局后的确定性随动）
 
   /**
    * 授权来源（审计面，落 `kill-gate-permit` 行）。
