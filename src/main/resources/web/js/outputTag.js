@@ -58,20 +58,33 @@ export function hasOutputBlock(text) {
  * 完全同口径**——带块只显块内正文、零块折进角标、空块对整行收起。此前 ① 的
  * 「temp 恒非纪律面（防误吞临时会话的自由回复）」例外随裁定撤销。
  *
- * 契约（三批定稿）：**会话身份 > 帧戳**
- *   ① 会话本身属于根 Agent（`rootAgentSession`）⇒ 本会话的助手回复就是根回复 ⇒
- *      纪律面。**优先于戳**：戳缺席、戳错否（bot 绑定会话的历史形态；temp 会话的
- *      服务端戳恒 false——`AgentActor.stampSourceIdentity` 仍排除 temp）都必须被
- *      会话身份纠正，否则二批要修的症状原样复发；
- *   ② 非根会话 ⇒ 只有服务端**明示** true 才走纪律面（兜底安全边界：delegate /
- *      非根 bot / 非根 temp / 普通会话的裸文本逐字不变，绝不因兜底被吞——非根
- *      temp 的帧戳恒 false ⇒ 自然落在自由面）。
+ * 契约（三批定稿；2026-12-14 真机形态批修订，验收退回单 #4754）：**会话身份 > 帧戳**
+ *   ① 会话身份判真 ⇒ 纪律面。**优先于戳**，两条身份路：
+ *      · 根 Agent 会话（`rootAgentSession`：清单行 `agentName === 'Nebula'`，见
+ *        rootName.isRootAgentSession）——本会话的助手回复就是根回复。戳缺席、戳
+ *        错否（bot 绑定会话的历史形态）都必须被会话身份纠正，否则二批要修的
+ *        症状原样复发；
+ *      · temp 壳会话（`tempSession`：清单行 `sessionKind === 'temp'`，见
+ *        rootName.isTempSessionRow；2026-12-14 真机形态批补）——作者裁定 temp
+ *        与根会话**完全同口径**，但真机 temp 清单行无 `agentName`（实读
+ *        `sessions/_index.json`：127 条 temp 行 0 条带），落盘行戳恒 false
+ *        （`AgentActor.stampSourceIdentity` 仍排除 temp），三批的两条路在真机
+ *        形态全不成立 ⇒ 纪律面整条失效（夹具默认 `agentName='Nebula'` 把 temp
+ *        建模成根会话，测不出来）。清单行的 sessionKind 是会话创建 API 明示写入
+ *        的身份事实（`POST /api/sessions` 带 `sessionKind:'temp'`，`SessionMeta`
+ *        持久化、清单帧原样下发），与 DOM 壳（`sessionKindOf`，三批撤的那条）
+ *        不同源：撤的是「壳判据」，不是这份清单事实。
+ *   ② 非根非 temp 会话 ⇒ 只有服务端**明示** true 才走纪律面（兜底安全边界不变：
+ *      delegate / 非根 bot / 普通会话的裸文本逐字不变，绝不因兜底被吞——
+ *      `stampSourceIdentity` 只给根 Agent 自己的帧写 true，这些会话的戳恒 false，
+ *      自然落在自由面；本批未动后端戳）。
  *
- * `sessionKind`（会话壳类型 `bot` / `temp` / 缺席）自三批起**不参与判定**：壳只是
- * 壳，bot 绑定的根会话与 temp 会话同口径，非根壳由 ② 兜底。纯函数、绝不抛。
+ * `sessionKind`（2026-12-14 真机形态批修订）：**清单行**的 `sessionKind === 'temp'`
+ * 经 `tempSession` 入参重新参与判定（上面 ① 的第二路）；DOM 壳与 `sessionKindOf`
+ * 依旧不参与。纯函数、绝不抛。
  */
-export function isReportDisciplineFace({ stamp, rootAgentSession }) {
-  if (rootAgentSession === true) return true;
+export function isReportDisciplineFace({ stamp, rootAgentSession, tempSession }) {
+  if (rootAgentSession === true || tempSession === true) return true;
   return stamp === true;
 }
 

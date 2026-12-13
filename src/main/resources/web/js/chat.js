@@ -79,7 +79,7 @@ import { startWorklineItem, doneWorklineItem, failWorklineItem, thinkingWorkline
 // Root agent DISPLAY name (single read point — rootName.js). Leaf module
 // (state.js only) ⇒ no cycle. Used only on display faces; mechanism keys stay
 // the literal "Nebula".
-import { isRootNamed, isRootAgentSession, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootNamed, isRootAgentSession, isTempSessionRow, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // askuser-dragdrop 实施批（2026-10-19，批 #551）：卡片作用域答复附件面（拖入即传
 // / 粘贴 / 点选；入口判据 = `answerAttachmentsAllowed`——只给开放题，secret/dirPicker/
 // 选择题卡一律静默无入口，作者修正①②）+ 历史卡「已回答 · 附 N 个文件」徽标。
@@ -964,6 +964,7 @@ export function appendAiText(text, mark) {
         const streamFace = isReportDisciplineFace({
           stamp: target.bubble._nfIsRoot,
           rootAgentSession: isRootAgentSession(view.sessionId || state.activeSessionId),
+          tempSession: isTempSessionRow(view.sessionId || state.activeSessionId),
         });
         const streamInner = streamFace ? extractOutputInner(rawStream) : null;
         const visible = !streamFace ? rawStream
@@ -1018,6 +1019,7 @@ export function finishAi(durationMs, model) {
     const rootFace = isReportDisciplineFace({
       stamp: bubble._nfIsRoot,
       rootAgentSession: isRootAgentSession(activeView.sessionId || state.activeSessionId),
+      tempSession: isTempSessionRow(activeView.sessionId || state.activeSessionId),
     });
     if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {
       // 零块 root（无平衡块）：过程叙述 ⇒ 盖零块戳并**折进角标**（markZeroBlockFace 置

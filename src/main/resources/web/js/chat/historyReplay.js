@@ -26,7 +26,7 @@ import { t } from '../i18n.js';
 import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner, seedMainUnreadOnOpen } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import { applyReplayFace, isReportDisciplineFace } from '../outputTag.js';
-import { isRootAgentSession } from '../rootName.js';
+import { isRootAgentSession, isTempSessionRow } from '../rootName.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
 import {
   renderToolPending, renderAskUser, renderPermissionPrompt,
@@ -260,11 +260,13 @@ export function replayHistoryPageInitialLoad(msg, view) {
         // temp/bot 壳的在飞重放因此永远走旧全文腿，与主腿分叉；作者裁定 temp 与根
         // 会话显示面完全同口径后必须同面。缓冲身份仍取服务端戳（sessionTextIdentity
         // 与 sessionTexts 同写；仅剩 pendingRestore 时取其落盘的 isRoot）。根 Agent
-        // 会话 ⇒ 报告面（与主腿同款，戳错否被会话身份纠正）；非根 ⇒ 下方原全文渲染
-        // 逐字不变。
+        // 会话或 temp 壳会话（真机形态批 2026-12-14：清单行 sessionKind=temp，真机
+        // temp 行无 agentName、戳恒 false ⇒ 身份必须来自清单）⇒ 报告面（与主腿同款，
+        // 戳错否被会话身份纠正）；非根非 temp ⇒ 下方原全文渲染逐字不变。
         const txtRoot = isReportDisciplineFace({
           stamp: state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pd?.isRoot === true,
           rootAgentSession: isRootAgentSession(sid),
+          tempSession: isTempSessionRow(sid),
         });
         if (isStillBusy && activeView.id === 'primary') {
           // Restore the buffer, not its visible face: finishAi owns the boundary paint.

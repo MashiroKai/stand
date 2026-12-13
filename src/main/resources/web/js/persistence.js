@@ -64,7 +64,7 @@ import { renderGateBegin, renderGateEnd } from './chat/renderGate.js'; // perf �
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 // quote-message 一期：被引用者名（助手/工具/提问行）= agent 显示名 —— ownAgentName
 // （会话行）缺席时回落 rootDisplayName（叶模块，只读 state，无环）。
-import { isRootAgentSession, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootAgentSession, isTempSessionRow, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 // ---------- AI message badge (no duration) ----------
 // Builds the unified v1.2 footer pill (time + copy), matching finishAi() in
@@ -825,6 +825,7 @@ export function restoreFromStorage(opts = {}) {
           const rootFace = isReportDisciplineFace({
             stamp: m.isRoot,
             rootAgentSession: isRootAgentSession(state.activeSessionId),
+            tempSession: isTempSessionRow(state.activeSessionId),
           });
           if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
@@ -1406,6 +1407,7 @@ function buildHistoryRowInner(m, i, ctx) {
           const rootFace = isReportDisciplineFace({
             stamp: m.isRoot,
             rootAgentSession: isRootAgentSession(ownerSessionId),
+            tempSession: isTempSessionRow(ownerSessionId),
           });
           if (chatEl.id === 'chat' && !rootFace) {
             const filtered = document.createElement('div');
