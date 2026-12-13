@@ -90,13 +90,25 @@ async function bootApp(page, { viewport, unreadCount = 0, msgs = [], botUnread =
         else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
         else if (msg.type === 'getPendingAsks') {
           ws.send(JSON.stringify({ type: 'pendingAsksSnapshot', asks: [], covers: ['askUser', 'askPermission'] }));
-        } else if (msg.type === 'getHistory' || msg.type === 'subscribeSession') {
+        } else if ((msg.type === 'getHistory' || msg.type === 'subscribeSession') && typeof msg.beforeIndex !== 'number') {
+          // 现行历史帧协议（行类 `ai` / `status:'ok'` / `requestId` 回显 / `pageFingerprint`）：
+          // 旧夹具的 `assistant` + 缺 requestId 会被客户端当作未追踪帧丢弃（页面停在「加载中」）。
           const hist = [];
           for (let i = 1; i <= 14; i++) {
             hist.push({ type: 'user', text: `历史提问 ${i}`, timestamp: 1700000000000 + i * 2000 });
-            hist.push({ type: 'assistant', text: `历史回答 ${i}：` + '占位正文。'.repeat(12), timestamp: 1700000000000 + i * 2000 + 1000 });
+            hist.push({ type: 'ai', text: `历史回答 ${i}：` + '占位正文。'.repeat(12), timestamp: 1700000000000 + i * 2000 + 1000 });
           }
-          ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: hist, total: hist.length, offset: 0, hasMore: false }));
+          ws.send(JSON.stringify({
+            type: 'historyPage',
+            status: 'ok',
+            sessionId: msg.sessionId,
+            messages: hist,
+            total: hist.length,
+            offset: 0,
+            hasMore: false,
+            ...(msg.requestId ? { requestId: msg.requestId } : {}),
+            pageFingerprint: { total: hist.length, offset: 0, pageLen: hist.length, last: hist.length - 1, lastAt: hist[hist.length - 1].timestamp },
+          }));
         }
       } catch (_) {}
     });

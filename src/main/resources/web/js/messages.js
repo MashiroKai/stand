@@ -138,7 +138,7 @@ import { createScrollPill } from './scrollPill.js';
 // 「N 条未读 → 一键跳到最早未读」唯一实现（unreadjump 批 2026-12-05）：游标（未读行
 // 集合 = 定位锚点）+ 定位/到达高亮原语。它**不是**第二套未读状态机 —— 计数仍由上面
 // 那条现役口径产生，本模块只是补上「是哪几条」与「跳过去」两件事。
-import { createUnreadCursor, jumpToRow, flashArrival, PRUNE_STEP_PX } from './unreadJump.js';
+import { createUnreadCursor, jumpToRow, flashArrival, PRUNE_STEP_PX, getEffectiveVisibleRect } from './unreadJump.js';
 // 进场落底「武装窗」（手机端进场落顶修复批 · 2026-11-02）：一次性同步钉底对
 // **容器搬家/异步撑高**两类时序都只能赢一次 —— 本模块的会话窗在手机层会被
 // `navController.watchChatModal` re-parent 进页面体（迁移即把 scrollTop 归零），
@@ -3123,7 +3123,8 @@ function renderChatModal(conv) {
   // 才叫「用户在读」——胶囊是 modal 的子节点、不在 flow 里 ⇒ 点胶囊本身不算，
   // 于是「点一下不清零」是结构事实，不靠时间窗猜。
   for (const ev of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-    flow.addEventListener(ev, () => { fmUserScrolled = true; }, { passive: true });
+    // 用户真的动了这条流 ⇒ 解除 G1 的「回到底部」抑制闩（320px 拐点恢复现役口径）。
+    flow.addEventListener(ev, () => { fmUserScrolled = true; fmSuppressReturn = false; }, { passive: true });
   }
 
   // ── msgmenu 一期 + visup-b（作者 2026-09-19 04:22 照案）：两个新 UI 面 ─────────
@@ -3246,6 +3247,9 @@ function renderChatModal(conv) {
   fmUnreadProvisional = false;
   fmUserScrolled = false;
   fmPruneAt = 0;
+  // 真未读批（2026-12-12）：G1 抑制闩与 G3 已读底线都是**本窗**的历史，跨窗必须归零。
+  fmSuppressReturn = false;
+  fmReadFloorId = 0;
   // msgmenu 一期：两个新态同拍归零（关窗重开 ⇒ 选中归零、无跨窗引用态）。
   // 🔴 多选句柄**不在此处置空**：它在上面的装配期刚由 `createMessageSelect` 建好，
   //    本段是装配后的复位区 ⇒ 置空会把刚建好的实例连同动作条一起丢掉（本批实测
@@ -5866,6 +5870,12 @@ let fmUnreadSeeded = false;
 let fmUserScrolled = false;
 /** 上次 prune 时的 scrollTop（节流用：读几何要有理由，见 unreadJump.PRUNE_STEP_PX）。 */
 let fmPruneAt = 0;
+/** G1 抑制闩：本窗刚做过「跳到最早未读」，胶囊**此刻不许**落成「回到底部」档 ——
+ *  只有用户之后真的在这条流上滚动过，320px 拐点才重新生效。 */
+let fmSuppressReturn = false;
+/** G3 已读底线：点击那一刻**已存在**的最大 inbound id。凡 id ≤ 此线的行，任何
+ *  增量补齐 / 重放 / 重建都不许再被计入未读（已读不可逆）。 */
+let fmReadFloorId = 0;
 
 /** 该消息是否计入未读（**现役口径**：对方所发、非 agent 代发、非系统）。
  *  WS 帧计数腿与开窗基线种游标腿共用这一处 —— 禁第二份判据。 */
@@ -5886,6 +5896,8 @@ function fmSeedUnread(conv, { count = null, sinceId = null } = {}) {
   for (const m of chatMsgs) {
     if (!countsAsUnreadInbound(m, conv)) continue;
     const id = Number(m.id);
+    // G3：点击那一刻已存在的行永不再入未读集（已读不可逆）。
+    if (fmReadFloorId > 0 && Number.isFinite(id) && id <= fmReadFloorId) continue;
     if (sinceId !== null && !(Number.isFinite(id) && id > sinceId)) continue;
     cand.push(m);
   }
@@ -5896,6 +5908,16 @@ function fmSeedUnread(conv, { count = null, sinceId = null } = {}) {
     if (node) rows.push(node);
   }
   return fmUnread.seed(rows);
+}
+
+/** 行此刻是否完整在有效可视区内（与 unreadJump 的逐条判据同一几何口径）。 */
+function isRowFullyVisibleIn(flow, row) {
+  if (!flow || !row || !row.isConnected) return false;
+  const vis = getEffectiveVisibleRect(flow);
+  if (!vis || vis.height <= 0) return false;
+  const b = row.getBoundingClientRect();
+  if (b.width === 0 && b.height === 0) return false;
+  return b.top >= vis.top - 2 && b.bottom <= vis.bottom + 2;
 }
 
 /** 跨会话跳转的待办：列表入口点下后先开窗，游标种好再定位（`seedUnreadOnOpen`）。
@@ -5920,7 +5942,7 @@ function fmSyncFollowPill() {
     fmUnread.prune(flow, { userScrolled: false });
   }
   const displayCount = fmUnread.needsJump(flow) ? fmUnread.count() : 0;
-  fmPill.sync({ count: displayCount, atBottom });
+  fmPill.sync({ count: displayCount, atBottom, allowReturn: !fmSuppressReturn });
 }
 
 /** 跳到**最上面**那条未读的顶部（点一次即完成并收起未读跳转胶囊）。 */
@@ -5934,7 +5956,18 @@ function fmJumpToFirstUnread() {
   flashArrival(target);
   // 点一次直达最早未读顶部即完成：立即清空游标并同步胶囊，绝不逐条往下步进。
   fmUnread.clear();
+  // G3 重种腿（作者病历「点完又冒回来」）：这一段是 `fmUnreadProvisional` 自愈腿的
+  // 源头 —— 不清 baseN 的话，下一次增量补齐会把同一批行按「尾部 N 条」再种回来。
+  // 点击 = 这批已读 ⇒ 关掉基线、撤掉临时锚、落一条已读底线（id 在此之前的永不再入）。
+  fmUnreadBaseN = 0;
+  fmUnreadBase = 0;
+  fmUnreadProvisional = false;
+  for (const m of chatMsgs) {
+    const id = Number(m.id);
+    if (countsAsUnreadInbound(m, currentConv()) && Number.isFinite(id) && id > fmReadFloorId) fmReadFloorId = id;
+  }
   fmUserScrolled = false;
+  fmSuppressReturn = true;   // G1：不许原地变脸成「回到底部」，等用户真滚动
   fmPruneAt = flow.scrollTop;
   fmSyncFollowPill();
   return true;
@@ -6029,7 +6062,10 @@ function appendMessage(m, ours = false) {
   if (atBottom || ours) fmFollowBottom();
   else {
     // 只有「算未读」的那条才进游标（对偶 = WS 帧计数腿 `countsAsUnreadInbound`）。
-    if (countsAsUnreadInbound(m, conv)) fmUnread.add(node);
+    // G4：到达即完整在屏内的这条 = 直接读过，不进未读集（本条即「单元 = 单条消息」）。
+    if (countsAsUnreadInbound(m, conv) && Number(m.id) > fmReadFloorId && !isRowFullyVisibleIn(modalEls.flow, node)) {
+      fmUnread.add(node);
+    }
     fmSyncFollowPill();
   }
   persistConversation(conv); // ⑨ 落盘：WS 帧自带 body，无需再问服务端

@@ -51,7 +51,7 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
 import { getLsSessionsKey, getLsModelInfoKey } from './state.js';
-import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm, seedMainUnreadOnOpen } from './utils.js';
+import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm, seedMainUnreadOnOpen, setMainUnreadReporter, beginMainTurn, endMainTurn } from './utils.js';
 // mermaid-md batch (2026-10-23): ONE global hydration point — every markdown
 // face that shares renderMarkdownWithMath gets its ```mermaid placeholders
 // hydrated by this observer (chat bubbles, flow/report cards, popups). The
@@ -116,7 +116,7 @@ import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
 import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed } from './askPending.js';
-import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread } from './botUnread.js';
+import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread, setBotSessionUnreadCount } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
 import { startSelectEnhancer } from './dropdown.js'; // 下拉统一批（F 批 2026-11-17）：select → 点击展开点选
@@ -546,8 +546,8 @@ const TURN_ROW_CLASS = Object.freeze({
  *     可能是**上一 turn** 留下的（1113），读它会跨 turn 污染判据。
  *  本函数只判**助手腿**（正文 / 思考）。「真人消息腿」（r2 补，R-1）见紧随其后的
  *  `takeRealUserTurn`（input.js）—— 两条腿在 `done` 的未读门上取「或」。 */
-function turnProducedRealMessage(sid) {
-  if (!sid) return false;
+function turnRealRowCount(sid) {
+  if (!sid) return 0;
   const rows = [];
   const project = (cls) => {
     const row = document.createElement('div');
@@ -555,11 +555,19 @@ function turnProducedRealMessage(sid) {
     rows.push(row);
   };
   const segments = state.sessionPendingAiMessages[sid] || [];
-  if (segments.some((seg) => ((seg && seg.text) || '').trim() !== '')) project(TURN_ROW_CLASS.ai);
+  // 每个 tool/round 边界段在实际渲染时**各成一行** ⇒ 计数 = 段数（不是「有没有」）。
+  for (const seg of segments) if (((seg && seg.text) || '').trim() !== '') project(TURN_ROW_CLASS.ai);
   if ((state.sessionTexts[sid] || '').trim() !== '') project(TURN_ROW_CLASS.ai);
   if ((state.sessionThinkingBuffers[sid] || '').trim() !== '') project(TURN_ROW_CLASS.thinking);
   // 判据 = 单点，本文件不作任何「哪一行算真消息」的独立判断。
-  return rows.some((row) => countsAsRealMessage(row));
+  let n = 0;
+  for (const row of rows) if (countsAsRealMessage(row)) n += 1;
+  return n;
+}
+
+/** 布尔形态（既有终态门仍在用）；真值 = `turnRealRowCount(sid) > 0`。 */
+function turnProducedRealMessage(sid) {
+  return turnRealRowCount(sid) > 0;
 }
 
 // ── 真人消息腿（2026-09-16 msunread-r2；复核 r1 的 R-1 阻断项）──────────────
@@ -1638,6 +1646,9 @@ onMessage('done', (msg, view) => {
   // 非激活会话没有 DOM，本 turn 的行只活在缓冲里（见 turnProducedRealMessage）；
   // 真人腿同刻取：flush 会给非激活会话落盘助手条目，晚取会把缓存末条换成助手行。
   const turnHadRealMessage = view ? false : turnProducedRealMessage(msg.sessionId);
+  // 真未读（G6）：非在场会话的角标按**行**计（不是按回合 +1）—— 与胶囊、开窗种入
+  // 同一口径；纯工具轮 = 0 行 ⇒ 不置未读（与 turnProducedRealMessage 同一判据）。
+  const turnRows = view ? 0 : turnRealRowCount(msg.sessionId);
   // 真人消息腿（r2）：**不得 || 短路**（取用即清要走到；活动会话侧也要收口）。
   // 该痕迹 = input.js 的 per-session Set，与本次 flush 无关（无时序脆弱性）。
   const turnHadRealUserMessage = takeRealUserTurn(msg.sessionId);
@@ -1740,16 +1751,18 @@ onMessage('done', (msg, view) => {
     // 在场流式块全数 final 化 —— 终态后仍有流式残片 = 渲染器 bug 形态（晚到帧
     // 开出的第二块 / 指针不在场的重建面），一视同仁就地收口。
     finalizeStreamingFaces(activeView);
-    if (isBotOrTempSessionId(sid) && !isBotSessionFocused(sid) && (!!data || turnHadRealUserMessage)) {
-      incrementBotUnread(sid, { count: 1, preview: (data && data.text) || '' });
-    }
+    // 回合单元（G2）：回合终态一次性结算本回合暂存行并只弹一次胶囊。
+    endMainTurn(activeView);
+    // 角标同源（G6）：在场会话的角标由 utils 的 reportMainUnread 按**同一份未读行集**
+    // 写回（`setMainUnreadReporter`），这里不再按回合 +1 —— 否则开窗种入的 N 与角标
+    // 又是两个数（作者病历「多行回合标漏/错位」）。
   } else if (turnHadRealMessage || turnHadRealUserMessage) {
     // 未读门（2026-09-16 msunread）：**只计真消息** ⇒ 纯工具 turn（thinking +
     // 工具、没有正文，也不含真实用户消息，本 turn 不产出任何被 countsAsRealMessage
     // 接受的行）不置未读。r2：加性并入「真人消息腿」（见 takeRealUserTurn / input.js）。
     markSessionUnread(msg.sessionId);
     if (isBotOrTempSessionId(msg.sessionId) && !isBotSessionFocused(msg.sessionId)) {
-      incrementBotUnread(msg.sessionId, { count: 1, preview: nonViewPreview });
+      incrementBotUnread(msg.sessionId, { count: Math.max(1, turnRows), preview: nonViewPreview });
     }
   }
   // Queue drainage handled by clearBusyFor above — no duplicate call here.
@@ -1821,6 +1834,7 @@ onMessage('error', (msg, view) => {
   // into the conversation. A refusal without a requestId keeps the generic handling below.
   if (msg.msgType === 'updateConfig' && msg.requestId) return;
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：错误/截断终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   delete state.sessionPendingTools[sid];
   if (sid) delete state.pendingRestore[sid];
@@ -1948,6 +1962,7 @@ onMessage('messageTooLarge', (msg) => {
 
 onMessage('interrupted', (msg, view) => {
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：错误/截断终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   delete state.sessionPendingTools[sid];
   if (sid) delete state.pendingRestore[sid];
@@ -1974,6 +1989,7 @@ onMessage('interrupted', (msg, view) => {
 
 onMessage('timeout', (msg, view) => {
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：超时终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   if (sid && state.attentionSessions.has(sid)) setSessionAttention(sid, false);
   if (sid) delete state.sessionPendingAiMessages[sid];
@@ -1998,6 +2014,7 @@ onMessage('timeout', (msg, view) => {
 
 onMessage('maxTokens', (msg, view) => {
   clearBusyFor(msg);
+  if (view) endMainTurn(view);   // 回合单元（G2）：错误/截断终态同样一次性结算暂存行
   const sid = msg.sessionId || state.activeSessionId;
   delete state.sessionPendingTools[sid];
   if (sid) delete state.pendingRestore[sid];
@@ -4175,10 +4192,14 @@ onMessage('sessionBusy', (msg, view) => {
     const busySid = msg.sessionId;
     if (busySid && !state.busySessionIds.has(busySid)) phaseStamp(busySid);
     setBusy(msg.sessionId);
+    // 回合单元（G2）：本回合内到达的真实行先进暂存集 —— 进行中不弹、不计。
+    if (view) beginMainTurn(view);
     // Server explicitly set busy — mark as expecting a turn (e.g. pendingEvents round)
     if (sid) state.turnExpecting[sid] = true;
   } else {
     clearBusy(msg.sessionId);
+    // 回合单元（G2）：sessionBusy{false} 是引擎权威的回合终态 ⇒ 暂存行在此一次性结算。
+    if (view) endMainTurn(view);
     // ①-2 (2026-09-11, 队列不自动发出 症状①): sessionBusy{busy:false} is the
     // AUTHORITATIVE end-of-turn signal — it is what drives state.busySessionIds —
     // yet it had NO drain wiring, so when the 'done' frame was lost the local
@@ -6641,6 +6662,15 @@ const _primScrollGate = () => {
 // "↓ N new messages" pill + the follow-intent latch + the pagination gate).
 // Popups attach their own in ensureStepView.
 initScrollFollow(chatViews.primary, { onScroll: _primScrollGate });
+
+// 角标同源（G6，作者 2026-12-12 裁定之②）：主窗未读行集是角标的**唯一事实源** ——
+// 读一条减一、点一次归零、开窗种入多少就是多少。写入口 = botUnread 的既有 setter
+// （不新增第二份计数状态；不往服务端推，行级口径只在本机成立）。
+setMainUnreadReporter((count) => {
+  const sid = state.activeSessionId;
+  if (!sid || !isBotOrTempSessionId(sid)) return;
+  setBotSessionUnreadCount(sid, Math.max(0, count | 0), { syncServer: false });
+});
 
 // ---------- 6. Expose global Nebflow API for plugins ----------
 // Theme tokens extracted from CSS custom properties — agents can read these for consistency.

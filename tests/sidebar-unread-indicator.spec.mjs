@@ -137,8 +137,18 @@ async function boot(page, { width = 1280 } = {}) {
       let msg; try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === 'getConfig') sendConfig();
       else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
-      else if (msg.type === 'getHistory') {
-        ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: [], hasMore: false, offset: 0 }));
+      else if (msg.type === 'getHistory' && typeof msg.beforeIndex !== 'number') {
+        ws.send(JSON.stringify({
+          type: 'historyPage',
+          status: 'ok',
+          sessionId: msg.sessionId,
+          messages: [],
+          hasMore: false,
+          total: 0,
+          offset: 0,
+          ...(msg.requestId ? { requestId: msg.requestId } : {}),
+          pageFingerprint: { total: 0, offset: 0, pageLen: 0, last: -1, lastAt: 0 },
+        }));
       }
     });
   });

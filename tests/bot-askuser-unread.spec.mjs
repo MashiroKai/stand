@@ -85,8 +85,19 @@ async function boot(page, { mobile = false } = {}) {
           ws.send(JSON.stringify({ type: 'sessionList', activeId: BOT_A.sessionId, sessions: SESSIONS }));
         } else if (msg.type === 'getPendingAsks') {
           ws.send(JSON.stringify({ type: 'pendingAsksSnapshot', asks: [], covers: ['askUser', 'askPermission'] }));
-        } else if (msg.type === 'getHistory' || msg.type === 'subscribeSession') {
-          ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: [], total: 0, offset: 0, hasMore: false }));
+        } else if ((msg.type === 'getHistory' || msg.type === 'subscribeSession') && typeof msg.beforeIndex !== 'number') {
+          // 现行历史帧协议：`status:'ok'` + `requestId` 回显（缺席帧 = 未追踪帧，客户端直接丢弃）。
+          ws.send(JSON.stringify({
+            type: 'historyPage',
+            status: 'ok',
+            sessionId: msg.sessionId,
+            messages: [],
+            total: 0,
+            offset: 0,
+            hasMore: false,
+            ...(msg.requestId ? { requestId: msg.requestId } : {}),
+            pageFingerprint: { total: 0, offset: 0, pageLen: 0, last: -1, lastAt: 0 },
+          }));
         }
       } catch (_) {}
     });

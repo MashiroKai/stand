@@ -21,7 +21,7 @@ async function bootApp(page, { viewport, initialBotUnreadCounts = null } = {}) {
     conversationId: 'c-dm',
     kind: 'dm',
     friend: { userId: 'u-friend', neblinkId: 'nb-friend', name: '林知夏', avatarUrl: null },
-    lastMessage: { id: 'm-1', senderId: 'u-friend', kind: 'text', body: '在吗', createdAt: new Date(Date.now() - 60000).toISOString() },
+    lastMessage: { id: '901', senderId: 'u-friend', kind: 'text', body: '在吗', createdAt: new Date(Date.now() - 60000).toISOString() },
     unreadCount: 0,
   };
   const mockSeed = {
@@ -32,7 +32,7 @@ async function bootApp(page, { viewport, initialBotUnreadCounts = null } = {}) {
     conversations: [conv],
     messages: {
       [conv.conversationId]: [
-        { id: 'm-1', conversationId: 'c-dm', senderId: 'u-friend', kind: 'text', body: '在吗', createdAt: new Date(Date.now() - 60000).toISOString() },
+        { id: '901', conversationId: 'c-dm', senderId: 'u-friend', kind: 'text', body: '在吗', createdAt: new Date(Date.now() - 60000).toISOString() },
       ],
     },
     groups: [],
@@ -118,30 +118,37 @@ async function bootApp(page, { viewport, initialBotUnreadCounts = null } = {}) {
           const hist = [];
           for (let i = 21; i <= 40; i++) {
             hist.push({ type: 'user', text: `最新提问 ${i}`, timestamp: 1700000000000 + i * 2000 });
-            hist.push({ type: 'assistant', text: `最新回答 ${i}：` + '这是一段用于撑开滚动区高度的回复正文。'.repeat(6), timestamp: 1700000000000 + i * 2000 + 1000 });
+            hist.push({ type: 'ai', text: `最新回答 ${i}：` + '这是一段用于撑开滚动区高度的回复正文。'.repeat(6), timestamp: 1700000000000 + i * 2000 + 1000 });
           }
+          // 现行历史帧协议（行类 `ai` / `status:'ok'` / `requestId` 回显 / `pageFingerprint`）。
           ws.send(JSON.stringify({
             type: 'historyPage',
+            status: 'ok',
             sessionId: msg.sessionId,
             messages: hist,
             total: 40,
             offset: 20,
             hasMore: true,
+            ...(msg.requestId ? { requestId: msg.requestId } : {}),
+            pageFingerprint: { total: hist.length, offset: 20, pageLen: hist.length, last: hist.length - 1, lastAt: hist[hist.length - 1].timestamp },
           }));
         } else if (msg.type === 'getHistory' && typeof msg.beforeIndex === 'number') {
           olderRequests.push(msg);
           const older = [];
           for (let i = 1; i <= 10; i++) {
             older.push({ type: 'user', text: `更早提问 ${i}`, timestamp: 1700000000000 + i * 2000 });
-            older.push({ type: 'assistant', text: `更早回答 ${i}：` + '更早的历史内容。'.repeat(5), timestamp: 1700000000000 + i * 2000 + 1000 });
+            older.push({ type: 'ai', text: `更早回答 ${i}：` + '更早的历史内容。'.repeat(5), timestamp: 1700000000000 + i * 2000 + 1000 });
           }
           ws.send(JSON.stringify({
             type: 'historyPage',
+            status: 'ok',
             sessionId: msg.sessionId,
             messages: older,
             total: 40,
             offset: 0,
             hasMore: false,
+            ...(msg.requestId ? { requestId: msg.requestId } : {}),
+            pageFingerprint: { total: older.length, offset: 0, pageLen: older.length, last: older.length - 1, lastAt: older[older.length - 1].timestamp },
           }));
         }
       } catch (_) {}
@@ -291,7 +298,7 @@ for (const vp of VIEWPORTS) {
       await focusBotChat(page, vp.isMobile, 'bot-sess-bot-a');
 
       // 正在 Bot Alpha 对话框内，Bot Alpha 收到新消息 + sessionList 刷新
-      env.sendWs({ type: 'textDelta', sessionId: 'bot-sess-bot-a', text: '正在查看时的实时新回复' });
+      env.sendWs({ type: 'textDelta', sessionId: 'bot-sess-bot-a', delta: '正在查看时的实时新回复' });
       env.sendWs({ type: 'done', sessionId: 'bot-sess-bot-a' });
       env.sendWs({ type: 'sessionList', activeId: 'bot-sess-bot-a', sessions: env.sessions, folders: [] });
       await page.waitForTimeout(350);
@@ -321,9 +328,9 @@ for (const vp of VIEWPORTS) {
       await page.waitForSelector('.fm-modal .fm-flow .fm-msg', { timeout: 15000 });
 
       // Bot Beta 收到 2 条新消息
-      env.sendWs({ type: 'textDelta', sessionId: 'bot-sess-bot-b', text: 'Beta 消息 1' });
+      env.sendWs({ type: 'textDelta', sessionId: 'bot-sess-bot-b', delta: 'Beta 消息 1' });
       env.sendWs({ type: 'done', sessionId: 'bot-sess-bot-b' });
-      env.sendWs({ type: 'textDelta', sessionId: 'bot-sess-bot-b', text: 'Beta 消息 2' });
+      env.sendWs({ type: 'textDelta', sessionId: 'bot-sess-bot-b', delta: 'Beta 消息 2' });
       env.sendWs({ type: 'done', sessionId: 'bot-sess-bot-b' });
       await page.waitForTimeout(300);
 
