@@ -810,30 +810,49 @@ flowchart LR
 | `kill-gate-judge-failure` | 失败形态（timeout/chain-exhausted→改称 `no-verdict`/bad-reply/exception/undecided）、原文头部、是否触发「更换 provider 并重问」 | 验收 2 |
 | `kill-gate-dedup` | 去重键（§3.3 三种形态）、命中次数、本次是否只提醒、是否人显式绕过 | O-8 去重的取证面：证明「同段只问一次」而不是「按时间静默」 |
 
+**P6 落地记录（2026-12-13）**：事件词表已逐条落到真实日志点，并钉进静态门禁 V12
+（`scripts/check-kill-gate.mjs` 第 20 项：8 个事件名逐个必须在 `src/main` 出现，改名/删事件即红——
+历史日志与扫描脚本都按这些名字取证，静默改名等于取证能力归零）。两处与初版表不同，按实际落地改写：
+
+- **`kill-gate-exec` 与 `kill-gate-permit` 分面记**：许可面（谁授权）在 `KillGate.logPermit`，
+  动作面（成功/失败原因）在 `KillGate.execute` 的真实执行点新落 `kill-gate-exec`
+  （`result=ok|failed|no-port`）。两面分开才能区分「有票但动作失败」与「动作成功但票有问题」。
+  本批实测：12-13 生产日志 153 529 行里 permit 审计行 0 条（门禁还没真正杀过任何东西）⇒ 零盲杀是**真空成立**，
+  不是「扫了没扫到」。
+- **校准集与回放工具**：`KillDecisionLog`（`~/.stand/logs/killgate/decisions.jsonl`，
+  `approve`/`release` 两类，带判官原话，写入 fail-soft）；离线回放 `scripts/replay-kill-gate.mjs`
+  （`--logs` 盲杀取证 + `--replay` 判据链回放 + `--selftest` CI 自检，不调 LLM）。
+  验收读数见 §15 与本变更 `tasks.md` P6。
+
 **「盲杀为零」的单条查询**：`jq -r 'select(.type|startswith("kill-gate-exec")) | .permitId' <logs>` 中凡 `source` 不是 `judge|human` 的一律视为盲杀；CI 加一个断言脚本（`scripts/check-kill-gate.mjs --logs` 或离线回放测试的一部分）。
 
 **校准集**：人点「放行（判错）」的卡 = 判官误报样本；人点「终止」而判官说 `pass` 的 = 漏报样本。两者都落盘成 JSONL（`D:\stand-data\logs\killgate\decisions.jsonl`），供以后做提示词/阈值标定。
 
 ## 14. 灰度与回退（D13）
 
-| 改造点 | 开关（建议键） | 默认 | 回退方法 |
-|---|---|---|---|
-| 许可证总闸（KillGate 生效） | `supervision.killGate.enabled` | `false`（首版影子）→ 灰度后 `true` | 关 ⇒ 回到现状代码路径（KillGate 只在旁路记录，不执行） |
-| 影子模式（只记不动作） | `supervision.killGate.shadow` | `true` | 与 `nebflow.stuck.shadow` 同款语义 |
-| 看门狗接判官（A1/A2/A3） | `supervision.killGate.stuck` | `false` | 关 ⇒ `TaskStuckWatcher` 原链照跑 |
-| LoopGuard 全深度 | `supervision.killGate.loopDepthAll` | `false` | 关 ⇒ 恢复 `judgeScopeEnabled = judgeEnabled && depth == 0` |
-| LoopGuard 失败转人工 | `supervision.killGate.loopFailClosed` | `false` | 关 ⇒ 恢复 fail-open |
-| `AskBashGuard` 失败出卡 | `supervision.killGate.askBashEscalate` | `false` | 关 ⇒ 恢复直接拒绝 |
-| 门控腿失败转人工（写闸/Bash 灰区） | `supervision.killGate.gateEscalate` | `true`（行为几乎不变） | 关 ⇒ 恢复「保留卡」的旧路径（等价） |
-| 熔断形态计数 | `supervision.killGate.breakerShape` | `false` | 关 ⇒ 恢复时间窗 |
-| 子会话活动桥接 | `nebflow.stuck.childActivityBridge` | `true`（P0-a，独立于 KillGate） | 关 ⇒ 现状 |
-| `Subagent` 授权上报 | `nebflow.stuck.subagentDeadlineReport` | `true`（P0-b） | 关 ⇒ 现状 |
-| 卡态提醒阶梯 | `supervision.killGate.remindLadderMs` | `[600000,1800000,3600000]` | 置空 ⇒ 只在出卡时提醒一次 |
-| **等卡等待上限（独立类型，不套权限等待 10 min）** | `supervision.killGate.waitTimeoutMs` | `0` = **永不超时**（作者裁定 O-3）；`>0` 只用来加提醒，不放行 | 改成 `>0` 也仍然永不自动放行；`0` 是唯一交付默认值 |
-| 三类会话不自动重启（O-11，批二定案） | `supervision.killGate.noAutoRestartForBotTempAsk` | `true`（结构约束，开关只为回退与灰度；唯一例外 = O-14 续跑） | 关 ⇒ 恢复「看门狗可重启任何会话」的旧路径 |
-| 编译器级强制 | 无开关（编译期形态）；灰度靠「KillGate 影子模式」控制执行面 | — | 编译期强制不可运行时关闭；执行面由 `supervision.killGate.shadow` 控制（只记不动作） |
+> **2026-12-13 P6 收口改写**：初版这张表列了 13 个「建议键」，P6 实测只有 4 个真被读取，
+> 其余是从未落地的影子键（读不到 = 回退不了 = 比没有更坏）。本版按**删除优先**收口成
+> 5 个真开关 + 3 条结构事实：**旧路径还存在的才留开关**，旧路径已被作者裁定固化的一律从表里删掉。
+> 键名以代码里的实际拼写为准（`nebflow.killgate.*`），读取单点 = `KillGateSwitches`（`sys.props`
+> 优先、`sys.env` 兜底，热更即生效，不做运行期缓存）。
 
-**灰度顺序（作者裁定 O-10：「全开」，不分档、不设每档 24h 观察）**：影子（只记）→ **一次全开**（`bot`/`temp`/`ask`、子代理、Delegate、Flow 节点同时生效；Flow 相关腿随 Flow 退役自动消失）。生效仍靠 §14 的开关回退，不靠时间分档。观察口径只作为上线后的读数要求（`kill-gate-*` 与 `stuck-fire` 计数），不是发版闸门。
+| 改造点 | 开关（实际键名） | 默认 | 回退方法 / 现状 |
+|---|---|---|---|
+| 许可证总闸（KillGate 生效） | `nebflow.killgate.enabled`（`NEBFLOW_KILLGATE_ENABLED`） | `true`（已全开） | 关 ⇒ `KillGate.request` 只落 `kill-gate-suspect`/`kill-gate-disabled`，**零动作**（逐字回到「检测器自己动手」的旧路径）。回归：`KillGateSwitchesSpec` 负控 |
+| 影子模式（只记不动作） | `nebflow.killgate.shadow`（`NEBFLOW_KILLGATE_SHADOW`） | `false`（影子阶段已过，交付态是全开） | 开 ⇒ 判词/台账/`kill-gate-shadow` 照落，动作降级 `Acted` → `Authorized`（端口零调用）。回归：`KillGateSwitchesSpec` 负控 |
+| 三类会话不自动重启（O-11） | `nebflow.killgate.noAutoRestartForBotTempAsk` | `true` | 关 ⇒ 不裁剪结构动作集（看门狗可对 bot/temp/ask 冻结/硬恢复/整会话取消）。回归：`KillGateSwitchesSpec` 正控 + 负控。唯一例外仍是 O-14 续跑 |
+| 等卡等待上限（独立等待类型，不套权限等待 10 min） | `nebflow.killgate.wait.timeoutMs`（`NEBFLOW_KILLGATE_WAIT_TIMEOUT_MS`） | `0` = **永不超时**（作者裁定 O-3）；`>0` 只加提醒 | `>0` 也仍然永不自动放行（到期只落 `kill-gate-wait-tick` 提醒一次再继续等） |
+| 子会话活动桥接 | `nebflow.stuck.childActivityBridge` | `true`（P0-a，独立于 KillGate） | 关 ⇒ 现状（不写子会话活动代理） |
+| `Subagent` 授权上报 | `nebflow.stuck.subagentDeadlineReport` | `true`（P0-b） | 关 ⇒ 现状 |
+| 熔断形态计数 | `supervision.killGate.breakerShape` | `false` | 关 ⇒ 恢复时间窗（该键一直真被读，保留） |
+| LoopGuard 全深度 | ~~`supervision.killGate.loopDepthAll`~~ | **已删除** | P3 删掉 `judgeScopeEnabled` 后「全深度」是**唯一**路径，旧路径不存在 ⇒ 不再设开关 |
+| LoopGuard 失败转人工 / `AskBashGuard` 失败出卡 / 门控腿失败转人工 | ~~`supervision.killGate.loopFailClosed`~~ / ~~`askBashEscalate`~~ / ~~`gateEscalate`~~ | **已删除** | 作者裁定「直接生效」（O-1 同批改）——失败即转人工是统一语义，不保留两套 |
+| 卡态提醒阶梯 | ~~`supervision.killGate.remindLadderMs`~~ | **已删除** | 提醒阶梯只有一档（`kill-gate-wait-tick` 提示一次）；多档阶梯没有真实需求，不欠着 |
+| 编译器级强制 | 无开关（编译期形态） | — | 执行面由 `nebflow.killgate.shadow` 控制（只记不动作） |
+
+**灰度顺序（作者裁定 O-10：「全开」，不分档、不设每档 24h 观察）**：影子（只记）→ **一次全开**（`bot`/`temp`/`ask`、子代理、Delegate、Flow 节点同时生效；Flow 相关腿随 Flow 退役自动消失）。生效仍靠本表的开关回退，不靠时间分档。观察口径只作为上线后的读数要求（`kill-gate-*` 与 `stuck-fire` 计数），不是发版闸门。
+
+**回归口径（P6 落地记录）**：`KillGateSwitchesSpec` 5/5（每条真开关都有「关掉恢复旧路径」的用例，含影子零端口调用与总闸零动作两条负控）；`KillGate*` + `TaskStuckWatcher*` 共 79/79 绿。
 
 ## 15. 迁移顺序、测试与离线回放（问题 12 / 验收 4、5）
 
@@ -882,6 +901,24 @@ flowchart LR
 | 变基 | `git rebase feat/base`（`feat/base` = `437710ecc`） | 无冲突落地；变基后重跑上表全部校验 |
 
 **图**：本文件的两张图由工具生成（matplotlib）后内联，数据取自本文件与 §5.2 的分类矩阵——`figs/permit-loop.png`（许可证闭环与失败出口）、`figs/session-class-matrix.png`（三类保护 × 动作集矩阵）。
+
+### 15.5 P6 落地记录（2026-12-13，全案收官）
+
+P6 五项全部落地，读数一律来自**真实运行日志/真实测试**（无一处示意值）：
+
+| 项 | 落点 | 实测读数 |
+|---|---|---|
+| 事件词表 | `KillGate.execute` 补 `kill-gate-exec`（动作面结果）；静态门禁 `V12` 逐事件钉住 | `check-kill-gate.mjs` **20 项 exit 0**（V12 新增；负控 14/14，含「删一个事件名 ⇒ 红」） |
+| 「盲杀为零」扫描 | `scripts/replay-kill-gate.mjs --logs`；CI `.github/workflows/ci.yml` static job「Kill-gate static gate + blind-kill scanner self-test」 | 生产日志 `stand.2026-12-13.0.log` + `stand.log`（153 529 行）permit 审计行 **0** 条 ⇒ 零执行、零盲杀；`--selftest` 3/3 |
+| 校准集 | `KillDecisionLog`（`approve`/`release` + 判官原话，fail-soft） | `KillDecisionLogSpec` **3/3** |
+| 灰度开关全表 | `KillGateSwitches`（3 条真开关）+ §14 表按实际键名重写 | `KillGateSwitchesSpec` **5/5**（含两条负控 + 结构动作集正/负控）；`KillGate*`+`TaskStuckWatcher*` **79/79** |
+| 离线回放 | `scripts/replay-kill-gate.mjs --replay`（判据链回放，不调 LLM） | 12-11 段：105 条开火 / acted **0**；12-12 01:18–06:30：57 条开火 / acted **0**；12-13 全天：487 条开火 / acted 0 ⇒ 两段均零 stop |
+
+**顺手补修（授权范围内，作者 2026-12-13 放行令第 1 项）**：`WebSocketRoutes.scala` 的 ask 会话
+`sessionCwd` 此前恒为 `Option.empty`（ask 面 Bash 没有工作区根，读 scope 失效）。本批把
+`AskSessions.sessionCwd` 接进该 spawn 参数，并修掉这条链上另外三处实测阻塞（Windows 盘符大小写归一、
+Windows 上 `grep -rn … .` 的部分失败误判为整体失败、`printf` 漏在只读白名单外）。
+`AskBashExecutionSpec` 由 2 红转 **4/4 绿**——§15.4 里点名的「环境红」已消。
 
 ## 16. 裁定记录（14 项全部已裁，权威表与作者原话在 `proposal.md`「已裁记录」）
 

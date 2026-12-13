@@ -248,11 +248,11 @@
 
 ## P6 — 可观测与验收
 
-- [ ] 事件词表落地：`kill-gate-suspect|verdict|permit|exec|card|judge-failure|dedup|wait-tick`（字段见 design.md §13；`permit.source` 含 `lifecycle` 且只出现在非检测器调用点；`kill-gate-verdict` 带去重段键字段、`kill-gate-judge-failure` 不带判词）。
-- [ ] 「盲杀为零」日志扫描断言脚本 + CI 接线（无 permit 的执行 ⇒ 非零退出）。
-- [ ] 人的点击沉淀为 `decisions.jsonl` 校准集（放行/终止 + 判官原文）。
-- [ ] 灰度开关全部落地（design.md §14 表，含 `supervision.killGate.waitTimeoutMs`、`noAutoRestartForBotTempAsk`），每个开关一条「关掉恢复旧路径」的回归测试。**灰度节奏 = 影子记录 → 一次全开**（作者裁定 O-10「全开」+ O-1「同批改，直接生效」）：不设分档放量；编译级约束不设运行时开关。
-- [ ] 离线回放工具（回放判据链，不真调 LLM），验收口径：**12-11 段与 12-12 01:18–06:30 段都必须零 stop**（同 P0 验收，两段缺一不可）。
+- [x] 事件词表落地：`kill-gate-suspect|verdict|permit|exec|card|judge-failure|dedup|wait-tick`（字段见 design.md §13；`permit.source` 含 `lifecycle` 且只出现在非检测器调用点；`kill-gate-verdict` 带去重段键字段、`kill-gate-judge-failure` 不带判词）。［P6 实测：`kill-gate-exec`（动作面结果）此前**从未落过行**，本批补在 `KillGate.execute` 的真实执行点（ok/failed+原因/no-port），与许可面 `kill-gate-permit` 分面记；词表钉进静态门禁 V12（8 个事件名逐个必须在 `src/main` 出现，改名即红），`check-kill-gate` 19→20 项 exit 0］
+- [x] 「盲杀为零」日志扫描断言脚本 + CI 接线（无 permit 的执行 ⇒ 非零退出）。［P6 实测：`scripts/replay-kill-gate.mjs --logs` 扫 `kill-gate-permit` 的 `source=`，非 `judge|human|agent|lifecycle` ⇒ exit 1；只认带 `permitId=` 的审计行（日志里「提及」事件名的普通文本行不算证据，这正是首次实测的假红根因）。CI 接线：`.github/workflows/ci.yml` static job「Kill-gate static gate + blind-kill scanner self-test」跑 `check-kill-gate.mjs` + `replay-kill-gate.mjs --selftest`（3 条自检：四类合法来源 / 检测器自签票 / 纯文本提及）。生产日志实测：`stand.2026-12-13.0.log` + `stand.log` 共 153 529 行、permit 审计行 0 条 ⇒ 零执行、零盲杀（exit 0）］
+- [x] 人的点击沉淀为 `decisions.jsonl` 校准集（放行/终止 + 判官原文）。［P6 实测：`KillDecisionLog` 落 JSONL（`~/.stand/logs/killgate/decisions.jsonl`，可用 `nebflow.killgate.decisionsFile` 覆盖；产线上 `~/.stand` → `D:\stand-data` 是 junction，故与 design 写的路径等价）：人点「动手」= `approve`（在 `KillGate.onApprove`）、人点「放行/继续等」= `release`（误报样本，在 `KillGateCardFace` 的 `Decided(false)` 两个分支），都带卡号/点击者/动作/会话形态/判官原话原文；写入 **fail-soft**（磁盘故障不许搞挂生死决定）。`KillDecisionLogSpec` 3/3 绿（单行合法 JSON + 敌意文本转义 + 追加不覆盖 + 写失败不抛）］
+- [x] 灰度开关全部落地（design.md §14 表，含 `supervision.killGate.waitTimeoutMs`、`noAutoRestartForBotTempAsk`），每个开关一条「关掉恢复旧路径」的回归测试。**灰度节奏 = 影子记录 → 一次全开**（作者裁定 O-10「全开」+ O-1「同批改，直接生效」）：不设分档放量；编译级约束不设运行时开关。［P6 实测：§14 原表 13 键里**只有 4 个真被读**，其余是从未落地的影子键。本批按「删除优先」收口成 3 条真开关（`KillGateSwitches` 单一读取点，`sys.props` 优先 / `sys.env` 兜底）：`nebflow.killgate.enabled`（关 ⇒ 零动作）、`nebflow.killgate.shadow`（开 ⇒ 判词照落、动作降级为 Authorized）、`nebflow.killgate.noAutoRestartForBotTempAsk`（关 ⇒ 不裁剪结构动作集）；旧路径已不存在的键（`loopDepthAll` 随 P3 全深度固化、`loopFailClosed`/`askBashEscalate`/`gateEscalate` 由作者裁定直接生效）**从表里删掉并标注**，不留只能读不能信的键。§14 表已按实际键名重写。回归：`KillGateSwitchesSpec` 5/5 绿（含影子零端口调用、总闸零动作两条负控 + 结构动作集正/负控）；`KillGate*` + `TaskStuckWatcher*` 79/79 绿］
+- [x] 离线回放工具（回放判据链，不真调 LLM），验收口径：**12-11 段与 12-12 01:18–06:30 段都必须零 stop**（同 P0 验收，两段缺一不可）。［P6 实测：`scripts/replay-kill-gate.mjs --replay`（判据链：结构动作集裁剪 → 有判词按判词 → 无判词转人工零动作；唯一会 stop 的分支是判词 `act`）。**12-11 段**（`stand.2026-12-11.{1,2,3}.log`，00:00–23:59，237 870 行）：105 条开火 ⇒ zero-action=0 / escalate=105 / acted=**0**，exit 0；**12-12 01:18–06:30 段**（`stand.2026-12-12.0.log`+`.1.log`，69 339 行）：57 条开火 ⇒ escalate=57 / acted=**0**，exit 0（`.2` 分卷缺失 ⇒ 05:06–06:30 无日志，如实标注，不假装覆盖）；12-13 全天 487 条开火 acted=0。两段均零 stop ］
 
 ## 裁定状态
 
