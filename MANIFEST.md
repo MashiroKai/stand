@@ -109,7 +109,7 @@ Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**（VS Code 用�
 
 - `src/main/scala/nebflow/core/processor/MinimalLossResume.scala`：新增 `resume(...)` 注入面（有完成点 ⇒ 重发该次 `tool_result` + 「已完成的不重做」；无完成点/次数用尽 ⇒ 出卡、零注入）。
 - `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`approvalPort` 的 `Action.TerminateTurn` 腿接成真腿（先 `cancelInflightFor` 掐在飞调用，再按 `MinimalLossResume.plan` 重发给模型）；`approvalPort` 增 `resources` 参数以读会话历史。
-- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：**`AskBashFace.runAskBash` 生产接线**——ask 会话（`AskSessions.isAskSession`）的 Bash 恒走只读执行器（白名单外 fail-closed + `AskWriteAudit`；灰区走判官腿 + 转人工卡；异常折叠为 `isError` 结果）。
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：**`AskBashFace.runAskBash` 生产接线**——ask 会话（`AskSessions.isAskSession`）的 Bash 恒走只读执行器（白名单外 fail-closed + `AskWriteAudit`；灰区走判官腿 + 转人工卡；异常折叠为 `isError` 结果）。**（2026-12-13 18:47 作者裁定「保持旧规则，ask Bash 退回通用路径」⇒ 该接线已撤回，ask Bash 走通用执行路径；`scripts/check-ask-write-scope.mjs` 未改。）**
 - `src/test/scala/nebflow/core/processor/MinimalLossResumeSpec.scala`：+3 注入负控（成功注入逐字含契约 / 无完成点零注入 + 卡 / 用尽零注入 + 卡）⇒ 7/7。
 - 文档：`tasks.md`（P4 O-14 勾选 + 「P4 落地记录（尾批）」+「P5 落地记录」+ 七项 Verification gates 勾选）、`design.md §1.7.1`（D8 逐行复核表：六行现状/处置/符号级证据）。
 

@@ -227,10 +227,16 @@
 
 - **D8 复核表**：`design §1.7.1` 六行逐条（写闸 / Bash 灰区 / `AskBashGuard` / 桌面写卡 / MCP 卡 /
   `AskHost`+`AskUserQuestion`），每行给「现状 / 本次处置 / 证据（符号级）」。
-- **`AskBashFace.runAskBash` 生产接线（本次唯一新接线）**：`AgentSessionExecution.executeTool` 的
+- **`AskBashFace.runAskBash` 生产接线（本次唯一新接线，后已撤回）**：`AgentSessionExecution.executeTool` 的
   Bash 分支前置：ask 会话（`AskSessions.isAskSession`）恒走只读执行器——白名单外 fail-closed 拒绝并落
   `AskWriteAudit`；灰区（只读白名单内但词法闸拒绝）走判官腿，`Unavailable` 出卡且仍 fail-closed
   （作者裁定 O-1）。异常折叠为 `isError` 结果，不让工具面炸会话。
+  **撤回记录（2026-12-13 18:47，作者裁定「保持旧规则，ask Bash 退回通用路径」）**：上述 13 行前置分支
+  已从 `AgentSessionExecution.executeTool` 移除，ask 会话的 Bash 重新走通用执行路径
+  （`executeToolInner` ⇒ `BashTool`；持久 shell，会话 cwd 仍由 WS spawn 的 `sessionCwd` 提供）；
+  `scripts/check-ask-write-scope.mjs` 旧规则**原样未改**（其 `.runAskBash(` 禁令因此恢复 exit 0）；
+  `AskBashFace` / `AskBashGuard` 作为独立组件连同其自带测试面保留；`AskStandaloneParitySpec` 的
+  6 条 Bash 具备面由红转绿（11/11）。
 - **O-7 两处刻意不补判官腿**：`DesktopWriteGate.scala:445`（`safetyAutoAll || AllowAll.isAllowed` ⇒
   Allow，否则既有权限卡）与 `McpToolGate.scala:396`–`:400`（`needApproval` 只看 L3 声明与
   `SafetyMode.AutoAll`）——与工具权限卡同口径、由权限模式决定，插件挂载审批与权限卡统一在 `#4663` 在途。

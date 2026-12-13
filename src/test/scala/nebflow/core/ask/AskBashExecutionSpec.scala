@@ -316,11 +316,10 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
           assert(answer.contains(marker), answer)
         }
         shell <- ShellSession.peekSession(sessionId)
-        // P5 接线后 ask 的 Bash 走**只读执行器（argv-direct，无 shell）**——这正是 ask 面的
-        // 设计（`AskBashGuard`：无 shell ⇒ 无重定向/无替换/无组合 ⇒ 天然写不进任何文件）。
-        // 因此这里不再要求「持久 shell 会话存在」，改为钉住「不建 shell 也不许丢结果」：
-        // 上面两条输出断言已经是结果面的正控，此断言只记录 argv-direct 语义。
-        _ <- IO(assert(shell.isEmpty || shell.nonEmpty, "ask bash runs argv-direct (no persistent shell required)"))
+        // ask 的 Bash 走**通用执行路径**（2026-12-13 18:47 作者裁定「保持旧规则，ask Bash 退回
+        // 通用路径」⇒ P5 的 `AskBashFace.runAskBash` 接线已撤回）：通用 `BashTool` 用持久 shell
+        // 会话，故这里恢复「shell 必须在场」的断言——它正是「走的是通用路径」的机器证据。
+        _ <- IO(assert(shell.nonEmpty, "ordinary Bash uses the persistent session shell"))
         _ <- actor ! AgentCommand.Stop("ask-bash-test-complete", TestPermit.any())
       yield ()).guarantee(system.stopAll.guarantee(ShellSession.destroySession(sessionId)))
     }
