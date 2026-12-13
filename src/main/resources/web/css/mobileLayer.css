@@ -5691,7 +5691,9 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane[data-type="pdf"] 
   display: flex;
   bottom: var(--mf-row-bottom);
   left: var(--ds-space-4);
-  height: var(--mtap-lg);
+  /* 高度不再本地钉（原 `height: var(--mtap-lg)`）：玻璃批的组几何已把手机档
+     组高钉成 48 = --mtap-lg，两处同值重复正是「改一档漏一处」的来源。
+     本规则只负责「让条回到手机 PDF 行的底锚」（位置），几何归 glass.css 单源。 */
 }
 /* Mobile bottom corner FABs: hard cap <= 3 visible buttons per side */
 body.mobile-layer .stand-fab-group--bl > .stand-fab-pill-btn:nth-child(n+4),

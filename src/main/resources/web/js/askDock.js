@@ -960,6 +960,48 @@ function wireObserversOnce() {
     // 画布开合（宽度过渡）会移动右下角座位——面板尺寸变化即重算。
     const panel = document.getElementById('canvas-panel');
     if (panel) new ResizeObserver(() => syncSeat()).observe(panel);
+    /* 座位滞后修复（canvas-buttons-standard-audit-20261212 批，作者「左右均衡」
+     * 判据实测点）：左下文档工具簇（源码/引用/查找）晚于本组挂载 —— readFile
+     * 异步渲染腿才把钮插进 pane。此前的兜底重算只在**手机层**（见下方 body
+     * childList 观察器里的 `mobile-layer` 前置判据）⇒ 桌面腿首次同步时簇还不在，
+     * 走「无簇常量」兜底，之后簇挂上也永不重算：实测左右两条底角带中线差 8–9px
+     * （md 阅读面 837 vs 845），肉眼即一高一低。桌面腿改观察**面板子树**（簇的
+     * 挂载/摘除面，比 document.body 窄得多），rAF 合帧、座位写入幂等（同值不重排）。 */
+    if (typeof MutationObserver === 'function') {
+      let seatRafDesk = 0;
+      const deskSync = () => {
+        if (document.body.classList.contains('mobile-layer') || seatRafDesk) return;
+        seatRafDesk = requestAnimationFrame(() => {
+          seatRafDesk = 0;
+          syncSeat();
+          // 二拍：查看器把簇挂上之后还有一段异步腿（Monaco/iframe/图片取数），
+          // 首拍可能仍落「无簇常量」兜底 —— 一次延迟补算让座位在查看器就绪后
+          // 收敛到实测中线（写入幂等，值不变即无重排）。
+          setTimeout(() => { if (!document.body.classList.contains('mobile-layer')) syncSeat(); }, 260);
+        });
+      };
+      /* 面板元素随画布开合**重建**（closeCanvas 摘整棵 #canvas-panel）⇒ 一次性
+       * observe 会在第二次开画布后指向已脱管节点、静默失效（首轮全量实测即此：
+       * 单跑 html 绿、连跑 html 读回兜底常量 24，左右差 8px）。故观察器按面板
+       * 身份重绑：切卡/关卡/查看器挂载各拍一次重绑，身份未变则零动作。 */
+      let seatPanelEl = null;
+      let seatPanelObs = null;
+      const bindSeatPanel = () => {
+        const pan = document.getElementById('canvas-panel');
+        if (!pan || pan === seatPanelEl) return;
+        seatPanelEl = pan;
+        if (seatPanelObs) seatPanelObs.disconnect();
+        seatPanelObs = new MutationObserver(deskSync);
+        seatPanelObs.observe(pan, { childList: true, subtree: true });
+        deskSync();
+      };
+      bindSeatPanel();
+      for (const ev of ['canvas-tab-switched', 'canvas-tab-closed', 'nf-reader-mounted']) {
+        // 本函数是应用级一次性接线，作用域内没有组件 ctx（wire() 里才有）——
+        // 直接用 document 监听，避免把组件作用域的 helper 带进全局腿。
+        document.addEventListener(ev, () => setTimeout(bindSeatPanel, 0));
+      }
+    }
     // 气泡穿入输入条批（作者令 2026-11-05 16:50「气泡消息要能从输入框底下穿过，
     // 截止位置为输入框中间部分」）的中线实测（`--ask-under = 输入条高 / 2`）随
     // 「Ask 对话框内核」搬进 askDialog.js 的 wire()——单点一份，两个消费者同律。
@@ -1257,11 +1299,34 @@ function syncSeat() {
   // 现口径：中线 = 面板底 → 簇钮盒中线（实测），fab 底距 = 中线 − fab 半高 ⇒ 尺寸档
   // 再改也不会漂；簇钮缺席（无活动内容页签）时按 token 兜底 壳底垫 8 + 行底距 16 + 半钮高。
   const fabH = (el.fab && el.fab.getBoundingClientRect().height) || 48;
+  // 座位基准 = **浮钮带**（fab 所在的胶囊组）中线，不是 fab 自身半高
+  // （canvas-buttons-standard-audit-20261212 批，作者「左右均衡」判据实测点）：
+  // fab 收进 `.stand-fab-group.is-pill.action-pill-group` 后是**组成员**
+  // （桌面 32 / 手机 36，见 glass.css 胶囊成员面），组高是另一档（40 / 48）。
+  // 用成员半高推组底 ⇒ 整组被顶高 (组高 − 成员径)/2 = 4px（桌面实测左右两条
+  // 底角带中线差 5px，左簇 pane 内锚、右缘组 body 锚，肉眼即「一高一低」）。
+  // 取组的实测高：成员在组内居中 ⇒ 组中线 = 成员中线，两种成员档同式成立。
+  const bandRect = el.fabGroup && el.fabGroup.getBoundingClientRect();
+  const bandH = (bandRect && bandRect.height) || fabH;
   const rowBtn = panel.querySelector('.canvas-source-toggle, .canvas-ref-select, .canvas-find-toggle');
   const rowR = rowBtn ? rowBtn.getBoundingClientRect() : null;
-  const tokenSize = parseFloat(getComputedStyle(panel).getPropertyValue('--cv-size-circle-lg')) || 40;
-  const rowMid = rowR && rowR.height > 0 ? panelRect.bottom - (rowR.top + rowR.height / 2) : (24 + tokenSize / 2);
-  const FAB_BOTTOM_BASE = Math.max(8, Math.round(rowMid - fabH / 2));
+  /* 兜底腿（簇不可测：pane 尚 hidden / 该视图无簇）不得再写常量 ——
+   * 2026-12-12 批实测：html 面首次同步时 pane 仍 display:none，`rowR.height` 为 0
+   * 走旧常量 `24 + 20 = 44`，而簇真实行（pane 内距 24 + 组半高 20）落在面板底
+   * 53 ⇒ 右缘组整条带高 8–9px（作者实拍「一高一低」的第二来源）。兜底改
+   * **同一套 token 派生**：pane 底内距 + --fab-corner-bottom + --cv-size-circle/2。 */
+  const paneEl = panel.querySelector('.canvas-tab-pane.active');
+  const paneR = paneEl ? paneEl.getBoundingClientRect() : null;
+  const tokenOf = (host, name, d) => parseFloat(getComputedStyle(host).getPropertyValue(name)) || d;
+  const paneInset = paneR && paneR.height > 0
+    ? Math.max(0, panelRect.bottom - paneR.bottom)
+    : tokenOf(panel, '--canvas-pane-inset-bottom', 9);
+  const cornerB = tokenOf(paneEl || panel, '--fab-corner-bottom', 24);
+  const circleSize = tokenOf(paneEl || panel, '--cv-size-circle', 40);
+  const rowMid = rowR && rowR.height > 0
+    ? panelRect.bottom - (rowR.top + rowR.height / 2)
+    : paneInset + cornerB + circleSize / 2;
+  const FAB_BOTTOM_BASE = Math.max(8, Math.round(rowMid - bandH / 2));
   let bottomPx = FAB_BOTTOM_BASE;
   // 通栏底栏（可见者取最上沿）：电子书阅读器底栏——批⑩ 2026-10-31：epub/mobi/
   // azw3 可问面 fab 上阅读器页（底栏 ⋯ 钮在右端，fab 不抬必拦截其命中，

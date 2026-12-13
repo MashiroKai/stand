@@ -708,8 +708,15 @@ export function addSourceToggle(pane, renderFn, ctx) {
           container.innerHTML = '<div class="canvas-loading"><div class="canvas-loading-spinner"></div></div>';
         }
         pane.appendChild(container);
-        if (ctx.lang === 'model-rules') pane.prepend(btn);
-        else pane.appendChild(btn);  // innerHTML='' above detached it
+        // HTML 面/源码面单钮脱离修复批（2026-12-12 作者实拍报障）：上一版这里
+        // 是 `pane.appendChild(btn)` —— `pane.innerHTML = ''` 连 btn 的挂载容器
+        // `.canvas-bl-group` 一并清掉，再把钮**裸挂回 pane**，于是它带着上一态
+        // 残留的胶囊成员类（`stand-fab-pill-btn`：32px / 零边 / 透明底 / 零投影）
+        // 独自落在左下角：既不在组里（散装），又不再是标准单钮（40px 圆 + 共享
+        // 玻璃面），底锚还停在 `.canvas-source-toggle` 自己的 16px 档 —— 与右缘
+        // 浮动组不成一条中线。统一走 mountBottomLeftButton（组内成员身份与
+        // is-single / is-pill 档由它单点决定，成员类随之摘净）。
+        mountBottomLeftButton(pane, btn, ctx.lang === 'model-rules');
 
         const { createEditor, setActiveEditor } = await import('../monacoEditor.js');
         const handle = await createEditor(container, {
