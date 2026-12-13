@@ -122,11 +122,16 @@ object ToolResultGuard:
       val dir = resultDir(sessionId)
       os.makeDir.all(dir)
       val path = resultPath(sessionId, toolUseId)
-      if !os.exists(path) then os.write.over(path, content)
+      // B·全链路脱敏（Bash 溢写治理批 · 作者拍板 2026-12-14）：盘面（persisted-output
+      // 文件）与进上下文的预览同源过 SecretKeys.redactText——密钥不落盘也不进模型
+      // 上下文。frontendContent 兜底保持**原文**（WS 用户展示面口径不变，见类注释；
+      // 本批范围 = 三处写盘点 + 进上下文尾窗，不动用户面）。
+      val redacted = SecretKeys.redactText(content)
+      if !os.exists(path) then os.write.over(path, redacted)
 
       val sizeStr = formatSize(content.length)
-      val preview = content.take(Defaults.ToolResultPreviewSize)
-      val hasMore = content.length > Defaults.ToolResultPreviewSize
+      val preview = redacted.take(Defaults.ToolResultPreviewSize)
+      val hasMore = redacted.length > Defaults.ToolResultPreviewSize
 
       val sb = new StringBuilder()
       sb.append(PersistedTag).append("\n")
