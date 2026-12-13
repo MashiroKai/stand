@@ -10,7 +10,8 @@
 | `HttpFaces.scala` | HTTP / WS / sttp 构造面 | `HttpPolicy(name, connectTimeout, proxyFace, version, followRedirects)`、`HttpProxyFace`（`Bypass` / `JdkDefault` / `Selector` / `JdkDefaultSelector` / `Explicit`）、`UrlConnRequest(url, connectTimeout, readTimeout, proxyFace)`、`WsConnectRequest`、`SttpStreamRequest`；提供 `httpClient` / `sttpSync`（按策略 memoized）与 `sttpStream` / `freshClient` / `dialClient` / `bareClient` / `wsConnect` / `wsBuilderOn` / `urlConnection` / `sttpSyncBare`（按需新建） |
 | `SocketFaces.scala` | 裸套接字 / TLS 构造面 | `DialRequest(host, port, connectTimeoutMs, soTimeoutMs, face)`、`dial` / `startTls` / `channelConnect` / `connectedSocket` / `dialJudged` |
 | `LarkFaces.scala` | 飞书 SDK 构造面 | `restClient` / `wsClient` / `WsHandle` |
-| `ProxyResolver.scala` | 系统代理解析 | 仅 `ProxyEnable=1` 且 `ProxyServer` 在场时可用；`AutoConfigURL`（PAC）在场如实上报不可判定、备腿不可用；TTL 30s |
+| `SystemProxyDiscovery.scala` | 通用系统代理发现（跨平台多源） | 优先级：显式配置 → 环境变量（`HTTPS_PROXY`/`ALL_PROXY`/`HTTP_PROXY` + `NO_PROXY`）→ OS 系统代理（Windows 注册表含 `REG_DWORD` 开关读法与 `ProxyOverride`、WinHTTP 兜底；macOS `scutil --proxy`；Linux `gsettings`/`kreadconfig`）→ JVM 系统属性；回环/局域网/Tailscale `100.64.0.0/10` 恒直连；外部命令有界超时、失败静默 `None`；凭据（`user:pass@`）在解析处剥离 |
+| `ProxyResolver.scala` | 代理解析装配面 | 组合 [[SystemProxyDiscovery]] 的发现链；`resolveFor(host)` 按绕过表过滤；`describe` 上报来源（`windows-registry`/`macos-scutil`/`environment`/…）；显式配置优先且不被绕过表推翻；OS 探测 TTL 30s 缓存（开关/端口变更后重新触发即生效，无需重启）；PAC（`AutoConfigURL`）在场如实上报不可判定 |
 | `NetLayerDiagnostics.scala` | 诊断读数渲染 | `conn-diag` 三类行（策略腿表 `LegFact`、P2P 负缓存 `NegcacheFact`、最近回退事件 `isFallbackRow`） |
 
 ## 2. 什么必须经层（构造面 vs 消费面）
