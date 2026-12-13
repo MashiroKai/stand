@@ -243,6 +243,42 @@ test.describe(() => {
     // 的来源；本批把搜索框隔离出去后它不再被牵连。
     console.log(`[sag-evidence] page input[type=password]=${structure.pagePasswordFields} form=${structure.pageForms}`);
     bumpReadings('desktop-structure', structure);
+
+    // 输入件清点（机制证据）：搜索框是页面里**第几个**输入件、它当时有没有 name/
+    // autocomplete 线索 —— 浏览器启发式挑「用户名候选」正是按这两条走的。
+    const inventory = await page.evaluate(() => {
+      const all = [...document.querySelectorAll('input')];
+      return {
+        total: all.length,
+        passwords: all.filter((el) => el.type === 'password').length,
+        searchIndex: all.indexOf(document.querySelector('#fm-msg-search-input')),
+        head: all.slice(0, 12).map((el) => ({
+          type: el.getAttribute('type'), id: el.id, name: el.getAttribute('name'),
+          autocomplete: el.getAttribute('autocomplete'), placeholder: el.getAttribute('placeholder'),
+        })),
+      };
+    });
+    console.log(`[sag-evidence] inputs=${inventory.total} passwords=${inventory.passwords} searchIndex=${inventory.searchIndex}`);
+    console.log(`[sag-evidence] ${JSON.stringify(inventory.head)}`);
+    bumpReadings('desktop-input-inventory', inventory);
+
+    // 机制证据：设置面渲染后页面里出现 type="password" 输入件（浏览器判「本页有账号面」
+    // 的现实依据之一；它此前与搜索框同处一个零 <form> 页面的合成表单里）。
+    await page.locator('#settings-btn').click();
+    await page.waitForTimeout(800);
+    const afterSettings = await page.evaluate(() => ({
+      passwords: document.querySelectorAll('input[type="password"]').length,
+      forms: document.querySelectorAll('form').length,
+    }));
+    console.log(`[sag-evidence] after settings render: passwords=${afterSettings.passwords} forms=${afterSettings.forms}`);
+    bumpReadings('desktop-after-settings', afterSettings);
+    await page.locator('#settings-modal-close').click();
+    // #messages-btn 是开/关切换键：面板还在位就别再点（点了会把面板合上）。
+    if (!(await page.locator('#panel-messages').evaluate((el) => el.classList.contains('active')))) {
+      await page.locator('#messages-btn').click();
+    }
+    await expect(page.locator('#panel-messages.active')).toBeVisible();
+
     await shot(page, 'desktop-idle.png');
 
     // ── B 非交互态填充被拦（复现作者现场）────────────────────────────────
