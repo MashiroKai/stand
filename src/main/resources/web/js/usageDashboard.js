@@ -587,7 +587,7 @@ async function loadSummary() {
   const today = startOfToday();
   const wkStart = addDays(today, -6); // rolling 7 calendar days including today
   try {
-    const [totals, todayH, yestH, thisW, lastW, agents, models] = await Promise.all([
+    const [totals, todayH, yestH, thisW, lastW, agents, models, agentOpts] = await Promise.all([
       fetchAgg({ from, to, ...fp }),
       fetchAgg({ dim: 'hour', from: today, to: addDays(today, 1), ...fp }),
       fetchAgg({ dim: 'hour', from: addDays(today, -1), to: today, ...fp }),
@@ -595,6 +595,12 @@ async function loadSummary() {
       fetchAgg({ from: addDays(wkStart, -7), to: wkStart, ...fp }),
       fetchAgg({ dim: 'agent', from, to, ...fp }),
       fetchAgg({ dim: 'model', from, to, ...fp }),
+      // 标签筛选的**选项源**（作者令 2026-12-14「保留下拉框，只修内部逻辑」）：
+      // 不带任何维度过滤的 agent 聚合。此前选项直接取自上面带全量过滤的 `agents`
+      // 读数 —— 选中某 agent 后，同维聚合只剩它自己，下拉里其余标签全被藏掉，
+      // 必须先点「全部」才能换选。下拉菜单（dropdown.js openMenu）每次展开现读
+      // select 的 options，选项源稳定后「全部标签常在、点另一项即切换」自然成立。
+      fetchAgg({ dim: 'agent', from, to }),
     ]);
     mainFailCount = 0;
     lastTotals = totals;
@@ -630,8 +636,10 @@ async function loadSummary() {
     topModel = tm ? tm.key : '';
     topModelCost = tm ? (tm.costEquivalent || 0) : 0;
 
-    await ensureBotDirectory(agents.buckets);
-    populateFilterOptions(agents);
+    // Bot 目录与筛选选项都吃**未过滤**的选项源（全量桶键才能给下拉补齐
+    // Bot 名/头像；带过滤的 `agents` 只供最耗卡数据，不再反过来决定选项面）。
+    await ensureBotDirectory(agentOpts.buckets);
+    populateFilterOptions(agentOpts);
     renderSummary();
     const emptyEl = document.getElementById('usage-empty');
     if (emptyEl) emptyEl.hidden = (totals.count || 0) > 0 || activeDayData.size > 0;
