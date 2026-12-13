@@ -4443,6 +4443,139 @@ body.mobile-layer .fm-context-menu button.danger:not(.mfs-back) {
 /* 注入的左上返回钮：保持 g2-fab 48px 几何（按钮行的全宽规则不得吞它）。 */
 body.mobile-layer .fm-context-menu > .mfs-back { flex: none; }
 
+/* ── B 族补：消息类长按菜单 → 锚定浮层（task#4749 阶段 2 · 作者令 2026-12-14
+   02:28 五项拍板②⑤）────────────────────────────────────────────────
+   上面 B 族的全屏动作表 = 弹窗退场批②令——**联系人行/设备切换等非消息调用方
+   维持**（不回退）；消息类菜单（主会话/好友窗气泡行、文件卡，showAnchoredMenu
+   落 .fm-context-menu.nf-anchor-menu 双类）改锚定浮层：圆角浮层 + 三角尾指向
+   长按的消息内容盒，气泡上方优先、空间不足翻下方（JS 侧 placeStandPopover），
+   横向钳在视口安全区内。配色**跟随主题**（拍板②）：--ds-surface /
+   --ds-border / --color-frame-text / --ds-shadow-pop 令牌，亮主题浅色浮层、
+   暗主题深色浮层——不是样张默认的「始终深色」。
+   菜单本体 user-select:none + -webkit-touch-callout:none（IMG_2556 双弹病灶：
+   菜单打开期间整层抑制 iOS 原生选词/系统菜单；消息行常态可选性不变——
+   .nf-lp-firing 既有机制原样）。项触击域 ≥44px（--mtap 梯）。
+   本块置于 B 族之后，同特异性平局按源序反压铺平规则。 */
+body.mobile-layer .fm-context-menu.nf-anchor-menu {
+  position: fixed !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: auto !important;
+  max-width: calc(100vw - 16px) !important;
+  max-height: calc(100vh - 88px) !important;
+  display: grid !important;
+  grid-template-columns: repeat(5, min(64px, calc((100vw - 44px) / 5)));
+  justify-content: center;
+  align-content: start;
+  background: var(--ds-surface) !important;
+  border: 1px solid var(--ds-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--ds-shadow-pop) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  padding: 6px !important;
+  color: var(--color-frame-text, var(--color-text)) !important;
+  overflow-y: auto;
+  z-index: 330;
+  animation: nf-anchor-pop 0.14s ease-out;
+  transform-origin: 50% 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 翻到锚下方 ⇒ 尾在上缘、弹出原点随向（scale 起点在顶边）。 */
+body.mobile-layer .fm-context-menu.nf-anchor-menu.nf-anchor-below { transform-origin: 50% 0%; }
+@keyframes nf-anchor-pop {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+/* 三角尾：背景继承浮层面色，12×12 旋转 45° 半出半入；X = 锚心钳在浮层内边距内
+   （JS 每次落位写 --nf-tail-x）。浮层自带 1px 描边，尾件取「无描边」取近似
+   （样张同款 background:inherit 折衷）。 */
+body.mobile-layer .fm-context-menu.nf-anchor-menu::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--ds-surface);
+  border-radius: 2px;
+  transform: rotate(45deg);
+  left: var(--nf-tail-x, 50%);
+  margin-left: -6px;
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu:not(.nf-anchor-below)::after {
+  top: calc(100% - 6px);
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu.nf-anchor-below::after {
+  top: -6px;
+}
+/* 网格行间细分隔线（>5 项时 JS 渲染 .nf-anchor-cut）与通栏标题。 */
+body.mobile-layer .fm-context-menu.nf-anchor-menu .nf-anchor-cut {
+  grid-column: 1 / -1;
+  height: 1px;
+  margin: 2px 8px;
+  background: var(--ds-border);
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu .nf-anchor-head {
+  grid-column: 1 / -1;
+  padding: 4px 8px 2px;
+  font-size: var(--mfs-min, 13px);
+  color: var(--color-frame-text-muted, var(--color-text-dim));
+}
+/* 项：图标上/文字下的微信式格（反压 B 族全宽玻璃行规则；危险项沿用
+   --status-word 档——当前消息集合无删除类破坏项，档位留给未来作者令）。 */
+body.mobile-layer .fm-context-menu.nf-anchor-menu button {
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: auto !important;
+  min-height: var(--mtap, 44px);
+  padding: 9px 4px 7px !important;
+  border: none !important;
+  border-radius: 10px !important;
+  background: none !important;
+  color: inherit !important;
+  font-size: var(--mfs-min, 13px);
+  text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu button:active {
+  background: var(--color-frame-hover) !important;
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu button.danger {
+  color: var(--status-word) !important;
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu button .nf-anchor-ic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 23px;
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu button .nf-anchor-ic svg {
+  width: 23px;
+  height: 23px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body.mobile-layer .fm-context-menu.nf-anchor-menu button .nf-anchor-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
+  line-height: 1.2;
+}
+
 /* 词条点击提示保留为视口内小弹层；此处不得将它改回页面化全屏卡。 */
 /* ── D 族：灯箱（本就已全屏）——只补返回钮层级与触击安全。 ────────────── */
 body.mobile-layer .nf-lightbox { z-index: 320; }
