@@ -185,7 +185,11 @@ object KillGate:
     val structureKind = SessionStructure.fromWire(
       suspect.evidence(SessionStructure.EvidenceField).flatMap(_.asString).getOrElse("")
     )
-    val (ladderAllowed, ladderDropped) = SessionStructure.clamp(structureKind, ladder.distinct)
+    // 结构动作集的灰度开关（design §14）：关掉 = **逐字回到旧世界**（看门狗可对任何会话
+    // 冻结/硬恢复/取消），用于回退排障；缺省开（作者裁定 O-11 的结构约束）。
+    val (ladderAllowed, ladderDropped) =
+      if KillGateSwitches.noAutoRestartForBotTempAsk then SessionStructure.clamp(structureKind, ladder.distinct)
+      else (ladder.distinct, Nil)
     val normalized = ladderAllowed
     val clampNote: IO[Unit] =
       if ladderDropped.isEmpty then IO.unit
@@ -271,6 +275,15 @@ object KillGate:
                           nowMs
                         )
                         overreachNote *> (port match
+                          case _ if KillGateSwitches.shadow =>
+                            // 影子模式（design §14）：判词/台账照落，**不执行**——把 Acted 降级成
+                            // Authorized，人可以在日志里对照「如果它动手，会做什么」。
+                            logger
+                              .info(
+                                s"kill-gate-shadow suspect=${suspect.suspectId} would-act=$action " +
+                                  s"permit=${permit.id} (shadow: logged, not executed)"
+                              )
+                              .as(Outcome.Authorized(action, permit))
                           case Some(p) =>
                             execute(permit, action, suspect.suspectId, Some(p), nowMs)
                               .as(Outcome.Acted(action, permit.id))
@@ -281,7 +294,13 @@ object KillGate:
       s"kill-gate-suspect suspect=${suspect.suspectId} session=${suspect.sessionId} kind=${suspect.kind} " +
         s"suspicion=${suspect.suspicion} ladder=${normalized.map(_.toString).mkString("[", ",", "]")} dedupKey=$key"
     ) *> clampNote *>
-      (if normalized.isEmpty then
+      (if !KillGateSwitches.enabled then
+         // 总闸（design §14）：关 ⇒ 只落嫌疑行、零动作——逐字回到「检测器自己动手」的旧路径。
+         // 这一条是**排障回退**，不是灰度分档（作者裁定 O-10：一次全开）。
+         logger
+           .info(s"kill-gate-disabled suspect=${suspect.suspectId} (kill gate off - detector keeps the wheel)")
+           .as(Outcome.Triggered)
+       else if normalized.isEmpty then
          // 阶梯被结构动作集清空 ⇒ **零动作**（连判官都不必问：没有可请求的动作）。
          logger
            .info(s"kill-gate-allowed suspect=${suspect.suspectId} (ladder empty after structure clamp - zero action)")
