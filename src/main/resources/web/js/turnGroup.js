@@ -162,6 +162,19 @@ function rowHasOutputFace(row) {
   return !!(row.querySelector && row.querySelector('.bubble[data-nf-output], .bubble[data-nf-defer-output], .bubble[data-nf-zero-output]'));
 }
 
+/** report 块泡（不含零块戳）：主窗零块角标批的「含 report 块的轮不立行」判据——
+ *  rowHasOutputFace 把零块戳也算 output 面，混段判定要用这条窄口径。 */
+function rowHasReportFace(row) {
+  return !!(row.querySelector && row.querySelector('.bubble[data-nf-output], .bubble[data-nf-defer-output]'));
+}
+
+/** 零块泡（主窗零块角标批 · 作者裁定 2026-12-14「主窗零块角标可点开」）：the row
+ *  carries a folded zero-block bubble (data-nf-zero-output) — the turn badge is
+ *  its ONLY expand entry. */
+function rowHasZeroFace(row) {
+  return !!(row.querySelector && row.querySelector('.bubble[data-nf-zero-output]'));
+}
+
 /** Swap every output-faced bubble in `rows` to the expanded (raw full text,
  *  tags verbatim) or collapsed (output-only) face. No-op on plain bubbles. */
 function swapOutputFaces(rows, expanded) {
@@ -169,6 +182,16 @@ function swapOutputFaces(rows, expanded) {
     const b = row.querySelector('.bubble[data-nf-output]');
     if (b) setOutputExpanded(b, expanded);
     // 零块 root 戳（零块可见性批 2026-11-21）：同一角标同一开关，换成原文/全文。
+    const z = row.querySelector('.bubble[data-nf-zero-output]');
+    if (z) setZeroBlockExpanded(z, expanded);
+  }
+}
+
+/** Zero-ONLY face swap for the main-window (#chat) badge toggle（主窗零块角标批，
+ *  作者裁定 2026-12-14）：点角标只换零块泡的面——report 泡不换原文（主窗 report
+ *  轮外观零改动）、过程行不揭（主窗无过程抽屉，nf-tucked 不动）。 */
+function swapZeroFaces(rows, expanded) {
+  for (const row of rows) {
     const z = row.querySelector('.bubble[data-nf-zero-output]');
     if (z) setZeroBlockExpanded(z, expanded);
   }
@@ -382,12 +405,38 @@ function scopeFromHeader(header) {
  *  State rides on the header's dataset; the header text is never rewritten. */
 function bindHeaderToggle(header) {
   if (header.closest('#chat')) {
+    // 主窗 turn-header 保持展示档（无 chevron、不揭 nf-tucked 过程行）。零块轮
+    // 例外（主窗零块角标批 · 作者裁定 2026-12-14「修成可点开」）：折叠零块正文
+    // 的唯一展开入口就是这枚角标 ⇒ 绑「仅零块换面」toggle——点一下
+    // setZeroBlockExpanded 展开（行随 data-nf-zero-expanded 戳回显，chat.css），
+    // 再点收回；report 泡与过程行一概不动。无零块泡的轮照旧剥 onclick
+    // （展示档外观逐字不变）。
     header.querySelector('.nf-chevron')?.remove();
     header.removeAttribute('role');
     header.removeAttribute('tabindex');
-    header.removeAttribute('aria-expanded');
-    header.onclick = null;
-    header.onkeydown = null;
+    if (!scopeFromHeader(header).some(rowHasZeroFace)) {
+      header.removeAttribute('aria-expanded');
+      header.onclick = null;
+      header.onkeydown = null;
+      return;
+    }
+    const toggleZero = () => {
+      if (header.dataset.turnState !== 'done' && header.dataset.turnState !== 'done-expanded') return;
+      const expand = header.dataset.turnState === 'done';
+      header.dataset.turnState = expand ? 'done-expanded' : 'done';
+      header.setAttribute('aria-expanded', expand ? 'true' : 'false');
+      swapZeroFaces(scopeFromHeader(header), expand);
+      syncInjectionStack(header);
+    };
+    // 零块角标标（chat.css 展开回显族按此豁免 nf-hide-main-non-report 的
+    // turn-header 隐藏：折叠零块正文的唯一入口必须可见可点）。
+    header.dataset.nfZeroBadge = '1';
+    header.setAttribute('role', 'button');
+    header.setAttribute('tabindex', '0');
+    header.onclick = toggleZero;
+    header.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleZero(); }
+    };
     return;
   }
   header.setAttribute('role', 'button');
@@ -511,6 +560,22 @@ export function collapseTurn(view, meta = {}) {
     if (view.nfBareProcessRows) untuckRows(rows.filter(isTuckableRow));
     else tuckRows(rows.filter(isTuckableRow));
     removeWorkline(view);
+    // 主窗零块角标批（作者裁定 2026-12-14）：主窗不立过程摘要行（外观零改动），
+    // 但纯零块轮的角标 = 折叠正文唯一入口 ⇒ 补立一枚 header 并绑仅零块 toggle。
+    // 含 report 块的轮不立（report 泡自身可见，主窗 report 轮外观照旧）；零块戳
+    // 只盖「有展开入口」的终态行（markZeroBlockFace fold 语义）⇒ 见戳即轮已闭合。
+    if (chat.id === 'chat' && rows.some(rowHasZeroFace) && !rows.some(rowHasReportFace)) {
+      const badge = findDoneBadge(rows);
+      const header = buildHeader(chat, scope, {
+        model: (badge && badge.dataset.nfModel) || '',
+        phrase: (badge && badge.dataset.nfPhrase) || '',
+        title: historyBadgeTitle(rows, badge),
+      }, computeTurnStats(rows));
+      header.dataset.turnState = 'done';
+      header.setAttribute('aria-expanded', 'false');
+      bindHeaderToggle(header);
+      syncInjectionStack(header);
+    }
     markClosed(chat);
     return null;
   }
@@ -828,7 +893,12 @@ function markInferredMidTurnRows(chat) {
 
 export function buildTurnSummariesForHistory(chat, opts = {}) {
   if (chat.dataset.nfBareProcessRows === '1' || chat.id === 'chat' || opts.bareProcess || opts.mainChat) {
-    if (chat.id === 'chat' || opts.mainChat) tuckRows(Array.from(chat.children).filter(isTuckableRow));
+    if (chat.id === 'chat' || opts.mainChat) {
+      tuckRows(Array.from(chat.children).filter(isTuckableRow));
+      // 主窗零块角标批（作者裁定 2026-12-14）：历史腿主窗不立过程摘要行（零改动），
+      // 纯零块轮补立角标（折叠正文唯一入口；含 report 块的轮不立，外观照旧）。
+      buildMainZeroTurnBadges(chat);
+    }
     markClosed(chat);
     return;
   }
@@ -868,6 +938,36 @@ export function buildTurnSummariesForHistory(chat, opts = {}) {
   } else {
     markClosed(chat);
   }
+}
+
+/** 主窗零块角标批（作者裁定 2026-12-14「主窗零块角标可点开」）：历史腿给 #chat 的
+ *  纯零块轮补立一枚 turn-header 角标并绑仅零块 toggle（bindHeaderToggle #chat 分支）。
+ *  段切分同主路径判据（非注入用户行断段）；立行判据从严：段内含零块泡 **且不含
+ *  report 块泡** —— 含 report 块的轮主窗从不立行（外观零改动）。零块戳只盖「有
+ *  展开入口」的终态行（outputTag.markZeroBlockFace fold 语义）⇒ 见戳即轮已闭合。 */
+function buildMainZeroTurnBadges(chat) {
+  const kids = Array.from(chat.children).filter(el => el.classList && el.classList.contains('row'));
+  let segStart = 0;
+  const flush = (end) => {
+    const seg = kids.slice(segStart, end);
+    segStart = end + 1;
+    if (seg.length === 0) return;
+    if (!seg.some(rowHasZeroFace) || seg.some(rowHasReportFace)) return;
+    const badge = findDoneBadge(seg);
+    const header = buildHeader(chat, seg, {
+      model: (badge && badge.dataset.nfModel) || '',
+      phrase: (badge && badge.dataset.nfPhrase) || '',
+      title: historyBadgeTitle(seg, badge),
+    }, computeTurnStats(seg));
+    header.dataset.turnState = 'done';
+    header.setAttribute('aria-expanded', 'false');
+    bindHeaderToggle(header);
+    syncInjectionStack(header);
+  };
+  kids.forEach((r, i) => {
+    if (isNonInjectedUserRow(r)) flush(i);
+  });
+  flush(kids.length);
 }
 
 function summarizeSegment(chat, seg) {

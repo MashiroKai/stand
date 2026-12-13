@@ -7,7 +7,9 @@
 // script drives the *actual* user path — click #usage-btn, wait for the heatmap's
 // first painted frame — and reports:
 //   · performance.now() delta around the open (what the author feels);
-//   · every /api/usage/aggregate request the panel issued (8 = 7 summary + 1 heatmap);
+//   · every /api/usage/aggregate request the panel issued (9 = 8 summary + 1 heatmap;
+//     the 8th summary read is the unfiltered dim=agent OPTIONS source for the tag
+//     filters, task-4755 ruling "keep the dropdown, fix its internals" 2026-12-14);
 //   · the open repeated N times (cold first open = one full scan, then warm opens).
 //
 // Isolation + process hygiene: only the URL given via NEBFLOW_URL is touched; the

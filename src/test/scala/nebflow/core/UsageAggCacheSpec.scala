@@ -102,6 +102,31 @@ class UsageAggCacheSpec extends FunSuite:
     )
   }
 
+  test("buckets carry per-bucket costEquivalent; the real top wins despite lexical order (task-4755)") {
+    // Cache-build path of the ranking pin: every bucket emits its billed-input
+    // equivalent, so the dashboard's max-by-costEquivalent pickTop selects the
+    // real top consumer even when it is not the lexically-first bucket.
+    val cells = List(
+      UsageAggCell("2026-12-31T20", "p", "m1", "agent-alpha", "default", UsageCounters(1L, 10_000L, 0L, 0L, 0L)),
+      UsageAggCell(
+        "2026-12-31T20",
+        "p",
+        "m2",
+        "subagent",
+        "default",
+        UsageCounters(2L, 2_000_000L, 0L, 1_500_000L, 0L)
+      ),
+      UsageAggCell("2026-12-31T21", "p", "m3", "temp", "default", UsageCounters(1L, 50_000L, 0L, 25_000L, 0L))
+    )
+    val agg = UsageAggCache.build(cells, Some("agent"), None, None, None)
+    val byKey = agg.buckets.map(b => b.key -> b).toMap
+    assertEquals(byKey("agent-alpha").costEquivalent, 10_000L)
+    assertEquals(byKey("subagent").costEquivalent, 650_000L)
+    assertEquals(byKey("temp").costEquivalent, 27_500L)
+    assertEquals(agg.buckets.head.key, "agent-alpha", "trap shape: the lexical head is not the max")
+    assertEquals(agg.buckets.maxBy(_.costEquivalent).key, "subagent")
+  }
+
   test("mergeCells is order independent, additive per key, and sorted by key") {
     val a = List(
       UsageAggCell("2026-12-31T20", "p1", "m", "a", "default", UsageCounters(1L, 10L, 0L, 0L, 0L)),

@@ -73,6 +73,27 @@ private[gateway] object RegistryRoutes:
           Ok(nebflow.llm.ModelRegistry.loadForApi.asJson)
         }
 
+      // GET /models/thinking-caps — 端点思考能力表（thinking-mode-gap 阶段 2 批，
+      // 2026-12-14）：引擎内置实测表（[[nebflow.shared.ThinkingCaps]]，136 次端点
+      // 实测）× `stand.json` provider 覆盖。消费面 = 设置页「模型 → 思考」成对控件
+      // 与输入栏思考浮层的「如实标注」（每档右侧的实发键值 / 映射去向 / 「关」
+      // 禁用原因）。这是如实标注数据，不是按模型配置面（2026-10-29 作者令）。
+      case req @ GET -> Root / "models" / "thinking-caps" =>
+        withAuth(req) {
+          IO.blocking {
+            val configPath = nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)
+            if os.exists(configPath) then
+              parser
+                .parse(os.read(configPath))
+                .toOption
+                .flatMap(_.as[nebflow.shared.NebflowServiceConfig].toOption)
+            else None
+          }.flatMap {
+            case Some(cfg) => Ok(Json.obj("caps" -> nebflow.shared.ThinkingCaps.capsNode(cfg)))
+            case None => Ok(Json.obj("caps" -> Json.arr()))
+          }
+        }
+
       // PUT /models/capabilities — update a single model's capability tags
       case req @ PUT -> Root / "models" / "capabilities" =>
         withAuth(req) {

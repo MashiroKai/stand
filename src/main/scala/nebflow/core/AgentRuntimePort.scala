@@ -83,6 +83,14 @@ trait AgentRuntimePort extends AgentRegistryPort:
   def externalThinkingConfig: IO[ThinkingConfig] = IO.pure(ThinkingConfig())
 
   /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面
+   * （Bot 主会话 mainThinking / 子智能体 owner bot subagentThinking）> 槽位面
+   * （temp / subagent / bot-default 槽 sidecar）> 全局。外部执行器腿同链跟进
+   * （ExternalSessionRunner 单点消费）。缺省实现 = 全局（既有测试夹具零改动）。
+   */
+  def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] = externalThinkingConfig
+
+  /**
    * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论：解析不出
    * 有效路由 ⇒ 保持冻结不唤醒，不回退旧绑定）。缺省 NotEquipped = 端口未接线的既有
    * 调用方/测试装配零改动；生产实现 = SharedResources（providerRegistry 热读 configRef

@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.*
 import io.circe.parser.*
 import io.circe.syntax.*
-import nebflow.core.SocialSearchMessageHit
+import nebflow.core.{SocialMentionHit, SocialMentionRef, SocialSearchMessageHit}
 import nebflow.neblink.core.*
 import nebflow.neblink.core.FriendCodecs.given
 import nebflow.shared.{FriendSummary, GroupSummary, PathUtil, SocialMessageEntry, SocialMessageWindow}
@@ -42,7 +42,10 @@ final case class StoredMessageRecord(
 )
 
 object SocialHistoryStore:
-  val SchemaVersion: Int = 2 // 2 = 批5（2026-12-12）加性列 sender_bot（幂等 ALTER 补列）
+  // 2 = 批5（2026-12-12）加性列 sender_bot（幂等 ALTER 补列）
+  // 3 = group-bot 批0（2026-12-14）加性：messages.mentions_json 列 + roster_group_bots
+  //     名册缓存表（幂等 columnExists 补列套路；schema 2 旧库升级后旧数据零丢失）
+  val SchemaVersion: Int = 3
   val CodeCorrupt: String = "SOCIAL_STORE_CORRUPT"
   val CodeUnavailable: String = "SOCIAL_STORE_UNAVAILABLE"
 
@@ -108,7 +111,29 @@ object SocialHistoryStore:
       |  user_id TEXT NOT NULL,
       |  synced_at INTEGER NOT NULL,
       |  PRIMARY KEY(group_id, user_id)
-      |)""".stripMargin
+      |)""".stripMargin,
+    // group-bot 批0（2026-12-14，design §2.3/D7）：群内 Bot 名册的**本地缓存**表 ——
+    // 镜像服务端 `GET /api/my-group-bots` 对账行（`MyGroupBotEntry`：全部 state 的行
+    // 都进缓存，`removed` 行正是清桥绑定的信号）+ `synced_at`。主键 = 复合身份
+    // `(conversation_id, owner_user_id, bot_id)`（`bot-<8hex>` 非全局唯一，design D10）。
+    // 服务端 `group_bots` 的 `intro/avatar_json/expires_ms` 不进缓存（对账面不携带；
+    // 后续批次按需走同款 columnExists 加列）。本批只做加性 DDL，写入方在批2 引擎。
+    """CREATE TABLE IF NOT EXISTS roster_group_bots (
+      |  conversation_id TEXT NOT NULL,
+      |  owner_user_id   TEXT NOT NULL,
+      |  bot_id          TEXT NOT NULL,
+      |  display_name    TEXT NOT NULL,
+      |  state           TEXT NOT NULL,
+      |  host_device_id  TEXT,
+      |  created_ms      INTEGER NOT NULL,
+      |  approved_ms     INTEGER,
+      |  activated_ms    INTEGER,
+      |  removed_ms      INTEGER,
+      |  removed_by      TEXT,
+      |  synced_at       INTEGER NOT NULL,
+      |  PRIMARY KEY (conversation_id, owner_user_id, bot_id)
+      |)""".stripMargin,
+    "CREATE INDEX IF NOT EXISTS idx_roster_group_bots_owner ON roster_group_bots(owner_user_id, bot_id)"
   )
 
   def parseMediaPaths(raw: Option[String]): Map[String, String] =
@@ -195,6 +220,12 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       // IF NOT EXISTS 不会补列 ⇒ 这里幂等补一次（PRAGMA table_info 先判，缺才 ALTER）。
       // 旧库补列后既有行的值为 NULL ⇒ 反序列化为 None（= 无身份的普通消息，零迁移）。
       if !columnExists(st, "messages", "sender_bot") then st.execute("ALTER TABLE messages ADD COLUMN sender_bot TEXT")
+      // 加性列（group-bot 批0 2026-12-14）：服务端批1 的 `mentions_json` 本地镜像 ——
+      // wire 形态 `[{"ownerUserId":…,"botId":…}]`（服务端裁决后的提及集）。旧库补列后
+      // 既有行值为 NULL ⇒ 查询侧按「无提及」处理（零迁移）。只读 CLI 路径不跑本段
+      // DDL（openReadOnly 不进 runDdl）—— schema 2 旧库上由引擎的写路径按需升级。
+      if !columnExists(st, "messages", "mentions_json") then
+        st.execute("ALTER TABLE messages ADD COLUMN mentions_json TEXT")
     finally st.close()
     val ps = conn.prepareStatement("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)")
     try
@@ -856,6 +887,95 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
           finally rs.close()
         finally ps.close()
       }.map(_.map(_.getOrElse(Nil)))
+
+  /**
+   * 群聊 Bot 批0（2026-12-14，design §10）：本地 `mentions` 查询的**唯一实现**
+   * （工具与 CLI 共用一份，今天本地库此前无此查询）。读 `messages.mentions_json`
+   * （schema 3 加性列）；schema 2 旧库无此列 ⇒ 提及行必不存在，直接空表返回（不报错、
+   * 不迁移 —— 只读调用方零写）。行按 `created_at` 倒序，`limit` 上限 5000。
+   *
+   * 过滤语义（复用 `searchMessages` 同源的投影列）：
+   *   - `bot`：命中行 refs 中任一 `ownerUserId` **或** `botId` 精确匹配；
+   *   - `state`：该行首个提及目标在 `roster_group_bots` 名册缓存的当前 state
+   *     （`pending|approved|active|removed`；无缓存行 ⇒ 不匹配带 state 的查询）。
+   */
+  def queryMentions(
+    bot: Option[String] = None,
+    state: Option[String] = None,
+    limit: Int = 200
+  ): IO[Either[SocialStoreError, List[SocialMentionHit]]] =
+    val boundedLimit = if limit <= 0 then 200 else math.min(limit, 5000)
+    val botNeedle = bot.map(_.trim).filter(_.nonEmpty)
+    val stateNeedle = state.map(_.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty)
+
+    def rosterStateMap(conn: java.sql.Connection): Map[(String, String, String), String] =
+      try
+        val st = conn.createStatement()
+        val rs = st.executeQuery("SELECT conversation_id, owner_user_id, bot_id, state FROM roster_group_bots")
+        try
+          val b = Map.newBuilder[(String, String, String), String]
+          while rs.next() do b += ((rs.getString(1), rs.getString(2), rs.getString(3)) -> rs.getString(4))
+          b.result()
+        finally
+          rs.close()
+          st.close()
+      catch case _: SQLException => Map.empty // schema 2 旧库无此表 ⇒ 无名册可过滤
+
+    withRead { conn =>
+      val colSt = conn.createStatement()
+      val hasMentionsColumn =
+        try columnExists(colSt, "messages", "mentions_json")
+        finally colSt.close()
+      if !hasMentionsColumn then Nil
+      else
+        val roster = rosterStateMap(conn)
+        val sql =
+          """SELECT m.conversation_id, m.message_id, m.sender_id, m.kind AS msg_kind, m.body, m.created_at,
+            |       m.mentions_json,
+            |       COALESCE(c.kind, 'friend') AS conv_kind,
+            |       COALESCE(c.peer_id, '') AS peer_id,
+            |       COALESCE(NULLIF(rg.title, ''), NULLIF(rf.display_name, ''), NULLIF(rf.username, ''), NULLIF(c.title, ''), m.conversation_id) AS source_name
+            |FROM messages m
+            |LEFT JOIN conversations c ON m.conversation_id = c.conversation_id
+            |LEFT JOIN roster_friends rf ON c.peer_id = rf.user_id
+            |LEFT JOIN roster_groups rg ON m.conversation_id = rg.group_id
+            |WHERE TRIM(COALESCE(m.mentions_json, '')) <> ''
+            |ORDER BY m.created_at DESC, m.message_id DESC
+            |LIMIT ?
+            |""".stripMargin
+        val ps = conn.prepareStatement(sql)
+        try
+          ps.setInt(1, boundedLimit)
+          val rs = ps.executeQuery()
+          try
+            val buf = List.newBuilder[SocialMentionHit]
+            while rs.next() do
+              val convId = rs.getString("conversation_id")
+              val refs = SocialMentionRef.decodeJson(Option(rs.getString("mentions_json")).getOrElse(""))
+              val botOk = botNeedle.forall(n => refs.exists(r => r.ownerUserId == n || r.botId == n))
+              if refs.nonEmpty && botOk then
+                val firstState = refs.headOption.flatMap(r => roster.get((convId, r.ownerUserId, r.botId)))
+                val stateOk = stateNeedle.forall(s => firstState.exists(_.toLowerCase(Locale.ROOT) == s))
+                if stateOk then
+                  buf += SocialMentionHit(
+                    hit = SocialSearchMessageHit(
+                      conversationId = convId,
+                      messageId = rs.getLong("message_id"),
+                      senderId = rs.getString("sender_id"),
+                      kind = rs.getString("msg_kind"),
+                      body = rs.getString("body"),
+                      createdAt = rs.getLong("created_at"),
+                      scope = rs.getString("conv_kind"),
+                      sourceName = Option(rs.getString("source_name")).getOrElse(""),
+                      peerId = Option(rs.getString("peer_id")).getOrElse("")
+                    ),
+                    mentions = refs,
+                    botState = firstState
+                  )
+            buf.result()
+          finally rs.close()
+        finally ps.close()
+    }.map(_.map(_.getOrElse(Nil)))
 
   def getDeliveryState(conversationId: String): IO[Either[SocialStoreError, Option[DeliveryState]]] =
     withRead { conn =>

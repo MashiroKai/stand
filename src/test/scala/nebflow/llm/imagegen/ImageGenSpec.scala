@@ -71,6 +71,17 @@ class ImageGenSpec extends munit.FunSuite:
     assert(!body.noSpaces.toLowerCase.contains("bearer"))
   }
 
+  test("OpenAiImages.buildBody: responseFormat 可配——缺省 url，b64_json 直传（USTC litellm 强校验批 2026-12-14）") {
+    val b64 = ImageGenAdapters.OpenAiImages.buildBody(
+      "qwen-image-2.1",
+      sampleReq,
+      responseFormat = "b64_json"
+    )
+    assertEquals(b64.hcursor.downField("response_format").as[String].toOption, Some("b64_json"))
+    val default = ImageGenAdapters.OpenAiImages.buildBody("qwen-image-2.1", sampleReq)
+    assertEquals(default.hcursor.downField("response_format").as[String].toOption, Some("url"))
+  }
+
   test("Imagen.buildBody: instances/parameters 双段协议") {
     val body = ImageGenAdapters.Imagen.buildBody("imagen-3.0-generate-002", sampleReq)
     assertEquals(
