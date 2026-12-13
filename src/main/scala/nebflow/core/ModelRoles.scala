@@ -30,6 +30,13 @@ object ModelRoles:
   val SubagentWire = "subagent"
   val SmallLlmWire = "small-llm"
 
+  /**
+   * Temp 临时会话思考槽（thinking-mode-gap 阶段 2 批，口径 B 作者拍板 2026-12-14）：
+   * 临时会话的**模型格跟随 Bot 默认不可选**，思考是独立面（默认 =「跟随全局默认」），
+   * 落 `agents/temp/agent.json` 的 `thinking` 键。不是模型槽——模型写闸不受影响。
+   */
+  val TempThinkingSlot = "temp"
+
   /** 槽目录名（与 wire 名同形：三类槽都按目录名寻址，无别名分裂）。 */
   val BotDefaultSlot: String = BotDefaultWire
 
@@ -99,6 +106,17 @@ object ModelRoles:
       .filter(_.nonEmpty)
     wire.flatMap(w => Slots.find(_._1 == w).map(_._3))
   end slotOfSessionId
+
+  /**
+   * 会话 → **思考**槽（thinking-mode-gap 阶段 2 批）：与 `slotOfSessionId` 同路由，
+   * 唯一分歧 = `temp-` 前缀归 [[TempThinkingSlot]]（思考独立面；模型侧 temp 仍归
+   * bot-default）。主会话（无前缀命中）⇒ None ⇒ 调用方回落 bot-default 槽。
+   */
+  def thinkingSlotOfSessionId(sessionId: Option[String]): Option[String] =
+    sessionId.map(_.trim).filter(_.nonEmpty).flatMap { id =>
+      if id.toLowerCase.startsWith("temp-") then Some(TempThinkingSlot)
+      else slotOfSessionId(Some(id))
+    }
 
   def pinOwnerSlot(sessionId: String, delegateMode: Option[String] = None): Option[String] =
     val id = sessionId.trim

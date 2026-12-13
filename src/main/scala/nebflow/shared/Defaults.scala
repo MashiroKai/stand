@@ -74,10 +74,14 @@ object Defaults:
    * `OpenAiAdapter.budgetToEffort` (≤8192 → medium).
    *
    * 32768 = the highest budget the product can produce
-   * (`web/js/sidebar.js` `EFFORT_BUDGETS.high`), so no reachable configuration
-   * is ever clamped; the clamp keeps its original job of bounding hand-edited /
-   * legacy values (`sidebar.js effortFromConfig` tolerates legacy > 32768) that
-   * crash some providers (zhipu/glm — see `interface.scala` thinking clamp).
+   * (the effort-tier UI budget table: 高 = 32768；最高 UI 65536 但引擎钳 32768 —
+   * see `web/js/composerCapsules.js` EFFORT_BUDGETS + the effort face), so no
+   * reachable configuration is ever clamped; the clamp keeps its original job of
+   * bounding hand-edited / legacy values (`sidebar.js effortFromConfig` tolerates
+   * legacy > 32768) that crash some providers (zhipu/glm — see `interface.scala`
+   * thinking clamp).
+   * （thinking-mode-gap 阶段 2 批订正：产品档位早已从「最高档=high」迁到六档
+   * effort 面（off/minimal/low/medium/high/max），旧注释「产品最高档=high」过时。）
    */
   val MaxThinkingBudget = 32768
 

@@ -268,6 +268,8 @@ async function fetchAllRoles(onUpdate = () => {}) {
   // 但公网隧道腿每趟要多付一整趟 RTT（实测 link.mystand.space 单请求 0.11–0.28s），
   // 六趟串起来就是三次「点了没反应」。并行后首屏只等一趟。
   await Promise.all([...ROLES, SMALL_LLM].map((role) => fetchModelOf(role, onUpdate)));
+  // 思考槽位面（阶段 2 批）：temp 思考独立面预取（失败静默）。
+  await fetchTempThinking();
 }
 
 /** 台账 #937：全部角色读数失败 = 面板不可用态（未登录 / 引擎不可达）。
@@ -901,6 +903,9 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
           }
         });
         row.appendChild(select);
+        // 思考强度（样张视图②：紧跟模型选格）。作者令 2026-12-14：无小字注记，
+        // 只挂控件本身；保存路径经 emitChainChange 全节重渲自然刷新。
+        row.appendChild(buildSlotThinkingControl(role, st.data.thinking));
       }
     }
     container.appendChild(row);
@@ -1111,6 +1116,133 @@ function orderSectionHead(container) {
   }
 }
 
+// ── 思考槽位面（thinking-mode-gap 阶段 2 批，2026-12-14）────────────────────────
+// 「每个槽内先选模型、紧跟选思考强度」成对控件（样张视图②）+ Temp 独立思考行（口径 B）。
+// 写面 = PUT /api/agents/:role/thinking（引擎 slot sidecar `thinking` 键热读）；
+// null = 跟随下层（temp/small-llm 语义：跟随全局默认 / 默认关）。作者令 2026-12-14：
+// 无小字注记——映射在后端做（引擎按端点能力表实发），本面不拉 thinking-caps。
+const THINKING_TIERS = ['minimal', 'low', 'medium', 'high', 'max'];
+const THINKING_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+
+/** 槽位思考 UI 值 → wire 形（'' = 跟随下层 = null；'off' = 槽级显式关；tier = 开+档）。 */
+function thinkingUiToWire(value) {
+  if (!value) return null;
+  if (value === 'off') return { enabled: false };
+  const effort = /** @type {'minimal'|'low'|'medium'|'high'|'max'} */ (value);
+  return { enabled: true, effort, budgetTokens: THINKING_BUDGETS[effort] || 8192 };
+}
+
+/** 服务端 ThinkingConfig → UI 值（null / 'off' / tier）。 */
+function thinkingWireToUi(tc) {
+  if (!tc || typeof tc !== 'object') return '';
+  if (tc.enabled === false) return 'off';
+  return THINKING_TIERS.includes(tc.effort) ? tc.effort : '';
+}
+
+/** 槽位思考写面（与 putChain 同纪律：toast + 台账刷新 + 链节同步）。 */
+async function putSlotThinking(role, wire) {
+  try {
+    const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/thinking`, {
+      method: 'PUT',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thinking: wire }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${resp.status}`);
+    }
+    const fresh = await resp.json();
+    const st = roleState.get(role);
+    if (st?.data) st.data.thinking = fresh.thinking ?? null;
+    window.__showToast?.(t('model.saved'), 'success');
+    emitChainChange();
+  } catch (e) {
+    window.__showToast?.(String(e.message || e), 'error');
+    emitChainChange(); // 重渲回服务端权威值
+  }
+}
+
+/**
+ * 槽内「思考强度」控件（样张视图②：紧跟模型格）。作者令 2026-12-14：无小字注记
+ * ——槽位旁只留控件本身，映射在后端做（引擎按端点能力表实发）。
+ * @param {string} role 槽名（bot-default / subagent / small-llm / temp）
+ * @param {object|null} current 服务端 thinking 值（null = 跟随下层）
+ * @returns {HTMLSelectElement}
+ */
+function buildSlotThinkingControl(role, current) {
+  const select = document.createElement('select');
+  select.id = `thinking-slot-select-${role}`;
+  select.className = 'mp-add-select mp-settings-role-thinking';
+  select.setAttribute('aria-label', `${roleLabel(role)} — ${t('settings.thinkingMode')}`);
+  const follow = document.createElement('option');
+  follow.value = '';
+  follow.textContent = t('thinking.slotFollow');
+  select.appendChild(follow);
+  for (const value of ['off', ...THINKING_TIERS]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value === 'off' ? t('settings.thinkingEffort.off') : t(`composer.think.level.${value}`);
+    select.appendChild(option);
+  }
+  select.value = thinkingWireToUi(current);
+  select.addEventListener('change', () => {
+    void putSlotThinking(role, thinkingUiToWire(select.value));
+  });
+  return select;
+}
+
+/** 槽位面思考读数合并进 fetchAllRoles（temp 思考槽单独读）。 */
+async function fetchTempThinking() {
+  const st = roleState.get('temp-thinking') || {};
+  roleState.set('temp-thinking', st);
+  try {
+    const resp = await fetch('/api/agents/temp/thinking', { headers: authHeaders() });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    st.data = await resp.json();
+    st.error = null;
+  } catch (error) {
+    st.data = null;
+    st.error = { kind: 'error', detail: String(error?.message || error) };
+  }
+}
+
+/**
+ * Temp 临时会话思考行（口径 B 2026-12-14）：模型格跟随 Bot 默认**不可选**，
+ * 只有思考独立面（默认 =「跟随全局默认」）。
+ */
+function buildTempThinkingRow(container) {
+  const botSt = roleState.get(BOT_DEFAULT);
+  const botEffective = chainRefs(botSt?.data?.effectiveChain)[0] || '';
+  const st = roleState.get('temp-thinking');
+  // 作者令 2026-12-14：小字说明一律去（tempInfo 原在 i 钮浮层里——拿不准是否
+  // 作者所指，按「先去掉再报经理」处理；要恢复可复用 settingsModelCard 第 4 参）。
+  const row = settingsModelCard(t('thinking.tempTitle'), 'temp-thinking-select', '', '');
+  row.id = 'temp-thinking-settings-row';
+  // 🔴 data-role 必须在册：syncRows 以 [data-role] 匹配增量行——无 role 的行会被
+  // 兜底选择器 '#small-llm-settings-row' 错误匹配（重渲时错位替换）。
+  row.dataset.role = 'temp-thinking';
+  const modelSelect = document.createElement('select');
+  modelSelect.id = 'temp-thinking-model-follow';
+  modelSelect.className = 'mp-add-select mp-settings-role-model';
+  modelSelect.disabled = true;
+  const opt = document.createElement('option');
+  opt.value = '';
+  opt.textContent = botEffective
+    ? t('thinking.tempModelFollow', { model: botEffective })
+    : t('thinking.tempModelFollowsEmpty');
+  modelSelect.appendChild(opt);
+  row.appendChild(modelSelect);
+  row.appendChild(buildSlotThinkingControl('temp', st?.data?.thinking ?? null));
+  if (st?.error) {
+    const message = document.createElement('div');
+    message.className = 'mp-note';
+    message.textContent = `${t('model.loadFailed')} · ${st.error.detail}`;
+    row.appendChild(message);
+  }
+  return row;
+}
+
+
 /** 小模型槽行（披露体内，开档才造）。 */
 function buildSmallLlmRow(container) {
   const small = roleState.get(SMALL_LLM);
@@ -1131,6 +1263,9 @@ function buildSmallLlmRow(container) {
     const target = /** @type {HTMLSelectElement} */ (event.target);
     void putChain(SMALL_LLM, target.value ? [target.value] : null);
   });
+  // 思考强度（样张视图②）：小 LLM 槽思考——**默认关**（引擎 KernelCall 单点：
+  // 槽未配置 = 不发任何思考键），显式配置才生效。
+  row.appendChild(buildSlotThinkingControl(SMALL_LLM, small?.data?.thinking));
   if (small?.error) {
     const message = document.createElement('div');
     message.className = 'mp-note';
@@ -1246,6 +1381,10 @@ function renderChainSectionBody(container) {
   const draft = document.createElement('div');
   renderSettingsRoleSelector(draft, container, [BOT_DEFAULT, 'subagent']);
   draft.appendChild(buildSmallLlmRow(container));
+  // Temp 临时会话默认思考行（口径 B，2026-12-14）：模型格跟随 Bot 默认不可选，
+  // 思考独立面默认「跟随全局默认」。行序 = 三槽之后（样张视图②）；进 **draft 流**
+  // （syncRows 以 data-role 增量同步——直挂 container 会在每次重渲重复堆行）。
+  draft.appendChild(buildTempThinkingRow(container));
   syncRows(draft, container, list);
   // 分叉披露注记（model-route 分叉不可见批）：三类默认模型行恒在册 ⇒ 这行**必须**
   // 与行同时渲染，否则子智能体独立钉住某模型时设置页没有任何一行点破「它不受

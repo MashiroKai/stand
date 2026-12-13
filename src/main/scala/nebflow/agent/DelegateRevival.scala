@@ -397,6 +397,18 @@ object DelegateRevival:
         Ref.of[IO, IO[Unit]](IO.unit).flatMap { cleanup =>
           val admitted = Ref.unsafe[IO, Option[SubAgentTask]](None)
           val attempt = for
+            // 运行快照清零·复活腿（frozen-wake follow-up 批 2026-12-14 · 作者裁定①
+            // 「唤醒一律用当前生效路由」）：冻结唤醒走本腿时，先结束冻结轮遗留的持久
+            // running pin——否则新 actor 首个 dispatch 会经「持久 pin 仍在跑且内存
+            // currentRunId 缺席」分支复用冻结时刻的旧绑定。只动冻结唤醒腿；boot 复活
+            // 的**在飞孤儿**（engine-restart 恢复，非冻结唤醒）保持链快照连续语义不动。
+            _ <-
+              if frozen.isDefined then
+                deps.resources.sessionStore.readSlotModelPin(task.taskId).flatMap {
+                  case Some(pin) if pin.running => deps.resources.sessionStore.endSlotModelRun(task.taskId, pin.runId)
+                  case _ => IO.unit
+                }
+              else IO.unit
             // Re-read and verify the checkpoint before changing the task row or spawning.
             rawTranscript <- deps.resources.sessionStore.loadMessagesForSession(task.taskId)
             safe <- nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, rawTranscript)

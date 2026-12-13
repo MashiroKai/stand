@@ -458,7 +458,10 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     resumeSid: Option[String]
   ): IO[Unit] =
     (for
-      thinking <- spec.resources.externalThinkingConfig
+      // 外部执行器同链跟进（thinking-mode-gap 阶段 2 批，2026-12-14）：思考解析链
+      // （会话手选 > Bot 面 > 槽位面 > 全局）——与内置子智能体腿同一解析面；
+      // 未覆写端口（测试夹具）回落全局（`AgentRuntimePort` 缺省实现）。
+      thinking <- spec.resources.effectiveThinkingForSession(Some(sessionId))
       catalog <-
         if ex.id == "codex" && thinking.enabled && thinking.effort.nonEmpty && spec.model.exists(_.nonEmpty) then
           IO.blocking(ExternalReasoning.catalog(spec.binPath, spec.model.get))

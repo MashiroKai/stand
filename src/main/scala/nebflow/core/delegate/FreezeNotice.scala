@@ -103,28 +103,29 @@ object FreezeNotice:
    * 一条冻结的**错误类型**（合并窗口的归并键）。
    *
    * 判据**不另写一份分类**：`ProviderFault.Table` 是唯一真源（`familyWire` 线值），
-   * 本方法只做投影：
-   *   - `Tier.Escalate`（真失败）⇒ [[DeterministicFamily]]；
-   *   - 正文命中判据表 ⇒ 该族线值（`quota-balance` / `auth-subscription` /
-   *     `upstream-5xx` / `connect-timeout` / `format-rejected` / `rate-limited`）；
+   * 本方法只做投影，读序（frozen-wake follow-up 批 2026-12-14 起结构化族优先）：
+   *   - `Tier.Escalate`（真失败）⇒ [[DeterministicFamily]]（安全方向不变：宁可多报
+   *     一条，不许把 bug 静音）；
+   *   - 详情诊断前缀的**结构化族**（`family=<族>`，冻结时刻写入）⇒ 该族线值——
+   *     中性化包装的详情猜不出族，冻结时刻记下的族是权威；
+   *   - 正文命中判据表 ⇒ 该族线值（存量无前缀记录照旧）；
    *   - 正文全未命中 ⇒ 原因码兜底：`cancelled-by-quota` 归 `quota-balance`（原因码本身
    *     就是额度族），其余 `llm-failure` 归 [[UnclassifiedProviderFamily]]。
-   *
-   * 安全方向：正文若同时像缺陷（判据表首行优先命中确定性缺陷），即使呈现面判为静默，
-   * 本方法也返回 [[DeterministicFamily]] ⇒ `planAlerts` 把它**放进缺陷腿立即告警**
-   * （宁可多报一条，不许把 bug 静音）。
    */
   def familyOfItem(i: Item): String =
     if i.tier == Tier.Escalate then DeterministicFamily
     else
-      // 判据表读**剥掉诊断前缀**的正文（`errorType=Timeout` 自带的 "timeout" 字样
-      // 不得替正文选族——第二波补详批的防串档闸）。
-      ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(i.detail)) match
+      DelegateFreeze.structuredFamilyOf(i.detail) match
         case Some(f) => ProviderFault.familyWire(f)
         case None =>
-          if i.reason == DelegateFreeze.wireValue(DelegateFreeze.Reason.CancelledByQuota) then
-            ProviderFault.familyWire(ProviderFault.Family.QuotaBalance)
-          else UnclassifiedProviderFamily
+          // 判据表读**剥掉诊断前缀**的正文（`errorType=Timeout` 自带的 "timeout" 字样
+          // 不得替正文选族——第二波补详批的防串档闸）。
+          ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(i.detail)) match
+            case Some(f) => ProviderFault.familyWire(f)
+            case None =>
+              if i.reason == DelegateFreeze.wireValue(DelegateFreeze.Reason.CancelledByQuota) then
+                ProviderFault.familyWire(ProviderFault.Family.QuotaBalance)
+              else UnclassifiedProviderFamily
 
   /** 是否并进合并窗口的 provider 族（确定性缺陷族不进窗口——它必须即时单独通知）。 */
   def inMergeWindow(i: Item): Boolean =

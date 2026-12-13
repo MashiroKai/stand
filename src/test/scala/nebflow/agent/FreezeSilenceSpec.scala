@@ -705,7 +705,11 @@ class FreezeSilenceSpec extends CatsEffectSuite:
       "ConnectException: Connection refused",
       "java.net.SocketTimeoutException: connect timed out",
       "cmdcode/deepseek-flash: 400 invalid request — Input too long",
-      "request rejected: maximum context length exceeded (context_length_exceeded)"
+      "request rejected: maximum context length exceeded (context_length_exceeded)",
+      // frozen-wake follow-up 批 2026-12-14（族表补全）：额度耗尽事故的原始形状——
+      // UTSC 422 budget_exceeded；旧表漏 `budget_exceeded`/422 ⇒ 判不出族（族闸挡死
+      // 健康探针自动续跑的实证缺口），现在命中 quota-balance（可恢复）。
+      "Provider UTSC/glm-5.3-flash transient failure 1/3 HttpError: statusCode: 422 error/budget_exceeded(code=422) | upstream=ExceededBudget: Key over 3h budget. Spend=$30.0513, Limit=$30.00"
     )
     recoverable.foreach { d =>
       assert(ProviderFault.isRecoverable(d), s"recoverable family missed: $d")

@@ -331,6 +331,38 @@ case class SharedResources(
 
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
 
+  /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面 >
+   * 槽位面 > 全局。Bot 面判据 = [[BotIdentityResolver.resolveForSession]]（Bot
+   * 主会话 → `mainThinking`）else [[BotIdentityResolver.resolveOwnerBotForSubagent]]
+   * （子智能体 → owner bot 的 `subagentThinking`）；槽位面 =
+   * `SchemePolicy.thinkingSlotFor`（temp / subagent / bot-default 槽 sidecar 热读）。
+   * 与安全链（resolveSafetyModeChain）同形；解析失败一律降级 None（fail-safe）。
+   * 外部执行器腿经 `AgentRuntimePort.effectiveThinkingForSession` 同链跟进。
+   */
+  override def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] =
+    val sid = sessionId.map(_.trim).filter(_.nonEmpty)
+    for
+      overrides <- sessionThinkingOverrides.get
+      global <- thinkingConfigRef.get
+      botFace <-
+        sid match
+          case None => IO.pure(None: Option[ThinkingConfig])
+          case Some(s) =>
+            BotIdentityResolver
+              .resolveForSession(Some(s), sessionStore)
+              .flatMap {
+                case Some(bot) => IO.pure(bot.mainThinking)
+                case None =>
+                  BotIdentityResolver
+                    .resolveOwnerBotForSubagent(Some(s), agentRegistry, sessionStore)
+                    .map(_.flatMap(_.subagentThinking))
+              }
+              .handleErrorWith(_ => IO.pure(None))
+      slotFace = IO.pure(nebflow.core.SchemePolicy.ownThinkingOf(nebflow.core.SchemePolicy.thinkingSlotFor(sid)))
+      slot <- slotFace
+    yield sid.flatMap(overrides.get).orElse(botFace).orElse(slot).getOrElse(global)
+
   /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
   override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
 
@@ -602,6 +634,39 @@ case class SharedResources(
   /** 查询当前正在运行且属于目标模型槽的会话数。 */
   def runningSlotCount(slot: String): IO[Int] =
     agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
+
+  /**
+   * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论的**生产实装**）：
+   * 会话「唤醒那一刻的生效路由」能否解析出至少一个已配置候选。判据面与下次 dispatch
+   * **同一真相**：会话模型胶囊（`sessionModelOverrides`，作者对单会话的显式路由，在场
+   * 即 Resolved）∪ 槽链解析（`ModelRoles.slotChainOf` 现读槽位 agent.json →
+   * `getCandidatesForAgentUnfiltered`——provider 在配置 ∧ 未摘除 ∧ 模型在列，链深
+   * = preferred 单根，与请求路径同一取链函数）。registry 未装配（测试/简化 fx 传
+   * null）⇒ NotEquipped，闸旁路零行为变化。全链 fail-soft：预检读数故障绝不拦住唤醒。
+   */
+  override def probeWakeRoute(sessionId: String): IO[nebflow.core.RouteProbe] =
+    if providerRegistry == null then IO.pure(nebflow.core.RouteProbe.NotEquipped)
+    else
+      val sid = Option(sessionId).getOrElse("").trim
+      if sid.isEmpty then IO.pure(nebflow.core.RouteProbe.NotEquipped)
+      else
+        val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(sid))
+        sessionModelOverrides.get
+          .map(_.get(sid))
+          .flatMap {
+            case Some(cand) =>
+              IO.pure(nebflow.core.RouteProbe.Resolved(s"${cand.providerId}/${cand.model} (session model override)"))
+            case None =>
+              val chain = nebflow.core.ModelRoles.slotChainOf(Some(sid), mode)
+              providerRegistry.getCandidatesForAgentUnfiltered(chain).map { cs =>
+                if cs.isEmpty then nebflow.core.RouteProbe.Unresolvable
+                else
+                  nebflow.core.RouteProbe.Resolved(
+                    cs.map(c => s"${c.providerId}/${c.model}").mkString(" -> ")
+                  )
+              }
+          }
+          .handleError(_ => nebflow.core.RouteProbe.NotEquipped)
 
   /**
    * 更新正在运行**或冻结**且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。

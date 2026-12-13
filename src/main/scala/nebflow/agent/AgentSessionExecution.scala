@@ -733,12 +733,35 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   dynCfg = dynCfg,
                   sessionId = runState.sessionId
                 )
+            // 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
+            // Bot 面 = Bot 主会话的 mainThinking；子智能体（depth>0）= owner bot 的
+            // subagentThinking（与模型面 resolveEffectiveAgentModel 的 botRecord/
+            // ownerBot 分工同形）。槽位面 = temp / subagent / bot-default 槽 sidecar
+            // 热读（ModelRoles.thinkingSlotOfSessionId 同一路由：temp 独立思考面，
+            // 其余按前缀归槽）。None = 跟随下层 ⇒ 链尾全局（既有行为）。
+            thinkingFaces <- IO {
+              val botFace = botRecordOpt
+                .filter(_ => depth == 0)
+                .flatMap(_.mainThinking)
+                .orElse(ownerBotRecordOpt.flatMap(_.subagentThinking))
+              val slotFace =
+                if isTempSession then nebflow.core.SchemePolicy.tempThinking()
+                else
+                  val slot =
+                    if depth > 0 then nebflow.core.ModelRoles.SubagentWire
+                    else nebflow.core.ModelRoles.BotDefaultWire
+                  nebflow.core.SchemePolicy.ownThinkingOf(slot)
+              (botFace, slotFace)
+            }
+            (botFaceThinking, slotFaceThinking) = thinkingFaces
             turnCtx <- ContextRefresher.refreshTurn(
               stateForLlm,
               resources,
               agentDef,
               botId = botRecordOpt.map(_.id),
-              isTempSession = isTempSession
+              isTempSession = isTempSession,
+              botThinking = botFaceThinking,
+              slotThinking = slotFaceThinking
             )
             freshDef = turnCtx.agentDef
             voiceMuted <- resources.voiceMutedRef.get
@@ -1309,7 +1332,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // （ask- 前缀身份，AskSessions 单点）逐请求 effort 强制 low——经
             // req.thinking 语义载体的 effort 键携带（toLlmJson 主面不变；非 ask
             // 会话该键恒缺席 ⇒ 行为逐字节不变），interface.resolveThinkingFor 单点
-            // 读回后走 ThinkingEffortGate 族 gate 出口（GLM Toggle 族 / Kimi K3 顶层
+            // 读回后走端点能力表（ThinkingCaps）映射出口（GLM Toggle 族 / Kimi K3 顶层
             // 族已点亮；Budget 族无 effort wire，原预算语义不受影响）。
             askThinkingJson =
               val base = nebflow.shared.ThinkingConfig.toLlmJson(workerThinking)
