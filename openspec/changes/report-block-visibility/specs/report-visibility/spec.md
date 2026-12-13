@@ -27,17 +27,17 @@ The `outputBlock.enabled` switch, its shared reader and its web flag SHALL be re
 
 - **WHEN** any configuration value is written under `outputBlock.enabled`
 - **THEN** the root prompt, the temp section, the ask prompts, the delegate brief, the node footnote, the subagent wrapper and the channel verdict are byte-identical to the no-configuration case
-- **AND** the report discipline line is still present on every user-visible face (root, temp, ask)
+- **AND** the report discipline line is still present on every face (root, temp, ask, delegate brief, node footnote, subagent wrapper)
 
 ### Requirement: [RV-REQ-004] Inject the discipline by visibility tier
 
-The report discipline SHALL be injected exactly on the sessions a user reads: the root session, temp sessions and the ask prompts. Every injection site SHALL quote the single catalog constant (`Defaults.OutputBlockRule`) verbatim, and a session SHALL receive it at most once. Background agents (delegate, chain node, subagent) SHALL NOT receive it in their first message or footnote — their output is a handoff, and handoffs stay complete and unfiltered.
+The report discipline SHALL be injected on the sessions a user reads — the root session, temp sessions and the ask prompts — and on the background launch faces (delegate brief, node protocol footnote, subagent/workflow first-message wrappers; author rollback order 2026-12-14 restored the three background faces reclaimed by the 2026-12-11 tier repair). Every injection site SHALL quote the single catalog constant (`Defaults.OutputBlockRule`) verbatim. The root and temp `PromptSections` conditions are mutually exclusive, so a root/temp session SHALL receive it at most once.
 
-#### Scenario: [RV-SCN-004] Background faces carry no discipline text
+#### Scenario: [RV-SCN-004] Background faces carry the discipline line again
 
 - **WHEN** the delegate brief, a node protocol footnote or a subagent first message is assembled
-- **THEN** it contains no report discipline line
-- **AND** its layout around the removed line is otherwise unchanged
+- **THEN** it contains the report discipline line verbatim from the single catalog constant
+- **AND** the line sits in its pre-2026-12-11 position (brief: after the plugin discovery line, before the task; footnote: after the delivery landing line, before the base; wrapper: after the no-sleep-poll rule, worker variant before the reset-hazard line)
 - **AND** the root section, the temp section and both ask prompts still carry the constant verbatim
 
 #### Scenario: [RV-SCN-005] Temp and ask faces expose no raw markers
@@ -46,12 +46,12 @@ The report discipline SHALL be injected exactly on the sessions a user reads: th
 - **THEN** the visible bubble renders only the block bodies
 - **AND** no `<report>` or `</report>` marker is visible in the transcript
 
-### Requirement: [RV-REQ-005] Display background process output in full
+### Requirement: [RV-REQ-005] Child progress carries block bodies only
 
-Child progress SHALL NOT be limited to report block bodies. When a child message carries no balanced report block, the progress channel SHALL carry the whole trimmed message text; an empty balanced pair SHALL still carry nothing; markers SHALL never reach the user-visible progress face.
+Child progress SHALL stay limited to report block bodies (author rollback order 2026-12-14 restored the pre-2026-12-11 verdict; the 2026-12-11 full-text fallback made every tool-gap narration a progress event and was the root cause of the parent-wake incident fixed in #4710). A message without a balanced non-empty report block, with an unterminated one, or with only an empty pair SHALL produce no progress event; markers SHALL never reach the user-visible progress face.
 
-#### Scenario: [RV-SCN-006] Plain-text child progress is displayed
+#### Scenario: [RV-SCN-006] Plain-text child progress produces no event
 
-- **WHEN** a nonterminal child message carries no report block
-- **THEN** the progress event carries the full trimmed text
-- **AND** a child message with only an empty report pair still produces no progress event
+- **WHEN** a nonterminal child message carries no report block, an unterminated one, or only an empty pair
+- **THEN** no progress event is produced
+- **AND** a balanced non-empty block still ships only its trimmed bodies

@@ -1,15 +1,17 @@
-// report-tier-face.spec.mjs — 等级泄露修复批（2026-12-11，作者裁定②「temp / ask
-// 补注入」+ 裁定③「delegate 过程全部显示」）· 显示面回归。
+// report-tier-face.spec.mjs — report 块可见面回归（temp 腿保留 + 后台腿回滚形态）。
 //
-// 判据（真浏览器 + 真模块图，经 _chat-face-harness.mjs；无后端）。可见面读数按
-// **真实 CSS 显隐**取（botMode.css：bot/temp 会话显 `.nf-main-original`、隐
-// `.nf-main-filtered`；其余会话按 report 块面）：
+// 沿革：等级泄露修复批（2026-12-11）建 R1–R4；作者 2026-12-14 回滚令撤其后台腿
+// （后台三处注入恢复、ChildReport.body 退回「无块/未闭合/空块 ⇒ 不产出进度件」，
+// 见 ChildReportSpec），本 spec 同步翻回——R1/R2（temp 面，保留批）原样保留；
+// R3/R4 改按**回滚后的引擎形态**判：
 //   R1 temp 临时会话（sessionKind=temp）带平衡 `<report>` 块 ⇒ 转录零裸标签
 //      （补注入后提示词与显示面同等级——注入不得把标签泄漏到用户眼前），块内正文可见。
 //   R2 temp 会话零块消息 ⇒ 全文可见可读（零块是合法形态，不吞、不空泡）。
-//   R3 后台（delegate/subagent 形态：非 bot/temp、未打 isRoot 戳）零块纯文本 ⇒
-//      逐字全文可见（注入回收后后台产出纯文本，过程腿必须全文显示，绝不折叠成空）。
-//   R4 后台面带块（自选包裹）⇒ 标签不现形（不回归）。
+//   R3 后台过程腿（child-report 注入泡）载荷 = 引擎实际会送的**块内正文**（无标记）
+//      ⇒ 逐字可见；「无块 ⇒ 无事件」由 ChildReportSpec（Scala 侧）钉死，前端无此
+//      形态可测。
+//   R4 折叠摘要 = 载荷首条有效行（回滚后摘要不再先过块内提取、无标签行特判——
+//      与 2026-12-11 批改前逐字节同形）。
 //
 // 运行：./node_modules/.bin/playwright test tests/report-tier-face.spec.mjs --reporter=line
 import { test, expect } from '@playwright/test';
@@ -64,7 +66,7 @@ function visibleFaceOf() {
   });
 }
 
-test.describe('report 块等级面：temp 补注入后的可见面 + 后台过程全文', () => {
+test.describe('report 块可见面：temp 补注入（保留）+ 后台过程腿回滚形态', () => {
   test('R1/R2：temp 面零裸标签、块内正文可见；零块消息全文可见', async ({ page }) => {
     await bootChat(page, { history: tempHistory(), sessionKind: 'temp' });
     await page.waitForTimeout(500);
@@ -81,37 +83,35 @@ test.describe('report 块等级面：temp 补注入后的可见面 + 后台过�
     expect(zero.shownText, 'temp 零块消息全文可见（不吞文）').toContain('第二段照常');
   });
 
-  test('R3/R4：后台过程腿（注入泡）全文可见；自选包裹的块只显块内且标签不现形', async ({ page }) => {
+  test('R3/R4：后台过程腿（注入泡）按块语义——引擎只投块内正文；摘要 = 首条有效行', async ({ page }) => {
     await bootChat(page, { history: backgroundHistory() });
     await page.waitForTimeout(400);
     // 真实过程腿 = child-report 进度事件被父会话以**注入泡**呈现（MailboxDrain
-    // visibility → emitInjectedUserEvent → renderInjectedBubble）。这里直接驱动同一
-    // 构造点：不伪造第二套 DOM。
+    // visibility → emitInjectedUserEvent → renderInjectedBubble）。回滚后引擎形态：
+    // 平衡块 ⇒ 只投块内正文（标记已摘）；无块 ⇒ 不产出事件（ChildReportSpec 钉死，
+    // 前端不存在「无块全文」形态）。这里驱动同一构造点，喂引擎实际会送的载荷。
     await page.evaluate(async () => {
       const chat = await import('./js/chat.js');
-      chat.renderInjectedBubble('子代理过程：读文件 3 处，改 1 处，未产生 report 块。', 'child-report', Date.now(), 'progress');
-      chat.renderInjectedBubble('<report>自选包裹的块内正文</report>', 'child-report', Date.now(), 'progress');
+      chat.renderInjectedBubble('自选包裹的块内正文', 'child-report', Date.now(), 'progress');
     });
     await page.waitForTimeout(300);
     const r = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('#chat .row')];
       const rowOf = (needle) => rows.find((row) => (row.textContent || '').includes(needle)) || null;
       const faceOf = (row) => {
-        if (!row) return { shown: '', body: null };
+        if (!row) return { shown: '', summary: null };
         const body = row.querySelector('.injected-content') || row.querySelector('.bubble');
+        const summary = row.querySelector('.nf-inject-summary');
         return {
           shown: body ? body.textContent || '' : '',
-          bodyDisplay: body ? getComputedStyle(body).display : 'none',
+          summary: summary ? summary.textContent || '' : null,
         };
       };
-      return {
-        plain: faceOf(rowOf('子代理过程：读文件 3 处')),
-        wrapped: faceOf(rowOf('自选包裹的块内正文')),
-        chat: document.getElementById('chat').textContent || '',
-      };
+      return { wrapped: faceOf(rowOf('自选包裹的块内正文')) };
     });
-    expect(r.plain.shown, '后台纯文本过程全文可见（裁定③：过程全部显示）').toContain('未产生 report 块');
-    expect(r.wrapped.shown, '自选包裹的块内正文可见').toContain('自选包裹的块内正文');
-    expect(/<\/?report>/.test(r.chat), '后台过程面零裸标签').toBe(false);
+    expect(r.wrapped.shown, '引擎形态载荷（块内正文）逐字可见').toContain('自选包裹的块内正文');
+    expect(/<\/?report>/.test(r.wrapped.shown), '后台过程面零裸标签（引擎已摘标记）').toBe(false);
+    expect(r.wrapped.summary, '折叠摘要存在').toBeTruthy();
+    expect(r.wrapped.summary, '摘要 = 载荷首条有效行（回滚后不再先过块内提取）').toContain('自选包裹的块内正文');
   });
 });

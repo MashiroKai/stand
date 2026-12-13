@@ -20,4 +20,8 @@ Trim each block and join multiple blocks in order with a blank line. Empty block
 
 ## Tier repair: prompt census by visibility (2026-12-11)
 
-The discipline text is injected exactly on the sessions a user reads — root, temp and the ask prompts, each quoting the single catalog constant — and is reclaimed from the three background faces (delegate brief, node footnote, subagent wrappers): a background agent's output is a handoff, so an instruction aimed at it was a prompt-level leak. Reclaiming it makes the child progress leg display what the child actually produced: block-less progress text ships in full (markers never reaching the user), empty pairs stay silent, and a self-wrapped block keeps block semantics. The rendered faces follow the same tier: temp sessions render block bodies only in the main chat, and the ask dialog strips markers at its single markdown landing point.
+The discipline text is injected on the sessions a user reads — root, temp and the ask prompts, each quoting the single catalog constant. The rendered faces follow the same tier: temp sessions render block bodies only in the main chat, and the ask dialog strips markers at its single markdown landing point.
+
+## Background-leg rollback (author order 2026-12-14)
+
+The 2026-12-11 batch also reclaimed the three background faces (delegate brief, node footnote, subagent wrappers) and added a full-text fallback for block-less child progress. The author rolled that half back on 2026-12-14: the three background injections are restored to their pre-2026-12-11 positions, and child progress returns to carrying balanced block bodies only (no-block / unclosed / empty ⇒ no progress event). Temp and ask injections, the ask dialog's block-body rendering and the #4710 parent-no-wake fix are untouched. Rationale on record: the fallback made every tool-gap narration a progress event — the root cause of the 2026-12-13 parent-wake incident.
