@@ -642,7 +642,10 @@ test.describe('B12 — 引用 chip 落面形态', () => {
     expect(g.file, '附件 chip 在场').toBeTruthy();
     expect(g.quoteAboveInput, '引用 chip 整体位于输入框上方').toBe(true);
     expect(g.fileAboveInput, '附件 chip 亦在输入框上方（同一条带）').toBe(true);
-    expect(g.sameRow, '引用 chip 与附件 chip 同一行排布').toBe(true);
+    // 作者验收打回 2026-12-12 返修（逐字：「第一行（独占整行）：仅放引用胶囊；第二行
+    // （下方独立一行）：所有附件……整齐排在同一水平行内」）—— 本批起引用胶囊**不得**
+    // 与附件同排：判据从「同一行」翻转为「胶囊整行在附件行上方」。
+    expect(g.quoteAboveFile, '引用 chip 在附件行上方（第一行独占）').toBe(true);
     expect(g.bothInHost, '两 chip 都落在附件条盒内').toBe(true);
     expect(g.noHorizontalOverflow, '附件条无横向溢出').toBe(true);
     expect(g.heightDelta, '引用 chip 与附件 chip 高度同档（±4px）').toBeLessThanOrEqual(4);

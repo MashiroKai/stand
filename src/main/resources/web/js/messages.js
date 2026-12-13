@@ -72,7 +72,10 @@ import {
   refreshGroups, groupsAvailable, groupTitleOf, buildGroupSettings, groupErrToast,
   groupAvatarGrid, repaintGroupMemberLabels,
 } from './friendGroups.js';
-import { makeReference, renderRefBlock } from './reference.js';
+import { makeReference } from './reference.js';
+// composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
+// 成组」的**唯一**装配点（主会话附件条与三面 composer 同一实现；本模块只给数据与回调）。
+import { composerStrip, removeQuoteAttachment, quoteAttsFromMessage } from './input/quoteAttachmentGroup.js';
 import { appendRefToActiveView } from './input.js';
 import { showPopupMenu, isPopupMenuOpen } from './contextMenu.js';
 // 会话页头同构批（件二+件三，作者令 2026-11-02）：好友/群/设备会话页的**悬浮身份头**
@@ -6478,6 +6481,10 @@ function syncQuoteStates(flow) {
 /** 引用挂点 + 可用性 + 可点性（气泡节点 `dataset`）——`bubbleEl` 与 `keyedDiff`
  *  复用分支**共用同一函数**（禁两处各写一份解析/挂点，避免漂移）。 */
 function syncQuoteDataset(node, m, conv) {
+  // composer-quote-attachment-unify 批（作者令 2026-12-12）：被引消息**携带的附件**是
+  // 输入框引用组的唯一来源 —— 本函数是行数据的**单点**收敛面（首帧装配与 keyedDiff
+  // 复用腿都走这里），附件清单因此与行数据同生命周期，不另存第二份。
+  /** @type {any} */ (node).__nfFmAtts = Array.isArray(m && m.attachments) ? m.attachments : [];
   const coord = quoteCoordOf(m, conv);
   if (!coord) {
     delete node.dataset.refMessageId;
@@ -6623,6 +6630,9 @@ function startQuote(wrap, conv, item = null) {
   // 名册未命中 ⇒ `groupSenderNameOf` 返回 ''（维持现状空值，不造值）。
   const senderEl = wrap.querySelector('.fm-msg-sender');
   const senderId = (senderEl && senderEl.dataset ? senderEl.dataset.senderId : '') || groupSelfUserId();
+  // 引用携带附件（composer-quote-attachment-unify 批 2026-12-12）：被引消息的附件随
+  // ref 的 content 走（与主会话同一白名单/同一上限），输入框面据此在胶囊下方成组。
+  const quoteAtts = quoteAttsFromMessage(/** @type {any} */ (wrap).__nfFmAtts, item, fillQuoteThumb);
   const ref = makeReference({
     refType: 'friend-message',
     source: {
@@ -6635,7 +6645,7 @@ function startQuote(wrap, conv, item = null) {
       direction: wrap.classList.contains('out') ? 'out' : 'in',
       date: refDate(wrap.dataset.createdAt),
     },
-    content: { fullText: bodyText },
+    content: { fullText: bodyText, attachments: quoteAtts },
   });
   if (!ref) return;
   pendingQuoteRef = ref;
@@ -6649,16 +6659,58 @@ function clearQuote() {
   if (strip) { strip.innerHTML = ''; strip.hidden = true; }
 }
 
-/** 引用态落面：复用既有输入框渲染器（含 ✕ 取消 ⇒ onRemove = clearQuote）。
- *  🔴 修正①（2026-09-19 04:22）：❌ 取**主窗口同类件**形态（`closeStyle:'disc'`
- *  ⇒ 实心圆白 ✕，与主窗口图片/文件附件 ❌ 同一声明块 + 同一字形）——
- *  不落设计稿的 ⊗ 变体。 */
+/** 引用携带附件的缩略字节腿（composer-quote-attachment-unify 批 2026-12-12）。
+ *
+ *  纪律：好友/群附件**只能**从应用内鉴权路由取字节（前端拼不出可直读 URL），故走
+ *  气泡同一条链：`nfCachedBlob('attach:<id>')` 账本命中 ⇒ 零往返；未命中 ⇒
+ *  `downloadAttachment` + 入账；objectURL 复用既有 `rememberInlineObjectUrl` LRU
+ *  （同一次取字节 = 同一枚 URL，重绘零重拉）。设备件由 `quoteAttsFromMessage` 直接
+ *  给出本机 path，不走本腿。失败 ⇒ 交回组件既有失败态（虚线盒 + 单件重试）。 */
+function fillQuoteThumb(att, img, onFail) {
+  const id = String((att && att.id) || '');
+  const mount = (url) => {
+    if (!url) { onFail(); return; }
+    if (!img.isConnected) return;
+    img.src = url;
+    img.onerror = onFail;
+  };
+  if (!id) { onFail(); return; }
+  const cached = inlineObjectUrls.get(id);
+  if (cached) { mount(cached); return; }
+  nfCachedBlob(`attach:${id}`)
+    .then((hit) => hit || api.downloadAttachment(id).then(({ blob }) => {
+      if (blob) void nfCachePut(`attach:${id}`, blob);
+      return blob;
+    }))
+    .then((blob) => {
+      if (!blob || (typeof blob.size === 'number' && blob.size > MAX_INLINE_IMAGE_BYTES)) { onFail(); return; }
+      mount(rememberInlineObjectUrl(id, URL.createObjectURL(blob)));
+    })
+    .catch(() => onFail());
+}
+
+/** 引用态落面：引用胶囊（上）+ 其归属附件独立成组（下）—— 装配单点 =
+ *  `js/input/quoteAttachmentGroup.js`（与主会话附件条**同一实现**；作者令
+ *  2026-12-12「引用胶囊在上；引用携带的附件独立成组，使用与普通附件相同的纯
+ *  缩略图/类型图标」）。本函数只给数据与两个移除回调：
+ *   · ✕ 引用 ⇒ `clearQuote`（整条引用消失，其附件组随之消失）；
+ *   · ✕ 某件附件 ⇒ 只删**这条引用**的这一个下标（`removeQuoteAttachment`），
+ *     引用牌本身、其它件、用户自己待发送的附件一律不动。 */
 function renderQuoteStrip() {
   const strip = modalEls && modalEls.quoteStrip;
   if (!strip) return;
   strip.innerHTML = '';
   if (!pendingQuoteRef) { strip.hidden = true; return; }
-  strip.appendChild(renderRefBlock(pendingQuoteRef, { mode: 'input', closeStyle: 'disc' }, clearQuote));
+  // 两行装配点（作者验收打回 2026-12-12 返修）：胶囊独占第一行，其归属附件在其下方
+  // 同一附件行内 —— 与主会话逐像素同款（同一 composerStrip）。
+  const rows = composerStrip(strip);
+  rows.addQuote(pendingQuoteRef, {
+    onRemoveQuote: clearQuote,
+    onRemoveAttachment: (att, index, ref) => {
+      if (!removeQuoteAttachment(ref, att, index)) return;
+      renderQuoteStrip();
+    },
+  });
   strip.hidden = false;
   createIconsIn(strip);
 }

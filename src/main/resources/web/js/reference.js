@@ -66,8 +66,6 @@ export function refMentionText(ref) {
 //   ✕ 本地删除。A1 定高/A2 截断/A4 展开断言基准不变。
 // mode='message': 消息内引用块（§4）——块级卡片（P1/P2 消息流使用，本次未动）。
 
-const EXPAND_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
-const COLLAPSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
 /**
  * 待清件「清除」键的 ✕ 字形 —— **单一定义，两处消费者**（作者 2026-09-19 04:22
  * 修正②「主窗口图片附件的 ❌ 有未居中感 ⇒ 修复居中」/ 修正①「引用条的 ❌ 参考主窗口」）：
@@ -113,12 +111,12 @@ function truncate(str, n) {
  * @param {(ref:Object)=>void} [onRemove]  input-mode local remove callback
  * @returns {HTMLElement}
  */
-export function renderRefBlock(ref, { mode = 'input', closeStyle = 'glyph', compact = false, order = 0, onOpen = null } = {}, onRemove) {
+export function renderRefBlock(ref, { mode = 'input', closeStyle = 'glyph', compact = false, order = 0, onOpen = null, capsuleThumb = true } = {}, onRemove) {
   if (mode === 'message') return renderMessageRef(ref);
   // 紧凑档只对 chat-message 引用牌开放（其余 refType 的多卡形态不存在：一条回复
   // 只引消息），且必须显式请求 —— 默认面零变化。
   if (compact && ref && ref.refType === 'chat-message') return renderCompactInputRef(ref, onRemove, order, onOpen);
-  return renderInputRef(ref, onRemove, closeStyle);
+  return renderInputRef(ref, onRemove, closeStyle, capsuleThumb);
 }
 
 /**
@@ -209,153 +207,6 @@ function renderCompactInputRef(ref, onRemove, order, onOpen) {
   return wrap;
 }
 
-// ── 转发消息引用块「按需展开按钮」溢出重估基座（作者 2026-09-14 17:26 裁定）──
-// 触发面 = ①元素尺寸变化（ResizeObserver：视口/容器宽度变 ⇒ 折行数变；图片
-// 加载完成、字体度量变最终也落成盒尺寸变化）②窗口 resize（无 RO 环境兜底）
-// ③主题切换（亮⇄暗，字体度量可能变）④字体就绪（document.fonts.ready）。
-// 形态 = 模块级单例监听器 + wrap→sync 登记表；遍历时按 isConnected 剔除（chip
-// 随 renderAttachmentPreview 的 innerHTML 重渲被丢弃 ⇒ 零监听/观测泄漏）。
-// 重估 idempotent、无副作用、不打断用户已展开态（sync 在 .expanded 早退）。
-const fmOverflowSyncs = new Map();
-let fmOverflowArmed = false;
-let fmOverflowRO = null;
-function runFmOverflowSyncs() {
-  for (const [el, sync] of fmOverflowSyncs) {
-    if (!el.isConnected) {
-      fmOverflowSyncs.delete(el);
-      if (fmOverflowRO) fmOverflowRO.unobserve(el);
-      continue;
-    }
-    sync();
-  }
-}
-/** Arm the shared listeners (once) + observe this chip, then measure on the
- *  next frame — renderRefBlock returns a DETACHED node (the caller appends it),
- *  so the first real measurement must wait for layout. */
-function armFmOverflow(wrap, sync) {
-  // 天然回收点：新建 chip 时旧 chip 已被 renderAttachmentPreview 的整条重渲剔除，
-  // 在此清掉已断连条目（新 wrap 此刻尚未挂载，故先 prune 后 set）。
-  for (const [el] of fmOverflowSyncs) {
-    if (!el.isConnected) {
-      fmOverflowSyncs.delete(el);
-      if (fmOverflowRO) fmOverflowRO.unobserve(el);
-    }
-  }
-  fmOverflowSyncs.set(wrap, sync);
-  if (!fmOverflowArmed) {
-    fmOverflowArmed = true;
-    window.addEventListener('resize', runFmOverflowSyncs, { passive: true });
-    window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', runFmOverflowSyncs);
-    document.fonts?.ready?.then?.(() => runFmOverflowSyncs());
-    if (typeof ResizeObserver !== 'undefined') fmOverflowRO = new ResizeObserver(runFmOverflowSyncs);
-  }
-  if (fmOverflowRO) fmOverflowRO.observe(wrap);
-  if (typeof requestAnimationFrame === 'function') {
-    // 第 1 帧（挂载同 task 完成时 → 移除发生在首绘之前，无可见闪烁），
-    // 第 2 帧兜底（挂载晚于本调用 / 字体与图片度量尚未落定）。
-    requestAnimationFrame(() => { runFmOverflowSyncs(); requestAnimationFrame(runFmOverflowSyncs); });
-  }
-}
-
-// #290 A2A (addendum §3.4): friend-message input block - etched surface,
-// header 来自 {好友名} + date corner badge, body 2-line clamp, expand = full
-// text (content.fullText). Fixed footprint, zero new color tokens.
-function renderFriendInputRef(ref, onRemove, closeStyle) {
-  const wrap = document.createElement('div');
-  wrap.className = 'att-ref att-ref-fm';
-  wrap.dataset.refType = 'friend-message';
-  wrap.dataset.refId = ref.id || '';
-  const label = ref.display?.label || '';
-  wrap.setAttribute('role', 'group');
-  wrap.setAttribute('aria-label', `${t('ref.cardAria')}: ${label}`.trim());
-  wrap.title = label;
-
-  const icon = document.createElement('span');
-  icon.className = 'att-ref-icon';
-  icon.innerHTML = refIcon(ref);
-  icon.setAttribute('aria-hidden', 'true');
-
-  const body = document.createElement('span');
-  body.className = 'att-ref-fm-body';
-  const head = document.createElement('span');
-  head.className = 'att-ref-fm-head';
-  const nameEl = document.createElement('span');
-  nameEl.className = 'att-ref-fm-name';
-  nameEl.textContent = label;
-  head.appendChild(nameEl);
-  const date = ref.meta?.date || ref.display?.pageBadge || '';
-  if (date) {
-    const dateEl = document.createElement('span');
-    dateEl.className = 'att-ref-fm-date';
-    dateEl.textContent = date;
-    head.appendChild(dateEl);
-  }
-  const text = document.createElement('span');
-  text.className = 'att-ref-fm-text';
-  text.textContent = ref.content?.preview || ref.display?.preview || '';
-  body.append(head, text);
-
-  const expand = document.createElement('button');
-  expand.type = 'button';
-  expand.className = 'att-ref-expand';
-  expand.title = t('ref.expand');
-  expand.setAttribute('aria-expanded', 'false');
-  expand.innerHTML = EXPAND_SVG;
-  const fullText = ref.content?.fullText || '';
-
-  // 作者 2026-09-14 17:26 裁定（逐字）：「从好友那转发过来的消息，有一个展开的
-  // 按钮，这个按钮应该是转发的消息过多的时候才显示呀，位置够的情况下不用显示。」
-  // ⇒ 本控件**按需渲染**：装得下 ⇒ DOM 里不出现该控件（不是 visibility/透明占位）。
-  // 判定一律**渲染后实测**：折叠态（-webkit-line-clamp:2）下 text.scrollHeight
-  // 超过 clientHeight 才算溢出——长英文与 CJK 宽度不同，**禁按字符数静态猜测**。
-  // 初始**不渲染**该控件（连一帧的预置都不给：DOM 里从头就不出现），溢出时由
-  // 落定后的实测补上；未挂载/未布局（clientHeight=0）⇒ 不可判（null）⇒ 维持现状
-  // 等下一次重估（rAF/RO/字体就绪/resize/主题）。
-  const overflowNow = () => {
-    if (!text.isConnected) return null;
-    const clampedH = text.clientHeight;
-    if (clampedH <= 0) return null;
-    return text.scrollHeight > clampedH + 1;   // +1 = 亚像素取整容差
-  };
-  const syncExpand = () => {
-    // 已展开 ⇒ 按钮语义 = 收起，必须在场（展开态 line-clamp 解除，实测恒不溢出）。
-    if (wrap.classList.contains('expanded')) return;
-    const over = overflowNow();
-    if (over === true) {
-      if (!expand.isConnected) wrap.insertBefore(expand, rm);  // 次序：body 之后、✕ 之前
-    } else if (over === false && expand.isConnected) {
-      expand.remove();
-    }
-  };
-  const toggle = (e) => {
-    if (e && e.stopPropagation) e.stopPropagation();
-    const expanded = wrap.classList.toggle('expanded');
-    expand.setAttribute('aria-expanded', String(expanded));
-    expand.title = expanded ? t('ref.collapse') : t('ref.expand');
-    expand.innerHTML = expanded ? COLLAPSE_SVG : EXPAND_SVG;
-    text.textContent = expanded ? fullText : (ref.content?.preview || '');
-    if (!expanded) syncExpand();               // 收起后重估（幂等）
-  };
-  expand.addEventListener('click', toggle);
-  wrap.addEventListener('click', toggle);
-
-  const rm = document.createElement('button');
-  rm.type = 'button';
-  // 修正①（2026-09-19 04:22）：引用条的 ❌ 取**主窗口同类别**形态 —— 实心圆白 ✕
-  //（`.fm-quote-remove`，与主窗口附件 ❌ 同一个声明块、同一个 `CLOSE_X_SVG` 字形）。
-  // 缺省仍是本卡原来的 18px 描边 ✕（`.att-ref-remove`）⇒ 主窗口输入框零变化。
-  const disc = closeStyle === 'disc';
-  rm.className = disc ? 'att-ref-remove fm-quote-remove' : 'att-ref-remove';
-  if (disc) rm.innerHTML = CLOSE_X_SVG; else rm.textContent = '×';
-  rm.title = t('ref.remove');
-  rm.setAttribute('aria-label', t('ref.remove'));
-  rm.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onRemove?.(ref); });
-
-  wrap.append(icon, body, rm);                 // expand 按需挂载（溢出才进 DOM）
-  armFmOverflow(wrap, syncExpand);             // 渲染后实测 ⇒ 落定即补正显隐
-  return wrap;
-}
-
 // ── Input chip: 单行紧凑形态（2026-09-02 作者裁定「引用块标签精简——单行紧凑
 // chip、只留类型图标+短标题」）──
 // 面上只留两类元素：① refType 类型图标（来源类型一眼区分）②短标题（独有标识）。
@@ -392,6 +243,12 @@ function chipTitle(ref) {
   if (ref.refType === 'document') {
     return src.title || src.fileName || (src.path || '').split('/').pop() || '';
   }
+  if (ref.refType === 'friend-message') {
+    // composer-quote-attachment-unify 批（作者令 2026-12-12）：消息面的引用**用同一个
+    // 输入框胶囊**（旧 `.att-ref-fm` 双行 etched 卡退役）——面上是既有 display.label
+    // （「来自 {好友名}」），全文/日期移入 hover title 与 .expanded。
+    return ref.display?.label || src.friendName || '';
+  }
   if (ref.refType === 'html-element') {
     const tag = anc.tag ? `<${anc.tag}>` : '';
     return [src.title, tag].filter(Boolean).join(' ') || anc.selector || src.url || '';
@@ -407,6 +264,13 @@ function chipMetaText(ref) {
   const anc = ref.anchor || {};
   let sourceLine = '';
   if (ref.refType === 'task') sourceLine = src.sessionId ? `session ${src.sessionId}` : '';
+  else if (ref.refType === 'friend-message') {
+    // 消息面引用：来源行 = 类型标签 · 被引消息时间（旧卡片日期角标的信息不丢 —— 移到
+    // hover title 与 .expanded 元信息行）。
+    const lines = [[ref.meta?.typeLabel || '', ref.meta?.date || ''].filter(Boolean).join(' · ')];
+    if (ref.display?.preview) lines.push(ref.display.preview);
+    return lines.filter(Boolean).join('\n');
+  }
   else sourceLine = src.url || src.path || '';
   const lines = [[ref.meta?.typeLabel || '', sourceLine].filter(Boolean).join(' · ')];
   if (ref.refType === 'html-element' && anc.selector) lines.push(`selector: ${anc.selector}`);
@@ -415,8 +279,7 @@ function chipMetaText(ref) {
   return lines.filter(Boolean).join('\n');
 }
 
-function renderInputRef(ref, onRemove, closeStyle) {
-  if (ref.refType === 'friend-message') return renderFriendInputRef(ref, onRemove, closeStyle);
+function renderInputRef(ref, onRemove, closeStyle, capsuleThumb = true) {
   const wrap = document.createElement('div');
   wrap.className = 'att-ref';
   wrap.dataset.refType = ref.refType || '';
@@ -437,7 +300,12 @@ function renderInputRef(ref, onRemove, closeStyle) {
   // 原样 —— 本函数同时被历史 ref 卡（persistence.js mode:'message' 不走这里，但
   // 好友窗 pending chip messages.js:4020 走）消费，作用域收在 refType 上。
   // 类型判定/字形/缩略取用同一单点 = quoteLogo.quoteTypeIcon（与气泡引用块同源）。
-  if (ref.refType === 'chat-message') {
+  // composer-quote-attachment-unify 批返修（作者验收打回 2026-12-12
+  // 「引用胶囊左侧不要再重复渲染一张小缩略图」）：composer 面把 `capsuleThumb:false`
+  // 传下来 —— 被引消息的附件已在胶囊下方的附件行里逐件出缩略图/类型图标，胶囊里再挂
+  // 一张缩略图就是**同一件渲染两次**。该档退回类型图标（消息 = message-circle），
+  // 胶囊仍一眼可辨「这是一条消息引用」，信息零丢失（缩略图在下方那一行）。
+  if (ref.refType === 'chat-message' && capsuleThumb) {
     icon.appendChild(quoteTypeIcon(
       { excerpt: ref.content?.excerpt, attachments: ref.content?.attachments, itemIndex: ref.content?.itemIndex },
       'att-ref-qicon',

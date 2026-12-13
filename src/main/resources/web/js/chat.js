@@ -42,6 +42,9 @@ import { renderRefBlock, normalizeTaskRef, parseTaskReturnText, buildTaskRefLine
 // 附件面单源组件（社交同标准批 2026-11-30）：主会话附件条 / AskUser 卡附件区 /
 // 消息窗三面 composer 预发送条消费同一实现（js/chat/attachmentFace.js，纯 DOM 叶子）。
 import { renderAttachmentFace as attachmentFace, attachmentRemoveButton } from './chat/attachmentFace.js';
+// composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
+// 成组」的**唯一**装配点（消息窗三面 composer 消费同一实现；数据面仍各自的 store）。
+import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input/quoteAttachmentGroup.js';
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
@@ -4650,6 +4653,19 @@ function syncDraftAfterAttachmentRemoval(attachments, att, target) {
       if (byMsg >= 0) v.pendingAttachments.splice(byMsg, 1);
     }
   }
+  syncDraftAfterStripChange(target, attachments);
+}
+
+/** 条带数据变更后的草稿落盘（**唯一**实现：直接附件移除与引用携带附件移除共用，
+ *  禁第二条落盘链 —— 两条路径改的都是「待发送载荷」这一份数据）。
+ *  @param {{attPreviewEl?:HTMLElement, attachments?:Array}} [target]
+ *  @param {Array} [attachments] 非主条带时调用方持有的载荷（须与视图同一份） */
+function syncDraftAfterStripChange(target, attachments) {
+  const v = activeView;
+  if (!v) return;
+  const isPrimaryStrip = !target || !target.attPreviewEl || target.attPreviewEl === v.dom?.attPreview;
+  if (!isPrimaryStrip && attachments && attachments !== v.pendingAttachments) return;
+  if (!isPrimaryStrip && !attachments && target && target.attachments && target.attachments !== v.pendingAttachments) return;
   const sid = v.sessionId || state.activeSessionId;
   if (!sid) return;
   if (typeof v.saveDraft === 'function') v.saveDraft(sid);
@@ -4670,6 +4686,18 @@ function removeAttachmentFromStrip(attachments, att, idx, target) {
   syncDraftAfterAttachmentRemoval(attachments, att, target);
 }
 
+/** 引用携带附件的单件移除（composer-quote-attachment-unify 批，作者令 2026-12-12）。
+ *
+ *  语义边界（规格第 4 条逐字：「移除整条引用联动清理其归属附件，单独移除某个附件仅删
+ *  该附件」）：本函数**只**动这一个 ref 的 `content.attachments` 里被点的那一件 ——
+ *  引用牌本身、别的引用牌、直接附件、上传队列一律不碰。归属关系因此始终成立：
+ *  该 ref 还在 ⇒ 组里剩几件就是几件；该 ref 被移除 ⇒ 组随 ref 一起消失。 */
+function removeQuotedAttachmentFromStrip(ref, qatt, qidx, target) {
+  if (!removeQuoteAttachment(ref, qatt, qidx)) return;
+  renderAttachmentPreview(target);
+  syncDraftAfterStripChange(target);
+}
+
 function renderAttachmentPreviewInner(target) {
   const attPreview = (target && target.attPreviewEl) || activeView.dom.attPreview;
   const attachments = (target && target.attachments) || activeView.pendingAttachments;
@@ -4687,6 +4715,11 @@ function renderAttachmentPreviewInner(target) {
   // 顺序号在这里现算（不落数据面：移除中间一条后幸存者按新序重排，牌面与现实一致）。
   const quoteRefs = attachments.filter(a => a && a.type === 'ref' && a.refType === 'chat-message');
   const compactQuotes = quoteRefs.length >= 2;
+  // 两行装配点（作者验收打回 2026-12-12 返修：「第一行独占整行只放引用胶囊；第二行
+  // 所有附件（引用携带组 + 直接附件）排在同一水平行内」）。行结构唯一产出处 =
+  // js/input/quoteAttachmentGroup.js composerStrip；本文件不再自拼第二套。
+  const strip = composerStrip(attPreview);
+  strip.reset();
   attachments.forEach((att, idx) => {
     // ── 全局引用（#303 v1.1）：type='ref'（新统一模型）与旧 type='taskRef'
     // 都走 renderRefBlock —— 输入框引用块定高/截断/可展开（A1-A6）。旧 taskRef
@@ -4702,21 +4735,25 @@ function renderAttachmentPreviewInner(target) {
       // refType 逐字走原整卡面（零回归）。
       const isQuoteRef = att.type === 'ref' && att.refType === 'chat-message';
       const quoteOrder = isQuoteRef ? quoteRefs.indexOf(att) + 1 : 0;
-      const card = renderRefBlock(ref,
-        isQuoteRef
-          ? {
-            mode: 'input', closeStyle: 'disc',
-            compact: compactQuotes,
-            order: quoteOrder,
-            // 点牌回看原消息：与气泡引用块点击同一条定位/高亮实现（msgQuote 单点）。
-            // 目标不在页内（跨刷新/被裁剪）⇒ 返回 false ⇒ 牌面就地展开快照摘要。
-            onOpen: (r) => revealQuoteTarget(
-              r?.source?.messageId, r?.content ? r.content.itemIndex : undefined,
-            ),
-          }
-          : { mode: 'input' },
-        remove);
-      attPreview.appendChild(card);
+      // composer-quote-attachment-unify 批（作者令 2026-12-12）：消息引用的落面 =
+      // 「胶囊（上）+ 其归属附件独立成组（下）」**单一实现**
+      // （js/input/quoteAttachmentGroup.js；消息窗三面 composer 走同一个），
+      // 本文件不再自拼第二套结构。
+      if (isMessageQuoteRef(att)) {
+        strip.addQuote(att, {
+          compact: compactQuotes,
+          order: quoteOrder,
+          // 点牌回看原消息：与气泡引用块点击同一条定位/高亮实现（msgQuote 单点）。
+          // 目标不在页内（跨刷新/被裁剪）⇒ 返回 false ⇒ 牌面就地展开快照摘要。
+          onOpen: (r) => revealQuoteTarget(
+            r?.source?.messageId, r?.content ? r.content.itemIndex : undefined,
+          ),
+          onRemoveQuote: remove,
+          onRemoveAttachment: (qatt, qidx) => removeQuotedAttachmentFromStrip(att, qatt, qidx, target),
+        });
+      } else {
+        strip.quotesRow.appendChild(renderRefBlock(ref, { mode: 'input' }, remove));
+      }
     } else if (att.type === 'image' && att.preview && typeof att.preview === 'string' && (att.preview.startsWith('data:') || att.preview.startsWith('blob:'))) {
       // ✕ 圆盘 = attachmentFace 单源（几何对称 SVG ✕；修正②语义同前）。
       const rm = attachmentRemoveButton(() => {
@@ -4726,19 +4763,19 @@ function renderAttachmentPreviewInner(target) {
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       const wrap = renderAttachmentFace(
         { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
-        { rm },
+        { rm, iconOnly: true },
       );
       decorateUploadState(wrap, att, idx);
-      attPreview.appendChild(wrap);
+      strip.addDirect(wrap);
     } else {
       const nameText = String(att.name || '');
       const rm = attachmentRemoveButton(() => {
         if (typeof att.abortUpload === 'function') att.abortUpload();
         removeAttachmentFromStrip(attachments, att, idx, target);
       });
-      const wrap = renderAttachmentFace({ name: nameText }, { rm });
+      const wrap = renderAttachmentFace({ name: nameText }, { rm, iconOnly: true });
       decorateUploadState(wrap, att, idx);
-      attPreview.appendChild(wrap);
+      strip.addDirect(wrap);
     }
   });
   renderUploadSummaryEl(attPreview, attachments);

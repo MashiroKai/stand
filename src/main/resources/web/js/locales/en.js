@@ -540,6 +540,9 @@ export default {
   'chat.quoteCompactAria': 'Quote {n}: {name}',
   'chat.quoteCompactOpenAria': 'View original message: {name}',
   'chat.quoteCompactHint': 'Click to view the original message',
+  // composer-quote-attachment-unify batch (author order 2026-12-12): accessible name of the
+  // attachment group a quote carries (per-item names stay in title/aria-label).
+  'att.quoteAtts': 'Attachments in this quote',
   // Quote cap (MAX_PENDING_QUOTES) reached.
   'chat.quoteLimitReached': 'At most {n} messages can be quoted at once',
   // ── msgchip batch (msg-token short-name quote, author order 2026-11-01): new keys ──

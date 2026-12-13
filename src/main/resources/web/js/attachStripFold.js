@@ -26,8 +26,12 @@ let attRow = { ro: null, mo: null, more: null };
 const attChipW = new WeakMap();
 
 function syncAttachmentStrip() {
-  const row = document.getElementById('attachment-preview');
-  if (!row) return;
+  const host = document.getElementById('attachment-preview');
+  if (!host) return;
+  // composer-quote-attachment-unify 批返修（作者验收打回 2026-12-12）：条带已是两行
+  // （第一行引用胶囊 / 第二行全部附件），「单行 + +N 折叠」的作用对象 = **第二行**
+  // （.att-strip-atts）。折叠仍是行级语义：胶囊永不折叠（它在第一行）。
+  const row = /** @type {HTMLElement} */ (host.querySelector(':scope > .att-strip-atts') || host);
   // 层自适配闸（uifix 批 2026-10-22）：换行条带（桌面基座 flex-wrap:wrap，CSS
   // 同批）chip 自行换行、无「装不下」⇒ 折叠腿不介入（误介入会把换行尾件藏掉）；
   // 单行条带（手机层 nowrap 覆盖）才折叠。读计算值 = 层语义的真源，本模块零
