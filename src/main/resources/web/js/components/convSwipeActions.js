@@ -441,6 +441,28 @@ export function showDeleteConfirmModal(deleteKind, title, onConfirm) {
 
 // ── Row enhancer: swipe track + 3 action buttons + contextmenu ────────
 
+/** 收尾吞点击的时长窗（WebKit/Blink 合成 click 的收尾延迟都在其内）。 */
+export const SWIPE_CLICK_SUPPRESS_MS = 250;
+
+/**
+ * 「行真的位移、露出操作面」的下限（CSS px）。横滑判轴死区见
+ * `gesture/axisLock.js`（触屏 10px）——本值刻意高于它：只锁定而**没位移多少**
+ * 的轻点（10–15px 的指腹漂移）绝不吞点击，点击照常进会话；位移过本值 ⇒ 操作面
+ * 已经露出来了，收尾那次合成 click 必须被吞（否则刚展开的横滑会被自己的点击
+ * 立刻收起）。作者 2026-12-13 12:33 裁定（`#4669` 批⑤残余）。
+ */
+export const SWIPE_CLICK_SUPPRESS_PX = 16;
+
+/**
+ * 手感收尾判据（纯函数）：横滑收尾这一次合成点击是否该被吞。
+ * @param {{movedPx?: number}} [input] `movedPx` = 手势期间行内容的**实际**位移
+ *   （|当前偏移 - 手势起点偏移|），不是手指位移——没引起行位移的触摸一律不吞。
+ * @returns {boolean}
+ */
+export function shouldSuppressRowClick({ movedPx = 0 } = {}) {
+  return Math.abs(movedPx) >= SWIPE_CLICK_SUPPRESS_PX;
+}
+
 export function enhanceConvRowSwipe(row, opts) {
   const {
     mode = 'conversation',
@@ -758,6 +780,9 @@ export function enhanceConvRowSwipe(row, opts) {
     const wasHorizontal = lock === 'horizontal';
     const dx = e.clientX - startX;
     const dt = Date.now() - startTime;
+    // 行内容的**实际**位移（手指位移不算数：被判轴死区锁住的轻点在判轴这步就
+    // 已不落锁，这里再兜一层——只有行真的动了、操作面露出来了才吞收尾这次点击）。
+    const movedPx = Math.abs(currentOffset - baseOffset);
     pointerId = null;
     lock = null;
     captured = false;
@@ -766,24 +791,17 @@ export function enhanceConvRowSwipe(row, opts) {
     } catch { /* ignore */ }
 
     if (!wasHorizontal) return;
-    suppressClickUntil = Date.now() + 250;
     const maxW = measureActionsWidth();
-    if (e.type === 'pointercancel') {
-      if (currentOffset < -maxW * 0.38) {
-        openSwipe();
-      } else {
-        closeSwipe(true);
-      }
-      return;
-    }
-    const fastLeft = dx < -28 && dt < 240;
-    const fastRight = dx > 28 && dt < 240;
-    if (fastRight) {
-      closeSwipe(true);
-    } else if (fastLeft || currentOffset < -maxW * 0.38) {
-      openSwipe();
-    } else {
-      closeSwipe(true);
+    // 收尾落态（与改前逐支等价）：pointercancel 只看露出比例；快速左甩或越过
+    // 38% 露出 ⇒ 展开；其余（含右甩）⇒ 回位。落态与「是否吞点击」同处判定，
+    // 保证操作面**真的露出来了**才拦点击（行没动过的轻点照常进会话）。
+    const wantsOpen = e.type === 'pointercancel'
+      ? currentOffset < -maxW * 0.38
+      : !(dx > 28 && dt < 240) && ((dx < -28 && dt < 240) || currentOffset < -maxW * 0.38);
+    if (wantsOpen) openSwipe();
+    else closeSwipe(true);
+    if (wantsOpen || shouldSuppressRowClick({ movedPx })) {
+      suppressClickUntil = Date.now() + SWIPE_CLICK_SUPPRESS_MS;
     }
   }
 
