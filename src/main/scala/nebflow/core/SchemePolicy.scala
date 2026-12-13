@@ -134,6 +134,47 @@ object SchemePolicy:
       resolveModel(BotDefaultName, botDefaultChain())._1
     }
 
+  // ── 思考解析链 · 槽位面（thinking-mode-gap 阶段 2 批，2026-12-14）───────────────
+  // 链序：会话手选 > Bot（mainThinking / ownerBot.subagentThinking）> 槽位 > 全局。
+  // 槽位面 = 虚拟槽 sidecar 的 `thinking` 键（与 `model` 键同文件、同热读纪律）；
+  // 缺席 = None = 跟随下层（不是「关」）。🔴 本面是角色槽配置，不是按模型配置
+  // （2026-10-29 作者令铁律延续）。
+
+  /**
+   * 槽位思考热读：`agents/<slot>/agent.json` 的 `thinking` 键。文件缺失 / 解析失败 /
+   * 键缺席 ⇒ None（跟随下层，fail-safe 与 [[ownChainOf]] 同款）。
+   */
+  def ownThinkingOf(agent: String): Option[nebflow.shared.ThinkingConfig] =
+    val slot = ModelRoles.canonicalSlotName(agent)
+    val jsonPath = PathUtil.dataRoot / "agents" / slot / "agent.json"
+    if !os.exists(jsonPath) then None
+    else
+      io.circe.parser.parse(os.read(jsonPath)).toOption.flatMap { json =>
+        json.hcursor.downField("thinking").as[nebflow.shared.ThinkingConfig].toOption
+      }
+
+  /** Temp 临时会话思考独立面（口径 B：默认缺席 = 跟随全局默认）。 */
+  def tempThinking(): Option[nebflow.shared.ThinkingConfig] = ownThinkingOf(ModelRoles.TempThinkingSlot)
+
+  /**
+   * 小 LLM 腿思考（**默认关**）：small-llm 槽显式配置且 enabled 才生效；缺席/关态
+   * ⇒ None = 内核腿不发任何思考键（行为与既往逐字节一致）。
+   */
+  def smallLlmThinking(): Option[nebflow.shared.ThinkingConfig] =
+    ownThinkingOf(ModelRoles.SmallLlmWire).filter(_.enabled)
+
+  /** 会话 → 思考槽目录名（主会话回落 bot-default 槽）。 */
+  def thinkingSlotFor(sessionId: Option[String]): String =
+    ModelRoles.thinkingSlotOfSessionId(sessionId).getOrElse(ModelRoles.BotDefaultWire)
+
+  /** 思考槽写闸（`PUT /api/agents/:name/thinking`）：三类模型槽 + temp 思考槽。 */
+  def isThinkingSlot(name: String): Boolean =
+    val canonical = ModelRoles.canonicalSlotName(name)
+    (ModelRoles.Slots.map(_._1).toSet + ModelRoles.TempThinkingSlot).contains(canonical) ||
+    nebflow.core.entity.BuiltinAgents
+      .resolveRetired(name)
+      .exists(r => (ModelRoles.Slots.map(_._1).toSet + ModelRoles.TempThinkingSlot).contains(r))
+
   /** Bot 默认模型链路（`agents/bot-default/agent.json` 的 `model`）——全局默认链，每个跟随者继承。 */
   def botDefaultChain(): Option[AgentModelConfig] = ownChainOf(BotDefaultName)
 

@@ -48,7 +48,12 @@ class AnthropicAdapter(
    * 事故背景见 [[HttpHeaders]] 文件头（cmdcode 的 403/1010 = 无 UA 被 Cloudflare 挡）。
    */
   providerHeaders: Option[Map[String, String]] = None,
-  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None
+  effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
+  /**
+   * provider 级思考能力覆盖（thinking-mode-gap 阶段 2 批；键 = 模型 id，
+   * `ProviderConfig.thinkingCaps` 透传）。缺省 None = 只用内置实测表。
+   */
+  thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
 
@@ -433,11 +438,12 @@ class AnthropicAdapter(
   // |-------------------|---------------------------------------------------|------------------------|
   // | Budget            | thinking:{type:enabled, budget_tokens:N}          | 省略键（修掉 null）     |
   // | EffortAnthropic   | thinking:{type:enabled}（不发 budget_tokens）      | thinking:{type:disabled}|
-  // | Toggle（强制开）  | thinking:{type:enabled}(+clear_thinking 配置时)    | 兜底 enabled（禁 off）  |
+  // | Toggle（强制开）  | thinking:{type:enabled}(+clear_thinking 配置时)    | 省略键（口径 A：不发关态）|
   // | EffortTopLevel    | 省略 thinking 键（K3 官方明示移除）                 | 省略                   |
   //
-  // effort 档位（output_config.effort / reasoning_effort）是第二段点亮腿——
-  // [[ThinkingEffortGate]] 逐族核定门控。
+  // effort 档位（output_config.effort / reasoning_effort）按内置端点能力表
+  // （[[ThinkingCaps]]，2026-12-14）发：glm 族 anthropic 面 = output_config.effort
+  // 与 thinking enabled 并发（顶层 reasoning_effort 被端点忽略）。
 
   /** 本请求的能力类：显式配置永远赢，缺省模型族启发（设计 §4.2 铁律）。 */
   private[providers] def kindOf(params: SendMessageParams): ThinkingKind =
@@ -497,33 +503,51 @@ class AnthropicAdapter(
   private def offWire(kind: ThinkingKind): Json = kind match
     case ThinkingKind.Budget | ThinkingKind.Adaptive => Json.obj() // off → 省略键
     case ThinkingKind.EffortAnthropic => Json.obj("thinking" -> Json.obj("type" -> "disabled".asJson))
-    case ThinkingKind.Toggle =>
-      Json.obj("thinking" -> Json.obj("type" -> "enabled".asJson)) // 强制思考：off 兜底 enabled
+    // 口径 A（thinking-mode-gap 阶段 2 批，作者拍板 2026-12-14）：不可关模型**不发
+    // 关态**——旧「兜底 enabled」与端点默认档逐字节同义却伪装成关态回应；实测
+    // （zhipu）disabled 仍思考仅变短、（UTSC openai 面）disabled/none 直接 400 ⇒
+    // 一律省略键，让端点落默认档，UI 同步禁用「关」并说明原因。
+    case ThinkingKind.Toggle => Json.obj()
     case ThinkingKind.EffortTopLevel => Json.obj() // K3 恒推理，无「关」可表达
 
+  /** 旧 kind→旋钮缺省（无实测条目时的回落形态；与能力表 knob 字段同语义）。 */
+  private def defaultKnob(kind: ThinkingKind): String = kind match
+    case ThinkingKind.EffortAnthropic | ThinkingKind.Adaptive => "output_config.effort"
+    case ThinkingKind.EffortTopLevel | ThinkingKind.Toggle => "reasoning_effort"
+    case ThinkingKind.Budget => ""
+
+  /** `output_config.effort`（点分嵌套）/ `reasoning_effort`（顶层）统一装配。 */
+  private def knobJson(knob: String, value: String): Json =
+    knob.split('.').foldRight(value.asJson: Json)((part, acc) => Json.obj(part -> acc))
+
+  /**
+   * 档位 wire 片段（thinking-mode-gap 阶段 2 批，2026-12-14 重写）：旋钮与档位值
+   * 以内置端点能力表（[[ThinkingCaps]]，136 次端点实测）为准——glm 族 anthropic 面
+   * 实发 `output_config.effort`（与 `thinking:{type:enabled}` 并发；顶层
+   * `reasoning_effort` 被端点忽略，旧形态作废）；端点 400 的档位按表自动映射并
+   * WARN（非静默）。无表条目 ⇒ 回落旧 effortAllowlist（空 = 不发，零行为变化）。
+   */
   private def effortFragment(params: SendMessageParams, kind: ThinkingKind): Option[Json] =
     val effort = params.thinkingResolved.flatMap(_.effort)
-    val allowed =
-      effort.filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(params.model)).exists(_.contains(e)))
-    val fragment = allowed.flatMap { e =>
-      kind match
-        case ThinkingKind.EffortAnthropic | ThinkingKind.Adaptive =>
-          Some(Json.obj("output_config" -> Json.obj("effort" -> e.wireName.asJson)))
-        case ThinkingKind.EffortTopLevel | ThinkingKind.Toggle =>
-          Some(Json.obj("reasoning_effort" -> e.wireName.asJson))
-        case ThinkingKind.Budget => None
+    val cap = ThinkingCaps.find(endpoint, params.model, thinkingCaps)
+    val resolvedSend: Option[(TierSend, String)] = cap match
+      case Some(c) if !c.unverified =>
+        effort.flatMap(e => c.tierSend(e).map(t => (t, c.knob.getOrElse(defaultKnob(kind)))))
+      case _ =>
+        effort
+          .filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(params.model)).exists(_.contains(e)))
+          .map(e => (TierSend(e), defaultKnob(kind)))
+    resolvedSend.collect {
+      case (send, knob) if knob.nonEmpty && kind != ThinkingKind.Budget =>
+        if send.mapped then
+          nebflow.shared.NebflowLogger
+            .forName("nebflow.llm.anthropic")
+            .warnSync(
+              s"thinking effort mapped: model=${params.model} requested=${effort.map(_.wireName).getOrElse("-")} " +
+                s"sent=${send.wire.wireName} endpoint=$endpoint (endpoint 400s the requested tier)"
+            )
+        knobJson(knob, send.wire.wireName)
     }
-    for
-      requested <- effort
-      sent <- fragment.flatMap(_.hcursor.get[String]("reasoning_effort").toOption)
-      if sent != requested.wireName
-    do
-      nebflow.shared.NebflowLogger
-        .forName("nebflow.llm.anthropic")
-        .warnSync(
-          s"thinking effort mapped: model=${params.model} requested=${requested.wireName} sent=$sent endpoint=$endpoint"
-        )
-    fragment
 
   end effortFragment
 

@@ -509,7 +509,17 @@ object ContextRefresher:
     resources: SharedResources,
     agentDef: AgentDef,
     botId: Option[String] = None,
-    isTempSession: Boolean = false
+    isTempSession: Boolean = false,
+    /**
+     * 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
+     * `botThinking` = Bot 角色面（Bot 主会话的 `mainThinking` / 子智能体 owner bot
+     * 的 `subagentThinking`，调用点已按会话形态解析）；`slotThinking` = 槽位面
+     * （temp / subagent / bot-default 槽 sidecar 热读）。链序：会话手选 > Bot >
+     * 槽位 > 全局——None = 跟随下层（不是「关」）。缺省 None = 既有测试构造点
+     * 零改动（等价旧行为：手选 > 全局）。
+     */
+    botThinking: Option[nebflow.shared.ThinkingConfig] = None,
+    slotThinking: Option[nebflow.shared.ThinkingConfig] = None
   ): IO[TurnContext] =
     for
       // 团队类型面删除批阶段 B2：`teamNameOpt` 自团队会话登记表退役（阶段 3）起
@@ -547,7 +557,15 @@ object ContextRefresher:
         else IO.pure(None)
       globalThinkingConfig <- resources.thinkingConfigRef.get
       sessionThinkingOverrides <- resources.sessionThinkingOverrides.get
-      thinkingConfig = state.sessionId.flatMap(sessionThinkingOverrides.get).getOrElse(globalThinkingConfig)
+      // 思考解析链（阶段 2 批，2026-12-14）：会话手选 > Bot > 槽位 > 全局。
+      // 派发冻结语义不变：子智能体按**自己的**会话 id 解析（父会话手选不下传，
+      // 2026-10-07 设计）；Bot/槽位面逐轮热读（切类 = 显式用户动作，同类会话都变，
+      // 与模型槽「槽链压过钉链」同一语义）。
+      thinkingConfig = state.sessionId
+        .flatMap(sessionThinkingOverrides.get)
+        .orElse(botThinking)
+        .orElse(slotThinking)
+        .getOrElse(globalThinkingConfig)
       (branchReminder, currentBranch) <- checkBranchChange(projectRoot, state.gitBranch)
       // D.1-12（阶段 2d）：skill 目录注入新模型停注——node/general 会话不再
       // 注入 skill 目录段（§B.4 plugin 全文注入取代「目录+自读」，裁定 8/9）。

@@ -67,6 +67,11 @@ class OpenAiAdapter(
   providerHeaders: Option[Map[String, String]] = None,
   effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
   /**
+   * provider 级思考能力覆盖（thinking-mode-gap 阶段 2 批；键 = 模型 id，
+   * `ProviderConfig.thinkingCaps` 透传）。缺省 None = 只用内置实测表。
+   */
+  thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None,
+  /**
    * 隐式缓存路由粘性键（cache-attribution 修复批，2026-11-28）：`true` ⇒ 每个带
    * `sessionId` 的请求在 body 顶层附 `prompt_cache_key`（值 = sessionId）。
    *
@@ -164,27 +169,65 @@ class OpenAiAdapter(
     if base.endsWith("/chat/completions") then base else s"$base/chat/completions"
 
   /**
-   * Build thinking-related request body based on the model.
-   *  - GLM models: send `thinking: { type: "enabled" }` (GLM's native format)
-   *  - OpenAI o-series: send `reasoning_effort` (OpenAI's format)
-   *  - Others: send nothing (API will ignore unknown params)
-   *
-   * Compatible protocol and model names are not evidence of endpoint effort support;
-   * unknown endpoints omit reasoning_effort rather than converting a numeric budget.
+   * Thinking-related request body（thinking-mode-gap 阶段 2 批，2026-12-14 重写）。
+   * 线上形态以内置端点能力表（[[ThinkingCaps]]，136 次端点实测）为准，不再按模型名
+   * 单独猜测档位支持：
+   *   - 语义载体缺席（辅助面：probe / judge / allocator）⇒ 什么都不发（零变化）。
+   *   - 显式 off（载体 Null 或 layer 关）：**可关**端点发真关态（如
+   *     `reasoning_effort:"none"`，实测思考归零）；**不可关**端点不发任何关态键
+   *     （口径 A 2026-12-14：disabled/none 对它们是谎言或 400）。
+   *   - 开 + 档位：glm 族 `thinking:{type:enabled}` 与 `reasoning_effort` **并发**
+   *     （UTSC 实测同发被接受且档位有效）；其余模型只发档位。端点 400 的档位按
+   *     能力表自动映射并发 WARN（非静默）。无表条目 ⇒ 回落旧 `effortAllowlist`
+   *     白名单（配置里空 = 不发，既有部署逐字节不变）。
    */
   private def thinkingBody(model: String, thinking: Option[io.circe.Json], resolved: Option[ResolvedThinking]): Json =
     thinking match
-      case Some(t) if t.hcursor.get[String]("type").toOption.contains("enabled") =>
-        val m = model.toLowerCase
-        if m.contains("glm") then
-          // GLM uses its own `thinking` parameter, not OpenAI's `reasoning_effort`
-          Json.obj("thinking" -> Json.obj("type" -> "enabled".asJson))
-        else
-          resolved
-            .filter(_.enabled)
-            .flatMap(_.effort)
-            .filter(e => effortAllowlist.flatMap(_.get(endpoint)).flatMap(_.get(model)).exists(_.contains(e)))
-            .fold(Json.obj())(e => Json.obj("reasoning_effort" -> e.wireName.asJson))
+      case None => Json.obj()
+      case Some(t) =>
+        val cap = ThinkingCaps.find(endpoint, model, thinkingCaps)
+        val layerOff = resolved.exists(!_.enabled)
+        val on = t.hcursor.get[String]("type").toOption.contains("enabled") && !layerOff
+        if on then onBody(model, resolved, cap) else offBody(model, cap)
+
+  /** 开态基座：glm 族仍发自家 `thinking` 开关键（与档位旋钮并发；kimi 搜索互斥腿不经过此处）。 */
+  private def onBase(model: String): Json =
+    if model.toLowerCase.contains("glm") then Json.obj("thinking" -> Json.obj("type" -> "enabled".asJson))
+    else Json.obj()
+
+  /** 开 + 档位的 wire 片段（能力表驱动；无表条目回落旧白名单）。 */
+  private def onBody(model: String, resolved: Option[ResolvedThinking], cap: Option[EndpointThinkingCap]): Json =
+    resolved.flatMap(_.effort) match
+      case None => onBase(model)
+      case Some(requested) =>
+        val send: Option[(TierSend, String)] = cap match
+          case Some(c) if !c.unverified =>
+            c.tierSend(requested).map(t => (t, c.knob.getOrElse("reasoning_effort")))
+          case _ =>
+            // 无实测条目：回落旧 effortAllowlist（显式配置通道；空 = 不发，零行为变化）。
+            effortAllowlist
+              .flatMap(_.get(endpoint))
+              .flatMap(_.get(model))
+              .filter(_.contains(requested))
+              .map(_ => (TierSend(requested), "reasoning_effort"))
+        send match
+          case None => onBase(model)
+          case Some((t, knob)) =>
+            if t.mapped then
+              logger.warnSync(
+                s"thinking effort mapped: model=$model requested=${requested.wireName} " +
+                  s"sent=${t.wire.wireName} endpoint=$endpoint (endpoint 400s the requested tier)"
+              )
+            onBase(model).deepMerge(Json.obj(knob -> t.wire.wireName.asJson))
+
+  /**
+   * 显式 off 的 wire（口径 A，2026-12-14 拍板）：可关端点发真关态键；不可关 / 未
+   * 验证 / 无表条目一律不发关态键（不发 `thinking:{type:disabled}` 这类被端点
+   * 无视或 400 的假关态）。
+   */
+  private def offBody(model: String, cap: Option[EndpointThinkingCap]): Json =
+    cap match
+      case Some(c) if !c.unverified && c.canOff => c.offWire.getOrElse(Json.obj())
       case _ => Json.obj()
 
   /**
@@ -475,9 +518,12 @@ class OpenAiAdapter(
       }
 
   /**
-   * True if the response carries reasoning output (reasoning_content / thinking)
-   * even when `content` is empty. Thinking models (GLM-5.2, DeepSeek reasoning)
-   * can spend the whole token budget on reasoning — such a response is NOT empty.
+   * True if the response carries reasoning output (reasoning_content / thinking /
+   * reasoning) even when `content` is empty. Thinking models (GLM-5.2, DeepSeek
+   * reasoning) can spend the whole token budget on reasoning — such a response is
+   * NOT empty. thinking-mode-gap 阶段 2 批：DeepSeek V4.1 非流式回包的思考字段名是
+   * `reasoning`（不是 reasoning_content，2026-12-13 端点实测）——补认，否则该族
+   * 「纯思考轮」被判空响应误触发 fallback。
    */
   private[providers] def hasReasoningContent(response: Json): Boolean =
     val message = response.hcursor.downField("choices").downN(0).downField("message")
@@ -485,6 +531,7 @@ class OpenAiAdapter(
       .downField("reasoning_content")
       .as[String]
       .toOption
+      .orElse(message.downField("reasoning").as[String].toOption)
       .orElse(message.downField("thinking").as[String].toOption)
       .exists(_.trim.nonEmpty)
 
