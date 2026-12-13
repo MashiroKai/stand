@@ -265,8 +265,12 @@ export function showAnchoredMenu(anchorEl, x, y, items, opts = {}) {
   if (!(anchorEl instanceof Element) || !anchorEl.isConnected) return false;
   if (!items || items.length === 0) return false;
   menuOnClose = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
+  // 🔴 不带 .fm-context-menu：弹窗退场批②的全屏铺平块（mobileLayer.css B 族）
+  // 以该类为作用域且带 !important——锚定浮层若共用类名，`top/left:auto!important`
+  // 会压过 placeStandPopover 的内联定位把浮层钉死在 (0,0)。锚定浮层是独立视觉族
+  // （微信式图标网格），样式完全自持（.nf-anchor-menu 块）。
   menuEl = document.createElement('div');
-  menuEl.className = 'fm-context-menu nf-anchor-menu';
+  menuEl.className = 'nf-anchor-menu';
   menuEl.setAttribute('role', 'menu');
   appendMenuItems(menuEl, items, { grid: true });
   document.body.appendChild(menuEl);
