@@ -93,6 +93,27 @@ export const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
 /** 档位 → 预算（token）：与设置页 js/sidebar.js:1268 同表，随 effort 一起写引擎。 */
 export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
 
+// ── 端点思考能力（thinking-mode-gap 阶段 2 批，2026-12-14）────────────────────
+// 引擎内置实测表的只读投影（GET /api/models/thinking-caps）。作者令 2026-12-14：
+// 映射在后端做、前端**不展示**实发去向——本表只剩一个消费面：不可关模型的
+// 「关闭」禁用判定（口径 A：不做出假关态）。
+/** @type {Map<string, any>|null} ref(`provider/model`) → 能力条目 */
+let thinkingCapsByModel = null;
+async function fetchThinkingCaps() {
+  try {
+    const resp = await fetch('/api/models/thinking-caps', { credentials: 'same-origin' });
+    if (!resp.ok) return;
+    const body = await resp.json();
+    const map = new Map();
+    for (const cap of body?.caps || []) map.set(`${cap.provider}/${cap.model}`, cap);
+    thinkingCapsByModel = map;
+  } catch { /* 离线/冷启动：判定空转，off 行照常可点 */ }
+}
+
+function capForModelRef(ref) {
+  return (thinkingCapsByModel && ref && thinkingCapsByModel.get(ref)) || null;
+}
+
 /**
  * modelOptions 帧的选项行（引擎 getAllModelsDetailed + label）。
  * @typedef {Object} ModelOption
@@ -565,22 +586,36 @@ function appendCatalogEmptyRow(menuEl) {
   menuEl.appendChild(empty);
 }
 
+/**
+ * 思考档位菜单行（主 composer / ask-dock **共用单点**，阶段 2 批重写——原两处
+ * 重复实现合并至此）：每档只有档位名；「关闭」不可关时禁用（不做出假关态）。
+ */
+function thinkMenuRow(effort, snap, cap) {
+  const label = effort === 'off'
+    ? t('settings.thinkingEffort.off')
+    : t('composer.think.level.' + effort);
+  const offBlocked = effort === 'off' && !!cap && !cap.unverified && !cap.canOff;
+  const row = menuRow({ ref: effort, text: label, current: snap.effort === effort && !offBlocked });
+  if (offBlocked) {
+    row.disabled = true;
+    row.classList.add('restricted');
+    row.setAttribute('aria-disabled', 'true');
+  }
+  row.dataset.effort = effort;
+  return row;
+}
+
+/** 档位菜单整表（菜单打开/重渲共用；sid = 会话，空 = 全局读数）。 */
+function buildThinkMenuInto(menuEl, sid) {
+  const snap = thinkSnapshot(sid);
+  const cap = capForModelRef(modelSnapshot(sid).ref);
+  menuEl.textContent = '';
+  for (const effort of EFFORT_OPTIONS) menuEl.appendChild(thinkMenuRow(effort, snap, cap));
+}
+
 function renderThinkMenu() {
   if (!thinkMenuEl) return;
-  const snap = thinkSnapshot();
-  thinkMenuEl.textContent = '';
-  for (const effort of EFFORT_OPTIONS) {
-    const label = effort === 'off'
-      ? t('settings.thinkingEffort.off')
-      : t('composer.think.level.' + effort);
-    const row = menuRow({
-      ref: effort,
-      text: label,
-      current: snap.effort === effort,
-    });
-    row.dataset.effort = effort;
-    thinkMenuEl.appendChild(row);
-  }
+  buildThinkMenuInto(thinkMenuEl, state.activeSessionId || '');
 }
 
 function renderSafety() {
@@ -737,13 +772,13 @@ function chooseModel(ref) {
 }
 
 /**
- * 写思考强度（引擎现役 setThinking 全局层；payload 形同设置页 js/sidebar.js:1270-1275）。
- * budgetTokens 必须随 effort 一起给：全局写路在缺席时回落 32000
- * （gateway/WsConfigHandlers.scala:113 的 getOrElse(32000)），只发 effort 会把
- * 预算悄悄打回 32000 —— 对 anthropic 族 thinking budget 是**实际生效值**，
- * 等价于「只改颜色不生效」。档位→预算表与设置页同表（js/sidebar.js:1268 是设置页
- * 局部常量，此处逐字复用该阶梯；表内容由 ThinkingEffort 语义固定，不另立口径）。
- * 显示值等引擎 serverConfig 回执后再更新（「选中即生效」由服务端确认）。
+ * 写会话思考强度（setSessionThinking 会话层——旧注释「全局层」是 stale 的，
+ * 阶段 2 批订正）。budgetTokens 必须随 effort 一起给：写路在缺席时回落 32000
+ * （gateway/SessionStore.updateSessionThinking 的缺省形态），只发 effort 会把
+ * 预算悄悄打回 32000。档位→预算表与设置页同表。
+ * 「关」的禁用面在菜单行（口径 A：不可关模型的 off 行 disabled）——本函数只收
+ * 可提交的档位。
+ * 显示值等引擎 sessionThinkingSet 回执后再更新（「选中即生效」由服务端确认）。
  * @param {string} effort wire 名（EFFORT_OPTIONS 之一）
  */
 function commitThink(effort) {
@@ -947,6 +982,8 @@ export function initComposerCapsules() {
   if (!bar) return;
   if (document.getElementById(CHIPS_ID)) return;
   if (document.getElementById('input')) buildChips(bar);
+  // 端点能力表预取（阶段 2 批）：浮层如实标注 + off 禁用的数据源；失败静默。
+  void fetchThinkingCaps();
 
   onMessage('modelOptions', msg => {
     if (!msg) return;
@@ -1031,6 +1068,9 @@ function fallbackCatalogOptions() {
 export function mountAskComposerChips(bar, getSessionId) {
   const existing = bar.querySelector('.ask-composer-chips');
   if (existing) existing.remove();
+  // 能力表兜底预取（阶段 2 批）：主 composer 未装配（无 #input-bar）时 ask 浮层
+  // 仍能如实标注；幂等——模块级 Map，重复拉取只是覆盖同形数据。
+  if (!thinkingCapsByModel) void fetchThinkingCaps();
 
   const chips = document.createElement('div');
   chips.className = 'composer-chips ask-composer-chips';
@@ -1180,20 +1220,7 @@ export function mountAskComposerChips(bar, getSessionId) {
 
   const renderAskThinkMenu = () => {
     const sid = getSessionId() || '';
-    const snap = thinkSnapshot(sid);
-    thinkMenu.textContent = '';
-    for (const effort of EFFORT_OPTIONS) {
-      const label = effort === 'off'
-        ? t('settings.thinkingEffort.off')
-        : t('composer.think.level.' + effort);
-      const row = menuRow({
-        ref: effort,
-        text: label,
-        current: snap.effort === effort,
-      });
-      row.dataset.effort = effort;
-      thinkMenu.appendChild(row);
-    }
+    buildThinkMenuInto(thinkMenu, sid);
   };
 
   const renderAskSafetyMenu = () => {

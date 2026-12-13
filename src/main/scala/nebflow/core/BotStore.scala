@@ -3,7 +3,7 @@ package nebflow.core
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json}
-import nebflow.shared.PathUtil
+import nebflow.shared.{PathUtil, ThinkingConfig}
 
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
@@ -46,6 +46,9 @@ object BotAvatar:
 /**
  * Bot v2 P0: Resident Bot record persisted in `<dataRoot>/bots/bots.json`.
  * `plugins` reserves the "capability = plugin set" data slot for P1 without exposing a picker UI in P0.
+ * thinking-mode-gap 阶段 2 批（2026-12-14）：`mainThinking` / `subagentThinking` =
+ * Bot 级思考配置（解析链 P2：会话手选 > Bot > 槽位 > 全局；子智能体思考随派发
+ * 与模型一起钉死）。None = 跟随下层（槽位 > 全局），不是「关」。
  */
 case class BotRecord(
   id: String,
@@ -61,28 +64,34 @@ case class BotRecord(
   isDefault: Boolean = false,
   avatarUrl: Option[String] = None,
   projectIds: List[String] = Nil,
-  safetyMode: Option[String] = None
+  safetyMode: Option[String] = None,
+  mainThinking: Option[ThinkingConfig] = None,
+  subagentThinking: Option[ThinkingConfig] = None
 )
 
 object BotRecord:
 
   given Encoder[BotRecord] = Encoder.instance { b =>
-    Json.obj(
-      "id" -> b.id.asJson,
-      "name" -> b.name.asJson,
-      "avatar" -> b.avatar.asJson,
-      "intro" -> b.intro.asJson,
-      "plugins" -> b.plugins.asJson,
-      "modelRef" -> b.modelRef.asJson,
-      "subagentModelRef" -> b.subagentModelRef.asJson,
-      "sessionId" -> b.sessionId.asJson,
-      "createdAt" -> b.createdAt.asJson,
-      "updatedAt" -> b.updatedAt.asJson,
-      "isDefault" -> b.isDefault.asJson,
-      "avatarUrl" -> b.avatarUrl.asJson,
-      "projectIds" -> b.projectIds.asJson,
-      "safetyMode" -> b.safetyMode.asJson
-    )
+    // 思考字段 None = 跟随下层 ⇒ **整键省略**（旧记录落盘零字节变化，不是写 null）。
+    Json
+      .obj(
+        "id" -> b.id.asJson,
+        "name" -> b.name.asJson,
+        "avatar" -> b.avatar.asJson,
+        "intro" -> b.intro.asJson,
+        "plugins" -> b.plugins.asJson,
+        "modelRef" -> b.modelRef.asJson,
+        "subagentModelRef" -> b.subagentModelRef.asJson,
+        "sessionId" -> b.sessionId.asJson,
+        "createdAt" -> b.createdAt.asJson,
+        "updatedAt" -> b.updatedAt.asJson,
+        "isDefault" -> b.isDefault.asJson,
+        "avatarUrl" -> b.avatarUrl.asJson,
+        "projectIds" -> b.projectIds.asJson,
+        "safetyMode" -> b.safetyMode.asJson
+      )
+      .deepMerge(b.mainThinking.map(t => Json.obj("mainThinking" -> t.asJson)).getOrElse(Json.obj()))
+      .deepMerge(b.subagentThinking.map(t => Json.obj("subagentThinking" -> t.asJson)).getOrElse(Json.obj()))
   }
 
   given Decoder[BotRecord] = Decoder.instance { c =>
@@ -111,6 +120,8 @@ object BotRecord:
         .downField("safetyMode")
         .as[Option[String]]
         .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
+      mainThinking <- c.downField("mainThinking").as[Option[ThinkingConfig]]
+      subagentThinking <- c.downField("subagentThinking").as[Option[ThinkingConfig]]
     yield BotRecord(
       id,
       name,
@@ -125,7 +136,9 @@ object BotRecord:
       isDefault,
       avatarUrl,
       projectIds,
-      safetyMode
+      safetyMode,
+      mainThinking,
+      subagentThinking
     )
   }
 
@@ -203,7 +216,9 @@ final class BotStore(storeFile: => os.Path):
     isDefault: Boolean = false,
     avatarUrl: Option[String] = None,
     projectIds: List[String] = Nil,
-    safetyMode: Option[String] = None
+    safetyMode: Option[String] = None,
+    mainThinking: Option[ThinkingConfig] = None,
+    subagentThinking: Option[ThinkingConfig] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -235,7 +250,9 @@ final class BotStore(storeFile: => os.Path):
             isDefault = isDefault,
             avatarUrl = cleanAvatarUrl,
             projectIds = cleanProjectIds,
-            safetyMode = cleanSafetyMode
+            safetyMode = cleanSafetyMode,
+            mainThinking = mainThinking,
+            subagentThinking = subagentThinking
           )
           val existing = readAllSync()
           writeAllSync(record :: existing)
@@ -271,7 +288,9 @@ final class BotStore(storeFile: => os.Path):
     subagentModelRef: Option[Option[String]] = None,
     avatarUrl: Option[Option[String]] = None,
     projectIds: Option[List[String]] = None,
-    safetyMode: Option[Option[String]] = None
+    safetyMode: Option[Option[String]] = None,
+    mainThinking: Option[Option[ThinkingConfig]] = None,
+    subagentThinking: Option[Option[ThinkingConfig]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -293,6 +312,8 @@ final class BotStore(storeFile: => os.Path):
               safetyMode
                 .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
                 .getOrElse(cur.safetyMode)
+            val nextMainThinking = mainThinking.getOrElse(cur.mainThinking)
+            val nextSubagentThinking = subagentThinking.getOrElse(cur.subagentThinking)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
@@ -303,6 +324,8 @@ final class BotStore(storeFile: => os.Path):
               avatarUrl = nextAvatarUrl,
               projectIds = nextProjectIds,
               safetyMode = nextSafetyMode,
+              mainThinking = nextMainThinking,
+              subagentThinking = nextSubagentThinking,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))

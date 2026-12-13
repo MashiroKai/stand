@@ -58,6 +58,14 @@ trait AgentRuntimePort extends AgentRegistryPort:
 
   def externalThinkingConfig: IO[ThinkingConfig] = IO.pure(ThinkingConfig())
 
+  /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面
+   * （Bot 主会话 mainThinking / 子智能体 owner bot subagentThinking）> 槽位面
+   * （temp / subagent / bot-default 槽 sidecar）> 全局。外部执行器腿同链跟进
+   * （ExternalSessionRunner 单点消费）。缺省实现 = 全局（既有测试夹具零改动）。
+   */
+  def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] = externalThinkingConfig
+
   def executionCommitPort: ExecutionCommitPort = ExecutionCommitPort.unsupported
   def delegateRecoveryMode: Option[String] = None
   def isProtectedExecution(sessionId: String): Boolean = false

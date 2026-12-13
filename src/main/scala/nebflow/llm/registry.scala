@@ -104,7 +104,9 @@ class ProviderRegistry(
           promptCacheKey = provider.promptCacheKey.getOrElse(false),
           // irical-stability 批（2026-12-01）：请求体 gzip——显式配置优先；未配置
           // 时 None ⇒ 适配器按 `Defaults.LlmRequestGzipHosts` 的 host 白名单自判。
-          compressRequest = provider.requestBodyGzip
+          compressRequest = provider.requestBodyGzip,
+          // thinking-mode-gap 阶段 2 批（2026-12-14）：端点思考能力表覆盖面。
+          thinkingCaps = provider.thinkingCaps
         )
       case LlmProtocol.Anthropic =>
         AnthropicAdapter(
@@ -121,7 +123,8 @@ class ProviderRegistry(
           requireThinkingPassback = passback,
           providerId = providerId,
           providerHeaders = provider.headers,
-          effortAllowlist = provider.effortAllowlist
+          effortAllowlist = provider.effortAllowlist,
+          thinkingCaps = provider.thinkingCaps
         )
 
     end match

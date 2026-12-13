@@ -331,6 +331,38 @@ case class SharedResources(
 
   override def externalThinkingConfig: IO[ThinkingConfig] = thinkingConfigRef.get
 
+  /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面 >
+   * 槽位面 > 全局。Bot 面判据 = [[BotIdentityResolver.resolveForSession]]（Bot
+   * 主会话 → `mainThinking`）else [[BotIdentityResolver.resolveOwnerBotForSubagent]]
+   * （子智能体 → owner bot 的 `subagentThinking`）；槽位面 =
+   * `SchemePolicy.thinkingSlotFor`（temp / subagent / bot-default 槽 sidecar 热读）。
+   * 与安全链（resolveSafetyModeChain）同形；解析失败一律降级 None（fail-safe）。
+   * 外部执行器腿经 `AgentRuntimePort.effectiveThinkingForSession` 同链跟进。
+   */
+  override def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] =
+    val sid = sessionId.map(_.trim).filter(_.nonEmpty)
+    for
+      overrides <- sessionThinkingOverrides.get
+      global <- thinkingConfigRef.get
+      botFace <-
+        sid match
+          case None => IO.pure(None: Option[ThinkingConfig])
+          case Some(s) =>
+            BotIdentityResolver
+              .resolveForSession(Some(s), sessionStore)
+              .flatMap {
+                case Some(bot) => IO.pure(bot.mainThinking)
+                case None =>
+                  BotIdentityResolver
+                    .resolveOwnerBotForSubagent(Some(s), agentRegistry, sessionStore)
+                    .map(_.flatMap(_.subagentThinking))
+              }
+              .handleErrorWith(_ => IO.pure(None))
+      slotFace = IO.pure(nebflow.core.SchemePolicy.ownThinkingOf(nebflow.core.SchemePolicy.thinkingSlotFor(sid)))
+      slot <- slotFace
+    yield sid.flatMap(overrides.get).orElse(botFace).orElse(slot).getOrElse(global)
+
   /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
   override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
 
