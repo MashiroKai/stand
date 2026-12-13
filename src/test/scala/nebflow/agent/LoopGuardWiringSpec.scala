@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
  * 真实 AgentActor + 恒败 Read 工具（同一 file_path 不存在）+ 收紧阈值
  * （soft=1 / hard=3，nebflow.json supervision.loopGuard 热读路径）：
  *   L0 — soft 警告以 <system-reminder> 注入下一轮请求消息
- *   L1 — depth≥1 的 hard 命中走 LlmFailed(LoopDetectedError) fatal 链
+ *   L1 — depth≥1 的 hard 命中走 LlmFailed(LoopDetectedError, None, None, None, None) fatal 链
  *        （WS error 帧 + busy=false + LLM 请求停止增长）
  *   root 豁免 — depth=0 的 L1 被降级为 L0，turn 不自动终止
  *   L2 — L1 终止过的 fp 在后续 turn 复发 → LoopFreezeDetected → Frozen(loop)
@@ -644,22 +644,121 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
     assert(errorFrames(evs).isEmpty)
   }
 
-  test("loop-judge wiring negative control (depth=1, enabled=true): sub-session stays deterministic fail-closed") {
+  test("loop-judge wiring (depth=1, enabled=true, full depth after P3): sub-session now goes through the judge chain") {
+    // P3（2026-12-13，tasks.md P3 第 1 项）：`judgeScopeEnabled = judgeEnabled && depth == 0`
+    // 已删 ⇒ depth > 0 子会话命中硬阈值时与主会话走同一条判定链。这里是**行为变更钉**：
+    // 判官说 pass ⇒ 子会话同样放行（Warn），不再按确定性硬阈值 fail-closed 终止。
+    val (reqs, evs, registry, jCalls) = driveWithJudge(
+      actorName = "child-full-depth",
+      depth = 1,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"legitimate wait"}""")))
+    )
+    assert(jCalls.nonEmpty, "P3 full depth: depth>0 sub-session must invoke LoopJudgeLeg, got 0 calls")
+    assert(
+      jCalls.head.messages.head.textContent.contains("depth=1"),
+      s"evidence must reflect depth=1:\n${jCalls.head.messages.head.textContent}"
+    )
+    assertEquals(reqs.size, 4, s"judge Pass must release the sub-session to finish round 4, got ${reqs.size}")
+    assert(errorFrames(evs).isEmpty, s"judge Pass must not emit an error frame: ${errorFrames(evs)}")
+    assert(!registry.get("loop-judge-child-full-depth").exists(_.status == AgentStatus.Frozen))
+  }
+
+  test("loop-judge wiring negative control (depth=1, enabled=false): sub-session stays deterministic fail-closed") {
     val (reqs, evs, _, jCalls) = driveWithJudge(
       actorName = "child-fail-closed",
       depth = 1,
       maxToolCalls = 10,
-      judgeEnabled = true,
-      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"always pass"}""")))
+      judgeEnabled = false,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"should not be called"}""")))
     )
+    assertEquals(jCalls.size, 0, s"judgeEnabled=false must never call LoopJudgeLeg, got ${jCalls.size}")
     assertEquals(
-      jCalls.size,
-      0,
-      s"depth>0 sub-session must bypass fail-open LoopJudgeLeg (Q2=A), got ${jCalls.size} judge calls"
+      reqs.size,
+      3,
+      s"depth=1 with the judge disabled must deterministically terminate at hard=3, got ${reqs.size}"
     )
-    assertEquals(reqs.size, 3, s"depth=1 must deterministically terminate at hard=3, got ${reqs.size}")
     val errText = errorFrames(evs).map(_.toString).mkString
     assert(errText.contains("loop-detected"), s"depth=1 must emit loop-detected error frame:\n$errText")
+  }
+
+  // ── P3：`escalate_human` / 判官不可用 ⇒ 真出卡（转人工） ─────────────────
+
+  private def recordingDecisionCards()
+    : java.util.concurrent.ConcurrentLinkedQueue[nebflow.core.processor.HumanDecision.Request] =
+    val q = new java.util.concurrent.ConcurrentLinkedQueue[nebflow.core.processor.HumanDecision.Request]()
+    nebflow.core.processor.HumanDecision.clearLedger()
+    nebflow.core.processor.HumanDecision.clear()
+    nebflow.core.processor.HumanDecision.install(
+      new nebflow.core.processor.HumanDecision.Face:
+        def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+          IO(q.add(req)).as(s"card-${req.gate}-${q.size}")
+    )
+    q
+
+  test("P3 escalation: judge 'escalate_human' raises a real human card (it used to keep the verdict silently)") {
+    val cards = recordingDecisionCards()
+    val (reqs, evs, registry, jCalls) = driveWithJudge(
+      actorName = "child-escalate",
+      depth = 1,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"escalate_human","reason":"real loop"}""")))
+    )
+    assert(jCalls.nonEmpty)
+    // P4 A7（作者裁定 O-6）后本拍**两张**卡：①判官 escalate 的裁决卡（LoopJudgeLeg）；
+    // ②终止告知卡（LoopGuard.L1，判死保留原判但不再静默吞）。判官 pass 的拍不会走到终止分支，
+    // 所以两张卡各自唯一、且不互相替代。
+    assertEquals(cards.size(), 2, s"escalate + terminate must raise exactly two cards, got ${cards.size()}")
+    val all = cards.toArray(Array.empty[nebflow.core.processor.HumanDecision.Request])
+    val card = all.find(_.gate == "LoopJudgeLeg").getOrElse(fail(s"missing escalate card: ${all.map(_.gate).mkString}"))
+    val terminateCard = all.find(_.gate == "LoopGuard.L1")
+    assert(terminateCard.isDefined, s"terminate notice card expected: ${all.map(_.gate).mkString}")
+    assert(
+      terminateCard.get.detail.contains("salvagedText"),
+      s"terminate card must explain the salvaged text: ${terminateCard.get.detail}"
+    )
+    assert(card.question.contains("real loop"), s"card must carry the judge's reason: ${card.question}")
+    assert(card.detail.contains("真循环"), s"card must explain the engine's stance: ${card.detail}")
+    // 行为不变钉：判官的 escalate 仍然保留确定性动作面（depth=1 不豁免 ⇒ 硬终止）。
+    assertEquals(reqs.size, 3, s"escalate must keep the deterministic stop at hard=3, got ${reqs.size}")
+    assert(errorFrames(evs).nonEmpty)
+    assert(!registry.get("loop-judge-child-escalate").exists(_.status == AgentStatus.Frozen))
+    nebflow.core.processor.HumanDecision.clear()
+    nebflow.core.processor.HumanDecision.clearLedger()
+  }
+
+  test("P3 escalation: judge unavailable raises one card AND keeps fail-open release (author ruling 2)") {
+    val cards = recordingDecisionCards()
+    val (reqs, evs, _, _) = driveWithJudge(
+      actorName = "root-unavailable",
+      depth = 0,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeTimeoutMs = 100L,
+      judgeStub = _ => IO.sleep(500.millis) *> IO.pure(Some(stubReply("""{"decision":"pass","reason":"late"}""")))
+    )
+    assertEquals(cards.size(), 1, s"unavailable must raise exactly one card, got ${cards.size()}")
+    assertEquals(cards.peek().gate, "LoopJudgeLeg")
+    assertEquals(reqs.size, 4, s"fail-open release still stands (author ruling 2), got ${reqs.size}")
+    assert(errorFrames(evs).isEmpty)
+    nebflow.core.processor.HumanDecision.clear()
+    nebflow.core.processor.HumanDecision.clearLedger()
+  }
+
+  test("P3 escalation negative control: a 'pass' verdict raises no card") {
+    val cards = recordingDecisionCards()
+    val _ = driveWithJudge(
+      actorName = "child-pass-noCard",
+      depth = 1,
+      maxToolCalls = 3,
+      judgeEnabled = true,
+      judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"pass","reason":"legitimate wait"}""")))
+    )
+    assertEquals(cards.size(), 0, "pass = the judge decided ⇒ no human card")
+    nebflow.core.processor.HumanDecision.clear()
+    nebflow.core.processor.HumanDecision.clearLedger()
   }
 
 end LoopGuardWiringSpec

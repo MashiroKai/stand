@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -355,8 +357,8 @@ class BackoffSupervisorFreezeSpec extends CatsEffectSuite:
         ),
         "fz-cancel-sup"
       )
-      _ <- quotaSup ! AgentEvent.Cancelled(childQuota, "insufficient_quota: monthly budget exhausted")
-      _ <- cancelSup ! AgentEvent.Cancelled(childCancel, "cancelled by Nebula via AgentControl")
+      _ <- quotaSup ! AgentEvent.Cancelled(childQuota, "insufficient_quota: monthly budget exhausted", TestPermit.any())
+      _ <- cancelSup ! AgentEvent.Cancelled(childCancel, "cancelled by Nebula via AgentControl", TestPermit.any())
       _ <- waitUntil(20.seconds)(
         resources.subAgentTaskStore
           .loadTasks(parentSid)

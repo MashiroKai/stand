@@ -1,5 +1,7 @@
 package nebflow.core.tools
 
+import nebflow.TestPermit
+
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import io.circe.syntax.*
@@ -172,7 +174,8 @@ class ShellKillOnRestartSpec extends CatsEffectSuite:
         _ <- BgTaskRegistry.reclaimSession(
           Some("e5-session"),
           (j: io.circe.Json) => wsFrames.update(_ :+ j),
-          "nebula-root"
+          "nebula-root",
+          TestPermit(nebflow.shared.killgate.KillPermit.Action.StopChild, "e5-session")
         )
         _ <- waitFor(procAlive(pid).map(!_), 10000, s"fg pid $pid dead after reclaimSession")
         _ <- fiber.join.timeout(5.seconds).attempt.void

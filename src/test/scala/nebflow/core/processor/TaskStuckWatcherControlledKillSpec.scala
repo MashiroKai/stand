@@ -1,5 +1,7 @@
 package nebflow.core.processor
 
+import nebflow.TestPermit
+
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
@@ -165,7 +167,7 @@ class TaskStuckWatcherControlledKillSpec extends CatsEffectSuite:
         s"reclaim must broadcast the task-cancelled frame for $sid, got ${ws.map(_.hcursor.get[String]("type").toOption)}"
       )
       assert(
-        cmds.exists { case AgentCommand.Stop(_) => true; case _ => false },
+        cmds.exists { case AgentCommand.Stop(_, _) => true; case _ => false },
         s"the ladder must still send the round's Stop, got $cmds"
       )
       assertEquals(counts.getOrElse(sid, 0), 3, "the round must be counted on the stop ladder")

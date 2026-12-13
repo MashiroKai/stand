@@ -179,7 +179,16 @@ object AgentEvent:
    * BackoffSupervisor/persistentAdapter 走 notifyParentAndStop("cancelled")；
    * bridge 类（Ephemeral/FlowDag/Mail fork）完成 deferred Left。
    */
-  case class Cancelled(sessionId: String, reason: String) extends AgentEvent
+  case class Cancelled(
+    sessionId: String,
+    reason: String,
+    /**
+     * kill-gate P1（2026-12-12，作者裁定 O-2）：取消也是破坏性动作，必须持票。
+     * 票据来源见 `nebflow.shared.killgate.KillPermit`（检测器过渡票 / 人点 / 生命周期 /
+     * 判官）；执行处（`KillGate.execute`）逐字校验绑定与时效。
+     */
+    permit: nebflow.shared.killgate.KillPermit.Permit
+  ) extends AgentEvent
 
   /**
    * 刀一（合并队列重构批 P0）**等待态定时消息**：`ActorContext.scheduleOnce` 到点

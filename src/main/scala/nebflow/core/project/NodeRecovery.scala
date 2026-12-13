@@ -568,7 +568,7 @@ private[project] trait NodeRecovery:
    * 与 `cancelNode`（终态化）的关系：两条路**互斥且语义不同**——`cancelled` 保持
    * 真终态（不可重激活），挂起只是本代次的中断点。
    */
-  def suspendNode(sessionId: String, reason: String): IO[Boolean] =
+  def suspendNode(sessionId: String, reason: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Boolean] =
     store.snapshot.map(snap => NodeEngine.findNodeForSession(snap, sessionId)).flatMap {
       case None =>
         // ③ 恢复路径语义（#159/#176，2026-09-14；取证件 §4.4「恢复失败路径」）：
@@ -587,21 +587,35 @@ private[project] trait NodeRecovery:
         ) *>
           logger.warn(s"[stuck-recovery] suspend skipped — no node owns session $sessionId").as(false)
       case Some(n) =>
-        resources.agentRegistry.get.map(_.get(sessionId).flatMap(_.supervisorRef)).flatMap {
-          case Some(sup) =>
-            (sup ! AgentEvent.Cancelled(sessionId, s"${NodeEngine.SuspendReasonPrefix}): $reason"))
-              .as(true)
-              .handleErrorWith(e =>
-                logger.warn(s"[stuck-recovery] suspend signal for $sessionId failed: ${e.getMessage}").as(false)
-              )
-          case None =>
-            logger
-              .warn(
-                s"[stuck-recovery] suspend skipped for node '${n.name}' (${n.id}) — no supervisor bridge registered " +
-                  "(session already gone or never bound)"
-              )
-              .as(false)
-        }
+        // 执行处验票（C5）：挂起的实现点——票在这里恰好消费一次并落审计行。
+        nebflow.core.processor.KillGate
+          .consume(permit, nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sessionId) *>
+          resources.agentRegistry.get.map(_.get(sessionId).flatMap(_.supervisorRef)).flatMap {
+            case Some(sup) =>
+              (sup ! AgentEvent.Cancelled(
+                sessionId,
+                s"${NodeEngine.SuspendReasonPrefix}): $reason",
+                // L3 挂起信号的票：外层票已在上面被 `consume` 掉（一票一动作），随消息走的
+                // 这张是同一收尾动作的第二张凭据。作者 2026-12-13 裁定：这类「恢复已不可能/
+                // 硬阈值命中」的收尾归 `lifecycle` + `Cause.DeadBodySettled`（签票点 −1）。
+                nebflow.shared.killgate.KillPermit.deadBodySettled(
+                  sessionId,
+                  nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
+                  reason
+                )
+              ))
+                .as(true)
+                .handleErrorWith(e =>
+                  logger.warn(s"[stuck-recovery] suspend signal for $sessionId failed: ${e.getMessage}").as(false)
+                )
+            case None =>
+              logger
+                .warn(
+                  s"[stuck-recovery] suspend skipped for node '${n.name}' (${n.id}) — no supervisor bridge registered " +
+                    "(session already gone or never bound)"
+                )
+                .as(false)
+          }
     }
 
   /**
@@ -730,7 +744,7 @@ private[project] trait NodeRecovery:
    * `flow-map-events.jsonl` 上可 join；`DispatchNotify.releaseTerminalNotify` 归还
    * 可能的回流占位（与 [[failStuckRecovery]] 逐字同款）。
    */
-  def failEnvLostNode(sessionId: String, reason: String): IO[Boolean] =
+  def failEnvLostNode(sessionId: String, reason: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Boolean] =
     store.snapshot.flatMap { snap =>
       NodeEngine.findNodeForSession(snap, sessionId) match
         case None =>
@@ -754,7 +768,15 @@ private[project] trait NodeRecovery:
               s"session=$sessionId cwd=${FlowMapEventLog.noWs(dir)} judge=J1 " +
                 "(dir missing; a git worktree registration may remain ⇒ recursive delete outside git)"
             ) *>
-            failNode(n.id, reason).as(true)
+            // 执行处验票（C5）：终态化的实现点——票在这里恰好消费一次（TerminalizeNode 绑
+            // 会话 id），随后把**同一张票**交到 `failNode` 的审计面（C4：失败事件能区分
+            // 「被授权终止」与「启动失败」）。
+            nebflow.core.processor.KillGate.consume(
+              permit,
+              nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
+              sessionId
+            ) *>
+            failNode(n.id, reason, permit = Some(permit)).as(true)
     }
 
   private def noteWorktreeMissingOnce(nodeId: String, bare: String, dir: String): IO[Unit] =
@@ -790,7 +812,7 @@ private[project] trait NodeRecovery:
    * 零写）——保证「恰好一次回流」在两种形态下都成立（挂起腿本不写占位，R5 旧形态
    * 会写，两者都在此归还）。
    */
-  def failStuckRecovery(sessionId: String, err: String): IO[Unit] =
+  def failStuckRecovery(sessionId: String, err: String, permit: nebflow.shared.killgate.KillPermit.Permit): IO[Unit] =
     store.snapshot.flatMap { snap =>
       NodeEngine.findNodeForSession(snap, sessionId) match
         case None =>
@@ -812,7 +834,13 @@ private[project] trait NodeRecovery:
               "hard-recovery",
               s"stuck recovery FAILED (session=$sessionId) — node re-judged as failed: ${err.take(200)}"
             ) *>
-            failNode(n.id, err)
+            // 执行处验票（C5）+ C4：票在这里消费一次，同一张票交 failNode 的审计面。
+            nebflow.core.processor.KillGate.consume(
+              permit,
+              nebflow.shared.killgate.KillPermit.Action.TerminalizeNode,
+              sessionId
+            ) *>
+            failNode(n.id, err, permit = Some(permit))
     }
 
   /**
@@ -845,7 +873,8 @@ private[project] trait NodeRecovery:
   def hardResumeNode(
     sessionId: String,
     anchor: Option[NodeEngine.RecoveryAnchor] = None,
-    onResumed: IO[Unit] = IO.unit
+    onResumed: IO[Unit] = IO.unit,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   ): IO[Option[String]] =
     // 互斥点 1(a)（P3，设计 §3.4）：**恢复路径禁止唤醒冻结会话**。
     // 冻结态的自动出口是「用户输入唤醒」那条路——它会调 `resetCrossTurn` 清零跨轮
@@ -866,7 +895,11 @@ private[project] trait NodeRecovery:
           )
           .as(None)
       else
-        store.snapshot.flatMap { snap =>
+        // 执行处验票（C5）：硬恢复的实现点——票在这里恰好消费一次并落审计行。冻结守卫
+        // 在**验票之前**：拒绝恢复 = 动作不发生 ⇒ 票不消耗（这一轮恢复尝试零动作）。
+        nebflow.core.processor.KillGate
+          .consume(permit, nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sessionId) *>
+          store.snapshot.flatMap { snap =>
           NodeEngine.findNodeForSession(snap, sessionId) match
             case None =>
               // R5（取消静默死锁修复批）：此前静默 `IO.pure(None)`——L3 6/6 零留痕的一个

@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -147,7 +149,7 @@ class BackoffSupervisorCancelSpec extends CatsEffectSuite:
         ),
         "supervisor-c1"
       )
-      _ <- supervisor ! AgentEvent.Cancelled(childSid, "user lost patience")
+      _ <- supervisor ! AgentEvent.Cancelled(childSid, "user lost patience", TestPermit.any())
       _ <- waitUntil(3.seconds)(
         resources.subAgentTaskStore
           .loadTasks(parentSid)
@@ -230,7 +232,7 @@ class BackoffSupervisorCancelSpec extends CatsEffectSuite:
         "supervisor-c2"
       )
       // 竞态注入：Cancelled 先到（胜出、supervisor 自停），Completed 后到（死信丢弃）
-      _ <- supervisor ! AgentEvent.Cancelled(childSid, "")
+      _ <- supervisor ! AgentEvent.Cancelled(childSid, "", TestPermit.any())
       _ <- supervisor ! AgentEvent.Completed(childSid, Nil)
       _ <- waitUntil(3.seconds)(
         resources.subAgentTaskStore

@@ -1439,6 +1439,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               )
             else IO.unit
           for
+            // ── 等卡暂停停点（作者裁定 O-12 / design §8.2.2）──────────────────────────
+            // 本会话被 kill-gate 卡暂停时，**下一步 LLM 派发**在这里等：在飞的工具批次
+            // 与 LLM 流都已结束（本 for 是新一轮派的入口），结果已落盘；人点「继续」
+            // （或卡被清除）才放行。无 TTL、无人就一直等——不冻结、不判死、不烧 token。
+            _ <- sessionIdOpt.fold(IO.unit)(sid => nebflow.core.processor.KillGatePauses.awaitResumed(sid))
             _ <- agentStartIO
             // P0 阶段 3：LLM 调用开始——registry 状态快照置 Processing 并 touch
             // 活动戳（流 chunk 期间由 evalTap 持续刷新，见下方 sendStream 管道）。
@@ -1594,7 +1599,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                       .forName("nebflow.agent")
                                       .warn("Protected model runner unavailable; review required")
                                   case _ =>
-                                    IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(e, replyTo, turnId))
+                                    IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(
+                                      e,
+                                      replyTo,
+                                      turnId,
+                                      None,
+                                      None
+                                    ))
                             }
                             .handleErrorWith { e =>
                               NebflowLogger
@@ -1613,7 +1624,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                                       IO.raiseError(new IllegalStateException("protected-runner-unavailable", e))
                                     case _ =>
                                       PiLoopWiring
-                                        .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(e, replyTo, turnId))
+                                        .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(
+                                        e,
+                                        replyTo,
+                                        turnId,
+                                        None,
+                                        None
+                                      ))
                                 }
                             }
                       )
@@ -1659,7 +1676,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         s"(file lock or blocking read?): ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"
                     ),
                     replyTo,
-                    turnId
+                    turnId,
+                    None, // 供应商/上下文失败腿：不是杀，无票
+                    None
                   )) *>
                   IO.pure(
                     processing(
@@ -2131,7 +2150,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         // R6（取消静默死锁修复批 2026-09-10）：工具自己声明的授权时长
                         // （入参 `timeout`，只读声明值）随工具相位一并登记 —— 判据据此
                         // 尊重「命令被允许跑多久」，不再对带长授权的前台命令误杀。
-                        toolDeadlineMs = nebflow.shared.Defaults.declaredToolTimeoutMs(call.input),
+                        // P0-b 止血（kill-gate 变更 2026-12-12）：`Subagent` 未显式声明
+                        // `timeout` 时把**工具自身默认授权**（15min）一并上报——等子代理
+                        // 这件事的合法时长由工具自己兜底（`core/tools` 的 `Subagent`
+                        // 原语常量 `Timeout` 到点自会 stopChild），看门狗不得抢在它前面开火。
+                        // 取数口单点 = `Defaults.toolAuthorizationMs`（值镜像由单测断言）。
+                        toolDeadlineMs = nebflow.shared.Defaults.toolAuthorizationMs(call.name, call.input),
                         toolCallId = Some(call.id)
                       ) *>
                         // 审计 20260903 子项①：工具执行期心跳包裹（仅实际执行段——
@@ -2265,18 +2289,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         assistantText = result.text
       )
       // ── loop-guard v2 二期 + 作者裁定 Q1/Q2 接线（修复接线倒挂）────────
-      // 作用域：仅 depth == 0（主会话 / Bot / Temp）在命中 Freeze/Terminate 时
-      // 先问 LoopJudgeLeg（必须先于 downgradeForRoot，否则 root 永远被提前降级为
-      // Warn 而进不去小模型）；depth > 0 子会话/Delegate 严格维持确定性硬阈值与
-      // fail-closed 终止/冻结，不走 fail-open 的 LoopJudgeLeg。
+      // **P3（2026-12-13，tasks.md P3 第 1 项）：判官腿改为全深度**——原来的
+      // `judgeScopeEnabled = judgeEnabled && depth == 0` 作用域门已删：子会话/Delegate
+      // （depth > 0）命中 Freeze/Terminate 时与主会话走同一条判定链（先问 LoopJudgeLeg，
+      // 必须先于 `downgradeForRoot`，否则 root 永远被提前降级为 Warn 而进不去小模型）。
+      // 「全深度」只改**判定面**：动作面仍由 `loopCfg.judgeEnabled` 与 `downgradeForRoot`
+      // 决定，depth > 0 不受 rootFreezeExempt 豁免（语义不变）。
       //
       // Root 判词处理：Pass / RewindInject / Unavailable → 放行（Warn，其中
-      // RewindInject 携带回滚边界与注入消息）；Escalate → 交由 downgradeForRoot
-      // 按 rootFreezeExempt 决定是否仍降级为 Warn（rootFreezeExempt=true 时永不冻结）。
+      // RewindInject 携带回滚边界与注入消息）；Escalate → 转人工出卡（P3 第 3/4 项，
+      // 见 `escalateLoopVerdict`），再由 downgradeForRoot 按 rootFreezeExempt 决定是否降级。
       judgeEnabled = loopCfg.judgeEnabled
-      judgeScopeEnabled = judgeEnabled && depth == 0
       judgeLeg =
-        if !judgeScopeEnabled then None
+        if !judgeEnabled then None
         else
           resources.loopJudgeKernelOverride
             .map(nebflow.llm.decision.LoopJudgeLeg.withKernelCall(_, loopCfg.judgeTimeoutMs))
@@ -2288,7 +2313,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
       loopJudgeOutcome: Option[nebflow.llm.decision.LoopVerdict] <-
         loopVerdictRaw match
-          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeScopeEnabled =>
+          case f: nebflow.core.processor.LoopGuard.Verdict.Freeze if judgeEnabled =>
             judgeLeg match
               case Some(judge) =>
                 val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
@@ -2310,8 +2335,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   .forName("nebflow.agent")
                   .warn("[loop-judge] enabled but no registry — fail-open release") *>
                   IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
-          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeScopeEnabled =>
-            // L1 终止同样先问小模型（仅 depth == 0：判非循环则放行；真循环回滚）。
+          case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeEnabled =>
+            // L1 终止同样先问小模型（P3 起**全深度**：判非循环则放行；真循环回滚）。
             judgeLeg match
               case Some(judge) =>
                 val evidence = nebflow.llm.decision.LoopJudgeLeg.Evidence(
@@ -2368,7 +2393,58 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   s"loop guard suspected a loop (original verdict: ${t.msg.take(160)}) — released by the small-model judge"
                 )
           case (v, _) => v
-      effectiveVerdict = nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+      // ── 判官腿的转人工（P3，tasks.md「四处判定腿失败语义统一到转人工」+「escalate_human
+      // 真正出卡」）──────────────────────────────────────────────────────────────────
+      // 语义（作者裁定 O-1「同批改，直接生效」）：
+      //  - 判官说 `escalate_human` = 「我判这是真循环，但要不要打断请人定」⇒ **真出卡**
+      //    （此前只是保留确定性原判、人什么都看不到）；
+      //  - 判官 `Unavailable`（超时/坏形/registry 缺席）⇒ 本拍仍按作者裁定 ② **fail-open
+      //    放行**（绝不因为判官答不上来就冻会话），但同时出一张卡告诉人「这次没判成」。
+      // 卡本身不执行动作（本拍的 Freeze/Terminate 落不落仍由 verdictAfterJudge +
+      // downgradeForRoot 决定）；同段（`loop-judge|<session>|turn:<loopTurnKey>`）只出一张。
+      _ <- (loopVerdictRaw, loopJudgeOutcome) match
+        case (
+              v: nebflow.core.processor.LoopGuard.Verdict,
+              Some(esc: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict)
+            ) =>
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopJudgeLeg",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "循环判定：判官要求你裁决",
+                question = s"${v.toString.take(160)} — 判官原话：${esc.reason.take(240)}",
+                detail = "本拍按判官的『是真循环』处理（保留确定性 Freeze/Terminate；root 仍受 rootFreezeExempt " +
+                  "豁免）。这张卡只让你知情并给出裁决入口，不会自动改变本拍结论。"
+              )
+            )
+            .void
+        case (v: nebflow.core.processor.LoopGuard.Verdict, Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable)) =>
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopJudgeLeg",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "循环判定不可用：本拍已放行",
+                question = s"${v.toString.take(160)} — 小模型判官没有答上来（超时/回文不可解析/未装配）",
+                detail = "按作者裁定 ②（fail-open）：判官不可用时**不冻结、不终止**，本拍放行并继续。" +
+                  "如果你确认这一轮确实在打转，可以在面板上终止本轮。"
+              )
+            )
+            .void
+        case _ => IO.unit
+      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp / ask 三类
+      // 会话**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
+      // 降级留痕走 `structure-clamp` 日志行（越级降级必须可回答「为什么没冻」）。
+      effectiveVerdict <- IO
+        .pure(
+          nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+        )
+        .flatMap(clampStructureVerdict(state.session.sessionId, resources, _))
       _ <-
         // Root 降级留痕（loop-guard v2 一期）：仅当小模型未拦截（Escalate 或 judge 关闭）
         // 且 rootFreezeExempt=true 时在此兜底降级并可见留痕。
@@ -2406,12 +2482,41 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // WS error 帧 / 父会话失败载荷三面可见，整批工作不再随一条卡死的命令
           // 一起蒸发。工具批的产物（文件、命令输出）本就在盘上，文本是唯一
           // 会凭空消失的那部分。
-          ctx.self ! AgentCommand.LlmFailed(
-            LoopDetectedError(t.msg, salvagedText = result.text),
-            replyTo,
-            state.currentTurnId,
-            Some(loopCounters)
-          )
+          // P4 A7（作者裁定 O-6）：**不静默吞**——判死保留原判，同时落一张告知卡
+          // （同段一张，`loop-judge|<session>|turn:<key>`），人能在面板上看到「这一轮为什么被
+          // 终止、已产出文本已带出」。卡不改变本拍结论（终止已经发生）。
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopGuard.L1",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "本轮已终止（循环判死 / 轮次重试帽用完）",
+                question = s"${t.msg.take(200)}",
+                detail = "判据是确定性硬阈值且判官腿未推翻（判官 pass 的拍不会走到这里）。本轮已产出的文本已随" +
+                  "错误带出（salvagedText），工具产物在盘上不丢；下一轮同指纹复发将升级为冻结。"
+              )
+            )
+            .void *>
+            (ctx.self ! AgentCommand.LlmFailed(
+              LoopDetectedError(t.msg, salvagedText = result.text),
+              replyTo,
+              state.currentTurnId,
+              Some(loopCounters),
+              // L1 终止本轮：走到这里意味着**判官腿已经表过态**（`verdictAfterJudge` 仍是
+              // Terminate——判官 pass/转人工的拍不会落到本分支），且判据是确定性硬阈值
+              // （同 fp 复发/轮次重试帽用完）。因此这不是检测器独断，而是「硬事实终态化」：
+              // 作者 2026-12-13 裁定 ② 口径（判官闸已问过、无人可再问）⇒ `deadBodySettled`。
+              // P4 A7：判死保留原判（不静默吞），另按 O-6 落一张告知卡（同段一张）。
+              Some(
+                nebflow.shared.killgate.KillPermit.deadBodySettled(
+                  state.sessionId.getOrElse(""),
+                  nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                  s"loop-detected: ${t.msg}"
+                )
+              )
+            ))
         case w: nebflow.core.processor.LoopGuard.Verdict.Warn =>
           // L0：正常续轮 + loopReminder（下一轮 user system-reminder 注入，D3）。
           // loop-guard v2 二期：小模型判 RewindInject ⇒ 回滚 + 注入的执行载荷随
@@ -2517,7 +2622,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               (ctx.self ! LlmFailed(
                 ToolPipelineError(s"Tool execution pipeline failed: $msg"),
                 replyTo,
-                state.currentTurnId
+                state.currentTurnId,
+                None,
+                None
               ))
         end match
       })
@@ -2820,7 +2927,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     .getOrElse("")
                   val command = call.input("command").flatMap(_.asString).getOrElse("")
                   face
-                    .allows(
+                    .review3(
                       gate = "AgentInstructionWriteGate",
                       userIntent = userIntent,
                       toolName = call.name,
@@ -2829,12 +2936,29 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         s"heuristic write-target match on protected file (${matched.label}); command shape is opaque"
                     )
                     .flatMap {
-                      case true =>
+                      case Some(true) =>
                         NebflowLogger
                           .forName("nebflow.audit")
                           .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
                           .as(PermissionDecision.Allow)
-                      case false => IO.pure(PermissionDecision.Ask)
+                      case Some(false) => IO.pure(PermissionDecision.Ask)
+                      case None =>
+                        // P3（四处判定腿失败语义统一到转人工）：判官不可用 ⇒ 保守出卡 +
+                        // 转人工卡说明「没判成」（绝不静默当成 deny 或 allow）。
+                        nebflow.core.processor.HumanDecision
+                          .raise(
+                            nebflow.core.processor.HumanDecision.Request(
+                              gate = "AgentInstructionWriteGate",
+                              sessionId = sessionId,
+                              rootSessionId = toolContext.rootSessionId.getOrElse(sessionId),
+                              segment = s"cmd:${sha12(command)}",
+                              title = "写闸灰区：判官没答上来，已按保守口径出权限卡",
+                              question = s"命令：${command.take(240)}",
+                              detail = s"启发式写到受保护文件（${matched.label}），命令形态不透明；小模型判官不可用。" +
+                                "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+                            )
+                          )
+                          .as(PermissionDecision.Ask)
                     }
                 case _ => IO.pure(PermissionDecision.Ask)
             case nebflow.core.tools.AuthoritativeWritePolicy.WritePolicyDecision.AllowWithAudit(matched) =>
@@ -2887,6 +3011,46 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * （level 2）与 critical（level 3 红线：数据根抹除 / 凭据 / fork 炸弹 /
    * 混淆载荷）**永不进本判定面**——谓词只认 level==1 的五条规则 id。
    */
+  /**
+   * 转人工卡的**段键指纹**（P3）：同一命令 = 同一段（`HumanDecision` 只出一张卡），
+   * 不同命令各占一段。取 12 位十六进制——段键要进审计行与去重表，不必可逆。
+   */
+  /**
+   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp/ask 的
+   * `Freeze` 一律降级为 `Warn` 并留痕。fail-soft：读不到注册表行（测试/直调）⇒ 原样返回。
+   */
+  private def clampStructureVerdict(
+    sessionIdOpt: Option[String],
+    resources: SharedResources,
+    verdict: nebflow.core.processor.LoopGuard.Verdict
+  ): IO[nebflow.core.processor.LoopGuard.Verdict] =
+    sessionIdOpt.filter(_.trim.nonEmpty) match
+      case None => IO.pure(verdict)
+      case Some(sid) =>
+        resources.agentRegistry.get
+          .map(_.get(sid))
+          .handleErrorWith(_ => IO.pure(None))
+          .flatMap {
+            case None => IO.pure(verdict)
+            case Some(rec) =>
+              val kind = nebflow.core.processor.SessionStructure.kindOf(rec)
+              nebflow.core.processor.SessionStructure.clampVerdict(kind, verdict) match
+                case (_, None) => IO.pure(verdict)
+                case (clamped, Some(note)) =>
+                  NebflowLogger
+                    .forName("nebflow.agent")
+                    .warn(s"[structure-clamp] $sid — $note (verdict stays deterministic, no freeze)")
+                    .as(clamped)
+          }
+
+  private def sha12(text: String): String =
+    java.security.MessageDigest
+      .getInstance("SHA-256")
+      .digest(text.getBytes("UTF-8"))
+      .map(b => f"${b & 0xff}%02x")
+      .mkString
+      .take(12)
+
   private def bashWarningGreyZoneDecision(call: ToolCall, toolContext: ToolContext): IO[PermissionDecision] =
     val command = call.input("command").flatMap(_.asString).getOrElse("")
     val verdict = nebflow.core.tools.BashTool.dangerVerdict(command)
@@ -2898,7 +3062,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           .map(_.textContent.take(300))
           .getOrElse("")
         face
-          .allows(
+          .review3(
             gate = "BashTool",
             userIntent = userIntent,
             toolName = call.name,
@@ -2907,14 +3071,32 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               s"warning-level danger rule ${verdict.ruleId} (${verdict.label}) matched — known false-positive noise source"
           )
           .flatMap {
-            case true =>
+            case Some(true) =>
               nebflow.shared.NebflowLogger
                 .forName("nebflow.audit")
                 .info(
                   s"[rule-judge] BashTool downgrade: ${command.take(120)} — warning ${verdict.ruleId} waived to Allow"
                 )
                 .as(PermissionDecision.Allow)
-            case false => IO.pure(PermissionDecision.Ask) // deny / unavailable = 维持 Ask
+            case Some(false) => IO.pure(PermissionDecision.Ask) // 判官明确 deny = 维持 Ask
+            case None =>
+              // P3（四处判定腿失败语义统一到转人工）：判官**答不上来**（超时/坏形/未装配）
+              // ⇒ 与 deny 同口径出卡（Ask），但额外出一张转人工卡把「没判成」告诉人——
+              // 不能静默当成 deny，也不能静默放行。
+              nebflow.core.processor.HumanDecision
+                .raise(
+                  nebflow.core.processor.HumanDecision.Request(
+                    gate = "BashTool",
+                    sessionId = toolContext.sessionId.getOrElse(""),
+                    rootSessionId = toolContext.rootSessionId.getOrElse(toolContext.sessionId.getOrElse("")),
+                    segment = s"cmd:${sha12(command)}",
+                    title = "Bash 灰区：判官没答上来，已按保守口径出权限卡",
+                    question = s"命令：${command.take(240)}",
+                    detail = s"确定性规则 ${verdict.ruleId}（${verdict.label}）命中警告级灰区；小模型判官不可用（超时/回文不可解析/未装配）。" +
+                      "本拍按 fail-closed 出工具权限卡——你批准即放行。"
+                  )
+                )
+                .as(PermissionDecision.Ask)
           }
       case _ => IO.pure(PermissionDecision.Ask)
 
@@ -3470,6 +3652,19 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       IO.raiseError(new IllegalStateException("protected-tool-dispatch-not-integrated"))
     else if call.name == nebflow.llm.SearchProviderResolver.KimiWebSearchToolName then
       IO.pure(ToolExecResult(nebflow.llm.SearchProviderResolver.kimiEchoContent(call)))
+    else if call.name == "Bash" && nebflow.core.ask.AskSessions.isAskSession(ctx.sessionId) then
+      // **P5：`AskBashFace.runAskBash` 的生产接线**（ask-scope 批 2026-11-18 设计的
+      // 「post-hook pre-routing 边界的 ask Bash 单点（AgentSessionExecution 消费）」此前只有
+      // 壳、没有生产调用方）。ask 会话（Canvas 文件问答 / GitViz）的 Bash 只能是**只读查询**：
+      //  - 白名单外的命令 ⇒ 拒绝（fail-closed），每次拒绝落 `AskWriteAudit`（越权尝试留痕）；
+      //  - 灰区（只读白名单内、但词法闸因 `>`/`<`/`$` 等拒绝）⇒ P3 起改走判官腿 + 转人工卡，
+      //    判官不可用时出卡且仍按 fail-closed 拒绝（作者裁定 O-1「同批改，直接生效」）。
+      // 放在 registry 查表之前：这条面上「Bash」的语义就是只读查询，不该再被通用 BashTool 的
+      // 权限/设备/后台语义重新解释一遍（设备面 ask 恒本机，`AskPathBoundary` 管绑定文档）。
+      nebflow.core.ask.AskBashFace
+        .runAskBash(call.input, ctx)
+        .map { case (out, isErr) => ToolExecResult(out, isError = isErr) }
+        .handleErrorWith(e => IO.pure(ToolExecResult(s"Ask Bash failed: ${e.getMessage}", isError = true)))
     else
       // Issue #18: adapters mark tool calls whose arguments JSON could not be
       // parsed (rescued past repair). Executing them would surface a misleading

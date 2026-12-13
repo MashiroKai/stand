@@ -225,7 +225,19 @@ object BlockingSubagent:
           started = started,
           done = done,
           childId = childId,
-          stopChild = (reason: String) => (ref ! AgentCommand.Stop(reason)).attempt.void,
+          stopChild = (reason: String) =>
+            (ref ! AgentCommand.Stop(
+              reason,
+              // 120s 活性窗 / 15min 硬超时都是**已测定的硬事实**（子代理在窗口内零进展），
+              // 且阻塞面上没有第三方可问：判官问的是「这个子代理是不是卡了」，而窗口本身
+              // 就是这个问题的确定性答案 ⇒ 硬事实终态化（作者 2026-12-13 裁定 ② 口径）。
+              // A6 保留判据、改持票 Stop 的形态：票面 reason 带原判据原文。
+              nebflow.shared.killgate.KillPermit.deadBodySettled(
+                childId,
+                nebflow.shared.killgate.KillPermit.Action.StopChild,
+                reason
+              )
+            )).attempt.void,
           emitPanelDone = childWsSend(
             io.circe.Json.obj("type" -> "agentDone".asJson, "agentId" -> childId.asJson)
           ).attempt.void

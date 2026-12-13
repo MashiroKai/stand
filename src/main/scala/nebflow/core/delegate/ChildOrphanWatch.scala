@@ -70,9 +70,17 @@ object ChildOrphanWatch:
     def cancelChild(rec: AgentRecord, reason: String) =
       IO.blocking(DelegateRegistry.markCancelRequested(rec.sessionId, By)).attempt.void *>
         (rec.supervisorRef match
-          case Some(sup) => (sup ! AgentEvent.Cancelled(rec.sessionId, reason)).void
+          case Some(sup) =>
+            (sup ! AgentEvent.Cancelled(
+              rec.sessionId,
+              reason,
+              nebflow.shared.killgate.KillPermit.parentDeleted(rec.sessionId)
+            )).void
           case None =>
-            resources.agentRegistry.update(_ - rec.sessionId) *> (rec.ref ! AgentCommand.Stop(reason)))
+            resources.agentRegistry.update(_ - rec.sessionId) *> (rec.ref ! AgentCommand.Stop(
+              reason,
+              nebflow.shared.killgate.KillPermit.parentDeleted(rec.sessionId)
+            )))
     def settleTaskRow(rec: AgentRecord, reason: String) =
       if rec.parentSessionId.nonEmpty then
         resources.subAgentTaskStore

@@ -1261,7 +1261,34 @@ object GatewayMain extends IOApp:
                                                 )
                                                 .flatMap { hubRef =>
                                                   sharedResources.interactionHubRef.set(Some(hubRef)) *>
-                                                    sharedResources.pendingAskClearRef.set(Some(pendingAskClearFn))
+                                                    sharedResources.pendingAskClearRef.set(Some(pendingAskClearFn)) *>
+                                                    // kill-gate P2：转人工卡的装配（复用 InteractionHub；
+                                                    // 卡号 = requestId，hub 落 Answered 时记进已答卡台账）。
+                                                    IO(
+                                                      nebflow.core.processor.KillGate.setCard(
+                                                        new nebflow.agent.KillGateCardFace(() => Some(hubRef))
+                                                      )
+                                                    ) *>
+                                                    // P3（tasks.md「四处判定腿失败语义统一到转人工」）：
+                                                    // 判定腿的转人工卡装配——与 kill-gate 卡共用
+                                                    // InteractionHub 渲染/答复面，但语义是「告知 + 裁决
+                                                    // 入口」：卡本身不执行任何动作。
+                                                    IO(
+                                                      nebflow.core.processor.HumanDecision.install(
+                                                        new nebflow.agent.HumanDecisionCardFace(() => Some(hubRef))
+                                                      )
+                                                    ) *>
+                                                    // 等卡暂停台账的 boot 重建（O-12 / design §8.2.2）：上一进程
+                                                    // 里被卡暂停的会话重启后**仍处暂停态**，直到人点（不自动续跑）。
+                                                    IO.delay {
+                                                      val restored =
+                                                        nebflow.core.processor.KillGatePauses.restoreFromDisk()
+                                                      if restored.nonEmpty then
+                                                        logger.info(
+                                                          s"kill-gate-pauses: restored ${restored.size} paused session(s) " +
+                                                            s"from the previous process: ${restored.mkString(",")}"
+                                                        )
+                                                    }
                                                 }
                                             // recorderSetup（process-recorder 批 F1）：recorder 上 hub 监听者位
                                             // ＋ 孤儿缓冲扫描纤维起跑（24h idle 冲刷+清除，设计稿 §2.2；TTL 值
@@ -3387,6 +3414,16 @@ object GatewayMain extends IOApp:
                                                                         // 卡死识别与恢复：周期扫 agentRegistry，Processing 态且 turn 活动
                                                                         // 超阈值（默认 10min，可配 stuckThresholdMs）→ 子 agent 发 Stop 走
                                                                         // BackoffSupervisor 退避重启；根 agent 广播 taskStuck 事件由用户决定。
+                                                                        // kill-gate P2：判官腿装配（small-llm 单槽；未装配 ⇒ 门禁一律 Triggered 零动作）。
+                                                                        _ <- IO {
+                                                                          nebflow.llm.decision.KillJudgeLeg
+                                                                            .fromRegistry(
+                                                                              sharedResourcesWithDaemon.providerRegistry
+                                                                            )
+                                                                            .foreach(
+                                                                              nebflow.core.processor.KillGate.setJudge
+                                                                            )
+                                                                        }
                                                                         _ <- nebflow.core.processor.TaskStuckWatcher
                                                                           .run(
                                                                             sharedResourcesWithDaemon,

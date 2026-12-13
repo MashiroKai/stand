@@ -205,6 +205,52 @@ object AgentCore:
         .timeoutTo(timeoutMs.millis, withdraw.as(Left(timeoutMs)))
 
   /**
+   * **kill-gate 等卡**（design §8.2.1，审稿 A）：**不是**权限等待。
+   *
+   * 缺省 `deadline = None` = **永不超时**（没人决定就一直等，作者裁定 O-3「永不自动放行，只提醒」）；
+   * `Some(ms)` 只由显式开关 `supervision.killGate.waitTimeoutMs`（>0）产生，到期行为是
+   * **再提醒一次**（[[KillGateWaitOutcome.StillWaiting]]），**不放行、不 deny**。
+   *
+   * 与权限等待的物理隔离：本原语不读 `permissionWaitTimeoutMs`，超时走 `remind` 分支而不是
+   * `withdraw`/deny；审计行也分开（`kill-gate-wait-tick` vs `permission-wait-timeout`）。
+   * 静态门禁 `scripts/check-permission-gate.mjs` 的 `auditWaitTimeout` 认可本形态
+   * （`deadline: Option[Long]` 且 `Some` 分支显式带超时）。
+   */
+  enum KillGateWaitOutcome:
+    /** 人真实作答（true = 动手 / false = 继续等）。 */
+    case Decided(approved: Boolean)
+
+    /** 显式截止到期：只提醒一次，**继续等**（不是放行、不是拒绝）。 */
+    case StillWaiting(afterMs: Long)
+
+  def killGateWaitTimeoutMs: Long =
+    sys.props
+      .get("nebflow.killgate.wait.timeoutMs")
+      .orElse(sys.env.get("NEBFLOW_KILLGATE_WAIT_TIMEOUT_MS"))
+      .flatMap(_.trim.toLongOption)
+      .filter(_ > 0)
+      .getOrElse(0L)
+
+  /** 把配置值转成等待原语的入参形态：0 ⇒ `None`（永不超时）。 */
+  def killGateWaitDeadline: Option[Long] =
+    Option(killGateWaitTimeoutMs).filter(_ > 0)
+
+  def awaitKillGateDecision(
+    decision: cats.effect.Deferred[IO, Boolean],
+    deadline: Option[Long],
+    remind: IO[Unit]
+  ): IO[KillGateWaitOutcome] =
+    deadline match
+      case None => decision.get.map(KillGateWaitOutcome.Decided(_))
+      case Some(ms) if ms <= 0 => decision.get.map(KillGateWaitOutcome.Decided(_))
+      case Some(ms) =>
+        // Some(ms)：到期先提醒一次，然后**继续无界等待**（提醒不等于决策）。
+        decision.get
+          .map(KillGateWaitOutcome.Decided(_))
+          .timeoutTo(ms.millis, remind.as(KillGateWaitOutcome.StillWaiting(ms))) *>
+          decision.get.map(KillGateWaitOutcome.Decided(_))
+
+  /**
    * #12 劝停: error text for the n-th user denial of `toolName` within one
    * turn. First denial stays minimal; from the second on, inject a
    * system-reminder (retryableHint pattern) so the LLM changes approach

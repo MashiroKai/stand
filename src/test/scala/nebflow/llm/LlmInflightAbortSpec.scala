@@ -1,5 +1,7 @@
 package nebflow.llm
 
+import nebflow.TestPermit
+
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import fs2.Stream
@@ -73,7 +75,10 @@ class LlmInflightAbortSpec extends CatsEffectSuite:
     for
       (_, haltA) <- LlmInterface.registerInflight(Some("session-stuck"))
       (_, haltB) <- LlmInterface.registerInflight(Some("session-healthy"))
-      n <- LlmInterface.cancelInflightFor("session-stuck")
+      n <- LlmInterface.cancelInflightFor(
+        "session-stuck",
+        TestPermit(nebflow.shared.killgate.KillPermit.Action.CancelInflight)
+      )
       aborted <- haltA.get.timeoutTo(1.second, IO.pure(Left(new RuntimeException("not aborted"))))
       untouched <- haltB.tryGet
       _ <- LlmInterface.unregisterInflight("session-healthy")
@@ -86,7 +91,10 @@ class LlmInflightAbortSpec extends CatsEffectSuite:
   }
 
   test("gate-wedge P1-1: cancelInflightFor returns 0 when nothing is registered") {
-    for n <- LlmInterface.cancelInflightFor("session-nobody")
+    for n <- LlmInterface.cancelInflightFor(
+        "session-nobody",
+        TestPermit(nebflow.shared.killgate.KillPermit.Action.CancelInflight)
+      )
     yield assertEquals(n, 0)
   }
 
@@ -94,7 +102,10 @@ class LlmInflightAbortSpec extends CatsEffectSuite:
     for
       (key, _) <- LlmInterface.registerInflight(Some("session-gone"))
       _ <- LlmInterface.unregisterInflight(key)
-      n <- LlmInterface.cancelInflightFor("session-gone")
+      n <- LlmInterface.cancelInflightFor(
+        "session-gone",
+        TestPermit(nebflow.shared.killgate.KillPermit.Action.CancelInflight)
+      )
     yield assertEquals(n, 0)
   }
 

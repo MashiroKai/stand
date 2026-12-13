@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "change": "kill-gate-llm-judge",
+  "batch": "P1",
+  "note": "破坏性原语清单（唯一允许的『杀法』）。本文件由 scripts/check-kill-gate.mjs 读取：新增一种杀法必须在 primitives 里登记（符号 + 动作 + 允许调用它的文件），否则门禁红。allowedCallers / detectorSignSites / humanSignSites / killgateImportFiles / failNodeNoPermitSites 都是**棘轮**：只准收紧、新增即红。",
+  "permitSourceFile": "src/main/scala/nebflow/shared/killgate/KillPermit.scala",
+  "judgeMintFile": "src/main/scala/nebflow/core/processor/KillGate.scala",
+  "gateFile": "src/main/scala/nebflow/core/processor/KillGate.scala",
+  "actions": [
+    "StopChild",
+    "CancelInflight",
+    "TransportAbort",
+    "ReclaimProcesses",
+    "SuspendAndResume",
+    "FreezeSession",
+    "TerminateTurn",
+    "TerminalizeNode",
+    "CancelSession"
+  ],
+  "lifecycleCauses": [
+    "SessionDeleted",
+    "ParentSessionDeleted",
+    "DispatcherTurnFinished",
+    "ScheduleWindowClosed",
+    "ChildTerminalReap",
+    "DeadBodySettled"
+  ],
+  "lifecycleAllowedFiles": [
+    "src/main/scala/nebflow/shared/killgate/KillPermit.scala",
+    "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+    "src/main/scala/nebflow/agent/SessionChildCascade.scala",
+    "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala",
+    "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
+    "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
+    "src/main/scala/nebflow/core/project/NodeCanceller.scala",
+    "src/main/scala/nebflow/core/project/NodeStarter.scala",
+    "src/main/scala/nebflow/core/project/ProjectActor.scala",
+    "src/main/scala/nebflow/core/project/ProjectUnmount.scala",
+    "src/main/scala/nebflow/agent/AgentActor.scala",
+    "src/main/scala/nebflow/agent/AgentProcessing.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/agent/AgentFrozen.scala",
+    "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/tools/BlockingSubagent.scala"
+  ],
+  "detectorFiles": [
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/core/processor/LoopGuard.scala",
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/core/tools/BlockingSubagent.scala"
+  ],
+  "detectorSignSites": [],
+  "detectorSignCountdownTarget": 0,
+  "humanSignSites": [
+    {
+      "file": "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
+      "count": 1,
+      "reason": "用户点 Flow 取消——非卡驱动的用户直接命令（P2 起 `humanCommand`，操作者带 WS 命令来源；无卡可验）"
+    },
+    {
+      "file": "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+      "count": 1,
+      "reason": "用户删除会话（session-delete）——WS 用户入口；操作者取真实连接身份"
+    },
+    {
+      "file": "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala",
+      "count": 1,
+      "reason": "用户重启父会话（parent-restart）——WS 用户入口；操作者取真实连接身份"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/KillGate.scala",
+      "count": 1,
+      "reason": "判官转人工卡的「人点了动手」= 唯一合法的卡驱动 human 票签发点（cardId = InteractionHub requestId，C2 台账可验）"
+    }
+  ],
+  "killgateImportFiles": [
+    {
+      "file": "src/main/scala/nebflow/core/processor/KillGate.scala",
+      "names": [
+        "KillPermit",
+        "KillCardLedger",
+        "JudgeVerdictLedger"
+      ],
+      "reason": "门禁本体是唯一判官签票点，并要查两张台账（已答卡、判官判词）"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/KillGateJudge.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "判官腿的提示词与判词解析只认封闭动作枚举（纯函数，不签票）"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+      "names": [
+        "Action"
+      ],
+      "reason": "审批端口按动作分派到真实原语（局部 import 只取枚举名）"
+    },
+    {
+      "file": "src/main/scala/nebflow/agent/KillGateCardFace.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "转人工卡面：卡面按阶梯动作枚举写按钮语义，不出票"
+    },
+    {
+      "file": "src/main/scala/nebflow/llm/decision/KillJudgeLeg.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "判官腿生产装配：只把动作枚举转成提示词阶梯，不签票"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/SessionStructure.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "结构动作集（bot/temp/ask 禁 freeze/硬恢复/机器 cancel）：只读动作枚举做裁剪，不签票"
+    }
+  ],
+  "failNodeNoPermitSites": [
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
+      "function": "failOrCancel",
+      "reason": "循环体异常收口：启动/运行失败，不是授权终止"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
+      "function": "loopRound",
+      "reason": "轮次上限 / 循环判死的非杀面（循环判死腿另有持票路径）"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+      "function": "failClaim",
+      "reason": "恢复声明失败（claim guard）：没有拿到恢复资格，不是杀"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+      "function": "settleFailedHardResume",
+      "reason": "硬恢复 CAS 被拒后的收口（R5 旧形态）：恢复未发生，不是杀"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
+      "function": "spawnAndRun",
+      "reason": "启动失败（spawn/插件拒绝/环境异常）三处：节点从未跑起来，不是杀"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
+      "function": "spawnAndRunLoop",
+      "reason": "启动/循环入口失败五处：同上，非授权终止"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
+      "function": "releaseNow",
+      "reason": "释放占位（dispatch notify 失败）收口：非授权终止"
+    }
+  ],
+  "primitives": [
+    {
+      "symbol": "AgentCommand.Stop",
+      "action": "StopChild",
+      "kind": "constructor",
+      "permitArgs": [
+        1,
+        2
+      ],
+      "reason": "停一个会话/子会话。P1 起构造必须带票（`Stop(reason, permit)`；延迟取消变体 `Stop(permit)`）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/actor/AgentCommand.scala",
+        "src/main/scala/nebflow/agent/AgentFrozen.scala",
+        "src/main/scala/nebflow/agent/AgentIdle.scala",
+        "src/main/scala/nebflow/agent/AgentProcessing.scala",
+        "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+        "src/main/scala/nebflow/agent/SessionChildCascade.scala",
+        "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala",
+        "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
+        "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeStarter.scala",
+        "src/main/scala/nebflow/core/project/ProjectActor.scala",
+        "src/main/scala/nebflow/core/tools/AgentControlTool.scala",
+        "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
+        "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala"
+      ]
+    },
+    {
+      "symbol": "AgentEvent.Cancelled",
+      "action": "CancelSession",
+      "kind": "constructor",
+      "permitArgs": [
+        3
+      ],
+      "reason": "经监督者取消一个会话（bridge 取消腿）。构造必须带票。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/actor/AgentEvent.scala",
+        "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
+        "src/main/scala/nebflow/agent/DelegateBudget.scala",
+        "src/main/scala/nebflow/agent/DelegateRevival.scala",
+        "src/main/scala/nebflow/agent/SessionChildCascade.scala",
+        "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
+        "src/main/scala/nebflow/core/delegate/SessionResumption.scala",
+        "src/main/scala/nebflow/core/entity/FlowResultBridge.scala",
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
+        "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+        "src/main/scala/nebflow/core/project/NodeStarter.scala",
+        "src/main/scala/nebflow/core/project/ProjectActor.scala",
+        "src/main/scala/nebflow/core/project/ProjectUnmount.scala",
+        "src/main/scala/nebflow/core/tools/AgentControlTool.scala"
+      ]
+    },
+    {
+      "symbol": "cancelInflightFor",
+      "action": "CancelInflight",
+      "kind": "call",
+      "permitArg": 2,
+      "reason": "在飞 LLM 调用取消（L1 硬取消）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/core/LlmRuntimePort.scala",
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/llm/interface.scala"
+      ]
+    },
+    {
+      "symbol": "transportAbortFor",
+      "action": "TransportAbort",
+      "kind": "call",
+      "permitArg": 2,
+      "reason": "传输层硬中断（L2，唯一能解开半开连接的腿）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/core/LlmRuntimePort.scala",
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
+        "src/main/scala/nebflow/llm/interface.scala"
+      ]
+    },
+    {
+      "symbol": "reclaimSession",
+      "action": "ReclaimProcesses",
+      "kind": "call",
+      "permitArg": 4,
+      "reason": "进程树回收 + 后台任务注销 + WS cancelled 帧。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/agent/AgentActor.scala",
+        "src/main/scala/nebflow/core/entity/FlowDagExecutor.scala",
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeCanceller.scala",
+        "src/main/scala/nebflow/core/project/NodeStarter.scala",
+        "src/main/scala/nebflow/core/tools/BgTaskRegistry.scala"
+      ]
+    },
+    {
+      "symbol": "failEnvLostNode",
+      "action": "TerminalizeNode",
+      "kind": "call",
+      "permitArg": 3,
+      "reason": "环境失效（cwd/进程消失）节点终态化。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+        "src/main/scala/nebflow/core/tools/AgentControlTool.scala"
+      ]
+    },
+    {
+      "symbol": "failStuckRecovery",
+      "action": "TerminalizeNode",
+      "kind": "call",
+      "permitArg": 3,
+      "reason": "恢复耗尽 ⇒ 节点终态化。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeRecovery.scala"
+      ]
+    },
+    {
+      "symbol": "suspendNode",
+      "action": "SuspendAndResume",
+      "kind": "call",
+      "permitArg": 3,
+      "reason": "挂起会话（只停 actor，节点留 Running）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+        "src/main/scala/nebflow/core/project/NodeStarter.scala"
+      ]
+    },
+    {
+      "symbol": "hardResumeNode",
+      "action": "SuspendAndResume",
+      "kind": "call",
+      "permitArg": "permit",
+      "reason": "硬恢复（CAS + resume）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+        "src/main/scala/nebflow/core/project/NodeRecovery.scala"
+      ]
+    },
+    {
+      "symbol": "enterFrozen",
+      "action": "FreezeSession",
+      "kind": "call",
+      "permitArg": "permit",
+      "reason": "冻结会话（等唤醒）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/agent/AgentActor.scala",
+        "src/main/scala/nebflow/agent/AgentFrozen.scala",
+        "src/main/scala/nebflow/agent/AgentProcessing.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+        "src/main/scala/nebflow/core/processor/LoopGuard.scala"
+      ]
+    },
+    {
+      "symbol": "LlmFailed",
+      "action": "TerminateTurn",
+      "kind": "constructor",
+      "permitArg": "permit",
+      "arityExemptFiles": [
+        "src/main/scala/nebflow/core/errors.scala"
+      ],
+      "arityExemptReason": "同名不同类型：core/errors.scala 的 `LlmFailed` 是供应商侧错误 case class（4 个字段，与许可证无关），与 `AgentCommand.LlmFailed` 同名。",
+      "reason": "终止本轮。**只有循环判死腿给票**（`Some(detector/judge)`）；供应商失败腿显式 `None`（不是杀）。",
+      "allowedCallers": [
+        "src/main/scala/nebflow/actor/AgentCommand.scala",
+        "src/main/scala/nebflow/agent/AgentIdle.scala",
+        "src/main/scala/nebflow/agent/AgentProcessing.scala",
+        "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+        "src/main/scala/nebflow/agent/PiLoopWiring.scala",
+        "src/main/scala/nebflow/core/errors.scala",
+        "src/main/scala/nebflow/core/processor/LoopGuard.scala"
+      ]
+    }
+  ],
+  "nonPrimitives": [
+    {
+      "symbol": "failNode",
+      "reason": "节点终态化的**非杀**面。签名 `failNode(nodeId, err, permit: Option[Permit] = None)`；只有『卡死 / 恢复耗尽』那几条杀腿显式传票（P2 起 `failEnvLostNode` / `failStuckRecovery` 两处传到底，票来源与 id 落 failed 事件/审计行，让『被授权终止』与『启动失败』在账上可区分）。不带 `permit` 的调用点见 `failNodeNoPermitSites`：**封闭清单**，逐条登记文件 + 所在函数 + 非杀理由，新增即红（V11）。"
+    }
+  ],
+  "detectorSignSitesNote": "P4 二批（2026-12-13，作者放行 12:14）：余下三处（AgentSessionExecution / NodeStarter / BlockingSubagent）改记 lifecycle + DeadBodySettled ⇒ 本清单为空 = 检测器自签票清零。新增检测器自签票必须重新登记（V8 会把「未登记但有 detectorKill(」判红）。"
+}

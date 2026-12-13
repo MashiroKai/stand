@@ -1470,6 +1470,29 @@ object Defaults:
     sys.props.getOrElse("nebflow.subagent.workerMaxTurns", "30").toInt
 
   /**
+   * P0-a 开关（灰度 §14 `nebflow.stuck.childActivityBridge`）：子会话的工具活动代理写
+   * 父会话正信号（见 `BashTool.touchProcessActivity`）。关 ⇒ 回到「只有本会话自己的
+   * 工具活动才算进展」的旧形态。
+   */
+  def ChildActivityBridgeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.childActivityBridge", "true").trim.equalsIgnoreCase("true")
+
+  /**
+   * P0-e 开关（灰度 §14）：看门狗对「有活跃子会话」的父会话单拍豁免（与 P0-a 互为
+   * 兜底的双保险，设计 §11.1）。关 ⇒ 回到「父会话照常进嫌疑」的旧形态。
+   */
+  def ChildActiveWatchdogExemptEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.childActiveExempt", "true").trim.equalsIgnoreCase("true")
+
+  /**
+   * P0-d 开关（design §14 的 `supervision.killGate.breakerShape`；本仓 kill-switch 先例一律走
+   * `nebflow.*` system property，故键名取 `nebflow.stuck.breakerShape`）：关 ⇒ 回到
+   * 「`withinTimeRange` 时间窗内重启次数 ≥ maxRestarts」的旧计数（本批前的不可达形态）。
+   */
+  def BreakerShapeEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.breakerShape", "true").trim.equalsIgnoreCase("true")
+
+  /**
    * 工具调用自己声明的授权时长（ms）。R6 唯一取数口：读工具入参 JSON 的 `timeout`
    * 字段（Bash 工具既有授权参数，语义 = 该命令被允许跑多久）。
    *
@@ -1482,6 +1505,52 @@ object Defaults:
    */
   def declaredToolTimeoutMs(toolInput: io.circe.JsonObject): Long =
     toolInput("timeout").flatMap(_.asNumber).flatMap(_.toLong).filter(_ > 0L).getOrElse(0L)
+
+  /**
+   * **`Subagent` 工具的自身默认授权（P0-b 止血，kill-gate 变更 2026-12-12）**。
+   *
+   * == 为什么单列一个常量，而不是改 [[declaredToolTimeoutMs]] ==
+   * 该函数的纪律是「**只读调用方声明的值，不读工具内部默认值**」（见其注释）——
+   * 把工具内部默认值也算作声明，会让所有工具都变成「已声明」，把 10min 判据静默
+   * 改写。`Subagent` 是唯一例外形态：它的内部默认值**本身就是一份授权**——
+   * `core/tools` 那个 `Subagent` 原语单点里的 `Timeout`（15min）到点后工具自己会
+   * `stopChild` 并把结构化失败交给父 agent（子代理等待三缺口批 2026-10-25）。
+   * 也就是说「等一个子代理」这个
+   * 动作的合法时长由工具自己兜底，看门狗抢在它前面开火属于越权（12-11 / 12-12
+   * 两起事故的主导形态：`Subagent` 在飞 71/80 次 `level=stop`）。
+   *
+   * == 与工具侧常量的关系（镜像，非第二份实现）==
+   * 值必须恒等于该单点 `Timeout.toMillis`——
+   * `shared` 层在 `core` 之下不能反向 import，故在底层登记数值，**由单测
+   * `SubagentAuthorizationReportSpec` 断言两者相等**（漂移即红）；工具名同理对
+   * `SubagentTool.name` 断言。判据消费面唯一 = [[toolAuthorizationMs]]。
+   */
+  val SubagentToolName: String = "Subagent"
+
+  /** `Subagent` 工具自身默认授权（15min，与 `core/tools` 的 `Timeout` 为镜像，见上）。 */
+  val SubagentToolAuthorizationMs: Long = 900_000L
+
+  /**
+   * P0-b 开关（灰度 §14 `nebflow.stuck.subagentDeadlineReport`）：关 ⇒ 回到「只看
+   * 调用方声明值」的旧取数（`Subagent` 在飞按默认 600s 判）。
+   */
+  def SubagentDeadlineReportEnabled: Boolean =
+    sys.props.getOrElse("nebflow.stuck.subagentDeadlineReport", "true").trim.equalsIgnoreCase("true")
+
+  /**
+   * **工具相位授权上报的唯一取数口（P0-b）**：给定工具名与入参，返回该调用自身的
+   * 授权时长（ms；0 = 未授权，判据回落 [[ToolPhaseStuckMs]]）。
+   *
+   * 顺序：调用方显式声明的 `timeout`（[[declaredToolTimeoutMs]]）优先；未声明且是
+   * `Subagent` ⇒ 工具的自身默认授权（[[SubagentToolAuthorizationMs]]）；其余 ⇒ 0。
+   * 由此 `Subagent` 形态的有效相位阈值 = `max(600s, 900s + 60s)` = **960s**（宽限
+   * 口径见 [[ToolDeadlineSlackMs]]），即看门狗不再抢在工具自身授权之前。
+   */
+  def toolAuthorizationMs(toolName: String, toolInput: io.circe.JsonObject): Long =
+    val declared = declaredToolTimeoutMs(toolInput)
+    if declared > 0L then declared
+    else if SubagentDeadlineReportEnabled && toolName == SubagentToolName then SubagentToolAuthorizationMs
+    else 0L
 
   /**
    * 2026-09-10 卡死判据换轴（阈值解耦）：前台 no-progress ceiling 的「有进展」

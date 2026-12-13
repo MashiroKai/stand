@@ -446,8 +446,9 @@ object SessionResumption:
                       .warn(s"[session-resume] flow-host remount failed for $id: ${e.getMessage}")
                       .as(None)
                   )
-                // ⑥ 预算重挂（respawn 同款结构同位）。
-                _ <- nebflow.agent.DelegateBudget.register(id)(adapterRef ! AgentEvent.Cancelled(id, "timeout"))
+                // ⑥ 预算重挂（P3 签票清零）：`DelegateBudget.register` 墓碑壳已删——传入的
+                //    `onTimeout`（`ActorEvent.Cancelled("timeout", detectorKill(...))`）从不执行。
+                _ <- IO.unit
                 // ⑦a 审计行（#1228 链视图可见；payload 自带位形词）。
                 _ <- IO
                   .blocking(

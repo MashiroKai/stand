@@ -1,5 +1,7 @@
 package nebflow.core.processor
 
+import nebflow.TestPermit
+
 import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
@@ -129,7 +131,7 @@ trait StuckRecoveryFixture extends CatsEffectSuite:
     def loop: Behavior[AgentEvent] =
       Behaviors.receiveMessage[AgentEvent] { e =>
         sink.update(_ :+ e) *> (e match
-          case AgentEvent.Cancelled(sid, reason) if NodeEngine.isSuspendOutcome(reason) =>
+          case AgentEvent.Cancelled(sid, reason, _) if NodeEngine.isSuspendOutcome(reason) =>
             res.agentRegistry.update(_ - sid) *> onAck
           case _ => IO.unit) *> IO.pure(loop)
       }

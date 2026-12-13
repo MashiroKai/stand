@@ -144,6 +144,18 @@ object KernelCallSites:
   )
 
   /**
+   * 强杀门禁判官腿（`KillJudgeLeg`；kill-gate P2 2026-12-12，small-llm 单槽单次判词，
+   * 10s 超时，失败一律转人工）。前缀 = 判令模板常量整体入 system；证据包留 user 消息。
+   */
+  val KillJudge: Site = Site(
+    id = "kill-judge",
+    logName = "nebflow.llm.kill-judge",
+    logTag = "kill-judge",
+    systemPrefix =
+      "Stable(KillJudgeLeg.SystemTemplate) — the constant kill-gate judging template; the evidence packet stays in the user message"
+  )
+
+  /**
    * 规则守卫灰区裁决腿（`RuleJudgeLeg`；loop-guard v2 三期，small-llm 单次
    * allow/deny 判词，5s 超时 fail-closed）。前缀 = 灰区裁决规则常量整体入 system；
    * 待检调用（tool 名 + 裸入参，reasoning-blind）留在 user 消息。
@@ -180,6 +192,7 @@ object KernelCallSites:
       ColdPreCompact,
       SessionAutoTitle,
       LoopJudge,
+      KillJudge,
       RuleJudge,
       DelegateCardDigest
     )

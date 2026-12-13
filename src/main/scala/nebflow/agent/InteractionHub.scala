@@ -786,6 +786,10 @@ object InteractionHub:
     latePermissionDeliverer: Option[(PendingRequest, InteractionAnswered) => IO[Unit]] = None,
     lateAskDeliverer: Option[(PendingRequest, InteractionAnswered, List[String], List[Json]) => IO[Unit]] = None
   ): IO[Unit] =
+    // kill-gate P2（C2 第 3 条）：把「这张卡确已被答」记进 kill-gate 的已答卡台账——human
+    // 票执行前要在这里查到答案，查不到即拒绝执行（模型/引擎不许替人点）。只记已答，
+    // 不记已发；内存态，重启即清。非 IO 语句：纯内存写，无失败面。
+    nebflow.shared.killgate.KillCardLedger.markAnswered(ans.requestId)
     // 重启孤儿对账批：消费槽位随行销账（两条消费路同源——requestId 精确路 + 旧前端
     // FIFO 兜底路）。best-effort，绝不影响答复链。
     def ledgerRemove(rid: String): IO[Unit] = ledger.fold(IO.unit)(_.remove(rid))

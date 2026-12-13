@@ -1,5 +1,7 @@
 package nebflow.core.project
 
+import nebflow.TestPermit
+
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import io.circe.parser.parse as jsonParse
@@ -177,7 +179,7 @@ class ProjectUnmountSpec extends CatsEffectSuite:
   )(received: Ref[IO, List[String]]): Behavior[AgentEvent] =
     def loop: Behavior[AgentEvent] =
       Behaviors.receiveMessage[AgentEvent] {
-        case AgentEvent.Cancelled(sid, reason) =>
+        case AgentEvent.Cancelled(sid, reason, _) =>
           received.update(_ :+ s"$sid:$reason") *> agentRegistry
             .update(_ - sessionId)
             .as(Behaviors.stopped[AgentEvent])
@@ -189,7 +191,7 @@ class ProjectUnmountSpec extends CatsEffectSuite:
   private def undyingSupervisor(received: Ref[IO, List[String]]): Behavior[AgentEvent] =
     def loop: Behavior[AgentEvent] =
       Behaviors.receiveMessage[AgentEvent] {
-        case AgentEvent.Cancelled(sid, reason) => received.update(_ :+ s"$sid:$reason").as(loop)
+        case AgentEvent.Cancelled(sid, reason, _) => received.update(_ :+ s"$sid:$reason").as(loop)
         case _ => IO.pure(loop)
       }
     loop

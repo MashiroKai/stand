@@ -104,6 +104,17 @@ export function auditWaitTimeout(core, files = {}) {
     if (!/\.(timeoutTo|timeout)\(/.test(block.body)) {
       problems.push(`${name(CORE)}: permission wait without a timeout: ${block.header}`);
     }
+    // kill-gate 等卡（design §8.2.1，审稿 A）：`deadline: Option[Long]` 是**唯一**允许的
+    // 「显式无界」形态——但必须同时满足两条，否则 unbounded 会悄悄溜进权限等待：
+    //   ① `Some(...)` 分支里有真正的 `.timeout(To)`（上面的规则照旧）；
+    //   ② 代码里存在**显式** `case None` 分支（无界是写出来的决定，不是漏了 deadline）。
+    if (/deadline\s*:\s*Option\[Long\]/.test(block.header)) {
+      if (!/case None/.test(block.body)) {
+        problems.push(
+          `${name(CORE)}: Option[Long] wait must spell out the unbounded case (missing \`case None\`): ${block.header}`
+        );
+      }
+    }
   }
   if (!/permissionWaitTimeoutMs\s*:\s*Long/.test(coreCode)) {
     problems.push(`${name(CORE)}: permission timeout has no named accessor`);

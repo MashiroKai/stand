@@ -1,5 +1,7 @@
 package nebflow.agent
 
+import nebflow.TestPermit
+
 import cats.effect.unsafe.implicits.global
 import cats.effect.{Deferred, IO, Ref}
 import fs2.Stream
@@ -562,7 +564,7 @@ class DelegateEmptyFinalLifecycleSpec extends CatsEffectSuite:
         ),
         "sup-4b"
       )
-      _ <- sup ! AgentEvent.Cancelled(childSidB, "user requested cancel")
+      _ <- sup ! AgentEvent.Cancelled(childSidB, "user requested cancel", TestPermit.any())
       _ <- waitUntil(10.seconds)(SessionMailbox.scanPending(parentSidB).map(_.nonEmpty))
       _ <- IO.sleep(150.millis)
       mailed <- SessionMailbox.scanPending(parentSidB)

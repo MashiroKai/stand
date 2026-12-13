@@ -35,7 +35,7 @@ private[project] trait NodeLoopRunner:
             round.get
               .flatMap(_.complete(Left(Option(err.message).getOrElse("unknown error"))).attempt.void)
               .as(loopBridge(round, sessionId, sessionName))
-          case AgentEvent.Cancelled(_, reason) =>
+          case AgentEvent.Cancelled(_, reason, _) =>
             round.get
               .flatMap(_.complete(Left(s"cancelled: $reason")).attempt.void)
               .as(loopBridge(round, sessionId, sessionName))

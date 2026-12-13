@@ -1098,7 +1098,15 @@ private[gateway] object WsSessionChatHandlers:
                     nebflow.core.delegate.DelegateLiveness.isRefLive(sharedResources.actorSystem, rec.supervisorRef.get)
                   ).tupled.flatMap {
                     case (true, true) =>
-                      (rec.ref ! nebflow.actor.AgentCommand.Stop(s"parent-restart")) *>
+                      (rec.ref ! nebflow.actor.AgentCommand.Stop(
+                        s"parent-restart",
+                        nebflow.shared.killgate.KillPermit.humanCommand(
+                          s"ws:restartSession:${rec.sessionId}",
+                          rec.sessionId,
+                          nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                          s"parent restart of ${rec.sessionId} requested by the user (WS)"
+                        )
+                      )) *>
                         nebflow.core.tools.AgentControlTool.clearRegistryEscalation(sharedResources, rec.sessionId) *>
                         prReply(
                           ok = true,

@@ -1,5 +1,7 @@
 package nebflow.llm
 
+import nebflow.TestPermit
+
 import cats.effect.IO
 import cats.syntax.all.*
 import munit.CatsEffectSuite
@@ -93,7 +95,10 @@ class HardRecoveryTransportSpec extends CatsEffectSuite:
       stillParked <- readFiber.join.timeout(300.millis).attempt
       _ = assert(stillParked.isLeft, "fiber must be parked on the body read (wedge precondition)")
       // 打破：L2 transport abort（唯一实证有效的原语）。
-      aborted <- LlmInterface.transportAbortFor(sess)
+      aborted <- LlmInterface.transportAbortFor(
+        sess,
+        TestPermit(nebflow.shared.killgate.KillPermit.Action.TransportAbort, sess)
+      )
       _ = assertEquals(aborted, 1, "exactly one in-flight request must be transport-aborted")
       outcome <- readFiber.join.timeout(8.seconds)
       abortedFlag <- abortedRef.get
@@ -122,7 +127,9 @@ class HardRecoveryTransportSpec extends CatsEffectSuite:
   }
 
   test("transportAbortFor for an unknown session is a no-op returning 0") {
-    LlmInterface.transportAbortFor("no-such-session").map(n => assertEquals(n, 0))
+    LlmInterface
+      .transportAbortFor("no-such-session", TestPermit(nebflow.shared.killgate.KillPermit.Action.TransportAbort))
+      .map(n => assertEquals(n, 0))
   }
 
   test("RecoverableAbort: stream-level Fatal + no evict; agent-level retryable (P6 dual semantics)") {

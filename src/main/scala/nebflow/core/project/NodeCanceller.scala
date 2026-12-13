@@ -750,7 +750,7 @@ private[project] trait NodeCanceller:
       _ <- sids.traverse_(sid => BgTaskRegistry.markSessionFinalized(sid, at))
       _ <- sids.traverse_ { sid =>
         BgTaskRegistry
-          .reclaimSession(Some(sid), wsSendFn, rootSessionId)
+          .reclaimSession(Some(sid), wsSendFn, rootSessionId, nebflow.shared.killgate.KillPermit.retiredTeardown(sid))
           .handleErrorWith(e =>
             logger.warn(s"Node '${n.name}' (${n.id}) destroy-window reclaim failed for session '$sid': ${e.getMessage}")
           )

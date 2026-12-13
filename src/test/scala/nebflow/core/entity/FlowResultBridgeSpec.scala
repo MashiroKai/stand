@@ -1,5 +1,7 @@
 package nebflow.core.entity
 
+import nebflow.TestPermit
+
 import cats.effect.{Deferred, IO}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
@@ -30,7 +32,7 @@ class FlowResultBridgeSpec extends CatsEffectSuite:
           AgentError("session", "worker", 1, nebflow.actor.AgentErrorType.LlmFailed, "failed", retryable = Some(true))
         ) ->
           Left(FlowResultBridge.Failure("failed", retryable = true)),
-        AgentEvent.Cancelled("session", "user") ->
+        AgentEvent.Cancelled("session", "user", TestPermit.any()) ->
           Left(FlowResultBridge.Failure("cancelled: user", retryable = false))
       ).traverse_ { case (event, expected) =>
         FlowResultBridge.resource(system, "result").use { bridge =>
@@ -51,7 +53,7 @@ class FlowResultBridgeSpec extends CatsEffectSuite:
             for
               _ <- bridge.replyTo ! AgentEvent.Completed("session")
               _ <- entered.get.timeout(3.seconds)
-              _ <- bridge.replyTo ! AgentEvent.Cancelled("session", "late")
+              _ <- bridge.replyTo ! AgentEvent.Cancelled("session", "late", TestPermit.any())
               _ <- publish.complete(())
               result <- bridge.result.timeout(3.seconds)
             yield assertEquals(result, Right(Nil))

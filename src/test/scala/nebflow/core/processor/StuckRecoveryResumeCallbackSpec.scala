@@ -1,5 +1,7 @@
 package nebflow.core.processor
 
+import nebflow.TestPermit
+
 import cats.effect.{IO, Ref}
 import nebflow.core.project.NodeLifecycle
 
@@ -17,7 +19,7 @@ import scala.concurrent.duration.*
  *   3. `onResumed` 抛错 ⇒ 恢复腿照常推进（CAS 留痕 + 启动 + 阻塞在 `startNode`）
  *      ⇒ 写失败只留痕、不中断恢复腿。
  *
- * 本文件引用**新增的三参形** `hardResumeNode(sessionId, anchor, onResumed)`，只在改后构建可编译
+ * 本文件引用**新增的三参形** `hardResumeNode(sessionId, anchor, onResumed, permit = TestPermit.any())`，只在改后构建可编译
  * （改前对照由 [[StuckRecoveryLedgerWritePointSpec]] 承担）。
  */
 class StuckRecoveryResumeCallbackSpec extends StuckRecoveryFixture:
@@ -35,7 +37,14 @@ class StuckRecoveryResumeCallbackSpec extends StuckRecoveryFixture:
         anchorRej <- fx.rt.engine.probeRecoveryAnchors(sidRej)
         // ① 接受腿：回调 = 置位 Ref（可观测「已触发」）
         firedOk <- Ref.of[IO, Boolean](false)
-        fiber <- fx.rt.engine.hardResumeNode(sidOk, Some(anchorOk), firedOk.set(true)).start
+        fiber <- fx.rt.engine
+          .hardResumeNode(
+            sidOk,
+            Some(anchorOk),
+            firedOk.set(true),
+            permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sidOk)
+          )
+          .start
         okFired <- waitSoft(10.seconds)(firedOk.get)
         alive <- waitSoft(10.seconds)(aliveFlowSession(fx.res, sidOk))
         // 「回调发生在返回值之前」的结构性证据：硬恢复纤维仍阻塞在 startNode
@@ -43,7 +52,12 @@ class StuckRecoveryResumeCallbackSpec extends StuckRecoveryFixture:
         casOk <- casLogged(fx.ws, "n-cb-ok")
         // ② 拒绝腿：Cancelled 节点 ⇒ CAS 必拒
         firedRej <- Ref.of[IO, Boolean](false)
-        rej <- fx.rt.engine.hardResumeNode(sidRej, Some(anchorRej), firedRej.set(true))
+        rej <- fx.rt.engine.hardResumeNode(
+          sidRej,
+          Some(anchorRej),
+          firedRej.set(true),
+          permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sidRej)
+        )
         rejFired <- firedRej.get
         nodeRej <- fx.rt.store.getNode("n-cb-rej")
         casRej <- casLogged(fx.ws, "n-cb-rej")
@@ -77,7 +91,12 @@ class StuckRecoveryResumeCallbackSpec extends StuckRecoveryFixture:
         _ <- seedTranscript(fx.res, sid)
         anchor <- fx.rt.engine.probeRecoveryAnchors(sid)
         fiber <- fx.rt.engine
-          .hardResumeNode(sid, Some(anchor), IO.raiseError(new RuntimeException("onResumed boom (fixture)")))
+          .hardResumeNode(
+            sid,
+            Some(anchor),
+            IO.raiseError(new RuntimeException("onResumed boom (fixture)")),
+            permit = TestPermit(nebflow.shared.killgate.KillPermit.Action.SuspendAndResume, sid)
+          )
           .start
         casSeen <- waitSoft(15.seconds)(casLogged(fx.ws, "n-cb-boom"))
         alive <- waitSoft(15.seconds)(aliveFlowSession(fx.res, sid))

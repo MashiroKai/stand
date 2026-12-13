@@ -551,7 +551,7 @@ private[agent] object AgentIdle:
         closePendingInteractionsForInterruptedTurn(resources, state.sessionId.getOrElse("")) *>
           IO.pure(idle(agentDef, resources, depth, parentRef, state))
 
-      case AgentCommand.Stop(_) =>
+      case AgentCommand.Stop(_, stopPermit) =>
         for
           _ <- ctx.cancelCurrentTurn()
           // ask-death-exit 批（2026-10-28）：idle 态 Stop（会话删除/父重启/收殓）
@@ -563,7 +563,9 @@ private[agent] object AgentIdle:
             reason = "source-stopped"
           )
 
-          _ <- killSessionShellProcesses(state)
+          // 等卡暂停闸的收尾（O-12）：会话真要退场了，挂在暂停闸上的等待 fiber 没有意义。
+          _ <- state.sessionId.fold(IO.unit)(sid => nebflow.core.processor.KillGatePauses.drop(sid))
+          _ <- killSessionShellProcesses(state, stopPermit)
           _ <- fireLifecycleStopHooks(resources, state)
         yield Behaviors.stopped
 
@@ -1059,7 +1061,7 @@ private[agent] object AgentIdle:
             late match
               case AgentCommand.LlmComplete(_, _, t) =>
                 s"llm-complete turnId=$t current=${state.execution.currentTurnId}"
-              case AgentCommand.LlmFailed(_, _, t, _) =>
+              case AgentCommand.LlmFailed(_, _, t, _, _) =>
                 s"llm-failed turnId=$t current=${state.execution.currentTurnId}"
               case _: AgentCommand.ToolsComplete => "tools-complete"
               case _ => "set-permission-deferred"

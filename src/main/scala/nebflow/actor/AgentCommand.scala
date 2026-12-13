@@ -422,7 +422,9 @@ object AgentCommand:
      * 后续 turn 同 fp 复发 → 直接 L2 冻结）。该路径不投 ToolsComplete——
      * LlmFailed 本身是计数器写回的唯一载体。其余调用方默认 None。
      */
-    loopCounters: Option[nebflow.shared.Counters] = None
+    loopCounters: Option[nebflow.shared.Counters] = None,
+    /** kill-gate P1：**循环判死**腿必须给出票据（`Some`）；供应商失败腿显式 `None`（不是杀）。 */
+    permit: Option[nebflow.shared.killgate.KillPermit.Permit]
   ) extends AgentCommand
 
   case class SetPermissionDeferred(deferred: cats.effect.Deferred[IO, Boolean]) extends AgentCommand
@@ -629,11 +631,17 @@ object AgentCommand:
    * `StopHangTurnSpec`). A boolean field would have broken arity-based
    * pattern matches and silently changed nothing else.
    *
+   * == 许可证（kill-gate P1，2026-12-12）==
+   * `Stop` 自 2026-12-12 起**必须携带一张 `KillPermit`**（作者裁定 O-2「编译器级强制」）：
+   * 不传票的 `Stop` 编译不过，票据来源只有 `detector` / `human` / `lifecycle` / `judge`
+   * 四条（见 `nebflow.shared.killgate.KillPermit`）。票在执行处（`KillGate.execute` 的
+   * 调用点）被逐字校验并消费——编译器管「有没有票」，运行时管「是不是这张票」。
+   *
    * Not deferred-when-idle by design: with no tool batch in flight there is
-   * nothing in flight to preserve, so `Stop()` falls back to the historical
+   * nothing in flight to preserve, so `Stop(...)` falls back to the historical
    * immediate path (read at the point of receipt, not at construction time).
    */
-  case class Stop(reason: String) extends AgentCommand
+  case class Stop(reason: String, permit: nebflow.shared.killgate.KillPermit.Permit) extends AgentCommand
 
   object Stop:
     /**
@@ -641,7 +649,7 @@ object AgentCommand:
      * Reason text is fixed: it never reaches a user-visible surface (the chain
      * cancel reason is rendered into the node `result` by `NodeCompletion`).
      */
-    def apply(): Stop = Stop(DeferredReason)
+    def apply(permit: nebflow.shared.killgate.KillPermit.Permit): Stop = Stop(DeferredReason, permit)
 
     /**
      * Deferred-cancel flag accessor. A dedicated overload beats a `deferred`

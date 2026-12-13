@@ -1,5 +1,7 @@
 package nebflow.core.project
 
+import nebflow.TestPermit
+
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
@@ -690,7 +692,7 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
       reg <- res.agentRegistry.get
       supRef = reg(nodeSid).supervisorRef
       _ <- supRef.traverse_(sup =>
-        (sup ! AgentEvent.Cancelled(nodeSid, "stuck — released by TaskStuckWatcher (test proxy)")).void
+        (sup ! AgentEvent.Cancelled(nodeSid, "stuck — released by TaskStuckWatcher (test proxy)", TestPermit.any())).void
       )
       _ <- waitUntil(20.seconds)(byName(rt, "givup-a").map(n => NodeLifecycle.Terminal.contains(n.status)))
       done <- byName(rt, "givup-a")

@@ -1,5 +1,7 @@
 package nebflow.core.tools
 
+import nebflow.TestPermit
+
 import cats.effect.IO
 import cats.effect.kernel.Deferred
 import cats.effect.testkit.TestControl
@@ -240,7 +242,7 @@ class SubagentPrimitiveSpec extends CatsEffectSuite:
       )
       childRef <-
         def behavior: Behavior[AgentCommand] = Behaviors.receiveMessage[AgentCommand] {
-          case AgentCommand.Stop(_) =>
+          case AgentCommand.Stop(_, _) =>
             (for
               tasks <- res.subAgentTaskStore.loadTasks(parentId)
               reg <- res.agentRegistry.get
@@ -288,7 +290,7 @@ class SubagentPrimitiveSpec extends CatsEffectSuite:
       stopReason <- IO.ref[Option[String]](None)
       childRef <-
         def behavior: Behavior[AgentCommand] = Behaviors.receiveMessage[AgentCommand] {
-          case AgentCommand.Stop(reason) =>
+          case AgentCommand.Stop(reason, _) =>
             (stopReason.set(Some(reason)) *> stopped.complete(()).attempt.void).as(behavior)
           case _ => IO.pure(behavior)
         }

@@ -162,7 +162,16 @@ private[agent] object AgentFrozen:
           replyTo,
           Some(System.currentTimeMillis() + resumeInMs),
           reason,
-          Some(Option(error.getMessage).getOrElse("unknown").take(200))
+          Some(Option(error.getMessage).getOrElse("unknown").take(200)),
+          // 错误族冻结 = 引擎自身判定的 FreezeSession。**不是检测器的独断**：这里的会话
+          // 已经因为确定性错误族（LlmTransient/Network/ProviderDown/RestartRecovery）
+          // 连续失败到硬阈值——没有嫌疑人可问、也没有人能点，属「硬事实终态化」。
+          // 作者 2026-12-13 裁定：归 `lifecycle` + `Cause.DeadBodySettled`（签票点 −1）。
+          nebflow.shared.killgate.KillPermit.deadBodySettled(
+            state.sessionId.getOrElse(""),
+            nebflow.shared.killgate.KillPermit.Action.FreezeSession,
+            s"error-family freeze: ${reasonStr(reason)}"
+          )
         )
     yield result
 
@@ -181,7 +190,8 @@ private[agent] object AgentFrozen:
     replyTo: Option[ActorRef[AgentEvent]],
     resumeAt: Option[Long],
     reason: FreezeReason = FreezeReason.Schedule,
-    detail: Option[String] = None
+    detail: Option[String] = None,
+    permit: nebflow.shared.killgate.KillPermit.Permit
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     val isErrorFamily = reason != FreezeReason.Schedule
     // 连续计数：Schedule 不参与；错误族 reason 相同则 +1（跨恢复累计），变化重置为 1
@@ -214,7 +224,17 @@ private[agent] object AgentFrozen:
         (Some(esc), notifyEscalation(resources, agentDef, depth, state, parentRef, reason, count, esc))
       else (state.escalation, IO.unit)
     end val
-    escalateNotify *>
+    // 执行处验票（C5）：冻结的唯一实现点——票在这里恰好消费一次并落 `kill-gate-permit`
+    // 审计行（单次使用 / 绑 `suspectId` / 60s 时效；严格模式被拒即抛，动作不发生）。
+    // 动作身份按**票自己的动作**校验：冻结是多个决策的共用实现点（Stop 收尾 /
+    // 错误族冻结 / 排程窗关闭），各自的决策面已按自己的动作签票；此处逐字校验的是
+    // 单次使用 / 绑 `suspectId` / 60s 时效。
+    nebflow.core.processor.KillGate.consume(
+      permit,
+      permit.action,
+      state.sessionId.getOrElse("")
+    ) *>
+      escalateNotify *>
       // 迁移留痕（冻结态误报批）：置入的一瞬记一行 from=running to=frozen + 判定分类。
       IO {
         logFreezeTransition(
@@ -648,7 +668,7 @@ private[agent] object AgentFrozen:
           idle(agentDef, resources, depth, parentRef, interruptedState)
         end for
 
-      case AgentCommand.Stop(_) =>
+      case AgentCommand.Stop(_, stopPermit) =>
         logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "stop", "reason=user-during-frozen")
         logFreezeTransition(agentDef, depth, state, "frozen", "stopped", reason, "stop", None, escalation)
         for
@@ -661,7 +681,7 @@ private[agent] object AgentFrozen:
             reason = "source-stopped"
           )
 
-          _ <- killSessionShellProcesses(state)
+          _ <- killSessionShellProcesses(state, stopPermit)
           _ <- touchRegistryActivity(resources, state.sessionId, AgentStatus.Idle)
           _ <- updateRegistryFrozenReason(resources, state.sessionId, None)
           _ <- fireLifecycleStopHooks(resources, state)
