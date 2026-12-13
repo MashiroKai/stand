@@ -97,37 +97,34 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
     case other => fail(s"expected CliResult.Json, got $other")
 
   /** 全库逻辑快照（schema 3 每张表逐行），用于只读性断言（GBP-SCN-024）。 */
-  private def snapshot(root: os.Path): Map[String, List[String]] = {
+  private def snapshot(root: os.Path): Map[String, List[String]] =
     val cfg = new org.sqlite.SQLiteConfig()
     cfg.setReadOnly(true)
-    val conn = DriverManager.getConnection("jdbc:sqlite:" + (root / "social-db" / "social.db").toString, cfg.toProperties)
-    try {
+    val conn =
+      DriverManager.getConnection("jdbc:sqlite:" + (root / "social-db" / "social.db").toString, cfg.toProperties)
+    try
       val st = conn.createStatement()
-      try {
-        val tables = {
+      try
+        val tables =
           val rs = st.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-          try {
+          try
             val b = List.newBuilder[String]
             while rs.next() do b += rs.getString(1)
             b.result()
-          } finally rs.close()
-        }
-        tables
-          .map { t =>
-            val rs = st.executeQuery(s"SELECT * FROM $t ORDER BY rowid")
-            try {
-              val md = rs.getMetaData
-              val cols = (1 to md.getColumnCount).map(md.getColumnName).mkString("|")
-              val b = List.newBuilder[String]
-              while rs.next() do
-                b += (1 to md.getColumnCount).map(i => Option(rs.getString(i)).getOrElse("<null>")).mkString("|")
-              t -> (cols +: b.result())
-            } finally rs.close()
-          }
-          .toMap
-      } finally st.close()
-    } finally conn.close()
-  }
+          finally rs.close()
+        tables.map { t =>
+          val rs = st.executeQuery(s"SELECT * FROM $t ORDER BY rowid")
+          try
+            val md = rs.getMetaData
+            val cols = (1 to md.getColumnCount).map(md.getColumnName).mkString("|")
+            val b = List.newBuilder[String]
+            while rs.next() do
+              b += (1 to md.getColumnCount).map(i => Option(rs.getString(i)).getOrElse("<null>")).mkString("|")
+            t -> (cols +: b.result())
+          finally rs.close()
+        }.toMap
+      finally st.close()
+    finally conn.close()
 
   private def auditLines(root: os.Path): List[Json] =
     val f = root / "social-read-audit.jsonl"
@@ -220,17 +217,19 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
         ): IO[Either[AttachContract.AttachError, List[LocalFileOutcome]]] = IO.pure(Right(Nil))
         override def getHistory(deviceId: String): IO[List[DropboxMessage]] = IO.pure(Nil)
         override def listDeviceIds: IO[List[String]] = IO.pure(Nil)
-      val runtime = Proxy.newProxyInstance(
-        classOf[AgentRuntimePort].getClassLoader,
-        Array(classOf[AgentRuntimePort]),
-        new InvocationHandler:
-          override def invoke(proxy: Any, method: Method, args: Array[AnyRef]): AnyRef =
-            method.getName match
-              case "friendService" => Some(fs)
-              case "neblinkService" => None
-              case "dropboxService" => Some(dbx)
-              case _ => None
-      ).asInstanceOf[AgentRuntimePort]
+      val runtime = Proxy
+        .newProxyInstance(
+          classOf[AgentRuntimePort].getClassLoader,
+          Array(classOf[AgentRuntimePort]),
+          new InvocationHandler:
+            override def invoke(proxy: Any, method: Method, args: Array[AnyRef]): AnyRef =
+              method.getName match
+                case "friendService" => Some(fs)
+                case "neblinkService" => None
+                case "dropboxService" => Some(dbx)
+                case _ => None
+        )
+        .asInstanceOf[AgentRuntimePort]
       val toolCtx = ToolContext(
         projectRoot = root.toString,
         sessionId = Some("main-session-01"),
@@ -254,7 +253,11 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
       do
         val tool = toolJson(
           io.circe.JsonObject.fromIterable(
-            List("action" -> "read_messages".asJson, "conversationId" -> "conv-alice".asJson, "limit" -> 3.asJson) ++ cursor.toList
+            List(
+              "action" -> "read_messages".asJson,
+              "conversationId" -> "conv-alice".asJson,
+              "limit" -> 3.asJson
+            ) ++ cursor.toList
           )
         )
         val cliArgs = cursor.toList.map { case (k, v) => k -> v.asString.getOrElse("?") }.toMap ++
@@ -313,14 +316,17 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
       val all = jsonOf(runSub("mentions")(root))
       assertEquals(all.hcursor.get[String]("action").toOption, Some("mentions"))
       assertEquals(all.hcursor.get[Int]("total").toOption, Some(4))
-      val refs = all.hcursor.downField("results").as[List[Json]].toOption.get.flatMap(
-        _.hcursor.downField("mentions").as[List[Json]].toOption.get
-      )
+      val refs = all.hcursor
+        .downField("results")
+        .as[List[Json]]
+        .toOption
+        .get
+        .flatMap(
+          _.hcursor.downField("mentions").as[List[Json]].toOption.get
+        )
       assert(refs.size == 5)
       assert(
-        refs.forall(r =>
-          r.hcursor.get[String]("ownerUserId").isRight && r.hcursor.get[String]("botId").isRight
-        )
+        refs.forall(r => r.hcursor.get[String]("ownerUserId").isRight && r.hcursor.get[String]("botId").isRight)
       )
 
       // --bot 按 botId 或 ownerUserId 精确匹配（复合身份两侧任一命名即可过滤）
@@ -335,9 +341,14 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
       val active = jsonOf(runSub("mentions", args = Map("state" -> "active"))(root))
       assertEquals(active.hcursor.get[Int]("total").toOption, Some(1))
       assert(
-        active.hcursor.downField("results").as[List[Json]].toOption.get.forall(
-          _.hcursor.get[String]("botState").toOption.contains("active")
-        )
+        active.hcursor
+          .downField("results")
+          .as[List[Json]]
+          .toOption
+          .get
+          .forall(
+            _.hcursor.get[String]("botState").toOption.contains("active")
+          )
       )
       val removed = jsonOf(runSub("mentions", args = Map("state" -> "removed"))(root))
       assertEquals(removed.hcursor.get[Int]("total").toOption, Some(1))
@@ -441,7 +452,10 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
           finally rs.close()
         assert(columnNames("messages").contains("mentions_json"), "mentions_json column must be added")
         assert(columnNames("messages").contains("sender_bot"), "sender_bot column must survive the migration")
-        assert(columnNames("roster_group_bots").contains("state"), "roster_group_bots table must exist with state column")
+        assert(
+          columnNames("roster_group_bots").contains("state"),
+          "roster_group_bots table must exist with state column"
+        )
         val rs = st.executeQuery("SELECT conversation_id, message_id, body FROM messages ORDER BY message_id")
         try
           assert(rs.next())
