@@ -15,10 +15,19 @@
 //   S3  好友 / 群 / 设备（.fm-modal）：三面各一条在场 + 同形 + 点击回底。
 //   S4  搜索回跳（.scroll-new-pill[data-nf-search-return]）：同形同落位；与
 //       「回到底部」同时在場时按 STACK_STEP(40) 上抬一格，互不叠影。
-//   S5  手机（375×812 独立交互层）：主窗 + 好友窗两处在场；抬层 z=170
-//       （> 页面容器 156）⇒ elementFromPoint 命中自身；桌面 z=25。
+//   S5  手机（375×812 / 390×844 独立交互层）：主窗 + 好友窗 + 搜索回跳三面在场；
+//       每一面都要过三关 —— 视口内 / `document.elementFromPoint(胶囊中心)` 命中
+//       胶囊自身或其子元素 / **真实坐标级点击** `page.mouse.click(cx,cy)` 生效
+//       （严禁 `el.click()` 绕过遮挡）。z 序：↓N 与回到底部 = 25（手机层聊天根
+//       在场时无 .live 页，#mobile-pages 容器 pointer-events:none 不拦），搜索
+//       回跳 = 170（须压过页面容器 156）。
 //   S6  同形判据：S1..S4 五处读数的计算样式关键项逐项相等（唯一允许差异
 //       = z-index（手机抬层）已在 S5 单独立判据）。
+//
+// 手机面进聊天根 = 应用真实入口 `uiBridge.focusMobileChatDock`（navController.js:3461
+// → openMobileChat）。改前假用 `#mobile-dock .dock-key[data-dock="chat"]`：dock 只有
+// DOCK_ORDER 四栏，没有 chat 键 ⇒ click 恒被 count()===0 跳过，页面停在 .live 的
+// 「消息」根页上，S5 量的是一枚被不透明消息页整层盖住的胶囊（hit:false 是量错）。
 //
 // 验红：本文件在 2026-11-05 的改前树上必然红 —— 那里「回到底部」是另一类
 // `.scroll-back-pill`（右下定位 / --color-surface 实底 / nf-sbp-in / 无 transition），
@@ -226,9 +235,21 @@ async function bootPage(browser, { viewport, theme = 'light', touch = false }) {
     return s.activeSessionId === sid && s.ws && s.ws.readyState === 1;
   }, SID, { timeout: 20000 });
   await page.waitForTimeout(600);
-  // 手机层从 dock「消息」键进聊天根；桌面无 dock 键。
-  const chatKey = page.locator('#mobile-dock .dock-key[data-dock="chat"]');
-  if (await chatKey.count()) { await chatKey.click(); await page.waitForTimeout(400); }
+  // 手机层进聊天根（#main）：走应用**真实入口** `uiBridge.focusMobileChatDock`
+  // （js/mobile/navController.js:3461 → openMobileChat；botMode/onboarding 同一入口）。
+  // 改前用 `#mobile-dock .dock-key[data-dock="chat"]` —— dock 键只有 DOCK_ORDER 四栏
+  // （messages/contacts/canvas/workbench），根本没有 chat 键 ⇒ 该 click 恒被 count()===0
+  // 跳过，页面停在 .live 的「消息」根页（不透明全屏 z 156）上，S5 测的是一枚被消息页
+  // 整层盖住的胶囊 —— 读数 hit:false 是量错，不是胶囊的缺陷。桌面无手机层，零命中。
+  const mobile = await page.evaluate(() => document.body.classList.contains('mobile-layer'));
+  if (mobile) {
+    await page.evaluate(async () => {
+      const s = await import('/js/state.js');
+      s.uiBridge.focusMobileChatDock?.();
+    });
+    await page.waitForFunction(() => (window.__nfMobileNav?.top) === 'chat', null, { timeout: 15000 });
+    await page.waitForTimeout(400);
+  }
   await page.evaluate(() => { document.dispatchEvent(new Event('touchstart', { bubbles: true })); });
   return { page, context, errors };
 }
@@ -244,7 +265,19 @@ const READ = `(sel, anchorSel) => {
   const anchor = anchorSel ? document.querySelector(anchorSel) : null;
   const m = s.transform.match(/matrix\\(([^)]+)\\)/);
   const tx = m ? Number(m[1].split(',')[4]) : 0;
-  const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const at = document.elementFromPoint(cx, cy);
+  // 命中失败时的点名证据：该点上的前 5 层节点（tag/id/class/z/position/是否祖先）。
+  // 「不被上层节点压住」这类判据必须能自证「压住它的是谁」，否则红读数只是一句 hit:false。
+  const describe = (n) => (n ? {
+    tag: n.tagName, id: n.id || null,
+    cls: (typeof n.className === 'string' ? n.className : '').trim() || null,
+    z: getComputedStyle(n).zIndex, pos: getComputedStyle(n).position,
+    pe: getComputedStyle(n).pointerEvents,
+    isPill: n === el || el.contains(n),
+    rect: (() => { const b = n.getBoundingClientRect(); return { left: +b.left.toFixed(1), top: +b.top.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }; })(),
+  } : null);
+  const stackAt = (document.elementsFromPoint(cx, cy) || []).slice(0, 5).map(describe);
   return {
     cls: el.className, text: (el.textContent || '').trim(), unread: el.dataset.unread,
     hidden: el.classList.contains('hidden'),
@@ -255,6 +288,7 @@ const READ = `(sel, anchorSel) => {
     inViewport: r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
     hitSelf: at === el || !!(at && el.contains(at)),
     atCls: at ? ((at.className && String(at.className)) || at.tagName) : null,
+    stackAt,
     style: {
       backgroundColor: s.backgroundColor, backgroundImage: s.backgroundImage,
       border: s.borderTopWidth + ' ' + s.borderTopStyle + ' ' + s.borderTopColor,
@@ -294,6 +328,66 @@ async function settleScroll(page, elSel, timeout = 4000) {
 const BASE = '#main > .scroll-new-pill:not([data-nf-search-return])';
 const PILL_BASE = '.scroll-new-pill';
 
+/** 胶囊中心的命中读数（点上的最上层节点是谁）。 */
+const hitAt = (page, sel) => page.evaluate((s) => {
+  const el = document.querySelector(s);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const at = document.elementFromPoint(cx, cy);
+  return {
+    cx: +cx.toFixed(1), cy: +cy.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1),
+    inViewport: r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+    hitSelf: at === el || !!(at && el.contains(at)),
+    atCls: at ? (String(at.className || '') || at.tagName) : null,
+  };
+}, sel);
+
+/**
+ * **真实坐标级点击**（作者令：严禁 `el.click()` 绕过遮挡）。
+ * 先在胶囊中心做 elementFromPoint 命中读数 —— 落点不在胶囊（或其子元素）上就
+ * 立刻抛错（说明它被上层节点压住，鼠标根本点不到）；命中自证后才发真实指针
+ * 事件 `page.mouse.click(cx, cy)`，走浏览器完整命中链与冒泡。
+ * @returns {Promise<{cx:number, cy:number}>} 实际点击坐标（供证据抄录）
+ */
+async function clickPillAt(page, sel) {
+  const h = await hitAt(page, sel);
+  if (!h) throw new Error(`clickPillAt: 无胶囊 ${sel}`);
+  if (!h.inViewport || !h.hitSelf) {
+    throw new Error(`clickPillAt: 命中被判给上层节点 ${sel} → ${JSON.stringify(h)}（拒绝用 el.click() 兜底）`);
+  }
+  await page.mouse.click(h.cx, h.cy);
+  return h;
+}
+
+/**
+ * 实拍前置断言（作者令：禁止产出空白整页退回图）。
+ * 两个条件同时成立才允许截图：① 目标元素可见且可视尺寸非零；② 该元素中心点上
+ * 的命中节点仍在其宿主子树内（= 该面真在场、没被别的页面整层盖住）。
+ * 默认目标 = `#chat`、宿主 = `#main`（手机层主会话面）；好友窗传 `.fm-modal` 自证。
+ * 不成立直接抛错，绝不再拍一张「别的页」冒充证据。
+ */
+async function assertShootable(page, sel = '#chat', hostSel = '#main') {
+  const r = await page.evaluate(({ sel, hostSel }) => {
+    const target = document.querySelector(sel);
+    const host = document.querySelector(hostSel);
+    if (!target) return { ok: false, why: `${sel} 缺件` };
+    if (!host) return { ok: false, why: `${hostSel} 缺件` };
+    const c = getComputedStyle(target);
+    const b = target.getBoundingClientRect();
+    const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return {
+      ok: c.display !== 'none' && c.visibility === 'visible' && b.width > 0 && b.height > 0
+        && !!at && (at === host || host.contains(at)),
+      w: +b.width.toFixed(1), h: +b.height.toFixed(1),
+      display: c.display, visibility: c.visibility,
+      atCls: at ? (String(at.className || '') || at.tagName) : null,
+    };
+  }, { sel, hostSel });
+  if (!r.ok) throw new Error(`实拍前置不成立（${sel} 不可拍/被整层盖住）：${JSON.stringify(r)}`);
+  return r;
+}
+
 let total = 0, passed = 0;
 const groups = [];
 function check(group, name, cond, extra = '') {
@@ -308,6 +402,7 @@ const STYLE_KEYS = ['backgroundColor', 'backgroundImage', 'border', 'borderRadiu
   'padding', 'height', 'position', 'display', 'gap', 'animationName', 'transition'];
 function styleDiff(ref, cur) {
   const out = {};
+  if (!ref || !cur) return out;   // 单面跑测（VIEWS=mobile|desktop）基准缺位 ⇒ 不比较、不崩
   for (const k of STYLE_KEYS) if (ref.style[k] !== cur.style[k]) out[k] = [ref.style[k], cur.style[k]];
   return out;
 }
@@ -632,8 +727,18 @@ try {
               stackOffset: sr ? getComputedStyle(sr).getPropertyValue('--nf-stack-offset') : null,
             },
           };        });
-        check('S4-search', '两枚同族同时在場时零重叠（搜索胶囊上抬一格）',
-          both.baseVisible && both.srVisible && both.overlap === 0 && both.gapPx >= 0,
+        // 判据改写（批 A 2026-12-13，理由逐条）：改前这条断言「两枚同时在場且
+        // 零重叠」—— 那是 2026-11-06 单实现批的形态；2026-11-07 的**单槽互斥批**
+        // （作者令逐字「回到底部和新消息 这俩会同时出现 这俩功能是一样的 应该去重」）
+        // 之后同宿主两枚同族胶囊**永不同时可见**：优先级 ↓N(2) > 搜索回跳(1) >
+        // 回到底部(0)，计数档一上墙就把回跳就地收起（js/scrollPill.js show() 互斥表）。
+        // 于是本段的判据换代为本批真实不变式 = 单槽互斥照旧生效（同时可见恒 ≤1 枚），
+        // 并把上抬几何降为「万一同时在场」的兜底几何（互斥表被改时才用得上）。
+        check('S4-search', '单槽互斥：同宿主两枚同族永不同时可见（计数档 > 回跳 > 回到底部）',
+          both.baseVisible !== both.srVisible && (both.baseVisible || both.srVisible),
+          JSON.stringify(both));
+        check('S4-search', '兜底几何：若两枚同时在场则零重叠（搜索胶囊上抬一格）',
+          !(both.baseVisible && both.srVisible) || (both.overlap === 0 && both.gapPx >= 0),
           JSON.stringify(both));
         check('S4-search', '零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally { await context.close(); }
@@ -654,16 +759,38 @@ try {
         });
         await page.waitForTimeout(300);
         const m = await op(page, BASE, '#input-area');
+        console.log('[diag-mobile-main]', JSON.stringify(await page.evaluate(() => ({
+          top: window.__nfMobileNav?.top,
+          live: [...document.querySelectorAll('#mobile-pages > .mobile-page.live')].map((p) => p.dataset.page),
+          body: document.body.className,
+          main: getComputedStyle(document.getElementById('main')).zIndex,
+          pagesCtr: getComputedStyle(document.getElementById('mobile-pages')).zIndex,
+        }))));
         check('S5-mobile', '主窗滚离 ⇒ 同一枚胶囊在场', !!m && !m.hidden, m && m.cls);
         check('S5-mobile', '375 视口内 + 浮层命中（聊天根在场时不被 dock 页压住）',
           !!m && m.inViewport && m.hitSelf && m.style.zIndex === '25',
-          m && JSON.stringify({ inViewport: m.inViewport, hit: m.hitSelf, at: m.atCls, z: m.style.zIndex }));
+          m && JSON.stringify({ inViewport: m.inViewport, hit: m.hitSelf, at: m.atCls, z: m.style.zIndex, stack: m.hitSelf ? undefined : m.stackAt }));
         check('S5-mobile', '落位 = 输入区上缘 −12 + 水平居中（|dx|≤0.5）', !!m && Math.abs(m.gap - 12) <= 2 && Math.abs(m.centerDx) <= 0.5, m && `gap=${m.gap} dx=${m.centerDx}`);
         check('S5-mobile', '与桌面同形（除 z-index 外的关键项逐项相等）',
           !!m && !!REF.main && Object.keys(styleDiff(REF.main, m)).length === 0,
           m && REF.main && JSON.stringify(styleDiff(REF.main, m)));
         REF.mobile = m;
+        const shotM = await assertShootable(page, '#chat', '#main');
         await page.screenshot({ path: join(SHOTS, 's5-mobile-main-375-light.png') });
+        // 真实坐标级点击（禁 el.click()）：命中自证后才能点到胶囊本体。
+        const clickM = await clickPillAt(page, BASE);
+        await page.waitForTimeout(1000);
+        const afterM = await page.evaluate(() => {
+          const pill = document.querySelector('#main > .scroll-new-pill:not([data-nf-search-return])');
+          const chat = document.querySelector('#chat');
+          return {
+            gone: !pill || pill.classList.contains('hidden'),
+            dist: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight),
+          };
+        });
+        check('S5-mobile', '真实坐标点击（mouse@胶囊中心）⇒ 贴底 + 隐藏',
+          afterM.gone && afterM.dist <= 44,
+          `click=(${clickM.cx},${clickM.cy}) chatRect=${shotM.w}×${shotM.h} dist=${afterM.dist}`);
 
         // 好友窗（收编进 conversation 页）
         await page.evaluate(async () => {
@@ -704,9 +831,64 @@ try {
           !!f && !!REF.main && Object.keys(styleDiff(REF.main, f)).length === 0,
           f && REF.main && JSON.stringify(styleDiff(REF.main, f)));
         REF.mobileFm = f;
+        await assertShootable(page, '.fm-modal .fm-flow', '.fm-modal');
         await page.screenshot({ path: join(SHOTS, 's5-mobile-friend-375-light.png') });
+        const clickF = await clickPillAt(page, '.fm-modal > .scroll-new-pill');
+        await page.waitForTimeout(900);
+        const afterF = await page.evaluate(() => {
+          const flow = document.querySelector('.fm-modal .fm-flow');
+          const pill = document.querySelector('.fm-modal > .scroll-new-pill');
+          return { gone: !pill || pill.classList.contains('hidden'), dist: Math.round(flow.scrollHeight - flow.scrollTop - flow.clientHeight) };
+        });
+        check('S5-mobile', '好友窗：真实坐标点击（mouse@胶囊中心）⇒ 贴底 + 隐藏',
+          afterF.gone && afterF.dist <= 44, `click=(${clickF.cx},${clickF.cy}) dist=${afterF.dist}`);
         check('S5-mobile', '零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally { await context.close(); }
+
+      // ── S5b 手机 390×844：搜索回跳消费（同族第三面）真实命中 + 真实点击 ──
+      // 手机层对回跳胶囊有单独抬层（css/mobileLayer.css「#main [data-nf-search-return]
+      // z-index:170」 > 页面容器 156）；改前该条只在桌面 S4 断过形态，没有一条
+      // 手机读数证明「跳转落地后这枚胶囊真能被手指点到」。
+      {
+        const { page, context, errors } = await bootPage(browser, { viewport: { width: 390, height: 844 }, theme: 'light', touch: true });
+        try {
+          await page.evaluate(() => {
+            const chatEl = document.querySelector('#chat');
+            chatEl.scrollTop = Math.max(0, chatEl.scrollHeight - chatEl.clientHeight - 420);
+            chatEl.dispatchEvent(new Event('scroll'));
+          });
+          await page.waitForTimeout(250);
+          // 走 searchReturnPill 的真实两腿（captureReturnAnchor → armReturnPill），
+          // 不新造胶囊、不手搓 DOM：出来的就是 searchReturnPill.js 的同一枚。
+          await page.evaluate(async () => {
+            const srp = await import('/js/searchReturnPill.js');
+            srp.captureReturnAnchor({});
+            srp.armReturnPill(0);
+          });
+          await page.waitForTimeout(300);
+          const srSel = '#main > .scroll-new-pill[data-nf-search-return="1"]';
+          const sr = await op(page, srSel, '#input-area');
+          check('S5-mobile', '390：搜索回跳胶囊在场且与主窗同形',
+            !!sr && !sr.hidden && sr.cls.split(/\s+/).includes('scroll-new-pill')
+            && (!REF.main || Object.keys(styleDiff(REF.main, sr)).length === 0),
+            sr && JSON.stringify({ cls: sr.cls, diff: REF.main ? styleDiff(REF.main, sr) : null }));
+          check('S5-mobile', '390：搜索回跳 375/390 视口内 + 命中自身 + 抬层 z=170（>页面容器 156）',
+            !!sr && sr.inViewport && sr.hitSelf && sr.style.zIndex === '170',
+            sr && JSON.stringify({ hit: sr.hitSelf, at: sr.atCls, z: sr.style.zIndex, stack: sr.hitSelf ? undefined : sr.stackAt }));
+          await assertShootable(page, '#chat', '#main');
+          await page.screenshot({ path: join(SHOTS, 's5-mobile-search-390-light.png') });
+          const clickS = await clickPillAt(page, srSel);
+          await page.waitForTimeout(900);
+          const afterS = await page.evaluate((sel) => {
+            const pill = document.querySelector(sel);
+            const chat = document.querySelector('#chat');
+            return { gone: !pill || pill.classList.contains('hidden'), top: Math.round(chat.scrollTop), dist: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight) };
+          }, srSel);
+          check('S5-mobile', '390：真实坐标点击（mouse@胶囊中心）⇒ 回位并隐藏',
+            afterS.gone, `click=(${clickS.cx},${clickS.cy}) scrollTop=${afterS.top} dist=${afterS.dist}`);
+          check('S5-mobile', '390：零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
+        } finally { await context.close(); }
+      }
     }
   }
 
@@ -715,10 +897,13 @@ try {
   {
     const keys = ['main', 'agent', 'friend', 'group', 'device', 'search', 'mobile', 'mobileFm'].filter((k) => REF[k]);
     check('S6-parity', '五处以上消费点全部取到读数', keys.length >= 5, keys.join(','));
-    const ref = REF.main;
-    const bad = keys.filter((k) => k !== 'main' && Object.keys(styleDiff(ref, REF[k])).length > 0)
-      .map((k) => `${k}:${JSON.stringify(styleDiff(ref, REF[k]))}`);
-    check('S6-parity', '全族计算样式关键项与基准逐项相等（唯一允许差异 = z-index，另立判据）', bad.length === 0, bad.join(' | '));
+    // VIEWS=mobile/desktop 单面跑测：同形基准缺位时退到本面自身（不再崩在
+    // `ref.style` 上 —— 改前 `REF.main` 未定义 ⇒ TypeError 直接终止整个文件）。
+    const ref = REF.main || REF.mobile;
+    const bad = ref ? keys.filter((k) => Object.keys(styleDiff(ref, REF[k])).length > 0)
+      .map((k) => `${k}:${JSON.stringify(styleDiff(ref, REF[k]))}`) : [];
+    check('S6-parity', '全族计算样式关键项与基准逐项相等（唯一允许差异 = z-index，另立判据）',
+      !!ref && bad.length === 0, bad.join(' | ') || (ref ? '' : `同形基准缺位（VIEWS=${VIEWS.join('+')}）`));
     const rows = keys.map((k) => ({
       face: k,
       cls: REF[k].cls,
