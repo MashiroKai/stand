@@ -42,11 +42,12 @@ class KillGateStructureClampSpec extends FunSuite:
     reset()
     val asked = new java.util.concurrent.atomic.AtomicInteger(0)
     val performed = new java.util.concurrent.atomic.AtomicInteger(0)
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
-        IO(asked.incrementAndGet()) *> IO.pure(
-          s"""{"decision":"act","action":"${l.head}","reason":"first kept leg"}"""
-        )
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
+          IO(asked.incrementAndGet()) *> IO.pure(
+            s"""{"decision":"act","action":"${l.head}","reason":"first kept leg"}"""
+          )
     )
     val port = new KillGate.Port:
       def perform(a: KillPermit.Action, sid: String, p: KillPermit.Permit): IO[Unit] =
@@ -58,18 +59,25 @@ class KillGateStructureClampSpec extends FunSuite:
     )
     val out = KillGate.request(suspect("bot", ladder), ladder, Some(port)).unsafeRunSync()
     assertEquals(asked.get(), 1)
-    assertEquals(out, KillGate.Outcome.Acted(KillPermit.Action.CancelInflight, out match
-      case KillGate.Outcome.Acted(_, id) => id
-      case _ => ""))
+    assertEquals(
+      out,
+      KillGate.Outcome.Acted(
+        KillPermit.Action.CancelInflight,
+        out match
+          case KillGate.Outcome.Acted(_, id) => id
+          case _ => ""
+      )
+    )
     assertEquals(performed.get(), 1)
     reset()
   }
 
   test("negative control: a root session keeps the whole ladder (freeze stays available)") {
     reset()
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
-        IO.pure(s"""{"decision":"act","action":"${l.head}","reason":"freeze first"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
+          IO.pure(s"""{"decision":"act","action":"${l.head}","reason":"freeze first"}""")
     )
     val performed = new java.util.concurrent.atomic.AtomicInteger(0)
     val port = new KillGate.Port:
@@ -85,9 +93,10 @@ class KillGateStructureClampSpec extends FunSuite:
   test("a ladder clamped to empty is zero action and never asks the judge") {
     reset()
     val asked = new java.util.concurrent.atomic.AtomicInteger(0)
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
-        IO(asked.incrementAndGet()).as("""{"decision":"act","action":"FreezeSession","reason":"x"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
+          IO(asked.incrementAndGet()).as("""{"decision":"act","action":"FreezeSession","reason":"x"}""")
     )
     val ladder = List(KillPermit.Action.FreezeSession, KillPermit.Action.CancelSession)
     val out = KillGate.request(suspect("ask", ladder), ladder, None).unsafeRunSync()

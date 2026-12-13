@@ -84,6 +84,28 @@ object SessionStructure:
   ): (List[KillPermit.Action], List[KillPermit.Action]) =
     ladder.partition(permitted(kind, _))
 
+  /**
+   * **禁 freeze 的落地**（P3；批一裁定 + 2026-12-03 事故回归钉的判据面）：受保护形态
+   * （bot / temp / ask）收到 `Freeze` 结论时降级为 `Warn` 并给出留痕文本；`Terminate`
+   * 保留（终止本轮不是冻结——它把控制权交回人/引擎，不会让消息排在门外几个小时）。
+   *
+   * @return `(结论, Some(留痕))` = 发生降级；`(原结论, None)` = 原样放行。
+   */
+  def clampVerdict(
+    kind: Kind,
+    verdict: LoopGuard.Verdict
+  ): (LoopGuard.Verdict, Option[String]) =
+    verdict match
+      case f: LoopGuard.Verdict.Freeze if !permitted(kind, KillPermit.Action.FreezeSession) =>
+        (
+          LoopGuard.Verdict.Warn(
+            s"${wire(kind)} session — the guard would have FROZEN it, now only a warning " +
+              s"(bot/temp/ask are never frozen: their mailbox has nobody to wake them): ${f.msg}"
+          ),
+          Some(s"${wire(kind)}: freeze → warn (structure action set)")
+        )
+      case other => (other, None)
+
   /** 证据包里的 `sessionKind` 字段名（检测器填、门禁读；两处逐字一致）。 */
   val EvidenceField: String = "sessionKind"
 

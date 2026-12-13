@@ -48,7 +48,10 @@ class SessionStructureSpec extends FunSuite:
   test("bot / temp / ask 三类会话被识别为受保护形态；真正的树根不算") {
     assertEquals(SessionStructure.kindOf(rec("ask-123")), SessionStructure.Kind.Ask)
     assertEquals(SessionStructure.kindOf(rec("temp-abc")), SessionStructure.Kind.Temp)
-    assertEquals(SessionStructure.kindOf(rec("bot-session-1", ownerBotId = Some("bot-default"))), SessionStructure.Kind.Bot)
+    assertEquals(
+      SessionStructure.kindOf(rec("bot-session-1", ownerBotId = Some("bot-default"))),
+      SessionStructure.Kind.Bot
+    )
     // 负控：树根 Nebula（Root kind、无 bot 归属、非 ask/temp）**不**受保护——
     // 这正是「不取 AgentKind.Root」这条裁定的落地形态。
     assertEquals(SessionStructure.kindOf(rec("main-session")), SessionStructure.Kind.Root)
@@ -100,6 +103,25 @@ class SessionStructureSpec extends FunSuite:
     }
     assertEquals(SessionStructure.fromWire(""), SessionStructure.Kind.Root)
     assertEquals(SessionStructure.fromWire("nonsense"), SessionStructure.Kind.Root)
+  }
+
+  test("12-03 replay pin: bot / temp / ask never freeze (Freeze → Warn with a trace line); root unchanged") {
+    val freeze = LoopGuard.Verdict.Freeze("loop guard suspected a loop (2012-12-03 shape)")
+    SessionStructure.ProtectedKinds.foreach { k =>
+      val (v, note) = SessionStructure.clampVerdict(k, freeze)
+      assert(v.isInstanceOf[LoopGuard.Verdict.Warn], s"$k must not freeze, got $v")
+      assert(note.exists(_.contains("freeze → warn")), s"$k clamp must leave a trace, got $note")
+      assert(v.asInstanceOf[LoopGuard.Verdict.Warn].msg.contains("never frozen"))
+    }
+    // 负控：树根与子会话照旧可以冻结（冻结不是罪，对 bot/temp/ask 才是）。
+    val (rootV, rootNote) = SessionStructure.clampVerdict(SessionStructure.Kind.Root, freeze)
+    assertEquals(rootV, freeze)
+    assertEquals(rootNote, None)
+    // Terminate 不降级：终止本轮不制造「消息排门外」的等待。
+    val term = LoopGuard.Verdict.Terminate("loop-detected: identical failure ×3", "fp-1")
+    SessionStructure.ProtectedKinds.foreach { k =>
+      assertEquals(SessionStructure.clampVerdict(k, term)._1, term)
+    }
   }
 
 end SessionStructureSpec

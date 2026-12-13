@@ -2437,7 +2437,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
             .void
         case _ => IO.unit
-      effectiveVerdict = nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp / ask 三类
+      // 会话**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
+      // 降级留痕走 `structure-clamp` 日志行（越级降级必须可回答「为什么没冻」）。
+      effectiveVerdict <- IO
+        .pure(
+          nebflow.core.processor.LoopGuard.downgradeForRoot(verdictAfterJudge, depth, loopCfg)
+        )
+        .flatMap(clampStructureVerdict(state.session.sessionId, resources, _))
       _ <-
         // Root 降级留痕（loop-guard v2 一期）：仅当小模型未拦截（Escalate 或 judge 关闭）
         // 且 rootFreezeExempt=true 时在此兜底降级并可见留痕。
@@ -2987,6 +2994,34 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * 转人工卡的**段键指纹**（P3）：同一命令 = 同一段（`HumanDecision` 只出一张卡），
    * 不同命令各占一段。取 12 位十六进制——段键要进审计行与去重表，不必可逆。
    */
+  /**
+   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp/ask 的
+   * `Freeze` 一律降级为 `Warn` 并留痕。fail-soft：读不到注册表行（测试/直调）⇒ 原样返回。
+   */
+  private def clampStructureVerdict(
+    sessionIdOpt: Option[String],
+    resources: SharedResources,
+    verdict: nebflow.core.processor.LoopGuard.Verdict
+  ): IO[nebflow.core.processor.LoopGuard.Verdict] =
+    sessionIdOpt.filter(_.trim.nonEmpty) match
+      case None => IO.pure(verdict)
+      case Some(sid) =>
+        resources.agentRegistry.get
+          .map(_.get(sid))
+          .handleErrorWith(_ => IO.pure(None))
+          .flatMap {
+            case None => IO.pure(verdict)
+            case Some(rec) =>
+              val kind = nebflow.core.processor.SessionStructure.kindOf(rec)
+              nebflow.core.processor.SessionStructure.clampVerdict(kind, verdict) match
+                case (_, None) => IO.pure(verdict)
+                case (clamped, Some(note)) =>
+                  NebflowLogger
+                    .forName("nebflow.agent")
+                    .warn(s"[structure-clamp] $sid — $note (verdict stays deterministic, no freeze)")
+                    .as(clamped)
+          }
+
   private def sha12(text: String): String =
     java.security.MessageDigest
       .getInstance("SHA-256")

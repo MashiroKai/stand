@@ -5,6 +5,22 @@
 - Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
 - Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
 
+## 本批（P3：全深度判定链 + 失败语义统一 + 签票清零推进，2026-12-13）
+
+- `src/main/scala/nebflow/core/processor/SessionStructure.scala`（新）：三类会话（bot/temp/ask）结构动作集单点（`kindOf`/`permitted`/`clamp`/`clampVerdict`），判定取 sessionKind/ask 身份、不取 `AgentKind.Root`。
+- `src/main/scala/nebflow/core/processor/HumanDecision.scala`（新）：判定腿「转人工」出口（同段去重 + `decision-escalation` 审计 + 未装卡面零异常）。
+- `src/main/scala/nebflow/agent/HumanDecisionCardFace.scala`（新）：转人工卡（InteractionHub `Permission` 面，后台收答复 + 30min `CloseRequest` 收槽）。
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：删 `judgeScopeEnabled`（判官腿全深度）；`LoopJudgeLeg` escalate/unavailable → 真出卡；判定面 `clampStructureVerdict`（受保护形态 Freeze→Warn）；写闸/Bash 灰区三态复核（Unavailable ⇒ 权限卡 + 转人工卡）。
+- `src/main/scala/nebflow/core/tools/RuleGuardJudge.scala`：`Face.review` / `review3` 三态（Allow/Deny/Unavailable 可分）。
+- `src/main/scala/nebflow/core/ask/AskBashGuard.scala`：灰区失败改出卡（fail-closed 拒绝保留）。
+- `src/main/scala/nebflow/core/processor/KillGate.scala`：`request` 入口结构裁剪 + `kill-gate-clamp` 留痕（阶梯摘空 ⇒ 零动作）。
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：19 处阶梯自签票收敛为单点 `ladderTicket`；`suspectGate` 证据包补 `sessionKind`/`rootSessionId`。
+- 删 4 张死票：`BackoffSupervisor`（spawn/respawn）、`DelegateRevival`、`SessionResumption` 的 `DelegateBudget.register` 墓碑壳（其 `onTimeout` 从不执行）。
+- `src/main/scala/nebflow/gateway/GatewayMain.scala`：`HumanDecision.install(HumanDecisionCardFace)` 装配。
+- `openspec/kill-gate-primitives.json`：`detectorSignSites` 30 → 24 → **6**（上列删除 + 单点收敛），`SessionStructure.scala` 登记 `killgateImportFiles`。
+- 测试：新 `SessionStructureSpec`(5)、`HumanDecisionSpec`(4)、`KillGateStructureClampSpec`(4)；`LoopGuardWiringSpec` +3（转人工钉 / 全深度钉）、`RuleGuardWiringSpec` +1（灰区失败出卡钉）。
+- 文档：`tasks.md` P3 六项勾选 + 「P3 落地记录」；`design.md` §5.2 P3 落地锚点；`spec.md` 判定腿失败语义 + 结构动作集 SHALL。
+
 ## 本批（P2 第二批补齐：作者裁定 1/3 + 2/3 + 3/3，2026-12-13）
 
 ### O-12 等卡暂停（`KillGatePauses` 台账）

@@ -103,7 +103,8 @@ final class HumanDecisionCardFace(
         Json.obj(
           "k" -> "引擎本拍已经怎么做".asJson,
           "v" -> "按该判定腿自己的失败口径处理（放行或保守拒绝），**没有**自动杀会话；"
-            .concat("这张卡只让你知情/改判，不会自动改变本拍结论。").asJson
+            .concat("这张卡只让你知情/改判，不会自动改变本拍结论。")
+            .asJson
         ),
         Json.obj("k" -> "按钮".asJson, "v" -> "继续 = 认可本拍（默认）；不打勾也不影响本拍".asJson)
       ),

@@ -33,9 +33,10 @@ class HumanDecisionSpec extends FunSuite:
   test("assembled card face: one card per segment, deduped afterwards") {
     reset()
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
-    HumanDecision.install(new HumanDecision.Face:
-      def raise(req: HumanDecision.Request): IO[String] =
-        IO(calls.incrementAndGet()).as(s"card-${req.segment}")
+    HumanDecision.install(
+      new HumanDecision.Face:
+        def raise(req: HumanDecision.Request): IO[String] =
+          IO(calls.incrementAndGet()).as(s"card-${req.segment}")
     )
     val first = HumanDecision.raise(defaultReq).unsafeRunSync()
     assertEquals(first, "card-turn:7")
@@ -61,9 +62,10 @@ class HumanDecisionSpec extends FunSuite:
 
   test("negative control: a failing card face never propagates (the leg's own result stands)") {
     reset()
-    HumanDecision.install(new HumanDecision.Face:
-      def raise(req: HumanDecision.Request): IO[String] =
-        IO.raiseError(new RuntimeException("hub exploded"))
+    HumanDecision.install(
+      new HumanDecision.Face:
+        def raise(req: HumanDecision.Request): IO[String] =
+          IO.raiseError(new RuntimeException("hub exploded"))
     )
     assertEquals(HumanDecision.raise(defaultReq).unsafeRunSync(), "")
     reset()
@@ -72,8 +74,9 @@ class HumanDecisionSpec extends FunSuite:
   test("forget re-opens a segment (the 'ask again' path)") {
     reset()
     val calls = new java.util.concurrent.atomic.AtomicInteger(0)
-    HumanDecision.install(new HumanDecision.Face:
-      def raise(req: HumanDecision.Request): IO[String] = IO(calls.incrementAndGet()).as("card-x")
+    HumanDecision.install(
+      new HumanDecision.Face:
+        def raise(req: HumanDecision.Request): IO[String] = IO(calls.incrementAndGet()).as("card-x")
     )
     HumanDecision.raise(defaultReq).unsafeRunSync()
     HumanDecision.forget("LoopJudgeLeg", "s-1", "turn:7")

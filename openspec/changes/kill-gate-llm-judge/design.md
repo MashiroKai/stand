@@ -387,6 +387,15 @@ flowchart TD
 | 子代理（`Subagent` 工具派生的 node- 会话） | 是 | 提醒 / 注入 / 重启 / 取消（**父会话的等待不算卡死**，见 §8.4） | 根窗口（卡上标明来自哪个子会话） |
 | Flow 节点 / **分发器会话（`isDispatcher`）** | 是 | 提醒 / 注入 / 重试本轮 / 挂起待人工 / 终态化（**随 Flow 退役消失，只做最小设计**，见 §6.1 A2 末） | 项目属主 + 根窗口 |
 
+**P3 落地锚点（2026-12-13）**：结构动作集的实现单点 = `core/processor/SessionStructure.scala`
+（`kindOf` / `permitted` / `clamp` / `clampVerdict`）。裁剪落在**两处**：① `KillGate.request`
+入口（越级动作摘除 + `kill-gate-clamp` 留痕，阶梯摘空 ⇒ 零动作、不问判官）；② 判定面
+`clampVerdict`（受保护形态 `Freeze` → `Warn` + `[structure-clamp]` 留痕）。**取数口径的
+如实说明**：`ask` 走既有 `AskSessions.isAskSession` 单点；`temp` / `bot` 在 `core` 层只能取
+**注册表投影**（`temp-` 前缀 / `AgentRecord.ownerBotId`）——会话元数据 `sessionKind` 的判定
+留在 `agent` 层 `BotIdentityResolver` 单点（`core` 不读 `SessionStore`，避免把 IO 拖进纯判据）。
+两个投影在现有 spawn 点上等价（bot/temp 会话都带 bot 归属或 temp 前缀），偏差在此写明。
+
 **分发器会话只归一行（2026-12-12 消除 §5.2 两表冲突，结论写死）**：分发器会话的结构判定
 **唯一取 `AgentRecord.isDispatcher`**（`AgentState.scala:543`、`:1250`；`ProjectActor` spawn 点置位，
 `AgentCore.scala:52` 透传），动作集取上一行（`Dispatcher` 列）——**不再同时挂在 `bot` 行**。

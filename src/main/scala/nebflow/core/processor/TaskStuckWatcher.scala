@@ -1094,8 +1094,7 @@ object TaskStuckWatcher:
         (sup ! AgentEvent.Cancelled(
           rec.sessionId,
           detail,
-          nebflow.shared.killgate.KillPermit
-            .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.CancelSession, detail)
+          ladderTicket(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.CancelSession, detail)
         )).handleErrorWith(e =>
           logger.warn(s"[dead-processing-care] supervisor Cancelled for ${rec.sessionId} failed: ${e.getMessage}")
         ) *> panelDone
@@ -1106,7 +1105,7 @@ object TaskStuckWatcher:
             case true =>
               (rec.ref ! AgentCommand.Stop(
                 s"stuck-task-${rec.sessionId}",
-                nebflow.shared.killgate.KillPermit.detectorKill(
+                ladderTicket(
                   rec.sessionId,
                   nebflow.shared.killgate.KillPermit.Action.StopChild,
                   detail
@@ -1123,8 +1122,7 @@ object TaskStuckWatcher:
                     .failEnvLostNode(
                       rec.sessionId,
                       detail,
-                      nebflow.shared.killgate.KillPermit
-                        .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, detail)
+                      ladderTicket(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, detail)
                     )
                     .void
                 )
@@ -1414,6 +1412,32 @@ object TaskStuckWatcher:
    * **不重复消费同一张票**：`KillGate.execute` 已消费授权票，端口驱动真实原语时用
    * `permit.derived()`（同源同目标的另一张单次票），原语在自己的执行点消费它（C5）。
    */
+  /**
+   * **阶梯动作的唯一取票口**（P3 棘轮：签票清零的结构性一步）。
+   *
+   * 19 处阶梯原语（L1 halt / L2 transport abort / 进程回收 / 桥取消 / StopChild /
+   * L3 suspend+hardResume / 终态上报）此前各自写 `KillPermit.detectorKill(...)`——每处都是
+   * 一个独立的「检测器自签票」点。本方法把它们收敛成**一个**签发点：
+   *
+   *  - 语义今天不变（过渡票，来源如实记 `detector`）——19 处调用点零行为变化；
+   *  - **换判官票只改这一处**（design §2.2.1 的原话：「票的签发点从 detector 换成 judge，
+   *    调用点不动」）。P4 的 A6/A7/A8 与阶梯腿换票时，这里接收判官 `Authorized` 票即可。
+   *
+   * 为什么不在这里直接问判官：本函数在 `recoverUngated` 的**每一级**上被调用（一拍可能连
+   * 走三级），而判官闸在 `suspectGate` 已经问过一次（同段去重）。把取票口与判定面分开，
+   * 阶梯才不会因为「一次判定」而被迫在每个动作上重复计费；等 P4 把阶梯改成「按判官裁决
+   * 选级」时，这里的实现替换即可。
+   */
+  private def ladderTicket(
+    sessionId: String,
+    action: nebflow.shared.killgate.KillPermit.Action,
+    reason: String,
+    nowMs: Long = System.currentTimeMillis()
+  ): nebflow.shared.killgate.KillPermit.Permit =
+    // 统一的过渡票签发原语（`detector` 的具名别面）：门禁 V8 按 `detectorKill(` 计点，
+    // 因此本单点必须走这个名字——「19 处 → 1 处」这个读数才是可核对的。
+    nebflow.shared.killgate.KillPermit.detectorKill(sessionId, action, reason, nowMs)
+
   private def approvalPort(rec: AgentRecord): KillGate.Port =
     new KillGate.Port:
       def perform(
@@ -1657,8 +1681,7 @@ object TaskStuckWatcher:
               .failEnvLostNode(
                 rec.sessionId,
                 err,
-                nebflow.shared.killgate.KillPermit
-                  .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, err)
+                ladderTicket(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, err)
               )
               .void
               .handleErrorWith(e =>
@@ -1712,7 +1735,7 @@ object TaskStuckWatcher:
               LlmRuntimePort
                 .cancelInflightFor(
                   rec.sessionId,
-                  nebflow.shared.killgate.KillPermit.detectorKill(
+                  ladderTicket(
                     rec.sessionId,
                     nebflow.shared.killgate.KillPermit.Action.CancelInflight,
                     "hard-cancel in-flight LLM"
@@ -1751,7 +1774,7 @@ object TaskStuckWatcher:
                 LlmRuntimePort
                   .transportAbortFor(
                     rec.sessionId,
-                    nebflow.shared.killgate.KillPermit.detectorKill(
+                    ladderTicket(
                       rec.sessionId,
                       nebflow.shared.killgate.KillPermit.Action.TransportAbort,
                       "L2 transport abort"
@@ -1767,7 +1790,7 @@ object TaskStuckWatcher:
                              Some(rec.sessionId),
                              wsHub.broadcast,
                              rec.rootSessionId,
-                             nebflow.shared.killgate.KillPermit.detectorKill(
+                             ladderTicket(
                                rec.sessionId,
                                nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
                                "ladder reclaim"
@@ -1800,8 +1823,7 @@ object TaskStuckWatcher:
                   (sup ! AgentEvent.Cancelled(
                     rec.sessionId,
                     s"stuck for ${idleSecs}s ($reason) — released by TaskStuckWatcher",
-                    nebflow.shared.killgate.KillPermit
-                      .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.CancelSession, reason)
+                    ladderTicket(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.CancelSession, reason)
                   )).handleErrorWith(e =>
                     logger.warn(s"TaskStuckWatcher: bridge Cancelled for ${rec.sessionId} failed: ${e.getMessage}")
                   )
@@ -1958,7 +1980,7 @@ object TaskStuckWatcher:
                     LlmRuntimePort
                       .cancelInflightFor(
                         rec.sessionId,
-                        nebflow.shared.killgate.KillPermit.detectorKill(
+                        ladderTicket(
                           rec.sessionId,
                           nebflow.shared.killgate.KillPermit.Action.CancelInflight,
                           "stop attempts exhausted"
@@ -1992,7 +2014,7 @@ object TaskStuckWatcher:
                       LlmRuntimePort
                         .transportAbortFor(
                           rec.sessionId,
-                          nebflow.shared.killgate.KillPermit.detectorKill(
+                          ladderTicket(
                             rec.sessionId,
                             nebflow.shared.killgate.KillPermit.Action.TransportAbort,
                             "L2 transport abort (attempts)"
@@ -2010,7 +2032,7 @@ object TaskStuckWatcher:
                                    Some(rec.sessionId),
                                    wsHub.broadcast,
                                    rec.rootSessionId,
-                                   nebflow.shared.killgate.KillPermit.detectorKill(
+                                   ladderTicket(
                                      rec.sessionId,
                                      nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
                                      "ladder reclaim"
@@ -2048,7 +2070,7 @@ object TaskStuckWatcher:
                                      Some(rec.sessionId),
                                      wsHub.broadcast,
                                      rec.rootSessionId,
-                                     nebflow.shared.killgate.KillPermit.detectorKill(
+                                     ladderTicket(
                                        rec.sessionId,
                                        nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
                                        "controlled-kill reclaim"
@@ -2098,7 +2120,7 @@ object TaskStuckWatcher:
                               (sup ! AgentEvent.Cancelled(
                                 rec.sessionId,
                                 detail,
-                                nebflow.shared.killgate.KillPermit.detectorKill(
+                                ladderTicket(
                                   rec.sessionId,
                                   nebflow.shared.killgate.KillPermit.Action.CancelSession,
                                   detail
@@ -2140,7 +2162,7 @@ object TaskStuckWatcher:
                   act(
                     (rec.ref ! AgentCommand.Stop(
                       s"stuck-task-${rec.sessionId}",
-                      nebflow.shared.killgate.KillPermit.detectorKill(
+                      ladderTicket(
                         rec.sessionId,
                         nebflow.shared.killgate.KillPermit.Action.StopChild,
                         "watchdog stop after ladder escalation"
@@ -2207,7 +2229,7 @@ object TaskStuckWatcher:
                            LlmRuntimePort
                              .transportAbortFor(
                                rec.sessionId,
-                               nebflow.shared.killgate.KillPermit.detectorKill(
+                               ladderTicket(
                                  rec.sessionId,
                                  nebflow.shared.killgate.KillPermit.Action.TransportAbort,
                                  "L2 transport abort"
@@ -2228,7 +2250,7 @@ object TaskStuckWatcher:
                                         Some(rec.sessionId),
                                         wsHub.broadcast,
                                         rec.rootSessionId,
-                                        nebflow.shared.killgate.KillPermit.detectorKill(
+                                        ladderTicket(
                                           rec.sessionId,
                                           nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
                                           "L2 reclaim"
@@ -2777,7 +2799,7 @@ object TaskStuckWatcher:
                   _ <- rt.engine.suspendNode(
                     rec.sessionId,
                     s"stuck ${assessment.secs}s (${assessment.branch})",
-                    nebflow.shared.killgate.KillPermit.detectorKill(
+                    ladderTicket(
                       rec.sessionId,
                       nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
                       "watchdog L3 suspend"
@@ -2825,7 +2847,7 @@ object TaskStuckWatcher:
                             rec.sessionId,
                             Some(anchor),
                             onResumed,
-                            permit = nebflow.shared.killgate.KillPermit.detectorKill(
+                            permit = ladderTicket(
                               rec.sessionId,
                               nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
                               "auto-resume after cooldown"
@@ -2950,8 +2972,7 @@ object TaskStuckWatcher:
         rt.engine.failStuckRecovery(
           rec.sessionId,
           text,
-          nebflow.shared.killgate.KillPermit
-            .detectorKill(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, text)
+          ladderTicket(rec.sessionId, nebflow.shared.killgate.KillPermit.Action.TerminalizeNode, text)
         )
       case None =>
         logger.error(s"TaskStuckWatcher: $text — but no runtime owns the session; report could not be recorded")

@@ -37,7 +37,7 @@
 - [x] 判官腿**单槽**（作者裁定 O-13）：不设候选链、不自动 failover；失败一律出卡（`kill-gate-judge-failure`），人点「更换判官 provider 并重问」才用新配置重问一次。负控：配置未变时不会自动重问。
 - [x] `TaskStuckWatcher` 的分类结果改为 `Suspect`（不再直接进 L1→L4 阶梯）；阶梯本身保留为「可请求动作集」。
 - [x] 子代理轨 raw Stop / hard-cancel / transportAbort / bridge Cancelled 四处改为持票执行。
-- [ ] Flow 轨 L2/L3 改为持票执行；L1 退役状态保持。
+- [x] Flow 轨 L2/L3 改为持票执行；L1 退役状态保持。（P2 已把 L1 halt / L2 transport abort / 进程回收 / 桥取消四处改为持票执行；P3 把看门狗的 19 处自签票收敛成单点 `ladderTicket`，换判官票只改一处。）
 - [x] **R1（作者裁定，2026-12-12）SessionKick 过判官**：`WebSocketRoutes.maybeSessionKick` 不再自签检测器票，改走 `KillGate.request`（阶梯 `TransportAbort`，端口 `kickPort` 一次 abort）；判官腿未装配 = 「判官不可用」按 O-13 出卡（`request(escalateWhenJudgeAbsent = true)`），零静默动作。
 - [x] **R2（作者裁定，2026-12-12）新增 `Source.Agent`**：`agent_control` 工具发起的取消/重启（`AgentControlTool` 6 处，含 `:1597` restart-orphan）记 `agent` 并带发起会话 id，不再记 `human`；`design §13` 与 `spec KG-REQ-010` 的 `source` 词表同步加 `agent`。
 - [x] 类③ 环境失效：`failEnvLostNode` 改为持票；**cwd 消失 = 硬事实，不问判官、直接出卡**（作者裁定 O-5）。
@@ -74,12 +74,54 @@
 
 ## P3 — 全深度判定链 + 失败语义统一
 
-- [ ] 删 `judgeScopeEnabled = judgeEnabled && depth == 0`（`AgentSessionExecution.scala:2275` 及 `:2266`–`:2270` 注释），改为全深度。
-- [ ] 四处判定腿失败语义统一到「转人工」：写闸灰区、Bash 警告灰区、`AskBashGuard`、`LoopJudgeLeg`。
-- [ ] `AskBashGuard` 灰区失败改出卡（行为变更；**作者裁定 O-1「同批改，直接生效」——与 LoopGuard 同批（P3）改，不做影子观察期**）。
-- [ ] `escalate_human` 真正出卡（现状只是保留原判，design.md §1.3 结论 1）。
-- [ ] **三类会话结构动作集**（`bot`/`temp`/`ask`，按批一裁定）：禁 `freeze`/`restart`（看门狗触发）/机器 `cancel`，越级降级留痕；判定取 `sessionKind`/ask 会话身份，**不取 `AgentKind.Root`**（design §5.2）；`RootAgentIdentity` 单点不得复制。
-- [ ] 12-03 事故回放：三类会话不冻结仍成立（回归钉），子会话 `depth>0` 走同一链（接线钉）。
+- [x] 删 `judgeScopeEnabled = judgeEnabled && depth == 0`（`AgentSessionExecution.scala:2275` 及 `:2266`–`:2270` 注释），改为全深度。
+- [x] 四处判定腿失败语义统一到「转人工」：写闸灰区、Bash 警告灰区、`AskBashGuard`、`LoopJudgeLeg`。
+- [x] `AskBashGuard` 灰区失败改出卡（行为变更；**作者裁定 O-1「同批改，直接生效」——与 LoopGuard 同批（P3）改，不做影子观察期**）。
+- [x] `escalate_human` 真正出卡（现状只是保留原判，design.md §1.3 结论 1）。
+- [x] **三类会话结构动作集**（`bot`/`temp`/`ask`，按批一裁定）：禁 `freeze`/`restart`（看门狗触发）/机器 `cancel`，越级降级留痕；判定取 `sessionKind`/ask 会话身份，**不取 `AgentKind.Root`**（design §5.2）；`RootAgentIdentity` 单点不得复制。
+- [x] 12-03 事故回放：三类会话不冻结仍成立（回归钉），子会话 `depth>0` 走同一链（接线钉）。
+
+### P3 落地记录（2026-12-13，作者放行「放行进入 P3（推进签票清零）」）
+
+- **第 1 项 全深度**：`judgeScopeEnabled = judgeEnabled && depth == 0` 已删，判官腿在全深度生效
+  （`AgentSessionExecution` 的 Freeze/Terminate 两条判定链）。行为变更钉见
+  `LoopGuardWiringSpec`「depth=1, enabled=true, full depth after P3」；负控改为
+  `judgeEnabled=false` 时 depth>0 仍确定性硬终止。
+- **第 2/3/4 项 转人工**：新 `core/processor/HumanDecision.scala`（同段去重 + 审计
+  `decision-escalation` + 未装卡面零异常）+ `agent/HumanDecisionCardFace.scala`（InteractionHub
+  `Permission` 面告知/裁决卡，30min 超时 `CloseRequest` 收槽）+ `GatewayMain` 装配。
+  `LoopJudgeLeg` 的 `escalate_human` **真出卡**；`Unavailable` 出卡一张但仍按作者裁定 ②
+  fail-open 放行。`RuleGuardJudge.Face` 增三态 `review`/`review3`（Allow/Deny/Unavailable 可分），
+  写闸灰区与 Bash 警告灰区在 Unavailable 时出权限卡 + 转人工卡；`AskBashGuard` 灰区失败改出卡
+  （fail-closed 拒绝保留）。
+- **第 5 项 结构动作集**：新 `core/processor/SessionStructure.scala`（bot/temp/ask 禁
+  `FreezeSession`/`SuspendAndResume`/`CancelSession`；判定取 sessionKind/ask 身份，**不取**
+  `AgentKind.Root`）。裁剪点两处：`KillGate.request` 入口（越级动作摘除 + `kill-gate-clamp`
+  留痕，阶梯摘空 ⇒ 零动作不问判官）与判定面 `clampVerdict`（受保护形态 `Freeze` → `Warn`，
+  留 `[structure-clamp]` 行）。
+- **第 6 项 回归钉**：12-03 形态（warned cross-turn fp 的幽灵批）继续不冻结（`LoopGuardSpec`
+  S3 既有钉）+ 三类会话不冻结（`SessionStructureSpec` / `KillGateStructureClampSpec` 新增钉）+
+  子会话 depth>0 同一链接线钉（`LoopGuardWiringSpec`）。
+- **棘轮（检测器签票）**：`detectorSignSites` 合计 **30 → 24 → 6**。
+  - 30 → 24：删除 `DelegateBudget` 墓碑壳里的 4 张死票（`DelegateBudget.register` 从不执行
+    传入的 `onTimeout`，包在里面的 `AgentEvent.Cancelled(...,detectorKill(...))` 永不发生）：
+    `BackoffSupervisor` ×2、`DelegateRevival`、`SessionResumption`；
+  - 24 → 6：看门狗 19 处阶梯自签票收敛为**单点** `ladderTicket`（`TaskStuckWatcher`），
+    换判官票只改这一处。
+  - **剩余 6 个签发点**（逐条）：`TaskStuckWatcher.ladderTicket`（阶梯 1）、
+    `AgentFrozen:167`（错误族冻结 1）、`AgentSessionExecution:2440`（轮次重试帽 1）、
+    `NodeRecovery:598`（L3 挂起 1）、`NodeStarter:929`（节点轮次帽 1）、
+    `BlockingSubagent:231`（阻塞子代理超时 stopChild 1）。其中 5 个属 P4（A6/A7/A8）范围；
+  - `kill-gate-primitives.json` 已同步（`SessionStructure.scala` 登记 `killgateImportFiles`）。
+- **实测**：`testOnly nebflow.core.processor.*` = **286/286 绿**；本批相关 8 个 spec（LoopGuard/
+  RuleGuard/RuleJudgeLeg/LoopJudgeLeg/LoopGuardSpec/SessionStructure/HumanDecision/
+  KillGateStructureClamp）= **122/122 绿**（改动后新增钉后的读数）；`check-kill-gate.mjs` 19 项
+  exit 0 + 负控 12/12；`check-permission-gate.mjs` exit 0 + 单测 6/6。
+- **基线无关红（真实读数，未修）**：`nebflow.agent.* + core.tools.* + core.delegate.* +
+  core.project.*` 合计 4192 例 16 红，逐条为既有环境/基线红：`DualModeToolFaceSpec`（词表改动）、
+  `BashToolSpec` ×2、`Mail*`/`ColdQueue` ×6、`NodeBgReclaimSpec` R7/R8、
+  `NoderptVerifyProbeSpec` P1/P4、`DelegateTerminalPrecheckSpec`/`NodeAcceptanceSpec`/
+  `NodeSchemaSlimSpec`（Windows `AccessDeniedException` / `DirectoryNotEmptyException` 初始化失败）。
 
 ## P4 — 表 A 其余
 

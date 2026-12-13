@@ -48,8 +48,8 @@
   "detectorSignSites": [
     {
       "file": "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-      "count": 19,
-      "reason": "P2 过渡：看门狗阶梯腿仍自签（P2 只把 A1/A2/A3 + 桥取消/中止本轮四副判官腿换票，SessionKick 已按 R1 走 KillGate.request；剩余随 P3/P4 归零）"
+      "count": 1,
+      "reason": "看门狗阶梯腿：19 处自签票已收敛为**单点** `ladderTicket`（P3 棘轮）。阶梯每级仍走过渡票（来源如实记 detector），换判官票只改这一处（P4）。"
     },
     {
       "file": "src/main/scala/nebflow/agent/AgentFrozen.scala",
