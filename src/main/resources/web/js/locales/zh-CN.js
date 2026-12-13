@@ -3045,6 +3045,7 @@ export default {
   'search.selectFiles': '选择文件',
   'search.cancelSelection': '取消选择',
   'search.jumpArchived': '该消息在压缩前归档里，回放窗口内无原位',
+  'search.archivedBadge': '归档',
   'search.noResults': '无匹配结果',
   'search.noResultsSuggestion': '试试缩短关键词或清除日期/类型筛选',
   'search.noSession': '当前没有活跃会话',

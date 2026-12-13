@@ -3115,6 +3115,7 @@ export default {
   'search.selectFiles': 'Select files',
   'search.cancelSelection': 'Cancel selection',
   'search.jumpArchived': 'Archived before compaction — no in-place row in the replay window',
+  'search.archivedBadge': 'Archived',
   'search.noResults': 'No matching messages',
   'search.noResultsSuggestion': 'Try a shorter keyword or clear the date/type filters',
   'search.noSession': 'No active session',

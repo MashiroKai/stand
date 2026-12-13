@@ -68,6 +68,14 @@ object SessionStore:
       extends RuntimeException(s"History read unconfirmed for $sessionId: $reason")
 
   /**
+   * **时间戳容差**（ms）：LLM 侧历史行与回放面同一条消息的时间戳实测可差
+   * 1~5ms（两侧各自取时/序列化），`mid` 里带 ts ⇒ 逐字节相等只覆盖「两侧同源」的
+   * 情形。此容差只用于 `mid` 的**降级段**（角色 + 正文指纹相同、ts 最接近者），
+   * 不用于指纹本身：指纹仍必须逐字节相等。见 [[SessionStore.locateUiMessageIndexByMid]]。
+   */
+  val MidTsToleranceMs: Long = 2000L
+
+  /**
    * Max chars of a tool's `content` field to persist in `.ui.json` (the frontend
    * rendering history). Aligned with `Defaults.DefaultMaxResultSizeChars`. Tool
    * content with a card marker (`___*_HTML___` / `___*_JSON___`) is NEVER
@@ -127,6 +135,19 @@ object SessionStore:
       .flatMap(v => scala.util.Try(v.trim.toInt).toOption)
       .map(n => math.max(200, n))
       .getOrElse(1600)
+
+  /**
+   * 定位比对归一化（聊天检索统一批0，2026-12-11）：去掉一切非字母/非数字字符并
+   * 小写。与前端 `chatSearch.js#stripForMatch`（`/[^\p{L}\p{N}]/gu` + `toLowerCase`）
+   * **逐字同口径**——两侧必须是同一条规则，否则「前端能定位的行」与「后端能定位的
+   * 行」会分成两套判据。
+   *
+   * 用途单一：[[SessionStore.locateUiMessageIndex]] 的 textPrefix 比对。索引 snippet
+   * 是压平空白后的产物（`RecallEngine.trim`），原样 `contains` 在多行正文上恒假。
+   */
+  private[core] def normalizeForMatch(s: String): String =
+    if s == null || s.isEmpty then ""
+    else s.replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(java.util.Locale.ROOT)
 
 end SessionStore
 
@@ -3175,6 +3196,19 @@ class SessionStore(
   /**
    * Locate the 0-based UI message index matching an anchor (ts / role / textPrefix)
    * so search-hit jumps can fetch a single context page instead of serial 40-page walks.
+   *
+   * 文本匹配口径（聊天检索统一批0 止血，2026-12-11）：`textPrefix` 与正文**双侧
+   * 归一化**后比对（[[normalizeForMatch]]），绝不原样 `contains`。
+   *
+   * 为什么必须归一化：`textPrefix` 的唯一生产源是索引命中的 snippet，而 snippet 由
+   * [[nebflow.core.RecallEngine]] 的 `trim` 压平空白后截断产出（`\s+` → 单空格）。
+   * 正文只要在前 80 字里有换行/缩进，压平串就**不**是正文的子串 ⇒ 原样
+   * `contains` 恒假 ⇒ 定位返回 None ⇒ 前端弹「未能在会话中定位该消息」。这正是
+   * 作者报障「搜到了点进去说没找到」的根因（首屏 50 条内的命中走 DOM 归一化比对
+   * 能过，更早的多行消息必挂——所以症状看起来像「有的能跳有的不能」）。
+   *
+   * 归一化规则见 [[normalizeForMatch]]（与前端 `chatSearch.js#stripForMatch`
+   * 同口径）：空白、标点、大小写全部不计入比对。
    */
   def locateUiMessageIndex(
     sessionId: String,
@@ -3182,11 +3216,14 @@ class SessionStore(
     role: Option[String],
     textPrefix: Option[String]
   ): IO[Option[(Int, Int)]] =
-    val normPrefix = textPrefix.map(_.trim.take(80)).filter(_.nonEmpty)
+    val normPrefix = textPrefix.map(SessionStore.normalizeForMatch).filter(_.nonEmpty).map(_.take(80))
     def msgMatches(m: UiMessage, requireTs: Boolean): Boolean =
       val (mRole, mText, mTs) = m match
-        case u: UiMessage.User => ("user", u.text, u.timestamp)
-        case a: UiMessage.Ai => ("ai", a.text, a.timestamp)
+        case u: UiMessage.User =>
+          // 索引片把注入行的附件名并进正文（ChatSearchAdapter 同源）——定位面同口径。
+          val attNames = u.attachments.flatMap(a => a.hcursor.get[String]("name").toOption).mkString(" ")
+          ("user", s"${u.text} $attNames", u.timestamp)
+        case a: UiMessage.Ai => ("ai", s"${a.text} ${a.thinking.getOrElse("")}", a.timestamp)
         case s: UiMessage.System => ("system", s.content, 0L)
         case t: UiMessage.Tool => ("tool", s"${t.label} ${t.summary} ${t.content}", 0L)
         case ag: UiMessage.Agent => ("agent", ag.text, ag.timestamp)
@@ -3197,7 +3234,7 @@ class SessionStore(
           ("mcpCard", s"${card.toolName} ${card.resultSummary.getOrElse("")}", card.createdAtMs)
       val roleOk = role.forall(r => r == mRole || (r == "assistant" && mRole == "ai"))
       val tsOk = !requireTs || ts.exists(t => t > 0L && mTs == t)
-      val textOk = normPrefix.forall(p => mText.contains(p))
+      val textOk = normPrefix.forall(p => SessionStore.normalizeForMatch(mText).contains(p))
       roleOk && tsOk && textOk
 
     loadHistoryMessagesStrict(sessionId)
@@ -3217,6 +3254,51 @@ class SessionStore(
         idx.map(i => (i, total))
       }
       .handleErrorWith(_ => IO.pure(None))
+
+  /**
+   * 以消息身份 `mid` 定位（聊天检索统一批1，2026-12-12）。
+   *
+   * 与 [[locateUiMessageIndex]] 的分工：那条腿以「压平文本前缀」为锚（批0 的兼容面，
+   * 索引 snippet 的产物）；本腿以 [[nebflow.shared.ChatMessageIdentity]] 为锚——
+   * `mid` 是**可从同一真源两侧独立算出**的身份，不再需要「截 80 字 + 归一化包含」。
+   *
+   * 三段匹配（从严到宽，命中即返回）：
+   *   1. `mid` 完全相等（两侧 ts 同源）；
+   *   2. 角色 + 正文指纹相等、且 |Δts| ≤ [[MidTsToleranceMs]] 里Δts 最小者
+   *      （LLM 侧与 UI 侧取时差 1~5ms 的实测场景）；
+   *   3. 无。
+   *
+   * 返回 `(index, total, canonicalMid)`：`canonicalMid` 是**回放面这一行自己**的
+   * `mid`（可能因降级段而与入参不同），前端据此在 `data-mid` 上直查高亮——这正是
+   * 「入参 mid 与 DOM 逐字节不同（ts 差几毫秒）仍要定位并高亮」的实现方式。
+   */
+  def locateUiMessageIndexByMid(sessionId: String, mid: String): IO[Option[(Int, Int, String)]] =
+    ChatMessageIdentity.split(mid) match
+      case None => IO.pure(None)
+      case Some((targetTs, targetRole, targetFp)) =>
+        loadHistoryMessagesStrict(sessionId)
+          .map { all =>
+            val total = all.size
+            var exact = -1
+            var best = -1
+            var bestDelta = Long.MaxValue
+            var i = 0
+            while i < total do
+              ChatMessageIdentity.partsOf(all(i)).foreach { case (mTs, mRole, mText) =>
+                if mRole == targetRole && ChatMessageIdentity.fingerprint(mText) == targetFp then
+                  if mTs == targetTs && exact < 0 then exact = i
+                  else
+                    val delta = math.abs(mTs - targetTs)
+                    if delta <= SessionStore.MidTsToleranceMs && delta < bestDelta then
+                      best = i
+                      bestDelta = delta
+              }
+              i += 1
+            val idx = if exact >= 0 then exact else best
+            if idx < 0 then None
+            else ChatMessageIdentity.midOf(all(idx)).map(m => (idx, total, m))
+          }
+          .handleErrorWith(_ => IO.pure(None))
 
   /**
    * Look up a full `fileChanges` payload from disk/cache `.ui.json` for on-demand

@@ -19,6 +19,9 @@ import { evict as evictLocalStore } from './localStore.js';
 import { activeView } from './chatView.js';
 import { renderMcpCard } from './mcpCard.js';
 import { sendWs } from './ws.js';
+// 聊天检索统一批1：消息身份 `mid`（DOM data-mid 打标的单点配方，与
+// nebflow.shared.ChatMessageIdentity 逐字节互逆）。
+import { midOfCarrier } from './messageIdentity.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
 import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
@@ -1208,7 +1211,29 @@ export function restoreFromStorage(opts = {}) {
  *   · deferToolBody(card, build) — chunked leg ONLY: big tool bodies build
  *     their HTML in an idle batch instead of inline (ctx absence = inline, byte-parity).
  */
+/**
+ * 行渲染出口（聊天检索统一批1）：为每条消息的每个 `.row` 打 `data-mid` 身份标。
+ *
+ * 为什么在**这一个点**打标：`buildHistoryRow` 是本文件两条挂载腿（初载/上滑补页）
+ * 共用的唯一行构造点（见 mountHistoryPageChunked 头注「同一枚 buildHistoryRow
+ * 零第二实现」），身份也就在这一点与消息对象同源，不会出现「某条路径漏打标」。
+ *
+ * `mid` 只是 DOM 属性（不改 `.ui.json` 磁盘格式），供 `chatSearch#revealLocator`
+ * 按身份直查；不可承载身份的行（tool/ask/askUser/system）不打标，走旧 textPrefix 腿。
+ */
 function buildHistoryRow(m, i, ctx) {
+  const fragment = ctx.fragment;
+  const before = fragment ? fragment.childElementCount : 0;
+  buildHistoryRowInner(m, i, ctx);
+  const mid = midOfCarrier(m);
+  if (!mid || !fragment) return;
+  for (let k = before; k < fragment.childElementCount; k++) {
+    const el = fragment.children[k];
+    if (el instanceof HTMLElement && el.classList.contains('row')) el.dataset.mid = mid;
+  }
+}
+
+function buildHistoryRowInner(m, i, ctx) {
   const { msgs, fragment, deferMd, chatEl, ownerSessionId, markSkip, deferToolBody } = ctx;
     if (m.type === 'user') {
       // Injected messages (task P+Q): light-blue bubble via shared builder.
@@ -2035,7 +2060,7 @@ function watchHistoryPrepend(chat, page, anchor) {
         stable = 0;
       }
     });
-    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
+    session = { anchor: layoutAnchor(anchor), pages, observer, refresh, stop, markSelfScroll: () => { selfTarget = chat.scrollTop; } };
     historyAnchorSessions.set(chat, session);
     chat.addEventListener('scroll', onScroll, { passive: true });
     for (const type of events) document.addEventListener(type, stop, { capture: true, passive: true });
@@ -2054,6 +2079,27 @@ function watchHistoryPrepend(chat, page, anchor) {
   session.pages.set(page, { height: page.getBoundingClientRect().height, done: false });
   session.observer.observe(page);
   return () => { const state = session.pages.get(page); if (state) state.done = true; };
+}
+
+/**
+ * 显式导航让路（批1 复审打回项，2026-12-12）。
+ *
+ * 阅读位守护的存在意义是「前置补页时把读者的阅读位置钉住」——它会为补页造成的布局
+ * 增长**回写 `scrollTop`**。而搜索结果跳转是**显式导航**：目标行可能在上万像素之外，
+ * 守护的这次回写会把发起中的滚动当场取消（实测：`flashRow` +781ms 发起平滑滚动，
+ * +783ms 被 `ResizeObserver` 拉回底部，目标行停在视口上方 −5522px）。
+ *
+ * 因此显式导航在滚动前必须先叫停它：本函数停掉该容器上的守护并摘除会话记录（之后
+ * 若有新的补页挂载再建守护，它会以**当时**的布局为锚，不再回拉已经对齐的视口）。
+ * @param {HTMLElement|null} chat 聊天滚动容器
+ * @returns {boolean} 是否真的叫停了一个守护（测试与诊断用）
+ */
+export function releaseHistoryAnchor(chat) {
+  if (!chat) return false;
+  const session = historyAnchorSessions.get(chat);
+  if (!session) return false;
+  session.stop();
+  return true;
 }
 
 /** rAF 换帧（后台标签 rAF 节流时 120ms 兜底 —— 挂载永不卡死）。 */

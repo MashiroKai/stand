@@ -13,11 +13,11 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",
-          "name": "effectiveModel：槽未命中 ⇒ base 原样透传（不改写、不造候选；槽已配置腿依赖真实 dataRoot，运行时单点见头注）"
+          "name": "effectiveModel passes base through when no slot matches"
         },
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",
-          "name": "回归：组合序不变（槽链 > 派发钉链 > agent 自身链）；未归槽 ⇒ 钉链/agent 链原样"
+          "name": "slotChainOf ignores legacy hidden slot sidecars (kernel/node/project-dispatcher) and uses subagent"
         }
       ]
     },
