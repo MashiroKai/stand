@@ -553,7 +553,13 @@ try {
     menuSubless.texts.join('|') === '关闭|最小|低|中|高|最高',
     menuSubless.texts.join('|'));
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-glm54-off-blocked.png') });
+  // 桌面暗色浮层（经理令：浮层实拍桌面亮暗 + 手机亮暗）。
+  await page.emulateMedia({ colorScheme: 'dark' });
   await closeThinkMenu(page);
+  await openThinkMenu(page);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-glm54-dark.png') });
+  await closeThinkMenu(page);
+  await page.emulateMedia({ colorScheme: 'light' });
 
   // D2. irical/deepseek-flash（可关）：「关」行可点 + 同样零小字。
   await chooseModel(page, 'irical', 'irical/deepseek-flash', 'deepseek-flash');
