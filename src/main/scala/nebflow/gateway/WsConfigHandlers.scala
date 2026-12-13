@@ -430,7 +430,42 @@ private[gateway] object WsConfigHandlers:
     import ctx.*
     wsSend(io.circe.Json.obj("type" -> "llmLogState".asJson, "enabled" -> LlmLogWriter.isEnabled.asJson))
 
+  // #4701 兜底：读路任一环节失败也必须回一帧合法 modelOptions（空 models + 回显
+  // sessionId），否则前端 `catalogReceived` 永远为 false，选择面永久悬空在 loading。
+  // 旧实现无 handleErrorWith，异常直接冒泡成「静默不回帧」。
   private def handleGetModelOptions(
+    ctx: WsDispatchCtx,
+    text: String,
+    wsSend: io.circe.Json => IO[Unit],
+    watchSession: ExplorerWatchSession
+  ): IO[Unit] =
+    handleGetModelOptionsOrRaise(ctx, text, wsSend, watchSession).handleErrorWith { e =>
+      import ctx.*
+      val sessionId = inboundEnvelope(text).sessionId
+      val safety = nebflow.core.SafetyMode.toString(nebflow.core.SafetyMode.ConfirmEdits)
+      val frame = io.circe.Json.obj(
+        "type" -> "modelOptions".asJson,
+        "sessionId" -> sessionId.asJson,
+        "models" -> io.circe.Json.arr(),
+        "current" -> io.circe.Json.Null,
+        "sessionOverride" -> io.circe.Json.Null,
+        "botDefault" -> io.circe.Json.Null,
+        "defaultModel" -> io.circe.Json.Null,
+        "source" -> "follow".asJson,
+        "thinking" -> io.circe.Json.Null,
+        "thinkingOverride" -> io.circe.Json.Null,
+        "defaultThinking" -> io.circe.Json.Null,
+        "thinkingSource" -> "follow".asJson,
+        "safetyMode" -> safety.asJson,
+        "safetyModeOverride" -> io.circe.Json.Null,
+        "botSafetyDefault" -> io.circe.Json.Null,
+        "defaultSafetyMode" -> safety.asJson,
+        "safetySource" -> "follow".asJson
+      )
+      logger.warn(s"getModelOptions failed (session=$sessionId): ${e.getMessage}") *> wsSend(frame)
+    }
+
+  private def handleGetModelOptionsOrRaise(
     ctx: WsDispatchCtx,
     text: String,
     wsSend: io.circe.Json => IO[Unit],
@@ -510,7 +545,7 @@ private[gateway] object WsConfigHandlers:
         )
       )
     yield ()
-  end handleGetModelOptions
+  end handleGetModelOptionsOrRaise
 
   private def handleSetSessionModel(
     ctx: WsDispatchCtx,
