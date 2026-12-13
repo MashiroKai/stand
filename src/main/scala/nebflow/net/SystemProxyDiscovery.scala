@@ -151,8 +151,7 @@ object SystemProxyDiscovery:
    * `REG_EXPAND_SZ` 的 `%NAME%` 按环境变量展开。
    */
   def parseWindowsRegistryQuery(out: String, env: Map[String, String] = Map.empty): Map[String, String] =
-    Option(out)
-      .toList
+    Option(out).toList
       .flatMap(_.split("\r?\n").toList)
       .flatMap { line =>
         val m = WindowsValuePattern.findFirstMatchIn(line)
@@ -204,8 +203,7 @@ object SystemProxyDiscovery:
    */
   def parseWinHttpProxy(out: String): Option[ProxyEndpoint] =
     val token = """([A-Za-z0-9][A-Za-z0-9._-]*(\.[A-Za-z0-9._-]+)*):([0-9]{2,5})""".r
-    Option(out)
-      .toList
+    Option(out).toList
       .flatMap(_.split("\r?\n").toList)
       .filterNot(_.toLowerCase.contains("bypass"))
       .flatMap(l => token.findAllMatchIn(l).map(m => (m.group(1), m.group(3))).toList)
@@ -231,8 +229,7 @@ object SystemProxyDiscovery:
       if t.startsWith("ExceptionsList") then
         inExceptions = true
         depth = 0
-      else if inExceptions && t == "}" then
-        if depth <= 0 then inExceptions = false else depth -= 1
+      else if inExceptions && t == "}" then if depth <= 0 then inExceptions = false else depth -= 1
       else if inExceptions && t.contains(" : ") then
         val i = t.indexOf(" : ")
         val k = t.substring(0, i).trim
@@ -356,15 +353,15 @@ object SystemProxyDiscovery:
 
   private def alwaysDirect(h: String): Boolean =
     h == "localhost" ||
-    h.endsWith(".localhost") ||
-    h == "0.0.0.0" ||
-    h == "::1" ||
-    h == "::" ||
-    h == "<local>" ||
-    ipv4Octets(h).exists(o => PrivateCidrs.exists { case (net, bits) => inCidr(o, net, bits) }) ||
-    h.startsWith("fe80:") ||
-    h.startsWith("fc") ||
-    h.startsWith("fd")
+      h.endsWith(".localhost") ||
+      h == "0.0.0.0" ||
+      h == "::1" ||
+      h == "::" ||
+      h == "<local>" ||
+      ipv4Octets(h).exists(o => PrivateCidrs.exists { case (net, bits) => inCidr(o, net, bits) }) ||
+      h.startsWith("fe80:") ||
+      h.startsWith("fc") ||
+      h.startsWith("fd")
 
   private def ipv4Octets(h: String): Option[Array[Int]] =
     val parts = h.split('.')
@@ -420,7 +417,8 @@ object SystemProxyDiscovery:
         val pump = new Thread(
           () =>
             Try(proc.getInputStream.transferTo(buffer))
-            (),
+            ()
+          ,
           "sysproxy-probe"
         )
         pump.setDaemon(true)
@@ -508,6 +506,7 @@ enum Platform:
   case Windows, Mac, Linux, Other
 
 object Platform:
+
   def detect(osName: String = sys.props.getOrElse("os.name", "")): Platform =
     val n = Option(osName).getOrElse("").toLowerCase
     if n.contains("win") then Platform.Windows

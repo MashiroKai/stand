@@ -122,8 +122,7 @@ class SystemProxyDiscoverySpec extends FunSuite:
       SystemProxyDiscovery.detectOs(
         Platform.Windows,
         _ => None,
-        cmd =>
-          if cmd.headOption.contains("netsh") then Some("Proxy Server(s) : 10.20.30.40:3128") else None
+        cmd => if cmd.headOption.contains("netsh") then Some("Proxy Server(s) : 10.20.30.40:3128") else None
       )
     assertEquals(runnerOut.map(_.endpoint), Some(ProxyEndpoint("10.20.30.40", 3128)))
     assertEquals(runnerOut.map(_.source), Some(SystemProxyDiscovery.Source.WindowsWinHttp))
@@ -194,7 +193,11 @@ class SystemProxyDiscoverySpec extends FunSuite:
     assertEquals(SystemProxyDiscovery.fromKdeSettings(_ => Some("NoProxy")), None)
     assertEquals(
       SystemProxyDiscovery
-        .detectOs(Platform.Linux, _ => None, cmd => if cmd.headOption.contains("gsettings") then Some("manual") else None),
+        .detectOs(
+          Platform.Linux,
+          _ => None,
+          cmd => if cmd.headOption.contains("gsettings") then Some("manual") else None
+        ),
       None,
       "Linux 桌面命令缺失/不成形 ⇒ 静默 None（绝不抛）"
     )
@@ -251,9 +254,7 @@ class SystemProxyDiscoverySpec extends FunSuite:
     List("100.64.0.1", "100.127.255.254").foreach(h =>
       assert(bypassed(h), s"$h 在 Tailscale/CGNAT 100.64.0.0/10 内，P2P 必须直连")
     )
-    List("100.128.0.1", "8.8.8.8", "172.32.0.1", "link.mystand.space").foreach(h =>
-      assert(!bypassed(h), s"$h 不在恒直连段内")
-    )
+    List("100.128.0.1", "8.8.8.8", "172.32.0.1", "link.mystand.space").foreach(h => assert(!bypassed(h), s"$h 不在恒直连段内"))
   }
 
   test("绕过表语义：NO_PROXY/ProxyOverride 同构写法（精确/后缀/通配/CIDR/<local>/host:port/`*`）") {
