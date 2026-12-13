@@ -3030,6 +3030,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
               gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
               targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolCtx))
+              // cu-bu-gaps-20261213：上限可配，卡面必须显示当前生效值。
+              writeLimit <- nebflow.core.desktop.DesktopWriteGate.sessionLimit
               diffPreviewOpt <- nebflow.core.tools.RealDiffPreview.previewIO(
                 call,
                 targetDeviceOpt,
@@ -3058,10 +3060,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 try nebflow.neblink.core.DeviceIdentity.selfDeviceNameOrHost
                 catch case _: Throwable => ""
               val displayDeviceName = targetDeviceOpt.getOrElse(selfDeviceName)
-              // cu-write-gate 批：写类动词卡面带 write 扩展字段（第 N 次/熔断上限/120s/scope）。
+              // cu-write-gate 批：写类动词卡面带 write 扩展字段（第 N 次/熔断上限/确认卡时限/scope）。
               val isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
               val writeExtra =
-                if isWriteVerb then Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
+                if isWriteVerb then
+                  Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse(""), writeLimit))
                 else None
               val permDetail =
                 detail.build(

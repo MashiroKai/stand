@@ -50,8 +50,65 @@ object DesktopWriteGate:
   val TargetFreeVerbs: Vector[String] = Vector("desktop_key", "desktop_record")
 
   // ── 参数（作者 12-02 01:58 答卡逐项）────────────────────────────────────
-  /** 每会话写类执行上限（超限会话写类全停）。 */
-  val SessionLimit: Int = 3
+  /**
+   * 每会话写类执行上限**缺省值**（超限会话写类全停）。
+   *
+   * cu-bu-gaps-20261213（作者 12-13 拍板 P2 方案 A）：上限从常量改为**可配**——
+   * 配置键 `desktop.write.sessionLimit`（数据根 config.json），缺省 3，夹在
+   * [[SessionLimitMin]]..[[SessionLimitMax]]。语义**不放宽**：上限照旧存在、照旧在
+   * 卡之前封闸、照旧只有作者能在面板解锁（`/api/desktop-write/unlock` 顺带清计数）。
+   */
+  val DefaultSessionLimit: Int = 3
+
+  /** 可配区间下界（0 次等于停用写类，没有意义；作者可关闭总开关表达停用）。 */
+  val SessionLimitMin: Int = 1
+
+  /** 可配区间上界（保持「有上限」这条安全语义，不做「无上限」档）。 */
+  val SessionLimitMax: Int = 50
+
+  /** 钳位（纯函数，单测直读；配置值与写入口都过这里）。 */
+  def clampSessionLimit(n: Int): Int = math.max(SessionLimitMin, math.min(SessionLimitMax, n))
+
+  /**
+   * 纯读法（可单测）：config JSON 文本 → `desktop.write.sessionLimit`；缺文件/缺键/类型不符 ⇒ 缺省。
+   *
+   * 类型判定是**严格**的（只认 JSON 数字、只认整数值）：手写 config.json 把上限写成
+   * 字符串（`"sessionLimit": "5"`）属于类型不符，回落缺省 3，而不是静默当成数字 5
+   * ——配置面少猜一次，读侧就少一类「为什么上限是 5」。越界数字仍走
+   * [[clampSessionLimit]] 兜住（配置被外部改坏不等于安全语义可以消失）。
+   */
+  def sessionLimitFromConfigText(textOpt: Option[String]): Int =
+    textOpt
+      .flatMap(io.circe.parser.parse(_).toOption)
+      .flatMap { json =>
+        json.hcursor
+          .downField("desktop")
+          .downField("write")
+          .downField("sessionLimit")
+          .focus
+          .flatMap(_.asNumber)
+          .flatMap(_.toInt)
+      }
+      .map(clampSessionLimit)
+      .getOrElse(DefaultSessionLimit)
+
+  /** 测试装配点（产线恒 None；None = 读数据根配置）。 */
+  @volatile var sessionLimitOverride: Option[Int] = None
+
+  /**
+   * 引擎读法：每会话上限（走数据根配置，缺省 3，越界钳位）。与 [[writeEnabled]] 同款
+   * **每次读盘**——写类动词是人工确认档频次，一次文件读不构成负担，换来「面板改完即
+   * 生效、无需重启」。
+   */
+  def sessionLimit: IO[Int] =
+    sessionLimitOverride match
+      case Some(v) => IO.pure(clampSessionLimit(v))
+      case None =>
+        IO.blocking {
+          val p = PathUtil.configJsonReadPath(PathUtil.dataRoot)
+          if !os.exists(p) then None else Some(os.read(p))
+        }.handleErrorWith(_ => IO.pure(None))
+          .map(sessionLimitFromConfigText)
 
   /** 同会话连续失败次数（目标丢失/超时/拒绝回环）达到即暂停写类。 */
   val ConsecutiveFailureLimit: Int = 2
@@ -241,10 +298,10 @@ object DesktopWriteGate:
       Option(states.get(sessionId)).getOrElse(Snapshot(0, 0, 0L))
 
     /** 封闸检查：Some(判定码) = 当前拒绝（暂停中优先于超限——两个都中先报暂停）。 */
-    def blockedCode(sessionId: String): Option[String] =
+    def blockedCode(sessionId: String, limit: Int = DefaultSessionLimit): Option[String] =
       val s = snapshot(sessionId)
       if s.pausedUntilMs > now then Some(CodeBreakerPaused)
-      else if s.approved >= SessionLimit then Some(CodeBreakerLimit)
+      else if s.approved >= limit then Some(CodeBreakerLimit)
       else None
 
     /** 暂停剩余秒（回执/审计可读）。 */
@@ -424,47 +481,50 @@ object DesktopWriteGate:
     safetyAutoAll: Boolean = false
   ): IO[PreCardOutcome] =
     writeEnabled.flatMap { switchOn =>
-      staticCheck(callerOk, switchOn, verb, input) match
-        case StaticDecision.Deny(code, message) =>
-          IO.pure(PreCardOutcome.Deny(code, message))
-        case StaticDecision.NeedRuntimeProbe =>
-          KillSwitch.blockedCode(sessionId) match
-            case Some(killCode) =>
-              IO.pure(PreCardOutcome.Deny(killCode, KillSwitch.blockedMessage(killCode)))
-            case None =>
-              DesktopWriteBreaker.blockedCode(sessionId) match
-                case Some(code) =>
-                  val msg = code match
-                    case CodeBreakerPaused =>
-                      s"写类熔断：本会话连续失败 $ConsecutiveFailureLimit 次，暂停 ${DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
-                    case _ =>
-                      s"写类熔断：本会话已达执行上限 $SessionLimit 次，写类全停（解锁需作者侧操作）。"
-                  IO.pure(PreCardOutcome.Deny(code, msg))
-                case None =>
-                  def passOrAsk: PreCardOutcome =
-                    if safetyAutoAll || AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
-                    else PreCardOutcome.Ask
+      // 上限随配置读取（cu-bu-gaps-20261213）；缺省/越界由 sessionLimit 统一收敛。
+      sessionLimit.flatMap { limit =>
+        staticCheck(callerOk, switchOn, verb, input) match
+          case StaticDecision.Deny(code, message) =>
+            IO.pure(PreCardOutcome.Deny(code, message))
+          case StaticDecision.NeedRuntimeProbe =>
+            KillSwitch.blockedCode(sessionId) match
+              case Some(killCode) =>
+                IO.pure(PreCardOutcome.Deny(killCode, KillSwitch.blockedMessage(killCode)))
+              case None =>
+                DesktopWriteBreaker.blockedCode(sessionId, limit) match
+                  case Some(code) =>
+                    val msg = code match
+                      case CodeBreakerPaused =>
+                        s"写类熔断：本会话连续失败 $ConsecutiveFailureLimit 次，暂停 ${DesktopWriteBreaker.pauseRemainingSec(sessionId)}s（连败停 10 分钟）。"
+                      case _ =>
+                        s"写类熔断：本会话已达执行上限 $limit 次，写类全停（解锁需作者侧操作）。"
+                    IO.pure(PreCardOutcome.Deny(code, msg))
+                  case None =>
+                    def passOrAsk: PreCardOutcome =
+                      if safetyAutoAll || AllowAll.isAllowed(sessionId) then PreCardOutcome.Allow(CodeAllowAll)
+                      else PreCardOutcome.Ask
 
-                  if TargetFreeVerbs.contains(verb) then IO.pure(passOrAsk)
-                  else
-                    val spec = DesktopWrite.TargetSpec.fromInput(verb, input)
-                    DesktopWrite.executor.probeForbidden(spec).map {
-                      case None =>
-                        DesktopWriteBreaker.recordFailure(sessionId)
-                        PreCardOutcome.Deny(
-                          CodeTargetMissing,
-                          "目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
-                        )
-                      case Some((info, _)) if DesktopPolicy.isHostName(info.title) =>
-                        PreCardOutcome.Deny(
-                          DesktopPolicy.HostProtectedCode,
-                          s"${DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
-                        )
-                      case Some((_, hit)) =>
-                        runtimeCheck(hit) match
-                          case Some((code, message)) => PreCardOutcome.Deny(code, message)
-                          case None => passOrAsk
-                    }
+                    if TargetFreeVerbs.contains(verb) then IO.pure(passOrAsk)
+                    else
+                      val spec = DesktopWrite.TargetSpec.fromInput(verb, input)
+                      DesktopWrite.executor.probeForbidden(spec).map {
+                        case None =>
+                          DesktopWriteBreaker.recordFailure(sessionId)
+                          PreCardOutcome.Deny(
+                            CodeTargetMissing,
+                            "目标窗口不存在（app/window 无法解析到可见窗口）——已落账并计一次连败（2 次连败将暂停写类 10 分钟）。"
+                          )
+                        case Some((info, _)) if DesktopPolicy.isHostName(info.title) =>
+                          PreCardOutcome.Deny(
+                            DesktopPolicy.HostProtectedCode,
+                            s"${DesktopPolicy.HostProtectedCode} — 解析后的窗口标题命中宿主名单（fail-closed），卡之前直接拒绝。"
+                          )
+                        case Some((_, hit)) =>
+                          runtimeCheck(hit) match
+                            case Some((code, message)) => PreCardOutcome.Deny(code, message)
+                            case None => passOrAsk
+                      }
+      }
     }
 
   end preCardDecision
@@ -528,10 +588,14 @@ object DesktopWriteGate:
 
   end actionSummary
 
-  /** permDetail.write 扩展字段（卡面派生：第 N 次 / 熔断上限 / 120s / scope）。 */
-  def cardExtra(sessionId: String): JsonObject = JsonObject(
+  /**
+   * permDetail.write 扩展字段（卡面派生：第 N 次 / 熔断上限 / 确认卡时限 / scope）。
+   * `limit` 由调用方按配置传入（cu-bu-gaps-20261213：上限可配，卡面必须显示**当前生效**
+   * 的那个数，不能写死缺省值）；缺省参只服务纯函数直调与单测。
+   */
+  def cardExtra(sessionId: String, limit: Int = DefaultSessionLimit): JsonObject = JsonObject(
     "sessionCount" -> (DesktopWriteBreaker.snapshot(sessionId).approved + 1).asJson,
-    "breakerLimit" -> SessionLimit.asJson,
+    "breakerLimit" -> limit.asJson,
     "timeoutSec" -> (ConfirmTimeoutMs / 1000L).asJson,
     "scopeMode" -> "single-action".asJson
   )

@@ -1384,3 +1384,64 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
 .profile-member-kick-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, transparent);
 }
+
+/* ── CU 写类管理面板（cu-bu-gaps-20261213 · 作者 12-13 拍板 P2 方案 A）──────────
+   落位 = 设置页单卡；本段只补三件本面板专属的造型，不新造颜色/尺寸令牌：
+   ① 急停钮的危险色（复用既有 --color-danger，几何仍归 .set-btn）；
+   ② 上限数字件（.set-num）：定宽 + 数字居中，**不复用 .cfg-select**（后者
+      width:100%，会把整行控件列撑满，数字被挤到不可见）；
+   ③ 会话行的「读数徽标 + 动作钮」容器：手机宽度下必须可折行，
+      否则一行多件会横向溢出（验收项「0 横向溢出」）。 */
+.cfg-btn.set-btn-danger {
+  color: var(--color-danger);
+  border-color: color-mix(in srgb, var(--color-danger) 35%, transparent);
+  background: var(--color-surface);
+}
+
+.cfg-btn.set-btn-danger[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+}
+
+/* 数值设置件：底/边/焦点态/内距归 inputSurface.css（输入面唯一标准），这里只管几何。
+   不写死高度——垂直尺寸由输入面自己的内距与行高决定，设置页不另立一个魔法数。 */
+.set-num {
+  box-sizing: border-box;
+  width: 84px;
+  padding: 6px 8px;
+  text-align: center;
+  font-family: inherit;
+  font-size: var(--ds-fs-body);
+  color: var(--color-frame-input-text);
+}
+
+.set-num::-webkit-outer-spin-button,
+.set-num::-webkit-inner-spin-button {
+  margin: 0;
+}
+
+/* 每会话行 = 两行定式：上行「会话名 + 读数徽标」，下行「动作钮（右对齐）」。
+   一行硬塞徽标 + 多枚钮在窄列里会折成参差不齐的竖栈（cu-write-panel 取证图实测）；
+   分两行后桌面/手机、明暗四档形态一致，也仍然不产生横向溢出。 */
+.desktop-write-session-row {
+  flex-wrap: wrap;
+}
+
+.desktop-write-session-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1, 4px);
+  margin-left: auto;
+}
+
+.desktop-write-session-row .set-row-ctrl {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+  .desktop-write-session-row .set-row-ctrl {
+    justify-content: flex-start;
+  }
+}

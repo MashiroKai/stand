@@ -100,15 +100,18 @@ abstract class DesktopWriteVerbTool extends Tool:
           DesktopWriteGate.KillSwitch.blockedCode(sid) match
             case Some(killCode) => deny(killCode, DesktopWriteGate.KillSwitch.blockedMessage(killCode), input, ctx)
             case None =>
-              DesktopWriteGate.DesktopWriteBreaker.blockedCode(sid) match
-                case Some(code) =>
-                  val msg = code match
-                    case DesktopWriteGate.CodeBreakerPaused =>
-                      s"写类熔断：本会话连续失败 ${DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sid)}s（连败停 10 分钟）。"
-                    case _ =>
-                      s"写类熔断：本会话已达执行上限 ${DesktopWriteGate.SessionLimit} 次，写类全停（解锁需作者侧操作）。"
-                  deny(code, msg, input, ctx)
-                case None => body
+              // cu-bu-gaps-20261213：上限随配置读取（缺省 3 / 夹 1–50），封闸语义不变。
+              DesktopWriteGate.sessionLimit.flatMap { limit =>
+                DesktopWriteGate.DesktopWriteBreaker.blockedCode(sid, limit) match
+                  case Some(code) =>
+                    val msg = code match
+                      case DesktopWriteGate.CodeBreakerPaused =>
+                        s"写类熔断：本会话连续失败 ${DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sid)}s（连败停 10 分钟）。"
+                      case _ =>
+                        s"写类熔断：本会话已达执行上限 $limit 次，写类全停（解锁需作者侧操作）。"
+                    deny(code, msg, input, ctx)
+                  case None => body
+              }
     }
 
   /** 执行 + 记账（approved 计数 → 执行 → executed 成败 → 审计）。 */
@@ -124,15 +127,17 @@ abstract class DesktopWriteVerbTool extends Tool:
         val ms = System.currentTimeMillis() - started
         DesktopWriteGate.DesktopWriteBreaker.recordExecuted(sid, ok = true)
         val snap = DesktopWriteGate.DesktopWriteBreaker.snapshot(sid)
-        audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
-          .as(
-            Right(
-              s"$verb executed: execLevel=${outcome.level}${
-                  if outcome.detail.nonEmpty then s" ($outcome.detail)" else ""
-                }, ${ms}ms — " +
-                s"本会话第 ${snap.approved}/${DesktopWriteGate.SessionLimit} 次；审计=events/desktop-write.jsonl"
-            )
-          )
+        audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level).flatMap {
+          _ =>
+            DesktopWriteGate.sessionLimit.map { limit =>
+              Right(
+                s"$verb executed: execLevel=${outcome.level}${
+                    if outcome.detail.nonEmpty then s" (${outcome.detail})" else ""
+                  }, ${ms}ms — " +
+                  s"本会话第 ${snap.approved}/$limit 次；审计=events/desktop-write.jsonl"
+              )
+            }
+        }
       case Left(err) =>
         val ms = System.currentTimeMillis() - started
         DesktopWriteGate.DesktopWriteBreaker.recordExecuted(sid, ok = false)

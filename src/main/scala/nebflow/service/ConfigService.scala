@@ -730,6 +730,51 @@ object ConfigService:
       }
     }
 
+  /**
+   * 定向写顶层 `desktop.write` 节（cu-bu-gaps-20261213，作者 2026-12-13 拍板 P2 方案 A：
+   * CU 写类面板整件落设置页）。
+   *
+   * 为什么不是走 `PATCH /api/config` / WS `updateConfig`：那两路是**整档快照**语义
+   * （调用方拿一份可能陈旧的配置回写），适合「编辑原始 JSON」，不适合「翻一个开关」。
+   * 形态逐字照 [[setSafetyDefaultMode]]：`writeLocked` 内 read-modify-write、只覆写
+   * `desktop.write` 的指定键（本节其它字段与其余顶层键原样保留）、写盘走
+   * [[nebflow.core.AtomicJson]]（temp + ATOMIC_MOVE）、失败**上浮**（fail-loud）。
+   *
+   * 语义边界：只写**配置**，不动任何内存态。引擎侧 `desktop.write.enabled` 与
+   * `desktop.write.sessionLimit` 都是**每次读盘**（[[nebflow.core.desktop.DesktopWriteGate]]
+   * 的 `writeEnabled`/`sessionLimit`），所以落盘即生效、无需重启；急停/熔断/放行是
+   * 会话现场态，有自己的内存面（KillSwitch / DesktopWriteBreaker / AllowAll），不经本函数。
+   *
+   * @param enabled      `desktop.write.enabled`（None = 不改）
+   * @param sessionLimit 每会话写类执行上限（None = 不改；调用方已钳位，越界值不在此兜底）
+   */
+  def setDesktopWrite(enabled: Option[Boolean], sessionLimit: Option[Int]): IO[Unit] =
+    writeLocked {
+      IO.blocking {
+        val existing = if os.exists(configPath) then os.read(configPath) else "{}"
+        val parsed = parse(existing).getOrElse(Json.obj())
+        val writeSection = parsed.hcursor
+          .downField("desktop")
+          .downField("write")
+          .focus
+          .flatMap(_.asObject)
+          .getOrElse(JsonObject.empty)
+        val nextWrite = List(
+          enabled.map(v => "enabled" -> v.asJson),
+          sessionLimit.map(v => "sessionLimit" -> v.asJson)
+        ).flatten.foldLeft(writeSection) { case (acc, (k, v)) => acc.add(k, v) }
+        val desktopSection = parsed.hcursor
+          .downField("desktop")
+          .focus
+          .flatMap(_.asObject)
+          .getOrElse(JsonObject.empty)
+          .add("write", Json.fromJsonObject(nextWrite))
+        val updated = parsed.mapObject(_.add("desktop", Json.fromJsonObject(desktopSection)))
+        // Restricted form (keyaudit-quickfix ①) — same rationale as updateConfig.
+        AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), updated.spaces2)
+      }
+    }
+
   def setKeepWarmEnabled(enabled: Boolean): IO[Unit] =
     writeLocked {
       IO.blocking {
