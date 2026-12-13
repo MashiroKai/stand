@@ -20,7 +20,7 @@
 //      bubbleSide.bubbleClass() / chatUi.mainBubbleClass() / fmBubbleRowClass()
 //      (the 2026-11-05/11-06 single-source batch) — this leg only assembles them.
 //   ② 附件区 —— attachmentArea(): the single container factory for a message's
-//      attachment region (A: `.pop-group`, B: `.fm-att-list`). Host class is a
+//      attachment region (A/B: single container name `.pop-group` after the 2026-12-14 convergence). Host class is a
 //      parameter (排列格式变体), the construction is one point.
 //   ③ 叠卡 footer 分态 —— stackGroupFooter() / stackCardFooter():
 //        · collapsed  → the footer belongs to the WHOLE group (one node, group
@@ -64,7 +64,7 @@ export { mainBubbleClass };
 // ── ② 附件区容器 ───────────────────────────────────────────────────────────
 /**
  * 附件区唯一容器工厂。`cls` = 宿主排列格式变体（A `.pop-group` / B
- * `.fm-att-list`）——变体只允许换容器类名，构造逻辑一处。
+ `.pop-group`）——统一批 2026-12-14 后容器名单一；构造逻辑一处。
  * @param {string} cls
  * @returns {HTMLDivElement}
  */

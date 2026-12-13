@@ -20,7 +20,7 @@
 // **本向**文字气泡 token；主会话 `.row.user-media` 的绿语义原样不动。
 //
 // 判据（每条二值）：
-//   C1 出向同色  `.fm-msg.out .fm-att-list` 下媒体面容器（平面 `.pop-media-flat` /
+//   C1 出向同色  `.fm-msg.out .pop-group` 下媒体面容器（平面 `.pop-media-flat` /
 //       叠卡 `.pop-stack-view .media-layer`）computed backgroundColor **逐字等于**
 //       `.fm-msg.out .fm-msg-bubble` 的 computed backgroundColor（= --nf-bub-ours-bg）。
 //   C2 入向同色  同法镜像到 `.fm-msg.in`（= --nf-bub-theirs-bg，须压过 .pop-media-flat
@@ -46,7 +46,7 @@
 // 驱动方式：**自足静态夹具**——自带 http 服务只服务 src/main/resources/web/ 的真实
 // CSS（按 index.html 的载入次序：base → chat → friends → social → stand-tokens →
 // design-system → sapphire → glass），页面标记逐字照 messages.js / popArtifacts.js
-// 的渲染出口结构手抄（`.fm-msg > .fm-msg-bubble` + 兄弟 `.fm-att-list > .fm-att >
+// 的渲染出口结构手抄（`.fm-msg > .fm-msg-bubble` + 兄弟 `.pop-group > .fm-att >
 // .pop-media-flat|.pop-stack-area`）。零真实实例、永不触 :8080。
 //
 // Run: node tests/fm-media-bubble-color.spec.mjs        （退出码 0 = 全绿）
@@ -133,7 +133,7 @@ function messageRow(side, state) {
   return `
   <div class="fm-msg ${side}" id="msg-${p}">
     <div class="fm-msg-bubble bubble ${side === 'out' ? 'user ours' : 'peer theirs'}" id="bub-${p}" data-bubble-side="${side === 'out' ? 'ours' : 'theirs'}">测试文字气泡</div>
-    <div class="fm-att-list">${flatImg}${flatVideo}${stack}</div>
+    <div class="pop-group">${flatImg}${flatVideo}${stack}</div>
   </div>`;
 }
 
