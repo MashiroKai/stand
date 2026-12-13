@@ -211,6 +211,15 @@ enum Cause:
 > 硬阈值已命中」时才能记 `DeadBodySettled`；一旦还**有人可问**（判官可装配、卡可弹）就必须走
 > `judge` / `human`，不许拿死体收殓当免责条款。
 
+> **2026-12-13 裁定 ② 的收口（P4 二批，作者放行 12:14）**：余下三处签发点
+> （`AgentSessionExecution:2440` 终止本轮 / `NodeStarter:929` 后台等待上限 / `BlockingSubagent:231`
+> 阻塞子代理超时）同属「硬事实终态化」——判据是已测定的确定性阈值（同 fp 复发、轮次重试帽、
+> 等待上限、活性窗零进展），**本拍无人可问**。三处一并改记 `lifecycle` + `DeadBodySettled`，
+> 不扩枚举 ⇒ 签票倒计时 **3 → 0**（`detectorSignSites` 空集，生产侧 `detectorKill(` 零调用）。
+> 未采用的备选记档：把三处改走 `KillGate.request` 换判官票，代价是把判官延迟塞进阻塞热路、
+> 并把「硬阈值命中」重新变成可争议项；`DeadBodySettled` 的边界仍然是「还有人可问就必须问」，
+> 缺陷在于「阈值本身可争议」时该走判官——那属于判据设计（表 A 触发证据），不是票源。
+
 三条配套铁律：
 
 1. **`cause` 形参类型就是这个枚举**（`def lifecycle(action: Action, cause: Cause): Permit`），传字符串编译不过——枚举封闭性由编译器管，不需要运行期校验；

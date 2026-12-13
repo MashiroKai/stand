@@ -126,13 +126,14 @@
 ## P4 — 表 A 其余
 
 - [x] **签票清零 6 → 3（作者裁定 ②，2026-12-13 11:38）**：新增封闭枚举 `Cause.DeadBodySettled`（死体收殓/硬事实终态化）并把 `AgentFrozen:167`（错误族冻结）、`TaskStuckWatcher.ladderTicket`（阶梯唯一取票口）、`NodeRecovery:598`（L3 挂起收尾）三处改记 `lifecycle`；`kill-gate-primitives.json` 同步（`lifecycleCauses` 六员、`lifecycleAllowedFiles` +3、`detectorSignSites` −3）⇒ 实测 `sum(detectorSignSites)=3`。**未接线的三处留 P4 余项**（A6/A7/A8）。
-- [ ] A5 重启预算：形态计数熔断 + 触顶转人工（`freezeAndHold` / `failed` 两种现状出口都改）。**空烧（`empty-final-turn`）预算用完转人工卡、不自动判 failed**（作者裁定 O-4）。
-- [ ] A6 子代理原语：120s 活性窗保留判据但改持票 Stop；15 min 硬超时改触发（与 10-09 裁定一致）。
-- [ ] A7 单轮重试预算：重试用完**保留失败并落告知卡**（作者裁定 O-6），不静默吞。
-- [ ] A8 节点轮次帽：改「暂停该节点 + 弹卡」，不自动 failed（作者裁定 O-6）。
+- [x] A5 重启预算：形态计数熔断 + 触顶转人工（`freezeAndHold` / `failed` 两种现状出口都改）。**空烧（`empty-final-turn`）预算用完转人工卡、不自动判 failed**（作者裁定 O-4）。［P4 二批落地：空烧触顶 ⇒ `BackoffSupervisor.emptyBurn` 卡 + delegate 轨就地冻结（EngineFault 档），不再自动 failed；subtask 轨保留 failed 契约但同样弹卡；形态计数熔断 P0-d 已在册。］
+- [x] A6 子代理原语：120s 活性窗保留判据但改持票 Stop；15 min 硬超时改触发（与 10-09 裁定一致）。［P4 二批：`BlockingSubagent.stopChild` 票由 `detectorKill` 改 `deadBodySettled`（硬事实终态化，票面留原判据原文）；活性窗/硬超时判据零改动。］
+- [x] A7 单轮重试预算：重试用完**保留失败并落告知卡**（作者裁定 O-6），不静默吞。［P4 二批：LoopGuard L1 终止分支保留原判（`TerminateTurn` 票）+ 新增 `LoopGuard.L1` 告知卡（带 salvagedText 说明、同段一张）；票改 `deadBodySettled`。］
+- [x] A8 节点轮次帽：改「暂停该节点 + 弹卡」，不自动 failed（作者裁定 O-6）。［P4 二批：后台等待上限腿已是「挂起 + 冷却二次评估」，本次补**真卡**（`NodeStart.bgWaitCap`，20min 冷却点仍无接手者时弹）+ 票改 `deadBodySettled`；零终态化、零自动复活。］
 - [ ] **A(O-14) 终止本轮 + 最小损失续跑**（作者原话：「从上次正常运行的节点，重新发一次工具结果来触发LLM」）：判官 `act(terminateTurn)` → 定位**上一个正常完成点**（最后一条已完成工具调用 / `rollbackToCheckpoint` 边界，design §10.2.1 步骤 4）→ `RevivalCheckpoint.write`（终止前）+ `ResumeHandoff` 交接单 → **重发该次调用的 `tool_result` 作为触发**让 LLM 接着往下走；提示语逐字含「已完成的不重做」。次数上限 `DelegateRevivalMaxPerTask` / 递增间隔 `DelegateFreezeAutoResumeBackoffMs` 同款；用尽转人工卡。负控 ×2：台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`）；**无已完成调用 ⇒ 出卡不续跑**（不重造成本）。
-- [ ] **Flow 退役期最小设计**（作者裁定 O-10）：不新增 Flow 专属判定腿；Flow 列条目随 Flow 退役一起消失（design §5.2、§6.1 A2 已列消失项/留存项），实施时按「计划中退役」处理，不得为 Flow 单独加重。
-- [ ] A9/A10/A11/A12：逐项定性写入文档并给出「不改造的理由」（维持类要有反例证据）。
+- [x] **Flow 退役期最小设计**（作者裁定 O-10）：不新增 Flow 专属判定腿；Flow 列条目随 Flow 退役一起消失（design §5.2、§6.1 A2 已列消失项/留存项），实施时按「计划中退役」处理，不得为 Flow 单独加重。
+- [x] A9/A10/A11/A12：逐项定性写入文档并给出「不改造的理由」（维持类要有反例证据）。［定性已在 `design §1.6`（现状）与 §6.1 逐条卡（A9 桥猝死/僵尸/恢复耗尽、A10 SleepPollGuard 不属强杀、A11 前台 no-progress 由工具自身授权、A12 分发器空闲拆除属资源回收）+ §6.1 完整性声明「A10/A11/A12 维持纯规则：不终止、不冻结、不毁在飞工作」。］
+- [x] **签票清零 3 → 0（P4 二批，作者放行 2026-12-13 12:14）**：余下三处（`BlockingSubagent:231` / `AgentSessionExecution:2440` / `NodeStarter:929`）按「硬事实终态化」改记 `lifecycle` + `Cause.DeadBodySettled`（不扩枚举）⇒ 实测 `detectorSignSites` **空集，sum=0**；`detectorKill(` 在生产代码中**零调用**（仅测试与 `Cause` 同族的登记出口保留）。
 ### P4 落地记录（第一批 · 2026-12-13，作者放行令「现在就放行进入 P4（推进签票清零）」+ 裁定 ②）
 
 - **裁定 ② 落地**：`KillPermit.Cause` 新增第 6 员 `DeadBodySettled`；新增工厂
@@ -158,6 +159,47 @@
 - **本批刻意未做（红线/顺延）**：A6/A7/A8 的行为改造（换判官票 / 保留失败落卡 / 暂停节点弹卡）——
   它们各自涉及「谁在什么条件下被判」的语义扩张，按作者「遇歧义先停报」留到 P4 下一批；
   `AskBashFace.runAskBash` 的生产接线仍留 P5（D8 核对表）。
+### P4 落地记录（第二批 · 2026-12-13，作者放行令「放行继续 P4 剩余项（清零最后 3 处签发点，推荐）」）
+
+- **签票清零 3 → 0（本批核心）**：三处余点全部改记 `lifecycle` + `Cause.DeadBodySettled`，
+  **未扩封闭枚举**（第 6 员已在第一批由作者裁定落地）。逐条定性（写死，防后人来「再解释」）：
+  - `AgentSessionExecution:2440`（A7 终止本轮）：走到该分支意味着 `verdictAfterJudge` 仍是
+    `Terminate`——判官 pass / 转人工的拍根本不会落到这里，判据是同 fp 复发或轮次重试帽这类
+    **确定性硬阈值** ⇒ 判官闸已问过、无人可再问 ⇒ 死体收殓；
+  - `NodeStarter:929`（A8 后台等待上限）：`backgroundWaitCapMs` 命中是**已测定的硬事实**，
+    本拍无第三方可问；动作是「暂停该节点」（不自动 failed）；
+  - `BlockingSubagent:231`（A6 阻塞子代理）：120s 活性窗 / 15min 硬超时都是**已测定的硬事实**
+    （窗口内零进展），阻塞面上没有第三方可问 ⇒ 持票 Stop，票面 reason 带原判据原文。
+  - 备选（未采用，记档）：把这三处改走 `KillGate.request` 换判官票会更「判官中心」，但会把
+    判官延迟塞进阻塞热路（子代理 stop）并把「硬阈值命中」重新变成可争议项；作者裁定 ② 的
+    措辞（「死体收殓/硬事实终态化」）本就覆盖这三处，故按 `deadBodySettled` 收口。
+- **A5（作者裁定 O-4）**：空烧（`empty-final-turn`）预算触顶不再自动判 failed——delegate 轨改
+  `freezeAndHold(Reason.EngineFault, trigger="empty-burn-exhausted")`（现场/分支/worktree 全保留，
+  唤醒即同 id 复活、转移必达 `frozen` 回执），同时弹 `BackoffSupervisor.emptyBurn` 卡；
+  subtask 轨保留既有 `failed`（retryable，重派成本低）但同样弹卡。形态计数熔断本身 P0-d 已在册。
+- **A7（作者裁定 O-6）**：LoopGuard L1 终止分支保留原判（`TerminateTurn` 票）**并**新出
+  `LoopGuard.L1` 告知卡（带 salvagedText 说明、同段一张）——判死不再静默吞。
+- **A8（作者裁定 O-6）**：后台等待上限腿原本已是「挂起 + 20min 冷却二次评估 + 转人工事件」，
+  本次把「事件」升级为**真卡**（`NodeStart.bgWaitCap`）；零终态化、零自动复活，节点保持 Running。
+- **O-14（最小损失续跑）部分落地**：新增纯规划件 `core/processor/MinimalLossResume.scala`
+  （最后一条**有结果**的 `tool_use` = 正常完成点；提示语逐字含「已完成的不重做」；无已完成调用
+  ⇒ `None`；末尾悬空调用不算完成点；次数上限复用 `DelegateRevivalMaxPerTask`）+ 负控
+  `MinimalLossResumeSpec` 4 例。**注入侧**：crash/freeze 两轨已有 `ResumeHandoff`；`terminateTurn`
+  轨的自动续轮（谁注入、注入到哪条通道）留 P4 尾批——本批不擅自接线（避免出现第二套注入逻辑）。
+- **A9–A12 定性**：已在 `design §1.6`（现状）与 §6.1（A9/A10/A11/A12 逐条卡 + 完整性声明
+  「维持纯规则：不终止、不冻结、不毁在飞工作」）落盘，本批只在 tasks.md 勾选并指向该处。
+- **Flow 退役期最小设计（O-10）**：不新增 Flow 专属判定腿；消失项/留存项清单见
+  `design §6.1`（随 Flow 退役消失：L2 transportAbort+reclaimSession 的 Flow 腿、L3
+  suspendNode/hardResumeNode 的 Flow 腿、`Flow/Dispatcher` 列、A12 分发器空闲拆除；
+  不随 Flow 消失：A1/A4/A6/A8）。本批对 Flow 零新增代码。
+- **实测**：见 `evidence/p4b-readings.txt`（门禁 19 项 exit 0、负控 13/13、`detectorSignSites`
+  sum=0、`MinimalLossResumeSpec` 4/4、`BackoffSupervisorEmptyBurnSpec` 10/10、
+  `LoopGuardWiringSpec` 15/15、`KillGateSpec` 12/12、处理器面与本批触及面全绿）。
+- **无关基线红（真实读数，未修）**：`NodeBgReclaimSpec` R7/R8（Windows 真实子进程判活）、
+  `DelegateTerminalPrecheckSpec`（Windows `AccessDeniedException` 初始化）、
+  `OrphanLineCloseFacesSpec` C1（重负载下 30s 超时；单跑 1.06s 绿，判为抖动）；
+  `check-sdd.mjs` 仅红在 `openspec/changes/frontend-forms-repairs/trace.json` 缺用例名。
+
 
 
 ## P5 — 权限卡对齐（D8）

@@ -5,6 +5,19 @@
 - Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
 - Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
 
+## 本批（P4 第二批：清零最后 3 处签发点 + A5/A6/A7/A8 行为改造，2026-12-13）
+
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：LoopGuard L1 终止分支——`TerminateTurn` 票改 `deadBodySettled`（硬事实终态化）+ 新增 `LoopGuard.L1` 告知卡（A7 / O-6，判死不静默吞）。
+- `src/main/scala/nebflow/core/tools/BlockingSubagent.scala`：`stopChild` 票改 `deadBodySettled`（A6；活性窗/硬超时判据零改动，票面留原判据原文）。
+- `src/main/scala/nebflow/core/project/NodeStarter.scala`：后台等待上限腿票改 `deadBodySettled`（A8）+ 冷却点仍无接手者时弹**真卡** `NodeStart.bgWaitCap`（零终态化、零自动复活）。
+- `src/main/scala/nebflow/agent/BackoffSupervisor.scala`：空烧预算触顶（A5 / O-4）不再自动 failed——delegate 轨 `freezeAndHold(EngineFault, trigger=empty-burn-exhausted)` + `BackoffSupervisor.emptyBurn` 卡；subtask 轨保留 failed 契约但同样弹卡。
+- `src/main/scala/nebflow/core/processor/MinimalLossResume.scala`（新）：O-14 最小损失续跑的**规划面**（最后一条有结果的 `tool_use` = 正常完成点、提示语逐字含「已完成的不重做」、无完成点 ⇒ `None`、次数上限复用 `DelegateRevivalMaxPerTask`）。
+- `src/test/scala/nebflow/core/processor/MinimalLossResumeSpec.scala`（新）：4 例（正常/无完成点负控/末尾悬空调用回退/上限）。
+- `src/test/scala/nebflow/agent/BackoffSupervisorEmptyBurnSpec.scala`：delegate 轨两例改判「冻结 + 卡」（frozen 回执、registry Frozen、卡片 O-4 引用），subtask 轨契约不变。
+- `src/test/scala/nebflow/agent/LoopGuardWiringSpec.scala`：escalate 用例改判「两张卡」（LoopJudgeLeg 裁决卡 + LoopGuard.L1 告知卡）。
+- `openspec/kill-gate-primitives.json`：`detectorSignSites` **空集（sum=0）**，`lifecycleAllowedFiles` +3，新增 `detectorSignSitesNote`（清零口径与再登记义务）。
+- 文档：`tasks.md`（P4 勾选 A5/A6/A7/A8/A9–A12/Flow 退役/签票 3→0 + 「P4 落地记录（第二批）」）、`design.md §2.2.1`（裁定 ② 收口注记 + 三处定性 + 未采用备选记档）。
+
 ## 本批（P4 第一批：作者裁定 ② 死体收殓 + 签票清零 6 → 3，2026-12-13）
 
 - `src/main/scala/nebflow/shared/killgate/KillPermit.scala`：`Cause` 新增第 6 员 `DeadBodySettled`（死体收殓/硬事实终态化，作者 2026-12-13 裁定 ②）；新工厂 `deadBodySettled(suspectId, action, reason, nowMs)`；`lifecycle(...)` 增可选 `reason`（空则保留原句 ⇒ 既有调用点零改动）。
