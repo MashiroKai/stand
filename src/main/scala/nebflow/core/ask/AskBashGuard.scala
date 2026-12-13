@@ -35,6 +35,13 @@ object AskBashGuard:
   val ReadCommands: Set[String] =
     Set("grep", "rg", "ls", "cat", "head", "tail", "find", "wc")
 
+  /**
+   * 纯格式化器（无写面、无 shell 语义）：argv-direct 执行，输出只进 stdout。
+   * 2026-12-13 P6 收口实测补齐：`printf` 是 ask 场景里拼串/查证编码的常用件，此前在白名单外
+   * ⇒ 生产接线后立刻被如实拒绝（`AskBashExecutionSpec` 早已按「允许」写断言）。
+   */
+  val PureCommands: Set[String] = Set("printf")
+
   /** 引擎自带检索/消息 CLI（`stand recall` / `stand messages` 原生子命令 + 历史 `stand-recall` / `stand-messages`）。 */
   val UtilityCommands: Set[String] = Set("stand-recall", "stand-messages")
   val StandSubcommands: Set[String] = Set("recall", "messages")
@@ -214,7 +221,7 @@ object AskBashGuard:
           case None =>
             if sub == "branch" then validateGitBranch(args).map(_ => tokens)
             else Right(tokens)
-    else if ReadCommands.contains(head) || UtilityCommands.contains(head) then
+    else if ReadCommands.contains(head) || PureCommands.contains(head) || UtilityCommands.contains(head) then
       val argFault: Option[String] = head match
         case "find" =>
           tokens
@@ -232,7 +239,7 @@ object AskBashGuard:
         case None => Right(tokens)
     else
       forbid(
-        s"command not in the query-only allowlist (grep/rg/ls/cat/head/tail/find/wc, git log/show/diff/status/branch(list)/for-each-ref/rev-parse, stand-recall, stand-messages): refused `${head}`"
+        s"command not in the query-only allowlist (grep/rg/ls/cat/head/tail/find/wc/printf, git log/show/diff/status/branch(list)/for-each-ref/rev-parse, stand-recall, stand-messages): refused `${head}`"
       )
     end if
   end validateSegment
@@ -279,7 +286,16 @@ object AskBashExecutor:
           carried = res.out.text()
           lastErr = res.err.text()
           lastCode = res.exitCode
-          if lastCode != 0 then throw new RuntimeException(s"segment `${segment.head}` exited ${lastCode}")
+          if lastCode != 0 && carried.trim.isEmpty then
+            // **部分失败容错**（2026-12-13 实测收口）：只读查询段（grep/find…）在 Windows 上
+            // 可能因为扫到**个别**不可读条目而以 exit 2 收场，但已经产出的 stdout 是完整的
+            // 命中结果——此时把整次查询判成失败是误杀（ask 面是只读面，人要看的是命中）。判据
+            // 收窄为「非零退出 **且** 没有任何输出」才算失败；有输出时原样返回，并把
+            // `[exit N]` + stderr 附在结果尾部（错误不静默、可复核）。
+            throw new RuntimeException(
+              s"segment `${segment.head}` exited ${lastCode}" +
+                (if lastErr.trim.isEmpty then "" else s": ${lastErr.trim.take(300)}")
+            )
         }
         val out = cap(carried)
         val err = cap(lastErr)
@@ -291,7 +307,11 @@ object AskBashExecutor:
         case _: java.util.concurrent.TimeoutException =>
           Left(s"query timed out after ${timeout}ms: ${validated.display}")
         case NonFatal(e) =>
-          Left(s"query failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)} — ${validated.display}")
+          val where = cwdPath.map(_.toString).getOrElse("<process cwd>")
+          Left(
+            s"query failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)} — ${validated.display}" +
+              s" (cwd=$where)"
+          )
     }
   end run
 

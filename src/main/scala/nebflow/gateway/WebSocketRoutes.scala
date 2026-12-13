@@ -303,8 +303,28 @@ class WebSocketRoutes(
           IO.blocking {
             if !os.exists(projectsDir) then os.makeDir.all(projectsDir)
           }.as(Some(projectsDir.toString))
-      // Ask uses the same initial-directory selection as other WebSocket sessions.
-      sessionCwd = Option.empty[String]
+      // ── ask 会话的初始目录（`#4670` P6 拍板补修，2026-12-13 作者放行「同意顺手补修」）──
+      // 此前恒 `None` ⇒ 只读 Bash 执行器回落到**进程 cwd**（数据根/启动目录）：既不是
+      // 「工作区根」的读面口径（`AskSessions.sessionCwd` 的 2026-11-23 裁定），也让
+      // `grep -rn … .` 这类查询在 Windows 上撞到不可读目录而如实报 `grep exited 2`。
+      // 这里把 `AskSessions.sessionCwd`（绑定文件 → 工作区根，缺省回落文件父目录）接进 spawn；
+      // 非 ask 会话保持原行为（`None`，由各自的 cwd 语义决定）。ask 服务未装配/绑定缺失 ⇒
+      // `None`（fail-narrow：沿用旧行为，不因 ask 面故障挡住会话创建）。
+      sessionCwd <-
+        if !nebflow.core.ask.AskSessions.isAskSession(sessionId) then IO.pure(Option.empty[String])
+        else
+          nebflow.core.ask.AskGatewayServices.instance match
+            case None => IO.pure(Option.empty[String])
+            case Some(svc) =>
+              nebflow.core.ask.AskSessions
+                .sessionCwd(sessionId, Some(svc.registry), effectiveProjectRoot)
+                .attempt
+                .map {
+                  case Right(cwdOpt) => cwdOpt
+                  case Left(e) =>
+                    logger.warn(s"ask session $sessionId cwd resolution failed (kept None): ${e.getMessage}")
+                    None
+                }
       // 2026-09-13（permshield S1）权限档位 = **应用级持久值**：agent 参数取唯一有效
       // 档位（`SharedResources.effectiveSafetyMode` ⇒ `nebflow.json` 的
       // `safety.defaultMode`）。这里既不消费 `SessionMeta.safetyMode`（盘上遗留值，

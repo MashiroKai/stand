@@ -114,7 +114,12 @@ object AskSessions:
                     val root = os.Path(ws)
                     require(os.isDir(root), s"ask session $sessionId: workspace root is not a directory")
                     Some(root.toString)
-                  case None => Some(file / os.up).map(_.toString)
+                  case None =>
+                    // 回落 = 绑定文件父目录。用 java.nio 取父目录而不是 `file / os.up`：
+                    // os-lib 的父目录计算在 Windows 上会把盘符改写成小写（`D:` → `d:`），
+                    // 而同一路径从字符串来时会保留原大小写 ⇒ 两条路径字面不等（cwd 比较、
+                    // 审计行、面板显示都会被这层无意义差异污染）。这里只取父目录，不改语义。
+                    Option(java.nio.file.Paths.get(binding.file).getParent).map(_.toString)
               }
           }
 

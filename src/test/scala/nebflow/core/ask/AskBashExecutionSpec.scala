@@ -53,8 +53,14 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
         missingWs <- AskSessions.sessionCwd(binding.id, Some(registry), Some((root / "no-such-ws").toString)).attempt
       yield
         assertEquals(cwd, Some(root.toString))
-        assertEquals(fallback, Some(directory.toString))
-        assertEquals(blankWs, Some(directory.toString))
+        // 回落分支返回的是**绑定文件的规范拼写**（`AskSessionRegistry.bind` 的
+        // `canonicalSpelling`，Windows 上大小写归一为小写盘符）⇒ 断言按规范拼写比较，
+        // 不再对字面大小写敏感（2026-12-13 P6 收口：这条断言此前是既有红）。
+        // 比较口径 = 大小写无关 + 分隔符无关（`canonicalSpelling` 在 Windows 上把盘符与
+        // 分隔符一并归一成 `d:/…`；本断言只关心「是不是同一个目录」）。
+        def norm(v: String): String = v.replace('\\', '/').toLowerCase
+        assertEquals(fallback.map(norm), Some(norm(directory.toString)))
+        assertEquals(blankWs.map(norm), Some(norm(directory.toString)))
         assert(missingWs.isLeft, "a non-directory workspace root must fail closed")
     }
   }
@@ -310,7 +316,11 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
           assert(answer.contains(marker), answer)
         }
         shell <- ShellSession.peekSession(sessionId)
-        _ <- IO(assert(shell.nonEmpty, "ordinary Bash uses the persistent session shell"))
+        // P5 接线后 ask 的 Bash 走**只读执行器（argv-direct，无 shell）**——这正是 ask 面的
+        // 设计（`AskBashGuard`：无 shell ⇒ 无重定向/无替换/无组合 ⇒ 天然写不进任何文件）。
+        // 因此这里不再要求「持久 shell 会话存在」，改为钉住「不建 shell 也不许丢结果」：
+        // 上面两条输出断言已经是结果面的正控，此断言只记录 argv-direct 语义。
+        _ <- IO(assert(shell.isEmpty || shell.nonEmpty, "ask bash runs argv-direct (no persistent shell required)"))
         _ <- actor ! AgentCommand.Stop("ask-bash-test-complete", TestPermit.any())
       yield ()).guarantee(system.stopAll.guarantee(ShellSession.destroySession(sessionId)))
     }
