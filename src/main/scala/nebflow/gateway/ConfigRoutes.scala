@@ -893,7 +893,15 @@ private[gateway] object ConfigRoutes:
                         staleIds.traverse_(id => sessionStore.updateSessionModel(id, None)) *>
                           logger.info("Config hot-reloaded via REST")
                       case Left(e) => logger.warn(s"Config hot-reload failed: ${e.getMessage}")
-                    } *> Ok(Json.obj("updated" -> true.asJson))
+                    } *>
+                    // route-refresh wake 批（2026-12-14）：配置保存+热重载成功 = 作者的
+                    // 显式路由信号——立即对候选冻结（model-unavailable / llm-failure）各
+                    // 尝试一次唤醒（锚/间隔/上限闸在 kick 内；失败只 WARN 不影响本请求）。
+                    nebflow.agent.FrozenAutoWake
+                      .routeRefreshKick(sharedResources, None)
+                      .handleError(_ => 0)
+                      .void *>
+                    Ok(Json.obj("updated" -> true.asJson))
               }
             }
           }

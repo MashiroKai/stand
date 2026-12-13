@@ -238,7 +238,8 @@ trait SubAgentTaskStorePort:
     activityAt: Option[Long] = None,
     activityKind: Option[String] = None,
     activityLabel: Option[String] = None,
-    diagnostic: Option[String] = None
+    diagnostic: Option[String] = None,
+    lastError: Option[String] = None
   ): IO[Either[String, SubAgentTask]] = IO.pure(Left("run-lifecycle-unsupported"))
 
   def completeRun(

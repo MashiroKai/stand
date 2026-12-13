@@ -603,10 +603,22 @@ case class SharedResources(
   def runningSlotCount(slot: String): IO[Int] =
     agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
 
-  /** 更新正在运行且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。 */
+  /**
+   * 更新正在运行**或冻结**且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。
+   *
+   * 冻结腿（route-refresh wake 批 2026-12-14）：此前只 repin `Processing`——冻结会话
+   * 的 run-pin 快照停在冻结时刻，作者切槽后唤醒的会话仍按旧链重试（报障场景的最后一
+   * 公里）。Frozen 活体 actor 的 `UpdateRunSlotModel` 处理器（AgentFrozen 冻结态分支）
+   * 本就接受换 pin 并落盘——把这一既有用户动作传播到冻结态即可，钉链语义本身不变
+   * （仍走显式动作闸 `applyToRunning`，默认不动任何 pin）。
+   */
   def repinRunningSlot(slot: String, model: Option[nebflow.shared.AgentModelConfig]): IO[Int] =
     agentRegistry.get.flatMap { registry =>
-      val targets = registry.values.filter(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)).toList
+      val targets = registry.values
+        .filter(r =>
+          (r.status == AgentStatus.Processing || r.status == AgentStatus.Frozen) && r.modelSlot.contains(slot)
+        )
+        .toList
       targets
         .traverse_ { rec =>
           val pin = nebflow.core.SlotModelPin(slot, model, rec.sessionId, System.currentTimeMillis())

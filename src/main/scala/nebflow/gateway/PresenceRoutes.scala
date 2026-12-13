@@ -2313,6 +2313,21 @@ private[gateway] object PresenceRoutes:
                                 _ <- configLeg
                                 _ <- persistedLeg
                                 repinnedRunning <- runPinUpdate
+                                // route-refresh wake 批（2026-12-14）：槽位模型切换落盘成功 =
+                                // 作者的显式路由信号——立即对候选冻结（model-unavailable /
+                                // llm-failure）各尝试一次唤醒（锚/间隔/上限闸在 kick 内，
+                                // 绝不循环；失败只 WARN，不影响本请求）。
+                                routeRefreshWakes <- nebflow.agent.FrozenAutoWake
+                                  .routeRefreshKick(sharedResources, None)
+                                  .handleErrorWith(e =>
+                                    IO.delay(
+                                      nebflow.shared.NebflowLogger
+                                        .forName("nebflow.gateway.model-slot")
+                                        .warnSync(
+                                          s"[route-refresh-wake] kick after slot model switch failed: ${e.getMessage}"
+                                        )
+                                    ).as(0)
+                                  )
                                 res <- Ok(
                                   Json.obj(
                                     "updated" -> true.asJson,
@@ -2320,7 +2335,8 @@ private[gateway] object PresenceRoutes:
                                     "chain" -> own.asJson,
                                     "effectiveChain" -> effective.asJson,
                                     "resolvedFrom" -> resolvedFrom.asJson,
-                                    "repinnedRunning" -> repinnedRunning.asJson
+                                    "repinnedRunning" -> repinnedRunning.asJson,
+                                    "routeRefreshWakes" -> routeRefreshWakes.asJson
                                   )
                                 )
                               yield res
