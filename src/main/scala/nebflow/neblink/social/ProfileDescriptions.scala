@@ -157,12 +157,21 @@ object ConvManualUnreadStore:
       }
     }
 
-  def setManualUnread(conversationId: String, unread: Boolean): IO[Unit] =
+  /**
+   * 写手动未读位。返回值 = **本次是否有语义变更**（`true` ⇒ 集合真的增/删了一个 id）。
+   *
+   * 调用方（尤其在「已读」路径上）需要区分「真的撤掉了一个位」与「本来就没有」：
+   * 只有前者才值得广播 `conversationUnreadChanged`（幂等调用不该刷屏对端）。
+   */
+  def setManualUnread(conversationId: String, unread: Boolean): IO[Boolean] =
     IO.blocking {
       lock.synchronized {
         val current = readSetSync()
         val next = if unread then current + conversationId else current - conversationId
-        os.write.over(path, next.toList.sorted.asJson.spaces2, createFolders = true)
+        if next == current then false
+        else
+          os.write.over(path, next.toList.sorted.asJson.spaces2, createFolders = true)
+          true
       }
     }
 

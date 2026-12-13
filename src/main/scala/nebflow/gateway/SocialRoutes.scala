@@ -1168,7 +1168,16 @@ private[gateway] object SocialRoutes:
               }
         }
 
-      /** 标记已读。body: {lastReadMessageId} */
+      /**
+       * 标记已读。body: {lastReadMessageId}
+       *
+       * 🔴 **「已读」是一条语义、两个位**（#4702 僵尸位根治）：真实未读游标（上游
+       * `markRead`）与**本网关的手动未读位**（[[ConvManualUnreadStore]]）。两者必须
+       * 在同一拍里一起熄，否则前端 `effectiveConvUnread` 会把手动位硬渲染成绿标 `1`，
+       * 刷新后 `syncManualUnreadConversations()` 再全量覆盖复活它（#4691 现场 =
+       * 好友会话标未读后绿标永久不消）。判据与帧形**只有一处实现**：
+       * [[ConversationReadSemantics]]（本路由只做 HTTP 壳：鉴权、取参、状态码）。
+       */
       case req @ POST -> Root / "conversations" / conversationId / "read" =>
         withAuth(req) {
           sharedResources.friendService match
@@ -1178,20 +1187,8 @@ private[gateway] object SocialRoutes:
                 val lastRead = body.hcursor.downField("lastReadMessageId").as[Long].getOrElse(-1L)
                 if lastRead < 0 then BadRequest(Json.obj("error" -> "Missing lastReadMessageId".asJson))
                 else
-                  val payload = Json.obj(
-                    "type" -> "conversationUnreadChanged".asJson,
-                    "conversationId" -> conversationId.asJson,
-                    "unread" -> false.asJson,
-                    "manualUnread" -> false.asJson,
-                    "lastReadMessageId" -> lastRead.asJson
-                  )
-                  ConvManualUnreadStore.setManualUnread(conversationId, unread = false) *>
-                    fs.markRead(conversationId, lastRead)
-                      .flatTap {
-                        case Right(_) => wsHub.broadcast(payload).handleError(_ => ())
-                        case Left(_) => IO.unit
-                      }
-                      .flatMap(friendResultRaw)
+                  ConversationReadSemantics(conversationId, lastRead, fs.markRead, wsHub.broadcast)
+                    .flatMap(friendResultRaw)
               }
         }
 
@@ -1412,6 +1409,67 @@ private[gateway] object SocialRoutes:
   end routes
 
 end SocialRoutes
+
+/**
+ * 「已读」的**唯一语义实现**（#4702 僵尸位根治，2026-12-12）。
+ *
+ * 「已读」= 真实未读游标前进（上游 `markRead`）**+** 撤回本网关的手动未读位
+ * （[[ConvManualUnreadStore]]，`<dataRoot>/conv-manual-unread.json`）。两件事必须同拍，
+ * 因为前端把它们合成一个读数（`messages.js#effectiveConvUnread`：命中手动位就渲染
+ * 绿标 `1`）。只熄一半的后果是**僵尸位**：本地点绿了，服务端文件里还在，下一次刷新
+ * `syncManualUnreadConversations()` 全量覆盖 ⇒ 绿标复活且永久不消（#4691 现场）。
+ *
+ * 🔴 **撤位与上游解耦**：手动位是**本网关自己的**状态，撤它不需要上游同意。
+ * 上游 `markRead` 失败（relay 断、401、上游 5xx）时**仍然**撤位并向对端广播收敛帧 ——
+ * 但帧里**只**有 `manualUnread:false`，不谎报 `unread:false`：
+ * 真实未读没清（服务端读数回来还会亮），谎报会让别的客户端提前熄灯、随后又跳回，
+ * 两帧自相矛盾。成功帧的形状逐字不变（带 `lastReadMessageId` + `unread:false`）。
+ *
+ * 可单测 = 依赖由调用方注入（路由传 `fs.markRead` 与 `wsHub.broadcast`）：
+ * 本对象不发 HTTP、不持连接、不读全局。
+ */
+private[gateway] object ConversationReadSemantics:
+
+  /** 上游已读成功帧（既有形状，逐字不变）。 */
+  def readFrame(conversationId: String, lastReadMessageId: Long): Json =
+    Json.obj(
+      "type" -> "conversationUnreadChanged".asJson,
+      "conversationId" -> conversationId.asJson,
+      "unread" -> false.asJson,
+      "manualUnread" -> false.asJson,
+      "lastReadMessageId" -> lastReadMessageId.asJson
+    )
+
+  /** 上游已读失败时的收敛帧：**只**声明手动位已撤（不声明真实未读已清）。 */
+  def manualClearedFrame(conversationId: String): Json =
+    Json.obj(
+      "type" -> "conversationUnreadChanged".asJson,
+      "conversationId" -> conversationId.asJson,
+      "manualUnread" -> false.asJson
+    )
+
+  /**
+   * 执行一次「已读」：先撤手动未读位（拿到「原本是否存在」），再推进上游游标。
+   *
+   * @param markRead  上游已读上报（路由传 `fs.markRead`；测试注入替身）
+   * @param broadcast WS 广播（路由传 `wsHub.broadcast`；测试注入收集器）
+   * @return 上游结果原样返回（本层不改状态码/错误文案语义）
+   */
+  def apply(
+    conversationId: String,
+    lastReadMessageId: Long,
+    markRead: (String, Long) => IO[Either[String, String]],
+    broadcast: Json => IO[Unit]
+  ): IO[Either[String, String]] =
+    ConvManualUnreadStore.setManualUnread(conversationId, unread = false).flatMap { hadManual =>
+      markRead(conversationId, lastReadMessageId).flatTap {
+        case Right(_) => broadcast(readFrame(conversationId, lastReadMessageId)).handleError(_ => ())
+        case Left(_) =>
+          if hadManual then broadcast(manualClearedFrame(conversationId)).handleError(_ => ())
+          else IO.unit
+      }
+    }
+end ConversationReadSemantics
 
 /**
  * 群发路由的 `origin` 闸判据（gmsgsend 批 · 补充卡 §6.5 + §8.1(a)）。
