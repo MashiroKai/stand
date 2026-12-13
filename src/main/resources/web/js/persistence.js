@@ -64,7 +64,7 @@ import { renderGateBegin, renderGateEnd } from './chat/renderGate.js'; // perf �
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 // quote-message 一期：被引用者名（助手/工具/提问行）= agent 显示名 —— ownAgentName
 // （会话行）缺席时回落 rootDisplayName（叶模块，只读 state，无环）。
-import { isRootAgentSession, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootAgentSession, sessionKindOf, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 // ---------- AI message badge (no duration) ----------
 // Builds the unified v1.2 footer pill (time + copy), matching finishAi() in
@@ -74,17 +74,13 @@ function createAiCopyBadge(timestamp, text) {
   return createMsgFooterBadge(timestamp, text);
 }
 
-function isConversationalSession(sessionId, chatEl) {
-  const domKind = chatEl?.id === 'chat'
-    ? (chatEl.closest('#main') || document.getElementById('main'))?.dataset?.sessionKind
-    : '';
-  if (domKind === 'bot' || domKind === 'temp') return true;
-  const sid = sessionId || state.activeSessionId;
-  if (sid && Array.isArray(state.sessions)) {
-    const meta = state.sessions.find((s) => s && s.id === sid);
-    if (meta && (meta.sessionKind === 'bot' || meta.sessionKind === 'temp')) return true;
-  }
-  return false;
+/** 本行的会话壳类型（`bot` / `temp` / 空串）——读取点收口 rootName.sessionKindOf
+ *  （单点，含 `#main[data-session-kind]` 优先与会话清单回落）。本处只决定传哪个壳宿主。
+ *  2026-12-13 二批：壳类型不再直接当身份判据（bot 绑定根会话仍是纪律面）——
+ *  身份判据唯一入口 = outputTag.isReportDisciplineFace。 */
+function sessionKindFor(sessionId, chatEl) {
+  const mainEl = chatEl?.id === 'chat' ? (chatEl.closest('#main') || document.getElementById('main')) : null;
+  return sessionKindOf(sessionId, mainEl);
 }
 
 // ---------- Safe localStorage write with quota handling ----------
@@ -837,12 +833,14 @@ export function restoreFromStorage(opts = {}) {
           // （散标签转义字面，防 marked 当 HTML 块吞文）。
           const rootFace = isReportDisciplineFace({
             stamp: m.isRoot,
-            conversational: isConversationalSession(state.activeSessionId, chat),
+            sessionKind: sessionKindFor(state.activeSessionId, chat),
             rootAgentSession: isRootAgentSession(state.activeSessionId),
           });
           if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
             bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
-            if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '');
+            // 零块面只在「这是某轮终态、有角标可展开」时折叠（2026-12-13 二批：
+            // 无 terminal / 无 duration 的存量纯文本行折了就没有展开入口，行高恒 0）。
+            if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '', isTurnTerminal || hasDuration);
           }
           if (chat.id === 'chat' && !rootFace) {
             const inner = extractOutputInner(m.text || '');
@@ -1417,7 +1415,7 @@ function buildHistoryRowInner(m, i, ctx) {
           bubble.className = 'bubble ai';
           const rootFace = isReportDisciplineFace({
             stamp: m.isRoot,
-            conversational: isConversationalSession(ownerSessionId, chatEl),
+            sessionKind: sessionKindFor(ownerSessionId, chatEl),
             rootAgentSession: isRootAgentSession(ownerSessionId),
           });
           if (chatEl.id === 'chat' && !rootFace) {
@@ -1446,7 +1444,9 @@ function buildHistoryRowInner(m, i, ctx) {
                 bubble.dataset.nfEmptyRow = '1';
               }
             }
-            else markZeroBlockFace(bubble, m.text); // 零块 root：折进角标（戳 + hidden；角标展开见原文）
+            // 零块 root：折进角标（戳 + hidden；角标展开见原文）——只在「有角标可展开」
+            // 的终态行折叠（2026-12-13 二批：无 terminal / 无 duration 的存量行不折）。
+            else markZeroBlockFace(bubble, m.text, isTurnTerminal || hasDuration);
           }
           deferMd(bubble, m.text || '', true, rootFace ? { report: true } : undefined);
           row.appendChild(bubble);

@@ -165,6 +165,28 @@ private[agent] object AgentIdle:
   // Idle state
   // ============================================================
 
+  /**
+   * 邮箱注入裁决 → 下一行为（W1/W5 两条 idle 面腿的唯一收口）。
+   *
+   * 三态语义见 [[MailboxDrain.IdleInjection]]：`Woken` 采纳唤醒轮；`Absorbed` **不**
+   * 开 turn 但必须采纳携带的状态（过程件正文已进上下文）；`Nothing` 回原 idle。
+   * 过程件批（2026-12-13 二批）之前这里只可能是 `Option[Behavior]`，`Absorbed` 态
+   * 无处表达 ⇒ 过程件要么唤醒父会话、要么正文丢失。
+   */
+  private[agent] def idleInjectionBehavior(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState
+  )(
+    injection: MailboxDrain.IdleInjection
+  )(using ctx: ActorContext[AgentCommand]): Behavior[AgentCommand] =
+    injection match
+      case MailboxDrain.IdleInjection.Woken(behavior) => behavior
+      case MailboxDrain.IdleInjection.Absorbed(absorbed) => idle(agentDef, resources, depth, parentRef, absorbed)
+      case MailboxDrain.IdleInjection.Nothing => idle(agentDef, resources, depth, parentRef, state)
+
   private[agent] def idle(
     agentDef: AgentDef,
     resources: SharedResources,
@@ -1096,13 +1118,13 @@ private[agent] object AgentIdle:
                     parentRef,
                     state.copy(execution = exec)
                   )
-                  .map(_.getOrElse(idle(agentDef, resources, depth, parentRef, state.copy(execution = exec))))
+                  .map(idleInjectionBehavior(agentDef, resources, depth, parentRef, state.copy(execution = exec)))
             }
           case _ =>
             // ═══ W1 邮箱扫箱（空 F2 队列腿同扫——崩溃残留邮箱件不依赖 F2 快照存在）═
             MailboxDrain
               .recoverSweep(agentDef, resources, depth, parentRef, state)
-              .map(_.getOrElse(idle(agentDef, resources, depth, parentRef, state)))
+              .map(idleInjectionBehavior(agentDef, resources, depth, parentRef, state))
         }
 
       // ── HeldDeliveryWatchdog 催注（平台修复批 fix 2 动作面，2026-10-21）────────
@@ -1183,6 +1205,8 @@ private[agent] object AgentIdle:
       // ═══ W5 邮箱门铃（P2 邮箱化批，设计 §3.4 唤醒点⑤）═════════════════════
       // idle 即扫即注：信早已在盘上（mailOnce），门铃只是「请扫箱」的唤醒信号。
       // 空箱（竞态迟到门铃/已被 W3 收口抢先消费）= 幂等 no-op 回 idle。
+      // 🔴 过程件批（2026-12-13 二批）：全过程件批 ⇒ `Absorbed`（正文进上下文 + 上气泡，
+      //    **不开 turn**）——必须采纳其携带的状态，否则正文在 unlink 之后就真丢了。
       case AgentCommand.MailboxArrived =>
         MailboxDrain.automaticInjectionAllowed(resources, state.sessionId).flatMap {
           case false => IO.pure(idle(agentDef, resources, depth, parentRef, state))
@@ -1190,7 +1214,7 @@ private[agent] object AgentIdle:
             MailboxDrain
               .drainIdleFace(state.sessionId.getOrElse(""))
               .flatMap(events => MailboxDrain.injectIdleTurn(agentDef, resources, depth, parentRef, state, events))
-              .map(_.getOrElse(idle(agentDef, resources, depth, parentRef, state)))
+              .map(idleInjectionBehavior(agentDef, resources, depth, parentRef, state))
         }
 
       // Immediate input arriving in idle (turn already finished) — treat as normal UserInput

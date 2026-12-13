@@ -6,6 +6,7 @@ import fs2.Stream
 import io.circe.Json
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef}
+import nebflow.core.mail.SessionMailbox
 import nebflow.shared.{ContentBlock, FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk}
 
 import scala.concurrent.duration.*
@@ -162,6 +163,96 @@ class ChildProgressNoWakeSpec extends CatsEffectSuite:
         assert(
           contextBody.contains("hardened S5-mobile section"),
           "过程正文必须留在模型上下文里（过程件是「进上下文 + 上气泡」，不是丢弃）"
+        )
+      }
+
+  // ═══════════════ 邮箱腿（2026-12-13 二批 · 真机复发路径）═══════════════
+  // 一批只在 **直投腿**（`agent ! ExternalEvent`）上封了过程件；真机的过程件走的却是
+  // **磁盘邮箱腿**（P3 邮箱化批：`mailOnce` 入箱 → 门铃 `MailboxArrived` → W5 扫箱 →
+  // `MailboxDrain.injectIdleTurn` 无条件 pipeLlmCall）。实证 = 2026-12-13 14:28:45.428
+  // 日志 `Nebula-d7c3cb54 … event=mailbox-drained detail=events=1 takenSub=0
+  // outstanding=0 sources=child-report/progress`，紧接 `.440 pilogic-run-started`。
+  // 本用例钉的正是这条腿：入箱 + 门铃 ⇒ 0 次 LLM 请求，且正文进了上下文（不丢）。
+  // 负控：撤掉 `MailboxDrain.injectIdleTurn` 的 splitProgressNotices 分流 ⇒ 读数 0 → 1。
+  test("③ 邮箱腿：过程件经磁盘邮箱 + 门铃到达也不产生 LLM turn（正文仍进上下文）"):
+    val runName = s"mailbox-progress-nowake-${System.nanoTime()}"
+    val sid = s"child-progress-mailbox-$runName"
+    val ws = tempRoot / runName
+    os.remove.all(ws)
+    os.makeDir.all(ws)
+    val prevLlmLog = nebflow.core.LlmLogWriter.isEnabled
+    nebflow.core.LlmLogWriter.setEnabled(false)
+    PathUtil.setDataRoot(tempRoot / s"data-$runName")
+    val system = ActorSystem(s"child-progress-mailbox-$runName")
+    val llm = new ScriptedLlm
+    val body = "Our worktree HEAD is 1264 commits behind feat/base — I'll branch off the mandated base first."
+    val program = for
+      resources <- SpecResources.mkResources(system, tempRoot / runName, llm).flatMap { r =>
+        IO.blocking(
+          os.write.over(
+            PathUtil.configJsonWritePath(PathUtil.dataRoot),
+            """{"safety":{"defaultMode":"auto-all"}}""",
+            createFolders = true
+          )
+        ).as(r)
+      }
+      agent <- system.spawn(
+        AgentActor(
+          agentDef = AgentDef(
+            name = "ProgressMailboxProbe",
+            description = "child progress mailbox no-wake probe",
+            tools = Nil,
+            systemPrompt = ""
+          ),
+          resources = resources,
+          wsSend = (_: Json) => IO.unit,
+          depth = 0,
+          parentRef = None,
+          sessionId = Some(sid),
+          sessionName = Some("ProgressMailboxProbe"),
+          safetyMode = "auto-all"
+        ),
+        sid
+      )
+      // ① 真机形态：过程件不入直投面，投进**磁盘邮箱**（mailOnce = 唯一入队口）
+      enqueued <- SessionMailbox.mailOnce(sid, progressEvent(body), "progress", s"child-report:probe:$runName")
+      _ = assert(
+        enqueued.isInstanceOf[SessionMailbox.MailResult.Enqueued],
+        s"过程件必须真的入了箱（读数 $enqueued；Failed/AlreadyPresent 会让本用例失去判据面）"
+      )
+      // ② 门铃 = W5 唤醒点（真机由 MailboxProducer 打）
+      _ <- agent ! AgentCommand.MailboxArrived
+      _ <- IO.sleep(1200.millis)
+      afterNotice <- llm.requests.get
+      // ③ 再喂一条结局件：唤醒腿零改动，且其上下文必须含已吸收的过程正文
+      _ <- agent ! AgentCommand.ExternalEvent("delegate", "completed", "终态结果：任务完成")
+      _ <- waitUntil(30.seconds)(llm.requests.get.map(_.length >= 1))
+      afterResult <- llm.requests.get
+      contextBody = afterResult.headOption
+        .map { req =>
+          req.messages
+            .map(_.content)
+            .flatMap {
+              case Right(blocks) => blocks.collect { case ContentBlock.Text(t) => t }
+              case Left(t) => List(t)
+            }
+            .mkString("\n")
+        }
+        .getOrElse("")
+    yield (afterNotice.size, afterResult.size, contextBody)
+    program.attempt
+      .flatMap(outcome => IO(nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)).as(outcome))
+      .flatMap(outcome => IO.fromEither(outcome))
+      .map { case (noticeTurns, resultTurns, contextBody) =>
+        assertEquals(
+          noticeTurns,
+          0,
+          "邮箱腿的过程件不得产生 LLM turn（负控：撤掉 injectIdleTurn 的分流 ⇒ 此读数 0 → 1，父会话被强行开轮）"
+        )
+        assert(resultTurns >= 1, s"结局件必须照旧唤醒父会话（读数 $resultTurns）——本批只削过程件")
+        assert(
+          contextBody.contains("1264 commits behind"),
+          "过程正文必须留在模型上下文里（吸收 ≠ 丢弃：物理入箱件已被 unlink，状态必须接住）"
         )
       }
 end ChildProgressNoWakeSpec

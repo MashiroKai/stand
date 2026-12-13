@@ -72,16 +72,20 @@ const FAULT_MUTATIONS = {
   keyboard: ['popArtifacts.js', 'if (!stack.suppressClick) openItem(items[front], front);', 'if (!stack.suppressClick) return;'],
 };
 
-function startWebServer() {
+function startWebServer({ agentName = 'Nebula', sessionKind } = {}) {
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
     if (p.startsWith('/api/')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(p === '/api/sessions'
-        ? JSON.stringify({ sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID })
-        : '{}');
+      if (p === '/api/sessions') {
+        const row = { id: SID, name: 'root', agentName };
+        if (sessionKind) row.sessionKind = sessionKind;
+        res.end(JSON.stringify({ sessions: [row], activeId: SID }));
+      } else {
+        res.end('{}');
+      }
       return;
     }
     const file = normalize(join(WEB, p));
@@ -120,11 +124,20 @@ function startWebServer() {
  * Boot the real web app against a stubbed WS.
  *
  * `sessionKind`（等级泄露修复批 2026-12-11 · temp 面回归）：带给会话列表与
- * `#main[data-session-kind]`，让可见面判据（`isConversationalSession` 一族 +
+ * `#main[data-session-kind]`，让可见面判据（`sessionKindOf` 一族 +
  * botMode.css 的 `#main[data-session-kind="temp"]` 显隐规则）按真实临时会话形态
  * 生效。缺省 undefined ⇒ 与改前逐字一致（存量 spec 零影响）。
+ *
+ * `agentName`（2026-12-13 二批 · 真机形态腿）：会话的 **说话人身份**——`agentName` 与
+ * `ROOT_AGENT_KEY`（`Nebula`）相等的会话就是根 Agent 会话（bot 绑定也照样是根）：
+ * `isRootAgentSession` / `isReportDisciplineFace` 的身份分量读它。缺省 `'Nebula'`
+ * ⇒ 与改前逐字一致。非根会话（bot 窗 / delegate）用别的名字才能复现「裸文本必须可见」。
+ *
+ * `viewport`（2026-12-13 二批 · 手机端腿）：真机 393×852 档。缺省 1280×800（Playwright
+ * 缺省），存量 spec 零影响。
  */
-export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind } = {}) {
+export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind, agentName = 'Nebula', viewport } = {}) {
+  if (viewport) await page.setViewportSize(viewport);
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
@@ -134,7 +147,7 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute, se
     }
   });
 
-  const { server, port } = await startWebServer();
+  const { server, port } = await startWebServer({ agentName, sessionKind });
   page.once('close', () => {
     server.closeAllConnections?.();
     server.close();
@@ -145,11 +158,13 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute, se
     const sendConfig = () => ws.send(JSON.stringify({
       type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {},
     }));
-    const sessions = sessionKind
-      ? [{ id: SID, name: 'root', agentName: 'Nebula', sessionKind }]
-      : [{ id: SID, name: 'root', agentName: 'Nebula' }];
+    const sessionRow = () => {
+      const row = { id: SID, name: 'root', agentName };
+      if (sessionKind) row.sessionKind = sessionKind;
+      return row;
+    };
     const sendSessions = () => ws.send(JSON.stringify({
-      type: 'sessionList', sessions, folders: [], activeId: SID,
+      type: 'sessionList', sessions: [sessionRow()], folders: [], activeId: SID,
     }));
     sendConfig();
     sendSessions();

@@ -151,8 +151,7 @@ test('persistence.js 延迟腿落了先行空面戳（升级批前 footer 不闪
 // ═══ 2026-12-13 修复批（作者实机打回 Bug 2：空白小气泡 + 空白 footer 两连）═══════
 // 判据三件：① 空面/零块面同时给**行级键**打标（容器与层级无关的收起判据）；
 // ② chat.css 落了不依赖 `#chat`/直接子元素的行级规则（历史分页面同样命中）；
-// ③ 纪律面判据单点 isReportDisciplineFace —— 落盘行缺 isRoot 戳时按会话身份兜底，
-//    但**显式 false 绝不推翻**（非 root 会话的回复不得被吞）。
+// ③ 纪律面判据单点 isReportDisciplineFace。
 
 test('空面 ⇒ 同时盖行级空面键（容器无关收起判据的载体）', async () => {
   const { applyOutputFace } = await loadOutputTag();
@@ -170,23 +169,53 @@ test('零块面（markZeroBlockFace）⇒ 同时盖行级零块键（footer 不�
   assert.equal(b.hidden, true);
 });
 
+// 2026-12-13 二批（跨批回归，`#4716` 实测 b0/b1/xsession 命中矩形高度恒 0）：
+// 零块折叠的前提是「该行有角标可展开」；无 terminal / 无 duration 的纯文本存量行
+// 折起来就没有展开入口 ⇒ 必须不折、不打戳（正文与 footer 逐字保留）。
+test('零块面 fold=false（无角标可展开的存量纯文本行）⇒ 不折、不打戳', async () => {
+  const { markZeroBlockFace } = await loadOutputTag();
+  const b = el();
+  markZeroBlockFace(b, '纯文本存量（无 terminal / 无 duration）', false);
+  assert.equal(b.hidden, false, '正文必须照常可见（无角标可展开时折叠 = 内容无处可开）');
+  assert.equal(b.dataset.nfZeroOutput, undefined, '不得打零块戳（角标展开/角标收起无对象）');
+  assert.equal(b.dataset.nfZeroRow, undefined, '不得打行级零块戳（否则 footer 被藏）');
+});
+
 test('chat.css 落了容器无关的行级收起规则（历史分页面/非直接子元素同样命中）', async () => {
   const css = await readFile(new URL('src/main/resources/web/css/chat.css', ROOT), 'utf8');
   assert.match(css, /\.row\[data-nf-empty-row\][\s\S]{0,120}\{\s*display:\s*none;/);
   assert.match(css, /\.row\[data-nf-zero-row\] > \.duration-badge[\s\S]{0,120}\{\s*display:\s*none;/);
 });
 
-test('纪律面判据：戳优先、缺席按会话身份兜底、显式 false 绝不推翻、会话型恒假', async () => {
+// 2026-12-13 二批：壳类型的复原档不得压掉行级收起戳（真机主会话是 bot 绑定会话，
+// 旧规则 `#main[data-session-kind="bot"] #chat .row.ai { display:flex !important }`
+// 把空块行的整行收起强行掀开 = 空白气泡 + 空白 footer 的 CSS 一半根因）。
+test('botMode.css：bot/temp 壳的行壳复原档豁免带收起戳的行', async () => {
+  const css = await readFile(new URL('src/main/resources/web/css/botMode.css', ROOT), 'utf8');
+  assert.match(css, /#main\[data-session-kind="bot"\] #chat \.row\.ai:not\(\[data-nf-empty-row\]\)/);
+  assert.doesNotMatch(
+    css,
+    /#main\[data-session-kind="bot"\] #chat \.bubble\.ai\[data-nf-zero-output\]/,
+    '面戳复原档已删净（带戳的行只能由纪律面自己决定可见性）'
+  );
+});
+
+// ═══ 纪律面判据（二批定稿：说话人身份 > 壳类型 > 帧戳）══════════════════════════
+// 载体 = 实机证据：根会话 `d7c3cb54` 在 `bots/bots.json` 里是 `bot-default` 的
+// `sessionId`，服务端帧戳因此长期为 false（落盘 `.ui.json` 末条 AI 行
+// `"isRoot": false`）——旧判据「显式 false 绝不推翻」+「bot 壳恒非纪律面」使空
+// `<report></report>` 整条走非纪律腿渲染成空白气泡 + 空白 footer。
+test('纪律面判据：temp 恒假 / 根会话身份优先于帧戳 / 非根会话仅认明示 true', async () => {
   const { isReportDisciplineFace } = await loadOutputTag();
-  // 服务端明示 true ⇒ 纪律面（逐字旧行为）
-  assert.equal(isReportDisciplineFace({ stamp: true, conversational: false, rootAgentSession: false }), true);
-  // 服务端明示 false ⇒ 非纪律面（非 root 回复不得被吞 = 兜底安全边界）
-  assert.equal(isReportDisciplineFace({ stamp: false, conversational: false, rootAgentSession: true }), false);
-  // 戳缺席 + 根 Agent 会话 ⇒ 纪律面（真机形态：落盘行从不写 isRoot）
-  assert.equal(isReportDisciplineFace({ stamp: undefined, conversational: false, rootAgentSession: true }), true);
-  // 戳缺席 + 非根会话 ⇒ 非纪律面（普通会话逐字不变）
-  assert.equal(isReportDisciplineFace({ stamp: undefined, conversational: false, rootAgentSession: false }), false);
-  // 对话型会话（bot/temp）恒非纪律面，即使会话属于根 Agent
-  assert.equal(isReportDisciplineFace({ stamp: undefined, conversational: true, rootAgentSession: true }), false);
-  assert.equal(isReportDisciplineFace({ stamp: true, conversational: true, rootAgentSession: true }), false);
+  // ① temp 会话恒非纪律面（prompt 面定义：temp 永远不是根本体），与戳无关
+  assert.equal(isReportDisciplineFace({ stamp: undefined, sessionKind: 'temp', rootAgentSession: true }), false);
+  assert.equal(isReportDisciplineFace({ stamp: true, sessionKind: 'temp', rootAgentSession: true }), false);
+  // ② 根 Agent 会话 ⇒ 纪律面，壳是 bot 也一样（真机主会话形态：bot 绑定 + 帧戳 false）
+  assert.equal(isReportDisciplineFace({ stamp: false, sessionKind: 'bot', rootAgentSession: true }), true);
+  assert.equal(isReportDisciplineFace({ stamp: undefined, sessionKind: 'bot', rootAgentSession: true }), true);
+  assert.equal(isReportDisciplineFace({ stamp: false, sessionKind: '', rootAgentSession: true }), true);
+  // ③ 非根会话 ⇒ 只有服务端明示 true 才走纪律面（裸文本兜底安全边界）
+  assert.equal(isReportDisciplineFace({ stamp: false, sessionKind: 'bot', rootAgentSession: false }), false);
+  assert.equal(isReportDisciplineFace({ stamp: undefined, sessionKind: '', rootAgentSession: false }), false);
+  assert.equal(isReportDisciplineFace({ stamp: true, sessionKind: 'bot', rootAgentSession: false }), true);
 });

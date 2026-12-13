@@ -771,28 +771,35 @@ private[agent] object AgentFinishTurn:
         // 同判据）。非空 = 独立注入轮（取走拍屏障会计 + taken→unlink + 门铃轮）；
         // 空箱 = 逐字现状回 idle。邮箱轮自身结束后的下一拍再收口一次（收敛：每轮
         // 恰消费一箱）。
+        // 🔴 过程件批（2026-12-13 二批）：全过程件批 = `Absorbed`——**不开 turn**，
+        //    但状态必须采纳（正文已进上下文；不采纳 = 本次收口把正文连气泡一起丢），
+        //    pi run 照常在此自然收口（不因「无 turn」而漏 RunEnded）。
         result <-
           IO(MailboxDrain.drainIdleFaceSync(updatedState.sessionId.getOrElse("")))
             .flatMap(mailboxIdleTaken =>
               MailboxDrain
                 .injectIdleTurn(agentDef, resources, depth, parentRef, updatedState, mailboxIdleTaken)
                 .flatMap {
-                  case Some(b) => IO.pure(b) // pi-logic：注入轮续 run（同 loopTurnKey）——不发 RunEnded
-                  case None =>
+                  case MailboxDrain.IdleInjection.Woken(b) =>
+                    IO.pure(b) // pi-logic：注入轮续 run（同 loopTurnKey）——不发 RunEnded
+                  case injection =>
+                    val absorbBase = injection match
+                      case MailboxDrain.IdleInjection.Absorbed(absorbed) => absorbed
+                      case _ => updatedState
                     // ── pi-logic 接线点 1（轮 A 织入）：真 idle = run 自然收口
                     //     （RunEnded 审计行 + run-ended KernelEvent + 账本关 run）。──
                     val piLedgerDone =
-                      if updatedState.pilogicLedger.runId.nonEmpty then
+                      if absorbBase.pilogicLedger.runId.nonEmpty then
                         PiLoopWiring
-                          .bridge(updatedState, updatedState.pilogicLedger)((ev, d) =>
-                            logAgentEvent(agentDef, depth, updatedState.sessionId, updatedState.sessionName, ev, d)
+                          .bridge(absorbBase, absorbBase.pilogicLedger)((ev, d) =>
+                            logAgentEvent(agentDef, depth, absorbBase.sessionId, absorbBase.sessionName, ev, d)
                           )
-                          .runEnd("completed", updatedState.pilogicLedger)
-                      else updatedState.pilogicLedger
+                          .runEnd("completed", absorbBase.pilogicLedger)
+                      else absorbBase.pilogicLedger
                     val ended =
-                      updatedState.copy(pilogicLedger = piLedgerDone, slotModelPin = None, slotModelRunActive = false)
+                      absorbBase.copy(pilogicLedger = piLedgerDone, slotModelPin = None, slotModelRunActive = false)
                     ended.sessionId.traverse_(sid =>
-                      updatedState.slotModelPin.traverse_(pin => resources.sessionStore.endSlotModelRun(sid, pin.runId))
+                      absorbBase.slotModelPin.traverse_(pin => resources.sessionStore.endSlotModelRun(sid, pin.runId))
                     ) *>
                       IO.pure(idle(agentDef, resources, depth, parentRef, ended))
                 }

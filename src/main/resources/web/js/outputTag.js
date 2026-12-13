@@ -38,27 +38,38 @@ export function hasOutputBlock(text) {
 }
 
 /**
- * 报告纪律面判据**单点**（2026-12-13 修复批，作者实机打回 Bug 2 根因）。
+ * 报告纪律面判据**单点**。
  *
- * 等级泄露修复批把纪律面挂在**逐条消息的服务端身份戳**上（`m.isRoot === true`）。
- * 该戳只在 WS 帧上由 `AgentActor.stampSourceIdentity` 打，落盘面（`UiMessage.Ai`）
- * 从不写它——全仓唯一写 `isRoot` 的落盘点是 BotOnboardingService 的引导卡。于是
- * 历史回放/重连渲染时 `m.isRoot` 恒缺席 ⇒ 纪律面判假 ⇒ 0 块过程叙述整段露成正式
- * 气泡、空 `<report></report>` 露成空白气泡 + 空白 footer（作者 11:39~12:12 实拍）。
+ * 历史（2026-12-13 一批，作者实机打回）：纪律面曾挂在逐条消息的服务端身份戳
+ * （`m.isRoot === true`）上；该戳只在 WS 帧上由 `AgentActor.stampSourceIdentity`
+ * 打，落盘面从不写它 ⇒ 历史回放/重连时判假。一批的修法是「戳缺席才退回会话身份」。
  *
- * 判据改为「戳优先、缺席才按会话身份兜底」：
- *   · `stamp === true`  ⇒ 纪律面（服务端明示，逐字保留旧行为）；
- *   · `stamp === false` ⇒ **非**纪律面（服务端明示的消息级否定，绝不推翻）；
- *   · `stamp` 缺席      ⇒ 退回**会话身份**：该会话属于根 Agent（`rootAgentSession`）
- *     就是纪律面。纪律是 root-only 的产品规则（openspec report-block-visibility），
- *     会话身份是客户端本来就知道的事实，缺失的只是落盘时没写的那一位。
- * 纯函数、绝不抛；非对话型会话（bot/temp）恒假——它们的回复本来就不走本纪律。
+ * 🔴 2026-12-13 二批（作者实机**再次**打回：空 `<report></report>` 仍渲染空白气泡 +
+ * 空白 footer）：一批把**服务端明示的 false 当作不可推翻**，而实机根会话恰恰每帧
+ * 都带 `isRoot:false`——根会话在 bot 模式安装里就是 bot-default 的会话（
+ * `bots/bots.json` 的 `bot-default.sessionId`），服务端戳当时用 `!isTempOrBot` 把
+ * bot 绑定会话整体否掉（落盘实证：`/sessions/<根会话>.ui.json` 末条 AI 行
+ * `"isRoot": false`）。于是「戳优先」= 纪律面整条失效，空块走非纪律腿渲染出空气泡 +
+ * 空 footer。会话类型的第二条闸（`conversational`）同样把 bot 绑定根会话判成普通对话
+ * 会话，双重失效。
+ *
+ * 契约（二批定稿）：**说话人身份 > 会话壳类型 > 帧戳**
+ *   ① temp 会话恒非纪律面（prompt 面定义：`isTempSession && !isRootAgent`，temp 永远
+ *      不是根本体；这条与戳无关，防误吞临时会话的自由回复）；
+ *   ② 会话本身属于根 Agent（`rootAgentSession`）⇒ 本会话的助手回复就是根回复 ⇒
+ *      纪律面。**优先于戳**：戳缺席、戳错否（bot 绑定会话的历史形态）都必须被会话
+ *      身份纠正，否则二批要修的症状原样复发；
+ *   ③ 非根会话 ⇒ 只有服务端**明示** true 才走纪律面（兜底安全边界：delegate / 非根
+ *      bot / 普通会话的裸文本逐字不变，绝不因兜底被吞）。
+ *
+ * `sessionKind` 是会话壳类型（`bot` / `temp` / 缺席），不是身份判据——bot 只是壳：
+ * 根 Agent 可被 bot 绑定（bot 模式），此时仍是纪律面。纯函数、绝不抛。
  */
-export function isReportDisciplineFace({ stamp, conversational, rootAgentSession }) {
-  if (conversational) return false;
-  if (stamp === true) return true;
-  if (stamp === false) return false;
-  return rootAgentSession === true;
+export function isReportDisciplineFace({ stamp, sessionKind, rootAgentSession }) {
+  const kind = String(sessionKind || '');
+  if (kind === 'temp') return false;
+  if (rootAgentSession === true) return true;
+  return stamp === true;
 }
 
 /** Zero-block root face (作者令 2026-11-22 裁定 C，修订 2026-11-21 零块可见性批).
@@ -67,9 +78,17 @@ export function isReportDisciplineFace({ stamp, conversational, rootAgentSession
  *  folds into the turn badge. It is therefore stamped `data-nf-zero-output` +
  *  `_nfZeroFull` and FOLDED by default (`hidden`); the turn-header badge — the
  *  only expand entry for a block-less turn — unfolds it (full text / raw source)
- *  and folds it back. Content is kept, never dropped. */
-export function markZeroBlockFace(bubble, fullText) {
+ *  and folds it back. Content is kept, never dropped.
+ *
+ *  🔴 `fold = false`（2026-12-13 二批，跨批回归修复）：零块折叠的**前提**是「这一
+ *  行是某一轮的终态、有角标可展开」。历史/夹具里那种「既无 `terminal` 也无
+ *  `durationMs`」的纯文本行没有角标 ⇒ 折起来 = 正文无处可开、行高恒 0（#4716 实测：
+ *  `chat-search-unified-b0/b1`、`chat-search-xsession-b1` 的命中矩形高度 0）。
+ *  与本模块头注「无 report 块的旧内容照常全显（不吞历史消息）」一致：这类行**不打
+ *  任何戳**，正文、footer 与改前逐字一致。 */
+export function markZeroBlockFace(bubble, fullText, fold = true) {
   if (!bubble) return;
+  if (!fold) return; // 无展开入口的存量行：正文照常可见，零戳（见上）
   bubble.dataset.nfZeroOutput = '1';
   bubble._nfZeroFull = fullText;
   bubble.classList.remove('nf-output-raw');
