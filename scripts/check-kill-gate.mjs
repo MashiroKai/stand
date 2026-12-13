@@ -230,7 +230,12 @@ function enumMembers(src, name) {
   const members = [];
   for (const line of body.split('\n')) {
     const t = line.trim();
-    if (t === '' && members.length === 0) continue;
+    // 注释行不得截断扫描（2026-12-13）：成员之间的说明性注释是常态，扫描器必须穿过它，
+    // 否则「多加一行注释」就能把后面的成员从断言里藏掉。
+    if (t.startsWith('//')) continue;
+    // 空行/注释（`strip` 后注释可能变空行）同样不得截断扫描；遇到首个「既非 case 也非空行」
+    // 的行才收工（`enum Action`/`enum Source` 这类下一段的表头即在此截断）。
+    if (t === '') continue;
     const mm = /^case\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:,|\/\/|$)/.exec(t);
     if (mm) members.push(mm[1]);
     else if (members.length > 0) break;

@@ -186,9 +186,14 @@ object TaskStuckWatcher {
 `,
     },
     (m) => {
-      m.detectorSignSites = m.detectorSignSites.map((r) =>
-        r.file.endsWith('TaskStuckWatcher.scala') ? { ...r, count: 1 } : r
-      );
+      // TaskStuckWatcher 已于 P4 退出检测器名单（改挂 lifecycle），因此这里既能「覆写」也能
+      // 「新增」——探针只关心「已注册文件多出一条自签腿必须超棘轮」。
+      m.detectorSignSites = m.detectorSignSites.filter((r) => !r.file.endsWith('TaskStuckWatcher.scala'));
+      m.detectorSignSites.push({
+        file: 'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala',
+        count: 1,
+        reason: 'bypass probe fixture'
+      });
       return m;
     }
   );
@@ -220,6 +225,22 @@ test('negative control: an action enum that drifted from the manifest turns the 
   const r = run(root);
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stdout, /V2 Action enum must equal the manifest exactly/);
+});
+
+test('negative control: a blank/comment line inside the cause enum must not truncate the scan', (t) => {
+  // 2026-12-13 实证失效：`Cause` 枚举里给成员加一段说明注释后，扫描在注释处收工，把后面的
+  // 成员从断言里藏掉（`enum=[5 员]` 而 manifest 有 6 员）。若注释能截断扫描，加一条注释
+  // 就等于给封闭枚举开后门——所以这里用「真清单 + 枚举里夹注释」的树断言门禁仍全绿。
+  const permitWithComment = realPermit.replace(
+    /(\n\s*case DeadBodySettled\s*\n)/,
+    '\n  // 夹在成员之间的说明性注释\n\n$1'
+  );
+  const root = fixture(t, {
+    'src/main/scala/nebflow/shared/killgate/KillPermit.scala': permitWithComment
+  });
+  const r = run(root);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /\[OK\]/);
 });
 
 test('negative control: a lifecycle cause missing from the closed enum turns the gate red', (t) => {
