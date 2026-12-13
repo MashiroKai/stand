@@ -303,9 +303,13 @@ private[gateway] object NeblinkRoutes:
                   val fact = nebflow.net.HttpFaces.neblinkRestLegFact
                   val successes = nebflow.net.HttpFaces.neblinkRestSuccessCounts
                   val failures = nebflow.net.HttpFaces.neblinkRestFailureCounts
+                  val proxyDiag = nebflow.net.HttpFaces.neblinkRestProxyDiagnostic
                   Json.obj(
                     "leg" -> fact.currentLeg.asJson,
                     "viaProxy" -> fact.viaProxy.asJson,
+                    // 代理发现来源与无凭据端点（显式配置/环境变量/系统代理/JVM 属性/无）。
+                    "proxySource" -> proxyDiag.source.asJson,
+                    "proxyEndpoint" -> proxyDiag.endpointDisplay.asJson,
                     "directSuccess" -> successes._1.asJson,
                     "proxySuccess" -> successes._2.asJson,
                     "directFailure" -> failures._1.asJson,

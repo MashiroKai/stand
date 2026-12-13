@@ -206,7 +206,8 @@ final case class DefaultNetLayer(
           )
         selected._2 match
           case Some(proxy) =>
-            // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）。
+            // 每次走备腿打一行（作者令：conn-event … detail=via-proxy）；来源随行如实上报。
+            val src = resolver.describe.source
             eventsLog.logEvent(
               ConnectionEvent(
                 policy.name,
@@ -216,14 +217,17 @@ final case class DefaultNetLayer(
                 -1,
                 "retry",
                 "proxy-failover",
-                "via-proxy",
+                s"via-proxy source=$src",
                 -1L,
                 -1L
               )
             )
+            logger.info(s"[net-layer] channel=${policy.name} proxy backup via ${proxy.host}:${proxy.port} source=$src")
           case None if fb.isFallbackActive =>
             // 回退态在册却没走成备腿 ⇒「想切切不走」可观测（代理解析缺席；选腿结果不变
-            // ＝留主腿）。风暴刷屏由宿主 60s 聚合窗承担。
+            // ＝留主腿）。风暴刷屏由宿主 60s 聚合窗承担。来源读数一并带上（通用发现链
+            // 的哪一段缺席，诊断不必再靠猜）。
+            val diag = resolver.describe
             eventsLog.logEvent(
               ConnectionEvent(
                 policy.name,
@@ -233,10 +237,14 @@ final case class DefaultNetLayer(
                 -1,
                 "retry",
                 "proxy-failover",
-                "no-proxy-resolved",
+                s"no-proxy-resolved source=${diag.source}" +
+                  (if diag.notes.isEmpty then "" else s" notes=${diag.notes.mkString(",")}"),
                 -1L,
                 -1L
               )
+            )
+            logger.warn(
+              s"[net-layer] channel=${policy.name} proxy-failover unresolved (${diag.summary})"
             )
           case None => ()
         StreamPlan(policy, fb, selected._1, selected._2, logger)

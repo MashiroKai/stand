@@ -66,7 +66,15 @@ class NeblinkRestNetLayerSpec extends FunSuite:
       .build()
     val before = HttpFaces.neblinkRestFailureCounts
     intercept[Exception] {
-      HttpFaces.neblinkRestSend(request, HttpResponse.BodyHandlers.ofString(), 10000L, idempotent = false)
+      // 显式空解析器：本用例断言的是「POST 被拒不在直连后重投备腿」，不得受宿主机
+      // 环境（`JAVA_TOOL_OPTIONS` / 系统代理）影响 ⇒ 钉死无代理。
+      HttpFaces.neblinkRestSend(
+        request,
+        HttpResponse.BodyHandlers.ofString(),
+        10000L,
+        idempotent = false,
+        resolver = _ => None
+      )
     }
     val after = HttpFaces.neblinkRestFailureCounts
     assertEquals(after._2, before._2, "non-idempotent direct refusal must not try backup")

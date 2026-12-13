@@ -22,7 +22,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
     def sslSession(): java.util.Optional[javax.net.ssl.SSLSession] = java.util.Optional.empty()
     def uri(): java.net.URI = java.net.URI.create("http://example.test/")
     def version(): java.net.http.HttpClient.Version = java.net.http.HttpClient.Version.HTTP_1_1
-  private val noProxy: () => Option[ProxyEndpoint] = () => None
+  private val noProxy: String => Option[ProxyEndpoint] = _ => None
 
   private def withProxy[A](port: Int)(f: => A): A =
     val key = "nebflow.neblink.relay.proxyUrl"
@@ -68,7 +68,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
           true,
           () => now.get(),
           (_, _, _) => throw new java.net.ConnectException("seed direct failure"),
-          () => Some(ProxyEndpoint("127.0.0.1", 7897))
+          _ => Some(ProxyEndpoint("127.0.0.1", 7897))
         )
       catch case _: Exception => ()
     }
@@ -84,7 +84,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
         calls :+= (if client.connectTimeout().get().toSeconds == 2L then "proxy" else "direct")
         fakeResponse
       ,
-      () => Some(ProxyEndpoint("127.0.0.1", 7897))
+      _ => Some(ProxyEndpoint("127.0.0.1", 7897))
     )
     assertEquals(result.statusCode(), 200)
     assertEquals(calls, List("direct"))
@@ -109,7 +109,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
               throw new java.net.ConnectException("seed proxy failure")
             throw new java.net.ConnectException("seed direct failure")
           ,
-          () => Some(ProxyEndpoint("127.0.0.1", 7897))
+          _ => Some(ProxyEndpoint("127.0.0.1", 7897))
         )
       catch case _: Exception => ()
     }
@@ -129,7 +129,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
           if leg == "direct" then throw new java.net.ConnectException("probe down")
           fakeResponse
         ,
-        () => Some(ProxyEndpoint("127.0.0.1", 7897))
+        _ => Some(ProxyEndpoint("127.0.0.1", 7897))
       )
     catch case _: Exception => ()
     assertEquals(calls, List("direct", "proxy"))
@@ -142,7 +142,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
       .POST(HttpRequest.BodyPublishers.ofString("x"))
       .build()
     val before = HttpFaces.neblinkRestFailureCounts
-    intercept[Exception](HttpFaces.neblinkRestSend(req, handler, 5000L, false))
+    intercept[Exception](HttpFaces.neblinkRestSend(req, handler, 5000L, false, resolver = noProxy))
     val fact = HttpFaces.neblinkRestLegFact
     assertEquals(fact.directFailure, before._1 + 1)
     assertEquals(fact.proxyFailure, before._2)
@@ -170,7 +170,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
             if down.get() then throw new java.net.ConnectException("proxy unavailable")
             fakeResponse
           ,
-          () => Some(ProxyEndpoint("127.0.0.1", 7897))
+          _ => Some(ProxyEndpoint("127.0.0.1", 7897))
         )
       catch case _: Exception => ()
     attempt()
@@ -192,7 +192,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
         if leg == "direct" then throw new java.net.ConnectException("direct still down")
         fakeResponse
       ,
-      () => Some(ProxyEndpoint("127.0.0.1", 7897))
+      _ => Some(ProxyEndpoint("127.0.0.1", 7897))
     )
     assertEquals(calls, List("direct", "proxy"))
     assertEquals(HttpFaces.neblinkRestLegFact.lastSwitch, "direct-probe-failed-proxy-fallback")
@@ -215,7 +215,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
         if leg == "direct" then throw new java.io.IOException("send failed")
         fakeResponse
       ,
-      () => Some(ProxyEndpoint("127.0.0.1", 7897))
+      _ => Some(ProxyEndpoint("127.0.0.1", 7897))
     )
     assertEquals(response.statusCode(), 200)
     assertEquals(idempotentCalls, List("direct", "proxy"))
@@ -253,7 +253,7 @@ class NeblinkRestFailoverSpec extends FunSuite:
           now.addAndGet(if leg == "direct" then 2100L else 7900L)
           throw new java.net.ConnectException("connect failed")
         ,
-        () => Some(ProxyEndpoint("127.0.0.1", 7897))
+        _ => Some(ProxyEndpoint("127.0.0.1", 7897))
       )
     }
     assertEquals(budgets.head, "direct" -> 2000L)
