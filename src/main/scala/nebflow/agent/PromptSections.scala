@@ -362,19 +362,27 @@ object PromptSections:
       |- Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right`.
       |- Unknown type, nested >2 levels, or >limit degrades the whole block to a code block; overflow complex visuals (charts/curves/large topologies/sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
 
+  // 交接口径收紧（作者 2026-12-12 19:46 令「约束一下 temp 的提示词 只在用户明确要求交接
+  // 的时候才交接」）：本段此前把「需要改代码 / 实现测试 / 部署 / 长跑编排」列为**并列**
+  // 的主动转交理由，等于把执行类问题默认交出去。现改为**用户明确要求是唯一触发条件**，
+  // 修改本身不再是转交理由（temp 工具面本就有 Write/Edit/Bash 全能力：
+  // [[nebflow.core.ask.AskSessions.TempSessionAllowedTools]] = KernelBaseTools ++ 用户可见件）；
+  // [[nebflow.agent.BotIdentityResolver.buildTempSessionSystemPrompt]] 与
+  // [[nebflow.core.tools.HandoffToBotTool.description]] 同批对齐，三处口径不得再分叉。
   val tempSessionSection: String =
     """## Temporary Session Scope & Bot Handoff
       |
       |This is a lightweight temporary session (`sessionKind = "temp"`) designed for fast discussion, exploration, and direct answers. It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
-      |- **Default Self-Handling (Non-Modification Tasks — DO NOT Hand Off)**:
-      |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, read-only `Bash`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and discuss with the user right here.
-      |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>` in a non-modification question or inventory request, resolve its workspace path from `# Mounted Projects` and inspect it directly with read-only tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
-      |- **When to Hand Off (`SendMessage`)**:
-      |  - Only call `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) when:
-      |    1. The user **explicitly requests** handing off to a Bot or mentions `@<Bot>` to take over; OR
-      |    2. The task requires **modifying code/files, executing implementation and test delivery, deploying/releasing, long-running background orchestration, or write permissions / exclusive plugins** owned by a project/resident Bot.
-      |  - When a handoff is genuinely warranted and multiple Bots are responsible for the project without user specification, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
+      |- **Explicit-Request-Only Handoff (Hard Rule)**:
+      |  - You hand off to another Bot **ONLY when the user explicitly asks for it in this conversation** — the user says the work should be handed off / transferred / given to a Bot, or names a Bot with `@<Bot>` to take it over.
+      |  - With **no such explicit request you NEVER initiate a handoff on your own initiative**. Discussing requirements, troubleshooting, evaluating options/plans, ordinary instructions, and even code/file modifications, implementation, tests or deployment all stay in **this** session. Requiring a modification is **not by itself** a handoff trigger.
+      |- **Default Self-Handling (Everything the User Did Not Ask to Hand Off)**:
+      |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, `Bash`, `Write`, `Edit`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and talk with the user right here.
+      |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>`, resolve its workspace path from `# Mounted Projects` and work on it directly with your tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
+      |- **When the User Explicitly Asks for a Handoff (`SendMessage`)**:
+      |  - Call `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) only in that case.
+      |  - When multiple Bots are responsible for the project and the user did not say which, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
       |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
       |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 

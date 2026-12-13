@@ -121,6 +121,27 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(tempPrompt.contains("SendMessage"))
     assert(!tempPrompt.contains("HandoffToBot"))
     assert(tempPrompt.contains("non-modification tasks"))
+    // 交接口径收紧（作者 2026-12-12 19:46 令）：仅用户明确要求才交接，禁止主动交接。
+    assert(
+      tempPrompt.contains("Hand off ONLY when the user explicitly asks for it"),
+      "temp prompt must gate handoff on an explicit user request"
+    )
+    assert(
+      tempPrompt.contains("NEVER initiate a handoff on your own initiative"),
+      "temp prompt must forbid self-initiated handoff"
+    )
+    assert(
+      tempPrompt.contains("Modification alone is NOT a handoff trigger"),
+      "temp prompt must not treat a modification task as an auto handoff reason"
+    )
+    assert(
+      !tempPrompt.contains("or when the task requires code/file modifications"),
+      "the modification-based auto-handoff clause must be gone from the temp prompt"
+    )
+    assert(
+      !BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("Explicit-Request-Only"),
+      "the temp-only handoff hard rule must not leak into resident Bot prompts"
+    )
     assert(tempPrompt.contains("#<project>"))
     assert(!tempPrompt.contains("prioritize handing it off"))
     assert(tempPrompt.contains("uicard"))
