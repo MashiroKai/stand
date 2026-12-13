@@ -18,7 +18,7 @@
 
 ## 批 0 · 只读 CLI（与批 1 并行；字段名与批 1 一次对齐）
 
-> 落地分支：`feat/group-bot-cli-20261214` @ `cc2add9e5c5d97d89f9d9fbcfe82b79abea109ff`（基线 feat/base `4365d179a`，干净树开工收尾一致）。证据：affected spec 66/66 → 90/90，`MessagesSocialCommandsSpec` 8/8，compile / Test compile 绿，scalafmtCheckAll 零红（批 0 evidence `verification-summary.md`）。合入 feat/base 的合并 SHA 由合入批补记。
+> 落地分支：`feat/group-bot-cli-20261214` @ `cc2add9e5c5d97d89f9d9fbcfe82b79abea109ff`（tip 实为 `db8409f18`，多一笔纯 scalafmt 提交；基线 feat/base `4365d179a`，干净树开工收尾一致）。**已合入：feat/base = `729d6216`（`--no-ff`，双父 `4365d179a` + `db8409f18`；合并树 compile / Test compile 绿、scalafmtCheckAll 零红、受影响 7 spec 90/90、node --test 163/144/19 同集）**。证据：affected spec 66/66 → 90/90，`MessagesSocialCommandsSpec` 8/8，compile / Test compile 绿，scalafmtCheckAll 零红（批 0 evidence `verification-summary.md`）。
 
 - [x] 从 `SocialHistoryStore` 抽出共用查询面，`convs`/`read`/`search` 直接映射既有函数，不新增 SQL 路径。验收：`GBP-SCN-023`。（`convs`→`listOfflineConversations` `SocialHistoryStore.scala:991`、`read`→`listMessagesWindow` `:510`、`search`→`searchMessages` `:692`；CLI JSON 与 `SocialReadTool.call` 同形逐字节相等——read 四游标 + list_conversations + search_messages 三面）
 - [x] 新增 `mentions` 查询（本地库今天没有），实现一次、工具与 CLI 共用。验收：`GBP-SCN-023`。（唯一实现 = `SocialHistoryStore.queryMentions` `SocialHistoryStore.scala:902`；bot/owner 两侧精确过滤，`--state` 按名册缓存 state 过滤，refs 形态 `{ownerUserId,botId}`）

@@ -185,10 +185,10 @@ ALTER TABLE messages ADD COLUMN mentions_json    TEXT;   -- [{"ownerUserId":…,
 - composer 侧：`@` 选择器命中候选项时产出 `mentions: [{ownerUserId, botId}]`（候选来自既有快照 `botComplete.js:97-108`），正文仍保留 `@显示名` 供人类阅读。
 - 服务端：有结构化 `mentions` ⇒ 逐项校验 `(ownerUserId,botId)` 在**本群** `state IN ('approved','active')`；无结构化 ⇒ 文本兜底扫 `@<显示名>`，规则与前端同日（**最长匹配 + 边界**，`composerBotChips.js:18-40` 的同语义），命中唯一 `display_name` 即解析；命中不到或歧义 ⇒ 不解析（不报错，`mentions` 为空）。
 - 前端是**提示**，服务端是**裁决**：结构化字段不合规时服务端以自身判断为准并可修正（返回的 `mentions` 是权威值）。
-- **已知例外（批 1 复审核实，记录为已知行为，不改语义）**：
-  - **等长大小写变体**（如 `"ABC"` / `"abc"` 并存）：前端 composer 与服务端兜底**都解析为单个 Bot**——群内显示名唯一索引（`idx_group_bots_name`）与文本兜底匹配均为**大小写敏感**（BINARY collation），等长变体互不为前缀、不触最长匹配歧义，两个名字各自唯一命中；两端同语义、无漂移。
+- **已知例外（批 1 复审核实并订正机制描述，记录为已知行为，不改语义）**：
+  - **等长大小写变体**（如 `"ABC"` / `"abc"` 并存）：文本兜底匹配在**两端都大小写不敏感**——服务端 `groups.rs:239` 逐字符 `to_lowercase` 比较、前端 `composerBotChips.js:35` `toLowerCase` 比较；**只有群内显示名唯一索引**（`idx_group_bots_name`，无 COLLATE ⇒ BINARY）是大小写敏感的。因此 `@abc` 在两个变体并存时，**两端都命中两个名字、各按自己的顺序取单个**（服务端按名册序、前端按候选序，tie 顺序两端可能不同 ⇒ 可能解析到不同的那个 Bot）。
   - **`\ufeff`（BOM）**：前端边界判定算边界、服务端 `char::is_whitespace` 不视作空白 ⇒ 紧贴 BOM 的 `@显示名` 两端解析结果可能不同（一端命中、另一端不命中）。
-  - 处置：本批**不统一**。统一需改显示名 collation 或统一两端边界字符类，波及既有行与 composer 语义，收益限于极端输入；如需统一待作者裁定后单独立项。
+  - 处置：本批**不统一**，作为已知例外记录（索引保持 BINARY 保唯一性判定的确定性，匹配保持两端一致的折叠语义），如需统一由作者另发令。
 
 ### 4.2 校验序：链尾追加，既有 7 步不动
 
