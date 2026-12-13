@@ -1803,6 +1803,13 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal {
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal::before {
   display: none;
 }
+/* 次级面板换板修复（task#4749 阶段 2 · 方案 A）：好友/群资料面子页换板同样依赖
+   `hidden` 属性（profileCardKit.openProfileSubPage `modal.hidden = true`）。与
+   botMode.css `.bot-modal[hidden]` 同语义的双保险——现家族类串同含 bot-modal，
+   本条防脱离该家族的独立 pf-modal 形态复发。 */
+#profile-face-overlay .pf-modal[hidden] {
+  display: none !important;
+}
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal > .sp-panel-header {
   display: flex;
   align-items: center;

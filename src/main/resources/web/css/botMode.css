@@ -267,6 +267,15 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   color: var(--color-text);
 }
 
+/* 次级面板换板修复（task#4749 阶段 2 · 作者令 2026-12-14 方案 A「面板内下钻」）：
+   上一块的 `display:flex` 恒压 UA `[hidden]{display:none}` ⇒ `modal.hidden = true`
+   （profileCardKit.openProfileSubPage 桌面腿）视觉失效——父面板不隐藏、子面板
+   竖向堆叠在其下方被挤进剩余高度。家族全部入口（Bot 资料 Soul/人设/飞书、Bot
+   表单、好友资料自我介绍、群资料）的模态类串都带本类，一条规则覆盖。 */
+.bot-modal[hidden] {
+  display: none !important;
+}
+
 .bot-textarea {
   resize: vertical;
   min-height: 68px;
