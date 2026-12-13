@@ -1,6 +1,7 @@
 package nebflow.core.processor
 
-import munit.FunSuite
+import cats.effect.{IO, Ref}
+import munit.CatsEffectSuite
 import nebflow.shared.{ContentBlock, Message, MessageRole}
 import io.circe.JsonObject
 
@@ -11,7 +12,7 @@ import io.circe.JsonObject
  * ②无已完成调用 ⇒ `None`（出卡不续跑，绝不重造成本）；③末尾悬空的 `tool_use`（有调用没结果）
  * 不是完成点 ⇒ 自动回退到前一个完成的调用（不许把「未完成的调用」当正常点）。
  */
-class MinimalLossResumeSpec extends FunSuite:
+class MinimalLossResumeSpec extends CatsEffectSuite:
 
   private def assistantToolUse(id: String, name: String) =
     Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse(id, name, JsonObject.empty))))
@@ -59,4 +60,87 @@ class MinimalLossResumeSpec extends FunSuite:
   test("attempt cap reuses the delegate revival budget (no new prop)") {
     assert(!MinimalLossResume.exhausted(0))
     assert(MinimalLossResume.exhausted(nebflow.shared.Defaults.DelegateRevivalMaxPerTask))
+  }
+
+  // ── O-14 注入面（terminateTurn 轨）：三出口都不许静默 ──────────────────────
+
+  private def withCards[A](body: Ref[IO, List[nebflow.core.processor.HumanDecision.Request]] => IO[A]): IO[A] =
+    for
+      cards <- Ref.of[IO, List[nebflow.core.processor.HumanDecision.Request]](Nil)
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- IO(nebflow.core.processor.HumanDecision.clearLedger())
+      _ <- IO(
+        nebflow.core.processor.HumanDecision.install(
+          new nebflow.core.processor.HumanDecision.Face:
+            def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+              cards.update(req :: _).as(s"card-${req.gate}")
+        )
+      )
+      out <- body(cards)
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- IO(nebflow.core.processor.HumanDecision.clearLedger())
+    yield out
+
+  test("injection: a completed call is re-sent verbatim as the resume trigger (O-14)") {
+    val msgs = List(
+      Message(MessageRole.User, Left("go")),
+      assistantToolUse("t1", "Edit"),
+      toolResult("t1", "patched 2 files")
+    )
+    withCards { cards =>
+      for
+        sent <- Ref.of[IO, List[String]](Nil)
+        ok <- MinimalLossResume.resume(msgs, p => sent.update(p :: _), "s-1", "s-1")
+        got <- sent.get
+        cs <- cards.get
+      yield
+        assertEquals(ok, true, "an injection must report success")
+        assertEquals(cs, Nil, "a successful injection must not raise a card")
+        assertEquals(got.size, 1, s"exactly one resume trigger expected, got: $got")
+        assert(got.head.contains("已完成的不重做"), s"prompt contract: ${got.head}")
+        assert(got.head.contains("patched 2 files"), "the tool_result must ride the trigger")
+    }
+  }
+
+  test("negative control: no completed call ⇒ card, ZERO injection (never recompute)") {
+    val msgs = List(Message(MessageRole.User, Left("chat only")))
+    withCards { cards =>
+      for
+        sent <- Ref.of[IO, List[String]](Nil)
+        ok <- MinimalLossResume.resume(msgs, p => sent.update(p :: _), "s-2", "s-2")
+        got <- sent.get
+        cs <- cards.get
+      yield
+        assertEquals(ok, false)
+        assertEquals(got, Nil, "no completed call ⇒ no trigger")
+        assertEquals(cs.size, 1, s"a card must be raised, got: $cs")
+        assertEquals(cs.head.gate, "MinimalLossResume")
+        assert(cs.head.detail.contains("不重造"), s"the card must explain the negative control: ${cs.head.detail}")
+    }
+  }
+
+  test("negative control: attempt cap exhausted ⇒ card, ZERO injection") {
+    val msgs = List(
+      Message(MessageRole.User, Left("go")),
+      assistantToolUse("t1", "Read"),
+      toolResult("t1", "ok")
+    )
+    withCards { cards =>
+      for
+        sent <- Ref.of[IO, List[String]](Nil)
+        ok <- MinimalLossResume.resume(
+          msgs,
+          p => sent.update(p :: _),
+          "s-3",
+          "s-3",
+          attempts = nebflow.shared.Defaults.DelegateRevivalMaxPerTask
+        )
+        got <- sent.get
+        cs <- cards.get
+      yield
+        assertEquals(ok, false)
+        assertEquals(got, Nil)
+        assertEquals(cs.size, 1)
+        assert(cs.head.title.contains("用尽"), s"the card must say why: ${cs.head.title}")
+    }
   }

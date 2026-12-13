@@ -1,5 +1,8 @@
 package nebflow.core.processor
 
+import cats.effect.IO
+import cats.syntax.all.*
+import nebflow.core.processor.HumanDecision
 import nebflow.shared.{ContentBlock, Defaults, Message}
 
 /**
@@ -20,6 +23,8 @@ import nebflow.shared.{ContentBlock, Defaults, Message}
  * `DelegateFreezeAutoResumeBackoffMs`），不新增 prop。
  */
 object MinimalLossResume:
+
+  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.killgate.resume")
 
   /** 上一个正常完成点 + 给模型的续跑触发语。 */
   final case class Plan(
@@ -62,6 +67,85 @@ object MinimalLossResume:
 
   /** 复活次数是否已用尽（复用 Delegate 复活上限，不新增 prop）。 */
   def exhausted(attempts: Int): Boolean = attempts >= Defaults.DelegateRevivalMaxPerTask
+
+  /**
+   * **注入面**（O-14 的「重发 tool_result 作为触发」）：把 [[plan]] 的续跑提示语交给 `deliver`
+   * （生产上是 `ref ! AgentCommand.UserInput(prompt, None)`）。
+   *
+   * 三个出口都是「零动作 + 一条审计/卡」，绝不静默：
+   *  - 无已完成调用 ⇒ **不续跑**，出卡（人决定要不要重派，绝不重造成本）；
+   *  - 次数用尽 ⇒ 出卡（可继续、可放弃）；
+   *  - 有完成点且未用尽 ⇒ 交付一次、留一行 `minimal-loss-resume` 审计。
+   *
+   * 返回是否真的注入了（调用方可据此决定是否再走别的续跑腿）。
+   */
+  def resume(
+    messages: List[Message],
+    deliver: String => cats.effect.IO[Unit],
+    sessionId: String,
+    rootSessionId: String,
+    attempts: Int = 0,
+    gate: String = "MinimalLossResume"
+  ): cats.effect.IO[Boolean] =
+    import cats.effect.IO
+    if exhausted(attempts) then
+      raiseNoResume(
+        gate,
+        sessionId,
+        rootSessionId,
+        title = "终止本轮：续跑次数已用尽",
+        detail = s"本任务已续跑 $attempts 次（上限 ${Defaults.DelegateRevivalMaxPerTask}），本次不再自动续跑——" +
+          "已完成的工作与现场都在，继续/放弃由你决定。"
+      ).as(false)
+    else
+      plan(messages) match
+        case None =>
+          raiseNoResume(
+            gate,
+            sessionId,
+            rootSessionId,
+            title = "终止本轮：没有可续跑的正常完成点",
+            detail = "历史里没有「有结果的工具调用」⇒ 没有可重发的 tool_result。按 O-14 负控口径：" +
+              "**不续跑、不重造**，出这张卡等人决定（继续 / 重派 / 放弃）。"
+          ).as(false)
+        case Some(p) =>
+          IO(
+            logger
+              .info(
+                s"minimal-loss-resume session=$sessionId from tool_call=${p.toolCallId} " +
+                  s"(${p.toolName}) result_chars=${p.toolResult.length} attempts=$attempts"
+              )
+          ) *> deliver(p.prompt).attempt.flatMap {
+            case Right(_) => IO.pure(true)
+            case Left(e) =>
+              IO(
+                logger.warn(
+                  s"minimal-loss-resume injection FAILED for $sessionId (${e.getClass.getSimpleName}: ${e.getMessage}) " +
+                    "— the completed work is still on disk; resume manually if needed"
+                )
+              ).as(false)
+          }
+
+  private def raiseNoResume(
+    gate: String,
+    sessionId: String,
+    rootSessionId: String,
+    title: String,
+    detail: String
+  ): cats.effect.IO[Unit] =
+    HumanDecision
+      .raise(
+        HumanDecision.Request(
+          gate = gate,
+          sessionId = sessionId,
+          rootSessionId = rootSessionId,
+          segment = s"minimal-loss-resume:$sessionId",
+          title = title,
+          question = "终止本轮之后的续跑决定",
+          detail = detail
+        )
+      )
+      .void
 
   /** 供事件/日志面使用的单行描述。 */
   def describe(p: Plan): String =

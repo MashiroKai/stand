@@ -1390,7 +1390,7 @@ object TaskStuckWatcher:
         requestedLadder = ladder,
         evidence = evidence
       )
-      KillGate.request(suspect, ladder, Some(approvalPort(rec))).flatMap { outcome =>
+      KillGate.request(suspect, ladder, Some(approvalPort(rec, resources))).flatMap { outcome =>
         val skip = outcome match
           case KillGate.Outcome.Allowed => true
           case KillGate.Outcome.Escalated(_) => true
@@ -1440,7 +1440,7 @@ object TaskStuckWatcher:
     // 会话已在终局，动作是收殓。因此归 `lifecycle` + `Cause.DeadBodySettled`（签票点 −1）。
     nebflow.shared.killgate.KillPermit.deadBodySettled(sessionId, action, reason, nowMs)
 
-  private def approvalPort(rec: AgentRecord): KillGate.Port =
+  private def approvalPort(rec: AgentRecord, resources: Option[AgentRuntimePort]): KillGate.Port =
     new KillGate.Port:
       def perform(
         action: nebflow.shared.killgate.KillPermit.Action,
@@ -1455,9 +1455,28 @@ object TaskStuckWatcher:
             LlmRuntimePort.transportAbortFor(suspectId, permit.derived()).void
           case Action.StopChild =>
             cats.effect.IO(rec.ref ! nebflow.actor.AgentCommand.Stop("kill-gate: approved", permit.derived())).void
+          case Action.TerminateTurn =>
+            // **O-14 终止本轮 + 最小损失续跑**（作者原话：「从上次正常运行的节点，重新发一次工具
+            // 结果来触发LLM」）：先掐掉在飞的那次 LLM 调用（那一拍就是被判死的对象），再把
+            // 「上一个正常完成点」的 tool_result 重新发一遍作为触发，让模型接着往下走。
+            // 没有完成点 ⇒ 不出假动作，只出卡（`MinimalLossResume` 负控口径：不重造成本）。
+            LlmRuntimePort.cancelInflightFor(suspectId, permit.derived()).attempt.void *>
+              resources
+                .map(_.sessionStore.loadMessagesForSession(suspectId).handleErrorWith(_ => cats.effect.IO.pure(Nil)))
+                .getOrElse(cats.effect.IO.pure(Nil))
+                .flatMap { msgs =>
+                  nebflow.core.processor.MinimalLossResume
+                    .resume(
+                      messages = msgs,
+                      deliver = prompt => rec.ref ! nebflow.actor.AgentCommand.UserInput(prompt, None),
+                      sessionId = suspectId,
+                      rootSessionId = rec.rootSessionId
+                    )
+                    .void
+                }
           case other =>
             logger
-              .info(s"TaskStuckWatcher: kill-gate approved '$other' for $suspectId — no ladder leg wired yet (P3)")
+              .info(s"TaskStuckWatcher: kill-gate approved '$other' for $suspectId — no ladder leg wired (P5)")
               .void
 
   private def recoverLegacy(
