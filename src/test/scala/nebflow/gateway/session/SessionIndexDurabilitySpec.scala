@@ -51,7 +51,9 @@ class SessionIndexDurabilitySpec extends CatsEffectSuite:
   private def backup(gen: Int): os.Path = sessionsDir / s"_index.json.bak.$gen"
 
   private def parsedSessions(f: os.Path): Int =
-    io.circe.parser.parse(os.read(f)).toOption
+    io.circe.parser
+      .parse(os.read(f))
+      .toOption
       .flatMap(_.hcursor.downField("sessions").as[List[nebflow.shared.SessionMeta]].toOption)
       .map(_.size)
       .getOrElse(-1)
@@ -78,7 +80,8 @@ class SessionIndexDurabilitySpec extends CatsEffectSuite:
     val store2 = newStore()
     store2.load.unsafeRunSync()
     val listed = store2.listSessions.unsafeRunSync()
-    val alpha = listed.find(_.id == alphaId).getOrElse(fail(s"session $alphaId lost after corruption: ${listed.map(_.name)}"))
+    val alpha =
+      listed.find(_.id == alphaId).getOrElse(fail(s"session $alphaId lost after corruption: ${listed.map(_.name)}"))
 
     assertEquals(alpha.name, "Alpha 会话", "the真名 must come back from the rolling backup, not 'Recovered Session'")
     assertEquals(alpha.folderId, Some(folderId), "the folder mapping must survive index corruption")
@@ -174,7 +177,9 @@ class SessionIndexDurabilitySpec extends CatsEffectSuite:
     store.renameSession(meta.id, "作者定的名字").unsafeRunSync()
     val sidecar = sessionsDir / s"${meta.id}.meta.json"
     assert(os.exists(sidecar), "renameSession must write the name sidecar")
-    val name = io.circe.parser.parse(os.read(sidecar)).toOption
+    val name = io.circe.parser
+      .parse(os.read(sidecar))
+      .toOption
       .flatMap(_.hcursor.downField("name").as[String].toOption)
     assertEquals(name, Some("作者定的名字"))
 
