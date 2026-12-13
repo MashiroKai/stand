@@ -28,6 +28,13 @@
 //   · 回到贴底（任何原因：本机发送 / 到达跟随 / 点击）⇒ 两腿同时收敛为隐藏。
 //   搜索回跳消费不走 sync（它自己管出现时机：跳转落地才出、用户滚离即隐），
 //   但仍复用同一套**落位 / 进场动画 / 点击原语**。
+//
+// ── 单槽互斥（作者 2026-12-13 裁定逐字：「显示消息条数的气泡以及回到底部的气泡，
+//    强制要求只能有一个，不能这样两行显示两个」）──────────────────────────
+// **同一宿主任意时刻最多 1 枚提示胶囊可见**，优先级 = 搜索回跳（落地即占位）
+// > 未读计数 > 回到底部（见 RANK）。高优先级出现 ⇒ 低优先级就地收起（保留其内部
+// 计数，不清零）；低优先级想出现而上位在场 ⇒ 让位。没有堆叠、没有上抬：槽位只有
+// 一个，落位公式也只有一式。
 
 import { t } from './i18n.js';
 
@@ -45,8 +52,9 @@ export const SHOW_AFTER_PX = 320;
  *  只作 sync 的缺省判定（调用方可显式传 atBottom 复用调用方的单次探测）。 */
 export const AT_BOTTOM_PX = 200;
 
-/** 同宿主两枚胶囊（↓N 与搜索回跳同时在场）的堆叠净距（px）。 */
-export const STACK_STEP = 40;
+/** 同宿主提示胶囊的优先级档（唯一的槽位判据，见头注「单槽互斥」）。
+ *  取值只决定**谁占那唯一的槽**，不影响几何（落位公式全族一式）。 */
+export const RANK = { searchReturn: 3, unread: 2, backToBottom: 0 };
 
 /** 距底距离（px）；`el` 非法 ⇒ Infinity（视为离底最远，永远显）。 */
 export function bottomDistance(el) {
@@ -64,29 +72,8 @@ function reduceMotion() {
   try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
 }
 
-/** 同宿主已在场的「非堆叠位」胶囊数 → 堆叠位胶囊上抬量。
- *  只有挂 `stack:'above'` 的消费（搜索回跳）上抬；↓N/回到底部永不上抬 ——
- *  两侧同一个函数，不存在「谁先出现谁说了算」的不确定几何。 */
-function stackLift(el, stack) {
-  if (!stack || !el.parentElement) return 0;
-  let n = 0;
-  for (const sib of el.parentElement.querySelectorAll('.scroll-new-pill')) {
-    if (sib === el || sib.classList.contains('hidden')) continue;
-    if (sib.dataset.nfStack === 'above') continue;
-    n += 1;
-  }
-  return n * STACK_STEP;
-}
-
-/** 在册胶囊（同宿主兄弟显隐变化 ⇒ 逐个重算落位）。
- *  为什么需要：堆叠位胶囊 park 时只能看见**当下**在场的兄弟；若另一枚是之后
- *  才出现的（滚离触发 ↓N/回到底部），堆叠位就停在旧 `bottom` 上与它重合 ——
- *  两枚同槽玻璃叠成一枚，点击命中也落到上面那枚。显隐两侧各触发一次重算，
- *  几何对「谁先出现」不敏感（顺序无关的同一结果）。 */
+/** 在册胶囊（同宿主显隐互斥的唯一登记处；无堆叠、无上抬几何）。 */
 const livePills = new Set();
-function reparkHost(host) {
-  for (const p of livePills) if (p.el.parentElement === host) p.refresh();
-}
 
 /**
  * 装配一枚会话面胶囊（三消费共用）。
@@ -99,7 +86,8 @@ function reparkHost(host) {
  *   onReturn?: () => void,                        // 「回到贴底」后置动作（宿主清未读计数）
  *   onActivate?: () => void,                      // 自定义点击行为（缺省 = 平滑贴底）
  *   labelFor?: (o: {count: number, state: string}) => string,  // 自定义文案
- *   stack?: 'above'|false,                        // 同宿主有另一枚时上抬一格
+ *   priority?: number,                            // 固定优先级档（RANK.*；缺省按计数派生）
+ *   selfManaged?: boolean,                        // 显隐由消费方自管（元件不代它 sync 复活）
  *   attrs?: Record<string, string>,               // 额外属性（QA 断言面/语义标记）
  *   ariaLive?: 'polite'|'off',
  *   persistAtBottom?: boolean,                    // 贴底**不清零**（见下方 unreadjump 段）
@@ -112,8 +100,8 @@ function reparkHost(host) {
 export function createScrollPill(opts) {
   const {
     host, scrollEl, anchor = null, gap = 12, onReturn = null,
-    onActivate = null, labelFor = null, stack = false, attrs = null, ariaLive = 'polite',
-    persistAtBottom = false,
+    onActivate = null, labelFor = null, priority = null, selfManaged = false, attrs = null,
+    ariaLive = 'polite', persistAtBottom = false,
   } = opts;
   if (!host || !scrollEl) throw new Error('scrollPill: host / scrollEl required');
 
@@ -122,11 +110,13 @@ export function createScrollPill(opts) {
   el.className = 'scroll-new-pill hidden';
   el.setAttribute('aria-live', ariaLive);
   if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-  if (stack === 'above') el.dataset.nfStack = 'above';
   host.appendChild(el);
 
   let count = 0;
   let visible = false;
+  /** 消费方最后一次下发的门闩（`allowReturn` / 贴底持久位）——互斥让位后用 recheck
+   *  重放它，而不是用空参把门闩缺省成「放行」。 */
+  let lastGate = { allowReturn: true, persist: persistAtBottom };
 
   /** 落位：参照件顶缘之上；无参照件 ⇒ 宿主底缘之上。
    *  ⚠ 不用 offsetTop 算术：手机层会话窗会被 navController 收编进 `.mobile-page`
@@ -135,7 +125,7 @@ export function createScrollPill(opts) {
     const box = (el.offsetParent || host).getBoundingClientRect();
     const refEl = anchor ? anchor() : null;
     const top = refEl ? refEl.getBoundingClientRect().top : box.bottom;
-    el.style.bottom = `${Math.max(0, Math.round(box.bottom - top + gap + stackLift(el, stack)))}px`;
+    el.style.bottom = `${Math.max(0, Math.round(box.bottom - top + gap))}px`;
   }
 
   function paint() {
@@ -149,50 +139,66 @@ export function createScrollPill(opts) {
 
   function show() {
     if (visible) return;
-    // ── 单槽互斥（pill-dedupe 批 2026-11-07，作者令逐字「回到底部和新消息 这俩
-    // 会同时出现 这俩功能是一样的 应该去重」）：
-    // 同一宿主里**永远只有一枚提示胶囊可见**。优先级 =
-    //   ② 未读计数「↓ N 条新消息」（count>0，可点击回底并清零）
-    //   > ① 搜索回跳位（stack:'above' 的消费）
+    // ── 单槽互斥（pill-dedupe 批 2026-11-07 作者令「回到底部和新消息 这俩会同时出现
+    // 这俩功能是一样的 应该去重」+ 2026-12-13 复审裁定「强制要求只能有一个，不能
+    // 这样两行显示两个」）：同一宿主**任意时刻最多一枚可见**。优先级见 RANK：
+    //   ③ 搜索回跳「回到跳转前位置」（跳转落地即占位，绝不与计数/回底并列）
+    //   > ② 未读计数「↓ N 条」
     //   > ⓪ 无未读的「回到底部」
-    // 高优先级的出现 ⇒ 低优先级的就地收起（保留其内部计数，不清零）；低优先级的
-    // 想出现时若已有更高优先级在场 ⇒ 让位（不 show）。两枚永不并列，也不再有
-    // 「谁先出现谁说了算」的几何不确定。 */
-    const mine = prec();
+    // 上位出现 ⇒ 下位就地收起（保留其内部计数，不清零）；下位想出现而上位在场 ⇒
+    // 让位（不 show）。没有堆叠位、没有上抬量。
+    // ⚠ 次序：先判让位、**再占位**、最后收起下位。收起下位会触发它的 resync 回位，
+    // 若本枚此时尚未占位（还带 .hidden），它会把自己唤醒回来 ⇒ 两枚同时可见。
+    const myPrec = prec();
     for (const p of livePills) {
       if (p === api || p.el.parentElement !== host || p.el.classList.contains('hidden')) continue;
-      if (p.prec() > mine) return;            // 更高优先级在场 ⇒ 本枚让位
-      p.hideKeepCount();                      // 更低优先级 ⇒ 收起
+      if (p.prec() > myPrec) return;          // 更高档在场 ⇒ 本枚让位
     }
     visible = true;
     paint();
     park();
     el.classList.remove('hidden');
-    reparkHost(host);   // 兄弟（堆叠位）跟着重排，两枚永不叠成一枚
+    for (const p of livePills) {
+      if (p === api || p.el.parentElement !== host || p.el.classList.contains('hidden')) continue;
+      p.hideKeepCount();                      // 更低档 ⇒ 收起（计数不丢）
+    }
   }
 
-  /** 本枚当前的优先级档（见 show() 的互斥表）。 */
+  /** 本枚的优先级档（RANK；固定档优先，其余按未读计数派生）。 */
   function prec() {
-    if (stack === 'above') return 1;
-    return count >= 1 ? 2 : 0;
+    if (typeof priority === 'number') return priority;
+    return count >= 1 ? RANK.unread : RANK.backToBottom;
   }
+
+  /** 显隐是否由消费方自管（true ⇒ 互斥让位后不被元件代 sync 复活）。 */
+  function isSelfManaged() { return selfManaged; }
 
   /** 收起但**不清零**（互斥让位用；hide() 是语义收起，会清计数）。 */
   function hideKeepCount() {
     if (!visible) return;
     visible = false;
     el.classList.add('hidden');
-    reparkHost(host);
     resyncHost(host);
   }
 
-  /** 同宿主兄弟重新自判（本枚让位/收起后，被压住的另一枚要能按自己的状态
-   *  重新出现 —— 否则「新消息」收起后「回到底部」会一直不回来）。
-   *  递归安全：兄弟 show() 撞到更高优先级就返回，不会乒乓。 */
+  /** 让位期结束后按**消费方最后下发的状态**还位（不清零、不猜几何之外的语义）。
+   *  为什么不能 `sync({})`：空参会把 `allowReturn` 缺省成 true，等于绕过 `#4698`
+   *  的 `suppressReturn` 闩，把「回到底部」在上位胶囊收起的瞬间错误放出来。
+   *  这里只重放门闩与贴底持久位，其余（计数 / 距底）照常现算。 */
+  function recheck() {
+    sync({ allowReturn: lastGate.allowReturn, persistAtBottom: lastGate.persist });
+  }
+
+  /** 同宿主兄弟重新自判（本枚让位/收起后，被压住的另一枚要能按自己的状态重新出现
+   *  —— 否则「新消息」收起后「回到底部」会一直不回来、搜索回跳收起后底座胶囊也不
+   *  回来）。只唤醒**显隐由 sync 派生**的兄弟：`selfManaged` 的消费方（搜索回跳）
+   *  自己决定出现/消失时机，元件不得代它复活一枚已被它收起（并已摘监听）的胶囊。
+   *  递归安全：兄弟 show() 撞到更高档就返回，不会乒乓。 */
   function resyncHost(h) {
     for (const p of livePills) {
       if (p === api || p.el.parentElement !== h) continue;
-      if (p.el.classList.contains('hidden')) p.sync({});
+      if (p.selfManaged()) continue;
+      if (p.el.classList.contains('hidden')) p.recheck();
     }
   }
 
@@ -201,7 +207,6 @@ export function createScrollPill(opts) {
     if (!visible) return;
     visible = false;
     el.classList.add('hidden');
-    reparkHost(host);
     resyncHost(host);
   }
 
@@ -217,6 +222,8 @@ export function createScrollPill(opts) {
     const atBottom = o.atBottom === undefined ? bottomDistance(scrollEl) < AT_BOTTOM_PX : !!o.atBottom;
     const persist = o.persistAtBottom !== undefined ? !!o.persistAtBottom : persistAtBottom;
     const allowReturn = o.allowReturn === undefined ? true : !!o.allowReturn;
+    // 记录消费方本次下发的门闩（recheck 还位时按它重放，绝不用空参把它缺省掉）。
+    lastGate = { allowReturn, persist };
     if (atBottom && !persist) { count = 0; hide(); paint(); return; }
     if (count >= 1 || (allowReturn && !atBottom && scrolledUpBeyond(scrollEl))) show();
     else hide();
@@ -254,8 +261,12 @@ export function createScrollPill(opts) {
     label() { if (visible) paint(); },
     scrollToBottom,
     count: () => count,
-    /** 互斥档（show() 的让位判据；QA 脚本用它断言「同宿主只有一枚可见」）。 */
+    /** 优先级档（show() 的让位判据；RANK 或计数派生）。 */
     prec,
+    /** 显隐是否由消费方自管（resyncHost 的跳过判据）。 */
+    selfManaged: isSelfManaged,
+    /** 让位后按消费方最后下发的门闩还位（resyncHost 用；不对外当 API 语义）。 */
+    recheck,
     hideKeepCount,
     destroy() { el.remove(); visible = false; count = 0; livePills.delete(api); },
   };

@@ -9,8 +9,13 @@
 // 的 `createScrollPill`、同一类名 `.scroll-new-pill`、同一形态声明
 // （css/chat.css 同名段）、同一落位公式与 nf-pill-in 进场。本模块零新 CSS、
 // 零新色、零自有几何；只多挂 `data-nf-search-return="1"` 作 QA 断言面与
-// 「本胶囊 ≠ 计数胶囊」的查询区分符（↓N 在场时本胶囊按组件 stackLift 上抬
-// 一格 STACK_STEP，避免同槽叠影）。
+// 「本胶囊 ≠ 计数胶囊」的查询区分符。
+//
+// 单槽（作者 2026-12-13 复审裁定逐字：「显示消息条数的气泡以及回到底部的气泡，
+// 强制要求只能有一个，不能这样两行显示两个」）：全宿主任意时刻最多 1 枚胶囊可见，
+// 本枚优先级最高（`RANK.searchReturn`）—— 跳转落地即占住那唯一的槽，把「↓N 条
+// 未读 / 回到底部」就地收起（只是让位，计数不清零）；本枚收起（点击回位 / 用户
+// 滚离 / 会话切换）后，元件再把槽位按基础规则交还给它们。
 //
 // ── 锚点契约（真锚，不假装）───────────────────────────────────────────────
 // 跳转前位置 = 视口顶缘穿越行（msgScrollAnchor.firstVisibleMessage 同语义）中
@@ -47,7 +52,7 @@ import state from './state.js';
 import { t } from './i18n.js';
 import { chatViews } from './chatView.js';
 // 胶囊本体/落位/进场 = 全族唯一工厂（新消息通知 / 回到底部 / 搜索回跳同一套）。
-import { createScrollPill } from './scrollPill.js';
+import { createScrollPill, RANK } from './scrollPill.js';
 
 /** @typedef {{ msgId: string, ts: string, session: string, offsetFromChatTop: number }} ReturnAnchor */
 /** @typedef {ReturnAnchor & { pendingTop: number, shownAt: number, arrived: boolean }} ArmedAnchor */
@@ -138,7 +143,8 @@ export function captureReturnAnchor(res) {
 // 与「回到底部」同一枚 `.scroll-new-pill`、同一形态声明（css/chat.css）、同一落位
 // 公式与进场动画。本模块只自带**搜索回跳专有**的三件事：锚身份（data-msg-id /
 // data-ts）、两档文案（回到跳转前位置 / 回到最新）、点击回位行为（onActivate）。
-// 堆叠：同宿主另有 ↓N 胶囊在场时本枚上抬一格（组件内 stackLift，两侧同一函数）。
+// 单槽：本枚优先级最高（RANK.searchReturn），落地即占住唯一的槽；`selfManaged`
+// 声明「显隐归本模块」——互斥让位后元件不得代它 sync 复活（本枚收起时已摘监听）。
 
 const PILL = {
   host: () => document.getElementById('main'),
@@ -155,7 +161,8 @@ function ensurePill() {
     host,
     scrollEl,
     anchor: PILL.anchor,
-    stack: 'above',
+    priority: RANK.searchReturn,
+    selfManaged: true,
     attrs: { [RETURN_ATTR]: '1' },
     labelFor: ({ state }) => (state === 'latest'
       ? t('chat.backToLatest')
