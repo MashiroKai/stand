@@ -65,10 +65,12 @@ object EndpointThinkingCap:
   given Encoder[EndpointThinkingCap] = Encoder.instance { c =>
     val tiersJson = c.tiers.map { ts =>
       Json.obj(ts.toList.map { case (e, t) =>
-        e.wireName -> Json.obj(
-          "wire" -> t.wire.wireName.asJson,
-          "mapped" -> t.mapped.asJson
-        ).deepMerge(t.note.map(n => Json.obj("note" -> n.asJson)).getOrElse(Json.obj()))
+        e.wireName -> Json
+          .obj(
+            "wire" -> t.wire.wireName.asJson,
+            "mapped" -> t.mapped.asJson
+          )
+          .deepMerge(t.note.map(n => Json.obj("note" -> n.asJson)).getOrElse(Json.obj()))
       }*)
     }
     Json
@@ -96,14 +98,16 @@ object EndpointThinkingCap:
       tierMap <- (tiers match
         case None => Right(None): Either[String, Option[Map[ThinkingEffort, TierSend]]]
         case Some(raw) =>
-          raw.toList.foldLeft[Either[String, List[(ThinkingEffort, TierSend)]]](Right(Nil)) {
-            case (acc, (k, v)) =>
+          raw.toList
+            .foldLeft[Either[String, List[(ThinkingEffort, TierSend)]]](Right(Nil)) { case (acc, (k, v)) =>
               if !tierKeys.contains(k) then Left(s"unknown tier key: $k")
               else
                 for
                   list <- acc
                   // 两形态：`"low"`（直发档）或 `{"wire":"low","mapped":true,...}`。
-                  tier <- v.as[ThinkingEffort].toOption
+                  tier <- v
+                    .as[ThinkingEffort]
+                    .toOption
                     .orElse(v.hcursor.downField("wire").as[ThinkingEffort].toOption)
                     .toRight(s"invalid tier value for $k")
                   send <- v.hcursor.downField("wire").as[Option[ThinkingEffort]] match
@@ -117,7 +121,8 @@ object EndpointThinkingCap:
                       )
                     case _ => Right(TierSend(tier))
                 yield list :+ (tier -> send)
-          }.map(l => Some(l.toMap))
+            }
+            .map(l => Some(l.toMap))
       ).left.map(msg => DecodingFailure(msg, c.history))
     yield EndpointThinkingCap(canOff, offWire, offNote, knob, tierMap, unverified, note)
   }
@@ -141,7 +146,10 @@ object ThinkingCaps:
 
   // ── 内置表（136 次端点实测，2026-12-13；只录实测过的 (端点,模型) 对）──────────
 
-  private def native(efforts: List[ThinkingEffort], note: Option[String] = None): Option[Map[ThinkingEffort, TierSend]] =
+  private def native(
+    efforts: List[ThinkingEffort],
+    note: Option[String] = None
+  ): Option[Map[ThinkingEffort, TierSend]] =
     Some(efforts.map(e => e -> TierSend(e, mapped = false, note)).toMap)
 
   private val allTiers = List(
@@ -287,12 +295,14 @@ object ThinkingCaps:
       val endpoint = normalizeEndpoint(p.baseUrl.replaceAll("/+$", "") + faceSuffix)
       p.models.flatMap { m =>
         find(endpoint, m.id, p.thinkingCaps).map(cap =>
-          Json.obj(
-            "provider" -> pid.asJson,
-            "model" -> m.id.asJson,
-            "endpoint" -> endpoint.asJson,
-            "known" -> true.asJson
-          ).deepMerge(cap.asJson)
+          Json
+            .obj(
+              "provider" -> pid.asJson,
+              "model" -> m.id.asJson,
+              "endpoint" -> endpoint.asJson,
+              "known" -> true.asJson
+            )
+            .deepMerge(cap.asJson)
         )
       }
     }
