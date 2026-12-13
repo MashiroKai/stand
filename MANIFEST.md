@@ -5,6 +5,14 @@
 - Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
 - Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
 
+## 本批（P4 尾批 O-14 注入 + P5 全案收尾，2026-12-13）
+
+- `src/main/scala/nebflow/core/processor/MinimalLossResume.scala`：新增 `resume(...)` 注入面（有完成点 ⇒ 重发该次 `tool_result` + 「已完成的不重做」；无完成点/次数用尽 ⇒ 出卡、零注入）。
+- `src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala`：`approvalPort` 的 `Action.TerminateTurn` 腿接成真腿（先 `cancelInflightFor` 掐在飞调用，再按 `MinimalLossResume.plan` 重发给模型）；`approvalPort` 增 `resources` 参数以读会话历史。
+- `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：**`AskBashFace.runAskBash` 生产接线**——ask 会话（`AskSessions.isAskSession`）的 Bash 恒走只读执行器（白名单外 fail-closed + `AskWriteAudit`；灰区走判官腿 + 转人工卡；异常折叠为 `isError` 结果）。
+- `src/test/scala/nebflow/core/processor/MinimalLossResumeSpec.scala`：+3 注入负控（成功注入逐字含契约 / 无完成点零注入 + 卡 / 用尽零注入 + 卡）⇒ 7/7。
+- 文档：`tasks.md`（P4 O-14 勾选 + 「P4 落地记录（尾批）」+「P5 落地记录」+ 七项 Verification gates 勾选）、`design.md §1.7.1`（D8 逐行复核表：六行现状/处置/符号级证据）。
+
 ## 本批（P4 第二批：清零最后 3 处签发点 + A5/A6/A7/A8 行为改造，2026-12-13）
 
 - `src/main/scala/nebflow/agent/AgentSessionExecution.scala`：LoopGuard L1 终止分支——`TerminateTurn` 票改 `deadBodySettled`（硬事实终态化）+ 新增 `LoopGuard.L1` 告知卡（A7 / O-6，判死不静默吞）。

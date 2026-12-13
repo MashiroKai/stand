@@ -118,6 +118,21 @@
 | `AskHost` / `AskUserQuestion`（人在环提问） | `InteractionHub` 全局单点，任何 agent 直发（无 relay 链，注释 `AgentSessionExecution.scala:3086`–`:3093`），卡在 Nebula 窗口渲染，按 `requestId` 路由答复；等待期 `WaitingForUser`（看门狗豁免）；**有界等待 600s**（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`，`AgentCore.scala:137`–`:141` `permissionWaitTimeoutMs`，等待原语 `awaitPermissionDecisionBounded`，调用点 `AgentSessionExecution.scala:3124`），到期 fail-closed deny | — | **这就是转人工卡的现成地基**（§7 直接复用）；但**它的 10 分钟定时器不得套到等卡上**（§8.2.1、审稿 A） |
 | 升级确认卡（permission upgrade） | `askPermission` 帧带 `safetyMode` 与升级项 | — | 与本次无关 |
 
+#### 1.7.1 D8 逐行复核（P5 收口 · 2026-12-13，逐条给「现状 / 本次处置 / 证据」）
+
+| # | 权限面 | 现状与本次处置 | 证据（符号） |
+| --- | --- | --- | --- |
+| 1 | 写闸（`AgentInstructionWriteGate`） | 小模型判官腿 + 灰区失败转人工卡（**P3 已落地，本次仅复核**）：Allow 豁免提问、Deny/超时保持 Ask、`Unavailable` ⇒ 权限卡 + 转人工卡 | `RuleGuardJudge.Face.review/review3`；`RuleGuardWiringSpec` 7/7 |
+| 2 | Bash 警告级灰区（`BashTool` level-1 git 等） | 同上（P3 已落地）：红线段不过判官，灰区 Allow 豁免 / Deny 保持 Ask | 同上 |
+| 3 | `AskBashGuard`（ask 会话只读 Bash） | **本次接线**：`AskBashFace.runAskBash` 此前只有壳、无生产调用方；P5 把它接进 `AgentSessionExecution.executeTool` 的 Bash 前置分支（ask 会话恒走只读执行器，白名单外 fail-closed 拒绝并落 `AskWriteAudit`，灰区走判官腿 + 转人工卡） | `AgentSessionExecution.executeTool`；`AskBashGuard`；`RuleGuardWiringSpec`（灰区 allow/deny/不可用三态） |
+| 4 | 桌面写卡（`DesktopWriteGate`） | **刻意不补判官腿**（作者裁定 O-7）：与工具权限卡同口径、由权限模式决定——`safetyAutoAll \|\| AllowAll.isAllowed(sessionId)` ⇒ 直接 Allow，否则 Ask（既有权限卡）。插件挂载审批与权限卡统一在 `#4663` 在途 | `DesktopWriteGate.scala:445`（`passOrAsk`） |
+| 5 | MCP 卡（`McpToolGate`） | 同上（O-7）：`needApproval = L3 ? true : declared==auto ? false : mode==AutoAll ? false : true`——判据全在声明/模式上，无判官腿 | `McpToolGate.scala:396`–`:400` |
+| 6 | `AskHost` / `AskUserQuestion` | 既有 **600s 有界等待**（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`，`>0` 才生效）**与等卡新等待类型互不套用**：`KillGateWait` 走 `awaitKillGateDecision(deadline: Option[Long] = None)`（缺省无界、`>0` 只提醒不放行），由 `check-permission-gate.mjs` 断言「每个权限等待都有超时、等卡无 deadline 是显式 `None`」 | `AgentCore.scala:128/145`；`AgentSessionExecution.scala:70`；`scripts/check-permission-gate.mjs` + 单测 6/6 |
+
+**P5 的判读**：D8 六行里 1/2 是 P3 落地的判官腿，3 是本次唯一新接线，4/5 是**刻意不补**（O-7，证据落到符号级），
+6 是「两套等待语义必须互不套用」的复核（由静态门禁 + 单测钉住）。第 4/5 行的「同口径」不是口号：
+两处的闸都是 `safetyAutoAll` / `AllowAll` / `SafetyMode.AutoAll` 直接放行，判官腿不参与。
+
 **D8 的结论**：作者记忆里的「小模型判、失败弹卡」已经在**两处**做成（AGENTS.md 不透明写、Bash 警告灰区），`AskBashGuard` 与 LoopGuard 两处**不合**，其余确认卡没有小模型腿。卡面基础设施（`InteractionHub`）已经能接受任何会话的卡并送到根窗口，**不需要新建传输链**——这是本方案能小的关键事实。
 
 ## 2. 许可证架构（D1 / D2 / 问题 1）

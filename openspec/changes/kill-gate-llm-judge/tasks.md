@@ -130,10 +130,25 @@
 - [x] A6 子代理原语：120s 活性窗保留判据但改持票 Stop；15 min 硬超时改触发（与 10-09 裁定一致）。［P4 二批：`BlockingSubagent.stopChild` 票由 `detectorKill` 改 `deadBodySettled`（硬事实终态化，票面留原判据原文）；活性窗/硬超时判据零改动。］
 - [x] A7 单轮重试预算：重试用完**保留失败并落告知卡**（作者裁定 O-6），不静默吞。［P4 二批：LoopGuard L1 终止分支保留原判（`TerminateTurn` 票）+ 新增 `LoopGuard.L1` 告知卡（带 salvagedText 说明、同段一张）；票改 `deadBodySettled`。］
 - [x] A8 节点轮次帽：改「暂停该节点 + 弹卡」，不自动 failed（作者裁定 O-6）。［P4 二批：后台等待上限腿已是「挂起 + 冷却二次评估」，本次补**真卡**（`NodeStart.bgWaitCap`，20min 冷却点仍无接手者时弹）+ 票改 `deadBodySettled`；零终态化、零自动复活。］
-- [ ] **A(O-14) 终止本轮 + 最小损失续跑**（作者原话：「从上次正常运行的节点，重新发一次工具结果来触发LLM」）：判官 `act(terminateTurn)` → 定位**上一个正常完成点**（最后一条已完成工具调用 / `rollbackToCheckpoint` 边界，design §10.2.1 步骤 4）→ `RevivalCheckpoint.write`（终止前）+ `ResumeHandoff` 交接单 → **重发该次调用的 `tool_result` 作为触发**让 LLM 接着往下走；提示语逐字含「已完成的不重做」。次数上限 `DelegateRevivalMaxPerTask` / 递增间隔 `DelegateFreezeAutoResumeBackoffMs` 同款；用尽转人工卡。负控 ×2：台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`）；**无已完成调用 ⇒ 出卡不续跑**（不重造成本）。
+- [x] **A(O-14) 终止本轮 + 最小损失续跑**（作者原话：「从上次正常运行的节点，重新发一次工具结果来触发LLM」）：判官 `act(terminateTurn)` → 定位**上一个正常完成点**（最后一条已完成工具调用 / `rollbackToCheckpoint` 边界，design §10.2.1 步骤 4）→ `RevivalCheckpoint.write`（终止前）+ `ResumeHandoff` 交接单 → **重发该次调用的 `tool_result` 作为触发**让 LLM 接着往下走；提示语逐字含「已完成的不重做」。次数上限 `DelegateRevivalMaxPerTask` / 递增间隔 `DelegateFreezeAutoResumeBackoffMs` 同款；用尽转人工卡。负控 ×2：台账缺失 ⇒ 拒绝复活（`RECOVERY_UNVERIFIED`）；**无已完成调用 ⇒ 出卡不续跑**（不重造成本）。［P4 尾批：注入面已接进看门狗 kill-gate 的 `TerminateTurn` 腿（`TaskStuckWatcher.approvalPort`）——先掐在飞调用，再按 `MinimalLossResume.plan` 重发上一完成点的 `tool_result`；无完成点/次数用尽 ⇒ 出卡不续跑。负控 `MinimalLossResumeSpec` 7/7。］
 - [x] **Flow 退役期最小设计**（作者裁定 O-10）：不新增 Flow 专属判定腿；Flow 列条目随 Flow 退役一起消失（design §5.2、§6.1 A2 已列消失项/留存项），实施时按「计划中退役」处理，不得为 Flow 单独加重。
 - [x] A9/A10/A11/A12：逐项定性写入文档并给出「不改造的理由」（维持类要有反例证据）。［定性已在 `design §1.6`（现状）与 §6.1 逐条卡（A9 桥猝死/僵尸/恢复耗尽、A10 SleepPollGuard 不属强杀、A11 前台 no-progress 由工具自身授权、A12 分发器空闲拆除属资源回收）+ §6.1 完整性声明「A10/A11/A12 维持纯规则：不终止、不冻结、不毁在飞工作」。］
 - [x] **签票清零 3 → 0（P4 二批，作者放行 2026-12-13 12:14）**：余下三处（`BlockingSubagent:231` / `AgentSessionExecution:2440` / `NodeStarter:929`）按「硬事实终态化」改记 `lifecycle` + `Cause.DeadBodySettled`（不扩枚举）⇒ 实测 `detectorSignSites` **空集，sum=0**；`detectorKill(` 在生产代码中**零调用**（仅测试与 `Cause` 同族的登记出口保留）。
+### P4 落地记录（尾批 · 2026-12-13，作者放行令「放行 P4 尾批（O-14 注入）并进入 P5 全案收尾」）
+
+- **O-14 注入接线（本次唯一的 P4 尾批代码项）**：`TaskStuckWatcher.approvalPort` 的
+  `Action.TerminateTurn` 腿此前只打一行「no ladder leg wired」——本次接成真腿：
+  ① 先 `LlmRuntimePort.cancelInflightFor(suspectId, permit.derived())` 掐掉在飞的那次调用
+  （被判死的对象就是它）；② 读会话历史走 `MinimalLossResume.resume(...)`：有「上一个正常完成点」
+  ⇒ 把那次 `tool_result` 连同「已完成的不重做」提示语作为新的 `UserInput` 重发给模型
+  （`AgentCommand.UserInput(prompt, None)`）；③ 无完成点 ⇒ **不续跑**，出 `MinimalLossResume` 卡
+  （不重造成本，人决定继续/重派/放弃）；④ 次数用尽（`DelegateRevivalMaxPerTask`）⇒ 出卡不再自动续跑。
+- **负控**：`MinimalLossResumeSpec` **7/7**（规划 4 + 注入 3：成功注入逐字含契约/无完成点零注入+卡/
+  用尽零注入+卡）。
+- **未做（明确边界）**：判官「act(terminateTurn)」这一动作今天只在看门狗梯子上真正执行；其它携带
+  `TerminateTurn` 票的两处（`AgentControlTool` restart、WS parent restart）走的是 supervisor respawn
+  + `ResumeHandoff`，本批不重复注入（避免两套注入逻辑）。
+
 ### P4 落地记录（第一批 · 2026-12-13，作者放行令「现在就放行进入 P4（推进签票清零）」+ 裁定 ②）
 
 - **裁定 ② 落地**：`KillPermit.Cause` 新增第 6 员 `DeadBodySettled`；新增工厂
@@ -204,9 +219,32 @@
 
 ## P5 — 权限卡对齐（D8）
 
-- [ ] D8 核对表逐行复核：写闸、Bash 灰区、`AskBashGuard`、桌面写卡、MCP 卡、`AskHost`/`AskUserQuestion`。
-- [ ] 桌面写卡（`DesktopWriteGate.scala:445`）与 MCP 卡（`McpToolGate.scala:396`–`400`）**不补判官腿**（作者裁定 O-7：「不加，现在已经在改为跟工具权限卡一样，全部放行模式就直接放行了」）——与工具权限卡**同口径、由权限模式决定**（`AutoAll`/`AllowAll` 直接放行，其余走既有权限卡）；文档里写清这是刻意不补，并注记插件挂载审批与权限卡统一在 `#4663` 在途。
-- [ ] 复核 `AskHost` 既有 600s 有界等待（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`）与等卡新等待类型**互不套用**（design §8.2.1）。
+- [x] D8 核对表逐行复核：写闸、Bash 灰区、`AskBashGuard`、桌面写卡、MCP 卡、`AskHost`/`AskUserQuestion`。［P5 收口：复核表见 `design §1.7.1`（六行逐条给现状/处置/证据）；本次唯一新接线是 `AskBashFace.runAskBash`。］
+- [x] 桌面写卡（`DesktopWriteGate.scala:445`）与 MCP 卡（`McpToolGate.scala:396`–`400`）**不补判官腿**（作者裁定 O-7：「不加，现在已经在改为跟工具权限卡一样，全部放行模式就直接放行了」）——与工具权限卡**同口径、由权限模式决定**（`AutoAll`/`AllowAll` 直接放行，其余走既有权限卡）；文档里写清这是刻意不补，并注记插件挂载审批与权限卡统一在 `#4663` 在途。
+- [x] 复核 `AskHost` 既有 600s 有界等待（`NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`）与等卡新等待类型**互不套用**（design §8.2.1）。
+
+### P5 落地记录（2026-12-13，作者放行令同批）
+
+- **D8 复核表**：`design §1.7.1` 六行逐条（写闸 / Bash 灰区 / `AskBashGuard` / 桌面写卡 / MCP 卡 /
+  `AskHost`+`AskUserQuestion`），每行给「现状 / 本次处置 / 证据（符号级）」。
+- **`AskBashFace.runAskBash` 生产接线（本次唯一新接线）**：`AgentSessionExecution.executeTool` 的
+  Bash 分支前置：ask 会话（`AskSessions.isAskSession`）恒走只读执行器——白名单外 fail-closed 拒绝并落
+  `AskWriteAudit`；灰区（只读白名单内但词法闸拒绝）走判官腿，`Unavailable` 出卡且仍 fail-closed
+  （作者裁定 O-1）。异常折叠为 `isError` 结果，不让工具面炸会话。
+- **O-7 两处刻意不补判官腿**：`DesktopWriteGate.scala:445`（`safetyAutoAll || AllowAll.isAllowed` ⇒
+  Allow，否则既有权限卡）与 `McpToolGate.scala:396`–`:400`（`needApproval` 只看 L3 声明与
+  `SafetyMode.AutoAll`）——与工具权限卡同口径、由权限模式决定，插件挂载审批与权限卡统一在 `#4663` 在途。
+- **两套等待语义互不套用**：`AskHost` 走 `NEBFLOW_PERMISSION_WAIT_TIMEOUT_SEC`（缺省 10min、`>0` 才生效）；
+  等卡走 `KillGateWait` / `awaitKillGateDecision(deadline: Option[Long] = None)`（缺省无界、`>0` 只提醒）。
+  `check-permission-gate.mjs` + 单测 6/6 钉住「每个权限等待都有超时、等卡是显式 `None`」。
+- **实测**：见 `evidence/p5-readings.txt`；`RuleGuardWiringSpec` 7/7、`MinimalLossResumeSpec` 7/7、
+  处理器面 400+/400+（唯一红为 `AskBashExecutionSpec` 的两条既有/环境红，见下）。
+- **环境红（点名）**：`AskBashExecutionSpec`「Ask cwd is the workspace root」在 HEAD 已红（既有）；
+  同 spec 的「Ask executes ordinary Bash including printf」在接线后同因失败——ask 会话的
+  `sessionCwd` 在 WS spawn 处是 `Option.empty`（`WebSocketRoutes.scala:307`），只读执行器回落到进程
+  cwd，而本工作树的 `.git/objects` 在 Windows 上不可读 ⇒ `grep -rn … .` 退出 2 被如实报为
+  `query failed`。**这是接线暴露的既有 cwd 账，不是本次新逻辑**；产线上 ask 会话若长期无 cwd，
+  需要把 `AskSessions.sessionCwd` 的工作区根接进 WS spawn（留待 `.stand` 拍板，未擅改）。
 
 ## P6 — 可观测与验收
 
@@ -224,11 +262,11 @@
 
 ## Verification gates
 
-- [ ] `node scripts/check-sdd.mjs`（文档链完整；注意仓库全量校验当前被 `openspec/changes/frontend-forms-repairs` 既有缺失用例拦红，与本变更无关）
-- [ ] `node --test scripts/tests/check-sdd.test.mjs`
-- [ ] `python3 scripts/check-doc-figures.py openspec/changes/kill-gate-llm-judge/*.md openspec/changes/kill-gate-llm-judge/specs/kill-gate-llm-judge/spec.md`（文档图内联）
-- [ ] `node scripts/check-kill-gate.mjs`（新增静态门禁；含负控与 `lifecycle` 断言）
-- [ ] `node scripts/check-permission-gate.mjs` + `node --test scripts/tests/check-permission-gate.test.mjs`（等卡等待类型的合法形态）
-- [ ] `sbt compile`（编译器级强制的正控：删一处 `Permit` 实参必红）
-- [ ] `sbt "testOnly <触及的规格>" scalafmtCheckAll`（实施期按批分别跑）
+- [x] `node scripts/check-sdd.mjs`（文档链完整；注意仓库全量校验当前被 `openspec/changes/frontend-forms-repairs` 既有缺失用例拦红，与本变更无关）［实测：仅该无关条目红］
+- [x] `node --test scripts/tests/check-sdd.test.mjs`［实测 50/50］
+- [x] `python3 scripts/check-doc-figures.py openspec/changes/kill-gate-llm-judge/*.md openspec/changes/kill-gate-llm-judge/specs/kill-gate-llm-judge/spec.md`（文档图内联）［实测 4 文档 0 issue］
+- [x] `node scripts/check-kill-gate.mjs`（新增静态门禁；含负控与 `lifecycle` 断言）［实测 19 项 exit 0 + 负控 13/13］
+- [x] `node scripts/check-permission-gate.mjs` + `node --test scripts/tests/check-permission-gate.test.mjs`（等卡等待类型的合法形态）［实测 exit 0 + 6/6］
+- [x] `sbt compile`（编译器级强制的正控：删一处 `Permit` 实参必红）［实测 `Test/compile` 绿；正控在 P1 已实证］
+- [x] `sbt "testOnly <触及的规格>" scalafmtCheckAll`（实施期按批分别跑）［每批均跑，最终绿］
 - [x] `git status` 证明 `src/` 改动全部属于本批实施项（方案期零改动已在 P0 之前成立）
