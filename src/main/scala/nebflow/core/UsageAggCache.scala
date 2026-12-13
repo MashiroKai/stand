@@ -11,11 +11,14 @@ import java.time.{LocalDateTime, ZoneId}
  * Every field is a plain sum over records, so two disjoint byte ranges of the
  * append-only source merge by component-wise addition (`+`).
  *
- * `costEquivalent` is deliberately NOT a field here. Its formula
+ * `costEquivalent` is deliberately NOT a stored field here. Its formula
  * `(input - cacheRead) + (cacheRead * 0.1).toLong` truncates, so
  * `Σ cost(cell) != cost(Σ cell)` — summing per-cell costs accumulates one
- * truncation error per cell. It must be recomputed exactly once on the merged
- * totals (see [[UsageAggCache.build]]).
+ * truncation error per cell. It is exposed as [[costEquivalent]], a method
+ * recomputed on merged totals exactly once at the read face — the SINGLE
+ * formula implementation (task-4755): [[UsageAggCache.build]] and
+ * [[UsageRecordStore.aggregateFull]] both derive top-level and per-bucket
+ * cost from it, and the dashboard reads the emitted bucket field.
  */
 final case class UsageCounters(count: Long, input: Long, output: Long, cacheRead: Long, cacheWrite: Long):
 
@@ -27,6 +30,9 @@ final case class UsageCounters(count: Long, input: Long, output: Long, cacheRead
       cacheRead + other.cacheRead,
       cacheWrite + other.cacheWrite
     )
+
+  /** Billed-token equivalent of the INPUT side: cacheRead bills once at 0.1x. */
+  def costEquivalent: Long = (input - cacheRead) + (cacheRead * 0.1).toLong
 
 object UsageCounters:
   val zero: UsageCounters = UsageCounters(0L, 0L, 0L, 0L, 0L)
@@ -437,12 +443,15 @@ object UsageAggCache:
               inputTokens = t.input,
               outputTokens = t.output,
               cacheReadTokens = t.cacheRead,
-              cacheWriteTokens = t.cacheWrite
+              cacheWriteTokens = t.cacheWrite,
+              // task-4755：桶级计费等效 —— 面板「最耗」排名的口径（真正的 Top），
+              // 公式单源于 [[UsageCounters.costEquivalent]]，不在读方重复实现。
+              costEquivalent = t.costEquivalent
             )
           }
       case _ => Nil
     val total = filtered.foldLeft(UsageCounters.zero)(_ + _.counters)
-    val costEquivalent = (total.input - total.cacheRead) + (total.cacheRead * 0.1).toLong
+    val costEquivalent = total.costEquivalent
     UsageAggregate(
       totalInput = total.input,
       totalOutput = total.output,

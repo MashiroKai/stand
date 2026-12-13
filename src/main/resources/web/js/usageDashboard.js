@@ -66,8 +66,6 @@ let weekStats = null; // { thisAvg, lastAvg, thisHit, lastHit }
 let todayStats = null; // { today, yestSameTime }
 let topAgent = '';
 let topModel = '';
-let topAgentCost = 0;
-let topModelCost = 0;
 
 // ── date helpers (local timezone — backend dayKey uses systemDefault) ──
 function startOfToday() {
@@ -631,10 +629,8 @@ async function loadSummary() {
     };
     const ta = pickTop(agents);
     topAgent = ta ? ta.key : '';
-    topAgentCost = ta ? (ta.costEquivalent || 0) : 0;
     const tm = pickTop(models);
     topModel = tm ? tm.key : '';
-    topModelCost = tm ? (tm.costEquivalent || 0) : 0;
 
     // Bot 目录与筛选选项都吃**未过滤**的选项源（全量桶键才能给下拉补齐
     // Bot 名/头像；带过滤的 `agents` 只供最耗卡数据，不再反过来决定选项面）。
@@ -807,6 +803,8 @@ function renderSummaryCards() {
 
   // 最耗 agent 卡片（按 Bot 拆分批）：头像 + Bot 名，名字不截断（`.ud-topagent-name`
   // 允许换行，见 usage.css）。无 Bot 归属的桶键（子智能体 / 小 LLM 站点）照旧纯文本。
+  // task-4755 作者令（2026-12-14）：不再带副行——桶级计费等效只供排名（真正选出
+  // Top），不在卡面显示数字。
   const topAgentLabel = topAgent ? agentDisplayName(topAgent) : '';
   let topAgentValue = t('usage.noData');
   if (topAgent) {
@@ -823,8 +821,8 @@ function renderSummaryCards() {
     topAgentValue = node;
   }
 
-  cards.push(card(t('usage.topAgent'), topAgentValue, topAgentLabel, topAgent ? fmtTokens(topAgentCost) : ''));
-  cards.push(card(t('usage.topModel'), topModel || t('usage.noData'), '', topModel ? fmtTokens(topModelCost) : ''));
+  cards.push(card(t('usage.topAgent'), topAgentValue, topAgentLabel));
+  cards.push(card(t('usage.topModel'), topModel || t('usage.noData'), ''));
 
   for (const c of cards) wrap.appendChild(c);
 }
