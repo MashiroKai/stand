@@ -2023,6 +2023,11 @@ export default {
   // the settings page). Entry point + visibility only — the only card bypasses remain the
   // pre-existing global AutoAll mode and CU AllowAll.
   'settings.desktopWriteTitle': 'Desktop actions (CU)',
+  // Collapsed summary (author 2026-12-13 21:10: collapsed by default, expand on click).
+  'settings.desktopWriteSummaryLoading': '…',
+  'settings.desktopWriteSummaryOff': 'Off',
+  'settings.desktopWriteSummaryOn': 'On · limit {n}',
+  'settings.desktopWriteSummaryFrozen': 'Killed',
   'settings.desktopWriteEnable': 'Allow desktop write actions',
   'settings.desktopWriteEnableHint': 'While off, write verbs are refused outright (WRITE-SWITCH-OFF) and no card is shown. Off by default.',
   'settings.desktopWriteLimit': 'Per-session write limit',
@@ -2033,9 +2038,9 @@ export default {
   'settings.desktopWriteCardTimeout': 'Confirmation timeout',
   'settings.desktopWriteCardTimeoutHint': 'Implementation default is 300s (env-overridable); the design doc says 120s — the gap is shown here, the implementation is unchanged.',
   'settings.desktopWriteKillAll': 'Write kill switch',
-  'settings.desktopWriteKillAllHint': 'While frozen: no card, no execution, audited as WRITE-KILL-ALL. In-memory only (lost on restart).',
+  'settings.desktopWriteKillAllHint': 'One tap freezes write actions for every session: no card, no execution, audited as WRITE-KILL-ALL. In-memory only (lost on restart).',
   'settings.desktopWriteKillAllBtn': 'Stop all writes',
-  'settings.desktopWriteKillAllConfirm': 'Click again: freeze all writes',
+  'settings.desktopWriteKillAllConfirm': 'Click again to confirm',
   'settings.desktopWriteKilled': 'All desktop write actions are frozen',
   'settings.desktopWriteResumeAll': 'Release',
   'settings.desktopWriteResumed': 'Global kill switch released',

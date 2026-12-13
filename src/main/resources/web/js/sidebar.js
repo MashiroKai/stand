@@ -1005,7 +1005,10 @@ export function renderSettings() {
         <div id="model-chain-section-body"></div>
       </div>` })}
     ${setCard({ id: 'safety-default-section', body: `<div id="safety-default-section-body"></div>` })}
-    ${setCard({ title: t('settings.desktopWriteTitle'), id: 'desktop-write-section', body: `<div id="desktop-write-section-body"></div>` })}
+    <!-- CU 写类管理面板：卡内标题撤除 —— 折叠入口行本身就是「桌面操作（CU）」标题
+         + 状态摘要 + 展开箭头（作者 2026-12-13 21:10「这个面板要做成点击展开的，而不是
+         直接显示」）；同一句词面不在卡上出现两次（同栏目名去重口径）。 -->
+    ${setCard({ id: 'desktop-write-section', body: `<div id="desktop-write-section-body"></div>` })}
       <!-- 🔴 provider-add-tabs 批（2026-11-06 作者令）：原 Jev 卡（setNavRow
            #jev-advance-toggle + #jev-advance-body）与生图卡（#imagegen-advance-toggle
            + #imagegen-section-wrap）两节随三入口统一整件退役——生图收进上方唯一

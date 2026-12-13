@@ -1965,6 +1965,12 @@ export default {
   // CU 写类管理面板（cu-bu-gaps-20261213，作者 12-13 拍板 P2 方案 A：整件落设置页）。
   // 只加「入口 + 可视」：放行口仍是既有的全局 AutoAll 与 CU AllowAll，本面板不新增。
   'settings.desktopWriteTitle': '桌面操作（CU）',
+  // 折叠入口的收起态摘要（作者 2026-12-13 21:10：面板默认收起、点击展开；收起态
+  // 只留「标题 + 一行状态摘要 + 箭头」）。
+  'settings.desktopWriteSummaryLoading': '…',
+  'settings.desktopWriteSummaryOff': '已关闭',
+  'settings.desktopWriteSummaryOn': '已开启 · 上限 {n}',
+  'settings.desktopWriteSummaryFrozen': '已急停',
   'settings.desktopWriteEnable': '允许桌面写类动作',
   'settings.desktopWriteEnableHint': '关着时写类动词直接拒绝（WRITE-SWITCH-OFF），不出确认卡；缺省关。',
   'settings.desktopWriteLimit': '每会话写入上限',
@@ -1975,9 +1981,9 @@ export default {
   'settings.desktopWriteCardTimeout': '确认卡时限',
   'settings.desktopWriteCardTimeoutHint': '实现缺省 300 秒（可由环境变量覆盖）；设计稿写 120 秒，口径差在此明示。',
   'settings.desktopWriteKillAll': '写类急停',
-  'settings.desktopWriteKillAllHint': '急停命中时不出卡、零执行，落账 WRITE-KILL-ALL；重启即失（会话现场动作）。',
-  'settings.desktopWriteKillAllBtn': '一键急停（全部写类）',
-  'settings.desktopWriteKillAllConfirm': '再点一次：冻结全部写类',
+  'settings.desktopWriteKillAllHint': '一键急停 = 冻结全部会话的写类动作；命中时不出卡、零执行，落账 WRITE-KILL-ALL；重启即失（会话现场动作）。',
+  'settings.desktopWriteKillAllBtn': '一键急停',
+  'settings.desktopWriteKillAllConfirm': '再点一次确认',
   'settings.desktopWriteKilled': '已冻结全部写类动作',
   'settings.desktopWriteResumeAll': '解除急停',
   'settings.desktopWriteResumed': '已解除全局急停',

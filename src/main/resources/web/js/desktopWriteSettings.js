@@ -32,8 +32,27 @@ function toast(msg, kind) {
   window.__showToast?.(msg, kind || 'success');
 }
 
-/** 静态骨架（renderSettings 一次 innerHTML 拼出；动态面由 mountDesktopWriteSection 装配）。 */
+/**
+ * 静态骨架（renderSettings 一次 innerHTML 拼出；动态面由 mountDesktopWriteSection 装配）。
+ *
+ * 作者 2026-12-13 21:10 裁定（逐字）：「修复，并且这个面板要做成点击展开的，而不是直接
+ * 显示。」⇒ 本卡默认**收起**：上屏只有一行折叠入口（标题 + 状态摘要 + 展开箭头，
+ * aria-expanded/aria-controls + 原生 button 键盘可达），完整内容在 #desktop-write-panel
+ * 里默认 hidden，点击入口行才展开（形态复用设置页既有 .set-disclosure —— 服务商/模型
+ * 两处同源，不新造第二套折叠组件）。
+ */
 export function desktopWriteSectionHTML() {
+  return `<button type="button" class="set-disclosure desktop-write-entry" id="desktop-write-entry"
+      aria-expanded="false" aria-controls="desktop-write-panel">
+      <span class="set-disclosure-label">${esc(t('settings.desktopWriteTitle'))}</span>
+      <span class="st-badge" id="desktop-write-summary" data-tone="mut">${esc(t('settings.desktopWriteSummaryLoading'))}</span>
+      <span class="set-disclosure-chevron" aria-hidden="true">›</span>
+    </button>
+    <div class="desktop-write-panel" id="desktop-write-panel" hidden>${desktopWritePanelHTML()}</div>`;
+}
+
+/** 展开态内容（开关/上限/卡时限/急停组/每会话快照；默认不上屏）。 */
+function desktopWritePanelHTML() {
   return setGroup(
     setRow({
       title: t('settings.desktopWriteEnable'),
@@ -60,7 +79,9 @@ export function desktopWriteSectionHTML() {
         control: '<span class="st-badge" id="desktop-write-kill-state" data-tone="mut">—</span>',
         hint: t('settings.desktopWriteKillAllHint'),
       })
-        + '<div class="set-actions">'
+        // set-actions-wrap：本组三钮在 390px 手机档按内容宽度排布并允许折行
+        // （等分列 + 省略号会把「一键急停」这类标签剪掉，见 css 段注释）。
+        + '<div class="set-actions set-actions-wrap">'
         + `<button type="button" class="cfg-btn set-btn set-btn-danger" id="desktop-write-kill">${esc(t('settings.desktopWriteKillAllBtn'))}</button>`
         + `<button type="button" class="cfg-btn set-btn" id="desktop-write-resume">${esc(t('settings.desktopWriteResumeAll'))}</button>`
         + `<button type="button" class="cfg-btn set-btn" id="desktop-write-allow-all">${esc(t('settings.desktopWriteAllowAll'))}</button>`
@@ -93,6 +114,9 @@ export function mountDesktopWriteSection(container) {
   container.innerHTML = desktopWriteSectionHTML();
 
   const el = (id) => document.getElementById(id);
+  const entry = el('desktop-write-entry');
+  const panel = el('desktop-write-panel');
+  const summary = el('desktop-write-summary');
   const toggle = el('toggle-desktop-write');
   const limitInput = el('desktop-write-limit');
   const timeoutVal = el('desktop-write-timeout');
@@ -122,9 +146,41 @@ export function mountDesktopWriteSection(container) {
 
   const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
 
+  // ── 折叠入口（默认收起；点击展开即按需刷新状态）────────────────────────────
+  // 入口是原生 <button>（Enter/Space 天然可达），开合语义走 aria-expanded +
+  // aria-controls；收起时整段 #desktop-write-panel hidden（控件同时离开 tab 序）。
+  let expanded = false;
+  const setExpanded = (next) => {
+    expanded = !!next;
+    entry?.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (panel) panel.hidden = !expanded;
+  };
+  entry?.addEventListener('click', () => {
+    setExpanded(!expanded);
+    // 展开即取一次真实状态（收起期只画摘要，面板内读数可能已过期）。
+    if (expanded) void refresh();
+  });
+
+  /** 收起态摘要：面板唯一的上屏读数（作者要求的「精简状态摘要」）。 */
+  const paintSummary = (status) => {
+    if (!summary) return;
+    const n = status.sessionLimit ?? status.sessionLimitDefault ?? 3;
+    if (status.killAll) {
+      summary.textContent = t('settings.desktopWriteSummaryFrozen');
+      summary.dataset.tone = 'err';
+    } else if (!status.enabled) {
+      summary.textContent = t('settings.desktopWriteSummaryOff');
+      summary.dataset.tone = 'mut';
+    } else {
+      summary.textContent = t('settings.desktopWriteSummaryOn', { n });
+      summary.dataset.tone = 'ok';
+    }
+  };
+
   const paint = (status) => {
     if (disposed || !status) return;
     lastStatus = status;
+    paintSummary(status);
     setToggleState(toggle, !!status.enabled);
     if (document.activeElement !== limitInput) {
       limitInput.value = String(status.sessionLimit ?? status.sessionLimitDefault ?? 3);
