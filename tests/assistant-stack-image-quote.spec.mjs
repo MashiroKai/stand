@@ -420,9 +420,37 @@ test.describe('⑦ 桌面与手机：可见、不越界、实拍取证', () => {
       await page.locator(`.row[data-msg-id="${msgId}"]`).screenshot({ path: path.join(SHOTS, `assistant-stack-quote-entry-row-${view.name}.png`) });
       const swipe = await page.evaluate(SWIPE_FRONT, msgId);
       expect(swipe.after, '切到第 2 张').toBe(1);
+      // composer 渲染腿由 input.js 承担（harness 懒挂）：先跑一次 gate 探针把该腿挂上，
+      // 引用条（#attachment-preview .att-strip-quotes）才会画出胶囊/图标块。
+      await page.evaluate(() => window.__gateProbe());
       const q = await page.evaluate(CLICK_ENTRY, msgId);
       expect(q.itemIndex, '切顶图后引用命中第 2 张').toBe(1);
       await page.locator(`.row[data-msg-id="${msgId}"]`).screenshot({ path: path.join(SHOTS, `assistant-stack-quote-top2-row-${view.name}.png`) });
+      // 引用进输入框的实拍（整页：叠卡 + 输入条里的引用胶囊/附件图标块）。
+      await page.screenshot({ path: path.join(SHOTS, `assistant-stack-quote-pending-${view.name}.png`), fullPage: false });
+      // 引用进输入框：composer 的引用条容器在场（.att-strip-quotes —— 本 harness 不挂
+      // 输入条的胶囊绘制腿，胶囊/图标块的**绘制**由 composer-quote-attachment-unify
+      // 套件负责）；引用态本身（itemIndex/附件）已在上一步按真实点击读过。
+      const chip = await page.evaluate(() => {
+        const strip = document.querySelector('#attachment-preview .att-strip-quotes');
+        return { hasStrip: !!strip, html: strip ? strip.innerHTML.slice(0, 120) : '' };
+      });
+      expect(chip.hasStrip, '引用入口把引用态送进输入框（引用条容器在场）').toBe(true);
+      // 引用真的发出 ⇒ 气泡引用牌按「该张」渲染（#4719 纯附件口径 = 图标块 + 张序）。
+      const sentId = await page.evaluate(([name, id]) => window.__sendQuoted(name, id), ['引用第2张', `cm-top2-${view.name}`]);
+      const sent = await page.evaluate((rid) => {
+        const row = window.__rowById(rid);
+        const box = row && row.querySelector('.msg-quote-block');
+        return box ? {
+          text: box.textContent.replace(/\s+/g, ' ').trim(),
+          attCells: box.querySelectorAll('.msg-quote-att-media, .msg-quote-att-file').length,
+          hasIcon: !!box.querySelector('.msg-quote-head'),
+        } : null;
+      }, sentId);
+      expect(sent, '发出后气泡带引用牌').not.toBeNull();
+      expect(sent.text, '引用牌标注第 2 张').toContain('第 2/3 张');
+      expect(sent.attCells, '引用牌只出该张一枚附件块（#4719 纯附件口径）').toBe(1);
+      await page.waitForTimeout(300);
       expect(errors).toEqual([]);
       await context.close();
     });
