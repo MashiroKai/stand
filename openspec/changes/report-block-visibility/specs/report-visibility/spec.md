@@ -2,7 +2,7 @@
 
 ### Requirement: [RV-REQ-001] Limit the root user-visible face
 
-Root session messages SHALL expose only report block bodies on user-facing surfaces. Non-root session messages SHALL retain their existing presentation, except that the `<report>` and `</report>` markers SHALL never reach a social channel's text — the channel face removes those two markers and keeps every other byte. Outside content SHALL be available in the existing turn badge.
+Root session messages SHALL expose only report block bodies on user-facing surfaces. Non-root session messages other than temp sessions SHALL retain their existing presentation, except that the `<report>` and `</report>` markers SHALL never reach a social channel's text — the channel face removes those two markers and keeps every other byte. Outside content SHALL be available in the existing turn badge. Temp sessions present the SAME face as the root session (author ruling 2026-12-14, picked in the author's temp session): balanced blocks render block bodies only, zero-block replies fold into the turn badge, and an empty pair collapses the whole line.
 
 #### Scenario: [RV-SCN-001] Extract root report bodies
 
@@ -45,6 +45,15 @@ The report discipline SHALL be injected on the sessions a user reads — the roo
 - **WHEN** a temp or ask reply contains a balanced report block
 - **THEN** the visible bubble renders only the block bodies
 - **AND** no `<report>` or `</report>` marker is visible in the transcript
+- **AND** the outside lines are not visible on the reply face (author ruling 2026-12-14: the temp display face is identical to the root session's)
+
+#### Scenario: [RV-SCN-007] Temp zero-block and empty-pair faces match the root face
+
+- **WHEN** a temp reply of the root agent carries no balanced report block, or only an empty pair
+- **THEN** the zero-block bubble is folded by default (stamped `data-nf-zero-output`, content kept in the DOM, footer not rendered) and the empty pair collapses the whole line — identical to the root session's faces
+- **AND** the turn badge's expand primitive (the same `swapOutputFaces` entry the root face uses) unfolds the full source text and folds it back
+- **AND** a non-root temp session keeps its free face verbatim (the frame stamp for temp is always false, so the discipline never swallows it)
+- **AND** the temp shell's CSS restore档 (botMode.css) exempts rows carrying the zero/empty stamps — the `!important` conversational restores must never force a folded row open
 
 ### Requirement: [RV-REQ-005] Child progress carries block bodies only
 
