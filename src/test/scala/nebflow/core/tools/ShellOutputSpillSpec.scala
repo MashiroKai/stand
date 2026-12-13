@@ -67,17 +67,22 @@ class ShellOutputSpillSpec extends FunSuite:
   end SynthLinesStream
 
   /**
-   * 稳定化的已用堆读数：多轮 `System.gc` + 短眠，取**最小值**（= 保留集大小）。
+   * 稳定化的已用堆读数：多轮 `System.gc`，取**最小值**（= 保留集大小）。
    * 单轮 GC 留 eden 垃圾 ⇒ 读数会被 ~1MB 级噪声带偏；取 4 轮最小值的目的是让
    * 「100MB 输出后的保留量」这唯一被测属性可复现（改前 13MB / 改后 <1MB 量级差 10 倍，
    * 与噪声 1MB 同量级，必须压噪——本 spec 曾在 1110KB 处误红一次）。
+   *
+   * 读数在 `System.gc()` **返回后立即**取（无 sleep）：HotSpot 全量 GC 是 STW——
+   * GC 期间全体 mutator 暂停，返回瞬间的 used heap 就是真保留集；原来的
+   * `sleep(150)` 恰好把其它 suite 的并发分配重新放进来（全量测试并行跑时
+   * ~1MB/s 量级），是 2026-12-13 runner 上 1139KB 误红的直接机制。收敛轮
+   * （相邻两次差 < 128KB）继续兜底残余噪声。
    */
   private def usedHeapBytes(): Long =
     var min = Long.MaxValue
     var i = 0
     while i < 4 do
       System.gc()
-      Thread.sleep(150L)
       val rt = Runtime.getRuntime
       val v = rt.totalMemory() - rt.freeMemory()
       if v < min then min = v

@@ -192,7 +192,14 @@ private[gateway] object ProjectOpenApps:
             loBin.map(p => App("libre-calc", "LibreOffice Calc", List(p, "--calc")))
           ).flatten
         case _ => Nil
-      specific ++ onPath("xdg-open").map(p => App("system", "系统默认应用", List(p))).toList
+      // 系统默认应用 = 与 Windows / macOS 两腿同口径的**无条件**收尾项（契约：
+      // "always includes system default on supported OS"——Linux 是受支持宿主，
+      // deb/appimage 同版发布）。有 xdg-open ⇒ 沿用解析出的绝对路径（行为逐字节
+      // 不变）；无桌面宿主（headless CI 等）⇒ 落裸名 `xdg-open`，点开时得到显式
+      // opener-failed——禁静默，但菜单项不缺席。
+      specific :+ onPath("xdg-open")
+        .map(p => App("system", "系统默认应用", List(p)))
+        .getOrElse(App("system", "系统默认应用", List("xdg-open")))
     else Nil
 
   /** Office 入口探测（对外唯一入口）：结果同样补上本机原生图标源。 */
@@ -267,10 +274,16 @@ private[gateway] object ProjectOpenApps:
       }
     }
 
-  private[gateway] def pathDirectories(env: Map[String, String]): List[String] =
+  /**
+   * PATH 目录表。**分隔符跟随被检 OS**：windows 腿的 PATH 是 `;` 分隔——Linux/macOS
+   * 测试宿主上 `java.io.File.pathSeparator` 是 `:`，会把 `C:\tools\bin` 按**盘符冒号**
+   * 劈成 `C` + `\tools\bin`（2026-12-13 runner 实证：windows PATH 腿在 Linux 宿主
+   * 恒空 ⇒ 两条 windows 腿测试连红）。windows 候选表是纯字符串几何，宿主无关。
+   */
+  private[gateway] def pathDirectories(env: Map[String, String], os: HostOs): List[String] =
     env
       .getOrElse("PATH", "")
-      .split(java.io.File.pathSeparator)
+      .split(if os == HostOs.Windows then ";" else java.io.File.pathSeparator)
       .iterator
       .map(_.trim)
       .filter(_.nonEmpty)
@@ -499,7 +512,7 @@ private[gateway] object ProjectOpenApps:
 
   /** 宿主自带入口（文件管理器/终端）：不再是唯一下拉内容，但仍是任何主机都有的可用项。 */
   private[gateway] def systemEntries(os: HostOs, env: Map[String, String], probe: Probe): List[App] =
-    val pathDirs = pathDirectories(env)
+    val pathDirs = pathDirectories(env, os)
     os match
       case HostOs.Mac =>
         val open = "/usr/bin/open"
@@ -541,7 +554,7 @@ private[gateway] object ProjectOpenApps:
 
   /** 本机编辑器探测（纯函数面：OS/环境/探测面全部注入，测试可跨平台断言）。 */
   private[gateway] def detectEditors(os: HostOs, env: Map[String, String], probe: Probe): List[App] =
-    val pathDirs = pathDirectories(env)
+    val pathDirs = pathDirectories(env, os)
     val found = os match
       case HostOs.Windows =>
         editors.flatMap(windowsEditor(_, env, pathDirs, probe)) ++ jetbrainsWindows(env, probe)
@@ -584,7 +597,15 @@ private[gateway] object ProjectOpenApps:
     (relativeTokens ++ absoluteTokens).iterator
       .map { case (raw, isRelative) =>
         val candidate =
-          if isRelative then Try(Paths.get(shimDir, raw).normalize().toString).getOrElse(raw) else raw
+          if isRelative then
+            // `%~dp0` 相对式是 **Windows 批几何**（`..\Code.exe`）：分隔符统一到宿主
+            // 分隔符再走 Paths.get/normalize，windows 腿因此在 Linux/macOS 测试宿主
+            // 上同样可解析（shim 文本落在真盘，测试宿主只是借用文件系统存文本；
+            // 生产面仅在 Windows host 走到本腿，行为逐字节不变）。
+            Try(
+              Paths.get(shimDir, raw.replace('\\', java.io.File.separatorChar)).normalize().toString
+            ).getOrElse(raw)
+          else raw
         candidate
       }
       .filter(probe.isFile)

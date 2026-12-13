@@ -105,35 +105,44 @@ private[gateway] object RevealPathRoutes:
               RevealPath.platform() match
                 case None =>
                   IO.pure(unsupported(s"unrecognised host OS: ${sys.props.getOrElse("os.name", "")}"))
-                case Some(p) if RevealPath.opener(p).isEmpty =>
+                // dryRun 探测腿问的是「文件还在不在」而非「装没装打开器」——打开器
+                // 缺失的宿主（无桌面 Linux 等）照样放行探测回执（与远端腿
+                // [[nebflow.neblink.misc.RevealPathAction]] dryRun 同语义）；非
+                // dryRun 的真「揭示」才要求打开器在场。
+                case Some(p) if !dryRun && RevealPath.opener(p).isEmpty =>
                   IO.pure(unsupported(s"no file-manager opener on this host (${p.id})"))
                 case Some(p) =>
                   RevealPath.resolvePath(rawPath).flatMap {
                     case Left(refusal) => IO.pure(refusalResponse(refusal))
                     case Right(real) =>
-                      RevealPath.argvFor(p, real) match
-                        case None => IO.pure(unsupported(s"no file-manager opener on this host (${p.id})"))
-                        case Some(argv) =>
-                          // 回报面把「平台 / 文案归属 / realpath / argv」一起给出：证据面
-                          // 无需再猜命令是什么（且 argv 里的路径就是执行用的那一份）。
-                          val descriptor = Json.obj(
-                            "platform" -> p.id.asJson,
-                            "target" -> p.target.asJson,
-                            "path" -> real.toString.asJson,
-                            "command" -> argv.asJson
-                          )
-                          if dryRun then
-                            Ok(
-                              descriptor.deepMerge(
-                                Json.obj(
-                                  "ok" -> true.asJson,
-                                  "exists" -> true.asJson,
-                                  "regularFile" -> true.asJson,
-                                  "dryRun" -> true.asJson
-                                )
-                              )
+                      val argvOpt = RevealPath.argvFor(p, real)
+                      // 回报面把「平台 / 文案归属 / realpath / argv」一起给出：证据面
+                      // 无需再猜命令是什么（且 argv 里的路径就是执行用的那一份）；
+                      // argv 解析不出（无打开器）的 dryRun 回执不带 command 字段。
+                      val descriptor = Json
+                        .obj(
+                          "platform" -> p.id.asJson,
+                          "target" -> p.target.asJson,
+                          "path" -> real.toString.asJson
+                        )
+                        .deepMerge(
+                          argvOpt.map(argv => Json.obj("command" -> argv.asJson)).getOrElse(Json.obj())
+                        )
+                      if dryRun then
+                        Ok(
+                          descriptor.deepMerge(
+                            Json.obj(
+                              "ok" -> true.asJson,
+                              "exists" -> true.asJson,
+                              "regularFile" -> true.asJson,
+                              "dryRun" -> true.asJson
                             )
-                          else
+                          )
+                        )
+                      else
+                        argvOpt match
+                          case None => IO.pure(unsupported(s"no file-manager opener on this host (${p.id})"))
+                          case Some(argv) =>
                             RevealPath.launch(argv).attempt.flatMap {
                               case Right(0) =>
                                 Ok(descriptor.deepMerge(Json.obj("ok" -> true.asJson, "revealed" -> true.asJson)))
@@ -162,7 +171,6 @@ private[gateway] object RevealPathRoutes:
                                   )
                                 )
                             }
-                          end if
                   }
               end match
           }

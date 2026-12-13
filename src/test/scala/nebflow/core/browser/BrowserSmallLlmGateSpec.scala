@@ -31,9 +31,16 @@ class BrowserSmallLlmGateSpec extends CatsEffectSuite:
   override def afterEach(context: AfterEach): Unit =
     nebflow.shared.PathUtil.setDataRoot(previousRoot)
 
-  /** 写一个模型槽的 agent.json（`preferred` 即 `provider/model` 引用）。 */
+  /**
+   * 写一个模型槽的 agent.json（`preferred` 即 `provider/model` 引用）。
+   *
+   * 槽名必须先过 `ModelRoles.canonicalSlotName` 归一——生产写面（设置面板 /
+   * REST PUT /agents/:name/model）就是这样落的：`Nebula` / `main` 只是历史别名，
+   * 唯一落点是 `agents/bot-default/`。fixture 不归一就会写进「没人读的目录」，
+   * 读面（`ownChainOf`）静默 follow 缺省 ⇒ 假红（本件最初形态正是如此）。
+   */
   private def writeSlot(slot: String, preferred: String): Unit =
-    val dir = root / "agents" / slot
+    val dir = root / "agents" / nebflow.core.ModelRoles.canonicalSlotName(slot)
     os.makeDir.all(dir)
     os.write.over(dir / "agent.json", s"""{"model":{"preferred":"$preferred"}}""")
 
