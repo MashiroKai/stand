@@ -6,6 +6,7 @@ import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botIdentityPill.js';
+import { openAppIconSvg } from './openAppIcons.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -1298,19 +1299,22 @@ function playCardEnter(card) {
   }, reduced ? PROJECT_NEW_EMPHASIS_REDUCED_MS : PROJECT_NEW_EMPHASIS_MS);
 }
 
+// ── 打开方式偏好（editor-auto-detect 批 2026-12-12）─────────────────────────────
+// 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」——下拉内容改为后端
+// 探测到的本机已安装编辑器（GET /api/project-open-apps），手输可执行文件路径的
+// `custom` 形态整体退役；旧偏好里的 `custom` 在读取时回落到「内置」。
 const PROJECT_OPEN_STORAGE_KEY = 'stand.projectOpenApp';
-const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置', customPath: '' };
+const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置' };
 
 function loadSelectedProjectApp() {
   try {
     const raw = localStorage.getItem(PROJECT_OPEN_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_OPEN_APP };
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.id === 'string' && parsed.id) {
+    if (parsed && typeof parsed.id === 'string' && parsed.id && parsed.id !== 'custom') {
       return {
         id: parsed.id,
         label: typeof parsed.label === 'string' && parsed.label ? parsed.label : parsed.id,
-        customPath: typeof parsed.customPath === 'string' ? parsed.customPath : '',
       };
     }
   } catch (_) {}
@@ -1320,12 +1324,10 @@ function loadSelectedProjectApp() {
 function saveSelectedProjectApp(sel) {
   selectedProjectApp = sel.id;
   selectedProjectLabel = sel.label;
-  selectedCustomPath = sel.customPath || '';
   try {
     localStorage.setItem(PROJECT_OPEN_STORAGE_KEY, JSON.stringify({
       id: selectedProjectApp,
       label: selectedProjectLabel,
-      customPath: selectedCustomPath,
     }));
   } catch (_) {}
 }
@@ -1333,25 +1335,8 @@ function saveSelectedProjectApp(sel) {
 const initialOpenApp = loadSelectedProjectApp();
 let selectedProjectApp = initialOpenApp.id;
 let selectedProjectLabel = initialOpenApp.label;
-let selectedCustomPath = initialOpenApp.customPath;
+// 已选项的原生图标 URL（后端按 appId 下发；空串 = 没有可提取的原生图标 ⇒ 通用回落）。
 let selectedProjectIcon = '';
-const projectIconCache = new Map();
-
-function shortEditorLabel(rawPath) {
-  const parts = String(rawPath || '').trim().split(/[\\/]/).filter(Boolean);
-  const base = parts[parts.length - 1] || '自定义';
-  return base.replace(/\.(exe|cmd|bat|com|app)$/i, '') || base;
-}
-
-async function projectAppIcon(app) {
-  if (!app.icon) return '';
-  if (!projectIconCache.has(app.icon)) {
-    projectIconCache.set(app.icon, fetch(app.icon, { headers: authHeaders() })
-      .then(response => response.ok ? response.blob() : Promise.reject())
-      .then(blob => URL.createObjectURL(blob)).catch(() => ''));
-  }
-  return projectIconCache.get(app.icon);
-}
 
 function updateProjectOpenSplit(split) {
   if (!split) return;
@@ -1361,32 +1346,23 @@ function updateProjectOpenSplit(split) {
   const labelSlot = primary.querySelector('.project-open-primary-label');
   const displayLabel = selectedProjectApp === 'builtin'
     ? '内置'
-    : (selectedProjectLabel || (selectedProjectApp === 'custom' ? shortEditorLabel(selectedCustomPath) : selectedProjectApp));
+    : (selectedProjectLabel || selectedProjectApp);
   if (labelSlot) labelSlot.textContent = displayLabel;
   primary.title = `使用 ${displayLabel} 打开工作区`;
   primary.setAttribute('aria-label', `使用 ${displayLabel} 打开工作区`);
   if (!iconSlot) return;
   iconSlot.innerHTML = '';
-  if (selectedProjectApp === 'builtin') {
-    const icon = document.createElement('i');
-    icon.dataset.lucide = 'folder-open';
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
-  } else if (selectedProjectIcon) {
+  // 图标单源（作者令 2026-12-12）：渲染后端从本机已安装应用本体提取的**真实原生图标**；
+  // 已选编辑器与下拉里那一条必须是同一张图。取不到就回落通用图标（不手绘任何品牌图形）。
+  if (selectedProjectIcon) {
     const image = document.createElement('img');
     image.className = 'project-open-current-icon';
     image.alt = '';
     image.src = selectedProjectIcon;
-    image.onerror = () => image.remove();
+    image.onerror = () => { iconSlot.innerHTML = openAppIconSvg(selectedProjectApp); };
     iconSlot.append(image);
   } else {
-    const iconName = selectedProjectApp === 'terminal'
-      ? 'terminal'
-      : (selectedProjectApp === 'file-manager' ? 'folder-open' : 'code-2');
-    const icon = document.createElement('i');
-    icon.dataset.lucide = iconName;
-    iconSlot.append(icon);
-    import('./utils.js').then(({ createIconsIn }) => createIconsIn(primary));
+    iconSlot.innerHTML = openAppIconSvg(selectedProjectApp);
   }
 }
 
@@ -1401,142 +1377,103 @@ async function openWorkspaceWithSelection(name, path, sel) {
     openExplorerAt(path);
     return;
   }
-  const payload = sel.id === 'custom'
-    ? { path, app: 'custom', customPath: sel.customPath || '' }
-    : { path, app: sel.id };
   const response = await fetch(`/api/projects/${encodeURIComponent(name)}/open-in-app`, {
     method: 'POST',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ path, app: sel.id }),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Open failed');
 }
 
+/** 本机编辑器自动检测结果（后端跨平台探测）。固定带 `?refresh=1`：下拉每次打开都
+ *  静默重探（服务端 60s 缓存只服务 `POST open-in-app` 的 id 解析），因此没有「重新
+ *  检测」按钮也不会有陈旧列表。 */
+async function fetchInstalledOpenApps() {
+  try {
+    const response = await fetch('/api/project-open-apps?refresh=1', { headers: authHeaders() });
+    if (!response.ok) return { apps: [], error: `HTTP ${response.status}` };
+    const data = await response.json();
+    const apps = Array.isArray(data?.apps)
+      ? data.apps.filter(app => app && typeof app.id === 'string' && app.id && app.id !== 'builtin')
+      : [];
+    return { apps, error: '' };
+  } catch (error) {
+    return { apps: [], error: String(error?.message || error) };
+  }
+}
+
+/** 下拉行（首列原生图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。
+ *  图标单源 = 后端按 appId 下发的**本机应用真实图标**（作者令 2026-12-12：用它们的原图标）；
+ *  只有提取不到时 `openAppIcons.js` 才给通用回落。 */
+function buildProjectOpenAppItem(app, isChecked, name, path) {
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.setAttribute('role', 'menuitemradio');
+  item.setAttribute('aria-checked', String(isChecked));
+  item.dataset.appId = app.id;
+  item.dataset.appKind = app.kind || '';
+  if (app.path) item.title = app.path;
+  item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
+  const iconSlot = item.firstElementChild;
+  if (app.iconUrl) {
+    const image = document.createElement('img');
+    image.src = app.iconUrl;
+    image.alt = '';
+    image.decoding = 'async';
+    // 加载失败 ⇒ 降级为通用回落图标（不留空槽）。
+    image.onerror = () => { iconSlot.innerHTML = openAppIconSvg(app.id); };
+    iconSlot.append(image);
+  } else {
+    iconSlot.innerHTML = openAppIconSvg(app.id);
+  }
+  item.addEventListener('click', async () => {
+    closeProjectOpenMenu();
+    try {
+      await openWorkspaceWithSelection(name, path, app);
+      selectedProjectIcon = app.iconUrl || '';
+      saveSelectedProjectApp({ id: app.id, label: app.label });
+      updateAllProjectOpenSplits();
+    } catch (error) { window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error'); }
+  });
+  return item;
+}
+
 let closeProjectOpenMenu = () => {};
+/** 下拉内容 = 「内置」+ 后端探测到的本机编辑器。
+ *  作者令 2026-12-12：去掉手动「重新检测」按钮 —— 每次打开下拉都**静默重探**一次
+ *  （`?refresh=1` 绕过服务端 60s 缓存），用户装完编辑器重开下拉即可看到，无需额外操作。 */
 async function showProjectOpenMenu(caretBtn, name) {
   closeProjectOpenMenu();
   const path = caretBtn.getAttribute('data-open-menu') || '';
   if (!path) return;
-  let apps = [];
-  try {
-    const response = await fetch('/api/project-open-apps', { headers: authHeaders() });
-    if (response.ok) apps = (await response.json()).apps || [];
-  } catch (_) { /* Built-in remains available offline. */ }
+  const detected = await fetchInstalledOpenApps();
+  // 图标直连（同源会话 cookie；与 `/api/bots/<id>/avatar` 同一条通路）：后端只按 appId 出图。
+  detected.apps.forEach(app => { app.iconUrl = app.icon || ''; });
+  // 已选项的原生图标：把持久化的选择与本次探测结果对齐，触发钮与下拉里那一条渲染同一张图。
+  const current = detected.apps.find(app => app.id === selectedProjectApp);
+  if (current && current.iconUrl && current.iconUrl !== selectedProjectIcon) {
+    selectedProjectIcon = current.iconUrl;
+    updateAllProjectOpenSplits();
+  }
   const menu = document.createElement('div');
   menu.className = 'project-open-menu';
   menu.setAttribute('role', 'menu');
-  const options = [{ id: 'builtin', label: '内置', customPath: '' }, ...apps.map(a => ({ ...a, customPath: '' }))];
-  if (selectedProjectApp === 'custom' && selectedCustomPath) {
-    options.push({
-      id: 'custom',
-      label: selectedProjectLabel || shortEditorLabel(selectedCustomPath),
-      customPath: selectedCustomPath,
-    });
-  }
-  await Promise.all(apps.map(async app => { app.iconUrl = await projectAppIcon(app); }));
-  for (const app of options) {
-    const isChecked = app.id === selectedProjectApp && (app.id !== 'custom' || app.customPath === selectedCustomPath);
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', String(isChecked));
-    item.dataset.appId = app.id;
-    item.innerHTML = `<span class="project-open-app-icon"></span><span class="project-open-app-label">${esc(app.label)}</span><span aria-hidden="true">${isChecked ? '✓' : ''}</span>`;
-    if (app.iconUrl) {
-      const image = document.createElement('img'); image.src = app.iconUrl; image.alt = '';
-      image.onerror = () => image.remove(); item.firstElementChild.append(image);
-    } else {
-      const iconName = app.id === 'builtin' || app.id === 'file-manager'
-        ? 'folder-open'
-        : (app.id === 'terminal' ? 'terminal' : 'code-2');
-      item.firstElementChild.innerHTML = `<i data-lucide="${iconName}"></i>`;
-      import('./utils.js').then(({ createIconsIn }) => createIconsIn(item));
-    }
-    item.addEventListener('click', async () => {
-      closeProjectOpenMenu();
-      try {
-        await openWorkspaceWithSelection(name, path, app);
-        selectedProjectIcon = app.iconUrl || '';
-        saveSelectedProjectApp({
-          id: app.id,
-          label: app.id === 'custom' ? shortEditorLabel(app.customPath) : app.label,
-          customPath: app.customPath || '',
-        });
-        updateAllProjectOpenSplits();
-      } catch (error) { window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error'); }
-    });
-    menu.append(item);
+  const builtin = { id: 'builtin', label: '内置' };
+  menu.append(buildProjectOpenAppItem(builtin, selectedProjectApp === 'builtin', name, path));
+  for (const app of detected.apps) {
+    const isChecked = app.id === selectedProjectApp;
+    menu.append(buildProjectOpenAppItem(app, isChecked, name, path));
   }
 
-  const sep = document.createElement('div');
-  sep.className = 'project-open-menu-sep';
-  sep.setAttribute('role', 'separator');
-  menu.append(sep);
+  if (detected.apps.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'project-open-empty';
+    empty.dataset.openAppsEmpty = '1';
+    empty.textContent = detected.error ? '检测本机编辑器失败，可稍后重开本菜单' : '未检测到本机已安装的编辑器';
+    menu.append(empty);
+  }
 
-  const otherBtn = document.createElement('button');
-  otherBtn.type = 'button';
-  otherBtn.className = 'project-open-other-btn';
-  otherBtn.setAttribute('role', 'menuitem');
-  otherBtn.dataset.openCustomEditor = '1';
-  otherBtn.innerHTML = '<span class="project-open-app-icon"><i data-lucide="sliders-horizontal"></i></span><span class="project-open-app-label">选择其他编辑器…</span><span aria-hidden="true"></span>';
-  import('./utils.js').then(({ createIconsIn }) => createIconsIn(otherBtn));
-
-  const customBox = document.createElement('form');
-  customBox.className = 'project-custom-editor-box';
-  customBox.hidden = true;
-  customBox.innerHTML = `
-    <div class="project-custom-editor-hint">输入本机编辑器可执行文件路径</div>
-    <div class="project-custom-editor-row">
-      <input type="text" class="project-custom-editor-input" placeholder="例如 C:\\Program Files\\...\\Code.exe" value="${esc(selectedCustomPath || '')}" />
-      <button type="submit" class="project-custom-editor-submit">打开</button>
-    </div>
-    <div class="project-custom-editor-error" hidden></div>
-  `;
-  customBox.addEventListener('click', (ev) => ev.stopPropagation());
-  otherBtn.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    customBox.hidden = !customBox.hidden;
-    if (!customBox.hidden) {
-      const input = customBox.querySelector('.project-custom-editor-input');
-      input?.focus();
-      input?.select();
-    }
-  });
-  customBox.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const input = customBox.querySelector('.project-custom-editor-input');
-    const errEl = customBox.querySelector('.project-custom-editor-error');
-    const submitBtn = customBox.querySelector('.project-custom-editor-submit');
-    const customPath = (input?.value || '').trim();
-    if (!customPath) {
-      if (errEl) { errEl.textContent = '请输入编辑器可执行文件路径'; errEl.hidden = false; }
-      return;
-    }
-    if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
-    if (submitBtn) submitBtn.disabled = true;
-    try {
-      await openWorkspaceWithSelection(name, path, { id: 'custom', customPath });
-      selectedProjectIcon = '';
-      saveSelectedProjectApp({
-        id: 'custom',
-        label: shortEditorLabel(customPath),
-        customPath,
-      });
-      updateAllProjectOpenSplits();
-      closeProjectOpenMenu();
-    } catch (error) {
-      if (errEl) {
-        errEl.textContent = error.message || t('project.openWorkspaceFail');
-        errEl.hidden = false;
-      }
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-    }
-  });
-
-  menu.append(otherBtn, customBox);
   closeProjectOpenMenu = openDropdownMenu(caretBtn, menu);
 }
 
@@ -1558,7 +1495,6 @@ function bindProjectCard(card) {
       await openWorkspaceWithSelection(name, path, {
         id: selectedProjectApp,
         label: selectedProjectLabel,
-        customPath: selectedCustomPath,
       });
     } catch (error) {
       window.__showToast?.(error.message || t('project.openWorkspaceFail'), 'error');

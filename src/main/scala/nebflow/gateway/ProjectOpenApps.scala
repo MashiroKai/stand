@@ -1,54 +1,33 @@
 package nebflow.gateway
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+import io.circe.Json
+import io.circe.syntax.*
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
 /** Host-local application discovery and shell-free project opening. */
 private[gateway] object ProjectOpenApps:
-  final case class App(id: String, label: String, command: List[String], icon: Option[String] = None)
 
-  private val macIcons = Map(
-    "finder" -> "/System/Library/CoreServices/Finder.app/Contents/Resources/Finder.icns",
-    "vscode" -> "/Applications/Visual Studio Code.app/Contents/Resources/Code.icns",
-    "terminal" -> "/Applications/Utilities/Terminal.app/Contents/Resources/Terminal.icns",
-    "iterm" -> "/Applications/iTerm.app/Contents/Resources/iTerm2 App Icon for Release.icns",
-    "ms-word" -> "/Applications/Microsoft Word.app/Contents/Resources/MSWD.icns",
-    "ms-ppt" -> "/Applications/Microsoft PowerPoint.app/Contents/Resources/PPT3.icns",
-    "ms-excel" -> "/Applications/Microsoft Excel.app/Contents/Resources/XCEL.icns",
-    "wps-writer" -> "/Applications/wpsoffice.app/Contents/Resources/wpsoffice.icns",
-    "wps-pres" -> "/Applications/wpsoffice.app/Contents/Resources/wpsoffice.icns",
-    "wps-et" -> "/Applications/wpsoffice.app/Contents/Resources/wpsoffice.icns",
-    "libre-writer" -> "/Applications/LibreOffice.app/Contents/Resources/writer.icns",
-    "libre-impress" -> "/Applications/LibreOffice.app/Contents/Resources/impress.icns",
-    "libre-calc" -> "/Applications/LibreOffice.app/Contents/Resources/calc.icns"
+  /** `kind` = system（宿主自带入口：文件管理器/终端）或 editor（探测到的本机编辑器）。 */
+  final case class App(
+    id: String,
+    label: String,
+    command: List[String],
+    icon: Option[String] = None,
+    kind: String = "system",
+    path: Option[String] = None,
+    source: Option[String] = None
   )
 
-  def iconPath(app: App): Option[Path] =
-    macIcons.get(app.id).filter(exists).flatMap { source =>
-      Try {
-        val dir = nebflow.shared.PathUtil.dataRoot.toNIO.resolve("cache/app-icons")
-        Files.createDirectories(dir)
-        val target = dir.resolve(app.id + ".png")
-        if !Files.exists(target) || Files
-            .getLastModifiedTime(target)
-            .compareTo(Files.getLastModifiedTime(Paths.get(source))) < 0
-        then
-          val temporary = Files.createTempFile(dir, app.id, ".png")
-          try
-            val process =
-              new ProcessBuilder("/usr/bin/sips", "-s", "format", "png", source, "--out", temporary.toString)
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .start()
-            require(process.waitFor() == 0, "Icon conversion failed")
-            Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-          finally Files.deleteIfExists(temporary)
-        target
-      }.toOption
-    }
+  // 图标一律从**本机已安装的应用本身**提取（见下方「原生图标」段）；不再有任何手写品牌图形，
+  // 也不再有 `id -> 图标文件` 的硬编码映射表。
 
   private def executable(path: String): Boolean = Files.isExecutable(Paths.get(path))
   private def exists(path: String): Boolean = Files.exists(Paths.get(path))
@@ -128,7 +107,7 @@ private[gateway] object ProjectOpenApps:
     )
     firstExistingFile(candidates).orElse(onPath("soffice.exe"))
 
-  def detectOfficeApps(rawExt: String): List[App] =
+  private def detectOfficeAppsRaw(rawExt: String): List[App] =
     val ext = normalizeOfficeExt(rawExt)
     val os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
     if os.contains("mac") && executable("/usr/bin/open") then
@@ -216,38 +195,796 @@ private[gateway] object ProjectOpenApps:
       specific ++ onPath("xdg-open").map(p => App("system", "系统默认应用", List(p))).toList
     else Nil
 
-  def detect(): List[App] =
-    val os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
-    if os.contains("mac") && executable("/usr/bin/open") then
-      val open = "/usr/bin/open"
-      List(
-        Option.when(exists("/System/Library/CoreServices/Finder.app"))(App("finder", "Finder", List(open))),
-        Option.when(exists("/Applications/Visual Studio Code.app"))(
-          App("vscode", "VS Code", List(open, "-a", "Visual Studio Code"))
-        ),
-        Option.when(exists("/System/Applications/Utilities/Terminal.app"))(
-          App("terminal", "Terminal", List(open, "-a", "Terminal"))
-        ),
-        Option.when(exists("/Applications/iTerm.app"))(App("iterm", "iTerm", List(open, "-a", "iTerm")))
-      ).flatten
-    else if os.contains("linux") then
-      List(
-        onPath("xdg-open").map(p => App("file-manager", "File manager", List(p))),
-        onPath("code").map(p => App("vscode", "VS Code", List(p))),
-        onPath("cursor").map(p => App("cursor", "Cursor", List(p)))
-      ).flatten
-    else if os.contains("windows") then
-      List(
-        onPath("explorer.exe").map(p => App("file-manager", "File manager", List(p))),
-        onPath("code.cmd").orElse(onPath("Code.exe")).map(p => App("vscode", "VS Code", windowsCommand(p))),
-        onPath("cursor.cmd").orElse(onPath("Cursor.exe")).map(p => App("cursor", "Cursor", windowsCommand(p))),
-        onPath("wt.exe").map(p => App("terminal", "Windows Terminal", List(p, "-d")))
-      ).flatten
-    else Nil
+  /** Office 入口探测（对外唯一入口）：结果同样补上本机原生图标源。 */
+  def detectOfficeApps(rawExt: String): List[App] =
+    val found = detectOfficeAppsRaw(rawExt)
+    if found.isEmpty then found
+    else
+      val os = hostOs(System.getProperty("os.name", ""))
+      attachNativeIcons(os, found, sys.env.toMap, RealProbe)
 
-    end if
+  // ── 本机编辑器自动探测（editor-auto-detect 批 2026-12-12）───────────────────
+  //
+  // 事故形态（作者报障：「这个选择编辑器打开应该自动检测而不是用户指定」）：旧
+  // `detect()` 在 Windows 上**只查 PATH**（`onPath("code.cmd")` / `onPath("cursor.cmd")`），
+  // 而 VS Code / Cursor / Sublime / Notepad++ / JetBrains 的安装器默认**不写 PATH**，
+  // 于是下拉只剩「内置」，用户被迫手输可执行文件全路径。
+  //
+  // 现口径：每个已知编辑器家族给出「安装目录候选 + PATH 名 + .app 名」三张表，逐条
+  // 按**实际存在且是常规文件**校验后返回；同一真实路径（`toRealPath` 归一）只出一次。
+  // 探测面经 `Probe` 注入，因此候选表可在任意宿主上跨平台断言（spec 里用假文件系统
+  // 跑 mac/linux/windows 三张表）。零子进程：不调 `reg.exe`/`where.exe`，无控制台窗口
+  // 闪烁；结果按 `cacheTtlMs` 缓存，`detect(force = true)` 供前端「重新检测」绕过缓存。
 
-  end detect
+  /** 探测出来的候选身份：只有 existence/归一化两种事实，不含任何猜测。 */
+  private[gateway] trait Probe:
+    def isFile(path: String): Boolean
+    def isDir(path: String): Boolean
+    def list(dir: String): List[String]
+    def canonical(path: String): String
+
+  private[gateway] object RealProbe extends Probe:
+    def isFile(path: String): Boolean = Try(Files.isRegularFile(Paths.get(path))).getOrElse(false)
+    def isDir(path: String): Boolean = Try(Files.isDirectory(Paths.get(path))).getOrElse(false)
+
+    def list(dir: String): List[String] = Try {
+      val stream = Files.list(Paths.get(dir))
+      try stream.iterator().asScala.map(_.toString).toList
+      finally stream.close()
+    }.getOrElse(Nil)
+    def canonical(path: String): String = Try(Paths.get(path).toRealPath().toString).getOrElse(path)
+
+  private[gateway] enum HostOs:
+    case Windows, Mac, Linux, Other
+
+  private[gateway] def hostOs(osName: String): HostOs =
+    val name = Option(osName).getOrElse("").toLowerCase(Locale.ROOT)
+    if name.contains("windows") then HostOs.Windows
+    else if name.contains("mac") || name.contains("darwin") then HostOs.Mac
+    else if name.contains("linux") then HostOs.Linux
+    else HostOs.Other
+
+  /** 一个已知编辑器家族：三平台各自的可执行文件名/安装目录模板。 */
+  private[gateway] final case class EditorSpec(
+    id: String,
+    label: String,
+    windowsExe: List[String] = Nil,
+    windowsBin: List[String] = Nil,
+    macApps: List[String] = Nil,
+    unixBin: List[String] = Nil,
+    unixAbs: List[String] = Nil
+  )
+
+  private val templateKeys = List("PROGRAMFILES_X86", "PROGRAMFILES", "LOCALAPPDATA", "SYSTEMROOT", "USERPROFILE")
+
+  /** 安装目录模板展开：`{LOCALAPPDATA}` 等占位符缺环境变量时该候选整条作废（不猜路径）。 */
+  private[gateway] def expandTemplate(template: String, env: Map[String, String]): Option[String] =
+    templateKeys.foldLeft(Option(template)) { (acc, key) =>
+      acc.flatMap { text =>
+        val token = s"{$key}"
+        if !text.contains(token) then Some(text)
+        else env.get(key).map(_.trim).filter(_.nonEmpty).map(value => text.replace(token, value))
+      }
+    }
+
+  private[gateway] def pathDirectories(env: Map[String, String]): List[String] =
+    env
+      .getOrElse("PATH", "")
+      .split(java.io.File.pathSeparator)
+      .iterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .toList
+
+  private def homeDirectory(env: Map[String, String]): Option[String] =
+    List("USERPROFILE", "HOME").iterator.flatMap(env.get).map(_.trim).find(_.nonEmpty)
+
+  /** 已知编辑器家族表（产品名/候选路径均按官方安装器默认位置；无证据不列）。 */
+  private[gateway] val editors: List[EditorSpec] = List(
+    EditorSpec(
+      "vscode",
+      "VS Code",
+      windowsExe = List(
+        "{LOCALAPPDATA}\\Programs\\Microsoft VS Code\\Code.exe",
+        "{PROGRAMFILES}\\Microsoft VS Code\\Code.exe",
+        "{PROGRAMFILES_X86}\\Microsoft VS Code\\Code.exe"
+      ),
+      windowsBin = List("code.exe", "code.cmd"),
+      macApps = List("Visual Studio Code.app"),
+      unixBin = List("code"),
+      unixAbs = List("/usr/share/code/code", "/snap/bin/code", "/opt/visual-studio-code/code")
+    ),
+    EditorSpec(
+      "vscode-insiders",
+      "VS Code Insiders",
+      windowsExe = List(
+        "{LOCALAPPDATA}\\Programs\\Microsoft VS Code Insiders\\Code - Insiders.exe",
+        "{PROGRAMFILES}\\Microsoft VS Code Insiders\\Code - Insiders.exe"
+      ),
+      windowsBin = List("code-insiders.cmd"),
+      macApps = List("Visual Studio Code - Insiders.app"),
+      unixBin = List("code-insiders")
+    ),
+    EditorSpec(
+      "cursor",
+      "Cursor",
+      windowsExe = List(
+        "{LOCALAPPDATA}\\Programs\\cursor\\Cursor.exe",
+        "{LOCALAPPDATA}\\Programs\\Cursor\\Cursor.exe",
+        "{PROGRAMFILES}\\Cursor\\Cursor.exe"
+      ),
+      windowsBin = List("cursor.exe", "cursor.cmd"),
+      macApps = List("Cursor.app"),
+      unixBin = List("cursor"),
+      unixAbs = List("/opt/Cursor/cursor.AppImage")
+    ),
+    EditorSpec(
+      "windsurf",
+      "Windsurf",
+      windowsExe = List(
+        "{LOCALAPPDATA}\\Programs\\Windsurf\\Windsurf.exe",
+        "{PROGRAMFILES}\\Windsurf\\Windsurf.exe"
+      ),
+      windowsBin = List("windsurf.exe", "windsurf.cmd"),
+      macApps = List("Windsurf.app"),
+      unixBin = List("windsurf")
+    ),
+    EditorSpec(
+      "trae",
+      "Trae",
+      windowsExe = List(
+        "{LOCALAPPDATA}\\Programs\\Trae\\Trae.exe",
+        "{LOCALAPPDATA}\\Programs\\Trae CN\\Trae CN.exe",
+        "{PROGRAMFILES}\\Trae\\Trae.exe"
+      ),
+      windowsBin = List("trae.exe", "trae.cmd"),
+      macApps = List("Trae.app"),
+      unixBin = List("trae")
+    ),
+    EditorSpec(
+      "antigravity",
+      "Antigravity",
+      windowsExe = List(
+        "{LOCALAPPDATA}\\Programs\\Antigravity\\Antigravity.exe",
+        "{PROGRAMFILES}\\Antigravity\\Antigravity.exe"
+      ),
+      windowsBin = List("antigravity.exe", "antigravity.cmd"),
+      macApps = List("Antigravity.app"),
+      unixBin = List("antigravity")
+    ),
+    EditorSpec(
+      "zed",
+      "Zed",
+      windowsExe = List("{LOCALAPPDATA}\\Programs\\Zed\\Zed.exe", "{PROGRAMFILES}\\Zed\\Zed.exe"),
+      windowsBin = List("zed.exe", "zed.cmd"),
+      macApps = List("Zed.app"),
+      unixBin = List("zed")
+    ),
+    EditorSpec(
+      "zcode",
+      "ZCode",
+      windowsExe = List("{LOCALAPPDATA}\\Programs\\ZCode\\ZCode.exe", "{PROGRAMFILES}\\ZCode\\ZCode.exe"),
+      windowsBin = List("zcode.exe", "zcode.cmd"),
+      macApps = List("ZCode.app"),
+      unixBin = List("zcode")
+    ),
+    EditorSpec(
+      "sublime",
+      "Sublime Text",
+      windowsExe = List(
+        "{PROGRAMFILES}\\Sublime Text\\sublime_text.exe",
+        "{PROGRAMFILES}\\Sublime Text 3\\sublime_text.exe",
+        "{LOCALAPPDATA}\\Programs\\Sublime Text\\sublime_text.exe"
+      ),
+      windowsBin = List("subl.exe", "sublime_text.exe"),
+      macApps = List("Sublime Text.app"),
+      unixBin = List("subl", "sublime_text")
+    ),
+    EditorSpec(
+      "notepadpp",
+      "Notepad++",
+      windowsExe = List(
+        "{PROGRAMFILES}\\Notepad++\\notepad++.exe",
+        "{PROGRAMFILES_X86}\\Notepad++\\notepad++.exe",
+        "{LOCALAPPDATA}\\Programs\\Notepad++\\notepad++.exe"
+      ),
+      windowsBin = List("notepad++.exe", "notepad++.cmd")
+    )
+  )
+
+  /** JetBrains 家族：Toolbox 生成的 `scripts/<base>.cmd` 包装器 + 独立安装器的 `bin/<base>64.exe`。 */
+  private[gateway] val jetbrainsProducts: List[(String, String)] = List(
+    ("idea", "IntelliJ IDEA"),
+    ("pycharm", "PyCharm"),
+    ("webstorm", "WebStorm"),
+    ("goland", "GoLand"),
+    ("clion", "CLion"),
+    ("phpstorm", "PhpStorm"),
+    ("rubymine", "RubyMine"),
+    ("rider", "Rider"),
+    ("datagrip", "DataGrip"),
+    ("rustrover", "RustRover")
+  )
+
+  private def onPathName(names: List[String], pathDirs: List[String], probe: Probe): Option[String] =
+    pathDirs.iterator.flatMap(dir => names.iterator.map(name => Paths.get(dir, name).toString)).find(probe.isFile)
+
+  private def dedupe(apps: List[App], os: HostOs): List[App] =
+    val seen = scala.collection.mutable.LinkedHashMap.empty[String, App]
+    apps.foreach { app =>
+      val key = app.path
+        .map(p => if os == HostOs.Windows then p.toLowerCase(Locale.ROOT) else p)
+        .getOrElse(app.id)
+      if !seen.contains(key) then seen.put(key, app)
+    }
+    seen.values.toList
+
+  private def windowsEditor(
+    spec: EditorSpec,
+    env: Map[String, String],
+    pathDirs: List[String],
+    probe: Probe
+  ): Option[App] =
+    val fromInstallDir =
+      spec.windowsExe.iterator.flatMap(t => expandTemplate(t, env)).map(probe.canonical).find(probe.isFile)
+    val fromPath = onPathName(spec.windowsBin, pathDirs, probe).map(probe.canonical)
+    fromInstallDir.orElse(fromPath).map { exe =>
+      App(
+        spec.id,
+        spec.label,
+        windowsCommand(exe),
+        kind = "editor",
+        path = Some(exe),
+        source = Some(if fromInstallDir.isDefined then "install-dir" else "path")
+      )
+    }
+
+  private def macEditor(spec: EditorSpec, env: Map[String, String], pathDirs: List[String], probe: Probe): Option[App] =
+    val appDirs = List("/Applications") ++ homeDirectory(env).map(h => Paths.get(h, "Applications").toString)
+    val fromApp = appDirs.iterator
+      .flatMap(dir => spec.macApps.iterator.map(name => Paths.get(dir, name).toString))
+      .find(probe.isDir)
+      .map(probe.canonical)
+    val fromPath = onPathName(spec.unixBin, pathDirs, probe).map(probe.canonical)
+    fromApp.orElse(fromPath).map { target =>
+      val command = if fromApp.isDefined then List("/usr/bin/open", "-a", target) else List(target)
+      App(
+        spec.id,
+        spec.label,
+        command,
+        kind = "editor",
+        path = Some(target),
+        source = Some(if fromApp.isDefined then "app-bundle" else "path")
+      )
+    }
+
+  private def linuxEditor(
+    spec: EditorSpec,
+    env: Map[String, String],
+    pathDirs: List[String],
+    probe: Probe
+  ): Option[App] =
+    val fromPath = onPathName(spec.unixBin, pathDirs, probe).map(probe.canonical)
+    val fromAbs = spec.unixAbs.iterator.map(probe.canonical).find(probe.isFile)
+    fromPath.orElse(fromAbs).map { exe =>
+      App(
+        spec.id,
+        spec.label,
+        List(exe),
+        kind = "editor",
+        path = Some(exe),
+        source = Some(if fromPath.isDefined then "path" else "install-dir")
+      )
+    }
+
+  private def jetbrainsWindows(env: Map[String, String], probe: Probe): List[App] =
+    val toolboxScripts = expandTemplate("{LOCALAPPDATA}\\JetBrains\\Toolbox\\scripts", env).toList
+    val standalone = expandTemplate("{PROGRAMFILES}\\JetBrains", env).toList.flatMap(probe.list).filter(probe.isDir)
+    jetbrainsProducts.flatMap { case (base, label) =>
+      val fromToolbox = toolboxScripts.iterator
+        .flatMap(dir => List(s"$dir\\$base.cmd", s"$dir\\$base.bat", s"$dir\\$base.exe"))
+        .find(probe.isFile)
+        .map(p => (p, "toolbox"))
+      val fromStandalone = standalone.iterator
+        .flatMap(dir =>
+          List(Paths.get(dir, "bin", s"${base}64.exe").toString, Paths.get(dir, "bin", s"$base.exe").toString)
+        )
+        .find(probe.isFile)
+        .map(p => (p, "install-dir"))
+      fromToolbox.orElse(fromStandalone).map { case (rawPath, source) =>
+        val exe = probe.canonical(rawPath)
+        App(s"jetbrains-$base", label, windowsCommand(exe), kind = "editor", path = Some(exe), source = Some(source))
+      }
+    }
+
+  /** 宿主自带入口（文件管理器/终端）：不再是唯一下拉内容，但仍是任何主机都有的可用项。 */
+  private[gateway] def systemEntries(os: HostOs, env: Map[String, String], probe: Probe): List[App] =
+    val pathDirs = pathDirectories(env)
+    os match
+      case HostOs.Mac =>
+        val open = "/usr/bin/open"
+        List(
+          Option.when(probe.isDir("/System/Library/CoreServices/Finder.app"))(
+            App("finder", "Finder", List(open), path = Some("/System/Library/CoreServices/Finder.app"))
+          ),
+          Option.when(probe.isDir("/System/Applications/Utilities/Terminal.app"))(
+            App(
+              "terminal",
+              "Terminal",
+              List(open, "-a", "Terminal"),
+              path = Some("/System/Applications/Utilities/Terminal.app")
+            )
+          ),
+          Option.when(probe.isDir("/Applications/iTerm.app"))(
+            App("iterm", "iTerm", List(open, "-a", "iTerm"), path = Some("/Applications/iTerm.app"))
+          )
+        ).flatten
+      case HostOs.Linux =>
+        onPathName(List("xdg-open"), pathDirs, probe)
+          .map(p => App("file-manager", "File manager", List(p), path = Some(p)))
+          .toList
+      case HostOs.Windows =>
+        val explorer = List(
+          expandTemplate("{SYSTEMROOT}\\explorer.exe", env),
+          onPathName(List("explorer.exe"), pathDirs, probe)
+        ).flatten
+          .map(probe.canonical)
+          .find(probe.isFile)
+        val terminal = onPathName(List("wt.exe"), pathDirs, probe)
+          .map(probe.canonical)
+          .orElse(expandTemplate("{LOCALAPPDATA}\\Microsoft\\WindowsApps\\wt.exe", env).filter(probe.isFile))
+        List(
+          explorer.map(p => App("file-manager", "File manager", List(p), path = Some(p))),
+          terminal.map(p => App("terminal", "Windows Terminal", List(p, "-d"), path = Some(p)))
+        ).flatten
+      case HostOs.Other => Nil
+
+  /** 本机编辑器探测（纯函数面：OS/环境/探测面全部注入，测试可跨平台断言）。 */
+  private[gateway] def detectEditors(os: HostOs, env: Map[String, String], probe: Probe): List[App] =
+    val pathDirs = pathDirectories(env)
+    val found = os match
+      case HostOs.Windows =>
+        editors.flatMap(windowsEditor(_, env, pathDirs, probe)) ++ jetbrainsWindows(env, probe)
+      case HostOs.Mac => editors.flatMap(macEditor(_, env, pathDirs, probe))
+      case HostOs.Linux => editors.flatMap(linuxEditor(_, env, pathDirs, probe))
+      case HostOs.Other => Nil
+    dedupe(found, os)
+
+  // ── 原生图标（真实应用图标；作者令 2026-12-12：「为什么要自己绘制，我是说用它们的原图标」）──
+  //
+  // 口径：图标一律从**本机已安装的应用本身**取，不手绘任何品牌图形。
+  //  · Windows：`PrivateExtractIcons` 从真实 GUI .exe 的图标资源提 64×64（经单次
+  //    PowerShell/.NET 批量调用，一次进程覆盖整张菜单；结果按源文件 mtime+size 进进程内
+  //    缓存）。**关键坑**：PATH/Toolbox 命中的常是 `code.cmd`/`cursor.cmd` 这类 CLI shim，
+  //    批处理文件没有自己的图标资源 ⇒ 必须先把 shim 解析回它启动的真实 exe
+  //    （`resolveGuiExe`：读 shim 文本里的 `%~dp0..\Code.exe` / 绝对路径，再退到同级与上级
+  //    目录里同名 exe 的启发式），否则拿到的是 cmd.exe 的默认图标。
+  //  · macOS：`.app/Contents/Info.plist` 的 `CFBundleIconFile` → `Contents/Resources/*.icns`
+  //    → `sips` 转 64×64 png（无 plist 时退到 Resources 里第一张 .icns）。
+  //  · Linux：`*.desktop` 的 `Icon=`（绝对路径或 XDG 图标目录内的 png/svg）。
+  //
+  // 安全红线：图标只按**已探测到的 appId** 查表（路由不接收任何路径参数），源路径全部来自
+  // 探测结果本身，因此不存在路径穿越面。
+
+  /** CLI shim（.cmd/.bat）→ 它启动的真实 GUI exe；解析不出来就不猜（返回 None ⇒ 前端回落通用图标）。 */
+  private[gateway] def resolveGuiExe(execPath: String, probe: Probe): Option[String] =
+    val lower = execPath.toLowerCase(Locale.ROOT)
+    if lower.endsWith(".exe") then Option.when(probe.isFile(execPath))(execPath)
+    else if lower.endsWith(".cmd") || lower.endsWith(".bat") then
+      fromShimScript(execPath, probe).orElse(fromShimNeighbours(execPath, probe))
+    else None
+
+  /** 从 shim 文本里找它 exec 的 exe（VS Code/Cursor 写 `"%~dp0..\Code.exe"`，Toolbox 写绝对路径）。 */
+  private def fromShimScript(shimPath: String, probe: Probe): Option[String] =
+    val text = Try(new String(Files.readAllBytes(Paths.get(shimPath)), StandardCharsets.UTF_8)).getOrElse("")
+    val shimDir = Option(Paths.get(shimPath).getParent).map(_.toString).getOrElse("")
+    val relativeTokens = "%~dp0([^\"\\r\\n]*?\\.exe)".r.findAllMatchIn(text).map(m => (m.group(1), true)).toList
+    val absoluteTokens =
+      "([A-Za-z]:\\\\[^\"\\r\\n]*?\\.exe)".r.findAllMatchIn(text).map(m => (m.group(1), false)).toList
+    (relativeTokens ++ absoluteTokens).iterator
+      .map { case (raw, isRelative) =>
+        val candidate =
+          if isRelative then Try(Paths.get(shimDir, raw).normalize().toString).getOrElse(raw) else raw
+        candidate
+      }
+      .filter(probe.isFile)
+      .toSeq
+      .headOption
+
+  /** shim 同级/上级目录里同名 GUI exe 的启发式（shim 内容不透明时的兜底）。 */
+  private def fromShimNeighbours(shimPath: String, probe: Probe): Option[String] =
+    val shim = Paths.get(shimPath)
+    val base = Option(shim.getFileName)
+      .map(_.toString.toLowerCase(Locale.ROOT).replaceAll("\\.(cmd|bat)$", ""))
+      .getOrElse("")
+    if base.isEmpty then None
+    else
+      val dirs = Iterator
+        .iterate(Option(shim.getParent))(_.flatMap(p => Option(p.getParent)))
+        .take(4)
+        .flatten
+        .map(_.toString)
+        .toList
+      val candidates = dirs.flatMap(dir => probe.list(dir).filter(_.toLowerCase(Locale.ROOT).endsWith(".exe")))
+      val usable = candidates.filterNot { path =>
+        val name = Paths.get(path).getFileName.toString.toLowerCase(Locale.ROOT)
+        shimNoise.contains(name) || name.startsWith("unins")
+      }
+      def baseName(path: String): String =
+        Paths.get(path).getFileName.toString.toLowerCase(Locale.ROOT).stripSuffix(".exe")
+      usable
+        .filter(p => baseName(p) == base || baseName(p).startsWith(base) || baseName(p).startsWith("electron"))
+        .sortBy(p => (if baseName(p) == base then 0 else 1, p.length))
+        .headOption
+
+  private val shimNoise = Set(
+    "unins000.exe",
+    "uninstall.exe",
+    "elevate.exe",
+    "update.exe",
+    "squirrel.exe",
+    "crashpad_handler.exe",
+    "notification_helper.exe",
+    "chrome_proxy.exe",
+    "node.exe",
+    "ffmpeg.exe",
+    "7za.exe",
+    "git.exe"
+  )
+
+  /** Windows 图标源 = 真实 GUI exe（把 shim 解析回 exe 后仍须实际存在）。 */
+  private[gateway] def windowsIconSource(execPath: String, probe: Probe): Option[String] =
+    resolveGuiExe(execPath, probe)
+
+  /** macOS 图标源 = `.app` 内 Info.plist 指定的 `.icns`（无 plist 时退到 Resources 首张 .icns）。 */
+  private[gateway] def macIconSource(appBundle: String, probe: Probe): Option[String] =
+    val contents = Paths.get(appBundle, "Contents").toString
+    val resources = Paths.get(contents, "Resources").toString
+    val plistIcon =
+      Try(new String(Files.readAllBytes(Paths.get(contents, "Info.plist")), StandardCharsets.UTF_8)).toOption
+        .flatMap { text =>
+          List("CFBundleIconFile", "CFBundleIconName").iterator
+            .map(key => s"(?s)<key>$key</key>\\s*<string>([^<]+)</string>".r.findFirstMatchIn(text))
+            .collectFirst { case Some(m) => m.group(1).trim }
+        }
+        .flatMap { name =>
+          val withExt = if name.toLowerCase(Locale.ROOT).endsWith(".icns") then name else s"$name.icns"
+          val candidate = Paths.get(resources, withExt).toString
+          Option.when(probe.isFile(candidate))(candidate)
+        }
+    plistIcon.orElse(
+      probe.list(resources).filter(_.toLowerCase(Locale.ROOT).endsWith(".icns")).sorted.headOption
+    )
+
+  private val linuxIconRoots = List(
+    "/usr/share/icons/hicolor",
+    "/usr/local/share/icons/hicolor",
+    "/usr/share/pixmaps",
+    "/usr/local/share/pixmaps",
+    "/var/lib/flatpak/exports/share/icons/hicolor"
+  )
+
+  /** Linux 图标源 = `.desktop` 的 `Icon=` 绝对路径，或 XDG 图标目录里的同名 png/svg。 */
+  private[gateway] def linuxIconSource(
+    execPath: String,
+    probe: Probe,
+    desktopDirs: List[String] = List(
+      "/usr/share/applications",
+      "/usr/local/share/applications",
+      s"${sys.env.getOrElse("HOME", "")}/.local/share/applications"
+    ),
+    iconRoots: List[String] = linuxIconRoots
+  ): Option[String] =
+    val exeName = Try(Paths.get(execPath).getFileName.toString).getOrElse("")
+    if exeName.isEmpty then None
+    else
+      val iconNames = desktopDirs
+        .flatMap(dir => probe.list(dir))
+        .filter(_.toLowerCase(Locale.ROOT).endsWith(".desktop"))
+        .iterator
+        .flatMap { desktop =>
+          val text = Try(new String(Files.readAllBytes(Paths.get(desktop)), StandardCharsets.UTF_8)).getOrElse("")
+          val execMatches = "(?m)^Exec=.*(?:^|[/\\s\"])".r.findFirstMatchIn(text).isDefined
+          val usesExe = execMatches && text.linesIterator.find(_.startsWith("Exec=")).exists(_.contains(exeName))
+          if !usesExe then Nil
+          else
+            text.linesIterator
+              .find(_.startsWith("Icon="))
+              .map(_.stripPrefix("Icon=").trim)
+              .filter(_.nonEmpty)
+              .toList
+        }
+        .toList
+      iconNames.headOption.flatMap { icon =>
+        if icon.startsWith("/") then Option.when(probe.isFile(icon))(icon)
+        else
+          // 平铺图标目录（`/usr/share/pixmaps` 这类）优先：<root>/<icon>.png|svg
+          val flat = iconRoots.iterator
+            .flatMap(root => List("png", "svg").iterator.map(ext => Paths.get(root, s"$icon.$ext").toString))
+            .find(probe.isFile)
+          // 主题目录：<root>/<size>/apps/<icon>.png|svg（hicolor 布局）
+          flat.orElse {
+            iconRoots.iterator
+              .flatMap(root => probe.list(root).filter(d => probe.isDir(d)).take(24))
+              .flatMap(dir => probe.list(Paths.get(dir, "apps").toString))
+              .filter(p =>
+                val lower = p.toLowerCase(Locale.ROOT)
+                (lower.endsWith(".png") || lower.endsWith(".svg")) &&
+                Paths
+                  .get(p)
+                  .getFileName
+                  .toString
+                  .toLowerCase(Locale.ROOT)
+                  .startsWith(icon.toLowerCase(Locale.ROOT) + ".")
+              )
+              .toSeq
+              .sortBy(_.length)
+              .headOption
+          }
+      }
+
+  /** 平台分派：只从探测结果（app.path）推图标源，绝不接受外部传入的路径。 */
+  private[gateway] def iconSourceOf(os: HostOs, app: App, probe: Probe): Option[String] =
+    app.path.flatMap { path =>
+      os match
+        case HostOs.Windows => windowsIconSource(path, probe)
+        case HostOs.Mac => if path.toLowerCase(Locale.ROOT).endsWith(".app") then macIconSource(path, probe) else None
+        case HostOs.Linux => linuxIconSource(path, probe)
+        case HostOs.Other => None
+    }
+
+  /** 探测结果里没有 `path`（如 Office 入口只暴露启动命令）时，退回从命令本身定位应用本体。 */
+  private def commandIconSource(
+    os: HostOs,
+    command: List[String],
+    env: Map[String, String],
+    probe: Probe
+  ): Option[String] =
+    def lower(p: String) = p.toLowerCase(Locale.ROOT)
+    os match
+      case HostOs.Windows =>
+        command.iterator
+          .filter(p => lower(p).endsWith(".exe") || lower(p).endsWith(".cmd") || lower(p).endsWith(".bat"))
+          .flatMap(p => windowsIconSource(p, probe))
+          .toSeq
+          .headOption
+      case HostOs.Mac =>
+        def fromBundle(bundle: String): Option[String] =
+          Option.when(probe.isDir(bundle))(bundle).flatMap(macIconSource(_, probe))
+        command
+          .filter(p => lower(p).endsWith(".app"))
+          .flatMap(fromBundle)
+          .headOption
+          .orElse {
+            // `/usr/bin/open -a <Name>` / `/usr/bin/open -b <bundleid>` → <Name>.app 包
+            command.sliding(2).collectFirst { case List("-a", name) => name }.flatMap { name =>
+              val home = homeDirectory(env).toList
+              (List("/Applications", "/Applications/Utilities") ++ home
+                .map(h => Paths.get(h, "Applications").toString)).iterator
+                .map(dir => Paths.get(dir, s"$name.app").toString)
+                .flatMap(fromBundle)
+                .toSeq
+                .headOption
+            }
+          }
+      case HostOs.Linux =>
+        command.iterator.filter(probe.isFile).flatMap(p => linuxIconSource(p, probe)).toSeq.headOption
+      case HostOs.Other => None
+
+  /** 给探测结果补上原生图标源：`app.path` 优先，其次从启动命令定位本体；仍无源则留空（前端回落通用图标）。 */
+  private[gateway] def attachNativeIcons(
+    os: HostOs,
+    apps: List[App],
+    env: Map[String, String],
+    probe: Probe
+  ): List[App] =
+    apps.map { app =>
+      if app.icon.isDefined then app
+      else app.copy(icon = iconSourceOf(os, app, probe).orElse(commandIconSource(os, app.command, env, probe)))
+    }
+
+  private final case class IconCacheEntry(
+    source: String,
+    mtime: Long,
+    size: Long,
+    bytes: Option[(Array[Byte], String)],
+    stampMs: Long
+  )
+
+  private val iconCache = new AtomicReference[Map[String, IconCacheEntry]](Map.empty)
+  private[gateway] def clearIconCache(): Unit = iconCache.set(Map.empty)
+  private[gateway] val iconNegativeTtlMs: Long = 300_000L
+
+  /** 图标字节（PNG/SVG）+ 内容类型；按源文件 mtime+size 缓存，提取失败也缓存 5 分钟。 */
+  def iconBytes(app: App): Option[(Array[Byte], String)] =
+    app.icon.flatMap { source =>
+      val target = Try(Paths.get(source)).toOption
+      val mtime = target.flatMap(p => Try(Files.getLastModifiedTime(p).toMillis).toOption).getOrElse(0L)
+      val size = target.flatMap(p => Try(Files.size(p)).toOption).getOrElse(0L)
+      val key = app.id
+      val now = System.currentTimeMillis()
+      val cached = iconCache.get().get(key).filter { entry =>
+        entry.source == source && entry.mtime == mtime && entry.size == size &&
+        (entry.bytes.isDefined || now - entry.stampMs < iconNegativeTtlMs)
+      }
+      cached.map(_.bytes).getOrElse {
+        val extracted = extractIcon(source)
+        iconCache.synchronized {
+          iconCache.set(iconCache.get() + (key -> IconCacheEntry(source, mtime, size, extracted, now)))
+        }
+        extracted
+      }
+    }
+
+  private def extractIcon(source: String): Option[(Array[Byte], String)] =
+    val lower = source.toLowerCase(Locale.ROOT)
+    if lower.endsWith(".png") then readImageBytes(source, "image/png")
+    else if lower.endsWith(".svg") then readImageBytes(source, "image/svg+xml")
+    else if lower.endsWith(".icns") then icnsToPng(source)
+    else if lower.endsWith(".exe") then windowsExeIcons(List(source)).get(source)
+    else None
+
+  private def readImageBytes(path: String, contentType: String): Option[(Array[Byte], String)] =
+    Try(Files.readAllBytes(Paths.get(path))).toOption.filter(_.nonEmpty).map(_ -> contentType)
+
+  /** `.icns` → 64×64 png（mac 自带 `sips`，与既有 mac 图标缓存同款路线）。 */
+  private def icnsToPng(source: String): Option[(Array[Byte], String)] =
+    Try {
+      val temporary = Files.createTempFile("nf-icon", ".png")
+      try
+        val process = new ProcessBuilder(
+          "/usr/bin/sips",
+          "-s",
+          "format",
+          "png",
+          "-z",
+          "64",
+          "64",
+          source,
+          "--out",
+          temporary.toString
+        )
+          .redirectErrorStream(true)
+          .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+          .start()
+        require(process.waitFor() == 0, "sips failed")
+        Files.readAllBytes(temporary)
+      finally Files.deleteIfExists(temporary)
+    }.toOption.filter(_.nonEmpty).map(_ -> "image/png")
+
+  /** Windows：单次 PowerShell/.NET 调用，用 `PrivateExtractIcons` 批量取 64×64 png。 */
+  private[gateway] def windowsExeIcons(exePaths: List[String]): Map[String, (Array[Byte], String)] =
+    val distinct = exePaths.distinct
+    if distinct.isEmpty || !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("windows") then
+      Map.empty
+    else
+      val work = Try(Files.createTempDirectory("nf-app-icons")).toOption
+      work match
+        case None => Map.empty
+        case Some(dir) =>
+          try
+            val listFile = dir.resolve("paths.txt")
+            Files.write(listFile, distinct.mkString("\n").getBytes(StandardCharsets.UTF_8))
+            val outDir = dir.resolve("out")
+            Files.createDirectories(outDir)
+            val script = windowsIconScript(listFile.toString, outDir.toString)
+            val encoded = java.util.Base64.getEncoder.encodeToString(script.getBytes(StandardCharsets.UTF_16LE))
+            val process = new ProcessBuilder(
+              windowsPowerShell,
+              "-NoProfile",
+              "-NonInteractive",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-WindowStyle",
+              "Hidden",
+              "-EncodedCommand",
+              encoded
+            ).redirectErrorStream(true).start()
+            val output = Try(new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)).getOrElse("")
+            if !process.waitFor(20, TimeUnit.SECONDS) then process.destroyForcibly()
+            output.linesIterator
+              .filter(_.startsWith("OK\t"))
+              .flatMap { line =>
+                line.split("\t").toList match
+                  case _ :: source :: png :: Nil =>
+                    readImageBytes(png, "image/png").map(source -> _)
+                  case _ => None
+              }
+              .toMap
+          finally Try(deleteRecursively(dir))
+
+  private def windowsPowerShell: String =
+    val windir = sys.env.getOrElse("SYSTEMROOT", "C:\\Windows")
+    Paths.get(windir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe").toString
+
+  private def windowsIconScript(listPath: String, outDir: String): String =
+    val quote = (p: String) => "'" + p.replace("'", "''") + "'"
+    s"""$$ErrorActionPreference = 'Stop'
+       |Add-Type -AssemblyName System.Drawing
+       |Add-Type -TypeDefinition @"
+       |using System;
+       |using System.Runtime.InteropServices;
+       |public class NfIconExtract {
+       |  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+       |  public static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] hicon, int[] iconid, uint count, uint flags);
+       |  [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+       |}
+       |"@
+       |$$out = ${quote(outDir)}
+       |New-Item -ItemType Directory -Force -Path $$out | Out-Null
+       |$$size = 64
+       |foreach ($$path in (Get-Content -LiteralPath ${quote(listPath)} -Encoding UTF8)) {
+       |  if (-not $$path) { continue }
+       |  try {
+       |    $$handles = New-Object IntPtr[] 1
+       |    $$ids = New-Object int[] 1
+       |    $$count = [NfIconExtract]::PrivateExtractIcons($$path, 0, $$size, $$size, $$handles, $$ids, 1, 0)
+       |    if (($$count -gt 0) -and ($$handles[0] -ne [IntPtr]::Zero)) {
+       |      $$icon = [System.Drawing.Icon]::FromHandle($$handles[0])
+       |      $$bitmap = $$icon.ToBitmap()
+       |      $$target = Join-Path $$out ([System.IO.Path]::GetFileNameWithoutExtension($$path) + '_' + $$size + '.png')
+       |      $$bitmap.Save($$target, [System.Drawing.Imaging.ImageFormat]::Png)
+       |      Write-Output ("OK`t" + $$path + "`t" + $$target)
+       |      $$bitmap.Dispose(); $$icon.Dispose(); [void][NfIconExtract]::DestroyIcon($$handles[0])
+       |    }
+       |  } catch { }
+       |}
+       |""".stripMargin
+
+  private def deleteRecursively(dir: Path): Unit =
+    Try {
+      val stream = Files.walk(dir)
+      try
+        stream
+          .sorted(java.util.Comparator.reverseOrder())
+          .forEach(p => Try(Files.deleteIfExists(p)))
+      finally stream.close()
+    }
+
+  private[gateway] val cacheTtlMs: Long = 60_000L
+  private val detectionCache = new AtomicReference[Option[(Long, List[App])]](None)
+
+  private[gateway] def clearDetectionCache(): Unit = detectionCache.set(None)
+
+  /** 检测结果（含 system 入口）按 TTL 缓存；`force` = 前端「重新检测」绕过缓存。 */
+  def detect(force: Boolean = false): List[App] =
+    def cached: Option[List[App]] =
+      val now = System.currentTimeMillis()
+      detectionCache
+        .get()
+        .filter { case (stamp, _) => !force && now >= stamp && now - stamp < cacheTtlMs }
+        .map(_._2)
+    cached.getOrElse {
+      detectionCache.synchronized {
+        cached.getOrElse {
+          val os = hostOs(System.getProperty("os.name", ""))
+          val env = sys.env.toMap
+          val computed = attachNativeIcons(
+            os,
+            systemEntries(os, env, RealProbe) ++ detectEditors(os, env, RealProbe),
+            env,
+            RealProbe
+          )
+          detectionCache.set(Some((System.currentTimeMillis(), computed)))
+          computed
+        }
+      }
+    }
+
+  /** `GET /api/project-open-apps` 的返回结构（单源：路由与 spec 共用）。 */
+  def appsJson(apps: List[App]): Json =
+    Json.obj(
+      "apps" -> apps.map { app =>
+        Json.obj(
+          "id" -> app.id.asJson,
+          "label" -> app.label.asJson,
+          "kind" -> app.kind.asJson,
+          "path" -> app.path.asJson,
+          "source" -> app.source.asJson,
+          "icon" -> app.icon.map(_ => s"/api/project-open-apps/${app.id}/icon").asJson
+        )
+      }.asJson
+    )
 
   /** Validates a user-supplied custom editor executable (or macOS .app bundle) without shell expansion. */
   def validateCustomCommand(rawPath: String): Either[String, App] =
@@ -271,7 +1008,8 @@ private[gateway] object ProjectOpenApps:
           if os.contains("windows") then require(okWin, "Custom editor must be an .exe, .cmd, .bat, or .com file")
           else require(Files.isExecutable(real), "Custom editor file is not executable")
           val cmd = if os.contains("windows") then windowsCommand(real.toString) else List(real.toString)
-          App("custom", fileName, cmd)
+          // 手输的编辑器同样渲染它自己的原生图标（源仍只来自这条已验证的绝对路径）。
+          attachNativeIcons(hostOs(os), List(App("custom", fileName, cmd)), sys.env.toMap, RealProbe).head
       }.toEither.left.map(e => Option(e.getMessage).filter(_.nonEmpty).getOrElse("Invalid custom editor path"))
 
   /** Both paths must independently resolve to the same existing directory. */

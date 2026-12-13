@@ -266,13 +266,10 @@ try {
   await page.waitForTimeout(100);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-1440-light.png'), fullPage: false });
 
-  // 4b. 验证分离式「打开 / 选择编辑器」双按钮与「选择其他编辑器…」真实后端联动 + 持久化
-  const mockEditorPath = path.join(tempRepo, process.platform === 'win32' ? 'mock-editor.cmd' : 'mock-editor.sh');
-  fs.writeFileSync(mockEditorPath, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
-  if (process.platform !== 'win32') fs.chmodSync(mockEditorPath, 0o755);
-
+  // 4b. 验证分离式「打开 / 打开方式」双按钮：下拉内容 = 本机编辑器**自动检测**结果
+  //     （editor-auto-detect 批 2026-12-12；手输可执行文件路径的「选择其他编辑器…」已退役）
   await page.click('.project-card[data-project="cq-demo"] .project-open-caret');
-  await page.waitForSelector('.project-open-menu [data-open-custom-editor="1"]', { timeout: 5000 });
+  await page.waitForSelector('.project-open-menu', { timeout: 5000 });
   const menuOpaque = await page.evaluate(() => {
     const m = document.querySelector('.project-open-menu');
     if (!m) return false;
@@ -282,28 +279,106 @@ try {
     const opaque = !match || match[1].split(',').map((s) => Number(s.trim())).length < 4 || Number(match[1].split(',')[3]) === 1;
     return cs.backdropFilter === 'none' && opaque;
   });
-  assert('编辑器下拉菜单实底不透明且包含「选择其他编辑器…」', menuOpaque);
+  assert('打开方式下拉菜单实底不透明', menuOpaque);
+  const menuShape = await page.evaluate(() => {
+    const menu = document.querySelector('.project-open-menu');
+    return {
+      hasCustomEditor: Boolean(menu.querySelector('[data-open-custom-editor], .project-custom-editor-input')),
+      hasRescan: Boolean(menu.querySelector('[data-rescan-open-apps]')),
+      menuText: menu.innerText,
+      hasEmpty: Boolean(menu.querySelector('[data-open-apps-empty]')),
+      builtinIcon: menu.querySelector('[data-app-id="builtin"] [data-editor-icon]')?.getAttribute('data-editor-icon') || null,
+      detected: Array.from(menu.querySelectorAll('button[role="menuitemradio"][data-app-id]'))
+        .filter((b) => b.dataset.appId !== 'builtin')
+        .map((b) => ({
+          id: b.dataset.appId,
+          kind: b.dataset.appKind,
+          label: b.textContent.trim(),
+          iconSrc: b.querySelector('.project-open-app-icon img')?.getAttribute('src') || null,
+          iconSvg: b.querySelector('[data-editor-icon]')?.getAttribute('data-editor-icon') || null,
+        })),
+    };
+  });
+  assert('下拉不再有手输路径区（自动检测取代用户指定）', !menuShape.hasCustomEditor, JSON.stringify(menuShape.detected));
+  // 作者 2026-12-12 二审：去掉手动「重新检测」按钮（打开下拉即静默重探）。
+  assert('下拉无「重新检测」按钮', !menuShape.hasRescan && !menuShape.menuText.includes('重新检测'), menuShape.menuText.replace(/\s+/g, ' ').slice(0, 120));
+  assert('本机检测结果为空时给空态说明，否则列出探测项', menuShape.hasEmpty ? menuShape.detected.length === 0 : menuShape.detected.length > 0, JSON.stringify(menuShape.detected));
+  // 作者 2026-12-12 三审：「为什么要自己绘制，我是说用它们的原图标。它们原生的图标」。
+  // 真后端 + 真机探测：有原生图标的行必须是 `<img src=/api/project-open-apps/<id>/icon>`
+  // （字节由 JVM 从本机 exe/.app/.desktop 提取），提不到的行回落通用面；前端零手绘品牌 SVG。
+  const editorRows = menuShape.detected.filter((d) => d.kind === 'editor');
+  const nativeRows = menuShape.detected.filter((d) => d.iconSrc);
+  assert('内置打开方式仍是文件夹图标', menuShape.builtinIcon === 'folder', String(menuShape.builtinIcon));
+  assert(
+    '有原生图标的行渲染 <img src=/api/project-open-apps/<id>/icon>',
+    nativeRows.length > 0 && nativeRows.every((d) => d.iconSrc === `/api/project-open-apps/${d.id}/icon`),
+    JSON.stringify(nativeRows.map((d) => ({ id: d.id, iconSrc: d.iconSrc })))
+  );
+  assert(
+    '有原生图标的行不再渲染任何手绘 SVG',
+    nativeRows.every((d) => d.iconSvg === null),
+    JSON.stringify(nativeRows.map((d) => ({ id: d.id, iconSvg: d.iconSvg })))
+  );
+  assert(
+    '每个应用的原生图标各自独立',
+    new Set(nativeRows.map((d) => d.iconSrc)).size === nativeRows.length,
+    JSON.stringify(nativeRows.map((d) => d.iconSrc))
+  );
+  assert(
+    '提不到原生图标的行回落通用面（不留空槽）',
+    menuShape.detected.filter((d) => !d.iconSrc).every((d) => d.iconSvg !== null),
+    JSON.stringify(menuShape.detected.filter((d) => !d.iconSrc))
+  );
+  assert(
+    '本机实装的编辑器提取到了真实原生图标',
+    editorRows.length === 0 || editorRows.some((d) => d.iconSrc),
+    JSON.stringify(editorRows.map((d) => ({ id: d.id, iconSrc: d.iconSrc, iconSvg: d.iconSvg })))
+  );
 
-  await page.click('.project-open-menu [data-open-custom-editor="1"]');
-  await page.waitForSelector('.project-open-menu .project-custom-editor-input', { state: 'visible', timeout: 5000 });
-  await page.fill('.project-open-menu .project-custom-editor-input', mockEditorPath);
-  const [customResp] = await Promise.all([
-    page.waitForResponse((r) => r.url().includes('/api/projects/cq-demo/open-in-app') && r.request().method() === 'POST'),
-    page.click('.project-open-menu .project-custom-editor-submit'),
-  ]);
-  const customJson = await customResp.json().catch(() => ({}));
-  await page.waitForTimeout(100);
-  const splitAfterCustom = await page.evaluate(() => ({
-    label: document.querySelector('.project-card[data-project="cq-demo"] .project-open-primary-label')?.textContent?.trim() || '',
-    stored: localStorage.getItem('stand.projectOpenApp') || '',
-  }));
-  assert('选择其他编辑器提交成功并持久化至当前打开按钮', customResp.status() === 200 && customJson.opened === true && splitAfterCustom.label.includes('mock-editor') && splitAfterCustom.stored.includes('custom'), JSON.stringify({ status: customResp.status(), customJson, splitAfterCustom }));
+  // 实拍：真后端 + 真机探测结果的「打开方式」下拉（editor-auto-detect 批 2026-12-12 交付证据）
+  const menuClip = await page.evaluate(() => {
+    const card = document.querySelector('.project-card[data-project="cq-demo"]').getBoundingClientRect();
+    const menu = document.querySelector('.project-open-menu').getBoundingClientRect();
+    const left = Math.max(0, Math.min(card.left, menu.left) - 8);
+    const top = Math.max(0, Math.min(card.top, menu.top) - 8);
+    const right = Math.min(window.innerWidth, Math.max(card.right, menu.right) + 8);
+    const bottom = Math.min(window.innerHeight, Math.max(card.bottom, menu.bottom) + 8);
+    return { x: Math.round(left), y: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) };
+  });
+  await page.screenshot({
+    path: 'D:/stand/stand/.stand/tmp/task-4659-fa8e1042/evidence/project-open-detect-realhost-light.png',
+    clip: menuClip,
+    animations: 'disabled',
+  });
 
-  const [directResp] = await Promise.all([
-    page.waitForResponse((r) => r.url().includes('/api/projects/cq-demo/open-in-app') && r.request().method() === 'POST'),
-    page.click('.project-card[data-project="cq-demo"] .project-open-primary'),
-  ]);
-  assert('左钮直接用已选自定义编辑器打开工作区 (200)', directResp.status() === 200);
+  const picked = menuShape.detected.find((d) => d.kind === 'editor') || menuShape.detected[0];
+  if (picked) {
+    const [detectedResp] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/projects/cq-demo/open-in-app') && r.request().method() === 'POST'),
+      page.click(`.project-open-menu button[data-app-id="${picked.id}"]`),
+    ]);
+    const detectedJson = await detectedResp.json().catch(() => ({}));
+    await page.waitForTimeout(100);
+    const splitAfterDetected = await page.evaluate(() => ({
+      label: document.querySelector('.project-card[data-project="cq-demo"] .project-open-primary-label')?.textContent?.trim() || '',
+      stored: localStorage.getItem('stand.projectOpenApp') || '',
+    }));
+    assert(
+      `点选自动检测项（${picked.id}）成功打开工作区并持久化为当前打开按钮`,
+      detectedResp.status() === 200 && detectedJson.opened === true
+        && splitAfterDetected.label === picked.label && splitAfterDetected.stored.includes(`"id":"${picked.id}"`),
+      JSON.stringify({ status: detectedResp.status(), detectedJson, picked, splitAfterDetected })
+    );
+
+    const [directResp] = await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/projects/cq-demo/open-in-app') && r.request().method() === 'POST'),
+      page.click('.project-card[data-project="cq-demo"] .project-open-primary'),
+    ]);
+    assert('左钮直接用已选检测项打开工作区 (200)', directResp.status() === 200);
+  } else {
+    await page.keyboard.press('Escape');
+    console.log('SKIP  本机零编辑器：仅校验空态（点选腿见 tests/project-open-detect.spec.mjs D4）');
+  }
 
   // 5. 验证项目面板与 Git 面板共用同一申请对象，且 gitVizView 仅保留候选/证据视图
   await page.click('#cq-queue-list .cq-queue-item.is-blocked');
@@ -344,7 +419,10 @@ try {
   // 验证真实 POST /approve 交互
   await page.waitForSelector('[data-cq-action="approve"]', { timeout: 5000 });
   await page.click('[data-cq-action="approve"]');
-  await page.waitForSelector('.cq-inline-notice', { timeout: 5000 });
+  // 行内提示现由 canvasNotify 统一接管（逃逸节点 `data-cnx-escaped="1"` 随后隐藏为
+  // toast，见 canvas-notify-unify 批），故按「挂载」而不是「可见」等待——本步要验的是
+  // 服务端状态回流（下一行的「待落地」），不是提示的呈现形态。
+  await page.waitForSelector('.cq-inline-notice', { state: 'attached', timeout: 5000 });
   const noticeText = await page.locator('.cq-inline-notice').innerText();
   const postApproveText = await page.locator('#cq-git-candidate-card').innerText();
   assert('批准受保护分支后服务端状态更新为 待落地 (ready)', postApproveText.includes('待落地'), `notice=${noticeText} | card=${postApproveText.replace(/\s+/g, ' ').slice(0, 100)}`);

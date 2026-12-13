@@ -256,6 +256,15 @@
   margin: 4px 6px;
 }
 
+/* 空态（editor-auto-detect 批 2026-12-12；作者 2026-12-12 二审：去掉「重新检测」按钮，
+   打开下拉即静默重探）：只留一行说明，不再放补救按钮。 */
+.project-open-empty {
+  padding: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--menu-muted);
+}
+
 .project-custom-editor-box {
   padding: 6px 8px 8px;
   display: flex;
