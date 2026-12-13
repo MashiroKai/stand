@@ -64,7 +64,7 @@ import { renderGateBegin, renderGateEnd } from './chat/renderGate.js'; // perf �
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 // quote-message 一期：被引用者名（助手/工具/提问行）= agent 显示名 —— ownAgentName
 // （会话行）缺席时回落 rootDisplayName（叶模块，只读 state，无环）。
-import { isRootAgentSession, sessionKindOf, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootAgentSession, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 // ---------- AI message badge (no duration) ----------
 // Builds the unified v1.2 footer pill (time + copy), matching finishAi() in
@@ -72,15 +72,6 @@ import { isRootAgentSession, sessionKindOf, rootDisplayName, ROOT_AGENT_KEY } fr
 // (2026-09-06 footer 补齐批) — divider-separator semantics live there.
 function createAiCopyBadge(timestamp, text) {
   return createMsgFooterBadge(timestamp, text);
-}
-
-/** 本行的会话壳类型（`bot` / `temp` / 空串）——读取点收口 rootName.sessionKindOf
- *  （单点，含 `#main[data-session-kind]` 优先与会话清单回落）。本处只决定传哪个壳宿主。
- *  2026-12-13 二批：壳类型不再直接当身份判据（bot 绑定根会话仍是纪律面）——
- *  身份判据唯一入口 = outputTag.isReportDisciplineFace。 */
-function sessionKindFor(sessionId, chatEl) {
-  const mainEl = chatEl?.id === 'chat' ? (chatEl.closest('#main') || document.getElementById('main')) : null;
-  return sessionKindOf(sessionId, mainEl);
 }
 
 // ---------- Safe localStorage write with quota handling ----------
@@ -833,7 +824,6 @@ export function restoreFromStorage(opts = {}) {
           // （散标签转义字面，防 marked 当 HTML 块吞文）。
           const rootFace = isReportDisciplineFace({
             stamp: m.isRoot,
-            sessionKind: sessionKindFor(state.activeSessionId, chat),
             rootAgentSession: isRootAgentSession(state.activeSessionId),
           });
           if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
@@ -1415,7 +1405,6 @@ function buildHistoryRowInner(m, i, ctx) {
           bubble.className = 'bubble ai';
           const rootFace = isReportDisciplineFace({
             stamp: m.isRoot,
-            sessionKind: sessionKindFor(ownerSessionId, chatEl),
             rootAgentSession: isRootAgentSession(ownerSessionId),
           });
           if (chatEl.id === 'chat' && !rootFace) {
