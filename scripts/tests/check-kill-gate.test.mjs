@@ -252,3 +252,27 @@ test('negative control: a lifecycle cause missing from the closed enum turns the
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stdout, /V3 Cause enum must equal lifecycleCauses exactly/);
 });
+
+test('negative control: dropping one event name from the source turns the forensics vocabulary red', (t) => {
+  const realGate = fs.readFileSync(
+    path.join(repoRoot, 'src/main/scala/nebflow/core/processor/KillGate.scala'),
+    'utf8'
+  );
+  // 注意：替换值不能以被替换串为前缀（`kill-gate-executed` 仍含 `kill-gate-exec` ⇒ 删不掉）。
+  const mutated = realGate.replace(/kill-gate-exec/g, 'kill-gate-run');
+  assert.notEqual(mutated, realGate, 'the mutation must actually hit a literal');
+  const root = fixture(t, {
+    'src/main/scala/nebflow/core/processor/KillGate.scala': mutated,
+    // 词表覆盖面按树判：把带 `kill-gate-wait-tick` 的那个文件也带上，避免无关缺失混淆断言。
+    'src/main/scala/nebflow/agent/KillGateCardFace.scala': fs.readFileSync(
+      path.join(repoRoot, 'src/main/scala/nebflow/agent/KillGateCardFace.scala'),
+      'utf8'
+    ),
+    'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': cleanWatcher(
+      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.deadBodySettled("s", KillPermit.Action.CancelInflight, "spec"))'
+    ),
+  });
+  const r = run(root);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout + r.stderr, /V12 event vocabulary: 'kill-gate-exec'/);
+});

@@ -74,7 +74,21 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
               case AgentCore.KillGateWaitOutcome.Decided(true) =>
                 onApprove(requestId, s"user:kill-gate-card")
               case AgentCore.KillGateWaitOutcome.Decided(false) =>
-                logger.info(s"kill-gate card $requestId answered 'keep waiting' — zero action (pause stays)")
+                // 校准集（design §13）：人点了「放行/继续等」= 判官说该杀而人说不该杀 ⇒ **误报样本**，
+                // 这是以后调提示词与阈值最值钱的一类。落盘 fail-soft，不参与任何控制流。
+                IO(
+                  nebflow.shared.killgate.KillDecisionLog.record(
+                    "release",
+                    "cardId" -> requestId,
+                    "clickedBy" -> "user:kill-gate-card",
+                    "suspectId" -> suspect.suspectId,
+                    "kind" -> suspect.kind,
+                    "action" -> ladder.headOption.map(_.toString).getOrElse("-"),
+                    "judgeReason" -> reason
+                  )
+                ) *> logger.info(
+                  s"kill-gate card $requestId answered 'keep waiting' — zero action (pause stays)"
+                )
               case AgentCore.KillGateWaitOutcome.StillWaiting(ms) =>
                 // 提醒已落；继续无界等待（同一次 flatMap 链上再等一轮决策）。
                 logger.info(s"kill-gate-wait-tick cardId=$requestId continued after ${ms}ms") *>
@@ -84,7 +98,19 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
                       case AgentCore.KillGateWaitOutcome.Decided(true) =>
                         onApprove(requestId, s"user:kill-gate-card")
                       case _ =>
-                        logger.info(s"kill-gate card $requestId answered 'keep waiting' — zero action (pause stays)")
+                        IO(
+                          nebflow.shared.killgate.KillDecisionLog.record(
+                            "release",
+                            "cardId" -> requestId,
+                            "clickedBy" -> "user:kill-gate-card",
+                            "suspectId" -> suspect.suspectId,
+                            "kind" -> suspect.kind,
+                            "action" -> ladder.headOption.map(_.toString).getOrElse("-"),
+                            "judgeReason" -> reason
+                          )
+                        ) *> logger.info(
+                          s"kill-gate card $requestId answered 'keep waiting' — zero action (pause stays)"
+                        )
                     }
             }
             .handleErrorWith(e =>

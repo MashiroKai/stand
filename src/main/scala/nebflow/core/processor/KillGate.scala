@@ -347,6 +347,17 @@ object KillGate:
               s"kill-gate-card suspect=${suspect.suspectId} cardId=$cardId clickedBy=$clickedBy " +
                 s"approved action=$action"
             ) *>
+            // 校准集（design §13）：人点了「动手」= 判官这次没白多疑；人点「放行」是误报样本
+            // （由卡面在 `Decided(false)` 分支落同一文件）。两边都带判官原话，供以后标定阈值。
+            IO(nebflow.shared.killgate.KillDecisionLog.record(
+              "approve",
+              "cardId" -> cardId,
+              "clickedBy" -> clickedBy,
+              "suspectId" -> suspect.suspectId,
+              "kind" -> suspect.kind,
+              "action" -> action.toString,
+              "judgeReason" -> reason
+            )) *>
             execute(permit, action, suspect.suspectId, port) *>
             // 人点了「动手」= 决策已落地：解本卡暂停的会话（O-12「继续」的同一条出口）。
             KillGatePauses
@@ -482,10 +493,28 @@ object KillGate:
       case false => IO.unit // 宽松模式：已记 ERROR，动作不发生
       case true =>
         port match
-          case Some(p) => p.perform(action, suspectId, permit)
+          case Some(p) =>
+            // `kill-gate-exec`（design §13 事件词表）：**动作面的结果**必须可取证——成功/失败原因
+            // 与被掐轮的引用都在这一行。许可面（谁授权）在 `kill-gate-permit`，两面分开记，
+            // 才能回答「有票但动作失败」和「动作成功但票有问题」两种互不相同的故障。
+            p.perform(action, suspectId, permit).attempt.flatMap {
+              case Right(_) =>
+                logger.info(
+                  s"kill-gate-exec permitId=${permit.id} source=${permit.source.toString.toLowerCase} " +
+                    s"action=$action target=$suspectId result=ok"
+                )
+              case Left(err) =>
+                logger
+                  .error(
+                    s"kill-gate-exec permitId=${permit.id} source=${permit.source.toString.toLowerCase} " +
+                      s"action=$action target=$suspectId result=failed " +
+                      s"reason=${err.getClass.getSimpleName}: ${Option(err.getMessage).getOrElse("").take(200)}"
+                  )
+                  .flatMap(_ => IO.raiseError(err))
+            }
           case None =>
             logger.warn(
-              s"kill-gate: port not assembled - trigger only, zero action (permit=${permit.id} action=$action " +
-                s"suspect=$suspectId)"
+              s"kill-gate-exec permitId=${permit.id} source=${permit.source.toString.toLowerCase} " +
+                s"action=$action target=$suspectId result=no-port (trigger only, zero action)"
             )
     }

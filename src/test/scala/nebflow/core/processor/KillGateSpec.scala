@@ -143,6 +143,19 @@ class KillGateSpec extends FunSuite:
     assertEquals(KillGate.execute(p, Action.StopChild, "s-1", None, now).unsafeRunSync(), ())
   }
 
+  test("execute against a failing port logs kill-gate-exec result=failed and still rethrows (no swallowed kill)") {
+    val port = new KillGate.Port:
+      def perform(action: Action, suspectId: String, permit: KillPermit.Permit): IO[Unit] =
+        IO.raiseError(new RuntimeException("port exploded"))
+    val p = permitOf()
+    val err = intercept[RuntimeException] {
+      KillGate.execute(p, Action.StopChild, "s-1", Some(port), now).unsafeRunSync()
+    }
+    assertEquals(err.getMessage, "port exploded")
+    // 票已被消费（动作确实尝试过），失败**不**回滚票——重复执行必须仍被 AlreadyUsed 拦住。
+    assertEquals(p.consume(Action.StopChild, "s-1", now), Left(KillPermit.Rejection.AlreadyUsed))
+  }
+
   test("request without a judge leg only triggers (zero action, zero notification)") {
     val suspect = KillGate.Suspect(
       suspectId = "s-1",

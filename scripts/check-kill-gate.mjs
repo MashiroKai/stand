@@ -219,7 +219,12 @@ for (const k of ['actions', 'lifecycleCauses', 'lifecycleAllowedFiles', 'detecto
 }
 ok(`V1 primitives manifest readable (${json.primitives.length} primitive(s), ${json.actions.length} action(s))`);
 
-const files = walk(join(root, MAIN)).map((p) => ({ path: p, rel: rel(p), text: strip(readOrNull(p) || '') }));
+const files = walk(join(root, MAIN)).map((p) => {
+  const raw = readOrNull(p) || '';
+  // `text` = 去注释/去字面量的形态，供「调用点/导入/实参」类判定（避免注释与字符串误命中）；
+  // `raw` = 原样文本，供「事件名词表」这类**必须看见字符串字面量**的判定。
+  return { path: p, rel: rel(p), text: strip(raw), raw };
+});
 
 // ── V2/V3 枚举逐字相等 ──
 function enumMembers(src, name) {
@@ -557,6 +562,37 @@ ok(
   `V11 failNode no-permit call sites are a closed list of ${(json.failNodeNoPermitSites || []).length} ` +
     `entr(ies) (all ${seenNoPermit.size} actual sites registered; any new one turns this red)`
 );
+
+// ── V12 事件词表落地（P6 / design §13） ──
+// 取证能力靠的是**事件名与字段**在日志里稳定存在：只要有人重命名一个事件，历史日志与
+// `scripts/replay-kill-gate.mjs` 的扫描就同时失效，而没有任何编译错误。所以事件词表在这里被
+// 钉成「每个事件名必须在 `src/main` 的真实落点出现」——改名/删事件 ⇒ 立刻红。
+const KILL_GATE_EVENTS = [
+  'kill-gate-suspect',
+  'kill-gate-verdict',
+  'kill-gate-permit',
+  'kill-gate-exec',
+  'kill-gate-card',
+  'kill-gate-judge-failure',
+  'kill-gate-dedup',
+  'kill-gate-wait-tick',
+];
+// fixture 树只要带上真正的 `KillGate.scala` 就判词表（负控可做单事件删除实验）；否则跳过。
+const eventTreeInScope = !partialTree || files.some((f) => f.rel.endsWith('processor/KillGate.scala'));
+for (const ev of KILL_GATE_EVENTS) {
+  if (!eventTreeInScope) break;
+  const hits = files.filter((f) => (f.raw || f.text).includes(ev));
+  if (hits.length === 0)
+    bad(
+      `V12 event vocabulary: '${ev}' (design §13) never appears in src/main — a renamed/removed event ` +
+        `silently breaks forensics (historical logs and scripts/replay-kill-gate.mjs both scan for it)`
+    );
+}
+if (eventTreeInScope)
+  ok(
+    `V12 kill-gate event vocabulary present for all ${KILL_GATE_EVENTS.length} events ` +
+      `(design §13: suspect|verdict|permit|exec|card|judge-failure|dedup|wait-tick)`
+  );
 
 // ── 报告 ──
 if (failures.length === 0) {
