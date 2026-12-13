@@ -122,15 +122,15 @@
         },
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：delegate brief 不再注入（后台智能体无此提示词，作者原令）"
+          "name": "report 块纪律行：delegate brief 插件行之后、任务正文之前注入（恒注入，无闸态）"
         },
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：节点脚注不再注入（后台节点终稿交接到父会话，非用户可见面）"
+          "name": "report 块纪律行：节点脚注同源注入（endsWith 身份断言零波及）"
         },
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：subagent/workflow 步包装不再注入（后台面零泄露）"
+          "name": "report 块纪律行：subagent/workflow 步包装同源注入（铁律之后、原文之前）"
         },
         {
           "path": "src/test/scala/nebflow/core/ask/AskToolFaceSpec.scala",
@@ -140,7 +140,7 @@
       "manual": {
         "reason": "Prompt assembly is asserted offline; the rendered temp/ask faces are browser surfaces.",
         "steps": "Run tests/report-tier-face.spec.mjs (R1/R2: temp face renders block bodies only, no raw markers) and scripts/tests/ask-report-face.test.mjs (AF-1..AF-5).",
-        "expected": "Temp and ask transcripts never show a literal <report> marker; background faces carry no discipline text."
+        "expected": "Temp and ask transcripts never show a literal <report> marker; background faces carry the discipline line again (2026-12-14 rollback)."
       }
     },
     {
@@ -153,17 +153,17 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/agent/ChildReportSpec.scala",
-          "name": "text without a report block ships its FULL text (background output is plain text, 2026-12-11)"
+          "name": "text without a complete report block produces no progress event"
         },
         {
           "path": "src/test/scala/nebflow/agent/ChildReportSpec.scala",
-          "name": "a balanced block still wins over the surrounding narration (self-wrapped background keeps block semantics)"
+          "name": "final message is structurally excluded from the progress channel"
         }
       ],
       "manual": {
         "reason": "The progress body is asserted offline; the rendered process bubble is a browser surface.",
-        "steps": "Run tests/report-tier-face.spec.mjs (R3/R4).",
-        "expected": "A delegate/subagent process bubble with no report block shows its full text."
+        "steps": "Run tests/report-tier-face.spec.mjs (R3/R4: engine-shaped payload renders verbatim, summary = first valid line).",
+        "expected": "A child message without a balanced non-empty block produces no progress event; a block body renders verbatim (2026-12-14 rollback)."
       }
     }
   ]

@@ -457,12 +457,11 @@ object PromptSections:
     // 与 `## Voice` 节 bullet 的并存是刻意的：Voice 节管风格（类微信、画像驱动），
     // 本段管行为契约（必须包裹）；同文本两处出现不构成冲突（与 order-370 路由
     // 纪律段和 system.md 内「Recon: Read only」的显式优先级并存先例同形）。
-    // 后台智能体（分发器 / 节点 / delegate / subagent）收不到本段，也用不着：report
-    // 块纪律只服务**用户可见会话**（bot / temp / ask）——本批（等级泄露修复批
-    // 2026-12-11，作者裁定①「移交修复」②「temp / ask 补注入」）已把后台三处注入
-    // （DelegateTool brief / ProtocolFootnote / BlockingSubagent 首条消息）**整体
-    // 回收**：后台产出纯文本，过程腿全文显示（见 order-374 与
-    // [[nebflow.agent.ChildReport]]）。
+    // 后台智能体（分发器 / 节点 / delegate / subagent）收不到本段——它们的面由
+    // 各自的启动缝承载（DelegateTool brief / ProtocolFootnote / BlockingSubagent
+    // 首条消息，作者 2026-12-14 回滚令恢复后台三处注入）；temp 临时会话由
+    // order-374 承载、ask 面由其提示词构造点承载（等级泄露修复批 2026-12-11
+    // 作者裁定②补注入，保留）。
     //
     // output 块总闸·提示词面（prompt-face 补批 2026-11-01，同一作者令「把
     // output 块相关的内容先关闭」）：**report 块可见性批 2026-11-20 整体退役**

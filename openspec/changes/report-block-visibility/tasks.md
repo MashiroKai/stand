@@ -12,8 +12,16 @@
 
 - [x] Inject the discipline on temp sessions (PromptSections order-374, same constant, mutually exclusive with order-375).
 - [x] Inject the discipline on the ask faces (AskContextAssembler.promptFor, AskGitVizPrompt.build) and make the ask dialog's single HTML landing point render block bodies only.
-- [x] Reclaim the three background injections (delegate brief, node protocol footnote, subagent wrappers) and update the surrounding comments.
-- [x] Give ChildReport.body a full-text fallback for block-less child progress; keep empty pairs silent and markers out of the user face.
+- [x] Reclaim the three background injections (delegate brief, node protocol footnote, subagent wrappers) and update the surrounding comments. **[rolled back 2026-12-14 — see below]**
+- [x] Give ChildReport.body a full-text fallback for block-less child progress; keep empty pairs silent and markers out of the user face. **[rolled back 2026-12-14 — see below]**
 - [x] Flip the affected assertions (SleepPollStartupRuleSpec, ChildReportSpec) and add temp/ask injection specs (PromptSectionsSpec, AskToolFaceSpec).
 - [x] Add frontend regression gates: scripts/tests/ask-report-face.test.mjs (AF-1..AF-5) and tests/report-tier-face.spec.mjs (R1-R4).
 - [x] Extend this change's design/proposal scope so the injection census is stated per visibility tier.
+
+## Background-leg rollback (author order 2026-12-14)
+
+- [x] Restore the three background injections (delegate brief, node protocol footnote, subagent/workflow wrappers) to their pre-2026-12-11 positions; temp and ask injections stay.
+- [x] Revert ChildReport.body to "balanced non-empty block ⇒ block bodies; no-block / unclosed / empty ⇒ no progress event".
+- [x] Flip SleepPollStartupRuleSpec and ChildReportSpec back; keep PromptSectionsSpec (temp), AskToolFaceSpec (F7), ask-report-face.test.mjs and ChildProgressNoWakeSpec green.
+- [x] Rewrite tests/report-tier-face.spec.mjs to the post-rollback faces (temp legs unchanged; background legs assert engine-shaped payloads and the restored summary face); harness sessionKind support stays (temp face).
+- [x] Correct this change's proposal/design/spec/trace to the post-rollback state and note the rollback order.
