@@ -67,7 +67,14 @@ case class UsageBucket(
   inputTokens: Long,
   outputTokens: Long,
   cacheReadTokens: Long,
-  cacheWriteTokens: Long
+  cacheWriteTokens: Long,
+  /**
+   * Billed-token equivalent of this bucket's INPUT side (`(in - cr) + cr*0.1`,
+   * truncated — the same unit as [[UsageAggregate.costEquivalent]). task-4755:
+   * emitted per bucket so the dashboard's「最耗」ranking picks the REAL top
+   * consumer; the formula lives only on [[UsageCounters.costEquivalent]].
+   */
+  costEquivalent: Long
 )
 
 object UsageBucket:
@@ -370,13 +377,23 @@ class UsageRecordStore(baseDir: os.Path):
             .toList
             .sortBy(_._1)
             .map { case (key, rs) =>
+              val t = rs.foldLeft(UsageCounters.zero)((acc, r) =>
+                acc + UsageCounters(
+                  1L,
+                  r.inputTokens.toLong,
+                  r.outputTokens.toLong,
+                  r.cacheReadTokens.toLong,
+                  r.cacheWriteTokens.toLong
+                )
+              )
               UsageBucket(
                 key = key,
                 count = rs.size,
-                inputTokens = rs.map(_.inputTokens.toLong).sum,
-                outputTokens = rs.map(_.outputTokens.toLong).sum,
-                cacheReadTokens = rs.map(_.cacheReadTokens.toLong).sum,
-                cacheWriteTokens = rs.map(_.cacheWriteTokens.toLong).sum
+                inputTokens = t.input,
+                outputTokens = t.output,
+                cacheReadTokens = t.cacheRead,
+                cacheWriteTokens = t.cacheWrite,
+                costEquivalent = t.costEquivalent
               )
             }
         case _ => Nil
@@ -384,7 +401,8 @@ class UsageRecordStore(baseDir: os.Path):
       val totalOutput = filtered.map(_.outputTokens.toLong).sum
       val totalCacheRead = filtered.map(_.cacheReadTokens.toLong).sum
       val totalCacheWrite = filtered.map(_.cacheWriteTokens.toLong).sum
-      val costEquivalent = (totalInput - totalCacheRead) + (totalCacheRead * 0.1).toLong
+      val costEquivalent =
+        UsageCounters(filtered.size.toLong, totalInput, totalOutput, totalCacheRead, totalCacheWrite).costEquivalent
       UsageAggregate(
         totalInput = totalInput,
         totalOutput = totalOutput,
