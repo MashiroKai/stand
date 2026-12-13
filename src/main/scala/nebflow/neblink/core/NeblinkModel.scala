@@ -1308,7 +1308,17 @@ case class MessageSummary(
    *
    * 键序追加在末位：既有 5/6/7/8 参位置实参调用零改动。
    */
-  senderBot: Option[SenderBotIdentity] = None
+  senderBot: Option[SenderBotIdentity] = None,
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §7）：该行的服务端裁决 `@`
+   * 提及集（`[{ownerUserId,botId}]`，形状与 `nebflow.core.SocialMentionRef` 同源，
+   * 解码单点 = `SocialMentionRef`）。触发判定的第一判据（mentions 含
+   * `(本机 owner, 本机 Bot)` 且无 `senderBot`），实时帧与历史行都携带。
+   *
+   * 纪律与 `senderBot` 同款：解码键缺席 / null / 空数组 ⇒ `None`；编码 `None`/空
+   * ⇒ **省键**。键序追加在末位，既有位置实参调用零改动。
+   */
+  mentions: Option[List[SocialMentionRef]] = None
 )
 
 case class ConversationSummary(
@@ -1547,6 +1557,26 @@ object FriendCodecs:
   private def encodeSenderBot(b: SenderBotIdentity): Json =
     Json.fromFields(List("id" -> b.id.asJson) ++ b.name.map(n => "name" -> n.asJson))
 
+  /** `mentions` 解码助手（键缺席 / null / 空数组 ⇒ None；坏 ref 丢弃不抛）。 */
+  private def decodeMentions(j: Json): Option[List[SocialMentionRef]] =
+    j.asArray match
+      case None => None
+      case Some(items) =>
+        val refs = items.toList.flatMap { item =>
+          for
+            o <- item.asObject
+            owner <- o("ownerUserId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+            bot <- o("botId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+          yield SocialMentionRef(owner, bot)
+        }
+        if refs.isEmpty then None else Some(refs)
+
+  /** `mentions` 编码助手（对称：None / 空 ⇒ 省键）。 */
+  private def encodeMentions(refs: List[SocialMentionRef]): Json =
+    Json.fromValues(
+      refs.map(r => Json.obj("ownerUserId" -> r.ownerUserId.asJson, "botId" -> r.botId.asJson))
+    )
+
   given Decoder[MessageSummary] = Decoder.instance { c =>
     for
       id <- c.get[Long]("id")
@@ -1563,7 +1593,21 @@ object FriendCodecs:
       // 批5：`senderBot: { id, name? }` —— 键缺席 / null ⇒ None；`id` 空串按缺席处理
       // （空身份不构成「有身份的代发」）。name 缺席 ⇒ None（前端退化为 bot id 显示）。
       senderBot <- c.get[Option[Json]]("senderBot").map(_.flatMap(decodeSenderBot))
-    yield MessageSummary(id, senderId, kind, body, createdAt, attachmentsOf(c), origin, senderDeviceId, senderBot)
+      // 群聊 Bot 批2：`mentions: [{ownerUserId,botId}]`（服务端裁决集，实时帧与
+      // 历史行都带）—— 键缺席 ⇒ None 的加性可选键。
+      mentions <- c.get[Option[Json]]("mentions").map(_.flatMap(decodeMentions))
+    yield MessageSummary(
+      id,
+      senderId,
+      kind,
+      body,
+      createdAt,
+      attachmentsOf(c),
+      origin,
+      senderDeviceId,
+      senderBot,
+      mentions
+    )
   }
 
   /**
@@ -1613,6 +1657,51 @@ object FriendCodecs:
       // （与好友 remark 同一条纪律：上游不得覆盖用户自己的备注）。
       description = strField(c, "description").orElse(strField(c, "bio"))
     )
+  }
+
+  // ─────────── 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）───────────
+
+  /**
+   * `GET /api/my-group-bots` 的单行（服务端 `MyGroupBotEntry` 的客户端镜像）。
+   * 解析键 = `conversationId` / `botId` / `state`（缺席即行无意义）；其余键宽容
+   * （缺席 ⇒ 缺省）—— 与 `GroupSummary` 同一条「加性键缺席不炸整页」纪律。
+   */
+  final case class MyGroupBotRow(
+    conversationId: String,
+    ownerUserId: String,
+    botId: String,
+    displayName: String,
+    state: String,
+    hostDeviceId: Option[String] = None,
+    createdAtMs: Long = 0L,
+    removedBy: Option[String] = None
+  )
+
+  /** `GET /api/my-group-bots` 响应页：名册行 + 鉴权身份（触发判定的「本机 owner」）。 */
+  final case class MyGroupBotsPage(bots: List[MyGroupBotRow], selfUserId: String)
+
+  given Decoder[MyGroupBotRow] = Decoder.instance { c =>
+    for
+      conversationId <- c.get[String]("conversationId")
+      botId <- c.get[String]("botId")
+      state <- c.get[String]("state")
+    yield MyGroupBotRow(
+      conversationId = conversationId,
+      ownerUserId = strField(c, "ownerUserId").getOrElse(""),
+      botId = botId,
+      displayName = strField(c, "displayName").getOrElse(""),
+      state = state,
+      hostDeviceId = strField(c, "hostDeviceId"),
+      createdAtMs = longField(c, "createdAtMs").getOrElse(0L),
+      removedBy = strField(c, "removedBy")
+    )
+  }
+
+  given Decoder[MyGroupBotsPage] = Decoder.instance { c =>
+    for
+      bots <- c.get[List[MyGroupBotRow]]("bots")
+      selfUserId <- c.get[String]("selfUserId")
+    yield MyGroupBotsPage(bots, selfUserId)
   }
 
   // Encoders for gateway REST responses (client decodes server JSON; gateway
@@ -1713,6 +1802,9 @@ object FriendCodecs:
         ++ m.senderDeviceId.map(d => "senderDeviceId" -> d.asJson)
         // 批5：`senderBot` 为 Some ⇒ 随消息一起出（`{id, name?}`）；None ⇒ **省键**。
         ++ m.senderBot.map(b => "senderBot" -> encodeSenderBot(b))
+        // 群聊 Bot 批2：`mentions` 非空 ⇒ 随消息一起出（`[{ownerUserId,botId}]`）；
+        // None/空 ⇒ **省键**（与 senderBot 同一条加性纪律）。
+        ++ m.mentions.filter(_.nonEmpty).map(r => "mentions" -> encodeMentions(r))
     )
   }
 
