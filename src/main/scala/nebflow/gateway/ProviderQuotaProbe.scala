@@ -326,6 +326,10 @@ private[gateway] object ProviderQuotaProbe:
   /**
    * LiteLLM /key/info 响应 → 归一化快照。spend = 本预算周期已用；max_budget +
    * budget_duration（如 "24h"）在场即预算窗；budget_reset_at 是 ISO 串。
+   * 平台多层预算窗（budget_limits[] × budget_limits_usage.<duration>.current_spend，
+   * 2026-12-14 UTSC 实测：3h/$30 + 12h/$70 两层叠在 key 预算 24h/$100 之上）各自
+   * 成窗，窗口带 duration 字段（前端预算窗直接以 "3h"/"12h"/"24h" 为标签）。
+   * 排序 = duration 升序（短窗最紧、最该显眼）；无 duration 读数的窗垫后。
    */
   def parseLitellm(body: Json): Option[Json] =
     val c = body.hcursor
@@ -340,6 +344,7 @@ private[gateway] object ProviderQuotaProbe:
         case (Some(s), Some(b)) if b > 0 =>
           windows += Json.obj(
             "kind" -> WindowKinds.Budget.asJson,
+            "duration" -> duration.asJson,
             "usedPercent" -> clampPercent(s / b * 100.0).asJson,
             "resetAt" -> resetMs.asJson,
             "used" -> s.asJson,
@@ -348,15 +353,53 @@ private[gateway] object ProviderQuotaProbe:
         case (Some(s), _) =>
           windows += Json.obj(
             "kind" -> WindowKinds.Budget.asJson,
+            "duration" -> duration.asJson,
             "usedPercent" -> Json.Null,
             "resetAt" -> resetMs.asJson,
             "used" -> s.asJson
           )
         case _ => () // 无 spend 读数 = 无额度面（不编造）
+      // 平台多层预算窗（UTSC 3h/12h 腿）：limits 给 duration/限额/重置，usage 给已用。
+      val limits = info.hcursor.downField("budget_limits").as[List[Json]].toOption.getOrElse(Nil)
+      val usage = info.hcursor.downField("budget_limits_usage").as[Json].toOption
+      limits.foreach { lim =>
+        val dur = lim.hcursor.downField("budget_duration").as[String].toOption
+        val max = lim.hcursor.downField("max_budget").as[Double].toOption
+        val reset = lim.hcursor.downField("reset_at").as[String].toOption.flatMap(isoToMs)
+        val used =
+          for
+            u <- usage
+            d <- dur
+            slot <- u.hcursor.downField(d).as[Json].toOption
+            sp <- slot.hcursor.downField("current_spend").as[Double].toOption
+          yield sp
+        (used, max) match
+          case (Some(u), Some(m)) if m > 0 =>
+            windows += Json.obj(
+              "kind" -> WindowKinds.Budget.asJson,
+              "duration" -> dur.asJson,
+              "usedPercent" -> clampPercent(u / m * 100.0).asJson,
+              "resetAt" -> reset.asJson,
+              "used" -> u.asJson,
+              "limit" -> m.asJson
+            )
+          case (Some(u), _) =>
+            windows += Json.obj(
+              "kind" -> WindowKinds.Budget.asJson,
+              "duration" -> dur.asJson,
+              "usedPercent" -> Json.Null,
+              "resetAt" -> reset.asJson,
+              "used" -> u.asJson
+            )
+          case _ => () // 无已用读数 = 不编造窗
+      }
+      // duration 升序（"3h" < "12h" < "24h" 按小时数；None 垫后，稳定保序）。
+      val durHours = (s: Option[String]) => s.flatMap(d => """(\d+)h""".r.findFirstMatchIn(d).map(_.group(1).toInt))
+      val ordered = windows.toList.sortBy(w => durHours(w.hcursor.downField("duration").as[String].toOption))(using Ordering.Option[Int])
       Json.obj(
         "family" -> "litellm".asJson,
         "plan" -> Option.empty[String].asJson,
-        "windows" -> windows.toList.asJson,
+        "windows" -> ordered.asJson,
         "totalSpend" -> info.hcursor.downField("total_spend").as[Double].toOption.asJson,
         "budgetDuration" -> duration.asJson
       )
