@@ -1991,8 +1991,11 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
    与 :184 `:focus-visible` 同款值）⇒ 零新色值；🔴 高亮**不是**左缘色条/高亮条
    （设计硬约束「无 accent bars」）—— 是一次性整块 fade，与 `.search-hit-flash` 同族。 */
 .fm-quote-block[data-quote-jump="ready"] {
-  /* 标记类：圆角跟随引用块本体（inherit）。 */
-  border-radius: inherit;
+  /* 圆角不在本规则：quotejump 批写的是 `border-radius: inherit`（圆角跟随
+     「引用块本体」= 当年的宿主气泡 16/16/4）。消息行统一批（2026-12-14）后引用牌
+     是泡外复合盒里的独立牌面（宿主 = `.msg-quote-composite`，无 radius），inherit
+     把牌角吃成 0px，与主会话 bot 窗（`.msg-quote-block` 单源
+     var(--ds-radius-button)=10px）四窗不一致。牌角回归类单源 —— 本规则只留指针。 */
   cursor: pointer;
 }
 .fm-quote-block[data-quote-jump="ready"]:focus-visible {
