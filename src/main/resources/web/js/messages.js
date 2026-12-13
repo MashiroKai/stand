@@ -38,6 +38,9 @@ import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
 import { onMessage, onReconnect, onDisconnect } from './ws.js';
+// 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备瞬间发出的 HTTP 请求带的是
+// 旧设备的 `X-Neblink-Device-Id`，响应回来时渲染面已是新作用域 ⇒ 过期响应必须丢弃。
+import { getDeviceScopeEpoch, isDeviceScopeCurrent } from './deviceScope.js';
 import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
 // P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
 import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
@@ -873,6 +876,9 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
     }
   }
   if (previewSyncInFlight) return previewSyncInFlight;
+  // 在途请求设备守卫（2026-12-13）：发起时记作用域纪元，响应落地前比对——切设备后
+  // 旧设备的会话清单绝不覆盖新作用域（报障「消息串台」的 HTTP 侧来路）。
+  const scopeEpoch = getDeviceScopeEpoch();
   previewSyncInFlight = (async () => {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), SESSION_PREVIEW_FETCH_TIMEOUT_MS) : null;
@@ -888,6 +894,10 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
         return false;
       }
       const data = await resp.json();
+      if (!isDeviceScopeCurrent(scopeEpoch)) {
+        // 过期作用域的响应：整份丢弃（不写 state.sessions、不重绘、不排重试）。
+        return false;
+      }
       if (Array.isArray(data.sessions)) {
         sessionPreviewRetryCount = 0;
         if (sessionPreviewRetryTimer) {

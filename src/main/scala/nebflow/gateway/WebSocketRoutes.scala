@@ -1965,6 +1965,11 @@ class WebSocketRoutes(
                       )
                   case None => (
                     for
+                      // 设备切换作用域诊断（2026-12-13 设备切换稳定性批）：只在本连接显式
+                      // 带了作用域参数且本机身份不满足它时告警——正常拓扑下中继应把这个
+                      // 升级路由到目标设备；落到本引擎 = 中继没按作用域路由，前端只能靠
+                      // 帧来源守卫兜底。零参数/一致 ⇒ 零日志（不刷屏）。
+                      _ <- logDeviceScopeUpgrade(req, cred)
                       // R-960（僵尸会话回收批 · #954 presence 同款平移）：共享装配核
                       // [[WsZombieGuard]]——入站活跃钟 + 10s 判死拍 + deadSig 双侧直达。
                       // console 口径（[[WsZombieGuard.ConsoleLiveness]]）：deadAfter=90s
@@ -3151,6 +3156,39 @@ class WebSocketRoutes(
   /** A4: the on-demand face of the tool list (`getToolsList` → this frame). */
   private def sendToolsList(wsSend: io.circe.Json => IO[Unit]): IO[Unit] =
     wsSend(io.circe.Json.obj("type" -> "toolsList".asJson, "tools" -> toolsListJson))
+
+  /**
+   * 设备切换作用域诊断（2026-12-13 设备切换稳定性批，作者报障「切到对端后弹回原设备 +
+   * 消息串台」）。判据与边界：
+   *   · 只在握手**显式带了作用域参数**（`?device=` / `?deviceId=`，`ws.js connect()` 每次
+   *     连接都带本标签页当前作用域）时记账；
+   *   · 本机身份 == 作用域 ⇒ 正常（本引擎就是用户要的设备）⇒ 零日志；
+   *   · 本机身份 != 作用域 ⇒ 这条 WS 想要「另一个设备」的控制台却由本引擎serving
+   *     —— 中继未按作用域路由（前端此时只能靠帧来源守卫丢旧设备帧）⇒ WARN 一条，
+   *     带本机 deviceId 与凭据侧记录的设备，绝不静默吞掉；
+   *   · 本机尚无身份（无 `device.json` / 未登录层）⇒ 无判据，零日志。
+   * 只读、零写盘、零铸造（`readDeviceIdOnly` 同族），与 [[LocalDeviceReport]] 同纪律。
+   */
+  private def logDeviceScopeUpgrade(req: Request[IO], cred: Credential): IO[Unit] =
+    req.params
+      .get("device")
+      .orElse(req.params.get("deviceId"))
+      .map(_.trim)
+      .filter(_.nonEmpty) match
+      case None => IO.unit
+      case Some(target) =>
+        IO.blocking(nebflow.neblink.core.DeviceIdentity.readDeviceIdOnly).flatMap {
+          case Some(own) if own == target => IO.unit
+          case own =>
+            val credDevice = cred match
+              case Credential.ViaSession(record) => record.deviceId.getOrElse("-")
+              case _ => "-"
+            logger.warn(
+              s"[device-scope] ws upgrade scope=$target 未由本机身份满足" +
+                s"(ownDeviceId=${own.getOrElse("-")} credDevice=$credDevice) " +
+                s"——中继未按作用域路由到目标设备；客户端已按帧来源守卫丢弃旧设备帧"
+            )
+        }
 
   private def broadcastServerConfig: IO[Unit] =
     for

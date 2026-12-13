@@ -8,8 +8,8 @@ import { armSessionKeepalive, takeReseatSlot } from './sessionGate.js';
 // 的 miss 走传输遮蔽同款旁路（不放松 HB_MAX_MISSES 与 sessionGate 重座阈值）。
 // renderGate 是零依赖叶子模块 —— 静态环零增量（check-circular）。
 import { renderGateBegin, renderGateEnd, renderGateBusy } from './chat/renderGate.js';
-import { key, setDeviceScopeId } from './branding.js';
-import { getActiveDeviceId, setActiveDeviceId } from './deviceScope.js';
+import { key } from './branding.js';
+import { getActiveDeviceId, seedActiveDeviceId, admitInboundFrame } from './deviceScope.js';
 import { t } from './i18n.js';
 // 设备识别快速通道（console-fastpath 批 2026-10-23·作者令腿①）：nearpath.js
 // 只依赖 deviceIdentity/branding（无 ws.js 回边——零环）；ws.js 负责「何时
@@ -728,6 +728,16 @@ function handleInboundFrame(e) {
 
     if (durableTaskFrameObserver?.(msg)) return;
 
+    // ── 设备作用域帧闸（2026-12-13 设备切换稳定性批）───────────────────────
+    // 切设备后（或带手选作用域启动时）在来源确认窗口内，本连接还可能是**旧设备**
+    // 的连接——它的 sessionList / configData / 历史帧一旦落到新作用域就是「消息串台」。
+    // 判据单点 = `deviceScope.admitInboundFrame`（来源已自证 / 无切换 / 老引擎 ⇒ 恒放行）。
+    // 放在 pong 与顶出闸之后：通道活性水位与接管协议帧不受影响。
+    if (!admitInboundFrame(msg.type)) {
+      state.deviceFrameDropped = (Number(state.deviceFrameDropped) || 0) + 1;
+      return;
+    }
+
     // ── BUG 6 fix: save/restore activeView ────────────────────────────
     // activeView is a module-global (chatView.js). The bg-agent/flow
     // interceptors below call setActiveView() to render into popup ChatViews,
@@ -1100,10 +1110,7 @@ async function remintHostSessionOutcome() {
     const tabDeviceId = getActiveDeviceId();
     const deviceId = tabDeviceId || (typeof boundDeviceId === 'string' ? boundDeviceId.trim() : '');
     if (typeof deviceId !== 'string' || deviceId === '') return 'auth_failed';
-    if (!tabDeviceId) {
-      setDeviceScopeId(deviceId);
-      setActiveDeviceId(deviceId);
-    }
+    if (!tabDeviceId) seedActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1417,7 +1424,7 @@ async function attemptLoopbackNearPath() {
       if (typeof id !== 'string' || id === '') return { ok: false, reason: 'no_bound_host' };
       const tabDev = getActiveDeviceId();
       if (tabDev && tabDev !== id) return { ok: false, reason: 'tab_device_mismatch' };
-      if (!tabDev) setActiveDeviceId(id);
+      if (!tabDev) seedActiveDeviceId(id);
       return { ok: true, deviceId: id };
     }).catch(() => ({ ok: false, reason: 'portal_status_unreachable' }));
 
@@ -1539,7 +1546,7 @@ async function attemptLanNearPathJump() {
     if (typeof deviceId !== 'string' || deviceId === '') return false;
     const tabDev = getActiveDeviceId();
     if (tabDev && tabDev !== deviceId) return false;
-    if (!tabDev) setActiveDeviceId(deviceId);
+    if (!tabDev) seedActiveDeviceId(deviceId);
     const mint = await fetch('/api/portal/console-ticket', {
       method: 'POST',
       credentials: 'same-origin',

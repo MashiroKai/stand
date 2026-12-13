@@ -91,7 +91,9 @@ export function switchToDevice(deviceId, onSwitch) {
   // 设备作用域重建的**唯一**总线 = `deviceScope.setActiveDeviceId`（内部按
   // `branding.setDeviceScopeId` 通知全部订阅面 + 派 `nf-device-switched`）⇒ 本函
   // 不另派自定义事件（`nf-device-switcher-select` 全仓零监听，2026-12-12 清除）。
-  setActiveDeviceId(targetId);
+  // `explicit:true`（2026-12-13 稳定性批）= 用户手选：此后引擎自报身份
+  // （`/api/health`、`serverConfig.deviceId`）只作来源守卫，绝不再覆写本作用域。
+  setActiveDeviceId(targetId, { explicit: true });
   void import('./ws.js').then((m) => {
     if (typeof m.forceReconnect === 'function') m.forceReconnect();
   }).catch(() => {});
