@@ -10,6 +10,13 @@ import { deflateSync } from 'node:zlib';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WEB = path.resolve(ROOT, 'src/main/resources/web');
 
+/* 引用载体 / 清除键（附件-only 引用批 2026-12-13）：纯图片/纯文件引用不再渲染上方文字
+ * 胶囊 —— 唯一可见载体 = 第二行图标块，其 ✕ 即整条清除键。定位取「载体（胶囊 或 图标
+ * 块）」与「该载体的清除键」，两种形态同一判据（Canvas 页签等非消息引用仍是胶囊）。 */
+const MAIN_QUOTE_CARRIER = '#attachment-preview .att-ref, #attachment-preview .att-quote-atts > *';
+const FM_QUOTE_CARRIER = '.fm-quote-strip .att-ref, .fm-quote-strip .att-quote-atts > *';
+const FM_QUOTE_X = '.fm-quote-strip .att-ref .fm-quote-remove, .fm-quote-strip .att-quote-atts .att-remove';
+
 function makePng(w = 120, h = 90) {
   const crc32 = (buf) => {
     let c = 0xffffffff;
@@ -261,7 +268,7 @@ test.describe('手机端与桌面端引用图片全链路回归', () => {
 
       // 断言灯箱关闭、输入框挂载图片引用芯片、零横向溢出
       await expect(page.locator('.nf-lightbox.on')).toHaveCount(0);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       if (EVIDENCE_DIR) {
         await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-chat-quoted-image-chip.png') });
@@ -271,13 +278,13 @@ test.describe('手机端与桌面端引用图片全链路回归', () => {
       await page.locator('#input-bar textarea').fill('手机端引用图片发送验证');
       await page.locator('#send-btn').tap({ timeout: 4000 });
       await page.waitForTimeout(300);
-      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(0);
       expect(sentMessages.some((m) => (m.references || m.refs || m.quotes || []).length === 1)).toBe(true);
 
       // 2. Pop 叠卡 footer 引用按钮
       await page.locator('#chat .row.pop-artifact').nth(1).locator('.msg-quote-btn').tap({ timeout: 4000 });
       await page.waitForTimeout(250);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
       await page.evaluate(async () => { (await import('/js/msgQuote.js')).clearQuote(); });
 
       // 3. Canvas 图片页签引用
@@ -305,18 +312,18 @@ test.describe('手机端与桌面端引用图片全链路回归', () => {
       await page.waitForSelector('.fm-msg-quote', { state: 'visible', timeout: 8000 });
       await page.locator('.fm-msg-quote').first().tap({ timeout: 4000 });
       await page.waitForTimeout(250);
-      await expect(page.locator('.fm-quote-strip .att-ref[data-ref-type="friend-message"]')).toBeVisible();
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(1);
       if (EVIDENCE_DIR) {
         await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-messages-quoted-image.png') });
       }
       // 清除后再从好友图片灯箱点引用
-      await page.locator('.fm-quote-strip .fm-quote-remove').tap({ timeout: 4000 });
-      await expect(page.locator('.fm-quote-strip .att-ref')).toHaveCount(0);
+      await page.locator(FM_QUOTE_X).first().tap({ timeout: 4000 });
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(0);
       await page.locator('[data-message-id="101"] .fm-att-media, [data-message-id="101"] .pop-media-flat, [data-message-id="101"] .fm-att').first().tap({ timeout: 4000 });
       await page.waitForSelector('.nf-lightbox.on .nf-lightbox-quote', { state: 'visible', timeout: 8000 });
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').tap({ timeout: 4000 });
       await page.waitForTimeout(250);
-      await expect(page.locator('.fm-quote-strip .att-ref[data-ref-type="friend-message"]')).toBeVisible();
+      await expect(page.locator(FM_QUOTE_CARRIER)).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       expect(pageErrors).toEqual([]);
     } finally {
@@ -387,7 +394,7 @@ test.describe('手机端与桌面端引用图片全链路回归', () => {
       await page.waitForSelector('.nf-lightbox.on .nf-lightbox-quote', { state: 'visible', timeout: 8000 });
       await page.locator('.nf-lightbox.on .nf-lightbox-quote').click();
       await page.waitForTimeout(250);
-      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(1);
+      await expect(page.locator(MAIN_QUOTE_CARRIER)).toHaveCount(1);
       expect(pageErrors).toEqual([]);
     } finally {
       await ctx.close();

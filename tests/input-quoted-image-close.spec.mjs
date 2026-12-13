@@ -60,6 +60,10 @@ async function openHarness(browser, { viewport, hasTouch = false, mobileLayer = 
 }
 
 test.describe('输入框引用图片关闭回归（双端同交付）', () => {
+  /* 附件-only 引用批 2026-12-13（作者令逐字：「不需要有两行显示，只需要保留下面的
+     图标，去掉上面那行文字即可」）：**纯图片/纯文件**引用的面上不再有文字胶囊 —— 唯一
+     的可见载体 = 第二行图标块，其上的 ✕ 即整条清除键。本文件的判据随之落在图标块上；
+     「引用带正文的消息」的胶囊路径由 composer-quote-attachment-unify.spec.mjs 覆盖。 */
   test('桌面端：引用带图片消息 → 关闭前截图 → 点击 × 干净关闭 → 关闭后截图', async ({ browser }) => {
     const { context, page, pageErrors } = await openHarness(browser, {
       viewport: { width: 1280, height: 800 },
@@ -71,17 +75,15 @@ test.describe('输入框引用图片关闭回归（双端同交付）', () => {
       await page.waitForSelector('.row.pop-artifact[data-test-pop="desk-img"] .msg-quote-btn');
       await page.click('.row.pop-artifact[data-test-pop="desk-img"] .msg-quote-btn');
 
-      const chip = page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]');
-      await expect(chip).toBeVisible();
+      // 纯图片引用 ⇒ 零文字胶囊；唯一载体 = 图标块（真缩略帧）。
+      const chip = page.locator('#attachment-preview .att-quote-atts > *');
+      await expect(chip).toHaveCount(1);
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
       await page.waitForTimeout(250);
-      // 作者验收打回 2026-12-12 返修（逐字：「引用胶囊左侧不要再重复渲染一张小缩略图」）
-      // ⇒ 胶囊内不再挂缩略图；被引图片的缩略帧改在**第二行附件行**里出（同一件只渲染
-      // 一次）。判据仍必须落在真缩略帧上，只是换了位置。
-      await expect(chip.locator('.nf-qicon')).toHaveCount(0);
       await expect(page.locator('#attachment-preview .att-strip-atts .att-thumb').first()).toBeVisible();
 
       const beforeMetrics = await page.evaluate(() => {
-        const rm = document.querySelector('#attachment-preview .att-ref .fm-quote-remove');
+        const rm = document.querySelector('#attachment-preview .att-quote-atts .att-remove');
         const r = rm.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         return {
@@ -94,8 +96,9 @@ test.describe('输入框引用图片关闭回归（双端同交付）', () => {
 
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'desktop-quoted-image-before.png') });
 
-      await chip.locator('.fm-quote-remove').click();
+      await chip.locator('.att-remove').click();
       await expect(chip).toHaveCount(0);
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
 
       const remaining = await page.evaluate(async () => {
         const { default: state } = await import('/src/main/resources/web/js/state.js');
@@ -123,13 +126,16 @@ test.describe('输入框引用图片关闭回归（双端同交付）', () => {
       await page.waitForSelector('.row.pop-artifact[data-test-pop="mob-img"] .msg-quote-btn');
       await page.tap('.row.pop-artifact[data-test-pop="mob-img"] .msg-quote-btn');
 
-      const chip = page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]');
-      await expect(chip).toBeVisible();
+      const chip = page.locator('#attachment-preview .att-quote-atts > *');
+      await expect(chip).toHaveCount(1);
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
       await page.waitForTimeout(250);
 
+      // 触控档：图标块本体（-mtap 44px）承担热区；✕ 角标不触 44 由 ::after 扩张承担
+      // （与既有小盘档同一条实现）。
       const mobileMetrics = await page.evaluate(() => {
-        const c = document.querySelector('#attachment-preview .att-ref[data-ref-type="chat-message"]');
-        const rm = c.querySelector('.fm-quote-remove');
+        const c = document.querySelector('#attachment-preview .att-quote-atts > *');
+        const rm = c.querySelector('.att-remove');
         const cr = c.getBoundingClientRect();
         const rr = rm.getBoundingClientRect();
         const afterStyle = getComputedStyle(rm, '::after');
@@ -141,13 +147,14 @@ test.describe('输入框引用图片关闭回归（双端同交付）', () => {
         };
       });
       expect(mobileMetrics.chipHeight).toBe(44);
-      expect(mobileMetrics.rmWidth).toBe(22);
-      expect(mobileMetrics.rmHeight).toBe(22);
+      expect(mobileMetrics.rmWidth).toBe(18);
+      expect(mobileMetrics.rmHeight).toBe(18);
 
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-quoted-image-before.png') });
 
-      await chip.locator('.fm-quote-remove').tap();
+      await chip.locator('.att-remove').tap();
       await expect(chip).toHaveCount(0);
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
 
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'mobile-quoted-image-after.png') });
       expect(pageErrors).toEqual([]);
@@ -176,13 +183,29 @@ test.describe('输入框引用图片关闭回归（双端同交付）', () => {
         startQuote({ kind: 'text', messageId: 'm-mix', sessionId: 'sess-close-test', senderRole: 'user', senderName: '我', text: '带图说明', attachments: [{ type: 'image', name: 'mix.png', path: '/tmp/mix.png', preview: src }] });
       }, TINY_PNG);
 
-      const chips = page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]');
-      await expect(chips).toHaveCount(4);
+      // 四条引用：纯文本（胶囊）/ 单图 / 叠卡单张（图标块）/ 图文混合（胶囊 + 组）。
+      // 附件-only 引用批 2026-12-13：前两条图片引用的清除键在**图标块**上，纯文本与
+      // 图文混合引用仍在**胶囊**上 —— 两条移除面各按自己的载体点名。
+      await expect(page.locator('#attachment-preview .att-ref[data-ref-type="chat-message"]')).toHaveCount(2);
+      await expect(page.locator('#attachment-preview .att-quote-atts')).toHaveCount(3);
 
-      for (let expected = 3; expected >= 0; expected -= 1) {
-        await chips.first().locator('.fm-quote-remove').click();
-        await expect(chips).toHaveCount(expected);
-      }
+      const capsuleX = page.locator('#attachment-preview .att-ref .fm-quote-remove');
+      const iconX = page.locator('#attachment-preview .att-quote-atts .att-remove');
+
+      // ① 纯文本引用（胶囊 ✕）：整条退场；它没有归属附件组 ⇒ 组数不变（仍 3）。
+      await capsuleX.first().click();
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(1);
+      await expect(page.locator('#attachment-preview .att-quote-atts')).toHaveCount(3);
+      // ②③ 两条纯图片引用（唯一附件 ⇒ 图标 ✕ 整条退场）。
+      await iconX.first().click();
+      await expect(page.locator('#attachment-preview .att-quote-atts')).toHaveCount(2);
+      await iconX.first().click();
+      await expect(page.locator('#attachment-preview .att-quote-atts')).toHaveCount(1);
+      // ④ 图文混合引用（胶囊 ✕，其归属组随引用一起消失）。
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(1);
+      await capsuleX.first().click();
+      await expect(page.locator('#attachment-preview .att-ref')).toHaveCount(0);
+      await expect(page.locator('#attachment-preview .att-quote-atts')).toHaveCount(0);
 
       // 校验草稿存储已同步清理，刷新/重恢复不复活
       const draftCheck = await page.evaluate(async () => {

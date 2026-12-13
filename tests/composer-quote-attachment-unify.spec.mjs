@@ -76,11 +76,14 @@ async function openHarness(browser, { viewport, hasTouch = false, mobileLayer = 
 
 const settle = (page) => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-/** 引用一条**带附件**的被引消息（真 chatMessageRefInput → 真引用态 → 真渲染）。 */
+/** 引用一条**带附件**的被引消息（真 chatMessageRefInput → 真引用态 → 真渲染）。
+ *
+ *  正文腿（2026-12-13 附件-only 引用批）：本条 = **带实质正文**的消息引用 ⇒ 胶囊照旧
+ *  在上（附件-only 引用的形态由下方 ['附件-only 引用'] 组单独立判据）。 */
 async function quoteWithAtts(page, { msgId = 'cm-atts-1', extraQuotes = [] } = {}) {
   const d = {
-    kind: 'image',
-    fileName: 'photo.png',
+    kind: 'text',
+    text: '这条消息带两件附件：一张照片和一份报告',
     messageId: msgId,
     senderRole: 'user',
     senderName: '我',
@@ -211,7 +214,9 @@ test.describe('统一引用/附件面 — 桌面', () => {
       await quoteWithAtts(page, {
         msgId: 'cm-atts-A',
         extraQuotes: [{
-          kind: 'image', fileName: 'chart.png', messageId: 'cm-atts-B', senderRole: 'user', senderName: '我',
+          kind: 'text',
+          text: '第二张图表的消息',
+          messageId: 'cm-atts-B', senderRole: 'user', senderName: '我',
           attachments: [{ type: 'image', name: 'chart.png', path: '/tmp/chart.png', preview: TINY_PNG }],
         }],
       });
@@ -344,6 +349,223 @@ test.describe('统一引用/附件面 — 手机层', () => {
       await context.close();
     }
   });
+});
+
+/* ══ 附件-only 引用：只留下方图标块（附件-only 引用批 2026-12-13）════════════════
+ * 作者令逐字（附实拍 757759937586000_IMG_2531.png）：「不需要有两行显示，只需要保留
+ * 下面的图标，去掉上面那行文字即可。」
+ *
+ * 机械判据（每条都可直接从 DOM/数据面读数）：
+ *   ① 附件-only 引用（纯文件/纯媒体消息、正文为空或只剩 `[文件] …`/`[图片] …` 占位
+ *      摘要）⇒ 第一行**零胶囊**，第二行图标块照旧在场（缩略图/类型图标同款）；
+ *   ② 图标块上的 ✕ = **唯一**移除面 ⇒ 必须整条清掉引用态（数据面 / DOM / 发送帧
+ *      三处都不留僵尸 quote）；
+ *   ③ 无多余空高：空的第一行 0 高、图标块与条带顶缘齐平（不留 10/13px 胶囊净空）；
+ *   ④ 纯文字消息引用（以及带实质正文的引用）不受影响：胶囊照旧在上。 */
+const fileOnlyQuote = (msgId = 'cm-file-only', name = '校园服务现状调查.md') => ({
+  kind: 'file',
+  fileName: name,
+  messageId: msgId,
+  senderRole: 'tool',
+  senderName: 'Spider',
+  attachments: [{ type: 'file', name, path: `/tmp/${name}` }],
+});
+
+test.describe('附件-only 引用 — 只留图标块（桌面）', () => {
+  test('① 纯文件消息引用：零文字胶囊、只留图标块，且无空高残留', async ({ browser }) => {
+    const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 800 } });
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate((d) => window.__startQuoteDirect(d), fileOnlyQuote());
+      await settle(page);
+
+      const s = await page.evaluate(() => window.__composerFaceState());
+      expect(s.capsules.length, '① 上方文字引用行不再渲染').toBe(0);
+      expect(s.groups.length, '归属附件组仍在（第二行）').toBe(1);
+      expect(s.items.length, '图标块照旧在场').toBe(1);
+      expect(s.items[0].kind, '纯文件 ⇒ 类型图标块').toBe('file-icon');
+      expect(s.items[0].inGroup.refType, '归属 = 该条引用').toBe('chat-message');
+      // 「Spider：[文件] 校…」这行文字整体不在场（含占位词与发送者名）。
+      expect(s.hostText.includes('[文件]'), '宿主可见文本里没有占位摘要').toBe(false);
+      expect(s.hostText.includes('Spider'), '宿主可见文本里没有发送者名').toBe(false);
+      expect(s.hostText.includes('校园服务现状调查.md'), '文件名仍不上屏（只进 title/aria）').toBe(false);
+      expect(s.items[0].title, 'hover 仍可读全名').toBe('校园服务现状调查.md');
+      // ③ 无多余空高：空第一行 0 高，图标块与条带顶缘齐平。
+      expect(s.rows.quotes.height, '第一行为空 ⇒ 零高度').toBe(0);
+      expect(s.items[0].rect.top - s.host.top, '图标块与条带顶缘齐平（无胶囊净空）')
+        .toBeLessThanOrEqual(2);
+      const st = await page.evaluate(() => ({
+        count: window.__pendingQuoteCount(),
+        hostHeight: document.getElementById('attachment-preview').getBoundingClientRect().height,
+        iconHeight: (window.__composerFaceState().items[0] || {}).rect.height,
+      }));
+      expect(st.count, '引用态本身在场').toBe(1);
+      expect(st.hostHeight - st.iconHeight, '条带高度 = 图标块高度（不再叠一行文字的高）')
+        .toBeLessThanOrEqual(6);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('② 图标块 ✕ = 整条清空（数据面/DOM/发送帧三处都不留僵尸引用）', async ({ browser }) => {
+    const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 800 } });
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate((d) => window.__startQuoteDirect(d), fileOnlyQuote('cm-file-only-x'));
+      await settle(page);
+      const clicked = await page.evaluate(() => window.__removeQuotedAtt(0, 0));
+      expect(clicked.ok, '图标块上有可点的 ✕').toBe(true);
+      expect(clicked.quotes.length, '数据面：引用整条清空').toBe(0);
+      const after = await page.evaluate(() => ({
+        face: window.__composerFaceState(),
+        pending: window.__pendingQuoteCount(),
+        atts: window.__pendingQuoteAtts(),
+      }));
+      expect(after.pending, '引用态归零').toBe(0);
+      expect(after.atts).toEqual([]);
+      expect(after.face.capsules.length, 'DOM 无残留胶囊').toBe(0);
+      expect(after.face.items.length, 'DOM 无残留图标块').toBe(0);
+      // 发送帧：不得带出已删除的引用。
+      const sent = await page.evaluate(() => window.__sendWithQuotePayload('删掉引用后的正文'));
+      expect(sent.refs, '发送载荷无 refs（僵尸引用不会随消息出站）').toBeNull();
+      expect(sent.quoteLeft).toBe(0);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('① 纯图片消息引用：零文字胶囊、只留缩略块', async ({ browser }) => {
+    const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 800 } });
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate((d) => window.__startQuoteDirect(d), {
+        kind: 'image',
+        fileName: 'photo.png',
+        messageId: 'cm-img-only',
+        senderRole: 'user',
+        senderName: '我',
+        attachments: [{ type: 'image', name: 'photo.png', path: '/tmp/photo.png', preview: TINY_PNG }],
+      });
+      await settle(page);
+      const s = await page.evaluate(() => window.__composerFaceState());
+      expect(s.capsules.length, '纯图片引用 ⇒ 无文字胶囊').toBe(0);
+      expect(s.items.length, '缩略块在场').toBe(1);
+      expect(s.items[0].kind, '图片 ⇒ 真缩略帧').toBe('thumb');
+      const thumbSrc = await page.evaluate(() => {
+        const img = document.querySelector('#attachment-preview .att-quote-atts img.att-thumb');
+        return img ? String(img.getAttribute('src') || '') : '';
+      });
+      expect(thumbSrc.startsWith('data:image/'), '缩略帧是真缩略源（非字形兜底）').toBe(true);
+      expect(s.rows.quotes.height).toBe(0);
+      expect(s.items[0].rect.top - s.host.top, '无胶囊净空').toBeLessThanOrEqual(2);
+      const click = await page.evaluate(() => window.__removeQuotedAtt(0, 0));
+      expect(click.quotes.length, '✕ 整条清空').toBe(0);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('④ 纯文字消息引用不受破坏：胶囊照旧在上、无附件行', async ({ browser }) => {
+    const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 800 } });
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate((d) => window.__startQuoteDirect(d), {
+        kind: 'text',
+        text: '纯文字消息：这条没有任何附件',
+        messageId: 'cm-text-only',
+        senderRole: 'user',
+        senderName: '我',
+      });
+      await settle(page);
+      const s = await page.evaluate(() => window.__composerFaceState());
+      expect(s.capsules.length, '文字引用 ⇒ 胶囊照旧').toBe(1);
+      expect(s.capsules[0].text, '胶囊里是正文摘要').toContain('纯文字消息');
+      expect(s.capsules[0].hasRemove, '胶囊自带 ✕').toBe(true);
+      expect(s.capsules[0].rect.height, '胶囊有真实高度').toBeGreaterThan(10);
+      expect(s.items.length, '无归属附件 ⇒ 无图标块').toBe(0);
+      expect(!s.rows.atts || s.rows.atts.height === 0, '空附件行不占高').toBe(true);
+      const removed = await page.evaluate(() => window.__removeChip(0));
+      expect(removed.left, '文字引用照旧可整条移除').toBe(0);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('⑤ 多件附件-only 引用：逐件精准移除，末件移除时整条退场（无僵尸）', async ({ browser }) => {
+    const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 800 } });
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate((d) => window.__startQuoteDirect(d), {
+        kind: 'file',
+        fileName: '调研附件.md',
+        messageId: 'cm-multi-att',
+        senderRole: 'tool',
+        senderName: 'Spider',
+        attachments: [
+          { type: 'file', name: '调研附件.md', path: '/tmp/调研附件.md' },
+          { type: 'file', name: '补充材料.pdf', path: '/tmp/补充材料.pdf' },
+        ],
+      });
+      await settle(page);
+      let s = await page.evaluate(() => window.__composerFaceState());
+      expect(s.capsules.length, '无正文 ⇒ 无胶囊').toBe(0);
+      expect(s.items.length, '两件图标块').toBe(2);
+      const one = await page.evaluate(() => window.__removeQuotedAtt(0, 1));
+      expect(one.quotes.length, '还有 1 件 ⇒ 引用仍在').toBe(1);
+      expect(one.quotes[0].atts.map((a) => a.name), '只删被点的那一件').toEqual(['调研附件.md']);
+      s = await page.evaluate(() => window.__composerFaceState());
+      expect(s.items.length, 'DOM 组内只剩一件').toBe(1);
+      expect(s.capsules.length, '仍无胶囊').toBe(0);
+      const last = await page.evaluate(() => window.__removeQuotedAtt(0, 0));
+      expect(last.quotes.length, '末件移除 ⇒ 整条引用一起退场').toBe(0);
+      const tail = await page.evaluate(() => ({
+        face: window.__composerFaceState(), pending: window.__pendingQuoteCount(),
+      }));
+      expect(tail.pending).toBe(0);
+      expect(tail.face.items.length).toBe(0);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+test.describe('附件-only 引用 — 手机层（明/暗同形态）', () => {
+  for (const scheme of ['light', 'dark']) {
+    test(`手机 375×812 ${scheme}：零文字胶囊、只留图标块、✕ 整条清空`, async ({ browser }) => {
+      const { context, page, pageErrors } = await openHarness(browser, {
+        viewport: { width: 375, height: 812 }, hasTouch: true, mobileLayer: true,
+      });
+      try {
+        await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: scheme });
+        await page.evaluate((d) => window.__startQuoteDirect(d), fileOnlyQuote(`cm-mobile-${scheme}`));
+        await settle(page);
+        const s = await page.evaluate(() => window.__composerFaceState());
+        expect(s.capsules.length, `${scheme}：手机层同样不渲染文字胶囊`).toBe(0);
+        expect(s.items.length, `${scheme}：图标块在场`).toBe(1);
+        expect(s.items[0].kind).toBe('file-icon');
+        expect(s.hostText.includes('[文件]'), `${scheme}：无占位摘要文本`).toBe(false);
+        expect(s.rows.quotes.height, `${scheme}：第一行零高度`).toBe(0);
+        expect(s.items[0].rect.top - s.host.top, `${scheme}：无胶囊净空（不留 13px 空高）`)
+          .toBeLessThanOrEqual(2);
+        expect(s.hostScrollX, `${scheme}：无横向溢出`).toBe(false);
+        expect(s.items[0].rect.height, `${scheme}：手机层图标块达到触控档`).toBeGreaterThanOrEqual(40);
+        const click = await page.evaluate(() => window.__removeQuotedAtt(0, 0));
+        expect(click.ok).toBe(true);
+        expect(click.quotes.length, `${scheme}：✕ 整条清空`).toBe(0);
+        const tail = await page.evaluate(() => window.__composerFaceState());
+        expect(tail.capsules.length).toBe(0);
+        expect(tail.items.length).toBe(0);
+        expect(pageErrors).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  }
 });
 
 /* ══ 几何硬门（作者验收打回 2026-12-12 返修，逐条落成机械判据）══════════════════

@@ -376,7 +376,8 @@ body.mobile-layer .input-recovery-btn {
      等宽等高**，作者令第 1 条）；
    · `--att-quote-gap` = 件间距，取值必须 ≥ ✕ 角标半盘外溢（`--att-remove-size`/2）
      再留 4px 净空 ⇒ 角标与相邻件零重叠（作者令第 4 条；手机层按同式放大）；
-   · `margin-top` 同理给上排胶囊留出角标外溢的净空，角标不压胶囊底边。 */
+   · 上留白（角标外溢净空 / 不压胶囊底边）**不进本块**：它只在第一行确实有引用
+     胶囊时才该存在 —— 见紧随其后的邻接规则。 */
 .att-strip-atts {
   --att-face-size: 28px;
   --att-quote-gap: calc(var(--att-remove-size, 12px) + 4px);
@@ -384,10 +385,19 @@ body.mobile-layer .input-recovery-btn {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--att-quote-gap);
-  /* 上留白 = 角标半盘 + 4px 净空（作者令第 4 条：✕ 不得压上方胶囊底边）。 */
-  margin-top: calc(var(--att-remove-size, 12px) / 2 + 4px);
   max-width: 100%;
 }
+/* 上留白 = 角标半盘 + 4px 净空（作者令第 4 条：✕ 不得压上方胶囊底边），闸在
+   「第一行**确有引用胶囊**」这一条件上（附件-only 引用批 2026-12-13，作者令逐字
+   「只需要保留下面的图标，去掉上面那行文字即可」）：附件-only 引用不渲染胶囊 ⇒ 第一
+   行是空行，这 10px 就是无内容的空高 —— `:not(:empty)` 让它自然归零，不给空行补
+   display:none 之类的第二条机制。手机层同式放大见 mobileLayer.css。 */
+.att-strip-quotes:not(:empty) + .att-strip-atts {
+  margin-top: calc(var(--att-remove-size, 12px) / 2 + 4px);
+}
+/* 空附件行不参与布局（纯文字引用 = 只有第一行）：否则它带着 10px/13px 上留白
+   留在原位，成为胶囊下方一段无内容的空高。 */
+.att-strip-atts:empty { display: none; }
 /* 分组暗示（作者令第 2 条「最多用……微小分组间距」）：引用携带组与其后的**直接
    附件**之间只加一档间距，不画分隔线、不拆行 —— 归属一眼可辨，条面零新增元素。 */
 .att-strip-atts > .att-quote-atts + .att-thumb-wrap,

@@ -69,10 +69,14 @@
     /* ── 数据面：引用态（与 messages.js pendingQuoteRef / 主会话 pendingAttachments 同形）── */
     const pendingQuotes = { main: [], fm: [] };
 
-    function refOf(refType, atts, msgId) {
+    /* body = 被引消息的**正文**（缺省「被引消息正文」）。附件-only 引用批 2026-12-13：
+       传 '' / 传附件名（好友腿「无正文」时的 fullText 回退口径）/ 传 '[文件] x' 可复刻
+       「正文就是附件占位摘要」的真实形态。 */
+    function refOf(refType, atts, msgId, body) {
+      const text = body === null || body === undefined ? '被引消息正文' : String(body);
       const content = {
-        fullText: '被引消息正文',
-        excerpt: refType === 'chat-message' ? '被引消息正文' : undefined,
+        fullText: text,
+        excerpt: refType === 'chat-message' ? text : undefined,
         attachments: atts,
       };
       return makeReference({
@@ -85,10 +89,10 @@
     }
 
     /** 往宿主里挂一条「引用 + 归属附件」（唯一装配点；回调模拟两面的移除语义）。 */
-    window.__mountQuote = (hostKey, refType, atts, msgId = 'msg-1') => {
+    window.__mountQuote = (hostKey, refType, atts, msgId = 'msg-1', body) => {
       const host = hosts[hostKey];
       if (!host) return { ok: false, why: 'no host' };
-      const ref = refOf(refType, atts, msgId);
+      const ref = refOf(refType, atts, msgId, body);
       pendingQuotes[hostKey].push(ref);
       const render = () => {
         host.innerHTML = '';
