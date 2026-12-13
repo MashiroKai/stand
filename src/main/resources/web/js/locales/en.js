@@ -1342,6 +1342,17 @@ export default {
   'provider.testRunning': 'Testing…',
   'provider.testModelOk': 'OK ({ms}ms)',
   'provider.testModelFailedHttp': 'Test failed (HTTP {code})',
+  // provider-quota-chip batch (2026-12-13): provider card plan-quota badge
+  // (reads POST /api/provider/quota; unsupported faces / failures inject nothing).
+  'provider.quota.kind.fiveHour': '5h',
+  'provider.quota.kind.weekly': 'Wk',
+  'provider.quota.kind.monthlyTools': 'Mo tools',
+  'provider.quota.kind.monthlyTotal': 'Mo total',
+  'provider.quota.kind.monthlyCode': 'Mo code',
+  'provider.quota.kind.budget': 'Budget',
+  'provider.quota.resetAt': 'resets ',
+  'provider.quota.totalSpend': 'total ',
+  'provider.quota.budgetDuration': 'budget window',
   'provider.testModelFailedIo': 'Network error — engine unreachable',
   // executors panel (executor-registry batch, 2026-10-03)
   'executors.hint': 'Delegate runs tasks on the default executor below. Detection scans PATH and common install prefixes; external CLIs run headless in their project directory.',
