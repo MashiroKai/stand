@@ -211,20 +211,11 @@ object BackoffSupervisor:
       // 现为墓碑壳 no-op（见 DelegateBudget.scala），下方三处调用仅作调用点兼容
       // 保留、永不产生 "timeout"/"merge-window-timeout" 取消。delegate 治理 =
       // TaskStuckWatcher 无进展判据（与 node 节点同哲学：无超时、只治真卡死）。
-      val budgetArmedIO: IO[Unit] =
-        if source == "delegate" then
-          DelegateBudget.register(subagentId)(
-            ctx.self ! AgentEvent.Cancelled(
-              subagentId,
-              "timeout",
-              nebflow.shared.killgate.KillPermit.detectorKill(
-                subagentId,
-                nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                "delegate budget timeout"
-              )
-            )
-          )
-        else IO.unit
+      // P3（kill-gate 变更 2026-12-13，签票清零）：原 `DelegateBudget.register(...)` 包装已删。
+      // 理由：`DelegateBudget` 已是墓碑壳（2026-10-09 拆除），`register` 只落一行 debug 而
+      // **不执行** 传入的 `onTimeout: IO[Unit]`（`ActorRef.!` 返回惰性 `IO`）——包在里面的
+      // `AgentEvent.Cancelled(..., "timeout", detectorKill(...))` 永远不会发出，那张检测器票
+      // 是死票。删除即行为等价（不产生 timeout 取消），检测器签票 −1。
       // sleep-poll 禁令批 A 段（等待屏障）：hold 期状态——首 hold 单发标记 +
       // 兜底计时器句柄（每等待期重臂，NodeStarter 桥 bg-wait 同款形态）+ cap
       // 触发闩（到点强制终判的复检回合路由）。
@@ -243,7 +234,7 @@ object BackoffSupervisor:
       resources.subAgentTaskStore.findByTaskId(subagentId).flatMap { admittedTask =>
         val runMetadata =
           admittedTask.flatMap(_.runId).fold(extraMetadata)(id => extraMetadata.add("taskRunId", id.asJson))
-        budgetArmedIO *> ctx.watch(childRef) *>
+        ctx.watch(childRef) *>
           logger
             .info(s"BackoffSupervisor: watching $childName for crash recovery (maxRestarts=$maxRestarts)") *>
           nebflow.core.mail.CompletionDebtStore
@@ -2077,20 +2068,9 @@ object BackoffSupervisor:
                     (if handoff.transcript.nonEmpty then " (resuming from normal boundary)"
                      else " (re-injected original prompt)")
                 )
-                _ <-
-                  if source == "delegate" then
-                    DelegateBudget.register(subagentId)(
-                      ctx.self ! AgentEvent.Cancelled(
-                        subagentId,
-                        "timeout",
-                        nebflow.shared.killgate.KillPermit.detectorKill(
-                          subagentId,
-                          nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                          "delegate budget timeout"
-                        )
-                      )
-                    )
-                  else IO.unit
+                // P3（签票清零）：respawn 侧的 `DelegateBudget.register(...)` 墓碑壳已删
+                // （同 spawn 侧注释：`onTimeout` 从不执行，那张检测器票是死票）。
+                _ <- IO.unit
               yield active(
                 newChild,
                 childSpawnFn,

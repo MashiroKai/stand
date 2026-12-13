@@ -548,19 +548,10 @@ object DelegateRevival:
                   )
                   .as(None)
               )
-            // ⑦ 预算重挂（respawn 同款——机制现值为 no-op，调用保结构同位，机制重挂时
-            //    复活腿自动正确）。
-            _ <- DelegateBudget.register(task.taskId)(
-              adapterRef ! AgentEvent.Cancelled(
-                task.taskId,
-                "timeout",
-                nebflow.shared.killgate.KillPermit.detectorKill(
-                  task.taskId,
-                  nebflow.shared.killgate.KillPermit.Action.CancelSession,
-                  "delegate budget timeout"
-                )
-              )
-            )
+            // ⑦ 预算重挂（P3 签票清零）：`DelegateBudget.register` 墓碑壳已删——它只落一行
+            //    debug 而不执行传入的 `onTimeout`，包在里面的 `AgentEvent.Cancelled("timeout")`
+            //    与那张检测器票都不会发生/不会被消费。
+            _ <- IO.unit
             // ⑧ ChainStore 审计行（delegate-spawn 行族同构；#1228 链视图数据源可见）。
             _ <- IO
               .blocking(
