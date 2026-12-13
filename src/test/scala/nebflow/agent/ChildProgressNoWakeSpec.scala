@@ -146,8 +146,7 @@ class ChildProgressNoWakeSpec extends CatsEffectSuite:
         }
         .getOrElse("")
     yield (afterProgress.size, afterResult.size, contextBody)
-    program
-      .attempt
+    program.attempt
       .flatMap(outcome => IO(nebflow.core.LlmLogWriter.setEnabled(prevLlmLog)).as(outcome))
       .flatMap(outcome => IO.fromEither(outcome))
       .map { case (progressTurns, resultTurns, contextBody) =>
