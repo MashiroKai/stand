@@ -610,7 +610,11 @@ object DelegateFreeze:
                 delegateId,
                 run,
                 Some(TaskStatus),
-                diagnostic = Some(s"[frozen:${wire(reason)}] $d")
+                diagnostic = Some(s"[frozen:${wire(reason)}] $d"),
+                // run-fenced 行的 lastError 写面（route-refresh wake 批 2026-12-14）：
+                // 冻结行的面板 lastError 列此前恒「-」（updateRun 没有 lastError 形参）
+                // ——现在与 diagnostic 同源落账，冻结原因在台账行直接可读。
+                lastError = Some(s"[frozen:${wire(reason)}] $d")
               )
               .flatMap(_.fold(error => IO.raiseError(new IllegalStateException(error)), _ => IO.unit))
           case None =>

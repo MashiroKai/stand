@@ -227,7 +227,8 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
     activityAt: Option[Long] = None,
     activityKind: Option[String] = None,
     activityLabel: Option[String] = None,
-    diagnostic: Option[String] = None
+    diagnostic: Option[String] = None,
+    lastError: Option[String] = None
   ): IO[Either[String, SubAgentTask]] =
     mutateRun(parentSessionId, taskId, runId) { row =>
       if row.executionStatus.exists(terminalExecutions.contains) then Left("terminal-run")
@@ -246,7 +247,11 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
             activityAt = activityAt.orElse(row.activityAt),
             activityKind = activityKind.orElse(row.activityKind),
             activityLabel = activityLabel.orElse(row.activityLabel),
-            diagnostic = diagnostic.orElse(row.diagnostic)
+            diagnostic = diagnostic.orElse(row.diagnostic),
+            // run-fenced 行的 lastError 写面（route-refresh wake 批 2026-12-14）：
+            // 冻结等非终态异常此前只进 diagnostic，面板 lastError 列恒「-」——现在
+            // updateRun 也能带错误原文（已填者不覆盖：首错为准）。
+            lastError = lastError.orElse(row.lastError)
           )
         )
     }

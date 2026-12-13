@@ -316,11 +316,25 @@ object FreezeDisplay:
    */
   val InfraHintZh: String =
     "供应商恢复后引擎会自动续跑（同一会话、续在检查点，已完成的不重做，有次数上限与递增间隔）；" +
-      "也可以现在就点「唤醒」让它接着做"
+      "切换 provider / 模型（路由刷新）也会立即自动重试一次；也可以现在就点「唤醒」让它接着做"
 
   val InfraHintEn: String =
     "the engine resumes it on its own once a provider is serving again (same session, from the checkpoint, " +
-      "finished work is not redone, capped attempts with growing gaps) — or wake it now"
+      "finished work is not redone, capped attempts with growing gaps); switching the provider/model (a route " +
+      "refresh) also retries it immediately once — or wake it now"
+
+  /**
+   * **配额耗尽取消**的动作说明（route-refresh wake 批 2026-12-14 的判词诚实拆分）：
+   * cancelled-by-quota 是取消判词，引擎不自动重试它（不在探针续跑的临时族表、不在
+   * 路由刷新候选集）——旧共用文案「供应商恢复后自动续跑」在这里是假话：额度不会
+   * 自己长回来。唯一出路 = 充值/换 provider 后人点「唤醒」。
+   */
+  val QuotaHintZh: String =
+    "配额/额度耗尽不会自己恢复：充值恢复额度、或换 provider 后手动唤醒继续（引擎不自动重试已取消的任务）"
+
+  val QuotaHintEn: String =
+    "a quota/budget exhaustion does not heal on its own: top up or switch provider, then wake it manually " +
+      "(the engine does not auto-retry a cancelled task)"
 
   /**
    * **配置失效**族的动作说明（model-404-freeze 批 2026-11-07）：说清三件事——谁错了
@@ -506,14 +520,33 @@ object FreezeDisplay:
       // 因此这一族 `autoRecoverable=true`（`kind` 保持 NeedsHuman 只为面板措辞与
       // 「唤醒」入口在场；耗 supervisor 重启预算的 RestartAgent 腿对它一律不提供——
       // 唤醒走带 clientMessageId 的 UserInput 幂等腿）。
+      //
+      // 判词诚实拆分（route-refresh wake 批 2026-12-14 ·「freeze.label 必须与实际
+      // 行为一致」）：llm-failure 与 cancelled-by-quota 的实际恢复路径不同，不再共用
+      // 一句「供应商恢复后自动续跑」——
+      //   - llm-failure：健康探针自动续跑（临时故障族）∪ 路由刷新立即重试一次
+      //     （FrozenAutoWake.routeRefreshKick，2026-12-14 批）；
+      //   - cancelled-by-quota：取消判词不自动重试（QuotaBalance 族不在探针续跑的
+      //     临时族表里，也不在路由刷新候选集）⇒ 文案只承诺「充值/换 provider 后手动唤醒」。
+      else if code == "cancelled-by-quota" then
+        FreezeDisplay(
+          FreezeKind.NeedsHuman,
+          w,
+          needsHuman = true,
+          autoRecoverable = true,
+          s"已冻结 · $label（待你处理 · 充值或换 provider 后手动唤醒）",
+          s"Frozen — $labelEn (waiting for you · top up or switch provider, then wake manually)",
+          QuotaHintZh,
+          QuotaHintEn
+        )
       else if isInfraReasonCode(code) then
         FreezeDisplay(
           FreezeKind.NeedsHuman,
           w,
           needsHuman = true,
           autoRecoverable = true,
-          s"已冻结 · $label（待你处理 · 供应商恢复后自动续跑）",
-          s"Frozen — $labelEn (waiting for you · auto-resumes when a provider is back)",
+          s"已冻结 · $label（待你处理 · 供应商恢复或切换 provider/模型后自动重试）",
+          s"Frozen — $labelEn (waiting for you · auto-retries when the provider recovers or the route is refreshed)",
           InfraHintZh,
           InfraHintEn
         )

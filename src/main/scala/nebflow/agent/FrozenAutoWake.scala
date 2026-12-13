@@ -43,10 +43,24 @@ import scala.jdk.CollectionConverters.*
  * （[[Defaults.FrozenAutoWakeDebounceMs]]）、唤醒队列错峰
  * （[[Defaults.FrozenAutoWakeMinIntervalMs]]，中转并发差，>4 易失败）。
  *
- * == 只动 model-unavailable ==
- * 候选判据 = [[DelegateFreeze.parse]] == `Some(Reason.ModelUnavailable)`（单源，与
- * 冻结落盘同一张表）。其它原因（llm-failure / tool-failure / engine-fault /
- * cancelled-by-quota / 非 delegate 冻结族）一律不动。
+ * == 只动 model-unavailable 与 llm-failure（route-refresh wake 批 2026-12-14）==
+ * 候选判据 = [[DelegateFreeze.parse]] == `Some(Reason.ModelUnavailable)` 或
+ * `Some(Reason.LlmFailure)`（单源，与冻结落盘同一张表）。llm-failure 的加入依据
+ * （作者 2026-12-14 01:37 报障）：面板对这一族承诺「供应商恢复后自动续跑」，但其
+ * 唯一的自动恢复腿（FreezeAlertSweep.autoResumeTick 的健康探针路径）被
+ * `automaticRecoveryAllowed` 的故障族闸挡住——llm-silent-recovery 批把冻结详情换成
+ * 中性包装句（原始错误进卡片）后 `ProviderFault.familyOf` 对它判 None，健康表恢复
+ * 了也永不出手；路由刷新（切 provider / 模型槽 / fallback / 配置重载）是作者的
+ * 显式「我改好了」信号，此刻就该试一次。其它原因（tool-failure / engine-fault /
+ * cancelled-by-quota / 非 delegate 冻结族）一律不动（cancelled-by-quota 是取消
+ * 判词不是冻结等待，是否同权唤醒待作者裁定）。
+ *
+ * == 立即触发（进程内刷新事件）==
+ * 手改磁盘文件没有进程内事件，只能靠 30s 拍轮询指纹；而设置页 / 面板的刷新操作
+ * （槽位模型切换、会话模型胶囊、fallback 链、配置保存+热重载）都有明确的进程内
+ * 成功点——[[routeRefreshKick]] 供这些写入点在成功后**立即**计划并排水一轮（绕过
+ * 防抖等待窗，锚 / 同会话间隔 / 单事件上限 / 错峰全部保留：连点合并为一次唤醒，
+ * 再冻结同指纹绝不重复）。30s 轮询腿保留为兜底（手改文件 / 钩点遗漏）。
  *
  * == 模型真源（补充点②的机制依据）==
  * 唤醒**不携带任何模型信息**：`SchemePolicy.ownChainOf` 每次调用现读槽位 agent.json，
@@ -124,9 +138,18 @@ object FrozenAutoWake:
         )
     )
 
-  /** 候选判据（单源 = [[DelegateFreeze.parse]]）：只有 model-unavailable 入列。 */
+  /**
+   * 候选判据（单源 = [[DelegateFreeze.parse]]）：model-unavailable（配置失效，
+   * 2026-12-01 批）∪ llm-failure（模型层故障，route-refresh wake 批 2026-12-14
+   * ——面板承诺「供应商恢复后自动续跑」的这一族，路由刷新就是它等得到的恢复信号）。
+   * 其余原因（tool-failure / engine-fault / cancelled-by-quota / 非 delegate 冻结族）
+   * 一律不入列。
+   */
   def isWakeCandidate(frozenReasonWire: String): Boolean =
-    DelegateFreeze.parse(Option(frozenReasonWire).getOrElse("")) == Some(DelegateFreeze.Reason.ModelUnavailable)
+    DelegateFreeze.parse(Option(frozenReasonWire).getOrElse("")) match
+      case Some(DelegateFreeze.Reason.ModelUnavailable) => true
+      case Some(DelegateFreeze.Reason.LlmFailure) => true
+      case _ => false
 
   /** 防抖判据（纯函数）：指纹首变起算，窗满才算事件。 */
   def debounceDue(firstChangeAt: Long, now: Long, debounceMs: Long): Boolean =
@@ -169,7 +192,7 @@ object FrozenAutoWake:
               plans += WakePlan(sid, fpBefore, currentFp)
               updates(sid) = currentFp // WakeOnce：唤醒并翻锚（同一次配置变更只叫一次）
             // 超 cap：既不计划也不翻锚（留给下一次配置变更或人工批量钮）
-    // 非 model-unavailable：一律不动（负控①）
+    // 候选集外（tool-failure / engine-fault / cancelled-by-quota / 其它冻结族）：一律不动（负控①）
     }
     (plans.toList, updates.toMap)
 
@@ -241,7 +264,7 @@ object FrozenAutoWake:
         .handleErrorWith(e => logger.warn(s"[frozen-auto-wake] tick failed: ${e.getMessage}"))
 
   /** 扫在冻记录 → [[planEvent]] → 锚更新 + 入队（供排水腿错峰执行）。 */
-  private def planAndEnqueue(currentFp: String, now: Long): IO[Int] =
+  private def planAndEnqueue(currentFp: String, now: Long, trigger: String = "config-change"): IO[Int] =
     frozenRecords().flatMap { recs =>
       val snapshot = frozenAtFp.asScala.toMap
       val attempts = lastAttemptAt.asScala.toMap.map { case (k, v) => k -> v.longValue() }
@@ -259,7 +282,8 @@ object FrozenAutoWake:
       plans.foreach(p => pendingPlans.add(p))
       logger
         .info(
-          s"[frozen-auto-wake] config-change event (fp=${shortFp(currentFp)}): ${plans.size} frozen model-unavailable session(s) queued for wake"
+          s"[frozen-auto-wake] $trigger event (fp=${shortFp(currentFp)}): ${plans.size} frozen " +
+            "model-unavailable/llm-failure session(s) queued for wake"
         )
         .whenA(plans.nonEmpty)
         .as(plans.size)
@@ -360,6 +384,95 @@ object FrozenAutoWake:
           )
           .whenA(plans.nonEmpty)
       yield plans.size
+
+  /**
+   * **路由刷新立即唤醒**（route-refresh wake 批 2026-12-14）——供刷新类写入点
+   * （槽位模型切换 / 会话模型胶囊 / fallback 链 / 配置保存+热重载）在**成功落盘后**
+   * 调用的进程内触发面。与 30s 轮询腿同一套锚 / 间隔 / 上限 / 错峰闸（防风暴语义
+   * 不变：同一次刷新对每个候选各尝试一次；再冻结同指纹绝不重复），只省掉防抖等待
+   * 窗——进程内成功点本身就是「刷新已完成」的可靠信号，无需等指纹轮询确认。
+   *
+   * 排水语义：**内联**排空至多 [[InlineDrainMax]] 条计划（逐条唤醒、相邻错峰
+   * [[Defaults.FrozenAutoWakeMinIntervalMs]]、末条不尾睡），调用方同步等到这几条
+   * 真正落地——「立即」是行为承诺不是投递期望；超出内联窗的剩余计划留给 30s 拍的
+   * 既有排水腿（单飞错峰不变）。返回入队数（含内联窗之外的部分，调用方可回显）。
+   * 与 [[wakeAllNow]]（人工一键清账）的分工：本口**保留**锚与首观测闸——刷新唤醒
+   * 是自动面，不追溯引爆从未见过的存量。
+   */
+  def routeRefreshKick(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]]): IO[Int] =
+    if !Defaults.FrozenAutoWakeEnabled then IO.pure(0)
+    else
+      fingerprintIO()
+        .flatMap { fp =>
+          val now = System.currentTimeMillis()
+          confirmedFp.set(fp) // 本口已确认该指纹：后续 30s 拍不再把它当新事件
+          planAndEnqueue(currentFp = fp, now = now, trigger = "route-refresh").flatMap { queued =>
+            if queued <= 0 then IO.pure(queued)
+            else drainSome(resources, wsSend, InlineDrainMax).as(queued)
+          }
+        }
+        .handleErrorWith { e =>
+          logger.warn(s"[frozen-auto-wake] route-refresh kick failed: ${e.getMessage}").as(0)
+        }
+
+  /** 内联排水窗（条数）：kick 同步唤醒的上限，其余留给 30s 拍既有排水腿。 */
+  private val InlineDrainMax: Int = 4
+
+  /**
+   * 内联排水（至多 `max` 条，**同步**执行；相邻两条之间错峰，最后一条后不尾睡）。
+   * 与 [[drain]] 单飞腿共用 [[wakeOne]] 与 `pendingPlans` 队列；不抢单飞闸——单飞腿
+   * 在跑时本口照常逐条出队消费（队列线程安全；两条腿可能同并发唤醒不同会话，
+   * per-session 幂等/独占由 [[DelegateWakeLeg.exclusiveWake]] 兜底）。
+   */
+  private def drainSome(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]], max: Int): IO[Unit] =
+    def loop(n: Int): IO[Unit] =
+      if n <= 0 then IO.unit
+      else
+        Option(pendingPlans.poll()) match
+          case None => IO.unit
+          case Some(plan) =>
+            val now = System.currentTimeMillis()
+            lastAttemptAt.put(plan.sid, now)
+            val interlude =
+              if n > 1 then IO.sleep(math.max(0L, Defaults.FrozenAutoWakeMinIntervalMs).millis) else IO.unit
+            wakeOne(resources, wsSend, plan).flatMap { outcome =>
+              logger
+                .info(
+                  s"[frozen-auto-wake] wake ${plan.sid} (trigger=route-refresh, fp ${shortFp(plan.fpBefore)}→${shortFp(plan.fpAfter)}): $outcome"
+                )
+                .as(interlude)
+            }.flatten *> loop(n - 1)
+    loop(math.max(0, max))
+
+  /**
+   * 定向唤醒（会话模型胶囊切换面，route-refresh wake 批 2026-12-14）：会话级模型
+   * 覆盖是内存 ref + 会话元数据，**不进配置指纹**——指纹腿对它无从感知。胶囊切换是
+   * 作者对**这一个会话**的显式路由信号 ⇒ 只动该会话本身、且冻结原因属候选集
+   * （model-unavailable / llm-failure）的在冻记录，走 [[DelegateWakeLeg]]（幂等键
+   * `frozen-wake:<id>:<frozenSince>`：同一次冻结连点只产生一个回合；拒绝静默）。
+   * 返回是否真正发起了唤醒。
+   */
+  def wakeOneIfCandidate(
+    resources: AgentRuntimePort,
+    wsSend: Option[Json => IO[Unit]],
+    sessionId: String
+  ): IO[Boolean] =
+    IO
+      .blocking(DelegateRegistry.find(sessionId))
+      .flatMap {
+        case Some(rec) if rec.frozenSince.isDefined && isWakeCandidate(rec.frozenReason.getOrElse("")) =>
+          DelegateWakeLeg.wake(resources, wsSend, sessionId, instruction = "", via = ViaAuto).map(_.isRight)
+        case _ => IO.pure(false)
+      }
+      .handleError(_ => false)
+
+  /** 测试复位（进程内锚 / 尝试时刻 / 防抖 / 队列——spec 隔离用，生产零调用）。 */
+  def resetForTest(): Unit =
+    frozenAtFp.clear()
+    lastAttemptAt.clear()
+    confirmedFp.set("")
+    firstChangeAt.set(0L)
+    pendingPlans.clear()
 
   /** 指纹缩略（日志/审计可读；sha256 前 12 位）。 */
   private def shortFp(fp: String): String =
