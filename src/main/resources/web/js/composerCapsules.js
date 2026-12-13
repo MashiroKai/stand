@@ -101,12 +101,20 @@ export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32
  * @property {string} [description]
  */
 
-/** @type {ModelOption[]} */
+/**
+ * 引擎 `modelOptions` 帧的**全局**模型清单（全局面：切会话不清、只增补请求；
+ * #4701 前这里随会话切换清空，回帧到达前菜单被画成「未配置模型」）。
+ * @type {ModelOption[]}
+ */
 let catalog = [];
-/** @type {boolean} */
+/** 是否已收到过任一 `modelOptions` 帧（区分「还没问到」与「问了确实没有」）。 @type {boolean} */
 let catalogReceived = false;
-/** @type {string} */
-let catalogSessionId = '';
+/**
+ * 最近一次已发出 `getModelOptions` 的会话 id（null = 从未请求）。只做请求去重，
+ * **不承载清单数据**——清单是全局面，不跟会话走。
+ * @type {string|null}
+ */
+let catalogRequestSid = null;
 /** 菜单层级：'providers' 先选服务商，'models' 再选该服务商下的模型。 */
 let menuLevel = 'providers';
 /** @type {string} */
@@ -159,9 +167,21 @@ export function providerOf(ref) {
   return raw.includes('/') ? raw.slice(0, raw.indexOf('/')) : '';
 }
 
+/**
+ * 菜单的**渲染清单**（单源）：引擎全局 catalog 优先，空则回退配置兜底
+ * `fallbackCatalogOptions()`（`state.parsedConfig.llm.providers` → `state.allModelRefs`）。
+ * #4701 根因：胶囊读 `modelSnapshot()` 有 config 兜底、菜单却只遍历 `catalog`，
+ * 两个数据源不一致 ⇒ 胶囊显示 `gemini-4-neon`、菜单谎报「未配置模型」。
+ * 只要配置里有 provider，这里就一定有结果，空态只可能来自「确实零 provider」。
+ * @returns {ModelOption[]}
+ */
+function effectiveCatalog() {
+  return catalog.length ? catalog : fallbackCatalogOptions();
+}
+
 /** @param {string} ref @returns {string} */
 function labelFor(ref) {
-  const hit = catalog.find(m => m && m.ref === ref);
+  const hit = effectiveCatalog().find(m => m && m.ref === ref);
   return hit && hit.label ? hit.label : modelNameOf(ref);
 }
 
@@ -252,13 +272,13 @@ function resolveRefInCatalog(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';
   if (s.includes('/')) return s;
-  const hit = catalog.find(m => m && m.ref && modelNameOf(m.ref) === s);
+  const hit = effectiveCatalog().find(m => m && m.ref && modelNameOf(m.ref) === s);
   return hit ? hit.ref : '';
 }
 
 /** @returns {string} */
 function firstConfiguredModelRef() {
-  for (const opt of catalog) {
+  for (const opt of effectiveCatalog()) {
     if (opt && opt.ref && !disabledMarker(opt)) return opt.ref;
   }
   const providers = (state.parsedConfig && state.parsedConfig.llm && state.parsedConfig.llm.providers) || {};
@@ -474,6 +494,8 @@ function renderMenu() {
   const snap = modelSnapshot(sid);
   const explicit = snap.explicit || '';
   const explicitProvider = providerOf(explicit);
+  // 清单与胶囊同源（#4701）：config 兜底后菜单不再只认内存 catalog。
+  const list = effectiveCatalog();
   modelMenuEl.textContent = '';
   if (menuLevel === 'models') {
     const back = document.createElement('button');
@@ -482,7 +504,7 @@ function renderMenu() {
     back.dataset.action = 'back';
     back.textContent = t('composer.modelChip.back');
     modelMenuEl.appendChild(back);
-    for (const opt of catalog) {
+    for (const opt of list) {
       if (!opt || !opt.ref || providerOf(opt.ref) !== menuProvider) continue;
       modelMenuEl.appendChild(menuRow({
         ref: opt.ref,
@@ -503,22 +525,44 @@ function renderMenu() {
     current: !explicit,
   }));
   const seen = new Set();
-  for (const opt of catalog) {
+  for (const opt of list) {
     if (!opt || !opt.ref) continue;
     const pid = providerOf(opt.ref);
     if (!pid || seen.has(pid)) continue;
     seen.add(pid);
     modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
   }
-  if (!seen.size) {
-    const empty = document.createElement('button');
-    empty.type = 'button';
-    empty.className = 'composer-model-item restricted';
-    empty.disabled = true;
-    empty.setAttribute('aria-disabled', 'true');
-    empty.textContent = t('composer.modelChip.noModel');
-    modelMenuEl.appendChild(empty);
-  }
+  if (!seen.size) appendCatalogEmptyRow(modelMenuEl);
+}
+
+/**
+ * 菜单空态判定（#4701）：
+ *   'loading'  = 还没收到任何 modelOptions 回帧且配置兜底为空 ⇒ 「还没问到」；
+ *   'no-model' = 已收到回帧、全局清单与配置兜底都为空 ⇒ 确实没有任何已配置模型；
+ *   ''         = 不该出空态（有兜底可列）。
+ * @returns {'loading'|'no-model'|''}
+ */
+function catalogEmptyState() {
+  if (!catalogReceived) return 'loading';
+  return (catalog.length === 0 && fallbackCatalogOptions().length === 0) ? 'no-model' : '';
+}
+
+/**
+ * 清单空态行（主输入条与 Ask 输入条共用，#4701）：只有「已收到回帧 + 全局清单为空 +
+ * 配置兜底也为空」才是真「未配置模型」；请求在途时给 loading（语义同胶囊的 '...'），
+ * 不再把「还没问到」谎报成「没配置」。
+ * @param {HTMLElement} menuEl
+ */
+function appendCatalogEmptyRow(menuEl) {
+  const state_ = catalogEmptyState();
+  const empty = document.createElement('button');
+  empty.type = 'button';
+  empty.className = 'composer-model-item restricted';
+  empty.disabled = true;
+  empty.setAttribute('aria-disabled', 'true');
+  empty.dataset.emptyState = state_ || 'no-model';
+  empty.textContent = state_ === 'loading' ? '...' : t('composer.modelChip.noModel');
+  menuEl.appendChild(empty);
 }
 
 function renderThinkMenu() {
@@ -602,8 +646,11 @@ function openMenu() {
   closeSafetyMenu();
   menuLevel = 'providers';
   menuProvider = '';
+  // 无激活会话也照发（#4701）：`getModelOptions` 空 sessionId 时服务端仍回全局清单，
+  // 旧 `if (sid)` 门禁让「还没有激活会话」直接变成菜单空白。
   const sid = state.activeSessionId || '';
-  if (sid) sendWs({ type: 'getModelOptions', sessionId: sid });
+  catalogRequestSid = sid;
+  sendWs({ type: 'getModelOptions', sessionId: sid });
   renderMenu();
   modelMenuEl.hidden = false;
   modelChipEl.setAttribute('aria-expanded', 'true');
@@ -873,17 +920,22 @@ function buildChips(bar) {
 
 function refreshAll() {
   const sid = state.activeSessionId || '';
-  if (sid !== catalogSessionId) {
-    catalogSessionId = sid;
-    catalog = [];
-    catalogReceived = false;
-    if (sid) sendWs({ type: 'getModelOptions', sessionId: sid });
-    renderMenu();
+  // 清单是全局面（#4701）：切会话只补发一次请求，**绝不清空 catalog**——
+  // 旧实现在这里 `catalog = []` 后立刻 renderMenu，回帧未到就把菜单画成
+  // 「未配置模型」，同帧竞态还会把已到手的清单丢掉。
+  if (sid !== catalogRequestSid) {
+    catalogRequestSid = sid;
+    sendWs({ type: 'getModelOptions', sessionId: sid });
   }
   renderStatus();
   renderSafety();
   renderModel();
   renderThink();
+  // 菜单开着时随镜像同步重画（会话切换后即时反映当前会话的选中态）。
+  if (modelMenuEl && !modelMenuEl.hidden) {
+    renderMenu();
+    placeMenu();
+  }
 }
 
 /**
@@ -897,7 +949,12 @@ export function initComposerCapsules() {
   if (document.getElementById('input')) buildChips(bar);
 
   onMessage('modelOptions', msg => {
-    if (!msg || msg.sessionId !== (state.activeSessionId || '')) return;
+    if (!msg) return;
+    // 全局清单**无条件**接收（#4701）：与 main.js 同帧写 defaultModelRef / allModelRefs
+    // 同口径。旧实现严格卡 `msg.sessionId === activeSessionId`，会话切换/重连竞态下的
+    // 回帧被整帧丢弃 ⇒ catalog 永久为空、菜单永久「未配置模型」。
+    // 会话级字段（override / effective / bot-default）由 main.js 按 msg.sessionId 落进
+    // 各自的镜像表，本模块读 `modelSnapshot(activeSessionId)` 时自然只取本会话的值。
     catalogReceived = true;
     catalog = Array.isArray(msg.models) ? msg.models.filter(m => m && m.ref) : [];
     renderModel();
@@ -940,6 +997,9 @@ export function initComposerCapsules() {
     thinkText: thinkChipEl ? thinkChipEl.textContent || '' : '',
     menuLevel,
     catalogCount: catalog.length,
+    catalogReceived,
+    menuCatalogCount: effectiveCatalog().length,
+    catalogEmptyState: catalogEmptyState(),
     refresh: refreshAll,
   });
 }
@@ -1028,7 +1088,8 @@ export function mountAskComposerChips(bar, getSessionId) {
   let askMenuLevel = 'providers';
   let askMenuProvider = '';
 
-  const currentCatalog = () => (askCatalog.length ? askCatalog : (catalog.length ? catalog : fallbackCatalogOptions()));
+  // Ask 会话自己的回帧优先，其余落到与主输入条**同一份**清单（引擎全局 catalog → config 兜底）。
+  const currentCatalog = () => (askCatalog.length ? askCatalog : effectiveCatalog());
 
   const closeMenus = () => {
     if (!modelMenu.hidden) {
@@ -1114,15 +1175,7 @@ export function mountAskComposerChips(bar, getSessionId) {
       seen.add(pid);
       modelMenu.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
     }
-    if (!seen.size) {
-      const empty = document.createElement('button');
-      empty.type = 'button';
-      empty.className = 'composer-model-item restricted';
-      empty.disabled = true;
-      empty.setAttribute('aria-disabled', 'true');
-      empty.textContent = t('composer.modelChip.noModel');
-      modelMenu.appendChild(empty);
-    }
+    if (!seen.size) appendCatalogEmptyRow(modelMenu);
   };
 
   const renderAskThinkMenu = () => {
