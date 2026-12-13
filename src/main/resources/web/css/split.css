@@ -6303,6 +6303,8 @@ html.nf-hide-chat-search [data-chrome="search"] {
   gap: var(--ds-space-2);
   margin-top: var(--ds-space-2);
 }
+/* bu-owner-restore-20261213：「重新打开页面」是 <button>（真重开），与 <a> 共用主按钮
+   外观 —— 补 font-family/line-height 让按钮原生字体不串档，其余值保持不变。 */
 .canvas-url-fallback-primary {
   display: inline-flex;
   align-items: center;
@@ -6312,8 +6314,10 @@ html.nf-hide-chat-search [data-chrome="search"] {
   border: 1px solid var(--color-border);
   background: var(--color-text);
   color: var(--color-surface);
+  font-family: inherit;
   font-size: var(--ds-fs-hint);
   font-weight: 500;
+  line-height: 1.5;
   text-decoration: none;
   cursor: pointer;
 }
@@ -6326,7 +6330,9 @@ html.nf-hide-chat-search [data-chrome="search"] {
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
+  font-family: inherit;
   font-size: var(--ds-fs-hint);
+  line-height: 1.5;
   cursor: pointer;
 }
 

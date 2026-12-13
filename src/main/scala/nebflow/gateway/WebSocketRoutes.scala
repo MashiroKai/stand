@@ -1297,6 +1297,11 @@ class WebSocketRoutes(
                                 binding match
                                   case None => send(Json.obj("type" -> "status".asJson, "error" -> "接管票无效或已过期".asJson))
                                   case Some(b) =>
+                                    // 归属自愈（bu-owner-restore-20261213）：引擎重启后进程内
+                                    // 登记为空，先按 sessions/<name>.json 的持久化 owner 复原，
+                                    // 再走 beginDirect/admit——闸判据与错误文案都不动。
+                                    nebflow.core.browser.BrowserSessions
+                                      .restoreOwnershipFromRecord(b.session)
                                     val admitAndTimedOutIO: IO[Either[String, Boolean]] =
                                       if !b.askHost then
                                         IO(
@@ -1318,7 +1323,14 @@ class WebSocketRoutes(
                                         }
                                     admitAndTimedOutIO.flatMap {
                                       case Left(error) =>
-                                        send(Json.obj("type" -> "status".asJson, "error" -> error.asJson))
+                                        // 加性 code：前端按码分档（unowned ⇒「引擎刚重启过，需重开一次」）。
+                                        send(
+                                          Json.obj(
+                                            "type" -> "status".asJson,
+                                            "error" -> error.asJson,
+                                            "code" -> WebSocketRoutes.takeoverFailureCode(error).asJson
+                                          )
+                                        )
                                       case Right(_) if browserTakeoverTickets.consume(ticket, _ => true).isEmpty =>
                                         IO(
                                           nebflow.core.browser.BrowserSessions.takeoverRegistry.finish(b.request)
@@ -5171,6 +5183,21 @@ class WebSocketRoutes(
 end WebSocketRoutes
 
 object WebSocketRoutes:
+
+  /**
+   * 接管/直连失败码（bu-owner-restore-20261213）：前端 fallback 卡按码分档，而不是
+   * 拿中文串做子串匹配。`error` 字段的中文原文保持不变（既有契约不动），本函数只做
+   * 加性的 `code` 投影——未登记的原因一律落到 `browser-stream-failed`（不猜）。
+   */
+  def takeoverFailureCode(error: String): String =
+    Option(error).getOrElse("").trim match
+      case "该浏览器会话没有归属记录" => "browser-session-unowned"
+      case "浏览器会话归属不匹配" => "browser-session-owner-mismatch"
+      case "浏览器会话已有接管" => "browser-session-busy"
+      case "请求不存在" => "takeover-request-missing"
+      case "接管输入未授权" => "takeover-input-unauthorized"
+      case "接管查询未授权" => "takeover-query-unauthorized"
+      case _ => "browser-stream-failed"
 
   /**
    * getSessionBusy 的纯映射：仅 Processing 是 composer「回复中/工具执行中」。
