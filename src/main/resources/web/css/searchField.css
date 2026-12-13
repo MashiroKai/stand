@@ -70,6 +70,17 @@
   font-family: inherit;
 }
 .sf-field-input::placeholder { color: var(--sfs-placeholder-color); }
+/* 原生搜索取消件摘除（autofill-guard 批 2026-12-12）：输入件改为 `type="search"`
+   之后，Chrome/Edge/WebKit 会在有词时于框内右缘插一个**原生** ✕（`::-webkit-search-
+   cancel-button`），与本组件的 `.sf-field-clear` 重复 —— 观感就是「两个叉」。
+   防自动填充要的是 search 语义，不要 UA 自带控件；清空键仍只有一套（本文件下方
+   `.sf-field-clear` 与 mobileLayer 的手机档）。 */
+.sf-field-input::-webkit-search-cancel-button,
+.sf-field-input::-webkit-search-decoration {
+  display: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
 /* 清空键：默认不占位，shell.has-text 才入场（手机同判据）。 */
 .sf-field-clear {
   flex: none;

@@ -7,6 +7,7 @@
 // (workspacePicker.js) to set the tree root.
 
 import { requestFile, deliverFileRead } from './fileReadFlight.js';
+import { hardenSearchInput } from './searchFieldGuard.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
 import { computeDeviceTierNow } from './deviceTier.js';
@@ -1122,6 +1123,9 @@ function ensureExplorerSearch() {
   input.type = 'search';
   input.id = 'explorer-search';
   input.className = 'explorer-search-input';
+  // autofill-guard 批（2026-12-12）：同类搜索/过滤框一并加固（属性防线，
+  // 见 js/searchFieldGuard.js 防线①——防浏览器把邮箱填进来把树过滤成空）。
+  hardenSearchInput(input);
   input.placeholder = t('explorer.searchPlaceholder');
   input.setAttribute('aria-label', t('explorer.searchPlaceholder'));
   input.setAttribute('style', 'flex:1 1 auto;min-width:0;padding:var(--ds-space-1) var(--ds-space-2);border-radius:var(--ds-radius-input);'

@@ -1239,10 +1239,19 @@
              an AND filter) and a live count line. Text-free shell: every
              caption/placeholder is applied by js/secretsPanel.js through t(). -->
         <div class="secrets-toolbar">
-          <div class="secrets-searchbox">
+          <!-- autofill-guard 批（2026-12-12）：搜索框走 js/searchFieldGuard.js 的两道
+               静态防线 —— ① 加固属性（type=search + autocomplete=new-password：Chrome/
+               Edge 对「用户名候选」无视 off，new-password 是唯一有效退出码 + 扩展忽略
+               标记 + aria-autocomplete=none）；② 结构隔离（本行自体是 form：页面零 form
+               时浏览器会把散落输入并进合成登录表单，而设置面有 type=password）。 -->
+          <form class="secrets-searchbox" autocomplete="off" novalidate>
             <i data-lucide="search" class="secrets-search-glyph"></i>
-            <input type="search" id="secrets-search-input" class="secrets-input" autocomplete="off" spellcheck="false">
-          </div>
+            <input type="search" id="secrets-search-input" class="secrets-input"
+                   autocomplete="new-password" autocapitalize="off" autocorrect="off"
+                   spellcheck="false" enterkeyhint="search" aria-autocomplete="none"
+                   data-lpignore="true" data-1p-ignore="true" data-bwignore="true"
+                   data-form-type="other">
+          </form>
           <div id="secrets-tagbar" class="secrets-tagbar"></div>
         </div>
         <div id="secrets-count" class="secrets-count" role="status" aria-live="polite"></div>

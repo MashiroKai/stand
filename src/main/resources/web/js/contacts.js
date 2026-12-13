@@ -25,6 +25,7 @@ import { enhanceConvRowSwipe } from './components/convSwipeActions.js';
 // 谓词单开在 `descSearch.js`（零依赖叶子）—— 三个过滤面共用一份，禁各写一套 includes。
 import { openFriendProfile } from './profileFace.js';
 import { descMatches } from './descSearch.js';
+import { setSearchValue } from './searchFieldGuard.js';
 import { deleteBot, renderBotAvatarNode, openBotSession, openBotProfileModal, openCreateBotModal, setCachedBots, seedBotsFromCache, ensureBotsLoaded, getCachedBots } from './botMode.js';
 
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
@@ -1012,8 +1013,8 @@ function buildSearch() {
   const row = el('div', 'fm-search');
   const input = document.createElement('input');
   input.className = 'fm-search-input';
-  input.type = 'text';
-  input.autocomplete = 'off';
+  // type/autocomplete 归 buildFieldShell 的防自动填充加固（js/searchFieldGuard.js
+  // 防线①②③，2026-12-12 autofill 批）：联系人检索框与消息面板搜索框同族同判据。
   input.value = searchQ; // preserved across panel re-renders
   const { shell, clear } = buildFieldShell(input, { placeholder: t('contacts.searchPlaceholder') });
   input.addEventListener('input', () => { searchQ = input.value; });
@@ -1024,11 +1025,11 @@ function buildSearch() {
     if (commitEnter(e, input)) { submitSearch(input.value.trim()); return; }
     if (e.key === 'Escape') {
       // Esc = 清空回列表（与手机常驻条同语义；空串腿 = 既有清场流水）。
+      // 改值走 setSearchValue（守卫放行的那条 input 腿）：searchQ/.has-text 由本文件的
+      // input 监听与 buildFieldShell 的 has-text 监听收口，此处不再手工各写一遍。
       e.preventDefault();
       if (!input.value) return;
-      input.value = '';
-      searchQ = '';
-      shell.classList.remove('has-text');
+      setSearchValue(input, '');
       submitSearch('');
     }
   });

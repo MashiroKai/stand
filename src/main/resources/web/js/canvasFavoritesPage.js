@@ -35,6 +35,7 @@ import {
 } from './canvasFavorites.js';
 import { favKind, presentTabs, filterFavorites, extOf, displayPath } from './canvasFavoritesCore.js';
 import { buildFieldShell } from './socialSearchCore.js';
+import { setSearchValue } from './searchFieldGuard.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 
@@ -168,8 +169,8 @@ function buildPage(onClose, onOpened, opts = {}) {
   search.className = 'cfp-search cfp-search-row';
   search.id = SEARCH_ROW_ID;
   const input = document.createElement('input');
-  input.type = 'text';
-  input.autocomplete = 'off';
+  // type/autocomplete 归 buildFieldShell 的防自动填充加固（js/searchFieldGuard.js，
+  // 2026-12-12 autofill 批）：收藏页搜索框与消息面板/联系人同族同判据。
   input.className = 'cfp-search-input';
   const { shell } = buildFieldShell(input, { placeholder: t('canvas.favPage.search') });
   shell.classList.add('cfp-search-field');
@@ -211,9 +212,9 @@ function buildPage(onClose, onOpened, opts = {}) {
       return;
     }
     if (state.query) {
-      input.value = '';
-      state.query = '';
-      paintList();
+      // 清查询走 setSearchValue（守卫放行的那条 input 腿）：state.query 与列表
+      // 由本文件 input 监听收口，此处不再手工各写一遍（旧实现三行里两行是重复驱动）。
+      setSearchValue(input, '');
     }
     input.blur();
   }
