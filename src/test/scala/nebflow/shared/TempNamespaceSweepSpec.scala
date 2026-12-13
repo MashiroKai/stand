@@ -111,7 +111,9 @@ class TempNamespaceSweepSpec extends FunSuite:
 
   // ── 孤儿 evidence 进程根 ─────────────────────────────────────────────
 
-  test("orphan roots: dead-pid root swept immediately; live-pid / legacy fresh roots and shared legacy namespace kept") {
+  test(
+    "orphan roots: dead-pid root swept immediately; live-pid / legacy fresh roots and shared legacy namespace kept"
+  ) {
     // ① pid 已死（探测一个几乎不可能存活的 pid）→ 不限 mtime 立即回收
     val deadPid = 999_999_999L
     assume(ProcessHandle.of(deadPid).isEmpty, "test requires the probe pid to be unused on this host")
@@ -153,7 +155,10 @@ class TempNamespaceSweepSpec extends FunSuite:
     // ④ 无 pid 的历史根 + 整树 8 天无人写 → 回收（mtime 腿）
     val legacyStale = isolatedTemp.resolve("stand-evidence-process-legacystale")
     Files.createDirectories(legacyStale.resolve("proj").resolve("batch").resolve("20200101"))
-    Files.writeString(legacyStale.resolve("proj/batch/20200101/manifest.json"), """{"createdAt":"2020-01-01T00:00:00Z"}""")
+    Files.writeString(
+      legacyStale.resolve("proj/batch/20200101/manifest.json"),
+      """{"createdAt":"2020-01-01T00:00:00Z"}"""
+    )
     backdateTree(legacyStale, 8.0)
 
     // ⑤ 共享遗留命名空间（非 process 根）→ 命名空间外，一字节不动
@@ -175,7 +180,7 @@ class TempNamespaceSweepSpec extends FunSuite:
 
   test("own process root is NEVER swept even when fully stale (不误删本进程硬约束)") {
     // 本进程真实建根 + 批次，然后把整树回拨 8 天——孤儿清扫必须无条件跳过自己的根
-    //（批次级过期回收是 EvidenceTemp.sweep 的既有语义，不在本批范围）。
+    // （批次级过期回收是 EvidenceTemp.sweep 的既有语义，不在本批范围）。
     val batch = EvidenceTemp.createBatch("temp-namespace-sweep-spec", "own-root-probe")
     // createBatch 返回 <root>/<project>/<batch>/<date>；root = 再上三层
     val rootPath = batch.getParent.getParent.getParent
