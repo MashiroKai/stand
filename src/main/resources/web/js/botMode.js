@@ -1295,17 +1295,16 @@ function openBotFormModal(opts = {}) {
     extraClass: 'bot-profile-row',
   });
   // 思考成对行（样张视图②③）：模型格紧跟思考格——「子智能体模型 → 子智能体思考」。
+  // 作者令 2026-12-14：说明行（hint 小字）去掉，控件保留。
   const mainThinkingRow = createProfileSettingRow({
     icon: 'cpu',
     title: t('bot.mainThinking'),
-    hint: t('bot.mainThinkingHint'),
     ctrlEl: mainThinkingSelect,
     extraClass: 'bot-profile-row',
   });
   const subagentThinkingRow = createProfileSettingRow({
     icon: 'cpu',
     title: t('bot.subagentThinking'),
-    hint: t('bot.subagentThinkingHint'),
     ctrlEl: subagentThinkingSelect,
     extraClass: 'bot-profile-row',
   });
@@ -1888,16 +1887,16 @@ export function openBotProfileModal(bot) {
     ctrlEl: subagentModelPicker.el,
   });
   // 思考成对行（样张视图②③）：「主会话模型 → 主会话思考」「子智能体模型 → 子智能体思考」。
+  // 作者令 2026-12-14：说明行（hint 小字）去掉，控件保留（subagentModel 行的既有
+  // hint「此 Bot 派发后台任务时使用的模型」是本批之前的，不动）。
   const mainThinkingRow = createBotSettingRow({
     icon: 'cpu',
     title: t('bot.mainThinking'),
-    hint: t('bot.mainThinkingHint'),
     ctrlEl: mainThinkingSelect,
   });
   const subagentThinkingRow = createBotSettingRow({
     icon: 'cpu',
     title: t('bot.subagentThinking'),
-    hint: t('bot.subagentThinkingHint'),
     ctrlEl: subagentThinkingSelect,
   });
   const projectsRow = createBotSettingRow({

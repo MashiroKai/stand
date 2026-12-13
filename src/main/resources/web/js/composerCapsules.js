@@ -94,9 +94,9 @@ export const EFFORT_OPTIONS = ['off', ...EFFORT_LADDER];
 export const EFFORT_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
 
 // ── 端点思考能力（thinking-mode-gap 阶段 2 批，2026-12-14）────────────────────
-// 引擎内置实测表的只读投影（GET /api/models/thinking-caps）。消费面 = 思考浮层
-// 每档右侧的**如实标注**（实发键值 / 端点 400 档映射去向）+ 不可关模型的「关」
-// 禁用（口径 A 2026-12-14）。🔴 如实标注数据，不是按模型配置面（2026-10-29 作者令）。
+// 引擎内置实测表的只读投影（GET /api/models/thinking-caps）。作者令 2026-12-14：
+// 映射在后端做、前端**不展示**实发去向——本表只剩一个消费面：不可关模型的
+// 「关闭」禁用判定（口径 A：不做出假关态）。
 /** @type {Map<string, any>|null} ref(`provider/model`) → 能力条目 */
 let thinkingCapsByModel = null;
 async function fetchThinkingCaps() {
@@ -107,35 +107,11 @@ async function fetchThinkingCaps() {
     const map = new Map();
     for (const cap of body?.caps || []) map.set(`${cap.provider}/${cap.model}`, cap);
     thinkingCapsByModel = map;
-  } catch { /* 离线/冷启动：标注空转，浮层照常 */ }
+  } catch { /* 离线/冷启动：判定空转，off 行照常可点 */ }
 }
 
 function capForModelRef(ref) {
   return (thinkingCapsByModel && ref && thinkingCapsByModel.get(ref)) || null;
-}
-
-/** off 态实发标注（可关模型：真关态键 + 实测备注）。 */
-function offWireLabel(cap) {
-  const wire = cap.offWire || {};
-  const keys = Object.keys(wire);
-  const kv = keys.length
-    ? `${keys[0]}:${typeof wire[keys[0]] === 'object' && wire[keys[0]] !== null ? JSON.stringify(wire[keys[0]]) : wire[keys[0]]}`
-    : '';
-  return [kv, cap.offNote || ''].filter(Boolean).join(' · ');
-}
-
-/** 档位右侧如实标注（浮层 sub 行；无表条目 = 无标注 = 引擎不发新键）。 */
-function thinkTierNote(effort, cap) {
-  if (!cap) return '';
-  if (cap.unverified) return t('thinking.capUnverified');
-  if (effort === 'off') return cap.canOff ? offWireLabel(cap) : (cap.offNote || t('thinking.offBlockedMark'));
-  const mapped = cap.tiers?.[effort];
-  const tier = mapped?.wire || effort;
-  const knob = (cap.knob || 'reasoning_effort').split('.').pop();
-  const wire = `${knob}:${tier}`;
-  return mapped?.mapped
-    ? t('thinking.mappedNote', { wire, from: effort })
-    : t('thinking.wireNote', { wire });
 }
 
 /**
@@ -612,21 +588,19 @@ function appendCatalogEmptyRow(menuEl) {
 
 /**
  * 思考档位菜单行（主 composer / ask-dock **共用单点**，阶段 2 批重写——原两处
- * 重复实现合并至此）：
- *  - 每档右侧如实标注（sub 行）：实发键值（能力表 knob/offWire）与端点 400 档的
- *    映射去向；
- *  - 不可关模型（口径 A 2026-12-14）：off 行 disabled + 短标记「不可关」+
- *    tooltip 原因——点不出假关态；
- *  - 无表条目 = 无标注（引擎回落旧白名单，不发新键）。
+ * 重复实现合并至此）：每档只有档位名；「关闭」不可关时禁用（不做出假关态）。
  */
 function thinkMenuRow(effort, snap, cap) {
   const label = effort === 'off'
     ? t('settings.thinkingEffort.off')
     : t('composer.think.level.' + effort);
   const offBlocked = effort === 'off' && !!cap && !cap.unverified && !cap.canOff;
-  const row = offBlocked
-    ? menuRow({ ref: effort, text: label, mark: t('thinking.offBlockedMark'), sub: cap.offNote || '', current: false })
-    : menuRow({ ref: effort, text: label, sub: thinkTierNote(effort, cap), current: snap.effort === effort });
+  const row = menuRow({ ref: effort, text: label, current: snap.effort === effort && !offBlocked });
+  if (offBlocked) {
+    row.disabled = true;
+    row.classList.add('restricted');
+    row.setAttribute('aria-disabled', 'true');
+  }
   row.dataset.effort = effort;
   return row;
 }
@@ -693,8 +667,7 @@ function placeMenu() {
 
 function placeThinkMenu() {
   if (!thinkMenuEl || !thinkChipEl) return;
-  // 阶段 2 批：sub 行承载如实标注（实发键值/映射去向），180→260 容纳。
-  placePopover(thinkMenuEl, thinkChipEl, { maxWidth: 260, minWidth: 170, align: 'center' });
+  placePopover(thinkMenuEl, thinkChipEl, { maxWidth: 180, minWidth: 140, align: 'center' });
 }
 
 function placeSafetyMenu() {
@@ -1314,8 +1287,7 @@ export function mountAskComposerChips(bar, getSessionId) {
     renderAskThinkMenu();
     thinkMenu.hidden = false;
     thinkChip.setAttribute('aria-expanded', 'true');
-    // 阶段 2 批：sub 行承载如实标注，200→260 容纳。
-    placePopover(thinkMenu, thinkChip, { maxWidth: 260, minWidth: 150, align: 'center' });
+    placePopover(thinkMenu, thinkChip, { maxWidth: 200, minWidth: 132, align: 'center' });
   });
 
   thinkMenu.addEventListener('click', ev => {
