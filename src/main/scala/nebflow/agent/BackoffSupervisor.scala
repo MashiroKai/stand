@@ -1224,18 +1224,48 @@ object BackoffSupervisor:
                 case RestartBreaker.Decision.Trip =>
                   logger.warn(
                     s"BackoffSupervisor: child $childName ended with an EMPTY final turn; the same-shape retry " +
-                      s"breaker tripped ($maxRestarts consecutive retries without progress) — explicit failed " +
-                      "terminal (empty-final-turn), never a silent completion"
+                      s"breaker tripped ($maxRestarts consecutive retries without progress) — " +
+                      "empty-burn budget exhausted, handing over to human (never a silent completion)"
                   ) *>
-                    notifyParentAndStop(
-                      "failed",
-                      s""""$description": empty-final-turn (provider stream empty after $maxRestarts retries) — the final turn produced no text and made no tool calls (empty burn)""",
-                      JsonObject(
-                        "failedSessionId" -> subagentId.asJson,
-                        "retryable" -> true.asJson,
-                        "failureType" -> "empty-burn".asJson
+                    // P4 A5（作者裁定 O-4「弹卡交给你」）——**空烧预算用完转人工卡、不自动判 failed**：
+                    // delegate 轨改就地冻结（`DelegateFreeze.Reason.EngineFault` 头注定明「空烧预算
+                    // 耗尽」属本档；工作现场/分支/worktree 全在，人可以继续或放弃），并落一张卡告诉人
+                    // 「它连续几轮空转、卡在哪」。subtask 轨保留既有 failed 终态（重派成本低、无留态
+                    // 价值），但同样弹卡——两条轨道都不再是「静默吞」。
+                    nebflow.core.processor.HumanDecision
+                      .raise(
+                        nebflow.core.processor.HumanDecision.Request(
+                          gate = "BackoffSupervisor.emptyBurn",
+                          sessionId = subagentId,
+                          rootSessionId = parentSessionId,
+                          segment = s"empty-burn:$subagentId",
+                          title = s"「$description」连续空转，需要你裁决",
+                          question = s"$maxRestarts 次同形重试都没有新进展（末轮既无文本也无工具调用 = 空烧）",
+                          detail = "按作者裁定 O-4：引擎不再自动判失败，交给你。delegate 轨会话已就地冻结" +
+                            "（状态/分支/worktree 全保留），点继续即同 id 复活；subtask 轨按既有契约报" +
+                            "`empty-final-turn`（retryable）并可从卡片重派。"
+                        )
                       )
-                    )
+                      .void *>
+                    (if source == "delegate" && Defaults.DelegateFreezeEnabled then
+                       freezeAndHold(
+                         s"the agent burned $maxRestarts turns with an empty final turn " +
+                           "(no text, zero tool calls — empty burn)",
+                         nebflow.core.delegate.DelegateFreeze.Reason.EngineFault,
+                         childAlive = true,
+                         trigger = "empty-burn-exhausted",
+                         errorType = "empty-burn"
+                       )
+                     else
+                       notifyParentAndStop(
+                         "failed",
+                         s""""$description": empty-final-turn (provider stream empty after $maxRestarts retries) — the final turn produced no text and made no tool calls (empty burn)""",
+                         JsonObject(
+                           "failedSessionId" -> subagentId.asJson,
+                           "retryable" -> true.asJson,
+                           "failureType" -> "empty-burn".asJson
+                         )
+                       ))
                 case _ =>
                   logger.warn(
                     s"BackoffSupervisor: child $childName ended with an EMPTY final turn (no text, zero tool calls this turn — empty burn), " +

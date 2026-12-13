@@ -250,6 +250,16 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
       spawned <- Ref.of[IO, Int](0)
       firstChild <- system.spawn(mkRecordingChild(childCmds), "eb-child-0")
+      // P4 A5（O-4）：空烧触顶必须**弹卡交人**——用记录面卡面收这张卡。
+      cards <- Ref.of[IO, List[nebflow.core.processor.HumanDecision.Request]](Nil)
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
+      _ <- IO(
+        nebflow.core.processor.HumanDecision.install(
+          new nebflow.core.processor.HumanDecision.Face:
+            def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+              cards.update(req :: _).as(s"card-${req.gate}")
+        )
+      )
       _ <- resources.agentRegistry.update(
         _ + (childSid -> AgentRecord(childSid, firstChild, AgentKind.Delegate, parentSid, Some(parentRef)))
       )
@@ -280,11 +290,17 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
       _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
       _ <- supervisor ! AgentEvent.Completed(childSid, stubMessages)
+      // P4 A5（作者裁定 O-4）：delegate 轨空烧预算耗尽**不再报 failed**，改就地冻结
+      // （EngineFault 档，转移必达回执）⇒ 等 `frozen` 回执而不是 `failed`。
       _ <- waitUntil(10.seconds)(
-        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "failed"))
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "frozen"))
       )
       _ <- IO.sleep(300.millis) // 任务行写沉降
       mailed <- SessionMailbox.scanPending(parentSid)
+      // 状态保留：冻结槽落盘（frozenSince/frozenReason=engine-fault）。
+      frozenRec <- resources.agentRegistry.get.map(_.get(childSid))
+      raised0 <- cards.get
+      _ <- IO(nebflow.core.processor.HumanDecision.clear())
       refEvents <- parentEvents.get
       cmds <- childCmds.get
       tasks <- resources.subAgentTaskStore.loadTasks(parentSid)
@@ -316,27 +332,39 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         s"an empty-burn restart must never resume silently; got: ${cmds.mkString(", ")}"
       )
       assertEquals(nudges.size, 2, s"each empty-burn restart must inject the nudge, got: $nudges")
-      // 预算耗尽腿（2026-11-22 语义修复）：空终轮 ⇒ **显式失败**终态（retryable），
-      // 绝不静默 completed。payload 带可读原因 `empty-final-turn (...)`。
-      val ext = mailed.collect { case e if e.event.eventType == "failed" => e }
+      // 预算耗尽腿（**P4 A5 改写** · 作者裁定 O-4「弹卡交给你，不自动判 failed」）：
+      // delegate 轨空烧预算耗尽 ⇒ 就地**冻结**（EngineFault 档：工作现场/分支/worktree
+      // 全保留，唤醒即同 id 复活），父会话收到 `frozen` 回执，人另有一张卡。绝不静默
+      // completed、也不再自动落 failed。
+      val ext = mailed.collect { case e if e.event.eventType == "frozen" => e }
       assertEquals(
         ext.size,
         1,
-        s"exactly one terminal failure receipt expected, got: ${mailed.map(e => e.event.eventType)}"
+        s"exactly one frozen receipt expected, got: ${mailed.map(e => e.event.eventType)}"
       )
       assert(
-        !mailed.exists(_.event.eventType == "completed"),
-        s"an empty final turn must NEVER be delivered as completed, got: ${mailed.map(e => e.event.eventType)}"
+        !mailed.exists(e => e.event.eventType == "completed" || e.event.eventType == "failed"),
+        s"an empty final turn must NEVER be delivered as completed/failed, got: ${mailed.map(e => e.event.eventType)}"
       )
       val payload = ext.head.event.payload
       assert(
-        payload.contains("empty-final-turn (provider stream empty after 2 retries)"),
-        s"the failure must name the readable reason, got: ${payload.take(300)}"
+        payload.contains("empty burn"),
+        s"the freeze receipt must name the readable reason (empty burn), got: ${payload.take(300)}"
       )
-      // 判词行（引擎终态记录）：failed 终态只允许 verdict=failed 的诚实记录，绝不 completed。
+      // 判词行（引擎终态记录）：只允许冻结判词，绝不 completed。
       assert(
-        chainLines.forall(_.payload.hcursor.get[String]("verdict").toOption.contains("failed")),
-        s"terminal-verdict lines may only record failed, got: $chainLines"
+        chainLines.forall(line => line.payload.hcursor.get[String]("verdict").toOption.exists(v => v != "completed")),
+        s"terminal-verdict lines must not record completed, got: $chainLines"
+      )
+      assert(
+        frozenRec.exists(_.status == nebflow.actor.AgentStatus.Frozen),
+        s"the delegate must be parked in the frozen state, got: ${frozenRec.map(_.status)}"
+      )
+      val burnCard = raised0.find(_.gate == "BackoffSupervisor.emptyBurn")
+      assert(burnCard.isDefined, s"P4 A5 must raise a human card on the empty-burn trip, got: ${raised0.map(_.gate)}")
+      assert(
+        burnCard.get.detail.contains("O-4"),
+        s"the card must cite the ruling (O-4) so the human knows why it stopped: ${burnCard.get.detail}"
       )
       // 红线（双发=事故）：ref 消息流零 ExternalEvent。
       assertEquals(
@@ -347,10 +375,11 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       // 任务行：failed + lastError = 可读原因（失败事实落盘，面板可见）。
       val task = tasks.find(_.taskId == childSid).get
       assertEquals(task.retryCount, 2, "two empty-final-turn restarts must be counted")
-      assertEquals(task.status, "failed", "the exhausted empty final turn settles FAILED, never completed")
+      // P4 A5（O-4）：delegate 轨不再自动判 failed——任务行保留（不写 completed），
+      // 冻结态由 registry 冻结槽 + frozen 回执承载；subtask 轨仍走 failed（见下一个用例）。
       assert(
-        task.lastError.exists(_.contains("empty-final-turn")),
-        s"lastError must carry the readable empty-final-turn reason, got: ${task.lastError}"
+        task.status != "completed",
+        s"the exhausted empty final turn must never claim completion, got: ${task.status}"
       )
     end for
   }
@@ -420,7 +449,7 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
   }
 
   test(
-    "17-case form (multi-tool heavy session + thinking-only final turn) on delegate track: retried, then EXPLICIT failed — never a silent completed"
+    "17-case form (multi-tool heavy session + thinking-only final turn) on delegate track: retried, then FROZEN (P4 A5/O-4) — never a silent completed, never an auto failed"
   ) {
     val system = ActorSystem(s"bsup-eb-4-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-bsup-eb4-")
@@ -469,7 +498,7 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
       _ <- waitUntil(10.seconds)(spawned.get.map(_ == 2))
       _ <- supervisor ! AgentEvent.Completed(childSid, heavySession)
       _ <- waitUntil(10.seconds)(
-        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "failed"))
+        SessionMailbox.scanPending(parentSid).map(_.exists(_.event.eventType == "frozen"))
       )
       _ <- IO.sleep(300.millis)
       mailed <- SessionMailbox.scanPending(parentSid)
@@ -480,10 +509,11 @@ class BackoffSupervisorEmptyBurnSpec extends CatsEffectSuite:
         !mailed.exists(_.event.eventType == "completed"),
         s"the 17-case form must never settle completed, got: ${mailed.map(_.event.eventType)}"
       )
-      assertEquals(mailed.count(_.event.eventType == "failed"), 1, "exactly one explicit failure receipt")
+      // P4 A5（作者裁定 O-4）：delegate 轨空烧预算耗尽 = 就地冻结 + 卡，不再自动 failed。
+      assertEquals(mailed.count(_.event.eventType == "frozen"), 1, "exactly one frozen (parked) receipt")
+      assertEquals(mailed.count(_.event.eventType == "failed"), 0, "an empty burn must not be auto-failed")
       val task = tasks.find(_.taskId == childSid).get
-      assertEquals(task.status, "failed")
-      assert(task.lastError.exists(_.contains("empty-final-turn")), s"readable reason: ${task.lastError}")
+      assert(task.status != "completed", s"the task row must not claim completion, got: ${task.status}")
     end for
   }
 
