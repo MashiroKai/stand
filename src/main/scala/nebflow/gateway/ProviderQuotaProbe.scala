@@ -395,7 +395,8 @@ private[gateway] object ProviderQuotaProbe:
       }
       // duration 升序（"3h" < "12h" < "24h" 按小时数；None 垫后，稳定保序）。
       val durHours = (s: Option[String]) => s.flatMap(d => """(\d+)h""".r.findFirstMatchIn(d).map(_.group(1).toInt))
-      val ordered = windows.toList.sortBy(w => durHours(w.hcursor.downField("duration").as[String].toOption))(using Ordering.Option[Int])
+      val ordered = windows.toList
+        .sortBy(w => durHours(w.hcursor.downField("duration").as[String].toOption))(using Ordering.Option[Int])
       Json.obj(
         "family" -> "litellm".asJson,
         "plan" -> Option.empty[String].asJson,
