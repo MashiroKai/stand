@@ -24,8 +24,10 @@
 // ── 与行为包的分工（不是第二套行为）──────────────────────────────────────
 // 键盘/IME/发送判定/中断状态机 = `input/composer.js` 单源（本模块只**装配**：
 // 传 onSend 时用 bindComposerKeys 装同一条键道；中断态仍由消费方用
-// createTurnToggle 驱动同一对按钮）。本模块自己只拥有形态与「多行自动长高」
-// （主会话 textarea 同式：auto → scrollHeight，封顶 maxHeight）。
+// createTurnToggle 驱动同一对按钮）。量高/封顶/滚动状态/光标锚定 = `input/autosize.js`
+// 的 growComposerInput 单源（本模块的 autosize 只是它的接线 —— 见下方 autosize 注：
+// 这里曾自己拼两行「auto → min(scrollHeight, max)」，正是「只封顶不接管滚动状态」
+// 的缺陷来源）。本模块拥有的只有形态。
 //
 // 字形单源批（ask-button-unify 2026-11-18，作者令逐字「Ask 的中止按钮中间的方框
 // 应该和主会话的一致 发送按钮也和主会话一致吧」）：本模块此前**自带第二套字形**
@@ -39,7 +41,7 @@
 // 依赖方向：叶子模块（import input/composer.js 的键道装配 + utils.js 的图标转换
 // 单点；composer.js 只到 imeGuard.js / ws.js）。零回边 ⇒ scripts/check-circular.mjs 不受影响。
 
-import { bindComposerKeys } from './composer.js';
+import { bindComposerKeys, growComposerInput } from './composer.js';
 import { createIconsIn } from '../utils.js';
 
 /** 站内唯一玻璃工具类（材质单源 = css/glass.css；本处只做词形登记）。 */
@@ -136,11 +138,17 @@ export function createSecondaryComposer(opts = {}) {
   if (placeholder) input.placeholder = placeholder;
   if (ariaLabel) input.setAttribute('aria-label', ariaLabel);
 
-  // 多行草稿自动长高（主会话 textarea 同式：auto → scrollHeight，封顶留紧凑形态）。
-  const autosize = () => {
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
-  };
+  // 多行草稿自动长高 = 主会话**同一个原语**（封顶 + 滚动状态 + 光标锚定都在
+  // js/input/autosize.js 里单点定义）。输入框滚动缺陷批（2026-12-13，作者报障
+  // 「输入框怎么不能上下滚动了……它现在滚动条好像被去掉了」）：此处此前自己写
+  // 两行 `height='auto'` + `min(scrollHeight, max)`，**只封顶不接管滚动状态** ——
+  // 而 ask.css 的 `.ask-input textarea` 写着 `overflow: hidden` ⇒ 超出上限的内容
+  // 被裁掉且滚不动（实测 clientH 200 / scrollH 768 / 滚轮前后 scrollTop 恒 568 /
+  // offsetWidth−clientWidth = 0，即零滚动条）。改走原语后：
+  //   装得下 ⇒ overflow-y: hidden（紧凑，不留空槽）；封顶 ⇒ auto（滚轮/滚动条/
+  //   触屏都能查看之前的输入），且量高/锚定语义与主会话逐条一致（同一份实现，
+  //   不是第二套）。
+  const autosize = () => { growComposerInput(input, maxHeight); };
   input.addEventListener('input', () => { autosize(); if (onInput) onInput(); });
 
   const sendBtn = /** @type {HTMLButtonElement} */ (document.createElement('button'));

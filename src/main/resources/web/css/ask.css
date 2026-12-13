@@ -1119,11 +1119,24 @@ body.mobile-layer .note-dock .ds-resize-handle {
  * 几何规则里补「占满 + 可滚」，见上方 .note-dock .note-body 段）。
  * 内距不属于这条几何规则：按压发灰批（2026-12-12 09:43 令「变成有点圆角…统一标准」）
  * 把安全内距收进 css/inputSurface.css「可输入区域的安全内距」段（圆角的裁字前提，
- * 标准文件单源），本文件不再写 `padding: 0` —— 否则就是第二份数值。 */
+ * 标准文件单源），本文件不再写 `padding: 0` —— 否则就是第二份数值。
+ *
+ * 🔴 纵轴**不许**在这里写 `overflow: hidden`（输入框滚动缺陷批 2026-12-13，作者
+ * 报障逐字「现在输入框怎么不能上下滚动了？它应该可以上下滚动查看之前的输入啊，
+ * 它现在滚动条好像被去掉了」）。改前本条是 `overflow: hidden`，而长高逻辑
+ * （js/input/secondaryComposer.js → 现 js/input/autosize.js 的原语）只封顶 height、
+ * 不接管滚动状态 ⇒ ask 输入框超过 120px 上限的内容**既无滚动条也滚不动**：
+ * 实测 desktop clientH 200 / scrollH 768 / offsetWidth−clientWidth = 0（零滚动条）/
+ * 滚轮前后 scrollTop 恒 568；`.note-body` 因为下方另有 `overflow: auto` 才幸免 ——
+ * 那正说明「可滚」不该靠每个宿主各写一遍。现只留**横轴** hidden（折行文本不需要
+ * 横向滚动口，也不让横条吃掉 6px 纵轴空间），纵轴状态由原语按「装得下 ⇒ hidden /
+ * 封顶 ⇒ auto」推导（与主会话 `#input` 同一判据、同一实现）。
+ * CSS Overflow 的轴推导：x=hidden 且 y 未声明时 y 计算为 auto ⇒ 本基线自身即
+ * 「不可横滚、可纵滚」，原语的 inline 写只是把同一结论显式化。 */
 .ask-input textarea,
 .note-body textarea {
   flex: 1; min-width: 0;
-  resize: none; overflow: hidden; display: block; margin: 0;
+  resize: none; overflow-x: hidden; display: block; margin: 0;
   font: 400 var(--nf-field-fs) -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, sans-serif;
   line-height: var(--nf-field-line); color: var(--color-text); caret-color: var(--color-primary);
 }
