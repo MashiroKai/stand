@@ -133,7 +133,21 @@ test.describe('footer 只跟回复内容走', () => {
       ...historyFixture(2, { lastRole: 'user' }),
       { type: 'ai', text: NONROOT_TEXT, terminal: true, durationMs: 400, model: 'stub-x', isRoot: false, timestamp: now - 3000 },
     ];
-    await bootChat(page, { history: hist });
+    // 🔴 夹具修正（主窗零块角标批 2026-12-14，逐条写明）：本用例原以缺省壳
+    // （agentName='Nebula' = 根 Agent 会话、无 sessionKind）+ isRoot:false 帧、
+    // 缺省「隐藏过程文本」档断「非 root 行 footer 照旧可见（零回归）」——两层
+    // 既有机制都判它不可见，基线即红（非本批引入）：
+    //   ① 判据①（isReportDisciplineFace 契约「会话身份 > 帧戳」，2026-12-13
+    //      二批定稿、本批沿用）：根 Agent 会话的助手回复就是根回复 ⇒ 纪律面
+    //      （零块折角标、footer 隐藏）；
+    //   ② 「隐藏过程文本」缺省档（nf-main-no-report：persistence.js :839/:1415、
+    //      chat.js :1032、historyReplay.js :280 对 #chat 全部非 rootFace 文本行
+    //      打标 + chat.css :1696 整行收起）——非根会话在主窗的自由面由 botMode
+    //      bot/temp 复原档回显，裸壳（无 sessionKind）不在复原范围。
+    // 自由面零回归的意图改在**真机非根形态**（bot 壳 + agentName ≠ Nebula，
+    // 与 reply-empty-face E12 同口径）下断言；E12 是直播腿，本条补历史腿；
+    // 断言文本不变。
+    await bootChat(page, { history: hist, sessionKind: 'bot', agentName: 'Mashiro' });
     await page.waitForTimeout(600);
     const f4 = await page.evaluate(footerOf, { sel: '#chat .bubble.ai', needle: '非 root 子会话' });
     expect(f4.rowFound).toBe(true);

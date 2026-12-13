@@ -52,7 +52,7 @@ function showBatchDeleteModalLazy() {
 import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
-import { applyReplayFace } from './outputTag.js';
+import { applyReplayFace, isReportDisciplineFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
 import { clearMemoryCache } from './memory.js';
@@ -97,7 +97,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { withFocusKey, pushLayer, popLayer } from './focusTrap.js';
 // Root agent's DISPLAY name — the single read point shared with onboarding /
 // micOrb / chat / modelPanel (leaf module; no cycle risk).
-import { rootDisplayName, isRootNamed, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { rootDisplayName, isRootNamed, agentDisplayName, isRootAgentSession, ROOT_AGENT_KEY } from './rootName.js';
 // 文件缓存设置行（M2 · 设计 v1 §6.4/§7 表5）：占用读数/清空 seam 单源 = nfFileCache.js。
 // 依赖纪律安全：nfFileCache 只 import state.js/branding.js（后者为叶子），本边不成环。
 import { nfCacheStats, nfCacheReset } from './nfFileCache.js';
@@ -2296,10 +2296,15 @@ export function resetChatForActiveSession() {
         row.className = 'row ai';
         pv.stream.currentAiBubble = document.createElement('div');
         pv.stream.currentAiBubble.className = 'bubble ai';
-        // 追加批（2026-11-22）：身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
-        // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
-        // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
-        const txtRoot = state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pendingData?.isRoot === true;
+        // 身份判据（2026-12-14 三批收口）：走 isReportDisciplineFace 单点（会话身份 >
+        // 帧戳）——侧栏弹窗重放与主腿 / historyReplay 落同一面（temp 壳不再走旧全文
+        // 腿）。缓冲身份仍取服务端戳（sessionTextIdentity 与 sessionTexts 同写；仅剩
+        // pendingRestore 时取其落盘的 isRoot）。根 Agent 会话 ⇒ 报告面（与主腿同款）；
+        // 非根 ⇒ 下方原全文渲染逐字不变。
+        const txtRoot = isReportDisciplineFace({
+          stamp: state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pendingData?.isRoot === true,
+          rootAgentSession: isRootAgentSession(sid),
+        });
         if (!applyReplayFace(pv.stream.currentAiBubble, pv.stream.aiText, { root: txtRoot, streaming: isStreaming, cache: !isStreaming })) {
           pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
         }

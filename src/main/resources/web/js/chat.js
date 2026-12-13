@@ -79,7 +79,7 @@ import { startWorklineItem, doneWorklineItem, failWorklineItem, thinkingWorkline
 // Root agent DISPLAY name (single read point — rootName.js). Leaf module
 // (state.js only) ⇒ no cycle. Used only on display faces; mechanism keys stay
 // the literal "Nebula".
-import { isRootNamed, isRootAgentSession, sessionKindOf, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootNamed, isRootAgentSession, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // askuser-dragdrop 实施批（2026-10-19，批 #551）：卡片作用域答复附件面（拖入即传
 // / 粘贴 / 点选；入口判据 = `answerAttachmentsAllowed`——只给开放题，secret/dirPicker/
 // 选择题卡一律静默无入口，作者修正①②）+ 历史卡「已回答 · 附 N 个文件」徽标。
@@ -963,7 +963,6 @@ export function appendAiText(text, mark) {
         const rawStream = target.bubble._nfText || '';
         const streamFace = isReportDisciplineFace({
           stamp: target.bubble._nfIsRoot,
-          sessionKind: sessionKindOfView(view),
           rootAgentSession: isRootAgentSession(view.sessionId || state.activeSessionId),
         });
         const streamInner = streamFace ? extractOutputInner(rawStream) : null;
@@ -995,14 +994,6 @@ export function appendAiText(text, mark) {
   }
 }
 
-/** 本视图的会话壳类型（`bot` / `temp` / 空串）——壳判据的读取点收口到
- *  rootName.sessionKindOf（单点）；本函数只负责「主窗 DOM / 当前会话 id」的取数差异。 */
-function sessionKindOfView(view) {
-  const mainEl = view?.dom?.main
-    || (view?.dom?.chat?.id === 'chat' ? document.getElementById('main') : null);
-  return sessionKindOf(view?.sessionId || state.activeSessionId, mainEl);
-}
-
 export function finishAi(durationMs, model) {
   // Cancel any pending throttled render — this final render supersedes it.
   // stream-latency 批（2026-11-19）：本腿现在是**主窗正文**的常规在飞渲染槽
@@ -1026,7 +1017,6 @@ export function finishAi(durationMs, model) {
     // 说话人身份优先于帧戳与壳类型，见该函数头注）。
     const rootFace = isReportDisciplineFace({
       stamp: bubble._nfIsRoot,
-      sessionKind: sessionKindOfView(activeView),
       rootAgentSession: isRootAgentSession(activeView.sessionId || state.activeSessionId),
     });
     if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {
