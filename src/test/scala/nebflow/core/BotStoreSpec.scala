@@ -140,6 +140,60 @@ class BotStoreSpec extends FunSuite:
     finally os.remove.all(dir)
   }
 
+  test("BotStore thinking pair roundtrip: presence-aware update, null clear, legacy decode, None-omitted encode") {
+    val dir = os.temp.dir()
+    try
+      val store = new BotStore(dir / "bots.json")
+      val low = nebflow.shared.ThinkingConfig(
+        enabled = true,
+        budgetTokens = 2048,
+        effort = Some(nebflow.shared.ThinkingEffort.Low)
+      )
+      val created = store
+        .create(
+          name = "Thinking Bot",
+          mainThinking = Some(low),
+          subagentThinking = Some(nebflow.shared.ThinkingConfig(enabled = false, budgetTokens = 32000))
+        )
+        .unsafeRunSync()
+        .toOption
+        .get
+      assertEquals(created.mainThinking, Some(low))
+      assertEquals(created.subagentThinking.map(_.enabled), Some(false))
+
+      // 往返：落盘 → 重读同值
+      val reread = new BotStore(dir / "bots.json").list.unsafeRunSync().find(_.id == created.id).get
+      assertEquals(reread.mainThinking, Some(low))
+      assertEquals(reread.subagentThinking.map(_.enabled), Some(false))
+
+      // presence 更新：只动 mainThinking；null = 清空（跟随下层）
+      val updated = store
+        .update(created.id, mainThinking = Some(None), subagentThinking = Some(Some(low)))
+        .unsafeRunSync()
+        .toOption
+        .get
+      assertEquals(updated.mainThinking, None)
+      assertEquals(updated.subagentThinking, Some(low))
+
+      // 编码面：None = **整键省略**（旧记录落盘零字节变化，不是写 null）
+      val encoded = updated.asJson
+      assertEquals(encoded.hcursor.downField("mainThinking").succeeded, false)
+      assertEquals(encoded.hcursor.downField("subagentThinking").succeeded, true)
+
+      // 旧记录 JSON（无思考键）解码 = 双 None（向后兼容）
+      val legacy = io.circe.Json
+        .obj(
+          "id" -> "bot-t0".asJson,
+          "name" -> "Old".asJson,
+          "createdAt" -> 1L.asJson,
+          "updatedAt" -> 2L.asJson
+        )
+        .as[BotRecord]
+      assertEquals(legacy.map(_.mainThinking), Right(None))
+      assertEquals(legacy.map(_.subagentThinking), Right(None))
+    finally os.remove.all(dir)
+  }
+
   test("BotStore deleteChecked protects default bot and cleans up botDir") {
     val dir = os.temp.dir()
     try
