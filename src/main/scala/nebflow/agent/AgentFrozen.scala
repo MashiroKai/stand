@@ -23,6 +23,25 @@ private[agent] object AgentFrozen:
   import nebflow.agent.AgentActor.*
 
   /**
+   * 唤醒腿的**运行快照清零**（frozen-wake follow-up 批 2026-12-14 · 作者裁定①
+   * 「冻结的任务被唤醒时，一律用当前生效路由重试」）：结束持久层 slot-model pin 的
+   * running 旗——下一次 dispatch 的 slotPinIO 不再命中「持久 pin 仍在跑且内存
+   * currentRunId 缺席」的复用分支，改走 `resolveFreshSlotPin` 现读槽位**当前**链
+   * （内存 pin 的清零由各唤醒分支的 wakeState `.copy(slotModelPin=None, runActive=false)`
+   * 承担）。冻结发生在回合中途 ⇒ 冻结活体此前会按冻结时刻的快照重试（2026-12-14
+   * 事故四会话的形态）——本腿把「唤醒 = 新执行窗口」落到路由面上：绝不复用冻结时刻
+   * 的旧绑定。五个唤醒分支共用（UserInput / bridge 用户消息 / immediateInput / ask /
+   * skill）。
+   */
+  private def wakeRouteReset(resources: SharedResources, state: AgentState): IO[Unit] =
+    state.sessionId.traverse_ { sid =>
+      resources.sessionStore.readSlotModelPin(sid).flatMap {
+        case Some(pin) if pin.running => resources.sessionStore.endSlotModelRun(sid, pin.runId)
+        case _ => IO.unit
+      }
+    }
+
+  /**
    * agent 层冻结原因 → delegate 台账原因（可观测性补洞 2026-11-21）：模型/provider 族
    * 一律归 LlmFailure（面板与 digest 按此族的 wire 值呈现），循环检测归 EngineFault。
    */
@@ -487,6 +506,9 @@ private[agent] object AgentFrozen:
               // （实测唤醒后 6.65s / 21.26s 复冻）。terminatedFps 不在此列：
               // 被 L1 终止过的 fp 复发仍即刻 Freeze（既有语义，冻结不受影响）。
               .withLoopCounters(stateWithWidth.loopCounters.resetCrossTurn)
+              // 运行快照清零（frozen-wake follow-up 批 2026-12-14 · 作者裁定①）：
+              // 唤醒一律用当前生效路由——冻结时刻的 slot pin 快照不带走。
+              .copy(slotModelPin = None, slotModelRunActive = false)
             logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "freeze-wake", s"text=${text.take(60)}")
             logFreezeTransition(
               agentDef,
@@ -509,6 +531,7 @@ private[agent] object AgentFrozen:
                 updateRegistryEscalation(resources, state.sessionId, None) *>
                 // ═══ W4 用户唤醒扫箱（P2 邮箱化批）：用户决策出口同拍扫箱——冻结窗
                 // 内落箱条目随唤醒轮本体注入（先注箱再开工）。══════════════════
+                wakeRouteReset(resources, state) *>
                 MailboxDrain
                   .resumeSweep(agentDef, resources, depth, wakeState)
                   .flatMap(wokenState =>
@@ -572,6 +595,8 @@ private[agent] object AgentFrozen:
           // 秒冻）。terminatedFps 不在此列：被 L1 终止过的 fp 复发仍即刻 Freeze
           // （既有语义，冻结不受影响）。
           .withLoopCounters(state.loopCounters.resetCrossTurn)
+          // 运行快照清零（frozen-wake follow-up 批 2026-12-14 · 作者裁定①）：唤醒一律用当前生效路由。
+          .copy(slotModelPin = None, slotModelRunActive = false)
         currentNextChange(resources).flatMap { nextChange =>
           emitStream(
             state.wsSend,
@@ -580,6 +605,7 @@ private[agent] object AgentFrozen:
             state.sessionId
           ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
             updateRegistryEscalation(resources, state.sessionId, None) *>
+            wakeRouteReset(resources, state) *>
             pipeLlmCall(agentDef, resources, depth, parentRef, askState, None, DispatchCause.UserWake)
         }
 
@@ -604,6 +630,8 @@ private[agent] object AgentFrozen:
           // "failed in 4 separate turns" 秒冻）。terminatedFps 不在此列（L1 终止过
           // 的 fp 复发仍即刻 Freeze，既有语义不变）。
           .withLoopCounters(state.loopCounters.resetCrossTurn)
+          // 运行快照清零（frozen-wake follow-up 批 2026-12-14 · 作者裁定①）：唤醒一律用当前生效路由。
+          .copy(slotModelPin = None, slotModelRunActive = false)
         for
           _ <- currentNextChange(resources).flatMap { nextChange =>
             emitStream(
@@ -612,7 +640,8 @@ private[agent] object AgentFrozen:
               isSubagent = depth > 0,
               state.sessionId
             ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
-              updateRegistryEscalation(resources, state.sessionId, None)
+              updateRegistryEscalation(resources, state.sessionId, None) *>
+              wakeRouteReset(resources, state)
           }
           _ <- emitInjectedUserEvent(
             resources,
@@ -859,6 +888,8 @@ private[agent] object AgentFrozen:
             .withNextLoopTurn // 冻结唤醒 = 新 turn
             .withEscalation(None) // 唤醒 = 决策出口，升级链随唤醒关闭
             .withLoopCounters(state.loopCounters.resetCrossTurn)
+            // 运行快照清零（frozen-wake follow-up 批 2026-12-14 · 作者裁定①）：唤醒一律用当前生效路由。
+            .copy(slotModelPin = None, slotModelRunActive = false)
           logAgentEvent(
             agentDef,
             depth,
@@ -877,6 +908,7 @@ private[agent] object AgentFrozen:
             ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
               updateRegistryEscalation(resources, state.sessionId, None) *>
               // W4 解冻扫箱：冻结窗内落箱的条目随唤醒轮注入（UserInput 唤醒腿同款）。
+              wakeRouteReset(resources, state) *>
               MailboxDrain
                 .resumeSweep(agentDef, resources, depth, wakeState)
                 .flatMap(wokenState =>
@@ -930,6 +962,8 @@ private[agent] object AgentFrozen:
             .withNextLoopTurn
             .withEscalation(None)
             .withLoopCounters(state.loopCounters.resetCrossTurn)
+            // 运行快照清零（frozen-wake follow-up 批 2026-12-14 · 作者裁定①）：唤醒一律用当前生效路由。
+            .copy(slotModelPin = None, slotModelRunActive = false)
           logAgentEvent(
             agentDef,
             depth,
@@ -947,6 +981,7 @@ private[agent] object AgentFrozen:
               state.sessionId
             ) *> updateRegistryFrozenReason(resources, state.sessionId, None) *>
               updateRegistryEscalation(resources, state.sessionId, None) *>
+              wakeRouteReset(resources, state) *>
               MailboxDrain
                 .resumeSweep(agentDef, resources, depth, wakeState)
                 .flatMap(wokenState =>

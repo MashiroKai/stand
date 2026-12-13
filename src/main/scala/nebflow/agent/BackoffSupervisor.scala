@@ -1294,11 +1294,14 @@ object BackoffSupervisor:
               // 分类兜底（[[DelegateFreeze.classify]] 落 engine-fault 档）**永不吞掉原始
               // errorType**：rawType 逐字进诊断前缀（触发源 + 原始错误类别），在记录
               // （frozenDetail / frozenTrigger 槽）、回执与面板文案全部可见。
+              // 结构化故障族随行（frozen-wake follow-up 批 2026-12-14）：AgentError 在
+              // 致命路径携带 ProviderFault 族线值（familyOfFailover 投影），这里原样传递。
               freezeAndHold(
                 s"${error.message}$sessionInfo",
                 fzReason,
                 trigger = "failed-event",
-                errorType = rawType
+                errorType = rawType,
+                familyWire = error.failureFamily
               )
             else
               val retryable = error.errorType match
@@ -1355,7 +1358,11 @@ object BackoffSupervisor:
                 s"cancelled by the engine: ${if reason.nonEmpty then reason else "quota/budget exhausted"}",
                 nebflow.core.delegate.DelegateFreeze.Reason.CancelledByQuota,
                 trigger = "cancelled-by-quota",
-                errorType = "Cancelled"
+                errorType = "Cancelled",
+                // 结构化族 = quota-balance（语义自明；健康探针闸对 cancelled-by-quota
+                // 整族关闭——frozen-wake follow-up 批裁定③的触发口径只在路由指纹面，
+                // 这里的结构化族只服务审计/面板读数）。
+                familyWire = Some("quota-balance")
               )
             else
               // AgentControl cancel（spec §3.2）：与自然终态同路清理——父
@@ -1569,10 +1576,23 @@ object BackoffSupervisor:
         reason: nebflow.core.delegate.DelegateFreeze.Reason,
         childAlive: Boolean = true,
         trigger: String = "",
-        errorType: String = ""
+        errorType: String = "",
+        /** 结构化故障族线值（frozen-wake follow-up 批 2026-12-14；失败事件携带时写前缀）。 */
+        familyWire: Option[String] = None
       ): IO[Behavior[AgentEvent]] =
-        // 诊断前缀只在触发源/错误类别在场时拼（`trigger=<t>; errorType=<e>; <正文>`）。
-        val diagnosis = nebflow.core.delegate.DelegateFreeze.triggerDiagnosis(trigger, errorType)
+        // 诊断前缀只在触发源/错误类别在场时拼（`trigger=<t>; errorType=<e>; family=<f>; <正文>`）
+        // ——family 段 = 冻结时刻的结构化故障族（作者裁定②「冻结时记下故障族」），健康
+        // 探针自动续跑的族闸读它，不再事后从中性化包装详情猜族。族线值不在词表 = 忽略。
+        val familySeg = familyWire
+          .flatMap(nebflow.core.delegate.ProviderFault.familyFromWire)
+          .map(f => s"family=${nebflow.core.delegate.ProviderFault.familyWire(f)}")
+        val diagnosis =
+          val base = nebflow.core.delegate.DelegateFreeze.triggerDiagnosis(trigger, errorType)
+          (base, familySeg) match
+            case ("", None) => ""
+            case ("", Some(f)) => f
+            case (b, None) => b
+            case (b, Some(f)) => s"$b; $f"
         val d =
           val c = nebflow.core.delegate.DelegateFreeze.compactDetail(detail)
           if diagnosis.isEmpty then c else s"$diagnosis; $c"

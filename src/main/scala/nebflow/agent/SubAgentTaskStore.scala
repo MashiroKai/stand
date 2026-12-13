@@ -666,6 +666,31 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
         }
 
   /**
+   * 台账行注记（frozen-wake follow-up 批 2026-12-14 · 端口
+   * [[nebflow.core.SubAgentTaskStorePort.noteLedgerRow]] 的生产实装）：**覆盖**写
+   * diagnostic + lastError（`updateRun` 首错为准会丢弃后到注记——park 先写
+   * `[frozen:…]`；唤醒腿的拒绝原因 / 续跑留痕必须后到后写），行状态零改动。
+   * 行不存在 = 大声留痕的 no-op（与 [[setDiagnostic]] 同纪律）；命中写经
+   * writeTasksSync + write-hook（与 updateRun 同发布纪律）。
+   */
+  override def noteLedgerRow(parentSessionId: String, taskId: String, note: String): IO[Unit] =
+    withLock {
+      val current = if parentSessionId.isBlank then Nil else readTasksSync(parentSessionId)
+      current.find(_.taskId == taskId).map { row =>
+        val updated =
+          row.copy(diagnostic = Some(note), lastError = Some(note), committedRevision = Some(nextRevision(row)))
+        writeTasksSync(parentSessionId, current.map(t => if t.taskId == taskId then updated else t))
+        updated
+      }
+    }.flatMap {
+      case Some(row) => fireWriteHook(row)
+      case None =>
+        val trace =
+          s"parent=$parentSessionId taskId=$taskId note=${note.take(120)} (no row matched — write was a NO-OP)"
+        IO(logger.warnSync(s"[task-status-miss] noteLedgerRow missed: $trace")) *> recordMiss(trace)
+    }
+
+  /**
    * 状态写未命中留痕（R1-B 修）：有界环形（最近 [[MissTraceCap]] 条，进程内诊断
    * 面——台账文件是唯一真相，本留痕只为「谁在什么时候写丢了」可被问起）。
    */

@@ -324,17 +324,19 @@ object FreezeDisplay:
       "refresh) also retries it immediately once — or wake it now"
 
   /**
-   * **配额耗尽取消**的动作说明（route-refresh wake 批 2026-12-14 的判词诚实拆分）：
-   * cancelled-by-quota 是取消判词，引擎不自动重试它（不在探针续跑的临时族表、不在
-   * 路由刷新候选集）——旧共用文案「供应商恢复后自动续跑」在这里是假话：额度不会
-   * 自己长回来。唯一出路 = 充值/换 provider 后人点「唤醒」。
+   * **配额耗尽取消**的动作说明（frozen-wake follow-up 批 2026-12-14 · 作者裁定③
+   * 「因额度耗尽被取消的任务，换 provider 后自动续跑」改判词）：额度不会自己长回来，
+   * 但作者的**路由变更**（切 provider / 保存配置 / 会话模型胶囊）就是「换到有额度的
+   * 路由」的显式信号 ⇒ 引擎按路由指纹自动续跑一次（同一路由指纹至多一次：续跑后再
+   * 次因额度被取消不形成循环）。旧文案「只能手动唤醒」与本裁定冲突，作废。
    */
   val QuotaHintZh: String =
-    "配额/额度耗尽不会自己恢复：充值恢复额度、或换 provider 后手动唤醒继续（引擎不自动重试已取消的任务）"
+    "额度耗尽不会自己恢复：切换 provider / 保存配置（路由变更）后引擎会自动续跑一次（同一路由指纹至多一次，续跑后再次额度耗尽不会循环）；也可以随时手动唤醒"
 
   val QuotaHintEn: String =
-    "a quota/budget exhaustion does not heal on its own: top up or switch provider, then wake it manually " +
-      "(the engine does not auto-retry a cancelled task)"
+    "a quota/budget exhaustion does not heal on its own: after you switch the provider / save the config (a route " +
+      "change) the engine auto-resumes it once (at most once per route fingerprint — no loop if it is cancelled by " +
+      "quota again); you can also wake it manually at any time"
 
   /**
    * **配置失效**族的动作说明（model-404-freeze 批 2026-11-07）：说清三件事——谁错了
@@ -521,21 +523,23 @@ object FreezeDisplay:
       // 「唤醒」入口在场；耗 supervisor 重启预算的 RestartAgent 腿对它一律不提供——
       // 唤醒走带 clientMessageId 的 UserInput 幂等腿）。
       //
-      // 判词诚实拆分（route-refresh wake 批 2026-12-14 ·「freeze.label 必须与实际
-      // 行为一致」）：llm-failure 与 cancelled-by-quota 的实际恢复路径不同，不再共用
-      // 一句「供应商恢复后自动续跑」——
-      //   - llm-failure：健康探针自动续跑（临时故障族）∪ 路由刷新立即重试一次
+      // 判词诚实拆分（route-refresh wake 批 2026-12-14 拆分；frozen-wake follow-up
+      // 批同日按作者裁定③改判词）：llm-failure 与 cancelled-by-quota 的实际恢复路径——
+      //   - llm-failure：健康探针自动续跑（临时故障族，frozen-wake follow-up 批把
+      //     quota-balance 族纳入探针放行集并结构化记族）∪ 路由刷新立即重试一次
       //     （FrozenAutoWake.routeRefreshKick，2026-12-14 批）；
-      //   - cancelled-by-quota：取消判词不自动重试（QuotaBalance 族不在探针续跑的
-      //     临时族表里，也不在路由刷新候选集）⇒ 文案只承诺「充值/换 provider 后手动唤醒」。
+      //   - cancelled-by-quota：**路由变更后自动续跑一次**（作者裁定③ 2026-12-14——
+      //     额度不会自己长回来，但切 provider / 保存配置就是「换到有额度的路由」的
+      //     显式信号；健康探针这条腿仍不碰它，触发口径全在路由指纹面）。同一路由
+      //     指纹至多一次，续跑后再次额度耗尽不循环。
       else if code == "cancelled-by-quota" then
         FreezeDisplay(
           FreezeKind.NeedsHuman,
           w,
           needsHuman = true,
           autoRecoverable = true,
-          s"已冻结 · $label（待你处理 · 充值或换 provider 后手动唤醒）",
-          s"Frozen — $labelEn (waiting for you · top up or switch provider, then wake manually)",
+          s"已冻结 · $label（换 provider / 改配置后自动续跑一次）",
+          s"Frozen — $labelEn (auto-resumes once after you switch the provider / change the route)",
           QuotaHintZh,
           QuotaHintEn
         )
@@ -1004,5 +1008,14 @@ case class AgentError(
    * subtask 路径）只读本字段，不再凭 `errorType == LlmFailed` 反推（该枚举对所有致命
    * 错误都标 LlmFailed，会把工具/代码异常误判为 LLM 类）。缺省 false = 非 LLM 类。
    */
-  llmClass: Boolean = false
+  llmClass: Boolean = false,
+  /**
+   * **结构化故障族线值**（frozen-wake follow-up 批 2026-12-14 · 作者裁定②「冻结时
+   * 记下故障族」）：写入点 = AgentProcessing 致命失败路径的 `ProviderFault.familyOfFailover`
+   * 投影（`Fallback.classifyError` 的分类产物）。监督者 delegate 冻结腿读它写进冻结
+   * 详情的诊断前缀（`family=<线值>`）——健康探针自动续跑的族闸读结构化族，不再事后
+   * 从中性化包装的详情猜族（中性化之后正文里没有原始错误，猜必 None）。缺省 None =
+   * 未分类/非 LLM 类（旧形态，行为零变化）。
+   */
+  failureFamily: Option[String] = None
 )

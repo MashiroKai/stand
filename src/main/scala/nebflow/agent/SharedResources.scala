@@ -604,6 +604,39 @@ case class SharedResources(
     agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
 
   /**
+   * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论的**生产实装**）：
+   * 会话「唤醒那一刻的生效路由」能否解析出至少一个已配置候选。判据面与下次 dispatch
+   * **同一真相**：会话模型胶囊（`sessionModelOverrides`，作者对单会话的显式路由，在场
+   * 即 Resolved）∪ 槽链解析（`ModelRoles.slotChainOf` 现读槽位 agent.json →
+   * `getCandidatesForAgentUnfiltered`——provider 在配置 ∧ 未摘除 ∧ 模型在列，链深
+   * = preferred 单根，与请求路径同一取链函数）。registry 未装配（测试/简化 fx 传
+   * null）⇒ NotEquipped，闸旁路零行为变化。全链 fail-soft：预检读数故障绝不拦住唤醒。
+   */
+  override def probeWakeRoute(sessionId: String): IO[nebflow.core.RouteProbe] =
+    if providerRegistry == null then IO.pure(nebflow.core.RouteProbe.NotEquipped)
+    else
+      val sid = Option(sessionId).getOrElse("").trim
+      if sid.isEmpty then IO.pure(nebflow.core.RouteProbe.NotEquipped)
+      else
+        val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(sid))
+        sessionModelOverrides.get
+          .map(_.get(sid))
+          .flatMap {
+            case Some(cand) =>
+              IO.pure(nebflow.core.RouteProbe.Resolved(s"${cand.providerId}/${cand.model} (session model override)"))
+            case None =>
+              val chain = nebflow.core.ModelRoles.slotChainOf(Some(sid), mode)
+              providerRegistry.getCandidatesForAgentUnfiltered(chain).map { cs =>
+                if cs.isEmpty then nebflow.core.RouteProbe.Unresolvable
+                else
+                  nebflow.core.RouteProbe.Resolved(
+                    cs.map(c => s"${c.providerId}/${c.model}").mkString(" -> ")
+                  )
+              }
+          }
+          .handleError(_ => nebflow.core.RouteProbe.NotEquipped)
+
+  /**
    * 更新正在运行**或冻结**且属于目标模型槽的 actor pin；在 actor mailbox 边界生效。
    *
    * 冻结腿（route-refresh wake 批 2026-12-14）：此前只 repin `Processing`——冻结会话
