@@ -25,6 +25,8 @@
 import { t } from '../i18n.js';
 import { renderRefBlock } from '../reference.js';
 import { renderAttachmentFace, attachmentRemoveButton } from '../chat/attachmentFace.js';
+// 「正文 = 附件占位摘要？」判定单源 = 引用牌图标同一份词表（[图片]/[文件]/叠卡单张）。
+import { quoteKindOf } from '../quoteLogo.js';
 
 /** 引用携带附件的上限（与 msgQuote.MAX_QUOTE_ATTS / refModel 同一顶：wire 帧体积可控）。 */
 export const QUOTE_ATT_MAX = 8;
@@ -38,6 +40,59 @@ export function isMessageQuoteRef(ref) {
 export function quoteAttachmentsOf(ref) {
   const raw = ref && ref.content && Array.isArray(ref.content.attachments) ? ref.content.attachments : [];
   return raw.slice(0, QUOTE_ATT_MAX);
+}
+
+/** 引用消息的**正文**投影（chat-message = content.excerpt；好友/群/设备 = content.
+ *  fullText/preview —— 与 refModel 两条腿的落值口径一致，本模块不另造字段）。 */
+function quoteBodyOf(ref) {
+  const c = (ref && ref.content) || {};
+  return String(c.excerpt || c.fullText || c.preview || '').trim();
+}
+
+/** 「这条引用是附件-only」判定的**会话级定型**（ref 对象 → 布尔）。
+ *
+ *  为什么需要记忆：判据①③读的是 ref 当前内容（好友/群/设备腿「无正文」时 fullText
+ *  落的就是附件名，见 messages.js startQuote 回退口径），而 ✕ 逐件移除会改变附件
+ *  清单 —— 若每次都重新推导，用户删掉「名字曾充当正文」的那一件之后结论会翻转，
+ *  胶囊凭空冒出来、形态在两行/一行之间跳动。以**首次见到该 ref 时**的内容定型：
+ *  同一条引用在它整个生命周期里恒得同一个面（删除只改件数，不改形态档）。
+ *  未定型的老 ref（草稿恢复/直接构造）照常按当前内容推导一次后定型。 */
+const attachmentOnlyMemo = new WeakMap();
+
+/**
+ * 该引用是否**带实质正文**（false ⇒ 正文为空，或正文只是附件占位摘要）。
+ *
+ * 作者令（2026-12-13，附件-only 引用批逐字：「不需要有两行显示，只需要保留下面的
+ * 图标，去掉上面那行文字即可」）：正文不存在时，上方那行文字引用胶囊是纯粹的重复
+ * —— 只保留下方图标块。
+ *
+ * 三条判据都是**既有数据面**（零新增字段）：① 正文为空；② 正文是类型占位摘要
+ * （`[图片] …` / `[文件] …` / 叠卡单张「第 N/total 张」，判定单源 = quoteLogo.
+ * quoteKindOf，与引用牌图标同一份词表）；③ 正文就是附件名本身（好友/群/设备腿
+ * 「无正文」时 fullText 落的就是附件名，见 messages.js startQuote 的回退口径）。
+ */
+function hasQuoteBodyText(ref) {
+  if (!isMessageQuoteRef(ref)) return false;
+  const body = quoteBodyOf(ref);
+  if (!body) return false;
+  const atts = quoteAttachmentsOf(ref);
+  const spec = {
+    excerpt: body,
+    attachments: atts,
+    itemIndex: ref && ref.content ? ref.content.itemIndex : undefined,
+  };
+  if (quoteKindOf(spec) !== 'text') return false;
+  return !atts.some((a) => String((a && a.name) || '').trim() === body);
+}
+
+/** 附件-only 引用（有归属附件 + 无实质正文）—— 面上只留第二行的图标块。 */
+export function isAttachmentOnlyQuote(ref) {
+  if (!isMessageQuoteRef(ref)) return false;
+  const memo = attachmentOnlyMemo.get(ref);
+  if (memo !== undefined) return memo;
+  const verdict = quoteAttachmentsOf(ref).length > 0 && !hasQuoteBodyText(ref);
+  attachmentOnlyMemo.set(ref, verdict);
+  return verdict;
 }
 
 /**
@@ -101,12 +156,17 @@ export function composerStrip(host) {
     attsRow,
     /**
      * 挂一条消息引用：胶囊进第一行，其归属附件组进第二行（无附件则只有胶囊）。
-     * @returns {HTMLElement} 胶囊元素（调用方常拿它做读数/焦点）
+     *
+     * 附件-only 引用（附件-only 引用批 2026-12-13，作者令逐字「只需要保留下面的图标，
+     * 去掉上面那行文字即可」）：**不渲染**上方胶囊 —— 正文不存在时那行文字只是重复，
+     * 面上只剩第二行的图标块；纯文字/带实质正文的消息引用照旧两行（胶囊不受影响）。
+     * @returns {HTMLElement|null} 胶囊元素（无正文时 null；调用方较少依赖返回值）
      */
     addQuote(ref, opts = {}) {
-      const capsule = renderQuoteCapsule(ref, opts);
-      quotesRow.appendChild(capsule);
-      const group = renderQuoteAttGroup(ref, opts);
+      const iconOnly = isAttachmentOnlyQuote(ref);
+      const group = renderQuoteAttGroup(ref, { ...opts, attachmentOnly: iconOnly });
+      const capsule = iconOnly ? null : renderQuoteCapsule(ref, opts);
+      if (capsule) quotesRow.appendChild(capsule);
       if (group) attsRow.appendChild(group);
       return capsule;
     },
@@ -140,7 +200,12 @@ export function renderQuoteCapsule(ref, opts = {}) {
   );
 }
 
-/** 第二行：某条引用自己的归属附件组（无附件 ⇒ null，不占位）。 */
+/** 第二行：某条引用自己的归属附件组（无附件 ⇒ null，不占位）。
+ *
+ *  `opts.attachmentOnly`（附件-only 引用批 2026-12-13）：该引用的上方文字胶囊不在场
+ *  ⇒ 组内 ✕ 就是**唯一**的移除面，必须在最后一件被移除时连整条引用一起清掉 ——
+ *  否则 ref 会留在数据面里却无任何可见载体（隐形僵尸 quote，发送时又被带出）。
+ *  多件的附件-only 引用仍逐件精准移除（✕ 只删这一件），末件移除即整条退场。 */
 export function renderQuoteAttGroup(ref, opts = {}) {
   const o = opts || {};
   const atts = quoteAttachmentsOf(ref);
@@ -151,11 +216,20 @@ export function renderQuoteAttGroup(ref, opts = {}) {
   group.dataset.refId = String((ref && ref.id) || '');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', t('att.quoteAtts'));
+  const dropWhole = !!o.attachmentOnly && atts.length === 1;
   atts.forEach((att, index) => {
     const name = String((att && att.name) || '');
+    // 附件-only 引用里这枚 ✕ 清的是**整条引用**⇒ 标签说「移除引用」；面上抽屉/
+    // 悬停提示因此与真实动作一致（无第二套语义）。
+    const removeLabel = dropWhole
+      ? t('ref.remove')
+      : (name ? `${t('ref.remove')} ${name}` : t('ref.remove'));
     const rm = attachmentRemoveButton(
-      () => o.onRemoveAttachment?.(att, index, ref),
-      name ? `${t('ref.remove')} ${name}` : t('ref.remove'),
+      () => {
+        if (dropWhole) { o.onRemoveQuote?.(ref); return; }
+        o.onRemoveAttachment?.(att, index, ref);
+      },
+      removeLabel,
     );
     const face = renderAttachmentFace(attFaceInput(att), { rm, iconOnly: true });
     face.classList.add('att-quote-att');

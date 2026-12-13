@@ -148,6 +148,56 @@ test.describe('全场景一致 — 主会话宿主 vs 消息窗三面宿主（�
     }
   });
 
+  test('附件-only 引用（附件-only 引用批 2026-12-13）：两宿主都只留图标块，✕ 整条清空', async ({ browser }) => {
+    const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 900 } });
+    try {
+      await page.evaluate((atts) => {
+        // 主会话腿：附件-only（正文 = 类型占位摘要 `[文件] …`）
+        window.__mountQuote('main', 'chat-message', atts, 'msg-main-only', '[文件] 季度报告.pdf');
+        // 好友腿：附件-only（无正文 ⇒ fullText 落附件名，见 messages.js startQuote）
+        window.__mountQuote('fm', 'friend-message', atts, 'fm-only', '季度报告.pdf');
+      }, QUOTE_ATTS);
+      await settle(page);
+      for (const key of ['main', 'fm']) {
+        const s = await page.evaluate((k) => window.__faceState(k), key);
+        expect(s.capsules.length, `${key}：无正文 ⇒ 不渲染上方文字胶囊`).toBe(0);
+        expect(s.items.length, `${key}：图标块照旧成组在场`).toBe(2);
+        expect(s.rows.quotes.height, `${key}：第一行零高度`).toBe(0);
+        expect(s.items[0].rect.top - s.host.top, `${key}：无胶囊净空`).toBeLessThanOrEqual(2);
+        expect(s.hostScrollX, `${key}：无横向溢出`).toBe(false);
+        expect(s.items.some((i) => i.text.includes('季度报告.pdf')), `${key}：文件名不上屏`).toBe(false);
+        const label = await page.evaluate((k) => {
+          const host = document.getElementById(k === 'main' ? 'attachment-preview' : 'fm-quote-strip');
+          const f = host && host.querySelector('.att-quote-atts > *');
+          return f ? `${f.getAttribute('aria-label') || ''} ${f.getAttribute('title') || ''}` : '';
+        }, key);
+        expect(label.includes('photo.png'), `${key}：名字只进 aria/title（仍可读）`).toBe(true);
+      }
+      // 对照：同一宿主里换一条**带正文**的引用 ⇒ 胶囊照旧（本批不动文字引用条）。
+      await page.evaluate((atts) => window.__mountQuote('fm', 'friend-message', atts, 'fm-text'), QUOTE_ATTS);
+      await settle(page);
+      const contrast = await page.evaluate(() => window.__faceState('fm'));
+      expect(contrast.capsules.length, '带正文的引用仍渲染胶囊').toBe(1);
+      expect(contrast.bundles[0].capsuleAboveGroup, '胶囊仍在上（两行结构不变）').toBe(true);
+
+      // ✕ 语义：多件时逐件精准移除，末件移除 ⇒ 整条引用一起退场（不留僵尸）。
+      const one = await page.evaluate(() => window.__removeQuotedAtt('fm', 0, 1));
+      expect(one.ok).toBe(true);
+      expect(one.quotes.length, '附件-only 引用仍有 1 件 ⇒ 引用在场').toBe(2);
+      expect(one.quotes[0].atts.map((a) => a.name), '只删被点的那件').toEqual(['photo.png']);
+      const last = await page.evaluate(() => window.__removeQuotedAtt('fm', 0, 0));
+      expect(last.quotes.length, '末件被移除 ⇒ 这条附件-only 引用整条退场').toBe(1);
+      expect(last.quotes[0].messageId, '幸存者是另一条（带正文的那条）').toBe('fm-text');
+      const tail = await page.evaluate(() => window.__faceState('fm'));
+      expect(tail.capsules.length, '幸存者仍有胶囊').toBe(1);
+      expect(tail.items.every((i) => i.inGroup === tail.capsules[0].refId),
+        '被删引用的图标块已整组清空（剩下的只有幸存者那组）').toBe(true);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('好友消息引用（friend-message）：同一胶囊形态 + 归属附件组，移除语义正确', async ({ browser }) => {
     const { context, page, pageErrors } = await openHarness(browser, { viewport: { width: 1280, height: 900 } });
     try {

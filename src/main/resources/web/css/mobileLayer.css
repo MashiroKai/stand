@@ -4781,6 +4781,11 @@ body.mobile-layer #attachment-preview .att-strip-atts,
 body.mobile-layer .fm-quote-strip .att-strip-atts {
   --att-face-size: var(--mtap);
   --att-quote-gap: 18px;
+}
+/* 上留白（18/2 + 4 = 13px）与基座同一条条件：只在第一行**确有引用胶囊**时存在
+   （附件-only 引用批 2026-12-13 —— 胶囊不渲染时不留空高）。 */
+body.mobile-layer #attachment-preview .att-strip-quotes:not(:empty) + .att-strip-atts,
+body.mobile-layer .fm-quote-strip .att-strip-quotes:not(:empty) + .att-strip-atts {
   margin-top: calc(var(--att-remove-size, 18px) / 2 + 4px);
 }
 body.mobile-layer #attachment-preview .att-thumb-wrap,
@@ -4825,6 +4830,14 @@ body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm
 body.mobile-layer .fm-quote-strip .fm-quote-remove svg {
   width: var(--mfs-min);
   height: var(--mfs-min);
+}
+/* 附件-only 引用的 ✕（附件-only 引用批 2026-12-13）：纯图片/纯文件引用不再有胶囊 ⇒
+   **图标块上的这枚 ✕ 是整条引用的唯一清除键**，触控热区必须与胶囊 ✕ 同档（≥ --mtap
+   44）：视觉盘沿用 18px 小盘档，命中域按同一式子外扩。主会话宿主的 44 命中盒已由
+   `.att-file` / `.att-thumb-wrap` 两条既有 ::after 规则给出；消息面宿主要这一条补上。
+   只覆盖 inset（定位/生成盒归属基座 `.att-remove::after` 既有声明，零新定位盒）。 */
+body.mobile-layer .fm-quote-strip .att-quote-atts .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
 }
 
 
