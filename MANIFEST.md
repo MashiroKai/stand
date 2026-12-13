@@ -1,6 +1,6 @@
 # Worktree Manifest — kill-gate P2（`#4670` 强杀改造）
 
-- Branch: `task-4670-b380bace`（本地工作分支，基线 `feat/base` = `6331262a6`）
+- Branch: `feat/kill-gate-llm-judge-20261212`（工作树 `.stand/worktrees/task-4670-b380bace`，基线 `feat/base` = `6331262a6`；未合 `feat/base`、未 `git push`）
 - Worktree: `.stand/worktrees/task-4670-b380bace`
 - Task: 作者 P2 放行单 + 验收意见 C1–C6 + 新裁定 R1/R2
 - Scope: 判官腿生产装配（`KillGateJudge` + `KillJudgeLeg` + `GatewayMain` 接线）、执行处验票（C5，8 个真实执行点）、判官票台账（C3 `JudgeVerdictLedger`）、已答卡台账（C2 `KillCardLedger`）、转人工卡（`KillGateCardFace`）、`failNode` 传票（C4）、门禁四旁路补死（C1：V8–V11 + 4 条负控探针）、R1 SessionKick 过判官、R2 `Source.Agent`。
