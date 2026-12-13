@@ -44,6 +44,11 @@
     <div class="page" id="page-read"></div>
     <div class="page" id="page-review" hidden></div>
     <div class="page" id="page-multi" hidden></div>
+    <!-- canvas 宿主面（审阅页签）：真实挂载链是 .canvas-tab-pane > 组件，Canvas 顶栏
+         胶囊已写「<文件> · 审阅」——这里复刻该宿主，用于「单文件零重复标题」判据。 -->
+    <div class="page" id="page-review-canvas" hidden>
+      <div class="canvas-tab-pane" data-type="askreview"></div>
+    </div>
     <div class="page" id="page-canvas" hidden>
       <div class="canvas-tab-pane" data-type="filechanges"></div>
     </div>
@@ -103,6 +108,12 @@
         // chrome 渲染）。取文口径 = 文件名 + 增删计数 + 审阅状态。
         title: { file: 'src/app/main.ts', path: 'src/app/main.ts', counts: '+3 −2', status: '2 块待审' },
       });
+      // canvas 宿主面（单文件）：与真实审阅页签同一挂载链。
+      state.apis.reviewCanvas = await mountDiff(
+        document.querySelector('#page-review-canvas .canvas-tab-pane'), {
+          original: REV_BASE, current: REV_CURRENT, mode: 'review', hunks: REV_HUNKS, onChunkAction: record,
+          title: { file: 'notes.md', path: 'notes.md', counts: '+3 −2', status: '2 块待审' },
+        });
       state.apis.multi = await mountDiff(document.getElementById('page-multi'), {
         mode: 'review', files: MULTI_FILES, onChunkAction: record,
         title: { file: '2 个文件', counts: '+2 −2', status: '2 块待审' },
@@ -132,7 +143,7 @@
     }
 
     window.__showPage = (name) => {
-      for (const n of ['read', 'review', 'multi', 'canvas']) {
+      for (const n of ['read', 'review', 'review-canvas', 'multi', 'canvas']) {
         document.getElementById('page-' + n).hidden = n !== name;
       }
     };

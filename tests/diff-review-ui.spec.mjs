@@ -179,10 +179,12 @@ try {
   const readControls = await page.evaluate(() => {
     const root = document.getElementById('page-read');
     const nodes = [...root.querySelectorAll('*')];
+    // 全量钮已挂页面级（脱离 root）⇒ 归属按 data-nf-face-host 追溯；read 面必须**零组**。
+    const pageBar = document.querySelector(`.nf-dv-allbar[data-nf-face-host="${root.id}"]`);
     return {
-      dataAction: root.querySelectorAll('[data-chunk-action]').length,
+      dataAction: root.querySelectorAll('[data-chunk-action]').length + (pageBar ? pageBar.querySelectorAll('[data-chunk-action]').length : 0),
       chunkBtn: root.querySelectorAll('.nf-dv-chunkbtn').length,
-      actionBtn: root.querySelectorAll('.nf-dv-actionbtn').length,
+      actionBtn: root.querySelectorAll('.nf-dv-actionbtn').length + (pageBar ? pageBar.querySelectorAll('.nf-dv-actionbtn').length : 0),
       chunkButtons: root.querySelectorAll('.cm-chunkButtons').length,
       stateLabel: root.querySelectorAll('.nf-dv-chunkstate').length,
       acceptText: root.textContent.includes('全部接受'),
@@ -209,16 +211,21 @@ try {
   await page.waitForTimeout(150);
   const area = await page.evaluate(() => {
     const root = document.getElementById('page-review');
-    const hs = (sel) => [...root.querySelectorAll(sel)].map((e) => +e.getBoundingClientRect().height.toFixed(2));
-    const allAccept = root.querySelector('[data-chunk-action=accept][data-scope=all]');
-    const allReject = root.querySelector('[data-chunk-action=reject][data-scope=all]');
+    // 全量钮 = 页面级胶囊组（三令 2026-12-11：挂 document.body 才与右侧胶囊组同一
+    // 包含块、底缘齐平），故根作用域在这里失效，改页面级查询；逐块钮仍在 pane 内。
+    const page = document;
+    // 只统计**可见**面（装置里同时存在多份挂载，隐藏副本 rect 高为 0）。
+    const hs = (sel) => [...page.querySelectorAll(sel)].map((e) => +e.getBoundingClientRect().height.toFixed(2)).filter((h) => h > 0);
+    const allAccept = page.querySelector('.nf-dv-allbar [data-chunk-action=accept][data-scope=all]');
+    const allReject = page.querySelector('.nf-dv-allbar [data-chunk-action=reject][data-scope=all]');
     const chunkAccept = root.querySelectorAll('.nf-dv-chunkbtn-accept').length;
     const chunkReject = root.querySelectorAll('.nf-dv-chunkbtn-reject').length;
     return {
       acceptAll: !!allAccept, rejectAll: !!allReject,
       acceptAllText: allAccept ? allAccept.textContent : '', rejectAllText: allReject ? allReject.textContent : '',
       chunkAccept, chunkReject,
-      hAllAccept: hs('[data-chunk-action=accept][data-scope=all]'), hAllReject: hs('[data-chunk-action=reject][data-scope=all]'),
+      hAllAccept: hs('.nf-dv-allbar [data-chunk-action=accept][data-scope=all]'),
+      hAllReject: hs('.nf-dv-allbar [data-chunk-action=reject][data-scope=all]'),
       hChunk: hs('.nf-dv-chunkbtn'),
       mode: root.querySelector('.nf-dv').getAttribute('data-mode'),
     };
@@ -229,14 +236,19 @@ try {
     JSON.stringify({ a: area.acceptAll, r: area.rejectAll, ca: area.chunkAccept, cr: area.chunkReject, mode: area.mode }));
   // 桌面档 = canvas 控件档（--cv-size-circle 40 / 圆钮族 48），触控 48 档由
   // 手机矩阵（body.mobile-layer）覆盖；统一批 2026-12-11 后带内成员 = 48 圆钮档。
-  ok('G2b 动作区目标尺寸 ≥ canvas 控件档（逐块 40 / 全量圆钮 48）',
-    minOf(area.hChunk) >= 40 && minOf(area.hAllAccept) >= 48 && minOf(area.hAllReject) >= 48,
+  // G2b 三令重钉（2026-12-11 作者打回 2）：全量钮已并入**胶囊组合件**，尺寸走胶囊
+  // 成员档（panel-spec §3.2：子钮 .stand-fab-pill-btn 透明成员档，桌面 32 / 手机 36）
+  // —— 不再按独立圆钮 48 判；逐块钮仍是独立圆钮行（40 档守恒），且两颗全量钮**同尺寸**
+  // （组合件内不得一粗一细）。
+  ok('G2b 动作区尺寸：逐块 40 档 + 全量钮 = 胶囊成员档（≥32 且两枚同尺寸）',
+    minOf(area.hChunk) >= 40 && minOf(area.hAllAccept) >= 32 && minOf(area.hAllReject) >= 32
+      && minOf(area.hAllAccept) === minOf(area.hAllReject),
     `chunk ${minOf(area.hChunk)} / acceptAll ${minOf(area.hAllAccept)} / rejectAll ${minOf(area.hAllReject)}`);
 
   const contrastOf = () => page.evaluate(() => {
     const root = document.getElementById('page-review');
-    const a = root.querySelector('[data-chunk-action=accept][data-scope=all]');
-    const r = root.querySelector('[data-chunk-action=reject][data-scope=all]');
+    const a = document.querySelector('.nf-dv-allbar [data-chunk-action=accept][data-scope=all]');
+    const r = document.querySelector('.nf-dv-allbar [data-chunk-action=reject][data-scope=all]');
     const c = root.querySelector('.nf-dv-chunkbtn-accept');
     const d = root.querySelector('.nf-dv-chunkbtn-reject');
     const f = (el) => (el ? +window._textRatio(el).toFixed(2) : null);
@@ -257,14 +269,22 @@ try {
 
   // ══ G3 全量语义（req1）：同一通道同一语义 ══════════════════════════════════
   await page.evaluate(() => window.__resetChunkActions());
-  await page.locator('#page-review [data-chunk-action=accept][data-scope=all]').click();
+  await page.evaluate((a) => {
+    const bar = [...document.querySelectorAll('.nf-dv-allbar')]
+      .find((b) => b.getBoundingClientRect().height > 0);
+    bar.querySelector(`[data-chunk-action=${a}][data-scope=all]`).click();
+  }, 'accept');
   await page.waitForTimeout(80);
   let acts = await page.evaluate(() => window.__chunkActions());
   ok('G3a 全部接受 → 回调恰一次且 hunkId=null / action=accept',
     acts.length === 1 && acts[0].hunkId === null && acts[0].action === 'accept', JSON.stringify(acts));
 
   await page.evaluate(() => window.__resetChunkActions());
-  await page.locator('#page-review [data-chunk-action=reject][data-scope=all]').click();
+  await page.evaluate((a) => {
+    const bar = [...document.querySelectorAll('.nf-dv-allbar')]
+      .find((b) => b.getBoundingClientRect().height > 0);
+    bar.querySelector(`[data-chunk-action=${a}][data-scope=all]`).click();
+  }, 'reject');
   await page.waitForTimeout(80);
   acts = await page.evaluate(() => window.__chunkActions());
   ok('G3b 全部拒绝 → 回调恰一次且 hunkId=null / action=reject',
@@ -288,7 +308,11 @@ try {
     visible.marked.includes('accepted') && visible.labels.some((t) => t.includes('已接受')), JSON.stringify(visible));
 
   await page.evaluate(() => window.__resetChunkActions());
-  await page.locator('#page-review [data-chunk-action=reject][data-scope=all]').click();
+  await page.evaluate((a) => {
+    const bar = [...document.querySelectorAll('.nf-dv-allbar')]
+      .find((b) => b.getBoundingClientRect().height > 0);
+    bar.querySelector(`[data-chunk-action=${a}][data-scope=all]`).click();
+  }, 'reject');
   await page.waitForTimeout(80);
   const visible2 = await page.evaluate(() => {
     const root = document.getElementById('page-review');
@@ -308,13 +332,20 @@ try {
     const root = document.getElementById('page-review');
     const on = {
       attr: root.querySelector('.nf-dv').getAttribute('data-waiting'),
-      actionDisabled: [...root.querySelectorAll('.nf-dv-actionbtn')].every((b) => b.disabled),
+      dbg: [...document.querySelectorAll('.nf-dv-allbar')].map((b) => {
+        const r = b.getBoundingClientRect();
+        return `${Math.round(r.top)}/${Math.round(r.height)}/${[...b.querySelectorAll('.nf-dv-actionbtn')].map((x) => (x.disabled ? 'D' : 'E')).join('')}`;
+      }),
+      // 全量钮在页面级组内（root 之外）：按组查，且必须恰 2 枚（缺一枚不算整组禁用）
+      // 归属可追溯（data-nf-face-host）：只判本面自己的组（装置里明/暗两份面同屏并存）
+      actionDisabled: (() => { const bs = [...document.querySelectorAll('.nf-dv-allbar[data-nf-face-host="page-review"] .nf-dv-actionbtn')];
+        return bs.length === 2 && bs.every((b) => b.disabled); })(),
       chunkDisabled: [...root.querySelectorAll('.nf-dv-chunkbtn')].every((b) => b.disabled),
     };
     api.setWaiting(false);
     const off = {
       attr: root.querySelector('.nf-dv').getAttribute('data-waiting'),
-      actionDisabled: [...root.querySelectorAll('.nf-dv-actionbtn')].some((b) => !b.disabled),
+      actionDisabled: [...document.querySelectorAll('.nf-dv-allbar[data-nf-face-host="page-review"] .nf-dv-actionbtn')].every((b) => !b.disabled),
     };
     return { on, off };
   });
@@ -410,17 +441,18 @@ try {
     const root = document.getElementById('page-review');
     const dv = root.querySelector('.nf-dv');
     const pill = root.querySelector('.nf-dv-title');
-    const bar = root.querySelector('.nf-dv-allbar');
+    const bars = [...document.querySelectorAll('.nf-dv-allbar')].filter((b) => b.getBoundingClientRect().height > 0);
+    const bar = bars[0] || null;
     // 统一批（2026-12-11 作者令 b）：计数/待审读数/导航归**同一颗**共享胶囊
     // （两态一组件），标题胶囊只留文件名；组容器 .nf-dv-allgroup 随文字条退役。
     const cap = root.querySelector('.nf-dv-subbar-capsule');
     const capPending = root.querySelector('.nf-dv-subbar-pending');
     const capCounts = root.querySelector('.nf-dv-subbar-counts');
     const capPos = root.querySelector('.nf-dv-subbar .nf-dv-navpos');
-    const rej = root.querySelector('[data-chunk-action=reject][data-scope=all]');
+    const rej = document.querySelector('.nf-dv-allbar [data-chunk-action=reject][data-scope=all]');
     const editor = root.querySelector('.nf-dv-editor');
     const chunk = root.querySelector('.nf-dv-chunkbtn-accept');
-    const all = root.querySelector('[data-chunk-action=accept][data-scope=all]');
+    const all = document.querySelector('.nf-dv-allbar [data-chunk-action=accept][data-scope=all]');
     const cs = (el) => (el ? getComputedStyle(el) : null);
     const r = (el) => (el ? el.getBoundingClientRect() : null);
     const glass = (s) => (s ? (s.backdropFilter && s.backdropFilter !== 'none' ? s.backdropFilter : (s.webkitBackdropFilter || 'none')) : 'none');
@@ -437,7 +469,7 @@ try {
       capPosText: capPos ? capPos.textContent : '',
       capNavBtns: root.querySelectorAll('.nf-dv-subbar .nf-dv-navbtn').length,
       bandBtnClass: all ? String(all.className) : '',
-      bandBtns: root.querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn').length,
+      bandBtns: document.querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn').length,
       bandBtnIcon: all ? !!all.querySelector('svg') : false,
       bandBtnText: all ? String(all.textContent || '').trim() : '',
       bandAcceptLabel: all ? all.getAttribute('aria-label') : '',
@@ -447,24 +479,54 @@ try {
       bandGroup: !!root.querySelector('.nf-dv-allgroup'),
       headCenter: pr && dvr ? +(((pr.left + pr.right) / 2) - ((dvr.left + dvr.right) / 2)).toFixed(2) : null,
       pillGlass: glass(pcs), pillRadius: pcs ? pcs.borderRadius : '',
+      barsAll: [...document.querySelectorAll('.nf-dv-allbar')].map((b) => { const r = b.getBoundingClientRect(); return `${Math.round(r.top)},${Math.round(r.height)}`; }),
       barPresent: !!bar,
       barPosition: bcs ? bcs.position : '',
       bandBtnPosition: acs ? acs.position : '',
-      bandRightGap: br && dvr ? +(dvr.right - br.right).toFixed(2) : null,
-      bandLeftGap: br && dvr ? +(br.left - dvr.left).toFixed(2) : null,
-      bandBottomGap: br && dvr ? +(dvr.bottom - br.bottom).toFixed(2) : null,
+      // 组已离卡片（页面级座位）：左/底读数对**视口**取（与实拍 assertCorners 同口径）。
+      bandLeftGap: br ? +br.left.toFixed(2) : null,
+      bandBottomGap: br ? +(window.innerHeight - br.bottom).toFixed(2) : null,
       bandOverlapsEditor: !!(br && er) ? !(br.right <= er.left || br.left >= er.right || br.bottom <= er.top || br.top >= er.bottom) : null,
       // 命中硬断言（2026-12-11 打回 ②③）：带内每颗圆钮中心的 elementFromPoint
       // 必须命中**它自己或其后代**（被任何浮动胶囊压盖 ⇒ 命中他人 ⇒ 判红）。
-      bandHits: [...root.querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn')].map((b) => {
+      // 命中硬断言只对**最上面那枚**组做：装置里同时挂多份面（明/暗各一份），组是页面级
+      // 同坐标叠放，下层组必然被上层同形钮盖住 —— 那不是遮挡缺陷，是装置并存。
+      bandHits: [...(bars[bars.length - 1] || document).querySelectorAll('.nf-dv-allbar .nf-dv-actionbtn, .nf-dv-actionbtn')].map((b) => {
         const bb = b.getBoundingClientRect();
         const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.top + bb.height / 2);
         return {
           action: b.getAttribute('data-chunk-action'),
           self: !!hit && (hit === b || b.contains(hit)),
           hitCls: hit ? String(hit.className || hit.tagName).slice(0, 40) : 'null',
+          hitZ: hit ? getComputedStyle(hit).zIndex : null,
+          hitRect: hit ? ((x) => `${Math.round(x.left)},${Math.round(x.top)},${Math.round(x.width)}x${Math.round(x.height)}`)(hit.getBoundingClientRect()) : null,
+          barZ: bar ? getComputedStyle(bar).zIndex : null,
+          btnRect: `${Math.round(bb.left)},${Math.round(bb.top)},${Math.round(bb.width)}x${Math.round(bb.height)}`,
         };
       }),
+      // 三令（作者 2026-12-11 打回 1/2/3）判据面：笔记钮在场性 / 胶囊组形态 /
+      // 通底可达性。CSS 读数与几何读数都取**实渲染**值。
+      notesFabVisible: (() => {
+        const n = document.querySelector('.cn-notes-fab');
+        return !!n && n.getClientRects().length > 0;
+      })(),
+      bandIsPillGroup: !!(bar && bar.classList.contains('stand-fab-group') && bar.classList.contains('is-pill')
+        && bar.classList.contains('action-pill-group')),
+      bandPillChildren: bar ? bar.querySelectorAll('.stand-fab-pill-btn').length : 0,
+      bandChildBorder: (bar && bar.querySelector('.nf-dv-actionbtn')) ? getComputedStyle(bar.querySelector('.nf-dv-actionbtn')).borderTopWidth : '',
+      bandChildBg: (bar && bar.querySelector('.nf-dv-actionbtn')) ? getComputedStyle(bar.querySelector('.nf-dv-actionbtn')).backgroundColor : '',
+      bandChildShadow: (bar && bar.querySelector('.nf-dv-actionbtn')) ? getComputedStyle(bar.querySelector('.nf-dv-actionbtn')).boxShadow : '',
+      // 通底（打回 3）：滚动体底缘必须贴到 diff 面底缘（不得被流内硬底带截断），
+      // 且滚动体自带净空让末行能滚到浮钮上方。
+      scrollerBottomReach: (() => {
+        const sc = root.querySelector('.cm-scroller'); const dv = root.querySelector('.nf-dv');
+        if (!sc || !dv) return null;
+        return +(dv.getBoundingClientRect().bottom - sc.getBoundingClientRect().bottom).toFixed(2);
+      })(),
+      scrollerPadBottom: (() => {
+        const sc = root.querySelector('.cm-scroller');
+        return sc ? Math.round(parseFloat(getComputedStyle(sc).paddingBottom) || 0) : null;
+      })(),
       // 计数段与待审段的**分隔**（打回 ①：此前 `−4` + `4 块待审` 连写）。
       capSep: !!root.querySelector('.nf-dv-subbar-sep'),
       capCountsRight: capCounts ? +capCounts.getBoundingClientRect().right.toFixed(2) : null,
@@ -488,6 +550,32 @@ try {
       && chrome.pillGlass !== 'none' && Math.abs(chrome.headCenter) <= 1,
     JSON.stringify({ head: chrome.headPresent, text: chrome.titleText, counts: chrome.titleHasCounts, status: chrome.titleHasStatus, glass: chrome.pillGlass, center: chrome.headCenter }));
 
+  // 顶部去重（作者打回 2026-12-12「顶部为什么这么大一块空着？而且好像有标题重复」）：
+  // canvas 宿主的单文件审阅面（真实审阅页签的挂载链）**零重复文件条** —— Canvas 顶栏
+  // 胶囊已经写「<文件> · 审阅」；多文件面保留文件条（那时文件名是"在看哪一个"的唯一
+  // 标识）。同时判分组把重复的标题带整块摘掉，而不是藏起来（DOM 零残留）。
+  await page.evaluate(() => window.__showPage('review-canvas'));
+  await page.waitForTimeout(120);
+  const dupTitle = await page.evaluate(() => {
+    const pane = document.querySelector('#page-review-canvas .canvas-tab-pane');
+    const read = (el) => (el ? 1 : 0);
+    return {
+      singleTitle: read(pane.querySelector('.nf-dv-title')),
+      singleHead: read(pane.querySelector('.nf-dv-head')),
+      singleDv: read(pane.querySelector('.nf-dv')),
+      capPresent: read(pane.querySelector('.nf-dv-subbar-capsule')),
+      subbarTop: getComputedStyle(pane).getPropertyValue('--dv-subbar-top').trim() || null,
+      clearTop: getComputedStyle(pane).getPropertyValue('--dv-clear-top').trim() || null,
+      multiTitle: read(document.querySelector('#page-multi .nf-dv-title')),
+    };
+  });
+  ok('G8j 单文件 canvas 审阅面零重复标题条（多文件面仍留文件条）+ 顶部占位变量在场',
+    dupTitle.singleDv === 1 && dupTitle.singleTitle === 0 && dupTitle.singleHead === 0
+      && dupTitle.capPresent === 1 && dupTitle.multiTitle === 1,
+    JSON.stringify(dupTitle));
+  await page.evaluate(() => window.__showPage('review'));
+  await page.waitForTimeout(80);
+
   ok('G8b 底栏 = 与 Diff 视角同形的 ✓✓ / ✕ 图标圆钮（零文字条、零组玻璃、恰 2 钮带图标）',
     chrome.barPresent && !chrome.bandGroup && chrome.bandBtns !== 0
       && chrome.bandBtnText === '' && chrome.bandBtnIcon
@@ -495,18 +583,34 @@ try {
       && /canvas-diff-accept-all/.test(chrome.bandBtnClass)
       && chrome.bandAcceptLabel === '全部接受' && chrome.bandRejectLabel === '全部拒绝'
       && chrome.bandKeyhint === 0,
-    JSON.stringify({ bar: chrome.barPresent, group: chrome.bandGroup, cls: chrome.bandBtnClass, text: chrome.bandBtnText, icon: chrome.bandBtnIcon, k: chrome.bandKeyhint }));
+    JSON.stringify({ bars: chrome.barsAll, bar: chrome.barPresent, group: chrome.bandGroup, cls: chrome.bandBtnClass, text: chrome.bandBtnText, icon: chrome.bandBtnIcon, k: chrome.bandKeyhint }));
 
   // G8c 重钉（2026-12-11 主会话过目打回 ②③）：座位从「右下角」改「**左下角**安全位」
   // —— 右下角是 Canvas 浮动工具簇（⇅/文件/清单/笔记）的地盘，同格抢座把 ✓✓ 整颗压住；
   // 浮动簇不吃左段。判据 = 左缘/底缘贴齐 + 与编辑面零交叠 + **每颗钮中心命中自己**
   // （elementFromPoint 穿透证明：不再靠「谁先谁后」的 z-index 侥幸）。
-  ok('G8c 控件带落位 = 容器左下角安全位（左缘/底缘贴齐、与编辑面零交叠）+ 带内圆钮命中穿透',
-    chrome.bandLeftGap !== null && Math.abs(chrome.bandLeftGap) <= 1
-      && chrome.bandBottomGap !== null && Math.abs(chrome.bandBottomGap) <= 1
-      && chrome.bandOverlapsEditor === false
+  // G8c 三令重钉（作者 2026-12-11 打回 1/2/3）：动作区 = **左下角胶囊组合件**（单源
+  // 挂载器产物：.stand-fab-group.is-pill.action-pill-group + 子钮 .stand-fab-pill-btn
+  // 透明无边框无投影），贴左下角、与右侧组同一底线口径，带内两颗全量钮命中穿透。
+  ok('G8c 动作区 = 左下角胶囊组合件（单源挂载器形态 + 子钮透明无边框 + 左/底贴齐 + 命中穿透）',
+    chrome.bandIsPillGroup === true && chrome.bandPillChildren === 2
+      && chrome.bandChildBorder === '0px' && chrome.bandChildBg === 'rgba(0, 0, 0, 0)'
+      && (chrome.bandChildShadow === 'none' || chrome.bandChildShadow === '')
+      // 底角安全位（panel-spec §3.2 第 3 条）：左/底到面缘 = 一档角位内距（8–24px），
+      // 既贴安全位又不压面框；不再要求 0（那是「流内硬底带」时代的读数）。
+      && chrome.bandLeftGap !== null && chrome.bandLeftGap >= 8 && chrome.bandLeftGap <= 32
+      && chrome.bandBottomGap !== null && chrome.bandBottomGap >= 8 && chrome.bandBottomGap <= 32
       && chrome.bandHits.length === 2 && chrome.bandHits.every((h) => h.self),
-    JSON.stringify({ leftGap: chrome.bandLeftGap, bottomGap: chrome.bandBottomGap, overlaps: chrome.bandOverlapsEditor, hits: chrome.bandHits }));
+    JSON.stringify({ pill: chrome.bandIsPillGroup, kids: chrome.bandPillChildren, border: chrome.bandChildBorder, bg: chrome.bandChildBg, shadow: chrome.bandChildShadow, leftGap: chrome.bandLeftGap, bottomGap: chrome.bandBottomGap, hits: chrome.bandHits }));
+
+  // G8i（作者三令 1/3 判据）：①「做笔记」浮钮在本面**不挂用**（零可见）；②代码区
+  // **通底无截断**（滚动体底缘贴到 diff 面底缘，不再被流内硬底带切掉）；③滚动体自带
+  // 底角净空（末行可完整滚到浮钮上方）。
+  ok('G8i 无「做笔记」浮钮 + 代码区通底无截断（滚动体贴底 + 末行净空 ≥88px）',
+    chrome.notesFabVisible === false
+      && chrome.scrollerBottomReach !== null && Math.abs(chrome.scrollerBottomReach) <= 1
+      && chrome.scrollerPadBottom !== null && chrome.scrollerPadBottom >= 88,
+    JSON.stringify({ notesFab: chrome.notesFabVisible, reach: chrome.scrollerBottomReach, padBottom: chrome.scrollerPadBottom }));
 
   // G8h（打回 ① 判据）：待审态胶囊的计数段与「N 块待审」之间**必须有分隔**且至少一档
   // 呼吸 —— 防 `−4` 与 `4 块待审` 粘成「−44」这类数字连写歧义（桌机/手机实拍均现）。
@@ -516,14 +620,16 @@ try {
       && (chrome.capPendingLeft - chrome.capCountsRight) >= 4,
     JSON.stringify({ sep: chrome.capSep, gapPx: chrome.capCountsRight !== null && chrome.capPendingLeft !== null ? +(chrome.capPendingLeft - chrome.capCountsRight).toFixed(2) : null, text: chrome.capPendingText }));
 
-  ok('G8d 与既有 canvas 右下角控件的共存规则：本带与成员均为流内（零第二定位层）',
-    chrome.barPosition === 'static' && chrome.bandBtnPosition === 'static',
+  // G8d 三令重钉：组本身离开文档流（底角悬浮，作者打回 3 的「不得硬切代码区」），
+  // 但**成员不得再吃第二定位层**（子钮恒 static，排布只由组内 flex 定）。
+  ok('G8d 组合件离流悬浮、成员零第二定位层（子钮恒 static）',
+    (chrome.barPosition === 'absolute' || chrome.barPosition === 'fixed') && chrome.bandBtnPosition === 'static',
     JSON.stringify({ bar: chrome.barPosition, btn: chrome.bandBtnPosition }));
 
   // G8e 重锚：带内成员 = canvas 圆钮族（999 圆角 + 48 触控档 + 同族 hover 节拍），
   // 逐块钮仍守恒 48 尺寸与自己的 chip 圆角（同一「档」判据不再要求与圆钮同圆角）。
-  ok('G8e 带内圆钮 = canvas 圆钮档（48 / 999 / 同族 hover），逐块钮尺寸同档',
-    chrome.chunkH !== '' && chrome.chunkH === chrome.allH
+  ok('G8e 带内成员 = 胶囊成员档（32–48 / 999 圆角 / 同族 hover），逐块钮仍 40 圆钮档',
+    chrome.chunkH !== '' && Number.parseInt(chrome.allH, 10) >= 32 && Number.parseInt(chrome.allH, 10) <= 48
       && chrome.allRadius === '999px'
       && chrome.chunkHoverScale !== '' && chrome.chunkHoverScale === chrome.allHoverScale,
     JSON.stringify({ chunkH: chrome.chunkH, allH: chrome.allH, allR: chrome.allRadius, scale: chrome.chunkHoverScale }));

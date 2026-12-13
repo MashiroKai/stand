@@ -293,6 +293,8 @@ export function mountShell(root, opts) {
   let seatRaf = 0;
   let seatObs = null;
   let seatOffNotice = null;
+  /** @type {ResizeObserver|null} */
+  let seatGeoObs = null;
   let clearPending = false;
 
   if (hasLedger) root.prepend(subbar);
@@ -355,13 +357,21 @@ export function mountShell(root, opts) {
       // 该从胶囊下滚过，不该被顶开。
       const sc = root.querySelector('.cm-scroller');
       if (sc && sc.scrollTop <= 0) {
-        const capH = Math.round(capsule.getBoundingClientRect().height) || 26;
-        const capBottomVp = paneTop + top + capH;
+        // 解析式占位（作者打回 2026-12-12「顶部大块留白」）：目标 = 真实胶囊底缘 +
+        // 一档呼吸。占位量不能靠「当前 padding + 差额」迭代 —— 那个式子会与首行实位
+        // 互相追打（实测越追越大到 109px，首行仍在胶囊下方 70px 处）。这里先把
+        // `--dv-clear-top` 归零测**无占位基线**（首行实位，含根内安全顶/gutter 等
+        // 一切既有偏移），再一次性落 `目标 − 基线`：同一几何状态恒得同一值，重复
+        // 触发零增长；也不再需要知道根内那些偏移各是多少。
+        const capRect = capsule.getBoundingClientRect();
+        const targetTop = Math.round(capRect.bottom) + sp2;
         const line = root.querySelector('.cm-line');
-        const lineTop = line ? line.getBoundingClientRect().top : null;
-        const cur = parseFloat(getComputedStyle(sc).paddingTop) || 0;
-        const need = lineTop != null ? Math.max(0, capBottomVp + sp2 - lineTop) : 0;
-        pane.style.setProperty('--dv-clear-top', `${Math.round(cur + need)}px`);
+        if (line) {
+          pane.style.setProperty('--dv-clear-top', '0px');
+          const baseline = line.getBoundingClientRect().top;
+          const pad = Math.max(0, Math.round(targetTop - baseline));
+          pane.style.setProperty('--dv-clear-top', `${pad}px`);
+        }
       }
     }
   };
@@ -387,6 +397,16 @@ export function mountShell(root, opts) {
     seatOffNotice = onNoticeChange(() => seatQueue(true));
     pane.addEventListener('scroll', onSeatScroll, { passive: true });
     window.addEventListener('resize', onSeatResize);
+    // 首帧落座可能早于 Canvas 顶栏/条带定尺（实拍：写死 75px，顶栏实际底缘只到 58px
+    // 的位置）⇒ 锚元素尺寸真变化时再同步一次。事件驱动、无定时轮询。
+    if (typeof ResizeObserver === 'function') {
+      seatGeoObs = new ResizeObserver(() => seatQueue(true));
+      const anchorEl = document.body.classList.contains('mobile-layer')
+        ? document.querySelector('.mf-strip') : document.querySelector('.canvas-header');
+      if (anchorEl) seatGeoObs.observe(anchorEl);
+      seatGeoObs.observe(pane);
+      seatQueue(true);   // ResizeObserver 首帧必发一次 ⇒ 用真实几何补一次落座
+    }
   }
 
   // ── 计数与导航（末块 › 绕回首块；‹ 对称 —— M12）──────────────────────────
@@ -465,6 +485,7 @@ export function mountShell(root, opts) {
     if (seatRaf) cancelAnimationFrame(seatRaf);
     seatObs?.disconnect();
     seatOffNotice?.();
+    seatGeoObs?.disconnect();
     if (pane) {
       pane.removeEventListener('scroll', onSeatScroll);
       window.removeEventListener('resize', onSeatResize);
