@@ -41,7 +41,9 @@
     "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
     "src/main/scala/nebflow/agent/AgentFrozen.scala",
     "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala"
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
+    "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
+    "src/main/scala/nebflow/core/tools/BlockingSubagent.scala"
   ],
   "detectorFiles": [
     "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
@@ -49,23 +51,7 @@
     "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
     "src/main/scala/nebflow/core/tools/BlockingSubagent.scala"
   ],
-  "detectorSignSites": [
-    {
-      "file": "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
-      "count": 1,
-      "reason": "轮次重试帽——P4 A7 改判官票后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
-      "count": 1,
-      "reason": "节点帽（轮次帽）——P4 A8 改「暂停 + 弹卡」后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
-      "count": 1,
-      "reason": "阻塞子代理超时 stopChild——P4 A6 改判官票后归零"
-    }
-  ],
+  "detectorSignSites": [],
   "detectorSignCountdownTarget": 0,
   "humanSignSites": [
     {
@@ -354,5 +340,6 @@
       "symbol": "failNode",
       "reason": "节点终态化的**非杀**面。签名 `failNode(nodeId, err, permit: Option[Permit] = None)`；只有『卡死 / 恢复耗尽』那几条杀腿显式传票（P2 起 `failEnvLostNode` / `failStuckRecovery` 两处传到底，票来源与 id 落 failed 事件/审计行，让『被授权终止』与『启动失败』在账上可区分）。不带 `permit` 的调用点见 `failNodeNoPermitSites`：**封闭清单**，逐条登记文件 + 所在函数 + 非杀理由，新增即红（V11）。"
     }
-  ]
+  ],
+  "detectorSignSitesNote": "P4 二批（2026-12-13，作者放行 12:14）：余下三处（AgentSessionExecution / NodeStarter / BlockingSubagent）改记 lifecycle + DeadBodySettled ⇒ 本清单为空 = 检测器自签票清零。新增检测器自签票必须重新登记（V8 会把「未登记但有 detectorKill(」判红）。"
 }

@@ -926,10 +926,12 @@ private[project] trait NodeStarter:
                         sessionId,
                         s"background task wait cap exceeded (${backgroundWaitCapMs / 1000}s): " +
                           s"still waiting for ${waiting.map(t => s"'${t.description}' (${t.jobId})").mkString(", ")}",
-                        nebflow.shared.killgate.KillPermit.detectorKill(
+                        // A8：后台等待上限命中 ⇒ 暂停该节点（不自动 failed）；上限是硬阈值、
+                        // 本拍无人可问 ⇒ 硬事实终态化（作者 2026-12-13 裁定 ② 口径）。
+                        nebflow.shared.killgate.KillPermit.deadBodySettled(
                           sessionId,
                           nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
-                          "background task wait cap exceeded"
+                          s"background task wait cap exceeded (${backgroundWaitCapMs / 1000}s)"
                         )
                       ) *>
                       armBackgroundWaitRecheck(nodeId, sessionId, waiting)
@@ -985,7 +987,25 @@ private[project] trait NodeStarter:
                                   s"Node '$nodeName' ($nodeId) background wait cap recheck: still suspended after the " +
                                     s"${cooldownMs / 1000}s cooling-off with no auto-resume — needs human action " +
                                     "(node kept Running)"
-                                )
+                                ) *>
+                                  // P4 A8（作者裁定 O-6）：**真弹卡**，不再只写事件——卡面带「哪些后台任务
+                                  // 还在等、已等了多久、节点停在 Running 不会自己终态化」，人点继续/终止
+                                  // 都由面板决定；卡本身不改节点状态（零终态化、零复活）。
+                                  nebflow.core.processor.HumanDecision
+                                    .raise(
+                                      nebflow.core.processor.HumanDecision.Request(
+                                        gate = "NodeStart.bgWaitCap",
+                                        sessionId = sessionId,
+                                        rootSessionId = sessionId,
+                                        segment = s"node:$nodeId",
+                                        title = s"节点「$nodeName」卡在后台等待，需要你裁决",
+                                        question = s"后台等待上限 + ${cooldownMs / 1000}s 冷却后仍无接手者" +
+                                          "（挂起时 " + waiting.size.toString + " 个后台任务在等）",
+                                        detail = "节点保持 Running（不自动 failed、不自动复活）。可在面板上" +
+                                          "终止本轮/继续，或去查这些后台任务是否真的还活着。"
+                                      )
+                                    )
+                                    .void
                         yield ()
                       case _ => IO.unit // 已终态/已归档/状态已变 ⇒ no-op（幂等）
                     }

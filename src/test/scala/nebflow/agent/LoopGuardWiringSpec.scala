@@ -707,9 +707,18 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
       judgeStub = _ => IO.pure(Some(stubReply("""{"decision":"escalate_human","reason":"real loop"}""")))
     )
     assert(jCalls.nonEmpty)
-    assertEquals(cards.size(), 1, s"escalate_human must raise exactly one human card, got ${cards.size()}")
-    val card = cards.peek()
-    assertEquals(card.gate, "LoopJudgeLeg")
+    // P4 A7（作者裁定 O-6）后本拍**两张**卡：①判官 escalate 的裁决卡（LoopJudgeLeg）；
+    // ②终止告知卡（LoopGuard.L1，判死保留原判但不再静默吞）。判官 pass 的拍不会走到终止分支，
+    // 所以两张卡各自唯一、且不互相替代。
+    assertEquals(cards.size(), 2, s"escalate + terminate must raise exactly two cards, got ${cards.size()}")
+    val all = cards.toArray(Array.empty[nebflow.core.processor.HumanDecision.Request])
+    val card = all.find(_.gate == "LoopJudgeLeg").getOrElse(fail(s"missing escalate card: ${all.map(_.gate).mkString}"))
+    val terminateCard = all.find(_.gate == "LoopGuard.L1")
+    assert(terminateCard.isDefined, s"terminate notice card expected: ${all.map(_.gate).mkString}")
+    assert(
+      terminateCard.get.detail.contains("salvagedText"),
+      s"terminate card must explain the salvaged text: ${terminateCard.get.detail}"
+    )
     assert(card.question.contains("real loop"), s"card must carry the judge's reason: ${card.question}")
     assert(card.detail.contains("真循环"), s"card must explain the engine's stance: ${card.detail}")
     // 行为不变钉：判官的 escalate 仍然保留确定性动作面（depth=1 不豁免 ⇒ 硬终止）。

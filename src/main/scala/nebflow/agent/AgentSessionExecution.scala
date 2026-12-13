@@ -2482,20 +2482,41 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           // WS error 帧 / 父会话失败载荷三面可见，整批工作不再随一条卡死的命令
           // 一起蒸发。工具批的产物（文件、命令输出）本就在盘上，文本是唯一
           // 会凭空消失的那部分。
-          ctx.self ! AgentCommand.LlmFailed(
-            LoopDetectedError(t.msg, salvagedText = result.text),
-            replyTo,
-            state.currentTurnId,
-            Some(loopCounters),
-            // LoopGuard L1 = 检测器判死腿 ⇒ 必须持票（P2 换成判官票，此处不动）
-            Some(
-              nebflow.shared.killgate.KillPermit.detectorKill(
-                state.sessionId.getOrElse(""),
-                nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
-                s"loop-detected: ${t.msg}"
+          // P4 A7（作者裁定 O-6）：**不静默吞**——判死保留原判，同时落一张告知卡
+          // （同段一张，`loop-judge|<session>|turn:<key>`），人能在面板上看到「这一轮为什么被
+          // 终止、已产出文本已带出」。卡不改变本拍结论（终止已经发生）。
+          nebflow.core.processor.HumanDecision
+            .raise(
+              nebflow.core.processor.HumanDecision.Request(
+                gate = "LoopGuard.L1",
+                sessionId = state.session.sessionId.getOrElse(""),
+                rootSessionId = state.session.rootSessionId,
+                segment = s"turn:${state.loopTurnKey}",
+                title = "本轮已终止（循环判死 / 轮次重试帽用完）",
+                question = s"${t.msg.take(200)}",
+                detail = "判据是确定性硬阈值且判官腿未推翻（判官 pass 的拍不会走到这里）。本轮已产出的文本已随" +
+                  "错误带出（salvagedText），工具产物在盘上不丢；下一轮同指纹复发将升级为冻结。"
               )
             )
-          )
+            .void *>
+            (ctx.self ! AgentCommand.LlmFailed(
+              LoopDetectedError(t.msg, salvagedText = result.text),
+              replyTo,
+              state.currentTurnId,
+              Some(loopCounters),
+              // L1 终止本轮：走到这里意味着**判官腿已经表过态**（`verdictAfterJudge` 仍是
+              // Terminate——判官 pass/转人工的拍不会落到本分支），且判据是确定性硬阈值
+              // （同 fp 复发/轮次重试帽用完）。因此这不是检测器独断，而是「硬事实终态化」：
+              // 作者 2026-12-13 裁定 ② 口径（判官闸已问过、无人可再问）⇒ `deadBodySettled`。
+              // P4 A7：判死保留原判（不静默吞），另按 O-6 落一张告知卡（同段一张）。
+              Some(
+                nebflow.shared.killgate.KillPermit.deadBodySettled(
+                  state.sessionId.getOrElse(""),
+                  nebflow.shared.killgate.KillPermit.Action.TerminateTurn,
+                  s"loop-detected: ${t.msg}"
+                )
+              )
+            ))
         case w: nebflow.core.processor.LoopGuard.Verdict.Warn =>
           // L0：正常续轮 + loopReminder（下一轮 user system-reminder 注入，D3）。
           // loop-guard v2 二期：小模型判 RewindInject ⇒ 回滚 + 注入的执行载荷随
