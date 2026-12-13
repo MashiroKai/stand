@@ -75,7 +75,9 @@ object ImageGenTypes:
     baseUrl: String,
     model: String,
     token: String,
-    timeoutMs: Long
+    timeoutMs: Long,
+    /** images 协议 response_format 声明值；缺省 "url"（USTC 生图批 2026-12-14）。 */
+    responseFormat: String = "url"
   )
 
   /**
@@ -90,8 +92,8 @@ object ImageGenTypes:
     /** 该协议缺省 baseUrl（config 未给 baseUrl 时的回落值）。 */
     def defaultBaseUrl: String
 
-    /** 请求体（纯函数；token 只进 header 不进 body）。 */
-    def buildBody(model: String, req: ImageGenRequest): io.circe.Json
+    /** 请求体（纯函数；token 只进 header 不进 body）。`responseFormat` 缺省 "url"（trait 给默认，override 不得重声明）。 */
+    def buildBody(model: String, req: ImageGenRequest, responseFormat: String = "url"): io.circe.Json
     def authHeader(token: String): (String, String)
 
     /** 从响应 JSON 提取图片引用。 */

@@ -486,7 +486,9 @@ case class ImageGenProviderConfig(
   model: String,
   baseUrl: Option[String] = None,
   keyRef: Option[String] = None,
-  timeoutMs: Option[Long] = None
+  timeoutMs: Option[Long] = None,
+  /** images 协议 response_format 声明值；"url"（缺省）|"b64_json"——USTC litellm 等网关强校验，只认 b64_json（USTC 生图批 2026-12-14）。 */
+  responseFormat: Option[String] = None
 )
 
 object ImageGenProviderConfig:
