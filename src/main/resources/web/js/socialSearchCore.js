@@ -31,6 +31,9 @@ import {
 import { groupTitleOf } from './friendGroups.js';
 import { logEvent } from './mobile/navEvents.js';
 import { descMatches, convDescribeFields } from './descSearch.js';
+import {
+  createSearchForm, hardenSearchInput, installSearchAutofillGuard, setSearchValue,
+} from './searchFieldGuard.js';
 
 const PAGE_SIZE = 50;
 const CHUNK_PAGES = 20;
@@ -711,7 +714,9 @@ export function buildSearchIcon() {
 }
 
 /** 清空键：清输入 ⇒ 走与键入同一条 input 处理腿（单一驱动，零第二套复位逻辑），
- *  清完回焦输入框。shell 上的 .has-text 由 buildFieldShell 的 input 监听驱动。 */
+ *  清完回焦输入框。shell 上的 .has-text 由 buildFieldShell 的 input 监听驱动，
+ *  这里**不再**手工摘类（旧实现在此另写一次 = 第二套复位逻辑；值经
+ *  searchFieldGuard.setSearchValue 改并派发，防自动填充守卫放行同一条腿）。 */
 export function buildSearchClear(input, shell) {
   const clear = document.createElement('button');
   clear.type = 'button';
@@ -722,9 +727,7 @@ export function buildSearchClear(input, shell) {
   icon.dataset.lucide = 'x';
   clear.append(icon);
   clear.addEventListener('click', () => {
-    input.value = '';
-    shell.classList.remove('has-text');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    setSearchValue(input, '');
     input.focus();
   });
   return clear;
@@ -738,13 +741,21 @@ export function buildSearchClear(input, shell) {
  *    css/searchField.css）；
  *  · 追加件（如联系人页的提交键）由调用方自行 append —— 本骨架不锁死；
  *  · has-text 态随输入翻转（clear 显隐判据）。
+ *
+ *  autofill-guard 批（2026-12-12，作者反馈「搜索框经常莫名奇妙进入这种搜索状态」）：
+ *  壳**自体是 `<form autocomplete="off">`**、输入件走 searchFieldGuard 的加固 +
+ *  非交互态改值守卫（三道防线的装配点只有这一处 + 秘密面板，见该文件头注）。
+ *  因此调用方**不要再**自设 `input.type/autocomplete` —— 一处装，全端同判据。
  * @param {HTMLInputElement} input 查询串输入框（骨架给它挂 'sf-field-input'）。
  * @param {{placeholder?: string, shellClass?: string}} [opts]
  *   两端可选追加：placeholder 落 input.placeholder；shellClass 追加到壳类名。
  */
 export function buildFieldShell(input, { placeholder, shellClass } = {}) {
-  const shell = document.createElement('div');
+  // 防线②：壳 = 只含本行的 form（不进页面级合成登录表单）
+  const shell = createSearchForm();
   shell.className = 'sf-field nf-glass' + (shellClass ? ` ${shellClass}` : '');
+  // 防线①：属性加固（type=search + new-password + 扩展忽略标记 + aria-autocomplete=none）
+  hardenSearchInput(input);
   input.classList.add('sf-field-input');
   if (placeholder != null) {
     input.placeholder = placeholder;
@@ -754,5 +765,10 @@ export function buildFieldShell(input, { placeholder, shellClass } = {}) {
   const icon = buildSearchIcon();
   const clear = buildSearchClear(input, shell);
   shell.append(icon, input, clear);
+  // 防线③：非用户驱动的改值（浏览器自动填充）回滚 + 拦事件 ⇒ 宿主收不到，不进搜索态
+  installSearchAutofillGuard(input, {
+    container: shell,
+    onReject: () => shell.classList.toggle('has-text', input.value.length > 0),
+  });
   return { shell, icon, clear };
 }

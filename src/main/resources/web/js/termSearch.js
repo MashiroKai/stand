@@ -6,6 +6,7 @@ import { authHeaders } from './flowHelpers.js';
 import { t } from './i18n.js';
 import { checkWikiSource, isMobileTermViewport } from './termTip.js';
 import { createUiCloseButton } from './uiKit.js';
+import { hardenSearchInput } from './searchFieldGuard.js';
 
 const CACHE_TTL_MS = 300000;
 const STATS_THROTTLE_MS = 60000;
@@ -191,6 +192,8 @@ export function openTermSearch({ initialQuery = '', initialProject = '', initial
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'nf-term-search-input';
+  // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
+  hardenSearchInput(searchInput);
   searchInput.placeholder = t('termSearch.placeholder');
   searchInput.setAttribute('aria-label', t('termSearch.placeholder'));
   searchInput.value = state.q;

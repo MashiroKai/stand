@@ -18,6 +18,7 @@ import { t } from './i18n.js';
 import state from './state.js';
 import * as api from './friendsApi.js';
 import { sendDeviceText } from './dropbox.js';
+import { hardenSearchInput } from './searchFieldGuard.js';
 import { makeReference } from './refModel.js';
 import { dispatchUserMessageFrames } from './input.js';
 import {
@@ -349,6 +350,8 @@ export async function openForwardPicker(input) {
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'nf-fwd-search-input';
+  // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
+  hardenSearchInput(searchInput);
   searchInput.placeholder = t('forwardPicker.searchPlaceholder');
   searchInput.setAttribute('aria-label', t('forwardPicker.searchPlaceholder'));
   searchInput.dataset.testid = 'nf-forward-search';

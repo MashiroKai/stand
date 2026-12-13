@@ -115,8 +115,8 @@ function buildBarRow(placeholder) {
   // 批起两端同构建器）；本端只补手机层类名（收起形变/带内布局的选择器认它们）。
   const input = document.createElement('input');
   input.className = 'mh-search-input';
-  input.type = 'text';
-  input.autocomplete = 'off';
+  // type/autocomplete 归 buildFieldShell 的防自动填充加固（js/searchFieldGuard.js
+  // 防线①②③）：本条与桌面消息面板/联系人同一构建器 ⇒ 同一份判据。
   const { shell: row, clear } = buildFieldShell(input, { placeholder, shellClass: 'mh-search-bar' });
   clear.classList.add('mh-search-clear');
   return { row, input, clear };

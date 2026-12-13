@@ -123,6 +123,7 @@ import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 import { mountCornerFabs } from './components/viewportFabs.js';
 import { createTagInput, getTagInput } from './components/tagInput.js';
+import { hardenSearchInput, installSearchAutofillGuard, setSearchValue } from './searchFieldGuard.js';
 
 // ── State ────────────────────────────────────────────────────────────────
 /**
@@ -310,7 +311,9 @@ function clearFilters() {
   filterQuery = '';
   filterTags = new Set();
   const input = document.getElementById('secrets-search-input');
-  if (input instanceof HTMLInputElement) input.value = '';
+  // 改值走 setSearchValue（守卫放行的那条 input 腿）：filterQuery 与列表由
+  // document 级 onInput 收口（单一驱动），本处不再手工各写一遍。
+  if (input instanceof HTMLInputElement) setSearchValue(input, '');
   renderList();
 }
 
@@ -1210,7 +1213,7 @@ export function closeSecretsPanel() {
   filterQuery = '';
   filterTags = new Set();
   const search = document.getElementById('secrets-search-input');
-  if (search instanceof HTMLInputElement) search.value = '';
+  if (search instanceof HTMLInputElement) setSearchValue(search, '');
   popLayer(ov); // B4：出栈 + 回焦
   ov.classList.remove('on');
   window.removeEventListener('resize', onWindowResizeFit);
@@ -1425,6 +1428,19 @@ export function initSecretsPanel() {
   document.addEventListener('keydown', onKeydownCapture, true);
   document.addEventListener('keydown', onKeydown);
   document.addEventListener('input', onInput);
+  // autofill-guard 批（2026-12-12）：检索框补③事件守卫（①②已在 index.html 静态落好）。
+  // 秘密面板含 type=password 字段，正是浏览器把检索框当用户名候选的现场之一；
+  // 非用户驱动的改值一律回滚 ⇒ 列表不会被一封自动填进去的邮箱过滤成空。
+  const searchBox = document.getElementById('secrets-search-input');
+  if (searchBox instanceof HTMLInputElement) {
+    hardenSearchInput(searchBox);
+    // 结构隔离是静态 <form>（index.html）：Enter 绝不许触发原生提交/刷新。
+    searchBox.closest('form')?.addEventListener('submit', (e) => e.preventDefault());
+    installSearchAutofillGuard(searchBox, {
+      container: searchBox.closest('form'),
+      onReject: () => renderList(),
+    });
+  }
   overlay()?.addEventListener('click', onOverlayClick);
   // 返回语义 = 面板关闭（含明文清场，与窗头 X/Esc 同路径）。
   const ovBack = overlay();

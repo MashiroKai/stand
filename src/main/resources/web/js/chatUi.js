@@ -242,7 +242,8 @@ const SEARCH_SHELL = `
         <span id="search-modal-title">Search</span>
       </div>
       <div class="search-controls">
-        <input id="search-keyword" type="text" placeholder="Keyword…" autocomplete="off"
+        <input id="search-keyword" type="text" placeholder="Keyword…" autocomplete="new-password"
+               data-form-type="other" data-lpignore="true" spellcheck="false"
                role="combobox" aria-expanded="true" aria-controls="search-results">
         <div class="search-tabs" role="tablist" aria-label="Search categories">
           <button type="button" class="search-tab" id="search-tab-all" role="tab" aria-selected="true" data-tab="all"></button>

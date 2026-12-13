@@ -49,6 +49,7 @@
 
 import { t } from '../i18n.js';
 import { createTextStreamClient, WINDOW_BYTES, PREFETCH_WINDOWS } from '../textStream.js';
+import { hardenSearchInput } from '../searchFieldGuard.js';
 
 // View styles, injected from the module (same pattern as monacoEditor.js's caret
 // fix): they belong to this viewer alone and need no new static route. Colours and
@@ -173,6 +174,8 @@ class LargeTextView {
     const search = document.createElement('input');
     search.className = 'lt-search';
     search.type = 'search';
+    // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
+    hardenSearchInput(search);
     search.placeholder = t('canvas.largeTextSearchPlaceholder');
     search.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
