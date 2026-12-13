@@ -50,6 +50,14 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
 // 为什么在产品侧：打包后 `/js/xxx.js` 路由不存在、导出名被压成单字母别名，
 // 验证脚本只能从产品自己的模块图取到**同一实例**，否则键盘闸永远只能验源树。
 installProbeSurface();
+// nf-touchdiag 真机触控取证探针（iOS 输入框内滚批 2026-12-14）：与上一条探针面同
+// 一个挂载纪律（嵌入式守卫之后）。默认**零副作用**——hash 不含 `nf-touchdiag` 时
+// 动态 import 不发起、模块体一行不执行；esbuild 懒边界保留（touchDiag.js 独立
+// chunk，默认态不加载）。命中才挂：document 级旁观监听 + preventDefault 归因补丁
+// + 右上角浮层面板（window.__nfTouchDiag.dump()）。取证契约见 touchDiag.js 头注。
+if (/nf-touchdiag/.test(String(location.hash || ''))) {
+  import('./touchDiag.js').catch(() => {});
+}
 import { getLsSessionsKey, getLsModelInfoKey } from './state.js';
 import { createIconsIn, initSpinner, initMarkdown, smartScroll, renderMarkdownWithMath, isNearBottom, shouldFollowBottom, initScrollFollow, refreshScrollPill, countsAsRealMessage, setMentionListProvider, setBotMentionListProvider, setTodoListProvider, enhanceMentionSpansInDom, bgHealthNorm, seedMainUnreadOnOpen, setMainUnreadReporter, beginMainTurn, endMainTurn } from './utils.js';
 // mermaid-md batch (2026-10-23): ONE global hydration point — every markdown
