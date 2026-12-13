@@ -41,7 +41,13 @@ function startStaticServer() {
   });
 }
 
-function createSharedBackend() {
+function createSharedBackend(opts = {}) {
+  // readFails（#4702 回归面）：把 `POST /conversations/{id}/read` 变成**上游失败**
+  // （真实服务端形态：502 + code=neblink_upstream_failed），且**不动** manualUnreadIds
+  // —— 与修前网关逐字一致：手动位只在读成功后撤。修前的客户端把「撤手动位」写在那条
+  // POST 的成功腿里（`else` 只在无 lastMessage 时可达）⇒ 位留着、刷新即复活僵尸绿标。
+  const readFails = opts.readFails === true;
+  const calls = { readPosts: [], manualUnreadPuts: [] };
   const bots = [
     {
       id: 'bot-a',
@@ -221,6 +227,7 @@ function createSharedBackend() {
         const body = JSON.parse(req.postData() || '{}');
         const cid = body.conversationId;
         const unread = Boolean(body.unread);
+        calls.manualUnreadPuts.push(`${cid}:${unread}`);
         if (unread) manualUnreadIds.add(cid);
         else manualUnreadIds.delete(cid);
         broadcast({ type: 'conversationUnreadChanged', conversationId: cid, manualUnread: unread });
@@ -234,6 +241,8 @@ function createSharedBackend() {
       const convReadMatch = path.match(/^\/api\/conversations\/([^/]+)\/read$/);
       if (convReadMatch && method === 'POST') {
         const cid = decodeURIComponent(convReadMatch[1]);
+        calls.readPosts.push(cid);
+        if (readFails) return json(502, { error: 'upstream failed', code: 'neblink_upstream_failed' });
         manualUnreadIds.delete(cid);
         const conv = conversations.find((c) => c.conversationId === cid);
         if (conv) conv.unreadCount = 0;
@@ -248,7 +257,7 @@ function createSharedBackend() {
     });
   }
 
-  return { attachClient };
+  return { attachClient, calls, manualUnreadIds: () => [...manualUnreadIds] };
 }
 
 async function openMessagesPanel(page, isMobile) {
@@ -356,6 +365,73 @@ test('manual unread & read syncs across desktop and mobile clients in real time 
   } finally {
     await desktopCtx.close().catch(() => {});
     await mobileCtx.close().catch(() => {});
+    server.close();
+  }
+});
+
+/**
+ * #4702 僵尸位回归（2026-12-12）：手动标未读的好友会话，**已读上报失败**时也不许
+ * 留下僵尸绿标。
+ *
+ * 为什么另起一条而不并进上一条：上一条的夹具里 `POST /read` **成功**（并顺手删了
+ * manual 位），于是一条「把撤位只挂在读成功腿上」的客户端照样全绿 —— 它测不出
+ * 「网络失败时位没人撤」。本条的夹具把 `POST /read` 固定成上游 502 且**不动**手动位，
+ * 于是唯一能救场的腿就是客户端自己那条 `PUT manual-unread {unread:false}`：
+ *   · 修前（死守卫在 `else`）⇒ 位留着 ⇒ 刷新 `syncManualUnreadConversations()`
+ *     全量覆盖复活绿标 `1` ⇒ 本用例在最后两次 `toHaveCount(0)` 处**红**；
+ *   · 修后（已读两条腿都发）⇒ 位被撤 ⇒ 刷新不复活。
+ *
+ * 两个入口都覆盖：开窗（`openConversation`/`markConvRead`）与滑动手势「标为已读」。
+ */
+test('手动标未读的好友会话：已读上报失败时也不留僵尸绿标（刷新不复活）', async ({ browser }) => {
+  const { server, baseUrl } = await startStaticServer();
+  const backend = createSharedBackend({ readFails: true });
+  const ctx = await browser.newContext();
+
+  try {
+    const page = await ctx.newPage();
+    await backend.attachClient(page, { isMobile: false });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await openMessagesPanel(page, false);
+
+    const dmRow = page.locator('.fm-conv-row[data-conversation-id="c-dm-1"]');
+    await expect(dmRow).toBeVisible();
+
+    // 1) 标为未读 → 绿标 1（服务端 manual 位 = 真源）
+    await dmRow.click({ button: 'right' });
+    await page.locator('.fm-context-menu button[role="menuitem"]', { hasText: '标为未读' }).click();
+    await expect(dmRow.locator('.fm-row-badge')).toHaveText('1');
+    expect(backend.calls.manualUnreadPuts).toContain('c-dm-1:true');
+    expect(backend.manualUnreadIds()).toEqual(['c-dm-1']);
+
+    // 2) 开窗 = 已读：`POST /read` 命中 502，但手动位必须照样被撤（修复点）
+    await dmRow.click();
+    await expect(dmRow.locator('.fm-row-badge')).toHaveCount(0);
+    await expect.poll(() => backend.calls.readPosts.filter((c) => c === 'c-dm-1').length).toBeGreaterThan(0);
+    await expect.poll(
+      () => backend.calls.manualUnreadPuts.filter((c) => c === 'c-dm-1:false').length,
+    ).toBeGreaterThan(0);
+    expect(backend.manualUnreadIds()).toEqual([]);
+
+    // 3) 刷新 = `syncManualUnreadConversations()` 全量覆盖那一拍：绿标不得复活
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openMessagesPanel(page, false);
+    await expect(page.locator('.fm-conv-row[data-conversation-id="c-dm-1"]').locator('.fm-row-badge')).toHaveCount(0);
+
+    // 4) 同一条语义的第二个入口：滑动手势「标为已读」（同样在 `POST /read` 失败下）
+    const dmRow2 = page.locator('.fm-conv-row[data-conversation-id="c-dm-1"]');
+    await dmRow2.click({ button: 'right' });
+    await page.locator('.fm-context-menu button[role="menuitem"]', { hasText: '标为未读' }).click();
+    await expect(dmRow2.locator('.fm-row-badge')).toHaveText('1');
+    await dmRow2.locator('.conv-swipe-btn-read').dispatchEvent('click');
+    await expect(dmRow2.locator('.fm-row-badge')).toHaveCount(0);
+    expect(backend.manualUnreadIds()).toEqual([]);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openMessagesPanel(page, false);
+    await expect(page.locator('.fm-conv-row[data-conversation-id="c-dm-1"]').locator('.fm-row-badge')).toHaveCount(0);
+  } finally {
+    await ctx.close().catch(() => {});
     server.close();
   }
 });

@@ -2051,13 +2051,15 @@ function convRow(conv) {
         const cur = row.__conv || conv;
         const curUnread = effectiveConvUnread(cur);
         if (curUnread > 0) {
+          const hadManual = isManualUnread(convKey);
           clearManualUnread(convKey);
           cur.unreadCount = 0;
           if (cur.lastMessage && cur.lastMessage.id) {
             api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
-          } else {
-            api.setConversationManualUnread(cur.conversationId, false).catch(() => {});
           }
+          // #4702：「标为已读」必须自己撤服务端手动位，不依赖上面那次 POST /read 成功
+          // （离线/上游失败时它静默失败，位留着 ⇒ 刷新即复活僵尸绿标）。
+          clearServerManualUnread(cur.conversationId, hadManual);
         } else {
           setManualUnread(convKey, true);
           api.setConversationManualUnread(cur.conversationId, true).catch(() => {});
@@ -2073,15 +2075,17 @@ function convRow(conv) {
         const cur = row.__conv || conv;
         const lastTs = toEpochMs(cur.lastMessage?.createdAt) || 0;
         setClearedBeforeTs(convKey, Math.max(Date.now(), lastTs));
+        const hadManual = isManualUnread(convKey);
         clearManualUnread(convKey);
         unhideConv(convKey);
         clearDraft(convDraftKey(cur));
         cur.unreadCount = 0;
         if (cur.lastMessage && cur.lastMessage.id) {
           api.markConversationRead(cur.conversationId, cur.lastMessage.id).catch(() => {});
-        } else {
-          api.setConversationManualUnread(cur.conversationId, false).catch(() => {});
         }
+        // #4702：删会话 = 已读语义的终点，手动位**无论有无末条消息**都要撤（修前只在
+        // `else` 里发 ⇒ 有 lastMessage 的会话服务端条目永不清、刷新即复活）。
+        clearServerManualUnread(cur.conversationId, hadManual);
         if (isDevice) {
           const did = (conv.device && conv.device.deviceId) || String(conv.conversationId).replace(/^dev:/, '');
           clearDeviceLocalHistory(did);
@@ -2402,18 +2406,40 @@ function isStillFriend(conv) {
   return !!(conv && conv.friend && friendsCache.some(f => f.userId === conv.friend.userId));
 }
 
-/** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。 */
+/**
+ * 撤回**服务端**手动未读位（`PUT /api/conversations/manual-unread {unread:false}`）。
+ *
+ * 🔴 为什么与 `api.markConversationRead`（`POST /conversations/{id}/read`）**并存**
+ * 而不是靠它顺带清（#4702 僵尸位根治）：手动未读位是 `<dataRoot>/conv-manual-unread.json`
+ * 里的**独立条目**，网关只在 `POST /read` **真正成功**时才撤它
+ * （`SocialRoutes.scala#ConversationReadSemantics`）。离线 / relay 断 / 上游 5xx 时
+ * 那次 POST 静默失败（调用点一律 `.catch(() => {})`）⇒ 服务端条目留着，下一次刷新
+ * `syncManualUnreadConversations()` 全量覆盖又把绿标 `1` 复活，且永久不消（#4691 现场）。
+ * 故「已读」这一条语义在前端也要**两腿都发**，不让手动位的存亡依赖另一条腿的成败。
+ *
+ * @param {string} conversationId
+ * @param {boolean} hadManual 调用前本地是否**确有此位**（无 ⇒ 不发：幂等调用不刷屏对端）
+ */
+function clearServerManualUnread(conversationId, hadManual) {
+  if (!hadManual || !conversationId) return;
+  api.setConversationManualUnread(conversationId, false).catch(() => {});
+}
+
+/** 已读上报 + 角标/列表同步（开窗路径与增量补齐路径共用，零第二实现）。
+ *
+ *  🔴 两条腿都必须发（#4702）：真实未读走 `POST /read`，手动位走
+ *  {@link clearServerManualUnread} —— 后者**不再**挂在「没有 lastMessage」的分支上。
+ *  修前它写在 `else`（无末条消息）里，而手动标未读的会话**必然**有 `lastMessage`
+ *  ⇒ 那条分支实际不可达 ⇒ 服务端条目永不清除。 */
 function markConvRead(conv) {
   if (!conv) return;
-  const hadManual = !!(conv.conversationId && isManualUnread(convItemKey('conv', conv.conversationId)));
-  if (conv.conversationId) clearManualUnread(convItemKey('conv', conv.conversationId));
+  const convKey = conv.conversationId ? convItemKey('conv', conv.conversationId) : '';
+  const hadManual = !!(convKey && isManualUnread(convKey));
+  if (convKey) clearManualUnread(convKey);
   const last = chatMsgs[chatMsgs.length - 1] || conv.lastMessage;
   conv.unreadCount = 0;
-  if (last && last.id) {
-    api.markConversationRead(conv.conversationId, last.id).catch(() => {});
-  } else if (hadManual && conv.conversationId) {
-    api.setConversationManualUnread(conv.conversationId, false).catch(() => {});
-  }
+  if (last && last.id) api.markConversationRead(conv.conversationId, last.id).catch(() => {});
+  clearServerManualUnread(conv.conversationId, hadManual);
   updateBadge();
   renderList();
 }
@@ -2542,9 +2568,10 @@ export async function openConversation(conversationId, rowEl) {
   const wasManualUnread = isManualUnread(convKey);
   unhideConv(convKey);
   clearManualUnread(convKey);
-  if (wasManualUnread && !(conv.lastMessage && conv.lastMessage.id)) {
-    api.setConversationManualUnread(conversationId, false).catch(() => {});
-  }
+  // 🔴 服务端手动位**无条件**撤回（#4702）：修前挂在 `!(conv.lastMessage && conv.lastMessage.id)`
+  // 上，而手动标未读的会话必然有末条消息 ⇒ 该 `if` 恒假 ⇒ `conv-manual-unread.json`
+  // 永不清除，刷新后 `syncManualUnreadConversations()` 原样复活绿标（僵尸位）。
+  clearServerManualUnread(conversationId, wasManualUnread);
   // Already shown in the main area: nothing to rebuild, the live window keeps its draft and position.
   if (modalEls && modalEls.inMain && openConvId === conversationId) {
     // 早退同步服务端（作者 2026-12-12 批 ②-c）：本分支只清了本地手动未读，服务端
@@ -9143,8 +9170,15 @@ function onDeviceMessageChanged(deviceId) {
  *    `~/.nebflow/dropbox/messages.json` 的全量帧（判红④的降级展示面）。 */
 async function openDeviceConversation(conv, rowEl) {
   if (modalEls && modalEls.inMain && openConvId === conv.conversationId) { modalEls.input.focus({ preventScroll: true }); return; }
-  unhideConv(convItemKey('conv', conv.conversationId));
-  clearManualUnread(convItemKey('conv', conv.conversationId));
+  const devConvKey = convItemKey('conv', conv.conversationId);
+  const deviceWasManualUnread = isManualUnread(devConvKey);
+  unhideConv(devConvKey);
+  clearManualUnread(devConvKey);
+  clearServerManualUnread(conv.conversationId, deviceWasManualUnread);
+  // 🔴 #4702 同族漏清（设备支）：本窗的已读上报走**服务端行 id**
+  // （`markDeviceConvRead` 逐行 `POST /read`，行 id ≠ 本会话键 `dev:<deviceId>`），
+  // 服务端那两条腿都不可能撤到「本会话键」上的手动位 ⇒ 必须在这里按会话键撤一次，
+  // 否则设备会话的手动未读是永久僵尸位（开窗、点已读都消不掉，刷新又复活）。
   triggeringRow = rowEl || null;
   triggeringConvId = conv.conversationId;
   openConvId = conv.conversationId;
