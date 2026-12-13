@@ -4,7 +4,17 @@ import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors}
+import nebflow.actor.{
+  ActorRef,
+  ActorSystem,
+  AgentCommand,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors
+}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
@@ -96,7 +106,12 @@ class KillGateFourStatesWiringSpec extends CatsEffectSuite:
     }.map(_.filter(_.hcursor.get[String]("type").toOption.contains(tpe)))
 
   /** 类④ 形态（有在飞 LLM ⇒ `recoverable=false`，节点级腿结构性跳过）：最干净的「零动作」载体。 */
-  private def providerHangRecord(sid: String, agentRef: ActorRef[AgentCommand], bridgeRef: ActorRef[AgentEvent], now: Long): AgentRecord =
+  private def providerHangRecord(
+    sid: String,
+    agentRef: ActorRef[AgentCommand],
+    bridgeRef: ActorRef[AgentEvent],
+    now: Long
+  ): AgentRecord =
     AgentRecord(
       sessionId = sid,
       ref = agentRef,
@@ -192,10 +207,19 @@ class KillGateFourStatesWiringSpec extends CatsEffectSuite:
   }
 
   test("escalate: a card is produced and nothing is executed while the human has not clicked") {
-    withGate(Some(escalateFace), Some(new KillGate.CardFace:
-      def escalate(s: KillGate.Suspect, l: List[KillPermit.Action], reason: String, onApprove: (String, String) => IO[Unit]): IO[String] =
-        IO.pure("card-fs-1")
-    )) {
+    withGate(
+      Some(escalateFace),
+      Some(
+        new KillGate.CardFace:
+          def escalate(
+            s: KillGate.Suspect,
+            l: List[KillPermit.Action],
+            reason: String,
+            onApprove: (String, String) => IO[Unit]
+          ): IO[String] =
+            IO.pure("card-fs-1")
+      )
+    ) {
       val (cmds, evts) = (for
         (res, _, _) <- resources()
         r <- scanOnce(res, "fs-escalate")
@@ -223,8 +247,18 @@ class KillGateFourStatesWiringSpec extends CatsEffectSuite:
         stopCounts <- Ref.of[IO, Map[String, Int]](Map.empty)
         pendingL3 <- Ref.of[IO, List[TaskStuckWatcher.PendingL3]](Nil)
         assess1 <- IO(TaskStuckWatcher.assessDetailed(rec, now, threshold)).map(_.get)
-        skip1 <- TaskStuckWatcher.suspectGate(rec, assess1, TaskStuckWatcher.classify(rec, assess1, now, 0, cwdAlive = None), None)
-        skip2 <- TaskStuckWatcher.suspectGate(rec, assess1, TaskStuckWatcher.classify(rec, assess1, now, 0, cwdAlive = None), None)
+        skip1 <- TaskStuckWatcher.suspectGate(
+          rec,
+          assess1,
+          TaskStuckWatcher.classify(rec, assess1, now, 0, cwdAlive = None),
+          None
+        )
+        skip2 <- TaskStuckWatcher.suspectGate(
+          rec,
+          assess1,
+          TaskStuckWatcher.classify(rec, assess1, now, 0, cwdAlive = None),
+          None
+        )
         state <- IO(
           KillGate.SegmentLedger
             .hit(

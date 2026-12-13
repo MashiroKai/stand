@@ -28,6 +28,7 @@ object KillGatePauses:
     // `Deferred.unsafe` 在本仓是既有先例（`Ref.unsafe` 同族）：台账本身是同步登记面，
     // 暂停发生在本拍内，读侧（LLM 派发点）随时可能已经在等。
     val gate: cats.effect.Deferred[IO, Unit] = cats.effect.Deferred.unsafe[IO, Unit]
+
     /** 挂住本会话的卡号集合（按卡计数）：只有最后一份解除才真正恢复。 */
     private val cards = scala.collection.mutable.LinkedHashSet.empty[String]
     def add(card: String): Boolean = synchronized { cards.add(card) }
@@ -67,17 +68,20 @@ object KillGatePauses:
     import scala.jdk.CollectionConverters.*
     val holders = perSession.entrySet().asScala.filter(_.getValue.heldBy.contains(cardId)).map(_.getKey).toList
     val freed = scala.collection.mutable.ListBuffer.empty[String]
-    holders.traverse_ { sid =>
-      Option(perSession.get(sid)) match
-        case Some(e) =>
-          val nowFree = e.removeCard(cardId)
-          if nowFree then
-            perSession.remove(sid)
-            freed += sid
-            e.gate.complete(()).attempt.void
-          else IO.unit
-        case None => IO.unit
-    }.flatTap(_ => IO(persist())).as(freed.toList)
+    holders
+      .traverse_ { sid =>
+        Option(perSession.get(sid)) match
+          case Some(e) =>
+            val nowFree = e.removeCard(cardId)
+            if nowFree then
+              perSession.remove(sid)
+              freed += sid
+              e.gate.complete(()).attempt.void
+            else IO.unit
+          case None => IO.unit
+      }
+      .flatTap(_ => IO(persist()))
+      .as(freed.toList)
 
   /**
    * **等卡停点**：会话处于暂停态时无界等待（无 TTL、无人不续），否则立即通过。

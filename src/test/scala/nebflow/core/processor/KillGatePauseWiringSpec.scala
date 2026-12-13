@@ -49,18 +49,19 @@ class KillGatePauseWiringSpec extends FunSuite:
       def perform(action: KillPermit.Action, suspectId: String, permit: KillPermit.Permit): IO[Unit] =
         IO(performed.incrementAndGet()).void
     KillGate.setJudge(escalateJudge)
-    KillGate.setCard(new KillGate.CardFace:
-      def escalate(
-        s: KillGate.Suspect,
-        l: List[KillPermit.Action],
-        reason: String,
-        onApprove: (String, String) => IO[Unit]
-      ): IO[String] =
-        // 模拟「卡挂出来之后人立刻点了动手」：真实链路里 hub 记「已答卡」之后才交票
-        // （C2 第 3 条），这里照实登记一次。
-        IO(nebflow.shared.killgate.KillCardLedger.markAnswered("card-wire-1")) *>
-          onApprove("card-wire-1", "user:kill-gate-card") *>
-          IO.pure("card-wire-1")
+    KillGate.setCard(
+      new KillGate.CardFace:
+        def escalate(
+          s: KillGate.Suspect,
+          l: List[KillPermit.Action],
+          reason: String,
+          onApprove: (String, String) => IO[Unit]
+        ): IO[String] =
+          // 模拟「卡挂出来之后人立刻点了动手」：真实链路里 hub 记「已答卡」之后才交票
+          // （C2 第 3 条），这里照实登记一次。
+          IO(nebflow.shared.killgate.KillCardLedger.markAnswered("card-wire-1")) *>
+            onApprove("card-wire-1", "user:kill-gate-card") *>
+            IO.pure("card-wire-1")
     )
     val outcome = KillGate.request(suspect(List("child-w1", "child-w2")), ladder, Some(port)).unsafeRunSync()
     assertEquals(outcome, KillGate.Outcome.Escalated("card-wire-1"))
@@ -80,13 +81,14 @@ class KillGatePauseWiringSpec extends FunSuite:
       def perform(action: KillPermit.Action, suspectId: String, permit: KillPermit.Permit): IO[Unit] =
         IO(performed.incrementAndGet()).void
     KillGate.setJudge(escalateJudge)
-    KillGate.setCard(new KillGate.CardFace:
-      def escalate(
-        s: KillGate.Suspect,
-        l: List[KillPermit.Action],
-        reason: String,
-        onApprove: (String, String) => IO[Unit]
-      ): IO[String] = IO.pure("card-wire-2") // 从不调用 onApprove
+    KillGate.setCard(
+      new KillGate.CardFace:
+        def escalate(
+          s: KillGate.Suspect,
+          l: List[KillPermit.Action],
+          reason: String,
+          onApprove: (String, String) => IO[Unit]
+        ): IO[String] = IO.pure("card-wire-2") // 从不调用 onApprove
     )
     val outcome = KillGate.request(suspect(List("child-w3")), ladder, Some(port)).unsafeRunSync()
     assertEquals(outcome, KillGate.Outcome.Escalated("card-wire-2"))
@@ -107,9 +109,10 @@ class KillGatePauseWiringSpec extends FunSuite:
 
   test("negative control: a judge pass pauses nobody (pass is zero action, zero human notification)") {
     reset()
-    KillGate.setJudge(new KillGateJudge.Face:
-      def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
-        IO.pure("""{"decision":"pass","reason":"fine"}""")
+    KillGate.setJudge(
+      new KillGateJudge.Face:
+        def verdict(s: KillGate.Suspect, l: List[KillPermit.Action], timeoutMs: Long): IO[String] =
+          IO.pure("""{"decision":"pass","reason":"fine"}""")
     )
     assertEquals(KillGate.request(suspect(List("child-w5")), ladder, None).unsafeRunSync(), KillGate.Outcome.Allowed)
     assert(!KillGatePauses.isPaused("child-w5"))

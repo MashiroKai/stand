@@ -307,4 +307,52 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     assert(!sentBody.contains("INJECTED_TOOL_OUTPUT_SECRET"), s"tool output leaked into RuleJudgeLeg:\n$sentBody")
   }
 
+  // ── P3：判定腿失败语义统一到「转人工」（出卡） ────────────────────────
+
+  test("P3 escalation: AskBashGuard judge-unavailable raises a human card, deny does not") {
+    val cmd = (tmp: os.Path) => s"""grep "a>b" ${(tmp / "sample.txt").toString.replace("\\", "/")}"""
+    def recording(): java.util.concurrent.ConcurrentLinkedQueue[nebflow.core.processor.HumanDecision.Request] =
+      val q = new java.util.concurrent.ConcurrentLinkedQueue[nebflow.core.processor.HumanDecision.Request]()
+      nebflow.core.processor.HumanDecision.clearLedger()
+      nebflow.core.processor.HumanDecision.clear()
+      nebflow.core.processor.HumanDecision.install(
+        new nebflow.core.processor.HumanDecision.Face:
+          def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
+            IO(q.add(req)).as(s"card-${req.gate}")
+      )
+      q
+
+    // 判官不可用（超时）⇒ 转人工卡 1 张 + 仍按 fail-closed 拒绝。
+    val unavailableCards = recording()
+    val ((_, timeoutErr), _) = withInstalledJudge(
+      timeoutMs = 80L,
+      stub = _ => IO.sleep(400.millis) *> IO.pure(Some(stubReply("""{"decision":"allow","reason":"late"}""")))
+    ) { (_, tmp, calls) =>
+      os.write.over(tmp / "sample.txt", "a>b\n")
+      for
+        res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
+        c <- calls.get
+      yield (res, c)
+    }
+    assert(timeoutErr, "judge unavailable must still fail-closed refuse")
+    assertEquals(unavailableCards.size(), 1, "judge unavailable must raise exactly one human card")
+    assertEquals(unavailableCards.peek().gate, "AskBashGuard")
+
+    // 判官明确 deny ⇒ 不出转人工卡（判官已经裁决过了）。
+    val denyCards = recording()
+    val ((_, denyErr), _) =
+      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"deny","reason":"unclear"}""")))) {
+        (_, tmp, calls) =>
+          os.write.over(tmp / "sample.txt", "a>b\n")
+          for
+            res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
+            c <- calls.get
+          yield (res, c)
+      }
+    assert(denyErr, "deny must refuse")
+    assertEquals(denyCards.size(), 0, "a real deny is a decision — no escalation card")
+    nebflow.core.processor.HumanDecision.clear()
+    nebflow.core.processor.HumanDecision.clearLedger()
+  }
+
 end RuleGuardWiringSpec

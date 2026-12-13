@@ -1370,7 +1370,13 @@ object TaskStuckWatcher:
           "branch" -> Json.fromString(assessment.branch),
           "reason" -> Json.fromString(assessment.reason.take(200)),
           "status" -> Json.fromString(rec.status.toString),
-          "class" -> Json.fromString(cls.cls)
+          "class" -> Json.fromString(cls.cls),
+          // 批一裁定（P3）：结构动作集按**会话形态**裁（bot/temp/ask 禁 freeze/硬恢复/机器 cancel）。
+          // 形态判定单点 = [[SessionStructure]]（不取 `AgentKind.Root`，design §5.2）。
+          SessionStructure.EvidenceField -> Json.fromString(
+            SessionStructure.wire(SessionStructure.kindOf(rec))
+          ),
+          "rootSessionId" -> Json.fromString(rec.rootSessionId)
         )
       )
       val ladder = List(

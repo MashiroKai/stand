@@ -1269,6 +1269,15 @@ object GatewayMain extends IOApp:
                                                         new nebflow.agent.KillGateCardFace(() => Some(hubRef))
                                                       )
                                                     ) *>
+                                                    // P3（tasks.md「四处判定腿失败语义统一到转人工」）：
+                                                    // 判定腿的转人工卡装配——与 kill-gate 卡共用
+                                                    // InteractionHub 渲染/答复面，但语义是「告知 + 裁决
+                                                    // 入口」：卡本身不执行任何动作。
+                                                    IO(
+                                                      nebflow.core.processor.HumanDecision.install(
+                                                        new nebflow.agent.HumanDecisionCardFace(() => Some(hubRef))
+                                                      )
+                                                    ) *>
                                                     // 等卡暂停台账的 boot 重建（O-12 / design §8.2.2）：上一进程
                                                     // 里被卡暂停的会话重启后**仍处暂停态**，直到人点（不自动续跑）。
                                                     IO.delay {

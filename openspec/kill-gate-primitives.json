@@ -52,11 +52,6 @@
       "reason": "P2 过渡：看门狗阶梯腿仍自签（P2 只把 A1/A2/A3 + 桥取消/中止本轮四副判官腿换票，SessionKick 已按 R1 走 KillGate.request；剩余随 P3/P4 归零）"
     },
     {
-      "file": "src/main/scala/nebflow/agent/BackoffSupervisor.scala",
-      "count": 2,
-      "reason": "delegate budget 超时四处之二（:220 / :2053）——P4 改判官票后归零"
-    },
-    {
       "file": "src/main/scala/nebflow/agent/AgentFrozen.scala",
       "count": 1,
       "reason": "错误族冻结（error-family freeze）——P3/P4 改判官票后归零"
@@ -65,16 +60,6 @@
       "file": "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
       "count": 1,
       "reason": "轮次重试帽——P4 A7 改判官票后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/agent/DelegateRevival.scala",
-      "count": 1,
-      "reason": "delegate 复活预算耗尽——P4 改判官票后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/delegate/SessionResumption.scala",
-      "count": 1,
-      "reason": "会话恢复腿（resume 预算）——P4 改判官票后归零"
     },
     {
       "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
@@ -152,6 +137,13 @@
         "KillPermit"
       ],
       "reason": "判官腿生产装配：只把动作枚举转成提示词阶梯，不签票"
+    },
+    {
+      "file": "src/main/scala/nebflow/core/processor/SessionStructure.scala",
+      "names": [
+        "KillPermit"
+      ],
+      "reason": "结构动作集（bot/temp/ask 禁 freeze/硬恢复/机器 cancel）：只读动作枚举做裁剪，不签票"
     }
   ],
   "failNodeNoPermitSites": [

@@ -37,10 +37,12 @@ class KillGateWaitSpec extends FunSuite:
       val deferred = cats.effect.Deferred.unsafe[IO, Boolean]
       val remind = IO.unit
       // 负控：没有答案时，300ms 之后它**仍在等**（不返回 StillWaiting、更不 deny）。
-      val probe = IO.race(
-        AgentCore.awaitKillGateDecision(deferred, AgentCore.killGateWaitDeadline, remind),
-        IO.sleep(300.millis)
-      ).unsafeRunSync()
+      val probe = IO
+        .race(
+          AgentCore.awaitKillGateDecision(deferred, AgentCore.killGateWaitDeadline, remind),
+          IO.sleep(300.millis)
+        )
+        .unsafeRunSync()
       assert(probe.isRight, "an unbounded kill-gate wait must not resolve by itself")
 
       // 正控：人真的答了 ⇒ 如实返回 Decided(true)。
@@ -65,10 +67,12 @@ class KillGateWaitSpec extends FunSuite:
       val remind = IO(reminders.incrementAndGet()).void
 
       // 到期只提醒：StillWaiting(afterMs) 之后继续等（同一次调用里不再返回）。
-      val outcome = IO.race(
-        AgentCore.awaitKillGateDecision(deferred, Some(40L), remind),
-        IO.sleep(300.millis)
-      ).unsafeRunSync()
+      val outcome = IO
+        .race(
+          AgentCore.awaitKillGateDecision(deferred, Some(40L), remind),
+          IO.sleep(300.millis)
+        )
+        .unsafeRunSync()
       assertEquals(outcome, Right(()), "StillWaiting must continue waiting instead of releasing the session")
       assertEquals(reminders.get(), 1, "exactly one reminder per deadline")
 

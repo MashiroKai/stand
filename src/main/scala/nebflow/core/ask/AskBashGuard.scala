@@ -311,6 +311,15 @@ end AskBashExecutor
  */
 object AskBashFace:
 
+  /** 转人工卡的段键指纹（同一命令 = 同一段，只出一张卡）。 */
+  private def shortFingerprint(text: String): String =
+    java.security.MessageDigest
+      .getInstance("SHA-256")
+      .digest(text.getBytes("UTF-8"))
+      .map(b => f"${b & 0xff}%02x")
+      .mkString
+      .take(12)
+
   /** 入参抽取 + 校验 + 执行。返回 (result, isError)。 */
   def runAskBash(input: JsonObject, ctx: ToolContext): IO[(String, Boolean)] =
     val command = input("command").flatMap(_.asString).getOrElse("")
@@ -351,7 +360,10 @@ object AskBashFace:
               .map(_.textContent.take(300))
               .getOrElse("")
             face.get
-              .allows(
+              // P3（tasks.md「`AskBashGuard` 灰区失败改出卡」+ 四处判定腿失败语义统一到转人工）：
+              // 用三态复核把「判官 deny」与「判官答不上来」分开——前者照旧静默拒绝（判官已裁决），
+              // 后者**必须**出转人工卡（否则一次分类器超时就变成一次无声的拒绝）。
+              .review3(
                 gate = "AskBashGuard",
                 userIntent = userIntent,
                 toolName = "Bash",
@@ -359,7 +371,7 @@ object AskBashFace:
                 concern = s"query-only lexical refusal: $why (first word is on the read-only allowlist)"
               )
               .flatMap {
-                case true =>
+                case Some(true) =>
                   // 判官放行 ⇒ 豁免词法扫描重跑校验；再 Left = 命令另有问题 ⇒ 拒（fail-closed）
                   (AskBashGuard.validate(command, allowRawMetaChars = true)) match
                     case Right(validated) =>
@@ -382,7 +394,24 @@ object AskBashFace:
                           case Left(why2) => (refusalPrefix + why2, true)
                         }
                     case Left(why2) => refused(why2)
-                case false => refused(why) // deny / unavailable = 照常 refused
+                case Some(false) => refused(why) // 判官明确 deny = 照常 refused（fail-closed）
+                case None =>
+                  // 判官不可用（超时/坏形/未装配）⇒ **出卡**（转人工）后仍按 fail-closed 拒绝：
+                  // 灰区失败不静默，人能在卡上看到「哪条命令、哪条规则、为什么没判成」。
+                  nebflow.core.processor.HumanDecision
+                    .raise(
+                      nebflow.core.processor.HumanDecision.Request(
+                        gate = "AskBashGuard",
+                        sessionId = identity,
+                        rootSessionId = ctx.rootSessionId.getOrElse(identity),
+                        segment = s"cmd:${shortFingerprint(command)}",
+                        title = "Ask 只读 Bash：判官没答上来，已按只读策略保守拒绝",
+                        question = s"命令：${command.take(240)}",
+                        detail = s"词法闸拒绝原因：${why.take(200)}（首词在只读白名单内 = 过度收紧灰区）。" +
+                          "小模型判官不可用 ⇒ 本次不豁免；确认无害请重发该命令或在设置里放宽。"
+                      )
+                    )
+                    .flatMap(_ => refused(why))
               }
           else refused(why)
         case Right(validated) =>

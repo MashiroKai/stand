@@ -33,15 +33,51 @@ object RuleGuardJudge:
 
   final case class Face(judge: RuleJudgeLeg):
 
-    /** 便捷裁决（判词折叠：allow ⇒ true，deny/unavailable ⇒ false = 维持原判）。 */
-    def allows(gate: String, userIntent: String, toolName: String, toolInput: String, concern: String): IO[Boolean] =
+    /**
+     * **三态复核**（P3，tasks.md「四处判定腿失败语义统一到转人工」）：返回判词原态
+     * `Allow` / `Deny` / `Unavailable`——与 [[allows]] 的区别是**失败与拒绝可分**：
+     * 调用方据此把「判官答不上来」如实记进审计行并转人工（出卡），而不是把它当成
+     * 一次沉默的 deny。
+     *
+     * 任何异常折叠为 `Unavailable`（不是 `Deny`）：分类器故障 ≠ 命令有问题。
+     */
+    def review(
+      gate: String,
+      userIntent: String,
+      toolName: String,
+      toolInput: String,
+      concern: String
+    ): IO[RuleJudgeLeg.Verdict] =
       judge
         .judge(RuleJudgeLeg.Review(gate, userIntent, toolName, toolInput, concern))
-        .map {
-          case RuleJudgeLeg.Allow(_) => true
-          case _ => false // deny 与 unavailable 都维持确定性原判（fail-closed）
-        }
-        .handleErrorWith(_ => IO.pure(false))
+        .handleErrorWith(_ => IO.pure(RuleJudgeLeg.Unavailable))
+
+    /** 便捷裁决（判词折叠：allow ⇒ true，deny/unavailable ⇒ false = 维持原判）。 */
+    def allows(gate: String, userIntent: String, toolName: String, toolInput: String, concern: String): IO[Boolean] =
+      review(gate, userIntent, toolName, toolInput, concern).map {
+        case RuleJudgeLeg.Allow(_) => true
+        case _ => false // deny 与 unavailable 都维持确定性原判（fail-closed）
+      }
+
+    /**
+     * **灰区失败 ⇒ 转人工**（P3 的统一口径，供三处灰区调用方直接使用）：
+     *  - `Allow` ⇒ `Right(true)`（放行）；
+     *  - `Deny` ⇒ `Right(false)`（判官明确说不行）；
+     *  - `Unavailable` ⇒ `None`（判官答不上来 ⇒ 调用方按自己的动作口径处理，
+     *    但**必须**留痕/出卡，不许把它当成 deny 静默处理）。
+     */
+    def review3(
+      gate: String,
+      userIntent: String,
+      toolName: String,
+      toolInput: String,
+      concern: String
+    ): IO[Option[Boolean]] =
+      review(gate, userIntent, toolName, toolInput, concern).map {
+        case RuleJudgeLeg.Allow(_) => Some(true)
+        case RuleJudgeLeg.Deny(_) => Some(false)
+        case RuleJudgeLeg.Unavailable => None
+      }
 
   private val ref = new java.util.concurrent.atomic.AtomicReference[Option[Face]](None)
 

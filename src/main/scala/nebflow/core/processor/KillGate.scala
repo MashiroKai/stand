@@ -179,7 +179,23 @@ object KillGate:
     escalateWhenJudgeAbsent: Boolean = false,
     nowMs: Long = System.currentTimeMillis()
   ): IO[Outcome] =
-    val normalized = ladder.distinct
+    // ── 结构动作集（批一裁定，P3）：bot / temp / ask 三类会话禁 freeze / 硬恢复 / 机器整会话取消。
+    //   裁在**门禁入口**（而不是各检测器各写一遍）：检测器只提出嫌疑与候选阶梯，越级动作在这里
+    //   被摘掉并留 `kill-gate-clamp` 行（「为什么没冻结」必须在事件面答得出来）。
+    val structureKind = SessionStructure.fromWire(
+      suspect.evidence(SessionStructure.EvidenceField).flatMap(_.asString).getOrElse("")
+    )
+    val (ladderAllowed, ladderDropped) = SessionStructure.clamp(structureKind, ladder.distinct)
+    val normalized = ladderAllowed
+    val clampNote: IO[Unit] =
+      if ladderDropped.isEmpty then IO.unit
+      else
+        logger.info(
+          s"kill-gate-clamp suspect=${suspect.suspectId} kind=${SessionStructure.wire(structureKind)} " +
+            s"dropped=${ladderDropped.map(_.toString).mkString("[", ",", "]")} " +
+            s"kept=${normalized.map(_.toString).mkString("[", ",", "]")} " +
+            "(bot/temp/ask: no freeze, no hard restart, no machine cancel)"
+        )
     val key = SegmentLedger.keyOf(suspect)
     def dedupHit(entry: SegmentLedger.Entry): IO[Outcome] =
       logger
@@ -188,11 +204,9 @@ object KillGate:
         )
         .as(Outcome.Deduplicated(key, entry.decision))
 
-    logger.info(
-      s"kill-gate-suspect suspect=${suspect.suspectId} session=${suspect.sessionId} kind=${suspect.kind} " +
-        s"suspicion=${suspect.suspicion} ladder=${normalized.map(_.toString).mkString("[", ",", "]")} dedupKey=$key"
-    ) *>
-      (judgeFace.get match
+    /** 判官腿决定（判官腿未装配 ⇒ `Triggered`/出卡；装配 ⇒ 去重 → 判词 → 恰好一个动作）。 */
+    def judgeDecision: IO[Outcome] =
+      judgeFace.get match
         case None =>
           if escalateWhenJudgeAbsent then
             // 作者裁定 R1（2026-12-12）：「判官不可用按 O-13 出卡」。会话踢（SessionKick）是
@@ -261,7 +275,18 @@ object KillGate:
                             execute(permit, action, suspect.suspectId, Some(p), nowMs)
                               .as(Outcome.Acted(action, permit.id))
                           case None => IO.pure(Outcome.Authorized(action, permit))))
-              })
+              }
+
+    logger.info(
+      s"kill-gate-suspect suspect=${suspect.suspectId} session=${suspect.sessionId} kind=${suspect.kind} " +
+        s"suspicion=${suspect.suspicion} ladder=${normalized.map(_.toString).mkString("[", ",", "]")} dedupKey=$key"
+    ) *> clampNote *>
+      (if normalized.isEmpty then
+         // 阶梯被结构动作集清空 ⇒ **零动作**（连判官都不必问：没有可请求的动作）。
+         logger
+           .info(s"kill-gate-allowed suspect=${suspect.suspectId} (ladder empty after structure clamp - zero action)")
+           .as(Outcome.Allowed)
+       else judgeDecision)
 
   /** 转人工（卡面装配未装 ⇒ 仍然零动作，审计行如实标注「无卡可看」）。 */
   private def escalate(

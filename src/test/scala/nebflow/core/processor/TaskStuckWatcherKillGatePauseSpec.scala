@@ -4,7 +4,17 @@ import cats.effect.std.Dispatcher
 import cats.effect.{IO, Ref}
 import fs2.Stream
 import munit.CatsEffectSuite
-import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRecord, AgentStatus, Behavior, Behaviors}
+import nebflow.actor.{
+  ActorRef,
+  ActorSystem,
+  AgentCommand,
+  AgentEvent,
+  AgentKind,
+  AgentRecord,
+  AgentStatus,
+  Behavior,
+  Behaviors
+}
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
@@ -80,12 +90,20 @@ class TaskStuckWatcherKillGatePauseSpec extends CatsEffectSuite:
       val f = watchdogLogTmp / s"${java.time.LocalDate.now()}_events.jsonl"
       if !os.exists(f) then Nil
       else os.read.lines(f).toList.flatMap(l => io.circe.parser.parse(l).toOption)
-    }.map(_.count(j =>
-      j.hcursor.get[String]("type").toOption.contains(TaskStuckWatcher.StuckDetectedType) &&
-        j.hcursor.get[String]("sessionId").toOption.contains(sid)
-    ))
+    }.map(
+      _.count(j =>
+        j.hcursor.get[String]("type").toOption.contains(TaskStuckWatcher.StuckDetectedType) &&
+          j.hcursor.get[String]("sessionId").toOption.contains(sid)
+      )
+    )
 
-  private def registryRow(sid: String, ref: ActorRef[AgentCommand], kind: AgentKind, parent: Option[String], now: Long): AgentRecord =
+  private def registryRow(
+    sid: String,
+    ref: ActorRef[AgentCommand],
+    kind: AgentKind,
+    parent: Option[String],
+    now: Long
+  ): AgentRecord =
     AgentRecord(
       sessionId = sid,
       ref = ref,
@@ -125,10 +143,12 @@ class TaskStuckWatcherKillGatePauseSpec extends CatsEffectSuite:
       pDet <- detectedFor("pause-parent")
       cDet <- detectedFor("pause-child")
       _ <- IO(system.stopAll.attempt.void.unsafeRunSync())
-    yield (pc.size + cc.size, pDet, cDet)).guaranteeCase(_ => IO {
-      KillGatePauses.clear()
-      prev.fold(sys.props.remove(pauseKey))(v => sys.props(pauseKey) = v)
-    })
+    yield (pc.size + cc.size, pDet, cDet)).guaranteeCase(_ =>
+      IO {
+        KillGatePauses.clear()
+        prev.fold(sys.props.remove(pauseKey))(v => sys.props(pauseKey) = v)
+      }
+    )
 
   test("(a) paused child: neither the child nor its waiting parent is suspected (zero action)") {
     val (actions, parentDetected, childDetected) =
