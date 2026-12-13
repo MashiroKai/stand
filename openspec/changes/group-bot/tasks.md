@@ -5,16 +5,16 @@
 
 ## 批 1 · 服务端（`D:\stand\link-server`，与批 0 并行）
 
-- [ ] 新增 `group_bots` 表与两条部分唯一索引（群内活动态显示名唯一；`(owner_user_id,bot_id)` 非 removed 唯一），加性迁移不改既有表。验收：`GBP-SCN-001`、`GBP-SCN-002`。
-- [ ] 新增 `group_bot_events` 表（5 种 `kind` 的 CHECK），不动 `group_member_events` 的 6 值 CHECK。验收：`GBP-SCN-003`、`GBP-SCN-006`。
-- [ ] 实现两阶段 API：申请、批准、激活、移除、名册（`GET …/bots`）、对账（`GET /api/my-group-bots`）、档案（`PATCH`）；全部复用 `group_gate` 的错误码族。定案 3：默认 Bot 同走两阶段且**必须显式**群内显示名（缺 `displayName` ⇒ `422`）；定案 4：移除权覆盖他人创建的 Bot，档案修改仍仅创建者。验收：`GBP-SCN-003`、`GBP-SCN-005`、`GBP-SCN-028`、`GBP-SCN-006`。
-- [ ] 实现 7 天失效懒判与 `bot_invite_expired` 记账。验收：`GBP-SCN-004`。
-- [ ] 在退群/踢人/解散三处的同一事务内实现级联移除，验证解散不因单点失败回滚。验收：`GBP-SCN-007`。
-- [ ] `messages` 加性四列并把 `insert_message_bound` 扩为唯一写入点（含 `sender_bot*` 与 `mentions_json`）。验收：`GBP-SCN-013`。
-- [ ] 在 `group_send_message` 冻结序链尾追加两步（`senderBot` 归属、`mentions` 补全与清洗），不改既有 7 步位置；`origin=user` 带 `senderBot` 判 `422`；带 `senderBot` 的行**强制清空** `mentions`（定案 1：Bot 不得互相 `@`）。验收：`GBP-SCN-008`、`GBP-SCN-010`、`GBP-SCN-011`、`GBP-SCN-029`。
-- [ ] `message_new_payload` 加两个条件键（有值才出现），钉住纯人类消息仍为 8 键；实时与回放共用同一构造器。验收：`GBP-SCN-012`、`GBP-SCN-013`。
-- [ ] `group_summaries` 单点加性输出 `@Bot ×N` 计数与 `latestBotEvent`；同步 bootstrap 的 `groups[]` 行。验收：`GBP-SCN-001`。
-- [ ] 文本兜底解析与前端同语义（最长匹配 + 边界），歧义不报错。验收：`GBP-SCN-009`。
+- [x] 新增 `group_bots` 表与两条部分唯一索引（群内活动态显示名唯一；`(owner_user_id,bot_id)` 非 removed 唯一），加性迁移不改既有表。验收：`GBP-SCN-001`、`GBP-SCN-002`。（link-server `feat/group-bot-server-20261214` @ 613e217，2026-12-14；group_bot_test 16/16，全量 723/0）
+- [x] 新增 `group_bot_events` 表（5 种 `kind` 的 CHECK），不动 `group_member_events` 的 6 值 CHECK。验收：`GBP-SCN-003`、`GBP-SCN-006`。
+- [x] 实现两阶段 API：申请、批准、激活、移除、名册（`GET …/bots`）、对账（`GET /api/my-group-bots`）、档案（`PATCH`）；全部复用 `group_gate` 的错误码族。定案 3：默认 Bot 同走两阶段且**必须显式**群内显示名（缺 `displayName` ⇒ `422`）；定案 4：移除权覆盖他人创建的 Bot，档案修改仍仅创建者。验收：`GBP-SCN-003`、`GBP-SCN-005`、`GBP-SCN-028`、`GBP-SCN-006`。
+- [x] 实现 7 天失效懒判与 `bot_invite_expired` 记账。验收：`GBP-SCN-004`。（过期 = state→removed('system:expired') + 事件，Expired 早退先 COMMIT 再答 410）
+- [x] 在退群/踢人/解散三处的同一事务内实现级联移除，验证解散不因单点失败回滚。验收：`GBP-SCN-007`。
+- [x] `messages` 加性四列并把 `insert_message_bound` 扩为唯一写入点（含 `sender_bot*` 与 `mentions_json`）。验收：`GBP-SCN-013`。（sender_bot_id/name 两列已在 main 8ca842f 落地，本批补 sender_bot_owner/mentions_json 两列并扩写入点至 11 参）
+- [x] 在 `group_send_message` 冻结序链尾追加两步（`senderBot` 归属、`mentions` 补全与清洗），不改既有 7 步位置；`origin=user` 带 `senderBot` 判 `422`；带 `senderBot` 的行**强制清空** `mentions`（定案 1：Bot 不得互相 `@`）。验收：`GBP-SCN-008`、`GBP-SCN-010`、`GBP-SCN-011`、`GBP-SCN-029`。
+- [x] `message_new_payload` 加两个条件键（有值才出现），钉住纯人类消息仍为 8 键；实时与回放共用同一构造器。验收：`GBP-SCN-012`、`GBP-SCN-013`。
+- [x] `group_summaries` 单点加性输出 `@Bot ×N` 计数与 `latestBotEvent`；同步 bootstrap 的 `groups[]` 行。验收：`GBP-SCN-001`。
+- [x] 文本兜底解析与前端同语义（最长匹配 + 边界），歧义不报错。验收：`GBP-SCN-009`。
 
 ## 批 0 · 只读 CLI（与批 1 并行；字段名与批 1 一次对齐）
 
