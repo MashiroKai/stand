@@ -43,7 +43,8 @@ import scala.jdk.CollectionConverters.*
  * （[[Defaults.FrozenAutoWakeDebounceMs]]）、唤醒队列错峰
  * （[[Defaults.FrozenAutoWakeMinIntervalMs]]，中转并发差，>4 易失败）。
  *
- * == 只动 model-unavailable 与 llm-failure（route-refresh wake 批 2026-12-14）==
+ * == 只动 model-unavailable 与 llm-failure（route-refresh wake 批 2026-12-14）∪
+ *    cancelled-by-quota（frozen-wake follow-up 批同日 · 作者裁定③）==
  * 候选判据 = [[DelegateFreeze.parse]] == `Some(Reason.ModelUnavailable)` 或
  * `Some(Reason.LlmFailure)`（单源，与冻结落盘同一张表）。llm-failure 的加入依据
  * （作者 2026-12-14 01:37 报障）：面板对这一族承诺「供应商恢复后自动续跑」，但其
@@ -51,9 +52,24 @@ import scala.jdk.CollectionConverters.*
  * `automaticRecoveryAllowed` 的故障族闸挡住——llm-silent-recovery 批把冻结详情换成
  * 中性包装句（原始错误进卡片）后 `ProviderFault.familyOf` 对它判 None，健康表恢复
  * 了也永不出手；路由刷新（切 provider / 模型槽 / fallback / 配置重载）是作者的
- * 显式「我改好了」信号，此刻就该试一次。其它原因（tool-failure / engine-fault /
- * cancelled-by-quota / 非 delegate 冻结族）一律不动（cancelled-by-quota 是取消
- * 判词不是冻结等待，是否同权唤醒待作者裁定）。
+ * 显式「我改好了」信号，此刻就该试一次。
+ *
+ * **cancelled-by-quota 加入路由刷新候选集（作者裁定③ 2026-12-14 逐字：「因额度耗尽
+ * 被「取消」的任务，换 provider 后要不要也自动续跑？→ 换 provider 后自动续跑」）**：
+ * 额度不会自己长回来，但切 provider / 保存配置 / 会话模型胶囊就是「换到有额度的
+ * 路由」的显式信号 ⇒ 按路由指纹自动续跑一次。边界（同裁定 + 2026-09-15「作者手动
+ * 取消的节点重启后被自动续跑」红线）：
+ *   - **只续「系统因额度耗尽取消」的任务**：取消判词两形态机械可分——系统额度取消 =
+ *     冻结记录（`delegate-frozen:cancelled-by-quota`，frozenSince 在场）；作者手动
+ *     cancel / 项目卸载 / 孤儿收殓 = 终态 `cancelled` + 取消墓碑
+ *     （`DelegateRegistry.cancelRequestedAt`）——后者不在冻结候选读数里，且带墓碑的
+ *     记录被显式滤除（[[isRouteRefreshCandidate]] 的调用面），**永不自动续跑**；
+ *   - **触发口径 = 配置变化入口**（切 provider / 保存配置 / 会话模型胶囊，含 30s
+ *     指纹轮询兜底腿）；**不扩到定时探针**（autoResumeTick 对 cancelled-by-quota
+ *     整族关闭）、**不扩到引擎重启**（复活腿的墓碑闸不变）；
+ *   - 防环：指纹锚语义原样生效——同一路由指纹至多自动续跑一次；续跑后再次因额度
+ *     被取消，同指纹下绝不重复（只有下一次真正的配置变更才再试一次）。
+ * tool-failure / engine-fault / 非 delegate 冻结族一律不动。
  *
  * == 立即触发（进程内刷新事件）==
  * 手改磁盘文件没有进程内事件，只能靠 30s 拍轮询指纹；而设置页 / 面板的刷新操作
@@ -151,6 +167,24 @@ object FrozenAutoWake:
       case Some(DelegateFreeze.Reason.LlmFailure) => true
       case _ => false
 
+  /**
+   * **路由刷新候选判据**（frozen-wake follow-up 批 2026-12-14 · 作者裁定③）：
+   * [[isWakeCandidate]] ∪ `cancelled-by-quota`——额度耗尽被系统取消的任务，作者换
+   * provider / 保存配置（路由变更）后自动续跑一次。只服务配置变化入口
+   * （[[routeRefreshKick]] / 30s 指纹轮询兜底腿 / 会话模型胶囊
+   * [[wakeOneIfCandidate]]）；健康探针（autoResumeTick）与面板「唤醒全部」
+   * （[[wakeAllNow]]，人工显式一键，口径不变）不读本判据。
+   *
+   * 取消墓碑（`cancelRequestedAt`）的滤除在调用面（[[planAndEnqueue]]）：墓碑 = 作者
+   * 手动 cancel / 项目卸载 / 孤儿收殓的持久意图，压过一切自动续跑
+   * （2026-09-15 红线：作者已取消的任务永不自动续跑）。
+   */
+  def isRouteRefreshCandidate(frozenReasonWire: String): Boolean =
+    val wire = Option(frozenReasonWire).getOrElse("")
+    DelegateFreeze.parse(wire) match
+      case Some(DelegateFreeze.Reason.CancelledByQuota) => true
+      case _ => isWakeCandidate(wire)
+
   /** 防抖判据（纯函数）：指纹首变起算，窗满才算事件。 */
   def debounceDue(firstChangeAt: Long, now: Long, debounceMs: Long): Boolean =
     firstChangeAt > 0L && now - firstChangeAt >= debounceMs
@@ -168,6 +202,10 @@ object FrozenAutoWake:
    * 指纹、上次尝试时刻、闸参数。输出 = 唤醒计划（有序、cap 截断）+ 锚更新表
    * （只有被计划唤醒与首观测的会话翻锚；跳过者锚原样——间隔闸过后的下一拍仍可
    * 为同一指纹唤醒）。
+   *
+   * `candidateOf` = 候选判据（frozen-wake follow-up 批 2026-12-14 起参数化）：缺省
+   * [[isWakeCandidate]]（面板批量钮口径不变）；配置变化入口传 [[isRouteRefreshCandidate]]
+   * （裁定③：额度取消的任务换 provider 后自动续跑一次）。
    */
   def planEvent(
     candidates: List[(String, String, Option[String])],
@@ -176,12 +214,13 @@ object FrozenAutoWake:
     lastAttemptAtMs: Map[String, Long],
     now: Long,
     sameSessionGapMs: Long,
-    maxPerEvent: Int
+    maxPerEvent: Int,
+    candidateOf: String => Boolean = isWakeCandidate
   ): (List[WakePlan], Map[String, String]) =
     val updates = scala.collection.mutable.LinkedHashMap.empty[String, String]
     val plans = scala.collection.mutable.ListBuffer.empty[WakePlan]
     candidates.foreach { case (sid, wire, fromRecord) =>
-      if isWakeCandidate(wire) then
+      if candidateOf(wire) then
         val recorded = recordedFp.get(sid).orElse(fromRecord)
         recorded match
           case None => updates(sid) = currentFp // RecordOnly：首观测只记锚
@@ -189,15 +228,18 @@ object FrozenAutoWake:
           case Some(_) if now - lastAttemptAtMs.getOrElse(sid, 0L) < sameSessionGapMs => () // SkipGap：锚不动
           case Some(fpBefore) =>
             if plans.size < math.max(0, maxPerEvent) then
-              plans += WakePlan(sid, fpBefore, currentFp)
+              plans += WakePlan(sid, fpBefore, currentFp, wire)
               updates(sid) = currentFp // WakeOnce：唤醒并翻锚（同一次配置变更只叫一次）
             // 超 cap：既不计划也不翻锚（留给下一次配置变更或人工批量钮）
-    // 候选集外（tool-failure / engine-fault / cancelled-by-quota / 其它冻结族）：一律不动（负控①）
+    // 候选集外（tool-failure / engine-fault / 其它冻结族）：一律不动（负控①）
     }
     (plans.toList, updates.toMap)
 
-  /** 一条唤醒计划（fpBefore→fpAfter 进日志与审计行；_sid 为主键）。 */
-  final case class WakePlan(sessionId: String, fpBefore: String, fpAfter: String):
+  /**
+   * 一条唤醒计划（fpBefore→fpAfter 进日志与审计行；_sid 为主键；冻结原因线值随行——
+   * 续跑留痕文案按原因分型，额度取消的续跑可读出「因切换 provider 自动续跑」）。
+   */
+  final case class WakePlan(sessionId: String, fpBefore: String, fpAfter: String, frozenReason: String = ""):
     def sid: String = sessionId
 
   // ════════════════════════════════════════════════════════════════════════
@@ -263,12 +305,23 @@ object FrozenAutoWake:
         }
         .handleErrorWith(e => logger.warn(s"[frozen-auto-wake] tick failed: ${e.getMessage}"))
 
-  /** 扫在冻记录 → [[planEvent]] → 锚更新 + 入队（供排水腿错峰执行）。 */
+  /**
+   * 扫在冻记录 → [[planEvent]] → 锚更新 + 入队（供排水腿错峰执行）。
+   * 配置变化入口口径（frozen-wake follow-up 批 2026-12-14）：候选判据 =
+   * [[isRouteRefreshCandidate]]（model-unavailable ∪ llm-failure ∪ cancelled-by-quota）；
+   * 取消墓碑（`cancelRequestedAt` 在场）的额度取消记录显式滤除——作者手动取消的
+   * 永不自动续跑（2026-09-15 红线），墓碑压过一切自动面。
+   */
   private def planAndEnqueue(currentFp: String, now: Long, trigger: String = "config-change"): IO[Int] =
     frozenRecords().flatMap { recs =>
       val snapshot = frozenAtFp.asScala.toMap
       val attempts = lastAttemptAt.asScala.toMap.map { case (k, v) => k -> v.longValue() }
-      val candidates = recs.map(r => (r.id, r.frozenReason.getOrElse(""), snapshot.get(r.id)))
+      val candidates = recs
+        .filterNot { r =>
+          DelegateFreeze.parse(r.frozenReason.getOrElse("")).contains(DelegateFreeze.Reason.CancelledByQuota) &&
+          r.cancelRequestedAt.isDefined
+        }
+        .map(r => (r.id, r.frozenReason.getOrElse(""), snapshot.get(r.id)))
       val (plans, updates) = planEvent(
         candidates,
         snapshot,
@@ -276,14 +329,15 @@ object FrozenAutoWake:
         attempts,
         now,
         Defaults.FrozenAutoWakeSameSessionGapMs,
-        Defaults.FrozenAutoWakeMaxPerEvent
+        Defaults.FrozenAutoWakeMaxPerEvent,
+        candidateOf = isRouteRefreshCandidate
       )
       updates.foreach { case (sid, fp) => frozenAtFp.put(sid, fp) }
       plans.foreach(p => pendingPlans.add(p))
       logger
         .info(
           s"[frozen-auto-wake] $trigger event (fp=${shortFp(currentFp)}): ${plans.size} frozen " +
-            "model-unavailable/llm-failure session(s) queued for wake"
+            "model-unavailable/llm-failure/quota-cancelled session(s) queued for wake"
         )
         .whenA(plans.nonEmpty)
         .as(plans.size)
@@ -312,30 +366,32 @@ object FrozenAutoWake:
 
   /**
    * 单个自动唤醒：[[DelegateWakeLeg.wake]] + 结果落任务台账 note 一行 + ChainStore
-   * 审计行。note 走 port 面双路（runId 行走 `updateRun` 的 diagnostic 槽、无 runId 行走
-   * `transitionObserved` 原状态注记——**不改行状态**，翻 running 归 onWoken），挪到
-   * 唤醒**之后**写，note 里带唤醒结果（诚实留痕：拒了也写拒因）。
+   * 审计行。note 走 [[nebflow.core.SubAgentTaskStorePort.noteLedgerRow]] 覆盖写
+   * （updateRun 首错为准会把后到注记丢掉——**不改行状态**，翻 running 归 onWoken），
+   * 挪到唤醒**之后**写，note 里带唤醒结果（诚实留痕：拒了也写拒因）。
    */
   private def wakeOne(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]], plan: WakePlan): IO[String] =
     DelegateWakeLeg
       .wake(resources, wsSend, plan.sid, instruction = "", via = ViaAuto)
       .flatMap { result =>
         val outcome = result.fold(r => s"refused ($r)", m => s"resumed ($m)")
+        // 续跑留痕按冻结原因分型（frozen-wake follow-up 批 2026-12-14 裁定③的
+        // 「续跑要留痕」）：额度取消的任务读得出「因切换 provider 自动续跑」。
+        val what = DelegateFreeze.parse(plan.frozenReason) match
+          case Some(DelegateFreeze.Reason.CancelledByQuota) =>
+            "auto-resume the quota-cancelled task after the route change (one attempt per route fingerprint)"
+          case Some(DelegateFreeze.Reason.ModelUnavailable) =>
+            "wake the model-unavailable freeze (auto, one attempt per config change)"
+          case _ => "wake the llm-failure freeze (auto, one attempt per route change)"
         val note =
-          s"[auto-wake:config-change] config fingerprint ${shortFp(plan.fpBefore)}→${shortFp(plan.fpAfter)} — waking the " +
-            "model-unavailable freeze (auto, one attempt per config change): " + outcome
+          s"[auto-wake:config-change] config fingerprint ${shortFp(plan.fpBefore)}→${shortFp(plan.fpAfter)} — $what: " +
+            outcome
         val noteWrite = resources.subAgentTaskStore.findByTaskId(plan.sid).flatMap {
-          case Some(task) =>
-            val parent = task.parentSessionId
-            (task.runId match
-              case Some(run) if parent.trim.nonEmpty =>
-                resources.subAgentTaskStore.updateRun(parent, plan.sid, run, diagnostic = Some(note)).void
-              case _ =>
-                resources.subAgentTaskStore.transitionObserved(task, task.status, Some(note))
-            ).handleErrorWith(e =>
-              logger.warn(s"[frozen-auto-wake] ledger note failed for ${plan.sid}: ${e.getMessage}")
-            )
-          case None => IO.unit
+          case Some(task) if task.parentSessionId.trim.nonEmpty =>
+            // 覆盖写（noteLedgerRow）：updateRun 首错为准会把本注记 orElse 丢掉
+            // （park 先写了 `[frozen:…]`）——留痕必须后到后写；行状态零改动。
+            resources.subAgentTaskStore.noteLedgerRow(task.parentSessionId, task.taskId, note)
+          case _ => IO.unit
         }
         noteWrite *>
           IO.blocking(
@@ -346,6 +402,7 @@ object FrozenAutoWake:
                 "action" -> "autoWake".asJson,
                 "delegateId" -> plan.sid.asJson,
                 "trigger" -> "config-change".asJson,
+                "frozenReason" -> plan.frozenReason.asJson,
                 "fpBefore" -> plan.fpBefore.asJson,
                 "fpAfter" -> plan.fpAfter.asJson,
                 "via" -> ViaAuto.asJson,
@@ -447,8 +504,9 @@ object FrozenAutoWake:
   /**
    * 定向唤醒（会话模型胶囊切换面，route-refresh wake 批 2026-12-14）：会话级模型
    * 覆盖是内存 ref + 会话元数据，**不进配置指纹**——指纹腿对它无从感知。胶囊切换是
-   * 作者对**这一个会话**的显式路由信号 ⇒ 只动该会话本身、且冻结原因属候选集
-   * （model-unavailable / llm-failure）的在冻记录，走 [[DelegateWakeLeg]]（幂等键
+   * 作者对**这一个会话**的显式路由信号 ⇒ 只动该会话本身、且冻结原因属路由刷新候选集
+   * （model-unavailable / llm-failure / cancelled-by-quota——裁定③ 2026-12-14：额度
+   * 取消的任务随胶囊换模型同权续跑一次），走 [[DelegateWakeLeg]]（幂等键
    * `frozen-wake:<id>:<frozenSince>`：同一次冻结连点只产生一个回合；拒绝静默）。
    * 返回是否真正发起了唤醒。
    */
@@ -460,7 +518,7 @@ object FrozenAutoWake:
     IO
       .blocking(DelegateRegistry.find(sessionId))
       .flatMap {
-        case Some(rec) if rec.frozenSince.isDefined && isWakeCandidate(rec.frozenReason.getOrElse("")) =>
+        case Some(rec) if rec.frozenSince.isDefined && isRouteRefreshCandidate(rec.frozenReason.getOrElse("")) =>
           DelegateWakeLeg.wake(resources, wsSend, sessionId, instruction = "", via = ViaAuto).map(_.isRight)
         case _ => IO.pure(false)
       }

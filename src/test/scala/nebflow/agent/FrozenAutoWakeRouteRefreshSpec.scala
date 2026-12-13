@@ -15,7 +15,8 @@ import scala.concurrent.duration.*
 
 /**
  * route-refresh wake 批（2026-12-14）判红锚：**路由刷新类操作对 `llm-failure` 冻结
- * 立即各尝试一次唤醒**（作者 2026-12-14 01:37 报障的修复面）。
+ * 立即各尝试一次唤醒**（作者 2026-12-14 01:37 报障的修复面）；frozen-wake follow-up
+ * 批（同日 · 作者裁定③）把 `cancelled-by-quota` 纳入同一触发口径。
  *
  * 现场（stand.log 2026-12-14 01:03–01:41）：UTSC/glm-5.3-flash 422 budget_exceeded
  * ⇒ 4 个 delegate 冻结 `delegate-frozen:llm-failure`；01:05:57 健康探针已判 UP，但
@@ -27,8 +28,9 @@ import scala.concurrent.duration.*
  *     唤醒横幅注入转录（同 id 续跑，不新建会话）；
  *  2. **再失败 ⇒ 重新冻结且不风暴**：同一指纹下再冻结，后续 kick 绝不再唤醒；下一次
  *     真正的配置变更才允许再试一次；
- *  3. **非 LLM 类冻结不误唤醒**：engine-fault / cancelled-by-quota 的在冻记录对
- *     刷新 kick 全程不动；
+ *  3. **额度取消的任务换 provider 后自动续跑一次**（作者裁定③ 2026-12-14 逐字
+ *     「因额度耗尽被「取消」的任务，换 provider 后要不要也自动续跑？→ 换 provider 后
+ *     自动续跑」）：同指纹再取消绝不循环，续跑留痕可读；engine-fault 依旧全程不动；
  *  4. **lastError 如实落账**：冻结（DelegateFreeze.park）把原因写进 run-fenced 行的
  *     lastError（旧盘面恒「-」的缺口收口）。
  */
@@ -270,28 +272,55 @@ class FrozenAutoWakeRouteRefreshSpec extends CatsEffectSuite:
     finally System.clearProperty(key)
   }
 
-  // ── 3. 非 LLM 类冻结不被误唤醒 ────────────────────────────────────────────
+  // ── 3. 额度取消的任务换 provider 后自动续跑一次（frozen-wake follow-up 批 · 作者裁定③）
+  //        ＋ engine-fault 依旧全程不动 ────────────────────────────────────────────
 
-  test("route-refresh kick: engine-fault / cancelled-by-quota 冻结对刷新全程不动") {
-    withFx("non-llm") { fx =>
-      val parent = "refresh-parent-3"
-      val eng = "delegate-refresh-eng"
-      val quota = "delegate-refresh-quota"
-      for
-        _ <- seedFrozen(fx, eng, parent, DelegateFreeze.Reason.EngineFault)
-        _ <- seedFrozen(fx, quota, parent, DelegateFreeze.Reason.CancelledByQuota)
-        _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None) // 首观测记锚
-        _ <- switchProvider("moonshot/kimi-v5")
-        // 刷新后（可能同时排空先前用例遗留的 llm-failure 记录——registry 按 dataRoot
-        // 共享），判据是：**本例的两条非 LLM 冻结纹丝不动**，无论别的候选如何。
-        _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
-        engFrozen <- stillFrozen(eng)
-        quotaFrozen <- stillFrozen(quota)
-        _ = assert(engFrozen, "engine-fault stays frozen across the refresh")
-        _ = assert(quotaFrozen, "cancelled-by-quota stays frozen across the refresh")
-      yield ()
-      end for
-    }
+  test("route-refresh kick: cancelled-by-quota 换 provider 后自动续跑一次（同指纹再取消不循环）；engine-fault 全程不动") {
+    // 同例二的理由：同会话间隔闸（缺省 30s）会把秒级测试里的「新变更再续跑」诚实压住。
+    val key = "nebflow.delegate.freeze.autoWake.sameSessionGapMs"
+    System.setProperty(key, "200")
+    try
+      withFx("quota-resume") { fx =>
+        val parent = "refresh-parent-3"
+        val eng = "delegate-refresh-eng"
+        val quota = "delegate-refresh-quota"
+        for
+          _ <- seedFrozen(fx, eng, parent, DelegateFreeze.Reason.EngineFault)
+          _ <- seedFrozen(fx, quota, parent, DelegateFreeze.Reason.CancelledByQuota)
+          _ <- FrozenAutoWake.routeRefreshKick(fx.resources, None) // 首观测记锚
+          _ <- switchProvider("moonshot/kimi-v5")
+          // 换 provider（路由变更）⇒ 恰好额度取消的这一条入队续跑；engine-fault 不动。
+          queued <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
+          _ = assertEquals(queued, 1, "exactly the quota-cancelled task is queued for auto-resume")
+          _ <- waitUntil(30.seconds)(stillFrozen(quota).map(!_))
+          engFrozen <- stillFrozen(eng)
+          _ = assert(engFrozen, "engine-fault stays frozen across the refresh (never a candidate)")
+          // 续跑留痕：台账行 note 读得出「因切换 provider 自动续跑」。
+          row <- fx.store.findByTaskId(quota)
+          _ = assert(
+            row.flatMap(_.diagnostic).exists(_.contains("auto-resume the quota-cancelled task after the route change")),
+            s"the resume note must name the quota-cancelled auto-resume, got: ${row.flatMap(_.diagnostic)}"
+          )
+          // 防环：续跑后再次因额度被取消（同一路由指纹）⇒ 绝不重复续跑。
+          _ <- DelegateFreeze.park(
+            fx.resources,
+            quota,
+            parent,
+            DelegateFreeze.Reason.CancelledByQuota,
+            "cancelled by the engine: quota/budget exhausted",
+            trigger = "cancelled-by-quota"
+          )
+          _ <- waitUntil(5.seconds)(stillFrozen(quota))
+          again <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
+          _ = assertEquals(again, 0, "re-cancel under the same fingerprint must not re-resume (no loop)")
+          // 下一次真正的配置变更 ⇒ 恰好再续跑一次。
+          _ <- switchProvider("deepseek/deepseek-v4.1")
+          retry <- FrozenAutoWake.routeRefreshKick(fx.resources, None)
+          _ = assertEquals(retry, 1, "a NEW route change plans exactly one more resume")
+        yield ()
+        end for
+      }
+    finally System.clearProperty(key)
   }
 
   // ── 4. lastError 如实落账（run-fenced 行）────────────────────────────────

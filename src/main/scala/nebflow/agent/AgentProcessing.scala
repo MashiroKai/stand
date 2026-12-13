@@ -572,7 +572,15 @@ private[agent] object AgentProcessing:
                   errorText,
                   retryable = Some(AgentActor.llmFailureRetryable(effectiveError)),
                   // 判据单点：LlmFailureSignal（卡片批）。团队路径与 subtask 路径共读此位。
-                  llmClass = nebflow.llm.LlmFailureSignal.isLlmClass(effectiveError)
+                  llmClass = nebflow.llm.LlmFailureSignal.isLlmClass(effectiveError),
+                  // 结构化故障族（frozen-wake follow-up 批 2026-12-14 · 作者裁定②
+                  // 「冻结时记下故障族」）：映射单点 = ProviderFault.familyOfFailover，
+                  // 输入 = 本路径已有的 errCls（Fallback.classifyError 产物）。delegate
+                  // 冻结腿据此把 `family=<线值>` 写进冻结详情诊断前缀——健康探针自动
+                  // 续跑的族闸读结构化族，不再事后从中性化包装详情猜族。None = 未分类。
+                  failureFamily = nebflow.core.delegate.ProviderFault
+                    .familyOfFailover(errCls.reason, errCls.quota)
+                    .map(nebflow.core.delegate.ProviderFault.familyWire)
                 )
               val errMsg = effectiveError match
                 case e: FallbackExhaustedError =>
