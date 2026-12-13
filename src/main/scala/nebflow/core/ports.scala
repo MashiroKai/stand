@@ -8,9 +8,9 @@
 
 package nebflow.core
 
-import nebflow.neblink.core.SenderBotIdentity
 import cats.effect.IO
-import io.circe.{Json, JsonObject}
+import io.circe.{Encoder, Json, JsonObject}
+import nebflow.neblink.core.SenderBotIdentity
 import nebflow.shared.*
 
 import java.nio.file.Path
@@ -365,6 +365,17 @@ final case class SocialSearchScanOutcome(
 final case class SocialMentionRef(ownerUserId: String, botId: String)
 
 object SocialMentionRef:
+
+  /**
+   * `mentions_json` 编码单点 —— 与 [[decodeJson]] 同一 wire 形态（camelCase
+   * `[{ownerUserId,botId}]`，服务端 `MentionRef` 同源；无 derive codec —— 手写）。
+   */
+  given Encoder[SocialMentionRef] = Encoder.instance { r =>
+    Json.obj(
+      "ownerUserId" -> Json.fromString(r.ownerUserId),
+      "botId" -> Json.fromString(r.botId)
+    )
+  }
 
   /**
    * `mentions_json` 解码单点（camelCase wire 键，无 derive codec —— 手写解析）。
