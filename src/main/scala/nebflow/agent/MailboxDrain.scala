@@ -386,9 +386,37 @@ private[agent] object MailboxDrain:
   // ── W1/W3/W5：idle 面注入轮 ─────────────────────────────────────────
 
   /**
+   * idle 面邮箱注入的裁决结果。
+   *
+   * 为什么需要三态而不是 `Option[Behavior]`（2026-12-13 二批，作者实机打回 P0 ②）：
+   * 「不唤醒」不等于「什么都没发生」——过程件（[[TurnBoundaryDrains.isProgressNotice]]）
+   * 必须**进上下文 + 上气泡**却**不开 turn**，其正文只能由本函数交回调用方落进
+   * `state.messages`（物理入箱件已在 unlink 中清掉，状态不接住 = 内容真丢）。
+   * `Option[Behavior]` 无法表达「有消费、无新行为」，调用方于是只能二选一：
+   * 要么开 turn（14:28:47 实机复发的形态），要么丢正文。
+   */
+  enum IdleInjection:
+    /** 唤醒轮已装配：调用方采纳该行为（注入轮续 run）。 */
+    case Woken(behavior: Behavior[AgentCommand])
+
+    /** 过程件吸收：**无 turn**，调用方必须采纳携带的状态（正文已进上下文）。 */
+    case Absorbed(state: AgentState)
+
+    /** 空箱 / 自动注入闸关闭：逐字现状，调用方保持自身状态。 */
+    case Nothing
+
+  /**
    * 把邮箱条目装配成**独立注入轮**（单件/合批消息 + 气泡 + 屏障会计 + unlink +
-   * pipeLlmCall）。空集 = None（调用方逐字现状）。delegate 轨完成事件的续跑
-   * replyTo 与 idle 直投腿同判据（屏障依赖唤醒轮的 Completed 复检投递集）。
+   * pipeLlmCall）。空集 = [[IdleInjection.Nothing]]（调用方逐字现状）。delegate 轨
+   * 完成事件的续跑 replyTo 与 idle 直投腿同判据（屏障依赖唤醒轮的 Completed 复检投递集）。
+   *
+   * 🔴 过程件闸（2026-12-13 二批 · W1/W3/W5 单点）：本批取走集**全部**是过程件时
+   * 走 [[IdleInjection.Absorbed]]——正文进上下文 + 上气泡，**不**调用 pipeLlmCall。
+   * 这就是邮箱腿此前漏判的分流点：`AgentIdle` 直投腿的 isProgressNotice 分支只覆盖
+   * 「事件直接投给 live 行为体」，而 P3 磁盘邮箱批之后过程件走的是
+   * `mailOnce → 门铃 → W5/W3 扫箱 → 本函数`，于是每条中间叙述都开了一个根会话 turn
+   * （实证：`2026-12-13 14:28:47` 日志 `mailbox-drained events=1 sources=child-report/progress`
+   * 紧接 `pilogic-run-started`）。混批（含真结局件）⇒ 照旧整批注入，过程件作为上下文照常在场。
    *
    * 监督回执批（2026-11-29）：装配**前**先过 [[nebflow.core.delegate.FreezeNotice.reconcileReceiptTense]]
    * ——迟到监督回执与已解冻共存时改判 `resolved`（硬门：不把已恢复显示成当前故障）。
@@ -401,15 +429,41 @@ private[agent] object MailboxDrain:
     parentRef: Option[ActorRef[AgentCommand]],
     baseState: AgentState,
     events: List[AgentCommand.ExternalEvent]
-  )(using ctx: ActorContext[AgentCommand]): IO[Option[Behavior[AgentCommand]]] =
-    if events.isEmpty then IO.pure(None)
+  )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
+    if events.isEmpty then IO.pure(IdleInjection.Nothing)
     else
       nebflow.core.delegate.FreezeNotice.reconcileReceiptTense(events).flatMap { events =>
         automaticInjectionAllowed(resources, baseState.sessionId).flatMap {
-          case false => IO.pure(None)
+          case false => IO.pure(IdleInjection.Nothing)
           case true => injectIdleTurnAdmitted(agentDef, resources, depth, parentRef, baseState, events)
         }
       }
+
+  /**
+   * 过程件吸收腿（[[injectIdleTurn]] 的全过程件分支）：气泡 + 上下文，零 turn。
+   * 与 `AgentIdle` 直投腿的过程件分支同形（那里也是「上下文 + 可见泡 + 台账，回 idle」）。
+   */
+  private def absorbProgressNotices(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    baseState: AgentState,
+    notices: List[AgentCommand.ExternalEvent]
+  )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
+    val progressed = baseState.withMessages(baseState.messages ++ injectionMessages(notices))
+    IO(
+      logAgentEvent(
+        agentDef,
+        depth,
+        baseState.sessionId,
+        baseState.sessionName,
+        "mailbox-progress-absorbed",
+        s"notices=${notices.size} sources=${notices.map(e => s"${e.source}/${e.eventType}").mkString(",").take(200)}"
+      )
+    ) *>
+      notifyBatch(resources, baseState, notices, depth) *>
+      unlinkConsumed(baseState.sessionId.getOrElse(""), notices) *>
+      IO.pure(IdleInjection.Absorbed(progressed))
 
   private def injectIdleTurnAdmitted(
     agentDef: AgentDef,
@@ -418,58 +472,71 @@ private[agent] object MailboxDrain:
     parentRef: Option[ActorRef[AgentCommand]],
     baseState: AgentState,
     events: List[AgentCommand.ExternalEvent]
-  )(using ctx: ActorContext[AgentCommand]): IO[Option[Behavior[AgentCommand]]] =
-    if events.isEmpty then IO.pure(None)
+  )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
+    if events.isEmpty then IO.pure(IdleInjection.Nothing)
     else
-      val sid = baseState.sessionId
-      val takenSub = takenSubagentSlots(events)
-      val newOutstanding = math.max(0, baseState.execution.outstandingSubagentResults - takenSub)
-      val continuationReplyTo: IO[Option[ActorRef[AgentEvent]]] =
-        sid
-          .filter(s =>
-            AgentIdle.wakeContinuationApplies(
-              isFlowNode = baseState.isFlowNode,
-              sessionId = Some(s),
-              eventSource = events.head.source,
-              isDelegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(s))
-            )
+      val (notices, wake) = TurnBoundaryDrains.splitProgressNotices(events)
+      if wake.isEmpty then absorbProgressNotices(agentDef, resources, depth, baseState, notices)
+      else injectIdleTurnWoken(agentDef, resources, depth, parentRef, baseState, events)
+
+  private def injectIdleTurnWoken(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    baseState: AgentState,
+    events: List[AgentCommand.ExternalEvent]
+  )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
+    val sid = baseState.sessionId
+    val takenSub = takenSubagentSlots(events)
+    val newOutstanding = math.max(0, baseState.execution.outstandingSubagentResults - takenSub)
+    val continuationReplyTo: IO[Option[ActorRef[AgentEvent]]] =
+      sid
+        .filter(s =>
+          AgentIdle.wakeContinuationApplies(
+            isFlowNode = baseState.isFlowNode,
+            sessionId = Some(s),
+            eventSource = events.head.source,
+            isDelegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(s))
           )
-          .fold(IO.pure(Option.empty[ActorRef[AgentEvent]]))(s =>
-            resources.agentRegistry.get.map(_.get(s).flatMap(_.supervisorRef))
-          )
-      // logAgentEvent 是同步 Unit 面（AgentRegistryEmit trait）——语句位执行，不进 IO 链。
-      logAgentEvent(
-        agentDef,
-        depth,
-        sid,
-        baseState.sessionName,
-        "mailbox-drained",
-        s"events=${events.size} takenSub=$takenSub outstanding=$newOutstanding sources=${events.map(e => s"${e.source}/${e.eventType}").mkString(",").take(200)}"
-      )
-      continuationReplyTo.flatMap { contReplyTo =>
-        for
-          _ <- if depth == 0 then sid.fold(IO.unit)(s => emitSessionBusy(baseState.wsSend, s, busy = true)) else IO.unit
-          _ <- notifyBatch(resources, baseState, events, depth)
-          _ <- touchBarrierSnapshot(resources, sid, newOutstanding, 0)
-          _ <- unlinkConsumed(sid.getOrElse(""), events)
-          result <- pipeLlmCall(
-            agentDef,
-            resources,
-            depth,
-            parentRef,
-            baseState
-              .withMessages(baseState.messages ++ injectionMessages(events))
-              .withOutstandingSubagentResults(newOutstanding)
-              .withNextLoopTurn, // Block 3：邮箱注入 = 新 turn
-            contReplyTo // idle 直投腿同位：屏障依赖唤醒轮的 Completed 复检投递集
-          )
-        yield Some(result)
-      }
-  end injectIdleTurnAdmitted
+        )
+        .fold(IO.pure(Option.empty[ActorRef[AgentEvent]]))(s =>
+          resources.agentRegistry.get.map(_.get(s).flatMap(_.supervisorRef))
+        )
+    // logAgentEvent 是同步 Unit 面（AgentRegistryEmit trait）——语句位执行，不进 IO 链。
+    logAgentEvent(
+      agentDef,
+      depth,
+      sid,
+      baseState.sessionName,
+      "mailbox-drained",
+      s"events=${events.size} takenSub=$takenSub outstanding=$newOutstanding sources=${events.map(e => s"${e.source}/${e.eventType}").mkString(",").take(200)}"
+    )
+    continuationReplyTo.flatMap { contReplyTo =>
+      for
+        _ <- if depth == 0 then sid.fold(IO.unit)(s => emitSessionBusy(baseState.wsSend, s, busy = true)) else IO.unit
+        _ <- notifyBatch(resources, baseState, events, depth)
+        _ <- touchBarrierSnapshot(resources, sid, newOutstanding, 0)
+        _ <- unlinkConsumed(sid.getOrElse(""), events)
+        result <- pipeLlmCall(
+          agentDef,
+          resources,
+          depth,
+          parentRef,
+          baseState
+            .withMessages(baseState.messages ++ injectionMessages(events))
+            .withOutstandingSubagentResults(newOutstanding)
+            .withNextLoopTurn, // Block 3：邮箱注入 = 新 turn
+          contReplyTo // idle 直投腿同位：屏障依赖唤醒轮的 Completed 复检投递集
+        )
+      yield IdleInjection.Woken(result)
+    }
+  end injectIdleTurnWoken
 
   /**
-   * W1 spawn/恢复扫箱：taken 残差重注 + pending 全取 → 空箱 None（逐字现状）；
-   * 有件 = 注入轮。恢复重注件与首批共用一轮（都是恢复面）。
+   * W1 spawn/恢复扫箱：taken 残差重注 + pending 全取 → 空箱 [[IdleInjection.Nothing]]
+   * （逐字现状）；有件 = 注入轮（过程件批：全过程件 ⇒ [[IdleInjection.Absorbed]]）。
+   * 恢复重注件与首批共用一轮（都是恢复面）。
    */
   def recoverSweep(
     agentDef: AgentDef,
@@ -477,10 +544,10 @@ private[agent] object MailboxDrain:
     depth: Int,
     parentRef: Option[ActorRef[AgentCommand]],
     baseState: AgentState
-  )(using ctx: ActorContext[AgentCommand]): IO[Option[Behavior[AgentCommand]]] =
-    baseState.sessionId.fold(IO.pure(Option.empty[Behavior[AgentCommand]])) { sid =>
+  )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
+    baseState.sessionId.fold(IO.pure(IdleInjection.Nothing: IdleInjection)) { sid =>
       automaticInjectionAllowed(resources, Some(sid)).flatMap {
-        case false => IO.pure(None)
+        case false => IO.pure(IdleInjection.Nothing)
         case true =>
           for
             replayed <- replayTakenEvents(sid)

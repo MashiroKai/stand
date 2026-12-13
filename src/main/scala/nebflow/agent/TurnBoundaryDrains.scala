@@ -116,6 +116,24 @@ object TurnBoundaryDrains:
     e.source == "child-report" && e.eventType == "progress"
 
   /**
+   * 过程件分流（**唯一分流点**，2026-12-13 二批）：`(过程件, 唤醒件)`。
+   *
+   * 为什么要分流而不是逐件判：同一批取走集可能**全部**是过程件（后台 Delegate 的
+   * 工具间隙叙述连续落进父会话邮箱），也可能混有真结局件。判据只有一条——
+   * 「本批取走集里是否**存在**唤醒件」（= 非过程件）。空唤醒集 ⇒ 本批不产生 turn，
+   * 过程件只进上下文 + 上气泡（作者裁定：过程全部显示，但不是叫醒）。
+   *
+   * 单点理由同 [[isProgressNotice]]：生产面（[[ChildReport.event]]）与消费面
+   * （`AgentIdle` 直投腿 / `MailboxDrain` 邮箱腿 W1/W3/W5）必须同一判据，否则
+   * 「直投腿封住了、邮箱腿照样唤醒」正是 2026-12-13 14:28:47 实机复发的形态。
+   * 保序（`partition` 两半各自保序）。
+   */
+  def splitProgressNotices(
+    events: List[AgentCommand.ExternalEvent]
+  ): (List[AgentCommand.ExternalEvent], List[AgentCommand.ExternalEvent]) =
+    events.partition(isProgressNotice)
+
+  /**
    * Count how many sub-agent barrier slots a batch of tool results should add.
    * Only successful ephemeral Delegates and all SubTasks count — persistent
    * Delegates send their completion with source=address (not "delegate"), so

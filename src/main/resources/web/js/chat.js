@@ -79,7 +79,7 @@ import { startWorklineItem, doneWorklineItem, failWorklineItem, thinkingWorkline
 // Root agent DISPLAY name (single read point — rootName.js). Leaf module
 // (state.js only) ⇒ no cycle. Used only on display faces; mechanism keys stay
 // the literal "Nebula".
-import { isRootNamed, isRootAgentSession, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootNamed, isRootAgentSession, sessionKindOf, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // askuser-dragdrop 实施批（2026-10-19，批 #551）：卡片作用域答复附件面（拖入即传
 // / 粘贴 / 点选；入口判据 = `answerAttachmentsAllowed`——只给开放题，secret/dirPicker/
 // 选择题卡一律静默无入口，作者修正①②）+ 历史卡「已回答 · 附 N 个文件」徽标。
@@ -952,17 +952,22 @@ export function appendAiText(text, mark) {
         if (!target.bubble.isConnected) return;
         const stats = _aiStreamStats;
         const t0 = stats ? performance.now() : 0;
-        // Report face is opt-in by POSITIVE source stamp (author ruling
-        // 2026-11-20: root-only, unknown identity is never guessed). Only a frame
-        // that said `isRoot: true` gets the extracted body; anything else —
-        // `false`, or an unstamped legacy frame — renders its full text exactly
-        // as before (the tags then stay literal: no `opts.report` below).
+        // Report face is opt-in by POSITIVE source identity (author ruling
+        // 2026-11-20: root-only, unknown identity is never guessed).
+        // 2026-12-13 二批：判据收口到 isReportDisciplineFace 单点（说话人身份优先于
+        // 帧戳与壳类型）——流式腿此前用「壳不是 bot/temp && 戳 true」，与终态腿的判据
+        // 分叉：bot 绑定的根会话（实机主会话）流式期露裸 `<report>` 标签、终态又被判
+        // 非纪律面，正是「标签闪现 + 空白气泡」两连的上游。两腿现在同一判据。
         // 流式期：root 无 report 块的文本先照常流出（不吞）；仅当出现了标签但尚未配平
         // （流式中间态）时才隐藏，免得裸标签闪现。终态（finishAi）零块 root 折进角标。
         const rawStream = target.bubble._nfText || '';
-        const isConv = isConversationalSession(view);
-        const streamInner = (!isConv && target.bubble._nfIsRoot === true) ? extractOutputInner(rawStream) : null;
-        const visible = (isConv || target.bubble._nfIsRoot !== true) ? rawStream
+        const streamFace = isReportDisciplineFace({
+          stamp: target.bubble._nfIsRoot,
+          sessionKind: sessionKindOfView(view),
+          rootAgentSession: isRootAgentSession(view.sessionId || state.activeSessionId),
+        });
+        const streamInner = streamFace ? extractOutputInner(rawStream) : null;
+        const visible = !streamFace ? rawStream
           : (streamInner !== null ? streamInner : (/<\/?report>/.test(rawStream) ? '' : rawStream));
         target.bubble.hidden = !visible;
         renderStreamMarkdown(target.bubble, visible, true,
@@ -990,16 +995,12 @@ export function appendAiText(text, mark) {
   }
 }
 
-function isConversationalSession(view) {
-  const kind = view?.dom?.main?.dataset?.sessionKind
-    || (view?.dom?.chat?.id === 'chat' ? document.getElementById('main')?.dataset?.sessionKind : '');
-  if (kind === 'bot' || kind === 'temp') return true;
-  const sid = view?.sessionId || state.activeSessionId;
-  if (sid && Array.isArray(state.sessions)) {
-    const meta = state.sessions.find((s) => s && s.id === sid);
-    if (meta && (meta.sessionKind === 'bot' || meta.sessionKind === 'temp')) return true;
-  }
-  return false;
+/** 本视图的会话壳类型（`bot` / `temp` / 空串）——壳判据的读取点收口到
+ *  rootName.sessionKindOf（单点）；本函数只负责「主窗 DOM / 当前会话 id」的取数差异。 */
+function sessionKindOfView(view) {
+  const mainEl = view?.dom?.main
+    || (view?.dom?.chat?.id === 'chat' ? document.getElementById('main') : null);
+  return sessionKindOf(view?.sessionId || state.activeSessionId, mainEl);
 }
 
 export function finishAi(durationMs, model) {
@@ -1021,12 +1022,11 @@ export function finishAi(durationMs, model) {
     const bubble = activeView.stream.currentAiBubble;
     const firstPaint = !bubble._nfRendered;
     // report 块可见性批（作者令 2026-11-20）：可见性只作用于**源头身份为 root**
-    // 的那条消息——帧上 `isRoot === true` 才走摘除面；`false` 或旧帧（无戳）一律
-    // 全文渲染，与改前逐字一致。无平衡块 ⇒ 全文渲染，但 root 面仍以 `report:true`
-    // 过管线（散标签转义为字面文本，防被当成 HTML 块吞文）。
+    // 的那条消息——判据单点 outputTag.isReportDisciplineFace（2026-12-13 二批：
+    // 说话人身份优先于帧戳与壳类型，见该函数头注）。
     const rootFace = isReportDisciplineFace({
       stamp: bubble._nfIsRoot,
-      conversational: isConversationalSession(activeView),
+      sessionKind: sessionKindOfView(activeView),
       rootAgentSession: isRootAgentSession(activeView.sessionId || state.activeSessionId),
     });
     if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {

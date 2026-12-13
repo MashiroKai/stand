@@ -660,41 +660,28 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   display: none !important;
 }
 
-/* Bot & temp sessions are conversational — never hide non-<report> assistant bubbles */
-#main[data-session-kind="bot"] #chat .row.ai,
-#main[data-session-kind="temp"] #chat .row.ai,
+/* Bot & temp sessions are conversational — never hide non-<report> assistant bubbles.
+   🔴 2026-12-13 二批：`display:flex !important` 会压掉 chat.css 的行级收起戳
+   （`.row[data-nf-empty-row]{display:none}` 没有 !important）——而「bot 壳」并不等于
+   「非纪律面」：真机主会话就是 bot-default 绑定会话（bot 模式），空 `<report></report>`
+   的整行收起正被这条规则强行掀开（空白气泡 + 空白 footer 的 CSS 一半根因）。故豁免
+   带收起戳的行：壳类型的复原档只管**未盖戳**的行。 */
+#main[data-session-kind="bot"] #chat .row.ai:not([data-nf-empty-row]),
+#main[data-session-kind="temp"] #chat .row.ai:not([data-nf-empty-row]),
 #main[data-session-kind="bot"] #chat .row.nf-main-no-report,
 #main[data-session-kind="temp"] #chat .row.nf-main-no-report {
   display: flex !important;
 }
 
-#main[data-session-kind="bot"] #chat .bubble.ai[data-nf-zero-output],
-#main[data-session-kind="temp"] #chat .bubble.ai[data-nf-zero-output] {
-  display: block !important;
-}
-
-#main[data-session-kind="bot"] #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge,
-#main[data-session-kind="temp"] #chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge {
-  display: inline-flex !important;
-}
-
-#main[data-session-kind="bot"] #chat .row:has(> .bubble[data-nf-empty-output]),
-#main[data-session-kind="temp"] #chat .row:has(> .bubble[data-nf-empty-output]) {
-  display: flex !important;
-}
-
-/* 行级收起戳的复原档（2026-12-13 修复批，与 chat.css 的 `.row[data-nf-empty-row]` /
-   `.row[data-nf-zero-row] > .duration-badge` 同批登记）：会话型（bot/temp）回复本来
-   就不走 `<report>` 纪律，裸文本必须逐字可见 ⇒ 两条行级规则在此整体让位。 */
-#main[data-session-kind="bot"] #chat .row[data-nf-empty-row],
-#main[data-session-kind="temp"] #chat .row[data-nf-empty-row] {
-  display: flex !important;
-}
-
-#main[data-session-kind="bot"] #chat .row[data-nf-zero-row] > .duration-badge,
-#main[data-session-kind="temp"] #chat .row[data-nf-zero-row] > .duration-badge {
-  display: inline-flex !important;
-}
+/* 面戳复原档已删除（2026-12-13 二批，删净优先）：
+   以下四条规则原本给「bot/temp 会话」复原被 `<report>` 纪律收起的行——
+     · `.row:has(> .bubble[data-nf-zero-output])` / `[data-nf-empty-output]` 的行壳复原；
+     · 同两族的 footer（`.duration-badge`）复原；
+     · `.bubble.ai[data-nf-zero-output]{display:block !important}`（连 `hidden` 一起掀开）。
+   但戳只会落在**纪律面**上，而壳类型从不是身份判据（bot 绑定的根会话 = 真机主会话 =
+   纪律面，见 outputTag.isReportDisciplineFace 二批头注）⇒ bot/temp 壳的行根本不会带戳，
+   复原无对象；反过来，带戳的 bot 壳根会话行又被这些 !important 强行掀开，正是本批要
+   修的症状。未盖戳的行由上方第 663 段规则保持既有可见性，零行为变化。 */
 
 #main[data-session-kind="bot"] #chat .nf-main-original,
 #main[data-session-kind="temp"] #chat .nf-main-original {
