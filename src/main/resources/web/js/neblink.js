@@ -3,8 +3,8 @@
  * Device pairing: mystand.space login → auto-configure NebLink.
  */
 import state from './state.js';
-import { key, setDeviceScopeId } from './branding.js';
-import { getActiveDeviceId, setActiveDeviceId, appendDeviceQuery } from './deviceScope.js';
+import { key } from './branding.js';
+import { getActiveDeviceId, seedActiveDeviceId, appendDeviceQuery, getDeviceScopeEpoch, isDeviceScopeCurrent } from './deviceScope.js';
 // ⑨ 消息缓存生命周期挂靠点（作者 2026-09-12 口径：v1 介质 = localStorage 持久
 // 落盘；登出清缓存）。方向是单向的：fmMessageCache 只依赖 branding.js，
 // 本模块依赖它 —— 无环（scripts/check-circular.mjs 守）。
@@ -231,6 +231,7 @@ export function getAuthToken() {
 
 // ---- Fetch status ----
 export async function fetchNeblinkStatus() {
+  const scopeEpoch = getDeviceScopeEpoch();
   try {
     // M1（登录架构批 2026-12-02）：控制台登录/状态面只信 ticket 发的 cookie 会话，
     // 不再回退 localStorage Bearer（旧网关缺该键的降级语义不受影响）。
@@ -253,6 +254,9 @@ export async function fetchNeblinkStatus() {
       return;
     }
     const data = await resp.json();
+    // 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备后旧设备的读数绝不
+    // 回填新作用域（本机/对端清单 = 切换器与工作台的数据源）。
+    if (!isDeviceScopeCurrent(scopeEpoch)) return;
     neblinkState.statusDegraded = null;
     neblinkState.authExpired = false;
     neblinkState.enrollIsolated = typeof data.enrollIsolated === 'boolean' ? data.enrollIsolated : undefined;
@@ -279,9 +283,8 @@ export async function fetchNeblinkStatus() {
     const d = data.device;
     if (d && d.id) {
       const tabDev = getActiveDeviceId();
-      if (!tabDev) {
-        setActiveDeviceId(d.id);
-      }
+      // 本机自报身份同样只是「播种」：用户手选过作用域就绝不按回本机（2026-12-13）。
+      if (!tabDev) seedActiveDeviceId(d.id);
     }
     neblinkState.device = d ? {
       deviceId: d.id,

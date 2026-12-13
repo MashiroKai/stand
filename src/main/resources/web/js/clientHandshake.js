@@ -18,9 +18,8 @@
 
 import { addNotification } from './notificationBanner.js';
 import { t } from './i18n.js';
-import { setDeviceScopeId } from './branding.js';
 import { DISMISSED_KEY, evaluateUpgradeHint } from './clientVersionGate.js';
-import { setActiveDeviceId } from './deviceScope.js';
+import { seedActiveDeviceId } from './deviceScope.js';
 
 /** 与引擎 `ClientVersionHandshake.HeaderName` 同一字面量（协议面）。 */
 const VERSION_HEADER = 'X-Nf-Client-Version';
@@ -67,7 +66,11 @@ export async function handshake() {
     if (res.ok) {
       payload = await res.json();
       if (payload && typeof payload.deviceId === 'string' && payload.deviceId.trim()) {
-        setActiveDeviceId(payload.deviceId);
+        // 引擎自报身份 ≠ 用户手选的控制台作用域（2026-12-13 设备切换稳定性批）：
+        // 移动端页面回前台/重连都会跑这条握手，修前它无条件 setActiveDeviceId，
+        // 把切到对端的作用域按回原设备（报障「过一会儿自动弹回」）。改为播种：
+        // 只有「本浏览器从未手选」才落地，手选后一律不动。
+        seedActiveDeviceId(payload.deviceId);
       }
     }
   } catch (_) {

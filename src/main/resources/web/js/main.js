@@ -6,7 +6,7 @@ import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerF
 import { renderLlmFailureCard, findLlmFailureCard, llmFailureKey, createLlmDismissStore } from './llmFailureCard.js';
 import { saveSlotPreferredModel, getAllModelRefs } from './modelPanel.js';
 import { key, setDeviceScopeId } from './branding.js'; // MUST be first: storage-key migration runs at module init, before state.js/i18n.js read localStorage.
-import { setActiveDeviceId } from './deviceScope.js';
+import { evaluateConfigFrameSource } from './deviceScope.js';
 import state from './state.js';
 import { installPanelBackSwipeWire as initBackSwipe, hasBackHandler, topBackHandler } from './gesture/backSwipe.js';
 import { initBranding, brand } from './brand.js';
@@ -3793,7 +3793,14 @@ onMessage('agentSessionList', (msg, view) => {
 
 // --- Server config ---
 onMessage('serverConfig', (msg, view) => {
-  if (msg && typeof msg.deviceId === 'string' && msg.deviceId) setActiveDeviceId(msg.deviceId);
+  // 设备切换稳定性批（2026-12-13 作者报障「切到对端后弹回原设备 + 消息串台」）：
+  // 修前这里每帧无条件 `setActiveDeviceId(msg.deviceId)` —— 这是**引擎自报身份**，
+  // 不是用户手选的控制台作用域；WS 一重连就把作用域按回原设备，随后的
+  // sessionList/增量帧全是原设备内容 ⇒ 串台。现在 `deviceId` 只作**帧来源守卫**：
+  // 来源 = 当前作用域 ⇒ 放行；来源 ≠ 且用户从未手选 ⇒ 播种；来源 ≠ 且手选过 ⇒
+  // 整帧丢弃并记诊断（`deviceScope.evaluateConfigFrameSource` 单点判定）。
+  const frameSource = evaluateConfigFrameSource(msg && msg.deviceId);
+  if (!frameSource.accept) return;
   if (msg.streamTimeoutMs) state.streamTimeoutMs = msg.streamTimeoutMs;
   if (msg.version) state.serverVersion = msg.version;
   if (msg.channel === 'stable' || msg.channel === 'beta') state.serverChannel = msg.channel;
