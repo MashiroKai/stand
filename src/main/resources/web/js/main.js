@@ -78,7 +78,7 @@ import { getMentionTargetsSnapshot, getBotsListGen, preheatBots, onBotsArrival }
 // 清单 provider。两个模块都在这里 import 一次，引擎与渲染从此各有一份真源。
 import './todoComplete.js';
 import { todoStore } from './todoStore.js';
-import { initServiceWorker } from './swReg.js'; // console-load-perf 批：温访问秒开注册器（load 后注册，降级零影响）
+import { initServiceWorker, handleBuildUpgrade } from './swReg.js'; // console-load-perf 批：温访问秒开注册器（load 后注册，降级零影响）
 import { initHotStampWatch } from './hotStamp.js'; // 台账 #919：热更新地基——asset stamp 轮询自愈（端点缺席 = 静默空转）
 import { initClientVersionHandshake } from './clientHandshake.js'; // 客户端版本握手（去主机化 §6.1）：版本上报 + 一次性升级提示
 // 冻结状态两套真相批（2026-11-05）：冻结面的合并/派生单点在 freezeState.js
@@ -3847,7 +3847,16 @@ onMessage('serverConfig', (msg, view) => {
   // canvasreg ⓪-b（2026-12-01 · 作者令「检测到了就自动刷新加载，不需要提示」）：
   // 手点横幅退役，比对命中改走 hotStamp 同一判路（checkNow）——安全门（无进行中
   // 输入/回合，忙让位有上限）满足即自动整页重载，绝不再弹需要手点的卡。
+  //
+  // 同 VERSION 热更的旧页腿（作者 2026-12-13 12:33 裁定转修）：hotStamp 的基线是
+  // **引擎当时的 stamp**，所以「开场就拿到旧前端」（SW 缓存优先）那一族它恒判
+  // 'same' —— 它只认运行中换字节。构建指纹不等 = 本页被 serve 的字节落后于引擎
+  // 当前静态树（哪怕 VERSION 没变），这条腿走 swReg.handleBuildUpgrade：与
+  // INDEX_UPDATED 完全同一条判路（让位判据已收窄到「当前会话在流式输出」，后台
+  // Delegate / 其他会话在跑不再拦住升级）。两条腿分工不重：本页字节是旧的 ⇒ 这里
+  // 认出来；运行中引擎换了字节 ⇒ hotStamp 的 stamp 变化认出来。
   if (msg.webFingerprint && window.__WEB_FINGERPRINT__ && msg.webFingerprint !== window.__WEB_FINGERPRINT__) {
+    handleBuildUpgrade(msg.webFingerprint);
     import('./hotStamp.js').then((m) => m._hotStampTestHooks().checkNow()).catch(() => {});
   }
   if (msg.stt) {

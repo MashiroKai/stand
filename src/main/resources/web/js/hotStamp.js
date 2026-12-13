@@ -9,15 +9,16 @@
 // 纪律（与 swReg.js 同族：降级与逃生门）：
 //  · 任何失败（端点 404/网络拒绝/解析失败）= 静默空转零影响——本文件可以先行
 //    合入，自动面在未部署 stamp 端点的引擎上恒为 no-op；
-//  · 忙时让位：state.busySessionIds 非空（有在跑回合）不 reload，挂 pending，
-//    空闲拍（下一个轮询/focus/visibility 回来）补 reload；
+//  · 忙时让位：**用户当前所在会话**在流式输出时不 reload，挂 pending，空闲拍
+//    （下一个轮询/focus/visibility 回来）补 reload；后台 Delegate / 其他会话在跑
+//    不阻塞（让位判据与 swReg 升级腿同一口径，见 isCurrentSessionStreaming）；
 //  · 防环：reload 前写 sessionStorage `<lower>_hotstamp_reload_at`，20s 内不二次
 //    reload（stub 异常不会把页面打进 reload 循环）；
 //  · 后台标签页零轮询（visibility 门）；回前台 focus 补一拍（≥10s 节流）；
 //  · 诊断/测试缝：window.__nfHotStamp + _hotStampTestHooks()
 //    （checkNow 手动驱动同一判路 / applyRemote 模拟远端读数 / state 读数）。
 
-import state from './state.js';
+import { isCurrentSessionStreaming } from './swReg.js';
 
 const POLL_MS = 45_000;
 const MIN_GAP_MS = 10_000;   // focus/visibility 补拍的节流
@@ -61,7 +62,10 @@ function reloadAllowed() {
 
 function pageBusy() {
   try {
-    return !!(state && state.busySessionIds && state.busySessionIds.size > 0);
+    // 让位判据与 swReg 升级腿同一口径（作者 2026-12-13 12:33 裁定转修）：只有
+    // **用户当前所在会话**在流式输出才让位；后台 Delegate / 其他会话在跑不阻塞
+    // 自动升级（整页重载后它们由 WS 重连 + 历史重放恢复）。
+    return isCurrentSessionStreaming();
   } catch {
     return false; // 状态面不可读 = 视为空闲（判路主体绝不因诊断面抛错而停摆）
   }

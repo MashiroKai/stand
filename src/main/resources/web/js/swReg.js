@@ -42,9 +42,49 @@ export const _swRegTestHooks = {
 };
 
 /**
+ * 用户**当前所在**会话 id（升级让位判据的身份面）：
+ * `state.activeSessionId`（各面打开会话时写入的唯一身份）优先，`viewForUserAction`
+ * 兜底（chatView.js 注入的单一口径）；两者皆无 ⇒ 空串（无会话可被打断）。
+ * @returns {string}
+ */
+function currentSessionId() {
+  try {
+    const sid = state.activeSessionId;
+    if (sid) return String(sid);
+  } catch { /* 状态面不可读 ⇒ 走兜底 */ }
+  try {
+    const pick = state.viewForUserAction ? state.viewForUserAction() : null;
+    const sid = pick && pick.sessionId;
+    return sid ? String(sid) : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 「用户当前打开的会话正在流式输出」——升级刷新唯一的让位判据（作者 2026-12-13
+ * 12:33 裁定转修，`#4630` 后续账：「后台有活跃 Delegate 但当前会话空闲时不得拦住
+ * 自动升级」）。
+ *
+ * 修前判据是 `busySessionIds.size > 0 || activeDelegates > 0`：本机后台长期有
+ * Delegate 在跑（它的会话就在 `busySessionIds` 里），该条几乎恒真 ⇒ 自动刷新被
+ * 永远拦住、只弹 toast，热更后旧前端再也升不了级。现在只认**当前会话**：
+ * 后台 Delegate / 其他会话在跑绝不阻塞（整页重载后它们由 WS 重连 + 历史重放恢复），
+ * 而用户正看着的那个会话在流式输出时照旧安全延迟，不打断输出。
+ * @returns {boolean}
+ */
+export function isCurrentSessionStreaming() {
+  const sid = currentSessionId();
+  if (!sid) return false;
+  const busy = state.busySessionIds;
+  return Boolean(busy && typeof busy.has === 'function' && busy.has(sid));
+}
+
+/**
  * 检查当前是否存在会因自动刷新而丢失/中断的活跃任务：
  *   1. 输入框有未发送文字
- *   2. 有流式回复在跑
+ *   2. **当前打开的会话**正在流式输出（后台 Delegate / 其他会话不算，见
+ *      [[isCurrentSessionStreaming]]）
  *   3. 画布有未保存内容
  *   4. 有审批卡未答
  *   5. 有后台上传在进行
@@ -71,7 +111,7 @@ export function getIndexUpdateBlockers() {
       blockers.push('uploading');
     }
   }
-  if ((state.busySessionIds && state.busySessionIds.size > 0) || (state.activeDelegates && state.activeDelegates > 0)) {
+  if (isCurrentSessionStreaming()) {
     blockers.push('streaming-reply');
   }
   if (!blockers.includes('uploading') && hasActiveUploads()) {
@@ -120,6 +160,60 @@ export function handleSwMessage(data, deps = {}) {
 
 export function resetIndexUpdateStateForTest() {
   lastHandledIndexHash = '';
+}
+
+// ── 旧页识别腿：前端构建指纹（同 VERSION 热更 / 构建指纹变化也要认得出旧页）──
+//
+// 为什么要第二把尺（作者 2026-12-13 12:33 裁定转修）：版本号握手
+// （`ClientVersionHandshake` ↔ `clientVersionGate`）只比 VERSION 串——本地热更
+// 常常不动 VERSION，于是 `min == reported` ⇒ `verdict=ok`，旧页永远不被判定落后，
+// 升级腿一次都不跑。前端构建指纹是引擎 serve index 时对**当前静态树**算的指纹
+// （`StaticRoutes.fingerprintScriptTag` → `window.__WEB_FINGERPRINT__`），热更/重建
+// 必然改它的值 —— 所以「本页指纹 ≠ 引擎当前指纹」是比版本号更灵的旧页判据。
+// 版本号握手契约一字未动：这把尺只接在升级判路上，不改 `/api/health` 的
+// `clientCompat` 载荷、不改 `evaluateUpgradeHint` 的语义。
+//
+// 取数口径单一：引擎当前指纹走 WS `serverConfig` 帧的 `webFingerprint` 键
+// （`WebSocketRoutes` 与 `StaticRoutes.webFingerprint` 同源同算法，零额外请求）。
+// 任一侧缺席（老引擎不注入 / 测试替身无该键）⇒ 'unknown' ⇒ 静默，绝不假阳。
+
+/** 本页被 serve 时注入的构建指纹（老引擎不注入 ⇒ 空串）。 */
+export function ownBuildFingerprint() {
+  try {
+    const v = /** @type {any} */ (window).__WEB_FINGERPRINT__;
+    return typeof v === 'string' ? v.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 旧页判定（纯函数）。任一侧缺席 ⇒ 'unknown'（静默：假阳比漏报更糟）。
+ * @param {unknown} own 本页被 serve 时注入的构建指纹
+ * @param {unknown} remote 引擎当前构建指纹
+ * @returns {'unknown'|'current'|'stale'}
+ */
+export function buildUpgradeVerdict(own, remote) {
+  const a = typeof own === 'string' ? own.trim() : '';
+  const b = typeof remote === 'string' ? remote.trim() : '';
+  if (!a || !b) return 'unknown';
+  return a === b ? 'current' : 'stale';
+}
+
+/**
+ * 旧页升级判路：指纹不等 ⇒ 本页是旧前端（含「SW 缓存优先给到旧页」那种开场形态）
+ * ⇒ 走与 `INDEX_UPDATED` **完全相同**的一条判路（同一让位判据
+ * [[getIndexUpdateBlockers]]、同一去重台账、同一 reload/notify 分支）。
+ * @param {unknown} remote 引擎当前构建指纹（`serverConfig` 帧读数）
+ * @param {{ getBlockers?: () => string[], reload?: () => void, notify?: (msg: string) => void }} [deps]
+ * @returns {'unknown'|'current'|'ignored'|'notified'|'reloaded'}
+ */
+export function handleBuildUpgrade(remote, deps = {}) {
+  const verdict = buildUpgradeVerdict(ownBuildFingerprint(), remote);
+  if (verdict !== 'stale') return verdict;
+  // 台账键携带远端指纹：同一个「旧页 → 新构建」只兑现一次刷新（跨 reload 存活），
+  // 与 INDEX_UPDATED 同台账同窗；引擎再换代（新指纹）立刻重新判定。
+  return handleSwMessage({ type: 'INDEX_UPDATED', hash: `build:${String(remote).trim()}` }, deps);
 }
 
 export function initServiceWorker() {

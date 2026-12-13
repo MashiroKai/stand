@@ -2,9 +2,12 @@
 //
 // 锁定（hotStamp.js 的判路面；端点面 AssetStampRoutesSpec 钉）：
 //  ① stamp 变化 + 空闲 ⇒ 自动 location.reload()（零手动刷新——设计件 §1.2 生效链闭环）；
-//  ② 忙时让位：busySessionIds 非空 ⇒ 挂 pending 不 reload；busy 清零 ⇒ 下一拍落 reload；
+//  ② 忙时让位：**用户当前打开的会话**在流式输出 ⇒ 挂 pending 不 reload；该会话空闲
+//     ⇒ 下一拍落 reload（作者 2026-12-13 12:33 裁定：让位判据只认当前会话，后台
+//     Delegate / 其他会话在跑不阻塞——同 swReg.isCurrentSessionStreaming，见 ⑤）；
 //  ③ 防环闸：reload 后 20s 内（sessionStorage 时间戳）第二次变化不再 reload；
-//  ④ stamp 未变 = 零动作（no-op 轮询零副作用）。
+//  ④ stamp 未变 = 零动作（no-op 轮询零副作用）；
+//  ⑤ 后台并发（activeDelegates>0 + 别的会话 busySessionIds）而当前会话空闲 ⇒ 照常换代。
 //
 // Run: npx playwright test tests/hot-stamp-reload.spec.mjs
 
@@ -94,9 +97,10 @@ test('①② busy-deferral: idle reloads on change; busy defers and lands the re
   const same = await page.evaluate(async () => (await (await import('/js/hotStamp.js'))._hotStampTestHooks()).checkNow());
   expect(same).toBe('same');
 
-  // ② 忙时：stamp 变化 ⇒ busy-deferred（不 reload）
+  // ② 忙时：stamp 变化 + 当前打开的会话就在流式输出 ⇒ busy-deferred（不 reload）
   await page.evaluate(() => {
     const s = (/** @type {any} */ (window)).Nebflow?.state;
+    s.activeSessionId = 'sess-busy';
     s.busySessionIds.add('sess-busy');
   });
   serverStamp = 'bbbb1111bbbb1111';
@@ -107,7 +111,7 @@ test('①② busy-deferral: idle reloads on change; busy defers and lands the re
   await page.waitForTimeout(300);
   await page.evaluate(() => true); // 页面未换（evaluate 存活即证据）
 
-  // busy 清零 ⇒ 下一拍落 reload（framenavigated 证明）
+  // 当前会话空闲 ⇒ 下一拍落 reload（framenavigated 证明）
   await page.evaluate(() => {
     const s = (/** @type {any} */ (window)).Nebflow?.state;
     s.busySessionIds.delete('sess-busy');
@@ -165,4 +169,26 @@ test('missing endpoint degrades to silent no-op (unavailable verdict, no reload)
   await page.goto('http://localhost:1/');
   const verdict = await page.evaluate(async () => (await (await import('/js/hotStamp.js'))._hotStampTestHooks()).checkNow());
   expect(['unavailable', 'no-boot']).toContain(verdict);
+});
+
+test('⑤ background delegates/sessions streaming never defer the reload (author ruling 2026-12-13 12:33)', async ({ page }) => {
+  await bootApp(page);
+  await expect.poll(() => page.evaluate(async () => (await (await import('/js/hotStamp.js'))._hotStampTestHooks()).state()).then((s) => s.bootStamp), { timeout: 5000 }).toBe('aaaa0000aaaa0000');
+
+  // 后台在跑：活跃 Delegate + 别的会话流式输出；用户当前会话空闲
+  await page.evaluate(() => {
+    const s = (/** @type {any} */ (window)).Nebflow?.state;
+    s.activeSessionId = 'sess-open';
+    s.busySessionIds.add('sess-delegate');
+    s.activeDelegates = 3;
+  });
+  const busy = await page.evaluate(async () => (await (await import('/js/hotStamp.js'))._hotStampTestHooks()).state().busy);
+  expect(busy).toBe(false); // 让位判据只认当前会话 → 视为空闲
+
+  let reloaded = 0;
+  page.on('framenavigated', () => { reloaded += 1; });
+  serverStamp = 'eeee4444eeee4444';
+  const verdict = await page.evaluate(async () => (await (await import('/js/hotStamp.js'))._hotStampTestHooks()).checkNow());
+  expect(verdict).toBe('reloading');
+  await expect.poll(() => reloaded, { timeout: 5000 }).toBeGreaterThan(0);
 });
