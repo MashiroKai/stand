@@ -2520,87 +2520,28 @@ export function openBotProfileModal(bot) {
     },
   };
 
-  const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => {
-    activeSubPage?.close();
-    if (isMobile) {
-      const subEl = document.createElement('section');
-      subEl.className = 'mobile-subpage bot-mobile-subpage';
-      subEl.dataset.subpage = `bot-profile-${id}`;
-      subEl.setAttribute('role', 'dialog');
-      subEl.setAttribute('aria-modal', 'true');
-      subEl.setAttribute('aria-label', title);
-
-      const scrollEl = document.createElement('div');
-      scrollEl.className = 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell';
-      mountBody(scrollEl);
-
-      /** @type {{ destroy: () => void } | null} */
-      let subFabs = null;
-      /** @type {{ release?: () => void } | null} */
-      let subBack = null;
-      const closeSub = () => {
-        if (!activeSubPage || activeSubPage.id !== id) return;
-        activeSubPage = null;
-        subBack?.release?.();
-        subFabs?.destroy();
-        subFabs = null;
-        onLeave?.();
-        subEl.remove();
-      };
-
-      const subHeader = buildPanelPageHeader({ label: title, onBack: closeSub });
-      subEl.append(subHeader, scrollEl);
-      subFabs = onEnter?.(subEl) || null;
-      document.body.appendChild(subEl);
-      subBack = registerOverlayBack(`bot-profile-${id}`, closeSub, subEl);
-      activeSubPage = { id, close: closeSub };
-      return;
-    }
-
-    if (!modalFrameEl) return;
-    const subPanel = document.createElement('div');
-    subPanel.className = 'bot-modal bot-profile-modal bot-profile-ap-shell bot-profile-subpage-panel';
-    subPanel.dataset.botSubpage = id;
-
-    /** @type {{ destroy: () => void } | null} */
-    let subFabs = null;
-    const closeSub = () => {
-      if (!activeSubPage || activeSubPage.id !== id) return;
-      activeSubPage = null;
-      subFabs?.destroy();
-      subFabs = null;
-      onLeave?.();
-      subPanel.remove();
-      modal.hidden = false;
-    };
-
-    const subHeader = document.createElement('div');
-    subHeader.className = 'bot-profile-modal-header bot-subpage-header';
-    const backBtn = createUiButton({
-      icon: 'chevron-left',
-      label: t('nav.back') || '返回',
-      title: t('nav.back') || '返回',
-      variant: 'glass',
-      iconOnly: true,
-      className: 'ui-close-btn bot-subpage-back-btn',
-      onClick: closeSub,
-    });
-    const subTitleEl = document.createElement('h3');
-    subTitleEl.className = 'bot-profile-modal-title';
-    subTitleEl.textContent = title;
-    subHeader.append(backBtn, subTitleEl);
-
-    const subBody = document.createElement('div');
-    subBody.className = 'bot-subpage-body';
-    mountBody(subBody);
-    subPanel.append(subHeader, subBody);
-
-    modal.hidden = true;
-    const actionsBarEl = modalFrameEl.querySelector('.bot-profile-fab-bar');
-    modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
-    subFabs = onEnter?.(modalFrameEl) || null;
-    activeSubPage = { id, close: closeSub };
-  };
+  // 次级面板并回（task#4749 阶段 2 · 作者令 2026-12-14 方案 A「面板内下钻」）：
+  // 私有 openBotSubPage 与 profileCardKit.openProfileSubPage **同构重复**（手机
+  // body 级子页 / 桌面 hidden 换板两腿逐字同款，仅 dataset 前缀与类名差异）——
+  // 删 80 行副本，改参数化转发：Bot 表单弹窗（:1198 openIntroSubPage）与好友
+  // 资料页（profileFace.js openSubPage）早已走同一条 kit 实现，本面是最后一个
+  // 私有副本。Esc 链（子页先退再关面板）与返回头语义不变（kit 同款）。
+  const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => openProfileSubPage({
+    id,
+    title,
+    isMobile,
+    subpagePrefix: 'bot-profile',
+    shellClass: 'bot-subpage-scroll bot-profile-ap-shell',
+    subpageModalClass: 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell bot-profile-subpage-panel',
+    modal,
+    modalFrameEl,
+    fabBarSelector: '.bot-profile-fab-bar',
+    getActive: () => activeSubPage,
+    setActive: (next) => { activeSubPage = next; },
+    mountBody,
+    onEnter,
+    onLeave,
+  });
 
   openIntroSubPage = () => {
     const introCard = createBotSectionCard('bot-profile-intro-card');

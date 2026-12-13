@@ -276,31 +276,53 @@ try {
 
   // Navigate to 人设 / 介绍 subpage
   await ds.page.click('.bot-profile-intro-nav');
-  await ds.page.waitForSelector('.bot-profile-subpage-panel[data-bot-subpage="intro"]', { timeout: 5000 });
+  await ds.page.waitForSelector('.bot-profile-subpage-panel[data-profile-subpage="intro"]', { timeout: 5000 });
   await settle(ds.page, 200);
   await ds.page.fill('.bot-profile-intro-input', '更新后的专业人设描述');
-  await ds.page.click('.bot-subpage-back-btn');
+  await ds.page.click('.profile-subpage-back-btn');
   await ds.page.waitForSelector('.bot-profile-modal:not([hidden])', { timeout: 5000 });
   const introVal = await ds.page.locator('.bot-profile-intro-nav .set-nav-val').textContent();
   ok('桌面子内页返回后人设摘要同步', (introVal || '').includes('更新后的专业人设描述'), introVal || '');
 
   // Navigate to Soul.md subpage & toggle source/preview
   await ds.page.click('.bot-profile-soul-nav');
-  await ds.page.waitForSelector('.bot-profile-subpage-panel[data-bot-subpage="soul"]', { timeout: 5000 });
+  await ds.page.waitForSelector('.bot-profile-subpage-panel[data-profile-subpage="soul"]', { timeout: 5000 });
   await ds.page.waitForSelector('#bot-profile-source-fab', { timeout: 5000 });
   await settle(ds.page, 200);
   await ds.page.screenshot({ path: join(EVIDENCE_DIR, 'desktop-dark-bot-subpage-soul.png') });
+  // 换板真断言（task#4749 阶段 2）：hidden 属性之外补 **computed display** 断言
+  // ——此前 `.bot-modal{display:flex}` 压过 UA [hidden]{display:none}，父面板
+  // hidden=true 依旧 flex，子面板竖向堆叠（测试盲区）。断言：父面板 computed
+  // display:none；子面板可见且独占 frame（无第二张可见卡竖向堆叠）。
+  const swapProbe = await ds.page.evaluate(() => {
+    const frame = document.querySelector('.bot-profile-modal-frame');
+    const parent = frame?.querySelector('.bot-modal:not(.bot-profile-subpage-panel)') || null;
+    const sub = frame?.querySelector('.bot-profile-subpage-panel') || null;
+    const disp = (n) => (n ? getComputedStyle(n).display : null);
+    const pr = parent?.getBoundingClientRect();
+    const sr = sub?.getBoundingClientRect();
+    return {
+      parentHidden: parent?.hidden ?? null,
+      parentDisplay: disp(parent),
+      subDisplay: disp(sub),
+      subH: sr ? Math.round(sr.height) : 0,
+      parentTop: pr ? Math.round(pr.top) : null,
+      subTop: sr ? Math.round(sr.top) : null,
+    };
+  });
+  ok('桌面换板 hidden ⇒ computed display:none（父面板）', swapProbe.parentHidden === true && swapProbe.parentDisplay === 'none', JSON.stringify(swapProbe));
+  ok('桌面换板子面板可见且独占 frame（不竖向堆叠）', swapProbe.subDisplay !== 'none' && swapProbe.subH > 200 && swapProbe.subTop === swapProbe.parentTop, JSON.stringify(swapProbe));
   await ds.page.click('#bot-profile-source-fab');
   await ds.page.waitForSelector('.bot-profile-soul-input', { timeout: 5000 });
   await ds.page.fill('.bot-profile-soul-input', '# PsCube Soul\n已更新的 Soul 内容。');
-  await ds.page.click('.bot-subpage-back-btn');
+  await ds.page.click('.profile-subpage-back-btn');
   await ds.page.waitForSelector('.bot-profile-modal:not([hidden])', { timeout: 5000 });
 
   // Navigate to 飞书绑定 subpage
   await ds.page.click('.bot-profile-feishu-nav');
-  await ds.page.waitForSelector('.bot-profile-subpage-panel[data-bot-subpage="feishu"]', { timeout: 5000 });
+  await ds.page.waitForSelector('.bot-profile-subpage-panel[data-profile-subpage="feishu"]', { timeout: 5000 });
   await settle(ds.page, 200);
-  await ds.page.click('.bot-subpage-back-btn');
+  await ds.page.click('.profile-subpage-back-btn');
   await ds.page.waitForSelector('.bot-profile-modal:not([hidden])', { timeout: 5000 });
 
   // Change 后台智能体默认模型 and save (cascaded group -> option)

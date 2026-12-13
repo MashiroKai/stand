@@ -1237,15 +1237,9 @@ body.mobile-layer .bot-subpage-scroll {
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
 }
 
-.bot-subpage-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--set-group-gap, 14px);
-}
-
-.bot-subpage-back-btn {
-  flex-shrink: 0;
-}
+/* .bot-subpage-body / .bot-subpage-back-btn 已随 openBotSubPage 并回
+   profileCardKit.openProfileSubPage 删除（task#4749 阶段 2）——子页体/返回键
+   统一走 settingsRows.css 的 .profile-subpage-body / .profile-subpage-back-btn。 */
 
 .bot-profile-delete-btn {
   width: 100%;
