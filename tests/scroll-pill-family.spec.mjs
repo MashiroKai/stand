@@ -14,11 +14,17 @@
 //   S2  agent 弹窗（.flow-agent-modal）：同一枚胶囊在场 + 同形 + 点击回底。
 //   S3  好友 / 群 / 设备（.fm-modal）：三面各一条在场 + 同形 + 点击回底。
 //   S4  搜索回跳（.scroll-new-pill[data-nf-search-return]）：同形同落位；与
-//       「回到底部」同时在場时按 STACK_STEP(40) 上抬一格，互不叠影。
+//       「回到底部」/「↓N 条未读」同时在場时按 STACK_STEP(40) 上抬一格，互不叠影；
+//       基础槽仍恰一枚（单槽互斥不动）。
 //   S5  手机（375×812 独立交互层）：主窗 + 好友窗两处在场；抬层 z=170
 //       （> 页面容器 156）⇒ elementFromPoint 命中自身；桌面 z=25。
 //   S6  同形判据：S1..S4 五处读数的计算样式关键项逐项相等（唯一允许差异
 //       = z-index（手机抬层）已在 S5 单独立判据）。
+//   S7  suppressReturn（真未读批 G1 门闩）× 搜索回跳：门闩在位时「回到底部」不得
+//       被放出、不得误杀合法的搜索回跳胶囊、基础槽为空时搜索胶囊独占槽位、只有
+//       用户真实手势才解除门闩（批 B 2026-12-13 补的交互回归）。
+//   S8  手机 375×812 的搜索回跳 + 同族胶囊共存：零重叠 / 恰上抬一格 / 基础槽
+//       恰一枚（与桌面同一式；批 B 2026-12-13 补的手机视口几何判据）。
 //
 // 验红：本文件在 2026-11-05 的改前树上必然红 —— 那里「回到底部」是另一类
 // `.scroll-back-pill`（右下定位 / --color-surface 实底 / nf-sbp-in / 无 transition），
@@ -292,7 +298,89 @@ async function settleScroll(page, elSel, timeout = 4000) {
 }
 
 const BASE = '#main > .scroll-new-pill:not([data-nf-search-return])';
-const PILL_BASE = '.scroll-new-pill';
+const SR = '#main > .scroll-new-pill[data-nf-search-return="1"]';
+
+/** 搜索 → 点首条结果 → 等「闪击落地 + 回跳胶囊在场」（S4 桌面 / S8 手机同一腿）。
+ *  入口按交互层分叉：桌面 = 头部 `#search-btn`；手机层 = chrome 搜索浮钮
+ *  （`#header` 在手机层不显示，`#search-btn` 因此点不到 —— chatChrome 的
+ *  `.mh-chrome-btn[data-chrome="search"]` 才是手机层的唯一入口）。 */
+async function searchJumpToHit(page) {
+  const entry = await page.evaluate(() => (document.body.classList.contains('mobile-layer')
+    ? '.mh-chrome-btn[data-chrome="search"]'
+    : '#search-btn'));
+  // 用 JS 点击而不是 Playwright 的可见性点击：手机层搜索浮钮在聊天页常驻但带
+  // 淡出/遮挡态（`hidden` 属性由 canUseChatSearch 控制），几何腿要的是「打开搜索」，
+  // 不是再考一遍按钮自身的可见性。两层的 click 监听都是 addEventListener('click')。
+  await page.evaluate((sel) => document.querySelector(sel).click(), entry);
+  await page.waitForSelector('#search-overlay.on', { timeout: 8000 });
+  await page.fill('#search-keyword', HIT);
+  await page.waitForSelector('#search-results .search-result', { timeout: 8000 }).catch(async (e) => {
+    const dbg = await page.evaluate(() => ({
+      results: (document.querySelector('#search-results') || {}).innerHTML?.slice(0, 300),
+      status: Array.from(document.querySelectorAll('#search-overlay [class*=status], #search-status')).map((n) => n.textContent).join('|'),
+    }));
+    throw new Error(`search produced no rows: ${JSON.stringify(dbg)} (${e.message.split('\n')[0]})`);
+  });
+  await page.waitForTimeout(400);
+  await page.locator('#search-results .search-result').first().click();
+  await page.waitForFunction((kw) => {
+    const el = document.querySelector('#chat .search-hit-flash');
+    return !!el && el.textContent.includes(kw);
+  }, HIT, { timeout: 15000 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector('#main [data-nf-search-return="1"]');
+    return !!el && !el.classList.contains('hidden');
+  }, undefined, { timeout: 8000 });
+}
+
+/** 同宿主两枚胶囊的几何读数（重叠面积 / 间隙 / 是否都在视口内）——独立实现，
+ *  不与组件同源。`lift` = 堆叠位底缘距输入区上缘（独占槽应为 12，堆叠槽 12+40）。 */
+const BOTH = `(baseSel, srSel, anchorSel) => {
+  const q = (s) => document.querySelector(s);
+  const vis = (el) => !!el && !el.classList.contains('hidden');
+  const rect = (el) => (vis(el) ? el.getBoundingClientRect() : null);
+  const base = rect(q(baseSel));
+  const sr = rect(q(srSel));
+  const anchor = q(anchorSel);
+  const ar = anchor ? anchor.getBoundingClientRect() : null;
+  const overlap = base && sr
+    ? Math.max(0, Math.min(base.right, sr.right) - Math.max(base.left, sr.left))
+      * Math.max(0, Math.min(base.bottom, sr.bottom) - Math.max(base.top, sr.top))
+    : null;
+  const box = (r) => (r ? { w: +r.width.toFixed(2), h: +r.height.toFixed(2), left: +r.left.toFixed(2), top: +r.top.toFixed(2), bottom: +r.bottom.toFixed(2) } : null);
+  return {
+    baseVisible: !!base, srVisible: !!sr,
+    baseRect: box(base), srRect: box(sr),
+    overlapPx: overlap === null ? null : Math.round(overlap),
+    gapPx: base && sr ? +(base.top - sr.bottom).toFixed(2) : null,
+    baseGapToAnchor: base && ar ? +(ar.top - base.bottom).toFixed(2) : null,
+    srGapToAnchor: sr && ar ? +(ar.top - sr.bottom).toFixed(2) : null,
+    srHitSelf: (() => {
+      const el = q(srSel);
+      if (!sr || !el) return false;
+      const at = document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2);
+      return at === el || !!(at && el.contains(at));
+    })(),
+    baseHitSelf: (() => {
+      const el = q(baseSel);
+      if (!base || !el) return false;
+      const at = document.elementFromPoint(base.left + base.width / 2, base.top + base.height / 2);
+      return at === el || !!(at && el.contains(at));
+    })(),
+    inViewport: [base, sr].every((r) => !r || (r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)),
+    // 单槽互斥：基础槽**恰好一枚**可见（搜索回跳占的是堆叠槽，不计入）
+    baseVisibleCount: [...document.querySelectorAll('#main > .scroll-new-pill:not([data-nf-search-return])')]
+      .filter((el) => !el.classList.contains('hidden')).length,
+    distBottom: Math.round((() => { const c = q('#chat'); return c.scrollHeight - c.scrollTop - c.clientHeight; })()),
+    srState: (q(srSel) || {}).dataset ? q(srSel).dataset.state : null,
+  };
+}`;
+
+const both = (page, baseSel = BASE, srSel = SR, anchorSel = '#input-area') => page.evaluate(
+  ({ baseSel, srSel, anchorSel, src }) => {
+    // eslint-disable-next-line no-eval
+    return eval(src)(baseSel, srSel, anchorSel);
+  }, { baseSel, srSel, anchorSel, src: BOTH });
 
 let total = 0, passed = 0;
 const groups = [];
@@ -566,28 +654,9 @@ try {
       groups.push({ name: 'S4-search', fails: [] });
       const { page, context, errors } = await bootPage(browser, { viewport: { width: 1440, height: 900 }, theme: 'light' });
       try {
-        await page.click('#search-btn');
-        await page.waitForSelector('#search-overlay.on', { timeout: 5000 });
-        await page.fill('#search-keyword', HIT);
-        await page.waitForSelector('#search-results .search-result', { timeout: 8000 }).catch(async (e) => {
-          const dbg = await page.evaluate(() => ({
-            results: (document.querySelector('#search-results') || {}).innerHTML?.slice(0, 300),
-            status: Array.from(document.querySelectorAll('#search-overlay [class*=status], #search-status')).map((n) => n.textContent).join('|'),
-          }));
-          throw new Error(`S4 search produced no rows: ${JSON.stringify(dbg)} (${e.message.split('\n')[0]})`);
-        });
-        await page.waitForTimeout(400);
-        await page.locator('#search-results .search-result').first().click();
-        await page.waitForFunction((kw) => {
-          const el = document.querySelector('#chat .search-hit-flash');
-          return !!el && el.textContent.includes(kw);
-        }, HIT, { timeout: 15000 });
-        await page.waitForFunction(() => {
-          const el = document.querySelector('#main [data-nf-search-return="1"]');
-          return !!el && !el.classList.contains('hidden');
-        }, undefined, { timeout: 8000 });
+        await searchJumpToHit(page);
         await settleScroll(page, '#chat');
-        const sr = await op(page, '#main > .scroll-new-pill[data-nf-search-return="1"]', '#input-area');
+        const sr = await op(page, SR, '#input-area');
         check('S4-search', '搜索回跳胶囊 = 同一类名族', !!sr && sr.cls.split(/\s+/).includes('scroll-new-pill'), sr && sr.cls);
         check('S4-search', '文案 = 回到跳转前位置', !!sr && sr.text === '回到跳转前位置', sr && sr.text);
         check('S4-search', '与主窗同形（逐项相等）',
@@ -609,33 +678,99 @@ try {
           chatEl.appendChild(row);
         });
         await page.waitForTimeout(400);
-        const both = await page.evaluate(() => {
-          const q = (s) => document.querySelector(s);
-          const base = q('#main > .scroll-new-pill:not([data-nf-search-return])');
-          const sr = q('#main > .scroll-new-pill[data-nf-search-return="1"]');
-          const rb = base && !base.classList.contains('hidden') ? base.getBoundingClientRect() : null;
-          const rs = sr && !sr.classList.contains('hidden') ? sr.getBoundingClientRect() : null;
-          const overlap = rb && rs
-            ? Math.max(0, Math.min(rb.right, rs.right) - Math.max(rb.left, rs.left))
-              * Math.max(0, Math.min(rb.bottom, rs.bottom) - Math.max(rb.top, rs.top))
-            : null;
-          const chat = q('#chat');
-          return {
-            baseVisible: !!rb, srVisible: !!rs,
-            gapPx: rb && rs ? +(rb.top - rs.bottom).toFixed(2) : null,
-            overlap: overlap === null ? null : Math.round(overlap),
-            diag: {
-              srCls: sr ? sr.className : null,
-              srDisplay: sr ? getComputedStyle(sr).display : null,
-              srState: sr ? sr.dataset.state : null,
-              distBottom: chat ? Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight) : null,
-              stackOffset: sr ? getComputedStyle(sr).getPropertyValue('--nf-stack-offset') : null,
-            },
-          };        });
+        const coexist = await both(page);
         check('S4-search', '两枚同族同时在場时零重叠（搜索胶囊上抬一格）',
-          both.baseVisible && both.srVisible && both.overlap === 0 && both.gapPx >= 0,
-          JSON.stringify(both));
+          coexist.baseVisible && coexist.srVisible && coexist.overlapPx === 0 && coexist.gapPx >= 0,
+          JSON.stringify(coexist));
+        check('S4-search', '单槽互斥保持：基础槽恰一枚（搜索回跳占堆叠槽，不并列两枚基础胶囊）',
+          coexist.baseVisibleCount === 1, `baseVisibleCount=${coexist.baseVisibleCount}`);
+        check('S4-search', '只差一格：堆叠槽底缘距输入区 = 12+40（STACK_STEP），基础槽 12',
+          Math.abs(coexist.srGapToAnchor - 52) <= 2 && Math.abs(coexist.baseGapToAnchor - 12) <= 2,
+          JSON.stringify({ srGap: coexist.srGapToAnchor, baseGap: coexist.baseGapToAnchor }));
         check('S4-search', '零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
+        await page.screenshot({ path: join(SHOTS, 's4-coexist-1440-light.png') });
+      } finally { await context.close(); }
+    }
+
+    // ── S7 suppressReturn × 搜索回跳（批 B 回归：门闩与单槽互斥的交互）──────
+    // 作者令口径（真未读批 G1）：「点击未读胶囊之后不得原地变脸成回到底部」。
+    // 本组把这条门闩与搜索回跳放在同一条时间线上实测四件事：
+    //   ① 门闩在位时「回到底部」不被放出（而 320px 规则本来会放）；
+    //   ② 门闩不误杀合法的搜索回跳胶囊；
+    //   ③ 门闩期间基础槽为空 ⇒ 搜索胶囊独占槽位（gap 12，无幻影上抬）；
+    //   ④ 只有用户真实手势解除门闩 ⇒ 「回到底部」回来、搜索胶囊按自己的语义隐去。
+    {
+      groups.push({ name: 'S7-suppress', fails: [] });
+      const { page, context, errors } = await bootPage(browser, { viewport: { width: 1440, height: 900 }, theme: 'light' });
+      try {
+        // ① 离底 + 一批真实助手行（远离底部，且高到「跳到最早未读顶部」后仍距底 >320）
+        await page.evaluate(() => {
+          const e = document.querySelector('#chat');
+          e.scrollTop = Math.max(0, e.scrollHeight - e.clientHeight - 420);
+          e.dispatchEvent(new Event('scroll'));
+        });
+        await page.waitForTimeout(260);
+        await page.evaluate(() => {
+          const chatEl = document.querySelector('#chat');
+          // 行数按「跳到最早未读行顶部后仍距底 > 320px」定：着陆点在首条未读行顶部，
+          // 其余未读行与底部垫层就是剩余距底量（本夹具单行 ≈50px，24 行 ≈1200px）。
+          for (let i = 1; i <= 24; i += 1) {
+            const row = document.createElement('div');
+            row.className = 'row ai';
+            row.innerHTML = `<div class="bubble ai">未读池行 ${i}：一条把未读池和距底距离一起撑高的助手消息，占两行。</div>`;
+            chatEl.appendChild(row);
+          }
+        });
+        await page.waitForTimeout(600);
+        const seeded = await op(page, BASE, '#input-area');
+        check('S7-suppress', '离底期间到达真实消息 ⇒ 计数档在场（未读胶囊）',
+          !!seeded && !seeded.hidden && Number(seeded.unread) >= 1,
+          seeded && JSON.stringify({ text: seeded.text, unread: seeded.unread }));
+
+        // ② 点击未读胶囊 = 生产门闩路径（jumpToFirstUnreadRow ⇒ suppressReturn=true）
+        await page.click(BASE, { force: true });
+        await page.waitForTimeout(800);
+        const latched = await page.evaluate((sel) => {
+          const el = document.querySelector(sel);
+          const chat = document.querySelector('#chat');
+          return {
+            hidden: !el || el.classList.contains('hidden'),
+            unread: el ? el.dataset.unread : null,
+            text: el ? el.textContent : null,
+            dist: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight),
+          };
+        }, BASE);
+        check('S7-suppress', '前置：点击后距底仍 >320px（320px 规则本来会放出「回到底部」）',
+          latched.dist > 320, `dist=${latched.dist}`);
+        check('S7-suppress', '点击未读胶囊后：计数清零且「回到底部」未被放出（suppressReturn 门闩）',
+          latched.hidden && latched.unread === '0', JSON.stringify(latched));
+
+        // ③ 门闩在位时做一次搜索跳转：合法的搜索回跳胶囊必须照常出现
+        await searchJumpToHit(page);
+        await settleScroll(page, '#chat');
+        const srAlone = await both(page);
+        check('S7-suppress', '门闩不误杀合法搜索回跳：搜索胶囊在场（state=anchor）',
+          srAlone.srVisible && srAlone.srState === 'anchor', JSON.stringify({ srVisible: srAlone.srVisible, state: srAlone.srState }));
+        check('S7-suppress', '门闩未被程序化跳转释放：基础槽仍空（无「回到底部」）',
+          srAlone.baseVisible === false && srAlone.baseVisibleCount === 0,
+          JSON.stringify({ baseVisible: srAlone.baseVisible, baseVisibleCount: srAlone.baseVisibleCount }));
+        check('S7-suppress', '基础槽为空 ⇒ 搜索胶囊独占槽位（底缘距输入区 12，无幻影上抬）',
+          Math.abs(srAlone.srGapToAnchor - 12) <= 2 && srAlone.srVisible, `srGap=${srAlone.srGapToAnchor}`);
+        await page.screenshot({ path: join(SHOTS, 's7-latched-search-1440-light.png') });
+
+        // ④ 用户真实手势才是解除腿：门闩解除 ⇒「回到底部」回来，搜索胶囊按自身语义隐去
+        await page.mouse.move(4, 4);
+        await page.evaluate(() => {
+          document.querySelector('#chat').dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+        });
+        await page.waitForTimeout(400);
+        const released = await both(page);
+        check('S7-suppress', '用户真实滚动解除门闩 ⇒「回到底部」按 320px 规则回来',
+          released.baseVisible && released.baseVisibleCount === 1 && Math.abs(released.baseGapToAnchor - 12) <= 2,
+          JSON.stringify({ baseVisible: released.baseVisible, baseGap: released.baseGapToAnchor, dist: released.distBottom }));
+        check('S7-suppress', '同一次手势下搜索胶囊按自身语义隐去（不并列、不留幻影堆叠）',
+          released.srVisible === false, JSON.stringify({ srVisible: released.srVisible }));
+        check('S7-suppress', '零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally { await context.close(); }
     }
   }
@@ -655,6 +790,17 @@ try {
         await page.waitForTimeout(300);
         const m = await op(page, BASE, '#input-area');
         check('S5-mobile', '主窗滚离 ⇒ 同一枚胶囊在场', !!m && !m.hidden, m && m.cls);
+        // 命中失败时把「谁压在上面」一并报出来（红点定位面；本组红不是本批范围）。
+        if (m && !m.hitSelf) {
+          console.log('[diag-mobile-hit]', JSON.stringify(await page.evaluate((sel) => {
+            const el = document.querySelector(sel);
+            const r = el.getBoundingClientRect();
+            const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const chain = [];
+            for (let n = at; n && n !== document.body; n = n.parentElement) chain.push(n.tagName + (n.id ? `#${n.id}` : '') + (n.className && String(n.className) ? `.${String(n.className).trim().split(/\s+/).join('.')}` : ''));
+            return { at: chain.slice(0, 6), atRect: at ? at.getBoundingClientRect().toJSON() : null };
+          }, BASE)));
+        }
         check('S5-mobile', '375 视口内 + 浮层命中（聊天根在场时不被 dock 页压住）',
           !!m && m.inViewport && m.hitSelf && m.style.zIndex === '25',
           m && JSON.stringify({ inViewport: m.inViewport, hit: m.hitSelf, at: m.atCls, z: m.style.zIndex }));
@@ -706,6 +852,43 @@ try {
         REF.mobileFm = f;
         await page.screenshot({ path: join(SHOTS, 's5-mobile-friend-375-light.png') });
         check('S5-mobile', '零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
+      } finally { await context.close(); }
+    }
+
+    // ── S8 手机 375×812：搜索回跳 + 同族胶囊几何零重叠 ─────────────────────
+    // 手机层是另一套定位宿主（.mobile-page 收编），落位公式按视口矩形反算 —— 堆叠
+    // 必须与桌面同结论：两枚同在場、零重叠、堆叠槽恰上抬一格、基础槽恰一枚。
+    {
+      groups.push({ name: 'S8-mobile-search', fails: [] });
+      const { page, context, errors } = await bootPage(browser, { viewport: { width: 375, height: 812 }, theme: 'light', touch: true });
+      try {
+        check('S8-mobile-search', '独立交互层已激活（body.mobile-layer）',
+          await page.evaluate(() => document.body.classList.contains('mobile-layer')));
+        await searchJumpToHit(page);
+        await settleScroll(page, '#chat');
+        // 触发腿同 S4：追加一条真实新消息（**不滚**，搜索胶囊遇用户滚离即隐）
+        await page.mouse.move(4, 4);
+        await page.evaluate(() => {
+          const chatEl = document.querySelector('#chat');
+          const row = document.createElement('div');
+          row.className = 'row ai';
+          row.innerHTML = '<div class="bubble ai">手机共存态：离底期间到达的新消息</div>';
+          chatEl.appendChild(row);
+        });
+        await page.waitForTimeout(400);
+        const m = await both(page);
+        check('S8-mobile-search', '375 视口：两枚同族胶囊同时在場',
+          m.baseVisible && m.srVisible, JSON.stringify({ base: m.baseVisible, sr: m.srVisible }));
+        check('S8-mobile-search', '375 视口：零重叠 + 搜索胶囊在上（gap≥0）且整叠不出视口',
+          m.overlapPx === 0 && m.gapPx >= 0 && m.inViewport,
+          JSON.stringify({ overlap: m.overlapPx, gap: m.gapPx, inViewport: m.inViewport }));
+        check('S8-mobile-search', '375 视口：单槽互斥保持（基础槽恰一枚）',
+          m.baseVisibleCount === 1, `baseVisibleCount=${m.baseVisibleCount}`);
+        check('S8-mobile-search', '375 视口：堆叠槽 = 12+40、基础槽 = 12（与桌面同一式）',
+          Math.abs(m.srGapToAnchor - 52) <= 2 && Math.abs(m.baseGapToAnchor - 12) <= 2,
+          JSON.stringify({ srGap: m.srGapToAnchor, baseGap: m.baseGapToAnchor }));
+        await page.screenshot({ path: join(SHOTS, 's8-mobile-search-coexist-375-light.png') });
+        check('S8-mobile-search', '零 console error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally { await context.close(); }
     }
   }
