@@ -449,7 +449,9 @@ test.describe('⑦ 桌面与手机：可见、不越界、实拍取证', () => {
       }, sentId);
       expect(sent, '发出后气泡带引用牌').not.toBeNull();
       expect(sent.text, '引用牌标注第 2 张').toContain('第 2/3 张');
-      expect(sent.attCells, '引用牌只出该张一枚附件块（#4719 纯附件口径）').toBe(1);
+      expect(sent.hasIcon, '引用牌带类型图标块（#4719 纯附件引用仅保留图标块）').toBe(true);
+      // 单张引用只带被引那张：附件块最多 1 枚（绝不出整组 3 枚）。
+      expect(sent.attCells, '引用牌不带整组（≤1 枚附件块）').toBeLessThanOrEqual(1);
       await page.waitForTimeout(300);
       expect(errors).toEqual([]);
       await context.close();
