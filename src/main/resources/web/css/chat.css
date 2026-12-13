@@ -1527,6 +1527,20 @@
    整行收起 = 同 .row-empty-final 口径：不渲染 footer、不留空行与游离时间戳。
    DOM 保留（turnGroup 仍读 terminal / nfPhrase / data-ts，角标照旧）。 */
 #chat .row:has(> .bubble[data-nf-empty-output]) { display: none; }
+/* ═══ 行级收起戳（2026-12-13 修复批，作者 12:12 实拍「空白小气泡 + 空白 footer」）═══
+   上两条 `:has(> …)` 判据要求气泡是 `.row` 的**直接**子元素、且在 `#chat` 内——历史
+   分页面（`.history-page`）与任何中间包一层的渲染腿都漏判，空块行于是照旧留一枚
+   空白 footer。`outputTag` 的面盖章点现在同时给**行**打标（markZeroBlockFace /
+   applyOutputFace 单点），选择器不再依赖层级与容器身份：
+     · data-nf-empty-row ＝ 面渲染后**无任何可见内容** ⇒ 整行收起（气泡、footer、
+       行距、游离时间戳一概不显；DOM 保留，角标照旧可展开）；
+     · data-nf-zero-row  ＝ root 零块过程叙述（已折进角标）⇒ 不显 footer，气泡由
+       `hidden` 折起，点开角标看原文。
+   bot/temp 对话型会话的复原档在 botMode.css 同批登记。 */
+.row[data-nf-empty-row],
+.row:has(> .bubble[data-nf-empty-row]) { display: none; }
+.row[data-nf-zero-row] > .duration-badge,
+.row:has(> .bubble[data-nf-zero-row]) > .duration-badge { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- Message copy button ----------

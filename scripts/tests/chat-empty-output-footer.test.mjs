@@ -19,6 +19,7 @@ function el(html = '', tag = 'div', cls = '') {
     innerHTML: html,
     hidden: false,
     dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     parentNode: null,
     get textContent() {
       // 真实 DOM 语义：自身文本 + 已解析子元素的文本。
@@ -145,4 +146,47 @@ test('persistence.js 延迟腿落了先行空面戳（升级批前 footer 不闪
   const src = await readFile(new URL('src/main/resources/web/js/persistence.js', ROOT), 'utf8');
   assert.match(src, /nfDeferOutput = '1'/);
   assert.match(src, /bubble\.dataset\.nfEmptyOutput = '1'/);
+});
+
+// ═══ 2026-12-13 修复批（作者实机打回 Bug 2：空白小气泡 + 空白 footer 两连）═══════
+// 判据三件：① 空面/零块面同时给**行级键**打标（容器与层级无关的收起判据）；
+// ② chat.css 落了不依赖 `#chat`/直接子元素的行级规则（历史分页面同样命中）；
+// ③ 纪律面判据单点 isReportDisciplineFace —— 落盘行缺 isRoot 戳时按会话身份兜底，
+//    但**显式 false 绝不推翻**（非 root 会话的回复不得被吞）。
+
+test('空面 ⇒ 同时盖行级空面键（容器无关收起判据的载体）', async () => {
+  const { applyOutputFace } = await loadOutputTag();
+  const b = el();
+  assert.equal(applyOutputFace(b, '<report></report>', true), true);
+  assert.equal(b.dataset.nfEmptyRow, '1');
+});
+
+test('零块面（markZeroBlockFace）⇒ 同时盖行级零块键（footer 不提）', async () => {
+  const { markZeroBlockFace } = await loadOutputTag();
+  const b = el();
+  markZeroBlockFace(b, 'Noted (intermediate output from in-flight delegate; staying silent).');
+  assert.equal(b.dataset.nfZeroRow, '1');
+  assert.equal(b.dataset.nfZeroOutput, '1');
+  assert.equal(b.hidden, true);
+});
+
+test('chat.css 落了容器无关的行级收起规则（历史分页面/非直接子元素同样命中）', async () => {
+  const css = await readFile(new URL('src/main/resources/web/css/chat.css', ROOT), 'utf8');
+  assert.match(css, /\.row\[data-nf-empty-row\][\s\S]{0,120}\{\s*display:\s*none;/);
+  assert.match(css, /\.row\[data-nf-zero-row\] > \.duration-badge[\s\S]{0,120}\{\s*display:\s*none;/);
+});
+
+test('纪律面判据：戳优先、缺席按会话身份兜底、显式 false 绝不推翻、会话型恒假', async () => {
+  const { isReportDisciplineFace } = await loadOutputTag();
+  // 服务端明示 true ⇒ 纪律面（逐字旧行为）
+  assert.equal(isReportDisciplineFace({ stamp: true, conversational: false, rootAgentSession: false }), true);
+  // 服务端明示 false ⇒ 非纪律面（非 root 回复不得被吞 = 兜底安全边界）
+  assert.equal(isReportDisciplineFace({ stamp: false, conversational: false, rootAgentSession: true }), false);
+  // 戳缺席 + 根 Agent 会话 ⇒ 纪律面（真机形态：落盘行从不写 isRoot）
+  assert.equal(isReportDisciplineFace({ stamp: undefined, conversational: false, rootAgentSession: true }), true);
+  // 戳缺席 + 非根会话 ⇒ 非纪律面（普通会话逐字不变）
+  assert.equal(isReportDisciplineFace({ stamp: undefined, conversational: false, rootAgentSession: false }), false);
+  // 对话型会话（bot/temp）恒非纪律面，即使会话属于根 Agent
+  assert.equal(isReportDisciplineFace({ stamp: undefined, conversational: true, rootAgentSession: true }), false);
+  assert.equal(isReportDisciplineFace({ stamp: true, conversational: true, rootAgentSession: true }), false);
 });

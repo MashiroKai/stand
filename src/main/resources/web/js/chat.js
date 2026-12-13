@@ -79,7 +79,7 @@ import { startWorklineItem, doneWorklineItem, failWorklineItem, thinkingWorkline
 // Root agent DISPLAY name (single read point — rootName.js). Leaf module
 // (state.js only) ⇒ no cycle. Used only on display faces; mechanism keys stay
 // the literal "Nebula".
-import { isRootNamed, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootNamed, isRootAgentSession, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // askuser-dragdrop 实施批（2026-10-19，批 #551）：卡片作用域答复附件面（拖入即传
 // / 粘贴 / 点选；入口判据 = `answerAttachmentsAllowed`——只给开放题，secret/dirPicker/
 // 选择题卡一律静默无入口，作者修正①②）+ 历史卡「已回答 · 附 N 个文件」徽标。
@@ -99,7 +99,7 @@ function worklineLabel(rawLabel) {
 import { createMsgFooterBadge, renderDurationBadge } from './chat/durationBadges.js';
 // output 块语法批（作者令 2026-10-31）：<output> 包裹内容 = 用户可见全部——
 // 正常态只渲染块内（框外正文摘除），turn-header 角标展开见 outputTag.js。
-import { applyOutputFace, markZeroBlockFace } from './outputTag.js';
+import { applyOutputFace, isReportDisciplineFace, markZeroBlockFace } from './outputTag.js';
 import { bindCollapsibleToggle } from './chat/collapsible.js';
 // 输入行为包批（2026-11-02 作者令）：busy↔idle 按钮 chrome = input/composer.js
 // 统一状态机（主会话 setBusy/clearBusy 与 canvas ask 共用同一实现）。
@@ -1024,7 +1024,11 @@ export function finishAi(durationMs, model) {
     // 的那条消息——帧上 `isRoot === true` 才走摘除面；`false` 或旧帧（无戳）一律
     // 全文渲染，与改前逐字一致。无平衡块 ⇒ 全文渲染，但 root 面仍以 `report:true`
     // 过管线（散标签转义为字面文本，防被当成 HTML 块吞文）。
-    const rootFace = !isConversationalSession(activeView) && bubble._nfIsRoot === true;
+    const rootFace = isReportDisciplineFace({
+      stamp: bubble._nfIsRoot,
+      conversational: isConversationalSession(activeView),
+      rootAgentSession: isRootAgentSession(activeView.sessionId || state.activeSessionId),
+    });
     if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {
       // 零块 root（无平衡块）：过程叙述 ⇒ 盖零块戳并**折进角标**（markZeroBlockFace 置
       // hidden；turn-header 角标展开见原文，turnGroup 读戳）。非 root 逐字不变。

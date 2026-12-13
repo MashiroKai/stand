@@ -90,6 +90,18 @@ export function isRootNamed() {
   return state.rootAgentFileNamed === true;
 }
 
+/** 根 Agent 会话判据（2026-12-13 修复批 Bug 2）：该会话的 agent 就是根（机制键
+ *  [[ROOT_AGENT_KEY]]）。只读会话清单里的既成事实（`state.sessions[].agentName`），
+ *  不猜、不按名字推断。用途 = `<report>` 纪律面的会话级兜底：纪律是 root-only 的
+ *  产品规则，而逐条消息的服务端身份戳落盘时并不携带（见 outputTag.isReportDisciplineFace）。 */
+export function isRootAgentSession(sessionId) {
+  const sid = sessionId || state.activeSessionId;
+  if (!sid) return false;
+  const list = Array.isArray(state.sessions) ? state.sessions : [];
+  const meta = list.find(s => s && s.id === sid);
+  return !!(meta && String(meta.agentName || '') === ROOT_AGENT_KEY);
+}
+
 /** Authoritative persisted-name probe (askuser-bubblename batch, author
  *  2026-10-06 19:43 令 B-1): reads the ONE artifact the server's own display
  *  read point reads — `agents/Nebula/agent.json`'s `displayName` KEY

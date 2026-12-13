@@ -683,6 +683,19 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   display: flex !important;
 }
 
+/* 行级收起戳的复原档（2026-12-13 修复批，与 chat.css 的 `.row[data-nf-empty-row]` /
+   `.row[data-nf-zero-row] > .duration-badge` 同批登记）：会话型（bot/temp）回复本来
+   就不走 `<report>` 纪律，裸文本必须逐字可见 ⇒ 两条行级规则在此整体让位。 */
+#main[data-session-kind="bot"] #chat .row[data-nf-empty-row],
+#main[data-session-kind="temp"] #chat .row[data-nf-empty-row] {
+  display: flex !important;
+}
+
+#main[data-session-kind="bot"] #chat .row[data-nf-zero-row] > .duration-badge,
+#main[data-session-kind="temp"] #chat .row[data-nf-zero-row] > .duration-badge {
+  display: inline-flex !important;
+}
+
 #main[data-session-kind="bot"] #chat .nf-main-original,
 #main[data-session-kind="temp"] #chat .nf-main-original {
   display: block !important;
