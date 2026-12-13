@@ -1939,14 +1939,17 @@ export function buildPopArtifactRow(payload, opts) {
   // （同 ts + 同款键）」——本批两条防线让重复不再发生：
   //   ① 逐件 footer **不带时间档**（时间只在行信息条出现一次；基座 =
   //      chatItem.stackCardFooter，与叠卡展开态每卡 footer 同一枚组件）；
-  //   ② 行末信息条退成**时间档一枚**（多件组不再挂整组下载/收藏/引用操作条——它
-  //      紧贴最末一张卡，正是被误读成「最后一件的 footer」的那一条）。
+  //   ② 无叠卡的混排/多件组不再挂整组下载/收藏/引用操作条（它紧贴最末一张卡，正是被
+  //      误读成「最后一件的 footer」的那一条），只留时间档一枚。
   // 单件交付组（items.length === 1）**逐字保留**改前形态：行信息条 = 该件的
   // 时间+下载+收藏+引用（该件的 footer 与行 footer 同作用域，无需第二枚）。
-  // 叠卡（多张图折叠）合起态 = 一个可见块 ⇒ 它的块级键（ZIP + 星标）挂在本块
-  // 下方，作用域 = 叠卡内各件（SFP-REQ-001 的「合起态整组下载」语义按块成立）；
-  // 展开态仍是每卡自己的 footer（组件既有分态，未改）。行级引用（整条消息）与逐件
-  // 引用在 msgQuote 的 rAF 收敛里分流：叠卡在场 ⇒ 引用钮挂在**本条卡区操作条**
+  // 叠卡（多张图折叠）合起态 = 一个可见块 ⇒ 它的**块级条就是该块唯一操作行**：
+  // **时间 + ZIP + 星标 + 引用**（作者令 2026-12-13 19:47「把时间并进叠卡条，去掉
+  // 多余时间行」——与用户发送的叠卡单行逐字同形，行末不再另出一枚孤立时间条），
+  // 作用域 = 叠卡内各件（SFP-REQ-001 的「合起态整组下载」语义按块成立）；
+  // 展开态仍是每卡自己的 footer（组件既有分态，未改），整组条退场且**时间节点移到
+  // 行末时间条**（同一节点搬迁，绝不复制）；收起即回到单行。行级引用（整条消息）与
+  // 逐件引用在 msgQuote 的 rAF 收敛里分流：叠卡在场 ⇒ 引用钮挂在**本条卡区操作条**
   // （`.pop-group > .pop-stack-group-footer`，与用户媒体行的整组徽章同一枚组件、
   // 同一个挂点函数 ⇒ 叠卡视角下卡片旁就是引用入口，作者令 2026-12-13 对齐）；
   // 文件件各件自己的 footer 承载逐件引用，互不串项。
@@ -1971,9 +1974,11 @@ export function buildPopArtifactRow(payload, opts) {
       quoteDescFor: (it, i) => stackItemQuoteDesc(it, i, media.length),
     });
     group.appendChild(stackArea);
-    // 合起态块级键（ZIP + 星标）：作用域 = 本叠卡内的媒体件（块 = 本叠卡的可见面）。
+    // 合起态块级条 = 该叠卡的**唯一操作行**：时间 + ZIP + 星标 + 引用（作者令 2026-12-13
+    // 19:47「把时间并进叠卡条，去掉多余时间行」）——时间档随 ts 传入本条，行末不再另出
+    // 一枚孤立时间条；作用域 = 本叠卡内的媒体件（块 = 本叠卡的可见面）。
     if (multi) {
-      stackFooter = buildMediaRowFooterBadge(media, 0, media);
+      stackFooter = buildMediaRowFooterBadge(media, ts, media);
       if (stackFooter) group.appendChild(stackFooter);
     }
   }
@@ -2004,22 +2009,38 @@ export function buildPopArtifactRow(payload, opts) {
     warn.textContent = t('chat.popFailed', { n: Number(payload.fileRefs.failed) }) + (reasons ? ' — ' + reasons : '');
     group.appendChild(warn);
   }
-  // 行信息条：单件组 = 该件的全套（装配单点 buildMediaRowFooterBadge，逐字保留改前
-  // 形态）；多件组 = **只留时间档**（动作逐件归各自 footer，见上方逐件批注）。
-  const badge = multi
-    ? stackGroupFooter({ items: [], ts })
-    : buildMediaRowFooterBadge(items, ts, items);
+  // 行信息条：**叠卡在场时不再出**（时间已并入卡区条 = 单行，见上）；单件组 = 该件的
+  // 全套（装配单点 buildMediaRowFooterBadge，逐字保留改前形态）；无叠卡的多件组 =
+  // 只留时间档（动作逐件归各自 footer，见上方逐件批注）。
+  const badge = stackArea
+    ? null
+    : (multi ? stackGroupFooter({ items: [], ts }) : buildMediaRowFooterBadge(items, ts, items));
   if (badge && badge.childElementCount > 0) row.appendChild(badge);
-  // 合起态块级键的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级键退场，逐卡 footer 承担）。
-  // 🔴 监听挂在**块级键本身的存在性**上，不挂在行信息条上（叠卡引用入口对齐批
-  // 2026-12-13）：叠卡卡区操作条现在是引用钮的宿主（msgQuote.mountQuoteFooterButton
+  // 合起态块级条的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级条退场，逐卡 footer 承担）。
+  // 🔴 监听挂在**块级条本身的存在性**上，不挂在行信息条上（叠卡引用入口对齐批
+  // 2026-12-13）：叠卡卡区操作条是引用钮的宿主（msgQuote.mountQuoteFooterButton
   // 对 `.pop-group > .pop-stack-group-footer` 优先挂钮），无时间戳的行信息条会被弃
   // （childElementCount === 0）——若仍按 `badge` 是否入行来决定是否挂监听，这类行的
   // 块级条在展开后就不会退场，会与逐卡 footer 重复显示（作者报障的「一套工具栏」形态）。
+  // 🔴 时间**只有一个节点**（绝不复制/绝不双时间行）：合起态在卡区条内（单行 = 时间 +
+  // 下载 + 星标 + 引用，与用户发送的叠卡逐字同形）；展开态整组条退场 ⇒ 同一条时间节点
+  // 移到行末时间条（作者令 2026-12-13 19:47 第 2 条「展开时时间不丢、收起回单行」）。
   if (stackArea && stackFooter) {
+    const timeEl = stackFooter.querySelector('.duration-badge-time');
+    let rowTimeBar = null;
     stackArea.addEventListener(EVENTS.NF_POP_EXPANDED, (e) => {
       const d = /** @type {CustomEvent} */ (e).detail;
-      stackFooter.style.display = d && d.expanded ? 'none' : '';
+      const expanded = !!(d && d.expanded);
+      stackFooter.style.display = expanded ? 'none' : '';
+      if (!timeEl) return;
+      if (expanded) {
+        if (!rowTimeBar) rowTimeBar = stackGroupFooter({ items: [], ts: 0 });
+        if (!rowTimeBar.isConnected) row.appendChild(rowTimeBar);
+        rowTimeBar.appendChild(timeEl);
+      } else {
+        if (rowTimeBar && rowTimeBar.contains(timeEl)) stackFooter.insertBefore(timeEl, stackFooter.firstChild);
+        if (rowTimeBar && rowTimeBar.isConnected) rowTimeBar.remove();
+      }
     });
   }
   return row;

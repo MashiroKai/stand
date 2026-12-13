@@ -108,6 +108,12 @@ const READ_ENTRY = (rowId) => {
     inCardArea: !!(rect && cardRect && rect.left >= cardRect.left - 80 && rect.right <= rowRect.right + 1),
     sameBarAsDl: !!(btn && btn.parentElement.querySelector('.msg-dl')),
     sameBarAsFav: !!(btn && btn.parentElement.querySelector('.msg-fav')),
+    // 单行合行（作者令 2026-12-13 19:47）：时间必须在**同一条**里，且整行只有一条
+    // 时间节点、行末不再有孤立时间条。
+    barHasTime: !!(bar && bar.querySelector('.duration-badge-time')),
+    barKidsOrder: bar ? Array.from(bar.children).map(c => c.className) : [],
+    rowBarCount: row.querySelectorAll(':scope > .duration-badge').length,
+    timeNodeCount: row.querySelectorAll('.duration-badge-time').length,
     barText: bar ? bar.textContent.replace(/\s+/g, ' ').trim() : '',
     rowBarKids: Array.from(row.querySelectorAll(':scope > .duration-badge')).map(b => Array.from(b.children).map(c => c.className)),
     quoteCountInRow: row.querySelectorAll('.msg-quote-btn, .msg-quote-item-btn').length,
@@ -184,6 +190,9 @@ const READ_USER_ENTRY = (rowId) => {
     barTag: bar ? bar.dataset.nfStackFooter || '' : '',
     sameBarAsDl: !!(btn && btn.parentElement.querySelector('.msg-dl')),
     size: btn ? [Math.round(btn.getBoundingClientRect().width), Math.round(btn.getBoundingClientRect().height)] : null,
+    // 单行形态（时间 + 下载 + 星标 + 引用同条）= 本批要对齐的目标形状。
+    barKidsOrder: bar ? Array.from(bar.children).map(c => c.className) : [],
+    barHasTime: !!(bar && bar.querySelector('.duration-badge-time')),
   };
 };
 
@@ -205,6 +214,11 @@ test.describe('①② 助手图片叠卡合起态：卡区内引用入口 + 命�
     expect(entry.sameBarAsDl, '与下载键同一条（卡旁操作条）').toBe(true);
     expect(entry.sameBarAsFav, '与收藏星同一条').toBe(true);
     expect(entry.inCardArea, '入口落在卡区内、不越出行框').toBe(true);
+    // 单行合行（作者令 2026-12-13 19:47「把时间并进叠卡条，去掉多余时间行」）：
+    expect(entry.barHasTime, '时间与下载/星标/引用在**同一条**里').toBe(true);
+    expect(entry.timeNodeCount, '整行只有一条时间节点（绝不双时间行）').toBe(1);
+    expect(entry.rowBarCount, '行末不再有孤立的单独时间条').toBe(0);
+    expect(entry.barKidsOrder.length, '条内时间 + 三类动作一体').toBeGreaterThanOrEqual(4);
     expect(entry.visibleQuoteCount, '合起态可见的引用入口只有 1 枚（卡区条那枚；行信息条不重复）').toBe(1);
     expect(entry.stackFront, '合起态当前张 = 第 1 张').toBe(0);
     expect(entry.stackTotal).toBe(3);
@@ -268,7 +282,7 @@ test.describe('③ 切换顶层图片后引用跟随当前张', () => {
 /* ═══════ ④ 展开态不退化 ═══════ */
 
 test.describe('④ 展开态：卡区条退场、逐卡引用命中该件', () => {
-  test('展开后卡区条隐身、逐卡 footer 引用命中自己那一件；行信息条不变', async ({ browser }) => {
+  test('展开后卡区条隐身、时间回落行末不丢失；收起回单行且无双时间行', async ({ browser }) => {
     const { context, page, errors } = await newPage(browser);
     const msgId = await page.evaluate(RENDER_POP, { n: 3, ts: null, tag: 'pop' });
     await page.waitForFunction((id) => !!window.__rowById(id).querySelector('.pop-group > .pop-stack-group-footer .msg-quote-btn'), msgId, { timeout: 5000 });
@@ -278,9 +292,13 @@ test.describe('④ 展开态：卡区条退场、逐卡引用命中该件', () =
       const row = window.__rowById(id);
       const bar = row.querySelector('.pop-group > .pop-stack-group-footer');
       const cards = Array.from(row.querySelectorAll('.pop-expanded-card'));
+      const rowTimeBars = Array.from(row.querySelectorAll(':scope > .duration-badge'))
+        .filter(b => b.querySelector('.duration-badge-time'));
       return {
         barDisplay: bar ? getComputedStyle(bar).display : '',
-        rowBarTime: row.querySelectorAll(':scope > .duration-badge .duration-badge-time').length,
+        timeNodeCount: row.querySelectorAll('.duration-badge-time').length,
+        // 展开态：时间必须还在（回落行末时间条），且只有一条
+        rowTimeVisible: rowTimeBars.filter(b => b.getBoundingClientRect().height > 0).length,
         cards: cards.length,
         cardQuotes: cards.map(c => !!c.querySelector('.pop-item-footer .msg-quote-item-btn')),
         cardDl: cards.map(c => !!c.querySelector('.pop-item-footer .msg-dl')),
@@ -291,7 +309,8 @@ test.describe('④ 展开态：卡区条退场、逐卡引用命中该件', () =
     }, msgId);
     expect(expanded.cards, '展开列三行在场').toBe(3);
     expect(expanded.barDisplay, '展开 ⇒ 卡区整组条退场（不与逐卡 footer 重复）').toBe('none');
-    expect(expanded.rowBarTime, '行信息条时间档不退场').toBe(1);
+    expect(expanded.timeNodeCount, '展开态仍是唯一一条时间节点（不复制）').toBe(1);
+    expect(expanded.rowTimeVisible, '展开态时间不丢失（回落行末时间条且可见）').toBe(1);
     expect(expanded.cardQuotes, '逐件 footer 各有引用键').toEqual([true, true, true]);
     expect(expanded.cardDl, '逐件下载键不变').toEqual([true, true, true]);
     expect(expanded.cardFav, '逐件收藏星不变').toEqual([true, true, true]);
@@ -310,6 +329,27 @@ test.describe('④ 展开态：卡区条退场、逐卡引用命中该件', () =
     expect(itemQuote.itemIndex, '展开态第 2 行引用第 2 件').toBe(1);
     expect(itemQuote.names).toEqual(['pop-1.png']);
     expect(itemQuote.excerpt).toContain('第 2/3 张');
+
+    // 收起 ⇒ 回到单行合并态：时间回到卡区条内、行末孤立时间条消失、仍只有一条时间节点。
+    const collapsed = await page.evaluate(async (id) => {
+      const row = window.__rowById(id);
+      row.querySelector('.pop-stack-area .pill').click();
+      await new Promise(r => setTimeout(r, 400));
+      const bar = row.querySelector('.pop-group > .pop-stack-group-footer');
+      const rowBars = Array.from(row.querySelectorAll(':scope > .duration-badge'));
+      return {
+        timeNodeCount: row.querySelectorAll('.duration-badge-time').length,
+        barHasTime: !!(bar && bar.querySelector('.duration-badge-time')),
+        barVisible: !!(bar && bar.getBoundingClientRect().height > 0),
+        rowBarCount: rowBars.length,
+        visibleQuotes: Array.from(row.querySelectorAll('.msg-quote-btn')).filter(b => b.getBoundingClientRect().height > 0).length,
+      };
+    }, msgId);
+    expect(collapsed.timeNodeCount, '收起后仍只有一条时间节点').toBe(1);
+    expect(collapsed.barHasTime, '收起后时间回到卡区单行内').toBe(true);
+    expect(collapsed.barVisible, '卡区条重新可见').toBe(true);
+    expect(collapsed.rowBarCount, '收起后行末零孤立时间条').toBe(0);
+    expect(collapsed.visibleQuotes, '收起后可见引用入口仍 1 枚').toBe(1);
     expect(errors).toEqual([]);
     await context.close();
   });
@@ -373,6 +413,10 @@ test.describe('⑥ 用户叠卡对照（同挂点同组件）', () => {
     expect(pop.barTag, '两面入口都挂在整组条（data-nf-stack-footer="group"）').toBe(user.barTag);
     expect(pop.sameBarAsDl, '助手侧与下载键同条').toBe(user.sameBarAsDl);
     expect(pop.btnSize, '两面入口尺寸相同').toEqual(user.size);
+    // 单行合行（作者令 2026-12-13 19:47）：条内元素序列逐字同形（时间 → 分隔 → 下载 →
+    // 星标 → 引用），两面再无「按钮一条 + 下面孤零零时间一条」的差异。
+    expect(pop.barHasTime, '助手侧条内有时间档').toBe(user.barHasTime);
+    expect(pop.barKidsOrder, '两面操作条元素序列逐字相同（单行合行）').toEqual(user.barKidsOrder);
     // 同框对照实拍（作者审阅用）：用户侧 vs 助手侧的操作条。
     await page.waitForTimeout(700);
     await page.locator(`#chat .row.user-media[data-msg-id="${ids.userMsg}"]`).first().screenshot({ path: path.join(SHOTS, 'parity-user-stack-bar.png') });
@@ -467,7 +511,9 @@ test.describe('⑧ 无时间戳行（历史重放缺 ts）', () => {
     const msgId = await page.evaluate(RENDER_POP, { n: 3, ts: 0, tag: 'nots' });
     await page.waitForFunction((id) => !!window.__rowById(id).querySelector('.pop-group > .pop-stack-group-footer .msg-quote-btn'), msgId, { timeout: 5000 });
     const entry = await page.evaluate(READ_ENTRY, msgId);
-    expect(entry.rowBarKids, '缺 ts ⇒ 行信息条被弃用（改前正因如此整行无入口）').toEqual([]);
+    expect(entry.rowBarKids, '缺 ts 且叠卡在场 ⇒ 行末零条（时间只在卡区条内）').toEqual([]);
+    expect(entry.timeNodeCount, '缺 ts ⇒ 整行零时间节点（无处可丢）').toBe(0);
+    expect(entry.barHasTime, '缺 ts ⇒ 卡区条无时间档（零假时间）').toBe(false);
     expect(entry.hasBtn, '卡区内引用入口仍在场').toBe(true);
     expect(entry.btnVisible).toBe(true);
     const q = await page.evaluate(CLICK_ENTRY, msgId);
