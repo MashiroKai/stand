@@ -57,6 +57,12 @@ object KillPermit:
     case DispatcherTurnFinished // 分发器收工（本 turn 正常结束后的收尾）
     case ScheduleWindowClosed // 排程窗口关闭（schedule window closed：系统按排程表收工）
     case ChildTerminalReap // 子代理终态收割（subagent reaped at terminal：父终局后的确定性随动）
+    // 死体收殓 / 硬事实终态化（作者 2026-12-13 裁定 ②「同意新增 Cause.DeadBodySettled 归入
+    // lifecycle（推荐）」）：对象已死或确定性硬事实已成立时的收尾动作——错误族冻结的
+    // FreezeSession、看门狗阶梯对已无争议会话的结构动作、L3 挂起信号的 SuspendAndResume。
+    // 与其余四员的界线：这里**没有任何嫌疑人可问**（会话已死 / 阈值已硬命中），
+    // 因此既不是 detector 的独断，也不是人的点击。
+    case DeadBodySettled
 
   /**
    * 授权来源（审计面，落 `kill-gate-permit` 行）。
@@ -257,6 +263,18 @@ object KillPermit:
   def parentDeleted(suspectId: String, nowMs: Long = System.currentTimeMillis()): Permit =
     lifecycle(Action.StopChild, Cause.ParentSessionDeleted, suspectId, nowMs)
 
+  /**
+   * **死体收殓 / 硬事实终态化**（作者 2026-12-13 裁定）：无授权人、无嫌疑可问的确定性收尾
+   * （对象已死、或阈值/硬事实已经成立）。`reason` 必留——它替代了判官的判词。
+   */
+  def deadBodySettled(
+    suspectId: String,
+    action: Action,
+    reason: String,
+    nowMs: Long = System.currentTimeMillis()
+  ): Permit =
+    lifecycle(action, Cause.DeadBodySettled, suspectId, nowMs, reason = reason)
+
   /** 分发器收工（本 turn 正常结束后的收尾）。 */
   def dispatcherFinished(suspectId: String, nowMs: Long = System.currentTimeMillis()): Permit =
     lifecycle(Action.StopChild, Cause.DispatcherTurnFinished, suspectId, nowMs)
@@ -361,14 +379,17 @@ object KillPermit:
     cause: Cause,
     suspectId: String,
     nowMs: Long,
-    ttlMs: Long = DefaultTtlMs
+    ttlMs: Long = DefaultTtlMs,
+    /** 收尾原因（可空）。给了就进审计行——`DeadBodySettled` 用它替代「判官的判词」。 */
+    reason: String = ""
   ): Permit =
     LifecyclePermitImpl(
       s"lifecycle-$cause-${action.toString}-$suspectId",
       suspectId,
       action,
       cause,
-      s"lifecycle teardown ($cause) — no authorization needed",
+      if reason.isEmpty then s"lifecycle teardown ($cause) — no authorization needed"
+      else s"$reason (lifecycle cause=$cause)",
       nowMs,
       nowMs + ttlMs
     )

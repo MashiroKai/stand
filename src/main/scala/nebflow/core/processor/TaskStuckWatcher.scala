@@ -1434,9 +1434,11 @@ object TaskStuckWatcher:
     reason: String,
     nowMs: Long = System.currentTimeMillis()
   ): nebflow.shared.killgate.KillPermit.Permit =
-    // 统一的过渡票签发原语（`detector` 的具名别面）：门禁 V8 按 `detectorKill(` 计点，
-    // 因此本单点必须走这个名字——「19 处 → 1 处」这个读数才是可核对的。
-    nebflow.shared.killgate.KillPermit.detectorKill(sessionId, action, reason, nowMs)
+    // 收尾形态判定（作者 2026-12-13 裁定 ②）：阶梯动作只发生在**已被判死且在收殓**的
+    // 会话上——`recoverUngated` 的先决条件是该会话本拍命中硬判据、且判官闸（`suspectGate`）
+    // 没有把这一拍拦下（判官说 pass/转人工时本函数根本不进）。换言之这里问不了任何人：
+    // 会话已在终局，动作是收殓。因此归 `lifecycle` + `Cause.DeadBodySettled`（签票点 −1）。
+    nebflow.shared.killgate.KillPermit.deadBodySettled(sessionId, action, reason, nowMs)
 
   private def approvalPort(rec: AgentRecord): KillGate.Port =
     new KillGate.Port:

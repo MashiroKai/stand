@@ -22,7 +22,8 @@
     "ParentSessionDeleted",
     "DispatcherTurnFinished",
     "ScheduleWindowClosed",
-    "ChildTerminalReap"
+    "ChildTerminalReap",
+    "DeadBodySettled"
   ],
   "lifecycleAllowedFiles": [
     "src/main/scala/nebflow/shared/killgate/KillPermit.scala",
@@ -37,7 +38,10 @@
     "src/main/scala/nebflow/core/project/ProjectUnmount.scala",
     "src/main/scala/nebflow/agent/AgentActor.scala",
     "src/main/scala/nebflow/agent/AgentProcessing.scala",
-    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala"
+    "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
+    "src/main/scala/nebflow/agent/AgentFrozen.scala",
+    "src/main/scala/nebflow/core/project/NodeRecovery.scala",
+    "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala"
   ],
   "detectorFiles": [
     "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
@@ -47,24 +51,9 @@
   ],
   "detectorSignSites": [
     {
-      "file": "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-      "count": 1,
-      "reason": "看门狗阶梯腿：19 处自签票已收敛为**单点** `ladderTicket`（P3 棘轮）。阶梯每级仍走过渡票（来源如实记 detector），换判官票只改这一处（P4）。"
-    },
-    {
-      "file": "src/main/scala/nebflow/agent/AgentFrozen.scala",
-      "count": 1,
-      "reason": "错误族冻结（error-family freeze）——P3/P4 改判官票后归零"
-    },
-    {
       "file": "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
       "count": 1,
       "reason": "轮次重试帽——P4 A7 改判官票后归零"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-      "count": 1,
-      "reason": "stuck 恢复挂起（L3 suspendNode 的 Cancelled 票）——P3/P4 改判官票后归零"
     },
     {
       "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",

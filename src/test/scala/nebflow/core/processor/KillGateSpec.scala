@@ -56,7 +56,7 @@ class KillGateSpec extends FunSuite:
     assertEquals(q.consume(Action.StopChild, "s-1", now + KillPermit.DefaultTtlMs), Right(()))
   }
 
-  test("cause is a closed enum of exactly five lifecycle teardown causes (3 + author ruling 2026-12-13)") {
+  test("cause is a closed enum of exactly six lifecycle teardown causes (3 + rulings 2026-12-13 1/3 + ②)") {
     assertEquals(
       Cause.values.map(_.toString).toSet,
       Set(
@@ -65,9 +65,18 @@ class KillGateSpec extends FunSuite:
         "DispatcherTurnFinished",
         // 作者 2026-12-13 裁定（1/3）：两处确定性收尾归入 lifecycle，封闭枚举随之扩两员。
         "ScheduleWindowClosed",
-        "ChildTerminalReap"
+        "ChildTerminalReap",
+        // 作者 2026-12-13 裁定（②，P4 起点）：死体收殓/硬事实终态化——无嫌疑人可问的收尾。
+        "DeadBodySettled"
       )
     )
+  }
+
+  test("deadBodySettled keeps the settle reason on the permit (it replaces the judge's verdict)") {
+    val p = KillPermit.deadBodySettled("s-7", Action.FreezeSession, "error-family freeze: LlmTransient", now)
+    assertEquals(p.source, KillPermit.Source.Lifecycle)
+    assertEquals(p.id, "lifecycle-DeadBodySettled-FreezeSession-s-7")
+    assert(p.auditFields.exists((k, v) => k == "reason" && v.contains("error-family freeze")), p.auditFields.toString)
   }
 
   test("human and lifecycle permits keep their authorizing party on the audit line") {

@@ -595,7 +595,10 @@ private[project] trait NodeRecovery:
               (sup ! AgentEvent.Cancelled(
                 sessionId,
                 s"${NodeEngine.SuspendReasonPrefix}): $reason",
-                nebflow.shared.killgate.KillPermit.detectorKill(
+                // L3 挂起信号的票：外层票已在上面被 `consume` 掉（一票一动作），随消息走的
+                // 这张是同一收尾动作的第二张凭据。作者 2026-12-13 裁定：这类「恢复已不可能/
+                // 硬阈值命中」的收尾归 `lifecycle` + `Cause.DeadBodySettled`（签票点 −1）。
+                nebflow.shared.killgate.KillPermit.deadBodySettled(
                   sessionId,
                   nebflow.shared.killgate.KillPermit.Action.SuspendAndResume,
                   reason

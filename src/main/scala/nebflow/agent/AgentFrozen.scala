@@ -163,8 +163,11 @@ private[agent] object AgentFrozen:
           Some(System.currentTimeMillis() + resumeInMs),
           reason,
           Some(Option(error.getMessage).getOrElse("unknown").take(200)),
-          // 错误族冻结 = 引擎自身判定的 FreezeSession（检测器腿的过渡票；判官腿在 P2 接管）
-          nebflow.shared.killgate.KillPermit.detectorKill(
+          // 错误族冻结 = 引擎自身判定的 FreezeSession。**不是检测器的独断**：这里的会话
+          // 已经因为确定性错误族（LlmTransient/Network/ProviderDown/RestartRecovery）
+          // 连续失败到硬阈值——没有嫌疑人可问、也没有人能点，属「硬事实终态化」。
+          // 作者 2026-12-13 裁定：归 `lifecycle` + `Cause.DeadBodySettled`（签票点 −1）。
+          nebflow.shared.killgate.KillPermit.deadBodySettled(
             state.sessionId.getOrElse(""),
             nebflow.shared.killgate.KillPermit.Action.FreezeSession,
             s"error-family freeze: ${reasonStr(reason)}"

@@ -46,7 +46,7 @@ object TaskStuckWatcher {
 test('a registered call site passes the gate', (t) => {
   const root = fixture(t, {
     'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': cleanWatcher(
-      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.detectorKill("s", KillPermit.Action.CancelInflight, "spec"))'
+      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.deadBodySettled("s", KillPermit.Action.CancelInflight, "spec"))'
     ),
   });
   const r = run(root);
@@ -57,7 +57,7 @@ test('a registered call site passes the gate', (t) => {
 test('negative control: a call site in an unregistered file turns the gate red', (t) => {
   const root = fixture(t, {
     'src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala': cleanWatcher(
-      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.detectorKill("s", KillPermit.Action.CancelInflight, "spec"))'
+      'nebflow.core.LlmRuntimePort.cancelInflightFor("s", KillPermit.deadBodySettled("s", KillPermit.Action.CancelInflight, "spec"))'
     ),
     // 新写的杀法面：没登记
     'src/main/scala/nebflow/agent/SomeNewThing.scala': `package nebflow.agent
