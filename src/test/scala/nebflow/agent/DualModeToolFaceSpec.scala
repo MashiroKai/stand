@@ -91,14 +91,34 @@ class DualModeToolFaceSpec extends FunSuite:
       probeDef,
       AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "")
     )
+    // 转交通道统一批（2026-12-12）：旧 ask 专属转交工具（message_record_search 等）
+    // 不存在于任何授权面；统一交办通道 = SendMessage。
+    // SendMessage 的**授权面**按阶段 2d 裁定收口（buildAllowedToolSet 单点，逐腿对应）：
+    //   · Root 面（RootOrchestrationTools，isRoot 剥离集不含 UserFacingOnlyTools）——
+    //     delegateMode 在 buildAllowedToolSet 已弃用（val _ = ...），Root 全 mode 在场；
+    //   · user-facing standalone bot（isUserFacingStandaloneBot：depth 0、非 flow/team、
+    //     非 ConvergedAgentNames、名字不在 Executor/Subagent/SubagentWorker 排除表）——
+    //     custom-bash / custom-read 走这一腿，delegateSession=true（kernel/dispatcher
+    //     mode）即出局；
+    //   · ask / temp 面（UserFacingOnlyTools 原集）。
+    // 收敛名短路面（ConvergedAgentNames：nebflow / subagent / subagent-worker）与
+    // delegate-mode 面经 stripSet 剥除 ⇒ 不授能；`*` 声明也不再授能（D.1-11）。
+    val rootName = nebflow.actor.RootAgentIdentity.Name
     for definition <- definitions; mode <- List(None, Some("kernel"), Some("dispatcher")) do
       val face = CoreProbe.allowedWithDelegateMode(definition, delegateSession = mode.isDefined, delegateMode = mode)
       assert(face.contains("Bash"), clue(definition.name))
       assert(!face.contains("message_record_search"))
-      // 转交通道统一批（2026-12-12）：非 ask 角色照样只拿 SendMessage（bot: 目标即统一
-      // 交办通道），旧 ask 专属转交工具已不存在于任何授权面。
-      assert(face.contains("SendMessage"))
       assert(!face.contains("GitQuery"))
+      val sendMessageExpected =
+        if definition.name == rootName then true
+        else if AgentCore.ConvergedAgentNames.contains(definition.name) then false
+        else mode.isEmpty
+      if sendMessageExpected then assert(face.contains("SendMessage"), clue(definition.name))
+      else
+        assert(
+          !face.contains("SendMessage"),
+          s"${definition.name} (delegateMode=$mode) 不在 user-facing standalone 面——SendMessage 授权不落此面（阶段 2d D.1-11）"
+        )
   }
 
   override def beforeEach(context: munit.BeforeEach): Unit =

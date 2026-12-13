@@ -336,10 +336,19 @@ class DaemonLifecycleSpec extends FunSuite:
     assert(children.nonEmpty, "expected sh to have spawned sleep children")
 
     nebflow.core.util.ProcessTree.killProcessTree(proc.toHandle).unsafeRunSync()
-    Thread.sleep(400)
+
+    // SIGTERM/SIGKILL 已由 killProcessTree 送达（TERM→5s→KILL→resweep 的硬化为
+    // T6 既有契约）；进程从「被杀」到 `/proc/<pid>` 消失还要等 init/subreaper 收尸
+    // ——CI 高载下固定 400ms 拍会读到尚未收尸的僵尸态（runner 2026-12-13 实证：
+    // kill 已送达、400ms 后 isAlive 仍真）。改为有界轮询至消失，判据强度不变
+    // （超时仍红：5s 内收不了尸的环境同样说明树没死透）。
+    val deadline = System.currentTimeMillis() + 5000L
+    var survivors = children.filter(ph => isAlive(ph.pid))
+    while survivors.nonEmpty && System.currentTimeMillis() < deadline do
+      Thread.sleep(100)
+      survivors = children.filter(ph => isAlive(ph.pid))
 
     assert(!isAlive(rootPid), s"root $rootPid still alive")
-    val survivors = children.filter(ph => isAlive(ph.pid))
     assertEquals(survivors.map(_.pid), Nil, s"descendants still alive: ${survivors.map(_.pid).mkString(", ")}")
   }
 

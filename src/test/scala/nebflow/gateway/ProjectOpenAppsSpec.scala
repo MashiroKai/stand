@@ -264,9 +264,12 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
       )
       val probe = new FakeProbe(Set(appExe, shim))
       assertEquals(ProjectOpenApps.resolveGuiExe(shim, probe), Some(appExe))
-      // 绝对路径写法同样解析
-      val other = writeText(dir.resolve("bin").resolve("cursor.cmd"), s"start \"\" \"$appExe\" %*\r\n")
-      assertEquals(ProjectOpenApps.resolveGuiExe(other, new FakeProbe(Set(appExe, other))), Some(appExe))
+      // 绝对路径写法同样解析。windows 批语法只认**盘符绝对路径**——探测面交给
+      // FakeProbe（任 string，真盘无需存在）；真 shim 文本落真盘（相对式那条已用
+      // 真件钉过盘上解析）。这样两条腿在 Linux/macOS 测试宿主上同样可判。
+      val absTarget = "C:\\tools\\Code.exe"
+      val other = writeText(dir.resolve("bin").resolve("cursor.cmd"), s"start \"\" \"$absTarget\" %*\r\n")
+      assertEquals(ProjectOpenApps.resolveGuiExe(other, new FakeProbe(Set(absTarget, other))), Some(absTarget))
       // 解析不出来 ⇒ None（前端回落通用图标），绝不返回 shim 自己
       val opaque = writeText(dir.resolve("bin").resolve("mystery.cmd"), "echo hi\r\n")
       assertEquals(ProjectOpenApps.resolveGuiExe(opaque, new FakeProbe(Set(opaque))), None)

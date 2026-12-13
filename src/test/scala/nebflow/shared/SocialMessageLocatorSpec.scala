@@ -34,12 +34,26 @@ final class SocialMessageLocatorSpec extends munit.FunSuite:
       assertEquals(p.uri, uri)
     }
 
+  test("bot locator is a first-class accept-set member (聊天检索统一批1 contract)"):
+    // facbdb57f 把 `bot` 收进 LocatorKinds（Scala + JS socialLocator.js 同款）：
+    // `nfmsg://bot/<sid>?m=<mid>` 是「跳转到某会话的某条消息」的唯一线上形态，
+    // conversationId = 会话 id、messageId = 消息身份 mid（非数字）。
+    val parsed = SocialMessageLocator.parse("nfmsg://bot/conv-1?m=1")
+    assert(parsed.isRight, clue(parsed))
+    val loc = parsed.toOption.get
+    assertEquals(loc.kind, "bot")
+    assertEquals(loc.conversationId, "conv-1")
+    assertEquals(loc.messageId, "1")
+    // build 同面：bot 是合法 kind，规范化（trim）后照常成立
+    val built = SocialMessageLocator.build("bot", "s-123", "ts:role:fp")
+    assert(built.isRight, clue(built))
+    assertEquals(built.toOption.get.uri, "nfmsg://bot/s-123?m=ts%3Arole%3Afp")
+
   test("reject invalid locator URIs and invalid build inputs"):
     val invalidUris = List(
       "",
       "   ",
       "http://friend/conv-1?m=1",
-      "nfmsg://bot/conv-1?m=1",
       "nfmsg://Friend/conv-1?m=1",
       "nfmsg://friend/conv-1",
       "nfmsg://friend/conv-1?",
@@ -56,7 +70,7 @@ final class SocialMessageLocatorSpec extends munit.FunSuite:
       assert(SocialMessageLocator.parse(raw).isLeft, s"Expected Left for '$raw'")
     }
 
-    assert(SocialMessageLocator.build("bot", "c1", "1").isLeft)
+    assert(SocialMessageLocator.build("Bot", "c1", "1").isLeft) // 大小写敏感：Bot 不在 LocatorKinds
     assert(SocialMessageLocator.build("friend", "  ", "1").isLeft)
     assert(SocialMessageLocator.build("friend", "c1", " ").isLeft)
 

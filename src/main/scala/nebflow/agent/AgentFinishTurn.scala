@@ -38,6 +38,31 @@ private[agent] object AgentFinishTurn:
       case (Some(t), false) => Right(List(ContentBlock.Thinking(t, thinkingSignature), ContentBlock.Text(text)))
   import nebflow.agent.AgentActor.*
 
+  /**
+   * 查不到收件方身份 / 投递失败 ⇒ park（write-ahead 槽 + 任务行 diagnostic + 响亮 warn），
+   * supervisor 恢复腿重试；绝不 raise 连坐本轮落盘与 registry 空闲态。
+   */
+  private def parkChildReport(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    sid: String,
+    slot: Long,
+    journal: nebflow.agent.ChildReportJournal,
+    reason: String = "parent identity unavailable after 5 attempts"
+  ): IO[Unit] =
+    val note = s"Child report parked: $reason (slot $slot); retry on supervisor recovery."
+    IO.blocking(journal.park(slot)) *>
+      resources.subAgentTaskStore.findByTaskId(sid).flatMap {
+        case Some(row) if row.runId.nonEmpty =>
+          resources.subAgentTaskStore
+            .updateRun(row.parentSessionId, sid, row.runId.get, diagnostic = Some(note))
+            .void
+        case Some(row) => resources.subAgentTaskStore.setDiagnostic(row.parentSessionId, sid, Some(note))
+        case None => IO.unit
+      } *> nebflow.shared.NebflowLogger
+        .forName("nebflow.agent")
+        .warn(s"[child-report-parked] session=$sid slot=$slot $reason")
+
   private def routeChildProgress(
     agentDef: AgentDef,
     resources: SharedResources,
@@ -71,27 +96,30 @@ private[agent] object AgentFinishTurn:
                   }
               findParent(1).flatMap {
                 case None =>
-                  val note =
-                    s"Child report parked: parent identity unavailable (slot $slot); retry on supervisor recovery."
-                  IO.blocking(journal.park(slot)) *>
-                    resources.subAgentTaskStore.findByTaskId(sid).flatMap {
-                      case Some(row) if row.runId.nonEmpty =>
-                        resources.subAgentTaskStore
-                          .updateRun(row.parentSessionId, sid, row.runId.get, diagnostic = Some(note))
-                          .void
-                      case Some(row) => resources.subAgentTaskStore.setDiagnostic(row.parentSessionId, sid, Some(note))
-                      case None => IO.unit
-                    } *> nebflow.shared.NebflowLogger
-                      .forName("nebflow.agent")
-                      .warn(
-                        s"[child-report-parked] session=$sid slot=$slot parent identity unavailable after 5 attempts"
-                      )
+                  parkChildReport(agentDef, resources, sid, slot, journal)
                 case Some(parentSid) =>
                   MailboxProducer
                     .deliver(resources, parentSid, event, identity, "child-report", producer = "child-report")
                     .flatMap {
                       case nebflow.core.mail.SessionMailbox.MailResult.Failed(cause) =>
-                        IO.raiseError(new IllegalStateException(s"child-report delivery failed: $cause"))
+                        // 投递失败 ≠ 本轮失败：信箱化语义下过程件是**尽力达**——收件方
+                        // 会话此刻不在（parent-session-gone / missing）或投递读数故障时，
+                        // 报告身份已在 write-ahead journal 里预留，走与「parent identity
+                        // unavailable」同一份 **park** 收口（响亮 warn + 任务行 diagnostic
+                        // + supervisor 恢复腿重试），本轮照常落盘、registry 照常回空闲。
+                        // 🔴 旧 raise 连坐两件事（2026-12-13 beta.2 CI 实证，MailDedupWiring
+                        // W1/W3/W4、MailIdleGate AC-11b、MailDedupReplayWindow R4、
+                        // ColdQueueActivation S4 六例连红的根因）：本轮消息不落盘
+                        // （persisted=0）+ registry 行停在非空闲 ⇒ 该会话后续 Mail 永远
+                        // deferred（mail gate 楔死）。收件方回来后由恢复腿补投，绝不静默。
+                        parkChildReport(
+                          agentDef,
+                          resources,
+                          sid,
+                          slot,
+                          journal,
+                          reason = s"parent '$parentSid' delivery failed ($cause)"
+                        )
                       case _ => IO.blocking(journal.markFlushed(slot))
                     }
               }
