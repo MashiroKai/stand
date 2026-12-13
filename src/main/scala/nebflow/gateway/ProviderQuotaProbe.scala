@@ -30,33 +30,40 @@ private[gateway] object ProviderQuotaProbe:
   val TimeoutMs: Long = 15_000
 
   sealed trait Verdict extends Product with Serializable
+
   object Verdict:
     /** 探测成功；snapshot = 归一化额度读数（family / plan / windows[]）。 */
     final case class Ok(snapshot: Json) extends Verdict
+
     /** 该面无已知额度端点（兜底腿 404 / 非 http(s) 面）——显示侧安静跳过。 */
     case object Unsupported extends Verdict
+
     /** 确定性失败（非 2xx / 非法 JSON / 传输失败）；`authDenied` = 401/403（key 面问题）。 */
     final case class Failed(detail: String, authDenied: Boolean) extends Verdict
 
   sealed trait Family extends Product with Serializable
+
   object Family:
     /** 智谱 coding plan（国内 open.bigmodel.cn / 国际 api.z.ai 同构）。 */
     case object Zhipu extends Family
+
     /** Kimi Code 套餐（api.kimi.com | api.kimi.ai 且路径以 /coding 开头）。 */
     case object KimiCoding extends Family
+
     /** MiniMax M/Token Plan（api.minimaxi.com | api.minimax.cn | api.minimax.io）。 */
     case object MiniMax extends Family
+
     /** LiteLLM Proxy 兜底猜测腿（未识别面尝试 /key/info；404 ⇒ Unsupported）。 */
     case object LiteLlm extends Family
 
   /** 窗口种类单源（前端 locale 按这些词面取标签）。 */
   private object WindowKinds:
-    val FiveHour     = "five_hour"
-    val Weekly       = "weekly"
+    val FiveHour = "five_hour"
+    val Weekly = "weekly"
     val MonthlyTools = "monthly_tools"
     val MonthlyTotal = "monthly_total"
-    val MonthlyCode  = "monthly_code"
-    val Budget       = "budget"
+    val MonthlyCode = "monthly_code"
+    val Budget = "budget"
 
   // ── 地址识别（纯函数面）──────────────────────────────────────────────
 
@@ -65,8 +72,10 @@ private[gateway] object ProviderQuotaProbe:
     try Option(java.net.URI.create(baseUrl.trim).getHost).map(_.trim.toLowerCase.stripSuffix("."))
     catch case _: Exception => None
 
-  /** host 标签边界匹配（host == p 或 host 以 ".p" 结尾；cc-switch 同源，防子串伪造域：
-   * api.bigmodel.cn.evil.com 不匹配 bigmodel.cn）。 */
+  /**
+   * host 标签边界匹配（host == p 或 host 以 ".p" 结尾；cc-switch 同源，防子串伪造域：
+   * api.bigmodel.cn.evil.com 不匹配 bigmodel.cn）。
+   */
   private def hostIs(host: Option[String], patterns: String*): Boolean =
     host.exists(h => patterns.exists(p => h == p || h.endsWith(s".$p")))
 
@@ -75,7 +84,7 @@ private[gateway] object ProviderQuotaProbe:
     val lower = baseUrl.trim.toLowerCase
     val afterScheme = lower.indexOf("://") match
       case -1 => lower
-      case i  => lower.substring(i + 3)
+      case i => lower.substring(i + 3)
     afterScheme.dropWhile(_ != '/').takeWhile(c => c != '?' && c != '#')
 
   /** scheme://host[:port]（非常规端口保留；探测端点全挂同源）。 */
@@ -84,15 +93,17 @@ private[gateway] object ProviderQuotaProbe:
       val uri = java.net.URI.create(baseUrl.trim)
       for
         scheme <- Option(uri.getScheme) if scheme == "https" || scheme == "http"
-        host   <- Option(uri.getHost)
+        host <- Option(uri.getHost)
       yield
         val default = if scheme == "https" then 443 else 80
         val port = Option(uri.getPort).filter(p => p > 0 && p != default)
         s"$scheme://$host${port.map(p => s":$p").getOrElse("")}"
     catch case _: Exception => None
 
-  /** 家族识别（零出网）。识别不中的面一律落 LiteLlm 兜底猜测腿——同源 /key/info
-   * 404 即 Unsupported，不猜出同源之外。 */
+  /**
+   * 家族识别（零出网）。识别不中的面一律落 LiteLlm 兜底猜测腿——同源 /key/info
+   * 404 即 Unsupported，不猜出同源之外。
+   */
   def detectFamily(baseUrl: String): Family =
     val host = hostLabel(baseUrl)
     val path = pathOf(baseUrl)
@@ -101,12 +112,14 @@ private[gateway] object ProviderQuotaProbe:
     else if hostIs(host, "api.minimaxi.com", "api.minimax.cn", "api.minimax.io") then Family.MiniMax
     else Family.LiteLlm
 
-  /** 探测端点拼装（同源）。Kimi coding 根统一归一到带 /v1（cc-switch 同源：
-   * ANTHROPIC_BASE_URL 不带 /v1 的写法直接拼 /usages 会 404）。 */
+  /**
+   * 探测端点拼装（同源）。Kimi coding 根统一归一到带 /v1（cc-switch 同源：
+   * ANTHROPIC_BASE_URL 不带 /v1 的写法直接拼 /usages 会 404）。
+   */
   def endpointFor(family: Family, baseUrl: String): Option[String] =
     originOf(baseUrl).map { origin =>
       family match
-        case Family.Zhipu   => s"$origin/api/monitor/usage/quota/limit"
+        case Family.Zhipu => s"$origin/api/monitor/usage/quota/limit"
         case Family.MiniMax => s"$origin/backend/account/token_plan/remains_percent"
         case Family.LiteLlm => s"$origin/key/info"
         case Family.KimiCoding =>
@@ -119,7 +132,7 @@ private[gateway] object ProviderQuotaProbe:
   def authHeaders(family: Family, apiKey: String): List[(String, String)] =
     family match
       case Family.Zhipu => List("Authorization" -> apiKey)
-      case _            => List("Authorization" -> s"Bearer $apiKey")
+      case _ => List("Authorization" -> s"Bearer $apiKey")
 
   // ── 归一化解析（纯函数面；各家的「坑」全部收在这里）─────────────────
 
@@ -132,13 +145,15 @@ private[gateway] object ProviderQuotaProbe:
       "resetAt" -> resetAtMs.asJson
     )
 
-  /** 智谱 TOKENS_LIMIT/CREDIT_LIMIT 的 unit 显式分桶（cc-switch 同源）：unit 3 = 5 小时窗，
+  /**
+   * 智谱 TOKENS_LIMIT/CREDIT_LIMIT 的 unit 显式分桶（cc-switch 同源）：unit 3 = 5 小时窗，
    * unit 6 = 周窗。不能按 resetTime 排序代替——周期末尾周窗会比 5h 窗更早重置，
-   * 时间排序必然把两桶标反。 */
+   * 时间排序必然把两桶标反。
+   */
   private def zhipuWindowKind(unit: Option[Long]): Option[String] = unit match
     case Some(3) => Some(WindowKinds.FiveHour)
     case Some(6) => Some(WindowKinds.Weekly)
-    case _       => None
+    case _ => None
 
   /** ISO-8601 → epoch ms（LiteLLM budget_reset_at 是带偏移的 ISO 串；智谱/Kimi/MiniMax 是毫秒数）。 */
   private def isoToMs(iso: String): Option[Long] =
@@ -148,7 +163,8 @@ private[gateway] object ProviderQuotaProbe:
         try Some(java.time.OffsetDateTime.parse(iso.trim).toInstant.toEpochMilli)
         catch case _: Exception => None
 
-  /** 智谱额度响应 → 归一化快照。
+  /**
+   * 智谱额度响应 → 归一化快照。
    *  - TOKENS_LIMIT/CREDIT_LIMIT（百分比窗）：unit 显式分桶优先；兜底启发式（unit 缺失/
    *    不识别）= 无重置时间者优先归 5h 桶（5h 桶在 0% 等状态可能没有 reset），其余按
    *    重置升序填空位。老套餐（2026-02-12 前订阅）只回 1 条，自然降级为仅 five_hour。
@@ -162,17 +178,20 @@ private[gateway] object ProviderQuotaProbe:
       val plan = c.downField("data").downField("level").as[String].toOption
 
       var fiveHour: Option[(Option[Long], Double)] = None
-      var weekly: Option[(Option[Long], Double)]   = None
+      var weekly: Option[(Option[Long], Double)] = None
       val unclassified = scala.collection.mutable.ListBuffer[(Option[Long], Double)]()
       limits.foreach { l =>
         val cur = l.hcursor
         val tpe = cur.downField("type").as[String].toOption.getOrElse("")
         val isTokenish = tpe.equalsIgnoreCase("TOKENS_LIMIT") || tpe.equalsIgnoreCase("CREDIT_LIMIT")
         if isTokenish then
-          val entry = (cur.downField("nextResetTime").as[Long].toOption, cur.downField("percentage").as[Double].toOption.getOrElse(0.0))
+          val entry = (
+            cur.downField("nextResetTime").as[Long].toOption,
+            cur.downField("percentage").as[Double].toOption.getOrElse(0.0)
+          )
           zhipuWindowKind(cur.downField("unit").as[Long].toOption) match
             case Some(WindowKinds.FiveHour) if fiveHour.isEmpty => fiveHour = Some(entry)
-            case Some(WindowKinds.Weekly) if weekly.isEmpty     => weekly = Some(entry)
+            case Some(WindowKinds.Weekly) if weekly.isEmpty => weekly = Some(entry)
             case _ => unclassified += entry
       }
       unclassified.toList
@@ -189,9 +208,9 @@ private[gateway] object ProviderQuotaProbe:
         .find(l => l.hcursor.downField("type").as[String].toOption.getOrElse("").equalsIgnoreCase("TIME_LIMIT"))
         .foreach { l =>
           val cur = l.hcursor
-          val used  = cur.downField("currentValue").as[Double].toOption
+          val used = cur.downField("currentValue").as[Double].toOption
           val total = cur.downField("usage").as[Double].toOption
-          val pct   = cur.downField("percentage").as[Double].toOption
+          val pct = cur.downField("percentage").as[Double].toOption
           val reset = cur.downField("nextResetTime").as[Long].toOption
           (used, total) match
             case (Some(u), Some(t)) if t > 0 =>
@@ -211,7 +230,8 @@ private[gateway] object ProviderQuotaProbe:
         "windows" -> windows.toList.asJson
       )
 
-  /** Kimi Code 套餐响应 → 归一化快照。三个形状并存（cc-switch 同源）：
+  /**
+   * Kimi Code 套餐响应 → 归一化快照。三个形状并存（cc-switch 同源）：
    *  - limits[].detail.limit/remaining = 5 小时窗（老+新套餐都有）；
    *  - usage.limit/remaining = 周窗；
    *  - 新套餐 usages.used_ratio 比例字段（limit_5h / limit_7d / limit_month_total /
@@ -224,7 +244,7 @@ private[gateway] object ProviderQuotaProbe:
       limits.foreach { l =>
         l.hcursor.downField("detail").as[Json].toOption.foreach { detail =>
           for
-            limit  <- detail.hcursor.downField("limit").as[Double].toOption if limit > 0
+            limit <- detail.hcursor.downField("limit").as[Double].toOption if limit > 0
             remain <- detail.hcursor.downField("remaining").as[Double].toOption
           do
             val pct = (limit - remain).max(0.0) / limit * 100.0
@@ -235,7 +255,7 @@ private[gateway] object ProviderQuotaProbe:
     }
     c.downField("usage").as[Json].toOption.foreach { usage =>
       (for
-        limit  <- usage.hcursor.downField("limit").as[Double].toOption if limit > 0
+        limit <- usage.hcursor.downField("limit").as[Double].toOption if limit > 0
         remain <- usage.hcursor.downField("remaining").as[Double].toOption
       yield
         val pct = (limit - remain).max(0.0) / limit * 100.0
@@ -243,36 +263,39 @@ private[gateway] object ProviderQuotaProbe:
       ).foreach { case (pct, reset) => windows(WindowKinds.Weekly) = (Some(pct), reset) }
     }
     val ratioFields = List(
-      WindowKinds.FiveHour     -> "limit_5h",
-      WindowKinds.Weekly       -> "limit_7d",
+      WindowKinds.FiveHour -> "limit_5h",
+      WindowKinds.Weekly -> "limit_7d",
       WindowKinds.MonthlyTotal -> "limit_month_total",
-      WindowKinds.MonthlyCode  -> "limit_month_code"
+      WindowKinds.MonthlyCode -> "limit_month_code"
     )
     c.downField("usages").as[Json].toOption.foreach { us =>
       ratioFields.foreach { case (kind, field) =>
         if !windows.contains(kind) then
           us.hcursor.downField(field).as[Json].toOption.foreach { entry =>
-            for
-              ratio <- entry.hcursor.downField("used_ratio").as[Double].toOption if ratio >= 0 && ratio.isFinite
-            do
-              windows(kind) = (Some(ratio * 100.0), entry.hcursor.downField("reset_time").as[Long].toOption)
+            for ratio <- entry.hcursor.downField("used_ratio").as[Double].toOption if ratio >= 0 && ratio.isFinite
+            do windows(kind) = (Some(ratio * 100.0), entry.hcursor.downField("reset_time").as[Long].toOption)
           }
       }
     }
-    Some(Json.obj(
-      "family" -> "kimi".asJson,
-      "plan" -> Option.empty[String].asJson,
-      "windows" -> windows.map { case (kind, (pct, reset)) => windowJson(kind, pct, reset) }.toList.asJson
-    ))
+    Some(
+      Json.obj(
+        "family" -> "kimi".asJson,
+        "plan" -> Option.empty[String].asJson,
+        "windows" -> windows.map { case (kind, (pct, reset)) => windowJson(kind, pct, reset) }.toList.asJson
+      )
+    )
 
-  /** MiniMax M/Token Plan 响应 → 归一化快照。百分比是 `"8%"` 字符串；窗口状态
-   * 1 正常 / 2 已用尽 / 3 无此限制（3 = 不出这条窗口）。 */
+  /**
+   * MiniMax M/Token Plan 响应 → 归一化快照。百分比是 `"8%"` 字符串；窗口状态
+   * 1 正常 / 2 已用尽 / 3 无此限制（3 = 不出这条窗口）。
+   */
   def parseMiniMax(body: Json): Option[Json] =
     val c = body.hcursor
     if !c.downField("base_resp").downField("status_code").as[Int].toOption.contains(0) then None
     else
-      for remains <- c.downField("model_remains").as[List[Json]].toOption
-          m       <- remains.headOption
+      for
+        remains <- c.downField("model_remains").as[List[Json]].toOption
+        m <- remains.headOption
       yield
         val windows = scala.collection.mutable.ListBuffer[Json]()
         def pctString(raw: Option[String]): Option[Double] =
@@ -281,7 +304,7 @@ private[gateway] object ProviderQuotaProbe:
           status match
             case Some(1) => windows += windowJson(kind, Some(pct.getOrElse(0.0)), reset)
             case Some(2) => windows += windowJson(kind, Some(100.0), reset)
-            case _       => () // 3 或缺失 = 无此限制面（不编造）
+            case _ => () // 3 或缺失 = 无此限制面（不编造）
         addWindow(
           m.hcursor.downField("current_interval_status").as[Int].toOption,
           pctString(m.hcursor.downField("current_interval_used_percent").as[String].toOption),
@@ -300,17 +323,19 @@ private[gateway] object ProviderQuotaProbe:
           "windows" -> windows.toList.asJson
         )
 
-  /** LiteLLM /key/info 响应 → 归一化快照。spend = 本预算周期已用；max_budget +
-   * budget_duration（如 "24h"）在场即预算窗；budget_reset_at 是 ISO 串。 */
+  /**
+   * LiteLLM /key/info 响应 → 归一化快照。spend = 本预算周期已用；max_budget +
+   * budget_duration（如 "24h"）在场即预算窗；budget_reset_at 是 ISO 串。
+   */
   def parseLitellm(body: Json): Option[Json] =
     val c = body.hcursor
     for info <- c.downField("info").as[Json].toOption
     yield
       val windows = scala.collection.mutable.ListBuffer[Json]()
-      val spend    = info.hcursor.downField("spend").as[Double].toOption
-      val budget   = info.hcursor.downField("max_budget").as[Double].toOption
+      val spend = info.hcursor.downField("spend").as[Double].toOption
+      val budget = info.hcursor.downField("max_budget").as[Double].toOption
       val duration = info.hcursor.downField("budget_duration").as[String].toOption
-      val resetMs  = info.hcursor.downField("budget_reset_at").as[String].toOption.flatMap(isoToMs)
+      val resetMs = info.hcursor.downField("budget_reset_at").as[String].toOption.flatMap(isoToMs)
       (spend, budget) match
         case (Some(s), Some(b)) if b > 0 =>
           windows += Json.obj(
@@ -363,22 +388,31 @@ private[gateway] object ProviderQuotaProbe:
             val status = response.statusCode()
             val body = Option(response.body()).getOrElse("")
             if status == 401 || status == 403 then
-              Verdict.Failed(ProviderModelProbe.sanitize(s"Authentication failed (HTTP $status)", apiKey), authDenied = true)
+              Verdict.Failed(
+                ProviderModelProbe.sanitize(s"Authentication failed (HTTP $status)", apiKey),
+                authDenied = true
+              )
             else if status == 404 && family == Family.LiteLlm then
               // 兜底腿 404 = 该网关没有 /key/info 面 ⇒ 本仓不支持该面的额度显示。
               Verdict.Unsupported
             else if status < 200 || status >= 300 then
-              Verdict.Failed(ProviderModelProbe.sanitize(s"API error (HTTP $status): ${body.take(200)}", apiKey), authDenied = false)
+              Verdict.Failed(
+                ProviderModelProbe.sanitize(s"API error (HTTP $status): ${body.take(200)}", apiKey),
+                authDenied = false
+              )
             else
               io.circe.parser.parse(body) match
                 case Left(err) =>
-                  Verdict.Failed(ProviderModelProbe.sanitize(s"Failed to parse response: ${err.message}", apiKey), authDenied = false)
+                  Verdict.Failed(
+                    ProviderModelProbe.sanitize(s"Failed to parse response: ${err.message}", apiKey),
+                    authDenied = false
+                  )
                 case Right(json) =>
                   val parsed = family match
-                    case Family.Zhipu      => parseZhipu(json)
+                    case Family.Zhipu => parseZhipu(json)
                     case Family.KimiCoding => parseKimi(json)
-                    case Family.MiniMax    => parseMiniMax(json)
-                    case Family.LiteLlm    => parseLitellm(json)
+                    case Family.MiniMax => parseMiniMax(json)
+                    case Family.LiteLlm => parseLitellm(json)
                   parsed match
                     case Some(snapshot) => Verdict.Ok(snapshot)
                     case None =>
@@ -390,6 +424,9 @@ private[gateway] object ProviderQuotaProbe:
               Thread.currentThread().interrupt()
               Verdict.Failed("interrupted", authDenied = false)
             case e: Exception =>
-              Verdict.Failed(ProviderModelProbe.sanitize(ProviderModelProbe.transportDetail(e), apiKey), authDenied = false)
+              Verdict.Failed(
+                ProviderModelProbe.sanitize(ProviderModelProbe.transportDetail(e), apiKey),
+                authDenied = false
+              )
 
 end ProviderQuotaProbe

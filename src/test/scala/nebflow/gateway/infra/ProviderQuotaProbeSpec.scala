@@ -20,9 +20,15 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
   // ── 1. 地址识别 ──────────────────────────────────────────────
 
   test("detectFamily: 四族命中") {
-    assertEquals(ProviderQuotaProbe.detectFamily("https://open.bigmodel.cn/api/anthropic/"), ProviderQuotaProbe.Family.Zhipu)
+    assertEquals(
+      ProviderQuotaProbe.detectFamily("https://open.bigmodel.cn/api/anthropic/"),
+      ProviderQuotaProbe.Family.Zhipu
+    )
     assertEquals(ProviderQuotaProbe.detectFamily("https://api.z.ai/api/anthropic/"), ProviderQuotaProbe.Family.Zhipu)
-    assertEquals(ProviderQuotaProbe.detectFamily("https://api.kimi.com/coding/v1"), ProviderQuotaProbe.Family.KimiCoding)
+    assertEquals(
+      ProviderQuotaProbe.detectFamily("https://api.kimi.com/coding/v1"),
+      ProviderQuotaProbe.Family.KimiCoding
+    )
     assertEquals(ProviderQuotaProbe.detectFamily("https://api.kimi.ai/coding/"), ProviderQuotaProbe.Family.KimiCoding)
     assertEquals(ProviderQuotaProbe.detectFamily("https://api.minimax.cn/v1/"), ProviderQuotaProbe.Family.MiniMax)
     assertEquals(ProviderQuotaProbe.detectFamily("https://api.minimax.io/v1/"), ProviderQuotaProbe.Family.MiniMax)
@@ -32,9 +38,15 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
   }
 
   test("detectFamily: host 标签边界——子串伪造域不命中") {
-    assertEquals(ProviderQuotaProbe.detectFamily("https://api.bigmodel.cn.evil.com/api/anthropic/"), ProviderQuotaProbe.Family.LiteLlm)
+    assertEquals(
+      ProviderQuotaProbe.detectFamily("https://api.bigmodel.cn.evil.com/api/anthropic/"),
+      ProviderQuotaProbe.Family.LiteLlm
+    )
     assertEquals(ProviderQuotaProbe.detectFamily("https://evil.com/?x=bigmodel.cn"), ProviderQuotaProbe.Family.LiteLlm)
-    assertEquals(ProviderQuotaProbe.detectFamily("https://bigmodel.cn.evil.com/api/anthropic/"), ProviderQuotaProbe.Family.LiteLlm)
+    assertEquals(
+      ProviderQuotaProbe.detectFamily("https://bigmodel.cn.evil.com/api/anthropic/"),
+      ProviderQuotaProbe.Family.LiteLlm
+    )
   }
 
   test("detectFamily: Kimi 开放平台端点（非 /coding 面）不认套餐腿") {
@@ -164,8 +176,13 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
     val windows2 = snapshot2.hcursor.downField("windows").as[List[io.circe.Json]].getOrElse(Nil)
     assertEquals(windows2.map(_.hcursor.downField("usedPercent").as[Double].getOrElse(-1)), List(100.0))
     val body3 = json("""{"model_remains":[{}],"base_resp":{"status_code":0}}""")
-    val windows3 = ProviderQuotaProbe.parseMiniMax(body3).getOrElse(fail("should parse")).hcursor
-      .downField("windows").as[List[io.circe.Json]].getOrElse(Nil)
+    val windows3 = ProviderQuotaProbe
+      .parseMiniMax(body3)
+      .getOrElse(fail("should parse"))
+      .hcursor
+      .downField("windows")
+      .as[List[io.circe.Json]]
+      .getOrElse(Nil)
     assertEquals(windows3, Nil)
     assert(ProviderQuotaProbe.parseMiniMax(json("""{"base_resp":{"status_code":1016}}""")).isEmpty)
   }
@@ -179,7 +196,10 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
     assertEquals(c.downField("family").as[String], Right("litellm"))
     val windows = c.downField("windows").as[List[io.circe.Json]].getOrElse(Nil)
     assertEquals(windows.map(_.hcursor.downField("kind").as[String].getOrElse("")), List("budget"))
-    assertEquals(windows(0).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0), Right(63.3))
+    assertEquals(
+      windows(0).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0),
+      Right(63.3)
+    )
     assertEquals(windows(0).hcursor.downField("used").as[Double], Right(63.34))
     assertEquals(windows(0).hcursor.downField("limit").as[Double], Right(100.0))
     assertEquals(windows(0).hcursor.downField("resetAt").as[Long], Right(1797177600000L))
