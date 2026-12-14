@@ -79,13 +79,13 @@ class BindingLedgerGuardSpec extends FunSuite:
       finally stream.close()
     walk(root, "", Map.empty)
 
-  private def deleteTree(path: Path): Unit =
-    def walkDelete(dir: Path): Unit =
-      val stream = Files.list(dir)
-      try stream.toArray.map(_.asInstanceOf[Path]).foreach { p => if Files.isDirectory(p) then walkDelete(p) else Files.deleteIfExists(p) }
-      finally stream.close()
-    walkDelete(path)
-    Files.deleteIfExists(path)
+  /** 释放托管树必须走 git 的 worktree 反注册（树是 `git worktree add` 造的真链树，
+    * 裸文件遍历删不净 .git 管理内容——C6/C7 曾因此 DirectoryNotEmpty 红过）。 */
+  private def reclaimTree(repo: Path, tree: Path): Unit = {
+    git(repo, "worktree", "remove", "--force", tree.toString)
+    git(repo, "worktree", "prune")
+    assert(!Files.exists(tree), s"worktree must be gone: $tree")
+  }
 
   private def registryJson(repo: Path, worktreeId: String): Map[String, String] =
     val raw = Files.readString(repo.resolve(s".stand/registry/$worktreeId.json"), StandardCharsets.UTF_8)
@@ -177,7 +177,7 @@ class BindingLedgerGuardSpec extends FunSuite:
       val ledger = TaskLedgerStore.open()
       val (tid, ensured) = openTaskWithTree(repo, "c6 task")
       unwrap(ledger.completeSync(tid, actor = "test"))
-      deleteTree(Path.of(ensured.worktreePath))
+      reclaimTree(repo, Path.of(ensured.worktreePath))
       val report = unwrap(
         ChangeAcceptanceEngine.bindingCorrect(
           repo,
@@ -202,7 +202,7 @@ class BindingLedgerGuardSpec extends FunSuite:
         ChangeAcceptanceEngine.BindingCorrectInput(taskId = tid, closeTask = true, reason = "t", dryRun = false)
       ).fold(identity, _ => fail("expected Left"))
       assert(liveErr.contains("LEDGER_FLIP_TREE_STILL_EXISTS"), liveErr)
-      deleteTree(Path.of(ensured.worktreePath))
+      reclaimTree(repo, Path.of(ensured.worktreePath))
       val report = unwrap(
         ChangeAcceptanceEngine.bindingCorrect(
           repo,
@@ -246,7 +246,8 @@ class BindingLedgerGuardSpec extends FunSuite:
       assert(targetLineErr.contains("REBRANCH_TARGET_LINE"), targetLineErr)
       val existsErr = ChangeAcceptanceEngine.rebranchWorkspace(repo, taskId = ensured.binding.taskId, newBranch = "main", reason = "t")
         .fold(identity, _ => fail("expected Left"))
-      assert(existsErr.contains("REBRANCH_TARGET_LINE"), existsErr)
+      // main 过不了名门（feat/* bug/* 才合法）——名门先于目标线判定，引擎门序如此。
+      assert(existsErr.contains("REBRANCH_ILLEGAL_NAME"), existsErr)
       git(repo, "branch", "feat/dupe")
       val dupeErr = ChangeAcceptanceEngine.rebranchWorkspace(repo, taskId = ensured.binding.taskId, newBranch = "feat/dupe", reason = "t")
         .fold(identity, _ => fail("expected Left"))
