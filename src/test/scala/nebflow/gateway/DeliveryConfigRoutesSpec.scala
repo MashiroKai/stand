@@ -120,20 +120,42 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
       for
         routes <- mkRoutes(d)
         // 1. 先落基线/目标（首次保存，expectedVersion=1）
-        put1 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
-          Some(Json.obj("expectedVersion" -> 1.asJson, "integrationLine" -> "feat/base".asJson, "developmentLine" -> "feat/base".asJson)))
+        put1 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgproj2/delivery-config",
+          Some(
+            Json.obj(
+              "expectedVersion" -> 1.asJson,
+              "integrationLine" -> "feat/base".asJson,
+              "developmentLine" -> "feat/base".asJson
+            )
+          )
+        )
         body1 <- put1.as[Json]
         // 2. A→B 门禁未配 → 409 人话（不含 code/文件名）
-        put2 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
-          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "B".asJson)))
+        put2 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "B".asJson))
+        )
         body2 <- put2.as[Json]
         // 3. 配上门禁 → B 落盘成功
-        put3 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
-          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "B".asJson, "acceptCheck" -> "make check".asJson)))
+        put3 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "B".asJson, "acceptCheck" -> "make check".asJson))
+        )
         body3 <- put3.as[Json]
         // 4. CAS 过期 → 409
-        put4 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
-          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "A".asJson)))
+        put4 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "A".asJson))
+        )
         body4 <- put4.as[Json]
         // 5. GET 读回最终态
         resp5 <- call(routes, Method.GET, "/projects/cfgproj2/delivery-config")
