@@ -804,8 +804,11 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     devTarget
                   )
               preSubagentId = s"delegate-$KernelAgentName-${java.util.UUID.randomUUID().toString.take(8)}"
+              // 座位策略（mode 批 2026-12-14）：本机项目派发才解析策略（B=绑定 / A=座位即派发工作区）；
+              // 设备腿 / 无项目派发没有座位策略概念——合成 A 座位占位，回执不加行（逐字不变）。
+              projectLocalDispatch = sessionDevice.isEmpty && resolvedProject.isDefined
               ensuredRes <-
-                if sessionDevice.isEmpty && resolvedProject.isDefined then
+                if projectLocalDispatch then
                   ensureWorkspaceForDispatch(
                     workspace = workspace,
                     project = resolvedProject,
@@ -814,10 +817,20 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                     originDevice = binding.map(_.deviceId).filter(_.nonEmpty).getOrElse("local"),
                     owner = resolvedProject.getOrElse("stand")
                   )
-                else IO.pure(Right(None))
+                else
+                  IO.pure[Either[ToolError, nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat]](
+                    Right(
+                      nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat(
+                        mode = "A",
+                        mainRoot = java.nio.file.Paths.get(workspace).toAbsolutePath.normalize,
+                        policyFile = None,
+                        ensured = None
+                      )
+                    )
+                  )
               result <- ensuredRes match
                 case Left(err) => IO.pure(Left(err))
-                case Right(ensuredOpt) =>
+                case Right(seat) =>
                   staged match
                     case Left(err) => IO.pure[Either[ToolError, String]](Left(err))
                     case Right(attachmentPlan) =>
@@ -852,7 +865,10 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                           shortName = shortName,
                           // 附件传输批：稳定副本计划（清单在 brief 末尾渲染）。
                           attachmentPlan = attachmentPlan,
-                          ensuredWorkspace = ensuredOpt,
+                          ensuredWorkspace = seat.ensured,
+                          // 座位策略回执行（mode 批 2026-12-14 裁定 d）：实际策略文件路径进回执
+                          //（仅本机项目派发；设备腿 / 无项目派发逐字不变）。
+                          seatPolicyLine = if projectLocalDispatch then seatPolicyReceiptLine(seat) else "",
                           subagentIdOverride = Some(preSubagentId)
                         )
                       yield r
@@ -1194,6 +1210,20 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
   private def withAttachmentManifest(task: String, plan: DelegateAttachments.Plan): String =
     if plan.isEmpty then task else task + "\n\n" + DelegateAttachments.render(plan)
 
+  /**
+   * 座位策略回执行（mode 批 2026-12-14 裁定 d）：派发回执记录实际使用的策略文件路径。
+   * A 无文件 ⇒ 点名检查过的路径（缺省 A）；A 有文件 ⇒ via <路径>；B ⇒ 策略文件 +
+   * （绑定行已给托管树）。非项目 / 设备腿没有座位策略概念 ⇒ 不加行（回执逐字不变）。
+   */
+  private def seatPolicyReceiptLine(
+    seat: nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat
+  ): String =
+    val policyRef = seat.policyFile match
+      case Some(p) => p.toString.replace('\\', '/')
+      case None    => seat.mainRoot.toString.replace('\\', '/') + "/.nebflow/branch-policy.json (absent)"
+    val seatNote = if seat.ensured.isDefined then "" else " — dispatch workspace is the seat; no managed worktree"
+    s"\nSeat policy: mode=${seat.mode} via $policyRef$seatNote"
+
   private[nebflow] def ensureWorkspaceForDispatch(
     workspace: String,
     project: Option[String],
@@ -1201,10 +1231,19 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     delegateId: String,
     originDevice: String = "local",
     owner: String = "stand"
-  ): IO[Either[ToolError, Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace]]] =
+  ): IO[Either[ToolError, nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat]] =
     IO.blocking {
       val wsPath = os.Path(workspace)
-      if !nebflow.core.GitWorktrees.isGitRepo(wsPath) then Right(None)
+      if !nebflow.core.GitWorktrees.isGitRepo(wsPath) then
+        // 非 git 工作区：没有策略概念 —— 缺省 A，座位 = 派发工作区（不建树、不写绑定）。
+        Right(
+          nebflow.core.project.ChangeAcceptanceEngine.DispatchSeat(
+            mode = "A",
+            mainRoot = wsPath.toNIO.toAbsolutePath.normalize,
+            policyFile = None,
+            ensured = None
+          )
+        )
       else
         val tid = taskId.map(_.trim).filter(_.nonEmpty).getOrElse(s"dispatch-${delegateId.takeRight(8)}")
         nebflow.core.project.ChangeAcceptanceEngine.ensureWorkspace(
@@ -1216,19 +1255,21 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         ) match
           case Left(err) =>
             Left(ToolError(s"Delegate: ensureWorkspace failed — $err"))
-          case Right(ensured) =>
-            scala.util.Try {
-              TaskLedgerStore
-                .open()
-                .recordEvidenceSync(
-                  tid,
-                  branch = Some(ensured.sourceBranch),
-                  worktree = Some(ensured.worktreePath),
-                  commit = Some(ensured.baseSha),
-                  delegateAddress = Some(s"delegate:$delegateId")
-                )
+          case Right(seat) =>
+            seat.ensured.foreach { ensured =>
+              scala.util.Try {
+                TaskLedgerStore
+                  .open()
+                  .recordEvidenceSync(
+                    tid,
+                    branch = Some(ensured.sourceBranch),
+                    worktree = Some(ensured.worktreePath),
+                    commit = Some(ensured.baseSha),
+                    delegateAddress = Some(s"delegate:$delegateId")
+                  )
+              }
             }
-            Right(Some(ensured))
+            Right(seat)
     }
 
   private def spawnKernel(
@@ -1257,6 +1298,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     /** 附件传输批（2026-11-05）：已落地的稳定副本计划（空 = 本次不带附件）。 */
     attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty,
     ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    /** 座位策略回执行（mode 批 2026-12-14）：非项目派发 = 空串（回执逐字不变）。 */
+    seatPolicyLine: String = "",
     subagentIdOverride: Option[String] = None
   ): IO[Either[ToolError, String]] =
     // 提示词来源拆分批（2026-10-08）：delegate spawn 走 **delegate 面解析路径**
@@ -1287,6 +1330,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
           shortName = shortName,
           attachmentPlan = attachmentPlan,
           ensuredWorkspace = ensuredWorkspace,
+          seatPolicyLine = seatPolicyLine,
           subagentIdOverride = subagentIdOverride
         ).map(_.map { case (subagentId, ack) => ack + DelegateRegistry.continuationLine(subagentId) })
     }
@@ -1349,6 +1393,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
      */
     resumedFrom: Option[String] = None,
     ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    /** 座位策略回执行（mode 批 2026-12-14）：非项目派发 = 空串（回执逐字不变）。 */
+    seatPolicyLine: String = "",
     subagentIdOverride: Option[String] = None
   ): IO[Either[ToolError, (String, String)]] =
     val childDepth = parentDepth + 1
@@ -1432,7 +1478,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
               shortName = shortName,
               resumedFrom = resumedFrom,
               attachmentPlan = attachmentPlan,
-              ensuredWorkspace = ensuredWorkspace
+              ensuredWorkspace = ensuredWorkspace,
+              seatPolicyLine = seatPolicyLine
             )
         }
     }
@@ -1485,7 +1532,9 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
      * brief 与回执逐字节不变）。
      */
     attachmentPlan: DelegateAttachments.Plan = DelegateAttachments.empty,
-    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None
+    ensuredWorkspace: Option[nebflow.core.project.ChangeAcceptanceEngine.EnsuredWorkspace] = None,
+    /** 座位策略回执行（mode 批 2026-12-14）：非项目派发 = 空串（回执逐字不变）。 */
+    seatPolicyLine: String = ""
   ): IO[Either[ToolError, (String, String)]] =
     val agentName = agentDef.name
     val isDispatcher = modeDecision.mode == DualModeConfig.ModeDispatcher
@@ -1594,7 +1643,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
       }
       val ack =
         s"""Delegate task started in the background${taskId.map(n => s" (task #$n)").getOrElse("")}.
-Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.$bindingAckLine
+Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.$bindingAckLine$seatPolicyLine
 Mode: ${modeDecision.mode} (${modeDecision.leg} — ${modeDecision.reason}).${
             if attachmentLine.isEmpty then "" else "\n" + attachmentLine
           }

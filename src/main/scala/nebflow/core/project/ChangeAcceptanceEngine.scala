@@ -48,6 +48,22 @@ object ChangeAcceptanceEngine:
     binding: TaskBinding
   )
 
+  /**
+   * 派发座位解析结果（mode 批 2026-12-14，作者裁定「每个项目，默认都是使用A模式，B模式
+   * 需要单独设置才生效」）：
+   *  - mode=A ⇒ ensured=None——不建树、不写绑定、不报错；delegate 在派发工作区运行
+   *    （是否建树/合并由责任 Bot 问作者——提示词层规则，不在引擎）。
+   *  - mode=B ⇒ ensured=Some——现有绑定路径（建树 / 绑定 / 入队 / 落地 / 回收）。
+   * policyFile = 实际使用的策略文件（None = 主检出也没有策略文件 → 缺省 A）；
+   * mainRoot = 策略与绑定锚点（仓库主检出根，非派发工作区——裁定 d）。
+   */
+  final case class DispatchSeat(
+    mode: String,
+    mainRoot: Path,
+    policyFile: Option[Path],
+    ensured: Option[EnsuredWorkspace]
+  )
+
   final case class SubmitAck(
     change: ChangeRequest,
     idempotentReplay: Boolean,
@@ -185,10 +201,59 @@ object ChangeAcceptanceEngine:
         store.saveBinding(binding).map(_ => binding)
 
   /**
-   * Binding Service (single writer): create managed worktree from developmentLine tip (never HEAD,
-   * never the dispatch workspace's current branch) and persist TaskBinding + .stand/registry/<wt>.json once.
+   * (d) 策略定位批 2026-12-14：主检出根 = `git rev-parse --git-common-dir` 的上一级。
+   * 派发座位可能是本仓的工作树（.nebflow/branch-policy.json 是 git-ignored，工作树里没有），
+   * 策略一律从主检出处解析；非 git 目录 / 解析失败 ⇒ 派发工作区原地（旧行为等价）。
+   */
+  def resolveMainCheckoutRoot(workspace: Path): Path =
+    val root = workspace.toAbsolutePath.normalize
+    git(root, List("rev-parse", "--git-common-dir")).toOption.map(_.trim).filter(_.nonEmpty) match
+      case Some(commonDir) =>
+        val p = Path.of(commonDir)
+        val abs = if p.isAbsolute then p.normalize else root.resolve(p).normalize
+        Option(abs.getParent).map(_.toAbsolutePath.normalize).getOrElse(root)
+      case None => root
+
+  /**
+   * 座位策略装载（mode 批 2026-12-14）。Some(policy) = 显式 mode=B（走绑定路径）；
+   * None = 缺省/显式 A（裁定 b：不建树、不写绑定、不报错——A 不校验行字段）。
+   *  - 文件缺失 ⇒ Right(None)（缺省 A；裁定 d：主检出也没有 → 按 A）。
+   *  - JSON 损坏 ⇒ Left（响亮失败：坏文件不构成「显式设置」，但也不得静默降级 A）。
+   *  - mode=B 而缺显式 developmentLine / integrationLine ⇒ Left 并点名缺的字段（裁定 c）。
+   */
+  private def loadSeatPolicy(policyFile: Path): Either[String, Option[DeliveryMergeCoordinator.BranchPolicy]] =
+    Try(Files.readString(policyFile, StandardCharsets.UTF_8)).toEither.left
+      .map(e => s"invalid policy: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
+      .flatMap { raw =>
+        io.circe.parser.parse(raw) match
+          case Left(err) => Left(s"invalid policy: ${err.getMessage}")
+          case Right(json) =>
+            DeliveryMergeCoordinator.BranchPolicy.normalizeMode(
+              json.hcursor.get[Option[String]]("mode").toOption.flatten
+            ) match
+              case "A" => Right(None)
+              case _ =>
+                val keys = json.asObject.map(_.keys.map(_.trim).toSet).getOrElse(Set.empty)
+                val missing = List("developmentLine", "integrationLine").filterNot(keys.contains)
+                if missing.nonEmpty then
+                  Left(
+                    s"BRANCH_POLICY_MODE_B_INCOMPLETE: mode=B requires explicit ${missing.mkString(" and ")} " +
+                      s"in $policyFile — declare ${missing.mkString(" and ")} first, or drop mode (absent/unknown mode defaults to A, ruling 2026-12-14)"
+                  )
+                else
+                  decode[DeliveryMergeCoordinator.BranchPolicy](raw).left
+                    .map(err => s"invalid policy: ${err.getMessage}")
+                    .map(Some(_))
+      }
+
+  /**
+   * Binding Service (single writer): mode=B 时从 developmentLine tip 建托管工作树（从不 HEAD、
+   * 从不派发工作区当前分支）并一次性落 TaskBinding + .stand/registry/<wt>.json。
    * 裁定 1a（2026-12-13）：base = 策略 developmentLine 的 tip；target = 策略 integrationLine；
-   * 无 branch-policy.json 时拒绝派发（不走 fallback=main）；绑定不得把目标线本身当工作分支。
+   * 绑定不得把目标线本身当工作分支。
+   * 作者裁定（2026-12-14 12:24，取代 1a 的「无策略拒绝派发」）：每个项目缺省 A——不建树、
+   * 不写绑定、不报错，delegate 在派发工作区运行；只有显式 mode=B 才自动绑定 / 入队 / 落地 /
+   * 回收。策略与绑定锚点恒为仓库主检出（裁定 d），绝不在派发树内嵌套。
    */
   def ensureWorkspace(
     repoWorkspace: Path,
@@ -196,122 +261,129 @@ object ChangeAcceptanceEngine:
     delegateId: String,
     originDevice: String = "local",
     owner: String = "stand"
-  ): Either[String, EnsuredWorkspace] =
-    val root = repoWorkspace.toAbsolutePath.normalize
-    val store = new ChangeQueueStore(root)
+  ): Either[String, DispatchSeat] =
+    val mainRoot = resolveMainCheckoutRoot(repoWorkspace)
+    val store = new ChangeQueueStore(mainRoot)
     val delegateAddr = if delegateId.startsWith("delegate:") then delegateId else s"delegate:$delegateId"
     val rawDelegateId = delegateId.stripPrefix("delegate:")
 
-    val policyFile = root.resolve(".nebflow/branch-policy.json")
-    val policyRes =
-      if !Files.isRegularFile(policyFile) then
-        Left(
-          "BRANCH_POLICY_MISSING: .nebflow/branch-policy.json not found — refusing to bind a write task on the main fallback; declare developmentLine/integrationLine first (ruling 2026-12-13 1a)"
-        )
-      else DeliveryMergeCoordinator.resolvePolicy(root, None)
+    val policyFile = mainRoot.resolve(".nebflow/branch-policy.json")
+    val policyRes = loadSeatPolicy(policyFile)
+    val seat = DispatchSeat(
+      mode = policyRes.fold(_ => "A", opt => if opt.isDefined then "B" else "A"),
+      mainRoot = mainRoot,
+      policyFile = if Files.isRegularFile(policyFile) then Some(policyFile) else None,
+      ensured = None
+    )
 
-    policyRes.flatMap { policy =>
-      val targetLine = policy.integrationLine
-      val baseLine = policy.developmentLine
-      val baseShaOpt =
-        git(root, List("rev-parse", "--verify", s"refs/heads/$baseLine^{commit}")).toOption
-          .orElse(git(root, List("rev-parse", "--verify", s"refs/remotes/origin/$baseLine^{commit}")).toOption)
-          .orElse(git(root, List("rev-parse", "--verify", s"$baseLine^{commit}")).toOption)
+    policyRes.flatMap {
+      case None => Right(seat) // A：座位 = 派发工作区——不建树、不写绑定、不报错（裁定 b）
+      case Some(policy) =>
+        val targetLine = policy.integrationLine
+        val baseLine = policy.developmentLine
+        val baseShaOpt =
+          git(mainRoot, List("rev-parse", "--verify", s"refs/heads/$baseLine^{commit}")).toOption
+            .orElse(git(mainRoot, List("rev-parse", "--verify", s"refs/remotes/origin/$baseLine^{commit}")).toOption)
+            .orElse(git(mainRoot, List("rev-parse", "--verify", s"$baseLine^{commit}")).toOption)
 
-      baseShaOpt match
-        case None =>
-          Left(s"BASE_LINE_NOT_FOUND: developmentLine '$baseLine' could not be resolved in $root")
-        case Some(baseSha) =>
-          val repoId = git(root, List("remote", "get-url", "origin")).toOption
-            .map(_.trim)
-            .filter(_.nonEmpty)
-            .getOrElse(root.toString.replace('\\', '/'))
+        baseShaOpt match
+          case None =>
+            Left(s"BASE_LINE_NOT_FOUND: developmentLine '$baseLine' could not be resolved in $mainRoot")
+          case Some(baseSha) =>
+            val repoId = git(mainRoot, List("remote", "get-url", "origin")).toOption
+              .map(_.trim)
+              .filter(_.nonEmpty)
+              .getOrElse(mainRoot.toString.replace('\\', '/'))
 
-          store.getBinding(taskId).filter(b => b.state == "active" && b.path.nonEmpty && Files.isDirectory(Path.of(b.path))) match
-            case Some(existing) =>
-              if existing.sourceBranch.nonEmpty && existing.sourceBranch == targetLine then
-                Left(
-                  s"TARGET_LINE_AS_WORKING_BRANCH: task=$taskId binding holds target line '$targetLine' as sourceBranch — detach the worktree and rebind before dispatch (ruling 2026-12-13 1a)"
-                )
-              else
-                Right(
-                  EnsuredWorkspace(
-                    worktreeId = existing.worktreeId,
-                    worktreePath = existing.path,
-                    sourceBranch = existing.sourceBranch,
-                    baseSha = existing.baseSha.getOrElse(baseSha),
-                    targetLine = if existing.targetLine.nonEmpty then existing.targetLine else targetLine,
-                    policyRevision = existing.policyRevision,
-                    repoId = existing.repoId,
-                    binding = existing
+            store.getBinding(taskId).filter(b => b.state == "active" && b.path.nonEmpty && Files.isDirectory(Path.of(b.path))) match
+              case Some(existing) =>
+                if existing.sourceBranch.nonEmpty && existing.sourceBranch == targetLine then
+                  Left(
+                    s"TARGET_LINE_AS_WORKING_BRANCH: task=$taskId binding holds target line '$targetLine' as sourceBranch — detach the worktree and rebind before dispatch (ruling 2026-12-13 1a)"
                   )
-                )
-            case None =>
-              val safeTask = taskId.replaceAll("[^A-Za-z0-9._-]", "_")
-              val suffix = rawDelegateId.takeRight(8).replaceAll("[^A-Za-z0-9._-]", "_")
-              val worktreeId = s"task-$safeTask-$suffix"
-              val worktreePath = root.resolve(".stand/worktrees").resolve(worktreeId).toAbsolutePath.normalize
-              val sourceBranch = s"delegate/$rawDelegateId"
-              if sourceBranch == targetLine || sourceBranch == baseLine then
-                Left(
-                  s"TARGET_LINE_AS_WORKING_BRANCH: resolved working branch '$sourceBranch' collides with baseline/target line — refusing to bind"
-                )
-              else Files.createDirectories(worktreePath.getParent)
-              val wtAddRes =
-                if Files.isDirectory(worktreePath) then Right("reused")
-                else git(root, List("worktree", "add", "-b", sourceBranch, worktreePath.toString, baseSha))
-
-              wtAddRes.flatMap { _ =>
-                val bindingId = s"bind-$safeTask-${UUID.randomUUID().toString.take(8)}"
-                bindTask(
-                  store = store,
-                  taskId = taskId,
-                  repoId = repoId,
-                  originDevice = originDevice,
-                  workspaceId = worktreeId,
-                  worktreePath = Some(worktreePath.toString),
-                  branch = Some(sourceBranch),
-                  baseSha = Some(baseSha),
-                  lifecycle = "active",
-                  owner = owner,
-                  bindingId = bindingId,
-                  delegate = delegateAddr,
-                  worktreeId = worktreeId,
-                  targetLine = targetLine,
-                  policyRevision = policy.version,
-                  state = "active"
-                ).map { binding =>
-                  val regDir = root.resolve(".stand/registry")
-                  Files.createDirectories(regDir)
-                  val regFile = regDir.resolve(s"$worktreeId.json")
-                  val regJson = Json.obj(
-                    "wt" -> worktreeId.asJson,
-                    "path" -> worktreePath.toString.asJson,
-                    "branch" -> sourceBranch.asJson,
-                    "base_ref" -> baseLine.asJson,
-                    "base_sha" -> baseSha.asJson,
-                    "task_id" -> taskId.asJson,
-                    "binding_id" -> binding.bindingId.asJson,
-                    "delegate" -> delegateAddr.asJson,
-                    "target_line" -> targetLine.asJson,
-                    "development_line" -> baseLine.asJson,
-                    "policy_revision" -> policy.version.asJson,
-                    "state" -> "active".asJson,
-                    "created_at" -> Instant.now().toString.asJson
+                else
+                  Right(
+                    seat.copy(ensured =
+                      Some(
+                        EnsuredWorkspace(
+                          worktreeId = existing.worktreeId,
+                          worktreePath = existing.path,
+                          sourceBranch = existing.sourceBranch,
+                          baseSha = existing.baseSha.getOrElse(baseSha),
+                          targetLine = if existing.targetLine.nonEmpty then existing.targetLine else targetLine,
+                          policyRevision = existing.policyRevision,
+                          repoId = existing.repoId,
+                          binding = existing
+                        )
+                      )
+                    )
                   )
-                  Try(Files.writeString(regFile, regJson.spaces2, StandardCharsets.UTF_8))
-                  EnsuredWorkspace(
+              case None =>
+                val safeTask = taskId.replaceAll("[^A-Za-z0-9._-]", "_")
+                val suffix = rawDelegateId.takeRight(8).replaceAll("[^A-Za-z0-9._-]", "_")
+                val worktreeId = s"task-$safeTask-$suffix"
+                val worktreePath = mainRoot.resolve(".stand/worktrees").resolve(worktreeId).toAbsolutePath.normalize
+                val sourceBranch = s"delegate/$rawDelegateId"
+                if sourceBranch == targetLine || sourceBranch == baseLine then
+                  Left(
+                    s"TARGET_LINE_AS_WORKING_BRANCH: resolved working branch '$sourceBranch' collides with baseline/target line — refusing to bind"
+                  )
+                else Files.createDirectories(worktreePath.getParent)
+                val wtAddRes =
+                  if Files.isDirectory(worktreePath) then Right("reused")
+                  else git(mainRoot, List("worktree", "add", "-b", sourceBranch, worktreePath.toString, baseSha))
+
+                wtAddRes.flatMap { _ =>
+                  val bindingId = s"bind-$safeTask-${UUID.randomUUID().toString.take(8)}"
+                  bindTask(
+                    store = store,
+                    taskId = taskId,
+                    repoId = repoId,
+                    originDevice = originDevice,
+                    workspaceId = worktreeId,
+                    worktreePath = Some(worktreePath.toString),
+                    branch = Some(sourceBranch),
+                    baseSha = Some(baseSha),
+                    lifecycle = "active",
+                    owner = owner,
+                    bindingId = bindingId,
+                    delegate = delegateAddr,
                     worktreeId = worktreeId,
-                    worktreePath = worktreePath.toString,
-                    sourceBranch = sourceBranch,
-                    baseSha = baseSha,
                     targetLine = targetLine,
                     policyRevision = policy.version,
-                    repoId = repoId,
-                    binding = binding
-                  )
+                    state = "active"
+                  ).map { binding =>
+                    val regDir = mainRoot.resolve(".stand/registry")
+                    Files.createDirectories(regDir)
+                    val regFile = regDir.resolve(s"$worktreeId.json")
+                    val regJson = Json.obj(
+                      "wt" -> worktreeId.asJson,
+                      "path" -> worktreePath.toString.asJson,
+                      "branch" -> sourceBranch.asJson,
+                      "base_ref" -> baseLine.asJson,
+                      "base_sha" -> baseSha.asJson,
+                      "task_id" -> taskId.asJson,
+                      "binding_id" -> binding.bindingId.asJson,
+                      "delegate" -> delegateAddr.asJson,
+                      "target_line" -> targetLine.asJson,
+                      "development_line" -> baseLine.asJson,
+                      "policy_revision" -> policy.version.asJson,
+                      "state" -> "active".asJson,
+                      "created_at" -> Instant.now().toString.asJson
+                    )
+                    Try(Files.writeString(regFile, regJson.spaces2, StandardCharsets.UTF_8))
+                    EnsuredWorkspace(
+                      worktreeId = worktreeId,
+                      worktreePath = worktreePath.toString,
+                      sourceBranch = sourceBranch,
+                      baseSha = baseSha,
+                      targetLine = targetLine,
+                      policyRevision = policy.version,
+                      repoId = repoId,
+                      binding = binding
+                    )
+                  }.map(ew => seat.copy(ensured = Some(ew)))
                 }
-              }
     }
 
   def releaseBinding(workspace: Path, taskId: String): Either[String, TaskBinding] =
