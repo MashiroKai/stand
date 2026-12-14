@@ -904,9 +904,16 @@ class NeblinkClient(
    * 绑定的信号，GBP-SCN-016），响应携带 `selfUserId`（鉴权身份，触发判定的
    * `本机 owner` 判据数据源）。旧服务端无此路由 ⇒ `Left`（GBP-SCN-025：调用方
    * 静默降级，不抛错、不写绑定）。
+   *
+   * 🔴 热更 #3（2026-12-14，「对账腿不触发重登」）`allowSelfHeal = false`：本方法
+   * 的唯一消费方是群 Bot 对账循环。鉴权类失败（401/403，无论响应体是否含 `token`）
+   * 必须**就地降级** —— selfHeal 的静默重登在服务端「同设备一活会话」策略下会
+   * kick 旧会话并拆掉 relay 隧道（线上 60s 一轮自踢的根因）；真令牌失效由
+   * heartbeat / 凭据腿照旧检测并重登。全局判据 `sessionRecoverable` 不动；本腿
+   * 失败语义仍是 GBP-SCN-025 的单拍静默降级。
    */
   def myGroupBots: IO[Either[String, MyGroupBotsPage]] =
-    withSessionJson[MyGroupBotsPage]("GET", "/api/my-group-bots", "")
+    withSessionJson[MyGroupBotsPage]("GET", "/api/my-group-bots", "", allowSelfHeal = false)
 
   /** keyset 分页拉消息（after=0 全量，limit 默认 50）。 */
   def listMessages(
@@ -1474,9 +1481,22 @@ class NeblinkClient(
 
   // ---- helpers ----
 
-  private def withSession[A](f: String => IO[Either[String, A]]): IO[Either[String, A]] =
+  // 热更 #3（2026-12-14，「对账腿不触发重登」）：`allowSelfHeal = false` 是周期对账腿
+  // 的降级闸（唯一调用方 [[myGroupBots]] → 群 Bot 对账循环，启动 + 每 60s 一拍）。
+  // false 时鉴权类失败（401/403，无论响应体是否含 `token`）就地按 `Left` 返回——
+  // 不进 selfHeal：不静默重登、不发 `api-auth-reject`、不触发凭据拒收上报。缘由：
+  // 线上服务端尚无 `/api/my-group-bots` 路由，请求落兜底路由恒得 403
+  // `Invalid or expired token`；走 selfHeal 则每拍重登在「同设备一活会话」策略下
+  // kick 旧会话 ⇒ relay 隧道出入站校验失败关闭（1006）重连，60s 一轮自踢循环。
+  // 真令牌失效仍由本来负责的腿（discover 心跳 / 凭据腿）照旧检测并重登；本腿失败
+  // 语义仍是 GBP-SCN-025 的单拍静默降级，下一拍再试。全局判据
+  // [[NeblinkClient.sessionRecoverable]] 逐字不动。
+  private def withSession[A](
+    f: String => IO[Either[String, A]],
+    allowSelfHeal: Boolean = true
+  ): IO[Either[String, A]] =
     withSessionPlain(f).flatMap {
-      case Left(err) if NeblinkClient.sessionRecoverable(err) => selfHeal(err, f)
+      case Left(err) if allowSelfHeal && NeblinkClient.sessionRecoverable(err) => selfHeal(err, f)
       case other => IO.pure(other)
     }
 
@@ -1634,13 +1654,18 @@ class NeblinkClient(
             }
             .handleErrorWith(e => logger.warn(s"NebLink silent re-login errored: ${e.getMessage}").as(false))
 
-  private def withSessionRaw(method: String, path: String, body: String): IO[Either[String, String]] =
-    withSession(token => sendRequest(method, s"${config.url}$path", body, Some(token)))
+  private def withSessionRaw(
+    method: String,
+    path: String,
+    body: String,
+    allowSelfHeal: Boolean = true
+  ): IO[Either[String, String]] =
+    withSession(token => sendRequest(method, s"${config.url}$path", body, Some(token)), allowSelfHeal)
 
-  private def withSessionJson[A](method: String, path: String, body: String)(using
+  private def withSessionJson[A](method: String, path: String, body: String, allowSelfHeal: Boolean = true)(using
     d: io.circe.Decoder[A]
   ): IO[Either[String, A]] =
-    withSessionRaw(method, path, body).map(_.flatMap(resp => decode[A](resp).left.map(_.getMessage)))
+    withSessionRaw(method, path, body, allowSelfHeal).map(_.flatMap(resp => decode[A](resp).left.map(_.getMessage)))
 
   /**
    * Execute a tool on a remote device via the NebLink Server relay tunnel.

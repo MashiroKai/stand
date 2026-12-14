@@ -94,7 +94,7 @@ test('G4. 全局唯一配置点在位且写路是全局键', () => {
   }
 });
 
-test('R1. 角色级成对控件在位：三槽思考下拉 + Temp 独立思考行', () => {
+test('R1. 角色级成对控件在位：三槽思考下拉 + Temp 模型思考成对行', () => {
   const src = read(path.join('js', 'modelPanel.js'));
   // 槽内思考控件单点构建器 + 样式类（三槽共用）。
   expect(src).toContain('function buildSlotThinkingControl(');
@@ -103,20 +103,31 @@ test('R1. 角色级成对控件在位：三槽思考下拉 + Temp 独立思考�
   const roleWiring = src.indexOf('buildSlotThinkingControl(role, st.data.thinking');
   expect(roleWiring).toBeGreaterThan(-1);
   expect(src).toContain('buildSlotThinkingControl(SMALL_LLM');
-  // Temp 临时会话独立思考行（口径 B）：行构建器 + draft 流接入 + 模型格禁用。
+  // Temp 临时会话成对行（作者令 2026-12-14 10:15「temp 的模型跟 bot 一样可配」，
+  // 推翻口径 B 的禁用模型格）：行构建器 + draft 流接入 + 模型格可配
+  // （与其它槽位同一 buildSlotModelSelect 单点，无禁用、无「跟随 Bot 默认 · X」显示格）。
   expect(src).toContain('function buildTempThinkingRow(');
   expect(src).toContain("row.dataset.role = 'temp-thinking'");
   expect(src).toContain('draft.appendChild(buildTempThinkingRow(');
-  const tempRow = src.slice(src.indexOf('function buildTempThinkingRow('), src.indexOf('function buildTempThinkingRow(') + 1400);
-  expect(tempRow).toContain('modelSelect.disabled = true');
+  const tempRow = src.slice(src.indexOf('function buildTempThinkingRow('), src.indexOf('function buildSmallLlmRow('));
+  expect(tempRow).toContain("buildSlotModelSelect('temp', st)");
+  expect(tempRow).toContain("buildSlotThinkingControl('temp', st.data.thinking)");
+  expect(tempRow).not.toContain('disabled = true');
+  expect(tempRow).not.toContain('tempModelFollow');
+  // 模型下拉单点：Temp 与角色行共用（同 confirm/putChain 写流）。
+  expect(src).toContain('function buildSlotModelSelect(');
+  expect(src).toContain('row.appendChild(buildSlotModelSelect(role, st))');
 });
 
 test('R2. 思考写路只认槽位，全仓无按模型写思考通道', () => {
   const mp = read(path.join('js', 'modelPanel.js'));
   // 写面 = PUT /api/agents/<slot>/thinking（角色键；引擎 isThinkingSlot 闸）。
   expect(mp).toContain('/api/agents/${encodeURIComponent(role)}/thinking');
-  // 读面 = GET /api/agents/temp/thinking（Temp 独立面）。
-  expect(mp).toContain('/api/agents/temp/thinking');
+  // 读面 = temp 并入 fetchAllRoles 单点（GET /api/agents/:role/model 响应含
+  // thinking 字段——作者令 2026-12-14「temp 的模型跟 bot 一样可配」后模型+思考
+  // 单源同读；口径 B 的 fetchTempThinking 独立读面已退役）。
+  expect(mp).toContain("[...ROLES, SMALL_LLM, 'temp'].map((role) => fetchModelOf(role, onUpdate))");
+  expect(mp).not.toContain('fetchTempThinking');
   // 作者令 2026-12-14：能力表只剩 composerCapsules 的 off 禁用判定消费面——
   // modelPanel 不再拉取/标注（无 thinking-caps 引用）。
   expect(mp).not.toContain('/api/models/thinking-caps');
@@ -202,12 +213,11 @@ test('R5. 阶段 2 双语键齐全；小字标注键已退役', () => {
     'thinking.slotFollow',
     'thinking.followDefault',
     'thinking.tempTitle',
-    'thinking.tempModelFollow',
-    'thinking.tempModelFollowsEmpty',
     'bot.mainThinking',
     'bot.subagentThinking',
   ];
   // 作者令 2026-12-14：小字说明一律去——标注键随其 UI 面退役，两份 locale 均不得存在。
+  // tempModelFollow(FollowsEmpty) 随作者 10:15 令（temp 模型可配、去灰色跟随格）退役。
   const retired = [
     'thinking.capUnverified',
     'thinking.capKnob',
@@ -216,6 +226,8 @@ test('R5. 阶段 2 双语键齐全；小字标注键已退役', () => {
     'thinking.wireNote',
     'thinking.mappedNote',
     'thinking.tempInfo',
+    'thinking.tempModelFollow',
+    'thinking.tempModelFollowsEmpty',
     'bot.mainThinkingHint',
     'bot.subagentThinkingHint',
   ];

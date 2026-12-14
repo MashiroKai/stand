@@ -43,6 +43,11 @@ class ColdQueueActivationSpec extends FunSuite:
 
   private val originalRoot = PathUtil.dataRoot
 
+  // 慢机抖动放宽（2026-12-14 task-4802 复核，基线 4b6a326de 同样红）：冷 JVM 上
+  // pilogic 前奏 + 轮次全程可超 55s（S1 基线实测 55.6s），munit 默认单测 30s 超时
+  // 先到并以 TimeoutException 掩掉真实失败面。断言逐字不动，只放宽时序预算。
+  override def munitTimeout: FiniteDuration = 120.seconds
+
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
     nebflow.core.LlmLogWriter.setEnabled(true)
@@ -291,7 +296,17 @@ class ColdQueueActivationSpec extends FunSuite:
       _ <- IO.sleep(300.millis) // first drain enters processing
       _ <- refOpt.traverse_(ref => ref ! AgentCommand.MailQueued(item, "sender-s4")) // duplicate
       _ <- waitUntil(20.seconds)(llm.requests.get.map(_.nonEmpty))
-      _ <- IO.sleep(1.seconds) // let a potential duplicate turn run
+      // 慢机抖动放宽（基线 4b6a326de 同样红）：turn 持久化落在 LLM 请求之后，
+      // 固定 1s 睡眠在慢机上先到 ⇒ persisted=0 假红（turn-ended 晚于断言实测）。
+      // 等首轮 marker 真正落盘，再留窗观察可能的重复注入轮；断言逐字不动。
+      _ <- waitUntil(45.seconds)(
+        sessionStore
+          .loadMessagesForSession(meta.id)
+          .map(
+            _.exists(_.content.fold(identity, _.mkString).contains("DUP_TASK_MARKER"))
+          )
+      )
+      _ <- IO.sleep(2.seconds) // let a potential duplicate turn run
       persisted <- sessionStore.loadMessagesForSession(meta.id)
     yield persisted
 

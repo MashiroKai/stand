@@ -172,7 +172,7 @@ import { listDelegateRows, listDelegateChildren, getChainByTask } from './delega
 // 来源链批（作者令 2026-11-01 19:23）：后台 agent badge 标注来源链——「上层 · 下层」
 // 名字链（delegate 短名/subagent 名/node 名）。解析 = 纯显示层既有镜像读数
 // （bgSourceChain 单点；引擎侧 id 生成与协议字段零触碰）。
-import { chainForTask, chainLabel } from './bgSourceChain.js';
+import { chainForTask, chainLabel, bgOpenerSessionName } from './bgSourceChain.js';
 // taskList.js 引用已随旧任务区退役移除（2026-09-05 10:54 裁定）：面板渲染
 // 由 taskList.js 自包含节点订阅驱动，session 切换重渲走 sidebar.js。
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
@@ -4516,7 +4516,11 @@ function bgTaskOrigin(task) {
   // 读通用称呼）。后端 originLabel 携带的是机制名（BgTaskRegistry.originFor =
   // RootAgentIdentity.Name），只作数据面标记，**不上屏** ⇒ 此分支整体覆盖 label。
   // 后台 agent 的 chip 不变：delegate 短名 / dispatcher / node 名 / 设备名 = 自身身份。
-  if (cat === 'nebula') return { cat, label: rootDisplayName() };
+  // 执行者标签跟会话批（作者令 2026-12-14「temp会话调用后台任务会出现spider…没有
+  // 跟着你的botname走」）：nebula 桶的名字读**开启会话**的归属名（bgOpenerSessionName
+  // —— Bot 会话 = Bot 现名、temp = 既有称呼、根会话照旧 rootDisplayName），解析不出
+  // 才回落全局根名（旧后端快照/无清单行兜底，口径不变）。
+  if (cat === 'nebula') return { cat, label: bgOpenerSessionName(task.sessionId) || rootDisplayName() };
   if (!label) {
     label = cat === 'dispatcher' ? (task.sessionId ? 'dispatcher' : 'dispatcher')
       : cat === 'device' ? (deviceFromDesc || 'device')

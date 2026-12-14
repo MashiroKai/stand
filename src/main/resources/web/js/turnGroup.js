@@ -428,8 +428,9 @@ function bindHeaderToggle(header) {
       swapZeroFaces(scopeFromHeader(header), expand);
       syncInjectionStack(header);
     };
-    // 零块角标标（chat.css 展开回显族按此豁免 nf-hide-main-non-report 的
-    // turn-header 隐藏：折叠零块正文的唯一入口必须可见可点）。
+    // 零块角标标（2026-12-14 续令口径修订：hiding 档下 chat.css 的 turn-header
+    // 隐藏不再给零块角标豁免——过程不可见档角标随档收起，展开入口只在过程可见
+    // 档可用。盖章与 toggle 绑定保持无档依赖，可见性归 chat.css 单点）。
     header.dataset.nfZeroBadge = '1';
     header.setAttribute('role', 'button');
     header.setAttribute('tabindex', '0');

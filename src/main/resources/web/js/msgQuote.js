@@ -39,8 +39,8 @@
 // 不在（被删/被裁剪/跨刷新 mount 失配）⇒ 无指针 + 「原消息已删除」注记。
 
 import { t } from './i18n.js';
-import { showPopupMenu } from './contextMenu.js';
-import { attachMessageLongPress } from './messageLongPress.js';
+import { showPopupMenu, showAnchoredMenu } from './contextMenu.js';
+import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { enterPrimaryMultiSelect } from './messageSelect.js';
 // 循环门禁修复批（2026-11-04）：本模块只要**模型**（makeReference = 行描述符 →
 // Reference 对象），故从叶子 refModel.js 取，不再静态 import reference.js 的渲染面
@@ -618,6 +618,23 @@ export function isPointInMessageContent(rowEl, x, y) {
   return isPointInContentRects(x, y, getMessageContentRects(rowEl));
 }
 
+/**
+ * 锚定浮层的锚元素（task#4749 阶段 2）：坐标命中的消息内容盒（QUOTE_CONTENT_SELECTOR
+ * 命中者中包含 (x, y) 的第一个），未命中回落整行——与 isPointInMessageContent
+ * 同一判定面，三角尾因此指向长按的那只气泡/卡，而不是整行留白中心。
+ * @param {Element} rowEl
+ * @param {number} x
+ * @param {number} y
+ * @returns {Element}
+ */
+function anchorElForMenu(rowEl, x, y) {
+  for (const el of rowEl.querySelectorAll(QUOTE_CONTENT_SELECTOR)) {
+    const r = el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el;
+  }
+  return rowEl;
+}
+
 export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   const d = (rowEl && rowEl.__nfQuoteDesc) || null;
   if (!rowEl || !d) return false;
@@ -640,21 +657,17 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
   const items = [];
   const body = String(resolveQuoteDesc(rowEl, d).text || '');
   if ((!d.kind || d.kind === 'text') && rowEl.matches('#chat > .row.ai') && document.documentElement.classList.contains('nf-hide-main-non-report') && !body.trim()) return false;
-  if (body.trim()) {
-    items.push({ label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
-  }
-  // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
-  // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
-  // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
-  // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
-  // 此处不再局部判断。
   const expandedCard = targetEl instanceof Element ? targetEl.closest('.pop-expanded-card') : null;
   const itemDesc = expandedCard && /** @type {any} */ (expandedCard).__nfItemQuoteDesc ? /** @type {any} */ (expandedCard).__nfItemQuoteDesc : null;
-  const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
-  if (quoteItem) items.push(quoteItem);
   const resolvedDesc = resolveQuoteDesc(rowEl, itemDesc || d);
+  // 项序（task#4749 终审 作者令 2026-12-14 09:54 裁定 1/2）：复制 / 转发 / 引用 /
+  // 多选转发——与社媒窗（messages.js openBubbleMenu）同一集合同一序，两窗行为统一。
+  if (body.trim()) {
+    items.push({ icon: 'copy', label: t('messages.copy'), onClick: () => { navigator.clipboard?.writeText(body).catch(() => {}); } });
+  }
   if (body.trim() || (Array.isArray(resolvedDesc.attachments) && resolvedDesc.attachments.length > 0)) {
     items.push({
+      icon: 'forward',
       label: t('messages.forward'),
       onClick: () => {
         void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({
@@ -670,10 +683,23 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
       },
     });
   }
+  // 多选引用批（2026-11-22）：菜单项文案随引用态切换 —— 已在引用态 ⇒「取消引用」
+  // （再点是 toggle 移除，见 startQuote①）；不在 ⇒「引用」。入口名与动作始终一致，
+  // 多选的「连续点多条」由此可发现（同一条的退出也有明确出口，零隐藏手势）。
+  // 引用chip居中r2批：作用范围判断已上收为全菜单门控（选区判断后的 inContent），
+  // 此处不再局部判断。
+  const quoteItem = quoteMenuItemForRow(rowEl, itemDesc);
+  // icon 字段（task#4749 阶段 2，加性）：锚定浮层网格的图标位；桌面玻璃面板路径
+  // 忽略该字段（DOM 逐字节不变）。
+  if (quoteItem) items.push({ ...quoteItem, icon: 'quote' });
   // 多选转发（forward-generalize 批 1 · 裁定 2/3）：主会话/Bot 窗与社媒窗同一入口名、
   // 同一共享骨架。与上面的「引用」是两件事（引用往输入框挂牌，多选转发是转给别处）。
-  items.push({ label: t('messages.multiSelect'), onClick: () => enterPrimaryMultiSelect() });
+  // 🔴 本项是全仓多选模式唯一入口（task#4749 终审 A2 核实，作者令 09:54 保留）。
+  items.push({ icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterPrimaryMultiSelect() });
   if (items.length === 0) return false;
+  // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
+  // 锚 = 坐标命中的消息内容盒；桌面右键玻璃面板逐字不变（弹窗退场批令不回退）。
+  if (isMobileInteractionLayer()) return showAnchoredMenu(anchorElForMenu(rowEl, x, y), x, y, items);
   showPopupMenu(x, y, items);
   return true;
 }

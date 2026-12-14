@@ -501,6 +501,35 @@ export default {
   'messages.groupEventRemoved': '{name} 被移出群聊',
   'messages.groupEventRoleGranted': '{name} 成为了群管理员',
   'messages.groupEventRoleRevoked': '{name} 被取消了群管理员',
+  // ── 群聊 Bot · 批3 前端（2026-12-14，任务 #4779；消费点 = messages.js /
+  // friendGroups.js / chat/groupAskCard.js）─────────────────────────────────
+  // 作者槽（群窗入站 Bot 行，fm-msg-sender-bot）：
+  'messages.groupBotAuthorOwner': '{name} 的 Bot',
+  // 作者槽徽标（作者裁定 2026-12-14 14:04：写「Bot」，与列表「{name} 的 Bot」/
+  // 成员面板「群 Bot」同词；专用键 = 只作用本徽标，mentionKindLabel('bot') 单源
+  // 不动 —— @提及选择器等面维持原叫法）：
+  'messages.groupBotBadge': 'Bot',
+  // 群设置抽屉 Bot 区（friendGroups.js botSec）：
+  'messages.groupBotsTitle': '群 Bot',
+  'messages.groupBotCreator': '创建者 {name}',
+  'messages.groupBotHostOnline': '托管设备在线',
+  'messages.groupBotHostOffline': '托管设备离线',
+  'messages.groupBotPending': '待批准',
+  'messages.groupBotApproved': '已批准',
+  'messages.groupBotApprove': '批准',
+  'messages.groupBotApproveDone': '已批准该 Bot',
+  'messages.groupBotRemove': '移出',
+  'messages.confirmGroupBotRemove': '移出后「{name}」将不再读取本群消息。确定移出？',
+  'messages.groupBotRemovedDone': '已移出该 Bot',
+  // Bot 群事件行（groupBotEventText；数据源 = 群行加性键 latestBotEvent）：
+  'messages.groupEventBotJoined': '{owner} 的 Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotJoinedNoActor': 'Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotRemoved': 'Bot「{name}」被移出了群聊',
+  // 群内问题卡（chat/groupAskCard.js；复用 .option-* 全局类族）：
+  'messages.groupAskSubmit': '提交',
+  'messages.groupAskFreeInput': '输入你的回答…',
+  'messages.groupAskAnswerJoin': '、',
+  'messages.groupAskConflict': '该题已被他人先答',
   'messages.forwardToAgent': '转发给 agent',
   'messages.forwarded': '已转发给 agent',
   'messages.forwardToast': '已加入输入框，可附言后发送',
@@ -1193,8 +1222,9 @@ export default {
   'thinking.slotFollow': '跟随全局默认',
   'thinking.followDefault': '跟随默认',
   'thinking.tempTitle': 'Temp 临时会话默认思考',
-  'thinking.tempModelFollow': '跟随 Bot 默认模型 · {model}',
-  'thinking.tempModelFollowsEmpty': '跟随 Bot 默认模型（未配置时用全局默认链）',
+  // 作者令 2026-12-14 10:15「temp 的模型跟 bot 一样可配 不要灰色 不需要跟随 bot」：
+  // tempModelFollow/tempModelFollowsEmpty 随禁用的模型格退役——模型格与其它槽位
+  // 同一可配下拉（空值回落语义单源 model.followsBotDefault）。
   // 作者令 2026-12-14：小字标注键随标注面退役（浮层 sub/mark、槽位注记、tempInfo）；
   // 映射在后端做，前端不再展示实发去向。
   // thinking-config Phase 2（2026-10-29）已随 settings-panel-fourfix 批 ①件退役
@@ -1369,7 +1399,8 @@ export default {
   'settings.webSearchTestFail': '测试失败',
   'settings.webSearchKeyRequired': '请输入有效的 API Key',
   'settings.providersSummary': '{n} 个已配置服务商',
-  'settings.modelsSummary': '{n} 类会话模型',
+  // 作者 2026-12-14 10:27 令：面板标题改「模型配置」+ 去「N 类会话模型」计数行
+  // ——modelsSummary 与零消费死键 modelChainTitle 删除，入口行用 DisclosureTitle。
   // 服务商类型（provider-add-tabs 批 2026-11-06）：面板顶部类型标签的词面。
   // 按「术语按英文统一」批的口径走英文原词，两语言同值（不是漏翻译）。
   'settings.providerType.llm': 'LLM',
@@ -1394,9 +1425,8 @@ export default {
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
-  // 压到一行以内（超长删繁就简，不再折行）。
-  'settings.modelChainTitle': '模型（按会话类别）',
-  'settings.modelChainDisclosureTitle': '模型（按会话类别）',
+  // 压到一行以内（超长删繁就简，不再折行）。作者 2026-12-14 10:27 令：值改「模型配置」。
+  'settings.modelChainDisclosureTitle': '模型配置',
   'settings.modelChainSectionHint': '各会话类别的模型与 /model 同步。',
   'settings.modelRulesTitle': '模型规则',
   'settings.modelRulesHint': '按时段、层级、槽和调用点选择模型。仅规则态生效，其余两态沿用原配置。',

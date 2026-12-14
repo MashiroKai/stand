@@ -4443,6 +4443,152 @@ body.mobile-layer .fm-context-menu button.danger:not(.mfs-back) {
 /* 注入的左上返回钮：保持 g2-fab 48px 几何（按钮行的全宽规则不得吞它）。 */
 body.mobile-layer .fm-context-menu > .mfs-back { flex: none; }
 
+/* ── B 族补：消息类长按菜单 → 锚定浮层（task#4749 阶段 2 · 作者令 2026-12-14
+   02:28 五项拍板②⑤）────────────────────────────────────────────────
+   上面 B 族的全屏动作表 = 弹窗退场批②令——**联系人行/设备切换等非消息调用方
+   维持**（不回退）；消息类菜单（主会话/好友窗气泡行、文件卡，showAnchoredMenu
+   落 .nf-anchor-menu **独立类**——刻意不带 .fm-context-menu：B 族铺平规则以该类
+   为作用域且带 !important，共用类名会让 `top/left:auto!important` 压过
+   placeStandPopover 的内联定位把浮层钉死在 (0,0)）改锚定浮层：圆角浮层 + 三角尾
+   指向长按的消息内容盒，气泡上方优先、空间不足翻下方（JS 侧 placeStandPopover），
+   横向钳在视口安全区内。配色**跟随主题**（拍板②）：--ds-surface /
+   --ds-border / --color-frame-text / --ds-shadow-pop 令牌，亮主题浅色浮层、
+   暗主题深色浮层——不是样张默认的「始终深色」。
+   菜单本体 user-select:none + -webkit-touch-callout:none（IMG_2556 双弹病灶：
+   菜单打开期间整层抑制 iOS 原生选词/系统菜单；消息行常态可选性不变——
+   .nf-lp-firing 既有机制原样）。项触击域 ≥44px（--mtap 梯）。
+   本块与 B 族无选择器交集，零 !important。 */
+body.mobile-layer .nf-anchor-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+  box-shadow: var(--ds-shadow-pop);
+  padding: 6px;
+  color: var(--color-frame-text, var(--color-text));
+  z-index: 330;
+  animation: nf-anchor-pop 0.14s ease-out;
+  transform-origin: 50% 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* 网格与滚动在内层（外层零裁剪——::after 尾半出框才可见，见 showAnchoredMenu
+   注释；max-height 同步下移：100vh-88px 减外层上下 padding 12px）。
+   终审作者令 2026-12-14 09:54 裁定 2：横排一格一项、菜单宽度随内容收窄——
+   列数随项数（auto-flow column + auto-columns），不再声明 5 列定宽。 */
+body.mobile-layer .nf-anchor-menu .nf-anchor-scroll {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(64px, calc((100vw - 44px) / 5));
+  justify-content: center;
+  align-content: start;
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+/* 翻到锚下方 ⇒ 尾在上缘、弹出原点随向（scale 起点在顶边）。 */
+body.mobile-layer .nf-anchor-menu.nf-anchor-below { transform-origin: 50% 0%; }
+@keyframes nf-anchor-pop {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+/* 三角尾：背景同浮层面色，12×12 旋转 45° 半出半入；X = 锚心钳在浮层内边距内
+   （JS 每次落位写 --nf-tail-x）。浮层自带 1px 描边，尾件取「无描边」取近似
+   （样张同款 background 折衷）。 */
+body.mobile-layer .nf-anchor-menu::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--ds-surface);
+  border-radius: 2px;
+  transform: rotate(45deg);
+  left: var(--nf-tail-x, 50%);
+  margin-left: -6px;
+}
+body.mobile-layer .nf-anchor-menu:not(.nf-anchor-below)::after {
+  top: calc(100% - 6px);
+}
+body.mobile-layer .nf-anchor-menu.nf-anchor-below::after {
+  top: -6px;
+}
+/* 网格行间细分隔线（>5 项时 JS 渲染 .nf-anchor-cut）与通栏标题。 */
+body.mobile-layer .nf-anchor-menu .nf-anchor-cut {
+  grid-column: 1 / -1;
+  height: 1px;
+  margin: 2px 8px;
+  background: var(--ds-border);
+}
+body.mobile-layer .nf-anchor-menu .nf-anchor-head {
+  grid-column: 1 / -1;
+  padding: 4px 8px 2px;
+  font-size: var(--mfs-min, 13px);
+  color: var(--color-frame-text-muted, var(--color-text-dim));
+}
+/* 项：图标上/文字下的微信式格；危险项沿用 --status-word 档——当前消息集合
+   无删除类破坏项，档位留给未来作者令。 */
+body.mobile-layer .nf-anchor-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-height: var(--mtap, 44px);
+  padding: 9px 4px 7px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font-size: var(--mfs-min, 13px);
+  text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body.mobile-layer .nf-anchor-menu button:active {
+  background: var(--color-frame-hover);
+}
+/* 焦点环只属于键盘（验收退回 ③ 2026-12-14）：开层落焦首项是脚本落焦，Chromium
+   对脚本落焦一律命中 :focus-visible（真触腿实测同亮环），启发式不可依赖——
+   contextMenu.js 开层挂 .nf-anchor-keyless，首个真实 keydown 摘除 ⇒ 指针/触摸
+   开层零环、键盘 Tab/方向键立刻恢复 UA 焦点环（可达性不回退）。 */
+body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button:focus {
+  outline: none;
+}
+body.mobile-layer .nf-anchor-menu button.danger {
+  color: var(--status-word);
+}
+body.mobile-layer .nf-anchor-menu button .nf-anchor-ic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 23px;
+}
+body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
+  width: 23px;
+  height: 23px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body.mobile-layer .nf-anchor-menu button .nf-anchor-label {
+  /* 单行（终审作者令 2026-12-14 09:54：文字限制在单行）——短标签横排一格一项，
+     溢出省略；break-all 退役（曾把「转发给 agent」断成 a/gent，该项现已删）。 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  line-height: 1.2;
+}
+
 /* 词条点击提示保留为视口内小弹层；此处不得将它改回页面化全屏卡。 */
 /* ── D 族：灯箱（本就已全屏）——只补返回钮层级与触击安全。 ────────────── */
 body.mobile-layer .nf-lightbox { z-index: 320; }

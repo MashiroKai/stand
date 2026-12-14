@@ -727,10 +727,19 @@ project's OWN registration dir, not in this workspace:
           detail = if agentsExisted then "existing content kept" else ""
         ),
         writeNebflowGitignore(ws)
-      )
+      ) ++ provisionNebflowTools(ws)
     )
 
   end ensureScaffoldSync
+
+  /**
+   * `.nebflow/tools/` 卫生脚本装配（nebflow-tools-autoprovision 批，作者 2026-12-14
+   * 11:27 裁定「引擎自动装配」）：创建/挂载路径的装配入口 ① —— 与上方脚手架同一
+   * 「缺件即补、既有永不覆盖」形态，幂等四态见 [[NebflowToolsProvision]] 对象头。
+   * 逐件读数原样并进脚手架报告；装配整体 fail-soft（单点内已兜，此处不再包一层）。
+   */
+  private def provisionNebflowTools(ws: os.Path): List[ScaffoldItem] =
+    NebflowToolsProvision.provisionSync(ws).items
 
   /**
    * R6：workspace 根 .gitignore 防项目 repo 污染（`.nebflow/` 不落 repo）。

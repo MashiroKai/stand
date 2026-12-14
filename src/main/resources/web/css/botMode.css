@@ -267,6 +267,15 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   color: var(--color-text);
 }
 
+/* 次级面板换板修复（task#4749 阶段 2 · 作者令 2026-12-14 方案 A「面板内下钻」）：
+   上一块的 `display:flex` 恒压 UA `[hidden]{display:none}` ⇒ `modal.hidden = true`
+   （profileCardKit.openProfileSubPage 桌面腿）视觉失效——父面板不隐藏、子面板
+   竖向堆叠在其下方被挤进剩余高度。家族全部入口（Bot 资料 Soul/人设/飞书、Bot
+   表单、好友资料自我介绍、群资料）的模态类串都带本类，一条规则覆盖。 */
+.bot-modal[hidden] {
+  display: none !important;
+}
+
 .bot-textarea {
   resize: vertical;
   min-height: 68px;
@@ -665,8 +674,14 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
    （`.row[data-nf-empty-row]{display:none}` 没有 !important）——而「bot 壳」并不等于
    「非纪律面」：真机主会话就是 bot-default 绑定会话（bot 模式），空 `<report></report>`
    的整行收起正被这条规则强行掀开（空白气泡 + 空白 footer 的 CSS 一半根因）。故豁免
-   带收起戳的行：壳类型的复原档只管**未盖戳**的行。 */
-#main[data-session-kind="bot"] #chat .row.ai:not([data-nf-empty-row]),
+   带收起戳的行：壳类型的复原档只管**未盖戳**的行。
+   🔴 2026-12-14 续令缺陷修复（作者令：在飞 temp/根会话切走再切回漏灰色「思考过程」
+   气泡）：`.row.ai` 复原再豁 `:not(.thinking-row)`——思考行是过程行，过程不可见档
+   （chat.css `.nf-hide-main-non-report #chat .row.ai.thinking-row{display:none}`，无
+   !important）此前被本条 `display:flex !important` 压过，在飞重放腿（sidebar
+   resetChatForActiveSession / historyReplay 种思考缓冲）切回即现灰泡。并列的
+   `.row.nf-main-no-report` 选择器不涉思考行（该行级键只落非纪律面无块行），不动。 */
+#main[data-session-kind="bot"] #chat .row.ai:not([data-nf-empty-row]):not(.thinking-row),
 #main[data-session-kind="bot"] #chat .row.nf-main-no-report {
   display: flex !important;
 }
@@ -677,8 +692,10 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
    在 appendChild 前盖面，行键以 `:has(> .bubble[…])` 形式存活）。temp 复原档在 bot 档
    豁免的基础上**再豁免零块/空面戳**（两种形态都豁）：零块行与空块对在缺省「隐藏过程
    文本」档下由 chat.css 整行收起（与根会话同口径），这里的 !important 不得再把它掀开。
-   未盖戳的行（非根 temp 的自由面）照旧复原。 */
-#main[data-session-kind="temp"] #chat .row.ai:not([data-nf-empty-row]):not([data-nf-zero-row]):not(:has(> .bubble[data-nf-empty-row])):not(:has(> .bubble[data-nf-zero-row])),
+   未盖戳的行（非根 temp 的自由面）照旧复原。
+   🔴 2026-12-14 续令缺陷修复（同 bot 档）：再豁 `:not(.thinking-row)`——思考行归
+   chat.css 的过程行门控（过程不可见档 display:none），壳复原不得强行掀开。 */
+#main[data-session-kind="temp"] #chat .row.ai:not([data-nf-empty-row]):not([data-nf-zero-row]):not(:has(> .bubble[data-nf-empty-row])):not(:has(> .bubble[data-nf-zero-row])):not(.thinking-row),
 #main[data-session-kind="temp"] #chat .row.nf-main-no-report {
   display: flex !important;
 }
@@ -1246,15 +1263,9 @@ body.mobile-layer .bot-subpage-scroll {
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
 }
 
-.bot-subpage-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--set-group-gap, 14px);
-}
-
-.bot-subpage-back-btn {
-  flex-shrink: 0;
-}
+/* .bot-subpage-body / .bot-subpage-back-btn 已随 openBotSubPage 并回
+   profileCardKit.openProfileSubPage 删除（task#4749 阶段 2）——子页体/返回键
+   统一走 settingsRows.css 的 .profile-subpage-body / .profile-subpage-back-btn。 */
 
 .bot-profile-delete-btn {
   width: 100%;

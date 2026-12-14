@@ -24,7 +24,7 @@ import { t } from './i18n.js';
 import { rootDisplayName } from './rootName.js';
 // 来源链批（作者令 2026-11-01 19:23）：详情卡来源行与面板行同走一条链解析
 // （bgSourceChain 单点——「上层 · 下层」名字链；纯显示层既有镜像读数）。
-import { chainForTask, chainLabel } from './bgSourceChain.js';
+import { chainForTask, chainLabel, bgOpenerSessionName } from './bgSourceChain.js';
 import { key } from './branding.js';
 import { statusIcon, escapeHtml } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
@@ -716,13 +716,14 @@ export function openBgTaskOutput(task, bucketSid) {
 
   const restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   // 来源链批（作者令 2026-11-01 19:23）：卡面来源行 = 面板行同源链解析（「上层 ·
-  // 下层」名字链）——delegate 批显短名链、节点/分发器链带所属 delegate、根会话件
-  // 显主 agent 显示名（既有口径）。空链（设备任务/解析不出）= 旧读数逐字节回退
-  // （此前 delegate 件在此误显 root 名——origin='nebula' 走 rootDisplayName 分支，
-  // 本链顺修：ownerName 在场即短名链）。
+  // 下层」名字链）——delegate 批显短名链、节点/分发器链带所属 delegate、自开件显
+  // 会话归属名（执行者标签跟会话批 2026-12-14：Bot 现名 / temp 既有称呼 / 根显示名，
+  // 与面板行同一读点 bgOpenerSessionName）。空链（设备任务/解析不出）= 旧读数逐字
+  // 回退（此前 delegate 件在此误显 root 名——origin='nebula' 走 rootDisplayName
+  // 分支，本链顺修：ownerName 在场即短名链）。
   const taskChain = chainLabel(chainForTask(task, bucketSid));
   const legacyOrigin = task.origin === 'nebula'
-    ? rootDisplayName()
+    ? (bgOpenerSessionName(task.sessionId) || rootDisplayName())
     : String(task.originLabel || '').trim();
   cur = {
     taskId: task.taskId,
