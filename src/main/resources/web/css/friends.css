@@ -2757,7 +2757,9 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   align-items: center;
   gap: var(--ds-space-2);
   padding: var(--ds-space-1h) var(--ds-space-1);
-  border-radius: var(--ds-radius-control);
+  /* 列表行 hover 面 = --ds-radius-button 档（design-system.css 阶梯注释；此前的
+     --ds-radius-control 未定义 = ds-dead-var，行渲染退化为方角——验收终态门禁抓出）。 */
+  border-radius: var(--ds-radius-button);
 }
 .fm-gs-bot-row:hover { background: var(--glass-control-bg-hover); }
 .fm-gs-bot-main {
