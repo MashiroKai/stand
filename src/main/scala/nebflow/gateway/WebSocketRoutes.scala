@@ -253,8 +253,15 @@ class WebSocketRoutes(
       .flatMap:
         case false => IO.pure(Nil)
         case true =>
+          // B3：热重启后继 boot（SuccessorContext 在场）才扫「干净工具边界尾部」（B2 park
+          // 让出的盘上形态）；普通冷启动只扫悬挂尾部——不得把用户手动 Interrupt 停掉的
+          // 边界会话自动续回去。
+          val hotRestartSuccessor = nebflow.core.hotrestart.SuccessorContext.get.isDefined
           RootSessionRevival
-            .resumeAll(RootSessionRevival.Deps(sessionStore, ensureRootAgent))
+            .resumeAll(
+              RootSessionRevival.Deps(sessionStore, ensureRootAgent),
+              includeBoundaryTail = hotRestartSuccessor
+            )
             .attempt
             .flatMap:
               case Right(resumed) => logger.info(RootSessionRevival.summary(resumed)).as(resumed)

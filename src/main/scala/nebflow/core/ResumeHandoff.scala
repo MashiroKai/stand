@@ -142,7 +142,14 @@ object ResumeHandoff:
     droppedCount: Int = 0,
     rollbackReason: Option[String] = None,
     rollbackSummary: Option[String] = None,
-    rollbackResult: Option[RollbackResult] = None
+    rollbackResult: Option[RollbackResult] = None,
+    /**
+     * 一行重启事实（graceful-restart-resume B3；设计 §5-2）：引擎重启后续跑时随上下文
+     * 交付，含原因与时刻，**恰好一行**（无换行）。它不替代回放的 `tool_result`。
+     */
+    restartNote: Option[String] = None,
+    /** 断点台账读数一句（`RevivalCheckpoint.Facts.describe`；GRR-8 的「断点读数进上下文」）。 */
+    checkpointNote: Option[String] = None
   ):
 
     /** True when the rolled-back transcript ends at a User/ToolResult boundary and can re-issue the model call directly. */
@@ -458,6 +465,23 @@ object ResumeHandoff:
     s"$InterruptedToken The '$toolName' call (id $toolUseId) never produced a result: ${causePhrase(c)}. " +
       "It was repaired while this session's history was restored; re-issue it if the step still matters."
 
+  /** 重启事实行的固定领头符号（spec / 日志判红锚）。 */
+  val RestartNoteLead: String = "Δ"
+
+  /**
+   * 一行重启事实（graceful-restart-resume B3；设计 §5-2）：**恰好一行**（无换行），含
+   * 原因（线值）与时刻（ISO-8601 带时区偏移）。所有续跑腿共用本构造点，禁各自拼句。
+   */
+  def restartNoteLine(cause: Cause, atMs: Long): String =
+    val stamp = java.time.OffsetDateTime
+      .ofInstant(java.time.Instant.ofEpochMilli(atMs), java.time.ZoneId.systemDefault())
+      .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    s"$RestartNoteLead engine restart (cause: ${causeWire(cause)}, at: $stamp) — completed steps will not be redone; continue from the breakpoint."
+
+  /** 把若干可选上下文行（重启事实 / 断点读数）与基础文案拼成注入文本（去空行）。 */
+  private def withNotes(notes: List[Option[String]], base: String): String =
+    (notes.flatten.map(_.trim).filter(_.nonEmpty) :+ base.trim).filter(_.nonEmpty).mkString("\n")
+
   /**
    * **交接单生成单点**（纯函数；零 IO——transcript 由调用方读盘后传入）。
    *
@@ -480,7 +504,16 @@ object ResumeHandoff:
     transcript: List[Message],
     cause: Cause,
     instruction: String = "",
-    legacyText: String = ""
+    legacyText: String = "",
+    /**
+     * 一行重启事实（B3；`restartNoteLine` 产出）。它随回放的 `tool_result` 一同交付：
+     * `tool_result` 块之后、指令块之前（**块序硬约束**：协议要求 `tool_result` 紧随
+     * `tool_use`，故注记不排在 tool_result 之前——见 design §13 B3 偏离 1）。无回放块时
+     * 它排在注入文本首行。
+     */
+    restartNote: Option[String] = None,
+    /** 断点台账读数一句（可核的「已完成到哪」；随同一注入消息交付）。 */
+    checkpointNote: Option[String] = None
   ): Plan =
     val answered = answeredIds(transcript)
     val lastIdx = transcript.size - 1
@@ -488,6 +521,9 @@ object ResumeHandoff:
     val tailCalls = danglingAll.collect { case (i, (u, n)) if i == lastIdx => (u, n) }
     val midCalls = danglingAll.filter { case (i, _) => i != lastIdx }
     val instr = Option(instruction).getOrElse("").trim
+    val rNote = restartNote.map(_.trim).filter(_.nonEmpty)
+    val cNote = checkpointNote.map(_.trim).filter(_.nonEmpty)
+    val noteBlocks = (rNote.toList ++ cNote.toList).map(ContentBlock.Text(_))
 
     // 例外：尾部悬空全部是合法 AskHost 调用（批前已落盘、等待 AskHostLedger 人工审批），
     // 保留无感工具边界等待 resolveAskHost 填入审批结果。
@@ -500,7 +536,7 @@ object ResumeHandoff:
       val results = tailCalls.map { case (u, n) =>
         ContentBlock.ToolResult(u.id, interruptedResultText(cause, n, u.id), Some(true))
       }
-      val blocks = if instr.isEmpty then results else results :+ ContentBlock.Text(instr)
+      val blocks = results ++ noteBlocks ++ (if instr.isEmpty then Nil else List(ContentBlock.Text(instr)))
       Plan(
         transcript = transcript,
         pending = tailCalls.map { case (u, n) => PendingCall(n, u.id) },
@@ -508,16 +544,20 @@ object ResumeHandoff:
         injectText = if instr.nonEmpty then instr else results.head.content,
         atToolBoundary = true,
         fallbackReason = None,
-        repairedMidHistory = 0
+        repairedMidHistory = 0,
+        restartNote = rNote,
+        checkpointNote = cNote
       )
     else
       val rb = rollbackToNormalBoundary(transcript)
       if rb.dropped.nonEmpty then
         // 回退到最近一次正常边界：去掉异常尾部，不伪造 [tool-call interrupted] 结果。
         val textToInject =
-          if instr.nonEmpty then instr
-          else if rb.kept.lastOption.exists(_.role == MessageRole.User) then ""
-          else legacyText
+          val base =
+            if instr.nonEmpty then instr
+            else if rb.kept.lastOption.exists(_.role == MessageRole.User) then ""
+            else legacyText
+          withNotes(List(rNote, cNote), base)
         Plan(
           transcript = rb.kept,
           pending = Nil,
@@ -529,13 +569,17 @@ object ResumeHandoff:
           droppedCount = rb.dropped.size,
           rollbackReason = Some(rb.reason),
           rollbackSummary = Some(rb.summary),
-          rollbackResult = Some(rb)
+          rollbackResult = Some(rb),
+          restartNote = rNote,
+          checkpointNote = cNote
         )
       else
         val textToInject =
-          if instr.nonEmpty then instr
-          else if rb.kept.lastOption.exists(_.role == MessageRole.User) && legacyText.isEmpty then ""
-          else legacyText
+          val base =
+            if instr.nonEmpty then instr
+            else if rb.kept.lastOption.exists(_.role == MessageRole.User) && legacyText.isEmpty then ""
+            else legacyText
+          withNotes(List(rNote, cNote), base)
         Plan(
           transcript = rb.kept,
           pending = Nil,
@@ -547,7 +591,9 @@ object ResumeHandoff:
           droppedCount = 0,
           rollbackReason = None,
           rollbackSummary = None,
-          rollbackResult = Some(rb)
+          rollbackResult = Some(rb),
+          restartNote = rNote,
+          checkpointNote = cNote
         )
       end if
     end if
@@ -673,16 +719,65 @@ object ResumeHandoff:
    */
   def inFlightPlan(
     transcript: List[Message],
-    cause: Cause = Cause.EngineRestart
+    cause: Cause = Cause.EngineRestart,
+    restartNote: Option[String] = None,
+    checkpointNote: Option[String] = None
   ): Option[Plan] =
     if transcript.isEmpty then None
     else
-      val p = plan(transcript, cause)
+      val p = plan(transcript, cause, restartNote = restartNote, checkpointNote = checkpointNote)
       if p.atToolBoundary && p.pending.nonEmpty && p.repairedMidHistory == 0 then Some(p) else None
 
   /** 干净边界 = 不在飞（B2 落盘确认的反面读数；判据仍走 [[inFlightPlan]] 单点）。 */
   def atCleanBoundary(transcript: List[Message]): Boolean =
     inFlightPlan(transcript).isEmpty
+
+  /**
+   * **干净工具边界尾部**（graceful-restart-resume B3）：末条 = `user` 且带 `tool_result`
+   * 块（这批工具的结果已配对落盘、下一轮模型调用尚未派发），且全量无未配对 `tool_use`。
+   *
+   * 这正是 park 让出（B2）在盘上留下的形态：会话停在「工具结果已到手、模型还没答」。
+   * 它与 [[inFlightPlan]] 的悬挂尾部互斥（后者末条 = `assistant` 带悬挂 `tool_use`）。
+   * 回合已收尾（末条 = assistant 文本）或回合未开始（末条 = user 文本）都不命中。
+   */
+  def atCleanToolBoundaryTail(transcript: List[Message]): Boolean =
+    transcript.nonEmpty &&
+      !hasUnresolvedToolCalls(transcript) &&
+      transcript.lastOption.exists(m =>
+        m.role == MessageRole.User && m.content.toOption.exists(_.exists {
+          case _: ContentBlock.ToolResult => true
+          case _ => false
+        })
+      )
+
+  /**
+   * 干净边界续跑交接单（B3 的 parked 会话 boot 续跑腿）：transcript 原样（末条 = 已配对的
+   * `tool_result`），零改写、零 `tool_result` 重放；注入文本 = 重启事实行（+ 断点读数行），
+   * 无注记时为空串（调用方由此走 `ResumeFromBoundary`——零注入）。
+   */
+  def boundaryResumePlan(
+    transcript: List[Message],
+    cause: Cause = Cause.EngineRestart,
+    restartNote: Option[String] = None,
+    checkpointNote: Option[String] = None
+  ): Option[Plan] =
+    if !atCleanToolBoundaryTail(transcript) then None
+    else
+      val rNote = restartNote.map(_.trim).filter(_.nonEmpty)
+      val cNote = checkpointNote.map(_.trim).filter(_.nonEmpty)
+      Some(
+        Plan(
+          transcript = transcript,
+          pending = Nil,
+          injectBlocks = None,
+          injectText = withNotes(List(rNote, cNote), ""),
+          atToolBoundary = true,
+          fallbackReason = Some("clean tool boundary tail — session yielded at the boundary"),
+          repairedMidHistory = 0,
+          restartNote = rNote,
+          checkpointNote = cNote
+        )
+      )
 
   def recoverableAskHostOnly(sessionId: String, transcript: List[Message]): IO[Boolean] =
     val p = plan(transcript, Cause.Crash)

@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.actor.{ActorRef, AgentCommand, RootAgentIdentity}
 import nebflow.core.{ResumeHandoff, SessionStore}
-import nebflow.shared.{Defaults, Message, NebflowLogger, SessionMeta}
+import nebflow.shared.{Defaults, Message, NebflowLogger}
 
 /**
  * RootSessionRevival —— root 会话 boot **续跑腿**（热重启恢复批 2026-12-01，作者令
@@ -31,18 +31,25 @@ import nebflow.shared.{Defaults, Message, NebflowLogger, SessionMeta}
  *  - **不误伤手动中断**：用户手动 Interrupt 的取消点永远在批边界持久化之前 ⇒ 盘上
  *    状态是已配对的旧形态 ⇒ 判据天然不命中（无需中断墓碑）。
  *
- * 不在飞的形态（零触碰）：末轮是纯文本 assistant（回合已收尾）/ 末轮是 user（回合
- * 未开始——含「用户消息刚落、模型首响应前」的窄窗，本批不覆盖，见候选说明未做项）/
- * 悬挂在**中段**（旧格式会话已被文本提示续过——`ResumeHandoff` 的 mid-history 形态，
- * 不是本轮在飞）。
+ * == graceful-restart-resume B3：两类盘上形态（续跑全覆盖）==
  *
- * == 动作（镜像 `DelegateRevival.reviveImpl` 的 root 版，同一注入单点）==
- * boot 期扫索引里的 Nebula root 会话（`SessionStore.listSessionsByAgent`——delegate
- * 会话不进索引，天然零重叠）→ 命中在飞判据 → 经调用方注入的 `ensureRootAgent`（WS
- * 路由的**唯一** root spawn 点，单飞、录屏 wsSend、InteractionHub 注册全复用）起活体
- * → 注入 `[[ResumeHandoff.userInput]]`（source="resume"；ActorIdle 对该形态有专门的
- * 「先落盘再开轮」腿）。资格闸与 delegate 腿同款：`recoverableAskHostOnly`（未知工具
- * 结局 ⇒ 不续，留人工）、年龄预算、单 boot 上限、kill-switch、手动闸联动。
+ *  1. **悬挂尾部**（上面的在飞判据）——`inFlightPlan`，**每次 boot** 都扫（既有口径）。
+ *  2. **干净工具边界尾部**（`ResumeHandoff.atCleanToolBoundaryTail`）——末条 = 已配对的
+ *     `user(tool_results)`、下一轮模型调用尚未派发：这正是 B2 park 让出在盘上的形态。
+ *     该形态**只在热重启后继 boot**（`SuccessorContext.get.isDefined`）扫——普通冷启动
+ *     里用户手动 Interrupt 也可能停在批边界，不得把用户停掉的会话自动续回去。
+ *
+ * 覆盖形态：root / **bot**（`sessionKind="bot"` 的会话 meta `agentName = Nebula`，同在索引
+ * 扫描面）与 **ask**（`ask-<8hex>`，不进 `_index.json`——单列 `AskSessions.all` 绑定表扫）。
+ * temp 会话不参与本腿。
+ *
+ * 每次续跑：写断点台账（[[RevivalCheckpoint.bump]]；B3 起从 delegate 独享扩到本腿）、随注入
+ * 交付**一行重启事实**（`ResumeHandoff.restartNoteLine`：原因 + 时刻，恰好一行）与**断点读数**
+ * （`RevivalCheckpoint.factsLine`）。交接单无回放块且无注记时走 `ResumeFromBoundary`（零注入）；
+ * 有注记时走 `userInput`（text = 那两行，不追加任何用户指令）。
+ *
+ * 资格闸与 delegate 腿同款：`recoverableAskHostOnly`（未知工具结局 ⇒ 不续，留人工）、年龄预算、
+ * 单 boot 上限、kill-switch、手动闸联动。
  */
 object RootSessionRevival:
 
@@ -65,48 +72,107 @@ object RootSessionRevival:
   def inFlightPlan(transcript: List[Message]): Option[ResumeHandoff.Plan] =
     ResumeHandoff.inFlightPlan(transcript, ResumeHandoff.Cause.EngineRestart)
 
+  /** 单会话判读 + 资格闸 + 断点台账 + 交接单（两类形态共一处；禁另写第二份）。 */
+  private def planFor(
+    sid: String,
+    transcript: List[Message],
+    nowMs: Long,
+    allowBoundary: Boolean
+  ): IO[Option[ResumeHandoff.Plan]] =
+    val dangling = ResumeHandoff.inFlightPlan(transcript, ResumeHandoff.Cause.EngineRestart).isDefined
+    val boundary = !dangling && allowBoundary && ResumeHandoff.atCleanToolBoundaryTail(transcript)
+    if !dangling && !boundary then IO.pure(None)
+    else
+      // 与 delegate 腿同款资格闸：未知工具结局（AskHost 等待者不在/不可恢复）⇒ 不自动续
+      // （留人工审），RECOVERY_UNVERIFIED 同语义。
+      ResumeHandoff.recoverableAskHostOnly(sid, transcript).flatMap {
+        case false =>
+          logger
+            .warn(
+              s"[root-resume] $sid has an unresolved tool outcome (RECOVERY_UNVERIFIED) — not auto-resumed; review manually"
+            )
+            .as(None)
+        case true =>
+          val note = ResumeHandoff.restartNoteLine(ResumeHandoff.Cause.EngineRestart, nowMs)
+          RevivalCheckpoint.bump(sid, transcript, nowMs).flatMap { ck =>
+            val ckNote = ck.map(f => RevivalCheckpoint.factsLine(f, sid))
+            val built =
+              if boundary then
+                ResumeHandoff.boundaryResumePlan(transcript, ResumeHandoff.Cause.EngineRestart, Some(note), ckNote)
+              else ResumeHandoff.inFlightPlan(transcript, ResumeHandoff.Cause.EngineRestart, Some(note), ckNote)
+            IO.pure(built)
+          }
+      }
+
   /**
-   * 扫描：索引里的 Nebula root 会话 → 命中在飞判据 + 资格闸（AskHost 可恢复性、年龄
-   * 预算、单 boot 上限）。返回 (sessionId, plan) 列表（新者优先，超上限截断）。
+   * ask 会话（canvas file-QA / gitviz，`ask-<8hex>`）不在 `_index.json` 里（与 delegate 同款
+   * 口径）：扫 ask 绑定表（`AskGatewayServices.instance.registry.all`）逐条读转录，判据与
+   * 资格闸都和 root 腿同一单点。待答卡片的重激活走既有 `AskHostLedger.recover` /
+   * `resolveAskHost` 面，本腿不另造。
    */
-  def candidates(deps: Deps, nowMs: Long): IO[List[(String, ResumeHandoff.Plan)]] =
-    deps.sessionStore.listSessionsByAgent(RootAgentIdentity.Name).flatMap { sessions =>
+  private def askHits(
+    deps: Deps,
+    nowMs: Long,
+    includeBoundaryTail: Boolean
+  ): IO[List[(String, ResumeHandoff.Plan, Long)]] =
+    val bindingsIO = nebflow.core.ask.AskGatewayServices.instance match
+      case Some(svc) => svc.registry.all
+      case None => IO.pure(Nil)
+    bindingsIO.flatMap { bindings =>
+      bindings
+        .traverse { b =>
+          deps.sessionStore
+            .loadMessagesForSession(b.id)
+            .flatMap(ts => planFor(b.id, ts, nowMs, includeBoundaryTail).map(_.map(p => (b.id, p, b.createdAt))))
+        }
+        .map(_.flatten)
+    }
+
+  /**
+   * 扫描：索引里的 Nebula root 会话（含 bot：其 meta `agentName = Nebula`）+ ask 绑定表
+   * → 命中在飞判据（或 `includeBoundaryTail` 时的干净边界尾部）+ 资格闸（AskHost 可恢复性、
+   * 年龄预算、单 boot 上限）。返回 (sessionId, plan) 列表（新者优先，超上限截断）。
+   *
+   * 每条命中的 plan 都带着本次续跑的**一行重启事实**（`nowMs` 时刻）与**断点台账读数**
+   * （写件在 plan 生成前完成；fail-soft）。
+   */
+  def candidates(
+    deps: Deps,
+    nowMs: Long,
+    includeBoundaryTail: Boolean = false
+  ): IO[List[(String, ResumeHandoff.Plan)]] =
+    val indexed = deps.sessionStore.listSessionsByAgent(RootAgentIdentity.Name).flatMap { sessions =>
       val fresh = sessions
         .filter(meta => nowMs - meta.updatedAt <= Defaults.RootResumeMaxAgeMs)
+        .filterNot(meta => meta.sessionKind.exists(_.trim.equalsIgnoreCase("temp")))
         .take(Defaults.RootResumeBootCap * 4) // 读盘上限（先按新到旧粗截，资格闸后再收口）
       fresh
         .traverse { meta =>
-          deps.sessionStore.loadMessagesForSession(meta.id).flatMap { transcript =>
-            inFlightPlan(transcript) match
-              case None => IO.pure(None)
-              case Some(plan) =>
-                // 与 delegate 腿同款资格闸：未知工具结局（AskHost 等待者不在/不可恢复）
-                // ⇒ 不自动续（留人工审），RECOVERY_UNVERIFIED 同语义。
-                ResumeHandoff.recoverableAskHostOnly(meta.id, transcript).flatMap {
-                  case true => IO.pure(Some((meta.id, plan, meta)))
-                  case false =>
-                    logger
-                      .warn(
-                        s"[root-resume] ${meta.id} has an unresolved tool outcome (RECOVERY_UNVERIFIED) — not auto-resumed; review manually"
-                      )
-                      .as(None: Option[(String, ResumeHandoff.Plan, SessionMeta)])
-                }
-          }
+          deps.sessionStore
+            .loadMessagesForSession(meta.id)
+            .flatMap(ts =>
+              planFor(meta.id, ts, nowMs, includeBoundaryTail).map(_.map(p => (meta.id, p, meta.updatedAt)))
+            )
         }
-        .map { hits =>
-          hits.flatten
-            .sortBy(-_._3.updatedAt)
-            .take(Defaults.RootResumeBootCap)
-            .map { case (id, plan, _) => (id, plan) }
-        }
+        .map(_.flatten)
     }
+    for
+      a <- indexed
+      b <- askHits(deps, nowMs, includeBoundaryTail)
+    yield (a ++ b)
+      .sortBy { case (_, _, at) => -at }
+      .take(Defaults.RootResumeBootCap)
+      .map { case (sid, plan, _) => (sid, plan) }
 
   /**
    * boot 续跑主腿（GatewayMain 装配点调用；幂等性由调用方 once-guard 保证）。返回
    * 已续跑的会话 id 列表（boot 汇总行/验收读数）。fail-soft：单会话注入失败只 WARN，
    * 不拖垮其余（delegate `reviveAll` 同款纪律）。
+   *
+   * @param includeBoundaryTail 热重启后继 boot 传 true（扫「干净工具边界尾部」= B2 park
+   *                            让出形态）；普通冷启动保持 false（只扫悬挂尾部）。
    */
-  def resumeAll(deps: Deps): IO[List[String]] =
+  def resumeAll(deps: Deps, includeBoundaryTail: Boolean = false): IO[List[String]] =
     if !Defaults.RootResumeEnabled then IO.pure(Nil)
     else if Defaults.RestartRecoveryManual then
       logger
@@ -115,7 +181,7 @@ object RootSessionRevival:
         )
         .as(Nil)
     else
-      candidates(deps, nowMs = System.currentTimeMillis()).flatMap { found =>
+      candidates(deps, nowMs = System.currentTimeMillis(), includeBoundaryTail = includeBoundaryTail).flatMap { found =>
         if found.isEmpty then IO.pure(Nil)
         else
           logger
@@ -128,7 +194,7 @@ object RootSessionRevival:
                 .flatMap { ref =>
                   // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
                   IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
-                    (ref ! ResumeHandoff.userInput(plan)).as(sid)
+                    (ref ! ResumeHandoff.dispatchCommand(plan)).as(sid)
                 }
                 .handleErrorWith(e =>
                   logger
