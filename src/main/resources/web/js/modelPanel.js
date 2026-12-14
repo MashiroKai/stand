@@ -815,7 +815,7 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
       status.textContent = role === BOT_DEFAULT
         ? t('model.defaultBotStatus')
         : role === 'subagent'
-          ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.defaultSubagentFollow'))
+          ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.followsBotDefault', rootNameParams()))
           : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams()));
       row.appendChild(status);
       row.appendChild(buildSlotModelSelect(role, st));
@@ -1239,13 +1239,13 @@ function buildSmallLlmRow(container) {
   const row = settingsModelCard(
     t('model.smallLlm'),
     'small-llm-select',
-    small?.data ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.smallLlmFallback')) : '',
+    small?.data ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams())) : '',
     t('model.defaultSmallLlmInfo')
   );
   row.id = 'small-llm-settings-row';
   const refs = getAllModelRefs();
   const selected = small?.data?.mode === 'explicit' ? chainRefs(small.data.chain)[0] : '';
-  const options = `<option value="">${esc(t('model.smallLlmFallback'))}</option>` + refs.map(ref =>
+  const options = `<option value="">${esc(t('model.followsBotDefault', rootNameParams()))}</option>` + refs.map(ref =>
     `<option value="${esc(ref)}"${ref === selected ? ' selected' : ''}>${esc(ref)}</option>`
   ).join('');
   row.insertAdjacentHTML('beforeend', `<select id="small-llm-select" class="mp-add-select mp-settings-role-model" aria-label="${esc(t('model.smallLlm'))}"${small?.data ? '' : ' disabled'}>${options}</select>`);
@@ -1627,7 +1627,7 @@ function buildSmallLlmPanelGroup() {
   head.appendChild(title);
   const cur = document.createElement('span');
   cur.className = 'mp-group-cur';
-  cur.textContent = selected || t('model.smallLlmFallback');
+  cur.textContent = selected || t('model.followsBotDefault', rootNameParams());
   head.appendChild(cur);
 
   const body = document.createElement('div');
@@ -1643,7 +1643,7 @@ function buildSmallLlmPanelGroup() {
   sel.disabled = !small?.data;
   const ph = document.createElement('option');
   ph.value = '';
-  ph.textContent = t('model.smallLlmFallback');
+  ph.textContent = t('model.followsBotDefault', rootNameParams());
   if (!selected) ph.selected = true;
   sel.appendChild(ph);
   for (const ref of getAllModelRefs()) {

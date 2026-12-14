@@ -276,11 +276,11 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   const smallSelect = small.locator('select.mp-settings-role-model');
   // 阶段 2 批起行内成对了思考下拉（.mp-settings-role-thinking）——裸 locator('select')
   // 会 strict 冲突两元素，必须钉模型选择器类。
-  // 空值选项 = 「未配置（回退 Bot 默认模型）」（三类收敛批 2026-12-11：回退目标从
-  // 「主模型」改名为「Bot 默认模型」，文案随叫法统一）。
-  ok(tag, '小模型空值选项 = 未配置（回退 Bot 默认模型）',
+  // 空值选项 = 「跟随 Bot 默认模型」（作者令 2026-12-14 12:11 未配置句统一：
+  // 三处未配置态同句，单源 model.followsBotDefault）。
+  ok(tag, '小模型空值选项 = 跟随 Bot 默认模型',
     (await smallSelect.locator('option').first().textContent()).includes(
-      locale === 'zh-CN' ? '未配置（回退 Bot 默认模型）' : 'Not configured (falls back to Bot default model)'));
+      locale === 'zh-CN' ? '跟随 Bot 默认模型' : 'Follows the Bot default model'));
   await smallSelect.selectOption('kimi/kimi-for-coding');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === 'kimi/kimi-for-coding');
   ok(tag, '小模型选择写入独立槽', sim.puts.some(p => p.role === 'small-llm' && p.model?.preferred === 'kimi/kimi-for-coding'));
