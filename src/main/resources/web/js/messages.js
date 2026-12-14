@@ -225,7 +225,7 @@ import { MAX_INLINE_IMAGE_BYTES, isImageAttachmentName, isVideoAttachmentName } 
 // 文件面/下载键字形/扩展名/失败占位单点全部取自 popArtifacts（主会话卡语言唯一家，
 // 三面板**逐字调用同一组件**，禁面板内第二套形态/描边/几何算术）。依赖方向安全：
 // popArtifacts 及其依赖不回指本模块（无环）。
-import { buildMediaFlat, buildMediaStack, buildFileCard, extOf, fitMediaBox, markMediaFailed, clearMediaFailure, DOWNLOAD_SVG, DL_CHECK_SVG } from './popArtifacts.js';
+import { buildMediaFlat, buildMediaStack, buildFileCard, extOf, fitMediaBox, markMediaFailed, clearMediaFailure, DOWNLOAD_SVG, DL_CHECK_SVG, canvasCornerButton } from './popArtifacts.js';
 
 let conversations = [];
 let friendsCache = [];          // accepted friends — source of truth for §3.3 gate
@@ -3826,11 +3826,23 @@ function mediaItemOf(att, name) {
   return { kind: isVideoAttachmentName(String(name)) ? 'video' : 'image', name, dry: true };
 }
 
+/** 角键/面内动作共用的 preview 腿 + 统一可见降级（`need`/异常 ⇒ toast，与整卡
+ *  makeCardPreviewable 同语义——角键 stopPropagation 后不冒泡成整卡 fire，降级
+ *  必须随键自带）。 */
+function firePreviewAttachment(att, card, kind, src) {
+  return Promise.resolve(previewAttachmentOf(att, card, kind, src))
+    .then((need) => { if (need) modalToast(t('messages.attachPreviewFailed')); })
+    .catch(() => modalToast(t('messages.attachPreviewFailed')));
+}
+
 /** 图片/视频附件卡：主会话媒体面（`.pop-media-flat`：视频 = `<video>`+play-ring+
  *  dur-chip+vd-progress，图片 = `<img>`，形态与主会话 Pop 媒体卡**逐字同款**）+ 面角
- *  下载键（标准组件 `corner` 参数位；角标 chrome = `.pop-media-canvas` 既有规则——
- *  主会话角标位几何/hover 语义逐字复用，字形 = 下载（fm 下载入口的信息结构位，申报：
- *  主会话该位字形 = Canvas 前向，动作槽语义差异属信息结构，位/形/hover 零漂移））。
+ *  「在 Canvas 打开」键（附件卡角键统一批 2026-12-14 作者裁定「统一成在 Canvas 打开」：
+ *  角键 = popArtifacts `canvasCornerButton` **同一工厂**（同字形 FWD_ICON / 同 chrome
+ *  `.pop-media-canvas` / 同标题语义），动作 = `previewAttachmentOf`（fm 的 Canvas 开件
+ *  等价腿，手机层经既有分流 = 系统直开/画廊）——修前该位是下载键（`buildDownloadKey`
+ *  corner 位），下载**不退役**：下移行 footer（与主会话单件媒体行同构 =
+ *  buildMediaRowFooterBadge 的 footer 下载键，`attachmentCards` dlKeys 供给）。
  *  字节 = 既有腿（`attachMediaBytes`：账本/LRU/预览字段/本机句柄/票据链全保留），
  *  出帧目标 = 面内媒体元素（`popFaces` 句柄）；取字节失败 ⇒ `swapMediaCardToFileCard`
  *  可见降级（不造破图）。 */
@@ -3839,8 +3851,10 @@ function buildMediaAttachmentCard(att, kind, name, src) {
   const item = mediaItemOf(att, name);
   const downloadable = kind === 'ready'
     || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
-  const dlBtn = downloadable ? buildDownloadKey(att, kind, src, { corner: true }) : null;
-  const face = buildMediaFlat(item, { onOpen: null, corner: dlBtn });
+  const previewable = attachmentPreviewableOf(kind, src, name);
+  // 角键 = Canvas 打开（主会话同工厂；不可预览态不挂——零死键，§B.7 ③）。
+  const corner = previewable ? canvasCornerButton(item, { onClick: () => firePreviewAttachment(att, card, kind, src) }) : null;
+  const face = buildMediaFlat(item, { onOpen: null, corner });
   card.appendChild(face);
   if (kind === 'device') appendDeviceExtras(card, att, kind);
   // checkJs：`popFaces` 是卡语言组件挂在面元素上的句柄（见 popArtifacts.js:739 的
@@ -3851,15 +3865,21 @@ function buildMediaAttachmentCard(att, kind, name, src) {
     : [face.querySelector('img, video')].filter(Boolean);
   attachMediaBytes(card, att, kind, src, els, { video: item.kind === 'video' });
   // 可点判据（与改前逐字同表）：`ready` / 设备有本机件；`uploading` 乐观面**不挂**
-  // 可点面（与改前一致——上传在飞无预览腿）。
-  const previewable = kind === 'ready'
-    || (kind === 'device' && src && (src.kind === 'blob'
-      ? canPreviewName(String(name))
-      : canPreviewLocalPath(src.path)));
+  // 可点面（与改前一致——上传在飞无预览腿）。判据单点 = mediaPreviewableOf。
   if (previewable) {
     makeCardPreviewable(card, att, () => previewAttachmentOf(att, card, kind, src));
   }
   return card;
+}
+
+/** 附件可预览判据（**单点**）：`ready` / 设备有本机件（blob 可预览名 / path 本机可探）。
+ *  媒体面角键、文件卡卡尾、整卡可点、叠卡层角键共用此一份（附件卡角键统一批
+ *  2026-12-14 收敛——修前媒体卡与文件卡各写一份同式）。 */
+function attachmentPreviewableOf(kind, src, name) {
+  return kind === 'ready'
+    || (kind === 'device' && !!src && (src.kind === 'blob'
+      ? canPreviewName(String(name))
+      : canPreviewLocalPath(src.path)));
 }
 
 /** 叠卡媒体组（**≥2 件媒体**的标准形态，fm-att-component-lib 批 2026-11-02 · 作者令
@@ -3934,6 +3954,22 @@ function buildMediaStackGroup(entrys) {
       if (!e || !e.downloadable) return null;
       return buildDownloadKey(e.att, e.kind, e.src);
     },
+    // 展开层角键 = 「在 Canvas 打开」（附件卡角键统一批 2026-12-14 · 作者裁定「统一成
+    // 在 Canvas 打开」）：与主会话叠卡层同一工厂缺省位（popArtifacts cornerFor），
+    // 动作 = 该件 previewAttachmentOf（fm Canvas 等价腿）；不可预览件不挂（零死键）。
+    // 下载仍在每卡 footer（与主会话展开层同构 = 角键 + footer 下载键两件齐）。
+    cornerFor: (item, index) => {
+      const e = entrys[index];
+      if (!e || !attachmentPreviewableOf(e.kind, e.src, e.name)) return null;
+      // 🔴 area 在 build 期尚未完成赋值（本回调于 buildMediaStack 装配中被同步调用）
+      // ——面读数必须留在 onClick（点击期 area 早已就绪），禁上提。
+      return canvasCornerButton(item, { onClick: () => {
+        const faces = (area.popFaces && area.popFaces[index]) || null;
+        const els = (faces && faces.els) || [];
+        const clickedImg = els.filter((el) => el.tagName === 'IMG')[0] || area;
+        void firePreviewAttachment(e.att, clickedImg, e.kind, e.src);
+      } });
+    },
   });
   // 合起态整组 footer（属**整组**）：基座 = chatItem.stackGroupFooter（整组下载键，
   // 逐件走既有下载腿）。作为**兄弟节点**交宿主追加（不塞进 `.pop-stack-area` 横排行
@@ -4007,10 +4043,7 @@ function setDownloadIcon(btn) {
 function buildFileAttachmentCard(att, kind, name, src) {
   const downloadable = kind === 'ready'
     || (kind === 'device' && src && (src.kind === 'blob' || (src.kind === 'path' && canFetchLocalBytes(src.path))));
-  const previewable = kind === 'ready'
-    || (kind === 'device' && src && (src.kind === 'blob'
-      ? canPreviewName(String(name))
-      : canPreviewLocalPath(src.path)));
+  const previewable = attachmentPreviewableOf(kind, src, name);
   /** @type {any} */
   const item = {
     kind: 'file', name, ext: extOf(name), size: (att && att.size) || 0,
@@ -5118,7 +5151,13 @@ function attachmentCards(atts) {
   }
   fileEntrys.forEach(e => cards.push(attachmentCard(e.att)));
   // footer 下载键：单件 = 该件键；多件 = 整组键（任一不可下载即整键禁用，零假按钮）。
+  // 附件卡角键统一批 2026-12-14（作者裁定「统一成在 Canvas 打开」）：**单件媒体**的
+  // 下载键自角标位下移行 footer（与主会话单件媒体行同构 = buildMediaRowFooterBadge
+  // 的 footer 下载键位）——角键换「在 Canvas 打开」后下载**不退役**，只是与 bot 窗
+  // 同一位。叠卡（≥2）不并入：合起态整组键在叠卡自带 footer（nfStackGroupFooter），
+  // 与主会话合起态卡区条同位，零重复键。
   const dl = fileEntrys.filter(e => e.att);
+  if (mediaEntrys.length === 1 && mediaEntrys[0].att) dl.push(mediaEntrys[0]);
   let dlKeys = [];
   if (dl.length >= 2) dlKeys = [buildStackGroupDownloadKey(dl.filter(e => e.downloadable).length === dl.length ? dl : [])].filter(Boolean);
   else if (dl.length === 1 && dl[0].downloadable) dlKeys = [buildDownloadKey(dl[0].att, dl[0].kind, dl[0].src)].filter(Boolean);
