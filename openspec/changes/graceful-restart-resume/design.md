@@ -311,13 +311,15 @@ final case class RestartReceipt(
 5. **ask 会话扫描面**：ask-<8hex> 不进 `_index.json` ⇒ 经 `AskGatewayServices.instance.registry.all`
    （AskSessionRegistry 绑定表）逐条读转录；判据/资格闸与 root 同一点。待答卡片的重激活
    复用既有 `AskHostTools.recoverPending` boot replay（`GatewayMain.scala:3646`），本批不另造。
-6. **bot 会话续跑腿 + 出站去重（部分落地，缺口点名）**：bot 会话（`sessionKind="bot"`，
-   meta `agentName = Nebula`）本就在 root 索引扫描面内 ⇒ 随 root 腿续跑（无单独代码）。
-   出站方面：core 里**不存在** bot 出站 outbox / 幂等键（`grep outbox` 只在 BU 接管完成桥、
-   DeviceResultOutbox、邮箱等，无 bot 出站面）；bot 的出站是回合内的插件工具调用，已完成的
-   调用在转录里是配对的，续跑只回放 `tool_result` 不重执行；未知工具结局（未配对）不自动
-   续跑（资格闸拒绝）⇒ 走 recovered-after-crash 收尾。**未新增 outbox 去重层**——若后续给
-   bot 加独立出站队列，需按该队列的幂等键补去重（本批如实留缺口，不宣称已有去重）。
+6. **bot 会话留人工（验收补 A，2026-12-15；按作者裁定落地）**：core 里**不存在** bot
+   出站 outbox / 幂等键（`grep outbox` 只在 BU 接管完成桥、DeviceResultOutbox、邮箱等，
+   无 bot 出站面）。作者裁定原文「bot 会话续跑必须带出站去重（按 outbox 幂等键），无去重
+   则退化为留人工（宁可少续，不可重发消息）」。本批按「留人工」落：`sessionKind="bot"`
+   的会话两类形态（悬挂尾部、干净边界尾）都**不进自动续跑集**；其有未配对工具调用的照常
+   走 `settleUnresumable` 如实收尾；`RootSessionRevival.lastBootCounts` /
+   `ResumeOutcome.manualBotSessions` 记下「留人工 N 个 bot 会话」读数，供 B4 重启通报单列。
+   若后续补 bot 出站 outbox/幂等键，再放开该闸。用例：`ResumeCoverageSpec` GRR-8（悬挂尾）
+   与 GRR-8e（边界尾：bot 不续、root/ask 同形态续）。
 7. **未续跑会话的 `recovered-after-crash` 收尾腿（新增）**：`RootSessionRevival.settleUnresumable`
    在续跑派发前扫描同一扫描池：盘上有未配对 `tool_use` ∧ 不属本 boot 自动续跑集的会话 ⇒
    复用 `SubagentCrashRecovery.terminateDanglingToolCalls` 配 `recovered-after-crash` 错误
@@ -328,13 +330,25 @@ final case class RestartReceipt(
 8. **RevivalCheckpoint 扩面不新增盘上文件**：`bump` = 读旧 `revivalCount` + 1 重写既有
    `<dataRoot>/sessions/<sid>/revival-checkpoint.json`（delegate 独享扩到 root/bot/ask；
    `factsLine` 同一 `Facts.describe` 读数进注入上下文）。
-9. **阻塞型 Subagent（§13 裁定③）——未实现（缺口，如实点名）**：本批未改
-   `DelegateRevival.eligibility`（其 `source != "delegate"` 闸按铁律不动），也未新增阻塞
-   Subagent 子会话的同 id 复活腿；现状 = 父会话的悬挂 `Subagent` 调用不自动续跑（资格闸
-   只放纯 AskHost），boot 时由 7 的收尾腿配 `recovered-after-crash` 后留人工；子会话
-   （`source="subagent"` 任务行）仍按既有 `suspectedLostTerminal` 路径留人工。落地它需要
-   新的 spawn/收结果腿（或放开 `DelegateRevival` 的 source 闸），超出「不改资格闸」的约束
-   面，未在本批硬做。
+9. **阻塞型 Subagent 自动复活（验收补 B，2026-12-15；按作者裁定落地）**：作者裁定 =
+   阻塞型 Subagent 自动复活、与 delegate 同款资格闸。落法 = **闸的判定逻辑一字不改**
+   (`DelegateRevival.eligibility` 零改动)，扩的是喂给这个闸的候选集：
+   - `BlockingSubagent` spawn 时写一条 `DelegateRegistry.Record` 座位记录（executor/cwd/
+     项目绑定/父会话/项目工作区），正常 `reap` 即摘除；仅进程崩溃留下的在飞子会话记录
+     跨 boot 存在（供闸 `DelegateRegistry.find(taskId)` 命中并重建座位）。
+   - `SubAgentStartupRecovery.sweepLegacy` 把「有可续转录」的阻塞型子会话行
+     （`source="subagent"` ∧ `toolCallId` 在场；可续 = 转录非空 ∧ (recoverableAskHostOnly ∨
+     checkpoint 回退后仍有已验证消息)）投影为 delegate 候选形态喂给同一资格闸，过闸者走
+     既有 `DelegateRevival.revive/reviveAll` 腿（与 delegate 孤儿共享 boot cap）；复活失败
+     不落 delegate 收殓链（任务行原样保留）。盘上任务行 `source` 保持 `subagent`。
+   - 父会话分流（`RootSessionRevival.settleUnresumable`）：`GatewayMain` 从 sweep 的
+     `Report.revived` 算 `waitingBlockingSubagentCalls`（`parentSessionId -> toolCallIds`），
+     经 `RootSessionRevival.Deps.waitingSubagentCalls` 传给 boot 收尾腿；命中的悬挂
+     `Subagent` 调用**保持等待**（`terminateDanglingToolCalls(... keepWaiting)` 不配
+     recovered-after-crash）；子会话不可续/未复活的，父调用照常 recovered-after-crash 收尾。
+   - 用例：`BlockingSubagentRevivalSpec` B1（可续→子复活、父调用保持等待、父不重复派发）、
+     B2（不可续→父调用 recovered-after-crash）、B0（keepWaiting 纯函数）；
+     `BlockingSubagentEndToEndSpec` 钉 spawn 写座位记录 / reap 摘除。
 10. **活体观测到的既有竞态（HotRestart 面，本批未改、未修；记档）**：新实例 bind 之后、
    它自己的启动终态 `SuccessorContext.traverse_`（`writeSuccessor *> archiveIntent` 归档
    上一代 intent，`GatewayMain.scala:3445-3469`）跑完之前（约 0.1–1s 窗口，Zone B 的

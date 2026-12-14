@@ -40,14 +40,14 @@
 ## 实现批 B3 — 续跑全覆盖 + 一行事实
 
 - [x] `ResumeHandoff` 载荷加 `restartNote`（恰一行 `Δ engine restart (cause: <wire>, at: <ISO_OFFSET_DATE_TIME>) — …`，领跑锚 `Δ`；**偏离 1**：排在回放 `tool_result` **之后**、用户续跑消息之前——Anthropic 的 `tool_result` 块序硬约束，作者可逐条核 `design.md` §13 B3 偏离 1）
-- [x] `RevivalCheckpoint` 从 delegate 独享扩到 root / ask 续跑腿（`readCount`/`bump`/`factsLine`，复用既有盘上文件、不新增状态文件；temp 会话排除；**偏离 9**：阻塞 Subagent 腿未接入，见下条缺口）
-- [x] bot 会话续跑腿：`sessionKind="bot"` 的 Nebula 会话在 root 会话索引同一池内，随 `RootSessionRevival` root 腿覆盖（含边界尾续跑，仅后继 boot）
-- [ ] **缺口（design §13 B3 偏离 6）**：bot 出站去重层——core 无 bot 出站 outbox / 幂等键（grep 只命中 BU 完成桥 / `DeviceResultOutbox` / `SessionMailbox` 等非 bot 出站点）；按「做不到去重就留人工」：已完成的出站是转录内配对工具调用（续跑只回放 `tool_result`、不重执行），结局未知者不自动续跑、留人工
+- [x] `RevivalCheckpoint` 从 delegate 独享扩到 root / ask 续跑腿（`readCount`/`bump`/`factsLine`，复用既有盘上文件、不新增状态文件；temp 会话排除）
+- [x] bot 会话留人工（验收补 A）：`sessionKind="bot"` 两类形态（悬挂尾 / 干净边界尾）都不进自动续跑集（无出站去重 ⇒ 按作者裁定「宁可少续，不可重发」）；其悬挂调用照常 recovered-after-crash 收尾；`lastBootCounts.manualBotSessions` 记「留人工 N 个 bot 会话」读数供 B4 通报；用例 `ResumeCoverageSpec` GRR-8 / GRR-8e
+- [ ] **后续缺口（不在本变更内）**：bot 出站 outbox / 幂等键——core 现无该持久面；补齐后可按幂等键重开 bot 自动续跑（本轮按作者裁定留人工）
 - [x] ask 会话跟随宿主 root 恢复（`AskGatewayServices.instance.registry.all`，排除 temp）；待答卡片重新激活复用既有 `AskHostTools.recoverPending`（boot 腿已挂，未新增第二份）
-- [ ] **缺口（design §13 B3 偏离 9）**：阻塞型 Subagent 自动复活未做——`DelegateRevival.eligibility` 明闸 `task.source != "delegate"`，按「不改 `DelegateRevival` 资格闸」不动；现状：父侧悬挂 `Subagent` 调用由 boot 收尾腿配 recovered-after-crash 留人工，子会话行走既有 `suspectedLostTerminal` 留人工
+- [x] 阻塞型 Subagent 自动复活（验收补 B）：资格闸 `DelegateRevival.eligibility` 一字不改；`BlockingSubagent` spawn 写 DelegateRegistry 座位记录（reap 摘除）；`SubAgentStartupRecovery.sweepLegacy` 扩候选集（有可续转录的阻塞子会话走既有 delegate 复活腿）；父悬挂 `Subagent` 调用分流（子复活 ⇒ 保持等待；不可续 ⇒ recovered-after-crash 收尾，`RootSessionRevival.Deps.waitingSubagentCalls`）；用例 `BlockingSubagentRevivalSpec` B0/B1/B2 + `BlockingSubagentEndToEndSpec` 座位记录例
 - [x] 收尾腿 + 同步门控（**偏离 7**）：`RootSessionRevival.settleUnresumable`（未配对 `tool_use` ∧ 不在续跑集 ⇒ `SubagentCrashRecovery.terminateDanglingToolCalls` 配 recovered-after-crash 落盘并立刻刷盘）先于续跑派发；`GatewayMain.wireRootResume` 改同步 await，早于 `RestartRecoveryNotice`（否则通报腿的会话 spawn 回退会把悬挂尾部整条丢掉）
 - [x] 边界尾续跑（**偏离 2、3**）：末轮 `user(tool_results)` 的未收尾回合仅热重启后继 boot（`SuccessorContext.isDefined` 门控）按 `boundaryResumePlan` 续推、零注入文本；parked/unparked 名单不跨进程——unparked 但盘上停更早于干净边界的普通长工具会话会被后继 boot 一并续跑（已知不可区分，见 §13 B3 偏离 3）
-- [x] 测试 `ResumeCoverageSpec`（新文件）：GRR-7（root 续跑注入 = 回放 `tool_result` + 恰一行重启事实含原因与时刻）、GRR-8（续跑后未配对 `tool_use` 计数为 0 且断点读数进上下文）、GRR-8b/8c/8d（边界尾续跑 / 非后继 boot 不续边界尾 / settle 收尾腿）
+- [x] 测试 `ResumeCoverageSpec`（新文件）：GRR-7（root 续跑注入 = 回放 `tool_result` + 恰一行重启事实含原因与时刻）、GRR-8（续跑后未配对 `tool_use` 计数为 0 且断点读数进上下文）、GRR-8b/8c/8d/8e（边界尾续跑 / 非后继 boot 不续边界尾 / settle 收尾腿 / bot 留人工）
 - [x] 既有回归：`RootSessionRevival` R1-R7、`ManualRevivalSpec` MR7/MR8 全绿
 - [x] 活体（jar 形态：本分支 `sbt -batch assembly` 的 jar、隔离 home、两个空闲端口、stub 模型，真热重启到新实例）：`scripts/e2e-hotrestart-b3.mjs` — 场景重启 A（工具边界让出，parked）自动接回并继续（下一轮模型请求带工具结果、上下文 `noteOccurrences=1` 重启事实行 + 断点读数行）、B（长工具调用里，unparked）recovered-after-crash 如实收尾（两条悬挂调用各一条）、boot 后全会话未配对 `tool_use` == 0；「发起 → 新实例 bind」采样 ≥5 次读数见验收仪表与交付说明
 
