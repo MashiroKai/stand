@@ -90,8 +90,9 @@ const SEMANTIC_NODE_CLASSES = new Set([
   'fm-msg-device-receipt', 'fm-msg-agent-badge', 'fm-msg-agent-bot', 'fm-msg-forwarded-badge',
   'fm-att-device-path', 'fm-att-device-status', 'fm-att-device-progress',
   // 媒体面角动作键（槽位类 pop-media-canvas，**两侧同剥**）：槽位/形/hover 零漂移，
-  // 动作语义 = bot Canvas 前向 / fm 下载（fm-att-dl msg-copy msg-dl）——信息结构位
-  // 差异，申报面；下载键整节点剥（含其 svg 字形）。
+  // 动作语义两侧同 = Canvas 前向（附件卡角键统一批 2026-12-14 作者裁定「统一成在
+  // Canvas 打开」——同工厂 canvasCornerButton）；fm 下载键已下移行 footer（与 bot
+  // 单件媒体行 footer 下载键同位），fm-att-dl 整节点剥（含其 svg 字形）。
   'pop-media-canvas',
   'fm-att-dl',
 ]);

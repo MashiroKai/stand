@@ -697,9 +697,15 @@ export function closeMediaLightbox() {
 /** The per-card Canvas secondary entry (ruling: 「卡片…上的显式入口」). Rendered
  *  on flat media faces and expanded stack layers — the collapsed stack keeps
  *  click-to-advance (the retained R8 invariant), its zoom/Canvas entries live
- *  one 「展开」 away. Null when the item has no absolute path to open. */
-function canvasCornerButton(item) {
-  if (!item || !item.path) return null;
+ *  one 「展开」 away. Null when the item has no absolute path to open.
+ *  附件卡角键统一批（2026-12-14 作者裁定「统一成在 Canvas 打开」）：`opts.onClick`
+ *  = 调用方等价开件腿覆盖位（无 `path` 的条目——fm 附件 id 路由件——走自己的
+ *  Canvas 等价动作，字形/chrome/标题语义与主会话**同一工厂零分叉**；不传 =
+ *  既有主会话行为逐字不变）。 */
+function canvasCornerButton(item, opts) {
+  if (!item) return null;
+  const customOpen = opts && typeof opts.onClick === 'function';
+  if (!item.path && !customOpen) return null;
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'pop-media-canvas';
@@ -708,6 +714,7 @@ function canvasCornerButton(item) {
   btn.innerHTML = FWD_ICON;
   btn.addEventListener('click', e => {
     e.stopPropagation();
+    if (customOpen) { opts.onClick(); return; }
     openMediaItemClick(item, undefined, btn.closest('.pop-media-flat, .pop-stack-area') || btn);
   });
   return btn;
@@ -1654,6 +1661,10 @@ const DL_CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none
 // 字形导出（fm-att-card-unify 批 2026-11-02）：三窗下载键与主会话 footer 下载键
 // 同一枚 SVG 单点（禁第二份拷贝——字形漂移即第二套样式）。
 export { DOWNLOAD_SVG, DL_CHECK_SVG };
+// 角键工厂导出（附件卡角键统一批 2026-12-14）：fm 媒体面角键与主会话同一工厂
+// （同字形 FWD_ICON / 同 chrome .pop-media-canvas / 同标题语义），动作由调用方
+// 给等价开件腿——禁第二份角键实现。
+export { canvasCornerButton };
 
 function hasDownloadSource(item) {
   return !!(item && ((item.device && item.remotePath) || item.path || (typeof item.src === 'string' && item.src.startsWith('data:'))));
