@@ -286,7 +286,10 @@ export function looksLikeMarkdown(text) {
 
 /**
  * A configured bot as exposed by the shared bot-mention list.
- * @typedef {{id?: string, name: string, intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
+ * `kind` = the roster family the mention came from (botComplete.js:95 的提供面闭集；
+ * @device 批 2026-12-11 起本文件按它分流 device 图标与 `data-mention-kind`)。
+ * 可选：旧记录与 restore 路径不带该键，消费点一律 `kind || 'bot'` 回落。
+ * @typedef {{id?: string, name: string, kind?: 'bot'|'friend'|'group'|'device', intro?: string, avatarUrl?: string, avatar?: {color?: string, palette?: string[], pattern?: string[]}, updatedAt?: number}} MentionBot
  */
 
 /** @type {null | (() => {projects: MentionProject[], gen: number})} */

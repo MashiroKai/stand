@@ -467,6 +467,11 @@ export default {
   // fact only — the retry control carries the next step.
   'messages.listLoadFailed': "Couldn't load conversations",
   'messages.retry': 'Retry',
+  // Local-first conversation list (batch 2026-12-14), distinct from both keys
+  // above: rows ARE shown, only the sync state is reported. No implementation
+  // words (snapshot / upstream) in user-facing copy.
+  'messages.syncOffline': "Can't reach the server — showing local history",
+  'messages.syncStale': 'Last synced {when}',
   'messages.backToAgent': 'Back to the agent conversation',
   'messages.archive': 'Archive',
   'messages.archivedSessions': 'Archived Sessions',
