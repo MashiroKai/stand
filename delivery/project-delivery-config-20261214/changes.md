@@ -45,6 +45,10 @@
 - **CSS**：`deliveryConfigPanel.css` 收编 tokens 与 cq 通用族（逐字保留），删
   policy/stepper/queue/filters/cleanup 族，新增 dcp- 配置卡 / 拒绝框 / `.cq-git-host`
   与 `data-cq-tab="git"` 面板互斥规则。
+- **门禁脚本同步**：`scripts/check-segmented-switch-bar.mjs` 已迁移模块清单换血——
+  `changeQueuePanel.js` 条目替换为继任 `deliveryConfigPanel.js`（同一组必需符号
+  `bindUiSegmentedBar / ui-seg-bar / ui-seg-tab`，本批面板项目 pills 与 A/B 模式条
+  均为标准组件接入）；已退役平行样式守卫条目保持原样（文件缺失即跳过）。
 - **不并入**：③ B 模式落地执行器接线（另批）；遗留批准按钮留下批；②④⑤⑥ 的选择
   见交回单（mode 字段口径 / Bot 回报复用 REST PUT / 护栏=摘要去重+在飞单飞 /
   生效结果行删除）。
