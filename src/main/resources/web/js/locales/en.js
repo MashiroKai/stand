@@ -1470,7 +1470,7 @@ export default {
   'recording.doc.truncatedWarn': 'The engine hit its length limit; the transcript may be incomplete.',
   'recording.doc.failedTitle': 'Transcription failed',
   'recording.doc.errNotGrantedHint': 'The Volcano account has not enabled transcription; enable it in the console and retry.',
-  'recording.doc.errGenericHint': 'Try another engine: Settings - Recording transcription engines.',
+  'recording.doc.errGenericHint': 'Transcription did not finish; try again with another engine.',
   'recording.doc.exportBtn': 'Export Markdown',
   'recording.doc.forwardBtn': 'Send to an agent',
   'recording.doc.retryBtn': 'Retry',

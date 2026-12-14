@@ -21,7 +21,7 @@ import {
   listRecordings, uploadRecordingAudio, importRecording, subscribeRecordingUpdates,
 } from './recordingApi.js';
 import {
-  recordStatusView, recordMetaParts, formatClock, formatBytes, progressView,
+  recordStatusView, recordMetaParts, engineShortName, formatClock, formatBytes, progressView,
 } from './recordingPanelCore.js';
 import { openRecordingTab, broadcastRecordingFrame } from './recordingTranscriptTab.js';
 import { openVoiceprintDialog } from './recordingVoiceprints.js';
@@ -55,9 +55,11 @@ function metaLine(summary) {
   if (m.speakerCount) parts.push(t('recording.list.speakerCount', { n: String(m.speakerCount) }));
   if (m.segmentCount) parts.push(t('recording.list.segmentCount', { n: String(m.segmentCount) }));
   if (m.engineName) {
+    // 窄栏：括注截在词中间比截掉更难看（裁定 2026-12-15），只留不截词的短名。
+    const short = engineShortName(m.engineName);
     parts.push(m.usedBackup
-      ? t('recording.list.engineBackup', { name: m.engineName })
-      : m.engineName);
+      ? t('recording.list.engineBackup', { name: short })
+      : short);
   }
   if (m.sizeBytes) parts.push(formatBytes(m.sizeBytes));
   return parts.join(' · ');

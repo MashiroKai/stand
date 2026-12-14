@@ -1429,7 +1429,7 @@ export default {
   'recording.doc.truncatedWarn': '引擎撞到长度上限，正文可能不完整：换一段更短的音频更稳。',
   'recording.doc.failedTitle': '转写失败',
   'recording.doc.errNotGrantedHint': '火山账号还没开通录音转写服务：去火山控制台开通后重试。',
-  'recording.doc.errGenericHint': '可以换一个引擎重试：设置 → 录音转写引擎。',
+  'recording.doc.errGenericHint': '这份录音的转写没有完成，换一个转写引擎再试一次。',
   'recording.doc.exportBtn': '导出 Markdown',
   'recording.doc.forwardBtn': '交给智能体',
   'recording.doc.retryBtn': '重试',

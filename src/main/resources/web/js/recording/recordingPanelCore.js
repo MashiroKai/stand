@@ -65,6 +65,18 @@ export function recordStatusView(summary) {
  * @returns {{durationS: number, speakerCount: number, segmentCount: number,
  *   engineName: string, usedBackup: boolean, sizeBytes: number, createdAtMs: number}}
  */
+/**
+ * 窄栏用的引擎短名：去掉末尾的括注（「自建转写服务（Kai MOSS）」→「自建转写服务」）。
+ * 侧栏一行只有 ~180px，括注会把名字截在词中间；文稿页等宽处仍用全名。
+ * @param {string} name
+ */
+export function engineShortName(name) {
+  const full = String(name || '').trim();
+  if (!full) return '';
+  const cut = full.replace(/\s*[（(][^（()）]*[)）]\s*$/, '').trim();
+  return cut || full;
+}
+
 export function recordMetaParts(summary) {
   const segments = Array.isArray(summary?.segments) ? summary.segments.length : 0;
   return {

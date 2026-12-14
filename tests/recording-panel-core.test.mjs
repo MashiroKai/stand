@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {
   formatClock, formatBytes, recordStatusView, recordMetaParts, speakerDisplayName,
   transcriptBlocks, transcriptPlainText, voiceprintRowView, voiceprintCandidates,
-  speakerLabelsOf, forwardSourceOf, progressView,
+  speakerLabelsOf, forwardSourceOf, progressView, engineShortName,
 } from '../src/main/resources/web/js/recording/recordingPanelCore.js';
 
 test('formatClock：分:秒 与 时:分:秒 两档', () => {
@@ -190,4 +190,13 @@ test('forwardSourceOf：满足统一转发弹窗的必填面（sessionId + messa
   assert.equal(forwardSourceOf({ id: 'rec-1' }, '   '), null);
   assert.equal(forwardSourceOf({ id: '' }, '正文'), null);
   assert.equal(forwardSourceOf({ id: 'rec-1', title: 't' }, null), null);
+});
+
+test('engineShortName：窄栏短名只去末尾括注（不截词、宽处不受影响）', () => {
+  assert.equal(engineShortName('自建转写服务（Kai MOSS）'), '自建转写服务');
+  assert.equal(engineShortName('自建转写服务(Kai MOSS)'), '自建转写服务');
+  assert.equal(engineShortName('Kai MOSS'), 'Kai MOSS');
+  assert.equal(engineShortName('火山引擎'), '火山引擎');
+  assert.equal(engineShortName(''), '');
+  assert.equal(engineShortName('（只有括注）'), '（只有括注）'); // 去完变空 ⇒ 不吞全名
 });
