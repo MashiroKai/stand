@@ -10,10 +10,12 @@ import java.util.concurrent.{ConcurrentHashMap, CopyOnWriteArrayList}
 
 import scala.jdk.CollectionConverters.*
 
-/** cu-align-1（2026-12-14）：写类动作 → 观测泵 ACTIVE 提升的单点信号缝。 *
+/**
+ * cu-align-1（2026-12-14）：写类动作 → 观测泵 ACTIVE 提升的单点信号缝。 *
  *  WebSocketRoutes 装配时把 hub 的 pokeAllActive 挂进 [[handler]]；DesktopWriteTools
  *  执行前后调 [[poke]]——围观端立即采一帧并保持 ACTIVE 窗（看到操作前后画面）。
- *  缺省 no-op = 引擎侧未挂观测面时零开销。 */
+ *  缺省 no-op = 引擎侧未挂观测面时零开销。
+ */
 object CuWatchSignal:
   @volatile var handler: () => Unit = () => ()
   def poke(): Unit = handler()

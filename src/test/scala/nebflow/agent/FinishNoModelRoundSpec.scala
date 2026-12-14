@@ -22,7 +22,9 @@ class FinishNoModelRoundSpec extends FunSuite:
     val tail = source.slice(start + signature.length, source.length)
     val cut = tail.linesIterator.toList match
       case _ :: rest =>
-        val idx = rest.indexWhere(l => l.startsWith("  /**") || l.startsWith("  private") || l.startsWith("  def ") || l.startsWith("  end "))
+        val idx = rest.indexWhere(l =>
+          l.startsWith("  /**") || l.startsWith("  private") || l.startsWith("  def ") || l.startsWith("  end ")
+        )
         if idx < 0 then rest.mkString("\n") else rest.take(idx).mkString("\n")
       case Nil => ""
     cut

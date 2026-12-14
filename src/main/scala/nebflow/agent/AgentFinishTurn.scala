@@ -3,8 +3,8 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.syntax.all.*
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.actor.*
 import nebflow.core.*
 import nebflow.core.tools.FinishTool

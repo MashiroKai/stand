@@ -74,13 +74,12 @@ object FinishPolicy:
   /** Model rounds a decision costs: a reminder re-enters the loop, a terminal decision does not. */
   def llmRoundsFor(ending: TextEnding): Int = ending match
     case _: TextEnding.InFlightReminder => 1
-    case _: TextEnding.FinishReminder   => 1
-    case _                              => 0
+    case _: TextEnding.FinishReminder => 1
+    case _ => 0
 
   def textEnding(inFlight: Int, inFlightReminders: Int, finishReminders: Int): TextEnding =
     if inFlight > 0 then
-      if inFlightReminders < MaxInFlightReminders then
-        TextEnding.InFlightReminder(inFlight, inFlightReminders + 1)
+      if inFlightReminders < MaxInFlightReminders then TextEnding.InFlightReminder(inFlight, inFlightReminders + 1)
       else TextEnding.InFlightExhausted(inFlight)
     else if finishReminders < MaxFinishReminders then TextEnding.FinishReminder(finishReminders + 1)
     else TextEnding.AcceptAsDone

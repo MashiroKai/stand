@@ -1,7 +1,7 @@
 package nebflow.shared
 
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 
 /**
  * The structured result of an executor's `Finish` tool call (design §2, author ruling
@@ -42,6 +42,7 @@ end FinishPayload
 
 /** One produced file in a [[FinishPayload]] (`kind` / `note` optional). */
 final case class FinishArtifact(path: String, kind: Option[String] = None, note: Option[String] = None):
+
   def toJson: Json =
     Json.obj(
       "path" -> path.asJson,

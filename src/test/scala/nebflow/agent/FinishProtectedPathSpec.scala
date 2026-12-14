@@ -51,7 +51,8 @@ class FinishProtectedPathSpec extends FunSuite:
   }
 
   test("A7 信封 metadata：既有字段不动，finish 载荷作为新键挂上去") {
-    val base = Json.obj("description" -> "gate fix".asJson, "agentName" -> "stand".asJson, "taskRunId" -> "run-7f".asJson)
+    val base =
+      Json.obj("description" -> "gate fix".asJson, "agentName" -> "stand".asJson, "taskRunId" -> "run-7f".asJson)
     val payload = FinishPayload("done", "Shipped it.", List(FinishArtifact("/abs/a.md")), Some("EXIT=0"), Nil)
     val meta = AgentFinishTurn.terminalMeta(base, Some(payload), None).asObject.get
     assertEquals(meta("description").flatMap(_.asString), Some("gate fix"))

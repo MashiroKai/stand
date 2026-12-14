@@ -184,7 +184,9 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val terminalFace = Set(nebflow.core.tools.FinishTool.name)
     assertEquals(
       generalDelivered,
-      AgentCore.NebflowFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace ++ terminalFace,
+      AgentCore.NebflowFixedTools.filter(
+        nebflow.core.tools.ToolRegistry.TOOL_MAP.contains
+      ) ++ mountToolFace ++ terminalFace,
       "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 挂载请求件 + 收口件 Finish）"
     )
     assert(!generalDelivered.contains("Mail"), "Mail 不进执行 agent 面（R2 细则承继：无消息工具）")

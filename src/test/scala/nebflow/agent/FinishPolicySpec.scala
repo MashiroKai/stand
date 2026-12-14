@@ -20,16 +20,68 @@ class FinishPolicySpec extends FunSuite:
   private val rootDef = AgentDef(name = RootAgentIdentity.Name, description = "root", tools = Nil, systemPrompt = "")
 
   /** (label, agentDef, depth, parentRef, sessionId, isFlowNode, temp, ask, expected) */
-  private def table: List[(String, Option[AgentDef], Int, Option[ActorRef[AgentCommand]], Option[String], Boolean, Boolean, Boolean, Boolean)] =
+  private def table: List[
+    (String, Option[AgentDef], Int, Option[ActorRef[AgentCommand]], Option[String], Boolean, Boolean, Boolean, Boolean)
+  ] =
     List(
       ("delegate session (id prefix)", Some(delegateDef), 0, None, Some("delegate-d2a1"), false, false, false, true),
-      ("blocking subagent child (parentRef set, depth 0)", Some(otherDef), 0, Some(parentRef), Some("sid-9f"), false, false, false, true),
-      ("supervised depth > 0 without parentRef (tool-list face)", Some(otherDef), 2, None, Some("sid-2c"), false, false, false, true),
+      (
+        "blocking subagent child (parentRef set, depth 0)",
+        Some(otherDef),
+        0,
+        Some(parentRef),
+        Some("sid-9f"),
+        false,
+        false,
+        false,
+        true
+      ),
+      (
+        "supervised depth > 0 without parentRef (tool-list face)",
+        Some(otherDef),
+        2,
+        None,
+        Some("sid-2c"),
+        false,
+        false,
+        false,
+        true
+      ),
       ("flow node", Some(otherDef), 0, None, Some("node-77"), true, false, false, true),
       ("nebula root (depth 0)", Some(rootDef), 0, None, Some("root-1"), false, false, false, false),
-      ("an ordinary agent at depth 0 with no parent (bot face)", Some(otherDef), 0, None, Some("bot-3"), false, false, false, false),
-      ("temp session even with a parentRef", Some(otherDef), 0, Some(parentRef), Some("temp-4"), false, true, false, false),
-      ("ask session even with a parentRef", Some(otherDef), 0, Some(parentRef), Some("ask-5"), false, false, true, false),
+      (
+        "an ordinary agent at depth 0 with no parent (bot face)",
+        Some(otherDef),
+        0,
+        None,
+        Some("bot-3"),
+        false,
+        false,
+        false,
+        false
+      ),
+      (
+        "temp session even with a parentRef",
+        Some(otherDef),
+        0,
+        Some(parentRef),
+        Some("temp-4"),
+        false,
+        true,
+        false,
+        false
+      ),
+      (
+        "ask session even with a parentRef",
+        Some(otherDef),
+        0,
+        Some(parentRef),
+        Some("ask-5"),
+        false,
+        false,
+        true,
+        false
+      ),
       ("no agentDef at all (REST direct / harness)", None, 0, None, None, false, false, false, false)
     )
 

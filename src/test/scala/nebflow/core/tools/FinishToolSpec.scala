@@ -102,12 +102,24 @@ class FinishToolSpec extends FunSuite:
 
   test("A2 inputSchema：status/summary 必填，status 枚举恒为 done|waiting，artifacts 的 path 必填") {
     val schema = FinishTool.inputSchema
-    assertEquals(schema("required").flatMap(_.asArray).map(_.toList.flatMap(_.asString)), Some(List("status", "summary")))
-    val status = schema("properties").flatMap(_.asObject).flatMap(_("status")).flatMap(_.asObject).flatMap(_("enum"))
+    assertEquals(
+      schema("required").flatMap(_.asArray).map(_.toList.flatMap(_.asString)),
+      Some(List("status", "summary"))
+    )
+    val status = schema("properties")
+      .flatMap(_.asObject)
+      .flatMap(_("status"))
+      .flatMap(_.asObject)
+      .flatMap(_("enum"))
       .map(_.asArray.get.toList.flatMap(_.asString))
     assertEquals(status, Some(FinishPayload.Statuses))
-    val artRequired = schema("properties").flatMap(_.asObject).flatMap(_("artifacts")).flatMap(_.asObject)
-      .flatMap(_("items")).flatMap(_.asObject).flatMap(_("required"))
+    val artRequired = schema("properties")
+      .flatMap(_.asObject)
+      .flatMap(_("artifacts"))
+      .flatMap(_.asObject)
+      .flatMap(_("items"))
+      .flatMap(_.asObject)
+      .flatMap(_("required"))
       .map(_.asArray.get.toList.flatMap(_.asString))
     assertEquals(artRequired, Some(List("path")))
   }
@@ -129,8 +141,10 @@ class FinishToolSpec extends FunSuite:
 
   test("A8 Finish(waiting) 无在飞任务 ⇒ accepted（外部等待是合法终态）") {
     val sid = "delegate-b8"
-    assertEquals(call(Json.obj("status" -> "waiting".asJson, "summary" -> "awaiting Mail".asJson), Some(sid)),
-      Right(FinishTool.Accepted))
+    assertEquals(
+      call(Json.obj("status" -> "waiting".asJson, "summary" -> "awaiting Mail".asJson), Some(sid)),
+      Right(FinishTool.Accepted)
+    )
     assertEquals(FinishTool.inFlightCount(Some(sid)).unsafeRunSync(), 0)
   }
 
@@ -145,8 +159,10 @@ class FinishToolSpec extends FunSuite:
     BgTaskRegistry.register("job-80", "delegate-other", "x", kind = "local").unsafeRunSync()
     try
       assertEquals(FinishTool.inFlightCount(Some("delegate-mine")).unsafeRunSync(), 0)
-      assertEquals(call(Json.obj("status" -> "waiting".asJson, "summary" -> "ok".asJson), Some("delegate-mine")),
-        Right(FinishTool.Accepted))
+      assertEquals(
+        call(Json.obj("status" -> "waiting".asJson, "summary" -> "ok".asJson), Some("delegate-mine")),
+        Right(FinishTool.Accepted)
+      )
     finally BgTaskRegistry.unregister("job-80").unsafeRunSync()
   }
 
@@ -154,8 +170,12 @@ class FinishToolSpec extends FunSuite:
 
   test("A9 trailingFrom：转录尾部是一条 Finish tool_use ⇒ 取回同一载荷（cap 强制终判不降级）") {
     val input = Json.obj("status" -> "done".asJson, "summary" -> "All green: 4 gates EXIT=0".asJson)
-    val use = Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse("tu-1", FinishTool.name, input.asObject.get, None))))
-    val result = Message(MessageRole.User, Right(List(ContentBlock.ToolResult("tu-1", FinishTool.Accepted, Some(false)))))
+    val use = Message(
+      MessageRole.Assistant,
+      Right(List(ContentBlock.ToolUse("tu-1", FinishTool.name, input.asObject.get, None)))
+    )
+    val result =
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("tu-1", FinishTool.Accepted, Some(false)))))
     val found = FinishTool.trailingFrom(List(Message(MessageRole.User, Left("task")), use, result))
     assertEquals(found.map(_._1).map(_.summary), Some("All green: 4 gates EXIT=0"))
     assertEquals(found.map(_._2), Some(use), "the assistant message is the turnFinal")
@@ -164,7 +184,10 @@ class FinishToolSpec extends FunSuite:
   test("A9 trailingFrom：尾部是纯文本或别的工具 ⇒ None（绝不把文本冒充成 Finish）") {
     val text = Message(MessageRole.Assistant, Left("I think I am done."))
     assertEquals(FinishTool.trailingFrom(List(text)), None)
-    val other = Message(MessageRole.Assistant, Right(List(ContentBlock.ToolUse("tu-2", "Bash", Json.obj("command" -> "ls".asJson).asObject.get, None))))
+    val other = Message(
+      MessageRole.Assistant,
+      Right(List(ContentBlock.ToolUse("tu-2", "Bash", Json.obj("command" -> "ls".asJson).asObject.get, None)))
+    )
     assertEquals(FinishTool.trailingFrom(List(other)), None)
     assertEquals(FinishTool.trailingFrom(Nil), None)
   }

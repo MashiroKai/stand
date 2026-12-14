@@ -19,6 +19,7 @@ import nebflow.core.tools.{FinishTool, ToolRegistry}
 class FinishToolFaceSpec extends FunSuite:
 
   private object CoreProbe extends AgentCore:
+
     def allowed(
       defn: AgentDef,
       depth: Int = 0,
@@ -87,7 +88,9 @@ class FinishToolFaceSpec extends FunSuite:
       "delegate session must see Finish"
     )
     assert(
-      CoreProbe.allowed(delegate, delegateSession = true, sessionId = Some("delegate-abc"), depth = 1).contains(FinishTool.name),
+      CoreProbe
+        .allowed(delegate, delegateSession = true, sessionId = Some("delegate-abc"), depth = 1)
+        .contains(FinishTool.name),
       "supervised child keeps it"
     )
     assert(

@@ -1,8 +1,8 @@
 package nebflow.core.tools
 
 import cats.effect.IO
-import io.circe.{Json, JsonObject}
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.core.tools.FinishTool.SoleCallRuleMessage
 import nebflow.shared.{FinishArtifact, FinishPayload}
 
@@ -80,7 +80,8 @@ object FinishTool extends Tool:
             "type" -> "object".asJson,
             "properties" -> Json.obj(
               "path" -> Json.obj("type" -> "string".asJson, "description" -> "Absolute path of the file.".asJson),
-              "kind" -> Json.obj("type" -> "string".asJson, "description" -> "Optional kind (e.g. code, report, image).".asJson),
+              "kind" -> Json
+                .obj("type" -> "string".asJson, "description" -> "Optional kind (e.g. code, report, image).".asJson),
               "note" -> Json.obj("type" -> "string".asJson, "description" -> "Optional one-line note.".asJson)
             ),
             "required" -> Json.arr("path".asJson)
@@ -169,12 +170,10 @@ object FinishTool extends Tool:
       .find(_.role == nebflow.shared.MessageRole.Assistant)
       .flatMap { msg =>
         msg.content.toOption.toList.flatten.collectFirst {
-          case nebflow.shared.ContentBlock.ToolUse(_, n, input, _)
-              if n == FinishTool.name =>
+          case nebflow.shared.ContentBlock.ToolUse(_, n, input, _) if n == FinishTool.name =>
             parse(input).toOption.map(p => (p, msg))
         }.flatten
       }
-
 
   override def summarize(input: JsonObject): String =
     val status = input("status").flatMap(_.asString).getOrElse("?")
