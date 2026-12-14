@@ -157,7 +157,7 @@ object RestartRecoveryNotice:
         s"可从检查点恢复（未知工具：$tStr；可回退保留前 $kept 条、丢弃 $dropped 条）"
       case RecoveryDisposition.Unrecoverable(reason) =>
         s"需重派／无法恢复（$reason）"
-    s"- `${item.task.taskId}` | ${item.displayTitle}$taskNoStr | 状态=${item.task.status} | $dispDetail"
+    s"- ${item.task.taskId} | ${item.displayTitle}$taskNoStr | 状态=${item.task.status} | $dispDetail"
 
   def formatNotification(
     cause: RestartNotice.RestartCause,
@@ -173,7 +173,11 @@ object RestartRecoveryNotice:
     sb.append(s"- 重启时刻：${RestartNotice.formatTs(restartedAtMs)}\n")
     sb.append(s"- 上一实例最后活动时刻：${prevLastActiveAtMs.map(RestartNotice.formatTs).getOrElse("未知")}\n")
     sb.append(s"- 重启原因：${cause.label}\n")
-    sb.append(s"- 判定依据：${cause.evidence}\n")
+    // evidence 在 RestartNotice.determineCause 部分分支自带「依据：」前缀（热重启 / 停机标记），
+    // 此处统一由「判定依据：」承载标签，去掉 evidence 自带前缀避免「判定依据：依据：」重复。
+    val evidenceBody =
+      cause.evidence.stripPrefix("依据：").stripPrefix("依据:")
+    sb.append(s"- 判定依据：$evidenceBody\n")
     sb.append(s"- 根会话状态：${rootInterrupt.detail}\n")
     // B4（裁定 ① + 验收补 A）：接回数 / 截断数 + 留人工 bot 会话数（GRR-14 逐条）
     sb.append(
@@ -182,10 +186,10 @@ object RestartRecoveryNotice:
     sb.append(s"- 留人工：${readout.manualBotSessions} 个 bot 会话（无出站去重，不自动续跑）\n")
 
     if killedBgTasks.nonEmpty then
-      sb.append(s"\n### 上一实例被中断的后台任务（${killedBgTasks.size}）\n")
+      sb.append(s"\n上一实例被中断的后台任务（${killedBgTasks.size}）\n")
       killedBgTasks.foreach { bg =>
         val title = truncateTitle(bg.description)
-        sb.append(s"- `${bg.jobId}` | $title | 类型=${bg.kind} | 所属会话=${bg.sessionId}\n")
+        sb.append(s"- ${bg.jobId} | $title | 类型=${bg.kind} | 所属会话=${bg.sessionId}\n")
       }
 
     val inPlace = items.filter(_.disposition == RecoveryDisposition.InPlaceReady)
@@ -195,18 +199,18 @@ object RestartRecoveryNotice:
     val unrecoverable = items.collect { case i @ PendingItem(_, _, _, _, _: RecoveryDisposition.Unrecoverable) => i }
 
     if items.nonEmpty then
-      sb.append(s"\n### 待恢复工作清单（共 ${items.size} 项）\n")
+      sb.append(s"\n待恢复工作清单（共 ${items.size} 项）\n")
       if inPlace.nonEmpty then
-        sb.append(s"\n#### 1. 可原地唤醒（${inPlace.size} 项，可通过 Mail 或面板恢复按钮继续）\n")
+        sb.append(s"\n1. 可原地唤醒（${inPlace.size} 项，可通过 Mail 或面板恢复按钮继续）\n")
         inPlace.foreach(i => sb.append(formatItemLine(i)).append("\n"))
       if rollbackable.nonEmpty then
         sb.append(
-          s"\n#### 2. 已支持检查点回退恢复（${rollbackable.size} 项，唤醒后将自动回退到最近正常边界并提示核实现场）\n"
+          s"\n2. 已支持检查点回退恢复（${rollbackable.size} 项，唤醒后将自动回退到最近正常边界并提示核实现场）\n"
         )
         rollbackable.foreach(i => sb.append(formatItemLine(i)).append("\n"))
       if unrecoverable.nonEmpty then
         sb.append(
-          s"\n#### 3. 无法恢复／需重派（${unrecoverable.size} 项，历史缺失或已取消；重派后可用 AgentControl cancel 或 /api/delegates/abandon 收尾）\n"
+          s"\n3. 无法恢复／需重派（${unrecoverable.size} 项，历史缺失或已取消；重派后可用 AgentControl cancel 或 /api/delegates/abandon 收尾）\n"
         )
         unrecoverable.foreach(i => sb.append(formatItemLine(i)).append("\n"))
 
