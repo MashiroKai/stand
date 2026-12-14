@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""run_tests.py — pet-creator 切帧管线回归（真图夹具 + 三类坏输入）。
+
+    python3 make_fixtures.py          # 先生成夹具（真 AI 像素 + 纯色底）
+    python3 run_tests.py [--work DIR]
+
+每条用例都落 `<work>/<case>/{stdout,stderr}.log` + 产物目录，供交付对账。
+退出码：0 全绿；1 有用例失败。
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "pet_sheet.py")
+FIXTURES = os.path.join(HERE, "fixtures")
+GOOD = ["idle", "walk", "jump", "sleep"]
+
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+def action(name, fixture, count=8, frame_ms=400, once=False):
+    return {
+        "name": name,
+        "grid": {"cols": 4, "rows": 2},
+        "count": count,
+        "frameMs": frame_ms,
+        "once": once,
+        "source": {
+            "path": os.path.join(FIXTURES, fixture),
+            "prompt": "4x2 sprite grid of one cream kitten, %s; every cell separated by a 2px pure magenta band, "
+                      "flat #FF00FF background, subject never uses magenta" % name,
+            "provider": "fixture-imagegen",
+            "model": "ai-original (desktop-pet-cat build_from_ai)",
+            "generatedAt": "2026-12-14T12:15:00+08:00",
+        },
+    }
+
+
+def good_spec():
+    acts = [
+        action("idle", "good_idle.png", 8, 400, False),
+        action("walk", "good_walk.png", 8, 120, False),
+        action("jump", "good_jump.png", 8, 90, True),
+        action("sleep", "good_sleep.png", 8, 600, False),
+    ]
+    return {
+        "version": 1,
+        "kind": "pet",
+        "frameSize": 128,
+        "appearance": "奶白短毛小猫：圆脸、粉色内耳与腮红、黑豆眼、粗描边平涂插画风；四肢短、尾巴不明显。",
+        "actions": acts,
+        "stateMap": {
+            "idle": "idle", "listening": "idle", "processing": "walk", "nebula-busy": "jump",
+            "bg-agents": "walk", "frozen": "sleep", "frozen-error": "sleep", "mic-error": "sleep",
+            "offline": "idle",
+        },
+    }
+
+
+def run(work, name, spec, extra=None):
+    """跑一次 build，返回 (rc, stdout, stderr, outdir)。"""
+    d = os.path.join(work, name)
+    os.makedirs(d, exist_ok=True)
+    spec_path = os.path.join(d, "job.json")
+    with open(spec_path, "w", encoding="utf-8") as f:
+        json.dump(spec, f, ensure_ascii=False, indent=2)
+    out = os.path.join(d, "out")
+    cmd = [sys.executable, SCRIPT, "build", "--spec", spec_path, "--out", out] + (extra or [])
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    with open(os.path.join(d, "stdout.log"), "w", encoding="utf-8") as f:
+        f.write(p.stdout or "")
+    with open(os.path.join(d, "stderr.log"), "w", encoding="utf-8") as f:
+        f.write(p.stderr or "")
+    return p.returncode, p.stdout or "", p.stderr or "", out
+
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    if cond:
+        print("    ✓ %s" % name)
+    else:
+        print("    ✗ %s %s" % (name, detail))
+        FAILS.append("%s: %s" % (name, detail))
+
+
+def expect_reject(work, name, spec, code, needles):
+    rc, out, err, _ = run(work, name, spec)
+    print("  %s → rc=%d" % (name, rc))
+    check("%s 非零退出" % name, rc == 1, "rc=%d" % rc)
+    check("%s 机器码 %s" % (name, code), code in err, err[:200])
+    for n in needles:
+        check("%s 含「%s」" % (name, n), n in err, err[:300])
+    return err
+
+
+@case
+def t0_doctor(work):
+    print("\n[T0] 运行时依赖自检")
+    p = subprocess.run([sys.executable, SCRIPT, "doctor"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    print("  doctor → rc=%d %s" % (p.returncode, (p.stdout or "").strip()))
+    check("doctor 退出 0", p.returncode == 0, p.stderr[:200])
+    check("doctor 报出 Pillow", "Pillow" in (p.stdout or ""), p.stdout)
+
+
+@case
+def t1_good(work):
+    print("\n[T1] 规范 4×2 真图 → 全流程（4 动作 × 8 帧）")
+    rc, out, err, outdir = run(work, "good", good_spec())
+    print("  %s" % (out.strip().replace("\n", "\n  ") or err.strip()))
+    check("退出 0", rc == 0, err[:300])
+    for f in ("sheet.png", "pet.json", "manifest.json", "preview.html"):
+        check("产物 %s" % f, os.path.isfile(os.path.join(outdir, f)))
+    pet = json.load(open(os.path.join(outdir, "pet.json"), encoding="utf-8"))
+    man = json.load(open(os.path.join(outdir, "manifest.json"), encoding="utf-8"))
+    check("4 个动作", len(pet["actions"]) == 4, str(len(pet["actions"])))
+    check("没有 version 键（版本只留 manifest）", "version" not in pet, str(sorted(pet)))
+    check("字段 = kind/frameSize/baseline/cols/rows/actions/stateMap",
+          sorted(pet) == ["actions", "baseline", "cols", "frameSize", "kind", "rows", "stateMap"], str(sorted(pet)))
+    check("8 列 × 4 行", pet["cols"] == 8 and pet["rows"] == 4, "%s×%s" % (pet["cols"], pet["rows"]))
+    check("帧数齐备 32", sum(a["count"] for a in pet["actions"]) == 32)
+    check("九态映射齐全", len(pet["stateMap"]) == 9, str(len(pet["stateMap"])))
+    check("baseline=124（脚底贴帧底 4px 安全边）", pet["baseline"] == 124, str(pet.get("baseline")))
+    check("frameSize=128", pet["frameSize"] == 128, str(pet.get("frameSize")))
+    sheet_bytes = os.path.getsize(os.path.join(outdir, "sheet.png"))
+    check("sheet ≤ 4MB", sheet_bytes <= 4 * 1024 * 1024, "%d" % sheet_bytes)
+    print("    sheet.png %d 字节 %s" % (sheet_bytes, man["output"]["sheetSize"]))
+    for a in man["actions"]:
+        g = a["gates"]
+        ok_ink = all(0.02 <= v <= 0.85 for v in g["inkRatios"])
+        check("%s 墨量比全部在区间内（%d 帧）" % (a["action"]["name"], len(g["inkRatios"])), ok_ink,
+              str(g["inkRatios"]))
+        check("%s 网格实测=声明" % a["action"]["name"],
+              a["source"]["grid"]["detected"] == a["source"]["grid"]["declared"],
+              str(a["source"]["grid"]))
+        check("%s 无格边贴边" % a["action"]["name"],
+              all(c["edgeHotRatio"] == 0 for c in a["cells"]), str([c["edgeHotRatio"] for c in a["cells"]]))
+        check("%s 质心抖动 %.1f%% ≤ 6%%" % (a["action"]["name"], g["centerJitter"] * 100),
+              g["centerJitter"] <= 0.06, str(g["centerJitter"]))
+    # 半透明边缘真的留住了（抠底不是二值 mask）
+    semi = sum(c["semiPixels"] for a in man["actions"] for c in a["cells"])
+    check("保留半透明边缘像素（%d 个）" % semi, semi > 0)
+    check("preview 内嵌 base64 表", "data:image/png;base64," in
+          open(os.path.join(outdir, "preview.html"), encoding="utf-8").read())
+    return outdir
+
+
+@case
+def t2_check_only(work):
+    print("\n[T2] --check-only 只跑闸、不落文件")
+    rc, out, err, outdir = run(work, "check_only", good_spec(), ["--check-only"])
+    print("  rc=%d %s" % (rc, out.strip()))
+    check("退出 0", rc == 0, err[:300])
+    check("没有写 sheet.png", not os.path.exists(os.path.join(outdir, "sheet.png")))
+
+
+@case
+def t3_grid_mismatch(work):
+    print("\n[T3] 坏输入 ①：网格与声明不符（留白错位 → 实际 5 列）")
+    spec = good_spec()
+    spec["actions"] = [action("idle", "bad_grid_5x2.png")]
+    spec["stateMap"] = {"idle": "idle"}
+    expect_reject(work, "bad_grid", spec, "GRID_MISMATCH",
+                  ["网格检测失败", "实测 5 列", "期望 4 列"])
+
+
+@case
+def t4_bg_impure(work):
+    print("\n[T4] 坏输入 ②：底色不纯（渐变/投影底）")
+    spec = good_spec()
+    spec["actions"] = [action("idle", "bad_bg_gradient.png")]
+    spec["stateMap"] = {"idle": "idle"}
+    expect_reject(work, "bad_bg", spec, "BG_IMPURE", ["底色不纯"])
+
+
+@case
+def t5_clipped(work):
+    print("\n[T5] 坏输入 ③：主体出框（第 3 格主体放大 2.6 倍，装不进 128 帧）")
+    spec = good_spec()
+    spec["actions"] = [action("idle", "bad_clipped.png")]
+    spec["stateMap"] = {"idle": "idle"}
+    expect_reject(work, "bad_clipped", spec, "FRAME_OVERFLOW",
+                  ["主体出框", "第 3 帧", "帧宽 128"])
+
+
+@case
+def t6_white_bg(work):
+    print("\n[T6] 坏输入 ④：纯白底（不是纯品红/纯绿）")
+    spec = good_spec()
+    spec["actions"] = [action("idle", "bad_bg_white.png")]
+    spec["stateMap"] = {"idle": "idle"}
+    expect_reject(work, "bad_white", spec, "BG_NOT_CHROMA", ["底色不是纯品红"])
+
+
+@case
+def t7_real_ai_source(work):
+    """蓝本目录里那张**真实生图原图**（白底 4×2、1024²）—— 同一道闸必须拒绝它。"""
+    print("\n[T7] 真实生图原图（白底）也必须被拒 —— 直指蓝本的白底抠图路线")
+    real = os.path.join(os.path.expanduser("~"), ".stand", "imagegen", "img-99e0a21c.png")
+    if not os.path.isfile(real):
+        print("  （跳过：%s 不在本机）" % real)
+        return
+    spec = good_spec()
+    a = action("idle", "bad_bg_white.png", 8, 400)
+    a["source"]["path"] = real
+    spec["actions"] = [a]
+    spec["stateMap"] = {"idle": "idle"}
+    expect_reject(work, "real_white", spec, "BG_NOT_CHROMA", ["底色不是纯品红"])
+
+
+@case
+def t8_spec_bad_statemap(work):
+    print("\n[T8] spec 校验：stateMap 指向不存在的动作 → 用法错（rc 3）")
+    spec = good_spec()
+    spec["stateMap"]["idle"] = "nope"
+    rc, out, err, _ = run(work, "bad_spec", spec)
+    print("  rc=%d" % rc)
+    check("退出 3", rc == 3, "rc=%d %s" % (rc, err[:200]))
+    check("说明原因", "不是 spec 里声明过的动作名" in err, err[:200])
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--work", default=os.path.join(HERE, ".work"))
+    a = ap.parse_args(argv)
+    os.makedirs(a.work, exist_ok=True)
+    if not os.path.isdir(FIXTURES) or not os.listdir(FIXTURES):
+        sys.stderr.write("夹具缺失：先跑 `python3 make_fixtures.py`\n")
+        return 1
+    print("work=%s\nfixtures=%s" % (a.work, FIXTURES))
+    for fn in CASES:
+        fn(a.work)
+    print("\n=== %s ===" % ("全部通过" if not FAILS else "失败 %d 项" % len(FAILS)))
+    for f in FAILS:
+        print("  - %s" % f)
+    return 0 if not FAILS else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

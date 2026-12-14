@@ -1,0 +1,71 @@
+# pet-creator — 包根使用指导（Plugin.md）
+
+> 本文件是包根使用指导件（spawn 注入面）；**逐 skill 作业指令见 `skills/pet-creator/SKILL.md`**，
+> 那是注入面权威 —— 不一致以它为准并回改本文。
+
+## 速览
+
+pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套会动的形象」：
+
+```
+问清想要什么宠物（可选看参考照片）→ 逐动作生图（4×2 网格、纯色底）
+→ 检测网格 + 抠底 + 切帧拼表 + 七道量化闸 → 预览给用户确认
+→ 写回该 Bot 的 pet 声明（头像 / 语音气泡共用同一份）
+```
+
+产物三件：`sheet.png`（行 = 动作、列 = 帧）、`pet.json`（动作表 + 九态映射）、
+`manifest.json`（每张来源 prompt / 外观描述块 / 模型 / 各闸读数）。
+外加 `preview.html`（自包含，暗底九态切换，用来肉眼验边缘）。
+
+## 组件面
+
+| 文件 | 作用 |
+|---|---|
+| `skills/pet-creator/SKILL.md` | **作业指令（权威）**：0–5 步全流程、提示词模板、命令、失败处置 |
+| `scripts/pet_sheet.py` | 切帧拼表 + 过闸（`doctor` / `build`），一条命令行，无网络 |
+| `scripts/pet_apply.py` | 写回 Bot（`check-imagegen` / `list` / `apply` / `clear`），只走 REST |
+| `tests/` | 真图夹具 + 三类坏输入的回归（`make_fixtures.py` / `run_tests.py`） |
+
+没有 `mcp.json`：本包**不提供工具**，会话用既有 `Bash / Read / Write / AskUserQuestion / Pop`
+加上生图工具就够了 —— 少一层常驻进程，少一层要维护的协议面。
+
+## 前提（缺一条就停，别硬走）
+
+1. **生图已配置**：`python3 scripts/pet_apply.py check-imagegen` 退出 0 才继续。
+   退出 2 时会话要原话回用户：**「请先配置生图（imagegen）」**+ 脚本给出的具体缺哪一项，
+   **并且不产生任何生图 job**。
+2. **切帧运行时**：`python3 scripts/pet_sheet.py doctor` 退出 0（Python 3.8+ 与 Pillow）。
+   缺 Pillow 时脚本自己给出可读的安装提示（`python3 -m pip install --upgrade Pillow`）。
+3. **目标 Bot 明确**：用户没说、会话首条消息也没带 ⇒ 必须 `AskUserQuestion` 问，**不许猜**。
+
+## 写回契约（只走 REST，禁止直写盘）
+
+顺序照引擎 B1 契约 —— **先写字节，再写声明**（声明一落地前端就会去取图，反序有一个取不到图的窗口）：
+
+```
+PUT /api/bots/<id>/pet/sheet.png      {"dataUrl": "data:image/png;base64,…"}   # 只收 PNG，解码后 ≤ 4MB
+PUT /api/bots/<id>                    {"pet": {kind,frameSize,baseline,cols,rows,actions[],stateMap}}
+GET /api/bots/<id>                    回读 pet（pet.sheet 恒为 null，派生式）
+GET /api/bots/<id>/pet/sheet.png?v=<updatedAt>   回读字节（带版本号破缓存）
+清除形象 = PUT /api/bots/<id> {"pet": null}      （缺 pet 键 = 不动存量）
+```
+
+- `pet.json` 里**没有 version**（版本只留 `manifest.json`）；每个动作是
+  「第几行 `row` + 帧数 `count` + 每帧毫秒 `frameMs` + 是否单次 `once`」，不是起止帧。
+- `stateMap` 的值必须是 `actions` 里声明过的动作名，否则引擎 400。
+- 鉴权：`Authorization: Bearer <dataRoot>/auth.json` 里的本机令牌（与 `stand bots` CLI 同一条路）。
+- **不要**直接写 `bots.json` / `Soul.md`：引擎有 mtime 缓存与稀疏键纪律，直写会被吞或丢字段。
+- 动作帧数只认显式 `count`，不要用「表宽 ÷ 帧宽」去推。
+
+## 停用
+
+面板「更多 → 封禁该插件」。已写进 Bot 的形象不会因此消失 —— 关掉形象请用
+`python3 scripts/pet_apply.py clear --bot <id>`（没有形象配置 = 关）。
+
+## 维护约定
+
+- 契约字段以引擎 `src/main/scala/nebflow/core/BotStore.scala` 的 `BotPetConfig` 为唯一权威；
+  那边加字段，这里改 `pet_sheet.py` 的输出与 `pet_apply.py` 的提交，并同步 SKILL.md。
+- 阈值全部集中在 `scripts/pet_sheet.py` 顶部常量，改阈值必须同时改 `tests/` 的期望与本文的
+  闸清单一节（读写两侧不许漂）。
+- 改完跑：`python3 tests/make_fixtures.py && python3 tests/run_tests.py`（应全绿）。
