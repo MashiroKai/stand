@@ -2,7 +2,7 @@ package nebflow.core.hotrestart
 
 import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
-import io.circe.{JsonObject}
+import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{AgentKind, AgentRecord, AgentStatus}
@@ -375,11 +375,11 @@ class RestartParkWindowSpec extends CatsEffectSuite:
       res <- mkResources(shutdownD)
       // C1 中止：后继 spawn 后立刻死（旧实例继续服务的那条腿）
       destroyed <- Ref.of[IO, Int](0)
-      spawnFn = (_: HotRestartIntent) => IO.pure(Right(new HotRestart.SpawnedProcess {
-        def pid: Long = 424242L
-        def isAlive: IO[Boolean] = IO.pure(false)
-        def destroy: IO[Unit] = destroyed.update(_ + 1)
-      }))
+      spawnFn = (_: HotRestartIntent) =>
+        IO.pure(Right(new HotRestart.SpawnedProcess:
+          def pid: Long = 424242L
+          def isAlive: IO[Boolean] = IO.pure(false)
+          def destroy: IO[Unit] = destroyed.update(_ + 1)))
       hr = mrHotRestart(res, spawnFn)
       _ <- res.agentRegistry.set(Map(record(parkedSid)))
       _ <- seed(res.sessionStore, parkedSid, cleanTranscript)

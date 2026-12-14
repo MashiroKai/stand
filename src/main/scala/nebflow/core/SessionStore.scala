@@ -1071,7 +1071,7 @@ class SessionStore(
    * Load messages for a specific session directly from disk (bypasses activeMessagesRef).
    * Used to load history when creating a root agent for a non-active session.
    */
-  def loadMessagesForSession(id: String): IO[List[Message]] = loadSessionMessages(id)
+  override def loadMessagesForSession(id: String): IO[List[Message]] = loadSessionMessages(id)
 
   /** Check if a session has any saved messages on disk (without reading them). */
   def hasMessages(id: String): IO[Boolean] =
