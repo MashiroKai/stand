@@ -59,6 +59,13 @@ interface Window {
   copyCode(btn: HTMLElement): void;
 }
 
+/** 全局表格复制入口（表格复制批：utils.js 模块体末尾 `window.copyTable = function`
+ *  挂载，同文件 `md-table-block` 的委托点击消费；与上面的 copyCode 同体例——
+ *  既有 inline onclick 面也有模块内调用，故按 window 成员声明，不改调用形态）。 */
+interface Window {
+  copyTable(btn: HTMLElement): void;
+}
+
 /** Global toast helper (set by modal.js initModals). Signature mirrors
  *  modal.js showToast — the single transient-notice source (notice-unify batch
  *  2026-11-18): `opts` carries the shape switches only (closable = hand-close
