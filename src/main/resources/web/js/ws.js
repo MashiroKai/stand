@@ -38,6 +38,9 @@ import {
 // 旧域回跳批 2026-12-03：同模块另给**控制台域闸** `consoleNavAllowed`——重座腿把
 // 服务端 mint 回来的 consoleUrl 交给 location.href 之前先过闸，旧域/异源地址不跟随。
 import { readReseatContext, resolveReseatTarget, consoleNavAllowed } from './reseatTarget.js';
+// 本机直连腿的握手前会话续期（作者 2026-12-14 20:15）：叶子模块，纯函数判决
+// （端点/头/兑换 URL），网络与导航留在 ws.js —— 与 reseatTarget.js 同款纪律。
+import { localTicketMintRequest, localTicketSeatUrl } from './localTicketSeat.js';
 
 // Long-lived token cookie name follows the brand namespace. This is one of
 // the legacy credential copies the B' hook retires (purgeLongLivedCopies
@@ -1076,10 +1079,63 @@ function reseatTarget(target) {
 }
 
 /**
+ * 本机直连腿的「握手前续期会话」（作者 2026-12-14 20:15 令，见 localTicketSeat.js 头注）。
+ *
+ * 为什么需要这一腿：环回直连腿（http://127.0.0.1:<port>）没有 portal 面
+ * （`/api/portal/status` 404），上一条 remint 腿必失败 ⇒ 页面落票门（粘贴一次性票）。
+ * 但页面手上已经有本机 file token（REST 全线在用它），因此可以**用同一份凭据**走
+ * 既有的 break-glass 铸票 + 兑换面，把会话 cookie 拿到手再重进——这正是作者给的
+ * 「在握手前续期会话」，零新鉴权轨，安全性不弱于现状（铸票面只认 file token）。
+ *
+ * 单飞与防摆闸：沿用调用方已取到的同一枚重座名额（`takeReseatSlot` 60s），
+ * 本腿不再自持第二套闸（与预览空白修复批同纪律）。
+ *
+ * @returns {Promise<'navigating'|'auth_failed'>}
+ */
+async function remintLocalTicketSessionOutcome() {
+  let token = '';
+  try {
+    token = localStorage.getItem(key('token')) || '';
+  } catch (_) {
+    return 'auth_failed'; // 隐私模式/存储禁用：无凭据 ⇒ 保持修前形态（票门）
+  }
+  const mint = localTicketMintRequest(token);
+  if (!mint) return 'auth_failed';
+  try {
+    const resp = await fetch(mint.url, {
+      method: mint.method,
+      credentials: '<redacted>',
+      headers: mint.headers,
+    });
+    if (!resp.ok) return 'auth_failed'; // 401/403（token 轮换过）/429（铸票限流）⇒ 既有失败面
+    const seat = localTicketSeatUrl((await resp.json().catch(() => null))?.ticket, location.href);
+    if (!seat) return 'auth_failed';
+    // 旧域回跳批的域闸复用（同一条纪律：只跟随本控制台域）。
+    if (!consoleNavAllowed(seat, location.href)) return 'auth_failed';
+    // 卡窗契约由既有单一出口补齐（弹窗回跳批：重座不得把卡窗升级成整控制台）。
+    window.location.href = reseatTarget(seat);
+    return 'navigating';
+  } catch (_) {
+    return 'auth_failed'; // 网络失败/异形应答：静默落既有失败面，绝不阻断重连梯子
+  }
+}
+
+/**
  * 尝试静默会话重座。
  * @returns {Promise<'navigating'|'offline'|'auth_failed'>}
  */
 async function remintHostSessionOutcome() {
+  const outcome = await remintPortalSessionOutcome();
+  if (outcome !== 'auth_failed') return outcome;
+  // portal 腿不可用（本地直连源 / 链路被拒）⇒ 本机 file token 腿（作者 2026-12-14 20:15）。
+  return remintLocalTicketSessionOutcome();
+}
+
+/**
+ * portal（relay 腿）的静默重座链：portal status → console-ticket → consoleUrl 导航。
+ * @returns {Promise<'navigating'|'offline'|'auth_failed'>}
+ */
+async function remintPortalSessionOutcome() {
   if (isBrowserOffline()) return 'offline';
   // 台账 522 键盘点收尾：GUARD 原 `nebflow_ws_remint_at` 裸字面随品牌迁移失效——
   // 与台账 500 同族迁 `key()`（branding.js 单一真源）。
