@@ -179,7 +179,9 @@ async function run() {
       await infoBtns.nth(i).click();
       await p1.waitForSelector('.mp-info-popover', { state: 'visible' });
       const text = await p1.locator('.mp-info-popover').innerText();
-      if (i === 0) assert.ok(text.includes('Temp'), 'Agent default info must mention Temp sessions');
+      // i 说明的文案口径随 12:43 批改为「覆盖所有 Bot 会话的默认模型…」（Temp 已有
+      // 独立槽，不再在这句话里），故这里只钉「说清了它覆盖谁」。
+      if (i === 0) assert.ok(text.includes('Bot 会话') || text.includes('Bot sessions'), 'Agent default info must name the sessions it covers');
       if (i === 1) assert.ok(text.includes('小 LLM') || text.includes('轻量'), 'Small LLM default info must explain purpose');
       const metrics = await p1.evaluate(() => {
         const pop = document.querySelector('.mp-info-popover');
