@@ -1719,10 +1719,11 @@
    后代选择器不带 `>`：turn-header 在补页容器 .history-page 与初载重放腿上
    也要命中（修1 的直子项绕过口教训）。 */
 .nf-hide-main-non-report #chat .turn-header { display: none; }
-/* 主窗零块角标批（作者裁定 2026-12-14「修成可点开」）：零块轮角标 = 折叠正文
-   唯一入口， hiding 档下必须可见可点 —— 绑了仅零块 toggle 的 header 带此标
-   （turnGroup.bindHeaderToggle 零块分支单点盖章），其余 turn-header 照旧隐藏。 */
-.nf-hide-main-non-report #chat .turn-header[data-nf-zero-badge] { display: flex; }
+/* 零块角标隐藏档口径（作者裁定 2026-12-14 续令：设置「过程不可见」时零块角标也
+   不出现）：hiding 档下 turn-header 一律隐藏，零块角标不再豁免 —— 零块轮的展开
+   入口随档收起，要看零块原文去设置里打开过程可见。turnGroup 侧照常盖章/绑
+   toggle（无档依赖，data-nf-zero-badge 标保留），过程可见档下角标行为与从前
+   一致；搜索揭示（下方 nf-search-reveal 族）是另一条既有口径，不动。 */
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
