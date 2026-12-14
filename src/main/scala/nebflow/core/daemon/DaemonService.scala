@@ -199,8 +199,7 @@ final class DaemonService(
     val cfgById = configs.map(c => c.id -> c).toMap
     entries.get.flatMap { map =>
       map.toList.traverse_ { case (id, entry) =>
-        if !cfgById.contains(id) then
-          if keep.contains(id) then IO.unit else dropEntry(id, "config removed")
+        if !cfgById.contains(id) then if keep.contains(id) then IO.unit else dropEntry(id, "config removed")
         else if cfgById(id) != entry.config then dropEntry(id, "config changed")
         else IO.unit
       }

@@ -46,7 +46,9 @@ class PerceptionProxyBodySpec extends FunSuite:
 
   test("proxy 原样转发上游 JSON 体：本侧体逐字节等于上游体（不再包一层字符串）") {
     withUpstream(200, upstreamBody) { port =>
-      nebflow.perception.PerceptionClient.bind(nebflow.perception.PerceptionClient.Endpoint(port, "tok-test")).unsafeRunSync()
+      nebflow.perception.PerceptionClient
+        .bind(nebflow.perception.PerceptionClient.Endpoint(port, "tok-test"))
+        .unsafeRunSync()
       try
         // pathInfo 已剥离 /api 挂载前缀：代理腿自己补回（与真实装配同形）。
         val req = Request[IO](Method.GET, Uri.unsafeFromString("/perception/mail/drafts/draft-p1"))
@@ -68,9 +70,12 @@ class PerceptionProxyBodySpec extends FunSuite:
   test("proxy 原样转发非 JSON 体：文本仍逐字节透传（content-type 随体形判定）") {
     val text = "boom: daemon said no"
     withUpstream(500, text) { port =>
-      nebflow.perception.PerceptionClient.bind(nebflow.perception.PerceptionClient.Endpoint(port, "tok-test")).unsafeRunSync()
+      nebflow.perception.PerceptionClient
+        .bind(nebflow.perception.PerceptionClient.Endpoint(port, "tok-test"))
+        .unsafeRunSync()
       try
-        val req = Request[IO](Method.POST, Uri.unsafeFromString("/perception/mail/send")).withEntity("""{"draftId":"d"}""")
+        val req =
+          Request[IO](Method.POST, Uri.unsafeFromString("/perception/mail/send")).withEntity("""{"draftId":"d"}""")
         val resp = PerceptionRoutes.proxy(req).unsafeRunSync()
         assertEquals(resp.status.code, 500)
         assertEquals(resp.bodyText.compile.string.unsafeRunSync(), text)
