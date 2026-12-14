@@ -7193,7 +7193,7 @@ function queueFmFiles(conv, fileList) {
 // ── 群发 `mentions` 组装（批3 · GBP-SCN-008）─────────────────────────────────
 /** 正文 `@显示名` → 结构化 `[{ownerUserId,botId}]`。候选 = 群 Bot 名册（服务端权威
  *  owner/bot 对；fetchGroupBotRoster 缓存的**同步读**腿，发送路径禁 await）∪ 既有
- *  @ 快照的本机 Bot（owner = viewer 身份；身份未知 ⇒ 不参与 —— ownerUserId 禁猜，
+ *  「＠」快照的本机 Bot（owner = viewer 身份；身份未知 ⇒ 不参与 —— ownerUserId 禁猜，
  *  猜了服务端裁决也会丢弃，但客户端先不造值）。正文**原样保留** `@显示名`（人类
  *  阅读面不变；解析语义 = composerBotChips 边界 + 最长匹配单点，与设计 §4.1 同规）。
  *  命中空 ⇒ undefined = 请求体与加键前逐字节同形（加性纪律）。 */
