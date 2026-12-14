@@ -4131,5 +4131,11 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
+  // open-with-fix 批（作者 2026-12-14）：「用其他编辑器打开」下拉的三态文案。
+  // 点击即有反馈（探测中占位）+ 探测失败/无结果显式说明，禁静默。
+  'project.openAppsLoading': '正在探测本机应用…',
+  'project.openAppsFailed': '本机应用探测失败（{reason}），请重开本菜单重试',
+  'project.openAppsNoEditor': '未检测到本机已安装的编辑器',
+  'project.openAppsNoFileManager': '未找到本机文件管理器',
 };
 
