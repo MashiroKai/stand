@@ -360,6 +360,47 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     yield ()
   }
 
+  test("Push failure keeps local items pending so the next sync really uplinks them") {
+    val root = mkTempDir("sync-pushfail-")
+    val inner = new InMemoryManagedSyncServer
+    val pushDown = new java.util.concurrent.atomic.AtomicBoolean(true)
+    val flaky = new CloudSyncTransport:
+      override def syncPull(
+        since: Option[String] = None,
+        family: Option[String] = None,
+        ifNoneMatch: Option[String] = None
+      ): IO[Either[String, CloudSyncPullResult]] = inner.syncPull(since, family, ifNoneMatch)
+      override def syncPush(items: List[CloudSyncPushItem]): IO[Either[String, CloudSyncPushResult]] =
+        if pushDown.get() then IO.pure(Left("HTTP 503: upstream unavailable")) else inner.syncPush(items)
+    val svc = new AccountCloudSyncService(
+      root,
+      () => Some(flaky),
+      () => "dev-A",
+      () => "Laptop-A",
+      debounceMs = 10L,
+      retryDelaysMs = Vector(60_000L)
+    )
+    val store = new SecretsStore(root / "secrets", root)
+    for
+      _ <- store.create("k1", "v1")
+      failed <- svc.syncNow()
+      _ = assert(failed.isLeft, s"push must fail while the leg is down: $failed")
+      _ = assert(inner.currentBlobs.isEmpty, "nothing must land while the push leg is down")
+      // 推送失败后 contentHash 不得记成新值，否则条目会被判「已同步」而永不上行
+      _ = assert(
+        svc.readState().entries.get("account:k1").forall(e => e.deleted || e.contentHash.isEmpty),
+        s"failed push must not record the content hash: ${svc.readState().entries.get("account:k1")}"
+      )
+      _ <- store.create("k2", "v2")
+      _ = pushDown.set(false)
+      ok <- svc.syncNow()
+      _ = assert(ok.isRight, s"the next sync must succeed: $ok")
+      keys = inner.currentBlobs.keySet
+      _ = assert(keys.contains("account:k1"), s"k1 must uplink after the failed push: $keys")
+      _ = assert(keys.contains("account:k2"), s"k2 must uplink too: $keys")
+    yield ()
+  }
+
   test("CloudSyncCodec.describeHttpFailure surfaces the server reason instead of a bare status line") {
     assertEquals(
       CloudSyncCodec.describeHttpFailure(403, """{"error":"Invalid or expired token","code":"unauthorized"}"""),
