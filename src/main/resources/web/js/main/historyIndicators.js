@@ -27,30 +27,77 @@ function ensureHistoryLoader(chat) {
   return loader;
 }
 
-export function showHistoryLoader() {
-  const chat = targetPrimaryChat();
+// ── 面向**任意聊天容器**的同一条指示器（delegate 窗口显示批 2026-12-14）────────
+// 作者令：「上滑加载消息的时候 不要做第二套设计，和主会话的spinner保持一致」。
+// 主会话的这一条 = `.history-loader` + `.history-spinner`（本文件 setLoaderContent）。
+// 子代理弹窗此前自画了一支按钮文案（`.bgagent-load-more-btn`「正在加载更早的消息…」），
+// 那是第二套设计。这里把**同一份 DOM 与同一个函数**开到容器入参上：弹窗传入自己的
+// 聊天容器即得同一枚 spinner —— 不复制 DOM、不复制样式、不另起组件。
+/** 在指定聊天容器里显示「加载更早消息」的等待指示（与主会话同一枚 spinner）。 */
+export function showHistoryLoaderIn(chat) {
   if (!chat) return;
   const loader = ensureHistoryLoader(chat);
   setLoaderContent(loader);
+  loader.dataset.nfHistoryState = 'loading';
   loader.style.visibility = 'visible';
 }
 
-export function hideHistoryLoader() {
-  document.querySelectorAll('.history-loader').forEach(el => {
-    if (!(el instanceof HTMLElement)) return;
-    if (!el.querySelector('.history-end')) el.style.visibility = 'hidden';
-  });
+/** 在指定聊天容器里收起等待指示（保留可见的「没有更多」面）。 */
+export function hideHistoryLoaderIn(chat) {
+  if (!chat) return;
+  const loader = chat.querySelector(':scope > .history-loader');
+  if (!(loader instanceof HTMLElement)) return;
+  if (loader.querySelector('.history-end')) return;
+  loader.dataset.nfHistoryState = 'idle';
+  loader.style.visibility = 'hidden';
 }
 
-export function showHistoryEnd() {
-  const chat = targetPrimaryChat();
+/**
+ * 失败面：同一条 `.history-loader` 行，只把内容换成「加载失败 · 点击重试」文本
+ * （零第二套版式：仍是这一行、这个字号、这个位置），点整行重试。
+ */
+export function showHistoryLoadFailedIn(chat, label, onRetry) {
+  if (!chat) return;
+  const loader = ensureHistoryLoader(chat);
+  const text = document.createElement('span');
+  text.className = 'history-end';
+  text.textContent = label;
+  text.setAttribute('role', 'button');
+  text.tabIndex = 0;
+  const retry = () => { if (typeof onRetry === 'function') onRetry(); };
+  text.addEventListener('click', retry);
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); retry(); }
+  });
+  loader.replaceChildren(text);
+  loader.dataset.nfHistoryState = 'failed';
+  loader.style.visibility = 'visible';
+}
+
+/** 在指定聊天容器里显示「已加载全部消息」（主会话同一 `.history-end` 面）。 */
+export function showHistoryEndIn(chat) {
   if (!chat) return;
   const loader = ensureHistoryLoader(chat);
   const end = document.createElement('span');
   end.className = 'history-end';
   end.textContent = t('chat.noMoreMessages');
   loader.replaceChildren(end);
+  loader.dataset.nfHistoryState = 'end';
   loader.style.visibility = 'visible';
+}
+
+export function showHistoryLoader() {
+  showHistoryLoaderIn(targetPrimaryChat());
+}
+
+export function hideHistoryLoader() {
+  // 收窄批（delegate 窗口显示批 2026-12-14）：指示器现在也存在于子代理弹窗自己的
+  // 聊天容器里，主会话的「收指示器」不能顺手动它 —— 改为主会话容器定向。
+  hideHistoryLoaderIn(targetPrimaryChat());
+}
+
+export function showHistoryEnd() {
+  showHistoryEndIn(targetPrimaryChat());
 }
 
 export function clearHistoryIndicators() {

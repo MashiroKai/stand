@@ -344,7 +344,10 @@ async function runViewport(browser, vpCfg) {
       maxLongTaskMs: Math.round(maxLongTaskMs * 10) / 10,
       wsReconnects: window.__wsInstanceCount - 1,
       wsCloseCount: window.__wsCloseCount,
-      loadMoreVisible: !!document.querySelector('.bgagent-load-more-btn'),
+      // 显示集中优化批（2026-12-14）：补页入口不再是弹窗自画的按钮，
+      // 改为主会话同一枚 `.history-loader`（滚顶自动触发 + 该行做等待指示）。
+      loadMoreVisible: !!document.querySelector('.history-loader:not([style*="hidden"])'),
+      historyLoaderPresent: !!document.querySelector('.bgagent-overlay .history-loader'),
     };
   });
 
@@ -360,12 +363,14 @@ async function runViewport(browser, vpCfg) {
   let closeRestoreOk = true;
   if (vpCfg.name === 'desktop-dark') {
     const beforeLogLen = wsGetHistoryLog.length;
-    const loadMoreBtn = page.locator('.bgagent-load-more-btn');
-    if (await loadMoreBtn.isVisible()) {
-      await loadMoreBtn.click();
-      await settle(page, 350);
-      loadMorePrependOk = wsGetHistoryLog.length > beforeLogLen;
-    }
+    // 补页触发 = 主会话同一判据（滚到顶 ⇒ 防抖后自动请求更早一页），不再有按钮可点。
+    await page.evaluate(() => {
+      const chat = document.querySelector('.bgagent-overlay .flow-agent-chat');
+      if (chat) chat.scrollTop = 0;
+      chat?.dispatchEvent(new Event('scroll'));
+    });
+    await settle(page, 420);
+    loadMorePrependOk = wsGetHistoryLog.length > beforeLogLen;
     const closeBtn = page.locator('#bgagent-close');
     await closeBtn.click();
     await settle(page, 200);

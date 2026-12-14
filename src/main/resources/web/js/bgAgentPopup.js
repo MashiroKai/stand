@@ -51,7 +51,18 @@ import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
 // ⋯ 详情（六条口径见 bgAgentMobileChrome.js 文件头）。桌面零变化（模块首闸
 // body.mobile-layer；返回 null = 桌面原路径）。
 import { mountBgAgentMobileChrome, closeBgAgentMobileChrome } from './bgAgentMobileChrome.js';
-import { createVirtualList, prepareMessagesForPopup, attachMarkdownExpandButtons } from './bgAgentVirtualList.js';
+// 显示集中优化批（作者令 2026-12-14 23:00，四项之一）：虚拟滚动窗口 + 正文截断
+// 「继续展开」整件退役——消息完整渲染（不做折起），不再有第二套列表实现。
+import {
+  showHistoryLoaderIn, hideHistoryLoaderIn, showHistoryEndIn, showHistoryLoadFailedIn,
+} from './main/historyIndicators.js';
+import { captureHistoryAnchor, restoreHistoryAnchor, mountHistoryPageChunked } from './persistence.js';
+import { fetchDelegateCard } from './chat/delegateRefCard.js';
+import {
+  renderFlipText, formatCompactTokens, normalizeTokenUsage, normalizeDiffStats,
+} from './delegateCard.js';
+import { createCounterScheduler } from './chat/liveCounterScheduler.js';
+import { settleBottom } from './chat/settleBottom.js';
 import { BGAGENT_BOTTOM_CHROME, watchBottomReserve } from './mobile/bottomChrome.js';
 
 // P2-4 cycle cut（flowAgentPopup 同款先例）：showToast 动态 import 破环。净化批
@@ -173,44 +184,39 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   white-space: pre-wrap; word-break: break-word;
   max-height: 132px; overflow-y: auto;
 }
-.bgagent-history-bar {
-  display: flex; justify-content: center; align-items: center;
-  padding: var(--ds-space-2) 0;
-  flex-shrink: 0;
-}
-.bgagent-history-bar[hidden] { display: none; }
-.bgagent-load-more-btn {
-  padding: var(--ds-space-1) var(--ds-space-3);
-  border-radius: var(--ds-radius-pill);
-  border: var(--ds-border-width) solid var(--ds-border-hairline);
-  background: var(--color-frame-hover);
-  color: var(--ds-text-muted);
-  font-size: var(--ds-fs-meta);
-  cursor: pointer;
-}
-.bgagent-load-more-btn:hover:not(:disabled) {
-  color: var(--color-text);
-  border-color: var(--color-frame-border);
-}
-.bgagent-load-more-btn:disabled {
-  opacity: 0.65;
-  cursor: default;
-}
-.bgagent-history-end {
-  font-size: var(--ds-fs-meta);
-  color: var(--ds-text-dim);
-  padding: var(--ds-space-half) 0;
-}
+/* 显示集中优化批（作者令 2026-12-14 23:00）：.bgagent-history-bar / .bgagent-load-more-btn
+   / .bgagent-history-end / .bgagent-vspacer-* / .bgagent-md-expand-btn 五块随
+   「虚拟列表 + 正文截断」整件退役——「加载更早消息」改为复用主会话那一枚
+   .history-loader + .history-spinner（css/chat.css 单源），不再有第二套版式。 */
 .bgagent-overlay .flow-agent-chat {
   overflow-anchor: none;
   overflow-x: hidden;
 }
-.bgagent-vspacer-top,
-.bgagent-vspacer-bottom {
-  flex-shrink: 0;
-  width: 100%;
-  pointer-events: none;
+/* 状态条实时读数（token 消耗 / diff 统计）：容器与字阶走本弹窗既有胶囊语言，
+   数字本体复用回执卡的翻转字件（.nf-dc-flip-char，css/botMode.css 单源 + 减动效
+   档已在册），语义色复用 --status-success-icon / --status-error-icon。 */
+.bgagent-bottom-pill .bgagent-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  height: 28px;
+  padding: 0 var(--ds-space-1h);
+  flex: 0 0 auto;
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
 }
+.bgagent-bottom-pill .bgagent-stats[hidden] { display: none; }
+.bgagent-stats .bgagent-stat-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-half);
+}
+.bgagent-stats .bgagent-stat-diff .nf-dc-diff-add { color: var(--status-success-icon); }
+.bgagent-stats .bgagent-stat-diff .nf-dc-diff-del { color: var(--status-error-icon); }
+.bgagent-stats .bgagent-stat-tokens { color: var(--ds-text-muted); }
 .bgagent-md-expand-btn,
 .ds-tool-expand-more {
   display: inline-flex; align-items: center;
@@ -738,12 +744,13 @@ let bgMobileChromeApi = null;
 // ── Bounded history paging ─────────────────────────────────────────────
 // Opens with one tail page bounded by BG_PAGE_LIMIT / BG_MAX_PAGE_BYTES;
 // older pages are fetched only on user action (scroll-to-top debounce gate
-// or clicking "加载更早的消息"), with no automatic head-seek backfill.
+// or the same click-to-load face the primary window shows), with no
+// automatic head-seek backfill.
 const BG_PAGE_LIMIT = 30;
 const BG_MAX_PAGE_BYTES = 80 * 1024;
+// 滚顶阈值与主会话同一判据（main.js：scrollTop < 100 && hasMore && !loading）。
+const SCROLL_TOP_GATE_PX = 100;
 const SCROLL_TOP_DEBOUNCE_MS = 180;
-const INITIAL_TAIL_COUNT = 12;
-const HEAD_CHUNK_SIZE = 4;
 
 // ── CSS (shared with flowAgentPopup — same modal style) ───
 // The CSS is injected by flowAgentPopup.js at module load time.
@@ -800,9 +807,8 @@ function ensureStepView(sessionId) {
   // dirtyWhileHidden → reopen forces a history refresh).
   chatViews[view.id] = view;
 
-  const vlist = createVirtualList(container);
   const entry = {
-    view, container, vlist, meta: { agentName: '', task: '', status: '' }, historyLoaded: false,
+    view, container, meta: { agentName: '', task: '', status: '' }, historyLoaded: false,
     scrollTopTimer: null,
   };
   stepViews.set(sessionId, entry);
@@ -810,21 +816,38 @@ function ensureStepView(sessionId) {
   return entry;
 }
 
+// ── 「加载更早消息」指示器（作者令 2026-12-14 23:00 第二项）──────────────────
+// 单源 = 主会话那一枚（js/main/historyIndicators.js：`.history-loader` + `.history-spinner`
+// + `.history-end`），本弹窗**直接复用同一份 DOM 与同一个函数**，只把容器入参换成
+// 自己的聊天容器。改前这里是 `.bgagent-history-bar` + 「正在加载更早的消息…」按钮
+// = 第二套设计（自画版式 + 自画文案），随本批整体退役。
+function historyRows(container) {
+  if (!container) return [];
+  return Array.from(container.children).filter((el) => el instanceof HTMLElement && !el.classList.contains('history-loader'));
+}
+
 function syncHistoryBar(entry) {
-  if (!entry || !entry.vlist || !entry.view || !entry.view.pagination) return;
-  const pag = entry.view.pagination;
-  entry.vlist.setHistoryBarState({
-    loading: !!pag.loading,
-    hasMore: !!pag.hasMore && pag.offset > 0,
-    hasItems: entry.historyLoaded && entry.vlist.items.length > 0,
-    failed: !!entry.historyLoadFailed,
-    onLoadMore: () => requestOlderPage(entry),
-    onRetry: () => {
+  const pag = entry?.view?.pagination;
+  const chat = entry?.container;
+  if (!pag || !chat) return;
+  if (pag.loading) {
+    showHistoryLoaderIn(chat);
+    return;
+  }
+  if (entry.historyLoadFailed) {
+    // 失败面同样走这一行（同一 `.history-loader` 容器、同一字号与位置）——不是第二套。
+    showHistoryLoadFailedIn(chat, t('bgagent.historyLoadFailed'), () => {
       if (!currentStepId || entry.view.sessionId !== currentStepId) return;
       pag.retryCount = 0;
-      sendBgInitialHistory(entry, currentStepId, entry.vlist.items.length > 0);
-    },
-  });
+      sendBgInitialHistory(entry, currentStepId, historyRows(chat).length > 0);
+    });
+    return;
+  }
+  if (entry.historyLoaded && !pag.hasMore && pag.offset === 0 && pag.total > 0 && historyRows(chat).length > 0) {
+    showHistoryEndIn(chat);
+    return;
+  }
+  hideHistoryLoaderIn(chat);
 }
 
 function sendBgInitialHistory(entry, sessionId, isRefresh) {
@@ -833,6 +856,7 @@ function sendBgInitialHistory(entry, sessionId, isRefresh) {
   entry.historyLoadFailed = false;
   pag.pendingInitialLoad = !isRefresh;
   pag.pendingRefresh = !!isRefresh;
+  // 初载/刷新不点 spinner（与主会话同一时机：主会话只在上滑补页 beforeIndex 腿点它）。
   syncHistoryBar(entry);
   sendTrackedGetHistory(entry.view, sessionId, { limit: BG_PAGE_LIMIT, maxBytes: BG_MAX_PAGE_BYTES }, {
     onTimeout: (v) => {
@@ -862,7 +886,7 @@ const dirtyDurableHistories = new Set();
 function refreshDurablePopupHistory() {
   const entry = stepViews.get(currentStepId);
   if (!entry?.view.visible) return;
-  if (entry.view.pagination.pendingInitialLoad || entry.view.pagination.pendingRefresh || entry.chunkingHead) {
+  if (entry.view.pagination.pendingInitialLoad || entry.view.pagination.pendingRefresh) {
     dirtyDurableHistories.add(currentStepId);
     return;
   }
@@ -917,7 +941,6 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
 
   const entry = ensureStepView(currentStepId);
   entry.openedAt = Date.now();
-  entry.chunkingHead = false;
   entry.view.visible = true;
   // Permission matrix: bg popups are Delegate/SubTask/Ephemeral (operable);
   // snapshot kind from activeAgents refines when present (backend gap: kind
@@ -1052,6 +1075,10 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
           </div>
           <button type="button" class="mchain-chip composer-model composer-think bgagent-think-chip" id="bgagent-think-chip" aria-haspopup="listbox" aria-expanded="false"></button>
           <button type="button" class="mchain-chip composer-model bgagent-model-chip" id="bgagent-model-chip" aria-haspopup="listbox" aria-expanded="false"></button>
+          <span class="bgagent-stats" id="bgagent-stats" aria-live="off" hidden>
+            <span class="bgagent-stat-diff" id="bgagent-stat-diff"></span>
+            <span class="bgagent-stat-tokens nf-dc-tokens" id="bgagent-stat-tokens"></span>
+          </span>
         </div>
         <div class="bgagent-turn-actions" id="bgagent-turn-actions"></div>
       </div>
@@ -1076,6 +1103,8 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   const footer = popupOverlay.querySelector('#bgagent-footer');
   modal.insertBefore(entry.container, bottomBar);
   entry.footerEl = footer;
+  // 状态条实时读数（token / diff）随弹窗挂载；关闭时摘除（unmountBgStats）。
+  mountBgStats(entry);
 
   // 统一悬浮透明顶带（桌面端：左上 40×40 × + 居中毛玻璃标题胶囊 + 右上 40×40 info 详情钮）
   const floatingHeader = popupOverlay.querySelector('.bgagent-floating-header');
@@ -1253,14 +1282,13 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   // single scroll-machinery installer, so the follow decision and the ↓ N pill
   // share ONE geometry probe per event). This is the pagination half it calls.
   const onScrollGate = () => {
-    if (entry.vlist) entry.vlist.onScroll();
     if (Date.now() < (entry.suppressScrollGateUntil || 0)) return;
-    if (entry.container.scrollTop < 100 && entry.historyLoaded && !entry.view.pagination.loading && entry.view.pagination.hasMore) {
+    if (entry.container.scrollTop < SCROLL_TOP_GATE_PX && entry.historyLoaded && !entry.view.pagination.loading && entry.view.pagination.hasMore) {
       if (entry.scrollTopTimer) clearTimeout(entry.scrollTopTimer);
       entry.scrollTopTimer = setTimeout(() => {
         entry.scrollTopTimer = null;
         if (Date.now() < (entry.suppressScrollGateUntil || 0)) return;
-        if (entry.view.visible && entry.container.scrollTop < 100) {
+        if (entry.view.visible && entry.container.scrollTop < SCROLL_TOP_GATE_PX) {
           requestOlderPage(entry);
         }
       }, SCROLL_TOP_DEBOUNCE_MS);
@@ -1312,6 +1340,7 @@ export function closeStepPopup() {
   bgMobileChromeApi = null;
   unmountSessionWorkStrip(); // #752「会话在做什么」条随弹窗关闭停拍、摘除（幂等）
   unmountAgentInfoHeader(); // 会话信息头随弹窗关闭摘除（幂等；无定时器，零残影）
+  unmountBgStats(); // 状态条读数：停拍 + 退订可见性/焦点监听 + 丢弃未落地帧（幂等）
   if (durableHistoryTimer) {
     clearTimeout(durableHistoryTimer);
     durableHistoryTimer = null;
@@ -1321,7 +1350,6 @@ export function closeStepPopup() {
     const entry = stepViews.get(currentStepId);
     if (entry) {
       entry.renderGen = (entry.renderGen || 0) + 1;
-      entry.chunkingHead = false;
       if (entry.view?.pagination) {
         if (entry.view.pagination.requestTimer) { clearTimeout(entry.view.pagination.requestTimer); entry.view.pagination.requestTimer = null; }
         if (entry.view.pagination.retryTimer) { clearTimeout(entry.view.pagination.retryTimer); entry.view.pagination.retryTimer = null; }
@@ -1350,7 +1378,6 @@ export function closeStepPopup() {
       // EXEMPT"), so nothing else ever set it here — which is exactly why the
       // reopen case was broken.
       entry.view.dirtyWhileHidden = true;
-      if (entry.vlist) entry.vlist.collapseForHidden();
       getHiddenRoot().appendChild(entry.container);
       entry.footerEl = null;
       if (entry.meta.status === 'done') cleanupBgAgentView(currentStepId);
@@ -1374,10 +1401,6 @@ export function removeStepView(sessionId) {
     // Release card iframe observers/browsing contexts BEFORE the container
     // detaches (D1, mem-diag 20260907 — same contract as P0-1 chat paths).
     cleanupCardIframes(entry.container);
-    if (entry.vlist) {
-      for (const it of entry.vlist.items) cleanupCardIframes(it.el);
-      entry.vlist.destroy();
-    }
     entry.container.remove();
     stepViews.delete(sessionId);
   }
@@ -1498,12 +1521,50 @@ setBgAgentStepInterceptor(interceptBgAgentStep);
  *  before it (SessionStore.getHistoryPage), exactly like the primary window.
  *  Returns false when no frame was sent: nothing older exists, a request is
  *  already in flight, or a page/row ceiling has been reached. */
-function createHistoryStage(entry) {
-  const stage = document.createElement('div');
-  stage.className = 'flow-agent-chat';
-  if (entry?.container?.dataset?.nfBareProcessRows) stage.dataset.nfBareProcessRows = entry.container.dataset.nfBareProcessRows;
-  if (entry?.container?.dataset?.nfBgFoldProcess) stage.dataset.nfBgFoldProcess = entry.container.dataset.nfBgFoldProcess;
-  return stage;
+// ── 行渲染：与主会话同一个构建器（restoreFromBackendHistory），直接落进聊天容器 ──
+// 虚拟列表退役后，行就是容器的直接子节点（顺序 = 文档顺序），唯一的「常驻脚手架」
+// 是顶部那一行共享指示器 `.history-loader`（与主会话同款，永远排第一）。
+function markHistoryRows(els) {
+  for (const el of els) {
+    if (el instanceof HTMLElement) {
+      el.dataset.nfVirtualHistory = '1';
+      if (el.classList.contains('row')) el.classList.add('prepend-skip-anim');
+    }
+  }
+  return els;
+}
+
+/** 把一段消息渲染**追加**到聊天容器末尾，返回新落地的元素。 */
+function renderIntoContainer(entry, msgs, opts = {}) {
+  if (!Array.isArray(msgs) || msgs.length === 0) return [];
+  const view = entry.view;
+  const before = entry.container.children.length;
+  const prevActive = activeView;
+  setActiveView(view);
+  restoreFromBackendHistory(msgs, opts);
+  if (prevActive && prevActive !== view) setActiveView(prevActive);
+  return Array.from(entry.container.children).slice(before);
+}
+
+/**
+ * 整页替换：先把新页渲染到容器末尾，再摘掉旧页行（新行顺序 = 文档顺序，零重排闪烁）。
+ * keepLive=true 时保留既有的**实时尾行**（注入气泡行除外——它们只认历史这一份）。
+ */
+function rebuildRows(entry, msgs, opts, { keepLive = false } = {}) {
+  const old = historyRows(entry.container);
+  const keptLive = keepLive
+    ? old.filter((el) => !(el.querySelector && el.querySelector('.bubble.injected')))
+    : [];
+  for (const el of old) el.remove(); // 同帧内先清后建：不产生可见中间态
+  const els = markHistoryRows(renderIntoContainer(entry, msgs, opts));
+  for (const el of keptLive) entry.container.appendChild(el);
+  return els;
+}
+
+function pinToEnd(entry) {
+  const c = entry.container;
+  if (!c) return;
+  c.scrollTop = c.scrollHeight;
 }
 
 function requestOlderPage(entry) {
@@ -1553,36 +1614,6 @@ function msgSig(m) {
   ]);
 }
 
-function renderSliceToStage(entry, view, sliceMsgs, sliceOpts) {
-  const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(sliceMsgs);
-  const prevActive = activeView;
-  setActiveView(view);
-  const origChat = view.dom.chat;
-  const stage = createHistoryStage(entry);
-  view.dom.chat = stage;
-  restoreFromBackendHistory(preparedMsgs, sliceOpts);
-  view.dom.chat = origChat;
-  if (prevActive !== view) setActiveView(prevActive);
-  attachMarkdownExpandButtons(stage, sliceMsgs, truncatedMap);
-  return Array.from(stage.children);
-}
-
-function renderMessagesTracked(entry, view, msgsSlice, sliceOpts) {
-  const allEls = [];
-  const counts = [];
-  for (let i = 0; i < msgsSlice.length; i++) {
-    const els = renderSliceToStage(
-      entry,
-      view,
-      [msgsSlice[i]],
-      i === msgsSlice.length - 1 ? sliceOpts : { scrollToBottom: false },
-    );
-    counts.push(els.length);
-    for (const el of els) allEls.push(el);
-  }
-  return { allEls, counts };
-}
-
 export function handleBgAgentHistoryError(msg) {
   const entry = stepViews.get(msg?.sessionId);
   if (!entry) return false;
@@ -1592,7 +1623,7 @@ export function handleBgAgentHistoryError(msg) {
   view.pagination.loading = false;
   view.pagination.pendingInitialLoad = false;
   view.pagination.pendingRefresh = false;
-  if (wasInitial && entry.vlist.items.length === 0) entry.historyLoadFailed = true;
+  if (wasInitial && historyRows(entry.container).length === 0) entry.historyLoadFailed = true;
   syncHistoryBar(entry);
   return true;
 }
@@ -1617,9 +1648,6 @@ export function handleBgAgentHistory(msg) {
       return true;
     }
     entry.historyLoaded = true;
-    entry.renderGen = (entry.renderGen || 0) + 1;
-    const renderGen = entry.renderGen;
-    entry.chunkingHead = false;
     if (dirtyDurableHistories.has(msg.sessionId)) {
       dirtyDurableHistories.delete(msg.sessionId);
       setTimeout(refreshDurablePopupHistory, 0);
@@ -1628,206 +1656,66 @@ export function handleBgAgentHistory(msg) {
     const followBottom = isInitialLoad ? true : shouldFollowBottom(view, entry.container);
     const rawMsgs = Array.isArray(msg.messages) ? msg.messages : [];
     const preserveLive = !historyCarriesRenderedRows(rawMsgs);
-
-    if (preserveLive) {
-      if (isRefresh && entry.renderedHistory && entry.renderedHistory.preserveLive) {
-        const prevSigs = entry.renderedHistory.sigs || [];
-        const newSigs = rawMsgs.map(msgSig);
-        let commonLen = 0;
-        while (commonLen < prevSigs.length && commonLen < newSigs.length && prevSigs[commonLen] === newSigs[commonLen]) {
-          commonLen++;
-        }
-        view.pagination.offset = msg.offset;
-        view.pagination.total = msg.total;
-        view.pagination.hasMore = msg.hasMore;
-        entry.lastRawMsgs = rawMsgs;
-        if (commonLen === prevSigs.length && rawMsgs.length === commonLen) {
-          syncHistoryBar(entry);
-          return true;
-        }
-        if (commonLen === prevSigs.length && rawMsgs.length > commonLen) {
-          const addedEls = renderSliceToStage(entry, view, rawMsgs.slice(commonLen), { scrollToBottom: false });
-          entry.vlist.appendRows(addedEls, { followBottom });
-          entry.renderedHistory = { preserveLive: true, offset: msg.offset, sigs: newSigs, msgRowCounts: [] };
-          fillStripTaskBody(msg.sessionId, rawMsgs);
-          syncHistoryBar(entry);
-          return true;
-        }
-      }
-      const keptLive = [];
-      const seenLive = new Set();
-      const liveCandidates = entry.vlist.items.length
-        ? entry.vlist.items.map((it) => it.el)
-        : Array.from(entry.container.children);
-      for (const child of liveCandidates) {
-        if (!child || seenLive.has(child)) continue;
-        if (child === entry.vlist.historyBar || child.classList?.contains('bgagent-vspacer-top') || child.classList?.contains('bgagent-vspacer-bottom')) continue;
-        if (child.querySelector && child.querySelector('.bubble.injected')) continue;
-        seenLive.add(child);
-        keptLive.push(child);
-      }
-      view.pagination.offset = msg.offset;
-      view.pagination.total = msg.total;
-      view.pagination.hasMore = msg.hasMore;
-
-      const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
-      const stageEls = renderSliceToStage(entry, view, rawMsgs, { busyTail, scrollToBottom: false });
-      entry.lastRawMsgs = rawMsgs;
-      entry.renderedHistory = { preserveLive: true, offset: msg.offset, sigs: rawMsgs.map(msgSig), msgRowCounts: [] };
-      fillStripTaskBody(msg.sessionId, rawMsgs);
-
-      entry.vlist.setInitialRows(stageEls.concat(keptLive));
-      syncHistoryBar(entry);
-
-      if (followBottom) {
-        requestAnimationFrame(() => {
-          if (entry.vlist) entry.vlist.pinToEnd();
-          else entry.container.scrollTop = entry.container.scrollHeight;
-        });
-      }
-      return true;
-    }
-
     const busyTail = ['running', 'thinking', 'tool', 'frozen', 'stuck'].includes(entry.meta.status);
     const newSigs = rawMsgs.map(msgSig);
     const prev = entry.renderedHistory;
 
-    // 增量更新路径：复用已有 DOM 节点，绝不重建未变化的消息，绝不丢展开态，绝不拉回底部
-    if (isRefresh && prev && !prev.preserveLive && prev.offset === msg.offset) {
-      let commonLen = 0;
-      while (commonLen < prev.sigs.length && commonLen < newSigs.length && prev.sigs[commonLen] === newSigs[commonLen]) {
-        commonLen++;
-      }
-      view.pagination.offset = msg.offset;
-      view.pagination.total = msg.total;
-      view.pagination.hasMore = msg.hasMore;
-      entry.lastRawMsgs = rawMsgs;
+    // 窗口游标先落账（三条腿共用）
+    view.pagination.offset = msg.offset;
+    view.pagination.total = msg.total;
+    view.pagination.hasMore = msg.hasMore;
+    entry.lastRawMsgs = rawMsgs;
 
-      if (commonLen === prev.sigs.length && rawMsgs.length === commonLen) {
-        syncHistoryBar(entry);
-        return true;
-      }
-
-      // 计算前 commonLen 条消息对应的历史 DOM 行数（其后的实时尾行与变化尾行由 replaceTailFrom 替换）
-      const prevHistStart = entry.vlist.items.findIndex((it) => it.el?.dataset?.nfVirtualHistory === '1');
-      const histBase = prevHistStart >= 0 ? prevHistStart : 0;
-      let keepHistRows = 0;
-      for (let i = 0; i < commonLen && i < prev.msgRowCounts.length; i++) {
-        keepHistRows += prev.msgRowCounts[i];
-      }
-      const keepTotal = histBase + keepHistRows;
-      const tailSlice = rawMsgs.slice(commonLen);
-      const { allEls: tailEls, counts: tailCounts } = renderMessagesTracked(
-        entry,
-        view,
-        tailSlice,
-        { busyTail, scrollToBottom: false },
-      );
-      const nextCounts = prev.msgRowCounts.slice(0, commonLen).concat(tailCounts);
-      const hasTrailingLive = keepTotal < entry.vlist.items.length;
-
-      if (!hasTrailingLive && commonLen === prev.sigs.length) {
-        entry.vlist.appendRows(tailEls, { followBottom });
-      } else {
-        entry.vlist.replaceTailFrom(keepTotal, tailEls, { followBottom });
-      }
-      entry.renderedHistory = { preserveLive: false, offset: msg.offset, sigs: newSigs, msgRowCounts: nextCounts };
+    // ① 同一窗口的刷新且逐条签名完全相同 ⇒ 零渲染（不重排、不闪、不拉回底部）。
+    if (isRefresh && prev && !!prev.preserveLive === preserveLive && Array.isArray(prev.sigs)
+      && prev.sigs.length === newSigs.length && prev.sigs.every((s, i) => s === newSigs[i])) {
       fillStripTaskBody(msg.sessionId, rawMsgs);
       syncHistoryBar(entry);
       return true;
     }
 
-    // 初次装载：优先渲染尾部可见窗口（INITIAL_TAIL_COUNT），其余头部历史按 HEAD_CHUNK_SIZE 分片异步挂载，
-    // 全程持 renderGate 保护 WS 心跳不被重渲染饿死；切走/关闭时通过 renderGen 立即中止。
+    const anchor = followBottom ? null : captureHistoryAnchor(entry.container);
+
+    if (preserveLive) {
+      // ② preserveLive（assistant/tool 行不落盘的那族）：历史只补注入行，实时尾行原样保留
+      //    —— 与改前同一口径，只是不再经过虚拟列表。
+      renderGateBegin();
+      try {
+        rebuildRows(entry, rawMsgs, { busyTail, scrollToBottom: false }, { keepLive: true });
+      } finally {
+        renderGateEnd();
+      }
+      entry.renderedHistory = { preserveLive: true, offset: msg.offset, sigs: newSigs };
+      fillStripTaskBody(msg.sessionId, rawMsgs);
+      syncHistoryBar(entry);
+      settlePosition(entry, view, followBottom, anchor);
+      return true;
+    }
+
+    // ③ 历史即真相（ai/tool/agent 行走 .ui.json 的那族）：整页重放。
+    //    构建器 = 主会话同一个 restoreFromBackendHistory（同一行构造点、同一 deferMd
+    //    升级批），本弹窗不再有第二套渲染。
     cleanupCardIframes(entry.container);
     view.resetStream();
     const sid = view.sessionId;
     if (state.sessionTexts[sid]) view.stream.aiText = state.sessionTexts[sid];
     if (state.sessionThinkingBuffers[sid]) view.stream.thinkingText = state.sessionThinkingBuffers[sid];
-    view.pagination.offset = msg.offset;
-    view.pagination.total = msg.total;
-    view.pagination.hasMore = msg.hasMore;
-
-    entry.lastRawMsgs = rawMsgs;
-    const splitAt = rawMsgs.length > INITIAL_TAIL_COUNT ? rawMsgs.length - INITIAL_TAIL_COUNT : 0;
-    const headMsgs = splitAt > 0 ? rawMsgs.slice(0, splitAt) : [];
-    const tailMsgs = rawMsgs.slice(splitAt);
-
     renderGateBegin();
-    let tailEls = [];
-    let tailCounts = [];
     try {
-      const renderedTail = renderMessagesTracked(entry, view, tailMsgs, { busyTail, scrollToBottom: false });
-      tailEls = renderedTail.allEls;
-      tailCounts = renderedTail.counts;
-      entry.vlist.setInitialRows(tailEls);
+      rebuildRows(entry, rawMsgs, { busyTail, scrollToBottom: false });
     } finally {
       renderGateEnd();
     }
-
-    const headCountsPlaceholder = new Array(headMsgs.length).fill(0);
-    entry.renderedHistory = {
-      preserveLive: false,
-      offset: msg.offset,
-      sigs: newSigs,
-      msgRowCounts: headCountsPlaceholder.concat(tailCounts),
-    };
+    entry.renderedHistory = { preserveLive: false, offset: msg.offset, sigs: newSigs };
     fillStripTaskBody(msg.sessionId, rawMsgs);
     syncHistoryBar(entry);
-    if (followBottom) {
-      requestAnimationFrame(() => {
-        if (entry.renderGen !== renderGen || !view.visible || currentStepId !== msg.sessionId) return;
-        if (entry.vlist) entry.vlist.pinToEnd();
-        else entry.container.scrollTop = entry.container.scrollHeight;
-      });
-    }
-
-    if (headMsgs.length > 0) {
-      entry.chunkingHead = true;
-      let cursor = headMsgs.length;
-      const pumpHeadChunk = () => {
-        if (entry.renderGen !== renderGen || !view.visible || currentStepId !== msg.sessionId) {
-          entry.chunkingHead = false;
-          return;
-        }
-        const chunkStart = Math.max(0, cursor - HEAD_CHUNK_SIZE);
-        const chunkMsgs = headMsgs.slice(chunkStart, cursor);
-        cursor = chunkStart;
-        renderGateBegin();
-        try {
-          const { allEls: chunkEls, counts: chunkCounts } = renderMessagesTracked(
-            entry,
-            view,
-            chunkMsgs,
-            { busyTail, scrollToBottom: false },
-          );
-          if (entry.renderedHistory && Array.isArray(entry.renderedHistory.msgRowCounts)) {
-            for (let k = 0; k < chunkCounts.length; k++) {
-              entry.renderedHistory.msgRowCounts[chunkStart + k] = chunkCounts[k];
-            }
-          }
-          if (chunkEls.length > 0) {
-            entry.vlist.prependRows(chunkEls);
-          }
-        } finally {
-          renderGateEnd();
-        }
-        if (cursor > 0) {
-          setTimeout(pumpHeadChunk, 0);
-        } else {
-          entry.chunkingHead = false;
-          if (dirtyDurableHistories.has(msg.sessionId)) {
-            dirtyDurableHistories.delete(msg.sessionId);
-            setTimeout(refreshDurablePopupHistory, 0);
-          }
-        }
-      };
-      setTimeout(pumpHeadChunk, 0);
-    }
+    settlePosition(entry, view, followBottom, anchor);
     return true;
   }
 
-  // Older page → prepend (仅由用户主动点击「加载更早的消息」或滚顶防抖触发，不再自动回填).
+  // Older page → prepend（仅由用户主动滚顶或点「加载更早的消息」触发，不自动回填）。
+  // 与主会话**同一条**分帧挂载腿 mountHistoryPageChunked：同一行构建器、同一
+  // markdown 升级批、同一锚点补偿 —— 不是第二套补页实现。
   if (msg.offset >= view.pagination.offset) {
     syncHistoryBar(entry);
     return true;
@@ -1837,32 +1725,53 @@ export function handleBgAgentHistory(msg) {
     return true;
   }
 
-  renderGateBegin();
-  try {
-    const { preparedMsgs, truncatedMap } = prepareMessagesForPopup(msg.messages);
-    const prevActive = activeView;
-    setActiveView(view);
-    const origChat = view.dom.chat;
-    const stage = createHistoryStage(entry);
-    view.dom.chat = stage;
-    restoreFromBackendHistory(preparedMsgs, { scrollToBottom: false });
-    view.dom.chat = origChat;
-    if (prevActive !== view) setActiveView(prevActive);
-    attachMarkdownExpandButtons(stage, msg.messages, truncatedMap);
-
-    const prependedEls = [];
-    for (const child of Array.from(stage.children)) {
-      if (child instanceof Element && child.classList.contains('row')) child.classList.add('prepend-skip-anim');
-      prependedEls.push(child);
-    }
-    entry.vlist.prependRows(prependedEls);
-    view.pagination.offset = msg.offset;
-    view.pagination.hasMore = msg.hasMore;
+  const paginationAtStart = view.pagination;
+  const prevActive = activeView;
+  setActiveView(view);
+  mountHistoryPageChunked(msg.messages || [], { scrollAnchor: entry.container }, {
+    onBuilt(built) {
+      if (view.pagination !== paginationAtStart) return false;
+      if (!entry.container.isConnected) return false;
+      const anchor = captureHistoryAnchor(entry.container);
+      const previousOverflowAnchor = entry.container.style.overflowAnchor;
+      entry.container.style.overflowAnchor = 'none';
+      const firstRow = historyRows(entry.container)[0] || null;
+      const fragment = document.createDocumentFragment();
+      for (const child of Array.from(built.children)) {
+        if (child instanceof HTMLElement && child.classList.contains('row')) child.classList.add('prepend-skip-anim');
+        fragment.appendChild(child);
+      }
+      markHistoryRows(Array.from(fragment.children));
+      entry.container.insertBefore(fragment, firstRow);
+      restoreHistoryAnchor(anchor);
+      entry.container.style.overflowAnchor = previousOverflowAnchor;
+      view.pagination.offset = msg.offset;
+      view.pagination.hasMore = msg.hasMore;
+      return true;
+    },
+    onDone() {
+      if (prevActive && prevActive !== view) setActiveView(prevActive);
+      syncHistoryBar(entry);
+    },
+  }).catch(() => {
+    if (prevActive && prevActive !== view) setActiveView(prevActive);
     syncHistoryBar(entry);
-  } finally {
-    renderGateEnd();
-  }
+  });
   return true;
+}
+
+/** 重建后的视口落点：贴底腿交主会话同一枚「进场落底武装窗」；回看腿按节点锚复原。 */
+function settlePosition(entry, view, followBottom, anchor) {
+  if (followBottom) {
+    view.stream.scrollSnapped = true;
+    entry.container.scrollTop = entry.container.scrollHeight;
+    // 同一个原语（chat/settleBottom.js）：异步 markdown 升级批 / 卡片字节迟到撑高后
+    // 逐帧收敛回真底部，用户一动手即解除 —— 改前弹窗自己只钉一帧，末条因此被顶出
+    // 视口（作者报障「底部会消失」的初始态即此）。
+    settleBottom(entry.container);
+    return;
+  }
+  restoreHistoryAnchor(anchor);
 }
 
 function updateFooterStatus(entry) {
@@ -2060,20 +1969,216 @@ function syncBgStatusChip(entry) {
   for (const c of ['s-idle', 's-nebula', 's-frozen', 's-frozenerr', 's-processing', 's-offline', 's-bg']) {
     chip.classList.toggle(c, c === stateCls);
   }
-  const word =
-    (status === 'running' || status === 'thinking' || status === 'tool' || status === 'responding') ? t('bg.running')
-      : status === 'waiting' ? t('subagents.status.waiting')
-      : status === 'frozen' ? t('subagents.status.frozen')
-      : status === 'stuck' ? t('subagents.status.stuck')
-      : status === 'failed' ? t('bg.failed')
-      : status === 'done' ? t('bg.completed')
-      : status === 'stopped' ? t('bg.cancelled')
-      : t('subagents.status.idle');
+  // 词面单源 = statusWord（与 1s 时长补拍腿共用同一张表，禁第二份词映射）。
+  const word = statusWord(status);
   const started = entry.meta?.startedAt || null;
   const dur = (started && status !== 'done') ? fmtUptime(Date.now() - started) : '';
   const label = dur ? `${word} · ${dur}` : word;
   textEl.textContent = label;
   chip.title = label;
+}
+
+// ── 状态条实时读数（作者令 2026-12-14 23:00 第四项）─────────────────────────
+// 「会话窗口的那个状态条。计数要流畅，token 消耗和 diff 都要在可见窗口内实时更新。」
+//
+// 数据面 = **既有通道，零新轮询**：
+//   · 初值：`GET /api/delegates/:id/card`（引擎 DelegateCard.load 现算：
+//     usageRecordStore.sessionUsage + worktreeDiffStat，前端零推导）；
+//   · 实时：`delegateStatsUpdate`（引擎 AgentProcessing 每轮 LLM 完成后发 tokenUsage；
+//     AgentSessionExecution 在写工具轮后按 1500ms 节流发 diffStats）与 `usageUpdate`。
+//     两帧都经 DelegateTool.routeWsSend 盖上 `nodeSessionId`（= 本弹窗的会话 id）。
+// 改前：这两个数字在弹窗里根本不存在（状态条只有状态/思考/模型三颗胶囊，且时长只随
+// 事件刷新 = 看着像卡住的计数）。改后：事件到达 → 合并进下一动画帧 → 翻转字过渡；
+// 页签隐藏 / 窗口失焦 / 面板关闭 ⇒ 零帧零动画，恢复可见时一次性对齐最新值。
+/**
+ * @typedef {{
+ *   entry: any,
+ *   tokenUsage: any,
+ *   diffStats: any,
+ *   prevTokText: string, prevTokNum: number,
+ *   prevDiffAdd: string, prevDiffAddNum: number,
+ *   prevDiffDel: string, prevDiffDelNum: number,
+ *   scheduler: ReturnType<typeof createCounterScheduler>,
+ *   ticker: ReturnType<typeof setInterval>|null,
+ *   cleanup: (() => void)|null,
+ * }} BgStatsState
+ */
+/** @type {BgStatsState|null} */
+let bgStats = null;
+let windowFocused = true;
+
+function statsPaused() {
+  if (typeof document === 'undefined') return true;
+  if (document.visibilityState === 'hidden') return true;
+  if (!windowFocused) return true;
+  if (!popupOverlay || !bgStats) return true;
+  return !bgStats.entry?.view?.visible;
+}
+
+/** 状态条读数落地（唯一写入点；只写不读布局）。 */
+function paintStats(snapshot) {
+  if (!popupOverlay || !bgStats) return;
+  const { tokenUsage, diffStats } = snapshot;
+  const diffEl = popupOverlay.querySelector('#bgagent-stat-diff');
+  const tokEl = popupOverlay.querySelector('#bgagent-stat-tokens');
+  const wrap = popupOverlay.querySelector('#bgagent-stats');
+  if (!diffEl || !tokEl || !wrap) return;
+  const st = bgStats;
+  const addText = diffStats && diffStats.additions > 0 ? `+${diffStats.additions}` : '';
+  const delText = diffStats && diffStats.deletions > 0 ? `-${diffStats.deletions}` : '';
+  const tokText = tokenUsage ? `${formatCompactTokens(tokenUsage.displayTokens)} tok` : '';
+
+  // diff：两个数字各自一枚翻转字件（与回执卡同一枚 renderFlipText）。
+  const addDir = st.prevDiffAdd && diffStats && diffStats.additions < st.prevDiffAddNum ? 'down' : 'up';
+  const delDir = st.prevDiffDel && diffStats && diffStats.deletions < st.prevDiffDelNum ? 'down' : 'up';
+  let addEl = diffEl.querySelector('.nf-dc-diff-add');
+  let delEl = diffEl.querySelector('.nf-dc-diff-del');
+  if (addText) {
+    if (!addEl) { addEl = document.createElement('span'); addEl.className = 'nf-dc-diff-add'; diffEl.appendChild(addEl); }
+    renderFlipText(addEl, addText, st.prevDiffAdd || '', addDir);
+  } else if (addEl) addEl.remove();
+  if (delText) {
+    if (!delEl) { delEl = document.createElement('span'); delEl.className = 'nf-dc-diff-del'; diffEl.appendChild(delEl); }
+    renderFlipText(delEl, delText, st.prevDiffDel || '', delDir);
+  } else if (delEl) delEl.remove();
+
+  if (tokText) {
+    renderFlipText(tokEl, tokText, st.prevTokText || '', st.prevTokNum && tokenUsage && tokenUsage.displayTokens < st.prevTokNum ? 'down' : 'up');
+  } else {
+    tokEl.textContent = '';
+  }
+
+  diffEl.title = diffStats
+    ? `${diffStats.files > 0 ? `变更 ${diffStats.files} 个文件 · ` : ''}+${diffStats.additions} / -${diffStats.deletions}`
+    : '';
+  tokEl.title = tokenUsage
+    ? [
+      `净消耗 ${tokenUsage.displayTokens.toLocaleString('en-US')}`,
+      `输入 ${tokenUsage.inputTokens.toLocaleString('en-US')}`,
+      `输出 ${tokenUsage.outputTokens.toLocaleString('en-US')}`,
+      `累计请求 ${tokenUsage.totalTokens.toLocaleString('en-US')}`,
+      ...(tokenUsage.cacheReadTokens > 0 ? [`缓存命中 ${tokenUsage.cacheReadTokens.toLocaleString('en-US')}`] : []),
+    ].join(' · ')
+    : '';
+
+  wrap.hidden = !(addText || delText || tokText);
+  st.prevDiffAdd = addText; st.prevDiffAddNum = diffStats ? diffStats.additions : 0;
+  st.prevDiffDel = delText; st.prevDiffDelNum = diffStats ? diffStats.deletions : 0;
+  st.prevTokText = tokText; st.prevTokNum = tokenUsage ? tokenUsage.displayTokens : 0;
+}
+
+function pushStats() {
+  if (!bgStats) return;
+  bgStats.scheduler.push({ tokenUsage: bgStats.tokenUsage, diffStats: bgStats.diffStats });
+}
+
+/** 挂载状态条读数（随 openStepPopup；关闭时 unmountBgStats 摘除）。 */
+function mountBgStats(entry) {
+  unmountBgStats();
+  if (!popupOverlay) return;
+  bgStats = {
+    entry,
+    tokenUsage: null,
+    diffStats: null,
+    prevTokText: '', prevTokNum: 0,
+    prevDiffAdd: '', prevDiffAddNum: 0, prevDiffDel: '', prevDiffDelNum: 0,
+    scheduler: createCounterScheduler({
+      raf: (cb) => requestAnimationFrame(cb),
+      caf: (id) => cancelAnimationFrame(id),
+      isPaused: statsPaused,
+      apply: (snapshot) => paintStats(snapshot),
+    }),
+    ticker: null,
+    cleanup: null,
+  };
+  // 页面可见性 / 窗口焦点：恢复即一次性对齐，隐藏即零帧。
+  const onVisibility = () => { if (document.visibilityState === 'visible') resumeBgStats(); };
+  const onFocus = () => { windowFocused = true; resumeBgStats(); };
+  const onBlur = () => { windowFocused = false; };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', onBlur);
+  bgStats.cleanup = () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('blur', onBlur);
+  };
+  // 初值（引擎现算；失败/无记录 ⇒ 保持隐藏，不编数）。
+  const sid = entry.view.sessionId;
+  fetchDelegateCard(sid).then((res) => {
+    if (!bgStats || bgStats.entry !== entry || res.status !== 'ok') return;
+    bgStats.tokenUsage = normalizeTokenUsage(res.data.tokenUsage) || bgStats.tokenUsage;
+    bgStats.diffStats = normalizeDiffStats(res.data.diffStats) || bgStats.diffStats;
+    if (bgStats.tokenUsage || bgStats.diffStats) pushStats();
+  }).catch(() => {});
+  // 状态胶囊的时长读数：1s 一拍只改一行文本（不排帧、不读布局），隐藏期停拍。
+  bgStats.ticker = setInterval(() => {
+    if (statsPaused()) return;
+    const st = bgStats;
+    if (!st || !popupOverlay) return;
+    const textEl = popupOverlay.querySelector('#bgagent-status-text');
+    if (!textEl) return;
+    const started = st.entry.meta.startedAt || null;
+    const status = st.entry.meta.status || '';
+    if (!started || BG_TERMINAL_STATUSES.has(status)) return;
+    const label = `${statusWord(st.entry.meta.status)} · ${fmtUptime(Date.now() - started)}`;
+    if (textEl.textContent !== label) textEl.textContent = label;
+  }, 1000);
+}
+
+function resumeBgStats() {
+  if (!bgStats) return;
+  bgStats.scheduler.resume();
+  // 时长读数按最新时刻立即对齐一次（不停留在隐藏前的旧值）。
+  const textEl = popupOverlay?.querySelector('#bgagent-status-text');
+  const started = bgStats.entry?.meta?.startedAt || null;
+  const status = bgStats.entry?.meta?.status || '';
+  if (textEl && started && !BG_TERMINAL_STATUSES.has(status)) {
+    textEl.textContent = `${statusWord(status)} · ${fmtUptime(Date.now() - started)}`;
+  }
+}
+
+function unmountBgStats() {
+  if (!bgStats) return;
+  if (bgStats.ticker) clearInterval(bgStats.ticker);
+  if (bgStats.cleanup) bgStats.cleanup();
+  bgStats.scheduler.dispose();
+  bgStats = null;
+}
+
+/** 状态词（与 syncBgStatusChip 同一张词表，单点在此供两处复用）。 */
+function statusWord(status) {
+  return (status === 'running' || status === 'thinking' || status === 'tool' || status === 'responding') ? t('bg.running')
+    : status === 'waiting' ? t('subagents.status.waiting')
+      : status === 'frozen' ? t('subagents.status.frozen')
+        : status === 'stuck' ? t('subagents.status.stuck')
+          : status === 'failed' ? t('bg.failed')
+            : status === 'done' ? t('bg.completed')
+              : status === 'stopped' ? t('bg.cancelled')
+                : t('subagents.status.idle');
+}
+
+// 实时帧订阅（模块级单点；只喂当前打开的弹窗，关闭时 bgStats 为 null ⇒ 零工作）。
+onMessage('delegateStatsUpdate', (msg) => applyStatsFrame(msg));
+onMessage('usageUpdate', (msg) => applyStatsFrame(msg));
+
+function applyStatsFrame(msg) {
+  if (!bgStats) return;
+  const sid = bgStats.entry?.view?.sessionId;
+  if (!sid) return;
+  // DelegateTool.routeWsSend 会盖 nodeSessionId（= 子会话 id）；其余候选键同回执卡口径。
+  const ids = [msg?.nodeSessionId, msg?.agentId, msg?.sessionId].filter(Boolean).map(String);
+  if (!ids.includes(String(sid))) return;
+  let touched = false;
+  if (msg.tokenUsage !== undefined) {
+    const next = normalizeTokenUsage(msg.tokenUsage);
+    if (next) { bgStats.tokenUsage = next; touched = true; }
+  }
+  if (msg.diffStats !== undefined) {
+    const next = normalizeDiffStats(msg.diffStats);
+    if (next) { bgStats.diffStats = next; touched = true; }
+  }
+  if (touched) pushStats();
 }
 
 function bgThinkSnapshot(sessionId) {
