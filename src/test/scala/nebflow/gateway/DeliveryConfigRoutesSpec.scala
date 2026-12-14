@@ -1,0 +1,155 @@
+package nebflow.gateway
+
+import cats.effect.IO
+import cats.effect.std.Dispatcher
+import io.circe.Json
+import io.circe.syntax.*
+import munit.CatsEffectSuite
+import nebflow.agent.SharedResources
+import nebflow.core.SessionStore
+import nebflow.core.compact.HistoryArchiver
+import nebflow.core.project.{ProjectDef, ProjectStore}
+import nebflow.core.task.FileTaskStore
+import nebflow.core.tools.FileLockManager
+import nebflow.llm.ModelCandidate
+import nebflow.shared.*
+import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
+import org.http4s.headers.Authorization
+
+import java.nio.file.Files
+
+/** 交付配置面板 REST 面（#4801 批）：GET 实读数字 + PUT CAS/校验/落盘。 */
+class DeliveryConfigRoutesSpec extends CatsEffectSuite:
+
+  private val Token = "test-delivery-config-token"
+  private var tmpDir: os.Path = null
+  private var savedRoot: os.Path = null
+
+  override def beforeEach(context: munit.BeforeEach): Unit =
+    savedRoot = PathUtil.dataRoot
+    tmpDir = os.Path(Files.createTempDirectory("nb-delivery-config"))
+    PathUtil.setDataRoot(tmpDir)
+
+  override def afterEach(context: munit.AfterEach): Unit =
+    PathUtil.setDataRoot(savedRoot)
+    os.remove.all(tmpDir)
+
+  private def initGitRepo(dir: os.Path): Unit =
+    os.makeDir.all(dir)
+    os.proc("git", "init").call(cwd = dir)
+    os.proc("git", "config", "user.email", "test@example.com").call(cwd = dir)
+    os.proc("git", "config", "user.name", "Test").call(cwd = dir)
+    os.write.over(dir / "README.md", "hello\n")
+    os.proc("git", "add", "README.md").call(cwd = dir)
+    os.proc("git", "commit", "-m", "init").call(cwd = dir)
+
+  private def registerProject(name: String, ws: os.Path): Unit =
+    val pd = ProjectDef(name = name, workspace = ws.toString, agentFile = (ws / "AGENTS.md").toString, createdAt = 1L)
+    os.write.over(ProjectStore.projectJsonPath(name), pd.asJson.noSpaces, createFolders = true)
+
+  private def mkResources: SharedResources =
+    SharedResources(
+      llm = null,
+      dispatcher = null,
+      sessionStore = null,
+      projectRoot = os.pwd,
+      thinkingConfigRef = cats.effect.Ref.unsafe[IO, ThinkingConfig](ThinkingConfig()),
+      rateLimiter = null,
+      fileChangeTracker = null,
+      contextWindow = 100_000,
+      agentLibrary = null,
+      taskStore = FileTaskStore,
+      historyArchiver = HistoryArchiver.fileSystem(tmpDir / "archives"),
+      fileLockManager = FileLockManager.create.unsafeRunSync(),
+      sessionModelOverrides = cats.effect.Ref.unsafe[IO, Map[String, ModelCandidate]](Map.empty),
+      providerRegistry = null,
+      healthMonitor = null,
+      actorSystem = null,
+      voiceMutedRef = cats.effect.Ref.unsafe[IO, Boolean](false),
+      friendService = None
+    )
+
+  private def mkRoutes(dispatcher: Dispatcher[IO]): IO[HttpRoutes[IO]] =
+    for sessions <- GatewaySessionStore.create()
+    yield
+      val api = new RestApiRoutes(
+        tokenRef = cats.effect.Ref.unsafe[IO, String](Token),
+        sessions = sessions,
+        configRef = cats.effect.Ref.unsafe[IO, NebflowServiceConfig](
+          NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))
+        ),
+        sharedResources = mkResources,
+        // 通知腿要真跑 sessionStore.listSessionsByAgent（升级 Nebula 面）——临时根实例，不碰生产。
+        sessionStore = new SessionStore(tmpDir / "sessions", tmpDir / "tasks"),
+        wsRoutes = null,
+        neblinkService = None
+      )
+      ProjectsRoutes.routes(api.restApiCtx)
+
+  private def call(routes: HttpRoutes[IO], method: Method, uri: String, body: Option[Json] = None): IO[Response[IO]] =
+    val base = Request[IO](method = method, uri = Uri.unsafeFromString(uri))
+      .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, Token)))
+    routes.orNotFound.run(body.fold(base)(b => base.withEntity(b)))
+
+  test("GET：缺省配置（mode A）+ git 实读数字"):
+    val repo = tmpDir / "repo"
+    initGitRepo(repo)
+    registerProject("cfgproj", repo)
+    Dispatcher.parallel[IO].use { d =>
+      for
+        routes <- mkRoutes(d)
+        resp <- call(routes, Method.GET, "/projects/cfgproj/delivery-config")
+        body <- resp.as[Json]
+      yield
+        assertEquals(resp.status, Status.Ok, body.toString)
+        val cfg = body.hcursor.downField("config")
+        assertEquals(cfg.get[String]("mode").toOption, Some("A"))
+        assertEquals(cfg.get[Int]("version").toOption, Some(1))
+        val nums = body.hcursor.downField("numbers")
+        assert(nums.get[Int]("branches").toOption.exists(_ >= 0), body.toString)
+        assert(nums.get[Int]("worktrees").toOption.exists(_ >= 1), s"worktrees should count the repo itself: $body")
+        assert(nums.get[String]("readAt").toOption.exists(_.nonEmpty), body.toString)
+    }
+
+  test("PUT 全链路：保存（version+1）→ GET 读回；A→B 拒绝 → 409 人话；CAS 过期 → 409"):
+    val repo = tmpDir / "repo2"
+    initGitRepo(repo)
+    registerProject("cfgproj2", repo)
+    Dispatcher.parallel[IO].use { d =>
+      for
+        routes <- mkRoutes(d)
+        // 1. 先落基线/目标（首次保存，expectedVersion=1）
+        put1 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 1.asJson, "integrationLine" -> "feat/base".asJson, "developmentLine" -> "feat/base".asJson)))
+        body1 <- put1.as[Json]
+        // 2. A→B 门禁未配 → 409 人话（不含 code/文件名）
+        put2 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "B".asJson)))
+        body2 <- put2.as[Json]
+        // 3. 配上门禁 → B 落盘成功
+        put3 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "B".asJson, "acceptCheck" -> "make check".asJson)))
+        body3 <- put3.as[Json]
+        // 4. CAS 过期 → 409
+        put4 <- call(routes, Method.PUT, "/projects/cfgproj2/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "mode" -> "A".asJson)))
+        body4 <- put4.as[Json]
+        // 5. GET 读回最终态
+        resp5 <- call(routes, Method.GET, "/projects/cfgproj2/delivery-config")
+        body5 <- resp5.as[Json]
+      yield
+        assertEquals(put1.status, Status.Ok, body1.toString)
+        assertEquals(body1.hcursor.downField("config").get[Int]("version").toOption, Some(2), body1.toString)
+        assertEquals(put2.status, Status.Conflict, body2.toString)
+        val reason2 = body2.hcursor.get[String]("error").getOrElse("")
+        assert(reason2.contains("门禁"), reason2)
+        assert(!reason2.toLowerCase.contains("http"), reason2)
+        assertEquals(put3.status, Status.Ok, body3.toString)
+        assertEquals(body3.hcursor.downField("config").get[String]("mode").toOption, Some("B"), body3.toString)
+        assertEquals(put4.status, Status.Conflict, body4.toString)
+        assert(body4.hcursor.get[String]("error").getOrElse("").contains("刷新"), body4.toString)
+        assertEquals(resp5.status, Status.Ok, body5.toString)
+        assertEquals(body5.hcursor.downField("config").get[String]("mode").toOption, Some("B"), body5.toString)
+        assertEquals(body5.hcursor.downField("config").get[Int]("version").toOption, Some(3), body5.toString)
+    }
