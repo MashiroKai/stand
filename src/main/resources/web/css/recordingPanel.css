@@ -1,0 +1,290 @@
+/* recordingPanel.css — 录音面板批 2b：侧栏列表 / 看板文稿页 / 声纹窗 / 转发入口。
+ *
+ * 面 = `recording`：本文件与 js/recording/* 同面（组件契约 R2），块内只用既有
+ * 令牌（--ds-* / 语义色），零字面量色值、零自造字号/圆角档（design-tokens 严格面）。
+ * 行/卡/钮的几何与材质全部取自共享族：panel-header / panel-title（侧栏头）、
+ * .ds-btn-row + .ds-btn-row__item（并排文本钮）、.nf-glass（玻璃面）、.ds-overlay（覆盖层）。
+ */
+
+/* ── ① 侧栏录音列表 ────────────────────────────────────────────────────── */
+.recording-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-half);
+  padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-4);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* 头里的两枚动作钮：本面板自有的紧凑文字钮（无边框、只换墨色与底色）。 */
+.recording-panel-btn {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-fs-hint);
+  padding: var(--ds-space-hair) var(--ds-space-1);
+  border-radius: var(--ds-radius-pill);
+  cursor: pointer;
+}
+
+.recording-panel-btn:hover { background: var(--ds-control-bg-hover); color: var(--ds-text); }
+.recording-panel-btn[disabled] { opacity: 0.5; cursor: default; }
+
+/* 一行录音：单钮整行（可点进行），左侧主列 + 右侧 chevron。 */
+.recording-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  width: 100%;
+  text-align: start;
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--ds-text);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-xl);
+  cursor: pointer;
+}
+
+.recording-item:hover { background: var(--ds-control-bg-hover); }
+
+.recording-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-hair);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.recording-item-title {
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-btn);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recording-item-status { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+
+.recording-item-meta,
+.recording-item-progress-text,
+.recording-list-note {
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text-muted);
+}
+
+/* 元信息一行截断（侧栏窄：时长 · 说话人 · 引擎 · 体积，换行会把行高撑成四行）。 */
+.recording-item-meta {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recording-item-error { font-size: var(--ds-fs-hint); color: var(--color-danger); }
+
+.recording-list-note { padding: var(--ds-space-2); }
+.recording-list-note--err { color: var(--color-danger); }
+.recording-list-note--detail { padding-top: 0; opacity: 0.85; }
+
+.recording-item-chev { color: var(--ds-text-muted); display: inline-flex; align-items: center; }
+
+/* 列表末尾的常驻工具行（声纹管理）：与录音行同形，靠一条细线区分「不是录音」。 */
+.recording-item--utility {
+  margin-top: var(--ds-space-1);
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+/* 状态语气：只换墨色（几何归行族）。 */
+.recording-tone--ok .recording-item-status,
+.recording-tone--ok .recording-doc-status { color: var(--status-success-icon); }
+.recording-tone--err .recording-item-status,
+.recording-tone--err .recording-doc-status { color: var(--color-danger); }
+/* 语气集合源自 recordingApiCore.recordingStatusTone：ok / err / busy / muted
+   （busy = 排队中·提交中·进行中，用 accent 墨色；muted 用默认灰，不另立规则）。 */
+.recording-tone--busy .recording-item-status,
+.recording-tone--busy .recording-doc-status { color: rgb(var(--sapphire)); }
+
+/* 进度条（进行中）：底轨 + 填充，宽度由内联 width 给（0–100%）。 */
+.recording-progress,
+.recording-doc-progress {
+  position: relative;
+  height: var(--ds-space-1);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-control-bg);
+  overflow: hidden;
+  margin-top: var(--ds-space-1);
+}
+
+.recording-progress-fill,
+.recording-doc-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire));
+  transition: width var(--dur-2) ease;
+}
+
+/* ── ② 看板文稿页 ──────────────────────────────────────────────────────── */
+.recording-doc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  /* pane 契约（split.css:1618）：pane 是 overflow:hidden 的定高盒子 ⇒ 正文必须
+     自己 flex:1 + min-height:0 + overflow-y 才能滚；四边净空交给 .cv-safe-pad
+     （顶胶囊/页签条的安全区），本处只留横向内距。 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-color: var(--color-frame-border) transparent;
+  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-4);
+  max-width: 72ch;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.recording-doc-head { display: flex; flex-direction: column; gap: var(--ds-space-hair); }
+.recording-doc-title-row { display: flex; align-items: baseline; gap: var(--ds-space-2); flex-wrap: wrap; }
+.recording-doc-title { font-size: var(--ds-fs-title); font-weight: var(--ds-fw-title); margin: 0; }
+.recording-doc-status { font-size: var(--ds-fs-meta); color: var(--ds-text-muted); }
+.recording-doc-meta { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+.recording-doc-progress-text { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+
+.recording-doc-actions {
+  align-self: flex-start;
+  flex-wrap: wrap;              /* 窄面板：动作多时整组换行，不压字 */
+  justify-content: flex-start;
+}
+
+.recording-doc-body { display: flex; flex-direction: column; gap: var(--ds-space-3); }
+
+.recording-doc-block { display: flex; flex-direction: column; gap: var(--ds-space-hair); }
+.recording-doc-block-head { display: flex; align-items: baseline; gap: var(--ds-space-2); }
+.recording-doc-speaker { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); color: rgb(var(--sapphire)); }
+.recording-doc-at { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
+.recording-doc-text { margin: 0; font-size: var(--ds-fs-body); line-height: var(--ds-lh-body); white-space: pre-wrap; }
+
+.recording-doc-note { font-size: var(--ds-fs-meta); color: var(--ds-text-muted); padding: var(--ds-space-2) 0; }
+.recording-doc-warn { font-size: var(--ds-fs-meta); color: var(--ds-warn-icon); }
+
+.recording-doc-exported { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+
+.recording-doc-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-hair);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-xl);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--ds-surface-sunken);
+}
+
+.recording-doc-error-title { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); color: var(--color-danger); }
+.recording-doc-error-code { font-size: var(--ds-fs-hint); color: var(--color-danger); }
+.recording-doc-error-reason,
+.recording-doc-error-hint { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); overflow-wrap: anywhere; }
+
+/* ── ③ 声纹管理窗 ──────────────────────────────────────────────────────── */
+/* .ds-overlay 族只持形（定位/遮罩/层级），display 归消费面：本面自己声明弹层
+   盒子，否则 fixed+inset 的块盒会把窗推到左上角。 */
+.recording-vp-overlay { display: flex; }
+.recording-vp-overlay[hidden] { display: none; }
+
+.recording-vp-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  width: min(560px, calc(100vw - var(--ds-space-6)));
+  max-height: min(72vh, 720px);
+  margin: auto;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-shell);
+  overflow: hidden;
+}
+
+.recording-vp-head { display: flex; align-items: center; gap: var(--ds-space-2); }
+.recording-vp-title { font-size: var(--ds-fs-body); font-weight: var(--ds-fw-title); }
+.recording-vp-threshold { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+.recording-vp-close {
+  margin-left: auto;
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--ds-space-hair);
+  border-radius: var(--ds-radius-pill);
+}
+.recording-vp-close:hover { background: var(--ds-control-bg-hover); color: var(--ds-text); }
+
+.recording-vp-list { display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
+
+.recording-vp-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) 0;
+  border-bottom: 1px solid var(--ds-border-hairline);
+}
+
+.recording-vp-main { display: flex; flex-direction: column; gap: var(--ds-space-hair); min-width: 0; flex: 1 1 auto; }
+.recording-vp-name { font-size: var(--ds-fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recording-vp-meta { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recording-vp-actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  min-height: 0;
+  padding: 0;
+  box-shadow: none;
+  background: none;
+  border: 0;
+}
+
+.recording-vp-field { display: flex; flex-direction: column; gap: var(--ds-space-hair); font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+.recording-vp-select-host { display: block; min-width: 0; }
+
+.recording-vp-input {
+  font-size: var(--ds-fs-meta);
+  color: var(--ds-text);
+  background: var(--ds-control-bg);
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--ds-radius-thin);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  min-width: 0;
+}
+
+.recording-vp-register {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding-top: var(--ds-space-2);
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+.recording-vp-register-title { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); }
+.recording-vp-register-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--ds-space-2); }
+.recording-vp-register-actions { display: flex; justify-content: flex-end; }
+.recording-vp-register-actions .ds-btn-row__item { box-shadow: none; }
+.recording-vp-note { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
+
+.recording-vp-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-hair);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-danger);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: var(--ds-radius-thin);
+  background: var(--ds-control-bg);
+}
+.recording-vp-error-detail { color: var(--ds-text-muted); overflow-wrap: anywhere; }
+
+/* 手机层：声纹窗铺满可用宽度，登记字段改单列。 */
+body.mobile-layer .recording-vp-dialog { width: calc(100vw - var(--ds-space-4)); max-height: 78vh; }
+body.mobile-layer .recording-vp-register-fields { grid-template-columns: 1fr; }
+body.mobile-layer .recording-doc { padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-6); }

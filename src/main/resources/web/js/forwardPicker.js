@@ -58,6 +58,9 @@ export function registerForwardDataSource(ds) {
 
 let activePicker = null;
 let toastTimer = null;
+/** 本次打开指定的「默认整理要求」（调用方给的输入，如录音转写导出腿的
+ *  suggestedPrompt）。空 ⇒ 退回通稿文案；关窗即清，无跨次遗留。 */
+let pickerDefaultPrompt = '';
 
 function isMobileMode() {
   return document.body.classList.contains('mobile-layer') || window.innerWidth <= 640;
@@ -202,7 +205,7 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
       attachmentImage: t('forwardPicker.attachmentImage'),
       attachmentFile: t('forwardPicker.attachmentFile'),
     },
-    defaultPrompt: t('forwardPicker.defaultBotPrompt'),
+    defaultPrompt: pickerDefaultPrompt || t('forwardPicker.defaultBotPrompt'),
     makeReferenceFn: makeReference,
   });
   if (!plan.ok) throw new Error(planErrorText(plan.reason));
@@ -270,6 +273,7 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
 }
 
 export function closeForwardPicker() {
+  pickerDefaultPrompt = '';
   if (!activePicker) return;
   if (activePicker.onKeyDown) {
     document.removeEventListener('keydown', activePicker.onKeyDown, true);
@@ -303,9 +307,11 @@ export function closeForwardPicker() {
  * @param {string} [input.body]
  * @param {Array} [input.attachments]
  * @param {string} [input.sessionId]
+ * @param {string} [input.defaultPrompt] bot 目标的默认整理要求（空 = 通稿文案）
  */
 export async function openForwardPicker(input) {
   closeForwardPicker();
+  pickerDefaultPrompt = input && typeof input.defaultPrompt === 'string' ? input.defaultPrompt.trim() : '';
 
   // Single message and message set are the same payload surface (one normalizer).
   const { sources } = normalizeForwardSources(Array.isArray(input && input.sources)

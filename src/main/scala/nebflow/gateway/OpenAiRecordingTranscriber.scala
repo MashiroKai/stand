@@ -127,6 +127,33 @@ object OpenAiRecordingTranscriber:
       val withoutFile = trimmed.stripSuffix("/audio/transcriptions").stripSuffix("/transcriptions").stripSuffix("/")
       if withoutFile.isEmpty then None else Some(withoutFile)
 
+  /**
+   * 端点 ⇒ 站点根（scheme://host:port）：健康检查的第二落点。
+   *
+   *  自建 OpenAI 兼容服务常把 `/health` 开在站点根、把转写开在 `/v1` 下
+   *  （Kai 的 MOSS 服务即如此：`/health` 200、`/v1/health` 404）。只试
+   *  `<base>/health` 会让这类引擎退化到短音频实测，能力读数因此失真。
+   */
+  def originOf(endpoint: String): Option[String] =
+    val trimmed = Option(endpoint).getOrElse("").trim
+    if trimmed.isEmpty then None
+    else
+      try
+        val uri = URI.create(trimmed)
+        (Option(uri.getScheme), Option(uri.getRawAuthority)) match
+          case (Some(scheme), Some(authority)) if authority.nonEmpty => Some(s"$scheme://$authority")
+          case _ => None
+      catch case _: IllegalArgumentException => None
+
+  /** 健康检查落点序列：`<base>/health` 在前，站点根 `/health` 兜底（去重）。 */
+  def healthUrlsOf(endpoint: String): List[String] =
+    healthBaseOf(endpoint) match
+      case None => Nil
+      case Some(base) =>
+        val primary = s"$base/health"
+        val origin = originOf(endpoint).map(o => s"$o/health").filter(_ != primary)
+        primary :: origin.toList
+
   /** Kai 服务 /health 读数里与能力判定相关的字段。 */
   final case class HealthReadout(
     ok: Boolean,
@@ -202,51 +229,67 @@ final class OpenAiRecordingTranscriber(timeoutS: Int = 3600):
   /**
    * 连通测试（契约 §3）。返回 `(能力, 原始读数)`；全失败 ⇒ Left
    * （ENGINE_UNREACHABLE / AUTH_FAILED / HTTP_ERROR）。
+   *
+   * 健康读数按 `healthUrlsOf` 逐个落点试（`<base>/health` → `<origin>/health`），
+   * 任一处拿到 JSON 读数即用它定能力来源（`capabilitySource = "health"`）；
+   * 全部拿不到才走 0.3 秒静音短探（来源 = `"probe"`）。
    */
   def probeHealth(req: TranscribeRequest): IO[Either[TranscribeError, RecordingTranscriber.ProbeResult]] =
     val started = System.currentTimeMillis()
-    OpenAiRecordingTranscriber.healthBaseOf(req.engine.endpoint.getOrElse("")) match
-      case None =>
-        IO.pure(Left(TranscribeError(TranscribeError.EngineError, "engine endpoint missing")))
-      case Some(base) =>
-        val healthReq = HttpRequest
-          .newBuilder()
-          .uri(URI.create(s"$base/health"))
-          .timeout(java.time.Duration.ofSeconds(8))
-          .GET()
-          .build()
-        IO.blocking(client.send(healthReq, HttpResponse.BodyHandlers.ofString())).attempt.flatMap {
-          case Right(resp) if resp.statusCode() == 200 =>
-            parseHealth(resp.body()) match
-              case Some(h) =>
-                // /health 只给声纹信号；分说话人/时间戳发短音频实测补齐。
-                shortAudioProbe(req).map {
-                  case Right(probe) =>
-                    Right(
-                      RecordingTranscriber.ProbeResult(
-                        capabilities = probe.capabilities.copy(voiceprint = h.voiceprintModel.isDefined),
-                        latencyMs = System.currentTimeMillis() - started,
-                        detail = s"health ok; voiceprint_model=${h.voiceprintModel.getOrElse("-")}",
-                        maxDurationS = h.maxDurationS.orElse(probe.maxDurationS)
-                      )
-                    )
-                  case Left(err) if err.code == TranscribeError.EngineUnreachable =>
-                    // health 通但转写腿连不上：矛盾态，如实报转写腿错误。
-                    Left(err)
-                  case Left(err) => Left(err)
-                }
-              case None =>
-                // health 200 但不是 JSON：不判失败，走短音频实测。
-                shortAudioProbe(req)
-          case Right(resp) if resp.statusCode() == 401 || resp.statusCode() == 403 =>
-            IO.pure(Left(mapHttpError(resp.statusCode(), resp.body())))
-          case Right(_) =>
-            // health 404/5xx 都不算失败——直接短音频实测（设计稿口径）。
-            shortAudioProbe(req)
-          case Left(_) =>
-            // health 连不上（Kai 没开机）⇒ 短音频实测裁决（那时才会报 UNREACHABLE）。
-            shortAudioProbe(req)
-        }
+    val urls = OpenAiRecordingTranscriber.healthUrlsOf(req.engine.endpoint.getOrElse(""))
+    if urls.isEmpty then IO.pure(Left(TranscribeError(TranscribeError.EngineError, "engine endpoint missing")))
+    else
+      def loop(rest: List[String]): IO[Either[TranscribeError, Option[HealthReadout]]] =
+        rest match
+          case Nil => IO.pure(Right(None))
+          case url :: tail =>
+            fetchHealth(url).flatMap {
+              case Left(err) => IO.pure(Left(err))
+              case Right(Some(h)) => IO.pure(Right(Some(h)))
+              case Right(None) => loop(tail)
+            }
+      loop(urls).flatMap {
+        case Left(err) => IO.pure(Left(err))
+        case Right(Some(h)) =>
+          // 健康读数在手就不再发短音频探测（作者裁定 2026-12-15：两处 health 都
+          // 拿不到读数才走短探）——表里给的是「能力来源 = health」。分说话人/时间戳
+          // 这两项 /health 不报，用该引擎的协议默认能力（示意 v2 的默认能力表）；
+          // 声纹与时长上限以健康读数为准。
+          IO.pure(
+            Right(
+              RecordingTranscriber.ProbeResult(
+                capabilities = req.engine.defaultCapabilities.copy(voiceprint = h.voiceprintModel.isDefined),
+                latencyMs = System.currentTimeMillis() - started,
+                detail = s"health ok; voiceprint_model=${h.voiceprintModel.getOrElse("-")}",
+                maxDurationS = h.maxDurationS.orElse(req.engine.maxDurationS),
+                capabilitySource = RecordingTranscriber.ProbeResult.SourceHealth
+              )
+            )
+          )
+        case Right(None) =>
+          // 两处 health 都没有读数（404/5xx/连不上）⇒ 短音频实测裁决。
+          shortAudioProbe(req)
+      }
+
+  /** 单个健康落点：200 + 可解析 ⇒ 读数；401/403 ⇒ 认证错；其余 ⇒ 该落点无读数。 */
+  private def fetchHealth(url: String): IO[Either[TranscribeError, Option[HealthReadout]]] =
+    val healthReq = HttpRequest
+      .newBuilder()
+      .uri(URI.create(url))
+      .timeout(java.time.Duration.ofSeconds(8))
+      .GET()
+      .build()
+    IO.blocking(client.send(healthReq, HttpResponse.BodyHandlers.ofString())).attempt.map {
+      case Right(resp) if resp.statusCode() == 200 => Right(parseHealth(resp.body()))
+      case Right(resp) if resp.statusCode() == 401 || resp.statusCode() == 403 =>
+        Left(mapHttpError(resp.statusCode(), resp.body()))
+      case Right(resp) =>
+        logger.debugSync(s"health $url HTTP ${resp.statusCode()}（不算失败，试下一个落点）")
+        Right(None)
+      case Left(e) =>
+        logger.debugSync(s"health $url 不可达: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
+        Right(None)
+    }
 
   /** 0.3 秒静音短音频实测：真实能力（分说话人/时间戳/声纹）以它为准。 */
   def shortAudioProbe(req: TranscribeRequest): IO[Either[TranscribeError, RecordingTranscriber.ProbeResult]] =
@@ -285,7 +328,8 @@ final class OpenAiRecordingTranscriber(timeoutS: Int = 3600):
                 capabilities = outcome.capabilities,
                 latencyMs = System.currentTimeMillis() - started,
                 detail = "probed with short audio",
-                maxDurationS = None
+                maxDurationS = None,
+                capabilitySource = RecordingTranscriber.ProbeResult.SourceProbe
               )
             )
           case Left(err) => Left(err)

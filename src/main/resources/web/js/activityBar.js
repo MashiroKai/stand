@@ -295,6 +295,18 @@ function initSidePanels() {
     panelId: 'panel-sessions',
     i18nKey: 'activity.files',
   });
+  // 录音面板批 2b（2026-12-15）：录音列表是第二个「内容面板」（收藏同款）。
+  // 入口按钮在 activity bar（标题/aria 由 i18nKey 与 index.html 静态属性给，
+  // 本模块不直查 #recording-… —— 那是 recording 面，跨面直查踩组件契约 R2），
+  // 面板体归 js/recording/recordingSidebar.js 自画：挂载即建 DOM，列表读取在
+  // 模块内部按需触发（与收藏的动态 import 同法）。
+  registerSidePanel({
+    id: 'recordings',
+    buttonId: 'recording-btn',
+    panelId: 'panel-recordings',
+    i18nKey: 'recording.list.title',
+  });
+  void import('./recording/recordingSidebar.js').then((m) => m.mountRecordingSidebar());
   registerSidePanel({ id: 'favorites', buttonId: 'favorites-btn', panelId: 'panel-favorites' });
   const favoritesButton = document.getElementById('favorites-btn');
   if (favoritesButton) {

@@ -69,7 +69,7 @@ const EDITOR_ID = 'recording-editor';
  *   backupEngineId: string|null,
  *   editingId: string|null,
  *   draft: null|Record<string, any>,
- *   tests: Map<string, {ok: boolean, capabilities: Record<string, boolean>, latencyMs: number, detail?: string, error?: {code: string, message: string, status: number}}>,
+ *   tests: Map<string, {ok: boolean, capabilities: Record<string, boolean>, latencyMs: number, detail?: string, capabilitySource?: string, error?: {code: string, message: string, status: number}}>,
  *   busy: boolean,
  *   deleteArmed: boolean,
  * }}
@@ -581,9 +581,13 @@ function paintTestLine() {
   }
   if (test.ok) {
     const latency = formatLatencyLabel(test.latencyMs);
-    // 后端 detail 是诊断英文（"probed with short audio"），不进用户文案：只在读到
-    // 「短探」时补一句本地化说明，让能力读数与真实转写不一致时用户有解释。
-    const probe = /probe/i.test(String(test.detail || ''));
+    // 后端 detail 是诊断英文（"probed with short audio"），不进用户文案：能力读数
+    // 来源是「短探」时补一句本地化说明（作者裁定 2026-12-15：后端加
+    // capabilitySource 字段，界面只在来源 = probe 时提示；字段缺席的老后端按
+    // detail 兜底，避免升级窗口里提示消失）。
+    const probe = test.capabilitySource
+      ? test.capabilitySource === 'probe'
+      : /probe/i.test(String(test.detail || ''));
     const suffix = probe ? t('recording.engine.testedProbeSuffix') : '';
     host.textContent = `${t('recording.engine.testedOkLine', { ms: latency || '—' })}${suffix}`;
     host.className = 'recording-test is-ok';
