@@ -244,7 +244,7 @@ class ResumeCoverageSpec extends CatsEffectSuite:
           fileName = "doc.md",
           explicitId = "ask-0a1b2c3d"
         )
-        // 形态盘点：root / bot（sessionKind=bot, agentName=Nebula）/ ask / temp（负控）
+        // 形态盘点：root / bot（sessionKind=bot, agentName=Nebula；无出站去重 ⇒ 留人工）/ ask / temp（负控）
         root <- fx.store.createSession("root form", agentName = Some("Nebula"))
         bot <- fx.store.createSession("bot form", agentName = Some("Nebula"), sessionKind = Some("bot"))
         temp <- fx.store.createSession("temp form", agentName = Some("Nebula"), sessionKind = Some("temp"))
@@ -254,14 +254,22 @@ class ResumeCoverageSpec extends CatsEffectSuite:
         _ <- fx.store.flushPendingMessages
         _ <- withCaptureIO("grr8") { capture =>
           for
-            resumed <- RootSessionRevival.resumeAll(depsOf(fx.store, capture))
+            outcome <- RootSessionRevival.resumeAllDetailed(depsOf(fx.store, capture))
+            resumed = outcome.resumed
             _ = assertEquals(
               resumed.toSet,
-              Set(root.id, bot.id, askBinding.id),
-              s"root + bot + ask resume; temp stays out; got $resumed"
+              Set(root.id, askBinding.id),
+              s"root + ask resume; bot stays manual (no outbound dedup); temp stays out; got $resumed"
             )
-            injections <- waitForInjections(capture, min = 3)
-            _ = assertEquals(injections.size, 3, "one injection per resumed form")
+            _ = assertEquals(outcome.manualBotSessions, List(bot.id), "bot session is counted as left-for-manual")
+            counts = RootSessionRevival.lastBootCounts
+            _ = assertEquals(counts.manualBotSessions, 1, "boot counts expose the manual bot count")
+            _ = assertEquals(counts.resumed, 2, "boot counts expose the resumed count")
+            // bot 的悬挂调用照常如实收尾（未配对 == 0），但不自动续跑
+            botMsgs <- fx.store.loadMessagesForSession(bot.id)
+            _ = assertEquals(unpairedToolUses(botMsgs), Nil, "bot dangling call is settled recovered-after-crash")
+            injections <- waitForInjections(capture, min = 2)
+            _ = assertEquals(injections.size, 2, "one injection per resumed form")
             // 逐形态断言：① 续跑后未配对 tool_use == 0；② 断点读数进上下文且与台账一致
             bySid = resumed.zip(injections).toMap
             _ <- resumed.traverse_ { sid =>
@@ -376,6 +384,73 @@ class ResumeCoverageSpec extends CatsEffectSuite:
             nebflow.core.ResumeHandoff.inFlightPlan(boundaryTailTranscript).isEmpty,
             "clean boundary tail is not in flight"
           )
+        yield ()
+      }
+    }
+  }
+
+  // ── bot 留人工（无出站去重 ⇒ 宁可少续，不可重发）─────────────────────────
+
+  test("GRR-8e bot 会话停在干净边界尾 ⇒ 不续、计入留人工；root / ask 同形态 ⇒ 续") {
+    withStore("botmanual") { fx =>
+      val reg = new nebflow.core.ask.AskSessionRegistry(PathUtil.dataRoot)
+      nebflow.core.ask.AskGatewayServices.install(
+        nebflow.core.ask.AskServices(
+          registry = reg,
+          sources = nebflow.core.ask.AskLiveSources.make(None, PathUtil.dataRoot),
+          prompts = new nebflow.core.ask.AskPromptCache()
+        )
+      )
+      withCapture("botmanual") { capture =>
+        for
+          askBinding <- reg.bind(
+            canonicalFile = (fx.tmp / "bot.md").toString,
+            fileName = "bot.md",
+            explicitId = "ask-b07ca7ed"
+          )
+          root <- fx.store.createSession("root boundary", agentName = Some("Nebula"))
+          bot <- fx.store.createSession("bot boundary", agentName = Some("Nebula"), sessionKind = Some("bot"))
+          _ <- List(root.id, bot.id, askBinding.id).traverse_(sid =>
+            fx.store.saveMessagesForSession(sid, boundaryTailTranscript)
+          )
+          _ <- fx.store.flushPendingMessages
+          // 冷启动（includeBoundaryTail=false）：边界尾全部不在飞，bot 也不计留人工
+          coldOutcome <- RootSessionRevival.resumeAllDetailed(depsOf(fx.store, capture), includeBoundaryTail = false)
+          _ = assertEquals(coldOutcome.resumed, Nil)
+          _ = assertEquals(coldOutcome.manualBotSessions, Nil)
+          // 热重启后继 boot：root / ask 续；bot 不续、计入留人工、盘上原样不动
+          outcome <- RootSessionRevival.resumeAllDetailed(depsOf(fx.store, capture), includeBoundaryTail = true)
+          _ = assertEquals(
+            outcome.resumed.toSet,
+            Set(root.id, askBinding.id),
+            s"root + ask resume at the clean boundary tail; bot stays manual; got ${outcome.resumed}"
+          )
+          _ = assertEquals(outcome.manualBotSessions, List(bot.id), "bot boundary session is counted manual")
+          counts = RootSessionRevival.lastBootCounts
+          _ = assertEquals(counts.manualBotSessions, 1)
+          _ = assertEquals(counts.resumed, 2)
+          botMsgs <- fx.store.loadMessagesForSession(bot.id)
+          _ = assertEquals(
+            botMsgs.size,
+            boundaryTailTranscript.size,
+            "bot transcript is left untouched (no resume, no settle)"
+          )
+          _ = assertEquals(
+            botMsgs.flatMap(_.content.toOption.getOrElse(Nil).collect { case r: ContentBlock.ToolResult =>
+              r.toolUseId
+            }),
+            List("call-b1"),
+            "bot boundary transcript still ends at its paired tool result"
+          )
+          botText = botMsgs
+            .flatMap(_.content.toOption.getOrElse(Nil).collect { case ContentBlock.Text(t) => t })
+            .mkString
+          _ = assert(
+            !botText.contains(nebflow.core.ResumeHandoff.RestartNoteLead),
+            s"no restart note injected into the bot: $botText"
+          )
+          injections <- waitForInjections(capture, min = 2)
+          _ = assertEquals(injections.size, 2, "only root + ask receive a resume injection")
         yield ()
       }
     }

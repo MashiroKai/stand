@@ -39,9 +39,13 @@ import nebflow.shared.{Defaults, Message, NebflowLogger}
  *     该形态**只在热重启后继 boot**（`SuccessorContext.get.isDefined`）扫——普通冷启动
  *     里用户手动 Interrupt 也可能停在批边界，不得把用户停掉的会话自动续回去。
  *
- * 覆盖形态：root / **bot**（`sessionKind="bot"` 的会话 meta `agentName = Nebula`，同在索引
- * 扫描面）与 **ask**（`ask-<8hex>`，不进 `_index.json`——单列 `AskSessions.all` 绑定表扫）。
- * temp 会话不参与本腿。
+ * 覆盖形态：root 与 **ask**（`ask-<8hex>`，不进 `_index.json`——单列 `AskSessions.all` 绑定表扫）。
+ * temp 会话不参与本腿。**bot 会话（`sessionKind="bot"`）不自动续跑（留人工）**：作者裁定
+ * （design §13-5）「bot 会话续跑必须带出站去重（按 outbox 幂等键），无去重则退化为留人工
+ * （宁可少续，不可重发消息）」；core 现无 bot 出站 outbox / 幂等键 ⇒ bot 会话两类形态
+ * （悬挂尾部、干净边界尾）都不进自动续跑集，只计入「留人工 N 个 bot 会话」读数
+ * （[[lastBootCounts]] / [[resumeAllDetailed]]，重启通报的消费口）；有未配对工具调用的
+ * 照常走 [[settleUnresumable]] 如实收尾。
  *
  * 每次续跑：写断点台账（[[RevivalCheckpoint.bump]]；B3 起从 delegate 独享扩到本腿）、随注入
  * 交付**一行重启事实**（`ResumeHandoff.restartNoteLine`：原因 + 时刻，恰好一行）与**断点读数**
@@ -54,6 +58,41 @@ import nebflow.shared.{Defaults, Message, NebflowLogger}
 object RootSessionRevival:
 
   private val logger = NebflowLogger.forName("nebflow.agent.root-resume")
+
+  /**
+   * 本 boot 的续跑读数（**纯内存**观测口，不落盘——通报/验收的同源计数）。
+   *  - `resumed`：自动续跑的会话数（root / ask）；
+   *  - `truncatedToolCalls`：重启瞬间被截断、boot 已如实收尾/注记的工具调用数（B4 起填）；
+   *  - `manualBotSessions`：无出站去重层而留人工的 bot 会话数（作者裁定：宁可少续，不可重发）。
+   */
+  final case class BootCounts(
+    resumed: Int = 0,
+    truncatedToolCalls: Int = 0,
+    manualBotSessions: Int = 0
+  )
+
+  private val bootCountsRef = new java.util.concurrent.atomic.AtomicReference[BootCounts](BootCounts())
+
+  /** 最近一次 [[resumeAll]] 的读数（boot 装配点在续跑腿之后读；测试可直读）。 */
+  def lastBootCounts: BootCounts = bootCountsRef.get
+
+  /** 续跑腿的完整读数：续跑集 + 留人工的 bot 会话集（`resumeAll` 只回前者，保持既有签名）。 */
+  final case class ResumeOutcome(
+    resumed: List[String],
+    manualBotSessions: List[String]
+  )
+
+  /** bot 会话 = 出站有外部副作用（发消息）且 core 无 outbox 幂等键 ⇒ 不自动续跑。 */
+  def isBotSessionKind(kind: Option[String]): Boolean =
+    kind.exists(_.trim.equalsIgnoreCase("bot"))
+
+  /** 扫描池条目（判据 / 收尾 / 留人工计数共用）。 */
+  private final case class PoolItem(
+    sid: String,
+    transcript: List[Message],
+    at: Long,
+    sessionKind: Option[String]
+  )
 
   /** 注入面（GatewayMain 装配点传入；ensureRootAgent = WebSocketRoutes 的唯一 root spawn 点）。 */
   final case class Deps(
@@ -130,10 +169,10 @@ object RootSessionRevival:
 
   /**
    * 扫描池（判据与收尾共用一处）：索引里的 Nebula root 会话（含 bot：其 meta
-   * `agentName = Nebula`；temp 排除；年龄预算外的不读）+ ask 绑定表。返回
-   * (sessionId, transcript, at)。
+   * `agentName = Nebula`；temp 排除；年龄预算外的不读）+ ask 绑定表。返回 PoolItem
+   * （bot 会话仍在池内——收尾与「留人工」计数要看它，只是不进自动续跑集）。
    */
-  private def pool(deps: Deps, nowMs: Long): IO[List[(String, List[Message], Long)]] =
+  private def pool(deps: Deps, nowMs: Long): IO[List[PoolItem]] =
     val indexed = deps.sessionStore.listSessionsByAgent(RootAgentIdentity.Name).flatMap { sessions =>
       val fresh = sessions
         .filter(meta => nowMs - meta.updatedAt <= Defaults.RootResumeMaxAgeMs)
@@ -141,13 +180,17 @@ object RootSessionRevival:
         .take(Defaults.RootResumeBootCap * 4) // 读盘上限（先按新到旧粗截，资格闸后再收口）
       fresh
         .traverse { meta =>
-          deps.sessionStore.loadMessagesForSession(meta.id).map(ts => (meta.id, ts, meta.updatedAt))
+          deps.sessionStore
+            .loadMessagesForSession(meta.id)
+            .map(ts => PoolItem(meta.id, ts, meta.updatedAt, meta.sessionKind))
         }
     }
     val ask = nebflow.core.ask.AskGatewayServices.instance match
       case Some(svc) =>
         svc.registry.all.flatMap { bindings =>
-          bindings.traverse(b => deps.sessionStore.loadMessagesForSession(b.id).map(ts => (b.id, ts, b.createdAt)))
+          bindings.traverse(b =>
+            deps.sessionStore.loadMessagesForSession(b.id).map(ts => PoolItem(b.id, ts, b.createdAt, None))
+          )
         }
       case None => IO.pure(Nil)
     for
@@ -155,10 +198,22 @@ object RootSessionRevival:
       b <- ask
     yield a ++ b
 
+  /** 池内「本来会被自动续跑」的 bot 会话（悬挂尾部；后继 boot 另含干净边界尾）⇒ 留人工。 */
+  private def manualBotHits(deps: Deps, nowMs: Long, includeBoundaryTail: Boolean): IO[List[String]] =
+    pool(deps, nowMs).map { items =>
+      items.collect {
+        case PoolItem(sid, ts, _, kind)
+            if isBotSessionKind(kind) &&
+              (ResumeHandoff.hasUnresolvedToolCalls(ts) ||
+                (includeBoundaryTail && ResumeHandoff.atCleanToolBoundaryTail(ts))) =>
+          sid
+      }
+    }
+
   /**
    * 扫描：扫描池 → 命中在飞判据（或 `includeBoundaryTail` 时的干净边界尾部）+ 资格闸
    * （AskHost 可恢复性、年龄预算、单 boot 上限）。返回 (sessionId, plan) 列表（新者优先，
-   * 超上限截断）。
+   * 超上限截断）。bot 会话不在此集（留人工，见 [[manualBotHits]]）。
    *
    * 每条命中的 plan 都带着本次续跑的**一行重启事实**（`nowMs` 时刻）与**断点台账读数**
    * （写件在 plan 生成前完成；fail-soft）。
@@ -170,8 +225,9 @@ object RootSessionRevival:
   ): IO[List[(String, ResumeHandoff.Plan)]] =
     pool(deps, nowMs).flatMap { items =>
       items
-        .traverse { case (sid, ts, at) =>
-          planFor(sid, ts, nowMs, includeBoundaryTail).map(_.map(p => (sid, p, at)))
+        .filterNot(it => isBotSessionKind(it.sessionKind))
+        .traverse { it =>
+          planFor(it.sid, it.transcript, nowMs, includeBoundaryTail).map(_.map(p => (it.sid, p, it.at)))
         }
         .map(_.flatten)
         .map(
@@ -193,11 +249,12 @@ object RootSessionRevival:
    * 这是「boot 后全会话未配对 tool_use 数 == 0」这条验收仪表的收口点（续跑腿只负责
    * *已续跑* 的那部分配对）。
    */
-  private def settleUnresumable(deps: Deps, nowMs: Long, resumed: Set[String]): IO[List[String]] =
+  private def settleUnresumable(deps: Deps, nowMs: Long, resumed: Set[String]): IO[(List[String], Int)] =
     pool(deps, nowMs).flatMap { items =>
       items
-        .filterNot { case (sid, _, _) => resumed.contains(sid) }
-        .traverseFilter { case (sid, ts, _) =>
+        .filterNot(it => resumed.contains(it.sid))
+        .traverseFilter { it =>
+          val (sid, ts) = (it.sid, it.transcript)
           if !ResumeHandoff.hasUnresolvedToolCalls(ts) then IO.pure(None)
           else
             val (repaired, terminated) = SubagentCrashRecovery.terminateDanglingToolCalls(ts)
@@ -205,13 +262,15 @@ object RootSessionRevival:
             else
               deps.sessionStore
                 .saveMessagesForSession(sid, repaired)
-                .as(Some(sid))
+                .as(Some((sid, terminated.size)))
                 .handleErrorWith(e =>
                   logger.warn(s"[root-resume] crash-settle write failed for $sid: ${e.getMessage}").as(None)
                 )
         }
-        .flatMap { ids =>
-          if ids.isEmpty then IO.pure(ids)
+        .flatMap { settled =>
+          val ids = settled.map(_._1)
+          val calls = settled.map(_._2).sum
+          if ids.isEmpty then IO.pure((Nil, 0))
           else
             // 立刻刷盘：收尾结果必须早于本 boot 的「重启通报」等读盘腿可见（否则它读到旧
             // 悬挂尾部 → 走 doSpawnRootAgent 的回退把悬挂消息整条丢掉，收尾白做）。
@@ -220,9 +279,9 @@ object RootSessionRevival:
               logger
                 .info(
                   s"[root-resume] ${ids.size} session(s) settled with recovered-after-crash tool_result(s) " +
-                    s"(not auto-resumed; left for manual continue): ${ids.mkString(", ")}"
+                    s"($calls truncated tool call(s); not auto-resumed; left for manual continue): ${ids.mkString(", ")}"
                 )
-                .as(ids)
+                .as((ids, calls))
         }
     }
 
@@ -235,24 +294,45 @@ object RootSessionRevival:
    *                            让出形态）；普通冷启动保持 false（只扫悬挂尾部）。
    */
   def resumeAll(deps: Deps, includeBoundaryTail: Boolean = false): IO[List[String]] =
-    if !Defaults.RootResumeEnabled then IO.pure(Nil)
+    resumeAllDetailed(deps, includeBoundaryTail).map(_.resumed)
+
+  /**
+   * [[resumeAll]] 的完整读数版：续跑集 + 留人工的 bot 会话集（同时把读数写入
+   * [[lastBootCounts]] 供重启通报消费）。
+   */
+  def resumeAllDetailed(deps: Deps, includeBoundaryTail: Boolean = false): IO[ResumeOutcome] =
+    if !Defaults.RootResumeEnabled then
+      bootCountsRef.set(BootCounts())
+      IO.pure(ResumeOutcome(Nil, Nil))
     else if Defaults.RestartRecoveryManual then
+      bootCountsRef.set(BootCounts())
       logger
         .info(
           "[root-resume] manual recovery gate is on (nebflow.startup.recovery.manual=true) — root sessions are NOT auto-resumed; the user's next message resumes them"
         )
-        .as(Nil)
+        .as(ResumeOutcome(Nil, Nil))
     else
       val nowMs = System.currentTimeMillis()
-      candidates(deps, nowMs = nowMs, includeBoundaryTail = includeBoundaryTail).flatMap { found =>
-        val foundIds = found.map(_._1).toSet
+      for
+        manualBots <- manualBotHits(deps, nowMs, includeBoundaryTail)
+        _ <-
+          if manualBots.isEmpty then IO.unit
+          else
+            logger.info(
+              s"[root-resume] ${manualBots.size} bot session(s) left for manual resume (no bot outbound outbox/idempotency key — " +
+                s"author ruling: prefer fewer resumes over duplicate outbound messages): ${manualBots.mkString(", ")}"
+            )
+        found <- candidates(deps, nowMs = nowMs, includeBoundaryTail = includeBoundaryTail)
+        foundIds = found.map(_._1).toSet
         // ① 收尾先于续跑派发：未命中的悬挂尾部（unparked / 未知工具结局）按 recovered-after-crash
         //    如实收尾并立即刷盘——早于任何后续读盘腿（重启通报 / 会话 spawn 的回退）。
-        settleUnresumable(deps, nowMs, foundIds).attempt.flatMap {
-          case Right(_) => IO.unit
-          case Left(e) => logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}")
-        } *>
-          // ② 续跑派发
+        settled1 <- settleUnresumable(deps, nowMs, foundIds).attempt.flatMap {
+          case Right((_, calls)) => IO.pure(calls)
+          case Left(e) =>
+            logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}").as(0)
+        }
+        // ② 续跑派发
+        resumed <-
           (if found.isEmpty then IO.pure(Nil: List[String])
            else
              logger
@@ -277,18 +357,24 @@ object RootSessionRevival:
                      )
                  }
                  .map(_.flatten)
-          ).flatTap { resumed =>
-            val failed = foundIds -- resumed.toSet
-            // 派发失败的会话同样进收尾腿（悬挂尾部仍须配对成 recovered-after-crash）
-            (if failed.isEmpty then IO.unit
-             else
-               settleUnresumable(deps, nowMs, resumed.toSet).attempt.flatMap {
-                 case Right(_) => IO.unit
-                 case Left(e) => logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}")
-               }
-            ).as(resumed)
-          }
-      }
+          )
+        settled2 <-
+          // 派发失败的会话同样进收尾腿（悬挂尾部仍须配对成 recovered-after-crash）
+          if (foundIds -- resumed.toSet).isEmpty then IO.pure(0)
+          else
+            settleUnresumable(deps, nowMs, resumed.toSet).attempt.flatMap {
+              case Right((_, calls)) => IO.pure(calls)
+              case Left(e) =>
+                logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}").as(0)
+            }
+        _ = bootCountsRef.set(
+          BootCounts(
+            resumed = resumed.size,
+            truncatedToolCalls = settled1 + settled2,
+            manualBotSessions = manualBots.size
+          )
+        )
+      yield ResumeOutcome(resumed, manualBots)
 
   /** 汇总一行（boot 日志；机械可核）。 */
   def summary(resumed: List[String]): String =
