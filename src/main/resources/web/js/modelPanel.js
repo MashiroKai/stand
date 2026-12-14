@@ -809,15 +809,9 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
         row.appendChild(detail);
       }
     } else {
-      const effective = chainRefs(st.data.effectiveChain)[0] || '';
-      const status = document.createElement('div');
-      status.className = 'mp-note';
-      status.textContent = role === BOT_DEFAULT
-        ? t('model.defaultBotStatus')
-        : role === 'subagent'
-          ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.followsBotDefault', rootNameParams()))
-          : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams()));
-      row.appendChild(status);
+      // 灰字状态句整排退役（作者令 2026-12-14 12:43「灰字都去掉」）：卡片只留
+      // 标题 + i 说明 + 模型选格 + 思考格；未配置态由下拉空值选项自述（回落链
+      // resolveFromInputs：未显式配置一律回落 Bot 默认模型链）。
       row.appendChild(buildSlotModelSelect(role, st));
       // 思考强度（样张视图②：紧跟模型选格）。作者令 2026-12-14：无小字注记，
       // 只挂控件本身；保存路径经 emitChainChange 全节重渲自然刷新。
@@ -1239,7 +1233,7 @@ function buildSmallLlmRow(container) {
   const row = settingsModelCard(
     t('model.smallLlm'),
     'small-llm-select',
-    small?.data ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams())) : '',
+    '', // 灰字状态句退役（作者令 2026-12-14 12:43）；未配置态由空值选项自述
     t('model.defaultSmallLlmInfo')
   );
   row.id = 'small-llm-settings-row';
@@ -1396,7 +1390,7 @@ async function refreshChainSection(container) {
 }
 
 /**
- * 挂载设置页「默认模型」节内容（仅保留 Bot 默认模型（含 Temp）、子智能体默认模型、小 LLM 默认模型）。
+ * 挂载设置页「默认模型」节内容（Bot 默认模型、子智能体默认模型、Temp 临时会话（10:15 令起分槽成对行）、小 LLM 默认模型）。
  * @param {HTMLElement|null} container #model-chain-section-body
  * @returns {() => void}
  */

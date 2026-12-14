@@ -46,6 +46,8 @@ const CHAIN = {
 const RETIRED_KEYS = [
   'model.refreshList', 'model.refreshFailed', 'model.manualInput',
   'model.manualPlaceholder', 'model.clearChain', 'model.clearChainConfirm',
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：状态句两键随之退场
+  'model.defaultBotStatus', 'model.defaultSubagentStatus',
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
   // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
@@ -254,12 +256,18 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       small: document.querySelectorAll('#small-llm-settings-row select.mp-add-select.mp-settings-role-model').length,
       notes: document.querySelectorAll('#model-chain-diverged-note, #model-chain-follow-note').length,
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
+      statusNotes: document.querySelectorAll('#model-chain-section-body [data-role] .mp-note, #small-llm-settings-row .mp-note').length,
     };
   });
   ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM；Temp 成对行随 2026-12-14 10:15 令入册）',
     rowsState.roles.join(',') === 'bot-default,subagent,temp-thinking' &&
     rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT,temp-thinking:SELECT' &&
     rowsState.small === 1, JSON.stringify(rowsState));
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：会话槽卡片任何状态下都无 .mp-note 灰行
+  //（错误态的状态条属 model.loadFailed/rate 通道，不在健康夹具出现；imagegen 行的灰字
+  // 属独立 provider 选择器面，不在本断言范围）。
+  ok(tag, '灰字状态句零渲染（作者令 2026-12-14 12:43）：会话槽行 .mp-note = 0',
+    rowsState.statusNotes === 0, `statusNotes=${rowsState.statusNotes}`);
   ok(tag, '① 零置灰跟随卡残留（跟随态由选择器的空值选项表达）',
     rowsState.greyed === 0 && rowsState.notes === 0, JSON.stringify(rowsState));
 
@@ -310,7 +318,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     overflow: row.scrollWidth > row.clientWidth,
   })));
   ok(tag, '三类角色独立行齐全（Bot 默认 / 子智能体 / Temp 成对行，作者令 2026-12-14）', roles.length === 3 && roles.map((r) => r.role).join(',') === 'bot-default,subagent,temp-thinking', JSON.stringify(roles));
-  ok(tag, '两类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
+  ok(tag, '两类角色均有单模型选择器和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
 
   // i18n 双语键：新文案在册、旧键连根拔除、两字典同长
   const dict = await page.evaluate(async ({ retired, modeKeys }) => {
