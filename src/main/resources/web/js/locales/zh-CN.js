@@ -471,6 +471,12 @@ export default {
   // 动作由重试键本身承载，不写「请检查网络连接」这类排查教学。
   'messages.listLoadFailed': '会话列表加载失败',
   'messages.retry': '重试',
+  // 会话列表**本地优先**的两条状态文案（本地优先批 2026-12-14）。与上面两条
+  // **互不顶替**：`messages.empty` = 服务端明确答复没有会话；`messages.listLoadFailed`
+  // = 一行都拿不到；这两条 = **有行可看**但同步不上/久未同步 —— 行的可见性不变，
+  // 只把状态如实说出来（词面纪律：不出现「快照 / 上游 / 委托」这类实现词）。
+  'messages.syncOffline': '连接不上服务器，显示的是本机记录',
+  'messages.syncStale': '上次同步：{when}',
   'messages.backToAgent': '返回智能体对话',
   'messages.archive': '归档',
   'messages.archivedSessions': '已归档会话',
@@ -1655,9 +1661,9 @@ export default {
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
   'bot.subagentModelHint': '该 Bot 派发 Delegate / Subagent 任务时的默认模型；未设置时跟随全局子智能体默认。',
-  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日：
-  // 两行说明 hint 已去（控件保留）。
-  'bot.mainThinking': '主会话思考',
+  // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
+  // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
+  // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
   'settings.modelDefaultsSectionHint': '仅按三类默认配置全局模型：Bot 默认模型、子智能体默认模型、小 LLM 默认模型。',
   'model.viaSlash': '用 /model 命令编辑',
@@ -4249,5 +4255,11 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
+  // open-with-fix 批（作者 2026-12-14）：「用其他编辑器打开」下拉的三态文案。
+  // 点击即有反馈（探测中占位）+ 探测失败/无结果显式说明，禁静默。
+  'project.openAppsLoading': '正在探测本机应用…',
+  'project.openAppsFailed': '本机应用探测失败（{reason}），请重开本菜单重试',
+  'project.openAppsNoEditor': '未检测到本机已安装的编辑器',
+  'project.openAppsNoFileManager': '未找到本机文件管理器',
 };
 

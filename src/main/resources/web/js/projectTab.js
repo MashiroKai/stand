@@ -1152,7 +1152,11 @@ function projectCardHtml(p) {
   // 为什么可以安全隐藏（不是断供）：跨设备项目点这枚键时本来也只有「内置」一项
   // （系统级应用打不开远端），替代路径 = 文件浏览器切到那台设备 / 进那台设备自己的
   // 控制台（设计 §7.3）。
-  const hideOpenWorkspace = p.local === false;
+  // 手机端首期不提供入口（任务 #3884 既有裁定）：「用其他编辑器打开」是宿主桌面动作，
+  // 手机拿不到本机程序。渲染期直接不出这枚按钮（不是点了才报错）；接口本身零设备判据
+  // ⇒ 手机若经别的路径触达 POST open-in-app 也不会因设备而报错，只是打不开本机程序。
+  const hideOpenWorkspace = p.local === false || isMobileLayer();
+
   const desc = typeof p.description === 'string' ? p.description : '';
   return `
     <div class="team-card project-card" data-project="${esc(name)}" data-running="0">
@@ -1299,12 +1303,22 @@ function playCardEnter(card) {
   }, reduced ? PROJECT_NEW_EMPHASIS_REDUCED_MS : PROJECT_NEW_EMPHASIS_MS);
 }
 
-// ── 打开方式偏好（editor-auto-detect 批 2026-12-12）─────────────────────────────
+// ── 打开方式偏好（editor-auto-detect 批 2026-12-12；open-with-fix 批 2026-12-14）──
 // 作者令：「这个选择编辑器打开应该自动检测而不是用户指定。」——下拉内容改为后端
 // 探测到的本机已安装编辑器（GET /api/project-open-apps），手输可执行文件路径的
 // `custom` 形态整体退役；旧偏好里的 `custom` 在读取时回落到「内置」。
+//
+// 作者 2026-12-14 二报：「点了没反应；而且连最基本的 Windows 资源管理器都没有。」
+// 两条都在这一块收口：
+//   ① 点击**同步**出菜单（先上「正在探测…」行，探测回来再填行）——旧实现把整张菜单
+//      挂在 `await fetch(...)` 之后，探测慢/挂起/抛错期间点击毫无反馈 = 「点了没反应」；
+//      探测还加了超时（旧实现没有超时，请求挂住就永远不出菜单）。
+//   ② 文件管理器行来自后端 `kind: "file-manager"`，由后端**无条件**给出（Windows
+//      explorer.exe / macOS 访达），前端把它排在第一行；内置「内置」浏览器入口沉到最后。
 const PROJECT_OPEN_STORAGE_KEY = 'stand.projectOpenApp';
 const DEFAULT_OPEN_APP = { id: 'builtin', label: '内置' };
+/** 探测往返上限：超过即按「探测失败」出显式空态（绝不无限挂起、绝不静默）。 */
+const PROJECT_OPEN_TIMEOUT_MS = 8000;
 
 function loadSelectedProjectApp() {
   try {
@@ -1388,10 +1402,20 @@ async function openWorkspaceWithSelection(name, path, sel) {
 
 /** 本机编辑器自动检测结果（后端跨平台探测）。固定带 `?refresh=1`：下拉每次打开都
  *  静默重探（服务端 60s 缓存只服务 `POST open-in-app` 的 id 解析），因此没有「重新
- *  检测」按钮也不会有陈旧列表。 */
+ *  检测」按钮也不会有陈旧列表。
+ *
+ *  返回三态（三者互斥，全部**有可见出口**）：
+ *    · `{ apps: [...], error: '' }`            —— 探测成功（可能为空列表）
+ *    · `{ apps: [], error: '<原因>' }`         —— 探测失败/超时（HTTP 非 2xx、网络、超时）
+ *  超时用 AbortController：旧实现没有超时，请求挂住时点击永远没有下文。 */
 async function fetchInstalledOpenApps() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROJECT_OPEN_TIMEOUT_MS);
   try {
-    const response = await fetch('/api/project-open-apps?refresh=1', { headers: authHeaders() });
+    const response = await fetch('/api/project-open-apps?refresh=1', {
+      headers: authHeaders(),
+      signal: controller.signal,
+    });
     if (!response.ok) return { apps: [], error: `HTTP ${response.status}` };
     const data = await response.json();
     const apps = Array.isArray(data?.apps)
@@ -1399,8 +1423,24 @@ async function fetchInstalledOpenApps() {
       : [];
     return { apps, error: '' };
   } catch (error) {
-    return { apps: [], error: String(error?.message || error) };
+    const timedOut = error?.name === 'AbortError';
+    return { apps: [], error: timedOut ? `timeout after ${PROJECT_OPEN_TIMEOUT_MS}ms` : String(error?.message || error) };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/** 行分组（后端已按 file-manager → editor → terminal 排序，这里只做防御性归桶：
+ *  老引擎的 `kind: "system"` 也能落到正确的位置，不会把文件管理器挤到编辑器后面）。 */
+function projectOpenBuckets(apps) {
+  const isFileManager = app => app.kind === 'file-manager'
+    || (app.kind === 'system' && (app.id === 'file-manager' || app.id === 'finder'));
+  return {
+    fileManagers: apps.filter(isFileManager),
+    editors: apps.filter(app => app.kind === 'editor'),
+    terminals: apps.filter(app => app.kind === 'terminal'),
+    others: apps.filter(app => !isFileManager(app) && app.kind !== 'editor' && app.kind !== 'terminal'),
+  };
 }
 
 /** 下拉行（首列原生图标 + 名称 + 勾选列），内置与探测到的编辑器同一形态。
@@ -1440,41 +1480,79 @@ function buildProjectOpenAppItem(app, isChecked, name, path) {
 }
 
 let closeProjectOpenMenu = () => {};
-/** 下拉内容 = 「内置」+ 后端探测到的本机编辑器。
+
+/** 空态/失败行（显式文案，绝不静默）。 */
+function projectOpenNoticeRow(text, kind) {
+  const row = document.createElement('div');
+  row.className = `project-open-empty project-open-empty--${kind}`;
+  row.dataset.openAppsEmpty = kind;
+  row.textContent = text;
+  return row;
+}
+
+/** 把探测结果填成行：文件管理器 → 编辑器 → 终端 → （分隔线）内置。 */
+function fillProjectOpenRows(menu, apps, error, name, path) {
+  menu.removeAttribute('aria-busy');
+  menu.querySelector('[data-open-apps-loading]')?.remove();
+  const buckets = projectOpenBuckets(apps);
+  const ordered = [...buckets.fileManagers, ...buckets.editors, ...buckets.terminals, ...buckets.others];
+  for (const app of ordered) {
+    menu.append(buildProjectOpenAppItem(app, app.id === selectedProjectApp, name, path));
+  }
+  if (error) {
+    menu.append(projectOpenNoticeRow(
+      t('project.openAppsFailed', { reason: error }),
+      'error'
+    ));
+  } else {
+    // 文件管理器缺席只可能是 Linux 没探到（Windows/macOS 恒在，见后端 fileManagerEntry）。
+    if (buckets.fileManagers.length === 0) {
+      menu.append(projectOpenNoticeRow(t('project.openAppsNoFileManager'), 'file-manager'));
+    }
+    if (buckets.editors.length === 0) {
+      menu.append(projectOpenNoticeRow(t('project.openAppsNoEditor'), 'editor'));
+    }
+  }
+  const sep = document.createElement('div');
+  sep.className = 'project-open-menu-sep';
+  sep.setAttribute('role', 'separator');
+  menu.append(sep);
+  const builtin = { id: 'builtin', label: '内置' };
+  menu.append(buildProjectOpenAppItem(builtin, selectedProjectApp === 'builtin', name, path));
+}
+
+/** 下拉内容 = 文件管理器（恒在）+ 本机编辑器 + 可选终端 + 内置（末尾）。
  *  作者令 2026-12-12：去掉手动「重新检测」按钮 —— 每次打开下拉都**静默重探**一次
- *  （`?refresh=1` 绕过服务端 60s 缓存），用户装完编辑器重开下拉即可看到，无需额外操作。 */
-async function showProjectOpenMenu(caretBtn, name) {
+ *  （`?refresh=1` 绕过服务端 60s 缓存），用户装完编辑器重开下拉即可看到。
+ *  作者令 2026-12-14：点击必须**立刻**有反应 —— 菜单同步上屏（含「正在探测…」行），
+ *  探测结果到达后只做定点填行。 */
+function showProjectOpenMenu(caretBtn, name) {
   closeProjectOpenMenu();
   const path = caretBtn.getAttribute('data-open-menu') || '';
   if (!path) return;
-  const detected = await fetchInstalledOpenApps();
-  // 图标直连（同源会话 cookie；与 `/api/bots/<id>/avatar` 同一条通路）：后端只按 appId 出图。
-  detected.apps.forEach(app => { app.iconUrl = app.icon || ''; });
-  // 已选项的原生图标：把持久化的选择与本次探测结果对齐，触发钮与下拉里那一条渲染同一张图。
-  const current = detected.apps.find(app => app.id === selectedProjectApp);
-  if (current && current.iconUrl && current.iconUrl !== selectedProjectIcon) {
-    selectedProjectIcon = current.iconUrl;
-    updateAllProjectOpenSplits();
-  }
   const menu = document.createElement('div');
   menu.className = 'project-open-menu';
   menu.setAttribute('role', 'menu');
-  const builtin = { id: 'builtin', label: '内置' };
-  menu.append(buildProjectOpenAppItem(builtin, selectedProjectApp === 'builtin', name, path));
-  for (const app of detected.apps) {
-    const isChecked = app.id === selectedProjectApp;
-    menu.append(buildProjectOpenAppItem(app, isChecked, name, path));
-  }
-
-  if (detected.apps.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'project-open-empty';
-    empty.dataset.openAppsEmpty = '1';
-    empty.textContent = detected.error ? '检测本机编辑器失败，可稍后重开本菜单' : '未检测到本机已安装的编辑器';
-    menu.append(empty);
-  }
-
-  closeProjectOpenMenu = openDropdownMenu(caretBtn, menu);
+  menu.setAttribute('aria-busy', 'true');
+  const loading = projectOpenNoticeRow(t('project.openAppsLoading'), 'loading');
+  loading.dataset.openAppsLoading = '1';
+  menu.append(loading);
+  // ① 同步上屏：点击的下一帧就有可见反馈（不再等探测往返）。
+  const close = openDropdownMenu(caretBtn, menu);
+  let cancelled = false;
+  closeProjectOpenMenu = () => { cancelled = true; close(); };
+  fetchInstalledOpenApps().then(({ apps, error }) => {
+    if (cancelled || !menu.isConnected) return;
+    // 图标直连（同源会话 cookie）：后端只按 appId 出图。
+    apps.forEach(app => { app.iconUrl = app.icon || ''; });
+    // 已选项的原生图标：把持久化的选择与本次探测结果对齐。
+    const current = apps.find(app => app.id === selectedProjectApp);
+    if (current && current.iconUrl && current.iconUrl !== selectedProjectIcon) {
+      selectedProjectIcon = current.iconUrl;
+      updateAllProjectOpenSplits();
+    }
+    fillProjectOpenRows(menu, apps, error, name, path);
+  });
 }
 
 /** 单卡事件绑定（随卡生命周期，一次）。

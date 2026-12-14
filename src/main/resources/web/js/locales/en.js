@@ -467,6 +467,11 @@ export default {
   // fact only — the retry control carries the next step.
   'messages.listLoadFailed': "Couldn't load conversations",
   'messages.retry': 'Retry',
+  // Local-first conversation list (batch 2026-12-14), distinct from both keys
+  // above: rows ARE shown, only the sync state is reported. No implementation
+  // words (snapshot / upstream) in user-facing copy.
+  'messages.syncOffline': "Can't reach the server — showing local history",
+  'messages.syncStale': 'Last synced {when}',
   'messages.backToAgent': 'Back to the agent conversation',
   'messages.archive': 'Archive',
   'messages.archivedSessions': 'Archived Sessions',
@@ -1697,9 +1702,10 @@ export default {
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
   'bot.subagentModelHint': 'Default model for Delegate / Subagent tasks spawned by this Bot; follows the global subagent default when unset.',
-  // Bot-level thinking pair fields (thinking-mode-gap phase 2, 2026-12-14);
-  // same-day author order: the two hint lines removed (controls kept).
-  'bot.mainThinking': 'Main-session thinking',
+  // Bot-level thinking field (thinking-mode-gap phase 2, 2026-12-14); same-day author
+  // order "Bot profile only adjusts the subagent model": the main-session thinking row
+  // and its key bot.mainThinking retired — main-session thinking lives in Settings →
+  // Model config → "Bot default model" row's thinking-effort control.
   'bot.subagentThinking': 'Subagent thinking',
   'settings.modelDefaultsSectionHint': 'Configure global defaults in 3 categories only: Bot default, Subagent default, and Small LLM default.',
   'model.viaSlash': 'Edit with the /model command',
@@ -4340,5 +4346,10 @@ export default {
   'externalOpen.err.notFound': 'There is no readable regular file at this path.',
   'externalOpen.err.notAbsolute': 'Give an absolute path (starting with / or ~/).',
   'clientVersion.upgradeNotice': 'Client {client} is older than the engine ({min}); an upgrade is suggested.',
+  // open-with-fix batch (author 2026-12-14): the three states of the "open with" menu.
+  'project.openAppsLoading': 'Detecting local apps…',
+  'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',
+  'project.openAppsNoEditor': 'No installed editor was detected',
+  'project.openAppsNoFileManager': 'No file manager found on this host',
 };
 
