@@ -194,10 +194,23 @@ def make_sheet(tmp, size=None):
     return p
 
 
-def run_apply(tmp, root, base, *args):
+def run_apply(tmp, root, base, *args, env=None):
     cmd = [sys.executable, APPLY, "--data-root", root, "--base-url", base] + list(args)
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=e)
     return p.returncode, p.stdout or "", p.stderr or ""
+
+
+def shadow_pillow(tmp):
+    """在临时目录放一个会抛 ImportError 的 PIL 包，用 PYTHONPATH 遮住真 Pillow
+    （不改本机 Python，模拟「用户机器没装 Pillow」）。"""
+    d = os.path.join(tmp, "shadow_pil")
+    os.makedirs(os.path.join(d, "PIL"), exist_ok=True)
+    with open(os.path.join(d, "PIL", "__init__.py"), "w", encoding="utf-8") as f:
+        f.write("raise ImportError(\"No module named 'PIL'\")\n")
+    return {"PYTHONPATH": d + os.pathsep + os.environ.get("PYTHONPATH", "")}
 
 
 def main():
@@ -210,6 +223,42 @@ def main():
     base = "http://127.0.0.1:%d" % srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
+        print("[0] preflight：一条命令同时查运行时 + 生图（全绿）")
+        rc, out, err = run_apply(tmp, root, base, "preflight")
+        print("  rc=%d\n  %s" % (rc, out.strip().replace("\n", "\n  ")))
+        check("rc=0", rc == 0, err)
+        check("三行读数齐全", all(k in out for k in ("Python", "Pillow", "生图")), out)
+        check("给出结论", "全部就绪" in out, out)
+
+        print("[0b] preflight：缺 Pillow（PYTHONPATH 遮住真 Pillow）→ 仍然同一条命令把生图也查了")
+        rc, out, err = run_apply(tmp, root, base, "preflight", env=shadow_pillow(tmp))
+        print("  rc=%d\n  %s" % (rc, out.strip().replace("\n", "\n  ")))
+        check("rc=2", rc == 2, err)
+        check("Python 仍是 ✓", "✓ Python" in out, out)
+        check("Pillow 标 ✗", "✗ Pillow" in out, out)
+        check("生图仍被查了（✓）", "✓ 生图" in out, out)
+        check("说明缺什么", "图片库 Pillow 还没装" in out, out)
+        check("给可复制安装命令", "py -m pip install pillow" in out or "python3 -m pip install pillow" in out, out)
+        check("两平台命令都给", ("py -m pip install pillow" in out) and ("python3 -m pip install pillow" in out), out)
+        check("说明装好后再回来", "装好后回来说一声" in out, out)
+
+        print("[0c] preflight：Pillow 与生图同时缺 → 一次报两项")
+        STATE["imagegen"].update({"enabled": False})
+        rc, out, err = run_apply(tmp, root, base, "preflight", env=shadow_pillow(tmp))
+        print("  rc=%d\n  %s" % (rc, out.strip().replace("\n", "\n  ")))
+        check("rc=2", rc == 2, err)
+        check("缺 2 项", "还差 2 项" in out, out)
+        check("第 1 项 = Pillow", "1) 图片库 Pillow" in out, out)
+        check("第 2 项 = 生图", "2) 请先配置生图（imagegen）" in out, out)
+        STATE["imagegen"].update({"enabled": True})
+
+        print("[0d] preflight：引擎连不上 → rc 4（运行时仍报出来）")
+        rc, out, err = run_apply(tmp, root, "http://127.0.0.1:9", "preflight")
+        print("  rc=%d\n  %s" % (rc, out.strip().replace("\n", "\n  ")))
+        check("rc=4", rc == 4, err)
+        check("运行时照样报", "✓ Python" in out, out)
+        check("说清连不上", "连不上" in out, out)
+
         print("[1] check-imagegen：已配置")
         rc, out, err = run_apply(tmp, root, base, "check-imagegen")
         print("  rc=%d %s" % (rc, out.strip()))

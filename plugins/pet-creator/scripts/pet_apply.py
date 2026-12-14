@@ -5,7 +5,8 @@
 只走引擎**正式 REST 通道**（与 `stand bots` CLI 同一条路：Bearer 本机令牌），
 绝不直写 `bots.json` / `Soul.md`（引擎有 mtime 缓存 + 稀疏键纪律）。
 
-    python3 pet_apply.py check-imagegen            # 生图配置自检（零成本，不产生 job）
+    python3 pet_apply.py preflight                # 第 0 步唯一入口：运行时(Python+Pillow) + 生图一起查
+    python3 pet_apply.py check-imagegen            # 只看生图配置（零成本，不产生 job）
     python3 pet_apply.py list                     # 列既有 Bot（id / 名字 / 有没有形象）
     python3 pet_apply.py apply --bot <id> --pet pet.json --sheet sheet.png
     python3 pet_apply.py clear --bot <id>         # 清除形象（= 关闭形象的唯一方式）
@@ -30,6 +31,7 @@ import base64
 import json
 import os
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -174,12 +176,129 @@ def read_sheet(path):
     return raw
 
 
+# ── 第 0 步环境自检（一条命令同时查 运行时 + 生图；给 B5 对齐用的判定顺序与文案在下方） ──
+
+PILLOW_MIN = "3.8"
+
+
+def _pillow_install_lines():
+    """可复制的安装命令；按当前 OS 把对应的那条排在最前。"""
+    win = "py -m pip install pillow"
+    unix = "python3 -m pip install pillow"
+    if os.name == "nt":
+        return ["装法（Windows，复制这一行）：", "  " + win,
+                "（没有 py 启动器就改用：python -m pip install pillow）",
+                "装法（macOS / Linux）：", "  " + unix,
+                "装好后回来说一声「装好了」，我重跑这条自检就能继续。"]
+    return ["装法（macOS / Linux，复制这一行）：", "  " + unix,
+            "装法（Windows）：", "  " + win,
+            "装好后回来说一声「装好了」，我重跑这条自检就能继续。"]
+
+
+def _runtime_items():
+    """→ [(名字, ok, 读数, [缺项说明行…])]：Python 版本 + Pillow 能否 import。
+
+    纯标准库（不 import PIL 于模块层）—— 所以**没装 Pillow 时这个脚本照样能跑**，
+    这才叫"在出图之前就把依赖查清楚"。
+    """
+    ok_py = sys.version_info >= (3, 8)
+    py_read = "%s (%s)" % (sys.version.split()[0], sys.executable)
+    py_note = [] if ok_py else ["Python 版本太低（%s），需要 3.8+。" % sys.version.split()[0]]
+    try:
+        import PIL  # noqa: F401 — 只为在位性与版本号
+        ok_pil, pil_read, pil_note = True, getattr(PIL, "__version__", "?"), []
+    except Exception:  # noqa: BLE001 — 没装就是没装，不回 traceback
+        ok_pil, pil_read = False, "未安装"
+        pil_note = ["图片库 Pillow 还没装（切帧工具要用）。"] + _pillow_install_lines()
+    return [("Python", ok_py, py_read, py_note),
+            ("Pillow", ok_pil, pil_read, pil_note)]
+
+
+def _imagegen_items(cli):
+    """→ (items, fatal_code)：生图配置投影。fatal_code 非空 = 连不上/没令牌（rc 4）。"""
+    try:
+        st = cli.get("/api/config/imagegen").get("json") or {}
+    except ApplyError as e:
+        return [("生图", False, "无法检查", [e.msg])], e.code
+    providers = st.get("providers") or {}
+    dp = st.get("defaultProvider")
+    keyok = [n for n, p in providers.items() if p.get("keyConfigured")]
+    read = "compiledIn=%s enabled=%s defaultProvider=%s providers=%s" % (
+        st.get("compiledIn"), st.get("enabled"), dp,
+        ",".join("%s(type=%s,key=%s)" % (n, p.get("type"), p.get("keyConfigured"))
+                 for n, p in providers.items()) or "无")
+    if st.get("compiledIn") is False:
+        return [("生图", False, read,
+                 ["请先配置生图（imagegen）：当前引擎构建没有编入生图能力（STAND_IMAGEGEN=0）。"
+                  "换一个带生图能力的构建，或联系管理员。"])], None
+    if not st.get("enabled") or not providers:
+        return [("生图", False, read,
+                 ["请先配置生图（imagegen）：实例配置里还没有开启生图节。"
+                  "去「设置 → 生图」打开开关、选一个 provider（cogview / openai-images / imagen）"
+                  "并填 API Key，然后回来重试。"])], None
+    if not keyok:
+        return [("生图", False, read,
+                 ["请先配置生图（imagegen）：provider %s 都还没有 API Key"
+                  "（keyRef 指向的 secrets 是空的）。去「设置 → 生图」填一次 Key 即可。"
+                  % ",".join(providers)])], None
+    return [("生图", True, read + "（已配 Key：%s）" % ",".join(keyok), [])], None
+
+
+def _pad_cjk(s, width):
+    """按终端显示宽度补空格（中文按 2 列算），让三行读数对齐。"""
+    w = 0
+    for ch in s:
+        w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return s + " " * max(1, width - w)
+
+
+def _print_report(items, title):
+    print(title)
+    for name, ok, read, notes in items:
+        print("  %s %s %s" % ("✓" if ok else "✗", _pad_cjk(name, 8), read))
+        for line in notes:
+            print("      %s" % line)
+    missing = [it for it in items if not it[1]]
+    if not missing:
+        print("结论：全部就绪，可以开始。")
+        return 0
+    print("结论：还差 %d 项 —— 先把下面每一项弄好，弄好后再回来说一声，我重跑自检就能继续："
+          % len(missing))
+    for i, (name, _ok, _read, notes) in enumerate(missing):
+        print("%d) %s" % (i + 1, notes[0] if notes else name))
+        for line in notes[1:]:
+            print("   %s" % line)
+    return 2
+
+
+def cmd_preflight(args):
+    """第 0 步唯一入口：**一条命令**同时查「运行时（Python + Pillow）」与「生图配置」。
+
+    退出码：0 全就绪；2 有缺项（缺什么分项列出 + 各给可复制安装命令）；4 连不上引擎/没令牌。
+    只读、零成本、零生图 job、不写任何文件。
+    """
+    items = _runtime_items()
+    root = data_root(args.data_root)
+    base = args.base_url or "http://127.0.0.1:%d" % resolve_port(args.port)
+    fatal = None
+    try:
+        cli = Client(base, read_token(root), args.dry_run)
+        ig, fatal = _imagegen_items(cli)
+    except ApplyError as e:                       # 令牌缺失/读不出
+        ig, fatal = [("生图", False, "无法检查", [e.msg])], e.code
+    items += ig
+    rc = _print_report(items, "[preflight] 宠物形象制作 · 环境自检（一条命令同时查运行时与生图）")
+    if rc == 2 and fatal:
+        return 4
+    return rc
+
+
 def cmd_check_imagegen(args):
-    """档 0 的环境闸：生图到底配没配。
+    """只看生图（preflight 的单面版；排障时用）。
 
     判据 = 引擎自己的设置面投影 `GET /api/config/imagegen`（`ConfigService.imagegenStatus`
-    单点：compiledIn / enabled / providers[keyConfigured]），**零成本、零生图 job**，
-    绝不靠「先试一次生图看看失不失败」。keyConfigured 只读 secrets 在位性，不回传值。
+    单点：compiledIn / enabled / providers[keyConfigured]），**零成本、零生图 job**。
+    keyConfigured 只读 secrets 在位性，不回传值。
     """
     root = data_root(args.data_root)
     base = args.base_url or "http://127.0.0.1:%d" % resolve_port(args.port)
@@ -322,7 +441,10 @@ def main(argv):
     s1 = sub.add_parser("list", help="列既有 Bot")
     s1.set_defaults(func=cmd_list)
 
-    s0 = sub.add_parser("check-imagegen", help="生图是否已配置（零成本、不产生生图 job）")
+    s00 = sub.add_parser("preflight", help="第 0 步唯一入口：一条命令同时查运行时(Python+Pillow)与生图配置")
+    s00.set_defaults(func=cmd_preflight)
+
+    s0 = sub.add_parser("check-imagegen", help="只看生图是否已配置（零成本、不产生生图 job）")
     s0.set_defaults(func=cmd_check_imagegen)
 
     s2 = sub.add_parser("apply", help="把 pet.json + sheet.png 写回 Bot")

@@ -23,7 +23,7 @@ pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套会动
 |---|---|
 | `skills/pet-creator/SKILL.md` | **作业指令（权威）**：0–5 步全流程、提示词模板、命令、失败处置 |
 | `scripts/pet_sheet.py` | 切帧拼表 + 过闸（`doctor` / `build`），一条命令行，无网络 |
-| `scripts/pet_apply.py` | 写回 Bot（`check-imagegen` / `list` / `apply` / `clear`），只走 REST |
+| `scripts/pet_apply.py` | 环境自检 + 写回 Bot（`preflight` / `check-imagegen` / `list` / `apply` / `clear`），只走 REST |
 | `tests/` | 真图夹具 + 三类坏输入的回归（`make_fixtures.py` / `run_tests.py`） |
 
 没有 `mcp.json`：本包**不提供工具**，会话用既有 `Bash / Read / Write / AskUserQuestion / Pop`
@@ -31,11 +31,13 @@ pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套会动
 
 ## 前提（缺一条就停，别硬走）
 
-1. **生图已配置**：`python3 scripts/pet_apply.py check-imagegen` 退出 0 才继续。
-   退出 2 时会话要原话回用户：**「请先配置生图（imagegen）」**+ 脚本给出的具体缺哪一项，
-   **并且不产生任何生图 job**。
-2. **切帧运行时**：`python3 scripts/pet_sheet.py doctor` 退出 0（Python 3.8+ 与 Pillow）。
-   缺 Pillow 时脚本自己给出可读的安装提示（`python3 -m pip install --upgrade Pillow`）。
+1. **第 0 步一条命令同时查两件事**：`<python3 | py -3 | python> scripts/pet_apply.py preflight`
+   （解释器按 `python3 → py -3 → python` 的顺序找）。退出 0 才继续；退出 2 = 有缺项
+   （缺什么分项列出 + 各给可复制的安装命令：Windows `py -m pip install pillow`、macOS/Linux
+   `python3 -m pip install pillow`；生图缺项原话 **「请先配置生图（imagegen）」**）——
+   **在问需求/出图之前就停下**，不产生任何生图 job；退出 4 = 连不上引擎/没令牌。
+2. **已知限制（本期）**：切帧依赖本机 Python 3 + Pillow；把它搬进引擎（JVM 原生实现）记入
+   下期待办，不对外承诺时间。
 3. **目标 Bot 明确**：用户没说、会话首条消息也没带 ⇒ 必须 `AskUserQuestion` 问，**不许猜**。
 
 ## 写回契约（只走 REST，禁止直写盘）

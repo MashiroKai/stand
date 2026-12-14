@@ -15,7 +15,7 @@ description: 给某个 Bot 做一套会动的宠物形象（生图 → 切帧拼
 
 ## 铁律（先读完再动手）
 
-1. **没配置生图就停**：第 0 步不过，只回一句「请先配置生图（imagegen）」+ 具体缺哪一项，**不要产生任何生图 job**。
+1. **环境不过就停**：第 0 步那**一条** `preflight` 命令退出 0 才继续。缺什么就把它的「还差 N 项」原样转给用户（缺生图 = 「请先配置生图（imagegen）…」；缺 Pillow = 附可复制安装命令），**不要产生任何生图 job、不要拖到第 4 步才报**。
 2. **目标 Bot 不许猜**：用户没说、会话首条消息也没带 ⇒ 用 `AskUserQuestion` 问，列出既有 Bot 让他点。
 3. **只走文生图**：参考照片只用来**看**、用来写外观描述块；生图仍是文生图。**绝不许**说「照片直接变宠物」。
    对用户的建议原话：「可以发一张参考照片，我会看着照片把外观写清楚再生成（现在是文生图，不是照片直出）」。
@@ -31,7 +31,7 @@ description: 给某个 Bot 做一套会动的宠物形象（生图 → 切帧拼
 
 ---
 
-## 第 0 步 · 环境检查（两条命令，任一不过就此打住）
+## 第 0 步 · 环境检查（**一条命令**同时查运行时与生图，不过就此打住）
 
 先定位插件根目录（`$PET_ROOT`）。**插件根 = 本文件所在目录的上两级**
 （`<插件根>/skills/pet-creator/SKILL.md`）—— 你刚才读本文件时就知道它在哪，直接用它。
@@ -50,31 +50,42 @@ fi
 echo "PET_ROOT=$PET_ROOT"; ls "$PET_ROOT/scripts"
 ```
 
-**0a. 切帧运行时**（缺 Pillow 会自己给出安装提示）：
+**0a. 环境自检 —— 一条命令，同时查「运行时」与「生图」**：
+
+先按固定顺序找一个能用的 Python 解释器（`python3` → `py -3` → `python`；Windows 上常常只有 `py` 或 `python`），
+再用它跑**同一条**自检命令：
 
 ```bash
-python3 "$PET_ROOT/scripts/pet_sheet.py" doctor
+PY=""
+for c in "python3" "py -3" "python"; do
+  if $c -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then PY="$c"; break; fi
+done
+if [ -z "$PY" ]; then
+  echo "这台机器上没有可用的 Python 3.8+（切帧工具要用它，本期已知限制）。"
+  echo "Windows：去 https://www.python.org/downloads/windows/ 装 Python 3.8+（安装时勾选 Add python.exe to PATH）；"
+  echo "macOS / Linux：装 python3 即可。装好后再回来说一声就能继续。"
+  exit 1
+fi
+$PY "$PET_ROOT/scripts/pet_apply.py" preflight
 ```
 
-- 退出 0 ⇒ 继续。
-- 退出 2 ⇒ 把它的提示**原样**转给用户（`python3 -m pip install --upgrade Pillow`），然后停。
-- 命令本身报 `command not found` / `不是内部或外部命令`（Windows 上 `python3` 常常不在 PATH）⇒
-  换 `py -3 "$PET_ROOT/scripts/pet_sheet.py" doctor` 再试一次。仍然不行 ⇒ 回用户：
-  **「这台机器上没有 Python 3（切帧工具要用它），装一个 Python 3.8+（python.org 下载页，安装时勾选 Add to PATH）就好了」**，然后停。
+它会一次给出三行读数（Python / Pillow / 生图）与一个结论：
+
+- **退出 0**（「结论：全部就绪」）⇒ 继续第 1 步。
+- **退出 2** ⇒ 把输出里「结论：还差 N 项」之后的内容**原样**转给用户（它已经分项写好缺什么 +
+  可直接复制的安装命令，例如 `py -m pip install pillow` / `python3 -m pip install pillow`），
+  然后**停在这里**。**不许**调用生图工具试探、不许先建目录、不许产生任何 job、不许拖到第 4 步才报。
+  用户回来说「装好了 / 配好了」⇒ 重跑这条命令，过了再继续。
+- **退出 4** ⇒ 连不上本机引擎 / 没令牌：把那一行原因贴给用户，然后停。
+- 命令本身报 `command not found` ⇒ 说明连 `py`/`python` 都没有：用上面 `if [ -z "$PY" ]` 那段话回用户，然后停。
   不要尝试用别的语言/别的库替它实现。
 
-**0b. 生图配没配**：
+> 已知限制：切帧依赖本机 Python 3 + Pillow（本期如此）。把切帧搬进引擎（JVM 原生实现）记在
+> 下期待办里，**不对外承诺时间** —— 对用户只说「现在这台机器上要先装 Pillow」。
+> 单面排障：`$PY "$PET_ROOT/scripts/pet_apply.py" check-imagegen`（只看生图）、
+> `$PY "$PET_ROOT/scripts/pet_sheet.py" doctor`（只看 Python + Pillow）。
 
-```bash
-python3 "$PET_ROOT/scripts/pet_apply.py" check-imagegen
-```
-
-- 退出 0 ⇒ 继续（它会打印默认 provider 与已配 Key 的 provider）。
-- 退出 2 ⇒ **只回用户这一句开头**的评价 + 它给的缺项：「**请先配置生图（imagegen）**：…（去「设置 → 生图」…）」，然后停。
-  **不许**调用生图工具试探、不许先建目录、不许产生任何 job。
-- 退出 4 ⇒ 引擎没跑 / 数据根不对：告诉用户「连不上本机引擎」，把脚本那行原因贴给他，然后停。
-
-**0c. 数一下工具面**：你的工具里应该有 `GenerateImage`（来自 imagegen 插件）。没有 ⇒
+**0b. 数一下工具面**：你的工具里应该有 `GenerateImage`（引擎内置，生图设置开着时 temp 会话就有）。没有 ⇒
 告诉用户「请先在插件面板启用生图插件（imagegen）」，然后停（不要自己试着装）。
 
 ---
@@ -327,8 +338,10 @@ python3 "$PET_ROOT/scripts/pet_apply.py" clear --bot "$BOT_ID"
 
 ```bash
 PET_ROOT=<插件根>                       # 见第 0 步
-python3 $PET_ROOT/scripts/pet_sheet.py doctor                      # 依赖自检
-python3 $PET_ROOT/scripts/pet_apply.py check-imagegen              # 生图配置自检（零成本）
+PY=<python3 | py -3 | python>            # 第 0 步那段循环选出来的解释器
+$PY $PET_ROOT/scripts/pet_apply.py preflight                       # 第 0 步唯一入口：运行时 + 生图一起查
+$PY $PET_ROOT/scripts/pet_apply.py check-imagegen                  # 只看生图（排障用，零成本）
+$PY $PET_ROOT/scripts/pet_sheet.py doctor                          # 只看 Python + Pillow（排障用）
 python3 $PET_ROOT/scripts/pet_apply.py list                        # 既有 Bot（id/名字/有没有形象）
 python3 $PET_ROOT/scripts/pet_sheet.py build --spec job.json --out out [--check-only]
 python3 $PET_ROOT/scripts/pet_apply.py apply --bot <id> --pet out/pet.json --sheet out/sheet.png
@@ -354,7 +367,7 @@ frozen→sleep   frozen-error→sleep   mic-error→sleep   offline→sit
 
 ## 附 · 交付前自检清单（逐条打勾再回话）
 
-- [ ] 第 0 步两条命令都退出 0（或已按原话停下并要求配置）
+- [ ] 第 0 步 `preflight` 退出 0（或在它报缺项时已**原样转述 + 停下**，没产生 job）
 - [ ] 目标 Bot 是**问出来/首条消息明确给出**的，不是我猜的
 - [ ] 外观描述块写过、向用户复述确认过；有照片时是「看图写的」
 - [ ] 先 idle → 用户确认画风 → 才批量出其余动作
