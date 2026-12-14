@@ -62,6 +62,7 @@ private[gateway] object RecordingRoutes:
     hotwords: Option[List[String]],
     engineId: Option[String]
   )
+
   private given Decoder[ImportReq] = Decoder.forProduct6(
     "path",
     "sourceUrl",
@@ -84,6 +85,7 @@ private[gateway] object RecordingRoutes:
     voiceprintThreshold: Option[Double],
     voiceprintMinSpeechS: Option[Int]
   )
+
   private given Decoder[SettingsReq] = Decoder.forProduct2("voiceprintThreshold", "voiceprintMinSpeechS")(
     SettingsReq.apply
   )
@@ -124,7 +126,7 @@ private[gateway] object RecordingRoutes:
             val q = req.params.get("q").map(_.trim).filter(_.nonEmpty)
             RecordingStore.list().flatMap { recs =>
               val filtered = q match
-                case None    => recs
+                case None => recs
                 case Some(s) => recs.filter(_.title.toLowerCase.contains(s.toLowerCase))
               Ok(Json.obj("ok" -> true.asJson, "recordings" -> filtered.map(_.asSummary).asJson))
             }
@@ -150,7 +152,7 @@ private[gateway] object RecordingRoutes:
               case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
               case true =>
                 RecordingStore.read(id).flatMap {
-                  case None    => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                  case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
                   case Some(r) => Ok(Json.obj("ok" -> true.asJson, "recording" -> r.asDetail))
                 }
             }
@@ -165,7 +167,7 @@ private[gateway] object RecordingRoutes:
               case true =>
                 RecordingPanel.tasks(ctx.wsHub).flatMap { tasks =>
                   tasks.cancel(id).flatMap {
-                    case Left(_)  => IO.unit // 已终态：直接走删除
+                    case Left(_) => IO.unit // 已终态：直接走删除
                     case Right(_) => IO.unit
                   } *>
                     RecordingStore.read(id).flatMap {
@@ -189,13 +191,18 @@ private[gateway] object RecordingRoutes:
                 req.attemptAs[Json].value.flatMap { bodyOpt =>
                   val engineId = bodyOpt.toOption
                     .flatMap(_.hcursor.downField("engineId").as[String].toOption)
-                    .map(_.trim).filter(_.nonEmpty)
+                    .map(_.trim)
+                    .filter(_.nonEmpty)
                   RecordingPanel.tasks(ctx.wsHub).flatMap { tasks =>
                     tasks.retry(id, engineId).flatMap {
                       case Left("already running") =>
                         errJson(Status.Conflict, "ALREADY_RUNNING", "transcription is already in progress")
                       case Left("no engine configured") =>
-                        errJson(Status.ServiceUnavailable, "ENGINE_NOT_CONFIGURED", "no transcription engine configured")
+                        errJson(
+                          Status.ServiceUnavailable,
+                          "ENGINE_NOT_CONFIGURED",
+                          "no transcription engine configured"
+                        )
                       case Left(other) =>
                         errJson(Status.NotFound, "RECORDING_NOT_FOUND", other)
                       case Right(rec) => Accepted(Json.obj("ok" -> true.asJson, "recording" -> rec.asSummary))
@@ -266,8 +273,7 @@ private[gateway] object RecordingRoutes:
                     errJson(Status.BadRequest, "BAD_REQUEST", s"invalid payload: ${err.message}")
                   case Right(body) =>
                     val name = body.name.trim
-                    if name.isEmpty then
-                      errJson(Status.BadRequest, "BAD_REQUEST", "name is required")
+                    if name.isEmpty then errJson(Status.BadRequest, "BAD_REQUEST", "name is required")
                     else
                       RecordingStore.read(id).flatMap {
                         case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
@@ -329,17 +335,17 @@ private[gateway] object RecordingRoutes:
             access.ownsResource("recording", id).flatMap {
               case false => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
               case true =>
-                  RecordingStore.read(id).flatMap {
-                    case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
-                    case Some(rec) =>
-                      markdownOf(rec).flatMap { md =>
-                        req.params.get("format").map(_.toLowerCase) match
-                          case Some("json") =>
-                            Ok(Json.obj("ok" -> true.asJson, "markdown" -> md.asJson))
-                          case _ =>
-                            Ok(md)
-                      }
-                  }
+                RecordingStore.read(id).flatMap {
+                  case None => errJson(Status.NotFound, "RECORDING_NOT_FOUND", s"unknown recording $id")
+                  case Some(rec) =>
+                    markdownOf(rec).flatMap { md =>
+                      req.params.get("format").map(_.toLowerCase) match
+                        case Some("json") =>
+                          Ok(Json.obj("ok" -> true.asJson, "markdown" -> md.asJson))
+                        case _ =>
+                          Ok(md)
+                    }
+                }
             }
         }
 
@@ -482,43 +488,45 @@ private[gateway] object RecordingRoutes:
                         )
                       case RecordingEngineProtocol.OpenAICompat =>
                         val probe = new OpenAiRecordingTranscriber(engine.timeoutS)
-                        probe.probeHealth(
-                          TranscribeRequest(
-                            engine = engine,
-                            resolvedKey = key,
-                            audioFile = None,
-                            uploadName = "probe.wav",
-                            mimeType = "audio/wav",
-                            hotwords = Nil,
-                            language = None,
-                            sourceUrl = None
+                        probe
+                          .probeHealth(
+                            TranscribeRequest(
+                              engine = engine,
+                              resolvedKey = key,
+                              audioFile = None,
+                              uploadName = "probe.wav",
+                              mimeType = "audio/wav",
+                              hotwords = Nil,
+                              language = None,
+                              sourceUrl = None
+                            )
                           )
-                        ).flatMap {
-                          case Left(err) =>
-                            val status = err.code match
-                              case TranscribeError.AuthFailed        => Status.Unauthorized
-                              case TranscribeError.EngineUnreachable => Status.BadGateway
-                              case _                                 => Status.BadGateway
-                            IO.pure(
-                              Response[IO](status = status).withEntity(
-                                Json.obj(
-                                  "ok" -> false.asJson,
-                                  "code" -> err.code.asJson,
-                                  "error" -> err.message.asJson
+                          .flatMap {
+                            case Left(err) =>
+                              val status = err.code match
+                                case TranscribeError.AuthFailed => Status.Unauthorized
+                                case TranscribeError.EngineUnreachable => Status.BadGateway
+                                case _ => Status.BadGateway
+                              IO.pure(
+                                Response[IO](status = status).withEntity(
+                                  Json.obj(
+                                    "ok" -> false.asJson,
+                                    "code" -> err.code.asJson,
+                                    "error" -> err.message.asJson
+                                  )
                                 )
                               )
-                            )
-                          case Right(result) =>
-                            Ok(
-                              Json.obj(
-                                "ok" -> true.asJson,
-                                "capabilities" -> result.capabilities.asJson,
-                                "latencyMs" -> result.latencyMs.asJson,
-                                "detail" -> result.detail.asJson,
-                                "maxDurationS" -> result.maxDurationS.asJson
+                            case Right(result) =>
+                              Ok(
+                                Json.obj(
+                                  "ok" -> true.asJson,
+                                  "capabilities" -> result.capabilities.asJson,
+                                  "latencyMs" -> result.latencyMs.asJson,
+                                  "detail" -> result.detail.asJson,
+                                  "maxDurationS" -> result.maxDurationS.asJson
+                                )
                               )
-                            )
-                        }
+                          }
                   }
             }
         }
@@ -533,8 +541,10 @@ private[gateway] object RecordingRoutes:
               case Right(s) =>
                 val thresholdOk = s.voiceprintThreshold.forall(t => t >= 0.0 && t <= 1.0)
                 val minOk = s.voiceprintMinSpeechS.forall(v => v >= 0 && v <= 3600)
-                if !thresholdOk then errJson(Status.BadRequest, "BAD_REQUEST", "voiceprintThreshold must be within [0,1]")
-                else if !minOk then errJson(Status.BadRequest, "BAD_REQUEST", "voiceprintMinSpeechS must be within [0,3600]")
+                if !thresholdOk then
+                  errJson(Status.BadRequest, "BAD_REQUEST", "voiceprintThreshold must be within [0,1]")
+                else if !minOk then
+                  errJson(Status.BadRequest, "BAD_REQUEST", "voiceprintMinSpeechS must be within [0,3600]")
                 else
                   RecordingEngineStore.readConfig().flatMap { cfg =>
                     val next = cfg.copy(
@@ -588,8 +598,8 @@ private[gateway] object RecordingRoutes:
           case Left(resp) => IO.pure(resp)
           case Right(_) =>
             VoiceprintStore.remove(vid).flatMap {
-              case false  => errJson(Status.NotFound, "VOICEPRINT_NOT_FOUND", s"unknown voiceprint $vid")
-              case true   => Ok(Json.obj("ok" -> true.asJson, "id" -> vid.asJson))
+              case false => errJson(Status.NotFound, "VOICEPRINT_NOT_FOUND", s"unknown voiceprint $vid")
+              case true => Ok(Json.obj("ok" -> true.asJson, "id" -> vid.asJson))
             }
         }
     }
@@ -599,8 +609,8 @@ private[gateway] object RecordingRoutes:
   private def roleJson(cfg: RecordingEngineConfig, id: String): Json =
     val role = cfg.roleOf(id) match
       case RecordingEngineRole.Default => "default"
-      case RecordingEngineRole.Backup  => "backup"
-      case RecordingEngineRole.None    => "none"
+      case RecordingEngineRole.Backup => "backup"
+      case RecordingEngineRole.None => "none"
     Json.obj("role" -> role.asJson)
 
   private def settingsJson(cfg: RecordingEngineConfig): Json =
@@ -643,8 +653,7 @@ private[gateway] object RecordingRoutes:
                   val safe = file.replaceAll("\\\\", "/").takeWhile(_ != '/')
                   val target = audioRoot.resolve(safe).normalize()
                   val inside = target.startsWith(audioRoot.normalize()) && !safe.contains("..")
-                  if !inside then
-                    errJson(Status.BadRequest, "UPLOAD_NOT_FOUND", "invalid audio path").map(Left(_))
+                  if !inside then errJson(Status.BadRequest, "UPLOAD_NOT_FOUND", "invalid audio path").map(Left(_))
                   else
                     access.ownsResource("attachment", s"$AudioScope/$safe").flatMap {
                       case false =>
@@ -679,7 +688,9 @@ private[gateway] object RecordingRoutes:
                         val underscore = t.indexOf('_')
                         if underscore > 0 && t.take(underscore).forall(_.isDigit) then t.substring(underscore + 1)
                         else t
-                      val title = body.title.map(_.trim).filter(_.nonEmpty)
+                      val title = body.title
+                        .map(_.trim)
+                        .filter(_.nonEmpty)
                         .getOrElse(if stem.isEmpty then "导入录音" else prettify(stem))
                       collectHotwords(body.hotwords.getOrElse(Nil), body.projectId).flatMap { hotwords =>
                         val rec = RecordingRecord.fresh(
@@ -736,11 +747,18 @@ private[gateway] object RecordingRoutes:
         IO.blocking(Files.createDirectories(audioRoot)) *>
           IO.blocking(Files.deleteIfExists(target)).attempt *>
           // 已存在的同名导出件删除后重提交（AttachmentCommitService 拒绝覆盖既有目标）。
-          Resource.use(IO.blocking(new ByteArrayInputStream(md.getBytes("UTF-8")))) { in =>
-            AttachmentCommitService
-              .at(audioRoot)
-              .commit(access, ResourceKey.from(keyName).fold(_ => ResourceKey.from(s"f_${rec.id}").toOption.get, identity), s"$AudioScope/$keyName", in)
-          }.attempt
+          Resource
+            .use(IO.blocking(new ByteArrayInputStream(md.getBytes("UTF-8")))) { in =>
+              AttachmentCommitService
+                .at(audioRoot)
+                .commit(
+                  access,
+                  ResourceKey.from(keyName).fold(_ => ResourceKey.from(s"f_${rec.id}").toOption.get, identity),
+                  s"$AudioScope/$keyName",
+                  in
+                )
+            }
+            .attempt
       commit.flatMap {
         case Left(err) =>
           errJson(Status.InternalServerError, "EXPORT_IO_ERROR", s"failed to publish markdown: ${err.getMessage}")
@@ -777,6 +795,7 @@ private[gateway] object RecordingRoutes:
 
   /** Resource.use 形状（本文件局部；避免拖全量 cats Resource 语义进来）。 */
   private object Resource:
+
     def use[A <: AutoCloseable, B](acquire: IO[A])(f: A => IO[B]): IO[B] =
       acquire.flatMap { a =>
         f(a).guarantee(IO.blocking(a.close()).void.handleError(_ => ()))

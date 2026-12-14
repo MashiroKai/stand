@@ -10,13 +10,14 @@ import munit.FunSuite
  * hasKey 布尔响应、默认/备用角色互斥、删除联动清槽、阈值设置。
  */
 class RecordingEngineStoreSpec extends FunSuite:
+
   private def leftOf[L, R](e: Either[L, R]): L = e match
-    case Left(l)  => l
+    case Left(l) => l
     case Right(_) => fail("expected Left, got Right")
 
   private def rightOf[L, R](e: Either[L, R]): R = e match
     case Right(r) => r
-    case Left(l)  => fail(s"expected Right, got Left: $l")
+    case Left(l) => fail(s"expected Right, got Left: $l")
 
   private def withDataRoot[A](f: => A): A =
     val tmp = os.temp.dir(prefix = "reng-store-")
@@ -30,14 +31,23 @@ class RecordingEngineStoreSpec extends FunSuite:
   private def patch(json: String): RecordingEngineStore.EnginePatch =
     io.circe.parser.parse(json).toOption.flatMap(p => RecordingEngineStore.parsePatch(p).toOption) match
       case Some(p) => p
-      case None    => fail(s"bad patch fixture: $json")
+      case None => fail(s"bad patch fixture: $json")
 
-  private def createOpenAi(endpoint: String = "http://127.0.0.1:8000/v1/audio/transcriptions"): (RecordingEngineConfig, RecordingEngine) =
+  private def createOpenAi(
+    endpoint: String = "http://127.0.0.1:8000/v1/audio/transcriptions"
+  ): (RecordingEngineConfig, RecordingEngine) =
     val cfg = RecordingEngineConfig.empty
-    val (next, eng) = rightOf(RecordingEngineStore
-      .createEngine(cfg, patch("""{"name":"自建转写服务","protocol":"openai","endpoint":"http://127.0.0.1:8000/v1/audio/transcriptions","apiKey":"sk-plain-secret"}"""), 1L)
-      .unsafeRunSync()
-      )
+    val (next, eng) = rightOf(
+      RecordingEngineStore
+        .createEngine(
+          cfg,
+          patch(
+            """{"name":"自建转写服务","protocol":"openai","endpoint":"http://127.0.0.1:8000/v1/audio/transcriptions","apiKey":"sk-plain-secret"}"""
+          ),
+          1L
+        )
+        .unsafeRunSync()
+    )
     RecordingEngineStore.writeConfig(next).unsafeRunSync()
     (next, eng)
 
@@ -62,23 +72,26 @@ class RecordingEngineStoreSpec extends FunSuite:
     withDataRoot {
       val (cfg, eng) = createOpenAi()
       // 省略 apiKey ⇒ 旧指针保留。
-      val (cfg2, eng2) = rightOf(RecordingEngineStore
-        .updateEngine(cfg, eng.id, patch("""{"model":"moss-transcribe-diarize"}"""), 2L)
-        .unsafeRunSync()
-        )
+      val (cfg2, eng2) = rightOf(
+        RecordingEngineStore
+          .updateEngine(cfg, eng.id, patch("""{"model":"moss-transcribe-diarize"}"""), 2L)
+          .unsafeRunSync()
+      )
       assertEquals(eng2.apiKeyPointer, eng.apiKeyPointer)
       assertEquals(eng2.model, Some("moss-transcribe-diarize"))
       // 显式空 ⇒ 清除。
-      val (cfg3, eng3) = rightOf(RecordingEngineStore
-        .updateEngine(cfg2, eng.id, patch("""{"apiKey":""}"""), 3L)
-        .unsafeRunSync()
-        )
+      val (cfg3, eng3) = rightOf(
+        RecordingEngineStore
+          .updateEngine(cfg2, eng.id, patch("""{"apiKey":""}"""), 3L)
+          .unsafeRunSync()
+      )
       assertEquals(eng3.hasKey, false)
       // 设值 ⇒ 新指针，又是明文不入盘。
-      val (_, eng4) = rightOf(RecordingEngineStore
-        .updateEngine(cfg3, eng.id, patch("""{"apiKey":"sk-second-plain"}"""), 4L)
-        .unsafeRunSync()
-        )
+      val (_, eng4) = rightOf(
+        RecordingEngineStore
+          .updateEngine(cfg3, eng.id, patch("""{"apiKey":"sk-second-plain"}"""), 4L)
+          .unsafeRunSync()
+      )
       assert(eng4.apiKeyPointer.exists(_.startsWith("secret:config-")))
       assert(!os.read(RecordingEngineStore.configPath).contains("sk-second-plain"))
       // endpoint 非法 ⇒ parsePatch 层就拒（进不了 updateEngine，夹具不再走它）。
@@ -90,15 +103,21 @@ class RecordingEngineStoreSpec extends FunSuite:
   test("volcano：必须带 accessToken/appId 才算配置完整；ssdVersion 仅收 200/300") {
     withDataRoot {
       val cfg = RecordingEngineConfig.empty
-      val e1 = leftOf(RecordingEngineStore
-        .createEngine(cfg, patch("""{"name":"火山","protocol":"volcano"}"""), 1L)
-        .unsafeRunSync()
-        )
+      val e1 = leftOf(
+        RecordingEngineStore
+          .createEngine(cfg, patch("""{"name":"火山","protocol":"volcano"}"""), 1L)
+          .unsafeRunSync()
+      )
       assert(e1.contains("accessToken"), e1)
-      val (next, eng) = rightOf(RecordingEngineStore
-        .createEngine(cfg, patch("""{"name":"火山","protocol":"volcano","appId":"app-1","accessToken":"tok-plain"}"""), 1L)
-        .unsafeRunSync()
-        )
+      val (next, eng) = rightOf(
+        RecordingEngineStore
+          .createEngine(
+            cfg,
+            patch("""{"name":"火山","protocol":"volcano","appId":"app-1","accessToken":"tok-plain"}"""),
+            1L
+          )
+          .unsafeRunSync()
+      )
       assertEquals(eng.protocol, RecordingEngineProtocol.Volcano)
       assert(eng.hasToken)
       RecordingEngineStore.writeConfig(next).unsafeRunSync() // createEngine 不写盘；读盘前先落

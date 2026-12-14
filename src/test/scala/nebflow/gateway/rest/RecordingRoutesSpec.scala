@@ -31,10 +31,13 @@ class RecordingRoutesSpec extends CatsEffectSuite:
 
   private final class SeqHandler extends HttpHandler:
     private val posts = scala.collection.mutable.ListBuffer.empty[Array[Byte]]
-    @volatile var healthBody: String = """{"status":"ok","max_duration_s":14400,"voiceprint_model":"campplus-54158b13"}"""
+
+    @volatile var healthBody: String =
+      """{"status":"ok","max_duration_s":14400,"voiceprint_model":"campplus-54158b13"}"""
     @volatile var transcribeBody: String = RecordingRoutesSpec.profilesBody
     @volatile var transcribeStatus: Int = 200
     def postBodies: List[String] = posts.synchronized(posts.toList.map(b => new String(b, StandardCharsets.UTF_8)))
+
     def handle(exchange: HttpExchange): Unit =
       val body = exchange.getRequestBody.readAllBytes()
       if exchange.getRequestMethod == "POST" then posts.synchronized(posts += body)
@@ -97,7 +100,11 @@ class RecordingRoutesSpec extends CatsEffectSuite:
     body: Json,
     acc: SessionRecord
   ): IO[Json] =
-    api(Request[IO](method, Uri.unsafeFromString(uri)).withEntity(body).addCookie(GatewaySessionStore.CookieName, acc.sessionId)).value
+    api(
+      Request[IO](method, Uri.unsafeFromString(uri))
+        .withEntity(body)
+        .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+    ).value
       .flatMap {
         case Some(r) if r.status.code / 100 == 2 => r.as[Json]
         case Some(r) =>
@@ -114,7 +121,12 @@ class RecordingRoutesSpec extends CatsEffectSuite:
     acc: SessionRecord,
     id: String
   ): IO[Json] =
-    api(Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/$id")).addCookie(GatewaySessionStore.CookieName, acc.sessionId)).value
+    api(
+      Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/$id")).addCookie(
+        GatewaySessionStore.CookieName,
+        acc.sessionId
+      )
+    ).value
       .flatMap(_.get.as[Json])
       .flatMap { j =>
         val st = j.hcursor.downField("recording").downField("status").as[String].toOption.getOrElse("")
@@ -165,7 +177,10 @@ class RecordingRoutesSpec extends CatsEffectSuite:
 
           // 2. 上传音频到固定 scope。
           wav = AudioTranscode.silenceWav(1.0)
-          upReq = Request[IO](Method.POST, Uri.unsafeFromString(s"/uploads/single?sessionId=recordings&name=meeting.wav&mimeType=audio/wav"))
+          upReq = Request[IO](
+            Method.POST,
+            Uri.unsafeFromString(s"/uploads/single?sessionId=recordings&name=meeting.wav&mimeType=audio/wav")
+          )
             .withBodyStream(fs2.Stream.emits(wav).covary[IO])
             .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
           upResp <- api(upReq).value
@@ -233,7 +248,19 @@ class RecordingRoutesSpec extends CatsEffectSuite:
           vps <- jsonReq(api, Method.GET, "/voiceprints", Json.Null, acc)
           _ = assertEquals(vps.hcursor.downField("voiceprints").as[List[Json]].toOption.map(_.size), Some(2))
           _ = assertEquals(vps.hcursor.downField("threshold").as[Double], Right(0.6))
-          _ = assertEquals(vps.hcursor.downField("voiceprints").as[List[Json]].toOption.get.head.hcursor.downField("embedding").as[Json].isRight, false)
+          _ = assertEquals(
+            vps.hcursor
+              .downField("voiceprints")
+              .as[List[Json]]
+              .toOption
+              .get
+              .head
+              .hcursor
+              .downField("embedding")
+              .as[Json]
+              .isRight,
+            false
+          )
 
           // 8. 文稿（显示名 = 登记名张老师，非此前的 PATCH 改名老张）。
           tr <- jsonReq(api, Method.GET, s"/recordings/$recId/transcript?format=json", Json.Null, acc)
@@ -260,14 +287,26 @@ class RecordingRoutesSpec extends CatsEffectSuite:
           // 11. 删除：记录、音频、导出件全清。
           del <- jsonReq(api, Method.DELETE, s"/recordings/$recId", Json.Null, acc)
           _ = assertEquals(del.hcursor.downField("ok").as[Boolean], Right(true))
-          afterDel <- api(Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/$recId")).addCookie(GatewaySessionStore.CookieName, acc.sessionId)).value
+          afterDel <- api(
+            Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/$recId"))
+              .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          ).value
           _ = assertEquals(afterDel.map(_.status), Some(Status.NotFound))
           _ = assertEquals(Files.exists(mdFile), false)
           _ = assertEquals(
             Files.exists(tmp.toNIO.resolve("uploads").resolve("recordings").resolve(fileKey)),
             false
           )
-          _ = assertEquals(api(Request[IO](Method.GET, Uri.unsafeFromString("/voiceprints")).addCookie(GatewaySessionStore.CookieName, acc.sessionId)).value.flatMap(_.get.as[Json]).map(j => j.hcursor.downField("voiceprints").as[List[Json]].toOption.get.size).unsafeRunSync(), 2)
+          _ = assertEquals(
+            api(
+              Request[IO](Method.GET, Uri.unsafeFromString("/voiceprints"))
+                .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+            ).value
+              .flatMap(_.get.as[Json])
+              .map(j => j.hcursor.downField("voiceprints").as[List[Json]].toOption.get.size)
+              .unsafeRunSync(),
+            2
+          )
         yield ()).unsafeRunSync()
       }
     finally
@@ -444,12 +483,26 @@ class RecordingRoutesSpec extends CatsEffectSuite:
           api,
           Method.POST,
           "/recording-engines",
-          Json.obj("name" -> "自建".asJson, "protocol" -> "openai".asJson, "endpoint" -> "http://127.0.0.1:9/v1/audio/transcriptions".asJson),
+          Json.obj(
+            "name" -> "自建".asJson,
+            "protocol" -> "openai".asJson,
+            "endpoint" -> "http://127.0.0.1:9/v1/audio/transcriptions".asJson
+          ),
           accA
         )
         // A 建一条记录（无引擎默认不行——先设默认再建，绕开 503）。
         engs <- jsonReq(api, Method.GET, "/recording-engines", Json.Null, accA)
-        engId = engs.hcursor.downField("engines").as[List[Json]].toOption.get.head.hcursor.downField("id").as[String].toOption.get
+        engId = engs.hcursor
+          .downField("engines")
+          .as[List[Json]]
+          .toOption
+          .get
+          .head
+          .hcursor
+          .downField("id")
+          .as[String]
+          .toOption
+          .get
         _ <- jsonReq(api, Method.PUT, "/recording-engines/roles", Json.obj("defaultEngineId" -> engId.asJson), accA)
         upReq = Request[IO](Method.POST, Uri.unsafeFromString("/uploads/single?sessionId=recordings&name=a.wav"))
           .withBodyStream(fs2.Stream.emits(AudioTranscode.silenceWav(0.5)).covary[IO])
@@ -460,7 +513,10 @@ class RecordingRoutesSpec extends CatsEffectSuite:
         imp <- jsonReq(api, Method.POST, "/recordings/import", Json.obj("path" -> fileKey.asJson), accA)
         recId = imp.hcursor.downField("recording").downField("id").as[String].toOption.get
         // B 读 A 的录音 ⇒ 404（资源不暴露存在性）。
-        cross <- api(Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/$recId")).addCookie(GatewaySessionStore.CookieName, accB.sessionId)).value
+        cross <- api(
+          Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/$recId"))
+            .addCookie(GatewaySessionStore.CookieName, accB.sessionId)
+        ).value
         _ = assertEquals(cross.map(_.status), Some(Status.NotFound))
         // A 注册声纹：该引擎没返回 profiles（真实引擎连不上，记录无 profiles）⇒ 409 VOICEPRINT_UNAVAILABLE。
         // （引擎端口不可达 ⇒ 任务很快 failed；cancel 200 或已终态 409 都接受——不与 fiber 竞速。）
@@ -490,6 +546,7 @@ class RecordingRoutesSpec extends CatsEffectSuite:
 end RecordingRoutesSpec
 
 object RecordingRoutesSpec:
+
   /** profilesBody：S01 744 秒（≥30 无提示）、S02 8 秒（<30 有提示）。 */
   val profilesBody: String =
     """{"text":"碲锌镉那一块，逃逸峰看清了吗？看清了。","duration":8.0,

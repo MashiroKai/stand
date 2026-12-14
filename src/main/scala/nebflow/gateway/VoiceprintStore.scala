@@ -34,6 +34,7 @@ final case class VoiceprintEntry(
   sourceRecordingTitle: Option[String],
   registeredAtMs: Long
 ):
+
   /** 响应体形状（契约 §7）：向量不回传，只回维度。 */
   def asJson: Json = Json.obj(
     "id" -> id.asJson,
@@ -47,6 +48,7 @@ final case class VoiceprintEntry(
   )
 
 object VoiceprintEntry:
+
   def parse(j: Json): Option[VoiceprintEntry] =
     val c = j.hcursor
     for
@@ -87,8 +89,10 @@ object VoiceprintStore:
   private def save(entries: List[VoiceprintEntry]): IO[Unit] =
     AtomicJson.write(storePath, Json.obj("voiceprints" -> entries.map(_.toFileJson).asJson).noSpaces)
 
-  extension (e: VoiceprintEntry) private def toFileJson: Json =
-    e.asJson.deepMerge(Json.obj("embedding" -> e.embedding.toList.asJson))
+  extension (e: VoiceprintEntry)
+
+    private def toFileJson: Json =
+      e.asJson.deepMerge(Json.obj("embedding" -> e.embedding.toList.asJson))
 
   /** 新增（改名顺手登记与声纹管理窗共用）。返回落库后的条目（带 id）。 */
   def add(entry: VoiceprintEntry): IO[VoiceprintEntry] =
@@ -166,7 +170,10 @@ object VoiceprintStore:
         bestMatch(p.embedding, p.embeddingModel, entries, threshold).map(m => (p.speaker, m._1, m._2))
       }
     // 同一声纹条目被多个标签命中 ⇒ 只留相似度最高的那个标签（较低者不改名）。
-    val winners = perLabel.groupBy(_._2.id).values.toList
+    val winners = perLabel
+      .groupBy(_._2.id)
+      .values
+      .toList
       .map(claims => claims.maxBy(_._3))
     winners.map(w => (w._1, w._2.id)).toMap
   end autoAssign

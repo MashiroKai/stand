@@ -19,8 +19,9 @@ import scala.jdk.CollectionConverters.*
  * 说话人标签 S01 归一、45000030/55001010 错误映射、凭据指针读取不泄露明文。
  */
 class RecordingVolcanoTranscriberSpec extends FunSuite:
+
   private def leftOf[L, R](e: Either[L, R]): L = e match
-    case Left(l)  => l
+    case Left(l) => l
     case Right(_) => fail("expected Left, got Right")
 
   private final case class Captured(
@@ -33,6 +34,7 @@ class RecordingVolcanoTranscriberSpec extends FunSuite:
       extends HttpHandler:
     private val buf = scala.collection.mutable.ListBuffer.empty[Captured]
     def captured: List[Captured] = buf.synchronized(buf.toList)
+
     def handle(exchange: HttpExchange): Unit =
       val bodyBytes = exchange.getRequestBody.readAllBytes()
       buf.synchronized {
@@ -156,10 +158,11 @@ class RecordingVolcanoTranscriberSpec extends FunSuite:
     val handler = new VolcHandler(200, "20000001", "", "")
     withServer(handler) { server =>
       val svc = new VolcanoRecordingTranscriber
-      val err = leftOf(svc
-        .submit(req(s"http://127.0.0.1:${server.getAddress.getPort}", sourceUrl = None, e = engine()), "rid-x")
-        .unsafeRunSync()
-        )
+      val err = leftOf(
+        svc
+          .submit(req(s"http://127.0.0.1:${server.getAddress.getPort}", sourceUrl = None, e = engine()), "rid-x")
+          .unsafeRunSync()
+      )
       assertEquals(err.code, TranscribeError.PublicUrlRequired)
       assertEquals(handler.captured, Nil) // 未发任何请求
     }
@@ -169,10 +172,11 @@ class RecordingVolcanoTranscriberSpec extends FunSuite:
     val handler = new VolcHandler(200, "45000030", "requested resource not granted", "")
     withServer(handler) { server =>
       val svc = new VolcanoRecordingTranscriber
-      val err = leftOf(svc
-        .submit(req(s"http://127.0.0.1:${server.getAddress.getPort}", e = engine()), "rid-y")
-        .unsafeRunSync()
-        )
+      val err = leftOf(
+        svc
+          .submit(req(s"http://127.0.0.1:${server.getAddress.getPort}", e = engine()), "rid-y")
+          .unsafeRunSync()
+      )
       assertEquals(err.code, TranscribeError.ServiceNotGranted)
       assertEquals(err.fallbackEligible, false)
       assert(err.message.contains("console"), err.message)
@@ -183,10 +187,11 @@ class RecordingVolcanoTranscriberSpec extends FunSuite:
     val handler = new VolcHandler(200, "55001010", "fetch audio timeout", "")
     withServer(handler) { server =>
       val svc = new VolcanoRecordingTranscriber
-      val err = leftOf(svc
-        .submit(req(s"http://127.0.0.1:${server.getAddress.getPort}", e = engine()), "rid-z")
-        .unsafeRunSync()
-        )
+      val err = leftOf(
+        svc
+          .submit(req(s"http://127.0.0.1:${server.getAddress.getPort}", e = engine()), "rid-z")
+          .unsafeRunSync()
+      )
       assertEquals(err.code, TranscribeError.RemoteFetchTimeout)
     }
   }

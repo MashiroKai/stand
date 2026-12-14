@@ -20,6 +20,7 @@ object AudioTranscode:
 
   /** OpenAI 兼容（含 Kai 实测）可直接收的格式。 */
   val PassthroughExts: Set[String] = Set("wav", "flac", "ogg", "mp3")
+
   /** 引擎不收、必须先转码的格式。 */
   val TranscodeExts: Set[String] = Set("m4a", "aac")
 
@@ -69,7 +70,7 @@ object AudioTranscode:
 
   private def runProc(cmd: Seq[Either[String, Path]]): os.CommandResult =
     val args = cmd.map {
-      case Left(s)  => s
+      case Left(s) => s
       case Right(p) => p.toString
     }
     os.proc(args).call(check = false)

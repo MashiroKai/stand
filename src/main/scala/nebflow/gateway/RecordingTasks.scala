@@ -34,6 +34,7 @@ class RecordingTasks(
 
   private val fibers: Ref[IO, Map[String, Fiber[IO, Throwable, Unit]]] = Ref.unsafe(Map.empty)
   private val cancelFlags: Ref[IO, Map[String, Boolean]] = Ref.unsafe(Map.empty)
+
   /** 任务临时件（转码 WAV）登记——失败/取消/完成路径统一清理。 */
   private val tmpFiles: Ref[IO, Map[String, Path]] = Ref.unsafe(Map.empty)
 
@@ -98,7 +99,7 @@ class RecordingTasks(
           fib <- fibers.get.map(_.get(id))
           _ <- fib match
             case Some(f) => f.cancel
-            case None    => IO.unit
+            case None => IO.unit
           _ <- fibers.update(_ - id)
           cancelled <- RecordingStore.save(
             rec.copy(status = RecordingStatus.Cancelled, etaS = None, updatedAtMs = System.currentTimeMillis())
@@ -220,8 +221,8 @@ class RecordingTasks(
       _ <- setStatus(id, RecordingStatus.Submitting, error = None, engine = Some(engine))
       rec0 <- RecordingStore.read(id)
       _ <- rec0 match
-        case None       => IO.raiseError(TaskFailed(TranscribeError(TranscribeError.EngineError, "record vanished")))
-        case Some(_)    => IO.unit
+        case None => IO.raiseError(TaskFailed(TranscribeError(TranscribeError.EngineError, "record vanished")))
+        case Some(_) => IO.unit
       rec = rec0.get
       cancelled0 <- isCancelled(id)
       _ <- if cancelled0 then IO.raiseError(TaskCancelled()) else IO.unit
@@ -256,7 +257,7 @@ class RecordingTasks(
       _ <- if cancelled1 then IO.raiseError(TaskCancelled()) else IO.unit
       _ <- outcome match
         case Left(err) => IO.raiseError(TaskFailed(err))
-        case Right(o)  => completeWithOutcome(id, o, elapsed)
+        case Right(o) => completeWithOutcome(id, o, elapsed)
     yield ()).handleErrorWith {
       case TaskCancelled() =>
         for
@@ -305,7 +306,8 @@ class RecordingTasks(
   private def failWith(id: String, err: TranscribeError): IO[Unit] =
     isCancelled(id).flatMap { cancelledNow =>
       // 取消竞态：取消旗标已置 ⇒ 终态必须是 cancelled 而不是 failed。
-      val status = if cancelledNow || err.code == TranscribeError.Cancelled then RecordingStatus.Cancelled
+      val status =
+        if cancelledNow || err.code == TranscribeError.Cancelled then RecordingStatus.Cancelled
         else RecordingStatus.Failed
       setStatus(
         id,
@@ -355,7 +357,7 @@ class RecordingTasks(
                         tmpFiles.update(m => m + (rec.id -> wav)) *>
                           durationPrecheck(wav, engine)
                             .flatTap {
-                              case Left(_)  => AudioTranscode.deleteQuietly(wav) *> tmpFiles.update(_ - rec.id)
+                              case Left(_) => AudioTranscode.deleteQuietly(wav) *> tmpFiles.update(_ - rec.id)
                               case Right(_) => IO.unit
                             }
                             .map(_.map(_ => PreparedAudio(Some(wav))))
@@ -368,20 +370,21 @@ class RecordingTasks(
     IO.blocking {
       val bytes = Files.readAllBytes(p)
       AudioTranscode.wavDurationS(bytes)
-    }.handleError(_ => None).flatMap { durOpt =>
-      val limit = engine.maxDurationS.getOrElse(14400L)
-      durOpt match
-        case Some(d) if d > limit.toDouble =>
-          IO.pure(
-            Left(
-              TranscribeError(
-                TranscribeError.AudioTooLong,
-                s"audio duration ${d.toInt}s exceeds engine limit ${limit}s; cut the recording shorter"
+    }.handleError(_ => None)
+      .flatMap { durOpt =>
+        val limit = engine.maxDurationS.getOrElse(14400L)
+        durOpt match
+          case Some(d) if d > limit.toDouble =>
+            IO.pure(
+              Left(
+                TranscribeError(
+                  TranscribeError.AudioTooLong,
+                  s"audio duration ${d.toInt}s exceeds engine limit ${limit}s; cut the recording shorter"
+                )
               )
             )
-          )
-        case _ => IO.pure(Right(p))
-    }
+          case _ => IO.pure(Right(p))
+      }
 
   // ── 两协议执行腿 ──────────────────────────────────────────────────────────
 
@@ -422,26 +425,28 @@ class RecordingTasks(
       case Some(existing) =>
         pollLoop(engine, key, transcriber, existing, id)
       case None =>
-        transcriber.submit(
-          TranscribeRequest(
-            engine = engine,
-            resolvedKey = key,
-            audioFile = None,
-            uploadName = uploadNameOf(rec),
-            mimeType = rec.mimeType.getOrElse("application/octet-stream"),
-            hotwords = rec.hotwords,
-            language = None,
-            sourceUrl = rec.sourceUrl
-          ),
-          rid
-        ).flatMap {
-          case Left(err) => IO.pure(Left(err))
-          case Right(newRid) =>
-            RecordingStore.read(id).flatMap {
-              case Some(r) => RecordingStore.save(r.copy(remoteTaskId = Some(newRid))).void
-              case None    => IO.unit
-            } *> pollLoop(engine, key, transcriber, newRid, id)
-        }
+        transcriber
+          .submit(
+            TranscribeRequest(
+              engine = engine,
+              resolvedKey = key,
+              audioFile = None,
+              uploadName = uploadNameOf(rec),
+              mimeType = rec.mimeType.getOrElse("application/octet-stream"),
+              hotwords = rec.hotwords,
+              language = None,
+              sourceUrl = rec.sourceUrl
+            ),
+            rid
+          )
+          .flatMap {
+            case Left(err) => IO.pure(Left(err))
+            case Right(newRid) =>
+              RecordingStore.read(id).flatMap {
+                case Some(r) => RecordingStore.save(r.copy(remoteTaskId = Some(newRid))).void
+                case None => IO.unit
+              } *> pollLoop(engine, key, transcriber, newRid, id)
+          }
 
   private def pollLoop(
     engine: RecordingEngine,
@@ -465,7 +470,7 @@ class RecordingTasks(
         case false =>
           transcriber.query(engine, key, rid).flatMap {
             case VolcanoRecordingTranscriber.Done(outcome) => IO.pure(Right(outcome))
-            case VolcanoRecordingTranscriber.Failed(err)   => IO.pure(Left(err))
+            case VolcanoRecordingTranscriber.Failed(err) => IO.pure(Left(err))
             case VolcanoRecordingTranscriber.Pending =>
               IO.sleep(interval) *> step((interval * 3L / 2L).min(PollMax), elapsed + interval)
           }
@@ -525,10 +530,12 @@ class RecordingTasks(
               RecordingStore.read(id).flatMap {
                 case Some(r) if r.status == RecordingStatus.Running && progress > r.progress =>
                   val eta = math.max(0, ((expectedMs - elapsed) / 1000).toInt)
-                  RecordingStore.saveAndBroadcast(
-                    r.copy(progress = progress, etaS = Some(eta), updatedAtMs = System.currentTimeMillis()),
-                    wsHub
-                  ).void
+                  RecordingStore
+                    .saveAndBroadcast(
+                      r.copy(progress = progress, etaS = Some(eta), updatedAtMs = System.currentTimeMillis()),
+                      wsHub
+                    )
+                    .void
                 case _ => IO.unit
               } *> tick(started)
             }
@@ -540,9 +547,7 @@ class RecordingTasks(
 
 // ── 任务层私有哨兵 ──────────────────────────────────────────────────────────
 
-private final case class TaskCancelled()
-    extends RuntimeException("recording task cancelled")
-    with NoStackTrace
+private final case class TaskCancelled() extends RuntimeException("recording task cancelled") with NoStackTrace
 
 private final case class TaskFailed(val err: TranscribeError)
     extends RuntimeException(s"${err.code}: ${err.message}")
@@ -559,7 +564,7 @@ object RecordingPanel:
   def tasks(wsHub: WsHub): IO[RecordingTasks] =
     instanceRef.get.flatMap {
       case Some(t) => IO.pure(t)
-      case None    => initialize(wsHub)
+      case None => initialize(wsHub)
     }
 
   /** 显式初始化（GatewayMain 启动腿与测试 fixture 共用）。 */

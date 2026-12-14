@@ -110,7 +110,8 @@ final case class RecordingRecord(
 
   /** 显示名：改名映射优先，其次自动认人的名字，否则原始标签。 */
   def displaySpeaker(label: String, voiceprintNameOf: String => Option[String]): String =
-    speakerNames.get(label)
+    speakerNames
+      .get(label)
       .orElse(autoNamedBy.get(label).flatMap(voiceprintNameOf))
       .getOrElse(label)
 
@@ -275,7 +276,9 @@ object RecordingStore:
   def delete(id: String): IO[Boolean] =
     IO.blocking {
       val p = pathOf(id)
-      if os.exists(p) then { os.remove(p); true } else false
+      if os.exists(p) then
+        os.remove(p); true
+      else false
     }.handleError(_ => false)
 
   /** 记录指向的 uploads 音频与导出 md 是否存在。 */

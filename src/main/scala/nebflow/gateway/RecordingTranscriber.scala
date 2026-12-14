@@ -63,7 +63,7 @@ object RecordingTranscriber:
         case None =>
           write(s"""Content-Disposition: form-data; name="${p.name}"\r\n\r\n""")
       p.value match
-        case Left(s)  => write(s)
+        case Left(s) => write(s)
         case Right(b) => out.write(b)
       write("\r\n")
     }

@@ -137,7 +137,7 @@ object RecordingEngineStore:
   def parsePatch(j: Json): Either[String, EnginePatch] =
     def optStrField(name: String): Either[String, Option[Option[String]]] =
       j.hcursor.downField(name).as[Option[String]] match
-        case Left(_)  => Left(s"field '$name' must be a string if present")
+        case Left(_) => Left(s"field '$name' must be a string if present")
         case Right(v) => Right(v.map(s => Option(s.trim).filter(_.nonEmpty)))
     def plainOpt(name: String): Either[String, Option[String]] =
       j.hcursor.downField(name).as[Option[String]] match
@@ -155,12 +155,11 @@ object RecordingEngineStore:
       apiKey <- optStrField("apiKey")
       appId <- optStrField("appId")
       accessToken <- optStrField("accessToken")
-      maxDurationS <- {
+      maxDurationS <-
         val v = j.hcursor.downField("maxDurationS").as[Option[Long]]
         v match
-          case Left(_)  => Left("field 'maxDurationS' must be a number if present")
+          case Left(_) => Left("field 'maxDurationS' must be a number if present")
           case Right(o) => Right(o.map(Some(_)))
-      }
       timeoutS <-
         j.hcursor.downField("timeoutS").as[Option[Int]] match
           case Left(_) => Left("field 'timeoutS' must be a number if present")
@@ -190,8 +189,8 @@ object RecordingEngineStore:
     val id = s"reng-${UUID.randomUUID().toString.take(8)}"
     val proto = patch.protocol.getOrElse(RecordingEngineProtocol.OpenAICompat)
     applyPatch(cfg, None, patch, id, proto, nowMs).map {
-      case Left(err)   => Left(err)
-      case Right(eng)  => Right((cfg.copy(engines = cfg.engines :+ eng), eng))
+      case Left(err) => Left(err)
+      case Right(eng) => Right((cfg.copy(engines = cfg.engines :+ eng), eng))
     }
 
   /** 更新引擎（update）：省略=保留旧值；显式空=清除；设值=覆写（#295 A2 同款语义）。 */
@@ -206,7 +205,7 @@ object RecordingEngineStore:
       case Some(old) =>
         val proto = patch.protocol.getOrElse(old.protocol)
         applyPatch(cfg, Some(old), patch, id, proto, nowMs).map {
-          case Left(err)  => Left(err)
+          case Left(err) => Left(err)
           case Right(eng) =>
             val others = cfg.engines.filterNot(_.id == id)
             Right((cfg.copy(engines = others :+ eng), eng))
@@ -223,13 +222,13 @@ object RecordingEngineStore:
   ): IO[Either[String, RecordingEngine]] =
     def strField(field: Option[Option[String]], oldVal: Option[String]): Option[String] =
       field match
-        case None            => oldVal
-        case Some(None)      => None
-        case Some(Some(v))   => Some(v)
+        case None => oldVal
+        case Some(None) => None
+        case Some(Some(v)) => Some(v)
     def secretField(field: Option[Option[String]], oldPointer: Option[String]): IO[Option[String]] =
       field match
-        case None          => IO.pure(oldPointer)
-        case Some(None)    => IO.pure(None)
+        case None => IO.pure(oldPointer)
+        case Some(None) => IO.pure(None)
         case Some(Some(v)) => IO.blocking(ConfigCredentialStore.persist(PathUtil.dataRoot, v)).map(Some(_))
 
     val baseName =
@@ -250,7 +249,7 @@ object RecordingEngineStore:
           appId = strField(patch.appId, old.map(_.appId).flatten),
           accessTokenPointer = tokenP,
           maxDurationS = patch.maxDurationS match
-            case None    => old.flatMap(_.maxDurationS)
+            case None => old.flatMap(_.maxDurationS)
             case Some(v) => v
           ,
           timeoutS = patch.timeoutS.getOrElse(old.map(_.timeoutS).getOrElse(3600)),
@@ -299,9 +298,10 @@ object RecordingEngineStore:
     yield cfg.copy(defaultEngineId = defaultId, backupEngineId = backupId)
 
   extension (o: Option[String])
+
     private def traverse_[B](f: String => Either[String, B]): Either[String, Unit] =
       o match
-        case None    => Right(())
+        case None => Right(())
         case Some(v) => f(v).map(_ => ())
 
   /**
@@ -312,7 +312,7 @@ object RecordingEngineStore:
   def resolveCredential(e: RecordingEngine): IO[Option[String]] =
     val pointer = e.protocol match
       case RecordingEngineProtocol.OpenAICompat => e.apiKeyPointer
-      case RecordingEngineProtocol.Volcano      => e.accessTokenPointer.orElse(e.apiKeyPointer)
+      case RecordingEngineProtocol.Volcano => e.accessTokenPointer.orElse(e.apiKeyPointer)
     pointer match
       case None => IO.pure(None)
       case Some(p) =>

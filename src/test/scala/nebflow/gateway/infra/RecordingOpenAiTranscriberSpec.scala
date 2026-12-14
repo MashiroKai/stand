@@ -20,8 +20,9 @@ import scala.jdk.CollectionConverters.*
  * 读数（null ⇒ 不支持声纹）。
  */
 class RecordingOpenAiTranscriberSpec extends FunSuite:
+
   private def leftOf[L, R](e: Either[L, R]): L = e match
-    case Left(l)  => l
+    case Left(l) => l
     case Right(_) => fail("expected Left, got Right")
 
   private final case class Captured(contentType: String, body: Array[Byte], path: String)
@@ -29,6 +30,7 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
   private final class RecordingHandler(status: Int, responseBody: String) extends HttpHandler:
     private val buf = scala.collection.mutable.ListBuffer.empty[Captured]
     def captured: List[Captured] = buf.synchronized(buf.toList)
+
     def handle(exchange: HttpExchange): Unit =
       val body = exchange.getRequestBody.readAllBytes()
       buf.synchronized {
@@ -170,7 +172,9 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
     withServer(handler) { server =>
       val svc = new OpenAiRecordingTranscriber(60)
       val r = svc
-        .transcribe(req(s"http://127.0.0.1:${server.getAddress.getPort}/v1/audio/transcriptions", hotwords = List("碲锌镉", "逃逸峰")))
+        .transcribe(
+          req(s"http://127.0.0.1:${server.getAddress.getPort}/v1/audio/transcriptions", hotwords = List("碲锌镉", "逃逸峰"))
+        )
         .unsafeRunSync()
       assertEquals(r.isRight, true)
       val cap = handler.captured.head
@@ -189,10 +193,11 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
     val handler = new RecordingHandler(413, "too long")
     withServer(handler) { server =>
       val svc = new OpenAiRecordingTranscriber(60)
-      val err = leftOf(svc
-        .transcribe(req(s"http://127.0.0.1:${server.getAddress.getPort}/v1/audio/transcriptions"))
-        .unsafeRunSync()
-        )
+      val err = leftOf(
+        svc
+          .transcribe(req(s"http://127.0.0.1:${server.getAddress.getPort}/v1/audio/transcriptions"))
+          .unsafeRunSync()
+      )
       assertEquals(err.code, TranscribeError.AudioTooLong)
       assertEquals(err.fallbackEligible, false)
     }
@@ -202,10 +207,11 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
     val handler = new RecordingHandler(401, "bad key")
     withServer(handler) { server =>
       val svc = new OpenAiRecordingTranscriber(60)
-      val err = leftOf(svc
-        .transcribe(req(s"http://127.0.0.1:${server.getAddress.getPort}/v1/audio/transcriptions"))
-        .unsafeRunSync()
-        )
+      val err = leftOf(
+        svc
+          .transcribe(req(s"http://127.0.0.1:${server.getAddress.getPort}/v1/audio/transcriptions"))
+          .unsafeRunSync()
+      )
       assertEquals(err.code, TranscribeError.AuthFailed)
       assertEquals(err.fallbackEligible, true)
     }

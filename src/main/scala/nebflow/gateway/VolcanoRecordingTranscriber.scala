@@ -128,7 +128,11 @@ object VolcanoRecordingTranscriber:
         var order: List[String] = Nil
         val segments = utterances.flatMap { u =>
           val uc = u.hcursor
-          val rawSpk = uc.downField("additions").downField("speaker").as[String].toOption
+          val rawSpk = uc
+            .downField("additions")
+            .downField("speaker")
+            .as[String]
+            .toOption
             .orElse(uc.downField("speaker_id").as[String].toOption)
             .orElse(uc.downField("speaker").as[String].toOption)
             .map(_.trim)
@@ -140,8 +144,14 @@ object VolcanoRecordingTranscriber:
           val norm = rawSpk.map(spk => s"S%02d".format(order.indexOf(spk) + 1))
           Some(TranscriptSegment(num("start_time"), num("end_time"), norm, text0))
         }
-        val duration = c.downField("audio_info").downField("duration").as[Json].toOption
-          .flatMap(_.asNumber).flatMap(n => Option(n.toDouble)).map(_ / 1000.0)
+        val duration = c
+          .downField("audio_info")
+          .downField("duration")
+          .as[Json]
+          .toOption
+          .flatMap(_.asNumber)
+          .flatMap(n => Option(n.toDouble))
+          .map(_ / 1000.0)
         Right(
           TranscriptionOutcome(
             text = text,
@@ -193,7 +203,14 @@ final class VolcanoRecordingTranscriber:
     val s = resp.statusCode
     val api = Option(resp.apiStatus).getOrElse("").trim
     if s == 401 || s == 403 then
-      Left(TranscribeError(TranscribeError.AuthFailed, s"volcano rejected credentials (HTTP $s)", Some(s), fallbackEligible = true))
+      Left(
+        TranscribeError(
+          TranscribeError.AuthFailed,
+          s"volcano rejected credentials (HTTP $s)",
+          Some(s),
+          fallbackEligible = true
+        )
+      )
     else if api == CodeServiceNotGranted then Left(mapStatusError(api, resp.apiMessage, s))
     else if api == CodeRemoteFetchTimeout then Left(mapStatusError(api, resp.apiMessage, s))
     else if s >= 200 && s < 300 && (api.isEmpty || api == CodeDone || ProcessingCodes.contains(api)) then Right(())
@@ -223,7 +240,11 @@ final class VolcanoRecordingTranscriber:
         }
 
   /** 轮询一步：Done / Pending / Failed。 */
-  def query(engine: RecordingEngine, resolvedToken: Option[String], rid: String): IO[VolcanoRecordingTranscriber.QueryStep] =
+  def query(
+    engine: RecordingEngine,
+    resolvedToken: Option[String],
+    rid: String
+  ): IO[VolcanoRecordingTranscriber.QueryStep] =
     val headers = authHeaders(engine, resolvedToken, rid) + ("Content-Type" -> "application/json")
     send(post(s"${baseOf(engine)}/query", headers, "{}")).map {
       case Left(err) => VolcanoRecordingTranscriber.Failed(err)
@@ -231,7 +252,12 @@ final class VolcanoRecordingTranscriber:
         val api = Option(resp.apiStatus).getOrElse("").trim
         if resp.statusCode == 401 || resp.statusCode == 403 then
           VolcanoRecordingTranscriber.Failed(
-            TranscribeError(TranscribeError.AuthFailed, s"volcano rejected credentials (HTTP ${resp.statusCode})", Some(resp.statusCode), fallbackEligible = true)
+            TranscribeError(
+              TranscribeError.AuthFailed,
+              s"volcano rejected credentials (HTTP ${resp.statusCode})",
+              Some(resp.statusCode),
+              fallbackEligible = true
+            )
           )
         else if api == CodeDone then
           parseResult(resp.body, rid) match
@@ -245,8 +271,8 @@ final class VolcanoRecordingTranscriber:
         else if ProcessingCodes.contains(api) then VolcanoRecordingTranscriber.Pending
         else
           classify(resp) match
-            case Right(_)    => VolcanoRecordingTranscriber.Pending // 2xx 但无结果体：继续轮
-            case Left(err)   => VolcanoRecordingTranscriber.Failed(err)
+            case Right(_) => VolcanoRecordingTranscriber.Pending // 2xx 但无结果体：继续轮
+            case Left(err) => VolcanoRecordingTranscriber.Failed(err)
     }
 
 end VolcanoRecordingTranscriber

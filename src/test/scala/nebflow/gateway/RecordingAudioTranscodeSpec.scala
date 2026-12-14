@@ -10,13 +10,14 @@ import java.nio.file.Files
  * （缺失时如实断言报错路径，不作为失败）。
  */
 class RecordingAudioTranscodeSpec extends FunSuite:
+
   private def leftOf[L, R](e: Either[L, R]): L = e match
-    case Left(l)  => l
+    case Left(l) => l
     case Right(_) => fail("expected Left, got Right")
 
   private def rightOf[L, R](e: Either[L, R]): R = e match
     case Right(r) => r
-    case Left(l)  => fail(s"expected Right, got Left: $l")
+    case Left(l) => fail(s"expected Right, got Left: $l")
 
   test("classify：WAV/FLAC/OGG/MP3 直通；M4A/AAC 转 WAV；其它拒（UNSUPPORTED_FORMAT）") {
     assertEquals(AudioTranscode.classify("meeting.wav"), Right(AudioTranscode.Passthrough))
@@ -32,17 +33,30 @@ class RecordingAudioTranscodeSpec extends FunSuite:
   }
 
   test("buildCommand：ffmpeg -y -i <in> -vn -ac 1 -ar 16000 <out>（16k 单声道）") {
-    val cmd = AudioTranscode.buildCommand(
-      "ffmpeg",
-      java.nio.file.Path.of("/in/a.m4a"),
-      java.nio.file.Path.of("/tmp/out.wav")
-    ).map {
-      case Left(s)  => s
-      case Right(p) => p.toString
-    }
+    val cmd = AudioTranscode
+      .buildCommand(
+        "ffmpeg",
+        java.nio.file.Path.of("/in/a.m4a"),
+        java.nio.file.Path.of("/tmp/out.wav")
+      )
+      .map {
+        case Left(s) => s
+        case Right(p) => p.toString
+      }
     assertEquals(
       cmd,
-      Seq("ffmpeg", "-y", "-i", "/in/a.m4a".replace('/', java.io.File.separatorChar), "-vn", "-ac", "1", "-ar", "16000", "/tmp/out.wav".replace('/', java.io.File.separatorChar))
+      Seq(
+        "ffmpeg",
+        "-y",
+        "-i",
+        "/in/a.m4a".replace('/', java.io.File.separatorChar),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "/tmp/out.wav".replace('/', java.io.File.separatorChar)
+      )
     )
   }
 

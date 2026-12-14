@@ -62,8 +62,7 @@ object OpenAiRecordingTranscriber:
    */
   def parseVerboseJson(body: String): Either[TranscribeError, TranscriptionOutcome] =
     val trimmed = Option(body).getOrElse("").trim
-    if trimmed.isEmpty then
-      Left(TranscribeError(TranscribeError.EngineError, "empty response body from engine"))
+    if trimmed.isEmpty then Left(TranscribeError(TranscribeError.EngineError, "empty response body from engine"))
     else
       parse(trimmed) match
         case Right(json) =>
@@ -104,7 +103,12 @@ object OpenAiRecordingTranscriber:
   def mapHttpError(status: Int, body: String): TranscribeError =
     status match
       case 401 | 403 =>
-        TranscribeError(TranscribeError.AuthFailed, s"engine rejected credentials (HTTP $status)", Some(status), fallbackEligible = true)
+        TranscribeError(
+          TranscribeError.AuthFailed,
+          s"engine rejected credentials (HTTP $status)",
+          Some(status),
+          fallbackEligible = true
+        )
       case 413 =>
         TranscribeError(
           TranscribeError.AudioTooLong,
@@ -134,9 +138,7 @@ object OpenAiRecordingTranscriber:
     parse(Option(body).getOrElse("").trim).toOption.map { json =>
       val c = json.hcursor
       val status = c.downField("status").as[String].toOption.getOrElse("")
-      val vp = c.downField("voiceprint_model").as[Json].toOption.flatMap(j =>
-        j.asString.map(_.trim).filter(_.nonEmpty)
-      )
+      val vp = c.downField("voiceprint_model").as[Json].toOption.flatMap(j => j.asString.map(_.trim).filter(_.nonEmpty))
       val maxDur = c.downField("max_duration_s").as[Long].toOption
       HealthReadout(ok = status.equalsIgnoreCase("ok"), voiceprintModel = vp, maxDurationS = maxDur)
     }

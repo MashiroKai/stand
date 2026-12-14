@@ -24,13 +24,14 @@ enum RecordingEngineProtocol:
 
   def value: String = this match
     case RecordingEngineProtocol.OpenAICompat => "openai"
-    case RecordingEngineProtocol.Volcano      => "volcano"
+    case RecordingEngineProtocol.Volcano => "volcano"
 
 object RecordingEngineProtocol:
+
   def parse(raw: String): Option[RecordingEngineProtocol] = raw.trim.toLowerCase match
-    case "openai"  => Some(RecordingEngineProtocol.OpenAICompat)
+    case "openai" => Some(RecordingEngineProtocol.OpenAICompat)
     case "volcano" => Some(RecordingEngineProtocol.Volcano)
-    case _         => None
+    case _ => None
 
 /** 引擎用途（示意 v2 画面 7「用途：默认 / 备用」）。 */
 enum RecordingEngineRole:
@@ -48,26 +49,27 @@ enum RecordingStatus:
   case Cancelled
 
   def value: String = this match
-    case RecordingStatus.Queued     => "queued"
+    case RecordingStatus.Queued => "queued"
     case RecordingStatus.Submitting => "submitting"
-    case RecordingStatus.Running    => "running"
-    case RecordingStatus.Completed  => "completed"
-    case RecordingStatus.Failed     => "failed"
-    case RecordingStatus.Cancelled  => "cancelled"
+    case RecordingStatus.Running => "running"
+    case RecordingStatus.Completed => "completed"
+    case RecordingStatus.Failed => "failed"
+    case RecordingStatus.Cancelled => "cancelled"
 
   def isTerminal: Boolean = this match
     case RecordingStatus.Completed | RecordingStatus.Failed | RecordingStatus.Cancelled => true
-    case _                                                                              => false
+    case _ => false
 
 object RecordingStatus:
+
   def parse(raw: String): Option[RecordingStatus] = raw.trim.toLowerCase match
-    case "queued"     => Some(RecordingStatus.Queued)
+    case "queued" => Some(RecordingStatus.Queued)
     case "submitting" => Some(RecordingStatus.Submitting)
-    case "running"    => Some(RecordingStatus.Running)
-    case "completed"  => Some(RecordingStatus.Completed)
-    case "failed"     => Some(RecordingStatus.Failed)
-    case "cancelled"  => Some(RecordingStatus.Cancelled)
-    case _            => None
+    case "running" => Some(RecordingStatus.Running)
+    case "completed" => Some(RecordingStatus.Completed)
+    case "failed" => Some(RecordingStatus.Failed)
+    case "cancelled" => Some(RecordingStatus.Cancelled)
+    case _ => None
 
 /** 引擎能力标记（示意 v2「每种带一份默认能力表；点测试连通时用实测结果覆盖」）。 */
 final case class RecordingCapabilities(
@@ -76,6 +78,7 @@ final case class RecordingCapabilities(
   terms: Boolean,
   voiceprint: Boolean
 ):
+
   def asJson: Json = Json.obj(
     "diarization" -> diarization.asJson,
     "timestamps" -> timestamps.asJson,
@@ -107,6 +110,7 @@ final case class TranscriptSegment(
   speaker: Option[String],
   text: String
 ):
+
   def asJson: Json = Json.obj(
     "start" -> start.map(_.round).asJson,
     "end" -> end.map(_.round).asJson,
@@ -115,10 +119,10 @@ final case class TranscriptSegment(
   )
 
 object TranscriptSegment:
+
   def parse(j: Json): Option[TranscriptSegment] =
     val c = j.hcursor
-    for
-      text <- c.downField("text").as[String].toOption
+    for text <- c.downField("text").as[String].toOption
     yield
       def num(name: String): Option[Double] =
         c.downField(name).as[Json].toOption.flatMap(_.asNumber).flatMap(n => Option(n.toDouble))
@@ -137,6 +141,7 @@ final case class SpeakerProfileData(
 )
 
 object SpeakerProfileData:
+
   def parse(j: Json): Option[SpeakerProfileData] =
     val c = j.hcursor
     for
@@ -156,6 +161,7 @@ final case class RecordingErrorInfo(code: String, message: String):
   def asJson: Json = Json.obj("code" -> code.asJson, "message" -> message.asJson)
 
 object RecordingErrorInfo:
+
   def parse(j: Json): Option[RecordingErrorInfo] =
     for
       code <- j.hcursor.downField("code").as[String].toOption
@@ -181,6 +187,7 @@ final case class RecordingEngine(
   ssdVersion: Int = 200,
   createdAtMs: Long
 ):
+
   /** 响应体形状（契约 §2）：凭据只见布尔。 */
   def asJson: Json =
     Json.obj(
@@ -248,6 +255,7 @@ final case class TranscriptionOutcome(
   raw: Json
 ):
   def capabilities: RecordingCapabilities = RecordingCapabilities.detect(segments, speakerProfiles)
+
   def truncatedText: Boolean =
     raw.hcursor.downField("truncated").as[Boolean].toOption.getOrElse(false)
 
@@ -261,17 +269,17 @@ final case class TranscribeError(
 
 object TranscribeError:
   // 契约 §3/§4/§9 错误码枚举（前端可行动语义见 api-contract.md）。
-  val EngineUnreachable = "ENGINE_UNREACHABLE"     // 连不上/超时 —— 自动换备用
-  val AuthFailed = "AUTH_FAILED"                  // 401/403 —— 自动换备用
-  val HttpError = "HTTP_ERROR"                    // 其它非 200
-  val AudioTooLong = "AUDIO_TOO_LONG"             // 413 / 超时长上限 —— 不自动换（切短后分次提交）
-  val Truncated = "TRUNCATED"                     // truncated=true，文稿残缺按失败（设计稿 §6）
-  val CredentialsMissing = "CREDENTIALS_MISSING"  // 凭据缺失，该引擎不可选
-  val PublicUrlRequired = "PUBLIC_URL_REQUIRED"   // 火山：无公网直链
-  val ServiceNotGranted = "SERVICE_NOT_GRANTED"   // 火山 45000030：控制台未开通
+  val EngineUnreachable = "ENGINE_UNREACHABLE" // 连不上/超时 —— 自动换备用
+  val AuthFailed = "AUTH_FAILED" // 401/403 —— 自动换备用
+  val HttpError = "HTTP_ERROR" // 其它非 200
+  val AudioTooLong = "AUDIO_TOO_LONG" // 413 / 超时长上限 —— 不自动换（切短后分次提交）
+  val Truncated = "TRUNCATED" // truncated=true，文稿残缺按失败（设计稿 §6）
+  val CredentialsMissing = "CREDENTIALS_MISSING" // 凭据缺失，该引擎不可选
+  val PublicUrlRequired = "PUBLIC_URL_REQUIRED" // 火山：无公网直链
+  val ServiceNotGranted = "SERVICE_NOT_GRANTED" // 火山 45000030：控制台未开通
   val RemoteFetchTimeout = "REMOTE_FETCH_TIMEOUT" // 火山 55001010：取不到该链接
-  val EngineError = "ENGINE_ERROR"                // 火山其它业务错误
-  val FfmpegMissing = "FFMPEG_MISSING"            // 本机无 ffmpeg，M4A/AAC 转不了
-  val UnsupportedFormat = "UNSUPPORTED_FORMAT"    // 白名单外格式
+  val EngineError = "ENGINE_ERROR" // 火山其它业务错误
+  val FfmpegMissing = "FFMPEG_MISSING" // 本机无 ffmpeg，M4A/AAC 转不了
+  val UnsupportedFormat = "UNSUPPORTED_FORMAT" // 白名单外格式
   val Cancelled = "CANCELLED"
-  val Interrupted = "INTERRUPTED"                 // 进程重启打断（可重试）
+  val Interrupted = "INTERRUPTED" // 进程重启打断（可重试）
