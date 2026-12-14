@@ -6,6 +6,8 @@ import nebflow.shared.NebflowLogger
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
+import scala.concurrent.duration.*
+
 /**
  * 重启**意图**（graceful-restart-resume 实现批 B1；设计 `openspec/changes/graceful-restart-resume/
  * design.md` §8 的冻结形状）。
@@ -43,11 +45,12 @@ enum InstallPhase(val wire: String):
 /**
  * 重启相位（设计 §4 的 8 态里属于**回执**的四态）。
  *
- * B1 不经过 [[Yielding]]（park 信号与窗口属实现批 B2）：受理即 `Switching`——此刻真
- * 为真的只有「切换已开始」，不是「任务已停在安全点」。
+ * B1 受理即 `Switching`（无 park 相位）。B2 起经 [[Yielding]]：受理那一刻会话还在
+ * 让出期（广播已发、窗口在跑、准入仍开），回执里就写 `Yielding`；窗口结束、切换链
+ * 真正启动那一刻才写 `Switching`。之后 `HandedOver` / `Aborted` 语义不变。
  */
 enum RestartPhase(val wire: String):
-  /** 边界让出期（B2 才进入；B1 保留枚举值以守住冻结形状）。 */
+  /** 边界让出期（park 信号已广播、窗口在跑；准入仍未关）。 */
   case Yielding extends RestartPhase("yielding")
 
   /** 已受理，切换链在跑（B1 的受理相位）。 */
@@ -66,19 +69,20 @@ final case class BgDisposition(jobId: String, kind: String, device: Option[Strin
  * 重启回执（设计 §8 冻结形状）——**同步返回**、秒级：受理方立刻能回答用户「已受理」，
  * 不再用「正在等待任务结束」占位。
  *
- * B1 阶段 `parked` / `unparked` / `bgDisposition` 恒为空（park 与 bg 处置分别在 B2 / B4
- * 落地），`phase` 不经过 `Yielding`。
+ * B2 起 `parked` / `unparked` 填实（门等 park 窗口结束后才返回回执），`parkWindowMs`
+ * 取**实际生效**值；`phase` 经 `Yielding` → `Switching`（返回那一刻是什么相位就写
+ * 什么，不提前写）。`bgDisposition` 仍恒为空（B4 落地）。
  */
 final case class RestartReceipt(
   /** 幂等合并时**同一** id（GRR-SCN-002）。 */
   restartId: String,
   acceptedAtMs: Long,
   intent: Intent,
-  /** park 窗口（B2 生效；B1 只作回执读数）。 */
+  /** 实际生效的 park 窗口（prop `stand.restart.parkWindowMs`，默认 3000，硬上限 10000）。 */
   parkWindowMs: Long,
-  /** 已到边界的会话 id（B2 填）。 */
+  /** 已到工具边界的会话 id（窗口内让出成功）。 */
   parked: List[String],
-  /** 窗口到期未到边界的会话 id（B2 填，启动后按 recovered-after-crash 收尾）。 */
+  /** 窗口到期未到边界的会话 id（照走不中止；启动后按 recovered-after-crash 收尾）。 */
   unparked: List[String],
   bgDisposition: List[BgDisposition],
   phase: RestartPhase
@@ -100,11 +104,27 @@ object GracefulRestart:
 
   private val logger = NebflowLogger.forName("nebflow.hotrestart")
 
-  /** park 窗口缺省 3 秒（设计 §13-1 已自决；B2 接 prop `stand.restart.parkWindowMs`）。 */
+  /** park 窗口缺省 3 秒（设计 §13-1 已自决）。 */
   val DefaultParkWindowMs: Long = 3000L
 
-  /** park 窗口硬上限 10 秒（设计 §13-1；B2 生效，B1 只作回执读数上界）。 */
+  /** park 窗口硬上限 10 秒（设计 §13-1）。 */
   val MaxParkWindowMs: Long = 10000L
+
+  /** 覆盖窗口的 system prop（设计 §4 状态 2）。 */
+  val ParkWindowProp: String = "stand.restart.parkWindowMs"
+
+  /**
+   * **实际生效**的 park 窗口：prop `stand.restart.parkWindowMs`（缺省 3000）夹在
+   * `(0, MaxParkWindowMs]`——非数字/非正数回落缺省，超过硬上限按上限收口。回执里的
+   * `parkWindowMs` 与编排器实际等待的时长都取本值（单点，禁两处各算一次）。
+   */
+  def parkWindowMs: Long =
+    sys.props
+      .get(ParkWindowProp)
+      .flatMap(_.trim.toLongOption)
+      .filter(_ > 0L)
+      .map(ms => math.min(ms, MaxParkWindowMs))
+      .getOrElse(DefaultParkWindowMs)
 
   /**
    * `Intent.Manual` 显式 opt-in 的空闲等待上限（**门内部常量**，调用方不得自带数值）。
@@ -127,7 +147,13 @@ object GracefulRestart:
      * ——否则「中止后立刻重试」会并进刚刚死掉的那一次。
      */
     phase: AtomicReference[RestartPhase],
-    outcome: HotRestart.HandoverSignal
+    outcome: HotRestart.HandoverSignal,
+    /**
+     * park 窗口读数（B2）：窗口结束后由编排器写入，回执与合并请求都读它——同一格
+     * 载体（AtomicReference）与相位同款理由：合并发生在任意时刻，读它必须是同步的。
+     * 窗口结束前是 `Nil/Nil`（仍然为真：还没人到边界），窗口结束后是实读数。
+     */
+    park: AtomicReference[ParkOutcome]
   ):
 
     def isTerminal: Boolean =
@@ -206,9 +232,11 @@ object GracefulRestart:
     for
       now <- IO(System.currentTimeMillis())
       restartId = s"rst-$now-${seq.incrementAndGet()}"
-      phase = new AtomicReference[RestartPhase](RestartPhase.Switching)
+      // B2：受理那一刻的真实相位 = 让出期（park 信号已发、窗口在跑、准入仍开）。
+      phase = new AtomicReference[RestartPhase](RestartPhase.Yielding)
       signal <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
-      inflight = InFlight(restartId, now, intent, phase, signal)
+      park = new AtomicReference[ParkOutcome](ParkOutcome(Nil, Nil, parkWindowMs))
+      inflight = InFlight(restartId, now, intent, phase, signal, park)
       // 占位先于委托：两个并发首请只可能有一个走到编排，另一个走合并；已中止的那一次不合并
       claimed <- inFlightRef.modify {
         case None => (Some(inflight), true)
@@ -235,6 +263,10 @@ object GracefulRestart:
   /**
    * 委托既有编排机器（`requestRestartInternal`：总开关 / 冷却窗 / 在途占位 / 五域判定 /
    * 八步切换全在它里面），并把门的信号登记为该次请求的交接结果信号。
+   *
+   * B2：受理后编排器先跑 park 窗口，窗口结束才起切换链；门**等这一格读数**再回执
+   * （`parked` / `unparked` 必须是真的），收到读数的同一刻把相位从 `Yielding` 翻成
+   * `Switching`（切换链此刻才启动）——返回的回执就是那一刻的真实相位。
    */
   private def delegate(
     orchestrator: HotRestart,
@@ -242,24 +274,69 @@ object GracefulRestart:
     outcome: Option[HotRestart.HandoverSignal]
   ): IO[Either[HotRestart.HandoverFailure, RestartReceipt]] =
     val mode = modeFor(inflight.intent)
-    orchestrator.requestRestartInternal(sourceOf(inflight.intent), mode, Some(inflight.outcome)).flatMap {
-      case Left(err) =>
-        // 未受理：让门的信号如实收敛（不留悬空观察者）+ 释放占位（可重试）
-        inflight.outcome.complete(Left(err)).attempt.void *>
-          release(inflight) *>
-          logger.warn(
-            s"[graceful-restart] refused intent=${intentToken(inflight.intent)} [${err.kind.wire}]: ${err.reason}"
-          ) *>
-          IO.pure(Left(err))
-      case Right(()) =>
-        observe(inflight) *>
-          outcome.traverse_(mine => inflight.outcome.get.flatMap(mine.complete(_).void).start.void) *>
-          logger.info(
-            s"[graceful-restart] accepted restartId=${inflight.restartId} " +
-              s"intent=${intentToken(inflight.intent)} mode=${modeToken(mode)} " +
-              s"parkWindow=${DefaultParkWindowMs}ms (B1: no park phase, no bg disposition)"
-          ) *>
-          IO.pure(Right(receiptOf(inflight, RestartPhase.Switching)))
+    // park 窗口只挂在 RestartNow（显式 WaitIdle 的让出由既有排空环承担：那时五域已空）。
+    val windowOpt: Option[Long] = Option.when(mode == RestartMode.RestartNow)(parkWindowMs)
+    for
+      parkD <- Deferred[IO, ParkOutcome]
+      accepted <- orchestrator.requestRestartInternal(
+        sourceOf(inflight.intent),
+        mode,
+        Some(inflight.outcome),
+        parkWindowMs = windowOpt,
+        parkOutcome = windowOpt.map(_ => parkD)
+      )
+      result <- accepted match
+        case Left(err) =>
+          // 未受理：让门的信号如实收敛（不留悬空观察者）+ 释放占位（可重试）
+          inflight.outcome.complete(Left(err)).attempt.void *>
+            release(inflight) *>
+            logger.warn(
+              s"[graceful-restart] refused intent=${intentToken(inflight.intent)} [${err.kind.wire}]: ${err.reason}"
+            ) *>
+            IO.pure(Left(err))
+        case Right(()) =>
+          observe(inflight) *>
+            outcome.traverse_(mine => inflight.outcome.get.flatMap(mine.complete(_).void).start.void) *>
+            (windowOpt match
+              case None => IO.pure(inflight.park.get())
+              case Some(window) =>
+                // 兜底：窗口 + 切换链的受理段（写 intent / spawn 异常路径已由编排器自己
+                // 收敛）；读数迟到就不编造——空读数 + WARN，相位仍按切换链如实推进。
+                parkD.get
+                  .timeout((window + 5000L).millis)
+                  .handleErrorWith(e =>
+                    logger
+                      .warn(
+                        s"[graceful-restart] park outcome not published within ${window}ms + slack, " +
+                          s"reporting an empty reading (${e.getClass.getSimpleName})"
+                      )
+                      .as(ParkOutcome(Nil, Nil, window))
+                  )
+            ).flatMap { po =>
+              for
+                _ <- parkOutcomeSync(inflight, po)
+                _ <- logger.info(
+                  s"[graceful-restart] accepted restartId=${inflight.restartId} " +
+                    s"intent=${intentToken(inflight.intent)} mode=${modeToken(mode)} " +
+                    s"parkWindow=${po.windowMs}ms parked=${po.parked.size} unparked=${po.unparked.size} " +
+                    "(bg disposition lands in B4)"
+                )
+                // 回执在**执行序**里读相位与 park 读数（`IO(...)`，不是构造期的急求值——
+                // 急求值会读到 parkOutcomeSync 之前的空读数与 Yielding）。
+                built <- IO(receiptOf(inflight, inflight.phase.get()))
+              yield Right(built): Either[HotRestart.HandoverFailure, RestartReceipt]
+            }
+    yield result
+
+  /**
+   * 记下 park 读数并把相位从 `Yielding` 推到 `Switching`（**只**从 Yielding 推：
+   * 切换链可能已经收敛到终态，`compareAndSet` 保证绝不把终态写回中间相位）。
+   */
+  private def parkOutcomeSync(inflight: InFlight, po: ParkOutcome): IO[Unit] =
+    IO {
+      inflight.park.set(po)
+      inflight.phase.compareAndSet(RestartPhase.Yielding, RestartPhase.Switching)
+      ()
     }
 
   /**
@@ -287,13 +364,14 @@ object GracefulRestart:
     inFlightRef.update(o => if o.exists(_.restartId == inflight.restartId) then None else o)
 
   private def receiptOf(inflight: InFlight, phase: RestartPhase): RestartReceipt =
+    val po = inflight.park.get()
     RestartReceipt(
       restartId = inflight.restartId,
       acceptedAtMs = inflight.acceptedAtMs,
       intent = inflight.intent,
-      parkWindowMs = DefaultParkWindowMs,
-      parked = Nil,
-      unparked = Nil,
+      parkWindowMs = if po.windowMs > 0L then po.windowMs else parkWindowMs,
+      parked = po.parked,
+      unparked = po.unparked,
       bgDisposition = Nil,
       phase = phase
     )

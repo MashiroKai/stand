@@ -57,16 +57,13 @@ object RootSessionRevival:
 
   /**
    * **在飞判读**（纯函数；spec 直驱）。Some(plan) = 在飞（末轮悬挂工具调用，走无感
-   * 注入）；None = 不在飞（零触碰）。用 [[ResumeHandoff.plan]] 单点判，不自写第二份
-   * 悬挂判定。中段悬挂（`repairedMidHistory > 0`）不算在飞——那是旧格式会话已被文本
-   * 续过的形态，本腿不重演注入。
+   * 注入）；None = 不在飞（零触碰）。判据本体 = [[ResumeHandoff.inFlightPlan]] **单点**
+   * （graceful-restart-resume B2 起再挂一个消费面：park 窗口的落盘确认），本件只做
+   * boot 腿的薄委托——禁写第二份悬挂判定。中段悬挂（`repairedMidHistory > 0`）不算
+   * 在飞——那是旧格式会话已被文本续过的形态，本腿不重演注入。
    */
   def inFlightPlan(transcript: List[Message]): Option[ResumeHandoff.Plan] =
-    if transcript.isEmpty then None
-    else
-      val p = ResumeHandoff.plan(transcript, ResumeHandoff.Cause.EngineRestart)
-      if p.atToolBoundary && p.pending.nonEmpty && p.repairedMidHistory == 0 then Some(p)
-      else None
+    ResumeHandoff.inFlightPlan(transcript, ResumeHandoff.Cause.EngineRestart)
 
   /**
    * 扫描：索引里的 Nebula root 会话 → 命中在飞判据 + 资格闸（AskHost 可恢复性、年龄

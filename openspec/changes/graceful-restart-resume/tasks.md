@@ -23,14 +23,19 @@
 - [x] 测试 `GracefulRestartEntrySpec`：「GRR-1 六个调用方改道同一门：mode 由 Intent 派生，任何调用方不得自带 WaitIdle 时长」「GRR-2 在途重启合并返回同一 restartId 并接上同一 outcome 信号」「GRR-13 三端文案零命中 wait for running work / up to 5 minutes / up to 300 seconds」
 - [x] 既有回归：`HotRestartSpec`、`HotUpdate*` 全绿
 
-## 实现批 B2 — 边界让出
+## 实现批 B2 — 边界让出（已落地，2026-12-15）
 
-- [ ] park 信号广播 + 执行器边界自查（`AgentProcessing` 的 `ToolsComplete` 之后、下一轮派发之前）
-- [ ] 确认面复用 `ResumeHandoff.plan` / `RootSessionRevival.inFlightPlan`，不写第二份悬挂判定
-- [ ] `parkWindowMs`（默认 3000，硬上限 10000，prop）与 B 分支：到期照走，`unparked` 记账
-- [ ] park 全部完成的那一刻才关准入（比今天的 `RestartNow` 更紧）
-- [ ] flow 节点不参与 park（负控）
-- [ ] 测试 `RestartParkWindowSpec`：「GRR-4 边界让出后 inFlightPlan 判为干净即计 parked」「GRR-5 parkWindow 到期照走：切换完成且 unparked 列名」「GRR-6 到期路径不复位准入、不产生 HandoverFailure」「GRR-flownode 节点不在 park 名单内、重启后由 boot sweep 按 interrupted 认领」
+- [x] park 信号广播 + 执行器边界自查（`AgentProcessing` 的 `ToolsComplete` 之后、下一轮派发之前）
+- [x] 确认面复用 `ResumeHandoff.plan` / `RootSessionRevival.inFlightPlan`，不写第二份悬挂判定（判据单点 `ResumeHandoff.inFlightPlan`；parked 判据 = 会话回报 ∧ 编排器复读转录确认，见 design §13 B2 偏离 1）
+- [x] `parkWindowMs`（默认 3000，硬上限 10000，prop `stand.restart.parkWindowMs`）与 B 分支：到期照走，`unparked` 记账
+- [x] park 全部完成（或窗口到期）的那一刻才关准入（比今天的 `RestartNow` 更紧；窗口期内不关；中止腿恢复）
+- [x] flow 节点不参与 park（负控：`AgentRegistryPort.parkCandidates` 过滤 `kind != Flow`）
+- [x] 测试 `RestartParkWindowSpec`：「GRR-4 边界让出后 inFlightPlan 判为干净即计 parked」「GRR-5 parkWindow 到期照走：切换完成且 unparked 列名」「GRR-6 到期路径不复位准入、不产生 HandoverFailure」「GRR-flownode 节点不在 park 名单内、重启后由 boot sweep 按 interrupted 认领」
+- [x] 追加用例：表驱动守恒（`parked ∪ unparked` = 候选全集，无漏无重）、`parkWindowMs` 属性（缺省/覆盖/硬上限/非法值）、GRR-6b（中止腿把已 park 的会话放回去继续）
+- [x] 文案：确认面 park 承诺句 + `quiesce` 帧新文案（帧名不变）；locale 零新增键（无前端消费）
+- [x] 活体（隔离实例：`java` 直启、独立 home、端口 47901、stub 模型）：`scripts/e2e-park-window.mjs` — 15 项断言全过（`parked`/`unparked` 分账、守恒、中止腿零停机且已 park 会话被放回继续、park 段发起→回执延迟读数）
+- [x] 顺带修复（单独提交 `4162c2384`）：`RemoteUpdateActionStagedJarSpec`「交接临时件用后即删」只读本件自己的产物（不再整树遍历 tmp）
+- [ ] **缺口（交 B3/B4，设计 §13 B2 偏离 9）**：unparked → 重启后通报的跨进程传递；parked 会话的 boot 续跑腿
 
 ## 实现批 B3 — 续跑全覆盖 + 一行事实
 
@@ -53,8 +58,8 @@
 ## 验收仪表（每批都要读）
 
 - [ ] boot 后全会话「未配对 `tool_use` 数 == 0」
-- [ ] `receipt.parked ∪ receipt.unparked` == 重启前在飞会话全集
-- [ ] 发起 → 新实例 bind 的 p95 ≤ 12 秒
+- [x] `receipt.parked ∪ receipt.unparked` == 重启前在飞会话全集（`RestartParkWindowSpec` 表驱动例；无漏无重逐行断言）
+- [ ] 发起 → 新实例 bind 的 p95 ≤ 12 秒（B2 未取得：隔离实例是 classpath 直启、无 jar ⇒ 后继 spawn 必失败，走中止腿；落点读数与原因见交付说明）
 
 ## Not in this branch
 

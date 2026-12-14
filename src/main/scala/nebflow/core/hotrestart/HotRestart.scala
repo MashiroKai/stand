@@ -171,7 +171,16 @@ class HotRestart(
   private[hotrestart] def requestRestartInternal(
     source: String,
     mode: RestartMode,
-    outcome: Option[HotRestart.HandoverSignal]
+    outcome: Option[HotRestart.HandoverSignal],
+    /**
+     * 边界让出窗（graceful-restart-resume B2；设计 §4 状态 2–4）。`Some(ms)` = 先广播
+     * park 信号并最多等 ms，再进既有切换链；`None` = 无 park 相位（既有两条窄入口
+     * 与定向 spec 的路径逐字不变）。只对 `RestartMode.RestartNow` 生效——显式
+     * `WaitIdle` 的让出由既有排空环承担（那时五域已空，park 是空操作）。
+     */
+    parkWindowMs: Option[Long] = None,
+    /** park 窗口读数（门用它填回执 `parked` / `unparked`；窗口结束前绝不 complete）。 */
+    parkOutcome: Option[Deferred[IO, ParkOutcome]] = None
   ): IO[Either[HotRestart.HandoverFailure, Unit]] =
     if HotRestart.isDisabled then
       IO.pure(
@@ -241,7 +250,26 @@ class HotRestart(
                                 )
                               )
                             )
-                        else begin(source, outcome, settle = false).start.as(Right(()))
+                        else
+                          // B2：有 park 窗就先让出（窗口期内准入仍开），结束后才进切换链。
+                          val chain: IO[Either[String, Unit]] =
+                            parkWindowMs match
+                              case None => begin(source, outcome, settle = false)
+                              case Some(ms) =>
+                                parkSessions(ms)
+                                  .handleErrorWith(e =>
+                                    logger
+                                      .warn(
+                                        s"[hot-restart] park window failed, proceeding with the switch: ${e.getMessage}"
+                                      )
+                                      .as(ParkOutcome(Nil, Nil, ms))
+                                  )
+                                  .flatMap { po =>
+                                    // 先让门拿到读数（同步回执要它），再进切换链：
+                                    parkOutcome.traverse_(_.complete(po).void) *>
+                                      begin(source, outcome, settle = false)
+                                  }
+                          chain.start.as(Right(()))
                       case _ if q.isIdle =>
                         begin(source, outcome).start.as(Right(()))
                       case RestartMode.RejectIfBusy =>
@@ -351,6 +379,96 @@ class HotRestart(
     logger.warn("[hot-restart] admission reopened (drain released for an aborted update)") *>
       HotRestart.drainingRef.set(false)
 
+  // ===== 边界让出窗（graceful-restart-resume B2；设计 §4 状态 2–4）=====
+
+  /**
+   * **边界让出窗**：广播 park 信号 → 等各会话在工具批边界停住（最多 `windowMs`）→
+   * 复读转录确认 → 关准入 → 既有两步 flush。窗口到期**照走不中止**（B 分支，本变更
+   * 的心脏）：没到边界的会话记进 `unparked`，boot 后由既有 `recovered-after-crash`
+   * 口径收尾。
+   *
+   * 落盘确认（不写第二份悬挂判定）：候选会话「已在边界」的判据 = ①它自己回报
+   * （[[HotRestart.noteParked]]，唯一写点在 `AgentProcessing` 的工具批边界）**且**
+   * ②编排器复读它的转录 `ResumeHandoff.inFlightPlan(...).isEmpty`（末轮无悬挂
+   * `tool_use`）。只有 ①没 ②就是自报未落盘；只有 ②没 ①是「卡在本批工具调用中途」
+   * （盘上仍是上一批的干净边界）——两者都不算 parked，正是需要区分的那一格。
+   *
+   * 准入（设计 §12-1 的收窄）：窗口期内**不关**；「全部 park 完成」或窗口到期那一刻
+   * 才关（比 `RestartNow` 的「准入根本不关」更紧，比 `WaitIdle` 的排空轻）。
+   */
+  private[hotrestart] def parkSessions(windowMs: Long): IO[ParkOutcome] =
+    val window = math.max(0L, math.min(windowMs, GracefulRestart.MaxParkWindowMs))
+    for
+      candidates <- agentRegistry.parkCandidates
+      _ <- HotRestart.beginParking
+      _ <- broadcast(
+        statusFrame("quiesce", s"parking sessions at their next tool boundary (up to ${window / 1000}s)")
+      )
+      _ <- logger.info(
+        s"[hot-restart] park signal broadcast to ${candidates.size} live session(s) " +
+          s"(window ${window}ms, flow nodes excluded): ${candidates.mkString(", ")}"
+      )
+      startedAt <- IO(System.currentTimeMillis())
+      parked <- confirmParked(candidates, startedAt + window)
+      unparked = candidates.filterNot(parked.contains)
+      _ <- HotRestart.endParking
+      _ <- broadcast(statusFrame("draining", "closing work admission before the switch"))
+      _ <- HotRestart.drainingRef.set(true)
+      _ <- flushPersistentSurfaces
+      _ <- HotRestart.noteParkOutcome(ParkOutcome(parked, unparked, window))
+      _ <- logger.info(
+        s"[hot-restart] park window closed after ${System.currentTimeMillis() - startedAt}ms: " +
+          s"parked=${parked.size}${if parked.isEmpty then "" else s" (${parked.mkString(", ")})"} " +
+          s"unparked=${unparked.size}${if unparked.isEmpty then "" else s" (${unparked.mkString(", ")})"} " +
+          (if unparked.isEmpty then "— every session yielded at a tool boundary"
+           else "— proceeding anyway (B branch: those sessions are closed after boot as recovered-after-crash)")
+      )
+    yield ParkOutcome(parked, unparked, window)
+  end parkSessions
+
+  /** park 窗口的收敛环：每条候选先看自报，再复读转录确认；全中即提前收工，否则到期。 */
+  private def confirmParked(candidates: List[String], deadlineMs: Long): IO[List[String]] =
+    val poll = math.max(10L, timing.parkPollMs)
+    def loop(confirmed: List[String]): IO[List[String]] =
+      if confirmed.size == candidates.size then IO.pure(confirmed)
+      else
+        val waiting = candidates.filterNot(confirmed.contains)
+        for
+          acked <- HotRestart.parkedAcks
+          checked <- waiting
+            .filter(acked.contains)
+            .traverse { sid =>
+              sessionStore
+                .loadMessagesForSession(sid)
+                .map(ts => sid -> ResumeHandoff.atCleanBoundary(ts))
+                .handleErrorWith(e =>
+                  logger
+                    .warn(s"[hot-restart] park confirm read failed for $sid (treated as not parked): ${e.getMessage}")
+                    .as(sid -> false)
+                )
+            }
+          next = confirmed ++ checked.collect { case (sid, true) => sid }
+          now <- IO(System.currentTimeMillis())
+          out <-
+            if next.size == candidates.size then IO.pure(next)
+            else if now >= deadlineMs then IO.pure(next)
+            else IO.sleep(poll.millis) *> loop(next)
+        yield out
+    if candidates.isEmpty then IO.pure(Nil) else loop(Nil)
+
+  /**
+   * 既有持久面 flush（八步第 [3] 步的两步；B2 的 park 窗口结束时同一调用）。异常
+   * **WARN 后继续**——已 park 的批边界早已在盘上，残余 debris 由崩溃恢复 sweep 兜底，
+   * 绝不因为一次 flush 失败就不重启（B 分支同款纪律）。
+   */
+  private def flushPersistentSurfaces: IO[Unit] =
+    (sessionStore.flushPendingUiWrites *> sessionStore.flushPendingMessages)
+      .handleErrorWith(e =>
+        logger.warn(
+          s"[hot-restart] state flush failed (continuing — the crash-recovery sweep is the backstop): ${e.getMessage}"
+        )
+      )
+
   // ===== [2]-[8] 重启编排（begin 起在 fork fiber 上跑）=====
 
   /**
@@ -388,9 +506,9 @@ class HotRestart(
       case Right(()) =>
         // [3] 状态落盘核验：既有持久面 flush（2s debounce 尾巴清零）。
         //     flow-map/results/tasks/F2 队列/freeze skip/配置均为 write-through
-        //     或变更即持久——零动作（设计 §3.4 落盘清单）。
-        sessionStore.flushPendingUiWrites *>
-          sessionStore.flushPendingMessages *>
+        //     或变更即持久——零动作（设计 §3.4 落盘清单）。B2 起异常 WARN 后继续
+        //     （[[flushPersistentSurfaces]]；park 窗口结束时已走过同一步）。
+        flushPersistentSurfaces *>
           logger.info("[hot-restart] state flushed (dirty session UI + message writes drained)") *>
           // [4] intent write-ahead
           writeIntent(source).flatMap {
@@ -674,8 +792,51 @@ class HotRestart(
       logger.error(
         s"[hot-restart] RESTART ABORTED: $reason — old instance keeps serving (draining cleared, zero downtime)"
       ) *>
+      // B2 的「零停机」成交面：本窗口里已停在工具边界的会话必须被**放回去继续**——
+      // 否则旧实例继续服务、这些会话却停在半回合（盘上批边界是干净的，但没人再派发
+      // 下一轮）。只在**中止**腿做；成功让渡腿恒不做（进程即将退出，boot 腿接回）。
+      resumeParkedSessions *>
       broadcast(statusFrame("failed", s"hot restart aborted: $reason — this instance keeps serving")) *>
       signal(outcome, Left(HotRestart.HandoverFailure(kind, reason)))
+
+  /**
+   * 中止后唤醒本窗口内已 park 的会话（`AgentCommand.ResumeFromBoundary` —— 从盘上
+   * 干净边界直接续跑的那条既有命令，不注入任何文本）。会话已不在注册表 / 已回到忙态
+   * ⇒ 该条被忽略（幂等：idle 行为对非 idle 消息无副作用）。
+   */
+  private def resumeParkedSessions: IO[Unit] =
+    HotRestart.lastParkOutcome.flatMap { po =>
+      if po.parked.isEmpty then IO.unit
+      else
+        agentRegistry.agentRegistry.get.flatMap { rows =>
+          resumeParkedInPlace(po, rows).flatMap { sids =>
+            if sids.isEmpty then IO.unit
+            else
+              logger.warn(
+                s"[hot-restart] zero-downtime: ${sids.size} parked session(s) resumed in place after the abort " +
+                  s"(${sids.mkString(", ")})"
+              )
+          }
+        }
+    }
+
+  /**
+   * 选出本窗口已 park 且仍在注册表里的会话并逐条发出 [[nebflow.actor.AgentCommand.ResumeFromBoundary]]。
+   * 返回实际发出命令的会话 id（GRR-6b 直接调用它核命令确实投递，不被 IO 包装悬空）。
+   */
+  private[hotrestart] def resumeParkedInPlace(
+    po: ParkOutcome,
+    rows: Map[String, nebflow.actor.AgentRecord]
+  ): IO[List[String]] =
+    val targets = HotRestart.parkedResumeTargets(po, rows)
+    targets
+      .traverse_ { (sid, ref) =>
+        (ref ! nebflow.actor.AgentCommand.ResumeFromBoundary(None))
+          .handleErrorWith(e =>
+            logger.warn(s"[hot-restart] could not resume parked session $sid in place: ${e.getMessage}")
+          )
+      }
+      .as(targets.map(_._1))
 
   private def statusFrame(phase: String, detail: String): Json =
     Json.obj("type" -> "restartStatus".asJson, "phase" -> phase.asJson, "detail" -> detail.asJson)
@@ -725,6 +886,18 @@ final case class QuiesceReport(
         serviceBgTasks.mkString(", ")
     parts.result().mkString("; ")
 end QuiesceReport
+
+/**
+ * 边界让出窗的读数（graceful-restart-resume B2；设计 §4 状态 2–4）。
+ *
+ * **守恒**：`parked ++ unparked` = park 信号广播那一刻的候选全集（活跃 turn ∩ 非
+ * flow 节点，见 `AgentRegistryPort.parkCandidates`），无漏无重——回执与验收仪表读的
+ * 就是这两个字段（`receipt.parked ∪ receipt.unparked`）。
+ */
+final case class ParkOutcome(parked: List[String], unparked: List[String], windowMs: Long):
+
+  /** 全部会话都在窗口内到了工具边界（= 关准入那一刻的唯一条件）。 */
+  def allParked: Boolean = unparked.isEmpty
 
 object HotRestart:
   private val logger = NebflowLogger.forName("nebflow.hotrestart")
@@ -779,7 +952,56 @@ object HotRestart:
    * 复位同一批 Ref（测试串行、每例复位——否则上一个成功例的占位会合并下一例的请求）。
    */
   private[core] def resetForTest: IO[Unit] =
-    drainingRef.set(false) *> inProgressRef.set(false) *> lastCompletedAtRef.set(0L)
+    drainingRef.set(false) *> inProgressRef.set(false) *> lastCompletedAtRef.set(0L) *>
+      parkingRef.set(false) *> parkAcksRef.set(Map.empty) *> lastParkRef.set(ParkOutcome(Nil, Nil, 0L))
+
+  // ===== 边界让出信号面（graceful-restart-resume B2；进程内信号，零持久面）=====
+
+  /**
+   * park 闸（进程内布尔 Ref；`drainingRef` 同款先例——会话执行器在**无编排器引用**
+   * 处（`AgentProcessing` 的工具批边界）读它，故只能放伴随对象全局）。
+   *
+   * **它不是准入闸**：窗口期内工作照常准入；关准入发生在「全部 park 完成 / 窗口
+   * 到期」那一刻（设计 §12-1 的收窄）。也不落盘：park 是否完成由转录直接判读
+   * （`ResumeHandoff.inFlightPlan`），本 Ref 只承载一次让出期的进程内信号。
+   */
+  private[hotrestart] val parkingRef: Ref[IO, Boolean] = Ref.unsafe(false)
+
+  /** 会话侧「我已停在工具批边界」的回报（唯一写点 = `AgentProcessing` 的 park 落点）。 */
+  private val parkAcksRef: Ref[IO, Map[String, Long]] = Ref.unsafe(Map.empty)
+
+  /** 会话在工具批边界自查的读数：true = 门正在让出 ⇒ 停在这里，不派发下一轮。 */
+  def isParking: IO[Boolean] = parkingRef.get
+
+  /** 会话回报「已在工具批边界停住」（编排器随后复读转录确认，不据此直接记账）。 */
+  def noteParked(sessionId: String): IO[Unit] =
+    parkAcksRef.update(_.updated(sessionId, System.currentTimeMillis()))
+
+  /** 已回报到边界的会话 id（编排器 confirm pass 的输入）。 */
+  def parkedAcks: IO[Set[String]] = parkAcksRef.get.map(_.keySet)
+
+  /** 开始一次让出期（先清上一次的回报**再**开闸：会话看到闸开之后的回报绝不被抹掉）。 */
+  private[hotrestart] def beginParking: IO[Unit] = parkAcksRef.set(Map.empty) *> parkingRef.set(true)
+
+  /** 让出期结束（会话边界自查回到零动作）。 */
+  private[hotrestart] def endParking: IO[Unit] = parkingRef.set(false)
+
+  /** 最近一次 park 窗口读数（**中止**腿据此把已停住的会话放回去继续；零持久面）。 */
+  private val lastParkRef: Ref[IO, ParkOutcome] = Ref.unsafe(ParkOutcome(Nil, Nil, 0L))
+
+  private[hotrestart] def noteParkOutcome(po: ParkOutcome): IO[Unit] = lastParkRef.set(po)
+
+  private[hotrestart] def lastParkOutcome: IO[ParkOutcome] = lastParkRef.get
+
+  /**
+   * 中止后该放回去继续的会话（纯函数；spec 直驱）：本窗口 parked ∩ 仍在注册表。
+   * 注册表里已没有它（会话结束/被删）⇒ 不碰。
+   */
+  private[hotrestart] def parkedResumeTargets(
+    po: ParkOutcome,
+    rows: Map[String, nebflow.actor.AgentRecord]
+  ): List[(String, nebflow.actor.ActorRef[nebflow.actor.AgentCommand])] =
+    po.parked.flatMap(sid => rows.get(sid).map(rec => sid -> rec.ref))
 
   // ===== 窄入口的交接结果信号（hotupdate 批 2 G0）=====
 
@@ -866,7 +1088,9 @@ object HotRestart:
     /** 第四档：版本核对期限。 */
     healthT4VersionMatchMs: Long = 5000L,
     /** 自检轮询间隔。 */
-    healthPollMs: Long = 250L
+    healthPollMs: Long = 250L,
+    /** 边界让出窗的确认轮询间隔（B2；窗口通常 3s ⇒ 每 100ms 复读一次足够密）。 */
+    parkPollMs: Long = 100L
   )
 
   object Timing:

@@ -120,15 +120,18 @@ object RestartCommand extends CliCommand:
           .map { resp =>
             val ok = resp.hcursor.downField("ok").as[Boolean].getOrElse(false)
             if ok then
-              CliResult.text(
-                resp.hcursor
-                  .downField("message")
-                  .as[String]
-                  .toOption
-                  .getOrElse(
-                    "hot restart underway — the gateway restarts in place; in-flight sessions resume automatically"
-                  )
-              )
+              val base = resp.hcursor
+                .downField("message")
+                .as[String]
+                .toOption
+                .getOrElse(
+                  "hot restart underway — the gateway restarts in place; in-flight sessions resume automatically"
+                )
+              // 回执读数（B2）：park 窗口结束时到了安全点的会话数与仍在跑的会话数——CLI
+              // 是这条回执的**真实消费点**（不是「正在等待」式的占位句）。
+              val parked = resp.hcursor.downField("parked").as[List[String]].getOrElse(Nil).size
+              val unparked = resp.hcursor.downField("unparked").as[List[String]].getOrElse(Nil).size
+              CliResult.text(s"$base (parked $parked session(s); $unparked still running when the window closed)")
             else CliResult.Error(resp.hcursor.downField("error").as[String].getOrElse("hot restart refused"), 1)
           }
           // 非 2xx（网关拒绝/旧版本无此命令面）→ 真错误非零退出（A1 教训同款）

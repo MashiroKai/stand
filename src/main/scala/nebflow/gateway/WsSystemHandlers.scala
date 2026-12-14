@@ -57,6 +57,14 @@ private[nebflow] object WsSystemHandlers:
     "autostartSet" -> handleAutostartSet
   )
 
+  /**
+   * 重启确认面的事实句（B2：设计 §9 的表——park 承诺句随边界让出落地）。窗口取
+   * **实际生效**值（`GracefulRestart.parkWindowMs`：prop / 硬上限同一单点）。
+   */
+  private def confirmSentence: String =
+    "restart requires confirm=true — running tasks are not interrupted: they yield at their next tool boundary " +
+      s"(up to ${nebflow.core.hotrestart.GracefulRestart.parkWindowMs / 1000}s) and continue after the restart"
+
   private def handleRestart(
     ctx: WsDispatchCtx,
     text: String,
@@ -84,9 +92,10 @@ private[nebflow] object WsSystemHandlers:
     if !confirmed then
       restartReply(
         ok = false,
-        // 确认面的事实句（GRR-REQ-006）：重启就地换实例，正在跑的任务在重启后接着跑。
-        // 这里不写任何「等多久」的承诺（设计 §9 删词清单）。
-        "error" -> "restart requires confirm=true — the gateway restarts in place and work still running continues after the restart".asJson
+        // 确认面的事实句（GRR-REQ-006 / 设计 §9 的表；B2 起含 park 承诺）：重启就地
+        // 换实例，正在跑的任务在**下一个工具边界**让出、重启后继续。这里仍不写任何
+        // 「等多久」式的承诺（设计 §9 删词清单逐字保留）。
+        "error" -> confirmSentence.asJson
       )
     else
       sharedResources.hotRestart match
@@ -96,11 +105,16 @@ private[nebflow] object WsSystemHandlers:
           val intent = nebflow.core.hotrestart.Intent.Manual(waitIdle = waitIdle)
           nebflow.core.hotrestart.GracefulRestart.request(hr, intent).flatMap {
             case Right(receipt) =>
+              // 回执面（B2）：`parked` / `unparked` 是**同步**可读的真实读数，随回复一起
+              // 给出——用户立刻知道哪些会话到了安全点、哪些在窗口到期时仍在跑。
               restartReply(
                 ok = true,
                 "message" -> "hot restart underway — the UI will reconnect automatically when the new instance is up".asJson,
                 "restartId" -> receipt.restartId.asJson,
-                "phase" -> receipt.phase.wire.asJson
+                "phase" -> receipt.phase.wire.asJson,
+                "parkWindowMs" -> receipt.parkWindowMs.asJson,
+                "parked" -> receipt.parked.asJson,
+                "unparked" -> receipt.unparked.asJson
               )
             case Left(err) => restartReply(ok = false, "error" -> err.reason.asJson)
           }

@@ -658,6 +658,32 @@ object ResumeHandoff:
          |引擎已自动回退到最近一个已验证一致的检查点（保留前 ${rollback.verifiedMessages.size} 条已验证消息，丢弃其后 ${rollback.droppedCount} 条未完成步骤）。
          |请先通过只读检查核实现场状态（相关文件、进程、git 提交或工作区改动），确认上一步是否已产生副作用后再决定继续或重做。""".stripMargin
 
+  /**
+   * **在飞判据单点**（纯函数；零 IO）——「会话转录末轮含未配对的工具调用」⇔ 该回合在飞。
+   *
+   * 两个消费面共用本点（禁写第二份悬挂判定）：
+   *   - 续跑腿 [[nebflow.agent.RootSessionRevival.inFlightPlan]]（boot 后谁该接回）；
+   *   - 重启边界让出（graceful-restart-resume B2）的**落盘确认**：编排器在 park 窗口内
+   *     对已到边界的会话复读转录，`inFlightPlan(ts).isEmpty` ⇒ 干净边界 ⇒ 记入
+   *     `RestartReceipt.parked`。
+   *
+   * 形态语义见 [[plan]]：`atToolBoundary=true` **只**来自「尾部悬挂」的两个形态（普通
+   * 悬挂 / 纯 AskHost 悬挂）；中段悬挂走就地修补（`atToolBoundary=false`）——旧格式
+   * 会话已被文本续过，不是本轮在飞。
+   */
+  def inFlightPlan(
+    transcript: List[Message],
+    cause: Cause = Cause.EngineRestart
+  ): Option[Plan] =
+    if transcript.isEmpty then None
+    else
+      val p = plan(transcript, cause)
+      if p.atToolBoundary && p.pending.nonEmpty && p.repairedMidHistory == 0 then Some(p) else None
+
+  /** 干净边界 = 不在飞（B2 落盘确认的反面读数；判据仍走 [[inFlightPlan]] 单点）。 */
+  def atCleanBoundary(transcript: List[Message]): Boolean =
+    inFlightPlan(transcript).isEmpty
+
   def recoverableAskHostOnly(sessionId: String, transcript: List[Message]): IO[Boolean] =
     val p = plan(transcript, Cause.Crash)
     if !hasUnresolvedToolCalls(transcript) then IO.pure(true)

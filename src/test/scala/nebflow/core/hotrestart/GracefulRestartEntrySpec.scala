@@ -239,7 +239,9 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
       second <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
       accepted1 <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false), Some(first))
       receipt1 <- IO.fromEither(accepted1.leftMap(e => new AssertionError(s"first request refused: ${e.reason}")))
-      _ = assertEquals(receipt1.phase, RestartPhase.Switching, "B1 never enters the yielding phase")
+      // B2：本 harness 的注册表里没有活跃会话 ⇒ park 窗口立即收尾（候选集空），相位已到
+      // Switching；有会话时受理那一刻是 Yielding（GRR-6 / RestartParkWindowSpec 验）。
+      _ = assertEquals(receipt1.phase, RestartPhase.Switching, "no live session ⇒ the park window closes at once")
       // 在途期的第二个请求（不同意图）：同一 restartId、不新起编排、且绝不回「已完成」
       accepted2 <- GracefulRestart.request(
         hr,
@@ -298,24 +300,30 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
       "等任务结束",
       "等待当前工作完成",
       "最多 5 分钟",
-      "最长 300 秒",
-      // park 承诺句属实现批 B2——B1 里出现即超范围
-      "下一个工具边界",
-      "停到安全点",
-      "next tool boundary",
-      "parking sessions at their next"
+      "最长 300 秒"
     )
     surfaces.foreach { case (path, text) =>
       val lower = text.toLowerCase
       banned.foreach(phrase => assert(!lower.contains(phrase.toLowerCase), s"deleted phrasing found in $path: $phrase"))
     }
-    // 三面新句（此刻为真）：确认面的事实句 + 两段进度（帧名不变，只换文案）
+    // 三面新句（此刻为真）：确认面的事实句 + 两段进度（帧名不变，只换文案）。
+    // 契约反转（B2）：确认面与进度句里出现 **park 承诺**是 B2 的交付物——B1 里那句
+    // 「the gateway restarts in place and work still running continues after the restart」
+    // 已被设计 §9 的表里那句替换（同一事实 + 让出方式），故此处断言新句。
     val ws = surfaces.collectFirst { case (p, t) if p.endsWith("WsSystemHandlers.scala") => t }.getOrElse(fail("ws"))
     assert(
-      ws.contains("the gateway restarts in place and work still running continues after the restart"),
-      "the confirmation face must state that running work continues after the restart"
+      ws.contains("running tasks are not interrupted: they yield at their next tool boundary"),
+      "the confirmation face must promise the tool-boundary yield and the continuation"
+    )
+    assert(
+      ws.contains("and continue after the restart"),
+      "the confirmation face must still state that running tasks continue after the restart"
     )
     val hot = surfaces.collectFirst { case (p, t) if p.endsWith("HotRestart.scala") => t }.getOrElse(fail("hot"))
+    assert(
+      hot.contains("parking sessions at their next tool boundary (up to"),
+      "the park frame copy (server side) names the yield and the bounded window"
+    )
     assert(hot.contains("\"spawning\", \"switching to the new instance\""), "spawning frame copy")
     assert(hot.contains("the new instance is ready — re-attaching tasks"), "handing-over frame copy")
     assert(hot.contains("statusFrame(\"spawning\""), "the spawning frame NAME stays (frontend contract)")

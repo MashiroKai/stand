@@ -180,13 +180,22 @@ final case class RestartReceipt(
 服务端英文口径同样删 `waiting for in-flight work to finish`，改 `parking sessions at their next tool boundary (up to Ns)`。
 
 > **实现批 B1 的落地口径（只写此刻为真的话）**：表内的 park 承诺句（「在下一个工具边界让出」「停到安全点（最多 3 秒）」）随 B2 的 park 信号一起落地，B1 里**不许出现**。B1 落的是中性三句：确认面「the gateway restarts in place and work still running continues after the restart」（WS `restart` 的 confirm 闸 → 等价于「重启 Stand？正在跑的任务会在重启后接着跑。」）、进度「正在切换新实例」（帧名 `spawning` 不变 → `switching to the new instance`）与「新实例已就绪，正在接回任务」（帧名 `handing-over` 不变 → `the new instance is ready — re-attaching tasks`）。删词清单的四个中文短语与英文 `waiting for in-flight work` 在 B1 已清零。**locale 键不在本批追加**：重启确认 / 进度 UI 已按 2026-11-06 作者令退役（前端零消费），零消费的键即死文案（feat/base 的 `check-dead-copy-keys` 门判红）；中文键随 B2/B3 的 UI 接线一并落地。
+> **实现批 B2 的落地口径（只写此刻为真的话）**：表内的 park 承诺句**已随 B2 落地**——
+> 确认面（WS `restart` 的 confirm 闸，`WsSystemHandlers.confirmSentence`）= 「running tasks
+> are not interrupted: they yield at their next tool boundary (up to <实际生效的 parkWindowMs/1000>s)
+> and continue after the restart」；进度帧 `quiesce`（帧名不变）的新文案 = 「parking sessions at
+> their next tool boundary (up to Ns)」；`draining` / `spawning` / `handing-over` 帧名与文案
+> 不变。**locale 面仍零新增键**（重启确认 / 进度 UI 无前端消费 ⇒ 零消费键会被死文案门判红）；
+> 回执读数（`parked` / `unparked` / `parkWindowMs` / `phase`）经 `restartResult` 与 CLI
+> `stand restart --hot` 的回复给出，是这条回执的真实消费点。中文键仍留 B3/B4 的 UI 接线。
+
 
 ## 10. 实现拆批（每批独立可绿）
 
 | 批 | 内容 | 独立可绿的理由 | 涉及文件 |
 |---|---|---|---|
 | **B1 统一门与回执** | `GracefulRestart` 门 + `Intent` / `RestartReceipt` 类型 + 六调用方改道 + 默认去 `WaitIdle` | 纯编排层，行为等于今天的 `RestartNow`（恢复腿已在），既有 `HotRestartSpec` / `HotUpdate*` 全绿即可 | `core/hotrestart/GracefulRestart.scala`（新）、`HotRestart.scala`、`WsSystemHandlers.scala`、`NeblinkRoutes.scala`、`NeblinkRelayTunnel.scala`、`UpdateTypes.scala`、`UpdateOrchestrator.scala`、`cli/RestartCommand.scala` |
-| **B2 边界让出** | park 信号 + 各执行器边界自查 + `parkWindowMs` + flush 确认 + unparked 记账 | 只在 B1 之上加窗口；窗口到期走 B 分支不中止，故 B2 单独合入不会改变成败语义 | `HotRestart.scala`、`agent/AgentProcessing.scala`、`agent/AgentSessionExecution.scala`、`core/ResumeHandoff.scala` |
+| **B2 边界让出**（已落地，2026-12-15） | park 信号 + 各执行器边界自查 + `parkWindowMs` + flush 确认 + unparked 记账 | 只在 B1 之上加窗口；窗口到期走 B 分支不中止，故 B2 单独合入不会改变成败语义 | `HotRestart.scala`、`agent/AgentProcessing.scala`、`agent/AgentSessionExecution.scala`、`core/ResumeHandoff.scala` |
 | **B3 续跑全覆盖 + 一行事实** | bot / ask / 阻塞 Subagent 三腿 + `Plan.restartNote` + `RevivalCheckpoint` 扩到全部腿 | 恢复面增量，各腿自带预算与 fail-soft，失败只留人工 | `agent/RootSessionRevival.scala`、`agent/DelegateRevival.scala`、`agent/RevivalCheckpoint.scala`、`core/ResumeHandoff.scala`、`agent/PendingAskLedger.scala` |
 | **B4 后台/远程处置 + 通报** | 删 F5 硬拦 → 记账处置 + 远端重挂接 + 面板态 + 通报文案 | 只动处置与展示，不动切换链 | `HotRestart.scala`、`core/tools/BgTaskRegistry.scala`、`core/RestartNotice.scala`、`agent/RestartRecoveryNotice.scala`、web 后台任务面板 |
 
@@ -206,7 +215,7 @@ final case class RestartReceipt(
 
 **风险**
 
-1. **让出期间准入仍开**（沿用 `RestartNow` 的「准入不关闭」语义，`HotRestart.scala:1116-1119`）：park 完成后新到的工作可能刚起一轮就被杀。收窄：B2 在「全部 park 完成」那一刻**才**关准入（比今天的 `RestartNow` 更紧），窗口期内不关。
+1. **让出期间准入仍开**（沿用 `RestartNow` 的「准入不关闭」语义，`HotRestart.scala:1116-1119`）：park 完成后新到的工作可能刚起一轮就被杀。收窄：B2 在「全部 park 完成」那一刻**才**关准入（比今天的 `RestartNow` 更紧），窗口期内不关。**已落地（B2）**：关闸点在 `parkSessions` 的窗口收尾（全部 park 或到期），中止腿照旧恢复准入。
 2. **删掉 F5 硬拦意味着用户可能丢掉正在跑的长命令**：以「记账 + 通报 + 面板态」补偿，绝不静默。若作者认为长命令必须保住，唯一出路是让 bg 任务可跨进程接管（大改），本批不做。
 3. **flow 节点恢复与 `ProjectCrashRecovery` 的 interrupted 语义强耦合**：B2 不动 flow 轨，但若有人顺手给节点加工具级 checkpoint，会与节点级重跑打架。spec 里以「flow 节点不参与 park」写入约束。
 4. **bot 会话续跑可能重复对外发消息**：B3 必带出站去重（按 outbox 幂等键），否则宁可留人工。
@@ -238,3 +247,43 @@ final case class RestartReceipt(
 | ③ | 阻塞型 Subagent 跨重启：按「子转录可续」自动复活，还是继续留人工？ | 自动复活（与 delegate 同款资格闸），因为它已有同 id 复活腿，留人工是白丢工作 | B3 |
 | ④ | 重启后那句通报的**粒度**：每个会话一条，还是每个 owner 根会话一条？ | 每 owner 一条（沿用 `RestartRecoveryNotice` 现有「每重启每 owner 最多一条」，`RestartRecoveryNotice.scala:9-15`），避免刷屏 | B3/B4 |
 | ⑤ | 远端设备任务重启后**重挂接**是否进 B4，还是另立一批？ | 进 B4，但允许 B4 拆两半（本地处置先合，远端重挂接后合） | B4 |
+
+### 实现批 B2 的落地偏离（2026-12-15；逐条点名，作者可逐条核）
+
+1. **落盘确认 = 自报 ∧ 复读判据**（不是单独一条纯判据）。`ResumeHandoff.inFlightPlan` 只对「尾部
+   悬挂」命中（实际唯一形态 = 纯 AskHost 尾部）；卡在单次长工具调用里的会话，盘上仍是**上一批**
+   的干净边界 ⇒ 单看转录会把「还在跑」误判成「已让出」。所以 parked 的判据是「会话在工具批边界
+   回报（`HotRestart.noteParked`）**且**编排器复读它的转录 `inFlightPlan(...).isEmpty`」——判据
+   仍走同一点，新增的只是「会话确实停在这里」这一格信用面。
+2. **中止腿新增「把已 park 的会话放回去继续」**。设计 §4 状态 5 的 A 分支只说「清 draining、
+   恢复准入、旧实例继续服务」；但已停在边界的会话若不唤醒，就成了「旧实例在服务、会话却停在半
+   回合」。落点：`HotRestart.abort` → `resumeParkedSessions`（发既有
+   `AgentCommand.ResumeFromBoundary`，零新命令、零注入文本）。成功让渡腿恒不做。
+3. **flow 负控落在候选读取单点**（`AgentRegistryPort.parkCandidates` 的默认实现，filter
+   `kind != AgentKind.Flow`）；编排器不再二次判 kind。该成员给窄桩一个默认实现，定向 spec 的
+   `new SessionStorePort:` / `new AgentRegistryPort:` 桩零改动。
+4. **park 窗口只挂 `RestartNow`**。显式 `WaitIdle`（`Intent.Manual(waitIdle = true)`）的让出由
+   既有排空环承担——那时五域已空，park 是空操作；该路径回执的 `parked/unparked` 仍为空、相位
+   直接 `Switching`。
+5. **回执相位**：门等 park 窗口结束（否则 `parked/unparked` 填不实）才同步返回，故**返回那一刻**
+   相位已是 `Switching`；`Yielding` 在窗口期内可被**合并请求**观测到（`merge` 回当前相位）。
+   `parkOutcomeSync` 用 `compareAndSet(Yielding → Switching)`，绝不把已收敛的终态写回中间相位。
+6. **`AgentSessionExecution` 未改**（B2 文件清单列了它）：下一轮模型派发的唯一落点在
+   `AgentProcessing` 的 `ToolsComplete` 普通臂（`pipeLlmCall` 就在那里），而 `AgentSessionExecution`
+   只有 AskHost 批的预落盘腿与 LLM 调用体，没有工具批边界 ⇒ 落点只在 `AgentProcessing`。
+7. **测试契约反转**：B1 的 GRR-13 把 park 承诺句列为「B1 里不许出现」的禁用词条；B2 落地后它们
+   是交付物，故该用例的禁用词表删去四条 park 词条、并正向断言确认面与 `quiesce` 帧的新文案。
+8. **CLI/WS 回复补回执读数**：`restartResult` 增 `parkWindowMs / parked / unparked`；
+   `stand restart --hot` 的回复把 `parked N / unparked M` 打出来（回执的真实消费点）。
+9. **缺口（未做，交后续批）**：
+   - **unparked → 重启后通报** 的跨进程传递未做。回执与 WS/CLI 回复已给出名单（进程内、同步），
+     但重启后的通报（`RestartRecoveryNotice`）属 B4 的通报面；跨进程载体候选 = `shutdown-marker.json`
+     （写点在关机钩子 `ShutdownState`，非 HotRestart）或 `bg-tasks-inflight.json`（B4 的 bg 面）——
+     本批不新增文件、也不硬凑一条无人消费的字段。
+   - **parked 会话的 boot 续跑腿**未做：parked 会话盘上末轮 = 已配对的 `tool_result`（干净边界），
+     而 `RootSessionRevival.inFlightPlan` 只命中尾部悬挂（纯 AskHost）⇒ 重启后 parked 会话不会被
+     自动接回（它的工作一步没丢，但需要人叫一声）。续跑腿的接线属 B3「续跑全覆盖」；建议的口径 =
+     末轮是 `user(tool_results)` 的未收尾回合按 `ResumeFromBoundary` 续推（零注入）。
+   - **park 窗口到期后 unparked 会话的 `recovered-after-crash` 收尾**未在 B2 加新代码：既有
+     `SubagentCrashRecovery.terminateDanglingToolCalls` / 续跑腿已覆盖悬挂尾部形态；B2 只负责
+     记账与照走。
