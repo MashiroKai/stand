@@ -193,9 +193,9 @@ test('forwardSourceOf：满足统一转发弹窗的必填面（sessionId + messa
 });
 
 test('engineShortName：窄栏短名只去末尾括注（不截词、宽处不受影响）', () => {
-  assert.equal(engineShortName('自建转写服务（Kai MOSS）'), '自建转写服务');
-  assert.equal(engineShortName('自建转写服务(Kai MOSS)'), '自建转写服务');
-  assert.equal(engineShortName('Kai MOSS'), 'Kai MOSS');
+  assert.equal(engineShortName('自建转写服务（某 MOSS 引擎）'), '自建转写服务');
+  assert.equal(engineShortName('自建转写服务(某 MOSS 引擎)'), '自建转写服务');
+  assert.equal(engineShortName('某 MOSS 引擎'), '某 MOSS 引擎');
   assert.equal(engineShortName('火山引擎'), '火山引擎');
   assert.equal(engineShortName(''), '');
   assert.equal(engineShortName('（只有括注）'), '（只有括注）'); // 去完变空 ⇒ 不吞全名

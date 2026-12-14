@@ -66,7 +66,7 @@ export function recordStatusView(summary) {
  *   engineName: string, usedBackup: boolean, sizeBytes: number, createdAtMs: number}}
  */
 /**
- * 窄栏用的引擎短名：去掉末尾的括注（「自建转写服务（Kai MOSS）」→「自建转写服务」）。
+ * 窄栏用的引擎短名：去掉末尾的括注（「<引擎主名>（<括注>）」→「<引擎主名>」）。
  * 侧栏一行只有 ~180px，括注会把名字截在词中间；文稿页等宽处仍用全名。
  * @param {string} name
  */
