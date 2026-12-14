@@ -18,7 +18,13 @@
 //     report 泡外观零改动、过程行不揭（主窗无过程抽屉）。原 R2 的「点角标 ⇒
 //     report 原文全量 + 思考揭开」是展示档前的旧主窗契约，已废。
 //   · 展示档（分级档 2026-11-22，缺省开）：nf-hide-main-non-report 隐藏零块行 /
-//     无块行 / 过程行 / turn-header（零块角标豁免可见）。
+//     无块行 / 过程行 / turn-header。
+//   · 🔴 续令口径修订（作者两项裁定联动 2026-12-14）：① hiding 档零块角标**不再
+//     豁免**——turn-header 一律 display:none（撤 2026-12-14 早批的角标豁免规则），
+//     原文入口在过程可见档验证（boot 显式 processVisible=true，作者令不靠缺省档）；
+//     ② botMode 壳复原档豁 `:not(.thinking-row)`（在飞切回漏灰泡缺陷修复），本 spec
+//     无壳根会话不受该修复影响，R1 补 thinking 行 display:none 断言钉 hiding 档
+//     过程行门控。
 //   · 管线透明提取（utils.js 根因修复 2026-12-08）：成对 <report> 提取、散标签
 //     转义与 opts.report **无关**——无论什么面，裸标签都不再原样透传。
 //   · busy+primary 重放契约（historyReplay.js「Restore the buffer, not its
@@ -105,6 +111,18 @@ const OUTPUT_ONLY_TEXT = [
   '',
   OUTER_DETAIL,
 ].join('\n');
+// 主窗历史腿夹具（R1/R2/R3/R4 共用；R2d 过程可见档腿复用同一份——续令 2026-12-14
+// 提取为常量）。行戳 isRoot:false = 真机落盘形态（见 R1 段头注）。
+const OT_HISTORY = [
+  { type: 'user', text: '帮我修登录缓存', timestamp: Date.now() - 30000 },
+  { type: 'ai', text: OUTPUT_TEXT, thinking: THINKING_TEXT, terminal: true, durationMs: 4200, model: 'stub-x', isRoot: false, timestamp: Date.now() - 26000 },
+  { type: 'user', text: '这条是老消息', timestamp: Date.now() - 20000 },
+  { type: 'ai', text: LEGACY_TEXT, terminal: true, durationMs: 800, model: 'stub-x', isRoot: false, timestamp: Date.now() - 19000 },
+  { type: 'user', text: '再试一轮', timestamp: Date.now() - 10000 },
+  { type: 'ai', text: OUTPUT_ONLY_TEXT, terminal: true, durationMs: 600, model: 'stub-x', isRoot: false, timestamp: Date.now() - 9000 },
+  { type: 'user', text: '子会话给个进度', timestamp: Date.now() - 5000 },
+  { type: 'ai', text: NONROOT_TEXT, terminal: true, durationMs: 300, model: 'stub-x', isRoot: false, timestamp: Date.now() - 4000 },
+];
 
 /* ─────────────── 静态服务（真 web/ 树；自有端口） ─────────────── */
 const MIME = {
@@ -143,9 +161,15 @@ const SW_STUB = () => {
   }
 };
 
-async function boot(browser) {
+async function boot(browser, { processVisible } = {}) {
   const ctx = await browser.newContext({ viewport: VIEWPORT });
   await ctx.addInitScript(SW_STUB);
+  if (processVisible) {
+    // 过程可见档（续令 2026-12-14 作者令：需要本档的用例显式开，不靠缺省档）——
+    // key('mainNonReport') = 'nebflow_mainNonReport'（branding.js），'1' = 显式开；
+    // applyMainDisplayPreferences 模块加载时读它 ⇒ 页面不带 nf-hide-main-non-report。
+    await ctx.addInitScript(() => localStorage.setItem('nebflow_mainNonReport', '1'));
+  }
   const page = await ctx.newPage();
   page.setDefaultTimeout(30000);
   const pageErrors = [];
@@ -212,16 +236,7 @@ try {
   // 纪律面由会话身份判真（判据①身份 > 帧戳），末两条对照行见 R3b 段。
   await page.evaluate((msgs) => {
     window.__otMsgs = msgs;
-  }, [
-    { type: 'user', text: '帮我修登录缓存', timestamp: Date.now() - 30000 },
-    { type: 'ai', text: OUTPUT_TEXT, thinking: THINKING_TEXT, terminal: true, durationMs: 4200, model: 'stub-x', isRoot: false, timestamp: Date.now() - 26000 },
-    { type: 'user', text: '这条是老消息', timestamp: Date.now() - 20000 },
-    { type: 'ai', text: LEGACY_TEXT, terminal: true, durationMs: 800, model: 'stub-x', isRoot: false, timestamp: Date.now() - 19000 },
-    { type: 'user', text: '再试一轮', timestamp: Date.now() - 10000 },
-    { type: 'ai', text: OUTPUT_ONLY_TEXT, terminal: true, durationMs: 600, model: 'stub-x', isRoot: false, timestamp: Date.now() - 9000 },
-    { type: 'user', text: '子会话给个进度', timestamp: Date.now() - 5000 },
-    { type: 'ai', text: NONROOT_TEXT, terminal: true, durationMs: 300, model: 'stub-x', isRoot: false, timestamp: Date.now() - 4000 },
-  ]);
+  }, OT_HISTORY);
   await page.evaluate(async () => {
     const { restoreFromBackendHistory } = await import('/js/persistence.js');
     restoreFromBackendHistory(window.__otMsgs, { scrollToBottom: false });
@@ -243,6 +258,10 @@ try {
       outerStripped: !b.textContent.includes(outer),
       tagsInvisible: !b.textContent.includes('<report>'),
       thinkingTucked: !!chat.querySelector('.row.thinking-row.nf-tucked'),
+      thinkingDisplay: (() => {
+        const t = chat.querySelector('.row.thinking-row');
+        return t ? getComputedStyle(t).display : null;
+      })(),
     };
   }, OUTER_DETAIL);
   ok(r1.faced >= 2, `R1 output 面盖章（data-nf-output 泡=${r1.faced}，期望 ≥2）`);
@@ -250,6 +269,7 @@ try {
   ok(r1.outerStripped === true, 'R1 框外正文摘除（不可见）');
   ok(r1.tagsInvisible === true, 'R1 正常态标签语法不现形');
   ok(r1.thinkingTucked === true, 'R1 思考行保持折叠（过程摘除面）');
+  ok(r1.thinkingDisplay === 'none', `R1 hiding 档思考行 display:none（过程行门控，实读=${r1.thinkingDisplay}；壳复原档续令起不掀思考行——本例无壳，chat.css 直读）`);
 
   // ── R2 主窗角标 = 仅零块换面（主窗零块角标批 · 作者裁定 2026-12-14）──
   // 对齐注（基线红 3 条：展开态原文全量 / raw-pre / 思考行揭开）：主窗历史腿的
@@ -260,58 +280,38 @@ try {
   //   · 点角标 = 零块泡切原文（raw pre）↔ 收回，report 泡与思考行恒不动；
   //   · report 原文展开机制本体以**原语**断言（setOutputExpanded；主窗不绑该面，
   //     绑点在非主窗聊天面——report-tier-face R2 同款「原语断言展开机制本体」口径）。
+  // 🔴 续令隐藏档口径修订（作者裁定 2026-12-14）：hiding 档零块角标**不再豁免**
+  // turn-header 隐藏 ⇒ 缺省 boot（hiding 档）下角标随档收起（display:none 不出现），
+  // 点开交互不可达；盖章与 toggle 绑定仍无档依赖（JS 不动）。原文入口（可见 +
+  // 点击换面）挪到过程可见档 = R2d（独立 boot 显式 processVisible，不靠缺省档）。
   const r2a = await page.evaluate(() => {
     const chat = document.getElementById('chat');
     const header = chat.querySelector('.turn-header');
     if (!header) return { header: false };
-    const zeroBefore = chat.querySelector('.bubble.ai[data-nf-zero-output]');
-    const zeroCount = chat.querySelectorAll('.bubble.ai[data-nf-zero-output]').length;
-    const preState = header.dataset.turnState;
-    // 🔴 hidden 先取快照再点（zeroBefore 与点击后的 zero 是同一元素，点击会翻面）。
-    const zeroBeforeHidden = zeroBefore ? zeroBefore.hidden === true : null;
-    header.click(); // 展开（仅零块换面）
     const zero = chat.querySelector('.bubble.ai[data-nf-zero-output]');
+    const zeroRow = zero ? zero.closest('.row') : null;
     const faced = chat.querySelector('.bubble.ai[data-nf-output]');
     const thinking = chat.querySelector('.row.thinking-row');
     return {
       header: true,
       zeroBadge: header.dataset.nfZeroBadge === '1',
-      state: header.dataset.turnState,
-      zeroCount,
-      zeroBeforeFound: !!zeroBefore,
-      zeroBeforeHidden,
-      preState,
-      zeroRaw: !!zero && zero.classList.contains('nf-output-raw') && !!zero.querySelector('.nf-output-raw-pre'),
-      zeroShown: !!zero && !zero.hidden && (zero.textContent || '').includes('一个字不摘'),
+      badgeHidden: getComputedStyle(header).display === 'none',
+      zeroFolded: !!zero && zero.hidden === true,
+      zeroCount: chat.querySelectorAll('.bubble.ai[data-nf-zero-output]').length,
+      zeroRowCollapsed: !!zeroRow && getComputedStyle(zeroRow).display === 'none',
       reportUntouched: !!faced && !faced.classList.contains('nf-output-raw') &&
         faced.textContent.includes('改好了，登录缓存的失效 bug 已修复') && !faced.textContent.includes('<report>'),
       thinkingTucked: !!thinking && thinking.classList.contains('nf-tucked'),
-      zeroBeforeFolded: zeroBeforeHidden === true,
+      thinkingDisplay: thinking ? getComputedStyle(thinking).display : null,
     };
   });
-  ok(r2a.header === true, 'R2 主窗角标在（纯零块轮的补立角标）');
-  ok(r2a.zeroBadge === true, 'R2 角标携 nf-zero-badge 标（仅零块 toggle 单点盖章）');
-  ok(r2a.zeroBeforeFolded === true, `R2 零块正文默认折进角标（唯一展开入口；hidden 快照=${r2a.zeroBeforeHidden} count=${r2a.zeroCount} pre=${r2a.preState}）`);
-  ok(r2a.state === 'done-expanded', `R2 点开即展开态（${r2a.state}）`);
-  ok(r2a.zeroRaw === true && r2a.zeroShown === true, 'R2 点开 ⇒ 零块泡切原文纯文本面（raw pre，全文可见）');
-  ok(r2a.reportUntouched === true, 'R2 report 泡外观零改动（仅零块换面：不切原文、块内照旧）');
-  ok(r2a.thinkingTucked === true, 'R2 思考行不随角标揭开（主窗无过程抽屉）');
-  const r2b = await page.evaluate(() => {
-    const chat = document.getElementById('chat');
-    const header = chat.querySelector('.turn-header');
-    header.click(); // 收回
-    const zero = chat.querySelector('.bubble.ai[data-nf-zero-output]');
-    const faced = chat.querySelector('.bubble.ai[data-nf-output]');
-    return {
-      state: header.dataset.turnState,
-      zeroRefolded: !!zero && zero.hidden === true && !zero.classList.contains('nf-output-raw'),
-      reportStillInner: !!faced && !faced.classList.contains('nf-output-raw') &&
-        faced.textContent.includes('改好了，登录缓存的失效 bug 已修复'),
-    };
-  });
-  ok(r2b.state === 'done', `R2 再点收回（${r2b.state}）`);
-  ok(r2b.zeroRefolded === true, 'R2 收回 ⇒ 零块泡重新折进角标');
-  ok(r2b.reportStillInner === true, 'R2 收回后 report 泡仍块内-only（两态全程零改动）');
+  ok(r2a.header === true, 'R2 主窗角标在 DOM（纯零块轮的补立角标；盖章/绑定无档依赖，续令不动 JS）');
+  ok(r2a.zeroBadge === true, 'R2 角标携 nf-zero-badge 标（仅零块 toggle 单点盖章保留）');
+  ok(r2a.badgeHidden === true, `R2 hiding 档角标随档收起（display:none 不出现——续令隐藏档口径，实读档=${r2a.zeroCount} 角标）`);
+  ok(r2a.zeroFolded === true, 'R2 零块正文默认折进角标（DOM 级折叠与显示档无关）');
+  ok(r2a.zeroRowCollapsed === true, 'R2 hiding 档零块行整行收起（展开入口随档不可达）');
+  ok(r2a.reportUntouched === true, 'R2 report 泡外观零改动（块内照旧，不随档变）');
+  ok(r2a.thinkingTucked === true && r2a.thinkingDisplay === 'none', 'R2 思考行折起且 hiding 档 display:none（过程行门控，续令壳修复不动本例）');
   // report 原文展开原语（机制本体）：主窗不再绑点击链，原语仍在并被
   // swapOutputFaces 消费（非主窗聊天面的角标走它）。收回态复原。
   const r2c = await page.evaluate(() => {
@@ -335,6 +335,59 @@ try {
   ok(r2c.found === true && r2c.before === true, 'R2 原语腿：report 泡正常态在场（块内-only）');
   ok(r2c.raw === true, 'R2 展开原语 ⇒ 原文全量现形（raw pre，字面 <report> 标签 + 框外正文）');
   ok(r2c.back === true, 'R2 收回原语 ⇒ 回块内-only 渲染');
+
+  // ── R2d 过程可见档（续令 2026-12-14 作者令：原文入口在本档验证，不靠缺省档）──
+  // 独立 boot + 同一份 OT_HISTORY：nebflow_mainNonReport='1' ⇒ 页面不带
+  // nf-hide-main-non-report ⇒ chat.css 的 hiding 门控整族不生效 ⇒ 角标照常可见，
+  // 点角标 = 仅零块换面（raw ↔ fold），report 泡外观零改动，思考行不随角标揭开。
+  const pvPage = await (async () => {
+    const p = (await boot(browser, { processVisible: true })).page;
+    await p.evaluate((msgs) => { window.__otMsgs = msgs; }, OT_HISTORY);
+    await p.evaluate(async () => {
+      const { restoreFromBackendHistory } = await import('/js/persistence.js');
+      restoreFromBackendHistory(window.__otMsgs, { scrollToBottom: false });
+    });
+    await sleep(1200);
+    return p;
+  })();
+  const r2d = await pvPage.evaluate(() => {
+    const chat = document.getElementById('chat');
+    const header = chat.querySelector('.turn-header');
+    if (!header) return { header: false };
+    // 🔴 hidden 先取快照再点（zeroBefore 与点击后的 zero 是同一元素，点击会翻面）。
+    const zeroBefore = chat.querySelector('.bubble.ai[data-nf-zero-output]');
+    const zeroBeforeHidden = zeroBefore ? zeroBefore.hidden === true : null;
+    const badgeVisible = getComputedStyle(header).display !== 'none';
+    const tierOn = document.documentElement.classList.contains('nf-hide-main-non-report');
+    header.click(); // 展开（仅零块换面）
+    const zero = chat.querySelector('.bubble.ai[data-nf-zero-output]');
+    const faced = chat.querySelector('.bubble.ai[data-nf-output]');
+    const thinking = chat.querySelector('.row.thinking-row');
+    const expanded = {
+      state: header.dataset.turnState,
+      zeroRaw: !!zero && zero.classList.contains('nf-output-raw') && !!zero.querySelector('.nf-output-raw-pre'),
+      zeroShown: !!zero && !zero.hidden && (zero.textContent || '').includes('一个字不摘'),
+      reportUntouched: !!faced && !faced.classList.contains('nf-output-raw') &&
+        faced.textContent.includes('改好了，登录缓存的失效 bug 已修复') && !faced.textContent.includes('<report>'),
+      thinkingTucked: !!thinking && thinking.classList.contains('nf-tucked'),
+    };
+    header.click(); // 收回
+    const zero2 = chat.querySelector('.bubble.ai[data-nf-zero-output]');
+    return {
+      header: true, tierOn, badgeVisible, zeroBeforeHidden, expanded,
+      stateBack: header.dataset.turnState,
+      zeroRefolded: !!zero2 && zero2.hidden === true && !zero2.classList.contains('nf-output-raw'),
+    };
+  });
+  ok(r2d.header === true, 'R2d 过程可见档角标在 DOM');
+  ok(r2d.tierOn === false, 'R2d 过程可见档：页面不带 nf-hide-main-non-report（夹具显式 processVisible）');
+  ok(r2d.badgeVisible === true && r2d.zeroBeforeHidden === true, 'R2d 过程可见档角标照常可见 + 零块泡折进角标（角标行为与从前一致）');
+  ok(r2d.expanded.state === 'done-expanded', `R2d 点开即展开态（${r2d.expanded.state}）`);
+  ok(r2d.expanded.zeroRaw === true && r2d.expanded.zeroShown === true, 'R2d 点开 ⇒ 零块泡切原文纯文本面（raw pre，全文可见）');
+  ok(r2d.expanded.reportUntouched === true, 'R2d report 泡外观零改动（仅零块换面：不切原文、块内照旧）');
+  ok(r2d.expanded.thinkingTucked === true, 'R2d 思考行不随角标揭开（主窗无过程抽屉）');
+  ok(r2d.stateBack === 'done' && r2d.zeroRefolded === true, 'R2d 再点收回 ⇒ 零块泡重新折进角标');
+  await pvPage.close();
 
   // ── R3 降级：零块旧消息不吞历史 ──
   // 对齐注：旧断言「全文照常可见」写成零块折进角标裁定（2026-11-22 裁定 C +
@@ -525,6 +578,7 @@ try {
     return {
       headers: headers.length,
       zeroBadge: headers.map((h) => h.dataset.nfZeroBadge === '1'),
+      badgeAllHidden: headers.every((h) => getComputedStyle(h).display === 'none'),
       outputOnlyHasHeader: !!outputOnlyRow && !!outputOnlyRow.previousElementSibling?.classList?.contains('turn-header'),
       outputOnlyFaced: !!outputOnlyRow && !!outputOnlyRow.querySelector('.bubble.ai[data-nf-output="1"]'),
       outputOnlyInner: !!outputOnlyRow && (outputOnlyRow.textContent || '').includes('结论先行：只包了一块'),
@@ -532,6 +586,7 @@ try {
   });
   ok(r4.headers === 1, `R4 header 清点（=${r4.headers}：主窗历史腿唯纯零块轮立角标；带块轮不立）`);
   ok(r4.zeroBadge.filter(Boolean).length === 1 && r4.zeroBadge.length === 1, 'R4 唯一角标 = nf-zero-badge（仅零块 toggle）');
+  ok(r4.badgeAllHidden === true, 'R4 hiding 档角标随档收起（turn-header 一律 display:none——续令隐藏档口径；过程可见档可见性由 R2d 钉）');
   ok(r4.outputOnlyHasHeader === false, 'R4 零过程 output-only 轮不立 header（含块轮外观零改动）');
   ok(r4.outputOnlyFaced === true && r4.outputOnlyInner === true, 'R4 零过程 output-only 轮块内-only 面（角标之外无展开入口）');
 

@@ -21,13 +21,24 @@
 //   · 无壳无身份非根形态由 temp-real-shape-three-legs 负控②钉（同判据②），
 //     本 spec 不复刻；temp 同口径由 report-tier-face R1/R2 钉。
 //
+// 🔴 2026-12-14 续令口径修订（作者两项裁定联动）：
+//   · 零块角标隐藏档口径：设置「过程不可见」时零块角标也不出现——hiding 档下
+//     turn-header 一律隐藏（chat.css 撤 2026-12-14 早批的零块豁免），展开入口
+//     只在过程可见档可用。Z2/Z6 的「hiding 档角标可见/可点/展开见原文」断言
+//     改钉：hiding 档角标随档收起（DOM 在、display:none），原文入口放到过程
+//     可见档验证（夹具显式 processVisible=true，不靠缺省档）。
+//   · botMode 壳复原档续令起豁 `:not(.thinking-row)`（在飞切回漏灰泡缺陷修复）：
+//     Z4 夹具无思考行、零块自由面本就不立角标 ⇒ 不受两项裁定影响，断言不动。
+//
 // 判据（文本/几何读数，真浏览器 + 真模块图，经 _chat-face-harness.mjs）：
 //   Z1 root 零块纯文字轮：折进角标（气泡 hidden、零高度），内容保留 DOM（不吞）。
-//   Z2 root 零块轮 turn-header 角标 ⇒ 展开：气泡切原文（raw pre）；再点收回折进。
+//   Z2 hiding 档零块轮：角标随档收起（turn-header display:none 不出现）+ 整行收起；
+//     Z2′ 过程可见档：角标可见，展开见原文（raw pre），收回折进。
 //   Z3 对照：有块 root 轮正常态仍只显块内（零回归）。
 //   Z4 非根 bot 会话零块：不盖戳、不折叠、逐字可见（判据②自由面）。
 //   Z5 引用原文剥块（展示面）：有块 ⇒ 摘要为块内纯文字；无块 ⇒ 原文；存储原文不动。
-//   Z6 零块轮无过程行 ⇒ 仍立角标（唯一展开入口），角标展开见原文。
+//   Z6 无过程行的零块轮：hiding 档同样随档收起（不立可见角标）；过程可见档
+//     照常立角标并展开见原文。
 //
 // 运行：./node_modules/.bin/playwright test tests/zero-report-visibility.spec.mjs --reporter=line
 // 截图：ZERO_SHOT_DIR=<绝对目录>（缺省不落盘）。
@@ -113,7 +124,7 @@ const clickTurnHeaderOf = (s) => {
 };
 
 test.describe('零块 root 可见性 + 引用剥块', () => {
-  test('Z1–Z3：root 零块折进角标、角标展开见原文、收回；report 块轮不回归（真机落盘行戳，身份=清单行）', async ({ page }) => {
+  test('Z1–Z3：root 零块折进角标、hiding 档角标随档收起；report 块轮不回归（真机落盘行戳，身份=清单行）', async ({ page }) => {
     // 根会话身份显式带（_chat-face-harness 头注：根会话用例请显式带 'Nebula'，
     // 不吃缺省——缺省漂移由守卫兜）。
     await bootChat(page, { history: history(), agentName: 'Nebula' });
@@ -125,19 +136,95 @@ test.describe('零块 root 可见性 + 引用剥块', () => {
     // 不削弱面（判据①会话身份 > 帧戳）。
     const z1 = await page.evaluate(() => {
       const zero = document.querySelector('#chat .bubble.ai[data-nf-zero-output="1"]');
+      const row = zero ? zero.closest('.row') : null;
       return {
         found: !!zero,
         folded: !!zero && zero.hidden === true && zero.getBoundingClientRect().height === 0,
         kept: !!zero && zero.textContent.includes('一个字不摘') && zero.textContent.includes('第二段'),
         tagsAbsent: !!zero && !zero.textContent.includes('<report>'),
+        rowDisplay: row ? getComputedStyle(row).display : null,
       };
     });
     expect(z1.found, 'root 零块气泡盖零块戳').toBe(true);
     expect(z1.folded, 'root 零块过程叙述默认折进角标（hidden，零高度）').toBe(true);
     expect(z1.kept, '折叠不丢内容（DOM 保留全文）').toBe(true);
+    expect(z1.rowDisplay, 'hiding 档零块行整行收起').toBe('none');
     await shot(page, 'z1-zero-folded');
 
-    // Z2：角标展开 ⇒ 原文（raw pre，全文）；再点收回折进。
+    // Z2（续令 2026-12-14 隐藏档口径）：hiding 档零块轮不立角标可见面——
+    // turn-header 一律 display:none（角标盖章仍在 DOM，可见性归 chat.css 单点）；
+    // 展开入口随档收起，原文交互挪到过程可见档（Z2′）。
+    const z2 = await page.evaluate((sel) => {
+      const b = document.querySelector(sel);
+      if (!b) return { hdrFound: false };
+      const hdr = (() => {
+        let cur = b;
+        while (cur && cur.id !== 'chat') {
+          let sib = cur.previousElementSibling;
+          while (sib) {
+            if (sib.classList && sib.classList.contains('turn-header')) return sib;
+            sib = sib.previousElementSibling;
+          }
+          cur = cur.parentElement;
+        }
+        return null;
+      })();
+      return {
+        hdrFound: !!hdr,
+        stamped: !!hdr && hdr.dataset.nfZeroBadge === '1',
+        hidden: !!hdr && getComputedStyle(hdr).display === 'none',
+      };
+    }, ZERO_SEL);
+    expect(z2.hdrFound, '零块轮 turn-header 在 DOM（盖章与绑定无档依赖，续令不动 JS）').toBe(true);
+    expect(z2.stamped, '角标携 nf-zero-badge 标（盖章保留）').toBe(true);
+    expect(z2.hidden, 'hiding 档角标随档收起（display:none，不出现——续令隐藏档口径）').toBe(true);
+
+    // Z3：有块 root 轮正常态只显块内（零回归）。
+    const z3 = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('#chat .bubble.ai[data-nf-output]')].find((x) => x.textContent.includes('登录缓存'));
+      return { found: !!b, outerHidden: !!b && !b.textContent.includes('机器面细节'), tagsAbsent: !!b && !b.textContent.includes('<report>') };
+    });
+    expect(z3.found, '有块 root 气泡盖块面戳').toBe(true);
+    expect(z3.outerHidden, '有块轮框外正文仍摘除').toBe(true);
+    expect(z3.tagsAbsent, '有块轮正常态标签不现形').toBe(true);
+    await shot(page, 'z3-mixed-normal');
+  });
+
+  test("Z2′ 过程可见档：零块角标可见，展开见原文（raw pre），收回折进（作者令：原文入口在过程可见档验证）", async ({ page }) => {
+    // 过程可见档 = 设置「显示过程文本」显式开（夹具显式 processVisible，不靠缺省档）：
+    // 页面不带 nf-hide-main-non-report ⇒ chat.css 的 hiding 门控整族不生效。
+    await bootChat(page, { history: history(), agentName: 'Nebula', processVisible: true });
+    await assertSessionRowShape(page, { agentName: 'Nebula', sessionKind: null });
+    await page.waitForTimeout(600);
+    const pre = await page.evaluate(() => {
+      const zero = document.querySelector('#chat .bubble.ai[data-nf-zero-output="1"]');
+      const row = zero ? zero.closest('.row') : null;
+      // 与 clickTurnHeaderOf 同款回溯（零块轮可带过程行——header 不是零行的直接前驱）。
+      const hdr = (() => {
+        let cur = row;
+        while (cur && cur.id !== 'chat') {
+          let sib = cur.previousElementSibling;
+          while (sib) {
+            if (sib.classList && sib.classList.contains('turn-header')) return sib;
+            sib = sib.previousElementSibling;
+          }
+          cur = cur.parentElement;
+        }
+        return null;
+      })();
+      return {
+        tierOn: document.documentElement.classList.contains('nf-hide-main-non-report'),
+        folded: !!zero && zero.hidden === true,
+        rowDisplay: row ? getComputedStyle(row).display : null,
+        hdrVisible: !!hdr && getComputedStyle(hdr).display !== 'none',
+      };
+    });
+    expect(pre.tierOn, '过程可见档：hiding class 不在').toBe(false);
+    expect(pre.folded, '零块泡仍折进角标（DOM 级折叠与显示档无关）').toBe(true);
+    expect(pre.rowDisplay, '过程可见档零块行可见（行级不隐藏）').not.toBe('none');
+    expect(pre.hdrVisible, '过程可见档角标照常可见（角标行为与从前一致）').toBe(true);
+
+    // 展开 ⇒ 原文（raw pre，全文）；再点收回折进。
     const hdrOk = await page.evaluate(clickTurnHeaderOf, ZERO_SEL);
     expect(hdrOk, '零块轮立 turn-header 角标并可点').toBe(true);
     await page.waitForTimeout(300);
@@ -157,22 +244,15 @@ test.describe('零块 root 可见性 + 引用剥块', () => {
     });
     expect(z2b.raw, '再点收回 ⇒ 折叠（非原文态）').toBe(false);
     expect(z2b.visible, '再点收回 ⇒ 重新折进角标（hidden）').toBe(false);
-
-    // Z3：有块 root 轮正常态只显块内（零回归）。
-    const z3 = await page.evaluate(() => {
-      const b = [...document.querySelectorAll('#chat .bubble.ai[data-nf-output]')].find((x) => x.textContent.includes('登录缓存'));
-      return { found: !!b, outerHidden: !!b && !b.textContent.includes('机器面细节'), tagsAbsent: !!b && !b.textContent.includes('<report>') };
-    });
-    expect(z3.found, '有块 root 气泡盖块面戳').toBe(true);
-    expect(z3.outerHidden, '有块轮框外正文仍摘除').toBe(true);
-    expect(z3.tagsAbsent, '有块轮正常态标签不现形').toBe(true);
-    await shot(page, 'z3-mixed-normal');
   });
 
   test('Z4：非根 bot 会话零块自由面 —— 不盖戳、不折叠、逐字可见（判据②，真机形态守卫）', async ({ page }) => {
     // 非根 bot 真机形态：清单行 sessionKind:'bot' + agentName:'TestBot'（判据两路
     // 全假 ⇒ 只有服务端明示戳 true 才纪律面；行戳 false ⇒ 自由面，2026-12-13
     // 二批判据②）。botMode 壳复原档（真机 bot 壳既有一档）下原文泡恒显。
+    // 续令影响评估（2026-12-14）：① 自由面零块轮**本就不立角标**（盖章只落纪律面
+    // 零块轮）⇒ 隐藏档角标口径不触及本例；② 夹具无思考行、壳复原档的
+    // `:not(.thinking-row)` 豁免只摘思考行 ⇒ 缺陷修复也不触及。断言保持原样。
     await bootChat(page, { history: botHistory(), sessionKind: 'bot', agentName: 'TestBot' });
     await assertSessionRowShape(page, { agentName: 'TestBot', sessionKind: 'bot' });
     await page.waitForTimeout(600);
@@ -196,30 +276,62 @@ test.describe('零块 root 可见性 + 引用剥块', () => {
     await shot(page, 'z4-bot-free-face');
   });
 
-  test('Z6：零块轮无过程行 ⇒ 仍立角标（唯一展开入口），角标展开见原文', async ({ page }) => {
+  test('Z6：零块轮无过程行 —— hiding 档随档收起（不立可见角标）；过程可见档立角标展开见原文', async ({ page, browser }) => {
     const now = Date.now();
     const lone = [
       ...historyFixture(2, { lastRole: 'user' }),
       { type: 'ai', text: ZERO_TEXT, terminal: true, durationMs: 500, model: 'stub-x', isRoot: false, timestamp: now - 3000 },
     ];
+    // hiding 档（缺省）：无过程行的零块轮同样整行收起 + 角标随档收起——
+    // 「无过程行 ⇒ 仍立可见角标」的旧豁免已撤（续令 2026-12-14 隐藏档口径）。
     await bootChat(page, { history: lone, agentName: 'Nebula' });
     await assertSessionRowShape(page, { agentName: 'Nebula', sessionKind: null });
     await page.waitForTimeout(600);
-    const z6a = await page.evaluate(() => {
-      const b = document.querySelector('#chat .bubble.ai[data-nf-zero-output="1"]');
-      return { found: !!b, folded: !!b && b.hidden === true };
-    });
+    const z6a = await page.evaluate((sel) => {
+      const b = document.querySelector(sel);
+      if (!b) return { found: false };
+      const hdr = (() => {
+        let cur = b;
+        while (cur && cur.id !== 'chat') {
+          let sib = cur.previousElementSibling;
+          while (sib) {
+            if (sib.classList && sib.classList.contains('turn-header')) return sib;
+            sib = sib.previousElementSibling;
+          }
+          cur = cur.parentElement;
+        }
+        return null;
+      })();
+      const row = b.closest('.row');
+      return {
+        found: true,
+        folded: b.hidden === true,
+        rowDisplay: row ? getComputedStyle(row).display : null,
+        hdrHidden: !!hdr && getComputedStyle(hdr).display === 'none',
+      };
+    }, ZERO_SEL);
     expect(z6a.found, '零块轮气泡盖零块戳').toBe(true);
     expect(z6a.folded, '无过程行的零块轮也默认折叠').toBe(true);
-    const hdrOk = await page.evaluate(clickTurnHeaderOf, ZERO_SEL);
-    expect(hdrOk, '无过程行的零块轮仍立 turn-header 角标').toBe(true);
-    await page.waitForTimeout(300);
-    const z6b = await page.evaluate(() => {
+    expect(z6a.rowDisplay, 'hiding 档零块行整行收起').toBe('none');
+    expect(z6a.hdrHidden, 'hiding 档角标随档收起（不立可见角标——续令隐藏档口径）').toBe(true);
+    await page.close();
+
+    // 过程可见档（夹具显式 processVisible）：角标照常可见，展开见原文——
+    // 原文入口在本档验证。
+    const pvPage = await browser.newPage();
+    await bootChat(pvPage, { history: lone, agentName: 'Nebula', processVisible: true });
+    await assertSessionRowShape(pvPage, { agentName: 'Nebula', sessionKind: null });
+    await pvPage.waitForTimeout(600);
+    const hdrOk = await pvPage.evaluate(clickTurnHeaderOf, ZERO_SEL);
+    expect(hdrOk, '过程可见档：无过程行的零块轮仍立 turn-header 角标').toBe(true);
+    await pvPage.waitForTimeout(300);
+    const z6b = await pvPage.evaluate(() => {
       const b = document.querySelector('#chat .bubble.ai[data-nf-zero-output="1"]');
       return { visible: !!b && !b.hidden && b.textContent.includes('一个字不摘') };
     });
-    expect(z6b.visible, '角标展开后零块原文可见').toBe(true);
-    await shot(page, 'z6-lone-zero-expanded');
+    expect(z6b.visible, '过程可见档角标展开后零块原文可见').toBe(true);
+    await shot(pvPage, 'z6-lone-zero-expanded');
+    await pvPage.close();
   });
 
   test('Z5：引用原文剥块 —— 有块 ⇒ 摘要为块内纯文字；无块 ⇒ 原文', async ({ page }) => {
