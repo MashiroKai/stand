@@ -18,13 +18,16 @@ mtime 缓存与稀疏键纪律（`BotStore` 的 Encoder 只写 `Some` 字段）�
 - **不在 seed 分发内**（与 `imagegen` 同档，手工安装）：把本目录拷入实例数据根 `plugins/bot-creator/` 即在位。
 - 会话侧加载 = 挂载/分配（面板或 `stand plugin mount bot-creator`）。**安装不等于注入**：已开着的会话
   不会因为装了包就多出技能，要新会话（或重新分配）才读到。
-- 前提：引擎在跑（脚本按 `--port` > `$STAND_GATEWAY_PORT` > 实例配置 > 6138 解析端口）。
+- 前提：引擎在跑（脚本按 `--port` > `$STAND_GATEWAY_PORT` > 实例配置 > 6138 解析端口），
+  本机有 **Python 3.8+**（解释器序 `python3` → `py -3` → `python`，只找第一个通过的；只用标准库，
+  不需要 Pillow）。两件事都由 SKILL 第 0 步的 `preflight` 一并查出来。
 
 ## 组件面
 
-- `skills/bot-creator/SKILL.md`：六步引导流程，注入面权威。
-- `scripts/bot_api.py`：纯 stdlib 的 REST 客户端（`plugins` / `projects` / `list` / `create` / `update` /
-  `soul` / `avatar` / `get`）。零第三方依赖，零凭据持有（读实例自己的 `auth.json`）。
+- `skills/bot-creator/SKILL.md`：第 0 步环境自检 + 六步引导流程，注入面权威。
+- `scripts/bot_api.py`：纯 stdlib 的 REST 客户端（`preflight` / `plugins` / `projects` / `list` /
+  `create` / `update` / `soul` / `avatar` / `get`）。零第三方依赖，零凭据持有（读实例自己的
+  `auth.json`）。`preflight` 退出码与 B4 `pet-creator` 同一套：0 就绪 / 2 缺项 / 4 连不上引擎或没令牌。
 - 头像：只做 **200KB 上限 + PNG/JPEG/WebP 格式**校验并给可读报错；**不做缩放/裁剪**（网页控制台那条
   路是在浏览器里 canvas 裁剪重编码，脚本侧不另造图像库——后续批次有切帧工具可共用）。
 
