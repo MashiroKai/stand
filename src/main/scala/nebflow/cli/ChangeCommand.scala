@@ -260,6 +260,115 @@ object ChangeCommand extends CliCommand:
         )
     }
 
-  def subcommands: List[CliSubcommand] = List(SubmitSub, StatusSub, ListSub, TaskQuerySub, SpecQuerySub)
+  private object BindingCorrectSub extends CliSubcommand:
+    def name = "binding-correct"
+    def description =
+      "Correct a terminal task's binding ledgers via the engine dual-write (bindings authoritative + registry projection), with audit JSONL; default is dry-run (zero writes), pass --apply to write"
+
+    def params = List(
+      CliParam("task", description = "Task ID", required = true),
+      CliParam("set-target-line", description = "Correct targetLine (registry target_line follows)"),
+      CliParam("set-base-sha", description = "Correct baseSha (registry base_sha follows)"),
+      CliParam("set-source-branch", description = "Correct sourceBranch (registry branch follows)"),
+      CliParam("release", isFlag = true, description = "Flip to released (requires the bound tree to be gone and a terminal task)"),
+      CliParam("complete-task", isFlag = true, description = "Mark the task-ledger entry completed (zombie close-out; requires the tree gone)"),
+      CliParam("close-task", isFlag = true, description = "Mark the task-ledger entry closed/voided (zombie close-out; requires the tree gone)"),
+      CliParam("reason", description = "Why this correction (written to the audit trail)", required = true),
+      CliParam("actor", description = "Who runs this (audit trail)", default = Some("author")),
+      CliParam("apply", isFlag = true, description = "Actually write; without this flag the command is a zero-write dry-run"),
+      CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
+    )
+
+    def run(ctx: CliContext): IO[CliResult] = IO.blocking {
+      val repoRoot = resolveRepoWorkspace(ctx.args.get("workspace"))
+      def flag(name: String): Boolean = ctx.args.get(name).contains("true")
+      def opt(name: String): Option[String] = ctx.args.get(name).map(_.trim).filter(_.nonEmpty)
+      val input = ChangeAcceptanceEngine.BindingCorrectInput(
+        taskId = ctx.args.getOrElse("task", "").trim,
+        setTargetLine = opt("set-target-line"),
+        setBaseSha = opt("set-base-sha"),
+        setSourceBranch = opt("set-source-branch"),
+        release = flag("release"),
+        completeTask = flag("complete-task"),
+        closeTask = flag("close-task"),
+        reason = ctx.args.getOrElse("reason", "").trim,
+        actor = ctx.args.getOrElse("actor", "author").trim,
+        dryRun = !flag("apply")
+      )
+      ChangeAcceptanceEngine.bindingCorrect(repoRoot, input) match
+        case Left(err) => CliResult.Error(err)
+        case Right(report) =>
+          val lines = List(
+            s"task=${report.taskId} dryRun=${report.dryRun}",
+            s"binding before: lifecycle=${report.bindingBefore.lifecycle} state=${report.bindingBefore.state} target=${report.bindingBefore.targetLine} branch=${report.bindingBefore.sourceBranch} baseSha=${report.bindingBefore.baseSha.getOrElse("")}",
+            s"binding after : lifecycle=${report.bindingAfter.lifecycle} state=${report.bindingAfter.state} target=${report.bindingAfter.targetLine} branch=${report.bindingAfter.sourceBranch} baseSha=${report.bindingAfter.baseSha.getOrElse("")}",
+            s"registry: present=${report.registryPresent} state ${report.registryStateBefore} -> ${report.registryStateAfter}",
+            s"task ledger: ${report.taskStatusBefore} -> ${report.taskStatusAfter}"
+          )
+          if ctx.json then
+            CliResult.Json(
+              Json.obj(
+                "taskId" -> report.taskId.asJson,
+                "dryRun" -> report.dryRun.asJson,
+                "bindingBefore" -> report.bindingBefore.asJson,
+                "bindingAfter" -> report.bindingAfter.asJson,
+                "registryPresent" -> report.registryPresent.asJson,
+                "registryStateBefore" -> report.registryStateBefore.asJson,
+                "registryStateAfter" -> report.registryStateAfter.asJson,
+                "taskStatusBefore" -> report.taskStatusBefore.asJson,
+                "taskStatusAfter" -> report.taskStatusAfter.asJson
+              )
+            )
+          else CliResult.Text(lines)
+    }
+
+  private object RebranchSub extends CliSubcommand:
+    def name = "rebranch"
+    def description =
+      "Rename a bound worktree's working branch the supported way: git rename + dual-write both ledgers + audit JSONL; default is dry-run, pass --apply to write"
+
+    def params = List(
+      CliParam("task", description = "Task ID", required = true),
+      CliParam("branch", description = "New working branch (feat/* or bug/*; never the integration/development line)", required = true),
+      CliParam("reason", description = "Why the rename (audit trail)", required = true),
+      CliParam("actor", description = "Who runs this (audit trail)", default = Some("author")),
+      CliParam("apply", isFlag = true, description = "Actually rename and write; without this flag the command is a zero-write dry-run"),
+      CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
+    )
+
+    def run(ctx: CliContext): IO[CliResult] = IO.blocking {
+      val repoRoot = resolveRepoWorkspace(ctx.args.get("workspace"))
+      val apply = ctx.args.get("apply").contains("true")
+      ChangeAcceptanceEngine.rebranchWorkspace(
+        repoRoot,
+        taskId = ctx.args.getOrElse("task", "").trim,
+        newBranch = ctx.args.getOrElse("branch", "").trim,
+        reason = ctx.args.getOrElse("reason", "").trim,
+        actor = ctx.args.getOrElse("actor", "author").trim,
+        dryRun = !apply
+      ) match
+        case Left(err) => CliResult.Error(err)
+        case Right(report) =>
+          if ctx.json then
+            CliResult.Json(
+              Json.obj(
+                "taskId" -> report.taskId.asJson,
+                "worktreeId" -> report.worktreeId.asJson,
+                "fromBranch" -> report.fromBranch.asJson,
+                "toBranch" -> report.toBranch.asJson,
+                "dryRun" -> report.dryRun.asJson,
+                "treeRebranched" -> report.treeRebranched.asJson
+              )
+            )
+          else
+            CliResult.Text(
+              List(
+                s"task=${report.taskId} worktree=${report.worktreeId} dryRun=${report.dryRun} branch ${report.fromBranch} -> ${report.toBranch} rebranched=${report.treeRebranched}"
+              )
+            )
+    }
+
+  def subcommands: List[CliSubcommand] =
+    List(SubmitSub, StatusSub, ListSub, TaskQuerySub, SpecQuerySub, BindingCorrectSub, RebranchSub)
 
 end ChangeCommand
