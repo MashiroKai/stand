@@ -785,6 +785,114 @@ private[gateway] object ProjectsRoutes:
           }
         }
 
+      // ── 交付配置面板（#4801 批 2026-12-14）：branch-policy.json 的面板读写面 ──
+      // GET /projects/<name>/delivery-config
+      //   → 200 {config:{version,mode,developmentLine,integrationLine,protectedTargets,
+      //             gateTier,acceptCheck,mergeOnComplete},
+      //             numbers:{branches,worktrees,readAt}}（数字 = git 实读快照）
+      // PUT /projects/<name>/delivery-config  body {expectedVersion, mode?, developmentLine?,
+      //   integrationLine?, acceptCheck?} → 200 {saved:true, config} / 409 {error:人话}
+      //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验）；成功后 DeliveryNotify 推责任
+      //   Bot（0 命中升级 Nebula），异步发射、不拖垮响应。
+      case req @ GET -> Root / "projects" / name / "delivery-config" =>
+        withAuth(req) {
+          ProjectStore.load(name).flatMap {
+            case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+            case Some(project) if !ProjectStore.isLocalDevice(project) =>
+              Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+            case Some(project) =>
+              IO.blocking {
+                val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                val config = DeliveryConfigStore.read(ws)
+                val wsock = os.Path(ws)
+                val numbers = Json.obj(
+                  "branches" -> nebflow.core.GitWorktrees.branchTips(wsock).map(_.size).getOrElse(0).asJson,
+                  "worktrees" -> nebflow.core.GitWorktrees.worktreeList(wsock).size.asJson,
+                  "readAt" -> java.time.Instant.now().toString.asJson
+                )
+                (config, numbers)
+              }.flatMap {
+                case (Left(err), _) => Conflict(Json.obj("error" -> err.asJson))
+                case (Right(config), numbers) =>
+                  Ok(
+                    Json.obj(
+                      "config" -> Json.obj(
+                        "version" -> config.version.asJson,
+                        "mode" -> config.mode.asJson,
+                        "developmentLine" -> config.developmentLine.asJson,
+                        "integrationLine" -> config.integrationLine.asJson,
+                        "protectedTargets" -> config.protectedTargets.asJson,
+                        "gateTier" -> config.gateTier.asJson,
+                        "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
+                        "mergeOnComplete" -> config.mergeOnComplete.asJson
+                      ),
+                      "numbers" -> numbers
+                    )
+                  )
+              }
+          }
+        }
+
+      case req @ PUT -> Root / "projects" / name / "delivery-config" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { bodyOrErr =>
+            val body = bodyOrErr.getOrElse(Json.obj())
+            val expectedVersion = body.hcursor.get[Int]("expectedVersion").toOption
+            val patch = DeliveryConfigStore.WritePatch(
+              mode = body.hcursor.get[String]("mode").toOption,
+              developmentLine = body.hcursor.get[String]("developmentLine").toOption,
+              integrationLine = body.hcursor.get[String]("integrationLine").toOption,
+              acceptCheck = body.hcursor.downField("acceptCheck").focus.map { v =>
+                v.asString.map(Some(_)).getOrElse(if v.isNull then None else Some(v.noSpaces))
+              }
+            )
+            expectedVersion match
+              case None => BadRequest(Json.obj("error" -> "缺少 expectedVersion，无法做防覆盖校验".asJson))
+              case Some(ev) =>
+                ProjectStore.load(name).flatMap {
+                  case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                  case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                    Conflict(Json.obj("error" -> "Remote repository is unavailable".asJson))
+                  case Some(project) =>
+                    IO.blocking {
+                      val ws = java.nio.file.Paths.get(ProjectStore.brainWorkspace(project))
+                      DeliveryConfigStore.write(ws, ev, patch).map((ws, _))
+                    }.flatMap {
+                      case Left(reason) => Conflict(Json.obj("error" -> reason.asJson))
+                      case Right((ws, config)) =>
+                        val projectId = project.id
+                        DeliveryNotify
+                          .notifyConfigSaved(
+                            name,
+                            projectId,
+                            config,
+                            // 升级目标 = Nebula 根会话最新一例（listSessionsByAgent 是 SessionStore 实例方法）。
+                            nebulaTarget =
+                              sessionStore.listSessionsByAgent(RootAgentIdentity.Name).map(_.headOption.map(_.id))
+                          )
+                          .start
+                          .flatMap(_ =>
+                            Ok(
+                              Json.obj(
+                                "saved" -> true.asJson,
+                                "config" -> Json.obj(
+                                  "version" -> config.version.asJson,
+                                  "mode" -> config.mode.asJson,
+                                  "developmentLine" -> config.developmentLine.asJson,
+                                  "integrationLine" -> config.integrationLine.asJson,
+                                  "protectedTargets" -> config.protectedTargets.asJson,
+                                  "gateTier" -> config.gateTier.asJson,
+                                  "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
+                                  "mergeOnComplete" -> config.mergeOnComplete.asJson
+                                )
+                              )
+                            )
+                          )
+                    }
+                }
+          }
+        }
+
       // ── Git 可视化只读数据面（gitviz-mvp 批 2026-11-19 · 设计稿 §七 P0 ①）──
       // GET /projects/<name>/git-graph?limit&lanes&heatDays
       //   → 200 {state:'ok'|'not-a-repo', root, head, lanes, refs[], commits[], edges[],

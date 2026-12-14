@@ -46,6 +46,8 @@ const CHAIN = {
 const RETIRED_KEYS = [
   'model.refreshList', 'model.refreshFailed', 'model.manualInput',
   'model.manualPlaceholder', 'model.clearChain', 'model.clearChainConfirm',
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：状态句两键随之退场
+  'model.defaultBotStatus', 'model.defaultSubagentStatus',
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
   // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
@@ -254,12 +256,19 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       small: document.querySelectorAll('#small-llm-settings-row select.mp-add-select.mp-settings-role-model').length,
       notes: document.querySelectorAll('#model-chain-diverged-note, #model-chain-follow-note').length,
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
+      statusNotes: document.querySelectorAll('#model-chain-section-body .mp-note, #model-chain-section-body .mp-group-empty').length,
     };
   });
   ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM；Temp 成对行随 2026-12-14 10:15 令入册）',
     rowsState.roles.join(',') === 'bot-default,subagent,temp-thinking' &&
     rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT,temp-thinking:SELECT' &&
     rowsState.small === 1, JSON.stringify(rowsState));
+  // 灰字状态句与组内空提示整排退役（作者令 2026-12-14 12:43；14:09 追令生图卡同去、
+  // 组内「尚未配置提供方」空提示同去）：节内任何卡都不渲染 .mp-note / .mp-group-empty
+  //（错误态状态条属 model.loadFailed/rate 通道，健康夹具不出现；分叉注记仅在显式
+  // 配置态出现，不在本断言所跑的未配置腿）。
+  ok(tag, '灰字状态句与空提示零渲染（作者令 2026-12-14 12:43｜14:09 生图同去）：节内 .mp-note / .mp-group-empty = 0',
+    rowsState.statusNotes === 0, `statusNotes=${rowsState.statusNotes}`);
   ok(tag, '① 零置灰跟随卡残留（跟随态由选择器的空值选项表达）',
     rowsState.greyed === 0 && rowsState.notes === 0, JSON.stringify(rowsState));
 
@@ -276,11 +285,11 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   const smallSelect = small.locator('select.mp-settings-role-model');
   // 阶段 2 批起行内成对了思考下拉（.mp-settings-role-thinking）——裸 locator('select')
   // 会 strict 冲突两元素，必须钉模型选择器类。
-  // 空值选项 = 「未配置（回退 Bot 默认模型）」（三类收敛批 2026-12-11：回退目标从
-  // 「主模型」改名为「Bot 默认模型」，文案随叫法统一）。
-  ok(tag, '小模型空值选项 = 未配置（回退 Bot 默认模型）',
+  // 空值选项 = 「跟随 Bot 默认模型」（作者令 2026-12-14 12:11 未配置句统一：
+  // 三处未配置态同句，单源 model.followsBotDefault）。
+  ok(tag, '小模型空值选项 = 跟随 Bot 默认模型',
     (await smallSelect.locator('option').first().textContent()).includes(
-      locale === 'zh-CN' ? '未配置（回退 Bot 默认模型）' : 'Not configured (falls back to Bot default model)'));
+      locale === 'zh-CN' ? '跟随 Bot 默认模型' : 'Follows the Bot default model'));
   await smallSelect.selectOption('kimi/kimi-for-coding');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === 'kimi/kimi-for-coding');
   ok(tag, '小模型选择写入独立槽', sim.puts.some(p => p.role === 'small-llm' && p.model?.preferred === 'kimi/kimi-for-coding'));
@@ -310,7 +319,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     overflow: row.scrollWidth > row.clientWidth,
   })));
   ok(tag, '三类角色独立行齐全（Bot 默认 / 子智能体 / Temp 成对行，作者令 2026-12-14）', roles.length === 3 && roles.map((r) => r.role).join(',') === 'bot-default,subagent,temp-thinking', JSON.stringify(roles));
-  ok(tag, '两类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
+  ok(tag, '两类角色均有单模型选择器和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
 
   // i18n 双语键：新文案在册、旧键连根拔除、两字典同长
   const dict = await page.evaluate(async ({ retired, modeKeys }) => {

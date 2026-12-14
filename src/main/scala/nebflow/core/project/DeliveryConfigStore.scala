@@ -1,0 +1,161 @@
+package nebflow.core.project
+
+import io.circe.Json
+import io.circe.parser.decode
+import io.circe.syntax.*
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path, StandardCopyOption}
+
+import scala.util.Try
+
+/**
+ * 交付配置面板的读写单点（#4801 批 2026-12-14）：`branch-policy.json` 的读 / 写 /
+ * 切换校验都在这里，面板（REST）与派发座位解析（P0）读**同一份文件、同一套字段**。
+ *
+ *  - 字段语义与 [[DeliveryMergeCoordinator.BranchPolicy]] 解码同源：mode 归一 =
+ *    [[DeliveryMergeCoordinator.BranchPolicy.normalizeMode]]（P0 口径：缺省 / 未知一律 A）；
+ *  - 策略文件定位与 P0「从主检出解析」同锚：`git rev-parse --git-common-dir` 的上一级
+ *    （非 git 目录 ⇒ 工作区原地——旧行为等价）；
+ *  - 写 = expectedVersion CAS + A→B 校验 + 原子落盘；版本号只增不减（防覆盖）。
+ */
+object DeliveryConfigStore:
+
+  final case class DeliveryConfig(
+    version: Int,
+    mode: String,
+    developmentLine: String,
+    integrationLine: String,
+    protectedTargets: List[String],
+    gateTier: String,
+    acceptCheck: Option[String],
+    mergeOnComplete: Boolean,
+    fileExists: Boolean
+  )
+
+  /** 面板可写的四个字段；`acceptCheck` 的 Option[Option] = 不改 / 清空 / 设值。 */
+  final case class WritePatch(
+    mode: Option[String] = None,
+    developmentLine: Option[String] = None,
+    integrationLine: Option[String] = None,
+    acceptCheck: Option[Option[String]] = None
+  )
+
+  /** 策略锚点：仓库主检出根（P0 裁定 d 同款判据）。 */
+  def primaryRoot(workspace: Path): Path =
+    val ws = workspace.toAbsolutePath.normalize
+    Try {
+      val proc = new ProcessBuilder("git", "-C", ws.toString, "rev-parse", "--git-common-dir")
+        .redirectErrorStream(true).start()
+      val out = new String(proc.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
+      if proc.waitFor() != 0 || out.isEmpty then ws
+      else
+        val p = Path.of(out)
+        val dir = if p.isAbsolute then p else ws.resolve(p).normalize
+        dir.getParent match { case parent if parent != null => parent; case _ => ws }
+    }.getOrElse(ws)
+
+  private def policyFile(workspace: Path): Path =
+    primaryRoot(workspace).resolve(".nebflow/branch-policy.json")
+
+  private def normalizeMode(raw: Option[String]): String =
+    DeliveryMergeCoordinator.BranchPolicy.normalizeMode(raw)
+
+  private def str(j: Json, field: String): Option[String] =
+    j.hcursor.downField(field).as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
+
+  /** 读（宽容）：文件缺失 = 缺省配置（mode A / version 1 / 目标线 main）；坏 JSON = Left（人话）。 */
+  def read(workspace: Path): Either[String, DeliveryConfig] =
+    val file = policyFile(workspace)
+    if !Files.isRegularFile(file) then
+      Right(DeliveryConfig(1, "A", "", "main", Nil, "two-tier-format-affected-tests", None, true, fileExists = false))
+    else
+      decode[Json](Files.readString(file, StandardCharsets.UTF_8)) match
+        case Left(err) => Left(s"策略文件不是合法 JSON：${err.getMessage}")
+        case Right(j) =>
+          val integration = str(j, "integrationLine").getOrElse("main")
+          Right(
+            DeliveryConfig(
+              version = j.hcursor.downField("version").as[Option[Int]].toOption.flatten.getOrElse(1),
+              mode = normalizeMode(j.hcursor.downField("mode").as[Option[String]].toOption.flatten),
+              developmentLine = str(j, "developmentLine").getOrElse(integration),
+              integrationLine = integration,
+              protectedTargets =
+                j.hcursor.downField("protectedTargets").as[Option[List[String]]].toOption.flatten.getOrElse(Nil),
+              gateTier = str(j, "gateTier").getOrElse("two-tier-format-affected-tests"),
+              acceptCheck = str(j, "acceptCheck"),
+              mergeOnComplete = j.hcursor.downField("mergeOnComplete").as[Option[Boolean]].toOption.flatten.getOrElse(true),
+              fileExists = true
+            )
+          )
+
+  private def humanReason(current: DeliveryConfig, next: DeliveryConfig): Option[String] =
+    if next.mode != "B" || current.mode == "B" then None
+    else if next.integrationLine.trim.isEmpty then Some("目标线（integrationLine）还没设，B 模式没有可自动合入的目标分支")
+    else if next.developmentLine.trim.isEmpty then Some("基线（developmentLine）还没设，B 模式不知道从哪条线起树")
+    else if next.acceptCheck.forall(_.trim.isEmpty) then
+      Some("门禁还没配，B 模式的自动合入用不了；先填一条 acceptCheck 门禁命令")
+    else None
+
+  /**
+   * 写（CAS + 校验 + 原子落盘）。返回落盘后的新配置；拒绝 = Left（人话，面板逐字呈现）。
+   */
+  def write(workspace: Path, expectedVersion: Int, patch: WritePatch): Either[String, DeliveryConfig] =
+    read(workspace).flatMap { current =>
+      if expectedVersion != current.version then
+        Left("配置刚被其他人更新过，请刷新面板拿到最新版本后再保存")
+      else
+        val file = policyFile(workspace)
+        val existing: Json =
+          if current.fileExists then decode[Json](Files.readString(file, StandardCharsets.UTF_8)).getOrElse(Json.fromJsonObject(io.circe.JsonObject.empty))
+          else Json.fromJsonObject(io.circe.JsonObject.empty)
+
+        val normalizedMode = patch.mode.map { m => if m.trim.equalsIgnoreCase("B") then "B" else if m.trim.equalsIgnoreCase("A") then "A" else "" }
+        normalizedMode match
+          case Some("") => Left("模式只能是 A（手动开发）或 B（Auto FIFO Merge）")
+          case _ =>
+            def setOrDrop(obj: io.circe.JsonObject, key: String, value: Option[Json]): io.circe.JsonObject =
+              value match { case Some(v) => obj.add(key, v); case None => obj.remove(key) }
+
+            var obj = existing.asObject.getOrElse(io.circe.JsonObject.empty)
+            obj = obj.add("version", (current.version + 1).asJson)
+            obj = normalizedMode.map(m => obj.add("mode", m.asJson)).getOrElse(obj)
+            obj = patch.developmentLine.map { v => setOrDrop(obj, "developmentLine", Some(v.trim).filter(_.nonEmpty).map(_.asJson)) }.getOrElse(obj)
+            obj = patch.integrationLine.map { v => obj.add("integrationLine", v.trim.asJson) }.getOrElse(obj)
+            obj = patch.acceptCheck match
+              case Some(set) => setOrDrop(obj, "acceptCheck", set.map(_.trim).filter(_.nonEmpty).map(_.asJson))
+              case None => obj
+
+            val patched = Json.fromJsonObject(obj)
+            // 回环校验：落盘前先过座位解析的解码（integrationLine 非空等不变量在这里兜底）。
+            val roundTrip = decode[DeliveryMergeCoordinator.BranchPolicy](patched.noSpaces) match
+              case Left(err) => Left(s"改出来的策略解析不过：${err.getMessage}")
+              case Right(p) if p.integrationLine.trim.isEmpty => Left("目标线（integrationLine）不能为空")
+              case Right(_) => Right(())
+
+            roundTrip.flatMap { _ =>
+              val next = decode[Json](patched.noSpaces).getOrElse(patched)
+              val nextConfig = DeliveryConfig(
+                version = current.version + 1,
+                mode = normalizeMode(next.hcursor.downField("mode").as[Option[String]].toOption.flatten),
+                developmentLine = str(next, "developmentLine").getOrElse(str(next, "integrationLine").getOrElse("")),
+                integrationLine = str(next, "integrationLine").getOrElse("main"),
+                protectedTargets = next.hcursor.downField("protectedTargets").as[Option[List[String]]].toOption.flatten.getOrElse(Nil),
+                gateTier = str(next, "gateTier").getOrElse("two-tier-format-affected-tests"),
+                acceptCheck = str(next, "acceptCheck"),
+                mergeOnComplete = next.hcursor.downField("mergeOnComplete").as[Option[Boolean]].toOption.flatten.getOrElse(true),
+                fileExists = true
+              )
+              humanReason(current, nextConfig) match
+                case Some(reason) => Left(reason)
+                case None =>
+                  Try {
+                    Files.createDirectories(file.getParent)
+                    val tmp = Files.createTempFile(file.getParent, ".tmp-policy-", ".json")
+                    Files.writeString(tmp, patched.spaces2 + "\n", StandardCharsets.UTF_8)
+                    Try(Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING))
+                      .getOrElse { Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING); () }
+                  }.map(_ => nextConfig).toEither.left
+                    .map(e => Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+            }
+    }
