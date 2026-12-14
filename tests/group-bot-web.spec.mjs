@@ -1,0 +1,766 @@
+// group-bot-web.spec.mjs — 群聊 Bot 批 3 前端（任务 #4779；设计 §9 / GBP-SCN-*）验收。
+//
+// 被测面（七条，tasks.md 43-51）：
+//   ① senderBot 行：群窗入站 Bot 行作者槽 = Bot 头像 + Bot 名 + 徽标 + 「某人的 Bot」
+//      （fm-msg-sender-bot / fm-msg-bot-name / fm-msg-bot-tag / fm-msg-bot-owner）；
+//      出群（自己 Bot）行无作者槽、footer 身份牌不变（P7 既有契约）。GBP-SCN-013。
+//   ② 方向按 owner 判（senderBot.owner.userId = 第二证据腿）：owner=viewer ⇒ out、
+//      他人 ⇒ in。
+//   ③ frameMessage / REST 同形透传：ws 帧与 REST 行都带 senderBot/mentions，同一结构。
+//   ④ 列表行 @Bot ×N 角标已按作者令 2026-12-14 14:08 移除（P4a 翻转为断言不渲染；
+//      wire 键 botMentionCount 仍随 normalizeGroupRow 照收）+
+//      latestBotEvent 事件行（groupSummaryEmpty 的 Bot 事件腿）。GBP-SCN-001。
+//   ⑤ 群内问题卡：同 requestId 聚合（逐题独立、答者头像+名字、已答只读态）；
+//      ask_answer 行折叠不上独立气泡。GBP-SCN-020。
+//   ⑥ 作答提交：POST body kind='ask_answer' + {requestId,questionId,answer}；
+//      成功就地翻面（答者=本机档案）；409 already_answered ⇒ toast + 卡回滚未答态。
+//   ⑦ composer 群发 @：正文保留 @显示名，请求体加 mentions=[{ownerUserId,botId}]
+//      （命中空 ⇒ 请求体无该键 = 逐字节同形）。GBP-SCN-008。
+//   ⑧ 未知 kind 降级为文本（dataset.unknownKind QA 面，行不丢）。GBP-SCN-022。
+//   ⑨ 成员面板 Bot 区（档案/创建者/托管设备在线/待批/移出 + 批准流）；名册 404
+//      ⇒ 整区静默缺席（GBP-SCN-025），零报错。
+//   ⑩ 批 3 验收修（P5f）：名册晚于首帧到达 ⇒ 已渲染问题卡答者 chip 缺名态自愈
+//      （applyGroupRoster 因果链就地重组，不等答者行、零新增请求）。
+//
+// 🔴 驱动面：真 web 树（真 index.html / 真模块图 / 真 CSS）+ route 桩（REST/WS 零后端）
+//   —— 范式参照 tests/fm-chat-bridge.spec.mjs。零宿主实例依赖（不碰 :6138 / :8080）。
+//   夹具内容全部为真实语料（真实 Bot 名「小红薯」/真实群会话/真实样式），无占位文本。
+//
+// Run: node tests/group-bot-web.spec.mjs   （退出码 0 = 全绿）
+
+import { chromium } from 'playwright';
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import { join, dirname, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = join(HERE, '..', 'src', 'main', 'resources', 'web');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
+
+// ── 夹具（真实语料；群 = 产品设计评审组，成员 Kai / Mashiro / 林一舟，Bot 小红薯）──
+const T0 = Date.now();
+const iso = (ms) => new Date(ms).toISOString();
+
+/** 真实感头像（SVG data URI：实色底 + 首字母；禁灰假头像）。 */
+const svgAv = (bg, ch) => 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="${bg}"/>` +
+  `<text x="32" y="43" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="30" fill="#ffffff" text-anchor="middle">${ch}</text></svg>`,
+);
+const AV_KAI = svgAv('#e07b39', 'K');
+const AV_MASHIRO = svgAv('#4a90d9', 'M');
+const AV_LIN = svgAv('#3aa76d', '林');
+const AV_ME = svgAv('#7a5fd0', '我');
+
+const SELF_ID = 'me-account';
+const FRIENDS = [
+  { userId: 'u-kai', username: 'kai', display_name: 'Kai', avatar: AV_KAI },
+  { userId: 'u-mashiro', username: 'mashiro', display_name: 'Mashiro', avatar: AV_MASHIRO },
+  { userId: 'u-lin', username: 'linyz', display_name: '林一舟', avatar: AV_LIN },
+];
+
+const BOT_HONGSHU = { id: 'bot-1', name: '小红薯', owner: { userId: 'u-kai', name: 'Kai' } };
+const BOT_JISHU = { id: 'bot-me', name: '速记助手', owner: { userId: SELF_ID, name: '我' } };
+
+const ASK1 = {
+  requestId: 'ask-1',
+  questions: [
+    { id: 'q1', question: '发布窗口定在哪天？', options: ['周四晚 8 点', '周五晚 8 点', '周六下午 2 点'] },
+    { id: 'q2', question: '宣传文案用哪一版？', options: ['A 版：主打一键部署', 'B 版：主打团队协作'] },
+    { id: 'q3', question: '还有其他想同步的事项吗？（自由填写）', options: [] },
+  ],
+};
+const ASK2 = {
+  requestId: 'ask-2',
+  questions: [{ id: 'q1', question: '下次评审轮值主持人选？', options: ['Kai', 'Mashiro', '林一舟'] }],
+};
+
+const GROUP_MSGS = [
+  { id: 101, senderId: 'u-kai', kind: 'text', body: '设计稿已经放到共享盘了，大家抽空看下第三版的交互标注。', createdAt: iso(T0 - 5400e3), attachments: [] },
+  { id: 102, senderId: 'u-mashiro', kind: 'text', body: '收到，今晚我过一遍，有问题直接在群里说。', createdAt: iso(T0 - 4800e3), attachments: [] },
+  { id: 103, senderId: 'u-kai', kind: 'text', body: '大家好，我是本群的答疑助手，发布节奏相关的问题可以直接 @我。', createdAt: iso(T0 - 4200e3), attachments: [], senderBot: BOT_HONGSHU },
+  { id: 104, senderId: SELF_ID, kind: 'text', body: '那我们把发布会节奏对一下，先定窗口再分工。', createdAt: iso(T0 - 3600e3), attachments: [] },
+  { id: 105, senderId: SELF_ID, kind: 'text', body: '本周待办已整理好，共 6 项，明细见纪要文档。', createdAt: iso(T0 - 3000e3), attachments: [], senderBot: BOT_JISHU },
+  { id: 106, senderId: 'u-kai', kind: 'ask', body: JSON.stringify(ASK1), createdAt: iso(T0 - 2400e3), attachments: [], senderBot: BOT_HONGSHU },
+  { id: 107, senderId: 'u-mashiro', kind: 'ask_answer', body: JSON.stringify({ requestId: 'ask-1', questionId: 'q1', answer: '周五晚 8 点' }), createdAt: iso(T0 - 1800e3), attachments: [] },
+  { id: 108, senderId: 'u-lin', kind: 'ask_answer', body: JSON.stringify({ requestId: 'ask-1', questionId: 'q2', answer: 'B 版：主打团队协作' }), createdAt: iso(T0 - 1700e3), attachments: [] },
+  { id: 109, senderId: 'u-kai', kind: 'text', body: '收到，那我把日程锁在周五晚，纪要我今晚发出来。', createdAt: iso(T0 - 900e3), attachments: [] },
+  { id: 110, senderId: 'u-kai', kind: 'poll_v2', body: '投票组件灰度中，先用新格式发一版：本周满意度调查。', createdAt: iso(T0 - 600e3), attachments: [] },
+  { id: 111, senderId: 'u-kai', kind: 'ask', body: JSON.stringify(ASK2), createdAt: iso(T0 - 300e3), attachments: [], senderBot: BOT_HONGSHU },
+];
+
+const GROUPS = [
+  {
+    groupId: 'g-1', title: '产品设计评审组', role: 'owner', memberCount: 4, unreadCount: 2,
+    memberAvatars: [{ userId: 'u-kai', avatar: AV_KAI }, { userId: 'u-mashiro', avatar: AV_MASHIRO }, { userId: 'u-lin', avatar: AV_LIN }, { userId: SELF_ID, avatar: AV_ME }],
+    lastMessage: GROUP_MSGS[8], selfUserId: SELF_ID,
+    botMentionCount: 3,
+    latestBotEvent: { eventId: 7, kind: 'bot_activated', at: T0 - 3600e3, actor: { userId: 'u-kai', name: 'Kai', display_name: 'Kai', avatar: AV_KAI }, bot: { ownerUserId: 'u-kai', botId: 'bot-1', displayName: '小红薯' } },
+  },
+  {
+    groupId: 'g-2', title: '周末爬山群', role: 'member', memberCount: 2, unreadCount: 0,
+    memberAvatars: [{ userId: 'u-kai', avatar: AV_KAI }], lastMessage: null, selfUserId: SELF_ID,
+  },
+  {
+    groupId: 'g-3', title: '产品发布群（新）', role: 'member', memberCount: 2, unreadCount: 0,
+    memberAvatars: [{ userId: 'u-kai', avatar: AV_KAI }], lastMessage: null, selfUserId: SELF_ID,
+    latestBotEvent: { eventId: 9, kind: 'bot_activated', at: T0 - 7200e3, actor: { userId: 'u-kai', name: 'Kai', display_name: 'Kai', avatar: AV_KAI }, bot: { ownerUserId: 'u-kai', botId: 'bot-1', displayName: '小红薯' } },
+  },
+];
+
+const MEMBERS = {
+  'g-1': {
+    selfUserId: SELF_ID,
+    members: [
+      { userId: SELF_ID, username: 'me', display_name: '我', avatar: AV_ME, role: 'owner' },
+      { userId: 'u-kai', username: 'kai', display_name: 'Kai', avatar: AV_KAI, role: 'member' },
+      { userId: 'u-mashiro', username: 'mashiro', display_name: 'Mashiro', avatar: AV_MASHIRO, role: 'member' },
+      { userId: 'u-lin', username: 'linyz', display_name: '林一舟', avatar: AV_LIN, role: 'member' },
+    ],
+  },
+  'g-2': {
+    selfUserId: SELF_ID,
+    members: [
+      { userId: SELF_ID, username: 'me', display_name: '我', avatar: AV_ME, role: 'member' },
+      { userId: 'u-kai', username: 'kai', display_name: 'Kai', avatar: AV_KAI, role: 'owner' },
+    ],
+  },
+  'g-3': { selfUserId: SELF_ID, members: MEMBERS_G3() },
+};
+function MEMBERS_G3() {
+  return [
+    { userId: SELF_ID, username: 'me', display_name: '我', avatar: AV_ME, role: 'member' },
+    { userId: 'u-kai', username: 'kai', display_name: 'Kai', avatar: AV_KAI, role: 'owner' },
+  ];
+}
+
+/** 群 Bot 名册（Node 侧可变态：批准/移出走同一路由真源）。 */
+const ROSTER = {
+  'g-1': {
+    selfUserId: SELF_ID,
+    bots: [
+      { ownerUserId: 'u-kai', botId: 'bot-1', displayName: '小红薯', state: 'approved', intro: '产品群的答疑与盘点助手', hostDeviceId: 'dev-kai', hostDeviceOnline: true, createdAtMs: T0 - 86400e3, activatedAtMs: T0 - 3600e3 },
+      { ownerUserId: 'u-mashiro', botId: 'bot-2', displayName: '设计搭子', state: 'approved', intro: '设计稿巡检提醒', hostDeviceId: 'dev-mashiro', hostDeviceOnline: false, createdAtMs: T0 - 72000e3, activatedAtMs: T0 - 70000e3 },
+    ],
+    pendingBots: [
+      { ownerUserId: 'u-lin', botId: 'bot-3', displayName: '日程管家', state: 'pending', intro: '会议纪要与日程提醒', hostDeviceId: 'dev-lin', hostDeviceOnline: true, createdAtMs: T0 - 600e3 },
+    ],
+  },
+  'g-3': { selfUserId: SELF_ID, bots: [], pendingBots: [] },
+};
+
+const MESSAGES = { 'g-1': GROUP_MSGS, 'g-2': [], 'g-3': [] };
+
+/** Node 侧捕获的群发请求（POST /api/groups/g-1/messages）。 */
+const SENT = [];
+const ROUTE_HITS = { botsG2: 0 };
+/** P5f 名册晚到门闩：置 Promise 则 /members 请求挂起（名册未落定态），置 null 放行。 */
+let membersHold = null;
+let srvSeq = 200;
+
+// ── 落点源（WebKit 不安全端口拒连的同款技法；全部请求仍走 page.route）──
+const originServer = http.createServer((_req, res) => { res.writeHead(200); res.end('fixture-origin'); });
+const ORIGIN = await new Promise((resolve) => {
+  originServer.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${originServer.address().port}`));
+});
+
+let push = () => {};
+let consoleErrors = [];
+
+async function newPage(browser) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  consoleErrors = [];
+  page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(`console: ${m.text()}`); });
+  page.on('response', (r) => { if (r.status() >= 500) consoleErrors.push(`http${r.status()}: ${r.url()}`); });
+  await page.addInitScript(() => {
+    localStorage.setItem('nebflow_token', 'smoke-token');
+    localStorage.setItem('neblink_token', 'smoke-token');
+    localStorage.setItem('nebflow_locale', 'zh-CN');
+    localStorage.setItem('neblink_locale', 'zh-CN');
+    localStorage.setItem('stand_sw', '0');
+  });
+
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    let p = decodeURIComponent(url.pathname);
+    if (p === '/') p = '/index.html';
+    const method = route.request().method();
+
+    if (p === '/api/neblink/status') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        loggedIn: true,
+        relay: { available: true, authRejected: false, lastRejectedStatusCode: null, lastRejectedAt: null, selfHeal: 'not-attempted' },
+        device: { id: 'self-1', name: '本机', platform: 'macos', userDescription: '', avatarUrl: AV_ME, email: 'qa@example.com' },
+        peers: [],
+      }) });
+    }
+    if (p === '/api/conversations') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    if (p === '/api/friends') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ friends: FRIENDS, incoming: [], outgoing: [] }) });
+    }
+    if (p === '/api/groups') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPS) });
+    if (p === '/api/groups/invites') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"incoming":[]}' });
+
+    // 群 Bot 名册路由（先于通配；g-2 = 旧服务端 404 面）
+    let m = p.match(/^\/api\/groups\/([^/]+)\/bots$/);
+    if (m) {
+      const gid = decodeURIComponent(m[1]);
+      if (gid === 'g-2') { ROUTE_HITS.botsG2++; return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not_found"}' }); }
+      const roster = ROSTER[gid];
+      if (!roster) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bots: [], selfUserId: SELF_ID }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(roster) });
+    }
+    m = p.match(/^\/api\/groups\/([^/]+)\/bots\/([^/]+)\/([^/]+)\/approve$/);
+    if (m && method === 'POST') {
+      const gid = decodeURIComponent(m[1]);
+      const owner = decodeURIComponent(m[2]);
+      const botId = decodeURIComponent(m[3]);
+      const roster = ROSTER[gid];
+      const i = roster && Array.isArray(roster.pendingBots) ? roster.pendingBots.findIndex((b) => b.ownerUserId === owner && b.botId === botId) : -1;
+      if (i < 0) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"bot_not_found"}' });
+      const row = roster.pendingBots.splice(i, 1)[0];
+      row.state = 'approved';
+      roster.bots.push(row);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    }
+    m = p.match(/^\/api\/groups\/([^/]+)\/bots\/([^/]+)\/([^/]+)$/);
+    if (m && method === 'DELETE') {
+      const gid = decodeURIComponent(m[1]);
+      const owner = decodeURIComponent(m[2]);
+      const botId = decodeURIComponent(m[3]);
+      const roster = ROSTER[gid];
+      let done = false;
+      for (const key of ['bots', 'pendingBots']) {
+        const list = roster && Array.isArray(roster[key]) ? roster[key] : [];
+        const i = list.findIndex((b) => b.ownerUserId === owner && b.botId === botId);
+        if (i >= 0) { list.splice(i, 1); done = true; break; }
+      }
+      if (!done) return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"bot_not_found"}' });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    }
+
+    // 群发（批3 契约同形：POST /api/groups/{id}/messages）
+    m = p.match(/^\/api\/groups\/([^/]+)\/messages$/);
+    if (m && method === 'POST') {
+      const gid = decodeURIComponent(m[1]);
+      let payload = {};
+      try { payload = JSON.parse(route.request().postData() || '{}'); } catch { /* 容忍 */ }
+      SENT.push({ path: p, payload });
+      // 409 先答先得裁决：ask-2/q1 已被 林一舟 抢答（服务端权威语义演练）。
+      if (payload.kind === 'ask_answer' && gid === 'g-1') {
+        let reqBody = {};
+        try { reqBody = JSON.parse(payload.body || '{}'); } catch { /* 容忍 */ }
+        if (reqBody.requestId === 'ask-2' && reqBody.questionId === 'q1') {
+          return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'already_answered', answeredBy: 'u-lin' }) });
+        }
+      }
+      srvSeq += 1;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        messageId: 'srv-' + srvSeq, conversationId: gid, createdAt: iso(T0), selfUserId: SELF_ID,
+      }) });
+    }
+
+    m = p.match(/^\/api\/groups\/([^/]+)\/members$/);
+    if (m) {
+      const gid = decodeURIComponent(m[1]);
+      ROUTE_HITS[`members_${gid}`] = (ROUTE_HITS[`members_${gid}`] || 0) + 1;
+      const env = MEMBERS[gid] || { selfUserId: SELF_ID, members: [] };
+      if (membersHold) await membersHold;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(env) });
+    }
+    m = p.match(/^\/api\/conversations\/([^/]+)\/messages$/);
+    if (m) {
+      const cid = decodeURIComponent(m[1]);
+      const after = Math.max(0, Math.floor(Number(url.searchParams.get('after')) || 0));
+      ROUTE_HITS[`msgs_${cid}`] = (ROUTE_HITS[`msgs_${cid}`] || 0) + 1;
+      ROUTE_HITS[`msgsAfter_${cid}_${after}`] = (ROUTE_HITS[`msgsAfter_${cid}_${after}`] || 0) + 1;
+      const rows = (MESSAGES[cid] || []).filter((x) => Number.isFinite(Number(x.id)) && Number(x.id) > after);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+    }
+    if (p.startsWith('/api/')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    if (p === '/agents/sess-1/agent.json' || /^\/agents\/[^/]+\/agent\.json$/.test(p)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'Nebula', displayName: 'Nebula' }) });
+    }
+    const file = normalize(join(WEB, p));
+    if (!file.startsWith(WEB)) return route.fulfill({ status: 403, body: 'forbidden' });
+    try {
+      return route.fulfill({ status: 200, contentType: MIME[file.slice(file.lastIndexOf('.'))] || 'application/octet-stream', body: readFileSync(file) });
+    } catch {
+      return route.fulfill({ status: 404, body: 'not found' });
+    }
+  });
+
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const send = (o) => ws.send(JSON.stringify(o));
+    push = send;
+    const sendConfig = () => send({ type: 'configData', config: '{"features":{"friends":true}}', configured: true, onboarding: 'done', models: [], defaults: {} });
+    const sendSessions = () => send({ type: 'sessionList', sessions: [{ id: 'sess-1', name: '主会话', agentName: 'Nebula' }], folders: [], activeId: 'sess-1' });
+    sendConfig(); sendSessions();
+    ws.onMessage((raw) => {
+      let msg; try { msg = JSON.parse(raw); } catch { return; }
+      if (msg.type === 'ping') { send({ type: 'pong' }); return; }
+      if (msg.type === 'getConfig') sendConfig();
+      else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
+      else if (msg.type === 'getHistory') {
+        send({ type: 'historyPage', sessionId: msg.sessionId, requestId: msg.requestId, hasMore: false, offset: 0, total: 1,
+          messages: [{ type: 'user', text: 'boot seed（群聊 Bot 批3 夹具）', timestamp: T0 - 300000 }] });
+      }
+    });
+  });
+
+  await page.goto(`${ORIGIN}/`);
+  await page.waitForFunction(async () => {
+    const s = (await import('/js/state.js')).default;
+    return s.activeSessionId === 'sess-1' && s.ws && s.ws.readyState === 1;
+  }, undefined, { timeout: 20000 });
+  await page.waitForSelector('#chat .row', { timeout: 15000 });
+  await page.waitForTimeout(400);
+  return { page, context };
+}
+
+// ── 页侧读数 helper ─────────────────────────────────────────────────────────
+const rowText = (page, sel) => page.evaluate((s) => {
+  const n = document.querySelector(s);
+  return n ? (n.textContent || '').trim() : null;
+}, sel);
+
+/** Node 侧等待群发请求捕获（POST 路由 → SENT.push 同步发生）。 */
+async function waitSent(atLeast, timeoutMs = 8000) {
+  const t0 = Date.now();
+  while (SENT.length < atLeast && Date.now() - t0 < timeoutMs) await new Promise((r) => setTimeout(r, 100));
+}
+
+// ════════════════════════════════════════════════════════════════════════
+let passed = 0, failed = 0;
+const check = (name, ok, extra = '') => {
+  passed += ok ? 1 : 0; failed += ok ? 0 : 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  — ' + extra : ''}`);
+};
+
+const browser = await chromium.launch({ headless: process.env.HEADLESS !== '0' });
+const { page, context } = await newPage(browser);
+
+try {
+  // ── P4 列表面：@Bot 角标 + Bot 事件行（GBP-SCN-001）───────────────────────
+  await page.click('#messages-btn');
+  await page.waitForSelector('#fm-conversations .fm-conv-row', { timeout: 10000 });
+  await page.waitForSelector('.fm-conv-row[data-conversation-id="g-1"]', { timeout: 10000 });
+
+  const botBadge = await page.evaluate(() => {
+    const row = document.querySelector('.fm-conv-row[data-conversation-id="g-1"]');
+    return { chip: row ? !!row.querySelector('.fm-row-badge--bot') : null, anyBotTag: /@Bot/i.test(row ? (row.textContent || '') : '') };
+  });
+  check('P4a 列表行不渲染 @Bot ×N 计数 chip（作者令 2026-12-14 14:08 移除；wire 键 botMentionCount 照收不渲染）',
+    botBadge.chip === false && botBadge.anyBotTag === false, JSON.stringify(botBadge));
+
+  const g3Summary = await rowText(page, '.fm-conv-row[data-conversation-id="g-3"] .fm-conv-summary');
+  check('P4b g-3（无消息）摘要 = latestBotEvent 事件行（actor 有名 ⇒ 带 owner）',
+    g3Summary === 'Kai 的 Bot「小红薯」加入了群聊，可读取本群消息', JSON.stringify(g3Summary));
+
+  const g2Summary = await page.evaluate(async () => {
+    const { t } = await import('/js/i18n.js');
+    const row = document.querySelector('.fm-conv-row[data-conversation-id="g-2"] .fm-conv-summary');
+    return { actual: row ? row.textContent.trim() : null, expect: t('messages.groupNoMessagesNamed', { name: '周末爬山群' }) };
+  });
+  check('P4c g-2（无消息/无事件）摘要落群名腿（Bot 事件腿缺席 = 正常态）',
+    g2Summary.actual === g2Summary.expect, JSON.stringify(g2Summary));
+
+  // ── P1/P2/P3/P5/P8 群窗面 ────────────────────────────────────────────────
+  await page.click('.fm-conv-row[data-conversation-id="g-1"]');
+  await page.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+  await page.waitForSelector('.fm-msg[data-message-id="111"]', { timeout: 15000 });
+  // 等发送者名回填（名册到达）——human 行的 .fm-msg-sender[data-sender-id] 落值。
+  await page.waitForFunction(() => {
+    const s = document.querySelector('.fm-msg[data-message-id="101"] .fm-msg-sender[data-sender-id]');
+    return !!s && s.textContent.trim() === 'Kai';
+  }, undefined, { timeout: 15000 });
+
+
+
+  const r103 = await page.evaluate(() => {
+    const row = document.querySelector('.fm-msg[data-message-id="103"]');
+    if (!row) return null;
+    const line = row.querySelector('.fm-msg-sender.fm-msg-sender-bot');
+    return {
+      dir: row.classList.contains('out') ? 'out' : (row.classList.contains('in') ? 'in' : '?'),
+      hasAvatar: !!row.querySelector('.fm-msg-avatar') && row.querySelector('.fm-msg-avatar').childElementCount > 0,
+      botName: line && line.querySelector('.fm-msg-bot-name') ? line.querySelector('.fm-msg-bot-name').textContent : null,
+      botTag: line && line.querySelector('.fm-msg-bot-tag') ? line.querySelector('.fm-msg-bot-tag').textContent : null,
+      botOwner: line && line.querySelector('.fm-msg-bot-owner') ? line.querySelector('.fm-msg-bot-owner').textContent : null,
+      noSenderId: !(line && line.hasAttribute('data-sender-id')),
+      body: row.dataset.body,
+    };
+  });
+  check('P1a 入站 Bot 行作者槽：Bot 头像 + Bot 名「小红薯」+ 徽标「Bot」（作者裁定 2026-12-14 14:04）+ 「Kai 的 Bot」',
+    !!r103 && r103.hasAvatar && r103.botName === '小红薯' && r103.botTag === 'Bot' && r103.botOwner === 'Kai 的 Bot',
+    JSON.stringify(r103));
+  check('P1b Bot 作者行不落 data-sender-id（名册回填腿不改写 Bot 身份行）',
+    !!r103 && r103.noSenderId, JSON.stringify(r103));
+  check('P2a 方向按 owner 判：owner=u-kai（他人）⇒ in',
+    !!r103 && r103.dir === 'in', JSON.stringify(r103));
+
+  const r105 = await page.evaluate(() => {
+    const row = document.querySelector('.fm-msg[data-message-id="105"]');
+    if (!row) return null;
+    const pill = row.querySelector('[data-bot-identity-pill]');
+    return {
+      dir: row.classList.contains('out') ? 'out' : (row.classList.contains('in') ? 'in' : '?'),
+      noAuthorSlot: !row.querySelector('.fm-msg-sender') && !row.querySelector('.fm-msg-avatar'),
+      footerPill: !!pill,
+      pillText: pill ? (pill.textContent || '').trim() : null,
+    };
+  });
+  check('P1c 出群（自己 Bot）行：无作者槽 + footer 身份牌（P7 既有契约不变）',
+    !!r105 && r105.noAuthorSlot && r105.footerPill && (r105.pillText || '').includes('速记助手'), JSON.stringify(r105));
+  check('P2b 方向按 owner 判：owner=viewer ⇒ out',
+    !!r105 && r105.dir === 'out', JSON.stringify(r105));
+
+  const r101 = await page.evaluate(() => {
+    const row = document.querySelector('.fm-msg[data-message-id="101"]');
+    const s = row && row.querySelector('.fm-msg-sender[data-sender-id]');
+    return { sender: s ? s.dataset.senderId : null, text: s ? s.textContent.trim() : null, noBotLine: !(row && row.querySelector('.fm-msg-sender-bot')) };
+  });
+  check('P1d 人类行作者槽不受批3 影响（Kai / data-sender-id / 无 -bot 复合行）',
+    !!r101 && r101.sender === 'u-kai' && r101.text === 'Kai' && r101.noBotLine, JSON.stringify(r101));
+
+  // P3 ws 帧腿（frameMessage 白名单透传 senderBot/mentions ⇒ 与 REST 行同形）
+  push({
+    type: 'friend_event', event: 'message_new', conversationId: 'g-1', messageId: 'm-fr-1',
+    senderId: 'u-kai', kind: 'text', body: '评审纪要已归档到共享盘「V3 发布评审」，需要回看的同学说一声。',
+    createdAt: iso(T0 - 300e3), attachments: [], senderBot: BOT_HONGSHU, mentions: [{ ownerUserId: 'u-kai', botId: 'bot-1' }],
+  });
+  await page.waitForSelector('.fm-msg[data-message-id="m-fr-1"]', { timeout: 10000 });
+  const rFr = await page.evaluate(() => {
+    const row = document.querySelector('.fm-msg[data-message-id="m-fr-1"]');
+    if (!row) return null;
+    const line = row.querySelector('.fm-msg-sender.fm-msg-sender-bot');
+    return {
+      dir: row.classList.contains('out') ? 'out' : (row.classList.contains('in') ? 'in' : '?'),
+      botName: line && line.querySelector('.fm-msg-bot-name') ? line.querySelector('.fm-msg-bot-name').textContent : null,
+      botTag: line && line.querySelector('.fm-msg-bot-tag') ? line.querySelector('.fm-msg-bot-tag').textContent : null,
+      botOwner: line && line.querySelector('.fm-msg-bot-owner') ? line.querySelector('.fm-msg-bot-owner').textContent : null,
+      bodyHasText: (row.textContent || '').includes('评审纪要已归档到共享盘'),
+    };
+  });
+  check('P3 ws 帧腿与 REST 行同形：作者槽三件 + in 方向 + 正文不丢',
+    !!rFr && rFr.dir === 'in' && rFr.botName === '小红薯' && rFr.botTag === 'Bot' && rFr.botOwner === 'Kai 的 Bot' && rFr.bodyHasText,
+    JSON.stringify(rFr));
+
+  // ── P5 群内问题卡（GBP-SCN-020）─────────────────────────────────────────
+  const card = await page.evaluate(() => {
+    const row = document.querySelector('.fm-msg[data-message-id="106"]');
+    const box = row && row.querySelector('.option-box[data-request-id="ask-1"]');
+    if (!box) return null;
+    const q = (qid) => box.querySelector(`.fm-group-ask-q[data-question-id="${qid}"]`);
+    const q1 = q('q1'), q2 = q('q2'), q3 = q('q3');
+    return {
+      questions: box.querySelectorAll('.fm-group-ask-q').length,
+      q1: q1 && {
+        answered: q1.classList.contains('is-answered'),
+        answer: q1.querySelector('.fm-group-ask-answer-text') ? q1.querySelector('.fm-group-ask-answer-text').textContent : null,
+        noSubmit: !q1.querySelector('.fm-group-ask-submit'),
+        noInput: !q1.querySelector('.fm-group-ask-input'),
+      },
+      q2: q2 && {
+        answered: q2.classList.contains('is-answered'),
+        answer: q2.querySelector('.fm-group-ask-answer-text') ? q2.querySelector('.fm-group-ask-answer-text').textContent : null,
+      },
+      q3: q3 && {
+        answered: q3.classList.contains('is-answered'),
+        hasInput: !!q3.querySelector('.fm-group-ask-input'),
+        submitDisabled: q3.querySelector('.fm-group-ask-submit') ? q3.querySelector('.fm-group-ask-submit').disabled : null,
+      },
+      secretSkip: !box.querySelector('[data-question-id="secret-1"]'),
+    };
+  });
+  check('P5a 卡聚合：ask-1 三题（含自由输入题）',
+    !!card && card.questions === 3 && !!card.q1 && !!card.q2 && !!card.q3, JSON.stringify(card));
+  check('P5b q1 已答态：答案「周五晚 8 点」+ 只读（无提交键/无输入面）',
+    !!card && card.q1.answered === true && card.q1.answer === '周五晚 8 点' && card.q1.noSubmit && card.q1.noInput, JSON.stringify(card.q1));
+  check('P5c q2 已答态：答案「B 版：主打团队协作」',
+    !!card && card.q2.answered === true && card.q2.answer === 'B 版：主打团队协作', JSON.stringify(card.q2));
+  check('P5d q3 未答态：自由输入面 + 提交键禁用',
+    !!card && card.q3.answered === false && card.q3.hasInput && card.q3.submitDisabled === true, JSON.stringify(card.q3));
+
+  const folded = await page.evaluate(() => ({
+    r107: !!document.querySelector('.fm-msg[data-message-id="107"]'),
+    r108: !!document.querySelector('.fm-msg[data-message-id="108"]'),
+    msgCount: document.querySelectorAll('#fm-chat-overlay .fm-flow .fm-msg').length,
+  }));
+  // 11 REST 行 − 2 折叠 = 9；+ P3 已推的 ws 帧行（m-fr-1）= 10。
+  check('P5e ask_answer 行折叠：107/108 无独立气泡（渲染 .fm-msg = 11 REST 行 − 2 折叠 + 1 帧行）',
+    !folded.r107 && !folded.r108 && folded.msgCount === 10, JSON.stringify(folded));
+
+  // ── P6 作答提交（GBP-SCN-020）───────────────────────────────────────────
+  const q3SubmitBefore = SENT.length;
+  await page.fill('.fm-msg[data-message-id="106"] [data-question-id="q3"] .fm-group-ask-input', '下周起每周同步一次风险清单。');
+  await page.click('.fm-msg[data-message-id="106"] [data-question-id="q3"] .fm-group-ask-submit');
+  await page.waitForFunction(() => {
+    const q3 = document.querySelector('.fm-msg[data-message-id="106"] [data-question-id="q3"]');
+    return !!q3 && q3.classList.contains('is-answered');
+  }, undefined, { timeout: 10000 });
+  await waitSent(q3SubmitBefore + 1);
+  const sent6 = SENT[q3SubmitBefore] || SENT[SENT.length - 1];
+  let body6 = {};
+  try { body6 = JSON.parse((sent6 && sent6.payload.body) || '{}'); } catch { /* 容忍 */ }
+  check('P6a 作答提交 payload：kind=ask_answer + {requestId,questionId,answer} + 幂等键',
+    !!sent6 && sent6.payload.kind === 'ask_answer' && body6.requestId === 'ask-1' && body6.questionId === 'q3'
+      && body6.answer === '下周起每周同步一次风险清单。' && typeof sent6.payload.clientMsgId === 'string' && sent6.payload.clientMsgId.length > 0,
+    JSON.stringify(sent6 && sent6.payload));
+
+  const r6 = await page.evaluate(() => {
+    const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box');
+    const q1 = box.querySelector('[data-question-id="q1"]');
+    const q2 = box.querySelector('[data-question-id="q2"]');
+    const q3 = box.querySelector('[data-question-id="q3"]');
+    const chipOf = (q) => {
+      const c = q.querySelector('.fm-group-ask-answerer');
+      return c ? {
+        name: c.querySelector('.fm-group-ask-answerer-name') ? c.querySelector('.fm-group-ask-answerer-name').textContent : null,
+        avatar: !!c.querySelector('img'),
+      } : null;
+    };
+    return {
+      q3: q3 && { answer: q3.querySelector('.fm-group-ask-answer-text') ? q3.querySelector('.fm-group-ask-answer-text').textContent : null, chip: chipOf(q3) },
+      q1Chip: chipOf(q1), q2Chip: chipOf(q2),
+    };
+  });
+  check('P6b q3 就地翻面：我的答案 + 答者 chip（本机档案名）',
+    !!r6 && r6.q3 && r6.q3.answer === '下周起每周同步一次风险清单。' && !!r6.q3.chip && r6.q3.chip.name === '本机', JSON.stringify(r6.q3));
+  check('P6c 已答者身份面：q1 = Mashiro（头像+名）、q2 = 林一舟（重组腿与首帧同一份 spec）',
+    !!r6 && r6.q1Chip && r6.q1Chip.name === 'Mashiro' && r6.q1Chip.avatar && r6.q2Chip && r6.q2Chip.name === '林一舟',
+    JSON.stringify({ q1: r6 && r6.q1Chip, q2: r6 && r6.q2Chip }));
+
+  // P6d 409 先答先得：ask-2/q1 被 林一舟 抢答 ⇒ toast + 卡回滚未答态
+  const sentBefore409 = SENT.length;
+  await page.click('.fm-msg[data-message-id="111"] [data-question-id="q1"] .option-btn[data-label="Mashiro"]');
+  await page.click('.fm-msg[data-message-id="111"] [data-question-id="q1"] .fm-group-ask-submit');
+  await waitSent(sentBefore409 + 1);
+  let toastSeen = null;
+  try {
+    await page.waitForFunction(() => {
+      const t = document.querySelector('#fm-chat-overlay .fm-modal-toast');
+      return !!t && t.hidden === false && t.textContent.includes('该题已被他人先答');
+    }, undefined, { timeout: 6000 });
+    toastSeen = true;
+  } catch { toastSeen = false; }
+  const sent409 = SENT[sentBefore409] || SENT[SENT.length - 1];
+  let body409 = {};
+  try { body409 = JSON.parse((sent409 && sent409.payload.body) || '{}'); } catch { /* 容忍 */ }
+  const rolled = await page.evaluate(() => {
+    const q = document.querySelector('.fm-msg[data-message-id="111"] [data-question-id="q1"]');
+    return q && { answered: q.classList.contains('is-answered'), submitBack: !!q.querySelector('.fm-group-ask-submit') };
+  });
+  check('P6d 409 already_answered：payload 同形（ask-2/q1）+ 可见 toast',
+    toastSeen && !!sent409 && sent409.payload.kind === 'ask_answer' && body409.requestId === 'ask-2' && body409.questionId === 'q1',
+    `toast=${toastSeen} payload=${JSON.stringify(sent409 && sent409.payload)}`);
+  check('P6e 409 后卡回滚未答态（提交键回到未答位）',
+    !!rolled && rolled.answered === false && rolled.submitBack === true, JSON.stringify(rolled));
+
+  // ── P7 composer 群发 @ → 结构化 mentions（GBP-SCN-008）───────────────────
+  const composer = '#fm-chat-overlay textarea.fm-input';
+  const sentBeforeP7 = SENT.length;
+  await page.fill(composer, '@小红薯 发布纪要了吗？');
+  await page.click('#fm-chat-overlay .fm-send-btn');
+  await waitSent(sentBeforeP7 + 1);
+  const sentP7a = SENT[sentBeforeP7] || SENT[SENT.length - 1];
+  check('P7a 命中 @小红薯：正文逐字保留 + mentions=[{ownerUserId:u-kai,botId:bot-1}] + 幂等键 + 无 kind 键',
+    !!sentP7a && sentP7a.payload.body === '@小红薯 发布纪要了吗？'
+      && JSON.stringify(sentP7a.payload.mentions) === JSON.stringify([{ ownerUserId: 'u-kai', botId: 'bot-1' }])
+      && typeof sentP7a.payload.clientMsgId === 'string' && sentP7a.payload.clientMsgId.length > 0
+      && !('kind' in sentP7a.payload),
+    JSON.stringify(sentP7a && sentP7a.payload));
+
+  const sentBeforeP7b = SENT.length;
+  await page.fill(composer, '收到，周五见。');
+  await page.click('#fm-chat-overlay .fm-send-btn');
+  await waitSent(sentBeforeP7b + 1);
+  const sentP7b = SENT[sentBeforeP7b] || SENT[SENT.length - 1];
+  check('P7b 无命中：请求体无 mentions 键（与加键前逐字节同形）',
+    !!sentP7b && sentP7b.payload.body === '收到，周五见。' && !('mentions' in sentP7b.payload),
+    JSON.stringify(sentP7b && sentP7b.payload));
+
+  // ── P8 未知 kind 降级（GBP-SCN-022）─────────────────────────────────────
+  const r110 = await page.evaluate(() => {
+    const row = document.querySelector('.fm-msg[data-message-id="110"]');
+    return row && {
+      unknownKind: row.dataset.unknownKind || null,
+      textKept: (row.textContent || '').includes('投票组件灰度中'),
+      hasBubble: !!row.querySelector('[data-nf-bubble]'),
+    };
+  });
+  check('P8 未知 kind（poll_v2）按文本渲染不丢行 + dataset.unknownKind QA 面',
+    !!r110 && r110.unknownKind === 'poll_v2' && r110.textKept && r110.hasBubble, JSON.stringify(r110));
+
+  // ── P9 成员面板 Bot 区（GBP-SCN-003/006 + 025 降级）──────────────────────
+  // 桌面主宿主形态：窗头（含 .fm-gs-open / 关闭键）被 mountInMain 移进 #header；
+  // 抽屉/吐司仍落在 #fm-chat-overlay 的 modal 内。入口选择器取页面级（同一时刻
+  // 只有当前会话的窗头在场）。
+  await page.click('.fm-gs-open');
+  await page.waitForSelector('#fm-chat-overlay .fm-group-settings', { timeout: 8000 });
+  await page.waitForSelector('#fm-chat-overlay .fm-group-settings .fm-gs-bots:not([hidden])', { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll('.fm-group-settings .fm-gs-bot-row').length >= 3, undefined, { timeout: 10000 });
+
+  const drawer1 = await page.evaluate(() => {
+    const root = document.querySelector('#fm-chat-overlay .fm-group-settings');
+    const rowOf = (id) => root.querySelector(`.fm-gs-bot-row[data-bot-id="${id}"]`);
+    const b1 = rowOf('bot-1'), b2 = rowOf('bot-2'), b3 = rowOf('bot-3');
+    const pick = (row) => row && ({
+      name: row.querySelector('.fm-member-name') ? row.querySelector('.fm-member-name').textContent : null,
+      stateTag: row.querySelector('.fm-role-tag') ? row.querySelector('.fm-role-tag').textContent : null,
+      pendingTag: !!row.querySelector('.fm-role-tag-pending'),
+      hostOnline: !!row.querySelector('.fm-gs-bot-host.is-online'),
+      hostTitle: row.querySelector('.fm-gs-bot-host') ? row.querySelector('.fm-gs-bot-host').getAttribute('title') : null,
+      sub: row.querySelector('.fm-gs-bot-sub') ? row.querySelector('.fm-gs-bot-sub').textContent : null,
+      approve: !!row.querySelector('.fm-gs-bot-approve'),
+      remove: !!row.querySelector('.fm-gs-bot-remove'),
+      avatar: !!row.querySelector('.fm-gs-bot-av') && row.querySelector('.fm-gs-bot-av').childElementCount > 0,
+    });
+    return { count: root.querySelectorAll('.fm-gs-bot-row').length, b1: pick(b1), b2: pick(b2), b3: pick(b3) };
+  });
+  check('P9a Bot 区三行（2 在册 + 1 待批），行头像为 Bot 头像（非灰占位）',
+    drawer1.count === 3 && drawer1.b1 && drawer1.b1.avatar && drawer1.b2 && drawer1.b2.avatar && drawer1.b3 && drawer1.b3.avatar,
+    JSON.stringify(drawer1));
+  check('P9b bot-1 档案：名「小红薯」+ 已批准 chip + 托管设备在线 + 创建者/介绍副行',
+    drawer1.b1.name === '小红薯' && drawer1.b1.stateTag === '已批准' && drawer1.b1.hostOnline
+      && drawer1.b1.hostTitle === '托管设备在线' && (drawer1.b1.sub || '').includes('创建者 Kai') && (drawer1.b1.sub || '').includes('产品群的答疑与盘点助手'),
+    JSON.stringify(drawer1.b1));
+  check('P9c bot-2 托管设备离线提示（Display hint only）+ 移出键在场（owner 入口闸）',
+    drawer1.b2.name === '设计搭子' && !drawer1.b2.hostOnline && drawer1.b2.hostTitle === '托管设备离线' && drawer1.b2.remove, JSON.stringify(drawer1.b2));
+  check('P9d bot-3 入群确认卡：待批 chip + 批准键 + 移出键',
+    drawer1.b3.name === '日程管家' && drawer1.b3.pendingTag && drawer1.b3.stateTag === '待批准' && drawer1.b3.approve && drawer1.b3.remove,
+    JSON.stringify(drawer1.b3));
+
+  // 批准流：POST approve → 名册失效重取 → 抽屉重建（bot-3 翻已批准、批准键消失）
+  await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-3"] .fm-gs-bot-approve');
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-3"]');
+    return !!row && !row.querySelector('.fm-gs-bot-approve') && !!row.querySelector('.fm-role-tag')
+      && row.querySelector('.fm-role-tag').textContent === '已批准';
+  }, undefined, { timeout: 10000 });
+  check('P9e 批准流：approve POST 后抽屉重建，bot-3 翻「已批准」、批准键退役', true);
+
+  // 移出流：confirm 弹窗（#delete-box）→ DELETE → 抽屉重建（bot-2 行消失）
+  await page.click('.fm-group-settings .fm-gs-bot-row[data-bot-id="bot-2"] .fm-gs-bot-remove');
+  await page.waitForSelector('#delete-box', { state: 'visible', timeout: 8000 });
+  const confirmText = await page.evaluate(() => {
+    const msg = document.getElementById('delete-msg');
+    return msg ? msg.textContent : null;
+  });
+  check('P9f 移出确认卡文案带 Bot 名（禁裸动作）', (confirmText || '').includes('设计搭子'), JSON.stringify(confirmText));
+  await page.click('#delete-confirm');
+  await page.waitForFunction(() => {
+    const root = document.querySelector('.fm-group-settings');
+    return !!root && !root.querySelector('.fm-gs-bot-row[data-bot-id="bot-2"]');
+  }, undefined, { timeout: 10000 });
+  check('P9g 移出流：DELETE 后抽屉重建，bot-2 行消失', true);
+
+  // ── P9' 404 降级（GBP-SCN-025）：旧服务端名册路由缺席 ⇒ 整区静默缺席 ──────
+  // 主宿主下 ✕ 关闭键由 CSS 收起（可见性为 0）——程序化点击同一关闭腿。
+  await page.evaluate(() => { const b = document.querySelector('#header .fm-modal-close'); if (b) b.click(); });
+  await page.waitForFunction(() => !document.getElementById('fm-chat-overlay'), undefined, { timeout: 8000 });
+  await page.click('.fm-conv-row[data-conversation-id="g-2"]');
+  await page.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+  await page.waitForTimeout(400);
+  await page.click('.fm-gs-open');
+  await page.waitForSelector('#fm-chat-overlay .fm-group-settings', { timeout: 8000 });
+  await page.waitForSelector('#fm-chat-overlay .fm-group-settings .fm-member-row', { timeout: 10000 });
+  await page.waitForTimeout(600); // 名册腿（404）落地窗口
+  const degraded = await page.evaluate(() => {
+    const root = document.querySelector('#fm-chat-overlay .fm-group-settings');
+    const sec = root.querySelector('.fm-gs-bots');
+    return {
+      secHidden: !sec || sec.hidden === true || sec.offsetParent === null,
+      noBotRows: !root.querySelector('.fm-gs-bot-row'),
+    };
+  });
+  check("P9h 名册 404 ⇒ Bot 区整区缺席（无空壳段、无报错）且 GET …/bots 确实打到 404",
+    degraded.secHidden && degraded.noBotRows && ROUTE_HITS.botsG2 >= 1, JSON.stringify({ ...degraded, hits: ROUTE_HITS.botsG2 }));
+
+  // ── 零报错（白名单化已知噪声）────────────────────────────────────────────
+  // 已知噪声（与本批代码无关，登记不判红）：
+  //   · `Failed to load resource … 409/404` = 本 spec 故意打的错误响应（先答先得裁决
+  //     / 旧服务端名册 404 面），浏览器对失败响应的固有 console 记录；
+  //   · `resource load failed: <img> blob:…` = avatarRender 头像池（本地层 blob URL
+  //     复用）在抽屉重建/关窗时的撤 maurice 竞态 —— 既有基建行为（本批改动面零
+  //     createObjectURL；成员抽屉 rebuild 腿改前即存在），头像本身已验证渲染成功
+  //    （P9a-P9d avatar=true）。
+  const noise = [
+    { re: /Failed to load resource.*409/, why: 'intentional already_answered 409' },
+    { re: /Failed to load resource.*404/, why: 'intentional roster 404' },
+    { re: /resource load failed: <img> blob:/, why: 'avatar pool blob revocation (pre-existing)' },
+  ];
+  const realErrors = [];
+  const noiseSeen = [];
+  for (const e of consoleErrors) {
+    const hit = noise.find((n) => n.re.test(e));
+    if (hit) noiseSeen.push(hit.why);
+    else realErrors.push(e);
+  }
+  check('每腿零 console error / 零 pageerror（白名单噪声之外）',
+    realErrors.length === 0, realErrors.join(' | ') || `noise=${noiseSeen.length}`);
+
+  // ── P5f 名册晚到自愈（批 3 验收修；独立页 = 不扰动主流程的名册竞速时序）──────
+  // 场景（GBP-SCN-020 验收补）：群窗首帧渲染时成员名册未落定 ⇒ 答者 chip 缺名态；
+  // 名册到达（applyGroupRoster 因果链）⇒ 已渲染问题卡的答者 chip **就地**有名，
+  // 不必等答者行到达、零新增请求。
+  {
+    const { page: p2, context: ctx2 } = await newPage(browser);
+    try {
+      let releaseMembers;
+      membersHold = new Promise((r) => { releaseMembers = r; });
+      await p2.click('#messages-btn');
+      await p2.waitForSelector('.fm-conv-row[data-conversation-id="g-1"]', { timeout: 10000 });
+      await p2.click('.fm-conv-row[data-conversation-id="g-1"]');
+      await p2.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+      await p2.waitForSelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]', { timeout: 15000 });
+
+      const chipsBefore = await p2.evaluate(() => {
+        const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]');
+        const hasChip = (qid) => { const q = box && box.querySelector(`[data-question-id="${qid}"]`); return q ? !!q.querySelector('.fm-group-ask-answerer') : null; };
+        return { q1: hasChip('q1'), q2: hasChip('q2') };
+      });
+      check('P5f-a 名册未到：答者 chip 缺席（identityOf 无名 ⇒ 不造假名/不造假头像）',
+        chipsBefore.q1 === false && chipsBefore.q2 === false, JSON.stringify(chipsBefore));
+
+      membersHold = null;
+      releaseMembers();
+      await p2.waitForFunction(() => {
+        const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]');
+        const nameOf = (qid) => { const q = box && box.querySelector(`[data-question-id="${qid}"]`); const c = q && q.querySelector('.fm-group-ask-answerer'); return c ? (c.textContent || '').trim() : null; };
+        return nameOf('q1') === 'Mashiro' && nameOf('q2') === '林一舟';
+      }, undefined, { timeout: 10000 }).catch(() => {});
+      const chipsAfter = await p2.evaluate(() => {
+        const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]');
+        const nameOf = (qid) => { const q = box && box.querySelector(`[data-question-id="${qid}"]`); const c = q && q.querySelector('.fm-group-ask-answerer'); return c ? (c.textContent || '').trim() : null; };
+        return { q1: nameOf('q1'), q2: nameOf('q2') };
+      });
+      check('P5f-b 名册到达：答者 chip 就地有名（Mashiro / 林一舟；不等答者行，零新增请求）',
+        chipsAfter.q1 === 'Mashiro' && chipsAfter.q2 === '林一舟', JSON.stringify(chipsAfter));
+
+      const realErrors2 = [];
+      const noiseSeen2 = [];
+      for (const e of consoleErrors) {
+        const hit = noise.find((n) => n.re.test(e));
+        if (hit) noiseSeen2.push(hit.why);
+        else realErrors2.push(e);
+      }
+      check('P5f 页零 console error / 零 pageerror（白名单噪声之外）',
+        realErrors2.length === 0, realErrors2.join(' | ') || `noise=${noiseSeen2.length}`);
+    } finally {
+      await ctx2.close();
+    }
+  }
+} catch (err) {
+  failed++;
+  console.log(`FAIL  spec aborted — ${err && err.message}`);
+} finally {
+  await context.close();
+  await browser.close();
+  const srvClosed = new Promise((resolve) => originServer.close(() => resolve()));
+  console.log(`\ngroup-bot-web: ${passed}/${passed + failed} passed`);
+  await srvClosed;
+  process.exit(failed === 0 ? 0 : 1);
+}
