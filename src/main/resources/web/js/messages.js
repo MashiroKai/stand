@@ -11,6 +11,14 @@ import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
+// 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
+// 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
+import { extractBotMentions } from './composerBotChips.js';
+import { getMentionTargetsSnapshot } from './botComplete.js';
+// 批3（群内问题卡）：聚合卡唯一装配/解析/签名单点（js/chat/groupAskCard.js）——
+// messages.js 只做「行 → 卡视图」的数据面交接（friendRowSpec / keyedDiff /
+// appendMessage / sendGroupAskAnswer），禁复制卡内逻辑。
+import { parseGroupAskBody, collectGroupAskAnswers, groupAskSig, buildGroupAskCard } from './chat/groupAskCard.js';
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread } from './botUnread.js';
 import {
@@ -74,6 +82,7 @@ import * as api from './friendsApi.js';
 import {
   refreshGroups, groupsAvailable, groupTitleOf, buildGroupSettings, groupErrToast,
   groupAvatarGrid, repaintGroupMemberLabels,
+  fetchGroupBotRoster, cachedGroupBotRoster, invalidateGroupBotRoster,
 } from './friendGroups.js';
 import { makeReference } from './reference.js';
 // composer-quote-attachment-unify 批（作者令 2026-12-12）：「引用胶囊 + 其归属附件独立
@@ -574,10 +583,43 @@ subscribeDrafts((key, draftText) => {
 function groupSummaryEmpty(conv) {
   const ev = groupEventText(conv && conv.latestEvent);
   if (ev) return ev;
+  // 批3（群聊 Bot · GBP-SCN-001）：**Bot 事件行**腿 —— 人类事件腿之后、群名腿之前。
+  // 数据源 = 群行加性键 `latestBotEvent`（group_summaries 单点输出；D8 前端不得自行
+  // 统计）。缺席 / 畸形 / 未知 kind（归一层已折成键缺席）⇒ 落群名腿 —— 正常态。
+  const botEv = groupBotEventText(conv && conv.latestBotEvent);
+  if (botEv) return botEv;
   const title = conv && typeof conv.title === 'string' ? conv.title.trim() : '';
   return title
     ? t('messages.groupNoMessagesNamed', { name: title })
     : t('messages.groupNoMessages');
+}
+
+/** Bot 事件 → 群行摘要文案（批3；唯一消费点 = groupSummaryEmpty，Bot 事件腿）。
+ *
+ *  数据源 = 群行加性键 `latestBotEvent`（wire `{eventId,kind,at,actor?,bot:
+ *  {ownerUserId,botId,displayName}}`；`at` 毫秒）。可见 kind 闭集 = `bot_activated`
+ *  / `bot_removed`（归一层 GROUP_BOT_EVENT_KINDS 已过滤，此处是第二道闸）。
+ *
+ *  用谁的名字：owner 显示名 = 事件 `actor.name`（服务端 COALESCE 单源；激活事件的
+ *  actor = 创建者本人）。🔴 与 groupEventText 同一条「禁猜名」纪律：actor 缺席
+ *  （system 触发，如解散级联）⇒ 文案退到不带 owner 的形态，**禁**用 botId/ownerUserId
+ *  拼名；`bot.displayName` 缺失 ⇒ 整条 null 忽略；未知 kind ⇒ null 忽略
+ *  （未映射的 kind **不得**进 `t()`）。 */
+function groupBotEventText(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  const bot = (ev.bot && typeof ev.bot === 'object') ? ev.bot : null;
+  const displayName = bot && typeof bot.displayName === 'string' ? bot.displayName.trim() : '';
+  if (!displayName) return null;
+  const actorName = (ev.actor && typeof ev.actor.name === 'string') ? ev.actor.name.trim() : '';
+  switch (ev.kind) {
+    case 'bot_activated':
+      return actorName
+        ? t('messages.groupEventBotJoined', { owner: actorName, name: displayName })
+        : t('messages.groupEventBotJoinedNoActor', { name: displayName });
+    case 'bot_removed':
+      return t('messages.groupEventBotRemoved', { name: displayName });
+    default: return null;
+  }
 }
 
 /** 事件 → 群行摘要文案（**六 kind 全映射**，正典 §3.2 文案族；唯一消费点 = groupSummaryEmpty）。
@@ -2035,6 +2077,9 @@ function convRow(conv) {
     b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
     bottom.appendChild(b);
   }
+  // 作者令 2026-12-14 14:08：列表行不再显示「@Bot ×N」小标签（chip 整个移除）。
+  // 数据面不动：wire 加性键 `botMentionCount` 仍随 GET /api/groups 归一（friendsApi
+  // normalizeGroupRow 单点），服务端契约照收，下一批重设计可直接复用。
   meta.appendChild(bottom);
   row.appendChild(meta);
 
@@ -2601,7 +2646,13 @@ export async function openConversation(conversationId, rowEl) {
   openConvId = conversationId;
   renderChatModal(conv);
   // 群窗：惰性装载成员名册（发送者名回填；失败 = 降级无名字，消息不受影响）。
-  if (conv.kind === 'group') hydrateGroupSenderNames(conv);
+  if (conv.kind === 'group') {
+    hydrateGroupSenderNames(conv);
+    // 批3（群聊 Bot）：开窗即预热群 Bot 名册缓存（60s TTL，friendGroups 单点）——
+    // composer 群发 `mentions` 的**同步读**腿与群设置 Bot 区共用同一份（发送路径
+    // 禁 await 取数）；404 降级态同样进缓存（GBP-SCN-025，静默）。
+    void fetchGroupBotRoster(conv.conversationId);
+  }
 
   // ⑨ 热路径（有缓存）：同步读本地层首屏（零往返、零 await），随后一次极小增量核对
   // （`after=<水位>&limit=SYNC_PAGE`）—— 无新消息 = 空响应，**不是**尾窗重取。
@@ -2761,6 +2812,9 @@ function applyGroupRoster(conv, cells) {
   // 就地回填：名册晚于首帧到达时，补齐已渲染气泡的发送者名（幂等；与备注变更重打
   // 共用 `paintGroupSenderNames` 这一条遍历，禁第二份实现）。
   paintGroupSenderNames(conv);
+  // 批 3 验收修：名册晚于首帧到达时，已渲染问题卡的答者 chip 同一因果链就地重组
+  // （chip 名与 `.fm-msg-sender` 同源 groupMemberNames ⇒ 同一次拉取的产物，零新增请求）。
+  recomposeRenderedGroupAskCards(conv);
 }
 
 /** 群名册内容签名（卡 §4② 兜底判据的群面口径：成员 id 集合的有序拼接）。
@@ -5127,8 +5181,15 @@ function oursBySenderId(m, conv) {
   // 会把他人消息画到右侧，比 P5 的 direct 残余更常见）。
   if (conv && conv.kind === 'group') {
     if (sid === 'me') return true;
+    // 批3（senderBot 行 · 设计 §9「按 owner 判方向」）：`senderBot.owner.userId` 是
+    // **第二证据腿**（服务端盖章的归属者；senderId 缺席的帧形态兜底）。两者都在场时
+    // senderId 仍是权威第一腿（服务端群发落库的 sender_id = 鉴权发送者 = owner）。
+    const ownerId = (m && m.senderBot && m.senderBot.owner && m.senderBot.owner.userId)
+      ? String(m.senderBot.owner.userId) : '';
+    const eff = sid || ownerId;
+    if (!eff) return null;
     const mine = groupSelfUserId();
-    if (mine && String(sid) === mine) return true;
+    if (mine && String(eff) === String(mine)) return true;
     return false;
   }
   // 设备分支（devnotif 批 2026-09-16）：设备窗**无好友档案**（`conv.friend` 恒缺席，见
@@ -5248,24 +5309,41 @@ function buildInboundMessageAvatar(m, conv) {
   return avWrap;
 }
 
-/** 代发消息的 bot 身份（批5 加性 wire 键 `senderBot`）：`{ id, name }` 或 null。
+/** 代发消息的 bot 身份（批5 加性 wire 键 `senderBot`；批3 服务端权威化扩面）：
+ *  `{ id, name?, owner?: {userId, name?} }` 或 null。
  *  `name` 只是**接收方无该 bot 时**的 fallback —— 头像与名字的真源 = 接收方 bot store
- *  实时解析（createBotIdentityPill 单点，禁在此读缓存快照造第二套名称拼装）。 */
+ *  实时解析（createBotIdentityPill 单点，禁在此读缓存快照造第二套名称拼装）。
+ *  `owner`（批3 · GBP-SCN-013）：服务端**盖章**的归属者 `{userId,name?}`（调用者身
+ *  份，永不 caller 自报）——方向判据（按 owner 判）与「某人的 Bot」标注的唯一 wire
+ *  真源；老服务端/自播行键缺席 ⇒ null（禁造值）。 */
 function senderBotOf(m) {
   const sb = m && m.senderBot;
   if (!sb || typeof sb !== 'object') return null;
   const id = String(sb.id || sb.botId || '').trim();
   if (!id) return null;
   const name = String(sb.name || '').trim();
-  return { id, name };
+  const ownerRaw = (sb.owner && typeof sb.owner === 'object') ? sb.owner : null;
+  const ownerUserId = ownerRaw && ownerRaw.userId !== undefined && ownerRaw.userId !== null
+    ? String(ownerRaw.userId).trim() : '';
+  const owner = ownerUserId ? {
+    userId: ownerUserId,
+    name: ownerRaw && typeof ownerRaw.name === 'string' ? ownerRaw.name.trim() : '',
+  } : null;
+  return { id, name, owner };
 }
 
 /** 行首作者槽（数据面）：入站好友/成员 ⇒ 既有头像 + 群发送者名。
  *  槽的**结构**（直接子节点、顺序）由 messageRow 落，这里只回答「谁」。
  *  🔴 代发 bot 身份**不在本槽**（作者令 2026-12-12 09:41：头像与 BOT 名字放 footer 原
- *  「Agent 代发」位 ⇒ 见 fmFooterSpec 的 bot 档）；本槽只留「对方是谁」。 */
+ *  「Agent 代发」位 ⇒ 见 fmFooterSpec 的 bot 档）；本槽只留「对方是谁」。
+ *  批3 例外面（设计 §9 界面段定稿，晚于上述作者令）：**群窗**的入站 senderBot 行，
+ *  行首 = **Bot 身份**（Bot 头像 + Bot 名 + 徽标 + 「某人的 Bot」标注）——作者就是
+ *  那个 Bot，不是它的人类所有者（owner 人类头像只会回答「谁的所有者」）。bot 窗
+ *  /直聊窗的代发行**不走本支**（P7 既有契约不变：身份件仍在 footer）。 */
 function fmAuthorSpec(m, conv, out) {
   if (out) return null;
+  const bot = (conv && conv.kind === 'group') ? senderBotOf(m) : null;
+  if (bot) return groupBotAuthorSpec(m, conv, bot);
   const avatar = buildInboundMessageAvatar(m, conv);
   // 群气泡发送者名：仅群窗、仅入站（他人）消息挂名（本机消息右侧不挂，微信式）。
   // 成员名册未到时留空槽（data-sender-id），hydrateGroupSenderNames 到达后回填。
@@ -5273,6 +5351,39 @@ function fmAuthorSpec(m, conv, out) {
     return { avatar: avatar || undefined, name: groupSenderNameOf(conv, m.senderId), senderId: m.senderId };
   }
   return avatar ? { avatar } : null;
+}
+
+/** 群窗 senderBot 行的作者槽（批3 · 设计 §9「作者槽 Bot 名 + 徽标 + 『某人的 Bot』」）。
+ *  结构 = messageRow.authorNodes 既有两件套（头像节点 + 一条发送者名行）；复合名行
+ *  经 `nameNode` 交接（装配器只挂 `.fm-msg-sender` 钩子类，结构契约不破）。
+ *  名字解析 = resolveBotIdentity 单点（本机 Bot 命中实时 store；他机 Bot 回落 wire
+ *  name）；徽标文案 = 专用键 messages.groupBotBadge（作者裁定 2026-12-14 14:04 写
+ *  「Bot」；mentionKindLabel('bot') 单源不动 = @提及选择器等面维持原叫法）；
+ *  owner 标注 = 群面标签同族（备注 > 名册名）→ wire owner.name 兜底 → 缺席不造值
+ *  （标注整段省略）。 */
+function groupBotAuthorSpec(m, conv, bot) {
+  const resolved = resolveBotIdentity(bot.id, { name: bot.name || 'Bot' });
+  const avWrap = el('span', 'fm-msg-avatar');
+  avWrap.appendChild(renderBotAvatarNode(resolved, 28));
+  const line = el('div', 'fm-msg-sender fm-msg-sender-bot');
+  line.appendChild(el('span', 'fm-msg-bot-name', resolved.displayName));
+  line.appendChild(el('span', 'fm-msg-bot-tag', t('messages.groupBotBadge')));
+  const ownerName = botOwnerLabelOf(m, conv, bot);
+  if (ownerName) line.appendChild(el('span', 'fm-msg-bot-owner', t('messages.groupBotAuthorOwner', { name: ownerName })));
+  // 🔴 不落 `data-sender-id`：paintGroupSenderNames 的名册回填腿按该键重打**人类**
+  // 发送者名，Bot 身份行一旦带上就会被名册晚到回填改写成 owner 人类名。
+  return { avatar: avWrap, nameNode: line };
+}
+
+/** 「某人的 Bot」的「某人」显示名：群面标签同族（备注 > 名册名）优先（渲染时现取，
+ *  备注变更即生效），wire `owner.name`（服务端盖章）兜底；两者皆缺 ⇒ ''（省略标注）。 */
+function botOwnerLabelOf(m, conv, bot) {
+  const uid = (bot.owner && bot.owner.userId) ? String(bot.owner.userId)
+    : (m && m.senderId ? String(m.senderId) : '');
+  if (!uid) return '';
+  const local = groupSenderNameOf(conv, uid);
+  if (local) return local;
+  return (bot.owner && bot.owner.name) ? bot.owner.name : '';
 }
 
 /** 行 footer 动作组（复制 / 转发给 agent / 引用）。**只造节点，不落位** —— 落位与分隔符
@@ -5377,6 +5488,10 @@ function friendRowSpec(m, conv, getWrap) {
   // 文件下载键 = 行 footer 的一部分（作者令批2：下载统一进 footer，多件走整组键）：
   // 卡尾只留「在 Canvas 打开」，键按件序前置在复制/转发/引用之前。
   if (plan.dlKeys.length) actions.prepend(...plan.dlKeys);
+  // 批3（群内问题卡 · GBP-SCN-020/022）：kind='ask' 行的唯一可见形态 = 按 requestId
+  // 聚合的问题卡（text 槽换卡节点；解析失败 ⇒ null = 退回普通文本行降级不丢行）。
+  // askSig 进 dataset（keyedDiff 复用腿的就地重组判据，答者行到达时卡同步翻面）。
+  const ask = conv.kind === 'group' ? groupAskViewOf(m, conv) : null;
   return {
     variant: 'friend',
     id: m.id,
@@ -5386,7 +5501,7 @@ function friendRowSpec(m, conv, getWrap) {
     // 代发身份（数据面）：装配器据此落 `agent-row` 标记；身份的**呈现**在 footer 徽章里。
     senderBot: bot,
     quote: parts.quoteNodes,
-    text: parts.textNode ? { node: parts.textNode } : null,
+    text: ask ? { node: ask.node } : (parts.textNode ? { node: parts.textNode } : null),
     files: plan.cards,
     footer: fmFooterSpec(m, conv, timeMs, actions, bot),
     dataset: {
@@ -5401,6 +5516,10 @@ function friendRowSpec(m, conv, getWrap) {
       origin: (m && m.origin === 'agent') ? 'agent' : 'user',
       // 代发身份（批5 加性键）：QA 断言面 + 降级判据同源（键缺席 ⇒ 不落 dataset）。
       ...(bot ? { senderBot: bot.id } : null),
+      // 批3（GBP-SCN-022 降级面）：未知 kind **照常按文本渲染**（不丢行），仅落 QA
+      // 断言面（机械定位降级行；渲染路径零分叉）。
+      ...(isUnknownSocialKind(m) ? { unknownKind: String(m.kind) } : null),
+      ...(ask ? { askSig: ask.sig } : null),
     },
   };
 }
@@ -5544,6 +5663,162 @@ function syncDayLines(flow) {
   }
 }
 
+// ── 群内问题卡（批3 · GBP-REQ-008 / GBP-SCN-020 / GBP-SCN-022）───────────────
+// 视图 = 同 requestId 的 `kind='ask'` 行 + 全部 `kind='ask_answer'` 行**聚合**成一枚
+// 卡（js/chat/groupAskCard.js 单点装配；DOM 复用 bot 会话 ask 卡类族）。`ask_answer`
+// 行**不上独立气泡**（keyedDiff / appendMessage 双腿折叠）；「老客户端遇未知 kind
+// 降级为文本」的兼容面在卡之外（fmBodyParts 的 kind-blind 文本路径即是）。
+
+/** 我方作答的**本地暂挂**（回显未到前的乐观已答态；真源仍是到达的 `ask_answer` 行，
+ *  行答一到即覆盖/清除）。convId -> Map(questionId -> {answer, senderId:'me', at})。 */
+const localAskAnswers = new Map();
+
+/** 聚合读点（唯一消费入口）：行答（先答先得展示口径）+ 我方本地暂挂（行未到的
+ *  乐观腿）。行答已覆盖的题 ⇒ 暂挂退役（真源覆盖，禁双源并存）。 */
+function collectGroupAskAnswersMerged(convId, requestId) {
+  const rows = collectGroupAskAnswers(chatMsgs, requestId);
+  const local = localAskAnswers.get(String(convId || ''));
+  if (local) {
+    for (const [qid, a] of local) {
+      if (rows.has(qid)) local.delete(qid);
+      else rows.set(qid, a);
+    }
+  }
+  return rows;
+}
+
+function groupAskSigOf(m, conv) {
+  const parsed = parseGroupAskBody(m);
+  if (!parsed) return '';
+  return groupAskSig(parsed, collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId));
+}
+
+function isGroupAskAnswerRow(m, conv) {
+  return !!(conv && conv.kind === 'group' && m && m.kind === 'ask_answer');
+}
+
+/** ask_answer body 的宽容解析（取 requestId 供卡定位；畸形 ⇒ null）。 */
+function safeAskBodyParse(body) {
+  try {
+    const p = JSON.parse(body);
+    return (p && typeof p === 'object' && !Array.isArray(p) && typeof p.requestId === 'string') ? p : null;
+  } catch { return null; }
+}
+
+/** kind='ask' 行的卡视图（唯一装配入口）。解析失败 ⇒ null（退回普通文本行降级）。 */
+function groupAskViewOf(m, conv) {
+  const parsed = parseGroupAskBody(m);
+  if (!parsed) return null;
+  const answers = collectGroupAskAnswersMerged(conv.conversationId, parsed.requestId);
+  const node = buildGroupAskCard(parsed, answers, {
+    onAnswer: (questionId, answer) => sendGroupAskAnswer(conv, parsed.requestId, questionId, answer),
+    identityOf: (senderId) => groupAskIdentityOf(conv, senderId),
+  });
+  return { node, sig: groupAskSig(parsed, answers) };
+}
+
+/** 群内问题卡的**唯一**就地重组腿（`ask_answer` 到达 / 我方乐观翻面共用）：找到同
+ *  requestId 的 ask 行节点（窗口内）→ recomposeRow（首帧同一份 spec，keyedDiff 复用
+ *  腿同形）。卡行不在窗（历史窗口外 / 窗已关）⇒ 静默结束 —— 聚合视图以卡为唯一
+ *  可见面，无卡时不给 ask_answer 造独立气泡。 */
+function recomposeGroupAskCard(conv, requestId) {
+  if (!modalEls || !conv || conv.kind !== 'group' || !requestId) return;
+  const askMsg = chatMsgs.find((x) => {
+    if (!x || x.kind !== 'ask') return false;
+    const p = parseGroupAskBody(x);
+    return !!p && p.requestId === requestId;
+  });
+  if (!askMsg) return;
+  const node = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(askMsg.id))}"]`);
+  if (!node) return;
+  const atBottom = isAtBottom(modalEls.flow);
+  recomposeRow(node, friendRowSpec(askMsg, conv, () => node));
+  node.dataset.askSig = groupAskSigOf(askMsg, conv);
+  if (atBottom) fmFollowBottom();
+}
+
+/** 批 3 验收修（答者 chip 缺名自愈）：名册晚于首帧到达时，已渲染问题卡的答者
+ *  chip 就地重组。答者名与 `.fm-msg-sender` 回填**同源** `groupMemberNames` ⇒ 挂
+ *  `applyGroupRoster` 同一条因果链（同一次拉取的产物，零新增请求、零新 CSS）；
+ *  不必再等答者行到达。只重组已渲染且落了 `askSig` 的卡行；无窗/非群/无卡 ⇒ 静默。
+ *  与 `recomposeGroupAskCard` 同形（首帧同一份 spec，keyedDiff 复用腿同构）。 */
+function recomposeRenderedGroupAskCards(conv) {
+  if (!modalEls || !conv || conv.kind !== 'group') return;
+  if (String(openConvId) !== String(conv.conversationId)) return;
+  const atBottom = isAtBottom(modalEls.flow);
+  let touched = false;
+  for (const m of chatMsgs) {
+    if (!m || m.kind !== 'ask') continue;
+    const node = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(m.id))}"]`);
+    if (!node || !node.dataset.askSig) continue;
+    recomposeRow(node, friendRowSpec(m, conv, () => node));
+    node.dataset.askSig = groupAskSigOf(m, conv);
+    touched = true;
+  }
+  if (touched && atBottom) fmFollowBottom();
+}
+
+/** 群内作答提交（批3 · GBP-SCN-020）：群消息 `kind='ask_answer'`，body =
+ *  `{requestId, questionId, answer}`（答者 = 鉴权身份，服务端权威）。多选答案序列化
+ *  为 JSON 数组串（与 bot 会话 answers 同款约定）。先答先得冲突（409
+ *  `already_answered`）⇒ 可见提示 + 卡回滚未答态；既有答者展示随后随到达行翻面。
+ *  成功 ⇒ 本地暂挂 + 卡就地翻面（不等回显；回显到达时聚合同形幂等）。
+ *  @returns {Promise<boolean>} true = 已提交 */
+async function sendGroupAskAnswer(conv, requestId, questionId, answer) {
+  try {
+    const resp = await api.sendGroupMessage(
+      conv.conversationId,
+      JSON.stringify({ requestId, questionId, answer }),
+      undefined,
+      newClientMsgId(),
+      { kind: 'ask_answer' },
+    );
+    if (resp && resp.messageId) noteSentRealId(resp.messageId);
+    const local = localAskAnswers.get(String(conv.conversationId)) || new Map();
+    local.set(String(questionId), { questionId: String(questionId), answer, senderId: 'me', at: Date.now() });
+    localAskAnswers.set(String(conv.conversationId), local);
+    recomposeGroupAskCard(conv, requestId);
+    return true;
+  } catch (err) {
+    const code = err && err.data && (err.data.error || err.data.code);
+    if (err && err.status === 409 && code === 'already_answered') modalToast(t('messages.groupAskConflict'));
+    else groupErrToast(err);
+    return false;
+  }
+}
+
+/** 答者身份（头像 + 名字）：自己 = 本机设备档案（neblink status device 单点）；
+ *  他人 = 群面标签同族（备注 > 名册名）+ 名册头像。名字解析不到 ⇒ null（卡内省略
+ *  答者 chip，禁造值）。 */
+function groupAskIdentityOf(conv, senderId) {
+  const sid = String(senderId || '');
+  if (!sid) return null;
+  const mine = groupSelfUserId();
+  if (sid === 'me' || (mine && sid === String(mine))) {
+    // 本机设备档案（neblink status 单点映射形态：displayName / deviceName —— 见
+    // neblink.js fetchNeblinkStatus 的 device 归一；禁读未映射的 wire 原键 name）。
+    const dev = (getNeblinkState() || {}).device || {};
+    const name = String(dev.displayName || dev.deviceName || dev.name || '');
+    return { name, avatarUrl: String(dev.avatarUrl || '') };
+  }
+  const remark = api.friendRemarkOf(sid);
+  const map = groupMemberNames.get(String(conv.conversationId));
+  const name = remark || (map && map.get(sid)) || '';
+  if (!name) return null;
+  const members = groupMemberAvatars.get(String(conv.conversationId)) || [];
+  const member = members.find((u) => u && String(u.userId) === sid);
+  return { name, avatarUrl: (member && member.avatarUrl) || '' };
+}
+
+/** 批3（GBP-SCN-022 降级面）：已知 kind 闭集；集合外的 kind **照常按文本渲染**
+ *  （fmBodyParts 纯文本路径 = 「老客户端不丢行」的降级实现），仅落 QA 断言面
+ *  （isUnknownSocialKind → dataset.unknownKind；渲染路径零分叉）。 */
+const KNOWN_SOCIAL_KINDS = new Set(['text', 'image', 'file', 'agent', 'system', 'ask', 'ask_answer']);
+function isUnknownSocialKind(m) {
+  const k = m && m.kind;
+  return typeof k === 'string' && k !== '' && !KNOWN_SOCIAL_KINDS.has(k);
+}
+
 /**
  * ⑨-E keyed diff 渲染（方案 §2.3 案 E）：按 `data-message-id` 复用既有气泡节点，
  * 只增删差集、只移动错位节点 —— 不再 `innerHTML=''` 全量重建，因此刷新/增量补齐
@@ -5573,6 +5848,10 @@ function keyedDiff(flow, msgs, conv) {
   // 光标起点：按钮行优先，其次 ⑩ 状态行（两者都不参与排序，消息一律排在它们之后）。
   let cursor = loadMore || flow.querySelector('.fm-flow-status') || null;
   for (const m of msgs) {
+    // 批3（群内问题卡）：`ask_answer` 行**折叠**进同 requestId 的卡（聚合视图是唯一
+    // 可见面，js/chat/groupAskCard.js）；卡行不在当前窗口（历史窗口外）⇒ 无卡可折，
+    // 静默结束 —— 不给 ask_answer 造独立气泡。老客户端的文本降级兼容面在卡之外。
+    if (isGroupAskAnswerRow(m, conv)) continue;
     const k = String(m.id);
     const reused = existing.get(k);
     if (reused) existing.delete(k);
@@ -5583,9 +5862,18 @@ function keyedDiff(flow, msgs, conv) {
       // 例如先到 ready、后到 expired）。幂等上屏「命中即 skip」会把先到者钉死
       // ⇒ 刷新/重挂载后附件消失（或过期态不更新）。此处按**附件签名**就地重填
       // 气泡内容（不换节点 ⇒ 乐观项锚定与滚动锚点都不受影响）。
-      if (node.dataset.attachments !== attSig(m)) {
-        node.dataset.attachments = attSig(m);
-        node.dataset.attCount = String(Array.isArray(m.attachments) ? m.attachments.length : 0);
+      // 批3（群内问题卡）：聚合签名（askSig）一并参与判据 —— 同 requestId 的
+      // `ask_answer` 行到达 / 我方乐观翻面 ⇒ 卡行就地 recompose（答者头像/名字、
+      // 已答态同步），其余消息行不受影响。
+      const askSig = groupAskSigOf(m, conv);
+      const attChanged = node.dataset.attachments !== attSig(m);
+      const askChanged = !!askSig && node.dataset.askSig !== askSig;
+      if (attChanged || askChanged) {
+        if (attChanged) {
+          node.dataset.attachments = attSig(m);
+          node.dataset.attCount = String(Array.isArray(m.attachments) ? m.attachments.length : 0);
+        }
+        if (askChanged) node.dataset.askSig = askSig;
         // 🔴 footer 缺口修复（作者截图③，2026-12-12）：复用腿原先只重填气泡内容与卡区，
         // **不重算 footer 归属** —— 该行的 footer 决定被钉在旧形态上（旧形态是叠卡 ⇒ 组
         // footer 收走了 meta，新形态变文件卡/纯文本 ⇒ 组 footer 消失且 meta 不再补 ⇒
@@ -6144,6 +6432,16 @@ function appendMessage(m, ours = false) {
     return;
   }
   if (!chatMsgs.some(x => String(x.id) === String(m.id))) chatMsgs.push(m);
+  // 批3（群内问题卡）：`ask_answer` 到达腿不上独立气泡 —— 折叠进同 requestId 的卡
+  //（就地重组 recomposeGroupAskCard；聚合视图是唯一可见面）。卡行不在窗（历史窗口
+  // 外 / 窗已关）⇒ 静默结束。未读计数面不受影响（onFriendEvent 已按行 +1 —— 卡
+  // 更新本身就是「新到达」的可见面）。
+  if (isGroupAskAnswerRow(m, conv)) {
+    const p = (typeof m.body === 'string' && m.body) ? safeAskBodyParse(m.body) : null;
+    recomposeGroupAskCard(conv, p && p.requestId);
+    persistConversation(conv);
+    return;
+  }
   // ⑨-E 同 id 幂等：WS 帧与乐观回显（sendCurrent 已把 temp id 换成真 id）撞车时
   // 只留一个节点 —— 重复气泡会让 M5「渲染 id 序列」直接不等。
   const dup = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(m.id))}"]`);
@@ -6904,6 +7202,58 @@ function queueFmFiles(conv, fileList) {
   modalToast(t('messages.attachUnsupported'));
 }
 
+// ── 群发 `mentions` 组装（批3 · GBP-SCN-008）─────────────────────────────────
+/** 正文 `@显示名` → 结构化 `[{ownerUserId,botId}]`。候选 = 群 Bot 名册（服务端权威
+ *  owner/bot 对；fetchGroupBotRoster 缓存的**同步读**腿，发送路径禁 await）∪ 既有
+ *  「＠」快照的本机 Bot（owner = viewer 身份；身份未知 ⇒ 不参与 —— ownerUserId 禁猜，
+ *  猜了服务端裁决也会丢弃，但客户端先不造值）。正文**原样保留** `@显示名`（人类
+ *  阅读面不变；解析语义 = composerBotChips 边界 + 最长匹配单点，与设计 §4.1 同规）。
+ *  命中空 ⇒ undefined = 请求体与加键前逐字节同形（加性纪律）。 */
+function groupMentionRefsOf(conv, body) {
+  if (!conv || conv.kind !== 'group' || !body || typeof body !== 'string') return undefined;
+  const refs = [];
+  const seen = new Set();
+  const push = (ownerUserId, botId) => {
+    const o = String(ownerUserId || '').trim();
+    const b = String(botId || '').trim();
+    if (!o || !b) return;
+    const key = o + '\u0000' + b;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({ ownerUserId: o, botId: b });
+  };
+  for (const h of extractBotMentions(body, groupMentionTargetsOf(conv))) {
+    const tgt = h.bot || {};
+    if (tgt.ownerUserId) push(tgt.ownerUserId, tgt.botId || tgt.id);
+    else if (tgt.kind === 'bot') push(groupSelfUserId(), tgt.id); // 本机 Bot：owner = viewer 身份（未知则被 push 剔除）
+  }
+  return refs.length ? refs : undefined;
+}
+
+/** 群 @ 候选集（发送组装腿专用；**禁**改全局 `getMentionTargetsSnapshot` 的既有形状）：
+ *  · 名册腿 = `{kind:'bot', id:botId, name:displayName, ownerUserId}`（服务端权威）；
+ *  · 既有快照腿 = 本机 Bot（ownerUserId 由组装函数按 viewer 身份补 —— 此处不造）。 */
+function groupMentionTargetsOf(conv) {
+  const out = [];
+  for (const b of cachedGroupBotRoster(conv && conv.conversationId)) {
+    if (b && b.botId && b.displayName) {
+      out.push({ kind: 'bot', id: String(b.botId), name: String(b.displayName), ownerUserId: String(b.ownerUserId || ''), raw: b });
+    }
+  }
+  for (const tgt of getMentionTargetsSnapshot()) {
+    if (tgt && tgt.kind === 'bot' && tgt.id) {
+      out.push({ kind: 'bot', id: String(tgt.id), name: String(tgt.name || ''), ownerUserId: '', avatarUrl: tgt.avatarUrl, avatar: tgt.avatar, raw: tgt.raw });
+    }
+  }
+  return out;
+}
+
+/** 群发 extras（sendCurrent 第五位；命中空 ⇒ undefined = 请求体逐字节同形）。 */
+function groupSendExtrasOf(conv, body) {
+  const mentions = groupMentionRefsOf(conv, body);
+  return mentions ? { mentions } : undefined;
+}
+
 async function sendCurrent(conv, opts) {
   if (!modalEls) return;
   // The window this send belongs to. The answer may come back after the user moved on to another conversation: what the
@@ -6944,8 +7294,10 @@ async function sendCurrent(conv, opts) {
     // 🔴 UI 直发无 origin 字段（补充卡 §5.4 写权矩阵第一行）⇒ 服务端落 'user'。
     // P2-b：第四位 = 幂等键（`attachments` 位此处**不传** ⇒ 无附件消息请求体与
     // 加键前逐字节同形 + `clientMsgId` 一个键；群腿网关是原文转发，键直达服务端）。
+    // 批3：第五位 = extras（`mentions` 结构化 `@`，GBP-SCN-008；命中空 ⇒ undefined
+    // = 请求体与加键前逐字节同形）。
     const resp = conv.kind === 'group'
-      ? await api.sendGroupMessage(conv.conversationId, body, undefined, clientMsgId)
+      ? await api.sendGroupMessage(conv.conversationId, body, undefined, clientMsgId, groupSendExtrasOf(conv, body))
       : await api.sendFriendMessage(conv.friend.userId, body, undefined, clientMsgId, quoteRefId ? Number(quoteRefId) : undefined);
     const realId = resp.messageId || tempId;
     noteSentRealId(realId); // self 识别关联源（群方向判据的学习输入，见 §状态段）
@@ -7423,6 +7775,12 @@ function frameMessage(p) {
     // 旧网关/群腿形态，逐字节现状）。
     replyToMessageId: p.replyToMessageId,
     replyToConversationId: p.replyToConversationId,
+    // 批3（群聊 Bot · GBP-SCN-012/013）：`senderBot`（服务端权威化后的**条件键**，
+    // 形态 `{id,name?,owner?:{userId,name?}}` —— owner 由服务端盖章，与实时 push 和
+    // REST 回放同形）与 `mentions`（`[{ownerUserId,botId}]`，非空才出现）。白名单
+    // 加性透传：键缺席 = 老服务端 / 纯人类消息 ⇒ 逐字节现状（8 键红线不受影响）。
+    senderBot: p.senderBot,
+    mentions: p.mentions,
   };
 }
 
@@ -7648,6 +8006,21 @@ async function onFriendEvent(msg, retried = false) {
     // 只有**开着的那一个窗**需要立刻刷新（未开的会话在开窗时取一次 —— 取数点唯一，
     // 禁在此另建一条未开窗的取数链）。
     if (openConvId === convId) void refreshConvReceipts(conv);
+    return;
+  }
+  if (msg.event === 'group_bot_invite' || msg.event === 'group_bot_changed') {
+    // 批3（群聊 Bot 推 · GBP-SCN-003/006）：`group_bot_invite`（申请 → 群 owner/admin，
+    // payload = {conversationId,ownerUserId,botId,displayName,state,hostDeviceId}）与
+    // `group_bot_changed`（批准/激活/改名/移出 → 相关成员，移出另带 removedBy）。
+    // 处置 = 群 Bot 名册缓存失效 + `fm-groups-changed` 广播（既有监听腿 =
+    // refreshConversations + 群列表重打 ⇒ latestBotEvent / `@Bot ×N` 角标的服务端
+    // 真源随 GET /api/groups 刷新）；开着的群设置抽屉在下次重建时重拉名册
+    //（buildGroupSettings 装配腿 = 同一数据源，禁第二套直改 DOM 链）。
+    // 老服务端无此事件 ⇒ 分支天然不触发（GBP-SCN-025 降级口径的前向兼容面）。
+    // 🔴 不做本地状态推演（谁是 pending 谁是 active 以名册重取为准，禁从 payload
+    // 自行拼装第二真相源）。
+    invalidateGroupBotRoster(msg.conversationId);
+    window.dispatchEvent(new CustomEvent('fm-groups-changed'));
     return;
   }
   if (msg.event === 'friend_accepted') {
