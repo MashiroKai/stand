@@ -4,6 +4,7 @@ import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.core.SocialMentionRef
 import nebflow.neblink.core.*
 import nebflow.neblink.relay.NeblinkRelayTunnel
 import nebflow.shared.{FriendSummary, GroupSummary}
@@ -425,5 +426,41 @@ class SocialLocalHistoryStoreSpec extends munit.FunSuite:
         .getOrElse(fail("q3 failed"))
       assertEquals(q3.map(_.message.id), List(1L, 2L))
       assertEquals(qMore3, false)
+    }
+
+  // 回归（2026-12-14 生产 500 `no such column: 'mentions_json'`）：`readStoredMessageRecord`
+  // 在 df4158807 起读 `mentions_json`，但 `listMessagesWithMedia` /
+  // `listMessagesBeforeWithMedia` 的 SELECT 列清单没同步扩列 ⇒ 打开任意会话拉历史
+  // 必 500。本测试必须真的走到那两条 SELECT 的读列（否则缺列时不会红）。
+  test("SLH-MENTIONS-SELECT: history reads survive mentions_json (empty + non-empty rows) on both SELECT paths"):
+    withTempRoot { root =>
+      val store = new SocialHistoryStore(() => root)
+      val refs = List(SocialMentionRef("owner-1", "bot-abcdef12"))
+      val msgs = List(
+        MessageSummary(1L, "u-1", "text", "no-mentions", 1000L),
+        MessageSummary(2L, "u-1", "text", "@bot hit", 2000L, mentions = Some(refs)),
+        MessageSummary(3L, "u-1", "text", "again no-mentions", 3000L)
+      )
+      assertEquals(
+        store.upsertMessages("conv-mentions", "group", "g-1", "Group One", msgs).unsafeRunSync().map(_ => ()),
+        Right(())
+      )
+
+      // 路径 1：`listMessagesWithMedia`（`GET /api/conversations/{id}/messages` 的正向翻页）
+      val forward = store.listMessagesWithMedia("conv-mentions", after = 0L, limit = 50).unsafeRunSync()
+      val forwardRows = forward.getOrElse(fail(s"listMessagesWithMedia failed: $forward"))
+      assertEquals(forwardRows.map(_.message.id), List(1L, 2L, 3L))
+      assertEquals(forwardRows.map(_.message.mentions), List(None, Some(refs), None))
+
+      // 路径 2：`listMessagesBeforeWithMedia`（历史回翻页）
+      val before = store.listMessagesBeforeWithMedia("conv-mentions", before = Long.MaxValue, limit = 3).unsafeRunSync()
+      val (beforeRows, hasMore) = before.getOrElse(fail(s"listMessagesBeforeWithMedia failed: $before"))
+      assertEquals(beforeRows.map(_.message.id), List(1L, 2L, 3L))
+      assertEquals(beforeRows.map(_.message.mentions), List(None, Some(refs), None))
+      assertEquals(hasMore, false)
+
+      // 接口面同源校验：`listMessages` 走的就是路径 1（这条是 500 的直接调用面）
+      val plain = store.listMessages("conv-mentions", 0L, 50).unsafeRunSync()
+      assertEquals(plain.map(_.map(_.id)), Right(List(1L, 2L, 3L)))
     }
 end SocialLocalHistoryStoreSpec
