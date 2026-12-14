@@ -53,7 +53,9 @@ export function runSegmentedSwitchBarAudit(root = DEFAULT_ROOT) {
     ['src/main/resources/web/js/userMemoryEntry.js', ['createUiSegmentedBar', 'setUiSegmentedValue']],
     ['src/main/resources/web/js/botMode.js', ['createUiSegmentedBar', 'setUiSegmentedValue']],
     ['src/main/resources/web/js/usageDashboard.js', ['createUiSegmentedBar']],
-    ['src/main/resources/web/js/changeQueuePanel.js', ['bindUiSegmentedBar', 'ui-seg-bar', 'ui-seg-tab']],
+    // #4801 changeQueuePanel 退役（#4801 批 20261214）：继任模块 deliveryConfigPanel
+    // 承接项目 pills 与 A/B 模式分段条，标准组件接入清单同步换血。
+    ['src/main/resources/web/js/deliveryConfigPanel.js', ['bindUiSegmentedBar', 'ui-seg-bar', 'ui-seg-tab']],
   ];
   for (const [rel, required] of jsMigrations) {
     const src = read(rel);
