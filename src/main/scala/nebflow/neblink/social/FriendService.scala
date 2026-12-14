@@ -2011,7 +2011,12 @@ final class FriendService(
       case Some(confirmFn) =>
         confirmFn(body)
           .flatMap {
-            case true => doSendGroup(groupId, body)
+            // 群 Bot 批2 补令（2026-12-14 项2）：确认批准后**保留原 senderBot** ——
+            // 修前 `doSendGroup(groupId, body)` 丢身份，ask 档群 Bot 回复以**用户身份**
+            // 出群，违反 GBP-SCN-015「以 senderBot 身份回到该群」（好友支镜像
+            // `confirmOrSend` :1740 一直正确透传，此处为遗漏非设计）。确认卡协议
+            // 不变（卡面不携带身份），纯发送侧修。
+            case true => doSendGroup(groupId, body, senderBot)
             case false =>
               logger.info(s"SendMessage declined by the user — nothing sent to group $groupId") *>
                 IO.pure(Left("User declined the message"))
