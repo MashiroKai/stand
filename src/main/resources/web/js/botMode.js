@@ -3195,6 +3195,12 @@ uiBridge.getBotForSession = (sid) => {
   if (!sid) return null;
   return getCachedBots().find((b) => b && b.sessionId === sid) || null;
 };
+// Bot 按 id 直读（bgSourceChain.bgOpenerSessionName 消费：挂靠 botId 的 temp 行
+// 按 id 命中 Bot 清单——与 getBotForSession 同源的桥面单点，活读改名即跟）。
+uiBridge.getBotById = (botId) => {
+  if (!botId) return null;
+  return getCachedBots().find((b) => b && b.id === botId) || null;
+};
 uiBridge.renderBotAvatarNode = renderBotAvatarNode;
 uiBridge.openBotProfileModal = openBotProfileModal;
 
