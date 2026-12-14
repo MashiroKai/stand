@@ -501,6 +501,33 @@ export default {
   'messages.groupEventRemoved': '{name} 被移出群聊',
   'messages.groupEventRoleGranted': '{name} 成为了群管理员',
   'messages.groupEventRoleRevoked': '{name} 被取消了群管理员',
+  // ── 群聊 Bot · 批3 前端（2026-12-14，任务 #4779；消费点 = messages.js /
+  // friendGroups.js / chat/groupAskCard.js）─────────────────────────────────
+  // 作者槽（群窗入站 Bot 行，fm-msg-sender-bot）：
+  'messages.groupBotAuthorOwner': '{name} 的 Bot',
+  // 列表行 @Bot 角标 aria（fm-row-badge--bot；只读服务端 botMentionCount）：
+  'messages.ariaBotMentions': '{n} 条 @Bot 提及',
+  // 群设置抽屉 Bot 区（friendGroups.js botSec）：
+  'messages.groupBotsTitle': '群 Bot',
+  'messages.groupBotCreator': '创建者 {name}',
+  'messages.groupBotHostOnline': '托管设备在线',
+  'messages.groupBotHostOffline': '托管设备离线',
+  'messages.groupBotPending': '待批准',
+  'messages.groupBotApproved': '已批准',
+  'messages.groupBotApprove': '批准',
+  'messages.groupBotApproveDone': '已批准该 Bot',
+  'messages.groupBotRemove': '移出',
+  'messages.confirmGroupBotRemove': '移出后「{name}」将不再读取本群消息。确定移出？',
+  'messages.groupBotRemovedDone': '已移出该 Bot',
+  // Bot 群事件行（groupBotEventText；数据源 = 群行加性键 latestBotEvent）：
+  'messages.groupEventBotJoined': '{owner} 的 Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotJoinedNoActor': 'Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotRemoved': 'Bot「{name}」被移出了群聊',
+  // 群内问题卡（chat/groupAskCard.js；复用 .option-* 全局类族）：
+  'messages.groupAskSubmit': '提交',
+  'messages.groupAskFreeInput': '输入你的回答…',
+  'messages.groupAskAnswerJoin': '、',
+  'messages.groupAskConflict': '该题已被他人先答',
   'messages.forwardToAgent': '转发给 agent',
   'messages.forwarded': '已转发给 agent',
   'messages.forwardToast': '已加入输入框，可附言后发送',

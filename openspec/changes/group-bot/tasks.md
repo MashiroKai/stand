@@ -42,13 +42,15 @@
 
 ## 批 3 · 前端（依赖批 1、批 2）
 
-- [ ] `senderBot` 行：按 owner 判方向、作者槽 Bot 名 + 徽标 + 「某人的 Bot」，复用 `createBotIdentityPill` 与 `messageRow` 单点。验收：`GBP-SCN-013`。
-- [ ] 群条目 `@Bot ×N` 角标与 `latestBotEvent` 事件行（「`Kai 的 Bot「小红薯」加入了群聊，可读取本群消息`」），数据只取服务端字段。验收：`GBP-SCN-001`。
-- [ ] 成员面板 Bot 区（档案/创建者/托管设备在线/待批/移出）与入群确认卡。验收：`GBP-SCN-003`、`GBP-SCN-006`。
-- [ ] 群聊窗问题卡：按 `requestId` 聚合渲染、逐题答者头像+名字、已答态。验收：`GBP-SCN-020`、`GBP-SCN-022`。
-- [ ] 未知 `kind` 降级为文本（老客户端不丢行）。验收：`GBP-SCN-022`。
-- [ ] composer `@` 选择器产出结构化 `mentions`，正文保留 `@显示名`。验收：`GBP-SCN-008`。
-- [ ] 能力探测：`404` ⇒ `neblinkOff` 降级，不报错。验收：`GBP-SCN-025`。
+- [x] `senderBot` 行：按 owner 判方向、作者槽 Bot 名 + 徽标 + 「某人的 Bot」，复用 `createBotIdentityPill` 与 `messageRow` 单点。验收：`GBP-SCN-013`。（方向判据 `oursBySenderId` 群分支 messages.js:5139（owner userId 为第二证据腿 :5150-5155，`senderId` 权威第一腿，两者缺一才走兜底）；归属识别 `senderBotOf` :5285（`createBotIdentityPill` 实时解析单点，不读缓存快照）；作者槽 `fmAuthorSpec` :5309 → `groupBotAuthorSpec` :5328（Bot 头像 + Bot 名 + 徽标 `mentionKindLabel('bot')` + 「{name} 的 Bot」`botOwnerLabelOf` :5344，标签同族 备注>名册名、wire 兜底、皆缺省略；不落 `data-sender-id` 防名册晚到回填改写）；行装配经 `messageRow` 作者槽 nameNode 单点 chat/messageRow.js:139（:144-146）；出群 footer 牌仍走 `createBotIdentityPill` compact 档 messages.js:5417；文案 zh-CN.js:507；spec `tests/group-bot-web.spec.mjs` P1（作者槽三件）/P2（方向按 owner））
+- [x] 群条目 `@Bot ×N` 角标与 `latestBotEvent` 事件行（「`Kai 的 Bot「小红薯」加入了群聊，可读取本群消息`」），数据只取服务端字段。验收：`GBP-SCN-001`。（角标 messages.js:2087（`@Bot ×N`，99+ 封顶；只读 wire 键 `groupBots` 计数）；事件行 `groupSummaryEmpty` :584（:588-590 数据源 = 群行加性键 `latestBotEvent`，D8 前端不自行合成）+ `groupBotEventText` :609；wire 单点 friendsApi.js `normalizeGroupRow` :1329（`latestBotEvent` :1356-1360、`normalizeLatestBotEvent` 畸形/缺席不写键 :1463、`groupBots` :249）；样式 friends.css `fm-row-badge--bot` :2725；spec P4（角标 + 事件行））
+- [x] 成员面板 Bot 区（档案/创建者/托管设备在线/待批/移出）与入群确认卡。验收：`GBP-SCN-003`、`GBP-SCN-006`。（名册单点 `fetchGroupBotRoster` friendGroups.js:129（60s 缓存；404 ⇒ 区块隐藏，不报错）；Bot 区 `botSec` :736（:875 装配）；行装配 `botRowOf` :891（档案/创建者/托管设备在线点/待批卡 + 批准/移出键）；wire 面 friendsApi.js `getGroupBots` :1737、`approveGroupBot` :1750、`removeGroupBot` :1767、名册归一 `normalizeGroupBotRoster` :1783；样式 friends.css `fm-gs-bot-*` 族 :2715 起；文案 zh-CN.js:511-521；spec P9（抽屉 Bot 区 + 404 降级 + 零报错白名单））
+- [x] 群聊窗问题卡：按 `requestId` 聚合渲染、逐题答者头像+名字、已答态。验收：`GBP-SCN-020`、`GBP-SCN-022`。（卡模块 chat/groupAskCard.js：`parseGroupAskBody` :27 / `collectGroupAskAnswers` :56 / `groupAskSig` :82 / `buildGroupAskCard` :94（复用 `.option-*` 全局类族）；messages.js 导入 :22、装配入口 `groupAskViewOf` :5661（解析失败 ⇒ null = 退回普通文本行）、`friendRowSpec` ask 分支 :5455（text 槽换卡节点 :5470、`askSig` 进 dataset :5486）；双腿折叠 = `keyedDiff` 复用腿 :5765（:5796-5807 askSig 就地重组）+ `appendMessage` 腿 :6372（答者行到达 `recomposeGroupAskCard` :5676 卡翻面）；提交 `sendGroupAskAnswer` :5698（409 先答先得 ⇒ 回滚提示 messages.groupAskConflict zh-CN.js:530）；答者 chip 16px `.fm-avatar-16` friends.css:2697；spec P5（聚合 + 折叠）/P6（提交 + 409 回滚））
+- [x] 未知 `kind` 降级为文本（老客户端不丢行）。验收：`GBP-SCN-022`。（白名单 `KNOWN_SOCIAL_KINDS` messages.js:5747、判定 `isUnknownSocialKind` :5748、`friendRowSpec` 落 `dataset.unknownKind` :5485（渲染路径零分叉，正文走普通文本槽）；spec P8）
+- [x] composer `@` 选择器产出结构化 `mentions`，正文保留 `@显示名`。验收：`GBP-SCN-008`。（mentions 组装 messages.js `groupMentionTargetsOf` :7167（名册现取）→ `groupMentionRefsOf` :7143（`extractBotMentions` 命中提取）→ `groupSendExtrasOf` :7183（命中空 ⇒ undefined = 请求体逐字节同形）；群腿发送 `sendCurrent` :7231（`sendGroupMessage` extras 第五位）；wire 面 friendsApi.js `sendPayload` extras :291、`sendGroupMessage` :1684-1685（extras 落 `mentions`/`kind` 键）；spec P7（mentions 组装 + 无命中同形））
+- [x] 能力探测：`404` ⇒ `neblinkOff` 降级，不报错。验收：`GBP-SCN-025`。（errKind 映射 friendsApi.js:199-214（404 ⇒ `'neblinkOff'`，勿与超时混淆）；`getGroupBots` 404 降级 :1737-1745（errKind 透传 + 空名册缺省，调用方隐藏 Bot 区）；调用侧 friendGroups.js:736（404 ⇒ 区块隐藏，不静默、不降级假入口）；spec P9（404 降级 + 零报错白名单））
+
+> 批 3 附注（2026-12-14 实施）：文案 zh-CN.js:505-531 / en.js 同批 22 键；样式 friends.css 批3 段 :2715 起；spec `tests/group-bot-web.spec.mjs` 32/32 全绿（P1-P9），受影响既有 spec（message-row-unify / bubble-side-color / message-dom-parity）全绿；node --test 全量 163/144/19 与 feat/base 基线失败集逐条一致（零回归）；实拍 before/after 见 `.stand/tmp/task-4779-8262a0de/evidence/group-bot-web/`。
 
 ## 批 4 · 增强（依赖批 2、3，拍板项落地后）
 
