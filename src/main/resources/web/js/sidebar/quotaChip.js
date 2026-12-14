@@ -1,8 +1,10 @@
-// quotaChip.js — provider 卡片「套餐额度」徽标（provider-quota-chip 批 2026-12-13）。
+// quotaChip.js — provider 卡片「套餐额度」徽标（provider-quota-chip 批 2026-12-13，
+// SWR 化 quota-swr 批 2026-12-14）。
 //
 // 用户令：「拿 cc-switch 的实现只做额度探测这一块，让用户能看到自己的额度」。
 // 数据源 = POST /api/provider/quota（存储 provider 名；引擎侧出站探测 + 60s/15s
-// TTL 缓存），本件进程内同样 60s 记忆——双开卡、面板重画零重复打点。
+// TTL 缓存 + 单飞闸搭车——撞闸等共享结果不再 409），本件进程内同拍记忆 + SWR：
+// stale 先上屏零等待、后台刷新回来原位替换——双开卡、面板重画零重复打点。
 //
 // 面板结构零知识纪律：本件**不知道**面板宿主 / 列表选择器（那是服务商面板唯一
 // 实现面的职责，服务商面板结构外泄闸 check-provider-panel 同款约束——面板结构
@@ -26,28 +28,50 @@ const FAIL_TTL_MS = 15_000;
 /** name -> {at, data, ok}；data = /api/provider/quota 响应。 */
 const cache = new Map();
 
+/** name -> Promise（后台刷新并发去重：同名多卡/多次重画共用一次在途 fetch）。 */
+const refreshInFlight = new Map();
+
 /**
- * 查一枚 provider 的额度读数（带前端记忆）。
+ * SWR 查缓存（quota-swr 批 2026-12-14）：fresh = TTL 内（终态）；stale = 过期但
+ * 有读数（先上屏旧读数，后台刷新回来原位替换——用户打开面板零等待）。
  * @param {string} name 存储 provider 名
- * @returns {Promise<any|null>} 响应 JSON；网络层失败 = null（不缓存 null，下次重画可重试）
+ * @returns {{data: any, fresh: boolean}|null} 无缓存 = null
  */
-export async function fetchProviderQuota(name) {
+function peekQuota(name) {
   const hit = cache.get(name);
-  const now = Date.now();
-  if (hit && now - hit.at < (hit.ok ? TTL_MS : FAIL_TTL_MS)) return hit.data;
-  try {
-    const resp = await fetch('/api/provider/quota', {
-      method: 'POST',
-      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    cache.set(name, { at: now, data, ok: !!data.ok });
-    return data;
-  } catch {
-    return null;
-  }
+  if (!hit) return null;
+  const fresh = Date.now() - hit.at < (hit.ok ? TTL_MS : FAIL_TTL_MS);
+  return { data: hit.data, fresh };
+}
+
+/**
+ * 网络刷新（SWR 的 R）：并发去重后一击 POST，结果写缓存。失败（网络层/非 2xx）
+ * 返回 null 且不写缓存——已有 stale 读数的卡片保持旧读数不闪没（安静纪律）。
+ * @param {string} name 存储 provider 名
+ * @returns {Promise<any|null>} 新读数；失败 = null
+ */
+function refreshQuota(name) {
+  const existing = refreshInFlight.get(name);
+  if (existing) return existing;
+  const p = (async () => {
+    try {
+      const resp = await fetch('/api/provider/quota', {
+        method: 'POST',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      cache.set(name, { at: Date.now(), data, ok: !!data.ok });
+      return data;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight.delete(name);
+    }
+  })();
+  refreshInFlight.set(name, p);
+  return p;
 }
 
 /** 窗口种类 → locale 键（后端 kinds 单源；未登记种类露原词面，漂移可见）。 */
@@ -144,9 +168,11 @@ export function quotaChipHTML(data) {
 }
 
 /**
- * 给一批 provider 卡片追加额度徽标（惰性、安静、重画安全）：
+ * 给一批 provider 卡片追加额度徽标（SWR、安静、重画安全，quota-swr 批 2026-12-14）：
  *  - 已注入 / 已在途的卡片跳过（data-quota-pending 哨兵）；
- *  - 注入前复核卡片仍在 DOM（列表可能已重画/关闭——结果留缓存，重画后复用）；
+ *  - stale 先上屏：有过读数（哪怕过期）打开面板立即见旧读数，零等待；
+ *  - 过期/无缓存才发后台刷新，回来**原位替换** chip（卡片仍在 DOM 才动）；
+ *  - 刷新失败不拆已上屏的 stale（读数略旧好过闪没）；无 stale 且失败 = 零注入；
  *  - 宿主/列表/面板的选择与类型判定（llm 面专用）全部在调用方，本件零面板知识。
  * @param {HTMLElement[]} cards cfg-card 卡片元素数组（须带 data-provider）
  */
@@ -156,14 +182,28 @@ export async function decorateQuotaCards(cards) {
     cards.map(async (card) => {
       if (!(card instanceof HTMLElement)) return;
       const name = card.dataset.provider || '';
-      if (!name || card.querySelector('.cfg-quota-chip') || card.dataset.quotaPending === '1') return;
+      if (!name || card.dataset.quotaPending === '1') return;
       card.dataset.quotaPending = '1';
-      const data = await fetchProviderQuota(name);
-      if (!card.isConnected) return; // 列表已重画/关闭：本次注入丢弃（读数已在缓存）
+      const paint = (data) => {
+        if (!card.isConnected) return;
+        const html = quotaChipHTML(data);
+        const meta = card.querySelector('.cfg-card-meta');
+        if (html && meta) {
+          const cur = card.querySelector('.cfg-quota-chip');
+          if (cur) cur.outerHTML = html; // SWR：刷新读数原位替换
+          else meta.insertAdjacentHTML('beforeend', html);
+        }
+      };
+      const peek = peekQuota(name);
+      if (peek) paint(peek.data); // stale 也先上屏（零等待）
+      if (peek?.fresh) {
+        card.dataset.quotaPending = '';
+        return; // 终态：TTL 内，零打点
+      }
+      const fresh = await refreshQuota(name);
       card.dataset.quotaPending = '';
-      const html = quotaChipHTML(data);
-      const meta = card.querySelector('.cfg-card-meta');
-      if (html && meta) meta.insertAdjacentHTML('beforeend', html);
+      if (!fresh) return; // 刷新失败：stale 保持原样 / 无 stale 则静默
+      paint(fresh);
     })
   );
 }
