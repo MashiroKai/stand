@@ -924,7 +924,6 @@ export function renderSettings() {
   const llmProviders = cfg.llm?.providers || {};
   const providerCount = Object.values(llmProviders).filter(Boolean).length
     + Object.keys(cfg.imagegen?.providers || {}).length;
-  const modelCount = 3;
   const langOpts = locales.map(code =>
     `<option value="${code}" ${code === getLocale() ? 'selected' : ''}>${localeLabels[code] || code}</option>`
   ).join('');
@@ -995,10 +994,14 @@ export function renderSettings() {
         <!-- 服务商面板的类型标签、列表和表单骨架唯一归 sidebar/providerPanel.js。 -->
         <div id="${PROVIDER_PANEL_HOST_ID}"></div>
       </div>` })}
-    ${setCard({ title: t('settings.modelChainDisclosureTitle'), id: 'model-chain-section', body: `
+    <!-- 模型面板卡（作者 2026-12-14 10:27 令：标题改「模型配置」+ 去「N 类会话模型」
+         计数小字）。同栏目名去重口径 = desktop-write-section 同款：卡上无顶标题，
+         折叠入口行本身承载「模型配置」标题（set-disclosure-label）+ 右侧展开箭头 ›，
+         aria-expanded/data-settings-disclosure 与整页折叠卡一致。 -->
+    ${setCard({ id: 'model-chain-section', body: `
       <button type="button" class="set-disclosure" data-settings-disclosure="models"
         aria-expanded="${settingsDisclosure.models ? 'true' : 'false'}" aria-controls="model-chain-disclosure">
-        <span>${t('settings.modelsSummary', { n: modelCount })}</span><span class="set-disclosure-chevron" aria-hidden="true">›</span>
+        <span class="set-disclosure-label">${t('settings.modelChainDisclosureTitle')}</span><span class="set-disclosure-chevron" aria-hidden="true">›</span>
       </button>
       <div id="model-chain-disclosure" class="set-disclosure-body"${settingsDisclosure.models ? '' : ' hidden'}>
         <!-- 模型回退链节的状态与保存通道仍单点归 modelPanel.js，/model 同步不变。 -->

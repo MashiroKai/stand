@@ -1232,8 +1232,10 @@ export default {
   'thinking.slotFollow': 'Follow global default',
   'thinking.followDefault': 'Follow default',
   'thinking.tempTitle': 'Temp session default thinking',
-  'thinking.tempModelFollow': 'Follows Bot default model · {model}',
-  'thinking.tempModelFollowsEmpty': 'Follows Bot default model (falls back to the global chain when unset)',
+  // Author 2026-12-14 10:15 "temp's model configurable like bot, no grey, no
+  // follow-bot": tempModelFollow/tempModelFollowsEmpty retired with the disabled
+  // model cell — the Temp row now uses the same configurable select as other
+  // slots (empty-value fallback wording is the shared model.followsBotDefault).
   // Author 2026-12-14: annotation small-print keys retired with their UI surfaces
   // (floating-menu sub/mark, slot annotations, tempInfo); mapping stays backend-only.
   // thinking-config Phase 2 (2026-10-29) keys retired with the settings-panel-
@@ -1419,7 +1421,9 @@ export default {
   'settings.webSearchTestFail': 'Test failed',
   'settings.webSearchKeyRequired': 'Please enter a valid API key',
   'settings.providersSummary': '{n} configured providers',
-  'settings.modelsSummary': '{n} session classes',
+  // Author 2026-12-14 10:27: panel title becomes "Models" and the "{n} session
+  // classes" count line is gone — modelsSummary and the dead modelChainTitle
+  // key (zero consumers) are removed; the entry row uses DisclosureTitle.
   // Provider type labels (provider-add-tabs batch, 2026-11-06): English originals
   // by the terminology-unification ruling — identical value in both locales.
   'settings.providerType.llm': 'LLM',
@@ -1444,8 +1448,10 @@ export default {
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
   // 压到一行以内（超长删繁就简，不再折行）。
-  'settings.modelChainTitle': 'Model (per session class)',
-  'settings.modelChainDisclosureTitle': 'Model (per session class)',
+  // Author 2026-12-14 10:27: value unified to "Models" (same word as model.title,
+  // which changes from "Model Configuration" to "Models" so entry and panel share
+  // one name in English).
+  'settings.modelChainDisclosureTitle': 'Models',
   'settings.modelChainSectionHint': 'Session class models sync with /model.',
   'settings.modelRulesTitle': 'Model rules',
   'settings.modelRulesHint': 'Scripted model selection (by time window, level, slot, call point). Only the Rules mode takes effect; the other two modes keep existing behavior.',
@@ -1479,7 +1485,7 @@ export default {
   'modelRules.rejected': 'Validation failed; not saved',
   'settings.modelRoleTabs': 'Choose a conversation category',
   // /model panel (modelcfg Phase 1)
-  'model.title': 'Model Configuration',
+  'model.title': 'Models',
   'model.modeUnified': 'All follow default Bot',
   'model.modeSeparate': 'Per-role',
   'model.modeSeparateHint': 'On: configure each class; off: every class follows the default Bot',
