@@ -42,7 +42,8 @@
     "check:no-hover-radius-morph": "node scripts/check-no-hover-radius-morph.mjs",
     "check:segmented-switch-bar": "node scripts/check-segmented-switch-bar.mjs && node --test scripts/tests/check-segmented-switch-bar.test.mjs",
     "check:profile-card-standard": "node scripts/check-profile-card-standard.mjs && node --test scripts/tests/check-profile-card-standard.test.mjs",
-    "check:fab-unify": "node scripts/check-fab-unify.mjs"
+    "check:fab-unify": "node scripts/check-fab-unify.mjs",
+    "check:anchored-menu": "node tests/anchored-menu-and-subpanel.spec.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",

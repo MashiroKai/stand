@@ -1421,6 +1421,8 @@ function openBotFormModal(opts = {}) {
   };
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      // 同 :2453 资料页面：backSwipe 已消费的 Esc 在此静立（表单弹窗同批守卫）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
@@ -2511,7 +2513,7 @@ export function openBotProfileModal(bot) {
   let backHandle = null;
   /** @type {{ destroy: () => void } | null} */
   let cornerFabs = null;
-  /** @type {{ close: () => void } | null} */
+  /** @type {{ id: string, close: () => void } | null} */
   let activeSubPage = null;
   const close = () => {
     activeSubPage?.close();
@@ -2547,6 +2549,10 @@ export function openBotProfileModal(bot) {
 
   const onKey = (e) => {
     if (e.key === 'Escape') {
+      // backSwipe 层（gesture/backSwipe.js 的文档级 onKey 先注册先跑）已消费的
+      // Esc（子页/面板的 registerOverlayBack 桩顶）在此静立——否则一次 Esc 会
+      // 先退子页又立刻关掉整个面板（task#4749 阶段 2 并回批）。
+      if (e.defaultPrevented) return;
       if (activeSubPage) {
         activeSubPage.close();
         return;
@@ -2619,103 +2625,55 @@ export function openBotProfileModal(bot) {
     },
   };
 
-  const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => {
-    activeSubPage?.close();
-    if (isMobile) {
-      const subEl = document.createElement('section');
-      subEl.className = 'mobile-subpage bot-mobile-subpage';
-      subEl.dataset.subpage = `bot-profile-${id}`;
-      subEl.setAttribute('role', 'dialog');
-      subEl.setAttribute('aria-modal', 'true');
-      subEl.setAttribute('aria-label', title);
-
-      const scrollEl = document.createElement('div');
-      scrollEl.className = 'mobile-subpage-scroll bot-subpage-scroll bot-profile-ap-shell';
-      mountBody(scrollEl);
-
-      /** @type {{ destroy: () => void } | null} */
-      let subFabs = null;
-      /** @type {{ release?: () => void } | null} */
-      let subBack = null;
-      const closeSub = () => {
-        if (!activeSubPage || activeSubPage.id !== id) return;
-        activeSubPage = null;
-        subBack?.release?.();
-        subFabs?.destroy();
-        subFabs = null;
-        onLeave?.();
-        subEl.remove();
-      };
-
-      const subHeader = buildPanelPageHeader({ label: title, onBack: closeSub });
-      subEl.append(subHeader, scrollEl);
-      subFabs = onEnter?.(subEl) || null;
-      document.body.appendChild(subEl);
-      subBack = registerOverlayBack(`bot-profile-${id}`, closeSub, subEl);
-      activeSubPage = { id, close: closeSub };
-      return;
-    }
-
-    if (!modalFrameEl) return;
-    const subPanel = document.createElement('div');
-    subPanel.className = 'bot-modal bot-profile-modal bot-profile-ap-shell bot-profile-subpage-panel';
-    subPanel.dataset.botSubpage = id;
-
-    /** @type {{ destroy: () => void } | null} */
-    let subFabs = null;
-    const closeSub = () => {
-      if (!activeSubPage || activeSubPage.id !== id) return;
-      activeSubPage = null;
-      subFabs?.destroy();
-      subFabs = null;
-      onLeave?.();
-      subPanel.remove();
-      modal.hidden = false;
-    };
-
-    const subHeader = document.createElement('div');
-    subHeader.className = 'bot-profile-modal-header bot-subpage-header';
-    const backBtn = createUiButton({
-      icon: 'chevron-left',
-      label: t('nav.back') || '返回',
-      title: t('nav.back') || '返回',
-      variant: 'glass',
-      iconOnly: true,
-      className: 'ui-close-btn bot-subpage-back-btn',
-      onClick: closeSub,
-    });
-    const subTitleEl = document.createElement('h3');
-    subTitleEl.className = 'bot-profile-modal-title';
-    subTitleEl.textContent = title;
-    subHeader.append(backBtn, subTitleEl);
-
-    const subBody = document.createElement('div');
-    subBody.className = 'bot-subpage-body';
-    mountBody(subBody);
-    subPanel.append(subHeader, subBody);
-
-    modal.hidden = true;
-    const actionsBarEl = modalFrameEl.querySelector('.bot-profile-fab-bar');
-    modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
-    subFabs = onEnter?.(modalFrameEl) || null;
-    activeSubPage = { id, close: closeSub };
-  };
+  // 次级面板并回（task#4749 阶段 2 · 作者令 2026-12-14 方案 A「面板内下钻」）：
+  // 私有 openBotSubPage 与 profileCardKit.openProfileSubPage **同构重复**（手机
+  // body 级子页 / 桌面 hidden 换板两腿逐字同款，仅 dataset 前缀与类名差异）——
+  // 删 80 行副本，改参数化转发：Bot 表单弹窗（:1198 openIntroSubPage）与好友
+  // 资料页（profileFace.js openSubPage）早已走同一条 kit 实现，本面是最后一个
+  // 私有副本。Esc 链（子页先退再关面板）与返回头语义不变（kit 同款）。
+  const openBotSubPage = ({ id, title, mountBody, onEnter = null, onLeave = null, cornerFabs = null, saveFab = null }) => openProfileSubPage({
+    id,
+    title,
+    isMobile,
+    subpagePrefix: 'bot-profile',
+    shellClass: 'bot-subpage-scroll bot-profile-ap-shell',
+    subpageModalClass: 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell bot-profile-subpage-panel',
+    modal,
+    modalFrameEl,
+    fabBarSelector: '.bot-profile-fab-bar',
+    cornerFabs,
+    saveFab,
+    getActive: () => activeSubPage,
+    setActive: (next) => { activeSubPage = next; },
+    mountBody,
+    onEnter,
+    onLeave,
+  });
 
   openIntroSubPage = () => {
     const introCard = createBotSectionCard('bot-profile-intro-card');
     const wrap = document.createElement('div');
     wrap.className = 'bot-profile-subpage-field';
     wrap.appendChild(introInput);
-    const hint = document.createElement('div');
-    hint.className = 'set-row-hint';
-    hint.textContent = '描述该 Bot 的角色定位与回复风格（最多 300 字）';
-    introCard.group.append(wrap, hint);
+    // 🔴 小字说明退役（作者 2026-12-14 03:58「不要做小字说明」+ 终审 09:54 款式）：
+    //    「最多 300 字」等提示不再渲染，上限仍由后端/既有校验承载。
+    introCard.group.append(wrap);
+    // 脏态基线 = 进入子页瞬间的字段值（验收退回 ② 2026-12-14）：未修改 ⇒ 保存钮
+    // 禁用灰显；改一字复亮。introInput 只在本子页可编辑 ⇒ 开层时快照即基线。
+    const introInitial = introInput.value;
 
     openBotSubPage({
       id: 'intro',
       title: '人设 / 介绍',
       mountBody: (container) => {
         container.appendChild(introCard.sec);
+      },
+      // 保存 = 右下角圆形悬浮钮（作者令修改意见 e）：与主卡 ✓ 同一 handleSave——
+      // 真保存链一字不变。isDisabled = 脏态门（未修改禁用）∪ 主卡在途门
+      // （saveBtn.disabled = 保存请求飞行中）；视觉由 kit 每帧镜像到按钮。
+      saveFab: {
+        onClick: () => handleSave(),
+        isDisabled: () => !!saveBtn?.disabled || introInput.value === introInitial,
       },
       onLeave: () => {
         const summary = summarizeIntro(introInput.value);
@@ -2732,11 +2690,12 @@ export function openBotProfileModal(bot) {
       mountBody: (container) => {
         container.appendChild(soulGroup.sec);
       },
+      // <> 源码/渲染切换 = 左下角圆形悬浮钮（作者令修改意见 b）：kit 统一挂拐角
+      // （cornerFabs.bl），onEnter 只做 pressed 态同步。
+      cornerFabs: { bl: [sourceFabItem] },
       onEnter: (fabHost) => {
-        const fabs = mountCornerFabs(fabHost, { bl: [sourceFabItem] });
         sourceFabBtn = fabHost.querySelector('#bot-profile-source-fab');
         syncSourceFab(soulDoc.getMode());
-        return fabs;
       },
       onLeave: () => {
         sourceFabBtn = null;

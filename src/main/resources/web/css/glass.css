@@ -231,6 +231,11 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .flowmap-nav-bar,
 /* 文档和词条共用同一个 body 顶层卡片的玻璃配方。 */
 .document-term-card,
 .canvas-refback-btn,
+/* task#4749 终审修改意见 f（验收退回 2026-12-14）：次级面板居中标题胶囊入册
+   ——复用 .fcv-headpill 同款玻璃配方（底/描边/阴影 token 在 settingsRows.css
+   .profile-subpage-title-pill 块），子页胶囊浮在面板实底上，按桌面小悬浮控件
+   玻璃律供 blur。 */
+.profile-subpage-title-pill,
 .task-card,
 .tw-panel,
 .tfl-card,
