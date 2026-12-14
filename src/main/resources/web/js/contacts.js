@@ -320,12 +320,13 @@ async function refreshBots({ force = false } = {}) {
 function filterBotsByQuery(q) {
   const needle = String(q || '').trim();
   if (!needle) return botsCache;
+  // 搜索面只覆盖**看得见**的文字（作者报告 2026-12-14 的残留清理）：行上已不再显示
+  // 模型名，`bot.modelRef` 因此同时退出索引——留着它会让「搜得到、看不出为什么命中」。
   return botsCache.filter((bot) => descMatches(needle, [
     bot?.name,
     bot?.id,
     bot?.intro,
     bot?.sessionId,
-    bot?.modelRef,
     ...(Array.isArray(bot?.projectIds) ? bot.projectIds : []),
   ]));
 }
@@ -418,11 +419,11 @@ function botContactRow(bot) {
   meta.appendChild(titleRow);
   const pluginCount = Array.isArray(bot.plugins) ? bot.plugins.length : 0;
   const subKey = pluginCount === 1 ? 'contacts.botRowSubOne' : 'contacts.botRowSub';
-  const baseSub = t(subKey, { n: pluginCount });
-  const rawModel = typeof bot.modelRef === 'string' ? bot.modelRef.trim() : '';
-  const modelShort = rawModel ? (rawModel.includes('/') ? rawModel.split('/').pop() : rawModel) : '';
-  const subText = modelShort ? `${baseSub} · ${modelShort}` : baseSub;
-  meta.appendChild(el('div', 'fm-row-sub', subText));
+  // 作者报告 2026-12-14：Bot 资料卡已无「Bot 默认模型」配置，而联系面板仍显示该
+  // 旧配置的模型名（`bot.modelRef` 尾段）= 删不干净。模型名不再上这一行：`modelRef`
+  // 的写入口已随资料卡精简批（05898075c）退役，把它继续投影到联系人列表只是残留。
+  // 桌面与手机同源（手机联系人页 = 本文件 #fm-contacts-body 收编，无第二份渲染）。
+  meta.appendChild(el('div', 'fm-row-sub', t(subKey, { n: pluginCount })));
   row.appendChild(meta);
 
   const profileLabel = t('contacts.botProfileCard');
