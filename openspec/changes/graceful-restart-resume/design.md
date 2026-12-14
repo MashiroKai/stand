@@ -1,0 +1,238 @@
+# Design — graceful-restart-resume
+
+> 结论先行。所有引用一律 `commit` 或 `file:line`（现行为 `feat/base` tip `3ed89b68b`；历史行为标注 commit）。
+
+## 0. 结论速览
+
+**一句话结论**：恢复面（工具边界落盘 + 启动续跑）**已经比 9.19 强**，缺的不是恢复能力，而是三件「机关」——没有「边界让出」这一步（今天直接让渡会把在飞那次工具调用的结果连人带结果丢掉）、四个调用方仍传 `WaitIdle(300s)`、`RestartNow` 仍被后台任务硬拦。本变更把重启收敛成一个门：**广播边界让出 → 复用现有 `inFlightPlan` 判据做落盘确认（3 秒窗，超时照走不中止）→ 既有八步切换原样不动 → 启动恢复腿全员接回并注入一行重启事实**；后台 / 远程 / 定时任务改为记账处置，不再拦重启。
+
+**为什么不是推翻重做**：`RestartNow`（2026-12-01）、`RootSessionRevival`（2026-12-01）、`DelegateRevival`（2026-10-22）、`ResumeHandoff`（2026-11-07）、`ProjectCrashRecovery`（2026-09-07）已经在盘上，且判据是机械可求值的。本变更只做**删除与接线**：删掉四处等待默认、删掉 F5 硬拦、补上边界让出这一步。
+
+**三件已自决的事**（理由见 §13）：park 窗口默认 3 秒硬上限 10 秒；窗口到期**不中止重启**（这是与旧 `WaitIdle` 最本质的区别）；后台任务不再阻塞、改记账 + 通报。
+
+## 1. 考据：9.19 的机制到底是什么
+
+### 1.1 时间轴（实测，非推断）
+
+| 事实 | 证据 |
+|---|---|
+| 热重启编排器 `HotRestart` 引入 | commit `529c38a26`、`2bcf4b809`（2026-09-08） |
+| `VERSION` 对齐 `2026.9.19` | commit `949ce9159`（2026-09-19） |
+| 次日升 `2026.9.20` | commit `3f6898969`（2026-09-20） |
+| 更新编排器（hotupdate 批 1）引入 | commit `980efa028`（2026-09-20）——**比 9.19 晚一天** |
+| `DelegateRevival` 引入 | commit `90ba89eb1`（2026-10-22） |
+| `ResumeHandoff`（工具边界回放）引入 | commit `971a0c61d`（2026-11-07） |
+| `RootSessionRevival` + `RestartMode.RestartNow` | commit `7a0e7ce68` / `259e280b9`（2026-12-01），作者令 2026-11-30 22:57「回到 9.19 直接重启 + 断点续跑」引用见 `421a857d3` |
+| 后台任务跨重启记账 `bg-tasks-inflight.json` | commit `28b9b2a66`（2026-12-04） |
+
+在 `949ce9159` 的整棵树上检索 `DelegateRevival|RootSessionRevival|ResumeHandoff|RevivalCheckpoint`：**0 命中**。⇒ 9.19 不存在 root / delegate / 通用续跑腿。
+
+### 1.2 9.19 的五问五答
+
+**(a) 谁发起停。** 单一入口 `HotRestart.requestRestart(source, mode)`（`949ce9159:src/main/scala/nebflow/core/hotrestart/HotRestart.scala:93-125`），唯一触发面是 WS `restart` 命令（`949ce9159:src/main/scala/nebflow/gateway/WebSocketRoutes.scala:1586-1617`，`waitIdle` 默认 **true**，`waitTimeoutMs` 默认 600000）。9.19 没有更新链路，也没有 CLI 面。
+
+**(b) 会话在哪一步让出。** **没有「让出」这一步。** `begin` 只做两件事：置 `draining` 关准入（`949ce9159:HotRestart.scala:152-156`）、flush 既有持久面（`:162-164`）；随后 `gatewayShutdown.complete` 触发优雅关停并 JVM 退出（`:195-200`）。在飞的 turn 是被**杀在半途**的，不是停在边界上。9.19 唯一有边界的形态是 flow 节点：优雅停机钩子把 `Running` 翻成 `interrupted`（该语义 2026-09-13 落，今天仍生效，见 `src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala:25-27`）。
+
+**(c) 状态落在哪。** 转录在**每个工具批边界**由 `persistIfSession` 写盘（今天同一单点：`src/main/scala/nebflow/agent/AgentRegistryEmit.scala:50`，调用点 `AgentProcessing.scala:1284`、`:1350`）。flow 节点另有 `TurnStateStore` 写 `<dataRoot>/sessions/<sid>/turn-state.json`（`949ce9159:src/main/scala/nebflow/core/flow/TurnStateStore.scala:10-24`）——**该壳后来被审计判为「假恢复链」并退役**，现行 `RevivalCheckpoint` 明确不复用其任何 API（`src/main/scala/nebflow/agent/RevivalCheckpoint.scala:34-41`）。
+
+**(d) 重启后谁把会话接回来。** 9.19 只有 flow 轨：`ProjectCrashRecovery`（2026-09-07，boot 快段认领 + 慢段 rehydrate，`ProjectCrashRecovery.scala:11-38`）。root / delegate **无人接**——这正是 2026-11-30 作者令之后才补的三条腿。
+
+**(e) 后台任务怎么处置。** 作为 F5 域参与「忙」判定（`949ce9159:HotRestart.scala:83-85`），`WaitIdle` 等它结束，超时取消重启。**没有任何跨重启记账**。
+
+### 1.3 与作者口径的差异（如实说明，不补写）
+
+作者的表述是「参考我们 9.19 版本的 nebflow：在工具执行边界停住，重启之后直接续跑」。代码上成立的部分只有：**重启是就地进程替换（换 JVM 不换端口、不重启 OS），不存在「等整个系统空闲」这回事**——9.19 的等待是会话级的 `WaitIdle`，而且当时没有更新链路，日常更是直接重启。不成立的部分是：9.19 **没有**「在工具边界停住」的让出步，也**没有** root/delegate 的续跑（那三条腿是 10 月—12 月补的）。今天的能力面**大于** 9.19。
+
+⇒ 本变更的定位是「把 9.19 那种『重启就是重启』的体感恢复回来」，手段是删掉后加的等待默认 + 补上 9.19 缺失的让出步，而不是回到 9.19 的代码。
+
+## 2. 现状清点
+
+![现有机制清点：可直接复用 / 要改 / 缺](figs/session-forms-boundary.png)
+
+| # | 机制 | 位置 | 判定 |
+|---|---|---|---|
+| 1 | 八步热重启编排（intent → spawn → C1 → C2 → 优雅让渡） | `HotRestart.scala:19-45`、`:152-253` | **可直接复用**（本变更不改它） |
+| 2 | 五域在飞判定（F1 节点 / F2 子任务 / F3 活跃 turn / F4 在飞 LLM / F5 bg 任务） | `HotRestart.scala:107-135`（F5 在 `:128`） | 复用；F5 语义要改 |
+| 3 | `RestartMode.RestartNow`（忙不等） | `HotRestart.scala:1104-1120`、`:223-238` | 复用为默认；**F5 硬拦要删** |
+| 4 | `WaitIdle` 排队 + 超时取消 | `HotRestart.scala:259-273` | **要改**：退化为显式 opt-in |
+| 5 | 工具批边界落盘 `persistIfSession` | `AgentRegistryEmit.scala:50`；`AgentProcessing.scala:1284/1350` | **可直接复用**（边界让出的落盘点就是它） |
+| 6 | 在飞判据 `inFlightPlan`（末轮悬挂工具调用） | `ResumeHandoff.scala:64-69`（判据）、`ResumeHandoff.scala:74,130-139,479-545`（plan/Cause/atToolBoundary） | **可直接复用** → 兼作「落盘确认」读数 |
+| 7 | 无感续跑注入（回放 tool_result，不是系统提示） | `ResumeHandoff.scala:675`（`userInput`）、`RootSessionRevival.scala:64-69` | 复用；**要改**：加一行重启事实 |
+| 8 | root 会话 boot 续跑 | `RootSessionRevival.scala:9-46`；装配 `GatewayMain.scala:3346-3356` 邻域 | **可直接复用** |
+| 9 | delegate 跨重启复活 | `DelegateRevival.scala:17-47`；装配 `GatewayMain.scala:1345-1360` | **可直接复用** |
+| 10 | 后台清扫收殓 / 复活分流 | `SubAgentStartupRecovery`（`GatewayMain.scala:1353-1370`、`:2019`、`:3645`） | 复用 |
+| 11 | flow 节点崩溃恢复（含 interrupted 语义） | `ProjectCrashRecovery.scala:11-38`；挂载 `GatewayMain.scala:1700/1750/1816` | **可直接复用** |
+| 12 | 复活断点台账（可机械求值的「已完成到哪」） | `RevivalCheckpoint.scala:6-41`、`:55-80` | 复用；**要改**：从 delegate 独享扩到全部续跑腿 |
+| 13 | 悬挂工具调用收尾（`recovered-after-crash`） | `SubagentCrashRecovery.scala:8-20` | **可直接复用**（park 窗口到期的兜底就是它） |
+| 14 | ask 待答跨重启持久 + 复活 | `PendingAskLedger.scala`、`PendingAskSessionGate.scala`；commit `224597bb3`（2026-12-08） | 复用；ask 会话本体的续跑腿**缺** |
+| 15 | 后台任务登记（本地 + 远端） | `BgTaskRegistry.scala:11,36,68`、`:728-729`（`restartBlockers`） | 复用读数；**要改**：当日志处置 |
+| 16 | 被终止 bg 任务快照 + 重启通报 | `BgTaskRegistry.scala:340`（写）、`RestartNotice.scala:196-209`（写/读）、`RestartRecoveryNotice.scala:9-15` | **可直接复用** |
+| 17 | 优雅停机标记 / 重启原因判定 | `RestartNotice.scala:15-30`、`BootDispatcherWake.scala:293-315` | **可直接复用** |
+| 18 | 邮箱 boot 对账（终态补投） | `MailboxBootSweep.scala:12-26` | 复用 |
+| 19 | 边界让出（park）信号 + 窗口 | —— | **缺**（本变更新增） |
+| 20 | Bot 会话 / 临时会话续跑腿 | —— | **缺** |
+| 21 | 阻塞型 Subagent 跨重启分流 | 现由 `ResumeHandoff` 的 `recoverableAskHostOnly` 资格闸一律留人工（`ResumeHandoff.scala:664-675`） | **要改** |
+| 22 | 远端设备任务重启后重挂接输出 | `BgTaskRegistry.scala:68`（`deviceName`）有登记，无重挂 | **缺** |
+| 23 | 定时任务错过触发的补拍 | 宿主调度器持有（schtasks / launchd），进程内无账 | **缺**（本批只登记，不实现） |
+
+## 3. 会话形态的边界语义
+
+边界统一形状：**工具批已落盘、结果已配对、下一轮 LLM 调用尚未派发**。对六种形态（`AgentKind` 只有 `Root/Flow/Delegate/External` 四种，Bot 与 ask 是 Root 轨上的会话形态，见 `actor/AgentState.scala:36-37`）：
+
+| 形态 | 执行循环 | 边界在哪 | 停住时那次工具调用怎么收尾 | 长命令 / 后台任务跨重启 |
+|---|---|---|---|---|
+| 主会话（root） | `AgentProcessing` 的 `ToolsComplete` 批处理（`AgentProcessing.scala:910`）+ `persistIfSession`（`:1284`） | 批落盘之后、下一轮派发之前 | 该批已配对落盘；若正卡在批内某次长工具调用 → **窗口内到不了边界**，按 §4-B 走 `recovered-after-crash` | bg 任务走 §6；前台长命令见 §4-B |
+| Bot 会话 | 与 root 同一执行器（`AgentSessionExecution`） | 同上 | 同上 | 同上；**回复去重**：续跑只在出站未投递时进行（见 §13-⑤） |
+| delegate | 同执行器 + `SubAgentTaskStore` 行 | 同上，且任务行翻 `running` 在边界之后 | 同上；父会话收「续作结果」而非失败（`DelegateRevival.scala:42-47`） | 同上 |
+| 阻塞型 Subagent | 父会话在 `Subagent` 工具上等待（`SubagentCrashRecovery.scala:8-20` 描述的死链） | 父的边界 = `Subagent` 工具返回之后 | 子被 kill 在半途 → 父的悬挂 `tool_use` 目前**不属 AskHost**，资格闸留人工（`ResumeHandoff.scala:664-675`）⇒ 必须改：按「子会话是否有可续转录」分流 | 子进程内的 tool 随引擎死；子若有 transcript 则同 id 复活（复用 #9） |
+| flow node | `NodeEngine` + flow-map 节点状态 | 节点状态从 `Running` 翻 `interrupted` 的时刻（优雅停机钩子） | 节点整体按「重跑」恢复，不续到工具粒度（现状即如此） | bg 任务见 §6 |
+| ask（canvas file-QA） | ask 会话上的同一执行器 | 同 root | 悬挂的是 `AskHost` → 待答行已持久（`PendingAskLedger`），重启后重新激活卡片 | 同 root |
+
+**关键取舍**：flow 节点不参与「边界让出」——它已经有更强的语义（节点级 interrupted + 整体重跑），再给它加一层工具级 checkpoint 是重复机制。见 §13-③。
+
+## 4. 状态机
+
+![重启状态机：唯一的等待是 park 窗口，且到期不取消重启](figs/restart-state-machine.png)
+
+| 状态 | 进入条件 | 责任方 | 超时 | 失败分支 |
+|---|---|---|---|---|
+| 1 Requested | 任一调用方 `GracefulRestart.request(intent)` | 编排器 | —— | 冷却窗（沿用 `HotRestart.scala:209-219`）、已在途则幂等合并并**接同一回执信号**（沿用 `:189-204`） |
+| 2 Yielding | 受理成功 | 编排器广播 park 信号；各会话在边界自查 | `parkWindowMs`（默认 3000，硬上限 10000，prop `stand.restart.parkWindowMs`） | —— |
+| 3 Parked | 编排器复读 `inFlightPlan`：会话转录处于干净边界（末轮无悬挂 `tool_use`） | 编排器判读 + 会话落盘 | 窗口到期仍有 unparked → 走 B 不中止 | —— |
+| 4 Flushed | 全部已 park 或窗口到期 | 编排器调既有 `sessionStore.flushPendingUiWrites / flushPendingMessages`（`HotRestart.scala:162-164` 现成） | —— | flush 异常 → WARN 后继续（崩溃恢复 sweep 兜底） |
+| 5 Switching | flush 完成 | 既有八步 `begin(settle=false)`：intent → spawn → C1 → C2 → handover | C1 2s / C2 30s（沿用 `HotRestart.Timing`） | **A 中止**：清 draining、恢复准入、`HandoverFailure`、旧实例继续服务（零停机） |
+| 6 Booting | 后继进程 bind 成功 | 新实例 `SuccessorContext.get` | —— | 后继首启失败 → 旧实例已退出，靠宿主拉起（现状即如此） |
+| 7 Resuming | 新实例 boot 链 | root → delegate → flow → ask/bot 各腿（含一行重启事实） | 各腿自带预算（boot 上限 4、年龄 7d，`RootSessionRevival` 装配面） | 单会话失败 fail-soft：WARN + 留人工，不拖垮 boot |
+| 8 Done | 恢复汇总完成 | 编排器广播 `completed` + 回执完成 | —— | —— |
+
+**B 分支的语义（本变更的心脏）**：`parkWindowMs` 到期而仍有会话未到边界 → **照走**，把未到边界的会话名写进回执 `unparked` 与启动通报；这些会话的重启后处置 = 既有 `recovered-after-crash` 收尾（`SubagentCrashRecovery.terminateDanglingToolCalls` 的同一语义），而不是等它。这是「重启不被任务拖住」的机械保证。
+
+**为什么不需要新的盘上文件**：park 是否完成可以从转录**直接判读**（`inFlightPlan` 已是纯函数），落盘确认用既有 flush，切换用既有八步。本变更**不新增任何持久面**——删掉等待，不是加一层状态。
+
+## 5. 「不中断」的判据（四条，全部可机械验）
+
+1. **续跑会话的转录末条仍是工具边界的 `tool_result`**：`ResumeHandoff.plan(transcript).atToolBoundary == true`（`ResumeHandoff.scala:130-139`）。
+2. **会话自己知道发生过重启**：注入轮带一行系统级事实（新增 `ResumeHandoff.Plan.restartNote`），形如「Δ 本会话经历过一次引擎重启（<原因>，<时间>）；你已完成的步骤不会重做，请从断点继续」。它排在回放的 `tool_result` **之前**，不替代它。
+3. **不重复已完成步骤**：`RevivalCheckpoint` 的 `cursor / completedTurns / completedToolRounds` 读数进上下文（`RevivalCheckpoint.scala:58-70`），台账单调（每次复活重写整件）。
+4. **不丢工具结果**：boot 后全会话扫描「未配对 `tool_use` 数 == 0」；每个悬挂调用都被配成 `tool_result` 或 `recovered-after-crash`。这条同时是验收仪表的读数。
+
+## 6. 后台任务 / MCP / 远程设备 / 定时任务在边界上的处置
+
+| 类别 | 现状 | 本变更 |
+|---|---|---|
+| 等待型 bg（等结果的后台命令） | F5 域 → `RestartNow` **硬拦拒绝**（`HotRestart.scala:227-238`） | **不再拦**。切换前写 `bg-tasks-inflight.json`（现成：`BgTaskRegistry.scala:340` → `RestartNotice.writeBgTasksInFlight`），重启后由 `RestartRecoveryNotice` 通报并在面板标 `interrupted-by-restart`；等待方的会话续跑时看到的是「该任务因重启终止」的终态 |
+| persistent 服务型（dev server 等） | 同上（2026-11-29 起并入 F5） | **不再拦、不自动拉起**。记账 + 通报 + 面板如实；作者未要求自动恢复 |
+| 远端设备任务（`kind=remote`，`BgTaskRegistry.scala:36,68`） | 同上 | **重挂接**：对端进程不受本机重启影响，重启后按 `jobId + deviceName` 重挂输出腿；对端已结束时如实标 broken（这是新增腿，见 §2-#22） |
+| MCP 服务 | 随进程 stop（优雅关停 `.guarantee` 链内含 mcp，`HotRestart.scala:34-37`） | **不变**：重启后按配置重连；无跨进程状态需求 |
+| 定时任务 | 宿主调度器（schtasks / launchd）持有，进程内无账 | **不变**：重启窗口内错过的触发按既有 TTL 扫描补跑；本批只登记这一事实，不新增机制 |
+
+## 7. 调用方统一
+
+![六个调用方 → 一个门](figs/callers-unify.png)
+
+| 调用方 | 现状 file:line | 改法 |
+|---|---|---|
+| 应用内更新（设置页 WS） | `WsSystemHandlers.scala:501-511`（`WaitIdle(300s)` 在 `:509`） | `Intent.Update`，走 confirm 后重启腿 |
+| P2P 远程更新 | `NeblinkRoutes.scala:1314-1321`（`:1319`） | 同上 |
+| 中继隧道更新 | `NeblinkRelayTunnel.scala:1270` | 同上 |
+| 更新编排器默认 | `UpdateTypes.scala:204`（默认 `WaitIdle(awaitIdleMs)`）、`UpdateDefaults.awaitIdleMs`（`:44`，300 秒） | 默认 mode 由 `Intent` 派生，不再取 `awaitIdleMs` |
+| 界面重启命令 / `stand restart --hot` | `WsSystemHandlers.scala:77-99`（`waitIdle` 默认 false → `RestartNow`，`:97-99`）；`RestartCommand.scala:89-113`（`waitIdle:false`） | `Intent.Manual`；`waitIdle` 保留为显式 opt-in |
+| 热更换模板 / 插件 | 现无统一面 | `Intent.Template`，同一 park 窗口，无版本闸 |
+
+`UpdateOrchestrator` 的相位表已声明「重启一律委托，不复制」（`UpdateOrchestrator.scala:20-22`），且已走窄入口 `requestRestartAwaitingHandover`（`:266-271`）——**所以调用方统一不需要改编排逻辑，只需要把 mode 的来源从调用方常量换成 `Intent`**。`modeToken`（`:458-462`）随之扩一个 intent 维度，保持日志可读。
+
+## 8. 与在飞更新流程批的接口（冻结形状）
+
+`UpdateCoordinator.prepare / confirm / later / state` 落地后，**`confirm` 之后的重启腿**改为：
+
+```scala
+// 入口（本变更冻结；实现批 B1 落地）
+GracefulRestart.request(
+  intent  = Intent.Update(runId, targetVersion, installPhase = AfterHandover),
+  outcome = Some(signal)          // 需要观测交接时传；沿用 HotRestart.HandoverSignal
+): IO[Either[HotRestart.HandoverFailure, RestartReceipt]]
+
+// 回执（同步返回，秒级）
+final case class RestartReceipt(
+  restartId: String,              // 幂等合并时同一 id
+  acceptedAtMs: Long,
+  intent: Intent,
+  parkWindowMs: Long,
+  parked: List[String],           // 已到边界的会话 id
+  unparked: List[String],         // 窗口到期未到边界（启动后按 recovered-after-crash 收尾）
+  bgDisposition: List[BgDisposition],   // jobId, kind, device, verdict
+  phase: RestartPhase             // Yielding | Switching | HandedOver | Aborted
+)
+```
+
+`confirm` 只需要两件事：**同步拿到 receipt**（决定立刻给用户回执，不再「正在等待任务结束」），以及在需要观测时用 `signal.get` 等 `HandoverCompleted`（沿用 `requestRestartAwaitingHandover` 的现有契约 `:266-271`）。更新批的 `later` 语义不受影响：`later` 是「稍后重启」，它与本机制的唯一交点是同一张 receipt。
+
+## 9. 三端文案（删词清单 + 新增句）
+
+**删除**（全部出现点必须消失）：`等任务结束`、`等待当前工作完成`、`最多 5 分钟`、`最长 300 秒`（现英文 `waiting for in-flight work to finish (up to Ns)`，`HotRestart.scala:266-268`）。
+
+| 面 | 现状 | 改为 |
+|---|---|---|
+| 确认框 | 「将等待当前工作完成后重启」（`WebSocketRoutes.scala:1581-1582` 的历史文案，`WsSystemHandlers.scala:90` 邻域） | 「重启 Stand？正在跑的任务不会被中断——它们在下一个工具边界让出，重启后继续。」 |
+| 进度 | `quiesce / draining / spawning / handing-over / completed / failed`（`HotRestart.scala:20-42`） | 帧名不变（前端契约），**文案**改为：「正在让任务停到安全点（最多 3 秒）」→「正在切换新实例」→「新实例已就绪，正在接回任务」 |
+| 重启后回来的一句 | 现状通报只报「有几个待处理项」（`RestartRecoveryNotice.scala:9-15`） | 「已重启（<原因>，<时间>）。已接回 N 个会话；M 次工具调用在重启瞬间被截断，已如实标记。」 |
+
+服务端英文口径同样删 `waiting for in-flight work to finish`，改 `parking sessions at their next tool boundary (up to Ns)`。
+
+## 10. 实现拆批（每批独立可绿）
+
+| 批 | 内容 | 独立可绿的理由 | 涉及文件 |
+|---|---|---|---|
+| **B1 统一门与回执** | `GracefulRestart` 门 + `Intent` / `RestartReceipt` 类型 + 六调用方改道 + 默认去 `WaitIdle` | 纯编排层，行为等于今天的 `RestartNow`（恢复腿已在），既有 `HotRestartSpec` / `HotUpdate*` 全绿即可 | `core/hotrestart/GracefulRestart.scala`（新）、`HotRestart.scala`、`WsSystemHandlers.scala`、`NeblinkRoutes.scala`、`NeblinkRelayTunnel.scala`、`UpdateTypes.scala`、`UpdateOrchestrator.scala`、`cli/RestartCommand.scala` |
+| **B2 边界让出** | park 信号 + 各执行器边界自查 + `parkWindowMs` + flush 确认 + unparked 记账 | 只在 B1 之上加窗口；窗口到期走 B 分支不中止，故 B2 单独合入不会改变成败语义 | `HotRestart.scala`、`agent/AgentProcessing.scala`、`agent/AgentSessionExecution.scala`、`core/ResumeHandoff.scala` |
+| **B3 续跑全覆盖 + 一行事实** | bot / ask / 阻塞 Subagent 三腿 + `Plan.restartNote` + `RevivalCheckpoint` 扩到全部腿 | 恢复面增量，各腿自带预算与 fail-soft，失败只留人工 | `agent/RootSessionRevival.scala`、`agent/DelegateRevival.scala`、`agent/RevivalCheckpoint.scala`、`core/ResumeHandoff.scala`、`agent/PendingAskLedger.scala` |
+| **B4 后台/远程处置 + 通报** | 删 F5 硬拦 → 记账处置 + 远端重挂接 + 面板态 + 通报文案 | 只动处置与展示，不动切换链 | `HotRestart.scala`、`core/tools/BgTaskRegistry.scala`、`core/RestartNotice.scala`、`agent/RestartRecoveryNotice.scala`、web 后台任务面板 |
+
+顺序 B1 → B2 → B3 → B4；B1 与 B4 可并行（不同文件面）。**不建议合并为一批**：B2 引入唯一的时序风险（让出期间准入仍开），必须能被单独回滚。
+
+## 11. 验收：场景 → artifact → verification
+
+规范场景 12 条见 `specs/graceful-restart-resume/spec.md`（`GRR-REQ-001..006` / `GRR-SCN-001..012`），`trace.json` 逐条挂到 **现存** 实现文件；`tests` 为空，覆盖率以 `manual` 说明「哪一批落地、跑哪个 spec 的哪个用例字面量」——本批是设计批，测试文件尚不存在，`check-sdd` 要求实现路径必须已存在，故以现存的将来被改文件为锚，并在 `tasks.md` 里按批登记用例字面量。
+
+实现批的验收仪表（每批都要读）：
+
+- boot 后 `未配对 tool_use 数 == 0`（§5-4）
+- 每次重启的 `receipt.parked ∪ receipt.unparked` 等于该次重启前的在飞会话全集（无漏记、无重记）
+- 重启总时长从「发起」到「新实例 bind」的 p95 ≤ 12 秒（含 park 窗口；旧口径是 300 秒上限 + 不可预测）
+
+## 12. 风险与不做的事
+
+**风险**
+
+1. **让出期间准入仍开**（沿用 `RestartNow` 的「准入不关闭」语义，`HotRestart.scala:1116-1119`）：park 完成后新到的工作可能刚起一轮就被杀。收窄：B2 在「全部 park 完成」那一刻**才**关准入（比今天的 `RestartNow` 更紧），窗口期内不关。
+2. **删掉 F5 硬拦意味着用户可能丢掉正在跑的长命令**：以「记账 + 通报 + 面板态」补偿，绝不静默。若作者认为长命令必须保住，唯一出路是让 bg 任务可跨进程接管（大改），本批不做。
+3. **flow 节点恢复与 `ProjectCrashRecovery` 的 interrupted 语义强耦合**：B2 不动 flow 轨，但若有人顺手给节点加工具级 checkpoint，会与节点级重跑打架。spec 里以「flow 节点不参与 park」写入约束。
+4. **bot 会话续跑可能重复对外发消息**：B3 必带出站去重（按 outbox 幂等键），否则宁可留人工。
+
+**不做**
+
+- 不做 persistent 后台服务的重启后自动拉起。
+- 不做 MCP 子进程状态迁移。
+- 不新增任何持久面（不写新的 marker/journal 文件）。
+- 不改 `VERSION` / branch-policy / 发布线 / 9.19 之前的 archive 分支。
+- 不改 `ProjectCrashRecovery` 的判据，不改 `DelegateRevival` 的资格闸（只扩 `RevivalCheckpoint` 的写入面）。
+
+## 13. 已自决 + 理由 / 待裁定
+
+**已自决**
+
+1. **park 窗口默认 3 秒、硬上限 10 秒**。理由：作者的痛点是「无限等」，而工具调用本身可能是分钟级；3 秒覆盖绝大多数批边界，10 秒是安全上界。数值可 prop 配置，不写死在规范里。
+2. **窗口到期不中止重启**。这是与 `WaitIdle` 最本质的区别，也是作者原令「重启不等待任务结束」的机械落点。代价是极端长调用会被截断——由 `recovered-after-crash` 如实收尾。
+3. **flow 节点不参与边界让出**。它已有更强的节点级 interrupted + 整体重跑语义（`ProjectCrashRecovery.scala:25-27`），叠加工具级 checkpoint = 重复机制（违反「先删后加」）。
+4. **不新增盘上状态文件**。park 是否完成可由转录判读（`inFlightPlan` 纯函数），落盘确认用既有 flush。
+5. **bot 会话续跑必须带出站去重**，无去重则退化为留人工（宁可少续，不可重发消息）。
+
+**待裁定（本稿按推荐成文，裁定后照裁定改）**
+
+| # | 事项 | 推荐 |
+|---|---|---|
+| ① | 后台任务不再拦重启后，**正在跑的长命令**允许被截断吗？ | 允许（记账 + 通报）；同一会话续跑时以「该任务因重启终止」终态告知 |
+| ② | `WaitIdle` 是**彻底删除**还是保留为显式 opt-in（`--wait-idle` / `waitIdle:true`）？ | 保留为 opt-in，默认永不使用；删除会让「等干净再重启」的运维场景失去出口 |
+| ③ | 阻塞型 Subagent 跨重启：按「子转录可续」自动复活，还是继续留人工？ | 自动复活（与 delegate 同款资格闸），因为它已有同 id 复活腿，留人工是白丢工作 |
+| ④ | 重启后那句通报的**粒度**：每个会话一条，还是每个 owner 根会话一条？ | 每 owner 一条（沿用 `RestartRecoveryNotice` 现有「每重启每 owner 最多一条」，`RestartRecoveryNotice.scala:9-15`），避免刷屏 |
+| ⑤ | 远端设备任务重启后**重挂接**是否进 B4，还是另立一批？ | 进 B4，但允许 B4 拆两半（本地处置先合，远端重挂接后合） |
