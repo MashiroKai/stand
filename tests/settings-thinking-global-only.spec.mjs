@@ -20,16 +20,18 @@
 //      + Temp 临时会话独立思考行（data-role=temp-thinking，模型格禁用）
 //   R2 思考写路只认**槽位**：modelPanel.js 的思考写面 = PUT /api/agents/<slot>/
 //      thinking（角色键）；全仓无「按模型写思考」的任何通道
-//   R3 Bot 页成对字段（样张视图③）：botMode.js 建/编两表单的
-//      mainThinking/subagentThinking 下拉 + 写路字段；说明行 hint 已去（作者令）
+//   R3 Bot 页只留子智能体思考一格（作者令 2026-12-14「Bot 资料页只调整子智能体的
+//      模型」：主会话思考行退役）：botMode.js 建/编两表单只播种子智能体思考 +
+//      写路字段；mainThinking 面内零出现（API 双通道参数与 undefined 守卫保留）；
+//      说明行 hint 已去（作者令）
 //   R4 浮层单点实现 + 口径 A + **浮层内无小字说明**（作者令 2026-12-14：样式
 //      照基线 b2bda4f6b，映射在后端做、前端不展示实发去向）：buildThinkMenuInto
 //      单点；菜单行只有档位名（无 mark/sub/tooltip）；不可关模型「关」行禁用
 //      但无字；弹层宽度照基线（主 180/140、ask 200/132）；能力表仍只读投影
 //      （唯一消费面 = off 禁用判定）
-//   R5 阶段 2 双语键齐全（thinking.slotFollow/tempTitle/…、bot.mainThinking/…）；
+//   R5 阶段 2 双语键齐全（thinking.slotFollow/tempTitle/…、bot.subagentThinking）；
 //      小字标注键已退役（capUnverified/capKnob/capMapped/offBlockedMark/
-//      wireNote/mappedNote/tempInfo/mainThinkingHint/subagentThinkingHint 不存在）
+//      wireNote/mappedNote/tempInfo/mainThinking/mainThinkingHint/(subagentThinkingHint) 不存在）
 //
 // Run: npx playwright test tests/settings-thinking-global-only.spec.mjs
 
@@ -144,9 +146,9 @@ test('R2. 思考写路只认槽位，全仓无按模型写思考通道', () => {
   expect(bm).not.toContain('/thinking`');
 });
 
-test('R3. Bot 页成对字段：mainThinking / subagentThinking 两格 + 写路', () => {
+test('R3. Bot 页只留子智能体思考一格（主会话思考行已退役）+ 写路守卫保留', () => {
   const src = read(path.join('js', 'botMode.js'));
-  // 单点构建器 + 两表单各自播种。
+  // 单点构建器 + 两表单各自播种（此后只服务子智能体思考）。
   expect(src).toContain('function buildBotThinkingSelect(');
   const createAt = src.indexOf('function openBotFormModal(');
   const editAt = src.indexOf('export function openBotProfileModal(');
@@ -154,21 +156,28 @@ test('R3. Bot 页成对字段：mainThinking / subagentThinking 两格 + 写路'
   expect(editAt).toBeGreaterThan(createAt);
   const createBlock = src.slice(createAt, editAt);
   const editBlock = src.slice(editAt);
-  // 创建页：两格默认「跟随默认」，payload 携带思考键。
-  expect(createBlock).toContain('const mainThinkingSelect = buildBotThinkingSelect(null)');
+  // 作者令 2026-12-14「Bot 资料页只调整子智能体的模型」：创建页只剩子智能体思考一格
+  // （默认「跟随默认」），主会话思考 Select/行/写键在面内零出现。
+  expect(createBlock).not.toContain('mainThinkingSelect');
+  expect(createBlock).not.toContain('mainThinkingRow');
+  expect(createBlock).not.toContain("t('bot.mainThinking')");
   expect(createBlock).toContain('const subagentThinkingSelect = buildBotThinkingSelect(null)');
-  expect(createBlock).toContain('mainThinking: botThinkingValueToWire(mainThinkingSelect.value)');
+  expect(createBlock).not.toContain('mainThinking:');
   expect(createBlock).toContain('subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value)');
-  // 编辑页：从 BotRecord 播种 + 保存写回。
-  expect(editBlock).toContain('buildBotThinkingSelect(currentBot.mainThinking)');
+  // 编辑页：从 BotRecord 播种子智能体思考 + 保存写回；主会话思考面内零出现。
+  expect(editBlock).not.toContain('mainThinkingSelect');
+  expect(editBlock).not.toContain('mainThinkingRow');
+  expect(editBlock).not.toContain("t('bot.mainThinking')");
   expect(editBlock).toContain('buildBotThinkingSelect(currentBot.subagentThinking)');
-  expect(editBlock).toContain('mainThinking: botThinkingValueToWire(mainThinkingSelect.value)');
+  expect(editBlock).not.toContain('mainThinking:');
   expect(editBlock).toContain('subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value)');
-  // helpers 双向转换 + payload 双通道（createBot/updateBot）。
+  // 编辑保存不带 mainThinking 键 ⇒ updateBot 的 undefined 守卫保留存量值（铁律：
+  // 已有配置值不能丢）——API 双通道参数原样保留。
+  expect(src).toContain('if (mainThinking !== undefined) payload.mainThinking = mainThinking;');
+  expect(src).toContain('payload.subagentThinking = subagentThinking');
+  // helpers 双向转换保留。
   expect(src).toContain('function botThinkingWireToValue(');
   expect(src).toContain('function botThinkingValueToWire(');
-  expect(src).toContain('payload.mainThinking = mainThinking');
-  expect(src).toContain('payload.subagentThinking = subagentThinking');
   // 作者令 2026-12-14：两表单思考行的说明 hint 已去（控件保留）。
   expect(src).not.toContain('mainThinkingHint');
   expect(src).not.toContain('subagentThinkingHint');
@@ -213,11 +222,12 @@ test('R5. 阶段 2 双语键齐全；小字标注键已退役', () => {
     'thinking.slotFollow',
     'thinking.followDefault',
     'thinking.tempTitle',
-    'bot.mainThinking',
     'bot.subagentThinking',
   ];
   // 作者令 2026-12-14：小字说明一律去——标注键随其 UI 面退役，两份 locale 均不得存在。
   // tempModelFollow(FollowsEmpty) 随作者 10:15 令（temp 模型可配、去灰色跟随格）退役。
+  // bot.mainThinking 随「Bot 资料页只调整子智能体的模型」（主会话思考行退役）退休——
+  // 主会话思考入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   const retired = [
     'thinking.capUnverified',
     'thinking.capKnob',
@@ -228,6 +238,7 @@ test('R5. 阶段 2 双语键齐全；小字标注键已退役', () => {
     'thinking.tempInfo',
     'thinking.tempModelFollow',
     'thinking.tempModelFollowsEmpty',
+    'bot.mainThinking',
     'bot.mainThinkingHint',
     'bot.subagentThinkingHint',
   ];

@@ -318,10 +318,12 @@ export async function fetchBots() {
   return Array.isArray(data.bots) ? data.bots : [];
 }
 
-export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null, subagentModelRef = null, mainThinking, subagentThinking }) {
+export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null, subagentModelRef = null, mainThinking = undefined, subagentThinking = undefined }) {
   /** @type {Record<string, any>} */
   const payload = { name, avatar, intro, plugins, projectIds, modelRef: modelRef || null, subagentModelRef: subagentModelRef || null };
-  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批）：undefined = 不带键（跟随默认）。
+  // Bot 级思考字段（thinking-mode-gap 阶段 2 批）：undefined = 不带键（跟随默认）。
+  // 作者令 2026-12-14：mainThinking 键保留在 API 面（其它调用方可写），Bot 资料页不再
+  // 传它——故解构默认 undefined = 可选。
   if (mainThinking !== undefined) payload.mainThinking = mainThinking;
   if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
   if (typeof avatarDataUrl === 'string' && avatarDataUrl.trim()) {
@@ -972,11 +974,11 @@ function botThinkingValueToWire(value) {
   return { enabled: true, effort: value, budgetTokens: THINKING_BUDGETS[value] || 8192 };
 }
 
-/** Bot 表单思考下拉（原生 select，样式与 bot-input 一族）。 */
+/** Bot 表单思考下拉（原生 select，样式与 bot-input 一族）——Bot 资料页只留子智能体思考。 */
 function buildBotThinkingSelect(initial) {
   const sel = document.createElement('select');
   sel.className = 'bot-input bot-thinking-picker profile-inline-input';
-  sel.setAttribute('aria-label', t('bot.mainThinking'));
+  sel.setAttribute('aria-label', t('bot.subagentThinking'));
   const follow = document.createElement('option');
   follow.value = '';
   follow.textContent = t('thinking.followDefault');
@@ -1191,9 +1193,9 @@ function openBotFormModal(opts = {}) {
     },
   });
 
-  // Bot 级思考成对字段（阶段 2 批）：创建页默认两格「跟随默认」（引擎解析链落到
-  // 槽位/全局；样张视图③）。
-  const mainThinkingSelect = buildBotThinkingSelect(null);
+  // Bot 级思考字段（作者令 2026-12-14：「Bot 资料页只调整子智能体的模型」「主会话
+  // 思考去掉」）——Bot 资料页只留子智能体思考一格；主会话思考的调节入口 =
+  // 设置 → 模型配置 →「Bot 默认模型」行的思考强度格（槽位 bot-default）。
   const subagentThinkingSelect = buildBotThinkingSelect(null);
 
   const selectedProjects = new Set();
@@ -1294,14 +1296,8 @@ function openBotFormModal(opts = {}) {
     ctrlEl: subagentModelPicker.el,
     extraClass: 'bot-profile-row',
   });
-  // 思考成对行（样张视图②③）：模型格紧跟思考格——「子智能体模型 → 子智能体思考」。
-  // 作者令 2026-12-14：说明行（hint 小字）去掉，控件保留。
-  const mainThinkingRow = createProfileSettingRow({
-    icon: 'cpu',
-    title: t('bot.mainThinking'),
-    ctrlEl: mainThinkingSelect,
-    extraClass: 'bot-profile-row',
-  });
+  // 思考行（作者令 2026-12-14「Bot 资料页只调整子智能体的模型」）：只留子智能体
+  // 思考一格（模型行 → 思考行成对）。
   const subagentThinkingRow = createProfileSettingRow({
     icon: 'cpu',
     title: t('bot.subagentThinking'),
@@ -1324,7 +1320,6 @@ function openBotFormModal(opts = {}) {
     nameRow.frag,
     introNavRow.btn,
     subagentRow.frag,
-    mainThinkingRow.frag,
     subagentThinkingRow.frag,
     projectsRow.frag,
     pluginsRow.frag
@@ -1463,8 +1458,8 @@ function openBotFormModal(opts = {}) {
         projectIds: Array.from(selectedProjects),
         plugins: Array.from(selectedPlugins),
         subagentModelRef: selectedSubagentModelRef || null,
-        // Bot 级思考成对字段（阶段 2 批）：'' → null（跟随默认）。
-        mainThinking: botThinkingValueToWire(mainThinkingSelect.value),
+        // 子智能体思考：'' → null（跟随默认）。主会话思考在 Bot 资料页不再提供入口
+        // （作者令 2026-12-14），新建不带该键 → 引擎按槽位/全局解析。
         subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
       if (saved?.id && selectedSubagentModelRef && !saved.subagentModelRef) {
@@ -1770,8 +1765,9 @@ export function openBotProfileModal(bot) {
     },
   });
 
-  // Bot 级思考成对字段（阶段 2 批）：从存量 BotRecord 播种（null/缺键 = 跟随默认）。
-  const mainThinkingSelect = buildBotThinkingSelect(currentBot.mainThinking);
+  // Bot 级思考字段（作者令 2026-12-14：「Bot 资料页只调整子智能体的模型」「主会话
+  // 思考去掉」）——编辑资料卡只播种子智能体思考；主会话思考入口 = 设置 → 模型配置
+  // →「Bot 默认模型」行的思考强度格（槽位 bot-default）。
   const subagentThinkingSelect = buildBotThinkingSelect(currentBot.subagentThinking);
 
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
@@ -1894,14 +1890,8 @@ export function openBotProfileModal(bot) {
     hint: '此 Bot 派发后台任务时使用的模型',
     ctrlEl: subagentModelPicker.el,
   });
-  // 思考成对行（样张视图②③）：「主会话模型 → 主会话思考」「子智能体模型 → 子智能体思考」。
-  // 作者令 2026-12-14：说明行（hint 小字）去掉，控件保留（subagentModel 行的既有
-  // hint「此 Bot 派发后台任务时使用的模型」是本批之前的，不动）。
-  const mainThinkingRow = createBotSettingRow({
-    icon: 'cpu',
-    title: t('bot.mainThinking'),
-    ctrlEl: mainThinkingSelect,
-  });
+  // 思考行（作者令 2026-12-14「Bot 资料页只调整子智能体的模型」）：只留子智能体
+  // 思考一格（模型行 → 思考行成对；说明行 hint 小字保持既有口径）。
   const subagentThinkingRow = createBotSettingRow({
     icon: 'cpu',
     title: t('bot.subagentThinking'),
@@ -1922,7 +1912,6 @@ export function openBotProfileModal(bot) {
     introNavRow.btn,
     soulNavRow.btn,
     subagentRow.frag,
-    mainThinkingRow.frag,
     subagentThinkingRow.frag,
     projectsRow.frag,
     pluginsRow.frag
@@ -2475,8 +2464,7 @@ export function openBotProfileModal(bot) {
         introNavRow.valEl.textContent = summarizeIntro(currentBot.intro);
         introNavRow.valEl.title = introNavRow.valEl.textContent;
         selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
-        // 思考成对字段随 profile 重读重播（阶段 2 批）。
-        mainThinkingSelect.value = botThinkingWireToValue(currentBot.mainThinking);
+        // 子智能体思考随 profile 重读重播（主会话思考不在本面）。
         subagentThinkingSelect.value = botThinkingWireToValue(currentBot.subagentThinking);
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
@@ -2587,8 +2575,9 @@ export function openBotProfileModal(bot) {
         projectIds: nextProjects,
         plugins: nextPlugins,
         subagentModelRef: nextSubagentModelRef,
-        // Bot 级思考成对字段（阶段 2 批）：'' → null = 清空（跟随默认）。
-        mainThinking: botThinkingValueToWire(mainThinkingSelect.value),
+        // 子智能体思考：'' → null（跟随默认）。主会话思考不在本面提供入口——**不带
+        // mainThinking 键**，updateBot 的 `if (mainThinking !== undefined)` 守卫保证
+        // 存量 BotRecord 的既有值原样保留（作者令：已有配置值不能丢）。
         subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
       const res = await saveBotProfile(currentBot.id, {

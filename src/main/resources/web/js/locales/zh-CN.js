@@ -1537,9 +1537,9 @@ export default {
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
   'bot.subagentModelHint': '该 Bot 派发 Delegate / Subagent 任务时的默认模型；未设置时跟随全局子智能体默认。',
-  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日：
-  // 两行说明 hint 已去（控件保留）。
-  'bot.mainThinking': '主会话思考',
+  // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
+  // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
+  // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
   'settings.modelDefaultsSectionHint': '仅按三类默认配置全局模型：Bot 默认模型、子智能体默认模型、小 LLM 默认模型。',
   'model.viaSlash': '用 /model 命令编辑',
