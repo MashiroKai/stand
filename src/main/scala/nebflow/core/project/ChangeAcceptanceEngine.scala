@@ -222,9 +222,11 @@ object ChangeAcceptanceEngine:
    *  - mode=B 而缺显式 developmentLine / integrationLine ⇒ Left 并点名缺的字段（裁定 c）。
    */
   private def loadSeatPolicy(policyFile: Path): Either[String, Option[DeliveryMergeCoordinator.BranchPolicy]] =
-    Try(Files.readString(policyFile, StandardCharsets.UTF_8)).toEither.left
-      .map(e => s"invalid policy: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
-      .flatMap { raw =>
+    if !Files.isRegularFile(policyFile) then Right(None) // 无策略文件 = 缺省 A（裁定 b/d——绝不报错）
+    else
+      Try(Files.readString(policyFile, StandardCharsets.UTF_8)).toEither.left
+        .map(e => s"invalid policy: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
+        .flatMap { raw =>
         io.circe.parser.parse(raw) match
           case Left(err) => Left(s"invalid policy: ${err.getMessage}")
           case Right(json) =>

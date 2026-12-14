@@ -867,7 +867,7 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
                           attachmentPlan = attachmentPlan,
                           ensuredWorkspace = seat.ensured,
                           // 座位策略回执行（mode 批 2026-12-14 裁定 d）：实际策略文件路径进回执
-                          //（仅本机项目派发；设备腿 / 无项目派发逐字不变）。
+                          // （仅本机项目派发；设备腿 / 无项目派发逐字不变）。
                           seatPolicyLine = if projectLocalDispatch then seatPolicyReceiptLine(seat) else "",
                           subagentIdOverride = Some(preSubagentId)
                         )
@@ -1220,7 +1220,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
   ): String =
     val policyRef = seat.policyFile match
       case Some(p) => p.toString.replace('\\', '/')
-      case None    => seat.mainRoot.toString.replace('\\', '/') + "/.nebflow/branch-policy.json (absent)"
+      case None => seat.mainRoot.toString.replace('\\', '/') + "/.nebflow/branch-policy.json (absent)"
     val seatNote = if seat.ensured.isDefined then "" else " — dispatch workspace is the seat; no managed worktree"
     s"\nSeat policy: mode=${seat.mode} via $policyRef$seatNote"
 
@@ -1643,7 +1643,9 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
       }
       val ack =
         s"""Delegate task started in the background${taskId.map(n => s" (task #$n)").getOrElse("")}.
-Executor: ${agentName}; workspace: $effectiveWs${project.map(p => s" (project '$p')").getOrElse("")}.$bindingAckLine$seatPolicyLine
+Executor: ${agentName}; workspace: $effectiveWs${project
+            .map(p => s" (project '$p')")
+            .getOrElse("")}.$bindingAckLine$seatPolicyLine
 Mode: ${modeDecision.mode} (${modeDecision.leg} — ${modeDecision.reason}).${
             if attachmentLine.isEmpty then "" else "\n" + attachmentLine
           }

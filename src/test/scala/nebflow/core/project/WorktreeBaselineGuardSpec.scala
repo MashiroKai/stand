@@ -89,7 +89,7 @@ class WorktreeBaselineGuardSpec extends FunSuite:
 
   test("G2. base=developmentLine and target=integrationLine resolve independently") {
     val splitPolicy =
-      """{"version":1,"integrationLine":"feat/int","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main"],"acceptCheck":"echo gate-ok"}"""
+      """{"version":1,"integrationLine":"feat/int","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main"],"acceptCheck":"echo gate-ok","mode":"B"}"""
     val repo = initDispatchRepo("baseline-guard-g2", splitPolicy)
     git(repo, "checkout", "-b", "feat/int")
     Files.writeString(repo.resolve("int-only.txt"), "feat/int\n", StandardCharsets.UTF_8)
@@ -287,19 +287,22 @@ class WorktreeBaselineGuardSpec extends FunSuite:
       ChangeAcceptanceEngine.ensureWorkspace(wtDir, taskId = "711", delegateId = "delegate-kernel-fa111213", originDevice = "local", owner = "stand")
     )
     assertEquals(seat.mode, "B", "policy must resolve from the main checkout, not the dispatch worktree")
+    // Windows 下 Files.createTempDirectory 可能给 8.3 短名（STAND-~3）；git 侧返回真实长名——
+    // 比较一律走 toRealPath 归一（顺带大小写归一）。
+    def realPathStr(p: Path): String = p.toRealPath().toString.replace('\\', '/').toLowerCase
     assertEquals(
-      seat.mainRoot.toAbsolutePath.normalize.toString.replace('\\', '/'),
-      repo.toAbsolutePath.normalize.toString.replace('\\', '/'),
+      realPathStr(seat.mainRoot),
+      realPathStr(repo),
       "seat anchor must be the main checkout root"
     )
     assertEquals(
-      seat.policyFile.map(p => p.toAbsolutePath.normalize.toString.replace('\\', '/')),
-      Some(repo.resolve(".nebflow/branch-policy.json").toAbsolutePath.normalize.toString.replace('\\', '/')),
+      seat.policyFile.map(p => realPathStr(p)),
+      Some(realPathStr(repo.resolve(".nebflow/branch-policy.json"))),
       "receipt surface: the actual policy file path used"
     )
     val ensured = seat.ensured.getOrElse(fail("expected B-mode binding resolved via the main checkout policy"))
     assert(
-      Path.of(ensured.worktreePath).startsWith(repo.resolve(".stand/worktrees")),
+      realPathStr(Path.of(ensured.worktreePath)).startsWith(realPathStr(repo.resolve(".stand/worktrees"))),
       "managed worktree must live under the MAIN checkout, never nested inside the dispatch worktree"
     )
     assertEquals(git(Path.of(ensured.worktreePath), "rev-parse", "HEAD"), featBaseSha)
