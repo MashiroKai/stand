@@ -1432,15 +1432,8 @@ function openBotFormModal(opts = {}) {
   };
   document.addEventListener('keydown', onKey);
 
-  const closeBtn = createUiButton({
-    icon: 'x',
-    label: '取消',
-    title: '取消',
-    variant: 'pill',
-    iconOnly: true,
-    className: 'bot-profile-close-btn',
-    onClick: close,
-  });
+  // 底部药丸栏旧叉退役（作者令 2026-12-14 ×去冗余，与 openBotProfileModal 同款）：
+  // 关闭单源 = 左上角 ×；创建卡药丸栏只剩「创建」一钮。
   const submitBtn = createUiButton({
     icon: 'check',
     label: '创建 Bot',
@@ -1516,7 +1509,7 @@ function openBotFormModal(opts = {}) {
     submitBtn.addEventListener('click', handleSubmit);
     const actionsBar = document.createElement('div');
     actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
-    actionsBar.appendChild(createUiPillGroup([closeBtn, submitBtn], { ariaLabel: '创建 Bot 操作' }));
+    actionsBar.appendChild(createUiPillGroup([submitBtn], { ariaLabel: '创建 Bot 操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
     modalFrameEl = modalFrame;
@@ -1585,6 +1578,19 @@ export function openBotProfileModal(bot) {
     : 'bot-modal bot-profile-modal bot-profile-ap-shell profile-card-ap-shell';
   modal.dataset.profileCard = 'bot-profile';
 
+  // 悬浮钮安全区（nf4800 追加批）：桌面玻璃卡壳（.bot-profile-modal）固定不滚，
+  // 内容收进 .bot-profile-modal-scroll 滚动域——卡壳底部按悬浮钮槽位同一对令牌
+  // （--fab-corner-bottom + --fab-size）预留安全带，✓ 悬浮钮任何滚动位都压不到
+  // 内容（panel-spec.md §3.2.3 零遮挡；结构同 ui-kit.css .ui-panel-body 槽位）。
+  // 手机层走 .bot-subpage-scroll 既有结构，不受影响。
+  let modalBody = modal;
+  if (!isMobile) {
+    const modalScroll = document.createElement('div');
+    modalScroll.className = 'bot-profile-modal-scroll';
+    modal.appendChild(modalScroll);
+    modalBody = modalScroll;
+  }
+
   let capsuleEl = null;
   const modalTitle = document.createElement('h3');
   modalTitle.className = 'bot-profile-modal-title';
@@ -1599,7 +1605,7 @@ export function openBotProfileModal(bot) {
       onClick: () => close(),
     }));
     profileHeader.appendChild(modalTitle);
-    modal.appendChild(profileHeader);
+    modalBody.appendChild(profileHeader);
   }
 
   const createBotSectionCard = createProfileSectionCard;
@@ -1727,7 +1733,7 @@ export function openBotProfileModal(bot) {
 
   pixelPanel.append(pixelEditor.el, usePixelBtn);
   pane.append(avatarWrap, fileInput, heroNameRow, heroSubEl, heroActions, pixelPanel);
-  modal.appendChild(pane);
+  modalBody.appendChild(pane);
 
   // Settings-style grouped config cards
   const configSec = document.createElement('div');
@@ -1947,7 +1953,7 @@ export function openBotProfileModal(bot) {
   }
 
   configSec.append(primaryGroup.sec, sessionGroup.sec);
-  modal.appendChild(configSec);
+  modalBody.appendChild(configSec);
 
   /** @type {(() => void) | null} */
   let cleanupFeishuScan = null;
@@ -2431,7 +2437,7 @@ export function openBotProfileModal(bot) {
 
   const errEl = document.createElement('div');
   errEl.className = 'bot-modal-error';
-  modal.appendChild(errEl);
+  modalBody.appendChild(errEl);
 
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
@@ -2529,15 +2535,9 @@ export function openBotProfileModal(bot) {
     document.removeEventListener('keydown', onKey);
   };
 
-  const closeBtn = createUiButton({
-    icon: 'x',
-    label: '关闭',
-    title: '关闭',
-    variant: 'pill',
-    iconOnly: true,
-    className: 'bot-profile-close-btn',
-    onClick: close,
-  });
+  // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：底部药丸栏
+  // 旧叉整件退役，关闭单源 = 左上角 ×（.ui-close-btn.nf-glass 统一悬浮按钮标准）；
+  // 遮罩点击 / Esc / 返回手势原样保留。药丸栏只剩保存一钮。
   const saveBtn = createUiButton({
     icon: 'check',
     label: '保存',
@@ -2753,7 +2753,7 @@ export function openBotProfileModal(bot) {
       }
     });
     dangerCard.group.appendChild(deleteBtn);
-    modal.appendChild(dangerCard.sec);
+    modalBody.appendChild(dangerCard.sec);
   }
 
   if (isMobile) {
@@ -2787,7 +2787,7 @@ export function openBotProfileModal(bot) {
     saveBtn.addEventListener('click', handleSave);
     const actionsBar = document.createElement('div');
     actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
-    actionsBar.appendChild(createUiPillGroup([closeBtn, saveBtn], { ariaLabel: 'Bot 资料操作' }));
+    actionsBar.appendChild(createUiPillGroup([saveBtn], { ariaLabel: 'Bot 资料操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
     modalFrameEl = modalFrame;

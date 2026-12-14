@@ -164,7 +164,13 @@ try {
   const noProjectsEntry = (await s.page.locator('.bot-profile-projects-btn').count()) === 0;
   const noOldEditBtn = (await s.page.locator('.bot-profile-modal button', { hasText: '编辑资料' }).count()) === 0;
   const pillBtnCount = await s.page.locator('.bot-profile-fab-bar .ui-pill-btn, .bot-profile-fab-bar .ui-btn').count();
-  ok('P1 资料页无重复编辑次级面板入口且仅保留关闭/保存两钮', noEditModal && noProjectsEntry && noOldEditBtn && pillBtnCount === 2, `pillBtns=${pillBtnCount}`);
+  const headerCloseCount = await s.page.locator('.bot-profile-modal .bot-profile-modal-close').count();
+  const fabCloseGone = (await s.page.locator('.bot-profile-fab-bar .bot-profile-close-btn').count()) === 0;
+  ok(
+    'P1 资料页无重复编辑次级面板入口且仅保留保存一钮（× 单源左上角，作者令 2026-12-14）',
+    noEditModal && noProjectsEntry && noOldEditBtn && pillBtnCount === 1 && headerCloseCount === 1 && fabCloseGone,
+    `pillBtns=${pillBtnCount} headerClose=${headerCloseCount}`,
+  );
 
   // 2. 在资料页内直接展开 7×7 像素头像、改名称/介绍/模型/插件 → 保存
   await s.page.locator('.bot-profile-pixel-toggle').click();
@@ -220,7 +226,7 @@ try {
       && (pluginText || '').includes('imagegen'),
     `${nameVal} | ${modelText} | ${pluginText}`,
   );
-  await s.page.locator('.bot-profile-close-btn').click();
+  await s.page.locator('.bot-profile-modal .bot-profile-modal-close').click();
   await s.page.waitForSelector('.bot-profile-modal', { state: 'detached', timeout: 8000 });
 
   // 4. 桌面端「新建常驻 Bot」仍可正常打开
