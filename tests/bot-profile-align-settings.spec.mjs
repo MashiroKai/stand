@@ -294,6 +294,10 @@ try {
   // ——此前 `.bot-modal{display:flex}` 压过 UA [hidden]{display:none}，父面板
   // hidden=true 依旧 flex，子面板竖向堆叠（测试盲区）。断言：父面板 computed
   // display:none；子面板可见且独占 frame（无第二张可见卡竖向堆叠）。
+  // 🔴 参照点 = frame 现读（合入拦截裁定 2026-12-14）：第 314 行曾拿
+  //    `subTop === parentTop` 当判据——父面板 display:none 后 getBoundingClientRect
+  //    全零 ⇒ parentTop 恒 0，字面变成「子面板贴视口顶」，与已验收的面板内换板卡
+  //    几何冲突；独占 frame 的正确参照是 frame 元素自己的 rect（现读，不写死）。
   const swapProbe = await ds.page.evaluate(() => {
     const frame = document.querySelector('.bot-profile-modal-frame');
     const parent = frame?.querySelector('.bot-modal:not(.bot-profile-subpage-panel)') || null;
@@ -301,17 +305,22 @@ try {
     const disp = (n) => (n ? getComputedStyle(n).display : null);
     const pr = parent?.getBoundingClientRect();
     const sr = sub?.getBoundingClientRect();
+    const fr = frame?.getBoundingClientRect();
     return {
       parentHidden: parent?.hidden ?? null,
       parentDisplay: disp(parent),
       subDisplay: disp(sub),
+      frameTop: fr ? Math.round(fr.top) : null,
+      frameH: fr ? Math.round(fr.height) : null,
       subH: sr ? Math.round(sr.height) : 0,
       parentTop: pr ? Math.round(pr.top) : null,
       subTop: sr ? Math.round(sr.top) : null,
     };
   });
   ok('桌面换板 hidden ⇒ computed display:none（父面板）', swapProbe.parentHidden === true && swapProbe.parentDisplay === 'none', JSON.stringify(swapProbe));
-  ok('桌面换板子面板可见且独占 frame（不竖向堆叠）', swapProbe.subDisplay !== 'none' && swapProbe.subH > 200 && swapProbe.subTop === swapProbe.parentTop, JSON.stringify(swapProbe));
+  ok('桌面换板子面板可见且独占 frame（不竖向堆叠）',
+    swapProbe.subDisplay !== 'none' && swapProbe.subH > 200 && swapProbe.parentDisplay === 'none' && swapProbe.subTop === swapProbe.frameTop,
+    JSON.stringify(swapProbe));
   await ds.page.click('#bot-profile-source-fab');
   await ds.page.waitForSelector('.bot-profile-soul-input', { timeout: 5000 });
   await ds.page.fill('.bot-profile-soul-input', '# PsCube Soul\n已更新的 Soul 内容。');
