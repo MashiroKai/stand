@@ -267,16 +267,28 @@ object DesktopObserveWindows:
       |    $g.ReleaseHdc($hdc);
       |    $g.Dispose();
       |  }
-      |  if (-not $ok) {
-      |    $bmp.Dispose();
-      |    return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE'
-      |  }
-      |  $ms = New-Object System.IO.MemoryStream;
-      |  try {
-      |    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1;
-      |    if ($jpegCodec) {
-      |      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1);
-      |      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]75);
+  |  if (-not $ok) {
+  |    $bmp.Dispose();
+  |    return 'ERR:ISOLATED_CAPTURE_UNAVAILABLE'
+  |  }
+  |  $maxW = 1280;
+  |  if ($w -gt $maxW) {
+  |    $nh = [int]([double]$hgt * $maxW / $w);
+  |    if ($nh -lt 1) { $nh = 1 }
+  |    $scaled = New-Object System.Drawing.Bitmap($maxW, $nh);
+  |    $gs = [System.Drawing.Graphics]::FromImage($scaled);
+  |    $gs.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear;
+  |    $gs.DrawImage($bmp, 0, 0, $maxW, $nh);
+  |    $gs.Dispose();
+  |    $bmp.Dispose();
+  |    $bmp = $scaled; $w = $maxW; $hgt = $nh;
+  |  }
+  |  $ms = New-Object System.IO.MemoryStream;
+  |  try {
+  |    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1;
+  |    if ($jpegCodec) {
+  |      $ep = New-Object System.Drawing.Imaging.EncoderParameters(1);
+  |      $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]60);
       |      $bmp.Save($ms, $jpegCodec, $ep);
       |      $ep.Dispose();
       |    } else {

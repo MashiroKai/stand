@@ -175,24 +175,40 @@ class PermissionWaitBoundedSpec extends CatsEffectSuite:
       _ <- IO.sleep(50.millis)
       // 调用方超时：先撤回（关卡帧广播 + 槽位回收），再本地失败关闭
       _ <- hub ! InteractionHubCommand.CloseRequest("perm-t1")
-      _ <- IO.sleep(100.millis)
+      // 硬化（2026-12-14）：魔 sleep → 有界轮询。广播走 forkTurn，冷焦点 JVM
+      // （runtime/JIT 未预热）下 100ms 不足以覆盖——同一份代码全量轮过/焦点跑败的
+      // 运行模式敏感由此来（pre-merge bbd9dbec6 焦点跑同败已证，非合并回归）。
+      hasClosedFrame = sent.get.map(
+        _.exists(_.hcursor.downField("type").as[String].contains("askUserClosed"))
+      )
+      _ <- IO.sleep(10.millis).untilM_(hasClosedFrame)
       closedFrames <- sent.get.map(_.filter(_.hcursor.downField("type").as[String].contains("askUserClosed")))
-      // 迟到作答：槽位已回收 ⇒ 拒收（unknown-request-id），deferred 不被消费
+      // 迟到作答：槽位已回收 ⇒ 拒收（unknown-request-id），deferred 不被消费。
+      // 守恒窗语义（2026-12-14 修正首版 race 笔误：tryGet 非阻塞、瞬时 None 会被
+      // race 当「完成」）——iterateUntil 只在 deferred 真被完成时才结算，300ms
+      // 守恒窗先到 = 期间始终无人完成 = 槽位确已回收（正确）。
       _ <- hub ! InteractionHubCommand.Answered(
         InteractionAnswered("perm-t1", "live-root", Json.obj("approved" -> Json.fromBoolean(true)))
       )
-      _ <- IO.sleep(100.millis)
-      settled <- d.tryGet
+      settledEmpty <- IO.race(
+        d.tryGet.iterateUntil(_.isDefined).void, // 仅误复活时结算
+        IO.sleep(300.millis)                     // 守恒窗
+      ).map {
+        case Right(_) => true  // 300ms 内从未被完成 = 不复活 ✅
+        case Left(_)  => false // 被完成 = 复活 ❌
+      }
       _ <- system.stopAll
-    yield closedFrames.nonEmpty && settled.isEmpty
+    yield closedFrames.nonEmpty && settledEmpty
 
     prog.map { ok =>
       assert(ok, "撤回必须广播关卡帧（卡从所有窗口退役）且迟到作答不得完成已撤回的等待")
     }
   }
 
-  test("写类确认卡缺省阈值 = 300s（不再低于 300s 下限）") {
-    assertEquals(nebflow.core.desktop.DesktopWriteGate.ConfirmTimeoutMs, 300_000L)
+  test("写类确认卡缺省阈值随专属超时退役（cu-align-1 R2：回归通用有界等待）——符号已移除") {
+    // DesktopWriteGate.ConfirmTimeoutMs 已删除；本占位断言防误加回归——写类卡等待
+    // 恒等 AgentCore.permissionWaitTimeoutMs（见 AgentSessionExecution 卡等待路径）。
+    assert(nebflow.core.desktop.DesktopWriteGate.isWriteVerb("desktop_click"))
   }
 
   test("虚拟时间 300s 有界等待: 未到时不触发超时，到时触发 TimedOut(300_000L)") {

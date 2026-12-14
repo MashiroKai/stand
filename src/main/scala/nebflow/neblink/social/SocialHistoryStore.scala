@@ -589,7 +589,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     val boundedLimit = math.max(1, math.min(limit, 500))
     withRead { conn =>
       val ps = conn.prepareStatement(
-        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path
+        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path, mentions_json
           |FROM messages
           |WHERE conversation_id = ? AND message_id > ?
           |ORDER BY message_id ASC
@@ -617,7 +617,7 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     val boundedLimit = math.max(1, math.min(limit, 500))
     withRead { conn =>
       val ps = conn.prepareStatement(
-        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path
+        """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, media_path, mentions_json
           |FROM messages
           |WHERE conversation_id = ? AND message_id < ?
           |ORDER BY message_id DESC

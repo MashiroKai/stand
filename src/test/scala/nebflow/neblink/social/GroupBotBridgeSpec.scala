@@ -2,6 +2,9 @@ package nebflow.neblink.social
 
 import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import ch.qos.logback.classic.Logger as LogbackLogger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotGroupInfo, BotRecord, BotStore, SocialMentionRef}
@@ -14,8 +17,11 @@ import nebflow.neblink.core.{
   SenderBotIdentity
 }
 import nebflow.shared.PathUtil
+import org.slf4j.LoggerFactory
 
+import java.sql.DriverManager
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 
 /**
  * 群聊 Bot 通道批2（2026-12-14，design §6/§6.1/§7）装配钉子：
@@ -655,6 +661,70 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       g.trySend("another", now + 999).unsafeRunSync().isLeft,
       "全局第 61 发必须拒 —— 60/h 数值未动"
     )
+  }
+
+  // ═══════════ 回归（2026-12-14）：对账成功拍的 _done 日志 ═══════════
+
+  /**
+   * 生产事实：`group_bot_reconcile_done` 在整份日志文件里 0 条。根因不是本地写入失败，
+   * 而是 `NebflowLogger.info` 返回 `IO[Unit]`，原写法在 `.map` 体里**语句位丢弃** ⇒
+   * 该日志永不执行（成功拍与写入失败拍都无痕）。本用例在真实 SQLite 临时库上跑一次
+   * 成功对账，同时钉两件事：①`group_bot_reconcile_done` 必须真的出现在
+   * `nebflow.group-bot` logger 上；②名册行确实落进 `roster_group_bots`（写入面不是
+   * 只体现在 Report 里）。
+   */
+  test("GBP-RECONCILE-LOG：成功对账拍必须打出 group_bot_reconcile_done（名册行同时真实落库）") {
+    withTempRoot { root =>
+      val store = new SocialHistoryStore(() => root)
+      val bots = new BotStore(root / "bots" / "bots.json")
+      val lb = LoggerFactory.getLogger("nebflow.group-bot").asInstanceOf[LogbackLogger]
+      val appender = new ListAppender[ILoggingEvent]
+      appender.start()
+      lb.addAppender(appender)
+      try
+        val page = MyGroupBotsPage(
+          List(
+            rowOf("conv-log", "bot-abcdef12", "self-u", "active"),
+            rowOf("conv-log", "bot-removed1", "self-u", "removed", host = None)
+          ),
+          "self-u"
+        )
+        val rec = new GroupBotReconciler(
+          myGroupBots = IO.pure(Right(page)),
+          historyStore = store,
+          botStore = bots,
+          setBridge = (_, _) => IO.unit,
+          titleOf = conv => IO.pure(conv),
+          localDeviceId = None,
+          selfUserIdRef = Ref.unsafe[IO, Option[String]](None)
+        )
+        rec.reconcile().unsafeRunSync() match
+          case Left(err) => fail(s"对账不应降级：$err")
+          case Right(report) => assertEquals(report.rows, 2, s"report=$report")
+
+        val infos = appender.list.asScala.toList.map(_.getFormattedMessage)
+        assert(
+          infos.exists(_.contains("group_bot_reconcile_done rows=2")),
+          s"成功拍必须真的打出 group_bot_reconcile_done（丢弃 IO 的写法恒 0 条）：$infos"
+        )
+
+        // 真实 SQLite 临时库读回：名册两行都在（写入面成立，缺陷只在日志串接）
+        val conn = DriverManager.getConnection("jdbc:sqlite:" + store.currentDbPath.toString)
+        try
+          val st = conn.createStatement()
+          try
+            val rs = st.executeQuery("SELECT bot_id, state FROM roster_group_bots ORDER BY bot_id")
+            try
+              val rows = List.newBuilder[(String, String)]
+              while rs.next() do rows += ((rs.getString("bot_id"), rs.getString("state")))
+              assertEquals(rows.result(), List(("bot-abcdef12", "active"), ("bot-removed1", "removed")))
+            finally rs.close()
+          finally st.close()
+        finally conn.close()
+      finally
+        lb.detachAppender(appender)
+        appender.stop()
+    }
   }
 
 end GroupBotBridgeSpec
