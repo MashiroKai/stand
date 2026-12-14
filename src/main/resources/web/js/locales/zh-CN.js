@@ -4261,5 +4261,9 @@ export default {
   'project.openAppsFailed': '本机应用探测失败（{reason}），请重开本菜单重试',
   'project.openAppsNoEditor': '未检测到本机已安装的编辑器',
   'project.openAppsNoFileManager': '未找到本机文件管理器',
+  // 后台处置批 B4（2026-12-15）：重启瞬时在跑的后台任务被截断后的终态展示行
+  // （interrupted-by-restart = 本地截断 / 远端不可达；broken = 远端对端已结束）。
+  'bg.interruptedByRestart': '已因重启中断',
+  'bg.broken': '对端已结束',
 };
 

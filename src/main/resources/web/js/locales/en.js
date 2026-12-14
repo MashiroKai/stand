@@ -4351,5 +4351,10 @@ export default {
   'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',
   'project.openAppsNoEditor': 'No installed editor was detected',
   'project.openAppsNoFileManager': 'No file manager found on this host',
+  // Background disposition batch B4 (2026-12-15): terminal display rows for
+  // background tasks cut off by a restart (interrupted-by-restart = truncated /
+  // remote unreachable; broken = the remote peer already ended).
+  'bg.interruptedByRestart': 'Interrupted by restart',
+  'bg.broken': 'Peer ended',
 };
 

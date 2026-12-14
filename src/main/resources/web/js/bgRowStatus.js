@@ -59,6 +59,12 @@ export const BG_STATUS_VISUAL = {
   // SubAgentStartupRecovery 标 `pending-recovery`，零通知 + 不自动恢复）——
   // 等你的恢复动作，不是错误也不是进行中；色调复用 waiting（不新增 CSS 色）。
   'pending-recovery': { icon: 'hourglass', tone: 'waiting', labelKey: 'delegate.pendingRecovery' },
+  // 后台处置批 B4（2026-12-15）：重启瞬时在跑的后台任务被截断后的终态展示行——
+  // `interrupted-by-restart` = 本地任务 / 远端不可达（结果丢失，中性灰档，非错误）；
+  // `broken` = 远端任务对端已结束（无法重挂输出腿）。两态均无独立 CSS 色（复用既有
+  // cancelled / error 色调），零新色值。
+  'interrupted-by-restart': { icon: 'timer-off', tone: 'cancelled', labelKey: 'bg.interruptedByRestart' },
+  broken: { icon: 'circle-x', tone: 'error', labelKey: 'bg.broken' },
 };
 
 /** 未知状态回落档（脏数据/旧后端）：不崩、不空、最保守 = 空闲中性色。 */
