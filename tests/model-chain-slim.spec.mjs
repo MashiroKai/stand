@@ -46,8 +46,10 @@ const CHAIN = {
 const RETIRED_KEYS = [
   'model.refreshList', 'model.refreshFailed', 'model.manualInput',
   'model.manualPlaceholder', 'model.clearChain', 'model.clearChainConfirm',
-  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：状态句两键随之退场
-  'model.defaultBotStatus', 'model.defaultSubagentStatus',
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：子智能体卡的那句随之退场。
+  // 🔴 model.defaultBotStatus **不在**退役名单里：第二阶段作者逐字点名要它（「智能体
+  // 默认」说明行 = 「Bot 会话默认走此模型。」），它由 POINTER_KEYS 反向钉「必须在册」。
+  'model.defaultSubagentStatus',
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
   // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
@@ -65,8 +67,10 @@ const RETIRED_KEYS = [
   'model.divergedNoteLead', 'model.defaultSubagent', 'model.defaultSubagentStatus',
   'model.defaultSubagentFollow', 'model.defaultSubagentInfo',
 ];
-/** 简化批新增/保留的键（两侧必须对称在册）：指引行 + 两个控件小字标签。 */
-const POINTER_KEYS = ['model.subagentMovedHint', 'model.fieldModel', 'model.fieldThinking'];
+/** 简化批新增/保留的键（两侧必须对称在册）：指引行 + 两个控件小字标签 + 说明行。 */
+const POINTER_KEYS = [
+  'model.subagentMovedHint', 'model.fieldModel', 'model.fieldThinking', 'model.defaultBotStatus',
+];
 const TITLES = { 'zh-CN': '模型配置', en: 'Models' };
 /** 控件小字标签（模型 / 思考强度）两语对照。 */
 const FIELD_LABELS = {
@@ -286,8 +290,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     rowsState.greyed === 0 && rowsState.notes === 0 && rowsState.pointer === 1, JSON.stringify(rowsState));
   // 组内「尚未配置提供方」空提示随 14:09 令整排退役（与 12:43 灰字批同一口径）。
   ok(tag, '组内空提示零渲染（.mp-group-empty = 0）', rowsState.groupEmpty === 0, `groupEmpty=${rowsState.groupEmpty}`);
-  ok(tag, '① 两个下拉各有小字标签（模型 / 思考强度，作者令 2026-12-14 20:55）',
-    rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].model).length === 2 &&
+  ok(tag, '① 三个下拉各有小字标签、成对处才配思考强度（模型 ×3 / 思考强度 ×2，作者令 2026-12-14 20:55）',
+    rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].model).length === 3 &&
     rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].thinking).length === 2,
     JSON.stringify(rowsState.fieldLabels));
 
