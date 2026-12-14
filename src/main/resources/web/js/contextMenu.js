@@ -262,7 +262,12 @@ const ANCHOR_PLACE_OPTS = /** @type {Parameters<typeof placeStandPopover>[2]} */
  */
 export function showAnchoredMenu(anchorEl, x, y, items, opts = {}) {
   hidePopupMenu();
-  if (!(anchorEl instanceof Element) || !anchorEl.isConnected) return false;
+  // 🔴 HTMLElement 守卫（合入拦截返修 2026-12-14）：placeStandPopover /
+  //    trackPopoverPosition 的 JSDoc 契约都是 @param {HTMLElement}（内部操作
+  //    .style 等 HTML 专属 API）——守卫必须收窄到 HTMLElement，`instanceof
+  //    Element` 会把 SVGElement/非法锚放进来在两个调用点爆 TS2345。null 同样
+  //    过不去；锚定浮层从不锚 SVG。
+  if (!(anchorEl instanceof HTMLElement) || !anchorEl.isConnected) return false;
   if (!items || items.length === 0) return false;
   menuOnClose = opts && typeof opts.onClose === 'function' ? opts.onClose : null;
   // 🔴 不带 .fm-context-menu：弹窗退场批②的全屏铺平块（mobileLayer.css B 族）
