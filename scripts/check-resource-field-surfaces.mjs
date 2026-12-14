@@ -57,13 +57,13 @@ export const RESOURCES = [
     surfaces: ['js/contacts.js', 'js/botMode.js', 'js/botOnboardingCard.js'],
     fields: {
       id: { status: 'readonly', reason: '身份键：会话路由 / 资料卡去重 / 行 dataset 都用它，无编辑控件（改名走 name）' },
-      name: { status: 'edit', payloadKey: 'name', payloadSite: 'js/botMode.js:524', control: '资料卡名称输入 + 创建表单' },
-      avatar: { status: 'edit', payloadKey: 'avatar', payloadSite: 'js/botMode.js:348', control: '创建表单头像（像素编辑器）' },
-      intro: { status: 'edit', payloadKey: 'intro', payloadSite: 'js/botMode.js:525', control: '资料卡简介输入 + 创建表单' },
-      plugins: { status: 'edit', payloadKey: 'plugins', payloadSite: 'js/botMode.js:527', control: '资料卡插件复选 + 创建表单' },
-      projectIds: { status: 'edit', payloadKey: 'projectIds', payloadSite: 'js/botMode.js:526', control: '资料卡项目绑定 + 创建表单' },
-      subagentModelRef: { status: 'edit', payloadKey: 'subagentModelRef', payloadSite: 'js/botMode.js:529', control: '资料卡「后台智能体默认模型」选择器' },
-      subagentThinking: { status: 'edit', payloadKey: 'subagentThinking', payloadSite: 'js/botMode.js:358', control: '资料卡「后台智能体思考」选择器 + 创建表单' },
+      name: { status: 'edit', payloadKey: 'name', payloadFn: 'saveBotProfile', control: '资料卡名称输入 + 创建表单' },
+      avatar: { status: 'edit', payloadKey: 'avatar', payloadFn: 'updateBot', control: '创建表单头像（像素编辑器）' },
+      intro: { status: 'edit', payloadKey: 'intro', payloadFn: 'saveBotProfile', control: '资料卡简介输入 + 创建表单' },
+      plugins: { status: 'edit', payloadKey: 'plugins', payloadFn: 'saveBotProfile', control: '资料卡插件复选 + 创建表单' },
+      projectIds: { status: 'edit', payloadKey: 'projectIds', payloadFn: 'saveBotProfile', control: '资料卡项目绑定 + 创建表单' },
+      subagentModelRef: { status: 'edit', payloadKey: 'subagentModelRef', payloadFn: 'saveBotProfile', control: '资料卡「后台智能体默认模型」选择器' },
+      subagentThinking: { status: 'edit', payloadKey: 'subagentThinking', payloadFn: 'updateBot', control: '资料卡「后台智能体思考」选择器 + 创建表单' },
       isDefault: { status: 'readonly', reason: '默认 Bot 标记由引擎判定（不可改）：资料卡 hero 胶囊显示，删除钮对它置灰' },
       avatarUrl: { status: 'readonly', reason: '头像地址由 /api/bots/:id/avatar 上传腿写回；资料页只给「清除/替换」（走 avatarDataUrl），不直接编辑 URL' },
       sessionId: { status: 'readonly', reason: '会话键：打开 Bot 会话与置顶用它，无编辑控件（缺失时引擎按 bot-sess-<id> 兜底）' },
@@ -75,11 +75,11 @@ export const RESOURCES = [
         reason: '「Bot 默认模型」格随资料卡精简批撤除；引擎仍读（BotIdentityResolver / AgentSessionExecution），'
           + '但 UI 侧只保留通用 PUT 通道与缓存同步，不得再投影到任何展示面',
         allow: [
-          { site: 'js/botMode.js:354', reason: 'updateBot 通用 PUT：调用方给了才带，资料卡不再给' },
-          { site: 'js/botMode.js:528', reason: 'saveBotProfile 可选参数：资料卡保存调用不再传它（spec 钉住）' },
-          { site: 'js/botMode.js:666', reason: 'syncBotSessionModelState：读引擎值同步会话模型态（非展示）' },
-          { site: 'js/botMode.js:685', reason: 'syncBotModelInCache：缓存回写比较（非展示）' },
-          { site: 'js/botMode.js:2810', reason: 'compactBotMeta：缓存投影原样传递（非展示）' },
+          { file: 'js/botMode.js', fn: 'updateBot', reason: '通用 PUT 通道：调用方给了才带，资料卡不再给' },
+          { file: 'js/botMode.js', fn: 'saveBotProfile', reason: '可选参数：资料卡保存调用不再传它（spec 钉住）' },
+          { file: 'js/botMode.js', fn: 'syncBotSessionModelState', reason: '读引擎值同步会话模型态（非展示）' },
+          { file: 'js/botMode.js', fn: 'syncBotModelInCache', reason: '缓存回写比较（非展示）' },
+          { file: 'js/botMode.js', fn: 'compactBotMeta', reason: '缓存投影原样传递（非展示）' },
         ],
       },
       mainThinking: {
@@ -87,8 +87,8 @@ export const RESOURCES = [
         reason: '主会话思考行随资料卡精简退役（作者令 2026-12-14）；键保留在 API 面供其它调用方，'
           + '但资料卡不再投影，也不得在别处显示',
         allow: [
-          { site: 'js/botMode.js:327', reason: 'createBot 通用通道：调用方给了才带' },
-          { site: 'js/botMode.js:357', reason: 'updateBot 通用通道：调用方给了才带' },
+          { file: 'js/botMode.js', fn: 'createBot', reason: '通用通道：调用方给了才带' },
+          { file: 'js/botMode.js', fn: 'updateBot', reason: '通用通道：调用方给了才带' },
         ],
       },
       safetyMode: {
@@ -114,7 +114,34 @@ function apiFields(rootDir, api) {
   return { fields, problem: fields.length ? null : `${api.file} 序列化器切片里没解出任何字段` };
 }
 
-/** 展示面里字段的命中行（剔注释后按 `.字段` 精确匹配）。 */
+/** 顶层函数切片：`<前缀> function NAME(` 起到列 0 的 `}` 止（剔注释后按行号定位）。
+ *  证据锚在**函数**上而不是行号上 —— 行号在并发分支上必然漂移（本批实测：feat/base 上
+ *  按行号锚的 24 条读数全是误报，全是「同一段代码换了几行」）。 */
+export function functionSlice(rootDir, rel, fnName) {
+  const full = join(rootDir, WEB + rel);
+  if (!existsSync(full)) return null;
+  const code = stripComments(readFileSync(full, 'utf8'), 'js');
+  const lines = code.split('\n');
+  const head = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function\\s+${fnName}\\b|(?:const|let)\\s+${fnName}\\s*=)`);
+  const start = lines.findIndex((l) => head.test(l));
+  if (start < 0) return null;
+  let end = lines.length - 1;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^\};?\s*$/.test(lines[i])) { end = i; break; }
+  }
+  return { lines: lines.slice(start, end + 1), startLine: start + 1 };
+}
+
+/** 在若干个展示面里找第一个含该顶层函数的切片（编辑入口允许登记「函数名」而不锚文件）。 */
+function findFunction(rootDir, files, fnName) {
+  for (const rel of files) {
+    const slice = functionSlice(rootDir, rel, fnName);
+    if (slice) return { ...slice, rel };
+  }
+  return null;
+}
+
+/** 展示面里字段的命中行（剔注释后按 `.字段` 精确匹配），带所属顶层函数名。 */
 function surfaceHits(rootDir, surfaces, field) {
   const hits = [];
   const re = new RegExp(`\\.${field}\\b`);
@@ -122,8 +149,18 @@ function surfaceHits(rootDir, surfaces, field) {
     const full = join(rootDir, WEB + rel);
     if (!existsSync(full)) continue;
     const code = stripComments(readFileSync(full, 'utf8'), 'js');
-    code.split('\n').forEach((line, i) => {
-      if (re.test(line)) hits.push({ rel, line: i + 1 });
+    const lines = code.split('\n');
+    // 行 → 所属顶层函数（函数头的行号起点按出现顺序推进）
+    const heads = [];
+    lines.forEach((l, i) => {
+      const m = /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)\b/.exec(l)
+        || /^(?:const|let)\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?\(/.exec(l);
+      if (m) heads.push({ fn: m[1], line: i + 1 });
+    });
+    lines.forEach((line, i) => {
+      if (!re.test(line)) return;
+      const owner = heads.filter((h) => h.line <= i + 1).pop();
+      hits.push({ rel, line: i + 1, fn: owner ? owner.fn : null, text: line.trim() });
     });
   }
   return hits;
@@ -164,32 +201,37 @@ export function runResourceFieldAudit(rootDir = DEFAULT_ROOT, resources = RESOUR
       checkedFields += 1;
       const hits = surfaceHits(rootDir, res.surfaces, field);
       if (spec.status === 'edit') {
-        const [siteFile, siteLine] = String(spec.payloadSite || '').split(':');
-        const full = join(rootDir, WEB + siteFile);
-        if (!spec.payloadKey || !existsSync(full)) {
-          errors.push(`[${res.name}.${field}] edit 缺 payloadSite/payloadKey 证据：${spec.payloadSite}`);
+        const slice = spec.payloadFn ? findFunction(rootDir, spec.editFile ? [spec.editFile] : res.surfaces, spec.payloadFn) : null;
+        if (!spec.payloadKey || !spec.payloadFn || !slice) {
+          errors.push(`[${res.name}.${field}] edit 缺 payloadFn/payloadKey 证据，或该函数在展示面里不存在：`
+            + `${spec.payloadFn || '(未登记)'}`);
           continue;
         }
-        const line = readFileSync(full, 'utf8').split('\n')[Number(siteLine) - 1] || '';
-        if (!line.includes(spec.payloadKey) || !/payload/.test(line)) {
-          errors.push(`[${res.name}.${field}] 保存 payload 位点失效：${spec.payloadSite} 这一行不再同时含 `
-            + `"payload" 与 "${spec.payloadKey}"（编辑入口没进保存链 = 改了不落盘）`);
+        const ok = slice.lines.some((l) => /payload/.test(l) && l.includes(spec.payloadKey));
+        if (!ok) {
+          errors.push(`[${res.name}.${field}] 保存 payload 证据失效：${spec.payloadFn}() 里不再有同时含 `
+            + `"payload" 与 "${spec.payloadKey}" 的行（编辑入口没进保存链 = 改了不落盘）`);
         }
       } else if (spec.status === 'retired') {
-        const allowed = new Set((spec.allow || []).map((a) => `${a.site.split(':')[0]}:${a.site.split(':')[1]}`));
+        const allowedFns = new Set();
         for (const a of spec.allow || []) {
-          const [aFile, aLine] = String(a.site).split(':');
-          const full = join(rootDir, WEB + aFile);
-          if (!a.reason || !existsSync(full)) { errors.push(`[${res.name}.${field}] allow 条目缺理由或文件不存在：${a.site}`); continue; }
-          const line = readFileSync(full, 'utf8').split('\n')[Number(aLine) - 1] || '';
-          if (!new RegExp(`\\.${field}\\b`).test(line)) {
-            errors.push(`[${res.name}.${field}] allow 位点已不含该字段：${a.site} —— 陈旧豁免，删掉它`);
+          const slice = functionSlice(rootDir, a.file, a.fn);
+          if (!a.reason || !slice) {
+            errors.push(`[${res.name}.${field}] allow 条目缺理由，或登记的函数不存在：${a.file} ${a.fn}`);
+            continue;
           }
+          if (!slice.lines.some((l) => new RegExp(`\\.${field}\\b`).test(l))) {
+            errors.push(`[${res.name}.${field}] allow 登记的 ${a.fn}() 已不再碰该字段 —— 陈旧豁免，删掉它`);
+            continue;
+          }
+          allowedFns.add(`${a.file}|${a.fn}`);
         }
         for (const hit of hits) {
-          if (allowed.has(`${hit.rel}:${hit.line}`)) continue;
+          if (hit.fn && allowedFns.has(`${hit.rel}|${hit.fn}`)) continue;
           errors.push(`[${res.name}.${field}] 已退役字段仍在展示面被读：${WEB}${hit.rel}:${hit.line}`
-            + `（退役自 ${spec.since}：编辑入口没了就不该再显示；要么删掉这处投影，要么在台账 allow 里带理由登记）`);
+            + `${hit.fn ? `（${hit.fn}() 内）` : ''}`
+            + ` —— 退役自 ${spec.since}：编辑入口没了就不该再显示；要么删掉这处投影，`
+            + '要么在台账 allow 里按函数带理由登记');
         }
       } else if (spec.status === 'readonly') {
         if (!spec.reason) errors.push(`[${res.name}.${field}] readonly 必须写明理由`);

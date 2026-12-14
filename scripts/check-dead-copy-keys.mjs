@@ -19,9 +19,11 @@
 // 不是「写法不够漂亮」的键。宁可漏一个，不可误报一批（误报会让门被关掉）。
 //
 // ── 动态拼装白名单（能少则少，逐条带理由与位点）──
-// 每条 { prefix, site, reason }：`site` 是**当前树上还在的**证据行（file:line），
-// 门会实读该行并要求它含该前缀 —— 位点消失（代码搬家/删除）即判红，防止白名单
-// 变成一张没人复查的免死金牌（同 check-legacy-domain / check-outbound-net 的棘轮口径）。
+// 每条 { prefix, file, reason }：`file` 是**当前树上还在的**拼装文件，门会实读它并要求
+// ①还是键消费文件（含 t(/contentText(）②还含该前缀 —— 文件搬家/删除/改写即判红，防止
+// 白名单变成一张没人复查的免死金牌（同 check-legacy-domain / check-outbound-net 的棘轮口径）。
+// 刻意**不锚行号**：行号在并发分支上必然漂移，本批实测按行号锚在 feat/base 上直接产出 3 条
+// 误报（同一段代码换了几行），门一旦误报就会被关掉 —— 宁可锚粗一点，也不许错。
 // 白名单只许写「键名在运行时才拼出尾段」的前缀，不许为了过门把整段键名空间加白。
 //
 // ── 用法 ──
@@ -49,103 +51,111 @@ const CODE = /\.(js|mjs|cjs|ts|tsx|jsx|html|htm|scala|java|py|sh|css|json|yml|ya
  * 键名 = prefix + 运行时尾段（枚举值 / 引擎下发值 / 数据驱动 id）。
  */
 export const DYNAMIC_KEYS = [
-  { prefix: 'askUser.attUnavailable_', site: 'src/main/resources/web/js/chat.js:3678',
+  { prefix: 'askUser.attUnavailable_', file: 'src/main/resources/web/js/chat.js',
     reason: '附件上传失败原因：尾段 = 上传错误码（reason || network）' },
-  { prefix: 'bg.health.', site: 'src/main/resources/web/js/main.js:4708',
+  { prefix: 'bg.health.', file: 'src/main/resources/web/js/main.js',
     reason: '后台健康点 title：尾段 = 引擎下发的 health 枚举' },
-  { prefix: 'bypass.title.', site: 'src/main/resources/web/js/main.js:5996',
+  { prefix: 'bypass.title.', file: 'src/main/resources/web/js/main.js',
     tails: ['confirm-edits', 'auto-edits', 'auto-all'],
     reason: '权限模式标题：尾段 = SAFETY_MODES 三档，闭集已枚举' },
-  { prefix: 'composer.think.level.', site: 'src/main/resources/web/js/composerCapsules.js:596',
+  { prefix: 'composer.think.level.', file: 'src/main/resources/web/js/composerCapsules.js',
     tails: ['minimal', 'low', 'medium', 'high', 'max'],
     reason: '思考档位标签：尾段 = EFFORT_LADDER 枚举，闭集已枚举' },
-  { prefix: 'content.', site: 'src/main/resources/web/js/contentI18n.js:55',
+  { prefix: 'content.', file: 'src/main/resources/web/js/contentI18n.js',
     reason: '内置内容展示名/描述：键 = content.<kind>.<seed id>.<field>，id 来自 seed 清单' },
-  { prefix: 'epub.theme.', site: 'src/main/resources/web/js/viewers/readerChrome.js:403',
+  { prefix: 'epub.theme.', file: 'src/main/resources/web/js/viewers/readerChrome.js',
     reason: '阅读器主题名：尾段 = 主题枚举' },
-  { prefix: 'fleet.branch.', site: 'src/main/resources/web/js/fleetUpdate.js:193',
+  { prefix: 'fleet.branch.', file: 'src/main/resources/web/js/fleetUpdate.js',
     reason: '舰队更新分支态词：尾段 = 分支枚举' },
-  { prefix: 'fleet.failure.', site: 'src/main/resources/web/js/fleetUpdate.js:174', expect: "t(failureKey + '.advice')",
+  { prefix: 'fleet.failure.', file: 'src/main/resources/web/js/fleetUpdate.js', expect: "t(failureKey + '.advice')",
     reason: '失败建议句：t(failureKey + ".advice")，failureKey 本身 = fleet.failure.<code>' },
-  { prefix: 'fleet.job.', site: 'src/main/resources/web/js/fleetUpdate.js:228',
+  { prefix: 'fleet.job.', file: 'src/main/resources/web/js/fleetUpdate.js',
     reason: '舰队作业态词：尾段 = 作业状态枚举（statusKey 走同一族）' },
-  { prefix: 'flowmap.chain.cancel.st.', site: 'src/main/resources/web/js/flowMapTab.js:2034',
+  { prefix: 'flowmap.chain.cancel.st.', file: 'src/main/resources/web/js/flowMapTab.js',
     reason: '取消态计数：尾段 = 取消原因枚举' },
-  { prefix: 'flowmap.flag.', site: 'src/main/resources/web/js/fmNodeCard.js:94',
+  { prefix: 'flowmap.flag.', file: 'src/main/resources/web/js/fmNodeCard.js',
     reason: '节点旗标词：尾段 = flag 枚举' },
-  { prefix: 'flowmap.loopPhase.', site: 'src/main/resources/web/js/flowMapArchive.js:1008',
+  { prefix: 'flowmap.loopPhase.', file: 'src/main/resources/web/js/flowMapArchive.js',
     reason: '回路阶段词：尾段 = verify|worker 二档' },
-  { prefix: 'mailDelivery.', site: 'src/main/resources/web/js/chat/injectedRows.js:329',
+  { prefix: 'mailDelivery.', file: 'src/main/resources/web/js/chat/injectedRows.js',
     reason: '邮件投递徽标（body 与 Title 两腿）：尾段 = 投递状态枚举' },
-  { prefix: 'memory.', site: 'src/main/resources/web/js/i18n.js:167',
+  { prefix: 'memory.', file: 'src/main/resources/web/js/i18n.js',
     reason: '记忆页签标题：尾段 = 静态 HTML 的 data-scope 值' },
-  { prefix: 'modelRules.mode.', site: 'src/main/resources/web/js/modelPanel.js:995',
+  { prefix: 'modelRules.mode.', file: 'src/main/resources/web/js/modelPanel.js',
     reason: '规则态模式钮：尾段 = 规则 mode 枚举' },
-  { prefix: 'perm.detail.write.action.', site: 'src/main/resources/web/js/chat.js:4377',
+  { prefix: 'perm.detail.write.action.', file: 'src/main/resources/web/js/chat.js',
     reason: '权限卡写入动作名：尾段 = actionKey 枚举' },
-  { prefix: 'profile.sync.', site: 'src/main/resources/web/js/profileFace.js:112',
+  { prefix: 'profile.sync.', file: 'src/main/resources/web/js/profileFace.js',
     reason: '同步态徽标：尾段 = syncStateKey(state) 归一后的枚举' },
-  { prefix: 'project.', site: 'src/main/resources/web/js/projectWorkspaces.js:27',
+  { prefix: 'project.', file: 'src/main/resources/web/js/projectWorkspaces.js',
     reason: '工作区阶段词：t(basic[phase] ? project.<phase> : project.mergePhase.<phase>)' },
-  { prefix: 'project.mergePhase.', site: 'src/main/resources/web/js/projectWorkspaces.js:27',
+  { prefix: 'project.mergePhase.', file: 'src/main/resources/web/js/projectWorkspaces.js',
     reason: '合并阶段词：尾段 = 引擎 mergePhase 枚举' },
-  { prefix: 'provider.', site: 'src/main/resources/web/js/sidebar/providersUi.js:555',
+  { prefix: 'provider.', file: 'src/main/resources/web/js/sidebar/providersUi.js',
     reason: '服务商提示行：hint 由后端服务商定义下发，以 provider. 开头即按键名解析' },
-  { prefix: 'reader.anno.', site: 'src/main/resources/web/js/viewers/annotations.js:299',
+  { prefix: 'reader.anno.', file: 'src/main/resources/web/js/viewers/annotations.js',
     reason: '阅读器标注钮：尾段 = 标注类别枚举' },
-  { prefix: 'schedCard.repeat.', site: 'src/main/resources/web/js/scheduleCard.js:155',
+  { prefix: 'schedCard.repeat.', file: 'src/main/resources/web/js/scheduleCard.js',
     reason: '重复档词：尾段 = 重复规则枚举' },
-  { prefix: 'settings.appearance.slot', site: 'src/main/resources/web/js/orbSettingsUI.js:58',
+  { prefix: 'settings.appearance.slot', file: 'src/main/resources/web/js/orbSettingsUI.js',
     reason: '外观槽位名：键 = settings.appearance.slot + 槽位大写（无点分隔）' },
-  { prefix: 'settings.thinkingEffort.', site: 'src/main/resources/web/js/botMode.js:993',
+  { prefix: 'settings.thinkingEffort.', file: 'src/main/resources/web/js/botMode.js',
     tails: ['off', 'minimal', 'low', 'medium', 'high', 'max'],
     reason: '思考档位名：尾段 = tier 枚举（EFFORT_LADDER + off），闭集已枚举' },
-  { prefix: 'settings.updateStep.', site: 'src/main/resources/web/js/updateCheck.js:203',
+  { prefix: 'settings.updateStep.', file: 'src/main/resources/web/js/updateCheck.js',
     reason: '更新步骤文案：尾段 = 引擎下发的 step 枚举' },
-  { prefix: 'social.', site: 'src/main/resources/web/js/socialPanel.js:1104',
+  { prefix: 'social.', file: 'src/main/resources/web/js/socialPanel.js',
     reason: '社交渠道区域名：键 = social.<channelId>.region.<regionKey>（channelId 数据驱动）' },
-  { prefix: 'social.status.', site: 'src/main/resources/web/js/socialPanel.js:814',
+  { prefix: 'social.status.', file: 'src/main/resources/web/js/socialPanel.js',
     reason: '社交渠道状态胶囊：尾段 = 状态枚举' },
-  { prefix: 'subagents.status.', site: 'src/main/resources/web/js/main/bgAgents.js:675',
+  { prefix: 'subagents.status.', file: 'src/main/resources/web/js/main/bgAgents.js',
     reason: '子代理行状态词：尾段 = 行状态枚举（active 归一成 running）' },
-  { prefix: 'think.', site: 'src/main/resources/web/js/chat/durationBadges.js:84', tailPattern: /^\d+$/,
+  { prefix: 'think.', file: 'src/main/resources/web/js/chat/durationBadges.js', tailPattern: /^\d+$/,
     reason: '思考徽章字句池：pickFromPool("think.", THINKING_COUNT) ⇒ think.<序号>' },
-  { prefix: 'ack.', site: 'src/main/resources/web/js/chat/durationBadges.js:94', tailPattern: /^\d+$/,
+  { prefix: 'ack.', file: 'src/main/resources/web/js/chat/durationBadges.js', tailPattern: /^\d+$/,
     reason: '零 report 回合回执池：pickFromPool("ack.", ACK_COUNT) ⇒ ack.<序号>' },
-  { prefix: 'time.weekday.', site: 'src/main/resources/web/js/timeFormat.js:115',
+  { prefix: 'time.weekday.', file: 'src/main/resources/web/js/timeFormat.js',
     reason: '星期词：尾段 = WEEKDAY_KEY 枚举' },
-  { prefix: 'timewheel.', site: 'src/main/resources/web/js/timeWheel.js:635',
+  { prefix: 'timewheel.', file: 'src/main/resources/web/js/timeWheel.js',
     reason: '时间轮词：尾段 = 月/星期数组下标词表' },
-  { prefix: 'tool.', site: 'src/main/resources/web/js/utils.js:2188',
+  { prefix: 'tool.', file: 'src/main/resources/web/js/utils.js',
     reason: '工具显示名：尾段 = 后端工具注册表名（开集，前端无法枚举）' },
-  { prefix: 'usage.cat.', site: 'src/main/resources/web/js/usageDashboard.js:235',
+  { prefix: 'usage.cat.', file: 'src/main/resources/web/js/usageDashboard.js',
     reason: '用量分类名：尾段 = 分类枚举' },
-  { prefix: 'usage.dim.', site: 'src/main/resources/web/js/usageDashboard.js:323',
+  { prefix: 'usage.dim.', file: 'src/main/resources/web/js/usageDashboard.js',
     reason: '用量维度名：尾段 = 维度枚举' },
-  { prefix: 'usage.heatDim.', site: 'src/main/resources/web/js/usageDashboard.js:967',
+  { prefix: 'usage.heatDim.', file: 'src/main/resources/web/js/usageDashboard.js',
     reason: '热力图维度名：尾段 = 维度枚举' },
-  { prefix: 'usage.stats.', site: 'src/main/resources/web/js/usageDashboard.js:1447',
+  { prefix: 'usage.stats.', file: 'src/main/resources/web/js/usageDashboard.js',
     reason: '统计口径词：尾段 = 指标枚举' },
 ];
 
 /** git 追踪文件清单；非 git 目录（自测夹具）回落为文件系统遍历。 */
 export function listCorpusFiles(rootDir) {
   try {
-    const out = execFileSync('git', ['ls-files', '-z'], { cwd: rootDir, maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.toString().split('\0').filter(Boolean);
-  } catch {
-    const acc = [];
-    const walk = (dir) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.name === 'node_modules' || entry.name === '.git') continue;
-        const full = join(dir, entry.name);
-        if (entry.isDirectory()) walk(full);
-        else acc.push(relative(rootDir, full).replace(/\\/g, '/'));
-      }
-    };
-    walk(rootDir);
-    return acc;
-  }
+    // 只有「目录本身就是 git 工作树根」才用 ls-files：干跑树常见于被解到某个仓的
+    // 子目录里，git 会向上认父仓（返回 0 条，甚至等父仓的 index.lock）⇒ 判据必须比对
+    // toplevel，不是「命令能不能跑」。
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: rootDir, stdio: ['ignore', 'pipe', 'ignore'], timeout: 20_000 })
+      .toString().trim();
+    const same = (a, b) => a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === b.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    if (top && same(top, resolve(rootDir))) {
+      const files = execFileSync('git', ['ls-files', '-z'], { cwd: rootDir, maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'], timeout: 120_000 })
+        .toString().split('\0').filter(Boolean);
+      if (files.length) return files;
+    }
+  } catch { /* 非 git 目录 / git 超时（并发合并持锁）：回落遍历，门不许被 git 卡死 */ }
+  const acc = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else acc.push(relative(rootDir, full).replace(/\\/g, '/'));
+    }
+  };
+  walk(rootDir);
+  return acc;
 }
 
 /**
@@ -190,16 +200,28 @@ function readLocaleKeys(rootDir) {
   return keys;
 }
 
-/** 白名单位点自检：位点必须还在，且该行确实含该前缀（陈旧条目 = 红）。 */
+/**
+ * 白名单位点自检：登记的**文件**必须还在、必须仍是一处键消费点（含 t(/contentText(）、
+ * 且必须仍出现该前缀（`expect` 可覆盖）—— 陈旧条目 = 红。
+ * 为什么锚文件而不是行号：行号在并发分支上必然漂移。本批实测：按行号锚时，feat/base 上
+ * 一跑就有 3 条「位点失效」全是误报（同一段代码换了几行），而锚文件后同一条代码照样能判出
+ * 「这段拼装还在/不在了」这件事本身。
+ */
 function auditDynamicSites(rootDir, dynamicKeys) {
   const problems = [];
   for (const entry of dynamicKeys) {
-    const [file, lineNo] = entry.site.split(':');
-    const full = join(rootDir, file);
-    if (!existsSync(full)) { problems.push(`动态白名单位点不存在：${entry.site}（${entry.prefix}）—— 删掉这条或改到新位点`); continue; }
-    const line = readFileSync(full, 'utf8').split('\n')[Number(lineNo) - 1] || '';
-    if (!line.includes(entry.expect || entry.prefix)) {
-      problems.push(`动态白名单位点已不含 ${entry.expect || entry.prefix}：${entry.site}`);
+    const full = join(rootDir, entry.file);
+    if (!existsSync(full)) {
+      problems.push(`动态白名单位置文件不存在：${entry.file}（${entry.prefix}）—— 删掉这条或改到新位点`);
+      continue;
+    }
+    const code = readFileSync(full, 'utf8');
+    if (!/\bt\(|contentText\(|dict\[|en\[/.test(code)) {
+      problems.push(`动态白名单位置 ${entry.file} 已不是键消费文件（无 t(/contentText( 调用）`);
+      continue;
+    }
+    if (!code.includes(entry.expect || entry.prefix)) {
+      problems.push(`动态白名单位置 ${entry.file} 已不含 ${entry.expect || entry.prefix} —— 陈旧条目，删掉它`);
     }
   }
   return problems;
@@ -226,13 +248,16 @@ export async function runDeadCopyKeyAudit(rootDir = DEFAULT_ROOT, options = {}) 
   const dead = [];
   const testOnly = [];
   for (const [key, lines] of keys) {
+    // 判定顺序 = 动态拼装白名单 → 非 locale 代码精确引用（含 tests/scripts）→ 死键。
+    // 「参考文献面含 tests/scripts」是作者判据的原文口径（非 locale 代码里精确引用计数 = 0），
+    // 本批按字面执行：只有 tests/scripts 提到过的键**不算死键**、但单独列出 —— 它们是
+    // 「旧断言在册 / 快照脚本」这一类，删除它们必须同步改写那些断言，属该批自己的作业面
+    // （本批实测 29 个，见交付报告；其中 6 个是 #4837 已删、被 feat/base 合并带回来的）。
+    if (coveredByDynamic(key)) continue;
     if (all.has(key)) {
-      // 只在 tests/ 与 scripts/ 里被引用 = 旧断言在册 / 快照脚本，不是产品消费者：报告但不判红
-      // （#4837 之前正是这种断言给死文案续命；本门把它拎出来，删键时一并改成防复活钉）。
       if (!product.has(key)) testOnly.push({ key, zhLine: lines.zhLine ?? null });
       continue;
     }
-    if (coveredByDynamic(key)) continue;
     dead.push({ key, zhLine: lines.zhLine ?? null, enLine: lines.enLine ?? null });
   }
   dead.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -262,7 +287,9 @@ if (isMain) {
     for (const d of res.dead) lines.push(`  - ${d.key}  (zh:${d.zhLine ?? '-'} en:${d.enLine ?? '-'})`);
   }
   if (res.testOnly.length) {
-    lines.push(`· 提示：${res.testOnly.length} 个键只在 tests/scripts 里被引用（旧断言在册 / 快照脚本），产品面零消费：`);
+    lines.push(`· 另有 ${res.testOnly.length} 个键只在 tests/scripts 里被提到（旧断言在册 / 快照脚本），产品面零消费：`);
+    lines.push('  它们不算本门的红（判据口径 = 非 locale 代码精确引用计数），但删键时必须同步把那些');
+    lines.push('  断言改成缺席断言（防复活钉）—— 只删键不改断言 = 把红搬到 spec 里：');
     for (const d of res.testOnly) lines.push(`  · ${d.key}  (zh:${d.zhLine ?? '-'})`);
   }
   const head = res.ok

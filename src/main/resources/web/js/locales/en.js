@@ -1419,9 +1419,6 @@ export default {
   // which changes from "Model Configuration" to "Models" so entry and panel share
   // one name in English).
   'settings.modelChainDisclosureTitle': 'Models',
-  'settings.modelChainSectionHint': 'Session class models sync with /model.',
-  'settings.modelRulesTitle': 'Model rules',
-  'settings.modelRulesHint': 'Scripted model selection (by time window, level, slot, call point). Only the Rules mode takes effect; the other two modes keep existing behavior.',
   'modelRules.mode.follow': 'Follow all',
   'modelRules.mode.slots': 'Per-slot',
   'modelRules.mode.rules': 'Rules (takeover)',
@@ -1453,9 +1450,6 @@ export default {
   'model.title': 'Models',
   'model.modeUnified': 'All follow default Bot',
   'model.modeSeparate': 'Per-role',
-  'model.modeSeparateHint': 'On: configure each class; off: every class follows the default Bot',
-  'model.modeStateUnified': 'Current: following the default Bot',
-  'model.modeStateSeparate': 'Current: per-class configuration',
   'model.mainChain': 'Bot default chain',
   'model.addModel': 'Add model',
   // fallback-abolition batch (author order 2026-11-06 20:36): the order face is

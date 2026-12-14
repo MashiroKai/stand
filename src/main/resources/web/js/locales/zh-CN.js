@@ -1370,9 +1370,6 @@ export default {
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
   // 压到一行以内（超长删繁就简，不再折行）。作者 2026-12-14 10:27 令：值改「模型配置」。
   'settings.modelChainDisclosureTitle': '模型配置',
-  'settings.modelChainSectionHint': '各会话类别的模型与 /model 同步。',
-  'settings.modelRulesTitle': '模型规则',
-  'settings.modelRulesHint': '按时段、层级、槽和调用点选择模型。仅规则态生效，其余两态沿用原配置。',
   'modelRules.mode.follow': '全部跟随',
   'modelRules.mode.slots': '分开配置（槽）',
   'modelRules.mode.rules': '规则（接管）',
@@ -1411,9 +1408,6 @@ export default {
   'model.modeSeparate': '分开配置',
   // 模型设置页 switch 批（2026-11-21）：开关语义 + 当前态两行文案（全站开关组件
   // .nb-toggle 无内建文案位，说明文字走本节自己的 .mp-mode-state / title）。
-  'model.modeSeparateHint': '开：各类别单独设模型；关：全部跟随默认 Bot',
-  'model.modeStateUnified': '当前：全部跟随默认 Bot',
-  'model.modeStateSeparate': '当前：分开配置',
   'model.mainChain': 'Bot 默认模型链',
   'model.addModel': '添加模型',
   // fallback 废除批（2026-11-06 20:36 作者令「不再支持模型fallback」）：顺序面退役

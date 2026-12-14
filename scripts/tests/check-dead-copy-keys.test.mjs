@@ -61,7 +61,7 @@ test('动态拼装白名单：前缀 + 枚举尾段覆盖即不算残留', async
     code: "import { t } from './i18n.js';\nexport const label = (tier) => t(`tier.${tier}`);\n",
   });
   try {
-    const dynamicKeys = [{ prefix: 'tier.', site: 'src/main/resources/web/js/panel.js:2', tails: ['low', 'high'], reason: '档位枚举' }];
+    const dynamicKeys = [{ prefix: 'tier.', file: 'src/main/resources/web/js/panel.js', tails: ['low', 'high'], reason: '档位枚举' }];
     assert.equal((await runDeadCopyKeyAudit(root, { dynamicKeys })).ok, true);
 
     // 闭集外的尾段不受白名单保护 ⇒ 仍判红（白名单不许变成整段免死）
@@ -74,17 +74,21 @@ test('动态拼装白名单：前缀 + 枚举尾段覆盖即不算残留', async
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('白名单位点失效（代码搬走/删掉）⇒ 红，不许静默免死', async () => {
+test('白名单位点失效（文件搬走/已不含前缀）⇒ 红，不许静默免死', async () => {
   const pairs = [['tier.low', 'Low']];
   const root = fixture({
     zh: pairs, en: pairs,
     code: "import { t } from './i18n.js';\nexport const label = (x) => t(`tier.${x}`);\n",
   });
   try {
-    const stale = [{ prefix: 'tier.', site: 'src/main/resources/web/js/panel.js:9', reason: '陈旧位点' }];
-    const res = await runDeadCopyKeyAudit(root, { dynamicKeys: stale });
-    assert.equal(res.ok, false);
-    assert.match(res.siteProblems.join('\n'), /动态白名单位点已不含 tier\./);
+    // ① 文件不在 ⇒ 红
+    const gone = [{ prefix: 'tier.', file: 'src/main/resources/web/js/gone.js', reason: '陈旧位点' }];
+    assert.match((await runDeadCopyKeyAudit(root, { dynamicKeys: gone })).siteProblems.join('\n'),
+      /动态白名单位置文件不存在：src\/main\/resources\/web\/js\/gone\.js/);
+    // ② 文件在、但已不含该前缀 ⇒ 红
+    const stale = [{ prefix: 'switch.', file: 'src/main/resources/web/js/panel.js', reason: '陈旧位点' }];
+    assert.match((await runDeadCopyKeyAudit(root, { dynamicKeys: stale })).siteProblems.join('\n'),
+      /已不含 switch\./);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -51,15 +51,14 @@ function fixture({ withRetiredProjection }) {
   writeFileSync(join(root, 'src/main/scala/x/Store.scala'), API);
   const surface = surfaceSource({ withRetiredProjection });
   for (const name of ['contacts.js', 'botMode.js']) writeFileSync(join(root, 'src/main/resources/web/js', name), surface);
-  // 保存链位点按内容定位，不写死行号（夹具里加一行注释不该把「证据位点」判红）。
-  const payloadLine = surface.split('\n').findIndex((l) => l.includes('payload = {')) + 1;
+  // 保存链证据锚在**函数**上（saveBotProfile），不写死行号：夹具里加一行注释不该把证据判红。
   const resources = [{
     name: 'bots',
     api: { file: 'src/main/scala/x/Store.scala', from: 'given Encoder[BotRecord]', to: 'given Decoder[BotRecord]' },
     surfaces: ['js/contacts.js', 'js/botMode.js'],
     fields: {
       id: { status: 'readonly', reason: '身份键' },
-      name: { status: 'edit', payloadKey: 'name', payloadSite: `js/contacts.js:${payloadLine}`, control: '名称输入' },
+      name: { status: 'edit', payloadKey: 'name', payloadFn: 'saveBotProfile', control: '名称输入' },
       modelRef: { status: 'retired', since: '05898075c', reason: '默认模型格已撤除', allow: [] },
     },
   }];
@@ -107,14 +106,14 @@ test('台账留着 API 已删的字段 ⇒ 红（台账不许变历史清单）'
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('edit 字段的保存 payload 位点失效 ⇒ 红（改了不落盘）', () => {
+test('edit 字段的保存 payload 证据失效 ⇒ 红（改了不落盘）', () => {
   const { root, resources } = fixture({ withRetiredProjection: false });
   try {
-    writeFileSync(join(root, 'src/main/resources/web/js/contacts.js'),
-      surfaceSource({ withRetiredProjection: false }).replace('const payload = { name: "x" };', 'const payload = {};'));
+    const noName = surfaceSource({ withRetiredProjection: false }).replace('const payload = { name: "x" };', 'const payload = {};');
+    for (const name of ['contacts.js', 'botMode.js']) writeFileSync(join(root, 'src/main/resources/web/js', name), noName);
     const res = runResourceFieldAudit(root, resources);
     assert.equal(res.ok, false);
-    assert.match(res.errors.join('\n'), /保存 payload 位点失效/);
+    assert.match(res.errors.join('\n'), /保存 payload 证据失效/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
