@@ -2607,7 +2607,9 @@ private[agent] object AgentProcessing:
     val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
     tc.thinking.foreach(t => blocks += ContentBlock.Thinking(t, tc.thinkingSignature))
     if !tc.originalText.isBlank then blocks += ContentBlock.Text(tc.originalText)
-    tc.results.foreach((call, _) => blocks += ContentBlock.ToolUse(call.id, call.name, call.input, tc.delegatedTo.get(call.id)))
+    tc.results.foreach((call, _) =>
+      blocks += ContentBlock.ToolUse(call.id, call.name, call.input, tc.delegatedTo.get(call.id))
+    )
     Message(MessageRole.Assistant, Right(blocks.toList))
 
   private def batchMessages(tc: ToolsComplete, current: List[Message]): List[Message] =
