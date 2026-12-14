@@ -2417,7 +2417,7 @@ export function openBotProfileModal(bot) {
   let backHandle = null;
   /** @type {{ destroy: () => void } | null} */
   let cornerFabs = null;
-  /** @type {{ close: () => void } | null} */
+  /** @type {{ id: string, close: () => void } | null} */
   let activeSubPage = null;
   const close = () => {
     activeSubPage?.close();
@@ -2532,7 +2532,7 @@ export function openBotProfileModal(bot) {
   // 删 80 行副本，改参数化转发：Bot 表单弹窗（:1198 openIntroSubPage）与好友
   // 资料页（profileFace.js openSubPage）早已走同一条 kit 实现，本面是最后一个
   // 私有副本。Esc 链（子页先退再关面板）与返回头语义不变（kit 同款）。
-  const openBotSubPage = ({ id, title, mountBody, onEnter, onLeave }) => openProfileSubPage({
+  const openBotSubPage = ({ id, title, mountBody, onEnter = null, onLeave = null, cornerFabs = null, saveFab = null }) => openProfileSubPage({
     id,
     title,
     isMobile,
@@ -2542,6 +2542,8 @@ export function openBotProfileModal(bot) {
     modal,
     modalFrameEl,
     fabBarSelector: '.bot-profile-fab-bar',
+    cornerFabs,
+    saveFab,
     getActive: () => activeSubPage,
     setActive: (next) => { activeSubPage = next; },
     mountBody,
@@ -2554,16 +2556,21 @@ export function openBotProfileModal(bot) {
     const wrap = document.createElement('div');
     wrap.className = 'bot-profile-subpage-field';
     wrap.appendChild(introInput);
-    const hint = document.createElement('div');
-    hint.className = 'set-row-hint';
-    hint.textContent = '描述该 Bot 的角色定位与回复风格（最多 300 字）';
-    introCard.group.append(wrap, hint);
+    // 🔴 小字说明退役（作者 2026-12-14 03:58「不要做小字说明」+ 终审 09:54 款式）：
+    //    「最多 300 字」等提示不再渲染，上限仍由后端/既有校验承载。
+    introCard.group.append(wrap);
 
     openBotSubPage({
       id: 'intro',
       title: '人设 / 介绍',
       mountBody: (container) => {
         container.appendChild(introCard.sec);
+      },
+      // 保存 = 右下角圆形悬浮钮（作者令修改意见 e）：与主卡 ✓ 同一 handleSave——
+      // 真保存链一字不变；isDisabled 镜像主卡 saveBtn 的脏态门。
+      saveFab: {
+        onClick: () => handleSave(),
+        isDisabled: () => !!saveBtn?.disabled,
       },
       onLeave: () => {
         const summary = summarizeIntro(introInput.value);
@@ -2580,11 +2587,12 @@ export function openBotProfileModal(bot) {
       mountBody: (container) => {
         container.appendChild(soulGroup.sec);
       },
+      // <> 源码/渲染切换 = 左下角圆形悬浮钮（作者令修改意见 b）：kit 统一挂拐角
+      // （cornerFabs.bl），onEnter 只做 pressed 态同步。
+      cornerFabs: { bl: [sourceFabItem] },
       onEnter: (fabHost) => {
-        const fabs = mountCornerFabs(fabHost, { bl: [sourceFabItem] });
         sourceFabBtn = fabHost.querySelector('#bot-profile-source-fab');
         syncSourceFab(soulDoc.getMode());
-        return fabs;
       },
       onLeave: () => {
         sourceFabBtn = null;

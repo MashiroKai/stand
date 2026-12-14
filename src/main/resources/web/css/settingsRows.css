@@ -699,7 +699,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--ds-border-hairline);
   background: var(--ds-bg-card, var(--color-frame-bg));
   color: var(--ds-text);
@@ -711,12 +711,12 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 @media (hover: hover) {
   #settings-content .about-brand-logo-link:hover {
     transform: translateY(-1px);
-    border-color: var(--accent, #4c8dff);
+    border-color: var(--accent);
     background: var(--color-hover, rgba(128, 128, 128, 0.1));
   }
 }
 #settings-content .about-brand-logo-link:focus-visible {
-  outline: 2px solid var(--accent, #4c8dff);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 #settings-content .about-brand-logo,
@@ -1480,4 +1480,45 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   .desktop-write-session-row .set-row-ctrl {
     justify-content: flex-start;
   }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   task#4749 终审 —— 桌面次级面板壳定稿（作者令 2026-12-14 09:54 修改意见）：
+   外框 = 标准面板（面/描边/圆角/阴影，.bot-modal 同源）+ 头部分隔线（修改
+   意见 d：两款结合——D2 的框面分隔 + D1 的内容铺平）；内容铺平不再盒套盒
+   （意见 c）；面板名 = 居中胶囊（意见 f）；源码切换 <> 左下角圆钮（意见 b）、
+   编辑视图右下角圆形悬浮保存钮（意见 e，.g2-fab.ui-fab-primary 同一面）。
+   父面板 ×/✓ 药丸底栏子页期间由 kit 隐藏（底部叉号退役）。
+   ═══════════════════════════════════════════════════════════════════════ */
+.profile-subpage-header {
+  position: relative;
+  border-bottom: 1px solid var(--ds-border);
+}
+.profile-subpage-title-pill {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: min(60%, 260px);
+  padding: 4px 16px;
+  border-radius: var(--ds-radius-pill, 999px);
+  background: var(--ds-control-bg);
+  font-size: var(--ds-fs-title, 14px);
+  font-weight: 600;
+  color: var(--ds-text);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+/* 内容铺平：分节卡在子页内不再自画盒面（意见 c——内部的框不要套两层）。
+   行分隔与内边距仍由 set-row 体系自持，只摘卡面。 */
+.profile-subpage-panel .set-card,
+.profile-subpage-panel .profile-set-card {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
 }

@@ -3,6 +3,7 @@ import { setHtmlTree } from '../dom.js';
 import { createUiButton } from '../uiKit.js';
 import { buildPanelPageHeader } from '../mobile/panelHeader.js';
 import { registerOverlayBack } from '../gesture/backSwipe.js';
+import { mountCornerFabs } from './viewportFabs.js';
 import { t } from '../i18n.js';
 
 /**
@@ -174,12 +175,17 @@ export function createProfileDangerCard(items = [], extraCardClass = '') {
  *   modal: HTMLElement,
  *   modalFrameEl?: HTMLElement|null,
  *   fabBarSelector?: string,
+ *   cornerFabs?: { bl?: Array<object>, br?: Array<object> } | null,
+ *   saveFab?: { label?: string, onClick: () => void | Promise<void>, isDisabled?: () => boolean } | null,
  *   mountBody: (container: HTMLElement) => void,
  *   onEnter?: (hostEl: HTMLElement) => ({ destroy?: () => void } | null | void),
  *   onLeave?: () => void,
  *   getActive: () => ({ id: string, close: () => void } | null),
  *   setActive: (next: { id: string, close: () => void } | null) => void,
  * }} opts
+ *   `cornerFabs` = 子页卡内拐角圆钮（task#4749 终审 修改意见 b：bl = 源码切换等
+ *   调用方项）；`saveFab` = 右下角圆形悬浮保存钮（修改意见 e，编辑视图传、只读
+ *   视图不传）。父面板 ×/✓ 药丸底栏在子页期间隐藏（修改意见：底部叉号退役）。
  */
 export function openProfileSubPage({
   id,
@@ -191,6 +197,8 @@ export function openProfileSubPage({
   modal,
   modalFrameEl = null,
   fabBarSelector = '.ui-panel-fab-bar',
+  cornerFabs = null,
+  saveFab = null,
   mountBody,
   onEnter,
   onLeave,
@@ -237,9 +245,15 @@ export function openProfileSubPage({
   subPanel.className = subpageModalClass;
   subPanel.dataset.profileSubpage = id;
 
+  // 拐角 FAB（task#4749 终审 作者令 2026-12-14 09:54 修改意见 b/e）：子页**自带**
+  // 圆形悬浮钮——br = 保存（编辑视图，saveFab 选项传入；只读视图不传即无），
+  // bl = 调用方项（Bot Soul 的 <> 源码切换经 cornerFabs.bl 传入）。父面板的
+  // ×/✓ 药丸底栏在子页打开期间隐藏（closeSub 还原）——底部叉号退役（作者令）。
+  /** @type {{ destroy?: () => void } | null} */
   let subFabs = null;
   /** @type {{ release?: () => void } | null} */
   let subBack = null;
+  const actionsBarEl = fabBarSelector ? /** @type {HTMLElement|null} */ (modalFrameEl.querySelector(fabBarSelector)) : null;
   const closeSub = () => {
     const cur = getActive();
     if (!cur || cur.id !== id) return;
@@ -247,6 +261,7 @@ export function openProfileSubPage({
     subBack?.release?.();
     subFabs?.destroy?.();
     subFabs = null;
+    if (actionsBarEl) actionsBarEl.style.display = '';
     onLeave?.();
     subPanel.remove();
     modal.hidden = false;
@@ -263,8 +278,10 @@ export function openProfileSubPage({
     className: 'ui-close-btn profile-subpage-back-btn',
     onClick: closeSub,
   });
-  const subTitleEl = document.createElement('h3');
-  subTitleEl.className = 'profile-modal-title';
+  // 面板名 = 居中胶囊（作者令修改意见 f）：‹ 返回占左，胶囊绝对居中（与插件等
+  // 标准面板的居中标题同一形态），不再用裸 h3 左置。
+  const subTitleEl = document.createElement('div');
+  subTitleEl.className = 'profile-subpage-title-pill';
   subTitleEl.textContent = title;
   subHeader.append(backBtn, subTitleEl);
 
@@ -274,9 +291,25 @@ export function openProfileSubPage({
   subPanel.append(subHeader, subBody);
 
   modal.hidden = true;
-  const actionsBarEl = fabBarSelector ? modalFrameEl.querySelector(fabBarSelector) : null;
+  if (actionsBarEl) actionsBarEl.style.display = 'none';
   modalFrameEl.insertBefore(subPanel, actionsBarEl || null);
-  subFabs = onEnter?.(modalFrameEl) || null;
+
+  const cornerItems = {
+    bl: Array.isArray(cornerFabs?.bl) ? cornerFabs.bl : [],
+    br: [],
+  };
+  if (saveFab) {
+    cornerItems.br.push({
+      id: `${subpagePrefix}-save-fab`,
+      icon: 'check',
+      label: saveFab.label || t('profile.save') || '保存',
+      title: saveFab.label || t('profile.save') || '保存',
+      className: 'profile-subpage-save-fab ui-fab-primary',
+      onClick: () => { if (saveFab.isDisabled?.()) return; void saveFab.onClick(); },
+    });
+  }
+  subFabs = mountCornerFabs(subPanel, cornerItems);
+  subFabs = onEnter?.(subPanel) || subFabs;
   // Esc/返回链（task#4749 阶段 2）：桌面腿与手机腿（:230）同一条注册——子页在
   // backSwipe 栈顶 ⇒ Esc / 返回手势**先退子页**再关父面板；release 由 closeSub
   // 收口。此前桌面腿不注册 ⇒ 栈顶停在本面板的注册上，Esc 一次关掉整个面板

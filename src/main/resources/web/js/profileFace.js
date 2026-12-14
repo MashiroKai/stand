@@ -425,7 +425,7 @@ function renderBody(onSaveAll) {
     setActive: (next) => { activeSubPage = next; },
   });
 
-  return { ov, body, modalTitle, heroSubEl, openSubPage };
+  return { ov, body, modalTitle, heroSubEl, openSubPage, runSave };
 }
 
 function afterMount(ov) {
@@ -486,7 +486,7 @@ export async function openFriendProfile(friend) {
     return true;
   };
 
-  const { ov, body, modalTitle, openSubPage } = renderBody(commitAll);
+  const { ov, body, modalTitle, openSubPage, runSave } = renderBody(commitAll);
 
   let fresh = friend;
   try {
@@ -568,6 +568,9 @@ export async function openFriendProfile(friend) {
         container.appendChild(card.sec);
         void refreshSyncBadges();
       },
+      // 保存 = 右下角圆形悬浮钮（task#4749 终审 作者令 2026-12-14 09:54 修改意见 e）：
+      // 与主卡 ✓ 同一 runSave 保存链，行为一字不变。
+      saveFab: { onClick: () => runSave() },
       onLeave: () => {
         const s = summarize(bioInput.value);
         if (bioNavRow) {
