@@ -36,6 +36,7 @@ final case class PreparedUpdate(
 )
 
 object PreparedUpdate:
+
   def toJson(p: PreparedUpdate): Json =
     Json.obj(
       "version" -> p.version.asJson,
@@ -98,8 +99,7 @@ class UpdateReadyStore(
 
   def read: IO[Option[PreparedUpdate]] =
     IO.blocking {
-      if os.exists(stateFile) then
-        io.circe.parser.parse(os.read(stateFile)).toOption.flatMap(PreparedUpdate.fromJson)
+      if os.exists(stateFile) then io.circe.parser.parse(os.read(stateFile)).toOption.flatMap(PreparedUpdate.fromJson)
       else None
     }.handleErrorWith(e =>
       logger.warn(s"[hotupdate] ready-state read failed ${stateFile.toString}: ${msg(e)}").as(None)
@@ -117,12 +117,11 @@ class UpdateReadyStore(
         StandardCopyOption.ATOMIC_MOVE
       )
       ()
-    }.handleErrorWith(e =>
-      logger.warn(s"[hotupdate] ready-state write failed ${stateFile.toString}: ${msg(e)}")
-    )
+    }.handleErrorWith(e => logger.warn(s"[hotupdate] ready-state write failed ${stateFile.toString}: ${msg(e)}"))
 
   def clear: IO[Unit] =
-    IO.blocking(if os.exists(stateFile) then os.remove(stateFile)).void
+    IO.blocking(if os.exists(stateFile) then os.remove(stateFile))
+      .void
       .handleErrorWith(e => logger.warn(s"[hotupdate] ready-state clear failed: ${msg(e)}"))
 
   /** 记「用户选了稍后」（保留包，只翻标记）。 */

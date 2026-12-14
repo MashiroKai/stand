@@ -56,8 +56,9 @@ class UpdateCoordinator(
     Either[RemoteUpdateAction.StageFailure, RemoteUpdateAction.StagedJar]
   ] = (beta, dest, onProgress) => RemoteUpdateAction.stageArtifactTo(beta, dest, onProgress),
   /** 装已就位件（唯一实现 = [[RemoteUpdateAction.installStaged]]）。 */
-  installStaged: (Boolean, RemoteUpdateAction.StagedJar, UpdateProgressDetail => IO[Unit]) => IO[Either[String, String]] =
-    (beta, staged, onProgress) => RemoteUpdateAction.installStaged(beta, staged, onProgress),
+  installStaged: (Boolean, RemoteUpdateAction.StagedJar, UpdateProgressDetail => IO[Unit]) => IO[
+    Either[String, String]
+  ] = (beta, staged, onProgress) => RemoteUpdateAction.installStaged(beta, staged, onProgress),
   /** 重启接缝（见类头；默认 = 未装配，由装配点注入现有重启入口）。 */
   restart: UpdateCoordinator.RestartSeam = UpdateCoordinator.RestartSeam.Unavailable,
   /** msi 形态判定（既有 `InstallLayout.isMsiInstall`）。 */
@@ -140,12 +141,19 @@ class UpdateCoordinator(
         ready = readyInfo
       )
       logger.info(s"[hotupdate] prepare phase=${phase.wire} step=${step.wire} key=${ctx.idempotencyKey}: $detail") *>
-        onProgress(frame).handleErrorWith(e => logger.warn(s"[hotupdate] prepare observer failed (ignored): ${msg(e)}")) *>
+        onProgress(frame).handleErrorWith(e =>
+          logger.warn(s"[hotupdate] prepare observer failed (ignored): ${msg(e)}")
+        ) *>
         broadcast(frame)
 
     val em = new UpdateCoordinator.Emit(emit)
 
-    def fail(reason: UpdateReason, step: UpdateStep, detail: String, latest: Option[String]): IO[UpdateCoordinator.PrepareOutcome] =
+    def fail(
+      reason: UpdateReason,
+      step: UpdateStep,
+      detail: String,
+      latest: Option[String]
+    ): IO[UpdateCoordinator.PrepareOutcome] =
       emit(
         UpdatePhase.Aborted,
         step,
@@ -169,60 +177,61 @@ class UpdateCoordinator(
            "this copy was installed with the Windows msi; an in-app update would turn it into a plain-jar layout — download the msi from the download page instead",
            None
          )
-       else activeInFlight.flatMap {
-         case true =>
-           fail(
-             UpdateReason.UpdateInFlight,
-             UpdateStep.Checking,
-             "another update is already installing or restarting on this instance — updates are exclusive and never queue; wait for it to finish",
-             None
-           )
-         case false =>
-           manifest(req.channel == UpdateChannel.Beta).flatMap {
-             case None =>
-               fail(
-                 UpdateReason.ManifestUnavailable,
-                 UpdateStep.Checking,
-                 s"the ${req.channel.wire} release manifest is unreachable (network / timeout / schema not recognized)",
-                 None
-               )
-             case Some(m) =>
-               val current = currentVersion()
-               val latest = Some(m.version.stripPrefix("v"))
-               if VersionCheck.compareVersions(m.version.stripPrefix("v"), current) <= 0 then
-                 // 无更新闸（序比较）：相等或通道更旧都不装——绝不把「回退」当更新
-                 emit(
-                   UpdatePhase.Completed,
-                   UpdateStep.Done,
-                   s"no update: the ${req.channel.wire} channel is at ${m.version.stripPrefix("v")}, the installed version is $current",
-                   latest,
-                   percent = Some(100.0),
-                   downloaded = Some(0L),
-                   total = Some(0L),
-                   reason = Some(UpdateReason.AlreadyUpToDate)
-                 ).as(UpdateCoordinator.PrepareOutcome.UpToDate(current, latest))
-               else
-                 m.minCompatibleEngine match
-                   case Some(minimum) if VersionCheck.compareVersions(current, minimum.stripPrefix("v")) < 0 =>
-                     fail(
-                       UpdateReason.MinEngineTooLow,
-                       UpdateStep.Checking,
-                       s"current version $current is below minCompatibleEngine ${minimum.stripPrefix("v")} — a manual cross-version update is required first",
-                       latest
-                     )
-                   case _ =>
-                     (m.jarUrl, m.jarSha256, m.jarSizeBytes) match
-                       case (Some(_), Some(sha), Some(size)) =>
-                         downloadAndStage(ctx, req, m, sha, size, latest, em, fail)
-                       case _ =>
-                         fail(
-                           UpdateReason.ManifestIncomplete,
-                           UpdateStep.Checking,
-                           s"manifest ${m.version} is reachable but artifacts.jar integrity fields (url/sha256/sizeBytes) are missing — refusing to download an unverifiable package",
-                           latest
-                         )
-           }
-       })
+       else
+         activeInFlight.flatMap {
+           case true =>
+             fail(
+               UpdateReason.UpdateInFlight,
+               UpdateStep.Checking,
+               "another update is already installing or restarting on this instance — updates are exclusive and never queue; wait for it to finish",
+               None
+             )
+           case false =>
+             manifest(req.channel == UpdateChannel.Beta).flatMap {
+               case None =>
+                 fail(
+                   UpdateReason.ManifestUnavailable,
+                   UpdateStep.Checking,
+                   s"the ${req.channel.wire} release manifest is unreachable (network / timeout / schema not recognized)",
+                   None
+                 )
+               case Some(m) =>
+                 val current = currentVersion()
+                 val latest = Some(m.version.stripPrefix("v"))
+                 if VersionCheck.compareVersions(m.version.stripPrefix("v"), current) <= 0 then
+                   // 无更新闸（序比较）：相等或通道更旧都不装——绝不把「回退」当更新
+                   emit(
+                     UpdatePhase.Completed,
+                     UpdateStep.Done,
+                     s"no update: the ${req.channel.wire} channel is at ${m.version.stripPrefix("v")}, the installed version is $current",
+                     latest,
+                     percent = Some(100.0),
+                     downloaded = Some(0L),
+                     total = Some(0L),
+                     reason = Some(UpdateReason.AlreadyUpToDate)
+                   ).as(UpdateCoordinator.PrepareOutcome.UpToDate(current, latest))
+                 else
+                   m.minCompatibleEngine match
+                     case Some(minimum) if VersionCheck.compareVersions(current, minimum.stripPrefix("v")) < 0 =>
+                       fail(
+                         UpdateReason.MinEngineTooLow,
+                         UpdateStep.Checking,
+                         s"current version $current is below minCompatibleEngine ${minimum.stripPrefix("v")} — a manual cross-version update is required first",
+                         latest
+                       )
+                     case _ =>
+                       (m.jarUrl, m.jarSha256, m.jarSizeBytes) match
+                         case (Some(_), Some(sha), Some(size)) =>
+                           downloadAndStage(ctx, req, m, sha, size, latest, em, fail)
+                         case _ =>
+                           fail(
+                             UpdateReason.ManifestIncomplete,
+                             UpdateStep.Checking,
+                             s"manifest ${m.version} is reachable but artifacts.jar integrity fields (url/sha256/sizeBytes) are missing — refusing to download an unverifiable package",
+                             latest
+                           )
+             }
+         })
 
   /** 排他闸：一次安装/重启在途时，不许再准备（更新排他、无队列）。 */
   private def activeInFlight: IO[Boolean] =
@@ -308,7 +317,8 @@ class UpdateCoordinator(
           val reason = UpdateCoordinator.reasonOf(f.kind)
           val step = f.kind match
             case RemoteUpdateAction.StageFailureKind.Sha256Mismatch |
-                RemoteUpdateAction.StageFailureKind.SizeMismatch => UpdateStep.Verifying
+                RemoteUpdateAction.StageFailureKind.SizeMismatch =>
+              UpdateStep.Verifying
             case RemoteUpdateAction.StageFailureKind.MinEngineTooLow => UpdateStep.Checking
             case _ => UpdateStep.Downloading
           fail(reason, step, f.detail, latest)
@@ -393,7 +403,9 @@ class UpdateCoordinator(
         nowMs = nowMs
       )
       logger.info(s"[hotupdate] confirm phase=${phase.wire} step=${step.wire} key=${ctx.idempotencyKey}: $detail") *>
-        onProgress(frame).handleErrorWith(e => logger.warn(s"[hotupdate] confirm observer failed (ignored): ${msg(e)}")) *>
+        onProgress(frame).handleErrorWith(e =>
+          logger.warn(s"[hotupdate] confirm observer failed (ignored): ${msg(e)}")
+        ) *>
         broadcast(frame)
 
     ready.read.flatMap {
@@ -510,8 +522,11 @@ class UpdateCoordinator(
   /** 丢弃待装区的包与状态（用户明确不要了）。 */
   def discard(): IO[Unit] =
     ready.read.flatMap { p =>
-      p.traverse_(x => IO.blocking(if os.exists(os.Path(x.jarPath)) then os.remove(os.Path(x.jarPath))).void
-        .handleErrorWith(e => logger.warn(s"[hotupdate] discard failed for ${x.jarPath}: ${msg(e)}"))) *> ready.clear
+      p.traverse_(x =>
+        IO.blocking(if os.exists(os.Path(x.jarPath)) then os.remove(os.Path(x.jarPath)))
+          .void
+          .handleErrorWith(e => logger.warn(s"[hotupdate] discard failed for ${x.jarPath}: ${msg(e)}"))
+      ) *> ready.clear
     }
 
   private def msg(e: Throwable): String = Option(e.getMessage).getOrElse(e.toString)
@@ -525,6 +540,7 @@ object UpdateCoordinator:
    * 位置的省略，故包一层——否则「发一帧进度」在调用点必须写满十二个 `None`。
    */
   private[hotupdate] object Emit:
+
     type Fn = (
       UpdatePhase,
       UpdateStep,
@@ -541,6 +557,7 @@ object UpdateCoordinator:
     ) => IO[Unit]
 
   private[hotupdate] final class Emit(fn: Emit.Fn):
+
     def apply(
       phase: UpdatePhase,
       step: UpdateStep,
@@ -601,8 +618,7 @@ object UpdateCoordinator:
     def apply(): IO[RestartOutcome]
 
   object RestartSeam:
-    val Unavailable: RestartSeam = () =>
-      IO.pure(RestartOutcome.Unavailable("no restart seam wired in this instance"))
+    val Unavailable: RestartSeam = () => IO.pure(RestartOutcome.Unavailable("no restart seam wired in this instance"))
 
     /**
      * 默认接缝 = **现有重启入口**：`HotRestart.requestRestartAwaitingHandover(_, RestartNow)`。
@@ -634,8 +650,7 @@ object UpdateCoordinator:
     case RemoteUpdateAction.StageFailureKind.ManifestIncomplete => UpdateReason.ManifestIncomplete
     case RemoteUpdateAction.StageFailureKind.MinEngineTooLow => UpdateReason.MinEngineTooLow
     case RemoteUpdateAction.StageFailureKind.DownloadFailed => UpdateReason.ArtifactDownloadFailed
-    case RemoteUpdateAction.StageFailureKind.SizeMismatch |
-        RemoteUpdateAction.StageFailureKind.Sha256Mismatch =>
+    case RemoteUpdateAction.StageFailureKind.SizeMismatch | RemoteUpdateAction.StageFailureKind.Sha256Mismatch =>
       UpdateReason.ArtifactVerifyFailed
 
 end UpdateCoordinator

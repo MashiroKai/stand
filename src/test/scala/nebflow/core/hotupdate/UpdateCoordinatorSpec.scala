@@ -66,7 +66,9 @@ class UpdateCoordinatorSpec extends FunSuite:
     stageFn: Option[(Boolean, os.Path, UpdateProgressDetail => IO[Unit]) => IO[
       Either[RemoteUpdateAction.StageFailure, RemoteUpdateAction.StagedJar]
     ]] = None,
-    installFn: Option[(Boolean, RemoteUpdateAction.StagedJar, UpdateProgressDetail => IO[Unit]) => IO[Either[String, String]]] = None,
+    installFn: Option[
+      (Boolean, RemoteUpdateAction.StagedJar, UpdateProgressDetail => IO[Unit]) => IO[Either[String, String]]
+    ] = None,
     restartFn: () => IO[UpdateCoordinator.RestartOutcome] = () => IO.pure(UpdateCoordinator.RestartOutcome.HandedOver),
     orchestrator: Option[UpdateOrchestrator] = None
   ): IO[Harness] =
@@ -349,7 +351,8 @@ class UpdateCoordinatorSpec extends FunSuite:
 
   private def waitBusy(orch: UpdateOrchestrator, attempts: Int = 200): IO[Unit] =
     orch.status.flatMap {
-      case Some(a) if a.phase != UpdatePhase.Idle && a.phase != UpdatePhase.Completed && a.phase != UpdatePhase.Aborted =>
+      case Some(a)
+          if a.phase != UpdatePhase.Idle && a.phase != UpdatePhase.Completed && a.phase != UpdatePhase.Aborted =>
         IO.unit
       case _ if attempts <= 0 => IO.raiseError(new AssertionError("orchestrator never became busy"))
       case _ => IO.sleep(scala.concurrent.duration.DurationInt(10).millis) *> waitBusy(orch, attempts - 1)
