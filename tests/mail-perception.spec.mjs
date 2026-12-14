@@ -351,17 +351,19 @@ test.describe('快照卡脸', () => {
         ccRowHidden: pd?.querySelector('[data-cc-row]')?.hidden ?? null,
         bccRowHidden: pd?.querySelector('[data-bcc-row]')?.hidden ?? null,
         fallbackHidden: (() => { const b = bubble?.querySelector('.option-box'); return b ? getComputedStyle(b).display === 'none' : null; })(),
-        btns: pd ? [...pd.querySelectorAll('.pp-btn')].map((b) => b.dataset.act) : [],
+        // 卡面三钮的真容器是 .pdraft-actions（.pp-btn 是面板/画布工具条的字形类，不在这里）
+        btns: pd ? [...pd.querySelectorAll('.pdraft-actions button')].map((b) => b.dataset.act) : [],
       };
     });
     expect(face.present, '快照面已挂载').toBe(true);
-    expect(face.rows).toEqual(['收件人', '抄送', '密送', '主题']);
+    // 主题走 .pdraft-subject（不是 .pdraft-mlabel 行）；#4873 起密送行与抄送行同为 mlabel（隐藏时也在集合里）
+    expect(face.rows).toEqual(['收件人', '抄送', '密送']);
     expect(face.subject).toBe('十月对账');
     expect(face.to).toBe('a@b.com、c@d.com');
     expect(face.ccRowHidden, 'cc 有值不隐藏').toBe(false);
     expect(face.bccRowHidden, '无密送 ⇒ 密送行不出现（#4873）').toBe(true);
     expect(face.fallbackHidden, '默认选项区被接管隐藏').toBe(true);
-    expect(face.btns).toEqual(['send', 'canvas', 'abandon']);
+    expect(face.btns).toEqual(['abandon', 'canvas', 'send']);
     // 「照此发送」：POST send 成功 → 回执行 + answerAsk 同形帧
     await page.evaluate(() => document.querySelector('#chat .pdraft [data-act="send"]').click());
     await page.waitForTimeout(500);
@@ -428,7 +430,8 @@ test.describe('快照卡脸', () => {
     const face = await page.evaluate(() => {
       const pd = document.querySelector('#chat .pdraft');
       const receipt = pd.querySelector('.pdraft-receipt');
-      const btns = [...pd.querySelectorAll('.pp-actions button')].map((b) => ({ act: b.dataset.act, disabled: b.disabled }));
+      // 同一容器真相：卡面三钮 = .pdraft-actions button（旧 .pp-actions 选择器恒空⇒断言空转）
+      const btns = [...pd.querySelectorAll('.pdraft-actions button')].map((b) => ({ act: b.dataset.act, disabled: b.disabled }));
       return { bad: receipt?.classList.contains('bad'), text: receipt?.textContent || '', btns };
     });
     expect(face.bad, '失败回执 bad 色调').toBe(true);
