@@ -2109,11 +2109,27 @@ object GatewayMain extends IOApp:
                                                 Some(updateOrchestrator),
                                                 wsHub.broadcast
                                               )
+                                            // 统一更新协调器（B1）：三条入口共用一段实现。待装区落在
+                                            // 安装目录（`InstallPointer.defaultInstallDir()` = 启动器读的
+                                            // 同一真值来源；本机是扁平布局、发布机是 versions/<ver>/，
+                                            // 由 UpdateReadyStore 现判）。重启腿 = 现有热重启入口的
+                                            // RestartNow 档（等任务结束模型已被作者 22:06 撤销）。
+                                            val updateCoordinator =
+                                              new nebflow.core.hotupdate.UpdateCoordinator(
+                                                orchestrator = Some(updateOrchestrator),
+                                                ready = new nebflow.core.hotupdate.UpdateReadyStore(
+                                                  nebflow.core.hotrestart.InstallPointer.defaultInstallDir()
+                                                ),
+                                                broadcast = wsHub.broadcast,
+                                                restart = nebflow.core.hotupdate.UpdateCoordinator.RestartSeam
+                                                  .existing(Some(hotRestart))
+                                              )
                                             val sharedResourcesWithRestart =
                                               sharedResources.copy(
                                                 hotRestart = Some(hotRestart),
                                                 updateOrchestrator = Some(updateOrchestrator),
-                                                updateConvergence = Some(updateConvergence)
+                                                updateConvergence = Some(updateConvergence),
+                                                updateCoordinator = Some(updateCoordinator)
                                               )
                                             val delegateBindingBootSweep: IO[Unit] =
                                               nebflow.agent.SubAgentStartupRecovery

@@ -1869,16 +1869,61 @@ end NeblinkRelayTunnel
 object NeblinkRelayTunnel:
 
   /**
+   * **引擎相位 → 契约 §B.2 十值（出中继唯一映射点）** — 作者裁定 #4841（2026-12-14）。
+   *
+   * 引擎内部 `UpdatePhase.wire` 是 checking / preparing / freezing / updating /
+   * restarting / recovering / completed / aborted / rolled-back；互联服务只认契约 §B.2 的
+   * 十个逐字小写字面 `idle / check / prepare / freeze / update / restart / recover /
+   * done / failed / rolledback`，**表外值 WARN + 丢弃、从不映射**
+   * （link-server `origin/main:src/model.rs:439-460`、`src/relay.rs:1408-1420`）。
+   * 两套词表零交集 ⇒ 相位在服务端恒为空。故映射做在**出中继这一跳**：
+   * 引擎内部 wire 与它的其它用法（WS 帧、日志、幂等表）**不动**。
+   *
+   * `ready`（B1 新增相位，下载完成待确认）不在契约十值内：契约未增补该值前映射为
+   * `prepare`（仍属准备腿、尚未安装），真相由 additive 的 `state=ready` +
+   * `step=staging` + `percent=100` 承载。link-server 词表增补后再改这一行。
+   */
+  private[neblink] val ContractPhases: Map[String, String] = Map(
+    "idle" -> "idle",
+    "checking" -> "check",
+    "preparing" -> "prepare",
+    "freezing" -> "freeze",
+    "updating" -> "update",
+    "restarting" -> "restart",
+    "recovering" -> "recover",
+    "completed" -> "done",
+    "aborted" -> "failed",
+    "rolled-back" -> "rolledback",
+    "ready" -> "prepare"
+  )
+
+  /** 出中继相位映射（单点；`None` = 不在表内 ⇒ 发 null，由服务端按缺相位处理）。 */
+  private[neblink] def contractPhaseOf(phaseWire: String): Option[String] =
+    ContractPhases.get(phaseWire)
+
+  /**
    * 远端更新状态回执帧（设备 → 中继 → 官网/发起端）：把 [[UpdateOrchestrator]] 的
    * 统一进度帧 `updateProgress` 封装为带 `requestId` 的上行控制帧 `remote_update_status`，
    * 覆盖开始/校验/换包/重启/完成/中止/回滚全相位与失败原因。
+   *
+   * 相位按契约 §B.2 十值发出（[[ContractPhases]]）；其余字段逐字转发。
+   * `reason` 保持本件冻结字面（hyphen 形式）**不映射**：契约只要求 reason 随
+   * failed/rolledback 相位出现，其字面归设备侧编排层所有、服务端逐字携带
+   * （link-server `src/routes.rs:2852-2862`、`src/relay.rs:1420-1424`）；§F.4 的
+   * 四字面（device_not_found / device_offline / outbound_queue_full / relay_timeout）
+   * 是服务端自己的传输层真相，设备从不发。
    */
   def remoteUpdateStatusFrame(requestId: String, progressFrame: Json): Json =
     val hc = progressFrame.hcursor
     Json.obj(
       "type" -> "remote_update_status".asJson,
       "requestId" -> requestId.asJson,
-      "phase" -> hc.downField("phase").as[Json].getOrElse(Json.Null),
+      "phase" -> hc
+        .downField("phase")
+        .as[String]
+        .toOption
+        .flatMap(contractPhaseOf)
+        .fold(Json.Null)(_.asJson),
       "state" -> hc.downField("state").as[Json].getOrElse(Json.Null),
       "messageKey" -> hc.downField("messageKey").as[Json].getOrElse(Json.Null),
       "reason" -> hc.downField("reason").as[Json].getOrElse(Json.Null),
