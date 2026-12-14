@@ -54,8 +54,7 @@ final class GroupBotReplyBridge(
   /** 群绑定路由：session → 绑定中的 Bot（现读，无缓存副本；非本机托管的绑定不停路 —— 会话本就不在本机）。 */
   private def routeFor(sessionId: String): IO[Option[BotRecord]] =
     if sessionId.isEmpty then IO.pure(None)
-    else
-      botStore.list.map(_.find(b => b.sessionId == sessionId && b.group.isDefined))
+    else botStore.list.map(_.find(b => b.sessionId == sessionId && b.group.isDefined))
 
   override def onAgentEvent(sessionId: String, event: Json): IO[Unit] =
     routeFor(sessionId).flatMap {
@@ -63,9 +62,12 @@ final class GroupBotReplyBridge(
       case Some(bot) =>
         val c = event.hcursor
         val rememberSource =
-          c.downField("isRoot").as[Boolean].toOption.fold(IO.unit)(root =>
-            sourceRootRef.update(m => if m.get(sessionId).contains(root) then m else m.updated(sessionId, root))
-          )
+          c.downField("isRoot")
+            .as[Boolean]
+            .toOption
+            .fold(IO.unit)(root =>
+              sourceRootRef.update(m => if m.get(sessionId).contains(root) then m else m.updated(sessionId, root))
+            )
         rememberSource *> (c.downField("type").as[String].getOrElse("") match
           case "textDelta" =>
             c.downField("delta").as[String].getOrElse("") match
@@ -92,8 +94,7 @@ final class GroupBotReplyBridge(
             }
           case "interrupted" | "retryStatus" =>
             pendingRef.update(_ - sessionId)
-          case _ => IO.unit
-        )
+          case _ => IO.unit)
     }
 
 end GroupBotReplyBridge

@@ -116,7 +116,10 @@ object GroupBotBridge:
    * 段落（换行）边界聚段；单段超限时硬切，不留空段。
    */
   def splitSegments(body: String, cap: Int = ReplySegmentCap): List[String] =
-    if body.length <= cap then List(body)
+    // 空体（含 trim 后为空）⇒ Nil：不留空段，也与超限分支的 `filter(_.nonEmpty)`
+    // 收尾一致 —— 空/空白回复不产生段、不吃限速令牌。
+    if body.trim.isEmpty then Nil
+    else if body.length <= cap then List(body)
     else
       val out = scala.collection.mutable.ListBuffer.empty[String]
       var current = new StringBuilder
@@ -199,57 +202,67 @@ final class GroupBotReconciler(
                   val failures = scala.collection.mutable.ListBuffer.empty[String]
                   var bound = 0
                   var cleared = 0
-                  bots.traverse_ { bot =>
-                    val rowOpt = page.bots.find(r => r.botId == bot.id && r.ownerUserId == page.selfUserId)
-                    val desired: Option[BotGroupInfo] = rowOpt
-                      .filter(_.state == "active")
-                      .map { r =>
-                        val convId = r.conversationId
-                        BotGroupInfo(
-                          conversationId = convId,
-                          title = titles.getOrElse(convId, convId),
-                          displayName = r.displayName,
-                          joinedAt = r.createdAtMs,
-                          hostDeviceId = r.hostDeviceId.map(_.trim).filter(_.nonEmpty)
-                        )
-                      }
-                    desired match
-                      case Some(info) =>
-                        val changed = bot.group != Some(info)
-                        (if changed then botStore.setGroupBinding(bot.id, Some(info)) else IO.pure(Right(bot)))
-                          .flatMap {
-                            case Right(updated) =>
-                              (if changed then
-                                 setBridge(
-                                   updated.sessionId,
-                                   Some(Json.obj("conversationId" -> info.conversationId.asJson, "title" -> info.title.asJson))
-                                 )
-                               else IO.unit) *>
-                                IO { if changed then bound += 1 }
-                            case Left(err) =>
-                              IO { failures += s"bind ${bot.id}: $err" }
-                          }
-                      case None =>
-                        // removed 行（或本 bot 无名册行）⇒ 清空（GBP-SCN-016）。
-                        val changed = bot.group.isDefined
-                        (if changed then botStore.setGroupBinding(bot.id, None) else IO.pure(Right(bot)))
-                          .flatMap {
-                            case Right(updated) =>
-                              (if changed then setBridge(updated.sessionId, None) else IO.unit) *>
-                                IO { if changed then cleared += 1 }
-                            case Left(err) =>
-                              IO { failures += s"clear ${bot.id}: $err" }
-                          }
-                  }.as {
-                    val report = Report(rowsWritten, bound, cleared, failures.toList)
-                    logger.info(
-                      s"group_bot_reconcile_done rows=$rowsWritten bound=${report.bound} cleared=${report.cleared} failed=${report.failed.size}"
-                    )
-                    Right(report)
-                  }
+                  bots
+                    .traverse_ { bot =>
+                      val rowOpt = page.bots.find(r => r.botId == bot.id && r.ownerUserId == page.selfUserId)
+                      val desired: Option[BotGroupInfo] = rowOpt
+                        .filter(_.state == "active")
+                        .map { r =>
+                          val convId = r.conversationId
+                          BotGroupInfo(
+                            conversationId = convId,
+                            title = titles.getOrElse(convId, convId),
+                            displayName = r.displayName,
+                            joinedAt = r.createdAtMs,
+                            hostDeviceId = r.hostDeviceId.map(_.trim).filter(_.nonEmpty)
+                          )
+                        }
+                      desired match
+                        case Some(info) =>
+                          val changed = bot.group != Some(info)
+                          (if changed then botStore.setGroupBinding(bot.id, Some(info)) else IO.pure(Right(bot)))
+                            .flatMap {
+                              case Right(updated) =>
+                                (if changed then
+                                   setBridge(
+                                     updated.sessionId,
+                                     Some(
+                                       Json.obj(
+                                         "conversationId" -> info.conversationId.asJson,
+                                         "title" -> info.title.asJson
+                                       )
+                                     )
+                                   )
+                                 else IO.unit) *>
+                                  IO { if changed then bound += 1 }
+                              case Left(err) =>
+                                IO { failures += s"bind ${bot.id}: $err" }
+                            }
+                        case None =>
+                          // removed 行（或本 bot 无名册行）⇒ 清空（GBP-SCN-016）。
+                          val changed = bot.group.isDefined
+                          (if changed then botStore.setGroupBinding(bot.id, None) else IO.pure(Right(bot)))
+                            .flatMap {
+                              case Right(updated) =>
+                                (if changed then setBridge(updated.sessionId, None) else IO.unit) *>
+                                  IO { if changed then cleared += 1 }
+                              case Left(err) =>
+                                IO { failures += s"clear ${bot.id}: $err" }
+                            }
+                    // 🔴 读取计数的 Report **必须**在运行期构建（`.map`），不得用 `.as`：
+                    // `.as(block)` 的 block 是取值参数，会在 IO **构造期**立即求值 ——
+                    // 计数 var 还没被 traverse_ 递增，Report 恒读 (rows,0,0,Nil)。
+                    }
+                    .map { _ =>
+                      val report = Report(rowsWritten, bound, cleared, failures.toList)
+                      logger.info(
+                        s"group_bot_reconcile_done rows=$rowsWritten bound=${report.bound} cleared=${report.cleared} failed=${report.failed.size}"
+                      )
+                      Right(report)
+                    }
                 }
               }
-        }
+          }
     }
 end GroupBotReconciler
 
@@ -295,7 +308,9 @@ final class GroupBotTriggerEngine(
           botStore.list.flatMap { bots =>
             // 群绑定匹配（GBP-REQ-007）：本地 `BotRecord.group` 命中本群 + 本机托管。
             val candidates = bots.filter { b =>
-              b.group.exists(g => g.conversationId == conversationId && g.hostDeviceId.forall(h => localDeviceId.contains(h)))
+              b.group.exists(g =>
+                g.conversationId == conversationId && g.hostDeviceId.forall(h => localDeviceId.contains(h))
+              )
             }
             val matched = refs.flatMap(r => candidates.find(_.id == r.botId)).headOption
             matched match
