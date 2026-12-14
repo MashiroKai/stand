@@ -15,6 +15,21 @@ description: 引导式建 Bot——问用户想要什么样的 Bot、写一版 s
 - **脚本在哪**：本文件在 `<包目录>/skills/bot-creator/` 下，脚本是 `../../scripts/bot_api.py`
   （相对本文件；等价于 `<包目录>/scripts/bot_api.py`）。纯 stdlib，`python3` 直接跑。
   下文用 `$BOT_API` 代表这个**绝对路径**。
+- **用哪个 python**：下文命令一律写 `python3`；本机没有就换 `python`，再没有就换 `py -3`
+  —— 取第一个能用的，替换掉下文所有 `python3`。判断方法就一条（谁先打印出 `Python 3.x`
+  就用谁）：
+
+  ```bash
+  python3 --version || python --version || py -3 --version
+  ```
+
+  用法链（照这个顺序取第一个可用的）：`python3 → python → py -3`。
+  **三个都没有 ⇒ 停下，不要往下走**：不要自己装任何东西、不要让用户去猜、也不要手工拼
+  替代方案（比如直写 JSON）。用一句用户能懂的话说明并交回判断权，例如：
+
+  > 这台机器上没有 Python 3，我这个建 Bot 的小工具是用 Python 写的（只用标准库，
+  > 不用装别的依赖）。装上 Python 3 再回来，或者你直接在 Bot 页面手动建也一样。
+
 - **打哪个实例**：脚本按 `--port` > `$STAND_GATEWAY_PORT` > 实例配置 > 6138 定端口，
   按 `--home` > `$STAND_HOME` > `~/.stand` 定数据根，令牌读 `<数据根>/auth.json`。
   会话环境里这两个变量一般都有，**不必自己传**；连不上时脚本会告诉你缺什么。

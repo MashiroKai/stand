@@ -328,6 +328,24 @@ class DocumentationDrift(unittest.TestCase):
         self.assertIn("AskUserQuestion", text)
         self.assertIn("pet-creator", text)
 
+    def test_python_interpreter_fallback_is_documented(self):
+        """Windows 上不少机器只有 `python` 或 `py -3`（补批 2026-12-15 作者令）。
+
+        三件事必须写在「开跑前」里，缺一件会话就会卡住或去教用户猜：
+          ① 降级链与顺序（python3 → python → py -3）；
+          ② 一条判断命令（谁先打印 Python 3.x 就用谁）；
+          ③ 三个都没有 ⇒ 停下、说人话、不自己装东西。
+        """
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("## 开跑前", text)
+        section = text.split("## 开跑前", 1)[1].split("## 铁律", 1)[0]
+        self.assertIn("python3 → python → py -3", section)  # 顺序本身就是判据
+        self.assertIn("python3 --version || python --version || py -3 --version", section)
+        self.assertIn("停下", section)
+        self.assertIn("不要往下走", section)
+        self.assertIn("标准库", section)      # 用户面那句要交代「不用装别的依赖」
+        self.assertIn("不要让用户去猜", section)
+
 
 class PackageShape(unittest.TestCase):
     def test_manifest_is_a_loadable_project_plugin(self):
