@@ -150,21 +150,28 @@ function startWebServer({ agentName, sessionKind } = {}) {
  * ——重放腿用例（temp-real-shape-three-legs）在种缓冲前把额度耗到 0，`resetChatForActiveSession`
  * 的 tracked `getHistory` 回帧（会按 requestId 对账后**整帧重渲**）就不再把刚渲染的
  * 缓冲行洗掉（无回帧 = matchHistoryResponse 对账悬着，DOM 停在缓冲渲染面）。
+ *
+ * `processVisible`（零块角标隐藏档批 2026-12-14 续令 · 过程可见档腿）：boot 前写
+ * `nebflow_mainNonReport = '1'`（= 设置「显示过程文本」显式开）⇒ 页面不带
+ * `nf-hide-main-non-report` class，零块角标/turn-header/思考行走过程可见档口径。
+ * 需要过程可见档的用例**必须显式传**（作者令：不靠缺省档）；缺省 undefined = 缺省
+ * 隐藏档（存量 spec 逐字不变）。
  */
-export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind, agentName, viewport, historyReplies } = {}) {
+export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind, agentName, viewport, historyReplies, processVisible } = {}) {
   // temp 缺省真机形态（见上方 doc）；显式值（含 null）原样下发。
   const rowAgentName = agentName !== undefined
     ? agentName
     : (sessionKind === 'temp' ? undefined : 'Nebula');
   if (viewport) await page.setViewportSize(viewport);
-  await page.addInitScript(() => {
+  await page.addInitScript((pv) => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
     localStorage.setItem('stand_input_history', '[]');
+    if (pv) localStorage.setItem('nebflow_mainNonReport', '1');
     if (navigator.serviceWorker) {
       Object.defineProperty(navigator.serviceWorker, 'register', { value: () => Promise.resolve(), configurable: true });
     }
-  });
+  }, processVisible === true);
 
   const { server, port } = await startWebServer({ agentName: rowAgentName, sessionKind });
   page.once('close', () => {
