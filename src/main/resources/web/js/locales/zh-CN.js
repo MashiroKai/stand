@@ -505,8 +505,10 @@ export default {
   // friendGroups.js / chat/groupAskCard.js）─────────────────────────────────
   // 作者槽（群窗入站 Bot 行，fm-msg-sender-bot）：
   'messages.groupBotAuthorOwner': '{name} 的 Bot',
-  // 列表行 @Bot 角标 aria（fm-row-badge--bot；只读服务端 botMentionCount）：
-  'messages.ariaBotMentions': '{n} 条 @Bot 提及',
+  // 作者槽徽标（作者裁定 2026-12-14 14:04：写「Bot」，与列表「{name} 的 Bot」/
+  // 成员面板「群 Bot」同词；专用键 = 只作用本徽标，mentionKindLabel('bot') 单源
+  // 不动 —— @提及选择器等面维持原叫法）：
+  'messages.groupBotBadge': 'Bot',
   // 群设置抽屉 Bot 区（friendGroups.js botSec）：
   'messages.groupBotsTitle': '群 Bot',
   'messages.groupBotCreator': '创建者 {name}',

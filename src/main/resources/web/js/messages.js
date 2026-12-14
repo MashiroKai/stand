@@ -15,7 +15,6 @@ import { resolveBotIdentity, createBotIdentityPill } from './components/botIdent
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
 import { getMentionTargetsSnapshot } from './botComplete.js';
-import { mentionKindLabel } from './mentionKindLabels.js';
 // 批3（群内问题卡）：聚合卡唯一装配/解析/签名单点（js/chat/groupAskCard.js）——
 // messages.js 只做「行 → 卡视图」的数据面交接（friendRowSpec / keyedDiff /
 // appendMessage / sendGroupAskAnswer），禁复制卡内逻辑。
@@ -2078,16 +2077,9 @@ function convRow(conv) {
     b.setAttribute('aria-label', t('messages.ariaUnread', { n: unread }));
     bottom.appendChild(b);
   }
-  // 批3（群聊 Bot · GBP-SCN-001）：`@Bot ×N` 角标 —— 数据**只**取服务端
-  // `group_summaries` 单点加性键 `botMentionCount`（归一出口 `conv.botMentionCount`）。
-  // 🔴 D8 前端不得自行统计：无本地计数腿（未读消息体内的 @Bot 不在此加数，清零/累加
-  // 权威在服务端，随 GET /api/groups 刷新）。服务端键缺席（老服务端/计数为 0）⇒ 不渲染。
-  if (isGroup && Number(conv.botMentionCount) > 0) {
-    const botN = Math.floor(Number(conv.botMentionCount));
-    const bb = el('span', 'fm-row-badge fm-row-badge--bot', '@Bot ×' + (botN > 99 ? '99+' : String(botN)));
-    bb.setAttribute('aria-label', t('messages.ariaBotMentions', { n: botN }));
-    bottom.appendChild(bb);
-  }
+  // 作者令 2026-12-14 14:08：列表行不再显示「@Bot ×N」小标签（chip 整个移除）。
+  // 数据面不动：wire 加性键 `botMentionCount` 仍随 GET /api/groups 归一（friendsApi
+  // normalizeGroupRow 单点），服务端契约照收，下一批重设计可直接复用。
   meta.appendChild(bottom);
   row.appendChild(meta);
 
@@ -2820,6 +2812,9 @@ function applyGroupRoster(conv, cells) {
   // 就地回填：名册晚于首帧到达时，补齐已渲染气泡的发送者名（幂等；与备注变更重打
   // 共用 `paintGroupSenderNames` 这一条遍历，禁第二份实现）。
   paintGroupSenderNames(conv);
+  // 批 3 验收修：名册晚于首帧到达时，已渲染问题卡的答者 chip 同一因果链就地重组
+  // （chip 名与 `.fm-msg-sender` 同源 groupMemberNames ⇒ 同一次拉取的产物，零新增请求）。
+  recomposeRenderedGroupAskCards(conv);
 }
 
 /** 群名册内容签名（卡 §4② 兜底判据的群面口径：成员 id 集合的有序拼接）。
@@ -5362,15 +5357,17 @@ function fmAuthorSpec(m, conv, out) {
  *  结构 = messageRow.authorNodes 既有两件套（头像节点 + 一条发送者名行）；复合名行
  *  经 `nameNode` 交接（装配器只挂 `.fm-msg-sender` 钩子类，结构契约不破）。
  *  名字解析 = resolveBotIdentity 单点（本机 Bot 命中实时 store；他机 Bot 回落 wire
- *  name）；徽标文案 = mentionKindLabel('bot') 单点；owner 标注 = 群面标签同族
- *  （备注 > 名册名）→ wire owner.name 兜底 → 缺席不造值（标注整段省略）。 */
+ *  name）；徽标文案 = 专用键 messages.groupBotBadge（作者裁定 2026-12-14 14:04 写
+ *  「Bot」；mentionKindLabel('bot') 单源不动 = @提及选择器等面维持原叫法）；
+ *  owner 标注 = 群面标签同族（备注 > 名册名）→ wire owner.name 兜底 → 缺席不造值
+ *  （标注整段省略）。 */
 function groupBotAuthorSpec(m, conv, bot) {
   const resolved = resolveBotIdentity(bot.id, { name: bot.name || 'Bot' });
   const avWrap = el('span', 'fm-msg-avatar');
   avWrap.appendChild(renderBotAvatarNode(resolved, 28));
   const line = el('div', 'fm-msg-sender fm-msg-sender-bot');
   line.appendChild(el('span', 'fm-msg-bot-name', resolved.displayName));
-  line.appendChild(el('span', 'fm-msg-bot-tag', mentionKindLabel('bot')));
+  line.appendChild(el('span', 'fm-msg-bot-tag', t('messages.groupBotBadge')));
   const ownerName = botOwnerLabelOf(m, conv, bot);
   if (ownerName) line.appendChild(el('span', 'fm-msg-bot-owner', t('messages.groupBotAuthorOwner', { name: ownerName })));
   // 🔴 不落 `data-sender-id`：paintGroupSenderNames 的名册回填腿按该键重打**人类**
@@ -5726,6 +5723,27 @@ function recomposeGroupAskCard(conv, requestId) {
   recomposeRow(node, friendRowSpec(askMsg, conv, () => node));
   node.dataset.askSig = groupAskSigOf(askMsg, conv);
   if (atBottom) fmFollowBottom();
+}
+
+/** 批 3 验收修（答者 chip 缺名自愈）：名册晚于首帧到达时，已渲染问题卡的答者
+ *  chip 就地重组。答者名与 `.fm-msg-sender` 回填**同源** `groupMemberNames` ⇒ 挂
+ *  `applyGroupRoster` 同一条因果链（同一次拉取的产物，零新增请求、零新 CSS）；
+ *  不必再等答者行到达。只重组已渲染且落了 `askSig` 的卡行；无窗/非群/无卡 ⇒ 静默。
+ *  与 `recomposeGroupAskCard` 同形（首帧同一份 spec，keyedDiff 复用腿同构）。 */
+function recomposeRenderedGroupAskCards(conv) {
+  if (!modalEls || !conv || conv.kind !== 'group') return;
+  if (String(openConvId) !== String(conv.conversationId)) return;
+  const atBottom = isAtBottom(modalEls.flow);
+  let touched = false;
+  for (const m of chatMsgs) {
+    if (!m || m.kind !== 'ask') continue;
+    const node = modalEls.flow.querySelector(`.fm-msg[data-message-id="${CSS.escape(String(m.id))}"]`);
+    if (!node || !node.dataset.askSig) continue;
+    recomposeRow(node, friendRowSpec(m, conv, () => node));
+    node.dataset.askSig = groupAskSigOf(m, conv);
+    touched = true;
+  }
+  if (touched && atBottom) fmFollowBottom();
 }
 
 /** 群内作答提交（批3 · GBP-SCN-020）：群消息 `kind='ask_answer'`，body =

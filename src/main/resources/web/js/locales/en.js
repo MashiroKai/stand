@@ -503,7 +503,9 @@ export default {
   // ── Group Bots · batch 3 frontend (2026-12-14, task #4779; consumers = messages.js /
   // friendGroups.js / chat/groupAskCard.js) ─────────────────────────────────
   'messages.groupBotAuthorOwner': "{name}'s Bot",
-  'messages.ariaBotMentions': '{n} @Bot mentions',
+  // Author-slot badge (author ruling 2026-12-14 14:04: "Bot"). Dedicated key = only
+  // this badge; mentionKindLabel('bot') stays untouched for @-mention surfaces.
+  'messages.groupBotBadge': 'Bot',
   'messages.groupBotsTitle': 'Group Bots',
   'messages.groupBotCreator': 'Created by {name}',
   'messages.groupBotHostOnline': 'Host device online',

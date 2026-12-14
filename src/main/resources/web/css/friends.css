@@ -2713,19 +2713,14 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 
 /* ══════════════════════════════════════════════════════════════════════════
    群聊 Bot · 批3 前端（2026-12-14，任务 #4779；设计 §9 / GBP-SCN-*）。
-   三个面：① 会话列表行 @Bot ×N 角标（fm-row-badge--bot）；② 群窗入站 Bot 行的
-   作者槽（fm-msg-sender-bot，挂在既有 .fm-msg-sender 钩子类之上）；③ 群设置抽屉
-   Bot 区（fm-gs-bots）+ 群内问题卡（fm-group-ask，复用 .option-* 全局类族）。
+   面：② 群窗入站 Bot 行的作者槽（fm-msg-sender-bot，挂在既有 .fm-msg-sender
+   钩子类之上）；③ 群设置抽屉 Bot 区（fm-gs-bots）+ 群内问题卡（fm-group-ask，
+   复用 .option-* 全局类族）。
+   （原 ① 列表行 @Bot ×N 角标已按作者令 2026-12-14 14:08 移除，fm-row-badge--bot
+   随之退役。）
    🔴 取色一律走既有主题 token（sapphire / glass / color-*），零新字面量色值；
    尺寸/间距档沿用 ds-space-*/ds-fs-* 单源（check-msgstyle-single-source 门禁）。
    ══════════════════════════════════════════════════════════════════════════ */
-
-/* ① 列表行 @Bot ×N 角标：基类 = 统一计数角标（design-system.css .fm-row-badge），
-   sapphire 族变体只换色调（Bot 提及与普通未读在视觉上可分辨，位置面不变）。 */
-.fm-row-badge--bot {
-  background: rgb(var(--sapphire) / 0.14);
-  color: rgb(var(--sapphire) / 0.95);
-}
 
 /* ② 群窗入站 Bot 行作者槽：容器复用 .fm-msg-sender 的宽度/溢出面（上方规则），
    本段只排内部三件（头像 + 名 + 徽标 + 创建者标注）。 */

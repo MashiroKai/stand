@@ -7,7 +7,8 @@
 //   ② 方向按 owner 判（senderBot.owner.userId = 第二证据腿）：owner=viewer ⇒ out、
 //      他人 ⇒ in。
 //   ③ frameMessage / REST 同形透传：ws 帧与 REST 行都带 senderBot/mentions，同一结构。
-//   ④ 列表行 @Bot ×N 角标（fm-row-badge--bot，只读服务端 botMentionCount）+
+//   ④ 列表行 @Bot ×N 角标已按作者令 2026-12-14 14:08 移除（P4a 翻转为断言不渲染；
+//      wire 键 botMentionCount 仍随 normalizeGroupRow 照收）+
 //      latestBotEvent 事件行（groupSummaryEmpty 的 Bot 事件腿）。GBP-SCN-001。
 //   ⑤ 群内问题卡：同 requestId 聚合（逐题独立、答者头像+名字、已答只读态）；
 //      ask_answer 行折叠不上独立气泡。GBP-SCN-020。
@@ -18,6 +19,8 @@
 //   ⑧ 未知 kind 降级为文本（dataset.unknownKind QA 面，行不丢）。GBP-SCN-022。
 //   ⑨ 成员面板 Bot 区（档案/创建者/托管设备在线/待批/移出 + 批准流）；名册 404
 //      ⇒ 整区静默缺席（GBP-SCN-025），零报错。
+//   ⑩ 批 3 验收修（P5f）：名册晚于首帧到达 ⇒ 已渲染问题卡答者 chip 缺名态自愈
+//      （applyGroupRoster 因果链就地重组，不等答者行、零新增请求）。
 //
 // 🔴 驱动面：真 web 树（真 index.html / 真模块图 / 真 CSS）+ route 桩（REST/WS 零后端）
 //   —— 范式参照 tests/fm-chat-bridge.spec.mjs。零宿主实例依赖（不碰 :6138 / :8080）。
@@ -151,6 +154,8 @@ const MESSAGES = { 'g-1': GROUP_MSGS, 'g-2': [], 'g-3': [] };
 /** Node 侧捕获的群发请求（POST /api/groups/g-1/messages）。 */
 const SENT = [];
 const ROUTE_HITS = { botsG2: 0 };
+/** P5f 名册晚到门闩：置 Promise 则 /members 请求挂起（名册未落定态），置 null 放行。 */
+let membersHold = null;
 let srvSeq = 200;
 
 // ── 落点源（WebKit 不安全端口拒连的同款技法；全部请求仍走 page.route）──
@@ -177,7 +182,7 @@ async function newPage(browser) {
     localStorage.setItem('stand_sw', '0');
   });
 
-  await page.route('**/*', (route) => {
+  await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
@@ -260,13 +265,17 @@ async function newPage(browser) {
     m = p.match(/^\/api\/groups\/([^/]+)\/members$/);
     if (m) {
       const gid = decodeURIComponent(m[1]);
+      ROUTE_HITS[`members_${gid}`] = (ROUTE_HITS[`members_${gid}`] || 0) + 1;
       const env = MEMBERS[gid] || { selfUserId: SELF_ID, members: [] };
+      if (membersHold) await membersHold;
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(env) });
     }
     m = p.match(/^\/api\/conversations\/([^/]+)\/messages$/);
     if (m) {
       const cid = decodeURIComponent(m[1]);
       const after = Math.max(0, Math.floor(Number(url.searchParams.get('after')) || 0));
+      ROUTE_HITS[`msgs_${cid}`] = (ROUTE_HITS[`msgs_${cid}`] || 0) + 1;
+      ROUTE_HITS[`msgsAfter_${cid}_${after}`] = (ROUTE_HITS[`msgsAfter_${cid}_${after}`] || 0) + 1;
       const rows = (MESSAGES[cid] || []).filter((x) => Number.isFinite(Number(x.id)) && Number(x.id) > after);
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
     }
@@ -341,11 +350,10 @@ try {
 
   const botBadge = await page.evaluate(() => {
     const row = document.querySelector('.fm-conv-row[data-conversation-id="g-1"]');
-    const b = row && row.querySelector('.fm-row-badge--bot');
-    return b ? { text: b.textContent, aria: b.getAttribute('aria-label') } : null;
+    return { chip: row ? !!row.querySelector('.fm-row-badge--bot') : null, anyBotTag: /@Bot/i.test(row ? (row.textContent || '') : '') };
   });
-  check('P4a g-1 行 @Bot ×N 角标（只读服务端 botMentionCount=3）',
-    !!botBadge && botBadge.text === '@Bot ×3' && botBadge.aria === '3 条 @Bot 提及', JSON.stringify(botBadge));
+  check('P4a 列表行不渲染 @Bot ×N 计数 chip（作者令 2026-12-14 14:08 移除；wire 键 botMentionCount 照收不渲染）',
+    botBadge.chip === false && botBadge.anyBotTag === false, JSON.stringify(botBadge));
 
   const g3Summary = await rowText(page, '.fm-conv-row[data-conversation-id="g-3"] .fm-conv-summary');
   check('P4b g-3（无消息）摘要 = latestBotEvent 事件行（actor 有名 ⇒ 带 owner）',
@@ -369,6 +377,8 @@ try {
     return !!s && s.textContent.trim() === 'Kai';
   }, undefined, { timeout: 15000 });
 
+
+
   const r103 = await page.evaluate(() => {
     const row = document.querySelector('.fm-msg[data-message-id="103"]');
     if (!row) return null;
@@ -383,8 +393,8 @@ try {
       body: row.dataset.body,
     };
   });
-  check('P1a 入站 Bot 行作者槽：Bot 头像 + Bot 名「小红薯」+ 徽标「智能体」+ 「Kai 的 Bot」',
-    !!r103 && r103.hasAvatar && r103.botName === '小红薯' && r103.botTag === '智能体' && r103.botOwner === 'Kai 的 Bot',
+  check('P1a 入站 Bot 行作者槽：Bot 头像 + Bot 名「小红薯」+ 徽标「Bot」（作者裁定 2026-12-14 14:04）+ 「Kai 的 Bot」',
+    !!r103 && r103.hasAvatar && r103.botName === '小红薯' && r103.botTag === 'Bot' && r103.botOwner === 'Kai 的 Bot',
     JSON.stringify(r103));
   check('P1b Bot 作者行不落 data-sender-id（名册回填腿不改写 Bot 身份行）',
     !!r103 && r103.noSenderId, JSON.stringify(r103));
@@ -435,7 +445,7 @@ try {
     };
   });
   check('P3 ws 帧腿与 REST 行同形：作者槽三件 + in 方向 + 正文不丢',
-    !!rFr && rFr.dir === 'in' && rFr.botName === '小红薯' && rFr.botTag === '智能体' && rFr.botOwner === 'Kai 的 Bot' && rFr.bodyHasText,
+    !!rFr && rFr.dir === 'in' && rFr.botName === '小红薯' && rFr.botTag === 'Bot' && rFr.botOwner === 'Kai 的 Bot' && rFr.bodyHasText,
     JSON.stringify(rFr));
 
   // ── P5 群内问题卡（GBP-SCN-020）─────────────────────────────────────────
@@ -691,6 +701,58 @@ try {
   }
   check('每腿零 console error / 零 pageerror（白名单噪声之外）',
     realErrors.length === 0, realErrors.join(' | ') || `noise=${noiseSeen.length}`);
+
+  // ── P5f 名册晚到自愈（批 3 验收修；独立页 = 不扰动主流程的名册竞速时序）──────
+  // 场景（GBP-SCN-020 验收补）：群窗首帧渲染时成员名册未落定 ⇒ 答者 chip 缺名态；
+  // 名册到达（applyGroupRoster 因果链）⇒ 已渲染问题卡的答者 chip **就地**有名，
+  // 不必等答者行到达、零新增请求。
+  {
+    const { page: p2, context: ctx2 } = await newPage(browser);
+    try {
+      let releaseMembers;
+      membersHold = new Promise((r) => { releaseMembers = r; });
+      await p2.click('#messages-btn');
+      await p2.waitForSelector('.fm-conv-row[data-conversation-id="g-1"]', { timeout: 10000 });
+      await p2.click('.fm-conv-row[data-conversation-id="g-1"]');
+      await p2.waitForSelector('#fm-chat-overlay .fm-modal .fm-flow', { timeout: 10000 });
+      await p2.waitForSelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]', { timeout: 15000 });
+
+      const chipsBefore = await p2.evaluate(() => {
+        const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]');
+        const hasChip = (qid) => { const q = box && box.querySelector(`[data-question-id="${qid}"]`); return q ? !!q.querySelector('.fm-group-ask-answerer') : null; };
+        return { q1: hasChip('q1'), q2: hasChip('q2') };
+      });
+      check('P5f-a 名册未到：答者 chip 缺席（identityOf 无名 ⇒ 不造假名/不造假头像）',
+        chipsBefore.q1 === false && chipsBefore.q2 === false, JSON.stringify(chipsBefore));
+
+      membersHold = null;
+      releaseMembers();
+      await p2.waitForFunction(() => {
+        const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]');
+        const nameOf = (qid) => { const q = box && box.querySelector(`[data-question-id="${qid}"]`); const c = q && q.querySelector('.fm-group-ask-answerer'); return c ? (c.textContent || '').trim() : null; };
+        return nameOf('q1') === 'Mashiro' && nameOf('q2') === '林一舟';
+      }, undefined, { timeout: 10000 }).catch(() => {});
+      const chipsAfter = await p2.evaluate(() => {
+        const box = document.querySelector('.fm-msg[data-message-id="106"] .option-box[data-request-id="ask-1"]');
+        const nameOf = (qid) => { const q = box && box.querySelector(`[data-question-id="${qid}"]`); const c = q && q.querySelector('.fm-group-ask-answerer'); return c ? (c.textContent || '').trim() : null; };
+        return { q1: nameOf('q1'), q2: nameOf('q2') };
+      });
+      check('P5f-b 名册到达：答者 chip 就地有名（Mashiro / 林一舟；不等答者行，零新增请求）',
+        chipsAfter.q1 === 'Mashiro' && chipsAfter.q2 === '林一舟', JSON.stringify(chipsAfter));
+
+      const realErrors2 = [];
+      const noiseSeen2 = [];
+      for (const e of consoleErrors) {
+        const hit = noise.find((n) => n.re.test(e));
+        if (hit) noiseSeen2.push(hit.why);
+        else realErrors2.push(e);
+      }
+      check('P5f 页零 console error / 零 pageerror（白名单噪声之外）',
+        realErrors2.length === 0, realErrors2.join(' | ') || `noise=${noiseSeen2.length}`);
+    } finally {
+      await ctx2.close();
+    }
+  }
 } catch (err) {
   failed++;
   console.log(`FAIL  spec aborted — ${err && err.message}`);
