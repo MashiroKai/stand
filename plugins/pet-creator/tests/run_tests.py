@@ -12,8 +12,10 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "pet_sheet.py")
@@ -233,19 +235,29 @@ def t8_spec_bad_statemap(work):
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--work", default=os.path.join(HERE, ".work"))
+    # 缺省工作目录放**系统临时目录**并在收尾删掉：跑测试不许在仓库里留任何未跟踪目录
+    # （2026-12-15 验收反馈：默认 .work/ 会污染 git status）。要留证就显式给 --work。
+    ap.add_argument("--work", help="产物目录（缺省 = 系统临时目录，跑完自动删）")
+    ap.add_argument("--keep", action="store_true", help="与缺省临时目录搭配时保留产物")
     a = ap.parse_args(argv)
-    os.makedirs(a.work, exist_ok=True)
-    if not os.path.isdir(FIXTURES) or not os.listdir(FIXTURES):
-        sys.stderr.write("夹具缺失：先跑 `python3 make_fixtures.py`\n")
-        return 1
-    print("work=%s\nfixtures=%s" % (a.work, FIXTURES))
-    for fn in CASES:
-        fn(a.work)
-    print("\n=== %s ===" % ("全部通过" if not FAILS else "失败 %d 项" % len(FAILS)))
-    for f in FAILS:
-        print("  - %s" % f)
-    return 0 if not FAILS else 1
+    ephemeral = a.work is None
+    work = a.work or tempfile.mkdtemp(prefix="pet-creator-tests-")
+    os.makedirs(work, exist_ok=True)
+    try:
+        if not os.path.isdir(FIXTURES) or not os.listdir(FIXTURES):
+            sys.stderr.write("夹具缺失：先跑 `python3 make_fixtures.py`\n")
+            return 1
+        print("work=%s%s\nfixtures=%s" % (work, "（临时，跑完删）" if ephemeral and not a.keep else "", FIXTURES))
+        for fn in CASES:
+            fn(work)
+        print("\n=== %s ===" % ("全部通过" if not FAILS else "失败 %d 项" % len(FAILS)))
+        for f in FAILS:
+            print("  - %s" % f)
+        return 0 if not FAILS else 1
+    finally:
+        if ephemeral and not a.keep:
+            shutil.rmtree(work, ignore_errors=True)
+            print("已清理临时产物目录（仓库内不留痕）")
 
 
 if __name__ == "__main__":
