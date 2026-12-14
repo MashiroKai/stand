@@ -1523,12 +1523,9 @@ function buildSwitchGroup(face, opts = {}) {
   const body = document.createElement('div');
   body.className = 'mp-group-body';
 
-  if (names.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'mp-group-empty';
-    empty.textContent = t('settings.cfgCard.emptyHint');
-    body.appendChild(empty);
-  }
+  // 组内灰色空提示退役（作者令 2026-12-14 14:09「也去掉」）：settings 卡与 /model
+  // 面板组共用本 builder，同款「尚未配置提供方」提示一并去掉；未配置态由禁用
+  // 选择器的占位选项自述。
 
   const sel = document.createElement('select');
   sel.className = 'mp-group-switch';
@@ -1565,7 +1562,8 @@ function buildSwitchGroup(face, opts = {}) {
   if (opts.settings) {
     sel.id = 'imagegen-settings-select';
     sel.className = 'mp-add-select mp-settings-role-model';
-    if (names.length === 0) root.appendChild(body.firstChild);
+    // 旧「空提示 div 挪挂 root」腿随提示一并退役（14:09 令）——body 此时为空，
+    // appendChild(body.firstChild) 会以 null 崩。
     root.appendChild(sel);
   } else {
     body.appendChild(sel);
