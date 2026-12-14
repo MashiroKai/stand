@@ -146,12 +146,14 @@ class MailIdleRootSessionDeliverySpec extends FunSuite:
       (data, store, targetSid) <- fixtureData(tmp, "转交方会话", agentName = None)
       resources <- mkResources(system, tmp, llm, store)
       // 生产事故原样：Nebula → 裸 UUID（目标不活跃 ⇒ 冷激活腿）
-      result <- MailTool.call(
-        JsonObject("address" -> Json.fromString(targetSid), "message" -> Json.fromString(report)),
-        nebulaCtx(system, resources, "root-sender-sid")
-      ).attempt
+      result <- MailTool
+        .call(
+          JsonObject("address" -> Json.fromString(targetSid), "message" -> Json.fromString(report)),
+          nebulaCtx(system, resources, "root-sender-sid")
+        )
+        .attempt
       // 直投是 fire-and-forget tell：只在确已直投时等激活后的 actor 起轮
-      //（LLM 请求到位）；预修路径在此直接红、点名真异常，不烧等待。
+      // （LLM 请求到位）；预修路径在此直接红、点名真异常，不烧等待。
       _ <- result match
         case Right(Right(_)) => waitUntil(60.seconds)(llm.requests.get.map(_.nonEmpty))
         case _ => IO.unit
@@ -221,12 +223,17 @@ class MailIdleRootSessionDeliverySpec extends FunSuite:
     val io = for
       (data, store, targetSid) <- fixtureData(tmp, "转交方会话", agentName = Some("ghost-agent"))
       // 阻断留存面：把邮箱目录位预置成文件 ⇒ mailOnce 的 makeDir 必败
-      _ <- IO { os.makeDir.all(data / "sessions" / targetSid); os.write.over(data / "sessions" / targetSid / "mailbox", "blocker") }
+      _ <- IO {
+        os.makeDir.all(data / "sessions" / targetSid);
+        os.write.over(data / "sessions" / targetSid / "mailbox", "blocker")
+      }
       resources <- mkResources(system, tmp, llm, store)
-      result <- MailTool.call(
-        JsonObject("address" -> Json.fromString(targetSid), "message" -> Json.fromString("final report")),
-        nebulaCtx(system, resources, "root-sender-sid")
-      ).attempt
+      result <- MailTool
+        .call(
+          JsonObject("address" -> Json.fromString(targetSid), "message" -> Json.fromString("final report")),
+          nebulaCtx(system, resources, "root-sender-sid")
+        )
+        .attempt
     yield (targetSid, result)
 
     val (targetSid, attempted) = io.unsafeRunSync()
@@ -237,7 +244,10 @@ class MailIdleRootSessionDeliverySpec extends FunSuite:
       case Left(boom) =>
         fail(s"retention failure must surface as an explicit error, not a raw exception: $boom")
       case Right(Left(err)) =>
-        assert(clue(err.message).contains("MAIL_TARGET_NOT_LIVE"), s"must carry the explicit error code: ${err.message}")
+        assert(
+          clue(err.message).contains("MAIL_TARGET_NOT_LIVE"),
+          s"must carry the explicit error code: ${err.message}"
+        )
         assert(clue(err.message).contains(targetSid.take(8)), s"must name the target session: ${err.message}")
         assert(
           clue(err.message).toLowerCase.contains("retry") || clue(err.message).contains("重试"),

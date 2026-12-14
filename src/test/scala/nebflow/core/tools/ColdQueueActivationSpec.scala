@@ -300,9 +300,11 @@ class ColdQueueActivationSpec extends FunSuite:
       // 固定 1s 睡眠在慢机上先到 ⇒ persisted=0 假红（turn-ended 晚于断言实测）。
       // 等首轮 marker 真正落盘，再留窗观察可能的重复注入轮；断言逐字不动。
       _ <- waitUntil(45.seconds)(
-        sessionStore.loadMessagesForSession(meta.id).map(
-          _.exists(_.content.fold(identity, _.mkString).contains("DUP_TASK_MARKER"))
-        )
+        sessionStore
+          .loadMessagesForSession(meta.id)
+          .map(
+            _.exists(_.content.fold(identity, _.mkString).contains("DUP_TASK_MARKER"))
+          )
       )
       _ <- IO.sleep(2.seconds) // let a potential duplicate turn run
       persisted <- sessionStore.loadMessagesForSession(meta.id)

@@ -1188,7 +1188,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
         address,
         event,
         kind = "mail",
-        identity = s"mail-${ctx.sessionId.getOrElse("anon")}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString.take(8)}",
+        identity =
+          s"mail-${ctx.sessionId.getOrElse("anon")}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString.take(8)}",
         producer = "mail"
       )
       .handleErrorWith(e => IO.pure(SessionMailbox.MailResult.Failed(e.getMessage)))
