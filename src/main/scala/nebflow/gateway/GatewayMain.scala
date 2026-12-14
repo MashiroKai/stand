@@ -3112,6 +3112,10 @@ object GatewayMain extends IOApp:
                                                               )
                                                               tsDiscoveryRef.set(Some(tsDiscovery)) *>
                                                                 daemonServiceRef.set(Some(daemonService)) *>
+                                                                // 录音面板批 1（2026-12-14）：启动即恢复
+                                                                // 后台转写任务（火山凭远端任务号续轮，
+                                                                // OpenAI 兼容腿标记 INTERRUPTED 可重试）。
+                                                                RecordingPanel.initialize(wsHub).void *>
                                                                 ConnGuard.create(connGuardLogger).flatMap { connGuard =>
                                                                   val wsb = wsbRef
                                                                     .get()
