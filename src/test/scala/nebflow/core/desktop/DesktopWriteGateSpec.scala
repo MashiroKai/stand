@@ -198,7 +198,11 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
         DesktopWriteGate.CodeBusy,
         "another session's active hold denies before the card"
       )
-      assertEquals(dAgain, DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll), "freed lease re-acquires")
+      assertEquals(
+        dAgain,
+        DesktopWriteGate.PreCardOutcome.Allow(DesktopWriteGate.CodeAllowAll),
+        "freed lease re-acquires"
+      )
   }
 
   // ══════════ 4. 档位（R1：编辑放行不豁免；全部放行 ⇒ Allow）══════════
