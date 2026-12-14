@@ -187,7 +187,8 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
 /* 显示集中优化批（作者令 2026-12-14 23:00）：.bgagent-history-bar / .bgagent-load-more-btn
    / .bgagent-history-end / .bgagent-vspacer-* / .bgagent-md-expand-btn 五块随
    「虚拟列表 + 正文截断」整件退役——「加载更早消息」改为复用主会话那一枚
-   .history-loader + .history-spinner（css/chat.css 单源），不再有第二套版式。 */
+   .history-loader + .history-spinner（css/chat.css 单源），不再有第二套版式。
+   （.bgagent-md-expand-btn 的两条规则同批删净，只留共享的 .ds-tool-expand-more。） */
 .bgagent-overlay .flow-agent-chat {
   overflow-anchor: none;
   overflow-x: hidden;
@@ -217,7 +218,9 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
 .bgagent-stats .bgagent-stat-diff .nf-dc-diff-add { color: var(--status-success-icon); }
 .bgagent-stats .bgagent-stat-diff .nf-dc-diff-del { color: var(--status-error-icon); }
 .bgagent-stats .bgagent-stat-tokens { color: var(--ds-text-muted); }
-.bgagent-md-expand-btn,
+/* 工具卡「展开更多」（主会话工具块那枚 .ds-tool-expand-more，本弹窗沿用）：
+   正文折起件 .bgagent-md-expand-btn 已随「消息完整显示」批整件删除，
+   本块只剩共享的这一半。 */
 .ds-tool-expand-more {
   display: inline-flex; align-items: center;
   margin-top: var(--ds-space-2);
@@ -229,7 +232,6 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   font-size: var(--ds-fs-meta);
   cursor: pointer;
 }
-.bgagent-md-expand-btn:hover,
 .ds-tool-expand-more:hover {
   color: var(--color-text);
 }
