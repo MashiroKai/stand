@@ -1485,9 +1485,9 @@ export default {
   'modelRules.applied': 'Applied',
   'modelRules.rejected': 'Validation failed; not saved',
   // The whole settings "switch" era (2026-11-21) is retired: the toggle and its two current-state
-  // lines (model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate), the category
-  // tabs (settings.modelRoleTabs) and the full-sentence note settings.modelModeUnifiedNote are
-  // deleted at the root in the 2026-12-14 residual cleanup batch.
+  // lines (model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate) and the
+  // category tabs (settings.modelRoleTabs) are deleted at the root in the 2026-12-14 residual
+  // cleanup batch (the full-sentence note settings.modelModeUnifiedNote retired earlier).
   // /model panel (modelcfg Phase 1)
   'model.title': 'Models',
   'model.modeUnified': 'All follow default Bot',

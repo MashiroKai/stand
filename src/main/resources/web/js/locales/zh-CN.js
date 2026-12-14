@@ -1430,8 +1430,8 @@ export default {
   'modelRules.applied': '已应用',
   'modelRules.rejected': '校验未通过，未保存',
   // 模型设置页 switch 档（2026-11-21）整列退役（2026-12-14 清残留批）：开关 + 当前态两行
-  // （model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate）、类别页签
-  // （settings.modelRoleTabs）与整句注记 settings.modelModeUnifiedNote 一并连根拔除，
+  // （model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate）与类别页签
+  // （settings.modelRoleTabs）连根拔除（整句注记 settings.modelModeUnifiedNote 早前已退），
   // 防复活钉 = tests/model-chain-slim.spec.mjs。
   // /model 面板文案（modelcfg Phase 1）
   'model.title': '模型配置',
