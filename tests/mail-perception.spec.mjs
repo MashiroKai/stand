@@ -165,23 +165,42 @@ test.describe('面板脸', () => {
     await context.close();
   });
 
-  test('P1b 面板锚定入口按钮（作者令 2026-10-26）：右缘对齐按钮右缘 + 顶缘贴按钮下缘', async ({ browser }) => {
+  test('P1b 面板锚定：入口按钮退役后走固定位（真 DOM），有入口钮时右缘对齐 + 贴钮上方', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate(() => {
       window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/entries', data: { entries: [], serverTime: 1 } });
-      // 入口按钮锚定：harness 初始化时 wirePanelButton 已造好真 #perception-btn
-      // （body 兜底腿）——直接把它钉到右下角（32×32 固定钮），量它量面板。
-      const b = document.getElementById('perception-btn');
-      b.style.cssText = 'position:fixed;right:60px;bottom:40px;width:32px;height:32px;';
     });
+    // ① 真 DOM 现状（Phase 2「顶部邮件入口已移除」）：wirePanelButton() 把
+    //    #perception-btn 删掉（perception.js:220-224），锚定腿因此走「按钮缺席 ⇒
+    //    固定位 top56/right16」的回退支。旧版用例假设该按钮还在，直接取它测宽高
+    //    ⇒ null.style 崩（既有红，2026-12-15 对齐真 DOM 修）。
+    const retired = await page.evaluate(() => document.getElementById('perception-btn') === null);
+    expect(retired, '入口按钮已由 wirePanelButton() 移除（Phase 2 裁定）').toBe(true);
     await page.evaluate(() => window.__openPanel());
+    const fallback = await page.evaluate(() => {
+      const p = document.getElementById('perception-panel').getBoundingClientRect();
+      return { top: Math.round(p.top), right: Math.round(innerWidth - p.right), vw: innerWidth, vh: innerHeight, pw: p.width, ph: p.height };
+    });
+    expect(fallback.top, '按钮缺席 ⇒ 固定位 top=56').toBe(56);
+    expect(fallback.right, '按钮缺席 ⇒ 固定位 right=16').toBe(16);
+    expect(fallback.pw, '面板不越视口右缘').toBeLessThanOrEqual(fallback.vw);
+    expect(fallback.ph, '面板不越视口下缘').toBeLessThanOrEqual(fallback.vh);
+
+    // ② 锚定数学仍被钉住（有权入口钮时）：把一枚 32×32 入口钮钉到右下角，
+    //    重开面板 ⇒ 右缘对齐钮右缘 + 下方放不下则整体翻到钮上方（作者令 2026-10-26）。
+    await page.evaluate(() => {
+      let b = document.getElementById('perception-btn');
+      if (!b) { b = document.createElement('button'); b.id = 'perception-btn'; document.body.appendChild(b); }
+      b.style.cssText = 'position:fixed;right:60px;bottom:40px;width:32px;height:32px;';
+      // 面板开着时 resize 会重跑 positionPanel（产品自身的重定位腿）——不必重开面板
+      window.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForTimeout(150);
     const anchored = await page.evaluate(() => {
       const btn = document.getElementById('perception-btn').getBoundingClientRect();
       const p = document.getElementById('perception-panel').getBoundingClientRect();
-      return { btnRight: btn.right, btnBottom: btn.bottom, pRight: p.right, pTop: p.top, vw: innerWidth };
+      return { btnRight: btn.right, btnBottom: btn.bottom, pRight: p.right, pTop: p.top };
     });
-    // 按钮贴近视口底（40px 缝 + 面板高 ~200）⇒ 下方放不下 → 翻到按钮上方；
-    // 右缘对齐恒成立（本批钉面）；顶缘 = 按钮上缘 − 8 缝 − 面板高 ≤ 按钮下缘 + 8。
     expect(Math.abs(anchored.pRight - anchored.btnRight), '面板右缘对齐入口按钮右缘').toBeLessThanOrEqual(2);
     expect(anchored.pTop, '下方放不下 → 整体翻按钮上方（顶缘高于按钮下缘）').toBeLessThan(anchored.btnBottom);
     expect(pageErrors).toEqual([]);
