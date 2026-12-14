@@ -87,7 +87,6 @@ import { toggleHTML, setToggleState } from './toggle.js';
 import { HHMM_RE, toMin, rangeTriggerHTML, paintRangeTrigger, attachTimeTriggers } from './timeWheel.js';
 import { authHeaders } from './flowHelpers.js';
 import { renderMigrationSection, refreshMigrationStatus, bindMigrationEvents } from './migrationPanel.js';
-import { mountDesktopWriteSection } from './desktopWriteSettings.js';
 import { preloadModelCapabilities, renderVisionBadge } from './modelCapabilities.js';
 import { renderAppearanceSection, bindAppearanceEvents } from './orbSettingsUI.js';
 // 骨架卡（audit ②27，2026-10-25）：初次进会话（历史未加载完）的 loading 占位泡。
@@ -566,7 +565,6 @@ let ttlAdvanceExpanded = false;
 /** 模型回退链节上一任卸载函数（配置面风格统一批②：renderSettings 重渲前
  *  先卸上一任 mountModelChainSection 的监听，不叠订阅）。 */
 let modelChainUnmount = /** @type {(() => void)|null} */ (null); let safetyDefaultUnmount = /** @type {(() => void)|null} */ (null);
-let desktopWriteUnmount = /** @type {(() => void)|null} */ (null);
 
 /** Backend defaults — mirrors ToolResultTtlConfig.parseStrict bounds. Used
  *  both for rendering before the first echo and for local pre-validation. */
@@ -1008,10 +1006,6 @@ export function renderSettings() {
         <div id="model-chain-section-body"></div>
       </div>` })}
     ${setCard({ id: 'safety-default-section', body: `<div id="safety-default-section-body"></div>` })}
-    <!-- CU 写类管理面板：卡内标题撤除 —— 折叠入口行本身就是「桌面操作（CU）」标题
-         + 状态摘要 + 展开箭头（作者 2026-12-13 21:10「这个面板要做成点击展开的，而不是
-         直接显示」）；同一句词面不在卡上出现两次（同栏目名去重口径）。 -->
-    ${setCard({ id: 'desktop-write-section', body: `<div id="desktop-write-section-body"></div>` })}
       <!-- 🔴 provider-add-tabs 批（2026-11-06 作者令）：原 Jev 卡（setNavRow
            #jev-advance-toggle + #jev-advance-body）与生图卡（#imagegen-advance-toggle
            + #imagegen-section-wrap）两节随三入口统一整件退役——生图收进上方唯一
@@ -1113,10 +1107,6 @@ export function renderSettings() {
     : () => {};
   safetyDefaultUnmount?.();
   safetyDefaultUnmount = mountSafetyDefaultSection(document.getElementById('safety-default-section-body'));
-  // CU 写类管理面板（cu-bu-gaps-20261213 · 作者拍板 P2 方案 A：设置页单点落位）：
-  // 配置（开关/上限）+ 实时管控（急停/解锁/放行）+ 每会话熔断快照同屏；重渲先卸再挂。
-  desktopWriteUnmount?.();
-  desktopWriteUnmount = mountDesktopWriteSection(document.getElementById('desktop-write-section-body'));
   // 设置页 apikey 明文回读预取（作者令 2026-10-27「设置里配置的 apikey 直接
   // 显示」）：进页即拉已存 provider key 真值（owner 鉴权单点
   // GET /api/config/provider-keys；providersUi 模块内 60s 缓存 + 单飞），编辑

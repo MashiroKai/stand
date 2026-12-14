@@ -16,7 +16,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 private[nebflow] final class BrowserScreencast(
   send: (String, Json) => Unit,
   onFailure: () => Unit = () => (),
-  onFrame: (String, Json) => Unit = (_, _) => ()
+  onFrame: (String, Json) => Unit = (_, _) => (),
+  // cu-align-1（2026-12-14）：围观泵 everyNthFrame=2（隔帧抽取，降 CDP→引擎流量）；
+  // 接管独占泵缺省 1（低延迟不受影响）。
+  everyNthFrame: Int = 1
 ) extends BrowserFrameSource:
   private val stopped = new AtomicBoolean(false)
   private val frames = new BrowserFramePump
@@ -31,7 +34,7 @@ private[nebflow] final class BrowserScreencast(
         "quality" -> 60.asJson,
         "maxWidth" -> 1280.asJson,
         "maxHeight" -> 1280.asJson,
-        "everyNthFrame" -> 1.asJson
+        "everyNthFrame" -> math.max(1, everyNthFrame).asJson
       )
     )
 

@@ -412,9 +412,8 @@ export function renderPermDetail(host, detail, t, opts = {}) {
     mountCmdFold(frag, pre, bodyText.split('\n').length, t);
   }
 
-  // ①′ 写类门控行（cu-write-card 批 · 样张第二事实行）：「写类门控 · 逐条确认」
-  //    （引擎 reason.label；缺省回落 i18n）+「本会话第 N 次 / 熔断上限 L 次」
-  //    （引擎 cardExtra.write 计数；缺席时只给标签——不猜数）。
+  // ①′ 写类门控行（cu-write-card 批 · 样张第二事实行；cu-align-1 2026-12-14 起仅
+  //    「写类门控 · 逐条确认」标签——第 N 次/熔断上限计数随熔断退役，不再渲染）。
   //    横幅上给的是**动词名**（levelLabel，见 chat.js 写类分支），规则标签不被横幅
   //    承载 ⇒ 这一行不复用 labelShown 跳过逻辑，恒渲染（写类卡的事实互斥分工）。
   if (write) {
@@ -425,13 +424,6 @@ export function renderPermDetail(host, detail, t, opts = {}) {
     gl.textContent = (reason && typeof reason.label === 'string' && reason.label)
       || t('perm.detail.write.gateLabel');
     gate.appendChild(gl);
-    const n = write.sessionCount;
-    const limit = write.breakerLimit;
-    if (Number.isFinite(Number(n)) && Number.isFinite(Number(limit))) {
-      const gc = document.createElement('span');
-      gc.textContent = t('perm.detail.write.count', { n: String(n), limit: String(limit) });
-      gate.appendChild(gc);
-    }
     frag.appendChild(gate);
   }
 
@@ -455,8 +447,9 @@ export function renderPermDetail(host, detail, t, opts = {}) {
 
   // ③ 作用域（细节小字，置于理由行之下）：**一行**轻量键值（设备 / 工作目录 / 目标路径），不装边框盒子。
   //    目标路径**只在这里**出现一次（正文块不再重复印）。
-  //    写类卡换写类 scope 面（样张第三事实行）：scope single-action · {sec}s 未决自动拒绝
-  //    · 宿主名单命中永不弹卡直接拒绝 —— 设备/目录/路径键对写类动词无意义（目标是窗口）。
+  //    写类卡换写类 scope 面：scope single-action · 宿主名单命中永不弹卡直接拒绝
+  //    —— 设备/目录/路径键对写类动词无意义（目标是窗口）。
+  //    （cu-align-1：{sec}s 未决自动拒绝一句随专属卡超时退役，不再渲染。）
   if (write) {
     const row = document.createElement('div');
     row.className = 'perm-scope';
@@ -476,8 +469,6 @@ export function renderPermDetail(host, detail, t, opts = {}) {
       return item;
     };
     row.appendChild(mkItem('scope', String(write.scope || 'single-action'), true));
-    const sec = Number(write.timeoutSec) || 300;
-    row.appendChild(mkItem('', '· ' + t('perm.detail.write.timeoutNote', { sec: String(sec) }), false));
     row.appendChild(mkItem('', '· ' + t('perm.detail.write.hostNote'), false));
     frag.appendChild(row);
   } else if (scope) {

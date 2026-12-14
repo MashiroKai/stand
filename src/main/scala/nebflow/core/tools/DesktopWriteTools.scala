@@ -4,26 +4,28 @@ import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.browser.BrowserSecretRef
-import nebflow.core.desktop.{DesktopPolicy, DesktopWrite, DesktopWriteGate}
+import nebflow.core.desktop.{DesktopPolicy, DesktopWrite, DesktopWriteGate, DesktopWriteLease}
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * cu-write-gate（2026-12-02）· CU 写类五动词一等工具面
+ * cu-align-1（2026-12-14）· CU 写类五动词一等工具面（zcode 对齐精简门）
  *
  * desktop_click / desktop_type / desktop_key / desktop_scroll（写）+ desktop_focus（写类前置）。
  * 执行体 = nebflow.core.desktop.DesktopWrite（PowerShell+UIA 语义优先，SendInput 兜底）。
  *
- * 门控四件（设计稿 §四，作者 12-02 01:58 答卡）：本面是**执行半边**——
- *  ① 验身（宿主永拒/开关/管理面/凭据形状）与 ② 审批（确认卡）在引擎判定链
+ * 门控两件（cu-align-1）：本面是**执行半边**——
+ *  ① 验身（宿主永拒/管理面/凭据形状）与 ② 审批（确认卡/档位）在引擎判定链
  *     AgentSessionExecution.permissionDecision 的写类门前置（卡之前拒绝）；
- *  ③ 审计落账（events/desktop-write.jsonl，内容永不落账）与 ④ 熔断（3 次/会话 +
- *     连败 2 次停 10 分钟）在本面与判定链两侧记账。
+ *  ③ 审计落账（events/desktop-write.jsonl，内容永不落账）在本面与判定链两侧记账；
+ *  ④ CU 单实例租约（DesktopWriteLease）在卡前判定与执行半边双侧核验——执行半边
+ *     再核一次是纵深防御：卡批准到执行之间租约可能已易主（fail-closed）。
  * 本面**再跑一遍静态门**（防绕过判定链的直调；纵深防御），通过后执行并落账。
+ * （前身 cu-write-gate 的熔断/急停/CU 专属放行已退役——判定链口径见 DesktopWriteGate。）
  *
  * 授权面：同观测六动词——computer-use 插件 `org.nebflow/engine-tools` 声明
  * （PluginRegistry.EngineToolsByPlugin 分域），挂载即授权，不进默认工具面。
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/** 写类五动词共用基座：身份/静态门 → 熔断 → 执行 → 审计 → 错误收口。 */
+/** 写类五动词共用基座：身份/静态门 → CU 租约 → 执行 → 审计 → 错误收口。 */
 abstract class DesktopWriteVerbTool extends Tool:
 
   override def requiresTrustedExecutionIdentity: Boolean = true
@@ -41,7 +43,7 @@ abstract class DesktopWriteVerbTool extends Tool:
 
   /** 密码框红线文案（执行时探针命中 IsPassword；统一口径不回显控件名）。 */
   protected def passwordRefusal: String =
-    s"${DesktopWriteGate.CodePassword}: 目标控件是密码框（UIA IsPassword=true）——按凭据红线拒绝，未输入任何内容，已落账并计入熔断。"
+    s"${DesktopWriteGate.CodePassword}: 目标控件是密码框（UIA IsPassword=true）——按凭据红线拒绝，未输入任何内容，已落账。"
 
   /** 拒绝收口：审计一行（result=denied）+ ToolError。 */
   protected def deny(
@@ -63,7 +65,6 @@ abstract class DesktopWriteVerbTool extends Tool:
     execLevel: String
   ): IO[Unit] =
     val sid = ctx.sessionId.getOrElse("")
-    val snap = DesktopWriteGate.DesktopWriteBreaker.snapshot(sid)
     val row = DesktopWriteGate.auditJson(
       ts = DesktopWriteGate.nowStamp,
       verb = verb,
@@ -76,9 +77,7 @@ abstract class DesktopWriteVerbTool extends Tool:
       execLevel = execLevel,
       result = result,
       code = code,
-      ms = ms,
-      sessionCount = snap.approved,
-      consecFail = snap.consecFail
+      ms = ms
     )
     DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
@@ -86,61 +85,45 @@ abstract class DesktopWriteVerbTool extends Tool:
         .info(DesktopWriteGate.auditLine(verb, sid, result, code, ms))
         .handleErrorWith(_ => IO.unit)
 
-  /** 共用骨架：身份 → 静态门（纵深防御）→ 熔断 → 动词本体（body 自带执行记账）。 */
+  /** 共用骨架：身份 → 静态门（纵深防御）→ CU 租约（执行半边复验）→ 动词本体。 */
   protected def guarded(ctx: ToolContext)(input: JsonObject)(
     body: => IO[Either[ToolError, String]]
   ): IO[Either[ToolError, String]] =
     val callerOk = DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId)
-    DesktopWriteGate.writeEnabled.flatMap { switchOn =>
-      DesktopWriteGate.staticCheck(callerOk, switchOn, verb, input) match
-        case DesktopWriteGate.StaticDecision.Deny(code, message) => deny(code, message, input, ctx)
-        case DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
-          val sid = ctx.sessionId.getOrElse("")
-          // cu-stage2 P2：急停面在熔断之前（作者动作最急；命中不出卡零执行并落账）。
-          DesktopWriteGate.KillSwitch.blockedCode(sid) match
-            case Some(killCode) => deny(killCode, DesktopWriteGate.KillSwitch.blockedMessage(killCode), input, ctx)
-            case None =>
-              // cu-bu-gaps-20261213：上限随配置读取（缺省 3 / 夹 1–50），封闸语义不变。
-              DesktopWriteGate.sessionLimit.flatMap { limit =>
-                DesktopWriteGate.DesktopWriteBreaker.blockedCode(sid, limit) match
-                  case Some(code) =>
-                    val msg = code match
-                      case DesktopWriteGate.CodeBreakerPaused =>
-                        s"写类熔断：本会话连续失败 ${DesktopWriteGate.ConsecutiveFailureLimit} 次，暂停 ${DesktopWriteGate.DesktopWriteBreaker.pauseRemainingSec(sid)}s（连败停 10 分钟）。"
-                      case _ =>
-                        s"写类熔断：本会话已达执行上限 $limit 次，写类全停（解锁需作者侧操作）。"
-                    deny(code, msg, input, ctx)
-                  case None => body
-              }
-    }
+    DesktopWriteGate.staticCheck(callerOk, verb, input) match
+      case DesktopWriteGate.StaticDecision.Deny(code, message) => deny(code, message, input, ctx)
+      case DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
+        // cu-align-1：单实例租约在执行半边复验（卡批准→执行之间租约可能已易主；
+        // blockedCode 对持锁会话即续租）。命中不出执行零执行并落账。
+        DesktopWriteLease.blockedCode(ctx.sessionId.getOrElse("")) match
+          case Some((code, message)) => deny(code, message, input, ctx)
+          case None => body
 
-  /** 执行 + 记账（approved 计数 → 执行 → executed 成败 → 审计）。 */
+  /** 执行 + 审计（执行收尾 touch 租约空闲钟；内容永不落账）。 */
   protected def execAndAudit(
     input: JsonObject,
     ctx: ToolContext
   )(run: IO[Either[String, DesktopWrite.ExecOutcome]]): IO[Either[ToolError, String]] =
     val sid = ctx.sessionId.getOrElse("")
     val started = System.currentTimeMillis()
-    DesktopWriteGate.DesktopWriteBreaker.recordApproved(sid)
+    // cu-align-1：围观泵提升——执行前后各 poke 一次，观察端立即采帧并持 ACTIVE 窗。
+    nebflow.core.desktop.CuWatchSignal.poke()
     run.flatMap {
       case Right(outcome) =>
         val ms = System.currentTimeMillis() - started
-        DesktopWriteGate.DesktopWriteBreaker.recordExecuted(sid, ok = true)
-        val snap = DesktopWriteGate.DesktopWriteBreaker.snapshot(sid)
-        audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level).flatMap {
-          _ =>
-            DesktopWriteGate.sessionLimit.map { limit =>
-              Right(
-                s"$verb executed: execLevel=${outcome.level}${
-                    if outcome.detail.nonEmpty then s" (${outcome.detail})" else ""
-                  }, ${ms}ms — " +
-                  s"本会话第 ${snap.approved}/$limit 次；审计=events/desktop-write.jsonl"
-              )
-            }
-        }
+        DesktopWriteLease.touch(sid)
+        nebflow.core.desktop.CuWatchSignal.poke()
+        audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
+          .as(
+            Right(
+              s"$verb executed: execLevel=${outcome.level}${
+                  if outcome.detail.nonEmpty then s" ($outcome.detail)" else ""
+                }, ${ms}ms — 审计=events/desktop-write.jsonl"
+            )
+          )
       case Left(err) =>
         val ms = System.currentTimeMillis() - started
-        DesktopWriteGate.DesktopWriteBreaker.recordExecuted(sid, ok = false)
+        DesktopWriteLease.touch(sid)
         val realCode =
           if err.startsWith(DesktopWriteGate.CodePassword) then DesktopWriteGate.CodePassword
           else if err.startsWith(DesktopWriteGate.CodeTargetMissing) then DesktopWriteGate.CodeTargetMissing
@@ -171,7 +154,7 @@ object DesktopClickTool extends DesktopWriteVerbTool:
   override def verb: String = Name
 
   override def description: String =
-    """Click on the desktop (WRITE VERB — per-action confirmation card; host/forbidden targets are refused BEFORE the card). Target: `app` (process name) and/or `window` (title substring); position by coordinates `x`,`y` (screen points) or by `control` name (UIA semantic Invoke preferred, SendInput coordinate fallback). Focus precondition: the target window must accept foreground first — focus failure aborts the action. Password controls are refused (UIA IsPassword). One audit line per action; typed/clicked content is never logged. Session breaker: max 3 executed write actions per session; 2 consecutive failures pause writes for 10 minutes."""
+    """Click on the desktop (WRITE VERB — per-action confirmation card; host/forbidden targets are refused BEFORE the card). Target: `app` (process name) and/or `window` (title substring); position by coordinates `x`,`y` (screen points) or by `control` name (UIA semantic Invoke preferred, SendInput coordinate fallback). Focus precondition: the target window must accept foreground first — focus failure aborts the action. Password controls are refused (UIA IsPassword). One audit line per action; typed/clicked content is never logged. The desktop is single-instance: while another session is using it, the action is refused with CU-BUSY — retry later."""
 
   override def inputSchema: JsonObject =
     obj(
@@ -211,7 +194,7 @@ object DesktopTypeTool extends DesktopWriteVerbTool:
   override def verb: String = Name
 
   override def description: String =
-    """Type text into the focused control of a desktop window (WRITE VERB — per-action confirmation card; host/forbidden targets and credential-shaped text are refused BEFORE the card). Target: `app` and/or `window`; the window is brought to foreground first (focus failure aborts). Text lands in the CURRENTLY FOCUSED control (UIA ValuePattern preferred, escaped SendInput fallback). `text` may be a `secret:<name>` reference — resolved engine-side, the value never enters the model, the card (chars count only) or the audit log. Password controls are refused (UIA IsPassword). Session breaker applies (3/session, 2 consecutive failures → 10 min pause)."""
+    """Type text into the focused control of a desktop window (WRITE VERB — per-action confirmation card; host/forbidden targets and credential-shaped text are refused BEFORE the card). Target: `app` and/or `window`; the window is brought to foreground first (focus failure aborts). Text lands in the CURRENTLY FOCUSED control (UIA ValuePattern preferred, escaped SendInput fallback). `text` may be a `secret:<name>` reference — resolved engine-side, the value never enters the model, the card (chars count only) or the audit log. Password controls are refused (UIA IsPassword). The desktop is single-instance: while another session is using it, the action is refused with CU-BUSY — retry later."""
 
   override def inputSchema: JsonObject =
     obj(
@@ -252,7 +235,7 @@ object DesktopKeyTool extends DesktopWriteVerbTool:
   override def verb: String = Name
 
   override def description: String =
-    """Send a key sequence to the current foreground window (WRITE VERB — per-action confirmation card). `keys` uses named tokens joined by `+`: Enter, Tab, Esc, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up/Down/Left/Right, F1-F12, Space; modifiers Ctrl/Alt/Shift combine with a key (Ctrl+C, Alt+F4, Shift+Tab). Unknown multi-char tokens are REFUSED — this verb cannot type free text (use desktop_type). Credential-shaped sequences are refused before the card. Session breaker applies."""
+    """Send a key sequence to the current foreground window (WRITE VERB — per-action confirmation card). `keys` uses named tokens joined by `+`: Enter, Tab, Esc, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up/Down/Left/Right, F1-F12, Space; modifiers Ctrl/Alt/Shift combine with a key (Ctrl+C, Alt+F4, Shift+Tab). Unknown multi-char tokens are REFUSED — this verb cannot type free text (use desktop_type). Credential-shaped sequences are refused before the card. The desktop is single-instance: busy → CU-BUSY."""
 
   override def inputSchema: JsonObject =
     obj(
@@ -284,7 +267,7 @@ object DesktopScrollTool extends DesktopWriteVerbTool:
   override def verb: String = Name
 
   override def description: String =
-    """Scroll a desktop window (WRITE VERB — per-action confirmation card). Target: `app` and/or `window` (brought to foreground first — focus failure aborts). `direction` up|down (default down), `amount` wheel notches (default 3; UIA ScrollPattern small-increment preferred, SendInput wheel fallback). Session breaker applies."""
+    """Scroll a desktop window (WRITE VERB — per-action confirmation card). Target: `app` and/or `window` (brought to foreground first — focus failure aborts). `direction` up|down (default down), `amount` wheel notches (default 3; UIA ScrollPattern small-increment preferred, SendInput wheel fallback). The desktop is single-instance: busy → CU-BUSY."""
 
   override def inputSchema: JsonObject =
     obj(
@@ -313,7 +296,7 @@ object DesktopFocusTool extends DesktopWriteVerbTool:
   override def verb: String = Name
 
   override def description: String =
-    """Bring a target window to the foreground (WRITE-CLASS PRECONDITION VERB — per-action confirmation card; host/forbidden targets refused BEFORE the card). Target: `app` (process name) and/or `window` (title substring). UIA SetFocus + foreground process verification; failure is reported (and breaker-counted) rather than retried. Use before typing/scrolling when you want to verify focusability as its own step. Session breaker applies."""
+    """Bring a target window to the foreground (WRITE-CLASS PRECONDITION VERB — per-action confirmation card; host/forbidden targets refused BEFORE the card). Target: `app` (process name) and/or `window` (title substring). UIA SetFocus + foreground process verification; failure is reported rather than retried. Use before typing/scrolling when you want to verify focusability as its own step. The desktop is single-instance: busy → CU-BUSY."""
 
   override def inputSchema: JsonObject =
     obj(

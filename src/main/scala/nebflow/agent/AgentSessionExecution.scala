@@ -3000,11 +3000,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       if outcome.allowed then PermissionDecision.Allow else PermissionDecision.AskMcp(outcome)
                     )
                 case None =>
-                  // cu-write-gate 批（2026-12-02）：写类五动词（click/type/key/scroll/focus）
-                  // 在 isReversible **之前**改走写类门（同 McpToolGate 的插点纪律：内置工具
-                  // 非写类名字走原路径逐字不变）。门内顺序 = 身份 → 全局开关（默认关）→
-                  // 宿主永拒 → 禁区（管理面/凭据形状）→ 只读禁区探针（密码框）→ 熔断；
-                  // 全过 ⇒ Ask（最高审确认卡），任一命中 ⇒ Deny（先于卡拒绝并落账）。
+                  // cu-write-gate 批（2026-12-02）；cu-align-1（2026-12-14）精简：
+                  // 写类六动词（click/type/key/scroll/focus/record）在 isReversible
+                  // **之前**改走写类门（同 McpToolGate 的插点纪律：内置工具非写类
+                  // 名字走原路径逐字不变）。门内顺序 = 身份 → 宿主永拒/管理面/
+                  // 凭据形状（静态）→ CU 租约（他会话持有 ⇒ CU-BUSY，先于卡）→
+                  // 只读禁区探针（密码框/目标存在性/标题复跑宿主）→ 档位（盾牌
+                  // 全部放行 ⇒ Allow；确认编辑/编辑放行 ⇒ Ask——R1 编辑放行不豁免）。
+                  // 任一命中 ⇒ Deny（先于卡拒绝并落账）。
                   if nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name) then
                     desktopWritePreCardDecision(
                       call,
@@ -3151,7 +3154,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   ): IO[Unit] =
     val verb = call.name
     val input = call.input
-    val snap = nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.snapshot(sessionId)
     val row = nebflow.core.desktop.DesktopWriteGate.auditJson(
       ts = nebflow.core.desktop.DesktopWriteGate.nowStamp,
       verb = verb,
@@ -3164,9 +3166,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       execLevel = "none",
       result = result,
       code = code,
-      ms = 0L,
-      sessionCount = snap.approved,
-      consecFail = snap.consecFail
+      ms = 0L
     )
     nebflow.core.desktop.DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
@@ -3175,11 +3175,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         .handleErrorWith(_ => IO.unit)
 
   /**
-   * cu-write-gate（2026-12-02）· 写类动词**卡前**判定（设计稿 §四 图 3 判定流）。
-   * 顺序：身份 → 全局开关（默认关）→ 宿主永拒/管理面/凭据形状（静态面）→ 熔断 →
-   * 只读禁区探针（解析目标窗 + 密码框形状；目标不可解析 = TARGET-NOT-FOUND 计一次
-   * 连败）→ 解析后标题复跑宿主名单（fail-closed）→ 全过 ⇒ Ask（最高审确认卡）。
-   * 每个拒绝都先落一行审计（events/desktop-write.jsonl，result=denied）再返回 Deny。
+   * cu-write-gate（2026-12-02）· 写类动词**卡前**判定；cu-align-1（2026-12-14）
+   * 精简为：身份 → 宿主永拒/管理面/凭据形状（静态面）→ CU 租约（CU-BUSY 先于卡）→
+   * 只读禁区探针（解析目标窗 + 密码框形状；目标不可解析 = TARGET-NOT-FOUND）→
+   * 解析后标题复跑宿主名单（fail-closed）→ 档位（全部放行 ⇒ Allow；否则 Ask——
+   * R1 编辑放行不豁免）。每个拒绝都先落一行审计（events/desktop-write.jsonl，
+   * result=denied）再返回 Deny。
    */
   private def desktopWritePreCardDecision(
     call: ToolCall,
@@ -3235,8 +3236,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               cwdOpt = effectiveAuthoritativeCwd(call, toolCtx)
               gateDecision = nebflow.core.tools.AgentInstructionWriteGate.evaluate(call, role, authConfig, cwdOpt)
               targetDeviceOpt = nebflow.core.tools.RealDiffPreview.resolveTargetDevice(call, Some(toolCtx))
-              // cu-bu-gaps-20261213：上限可配，卡面必须显示当前生效值。
-              writeLimit <- nebflow.core.desktop.DesktopWriteGate.sessionLimit
               diffPreviewOpt <- nebflow.core.tools.RealDiffPreview.previewIO(
                 call,
                 targetDeviceOpt,
@@ -3269,7 +3268,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               val isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
               val writeExtra =
                 if isWriteVerb then
-                  Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse(""), writeLimit))
+                  Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
                 else None
               val permDetail =
                 detail.build(
@@ -3319,13 +3318,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // （迟到回答照常生效）；到期 ⇒ 先按 requestId 精确撤回槽位
                 // （CloseRequest：关卡帧广播到所有可能显卡的窗口）再以 TimedOut
                 // 失败关闭收口。
-                // cu-write-gate 批：写类确认卡专用 120s 未决超时（设计稿 §四②），
-                // 到期引擎侧自动拒绝并落账（reason=timeout，计入连败）。
+                // cu-write-gate 批：写类卡专属未决超时——cu-align-1（2026-12-14 R2）
+                // 退役：写类卡回归通用有界等待；超时/用户拒绝仍落写类审计行
+                // （result=denied），不再计连败（熔断已退役）。
                 isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
-                writeWaitMs = nebflow.core.desktop.DesktopWriteGate.ConfirmTimeoutMs
                 decision <- AgentCore.awaitPermissionDecisionBounded(
                   deferred,
-                  if isWriteVerb then writeWaitMs else AgentCore.permissionWaitTimeoutMs,
+                  AgentCore.permissionWaitTimeoutMs,
                   markPermissionRequestTimedOut(toolCtx.sharedResources, ridOpt)
                 )
                 _ <- permissionDeferredRef.set(None)
@@ -3337,18 +3336,16 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case AgentCore.PermissionWaitOutcome.TimedOut(afterMs) =>
                     // 超时 = 失败关闭：按拒绝处理，但**不计入** #12 用户拒绝计数
                     // （非用户真实操作），结论文本写明原因与调参入口。
-                    // cu-write-gate 批：写类确认卡 120s 未决 = 引擎侧自动拒绝并落账
-                    // （reason=timeout，计入连败；设计稿 §四②）。
+                    // cu-align-1：写类卡超时照落审计行（result=denied）；不计连败。
                     val auditTimeout: IO[Unit] =
                       if isWriteVerb then
                         val sid = state.sessionId.getOrElse("")
-                        writeDenyRow(call, toolCtx, sid, "denied", nebflow.core.desktop.DesktopWriteGate.CodeTimeout) *>
-                          IO(nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sid))
+                        writeDenyRow(call, toolCtx, sid, "denied", nebflow.core.desktop.DesktopWriteGate.CodeTimeout)
                       else IO.unit
                     val r =
                       if isWriteVerb then
                         ToolExecResult(
-                          s"写类确认卡等待超时（${afterMs / 1000}s 未决，可用环境变量 NEBFLOW_DESKTOP_WRITE_CONFIRM_TIMEOUT_SEC 调整）：引擎侧自动拒绝并落账（计入连败，2 次连败将暂停写类 10 分钟；卡片保留，用户仍可迟到答复）。",
+                          s"写类确认卡等待超时（${afterMs / 1000}s 未决）：引擎侧自动拒绝并落账（卡片保留，用户仍可迟到答复）。",
                           isError = true
                         )
                       else ToolExecResult(AgentCore.permissionWaitTimedOutMessage(afterMs), isError = true)
@@ -3356,7 +3353,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   case AgentCore.PermissionWaitOutcome.Answered(approved) =>
                     if approved then executeTool(call, toolCtx)
                     else
-                      // cu-write-gate 批：写类用户拒绝 → 落账 + 计入连败（拒绝回环熔断）。
+                      // cu-align-1：写类用户拒绝 → 落审计行（拒绝不再计连败——熔断退役）。
                       val writeAudit: IO[Unit] =
                         if isWriteVerb then
                           val sid = state.sessionId.getOrElse("")
@@ -3366,8 +3363,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                             sid,
                             "denied",
                             nebflow.core.desktop.DesktopWriteGate.CodeDenied
-                          ) *>
-                            IO(nebflow.core.desktop.DesktopWriteGate.DesktopWriteBreaker.recordFailure(sid))
+                          )
                         else IO.unit
                       // #12 劝停（用户 2026-08-20 批准）：第 ≥2 次用户拒绝时注入
                       // system-reminder——对齐 retryableHint 模式，防 LLM 无限重试。

@@ -17,6 +17,7 @@ import { buildFileCard } from '../popArtifacts.js';
 import { t } from '../i18n.js';
 import { viewerControlIcon } from './shared.js';
 import { enableViewerZoom } from './zoom.js';
+import { bindPointerZoom } from './pointerZoom.js';
 import { setHtmlTree } from '../dom.js';
 import { getActiveDeviceId } from '../deviceScope.js';
 
@@ -527,31 +528,80 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     pane.replaceChildren(viewportBox, notice, disconnectOverlay, closedOverlay, textInput, pillGroup);
   }
   createIconsIn(pane);
-  let zoom = 1;
-  const updateZoom = () => {
-    image.style.maxWidth = zoom === 1 ? '' : 'none';
-    image.style.maxHeight = zoom === 1 ? '' : 'none';
-    image.style.width = zoom === 1 ? '' : '100%';
-    image.style.height = 'auto';
-    stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
-    stage.style.maxWidth = zoom === 1 ? '' : 'none';
-    if (selecting && !watch && !inputRevoked) send({ type: 'elements' });
-  };
-  if (zoomInBtn) {
-    zoomInBtn.onclick = () => {
-      zoom = Math.min(3, +(zoom + 0.5).toFixed(2));
-      updateZoom();
+  // cu-align-1（2026-12-14）：围观腿缩放/平移走共享 pointerZoom 引擎（与 cu-watch
+  // 同构：双指捏合中点锚 + 放大后单指平移 + 双击 fit⇄2x + ctrl/cmd 滚轮锚缩放）。
+  // 接管腿保持既有宽百分比模型（元素选择/点选坐标换算依赖它，不动）。
+  let gzDestroy = null;
+  if (watch) {
+    image.style.transformOrigin = '0 0';
+    let zoomMode = 'fit';
+    const applyManual = (s) => {
+      image.style.transform = `translate(${s.tx}px, ${s.ty}px) scale(${s.scale})`;
     };
+    const enterManual = (s) => {
+      zoomMode = 'manual';
+      image.style.maxWidth = 'none';
+      image.style.maxHeight = 'none';
+      image.style.width = '100%';
+      stage.style.width = '';
+      stage.style.maxWidth = '';
+      applyManual(s);
+      zoomBtn.classList.remove('is-active');
+      if (zoomInBtn) zoomInBtn.classList.add('is-active');
+    };
+    const setFit = () => {
+      zoomMode = 'fit';
+      image.style.transform = '';
+      image.style.maxWidth = '100%';
+      image.style.maxHeight = '75vh';
+      image.style.width = '100%';
+      zoomBtn.classList.add('is-active');
+      if (zoomInBtn) zoomInBtn.classList.remove('is-active');
+    };
+    const gz = bindPointerZoom(viewportBox, {
+      min: 0.25,
+      max: 3,
+      panWhen: () => zoomMode === 'manual' && gz.getState().scale > 1,
+      fitMode: () => zoomMode === 'fit',
+      contentSize: () => ({ w: image.clientWidth, h: image.clientHeight }),
+      onState: (s) => {
+        if (zoomMode === 'manual') applyManual(s);
+        else if (s.scale > 1) enterManual(s);
+      },
+      onManualZoomRequested: (z) => gz.setState({ scale: z, tx: 0, ty: 0 }),
+      onFitRequested: () => {
+        setFit();
+        gz.setState({ scale: 1, tx: 0, ty: 0 });
+      },
+    });
+    gzDestroy = () => gz.destroy();
+    if (zoomInBtn) zoomInBtn.onclick = () => gz.zoomBy(1.5);
+    zoomBtn.onclick = () => {
+      setFit();
+      gz.setState({ scale: 1, tx: 0, ty: 0 });
+    };
+  } else {
+    let zoom = 1;
+    const updateZoom = () => {
+      image.style.maxWidth = zoom === 1 ? '100%' : 'none';
+      image.style.maxHeight = zoom === 1 ? '75vh' : 'none';
+      image.style.width = zoom === 1 ? '' : '100%';
+      image.style.height = 'auto';
+      stage.style.width = zoom === 1 ? '' : `${zoom * 100}%`;
+      stage.style.maxWidth = zoom === 1 ? '' : 'none';
+      if (selecting && !watch && !inputRevoked) send({ type: 'elements' });
+    };
+    zoomBtn.onclick = () => { zoom = 1; updateZoom(); };
+    const sharedZoom = enableViewerZoom(pane, {
+      min: 1, max: 3,
+      getScale: () => zoom,
+      applyScale: value => { zoom = value; updateZoom(); },
+      reset: () => { zoom = 1; updateZoom(); },
+      attachTo: viewportBox,
+      controls: 'none',
+    });
+    gzDestroy = () => sharedZoom.destroy();
   }
-  zoomBtn.onclick = () => { zoom = 1; updateZoom(); };
-  const sharedZoom = enableViewerZoom(pane, {
-    min: 1, max: 3,
-    getScale: () => zoom,
-    applyScale: value => { zoom = value; updateZoom(); },
-    reset: () => { zoom = 1; updateZoom(); },
-    attachTo: viewportBox,
-    controls: 'none',
-  });
   if (!watch) keyboard.onclick = () => {
     if (inputRevoked) return;
     textInput.hidden = !textInput.hidden;
@@ -740,7 +790,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     return () => {
       if (!closed) {
         closed = true;
-        sharedZoom.destroy();
+        gzDestroy?.();
         if (socket) try { socket.close(1000); } catch {}
         image.removeAttribute('src');
         pane.classList.remove('takeover-viewer');
@@ -815,7 +865,7 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
   return () => {
     if (!closed) {
       closed = true;
-      sharedZoom.destroy();
+      gzDestroy?.();
       if (socket) try { socket.close(1000); } catch {}
       image.removeAttribute('src');
       pane.classList.remove('takeover-viewer');

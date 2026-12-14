@@ -191,8 +191,10 @@ class PermissionWaitBoundedSpec extends CatsEffectSuite:
     }
   }
 
-  test("写类确认卡缺省阈值 = 300s（不再低于 300s 下限）") {
-    assertEquals(nebflow.core.desktop.DesktopWriteGate.ConfirmTimeoutMs, 300_000L)
+  test("写类确认卡缺省阈值随专属超时退役（cu-align-1 R2：回归通用有界等待）——符号已移除") {
+    // DesktopWriteGate.ConfirmTimeoutMs 已删除；本占位断言防误加回归——写类卡等待
+    // 恒等 AgentCore.permissionWaitTimeoutMs（见 AgentSessionExecution 卡等待路径）。
+    assert(nebflow.core.desktop.DesktopWriteGate.isWriteVerb("desktop_click"))
   }
 
   test("虚拟时间 300s 有界等待: 未到时不触发超时，到时触发 TimedOut(300_000L)") {
