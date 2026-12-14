@@ -4464,24 +4464,33 @@ body.mobile-layer .nf-anchor-menu {
   left: 0;
   width: max-content;
   max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 88px);
-  display: grid;
-  grid-template-columns: repeat(5, min(64px, calc((100vw - 44px) / 5)));
-  justify-content: center;
-  align-content: start;
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
   border-radius: 14px;
   box-shadow: var(--ds-shadow-pop);
   padding: 6px;
   color: var(--color-frame-text, var(--color-text));
-  overflow-y: auto;
   z-index: 330;
   animation: nf-anchor-pop 0.14s ease-out;
   transform-origin: 50% 100%;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+/* 网格与滚动在内层（外层零裁剪——::after 尾半出框才可见，见 showAnchoredMenu
+   注释；max-height 同步下移：100vh-88px 减外层上下 padding 12px）。
+   终审作者令 2026-12-14 09:54 裁定 2：横排一格一项、菜单宽度随内容收窄——
+   列数随项数（auto-flow column + auto-columns），不再声明 5 列定宽。 */
+body.mobile-layer .nf-anchor-menu .nf-anchor-scroll {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(64px, calc((100vw - 44px) / 5));
+  justify-content: center;
+  align-content: start;
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 /* 翻到锚下方 ⇒ 尾在上缘、弹出原点随向（scale 起点在顶边）。 */
 body.mobile-layer .nf-anchor-menu.nf-anchor-below { transform-origin: 50% 0%; }
@@ -4564,12 +4573,12 @@ body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
   stroke-linejoin: round;
 }
 body.mobile-layer .nf-anchor-menu button .nf-anchor-label {
+  /* 单行（终审作者令 2026-12-14 09:54：文字限制在单行）——短标签横排一格一项，
+     溢出省略；break-all 退役（曾把「转发给 agent」断成 a/gent，该项现已删）。 */
   overflow: hidden;
   text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  word-break: break-all;
+  white-space: nowrap;
+  max-width: 100%;
   line-height: 1.2;
 }
 

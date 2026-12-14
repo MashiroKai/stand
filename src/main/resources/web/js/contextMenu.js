@@ -272,7 +272,14 @@ export function showAnchoredMenu(anchorEl, x, y, items, opts = {}) {
   menuEl = document.createElement('div');
   menuEl.className = 'nf-anchor-menu';
   menuEl.setAttribute('role', 'menu');
-  appendMenuItems(menuEl, items, { grid: true });
+  // 🔴 尾件承载层不得自带 overflow：::after 尾以浮层为包含块且半出框——外层一旦
+  // overflow-y:auto，出框半边被裁、框内半边与浮层同色 ⇒ 尾不可见（阶段 2 终审
+  // 作者拍板 2026-12-14）。滚动/溢出全部下沉到内层 .nf-anchor-scroll（网格 +
+  // max-height + overflow-y），外层只承载底色/描边/圆角/阴影/尾件，零裁剪。
+  const anchorScroll = document.createElement('div');
+  anchorScroll.className = 'nf-anchor-scroll';
+  appendMenuItems(anchorScroll, items, { grid: true });
+  menuEl.appendChild(anchorScroll);
   document.body.appendChild(menuEl);
 
   // 三角尾：方向随落位（上方 ⇒ 尾在下缘；下方 ⇒ .nf-anchor-below 尾在上缘），
