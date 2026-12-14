@@ -60,7 +60,7 @@ object AccessLog:
   private def statusOf(outcome: Either[Throwable, Response[IO]]): String =
     outcome match
       case Right(resp) => resp.status.code.toString
-      case Left(t)     => s"ERR:${t.getClass.getSimpleName}"
+      case Left(t) => s"ERR:${t.getClass.getSimpleName}"
 
   /** 一行访问日志（纯函数；spec 钉格式与脱敏）。 */
   def render(method: String, path: String, status: String, ms: Long, peer: String, coalesced: Int): String =
