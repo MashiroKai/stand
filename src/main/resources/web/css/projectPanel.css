@@ -289,7 +289,9 @@
 }
 
 .project-open-empty--error {
-  color: var(--color-danger, #c0392b);
+  /* 红单源 = base.css 的 --color-danger（亮/暗各有值）；不写字面量回退，
+     否则 design-token 基线门会记一笔新色值（13→14）。 */
+  color: var(--color-danger);
 }
 
 .project-custom-editor-box {
