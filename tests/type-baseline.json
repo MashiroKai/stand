@@ -1,5 +1,277 @@
 {
   "generatedBy": "scripts/check-js-types.mjs --update",
-  "total": 0,
-  "files": {}
+  "total": 343,
+  "files": {
+    "src/main/resources/web/js/askDock.js": {
+      "TS2339": 3,
+      "TS2353": 3
+    },
+    "src/main/resources/web/js/askTurnState.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/attachUpload.js": {
+      "TS2339": 7
+    },
+    "src/main/resources/web/js/avatarRender.js": {
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/bgAgentPopup.js": {
+      "TS2353": 4
+    },
+    "src/main/resources/web/js/bgMergedPanel.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/botComplete.js": {
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/botMode.js": {
+      "TS2339": 12,
+      "TS2353": 6,
+      "TS2741": 1,
+      "TS2345": 1,
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/botUnread.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/canvas.js": {
+      "TS2345": 2,
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/canvasNotes.js": {
+      "TS2339": 17
+    },
+    "src/main/resources/web/js/canvasSelectionAsk.js": {
+      "TS2339": 12,
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/chat/attachmentFace.js": {
+      "TS2554": 1
+    },
+    "src/main/resources/web/js/chat/historyPagination.js": {
+      "TS2339": 4
+    },
+    "src/main/resources/web/js/chat/historyReplay.js": {
+      "TS2559": 1
+    },
+    "src/main/resources/web/js/chat/messageRow.js": {
+      "TS1131": 1,
+      "TS8024": 1
+    },
+    "src/main/resources/web/js/chatItem.js": {
+      "TS2339": 3
+    },
+    "src/main/resources/web/js/chatSearch.js": {
+      "TS2322": 1,
+      "TS2339": 21
+    },
+    "src/main/resources/web/js/clipboard.js": {
+      "TS8024": 2,
+      "TS2322": 4
+    },
+    "src/main/resources/web/js/components/mdDocToggle.js": {
+      "TS2345": 1,
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/components/standSelect.js": {
+      "TS2339": 9,
+      "TS2345": 1,
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/components/viewportFabs.js": {
+      "TS2339": 4,
+      "TS2345": 1
+    },
+    "src/main/resources/web/js/composerCapsules.js": {
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/contacts.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/delegateChainStub.js": {
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/desktopWriteSettings.js": {
+      "TS2339": 7
+    },
+    "src/main/resources/web/js/diffCanvas.js": {
+      "TS2339": 2,
+      "TS2307": 1,
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/diffPanel.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/diffView/index.js": {
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/diffView/shell.js": {
+      "TS2339": 4
+    },
+    "src/main/resources/web/js/dropdown.js": {
+      "TS2345": 2
+    },
+    "src/main/resources/web/js/explainStore.js": {
+      "TS2552": 1
+    },
+    "src/main/resources/web/js/explorer.js": {
+      "TS2678": 5,
+      "TS2339": 3,
+      "TS2552": 1
+    },
+    "src/main/resources/web/js/firstUserOnboarding.js": {
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/focusTrap.js": {
+      "TS8024": 2,
+      "TS2322": 5
+    },
+    "src/main/resources/web/js/forwardPickerCore.js": {
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/friendGroups.js": {
+      "TS2353": 1,
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/frontendErrorReport.js": {
+      "TS2339": 5
+    },
+    "src/main/resources/web/js/handoffCards.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/input/quoteAttachmentGroup.js": {
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/input/uploader.js": {
+      "TS2525": 2,
+      "TS2339": 12
+    },
+    "src/main/resources/web/js/keyRules.js": {
+      "TS2345": 5
+    },
+    "src/main/resources/web/js/lightbox.js": {
+      "TS8024": 1,
+      "TS1016": 3,
+      "TS2339": 7
+    },
+    "src/main/resources/web/js/main.js": {
+      "TS2306": 1,
+      "TS2559": 1,
+      "TS2339": 3,
+      "TS2345": 1
+    },
+    "src/main/resources/web/js/main/bgAgents.js": {
+      "TS2339": 6
+    },
+    "src/main/resources/web/js/main/liveSessions.js": {
+      "TS2339": 6
+    },
+    "src/main/resources/web/js/mentionComplete.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/messages.js": {
+      "TS2339": 6,
+      "TS2345": 2,
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/mobile/chatChrome.js": {
+      "TS2339": 3
+    },
+    "src/main/resources/web/js/mobile/memoryFace.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/mobile/navController.js": {
+      "TS2353": 2,
+      "TS2339": 8,
+      "TS2345": 3,
+      "TS2304": 1
+    },
+    "src/main/resources/web/js/modelPanel.js": {
+      "TS2304": 3,
+      "TS2339": 1,
+      "TS2554": 1
+    },
+    "src/main/resources/web/js/msgQuote.js": {
+      "TS2554": 1
+    },
+    "src/main/resources/web/js/nfFileCache.js": {
+      "TS2353": 1
+    },
+    "src/main/resources/web/js/perception.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/permDetail.js": {
+      "TS2345": 1
+    },
+    "src/main/resources/web/js/persistence.js": {
+      "TS2448": 2
+    },
+    "src/main/resources/web/js/plugins.js": {
+      "TS2741": 1,
+      "TS2339": 4
+    },
+    "src/main/resources/web/js/popArtifacts.js": {
+      "TS2339": 4
+    },
+    "src/main/resources/web/js/projectTab.js": {
+      "TS2339": 4
+    },
+    "src/main/resources/web/js/reference.js": {
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/reseatTarget.js": {
+      "TS2339": 2
+    },
+    "src/main/resources/web/js/secretsPanel.js": {
+      "TS2339": 2,
+      "TS2304": 1
+    },
+    "src/main/resources/web/js/selectionAsk.js": {
+      "TS2353": 1,
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/sendState.js": {
+      "TS8024": 1,
+      "TS2345": 1
+    },
+    "src/main/resources/web/js/sidebar.js": {
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/sidebar/webSearchSettings.js": {
+      "TS2322": 1
+    },
+    "src/main/resources/web/js/todoStore.js": {
+      "TS2525": 3
+    },
+    "src/main/resources/web/js/touchDiag.js": {
+      "TS2339": 10
+    },
+    "src/main/resources/web/js/uiKit.js": {
+      "TS2339": 2,
+      "TS2345": 1
+    },
+    "src/main/resources/web/js/viewers/browserTakeover.js": {
+      "TS2741": 1,
+      "TS2322": 2,
+      "TS2554": 1
+    },
+    "src/main/resources/web/js/viewers/docx.js": {
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/viewers/markdown.js": {
+      "TS2339": 1
+    },
+    "src/main/resources/web/js/viewers/officeShell.js": {
+      "TS2339": 3
+    },
+    "src/main/resources/web/js/viewers/pptx.js": {
+      "TS2339": 4
+    },
+    "src/main/resources/web/js/viewers/shared.js": {
+      "TS8024": 2
+    },
+    "src/main/resources/web/js/viewers/xlsx.js": {
+      "TS2339": 8
+    }
+  }
 }
