@@ -1601,6 +1601,12 @@
    `markCopyFailed()` 生成后 2000ms 自清）。ui-status-redesign（盘点 #43 / S6）：
    10px 红字 → circle-x 红图标 + 中性词；🔴 不新增 toast。 */
 .msg-copy.copy-failed { color: var(--status-error-icon); opacity: 1; }
+/* 焦点环（统一批 2026-12-14：三窗动作键挂 `.msg-copy` 键族后，好友面原
+   `.fm-msg-act:focus-visible` 档升为全族共享 —— bot footer 键同享可达性档）。 */
+.msg-copy:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
 /* ask-code-copy 修（2026-12-01）：代码块复制钮对称失败态——markCopyFailed 通用
    （.copy-failed-live 即通用类无需新规则）；钮本体 hover 显隐，失败态强制可见。 */
 .code-copy-btn.copy-failed { color: var(--status-error-icon); opacity: 1; }
@@ -1694,6 +1700,12 @@
    结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
 .nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
 .nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
+/* 主窗零块角标批（作者裁定 2026-12-14「主窗零块角标可点开」）：角标展开 ⇒ 零块行
+   回显——上一条收起规则的展开态豁免（展开戳双形态：行侧键 + 气泡侧 `:has`，同
+   1540-1543 口径；本条紧随其后同特异性 ⇒ 展开态胜）。setZeroBlockExpanded 收回
+   即摘戳，行回收起档；footer 仍不显（1522/1542 口径不动）。 */
+.nf-hide-main-non-report #chat .row[data-nf-zero-expanded],
+.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-expanded]) { display: flex; }
 /* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
    nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
 .nf-hide-main-non-report #chat .row.ai.thinking-row,
@@ -1707,6 +1719,10 @@
    后代选择器不带 `>`：turn-header 在补页容器 .history-page 与初载重放腿上
    也要命中（修1 的直子项绕过口教训）。 */
 .nf-hide-main-non-report #chat .turn-header { display: none; }
+/* 主窗零块角标批（作者裁定 2026-12-14「修成可点开」）：零块轮角标 = 折叠正文
+   唯一入口， hiding 档下必须可见可点 —— 绑了仅零块 toggle 的 header 带此标
+   （turnGroup.bindHeaderToggle 零块分支单点盖章），其余 turn-header 照旧隐藏。 */
+.nf-hide-main-non-report #chat .turn-header[data-nf-zero-badge] { display: flex; }
 #chat .nf-main-filtered { display: none; }
 .nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
 .nf-hide-main-non-report #chat .nf-main-original { display: none; }
@@ -2175,7 +2191,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .bubble.ai {
   max-width: 100%;
 }
-.bubble.ai img, .bubble.peer img, .bubble.injected img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
+.bubble.ai img, .bubble.peer img, .bubble.injected img, .fm-msg-bubble img, .ask-bub.ai img { max-width: min(220px, 100%); max-height: 220px; height: auto; border-radius: var(--ds-radius-input); display: block; margin-top: var(--ds-space-1); }
 
 /* 末条气泡圆角化批 2026-11-04（UI 批次审计 D 档 R71 收口批；台账 #1475⑥，作者
    recall 2026-11-03 18:30 + 2026-11-04 11:09）：会话**末条**消息的说话人尾角
@@ -2221,24 +2237,24 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
    need the same element rules: the global * {margin:0;padding:0} reset strips
    ul/ol indentation, which drops list markers OUTSIDE the bubble's left
    padding, and an unstyled pre overflows the bubble horizontally. */
-.bubble.ai p, .bubble.injected p, .ask-bub.ai p { margin: var(--ds-space-1) 0; }
+.bubble.ai p, .bubble.injected p, .fm-msg-bubble p, .ask-bub.ai p { margin: var(--ds-space-1) 0; }
 /* 段落缩进撤回（撤回批 2026-11-05 16:43 作者令「你发的消息不加缩进功能」）：agent
    发出的消息正文回到普通段落形态 —— 气泡内不做首行缩进、不做层级缩进，正文与列表
    只保留一条常规列表层级（ul/ol 各自的左缘缩进，浏览器同款）。此处**不再有**
    text-indent 声明；作者 2026-11-24 令文档首行缩进也「都去掉」。 */
-.bubble.ai p:first-child, .bubble.injected p:first-child, .ask-bub.ai p:first-child { margin-top: 0; }
-.bubble.ai p:last-child, .bubble.injected p:last-child, .ask-bub.ai p:last-child { margin-bottom: 0; }
+.bubble.ai p:first-child, .bubble.injected p:first-child, .fm-msg-bubble p:first-child, .ask-bub.ai p:first-child { margin-top: 0; }
+.bubble.ai p:last-child, .bubble.injected p:last-child, .fm-msg-bubble p:last-child, .ask-bub.ai p:last-child { margin-bottom: 0; }
 /* 列表缩进走 token（原 18px / --ds-space-5 裸值退役，取 --ds-list-indent）：每级
    1.6em > 一档字号 ⇒ ol/ul 二三级可辨；嵌套按级累加。窄屏收一档
    （--ds-list-indent-narrow），不吃可用宽度。 */
-.bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .ask-bub.ai ul, .ask-bub.ai ol { margin: var(--ds-space-1) 0 var(--ds-space-1) var(--ds-list-indent); padding: 0; }
+.bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .fm-msg-bubble ul, .fm-msg-bubble ol, .ask-bub.ai ul, .ask-bub.ai ol { margin: var(--ds-space-1) 0 var(--ds-space-1) var(--ds-list-indent); padding: 0; }
 @media (max-width: 390px) {
-  .bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .ask-bub.ai ul, .ask-bub.ai ol {
+  .bubble.ai ul, .bubble.ai ol, .bubble.injected ul, .bubble.injected ol, .fm-msg-bubble ul, .fm-msg-bubble ol, .ask-bub.ai ul, .ask-bub.ai ol {
     margin-left: var(--ds-list-indent-narrow);
   }
 }
-.bubble.ai li, .bubble.injected li, .ask-bub.ai li { margin: var(--ds-space-half) 0; }
-.bubble.ai pre, .bubble.injected pre, .ask-bub.ai pre {
+.bubble.ai li, .bubble.injected li, .fm-msg-bubble li, .ask-bub.ai li { margin: var(--ds-space-half) 0; }
+.bubble.ai pre, .bubble.injected pre, .fm-msg-bubble pre, .ask-bub.ai pre {
   background: var(--color-code-block-bg);
   padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
   border-radius: var(--ds-radius-input);
@@ -2251,26 +2267,26 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   line-height: 1.4;
   scrollbar-color: var(--color-code-block-scrollbar) transparent;
 }
-.bubble.ai pre::-webkit-scrollbar-track, .bubble.injected pre::-webkit-scrollbar-track, .ask-bub.ai pre::-webkit-scrollbar-track {
+.bubble.ai pre::-webkit-scrollbar-track, .bubble.injected pre::-webkit-scrollbar-track, .fm-msg-bubble pre::-webkit-scrollbar-track, .ask-bub.ai pre::-webkit-scrollbar-track {
   background: transparent;
 }
-.bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb {
+.bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .fm-msg-bubble pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb {
   background: rgba(0,0,0,0.15);
   border-radius: var(--ds-radius-thin);
 }
-.bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover {
+.bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .fm-msg-bubble pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover {
   background: rgba(0,0,0,0.25);
 }
-.bubble.ai pre code, .bubble.injected pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
+.bubble.ai pre code, .bubble.injected pre code, .fm-msg-bubble pre code, .ask-bub.ai pre code { background: none; padding: 0; font-size: var(--ds-fs-hint); white-space: pre; overflow-x: visible; overflow-wrap: normal; word-break: normal; }
 
 /* Code block wrapper & copy button */
-.bubble.ai .code-block-wrap, .bubble.injected .code-block-wrap, .ask-bub.ai .code-block-wrap {
+.bubble.ai .code-block-wrap, .bubble.injected .code-block-wrap, .fm-msg-bubble .code-block-wrap, .ask-bub.ai .code-block-wrap {
   position: relative;
   max-width: 100%;
   min-width: 0;
   margin: var(--ds-space-1h) 0;
 }
-.bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
+.bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .fm-msg-bubble .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
   margin: 0;
   padding-top: var(--ds-space-3);
 }
@@ -2326,7 +2342,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 .code-copy-btn svg {
   flex-shrink: 0;
 }
-.bubble.ai code, .bubble.injected code, .ask-bub.ai code {
+.bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code {
   background: rgba(0,0,0,0.05);
   padding: var(--ds-space-hair) var(--ds-space-1);
   border-radius: var(--ds-radius-badge);
@@ -2334,7 +2350,7 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   font-family: ui-monospace, SFMono-Regular, monospace;
   overflow-wrap: anywhere;
 }
-.bubble.ai blockquote, .bubble.injected blockquote, .ask-bub.ai blockquote {
+.bubble.ai blockquote, .bubble.injected blockquote, .fm-msg-bubble blockquote, .ask-bub.ai blockquote {
   border-left: 3px solid var(--color-border);
   margin: var(--ds-space-1h) 0;
   padding-left: var(--ds-space-inline-x);
@@ -2342,29 +2358,30 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 }
 .bubble.ai h1, .bubble.ai h2, .bubble.ai h3, .bubble.ai h4,
 .bubble.injected h1, .bubble.injected h2, .bubble.injected h3, .bubble.injected h4,
+.fm-msg-bubble h1, .fm-msg-bubble h2, .fm-msg-bubble h3, .fm-msg-bubble h4,
 .ask-bub.ai h1, .ask-bub.ai h2, .ask-bub.ai h3, .ask-bub.ai h4 {
   margin: var(--ds-space-2) 0 var(--ds-space-1) 0;
   font-weight: 600;
 }
-.bubble.ai h1, .bubble.injected h1, .ask-bub.ai h1 { font-size: var(--ds-fs-callout); }
-.bubble.ai h2, .bubble.injected h2, .ask-bub.ai h2 { font-size: var(--ds-fs-title); }
-.bubble.ai h3, .bubble.injected h3, .ask-bub.ai h3 { font-size: var(--ds-fs-subtitle); }
-.bubble.ai table, .bubble.injected table, .ask-bub.ai table {
+.bubble.ai h1, .bubble.injected h1, .fm-msg-bubble h1, .ask-bub.ai h1 { font-size: var(--ds-fs-callout); }
+.bubble.ai h2, .bubble.injected h2, .fm-msg-bubble h2, .ask-bub.ai h2 { font-size: var(--ds-fs-title); }
+.bubble.ai h3, .bubble.injected h3, .fm-msg-bubble h3, .ask-bub.ai h3 { font-size: var(--ds-fs-subtitle); }
+.bubble.ai table, .bubble.injected table, .fm-msg-bubble table, .ask-bub.ai table {
   border-collapse: collapse;
   margin: var(--ds-space-1h) 0;
   font-size: var(--ds-fs-hint);
 }
-.bubble.ai .md-table-wrap > table, .bubble.injected .md-table-wrap > table, .ask-bub.ai .md-table-wrap > table {
+.bubble.ai .md-table-wrap > table, .bubble.injected .md-table-wrap > table, .fm-msg-bubble .md-table-wrap > table, .ask-bub.ai .md-table-wrap > table {
   margin: 0;
 }
-.bubble.ai th, .bubble.ai td, .bubble.injected th, .bubble.injected td, .ask-bub.ai th, .ask-bub.ai td {
+.bubble.ai th, .bubble.ai td, .bubble.injected th, .bubble.injected td, .fm-msg-bubble th, .fm-msg-bubble td, .ask-bub.ai th, .ask-bub.ai td {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   border: 1px solid var(--color-border);
   padding: var(--ds-space-1) var(--ds-space-2);
   white-space: nowrap;
 }
-.bubble.ai th, .bubble.injected th, .ask-bub.ai th {
+.bubble.ai th, .bubble.injected th, .fm-msg-bubble th, .ask-bub.ai th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #f5f5f5; }
 .bubble.theirs a, .bubble.peer a, .ask-bub.theirs a { color: rgb(var(--sapphire)); overflow-wrap: anywhere; }
@@ -2385,8 +2402,8 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
    收敛：改走全站通用分隔线令牌 --color-border（单源；亮 #ddd / 暗 #2a2d35），
    两档实测 1.256/5.46 与 1.316/7.33，差 1.87 —— 两档同权重，且亮档所用的
    #ddd 正是**全站 hr 在亮档本来的颜色**，层级不变。 */
-.bubble.ai hr, .bubble.injected hr, .ask-bub.ai hr { border: none; border-top: 1px solid var(--color-border); margin: var(--ds-space-2) 0; }
-.bubble.ai strong, .bubble.injected strong, .ask-bub.ai strong { font-weight: 600; }
+.bubble.ai hr, .bubble.injected hr, .fm-msg-bubble hr, .ask-bub.ai hr { border: none; border-top: 1px solid var(--color-border); margin: var(--ds-space-2) 0; }
+.bubble.ai strong, .bubble.injected strong, .fm-msg-bubble strong, .ask-bub.ai strong { font-weight: 600; }
 
 /* Agent badge — 曾在此定义（`chat.css` 与 `split.css` 双份声明 = D2 缺陷：后者
    晚加载 ⇒ border-radius/border-width/background/color 被静默覆盖，只改任一份
@@ -2655,10 +2672,10 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   .bubble.user,
   .bubble.ours { color: var(--nf-bub-ours-ink); }
   .bubble.ai .file-tag { background: rgba(255,255,255,0.08); }
-  .bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); }
-  .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
-  .bubble.ai code, .bubble.injected code, .ask-bub.ai code { background: rgba(255,255,255,0.08); }
-  .bubble.ai th, .bubble.injected th, .ask-bub.ai th {
+  .bubble.ai pre::-webkit-scrollbar-thumb, .bubble.injected pre::-webkit-scrollbar-thumb, .fm-msg-bubble pre::-webkit-scrollbar-thumb, .ask-bub.ai pre::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); }
+  .bubble.ai pre::-webkit-scrollbar-thumb:hover, .bubble.injected pre::-webkit-scrollbar-thumb:hover, .fm-msg-bubble pre::-webkit-scrollbar-thumb:hover, .ask-bub.ai pre::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
+  .bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code { background: rgba(255,255,255,0.08); }
+  .bubble.ai th, .bubble.injected th, .fm-msg-bubble th, .ask-bub.ai th {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #22252e; }
   /* dark-border-weight 批 2026-11-18：本条 `border-top-color: #2a2d35` 已随上面
@@ -5617,13 +5634,11 @@ body.mobile-layer #notification-banner .notif-item {
    本就列向+右对齐，:not(.user) 闸保证不触）。改前该行只有 .pop-group 一个子元素，
    行/列向视觉逐字等价——本规则只服务于徽章落位，零既有面迁移。 */
 .row.pop-artifact:not(.user) { flex-direction: column; align-items: flex-start; }
-/* 附件区容器**单一定义**（message-item 统一批 2026-11-18）：主会话 `.pop-group` 与
-   消息面 `.fm-att-list` 是同一个附件容器的两个**排列格式变体**（js/chatItem.js
-   attachmentArea(cls) 的唯一构造点）——基线排布（列向 + 起缘对齐 + 可收缩）只此一份；
-   变体各自只允许覆盖 gap / 宽度档 / 落位，不许重写基线四条。
-   值逐条等于改前两处（零视觉变更）。 */
-.pop-group,
-.fm-att-list {
+/* 附件区容器**单一定义**（message-item 统一批 2026-11-18；统一批 2026-12-14 收敛：
+   四窗单一容器名 `.pop-group` —— 旧 `.fm-att-list` 别名随词表收敛退役，零残留。
+   基线排布（列向 + 起缘对齐 + 可收缩）只此一份；变体各自只允许覆盖 gap / 宽度档 /
+   落位，不许重写基线四条。值逐条等于改前（零视觉变更）。 */
+.pop-group {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -6277,12 +6292,12 @@ body.nf-stack-dragging {
 .row.user-media .pop-group { max-width: 80%; }
 
 /* Media face geometry — 气泡剪影（出向三面共用；入向媒体面不吃这条，见上段）.
-   fm 出向：`.fm-msg.out .fm-att-list .pop-media-flat` 与主会话用户面同形。
+   fm 出向：`.fm-msg.out .pop-group .pop-media-flat` 与主会话用户面同形。
    fm 入向：不加边框（作者令「圆角内裁、不额外加框」；入向文字气泡那 1px
    var(--glass-etched-border) 是**文字**气泡的边，媒体面不复制 —— 卡不带边缘
    是 fm-att-component-lib 批既有口径），故本规则只列 out 侧。 */
 .row.user-media .pop-media-flat,
-.fm-msg.out .fm-att-list .pop-media-flat {
+.fm-msg.out .pop-group .pop-media-flat {
   border-radius: var(--ds-radius-card-lg);
   border-bottom-right-radius: var(--ds-radius-badge);
   box-shadow: none;
@@ -6300,12 +6315,12 @@ body.nf-stack-dragging {
    + 社交通道两向一律（`.fm-msg` 覆盖面，与行侧无关）。 */
 .row.user-media .pop-img,
 .row.user-media .pop-video,
-.fm-msg .fm-att-list .pop-img,
-.fm-msg .fm-att-list .pop-video { background: transparent; }
+.fm-msg .pop-group .pop-img,
+.fm-msg .pop-group .pop-video { background: transparent; }
 /* Give user inline media and social attachments a white mat without painting
    the agent Pop card (whose dark backing is an existing contract). */
 .row.user-media .pop-media:has(> .pop-img),
-.fm-msg .fm-att-list .pop-media:has(> .pop-img) {
+.fm-msg .pop-group .pop-media:has(> .pop-img) {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip); background: #fff; }
 /* Agent Pop media cards have a dark base; place their mat only under images. */
@@ -6316,7 +6331,7 @@ body.nf-stack-dragging {
 .bubble.user.att-bubble .att-img { background: #fff; }
 @media (prefers-color-scheme: dark) {
   .row.user-media .pop-media:has(> .pop-img),
-  .fm-msg .fm-att-list .pop-media:has(> .pop-img),
+  .fm-msg .pop-group .pop-media:has(> .pop-img),
   .pop-artifact:not(.user) .pop-media:has(> .pop-img),
   .bubble.user.att-bubble .att-img { background: #e8eaed; }
 }
@@ -6325,7 +6340,7 @@ body.nf-stack-dragging {
    silhouette / same 本向 token. Peek transforms / drag axis / pill geometry stay
    the uifix3 ① mirrored forms — only the paint changes. */
 .row.user-media .pop-stack-view .media-layer,
-.fm-msg.out .fm-att-list .pop-stack-view .media-layer {
+.fm-msg.out .pop-group .pop-stack-view .media-layer {
   border-radius: var(--ds-radius-card-lg);
   border-bottom-right-radius: var(--ds-radius-badge);
   box-shadow: none;
@@ -6341,7 +6356,7 @@ body.nf-stack-dragging {
    大卡 = 大绿块）随本令退役；用户文本气泡本体颜色不在本批范围（媒体图片/视频面
    保持既有气泡剪影不动）。 */
 .row.user-media .file-card,
-.fm-msg.out .fm-att-list .file-card {
+.fm-msg.out .pop-group .file-card {
   width: auto;
   max-width: 264px;
   gap: var(--ds-space-2);
@@ -6352,23 +6367,23 @@ body.nf-stack-dragging {
   box-shadow: none;
 }
 .row.user-media .file-card .fc-icon,
-.fm-msg.out .fm-att-list .file-card .fc-icon {
+.fm-msg.out .pop-group .file-card .fc-icon {
   width: 28px; height: 28px;
   border-radius: var(--ds-radius-input);
   font-size: var(--ds-fs-glyph);
 }
 .row.user-media .fc-name,
-.fm-msg.out .fm-att-list .fc-name {
+.fm-msg.out .pop-group .fc-name {
   color: var(--color-text);
   font-size: var(--ds-fs-hint);
   max-width: 150px;
 }
 .row.user-media .fc-sub,
-.fm-msg.out .fm-att-list .fc-sub { color: var(--color-text-muted); font-size: var(--ds-fs-meta); margin-top: var(--ds-space-half); }
+.fm-msg.out .pop-group .fc-sub { color: var(--color-text-muted); font-size: var(--ds-fs-meta); margin-top: var(--ds-space-half); }
 /* Click affordance survives the de-chrome: the standing shadow is gone, the
    hover shadow stays (matches the artifact family's hover feedback). */
 .row.user-media .file-card:hover,
-.fm-msg.out .fm-att-list .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
+.fm-msg.out .pop-group .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    #491 pop-media 主题二 (2026-10-05 author ruling 「微信的这样的设计来进行分类

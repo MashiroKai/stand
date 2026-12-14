@@ -2118,6 +2118,88 @@ private[gateway] object PresenceRoutes:
       // ("preset"|"legacy-model"|…) — the chain face reports
       // own-chain|nebula-chain|seed, so merging the two would make the field
       // mean two things at once.
+      // GET /agents/:name/thinking — 思考解析链的槽位面读点（thinking-mode-gap
+      // 阶段 2 批，2026-12-14）。合法面 = 三类模型槽 + temp 思考槽（口径 B：
+      // Temp 临时会话思考独立面，模型格跟随 Bot 默认不可选）。`thinking` null =
+      // 未配置（跟随下层，不是「关」）。
+      case req @ GET -> Root / "agents" / agentName / "thinking" =>
+        withAuth(req) {
+          if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
+          else if !nebflow.core.SchemePolicy.isThinkingSlot(agentName) then
+            NotFound(Json.obj("error" -> s"'$agentName' is not a thinking slot".asJson))
+          else
+            val slotName = nebflow.core.ModelRoles.canonicalSlotName(agentName)
+            Ok(
+              Json.obj(
+                "name" -> slotName.asJson,
+                "requestedName" -> agentName.asJson,
+                "settable" -> true.asJson,
+                "thinking" -> nebflow.core.SchemePolicy.ownThinkingOf(slotName).asJson
+              )
+            )
+        }
+
+      // PUT /agents/:name/thinking — 槽位思考写面。Body {"thinking": {...}|null}：
+      // null = 移除键（跟随下层/跟随全局默认）；{enabled:false} = 槽级显式关。
+      // 落 `agents/<槽>/agent.json` 的 `thinking` 键（与 `model` 键同文件、同一
+      // sidecar 纪律），逐轮热读生效（与模型槽「同类会话都变」同语义）。模型写闸
+      // （isSettable）不受影响——本面只认 isThinkingSlot。
+      case req @ PUT -> Root / "agents" / agentName / "thinking" =>
+        withAuth(req) {
+          val slotName = nebflow.core.ModelRoles.canonicalSlotName(agentName)
+          if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
+          else if !nebflow.core.SchemePolicy.isThinkingSlot(slotName) then
+            BadRequest(
+              Json.obj(
+                "error" ->
+                  (s"Agent '$agentName' does not accept a thinking config: only "
+                    + (nebflow.core.ModelRoles.Slots.map(_._1) :+ nebflow.core.ModelRoles.TempThinkingSlot)
+                      .mkString(", ")
+                    + " are thinking slots.").asJson
+              )
+            )
+          else
+            req.as[Json].flatMap { body =>
+              val parsed: Either[String, Option[nebflow.shared.ThinkingConfig]] =
+                body.asObject.flatMap(_.apply("thinking")) match
+                  case Some(t) =>
+                    t.as[Option[nebflow.shared.ThinkingConfig]]
+                      .left
+                      .map(e => s"Invalid thinking config: ${e.getMessage}")
+                  case None => Left("Body must carry a \"thinking\" key ({\"thinking\": {...}|null})")
+              parsed match
+                case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                case Right(thinkingOpt) =>
+                  IO
+                    .blocking {
+                      val dir = nebflow.shared.PathUtil.dataRoot / "agents" / slotName
+                      os.makeDir.all(dir)
+                      val jsonPath = dir / "agent.json"
+                      val parsedJson =
+                        if os.exists(jsonPath) then
+                          io.circe.parser.parse(os.read(jsonPath)).toOption.getOrElse(io.circe.Json.obj())
+                        else io.circe.Json.obj("name" -> slotName.asJson)
+                      val stripped = parsedJson.asObject
+                        .map(obj => Json.fromFields(obj.toMap.removed("thinking")))
+                        .getOrElse(parsedJson)
+                      val updated = thinkingOpt match
+                        case Some(tc) => stripped.deepMerge(Json.obj("thinking" -> tc.asJson))
+                        case None => stripped
+                      AtomicJson.writeSync(jsonPath, updated.noSpaces)
+                      nebflow.core.SchemePolicy.ownThinkingOf(slotName)
+                    }
+                    .flatMap { own =>
+                      Ok(
+                        Json.obj(
+                          "name" -> slotName.asJson,
+                          "requestedName" -> agentName.asJson,
+                          "thinking" -> own.asJson
+                        )
+                      )
+                    }
+            }
+        }
+
       case req @ GET -> Root / "agents" / agentName / "model" =>
         withAuth(req) {
           if !isValidAgentName(agentName) then BadRequest(Json.obj("error" -> "Invalid agent name".asJson))
@@ -2169,6 +2251,9 @@ private[gateway] object PresenceRoutes:
                         "current" -> current.asJson,
                         "settable" -> policy.isSettable(agentName).asJson,
                         "runningCount" -> runningCount.asJson,
+                        // 思考槽位面（thinking-mode-gap 阶段 2 批）：同一热读源，
+                        // 设置页「模型 → 思考」成对控件与 /thinking 写面共用。
+                        "thinking" -> nebflow.core.SchemePolicy.ownThinkingOf(slotName).asJson,
                         "scheduleRestricted" -> scheduleRestricted.collect {
                           case (ref, windows, active) if windows.nonEmpty =>
                             Json.obj(
@@ -2313,6 +2398,21 @@ private[gateway] object PresenceRoutes:
                                 _ <- configLeg
                                 _ <- persistedLeg
                                 repinnedRunning <- runPinUpdate
+                                // route-refresh wake 批（2026-12-14）：槽位模型切换落盘成功 =
+                                // 作者的显式路由信号——立即对候选冻结（model-unavailable /
+                                // llm-failure）各尝试一次唤醒（锚/间隔/上限闸在 kick 内，
+                                // 绝不循环；失败只 WARN，不影响本请求）。
+                                routeRefreshWakes <- nebflow.agent.FrozenAutoWake
+                                  .routeRefreshKick(sharedResources, None)
+                                  .handleErrorWith(e =>
+                                    IO.delay(
+                                      nebflow.shared.NebflowLogger
+                                        .forName("nebflow.gateway.model-slot")
+                                        .warnSync(
+                                          s"[route-refresh-wake] kick after slot model switch failed: ${e.getMessage}"
+                                        )
+                                    ).as(0)
+                                  )
                                 res <- Ok(
                                   Json.obj(
                                     "updated" -> true.asJson,
@@ -2320,7 +2420,8 @@ private[gateway] object PresenceRoutes:
                                     "chain" -> own.asJson,
                                     "effectiveChain" -> effective.asJson,
                                     "resolvedFrom" -> resolvedFrom.asJson,
-                                    "repinnedRunning" -> repinnedRunning.asJson
+                                    "repinnedRunning" -> repinnedRunning.asJson,
+                                    "routeRefreshWakes" -> routeRefreshWakes.asJson
                                   )
                                 )
                               yield res

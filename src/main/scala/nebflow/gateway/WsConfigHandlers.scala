@@ -595,7 +595,12 @@ private[gateway] object WsConfigHandlers:
                 ensureAgent(sessionId)(ref => ref ! AgentCommand.UpdateContextWindow(candidate.contextWindow))
               case None => IO.unit
           }
-          notifyAgent *> wsSend(
+          // route-refresh wake 批（2026-12-14）：会话模型胶囊切换 = 对该会话的显式路由
+          // 信号——若它正因候选原因（model-unavailable / llm-failure）冻结，立即唤醒
+          // 一次（DelegateWakeLeg 幂等闸保证同一次冻结只产生一个回合）。
+          val routeRefreshWake =
+            FrozenAutoWake.wakeOneIfCandidate(sharedResources, Some(wsSend), sessionId)
+          notifyAgent *> routeRefreshWake *> wsSend(
             io.circe.Json
               .obj("type" -> "sessionModelSet".asJson, "sessionId" -> sessionId.asJson, "modelRef" -> ref.asJson)
           )
@@ -1016,7 +1021,12 @@ private[gateway] object WsConfigHandlers:
                       logger.info("Config hot-reloaded successfully")
                   case Left(e) =>
                     logger.warn(s"Config hot-reload failed: ${e.getMessage}")
-                } *> wsSend(
+                } *>
+              // route-refresh wake 批（2026-12-14）：配置保存+热重载成功 = 作者的显式
+              // 路由信号（provider 增删改 / 凭据 / fallback）——立即对候选冻结各尝试
+              // 一次唤醒（锚/间隔/上限闸在 kick 内，绝不循环）。
+              FrozenAutoWake.routeRefreshKick(sharedResources, Some(wsSend)).void *>
+              wsSend(
                 io.circe.Json
                   .obj("type" -> "configUpdated".asJson, "success" -> true.asJson, "requestId" -> requestId.asJson)
               )

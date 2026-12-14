@@ -227,7 +227,8 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
     activityAt: Option[Long] = None,
     activityKind: Option[String] = None,
     activityLabel: Option[String] = None,
-    diagnostic: Option[String] = None
+    diagnostic: Option[String] = None,
+    lastError: Option[String] = None
   ): IO[Either[String, SubAgentTask]] =
     mutateRun(parentSessionId, taskId, runId) { row =>
       if row.executionStatus.exists(terminalExecutions.contains) then Left("terminal-run")
@@ -246,7 +247,11 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
             activityAt = activityAt.orElse(row.activityAt),
             activityKind = activityKind.orElse(row.activityKind),
             activityLabel = activityLabel.orElse(row.activityLabel),
-            diagnostic = diagnostic.orElse(row.diagnostic)
+            diagnostic = diagnostic.orElse(row.diagnostic),
+            // run-fenced 行的 lastError 写面（route-refresh wake 批 2026-12-14）：
+            // 冻结等非终态异常此前只进 diagnostic，面板 lastError 列恒「-」——现在
+            // updateRun 也能带错误原文（已填者不覆盖：首错为准）。
+            lastError = lastError.orElse(row.lastError)
           )
         )
     }
@@ -659,6 +664,31 @@ class SubAgentTaskStore(val baseDir: os.Path) extends SubAgentTaskStorePort:
               s"parent=$parentSessionId taskId=$taskId diagnostic=${diag.take(120)} (no row matched — write was a NO-OP)"
             IO(logger.warnSync(s"[task-status-miss] setDiagnostic missed: $note")) *> recordMiss(note)
         }
+
+  /**
+   * 台账行注记（frozen-wake follow-up 批 2026-12-14 · 端口
+   * [[nebflow.core.SubAgentTaskStorePort.noteLedgerRow]] 的生产实装）：**覆盖**写
+   * diagnostic + lastError（`updateRun` 首错为准会丢弃后到注记——park 先写
+   * `[frozen:…]`；唤醒腿的拒绝原因 / 续跑留痕必须后到后写），行状态零改动。
+   * 行不存在 = 大声留痕的 no-op（与 [[setDiagnostic]] 同纪律）；命中写经
+   * writeTasksSync + write-hook（与 updateRun 同发布纪律）。
+   */
+  override def noteLedgerRow(parentSessionId: String, taskId: String, note: String): IO[Unit] =
+    withLock {
+      val current = if parentSessionId.isBlank then Nil else readTasksSync(parentSessionId)
+      current.find(_.taskId == taskId).map { row =>
+        val updated =
+          row.copy(diagnostic = Some(note), lastError = Some(note), committedRevision = Some(nextRevision(row)))
+        writeTasksSync(parentSessionId, current.map(t => if t.taskId == taskId then updated else t))
+        updated
+      }
+    }.flatMap {
+      case Some(row) => fireWriteHook(row)
+      case None =>
+        val trace =
+          s"parent=$parentSessionId taskId=$taskId note=${note.take(120)} (no row matched — write was a NO-OP)"
+        IO(logger.warnSync(s"[task-status-miss] noteLedgerRow missed: $trace")) *> recordMiss(trace)
+    }
 
   /**
    * 状态写未命中留痕（R1-B 修）：有界环形（最近 [[MissTraceCap]] 条，进程内诊断

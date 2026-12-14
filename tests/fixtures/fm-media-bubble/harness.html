@@ -10,7 +10,7 @@
           → glass(116)。同特异性时后载者胜 ⇒ 次序错会假绿/假红，故必须照抄。
        ③ DOM 结构逐类名对齐 messages.js / popArtifacts.js 的**真实渲染出口**：
           · 消息行 bubbleEl()            messages.js:3157-3190  `.fm-msg.out|.in`
-            > `.fm-msg-bubble`（泡）+ 兄弟 `.fm-att-list`（卡区，卡不在泡内）
+            > `.fm-msg-bubble`（泡）+ 兄弟 `.pop-group`（卡区，卡不在泡内）
           · 平面媒体附件 buildMediaAttachmentCard()  messages.js:2011-2033
             `.fm-att.fm-att-<kind>.fm-att-media > .pop-media-flat`
             > `.pop-media > img.pop-img` + 角标 `.pop-media-canvas`（popArtifacts.js:935-948 / 572）
@@ -71,7 +71,7 @@
     <div class="fm-flow-status">① 单图 .pop-media-flat</div>
     <!-- ① 单图平面媒体卡（messages.js:2011 buildMediaAttachmentCard） -->
     <div class="fm-msg out fm-msg-atts" data-probe-row="out-flat">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="fm-att fm-att-ready fm-att-media" data-att-state="ready">
           <div class="pop-media-flat" data-probe="out-flat">
             <div class="pop-media"><img class="pop-img" alt="IMG_1711.png" draggable="false"></div>
@@ -84,7 +84,7 @@
     <div class="fm-flow-status">② 文件卡 .file-card（chip 族）</div>
     <!-- ② 文件卡（messages.js:2093 buildFileAttachmentCard → popArtifacts:966 buildFileCard） -->
     <div class="fm-msg out fm-msg-atts" data-probe-row="out-file">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="file-card fm-att fm-att-ready fm-att-previewable" data-probe="out-file" role="button" tabindex="0">
           <div class="fc-icon pdf" aria-hidden="true">PDF</div>
           <div class="fc-meta">
@@ -99,7 +99,7 @@
     <div class="fm-flow-status">③ 多图并列 .pop-stack-view（前卡 + 中/背 peek）</div>
     <!-- ③ 叠卡（messages.js:2056 buildMediaStackGroup → popArtifacts:671-736 buildMediaStack） -->
     <div class="fm-msg out fm-msg-atts" data-probe-row="out-stack">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="fm-att fm-att-stack" data-att-state="ready">
           <div class="pop-stack-area ds-media-stack">
             <button type="button" class="pill ds-media-stack__pill">展开 3</button>
@@ -123,7 +123,7 @@
     <div class="fm-flow-status">④ 未加载占位 / 加载失败 .nf-img-failed</div>
     <!-- ④ 未加载占位（无字节 .pop-img）+ 失败态（.nf-img-failed + 注记行） -->
     <div class="fm-msg out fm-msg-atts" data-probe-row="out-pending">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="fm-att fm-att-uploading fm-att-media" data-att-state="uploading">
           <div class="pop-media-flat" data-probe="out-pending">
             <div class="pop-media"><img class="pop-img" data-no-bytes alt="" draggable="false"></div>
@@ -151,7 +151,7 @@
 
     <div class="fm-flow-status">① 单图 .pop-media-flat</div>
     <div class="fm-msg in fm-msg-atts" data-probe-row="in-flat">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="fm-att fm-att-ready fm-att-media" data-att-state="ready">
           <div class="pop-media-flat" data-probe="in-flat">
             <div class="pop-media"><img class="pop-img" alt="IMG_1713.png" draggable="false"></div>
@@ -163,7 +163,7 @@
 
     <div class="fm-flow-status">② 文件卡 .file-card（chip 族）</div>
     <div class="fm-msg in fm-msg-atts" data-probe-row="in-file">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="file-card fm-att fm-att-ready fm-att-previewable" data-probe="in-file" role="button" tabindex="0">
           <div class="fc-icon md" aria-hidden="true">MD</div>
           <div class="fc-meta">
@@ -177,7 +177,7 @@
 
     <div class="fm-flow-status">③ 多图并列 .pop-stack-view（前卡 + 中/背 peek）</div>
     <div class="fm-msg in fm-msg-atts" data-probe-row="in-stack">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="fm-att fm-att-stack" data-att-state="ready">
           <div class="pop-stack-area ds-media-stack">
             <button type="button" class="pill ds-media-stack__pill">展开 3</button>
@@ -200,7 +200,7 @@
 
     <div class="fm-flow-status">④ 未加载占位 / 加载失败 .nf-img-failed</div>
     <div class="fm-msg in fm-msg-atts" data-probe-row="in-pending">
-      <div class="fm-att-list">
+      <div class="pop-group">
         <div class="fm-att fm-att-uploading fm-att-media" data-att-state="uploading">
           <div class="pop-media-flat" data-probe="in-pending">
             <div class="pop-media"><img class="pop-img" data-no-bytes alt="" draggable="false"></div>

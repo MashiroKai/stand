@@ -3,7 +3,7 @@ package nebflow.core
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json}
-import nebflow.shared.PathUtil
+import nebflow.shared.{PathUtil, ThinkingConfig}
 
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
@@ -44,8 +44,48 @@ object BotAvatar:
   }
 
 /**
+ * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：Bot 的群绑定快照 ——
+ * `BotRecord.group` 的载荷。**真源在服务端**（`GET /api/my-group-bots` 对账行），
+ * 本地是缓存：`active` 行写入、`removed` 行清空（GBP-SCN-014/016）。
+ */
+final case class BotGroupInfo(
+  conversationId: String,
+  title: String,
+  displayName: String,
+  joinedAt: Long,
+  hostDeviceId: Option[String] = None
+)
+
+object BotGroupInfo:
+
+  given Encoder[BotGroupInfo] = Encoder.instance { g =>
+    Json
+      .obj(
+        "conversationId" -> g.conversationId.asJson,
+        "title" -> g.title.asJson,
+        "displayName" -> g.displayName.asJson,
+        "joinedAt" -> g.joinedAt.asJson
+      )
+      .deepMerge(g.hostDeviceId.fold(Json.obj())(h => Json.obj("hostDeviceId" -> h.asJson)))
+  }
+
+  given Decoder[BotGroupInfo] = Decoder.instance { c =>
+    for
+      conversationId <- c.downField("conversationId").as[Option[String]].map(_.map(_.trim).getOrElse(""))
+      title <- c.downField("title").as[Option[String]].map(_.getOrElse(""))
+      displayName <- c.downField("displayName").as[Option[String]].map(_.getOrElse(""))
+      joinedAt <- c.downField("joinedAt").as[Option[Long]].map(_.getOrElse(0L))
+      hostDeviceId <- c.downField("hostDeviceId").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
+    yield BotGroupInfo(conversationId, title, displayName, joinedAt, hostDeviceId)
+  }
+end BotGroupInfo
+
+/**
  * Bot v2 P0: Resident Bot record persisted in `<dataRoot>/bots/bots.json`.
  * `plugins` reserves the "capability = plugin set" data slot for P1 without exposing a picker UI in P0.
+ * thinking-mode-gap 阶段 2 批（2026-12-14）：`mainThinking` / `subagentThinking` =
+ * Bot 级思考配置（解析链 P2：会话手选 > Bot > 槽位 > 全局；子智能体思考随派发
+ * 与模型一起钉死）。None = 跟随下层（槽位 > 全局），不是「关」。
  */
 case class BotRecord(
   id: String,
@@ -61,28 +101,43 @@ case class BotRecord(
   isDefault: Boolean = false,
   avatarUrl: Option[String] = None,
   projectIds: List[String] = Nil,
-  safetyMode: Option[String] = None
+  safetyMode: Option[String] = None,
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：Bot 的群绑定（加性可选，
+   * 缺席 = 不在群里 ⇒ 既有 bots.json 行为逐字节等价）。`Some` ⇒ 只读态引擎闸
+   * （GBP-SCN-014）、群桥注入判据（GBP-SCN-015）、出群清空（GBP-SCN-016）。
+   */
+  group: Option[BotGroupInfo] = None,
+  mainThinking: Option[ThinkingConfig] = None,
+  subagentThinking: Option[ThinkingConfig] = None
 )
 
 object BotRecord:
 
   given Encoder[BotRecord] = Encoder.instance { b =>
-    Json.obj(
-      "id" -> b.id.asJson,
-      "name" -> b.name.asJson,
-      "avatar" -> b.avatar.asJson,
-      "intro" -> b.intro.asJson,
-      "plugins" -> b.plugins.asJson,
-      "modelRef" -> b.modelRef.asJson,
-      "subagentModelRef" -> b.subagentModelRef.asJson,
-      "sessionId" -> b.sessionId.asJson,
-      "createdAt" -> b.createdAt.asJson,
-      "updatedAt" -> b.updatedAt.asJson,
-      "isDefault" -> b.isDefault.asJson,
-      "avatarUrl" -> b.avatarUrl.asJson,
-      "projectIds" -> b.projectIds.asJson,
-      "safetyMode" -> b.safetyMode.asJson
-    )
+    // 思考字段 None = 跟随下层 ⇒ **整键省略**（旧记录落盘零字节变化，不是写 null）。
+    Json
+      .obj(
+        "id" -> b.id.asJson,
+        "name" -> b.name.asJson,
+        "avatar" -> b.avatar.asJson,
+        "intro" -> b.intro.asJson,
+        "plugins" -> b.plugins.asJson,
+        "modelRef" -> b.modelRef.asJson,
+        "subagentModelRef" -> b.subagentModelRef.asJson,
+        "sessionId" -> b.sessionId.asJson,
+        "createdAt" -> b.createdAt.asJson,
+        "updatedAt" -> b.updatedAt.asJson,
+        "isDefault" -> b.isDefault.asJson,
+        "avatarUrl" -> b.avatarUrl.asJson,
+        "projectIds" -> b.projectIds.asJson,
+        // 群聊 Bot 批2（design §6）：`group` 为 Some ⇒ 加性出键；None ⇒ **省键**
+        // （既有 bots.json 行为逐字节等价，与 `safetyMode` 同一条纪律）。
+        "safetyMode" -> b.safetyMode.asJson
+      )
+      .deepMerge(b.group.fold(Json.obj())(g => Json.obj("group" -> g.asJson)))
+      .deepMerge(b.mainThinking.map(t => Json.obj("mainThinking" -> t.asJson)).getOrElse(Json.obj()))
+      .deepMerge(b.subagentThinking.map(t => Json.obj("subagentThinking" -> t.asJson)).getOrElse(Json.obj()))
   }
 
   given Decoder[BotRecord] = Decoder.instance { c =>
@@ -111,6 +166,14 @@ object BotRecord:
         .downField("safetyMode")
         .as[Option[String]]
         .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
+      // 群聊 Bot 批2（design §6）：加性可选；`group` 块 conversationId 为空（残缺缓存）
+      // ⇒ 视为不在群里（None），不因残缺块丢失整条 Bot。
+      group <- c
+        .downField("group")
+        .as[Option[BotGroupInfo]]
+        .map(_.filter(_.conversationId.trim.nonEmpty))
+      mainThinking <- c.downField("mainThinking").as[Option[ThinkingConfig]]
+      subagentThinking <- c.downField("subagentThinking").as[Option[ThinkingConfig]]
     yield BotRecord(
       id,
       name,
@@ -125,7 +188,10 @@ object BotRecord:
       isDefault,
       avatarUrl,
       projectIds,
-      safetyMode
+      safetyMode,
+      group,
+      mainThinking,
+      subagentThinking
     )
   }
 
@@ -203,7 +269,9 @@ final class BotStore(storeFile: => os.Path):
     isDefault: Boolean = false,
     avatarUrl: Option[String] = None,
     projectIds: List[String] = Nil,
-    safetyMode: Option[String] = None
+    safetyMode: Option[String] = None,
+    mainThinking: Option[ThinkingConfig] = None,
+    subagentThinking: Option[ThinkingConfig] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -235,7 +303,9 @@ final class BotStore(storeFile: => os.Path):
             isDefault = isDefault,
             avatarUrl = cleanAvatarUrl,
             projectIds = cleanProjectIds,
-            safetyMode = cleanSafetyMode
+            safetyMode = cleanSafetyMode,
+            mainThinking = mainThinking,
+            subagentThinking = subagentThinking
           )
           val existing = readAllSync()
           writeAllSync(record :: existing)
@@ -271,7 +341,9 @@ final class BotStore(storeFile: => os.Path):
     subagentModelRef: Option[Option[String]] = None,
     avatarUrl: Option[Option[String]] = None,
     projectIds: Option[List[String]] = None,
-    safetyMode: Option[Option[String]] = None
+    safetyMode: Option[Option[String]] = None,
+    mainThinking: Option[Option[ThinkingConfig]] = None,
+    subagentThinking: Option[Option[ThinkingConfig]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -293,6 +365,8 @@ final class BotStore(storeFile: => os.Path):
               safetyMode
                 .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
                 .getOrElse(cur.safetyMode)
+            val nextMainThinking = mainThinking.getOrElse(cur.mainThinking)
+            val nextSubagentThinking = subagentThinking.getOrElse(cur.subagentThinking)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
@@ -303,10 +377,45 @@ final class BotStore(storeFile: => os.Path):
               avatarUrl = nextAvatarUrl,
               projectIds = nextProjectIds,
               safetyMode = nextSafetyMode,
+              mainThinking = nextMainThinking,
+              subagentThinking = nextSubagentThinking,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))
             Right(updated)
+      finally ioLock.unlock()
+    }
+
+  /**
+   * 群聊 Bot 通道（group-bot 批2，design §6）：写入/清空 Bot 的群绑定缓存（GBP-SCN-014/015/016）。
+   * 真源在服务端（`GET /api/my-group-bots` 对账行 / 群事件），本地只落 `group` 快照：
+   * `Some(info)` ⇒ 写入（`conversationId` 必须非空）；`None` ⇒ 清空（出群，GBP-SCN-016）。
+   * 绑定未变化时幂等短路：不 bump `updatedAt`、不重写文件。
+   */
+  def setGroupBinding(id: String, group: Option[BotGroupInfo]): IO[Either[String, BotRecord]] =
+    IO.blocking {
+      ioLock.lock()
+      try
+        val existing = readAllSync()
+        existing.find(_.id == id) match
+          case None => Left(s"Bot not found: $id")
+          case Some(cur) =>
+            val cleaned = group.map { g =>
+              g.copy(
+                conversationId = g.conversationId.trim,
+                title = g.title.trim,
+                displayName = g.displayName.trim,
+                hostDeviceId = g.hostDeviceId.map(_.trim).filter(_.nonEmpty)
+              )
+            }
+            cleaned match
+              case Some(info) if info.conversationId.isEmpty =>
+                Left("Group conversationId must not be empty")
+              case next if next == cur.group => Right(cur)
+              case next =>
+                val updated = cur.copy(group = next, updatedAt = System.currentTimeMillis())
+                writeAllSync(existing.map(b => if b.id == id then updated else b))
+                Right(updated)
       finally ioLock.unlock()
     }
 

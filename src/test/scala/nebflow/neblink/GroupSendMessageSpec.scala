@@ -364,6 +364,30 @@ class GroupSendMessageSpec extends CatsEffectSuite:
     }
   }
 
+  test("批2 项2 钉子：ask 档群发经确认后**保留 senderBot 身份**（修前 ：2014 丢失 ⇒ 以用户身份出群，违反 GBP-SCN-015）") {
+    val stub = StubClient()
+    // 🔴 CatsEffectSuite 时序：测试体在**构造期**立即返回 IO——install/clear 必须落进
+    // IO 生命周期内（构造期 try/finally 会在 IO 执行前就 clear，resolver 恒 None）。
+    withFs(stub, mode = "ask", askConfirm = Some(_ => IO.pure(true))) { fs =>
+      IO {
+        nebflow.llm.kernel.LlmKernel.UsageBotResolver.install(_ => IO.pure(Some("bot-test1234")))
+        ()
+      }.flatMap { _ =>
+        callTool(fs, JsonObject("to" -> "group:团队".asJson, "message" -> "asked reply".asJson)).map { res =>
+          assert(res.isRight, s"批准后必须投递: $res")
+          assertEquals(stub.groupSends.size, 1)
+          val json =
+            io.circe.parser.parse(stub.groupSends.head._3).getOrElse(fail(s"非法 JSON: ${stub.groupSends.head._3}"))
+          assertEquals(
+            json.hcursor.downField("senderBot").downField("id").as[String].toOption,
+            Some("bot-test1234"),
+            "确认批准后必须以 senderBot 身份出群（与直发路径同身份）"
+          )
+        }
+      }
+    }.guarantee(IO(nebflow.llm.kernel.LlmKernel.UsageBotResolver.clear()))
+  }
+
   test("ask 档：确认链异常 ⇒ 既不投递、也不伪装成用户拒绝（fail-closed）") {
     val stub = StubClient()
     withFs(stub, mode = "ask", askConfirm = Some(_ => IO.raiseError(new RuntimeException("no surface")))) { fs =>

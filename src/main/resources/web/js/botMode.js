@@ -318,9 +318,12 @@ export async function fetchBots() {
   return Array.isArray(data.bots) ? data.bots : [];
 }
 
-export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null, subagentModelRef = null }) {
+export async function createBot({ name, avatar, avatarDataUrl = undefined, intro, plugins = [], projectIds = [], modelRef = null, subagentModelRef = null, mainThinking, subagentThinking }) {
   /** @type {Record<string, any>} */
   const payload = { name, avatar, intro, plugins, projectIds, modelRef: modelRef || null, subagentModelRef: subagentModelRef || null };
+  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批）：undefined = 不带键（跟随默认）。
+  if (mainThinking !== undefined) payload.mainThinking = mainThinking;
+  if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
   if (typeof avatarDataUrl === 'string' && avatarDataUrl.trim()) {
     payload.avatarDataUrl = avatarDataUrl.trim();
   }
@@ -336,7 +339,7 @@ export async function createBot({ name, avatar, avatarDataUrl = undefined, intro
 }
 
 export async function updateBot(id, opts = {}) {
-  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef } = opts;
+  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef, mainThinking, subagentThinking } = opts;
   /** @type {Record<string, any>} */
   const payload = {};
   if (name !== undefined) payload.name = name;
@@ -348,6 +351,9 @@ export async function updateBot(id, opts = {}) {
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (modelRef !== undefined) payload.modelRef = modelRef || null;
   if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
+  // Bot 级思考成对字段（阶段 2 批）：undefined = 不动存量；null = 清空（跟随默认）。
+  if (mainThinking !== undefined) payload.mainThinking = mainThinking;
+  if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -945,6 +951,50 @@ function createBotPixelAvatarEditor(opts = {}) {
   };
 }
 
+// ── Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14 样张视图②③）──
+// 「主会话模型 → 主会话思考」「子智能体模型 → 子智能体思考」两组成对字段。
+// 🔴 角色级配置（2026-10-29 作者令铁律）：按 Bot 角色面配置，不是按模型配置。
+// 档位值线与设置页/浮层同表：''（跟随默认 = 引擎解析链落到槽位/全局）/ off / 五档。
+const THINKING_TIERS = ['minimal', 'low', 'medium', 'high', 'max'];
+const THINKING_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
+
+/** 引擎 ThinkingConfig → 档位 UI 值（off = enabled:false；null = 跟随默认）。 */
+function botThinkingWireToValue(wire) {
+  if (!wire || typeof wire !== 'object') return '';
+  if (wire.enabled === false) return 'off';
+  return typeof wire.effort === 'string' ? wire.effort : 'medium';
+}
+
+/** 档位 UI 值 → 引擎 wire（'' = null 跟随默认）。 */
+function botThinkingValueToWire(value) {
+  if (!value) return null;
+  if (value === 'off') return { enabled: false };
+  return { enabled: true, effort: value, budgetTokens: THINKING_BUDGETS[value] || 8192 };
+}
+
+/** Bot 表单思考下拉（原生 select，样式与 bot-input 一族）。 */
+function buildBotThinkingSelect(initial) {
+  const sel = document.createElement('select');
+  sel.className = 'bot-input bot-thinking-picker profile-inline-input';
+  sel.setAttribute('aria-label', t('bot.mainThinking'));
+  const follow = document.createElement('option');
+  follow.value = '';
+  follow.textContent = t('thinking.followDefault');
+  sel.appendChild(follow);
+  const off = document.createElement('option');
+  off.value = 'off';
+  off.textContent = t('settings.thinkingEffort.off');
+  sel.appendChild(off);
+  for (const tier of THINKING_TIERS) {
+    const opt = document.createElement('option');
+    opt.value = tier;
+    opt.textContent = t(`settings.thinkingEffort.${tier}`);
+    sel.appendChild(opt);
+  }
+  sel.value = botThinkingWireToValue(initial);
+  return sel;
+}
+
 /**
  * @param {{ onSaved?: (bot?: any) => void }} [opts]
  */
@@ -1141,6 +1191,11 @@ function openBotFormModal(opts = {}) {
     },
   });
 
+  // Bot 级思考成对字段（阶段 2 批）：创建页默认两格「跟随默认」（引擎解析链落到
+  // 槽位/全局；样张视图③）。
+  const mainThinkingSelect = buildBotThinkingSelect(null);
+  const subagentThinkingSelect = buildBotThinkingSelect(null);
+
   const selectedProjects = new Set();
   const projectsPicker = createStandSelect({
     multiple: true,
@@ -1239,6 +1294,20 @@ function openBotFormModal(opts = {}) {
     ctrlEl: subagentModelPicker.el,
     extraClass: 'bot-profile-row',
   });
+  // 思考成对行（样张视图②③）：模型格紧跟思考格——「子智能体模型 → 子智能体思考」。
+  // 作者令 2026-12-14：说明行（hint 小字）去掉，控件保留。
+  const mainThinkingRow = createProfileSettingRow({
+    icon: 'cpu',
+    title: t('bot.mainThinking'),
+    ctrlEl: mainThinkingSelect,
+    extraClass: 'bot-profile-row',
+  });
+  const subagentThinkingRow = createProfileSettingRow({
+    icon: 'cpu',
+    title: t('bot.subagentThinking'),
+    ctrlEl: subagentThinkingSelect,
+    extraClass: 'bot-profile-row',
+  });
   const projectsRow = createProfileSettingRow({
     icon: 'folder',
     title: '归属项目',
@@ -1255,6 +1324,8 @@ function openBotFormModal(opts = {}) {
     nameRow.frag,
     introNavRow.btn,
     subagentRow.frag,
+    mainThinkingRow.frag,
+    subagentThinkingRow.frag,
     projectsRow.frag,
     pluginsRow.frag
   );
@@ -1399,6 +1470,9 @@ function openBotFormModal(opts = {}) {
         projectIds: Array.from(selectedProjects),
         plugins: Array.from(selectedPlugins),
         subagentModelRef: selectedSubagentModelRef || null,
+        // Bot 级思考成对字段（阶段 2 批）：'' → null（跟随默认）。
+        mainThinking: botThinkingValueToWire(mainThinkingSelect.value),
+        subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
       if (saved?.id && selectedSubagentModelRef && !saved.subagentModelRef) {
         await updateBot(saved.id, { subagentModelRef: selectedSubagentModelRef }).catch(() => {});
@@ -1690,6 +1764,10 @@ export function openBotProfileModal(bot) {
     },
   });
 
+  // Bot 级思考成对字段（阶段 2 批）：从存量 BotRecord 播种（null/缺键 = 跟随默认）。
+  const mainThinkingSelect = buildBotThinkingSelect(currentBot.mainThinking);
+  const subagentThinkingSelect = buildBotThinkingSelect(currentBot.subagentThinking);
+
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
   const projectsPicker = createStandSelect({
     multiple: true,
@@ -1810,6 +1888,19 @@ export function openBotProfileModal(bot) {
     hint: '此 Bot 派发后台任务时使用的模型',
     ctrlEl: subagentModelPicker.el,
   });
+  // 思考成对行（样张视图②③）：「主会话模型 → 主会话思考」「子智能体模型 → 子智能体思考」。
+  // 作者令 2026-12-14：说明行（hint 小字）去掉，控件保留（subagentModel 行的既有
+  // hint「此 Bot 派发后台任务时使用的模型」是本批之前的，不动）。
+  const mainThinkingRow = createBotSettingRow({
+    icon: 'cpu',
+    title: t('bot.mainThinking'),
+    ctrlEl: mainThinkingSelect,
+  });
+  const subagentThinkingRow = createBotSettingRow({
+    icon: 'cpu',
+    title: t('bot.subagentThinking'),
+    ctrlEl: subagentThinkingSelect,
+  });
   const projectsRow = createBotSettingRow({
     icon: 'folder',
     title: '归属项目',
@@ -1825,6 +1916,8 @@ export function openBotProfileModal(bot) {
     introNavRow.btn,
     soulNavRow.btn,
     subagentRow.frag,
+    mainThinkingRow.frag,
+    subagentThinkingRow.frag,
     projectsRow.frag,
     pluginsRow.frag
   );
@@ -2376,6 +2469,9 @@ export function openBotProfileModal(bot) {
         introNavRow.valEl.textContent = summarizeIntro(currentBot.intro);
         introNavRow.valEl.title = introNavRow.valEl.textContent;
         selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+        // 思考成对字段随 profile 重读重播（阶段 2 批）。
+        mainThinkingSelect.value = botThinkingWireToValue(currentBot.mainThinking);
+        subagentThinkingSelect.value = botThinkingWireToValue(currentBot.subagentThinking);
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
           for (const pid of currentBot.projectIds) selectedProjects.add(pid);
@@ -2491,6 +2587,9 @@ export function openBotProfileModal(bot) {
         projectIds: nextProjects,
         plugins: nextPlugins,
         subagentModelRef: nextSubagentModelRef,
+        // Bot 级思考成对字段（阶段 2 批）：'' → null = 清空（跟随默认）。
+        mainThinking: botThinkingValueToWire(mainThinkingSelect.value),
+        subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
       const res = await saveBotProfile(currentBot.id, {
         name: nextName,

@@ -108,6 +108,27 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(byAgent.buckets.map(b => b.key -> b.inputTokens).toMap, Map("X" -> 400L, "Y" -> 200L))
   }
 
+  test("buckets carry costEquivalent and the real top consumer wins the ranking pin (task-4755)") {
+    // The lexically-first bucket is deliberately NOT the biggest: with the bucket
+    // cost field present, the dashboard's pickTop (max by costEquivalent) must
+    // select the real Top instead of degenerating to the first bucket — the
+    // field-less contract before task-4755 made that comparison vacuous.
+    val dir = os.temp.dir()
+    val s = store(dir)
+    s.record(record(1000L, agent = "agent-alpha", input = 10_000, cacheRead = 0)).unsafeRunSync()
+    s.record(record(2000L, agent = "subagent", input = 2_000_000, cacheRead = 1_500_000)).unsafeRunSync()
+    s.record(record(3000L, agent = "temp", input = 50_000, cacheRead = 25_000)).unsafeRunSync()
+    val agg = s.aggregate(Some("agent"), None, None).unsafeRunSync()
+    val byKey = agg.buckets.map(b => b.key -> b).toMap
+    // exact per-bucket billing: cacheRead bills once at 0.1x
+    assertEquals(byKey("agent-alpha").costEquivalent, 10_000L)
+    assertEquals(byKey("subagent").costEquivalent, (2_000_000L - 1_500_000L) + (1_500_000L * 0.1).toLong)
+    assertEquals(byKey("temp").costEquivalent, (50_000L - 25_000L) + (25_000L * 0.1).toLong)
+    // the trap shape + the ranking outcome
+    assertEquals(agg.buckets.head.key, "agent-alpha")
+    assertEquals(agg.buckets.maxBy(_.costEquivalent).key, "subagent")
+  }
+
   test("aggregate from/to filters by timestamp (inclusive lower, exclusive upper)") {
     val dir = os.temp.dir()
     val s = store(dir)

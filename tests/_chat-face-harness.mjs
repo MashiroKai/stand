@@ -72,7 +72,7 @@ const FAULT_MUTATIONS = {
   keyboard: ['popArtifacts.js', 'if (!stack.suppressClick) openItem(items[front], front);', 'if (!stack.suppressClick) return;'],
 };
 
-function startWebServer({ agentName = 'Nebula', sessionKind } = {}) {
+function startWebServer({ agentName, sessionKind } = {}) {
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
     let p = decodeURIComponent(url.pathname);
@@ -80,7 +80,8 @@ function startWebServer({ agentName = 'Nebula', sessionKind } = {}) {
     if (p.startsWith('/api/')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       if (p === '/api/sessions') {
-        const row = { id: SID, name: 'root', agentName };
+        const row = { id: SID, name: 'root' };
+        if (agentName !== undefined) row.agentName = agentName;
         if (sessionKind) row.sessionKind = sessionKind;
         res.end(JSON.stringify({ sessions: [row], activeId: SID }));
       } else {
@@ -128,15 +129,33 @@ function startWebServer({ agentName = 'Nebula', sessionKind } = {}) {
  * botMode.css 的 `#main[data-session-kind="temp"]` 显隐规则）按真实临时会话形态
  * 生效。缺省 undefined ⇒ 与改前逐字一致（存量 spec 零影响）。
  *
- * `agentName`（2026-12-13 二批 · 真机形态腿）：会话的 **说话人身份**——`agentName` 与
- * `ROOT_AGENT_KEY`（`Nebula`）相等的会话就是根 Agent 会话（bot 绑定也照样是根）：
- * `isRootAgentSession` / `isReportDisciplineFace` 的身份分量读它。缺省 `'Nebula'`
- * ⇒ 与改前逐字一致。非根会话（bot 窗 / delegate）用别的名字才能复现「裸文本必须可见」。
+ * `agentName`（2026-12-13 二批 · 真机形态腿；🔴 2026-12-14 真机形态批改缺省）：
+ * 会话的 **说话人身份**——`agentName` 与 `ROOT_AGENT_KEY`（`Nebula`）相等的会话就是
+ * 根 Agent 会话（bot 绑定也照样是根）：`isRootAgentSession` / `isReportDisciplineFace`
+ * 的身份分量读它。缺省分两档：
+ *   · `sessionKind === 'temp'` ⇒ **真机形态**：会话行**不带** `agentName`（实读
+ *     `sessions/_index.json`：temp 行 127 条、带 agentName 的 0 条——真机 temp 的
+ *     身份事实只有清单行的 `sessionKind: 'temp'`）。此前缺省 `'Nebula'` 把 temp
+ *     建模成根 Agent 的会话，#4754 的「真机不生效」正是被这层夹具假象遮住。
+ *   · 其余（无 sessionKind 的根会话 / bot 壳根会话——后者本就是真机形态，见索引行
+ *     `d7c3cb54`）⇒ 缺省 `'Nebula'`（40+ 存量 spec 的既有模型，零波及）。
+ * 显式传 `agentName`（含 `null`）恒尊重调用者：根会话用例请显式带 `'Nebula'`；
+ * 非根会话（bot 窗 / delegate）用别的名字才能复现「裸文本必须可见」。
  *
  * `viewport`（2026-12-13 二批 · 手机端腿）：真机 393×852 档。缺省 1280×800（Playwright
  * 缺省），存量 spec 零影响。
+ *
+ * `historyReplies`（真机形态批 2026-12-14 · 重放腿隔离）：WS 桩回答 `getHistory` 的
+ * **次数**。缺省 undefined = 不限次（存量 spec 逐字不变）；传数字 N = 只回答**前 N 次**
+ * ——重放腿用例（temp-real-shape-three-legs）在种缓冲前把额度耗到 0，`resetChatForActiveSession`
+ * 的 tracked `getHistory` 回帧（会按 requestId 对账后**整帧重渲**）就不再把刚渲染的
+ * 缓冲行洗掉（无回帧 = matchHistoryResponse 对账悬着，DOM 停在缓冲渲染面）。
  */
-export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind, agentName = 'Nebula', viewport } = {}) {
+export async function bootChat(page, { history = historyFixture(), onWsRoute, sessionKind, agentName, viewport, historyReplies } = {}) {
+  // temp 缺省真机形态（见上方 doc）；显式值（含 null）原样下发。
+  const rowAgentName = agentName !== undefined
+    ? agentName
+    : (sessionKind === 'temp' ? undefined : 'Nebula');
   if (viewport) await page.setViewportSize(viewport);
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
@@ -147,7 +166,7 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute, se
     }
   });
 
-  const { server, port } = await startWebServer({ agentName, sessionKind });
+  const { server, port } = await startWebServer({ agentName: rowAgentName, sessionKind });
   page.once('close', () => {
     server.closeAllConnections?.();
     server.close();
@@ -159,7 +178,8 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute, se
       type: 'configData', config: '{"features":{}}', configured: true, onboarding: 'done', models: [], defaults: {},
     }));
     const sessionRow = () => {
-      const row = { id: SID, name: 'root', agentName };
+      const row = { id: SID, name: 'root' };
+      if (rowAgentName !== undefined) row.agentName = rowAgentName;
       if (sessionKind) row.sessionKind = sessionKind;
       return row;
     };
@@ -168,6 +188,7 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute, se
     }));
     sendConfig();
     sendSessions();
+    let historyRepliesLeft = historyReplies === undefined ? Infinity : historyReplies;
     ws.onMessage((raw) => {
       let m;
       try { m = JSON.parse(raw); } catch { return; }
@@ -175,6 +196,8 @@ export async function bootChat(page, { history = historyFixture(), onWsRoute, se
       if (m.type === 'getConfig') sendConfig();
       else if (m.type === 'getSessions' || m.type === 'listSessions') sendSessions();
       else if (m.type === 'getHistory') {
+        if (historyRepliesLeft <= 0) return;
+        historyRepliesLeft -= 1;
         ws.send(JSON.stringify({
           type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId, messages: history,
           hasMore: false, offset: 0, total: history.length,

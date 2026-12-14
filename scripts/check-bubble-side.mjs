@@ -315,9 +315,18 @@ notes.push(`R2 扫描气泡面底色规则 ${faceRules} 条`);
   const msgPath = join(JS_DIR, 'messages.js');
   if (existsSync(msgPath)) {
     const src = readFileSync(msgPath, 'utf8');
-    if (!/from '\.\/bubbleSide\.js'/.test(src)) violations.push('R4 js/messages.js 未从 ./bubbleSide.js 取归属方（会话窗是唯一会算出 in/out 的路径）');
-    if (!/bubbleClass\(/.test(src)) violations.push('R4 js/messages.js 未消费 bubbleClass()');
-    notes.push('R4 JS 面：零内联气泡底色 + 归属方词汇单源 + messages.js 消费 bubbleClass ✓');
+    // 统一批 2026-12-14：bubbleClass 的消费点已收进行装配器（js/chat/messageRow.js
+    // 词表，VOCAB.friend/bot 两档同源取类；会话窗的 in/out 方向证据 = resolveOut
+    // 经 spec.side 进入装配器）——消费面判据随装配点走，不再钉 messages.js 字面。
+    const rowPath = join(JS_DIR, 'chat', 'messageRow.js');
+    if (!existsSync(rowPath)) {
+      violations.push('R4 js/chat/messageRow.js 不存在（行装配器单点丢失）');
+    } else {
+      const rowSrc = readFileSync(rowPath, 'utf8');
+      if (!/from '\.\.\/bubbleSide\.js'/.test(rowSrc)) violations.push('R4 js/chat/messageRow.js 未从 bubbleSide.js 取归属方词汇');
+      if (!/bubbleClass\(/.test(rowSrc)) violations.push('R4 js/chat/messageRow.js 未消费 bubbleClass()（两窗气泡类未同源）');
+    }
+    notes.push('R4 JS 面：零内联气泡底色 + 归属方词汇单源 + 行装配器消费 bubbleClass ✓');
   }
 }
 

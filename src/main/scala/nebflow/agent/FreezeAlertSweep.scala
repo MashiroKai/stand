@@ -135,20 +135,46 @@ object FreezeAlertSweep:
   /**
    * Only known temporary failures may consume the bounded automatic budget.
    * Unknown and configuration failures remain available for manual recovery.
-   * The family is matched on the detail **with the diagnostic prefix stripped**
-   * (`errorType=Timeout` carries the literal "timeout" — it must never nominate
-   * the family on the message's behalf, or an engine-fault freeze would be
-   * auto-resumed as if it were a transient connect timeout).
+   *
+   * 族判定三级（frozen-wake follow-up 批 2026-12-14 · 作者裁定②「冻结时记下故障族，
+   * 并补全族表」）：
+   *   1. **结构化族优先**：详情诊断前缀的 `family=<族>`（冻结时刻由监督者腿从
+   *      `AgentError.failureFamily` 写入）——命中即裁定，绝不再从中性化包装详情猜
+   *      （中性化之后正文里没有原始错误，猜必 None：2026-12-14 01:03 事故里探针
+   *      36 分钟零尝试的死因）。放行集 = 临时族 + **quota-balance**（额度窗口会滚动
+   *      到期——01:05:57 的 half-open 恢复正是它；等窗口 = 有意义的等待）。
+   *   2. **存量无前缀记录**：退回正文族判定（改动前就落冻结、详情还带原始错误文本的
+   *      记录照旧可判）。
+   *   3. **存量中性化记录**（正文既无前缀又猜不出族）：`llm-failure` 原因码本身就是
+   *      冻结时刻的粗粒度族载体——`DelegateFreeze.classify` 只对「命中可恢复族 ∨
+   *      LlmFailed」的失败写 llm-failure ⇒ 放行（退避阶梯 + 次数上限 + 同轮归并防
+   *      风暴兜底）。**绝不让存量冻结永久卡死**。
+   *
+   * `cancelled-by-quota` **整族排除**（作者裁定③：额度取消的续跑口径 = 路由指纹面
+   * 「换 provider 后自动续跑一次」，**不扩到定时探针**——探针意义上的「供应商恢复」
+   * 对额度取消不存在，额度等不来 half-open）。此排除先于族判定：族表补全后
+   * quota-balance 会命中，无此闸会把裁定③的口径悄悄扩到探针腿。
    */
-  private[agent] def automaticRecoveryAllowed(detail: String, attempts: Int): Boolean =
+  private[agent] def automaticRecoveryAllowed(detail: String, reasonWire: String, attempts: Int): Boolean =
     import nebflow.core.delegate.ProviderFault
-    val temporary = Set(
-      ProviderFault.Family.Upstream5xx,
-      ProviderFault.Family.ConnectTimeout,
-      ProviderFault.Family.RateLimited
-    )
-    attempts < Defaults.DelegateFreezeAutoResumeMax &&
-    ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(detail)).exists(temporary.contains)
+    if attempts >= Defaults.DelegateFreezeAutoResumeMax then false
+    else
+      DelegateFreeze.parse(reasonWire) match
+        case Some(DelegateFreeze.Reason.CancelledByQuota) => false
+        case _ =>
+          val probeFamilies = Set(
+            ProviderFault.Family.Upstream5xx,
+            ProviderFault.Family.ConnectTimeout,
+            ProviderFault.Family.RateLimited,
+            ProviderFault.Family.QuotaBalance
+          )
+          DelegateFreeze.structuredFamilyOf(detail) match
+            case Some(f) => probeFamilies.contains(f)
+            case None =>
+              ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(detail)) match
+                case Some(f) => probeFamilies.contains(f)
+                case None => DelegateFreeze.parse(reasonWire).contains(DelegateFreeze.Reason.LlmFailure)
+  end automaticRecoveryAllowed
 
   def autoResumeTick(resources: AgentRuntimePort, wsSend: Option[Json => IO[Unit]]): IO[Unit] =
     if !Defaults.DelegateFreezeEnabled || !Defaults.DelegateFreezeAutoResume then IO.unit
@@ -159,7 +185,9 @@ object FreezeAlertSweep:
           FreezeNotice
             .itemsOf(recs, now, windowMs = 0L)
             .filter(_.infra)
-            .filter(i => automaticRecoveryAllowed(i.detail, i.autoResumes))
+            // 族闸（frozen-wake follow-up 批 2026-12-14）：结构化族/原因码粗族/正文族
+            // 三级判定；Item.reason 是短码，先拼回本批完整线值再解析。
+            .filter(i => automaticRecoveryAllowed(i.detail, s"${DelegateFreeze.WirePrefix}:${i.reason}", i.autoResumes))
             .filter(i => FreezeNotice.autoResumeDue(i.frozenSince, now, i.autoResumes))
             .filter { i =>
               val age = FreezeNotice.episodeAgeMs(i.delegateId, i.frozenSince, now)

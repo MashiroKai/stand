@@ -28,6 +28,30 @@ import java.util.concurrent.atomic.AtomicReference
 
 // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-A/R-C):窄视图倒置,成员=core 消费点
 // 实读实调面,签名镜像现实现(类型窄化仅限裁定明示),行为保持。
+
+/**
+ * 唤醒前路由预检三态（frozen-wake follow-up 批 2026-12-14 · 作者裁定①「冻结的任务
+ * 被唤醒时一律用当前生效路由重试」的推论面）。签名零 llm/agent 符号（core 层判据面，
+ * 生产实现 = agent.SharedResources 读 providerRegistry 的热读 configRef——与下次
+ * dispatch 的候选解析同一真相）。
+ */
+enum RouteProbe:
+
+  /** 端口未接线（测试 / 简化装配 / 非槽会话）⇒ 闸旁路，行为与改前逐字一致。 */
+  case NotEquipped
+
+  /**
+   * 会话**当前**生效路由解析不出任何已配置候选（候选全 not-configured）⇒ 保持冻结
+   * 不唤醒，原因如实落面板 / lastError；**绝不回退旧绑定**（旧绑定正是裁定①废除的
+   * 形态——唤醒后按冻结时刻的运行快照重试）。
+   */
+  case Unresolvable
+
+  /** 至少一个已配置候选可用（chain = 可读的 provider/model 序，日志与拒绝文案用）。 */
+  case Resolved(chain: String)
+
+end RouteProbe
+
 /**
  * `agent.SharedResources` 的窄视图(严格DAG第⑥步第三批A)。core 侧(flow/entity/node/
  * processor/project/tools 家族)经本视图消费:会话存储(core.SessionStore)、统一注册表
@@ -57,6 +81,22 @@ trait AgentRuntimePort extends AgentRegistryPort:
   ): IO[Either[String, String]] = IO.pure(Left("Delegate revival unavailable"))
 
   def externalThinkingConfig: IO[ThinkingConfig] = IO.pure(ThinkingConfig())
+
+  /**
+   * 思考解析链（thinking-mode-gap 阶段 2 批，2026-12-14）：会话手选 > Bot 面
+   * （Bot 主会话 mainThinking / 子智能体 owner bot subagentThinking）> 槽位面
+   * （temp / subagent / bot-default 槽 sidecar）> 全局。外部执行器腿同链跟进
+   * （ExternalSessionRunner 单点消费）。缺省实现 = 全局（既有测试夹具零改动）。
+   */
+  def effectiveThinkingForSession(sessionId: Option[String]): IO[ThinkingConfig] = externalThinkingConfig
+
+  /**
+   * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论：解析不出
+   * 有效路由 ⇒ 保持冻结不唤醒，不回退旧绑定）。缺省 NotEquipped = 端口未接线的既有
+   * 调用方/测试装配零改动；生产实现 = SharedResources（providerRegistry 热读 configRef
+   * ∪ 会话模型胶囊，与下次 dispatch 的候选解析同源）。
+   */
+  def probeWakeRoute(sessionId: String): IO[RouteProbe] = IO.pure(RouteProbe.NotEquipped)
 
   def executionCommitPort: ExecutionCommitPort = ExecutionCommitPort.unsupported
   def delegateRecoveryMode: Option[String] = None
@@ -228,6 +268,15 @@ trait SubAgentTaskStorePort:
   ): IO[Either[String, SubAgentTask]] =
     IO.pure(Left("run-lifecycle-unsupported"))
 
+  /**
+   * 台账行注记（frozen-wake follow-up 批 2026-12-14）：**覆盖**写行面 diagnostic +
+   * lastError，行状态零改动。`updateRun` 的「首错为准」（orElse）会把唤醒腿的后到注记
+   * （`[wake-refused:…]` 拒绝原因 / `[auto-wake:…]` 续跑留痕）丢掉——park 永远先写
+   * `[frozen:…]`，而裁定①要求「为什么没醒」必须落面板 / lastError：注记必须后到后写。
+   * 行不存在 = no-op（与 setDiagnostic 同纪律）。缺省 no-op = 简化装配零改动。
+   */
+  def noteLedgerRow(parentSessionId: String, taskId: String, note: String): IO[Unit] = IO.unit
+
   def findAllTasks(): IO[List[SubAgentTask]] = IO.pure(Nil)
 
   def updateRun(
@@ -238,7 +287,8 @@ trait SubAgentTaskStorePort:
     activityAt: Option[Long] = None,
     activityKind: Option[String] = None,
     activityLabel: Option[String] = None,
-    diagnostic: Option[String] = None
+    diagnostic: Option[String] = None,
+    lastError: Option[String] = None
   ): IO[Either[String, SubAgentTask]] = IO.pure(Left("run-lifecycle-unsupported"))
 
   def completeRun(

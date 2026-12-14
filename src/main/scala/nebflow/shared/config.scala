@@ -201,6 +201,14 @@ case class ProviderConfig(
   /** Exact full endpoint URL -> model ID -> allowed effort tiers; absence denies all. */
   effortAllowlist: Option[Map[String, Map[String, List[ThinkingEffort]]]] = None,
   /**
+   * provider 级思考能力覆盖（thinking-mode-gap 阶段 2 批，2026-12-14；键 = 模型
+   * id）。内置实测表（[[ThinkingCaps.builtIn]]）的外覆面——显式配置永远赢（与
+   * `thinkingKind` 同一铁律）。缺省 None = 只用内置表。🔴 形状纪律同上：Option 形
+   * （deriveDecoder 不认默认值）。🔴 深合并存活面：provider 对象键，
+   * `ConfigService.mergeConfig` 天然保留。
+   */
+  thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None,
+  /**
    * 隐式前缀缓存的**路由粘性键**能力（cache-attribution 修复批，2026-11-28）。
    *
    * OpenAI 兼容面是隐式前缀缓存：部分供应商额外接受 `prompt_cache_key`，用它把同一
@@ -486,7 +494,9 @@ case class ImageGenProviderConfig(
   model: String,
   baseUrl: Option[String] = None,
   keyRef: Option[String] = None,
-  timeoutMs: Option[Long] = None
+  timeoutMs: Option[Long] = None,
+  /** images 协议 response_format 声明值；"url"（缺省）|"b64_json"——USTC litellm 等网关强校验，只认 b64_json（USTC 生图批 2026-12-14）。 */
+  responseFormat: Option[String] = None
 )
 
 object ImageGenProviderConfig:

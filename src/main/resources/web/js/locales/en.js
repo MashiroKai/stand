@@ -1228,6 +1228,14 @@ export default {
   'settings.thinkingEffort.medium': 'Medium — balanced',
   'settings.thinkingEffort.high': 'High — deep thinking',
   'settings.thinkingEffort.max': 'Max — deepest thinking',
+  // Thinking slot face (thinking-mode-gap phase 2, 2026-12-14)
+  'thinking.slotFollow': 'Follow global default',
+  'thinking.followDefault': 'Follow default',
+  'thinking.tempTitle': 'Temp session default thinking',
+  'thinking.tempModelFollow': 'Follows Bot default model · {model}',
+  'thinking.tempModelFollowsEmpty': 'Follows Bot default model (falls back to the global chain when unset)',
+  // Author 2026-12-14: annotation small-print keys retired with their UI surfaces
+  // (floating-menu sub/mark, slot annotations, tempInfo); mapping stays backend-only.
   // thinking-config Phase 2 (2026-10-29) keys retired with the settings-panel-
   // fourfix batch ① (author: per-model thinking config must not exist) —
   // thinkingPerModel/Inherit/Effective/ForcedBadge/MediumMap removed with the
@@ -1540,6 +1548,10 @@ export default {
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
   'bot.subagentModelHint': 'Default model for Delegate / Subagent tasks spawned by this Bot; follows the global subagent default when unset.',
+  // Bot-level thinking pair fields (thinking-mode-gap phase 2, 2026-12-14);
+  // same-day author order: the two hint lines removed (controls kept).
+  'bot.mainThinking': 'Main-session thinking',
+  'bot.subagentThinking': 'Subagent thinking',
   'settings.modelDefaultsSectionHint': 'Configure global defaults in 3 categories only: Bot default (including Temp), Subagent default, and Small LLM default.',
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',

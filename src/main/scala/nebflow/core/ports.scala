@@ -8,9 +8,9 @@
 
 package nebflow.core
 
-import nebflow.neblink.core.SenderBotIdentity
 import cats.effect.IO
-import io.circe.{Json, JsonObject}
+import io.circe.{Encoder, Json, JsonObject}
+import nebflow.neblink.core.{FriendCodecs, SenderBotIdentity}
 import nebflow.shared.*
 
 import java.nio.file.Path
@@ -356,6 +356,62 @@ final case class SocialSearchScanOutcome(
   failed: Boolean
 )
 
+/**
+ * 群聊 Bot 通道（group-bot 批0，2026-12-14，design §2.3/§4.1）：一条 `@` 提及目标
+ * —— 复合身份 `(ownerUserId, botId)`，与服务端 `MentionRef` / `messages.mentions_json`
+ * 的 wire 形态同源（`bot-<8hex>` 非全局唯一 ⇒ 裸 `botId` 不足以命名一个 Bot，
+ * design D10）。
+ */
+final case class SocialMentionRef(ownerUserId: String, botId: String)
+
+object SocialMentionRef:
+
+  /**
+   * `mentions_json` 编码单点 —— 与 [[decodeJson]] 同一 wire 形态（camelCase
+   * `[{ownerUserId,botId}]`，服务端 `MentionRef` 同源；无 derive codec —— 手写）。
+   */
+  given Encoder[SocialMentionRef] = Encoder.instance { r =>
+    Json.obj(
+      "ownerUserId" -> Json.fromString(r.ownerUserId),
+      "botId" -> Json.fromString(r.botId)
+    )
+  }
+
+  /**
+   * `mentions_json` 解码单点（camelCase wire 键，无 derive codec —— 手写解析）。
+   * 损坏/缺键的 ref 丢弃、不抛 —— 列值是服务端权威数据的本地镜像，坏行按
+   * 「无提及」降级（历史行零风险）。
+   */
+  def decodeJson(raw: String): List[SocialMentionRef] =
+    if raw == null || raw.trim.isEmpty then Nil
+    else
+      io.circe.parser
+        .parse(raw)
+        .toOption
+        .flatMap(_.asArray)
+        .getOrElse(Vector.empty)
+        .flatMap { j =>
+          for
+            o <- j.asObject
+            owner <- o("ownerUserId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+            bot <- o("botId").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
+          yield SocialMentionRef(owner, bot)
+        }
+        .toList
+end SocialMentionRef
+
+/**
+ * `mentions` 查询命中行（group-bot 批0，2026-12-14，design §10）：本地
+ * `messages.mentions_json` 的唯一新查询（实现一次，工具与 CLI 共用）。
+ */
+final case class SocialMentionHit(
+  hit: SocialSearchMessageHit,
+  /** 该行的服务端裁决提及集（`[{ownerUserId,botId}]`）。 */
+  mentions: List[SocialMentionRef],
+  /** 首个提及目标在本地名册 `roster_group_bots` 的当前 state（无缓存行 = None）。 */
+  botState: Option[String] = None
+)
+
 trait FriendServicePort:
   def searchUser(q: String): IO[Either[String, Json]]
 
@@ -377,6 +433,15 @@ trait FriendServicePort:
     body: String,
     senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, String]]
+
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：`GET /api/my-group-bots`
+   * 名册对账面 —— 本账号名下全部 state 的群 Bot 行 + 鉴权 `selfUserId`。旧服务端
+   * 无该路由 ⇒ `Left`（GBP-SCN-025：调用方静默降级，不抛错、不写绑定）。
+   * 默认实现 = 未接线（离线 fake / 旧装配），与上方会话面缺省同律。
+   */
+  def myGroupBots: IO[Either[String, FriendCodecs.MyGroupBotsPage]] =
+    IO.pure(Left("my-group-bots unavailable"))
   def listFriends: IO[Either[String, FriendListResponse]]
 
   def listConversationEntries: IO[Either[String, List[SocialConversationEntry]]] =

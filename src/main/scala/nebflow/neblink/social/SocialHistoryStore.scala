@@ -4,8 +4,9 @@ import cats.effect.IO
 import io.circe.*
 import io.circe.parser.*
 import io.circe.syntax.*
-import nebflow.core.SocialSearchMessageHit
+import nebflow.core.{SocialMentionHit, SocialMentionRef, SocialSearchMessageHit}
 import nebflow.neblink.core.*
+import nebflow.neblink.core.FriendCodecs.MyGroupBotRow
 import nebflow.neblink.core.FriendCodecs.given
 import nebflow.shared.{FriendSummary, GroupSummary, PathUtil, SocialMessageEntry, SocialMessageWindow}
 import org.slf4j.LoggerFactory
@@ -42,7 +43,13 @@ final case class StoredMessageRecord(
 )
 
 object SocialHistoryStore:
-  val SchemaVersion: Int = 2 // 2 = 批5（2026-12-12）加性列 sender_bot（幂等 ALTER 补列）
+  // 2 = 批5（2026-12-12）加性列 sender_bot（幂等 ALTER 补列）
+  // 3 = group-bot 批0（2026-12-14）加性：messages.mentions_json 列 + roster_group_bots
+  //     名册缓存表（幂等 columnExists 补列套路；schema 2 旧库升级后旧数据零丢失）
+  // 4 = group-bot 批2（2026-12-14）加性：bot_group_triggers 触发幂等台账表
+  //     （message_id 主键，state ∈ injected|missed|failed，design §7）+ messages
+  //     sender_name 补列（群上下文块的发言人显示名，design §6.1；幂等 columnExists）
+  val SchemaVersion: Int = 4
   val CodeCorrupt: String = "SOCIAL_STORE_CORRUPT"
   val CodeUnavailable: String = "SOCIAL_STORE_UNAVAILABLE"
 
@@ -108,6 +115,52 @@ object SocialHistoryStore:
       |  user_id TEXT NOT NULL,
       |  synced_at INTEGER NOT NULL,
       |  PRIMARY KEY(group_id, user_id)
+      |)""".stripMargin,
+    // group-bot 批0（2026-12-14，design §2.3/D7）：群内 Bot 名册的**本地缓存**表 ——
+    // 镜像服务端 `GET /api/my-group-bots` 对账行（`MyGroupBotEntry`：全部 state 的行
+    // 都进缓存，`removed` 行正是清桥绑定的信号）+ `synced_at`。主键 = 复合身份
+    // `(conversation_id, owner_user_id, bot_id)`（`bot-<8hex>` 非全局唯一，design D10）。
+    // 服务端 `group_bots` 的 `intro/avatar_json/expires_ms` 不进缓存（对账面不携带；
+    // 后续批次按需走同款 columnExists 加列）。本批只做加性 DDL，写入方在批2 引擎。
+    """CREATE TABLE IF NOT EXISTS roster_group_bots (
+      |  conversation_id TEXT NOT NULL,
+      |  owner_user_id   TEXT NOT NULL,
+      |  bot_id          TEXT NOT NULL,
+      |  display_name    TEXT NOT NULL,
+      |  state           TEXT NOT NULL,
+      |  host_device_id  TEXT,
+      |  created_ms      INTEGER NOT NULL,
+      |  approved_ms     INTEGER,
+      |  activated_ms    INTEGER,
+      |  removed_ms      INTEGER,
+      |  removed_by      TEXT,
+      |  synced_at       INTEGER NOT NULL,
+      |  PRIMARY KEY (conversation_id, owner_user_id, bot_id)
+      |)""".stripMargin,
+    "CREATE INDEX IF NOT EXISTS idx_roster_group_bots_owner ON roster_group_bots(owner_user_id, bot_id)",
+    // group-bot 批2（2026-12-14，design §7）：触发幂等台账 —— 同 `message_id` 只注入
+    // 一次（GBP-SCN-017：实时推送与补拉两条路径先后到达，第二次仅更新/跳过）。
+    // `state` 值域 = `injected | missed | failed`（GBP-SCN-019：30 分钟窗口外的 `@`
+    // 只记 missed，不注入；注入写失败落 failed）。每设备本地一份（social.db 按设备
+    // 隔离，跨设备防双注入主闸 = BotRecord 匹配），reserve-then-inject：
+    // INSERT OR IGNORE 先记账，注入失败 UPDATE state='failed'。
+    """CREATE TABLE IF NOT EXISTS bot_group_triggers (
+      |  message_id      TEXT PRIMARY KEY,
+      |  conversation_id TEXT NOT NULL,
+      |  bot_id          TEXT NOT NULL,
+      |  state           TEXT NOT NULL,
+      |  injected_ms     INTEGER
+      |)""".stripMargin,
+    // group-bot 批2（2026-12-14，design §6.1）：群成员**显示名缓存** —— 群上下文块
+    // `<发言人显示名> · <时间>` 行的渲染源。历史接口行**不带名字卡**（服务端
+    // `MessageDto` 无 sender 名，`8-key`/历史字段红线禁扩），名字只能来自实时
+    // `message_new` 帧的 `sender` 卡（`{userId,name}`）—— 引擎在 live 帧入口旁路
+    // 写一行缓存，上下文构建时按 `sender_id` 查名、未命中回退 `sender_id` 渲染。
+    // 加性覆盖写（同一 user 新卡覆盖旧名），零协议改动。
+    """CREATE TABLE IF NOT EXISTS roster_people_names (
+      |  user_id      TEXT PRIMARY KEY,
+      |  display_name TEXT NOT NULL,
+      |  updated_at   INTEGER NOT NULL
       |)""".stripMargin
   )
 
@@ -195,6 +248,12 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       // IF NOT EXISTS 不会补列 ⇒ 这里幂等补一次（PRAGMA table_info 先判，缺才 ALTER）。
       // 旧库补列后既有行的值为 NULL ⇒ 反序列化为 None（= 无身份的普通消息，零迁移）。
       if !columnExists(st, "messages", "sender_bot") then st.execute("ALTER TABLE messages ADD COLUMN sender_bot TEXT")
+      // 加性列（group-bot 批0 2026-12-14）：服务端批1 的 `mentions_json` 本地镜像 ——
+      // wire 形态 `[{"ownerUserId":…,"botId":…}]`（服务端裁决后的提及集）。旧库补列后
+      // 既有行值为 NULL ⇒ 查询侧按「无提及」处理（零迁移）。只读 CLI 路径不跑本段
+      // DDL（openReadOnly 不进 runDdl）—— schema 2 旧库上由引擎的写路径按需升级。
+      if !columnExists(st, "messages", "mentions_json") then
+        st.execute("ALTER TABLE messages ADD COLUMN mentions_json TEXT")
     finally st.close()
     val ps = conn.prepareStatement("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)")
     try
@@ -347,8 +406,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
           val upsertMsgSql =
             """INSERT INTO messages(
               |  conversation_id, message_id, sender_id, kind, body, created_at,
-              |  origin, sender_device_id, sender_bot, attachments_json, media_path
-              |) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              |  origin, sender_device_id, sender_bot, attachments_json, media_path, mentions_json
+              |) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               |ON CONFLICT(conversation_id, message_id) DO UPDATE SET
               |  sender_id = excluded.sender_id,
               |  kind = excluded.kind,
@@ -358,7 +417,8 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
               |  sender_device_id = COALESCE(excluded.sender_device_id, messages.sender_device_id),
               |  sender_bot = COALESCE(excluded.sender_bot, messages.sender_bot),
               |  attachments_json = COALESCE(excluded.attachments_json, messages.attachments_json),
-              |  media_path = COALESCE(excluded.media_path, messages.media_path)
+              |  media_path = COALESCE(excluded.media_path, messages.media_path),
+              |  mentions_json = COALESCE(excluded.mentions_json, messages.mentions_json)
               |""".stripMargin
           val ps = conn.prepareStatement(upsertMsgSql)
           try
@@ -384,6 +444,12 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
               mediaPathsByMsgId.get(m.id).flatMap(encodeMediaPaths) match
                 case Some(mp) => ps.setString(11, mp)
                 case None => ps.setNull(11, java.sql.Types.VARCHAR)
+              // 群聊 Bot 批2：`mentions_json` 本地镜像补写 —— 服务端裁决提及集
+              // `[{ownerUserId,botId}]` 逐字落列（批0 只建列不写入；queryMentions
+              // 与批2 触发判定的数据源）。None ⇒ NULL（= 无提及，零迁移）。
+              m.mentions.filter(_.nonEmpty) match
+                case Some(refs) => ps.setString(12, refs.asJson.noSpaces)
+                case None => ps.setNull(12, java.sql.Types.VARCHAR)
               ps.addBatch()
             }
             ps.executeBatch()
@@ -501,7 +567,13 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       attachments = atts,
       origin = Option(rs.getString("origin")).filter(_.nonEmpty),
       senderDeviceId = Option(rs.getString("sender_device_id")).filter(_.nonEmpty),
-      senderBot = Option(rs.getString("sender_bot")).filter(_.trim.nonEmpty).flatMap(decodeSenderBotJson)
+      senderBot = Option(rs.getString("sender_bot")).filter(_.trim.nonEmpty).flatMap(decodeSenderBotJson),
+      // 群聊 Bot 批2：`mentions_json` 镜像列读回（空/损坏 ⇒ None，零风险）。
+      // 列形态 `[{ownerUserId,botId}]` = SocialMentionRef.decodeJson 的直接输入。
+      mentions = Option(rs.getString("mentions_json"))
+        .filter(_.trim.nonEmpty)
+        .map(raw => SocialMentionRef.decodeJson(raw))
+        .filter(_.nonEmpty)
     )
     StoredMessageRecord(
       conversationId = conversationId,
@@ -856,6 +928,309 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
           finally rs.close()
         finally ps.close()
       }.map(_.map(_.getOrElse(Nil)))
+
+  // ─────────── group-bot 批2（2026-12-14，design §6/§7）：触发幂等台账 + 群上下文 + 人名缓存 ───────────
+
+  /**
+   * 群聊 Bot 批2（design §6）：人名缓存写面 —— live `message_new` 帧的 `sender` 卡
+   * （`{userId,name}`）旁路写一行，群上下文块按 `sender_id` 查名。加性覆盖写。
+   */
+  def rememberPersonName(userId: String, displayName: String): IO[Unit] =
+    if userId.trim.isEmpty || displayName.trim.isEmpty then IO.unit
+    else
+      withWrite { conn =>
+        val ps = conn.prepareStatement(
+          """INSERT INTO roster_people_names(user_id, display_name, updated_at) VALUES(?, ?, ?)
+            |ON CONFLICT(user_id) DO UPDATE SET
+            |  display_name = excluded.display_name,
+            |  updated_at = excluded.updated_at
+            |""".stripMargin
+        )
+        try
+          ps.setString(1, userId.trim)
+          ps.setString(2, displayName.trim)
+          ps.setLong(3, System.currentTimeMillis())
+          ps.executeUpdate()
+          ()
+        finally ps.close()
+      }.void
+
+  /**
+   * 群聊 Bot 批2（design §6.1）：人名缓存批量读面（上下文块一次查齐 ≤N 个名字）。
+   * 未命中 id 不在返回 Map 中（渲染侧回退 `sender_id`）。
+   */
+  def personNames(userIds: List[String]): IO[Map[String, String]] =
+    val ids = userIds.map(_.trim).filter(_.nonEmpty).distinct
+    if ids.isEmpty then IO.pure(Map.empty)
+    else
+      withRead { conn =>
+        val placeholders = ids.map(_ => "?").mkString(", ")
+        val ps = conn.prepareStatement(
+          s"SELECT user_id, display_name FROM roster_people_names WHERE user_id IN ($placeholders)"
+        )
+        try
+          ids.zipWithIndex.foreach { (id, i) => ps.setString(i + 1, id) }
+          val rs = ps.executeQuery()
+          try
+            val b = Map.newBuilder[String, String]
+            while rs.next() do b += (rs.getString("user_id") -> rs.getString("display_name"))
+            b.result()
+          finally rs.close()
+        finally ps.close()
+      }.map {
+        case Right(Some(names)) => names
+        case _ => Map.empty[String, String]
+      }
+
+  /**
+   * 群聊 Bot 批2（design §6）：`roster_group_bots` 缓存的**对账写面** —— 服务端
+   * 名册页（`GET /api/my-group-bots`，全部 state）为真源，本地整表替换（同一
+   * 写事务先清后插，缓存与服务端逐行一致）。本表唯一写者 = [[nebflow.neblink.social.GroupBotReconciler]]。
+   */
+  def upsertRosterGroupBots(rows: List[MyGroupBotRow]): IO[Either[SocialStoreError, Int]] =
+    withWrite { conn =>
+      val del = conn.createStatement()
+      try del.executeUpdate("DELETE FROM roster_group_bots")
+      finally del.close()
+      val ps = conn.prepareStatement(
+        """INSERT INTO roster_group_bots(
+          |  conversation_id, owner_user_id, bot_id, display_name, state,
+          |  host_device_id, created_ms, approved_ms, activated_ms, removed_ms, removed_by, synced_at
+          |) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          |""".stripMargin
+      )
+      try
+        val now = System.currentTimeMillis()
+        rows.foreach { r =>
+          ps.setString(1, r.conversationId)
+          ps.setString(2, r.ownerUserId)
+          ps.setString(3, r.botId)
+          ps.setString(4, r.displayName)
+          ps.setString(5, r.state)
+          r.hostDeviceId.map(_.trim).filter(_.nonEmpty) match
+            case Some(h) => ps.setString(6, h)
+            case None => ps.setNull(6, java.sql.Types.VARCHAR)
+          ps.setLong(7, r.createdAtMs)
+          ps.setNull(8, java.sql.Types.INTEGER)
+          ps.setNull(9, java.sql.Types.INTEGER)
+          ps.setNull(10, java.sql.Types.INTEGER)
+          r.removedBy match
+            case Some(b) => ps.setString(11, b)
+            case None => ps.setNull(11, java.sql.Types.VARCHAR)
+          ps.setLong(12, now)
+          ps.addBatch()
+        }
+        ps.executeBatch()
+        rows.size
+      finally ps.close()
+    }
+
+  /**
+   * 群聊 Bot 批2（design §7，GBP-SCN-017/019）：触发幂等台账的**记账面**。
+   * reserve-then-inject：`INSERT OR IGNORE` 先记账（同 `message_id` 第二次到达
+   * changes=0 ⇒ 返回 false，调用方跳过不注入）；`state` 直接落终态
+   * `injected | missed`（注入写失败再由 [[markGroupTriggerFailed]] 翻 failed）。
+   */
+  def reserveGroupTrigger(
+    messageId: Long,
+    conversationId: String,
+    botId: String,
+    state: String
+  ): IO[Either[SocialStoreError, Boolean]] =
+    val normState = state match
+      case "injected" | "missed" => state
+      case _ => "missed"
+    withWrite { conn =>
+      val ps = conn.prepareStatement(
+        """INSERT OR IGNORE INTO bot_group_triggers(message_id, conversation_id, bot_id, state, injected_ms)
+          |VALUES(?, ?, ?, ?, ?)
+          |""".stripMargin
+      )
+      try
+        ps.setString(1, messageId.toString)
+        ps.setString(2, conversationId)
+        ps.setString(3, botId)
+        ps.setString(4, normState)
+        if normState == "injected" then ps.setLong(5, System.currentTimeMillis())
+        else ps.setNull(5, java.sql.Types.INTEGER)
+        ps.executeUpdate() > 0
+      finally ps.close()
+    }
+
+  /** 群聊 Bot 批2（design §7）：注入写失败翻 `state='failed'`（reserve-then-inject 的收尾腿）。 */
+  def markGroupTriggerFailed(messageId: Long): IO[Unit] =
+    withWrite { conn =>
+      val ps = conn.prepareStatement(
+        "UPDATE bot_group_triggers SET state = 'failed' WHERE message_id = ? AND state = 'injected'"
+      )
+      try
+        ps.setString(1, messageId.toString)
+        ps.executeUpdate()
+        ()
+      finally ps.close()
+    }.void
+
+  /** 群聊 Bot 批2：台账读面（测试与排障用）—— `(botId, state)` 或 None。 */
+  def groupTriggerState(messageId: Long): IO[Option[(String, String)]] =
+    withRead { conn =>
+      val ps = conn.prepareStatement(
+        "SELECT bot_id, state FROM bot_group_triggers WHERE message_id = ?"
+      )
+      try
+        ps.setString(1, messageId.toString)
+        val rs = ps.executeQuery()
+        try if rs.next() then Some((rs.getString("bot_id"), rs.getString("state"))) else None
+        finally rs.close()
+      finally ps.close()
+    }.map(_.fold(_ => None, _.flatten))
+
+  /**
+   * 群聊 Bot 批2（design §6.1，GBP-SCN-026/027）：群上下文取数 —— **同群**、
+   * `created_at` 早于触发消息、排除触发消息自身 / 带 `senderBot` 的 Bot 行 /
+   * 系统类事件行（非 `text` kind）/ 空正文行；按时间倒序回退 `limit` 条（调用方
+   * 正序输出）。只读一次，服务端无感。
+   */
+  def groupContextBefore(
+    conversationId: String,
+    beforeMs: Long,
+    excludeMessageId: Long,
+    limit: Int
+  ): IO[Either[SocialStoreError, List[MessageSummary]]] =
+    val boundedLimit = math.max(0, math.min(limit, 50))
+    if boundedLimit == 0 then IO.pure(Right(Nil))
+    else
+      withRead { conn =>
+        val ps = conn.prepareStatement(
+          """SELECT message_id, sender_id, kind, body, created_at, origin, sender_device_id, sender_bot, attachments_json, mentions_json
+            |FROM messages
+            |WHERE conversation_id = ? AND created_at < ? AND message_id <> ?
+            |  AND sender_bot IS NULL AND kind = 'text' AND TRIM(COALESCE(body, '')) <> ''
+            |ORDER BY created_at DESC, message_id DESC
+            |LIMIT ?
+            |""".stripMargin
+        )
+        try
+          ps.setString(1, conversationId)
+          ps.setLong(2, beforeMs)
+          ps.setLong(3, excludeMessageId)
+          ps.setInt(4, boundedLimit)
+          val rs = ps.executeQuery()
+          try
+            val buf = List.newBuilder[MessageSummary]
+            while rs.next() do
+              val atts = Option(rs.getString("attachments_json"))
+                .filter(_.trim.nonEmpty)
+                .flatMap(raw => decode[List[AttachmentSummary]](raw).toOption)
+              buf += MessageSummary(
+                id = rs.getLong("message_id"),
+                senderId = rs.getString("sender_id"),
+                kind = rs.getString("kind"),
+                body = rs.getString("body"),
+                createdAt = rs.getLong("created_at"),
+                attachments = atts,
+                origin = Option(rs.getString("origin")).filter(_.nonEmpty),
+                senderDeviceId = Option(rs.getString("sender_device_id")).filter(_.nonEmpty),
+                senderBot = Option(rs.getString("sender_bot"))
+                  .filter(_.trim.nonEmpty)
+                  .flatMap(decodeSenderBotJson),
+                mentions = Option(rs.getString("mentions_json"))
+                  .filter(_.trim.nonEmpty)
+                  .map(raw => SocialMentionRef.decodeJson(raw))
+                  .filter(_.nonEmpty)
+              )
+            buf.result().reverse
+          finally rs.close()
+        finally ps.close()
+      }.map(_.map(_.getOrElse(Nil)))
+
+  /**
+   * 群聊 Bot 批0（2026-12-14，design §10）：本地 `mentions` 查询的**唯一实现**
+   * （工具与 CLI 共用一份，今天本地库此前无此查询）。读 `messages.mentions_json`
+   * （schema 3 加性列）；schema 2 旧库无此列 ⇒ 提及行必不存在，直接空表返回（不报错、
+   * 不迁移 —— 只读调用方零写）。行按 `created_at` 倒序，`limit` 上限 5000。
+   *
+   * 过滤语义（复用 `searchMessages` 同源的投影列）：
+   *   - `bot`：命中行 refs 中任一 `ownerUserId` **或** `botId` 精确匹配；
+   *   - `state`：该行首个提及目标在 `roster_group_bots` 名册缓存的当前 state
+   *     （`pending|approved|active|removed`；无缓存行 ⇒ 不匹配带 state 的查询）。
+   */
+  def queryMentions(
+    bot: Option[String] = None,
+    state: Option[String] = None,
+    limit: Int = 200
+  ): IO[Either[SocialStoreError, List[SocialMentionHit]]] =
+    val boundedLimit = if limit <= 0 then 200 else math.min(limit, 5000)
+    val botNeedle = bot.map(_.trim).filter(_.nonEmpty)
+    val stateNeedle = state.map(_.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty)
+
+    def rosterStateMap(conn: java.sql.Connection): Map[(String, String, String), String] =
+      try
+        val st = conn.createStatement()
+        val rs = st.executeQuery("SELECT conversation_id, owner_user_id, bot_id, state FROM roster_group_bots")
+        try
+          val b = Map.newBuilder[(String, String, String), String]
+          while rs.next() do b += ((rs.getString(1), rs.getString(2), rs.getString(3)) -> rs.getString(4))
+          b.result()
+        finally
+          rs.close()
+          st.close()
+      catch case _: SQLException => Map.empty // schema 2 旧库无此表 ⇒ 无名册可过滤
+
+    withRead { conn =>
+      val colSt = conn.createStatement()
+      val hasMentionsColumn =
+        try columnExists(colSt, "messages", "mentions_json")
+        finally colSt.close()
+      if !hasMentionsColumn then Nil
+      else
+        val roster = rosterStateMap(conn)
+        val sql =
+          """SELECT m.conversation_id, m.message_id, m.sender_id, m.kind AS msg_kind, m.body, m.created_at,
+            |       m.mentions_json,
+            |       COALESCE(c.kind, 'friend') AS conv_kind,
+            |       COALESCE(c.peer_id, '') AS peer_id,
+            |       COALESCE(NULLIF(rg.title, ''), NULLIF(rf.display_name, ''), NULLIF(rf.username, ''), NULLIF(c.title, ''), m.conversation_id) AS source_name
+            |FROM messages m
+            |LEFT JOIN conversations c ON m.conversation_id = c.conversation_id
+            |LEFT JOIN roster_friends rf ON c.peer_id = rf.user_id
+            |LEFT JOIN roster_groups rg ON m.conversation_id = rg.group_id
+            |WHERE TRIM(COALESCE(m.mentions_json, '')) <> ''
+            |ORDER BY m.created_at DESC, m.message_id DESC
+            |LIMIT ?
+            |""".stripMargin
+        val ps = conn.prepareStatement(sql)
+        try
+          ps.setInt(1, boundedLimit)
+          val rs = ps.executeQuery()
+          try
+            val buf = List.newBuilder[SocialMentionHit]
+            while rs.next() do
+              val convId = rs.getString("conversation_id")
+              val refs = SocialMentionRef.decodeJson(Option(rs.getString("mentions_json")).getOrElse(""))
+              val botOk = botNeedle.forall(n => refs.exists(r => r.ownerUserId == n || r.botId == n))
+              if refs.nonEmpty && botOk then
+                val firstState = refs.headOption.flatMap(r => roster.get((convId, r.ownerUserId, r.botId)))
+                val stateOk = stateNeedle.forall(s => firstState.exists(_.toLowerCase(Locale.ROOT) == s))
+                if stateOk then
+                  buf += SocialMentionHit(
+                    hit = SocialSearchMessageHit(
+                      conversationId = convId,
+                      messageId = rs.getLong("message_id"),
+                      senderId = rs.getString("sender_id"),
+                      kind = rs.getString("msg_kind"),
+                      body = rs.getString("body"),
+                      createdAt = rs.getLong("created_at"),
+                      scope = rs.getString("conv_kind"),
+                      sourceName = Option(rs.getString("source_name")).getOrElse(""),
+                      peerId = Option(rs.getString("peer_id")).getOrElse("")
+                    ),
+                    mentions = refs,
+                    botState = firstState
+                  )
+            buf.result()
+          finally rs.close()
+        finally ps.close()
+    }.map(_.map(_.getOrElse(Nil)))
 
   def getDeliveryState(conversationId: String): IO[Either[SocialStoreError, Option[DeliveryState]]] =
     withRead { conn =>

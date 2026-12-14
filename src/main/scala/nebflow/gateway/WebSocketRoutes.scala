@@ -3609,207 +3609,149 @@ class WebSocketRoutes(
             val msgSessionId = json.hcursor.downField("sessionId").as[String].getOrElse("")
             val chatWidth = json.hcursor.downField("chatWidth").as[Int].getOrElse(0)
 
-            if content.nonEmpty || attachments.nonEmpty then
-              rateLimiter.check("ws").flatMap { allowed =>
-                if !allowed then
-                  logger.warn("Rate limit exceeded") *>
-                    wsSend(
-                      io.circe.Json.obj(
-                        "type" -> "error".asJson,
-                        "message" -> NebflowError.toUserMessage(NebflowError.RateLimited("websocket")).asJson,
-                        "sessionId" -> (if msgSessionId.nonEmpty then msgSessionId.asJson else io.circe.Json.Null)
-                      )
-                    )
-                else
-                  // P1 2026-08-27: user-message handling must survive a client
-                  // disconnect. The receive pipe evalMap cancels in-flight
-                  // handlers when the WebSocket closes (user refresh after
-                  // seeing no response). Attachment resolution (fs walk +
-                  // Spotlight) can take 5-30s, during which a refresh cancels
-                  // the chain *after* the upload file is saved but *before*
-                  // history/dispatch run — the message is then silently lost
-                  // (observed: uploads/<sid>/pasted-text-*.txt written, no
-                  // input_history entry, no LLM turn). Uncancelable guarantees
-                  // the persist+dispatch tail completes; clientMessageId dedup
-                  // in AgentActor makes a client resend idempotent.
-                  IO.uncancelable(_ =>
-                    // Resolve projectRoot for local file search before processing attachments
-                    // device-provenance 批：帧 `device` 键解析（缺席 ⇒ None ⇒ 下方
-                    // 构块/派发逐字节不变；解析面 fail-open，绝不阻塞消息本身）。
-                    // 门户身份透传批（方案 A3）：会话身份同行（owner 等值 ⇒ 已认证
-                    // 级标记）；None（Bearer 轨/CLI/REST headless）⇒ 现状逐字节。
-                    deviceProvenanceOf(json, sessionIdentity).flatMap { deviceResolved =>
-                      (for
-                        metaOpt <- sessionStore.getSessionMeta(msgSessionId)
-                        folderId = metaOpt.flatMap(_.folderId)
-                        projectRoot <- sessionStore.resolveProjectRoot(folderId)
-                      yield (metaOpt, projectRoot)).flatMap { (metaOpt, projectRoot) =>
-                        val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
-                        if content.nonEmpty then blocks += ContentBlock.Text(content)
+            // 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 裁定 C / GBP-SCN-014）：
+            // typeless 腿（输入框直投 / 附件帧）的只读态引擎闸 —— 群绑定 Bot 会话拒收
+            // **所有者直接输入**（控制台帧，非 injected 程序帧；桥注入 ExternalEvent
+            // 不走本腿）：不落盘、不派发、不发确认卡。引擎反馈 = WARN（composer 只读态
+            // UI 在批 3）。出群/移出清绑后自动恢复（GBP-SCN-016，判据读 bridges+绑定）。
+            val typelessIsUserOrigin = !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+            groupBotReadonlyBot(msgSessionId, typelessIsUserOrigin).flatMap {
+              case Some(rbot) =>
+                logger.warn(
+                  s"group_bot_readonly_input_refused sessionId=$msgSessionId bot=${rbot.id} " +
+                    s"group=${rbot.group.get.conversationId} leg=typeless chars=${content.length}"
+                )
+              case None =>
+                if content.nonEmpty || attachments.nonEmpty then
+                  rateLimiter.check("ws").flatMap { allowed =>
+                    if !allowed then
+                      logger.warn("Rate limit exceeded") *>
+                        wsSend(
+                          io.circe.Json.obj(
+                            "type" -> "error".asJson,
+                            "message" -> NebflowError.toUserMessage(NebflowError.RateLimited("websocket")).asJson,
+                            "sessionId" -> (if msgSessionId.nonEmpty then msgSessionId.asJson else io.circe.Json.Null)
+                          )
+                        )
+                    else
+                      // P1 2026-08-27: user-message handling must survive a client
+                      // disconnect. The receive pipe evalMap cancels in-flight
+                      // handlers when the WebSocket closes (user refresh after
+                      // seeing no response). Attachment resolution (fs walk +
+                      // Spotlight) can take 5-30s, during which a refresh cancels
+                      // the chain *after* the upload file is saved but *before*
+                      // history/dispatch run — the message is then silently lost
+                      // (observed: uploads/<sid>/pasted-text-*.txt written, no
+                      // input_history entry, no LLM turn). Uncancelable guarantees
+                      // the persist+dispatch tail completes; clientMessageId dedup
+                      // in AgentActor makes a client resend idempotent.
+                      IO.uncancelable(_ =>
+                        // Resolve projectRoot for local file search before processing attachments
+                        // device-provenance 批：帧 `device` 键解析（缺席 ⇒ None ⇒ 下方
+                        // 构块/派发逐字节不变；解析面 fail-open，绝不阻塞消息本身）。
+                        // 门户身份透传批（方案 A3）：会话身份同行（owner 等值 ⇒ 已认证
+                        // 级标记）；None（Bearer 轨/CLI/REST headless）⇒ 现状逐字节。
+                        deviceProvenanceOf(json, sessionIdentity).flatMap { deviceResolved =>
+                          (for
+                            metaOpt <- sessionStore.getSessionMeta(msgSessionId)
+                            folderId = metaOpt.flatMap(_.folderId)
+                            projectRoot <- sessionStore.resolveProjectRoot(folderId)
+                          yield (metaOpt, projectRoot)).flatMap { (metaOpt, projectRoot) =>
+                            val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+                            if content.nonEmpty then blocks += ContentBlock.Text(content)
 
-                        // Map attachment index → saved/local path (only non-image files get entries)
-                        val savedPaths = scala.collection.mutable.Map.empty[Int, String]
-                        val ownerAccess = handshakeCredential.collect { case Credential.ViaSession(record) =>
-                          OwnerAccess.fromAuthenticatedSession(record, attachmentOwnerStore)
-                        }
-                        // attachment-persistence 批（2026-11-18，P0「已发送的文件过一会失效」）：
-                        // 落盘身份必须与**读取面**（StaticRoutes.uploadsRoutes 的
-                        // `ownsResource("attachment", "<sid>/<file>")`）同一把钥匙。
-                        // 修前两处错：① 准入用 `access.ownsSession(msgSessionId)` 拿**聊天会话
-                        // id**去查 owner 台账的 `session:<id>` 行 —— 那些行按**网关会话 id**
-                        // （GatewaySessionStore.newSessionId()，32B base64url，例
-                        // `1lau2fyJhwUO_C0UMypAVqHwFLKOx7YteP0-uzocQjo`）注册，而 msgSessionId 是
-                        // 会话 UUID（例 `1b3416b2-09df-44a8-b8b3-d15aa75dfa98`），两个 id 空间从不
-                        // 相交 ⇒ 恒 false ⇒ 附件永不落盘；② 落盘登记用 2 参 commit（resourceId
-                        // = 裸文件名），而读取面要的是 `<sid>/<file>` ⇒ 即使落了盘也 403（2 参
-                        // commit 见 AttachmentCommitService.commit(access,key,content)）。
-                        // 现在：准入 = 已认证会话主体（ownerAccess 在场；Bearer/未知主体由
-                        // OwnerStore.createResource 的 fail-closed 拦下），落盘登记一律用
-                        // **URL 形状**的 resourceId —— 读取面的按账号授权因此真正生效。
-                        val attachmentScope: Option[String] = AttachmentScope.segmentOf(msgSessionId)
-                        val uploadRoot = Config.NebflowHome.toNIO.resolve("uploads").resolve(msgSessionId)
-                        val attachmentWrites = attachments.zipWithIndex.traverse_ { case (att, attIdx) =>
-                          val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
-                          val data = att.hcursor.downField("data").as[String].getOrElse("")
-                          val name = att.hcursor.downField("name").as[String].getOrElse("")
-                          val hash = att.hcursor.downField("hash").as[String].getOrElse("")
-                          val fileSize = att.hcursor.downField("size").as[Long].getOrElse(0L)
-                          val uploadPath = att.hcursor
-                            .downField("path")
-                            .as[String]
-                            .orElse(att.hcursor.downField("uploadPath").as[String])
-                            .getOrElse("")
-                            .trim
-                          val resolvedUploadIO: IO[Option[java.nio.file.Path]] =
-                            if uploadPath.nonEmpty && data.isEmpty then
-                              IO.blocking {
-                                val candidate = java.nio.file.Paths.get(uploadPath)
-                                if !java.nio.file.Files.isDirectory(uploadRoot) ||
-                                  java.nio.file.Files.isSymbolicLink(candidate) ||
-                                  !java.nio.file.Files.isRegularFile(candidate)
-                                then None
-                                else
-                                  val realRoot = uploadRoot.toRealPath()
-                                  val realTarget = candidate.toRealPath()
-                                  if realTarget.getParent == realRoot && realTarget.startsWith(realRoot) then
-                                    Some(realTarget)
-                                  else None
-                              }.handleError(_ => None)
-                                .flatMap {
-                                  case Some(realTarget) =>
-                                    (ownerAccess, attachmentScope) match
-                                      case (Some(access), Some(sid)) =>
-                                        access
-                                          .ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}")
-                                          .map {
-                                            case true => Some(realTarget)
-                                            case false => None
-                                          }
-                                      case _ => IO.pure(Some(realTarget))
-                                  case None => IO.pure(None)
-                                }
-                            else IO.pure(None)
-
-                          resolvedUploadIO.flatMap {
-                            case Some(preUploaded) =>
-                              IO.blocking {
-                                savedPaths(attIdx) = preUploaded.toString
-                                if mimeType.startsWith("image/") then
-                                  val size = java.nio.file.Files.size(preUploaded)
-                                  if size > 0 && size <= 20L * 1024 * 1024 then
-                                    val b64 = java.util.Base64.getEncoder
-                                      .encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
-                                    blocks += ContentBlock.Image(b64, mimeType)
-                                  blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
-                                else blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
-                              } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
-                            case None =>
-                              val warnPreUploadMissing: IO[Unit] =
+                            // Map attachment index → saved/local path (only non-image files get entries)
+                            val savedPaths = scala.collection.mutable.Map.empty[Int, String]
+                            val ownerAccess = handshakeCredential.collect { case Credential.ViaSession(record) =>
+                              OwnerAccess.fromAuthenticatedSession(record, attachmentOwnerStore)
+                            }
+                            // attachment-persistence 批（2026-11-18，P0「已发送的文件过一会失效」）：
+                            // 落盘身份必须与**读取面**（StaticRoutes.uploadsRoutes 的
+                            // `ownsResource("attachment", "<sid>/<file>")`）同一把钥匙。
+                            // 修前两处错：① 准入用 `access.ownsSession(msgSessionId)` 拿**聊天会话
+                            // id**去查 owner 台账的 `session:<id>` 行 —— 那些行按**网关会话 id**
+                            // （GatewaySessionStore.newSessionId()，32B base64url，例
+                            // `1lau2fyJhwUO_C0UMypAVqHwFLKOx7YteP0-uzocQjo`）注册，而 msgSessionId 是
+                            // 会话 UUID（例 `1b3416b2-09df-44a8-b8b3-d15aa75dfa98`），两个 id 空间从不
+                            // 相交 ⇒ 恒 false ⇒ 附件永不落盘；② 落盘登记用 2 参 commit（resourceId
+                            // = 裸文件名），而读取面要的是 `<sid>/<file>` ⇒ 即使落了盘也 403（2 参
+                            // commit 见 AttachmentCommitService.commit(access,key,content)）。
+                            // 现在：准入 = 已认证会话主体（ownerAccess 在场；Bearer/未知主体由
+                            // OwnerStore.createResource 的 fail-closed 拦下），落盘登记一律用
+                            // **URL 形状**的 resourceId —— 读取面的按账号授权因此真正生效。
+                            val attachmentScope: Option[String] = AttachmentScope.segmentOf(msgSessionId)
+                            val uploadRoot = Config.NebflowHome.toNIO.resolve("uploads").resolve(msgSessionId)
+                            val attachmentWrites = attachments.zipWithIndex.traverse_ { case (att, attIdx) =>
+                              val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
+                              val data = att.hcursor.downField("data").as[String].getOrElse("")
+                              val name = att.hcursor.downField("name").as[String].getOrElse("")
+                              val hash = att.hcursor.downField("hash").as[String].getOrElse("")
+                              val fileSize = att.hcursor.downField("size").as[Long].getOrElse(0L)
+                              val uploadPath = att.hcursor
+                                .downField("path")
+                                .as[String]
+                                .orElse(att.hcursor.downField("uploadPath").as[String])
+                                .getOrElse("")
+                                .trim
+                              val resolvedUploadIO: IO[Option[java.nio.file.Path]] =
                                 if uploadPath.nonEmpty && data.isEmpty then
-                                  logger.warn(
-                                    s"Pre-uploaded attachment '$name' could not be resolved (uploadPath='$uploadPath', sid='$msgSessionId')"
-                                  )
-                                else IO.unit
-                              warnPreUploadMissing *> {
-                                if mimeType.startsWith("image/") && data.nonEmpty then
-                                  val ext =
-                                    if mimeType.contains("png") then "png"
-                                    else if mimeType.contains("webp") then "webp"
-                                    else "jpg"
-                                  val stem = name.replaceAll("\\.[a-zA-Z0-9]+$", "").replaceAll("[^A-Za-z0-9._-]", "_")
-                                  val keyResult = ResourceKey.from(s"${System.nanoTime()}_$stem.$ext")
-                                  val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
-                                  (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
-                                    case (Some(access), Some(sid), Some(bytes), Some(key)) =>
-                                      AttachmentCommitService
-                                        .at(uploadRoot)
-                                        .commit(
-                                          access,
-                                          key,
-                                          s"$sid/${key.value}",
-                                          new java.io.ByteArrayInputStream(bytes)
-                                        )
-                                        .attempt
-                                        // flatMap（不是 map）：分支体必须**产出** IO 而不是被
-                                        // 顺手当成值丢掉。修前用 `.map { … logger.info(…) }`，
-                                        // 分支末表达式是 IO[Unit] ⇒ 整个 map 变成 IO[IO[Unit]]，
-                                        // 内层 IO 永不被执行 ⇒ "Saved image/not persisted" 两条
-                                        // 日志在落盘腿静默消失（本 P0 因此 9 天不可见）。
-                                        .flatMap {
-                                          case Right(path) =>
-                                            IO {
-                                              savedPaths(attIdx) = path.toString
-                                              blocks += ContentBlock.Image(data, mimeType)
-                                              blocks += ContentBlock.Text(s"[用户附加图片: $path]")
-                                            } *> logger.info(s"Saved image '$name' to $path")
-                                          case Left(error) =>
-                                            IO(blocks += ContentBlock.Image(data, mimeType)) *>
-                                              logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
-                                        }
-                                    case _ =>
-                                      blocks += ContentBlock.Image(data, mimeType)
+                                  IO.blocking {
+                                    val candidate = java.nio.file.Paths.get(uploadPath)
+                                    if !java.nio.file.Files.isDirectory(uploadRoot) ||
+                                      java.nio.file.Files.isSymbolicLink(candidate) ||
+                                      !java.nio.file.Files.isRegularFile(candidate)
+                                    then None
+                                    else
+                                      val realRoot = uploadRoot.toRealPath()
+                                      val realTarget = candidate.toRealPath()
+                                      if realTarget.getParent == realRoot && realTarget.startsWith(realRoot) then
+                                        Some(realTarget)
+                                      else None
+                                  }.handleError(_ => None)
+                                    .flatMap {
+                                      case Some(realTarget) =>
+                                        (ownerAccess, attachmentScope) match
+                                          case (Some(access), Some(sid)) =>
+                                            access
+                                              .ownsResource("attachment", s"$sid/${realTarget.getFileName.toString}")
+                                              .map {
+                                                case true => Some(realTarget)
+                                                case false => None
+                                              }
+                                          case _ => IO.pure(Some(realTarget))
+                                      case None => IO.pure(None)
+                                    }
+                                else IO.pure(None)
+
+                              resolvedUploadIO.flatMap {
+                                case Some(preUploaded) =>
+                                  IO.blocking {
+                                    savedPaths(attIdx) = preUploaded.toString
+                                    if mimeType.startsWith("image/") then
+                                      val size = java.nio.file.Files.size(preUploaded)
+                                      if size > 0 && size <= 20L * 1024 * 1024 then
+                                        val b64 = java.util.Base64.getEncoder
+                                          .encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
+                                        blocks += ContentBlock.Image(b64, mimeType)
+                                      blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
+                                    else blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
+                                  } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
+                                case None =>
+                                  val warnPreUploadMissing: IO[Unit] =
+                                    if uploadPath.nonEmpty && data.isEmpty then
                                       logger.warn(
-                                        s"Image '$name' was not persisted: owner access unavailable or invalid data"
+                                        s"Pre-uploaded attachment '$name' could not be resolved (uploadPath='$uploadPath', sid='$msgSessionId')"
                                       )
-                                  end match
-                                else if mimeType.startsWith("image/") then
-                                  // Image without data — cannot process
-                                  blocks += ContentBlock.Text(s"[image: $name (无数据)]")
-                                  IO.unit
-                                else
-                                  // Non-image: try to find the file locally by name + size + hash
-                                  // Search priority: project root → common user dirs → full home → Spotlight
-                                  // P1 2026-08-27: attachments generated in-memory by the frontend
-                                  // (large paste → pasted-text-*.txt, input.js paste handler) never
-                                  // exist on disk — the fs walk + Spotlight search below is a
-                                  // guaranteed miss costing 5-30s of silent processing. Skip
-                                  // straight to the data-save branch when base64 data is in hand.
-                                  val isFrontendBlob = name.startsWith("pasted-text-") && data.nonEmpty
-                                  val home = os.home.toString
-                                  val commonDirs = List("Downloads", "Desktop", "Documents")
-                                    .map(d => s"$home/$d")
-                                    .filter(d => java.nio.file.Files.isDirectory(java.nio.file.Path.of(d)))
-                                  val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
-                                  val localPath =
-                                    if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
-                                      findLocalFile(name, hash, fileSize, searchPaths)
-                                    else None
-                                  // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
-                                  val spotlightPath = localPath match
-                                    case Some(_) => localPath
-                                    case None if !isFrontendBlob && hash.nonEmpty && fileSize > 0 =>
-                                      spotlightSearch(name, hash, fileSize)
-                                    case None => None
-                                  spotlightPath match
-                                    case Some(path) =>
-                                      IO {
-                                        savedPaths(attIdx) = path
-                                        blocks += ContentBlock.Text(s"[用户附加文件: $path]")
-                                        logger.info(s"Attachment '$name' resolved to local file: $path")
-                                      }
-                                    case None if data.nonEmpty =>
-                                      val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
-                                      val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
+                                    else IO.unit
+                                  warnPreUploadMissing *> {
+                                    if mimeType.startsWith("image/") && data.nonEmpty then
+                                      val ext =
+                                        if mimeType.contains("png") then "png"
+                                        else if mimeType.contains("webp") then "webp"
+                                        else "jpg"
+                                      val stem =
+                                        name.replaceAll("\\.[a-zA-Z0-9]+$", "").replaceAll("[^A-Za-z0-9._-]", "_")
+                                      val keyResult = ResourceKey.from(s"${System.nanoTime()}_$stem.$ext")
                                       val decoded = scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
                                       (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
                                         case (Some(access), Some(sid), Some(bytes), Some(key)) =>
@@ -3822,188 +3764,266 @@ class WebSocketRoutes(
                                               new java.io.ByteArrayInputStream(bytes)
                                             )
                                             .attempt
+                                            // flatMap（不是 map）：分支体必须**产出** IO 而不是被
+                                            // 顺手当成值丢掉。修前用 `.map { … logger.info(…) }`，
+                                            // 分支末表达式是 IO[Unit] ⇒ 整个 map 变成 IO[IO[Unit]]，
+                                            // 内层 IO 永不被执行 ⇒ "Saved image/not persisted" 两条
+                                            // 日志在落盘腿静默消失（本 P0 因此 9 天不可见）。
                                             .flatMap {
                                               case Right(path) =>
                                                 IO {
                                                   savedPaths(attIdx) = path.toString
-                                                  blocks += ContentBlock.Text(s"[用户附加文件: $path]")
-                                                } *> logger.info(s"Saved attachment '$name' to $path")
+                                                  blocks += ContentBlock.Image(data, mimeType)
+                                                  blocks += ContentBlock.Text(s"[用户附加图片: $path]")
+                                                } *> logger.info(s"Saved image '$name' to $path")
                                               case Left(error) =>
-                                                logger.warn(s"Failed to save attachment '$name': ${error.getMessage}")
+                                                IO(blocks += ContentBlock.Image(data, mimeType)) *>
+                                                  logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
                                             }
                                         case _ =>
+                                          blocks += ContentBlock.Image(data, mimeType)
                                           logger.warn(
-                                            s"Attachment '$name' was not persisted: owner access unavailable or invalid data"
+                                            s"Image '$name' was not persisted: owner access unavailable or invalid data"
                                           )
                                       end match
-                                    case None =>
-                                      IO {
-                                        logger
-                                          .warn(s"Attachment '$name' not found locally (hash=$hash, size=$fileSize)")
-                                        blocks += ContentBlock.Text(s"[用户附加文件: $name (未找到本地路径，请用工具搜索)]")
-                                      }
-                                  end match
-                                end if
-                              }
-                          }
-                        }
-
-                        // IO.defer：本块**必须**在 attachmentWrites 跑完之后才求值。
-                        // `*>` 的右参数是 by-value 的 IO（cats-effect `def *>[B](that: IO[B])`），
-                        // 直接写 `attachmentWrites *> { … val attJson = … savedPaths … }` 会在
-                        // **构造**期就 eager 求值整块 —— 那时 savedPaths 还是空 Map，attJson
-                        // 落 path:null，即使落盘成功也照样断裂。这正是本 P0 的第二处根因
-                        // （第一处是上面的 owner 身份错配）；defer 之后读盘与写盘才同序。
-                        attachmentWrites *> IO.defer {
-                          val sessionName = metaOpt.map(_.name).getOrElse("-")
-                          val agentName = metaOpt.flatMap(_.agentName).getOrElse("")
-                          logger.info(s"${logger.hl(sessionName)} User message: ${content
-                              .take(60)}${if content.length > 60 then "..." else ""}") *>
-                            logInputHistory(content, attachments, msgSessionId, sessionName, agentName) *>
-                            // Record user message as UiMessage for history
-                            (if msgSessionId.nonEmpty then
-                               val attJson = attachments.zipWithIndex.map { case (att, idx) =>
-                                 val name = att.hcursor.downField("name").as[String].getOrElse("")
-                                 val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
-                                 val savedPath = savedPaths.getOrElse(idx, "")
-                                 io.circe.Json.obj(
-                                   "name" -> name.asJson,
-                                   "type" -> (if mimeType.startsWith("image/") then "image" else "file").asJson,
-                                   "path" -> (if savedPath.nonEmpty then savedPath.asJson else Json.Null)
-                                 )
-                               }
-                               // quote-message 一期（2026-10-09，spec §3.3）：帧 refs 里
-                               // refType==='chat-message' 的快照落盘。多选引用批
-                               // （2026-11-22）起**全量有序**产出：
-                               //   · quote  = 首条（旧读法/旧前端逐字可用，单条行字节形态不变）
-                               //   · quotes = ≥2 条时的全量有序数组（新前端逐条渲染）
-                               // 缺席 ⇒ 两个键都不落 ⇒ 无引用行字节形态与旧 .ui.json 逐字相同。
-                               val quoteSnaps = quotesFromRefs(json)
-                               val quoteJson = quoteSnaps.headOption
-                               val quotesJson =
-                                 if quoteSnaps.sizeIs >= 2 then Some(io.circe.Json.fromValues(quoteSnaps))
-                                 else None
-                               val injected = json.hcursor.downField("injected").as[Boolean].getOrElse(false)
-                               // tool-card-leak-on-reload 批（2026-11-02）：与
-                               // dispatchUserText 同一落盘判据——回合进行中送来的输入
-                               // 落 midTurn=true（回放折叠段边界的数据面依据；注入行
-                               // 由 injected 自辨，本键只对真人输入有意义）。
-                               midTurnAtPersist(msgSessionId).flatMap { midTurn =>
-                                 sharedResources.sessionStore
-                                   .appendUiMessages(
-                                     msgSessionId,
-                                     List(
-                                       UiMessage.User(
-                                         content,
-                                         attJson,
-                                         injected,
-                                         timestamp = System.currentTimeMillis(),
-                                         quote = quoteJson,
-                                         quotes = quotesJson,
-                                         midTurn = if injected then None else midTurn
-                                       )
-                                     )
-                                   )
-                                   .handleErrorWith(e =>
-                                     logger.warn(s"Failed to record user UiMessage: ${e.getMessage}")
-                                   )
-                               }
-                               // attachmentsSaved（用户附件点击统一批 2026-10-08）：live 渲染腿
-                               // 前端只有 data/preview、没有落盘 path —— Pop 面的点击开 Canvas
-                               // 依赖 item.path（popArtifacts.openMediaItemClick / buildFileCard
-                               // 的 `if (item.path)` 闸）。把与 ui.json 同形的 [{name,type,path}]
-                               // 回传请求方连接，前端据此原位重渲用户媒体行。纯文本帧（无附件）
-                               // 不发；旧前端未知帧类型 = handlers 无登记 = no-op，协议零破坏。
-                                 *> (if attJson.nonEmpty then
-                                       wsSend(
-                                         io.circe.Json.obj(
-                                           "type" -> "attachmentsSaved".asJson,
-                                           "sessionId" -> msgSessionId.asJson,
-                                           "attachments" -> attJson.asJson
-                                         )
-                                       )
-                                     else IO.unit)
-                             else IO.unit) *> {
-                              // 任务工具重做（2026-08-30）：打回语义退役——
-                              // taskRefs/refs(refType=task) 的 processTaskReturns
-                              // 路径整体移除。#303 D1: resolve non-task refs
-                              // (file/document/html-element) into [引用: …]
-                              // injection blocks; refType=task fail-open 跳过。
-                              processRefs(json, blocks, msgSessionId).flatMap { _ =>
-                                resolveConsoleUserInput(msgSessionId, content)
-                                  .flatMap { resolvedContent =>
-                                    if content.nonEmpty then blocks.update(0, ContentBlock.Text(resolvedContent))
-                                    // device-provenance 批：标记块前插为首块（正文块逐字不动；
-                                    // 会话显示面已在上方 appendUiMessages 落裸正文）。None =
-                                    // 未声明设备 ⇒ 逐字节现状。
-                                    val blocksList = deviceResolved.fold(blocks.toList)(
-                                      nebflow.bridge.DeviceProvenance.prependMarker(_, blocks.toList)
-                                    )
-                                    // 输入框直通退役（2026-09-14 作者令）：typeless 帧不再探
-                                    // hub 的 pending AskUser 槽位 —— 文本一律按普通消息投
-                                    // AgentCommand.UserInput（= 引入直通之前的既有通道）。
-                                    // 曾以直通覆盖的「刷新后 busy 标志丢失」窗口（#43-domain）
-                                    // 随之回到功能前口径：pending 卡保持 pending、须点卡作答。
-                                    // ref/附件携带帧本就只走本通道，形态逐字节不变。
-                                    val isUserOrigin = !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
-                                    val titleSourceText =
-                                      if resolvedContent.trim.nonEmpty then resolvedContent
-                                      else
-                                        attachments.headOption
-                                          .flatMap(_.hcursor.downField("name").as[String].toOption)
-                                          .map(_.trim)
-                                          .filter(_.nonEmpty)
-                                          .getOrElse("")
-                                    ensureAgent(msgSessionId)(ref =>
-                                      ref ! AgentCommand
-                                        .UserInput(
-                                          content,
-                                          None,
-                                          clientMessageId,
-                                          Some(blocksList).filter(_.nonEmpty),
-                                          chatWidth,
-                                          deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(json)
-                                        )
-                                    ) *>
-                                      (if isUserOrigin && msgSessionId.nonEmpty && titleSourceText.nonEmpty then
-                                         nebflow.llm.decision.SessionAutoTitleLeg
-                                           .autoTitleFromUserText(
-                                             sharedResources.sessionStore,
-                                             sharedResources.providerRegistry,
-                                             wsHub.broadcast,
-                                             msgSessionId,
-                                             titleSourceText
-                                           )
-                                           .void
-                                           .handleErrorWith(_ => IO.unit)
-                                           .start
-                                           .void
-                                       else IO.unit)
+                                    else if mimeType.startsWith("image/") then
+                                      // Image without data — cannot process
+                                      blocks += ContentBlock.Text(s"[image: $name (无数据)]")
+                                      IO.unit
+                                    else
+                                      // Non-image: try to find the file locally by name + size + hash
+                                      // Search priority: project root → common user dirs → full home → Spotlight
+                                      // P1 2026-08-27: attachments generated in-memory by the frontend
+                                      // (large paste → pasted-text-*.txt, input.js paste handler) never
+                                      // exist on disk — the fs walk + Spotlight search below is a
+                                      // guaranteed miss costing 5-30s of silent processing. Skip
+                                      // straight to the data-save branch when base64 data is in hand.
+                                      val isFrontendBlob = name.startsWith("pasted-text-") && data.nonEmpty
+                                      val home = os.home.toString
+                                      val commonDirs = List("Downloads", "Desktop", "Documents")
+                                        .map(d => s"$home/$d")
+                                        .filter(d => java.nio.file.Files.isDirectory(java.nio.file.Path.of(d)))
+                                      val searchPaths = projectRoot.toList ::: commonDirs ::: List(home)
+                                      val localPath =
+                                        if !isFrontendBlob && hash.nonEmpty && fileSize > 0 then
+                                          findLocalFile(name, hash, fileSize, searchPaths)
+                                        else None
+                                      // Fallback: macOS Spotlight (finds files in Library, Containers, etc.)
+                                      val spotlightPath = localPath match
+                                        case Some(_) => localPath
+                                        case None if !isFrontendBlob && hash.nonEmpty && fileSize > 0 =>
+                                          spotlightSearch(name, hash, fileSize)
+                                        case None => None
+                                      spotlightPath match
+                                        case Some(path) =>
+                                          IO {
+                                            savedPaths(attIdx) = path
+                                            blocks += ContentBlock.Text(s"[用户附加文件: $path]")
+                                            logger.info(s"Attachment '$name' resolved to local file: $path")
+                                          }
+                                        case None if data.nonEmpty =>
+                                          val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
+                                          val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
+                                          val decoded =
+                                            scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
+                                          (ownerAccess, attachmentScope, decoded, keyResult.toOption) match
+                                            case (Some(access), Some(sid), Some(bytes), Some(key)) =>
+                                              AttachmentCommitService
+                                                .at(uploadRoot)
+                                                .commit(
+                                                  access,
+                                                  key,
+                                                  s"$sid/${key.value}",
+                                                  new java.io.ByteArrayInputStream(bytes)
+                                                )
+                                                .attempt
+                                                .flatMap {
+                                                  case Right(path) =>
+                                                    IO {
+                                                      savedPaths(attIdx) = path.toString
+                                                      blocks += ContentBlock.Text(s"[用户附加文件: $path]")
+                                                    } *> logger.info(s"Saved attachment '$name' to $path")
+                                                  case Left(error) =>
+                                                    logger
+                                                      .warn(s"Failed to save attachment '$name': ${error.getMessage}")
+                                                }
+                                            case _ =>
+                                              logger.warn(
+                                                s"Attachment '$name' was not persisted: owner access unavailable or invalid data"
+                                              )
+                                          end match
+                                        case None =>
+                                          IO {
+                                            logger
+                                              .warn(
+                                                s"Attachment '$name' not found locally (hash=$hash, size=$fileSize)"
+                                              )
+                                            blocks += ContentBlock.Text(s"[用户附加文件: $name (未找到本地路径，请用工具搜索)]")
+                                          }
+                                      end match
+                                    end if
                                   }
                               }
                             }
-                        }
-                      }
-                    } // end deviceResolved flatMap (device-provenance 批)
-                  ) // end IO.uncancelable
-              }
-            else
-              // fwdguard-impl (2026-09-17): 本准入谓词只数 `content`/`attachments`，
-              // 而转发腿的载荷只走 `refs`（前端 input.js:672-673 又把 ref 剔出
-              // attachments）⇒「转发后不附言直接发送」的帧在此被判为空帧丢弃。
-              // 与 handleUserText 的 EMPTY 内容 WARN（:4309-4312）同族：那条只覆盖
-              // immediateInput / userMessage 两条腿，本 typeless 腿此前**全静默**
-              // （零日志零 turn，而前端已乐观置 busy ⇒ 会话永久转圈，且用户消息在
-              // 所有台账里都不留痕）。此处只补**可观测性**：🔴 准入谓词与投递腿一字
-              // 不改（作者 2026-09-17 Q1 取向：闸住前端，不放宽网关）。
-              val frameHasRefsKey = json.hcursor.downField("refs").focus.isDefined
-              logger.warn(
-                "handleMessage(typeless): dropped frame with no content and no attachments " +
-                  s"for session '$msgSessionId' — nothing dispatched " +
-                  s"(frame was sent but carried no text; refs=$frameHasRefsKey, " +
-                  s"clientMessageId=${clientMessageId.getOrElse("")})"
-              ) *> IO.unit
-            end if
+
+                            // IO.defer：本块**必须**在 attachmentWrites 跑完之后才求值。
+                            // `*>` 的右参数是 by-value 的 IO（cats-effect `def *>[B](that: IO[B])`），
+                            // 直接写 `attachmentWrites *> { … val attJson = … savedPaths … }` 会在
+                            // **构造**期就 eager 求值整块 —— 那时 savedPaths 还是空 Map，attJson
+                            // 落 path:null，即使落盘成功也照样断裂。这正是本 P0 的第二处根因
+                            // （第一处是上面的 owner 身份错配）；defer 之后读盘与写盘才同序。
+                            attachmentWrites *> IO.defer {
+                              val sessionName = metaOpt.map(_.name).getOrElse("-")
+                              val agentName = metaOpt.flatMap(_.agentName).getOrElse("")
+                              logger.info(s"${logger.hl(sessionName)} User message: ${content
+                                  .take(60)}${if content.length > 60 then "..." else ""}") *>
+                                logInputHistory(content, attachments, msgSessionId, sessionName, agentName) *>
+                                // Record user message as UiMessage for history
+                                (if msgSessionId.nonEmpty then
+                                   val attJson = attachments.zipWithIndex.map { case (att, idx) =>
+                                     val name = att.hcursor.downField("name").as[String].getOrElse("")
+                                     val mimeType = att.hcursor.downField("mimeType").as[String].getOrElse("")
+                                     val savedPath = savedPaths.getOrElse(idx, "")
+                                     io.circe.Json.obj(
+                                       "name" -> name.asJson,
+                                       "type" -> (if mimeType.startsWith("image/") then "image" else "file").asJson,
+                                       "path" -> (if savedPath.nonEmpty then savedPath.asJson else Json.Null)
+                                     )
+                                   }
+                                   // quote-message 一期（2026-10-09，spec §3.3）：帧 refs 里
+                                   // refType==='chat-message' 的快照落盘。多选引用批
+                                   // （2026-11-22）起**全量有序**产出：
+                                   //   · quote  = 首条（旧读法/旧前端逐字可用，单条行字节形态不变）
+                                   //   · quotes = ≥2 条时的全量有序数组（新前端逐条渲染）
+                                   // 缺席 ⇒ 两个键都不落 ⇒ 无引用行字节形态与旧 .ui.json 逐字相同。
+                                   val quoteSnaps = quotesFromRefs(json)
+                                   val quoteJson = quoteSnaps.headOption
+                                   val quotesJson =
+                                     if quoteSnaps.sizeIs >= 2 then Some(io.circe.Json.fromValues(quoteSnaps))
+                                     else None
+                                   val injected = json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+                                   // tool-card-leak-on-reload 批（2026-11-02）：与
+                                   // dispatchUserText 同一落盘判据——回合进行中送来的输入
+                                   // 落 midTurn=true（回放折叠段边界的数据面依据；注入行
+                                   // 由 injected 自辨，本键只对真人输入有意义）。
+                                   midTurnAtPersist(msgSessionId).flatMap { midTurn =>
+                                     sharedResources.sessionStore
+                                       .appendUiMessages(
+                                         msgSessionId,
+                                         List(
+                                           UiMessage.User(
+                                             content,
+                                             attJson,
+                                             injected,
+                                             timestamp = System.currentTimeMillis(),
+                                             quote = quoteJson,
+                                             quotes = quotesJson,
+                                             midTurn = if injected then None else midTurn
+                                           )
+                                         )
+                                       )
+                                       .handleErrorWith(e =>
+                                         logger.warn(s"Failed to record user UiMessage: ${e.getMessage}")
+                                       )
+                                   }
+                                   // attachmentsSaved（用户附件点击统一批 2026-10-08）：live 渲染腿
+                                   // 前端只有 data/preview、没有落盘 path —— Pop 面的点击开 Canvas
+                                   // 依赖 item.path（popArtifacts.openMediaItemClick / buildFileCard
+                                   // 的 `if (item.path)` 闸）。把与 ui.json 同形的 [{name,type,path}]
+                                   // 回传请求方连接，前端据此原位重渲用户媒体行。纯文本帧（无附件）
+                                   // 不发；旧前端未知帧类型 = handlers 无登记 = no-op，协议零破坏。
+                                     *> (if attJson.nonEmpty then
+                                           wsSend(
+                                             io.circe.Json.obj(
+                                               "type" -> "attachmentsSaved".asJson,
+                                               "sessionId" -> msgSessionId.asJson,
+                                               "attachments" -> attJson.asJson
+                                             )
+                                           )
+                                         else IO.unit)
+                                 else IO.unit) *> {
+                                  // 任务工具重做（2026-08-30）：打回语义退役——
+                                  // taskRefs/refs(refType=task) 的 processTaskReturns
+                                  // 路径整体移除。#303 D1: resolve non-task refs
+                                  // (file/document/html-element) into [引用: …]
+                                  // injection blocks; refType=task fail-open 跳过。
+                                  processRefs(json, blocks, msgSessionId).flatMap { _ =>
+                                    resolveConsoleUserInput(msgSessionId, content)
+                                      .flatMap { resolvedContent =>
+                                        if content.nonEmpty then blocks.update(0, ContentBlock.Text(resolvedContent))
+                                        // device-provenance 批：标记块前插为首块（正文块逐字不动；
+                                        // 会话显示面已在上方 appendUiMessages 落裸正文）。None =
+                                        // 未声明设备 ⇒ 逐字节现状。
+                                        val blocksList = deviceResolved.fold(blocks.toList)(
+                                          nebflow.bridge.DeviceProvenance.prependMarker(_, blocks.toList)
+                                        )
+                                        // 输入框直通退役（2026-09-14 作者令）：typeless 帧不再探
+                                        // hub 的 pending AskUser 槽位 —— 文本一律按普通消息投
+                                        // AgentCommand.UserInput（= 引入直通之前的既有通道）。
+                                        // 曾以直通覆盖的「刷新后 busy 标志丢失」窗口（#43-domain）
+                                        // 随之回到功能前口径：pending 卡保持 pending、须点卡作答。
+                                        // ref/附件携带帧本就只走本通道，形态逐字节不变。
+                                        val isUserOrigin =
+                                          !json.hcursor.downField("injected").as[Boolean].getOrElse(false)
+                                        val titleSourceText =
+                                          if resolvedContent.trim.nonEmpty then resolvedContent
+                                          else
+                                            attachments.headOption
+                                              .flatMap(_.hcursor.downField("name").as[String].toOption)
+                                              .map(_.trim)
+                                              .filter(_.nonEmpty)
+                                              .getOrElse("")
+                                        ensureAgent(msgSessionId)(ref =>
+                                          ref ! AgentCommand
+                                            .UserInput(
+                                              content,
+                                              None,
+                                              clientMessageId,
+                                              Some(blocksList).filter(_.nonEmpty),
+                                              chatWidth,
+                                              deviceZone = nebflow.core.eventtask.DeviceZone.deviceZoneFromFrame(json)
+                                            )
+                                        ) *>
+                                          (if isUserOrigin && msgSessionId.nonEmpty && titleSourceText.nonEmpty then
+                                             nebflow.llm.decision.SessionAutoTitleLeg
+                                               .autoTitleFromUserText(
+                                                 sharedResources.sessionStore,
+                                                 sharedResources.providerRegistry,
+                                                 wsHub.broadcast,
+                                                 msgSessionId,
+                                                 titleSourceText
+                                               )
+                                               .void
+                                               .handleErrorWith(_ => IO.unit)
+                                               .start
+                                               .void
+                                           else IO.unit)
+                                      }
+                                  }
+                                }
+                            }
+                          }
+                        } // end deviceResolved flatMap (device-provenance 批)
+                      ) // end IO.uncancelable
+                  }
+                else
+                  // fwdguard-impl (2026-09-17): 本准入谓词只数 `content`/`attachments`，
+                  // 而转发腿的载荷只走 `refs`（前端 input.js:672-673 又把 ref 剔出
+                  // attachments）⇒「转发后不附言直接发送」的帧在此被判为空帧丢弃。
+                  // 与 handleUserText 的 EMPTY 内容 WARN（:4309-4312）同族：那条只覆盖
+                  // immediateInput / userMessage 两条腿，本 typeless 腿此前**全静默**
+                  // （零日志零 turn，而前端已乐观置 busy ⇒ 会话永久转圈，且用户消息在
+                  // 所有台账里都不留痕）。此处只补**可观测性**：🔴 准入谓词与投递腿一字
+                  // 不改（作者 2026-09-17 Q1 取向：闸住前端，不放宽网关）。
+                  val frameHasRefsKey = json.hcursor.downField("refs").focus.isDefined
+                  logger.warn(
+                    "handleMessage(typeless): dropped frame with no content and no attachments " +
+                      s"for session '$msgSessionId' — nothing dispatched " +
+                      s"(frame was sent but carried no text; refs=$frameHasRefsKey, " +
+                      s"clientMessageId=${clientMessageId.getOrElse("")})"
+                  ) *> IO.unit
+                end if
+            }
       yield ()
       end for
     end if
@@ -4269,6 +4289,24 @@ class WebSocketRoutes(
    * renders as a bogus TOOL card. `fromUser` is a required parameter so no
    * caller can silently inherit the wrong origin.
    */
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 裁定 C / GBP-SCN-014/016）：
+   * 只读态判定 —— 该会话存在 `bridges["neblink-group"]` 桥绑定 **且** 会话的 Bot
+   * 记录 `BotRecord.group` 与桥配置匹配（[[nebflow.neblink.social.GroupBotReadOnly]]）
+   * ⇒ 返回 Some(bot)（只读，拒收直接输入）。绑定清空（出群/移出对账）后两侧缺一
+   * ⇒ 恢复输入（GBP-SCN-016）。`userInput=true` 限定只判控制台输入腿。
+   */
+  private def groupBotReadonlyBot(sessionId: String, userInput: Boolean): IO[Option[nebflow.core.BotRecord]] =
+    if sessionId.isEmpty || !userInput then IO.pure(None)
+    else
+      sharedResources.sessionStore.getSessionMeta(sessionId).flatMap {
+        case Some(meta) if meta.bridges.contains(nebflow.neblink.social.GroupBotBridge.BridgeKey) =>
+          nebflow.core.BotStore.default.findBySessionId(sessionId).map { botOpt =>
+            botOpt.filter(bot => nebflow.neblink.social.GroupBotReadOnly.isReadOnly(meta.bridges, Some(bot)))
+          }
+        case _ => IO.pure(None)
+      }
+
   private def dispatchUserText(
     sessionId: String,
     content: String,
@@ -4284,6 +4322,44 @@ class WebSocketRoutes(
     attachments: List[io.circe.Json] = Nil,
     mediaBlocks: List[ContentBlock] = Nil,
     deviceZone: Option[String] = None
+  ): IO[Unit] =
+    // 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 裁定 C / GBP-SCN-014）：
+    // 只读态引擎闸 —— 群绑定 Bot 会话拒收**所有者直接输入**（fromUser=true 的
+    // 控制台腿：immediateInput / userMessage / canvas ask 附图；程序腿 rest-turn
+    // 的 fromUser=false 与桥注入 ExternalEvent 不走本闸 —— 转交 / @Bot / 项目派活
+    // / Mail 照常）。不落盘、不注入。引擎反馈 = WARN（composer 只读态 UI 在批 3）。
+    // 出群/移出清绑后自动恢复（GBP-SCN-016，判据 = bridges + BotRecord.group 匹配）。
+    groupBotReadonlyBot(sessionId, fromUser).flatMap {
+      case Some(rbot) =>
+        logger.warn(
+          s"group_bot_readonly_input_refused sessionId=$sessionId bot=${rbot.id} " +
+            s"group=${rbot.group.get.conversationId} source=$source chars=${content.length}"
+        )
+      case None =>
+        dispatchUserTextTail(
+          sessionId,
+          content,
+          source,
+          fromUser,
+          device,
+          clientMessageId,
+          attachments,
+          mediaBlocks,
+          deviceZone
+        )
+    }
+
+  /** dispatchUserText 的既有正文（只读闸判 None 后的原路径，逐字未动）。 */
+  private def dispatchUserTextTail(
+    sessionId: String,
+    content: String,
+    source: String,
+    fromUser: Boolean,
+    device: Option[nebflow.bridge.ResolvedDevice],
+    clientMessageId: Option[String],
+    attachments: List[io.circe.Json],
+    mediaBlocks: List[ContentBlock],
+    deviceZone: Option[String]
   ): IO[Unit] =
     logger.info(s"User text ($source) for session $sessionId (${content.length} chars)") *>
       // tool-card-leak-on-reload 批（2026-11-02）：回合内插话判定在**落盘这一瞬**

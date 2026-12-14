@@ -97,12 +97,27 @@ class FreezeDisplaySpec extends FunSuite:
     }
     // 冻结通知策略批（2026-11-05 10:36 作者令）：provider 故障 = 基础设施故障 ⇒
     // 「待你处理」+ **可自动恢复**（引擎探测恢复后续跑），不再说「引擎不会自动续跑」。
-    List("delegate-frozen:llm-failure", "delegate-frozen:cancelled-by-quota").foreach { wire =>
-      val fd = FreezeDisplay.ofWire(wire, None, now)
-      assert(fd.autoRecoverable, s"$wire: provider faults are auto-recoverable")
-      assert(fd.labelZh.contains("待你处理"), s"$wire: ${fd.labelZh}")
-      assert(!fd.hintZh.contains("不会自动续跑"), s"$wire: ${fd.hintZh}")
-      assert(fd.hintZh.contains("自动续跑"), s"$wire: ${fd.hintZh}")
+    // route-refresh wake 批（2026-12-14）判词诚实拆分：两码的**实际**恢复路径不同，
+    // 不再共用一句「自动续跑」——
+    //   - llm-failure：健康探针自动续跑 ∪ 路由刷新立即重试（修复面）⇒ 文案仍承诺自动续跑；
+    //   - cancelled-by-quota：frozen-wake follow-up 批（同日 · 作者裁定③「换 provider
+    //     后自动续跑」）⇒ 文案承诺「路由变更后自动续跑一次」（同指纹至多一次，防环
+    //     语义入文案）；旧「只能手动唤醒」判词与本裁定冲突，作废。
+    // autoRecoverable 两码都保持 true（InfraReasonCodes 成员资格与 Silent 通知面不动）。
+    {
+      val fd = FreezeDisplay.ofWire("delegate-frozen:llm-failure", None, now)
+      assert(fd.autoRecoverable, "llm-failure is auto-recoverable")
+      assert(fd.labelZh.contains("待你处理"), fd.labelZh)
+      assert(!fd.hintZh.contains("不会自动续跑"), fd.hintZh)
+      assert(fd.hintZh.contains("自动续跑"), fd.hintZh)
+    }
+    {
+      val fd = FreezeDisplay.ofWire("delegate-frozen:cancelled-by-quota", None, now)
+      assert(fd.autoRecoverable, "cancelled-by-quota stays in the infra family (Silent tier unchanged)")
+      assert(fd.labelZh.contains("自动续跑一次"), s"ruling ③ promises one auto-resume per route change: ${fd.labelZh}")
+      assert(fd.hintZh.contains("自动续跑一次"), fd.hintZh)
+      assert(fd.hintZh.contains("至多一次"), s"the per-fingerprint cap must be honest in the hint: ${fd.hintZh}")
+      assert(fd.hintZh.contains("不会循环"), fd.hintZh)
     }
     // 确定性缺陷仍走「需唤醒 + 引擎不会自动续跑」。
     List("delegate-frozen:tool-failure", "delegate-frozen:engine-fault").foreach { wire =>

@@ -25,7 +25,8 @@ import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
 import { renderMarkdownWithMath, shouldFollowBottom, extractOutputInner, seedMainUnreadOnOpen } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
-import { applyReplayFace } from '../outputTag.js';
+import { applyReplayFace, isReportDisciplineFace } from '../outputTag.js';
+import { isRootAgentSession, isTempSessionRow } from '../rootName.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
 import {
   renderToolPending, renderAskUser, renderPermissionPrompt,
@@ -254,16 +255,19 @@ export function replayHistoryPageInitialLoad(msg, view) {
         row.className = 'row ai';
         activeView.stream.currentAiBubble = document.createElement('div');
         activeView.stream.currentAiBubble.className = 'bubble ai';
-        // 追加批（2026-11-22）：缓冲身份取服务端戳（sessionTextIdentity 与 sessionTexts 同写；
-        // 仅剩 pendingRestore 时取其落盘的 isRoot）。root ⇒ 报告面（与主腿同款）；
-        // 非 root / 缺戳 ⇒ 下方原全文渲染逐字不变。
-        const domKind = activeView?.dom?.main?.dataset?.sessionKind
-          || (chat?.id === 'chat' ? document.getElementById('main')?.dataset?.sessionKind : '');
-        const metaKind = Array.isArray(state.sessions)
-          ? state.sessions.find((s) => s && s.id === sid)?.sessionKind
-          : '';
-        const isConvSession = domKind === 'bot' || domKind === 'temp' || metaKind === 'bot' || metaKind === 'temp';
-        const txtRoot = !isConvSession && (state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pd?.isRoot === true);
+        // 身份判据（2026-12-14 三批收口）：走 isReportDisciplineFace 单点（会话身份 >
+        // 帧戳）——此前这里用「壳不是 bot/temp && 戳 true」的旧闸（isConvSession），
+        // temp/bot 壳的在飞重放因此永远走旧全文腿，与主腿分叉；作者裁定 temp 与根
+        // 会话显示面完全同口径后必须同面。缓冲身份仍取服务端戳（sessionTextIdentity
+        // 与 sessionTexts 同写；仅剩 pendingRestore 时取其落盘的 isRoot）。根 Agent
+        // 会话或 temp 壳会话（真机形态批 2026-12-14：清单行 sessionKind=temp，真机
+        // temp 行无 agentName、戳恒 false ⇒ 身份必须来自清单）⇒ 报告面（与主腿同款，
+        // 戳错否被会话身份纠正）；非根非 temp ⇒ 下方原全文渲染逐字不变。
+        const txtRoot = isReportDisciplineFace({
+          stamp: state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pd?.isRoot === true,
+          rootAgentSession: isRootAgentSession(sid),
+          tempSession: isTempSessionRow(sid),
+        });
         if (isStillBusy && activeView.id === 'primary') {
           // Restore the buffer, not its visible face: finishAi owns the boundary paint.
           activeView.stream.currentAiBubble._nfIsRoot = txtRoot;

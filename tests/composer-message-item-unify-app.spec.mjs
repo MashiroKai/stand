@@ -22,7 +22,7 @@
 //      B2 键盘契约：裸 Enter 提交（输入框清空）。
 //   C. 消息条目（真页面里的真组件）
 //      C1 主会话 `.bubble` 与消息面 `.fm-msg-bubble` 几何 > 0（真渲染的行）。
-//      C2 附件区：消息面 `.fm-att-list` 挂 `data-nf-attach-area="1"`（= chatItem.attachmentArea
+//      C2 附件区：消息面 `.pop-group` 挂 `data-nf-attach-area="1"`（= chatItem.attachmentArea
 //         唯一构造点的落地证据），且容器基线（display/flex-direction/align）与主会话 `.pop-group` 同源。
 //      C3 叠卡两态：合起 = 一枚 `[data-nf-stack-footer="group"]` 可见；展开 = 每卡
 //         `[data-nf-stack-footer="card"]` 可见且带 `.msg-dl` 下载键。
@@ -389,13 +389,13 @@ for (const vp of VIEWPORTS) {
           attachments: [{ type: 'image', name: 'p.png', path: '/tmp/p.png', preview: png }] },
         { id: 'probe', kind: 'direct', friend: { userId: 'u-cu' } }));
       // 主会话侧容器 = 同一唯一构造点 attachmentArea('pop-group')（真页面里的真组件）
-      // 口径：取**入向/中性**行的基线（出向行由 `.fm-msg.out .fm-att-list` 与
+      // 口径：取**入向/中性**行的基线（出向行由 `.fm-msg.out .pop-group` 与
       // `.row.user-media .pop-group` 两支侧变体各自右对齐 —— 侧变体不算分叉）。
       const popGroup = attachmentArea('pop-group');
       popGroup.dataset.probe = 'pop-base';
       host.append(flow, popGroup);
       await new Promise((r) => setTimeout(r, 150));
-      const list = flow.querySelector('.fm-att-list');
+      const list = flow.querySelector('.pop-group');
       const cs = list && getComputedStyle(list);
       const cg = getComputedStyle(popGroup);
       return {

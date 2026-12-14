@@ -74,14 +74,19 @@ const VOCAB = {
     alwaysTime: false,
     attachRowMarker: '',
   },
-  /** 好友/群/设备三面：行壳 = .row + 既有 .fm-msg 钩子；气泡 = fm 外壳类族。 */
+  /** 好友/群/设备三面（统一批 2026-12-14 · 作者令「完全统一到 bot 会话，不能有另一套框架」）：
+   *  行壳 = .row + 既有 .fm-msg 钩子（QA/行为寻址，适配层标记）；气泡 = 归属方词汇
+   *  （bubbleClass 单点，ours/theirs 与 bot 同一枚 glass.css 单点块）；附件容器与
+   *  引用块摆放 = **bot 词表同值**（.pop-group / 泡外复合盒）——三面不再有第二套
+   *  容器名与第二套引用摆放。footer 标记类（fm-msg-meta/time/divider）为 QA/移动端
+   *  热区钩子，基座 = chatItem.messageFooter 同一份。 */
   friend: {
     rowClass: () => 'fm-msg',
     bubble: (side) => fmBubbleRowClass(bubbleClass(side === 'user' ? 'user' : 'peer')),
     bubbleExtra: (side) => bubbleSideOfOutgoing(side === 'user'),
     dropEmptyBubble: true, // 既有形态：无正文且无附件的空泡不上屏
-    attArea: 'fm-att-list',
-    quotePlacement: 'inside', // 泡内首子节点（好友窗既有形态）
+    attArea: 'pop-group',
+    quotePlacement: 'above', // 泡外复合盒（.msg-quote-composite）—— 与 bot 窗同构
     footerExtra: 'fm-msg-meta',
     footerTimeClass: 'fm-msg-time',
     footerDividerClass: 'fm-msg-divider',
@@ -314,6 +319,9 @@ function fillRow(row, spec) {
   // ④ 气泡 + ③ 引用块（摆放位由词表定）
   const bubbleCls = V.bubble(side);
   let bubble = null;
+  /** 复合盒（引用块 + 文本气泡同盒）—— 气泡装配（下方 append）要落进去，
+   *  提升到本层作用域（775d84d84 把它收进了 if 块，气泡随之留在了盒外）。 */
+  let composite = null;
   if (bubbleCls) {
     bubble = messageBubbleNode(bubbleCls);
     bubble.dataset.nfBubble = '1';
@@ -323,7 +331,7 @@ function fillRow(row, spec) {
     const textNode = textNodeOf(spec && spec.text);
     if (V.quotePlacement === 'above') {
       if (quotes.length && textNode) {
-        const composite = el('div', 'msg-quote-composite');
+        composite = el('div', 'msg-quote-composite');
         row.appendChild(composite);
         quotes.forEach((q) => composite.appendChild(q));
       } else {
@@ -348,7 +356,14 @@ function fillRow(row, spec) {
   }
 
   const bubbleVisible = bubble ? (bubble.childElementCount > 0 || !attArea) : false;
-  if (bubble && (bubble.childElementCount > 0 || !V.dropEmptyBubble)) row.appendChild(bubble);
+  // 🔴 复合盒「气泡驱宽」契约（chat.css .msg-quote-composite 段）：气泡必须**进**
+  // 复合盒 —— 引用块 width:0 + min-width:100%，渲染宽纯由同盒气泡贡献。气泡留在
+  // 行上（盒外）⇒ 盒本征宽只剩引用块自身 padding，引用块塌成 ~22px 竖条贴右缘：
+  // 引用图标 + 48px 缩略溢出 + 被viewport右缘裁切的白切片（2026-12-14 作者 iPhone
+  // 实拍报障「引用图片发出去变成细条」）。775d84d84 统一批改装配时把气泡落在了
+  // 盒外引入；历史恢复腿（persistence.js 同名段）与统一前的 chat.js 均为
+  // `(composite || row).appendChild(bubble)` 正确形态 —— 本行恢复它。
+  if (bubble && (bubble.childElementCount > 0 || !V.dropEmptyBubble)) (composite || row).appendChild(bubble);
   if (attArea) {
     row.appendChild(attArea);
     if (V.attachRowMarker) row.classList.add(V.attachRowMarker);
@@ -375,14 +390,20 @@ export function applyRowFooter(row, spec = {}) {
   if (!f) return null;
   const meta = buildMeta('', V, spec, f);
   const attArea = /** @type {HTMLElement|null} */ (row.querySelector(':scope > [data-nf-attach-area]'));
-  const bubble = /** @type {HTMLElement|null} */ (row.querySelector(':scope > [data-nf-bubble]'));
+  // 气泡可能在复合盒内（引用 + 文本同盒装配，见 fillRow 的 composite 分支）。
+  const bubble = /** @type {HTMLElement|null} */ (row.querySelector(rowBubbleSelector));
   const res = applyFooterAttribution(row, attArea, meta, {
     bubbleVisible: bubble ? bubble.childElementCount > 0 : true,
   });
   return res.footer;
 }
 
+/** 行内气泡寻址（唯一选择器）：气泡是行直接子元素，或在复合盒内
+ *  （引用 + 文本同盒；2026-12-14 竖条修复批起复合盒是气泡的合法宿主）。
+ *  禁调用方自拼选择器 —— 流式/重填/动效腿全走本单点。 */
+const rowBubbleSelector = ':scope > [data-nf-bubble], :scope > .msg-quote-composite > [data-nf-bubble]';
+
 /** 行内气泡节点（流式/重填腿定位用；禁调用方自拼选择器）。 */
 export function bubbleOfRow(row) {
-  return row ? /** @type {HTMLElement|null} */ (row.querySelector(':scope > [data-nf-bubble]')) : null;
+  return row ? /** @type {HTMLElement|null} */ (row.querySelector(rowBubbleSelector)) : null;
 }

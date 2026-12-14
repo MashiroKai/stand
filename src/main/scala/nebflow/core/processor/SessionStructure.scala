@@ -1,7 +1,6 @@
 package nebflow.core.processor
 
-import nebflow.actor.AgentRecord
-import nebflow.actor.AgentKind
+import nebflow.actor.{AgentKind, AgentRecord}
 import nebflow.shared.killgate.KillPermit
 
 /**

@@ -264,6 +264,91 @@ class DelegateFreezeSpec extends CatsEffectSuite:
     assertEquals(FreezeNotice.familyOfItem(item), FreezeNotice.UnclassifiedProviderFamily)
   }
 
+  // ── ①'' 结构化故障族（frozen-wake follow-up 批 2026-12-14 · 作者裁定②）────
+
+  test(
+    "structured family: family= prefix parses back to the table family, strips with the diagnosis, tolerates legacy shapes"
+  ) {
+    import nebflow.core.delegate.ProviderFault
+    val incident =
+      "trigger=failed-event; errorType=LlmFailed; family=quota-balance; " +
+        "因模型不可用未完成，原始错误已转入卡片，不进入上级上下文 [session=delegate-x]"
+    // 结构化族读取（familyFromWire = familyWire 逆映射，单源 Family.values）。
+    assertEquals(DelegateFreeze.structuredFamilyOf(incident), Some(ProviderFault.Family.QuotaBalance))
+    assertEquals(DelegateFreeze.familyWireOf(incident), Some("quota-balance"))
+    assertEquals(DelegateFreeze.structuredFamilyOf("family=upstream-5xx; body"), Some(ProviderFault.Family.Upstream5xx))
+    // 前缀区结束后的 family= 不算（绝不扫正文）。
+    assertEquals(DelegateFreeze.structuredFamilyOf("body mentions family=quota-balance later"), None)
+    // 未知族线值 = None（零误判）；旧记录无前缀 = None。
+    assertEquals(DelegateFreeze.structuredFamilyOf("family=not-a-family; body"), None)
+    assertEquals(DelegateFreeze.structuredFamilyOf("trigger=failed-event; errorType=LlmFailed; neutral body"), None)
+    // stripTriggerDiagnosis 连 family= 段一起剥掉（判据表读到原始错误文本）。
+    assertEquals(DelegateFreeze.stripTriggerDiagnosis(incident), "因模型不可用未完成，原始错误已转入卡片，不进入上级上下文 [session=delegate-x]")
+    // trigger/errorType/family 全序与缺段形态都读得回。
+    assertEquals(DelegateFreeze.triggerOf(incident), Some("failed-event"))
+    assertEquals(DelegateFreeze.errorTypeOf(incident), Some("LlmFailed"))
+    assertEquals(DelegateFreeze.familyWireOf("family=quota-balance"), Some("quota-balance"))
+  }
+
+  test("familyOfFailover: the LLM classification → family projection (quota flag lifts RateLimit into QuotaBalance)") {
+    import nebflow.core.delegate.ProviderFault
+    import nebflow.shared.FailoverReason
+    // 事故形状：422 budget_exceeded → RateLimit + quota=true ⇒ quota-balance。
+    assertEquals(
+      ProviderFault.familyOfFailover(FailoverReason.RateLimit, quota = true),
+      Some(ProviderFault.Family.QuotaBalance)
+    )
+    assertEquals(
+      ProviderFault.familyOfFailover(FailoverReason.RateLimit, quota = false),
+      Some(ProviderFault.Family.RateLimited)
+    )
+    assertEquals(
+      ProviderFault.familyOfFailover(FailoverReason.Auth, false),
+      Some(ProviderFault.Family.AuthSubscription)
+    )
+    assertEquals(
+      ProviderFault.familyOfFailover(FailoverReason.ModelNotFound, false),
+      Some(ProviderFault.Family.ModelUnavailable)
+    )
+    assertEquals(
+      ProviderFault.familyOfFailover(FailoverReason.ServerError, false),
+      Some(ProviderFault.Family.Upstream5xx)
+    )
+    assertEquals(
+      ProviderFault.familyOfFailover(FailoverReason.ConnectionReset, false),
+      Some(ProviderFault.Family.ConnectTimeout)
+    )
+    assertEquals(ProviderFault.familyOfFailover(FailoverReason.Unknown, false), None)
+    // 族表补全（裁定② · 本次实证）：budget_exceeded / 422 命中 quota-balance——旧表
+    // 只有 `budget exhausted`（带空格）、422 不在任何 statusCodes 列 ⇒ familyOf 判 None。
+    assertEquals(
+      ProviderFault.familyOf(
+        "error/budget_exceeded(code=422) | upstream=ExceededBudget: Key over 3h budget. Spend=$30.0513, Limit=$30.00"
+      ),
+      Some(ProviderFault.Family.QuotaBalance)
+    )
+    assertEquals(ProviderFault.familyOf("statusCode: 422"), Some(ProviderFault.Family.QuotaBalance))
+    assertEquals(ProviderFault.familyOf("Budget exceeded for key"), Some(ProviderFault.Family.QuotaBalance))
+  }
+
+  test("familyOfItem reads the structured family first (neutralized body can no longer lose the family)") {
+    val item = FreezeNotice.Item(
+      delegateId = "delegate-diag-2",
+      parentSessionId = "parent-diag-2",
+      title = "structured family merge key",
+      reason = "llm-failure",
+      detail = "trigger=failed-event; errorType=LlmFailed; family=quota-balance; neutral body",
+      tier = FreezeNotice.Tier.Silent,
+      infra = true,
+      frozenSince = 0L,
+      ageMs = 0L,
+      workspace = "",
+      autoResumes = 0,
+      autoResumesExhausted = false
+    )
+    assertEquals(FreezeNotice.familyOfItem(item), "quota-balance")
+  }
+
   test("FreezeNotice.alertText: the aggregated defect alert names the trigger source and carries the raw errorType") {
     val item = FreezeNotice.Item(
       delegateId = "delegate-diag-2",

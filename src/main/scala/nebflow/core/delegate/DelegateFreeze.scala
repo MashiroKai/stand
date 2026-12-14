@@ -255,17 +255,31 @@ object DelegateFreeze:
     diagnosisFieldsOf(detail)._2
 
   /**
-   * 诊断前缀字段提取（只认**行首诊断前缀区**内的 `key=<value>` 形态；值到下一个 `;`
-   * 或行尾为止）。前缀区 = 行首起连续的 `trigger=…` / `errorType=…` 段（构建单点
-   * [[triggerDiagnosis]] 的 canonical 顺序 trigger 在前，errorType-only 形态也认）；
-   * 前缀区一旦结束（第一段非 `key=` 形态）即停——**绝不扫正文**，正文里出现
-   * "trigger=" / "errorType=" 字样不构成误判。
+   * 冻结详情的**结构化故障族**（frozen-wake follow-up 批 2026-12-14 · 作者裁定②
+   * 「冻结时记下故障族」）——诊断前缀区内的 `family=<族线值>` 段（监督者冻结腿在
+   * `AgentError.failureFamily` 在场时写入）。在场 ⇒ 族判定**读它**，不再事后从中性化
+   * 包装的详情里猜（llm-silent-recovery 批之后正文里根本没有原始错误，猜必 None）。
    */
-  private def diagnosisFieldsOf(detail: String): (Option[String], Option[String]) =
+  def structuredFamilyOf(detail: String): Option[ProviderFault.Family] =
+    familyWireOf(detail).flatMap(ProviderFault.familyFromWire)
+
+  /** 从详情行提取结构化故障族线值（`family=<v>`；旧记录没写 ⇒ None——零误判）。 */
+  def familyWireOf(detail: String): Option[String] =
+    diagnosisFieldsOf(detail)._3
+
+  /**
+   * 诊断前缀字段提取（只认**行首诊断前缀区**内的 `key=<value>` 形态；值到下一个 `;`
+   * 或行尾为止）。前缀区 = 行首起连续的 `trigger=…` / `errorType=…` / `family=…` 段
+   * （构建单点：trigger 在前，errorType 次之，family 殿后——frozen-wake follow-up 批
+   * 2026-12-14 起；errorType-only 形态也认）。前缀区一旦结束（第一段非 `key=` 形态）
+   * 即停——**绝不扫正文**，正文里出现 "trigger=" / "errorType=" / "family=" 字样不构成误判。
+   */
+  private def diagnosisFieldsOf(detail: String): (Option[String], Option[String], Option[String]) =
     val s = Option(detail).getOrElse("").trim
     var rest = s
     var trigger: Option[String] = None
     var errorType: Option[String] = None
+    var family: Option[String] = None
     diagnosisFieldOf(rest, "trigger").foreach { v =>
       trigger = Some(v)
       rest = rest.stripPrefix(s"trigger=$v").stripPrefix(";").trim
@@ -275,7 +289,12 @@ object DelegateFreeze:
         errorType = Some(v)
         rest = rest.stripPrefix(s"errorType=$v").stripPrefix(";").trim
       }
-    (trigger, errorType)
+    if trigger.isDefined || errorType.isDefined || rest.startsWith("family=") then
+      diagnosisFieldOf(rest, "family").foreach { v =>
+        family = Some(v)
+        rest = rest.stripPrefix(s"family=$v").stripPrefix(";").trim
+      }
+    (trigger, errorType, family)
 
   end diagnosisFieldsOf
 
@@ -288,14 +307,14 @@ object DelegateFreeze:
       Option.when(v.nonEmpty)(v)
 
   /**
-   * 剥掉行首的结构化诊断前缀（`trigger=…; errorType=…; `），让判据表读到**原始错误文本**
+   * 剥掉行首的结构化诊断前缀（`trigger=…; errorType=…; family=…; `），让判据表读到**原始错误文本**
    * （`ProviderFault` 判据表是子串匹配——`errorType=Timeout` 自带的 "timeout" 字样
    * 不得参与正文族判定）。无前缀 = 原样返回（旧记录零影响）。
    */
   def stripTriggerDiagnosis(detail: String): String =
     val s = Option(detail).getOrElse("").trim
     var rest = s
-    List("trigger", "errorType").foreach { key =>
+    List("trigger", "errorType", "family").foreach { key =>
       diagnosisFieldOf(rest, key).foreach { v =>
         rest = rest.stripPrefix(s"$key=$v").stripPrefix(";").trim
       }
@@ -610,7 +629,11 @@ object DelegateFreeze:
                 delegateId,
                 run,
                 Some(TaskStatus),
-                diagnostic = Some(s"[frozen:${wire(reason)}] $d")
+                diagnostic = Some(s"[frozen:${wire(reason)}] $d"),
+                // run-fenced 行的 lastError 写面（route-refresh wake 批 2026-12-14）：
+                // 冻结行的面板 lastError 列此前恒「-」（updateRun 没有 lastError 形参）
+                // ——现在与 diagnostic 同源落账，冻结原因在台账行直接可读。
+                lastError = Some(s"[frozen:${wire(reason)}] $d")
               )
               .flatMap(_.fold(error => IO.raiseError(new IllegalStateException(error)), _ => IO.unit))
           case None =>

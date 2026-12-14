@@ -1189,6 +1189,14 @@ export default {
   'settings.thinkingEffort.medium': '中 — 平衡',
   'settings.thinkingEffort.high': '高 — 深度思考',
   'settings.thinkingEffort.max': '最高 — 最深思考',
+  // 思考槽位面（thinking-mode-gap 阶段 2 批，2026-12-14）
+  'thinking.slotFollow': '跟随全局默认',
+  'thinking.followDefault': '跟随默认',
+  'thinking.tempTitle': 'Temp 临时会话默认思考',
+  'thinking.tempModelFollow': '跟随 Bot 默认模型 · {model}',
+  'thinking.tempModelFollowsEmpty': '跟随 Bot 默认模型（未配置时用全局默认链）',
+  // 作者令 2026-12-14：小字标注键随标注面退役（浮层 sub/mark、槽位注记、tempInfo）；
+  // 映射在后端做，前端不再展示实发去向。
   // thinking-config Phase 2（2026-10-29）已随 settings-panel-fourfix 批 ①件退役
   // （作者令「不要每个模型都能配置思考模式」）：thinkingPerModel/Inherit/
   // Effective/ForcedBadge/MediumMap 五键随 per-model 控件一并移除——思考档位
@@ -1498,6 +1506,10 @@ export default {
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
   'bot.subagentModelHint': '该 Bot 派发 Delegate / Subagent 任务时的默认模型；未设置时跟随全局子智能体默认。',
+  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日：
+  // 两行说明 hint 已去（控件保留）。
+  'bot.mainThinking': '主会话思考',
+  'bot.subagentThinking': '子智能体思考',
   'settings.modelDefaultsSectionHint': '仅按三类默认配置全局模型：Bot 默认模型（含 Temp）、子智能体默认模型、小 LLM 默认模型。',
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',

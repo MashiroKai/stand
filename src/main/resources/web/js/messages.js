@@ -3958,8 +3958,13 @@ function buildFileAttachmentCard(att, kind, name, src) {
     // item 能力：打开 = 好友面流式预览（卡不知道 bot 窗是 openPopArtifact）。
     open: previewable ? () => previewAttachmentOf(att, card, kind, src) : false,
   };
+  // 卡面信息行（统一批 2026-12-14 · 作者令「完全统一到 bot 会话」）：常规态**不上状态字**
+  // （bot 同款 = `[类型 · 大小]`）；设备传输**完成态**（已送达/已保存/完成）由行 footer
+  // 回执 chip（sendState.applyReceipt）与设备路径行（appendDeviceExtras）承担——卡上不再
+  // 出第二处状态面。异常态（传输中/失败/上传中/过期/不可读）保留可见（适配层语义）。
+  const deviceTransferDone = kind === 'device' && att && att.deviceStatus === 'completed';
   const card = buildFileCard(item, {
-    subNote: kind === 'ready' ? '' : kind === 'device'
+    subNote: kind === 'ready' || deviceTransferDone ? '' : kind === 'device'
       ? deviceTransferText(att)
       : t(ATT_NOTE_KEY[kind] || 'messages.attachUnreadable'),
   });
@@ -5023,7 +5028,7 @@ function fmBodyParts(m, conv, atts) {
 
 /** 附件卡节点装配（**单点**，fm-att-component-lib 批）：媒体分组 → 叠卡/平面卡/文件卡，
  *  全部出自 popArtifacts 标准组件（数据参数化入、DOM 出）。返回
- *  `{ cards, dlKeys }` —— 卡区容器（`.fm-att-list`）由 messageRow 建（容器名是行词汇，
+ *  `{ cards, dlKeys }` —— 卡区容器（`.pop-group`，统一批 2026-12-14 收敛）由 messageRow 建（容器名是行词汇，
  *  不是调用方覆盖位）；**文件档的下载键上移到行 footer**（作者令 2026-12-12 批2：
  *  「下载统一进 footer，多件走整组键」——卡尾恒为「在 Canvas 打开」，卡不再挂下载键）。
  *  媒体件 entry = {att, kind, name, src, itemKind, downloadable}（叠卡动作/字节腿
@@ -5259,12 +5264,15 @@ function fmRowActions(getWrap, conv, m) {
       markCopyFailed(copyBtn);
     }
   });
-  const fwd = el('button', 'fm-msg-act');
+  // 统一批 2026-12-14：动作键**全部挂 `.msg-copy` 键族**（主会话 footer 同一枚键语言：
+  // 11px 灰键 / hover / copied / 移动端热区全在 chat.css+mobileLayer.css 既有规则）；
+  // `.fm-msg-act` 降为语义标记类，视觉零第二份。
+  const fwd = el('button', 'fm-msg-act msg-copy');
   fwd.innerHTML = '<i data-lucide="forward"></i>';
   fwd.title = t('messages.forwardToAgent');
   fwd.setAttribute('aria-label', t('messages.forwardToAgent'));
   fwd.addEventListener('click', () => forwardBubble(getWrap(), conv));
-  const quoteBtn = el('button', 'fm-msg-act fm-msg-quote msg-quote-btn');
+  const quoteBtn = el('button', 'fm-msg-act msg-copy fm-msg-quote msg-quote-btn');
   const quoteIcon = quoteEntryIconNode();
   if (quoteIcon) quoteBtn.replaceChildren(quoteIcon);
   quoteBtn.title = t('messages.quote');

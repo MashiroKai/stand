@@ -238,7 +238,10 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
       Right(100.0)
     )
     assertEquals(windows(0).hcursor.downField("limit").as[Double], Right(30.0))
-    assertEquals(windows(1).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0), Right(42.9))
+    assertEquals(
+      windows(1).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0),
+      Right(42.9)
+    )
     assertEquals(windows(1).hcursor.downField("limit").as[Double], Right(70.0))
     assertEquals(
       windows(2).hcursor.downField("usedPercent").as[Double].map(v => math.round(v * 10) / 10.0),
@@ -247,7 +250,9 @@ class ProviderQuotaProbeSpec extends munit.FunSuite:
     // resetAt ISO（带 +08:00 偏移）→ ms；3h 窗 reset = 2026-12-14T03:00:00+08:00
     assert(windows(0).hcursor.downField("resetAt").as[Option[Long]].toOption.flatten.isDefined)
     // 兼容腿：无 budget_limits 字段 = 仅 key 预算窗（旧行为不回归）
-    val legacy = ProviderQuotaProbe.parseLitellm(json("""{"info":{"spend":1.0,"max_budget":10.0,"budget_duration":"24h"}}""")).getOrElse(fail("should parse"))
+    val legacy = ProviderQuotaProbe
+      .parseLitellm(json("""{"info":{"spend":1.0,"max_budget":10.0,"budget_duration":"24h"}}"""))
+      .getOrElse(fail("should parse"))
     val lw = legacy.hcursor.downField("windows").as[List[io.circe.Json]].getOrElse(Nil)
     assertEquals(lw.length, 1)
     assertEquals(lw(0).hcursor.downField("duration").as[Option[String]], Right(Some("24h")))
