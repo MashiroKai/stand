@@ -54,6 +54,10 @@ import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
 import { applyReplayFace, isReportDisciplineFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
+// 切窗单行流式恢复（stream-visible-restore 批 2026-12-14）：工作线是流式期唯一
+// 可见过程面，切会话重放不会自动重建它——恢复腿只补「线上什么都没在跑」的那一档
+// （判据与补件实现都在 workline.js，本文件不另写一套）。
+import { ensureWorklineDots, startWorklineItem, streamTextWorklineItem, thinkingWorklineItem, worklineItemOf } from './workline.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
 import { clearMemoryCache } from './memory.js';
 import { chatViews, setActiveView, activeView } from './chatView.js';
@@ -2328,6 +2332,24 @@ export function resetChatForActiveSession() {
 
     if (state.sessionPendingTools[sid]) {
       renderToolPending(state.sessionPendingTools[sid].label, sid);
+    }
+
+    // ── 切窗单行流式恢复（stream-visible 批 2026-12-14）────────────────────────
+    // 作者报「切换窗口之后就只有一个干巴巴的思考中，可能需要等待很久才有单行
+    // 流式过程」：切会话重建 chat DOM 会把在飞的工作线一并拆掉，而恢复腿只补了
+    // 折叠的思考气泡/半截正文 —— 下一枚流式帧到来前过程面是**零**。这里按在飞
+    // 事实立刻补回同一枚行（只补空线；历史重放腿自己建过项就不动）：
+    //   · 工具在跑   ⇒ 工具项（与 live 同一入口）；
+    //   · 有思考缓冲 ⇒ 单行思维揭示（同一累积文本）；
+    //   · 只有正文   ⇒ 正文预览（最新一行 + 光标）；
+    //   · 什么都没有 ⇒ dots +「思考中」+ 从段锚连续计时（不重置）。
+    if (isStreaming && !worklineItemOf(pv)) {
+      const pendingTool = state.sessionPendingTools[sid];
+      const startedAt = state.phaseStartAt[sid] || state.turnStartTimes[sid] || Date.now();
+      if (pendingTool && pendingTool.label) startWorklineItem(pv, pendingTool.label);
+      else if (thinkingBuf) thinkingWorklineItem(pv, thinkingBuf);
+      else if (textBuf) streamTextWorklineItem(pv, textBuf);
+      else ensureWorklineDots(pv, startedAt);
     }
   }
 
