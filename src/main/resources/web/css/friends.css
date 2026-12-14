@@ -2810,14 +2810,15 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   opacity: 0.55;
 }
 .fm-gs-bot-host.is-online { color: rgb(var(--sapphire) / 0.95); }
-.fm-gs-bot-host.is-online::before { background: rgb(var(--sapphire) / 0.95); opacity: 1; }
+/* 显式重申圆角（基规则已有 50%；check-round-corners 逐条规则扫描不读规则对） */
+.fm-gs-bot-host.is-online::before { border-radius: 50%; background: rgb(var(--sapphire) / 0.95); opacity: 1; }
 /* 待批准徽标（复用 .fm-role-tag 位置档；amber 语义改用既有 muted+边框档 = 零新色） */
 .fm-role-tag-pending {
   flex-shrink: 0;
   font-size: var(--ds-fs-meta);
   padding: var(--ds-space-hair) var(--ds-space-1h);
   border-radius: var(--ds-radius-badge);
-  border: 1px solid var(--glass-control-border, rgba(0, 0, 0, 0.12));
+  border: 1px solid var(--glass-control-border);
   color: var(--color-text-muted, #888);
 }
 /* Bot 行操作键（批准/移出）：尺寸档归一 = .fm-gs-kick 同款 12px 文字键档；
