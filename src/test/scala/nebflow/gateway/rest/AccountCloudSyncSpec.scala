@@ -263,6 +263,121 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     yield ()
   }
 
+  // ── 收藏并入账号云同步（作者 2026-12-14 裁定「并入同一套云同步」）────────────
+
+  /** 写一份本机收藏档（形态 = `/api/canvas-favorites` 落盘的那一份）。 */
+  private def writeFavorites(root: os.Path, entries: (String, String)*): Unit =
+    val list = entries.map { case (p, title) =>
+      Json.obj("path" -> p.asJson, "title" -> title.asJson, "savedAt" -> 1796875000000L.asJson)
+    }
+    os.write.over(
+      root / CanvasFavoritesRoutes.StoreFileName,
+      Json.obj("version" -> 1.asJson, "list" -> Json.arr(list*)).spaces2,
+      createFolders = true
+    )
+
+  private def favoritePaths(root: os.Path): Vector[String] =
+    CanvasFavoritesRoutes.readEntries(root).flatMap(_.hcursor.downField("path").as[String].toOption)
+
+  test("Favorites ride the same sync engine: account scope travels, device-local stays home, delete tombstones") {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-fav-a-")
+    val rootB = mkTempDir("sync-fav-b-")
+    // account 作用域路径：不在本机专属根（数据根 / 主目录 / 临时目录）之下 ⇒ 跨设备走
+    val sharedDoc = "Z:/stand-shared/docs/handbook.md"
+    // device 作用域路径：落在本机数据根（rootA 在临时目录下）⇒ 只对 A 机有意义
+    val localOnly = (rootA / "vault" / "local-only.md").toString
+    writeFavorites(rootA, sharedDoc -> "Handbook", localOnly -> "Local only")
+
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
+    val svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 10L)
+
+    for
+      stA <- svcA.syncNow()
+      _ = assert(stA.isRight, s"syncA failed: $stA")
+      keys = cloud.currentBlobs.keySet
+      _ = assert(keys.exists(_.startsWith("favorites:account:")), s"account favorite not pushed: $keys")
+      _ = assert(keys.exists(_.startsWith("favorites:device:dev-A:")), s"device favorite not pushed: $keys")
+      _ = assertEquals(stA.toOption.get.syncedFavoriteCount, 2)
+
+      stB <- svcB.syncNow()
+      _ = assert(stB.isRight, s"syncB failed: $stB")
+      _ = assertEquals(favoritePaths(rootB), Vector(sharedDoc), "device-local favorite must NOT land on device B")
+
+      // A 机取消收藏 → 墓碑下发 → B 机消失
+      _ = writeFavorites(rootA)
+      _ <- svcA.syncNow()
+      _ <- svcB.syncNow()
+      _ = assertEquals(favoritePaths(rootB), Vector.empty[String], "delete must propagate through the tombstone")
+
+      // 不复活：B 再同步、A 再拉，B 仍无该条
+      _ <- svcB.syncNow()
+      _ <- svcA.syncNow()
+      _ = assertEquals(favoritePaths(rootB), Vector.empty[String], "tombstone must not be resurrected")
+    yield ()
+  }
+
+  test("Sync failure carries the server reason and retries at low frequency until success") {
+    val root = mkTempDir("sync-retry-")
+    val failReason = "HTTP 403: Account sync not authorized for this device"
+    val attempts = new java.util.concurrent.atomic.AtomicInteger(0)
+    // 前两次失败（模拟服务端鉴权面未修好），第 3 次起成功（修好后自愈）
+    val flaky = new CloudSyncTransport:
+      private val inner = new InMemoryManagedSyncServer
+      private def tripped: Boolean = attempts.incrementAndGet() <= 2
+      override def syncPull(
+        since: Option[String] = None,
+        family: Option[String] = None,
+        ifNoneMatch: Option[String] = None
+      ): IO[Either[String, CloudSyncPullResult]] =
+        if tripped then IO.pure(Left(failReason)) else inner.syncPull(since, family, ifNoneMatch)
+      override def syncPush(items: List[CloudSyncPushItem]): IO[Either[String, CloudSyncPushResult]] =
+        inner.syncPush(items)
+
+    val svc = new AccountCloudSyncService(
+      root,
+      () => Some(flaky),
+      () => "dev-A",
+      () => "Laptop-A",
+      debounceMs = 10L,
+      retryDelaysMs = Vector(60L, 120L)
+    )
+    val store = new SecretsStore(root / "secrets", root)
+    for
+      _ <- store.create("k1", "v1")
+      first <- svc.syncNow()
+      _ = assert(first.isLeft, s"first sync must fail: $first")
+      _ = assertEquals(first.swap.toOption.get, failReason, "server reason must reach the caller verbatim")
+      _ = assertEquals(svc.readState().lastError, Some(failReason), "reason must be persisted for the diagnostic route")
+      statusAfterFailure <- svc.status()
+      _ = assertEquals(statusAfterFailure.lastError, Some(failReason))
+      _ <- IO.sleep(scala.concurrent.duration.FiniteDuration(600, java.util.concurrent.TimeUnit.MILLISECONDS))
+      st = svc.readState()
+      _ = assertEquals(st.lastError, None, "retry must clear lastError once the server accepts")
+      _ = assert(st.lastSyncAt.isDefined, "retry must land a successful sync")
+      _ = assertEquals(os.read(root / "secrets" / "k1"), "v1")
+      _ = assert(attempts.get() <= 4, s"retry storm: ${attempts.get()} attempts for one failure ladder")
+    yield ()
+  }
+
+  test("CloudSyncCodec.describeHttpFailure surfaces the server reason instead of a bare status line") {
+    assertEquals(
+      CloudSyncCodec.describeHttpFailure(403, """{"error":"Invalid or expired token","code":"unauthorized"}"""),
+      "HTTP 403: Invalid or expired token"
+    )
+    assertEquals(CloudSyncCodec.describeHttpFailure(403, "   "), "HTTP 403")
+    assertEquals(CloudSyncCodec.describeHttpFailure(500, "upstream\nexploded"), "HTTP 500: upstream exploded")
+    val long = "x" * 400
+    assertEquals(
+      CloudSyncCodec.describeHttpFailure(502, long),
+      "HTTP 502: " + long.take(CloudSyncCodec.MaxFailureReasonChars) + "…"
+    )
+    // 既有自愈判据（NeblinkClient.sessionRecoverable）要求的形态：`HTTP 403` + 体含 token
+    val tokenRejected = CloudSyncCodec.describeHttpFailure(403, """{"error":"Invalid or expired token"}""")
+    assert(tokenRejected.startsWith("HTTP 403"), tokenRejected)
+    assert(tokenRejected.toLowerCase.contains("token"), tokenRejected)
+  }
+
   test("SecretsCatalog backward compatibility & SecretsStore scope metadata") {
     val root = mkTempDir("sync-catalog-compat-")
     os.makeDir.all(root / "secrets")
