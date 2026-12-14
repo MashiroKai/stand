@@ -75,9 +75,11 @@ function isTriggerVisibleInAncestors(triggerEl) {
  * @param {HTMLElement} triggerEl
  * @param {Parameters<typeof placeStandPopover>[2]} placeOpts
  * @param {() => void} onClose
+ * @param {{ afterPlace?: () => void }} [hooks] 每次落位**之后**的回调（锚定浮层的
+ *   三角尾方向 / X 位置随落位刷新用；缺省无 —— 既有调用方零感知）。
  * @returns {() => void}
  */
-export function trackPopoverPosition(menuEl, triggerEl, placeOpts, onClose) {
+export function trackPopoverPosition(menuEl, triggerEl, placeOpts, onClose, hooks = {}) {
   let rafId = 0;
   let stopped = false;
 
@@ -92,6 +94,7 @@ export function trackPopoverPosition(menuEl, triggerEl, placeOpts, onClose) {
       return;
     }
     placeStandPopover(menuEl, triggerEl, placeOpts);
+    hooks.afterPlace?.();
   };
 
   const schedule = () => {

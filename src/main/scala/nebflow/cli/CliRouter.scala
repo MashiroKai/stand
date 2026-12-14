@@ -389,6 +389,10 @@ object CliRouter:
     // 全是**纯本机面**（快照读写 <dataRoot>/snapshots、槽读写 <dataRoot>/test-slot），
     // 不经网关；按 secrets 族同一判据离线归类（网关不在时恰恰更该可用）。
     ("test", "snapshot"),
+    // .nebflow/tools/ 卫生脚本装配刷新（nebflow-tools-autoprovision 批，2026-12-14）：
+    // 纯本机文件装配（ProjectStore 文件注册表读 + 工作区 .nebflow/tools/ 幂等写），
+    // 零网关面 —— 引擎不在跑时恰恰更该可用（存量工作区兜底刷新的场景）。同一 T10 判据。
+    ("projects", "tools-refresh"),
     ("test", "verify"),
     ("test", "diff"),
     ("test", "slot")

@@ -167,7 +167,12 @@ object EntityLoader:
    * 仍按用户的定义解析（磁盘是用户面）；只有磁盘落空时才回落到内建执行器。
    */
   def loadAgent(name: String): IO[Option[AgentEntry]] =
-    if BuiltinAgents.isRetiredRemoved(name) then IO.pure(None)
+    // 空名/危险段守卫（同 [[loadTeam]] 先例）：`agentsDir / name` 要求单一路径段，
+    // 空串进 os-lib 即 PathError$InvalidSegment（`[] is not a valid path segment`）。
+    // 2026-12-14 生产 Mail 冷激活事故（task-4802）的崩点正在此——返回 None 交由
+    // 调用方按「def 不可加载」处置，绝不抛 os-lib 异常。
+    if name.isEmpty || name.contains("/") || name.contains("\\") || name == "." || name == ".." then IO.pure(None)
+    else if BuiltinAgents.isRetiredRemoved(name) then IO.pure(None)
     else if BuiltinAgents.isBuiltin(name) then IO.blocking { BuiltinAgents.entry(name) }
     else
       IO.blocking { loadAgentFromDir(agentsDir / name) }.flatMap {

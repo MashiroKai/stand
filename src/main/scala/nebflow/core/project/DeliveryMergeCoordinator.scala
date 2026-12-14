@@ -27,11 +27,21 @@ object DeliveryMergeCoordinator:
     protectedTargets: List[String] = Nil,
     protectedPush: List[String] = List("*"),
     gateTier: String = "two-tier-format-affected-tests",
-    acceptCheck: Option[String] = None
+    acceptCheck: Option[String] = None,
+    /** 派发座位模式（作者裁定 2026-12-14 12:24）：A = 不建树不绑定（缺省）；B = 自动绑定 /
+      * 入队 / 落地 / 回收。仅派发座位解析消费；归一见 [[BranchPolicy.normalizeMode]]。 */
+    mode: String = "A"
   )
 
   object BranchPolicy:
+    /** mode 归一（作者裁定 2026-12-14 12:24「每个项目，默认都是使用A模式，B模式需要单独设置才生效」）：
+      * 缺省 / 未知值 / 非字符串一律 A；只有显式 "B"（大小写不敏感——显式设置就算数）进 B。 */
+    def normalizeMode(raw: Option[String]): String =
+      raw.fold("A")(m => if m.trim.equalsIgnoreCase("B") then "B" else "A")
+
     given io.circe.Decoder[BranchPolicy] = io.circe.Decoder.instance { c =>
+      // mode 归一先行：缺失 / 非字符串 / 未知值一律 A（裁定 2026-12-14；绝不因 mode 坏值拒整份策略）。
+      val mode = normalizeMode(c.downField("mode").as[Option[String]].toOption.flatten)
       for
         version <- c.downField("version").as[Option[Int]].map(_.getOrElse(1))
         integrationLine <- c.downField("integrationLine").as[String]
@@ -42,7 +52,7 @@ object DeliveryMergeCoordinator:
         protectedPush <- c.downField("protectedPush").as[Option[List[String]]].map(_.getOrElse(List("*")))
         gateTier <- c.downField("gateTier").as[Option[String]].map(_.getOrElse("two-tier-format-affected-tests"))
         acceptCheck <- c.downField("acceptCheck").as[Option[String]]
-      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck)
+      yield BranchPolicy(version, integrationLine, developmentLine, mergeOnComplete, protectedTargets, protectedPush, gateTier, acceptCheck, mode)
     }
 
   final case class DeliveryAccepted(

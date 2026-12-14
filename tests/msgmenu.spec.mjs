@@ -337,10 +337,13 @@ async function scenarioMenu(page) {
   const menu = await rightClickBubble(page, 102);
   put('menu.1', menu);
   await shot(page, 'menu-open');
-  const expect = ['复制', '转发给 agent', '引用', '多选转发'];
+  // task#4749 终审（作者令 2026-12-14 09:54 裁定 1）：「转发给 agent」删——统一转发
+  // 入口目标已含 Spider（主 agent）/temp/自建 Bot（forwardPickerCore.buildForwardTargets）；
+  // 集合收敛为 复制 / 转发 / 引用 / 多选转发（与手机锚定浮层同一集合同一序）。
+  const expect = ['复制', '转发', '引用', '多选转发'];
   if (AFTER) {
-    ok('S1 菜单展开：4 项（复制 / 转发给智能助手 / 引用 / 多选转发）',
-      !!menu && menu.count === 4 && expect.every(l => menu.labels.includes(l)), JSON.stringify(menu && menu.labels));
+    ok('S1 菜单展开：4 项（复制 / 转发 / 引用 / 多选转发，无「转发给 agent」）',
+      !!menu && menu.count === 4 && expect.every(l => menu.labels.includes(l)) && !menu.labels.includes('转发给 agent'), JSON.stringify(menu && menu.labels));
     ok('S1 🔴 零删除/零撤回项（含文案）',
       !!menu && !menu.labels.some(l => /删除|撤回|delete|recall|revoke/i.test(l)) && menu.dangerItems === 0,
       JSON.stringify(menu && { labels: menu.labels, danger: menu.dangerItems }));
@@ -383,15 +386,18 @@ async function scenarioMenu(page) {
   await sleep(220);
   ok('S1 点外关闭菜单', await page.evaluate(() => !document.querySelector('.fm-context-menu')));
   if (AFTER) {
-    // 既有项行为一字不变：转发给 agent ⇒ 既有 toast 文案
+    // 「转发」项（终审新集）：点开统一转发选择器（目标含 Spider/Bot——「转发给
+    // agent」的直接腿已并入此入口）。
     await rightClickBubble(page, 102);
-    await clickMenuItem(page, '转发给 agent');
-    const toast = await page.evaluate(() => {
-      const el = document.querySelector('.fm-modal-toast');
-      return el && !el.hidden ? el.textContent : null;
+    await clickMenuItem(page, '转发');
+    const picker = await page.evaluate(() => {
+      const ov = document.querySelector('[data-testid="nf-forward-picker-overlay"]');
+      return ov ? { present: true, ariaLabel: ov.querySelector('[role="dialog"]')?.getAttribute('aria-label') || '' } : { present: false };
     });
-    put('menu.forwardToast', toast);
-    ok('S1 既有项「转发给智能助手」行为不变（既有落点 + 既有提示，无 pageerror）', toast === '已加入输入框，可附言后发送', JSON.stringify(toast));
+    put('menu.forwardPicker', picker);
+    ok('S1 「转发」打开统一转发选择器（含 Bot 目标，行为统一入口）', picker.present === true, JSON.stringify(picker));
+    await page.keyboard.press('Escape');   // 收选择器，还 S2 一个干净面
+    await sleep(220);
   }
 }
 

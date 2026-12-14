@@ -1663,6 +1663,13 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal {
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal::before {
   display: none;
 }
+/* 次级面板换板修复（task#4749 阶段 2 · 方案 A）：好友/群资料面子页换板同样依赖
+   `hidden` 属性（profileCardKit.openProfileSubPage `modal.hidden = true`）。与
+   botMode.css `.bot-modal[hidden]` 同语义的双保险——现家族类串同含 bot-modal，
+   本条防脱离该家族的独立 pf-modal 形态复发。 */
+#profile-face-overlay .pf-modal[hidden] {
+  display: none !important;
+}
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal > .sp-panel-header {
   display: flex;
   align-items: center;
@@ -2692,6 +2699,10 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 /* 群成员小头像（28px 档；成员行密度高于列表行） */
 .fm-avatar-28 { width: 28px; height: 28px; font-size: var(--ds-fs-hint); }
 
+/* 16px 微头像（群内问题卡答者 chip；createAvatarElement(person, 16) 的尺寸档 ——
+   缺档 = 落 .fm-avatar 40px 缺省，chip 撑爆答案行，批3 实拍抓现形） */
+.fm-avatar-16 { width: 16px; height: 16px; font-size: 10px; }
+
 /* 群气泡发送者名（仅入站；名册未到时空槽，hydrate 后就地回填）。
    宽度上限**不写死数值**：消费消息列宽的单源 token `--msg-bubble-max-w`
    （③A3 判据；定义落点 = sapphire.css「Shared message surface」段）——
@@ -2705,6 +2716,154 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: var(--msg-bubble-max-w);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   群聊 Bot · 批3 前端（2026-12-14，任务 #4779；设计 §9 / GBP-SCN-*）。
+   面：② 群窗入站 Bot 行的作者槽（fm-msg-sender-bot，挂在既有 .fm-msg-sender
+   钩子类之上）；③ 群设置抽屉 Bot 区（fm-gs-bots）+ 群内问题卡（fm-group-ask，
+   复用 .option-* 全局类族）。
+   （原 ① 列表行 @Bot ×N 角标已按作者令 2026-12-14 14:08 移除，fm-row-badge--bot
+   随之退役。）
+   🔴 取色一律走既有主题 token（sapphire / glass / color-*），零新字面量色值；
+   尺寸/间距档沿用 ds-space-*/ds-fs-* 单源（check-msgstyle-single-source 门禁）。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ② 群窗入站 Bot 行作者槽：容器复用 .fm-msg-sender 的宽度/溢出面（上方规则），
+   本段只排内部三件（头像 + 名 + 徽标 + 创建者标注）。 */
+.fm-msg-sender-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  white-space: nowrap;
+}
+.fm-msg-bot-name {
+  font-weight: 600;
+  color: var(--color-text, #000);
+}
+.fm-msg-bot-tag {
+  flex-shrink: 0;
+  font-size: var(--ds-fs-meta);
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-badge);
+  background: rgb(var(--sapphire) / 0.12);
+  color: rgb(var(--sapphire) / 0.95);
+}
+.fm-msg-bot-owner {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-muted, #888);
+}
+
+/* ③ 群设置抽屉 Bot 区（friendGroups.js botSec；行模型同 .fm-member-row 族）。
+   `.fm-gs-bots[hidden]` 常驻隐藏位：名册不可用（老服务端 404）⇒ 整区静默缺席
+   （GBP-SCN-025），不渲染空壳。 */
+.fm-gs-bots { display: flex; flex-direction: column; gap: var(--ds-space-1h); }
+.fm-gs-bot-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-1h) var(--ds-space-1);
+  /* 列表行 hover 面 = --ds-radius-button 档（design-system.css 阶梯注释；此前的
+     --ds-radius-control 未定义 = ds-dead-var，行渲染退化为方角——验收终态门禁抓出）。 */
+  border-radius: var(--ds-radius-button);
+}
+.fm-gs-bot-row:hover { background: var(--glass-control-bg-hover); }
+.fm-gs-bot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fm-gs-bot-nameline {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+}
+.fm-gs-bot-name {
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text, #000);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-gs-bot-sub {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, #888);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 托管设备在线点（仅提示，不可点；在线 = sapphire 实心点，离线 = muted 空心） */
+.fm-gs-bot-host {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-half);
+  flex-shrink: 0;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, #888);
+}
+.fm-gs-bot-host::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-text-muted, #888);
+  opacity: 0.55;
+}
+.fm-gs-bot-host.is-online { color: rgb(var(--sapphire) / 0.95); }
+/* 显式重申圆角（基规则已有 50%；check-round-corners 逐条规则扫描不读规则对） */
+.fm-gs-bot-host.is-online::before { border-radius: 50%; background: rgb(var(--sapphire) / 0.95); opacity: 1; }
+/* 待批准徽标（复用 .fm-role-tag 位置档；amber 语义改用既有 muted+边框档 = 零新色） */
+.fm-role-tag-pending {
+  flex-shrink: 0;
+  font-size: var(--ds-fs-meta);
+  padding: var(--ds-space-hair) var(--ds-space-1h);
+  border-radius: var(--ds-radius-badge);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-text-muted, #888);
+}
+/* Bot 行操作键（批准/移出）：尺寸档归一 = .fm-gs-kick 同款 12px 文字键档；
+   材质走全站 Glass Control Pattern（基类），移出键 hover 危险红与 .fm-gs-kick 同律。 */
+.fm-gs-bot-approve,
+.fm-gs-bot-remove { flex-shrink: 0; font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
+
+/* ③' 群内问题卡（chat/groupAskCard.js）：骨架复用 .option-box/.option-q/.option-btn/
+   .option-opts 全局类族（css/chat.css），本段只补群窗专有的答者/提交面。 */
+.fm-group-ask { display: flex; flex-direction: column; gap: var(--ds-space-1h); }
+.fm-group-ask-answer {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text, #000);
+}
+.fm-group-ask-answer-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-group-ask-answerer { display: inline-flex; align-items: center; gap: var(--ds-space-half); flex-shrink: 0; min-width: 0; }
+.fm-group-ask-answerer-name {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted, #888);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fm-group-ask-actions { display: flex; justify-content: flex-end; }
+.fm-group-ask-submit { font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
+.fm-group-ask-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 56px;
+  font-size: var(--ds-fs-hint);
+  padding: var(--ds-space-1h) var(--ds-space-2);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
