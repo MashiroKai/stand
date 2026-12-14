@@ -496,6 +496,8 @@ onDeviceSwitch(() => {
  *   getMobileDockRect?: () => DOMRect|null,
  *   focusMobileChatDock?: () => void,
  *   setMobileChromeTaskHidden?: (hidden: boolean) => void,
+ *   getBotForSession?: (sid: string) => { id?: string, name?: string, sessionId?: string } | null,
+ *   getBotById?: (botId: string) => { id?: string, name?: string, sessionId?: string } | null,
  * }}
  */
 export const uiBridge = {};
