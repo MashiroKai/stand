@@ -3228,8 +3228,14 @@ object GatewayMain extends IOApp:
                                                                       connGuard.config.tunnelWindowSec
                                                                     )
                                                                   )
+                                                                  val accessLimiter = AccessLog.newLimiter()
+                                                                  // 访问日志（作者 2026-12-14 20:15 令）：最外层 tap，环回腿 /
+                                                                  // 隧道进程内腿 / 静态面同口径一行（method path status ms peer），
+                                                                  // 查询串在源头不取，同因限速（AccessLog 头注 = 红线清单）。
                                                                   val readyApp =
-                                                                    ConnGuard.requestTap(connGuard)(gatewayApp)
+                                                                    AccessLog.tapLogger(accessLimiter)(
+                                                                      ConnGuard.requestTap(connGuard)(gatewayApp)
+                                                                    )
                                                                   locally {
                                                                     // Wire bridge inject ref
                                                                     val wireBridge = wsRoutesHolder match
