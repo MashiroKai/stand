@@ -126,6 +126,10 @@ class RestApiRoutes(
       AssetStampRoutes.routes(ctx) <+>
       // 文档收藏引擎侧存储（2026-11-23 项 5）：两端同一份收藏，不依赖 origin 的 localStorage。
       CanvasFavoritesRoutes.routes(ctx) <+>
+      // 录音面板批 1（2026-12-14，recording-panel-p1）：/api/recordings*（导入→异步
+      // 转写→文稿→改名/登记声纹→导出→删除）+ /api/recording-engines*（引擎配置/
+      // 连通测试）+ /api/voiceprints*（本机声纹库）——与既有域前缀互不重叠。
+      RecordingRoutes.routes(ctx) <+>
       // Canvas 阅读面统一做笔记（PDF / Markdown / HTML 荧光高亮与批注）：侧车 JSON 独立持久化。
       CanvasNotesRoutes.routes(ctx) <+>
       // Canvas `url` 页签内置浏览器流受控路由：/api/canvas/browser-open / browser-close
