@@ -159,10 +159,12 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
     )
     // ② 更新请求的缺省模式 = 同一派生结果（更新链路本身不自带时长）
     val updateDefaultMode =
-      nebflow.core.hotupdate.UpdateRequest(
-        source = nebflow.core.hotupdate.UpdateSource.Settings,
-        confirm = true
-      ).mode
+      nebflow.core.hotupdate
+        .UpdateRequest(
+          source = nebflow.core.hotupdate.UpdateSource.Settings,
+          confirm = true
+        )
+        .mode
     assertEquals(
       updateDefaultMode,
       GracefulRestart.modeFor(
@@ -222,18 +224,32 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
       res <- mkResources(shutdownD)
       broadcast = (_: io.circe.Json) => IO.unit
       spawnFn <- fakeSpawn
-      hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", broadcast, tinyTiming, spawnFn)
+      hr = new HotRestart(
+        res,
+        res,
+        res.sessionStore,
+        res.gatewayShutdown,
+        8080,
+        "0.0.0.0",
+        broadcast,
+        tinyTiming,
+        spawnFn
+      )
       first <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
       second <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
       accepted1 <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false), Some(first))
       receipt1 <- IO.fromEither(accepted1.leftMap(e => new AssertionError(s"first request refused: ${e.reason}")))
       _ = assertEquals(receipt1.phase, RestartPhase.Switching, "B1 never enters the yielding phase")
       // 在途期的第二个请求（不同意图）：同一 restartId、不新起编排、且绝不回「已完成」
-      accepted2 <- GracefulRestart.request(hr, Intent.Update(
-        runId = "run-merged",
-        targetVersion = Some("2026.12.14"),
-        installPhase = InstallPhase.AfterHandover
-      ), Some(second))
+      accepted2 <- GracefulRestart.request(
+        hr,
+        Intent.Update(
+          runId = "run-merged",
+          targetVersion = Some("2026.12.14"),
+          installPhase = InstallPhase.AfterHandover
+        ),
+        Some(second)
+      )
       receipt2 <- IO.fromEither(accepted2.leftMap(e => new AssertionError(s"merged request refused: ${e.reason}")))
       _ = assertEquals(receipt2.restartId, receipt1.restartId, "a merge must observe the same restartId")
       _ = assertNotEquals(receipt2.phase, RestartPhase.HandedOver, "a merge is never reported as a completed restart")
@@ -291,9 +307,7 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
     )
     surfaces.foreach { case (path, text) =>
       val lower = text.toLowerCase
-      banned.foreach(phrase =>
-        assert(!lower.contains(phrase.toLowerCase), s"deleted phrasing found in $path: $phrase")
-      )
+      banned.foreach(phrase => assert(!lower.contains(phrase.toLowerCase), s"deleted phrasing found in $path: $phrase"))
     }
     // 三面新句（此刻为真）：确认面的事实句 + 两段进度（帧名不变，只换文案）
     val ws = surfaces.collectFirst { case (p, t) if p.endsWith("WsSystemHandlers.scala") => t }.getOrElse(fail("ws"))
@@ -308,7 +322,10 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
     assert(hot.contains("\"handing-over\","), "the handing-over frame NAME stays (frontend contract)")
     // 前端 locale 面：本批**不新增键**（重启 UI 已按 2026-11-06 作者令退役，零消费的键
     // 即死文案——它由 feat/base 的 check-dead-copy-keys 门判定），故这里只做零命中守卫。
-    assert(!surfaces.exists { case (p, t) => p.contains("/locales/") && t.contains("'restart.") }, "no new dead locale keys")
+    assert(
+      !surfaces.exists { case (p, t) => p.contains("/locales/") && t.contains("'restart.") },
+      "no new dead locale keys"
+    )
   }
 
 end GracefulRestartEntrySpec
