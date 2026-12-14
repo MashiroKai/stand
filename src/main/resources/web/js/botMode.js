@@ -2658,6 +2658,9 @@ export function openBotProfileModal(bot) {
     // 🔴 小字说明退役（作者 2026-12-14 03:58「不要做小字说明」+ 终审 09:54 款式）：
     //    「最多 300 字」等提示不再渲染，上限仍由后端/既有校验承载。
     introCard.group.append(wrap);
+    // 脏态基线 = 进入子页瞬间的字段值（验收退回 ② 2026-12-14）：未修改 ⇒ 保存钮
+    // 禁用灰显；改一字复亮。introInput 只在本子页可编辑 ⇒ 开层时快照即基线。
+    const introInitial = introInput.value;
 
     openBotSubPage({
       id: 'intro',
@@ -2666,10 +2669,11 @@ export function openBotProfileModal(bot) {
         container.appendChild(introCard.sec);
       },
       // 保存 = 右下角圆形悬浮钮（作者令修改意见 e）：与主卡 ✓ 同一 handleSave——
-      // 真保存链一字不变；isDisabled 镜像主卡 saveBtn 的脏态门。
+      // 真保存链一字不变。isDisabled = 脏态门（未修改禁用）∪ 主卡在途门
+      // （saveBtn.disabled = 保存请求飞行中）；视觉由 kit 每帧镜像到按钮。
       saveFab: {
         onClick: () => handleSave(),
-        isDisabled: () => !!saveBtn?.disabled,
+        isDisabled: () => !!saveBtn?.disabled || introInput.value === introInitial,
       },
       onLeave: () => {
         const summary = summarizeIntro(introInput.value);

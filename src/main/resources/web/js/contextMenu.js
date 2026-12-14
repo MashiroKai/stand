@@ -300,6 +300,14 @@ export function showAnchoredMenu(anchorEl, x, y, items, opts = {}) {
   });
 
   // 与 showPopupMenu 同一层栈语义：落焦首项、Tab 环内、Esc 收层回焦点。
+  // 🔴 开层焦点环只属于键盘（验收退回 ③ 2026-12-14）：落焦首项是**脚本落焦**，
+  //    Chromium 对脚本落焦一律命中 :focus-visible（真触腿实测同样亮环）——不能靠
+  //    启发式区分。改为显式闸：开层挂 .nf-anchor-keyless 压掉 UA 描边，首个真实
+  //    keydown（capture，先于焦点移动）摘除 ⇒ 键盘用户 Tab/方向键立刻恢复焦点环，
+  //    指针/触摸开层永远零环。菜单收层时元素整体移除，无残留类。
+  menuEl.classList.add('nf-anchor-keyless');
+  const armKeyboardRing = () => menuEl && menuEl.classList.remove('nf-anchor-keyless');
+  document.addEventListener('keydown', armKeyboardRing, { once: true, capture: true });
   menuLayer = pushLayer(menuEl, {
     initial: /** @type {HTMLElement|null} */ (menuEl.querySelector('button')),
     contain: true,

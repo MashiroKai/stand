@@ -253,6 +253,7 @@ export function openProfileSubPage({
   let subFabs = null;
   /** @type {{ release?: () => void } | null} */
   let subBack = null;
+  let saveFabRaf = 0;
   const actionsBarEl = fabBarSelector ? /** @type {HTMLElement|null} */ (modalFrameEl.querySelector(fabBarSelector)) : null;
   const closeSub = () => {
     const cur = getActive();
@@ -261,6 +262,8 @@ export function openProfileSubPage({
     subBack?.release?.();
     subFabs?.destroy?.();
     subFabs = null;
+    cancelAnimationFrame(saveFabRaf);
+    saveFabRaf = 0;
     if (actionsBarEl) actionsBarEl.style.display = '';
     onLeave?.();
     subPanel.remove();
@@ -309,6 +312,19 @@ export function openProfileSubPage({
     });
   }
   subFabs = mountCornerFabs(subPanel, cornerItems);
+  // 保存钮禁用态视觉同步（验收退回 ② 2026-12-14）：isDisabled() 不只是点击守卫
+  // ——每帧镜像到按钮 disabled/aria-disabled ⇒ 未修改灰显不可点（.profile-subpage-
+  // save-fab:disabled 灰显面），修改后复亮；保存在途沿用调用方在途门。子页生命
+  // 周期内 rAF 自旋（单按钮布尔判定），closeSub 取消。
+  const saveFabBtn = saveFab ? /** @type {HTMLButtonElement|null} */ (subPanel.querySelector(`#${subpagePrefix}-save-fab`)) : null;
+  const syncSaveFab = () => {
+    if (!saveFabBtn || !saveFabBtn.isConnected) return;
+    const off = !!saveFab.isDisabled?.();
+    if (saveFabBtn.disabled !== off) saveFabBtn.disabled = off;
+    saveFabBtn.setAttribute('aria-disabled', off ? 'true' : 'false');
+    saveFabRaf = requestAnimationFrame(syncSaveFab);
+  };
+  if (saveFabBtn) syncSaveFab();
   subFabs = onEnter?.(subPanel) || subFabs;
   // Esc/返回链（task#4749 阶段 2）：桌面腿与手机腿（:230）同一条注册——子页在
   // backSwipe 栈顶 ⇒ Esc / 返回手势**先退子页**再关父面板；release 由 closeSub

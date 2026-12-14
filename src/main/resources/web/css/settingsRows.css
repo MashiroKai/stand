@@ -1483,16 +1483,17 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
-   task#4749 终审 —— 桌面次级面板壳定稿（作者令 2026-12-14 09:54 修改意见）：
-   外框 = 标准面板（面/描边/圆角/阴影，.bot-modal 同源）+ 头部分隔线（修改
-   意见 d：两款结合——D2 的框面分隔 + D1 的内容铺平）；内容铺平不再盒套盒
-   （意见 c）；面板名 = 居中胶囊（意见 f）；源码切换 <> 左下角圆钮（意见 b）、
-   编辑视图右下角圆形悬浮保存钮（意见 e，.g2-fab.ui-fab-primary 同一面）。
+   task#4749 终审 —— 桌面次级面板壳定稿（作者令 2026-12-14 09:54 修改意见 +
+   验收退回 2026-12-14）：外框 = 标准面板（面/描边/圆角/阴影，.bot-modal 同源）；
+   内容铺平不再盒套盒（意见 c）；面板名 = 居中胶囊（意见 f）——**肉眼可见的
+   玻璃胶囊**，复用 .fcv-headpill 同一套 token（描边 --glass-border / 底
+   --glass-bg + 折射发丝线 / 阴影 --frost-shadow，blur 供给见 glass.css 成员行），
+   不另造样式；头部不再画分隔线（胶囊款头部零线，验收退回 ①）。
+   源码切换 <> 左下角圆钮（意见 b）、编辑视图右下角圆形悬浮保存钮（意见 e）。
    父面板 ×/✓ 药丸底栏子页期间由 kit 隐藏（底部叉号退役）。
    ═══════════════════════════════════════════════════════════════════════ */
 .profile-subpage-header {
   position: relative;
-  border-bottom: 1px solid var(--ds-border);
 }
 .profile-subpage-title-pill {
   position: absolute;
@@ -1500,13 +1501,17 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   top: 50%;
   transform: translate(-50%, -50%);
   max-width: min(60%, 260px);
-  padding: 4px 16px;
+  padding: var(--ds-space-1, 4px) var(--ds-space-3, 12px);
   border-radius: var(--ds-radius-pill, 999px);
-  background: var(--ds-control-bg);
+  border: 1px solid var(--glass-border);
+  background:
+    linear-gradient(90deg, transparent 10%, var(--sapphire-refraction) 50%, transparent 90%) center top / 80% 1px no-repeat,
+    var(--glass-bg);
+  box-shadow: var(--frost-shadow);
   font-size: var(--ds-fs-title, 14px);
-  font-weight: 600;
-  color: var(--ds-text);
-  line-height: 1.4;
+  font-weight: var(--ds-fw-btn, 500); /* visual-style 铁律 3：标题档 500 封顶（.fcv-headpill 同律） */
+  color: var(--color-text);
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1521,4 +1526,12 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   box-shadow: none;
   padding: 0;
   margin: 0;
+}
+/* 保存钮禁用态（验收退回 ② 2026-12-14）：未修改/保存在途 ⇒ 灰显不可点
+   （kit 每帧镜像 isDisabled() 到按钮 disabled）；修改后复亮。灰显不另造色值
+   ——去饱和 + 降不透明度，亮蓝主面在两种主题下都退成明确的「不可用」。 */
+.profile-subpage-save-fab:disabled {
+  filter: grayscale(1);
+  opacity: 0.45;
+  cursor: not-allowed;
 }

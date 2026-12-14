@@ -211,6 +211,47 @@ async function longPress(page, rowSel, index = -1) {
   await page.waitForTimeout(250);
 }
 
+/** 真触腿（验收退回 ③ 2026-12-14）：CDP Input.dispatchTouchEvent 走真输入管线
+ *  ——modality=touch ⇒ 开层后落焦首项不命中 :focus-visible，与真手指同判据
+ *  （in-page 合成 TouchEvent 不更新输入模态，实拍会误现 UA 焦点环）。 */
+async function longPressReal(page, rowSel, index = -1) {
+  const pt = await page.evaluate(({ rowSel, index }) => {
+    const rows = [...document.querySelectorAll(rowSel)];
+    const row = index === -1 ? rows[rows.length - 1] : rows[index];
+    if (!row) throw new Error(`row not found: ${rowSel}[${index}] (have ${rows.length})`);
+    const b = row.querySelector('.bubble') || row;
+    const r = b.getBoundingClientRect();
+    // 触点必须 elementFromPoint 真命中本行（输入坞/悬浮件遮挡时换点重试）。
+    const candidates = [
+      [r.left + r.width * 0.5, r.top + r.height * 0.5],
+      [r.left + r.width * 0.35, r.top + r.height * 0.4],
+      [r.left + r.width * 0.65, r.top + r.height * 0.6],
+      [r.left + 12, r.top + r.height * 0.5],
+    ];
+    for (const [cx, cy] of candidates) {
+      const hit = document.elementFromPoint(Math.round(cx), Math.round(cy));
+      if (hit && row.contains(hit)) {
+        window.__nfP2Anchor = b;
+        return { x: Math.round(cx), y: Math.round(cy) };
+      }
+    }
+    throw new Error(`no unobstructed point on row ${index} (rect ${JSON.stringify(r)})`);
+  }, { rowSel, index });
+  const client = await page.context().newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pt.x, y: pt.y }] });
+  await page.waitForTimeout(750);
+  const diag = await page.evaluate(() => ({
+    arming: !!document.querySelector('.nf-lp-arming'),
+    firing: !!document.querySelector('.nf-lp-firing'),
+    menu: !!document.querySelector('.nf-anchor-menu'),
+  }));
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await client.detach().catch(() => {});
+  await page.waitForTimeout(250);
+  if (!diag.menu) console.error('LONGPRESS-REAL DIAG', JSON.stringify({ pt, diag }));
+  return diag;
+}
+
 /** contextmenu 腿（Android 原生补发同一入口；JS 合成事件走同一 onOpen）。 */
 async function ctxMenu(page, rowSel, index = -1) {
   await page.evaluate(({ rowSel, index }) => {
@@ -365,13 +406,28 @@ try {
       await page.waitForSelector('.nf-anchor-menu', { state: 'detached', timeout: 5000 });
       ok(`${tag} Esc 收口`, true);
 
-      // A2 自己气泡（视口内可见行）：同形态。
+      // A2 自己气泡（视口内可见行）：同形态。**真触腿**（验收退回 ③）：CDP 真
+      // touch 长按开层 ⇒ 落焦首项零 UA 焦点描边（指针/触摸不命中 :focus-visible，
+      // CSS 侧 :focus:not(:focus-visible) 兜底压环；键盘开层仍画环——可达性不回退）。
       const a2 = await pickVisibleRow(page, CONV_ROWS, { side: 'ours' });
-      await longPress(page, CONV_ROWS, a2);
+      await longPressReal(page, CONV_ROWS, a2);
       await page.waitForSelector('.nf-anchor-menu', { timeout: 5000 });
       await page.waitForTimeout(300);
       p = await probeMenu(page);
       ok(`${tag} 自己气泡同壳`, p.found && p.scrollDisplay === 'grid' && p.itemText.length === 4, JSON.stringify(p.itemText));
+      const ring = await page.evaluate(() => {
+        const btn = document.querySelector('.nf-anchor-menu button:focus');
+        if (!btn) return { focused: false };
+        const cs = getComputedStyle(btn);
+        return {
+          focused: true,
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: cs.outlineWidth,
+          focusVisible: btn.matches(':focus-visible'),
+        };
+      });
+      ok(`${tag} 长按开层零焦点环（真触 + 非键盘 focus 压描边）`,
+        ring.focused && (ring.outlineStyle === 'none' || parseFloat(ring.outlineWidth) === 0), JSON.stringify(ring));
       await shot(page, `${tag}-02-self-bubble-menu`);
 
       // A3 引用 → 输入栏胶囊（链路零改动的端到端证据）。
@@ -502,6 +558,25 @@ try {
             frameTop: fr ? Math.round(fr.top) : null,
             pillCentered: !!(pill && pillRect && headRect && Math.abs((pillRect.left + pillRect.width / 2) - (headRect.left + headRect.width / 2)) <= 2 && Math.abs((pillRect.top + pillRect.height / 2) - (headRect.top + headRect.height / 2)) <= 2),
             pillText: pill?.textContent || null,
+            // 胶囊肉眼可见（验收退回 ①）：.fcv-headpill 同款玻璃配方——描边 1px、
+            // 阴影在册、玻璃底（渐变发丝线或实底）。
+            pillGlass: (() => {
+              if (!pill) return null;
+              const cs = getComputedStyle(pill);
+              return {
+                borderW: cs.borderTopWidth,
+                borderPainted: cs.borderTopStyle !== 'none' && cs.borderTopColor !== 'rgba(0, 0, 0, 0)',
+                shadow: cs.boxShadow !== 'none',
+                bgPainted: cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.backgroundImage !== 'none',
+                radius: cs.borderTopLeftRadius,
+              };
+            })(),
+            headLine: (() => {
+              const head = sub?.querySelector('.profile-subpage-header');
+              if (!head) return null;
+              const cs = getComputedStyle(head);
+              return `${cs.borderBottomWidth} ${cs.borderBottomStyle}`;
+            })(),
             srcFabInSub: !!(srcFab && sub?.contains(srcFab)),
             srcFabLeftHalf: !!(srcFab && sr && srcFab.getBoundingClientRect().left < sr.left + sr.width / 2),
             fabBarHidden: !fabBar || getComputedStyle(fabBar).display === 'none',
@@ -510,6 +585,11 @@ try {
         ok(`${tag} 父面板 hidden ⇒ display:none`, probe.parentHidden === true && probe.parentDisplay === 'none', JSON.stringify(probe));
         ok(`${tag} 子面板可见且独占 frame`, probe.subDisplay !== 'none' && probe.subH > 200 && probe.subTop === probe.frameTop, JSON.stringify(probe));
         ok(`${tag} 面板名居中胶囊（.profile-subpage-title-pill 视觉居中于头行）`, probe.pillCentered && probe.pillText === 'Soul.md', JSON.stringify({ pillText: probe.pillText, pillCentered: probe.pillCentered }));
+        // 胶囊肉眼可见（验收退回 ① 2026-12-14）：描边 1px + 阴影在册 + 玻璃底，
+        // 头部零分隔线（胶囊款头部）。
+        ok(`${tag} 胶囊肉眼可见（描边+阴影+玻璃底，.fcv-headpill 同款 token）`,
+          probe.pillGlass && probe.pillGlass.borderW === '1px' && probe.pillGlass.borderPainted && probe.pillGlass.shadow && probe.pillGlass.bgPainted, JSON.stringify(probe.pillGlass));
+        ok(`${tag} 头部零分隔线（胶囊款头部）`, probe.headLine === '0px none', String(probe.headLine));
         ok(`${tag} <> 源码切换在子页内左下（cornerFabs.bl）`, probe.srcFabInSub && probe.srcFabLeftHalf, JSON.stringify({ srcFabInSub: probe.srcFabInSub, srcFabLeftHalf: probe.srcFabLeftHalf }));
         ok(`${tag} 父面板 ×/✓ 底栏子页期间隐藏`, probe.fabBarHidden, String(probe.fabBarHidden));
         await shot(page, `${tag}-01-bot-soul-subpage`);
@@ -548,6 +628,40 @@ try {
         ok(`${tag} 编辑视图右下角圆形悬浮保存钮（saveFab，同一 handleSave 链）`,
           introProbe.saveFabPresent && introProbe.saveFabBottomRight, JSON.stringify(introProbe));
         ok(`${tag} 编辑视图无小字说明（03:58 作者令）+ 底栏隐藏`, introProbe.hintGone && introProbe.fabBarHidden, JSON.stringify(introProbe));
+        // 保存钮两态（验收退回 ② 2026-12-14）：未修改 = 禁用灰显（disabled +
+        // aria-disabled + grayscale 灰显面）；真实输入修改后 = 复亮可用。脏态门
+        // = 进入时字段快照（introInput 仅本子页可编辑）∪ 保存在途（saveBtn.disabled）。
+        const saveGateOff = await page.evaluate(() => {
+          const saveFab = document.querySelector('.bot-profile-subpage-panel .profile-subpage-save-fab');
+          if (!saveFab) return { present: false };
+          const cs = getComputedStyle(saveFab);
+          return {
+            present: true,
+            disabled: saveFab.disabled === true,
+            ariaDisabled: saveFab.getAttribute('aria-disabled'),
+            gray: (cs.filter || '').includes('grayscale'),
+            opacity: cs.opacity,
+          };
+        });
+        ok(`${tag} 未修改 ⇒ 保存钮禁用灰显（脏态门）`,
+          saveGateOff.present && saveGateOff.disabled && saveGateOff.ariaDisabled === 'true' && saveGateOff.gray, JSON.stringify(saveGateOff));
+        await shot(page, `${tag}-04-intro-save-disabled`);
+        await page.fill('.bot-profile-intro-input', '明早九点前把周报发给林小满，抄送我。');
+        await page.waitForTimeout(250);
+        const saveGateOn = await page.evaluate(() => {
+          const saveFab = document.querySelector('.bot-profile-subpage-panel .profile-subpage-save-fab');
+          if (!saveFab) return { present: false };
+          const cs = getComputedStyle(saveFab);
+          return {
+            present: true,
+            disabled: saveFab.disabled === true,
+            ariaDisabled: saveFab.getAttribute('aria-disabled'),
+            opacity: cs.opacity,
+          };
+        });
+        ok(`${tag} 修改后 ⇒ 保存钮复亮可用（同一 handleSave 链）`,
+          saveGateOn.present && !saveGateOn.disabled && saveGateOn.ariaDisabled === 'false', JSON.stringify(saveGateOn));
+        await shot(page, `${tag}-05-intro-save-enabled`);
         await page.click('.profile-subpage-back-btn');
         await page.waitForTimeout(300);
         const restoredBtn = await page.evaluate(() => {
@@ -582,6 +696,22 @@ try {
             };
           });
           ok(`${tag} 好友自我介绍换板（hidden ⇒ display:none）`, fprobe.parentHidden === true && fprobe.parentDisplay === 'none' && fprobe.subDisplay !== 'none', JSON.stringify(fprobe));
+          // 短标题胶囊同款玻璃面（验收退回 ①——长标题 Soul.md 由 B1 腿覆盖，此处
+          // 短标题「自我介绍」同判据：描边 + 阴影在册）。
+          const pillGlass = await page.evaluate(() => {
+            const pill = document.querySelector('.profile-subpage-title-pill');
+            if (!pill) return null;
+            const cs = getComputedStyle(pill);
+            return {
+              text: pill.textContent,
+              borderW: cs.borderTopWidth,
+              borderPainted: cs.borderTopStyle !== 'none' && cs.borderTopColor !== 'rgba(0, 0, 0, 0)',
+              shadow: cs.boxShadow !== 'none',
+              bgPainted: cs.backgroundColor !== 'rgba(0, 0, 0, 0)' || cs.backgroundImage !== 'none',
+            };
+          });
+          ok(`${tag} 短标题胶囊同款玻璃面（描边+阴影+玻璃底）`,
+            pillGlass && pillGlass.borderW === '1px' && pillGlass.borderPainted && pillGlass.shadow && pillGlass.bgPainted, JSON.stringify(pillGlass));
           await shot(page, `${tag}-03-friend-bio-subpage`);
           const back = await page.$('.profile-subpage-back-btn');
           if (back) { await back.click(); await page.waitForTimeout(300); }
