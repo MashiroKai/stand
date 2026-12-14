@@ -141,11 +141,9 @@ class ResumeCoverageSpec extends CatsEffectSuite:
       }
       .flatten
       .toSet
-    messages
-      .collect { case Message(MessageRole.Assistant, Right(blocks), _, _, _, _) =>
-        blocks.collect { case ContentBlock.ToolUse(id, _, _, _) if !answered.contains(id) => id }
-      }
-      .flatten
+    messages.collect { case Message(MessageRole.Assistant, Right(blocks), _, _, _, _) =>
+      blocks.collect { case ContentBlock.ToolUse(id, _, _, _) if !answered.contains(id) => id }
+    }.flatten
 
   /** 注入后上下文（续跑腿把 injectBlocks / injectText 作为一条 user 消息追加 후的完整形态）。 */
   private def contextAfterInjection(plan: nebflow.core.ResumeHandoff.Plan): List[Message] =
@@ -200,8 +198,10 @@ class ResumeCoverageSpec extends CatsEffectSuite:
           stampRaw = note.drop(atIdx + 4).takeWhile(c => c != ')' && !c.isWhitespace)
           parsed <- IO.blocking(java.time.OffsetDateTime.parse(stampRaw))
           stampMs = parsed.toInstant.toEpochMilli
-          _ = assert(stampMs >= t0 - 2000 && stampMs <= System.currentTimeMillis() + 2000,
-            s"timestamp is this boot's wall clock: $stampRaw (t0=$t0)")
+          _ = assert(
+            stampMs >= t0 - 2000 && stampMs <= System.currentTimeMillis() + 2000,
+            s"timestamp is this boot's wall clock: $stampRaw (t0=$t0)"
+          )
           // ③ 块序：tool_result 在前、注记文本块在后（协议块序硬约束；design §13 B3 偏离 1）
           noteIdx = blocks.indexWhere {
             case ContentBlock.Text(t) => t.trim.startsWith(nebflow.core.ResumeHandoff.RestartNoteLead)
@@ -270,8 +270,12 @@ class ResumeCoverageSpec extends CatsEffectSuite:
               val trIds = blocks.collect { case ContentBlock.ToolResult(id, _, _) => id }
               for
                 plan <- IO.fromOption(
-                  nebflow.core.ResumeHandoff.inFlightPlan(interruptedTranscript, nebflow.core.ResumeHandoff.Cause.EngineRestart,
-                    Some("Δ probe"), None)
+                  nebflow.core.ResumeHandoff.inFlightPlan(
+                    interruptedTranscript,
+                    nebflow.core.ResumeHandoff.Cause.EngineRestart,
+                    Some("Δ probe"),
+                    None
+                  )
                 )(new AssertionError("precondition: in-flight plan"))
                 after = contextAfterInjection(plan.copy(injectBlocks = Some(blocks), injectText = inj.text))
                 _ = assertEquals(unpairedToolUses(after), Nil, s"$sid: unpaired tool_use == 0 after resume")
@@ -279,10 +283,14 @@ class ResumeCoverageSpec extends CatsEffectSuite:
                 facts = RevivalCheckpoint.factsOf(interruptedTranscript)
                 note = RevivalCheckpoint.factsLine(facts, sid)
                 texts = visibleText(inj)
-                _ = assert(texts.exists(_.contains("Completed-work checkpoint")),
-                  s"$sid: checkpoint facts line must enter the context: $texts")
-                _ = assert(texts.exists(_.contains(facts.describe)),
-                  s"$sid: facts line carries cursor/completedTurns/completedToolRounds (${facts.describe})")
+                _ = assert(
+                  texts.exists(_.contains("Completed-work checkpoint")),
+                  s"$sid: checkpoint facts line must enter the context: $texts"
+                )
+                _ = assert(
+                  texts.exists(_.contains(facts.describe)),
+                  s"$sid: facts line carries cursor/completedTurns/completedToolRounds (${facts.describe})"
+                )
                 _ = assert(texts.exists(_.contains(note)), s"$sid: same single-source facts line")
                 // 盘上台账与读数一致（cursor / completedTurns / completedToolRounds）
                 ledgerRaw <- IO.blocking(os.read(RevivalCheckpoint.pathFor(sid)))
@@ -368,6 +376,53 @@ class ResumeCoverageSpec extends CatsEffectSuite:
             nebflow.core.ResumeHandoff.inFlightPlan(boundaryTailTranscript).isEmpty,
             "clean boundary tail is not in flight"
           )
+        yield ()
+      }
+    }
+  }
+
+  // ── unparked / 未知工具结局：recovered-after-crash 收尾腿 ────────────────
+
+  test("GRR-8d 未知工具结局的悬挂尾部不自动续跑，boot 按 recovered-after-crash 如实收尾落盘（未配对 == 0）") {
+    // 混合批（非 AskHost 悬挂）：长工具 + AskHost 同在批内 ⇒ 盘上悬挂、资格闸拒绝自动续跑
+    val mixedTail: List[Message] = List(
+      Message(MessageRole.User, Left("run the long probe")),
+      Message(
+        MessageRole.Assistant,
+        Right(
+          List(
+            ContentBlock.ToolUse("call-long", "Bash", JsonObject("command" -> "sleep 60".asJson)),
+            ContentBlock.ToolUse("call-ask", "AskHost", JsonObject("question" -> "go?".asJson))
+          )
+        )
+      )
+    )
+    withStore("settle") { fx =>
+      withCapture("settle") { capture =>
+        for
+          s <- fx.store.createSession("unparked root", agentName = Some("Nebula"))
+          _ <- fx.store.saveMessagesForSession(s.id, mixedTail)
+          _ <- fx.store.flushPendingMessages
+          _ = assertEquals(unpairedToolUses(mixedTail).toSet, Set("call-long", "call-ask"), "precondition")
+          resumed <- RootSessionRevival.resumeAll(depsOf(fx.store, capture))
+          _ = assertEquals(resumed, Nil, "unknown tool outcome is NOT auto-resumed (left for manual continue)")
+          received <- capture.received.get
+          _ = assertEquals(received, Nil, "no resume injection for the unresumable session")
+          repaired <- fx.store.loadMessagesForSession(s.id)
+          _ = assertEquals(unpairedToolUses(repaired), Nil, "boot settles every dangling tool_use (unpaired == 0)")
+          results = repaired.flatMap(_.content.toOption.getOrElse(Nil)).collect { case r: ContentBlock.ToolResult =>
+            r
+          }
+          _ = assertEquals(results.map(_.toolUseId).toSet, Set("call-long", "call-ask"), "one result per call")
+          _ = assert(
+            results.forall(r => r.isError.contains(true) && r.content.contains("recovered-after-crash")),
+            s"every settled result carries the recovered-after-crash token: $results"
+          )
+          // 幂等：第二 boot 未配对为 0 ⇒ 零重写
+          resumed2 <- RootSessionRevival.resumeAll(depsOf(fx.store, capture))
+          _ = assertEquals(resumed2, Nil)
+          repaired2 <- fx.store.loadMessagesForSession(s.id)
+          _ = assertEquals(repaired2, repaired, "second boot is a no-op (idempotent)")
         yield ()
       }
     }

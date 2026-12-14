@@ -129,9 +129,36 @@ object RootSessionRevival:
     }
 
   /**
-   * 扫描：索引里的 Nebula root 会话（含 bot：其 meta `agentName = Nebula`）+ ask 绑定表
-   * → 命中在飞判据（或 `includeBoundaryTail` 时的干净边界尾部）+ 资格闸（AskHost 可恢复性、
-   * 年龄预算、单 boot 上限）。返回 (sessionId, plan) 列表（新者优先，超上限截断）。
+   * 扫描池（判据与收尾共用一处）：索引里的 Nebula root 会话（含 bot：其 meta
+   * `agentName = Nebula`；temp 排除；年龄预算外的不读）+ ask 绑定表。返回
+   * (sessionId, transcript, at)。
+   */
+  private def pool(deps: Deps, nowMs: Long): IO[List[(String, List[Message], Long)]] =
+    val indexed = deps.sessionStore.listSessionsByAgent(RootAgentIdentity.Name).flatMap { sessions =>
+      val fresh = sessions
+        .filter(meta => nowMs - meta.updatedAt <= Defaults.RootResumeMaxAgeMs)
+        .filterNot(meta => meta.sessionKind.exists(_.trim.equalsIgnoreCase("temp")))
+        .take(Defaults.RootResumeBootCap * 4) // 读盘上限（先按新到旧粗截，资格闸后再收口）
+      fresh
+        .traverse { meta =>
+          deps.sessionStore.loadMessagesForSession(meta.id).map(ts => (meta.id, ts, meta.updatedAt))
+        }
+    }
+    val ask = nebflow.core.ask.AskGatewayServices.instance match
+      case Some(svc) =>
+        svc.registry.all.flatMap { bindings =>
+          bindings.traverse(b => deps.sessionStore.loadMessagesForSession(b.id).map(ts => (b.id, ts, b.createdAt)))
+        }
+      case None => IO.pure(Nil)
+    for
+      a <- indexed
+      b <- ask
+    yield a ++ b
+
+  /**
+   * 扫描：扫描池 → 命中在飞判据（或 `includeBoundaryTail` 时的干净边界尾部）+ 资格闸
+   * （AskHost 可恢复性、年龄预算、单 boot 上限）。返回 (sessionId, plan) 列表（新者优先，
+   * 超上限截断）。
    *
    * 每条命中的 plan 都带着本次续跑的**一行重启事实**（`nowMs` 时刻）与**断点台账读数**
    * （写件在 plan 生成前完成；fail-soft）。
@@ -141,28 +168,57 @@ object RootSessionRevival:
     nowMs: Long,
     includeBoundaryTail: Boolean = false
   ): IO[List[(String, ResumeHandoff.Plan)]] =
-    val indexed = deps.sessionStore.listSessionsByAgent(RootAgentIdentity.Name).flatMap { sessions =>
-      val fresh = sessions
-        .filter(meta => nowMs - meta.updatedAt <= Defaults.RootResumeMaxAgeMs)
-        .filterNot(meta => meta.sessionKind.exists(_.trim.equalsIgnoreCase("temp")))
-        .take(Defaults.RootResumeBootCap * 4) // 读盘上限（先按新到旧粗截，资格闸后再收口）
-      fresh
-        .traverse { meta =>
-          deps.sessionStore
-            .loadMessagesForSession(meta.id)
-            .flatMap(ts =>
-              planFor(meta.id, ts, nowMs, includeBoundaryTail).map(_.map(p => (meta.id, p, meta.updatedAt)))
-            )
+    pool(deps, nowMs).flatMap { items =>
+      items
+        .traverse { case (sid, ts, at) =>
+          planFor(sid, ts, nowMs, includeBoundaryTail).map(_.map(p => (sid, p, at)))
         }
         .map(_.flatten)
+        .map(
+          _.sortBy { case (_, _, at) => -at }
+            .take(Defaults.RootResumeBootCap)
+            .map { case (sid, plan, _) => (sid, plan) }
+        )
     }
-    for
-      a <- indexed
-      b <- askHits(deps, nowMs, includeBoundaryTail)
-    yield (a ++ b)
-      .sortBy { case (_, _, at) => -at }
-      .take(Defaults.RootResumeBootCap)
-      .map { case (sid, plan, _) => (sid, plan) }
+
+  /**
+   * **unparked / 未知工具结局会话的 `recovered-after-crash` 收尾腿**（graceful-restart-resume
+   * B3；设计 §4 B 分支「窗口到期未到边界 → boot 后按 recovered-after-crash 收尾」）：
+   *
+   * 盘上有未配对 `tool_use` ∧ **不在本 boot 的自动续跑集**（资格闸拒绝：非 AskHost 悬挂、
+   * 混合批、或超出预算/上限）的会话 ⇒ 复用 `SubagentCrashRecovery.terminateDanglingToolCalls`
+   * 把每条悬挂调用配成 `recovered-after-crash` 错误 `tool_result` 并落盘（**如实收尾**，
+   * 不伪造成功），会话留待用户下一条消息继续。幂等：修过一遍后未配对数为 0，下一 boot 跳过。
+   *
+   * 这是「boot 后全会话未配对 tool_use 数 == 0」这条验收仪表的收口点（续跑腿只负责
+   * *已续跑* 的那部分配对）。
+   */
+  private def settleUnresumable(deps: Deps, nowMs: Long, resumed: Set[String]): IO[List[String]] =
+    pool(deps, nowMs).flatMap { items =>
+      items
+        .filterNot { case (sid, _, _) => resumed.contains(sid) }
+        .traverseFilter { case (sid, ts, _) =>
+          if !ResumeHandoff.hasUnresolvedToolCalls(ts) then IO.pure(None)
+          else
+            val (repaired, terminated) = SubagentCrashRecovery.terminateDanglingToolCalls(ts)
+            if terminated.isEmpty then IO.pure(None)
+            else
+              deps.sessionStore
+                .saveMessagesForSession(sid, repaired)
+                .as(Some(sid))
+                .handleErrorWith(e =>
+                  logger.warn(s"[root-resume] crash-settle write failed for $sid: ${e.getMessage}").as(None)
+                )
+        }
+        .flatTap { ids =>
+          if ids.isEmpty then IO.unit
+          else
+            logger.info(
+              s"[root-resume] ${ids.size} session(s) settled with recovered-after-crash tool_result(s) " +
+                s"(not auto-resumed; left for manual continue): ${ids.mkString(", ")}"
+            )
+        }
+    }
 
   /**
    * boot 续跑主腿（GatewayMain 装配点调用；幂等性由调用方 once-guard 保证）。返回
@@ -181,27 +237,42 @@ object RootSessionRevival:
         )
         .as(Nil)
     else
-      candidates(deps, nowMs = System.currentTimeMillis(), includeBoundaryTail = includeBoundaryTail).flatMap { found =>
-        if found.isEmpty then IO.pure(Nil)
-        else
-          logger
-            .info(
-              s"[root-resume] ${found.size} interrupted root session(s) detected: ${found.map(_._1).mkString(", ")} — resuming from the disk breakpoint (ResumeHandoff payload)"
-            )
-            *> found.traverse { case (sid, plan) =>
-              deps
-                .ensureRootAgent(sid)
-                .flatMap { ref =>
-                  // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
-                  IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
-                    (ref ! ResumeHandoff.dispatchCommand(plan)).as(sid)
+      val nowMs = System.currentTimeMillis()
+      candidates(deps, nowMs = nowMs, includeBoundaryTail = includeBoundaryTail).flatMap { found =>
+        val resumedIO =
+          if found.isEmpty then IO.pure(Nil: List[String])
+          else
+            logger
+              .info(
+                s"[root-resume] ${found.size} interrupted root session(s) detected: ${found.map(_._1).mkString(", ")} — resuming from the disk breakpoint (ResumeHandoff payload)"
+              )
+              *> found
+                .traverse { case (sid, plan) =>
+                  deps
+                    .ensureRootAgent(sid)
+                    .flatMap { ref =>
+                      // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
+                      IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
+                        (ref ! ResumeHandoff.dispatchCommand(plan)).as(Option(sid))
+                    }
+                    .handleErrorWith(e =>
+                      logger
+                        .warn(
+                          s"[root-resume] resume failed for $sid (session left for manual continue): ${e.getMessage}"
+                        )
+                        .as(None)
+                    )
                 }
-                .handleErrorWith(e =>
-                  logger
-                    .warn(s"[root-resume] resume failed for $sid (session left for manual continue): ${e.getMessage}")
-                    .as(sid)
-                )
-            }
+                .map(_.flatten)
+        resumedIO.flatTap { resumed =>
+          // 未续跑的悬挂尾部（unparked / 未知工具结局）按 recovered-after-crash 如实收尾；
+          // 收尾腿自身 fail-soft，绝不拖垮已发起的续跑。
+          settleUnresumable(deps, nowMs, resumed.toSet).attempt.flatMap {
+            case Right(_) => IO.unit
+            case Left(e) =>
+              logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}")
+          }
+        }
       }
 
   /** 汇总一行（boot 日志；机械可核）。 */
