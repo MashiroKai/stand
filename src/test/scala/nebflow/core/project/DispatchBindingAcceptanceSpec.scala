@@ -17,6 +17,12 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
   private def unwrap[A, B](e: Either[A, B]): B =
     e.fold(err => fail(s"Unexpected Left($err)"), identity)
 
+  /** mode-B 路径解包（mode 批 2026-12-14）：显式 B 才有绑定；A/None = 夹具没设 B。 */
+  private def ensureBound(repo: Path, taskId: String, delegateId: String): ChangeAcceptanceEngine.EnsuredWorkspace =
+    ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = taskId, delegateId = delegateId, originDevice = "local", owner = "stand") match
+      case Right(seat) => seat.ensured.getOrElse(fail(s"expected mode=B binding, got mode=${seat.mode} with ensured=None"))
+      case Left(err)   => fail(s"Unexpected Left($err)")
+
   private def git(dir: Path, args: String*): String =
     val proc = new ProcessBuilder(("git" +: "-C" +: dir.toString +: args)*).redirectErrorStream(true).start()
     val out = new String(proc.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
@@ -32,7 +38,8 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
     Files.createDirectories(repo.resolve(".nebflow"))
     Files.writeString(
       repo.resolve(".nebflow/branch-policy.json"),
-      """{"version":1,"integrationLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo ok"}""",
+      // mode 批 2026-12-14：绑定路径只属于显式 mode=B —— 夹具必须显式声明 B（缺省 = A，不绑定）。
+      """{"version":1,"integrationLine":"feat/base","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo ok","mode":"B"}""",
       StandardCharsets.UTF_8
     )
     git(repo, "add", ".")
@@ -62,7 +69,10 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
       )
       .unsafeRunSync()
 
-    val ensured = unwrap(res).getOrElse(fail("Expected EnsuredWorkspace for git repo"))
+    val seat = unwrap(res)
+    assertEquals(seat.mode, "B", "explicit mode=B must bind")
+    assert(seat.policyFile.isDefined, "seat must surface the actual policy file path (ruling d — receipt line source)")
+    val ensured = seat.ensured.getOrElse(fail("Expected B-mode binding for git repo"))
     assertEquals(ensured.targetLine, "feat/base")
     assertEquals(ensured.baseSha, featBaseSha)
     assert(ensured.baseSha != mainHeadSha, "baseSha must come from feat/base tip, not primary HEAD")
@@ -92,9 +102,7 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
 
   test("2 & 3. File tools + Mail(delegate:<id>) resolve to bound managed worktree") {
     val (repo, _, _) = initRepo("tool-and-mail-bind")
-    val ensured = unwrap(
-      ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = "202", delegateId = "delegate-kernel-bb223344", originDevice = "local", owner = "stand")
-    )
+    val ensured = ensureBound(repo, "202", "delegate-kernel-bb223344")
 
     val sandbox = SandboxPolicy.forRoot(os.Path(Path.of(ensured.worktreePath).toRealPath()), nebflow.core.sandbox.SandboxConfig())
     val resolvedRel = ToolPathUtil.resolveAgainstToolRoot(sandbox, "src/Foo.scala")
@@ -127,9 +135,7 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
 
   test("4 & 5. DelegateTerminal completion enqueues into ChangeAcceptanceEngine without mutating ref; CleanupJob deletes worktree & branch and releases binding") {
     val (repo, featBaseSha, _) = initRepo("enqueue-and-cleanup")
-    val ensured = unwrap(
-      ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = "303", delegateId = "delegate-kernel-cc334455", originDevice = "local", owner = "stand")
-    )
+    val ensured = ensureBound(repo, "303", "delegate-kernel-cc334455")
     val wtPath = Path.of(ensured.worktreePath)
     Files.writeString(wtPath.resolve("feature.txt"), "hello\n", StandardCharsets.UTF_8)
     git(wtPath, "add", "feature.txt")
@@ -184,9 +190,7 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
 
   test("6. stand change submit CLI enqueues change without touching feat/base") {
     val (repo, featBaseSha, _) = initRepo("cli-change-submit")
-    val ensured = unwrap(
-      ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = "404", delegateId = "delegate-kernel-dd445566", originDevice = "local", owner = "stand")
-    )
+    val ensured = ensureBound(repo, "404", "delegate-kernel-dd445566")
     val wtPath = Path.of(ensured.worktreePath)
     Files.writeString(wtPath.resolve("cli.txt"), "cli\n", StandardCharsets.UTF_8)
     git(wtPath, "add", "cli.txt")
@@ -273,9 +277,7 @@ class DispatchBindingAcceptanceSpec extends FunSuite:
 
   test("8 & 9. Hard acceptance queries: queryByTaskId and queryBySpecId reverse index") {
     val (repo, featBaseSha, _) = initRepo("hard-queries")
-    val ensured = unwrap(
-      ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = "505", delegateId = "delegate-kernel-ee556677", originDevice = "local", owner = "stand")
-    )
+    val ensured = ensureBound(repo, "505", "delegate-kernel-ee556677")
     val wtPath = Path.of(ensured.worktreePath)
     Files.writeString(wtPath.resolve("q.txt"), "query\n", StandardCharsets.UTF_8)
     git(wtPath, "add", "q.txt")
