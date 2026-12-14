@@ -150,6 +150,7 @@ final case class ConversationListSync(
   upstreamError: Option[String],
   syncing: Boolean
 ):
+
   def asJson: Json =
     Json.obj(
       "source" -> source.asJson,
@@ -217,11 +218,15 @@ final class FriendService(
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
   private val logger = NebflowLogger.forName("nebflow.neblink.friends")
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
-  /** 会话列表对账的**进程内**事实（会话列表本地优先批 2026-12-14）：最近一次对上
+
+  /**
+   * 会话列表对账的**进程内**事实（会话列表本地优先批 2026-12-14）：最近一次对上
    *  上游的成败 + 是否在跑。持久化的那一半（上次成功同步时刻）在 `meta` 表，见
    *  `SocialHistoryStore.conversationSyncedAt`——两处不重复记账：这里只放「本进程
-   *  刚发生的事」，跨重启可答的那部分落盘。 */
+   *  刚发生的事」，跨重启可答的那部分落盘。
+   */
   private val convUpstreamRef = Ref.unsafe[IO, (Boolean, Option[String], Boolean)]((true, None, false))
+
   /** 上一次对账**发起**时刻（同拍去抖 + 失败退避的判据）。 */
   private val convReconcileAtRef = Ref.unsafe[IO, Long](0L)
   private val harvestCancelRef = Ref.unsafe[IO, Boolean](false)

@@ -128,7 +128,7 @@ export function avatarCellsSignature(list, total, label) {
  *     慢源（实测 301 跳转 7.5s）会把该槽位长期挂在「加载中」，看起来像整张列表卡住。
  *     退避到期后 `buildAvatarLater` 会重新登记，自然重试。
  *
- * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
+ * @param {{userId?: string, avatarUrl?: string, avatar?: string}|undefined|null} person
  * @returns {string} objectURL（本地层命中）或远端 URL；无头像 / 退避中 ⇒ `''`
  */
 export function avatarSrc(person) {
@@ -159,7 +159,7 @@ export function avatarSrc(person) {
  * 该 person 的渲染结果此刻是否来自**本地字节层**（同步、**零副作用**）。
  * 只读判据：供内容签名/诊断用，禁在签名函数里调 `avatarSrc`（那条腿会记账并登记
  * 后台建缓存，签名每拍都要算 = 计数器与请求面被污染）。
- * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
+ * @param {{userId?: string, avatarUrl?: string, avatar?: string}|undefined|null} person
  * @returns {boolean}
  */
 export function avatarIsLocal(person) {
@@ -235,7 +235,7 @@ export function attachAvatarFallback(img, host, fallbackText) {
 /**
  * 渲染用节点：src = `avatarSrc(person)`，节点走**同一**解码复用池
  * （objectURL 与远端 URL 同池同语义 ⇒ 命中本地层时零网络、零解码）。
- * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
+ * @param {{userId?: string, avatarUrl?: string, avatar?: string}|undefined|null} person
  * @returns {HTMLImageElement|null} null = 无头像（调用方走首字母/字形兜底）
  */
 export function avatarNodeFor(person) {

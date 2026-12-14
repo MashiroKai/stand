@@ -171,7 +171,7 @@ const mirror = {
   messages: new Map(),
   /** @type {Map<string, {payload: any, fetchedAt: number, version: number}>} */
   roster: new Map(),
-  /** @type {Map<string, {objectUrl: string, url: string, sha256: string, fetchedAt: number, lastAccessAt: number, failedAt: number}>} */
+  /** @type {Map<string, {objectUrl: string, url: string, sha256: string, fetchedAt: number, lastAccessAt: number, failedAt: number, failureCount?: number}>} */
   avatars: new Map(),
   /** @type {Map<string, any>} */
   outbox: new Map(),
@@ -1487,7 +1487,7 @@ function recordAvatarFetchMs(ms) {
  * 头像记录的**元数据局部更新**（读改写：保留既有 `blob` 不动 —— 见 `ensureAvatar`
  * 两条「零重落盘」路径）。
  * @param {string} k
- * @param {{url?: string, fetchedAt?: number, failedAt?: number, lastAccessAt?: number}} patch
+ * @param {{url?: string, fetchedAt?: number, failedAt?: number, failureCount?: number, lastAccessAt?: number}} patch
  */
 async function touchAvatarRecord(k, patch) {
   const cur = mirror.avatars.get(k);

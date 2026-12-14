@@ -10,7 +10,13 @@ import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
-import nebflow.neblink.core.{AgentMessagingConfig, ConversationSummary, MessageSummary, NeblinkClient, NeblinkServerConfig}
+import nebflow.neblink.core.{
+  AgentMessagingConfig,
+  ConversationSummary,
+  MessageSummary,
+  NeblinkClient,
+  NeblinkServerConfig
+}
 import nebflow.neblink.social.FriendService
 import nebflow.shared.{FriendSummary, NebflowServiceConfig, PathUtil, ServiceLlmConfig, ThinkingConfig}
 import org.http4s.*
@@ -42,6 +48,7 @@ import scala.concurrent.duration.*
 class ConversationsLocalFirstSpec extends CatsEffectSuite:
 
   private val TestToken = "tkn-local-first-spec"
+
   /** 必然连接失败的地址（未监听端口）：模拟熔断 / 上游不可达。 */
   private val DeadUrl = "http://127.0.0.1:1"
 
@@ -180,7 +187,8 @@ class ConversationsLocalFirstSpec extends CatsEffectSuite:
       server.createContext(
         "/api/device/login",
         (ex: HttpExchange) =>
-          val out = "{\"token\":\"t0k\",\"networkId\":\"n1\",\"deviceId\":\"d1\",\"peers\":[]}".getBytes(StandardCharsets.UTF_8)
+          val out =
+            "{\"token\":\"t0k\",\"networkId\":\"n1\",\"deviceId\":\"d1\",\"peers\":[]}".getBytes(StandardCharsets.UTF_8)
           ex.getResponseHeaders.add("Content-Type", "application/json")
           ex.sendResponseHeaders(200, out.length.toLong)
           val os0 = ex.getResponseBody
@@ -267,29 +275,29 @@ class ConversationsLocalFirstSpec extends CatsEffectSuite:
     withUpstream(rows) { url =>
       val (client, fs) = mkPair(url)
       withConfiguredService { ms =>
-      for
-        _ <- login(client)
-        resp1 <- runGet(fs, "?envelope=1", Some(ms))
-        json1 <- bodyOf(resp1)
-        sync1 = json1.hcursor.downField("sync")
-        localRows <- fs.historyStore.listOfflineConversations()
-        syncedAt <- fs.historyStore.conversationSyncedAt
-        resp2 <- runGet(fs, "?envelope=1")
-        json2 <- bodyOf(resp2)
-        sync2 = json2.hcursor.downField("sync")
-        convs2 = json2.hcursor.downField("conversations").as[List[Json]].getOrElse(Nil)
-      yield
-        assertEquals(resp1.status, Status.Ok, s"body=${json1.noSpaces}")
-        assertEquals(sync1.downField("source").as[String].toOption, Some("upstream"))
-        assertEquals(sync1.downField("upstreamOk").as[Boolean].toOption, Some(true))
-        assert(sync1.downField("lastSyncedAt").as[Long].toOption.exists(_ > 0L), "lastSyncedAt must be stamped")
-        // 判据 4：成功取上游后本机快照被刷新（不是只回给前端就丢）
-        assertEquals(localRows.toOption.map(_.size), Some(2))
-        assert(syncedAt.toOption.flatten.exists(_ > 0L), "sync stamp must be persisted to the meta table")
-        // 第二次请求走本地优先：source=local 且行数一致
-        assertEquals(resp2.status, Status.Ok)
-        assertEquals(sync2.downField("source").as[String].toOption, Some("local"))
-        assertEquals(convs2.size, 2)
+        for
+          _ <- login(client)
+          resp1 <- runGet(fs, "?envelope=1", Some(ms))
+          json1 <- bodyOf(resp1)
+          sync1 = json1.hcursor.downField("sync")
+          localRows <- fs.historyStore.listOfflineConversations()
+          syncedAt <- fs.historyStore.conversationSyncedAt
+          resp2 <- runGet(fs, "?envelope=1")
+          json2 <- bodyOf(resp2)
+          sync2 = json2.hcursor.downField("sync")
+          convs2 = json2.hcursor.downField("conversations").as[List[Json]].getOrElse(Nil)
+        yield
+          assertEquals(resp1.status, Status.Ok, s"body=${json1.noSpaces}")
+          assertEquals(sync1.downField("source").as[String].toOption, Some("upstream"))
+          assertEquals(sync1.downField("upstreamOk").as[Boolean].toOption, Some(true))
+          assert(sync1.downField("lastSyncedAt").as[Long].toOption.exists(_ > 0L), "lastSyncedAt must be stamped")
+          // 判据 4：成功取上游后本机快照被刷新（不是只回给前端就丢）
+          assertEquals(localRows.toOption.map(_.size), Some(2))
+          assert(syncedAt.toOption.flatten.exists(_ > 0L), "sync stamp must be persisted to the meta table")
+          // 第二次请求走本地优先：source=local 且行数一致
+          assertEquals(resp2.status, Status.Ok)
+          assertEquals(sync2.downField("source").as[String].toOption, Some("local"))
+          assertEquals(convs2.size, 2)
       }
     }
   }
