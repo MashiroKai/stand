@@ -1,10 +1,11 @@
 package nebflow.core.tools
 
 import cats.effect.IO
+import cats.syntax.all.*
 import io.circe.*
 import io.circe.syntax.*
 import nebflow.core.ask.AskSessions
-import nebflow.core.{DropboxServicePort, FriendServicePort, NeblinkServicePort}
+import nebflow.core.{BotStore, DropboxServicePort, FriendServicePort, NeblinkServicePort}
 import nebflow.shared.*
 
 import java.util.Locale
@@ -123,6 +124,24 @@ object SocialReadTool extends Tool:
       ctx.sessionId.exists(SessionScope.isMainSession)
 
   /**
+   * 群聊 Bot 批2 补令（tasks.md 批2 第9条，design D3「避免读到不在的群」）：会话的
+   * 群绑定读取域。`Some(conversationId)` = 本会话的 Bot 已群绑定（`BotRecord.group`
+   * 对账缓存为真源）⇒ 三个 action 的读取面**硬闸**收窄到该群（GBP-SCN-014）；
+   * `None` = 非群绑定会话（root / ask / 好友会话 / 普通无绑定 Bot 会话）⇒ 读取面
+   * 逐字现状（design 原文未要求改）。绑定按 `dataRootOverride`（测试缝）或运行
+   * dataRoot 现读 —— BotStore 的 storeFile 是 by-name 形参，每次调用重解析。
+   */
+  private def groupBoundConversation(ctx: ToolContext, dataRootOverride: Option[os.Path]): IO[Option[String]] =
+    ctx.sessionId.map(_.trim).filter(_.nonEmpty) match
+      case None => IO.pure(None)
+      case Some(sid) =>
+        val botsFile = dataRootOverride.getOrElse(PathUtil.dataRoot) / "bots" / "bots.json"
+        new BotStore(botsFile)
+          .findBySessionId(sid)
+          .handleError(_ => None)
+          .map(_.flatMap(_.group).map(_.conversationId.trim).filter(_.nonEmpty))
+
+  /**
    * JSON 投影收拢（group-bot 批0 2026-12-14）：全部输出面经 `SocialReadRender` 单点
    * 构造（`stand messages` 新只读子命令共用同一构造点 ⇒ `--json` 与本工具同形，
    * GBP-SCN-023）。本函数只做取值映射与 notes 追加。
@@ -203,15 +222,19 @@ object SocialReadTool extends Tool:
           )
         )
       else
-        action match
-          case "list_conversations" => handleListConversations(input, ctx, dataRootOverride)
-          case "read_messages" => handleReadMessages(input, ctx, dataRootOverride)
-          case "search_messages" => handleSearchMessages(input, ctx, dataRootOverride)
+        // 群绑定读取域（tasks.md 批2 第9条）：一次解析，三个 action 共用同一闸。
+        groupBoundConversation(ctx, dataRootOverride).flatMap { bound =>
+          action match
+            case "list_conversations" => handleListConversations(input, ctx, dataRootOverride, bound)
+            case "read_messages" => handleReadMessages(input, ctx, dataRootOverride, bound)
+            case "search_messages" => handleSearchMessages(input, ctx, dataRootOverride, bound)
+        }
 
   private def handleListConversations(
     input: JsonObject,
     ctx: ToolContext,
-    dataRootOverride: Option[os.Path]
+    dataRootOverride: Option[os.Path],
+    bound: Option[String]
   ): IO[Either[ToolError, String]] =
     val kind =
       input("kind").flatMap(_.asString).map(_.trim.toLowerCase(Locale.ROOT)).filter(_.nonEmpty).getOrElse("all")
@@ -220,8 +243,10 @@ object SocialReadTool extends Tool:
         Left(ToolError(s"SocialRead: invalid kind '$kind' (expected: all, friend, group, device). (INVALID_KIND)"))
       )
     else
-      val needSocial = kind == "all" || kind == "friend" || kind == "group"
-      val needDevice = kind == "all" || kind == "device"
+      // 群绑定域（tasks.md 批2 第9条）：可见会话全集 = 已绑定群 —— friend/device
+      // 行一律不可见（device 腿直接短路为零行；kind=friend/device ⇒ 空结果）。
+      val needSocial = bound.isDefined || kind == "all" || kind == "friend" || kind == "group"
+      val needDevice = bound.isEmpty && (kind == "all" || kind == "device")
       val fsOpt = ctx.sharedResources.flatMap(_.friendService)
       val nsOpt = ctx.sharedResources.flatMap(_.neblinkService)
       val dbxOpt = ctx.sharedResources.flatMap(_.dropboxService)
@@ -235,7 +260,11 @@ object SocialReadTool extends Tool:
               fs.listConversationEntries.map {
                 case Left(err) => (Nil, identity, Some(err))
                 case Right(convs) =>
-                  val filtered = convs.filter(c => kind == "all" || c.kind == kind)
+                  val filtered = convs.filter { c =>
+                    val kindOk = kind == "all" || c.kind == kind
+                    val boundOk = bound.forall(b => c.kind == "group" && c.conversationId == b)
+                    kindOk && boundOk
+                  }
                   val items = filtered.map { c =>
                     SocialReadRender.conversationJson(
                       conversationId = c.conversationId,
@@ -312,7 +341,8 @@ object SocialReadTool extends Tool:
   private def handleReadMessages(
     input: JsonObject,
     ctx: ToolContext,
-    dataRootOverride: Option[os.Path]
+    dataRootOverride: Option[os.Path],
+    bound: Option[String]
   ): IO[Either[ToolError, String]] =
     val locatorRaw = stringField(input, "locator")
     val convIdRaw = stringField(input, "conversationId")
@@ -417,7 +447,17 @@ object SocialReadTool extends Tool:
 
         resolveConvMetaIo.flatMap { case (resolvedKind, convNameOpt) =>
           val readIo: IO[Either[ToolError, (Json, Int)]] =
-            if resolvedKind == "device" then
+            // 群绑定域（tasks.md 批2 第9条）：目标会话必须在绑定内且必须是群 ——
+            // 越界显式拒绝（硬闸不静默），经 readIo 照走 audit（status=error）。
+            if bound.exists(b => convId != b || explicitKindOpt.exists(_ != "group")) then
+              IO.pure(
+                Left(
+                  ToolError(
+                    s"SocialRead: conversation '$convId' is outside this session's group binding ('${bound.getOrElse("")}'). (GROUP_READ_OUT_OF_BINDING)"
+                  )
+                )
+              )
+            else if resolvedKind == "device" then
               dbxOpt match
                 case None =>
                   IO.pure(Left(ToolError("SocialRead: Dropbox device service unavailable.")))
@@ -556,7 +596,8 @@ object SocialReadTool extends Tool:
   private def handleSearchMessages(
     input: JsonObject,
     ctx: ToolContext,
-    dataRootOverride: Option[os.Path]
+    dataRootOverride: Option[os.Path],
+    bound: Option[String]
   ): IO[Either[ToolError, String]] =
     val query = stringField(input, "query").getOrElse("")
     val scope = stringField(input, "scope").map(_.toLowerCase(Locale.ROOT)).getOrElse("all")
@@ -573,9 +614,26 @@ object SocialReadTool extends Tool:
     else if !ValidKinds.contains(scope) then
       val err = ToolError(s"SocialRead: invalid scope '$scope' (expected: all, friend, group, device). (INVALID_SCOPE)")
       IO.pure(auditAndReturn(ctx, "search_messages", Some(scope), None, Some(query), dataRootOverride)(Left(err)))
+    // 群绑定域（tasks.md 批2 第9条）：scope 越界（friend/device）与 targetId 越界显式拒绝。
+    else if bound.exists(b => scope == "friend" || scope == "device") then
+      val err =
+        ToolError(
+          s"SocialRead: search scope '$scope' is outside this session's group binding ('${bound.get}'). (GROUP_READ_OUT_OF_BINDING)"
+        )
+      IO.pure(auditAndReturn(ctx, "search_messages", Some(scope), None, Some(query), dataRootOverride)(Left(err)))
+    else if bound.exists(b => targetId.exists(_ != b)) then
+      val err =
+        ToolError(
+          s"SocialRead: search target '${targetId.getOrElse("")}' is outside this session's group binding ('${bound.get}'). (GROUP_READ_OUT_OF_BINDING)"
+        )
+      IO.pure(auditAndReturn(ctx, "search_messages", Some(scope), None, Some(query), dataRootOverride)(Left(err)))
     else
-      val needSocial = scope == "all" || scope == "friend" || scope == "group"
-      val needDevice = scope == "all" || scope == "device"
+      // 绑定域收窄：scope 强制 group、targetId 强制绑定群、device 腿短路（非绑定域 = 原值逐字）。
+      val effScope = bound.fold(scope)(_ => "group")
+      val effTargetId = bound.fold(targetId)(b => Some(b))
+      val effNeedDevice = bound.isEmpty && (scope == "all" || scope == "device")
+      val needSocial = effScope == "all" || effScope == "friend" || effScope == "group"
+      val needDevice = effNeedDevice
       val fsOpt = ctx.sharedResources.flatMap(_.friendService)
       val nsOpt = ctx.sharedResources.flatMap(_.neblinkService)
       val dbxOpt = ctx.sharedResources.flatMap(_.dropboxService)
@@ -586,7 +644,7 @@ object SocialReadTool extends Tool:
           fsOpt match
             case None => IO.pure((Nil, false, Some("NebLink friend service unavailable")))
             case Some(fs) =>
-              fs.searchSocialByScope(query, scope, targetId, targetName).map {
+              fs.searchSocialByScope(query, effScope, effTargetId, targetName).map {
                 case Left(err) => (Nil, false, Some(err))
                 case Right(outcome) =>
                   val mapped = outcome.hits.map { h =>
@@ -615,7 +673,7 @@ object SocialReadTool extends Tool:
             case None => IO.pure((Nil, Some("Dropbox device service unavailable")))
             case Some(dbx) =>
               val qLower = query.toLowerCase(Locale.ROOT)
-              val tidFilter = targetId
+              val tidFilter = effTargetId
               val tnameFilter = targetName.map(_.toLowerCase(Locale.ROOT))
               for
                 peers <- nsOpt.fold(IO.pure(List.empty[PeerInfo]))(_.peers.handleError(_ => Nil))
@@ -658,9 +716,9 @@ object SocialReadTool extends Tool:
         (deviceHits, deviceNote) <- deviceIo
       yield
         val result: Either[ToolError, (Json, Int)] =
-          if scope != "all" && scope != "device" && socialHits.isEmpty && socialNote.isDefined then
-            Left(ToolError(s"SocialRead (search_messages/$scope): ${socialNote.get}"))
-          else if scope == "device" && deviceHits.isEmpty && deviceNote.isDefined then
+          if effScope != "all" && effScope != "device" && socialHits.isEmpty && socialNote.isDefined then
+            Left(ToolError(s"SocialRead (search_messages/$effScope): ${socialNote.get}"))
+          else if effScope == "device" && deviceHits.isEmpty && deviceNote.isDefined then
             Left(ToolError(s"SocialRead (search_messages/device): ${deviceNote.get}"))
           else
             val merged = (socialHits ++ deviceHits).sortBy(-_._1).take(limit).map(_._2)
@@ -668,7 +726,8 @@ object SocialReadTool extends Tool:
               socialNote.map("socialNote" -> _.asJson),
               deviceNote.map("deviceNote" -> _.asJson)
             ).flatten
-            val finalJson = foldNotes(SocialReadRender.searchMessagesJson(query, scope, socialTruncated, merged), notes)
+            val finalJson =
+              foldNotes(SocialReadRender.searchMessagesJson(query, effScope, socialTruncated, merged), notes)
             Right((finalJson, merged.size))
-        auditAndReturn(ctx, "search_messages", Some(scope), None, Some(query), dataRootOverride)(result)
+        auditAndReturn(ctx, "search_messages", Some(effScope), None, Some(query), dataRootOverride)(result)
 end SocialReadTool
