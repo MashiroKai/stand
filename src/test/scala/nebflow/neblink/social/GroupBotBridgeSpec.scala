@@ -2,7 +2,7 @@ package nebflow.neblink.social
 
 import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
-import ch.qos.logback.classic.{Logger as LogbackLogger}
+import ch.qos.logback.classic.Logger as LogbackLogger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
