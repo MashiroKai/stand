@@ -249,16 +249,20 @@ final class GroupBotReconciler(
                               case Left(err) =>
                                 IO { failures += s"clear ${bot.id}: $err" }
                             }
-                    // 🔴 读取计数的 Report **必须**在运行期构建（`.map`），不得用 `.as`：
+                    // 🔴 读取计数的 Report **必须**在运行期构建（`.flatMap`），不得用 `.as`：
                     // `.as(block)` 的 block 是取值参数，会在 IO **构造期**立即求值 ——
                     // 计数 var 还没被 traverse_ 递增，Report 恒读 (rows,0,0,Nil)。
                     }
-                    .map { _ =>
+                    // 🔴 `NebflowLogger.*` 返回 `IO[Unit]`：语句位直接丢弃 ⇒ 这行日志**永不执行**
+                    // （线上 `group_bot_reconcile_done` 全文件 0 条的根因）。必须 `*>`/`flatMap`
+                    // 串进 IO 链。
+                    .flatMap { _ =>
                       val report = Report(rowsWritten, bound, cleared, failures.toList)
-                      logger.info(
-                        s"group_bot_reconcile_done rows=$rowsWritten bound=${report.bound} cleared=${report.cleared} failed=${report.failed.size}"
-                      )
-                      Right(report)
+                      logger
+                        .info(
+                          s"group_bot_reconcile_done rows=$rowsWritten bound=${report.bound} cleared=${report.cleared} failed=${report.failed.size}"
+                        )
+                        .as(Right(report))
                     }
                 }
               }

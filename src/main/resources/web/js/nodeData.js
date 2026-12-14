@@ -60,8 +60,13 @@ export const API = {
   },
   projectChangeAction: (name, changeId, action) =>
     `/api/projects/${encodeURIComponent(name)}/changes/${encodeURIComponent(changeId)}/${action}`,
-  projectCleanupPlan: (name) =>
-    `/api/projects/${encodeURIComponent(name)}/cleanup-plan`,
+  // 交付配置面板（#4801 批 2026-12-14）：GET → {config:{version,mode,developmentLine,
+  //   integrationLine,protectedTargets,gateTier,acceptCheck,mergeOnComplete},
+  //   numbers:{branches,worktrees,readAt}}（Git 实读数字快照）；
+  // PUT body {expectedVersion, mode?, developmentLine?, integrationLine?, acceptCheck?}
+  //   → 200 {saved:true,config}（版本+1 落盘）/ 400 {error} 缺 expectedVersion /
+  //   409 {error:人话}（CAS 过期或 A→B 校验拒绝——目标线/基线/门禁齐备才放行）
+  deliveryConfig: (name) => `/api/projects/${encodeURIComponent(name)}/delivery-config`,
   // 项目 AGENTS.md（契约 §1）：GET 读 → {content} / PUT 存 → body {content} → {saved:true}；
   // URL 不变，磁盘读写工作区根 AGENTS.md（旧 .nebflow/Agent.md 由后端回落兼容）
   agentFile: (name) => `/api/projects/${encodeURIComponent(name)}/agent.md`,
@@ -530,14 +535,30 @@ export async function fetchProjectChanges(projectName, target) {
   return data;
 }
 
-/** 拉取托管工作树回收预演计划（只读 dry-run）。
+/** 拉取项目交付配置（面板数据源；Git 实读数字随载荷）。
  *  @param {string} projectName
- *  @returns {Promise<any>} */
-export async function fetchProjectCleanupPlan(projectName) {
-  const r = await fetch(API.projectCleanupPlan(projectName), { headers: authHeaders() });
-  if (r.status === 401 || r.status === 403) noteAuthRejected('cleanup-plan');
+ *  @returns {Promise<{config:any, numbers:any}>} */
+export async function fetchDeliveryConfig(projectName) {
+  const r = await fetch(API.deliveryConfig(projectName), { headers: authHeaders() });
+  if (r.status === 401 || r.status === 403) noteAuthRejected('delivery-config');
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `cleanup-plan ${r.status}`);
+  if (!r.ok) throw new Error(data.error || '加载失败');
+  return data;
+}
+
+/** 保存项目交付配置（expectedVersion CAS 写穿）。409 = 拒绝（Error.message = 服务端人话，无码）。
+ *  @param {string} projectName
+ *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string}} body
+ *  @returns {Promise<{saved: boolean, config: any}>} */
+export async function putDeliveryConfig(projectName, body) {
+  const r = await fetch(API.deliveryConfig(projectName), {
+    method: 'PUT',
+    headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  if (r.status === 401) noteAuthRejected('delivery-config-save');
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(String(data.error || '保存被拒绝'));
   return data;
 }
 

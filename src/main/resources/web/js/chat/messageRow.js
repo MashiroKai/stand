@@ -129,7 +129,11 @@ function nodeOf(item) {
  * 作者槽节点（单点）—— **只回答「对方是谁」**（代发 bot 身份位在 footer，见文件头铁律）。
  *   · `null` ⇒ 无槽（bot 窗普通行 / 本机所发）；
  *   · 节点 ⇒ 原样入槽（好友/群面既有头像节点，见 messages.buildInboundMessageAvatar）；
- *   · `{ avatar: 节点, name, senderId }` ⇒ 头像 + 发送者名（群窗既有双件形态）。
+ *   · `{ avatar: 节点, name, senderId }` ⇒ 头像 + 发送者名（群窗既有双件形态）；
+ *   · `{ avatar: 节点, nameNode: 节点 }` ⇒ 头像 + **调用方已装配**的发送者名行
+ *     （批3 群聊 Bot senderBot 行：Bot 名 + 徽标 + 「某人的 Bot」复合行 —— 复合行的
+ *     内容装配在调用方数据面，本模块只落 `.fm-msg-sender` 钩子类保证行几何契约
+ *     （直接子节点两件套 + 既有选择器）不变，R1 不破）。
  * @returns {Node[]} 直接挂在行上的节点序列（不新增包裹层 —— 既有几何契约按直接子节点）。
  */
 function authorNodes(author) {
@@ -137,7 +141,10 @@ function authorNodes(author) {
   if (author.nodeType === 1) return [author];
   const out = [];
   if (author.avatar && author.avatar.nodeType === 1) out.push(author.avatar);
-  if (author.name) {
+  if (author.nameNode && author.nameNode.nodeType === 1) {
+    author.nameNode.classList.add('fm-msg-sender');
+    out.push(author.nameNode);
+  } else if (author.name) {
     const n = el('div', 'fm-msg-sender', String(author.name));
     if (author.senderId) n.dataset.senderId = String(author.senderId);
     out.push(n);

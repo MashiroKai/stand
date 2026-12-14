@@ -501,6 +501,35 @@ export default {
   'messages.groupEventRemoved': '{name} 被移出群聊',
   'messages.groupEventRoleGranted': '{name} 成为了群管理员',
   'messages.groupEventRoleRevoked': '{name} 被取消了群管理员',
+  // ── 群聊 Bot · 批3 前端（2026-12-14，任务 #4779；消费点 = messages.js /
+  // friendGroups.js / chat/groupAskCard.js）─────────────────────────────────
+  // 作者槽（群窗入站 Bot 行，fm-msg-sender-bot）：
+  'messages.groupBotAuthorOwner': '{name} 的 Bot',
+  // 作者槽徽标（作者裁定 2026-12-14 14:04：写「Bot」，与列表「{name} 的 Bot」/
+  // 成员面板「群 Bot」同词；专用键 = 只作用本徽标，mentionKindLabel('bot') 单源
+  // 不动 —— @提及选择器等面维持原叫法）：
+  'messages.groupBotBadge': 'Bot',
+  // 群设置抽屉 Bot 区（friendGroups.js botSec）：
+  'messages.groupBotsTitle': '群 Bot',
+  'messages.groupBotCreator': '创建者 {name}',
+  'messages.groupBotHostOnline': '托管设备在线',
+  'messages.groupBotHostOffline': '托管设备离线',
+  'messages.groupBotPending': '待批准',
+  'messages.groupBotApproved': '已批准',
+  'messages.groupBotApprove': '批准',
+  'messages.groupBotApproveDone': '已批准该 Bot',
+  'messages.groupBotRemove': '移出',
+  'messages.confirmGroupBotRemove': '移出后「{name}」将不再读取本群消息。确定移出？',
+  'messages.groupBotRemovedDone': '已移出该 Bot',
+  // Bot 群事件行（groupBotEventText；数据源 = 群行加性键 latestBotEvent）：
+  'messages.groupEventBotJoined': '{owner} 的 Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotJoinedNoActor': 'Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotRemoved': 'Bot「{name}」被移出了群聊',
+  // 群内问题卡（chat/groupAskCard.js；复用 .option-* 全局类族）：
+  'messages.groupAskSubmit': '提交',
+  'messages.groupAskFreeInput': '输入你的回答…',
+  'messages.groupAskAnswerJoin': '、',
+  'messages.groupAskConflict': '该题已被他人先答',
   'messages.forwardToAgent': '转发给 agent',
   'messages.forwarded': '已转发给 agent',
   'messages.forwardToast': '已加入输入框，可附言后发送',
@@ -1477,13 +1506,14 @@ export default {
   // roleKernel / roleGeneral / roleNode 零消费，2026-12-14 清残留批连根拔除。
   'model.roleSubagent': '子智能体',
   'model.smallLlm': '小 LLM 默认模型',
-  'model.smallLlmFallback': '未配置（回退 Bot 默认模型）',
+  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
   'model.defaultBot': 'Bot 默认模型',
-  'model.defaultBotStatus': 'Bot 会话与 Temp 临时会话默认走此模型',
-  'model.defaultBotInfo': '覆盖所有 Bot 会话与 Temp 临时会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
+  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultBotStatus 退役——
+  // 「Bot 会话与 Temp 临时会话默认走此模型」声明随 Temp 分槽可配过时，卡片不再渲染灰字。
+  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
   'model.defaultSubagent': '子智能体默认模型',
-  'model.defaultSubagentStatus': 'Delegate / Subagent / 后台智能体默认走此模型',
-  'model.defaultSubagentFollow': '未单独配置（跟随 Bot 默认模型）',
+  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultSubagentStatus 退役——显式配置态不再渲染灰字。
+  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.defaultSubagentFollow 退役——未单独配置态改读 model.followsBotDefault。
   'model.defaultSubagentInfo': '覆盖 Delegate、Subagent 及后台派发智能体任务的默认模型。若所属 Bot 资料卡中设置了「子智能体默认模型」，则优先使用该 Bot 的设置。',
   'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到 Bot 默认模型。',
   'model.infoLabel': '{label} 说明',
@@ -1493,6 +1523,8 @@ export default {
   // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
   // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
+  // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
+  // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
   'model.switchConfirmTitle': '确认切换模型',

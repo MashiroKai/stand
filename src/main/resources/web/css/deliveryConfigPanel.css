@@ -1,4 +1,6 @@
-/* changeQueuePanel.css — Stand 项目交付极简面板（黑白灰中性配色，实底不透明，双端零溢出） */
+/* deliveryConfigPanel.css — Stand 项目交付配置面板（#4801 批 2026-12-14：黑白灰中性配色，
+   实底不透明，双端零溢出；tokens 与 cq 通用族自 changeQueuePanel.css 逐字收编，
+   queue/policy/stepper/filters/cleanup 族随面板退役删除） */
 
 .cq-top-host {
   flex: 1 0 100%;
@@ -10,6 +12,19 @@
 
 .team-scroll[data-cq-tab="git"] > .project-card {
   display: none;
+}
+
+/* Git 候选/证据视图打开时隐藏交付配置面板（同一 scroll 的槽位互斥） */
+.team-scroll[data-cq-tab="git"] > .cq-top-host {
+  display: none;
+}
+
+.cq-git-host {
+  flex: 1 0 100%;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .cq-view {
@@ -76,27 +91,32 @@
   gap: 5px;
 }
 
-.cq-tab-count {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--cq-danger);
-}
-
-.cq-proj-name {
-  color: var(--cq-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 180px;
-}
-
-.cq-proj-switcher {
+.cq-icon-btn {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--cq-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cq-muted);
+  font: 500 13px/1 inherit;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
 }
 
-/* Compact 1-bar KPI Strip */
+.cq-icon-btn:hover:not(:disabled) {
+  color: var(--cq-fg);
+  border-color: var(--cq-fg);
+}
+
+.cq-icon-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+
+/* Two-cell KPI strip (交付配置面板：本地分支 / 工作树，无口径灰字) */
 .cq-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -104,6 +124,10 @@
   border-radius: 9px;
   background: var(--cq-subtle);
   overflow: hidden;
+}
+
+.cq-kpi-grid.dcp-kpi-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 @media (max-width: 440px) {
@@ -136,8 +160,6 @@
   .cq-kpi:nth-child(2) { border-bottom: 1px solid var(--cq-border); }
 }
 
-.cq-kpi.clickable { cursor: pointer; }
-.cq-kpi.clickable:hover { background: var(--cq-bg); }
 .cq-kpi-val { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
 .cq-kpi-label { font-size: 12px; color: var(--cq-muted); }
 
@@ -153,88 +175,12 @@
 .cq-dot.is-warn { background: var(--cq-warn); }
 .cq-dot.is-ok { background: var(--cq-ok); }
 
-/* Collapsible 1-line policy & cleanup strips */
-.cq-policy-strip {
-  border: 1px solid var(--cq-border);
-  border-radius: 9px;
-  background: var(--cq-bg);
-  overflow: hidden;
-}
-
-.cq-policy-toggle {
-  appearance: none;
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--cq-fg);
-  padding: 8px 12px;
-  font: 12.5px/1.4 inherit;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  box-shadow: none;
-}
-
-.cq-policy-toggle:hover { background: var(--cq-subtle); }
-.cq-policy-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.cq-policy-body {
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--cq-border);
-  background: var(--cq-subtle);
-}
-
-.cq-rule-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
 .cq-chip {
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--cq-bg);
   border: 1px solid var(--cq-border);
   font-size: 12px;
-}
-
-.cq-stepper {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-@media (max-width: 560px) {
-  .cq-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-.cq-step {
-  text-align: left;
-  border: 1px solid var(--cq-border);
-  background: var(--cq-bg);
-  border-radius: 7px;
-  padding: 6px 8px;
-  cursor: pointer;
-  color: var(--cq-fg);
-  font: 500 12px/1.3 inherit;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cq-step.active {
-  border-color: var(--cq-fg);
-  background: var(--cq-bg);
-}
-
-.cq-step-detail {
-  margin-top: 8px;
-  font-size: 12.5px;
-  color: var(--cq-muted);
 }
 
 /* Flat opaque panel with 1px dividers */
@@ -244,89 +190,6 @@
   background: var(--cq-bg);
   overflow: hidden;
   min-width: 0;
-}
-
-.cq-queue-head {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--cq-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cq-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.cq-filter-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--cq-muted);
-  padding: 3px 9px;
-  border-radius: 6px;
-  font: 500 12px/1.4 inherit;
-  cursor: pointer;
-  box-shadow: none;
-}
-
-.cq-filter-btn:hover { color: var(--cq-fg); background: var(--cq-subtle); }
-.cq-filter-btn.active {
-  background: var(--cq-active-bg);
-  color: var(--cq-active-fg);
-}
-
-.cq-queue-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.cq-queue-item {
-  appearance: none;
-  width: 100%;
-  border: 0;
-  border-bottom: 1px solid var(--cq-border);
-  background: var(--cq-bg);
-  color: var(--cq-fg);
-  padding: 10px 12px;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font: inherit;
-  min-width: 0;
-  box-shadow: none;
-}
-
-.cq-queue-item:last-child { border-bottom: 0; }
-.cq-queue-item:hover { background: var(--cq-subtle); }
-
-.cq-q-row1 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.cq-q-title {
-  font-size: 13.5px;
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.cq-q-row2 {
-  color: var(--cq-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .cq-status-pill {
@@ -348,20 +211,6 @@
   font-size: 12.5px;
   color: var(--cq-muted);
 }
-
-.cq-cleanup-list {
-  border-top: 1px solid var(--cq-border);
-}
-
-.cq-cleanup-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--cq-border);
-}
-.cq-cleanup-row:last-child { border-bottom: 0; }
 
 /* Git view sections inside single flat panel */
 .cq-cand-switcher {
@@ -490,14 +339,138 @@
   color: var(--cq-fg);
 }
 
+/* ── 交付配置面板专属（dcp-*）────────────────────────────── */
+
+.dcp-title {
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* 模式开关 + 一句话说明（一句为限，随所选模式切换） */
+.dcp-mode-bar { min-width: 0; }
+
+.dcp-mode-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--cq-muted);
+  min-width: 0;
+}
+
+/* 三项单行配置（mono 输入）+ 保护目标 chips */
+.dcp-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dcp-field-label {
+  font-size: 12px;
+  color: var(--cq-fg);
+  font-weight: 550;
+}
+
+.dcp-field-input {
+  appearance: none;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border: 1px solid var(--cq-border);
+  border-radius: 7px;
+  background: var(--cq-subtle);
+  color: var(--cq-fg);
+  font-family: var(--cq-mono);
+  font-size: 12px;
+  min-width: 0;
+  box-shadow: none;
+}
+
+.dcp-field-input:focus {
+  outline: none;
+  border-color: var(--cq-fg);
+}
+
+.dcp-field-input::placeholder { color: var(--cq-muted); }
+
+.dcp-protected {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dcp-chips {
+  margin: 0;
+}
+
+/* 保存行 */
+.dcp-save-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 切换/保存被拒框：图标 + 标题 + 一句人话原因 + 一句结果（无 HTTP 码/error code/文件名） */
+.dcp-reject {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cq-danger);
+  border-radius: 9px;
+  background: var(--cq-danger-soft);
+  min-width: 0;
+}
+
+.dcp-reject-x {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--cq-danger);
+  color: var(--cq-danger);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.dcp-reject-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dcp-reject-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cq-danger);
+}
+
+.dcp-reject-reason {
+  font-size: 12.5px;
+  color: var(--cq-fg);
+  word-break: break-word;
+}
+
+.dcp-reject-result {
+  color: var(--cq-muted);
+}
+
 .cq-tab-btn:focus-visible,
-.cq-kpi.clickable:focus-visible,
-.cq-policy-toggle:focus-visible,
-.cq-filter-btn:focus-visible,
-.cq-queue-item:focus-visible,
+.cq-icon-btn:focus-visible,
 .cq-cand-pill:focus-visible,
 .cq-ev-tab:focus-visible,
-.cq-btn:focus-visible {
+.cq-btn:focus-visible,
+.dcp-mode-tab:focus-visible,
+.dcp-field-input:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--cq-fg);
 }

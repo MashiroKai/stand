@@ -500,6 +500,30 @@ export default {
   'messages.groupEventRemoved': '{name} was removed from the group chat',
   'messages.groupEventRoleGranted': '{name} is now a group admin',
   'messages.groupEventRoleRevoked': '{name} is no longer a group admin',
+  // ── Group Bots · batch 3 frontend (2026-12-14, task #4779; consumers = messages.js /
+  // friendGroups.js / chat/groupAskCard.js) ─────────────────────────────────
+  'messages.groupBotAuthorOwner': "{name}'s Bot",
+  // Author-slot badge (author ruling 2026-12-14 14:04: "Bot"). Dedicated key = only
+  // this badge; mentionKindLabel('bot') stays untouched for @-mention surfaces.
+  'messages.groupBotBadge': 'Bot',
+  'messages.groupBotsTitle': 'Group Bots',
+  'messages.groupBotCreator': 'Created by {name}',
+  'messages.groupBotHostOnline': 'Host device online',
+  'messages.groupBotHostOffline': 'Host device offline',
+  'messages.groupBotPending': 'Pending approval',
+  'messages.groupBotApproved': 'Approved',
+  'messages.groupBotApprove': 'Approve',
+  'messages.groupBotApproveDone': 'Bot approved',
+  'messages.groupBotRemove': 'Remove',
+  'messages.confirmGroupBotRemove': 'After removal, "{name}" will no longer read messages in this group. Remove?',
+  'messages.groupBotRemovedDone': 'Bot removed',
+  'messages.groupEventBotJoined': "{owner}'s Bot \"{name}\" joined the group chat and can read its messages",
+  'messages.groupEventBotJoinedNoActor': 'Bot "{name}" joined the group chat and can read its messages',
+  'messages.groupEventBotRemoved': 'Bot "{name}" was removed from the group chat',
+  'messages.groupAskSubmit': 'Submit',
+  'messages.groupAskFreeInput': 'Type your answer…',
+  'messages.groupAskAnswerJoin': ', ',
+  'messages.groupAskConflict': 'Someone already answered this question first',
   'messages.forwardToAgent': 'Forward to agent',
   'messages.forwarded': 'Forwarded to agent',
   'messages.forwardToast': 'Added to input — add a note and send',
@@ -1531,13 +1555,14 @@ export default {
   // are deleted at the root in the 2026-12-14 residual cleanup batch.
   'model.roleSubagent': 'Subagent',
   'model.smallLlm': 'Small LLM default model',
-  'model.smallLlmFallback': 'Not configured (falls back to Bot default model)',
+  // Author order 2026-12-14 12:11 (unify unconfigured copy to "Follows the Bot default model"): model.smallLlmFallback retired — unconfigured state reads model.followsBotDefault.
   'model.defaultBot': 'Bot default model',
-  'model.defaultBotStatus': 'Used by Bot sessions and Temp sessions by default',
-  'model.defaultBotInfo': 'Covers all Bot sessions and Temp sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
+  // Author order 2026-12-14 12:43 (grey status lines retired): model.defaultBotStatus retired —
+  // the "Bot and Temp sessions" claim is stale now that Temp has its own slot; cards render no grey line.
+  'model.defaultBotInfo': 'Covers all Bot sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
   'model.defaultSubagent': 'Subagent default model',
-  'model.defaultSubagentStatus': 'Used by Delegate / Subagent / background agents by default',
-  'model.defaultSubagentFollow': 'Not configured (follows Bot default model)',
+  // Author order 2026-12-14 12:43 (grey status lines retired): model.defaultSubagentStatus retired — explicit state renders no grey line.
+  // Author order 2026-12-14 12:11 (unify unconfigured copy): model.defaultSubagentFollow retired — reads model.followsBotDefault.
   'model.defaultSubagentInfo': 'Covers Delegate, Subagent, and background agent tasks by default. If the owning Bot profile sets a Subagent default model, that Bot setting takes precedence.',
   'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the Bot default model when unset.',
   'model.infoLabel': '{label} info',
@@ -1548,6 +1573,9 @@ export default {
   // and its key bot.mainThinking retired — main-session thinking lives in Settings →
   // Model config → "Bot default model" row's thinking-effort control.
   'bot.subagentThinking': 'Subagent thinking',
+  // Residual-cleanup batch (2026-12-14): settings.modelDefaultsSectionHint has zero consumers in
+  // every tree (grep hits only the locale files themselves), so the dead key retires with the rest;
+  // feat/base 27a8f20fd only rewrote its wording on dead copy — that wording change goes with the key.
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',
   'model.switchConfirmTitle': 'Confirm model switch',
