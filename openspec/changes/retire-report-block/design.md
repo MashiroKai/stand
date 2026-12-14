@@ -7,7 +7,7 @@
 | User-facing | root (Nebula), bot, temp, ask | plain text, as today (no tool calls ⇒ turn ends) | verbatim — what the model writes is what renders |
 | Executor | delegate, Subagent (blocking / worker), flow node | **`Finish` tool call** — the call ends the turn | Finish card (status pill + summary + artifact chips) |
 
-The tier is decided by a single predicate `FinishPolicy.isExecutorSession(agentDef, depth, parentRef, sessionId, isFlowNode)` = has a supervisor (`parentRef.isDefined`) or is a delegate session (`DelegateSessions.isDelegateSession`) or a flow node. Root (`RootAgentIdentity.isRootAgent`) is never an executor. The predicate decides (a) whether `Finish` is offered, (b) whether the turn-boundary rules of §4 apply. It replaces the three-way "is this a report face" predicate (`outputTag.isReportDisciplineFace`, `stampSourceIdentity`, `isTempSessionRow`) with one that has nothing to do with display.
+The tier is decided by a single predicate `FinishPolicy.isExecutorSession(agentDef, depth, parentRef, sessionId, isFlowNode, tempSession = false, askSession = false)` = has a supervisor (`parentRef.isDefined`) or lives at `depth > 0` or is a delegate session (`DelegateSessions.isDelegateSession`) or is a flow node — and is not the root, not a temp session and not an ask session. The two identity facets are explicit parameters because the tool-list face (`buildAllowedToolSet`) has no `parentRef` but does carry `tempSession` / `askSession`; `depth > 0` covers supervised children there. Root (`RootAgentIdentity.isRootAgent`) is never an executor. The predicate decides (a) whether `Finish` is offered, (b) whether the turn-boundary rules of §4 apply. It replaces the three-way "is this a report face" predicate (`outputTag.isReportDisciplineFace`, `stampSourceIdentity`, `isTempSessionRow`) with one that has nothing to do with display.
 
 ## 2. `Finish` contract
 
@@ -32,7 +32,7 @@ Rules (ruling 2026-12-14 21:24: five fields):
 ### Engine mechanics (hook points)
 
 1. `handleLlmCompleteBranch` (`AgentFinishTurn.scala:182`) — the `toolCalls.nonEmpty` branch keeps going through `pipeToolExecutions`; `routeChildProgress` is deleted. No new branch here: `Finish` rides the normal tool pipeline so history, persistence and crash recovery are unchanged.
-2. `Finish.execute` validates against the schema, the sole-call rule and the in-flight rule (§4); returns `ToolResult(content = "accepted", finish = Some(FinishPayload))` or a `ToolError`. `ToolResult` gains `finish: Option[FinishPayload]` (default `None`).
+2. `Finish.call` validates against the schema, the sole-call rule and the in-flight rule (§4); returns `ToolExecResult(content = "accepted", finish = Some(FinishPayload))` or a `ToolError`. **Deviation (implemented):** the field lives on `shared.ToolExecResult` (the engine-internal tool result), not on `ContentBlock.ToolResult` — the latter is the provider wire type and must stay byte-identical to the provider protocol. `ToolExecResult` gains `finish: Option[FinishPayload] = None`; the sole-call rule is the pure predicate `FinishTool.violatesSoleCall(callNames)` so the batch guard and its spec share one expression.
 3. At the `ToolsComplete` boundary (`AgentSessionExecution.pipeToolExecutions` / the deferred branch), before `pipeLlmCall`: if any result carries `finish`, call `finishViaTool(payload)` instead of the next LLM round.
 4. `finishViaTool` = the tail of `finishTurn` (`AgentFinishTurn.scala:249`): `turnFinal` is the assistant message that carries the `ToolUse` (already appended by the batch), `AgentStreamEvent.Done(finalText = summary)`, then `AgentEvent.Completed(sessionId, messages, turnFinal, finish = Some(payload))` to the same settle targets (`resolveSettleTargets`), then idle. `ChildReportJournal` slot bookkeeping is deleted.
 5. `AgentEvent.Completed` gains `finish: Option[FinishPayload] = None` (same additive pattern as `turnFinal`: every existing constructor stays byte-identical).
@@ -105,7 +105,7 @@ Why startup-time rather than a CLI: four devices carry their own data roots; a C
 - Delete `PromptCatalog.Shared.OutputBlockRule` and `nebflow.shared.Defaults.OutputBlockRule`; remove the seven injections: `PromptSections` order-375 (root) and order-374 (temp), `AskContextAssembler.promptFor`, `AskGitVizPrompt.build`, `DelegateTool.assembleBrief` (`outputRuleBlock`), `NodeEngineContract.protocolFootnoteFor`, `BlockingSubagent.promptWithRule` / `promptWithWorkerRule`.
 - `Defaults.FinishRule` (one constant, quoted verbatim at three sites): "End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (Mail, an approval, an engine restart)."
 - `Defaults.ExecutorWaitingRule` replaces the executor copy of `NoSleepPollRule`: "Start long work with `run_in_background: true`, then wait inside the turn with `background_job_id` + `timeout` (bgwait). Never end the turn while a job is still running; never `sleep` or poll."
-- Sites: `DelegateTool.BriefReportLine` (new wording), `NebflowDelegatePrompt` "Finish and waiting", `NebflowNodePrompt` terminal semantics, the subagent first-message wrapper; the Bash tool description gets a tier-aware waiting sentence.
+- Sites: `DelegateTool.BriefReportLine` (new wording) + `DelegateTool.assembleBrief` layout, `PromptCatalog.Roles.NebflowDelegatePrompt` "Finish and waiting", the node footnote (`NodeEngineContract.protocolFootnoteFor` — **deviation (implemented):** `NebflowNodePrompt` no longer exists in the tree, only comment/checker literals mention it; node terminal semantics ride the footnote constant), the subagent first-message wrapper (`BlockingSubagent.promptWithRule` / `promptWithWorkerRule`); the Bash tool description gets a tier-aware waiting sentence. `NoSleepPollRule` is left in place unchanged as the root / temp wording (ruling 6) — after this PR it has no production injection site on the executor faces; whether it should host the root / temp section is a PR-B decision (§10 item 2).
 - The `Finish` tool description carries the full field contract (tool descriptions are the usage contract in this repo).
 - Nebula root `## Voice` edits per §5; "write the full derivation inside the `<report>` block" ⇒ "write the full derivation in your reply".
 - Test pins: `SleepPollStartupRuleSpec` (background faces carry `FinishRule` + `ExecutorWaitingRule`, never `OutputBlockRule` / the end-your-turn sentence), `NebulaPromptOutputStyleGateRetiredSpec` / `PromptSectionsSpec` (no report section on any face), `scripts/check-prompt-single-source.mjs` / `check-ack-phrases.mjs` updated.
@@ -136,3 +136,29 @@ Why startup-time rather than a CLI: four devices carry their own data roots; a C
 6. Scope of "do not end the turn while work is in flight" — **executors only**; root / temp keep "end the turn, get woken" (§4).
 
 No open points.
+
+## 13. Implementation deviations from this design (recorded by PR A, 2026-12-14)
+
+The design was written before the tree was read; these are the four places where it named
+something that does not exist or does not fit, plus one consequence to dispose of. Each is
+a **correction to the design**, not a workaround around it (author instruction: "设计稿若有
+引用不存在的东西，直接改设计稿并在 PR 说明里点名").
+
+1. **`ToolResult.finish` → `ToolExecResult.finish`.** `ContentBlock.ToolResult` is the
+   provider wire type (three fields, serialised straight into requests); growing it would
+   change the provider protocol. The engine-internal `shared.ToolExecResult` is the field's
+   home (§2 mechanics 2 updated).
+2. **`NebflowNodePrompt` no longer exists.** Only comments and
+   `scripts/check-prompt-single-source.mjs` literals mention it. Node terminal semantics live
+   in `NodeEngineContract.protocolFootnoteFor` (§9 updated).
+3. **`isExecutorSession` needs two identity facets** (`tempSession`, `askSession`). The
+   tool-list face has no `parentRef`, so "has a supervisor" alone would miss a delegate's own
+   tool set; `depth > 0` plus the two explicit facets make the predicate usable from both
+   call sites without a registry read (§1 updated).
+4. **`AgentEvent.Completed` pattern matches** — the field itself is additive (every
+   constructor is untouched, as designed), but Scala forces every 3-argument *pattern match*
+   to become 4-argument: 7 sites in `src/main/scala`, 1 in tests. Mechanical, compile-forced.
+5. **Open consequence: `NoSleepPollRule` has no production consumer left.** Its three
+   consumers (delegate brief / node footnote / subagent wrapper) now quote
+   `ExecutorWaitingRule`. It is retained verbatim as the root / temp wording (ruling 6) —
+   PR B (B8) decides whether the root / temp sections quote it or it goes away.
