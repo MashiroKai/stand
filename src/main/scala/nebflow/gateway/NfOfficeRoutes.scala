@@ -585,19 +585,18 @@ object NfOfficeRoutes:
                         case Left(err) =>
                           IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := err)).putHeaders(CorsHeaders*))
                         case Right(app) =>
-                          IO.blocking(ProjectOpenApps.launch(app, real)).attempt.map {
-                            case Right(0) =>
+                          // `ProjectOpenApps.launch` 的语义与项目卡同一条（open-with-fix
+                          // 批）：进程起来即成功，GUI 启动器秒退的退出码只作诊断。
+                          IO.blocking(ProjectOpenApps.launch(app, real)).map { result =>
+                            if result.started then
                               jsonResp(Status.Ok, Json.obj("opened" := true, "label" := app.label, "id" := app.id))
                                 .putHeaders(CorsHeaders*)
-                            case Right(code) =>
+                            else
                               jsonResp(
                                 Status.InternalServerError,
-                                Json.obj("error" := s"Application opener exited with code $code")
-                              ).putHeaders(CorsHeaders*)
-                            case Left(e) =>
-                              jsonResp(
-                                Status.InternalServerError,
-                                Json.obj("error" := s"Could not open application: ${e.getMessage}")
+                                Json.obj(
+                                  "error" := s"Could not open application: ${result.error.getOrElse("unknown")}"
+                                )
                               ).putHeaders(CorsHeaders*)
                           }
                   }

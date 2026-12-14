@@ -257,12 +257,39 @@
 }
 
 /* 空态（editor-auto-detect 批 2026-12-12；作者 2026-12-12 二审：去掉「重新检测」按钮，
-   打开下拉即静默重探）：只留一行说明，不再放补救按钮。 */
+   打开下拉即静默重探）：只留一行说明，不再放补救按钮。
+   open-with-fix 批 2026-12-14：三态共用此形态 —— `loading`（探测中占位，点击后的
+   即时反馈）/ `error`（探测失败，带原因）/ `editor`·`file-manager`（无结果）。 */
 .project-open-empty {
   padding: 8px;
   font-size: 11px;
   line-height: 1.4;
   color: var(--menu-muted);
+}
+
+.project-open-empty--loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--dropdown-item-height);
+}
+
+.project-open-empty--loading::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--menu-muted);
+  border-top-color: transparent;
+  animation: project-open-spin 800ms linear infinite;
+}
+
+@keyframes project-open-spin {
+  to { transform: rotate(360deg); }
+}
+
+.project-open-empty--error {
+  color: var(--color-danger, #c0392b);
 }
 
 .project-custom-editor-box {

@@ -270,6 +270,9 @@ try {
   //     （editor-auto-detect 批 2026-12-12；手输可执行文件路径的「选择其他编辑器…」已退役）
   await page.click('.project-card[data-project="cq-demo"] .project-open-caret');
   await page.waitForSelector('.project-open-menu', { timeout: 5000 });
+  // open-with-fix 批 2026-12-14：菜单先同步上屏（loading 行），探测回来才填行 ⇒
+  // 断言行之前必须等行就位（否则读到的是一张还没填的空菜单）。
+  await page.waitForSelector('.project-open-menu button[data-app-id="builtin"]', { timeout: 8000 });
   const menuOpaque = await page.evaluate(() => {
     const m = document.querySelector('.project-open-menu');
     if (!m) return false;
