@@ -3524,7 +3524,10 @@ object GatewayMain extends IOApp:
                                                                                     newPid
                                                                                   ) *>
                                                                                   nebflow.core.hotrestart.SuccessorGate
-                                                                                    .archiveIntent(PathUtil.dataRoot) *>
+                                                                                    .archiveIntent(
+                                                                                      PathUtil.dataRoot,
+                                                                                      Some(ctx.generation)
+                                                                                    ) *>
                                                                                   nebflow.core.hotrestart.HotRestart
                                                                                     .noteRestartCompleted() *>
                                                                                   wsHub.broadcast(

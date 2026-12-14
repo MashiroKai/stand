@@ -181,6 +181,39 @@ class HotRestartSpec extends CatsEffectSuite:
     yield ()
   }
 
+  test("gap10: archiveIntent(expectedGeneration) never archives a newer intent (bind-then-restart race)") {
+    val gen1 = HotRestartIntent(101, 100, "0.0.0.0", 8080, tempRoot.toString, "jar", "cmd", "web-ui", "spawned", 2)
+    val gen2 = gen1.copy(generation = 202, oldPid = 200, ts = 3)
+    for
+      // 后继消费 gen1 之后、其终态 archiveIntent 落盘之前，又收到一次重启请求：
+      // writeIntent 已把 intent.json 覆写为 gen2（新后继 spawn 读的就是这一份）。
+      _ <- SuccessorGate.writeIntent(intentFile, gen1)
+      _ <- SuccessorGate.writeIntent(intentFile, gen2)
+      // 迟到的 gen1 归档不得卷走 gen2。
+      _ <- SuccessorGate.archiveIntent(tempRoot, Some(gen1.generation))
+      stillThere <- SuccessorGate.readIntent(intentFile)
+      _ = assertEquals(stillThere, Some(gen2), "newer intent must survive the stale archive")
+      archivedAbsent <- IO(os.exists(SuccessorGate.lastRestartPath(tempRoot)))
+      _ = assertEquals(archivedAbsent, false, "last-restart.json must not be written for a foreign generation")
+      // 新后继照常读得到 intent（SuccessorContext.load 不失败 ⇒ 不会被 C1 秒死中止）。
+      loaded = SuccessorContext.load(intentFile)
+      _ = assert(loaded.isRight, s"successor must load the newer intent, got: $loaded")
+      _ = assertEquals(loaded.toOption.map(_.generation), Some(gen2.generation))
+      // 新一代后继自己走完握手时按自己的 generation 归档成功。
+      _ <- SuccessorGate.archiveIntent(tempRoot, Some(gen2.generation))
+      gone <- SuccessorGate.readIntent(intentFile)
+      _ = assertEquals(gone, None)
+      archived <- SuccessorGate.readIntent(SuccessorGate.lastRestartPath(tempRoot))
+      _ = assertEquals(archived, Some(gen2))
+      // 盘上 intent 不可解码：带 expectedGeneration 时保守保留（不毁文件）。
+      _ <- IO(os.write.over(intentFile, "{not-json", createFolders = true))
+      _ <- SuccessorGate.archiveIntent(tempRoot, Some(gen2.generation))
+      kept <- IO(os.exists(intentFile))
+      _ = assertEquals(kept, true, "unreadable intent must be kept untouched")
+    yield ()
+    end for
+  }
+
   test("stale (>10min) intent archived at boot; fresh intent untouched (验收 12)") {
     val intent = HotRestartIntent(1, 100, "0.0.0.0", 8080, tempRoot.toString, "jar", "cmd", "web-ui", "spawned", 2)
     for
