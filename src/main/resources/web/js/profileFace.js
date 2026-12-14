@@ -296,8 +296,13 @@ function renderBody(onSaveAll) {
 
   const modalTitle = el('h3', 'profile-modal-title', titleText);
   if (!isMobile) {
+    // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：每卡只留
+    // 左上角一颗 ×，走统一悬浮按钮标准（createUiCloseButton → .ui-close-btn.nf-glass，
+    // 几何/材质/悬停态单源 css/glass.css）。id=profile-face-close 自底部药丸栏旧叉
+    // 迁到本钮（check-panel-uniform 的桌面关闭单源判据锚点不变）。
     const header = el('div', 'profile-modal-header');
     header.appendChild(createUiCloseButton({
+      id: 'profile-face-close',
       className: 'pf-close',
       ariaLabel: t('profile.close'),
       title: t('profile.close'),
@@ -383,16 +388,8 @@ function renderBody(onSaveAll) {
     });
     mobileSaveBtn = ov.querySelector('#pf-save-fab');
   } else {
-    const closeBtn = createUiButton({
-      icon: 'x',
-      label: t('profile.close'),
-      title: t('profile.close'),
-      variant: 'pill',
-      iconOnly: true,
-      className: 'pf-close-btn',
-      onClick: () => closeProfile(),
-    });
-    closeBtn.id = 'profile-face-close';
+    // 底部药丸栏旧叉退役（作者令 2026-12-14 ×去冗余）：关闭单源 = 左上角 ×，
+    // 关闭能力不丢（遮罩点击 / Esc / 返回手势均原样保留）；药丸栏只剩保存一钮。
     desktopSaveBtn = createUiButton({
       icon: 'check',
       label: t('profile.save'),
@@ -403,7 +400,7 @@ function renderBody(onSaveAll) {
       onClick: runSave,
     });
     const actionsBar = el('div', 'ui-panel-fab-bar pf-fab-bar');
-    actionsBar.appendChild(createUiPillGroup([closeBtn, desktopSaveBtn], { ariaLabel: titleText }));
+    actionsBar.appendChild(createUiPillGroup([desktopSaveBtn], { ariaLabel: titleText }));
     const frame = el('div', 'profile-modal-frame pf-modal-frame');
     modalFrameEl = frame;
     frame.append(modal, actionsBar);

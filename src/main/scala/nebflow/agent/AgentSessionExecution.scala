@@ -3267,8 +3267,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // cu-write-gate 批：写类动词卡面带 write 扩展字段（第 N 次/熔断上限/确认卡时限/scope）。
               val isWriteVerb = nebflow.core.desktop.DesktopWriteGate.isWriteVerb(call.name)
               val writeExtra =
-                if isWriteVerb then
-                  Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
+                if isWriteVerb then Some(nebflow.core.desktop.DesktopWriteGate.cardExtra(state.sessionId.getOrElse("")))
                 else None
               val permDetail =
                 detail.build(
