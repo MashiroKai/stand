@@ -256,17 +256,17 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       small: document.querySelectorAll('#small-llm-settings-row select.mp-add-select.mp-settings-role-model').length,
       notes: document.querySelectorAll('#model-chain-diverged-note, #model-chain-follow-note').length,
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
-      statusNotes: document.querySelectorAll('#model-chain-section-body [data-role] .mp-note, #small-llm-settings-row .mp-note').length,
+      statusNotes: document.querySelectorAll('#model-chain-section-body .mp-note').length,
     };
   });
   ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM；Temp 成对行随 2026-12-14 10:15 令入册）',
     rowsState.roles.join(',') === 'bot-default,subagent,temp-thinking' &&
     rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT,temp-thinking:SELECT' &&
     rowsState.small === 1, JSON.stringify(rowsState));
-  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：会话槽卡片任何状态下都无 .mp-note 灰行
-  //（错误态的状态条属 model.loadFailed/rate 通道，不在健康夹具出现；imagegen 行的灰字
-  // 属独立 provider 选择器面，不在本断言范围）。
-  ok(tag, '灰字状态句零渲染（作者令 2026-12-14 12:43）：会话槽行 .mp-note = 0',
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43；14:09 追令生图卡同去）：节内任何卡
+  // 都不渲染 .mp-note 灰行（错误态的状态条属 model.loadFailed/rate 通道，健康夹具不出现；
+  // 分叉注记仅在显式配置态出现，不在本断言所跑的未配置腿）。
+  ok(tag, '灰字状态句零渲染（作者令 2026-12-14 12:43｜14:09 生图同去）：节内全部卡 .mp-note = 0',
     rowsState.statusNotes === 0, `statusNotes=${rowsState.statusNotes}`);
   ok(tag, '① 零置灰跟随卡残留（跟随态由选择器的空值选项表达）',
     rowsState.greyed === 0 && rowsState.notes === 0, JSON.stringify(rowsState));

@@ -1499,7 +1499,7 @@ function buildSwitchGroup(face, opts = {}) {
   const collapsible = opts.collapsible === true;
 
   const root = opts.settings
-    ? settingsModelCard(t(face.titleKey), 'imagegen-settings-select', names.includes(current) ? t('model.independent') : t('settings.cfgCard.keyMissing'))
+    ? settingsModelCard(t(face.titleKey), 'imagegen-settings-select', '') // 灰字状态句退役（作者令 2026-12-14 14:09「也去掉」）：只留服务商选择器本身
     : document.createElement(collapsible ? 'details' : 'div');
   if (!opts.settings) root.className = 'mp-group';
   root.dataset.group = face.group;
