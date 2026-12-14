@@ -1336,6 +1336,12 @@ object GatewayMain extends IOApp:
                                             // 记录/座位/转录/预算俱在）由 DelegateRevival 同 id 从
                                             // transcript checkpoint 续跑，父会话最终收续作结果；
                                             // 复活慢段 fork（并发护栏），收殓同步段不变。
+                                            // 阻塞型 Subagent 复活父会话分流表（B3/B4）：sweep 复活报告
+                                            // → 父会话 boot 收尾输入（wireRootResume 读取）。boot 级单值。
+                                            val revivedBlockingWaitRef =
+                                              new java.util.concurrent.atomic.AtomicReference[Map[String, Set[String]]](
+                                                Map.empty
+                                              )
                                             val sweepWithRevivalDeps: IO[Unit] =
                                               // 手动恢复批（2026-11-06 20:36 作者令「不自动恢复…由用户手动恢复」）：
                                               // manual = true（缺省）⇒ 在飞孤儿标 pending-recovery、零复活零收殓零
@@ -1365,13 +1371,28 @@ object GatewayMain extends IOApp:
                                                   )
                                                   .attempt
                                                   .flatMap {
-                                                    case Right(report)
-                                                        if report.terminalized.nonEmpty || report.revived.nonEmpty || report.pended.nonEmpty =>
-                                                      logger
-                                                        .info(
-                                                          s"Subagent crash sweep: ${report.summary} — terminalized: ${report.terminalized.mkString(",")}"
+                                                    case Right(report) =>
+                                                      nebflow.agent.SubAgentStartupRecovery
+                                                        .waitingBlockingSubagentCalls(
+                                                          sharedResources.subAgentTaskStore,
+                                                          report.revived.toSet
                                                         )
-                                                        .void
+                                                        .attempt
+                                                        .flatMap {
+                                                          case Right(waitMap) => IO(revivedBlockingWaitRef.set(waitMap))
+                                                          case Left(e) =>
+                                                            logger.warn(
+                                                              s"blocking-subagent wait map scan failed: ${e.getMessage}"
+                                                            )
+                                                        } *>
+                                                        (if report.terminalized.nonEmpty || report.revived.nonEmpty || report.pended.nonEmpty
+                                                         then
+                                                           logger
+                                                             .info(
+                                                               s"Subagent crash sweep: ${report.summary} — terminalized: ${report.terminalized.mkString(",")}"
+                                                             )
+                                                             .void
+                                                         else IO.unit)
                                                     case _ => IO.unit
                                                   }
                                               }
@@ -3285,7 +3306,9 @@ object GatewayMain extends IOApp:
                                                                     val wireRootResume = wsRoutesHolder match
                                                                       case Some(routes) =>
                                                                         routes
-                                                                          .bootResumeInterruptedRootSessions()
+                                                                          .bootResumeInterruptedRootSessions(
+                                                                            revivedBlockingWaitRef.get
+                                                                          )
                                                                           .handleErrorWith(e =>
                                                                             logger
                                                                               .warn(

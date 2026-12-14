@@ -245,7 +245,9 @@ class WebSocketRoutes(
    * root 会话 boot 续跑（GatewayMain 装配点调用）。返回已续跑的会话 id（boot 汇总读数；
    * 第二次调用恒 Nil）。失败只 WARN 不抛——续跑腿绝不阻塞 boot（delegate sweep 同款纪律）。
    */
-  def bootResumeInterruptedRootSessions(): IO[List[String]] =
+  def bootResumeInterruptedRootSessions(
+    waitingSubagentCalls: Map[String, Set[String]] = Map.empty
+  ): IO[List[String]] =
     rootResumeDone
       .modify:
         case false => (true, true)
@@ -259,7 +261,7 @@ class WebSocketRoutes(
           val hotRestartSuccessor = nebflow.core.hotrestart.SuccessorContext.get.isDefined
           RootSessionRevival
             .resumeAll(
-              RootSessionRevival.Deps(sessionStore, ensureRootAgent),
+              RootSessionRevival.Deps(sessionStore, ensureRootAgent, waitingSubagentCalls),
               includeBoundaryTail = hotRestartSuccessor
             )
             .attempt

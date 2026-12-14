@@ -98,7 +98,13 @@ object RootSessionRevival:
   final case class Deps(
     sessionStore: SessionStore,
     /** 起活体（幂等单飞；返回的 ref 接收续跑注入）。 */
-    ensureRootAgent: String => IO[ActorRef[AgentCommand]]
+    ensureRootAgent: String => IO[ActorRef[AgentCommand]],
+    /**
+     * 父会话悬挂调用分流表（`parentSessionId -> toolCallIds`；graceful-restart-resume B3/B4
+     * 阻塞型 Subagent 复活）：命中的 `tool_use` 对应子会话已被本 boot 复活 ⇒ 父会话该调用
+     * **保持等待**（不配 recovered-after-crash 收尾）。缺省空 = 既有全量收尾语义。
+     */
+    waitingSubagentCalls: Map[String, Set[String]] = Map.empty
   )
 
   /**
@@ -257,7 +263,9 @@ object RootSessionRevival:
           val (sid, ts) = (it.sid, it.transcript)
           if !ResumeHandoff.hasUnresolvedToolCalls(ts) then IO.pure(None)
           else
-            val (repaired, terminated) = SubagentCrashRecovery.terminateDanglingToolCalls(ts)
+            // 子会话已复活的阻塞型 Subagent 调用保持等待，不按 recovered-after-crash 判死
+            val waiting = deps.waitingSubagentCalls.getOrElse(sid, Set.empty)
+            val (repaired, terminated) = SubagentCrashRecovery.terminateDanglingToolCalls(ts, keepWaiting = waiting)
             if terminated.isEmpty then IO.pure(None)
             else
               deps.sessionStore
