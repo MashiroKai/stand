@@ -157,7 +157,8 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
                 case None => enriched
                 case Some(needle) =>
                   val low = needle.toLowerCase
-                  enriched.filter(h => h.sourceName.toLowerCase.contains(low) || h.conversationId.toLowerCase.contains(low))
+                  enriched
+                    .filter(h => h.sourceName.toLowerCase.contains(low) || h.conversationId.toLowerCase.contains(low))
               Right(SocialSearchScanOutcome(filtered, pages = 1, truncated = false, failed = false))
           }
         }
@@ -165,7 +166,9 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       override def identity: IO[DeviceIdentityView] = IO.raiseError(new UnsupportedOperationException("unused"))
       override def peers: IO[List[PeerInfo]] =
         IO.pure(
-          List(PeerInfo(deviceId = "dev-win", deviceName = "WinPC", platform = "windows", address = "", deviceSecret = ""))
+          List(
+            PeerInfo(deviceId = "dev-win", deviceName = "WinPC", platform = "windows", address = "", deviceSecret = "")
+          )
         )
       override def scanNow: IO[List[PeerInfo]] = IO.pure(Nil)
       override def addDataHandler(handler: Json => IO[Unit]): IO[Unit] = IO.unit
@@ -227,7 +230,16 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       seedBots(root)
       val ctx = ctxFor(root, BoundSid, mkRuntime(store, SearchProbe(), Map.empty))
       val byConvId =
-        call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-g1".asJson, "before" -> "12".asJson, "limit" -> 5.asJson), ctx, root)
+        call(
+          JsonObject(
+            "action" -> "read_messages".asJson,
+            "conversationId" -> "conv-g1".asJson,
+            "before" -> "12".asJson,
+            "limit" -> 5.asJson
+          ),
+          ctx,
+          root
+        )
       assert(byConvId.isRight, clue(byConvId))
       val ids = parse(byConvId.toOption.get).toOption.get.hcursor.downField("messages").as[List[Json]].toOption.get
       assertEquals(ids.map(_.hcursor.get[String]("messageId").toOption.get), List("10", "11"))
@@ -246,7 +258,15 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       assert(byKind.isRight, clue(byKind))
 
       val byLocator =
-        call(JsonObject("action" -> "read_messages".asJson, "locator" -> "nfmsg://group/conv-g1?m=11".asJson, "limit" -> 10.asJson), ctx, root)
+        call(
+          JsonObject(
+            "action" -> "read_messages".asJson,
+            "locator" -> "nfmsg://group/conv-g1?m=11".asJson,
+            "limit" -> 10.asJson
+          ),
+          ctx,
+          root
+        )
       assert(byLocator.isRight, clue(byLocator))
       val locIds = parse(byLocator.toOption.get).toOption.get.hcursor.downField("messages").as[List[Json]].toOption.get
       assertEquals(locIds.map(_.hcursor.get[String]("messageId").toOption.get), List("10", "11", "12"))
@@ -257,12 +277,17 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       val store = seedStore(root)
       seedBots(root)
       val ctx = ctxFor(root, BoundSid, mkRuntime(store, SearchProbe(), Map.empty))
-      val otherGroup = call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-g2".asJson), ctx, root)
+      val otherGroup =
+        call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-g2".asJson), ctx, root)
       assert(otherGroup.isLeft, clue(otherGroup))
       assert(otherGroup.left.toOption.exists(_.message.contains("GROUP_READ_OUT_OF_BINDING")), clue(otherGroup))
 
       val friendConv =
-        call(JsonObject("action" -> "read_messages".asJson, "locator" -> "nfmsg://friend/conv-alice?m=1".asJson), ctx, root)
+        call(
+          JsonObject("action" -> "read_messages".asJson, "locator" -> "nfmsg://friend/conv-alice?m=1".asJson),
+          ctx,
+          root
+        )
       assert(friendConv.isLeft, clue(friendConv))
       assert(friendConv.left.toOption.exists(_.message.contains("GROUP_READ_OUT_OF_BINDING")), clue(friendConv))
 
@@ -324,12 +349,20 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       seedBots(root)
       val ctx = ctxFor(root, BoundSid, mkRuntime(store, SearchProbe(), Map.empty))
       val scopeFriend =
-        call(JsonObject("action" -> "search_messages".asJson, "query" -> "needle".asJson, "scope" -> "friend".asJson), ctx, root)
+        call(
+          JsonObject("action" -> "search_messages".asJson, "query" -> "needle".asJson, "scope" -> "friend".asJson),
+          ctx,
+          root
+        )
       assert(scopeFriend.isLeft, clue(scopeFriend))
       assert(scopeFriend.left.toOption.exists(_.message.contains("GROUP_READ_OUT_OF_BINDING")), clue(scopeFriend))
 
       val scopeDevice =
-        call(JsonObject("action" -> "search_messages".asJson, "query" -> "needle".asJson, "scope" -> "device".asJson), ctx, root)
+        call(
+          JsonObject("action" -> "search_messages".asJson, "query" -> "needle".asJson, "scope" -> "device".asJson),
+          ctx,
+          root
+        )
       assert(scopeDevice.isLeft, clue(scopeDevice))
       assert(scopeDevice.left.toOption.exists(_.message.contains("GROUP_READ_OUT_OF_BINDING")), clue(scopeDevice))
 
@@ -362,7 +395,9 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
       assertEquals(boundHits.map(_.hcursor.get[String]("conversationId").toOption.get), List("conv-g1"))
     }
 
-  test("非群绑定会话（无绑定 Bot 行 bot-sess-y / 无 Bot 行 root-sess-z）：读取面逐字现状——list 全集、read 好友与任一群 Right、search scope=friend Right"):
+  test(
+    "非群绑定会话（无绑定 Bot 行 bot-sess-y / 无 Bot 行 root-sess-z）：读取面逐字现状——list 全集、read 好友与任一群 Right、search scope=friend Right"
+  ):
     withTempDir("social-read-bind-") { root =>
       val store = seedStore(root)
       seedBots(root)
@@ -375,11 +410,21 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
         val convIds = convs.map(_.hcursor.get[String]("conversationId").toOption.get).sorted
         assertEquals(convIds, List("conv-alice", "conv-g1", "conv-g2", "dev-win"), clue(convIds))
 
-        val readFriend = call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-alice".asJson), ctx, root)
+        val readFriend =
+          call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-alice".asJson), ctx, root)
         assert(readFriend.isRight, clue(readFriend))
-        val readOtherGroup = call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-g2".asJson), ctx, root)
+        val readOtherGroup =
+          call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "conv-g2".asJson), ctx, root)
         assert(readOtherGroup.isRight, clue(readOtherGroup))
-        val readDevice = call(JsonObject("action" -> "read_messages".asJson, "conversationId" -> "dev-win".asJson, "kind" -> "device".asJson), ctx, root)
+        val readDevice = call(
+          JsonObject(
+            "action" -> "read_messages".asJson,
+            "conversationId" -> "dev-win".asJson,
+            "kind" -> "device".asJson
+          ),
+          ctx,
+          root
+        )
         assert(readDevice.isRight, clue(readDevice))
 
         val searchFriend = call(
@@ -395,6 +440,10 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
         val searchAll = call(JsonObject("action" -> "search_messages".asJson, "query" -> "needle".asJson), ctx, root)
         val allHits =
           parse(searchAll.toOption.get).toOption.get.hcursor.downField("results").as[List[Json]].toOption.get
-        assertEquals(allHits.map(_.hcursor.get[String]("conversationId").toOption.get).distinct.sorted, List("conv-alice", "conv-g1", "conv-g2", "dev-win"), clue(allHits))
+        assertEquals(
+          allHits.map(_.hcursor.get[String]("conversationId").toOption.get).distinct.sorted,
+          List("conv-alice", "conv-g1", "conv-g2", "dev-win"),
+          clue(allHits)
+        )
       }
     }
