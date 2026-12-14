@@ -358,4 +358,81 @@ final case class RestartReceipt(
    继续服务——设计内中止腿）。B3 的 e2e 连跑重启在间隔 ~3s 时复现 4 次；脚本现等
    `handover complete — successor pid <pid> serving` 与前任进程退出后再发下一拍，未再复现。
    修复落点应属 HotRestart（如 `archiveIntent` 只归档本代 generation 的 intent 或交接终态
-   先于 Zone B 就绪），不在 B3 授权面，未改。
+   先于 Zone B 就绪），不在 B3 授权面，未改。**B4 已修**（见 B4 偏离 7）。
+
+### 实现批 B4 的落地偏离与缺口（2026-12-15；逐条点名，作者可逐条核）
+
+1. **删 F5 硬拦的范围与记账处置**：只删 `HotRestart.scala` 两处（`requestRestartInternal` 的
+   `RestartNow` 臂 + `begin(settle=false)` 的 pre-spawn 复检）；`HealthRoutes`
+   `POST /shutdown?intent=restart` 的 409 fail-closed 不在 B4 点名面，保持不动（既有
+   HealthRoutesSpec 409 用例不变）。切换前记账点 = `begin` 的 `flushPersistentSurfaces`
+   之后、`writeIntent` 之前：`BgTaskRegistry.writeInFlightSnapshot(PathUtil.dataRoot)`（复用
+   `RestartNotice.writeBgTasksInFlight`，fail-soft）。被截断任务在续跑会话上的终态告知 =
+   `ResumeHandoff.bgTerminatedByRestartLine` 注入行
+   `[Background task terminated] "<desc>" (jobId=…, kind=…[, device=…]): 该任务因重启终止，
+   结果丢失；如需继续请重新发起。`——**不以 `Δ` 领跑**，不破坏「恰一行重启事实」锚；
+   按 `sessionId == sid || rootSessionId == sid` 归属到续跑会话。
+2. **快照向后兼容**：`BgTaskSnapshotEntry` 尾部追加 `deviceName/outputPath/origin/ownerMode/
+   ownerName`（均带默认值：`""` / `"nebula"` / `""` / `""`），`Configuration.default.withDefaults`
+   解码——旧 8 字段快照照读；`peekBgTasksInFlight`（只读不删，按 `startedAtMs < bootNow`
+   过滤上一实例行）供处置腿与续跑注记腿使用，`consumeKilledBgTasks` 保持原读+删语义。
+3. **远端重挂口径与遗留**：boot 处置腿（`GatewayMain.bgRestartDisposition`）对
+   `kind=remote ∧ deviceName 非空` 的条目调只读动作 `BgStatus`（`BgStatusAction` 经
+   `NeblinkRoutes` / `NeblinkRelayTunnel` 分发；对端读 `RemoteExecCancelRegistry.isLive(jobId)`，
+   **绝不取消**；`RemoteExecutor.probeRemoteBgStatus`，20s 超时）：
+   - `alive=true` ⇒ 按原 `jobId/deviceName/outputPath/归属/startedAtMs` 重新 `register` 进
+     `tasks`（输出腿 `/bg-tasks/:jobId/remote-output` 据 `find(jobId)` 恢复可用）；
+   - `alive=false`（对端已结束）⇒ 终态展示行 `broken`；
+   - 探活失败 / 不可达 / 对端无应答（旧对端）⇒ 保守判「不可证明已结束」⇒ 终态展示行
+     `interrupted-by-restart`（`broken` 只在对端明确答复已结束时标）。
+   本地任务（`kind != remote` 或 `deviceName` 空）⇒ 终态展示行 `interrupted-by-restart`。
+   **遗留（未完成）**：重挂成功的 remote 行只重新登记、未起等待/轮询 fiber——
+   `BgTaskLiveness.probeRemote` 对其可能判 Dead、`BgTaskReaper` 可能回收该行；本轮只钉
+   GRR-12（重挂输出腿登记 / 对端已结束 broken）与 GRR-12b（`BgStatus` 只读），长活轮询
+   延后。
+4. **面板态与展示行**：`interrupted-by-restart` / `broken` 是**终态展示行**
+   （`BgTaskRegistry.interruptedRowsRef`，**不进 `tasks`**，不污染 waitingTasks /
+   restartBlockers / 节点完成闸），经 `activeTasksJson` 与活动行同形下发（多 `finishedAt /
+   deviceName / outputPath / broken / brokenReason`）。前端：`BG_TERMINAL_STATUSES` 纳入两态
+   （留存窗与其它终态同规 60s / 每桶最多 5 条；`activeBgTasks` 快照透传后端 `finishedAt`）；
+   `bgRowStatus.BG_STATUS_VISUAL` 加两行，复用既有色调（`interrupted-by-restart` =
+   `timer-off` + `cancelled` 灰；`broken` = `circle-x` + `error` 红，**零新 CSS 色值**）；
+   `bgTaskRowState` / `statusLabel` / 输出详情卡 `statusView` / `bgAgentWorkStrip.taskStateWord`
+   / 同族聚合状态同步接线；locale 尾部成块追加 `bg.interruptedByRestart` / `bg.broken`
+   （zh/en 各一条，各有消费点）。
+5. **缺口③（parked/unparked 跨进程传递）**：不新增盘上文件——扩既有 `shutdown-marker.json`
+   （`ShutdownMarker` 加 `parked: List[String] = Nil, unparked: List[String] = Nil`，旧标记缺键
+   解码为 Nil）。写点 = `HotRestart.begin` 让渡 [8]（健康自检通过、即将
+   `gatewayShutdown.complete` 时把 `HotRestart.lastParkOutcome` 写入，`overwriteIfRecent=true`；
+   **中止腿不写** ⇒ 不产生假热重启标记）。后继读取 = `WebSocketRoutes.bootResumeInterruptedRootSessions`
+   在 `RestartNotice.consumeShutdownMarker` 之前用新 `peekShutdownMarker`（只读不归档）取
+   parked 名单 → `RootSessionRevival.Deps.parkedSessions`。后继 boot
+   （`SuccessorContext.isDefined`）上，干净边界尾且**不在** parked 名单里的会话续跑时必须
+   注入一行事实 `ResumeHandoff.TruncatedToolCallNoteText`（「上次有一个工具调用在重启时被截断，
+   结果丢失 (a tool call was truncated when the engine restarted; its result is lost).」）
+   并计入截断数；在名单里的续跑零截断行。标记缺失/损坏 ⇒ 视作空名单（保守：全部边界尾带
+   截断行）；非后继 boot = `None`（旧行为不变）。至此 B3 偏离 3 的歧义消除。用例：
+   `ResumeCoverageSpec` GRR-8f（在名单里续跑且无截断行 / 不在名单里续跑且带截断行，且该句
+   恰出现 1 次、`truncatedToolCalls == 1`）+ `RestartNoticeSpec`（marker 新旧格式往返、
+   peek 只读不消费）。
+6. **通报读数与粒度**：`RestartRecoveryNotice.formatNotification` 新增两行
+   `- 接回数：N 个会话；截断数：M 次工具调用（重启瞬间被截断，已如实标记）` 与
+   `- 留人工：N 个 bot 会话（无出站去重，不自动续跑）`；粒度 = 每 owner 根会话**恰一条**
+   （沿用既有 candidateRoots/去重）。读数口径 = **boot 全局**（`RootSessionRevival.lastBootCounts`
+   的 `resumed` / `truncatedToolCalls` / `manualBotSessions`），不在各 owner 间分摊；
+   `truncatedToolCalls` = 悬挂尾 recovered-after-crash 收尾数 + `settleUnresumable` 收尾数 +
+   边界尾带截断行的会话数（每会话计 1）。用例：`BgDispositionAcrossRestartSpec` GRR-14
+   （两 owner 各恰一条、含原因/时刻/接回/截断/留人工读数、不泄漏对方 bg jobId）+
+   `ResumeCoverageSpec` GRR-8f / GRR-8g。
+7. **缺口⑩（既有竞态，单独提交）**：`SuccessorGate.archiveIntent(dataRoot,
+   expectedGeneration: Option[Long] = None)` 改为按 generation 判——盘上 intent 的
+   generation 等于本后继**消费过**的 generation 才 move 到 `last-restart.json`；盘上已是
+   另一代 ⇒ 保留新 intent（info 日志，留给新一代后继消费）；盘上不可解码 ⇒ 保守保留 +
+   WARN；`expectedGeneration = None` 保持旧无条件归档语义（既有单测向后兼容）。
+   `GatewayMain` 调用点传 `Some(ctx.generation)`。选「按 generation 判」而非「让 C1 对
+   已归档 intent 有确定行为」的理由：**不动 C1 的 fail-closed 中止语义**（后继缺 intent
+   仍大声失败、不赌博进场），只在归档侧消除「错主归档」根因——新 intent 完好保留 ⇒ 新
+   后继照常 `SuccessorContext.load` 进场。回归用例：`HotRestartSpec` gap10（gen1 被覆写为
+   gen2 后迟到的 gen1 归档保留 gen2、`SuccessorContext.load` 成功；gen2 自归档成功；
+   不可解码文件保守保留）。活体脚本不再等 `handover complete`，bind 后连拍 5 次重启全成功。
+8. **活体与门禁读数**：见 tasks.md 验收仪表与交付说明（jar 形态隔离实例）。

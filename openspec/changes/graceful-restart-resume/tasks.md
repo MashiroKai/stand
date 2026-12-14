@@ -35,7 +35,7 @@
 - [x] 文案：确认面 park 承诺句 + `quiesce` 帧新文案（帧名不变）；locale 零新增键（无前端消费）
 - [x] 活体（隔离实例：`java` 直启、独立 home、端口 47901、stub 模型）：`scripts/e2e-park-window.mjs` — 15 项断言全过（`parked`/`unparked` 分账、守恒、中止腿零停机且已 park 会话被放回继续、park 段发起→回执延迟读数）
 - [x] 顺带修复（单独提交 `4162c2384`）：`RemoteUpdateActionStagedJarSpec`「交接临时件用后即删」只读本件自己的产物（不再整树遍历 tmp）
-- [ ] **缺口（交 B4，设计 §13 B2 偏离 9）**：unparked → 重启后通报的跨进程传递（parked 会话的 boot 续跑腿已在 B3 落地，见下）
+- [x] **缺口（交 B4，设计 §13 B2 偏离 9）**：unparked → 重启后通报的跨进程传递（parked 会话的 boot 续跑腿已在 B3 落地）——**B4 完成**：不新增盘上文件，扩既有 `shutdown-marker.json`（`parked/unparked` 列表，旧标记缺键解码为 Nil）；写点 = `HotRestart.begin` 让渡 [8]（中止腿不写）；后继在 `consumeShutdownMarker` 之前 `peekShutdownMarker` 只读取名单（见 §13 B4 偏离 5）
 
 ## 实现批 B3 — 续跑全覆盖 + 一行事实
 
@@ -53,17 +53,22 @@
 
 ## 实现批 B4 — 后台 / 远程处置 + 通报
 
-- [ ] 删 F5 硬拦（`HotRestart.scala:227-238`）→ 改记账处置
-- [ ] 切换前写 `bg-tasks-inflight.json`（复用 `BgTaskRegistry` → `RestartNotice.writeBgTasksInFlight`）
-- [ ] 远端 `kind=remote` 任务按 `jobId + deviceName` 重挂输出腿；对端已结束标 broken
-- [ ] 面板态 `interrupted-by-restart`；通报补「接回 N / 截断 M」读数
-- [ ] 测试 `BgDispositionAcrossRestartSpec`：「GRR-11 等待型 bg 任务在跑时重启被受理，且任务写入 bg-tasks-inflight.json」「GRR-12 remote bg 任务按 jobId+device 重挂接输出，对端已结束则标 broken」「GRR-14 重启后每 owner 根会话恰一条通报，含原因、时间、接回数、截断数」
+- [x] 删 F5 硬拦（`HotRestart.scala` `RestartNow` 臂 + `begin(settle=false)` 两处）→ 改记账处置（提交 `fc74f7d9a`；`HealthRoutes` 409 fail-closed 不在点名面保持不动）；被截断任务在续跑会话上以 `ResumeHandoff.bgTerminatedByRestartLine`（「该任务因重启终止，结果丢失；如需继续请重新发起。」）终态告知，不以 `Δ` 领跑（不破坏「恰一行重启事实」）；用例 `HotRestartRestartNowSpec` EN1 + `ResumeCoverageSpec` GRR-8g
+- [x] 切换前写 `bg-tasks-inflight.json`（复用 `BgTaskRegistry.writeInFlightSnapshot` → `RestartNotice.writeBgTasksInFlight`，fail-soft；写点 = `begin` 的 `flushPersistentSurfaces` 后、`writeIntent` 前）；快照字段扩 `deviceName/outputPath/origin/ownerMode/ownerName`（旧 8 字段快照照读）
+- [x] 远端 `kind=remote` 任务按 `jobId + deviceName` 重挂输出腿；对端已结束标 broken（新增只读动作 `BgStatus`/`BgStatusAction` 经 `NeblinkRoutes`/`NeblinkRelayTunnel` 分发，绝不取消；`alive=true` 重新登记进 `tasks` 恢复输出腿，`alive=false` 标 `broken`，不可达/无应答保守标 `interrupted-by-restart`）。**遗留**：重挂行未起等待/轮询 fiber（`BgTaskLiveness`/`BgTaskReaper` 可能回收，见 §13 B4 偏离 3）
+- [x] 面板态 `interrupted-by-restart`（及 `broken`）：终态展示行不进 `tasks`（不污染 waitingTasks/restartBlockers），经 `activeTasksJson` 同行下发；前端 `BG_TERMINAL_STATUSES` 纳入两态、`BG_STATUS_VISUAL` 表加两行（复用既有色调零新色值）、`bgTaskRowState`/statusLabel/输出卡/工作条/同族聚合接线、locale 尾部成块追加 `bg.interruptedByRestart`/`bg.broken`（提交 `c44690b67`）
+- [x] 通报补「接回 N / 截断 M」+「留人工 N 个 bot 会话」读数（`RestartRecoveryNotice.ResumeReadout`；每 owner 根会话恰一条；读数 = boot 全局口径，见 §13 B4 偏离 6）
+- [x] 缺口③ parked/unparked 名单跨进程传递（不新增文件，扩 `shutdown-marker.json`；写点 = `HotRestart.begin` 让渡 [8]，后继 `peekShutdownMarker` 只读；后继 boot 上不在 parked 名单的干净边界尾续跑必带截断事实行并计入截断数）；用例 `ResumeCoverageSpec` GRR-8f + `RestartNoticeSpec`
+- [x] 缺口⑩ 既有竞态单独提交（`6c970a29c`）：`SuccessorGate.archiveIntent(dataRoot, expectedGeneration)` 按 generation 只归档自己消费过的 intent（盘上新一代/不可解码 ⇒ 保留并记录；`None` 保持旧无条件语义向后兼容）；`GatewayMain` 传 `Some(ctx.generation)`；回归 `HotRestartSpec` gap10（gen1 迟到归档不卷走 gen2、`SuccessorContext.load` 成功、gen2 自归档成功、损坏文件保守保留）。选此而非改 C1：不动 fail-closed 中止语义，只消根因（见 §13 B4 偏离 7）
+- [x] 测试 `BgDispositionAcrossRestartSpec`：「GRR-11 等待型 bg 任务在跑时重启被受理，且任务写入 bg-tasks-inflight.json」「GRR-12 remote bg 任务按 jobId+device 重挂接输出，对端已结束则标 broken」「GRR-14 重启后每 owner 根会话恰一条通报，含原因、时间、接回数、截断数」（另 GRR-12b `BgStatus` 只读）
+- [x] 活体（jar 形态）：有等待型后台任务跑时重启被受理并入账（S3 / S7）；面板态与通报亮暗实拍各一张（`b4-panel-{light,dark}.png` / `b4-notice-{light,dark}.png`）；bind 后连拍 5 次重启全成功（S17 5/5，不等 `handover complete`）；parked 续跑零截断行（S8）/ unparked 带截断行续跑（S9）/ bot 留人工（S14）各一例；bind 耗时 n=6：min 8415ms / median 11412ms / p95 11551ms（`scripts/e2e-hotrestart-b4.mjs` + `scripts/shot-hotrestart-b4.cjs`，run4 46 PASS / 0 FAIL / exit 0）
 
 ## 验收仪表（每批都要读）
 
 - [x] boot 后全会话「未配对 `tool_use` 数 == 0」（B3 活体 e2e S15/S19：A=0 B=0，连跑 5 次重启后仍 0；`ResumeCoverageSpec` GRR-8/GRR-8d）
 - [x] `receipt.parked ∪ receipt.unparked` == 重启前在飞会话全集（`RestartParkWindowSpec` 表驱动例；无漏无重逐行断言）
 - [x] 发起 → 新实例 bind 的 p95 ≤ 12 秒（B3 活体 jar 形态 e2e 取得，n=5：min 8387ms / median 8482ms / p95 11236ms；第 1 次样本含 3s park 窗口 + 5s 交接健康窗，后 4 次空闲重启 8387–8621ms）
+- [x] B4 后台/远程处置与通报（B4 活体 jar 形态 e2e run4，46 PASS / 0 FAIL / exit 0）：等待型 bg 任务在跑时重启被受理并入账（S3/S7，`bg-tasks-inflight.json` 含 jobId）；boot 面板终态行 `interrupted-by-restart`（亮暗实拍断言 `.bg-row-sr`=「已因重启中断」、`data-tone=cancelled`、`.bg-task-ended`）；通报每 owner 根会话恰一条（S11–S13，含原因/时间/接回 2 / 截断 1 / 留人工 1 + 被截断 jobId）；parked 续跑零截断行（S8）/ unparked 边界尾续跑带截断行（S9）/ bot 留人工不续跑（S14）；bind 后连拍 5 次重启 5/5 成功（S17）；bind 采样 n=6：min 8415ms / median 11412ms / p95 11551ms（S18）
 
 ## Not in this branch
 
