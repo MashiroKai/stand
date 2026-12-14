@@ -489,6 +489,35 @@ export default {
   'messages.groupEventRemoved': '{name} 被移出群聊',
   'messages.groupEventRoleGranted': '{name} 成为了群管理员',
   'messages.groupEventRoleRevoked': '{name} 被取消了群管理员',
+  // ── 群聊 Bot · 批3 前端（2026-12-14，任务 #4779；消费点 = messages.js /
+  // friendGroups.js / chat/groupAskCard.js）─────────────────────────────────
+  // 作者槽（群窗入站 Bot 行，fm-msg-sender-bot）：
+  'messages.groupBotAuthorOwner': '{name} 的 Bot',
+  // 作者槽徽标（作者裁定 2026-12-14 14:04：写「Bot」，与列表「{name} 的 Bot」/
+  // 成员面板「群 Bot」同词；专用键 = 只作用本徽标，mentionKindLabel('bot') 单源
+  // 不动 —— @提及选择器等面维持原叫法）：
+  'messages.groupBotBadge': 'Bot',
+  // 群设置抽屉 Bot 区（friendGroups.js botSec）：
+  'messages.groupBotsTitle': '群 Bot',
+  'messages.groupBotCreator': '创建者 {name}',
+  'messages.groupBotHostOnline': '托管设备在线',
+  'messages.groupBotHostOffline': '托管设备离线',
+  'messages.groupBotPending': '待批准',
+  'messages.groupBotApproved': '已批准',
+  'messages.groupBotApprove': '批准',
+  'messages.groupBotApproveDone': '已批准该 Bot',
+  'messages.groupBotRemove': '移出',
+  'messages.confirmGroupBotRemove': '移出后「{name}」将不再读取本群消息。确定移出？',
+  'messages.groupBotRemovedDone': '已移出该 Bot',
+  // Bot 群事件行（groupBotEventText；数据源 = 群行加性键 latestBotEvent）：
+  'messages.groupEventBotJoined': '{owner} 的 Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotJoinedNoActor': 'Bot「{name}」加入了群聊，可读取本群消息',
+  'messages.groupEventBotRemoved': 'Bot「{name}」被移出了群聊',
+  // 群内问题卡（chat/groupAskCard.js；复用 .option-* 全局类族）：
+  'messages.groupAskSubmit': '提交',
+  'messages.groupAskFreeInput': '输入你的回答…',
+  'messages.groupAskAnswerJoin': '、',
+  'messages.groupAskConflict': '该题已被他人先答',
   'messages.forwardToAgent': '转发给 agent',
   'messages.forwarded': '已转发给 agent',
   'messages.forwardToast': '已加入输入框，可附言后发送',
@@ -1341,9 +1370,9 @@ export default {
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
   // 压到一行以内（超长删繁就简，不再折行）。作者 2026-12-14 10:27 令：值改「模型配置」。
   'settings.modelChainDisclosureTitle': '模型配置',
-  // 作者报告 2026-12-14（清残留批）：说明一行的 settings.modelChainSectionHint 随该行退役、
-  // settings.modelRulesTitle / settings.modelRulesHint 随规则编辑器搬去 /model 面板后**零消费**
-  // ——三键连根拔除（防复活钉 = tests/model-chain-slim.spec.mjs 的 RETIRED_KEYS）。
+  'settings.modelChainSectionHint': '各会话类别的模型与 /model 同步。',
+  'settings.modelRulesTitle': '模型规则',
+  'settings.modelRulesHint': '按时段、层级、槽和调用点选择模型。仅规则态生效，其余两态沿用原配置。',
   'modelRules.mode.follow': '全部跟随',
   'modelRules.mode.slots': '分开配置（槽）',
   'modelRules.mode.rules': '规则（接管）',
@@ -1371,14 +1400,20 @@ export default {
   'modelRules.modeSaved': '模式已保存',
   'modelRules.applied': '已应用',
   'modelRules.rejected': '校验未通过，未保存',
-  // 模型设置页 switch 档（2026-11-21）整列退役（2026-12-14 清残留批）：开关 + 当前态两行
-  // （model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate）与类别页签
-  // （settings.modelRoleTabs）连根拔除（整句注记 settings.modelModeUnifiedNote 早前已退），
-  // 防复活钉 = tests/model-chain-slim.spec.mjs。
+  // 模型设置页 switch 批（2026-11-21 作者令）：两段式按钮收成一个开关 —— 开 =
+  // 分开配置，关 = 全部跟随主会话；开关下的一行当前态文字由 model.modeState* 两键
+  // 出（修前是 settings.modelModeUnifiedNote「{roles} 跟随主会话。」整句，类别名串在
+  // 句子里，窄屏在括号中间折行；现改为「引导语 + 类别胶囊」，用 model.followsNebula
+  // 作引导语，该键随之退役）。
   // /model 面板文案（modelcfg Phase 1）
   'model.title': '模型配置',
   'model.modeUnified': '全部跟随默认 Bot',
   'model.modeSeparate': '分开配置',
+  // 模型设置页 switch 批（2026-11-21）：开关语义 + 当前态两行文案（全站开关组件
+  // .nb-toggle 无内建文案位，说明文字走本节自己的 .mp-mode-state / title）。
+  'model.modeSeparateHint': '开：各类别单独设模型；关：全部跟随默认 Bot',
+  'model.modeStateUnified': '当前：全部跟随默认 Bot',
+  'model.modeStateSeparate': '当前：分开配置',
   'model.mainChain': 'Bot 默认模型链',
   'model.addModel': '添加模型',
   // fallback 废除批（2026-11-06 20:36 作者令「不再支持模型fallback」）：顺序面退役
@@ -1414,26 +1449,29 @@ export default {
   'model.loadFailedHint': '未登录或引擎不可达——登录（见顶部横幅）后点「重试」重新拉取。',
   'model.retry': '重试',
   'model.roleBotDefault': 'Bot 默认模型',
-  // 三类收敛批（2026-12-11）后角色名只剩 bot-default / subagent 两枚（面板角色表
-  // ROLE_KEY，modelPanel.js:162 只映射两键）：旧四/五类时代的 model.roleExecutor /
-  // roleKernel / roleGeneral / roleNode 零消费，2026-12-14 清残留批连根拔除。
+  // P1-2 批登记项（2026-10-03）：以下两键对应已退役的 kernel/general 角色名，
+  // 面板角色表收敛后**零消费点**；字典条目本身是显示面（不进 LLM 上下文），
+  // 按本批口径登记并延后到注释/文本清理批删除。
+  // 模型粒度批（2026-11-06 20:36 作者令五类槽）：kernel/node/subagent 三个虚拟
+  // 模型槽的显示名（原 P1-2 的「零消费点」登记就此解除——kernel 以独立槽身份回归）。
   'model.roleSubagent': '子智能体',
   'model.smallLlm': '小 LLM 默认模型',
-  'model.smallLlmFallback': '未配置（回退 Bot 默认模型）',
+  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
   'model.defaultBot': 'Bot 默认模型',
-  'model.defaultBotStatus': 'Bot 会话与 Temp 临时会话默认走此模型',
-  'model.defaultBotInfo': '覆盖所有 Bot 会话与 Temp 临时会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
+  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultBotStatus 退役——
+  // 「Bot 会话与 Temp 临时会话默认走此模型」声明随 Temp 分槽可配过时，卡片不再渲染灰字。
+  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
   'model.defaultSubagent': '子智能体默认模型',
-  'model.defaultSubagentStatus': 'Delegate / Subagent / 后台智能体默认走此模型',
-  'model.defaultSubagentFollow': '未单独配置（跟随 Bot 默认模型）',
+  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultSubagentStatus 退役——显式配置态不再渲染灰字。
+  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.defaultSubagentFollow 退役——未单独配置态改读 model.followsBotDefault。
   'model.defaultSubagentInfo': '覆盖 Delegate、Subagent 及后台派发智能体任务的默认模型。若所属 Bot 资料卡中设置了「子智能体默认模型」，则优先使用该 Bot 的设置。',
   'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到 Bot 默认模型。',
   'model.infoLabel': '{label} 说明',
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
-  // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
-  // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
-  // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
+  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日：
+  // 两行说明 hint 已去（控件保留）。
+  'bot.mainThinking': '主会话思考',
   'bot.subagentThinking': '子智能体思考',
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',

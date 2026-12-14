@@ -1,0 +1,213 @@
+// delivery-config-panel.test.mjs — 交付配置面板（#4801 批 2026-12-14）浏览器规格。
+// 直跑：node --test tests/delivery-config-panel.test.mjs（零端口：visual-harness page.route 打桩）。
+// 面板 = 项目 pills + 两数字（真实 448 分支 / 255 工作树夹具）+ 模式开关 + 四项配置 + 保存；
+// 409 拒绝框只给人话（断言无 HTTP 码 / error code / 文件名）。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createSession, launchBrowser, loadPlaywright, settle } from '../scripts/lib/visual-harness.mjs';
+
+// 真实夹具：D:\stand\stand 主检出的 git 实读数字（2026-12-14：448 branches / 255 worktrees）。
+const REAL_NUMBERS = { branches: 448, worktrees: 255, readAt: '2026-12-14T14:40:00.000Z' };
+const REAL_CHANGE = JSON.parse(
+  readFileSync('D:/stand/stand/.stand/change-queue/changes/chg-adc0a30b.json', 'utf8')
+);
+
+const PROJECTS = [
+  { name: 'stand', workspace: 'D:\\stand\\stand', description: 'Stand 开源项目（agent 编排平台，Scala 版）——主仓开发/审查/验证/发布/文档' },
+  { name: 'TokenWorks', workspace: 'D:\\TokenWorks', description: 'TokenWorks 中科大词元工坊项目工作区' },
+  { name: 'BP', workspace: 'D:\\projects\\BP', description: 'Kai 的商业计划书（BP）打磨仓——bp-writer 插件驱动：先出 Word 正文，PPT 延后' },
+];
+
+/** 面板内存策略（模拟 DeliveryConfigStore 的 CAS + A→B 校验，同一条人话）。 */
+function makePolicy() {
+  return {
+    version: 3, mode: 'A', developmentLine: 'feat/base', integrationLine: 'feat/base',
+    protectedTargets: ['main', 'release*'], gateTier: 'two-tier-format-affected-tests',
+    acceptCheck: '', mergeOnComplete: true,
+  };
+}
+
+/** 动态打桩：GET/PUT delivery-config 走有状态路由（后注册的路由先命中）。 */
+async function stubDeliveryConfig(page, policy) {
+  await page.route('**/api/projects/stand/delivery-config', async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ config: { ...policy, acceptCheck: policy.acceptCheck || null }, numbers: REAL_NUMBERS }),
+      });
+    }
+    const body = JSON.parse(req.postData() || '{}');
+    if (typeof body.expectedVersion !== 'number') {
+      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: '缺少 expectedVersion，无法做防覆盖校验' }) });
+    }
+    if (body.expectedVersion !== policy.version) {
+      return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '配置刚被其他人更新过，请刷新面板拿到最新版本后再保存' }) });
+    }
+    const nextMode = String(body.mode ?? policy.mode) === 'B' ? 'B' : 'A';
+    if (nextMode === 'B' && policy.mode !== 'B') {
+      if (!String(body.integrationLine ?? policy.integrationLine ?? '').trim()) {
+        return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '目标线（integrationLine）还没设，B 模式没有可自动合入的目标分支' }) });
+      }
+      if (!String(body.developmentLine ?? policy.developmentLine ?? '').trim()) {
+        return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '基线（developmentLine）还没设，B 模式不知道从哪条线起树' }) });
+      }
+      if (!String(body.acceptCheck ?? policy.acceptCheck ?? '').trim()) {
+        return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '门禁还没配，B 模式的自动合入用不了；先填一条 acceptCheck 门禁命令' }) });
+      }
+    }
+    policy.version += 1;
+    policy.mode = nextMode;
+    if (body.developmentLine !== undefined) policy.developmentLine = String(body.developmentLine).trim();
+    if (body.integrationLine !== undefined) policy.integrationLine = String(body.integrationLine).trim();
+    if (body.acceptCheck !== undefined) policy.acceptCheck = String(body.acceptCheck).trim();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ saved: true, config: { ...policy, acceptCheck: policy.acceptCheck || null } }),
+    });
+  });
+}
+
+async function openPanel(page) {
+  await page.waitForSelector('#activity-bar', { state: 'attached' });
+  await page.evaluate(async () => { (await import('/js/projectTab.js')).openProjectsTab(); });
+  await page.waitForSelector('#delivery-config-panel', { state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('#dcp-num-branches')?.textContent !== '—', null, { timeout: 8000 });
+  await settle(page);
+}
+
+const { mod } = loadPlaywright();
+const { browser } = await launchBrowser(mod); // bundled shell 本机缺失 → KNOWN_CHROME 回退（系统 Edge）
+// 🔴 关闭钩子必须用 test.after：test() 用例在**模块求值结束后**才执行——
+// 顶层 try/finally 的 browser.close() 会先于用例跑掉（mob-overlap 同款纪律）。
+test.after(async () => browser.close());
+  test('面板骨架：项目 pills + 两数字 + 模式说明（无口径灰字）', async () => {
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    await stubDeliveryConfig(s.page, makePolicy());
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    assert.equal(await page.locator('.dcp-title').textContent(), '交付配置');
+    const pills = page.locator('.cq-tabs .cq-tab-btn');
+    assert.equal(await pills.count(), 3, 'three project pills');
+    assert.equal(await pills.first().textContent(), 'stand');
+    assert.equal(await pills.first().getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#dcp-num-branches').textContent(), '448');
+    assert.equal(await page.locator('#dcp-num-worktrees').textContent(), '255');
+    assert.equal(await page.locator('.cq-kpi-label').count(), 2, 'two KPI cells only');
+    assert.equal(await page.locator('#dcp-mode-note').textContent(),
+      '开工前先问是否建树/基线，完成后问合并去向；引擎不自动建树、不自动合入。');
+    // 删净：数字下方口径灰字 / v1 版本号灰字 / 生效结果行在面板里不存在
+    const panelText = await page.locator('#delivery-config-panel').textContent();
+    assert.ok(!panelText.includes('口径'), 'no 口径 caption');
+    assert.ok(!panelText.includes('版本号'), 'no version caption');
+    assert.ok(!panelText.includes('生效结果'), 'no effective-result line');
+    await s.close();
+  });
+
+  test('模式说明随开关切换；B 未配门禁保存 → 409 拒绝框（人话，无码）', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    await stubDeliveryConfig(s.page, policy);
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    await page.locator('[data-dcp-mode="B"]').click();
+    assert.equal(await page.locator('#dcp-mode-note').textContent(),
+      '派发即绑定托管树，完成入队 FIFO，strict 门禁全绿自动合入并回收。');
+    assert.equal(await page.locator('[data-dcp-mode="B"]').getAttribute('aria-selected'), 'true');
+
+    await page.locator('#dcp-save').click();
+    await page.waitForSelector('#dcp-reject', { state: 'visible', timeout: 8000 });
+    const reject = await page.locator('#dcp-reject').textContent();
+    assert.ok(reject.includes('切换被拒绝：A → B'), reject);
+    assert.ok(reject.includes('门禁还没配'), reject);
+    assert.ok(reject.includes('配置没改，还是 A'), reject);
+    // 人话纪律：拒绝框不出现 HTTP 码 / error code / 文件名
+    assert.ok(!/HTTP|\b409\b|E\d{3}|\.(scala|json|mjs)\b/i.test(reject), `no codes in reject box: ${reject}`);
+    // 服务端配置未动（还是 A）
+    assert.equal(policy.mode, 'A');
+    assert.equal(policy.version, 3);
+    await s.close();
+  });
+
+  test('配上门禁保存 B 成功（版本+1 落盘回读）；CAS 过期 → 保存被拒绝', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'dark', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    await stubDeliveryConfig(s.page, policy);
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    // 配门禁 + 切 B + 保存 → 成功：回读 version 4 / 模式 B / 门禁保留
+    await page.locator('#dcp-gate').fill('make check');
+    await page.locator('[data-dcp-mode="B"]').click();
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(() => !document.querySelector('#dcp-reject'), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector('#dcp-save')?.textContent === '保存', null, { timeout: 8000 });
+    assert.equal(policy.mode, 'B');
+    assert.equal(policy.version, 4);
+    assert.equal(policy.acceptCheck, 'make check');
+    await page.waitForFunction(() => document.querySelector('[data-dcp-mode="B"]')?.getAttribute('aria-selected') === 'true', null, { timeout: 8000 });
+    assert.equal(await page.locator('#dcp-gate').inputValue(), 'make check', 'gate retained after re-render');
+
+    // 模拟并发：内存策略已被别人推到 v5，本面板还拿着 v4 → CAS 409
+    policy.version = 5;
+    await page.locator('#dcp-save').click();
+    await page.waitForSelector('#dcp-reject', { state: 'visible', timeout: 8000 });
+    const reject = await page.locator('#dcp-reject').textContent();
+    assert.ok(reject.includes('保存被拒绝'), reject);
+    assert.ok(reject.includes('刷新'), reject);
+    assert.ok(reject.includes('配置没改，还是 B'), reject);
+    assert.ok(!/HTTP|\b409\b|E\d{3}|\.(scala|json|mjs)\b/i.test(reject), `no codes in reject box: ${reject}`);
+    await s.close();
+  });
+
+  test('Git 候选/证据视图独立挂载：真实 change 渲染，返回键收场', async () => {
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: {
+        '/api/projects': { body: { projects: PROJECTS } },
+        '/api/projects/stand/changes': { body: { baselineRef: 'refs/heads/feat/base', changes: [REAL_CHANGE] } },
+      },
+    });
+    await s.boot();
+    const { page } = s;
+    await page.waitForSelector('#activity-bar', { state: 'attached' });
+    await page.evaluate(async () => { (await import('/js/projectTab.js')).openProjectsTab(); });
+    await page.waitForSelector('#delivery-config-panel', { state: 'visible' });
+
+    await page.evaluate(async () => {
+      const pane = document.querySelector('.canvas-tab-pane[data-tab-id="projects"]');
+      (await import('/js/gitEvidenceView.js')).openGitEvidenceView(pane, 'stand', { changeId: 'chg-adc0a30b' });
+    });
+    await page.waitForSelector('.cq-git-host .cq-view', { state: 'visible', timeout: 8000 });
+    await page.waitForSelector('.cq-cand-pill.active', { state: 'visible', timeout: 8000 });
+    assert.ok((await page.locator('.cq-cand-pill').textContent()).includes('chg-adc0a30b'));
+    assert.equal(await page.locator('.cq-ev-tab').count(), 3, 'scenario/test/run evidence tabs');
+    // 配置面板在 git 视图打开时被 CSS 隐藏
+    const topHostHidden = await page.evaluate(() => {
+      const el = document.querySelector('.team-scroll[data-cq-tab="git"] > .cq-top-host');
+      return el ? getComputedStyle(el).display === 'none' : false;
+    });
+    assert.equal(topHostHidden, true, 'config panel hidden while git evidence view open');
+
+    await page.locator('#cq-git-back').click();
+    await page.waitForSelector('.cq-git-host', { state: 'detached', timeout: 8000 });
+    assert.equal(await page.locator('#delivery-config-panel').isVisible(), true, 'config panel back after closing git view');
+    await s.close();
+  });

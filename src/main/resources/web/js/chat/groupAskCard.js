@@ -1,0 +1,219 @@
+// chat/groupAskCard.js — 群聊窗问题卡（批3 · 群聊 Bot · GBP-REQ-008 / GBP-SCN-020 /
+// GBP-SCN-022）。
+//
+// 视图 = 同 `requestId` 的 `kind='ask'` 行 + 全部 `kind='ask_answer'` 行**聚合**成一枚
+// 卡（每题独立、可不同人答、已答题显示答者身份）。`ask_answer` 行本身不上独立气泡
+// —— 折叠进卡（聚合视图是唯一可见面）；「老客户端遇未知 kind 降级为文本（不丢行）」
+// 的兼容面在卡之外（渲染层 kind-blind 文本路径），本模块只服务新客户端的聚合视图。
+//
+// DOM 复用 bot 会话问题卡的既有类族（`.option-box` / `.option-q` / `.option-btn` /
+// `.option-opts`，css/chat.css askuser 段）—— 同一视觉语言，禁第二套卡样式。
+//
+// 答案流（先答先得 = **服务端**裁决，定案 2；本卡只保证展示一致）：点选项 → 提交键
+// → 群消息 `kind='ask_answer'`（body=`{requestId,questionId,answer}`，答者 =
+// 鉴权身份）。已答题（任何人先答，含自己）⇒ 卡内只读（答案文本 + 答者头像/名字）；
+// 409 `already_answered` 由调用方（messages.sendGroupAskAnswer）toast，本卡回滚未答态。
+//
+// 聚合展示的先答先得口径：按行 `createdAt` 取首条，后到行不覆盖（服务端已按
+// (conversation, requestId, questionId) 唯一裁决，这里是渲染侧的同向保险）。
+// 🔴 `secret` 题不进群是**服务端**职责（GBP-SCN-021）；到达即畸形载荷 ⇒ 跳过该题
+//（降级不整卡丢），禁在本模块给 secret 题造作答面。
+
+import { t } from '../i18n.js';
+import { createAvatarElement } from '../avatarRender.js';
+
+/** kind='ask' 行 body 解析（唯一入口）。畸形 / 缺 requestId / 无有效题 ⇒ null
+ *  （调用方退回普通文本行 —— 降级不丢行）。 */
+export function parseGroupAskBody(m) {
+  if (!m || m.kind !== 'ask' || typeof m.body !== 'string' || !m.body) return null;
+  let p;
+  try { p = JSON.parse(m.body); } catch { return null; }
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  const requestId = typeof p.requestId === 'string' ? p.requestId.trim() : '';
+  if (!requestId) return null;
+  if (!Array.isArray(p.questions) || p.questions.length === 0) return null;
+  const questions = [];
+  for (const q of p.questions) {
+    if (!q || typeof q !== 'object') continue;
+    if (q.secret === true) continue; // secret 不进群（GBP-SCN-021）；到达即畸形 ⇒ 跳题
+    const id = (typeof q.id === 'string' || typeof q.id === 'number') ? String(q.id).trim() : '';
+    if (!id) continue;
+    questions.push({
+      id,
+      question: typeof q.question === 'string' ? q.question : '',
+      options: Array.isArray(q.options)
+        ? q.options.filter((o) => typeof o === 'string' && o.trim()).map((o) => o.trim())
+        : [],
+      multiple: q.multiple === true,
+    });
+  }
+  return questions.length ? { requestId, questions } : null;
+}
+
+/** 聚合同 `requestId` 的全部作答（唯一聚合实现；先答先得展示口径）。
+ *  @returns {Map<string, {questionId:string, answer:string, senderId:string, at:number, id:any}>}
+ */
+export function collectGroupAskAnswers(msgs, requestId) {
+  const byQuestion = new Map();
+  for (const m of msgs || []) {
+    if (!m || m.kind !== 'ask_answer') continue;
+    let p;
+    try { p = JSON.parse(m.body); } catch { continue; }
+    if (!p || typeof p !== 'object' || p.requestId !== requestId) continue;
+    const qid = (typeof p.questionId === 'string' || typeof p.questionId === 'number')
+      ? String(p.questionId).trim() : '';
+    if (!qid) continue;
+    const at = Date.parse(m.createdAt) || (Number(m.createdAtMs) || 0);
+    const prev = byQuestion.get(qid);
+    if (prev && (prev.at || 0) <= at) continue; // 先答先得（同刻保留先到行）
+    byQuestion.set(qid, {
+      questionId: qid,
+      answer: typeof p.answer === 'string' ? p.answer : '',
+      senderId: String(m.senderId || ''),
+      at,
+      id: m.id,
+    });
+  }
+  return byQuestion;
+}
+
+/** 卡内容签名（keyedDiff 复用腿的就地重组判据）：requestId + 题数 + 逐题答者态。
+ *  答者行到达 / 我方乐观翻面 ⇒ 签名变化 ⇒ 卡行 recompose（同帧同一份 spec）。 */
+export function groupAskSig(parsed, answerMap) {
+  const parts = [parsed.requestId, String(parsed.questions.length)];
+  for (const q of parsed.questions) {
+    const a = answerMap.get(q.id);
+    parts.push(a ? `${q.id}:${a.senderId}:${a.at}:${a.answer}` : `${q.id}:-`);
+  }
+  return parts.join('|');
+}
+
+/** 装配问题卡 DOM（唯一装配实现）。`deps.onAnswer(questionId, answer) => Promise<boolean>`
+ *  （true = 已提交；false = 失败，卡回滚未答态）；`deps.identityOf(senderId)` 答
+ *  `{name, avatarUrl}`（解析不到 ⇒ null，卡内省略答者头像，禁造值）。 */
+export function buildGroupAskCard(parsed, answerMap, deps = {}) {
+  const box = document.createElement('div');
+  box.className = 'option-box fm-group-ask';
+  box.dataset.requestId = parsed.requestId;
+  const identityOf = typeof deps.identityOf === 'function' ? deps.identityOf : () => null;
+  const onAnswer = typeof deps.onAnswer === 'function' ? deps.onAnswer : null;
+  for (const q of parsed.questions) {
+    box.appendChild(buildGroupAskQuestion(q, answerMap.get(q.id), identityOf, onAnswer));
+  }
+  return box;
+}
+
+function spanEl(cls, text) {
+  const n = document.createElement('span');
+  n.className = cls;
+  n.textContent = text;
+  return n;
+}
+
+/** 作答文本显示归一：多选序列化为 JSON 数组串（与 bot 会话 answers 同款约定）⇒
+ *  显示时解包按 locale 连接；其余原样。 */
+function formatAnswerText(answer) {
+  const raw = String(answer || '');
+  try {
+    const p = JSON.parse(raw);
+    if (Array.isArray(p)) return p.map((x) => String(x)).filter(Boolean).join(t('messages.groupAskAnswerJoin'));
+  } catch { /* 非数组串 = 原样 */ }
+  return raw;
+}
+
+/** 单题节点：已答 ⇒ 只读态（答案 + 答者 chip）；未答 ⇒ 选项/自由输入 + 提交键。 */
+function buildGroupAskQuestion(q, answered, identityOf, onAnswer) {
+  const wrap = document.createElement('div');
+  wrap.className = 'fm-group-ask-q';
+  wrap.dataset.questionId = q.id;
+  const head = document.createElement('div');
+  head.className = 'option-q';
+  head.textContent = q.question;
+  wrap.appendChild(head);
+
+  if (answered) {
+    wrap.classList.add('is-answered');
+    const row = document.createElement('div');
+    row.className = 'fm-group-ask-answer';
+    row.appendChild(spanEl('fm-group-ask-answer-text', formatAnswerText(answered.answer)));
+    const who = identityOf(answered.senderId);
+    if (who && (who.name || who.avatarUrl)) {
+      const chip = document.createElement('span');
+      chip.className = 'fm-group-ask-answerer';
+      if (who.avatarUrl) {
+        chip.appendChild(createAvatarElement({ name: who.name || '', avatarUrl: who.avatarUrl }, 16));
+      } else if (who.name) {
+        chip.appendChild(spanEl('fm-group-ask-answerer-av', String(who.name).charAt(0).toUpperCase() || '?'));
+      }
+      if (who.name) chip.appendChild(spanEl('fm-group-ask-answerer-name', who.name));
+      row.appendChild(chip);
+    }
+    wrap.appendChild(row);
+    return wrap;
+  }
+
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'option-btn fm-group-ask-submit';
+  submitBtn.textContent = t('messages.groupAskSubmit');
+  submitBtn.disabled = true;
+  let input = null;
+  const picked = new Set();
+
+  if (q.options.length) {
+    const opts = document.createElement('div');
+    opts.className = 'option-opts' + (q.multiple ? ' multi' : '');
+    for (const label of q.options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'option-btn';
+      btn.dataset.label = label;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        if (q.multiple) {
+          btn.classList.toggle('picked');
+          if (btn.classList.contains('picked')) picked.add(label); else picked.delete(label);
+          submitBtn.disabled = picked.size === 0;
+        } else {
+          opts.querySelectorAll('.option-btn.picked').forEach((b) => b.classList.remove('picked'));
+          btn.classList.add('picked');
+          picked.clear();
+          picked.add(label);
+          submitBtn.disabled = false;
+        }
+      });
+      opts.appendChild(btn);
+    }
+    wrap.appendChild(opts);
+  } else {
+    // 无选项题 = 自由输入（单行 textarea；提交键随非空解禁）。
+    input = document.createElement('textarea');
+    input.className = 'option-custom-input fm-group-ask-input';
+    input.rows = 2;
+    input.placeholder = t('messages.groupAskFreeInput');
+    input.addEventListener('input', () => { submitBtn.disabled = !input.value.trim(); });
+    wrap.appendChild(input);
+  }
+
+  submitBtn.addEventListener('click', async () => {
+    if (!onAnswer || submitBtn.disabled) return;
+    const answer = q.options.length
+      ? (q.multiple ? JSON.stringify([...picked]) : [...picked][0])
+      : (input && input.value.trim());
+    if (!answer) return;
+    submitBtn.disabled = true;
+    wrap.classList.add('is-pending');
+    let ok = false;
+    try { ok = (await onAnswer(q.id, answer)) === true; } catch { ok = false; }
+    if (ok) return; // 已答态由聚合重组腿落（乐观暂挂 / 行到达同形幂等）
+    // 失败（含 409 先答先得）：回滚未答态（409 的既有答者展示随后随到达行翻面）。
+    wrap.classList.remove('is-pending');
+    submitBtn.disabled = q.options.length ? picked.size === 0 : (!input || !input.value.trim());
+  });
+
+  const btnRow = document.createElement('div');
+  btnRow.className = 'fm-group-ask-actions';
+  btnRow.appendChild(submitBtn);
+  wrap.appendChild(btnRow);
+  return wrap;
+}

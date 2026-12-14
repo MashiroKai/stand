@@ -1,5 +1,5 @@
 import { mountProjectWorkspaces } from './projectWorkspaces.js';
-import { mountProjectDeliveryPanel, setDeliveryProjects } from './changeQueuePanel.js';
+import { mountDeliveryConfigPanel, setDeliveryConfigProjects } from './deliveryConfigPanel.js';
 import { panelWorkspaceSectionsHidden, gitvizSealed } from './featureFlags.js';
 import { openDropdownMenu } from './dropdownMenu.js';
 import { mobileSheetBack, isMobileLayer } from './mobile/popSheet.js';
@@ -68,7 +68,7 @@ function openProjectTab() {
   if (!pane) return;
   ensureFlowCss();
   if (pane.querySelector('.flowmap-nav-bar')) pane.innerHTML = '';
-  const scroll = ensureScroll(pane); // mounts the unified delivery panel + "+" FAB at one single point
+  const scroll = ensureScroll(pane); // mounts the delivery config panel + "+" FAB at one single point
   resetProjectsRetry(); // 用户动作打开面板 = 新一轮序列，重试预算重置
   renderProjectsInto(scroll);
 }
@@ -93,7 +93,7 @@ function ensureScroll(pane) {
     topHost = document.createElement('div');
     topHost.className = 'cq-top-host';
     scroll.prepend(topHost);
-    mountProjectDeliveryPanel(pane, { host: topHost });
+    mountDeliveryConfigPanel(pane, { host: topHost });
   }
   attachProjectsCreateFab(pane); // 「+」钮：同款单点挂载（DOM 重建后随之回归；幂等）
   return scroll;
@@ -717,7 +717,7 @@ function projectsSignature(projects) {
 
 function applyProjectsList(scroll, projects) {
   const pane = scroll.closest('.canvas-tab-pane');
-  setDeliveryProjects(pane, Array.isArray(projects) ? projects.map((p) => p.name) : []);
+  setDeliveryConfigProjects(pane, Array.isArray(projects) ? projects.map((p) => p.name) : []);
   if (!projects || projects.length === 0) {
     if (scroll.querySelector('.project-card')) {
       scroll.dataset.projectsState = 'empty';
@@ -1518,7 +1518,7 @@ function bindProjectCard(card) {
     const name = card.dataset.project || '';
     if (!pane || !name) return;
     import('./gitVizView.js')
-      .then(({ openGitViz }) => openGitViz(pane, name, { fromCard: card }))
+      .then(({ openGitViz }) => openGitViz(pane, name, {}))
       .catch(() => {});
   });
   // unmount-console 面板批 2026-11-02：「取消加载」钮 —— 确认卡（含在飞计数）→

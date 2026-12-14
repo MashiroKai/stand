@@ -36,6 +36,10 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 // 头像已解码节点复用池（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（本模块只消费，不复制池/判定）。
 import { avatarNodeFor, attachAvatarFallback, createAvatarElement } from './avatarRender.js';
+// Bot 身份单点（批3 群 Bot 名册行头像）：全站 Bot 名称/头像展示必须经
+// components/botIdentityPill.js 按 botId 实时解析（规范铁律 1；本机 Bot 命中实时
+// store，他机 Bot 回落名册 displayName 兜底）。
+import { renderBotAvatar } from './components/botIdentityPill.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { createUiButton, createUiCloseButton, createUiPanel } from './uiKit.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
@@ -104,6 +108,57 @@ function markAvailability(next) {
     toastGlobal(t('messages.groupsUnavailable'));
   }
   window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+}
+
+// ── 群 Bot 名册（批3 · 群聊 Bot）────────────────────────────
+// 数据 = 服务端名册单点（GET /api/groups/{gid}/bots，friendsApi.getGroupBots）；
+// 消费面两处：① 群设置抽屉 Bot 区（档案/创建者/托管设备在线/待批/移出，本文件）；
+// ② composer 群发 `mentions` 组装的候选腿（messages.js，同步读缓存）。
+// 缓存 = 模块级 Map（60s TTL）+ 推送失效（group_bot_invite / group_bot_changed
+// ⇒ invalidateGroupBotRoster，messages.js onFriendEvent）。
+//
+// 🔴 404 = 旧服务端无群 Bot 能力（GBP-SCN-025 降级判据）⇒ `available:false`
+// 降级态：不报错、不 toast、不重试风暴；群聊与 Bot 单聊既有功能零影响。
+// 🔴 名册**只读服务端**：前端不自行统计、不本地伪造行。
+const GROUP_BOT_ROSTER_TTL_MS = 60_000;
+const groupBotRosterCache = new Map(); // convId -> { at, data:{available, bots, pendingBots} }
+
+/** 群 Bot 名册（带 60s 缓存的唯一取数口）。返回
+ *  `{available:boolean, bots:GroupBotEntry[], pendingBots:GroupBotEntry[]}`；
+ *  `available:false` = 服务端无群 Bot 能力（404 / 其余取数失败，同降级态）。 */
+export async function fetchGroupBotRoster(convId) {
+  const key = String(convId || '');
+  const hit = groupBotRosterCache.get(key);
+  if (hit && Date.now() - hit.at < GROUP_BOT_ROSTER_TTL_MS) return hit.data;
+  let data;
+  try {
+    const raw = await api.getGroupBots(convId);
+    data = {
+      available: true,
+      bots: Array.isArray(raw.bots) ? raw.bots : [],
+      pendingBots: Array.isArray(raw.pendingBots) ? raw.pendingBots : [],
+    };
+  } catch (err) {
+    // 404（旧服务端）与其余失败同走降级态 —— 名册失败不阻塞群聊（fail-quiet）。
+    console.debug(`[friendGroups] group bot roster unavailable conversationId=${key} status=${err && err.status}`);
+    data = { available: false, bots: [], pendingBots: [] };
+  }
+  groupBotRosterCache.set(key, { at: Date.now(), data });
+  return data;
+}
+
+/** 名册缓存失效（推送腿调用；无参 = 全清）。 */
+export function invalidateGroupBotRoster(convId) {
+  if (convId === undefined || convId === null || convId === '') { groupBotRosterCache.clear(); return; }
+  groupBotRosterCache.delete(String(convId));
+}
+
+/** 名册缓存同步读（**只读已到手的缓存**，不发起网络）—— composer 群发
+ *  `mentions` 组装腿（发送路径禁 await 取数）。未取过 ⇒ []。 */
+export function cachedGroupBotRoster(convId) {
+  const hit = groupBotRosterCache.get(String(convId || ''));
+  if (!hit || !hit.data || !hit.data.available) return [];
+  return hit.data.bots || [];
 }
 
 // ── 取数归一（群域唯一取数口）─────────────────────────────
@@ -675,6 +730,24 @@ export function buildGroupSettings(conv, hooks) {
   memberSec.appendChild(memberList);
   root.appendChild(memberSec);
 
+  // ── 群 Bot 名册区（批3 · 设计 §9「成员面板 Bot 区：档案 / 创建者 / 托管设备在线 /
+  // 待批 / 移出」+ 入群确认卡）。位置 = 成员区之后、退群/解散动作区之前（Bot 是群的
+  // 「在册但非人类成员」，与人类成员区相邻但不混列 —— members 接口语义保持人类成员）。
+  // 🔴 数据 = 服务端名册单点（fetchGroupBotRoster，60s 缓存）；🔴 404（旧服务端无群
+  // Bot 能力，GBP-SCN-025）⇒ 整区**不出现**（hidden 常驻）—— 不报错、不占位、不
+  // 假入口；空名册同样不出现。待批行 = **入群确认卡**（批准 / 移出两动作；pendingBots
+  // 由服务端只对 owner/admin 下发，客户端不做第二套权限判定）。
+  const botSec = el('div', 'fm-gs-section fm-gs-bots');
+  botSec.hidden = true;
+  const botHead = el('div', 'fm-gs-title-row');
+  botHead.appendChild(el('div', 'fm-gs-title', t('messages.groupBotsTitle')));
+  const botCount = el('span', 'fm-gs-count', '');
+  botHead.appendChild(botCount);
+  botSec.appendChild(botHead);
+  const botList = el('div', 'fm-member-list');
+  botSec.appendChild(botList);
+  root.appendChild(botSec);
+
   // ── 退群 / 解散（互斥：owner 禁退群只能解散，O⑨ **现行有效**）
   const actSec = el('div', 'fm-gs-section fm-gs-actions');
   if (isOwner) {
@@ -729,8 +802,12 @@ export function buildGroupSettings(conv, hooks) {
     }
   }
 
-  // 成员拉取（async 填充；404/403 分态 = 群已不存在/已解散/非成员 ⇒ 提示并关抽屉）
-  api.getGroupMembers(conv.conversationId).then((members) => {
+  // 成员拉取（async 填充；404/403 分态 = 群已不存在/已解散/非成员 ⇒ 提示并关抽屉）。
+  // 批3：抽屉内**唯一一次** GET members（promise 上提共享）—— 成员区与 Bot 区的
+  // 创建者名解析共用同一次取数（零新增请求、零 N+1，与 messages.hydrateGroupSenderNames
+  // 「同一次拉取的产物」同一条纪律）。
+  const membersPromise = api.getGroupMembers(conv.conversationId);
+  membersPromise.then((members) => {
     memberList.innerHTML = '';
     if (!members || members.length === 0) {
       // 退化态（群至少含 owner 一人；空集 = 取数异常的诚实呈现，禁伪装成正常态）
@@ -790,6 +867,105 @@ export function buildGroupSettings(conv, hooks) {
       : t('messages.networkError');
     memberList.appendChild(el('div', 'fm-empty', text));
   });
+
+  // Bot 名册填充（批3）：成员取数与名册取数并行（创建者名要成员行兜底）；降级态
+  // （available:false）/ 空名册 ⇒ 整区保持隐藏。行装配见 botRowOf（active/approved
+  // 与 pending 两态同构，差异 = 状态 chip + 批准键）。
+  Promise.all([
+    fetchGroupBotRoster(conv.conversationId),
+    membersPromise.catch(() => []),
+  ]).then(([roster, members]) => {
+    if (!roster || !roster.available) return; // 降级（404 = 旧服务端无群 Bot 能力）
+    const bots = Array.isArray(roster.bots) ? roster.bots : [];
+    const pending = Array.isArray(roster.pendingBots) ? roster.pendingBots : [];
+    if (!bots.length && !pending.length) return; // 空名册：不占位（禁空壳段）
+    botList.innerHTML = '';
+    botCount.textContent = String(bots.length + pending.length);
+    botSec.hidden = false;
+    for (const b of bots) botList.appendChild(botRowOf(b, members, false));
+    for (const b of pending) botList.appendChild(botRowOf(b, members, true));
+  }).catch(() => { /* 名册装配失败 = 降级（区保持隐藏，不报错） */ });
+
+  /** Bot 名册行（批3）：头像（botId 实时解析，createBotIdentityPill 同源）+ 显示名 +
+   *  状态 chip（待批/已批准）+ 托管设备在线点 + 创建者/档案副行 + 动作键。 */
+  function botRowOf(b, members, isPending) {
+    const row = el('div', 'fm-member-row fm-gs-bot-row');
+    row.dataset.botId = String(b.botId);
+    row.dataset.ownerUserId = String(b.ownerUserId);
+    row.dataset.botState = isPending ? 'pending' : String(b.state || 'active');
+    const avWrap = el('span', 'fm-gs-bot-av');
+    avWrap.appendChild(renderBotAvatar(b.botId, 28, { name: b.displayName }));
+    row.appendChild(avWrap);
+    const nameCol = el('div', 'fm-gs-bot-main');
+    const nameLine = el('div', 'fm-gs-bot-nameline');
+    nameLine.appendChild(el('span', 'fm-member-name', b.displayName));
+    if (isPending) {
+      nameLine.appendChild(el('span', 'fm-role-tag fm-role-tag-pending', t('messages.groupBotPending')));
+    } else if (String(b.state) === 'approved') {
+      nameLine.appendChild(el('span', 'fm-role-tag', t('messages.groupBotApproved')));
+    }
+    if (b.hostDeviceId) {
+      // 托管设备在线态 = 服务端读数（hostDeviceOnline，90s liveness）；**显示提示**，
+      // 非闸门（设计原话：Display hint only, never a gate）。
+      const dot = el('span', 'fm-gs-bot-host' + (b.hostDeviceOnline ? ' is-online' : ''));
+      const hostText = t(b.hostDeviceOnline ? 'messages.groupBotHostOnline' : 'messages.groupBotHostOffline');
+      dot.title = hostText;
+      dot.setAttribute('aria-label', hostText);
+      nameLine.appendChild(dot);
+    }
+    nameCol.appendChild(nameLine);
+    const subParts = [];
+    const creator = creatorLabelOf(b.ownerUserId, members);
+    if (creator) subParts.push(t('messages.groupBotCreator', { name: creator }));
+    if (b.intro) subParts.push(b.intro);
+    if (subParts.length) nameCol.appendChild(el('div', 'fm-gs-bot-sub', subParts.join(' · ')));
+    row.appendChild(nameCol);
+    // 移出（UX 入口闸：创建者本人 或 owner/admin —— 裁定 4「移除权覆盖他人创建的
+    // Bot」；**权威闸在服务端**，禁复制第二套判定）。待批行的移出 = 撤回/拒绝同键。
+    const selfId = String(conv.selfUserId || '');
+    const canRemove = isOwner || isAdmin || (!!selfId && String(b.ownerUserId) === selfId);
+    if (isPending) {
+      const approveBtn = el('button', 'glass-control fm-gs-role fm-gs-bot-approve', t('messages.groupBotApprove'));
+      approveBtn.addEventListener('click', async () => {
+        if (approveBtn.disabled) return;
+        approveBtn.disabled = true;
+        try {
+          await api.approveGroupBot(conv.conversationId, b.ownerUserId, b.botId);
+          toast(t('messages.groupBotApproveDone'));
+          invalidateGroupBotRoster(conv.conversationId);
+          window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+          changed();
+        } catch (err) {
+          approveBtn.disabled = false;
+          groupErrToast(err);
+        }
+      });
+      row.appendChild(approveBtn);
+    }
+    if (canRemove) {
+      const removeBtn = el('button', 'glass-control fm-gs-kick fm-gs-bot-remove', t('messages.groupBotRemove'));
+      removeBtn.addEventListener('click', () => {
+        confirmRun(t('messages.groupBotRemove'), t('messages.confirmGroupBotRemove', { name: b.displayName }), async () => {
+          try {
+            await api.removeGroupBot(conv.conversationId, b.ownerUserId, b.botId);
+            toast(t('messages.groupBotRemovedDone'));
+            invalidateGroupBotRoster(conv.conversationId);
+            window.dispatchEvent(new CustomEvent('fm-groups-changed'));
+            changed();
+          } catch (err) { groupErrToast(err); }
+        });
+      });
+      row.appendChild(removeBtn);
+    }
+    return row;
+  }
+
+  /** 创建者显示名（群面标签口径同族：好友备注 > 成员显示名 > userId）。 */
+  function creatorLabelOf(uid, members) {
+    const row = (members || []).find((mem) => mem && String(mem.userId) === String(uid));
+    if (row) return groupMemberLabel(row);
+    return api.friendRemarkOf(uid) || String(uid || '');
+  }
 
   createIconsIn(root);
   return root;

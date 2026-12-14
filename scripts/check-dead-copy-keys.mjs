@@ -79,7 +79,7 @@ export const DYNAMIC_KEYS = [
     reason: '邮件投递徽标（body 与 Title 两腿）：尾段 = 投递状态枚举' },
   { prefix: 'memory.', site: 'src/main/resources/web/js/i18n.js:167',
     reason: '记忆页签标题：尾段 = 静态 HTML 的 data-scope 值' },
-  { prefix: 'modelRules.mode.', site: 'src/main/resources/web/js/modelPanel.js:1001',
+  { prefix: 'modelRules.mode.', site: 'src/main/resources/web/js/modelPanel.js:995',
     reason: '规则态模式钮：尾段 = 规则 mode 枚举' },
   { prefix: 'perm.detail.write.action.', site: 'src/main/resources/web/js/chat.js:4377',
     reason: '权限卡写入动作名：尾段 = actionKey 枚举' },
