@@ -30,8 +30,9 @@ class BindingLedgerGuardSpec extends FunSuite:
     assertEquals(proc.waitFor(), 0, s"git ${args.mkString(" ")} failed: $out")
     out
 
+  // P0 派发座位机制（2026-12-14 12:24 裁定）：缺省 A（不建树不绑定），夹具显式 mode=B。
   private val standPolicy =
-    """{"version":1,"integrationLine":"feat/base","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo gate-ok"}"""
+    """{"version":1,"mode":"B","integrationLine":"feat/base","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main","release*"],"acceptCheck":"echo gate-ok"}"""
 
   private def initRepo(name: String): Path =
     val repo = Files.createTempDirectory(name)
@@ -62,9 +63,10 @@ class BindingLedgerGuardSpec extends FunSuite:
   private def openTaskWithTree(repo: Path, title: String): (String, ChangeAcceptanceEngine.EnsuredWorkspace) =
     val ledger = TaskLedgerStore.open()
     val tid = unwrap(ledger.createSyncReturningId(title = title, actor = "test")).trim
-    val ensured = unwrap(
+    val seat = unwrap(
       ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = tid, delegateId = s"delegate-kernel-$tid-x", originDevice = "local", owner = "stand")
     )
+    val ensured = seat.ensured.getOrElse(fail(s"mode=${seat.mode}: fixture policy (feat/base integration) must yield a bound tree"))
     (tid, ensured)
 
   private def digestTree(root: Path): Map[String, String] =
@@ -223,7 +225,7 @@ class BindingLedgerGuardSpec extends FunSuite:
       val collideLine = s"delegate/$delegateId"
       Files.writeString(
         repo.resolve(".nebflow/branch-policy.json"),
-        s"""{"version":1,"integrationLine":"$collideLine","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main"],"acceptCheck":"echo gate-ok"}""",
+        s"""{"version":1,"mode":"B","integrationLine":"$collideLine","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main"],"acceptCheck":"echo gate-ok"}""",
         StandardCharsets.UTF_8
       )
       val err = ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = "task-c8", delegateId = delegateId, originDevice = "local", owner = "stand")
