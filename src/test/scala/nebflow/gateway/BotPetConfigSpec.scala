@@ -293,7 +293,14 @@ class BotPetConfigSpec extends CatsEffectSuite:
     val rowResp = putPet(badRow)
     assertEquals(rowResp.status, Status.BadRequest)
     assert(
-      rowResp.as[Json].unsafeRunSync().hcursor.downField("error").as[String].toOption.exists(_.contains("out of range")),
+      rowResp
+        .as[Json]
+        .unsafeRunSync()
+        .hcursor
+        .downField("error")
+        .as[String]
+        .toOption
+        .exists(_.contains("out of range")),
       "row violation must be explained"
     )
 
@@ -354,7 +361,17 @@ class BotPetConfigSpec extends CatsEffectSuite:
   test("BotPetConfig keeps the 9 canonical state keys and pins kind to 'pet' now") {
     assertEquals(
       BotPetConfig.StateKeys,
-      List("idle", "listening", "processing", "nebula-busy", "bg-agents", "frozen", "frozen-error", "mic-error", "offline")
+      List(
+        "idle",
+        "listening",
+        "processing",
+        "nebula-busy",
+        "bg-agents",
+        "frozen",
+        "frozen-error",
+        "mic-error",
+        "offline"
+      )
     )
     assertEquals(BotPetConfig(kind = "pet", cols = 6, rows = 2).validate, Left("pet.actions must not be empty"))
     val human = BotPetConfig(kind = "human", cols = 6, rows = 2)

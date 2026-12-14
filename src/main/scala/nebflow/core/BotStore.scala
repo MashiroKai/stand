@@ -106,8 +106,10 @@ object BotPetAction:
     )
   }
 
-  /** 宽容解码：缺键留**必然校验不过**的哨兵值（row=-1 / count=0 / frameMs=0），
-   *  写入腿的校验才会给出可读原因，而不是在解码期丢整条 Bot。 */
+  /**
+   * 宽容解码：缺键留**必然校验不过**的哨兵值（row=-1 / count=0 / frameMs=0），
+   *  写入腿的校验才会给出可读原因，而不是在解码期丢整条 Bot。
+   */
   given Decoder[BotPetAction] = Decoder.instance { c =>
     for
       name <- c.downField("name").as[Option[String]].map(_.map(_.trim).getOrElse(""))
@@ -143,8 +145,7 @@ final case class BotPetConfig(
 
   /** 写入腿校验（`BotRoutes` 400 的唯一判据）。空 = 合法。 */
   def validate: Either[String, Unit] =
-    if kind != BotPetConfig.KindPet then
-      Left(s"pet.kind must be '${BotPetConfig.KindPet}' — got '$kind'")
+    if kind != BotPetConfig.KindPet then Left(s"pet.kind must be '${BotPetConfig.KindPet}' — got '$kind'")
     else if frameSize <= 0 then Left("pet.frameSize must be > 0")
     else if baseline < 0 then Left("pet.baseline must be >= 0")
     else if cols <= 0 then Left("pet.cols must be > 0")
@@ -178,16 +179,30 @@ object BotPetConfig:
 
   /** 本期唯一 kind；后续形象类型（如 `"human"`）在此加值并放宽 `validate`。 */
   val KindPet = "pet"
+
   /** 蓝本帧尺寸（`out_ai/spritesheet.json` 的 128/2x 假设）。 */
   val DefaultFrameSize = 128
+
   /** 蓝本基线（角色脚底在帧内的 y 坐标）。 */
   val DefaultBaseline = 112
+
   /** `GET /api/bots/<id>/pet/<file>` 的**唯一**白名单（路由与存储共用一份）。 */
   val ServedFiles: List[String] = List("sheet.png", "frames.json", "actions.json")
   val SheetFile = "sheet.png"
+
   /** 九态键（逐字，顺序即渲染批的默认优先级）。 */
   val StateKeys: List[String] =
-    List("idle", "listening", "processing", "nebula-busy", "bg-agents", "frozen", "frozen-error", "mic-error", "offline")
+    List(
+      "idle",
+      "listening",
+      "processing",
+      "nebula-busy",
+      "bg-agents",
+      "frozen",
+      "frozen-error",
+      "mic-error",
+      "offline"
+    )
 
   given Encoder[BotPetConfig] = Encoder.instance { p =>
     val known = StateKeys.flatMap(k => p.stateMap.get(k).map(v => k -> v.asJson))
