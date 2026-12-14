@@ -278,6 +278,16 @@ class GracefulRestartEntrySpec extends CatsEffectSuite:
       )
       _ = assertEquals(err.kind, HotRestart.FailureKind.NotObserved, "the unobservable merge is typed as not-observed")
       _ <- IO(os.exists(intentFile)).map(exists => assert(exists, "the accepted chain wrote its intent file"))
+      // 直接路径起的那条链没有观察者，也必须由**本用例**等到终态再放手：它的中止尾巴
+      // （`inProgressRef.set(false)` 等进程内全局写）否则会落进后续用例/后续套件的断言
+      // 之间（#4880：B2 的 GRR-6 被上一条链的 `inProgressRef.set(false)` 撞车）。
+      _ <- waitUntil("direct-path chain settles (abort releases the claim)", timeoutMs = 15000) {
+        for
+          claim <- HotRestart.inProgressRef.get
+          draining <- HotRestart.isDraining
+          phase <- SuccessorGate.readIntent(intentFile).map(_.map(_.phase))
+        yield !claim && !draining && phase == Some("failed")
+      }
     yield ()
   }
 

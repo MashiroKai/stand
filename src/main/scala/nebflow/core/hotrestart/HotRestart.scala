@@ -831,7 +831,9 @@ class HotRestart(
     val targets = HotRestart.parkedResumeTargets(po, rows)
     targets
       .traverse_ { (sid, ref) =>
-        (ref ! nebflow.actor.AgentCommand.ResumeFromBoundary(None))
+        // `IO.defer`：`!` 的构造本身也可能抛（如测试桩的 null ref）——那条会话的失败绝不许
+        // 打断中止腿的尾巴（信号 / 帧 / 占位释放都在它之后）。
+        IO.defer(ref ! nebflow.actor.AgentCommand.ResumeFromBoundary(None))
           .handleErrorWith(e =>
             logger.warn(s"[hot-restart] could not resume parked session $sid in place: ${e.getMessage}")
           )

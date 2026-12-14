@@ -43,6 +43,24 @@ class RestartParkWindowSpec extends CatsEffectSuite:
   override def afterAll(): Unit =
     PathUtil.setDataRoot(originalRoot)
 
+  /**
+   * 套件进入前：等先前套件（`GracefulRestartEntrySpec` / `HotRestartSpec` 等）可能留下的
+   * 在途切换链走到终态。它们的中止尾巴写的是**进程内**全局量（`inProgressRef` / `drainingRef`），
+   * 落进本套件的断言之间就会复现 #4880。本套件自己起的链由各用例的 `settleChain` 收尾
+   * （成功让渡按设计保留 `inProgressRef`，所以只在这里等一次）。
+   */
+  override def beforeAll(): Unit =
+    val g = cats.effect.unsafe.implicits.global
+    val quiescent = (HotRestart.inProgressRef.get, HotRestart.isDraining, HotRestart.isParking)
+      .mapN((claim, drain, park) => !claim && !drain && !park)
+    def loop: IO[Unit] = quiescent.flatMap(if _ then IO.unit else IO.sleep(20.millis) *> loop)
+    loop
+      .timeout(20.seconds)
+      .handleErrorWith(_ =>
+        IO.raiseError(new AssertionError("timeout waiting for a chain leaked by an earlier suite to settle"))
+      )
+      .unsafeRunSync()(using g)
+
   override def beforeEach(context: munit.BeforeEach): Unit =
     val g = cats.effect.unsafe.implicits.global
     HotRestart.resetForTest.unsafeRunSync()(using g)
@@ -137,6 +155,36 @@ class RestartParkWindowSpec extends CatsEffectSuite:
     loop
       .timeout(timeoutMs.millis)
       .handleErrorWith(_ => IO.raiseError(new AssertionError(s"timeout waiting for: $desc")))
+
+  /**
+   * 等本用例启动的切换链走到**终态**并让它的尾巴收完，再允许下一条用例开始（#4880 flake
+   * 的根治：`beforeEach/afterEach` 的 `resetForTest` 只复位全局量，**不等在跑的链**；链尾
+   * 的全局写（中止腿的 `inProgressRef.set(false)` / 成功腿的 `gatewayShutdown.complete`）
+   * 会落在下一条用例的断言之间）。
+   *
+   * 终态判据（与 `HotRestart` 的状态机同源）：
+   *   - `signal` 为 `Left` ⇒ 中止链已走到最后一个动作（`abort` 以 `signal(outcome, Left)` 收尾）；
+   *   - `signal` 为 `Right` ⇒ 让渡已触发，再等 `gatewayShutdown` 完成（`begin` 的最后一个动作）。
+   * 两条都不依赖 `inProgressRef`（成功让渡按设计保留占位，不能拿它判链是否跑完）。
+   */
+  private def settleChain(
+    shutdownD: Deferred[IO, Unit],
+    signal: Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
+  ): IO[Unit] =
+    def settled: IO[Boolean] =
+      signal.tryGet.flatMap {
+        case Some(Right(())) => shutdownD.tryGet.map(_.isDefined)
+        case Some(Left(_)) => IO.pure(true)
+        case None => IO.pure(false)
+      }
+    def loop: IO[Unit] = settled.flatMap(if _ then IO.unit else IO.sleep(10.millis) *> loop)
+    loop
+      .timeout(20.seconds)
+      .handleErrorWith(_ =>
+        IO.raiseError(
+          new AssertionError("timeout waiting for this test's restart chain to reach its terminal state")
+        )
+      )
 
   // ── 会话夹具（真 SessionStore + 注册表行）─────────────────────────────────
 
@@ -272,7 +320,8 @@ class RestartParkWindowSpec extends CatsEffectSuite:
       _ <- seed(res.sessionStore, stuckSid, cleanTranscript)
       _ <- IO(sys.props.update(GracefulRestart.ParkWindowProp, "400"))
       ackFib <- ackWhenParking(List(parkedSid)).start
-      accepted <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false))
+      signalD <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
+      accepted <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false), Some(signalD))
       receipt <- IO.fromEither(accepted.leftMap(e => new AssertionError(s"restart refused: ${e.reason}")))
       _ = assertEquals(receipt.parkWindowMs, 400L, "the receipt carries the effective window")
       _ = assertEquals(receipt.parked, List(parkedSid), "the session that yielded in time is parked")
@@ -283,10 +332,11 @@ class RestartParkWindowSpec extends CatsEffectSuite:
       )
       _ = assertEquals(receipt.phase, RestartPhase.Switching, "the switch chain started when the window closed")
       _ <- ackFib.join
-      // 切换链照走到底：C2 过（测试写 readyToBind）→ 优雅让渡触发
+      // 切换链照走到底：C2 过（测试写 readyToBind）→ 优雅让渡触发 → 链收尾（不等它 = flake）
       _ <- waitUntil("intent written") { SuccessorGate.readIntent(intentFile).map(_.isDefined) }
       _ <- SuccessorGate.markPhase(intentFile, "readyToBind")
       _ <- shutdownD.get.timeout(20.seconds)
+      _ <- settleChain(shutdownD, signalD)
       intentPhase <- SuccessorGate.readIntent(intentFile).map(_.map(_.phase))
       _ = assert(intentPhase != Some("failed"), s"the expired window must not abort the switch, got: $intentPhase")
     yield ()
@@ -318,6 +368,7 @@ class RestartParkWindowSpec extends CatsEffectSuite:
       _ <- SuccessorGate.markPhase(intentFile, "readyToBind")
       _ <- shutdownD.get.timeout(20.seconds)
       outcome <- signal.get.timeout(5.seconds)
+      _ <- settleChain(shutdownD, signal)
       _ = assertEquals(
         outcome,
         Right(()): Either[HotRestart.HandoverFailure, Unit],
@@ -345,7 +396,8 @@ class RestartParkWindowSpec extends CatsEffectSuite:
       hr = mrHotRestart(res, spawnFn)
       _ <- IO(sys.props.update(GracefulRestart.ParkWindowProp, "200"))
       ackFib <- ackWhenParking(List(rootSid)).start
-      accepted <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false))
+      signalD <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
+      accepted <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false), Some(signalD))
       receipt <- IO.fromEither(accepted.leftMap(e => new AssertionError(s"restart refused: ${e.reason}")))
       _ <- ackFib.join
       _ = assertEquals(receipt.parked, List(rootSid), "only the root session is asked to yield")
@@ -362,6 +414,11 @@ class RestartParkWindowSpec extends CatsEffectSuite:
         src("src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala").contains("interrupted"),
         "flow nodes stay with the boot crash-recovery sweep (node-level interrupted), unchanged by B2"
       )
+      // 本用例起的切换链由本用例自己走到终态（不留链尾给下一条用例）
+      _ <- waitUntil("intent written") { SuccessorGate.readIntent(intentFile).map(_.isDefined) }
+      _ <- SuccessorGate.markPhase(intentFile, "readyToBind")
+      _ <- shutdownD.get.timeout(20.seconds)
+      _ <- settleChain(shutdownD, signalD)
     yield ()
   }
 
@@ -373,6 +430,9 @@ class RestartParkWindowSpec extends CatsEffectSuite:
     for
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
+      // 记账假引用：中止腿真的发出 `ResumeFromBoundary` 时才会在 inbox 里留下痕迹
+      inbox <- Ref.of[IO, List[(String, nebflow.actor.AgentCommand)]](Nil)
+      liveRef = recordingRef(parkedSid, inbox)
       // C1 中止：后继 spawn 后立刻死（旧实例继续服务的那条腿）
       destroyed <- Ref.of[IO, Int](0)
       spawnFn = (_: HotRestartIntent) =>
@@ -381,14 +441,18 @@ class RestartParkWindowSpec extends CatsEffectSuite:
           def isAlive: IO[Boolean] = IO.pure(false)
           def destroy: IO[Unit] = destroyed.update(_ + 1)))
       hr = mrHotRestart(res, spawnFn)
-      _ <- res.agentRegistry.set(Map(record(parkedSid)))
+      _ <- res.agentRegistry.set(Map(parkedSid -> record(parkedSid)._2.copy(ref = liveRef)))
       _ <- seed(res.sessionStore, parkedSid, cleanTranscript)
       _ <- IO(sys.props.update(GracefulRestart.ParkWindowProp, "500"))
       ackFib <- ackWhenParking(List(parkedSid)).start
-      accepted <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false))
+      signalD <- Deferred[IO, Either[HotRestart.HandoverFailure, Unit]]
+      accepted <- GracefulRestart.request(hr, Intent.Manual(waitIdle = false), Some(signalD))
       receipt <- IO.fromEither(accepted.leftMap(e => new AssertionError(s"restart refused: ${e.reason}")))
       _ <- ackFib.join
       _ = assertEquals(receipt.parked, List(parkedSid), "the session yielded inside the window")
+      outcomeSig <- signalD.get.timeout(20.seconds)
+      _ <- settleChain(shutdownD, signalD)
+      _ = assert(outcomeSig.isLeft, "a C1-dead successor aborts the chain")
       _ <- waitUntil("C1 abort marks the intent failed") {
         SuccessorGate.readIntent(intentFile).map(_.map(_.phase) == Some("failed"))
       }
@@ -403,13 +467,13 @@ class RestartParkWindowSpec extends CatsEffectSuite:
         Nil,
         "a session that left the registry is not resumed"
       )
-      // 命令真的投递（`!` 的 IO 必须被执行——只构造不跑会留空账）
-      inbox <- Ref.of[IO, List[(String, nebflow.actor.AgentCommand)]](Nil)
-      liveRef = recordingRef(parkedSid, inbox)
-      sent <- hr.resumeParkedInPlace(outcome, Map(parkedSid -> rows(parkedSid).copy(ref = liveRef)))
-      _ = assertEquals(sent, List(parkedSid), "the parked session is the one resumed")
+      // 命令真的投递（`!` 的 IO 必须被执行——只构造不跑会留空账）：走的是**真的中止腿**
       delivered <- inbox.get
-      _ = assertEquals(delivered.map(_._1), List(parkedSid), "the parked session's actor receives exactly one command")
+      _ = assertEquals(
+        delivered.map(_._1),
+        List(parkedSid),
+        "the parked session's actor receives exactly one resume command from the abort leg"
+      )
       _ = assertEquals(
         delivered.map(_._2),
         List(nebflow.actor.AgentCommand.ResumeFromBoundary(None)),
