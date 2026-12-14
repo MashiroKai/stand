@@ -906,6 +906,40 @@ export async function getConversations() {
   return mockStore().conversations.map(c => ({ ...c }));
 }
 
+/** 会话列表的同步状态归一（本地优先批 2026-12-14）。
+ *
+ *  服务端 `?envelope=1` 出参 = `{conversations:[…], sync:{source,localSnapshot,
+ *  lastSyncedAt,upstreamOk,upstreamError,syncing}}`；不认识信封的旧服务端仍回
+ *  **行数组** ⇒ `sync=null`（前端按「无状态可读」处理，行为与改前逐字同）。
+ *  三态判据只在此处消费一次，禁各渲染点各自读 `sync.*`。 */
+export function normalizeSyncState(raw) {
+  const s = raw && typeof raw === 'object' ? raw.sync : null;
+  if (!s || typeof s !== 'object') return null;
+  return {
+    source: s.source === 'local' ? 'local' : 'upstream',
+    localSnapshot: s.localSnapshot === true || s.source === 'local',
+    lastSyncedAt: Number(s.lastSyncedAt) || 0,
+    upstreamOk: s.upstreamOk !== false,
+    upstreamError: typeof s.upstreamError === 'string' ? s.upstreamError : '',
+    syncing: s.syncing === true,
+  };
+}
+
+/** GET /api/conversations?envelope=1 → `{rows, sync}`（唯一消费者 = messages.js 列表腿）。
+ *  `rows` 语义与 {@link getConversations} 逐字相同；`sync` = {@link normalizeSyncState}。 */
+export async function getConversationsWithSync() {
+  if (!MOCK) {
+    const raw = await req('GET', '/api/conversations?envelope=1');
+    const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.conversations) ? raw.conversations : []);
+    return {
+      rows: list.map(c => ({ ...c, friend: personFromWire(c.friend) })),
+      sync: normalizeSyncState(raw),
+    };
+  }
+  await delay();
+  return { rows: mockStore().conversations.map(c => ({ ...c })), sync: null };
+}
+
 /** GET /api/conversations/{id}/messages?after=&limit= → [{id,senderId,kind,body,createdAt,origin?}] ascending.
  *  Server keyset is FORWARD-only (store.rs: id > after, ASC, limit clamp 1..200)
  *  — 「load older」 history windows backwards client-side via id arithmetic

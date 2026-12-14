@@ -196,7 +196,9 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
       source = Some("install-dir")
     )
     val json =
-      ProjectOpenApps.appsJson(List(app, ProjectOpenApps.App("file-manager", "File manager", List("explorer.exe"))))
+      ProjectOpenApps.appsJson(
+        List(app, ProjectOpenApps.App("file-manager", "Windows 资源管理器", List("explorer.exe"), kind = "file-manager"))
+      )
     val apps = json.hcursor.downField("apps").as[List[io.circe.Json]].toOption.getOrElse(Nil)
     assertEquals(apps.length, 2)
     val first = apps.head.hcursor
@@ -207,7 +209,149 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
     assertEquals(first.get[String]("source").toOption, Some("install-dir"))
     // 非 mac 宿主没有 .icns 可转 ⇒ icon 为 null（前端回落 lucide 图标，不编造 URL）。
     assertEquals(first.get[String]("icon").toOption, None)
-    assertEquals(apps(1).hcursor.get[String]("kind").toOption, Some("system"))
+    // kind 三值里的系统入口（file-manager / terminal）不再混称 "system"：前端按 kind
+    // 分组排序（文件管理器在第一行）。
+    assertEquals(apps(1).hcursor.get[String]("kind").toOption, Some("file-manager"))
+  }
+
+  // ── 文件管理器恒在（open-with-fix 批；作者 2026-12-14：「连最基本的 Windows 资源管理器都没有」）──
+  //
+  // 生产实例（PID 65780，2026.12.14-beta.1）实测 GET /api/project-open-apps 只返回
+  // `zcode`：Windows 腿的文件管理器要 `{SYSTEMROOT}\explorer.exe` 或 PATH 命中才出项，
+  // daemon 的 env（键名大小写 / PATH 内容）一不合就不出，**没有任何报错**。
+  // 现口径：入口恒在，探测只用于取图标源。
+
+  test("file manager: windows entry is unconditional even with an empty environment") {
+    // 极端面：完全空 env（daemon 面可能连 SYSTEMROOT/PATH 都没有）+ 空文件系统。
+    val entry = ProjectOpenApps.fileManagerEntry(ProjectOpenApps.HostOs.Windows, Map.empty, new FakeProbe(Set.empty))
+    assert(entry.isDefined, "windows file manager must never depend on detection")
+    val app = entry.get
+    assertEquals(app.id, "file-manager")
+    assertEquals(app.label, "Windows 资源管理器")
+    assertEquals(app.kind, "file-manager")
+    // 启动命令是系统解析的裸名（CreateProcess 从 System32 起搜），不受 env 影响。
+    assertEquals(app.command, List("explorer.exe"))
+    assertEquals(app.path, None, "no icon source without a resolvable explorer.exe — the entry still exists")
+  }
+
+  test("file manager: windows entry resolves the native icon source when explorer.exe is found") {
+    val explorer = "C:\\Windows\\explorer.exe"
+    val probe = new FakeProbe(Set(explorer))
+    // 只有 {SYSTEMROOT} 一条路径可用（PATH 为空）：大小写不敏感取值后必须命中。
+    val mixed = ProjectOpenApps.fileManagerEntry(
+      ProjectOpenApps.HostOs.Windows,
+      Map("SystemRoot" -> "C:\\Windows", "Path" -> ""),
+      probe
+    )
+    assertEquals(mixed.flatMap(_.path), Some(explorer))
+    val upper = ProjectOpenApps.fileManagerEntry(
+      ProjectOpenApps.HostOs.Windows,
+      Map("SYSTEMROOT" -> "C:\\Windows"),
+      probe
+    )
+    assertEquals(upper.flatMap(_.path), Some(explorer))
+  }
+
+  test("file manager: mac entry is unconditional, linux needs a real file manager") {
+    val mac = ProjectOpenApps.fileManagerEntry(ProjectOpenApps.HostOs.Mac, Map.empty, new FakeProbe(Set.empty))
+    assertEquals(mac.map(_.command), Some(List("/usr/bin/open")))
+    assertEquals(mac.map(_.label), Some("访达"))
+    assertEquals(mac.map(_.kind), Some("file-manager"))
+
+    val linuxEmpty = ProjectOpenApps.fileManagerEntry(ProjectOpenApps.HostOs.Linux, Map.empty, new FakeProbe(Set.empty))
+    assertEquals(
+      linuxEmpty,
+      None,
+      "linux without any known file manager yields no entry (frontend shows an explicit empty state)"
+    )
+
+    // PATH 拼接走 `Paths.get(dir, name)`（宿主路径几何）：Windows 测试宿主上得到
+    // `\usr\bin\nautilus`，Linux 生产宿主上就是 `/usr/bin/nautilus` —— 探测面只认实际
+    // 拼接出的字符串，故期望值用同一构造生成（跨宿主断言口径一致）。
+    val nautilus = java.nio.file.Paths.get("/usr/bin", "nautilus").toString
+    val linux = ProjectOpenApps.fileManagerEntry(
+      ProjectOpenApps.HostOs.Linux,
+      Map("PATH" -> "/usr/bin:/bin"),
+      new FakeProbe(Set(nautilus))
+    )
+    assertEquals(linux.map(_.command), Some(List(nautilus)))
+    assertEquals(linux.map(_.label), Some("文件管理器"))
+  }
+
+  test("env: names are matched case-insensitively and templates use the real ProgramFiles(x86) name") {
+    val env =
+      Map("SystemRoot" -> "C:\\Windows", "Path" -> "C:\\bin", "LocalAppData" -> "C:\\Users\\dev\\AppData\\Local")
+    assertEquals(ProjectOpenApps.envValue(env, "SYSTEMROOT"), Some("C:\\Windows"))
+    assertEquals(ProjectOpenApps.envValue(env, "PATH"), Some("C:\\bin"))
+    assertEquals(ProjectOpenApps.pathDirectories(env, ProjectOpenApps.HostOs.Windows), List("C:\\bin"))
+    assertEquals(
+      ProjectOpenApps.expandTemplate("{LOCALAPPDATA}\\Programs\\Code.exe", env),
+      Some("C:\\Users\\dev\\AppData\\Local\\Programs\\Code.exe")
+    )
+    // 32 位安装根：真实变量名是 ProgramFiles(x86)，不是占位符字面 PROGRAMFILES_X86。
+    assertEquals(
+      ProjectOpenApps.expandTemplate(
+        "{PROGRAMFILES_X86}\\Notepad++\\notepad++.exe",
+        Map("ProgramFiles(x86)" -> "C:\\Program Files (x86)")
+      ),
+      Some("C:\\Program Files (x86)\\Notepad++\\notepad++.exe")
+    )
+    assertEquals(ProjectOpenApps.expandTemplate("{PROGRAMFILES_X86}\\a.exe", Map.empty[String, String]), None)
+  }
+
+  test("order: file manager first, then editors, then the optional terminal") {
+    val fm = ProjectOpenApps.App("file-manager", "Windows 资源管理器", List("explorer.exe"), kind = "file-manager")
+    val editor = ProjectOpenApps.App("vscode", "VS Code", List("code"), kind = "editor")
+    val terminal = ProjectOpenApps.App("terminal", "Windows 终端", List("wt.exe"), kind = "terminal")
+    assertEquals(
+      ProjectOpenApps.orderApps(List(terminal, editor, fm)).map(_.id),
+      List("file-manager", "vscode", "terminal")
+    )
+    // 稳定排序：同类相对顺序不变（编辑器之间按探测表顺序）。
+    val second = ProjectOpenApps.App("cursor", "Cursor", List("cursor"), kind = "editor")
+    assertEquals(
+      ProjectOpenApps.orderApps(List(editor, second, fm)).map(_.id),
+      List("file-manager", "vscode", "cursor")
+    )
+  }
+
+  test("launch argv: the workspace path is always the last argument") {
+    val ws = java.nio.file.Paths.get("C:\\projects\\Demo")
+    def argv(app: ProjectOpenApps.App) = ProjectOpenApps.launchArgv(app, ws)
+    // Windows 文件管理器：裸名 + 目录
+    assertEquals(
+      argv(ProjectOpenApps.App("file-manager", "Windows 资源管理器", List("explorer.exe"), kind = "file-manager")),
+      List("explorer.exe", "C:\\projects\\Demo")
+    )
+    // 直接 exe 的编辑器
+    assertEquals(
+      argv(ProjectOpenApps.App("vscode", "VS Code", List("C:\\Program Files\\Microsoft VS Code\\Code.exe"))),
+      List("C:\\Program Files\\Microsoft VS Code\\Code.exe", "C:\\projects\\Demo")
+    )
+    // .cmd shim 经 cmd.exe /c（进程内零 shell 展开）
+    assertEquals(
+      argv(ProjectOpenApps.App("jetbrains-idea", "IntelliJ IDEA", List("cmd.exe", "/c", "C:\\tb\\idea.cmd"))),
+      List("cmd.exe", "/c", "C:\\tb\\idea.cmd", "C:\\projects\\Demo")
+    )
+    // macOS .app 包经 open -a
+    assertEquals(
+      argv(
+        ProjectOpenApps.App("vscode", "VS Code", List("/usr/bin/open", "-a", "/Applications/Visual Studio Code.app"))
+      ),
+      List("/usr/bin/open", "-a", "/Applications/Visual Studio Code.app", "C:\\projects\\Demo")
+    )
+    // 访达：open 直接收目录
+    assertEquals(
+      argv(ProjectOpenApps.App("file-manager", "访达", List("/usr/bin/open"), kind = "file-manager")),
+      List("/usr/bin/open", "C:\\projects\\Demo")
+    )
+  }
+
+  test("launch: a missing executable is a started=false failure, not an exception") {
+    val missing = ProjectOpenApps.App("ghost", "Ghost", List("C:\\nope\\ghost-99999.exe"))
+    val result = ProjectOpenApps.launch(missing, java.nio.file.Paths.get("C:\\projects\\Demo"))
+    assertEquals(result.started, false)
+    assert(result.error.isDefined)
   }
 
   test("live detection is cached, refreshable and never fabricated") {
@@ -218,6 +362,11 @@ class ProjectOpenAppsSpec extends munit.FunSuite:
     assertEquals(forced.map(_.id).sorted, first.map(_.id).sorted)
     assertEquals(forced.map(_.id).distinct.length, forced.length, "no duplicate ids in the open-with list")
     assert(!forced.exists(_.id == "nonexistent-app"))
+    // 文件管理器恒在且排第一（Windows/macOS；Linux 有常见文件管理器时同样成立）。
+    val hostOs = ProjectOpenApps.hostOs(System.getProperty("os.name", ""))
+    if hostOs == ProjectOpenApps.HostOs.Windows || hostOs == ProjectOpenApps.HostOs.Mac then
+      assertEquals(forced.headOption.map(_.id), Some("file-manager"), s"file manager must lead the list: $forced")
+      assertEquals(forced.headOption.map(_.kind), Some("file-manager"))
     // 每条探测结果都必须指向宿主上真实存在的路径（mac 的 .app 包是目录）。
     forced.foreach { app =>
       app.path.foreach { p =>
