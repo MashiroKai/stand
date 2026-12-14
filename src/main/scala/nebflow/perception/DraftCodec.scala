@@ -135,4 +135,12 @@ object DraftCodec:
   def looksLikeAddress(s: String): Boolean =
     val at = s.indexOf('@')
     at > 0 && at < s.length - 1 && !s.contains(' ') && s.drop(at + 1).contains('.')
+
+  /**
+   * 发送前的地址格式闸（#4873）：宽进解析 [[parseAddresses]] **不动**——本尺只在
+   * 发送前把形态不对的地址逐址挑出来（空、缺 @、域名段缺失或没有点都算不对），
+   * 供 UI 指名提示与服务端兜底拒发共用。
+   */
+  def invalidAddresses(addrs: List[String]): List[String] =
+    addrs.map(_.trim).filterNot(looksLikeAddress)
 end DraftCodec

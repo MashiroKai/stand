@@ -4222,5 +4222,15 @@ export default {
   'externalOpen.err.notFound': 'There is no readable regular file at this path.',
   'externalOpen.err.notAbsolute': 'Give an absolute path (starting with / or ~/).',
   'clientVersion.upgradeNotice': 'Client {client} is older than the engine ({min}); an upgrade is suggested.',
+  // Compose-face batch (2026-12-14 #4873): canvas attachment picker, BCC row on the
+  // snapshot card, and the pre-send address gate. New perception.* keys only.
+  'perception.addAtt': 'Add attachment',
+  'perception.attUploading': 'Adding attachment: {name}...',
+  'perception.attUploadFailed': '{name} could not be added ({reason}); please try again.',
+  'perception.attUploadUnknown': 'unknown reason',
+  'perception.attMissingPaths': 'These files are missing: {list} - remove them before sending.',
+  'perception.addrInvalid': 'These addresses are not valid: {list} - fix them before sending.',
+  'perception.addrEmpty': 'Add a recipient address first.',
+  'perception.addrBlank': '(empty address)',
 };
 

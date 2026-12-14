@@ -380,6 +380,20 @@ html[data-theme="dark"] #perception-panel {
   margin-top: var(--ds-space-2);
 }
 .pdraft-stale.show { display: flex; }
+/* 地址格式闸可见面（#4873）：发送前指名拦下——不是「发送失败」，请求根本没发出去 */
+.pdraft-addr-err {
+  display: none;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--st-error) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--st-error) 30%, transparent);
+  border-radius: var(--ds-radius-input);
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  margin-top: var(--ds-space-2);
+}
+.pdraft-addr-err.show { display: flex; }
 .pdraft-stale i {
   width: 6px;
   height: 6px;
@@ -546,7 +560,7 @@ html[data-theme="dark"] #perception-panel {
 .mail-quote .pq-head { font-weight: 500; color: var(--st-text); font-size: var(--ds-fs-hint); margin-bottom: var(--ds-space-1); }
 .mail-quote .pq-body { max-height: 88px; overflow-y: auto; }
 
-/* 附件行（本批只读展示 + ×移除；添加附件收进残余清单） */
+/* 附件行（本批只读展示 + ×移除 + 新增） */
 .att-row { display: flex; flex-wrap: wrap; gap: var(--ds-space-1h); padding: var(--ds-space-1) var(--ds-space-half) 0; }
 .att-chip {
   display: inline-flex; align-items: center; gap: var(--ds-space-1h); padding: var(--ds-space-1h) var(--ds-space-2) var(--ds-space-1h) var(--ds-space-inline-x); border-radius: var(--ds-radius-button);
@@ -563,6 +577,17 @@ html[data-theme="dark"] #perception-panel {
 }
 .att-chip .x:hover { background: var(--st-control-bg-hover); color: var(--st-text); }
 .att-chip .x svg { width: 9px; height: 9px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; }
+
+/* 新增附件（#4873）：产品既有文件选择样式——虚线 ghost 按钮 + 隐藏多选 input
+   （与 AskUser 卡答复附件的「选择文件」同一套观感，未新造一套控件）。 */
+.att-add {
+  display: inline-flex; align-items: center; gap: var(--ds-space-half); padding: var(--ds-space-1h) var(--ds-space-2);
+  border-radius: var(--ds-radius-button); border: 1px dashed var(--st-etched-border); background: transparent;
+  color: var(--st-text-dim); font: inherit; font-size: var(--ds-fs-hint); line-height: 1.4; cursor: pointer;
+}
+.att-add:hover { color: var(--st-text); border-color: var(--st-control-border); background: var(--st-control-bg-hover); }
+.att-add:disabled { opacity: .55; cursor: default; }
+.att-add svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 
 /* 画布内发送状态（409 stale / 失败人话） */
 .mail-send-note {
