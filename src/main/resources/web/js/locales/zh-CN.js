@@ -1529,13 +1529,14 @@ export default {
   'model.roleNode': 'node（节点）',
   'model.roleSubagent': '子智能体',
   'model.smallLlm': '小 LLM 默认模型',
-  'model.smallLlmFallback': '未配置（回退 Bot 默认模型）',
+  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
   'model.defaultBot': 'Bot 默认模型',
-  'model.defaultBotStatus': 'Bot 会话与 Temp 临时会话默认走此模型',
-  'model.defaultBotInfo': '覆盖所有 Bot 会话与 Temp 临时会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
+  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultBotStatus 退役——
+  // 「Bot 会话与 Temp 临时会话默认走此模型」声明随 Temp 分槽可配过时，卡片不再渲染灰字。
+  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
   'model.defaultSubagent': '子智能体默认模型',
-  'model.defaultSubagentStatus': 'Delegate / Subagent / 后台智能体默认走此模型',
-  'model.defaultSubagentFollow': '未单独配置（跟随 Bot 默认模型）',
+  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultSubagentStatus 退役——显式配置态不再渲染灰字。
+  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.defaultSubagentFollow 退役——未单独配置态改读 model.followsBotDefault。
   'model.defaultSubagentInfo': '覆盖 Delegate、Subagent 及后台派发智能体任务的默认模型。若所属 Bot 资料卡中设置了「子智能体默认模型」，则优先使用该 Bot 的设置。',
   'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到 Bot 默认模型。',
   'model.infoLabel': '{label} 说明',
@@ -1546,7 +1547,7 @@ export default {
   // 两行说明 hint 已去（控件保留）。
   'bot.mainThinking': '主会话思考',
   'bot.subagentThinking': '子智能体思考',
-  'settings.modelDefaultsSectionHint': '仅按三类默认配置全局模型：Bot 默认模型（含 Temp）、子智能体默认模型、小 LLM 默认模型。',
+  'settings.modelDefaultsSectionHint': '仅按三类默认配置全局模型：Bot 默认模型、子智能体默认模型、小 LLM 默认模型。',
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
   'model.switchConfirmTitle': '确认切换模型',
