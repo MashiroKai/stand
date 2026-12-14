@@ -27,21 +27,25 @@ try {
   await page.evaluate(async theme=>{document.documentElement.dataset.theme=theme; (await import('/js/projectTab.js')).openProjectsTab();},theme);
   const button=page.locator('.project-card [data-open-menu]').first(); await button.waitFor({state:'visible'});
   for(let i=0;i<20;i++) {
-   await button.click(); const menu=page.locator('.project-open-menu'); await menu.waitFor({state:'visible'});
-   const items=menu.locator('button'); const selected=items.first(); const other=items.nth(1);
+   await button.click(); const menu=page.locator('.project-open-menu'); await menu.waitFor({state:'visible'}); // open-with-fix 批：菜单先同步上屏（loading 行），行是探测回来后才填 —— 断言行样式前先等行就位。
+   await menu.locator('button[aria-checked="true"]').first().waitFor({state:'visible'});
+   // open-with-fix 批 2026-12-14：菜单顺序改为「文件管理器 → 编辑器 → 内置（末）」——
+   // 这里改按语义选中（当前勾选行 / 探测项行），不再吃「第一枚按钮就是内置」的位置假设。
+   const items=menu.locator('button'); const selected=menu.locator('button[aria-checked="true"]').first(); const other=menu.locator('button[data-app-id="editor"]');
    const geometry=await page.evaluate(()=>{const a=document.querySelector('.project-open-caret').getBoundingClientRect(),b=document.querySelector('.project-open-menu').getBoundingClientRect();return {ar:a.right,ab:a.bottom,br:b.right,bt:b.top};});
    assert.ok(Math.abs(geometry.ar-geometry.br)<1 && Math.abs(geometry.bt-geometry.ab-4)<1, JSON.stringify(geometry));
-   const styles=await menu.evaluate(el=>{const c=getComputedStyle(el),s=getComputedStyle(el.querySelector('button')); return {background:c.backgroundColor,border:c.borderColor,radius:c.borderRadius,shadow:c.boxShadow,color:s.color,selected:s.backgroundColor};});
+   const styles=await menu.evaluate(el=>{const c=getComputedStyle(el),s=getComputedStyle(el.querySelector('button[aria-checked="true"]')); return {background:c.backgroundColor,border:c.borderColor,radius:c.borderRadius,shadow:c.boxShadow,color:s.color,selected:s.backgroundColor};});
    if(i===0) console.log('RECORDED',theme,JSON.stringify(styles));
    assert.deepEqual(styles,expected[theme],`${theme} computed menu styles`);
    await other.hover(); const hover=await other.evaluate(el=>getComputedStyle(el).backgroundColor); assert.equal(hover,expected[theme].selected,`${theme} hover color`);
    await page.keyboard.press('ArrowDown'); const outline=await other.evaluate(el=>({style:getComputedStyle(el).outlineStyle,width:getComputedStyle(el).outlineWidth,color:getComputedStyle(el).outlineColor})); assert.deepEqual(outline,{style:'solid',width:'2px',color:expectedFocusColor[theme]});
    await page.keyboard.press('Escape'); assert.equal(await menu.count(),0); assert.ok(await button.evaluate(el=>document.activeElement===el));
-   await button.click(); await menu.waitFor({state:'visible'}); await page.mouse.click(2,2); await menu.waitFor({state:'detached'});
-   await button.click(); await menu.locator('button').nth(1).click(); await page.waitForFunction(() => document.querySelector('.project-card .project-open-primary-label')?.textContent === 'Editor');
-   await button.click(); assert.equal(await menu.locator('button').nth(1).getAttribute('aria-checked'),'true'); await page.keyboard.press('Escape');
+   await button.click(); await menu.waitFor({state:'visible'}); // open-with-fix 批：菜单先同步上屏（loading 行），行是探测回来后才填 —— 断言行样式前先等行就位。
+   await menu.locator('button[aria-checked="true"]').first().waitFor({state:'visible'}); await page.mouse.click(2,2); await menu.waitFor({state:'detached'});
+   await button.click(); await menu.locator('button[data-app-id="editor"]').click(); await page.waitForFunction(() => document.querySelector('.project-card .project-open-primary-label')?.textContent === 'Editor');
+   await button.click(); assert.equal(await menu.locator('button[data-app-id="editor"]').getAttribute('aria-checked'),'true'); await page.keyboard.press('Escape');
    // Restore the baseline selected state for the next iteration.
-   await button.click(); await menu.locator('button').first().click();
+   await button.click(); await menu.locator('button[data-app-id="builtin"]').click();
   }
   console.log(`PASS real project dropdown ${theme}: 20 iterations`); await s.close();
  }
