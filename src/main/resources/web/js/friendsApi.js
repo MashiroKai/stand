@@ -242,6 +242,11 @@ function normalizeSeed(raw) {
     // 是 mock 侧记账键（真机由服务端 `status='pending'` + invitee 过滤，wire 不下发）。
     groupInvites: s.groupInvites || [],
     groupMembers: s.groupMembers || {}, // groupId -> [{userId,username,display_name,avatar,role,joinedAt}]
+    // 批3（群聊 Bot）：群 Bot 名册 mock 面 = **契约 GroupBotRosterResponse 同形**
+    // （groupId -> {bots:[GroupBotEntry], pendingBots?:[...]}）；行字段与
+    // normalizeGroupBotRow 消费集一致。缺省 = 空名册（老服务端语义：GET …/bots
+    // 404 降级由 fetchGroupBotRoster 演练，mock 显式给键才走 200 面）。
+    groupBots: s.groupBots || {},
     // ── P2-b 幂等台账（mock 腿；键 = `${scope}\u0000${clientMsgId}`）─────────
     // 服务端**已支持** `clientMsgId` 幂等（§8.6：同键重复 ⇒ 仍是 201，`existing:true`
     // 只表示「回放原行」）——mock 腿必须**同形**镜像该语义，否则 mock 下重复动作
@@ -274,8 +279,16 @@ function idemKey(clientMsgId) {
  *  🔴 **好友腿专有**（外仓 D-6）：群 / 设备腿刻意不带该键 ⇒ 本键**只**由
  *  [[sendFriendMessage]] 传入；群腿（[[sendGroupMessage]]）调用本函数时该位恒缺席
  *  （群腿网关是原文转发，硬塞该键会被服务端静默忽略 ⇒ 本批禁为群腿塞字段）。
- *  缺省 / 非法（非正整数）⇒ 请求体与加键前**逐字节同形**。 */
-function sendPayload(body, attachments, clientMsgId, replyToMessageId) {
+ *  缺省 / 非法（非正整数）⇒ 请求体与加键前**逐字节同形**。
+ *
+ *  `extras`（批3 群聊 Bot 加性扩面，**群腿专用**）= `{mentions?, kind?}`：
+ *   · `mentions` = 结构化 `@`（`[{ownerUserId,botId}]`，GBP-SCN-008；服务端是裁决点，
+ *     未命中本群在册的引用会被丢弃/文本兜底接管）。元素形状校验 fail-closed（owner/bot
+ *     任一缺 ⇒ 整条剔除）；空集/缺席 ⇒ 不发键（请求体逐字节同形）。
+ *   · `kind` = 群内问题卡两值 `'ask' | 'ask_answer'`（GBP-REQ-008；服务端 422
+ *     `invalid_kind` 闭集）。其他值一律不发键（不冒充合法 kind）。
+ *  🔴 好友腿不传 extras ⇒ 两腿同形不破；`replyToMessageId` 与 extras 互不影响。 */
+function sendPayload(body, attachments, clientMsgId, replyToMessageId, extras) {
   const att = (Array.isArray(attachments) && attachments.length > 0) ? attachments : null;
   const key = idemKey(clientMsgId);
   const ref = (Number.isInteger(replyToMessageId) && replyToMessageId > 0) ? replyToMessageId : null;
@@ -283,6 +296,15 @@ function sendPayload(body, attachments, clientMsgId, replyToMessageId) {
   if (att) out.attachments = att;
   if (key) out.clientMsgId = key;
   if (ref) out.replyToMessageId = ref; // 末位追加（既有键序不变）
+  const ex = (extras && typeof extras === 'object' && !Array.isArray(extras)) ? extras : null;
+  const refs = ex && Array.isArray(ex.mentions)
+    ? ex.mentions.map((r) => (r && typeof r === 'object' ? {
+      ownerUserId: typeof r.ownerUserId === 'string' ? r.ownerUserId.trim() : '',
+      botId: typeof r.botId === 'string' ? r.botId.trim() : '',
+    } : null)).filter((r) => r && r.ownerUserId && r.botId)
+    : null;
+  if (refs && refs.length) out.mentions = refs;
+  if (ex && (ex.kind === 'ask' || ex.kind === 'ask_answer')) out.kind = ex.kind;
   return out;
 }
 
@@ -438,9 +460,12 @@ function mockStore() {
   return M;
 }
 
-function mockError(message, status) {
-  const e = /** @type {Error & {status?: number}} */ (new Error(message));
+function mockError(message, status, data) {
+  const e = /** @type {Error & {status?: number, data?: any}} */ (new Error(message));
   e.status = status;
+  // 批3：409 already_answered 随体携带 `answeredBy`（契约 ErrorResponse.answered_by，
+  // link-server groups.rs:883-892）⇒ mock 同形镜像；调用方经 err.data 读。
+  if (data && typeof data === 'object') e.data = data;
   return e;
 }
 
@@ -1325,6 +1350,14 @@ function normalizeGroupRow(row) {
   };
   const ev = normalizeLatestEvent(row);
   if (ev) out.latestEvent = ev;
+  // 批3（群聊 Bot）：`group_summaries` 单点加性输出的两枚 Bot 键（D8：角标与事件行
+  // 的**唯一**数据源 = 服务端字段，前端不得自行统计）——
+  //  · `botMentionCount`：viewer 的未读 @Bot 计数（服务端 0/缺席 ⇒ 键不出现）；
+  //  · `latestBotEvent`：Bot 事件行（`normalizeLatestBotEvent` 归一，畸形/缺席不写键）。
+  const botMentions = Number(row.botMentionCount);
+  if (Number.isFinite(botMentions) && botMentions > 0) out.botMentionCount = Math.floor(botMentions);
+  const botEv = normalizeLatestBotEvent(row);
+  if (botEv) out.latestBotEvent = botEv;
   if (typeof row.selfUserId === 'string' && row.selfUserId) out.selfUserId = row.selfUserId;
   return out;
 }
@@ -1410,6 +1443,39 @@ function eventCard(card) {
     username: typeof p.neblinkId === 'string' ? p.neblinkId : '',
     name,
     avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : '',
+  };
+}
+
+/** Bot 事件行归一（**唯一** wire 读点；批3 群聊 Bot · GBP-SCN-001）。
+ *
+ *  wire = `LatestBotEvent`（link-server model.rs:1641-1655，camelCase）：
+ *  `{eventId, kind, at, actor?, bot:{ownerUserId,botId,displayName}}`。
+ *  可见 kind 闭集 = `bot_activated` / `bot_removed`（服务端只对群可见这两值；
+ *  其余值到达即畸形 ⇒ 缺席处置，前向兼容同 normalizeLatestEvent §3.4-2）。
+ *
+ *  🔴 `at` 是**毫秒**（与 `latestEvent.at` 的秒级口径**不同源**，禁互比）；客户端
+ *  只见一条 ⇒ 与 latestEvent 同一条「不作排序依据」纪律。
+ *  🔴 `actor` 可缺席（system 触发行，如解散级联 `removed_by='system:disband'`）——
+ *  缺席不造值；`bot` 三键任一缺/空 ⇒ 整条缺席（渲染面回落群名两态，禁半渲染）。
+ *  fail-quiet：键缺席（老服务端）/ 畸形 ⇒ undefined = 不写键，零抛错零重试。 */
+const GROUP_BOT_EVENT_KINDS = new Set(['bot_activated', 'bot_removed']);
+function normalizeLatestBotEvent(row) {
+  const raw = row.latestBotEvent;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const kind = raw.kind;
+  if (typeof kind !== 'string' || !GROUP_BOT_EVENT_KINDS.has(kind)) return undefined;
+  const bot = (raw.bot && typeof raw.bot === 'object' && !Array.isArray(raw.bot)) ? raw.bot : null;
+  const ownerUserId = bot && typeof bot.ownerUserId === 'string' ? bot.ownerUserId.trim() : '';
+  const botId = bot && typeof bot.botId === 'string' ? bot.botId.trim() : '';
+  const displayName = bot && typeof bot.displayName === 'string' ? bot.displayName.trim() : '';
+  if (!ownerUserId || !botId || !displayName) return undefined;
+  const actor = raw.actor ? eventCard(raw.actor) : null;
+  return {
+    eventId: Number.isFinite(raw.eventId) ? Number(raw.eventId) : null,
+    kind,
+    at: Number.isFinite(raw.at) ? Number(raw.at) : null,
+    ...(actor ? { actor } : {}),
+    bot: { ownerUserId, botId, displayName },
   };
 }
 
@@ -1611,9 +1677,12 @@ export async function getGroupMembers(groupId) {
  *
  *  `clientMsgId`（P2-b 加性扩面）= 幂等键，语义与 [[sendFriendMessage]] **逐字同款**
  *  （动作侧生成 / 缺省零变化）。群腿的网关是**原文转发**（rawBody）⇒ 本键**不需要**
- *  网关侧任何改动即可直达服务端（与好友腿不同：好友腿在网关侧按字段解析重建）。 */
-export async function sendGroupMessage(groupId, body, attachments, clientMsgId) {
-  const payload = sendPayload(body, attachments, clientMsgId);
+ *  网关侧任何改动即可直达服务端（与好友腿不同：好友腿在网关侧按字段解析重建）。
+ *
+ *  `extras`（批3 群聊 Bot 加性扩面）= `{mentions?, kind?}`，经 [[sendPayload]] 落键；
+ *  缺省 ⇒ 请求体与加键前逐字节同形（形状契约见彼处注）。 */
+export async function sendGroupMessage(groupId, body, attachments, clientMsgId, extras) {
+  const payload = sendPayload(body, attachments, clientMsgId, undefined, extras);
   if (!MOCK) return req('POST', `/api/groups/${encodeURIComponent(groupId)}/messages`, payload);
   await delay();
   const refusal = mockSendRefusal();
@@ -1624,12 +1693,124 @@ export async function sendGroupMessage(groupId, body, attachments, clientMsgId) 
   const scope = 'group:' + groupId;
   const replayed = mockIdemReplay(scope, clientMsgId);
   if (replayed) return replayed; // 同键 ⇒ 回放原行，**不新增行**
-  const msg = { id: 'm-' + (++m._msgSeq), senderId: m.self.userId, kind: 'text', body, createdAt: new Date().toISOString() };
+  // 批3（群内问题卡 · 契约同形镜像）：`kind='ask_answer'` 的先答先得裁决 ——
+  // 同 (groupId, requestId, questionId) 已有答者 ⇒ 409 `already_answered` +
+  // `answeredBy`（link-server groups.rs:883-892 同语义），mock 不镜像该语义则
+  // 本地自测/harness 读不到真实契约行为（mock 不是第二套契约）。
+  const kind = (extras && typeof extras === 'object' && (extras.kind === 'ask' || extras.kind === 'ask_answer')) ? extras.kind : 'text';
+  if (kind === 'ask_answer') {
+    let reqBody = null;
+    try { reqBody = JSON.parse(body); } catch { /* 畸形 body ⇒ 走原路径落行（真服务端会 422 invalid_ask_body，mock 容忍） */ }
+    if (reqBody && typeof reqBody === 'object') {
+      const prev = (m.messages[groupId] || []).slice().reverse().find((x) => x && x.kind === 'ask_answer'
+        && x._ask && x._ask.requestId === reqBody.requestId && x._ask.questionId === reqBody.questionId);
+      if (prev) {
+        const answerer = prev.senderId;
+        throw mockError('already_answered', 409, { answeredBy: answerer });
+      }
+    }
+  }
+  const msg = { id: 'm-' + (++m._msgSeq), senderId: m.self.userId, kind, body, createdAt: new Date().toISOString() };
+  if (kind === 'ask_answer') {
+    try { msg._ask = JSON.parse(body); } catch { msg._ask = null; }
+  } else if (kind === 'ask') {
+    msg._ask = null;
+  }
   (m.messages[groupId] = m.messages[groupId] || []).push(msg);
   conv.lastMessage = msg;
   return mockIdemRemember(scope, clientMsgId, {
     messageId: msg.id, conversationId: groupId, createdAt: msg.createdAt,
   });
+}
+
+/** GET /api/groups/{id}/bots → 群 Bot 名册（批3 · GBP-SCN-001/003/006 数据面）。
+ *
+ *  契约 = `GroupBotRosterResponse`（link-server model.rs:1702-1710）：
+ *  `{bots:[GroupBotEntry], pendingBots?:[GroupBotEntry], selfUserId}`——
+ *  `pendingBots` **只**对 owner/admin 出现（普通成员键缺席）；行 = GroupBotEntry
+ *  （model.rs:1676-1695）`{ownerUserId, botId, displayName, state, intro?, avatar?,
+ *  hostDeviceId?, hostDeviceOnline, createdAtMs, activatedAtMs?}`。
+ *
+ *  🔴 404 = 旧服务端无群 Bot 路由 ⇒ errKind `'neblinkOff'`（GBP-SCN-025 降级判据）；
+ *  调用方（friendGroups.fetchGroupBotRoster / 群设置 Bot 区）按降级处置：整区不出现、
+ *  不报错、不重试风暴。行归一 fail-quiet（缺 owner/bot/displayName ⇒ 剔除该行）。 */
+export async function getGroupBots(groupId) {
+  if (!MOCK) {
+    const raw = await req('GET', `/api/groups/${encodeURIComponent(groupId)}/bots`);
+    return normalizeGroupBotRoster(raw);
+  }
+  await delay();
+  const m = mockStore();
+  const entry = (m.groupBots && m.groupBots[groupId]) || null;
+  return normalizeGroupBotRoster(entry || { bots: [], selfUserId: String(m.self.userId || '') });
+}
+
+/** POST /api/groups/{id}/bots/{owner}/{botId}/approve → 两阶段第②步（GBP-SCN-003）。
+ *  群 owner/admin 权威闸在服务端；错误码族与 group_gate 同源（403 forbidden 等）。 */
+export async function approveGroupBot(groupId, ownerUserId, botId) {
+  if (!MOCK) return req('POST', `/api/groups/${encodeURIComponent(groupId)}/bots/${encodeURIComponent(ownerUserId)}/${encodeURIComponent(botId)}/approve`);
+  await delay();
+  const m = mockStore();
+  const entry = m.groupBots && m.groupBots[groupId];
+  const pending = entry && Array.isArray(entry.pendingBots) ? entry.pendingBots : [];
+  const idx = pending.findIndex((b) => b && b.ownerUserId === ownerUserId && b.botId === botId);
+  if (idx < 0) throw mockError('bot_not_found', 404);
+  const row = pending.splice(idx, 1)[0];
+  row.state = 'approved';
+  (entry.bots = entry.bots || []).push(row);
+  return {};
+}
+
+/** DELETE /api/groups/{id}/bots/{owner}/{botId} → 移出（GBP-SCN-006）。
+ *  创建者本人或群 owner/admin（裁定 4）；state='removed' + `bot_removed` 事件由
+ *  服务端落账，前端只触发。 */
+export async function removeGroupBot(groupId, ownerUserId, botId) {
+  if (!MOCK) return req('DELETE', `/api/groups/${encodeURIComponent(groupId)}/bots/${encodeURIComponent(ownerUserId)}/${encodeURIComponent(botId)}`);
+  await delay();
+  const m = mockStore();
+  const entry = m.groupBots && m.groupBots[groupId];
+  if (!entry) throw mockError('bot_not_found', 404);
+  for (const listKey of ['bots', 'pendingBots']) {
+    const list = Array.isArray(entry[listKey]) ? entry[listKey] : [];
+    const idx = list.findIndex((b) => b && b.ownerUserId === ownerUserId && b.botId === botId);
+    if (idx >= 0) { list.splice(idx, 1); return {}; }
+  }
+  throw mockError('bot_not_found', 404);
+}
+
+/** 群 Bot 名册信封归一（唯一 wire 读点 = getGroupBots）。行形状见彼处注；
+ *  `selfUserId` 以非枚举键挂上（与 getGroupMembers 同族口径）。 */
+function normalizeGroupBotRoster(raw) {
+  const envelope = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const bots = (Array.isArray(envelope.bots) ? envelope.bots : []).map(normalizeGroupBotRow).filter(Boolean);
+  const pendingBots = Array.isArray(envelope.pendingBots)
+    ? envelope.pendingBots.map(normalizeGroupBotRow).filter(Boolean)
+    : null; // 普通成员键缺席 ⇒ null（调用方按「无待批面」读，禁造空集冒充 owner 视角）
+  const out = { bots };
+  if (pendingBots) out.pendingBots = pendingBots;
+  return attachSelfId(out, envelopeSelfId(envelope));
+}
+
+/** GroupBotEntry 行归一（fail-quiet：owner/bot/displayName 任一缺 ⇒ null）。 */
+function normalizeGroupBotRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  const ownerUserId = typeof row.ownerUserId === 'string' ? row.ownerUserId.trim() : '';
+  const botId = typeof row.botId === 'string' ? row.botId.trim() : '';
+  const displayName = typeof row.displayName === 'string' ? row.displayName.trim() : '';
+  if (!ownerUserId || !botId || !displayName) return null;
+  const state = typeof row.state === 'string' && row.state ? row.state : 'active';
+  return {
+    ownerUserId,
+    botId,
+    displayName,
+    state,
+    intro: typeof row.intro === 'string' && row.intro ? row.intro : '',
+    avatar: (row.avatar && typeof row.avatar === 'object') ? row.avatar : null,
+    hostDeviceId: typeof row.hostDeviceId === 'string' && row.hostDeviceId ? row.hostDeviceId : null,
+    hostDeviceOnline: row.hostDeviceOnline === true,
+    createdAtMs: Number.isFinite(row.createdAtMs) ? Number(row.createdAtMs) : null,
+    activatedAtMs: Number.isFinite(row.activatedAtMs) ? Number(row.activatedAtMs) : null,
+  };
 }
 
 /** POST /api/groups/{id}/invites `{userId}` → 201 `{inviteId,groupId,inviteeUserId,status,createdAt}`

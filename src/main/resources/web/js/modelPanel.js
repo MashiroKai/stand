@@ -798,12 +798,15 @@ function renderSettingsDefaultCard(container, refreshTarget = container) {
       row.appendChild(detail);
     }
   } else {
+    // 说明行（作者令 2026-12-14 第二阶段「说明行去 Temp 改…」）：这一行是本卡唯一
+    // 的状态句，与 12:43「灰字都去掉」批不冲突——那批去掉的是其它卡的重复灰字；
+    // 本行承载「Bot 会话默认走此模型」这句话本身（作者逐字给出）。
     const status = document.createElement('div');
     status.className = 'mp-note';
     status.textContent = t('model.defaultBotStatus');
     row.appendChild(status);
     // 控件面：标签 + 控件成对（顺序即「模型 → 思考强度」）。
-    row.appendChild(fieldLabel(t('model.fieldModel'), `${`model-role-select-${role}`}`));
+    row.appendChild(fieldLabel(t('model.fieldModel'), `model-role-select-${role}`));
     row.appendChild(buildSlotModelSelect(role, st));
     row.appendChild(fieldLabel(t('model.fieldThinking'), `thinking-slot-select-${role}`));
     row.appendChild(buildSlotThinkingControl(role, st.data.thinking));
@@ -997,13 +1000,13 @@ function buildSmallLlmRow(container) {
   const row = settingsModelCard(
     t('model.smallLlm'),
     'small-llm-select',
-    small?.data ? (small.data.mode === 'explicit' ? t('model.independent') : t('model.smallLlmFallback')) : '',
+    '', // 灰字状态句退役（作者令 2026-12-14 12:43）；未配置态由空值选项自述
     t('model.defaultSmallLlmInfo')
   );
   row.id = 'small-llm-settings-row';
   const refs = getAllModelRefs();
   const selected = small?.data?.mode === 'explicit' ? chainRefs(small.data.chain)[0] : '';
-  const options = `<option value="">${esc(t('model.smallLlmFallback'))}</option>` + refs.map(ref =>
+  const options = `<option value="">${esc(t('model.followsBotDefault', rootNameParams()))}</option>` + refs.map(ref =>
     `<option value="${esc(ref)}"${ref === selected ? ' selected' : ''}>${esc(ref)}</option>`
   ).join('');
   // 标签与控件成对（作者令 2026-12-14 20:55）：标签在控件前一行。
@@ -1131,7 +1134,7 @@ async function refreshChainSection(container) {
 }
 
 /**
- * 挂载设置页「默认模型」节内容（仅保留 Bot 默认模型（含 Temp）、子智能体默认模型、小 LLM 默认模型）。
+ * 挂载设置页「默认模型」节内容（Bot 默认模型、子智能体默认模型、Temp 临时会话（10:15 令起分槽成对行）、小 LLM 默认模型）。
  * @param {HTMLElement|null} container #model-chain-section-body
  * @returns {() => void}
  */
@@ -1240,7 +1243,7 @@ function buildSwitchGroup(face, opts = {}) {
   const collapsible = opts.collapsible === true;
 
   const root = opts.settings
-    ? settingsModelCard(t(face.titleKey), 'imagegen-settings-select', names.includes(current) ? t('model.independent') : t('settings.cfgCard.keyMissing'))
+    ? settingsModelCard(t(face.titleKey), 'imagegen-settings-select', '') // 灰字状态句退役（作者令 2026-12-14 14:09「也去掉」）：只留服务商选择器本身
     : document.createElement(collapsible ? 'details' : 'div');
   if (!opts.settings) root.className = 'mp-group';
   root.dataset.group = face.group;
@@ -1264,12 +1267,9 @@ function buildSwitchGroup(face, opts = {}) {
   const body = document.createElement('div');
   body.className = 'mp-group-body';
 
-  if (names.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'mp-group-empty';
-    empty.textContent = t('settings.cfgCard.emptyHint');
-    body.appendChild(empty);
-  }
+  // 组内灰色空提示退役（作者令 2026-12-14 14:09「也去掉」）：settings 卡与 /model
+  // 面板组共用本 builder，同款「尚未配置提供方」提示一并去掉；未配置态由禁用
+  // 选择器的占位选项自述。
 
   const sel = document.createElement('select');
   sel.className = 'mp-group-switch';
@@ -1306,7 +1306,8 @@ function buildSwitchGroup(face, opts = {}) {
   if (opts.settings) {
     sel.id = 'imagegen-settings-select';
     sel.className = 'mp-add-select mp-settings-role-model';
-    if (names.length === 0) root.appendChild(body.firstChild);
+    // 旧「空提示 div 挪挂 root」腿随提示一并退役（14:09 令）——body 此时为空，
+    // appendChild(body.firstChild) 会以 null 崩。
     // 与另两张卡同版式（作者令 2026-12-14 20:55）：下拉前一行小字「模型」。
     root.appendChild(fieldLabel(t('model.fieldModel'), 'imagegen-settings-select'));
     root.appendChild(sel);
@@ -1364,7 +1365,7 @@ function buildSmallLlmPanelGroup() {
   head.appendChild(title);
   const cur = document.createElement('span');
   cur.className = 'mp-group-cur';
-  cur.textContent = selected || t('model.smallLlmFallback');
+  cur.textContent = selected || t('model.followsBotDefault', rootNameParams());
   head.appendChild(cur);
 
   const body = document.createElement('div');
@@ -1380,7 +1381,7 @@ function buildSmallLlmPanelGroup() {
   sel.disabled = !small?.data;
   const ph = document.createElement('option');
   ph.value = '';
-  ph.textContent = t('model.smallLlmFallback');
+  ph.textContent = t('model.followsBotDefault', rootNameParams());
   if (!selected) ph.selected = true;
   sel.appendChild(ph);
   for (const ref of getAllModelRefs()) {

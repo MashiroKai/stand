@@ -46,6 +46,8 @@ const CHAIN = {
 const RETIRED_KEYS = [
   'model.refreshList', 'model.refreshFailed', 'model.manualInput',
   'model.manualPlaceholder', 'model.clearChain', 'model.clearChainConfirm',
+  // 灰字状态句整排退役（作者令 2026-12-14 12:43）：状态句两键随之退场
+  'model.defaultBotStatus', 'model.defaultSubagentStatus',
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
   // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
@@ -271,6 +273,9 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
       pointer: document.querySelectorAll('#model-subagent-pointer').length,
       fieldLabels: [...body.querySelectorAll('.cfg-label')].map((el) => el.textContent.trim()),
+      // 组内「尚未配置提供方」空提示（14:09 令）仍须零渲染；说明行 / 指引行是 .mp-note，
+      // 属作者点名要留的两句，不能拿 .mp-note 当「灰字残留」判据。
+      groupEmpty: body.querySelectorAll('.mp-group-empty').length,
     };
   });
   ok(tag, '① 只剩智能体默认一张会话类别卡 + 小LLM 行（子智能体 / Temp 行已移出本节）',
@@ -279,6 +284,8 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     rowsState.small === 1, JSON.stringify(rowsState));
   ok(tag, '① 零置灰跟随卡 / 零分叉注记残留（指引行在册说明子智能体去向）',
     rowsState.greyed === 0 && rowsState.notes === 0 && rowsState.pointer === 1, JSON.stringify(rowsState));
+  // 组内「尚未配置提供方」空提示随 14:09 令整排退役（与 12:43 灰字批同一口径）。
+  ok(tag, '组内空提示零渲染（.mp-group-empty = 0）', rowsState.groupEmpty === 0, `groupEmpty=${rowsState.groupEmpty}`);
   ok(tag, '① 两个下拉各有小字标签（模型 / 思考强度，作者令 2026-12-14 20:55）',
     rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].model).length === 2 &&
     rowsState.fieldLabels.filter((x) => x === FIELD_LABELS[locale].thinking).length === 2,
@@ -297,11 +304,12 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   const smallSelect = small.locator('select.mp-settings-role-model');
   // 阶段 2 批起行内成对了思考下拉（.mp-settings-role-thinking）——裸 locator('select')
   // 会 strict 冲突两元素，必须钉模型选择器类。
-  // 空值选项 = 「未配置（回退智能体默认）」（简化批同批改口径：「Bot 默认模型」这个
-  // 槽名在设置页已改称「智能体默认」，小 LLM 的回退目标文案随叫法统一）。
-  ok(tag, '小模型空值选项 = 未配置（回退智能体默认）',
+  // 空值选项 = 「跟随智能体默认」（作者令 2026-12-14 12:11 未配置句统一：三处未配置态
+  // 同句，单源 model.followsBotDefault；简化批把这个槽名从「Bot 默认模型」改称
+  // 「智能体默认」，同一句话随叫法同步）。
+  ok(tag, '小模型空值选项 = 跟随智能体默认',
     (await smallSelect.locator('option').first().textContent()).includes(
-      locale === 'zh-CN' ? '未配置（回退智能体默认）' : 'Not configured (falls back to agent default)'));
+      locale === 'zh-CN' ? '跟随智能体默认' : 'Follows the agent default'));
   await smallSelect.selectOption('kimi/kimi-for-coding');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === 'kimi/kimi-for-coding');
   ok(tag, '小模型选择写入独立槽', sim.puts.some(p => p.role === 'small-llm' && p.model?.preferred === 'kimi/kimi-for-coding'));

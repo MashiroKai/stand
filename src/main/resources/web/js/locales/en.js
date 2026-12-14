@@ -500,6 +500,30 @@ export default {
   'messages.groupEventRemoved': '{name} was removed from the group chat',
   'messages.groupEventRoleGranted': '{name} is now a group admin',
   'messages.groupEventRoleRevoked': '{name} is no longer a group admin',
+  // ── Group Bots · batch 3 frontend (2026-12-14, task #4779; consumers = messages.js /
+  // friendGroups.js / chat/groupAskCard.js) ─────────────────────────────────
+  'messages.groupBotAuthorOwner': "{name}'s Bot",
+  // Author-slot badge (author ruling 2026-12-14 14:04: "Bot"). Dedicated key = only
+  // this badge; mentionKindLabel('bot') stays untouched for @-mention surfaces.
+  'messages.groupBotBadge': 'Bot',
+  'messages.groupBotsTitle': 'Group Bots',
+  'messages.groupBotCreator': 'Created by {name}',
+  'messages.groupBotHostOnline': 'Host device online',
+  'messages.groupBotHostOffline': 'Host device offline',
+  'messages.groupBotPending': 'Pending approval',
+  'messages.groupBotApproved': 'Approved',
+  'messages.groupBotApprove': 'Approve',
+  'messages.groupBotApproveDone': 'Bot approved',
+  'messages.groupBotRemove': 'Remove',
+  'messages.confirmGroupBotRemove': 'After removal, "{name}" will no longer read messages in this group. Remove?',
+  'messages.groupBotRemovedDone': 'Bot removed',
+  'messages.groupEventBotJoined': "{owner}'s Bot \"{name}\" joined the group chat and can read its messages",
+  'messages.groupEventBotJoinedNoActor': 'Bot "{name}" joined the group chat and can read its messages',
+  'messages.groupEventBotRemoved': 'Bot "{name}" was removed from the group chat',
+  'messages.groupAskSubmit': 'Submit',
+  'messages.groupAskFreeInput': 'Type your answer…',
+  'messages.groupAskAnswerJoin': ', ',
+  'messages.groupAskConflict': 'Someone already answered this question first',
   'messages.forwardToAgent': 'Forward to agent',
   'messages.forwarded': 'Forwarded to agent',
   'messages.forwardToast': 'Added to input — add a note and send',
@@ -1498,7 +1522,7 @@ export default {
   // retired — one model per class; failure = invalid state + silent wait.
   'model.orderNote': 'One model per class — no automatic failover (a failed model marks the session invalid; it waits silently)',
   'model.followers': 'Followers',
-  'model.followsBotDefault': 'Follows the Bot default model',
+  'model.followsBotDefault': 'Follows the agent default',
   'model.independent': 'Independently configured',
   'model.makeIndependent': 'Configure independently',
   'model.restoreFollow': 'Re-follow the default',
@@ -1530,10 +1554,12 @@ export default {
   // are deleted at the root in the 2026-12-14 residual cleanup batch.
   'model.roleSubagent': 'Subagent',
   'model.smallLlm': 'Small LLM',
-  'model.smallLlmFallback': 'Not configured (falls back to agent default)',
   'model.defaultBot': 'Agent default',
+  // Status line (author order 2026-12-14 phase 2, verbatim zh "Bot 会话默认走此模型"): the
+  // 12:43 batch retired duplicated grey lines on the other cards; this sentence was asked for
+  // by name, so it comes back in this batch.
   'model.defaultBotStatus': 'Used by Bot sessions by default',
-  'model.defaultBotInfo': 'Covers all Bot sessions and Temp sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
+  'model.defaultBotInfo': 'Covers all Bot sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
   'model.fieldModel': 'Model',
   'model.fieldThinking': 'Thinking',
   'model.subagentMovedHint': 'Subagent models are set on each Bot profile page.',
@@ -1552,6 +1578,8 @@ export default {
   // and its key bot.mainThinking retired — main-session thinking lives in Settings →
   // Model config → "Bot default model" row's thinking-effort control.
   'bot.subagentThinking': 'Subagent thinking',
+  // settings.modelDefaultsSectionHint (base branch's section-level hint) retired with the
+  // simplification batch: zero references left (the panel renders no section hint anymore).
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',
   'model.switchConfirmTitle': 'Confirm model switch',
