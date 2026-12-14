@@ -1,13 +1,13 @@
 package nebflow.gateway
 
+import io.circe.Json
+import io.circe.syntax.*
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-
-import io.circe.Json
-import io.circe.syntax.*
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Try

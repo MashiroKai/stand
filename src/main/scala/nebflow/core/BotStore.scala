@@ -44,6 +44,43 @@ object BotAvatar:
   }
 
 /**
+ * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：Bot 的群绑定快照 ——
+ * `BotRecord.group` 的载荷。**真源在服务端**（`GET /api/my-group-bots` 对账行），
+ * 本地是缓存：`active` 行写入、`removed` 行清空（GBP-SCN-014/016）。
+ */
+final case class BotGroupInfo(
+  conversationId: String,
+  title: String,
+  displayName: String,
+  joinedAt: Long,
+  hostDeviceId: Option[String] = None
+)
+
+object BotGroupInfo:
+
+  given Encoder[BotGroupInfo] = Encoder.instance { g =>
+    Json
+      .obj(
+        "conversationId" -> g.conversationId.asJson,
+        "title" -> g.title.asJson,
+        "displayName" -> g.displayName.asJson,
+        "joinedAt" -> g.joinedAt.asJson
+      )
+      .deepMerge(g.hostDeviceId.fold(Json.obj())(h => Json.obj("hostDeviceId" -> h.asJson)))
+  }
+
+  given Decoder[BotGroupInfo] = Decoder.instance { c =>
+    for
+      conversationId <- c.downField("conversationId").as[Option[String]].map(_.map(_.trim).getOrElse(""))
+      title <- c.downField("title").as[Option[String]].map(_.getOrElse(""))
+      displayName <- c.downField("displayName").as[Option[String]].map(_.getOrElse(""))
+      joinedAt <- c.downField("joinedAt").as[Option[Long]].map(_.getOrElse(0L))
+      hostDeviceId <- c.downField("hostDeviceId").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
+    yield BotGroupInfo(conversationId, title, displayName, joinedAt, hostDeviceId)
+  }
+end BotGroupInfo
+
+/**
  * Bot v2 P0: Resident Bot record persisted in `<dataRoot>/bots/bots.json`.
  * `plugins` reserves the "capability = plugin set" data slot for P1 without exposing a picker UI in P0.
  * thinking-mode-gap 阶段 2 批（2026-12-14）：`mainThinking` / `subagentThinking` =
@@ -65,6 +102,12 @@ case class BotRecord(
   avatarUrl: Option[String] = None,
   projectIds: List[String] = Nil,
   safetyMode: Option[String] = None,
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：Bot 的群绑定（加性可选，
+   * 缺席 = 不在群里 ⇒ 既有 bots.json 行为逐字节等价）。`Some` ⇒ 只读态引擎闸
+   * （GBP-SCN-014）、群桥注入判据（GBP-SCN-015）、出群清空（GBP-SCN-016）。
+   */
+  group: Option[BotGroupInfo] = None,
   mainThinking: Option[ThinkingConfig] = None,
   subagentThinking: Option[ThinkingConfig] = None
 )
@@ -88,8 +131,11 @@ object BotRecord:
         "isDefault" -> b.isDefault.asJson,
         "avatarUrl" -> b.avatarUrl.asJson,
         "projectIds" -> b.projectIds.asJson,
+        // 群聊 Bot 批2（design §6）：`group` 为 Some ⇒ 加性出键；None ⇒ **省键**
+        // （既有 bots.json 行为逐字节等价，与 `safetyMode` 同一条纪律）。
         "safetyMode" -> b.safetyMode.asJson
       )
+      .deepMerge(b.group.fold(Json.obj())(g => Json.obj("group" -> g.asJson)))
       .deepMerge(b.mainThinking.map(t => Json.obj("mainThinking" -> t.asJson)).getOrElse(Json.obj()))
       .deepMerge(b.subagentThinking.map(t => Json.obj("subagentThinking" -> t.asJson)).getOrElse(Json.obj()))
   }
@@ -120,6 +166,12 @@ object BotRecord:
         .downField("safetyMode")
         .as[Option[String]]
         .map(_.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString))
+      // 群聊 Bot 批2（design §6）：加性可选；`group` 块 conversationId 为空（残缺缓存）
+      // ⇒ 视为不在群里（None），不因残缺块丢失整条 Bot。
+      group <- c
+        .downField("group")
+        .as[Option[BotGroupInfo]]
+        .map(_.filter(_.conversationId.trim.nonEmpty))
       mainThinking <- c.downField("mainThinking").as[Option[ThinkingConfig]]
       subagentThinking <- c.downField("subagentThinking").as[Option[ThinkingConfig]]
     yield BotRecord(
@@ -137,6 +189,7 @@ object BotRecord:
       avatarUrl,
       projectIds,
       safetyMode,
+      group,
       mainThinking,
       subagentThinking
     )
@@ -330,6 +383,39 @@ final class BotStore(storeFile: => os.Path):
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))
             Right(updated)
+      finally ioLock.unlock()
+    }
+
+  /**
+   * 群聊 Bot 通道（group-bot 批2，design §6）：写入/清空 Bot 的群绑定缓存（GBP-SCN-014/015/016）。
+   * 真源在服务端（`GET /api/my-group-bots` 对账行 / 群事件），本地只落 `group` 快照：
+   * `Some(info)` ⇒ 写入（`conversationId` 必须非空）；`None` ⇒ 清空（出群，GBP-SCN-016）。
+   * 绑定未变化时幂等短路：不 bump `updatedAt`、不重写文件。
+   */
+  def setGroupBinding(id: String, group: Option[BotGroupInfo]): IO[Either[String, BotRecord]] =
+    IO.blocking {
+      ioLock.lock()
+      try
+        val existing = readAllSync()
+        existing.find(_.id == id) match
+          case None => Left(s"Bot not found: $id")
+          case Some(cur) =>
+            val cleaned = group.map { g =>
+              g.copy(
+                conversationId = g.conversationId.trim,
+                title = g.title.trim,
+                displayName = g.displayName.trim,
+                hostDeviceId = g.hostDeviceId.map(_.trim).filter(_.nonEmpty)
+              )
+            }
+            cleaned match
+              case Some(info) if info.conversationId.isEmpty =>
+                Left("Group conversationId must not be empty")
+              case next if next == cur.group => Right(cur)
+              case next =>
+                val updated = cur.copy(group = next, updatedAt = System.currentTimeMillis())
+                writeAllSync(existing.map(b => if b.id == id then updated else b))
+                Right(updated)
       finally ioLock.unlock()
     }
 

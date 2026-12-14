@@ -5,36 +5,40 @@
 
 ## 批 1 · 服务端（`D:\stand\link-server`，与批 0 并行）
 
-- [ ] 新增 `group_bots` 表与两条部分唯一索引（群内活动态显示名唯一；`(owner_user_id,bot_id)` 非 removed 唯一），加性迁移不改既有表。验收：`GBP-SCN-001`、`GBP-SCN-002`。
-- [ ] 新增 `group_bot_events` 表（5 种 `kind` 的 CHECK），不动 `group_member_events` 的 6 值 CHECK。验收：`GBP-SCN-003`、`GBP-SCN-006`。
-- [ ] 实现两阶段 API：申请、批准、激活、移除、名册（`GET …/bots`）、对账（`GET /api/my-group-bots`）、档案（`PATCH`）；全部复用 `group_gate` 的错误码族。定案 3：默认 Bot 同走两阶段且**必须显式**群内显示名（缺 `displayName` ⇒ `422`）；定案 4：移除权覆盖他人创建的 Bot，档案修改仍仅创建者。验收：`GBP-SCN-003`、`GBP-SCN-005`、`GBP-SCN-028`、`GBP-SCN-006`。
-- [ ] 实现 7 天失效懒判与 `bot_invite_expired` 记账。验收：`GBP-SCN-004`。
-- [ ] 在退群/踢人/解散三处的同一事务内实现级联移除，验证解散不因单点失败回滚。验收：`GBP-SCN-007`。
-- [ ] `messages` 加性四列并把 `insert_message_bound` 扩为唯一写入点（含 `sender_bot*` 与 `mentions_json`）。验收：`GBP-SCN-013`。
-- [ ] 在 `group_send_message` 冻结序链尾追加两步（`senderBot` 归属、`mentions` 补全与清洗），不改既有 7 步位置；`origin=user` 带 `senderBot` 判 `422`；带 `senderBot` 的行**强制清空** `mentions`（定案 1：Bot 不得互相 `@`）。验收：`GBP-SCN-008`、`GBP-SCN-010`、`GBP-SCN-011`、`GBP-SCN-029`。
-- [ ] `message_new_payload` 加两个条件键（有值才出现），钉住纯人类消息仍为 8 键；实时与回放共用同一构造器。验收：`GBP-SCN-012`、`GBP-SCN-013`。
-- [ ] `group_summaries` 单点加性输出 `@Bot ×N` 计数与 `latestBotEvent`；同步 bootstrap 的 `groups[]` 行。验收：`GBP-SCN-001`。
-- [ ] 文本兜底解析与前端同语义（最长匹配 + 边界），歧义不报错。验收：`GBP-SCN-009`。
+- [x] 新增 `group_bots` 表与两条部分唯一索引（群内活动态显示名唯一；`(owner_user_id,bot_id)` 非 removed 唯一），加性迁移不改既有表。验收：`GBP-SCN-001`、`GBP-SCN-002`。（link-server `feat/group-bot-server-20261214` @ 613e217，2026-12-14；group_bot_test 16/16，全量 723/0）
+- [x] 新增 `group_bot_events` 表（5 种 `kind` 的 CHECK），不动 `group_member_events` 的 6 值 CHECK。验收：`GBP-SCN-003`、`GBP-SCN-006`。
+- [x] 实现两阶段 API：申请、批准、激活、移除、名册（`GET …/bots`）、对账（`GET /api/my-group-bots`）、档案（`PATCH`）；全部复用 `group_gate` 的错误码族。定案 3：默认 Bot 同走两阶段且**必须显式**群内显示名（缺 `displayName` ⇒ `422`）；定案 4：移除权覆盖他人创建的 Bot，档案修改仍仅创建者。验收：`GBP-SCN-003`、`GBP-SCN-005`、`GBP-SCN-028`、`GBP-SCN-006`。
+- [x] 实现 7 天失效懒判与 `bot_invite_expired` 记账。验收：`GBP-SCN-004`。（过期 = state→removed('system:expired') + 事件，Expired 早退先 COMMIT 再答 410）
+- [x] 在退群/踢人/解散三处的同一事务内实现级联移除，验证解散不因单点失败回滚。验收：`GBP-SCN-007`。
+- [x] `messages` 加性四列并把 `insert_message_bound` 扩为唯一写入点（含 `sender_bot*` 与 `mentions_json`）。验收：`GBP-SCN-013`。（sender_bot_id/name 两列已在 main 8ca842f 落地，本批补 sender_bot_owner/mentions_json 两列并扩写入点至 11 参）
+- [x] 在 `group_send_message` 冻结序链尾追加两步（`senderBot` 归属、`mentions` 补全与清洗），不改既有 7 步位置；`origin=user` 带 `senderBot` 判 `422`；带 `senderBot` 的行**强制清空** `mentions`（定案 1：Bot 不得互相 `@`）。验收：`GBP-SCN-008`、`GBP-SCN-010`、`GBP-SCN-011`、`GBP-SCN-029`。
+- [x] `message_new_payload` 加两个条件键（有值才出现），钉住纯人类消息仍为 8 键；实时与回放共用同一构造器。验收：`GBP-SCN-012`、`GBP-SCN-013`。
+- [x] `group_summaries` 单点加性输出 `@Bot ×N` 计数与 `latestBotEvent`；同步 bootstrap 的 `groups[]` 行。验收：`GBP-SCN-001`。
+- [x] 文本兜底解析与前端同语义（最长匹配 + 边界），歧义不报错。验收：`GBP-SCN-009`。
 
 ## 批 0 · 只读 CLI（与批 1 并行；字段名与批 1 一次对齐）
 
-- [ ] 从 `SocialHistoryStore` 抽出共用查询面，`convs`/`read`/`search` 直接映射既有函数，不新增 SQL 路径。验收：`GBP-SCN-023`。
-- [ ] 新增 `mentions` 查询（本地库今天没有），实现一次、工具与 CLI 共用。验收：`GBP-SCN-023`。
-- [ ] `stand messages` 子命令注册：保留裸命令与 `query` 默认动作不变，新增四子命令。验收：`GBP-SCN-023`。
-- [ ] 只读连接 + `SocialReadAudit(source=cli)`；`--json` 与 `SocialRead` 同形。验收：`GBP-SCN-024`。
-- [ ] 本地 `social.db` 加性迁移：`mentions_json`、`roster_group_bots`（schema 3，`columnExists` 补列套路）。验收：`GBP-SCN-023`。
+> 落地分支：`feat/group-bot-cli-20261214` @ `cc2add9e5c5d97d89f9d9fbcfe82b79abea109ff`（tip 实为 `db8409f18`，多一笔纯 scalafmt 提交；基线 feat/base `4365d179a`，干净树开工收尾一致）。**已合入：feat/base = `729d6216`（`--no-ff`，双父 `4365d179a` + `db8409f18`；合并树 compile / Test compile 绿、scalafmtCheckAll 零红、受影响 7 spec 90/90、node --test 163/144/19 同集）**。证据：affected spec 66/66 → 90/90，`MessagesSocialCommandsSpec` 8/8，compile / Test compile 绿，scalafmtCheckAll 零红（批 0 evidence `verification-summary.md`）。
+
+- [x] 从 `SocialHistoryStore` 抽出共用查询面，`convs`/`read`/`search` 直接映射既有函数，不新增 SQL 路径。验收：`GBP-SCN-023`。（`convs`→`listOfflineConversations` `SocialHistoryStore.scala:991`、`read`→`listMessagesWindow` `:510`、`search`→`searchMessages` `:692`；CLI JSON 与 `SocialReadTool.call` 同形逐字节相等——read 四游标 + list_conversations + search_messages 三面）
+- [x] 新增 `mentions` 查询（本地库今天没有），实现一次、工具与 CLI 共用。验收：`GBP-SCN-023`。（唯一实现 = `SocialHistoryStore.queryMentions` `SocialHistoryStore.scala:902`；bot/owner 两侧精确过滤，`--state` 按名册缓存 state 过滤，refs 形态 `{ownerUserId,botId}`）
+- [x] `stand messages` 子命令注册：保留裸命令与 `query` 默认动作不变，新增四子命令。验收：`GBP-SCN-023`。（`MessagesCommand.scala:28` `subcommands = List(Query, ConvList, Read, Search, Mentions)`，`defaultSubcommand=Some("query")`，四子命令离线归类）
+- [x] 只读连接 + `SocialReadAudit(source=cli)`；`--json` 与 `SocialRead` 同形。验收：`GBP-SCN-024`。（四子命令走只读连接，每次落 `SocialReadAudit.recordCli` `SocialReadAudit.scala:129` / `MessagesCommand.scala:127`；全库逐表快照不变 + social.db mtime 不变；失败路径落 `status=error`）
+- [x] 本地 `social.db` 加性迁移：`mentions_json`、`roster_group_bots`（schema 3，`columnExists` 补列套路）。验收：`GBP-SCN-023`。（迁移只走引擎写路径 `runDdl` `SocialHistoryStore.scala:215`，`mentions_json` 补列 `:227-228`，`roster_group_bots` 表 `:121-133` 主键 `(conversation_id, owner_user_id, bot_id)`；CLI 只读连接不迁移，schema 2 旧库 mentions 查询空结果不崩溃；二次打开幂等）
 
 ## 批 2 · 引擎（依赖批 1）
 
-- [ ] `BotRecord` 加性 `group` 字段与 `SessionMeta.bridges["neblink-group"]` 绑定写入，启动用 `GET /api/my-group-bots` 对账；真源在服务端。验收：`GBP-SCN-014`。
-- [ ] 所有者直聊只读态：入群关闭直接输入、保留入口与历史；转交/`@Bot`/派活/Mail 不受影响；出群恢复。验收：`GBP-SCN-014`、`GBP-SCN-016`。
-- [ ] 群桥注入：在补拉后的 `MessageSummary` 上判定并调用 `handleBridgeMessage`，不得旁路第二注入点。验收：`GBP-SCN-015`。
-- [ ] **前文附带（定案 5，批 2 核心交付）**：在唯一注入点内拼装「上下文块 + 触发消息本体」，从本地 `social.db` 取同群、早于触发消息的最近 N 条（默认 N=10），排除触发消息自身/Bot 行/系统事件行/空正文；单条截断 500、总量 4000 且块尾标注省略数；无有效消息则不出空块；不改服务端协议字段。验收：`GBP-SCN-026`、`GBP-SCN-027`。
-- [ ] 出群回复：`sendGroupAsAgent` 带 `senderBot`，超 4000 字按段切分并保持段序。验收：`GBP-SCN-015`。
-- [ ] ⚠ 为群桥提供「预授权直发」路径：跳过逐条确认（裁定 B），**不改** `FriendMessagingGuard` 的 20/h 与 60/h 数值、不新增桶。验收：`GBP-SCN-015`（与 `design.md` D4 的风险项一致）。
-- [ ] 触发幂等台账 `bot_group_triggers`（`message_id` 主键、`injected|missed|failed`）与 30 分钟补触发窗口。验收：`GBP-SCN-017`、`GBP-SCN-019`。
-- [ ] Bot 自发消息与 `senderBot` 行不触发。验收：`GBP-SCN-018`。
-- [ ] 群绑定校验：`SocialRead` 对 `bot-sess-*` 已授权，无需新开权限，只需限制到已绑定群。验收：`GBP-SCN-014`。
+> 落地分支：`feat/group-bot-impl-20261214`（存储层 `df4158807`、wire 面 `daa15ce6a`、引擎+接线 `4d6603b96`、测试 `4830185ac`；基线 feat/base `99af5c3ea` 已并 `36bc6453e`）。验收 = `GroupBotBridgeSpec` 19/19 + 四门禁（compile / Test-compile / scalafmtCheckAll / scalafix --check）全绿，证据落 `.stand/tmp/task-4764-9fed0a60/`。
+
+- [x] `BotRecord` 加性 `group` 字段与 `SessionMeta.bridges["neblink-group"]` 绑定写入，启动用 `GET /api/my-group-bots` 对账；真源在服务端。验收：`GBP-SCN-014`。（`BotRecord.group` BotStore.scala:110、`setGroupBinding` :395 幂等短路；对账器 `GroupBotReconciler.reconcile` GroupBotBridge.scala:189（名册整表替换 `upsertRosterGroupBots` SocialHistoryStore.scala:990、active 写绑定+桥、removed/无行清空、幂等短路）；端口降级缺省 ports.scala:443 + FriendService.scala:1889；装配 GatewayMain.scala:2487（setBridge=`updateSessionBridge` SessionStore.scala:1985）、对账循环 GatewayMain.scala:3528（启动即跑 + 60s 周期，GBP-SCN-016 中途移出传播）；spec `GroupBotBridgeSpec` GBP-SCN-014/016/025 三用例）
+- [x] 所有者直聊只读态：入群关闭直接输入、保留入口与历史；转交/`@Bot`/派活/Mail 不受影响；出群恢复。验收：`GBP-SCN-014`、`GBP-SCN-016`。（判据 `GroupBotReadOnly.isReadOnly` GroupBotBridge.scala:153（bridges+绑定两侧缺一即恢复）；闸 `groupBotReadonlyBot` WebSocketRoutes.scala:4299，控制台腿 `dispatchUserText` :4332 + typeless 腿 :3618，拒收不落盘不注入、WARN `group_bot_readonly_input_refused`；spec GroupBotReadOnly 六态用例）
+- [x] 群桥注入：在补拉后的 `MessageSummary` 上判定并调用 `handleBridgeMessage`，不得旁路第二注入点。验收：`GBP-SCN-015`。（判定 `GroupBotTriggerEngine.evaluateOne` GroupBotBridge.scala:299（mentions 本机 owner+绑定本群+本机托管+角色闸）；缝 = FriendService 落库后 `onGroupMessagesPulled` GatewayMain.scala:2469（dispatchPull FriendService.scala:1410 + harvester :180 两路）；注入缝晚绑定 `wireGroupBotInject` GatewayMain.scala:3205 → `handleBridgeMessage`（`BridgeOrigin("neblink-group","群聊",None)`），与飞书/telegram 桥同一条路；spec GBP-SCN-015 用例断言注入体）
+- [x] **前文附带（定案 5，批 2 核心交付）**：在唯一注入点内拼装「上下文块 + 触发消息本体」，从本地 `social.db` 取同群、早于触发消息的最近 N 条（默认 N=10），排除触发消息自身/Bot 行/系统事件行/空正文；单条截断 500、总量 4000 且块尾标注省略数；无有效消息则不出空块；不改服务端协议字段。验收：`GBP-SCN-026`、`GBP-SCN-027`。（`contextBlock` GroupBotBridge.scala:77（`ContextN=10` :45、`SingleCap=500`/`truncateBody` :66、`BlockCap=4000` 从最早丢弃+块尾省略数、空→None）、`injectBody` :106；取数 `groupContextBefore` SocialHistoryStore.scala:1093（`sender_bot IS NULL AND kind='text' AND body≠''`，正序返回）；装配 `buildContent` GroupBotBridge.scala:342；spec GBP-SCN-026/027 纯函数用例）
+- [x] 出群回复：`sendGroupAsAgent` 带 `senderBot`，超 4000 字按段切分并保持段序。验收：`GBP-SCN-015`。（出群回复桥 `GroupBotReplyBridge` nebflow/social/GroupBotReplyBridge.scala（textDelta 缓冲 / done `OutputBlock.extractGated` 单源提取 / interrupted·retryStatus 清缓冲 / 路由现读 `BotStore.group` 出群自动停路），注册 GatewayMain.scala:3527；直发 `sendGroupBridgeReply` FriendService.scala:1971 → `splitSegments` GroupBotBridge.scala:118（段落聚合+硬切保序）→ `doSendGroup` FriendService.scala:2041 逐段 `clientMsgId=<base>-<n>` 透传 `sendGroupMessage` NeblinkClient.scala:1050；`senderBot` 身份随 wire（出站白名单已含）；spec 分段保序+段序号用例）
+- [x] ⚠ 为群桥提供「预授权直发」路径：跳过逐条确认（裁定 B），**不改** `FriendMessagingGuard` 的 20/h 与 60/h 数值、不新增桶。验收：`GBP-SCN-015`（与 `design.md` D4 的风险项一致）。（`sendGroupBridgeReply` FriendService.scala:1971：`guard.trySend` **一次回复一个令牌**（多段不放大），`off` 档直拒、限速不降级确认卡；`FriendMessagingGuard` 缺省 20/h·60/h 原值未动 FriendService.scala:2877-2878；spec 行为实测（per-friend=2 桶 2 笔×2 段放行、第 3 笔拒）+ 20/h·60/h 数值钉子用例）
+- [x] 触发幂等台账 `bot_group_triggers`（`message_id` 主键、`injected|missed|failed`）与 30 分钟补触发窗口。验收：`GBP-SCN-017`、`GBP-SCN-019`。（`reserveGroupTrigger` SocialHistoryStore.scala:1034（INSERT OR IGNORE 单触发）、`markGroupTriggerFailed` :1061、读面 `groupTriggerState` :1074；窗口 `ReTriggerWindowMs=30min` GroupBotBridge.scala:57，判定 GroupBotBridge.scala:299-327（窗外记 missed 不注入、注入失败翻 failed）；spec GBP-SCN-017/019 用例）
+- [x] Bot 自发消息与 `senderBot` 行不触发。验收：`GBP-SCN-018`。（引擎首判 `m.senderBot.isDefined → skip` GroupBotBridge.scala:301-303（服务端强制清空 Bot 行 mentions 的双保险，定案 1 引擎侧不另判——回归确认留批 4）；spec GBP-SCN-018 用例：跳过且零台账）
+- [ ] 群绑定校验：`SocialRead` 对 `bot-sess-*` 已授权，无需新开权限，只需限制到已绑定群。验收：`GBP-SCN-014`。（**本批令九项不含此条，未实施**——`SocialRead` 限制到已绑定群的读面收窄待作者另发令；现状 `SocialRead` 会话授权面逐字未动）
 
 ## 批 3 · 前端（依赖批 1、批 2）
 
@@ -56,7 +60,7 @@
 ## 五项定案（作者 2026-12-12 23:54 已闭合，无阻塞项）
 
 - [x] 定案 1 · Bot 之间**不能**互相 `@`：带 `senderBot` 的行强制清空 `mentions` → 落地在批 1（`GBP-SCN-029`）。
-- [x] 定案 2 · 问题卡**全题答完自动送回** + 保留「提前送回」；同题**先答先得** → 落地在批 1（`GBP-SCN-020`、`GBP-SCN-022`）。
+- [x] 定案 2 · 问题卡**全题答完自动送回** + 保留「提前送回」；同题**先答先得**。**规格已定案（2026-12-12 23:54），落地拆分**：服务端先答先得裁决（后到者 `409 already_answered`）= **批 1 补修 D9**（link-server）；群聊窗问题卡渲染 = **批 3**；「提前送回」完整交互与同题冲突提示 = **批 4**。（批 1 原条目误勾为整项落地批 1，复审 D5 更正；`GBP-SCN-020`、`GBP-SCN-022`）
 - [x] 定案 3 · 默认 Bot **可以**入群，仍须两阶段审批 + **显式群内显示名** → 落地在批 1（`GBP-SCN-028`）。
 - [x] 定案 4 · 群主/管理员**可以移出**他人创建的 Bot；改档案仍仅创建者 → 落地在批 1（`GBP-SCN-006`）。
 - [x] 定案 5 · `@Bot` 触发**固定附带前 N 条**（推翻原「不附带」默认）→ 落地在**批 2**（`GBP-SCN-026`、`GBP-SCN-027`）。

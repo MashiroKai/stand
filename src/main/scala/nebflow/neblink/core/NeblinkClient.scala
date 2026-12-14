@@ -898,6 +898,16 @@ class NeblinkClient(
   def listGroups: IO[Either[String, List[GroupSummary]]] =
     withSessionJson[List[GroupSummary]]("GET", "/api/groups", "")
 
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：`GET /api/my-group-bots`
+   * 对账面 —— 本账号名下所有群 Bot 名册行（**全部 state**：`removed` 行正是清桥
+   * 绑定的信号，GBP-SCN-016），响应携带 `selfUserId`（鉴权身份，触发判定的
+   * `本机 owner` 判据数据源）。旧服务端无此路由 ⇒ `Left`（GBP-SCN-025：调用方
+   * 静默降级，不抛错、不写绑定）。
+   */
+  def myGroupBots: IO[Either[String, MyGroupBotsPage]] =
+    withSessionJson[MyGroupBotsPage]("GET", "/api/my-group-bots", "")
+
   /** keyset 分页拉消息（after=0 全量，limit 默认 50）。 */
   def listMessages(
     conversationId: String,

@@ -25,7 +25,14 @@ final class SocialHistoryHarvester(
   store: SocialHistoryStore,
   pageSize: Int = 100,
   maxPagesPerRun: Int = 500,
-  pageDelay: FiniteDuration = 50.millis
+  pageDelay: FiniteDuration = 50.millis,
+  /**
+   * 群聊 Bot 批2（design §7，2026-12-14）：每页落库后的**判定缝** —— harvest 是
+   * 上线补拉/历史回填的另一路到达（与 `FriendService.dispatchPull` 并行），30
+   * 分钟补触发窗（GBP-SCN-019）必须两路都进判定。生产 = `GroupBotTriggerEngine`
+   * 的 `onPulledMessages`；`None`（旧装配/测试）= 不判定，逐字现状。
+   */
+  onHarvested: Option[(String, List[MessageSummary]) => IO[Unit]] = None
 ):
   private val logger = LoggerFactory.getLogger(getClass)
 
@@ -125,12 +132,14 @@ final class SocialHistoryHarvester(
                     .flatMap {
                       case Left(e) => IO.pure(Left(e))
                       case Right(upserted) =>
-                        store.updateHarvestProgress(target.conversationId, maxId, harvestDone = isLastPage).flatMap {
-                          case Left(e) => IO.pure(Left(e))
-                          case Right(_) =>
-                            if isLastPage then IO.pure(Right((totalIngested + upserted, true, false)))
-                            else step(maxId, pages + 1, totalIngested + upserted)
-                        }
+                        // 群聊 Bot 批2（design §7）：落库后交触发判定（与 dispatchPull 同一缝）。
+                        onHarvested.traverse_(cb => cb(target.conversationId, valid)) *>
+                          store.updateHarvestProgress(target.conversationId, maxId, harvestDone = isLastPage).flatMap {
+                            case Left(e) => IO.pure(Left(e))
+                            case Right(_) =>
+                              if isLastPage then IO.pure(Right((totalIngested + upserted, true, false)))
+                              else step(maxId, pages + 1, totalIngested + upserted)
+                          }
                     }
               }
           }

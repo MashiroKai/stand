@@ -5,8 +5,8 @@ import cats.syntax.all.*
 import nebflow.core.processor.{KillGate, KillGateJudge}
 import nebflow.llm.ProviderRegistry
 import nebflow.llm.kernel.{KernelCallSites, LlmKernel}
-import nebflow.shared.{Defaults, Message, MessageRole, NebflowLogger}
 import nebflow.shared.killgate.KillPermit
+import nebflow.shared.{Defaults, Message, MessageRole, NebflowLogger}
 
 import scala.concurrent.duration.*
 

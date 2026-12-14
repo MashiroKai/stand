@@ -3,8 +3,7 @@ package nebflow.core
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.search.SearchIndexService
-import nebflow.shared.ChatMessageIdentity
-import nebflow.shared.SessionScope
+import nebflow.shared.{ChatMessageIdentity, SessionScope}
 
 import java.security.MessageDigest
 import java.sql.{Connection, DriverManager, PreparedStatement, ResultSet}

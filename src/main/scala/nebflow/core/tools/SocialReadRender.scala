@@ -1,8 +1,7 @@
 package nebflow.core.tools
 
-import io.circe.Json
-import io.circe.JsonObject
 import io.circe.syntax.*
+import io.circe.{Json, JsonObject}
 import nebflow.core.{SocialMentionHit, SocialMentionRef}
 import nebflow.shared.SocialMessageLocator
 

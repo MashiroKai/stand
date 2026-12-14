@@ -8,9 +8,9 @@
 
 package nebflow.core
 
-import nebflow.neblink.core.SenderBotIdentity
 import cats.effect.IO
-import io.circe.{Json, JsonObject}
+import io.circe.{Encoder, Json, JsonObject}
+import nebflow.neblink.core.{FriendCodecs, SenderBotIdentity}
 import nebflow.shared.*
 
 import java.nio.file.Path
@@ -367,6 +367,17 @@ final case class SocialMentionRef(ownerUserId: String, botId: String)
 object SocialMentionRef:
 
   /**
+   * `mentions_json` 编码单点 —— 与 [[decodeJson]] 同一 wire 形态（camelCase
+   * `[{ownerUserId,botId}]`，服务端 `MentionRef` 同源；无 derive codec —— 手写）。
+   */
+  given Encoder[SocialMentionRef] = Encoder.instance { r =>
+    Json.obj(
+      "ownerUserId" -> Json.fromString(r.ownerUserId),
+      "botId" -> Json.fromString(r.botId)
+    )
+  }
+
+  /**
    * `mentions_json` 解码单点（camelCase wire 键，无 derive codec —— 手写解析）。
    * 损坏/缺键的 ref 丢弃、不抛 —— 列值是服务端权威数据的本地镜像，坏行按
    * 「无提及」降级（历史行零风险）。
@@ -422,6 +433,15 @@ trait FriendServicePort:
     body: String,
     senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, String]]
+
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：`GET /api/my-group-bots`
+   * 名册对账面 —— 本账号名下全部 state 的群 Bot 行 + 鉴权 `selfUserId`。旧服务端
+   * 无该路由 ⇒ `Left`（GBP-SCN-025：调用方静默降级，不抛错、不写绑定）。
+   * 默认实现 = 未接线（离线 fake / 旧装配），与上方会话面缺省同律。
+   */
+  def myGroupBots: IO[Either[String, FriendCodecs.MyGroupBotsPage]] =
+    IO.pure(Left("my-group-bots unavailable"))
   def listFriends: IO[Either[String, FriendListResponse]]
 
   def listConversationEntries: IO[Either[String, List[SocialConversationEntry]]] =

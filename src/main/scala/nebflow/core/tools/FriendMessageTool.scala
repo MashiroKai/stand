@@ -5,8 +5,8 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.*
-import nebflow.shared.*
 import nebflow.neblink.core.SenderBotIdentity
+import nebflow.shared.*
 
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter

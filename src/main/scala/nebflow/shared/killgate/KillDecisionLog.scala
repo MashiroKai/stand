@@ -2,6 +2,7 @@ package nebflow.shared.killgate
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardOpenOption}
+
 import scala.util.control.NonFatal
 
 /**

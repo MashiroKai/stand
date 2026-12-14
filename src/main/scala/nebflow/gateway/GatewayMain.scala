@@ -2360,6 +2360,49 @@ object GatewayMain extends IOApp:
                                                         ) *> IO.pure(nebflow.neblink.social.ProfileDescriptions.empty)
                                                       }
                                                       .unsafeRunSync()
+                                                  // ── 群聊 Bot 通道共享件（group-bot 批2，2026-12-14，design §6/§7）──
+                                                  // 唯一 SocialHistoryStore 实例：FriendService（补拉落库）与
+                                                  // GroupBotTriggerEngine（触发判定/幂等台账）同库同实例（SQLite
+                                                  // 单写者口径，不造第二份连接语义）。selfUserIdRef 由对账器
+                                                  // 成功后写入（GBP-SCN-025 降级时保持 None ⇒ owner 判据不可判
+                                                  // ⇒ 恒不触发，与降级语义同向）。inject 缝晚绑定：locally 块
+                                                  // set 成 wsRoutes.handleBridgeMessage（GBP-SCN-015 唯一注入点，
+                                                  // wsRoutesHolder 同款桥）。
+                                                  val groupBotHistoryStore =
+                                                    new nebflow.neblink.social.SocialHistoryStore(() =>
+                                                      PathUtil.dataRoot
+                                                    )
+                                                  val groupBotSelfUserIdRef: cats.effect.Ref[IO, Option[String]] =
+                                                    cats.effect.Ref.unsafe(None)
+                                                  val groupBotInjectRef: cats.effect.Ref[IO, Option[
+                                                    (String, String, Option[String]) => IO[Unit]
+                                                  ]] = cats.effect.Ref.unsafe(None)
+                                                  val groupBotLocalDeviceId =
+                                                    nebflow.social.InstanceRoleStore
+                                                      .defaultReadBinding(PathUtil.dataRoot)
+                                                      .toOption
+                                                      .map(_.deviceId)
+                                                  val groupBotTitleOf: String => IO[String] = convId =>
+                                                    groupBotHistoryStore.listRosterGroups().map {
+                                                      case Right(rows) =>
+                                                        rows.find(_.groupId == convId).map(_.title).getOrElse(convId)
+                                                      case Left(_) => convId
+                                                    }
+                                                  val groupBotTriggerEngine =
+                                                    new nebflow.neblink.social.GroupBotTriggerEngine(
+                                                      groupBotHistoryStore,
+                                                      nebflow.core.BotStore.default,
+                                                      groupBotSelfUserIdRef,
+                                                      roleAllows = () =>
+                                                        nebflow.social.InstanceRoleStore
+                                                          .allowsSocialChannels(PathUtil.dataRoot),
+                                                      localDeviceId = groupBotLocalDeviceId,
+                                                      titleOf = groupBotTitleOf,
+                                                      inject = (sid, content, senderName) =>
+                                                        groupBotInjectRef.get.flatMap(
+                                                          _.fold(IO.unit)(f => f(sid, content, senderName))
+                                                        )
+                                                    )
                                                   val friendService = nebflow.neblink.core.NeblinkWiring.friendService(
                                                     tsDiscovery.currentClient,
                                                     amConfig,
@@ -2418,7 +2461,17 @@ object GatewayMain extends IOApp:
                                                     },
                                                     // 件一（2026-11-02）：双描述本地态（boot 读出的一份）。
                                                     descriptions = profileDescriptions,
-                                                    remarkSync = friendRemarkSync
+                                                    remarkSync = friendRemarkSync,
+                                                    // group-bot 批2（design §6/§7）：共享 historyStore（与触发
+                                                    // 引擎同一实例）+ 落库后判定缝（唯一触发判定入口；幂等台账
+                                                    // 在缝另一侧，重复投递不会双注入）。
+                                                    historyStore = groupBotHistoryStore,
+                                                    onGroupMessagesPulled = Some(
+                                                      (
+                                                        cid: String,
+                                                        msgs: List[nebflow.neblink.core.MessageSummary]
+                                                      ) => groupBotTriggerEngine.onPulledMessages(cid, msgs)
+                                                    )
                                                   )
                                                   // A2A 一期（#290 域 A）：SendMessage 工具接线——
                                                   // 授权仅 Nebula agent.json 声明（作者特批 2026-08-28），
@@ -2427,6 +2480,33 @@ object GatewayMain extends IOApp:
                                                   // Left("Not logged in") 表达；工具侧 `service match None`
                                                   // 兜底保留）。
                                                   FriendMessageTool.initialize(friendService)
+                                                  // ── group-bot 批2（design §6）：对账器 + 出群回复桥 ──
+                                                  // Reconciler = 唯一写 `BotRecord.group` 与
+                                                  // `bridges["neblink-group"]` 的入口（GBP-SCN-014）；写缝 =
+                                                  // SessionMeta.bridges（Some=写键 / None=移除键）。
+                                                  val groupBotReconciler =
+                                                    new nebflow.neblink.social.GroupBotReconciler(
+                                                      myGroupBots = friendService.myGroupBots,
+                                                      historyStore = groupBotHistoryStore,
+                                                      botStore = nebflow.core.BotStore.default,
+                                                      setBridge = (sid, cfg) =>
+                                                        sessionStore.updateSessionBridge(
+                                                          sid,
+                                                          nebflow.neblink.social.GroupBotBridge.BridgeKey,
+                                                          cfg
+                                                        ),
+                                                      titleOf = groupBotTitleOf,
+                                                      localDeviceId = groupBotLocalDeviceId,
+                                                      selfUserIdRef = groupBotSelfUserIdRef
+                                                    )
+                                                  // 出群回复桥：Bot turn 文本腿经 sendGroupBridgeReply 预授权
+                                                  // 直发（限速桶沿用 FriendMessagingGuard，20/h·60/h 数值不动）。
+                                                  val groupBotReplyBridge = new nebflow.social.GroupBotReplyBridge(
+                                                    nebflow.core.BotStore.default,
+                                                    groupBotLocalDeviceId,
+                                                    (groupId, body, senderBot) =>
+                                                      friendService.sendGroupBridgeReply(groupId, body, senderBot)
+                                                  )
                                                   // relay tunnel 装配（2026-09-11 常驻）：不再由 boot 期
                                                   // 的 neblinkClient 快照门住 —— 全新 home 也要有隧道
                                                   // 对象，否则用户登录后 relay/事件推送永远不出现。
@@ -3118,6 +3198,34 @@ object GatewayMain extends IOApp:
                                                                           )
                                                                         )
                                                                       case None => IO.unit
+                                                                    // group-bot 批2（GBP-SCN-015 唯一注入点）：触发注入缝晚绑定
+                                                                    // —— 与飞书/telegram 桥同一 handleBridgeMessage 入口（marker
+                                                                    // 块/落盘/派发全走同一条路），channelId = "neblink-group"，
+                                                                    // 第三参发言人显示名直接作 senderId（source-marker 发送方面）。
+                                                                    val wireGroupBotInject = wsRoutesHolder match
+                                                                      case Some(wsRoutes) =>
+                                                                        groupBotInjectRef.set(
+                                                                          Some(
+                                                                            (
+                                                                              sessionId: String,
+                                                                              content: String,
+                                                                              senderName: Option[String]
+                                                                            ) =>
+                                                                              wsRoutes.handleBridgeMessage(
+                                                                                sessionId,
+                                                                                content,
+                                                                                senderName,
+                                                                                origin = Some(
+                                                                                  BridgeOrigin(
+                                                                                    "neblink-group",
+                                                                                    "群聊",
+                                                                                    None
+                                                                                  )
+                                                                                )
+                                                                              )
+                                                                          )
+                                                                        )
+                                                                      case None => IO.unit
                                                                     val wireSessionEnsurer = wsRoutesHolder match
                                                                       case Some(routes) =>
                                                                         sharedResources.ensureSessionActorRef.set(
@@ -3131,7 +3239,8 @@ object GatewayMain extends IOApp:
                                                                           .start
                                                                           .void
                                                                       case None => IO.unit
-                                                                    wireBridge *> wireSessionEnsurer *> wireRootResume *>
+                                                                    wireBridge *> wireSessionEnsurer *>
+                                                                      wireGroupBotInject *> wireRootResume *>
                                                                       phaseRef.set(GatewayReadiness.Phase.Ready.wire) *>
                                                                       liveAppRef.set(Some(readyApp)) *> (for
                                                                         _ <- logger.info(
@@ -3412,6 +3521,18 @@ object GatewayMain extends IOApp:
                                                                                 .dispatchAgentEvent(sid, json)
                                                                             )
                                                                         )
+                                                                        // group-bot 批2：出群回复桥注册（startAll 统一拉起；本桥
+                                                                        // 无 socket 面，start/stop 零副作用，agent 事件由上方 hub
+                                                                        // listener dispatchAgentEvent 推送）。
+                                                                        _ <- bridgeManager.register(groupBotReplyBridge)
+                                                                        // group-bot 批2（design §6 / GBP-SCN-016）：对账循环 ——
+                                                                        // 启动即跑 + 每 60s 重跑（中途被移出群 / removed 翻转必须
+                                                                        // 能传播到本地绑定与桥配置；单拍失败静默降级，下一拍再试）。
+                                                                        _ <- (groupBotReconciler
+                                                                          .reconcile()
+                                                                          .void
+                                                                          .handleErrorWith(_ => IO.unit) *> IO
+                                                                          .sleep(60.seconds)).foreverM.start.void
                                                                         _ <-
                                                                           bridgeManager.startAll.start *> healthMonitor
                                                                             .start()

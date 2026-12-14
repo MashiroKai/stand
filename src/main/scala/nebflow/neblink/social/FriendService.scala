@@ -163,12 +163,21 @@ final class FriendService(
    */
   descriptionsRef: Ref[IO, ProfileDescriptions] = Ref.unsafe[IO, ProfileDescriptions](ProfileDescriptions.empty),
   val historyStore: SocialHistoryStore = new SocialHistoryStore(() => nebflow.shared.PathUtil.dataRoot),
-  remarkSyncRef: Ref[IO, FriendRemarkSyncState] = Ref.unsafe[IO, FriendRemarkSyncState](FriendRemarkSyncState.empty)
+  remarkSyncRef: Ref[IO, FriendRemarkSyncState] = Ref.unsafe[IO, FriendRemarkSyncState](FriendRemarkSyncState.empty),
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §7）：补拉落库后的**判定缝**
+   * —— 实时触发拉取、warm 拉取、reconcile 补拉全部经 [[dispatchPull]] 落库后，
+   * 把派发成功的行交给托管设备侧触发判定（生产 = `GroupBotTriggerEngine` 的
+   * `onPulledMessages`；幂等台账 + 群绑定 + `@` 判定都在缝的另一侧）。`None`
+   * （测试 / 旧装配）= 不判定，逐字现状。无条件喂（引擎侧按绑定自过滤，
+   * 不依赖 kind 元数据的注册时序）。
+   */
+  onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
   private val logger = NebflowLogger.forName("nebflow.neblink.friends")
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
   private val harvestCancelRef = Ref.unsafe[IO, Boolean](false)
-  private val harvester = new SocialHistoryHarvester(historyStore)
+  private val harvester = new SocialHistoryHarvester(historyStore, onHarvested = onGroupMessagesPulled)
   private val remarkServerUnsupportedRef = Ref.unsafe[IO, Boolean](false)
   private val remarkUploadBusyRef = Ref.unsafe[IO, Boolean](false)
   private val CapabilityCacheTtlMs = 300_000L
@@ -1396,6 +1405,10 @@ final class FriendService(
           // 「推进而未派发」正是本批要修的病灶，绝不能在修复里复现。
           val newMark = (dispatched.map(_.id).toList ++ advanceable.toList).maxOption
           persistPulledMessages(conversationId, dispatched.toList) *>
+            // 群聊 Bot 批2（design §7）：落库后交托管设备侧触发判定（唯一缝；幂等
+            // 台账在缝另一侧，重复投递不会双注入）。空派发不喂（零噪音）。
+            (if dispatched.nonEmpty then onGroupMessagesPulled.traverse_(cb => cb(conversationId, dispatched.toList))
+             else IO.unit) *>
             dispatched.toList.traverse_(m => dispatchPulled(conversationId, m, oursHint)) *>
             newMark.traverse_(mk => guard.advanceAnchor(conversationId, mk)) *>
             // 行进终态从 guard **读回**（不靠本地推导）：日志行永远等于真实状态，
@@ -1872,6 +1885,10 @@ final class FriendService(
         else IO.pure(Left(err))
     }
 
+  /** 群聊 Bot 批2（design §6）：名册对账面（`GET /api/my-group-bots`）——真源在服务端。 */
+  override def myGroupBots: IO[Either[String, FriendCodecs.MyGroupBotsPage]] =
+    withClient(_.myGroupBots)
+
   /**
    * UI 直发的群消息（**用户身份**，无 agent 权限档位）——与 [[sendAsUser]] 同语义。
    *
@@ -1943,6 +1960,43 @@ final class FriendService(
           }
 
   /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6 / D4）：群桥回复的**预授权
+   * 直发** —— 裁定 B「入群即预授权、直发不逐条确认」：**跳过逐条确认卡**；限速
+   * **沿用** `FriendMessagingGuard` 桶（per-target 20/h + 全局 60/h，🔴 不新增桶、
+   * 数值不动 —— D4 风险项原样），超限 ⇒ 显式 `Left`（调用方落日志丢弃，绝不降级
+   * 确认卡）。超 4000 字按段切分（[[GroupBotBridge.splitSegments]]）保持段序，
+   * 段序以 `client_msg_id` 前缀对齐（`<base>-<段序>`）；**一次回复只占一个限速
+   * 令牌**（切分是传输形态，不是多条消息）。`off` 档仍直拒（总闸优先于预授权）。
+   */
+  def sendGroupBridgeReply(
+    groupId: String,
+    body: String,
+    senderBot: Option[SenderBotIdentity] = None
+  ): IO[Either[String, Unit]] =
+    val segments = GroupBotBridge.splitSegments(body.trim)
+    if segments.isEmpty then IO.pure(Right(()))
+    else
+      config.mode match
+        case "off" => IO.pure(Left("User has disabled agent messaging"))
+        case _ =>
+          guard.trySend(groupId, System.currentTimeMillis()).flatMap {
+            case Left(reason) =>
+              logger.warn(
+                s"group_bridge_reply_rate_limited group=$groupId reason=$reason segments=${segments.size}"
+              )
+              IO.pure(Left(s"rate limited: $reason"))
+            case Right(()) =>
+              val base = java.util.UUID.randomUUID().toString
+              segments.zipWithIndex
+                .traverse { case (seg, i) =>
+                  doSendGroup(groupId, seg, senderBot, clientMsgId = Some(s"$base-${i + 1}"))
+                }
+                .map { results =>
+                  results.collectFirst { case Left(err) => Left(err) }.getOrElse(Right(()))
+                }
+          }
+
+  /**
    * 确认链（**群支镜像** of [[confirmOrSend]]）：三条 fail-closed 语义逐条同源
    * （无确认实现 ⇒ 显式失败；拒绝 ⇒ 不投递；确认链抛错 ⇒ **既不投递也不伪装成
    * 用户拒绝**），只有「打到哪」的日志标签不同（群会话 id）。
@@ -1987,7 +2041,10 @@ final class FriendService(
   private def doSendGroup(
     groupId: String,
     body: String,
-    senderBot: Option[SenderBotIdentity] = None
+    senderBot: Option[SenderBotIdentity] = None,
+    // 群聊 Bot 批2（design §6）：出群回复分段的段序对齐键 —— 段序以 client_msg_id
+    // 前缀对齐（`<base>-<段序>`）。加性可选，缺省 = 缺键（既有调用逐字不变）。
+    clientMsgId: Option[String] = None
   ): IO[Either[String, String]] =
     def finish(json: Json): IO[Either[String, String]] =
       val convId = json.hcursor.get[String]("conversationId").toOption
@@ -2010,7 +2067,9 @@ final class FriendService(
         IO.pure(Right("Message sent"))
     end finish
 
-    withClient(_.sendGroupMessage(groupId, body, origin = Some("agent"), senderBot = senderBot)).flatMap {
+    withClient(
+      _.sendGroupMessage(groupId, body, origin = Some("agent"), clientMsgId = clientMsgId, senderBot = senderBot)
+    ).flatMap {
       case Left(err) => IO.pure(Left(err))
       case Right((code, resp)) =>
         if code == 200 || code == 201 then
