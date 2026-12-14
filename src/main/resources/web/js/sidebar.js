@@ -73,6 +73,10 @@ import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // （account-hero-dedupe 批 2026-11-07）；本文件身份面零残留。
 // settings-ios-rows 批（2026-11-06 作者令）：设置页行/卡/chevron/动作钮的结构单点。
 import { setCard, setGroup, setNavRow, setRow } from './settingsRows.js';
+// 录音面板批 2a（2026-12-14）：设置页「录音转写引擎」节——多引擎配置 / 默认与备用 /
+// 测试连通（实测能力覆盖协议默认值）/ 凭据缺失与 45000030 分态提示。结构与交互单点
+// 归 js/recording/recordingEngineSettings.js，本节只给它在「通用」卡里留位置。
+import { renderRecordingEngineSection, initRecordingEngineSection } from './recording/recordingEngineSettings.js';
 // 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：设置面的
 // 重置/删除键不再自选图形（重置曾是纯文字、段删除曾是一个 `×` 字符），一律经
 // js/iconButtons.js 的语义键取图标——与面板行右槽的恢复/删除圆钮同一张表。
@@ -972,6 +976,7 @@ export function renderSettings() {
       )}
       ${renderWorkScheduleSection()}
       ${renderSttSection()}
+      ${renderRecordingEngineSection()}
       <div id="ttl-section-wrap">${renderTtlSection()}</div>
       ${setGroup(
         setRow({
@@ -1099,6 +1104,8 @@ export function renderSettings() {
   bindSettingsDisclosure(content);
   initWebSearchSettings();
   bindSettingsEvents(content, cfg);
+  // 录音转写引擎节（批 2a）：每次重渲重绑 + 读一次服务端配置（手机层同一份 DOM）。
+  initRecordingEngineSection(content);
   bindMigrationEvents(() => renderSettings());
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
   // module-side, repainted on every render and on `secrets-changed`.
