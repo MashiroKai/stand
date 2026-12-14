@@ -9,6 +9,7 @@ import nebflow.core.*
 import nebflow.core.delegate.DelegateRegistry
 import nebflow.core.entity.EntityLoader
 import nebflow.core.flow.MailQueueStore
+import nebflow.core.mail.SessionMailbox
 import nebflow.core.project.*
 import nebflow.shared.{MailQueueItem, NebflowLogger, *}
 
@@ -70,6 +71,10 @@ object MailTool extends Tool:
   //                          `device` tombstones — the schema key is deleted and the
   //                          engine does zero JSON-Schema validation => the stale key
   //                          still reaches call(), where one read line refuses it)
+  //   MAIL_TARGET_NOT_LIVE   the target session exists on disk but is not live and
+  //                          could NEITHER be cold-activated NOR durably retained in
+  //                          its session mailbox — nothing was delivered; the error
+  //                          names the cause and the retry advice
   // ============================================================
   val ErrTargetMissing: String = "MAIL_TARGET_MISSING"
   val ErrDeviceLegRetired: String = "MAIL_DEVICE_UNSUPPORTED"
@@ -82,6 +87,7 @@ object MailTool extends Tool:
   val ErrAskNotFound: String = "MAIL_ASK_NOT_FOUND"
   val ErrAskNotRoutable: String = "MAIL_ASK_NOT_ROUTABLE"
   val ErrAskUnavailable: String = "MAIL_ASK_UNAVAILABLE"
+  val ErrTargetNotLive: String = "MAIL_TARGET_NOT_LIVE"
 
   /** Project-address refusal (pure constructor, for direct spec testing). */
   private[tools] def projectTriggerUnsupportedError(address: String): ToolError =
@@ -1117,18 +1123,97 @@ Delivery follows recipient state (there is no delivery parameter to set):
       store.getSessionMeta(address).flatMap {
         case None => IO.pure(Left(unresolvableError(address, role)))
         case Some(meta) =>
-          liveActorOrActivate(address, res, sys, ctx).flatMap {
-            case Some(ref) =>
+          // 2026-12-14 生产事故修复（task-4802）：冷激活可能失败也可能**抛错**（此前
+          // os-lib 空段异常整腿报废、回报蒸发）。义务回报（作者令：转交任务结束回报
+          // 丢不得）在此三态分流：
+          //   激活成功 → sendMail 直投（ImmediateInput 经 InputLanding 落盘，崩溃安全）；
+          //   激活失败/异常 → SessionMailbox（回投底座）留存，目标下次激活时 W1 扫箱必注；
+          //   留存也失败 → 显式 MAIL_TARGET_NOT_LIVE（带原因与建议），绝不以裸异常出炉。
+          liveActorOrActivate(address, res, sys, ctx).attempt.flatMap {
+            case Right(Some(ref)) =>
               sendMail(ref, s"session ${address.take(8)}", message, blocks, eventType, ctx, sys)
-            case None =>
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"Session '$address' exists (${meta.name}) but could not be activated for Mail delivery."
-                  )
-                )
+            case Right(None) =>
+              retainForNextActivation(
+                address,
+                meta.name,
+                message,
+                blocks,
+                eventType,
+                ctx,
+                activationCause = "cold activation did not produce a live actor"
+              )
+            case Left(boom) =>
+              retainForNextActivation(
+                address,
+                meta.name,
+                message,
+                blocks,
+                eventType,
+                ctx,
+                activationCause = s"cold activation failed: ${boom.getMessage}"
               )
           }
+      }
+
+  /**
+   * 暂不活跃目标的持久留存（复用 SessionMailbox「回投」底座）：盘上唯一真源，
+   * 件落 `sessions/<sid>/mailbox/pending/`，目标会话任何唤醒点的首扫
+   * （AgentIdle.RecoverPersistedQueues → MailboxDrain.recoverSweep，W1）注入；
+   * 非 delegate 会话不被人工闸扣留（SessionResumption.requiresManual）。
+   * 留存成功 = 投递义务达成，诚实回报「已留存、下次激活注入」；留存失败 =
+   * 显式 [[ErrTargetNotLive]]（带原因与重试建议）。mailOnce 的 IO 错误在此
+   * 降级为 Failed（2026-12-14 事故的反面承诺：本腿绝不抛 os-lib 裸异常）。
+   */
+  private def retainForNextActivation(
+    address: String,
+    targetName: String,
+    message: String,
+    blocks: Option[List[ContentBlock]],
+    eventType: String,
+    ctx: ToolContext,
+    activationCause: String
+  ): IO[Either[ToolError, String]] =
+    val event = AgentCommand.ExternalEvent(
+      source = "mail",
+      eventType = eventType,
+      payload = message,
+      metadata = JsonObject(
+        "fromSession" -> Json.fromString(ctx.sessionId.getOrElse("")),
+        "retainedBecause" -> Json.fromString(activationCause)
+      ),
+      blocks = blocks
+    )
+    SessionMailbox
+      .mailOnce(
+        address,
+        event,
+        kind = "mail",
+        identity = s"mail-${ctx.sessionId.getOrElse("anon")}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString.take(8)}",
+        producer = "mail"
+      )
+      .handleErrorWith(e => IO.pure(SessionMailbox.MailResult.Failed(e.getMessage)))
+      .flatMap {
+        case SessionMailbox.MailResult.Enqueued(_) | SessionMailbox.MailResult.Coalesced(_) |
+            SessionMailbox.MailResult.AlreadyPresent =>
+          IO.pure(
+            Right(
+              s"Target session ${address.take(8)} ($targetName) is not live and could not be activated " +
+                s"($activationCause). The message was durably retained in its session mailbox and will be " +
+                "injected automatically at the session's next activation — delivery is pending, not lost. " +
+                "No further action is required."
+            )
+          )
+        case SessionMailbox.MailResult.Failed(cause) =>
+          IO.pure(
+            Left(
+              ToolError(
+                s"[$ErrTargetNotLive] Session ${address.take(8)} ($targetName) is not live, cold activation " +
+                  s"did not succeed ($activationCause), and durable mailbox retention also failed ($cause). " +
+                  "Nothing was delivered and nothing was retained. Retry after the target session becomes " +
+                  "active, or verify its session record and disk mailbox path, then send again."
+              )
+            )
+          )
       }
 
   /**
@@ -2514,7 +2599,15 @@ $message"""
           )
       }
       refOpt <- sessionOpt.traverse_ { session =>
-        val agentName = session.agentName.getOrElse("")
+        // 2026-12-14 生产 Mail 事故修复（task-4802）：转交方根会话（temp 会话）的
+        // `agentName=None` 是盘上常态，原 `getOrElse("")` 把空串送进
+        // `EntityLoader.loadAgent` ⇒ `agentsDir / ""` ⇒ os-lib PathError$InvalidSegment
+        // （`[] is not a valid path segment`）——目标不活跃的裸 UUID 投递整腿报废
+        // （热更重启清空注册表后大面积显形）。空名/空白按「无定制身份」解析，与
+        // root 会话恢复的 canonical 口径一致（WebSocketRoutes.resolveAgentDef /
+        // doSpawnRootAgent 的 `.getOrElse(RootAgentIdentity.Name)`）；运行期身份无虞：
+        // AgentSessionExecution 每轮经 BotIdentityResolver 按 sessionKind 重解析。
+        val agentName = session.agentName.map(_.trim).filter(_.nonEmpty).getOrElse(RootAgentName)
         for
           // P2: 权限桶锚点 = 调用方会话的 root 会话（团队挂载根已随团队退役消失；
           // 该锚点与节点/分发器注入同源，保证 InteractionRequest 仍渲染在 root 窗口）。
