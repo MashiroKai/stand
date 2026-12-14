@@ -29,7 +29,7 @@
 // 落盘 / 拖拽改尺寸状态机 / 画布专属帧（askNote*/askEdit*/handoffReceipt）。
 
 import { h } from './dom.js';
-import { startWorklineDots, thinkingWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
+import { startWorklineDots, thinkingWorklineItem, streamTextWorklineItem, startWorklineItem, worklineToolDetail, doneWorklineItem, failWorklineItem, removeWorkline } from './workline.js';
 import { askBubbleClass, chatComposerClass } from './chatUi.js';
 import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
 import { createIconsIn, extractOutputInner } from './utils.js';
@@ -755,6 +755,12 @@ export function createAskDialog(cfg) {
           startWorklineItem(view, s.askTool);
           if (s.askToolDetail) worklineToolDetail(view, s.askToolDetail);
         }
+        // 正文预览恢复（stream-visible 批 2026-12-14）：ask 正文在回合边界前只进
+        // 缓冲（防重连断句），重开窗/切卡时把已累积的最新一行立刻放回工作线——
+        // 否则要等下一枚 delta 才有可见过程（作者报的「等很久」正是这一窗）。
+        else if (s.askBufferedText) {
+          streamTextWorklineItem(view, s.askBufferedText);
+        }
       }
       // 落列后的跟随/计数由调用点经 settleCol/snapCol 单点决定（本函数只建 DOM）。
     },
@@ -838,7 +844,11 @@ export function createAskDialog(cfg) {
         const s = cfg.activeSession();
         if (s) {
           s.askWorklineView = { dom: { chat: host }, motionEnabled: () => true };
-          startWorklineDots(s.askWorklineView);
+          // 切会话/重开窗恢复腿（stream-visible 批 2026-12-14）：dots 的计时锚取
+          // 本回合事实（sentAt / 最后帧），否则重开窗后永远从 0s 起步——切窗回来
+          // 看到的「思考中」与真实已等时长脱节。
+          const turn = s.turn || null;
+          startWorklineDots(s.askWorklineView, (turn && (turn.sentAt || turn.lastFrameAt)) || Date.now());
         }
         return;
       }
@@ -1011,7 +1021,17 @@ export function createAskDialog(cfg) {
       dlg.settleCol([{ role: 'ai' }]); // 提示行 = 一条助手族消息（离底才计未读）
     },
 
-    /** 按会话的 busy 位重落发送/中断钮（切会话、宿主迁移后的补一拍；幂等）。 */
+    /**
+     * 按会话的 busy 位重落发送/中断钮（切会话、宿主迁移、状态轮询后的补一拍；
+     * 幂等）。
+     *
+     * stream-visible 批（2026-12-14，作者报「输入框的按钮状态不对」）：本函数
+     * 本身仍以内核 busy 位为唯一判据（turn.inflight 不能作判据——`askState` 回放
+     * 终态等直接收口腿只清 busy、不碰事实层，拿它判会把按钮钉在中止态）。缺的不是
+     * 第二个判据，而是**补拍时机**：状态行每秒重投影、服务端快照也会纠正回合
+     * 事实，按钮却只在切卡/宿主迁移两处落；现在 syncTurnStatus 每拍同源重落一次，
+     * 且切卡/开窗都会主动拉一次服务端状态（running ⇒ armTurn ⇒ busy）。
+     */
     setTurnChrome(s) {
       if (!turnToggle) return;
       if (s && s.busy) turnToggle.busy();
@@ -1124,6 +1144,14 @@ export function createAskDialog(cfg) {
           dlg.armTurn(entry);
           if (cfg.workline) {
             entry.askBufferedText = (entry.askBufferedText || '') + (msg.delta || '');
+            // 正文流式预览（stream-visible 批 2026-12-14）：缓冲契约（回合边界才落
+            // 气泡，防重连断句）不动，但过程面从首个 delta 起就有单行可见——与主窗
+            // 同一条工作线件，用户不再面对「已开始产出但界面完全静止」。
+            if (entry === cfg.activeSession() && dlg.isOpen()) {
+              if (!typingNode || !typingNode.isConnected) dlg.appendTyping();
+              const view = entry.askWorklineView;
+              if (view) streamTextWorklineItem(view, entry.askBufferedText);
+            }
             return consumed();
           }
           const last = entry.msgs[entry.msgs.length - 1];

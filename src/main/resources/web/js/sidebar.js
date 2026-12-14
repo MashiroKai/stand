@@ -54,6 +54,10 @@ import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
 import { applyReplayFace, isReportDisciplineFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
+// 切窗单行流式恢复（stream-visible-restore 批 2026-12-14）：工作线是流式期唯一
+// 可见过程面，切会话重放不会自动重建它——恢复腿只补「线上什么都没在跑」的那一档
+// （判据与补件实现都在 workline.js，本文件不另写一套）。
+import { ensureWorklineDots, startWorklineItem, streamTextWorklineItem, thinkingWorklineItem, worklineItemOf } from './workline.js';
 import { restoreFromStorage, loadMsgs } from './persistence.js';
 import { clearMemoryCache } from './memory.js';
 import { chatViews, setActiveView, activeView } from './chatView.js';
@@ -73,6 +77,10 @@ import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // （account-hero-dedupe 批 2026-11-07）；本文件身份面零残留。
 // settings-ios-rows 批（2026-11-06 作者令）：设置页行/卡/chevron/动作钮的结构单点。
 import { setCard, setGroup, setNavRow, setRow } from './settingsRows.js';
+// 录音面板批 2a（2026-12-14）：设置页「录音转写引擎」节——多引擎配置 / 默认与备用 /
+// 测试连通（实测能力覆盖协议默认值）/ 凭据缺失与 45000030 分态提示。结构与交互单点
+// 归 js/recording/recordingEngineSettings.js，本节只给它在「通用」卡里留位置。
+import { renderRecordingEngineSection, initRecordingEngineSection } from './recording/recordingEngineSettings.js';
 // 统一图标钮批（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：设置面的
 // 重置/删除键不再自选图形（重置曾是纯文字、段删除曾是一个 `×` 字符），一律经
 // js/iconButtons.js 的语义键取图标——与面板行右槽的恢复/删除圆钮同一张表。
@@ -87,7 +95,6 @@ import { toggleHTML, setToggleState } from './toggle.js';
 import { HHMM_RE, toMin, rangeTriggerHTML, paintRangeTrigger, attachTimeTriggers } from './timeWheel.js';
 import { authHeaders } from './flowHelpers.js';
 import { renderMigrationSection, refreshMigrationStatus, bindMigrationEvents } from './migrationPanel.js';
-import { mountDesktopWriteSection } from './desktopWriteSettings.js';
 import { preloadModelCapabilities, renderVisionBadge } from './modelCapabilities.js';
 import { renderAppearanceSection, bindAppearanceEvents } from './orbSettingsUI.js';
 // 骨架卡（audit ②27，2026-10-25）：初次进会话（历史未加载完）的 loading 占位泡。
@@ -566,7 +573,6 @@ let ttlAdvanceExpanded = false;
 /** 模型回退链节上一任卸载函数（配置面风格统一批②：renderSettings 重渲前
  *  先卸上一任 mountModelChainSection 的监听，不叠订阅）。 */
 let modelChainUnmount = /** @type {(() => void)|null} */ (null); let safetyDefaultUnmount = /** @type {(() => void)|null} */ (null);
-let desktopWriteUnmount = /** @type {(() => void)|null} */ (null);
 
 /** Backend defaults — mirrors ToolResultTtlConfig.parseStrict bounds. Used
  *  both for rendering before the first echo and for local pre-validation. */
@@ -972,6 +978,7 @@ export function renderSettings() {
       )}
       ${renderWorkScheduleSection()}
       ${renderSttSection()}
+      ${renderRecordingEngineSection()}
       <div id="ttl-section-wrap">${renderTtlSection()}</div>
       ${setGroup(
         setRow({
@@ -1008,10 +1015,6 @@ export function renderSettings() {
         <div id="model-chain-section-body"></div>
       </div>` })}
     ${setCard({ id: 'safety-default-section', body: `<div id="safety-default-section-body"></div>` })}
-    <!-- CU 写类管理面板：卡内标题撤除 —— 折叠入口行本身就是「桌面操作（CU）」标题
-         + 状态摘要 + 展开箭头（作者 2026-12-13 21:10「这个面板要做成点击展开的，而不是
-         直接显示」）；同一句词面不在卡上出现两次（同栏目名去重口径）。 -->
-    ${setCard({ id: 'desktop-write-section', body: `<div id="desktop-write-section-body"></div>` })}
       <!-- 🔴 provider-add-tabs 批（2026-11-06 作者令）：原 Jev 卡（setNavRow
            #jev-advance-toggle + #jev-advance-body）与生图卡（#imagegen-advance-toggle
            + #imagegen-section-wrap）两节随三入口统一整件退役——生图收进上方唯一
@@ -1099,6 +1102,8 @@ export function renderSettings() {
   bindSettingsDisclosure(content);
   initWebSearchSettings();
   bindSettingsEvents(content, cfg);
+  // 录音转写引擎节（批 2a）：每次重渲重绑 + 读一次服务端配置（手机层同一份 DOM）。
+  initRecordingEngineSection(content);
   bindMigrationEvents(() => renderSettings());
   // Secrets entry count pill (secrets-ui-redesign, 2026-10-08): read/cached
   // module-side, repainted on every render and on `secrets-changed`.
@@ -1113,10 +1118,6 @@ export function renderSettings() {
     : () => {};
   safetyDefaultUnmount?.();
   safetyDefaultUnmount = mountSafetyDefaultSection(document.getElementById('safety-default-section-body'));
-  // CU 写类管理面板（cu-bu-gaps-20261213 · 作者拍板 P2 方案 A：设置页单点落位）：
-  // 配置（开关/上限）+ 实时管控（急停/解锁/放行）+ 每会话熔断快照同屏；重渲先卸再挂。
-  desktopWriteUnmount?.();
-  desktopWriteUnmount = mountDesktopWriteSection(document.getElementById('desktop-write-section-body'));
   // 设置页 apikey 明文回读预取（作者令 2026-10-27「设置里配置的 apikey 直接
   // 显示」）：进页即拉已存 provider key 真值（owner 鉴权单点
   // GET /api/config/provider-keys；providersUi 模块内 60s 缓存 + 单飞），编辑
@@ -2338,6 +2339,24 @@ export function resetChatForActiveSession() {
 
     if (state.sessionPendingTools[sid]) {
       renderToolPending(state.sessionPendingTools[sid].label, sid);
+    }
+
+    // ── 切窗单行流式恢复（stream-visible 批 2026-12-14）────────────────────────
+    // 作者报「切换窗口之后就只有一个干巴巴的思考中，可能需要等待很久才有单行
+    // 流式过程」：切会话重建 chat DOM 会把在飞的工作线一并拆掉，而恢复腿只补了
+    // 折叠的思考气泡/半截正文 —— 下一枚流式帧到来前过程面是**零**。这里按在飞
+    // 事实立刻补回同一枚行（只补空线；历史重放腿自己建过项就不动）：
+    //   · 工具在跑   ⇒ 工具项（与 live 同一入口）；
+    //   · 有思考缓冲 ⇒ 单行思维揭示（同一累积文本）；
+    //   · 只有正文   ⇒ 正文预览（最新一行 + 光标）；
+    //   · 什么都没有 ⇒ dots +「思考中」+ 从段锚连续计时（不重置）。
+    if (isStreaming && !worklineItemOf(pv)) {
+      const pendingTool = state.sessionPendingTools[sid];
+      const startedAt = state.phaseStartAt[sid] || state.turnStartTimes[sid] || Date.now();
+      if (pendingTool && pendingTool.label) startWorklineItem(pv, pendingTool.label);
+      else if (thinkingBuf) thinkingWorklineItem(pv, thinkingBuf);
+      else if (textBuf) streamTextWorklineItem(pv, textBuf);
+      else ensureWorklineDots(pv, startedAt);
     }
   }
 

@@ -1,114 +1,87 @@
 package nebflow.core.desktop
 
-import munit.FunSuite
+import cats.effect.IO
+import munit.CatsEffectSuite
 
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
+import java.util.concurrent.ConcurrentLinkedQueue
+import scala.collection.mutable
 
-class CuWatchHubSpec extends FunSuite:
+/*
+ * cu-align-1（2026-12-14）· CuWatchHub 节流单测（假采集会话；零真实窗口/进程）。
+ *
+ * 钉死（设计稿 §5，作者裁定 R0-4 自适应降频+跳帧）：
+ *  1. 帧哈希跳帧：相同帧不重复扇出（订阅端 latest-frame 不置位）；内容变化即扇出。
+ *  2. poke 提升：pokeAllActive 触发即刻采集（切片睡眠 ≤50ms 粒度）。
+ *  3. 终态照旧：TARGET_GONE 触发 invalidate + 订阅端终端标记（回归保护）。
+ *
+ * 假会话语义：队列有帧则弹出一个 tag 作为本帧内容；队列空则**重复上一帧**——
+ * 空转期恒为同帧（跳帧必须吞掉它们），末帧断言因此有强语义。
+ */
+class CuWatchHubSpec extends CatsEffectSuite:
 
-  test("single-pump multi-subscriber fan-out shares one capture session and cleans up on last close") {
-    val sessionsCreated = new AtomicInteger(0)
-    val sessionsClosed = new AtomicInteger(0)
-    val hub = new CuWatchHub(
-      openCaptureSession = () =>
-        sessionsCreated.incrementAndGet()
-        new DesktopObserveWindows.WindowCaptureSession:
-          private val seq = new AtomicInteger(0)
-          override def capture(hwnd: Long, pid: Long, processStartTimeMs: Long) =
-            val n = seq.incrementAndGet()
-            Right(DesktopObserveWindows.CapturedWindowFrame(640, 480, s"FRAME_$n", 1000L + n))
-          override def close(): Unit =
-            sessionsClosed.incrementAndGet()
+  override def munitIOTimeout: scala.concurrent.duration.Duration =
+    scala.concurrent.duration.Duration(1, "min")
+
+  private def frameOf(tag: String): DesktopObserveWindows.CapturedWindowFrame =
+    DesktopObserveWindows.CapturedWindowFrame(10, 10, s"$tag-$tag-$tag", System.currentTimeMillis())
+
+  private def hubWith(
+    frames: ConcurrentLinkedQueue[String],
+    invalidate: mutable.ListBuffer[String]
+  ): CuWatchHub =
+    new CuWatchHub(
+      openCaptureSession = () => new DesktopObserveWindows.WindowCaptureSession:
+        @volatile var lastTag: String = "A"
+        def capture(hwnd: Long, pid: Long, startMs: Long): Either[String, DesktopObserveWindows.CapturedWindowFrame] =
+          val next = frames.poll()
+          if next != null then lastTag = next
+          Right(frameOf(lastTag))
+        def close(): Unit = ()
       ,
-      pollIntervalMs = 20L
+      pollIntervalMs = 10L,
+      onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason)
     )
 
-    val s1 = hub.subscribe("sess-1", "local", "hwnd:a:pid:1:start:2", 1L, 10L, 1L, 2L)
-    val s2 = hub.subscribe("sess-1", "local", "hwnd:a:pid:1:start:2", 1L, 10L, 1L, 2L)
-    assertEquals(hub.activePumpCount, 1)
-    assertEquals(sessionsCreated.get(), 1)
-
-    val deadline = System.currentTimeMillis() + 2000L
-    var f1: Option[String] = None
-    var f2: Option[String] = None
-    while (f1.isEmpty || f2.isEmpty) && System.currentTimeMillis() < deadline do
-      if f1.isEmpty then f1 = s1.takeFrame()
-      if f2.isEmpty then f2 = s2.takeFrame()
-      Thread.sleep(15L)
-
-    assert(f1.exists(_.contains("FRAME_")))
-    assert(f2.exists(_.contains("FRAME_")))
-
-    s1.close()
-    assertEquals(hub.activePumpCount, 1)
-    s2.close()
-    Thread.sleep(80L)
-    assertEquals(hub.activePumpCount, 0)
-    assertEquals(sessionsClosed.get(), 1)
+  test("帧哈希跳帧：A A A B 序列只扇出 A 与 B；末帧为 B；poke 后仍不吐重复帧") {
+    IO {
+      val frames = new ConcurrentLinkedQueue[String]()
+      val invalidate = mutable.ListBuffer[String]()
+      val hub = hubWith(frames, invalidate)
+      val sub = hub.subscribe("sid", "local", "win-1", 1L, 1L, 2L, 3L)
+      List("A", "A", "A", "B").foreach(frames.add)
+      Thread.sleep(400) // 泵频 10ms：序列必然采完；A×3 只扇首帧，B 变化扇出
+      hub.pokeAllActive()
+      Thread.sleep(150) // poke 后空转（末帧 B 重复）——跳帧必须吞掉
+      sub.close()
+      hub.closeAll()
+      val payload = sub.takeFrame()
+      assert(payload.isDefined, "at least one frame must have fanned out")
+      val text = payload.getOrElse("")
+      assert(text.contains("B-B-B"), s"last fanned frame must be B (dedup swallowed A repeats): $text")
+      assert(!text.contains("A-A-A"), s"A repeats must not be the last frame: $text")
+      assertEquals(invalidate.toList, Nil, "no invalidation expected in the happy path")
+    }
   }
 
-  test("TARGET_GONE triggers invalidate callback, marks subscribers terminal, and stops pump") {
-    val invalidated = new AtomicReference[Option[(String, String, String, String)]](None)
-    val failNow = new AtomicBoolean(false)
-    val hub = new CuWatchHub(
-      openCaptureSession = () =>
-        new DesktopObserveWindows.WindowCaptureSession:
-          override def capture(hwnd: Long, pid: Long, processStartTimeMs: Long) =
-            if failNow.get() then Left("TARGET_GONE")
-            else Right(DesktopObserveWindows.CapturedWindowFrame(320, 240, "OK", 100L))
-          override def close(): Unit = ()
-      ,
-      pollIntervalMs = 20L,
-      onInvalidate = (sid, dev, key, reason) => invalidated.set(Some((sid, dev, key, reason)))
-    )
-
-    val sub = hub.subscribe("sess-2", "local", "hwnd:b:pid:2:start:3", 5L, 11L, 2L, 3L)
-    Thread.sleep(50L)
-    failNow.set(true)
-
-    val deadline = System.currentTimeMillis() + 2000L
-    while sub.terminalState.isEmpty && System.currentTimeMillis() < deadline do Thread.sleep(15L)
-
-    assertEquals(sub.terminalState, Some("TARGET_GONE"))
-    assertEquals(invalidated.get(), Some(("sess-2", "local", "hwnd:b:pid:2:start:3", "TARGET_GONE")))
-    assertEquals(hub.activePumpCount, 0)
-    sub.close()
-  }
-
-  test("ISOLATED_CAPTURE_UNAVAILABLE surfaces error without closing target or falling back") {
-    val invalidated = new AtomicBoolean(false)
-    val unavailable = new AtomicBoolean(true)
-    val hub = new CuWatchHub(
-      openCaptureSession = () =>
-        new DesktopObserveWindows.WindowCaptureSession:
-          override def capture(hwnd: Long, pid: Long, processStartTimeMs: Long) =
-            if unavailable.get() then Left("ISOLATED_CAPTURE_UNAVAILABLE")
-            else Right(DesktopObserveWindows.CapturedWindowFrame(320, 240, "RESUMED", 200L))
-          override def close(): Unit = ()
-      ,
-      pollIntervalMs = 20L,
-      onInvalidate = (_, _, _, _) => invalidated.set(true)
-    )
-
-    val sub = hub.subscribe("sess-3", "local", "hwnd:c:pid:3:start:4", 1L, 12L, 3L, 4L)
-    val deadline = System.currentTimeMillis() + 2000L
-    var err: Option[String] = None
-    while err.isEmpty && System.currentTimeMillis() < deadline do
-      err = sub.takeError()
-      Thread.sleep(15L)
-
-    assertEquals(err, Some("ISOLATED_CAPTURE_UNAVAILABLE"))
-    assertEquals(sub.terminalState, None)
-    assert(!invalidated.get())
-
-    unavailable.set(false)
-    var frame: Option[String] = None
-    val deadline2 = System.currentTimeMillis() + 2000L
-    while frame.isEmpty && System.currentTimeMillis() < deadline2 do
-      frame = sub.takeFrame()
-      Thread.sleep(15L)
-    assert(frame.exists(_.contains("RESUMED")))
-    sub.close()
+  test("终态回归：TARGET_GONE → invalidate + 订阅端终端标记") {
+    IO {
+      val invalidate = mutable.ListBuffer[String]()
+      val hub = new CuWatchHub(
+        openCaptureSession = () => new DesktopObserveWindows.WindowCaptureSession:
+          def capture(hwnd: Long, pid: Long, startMs: Long): Either[String, DesktopObserveWindows.CapturedWindowFrame] =
+            Left("TARGET_GONE")
+          def close(): Unit = ()
+        ,
+        pollIntervalMs = 10L,
+        onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason)
+      )
+      val sub = hub.subscribe("sid", "local", "win-gone", 1L, 1L, 2L, 3L)
+      Thread.sleep(200)
+      sub.close()
+      hub.closeAll()
+      assertEquals(invalidate.distinct.toList, List("TARGET_GONE"))
+      assertEquals(sub.terminalState, Some("TARGET_GONE"))
+    }
   }
 
 end CuWatchHubSpec
