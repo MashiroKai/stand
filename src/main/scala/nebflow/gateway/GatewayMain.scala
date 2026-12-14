@@ -1645,6 +1645,48 @@ object GatewayMain extends IOApp:
                                                   s"Startup mount failed: ${Option(e.getMessage).getOrElse(e.toString)}"
                                                 )
                                               )
+                                            // `.nebflow/tools/` 卫生脚本启动补齐（nebflow-tools-autoprovision 批，
+                                            // 作者 2026-12-14 11:27 裁定「引擎自动装配」）：创建/挂载路径已在
+                                            // 脚手架单点（ProjectStore.ensureScaffoldSync）装配，本腿兜存量
+                                            // 工作区 —— 启动时对本机全部项目补齐一次。设备项目不在本批
+                                            // （workspace 是远端本盘原样路径，本机落笔即 G.12 路径错觉，与
+                                            // startupMount 的 deviceOrigin 过滤同口径）；工作区已不存在则装配
+                                            // 器跳过（绝不借此复活已删工作区）。逐项目 fail-soft：单项目失败
+                                            // 只 WARN，绝不阻塞启动链。可观测面：仅在「发生了事」（写盘或
+                                            // 保留用户改动）时落一行，全量 up-to-date 静默（启动日志零噪声）。
+                                            val nebflowToolsBackfill: IO[Unit] =
+                                              ProjectStore.list().flatMap { projects =>
+                                                projects
+                                                  .filter(pd => ProjectStore.deviceOrigin(pd).isEmpty)
+                                                  .foldLeft(IO.unit) { (acc, pd) =>
+                                                    acc *>
+                                                      nebflow.core.project.NebflowToolsProvision
+                                                        .provision(os.Path(pd.workspace, PathUtil.dataRoot))
+                                                        .flatMap { rep =>
+                                                          val wrote = rep.items.filter(_.created)
+                                                          val kept = rep.userModified
+                                                          if wrote.isEmpty && kept.isEmpty then IO.unit
+                                                          else
+                                                            val summary =
+                                                              s"[nebflow-tools] project '${pd.name}': " +
+                                                                (if wrote.nonEmpty then
+                                                                   wrote
+                                                                     .map(i => s"${i.item} written (${i.detail})")
+                                                                     .mkString("; ")
+                                                                 else "no writes") +
+                                                                (if kept.nonEmpty then
+                                                                   s"; KEPT user-modified ${kept.mkString(", ")} — force refresh: stand projects tools-refresh --project ${pd.name} --force"
+                                                                 else "")
+                                                            if kept.nonEmpty then logger.warn(summary)
+                                                            else logger.info(summary)
+                                                        }
+                                                        .handleErrorWith(e =>
+                                                          logger.warn(
+                                                            s"[nebflow-tools] project '${pd.name}' provision failed: ${Option(e.getMessage).getOrElse(e.toString)}"
+                                                          )
+                                                        )
+                                                  }
+                                              }
                                             // boot-time 崩溃断点恢复（crash-recovery 批 2026-09-07）：
                                             // 挂载后、TtlTick 首拍前同步跑快段（分类+认领，秒级——被认领
                                             // 节点翻 Pending 即刻脱离 watchdog 判死口径，竞速由挂载顺序
@@ -2002,7 +2044,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源

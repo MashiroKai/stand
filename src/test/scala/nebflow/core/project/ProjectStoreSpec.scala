@@ -47,6 +47,15 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assert(os.isDir(ws / ".stand" / "worktrees"))
       assert(os.isDir(ws / ".stand" / "tmp"))
       assertEquals(pd.map(_.name), Some("demo"))
+      // nebflow-tools-autoprovision 批：创建路径即装配 —— 三卫生脚本 + 清单件就位
+      // （单一源 = classpath；详见 NebflowToolsProvisionSpec 的幂等四态用例）。
+      NebflowToolsProvision.ScriptNames.foreach { name =>
+        assert(
+          os.exists(ws / ".nebflow" / "tools" / name),
+          s"create must provision .nebflow/tools/$name (engine auto-provision ruling 2026-12-14)"
+        )
+      }
+      assert(os.exists(ws / ".nebflow" / "tools" / NebflowToolsProvision.ManifestName), "manifest must record installed version + hashes")
   }
 
   test("duplicate create rejected (no overwrite)") {
@@ -145,20 +154,22 @@ class ProjectStoreSpec extends CatsEffectSuite:
       _ <- IO(os.remove(ws7 / "AGENTS.md"))
       second <- ProjectStore.ensureScaffold(ws7, template)
     yield
+      // nebflow-tools-autoprovision 批：脚手架报告并进三件卫生脚本读数（首次全 created）。
+      val toolNames = NebflowToolsProvision.ScriptNames
       assertEquals(
         first.items.map(i => i.item -> i.created),
-        List(".nebflow/" -> true, "AGENTS.md" -> true, ".gitignore" -> true),
-        "首次补缺：三件全 created"
+        List(".nebflow/" -> true, "AGENTS.md" -> true, ".gitignore" -> true) ++ toolNames.map(_ -> true),
+        "首次补缺：脚手架三件 + 卫生脚本三件全 created"
       )
-      assert(first.render.contains("3 created, 0 skipped"), first.render)
+      assert(first.render.contains("6 created, 0 skipped"), first.render)
       assertEquals(
         second.items.map(i => i.item -> i.created),
-        List(".nebflow/" -> false, "AGENTS.md" -> true, ".gitignore" -> false),
-        "二次：只补缺的 AGENTS.md，其余 skipped"
+        List(".nebflow/" -> false, "AGENTS.md" -> true, ".gitignore" -> false) ++ toolNames.map(_ -> false),
+        "二次：只补缺的 AGENTS.md（脚本哈希相同 ⇒ skipped），其余 skipped"
       )
       assertEquals(os.read(ws7 / "AGENTS.md"), template)
       assertEquals(second.render.contains("AGENTS.md created"), true, second.render)
-      assert(second.render.contains("1 created, 2 skipped"), second.render)
+      assert(second.render.contains("1 created, 5 skipped"), second.render)
       assert(!os.exists(ws7 / ".nebflow" / "flow-map.json"), "创建面禁预写 flow-map.json（由挂载首写）")
     end for
   }
@@ -198,7 +209,7 @@ class ProjectStoreSpec extends CatsEffectSuite:
       val (pd, report) = first.toOption.get
       assertEquals(pd.name, "cw-one")
       assertEquals(pd.workspace, ws9.toString)
-      assertEquals(report.createdCount, 4, "workspace 三件 + 注册目录文档库 .stand/docs/")
+      assertEquals(report.createdCount, 7, "workspace 三件 + 卫生脚本三件 + 注册目录文档库 .stand/docs/")
       assert(report.items.exists(i => i.item == ".stand/docs/" && i.created), report.render)
       assert(
         os.isDir(PathUtil.dataRoot / "projects" / "cw-one" / ".stand" / "docs"),
