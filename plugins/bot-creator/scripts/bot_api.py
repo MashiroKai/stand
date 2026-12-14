@@ -10,6 +10,7 @@
   python3 scripts/bot_api.py [--port N] [--home DIR] [--json] <verb> [选项]
 
 verbs：
+  preflight                   第 0 步：一条命令同时查运行时（Python ≥3.8）与引擎可达
   plugins                     可绑给 Bot 的插件（引擎清单里 type=bot 的）
   projects                    已挂载项目
   list                        现有 Bot（创建前查重名用）
@@ -19,8 +20,10 @@ verbs：
   avatar <id> --file P        写头像
   get <id>                    回读（bot + soul）
 
-退出码：0 成功；1 本地前置失败（文件/鉴权/参数）；2 引擎拒绝（原文透出）；
+退出码（普通 verb）：0 成功；1 本地前置失败（文件/鉴权/参数/用法错）；2 引擎拒绝（原文透出）；
 3 连不上引擎。
+退出码（preflight，与 B4 pet-creator 同一套）：0 全部就绪；2 有缺项；4 连不上引擎或没有令牌
+（仍会打印运行时那一行读数）。
 """
 
 import argparse
@@ -28,6 +31,7 @@ import base64
 import json
 import os
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -37,12 +41,23 @@ AVATAR_LIMIT = 200 * 1024
 # 品牌缺省端口（stand 构建 = 6138；个例以 env / 配置为准）。
 DEFAULT_PORT = 6138
 
-VERBS = ("plugins", "projects", "list", "create", "update", "soul", "avatar", "get")
+VERBS = ("preflight", "plugins", "projects", "list", "create", "update", "soul", "avatar", "get")
 
 # 自己的绝对路径 —— soul 写失败时给用户的重试命令必须能**照抄就运行**（实测教训：
 # 只写 `bot_api.py soul <id> --file <soul 文件>` 的话，脚本名和文件名都是占位符，
 # 用户照抄跑不起来）。
 SCRIPT_PATH = Path(__file__).resolve()
+
+# 第 0 步环境自检的判据与文案（与 B4 `pet-creator/scripts/pet_apply.py` 同一套：
+# 解释器序 python3 → py -3 → python、版本 ≥ 3.8、退出码 0/2/4、缺项文案逐句对齐）。
+# 唯一改写的是括号里的**工具名**——B5 建的是 Bot，不是切帧，跟用户说「切帧工具」
+# 会把他带到别的功能上去；其余字句与 B4 逐字相同。
+PYTHON_MIN = (3, 8)
+PYTHON_MISSING_LINES = [
+    "这台机器上没有可用的 Python 3.8+（建 Bot 的小工具要用它，本期已知限制）。",
+    "Windows：去 https://www.python.org/downloads/windows/ 装 Python 3.8+（安装时勾选 Add python.exe to PATH）；",
+    "macOS / Linux：装 python3 即可。装好后再回来说一声就能继续。",
+]
 
 
 class Fail(Exception):
@@ -440,6 +455,73 @@ def cmd_get(api, args, out):
     return 0
 
 
+# ── 第 0 步环境自检（一条命令同时查 运行时 + 引擎；判定顺序与文案对齐 B4）──
+
+
+def python_ok():
+    """判据与 B4 一致：解释器版本 ≥ 3.8（shell 侧挑解释器用的是同一条判据）。"""
+    return sys.version_info >= PYTHON_MIN
+
+
+def _runtime_item():
+    """→ (名字, ok, 读数, [缺项说明行…])。B5 只用标准库，**不查 Pillow**（它不依赖）。"""
+    ok = python_ok()
+    read = "%s (%s)" % (sys.version.split()[0], sys.executable or "?")
+    return ("Python", ok, read, [] if ok else list(PYTHON_MISSING_LINES))
+
+
+def _engine_item(api):
+    """引擎可达 + 令牌有效 —— B5 除解释器之外唯一的硬依赖。"""
+    data = api.call("GET", "/bots")
+    bots = data.get("bots") or []
+    return ("引擎", True, "可达，令牌有效（现有 Bot %d 个）" % len(bots), [])
+
+
+def _pad_cjk(text, width):
+    """按终端显示宽度补空格（中文按 2 列算），让读数对齐。"""
+    shown = 0
+    for ch in text:
+        shown += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return text + " " * max(1, width - shown)
+
+
+def _print_report(items, title, out):
+    out(title)
+    for name, ok, read, notes in items:
+        out("  %s %s %s" % ("✓" if ok else "✗", _pad_cjk(name, 8), read))
+        for line in notes:
+            out("      %s" % line)
+    missing = [it for it in items if not it[1]]
+    if not missing:
+        out("结论：全部就绪，可以开始。")
+        return 0
+    out("结论：还差 %d 项 —— 先把下面每一项弄好，弄好后再回来说一声，我重跑自检就能继续：" % len(missing))
+    for i, (name, _ok, _read, notes) in enumerate(missing):
+        out("%d) %s" % (i + 1, notes[0] if notes else name))
+        for line in notes[1:]:
+            out("   %s" % line)
+    return 2
+
+
+def cmd_preflight(port, home, out):
+    """第 0 步唯一入口：一条命令同时查运行时（Python）与引擎可达性。
+
+    退出码与 B4 同一套：0 全就绪 / 2 有缺项 / 4 连不上引擎或没令牌（此时仍打印
+    运行时那一行读数）。只读、零成本、不写任何文件。
+    """
+    items = [_runtime_item()]
+    fatal = False
+    try:
+        items.append(_engine_item(Api(port, resolve_token(home))))
+    except Fail as exc:
+        items.append(("引擎", False, "无法检查", [exc.message]))
+        fatal = True
+    rc = _print_report(items, "[preflight] 建 Bot · 环境自检（一条命令同时查运行时与引擎）", out)
+    if rc == 2 and fatal:
+        return 4
+    return rc
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────
 
 
@@ -453,6 +535,7 @@ def build_parser():
     parser.add_argument("--json", action="store_true", help="输出原始 JSON（给人看缺省是中文摘要）")
     sub = parser.add_subparsers(dest="verb", required=True)
 
+    sub.add_parser("preflight", help="第 0 步唯一入口：一条命令同时查运行时（Python）与引擎可达性")
     sub.add_parser("plugins", help="可绑给 Bot 的插件")
     sub.add_parser("projects", help="已挂载项目")
     sub.add_parser("list", help="现有 Bot")
@@ -516,6 +599,9 @@ def main(argv=None):
         args = build_parser().parse_args(argv)
         home = resolve_home(args.home)
         port = resolve_port(args.port, home)
+        if args.verb == "preflight":
+            # 令牌缺失也必须先报出运行时读数（退出码 4），所以它自己拿 port/home。
+            return cmd_preflight(port, home, out)
         api = Api(port, resolve_token(home))
         return HANDLERS[args.verb](api, args, out)
     except Fail as exc:

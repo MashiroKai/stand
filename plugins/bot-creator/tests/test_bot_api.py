@@ -329,22 +329,103 @@ class DocumentationDrift(unittest.TestCase):
         self.assertIn("pet-creator", text)
 
     def test_python_interpreter_fallback_is_documented(self):
-        """Windows 上不少机器只有 `python` 或 `py -3`（补批 2026-12-15 作者令）。
+        """第 0 步 0a 段（对齐 B4 裁定 2026-12-15 07:14）：缺 python3 的 Windows 机器。
 
-        三件事必须写在「开跑前」里，缺一件会话就会卡住或去教用户猜：
-          ① 降级链与顺序（python3 → python → py -3）；
-          ② 一条判断命令（谁先打印 Python 3.x 就用谁）；
-          ③ 三个都没有 ⇒ 停下、说人话、不自己装东西。
+        四件事缺一件会话就会卡住或去教用户猜：
+          ① 解释器顺序 python3 → py -3 → python，逐个用 sys.version_info >= (3, 8) 试；
+          ② 三个都不行时的缺 Python 文案（与 B4 同一套，逐句对齐）；
+          ③ 自检入口 `preflight` 与 0 / 2 / 4 三个退出码的处置；
+          ④ 「缺项就停在这里、不许先问需求/先建 Bot」。
         """
         text = SKILL.read_text(encoding="utf-8")
-        self.assertIn("## 开跑前", text)
-        section = text.split("## 开跑前", 1)[1].split("## 铁律", 1)[0]
-        self.assertIn("python3 → python → py -3", section)  # 顺序本身就是判据
-        self.assertIn("python3 --version || python --version || py -3 --version", section)
-        self.assertIn("停下", section)
-        self.assertIn("不要往下走", section)
-        self.assertIn("标准库", section)      # 用户面那句要交代「不用装别的依赖」
-        self.assertIn("不要让用户去猜", section)
+        self.assertIn("## 第 0 步", text)
+        section = text.split("## 第 0 步", 1)[1].split("## 铁律", 1)[0]
+        self.assertIn('for c in "python3" "py -3" "python"; do', section)      # 顺序即判据
+        self.assertIn("sys.version_info >= (3, 8)", section)
+        self.assertIn("这台机器上没有可用的 Python 3.8+（建 Bot 的小工具要用它，本期已知限制）。", section)
+        self.assertIn("Add python.exe to PATH", section)
+        self.assertIn("装好后再回来说一声就能继续。", section)
+        self.assertIn('$PY "$BOT_API" preflight', section)
+        for code in ("退出 0", "退出 2", "退出 4"):
+            self.assertIn(code, section)
+        self.assertIn("停在这里", section)
+        self.assertIn("不许先问需求", section)
+        self.assertIn("command not found", section)   # 连 py/python 都没有时的分支
+        self.assertIn("不要让用户自己猜", section)
+        self.assertIn("只用标准库", section)           # 不依赖 Pillow，得跟用户交代清楚
+        self.assertIn("不对外承诺时间", section)       # 引擎化记下期
+
+    def test_skill_and_script_share_the_same_python_floor(self):
+        """文档门槛（3.8）与脚本判据（PYTHON_MIN）必须同一个数，否则会各说各话。"""
+        self.assertEqual(bot_api.PYTHON_MIN, (3, 8))
+        self.assertIn("sys.version_info >= (3, 8)", SKILL.read_text(encoding="utf-8"))
+
+
+class Preflight(unittest.TestCase):
+    """第 0 步自检：退出码 0 / 2 / 4 与「仍输出运行时读数」的保证（对齐 B4）。"""
+
+    def _run(self, argv, recorder=None, python_ok=True):
+        out, err = io.StringIO(), io.StringIO()
+        patches = [
+            mock.patch.object(bot_api, "resolve_token", lambda home: "test-token"),
+            mock.patch.object(bot_api, "resolve_home", lambda explicit=None: Path("/tmp/iso-home")),
+            mock.patch.object(bot_api, "python_ok", lambda: python_ok),
+        ]
+        if recorder is not None:
+            patches.append(mock.patch.object(bot_api.Api, "call", recorder))
+        for p in patches:
+            p.start()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = bot_api.main(argv)
+        finally:
+            for p in patches:
+                p.stop()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_all_green_returns_0(self):
+        code, out, _ = self._run(["preflight"], Recorder([{"bots": [{"id": "b1"}, {"id": "b2"}]}]))
+        self.assertEqual(code, 0)
+        self.assertIn("结论：全部就绪", out)
+        self.assertIn("Python", out)
+        self.assertIn("现有 Bot 2 个", out)
+
+    def test_preflight_does_not_check_pillow_we_never_import_it(self):
+        """B5 只用标准库：自检不该出现 Pillow（否则是在给用户派不必要的活）。"""
+        code, out, _ = self._run(["preflight"], Recorder([{"bots": []}]))
+        self.assertEqual(code, 0)
+        self.assertNotIn("Pillow", out)
+        self.assertNotIn("import PIL", SCRIPT.read_text(encoding="utf-8"))
+
+    def test_python_too_low_is_missing_item_exit_2(self):
+        code, out, _ = self._run(["preflight"], Recorder([{"bots": []}]), python_ok=False)
+        self.assertEqual(code, 2)
+        self.assertIn("结论：还差 1 项", out)
+        self.assertIn("这台机器上没有可用的 Python 3.8+", out)
+
+    def test_engine_unreachable_is_exit_4_and_still_prints_runtime(self):
+        rec = Recorder([bot_api.Fail(3, "连不上本机引擎 http://127.0.0.1:6138/api：refused")])
+        code, out, _ = self._run(["preflight"], rec)
+        self.assertEqual(code, 4)
+        self.assertIn("✓ Python", out)          # 运行时那一行照样打了
+        self.assertIn("✗ 引擎", out)
+        self.assertIn("连不上本机引擎", out)
+
+    def test_missing_token_is_exit_4_with_runtime_line(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(bot_api, "resolve_token", side_effect=bot_api.Fail(1, "找不到实例的鉴权文件：/tmp/x/auth.json")):
+            with mock.patch.object(bot_api, "resolve_home", lambda explicit=None: Path("/tmp/iso-home")):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = bot_api.main(["preflight"])
+        self.assertEqual(code, 4)
+        self.assertIn("✓ Python", out.getvalue())
+        self.assertIn("auth.json", out.getvalue())
+
+    def test_python_too_low_beats_nothing_missing_when_engine_ok(self):
+        code, out, _ = self._run(["preflight"], Recorder([{"bots": []}]), python_ok=False)
+        self.assertEqual(code, 2)
+        self.assertIn("Add python.exe to PATH", out)
+        self.assertIn("macOS / Linux：装 python3 即可", out)
 
 
 class PackageShape(unittest.TestCase):

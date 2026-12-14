@@ -10,31 +10,52 @@ description: 引导式建 Bot——问用户想要什么样的 Bot、写一版 s
 
 只做「建」。改已有 Bot 的宠物形象是 `pet-creator` 的事；改它的模型/安全档是设置页的事。
 
-## 开跑前（30 秒）
+## 第 0 步 · 环境自检（必须在问需求之前做完，一条命令）
 
-- **脚本在哪**：本文件在 `<包目录>/skills/bot-creator/` 下，脚本是 `../../scripts/bot_api.py`
-  （相对本文件；等价于 `<包目录>/scripts/bot_api.py`）。纯 stdlib，`python3` 直接跑。
-  下文用 `$BOT_API` 代表这个**绝对路径**。
-- **用哪个 python**：下文命令一律写 `python3`；本机没有就换 `python`，再没有就换 `py -3`
-  —— 取第一个能用的，替换掉下文所有 `python3`。判断方法就一条（谁先打印出 `Python 3.x`
-  就用谁）：
+**0a. 找到脚本 + 挑一个能用的 Python，然后用它跑自检。**
 
-  ```bash
-  python3 --version || python --version || py -3 --version
-  ```
+脚本在哪：本文件在 `<包目录>/skills/bot-creator/` 下，脚本是 `../../scripts/bot_api.py`
+（相对本文件；等价于 `<包目录>/scripts/bot_api.py`）。下文用 `$BOT_API` 代表这个**绝对路径**。
 
-  用法链（照这个顺序取第一个可用的）：`python3 → python → py -3`。
-  **三个都没有 ⇒ 停下，不要往下走**：不要自己装任何东西、不要让用户去猜、也不要手工拼
-  替代方案（比如直写 JSON）。用一句用户能懂的话说明并交回判断权，例如：
+解释器按固定顺序试（`python3` → `py -3` → `python`；Windows 上常常只有 `py` 或 `python`），
+取第一个 `sys.version_info >= (3, 8)` 通过的：
 
-  > 这台机器上没有 Python 3，我这个建 Bot 的小工具是用 Python 写的（只用标准库，
-  > 不用装别的依赖）。装上 Python 3 再回来，或者你直接在 Bot 页面手动建也一样。
+```bash
+PY=""
+for c in "python3" "py -3" "python"; do
+  if $c -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then PY="$c"; break; fi
+done
+if [ -z "$PY" ]; then
+  echo "这台机器上没有可用的 Python 3.8+（建 Bot 的小工具要用它，本期已知限制）。"
+  echo "Windows：去 https://www.python.org/downloads/windows/ 装 Python 3.8+（安装时勾选 Add python.exe to PATH）；"
+  echo "macOS / Linux：装 python3 即可。装好后再回来说一声就能继续。"
+  exit 1
+fi
+$PY "$BOT_API" preflight
+```
+
+它一次给出两行读数（Python / 引擎）和一个结论：
+
+- **退出 0**（「结论：全部就绪」）⇒ 进第 1 步。
+- **退出 2**（「结论：还差 N 项」）⇒ 把结论之后的内容**原样**转给用户，然后**停在这里**：
+  不许先问需求、不许先建 Bot、不许直写文件、不许自己找别的语言或库替它实现。
+  用户回来说「装好了 / 弄好了」⇒ 重跑这条命令，过了再继续。
+- **退出 4** ⇒ 连不上本机引擎 / 没令牌：把那一行原因贴给用户（运行时那一行照样会打出来），
+  然后停。
+- 命令本身报 `command not found` ⇒ 连 `py` / `python` 都没有：用上面 `if [ -z "$PY" ]`
+  那段话回用户，然后停——**不要让用户自己猜为什么跑不起来**。
+
+> 已知限制：本工具依赖本机 Python 3.8+（**只用标准库**，不用装 Pillow 之类的东西）。
+> 把这类小工具搬进引擎（JVM 原生实现）记在下期待办里，**不对外承诺时间**——对用户只说
+> 「这台机器上要先有 Python 3.8+」。
+
+**0b. 其余三件事**（30 秒）
 
 - **打哪个实例**：脚本按 `--port` > `$STAND_GATEWAY_PORT` > 实例配置 > 6138 定端口，
   按 `--home` > `$STAND_HOME` > `~/.stand` 定数据根，令牌读 `<数据根>/auth.json`。
   会话环境里这两个变量一般都有，**不必自己传**；连不上时脚本会告诉你缺什么。
-- **先看一眼有没有重名**：`python3 "$BOT_API" list`。重名不会拦，但先问用户一句要不要换个名字，
-  别默默建出第二个同名的。
+- **先看一眼有没有重名**：`$PY "$BOT_API" list`（下文的 `python3` 都换成你挑中的 `$PY`）。
+  重名不会拦，但先问用户一句要不要换个名字，别默默建出第二个同名的。
 - **步骤顺序**：六步就是推荐顺序；把 `plugins` / `projects`（第五步）提前到第一步之后一起问也
   没问题，**唯一硬序**是 `create` 必须在最后。
 
@@ -159,6 +180,7 @@ python3 "$BOT_API" avatar <id> --file "<新头像路径>"
 | 退出码 2「引擎拒绝（HTTP 403）：Unauthorized」 | 令牌对不上这个端口——打到了另一个数据根 | 让 `--port` 与 `--home` 指同一个实例，别当"引擎坏了" |
 | 退出码 2 后面带「这个端口回的不是引擎 JSON…」 | 不是引擎，端口被别的东西占了 | 确认端口；别把那段 HTML 当引擎错误讲给用户 |
 | 退出码 3「连不上本机引擎」 | 引擎没跑或端口不对 | 让用户确认引擎在跑；别自己换端口瞎试 |
+| 退出码 4（**只有 `preflight` 会出**） | 连不上引擎或没令牌（运行时读数照样打了） | 把原因那行贴给用户并停在第 0 步 |
 | 「头像太大：… 有 244KB，上限是 200KB」 | 超硬限 | 让用户换图或这次跳过 |
 | 「头像格式不支持：… 不是 PNG / JPEG / WebP」 | 格式不收 | 让用户转格式或跳过 |
 | 「Unknown or invalid bot plugin 'x'」 | 名字不可信/不存在 | 回第五步清单里重选 |
@@ -169,14 +191,16 @@ python3 "$BOT_API" avatar <id> --file "<新头像路径>"
 ## 用法速查
 
 ```bash
-python3 "$BOT_API" list                       # 现有 Bot
-python3 "$BOT_API" plugins                    # 可绑插件（bot 型）
-python3 "$BOT_API" projects                   # 已挂载项目
-python3 "$BOT_API" create --name N …          # 建（可带 --intro/--plugins/--projects/--avatar/--soul-file）
-python3 "$BOT_API" update <id> …              # 定点改（--name/--intro/--plugins/--projects/--avatar）
-python3 "$BOT_API" soul <id> --file <path>    # 写 soul（短内容可用 --text）
-python3 "$BOT_API" avatar <id> --file <path>  # 换头像
-python3 "$BOT_API" get <id>                   # 回读 bot + soul
+$PY "$BOT_API" preflight                      # 第 0 步：环境自检（runtime + 引擎）
+$PY "$BOT_API" list                           # 现有 Bot
+$PY "$BOT_API" plugins                        # 可绑插件（bot 型）
+$PY "$BOT_API" projects                       # 已挂载项目
+$PY "$BOT_API" create --name N …              # 建（可带 --intro/--plugins/--projects/--avatar/--soul-file）
+$PY "$BOT_API" update <id> …                  # 定点改（--name/--intro/--plugins/--projects/--avatar）
+$PY "$BOT_API" soul <id> --file <path>        # 写 soul（短内容可用 --text）
+$PY "$BOT_API" avatar <id> --file <path>      # 换头像
+$PY "$BOT_API" get <id>                       # 回读 bot + soul
 ```
 
+（`$PY` = 第 0 步挑中的解释器，可能是 `python3` / `py -3` / `python`。）
 全局旗标（**必须写在 verb 前面**）：`--port N` / `--home DIR`（指实例）、`--json`（原始 JSON，给自己解析用）。
