@@ -32,6 +32,7 @@ class NeblinkClientReconcileNoReloginSpec extends FunSuite:
   private val Fallback403 = "HTTP 403: {\"error\":\"Invalid or expired token\"}"
   private val Unauthorized401 = "HTTP 401: unauthorized"
   private val Business403 = "HTTP 403: {\"error\":\"not_blocker\"}"
+
   private val SessionOk =
     """{"token":"fresh-sess","networkId":"net","deviceId":"qa-device","peers":[]}"""
   private val FriendsOk = """{"friends":[],"incoming":[],"outgoing":[]}"""
@@ -90,9 +91,9 @@ class NeblinkClientReconcileNoReloginSpec extends FunSuite:
               else
                 apiMode match
                   case "fallback403" => IO.pure(Left(Fallback403))
-                  case "auth401"     => IO.pure(Left(Unauthorized401))
+                  case "auth401" => IO.pure(Left(Unauthorized401))
                   case "business403" => IO.pure(Left(Business403))
-                  case "friendsOk"   => IO.pure(Right(FriendsOk))
+                  case "friendsOk" => IO.pure(Right(FriendsOk))
             }
 
     /** 测试入口：启动登录（活会话），随后按需置 kick（负控用）。 */
