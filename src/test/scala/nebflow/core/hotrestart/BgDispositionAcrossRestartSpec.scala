@@ -121,9 +121,11 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
     def isAlive: IO[Boolean] = IO.pure(aliveAfterGrace)
     def destroy: IO[Unit] = destroyed.update(_ + 1)
 
-  private def mkFakeSpawn(aliveAfterGrace: Boolean): IO[HotRestartIntent => IO[Either[String, HotRestart.SpawnedProcess]]] =
-    Ref.of[IO, Int](0).map { destroyed =>
-      (intent: HotRestartIntent) => IO.pure(Right(new FakeProcess(aliveAfterGrace, destroyed): HotRestart.SpawnedProcess))
+  private def mkFakeSpawn(
+    aliveAfterGrace: Boolean
+  ): IO[HotRestartIntent => IO[Either[String, HotRestart.SpawnedProcess]]] =
+    Ref.of[IO, Int](0).map { destroyed => (intent: HotRestartIntent) =>
+      IO.pure(Right(new FakeProcess(aliveAfterGrace, destroyed): HotRestart.SpawnedProcess))
     }
 
   private def mkBroadcastCapture: IO[(io.circe.Json => IO[Unit], Ref[IO, List[String]])] =
@@ -165,14 +167,26 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
 
   // ── GRR-11 ─────────────────────────────────────────────────────────────
 
-  test("GRR-11 waiting bg task in flight: restart-now accepted (F5 removed) and tasks written to bg-tasks-inflight.json") {
+  test(
+    "GRR-11 waiting bg task in flight: restart-now accepted (F5 removed) and tasks written to bg-tasks-inflight.json"
+  ) {
     val run: IO[Unit] =
       for
         shutdownD <- Deferred[IO, Unit]
         res <- mkResources(shutdownD)
         (broadcast, frames) <- mkBroadcastCapture
         spawnFn <- mkFakeSpawn(aliveAfterGrace = true)
-        hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", broadcast, tinyTiming, spawnFn)
+        hr = new HotRestart(
+          res,
+          res,
+          res.sessionStore,
+          res.gatewayShutdown,
+          8080,
+          "0.0.0.0",
+          broadcast,
+          tinyTiming,
+          spawnFn
+        )
         startedAt = System.currentTimeMillis() - 1000L
         _ <- BgTaskRegistry.register(
           "job-grr11-wait",
@@ -205,7 +219,11 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
         )
         // 等待型任务在跑：B4（裁定 ①）重启必须被受理（旧 F5 硬拦已删）
         accepted <- hr.requestRestart("web-ui", RestartMode.RestartNow)
-        _ = assertEquals(accepted, Right(()), "RestartNow must be accepted while bg tasks are running (F5 hard block removed)")
+        _ = assertEquals(
+          accepted,
+          Right(()),
+          "RestartNow must be accepted while bg tasks are running (F5 hard block removed)"
+        )
         _ <- waitUntil("intent written") { readIntentPhase.map(_.isDefined) }
         // 切换前快照：bg-tasks-inflight.json 已写入（含 B4 补全字段）
         snap <- RestartNotice.peekBgTasksInFlight(tempRoot, Long.MaxValue)
@@ -218,7 +236,11 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
         _ = assertEquals(remoteEntry.map(_.deviceName), Some("dev-A"), "remote entry carries deviceName")
         _ = assertEquals(remoteEntry.map(_.outputPath), Some("/tmp/run.log"), "remote entry carries outputPath")
         _ = assertEquals(remoteEntry.map(_.origin), Some("device"), "remote entry carries origin")
-        _ = assertEquals(snap.find(_.jobId == "job-grr11-svc").map(_.persistent), Some(true), "persistent flag preserved")
+        _ = assertEquals(
+          snap.find(_.jobId == "job-grr11-svc").map(_.persistent),
+          Some(true),
+          "persistent flag preserved"
+        )
         // 让渡照常完成 + 停机标记（晚到 boot 的 parked/unparked 名单跨进程载体）落盘
         _ <- SuccessorGate.markPhase(intentFile, "readyToBind")
         _ <- shutdownD.get.timeout(15.seconds)
@@ -236,8 +258,26 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
     "GRR-12 remote bg task reattaches output leg by jobId+deviceName; peer-ended task marked broken; local rows interrupted-by-restart"
   ) {
     val entries = List(
-      snapshotEntry("job-r-alive", "s1", "root-1", "[dev-A] tail log", "remote", 1000L, deviceName = "dev-A", outputPath = "/tmp/a.log"),
-      snapshotEntry("job-r-ended", "s1", "root-1", "[dev-B] old job", "remote", 2000L, deviceName = "dev-B", outputPath = "/tmp/b.log"),
+      snapshotEntry(
+        "job-r-alive",
+        "s1",
+        "root-1",
+        "[dev-A] tail log",
+        "remote",
+        1000L,
+        deviceName = "dev-A",
+        outputPath = "/tmp/a.log"
+      ),
+      snapshotEntry(
+        "job-r-ended",
+        "s1",
+        "root-1",
+        "[dev-B] old job",
+        "remote",
+        2000L,
+        deviceName = "dev-B",
+        outputPath = "/tmp/b.log"
+      ),
       snapshotEntry("job-l-local", "s1", "root-1", "local build", "local", 3000L)
     )
     val probed = Ref.unsafe[IO, List[(String, String)]](Nil)
@@ -282,7 +322,11 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
           j.hcursor.get[String]("taskId").getOrElse("") -> (j.hcursor.get[String]("status").getOrElse(""), j)
         }.toMap
         _ = assertEquals(statusById.get("job-r-alive").map(_._1), Some("running"), "reattached row is live in snapshot")
-        _ = assertEquals(statusById.get("job-r-ended").map(_._1), Some("broken"), "broken row visible in panel snapshot")
+        _ = assertEquals(
+          statusById.get("job-r-ended").map(_._1),
+          Some("broken"),
+          "broken row visible in panel snapshot"
+        )
         _ = assertEquals(
           statusById.get("job-l-local").map(_._1),
           Some("interrupted-by-restart"),
@@ -302,7 +346,9 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
     )
   }
 
-  test("GRR-12b BgStatus action is read-only: reports alive=false for unknown job, never cancels, rejects empty jobId") {
+  test(
+    "GRR-12b BgStatus action is read-only: reports alive=false for unknown job, never cancels, rejects empty jobId"
+  ) {
     fromIO(
       for
         empty <- BgStatusAction.handle(JsonObject.empty)
@@ -376,7 +422,8 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
           hotRestartActive = true,
           osBootTimeMsIo = IO.pure(None),
           registryLookup = _ => None,
-          resumeReadout = RestartRecoveryNotice.ResumeReadout(resumed = 3, truncatedToolCalls = 2, manualBotSessions = 1)
+          resumeReadout =
+            RestartRecoveryNotice.ResumeReadout(resumed = 3, truncatedToolCalls = 2, manualBotSessions = 1)
         )((sid, msg) => delivered.update(_ :+ (sid, msg)))
         msgs <- delivered.get
       yield (summary, msgs)

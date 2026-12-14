@@ -21,8 +21,7 @@ object BgStatusAction:
 
   def handle(params: JsonObject): IO[Either[String, Json]] =
     val jobId = params("jobId").flatMap(_.asString).getOrElse("")
-    if jobId.trim.isEmpty then
-      IO.pure(Left("BgStatus requires a non-empty 'jobId' parameter (host-issued bgJobId)"))
+    if jobId.trim.isEmpty then IO.pure(Left("BgStatus requires a non-empty 'jobId' parameter (host-issued bgJobId)"))
     else
       RemoteExecCancelRegistry.isLive(jobId).map { alive =>
         Right(
