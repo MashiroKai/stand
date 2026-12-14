@@ -179,6 +179,8 @@ final case class RestartReceipt(
 
 服务端英文口径同样删 `waiting for in-flight work to finish`，改 `parking sessions at their next tool boundary (up to Ns)`。
 
+> **实现批 B1 的落地口径（只写此刻为真的话）**：表内的 park 承诺句（「在下一个工具边界让出」「停到安全点（最多 3 秒）」）随 B2 的 park 信号一起落地，B1 里**不许出现**。B1 落的是中性三句：确认面「the gateway restarts in place and work still running continues after the restart」（WS `restart` 的 confirm 闸 → 等价于「重启 Stand？正在跑的任务会在重启后接着跑。」）、进度「正在切换新实例」（帧名 `spawning` 不变 → `switching to the new instance`）与「新实例已就绪，正在接回任务」（帧名 `handing-over` 不变 → `the new instance is ready — re-attaching tasks`）。删词清单的四个中文短语与英文 `waiting for in-flight work` 在 B1 已清零。**locale 键不在本批追加**：重启确认 / 进度 UI 已按 2026-11-06 作者令退役（前端零消费），零消费的键即死文案（feat/base 的 `check-dead-copy-keys` 门判红）；中文键随 B2/B3 的 UI 接线一并落地。
+
 ## 10. 实现拆批（每批独立可绿）
 
 | 批 | 内容 | 独立可绿的理由 | 涉及文件 |
@@ -227,12 +229,12 @@ final case class RestartReceipt(
 4. **不新增盘上状态文件**。park 是否完成可由转录判读（`inFlightPlan` 纯函数），落盘确认用既有 flush。
 5. **bot 会话续跑必须带出站去重**，无去重则退化为留人工（宁可少续，不可重发消息）。
 
-**待裁定（本稿按推荐成文，裁定后照裁定改）**
+**已裁定（2026-12-14 23:53 作者逐项选「推荐」——下表五条按推荐生效，末列 = 实现落批）**
 
-| # | 事项 | 推荐 |
-|---|---|---|
-| ① | 后台任务不再拦重启后，**正在跑的长命令**允许被截断吗？ | 允许（记账 + 通报）；同一会话续跑时以「该任务因重启终止」终态告知 |
-| ② | `WaitIdle` 是**彻底删除**还是保留为显式 opt-in（`--wait-idle` / `waitIdle:true`）？ | 保留为 opt-in，默认永不使用；删除会让「等干净再重启」的运维场景失去出口 |
-| ③ | 阻塞型 Subagent 跨重启：按「子转录可续」自动复活，还是继续留人工？ | 自动复活（与 delegate 同款资格闸），因为它已有同 id 复活腿，留人工是白丢工作 |
-| ④ | 重启后那句通报的**粒度**：每个会话一条，还是每个 owner 根会话一条？ | 每 owner 一条（沿用 `RestartRecoveryNotice` 现有「每重启每 owner 最多一条」，`RestartRecoveryNotice.scala:9-15`），避免刷屏 |
-| ⑤ | 远端设备任务重启后**重挂接**是否进 B4，还是另立一批？ | 进 B4，但允许 B4 拆两半（本地处置先合，远端重挂接后合） |
+| # | 事项 | 推荐（= 裁定） | 落点 |
+|---|---|---|---|
+| ① | 后台任务不再拦重启后，**正在跑的长命令**允许被截断吗？ | 允许（记账 + 通报）；同一会话续跑时以「该任务因重启终止」终态告知 | B4 |
+| ② | `WaitIdle` 是**彻底删除**还是保留为显式 opt-in（`--wait-idle` / `waitIdle:true`）？ | 保留为 opt-in，默认永不使用；删除会让「等干净再重启」的运维场景失去出口 | B1（门内派生上限） |
+| ③ | 阻塞型 Subagent 跨重启：按「子转录可续」自动复活，还是继续留人工？ | 自动复活（与 delegate 同款资格闸），因为它已有同 id 复活腿，留人工是白丢工作 | B3 |
+| ④ | 重启后那句通报的**粒度**：每个会话一条，还是每个 owner 根会话一条？ | 每 owner 一条（沿用 `RestartRecoveryNotice` 现有「每重启每 owner 最多一条」，`RestartRecoveryNotice.scala:9-15`），避免刷屏 | B3/B4 |
+| ⑤ | 远端设备任务重启后**重挂接**是否进 B4，还是另立一批？ | 进 B4，但允许 B4 拆两半（本地处置先合，远端重挂接后合） | B4 |

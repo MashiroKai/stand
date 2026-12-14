@@ -162,7 +162,13 @@ class HotRestart(
         .flatMap(_.fold(err => IO.pure(Left(err): Either[HotRestart.HandoverFailure, Unit]), _ => outcome.get))
     }
 
-  private def requestRestartInternal(
+  /**
+   * 本件的**唯一编排机器**（graceful-restart-resume B1 起 `private[hotrestart]`）：
+   * 同包的 [[GracefulRestart]] 门从这里进，不再有第二个入口自选模式或时长。
+   * 既有两个公开窄入口（[[requestRestart]] / [[requestRestartAwaitingHandover]]）行为零变，
+   * 仅余定向 spec 与内部调用使用。
+   */
+  private[hotrestart] def requestRestartInternal(
     source: String,
     mode: RestartMode,
     outcome: Option[HotRestart.HandoverSignal]
@@ -255,6 +261,9 @@ class HotRestart(
   /**
    * WaitIdle：每 waitIdlePollMs 复查五域，上限 timeoutMs——超时放弃 + 上报明细 +
    * 释放占位（验收 3 第二 case）；转空闲 → begin。
+   *
+   * graceful-restart-resume B1：本模式只剩**显式 opt-in 一条可达路**
+   * （`Intent.Manual(waitIdle = true)`，上限由门内常量派生），任何调用方不自带数值。
    */
   private def waitThenBegin(
     source: String,
@@ -263,8 +272,9 @@ class HotRestart(
     outcome: Option[HotRestart.HandoverSignal] = None
   ): IO[Unit] =
     val deadline = System.currentTimeMillis() + timeoutMs
+    // 文案（B1 删词清单）：进度句不得再承诺任何「等多久」的口径——此处只报 opt-in 事实。
     broadcast(
-      statusFrame("quiesce", s"waiting for in-flight work to finish (up to ${timeoutMs / 1000}s): ${initial.detail}")
+      statusFrame("quiesce", s"opt-in idle wait requested before the switch: ${initial.detail}")
     ) *>
       logger.info(s"[hot-restart] WaitIdle queued (source=$source, timeout=${timeoutMs}ms): ${initial.detail}") *>
       pollIdle(deadline).flatMap {
@@ -322,7 +332,7 @@ class HotRestart(
           case RestartMode.WaitIdle(timeoutMs) =>
             val deadline = System.currentTimeMillis() + timeoutMs
             logger.info(
-              s"[hot-restart] update freeze: waiting for in-flight work (up to ${timeoutMs / 1000}s): ${q.detail}"
+              s"[hot-restart] update freeze: opt-in idle wait (cap ${timeoutMs / 1000}s) before closing admission: ${q.detail}"
             ) *>
               pollIdle(deadline).flatMap {
                 case Left(stillBusy) =>
@@ -358,7 +368,7 @@ class HotRestart(
   ): IO[Either[String, Unit]] =
     val settlePhase: IO[Either[String, Unit]] =
       if settle then
-        broadcast(statusFrame("draining", "in-flight work settled — closing work admission")) *>
+        broadcast(statusFrame("draining", "closing work admission before the switch")) *>
           logger.info(s"[hot-restart] draining on (source=$source) — work admission closed") *>
           HotRestart.drainingRef.set(true) *>
           drainLoop
@@ -386,7 +396,7 @@ class HotRestart(
           writeIntent(source).flatMap {
             case Left(err) => abort(None, err, outcome).as(Left(err))
             case Right(intent) =>
-              broadcast(statusFrame("spawning", "successor process launching")) *>
+              broadcast(statusFrame("spawning", "switching to the new instance")) *>
                 // [5] spawn（env 主保险 + argv belt；失败零损失——C1 语义前移到 spawn 异常）
                 spawn(intent)
                   .handleErrorWith(e =>
@@ -437,7 +447,7 @@ class HotRestart(
                                       broadcast(
                                         statusFrame(
                                           "handing-over",
-                                          s"successor at the port and health-verified (${report.detail}) — old instance handing over now"
+                                          s"the new instance is ready — re-attaching tasks (self-check ${report.detail})"
                                         )
                                       ) *>
                                         logger.info(
@@ -816,7 +826,7 @@ object HotRestart:
     /** 忙且请求为「忙即拒绝」模式。 */
     case Busy(detail: String)
 
-    /** 等待上限到达仍忙（更新场景默认 300s，裁定 7）。 */
+    /** 显式 opt-in 的空闲等待上限到达仍忙（B1 起该上限只来自门内常量，调用方不自带）。 */
     case WaitLimitExceeded(detail: String, timeoutMs: Long)
 
     /** 排空收敛期限到达仍忙（既有 `drainDeadlineMs`）。 */
@@ -1105,7 +1115,13 @@ enum RestartMode:
   /** 忙 → 拒绝并回报五域明细。 */
   case RejectIfBusy
 
-  /** 忙 → 排队等空闲（draining 不置位，每轮重判），上限 timeoutMs。 */
+  /**
+   * 忙 → 排队等空闲（draining 不置位，每轮重判），上限 timeoutMs。
+   *
+   * graceful-restart-resume B1 起：**只剩显式 opt-in 一条可达路**——`Intent.Manual(waitIdle =
+   * true)` 经 [[GracefulRestart.modeFor]] 派生，上限 = 门内常量；任何调用方不得再自带
+   * 时长（作者裁定 2026-12-14 23:53 第 ② 项：保留为 opt-in，默认永不使用）。
+   */
   case WaitIdle(timeoutMs: Long)
 
   /**

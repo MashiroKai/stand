@@ -13,15 +13,15 @@
 - [x] 三端文案：删词清单 + 三面新句（`design.md` §9）
 - [x] 规范增量 6 需求 / 12 场景（`specs/graceful-restart-resume/spec.md`，`GRR-REQ-001..006` / `GRR-SCN-001..012`）
 - [x] `trace.json` 12 条映射，实现锚指向现存文件（设计批不新建测试文件）
-- [ ] 作者裁定 5 项（`design.md` §13 待裁定表）——裁定后回写本稿
+- [x] 作者裁定 5 项（`design.md` §13 已裁定表，2026-12-14 23:53 作者逐项选推荐）——已回写本稿
 
-## 实现批 B1 — 统一门与回执
+## 实现批 B1 — 统一门与回执（本分支）
 
-- [ ] `core/hotrestart/GracefulRestart.scala`：`Intent`（Manual / Update / Template）、`RestartReceipt`、`request` 门（受理 / 幂等合并回同 id / 冷却窗）
-- [ ] `HotRestart` 的 mode 选择改为由 `Intent` 派生；`WaitIdle` 仅 `Intent.Manual` 的显式 opt-in 可达
-- [ ] 六调用方改道：`WsSystemHandlers`（restart + update 两处）、`NeblinkRoutes`、`NeblinkRelayTunnel`、`UpdateTypes` 默认 mode、`UpdateOrchestrator.modeToken`、`cli/RestartCommand`
-- [ ] 测试 `GracefulRestartEntrySpec`：「GRR-1 六个调用方改道同一门：mode 由 Intent 派生，任何调用方不得自带 WaitIdle 时长」「GRR-2 在途重启合并返回同一 restartId 并接上同一 outcome 信号」「GRR-13 三端文案零命中 wait for running work / up to 5 minutes / up to 300 seconds」
-- [ ] 既有回归：`HotRestartSpec`、`HotUpdate*` 全绿
+- [x] `core/hotrestart/GracefulRestart.scala`：`Intent`（Manual / Update / Template）、`RestartReceipt`、`request` 门（受理 / 幂等合并回同 id / 冷却窗）
+- [x] `HotRestart` 的 mode 选择改为由 `Intent` 派生；`WaitIdle` 仅 `Intent.Manual` 的显式 opt-in 可达
+- [x] 六调用方改道：`WsSystemHandlers`（restart + update 两处）、`NeblinkRoutes`、`NeblinkRelayTunnel`、`UpdateTypes` 默认 mode、`UpdateOrchestrator.modeToken`、`cli/RestartCommand`
+- [x] 测试 `GracefulRestartEntrySpec`：「GRR-1 六个调用方改道同一门：mode 由 Intent 派生，任何调用方不得自带 WaitIdle 时长」「GRR-2 在途重启合并返回同一 restartId 并接上同一 outcome 信号」「GRR-13 三端文案零命中 wait for running work / up to 5 minutes / up to 300 seconds」
+- [x] 既有回归：`HotRestartSpec`、`HotUpdate*` 全绿
 
 ## 实现批 B2 — 边界让出
 

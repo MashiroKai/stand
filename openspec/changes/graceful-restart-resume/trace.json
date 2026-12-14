@@ -6,6 +6,7 @@
       "requirement": "GRR-REQ-001",
       "scenario": "GRR-SCN-001",
       "implementation": [
+        "src/main/scala/nebflow/core/hotrestart/GracefulRestart.scala",
         "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
         "src/main/scala/nebflow/gateway/WsSystemHandlers.scala",
         "src/main/scala/nebflow/gateway/NeblinkRoutes.scala",
@@ -14,25 +15,26 @@
         "src/main/scala/nebflow/core/hotupdate/UpdateOrchestrator.scala",
         "src/main/scala/nebflow/cli/RestartCommand.scala"
       ],
-      "tests": [],
-      "manual": {
-        "reason": "设计批交付：目标实现（GracefulRestart 门与 RestartReceipt）尚不存在，测试文件由实现批 B1 创建，此处登记该批必须跑红的用例字面量。",
-        "steps": "B1 落地后运行 GracefulRestartEntrySpec，执行用例「GRR-1 六个调用方改道同一门：mode 由 Intent 派生，任何调用方不得自带 WaitIdle 时长」；并以 grep 复核 WaitIdle( 的构造点只剩 Intent.Manual 的显式 opt-in 一处。",
-        "expected": "用例绿；WaitIdle 构造点从 4 处降为 1 处，且该处仅在显式 opt-in 分支可达。"
-      }
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/hotrestart/GracefulRestartEntrySpec.scala",
+          "name": "GRR-1 六个调用方改道同一门：mode 由 Intent 派生，任何调用方不得自带 WaitIdle 时长"
+        }
+      ]
     },
     {
       "requirement": "GRR-REQ-001",
       "scenario": "GRR-SCN-002",
       "implementation": [
+        "src/main/scala/nebflow/core/hotrestart/GracefulRestart.scala",
         "src/main/scala/nebflow/core/hotrestart/HotRestart.scala"
       ],
-      "tests": [],
-      "manual": {
-        "reason": "设计批交付：幂等合并的 receiptId 贯通依赖 B1 新类型，现有 HotRestart 只做占位合并不回传 id，故无既有用例可直接挂钩。",
-        "steps": "B1 落地后运行 GracefulRestartEntrySpec 用例「GRR-2 在途重启合并返回同一 restartId 并接上同一 outcome 信号」，含 NotObserved 失败分支的负控。",
-        "expected": "两次请求得到同一 restartId；未携带可观测信号的在途合并如实返回 HandoverFailure(NotObserved)，不冒充完成。"
-      }
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/hotrestart/GracefulRestartEntrySpec.scala",
+          "name": "GRR-2 在途重启合并返回同一 restartId 并接上同一 outcome 信号"
+        }
+      ]
     },
     {
       "requirement": "GRR-REQ-002",
@@ -152,15 +154,16 @@
       "scenario": "GRR-SCN-011",
       "implementation": [
         "src/main/scala/nebflow/core/hotrestart/HotRestart.scala",
+        "src/main/scala/nebflow/core/hotrestart/GracefulRestart.scala",
         "src/main/scala/nebflow/gateway/WsSystemHandlers.scala",
         "src/main/scala/nebflow/cli/RestartCommand.scala"
       ],
-      "tests": [],
-      "manual": {
-        "reason": "设计批交付：文案口径是 B1/B4 的收口动作，现有源码里该措辞仍存在（HotRestart 的 waiting for in-flight work），必须以删除后的断言为准。",
-        "steps": "B1/B4 落地后运行 GracefulRestartEntrySpec 用例「GRR-13 三端文案零命中 wait for running work / up to 5 minutes / up to 300 seconds」，并跑前端文案门禁脚本。",
-        "expected": "零命中；确认框改为「正在跑的任务不会被中断——它们在下一个工具边界让出，重启后继续」。"
-      }
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/core/hotrestart/GracefulRestartEntrySpec.scala",
+          "name": "GRR-13 三端文案零命中 wait for running work / up to 5 minutes / up to 300 seconds"
+        }
+      ]
     },
     {
       "requirement": "GRR-REQ-006",

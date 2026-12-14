@@ -7,15 +7,7 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.RelayTunnelPort
-import nebflow.core.hotrestart.RestartMode
-import nebflow.core.hotupdate.{
-  UpdateAdmission,
-  UpdateChannel,
-  UpdateDefaults,
-  UpdateOrchestrator,
-  UpdateRequest,
-  UpdateSource
-}
+import nebflow.core.hotupdate.{UpdateAdmission, UpdateChannel, UpdateOrchestrator, UpdateRequest, UpdateSource}
 import nebflow.core.tools.{RemoteShellLane, ToolContext, ToolRegistry}
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
@@ -1267,7 +1259,8 @@ final class NeblinkRelayTunnel(
                 source = source,
                 confirm = confirmed,
                 channel = channel,
-                mode = RestartMode.WaitIdle(UpdateDefaults.awaitIdleMs),
+                // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                // 中继触发面不自带等待时长。
                 idempotencyKey = idemKey
               )
               val onProgress: Json => IO[Unit] = frame =>

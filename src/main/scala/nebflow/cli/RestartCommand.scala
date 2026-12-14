@@ -57,6 +57,13 @@ object RestartCommand extends CliCommand:
           "in-flight sessions resume automatically (needs a live gateway)",
         isFlag = true
       ),
+      CliParam(
+        "wait-idle",
+        None,
+        "Explicit opt-in: queue the hot restart until the engine is idle (default = restart now, " +
+          "in-flight sessions resume after boot; the wait cap is the engine's, never this flag's)",
+        isFlag = true
+      ),
       CliParam("force", None, "Skip the stop ownership gate (identity and dev-host gates always apply)", isFlag = true),
       CliParam("tree", None, "Stop the whole sbt-managed process chain before starting", isFlag = true),
       CliParam(
@@ -68,7 +75,8 @@ object RestartCommand extends CliCommand:
     )
 
     def run(ctx: CliContext): IO[CliResult] =
-      if ctx.args.get("hot").contains("true") then runHot(ctx.client)
+      if ctx.args.get("hot").contains("true") then
+        runHot(ctx.client, waitIdle = ctx.args.get("wait-idle").contains("true"))
       else
         val opts = ProcessManager.StopOptions(
           force = ctx.args.get("force").contains("true"),
@@ -87,12 +95,13 @@ object RestartCommand extends CliCommand:
   end RestartRun
 
   /**
-   * `--hot` face（热重启恢复批 2026-11-30）：对**运行中**网关发就地热重启命令
-   * （POST /api/command → WS restart handler 同一台编排器，RestartNow——直接重启，
-   * 在飞会话由恢复面续跑；F5 不可接管 bg 任务列名拒绝）。无活网关 ⇒ 报错指冷面：
-   * 热重启需要一个活实例来完成 spawn/让渡，没有可热重启的对象。
+   * `--hot` face（热重启恢复批 2026-11-30；graceful-restart-resume B1 起改道统一门）：对
+   * **运行中**网关发就地热重启命令（POST /api/command → WS restart handler →
+   * `GracefulRestart.request(Intent.Manual(waitIdle))`）。缺省 = 直接重启，在飞会话由恢复
+   * 面在 boot 后接回；`--wait-idle` 是**显式 opt-in**（命令面不自带等待时长，上限由门的
+   * `Intent` 派生）。无活网关 ⇒ 报错指冷面：热重启需要一个活实例来完成 spawn/让渡。
    */
-  private[cli] def runHot(client: Option[GatewayClient]): IO[CliResult] =
+  private[cli] def runHot(client: Option[GatewayClient], waitIdle: Boolean = false): IO[CliResult] =
     client match
       case None =>
         IO.pure(
@@ -103,14 +112,11 @@ object RestartCommand extends CliCommand:
           )
         )
       case Some(client) =>
+        val payload =
+          if waitIdle then Json.obj("type" -> "restart".asJson, "confirm" -> true.asJson, "waitIdle" -> true.asJson)
+          else Json.obj("type" -> "restart".asJson, "confirm" -> true.asJson)
         client
-          .command(
-            Json.obj(
-              "type" -> "restart".asJson,
-              "confirm" -> true.asJson,
-              "waitIdle" -> false.asJson
-            )
-          )
+          .command(payload)
           .map { resp =>
             val ok = resp.hcursor.downField("ok").as[Boolean].getOrElse(false)
             if ok then

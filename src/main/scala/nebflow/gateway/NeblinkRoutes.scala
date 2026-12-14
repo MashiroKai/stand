@@ -1315,8 +1315,8 @@ private[gateway] object NeblinkRoutes:
                     source = source,
                     confirm = confirmed,
                     channel = channel,
-                    mode =
-                      nebflow.core.hotrestart.RestartMode.WaitIdle(nebflow.core.hotupdate.UpdateDefaults.awaitIdleMs),
+                    // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                    // 远端/中继触发面不自带等待时长。
                     idempotencyKey = idemKey
                   )
                   logger.info(

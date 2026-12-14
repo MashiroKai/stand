@@ -64,20 +64,17 @@ private[nebflow] object WsSystemHandlers:
     watchSession: ExplorerWatchSession
   ): IO[Unit] =
     import ctx.*
-    // ── 热重启触发面（P1，hot-restart 批设计 §3.2）：Web UI 按钮的 WS 命令。
-    // confirm=true 必带（确认对话框的引擎侧强制位）。waitIdle **缺省 false**（热重启
-    // 恢复批 2026-11-30 裁定，取代 §7 拍板项 2 的「UI 默认排队」建议）：false =
-    // RestartNow——直接重启，F1–F4 在飞会话由恢复面（RootSessionRevival /
-    // DelegateRevival / HotRestartIntent 后继包闸）无感续跑；唯 F5（等待型 ∪
-    // persistent 服务型 bg 任务，不可跨进程接管）列名硬拦。true = 既有 WaitIdle
-    // 排队语义（等待期工作照常准入），供「等干净再重启」的调用方显式选择。进度经
-    // restartStatus 帧 wsHub 广播（quiesce/spawning/handing-over/completed/failed，
-    // RestartNow 无 draining 帧）。编排器与触发源解耦——桌面菜单/REST API（P2）
-    // 后续接同一 HotRestart.requestRestart。
+    // ── 热重启触发面（graceful-restart-resume B1：六个调用方改道同一道门）。
+    // confirm=true 必带（确认对话框的引擎侧强制位）。waitIdle 是**显式 opt-in**：缺省
+    // false ⇒ 直接重启，不等任何在飞工作（在飞会话由恢复面 RootSessionRevival /
+    // DelegateRevival / ProjectCrashRecovery 在 boot 后接回）；true ⇒ 门内部派生
+    // WaitIdle 上限。**本处不得自带等待时长**——mode 与时长一律由
+    // `GracefulRestart.Intent` 派生（GRR-REQ-001）。进度经 restartStatus 帧 wsHub 广播
+    // （帧名不变：quiesce/spawning/handing-over/completed/failed）。编排器与触发源解耦
+    // ——桌面菜单/REST API 后续接同一道门。
     val rc = parsedJson(text).hcursor
     val confirmed = rc.downField("confirm").as[Boolean].getOrElse(false)
     val waitIdle = rc.downField("waitIdle").as[Boolean].getOrElse(false)
-    val waitTimeoutMs = rc.downField("waitTimeoutMs").as[Long].getOrElse(600000L)
     def restartReply(ok: Boolean, extra: (String, Json)*): IO[Unit] =
       wsSend(
         io.circe.Json.obj(
@@ -87,23 +84,25 @@ private[nebflow] object WsSystemHandlers:
     if !confirmed then
       restartReply(
         ok = false,
-        "error" -> "restart requires confirm=true — the gateway restarts in place; in-flight sessions resume automatically".asJson
+        // 确认面的事实句（GRR-REQ-006）：重启就地换实例，正在跑的任务在重启后接着跑。
+        // 这里不写任何「等多久」的承诺（设计 §9 删词清单）。
+        "error" -> "restart requires confirm=true — the gateway restarts in place and work still running continues after the restart".asJson
       )
     else
       sharedResources.hotRestart match
         case None =>
           restartReply(ok = false, "error" -> "hot restart is not available in this instance".asJson)
         case Some(hr) =>
-          val mode =
-            if waitIdle then nebflow.core.hotrestart.RestartMode.WaitIdle(waitTimeoutMs)
-            else nebflow.core.hotrestart.RestartMode.RestartNow
-          hr.requestRestart(source = "web-ui", mode = mode).flatMap {
-            case Right(()) =>
+          val intent = nebflow.core.hotrestart.Intent.Manual(waitIdle = waitIdle)
+          nebflow.core.hotrestart.GracefulRestart.request(hr, intent).flatMap {
+            case Right(receipt) =>
               restartReply(
                 ok = true,
-                "message" -> "hot restart underway — the UI will reconnect automatically when the new instance is up".asJson
+                "message" -> "hot restart underway — the UI will reconnect automatically when the new instance is up".asJson,
+                "restartId" -> receipt.restartId.asJson,
+                "phase" -> receipt.phase.wire.asJson
               )
-            case Left(err) => restartReply(ok = false, "error" -> err.asJson)
+            case Left(err) => restartReply(ok = false, "error" -> err.reason.asJson)
           }
     end if
   end handleRestart
@@ -504,9 +503,8 @@ private[nebflow] object WsSystemHandlers:
           channel =
             if beta then nebflow.core.hotupdate.UpdateChannel.Beta
             else nebflow.core.hotupdate.UpdateChannel.Stable,
-          // 裁定 7：更新场景等待上限独立值 300s（界面重启命令那一处的 600s
-          // 默认本批零改动——两值互不影响，见 UpdateDefaults 注释）。
-          mode = nebflow.core.hotrestart.RestartMode.WaitIdle(nebflow.core.hotupdate.UpdateDefaults.awaitIdleMs),
+          // 重启模式取 `UpdateRequest` 的缺省 = 由 `Intent.Update` 派生（B1）；调用方
+          // 不自带等待时长——旧的 300s `WaitIdle` 口径已删除（GRR-REQ-001）。
           idempotencyKey = idemKey
         )
         // 安装相位回执 → 既有完成帧（向后兼容；失败分支的文案来自安装动作本体 #26）
