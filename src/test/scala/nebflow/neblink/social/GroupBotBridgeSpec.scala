@@ -6,7 +6,13 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotGroupInfo, BotRecord, BotStore, SocialMentionRef}
 import nebflow.neblink.core.FriendCodecs.{MyGroupBotRow, MyGroupBotsPage}
-import nebflow.neblink.core.{AgentMessagingConfig, MessageSummary, NeblinkEndpoint, NeblinkServerConfig, SenderBotIdentity}
+import nebflow.neblink.core.{
+  AgentMessagingConfig,
+  MessageSummary,
+  NeblinkEndpoint,
+  NeblinkServerConfig,
+  SenderBotIdentity
+}
 import nebflow.shared.PathUtil
 
 import scala.concurrent.duration.*
@@ -151,7 +157,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       assertEquals(bridgeCfg.get.hcursor.downField("conversationId").as[String].toOption, Some("conv-1"))
       // 幂等短路：第二次对账同页 ⇒ 不再计数（changed=false）
       rec.reconcile().unsafeRunSync() match
-        case Left(err)   => fail(s"幂等重跑不应降级：$err")
+        case Left(err) => fail(s"幂等重跑不应降级：$err")
         case Right(repo) => assertEquals(repo.bound, 0, "幂等短路")
       // 名册缓存整表落库 + 鉴权身份写入（触发判定的 owner 判据）
       assertEquals(store.groupTriggerState(1L).unsafeRunSync(), None)
@@ -183,7 +189,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       )
       rec.reconcile().unsafeRunSync() match
         case Left(err) => fail(s"首次绑定不应降级：$err")
-        case Right(r)  => assertEquals(r.bound, 2)
+        case Right(r) => assertEquals(r.bound, 2)
       // 翻转：b1 removed、b2 从名册消失 ⇒ 两侧都清
       val removedPage = MyGroupBotsPage(List(rowOf("conv-1", b1.id, "self-u", "removed")), "self-u")
       val rec2 = new GroupBotReconciler(
@@ -233,7 +239,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       )
       rec.reconcile().unsafeRunSync() match
         case Right(r) => fail(s"Left 名册必须降级为 Left，实际 $r")
-        case Left(_)  => ()
+        case Left(_) => ()
       assertEquals(bots.get(b1.id).unsafeRunSync().get.group.map(_.conversationId), Some("conv-9"), "既有绑定必须原样保留")
       assertEquals(bridges.get.unsafeRunSync(), Map.empty, "降级零写桥")
       assertEquals(selfRef.get.unsafeRunSync(), None, "降级不写鉴权身份（触发判定恒不命中）")
@@ -266,7 +272,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       created <- bots
         .create("群Bot", sessionId = Some("sid-1"))
         .flatMap {
-          case Left(e)  => IO.raiseError(new RuntimeException(e))
+          case Left(e) => IO.raiseError(new RuntimeException(e))
           case Right(b) => IO.pure(b)
         }
       _ <- bots.setGroupBinding(
@@ -319,8 +325,11 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       assertEquals(calls.map(_._3), List(Some("u-alice")), "发言人显示名（人名缓存未命中回退 senderId）")
       val content = calls.head._2
       assert(content.contains("[群上下文 · 群A · 最近 2 条"), s"上下文块头：$content")
-      assert(content.contains("- u-alice · ") && content.contains("earlier one") && content
-        .contains("earlier two"), s"前文行（正序）：$content")
+      assert(
+        content.contains("- u-alice · ") && content.contains("earlier one") && content
+          .contains("earlier two"),
+        s"前文行（正序）：$content"
+      )
       assert(content.contains("[本群消息结束 · 共 2 条]"), s"块尾：$content")
       assert(content.contains("u-alice @了你：@Bot 帮我查一下"), s"触发本体行（逐字形态）：$content")
       assertEquals(f.store.groupTriggerState(3L).unsafeRunSync(), Some((f.bot.id, "injected")), "台账=injected")
@@ -492,12 +501,16 @@ class GroupBotBridgeSpec extends munit.FunSuite:
 
   test("GroupBotReadOnly：两侧齐 ⇒ 只读；任一侧缺/不符 ⇒ 恢复输入") {
     val bridgeJson = Json.obj("conversationId" -> "conv-1".asJson, "title" -> "群A".asJson)
-    val boundBot = Some(BotRecord("bot-1", "b", createdAt = 0, updatedAt = 0).copy(
-      group = Some(BotGroupInfo("conv-1", "群A", "n", 0, None))
-    ))
-    val otherConvBot = Some(BotRecord("bot-1", "b", createdAt = 0, updatedAt = 0).copy(
-      group = Some(BotGroupInfo("conv-9", "别群", "n", 0, None))
-    ))
+    val boundBot = Some(
+      BotRecord("bot-1", "b", createdAt = 0, updatedAt = 0).copy(
+        group = Some(BotGroupInfo("conv-1", "群A", "n", 0, None))
+      )
+    )
+    val otherConvBot = Some(
+      BotRecord("bot-1", "b", createdAt = 0, updatedAt = 0).copy(
+        group = Some(BotGroupInfo("conv-9", "别群", "n", 0, None))
+      )
+    )
     assert(GroupBotReadOnly.isReadOnly(Map(GroupBotBridge.BridgeKey -> bridgeJson), boundBot))
     // 绑定清了（出群清序先清绑定）⇒ 恢复输入
     assert(!GroupBotReadOnly.isReadOnly(Map(GroupBotBridge.BridgeKey -> bridgeJson), None))
@@ -518,6 +531,7 @@ class GroupBotBridgeSpec extends munit.FunSuite:
 
   private class GroupStubClient:
     val sends = scala.collection.mutable.ListBuffer.empty[(String, String)]
+
     val client = new nebflow.neblink.core.NeblinkClient(
       NeblinkServerConfig(url = "http://stub.local", networkId = "n1", secret = "s"),
       serverPort = 1
