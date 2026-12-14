@@ -4341,5 +4341,10 @@ export default {
   'externalOpen.err.notFound': 'There is no readable regular file at this path.',
   'externalOpen.err.notAbsolute': 'Give an absolute path (starting with / or ~/).',
   'clientVersion.upgradeNotice': 'Client {client} is older than the engine ({min}); an upgrade is suggested.',
+  // open-with-fix batch (author 2026-12-14): the three states of the "open with" menu.
+  'project.openAppsLoading': 'Detecting local apps…',
+  'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',
+  'project.openAppsNoEditor': 'No installed editor was detected',
+  'project.openAppsNoFileManager': 'No file manager found on this host',
 };
 
