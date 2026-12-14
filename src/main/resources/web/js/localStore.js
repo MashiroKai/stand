@@ -97,7 +97,57 @@ export const BUDGET = {
 export const MSG_TTL_MS = 5 * 60 * 1000; // 对齐 fmMessageCache.TTL_MS
 export const ROSTER_TTL_MS = 10 * 60 * 1000; // 卡 §4④ roster TTL 10 min
 export const AVATAR_TTL_MS = 24 * 60 * 60 * 1000; // 对齐 avatarCache.TTL_MS
-export const AVATAR_BACKOFF_MS = 60 * 60 * 1000; // 对齐 avatarCache.RETRY_BACKOFF_MS
+/** 头像回源失败后的**首次**退避（指数增长到 {@link AVATAR_BACKOFF_MAX_MS}）。
+ *  修前 = 恒定 1h：一次 404 / 一次超时就把这枚头像锁死一小时，上游恢复也不重试
+ *  ⇒ 用户看到的是「头像一直不回来」。现在按失败次数翻倍（30s→1m→2m…→1h 封顶），
+ *  瞬时故障自愈、真 404 也不会被打成洪泛。 */
+export const AVATAR_BACKOFF_BASE_MS = 30 * 1000;
+export const AVATAR_BACKOFF_MAX_MS = 60 * 60 * 1000;
+/** 兼容既有导出名（`AVATAR_BACKOFF_MS` = 上限；旧调用点语义不变）。 */
+export const AVATAR_BACKOFF_MS = AVATAR_BACKOFF_MAX_MS;
+
+/** 第 n 次连续失败后的退避时长（n<1 视为 1 次；封顶 1h）。 */
+export function avatarBackoffMs(failures) {
+  const n = Math.max(1, Number(failures) || 1);
+  return Math.min(AVATAR_BACKOFF_MAX_MS, AVATAR_BACKOFF_BASE_MS * 2 ** Math.min(n - 1, 10));
+}
+
+/** 头像缓存**可观测读数**（本地优先批 2026-12-14；唯一计数器）。
+ *
+ *  口径（一条一行，纯计数，不含身份信息）：
+ *   · `hits`     渲染路径本地命中（零网络）
+ *   · `misses`   渲染路径本地未命中（首见 / 源变 / 已过 TTL）
+ *   · `blocked`  未命中且处于失败退避期 ⇒ 直接显示首字母，**连一次请求都不发**
+ *   · `fetches`  实际发出的回源请求数
+ *   · `failures` 回源失败数（含非 2xx / 空体 / 解码失败）
+ *   · `fetchMs`  回源耗时读数 `{last, max, total}`
+ *  调用点：诊断面板 / QA spec（`window` 上不挂全局，避免与业务面混淆）。 */
+const avatarStats = {
+  hits: 0, misses: 0, blocked: 0, fetches: 0, failures: 0,
+  fetchMs: { last: 0, max: 0, total: 0 },
+};
+
+/** 头像缓存读数快照（只读副本）。 */
+export function avatarCacheStats() {
+  return { ...avatarStats, fetchMs: { ...avatarStats.fetchMs } };
+}
+
+/** 清零读数（QA 计时腿用；生产路径不调用）。 */
+export function resetAvatarCacheStats() {
+  avatarStats.hits = 0;
+  avatarStats.misses = 0;
+  avatarStats.blocked = 0;
+  avatarStats.fetches = 0;
+  avatarStats.failures = 0;
+  avatarStats.fetchMs = { last: 0, max: 0, total: 0 };
+}
+
+/** 渲染路径记账口（`avatarRender.avatarSrc` 每解析一枚头像调一次）。 */
+export function noteAvatarLookup(outcome) {
+  if (outcome === 'hit') avatarStats.hits++;
+  else if (outcome === 'miss') avatarStats.misses++;
+  else if (outcome === 'blocked') avatarStats.blocked++;
+}
 /** 内存 objectURL 层上限（卡 §5.4 内存估算 = 80 枚头像 ≈ 1.5 MB）。 */
 export const OBJECT_URL_CAP = 80;
 
@@ -617,10 +667,27 @@ function warmMirror() {
       accountSizes();
       // L5：冷启动即超硬上限 ⇒ 立刻压回软上限（长跑累积的收口点）
       if (totalBytes() > BUDGET.totalHard) void evict();
+      notifyHydrated();
     } catch { /* 预热失败不影响本层（读返回空 ⇒ 走网络腿，零回归） */ }
   };
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => void run(), { timeout: 2000 });
   else setTimeout(() => void run(), 0);
+}
+
+/**
+ * 冷启动 hydrate 落位通知（本地优先批 2026-12-14）。
+ *
+ * 渲染路径同步、IDB 异步 ⇒ 首帧必然「未命中」；hydrated 之后原先**没有任何东西**
+ * 会再渲一次 ⇒ 明明有缓存，头像仍要等下一次重渲才生效（用户感知 = 「有缓存也慢
+ * 一拍」）。本事件只报事实（hydrate 已落位），是否重渲由消费方决定
+ * （`messages.js` 列表腿据此重解析头像，零网络）。
+ */
+function notifyHydrated() {
+  try {
+    if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+      document.dispatchEvent(new CustomEvent('nf-local-store-hydrated'));
+    }
+  } catch { /* 通知失败不影响本层 */ }
 }
 
 /** 给一条头像记录建内存 objectURL（卡 §4③ 内存层）。 */
@@ -923,6 +990,7 @@ export function writeAvatar(avatarKey, entry) {
     fetchedAt: record.fetchedAt,
     lastAccessAt: record.lastAccessAt,
     failedAt: 0,
+    failureCount: 0, // 成功一次即清零退避计数（指数退避的锚点）
   });
   sizes.avatars.set(k, bytesOf(record));
   const write = () => idbPut(S_AVATARS, record);
@@ -1334,7 +1402,9 @@ function peerAvatarUrl(userId) {
  * 头像「磁盘未命中」时的建缓存腿（卡 §4③ 第 2/3 条）：
  *  · 源 URL 变化 / 无条目 ⇒ 取一次字节（同源路由，带 `If-None-Match`）；
  *  · 304 或 sha 未变 ⇒ **复用旧 blob 不重落盘**，只更元数据；
- *  · 失败 ⇒ 退避 1 h（10 s 状态拍不得反复打不可达的远端）。
+ *  · 失败 ⇒ **指数退避**（{@link avatarBackoffMs}：30s 起、翻倍、1h 封顶），
+ *    `failureCount` 记在条目上 ⇒ 瞬时故障自愈、真 404 不被追打；既有字节
+ *    **一个不丢**（失败只写 `failedAt/failureCount`，从不碰 `blob/objectUrl`）。
  *
  * 🔴 渲染路径**不 await** 本函数（fire-and-forget）；它只负责让下一拍命中磁盘层。
  * @param {string} avatarKey
@@ -1350,19 +1420,22 @@ export function ensureAvatar(avatarKey, source = {}) {
   const now = Date.now();
   // 新鲜且源未变 ⇒ 零重取（卡 §4③ 第 1 条）
   if (prev && now - (prev.fetchedAt || 0) <= AVATAR_TTL_MS && (!url || prev.url === url)) return Promise.resolve(true);
-  if (prev && prev.failedAt && now - prev.failedAt < AVATAR_BACKOFF_MS) return Promise.resolve(false);
+  if (prev && prev.failedAt && now - prev.failedAt < avatarBackoffMs(prev.failureCount)) return Promise.resolve(false);
   const inflight = inflightAvatars.get(k);
   if (inflight) return inflight;
   const run = (async () => {
+    const startedAt = Date.now();
     try {
       if (!userId) return false; // 无稳定身份键 ⇒ 不猜路由（禁造第二份取数面）
       const headers = authHeaders();
       if (prev && prev.sha256) headers['If-None-Match'] = `"${prev.sha256}"`;
+      avatarStats.fetches++;
       const resp = await fetch(peerAvatarUrl(userId), { headers, cache: 'no-store' });
       if (resp.status === 304) {
         // 内容未变 ⇒ 零重落盘，只更元数据（卡 §4③ 第 2 条的正落点）。
         // 🔴 只 merge 元数据字段：直接 put 一份不含 blob 的记录会把字节写没。
-        await touchAvatarRecord(k, { fetchedAt: now, failedAt: 0 });
+        await touchAvatarRecord(k, { fetchedAt: now, failedAt: 0, failureCount: 0 });
+        recordAvatarFetchMs(Date.now() - startedAt);
         return true;
       }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1370,18 +1443,28 @@ export function ensureAvatar(avatarKey, source = {}) {
       if (!blob || !blob.size) throw new Error('empty avatar blob');
       const sha = (resp.headers.get('X-Avatar-Sha256') || '') || (await sha256Hex(await blob.arrayBuffer()));
       const cur = mirror.avatars.get(k);
+      recordAvatarFetchMs(Date.now() - startedAt);
       if (cur && cur.sha256 && cur.sha256 === sha && cur.objectUrl) {
         // hash 相同 ⇒ 复用同一 objectURL 的旧 blob：**不重落盘**，只更元数据
-        await touchAvatarRecord(k, { url: url || cur.url, fetchedAt: now, failedAt: 0 });
+        await touchAvatarRecord(k, { url: url || cur.url, fetchedAt: now, failedAt: 0, failureCount: 0 });
         return true;
       }
       await writeAvatar(k, { blob, sha256: sha, url, userId });
       return true;
     } catch {
+      avatarStats.failures++;
+      recordAvatarFetchMs(Date.now() - startedAt);
       const cur = mirror.avatars.get(k);
-      if (cur) cur.failedAt = Date.now();
-      else {
-        mirror.avatars.set(k, { objectUrl: '', url, sha256: '', fetchedAt: 0, lastAccessAt: 0, failedAt: Date.now() });
+      // 失败只记「什么时候失败的 / 连续失败几次」，**不动**既有字节与 objectUrl
+      // ⇒ 已缓存的头像照旧秒显（回源失败不得把缓存清掉）。
+      if (cur) {
+        cur.failedAt = Date.now();
+        cur.failureCount = (Number(cur.failureCount) || 0) + 1;
+      } else {
+        mirror.avatars.set(k, {
+          objectUrl: '', url, sha256: '', fetchedAt: 0, lastAccessAt: 0,
+          failedAt: Date.now(), failureCount: 1,
+        });
       }
       return false;
     } finally {
@@ -1390,6 +1473,14 @@ export function ensureAvatar(avatarKey, source = {}) {
   })();
   inflightAvatars.set(k, run);
   return run;
+}
+
+/** 回源耗时读数（`last` / `max` / `total`；调用方已判 fetches）。 */
+function recordAvatarFetchMs(ms) {
+  const d = Math.max(0, Number(ms) || 0);
+  avatarStats.fetchMs.last = d;
+  avatarStats.fetchMs.total += d;
+  if (d > avatarStats.fetchMs.max) avatarStats.fetchMs.max = d;
 }
 
 /**
@@ -1404,6 +1495,7 @@ async function touchAvatarRecord(k, patch) {
     if (patch.url !== undefined) cur.url = patch.url;
     if (patch.fetchedAt !== undefined) cur.fetchedAt = patch.fetchedAt;
     if (patch.failedAt !== undefined) cur.failedAt = patch.failedAt;
+    if (patch.failureCount !== undefined) cur.failureCount = patch.failureCount;
     if (patch.lastAccessAt !== undefined) cur.lastAccessAt = patch.lastAccessAt;
   }
   const row = await idbGet(S_AVATARS, k);
@@ -1439,7 +1531,7 @@ export function buildAvatarLater(avatarKey, source = {}) {
   const e = mirror.avatars.get(k);
   const now = Date.now();
   if (e && e.objectUrl && now - (e.fetchedAt || 0) <= AVATAR_TTL_MS) return;
-  if (e && e.failedAt && now - e.failedAt < AVATAR_BACKOFF_MS) return;
+  if (e && e.failedAt && now - e.failedAt < avatarBackoffMs(e.failureCount)) return;
   pendingAvatarBuilds.set(k, { userId, url: String(source.url || '') });
   if (drainScheduled) return;
   drainScheduled = true;
@@ -1451,11 +1543,19 @@ export function buildAvatarLater(avatarKey, source = {}) {
   else setTimeout(run, 1500);
 }
 
+/**
+ * 空闲拍消费登记表：**一枚一枚独立、同时飞**（本地优先批 2026-12-14 修）。
+ *
+ * 修前是 `for (… ) await ensureAvatar(…)` —— **串行**：本拍 4 枚里只要有一枚的
+ * 回源慢（实测 `mashiro.staging…` 301 跳转 7.5 秒），后面 3 枚就排队等它，
+ * 「慢的那一枚」把整批拖成 7.5s 起步。现在按拍并发发出、`allSettled` 收尾：
+ * 谁慢谁自己慢，其余照旧各自落盘（失败也不影响兄弟）。
+ */
 async function drainAvatarBuilds() {
   const items = [...pendingAvatarBuilds.entries()].slice(0, AVATAR_BUILD_PER_DRAIN);
-  for (const [k, src] of items) {
-    pendingAvatarBuilds.delete(k);
-    await ensureAvatar(k, src);
+  for (const [k] of items) pendingAvatarBuilds.delete(k);
+  if (items.length) {
+    await Promise.allSettled(items.map(([k, src]) => ensureAvatar(k, src)));
   }
   if (pendingAvatarBuilds.size && !drainScheduled) {
     drainScheduled = true;

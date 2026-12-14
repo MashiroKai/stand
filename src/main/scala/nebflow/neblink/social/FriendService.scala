@@ -130,6 +130,47 @@ object SocialConversationProjection:
     )
 end SocialConversationProjection
 
+/**
+ * 会话列表的**同步状态**（会话列表本地优先批 2026-12-14）。
+ *
+ * 出参面（`GET /api/conversations?envelope=1` 的 `sync` 对象）的**唯一**装配点：
+ * 前端据此判定「这份列表是本地快照还是刚取回来的」「上次成功同步到什么时候」
+ * 「最近一次对上上游是成是败」，而不是靠「有没有行」猜状态。
+ *
+ * @param source        `"local"` = 本机存储快照；`"upstream"` = 本次直取上游
+ * @param lastSyncedAt  上次**成功**取到上游列表的 epoch ms；`0` = 本机从未成功同步
+ * @param upstreamOk    最近一次对上上游的**事实**（本地快照路径下即上次对账结果）
+ * @param upstreamError 最近一次失败的原因原文（成功时清空）
+ * @param syncing       后台对账是否在进行中
+ */
+final case class ConversationListSync(
+  source: String,
+  lastSyncedAt: Long,
+  upstreamOk: Boolean,
+  upstreamError: Option[String],
+  syncing: Boolean
+):
+  def asJson: Json =
+    Json.obj(
+      "source" -> source.asJson,
+      "localSnapshot" -> (source == ConversationListSync.SourceLocal).asJson,
+      "lastSyncedAt" -> lastSyncedAt.asJson,
+      "upstreamOk" -> upstreamOk.asJson,
+      "upstreamError" -> upstreamError.asJson,
+      "syncing" -> syncing.asJson
+    )
+
+object ConversationListSync:
+  val SourceLocal: String = "local"
+  val SourceUpstream: String = "upstream"
+
+/**
+ * `GET /api/conversations` 的**加性**出参（`?envelope=1` 才出现）：行集合 + 同步状态。
+ * 默认（无 `envelope`）仍逐字返回既有行数组 —— 既有调用方零改动。
+ */
+final case class ConversationListResult(conversations: List[ConversationSummary], sync: ConversationListSync):
+  def asJson: Json = Json.obj("conversations" -> conversations.asJson, "sync" -> sync.asJson)
+
 final class FriendService(
   currentClient: IO[Option[NeblinkClient]],
   config: AgentMessagingConfig,
@@ -176,6 +217,13 @@ final class FriendService(
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
   private val logger = NebflowLogger.forName("nebflow.neblink.friends")
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
+  /** 会话列表对账的**进程内**事实（会话列表本地优先批 2026-12-14）：最近一次对上
+   *  上游的成败 + 是否在跑。持久化的那一半（上次成功同步时刻）在 `meta` 表，见
+   *  `SocialHistoryStore.conversationSyncedAt`——两处不重复记账：这里只放「本进程
+   *  刚发生的事」，跨重启可答的那部分落盘。 */
+  private val convUpstreamRef = Ref.unsafe[IO, (Boolean, Option[String], Boolean)]((true, None, false))
+  /** 上一次对账**发起**时刻（同拍去抖 + 失败退避的判据）。 */
+  private val convReconcileAtRef = Ref.unsafe[IO, Long](0L)
   private val harvestCancelRef = Ref.unsafe[IO, Boolean](false)
   private val harvester = new SocialHistoryHarvester(historyStore, onHarvested = onGroupMessagesPulled)
   private val remarkServerUnsupportedRef = Ref.unsafe[IO, Boolean](false)
@@ -1115,52 +1163,188 @@ final class FriendService(
   def listConversations: IO[Either[String, List[ConversationSummary]]] =
     withClient(_.listConversations).flatMap {
       case Left(err) =>
-        val hasLocalDb = os.isFile(historyStore.currentDbPath)
-        if !hasLocalDb then
-          logger
-            .warn(s"listConversations failed: $err")
-            .as(Left(err): Either[String, List[ConversationSummary]])
-        else
-          historyStore.listOfflineConversations().flatMap {
-            case Left(storeErr) =>
-              logger
-                .warn(s"listConversations offline fallback failed: ${storeErr.code} ${storeErr.message}")
-                .as(Left(storeErr.asStructuredJson.noSpaces): Either[String, List[ConversationSummary]])
-            case Right(Nil) =>
-              logger
-                .warn(s"listConversations failed (offline store empty): $err")
-                .as(Left(err): Either[String, List[ConversationSummary]])
-            case Right(offlineConvs) =>
-              applyRemarksToConvs(offlineConvs)
-                .flatMap(applyFriendBiosToConvs)
-                .flatMap(applyFriendPrefsToConvs)
-                .flatMap(_.traverse(c => guard.mergeUnread(c).map(_ => c)))
-                .map(Right(_): Either[String, List[ConversationSummary]])
-          }
+        // 本地快照兜底：读面单一实现 = [[localConversationSnapshot]]（会话列表本地
+        // 优先批把这段逻辑从本方法里提出来，与 [[listConversationsLocalFirst]] 共用）。
+        localConversationSnapshot.flatMap {
+          case Left(storeErrJson) => IO.pure(Left(storeErrJson): Either[String, List[ConversationSummary]])
+          case Right(Nil) =>
+            logger
+              .warn(s"listConversations failed (offline store empty): $err")
+              .as(Left(err): Either[String, List[ConversationSummary]])
+          case Right(offlineConvs) =>
+            logger
+              .info(s"listConversations upstream failed; serving ${offlineConvs.size} local rows: $err")
+              .as(Right(offlineConvs): Either[String, List[ConversationSummary]])
+        }
       case Right(convs) =>
-        val metaUpdates = convs.map { c =>
-          val k = c.kind.getOrElse(if c.deviceId.nonEmpty then "device" else "friend")
-          val title =
-            if c.friend.displayName.trim.nonEmpty then c.friend.displayName
-            else c.friend.username
-          c.conversationId -> (k, c.friend.userId, title)
-        }.toMap
-        val persistRosterIo =
-          val friendsFromConvs = convs.filter(_.kind.forall(_ == "friend")).map(_.friend).distinctBy(_.userId)
-          if friendsFromConvs.nonEmpty then
-            IO.unit // roster_friends is authoritatively refreshed in refreshFriends / listFriends
-          else IO.unit
-        // 件一（2026-11-02）：内嵌 `friend` 档案的第二个描述（bio）同样在此合并
-        // —— 与 `GET /api/friends` 同一出口口径（禁各调用点自行 map）。
-        conversationMetaRef.update(_ ++ metaUpdates) *>
-          persistRosterIo *>
-          applyRemarksToConvs(convs)
-            .flatMap(applyFriendBiosToConvs)
-            .flatMap(applyFriendPrefsToConvs)
-            .flatMap(_.traverse(c => guard.mergeUnread(c).map(_ => c)))
-            .flatTap(cs => logger.debug(s"Refreshed ${cs.size} conversations"))
-            .map(Right(_): Either[String, List[ConversationSummary]])
+        applyUpstreamConversations(convs).map(Right(_): Either[String, List[ConversationSummary]])
     }
+
+  /**
+   * 会话列表**本地优先**（会话列表本地优先批 2026-12-14）—— REST 出参的新唯一来源。
+   *
+   * 判定与触发（前端据 `sync` 对象显示状态，不靠行数猜）：
+   *  1. 本地存储**有行** ⇒ 立刻以本地为准返回（`source=local`），并**顺带**在后台
+   *     发起一次云端对账（[[triggerConversationListReconcile]]：15s 成功间隔 / 60s 失败
+   *     退避、同拍只跑一份）。请求路径**不**等上游 ⇒ NebLink REST 熔断期间列表
+   *     照常出、出的是本机真实数据。
+   *  2. 本地**无行**（或本地库不可读）⇒ 只能直取上游：成功 ⇒ `source=upstream`；
+   *     失败 ⇒ `Left`（网关按既有单判据落 401/502 —— 前端进错误态，**不**画空列表）。
+   *
+   * 「有行」的判据刻意是**行数**而不是「数据库文件在」：空表等于拿不出东西，
+   * 此时把 200+`[]` 交出去仍是「失败伪装成空」（empty-state-must-not-lie）。
+   */
+  def listConversationsLocalFirst: IO[Either[String, ConversationListResult]] =
+    localConversationSnapshot.flatMap {
+      case Right(convs) if convs.nonEmpty =>
+        triggerConversationListReconcile() *>
+          (historyStore.conversationSyncedAt.map(_.toOption.flatten.getOrElse(0L)), convUpstreamRef.get).tupled
+            .map { case (syncedAt, (ok, err, syncing)) =>
+              Right(
+                ConversationListResult(
+                  convs,
+                  ConversationListSync(
+                    source = ConversationListSync.SourceLocal,
+                    lastSyncedAt = syncedAt,
+                    upstreamOk = ok,
+                    upstreamError = err,
+                    syncing = syncing
+                  )
+                )
+              )
+            }
+      case _ => upstreamConversationList
+    }
+
+  /**
+   * 本地没有可用快照时的唯一退路：直取上游。
+   *
+   * `Left` 由网关按既有单判据分态（未登录 401 / 其余 502），**不**在这里折叠。
+   * 失败同时把事实记进 `convUpstreamRef` ⇒ 下一次本地快照请求的 `upstreamOk=false`
+   * 是有据的，不是猜的。
+   */
+  private def upstreamConversationList: IO[Either[String, ConversationListResult]] =
+    withClient(_.listConversations).flatMap {
+      case Left(err) =>
+        convUpstreamRef.update(_ => (false, Some(err), false)) *>
+          logger
+            .warn(s"listConversations upstream failed (no local snapshot): $err")
+            .as(Left(err): Either[String, ConversationListResult])
+      case Right(convs) =>
+        val now = System.currentTimeMillis()
+        applyUpstreamConversations(convs, now).map { enriched =>
+          Right(
+            ConversationListResult(
+              enriched,
+              ConversationListSync(
+                source = ConversationListSync.SourceUpstream,
+                lastSyncedAt = now,
+                upstreamOk = true,
+                upstreamError = None,
+                syncing = false
+              )
+            )
+          )
+        }
+    }
+
+  /** 后台对账的**唯一**实现（触发点：本地快照请求 / `refreshAll` 的启动与重连）。 */
+  private def reconcileConversationList: IO[Unit] =
+    withClient(_.listConversations).flatMap {
+      case Left(err) =>
+        convUpstreamRef.update(_ => (false, Some(err), false)) *>
+          logger.info(s"conversation reconcile: upstream failed: $err")
+      case Right(convs) => applyUpstreamConversations(convs).void
+    }
+
+  /**
+   * 发起一次后台对账（去抖 + 退避；同拍只有一份在跑）。
+   *
+   * 「多久算该对一次」的判据放在这里，不放到调用点：成功路径 15s（面板连点十次
+   * 只打一次上游），失败路径 60s（熔断期内不追打已经不可达的上游）。
+   */
+  private def triggerConversationListReconcile(): IO[Unit] =
+    val now = System.currentTimeMillis()
+    for
+      prev <- convReconcileAtRef.getAndSet(now)
+      state <- convUpstreamRef.get
+      (ok, _, syncing) = state
+      gap = if ok then FriendService.ConvReconcileSuccessGapMs else FriendService.ConvReconcileFailureGapMs
+      due = prev == 0L || (now - prev) >= gap
+      _ <-
+        if syncing || !due then IO.unit
+        else
+          convUpstreamRef.update(s => (s._1, s._2, true)) *>
+            reconcileConversationList
+              .handleErrorWith(e => logger.warn(s"conversation reconcile failed: ${e.getMessage}"))
+              .start
+              .void
+    yield ()
+
+  /**
+   * 上游列表成事的**唯一**消费点（`listConversations` 直通 / 本地优先 / 后台对账
+   * 三条腿共用）：更新会话元数据、把对账结果落本地快照、记账「刚成功过」、再走
+   * 出站口合并链。
+   *
+   * 落盘两件事都**不**能拖垮出参：本地库写入失败只留痕（`handleErrorWith`），
+   * 列表仍按上游这一刻的真值返回 —— 读面不为写面背锅。
+   */
+  private def applyUpstreamConversations(
+    convs: List[ConversationSummary],
+    now: Long = System.currentTimeMillis()
+  ): IO[List[ConversationSummary]] =
+    val metaUpdates = convs.map { c =>
+      val k = c.kind.getOrElse(if c.deviceId.nonEmpty then "device" else "friend")
+      val title =
+        if c.friend.displayName.trim.nonEmpty then c.friend.displayName
+        else c.friend.username
+      c.conversationId -> (k, c.friend.userId, title)
+    }.toMap
+    val persistIo =
+      // 落盘两件事（快照行 + 同步时刻）都**不**拖垮出参：写失败只留痕，列表仍按
+      // 上游这一刻的真值返回 —— 读面不为写面背锅。库不存在时由 store 自己建
+      // （`withWrite` 的既有职责，与 `saveRosterFriends` 同一先例）。
+      historyStore
+        .upsertConversationSummaries(convs, now)
+        .void
+        .handleErrorWith(e => logger.warn(s"conversation snapshot write failed: ${e.getMessage}")) *>
+        historyStore
+          .markConversationSyncedAt(now)
+          .void
+          .handleErrorWith(e => logger.warn(s"conversation sync stamp write failed: ${e.getMessage}"))
+    // 件一（2026-11-02）：内嵌 `friend` 档案的第二个描述（bio）同样在此合并
+    // —— 与 `GET /api/friends` 同一出口口径（禁各调用点自行 map）。
+    conversationMetaRef.update(_ ++ metaUpdates) *>
+      persistIo *>
+      convUpstreamRef.update(_ => (true, None, false)) *>
+      enrichConversations(convs).flatTap(cs => logger.debug(s"Refreshed ${cs.size} conversations"))
+
+  /**
+   * 本地会话快照读面（**唯一**实现：`listConversations` 的离线兜底与
+   * [[listConversationsLocalFirst]] 共用）。
+   *
+   *  - DB 不在 / 表空 ⇒ `Right(Nil)`（= 「本机确实没有」）；
+   *  - 读失败 ⇒ `Left(storeErr.asStructuredJson)`（= 「本机这份也不可信」，调用方
+   *    据此决定是回落上游还是如实报错，禁与空表混态）。
+   */
+  private def localConversationSnapshot: IO[Either[String, List[ConversationSummary]]] =
+    if !os.isFile(historyStore.currentDbPath) then IO.pure(Right(Nil))
+    else
+      historyStore.listOfflineConversations().flatMap {
+        case Left(storeErr) =>
+          logger
+            .warn(s"conversation snapshot read failed: ${storeErr.code} ${storeErr.message}")
+            .as(Left(storeErr.asStructuredJson.noSpaces): Either[String, List[ConversationSummary]])
+        case Right(Nil) => IO.pure(Right(Nil): Either[String, List[ConversationSummary]])
+        case Right(convs) => enrichConversations(convs).map(Right(_): Either[String, List[ConversationSummary]])
+      }
+
+  /** 出站口合并链（备注 / bio / 偏好 / 本地未读）—— **唯一**实现，禁各调用点自写一份。 */
+  private def enrichConversations(convs: List[ConversationSummary]): IO[List[ConversationSummary]] =
+    applyRemarksToConvs(convs)
+      .flatMap(applyFriendBiosToConvs)
+      .flatMap(applyFriendPrefsToConvs)
+      .flatMap(_.traverse(c => guard.mergeUnread(c).map(_ => c)))
 
   /**
    * 逐会话 keyset 补拉的**单页上限**（= `NeblinkClient.listMessages` 缺省 50）。
@@ -2834,6 +3018,22 @@ final class FriendService(
   def unreadCounts: IO[Map[String, Int]] = guard.unreadSnapshot
 
 end FriendService
+
+object FriendService:
+
+  /**
+   * 本地快照命中后**多久允许**再发一次后台对账（会话列表本地优先批 2026-12-14）。
+   * 取值由「面板刷新节奏 vs 上游成本」定：面板重复切换/10s 状态拍都在这个窗口内
+   * ⇒ 连点十次只打一次上游；有新消息时事件链另有既有补拉腿，不受本窗口影响。
+   */
+  val ConvReconcileSuccessGapMs: Long = 15_000L
+
+  /**
+   * 上一次对账**失败**后的退避窗口。熔断期（`NebLink REST proxy backup circuit
+   * open`）内不追打已不可达的上游 —— 与前端 keep-last-known 同一口径，只是把
+   * 「多久算该再试一次」收紧到一分钟级（60s），恢复后自愈，不需要用户重启。
+   */
+  val ConvReconcileFailureGapMs: Long = 60_000L
 
 /** 推送事件（friend_event 的 event payload 解码形态，供回调消费）。 */
 case class FriendEvent(

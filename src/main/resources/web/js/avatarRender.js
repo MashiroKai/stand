@@ -30,7 +30,7 @@
 // 属主 = `localStore.js`（`readAvatar` / `buildAvatarLater`）。
 // 上限 = LRU 兜底，防长会话累积（头像 URL 数 ≪ 上限，正常永不触发）。
 
-import { readAvatar, avatarMeta, buildAvatarLater, avatarKey } from './localStore.js';
+import { readAvatar, avatarMeta, buildAvatarLater, avatarKey, noteAvatarLookup } from './localStore.js';
 import { appendDeviceQuery, appendDeviceRouteQuery } from './deviceScope.js';
 
 /** 每个 URL 最多留几个节点（同一头像可能同时出现在列表行 + 窗头 + 抽屉）。 */
@@ -118,8 +118,18 @@ export function avatarCellsSignature(list, total, label) {
 
 /**
  * 头像 src 的单点解析（渲染路径；**同步、零 await**）。
+ *
+ * 本地优先批（2026-12-14）在此收紧两件事：
+ *  1. **有缓存即秒显**：命中 ⇒ 直接给 objectURL（零网络、零解码），并把命中记进
+ *     `localStore.avatarCacheStats()`（可观测读数）。
+ *  2. **回源失败不阻塞**：条目处于失败退避期（`failedAt` 且未到下次重试点）且
+ *     没有可用字节 ⇒ 返回 `''`（调用方画首字母），**不**把远端 URL 塞给 `<img>`。
+ *     修前这里恒回远端 URL ⇒ 每一帧重渲都给那枚已经确定拿不到的头像再发一次请求，
+ *     慢源（实测 301 跳转 7.5s）会把该槽位长期挂在「加载中」，看起来像整张列表卡住。
+ *     退避到期后 `buildAvatarLater` 会重新登记，自然重试。
+ *
  * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
- * @returns {string} objectURL（本地层命中）或远端 URL；无头像 ⇒ `''`
+ * @returns {string} objectURL（本地层命中）或远端 URL；无头像 / 退避中 ⇒ `''`
  */
 export function avatarSrc(person) {
   const raw = person && (person.avatarUrl ?? person.avatar);
@@ -131,9 +141,36 @@ export function avatarSrc(person) {
   const key = avatarKey(userId);
   const meta = avatarMeta(key);
   const cached = readAvatar(key);
-  if (cached && (!meta || !meta.url || meta.url === url)) return cached;
+  if (cached && (!meta || !meta.url || meta.url === url)) {
+    noteAvatarLookup('hit');
+    return cached;
+  }
+  // 已知拿不到（失败退避窗口内）且没有旧字节 ⇒ 立即回落首字母，零请求、零等待。
+  if (meta && meta.failedAt && !cached) {
+    noteAvatarLookup('blocked');
+    return '';
+  }
+  noteAvatarLookup('miss');
   buildAvatarLater(key, { userId, url });
   return isLocalSrc ? appendDeviceRouteQuery(url) : appendDeviceQuery(`/api/avatars/${encodeURIComponent(userId)}`);
+}
+
+/**
+ * 该 person 的渲染结果此刻是否来自**本地字节层**（同步、**零副作用**）。
+ * 只读判据：供内容签名/诊断用，禁在签名函数里调 `avatarSrc`（那条腿会记账并登记
+ * 后台建缓存，签名每拍都要算 = 计数器与请求面被污染）。
+ * @param {{userId?: string, avatarUrl?: string}|undefined|null} person
+ * @returns {boolean}
+ */
+export function avatarIsLocal(person) {
+  const raw = person && (person.avatarUrl ?? person.avatar);
+  const url = raw ? String(raw).trim() : '';
+  const userId = (person && person.userId) ? String(person.userId).trim() : '';
+  if (!url || !userId) return false;
+  const key = avatarKey(userId);
+  const meta = avatarMeta(key);
+  const cached = readAvatar(key);
+  return !!(cached && (!meta || !meta.url || meta.url === url));
 }
 
 export function avatarFallbackText(person) {
