@@ -143,6 +143,43 @@ object CloudSyncCodec:
       CloudSyncPullResult(notModified = false, etag = etag, serverTime = serverTime, items = items)
     }
 
+  /**
+   * 非 2xx 失败原因透传（`syncPull` / `syncPush` 共用，禁第二套折叠）。
+   *
+   * 修前两条腿都把响应体丢掉，只回 `"HTTP 403"` ⇒ 日志与既有自愈判据
+   * （[[NeblinkClient.sessionRecoverable]] 要求 `HTTP 403` 且体含 `token`）都拿不到
+   * 服务端给的原因。本方法按服务端错误信封取可读原因，取不到就只留状态码：
+   *   - JSON 体：依次找 `error` / `message` / `reason` / `detail`（字符串者）；
+   *   - 其余：整段文本，换行折成空格；
+   *   - 上限 [[MaxFailureReasonChars]] 字符（防整页 HTML 灌进日志）。
+   *
+   * 🔴 只输出**服务端响应体**里的一小段文本：本方法入参从不含请求体，调用方也不得
+   * 把 `payload` 明文拼进来（与「严禁打印密钥明文」同一条红线）。
+   */
+  def describeHttpFailure(status: Int, body: String): String =
+    val prefix = s"HTTP $status"
+    val raw = if body == null then "" else body.trim
+    if raw.isEmpty then prefix
+    else
+      val fromJson =
+        parser
+          .parse(raw)
+          .toOption
+          .flatMap { j =>
+            val c = j.hcursor
+            List("error", "message", "reason", "detail")
+              .flatMap(f => c.downField(f).as[String].toOption.map(_.trim).filter(_.nonEmpty))
+              .headOption
+              .orElse(if j.isString then j.asString.map(_.trim).filter(_.nonEmpty) else None)
+          }
+      val reason = fromJson.getOrElse(raw).replaceAll("\\s+", " ").trim
+      val capped =
+        if reason.length <= MaxFailureReasonChars then reason else reason.take(MaxFailureReasonChars) + "…"
+      if capped.isEmpty then prefix else s"$prefix: $capped"
+
+  /** 失败原因片段上限（字符）——够认出「令牌被拒 / 无账号权限 / 5xx」，不足以灌爆日志。 */
+  val MaxFailureReasonChars: Int = 200
+
   def encodePushRequest(items: List[CloudSyncPushItem]): String =
     val arr = items.filter(i => AllowedFamilies.contains(i.family)).map { i =>
       Json.obj(

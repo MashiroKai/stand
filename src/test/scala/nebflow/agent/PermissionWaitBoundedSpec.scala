@@ -190,13 +190,15 @@ class PermissionWaitBoundedSpec extends CatsEffectSuite:
       _ <- hub ! InteractionHubCommand.Answered(
         InteractionAnswered("perm-t1", "live-root", Json.obj("approved" -> Json.fromBoolean(true)))
       )
-      settledEmpty <- IO.race(
-        d.tryGet.iterateUntil(_.isDefined).void, // 仅误复活时结算
-        IO.sleep(300.millis)                     // 守恒窗
-      ).map {
-        case Right(_) => true  // 300ms 内从未被完成 = 不复活 ✅
-        case Left(_)  => false // 被完成 = 复活 ❌
-      }
+      settledEmpty <- IO
+        .race(
+          d.tryGet.iterateUntil(_.isDefined).void, // 仅误复活时结算
+          IO.sleep(300.millis) // 守恒窗
+        )
+        .map {
+          case Right(_) => true // 300ms 内从未被完成 = 不复活 ✅
+          case Left(_) => false // 被完成 = 复活 ❌
+        }
       _ <- system.stopAll
     yield closedFrames.nonEmpty && settledEmpty
 

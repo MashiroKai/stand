@@ -1753,9 +1753,10 @@ export default {
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
   'bot.subagentModelHint': 'Default model for Delegate / Subagent tasks spawned by this Bot; follows the global subagent default when unset.',
-  // Bot-level thinking pair fields (thinking-mode-gap phase 2, 2026-12-14);
-  // same-day author order: the two hint lines removed (controls kept).
-  'bot.mainThinking': 'Main-session thinking',
+  // Bot-level thinking field (thinking-mode-gap phase 2, 2026-12-14); same-day author
+  // order "Bot profile only adjusts the subagent model": the main-session thinking row
+  // and its key bot.mainThinking retired — main-session thinking lives in Settings →
+  // Model config → "Bot default model" row's thinking-effort control.
   'bot.subagentThinking': 'Subagent thinking',
   'settings.modelDefaultsSectionHint': 'Configure global defaults in 3 categories only: Bot default, Subagent default, and Small LLM default.',
   'model.viaSlash': 'Edit with the /model command',
