@@ -1428,69 +1428,6 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   margin: 0;
 }
 
-/* 每会话行 = 两行定式：上行「会话名 + 读数徽标」，下行「动作钮（右对齐）」。
-   一行硬塞徽标 + 多枚钮在窄列里会折成参差不齐的竖栈（cu-write-panel 取证图实测）；
-   分两行后桌面/手机、明暗四档形态一致，也仍然不产生横向溢出。 */
-.desktop-write-session-row {
-  flex-wrap: wrap;
-}
-
-/* 折叠入口行（作者 2026-12-13 21:10：「这个面板要做成点击展开的，而不是直接显示」）：
-  形态整件复用本页既有 .set-disclosure（服务商/模型两处同源折叠组件），这里只补两件
-  落位——标题占满左侧可缩区、状态摘要贴箭头左侧（徽标本身的造型归 .st-badge）。 */
-.desktop-write-entry .set-disclosure-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ds-text);
-}
-.desktop-write-entry .st-badge { flex: 0 0 auto; }
-.desktop-write-panel[hidden] { display: none; }
-
-/* CU 动作组（`一键急停 / 解除急停 / 全部放行（CU）`）在 390px 手机档的实拍缺陷：
-   等分列（flex: 1 1 0）+ 省略号收尾把「一键急停」挤成贴边裁切（图见
-   .stand/tmp/task-4726-2b9f6ac4/evidence/cu-write-panel-mobile-dark.png）。
-   本组改为：按内容宽度排布（flex-basis auto）、可折行、文字可在盒内换行 ⇒
-   任何视口下文字完整（scrollWidth == clientWidth），不靠省略号掩盖裁切。
-   几何仍取本页令牌（高度/命中盒 --set-btn-h），不新立第二套按钮档。 */
-#settings-modal .set-actions.set-actions-wrap {
-  flex-wrap: wrap;
-}
-#settings-modal .set-actions.set-actions-wrap .set-btn {
-  flex: 1 1 auto;
-  height: auto;
-  min-height: var(--set-btn-h);
-  padding-top: var(--ds-space-1);
-  padding-bottom: var(--ds-space-1);
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
-  text-align: center;
-  line-height: 1.25;
-}
-
-.desktop-write-session-badges {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ds-space-1, 4px);
-  margin-left: auto;
-}
-
-.desktop-write-session-row .set-row-ctrl {
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-@media (max-width: 520px) {
-  .desktop-write-session-row .set-row-ctrl {
-    justify-content: flex-start;
-  }
-}
-
 /* ═══════════════════════════════════════════════════════════════════════
    task#4749 终审 —— 桌面次级面板壳定稿（作者令 2026-12-14 09:54 修改意见 +
    验收退回 2026-12-14）：外框 = 标准面板（面/描边/圆角/阴影，.bot-modal 同源）；

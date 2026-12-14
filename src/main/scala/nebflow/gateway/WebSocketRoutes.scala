@@ -106,6 +106,9 @@ class WebSocketRoutes(
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
 
   private val cuWatchHub = new nebflow.core.desktop.CuWatchHub(() => cuWindowSource.openCaptureSession())
+  // cu-align-1（2026-12-14）：写类执行 → 观测泵 ACTIVE 提升的单点装配（DesktopWriteTools
+  // 经 CuWatchSignal.poke 调进来；缺省 no-op，装配即生效）。
+  nebflow.core.desktop.CuWatchSignal.handler = () => cuWatchHub.pokeAllActive()
 
   private val cuWatchTickets =
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)

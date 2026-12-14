@@ -116,7 +116,7 @@ import {
 } from './chat.js';
 // stream-ux redesign (2026-10-03): the pre-token 「思考中」 placeholder lives
 // ON the turn line (dots + live timer), not in a bubble row.
-import { startWorklineDots, beginRound } from './workline.js';
+import { startWorklineDots, ensureWorklineDots, streamTextWorklineItem, beginRound } from './workline.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 // 进场落底「武装窗」撤窗口（手机端进场落顶修复批 · 2026-11-02）：回看补页腿
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
@@ -1338,6 +1338,11 @@ onMessage('textDelta', (msg, view) => {
     if (activeView.stream.currentThinkingBubble) finishThinking();
     // B2 (RC-2): hand the frame's identity (round, block) to the renderer.
     appendAiText(msg.delta, { round: msg.round, block: msg.block, isRoot: msg.isRoot });
+    // 正文流式预览（stream-visible 批 2026-12-14）：主窗正文受 report 纪律与缓冲
+    // 契约闸住，段末才整段落地；把最新一段正文同步到工作线单行，过程面从首个
+    // delta 起就有可见动静（工作线无法被「过程不可见」开关压掉，见 chat.css
+    // 的 live workline 豁免规则）。弹窗视图正文本来就逐帧可见，不重复投影。
+    if (activeView.id === 'primary') streamTextWorklineItem(activeView, state.sessionTexts[sid] || activeView.stream.aiText);
   }
 });
 
@@ -4264,6 +4269,13 @@ onMessage('sessionBusy', (msg, view) => {
     setBusy(msg.sessionId);
     // 回合单元（G2）：本回合内到达的真实行先进暂存集 —— 进行中不弹、不计。
     if (view) beginMainTurn(view);
+    // 流式可见性批（2026-12-14，作者报「切窗后只剩一个干巴巴的思考中」）：
+    // 回合在飞 = 工作线该在。改前工作线只在 `thinking` / `thinkingDelta` 帧到场时
+    // 由 appendThinkingDelta／thinking 处理器开面——模型长时间不吐思考增量（或
+    // provider 不流式回传 reasoning）时，主窗一个可见过程面都没有；切窗重放又把
+    // 上一枚 dots 一并拆掉。此处按引擎权威开轮事实补一拍：线上已有思维/工具项
+    // 时 ensureWorklineDots 不动它（恢复腿判据见 workline.worklineItemOf）。
+    if (view) ensureWorklineDots(view, state.phaseStartAt[sid] || state.turnStartTimes[sid]);
     // Server explicitly set busy — mark as expecting a turn (e.g. pendingEvents round)
     if (sid) state.turnExpecting[sid] = true;
   } else {
