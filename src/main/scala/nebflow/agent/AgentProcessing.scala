@@ -896,15 +896,35 @@ private[agent] object AgentProcessing:
             ProtectedAgentExecution.suspend(handle, "unsupported-input-order") *>
               IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
           else
-            ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
-              pipeLlmCall(
-                agentDef,
-                resources,
-                depth,
-                parentRef,
-                cleanState.withMessages(cleanState.messages ++ selectedImmediate ++ selectedUsers),
-                tc.replyTo
-              )
+            // retire-report-block PR A（design §2 mechanics 3/6 + A7）：保护执行面的
+            // `Finish` 同样**调用即终态**——批里带载荷就不续轮，走 finishViaTool 的
+            // protected 分支（收据前缀 / 诊断 / 链损失注记逐字保留，metadata.finish 带上）。
+            val nextTurnState = cleanState.withMessages(cleanState.messages ++ selectedImmediate ++ selectedUsers)
+            tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get } match
+              case Some(payload) =>
+                ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
+                  AgentFinishTurn.finishViaTool(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    nextTurnState,
+                    tc.replyTo,
+                    payload,
+                    turnFinal = assistantMsgOf(tc),
+                    thinking = tc.thinking,
+                    model = state.lastModel
+                  )
+              case None =>
+                ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
+                  pipeLlmCall(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    nextTurnState,
+                    tc.replyTo
+                  )
         end if
 
       case tc: ToolsComplete =>
@@ -1382,14 +1402,34 @@ private[agent] object AgentProcessing:
               // 幂等）；气泡面与既有 drainedEvents 同点补发（邮箱件没有 arrive 时点）。
               _ <- MailboxDrain.unlinkConsumed(state.sessionId.getOrElse(""), mailboxTaken)
               _ <- MailboxDrain.notifyBatch(resources, state, mailboxTaken, depth)
-              result <- pipeLlmCall(
-                agentDef,
-                resources,
-                depth,
-                parentRef,
-                finalState,
-                tc.replyTo
-              )
+              // ── retire-report-block PR A（design §2 mechanics 3）：终态收口 ──────
+              // 批里有 `Finish` 载荷 ⇒ **不再开模型轮**：转录已含 assistant(tool_use) +
+              // user(tool_result="accepted") 对（上面组装并随 finalState 落盘），直接走
+              // finishViaTool 收尾。这里是「批边界 + 持久记账之后、下一次模型调用之前」
+              // 的唯一漏斗，所以判定放在这一行而不是另开分支路径。
+              result <- tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get } match
+                case Some(payload) =>
+                  AgentFinishTurn.finishViaTool(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    finalState,
+                    tc.replyTo,
+                    payload,
+                    turnFinal = assistantMsg,
+                    thinking = tc.thinking,
+                    model = state.lastModel
+                  )
+                case None =>
+                  pipeLlmCall(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    finalState,
+                    tc.replyTo
+                  )
             yield result
         end match
 
@@ -2562,6 +2602,14 @@ private[agent] object AgentProcessing:
    * continuation a synthetic reminder would have to stand for. The produced
    * tool results are the artifact; they are kept verbatim.
    */
+  /** The assistant message of a completed batch (shared by the finish + normal arms). */
+  private def assistantMsgOf(tc: ToolsComplete): Message =
+    val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+    tc.thinking.foreach(t => blocks += ContentBlock.Thinking(t, tc.thinkingSignature))
+    if !tc.originalText.isBlank then blocks += ContentBlock.Text(tc.originalText)
+    tc.results.foreach((call, _) => blocks += ContentBlock.ToolUse(call.id, call.name, call.input, tc.delegatedTo.get(call.id)))
+    Message(MessageRole.Assistant, Right(blocks.toList))
+
   private def batchMessages(tc: ToolsComplete, current: List[Message]): List[Message] =
     val toolCalls = tc.results.map((call, _) => call)
     val assistantBlocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]

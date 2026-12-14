@@ -46,6 +46,19 @@ class FinishNoModelRoundSpec extends FunSuite:
     assert(body.contains("NoFinishAnnotation"), "the accepted payload carries the [no-finish] note")
   }
 
+  test("A4 批边界接线在册：ToolsComplete 漏斗先判 Finish 载荷再 pipeLlmCall（常态 + 保护面两条）") {
+    val processing = os.read(os.pwd / "src" / "main" / "scala" / "nebflow" / "agent" / "AgentProcessing.scala")
+    val calls = processing.sliding("AgentFinishTurn.finishViaTool(".length).count(_ == "AgentFinishTurn.finishViaTool(")
+    assertEquals(calls, 2, "the normal arm and the protected arm each route a finish payload")
+    val funnel = processing.indexOf("AgentFinishTurn.finishViaTool(")
+    val nextPipe = processing.indexOf("pipeLlmCall(", funnel)
+    assert(funnel > 0 && nextPipe > funnel, "the finish call sits at the batch funnel, before the next model round")
+    assert(
+      processing.contains("tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get }"),
+      "the payload is read off the batch results (ToolExecResult.finish)"
+    )
+  }
+
   test("A4 唯一续轮入口：handleExecutorTextEnding 的提醒腿只有一处 pipeLlmCall") {
     val body = bodyOf("private def handleExecutorTextEnding(")
     val occurrences = body.sliding("pipeLlmCall".length).count(_ == "pipeLlmCall")
