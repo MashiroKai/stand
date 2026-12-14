@@ -5376,13 +5376,15 @@ export function bubbleEl(m, conv) {
   // （**既有项保留、行为一字不变**）/ 引用 / 多选转发。
   // 🔴 零删除、零撤回项（含文案键）：本批硬禁，禁在此回填。
   // 🔴 菜单不加「删除」（task#4749 阶段 2 作者令 2026-12-14 拍板④）。
+  // 🔴「转发给 agent」项删除（task#4749 终审 作者令 2026-12-14 09:54 裁定 1）：
+  //    统一转发入口目标已含 Spider（主 agent）/temp/自建 Bot（forwardPickerCore
+  //    buildForwardTargets），直接项与之重复 ⇒ 菜单收敛为 4 项（横排一格一项）。
   // icon 字段（task#4749 阶段 2，加性）：手机锚定浮层网格的图标位；桌面玻璃面板
   // 路径忽略之（DOM 逐字节不变）。
   const openBubbleMenu = (x, y) => {
     const items = [
       { icon: 'copy', label: t('messages.copy'), onClick: () => { void copyBubbleText(wrap); } },
       { icon: 'forward', label: t('messages.forward'), onClick: () => openForwardPickerForBubble(wrap, conv, m) },
-      { icon: 'bot', label: t('messages.forwardToAgent'), onClick: () => forwardBubble(wrap, conv) },
       { icon: 'quote', label: t('messages.quote'), onClick: () => startQuote(wrap, conv) },
       { icon: 'list-checks', label: t('messages.multiSelect'), onClick: () => enterSelection() },
     ];
