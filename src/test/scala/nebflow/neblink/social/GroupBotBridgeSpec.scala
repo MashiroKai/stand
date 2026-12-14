@@ -2,6 +2,9 @@ package nebflow.neblink.social
 
 import cats.effect.{IO, Ref}
 import cats.effect.unsafe.implicits.global
+import ch.qos.logback.classic.Logger as LogbackLogger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.{BotGroupInfo, BotRecord, BotStore, SocialMentionRef}
@@ -14,8 +17,10 @@ import nebflow.neblink.core.{
   SenderBotIdentity
 }
 import nebflow.shared.PathUtil
+import org.slf4j.LoggerFactory
 
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 
 /**
  * 群聊 Bot 通道批2（2026-12-14，design §6/§6.1/§7）装配钉子：
@@ -243,6 +248,65 @@ class GroupBotBridgeSpec extends munit.FunSuite:
       assertEquals(bots.get(b1.id).unsafeRunSync().get.group.map(_.conversationId), Some("conv-9"), "既有绑定必须原样保留")
       assertEquals(bridges.get.unsafeRunSync(), Map.empty, "降级零写桥")
       assertEquals(selfRef.get.unsafeRunSync(), None, "降级不写鉴权身份（触发判定恒不命中）")
+    }
+  }
+
+  // ═══════════ 名册取数成功 / 本地写失败 —— 降级留痕（GBP-SCN-025 同族） ═══════════
+
+  /**
+   * 日志捕获 = logback `ListAppender` 挂到生产同名 logger `nebflow.group-bot`
+   * （`GroupBotReconciler.logger` 由 `NebflowLogger.forName("nebflow.group-bot")`
+   * 取同名 logger ⇒ 捕获的是生产写点本体，不是替身）。
+   */
+  private def capturedGroupBotLogs[A](body: => A): (A, List[String]) =
+    val lg = LoggerFactory.getLogger("nebflow.group-bot").asInstanceOf[LogbackLogger]
+    val app = new ListAppender[ILoggingEvent]()
+    app.start()
+    lg.addAppender(app)
+    try
+      val out = body
+      (out, app.list.asScala.toList.map(_.getFormattedMessage))
+    finally lg.detachAppender(app)
+
+  test(
+    "GBP-SCN-025b：名册取数成功但**本地写失败** ⇒ 必须打 group_bot_reconcile_degraded（reason=local upsert failed）"
+  ) {
+    withTempRoot { root =>
+      // 强制写面失败：`social-db` 的载体被占为普通文件 ⇒ `os.makeDir.all` 抛错 ⇒ Left。
+      // 不改任何真实数据根，也不依赖权限位（Windows 上不可靠）。
+      val dataRoot = root / "broken-root"
+      os.write(dataRoot, "not a directory")
+      val store = new SocialHistoryStore(() => dataRoot)
+      val bots = new BotStore(root / "bots" / "bots.json")
+      val b1 = bots.create("b1", sessionId = Some("sid-1")).unsafeRunSync().getOrElse(fail("create failed"))
+      val selfRef = Ref.unsafe[IO, Option[String]](None)
+      val bridges = Ref.unsafe[IO, Map[String, Option[Json]]](Map.empty)
+      // 名册请求本身成功（Right 页）—— 缺的是本地落库。
+      val page = MyGroupBotsPage(List(rowOf("conv-1", b1.id, "self-u", "active")), "self-u")
+      val rec = new GroupBotReconciler(
+        myGroupBots = IO.pure(Right(page)),
+        historyStore = store,
+        botStore = bots,
+        setBridge = (sid, cfg) => bridges.update(_ + (sid -> cfg)),
+        titleOf = IO.pure,
+        localDeviceId = Some("dev-A"),
+        selfUserIdRef = selfRef
+      )
+      val (out, logs) = capturedGroupBotLogs(rec.reconcile().unsafeRunSync())
+      out match
+        case Right(r) => fail(s"本地写失败必须降级为 Left，实际 $r")
+        case Left(err) =>
+          assert(err.contains("Failed to write social history store"), s"错误面原文应交出：$err")
+      // 契约：写失败这一拍**必须**留一行降级日志（修前此处零日志 = 本批缺口）。
+      val degraded = logs.filter(_.contains("group_bot_reconcile_degraded"))
+      assertEquals(degraded.size, 1, s"写失败必须恰留 1 行降级日志，实得：$logs")
+      assert(degraded.head.contains("reason=local upsert failed"), degraded.head)
+      assert(degraded.head.contains("Failed to write social history store"), degraded.head)
+      // 负控：写失败的这一拍不得出现成功行（`_done` 只在整轮写完之后打）。
+      assertEquals(logs.count(_.contains("group_bot_reconcile_done")), 0, s"写失败不得打成功行：$logs")
+      // 降级语义未变：零写绑定、零写桥（与 GBP-SCN-025 同一口径）。
+      assertEquals(bots.get(b1.id).unsafeRunSync().get.group, None, "降级零写绑定")
+      assertEquals(bridges.get.unsafeRunSync(), Map.empty, "降级零写桥")
     }
   }
 

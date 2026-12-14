@@ -194,7 +194,14 @@ final class GroupBotReconciler(
       case Right(page) =>
         selfUserIdRef.set(Some(page.selfUserId)) *>
           historyStore.upsertRosterGroupBots(page.bots).flatMap {
-            case Left(err) => IO.pure(Left(err.message))
+            // 名册请求**成功**、本地落库失败：同 GBP-SCN-025 的单拍降级口径（不清绑定、
+            // 下一拍 60s 再试），但必须留一行降级日志 —— 否则这条路径在日志面完全静默
+            // （既无 `_degraded` 也无 `_done`，只能靠反推）。消息 = `SocialStoreError.message`
+            // （`Failed to write social history store (<db>): <底层原因>`，仅本地库路径与
+            // SQLite 原因，不含令牌/凭据/用户数据），与 `group_bot_inject_failed` 一样原样交出任。
+            case Left(err) =>
+              logger.info(s"group_bot_reconcile_degraded reason=local upsert failed: ${err.message}") *>
+                IO.pure(Left(err.message))
             case Right(rowsWritten) =>
               val convIds = page.bots.map(_.conversationId).distinct
               convIds.traverse(c => titleOf(c).map(t => c -> t)).map(_.toMap).flatMap { titles =>
