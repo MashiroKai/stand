@@ -847,7 +847,15 @@ object BgTaskRegistry:
   def restoreFromSnapshot(
     entries: List[nebflow.core.RestartNotice.BgTaskSnapshotEntry],
     probeRemote: nebflow.core.RestartNotice.BgTaskSnapshotEntry => IO[Option[Boolean]],
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    /**
+     * 探活 alive=true 后的「重挂动作」（B4 收尾 · 作者裁定⑤）：缺省 = 仅按原字段
+     * 重新登记行（GRR-12 既有语义）；生产 boot 传
+     * `RemoteExecutor.reattachRemoteBackground`——先置重挂保护再登记行、起心跳与
+     * 等待/轮询 fiber，对端结束落终态并收全输出。回调在探活返回后调用，失败按
+     * None 支路（interrupted）如实呈现（调用方兜底）。
+     */
+    reattach: nebflow.core.RestartNotice.BgTaskSnapshotEntry => IO[Unit] = e => registerFromSnapshotEntry(e)
   ): IO[List[InterruptedBgRow]] =
     entries.traverseFilter { e =>
       val isRemote = e.kind == "remote" && e.deviceName.trim.nonEmpty
@@ -856,21 +864,14 @@ object BgTaskRegistry:
           .map(_.toOption.flatten)
           .flatMap {
             case Some(true) =>
-              register(
-                e.jobId,
-                e.sessionId,
-                e.description,
-                "remote",
-                e.rootSessionId,
-                e.persistent,
-                e.origin,
-                e.originLabel,
-                e.deviceName,
-                e.outputPath,
-                e.ownerMode,
-                e.ownerName,
-                startedAtMs = e.startedAtMs
-              ).as(None)
+              reattach(e).attempt.flatMap {
+                case Right(_) => IO.pure(None)
+                case Left(err) =>
+                  val reason =
+                    s"remote reattach failed: ${Option(err.getMessage).getOrElse(err.getClass.getSimpleName)}"
+                  val row = interruptedRowOf(e, StatusInterruptedByRestart, nowMs, reason)
+                  interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
+              }
             case Some(false) =>
               val row = interruptedRowOf(e, StatusBroken, nowMs, "remote peer reported the job is no longer running")
               interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
@@ -883,6 +884,24 @@ object BgTaskRegistry:
         val row = interruptedRowOf(e, StatusInterruptedByRestart, nowMs, "")
         interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
     }
+
+  /** B4 收尾：按快照条目原字段重新登记 remote 行（缺省重挂面 = 仅登记）。 */
+  private[nebflow] def registerFromSnapshotEntry(e: nebflow.core.RestartNotice.BgTaskSnapshotEntry): IO[Unit] =
+    register(
+      e.jobId,
+      e.sessionId,
+      e.description,
+      "remote",
+      e.rootSessionId,
+      e.persistent,
+      e.origin,
+      e.originLabel,
+      e.deviceName,
+      e.outputPath,
+      e.ownerMode,
+      e.ownerName,
+      startedAtMs = e.startedAtMs
+    )
 
   /** 单条活动行的快照 JSON 形状（`activeTasksJson` 恒等字段，零改动）。 */
   private def activeTaskJson(t: ActiveTask, outputLines: Long): io.circe.Json =

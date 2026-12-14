@@ -1747,9 +1747,15 @@ object GatewayMain extends IOApp:
                                             // B4：上一实例后台任务的**处置**（只读窥视 bg-tasks-inflight.json，
                                             // 不消费——稍后由 RestartRecoveryNotice.consumeKilledBgTasks 消费）：
                                             //   - 本地 / 不可判别条目 ⇒ 面板终态展示行 interrupted-by-restart；
-                                            //   - 远端 kind=remote ⇒ 按 jobId+deviceName 只读探活：alive 重挂输出腿
-                                            //     （重新登记 remote 行，/bg-tasks/:jobId/remote-output 恢复可用），
-                                            //     对端已结束（alive=false）标 broken，不可达按 interrupted 如实呈现。
+                                            //   - 远端 kind=remote ⇒ 按 jobId+deviceName 只读探活：alive ⇒
+                                            //     重挂等待/轮询腿（B4 收尾 · 作者裁定⑤：复用新发起远端任务那条腿
+                                            //     `RemoteExecutor.reattachRemoteBackground`——先置重挂保护再登记行、
+                                            //     起心跳与等待 fiber，对端结束落终态并收全输出；对端已结束
+                                            //     alive=false ⇒ broken；不可达 ⇒ interrupted 如实呈现。
+                                            // **本腿必须在 `RemoteExecutor.initialize` 之后运行**（原先在早段
+                                            // boot 链、initialize 之前 ⇒ `probeRemoteBgStatus` 恒 Left ⇒ 所有 remote
+                                            // 条目永远落 interrupted、重挂分支从不触发）——故移到 neblink 装配后的
+                                            // 就绪链（wireSessionEnsurer 之后、wireRootResume 与启动通报之前）。
                                             // fail-soft：异常只 WARN 不阻塞 boot。
                                             val bgRestartDisposition: IO[Unit] =
                                               (for
@@ -1772,7 +1778,30 @@ object GatewayMain extends IOApp:
                                                             case Right(alive) => Some(alive)
                                                             case Left(_) => None
                                                           }
-                                                          .handleErrorWith(_ => IO.pure(None: Option[Boolean]))
+                                                          .handleErrorWith(_ => IO.pure(None: Option[Boolean])),
+                                                      reattach = e =>
+                                                        nebflow.core.tools.RemoteExecutor
+                                                          .reattachRemoteBackground(
+                                                            e,
+                                                            ctx = nebflow.core.tools.ToolContext(
+                                                              projectRoot = PathUtil.dataRoot.toString,
+                                                              sessionId = Option(e.sessionId).filter(_.nonEmpty),
+                                                              rootSessionId =
+                                                                Option(e.rootSessionId).filter(_.nonEmpty),
+                                                              wsSend = Some((j: io.circe.Json) => wsHub.broadcast(j)),
+                                                              sharedResources = Some(sharedResources)
+                                                            ),
+                                                            // 终态投递时（数分钟~数小时后）再解析属主会话 ref：
+                                                            // 只唤醒已持久化的既有会话，不造幽灵会话；缺口回落
+                                                            // 到 None（账本+留存+轨迹仍完整）。
+                                                            resolveAgentRef = Some(sid =>
+                                                              sharedResources.ensureSessionActorRef.get.flatMap {
+                                                                case Some(ensure) =>
+                                                                  ensure(sid).handleErrorWith(_ => IO.pure(None))
+                                                                case None => IO.pure(None)
+                                                              }
+                                                            )
+                                                          )
                                                     )
                                                     .void
                                                 )
@@ -2100,7 +2129,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> bgRestartDisposition *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源
@@ -3354,7 +3383,7 @@ object GatewayMain extends IOApp:
                                                                           .void
                                                                       case None => IO.unit
                                                                     wireBridge *> wireSessionEnsurer *>
-                                                                      wireGroupBotInject *> wireRootResume *>
+                                                                      wireGroupBotInject *> bgRestartDisposition *> wireRootResume *>
                                                                       phaseRef.set(GatewayReadiness.Phase.Ready.wire) *>
                                                                       liveAppRef.set(Some(readyApp)) *> (for
                                                                         _ <- logger.info(

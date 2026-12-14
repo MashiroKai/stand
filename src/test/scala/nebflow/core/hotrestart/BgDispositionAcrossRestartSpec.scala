@@ -6,7 +6,7 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.{AgentLibrary, RestartRecoveryNotice, SharedResources, SubAgentTaskStore}
-import nebflow.core.tools.BgTaskRegistry
+import nebflow.core.tools.{BgTaskLiveness, BgTaskOutputStore, BgTaskReaper, BgTaskRegistry}
 import nebflow.neblink.misc.BgStatusAction
 import nebflow.core.{RateLimiter, RestartNotice, SessionStore}
 import nebflow.llm.ModelCandidate
@@ -358,6 +358,268 @@ class BgDispositionAcrossRestartSpec extends CatsEffectSuite:
         alive = res.toOption.flatMap(_.hcursor.get[Boolean]("alive").toOption)
         _ = assertEquals(alive, Some(false), "unknown job reports alive=false")
       yield ()
+    )
+  }
+
+  // ── B4 收尾：远端重挂等待腿（作者裁定⑤「远端重挂进 B4」）──────────────────
+
+  /** 最小 NeblinkServicePort 桩：无网络、空名册（重挂测试注桩 probe/fetchOutput 驱动）。 */
+  private final class StubNeblink extends nebflow.core.NeblinkServicePort:
+
+    def identity: IO[nebflow.core.DeviceIdentityView] = IO.pure(new nebflow.core.DeviceIdentityView:
+      def deviceId: String = "self-device-id"
+      def deviceName: String = "self-box"
+      def userDescription: String = ""
+      def platform: String = "test"
+      def capabilities: Map[String, String] = Map.empty)
+    def peers: IO[List[nebflow.shared.PeerInfo]] = IO.pure(Nil)
+    def scanNow: IO[List[nebflow.shared.PeerInfo]] = IO.pure(Nil)
+    def addDataHandler(handler: io.circe.Json => IO[Unit]): IO[Unit] = IO.unit
+    def sendData(deviceId: String, channel: String, payload: io.circe.Json): IO[Boolean] = IO.pure(false)
+    def relayClientOpt: Option[nebflow.core.NeblinkClientPort] = None
+    private[nebflow] def httpBackend: sttp.client4.SyncBackend = sttp.client4.httpclient.HttpClientSyncBackend()
+    def relayTunnelOpt: Option[nebflow.core.RelayTunnelPort] = None
+    def presenceServiceOpt: Option[nebflow.core.PresenceServicePort] = None
+    def syncIntervalSec: IO[Int] = IO.pure(45)
+
+  private def recordingRef(
+    sink: java.util.concurrent.ConcurrentLinkedQueue[nebflow.actor.AgentCommand]
+  ): nebflow.actor.ActorRef[nebflow.actor.AgentCommand] =
+    new nebflow.actor.ActorRef[nebflow.actor.AgentCommand]:
+      val path: nebflow.actor.ActorPath = nebflow.actor.ActorPath("user", List("test-reattach"))
+      def !(msg: nebflow.actor.AgentCommand): IO[Unit] = IO { sink.add(msg); () }
+      def ?[R](
+        makeMsg: nebflow.actor.ActorRef[R] => nebflow.actor.AgentCommand,
+        t: Option[FiniteDuration]
+      ): IO[R] = IO.raiseError(new UnsupportedOperationException("ask not used in test"))
+
+  private def reattachCtx(
+    events: java.util.concurrent.ConcurrentLinkedQueue[nebflow.actor.AgentCommand],
+    wsFrames: java.util.concurrent.ConcurrentLinkedQueue[io.circe.Json]
+  ): nebflow.core.tools.ToolContext =
+    nebflow.core.tools.ToolContext(
+      projectRoot = tempRoot.toString,
+      sessionId = Some("sess-reattach-1"),
+      rootSessionId = Some("root-reattach-1"),
+      agentActorRef = Some(recordingRef(events)),
+      wsSend = Some(j => IO { wsFrames.add(j); () })
+    )
+
+  private def waitExternalEvent(
+    events: java.util.concurrent.ConcurrentLinkedQueue[nebflow.actor.AgentCommand],
+    jobId: String,
+    timeoutMs: Long = 8000L
+  ): IO[nebflow.actor.AgentCommand.ExternalEvent] =
+    def loop: IO[nebflow.actor.AgentCommand.ExternalEvent] =
+      IO {
+        events.toArray.toList.collectFirst {
+          case e: nebflow.actor.AgentCommand.ExternalEvent
+              if e.metadata("jobId").flatMap(_.asString).contains(jobId) ||
+                e.metadata("taskId").flatMap(_.asString).contains(jobId) =>
+            e
+        }
+      }.flatMap {
+        case Some(ev) => IO.pure(ev)
+        case None => IO.sleep(40.millis) *> loop
+      }
+    loop.timeout(timeoutMs.millis)
+
+  private def withRemoteExecutor[A](body: IO[A]): IO[A] =
+    cats.effect.std.Dispatcher.parallel[IO].allocated.flatMap { case (dispatcher, release) =>
+      IO(nebflow.core.tools.RemoteExecutor.initialize(new StubNeblink, dispatcher, None)) *>
+        body.guarantee(release.void.guarantee(IO(nebflow.core.tools.RemoteExecutor.resetForTests())))
+    }
+
+  test(
+    "GRR-12c remote reattach keeps polling while peer is alive, then collects full output and settles completed"
+  ) {
+    val jobId = "job-reattach-follow"
+    val entry = snapshotEntry(
+      jobId,
+      "sess-reattach-1",
+      "root-reattach-1",
+      "[dev-A] long build",
+      "remote",
+      1000L,
+      deviceName = "dev-A",
+      outputPath = "/tmp/follow.log"
+    )
+    val events = new java.util.concurrent.ConcurrentLinkedQueue[nebflow.actor.AgentCommand]()
+    val wsFrames = new java.util.concurrent.ConcurrentLinkedQueue[io.circe.Json]()
+    val fullOutput = "compiling...\nlink...\nBUILD OK\n(exit 0)"
+    val program = withRemoteExecutor {
+      for
+        _ <- BgTaskRegistry.resetInterruptedRowsForTest
+        polls <- Ref.of[IO, Int](0)
+        _ <- BgTaskRegistry.restoreFromSnapshot(
+          List(entry),
+          probeRemote = _ => IO.pure(Some(true)),
+          nowMs = 9000L,
+          reattach = e =>
+            nebflow.core.tools.RemoteExecutor.reattachRemoteBackground(
+              e,
+              reattachCtx(events, wsFrames),
+              probe = Some(() => polls.modify(n => (n + 1, n + 1)).map(n => Right(n <= 3): Either[String, Boolean])),
+              fetchOutput = Some(() => IO.pure(Right(fullOutput): Either[String, String])),
+              pollInterval = 40.millis,
+              waitTimeout = Some(5.seconds)
+            )
+        )
+        _ <- waitUntil("reattached row registered") { BgTaskRegistry.find(jobId).map(_.isDefined) }
+        _ <- waitUntil("reattached task settles after peer ends") { BgTaskRegistry.find(jobId).map(_.isEmpty) }
+        pollCount <- polls.get
+        _ = assert(pollCount >= 4, s"wait leg must poll until peer reports ended (polls=$pollCount)")
+        out <- BgTaskOutputStore.read(jobId, 0L)
+        _ = assert(out.isDefined, "terminal output must be retained in BgTaskOutputStore")
+        o = out.get
+        _ = assertEquals(o.status, "completed", s"terminal status must be completed: ${o.status} / ${o.errorHint}")
+        _ = assert(o.output.contains("compiling..."), s"full output tail must be collected: ${o.output}")
+        _ = assert(o.output.contains("BUILD OK"), s"full output must include the last lines: ${o.output}")
+        _ = assertEquals(o.exitCode, Some(0), "exit marker parsed from collected output")
+        ev <- waitExternalEvent(events, jobId)
+        _ = assertEquals(ev.eventType, "completed")
+        _ = assert(ev.payload.contains("BUILD OK"), s"agent notification carries the collected output: ${ev.payload}")
+        statuses = wsFrames.toArray.toList.map(
+          _.asInstanceOf[io.circe.Json].hcursor.get[String]("status").getOrElse("")
+        )
+        _ = assert(statuses.contains("completed"), s"WS terminal frame emitted: $statuses")
+      yield ()
+    }
+    fromIO(program.guarantee(BgTaskRegistry.unregister(jobId) *> BgTaskRegistry.resetInterruptedRowsForTest))
+  }
+
+  test("GRR-12d remote reattach when the peer ends mid-way still settles terminal with output") {
+    val jobId = "job-reattach-midway"
+    val entry = snapshotEntry(
+      jobId,
+      "sess-reattach-1",
+      "root-reattach-1",
+      "[dev-A] short job",
+      "remote",
+      1000L,
+      deviceName = "dev-A",
+      outputPath = "/tmp/midway.log"
+    )
+    val events = new java.util.concurrent.ConcurrentLinkedQueue[nebflow.actor.AgentCommand]()
+    val wsFrames = new java.util.concurrent.ConcurrentLinkedQueue[io.circe.Json]()
+    val tailOutput = "step 1\nstep 2\npartial done\n(exit 1)"
+    val program = withRemoteExecutor {
+      for
+        polls <- Ref.of[IO, Int](0)
+        _ <- BgTaskRegistry.restoreFromSnapshot(
+          List(entry),
+          probeRemote = _ => IO.pure(Some(true)),
+          nowMs = 9000L,
+          reattach = e =>
+            nebflow.core.tools.RemoteExecutor.reattachRemoteBackground(
+              e,
+              reattachCtx(events, wsFrames),
+              probe = Some(() => polls.modify(n => (n + 1, n + 1)).map(n => Right(n == 1))),
+              fetchOutput = Some(() => IO.pure(Right(tailOutput): Either[String, String])),
+              pollInterval = 40.millis,
+              waitTimeout = Some(5.seconds)
+            )
+        )
+        _ <- waitUntil("reattached row settles when peer ends mid-way") {
+          BgTaskRegistry.find(jobId).map(_.isEmpty)
+        }
+        out <- BgTaskOutputStore.read(jobId, 0L)
+        _ = assert(out.isDefined, "terminal output retained")
+        o = out.get
+        _ = assertEquals(o.status, "completed", s"peer-ended task settles completed: ${o.status} / ${o.errorHint}")
+        _ = assert(o.output.contains("partial done"), s"output collected: ${o.output}")
+        _ = assertEquals(o.exitCode, Some(1), "non-zero exit marker parsed")
+        ev <- waitExternalEvent(events, jobId)
+        _ = assertEquals(ev.eventType, "completed")
+      yield ()
+    }
+    fromIO(program.guarantee(BgTaskRegistry.unregister(jobId) *> BgTaskRegistry.resetInterruptedRowsForTest))
+  }
+
+  test("GRR-12e reattached remote row is NOT reaped by Liveness/Reaper before its first probe completes") {
+    val jobId = "job-reattach-probe-window"
+    val entry = snapshotEntry(
+      jobId,
+      "sess-reattach-1",
+      "root-reattach-1",
+      "[dev-A] probe-window job",
+      "remote",
+      1000L,
+      deviceName = "dev-A",
+      outputPath = "/tmp/window.log"
+    )
+    val events = new java.util.concurrent.ConcurrentLinkedQueue[nebflow.actor.AgentCommand]()
+    val wsFrames = new java.util.concurrent.ConcurrentLinkedQueue[io.circe.Json]()
+    val program = withRemoteExecutor {
+      for
+        probeEntered <- Deferred[IO, Unit]
+        releaseProbe <- Deferred[IO, Unit]
+        _ <- BgTaskRegistry.restoreFromSnapshot(
+          List(entry),
+          probeRemote = _ => IO.pure(Some(true)),
+          nowMs = 9000L,
+          reattach = e =>
+            nebflow.core.tools.RemoteExecutor.reattachRemoteBackground(
+              e,
+              reattachCtx(events, wsFrames),
+              probe = Some(() =>
+                probeEntered.complete(()).void *> releaseProbe.get.as(Right(false): Either[String, Boolean])
+              ),
+              fetchOutput = Some(() => IO.pure(Right("ok\n"): Either[String, String])),
+              pollInterval = 40.millis,
+              waitTimeout = Some(5.seconds)
+            )
+        )
+        row <- BgTaskRegistry.find(jobId)
+        _ = assert(row.isDefined, "reattached row is registered")
+        // ① 首次探活尚未完成（甚至未进入）也必须是 Alive——pending 保护
+        verdictBeforeProbe <- BgTaskLiveness.probe(row.get)
+        _ = assertEquals(
+          verdictBeforeProbe,
+          BgTaskLiveness.Alive,
+          "pending reattach row probes Alive before first probe"
+        )
+        _ <- probeEntered.get.timeout(5.seconds)
+        // ② 首次探活进行中（阻塞未回）：Liveness = Alive，Reaper 不回收
+        verdictDuringProbe <- BgTaskLiveness.probe(row.get)
+        _ = assertEquals(verdictDuringProbe, BgTaskLiveness.Alive, "row Alive while the first probe is in flight")
+        report <- BgTaskReaper.reapDead(None, None, nowMs = row.get.startedAtMs + 60_000L)
+        _ = assert(
+          !report.reapedJobIds.contains(jobId),
+          s"reaper must not reap the reattach row during the probe window: ${report.reaped}"
+        )
+        stillThere <- BgTaskRegistry.find(jobId)
+        _ = assert(stillThere.isDefined, "row must still be registered after reaper scan")
+        // ③ 放行探活（对端结束）→ 正常落终态并注销
+        _ <- releaseProbe.complete(()).void
+        _ <- waitUntil("row settles after probe released") { BgTaskRegistry.find(jobId).map(_.isEmpty) }
+        out <- BgTaskOutputStore.read(jobId, 0L)
+        _ = assertEquals(out.map(_.status), Some("completed"), s"released peer end settles: ${out.map(_.errorHint)}")
+      yield ()
+    }
+    fromIO(program.guarantee(BgTaskRegistry.unregister(jobId) *> BgTaskRegistry.resetInterruptedRowsForTest))
+  }
+
+  test(
+    "GRR-12f boot wiring runs bg disposition after RemoteExecutor.initialize and before root resume / restart notice"
+  ) {
+    val source = os.read(os.pwd / "src/main/scala/nebflow/gateway/GatewayMain.scala")
+    val flat = source.replaceAll("\\s+", " ")
+    val earlyDisposition = flat.indexOf("bgCrashAccounting *> bgRestartDisposition")
+    val executor = flat.indexOf("RemoteExecutor.initialize(neblinkService, dispatcher, neblinkClient)")
+    val liveDisposition = flat.indexOf("wireGroupBotInject *> bgRestartDisposition *> wireRootResume")
+    val notice = flat.indexOf("RestartRecoveryNotice .notifyOnStartup")
+    assertEquals(
+      earlyDisposition,
+      -1,
+      "bgRestartDisposition must NOT run in the early boot chain (before neblink wiring)"
+    )
+    assert(executor >= 0, "RemoteExecutor.initialize must be present")
+    assert(liveDisposition > executor, "bgRestartDisposition must run after RemoteExecutor.initialize")
+    assert(notice > liveDisposition, "bgRestartDisposition must run before RestartRecoveryNotice.notifyOnStartup")
+    assert(
+      flat.contains("RemoteExecutor .reattachRemoteBackground") || flat.contains("reattachRemoteBackground"),
+      "boot disposition must wire the remote reattach leg"
     )
   }
 
