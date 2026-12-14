@@ -214,6 +214,29 @@ class BindingLedgerGuardSpec extends FunSuite:
     }
   }
 
+  test("C8. fresh-worktree creation aborts when the resolved working branch collides with a baseline line (P0 #4803 hand-off)") {
+    withDataRoot {
+      val repo = initRepo("binding-c8")
+      // 政策线的 integrationLine 定成 delegate 前缀分支，制造可触发碰撞（现实里 targetLine 是
+      // main/feat 系，delegate/<id> 永不相等——这条守卫只能这样钉住语义）。
+      val delegateId = "delegate-collision-x"
+      val collideLine = s"delegate/$delegateId"
+      Files.writeString(
+        repo.resolve(".nebflow/branch-policy.json"),
+        s"""{"version":1,"integrationLine":"$collideLine","developmentLine":"feat/base","mergeOnComplete":true,"protectedTargets":["main"],"acceptCheck":"echo gate-ok"}""",
+        StandardCharsets.UTF_8
+      )
+      val err = ChangeAcceptanceEngine.ensureWorkspace(repo, taskId = "task-c8", delegateId = delegateId, originDevice = "local", owner = "stand")
+        .fold(identity, _ => fail("expected Left: colliding working branch must refuse to bind"))
+      assert(err.contains("TARGET_LINE_AS_WORKING_BRANCH"), err)
+      // 中止必须发生在任何落盘之前：无树、无 binding、无 registry 行。
+      val wtDir = repo.resolve(".stand/worktrees")
+      assert(!Files.isDirectory(wtDir) || !Files.list(wtDir).toArray.map(_.asInstanceOf[Path]).exists(_.getFileName.toString.startsWith("task-task-c8")), "no worktree dir may be created")
+      assertEquals(new ChangeQueueStore(repo).getBinding("task-c8"), None, "no binding may be written")
+      assert(!Files.exists(repo.resolve(".stand/registry/task-task-c8-x.json")), "no registry row may be written")
+    }
+  }
+
   test("R1. rebranch renames the tree and dual-writes both ledgers with audit; dry-run touches nothing") {
     withDataRoot {
       val repo = initRepo("rebranch-r1")

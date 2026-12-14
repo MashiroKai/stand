@@ -252,11 +252,15 @@ object ChangeAcceptanceEngine:
               val worktreeId = s"task-$safeTask-$suffix"
               val worktreePath = root.resolve(".stand/worktrees").resolve(worktreeId).toAbsolutePath.normalize
               val sourceBranch = s"delegate/$rawDelegateId"
-              if sourceBranch == targetLine || sourceBranch == baseLine then
-                Left(
-                  s"TARGET_LINE_AS_WORKING_BRANCH: resolved working branch '$sourceBranch' collides with baseline/target line — refusing to bind"
-                )
-              else Files.createDirectories(worktreePath.getParent)
+              // P0 批交回（#4803）：此守卫的结果原先被丢弃——命中碰撞时 Left 构造后即弃，
+              // 建树照常继续。按消息既有设计意图（refusing to bind）改为真正中止。
+              val collisionGuard: Either[String, Unit] =
+                if sourceBranch == targetLine || sourceBranch == baseLine then
+                  Left(
+                    s"TARGET_LINE_AS_WORKING_BRANCH: resolved working branch '$sourceBranch' collides with baseline/target line — refusing to bind"
+                  )
+                else Right(Files.createDirectories(worktreePath.getParent))
+              collisionGuard.flatMap { _ =>
               val wtAddRes =
                 if Files.isDirectory(worktreePath) then Right("reused")
                 else git(root, List("worktree", "add", "-b", sourceBranch, worktreePath.toString, baseSha))
@@ -311,6 +315,7 @@ object ChangeAcceptanceEngine:
                     binding = binding
                   )
                 }
+              }
               }
     }
 

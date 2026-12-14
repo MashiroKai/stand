@@ -262,6 +262,7 @@ object ChangeCommand extends CliCommand:
 
   private object BindingCorrectSub extends CliSubcommand:
     def name = "binding-correct"
+
     def description =
       "Correct a terminal task's binding ledgers via the engine dual-write (bindings authoritative + registry projection), with audit JSONL; default is dry-run (zero writes), pass --apply to write"
 
@@ -270,12 +271,28 @@ object ChangeCommand extends CliCommand:
       CliParam("set-target-line", description = "Correct targetLine (registry target_line follows)"),
       CliParam("set-base-sha", description = "Correct baseSha (registry base_sha follows)"),
       CliParam("set-source-branch", description = "Correct sourceBranch (registry branch follows)"),
-      CliParam("release", isFlag = true, description = "Flip to released (requires the bound tree to be gone and a terminal task)"),
-      CliParam("complete-task", isFlag = true, description = "Mark the task-ledger entry completed (zombie close-out; requires the tree gone)"),
-      CliParam("close-task", isFlag = true, description = "Mark the task-ledger entry closed/voided (zombie close-out; requires the tree gone)"),
+      CliParam(
+        "release",
+        isFlag = true,
+        description = "Flip to released (requires the bound tree to be gone and a terminal task)"
+      ),
+      CliParam(
+        "complete-task",
+        isFlag = true,
+        description = "Mark the task-ledger entry completed (zombie close-out; requires the tree gone)"
+      ),
+      CliParam(
+        "close-task",
+        isFlag = true,
+        description = "Mark the task-ledger entry closed/voided (zombie close-out; requires the tree gone)"
+      ),
       CliParam("reason", description = "Why this correction (written to the audit trail)", required = true),
       CliParam("actor", description = "Who runs this (audit trail)", default = Some("author")),
-      CliParam("apply", isFlag = true, description = "Actually write; without this flag the command is a zero-write dry-run"),
+      CliParam(
+        "apply",
+        isFlag = true,
+        description = "Actually write; without this flag the command is a zero-write dry-run"
+      ),
       CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
     )
 
@@ -324,15 +341,24 @@ object ChangeCommand extends CliCommand:
 
   private object RebranchSub extends CliSubcommand:
     def name = "rebranch"
+
     def description =
       "Rename a bound worktree's working branch the supported way: git rename + dual-write both ledgers + audit JSONL; default is dry-run, pass --apply to write"
 
     def params = List(
       CliParam("task", description = "Task ID", required = true),
-      CliParam("branch", description = "New working branch (feat/* or bug/*; never the integration/development line)", required = true),
+      CliParam(
+        "branch",
+        description = "New working branch (feat/* or bug/*; never the integration/development line)",
+        required = true
+      ),
       CliParam("reason", description = "Why the rename (audit trail)", required = true),
       CliParam("actor", description = "Who runs this (audit trail)", default = Some("author")),
-      CliParam("apply", isFlag = true, description = "Actually rename and write; without this flag the command is a zero-write dry-run"),
+      CliParam(
+        "apply",
+        isFlag = true,
+        description = "Actually rename and write; without this flag the command is a zero-write dry-run"
+      ),
       CliParam("workspace", short = Some('w'), description = "Repo or worktree workspace path")
     )
 
