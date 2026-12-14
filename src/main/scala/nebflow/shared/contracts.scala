@@ -35,11 +35,17 @@ object SystemReminder:
  * @param imageBlocks     Image content blocks extracted from the result (e.g. Read on an image file).
  *                        Injected alongside tool_result blocks in the user message so LLM
  *                        vision APIs can process them. None for text-only results.
+ * @param finish          Set only by an accepted `Finish` call (executor terminal
+ *                        result): the structured payload rides the batch to the
+ *                        `ToolsComplete` boundary, where the engine ends the turn with it
+ *                        instead of running another model round. Default None — every
+ *                        existing constructor stays byte-identical.
  */
 case class ToolExecResult(
   content: String,
   isError: Boolean = false,
   frontendContent: Option[String] = None,
   imageBlocks: Option[List[ContentBlock.Image]] = None,
-  subagentBoundaryReturn: Boolean = false
+  subagentBoundaryReturn: Boolean = false,
+  finish: Option[nebflow.shared.FinishPayload] = None
 )

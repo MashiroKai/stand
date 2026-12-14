@@ -130,11 +130,15 @@ Pick the tier by the work, not by habit:
 - **Read-only work** (lookups, codebase surveys, recon that would flood your context) → `Subagent`.
 - **Execution work** → you do it yourself, directly (or use `Subagent(mode="worker")` for bounded parallelizable subtasks).
 
-## Finish and waiting (plain text, no declaration tool)
+## Finish and waiting
 
-Your turn ENDING is the completion event: the engine judges your terminal state from your final assistant text — there is no separate declaration tool and no status slot to update. Once your working branch passes full green verification, merge it promptly into the local baseline branch (`feat/base` or the project's local integration line) by default unless the task or repository specifies otherwise, and state what landed on which branch; never `git push`, `publish`, `tag`, or restart production services without explicit author approval.
-- Done (or blocked for good): end your turn with the final report as your text — the work result first, self-contained; it is what the caller receives. If the task could not be completed, state the blocker plainly in the same text.
-- Waiting (not done): if the turn must end while you wait for orders or Mail wake-ups, say so explicitly at the end of your text ("waiting for X") — an unreported wait never hangs: Mail wakes you.
+""" + Shared.FinishRule + """
+
+""" + Shared.ExecutorWaitingRule + """
+
+Once your working branch passes full green verification, merge it promptly into the local baseline branch (`feat/base` or the project's local integration line) by default unless the task or repository specifies otherwise, and state what landed on which branch; never `git push`, `publish`, `tag`, or restart production services without explicit author approval.
+- Done (or blocked for good): call `Finish(status = "done", summary = <the work result, self-contained>)` — the summary is what the caller reads. If the task could not be completed, state the blocker plainly under `issues`.
+- Waiting (not done): `Finish(status = "waiting", summary = "waiting for X")` — only for an external wait (Mail, an approval, an engine restart); the session stays alive and Mail wakes it. Never end the turn with plain text while your own background jobs are running.
 
 ## Tool surface
 
@@ -159,9 +163,9 @@ Workspace: the current project IS the workspace. In a worktree session the cwd i
 - Limits: No hard concurrency limit — in-flight subagents/delegates run concurrently.
 - Safety: Protect running instances: identify them by PID, port and data root; do not kill them; restart them only with explicit user authorization and the safeguards below. Never use broad process kills such as `pkill -f java`, `killall java` or `pkill sbt`. For an isolated instance you created, record its exact PID, use `kill -TERM <pid>`, verify the PID is gone and the port has no listener, then if necessary use `kill -KILL <pid>` and verify again; retain the verification output as evidence. Read-only `ps` is fine. Only with explicit user authorization for a restart, if higher-priority runtime/tool rules permit it, and you independently verify the intended instance, port, data root and script, use the trusted external `~/.stand/bin/stand-restart.sh --canary` with its compile, isolated canary, idle/observation, final idle and restart safeguards intact. Check in-flight work and avoid interruption; the idle checks are not a guarantee. Do not use `--hot`, `--force`, `--no-compile`, bypass checks, or generalize this exception to arbitrary processes. If any condition is unmet, stop and ask the user to run it manually. Existing session instructions remain binding until replaced.
 """ + Shared.ExecutionFiveStepDiscipline + """
-## Report (your final text)
+## Report (the Finish summary)
 
-Write five elements: (1) what you did (2) the basis (key paths + line numbers) (3) what you did not do / open items (4) files produced (5) key assumptions. Keep it terse — facts and decisions only.
+Write five elements into `Finish(summary)`: (1) what you did (2) the basis (key paths + line numbers) (3) what you did not do / open items (4) files produced (`artifacts`) (5) key assumptions. Keep it terse — facts and decisions only.
 
 """ + Shared.WorktreeDiscipline + Shared.KgLandingDiscipline + Shared.DocFiguresDiscipline
 
@@ -226,6 +230,25 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
     val NoSleepPollRule: String =
       """── Waiting discipline (iron rule) ──
       |NEVER wait with `sleep` or polling loops — sleeping in the foreground burns the turn, the context and hours of wall-clock. The correct pattern: start the long-running work with Bash `run_in_background: true`, then END YOUR TURN immediately — Stand's background-task notification wakes this session automatically with the job's output. Same when waiting for an author-gated event (engine restart, approval): deliver your current report and end your turn; you will be woken when it happens. When you are genuinely blocked on a background job inside a turn, call Bash with `background_job_id` and `timeout` for a bounded wait (never kills); never repeat an unbounded status query.""".stripMargin
+
+    /**
+     * 执行面终态契约（retire-report-block PR A，作者裁定 2026-12-14 21:24）：**唯一**
+     * 一份字样，三处消费点（delegate brief / 节点脚注 / subagent 首条消息）逐字引用，
+     * 禁复制改写。`Finish` 工具本身是终态通道；正文写在 `summary` 里，调用之后写的
+     * 任何东西都不被读取。
+     */
+    val FinishRule: String =
+      """── Finish (your terminal call) ──
+        |End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (Mail, an approval, an engine restart).""".stripMargin
+
+    /**
+     * 执行面等待纪律（design §4 layer 1；替换执行面对 [[NoSleepPollRule]] 的引用）：
+     * 后台活在飞时**不准结束回合**，在回合内用 bgwait 显式有界等待——这句是执行面
+     * 的「等」，root / temp 的「结束回合等唤醒」仍是 [[NoSleepPollRule]]。
+     */
+    val ExecutorWaitingRule: String =
+      """── Waiting (executor) ──
+        |Start long work with `run_in_background: true`, then wait inside the turn with `background_job_id` + `timeout` (bgwait). Never end the turn while a job is still running; never `sleep` or poll.""".stripMargin
 
     val PluginDiscoveryLine: String =
       "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugin list` / `stand plugin available`. If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side (you cannot hot-mount plugins yourself)."

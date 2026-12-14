@@ -180,10 +180,12 @@ class Phase2dToolRefactorSpec extends FunSuite:
       if nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
       else Set.empty[String]
     val generalDelivered = CoreProbe.allowed(mkDef("nebflow"), isFlowNode = true)
+    // Finish（retire-report-block PR A）：flow node 是执行面 ⇒ 尾段追加收口件。
+    val terminalFace = Set(nebflow.core.tools.FinishTool.name)
     assertEquals(
       generalDelivered,
-      AgentCore.NebflowFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
-      "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 全会话挂载请求件）"
+      AgentCore.NebflowFixedTools.filter(nebflow.core.tools.ToolRegistry.TOOL_MAP.contains) ++ mountToolFace ++ terminalFace,
+      "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 挂载请求件 + 收口件 Finish）"
     )
     assert(!generalDelivered.contains("Mail"), "Mail 不进执行 agent 面（R2 细则承继：无消息工具）")
     // 边界（R2）：Nebula 面不加 NodeMessage（工具已删净退役）

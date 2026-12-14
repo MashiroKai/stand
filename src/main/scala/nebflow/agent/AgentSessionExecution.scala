@@ -1482,12 +1482,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             ctxTriple <- contextIo.timeout(ContextBuildTimeout).attempt
             result <- ctxTriple match
               case Right((turnCtx, request, stateWithReminder)) =>
-                val reportJournal =
-                  if depth > 0 && !isCompactTurn && !isAskTurn then
-                    sessionIdOpt.map(sid =>
-                      ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, sid)
-                    )
-                  else None
                 // 审计 20260903 子项⑤：逐事件 SSE 编码器——每个流 chunk 到达即
                 // 实时落盘（时间戳=到达时刻），首 token 延迟/chunk 间隙才可实测。
                 // 编码器持有单请求的 block index 状态（原批量版 chunksToSseEvents
@@ -1508,174 +1502,168 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                             math.max(0, nebflow.llm.Fallback.MaxTurnLlmCalls - stateForLlm.execution.llmCallsThisTurn)
                           )(work)
                         case None => IO.raiseError(new IllegalStateException("protected-runner-unavailable"))
-                IO.blocking(reportJournal.map(j => state.execution.childReportSlot.getOrElse(j.beginRequest())))
-                  .flatMap { reportSlot =>
-                    ctx
-                      .forkTurn(
-                        // ── Token 止损（2026-08-18 事故，方案 C）：per-turn LLM 重试预算 ──
-                        // 同 turn 内失败重试次数（仅 LlmFailed 分支递增；正常工具循环的
-                        // 成功调用不计）超限 → 抛 TurnBudgetExceeded（Permanent 分类，
-                        // llm-fail-retry 不会再触发）→ 下方 .attempt 捕获后发 LlmFailed，
-                        // turn 快速失败并给用户明确原因。
-                        // ── pi-logic 接线点 3（轮 A 织入）：per-turn LLM 重试闸 → RetryPolicy
-                        //     策略位（数值单源仍是 Fallback.MaxTurnLlmCalls，归属显式化；
-                        //     谓词等价：旧 `>= MaxTurnLlmCalls` ≡ `!allows`，阈值/异常/文案逐字）──
-                        IO.raiseWhen(PiLoopWiring.turnRetryExceeded(stateForLlm.execution.llmCallsThisTurn))(
-                          new TurnBudgetExceeded(
-                            turnId,
-                            stateForLlm.execution.llmCallsThisTurn
-                          )
-                        ) *>
-                          // 审计 20260903 子项⑤：request 行在流派发时落盘（旧批量版
-                          // 在流收集完成后才写，request→response 时间戳全部 <1.2s 失真）。
-                          LlmLogWriter.logRequest(request, llmRequestId, isSubagent, isCompactTurn) *>
-                          // pi-logic 接线点 1：LLM 流起点审计行（MessageStarted——纯增日志）。
-                          IO(piBridge.messageStart(turnId)) *>
-                          runModel(
-                            resources.llm
-                              .sendStream(request, onAttempt = Some(onAttemptCb))
-                              // B2（RC-2，2026-10-04）：携带本轮 LLM 轮次标识 (round, block)。
-                              // round 取 dispatch 序号 stateForLlm.currentTurnId——它恰好是
-                              // 「本 turn 内第几个 LLM 轮次」（每次 dispatch 取号 +1，工具续轮
-                              // 不递增），与前端 roundComplete 的轮次口径同源。这里用
-                              // stateForLlm（本轮的 state 快照）而非 state：与 state.startTurn
-                              // 的判定同一份输入，不引入新的时序面。block 由管道内的合批计数
-                              // 给出（见 StreamBatching）。后端流断开消费不到本字段（SSE 走
-                              // toSse 的字段集，本批零改动）。
-                              .through(
-                                streamEmitter(
-                                  stateForLlm.wsSend,
-                                  isSubagent,
-                                  sessionIdOpt,
-                                  isAskTurn,
-                                  isCompactTurn,
-                                  round = stateForLlm.execution.currentTurnId.toInt
-                                )
-                              )
-                              // 审计 20260903 子项⑤：逐事件实时落盘——ts 取 chunk 到达时刻。
-                              .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
-                              // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =
-                              // 不判卡死。Ref.modify 是原子的，按流序逐 chunk 更新，开销可忽略。
-                              .evalTap(_ =>
-                                touchRegistryActivity(
-                                  resources,
-                                  sessionIdOpt,
-                                  AgentStatus.Processing,
-                                  modelSlot = runState.slotModelPin.map(_.slot)
-                                )
-                              )
-                              .compile
-                              .toList
-                              .flatMap { chunks =>
-                                val cr = aggregateChunks(chunks)
-                                // pi-logic 接线点 1：LLM 聚合完成位审计行（MessageEnded——纯增日志）。
-                                piBridge.messageEnd(turnId, cr.stopReason, cr.toolCalls.nonEmpty)
-                                // Track runtime model for this session
-                                val trackModel = sessionIdOpt match
-                                  case Some(sid) if cr.model.isDefined =>
-                                    resources.runtimeModels.update(_ + (sid -> cr.model.get))
-                                  case _ => IO.unit
-                                // Broadcast modelChanged if fallback occurred
-                                val notifyModelChanged = firstFailedModel.get.flatMap {
-                                  case Some(oldModel) if cr.model.isDefined && cr.model.get != oldModel =>
-                                    state.wsSend(
-                                      io.circe.Json.obj(
-                                        "type" -> "modelChanged".asJson,
-                                        "sessionId" -> sessionIdOpt.asJson,
-                                        "oldModel" -> oldModel.asJson,
-                                        "newModel" -> cr.model.get.asJson
-                                      )
-                                    )
-                                  case _ => IO.unit
-                                }
-                                trackModel *> notifyModelChanged *>
-                                  LlmLogWriter.logResponse(
-                                    requestId = llmRequestId,
-                                    resultText = cr.text,
-                                    resultToolCalls = cr.toolCalls,
-                                    resultThinking = cr.thinking,
-                                    resultStopReason = cr.stopReason,
-                                    resultUsage = cr.usage,
-                                    resultModel = cr.model
-                                  ) *> IO.pure(cr.copy(requestId = Some(llmRequestId)))
-                              }
-                          ).attempt
-                            .flatMap {
-                              // pi-logic 接线点 4（PiLoopTranslator 影子面）：完成腿事件——
-                              // Left=失败轮收束（TurnEnded(Error) 审计行）；Right 的轮收束在
-                              // 六分支/ToolsComplete（影子事件序随主链真实序）。
-                              case Right(r) => ctx.self ! LlmComplete(r, replyTo, turnId)
-                              case Left(e) =>
-                                (
-                                  sessionIdOpt.flatMap(resources.protectedExecutions.get),
-                                  sessionIdOpt.flatMap(resources.protectedRunners.get)
-                                ) match
-                                  case (Some(handle), Some(runner)) =>
-                                    ProtectedAgentExecution.suspendModel(handle, runner) *>
-                                      NebflowLogger
-                                        .forName("nebflow.agent")
-                                        .warn(
-                                          s"Protected model boundary requires review: ${e.getMessage}"
-                                        )
-                                  case (Some(_), None) =>
-                                    NebflowLogger
-                                      .forName("nebflow.agent")
-                                      .warn("Protected model runner unavailable; review required")
-                                  case _ =>
-                                    IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(
-                                      e,
-                                      replyTo,
-                                      turnId,
-                                      None,
-                                      None
-                                    ))
-                            }
-                            .handleErrorWith { e =>
-                              NebflowLogger
-                                .forName("nebflow.agent")
-                                .warn(s"pipeLlmCall failed: ${e.getMessage}")
-                                // pi-logic 接线期四件 ④（崩溃兜底）：synthesizeTruncatedEvents
-                                // 合成终态对经桥 audit 面——「循环崩溃对下游仍呈现为一次正常收尾」。
-                                .flatMap { _ =>
-                                  (
-                                    sessionIdOpt.flatMap(resources.protectedExecutions.get),
-                                    sessionIdOpt.flatMap(resources.protectedRunners.get)
-                                  ) match
-                                    case (Some(handle), Some(runner)) =>
-                                      ProtectedAgentExecution.suspendModel(handle, runner)
-                                    case (Some(_), None) =>
-                                      IO.raiseError(new IllegalStateException("protected-runner-unavailable", e))
-                                    case _ =>
-                                      PiLoopWiring
-                                        .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(
-                                        e,
-                                        replyTo,
-                                        turnId,
-                                        None,
-                                        None
-                                      ))
-                                }
-                            }
+                ctx
+                  .forkTurn(
+                    // ── Token 止损（2026-08-18 事故，方案 C）：per-turn LLM 重试预算 ──
+                    // 同 turn 内失败重试次数（仅 LlmFailed 分支递增；正常工具循环的
+                    // 成功调用不计）超限 → 抛 TurnBudgetExceeded（Permanent 分类，
+                    // llm-fail-retry 不会再触发）→ 下方 .attempt 捕获后发 LlmFailed，
+                    // turn 快速失败并给用户明确原因。
+                    // ── pi-logic 接线点 3（轮 A 织入）：per-turn LLM 重试闸 → RetryPolicy
+                    //     策略位（数值单源仍是 Fallback.MaxTurnLlmCalls，归属显式化；
+                    //     谓词等价：旧 `>= MaxTurnLlmCalls` ≡ `!allows`，阈值/异常/文案逐字）──
+                    IO.raiseWhen(PiLoopWiring.turnRetryExceeded(stateForLlm.execution.llmCallsThisTurn))(
+                      new TurnBudgetExceeded(
+                        turnId,
+                        stateForLlm.execution.llmCallsThisTurn
                       )
-                      .map { _ =>
-                        val nextState =
-                          (if MaintenanceService.shouldTrigger(stateWithReminder, depth, isCompactTurn, isAskTurn) then
-                             stateWithBranch.withLastMaintenanceDelegateCount(stateWithReminder.delegateCount)
-                           else stateWithBranch).withLastDispatch(Some(LastDispatch(isToolExecution = false)))
-                        processing(
-                          agentDef,
-                          resources,
-                          depth,
-                          parentRef,
-                          nextState.copy(
-                            execution = nextState.execution.copy(childReportSlot = reportSlot),
-                            pilogicLedger = piLedger
+                    ) *>
+                      // 审计 20260903 子项⑤：request 行在流派发时落盘（旧批量版
+                      // 在流收集完成后才写，request→response 时间戳全部 <1.2s 失真）。
+                      LlmLogWriter.logRequest(request, llmRequestId, isSubagent, isCompactTurn) *>
+                      // pi-logic 接线点 1：LLM 流起点审计行（MessageStarted——纯增日志）。
+                      IO(piBridge.messageStart(turnId)) *>
+                      runModel(
+                        resources.llm
+                          .sendStream(request, onAttempt = Some(onAttemptCb))
+                          // B2（RC-2，2026-10-04）：携带本轮 LLM 轮次标识 (round, block)。
+                          // round 取 dispatch 序号 stateForLlm.currentTurnId——它恰好是
+                          // 「本 turn 内第几个 LLM 轮次」（每次 dispatch 取号 +1，工具续轮
+                          // 不递增），与前端 roundComplete 的轮次口径同源。这里用
+                          // stateForLlm（本轮的 state 快照）而非 state：与 state.startTurn
+                          // 的判定同一份输入，不引入新的时序面。block 由管道内的合批计数
+                          // 给出（见 StreamBatching）。后端流断开消费不到本字段（SSE 走
+                          // toSse 的字段集，本批零改动）。
+                          .through(
+                            streamEmitter(
+                              stateForLlm.wsSend,
+                              isSubagent,
+                              sessionIdOpt,
+                              isAskTurn,
+                              isCompactTurn,
+                              round = stateForLlm.execution.currentTurnId.toInt
+                            )
                           )
-                          // 方案 C（2026-08-18 误杀修复）：成功调用不计入预算——llmCallsThisTurn
-                          // 仅在 AgentActor 的 LlmFailed 重试分支递增，正常工具循环（读→改→
-                          // 编译→再改）每次成功继续调用都不再 +1。
-                        )
-                      }
+                          // 审计 20260903 子项⑤：逐事件实时落盘——ts 取 chunk 到达时刻。
+                          .evalTap(chunk => LlmLogWriter.logStreamEvent(sseEncoder, chunk))
+                          // P0 阶段 3：每个流 chunk touch 活动戳——流活着 = turn 有活动 =
+                          // 不判卡死。Ref.modify 是原子的，按流序逐 chunk 更新，开销可忽略。
+                          .evalTap(_ =>
+                            touchRegistryActivity(
+                              resources,
+                              sessionIdOpt,
+                              AgentStatus.Processing,
+                              modelSlot = runState.slotModelPin.map(_.slot)
+                            )
+                          )
+                          .compile
+                          .toList
+                          .flatMap { chunks =>
+                            val cr = aggregateChunks(chunks)
+                            // pi-logic 接线点 1：LLM 聚合完成位审计行（MessageEnded——纯增日志）。
+                            piBridge.messageEnd(turnId, cr.stopReason, cr.toolCalls.nonEmpty)
+                            // Track runtime model for this session
+                            val trackModel = sessionIdOpt match
+                              case Some(sid) if cr.model.isDefined =>
+                                resources.runtimeModels.update(_ + (sid -> cr.model.get))
+                              case _ => IO.unit
+                            // Broadcast modelChanged if fallback occurred
+                            val notifyModelChanged = firstFailedModel.get.flatMap {
+                              case Some(oldModel) if cr.model.isDefined && cr.model.get != oldModel =>
+                                state.wsSend(
+                                  io.circe.Json.obj(
+                                    "type" -> "modelChanged".asJson,
+                                    "sessionId" -> sessionIdOpt.asJson,
+                                    "oldModel" -> oldModel.asJson,
+                                    "newModel" -> cr.model.get.asJson
+                                  )
+                                )
+                              case _ => IO.unit
+                            }
+                            trackModel *> notifyModelChanged *>
+                              LlmLogWriter.logResponse(
+                                requestId = llmRequestId,
+                                resultText = cr.text,
+                                resultToolCalls = cr.toolCalls,
+                                resultThinking = cr.thinking,
+                                resultStopReason = cr.stopReason,
+                                resultUsage = cr.usage,
+                                resultModel = cr.model
+                              ) *> IO.pure(cr.copy(requestId = Some(llmRequestId)))
+                          }
+                      ).attempt
+                        .flatMap {
+                          // pi-logic 接线点 4（PiLoopTranslator 影子面）：完成腿事件——
+                          // Left=失败轮收束（TurnEnded(Error) 审计行）；Right 的轮收束在
+                          // 六分支/ToolsComplete（影子事件序随主链真实序）。
+                          case Right(r) => ctx.self ! LlmComplete(r, replyTo, turnId)
+                          case Left(e) =>
+                            (
+                              sessionIdOpt.flatMap(resources.protectedExecutions.get),
+                              sessionIdOpt.flatMap(resources.protectedRunners.get)
+                            ) match
+                              case (Some(handle), Some(runner)) =>
+                                ProtectedAgentExecution.suspendModel(handle, runner) *>
+                                  NebflowLogger
+                                    .forName("nebflow.agent")
+                                    .warn(
+                                      s"Protected model boundary requires review: ${e.getMessage}"
+                                    )
+                              case (Some(_), None) =>
+                                NebflowLogger
+                                  .forName("nebflow.agent")
+                                  .warn("Protected model runner unavailable; review required")
+                              case _ =>
+                                IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(
+                                  e,
+                                  replyTo,
+                                  turnId,
+                                  None,
+                                  None
+                                ))
+                        }
+                        .handleErrorWith { e =>
+                          NebflowLogger
+                            .forName("nebflow.agent")
+                            .warn(s"pipeLlmCall failed: ${e.getMessage}")
+                            // pi-logic 接线期四件 ④（崩溃兜底）：synthesizeTruncatedEvents
+                            // 合成终态对经桥 audit 面——「循环崩溃对下游仍呈现为一次正常收尾」。
+                            .flatMap { _ =>
+                              (
+                                sessionIdOpt.flatMap(resources.protectedExecutions.get),
+                                sessionIdOpt.flatMap(resources.protectedRunners.get)
+                              ) match
+                                case (Some(handle), Some(runner)) =>
+                                  ProtectedAgentExecution.suspendModel(handle, runner)
+                                case (Some(_), None) =>
+                                  IO.raiseError(new IllegalStateException("protected-runner-unavailable", e))
+                                case _ =>
+                                  PiLoopWiring
+                                    .crashTailIO(piBridge, turnId) *> (ctx.self ! LlmFailed(
+                                    e,
+                                    replyTo,
+                                    turnId,
+                                    None,
+                                    None
+                                  ))
+                            }
+                        }
+                  )
+                  .map { _ =>
+                    val nextState =
+                      (if MaintenanceService.shouldTrigger(stateWithReminder, depth, isCompactTurn, isAskTurn) then
+                         stateWithBranch.withLastMaintenanceDelegateCount(stateWithReminder.delegateCount)
+                       else stateWithBranch).withLastDispatch(Some(LastDispatch(isToolExecution = false)))
+                    processing(
+                      agentDef,
+                      resources,
+                      depth,
+                      parentRef,
+                      nextState.copy(pilogicLedger = piLedger)
+                      // 方案 C（2026-08-18 误杀修复）：成功调用不计入预算——llmCallsThisTurn
+                      // 仅在 AgentActor 的 LlmFailed 重试分支递增，正常工具循环（读→改→
+                      // 编译→再改）每次成功继续调用都不再 +1。
+                    )
                   }
               case Left(e) =>
                 // Context build timed out / failed — fail the turn loudly instead
@@ -1721,6 +1709,71 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   end pipeLlmCall
 
   protected def pipeToolExecutions(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    result: ConsumeResult,
+    replyTo: Option[ActorRef[AgentEvent]],
+    processing: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    // ── Finish 独调规则（retire-report-block PR A，design §2）────────────────
+    // 唯一能看见整条助手消息的地方：`Finish` 与任何别的调用同批 ⇒ **整批不执行**，
+    // 每个 tool_use 都拿一条错误 tool_result（provider 要求成对），Finish 那条点名
+    // 规则。模型据此重试一次（协议错误的 fail-safe 路径）。执行面才有 Finish 名字；
+    // 此处不判身份，只看名字——不给自己开第二条授权面。
+    if FinishTool.violatesSoleCall(result.toolCalls.map(_.name)) then
+      rejectFinishSoleCallBatch(agentDef, resources, depth, parentRef, state, result, replyTo, processing)
+    else pipeToolExecutionsInner(agentDef, resources, depth, parentRef, state, result, replyTo, processing)
+
+  /**
+   * `Finish` 独调规则被违反时的整批拒绝：零工具执行、每个调用一条错误结果、
+   * 回合照常继续（下一次模型调用即重试机会）。回合推进与 lastDispatch 记账与
+   * 正常批边界同形（否则 stale-turnId 守卫会把续轮丢掉）。
+   */
+  private def rejectFinishSoleCallBatch(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    result: ConsumeResult,
+    replyTo: Option[ActorRef[AgentEvent]],
+    processing: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val results = result.toolCalls.map { call =>
+      val message =
+        if call.name == FinishTool.name then FinishTool.SoleCallRuleMessage
+        else s"Not executed — ${FinishTool.SoleCallRuleMessage}"
+      (call, ToolExecResult(message, isError = true))
+    }
+    val batchIO = IO {
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "finish-sole-call-rejected",
+        s"calls=${result.toolCalls.map(_.name).mkString(",")}"
+      )
+      ctx.self ! ToolsComplete(
+        results,
+        result.text,
+        replyTo,
+        None,
+        result.thinking,
+        result.thinkingSignature
+      )
+    }
+    for _ <- ctx.forkTurn(batchIO.void)
+    yield
+      val updatedState = state
+        .copy(execution = state.execution.copy(turnIdx = state.turnIdx + 1))
+        .withLastDispatch(Some(LastDispatch(isToolExecution = true, Some(result))))
+      processing(agentDef, resources, depth, parentRef, updatedState)
+
+  protected def pipeToolExecutionsInner(
     agentDef: AgentDef,
     resources: SharedResources,
     depth: Int,
@@ -2277,10 +2330,20 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // 内容开头追加固定纠正文案（[[BgFabricationGuard.applyToBatch]]）——不拦工具、
       // 不改 isError；同一任务一轮只纠一次。loopEvents 仍吃**未纠正**原批（环检测
       // 不消费纠正前缀，判据零漂移）。
+      // ── Finish 载荷挂接（retire-report-block PR A，design §2）────────────────
+      // `Finish` 工具本身只回 "accepted"（转录里的 tool_result 配对）；结构化载荷的
+      // 权威来源是**那条 tool_use 的参数**，在这里解析一次挂到结果上，随批走到
+      // ToolsComplete 边界（那里终结回合、不回模型）。解析失败（参数不合 schema）
+      // 的那条结果本来就带 `isError=true`，不会挂载荷——模型收到错误并重试。
+      finishAnnotated = (guardedBatch ++ droppedResults).map { (call, r) =>
+        if call.name == FinishTool.name && !r.isError then
+          FinishTool.parse(call.input).toOption.fold((call, r))(p => (call, r.copy(finish = Some(p))))
+        else (call, r)
+      }
       correctedBatch <- BgFabricationGuard.applyToBatch(
         sessionIdOpt,
         result.text,
-        guardedBatch ++ droppedResults
+        finishAnnotated
       )
       transcriptResults = correctedBatch.map { (call, output) =>
         (originalCallsById.getOrElse(call.id, call), output)
@@ -2660,7 +2723,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       processing(agentDef, resources, depth, parentRef, updatedState)
     end for
 
-  end pipeToolExecutions
+  end pipeToolExecutionsInner
 
   /**
    * 权限判定（permshield S1 / 2026-09-13 作者重裁「候选 B」）：档位只有一个来源 ——
@@ -4230,7 +4293,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 授权（RootOrchestrationTools，2c 起）。任何 agent.json 声明（含 "*"）
     // 不再授能（TeamTaskTools 防逃逸先例：the tool name IS the permission
     // boundary）。Root 的静态集照常携带该工具，行为零变化。
-    val declaredBase = base - "SendMessage"
+    // 同款机制（retire-report-block PR A）：`Finish` 也不得随声明或 "*" 进入任何
+    // 面——它的名字只能由下面的执行身份腿追加（否则 root / bot / temp / ask 会
+    // 通过 `tools: ["*"]` 拿到一条它们不该有的收口通道）。
+    val declaredBase = base - "SendMessage" - FinishTool.name
     // Fixed tools are auto-injected based on agent category — they don't
     // need to be listed in agent.json. Mail is team-only. 阶段 2d（D.1-1）：
     // 注入唯一入口 = fixedToolsForDef——收敛三角色直接返回静态集常量（收口），
@@ -4399,7 +4465,24 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
         ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools
       else ordinary + "request_plugin_mount"
-    agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
+    // ── Finish（retire-report-block PR A）：执行面唯一收口工具 ──────────────────
+    // 授权面 = 单点判据 [[nebflow.agent.FinishPolicy.isExecutorSession]]（与回合边界
+    // 规则同一份谓词，禁在此内联第二份）。追加点刻意在 `parentAllowedTools` 收窄
+    // **之后**：那是「子会话工具面单向收紧」的机制（父能用的才给子），而 Finish 是
+    // 机制层终态通道、不是父会话授予的能力——被收窄掉就意味着 Subagent 永远无法
+    // 结束回合。root / bot / temp / ask 的 face 判据为 false ⇒ 名字根本进不了
+    // allowedSet ⇒ 既看不到也调不到（A3 的机制面）。
+    val executorFace = FinishPolicy.isExecutorSession(
+      Some(agentDef),
+      depth,
+      None, // 工具面没有 parentRef；depth > 0 / delegateSession / flowNode 已覆盖全部受监督子会话
+      sessionId,
+      isFlowNode || flowNodeSession,
+      tempSession = tempSession,
+      askSession = askSession
+    )
+    val narrowedTools = agentDef.parentAllowedTools.fold(baseResult)(baseResult.intersect)
+    if executorFace then narrowedTools + FinishTool.name else narrowedTools
 
   end buildAllowedToolSet
 
