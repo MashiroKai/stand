@@ -1513,7 +1513,6 @@ export default {
   'model.scheduleRestrictedSuffix': 'unavailable {windows}',
   'model.saved': 'Saved',
   'model.divergedBar': '{roles} configured independently; unaffected by the primary chain',
-  'model.divergedNoteLead': 'Configured independently — unaffected by the primary chain',
   'model.divergedView': 'View',
   'model.seedNote': 'Not configured — select an explicit model to enable requests',
   'model.singleModelNote': 'Single model: on failure the session is marked invalid and waits silently — switch it from the sub-agent panel or the dialog',
@@ -1530,19 +1529,24 @@ export default {
   // role names (model.roleExecutor / roleKernel / roleGeneral / roleNode) had zero consumers and
   // are deleted at the root in the 2026-12-14 residual cleanup batch.
   'model.roleSubagent': 'Subagent',
-  'model.smallLlm': 'Small LLM default model',
-  'model.smallLlmFallback': 'Not configured (falls back to Bot default model)',
-  'model.defaultBot': 'Bot default model',
-  'model.defaultBotStatus': 'Used by Bot sessions and Temp sessions by default',
+  'model.smallLlm': 'Small LLM',
+  'model.smallLlmFallback': 'Not configured (falls back to agent default)',
+  'model.defaultBot': 'Agent default',
+  'model.defaultBotStatus': 'Used by Bot sessions by default',
   'model.defaultBotInfo': 'Covers all Bot sessions and Temp sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
-  'model.defaultSubagent': 'Subagent default model',
-  'model.defaultSubagentStatus': 'Used by Delegate / Subagent / background agents by default',
-  'model.defaultSubagentFollow': 'Not configured (follows Bot default model)',
-  'model.defaultSubagentInfo': 'Covers Delegate, Subagent, and background agent tasks by default. If the owning Bot profile sets a Subagent default model, that Bot setting takes precedence.',
-  'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the Bot default model when unset.',
+  'model.fieldModel': 'Model',
+  'model.fieldThinking': 'Thinking',
+  'model.subagentMovedHint': 'Subagent models are set on each Bot profile page.',
+  'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the agent default model when unset.',
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
+  // Apply-scope readout (author order 2026-12-14 phase 2: changing the model on a Bot
+  // profile asks the two-way question first; the answer shows under the row as
+  // "Selected: … (applied on save)" and is only written by the page-level ✓ save).
+  'bot.subagentScopeNewOnly': 'New dispatches only',
+  'bot.subagentScopeWithRunning': 'Also switch running',
+  'bot.subagentScopeReadout': 'Selected: {scope} (applied on save)',
   // Bot-level thinking field (thinking-mode-gap phase 2, 2026-12-14); same-day author
   // order "Bot profile only adjusts the subagent model": the main-session thinking row
   // and its key bot.mainThinking retired — main-session thinking lives in Settings →

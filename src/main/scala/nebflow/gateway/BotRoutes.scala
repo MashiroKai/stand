@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.actor.{AgentRecord, AgentStatus}
 import nebflow.agent.BotIdentityResolver
 import nebflow.core.plugin.PluginRegistry
 import nebflow.core.{BotAvatar, BotOnboardingService, BotRecord, BotStore, SafetyMode}
@@ -88,6 +89,76 @@ private[gateway] object BotRoutes:
         }
         .map(_.sequence)
 
+  /**
+   * subagentModelScope（作者令 2026-12-14 第二阶段「仅新派发」）——**为什么不是
+   * slotModelPin**：Bot 的 subagentModelRef 在 `AgentSessionExecution.resolveEffectiveAgentModel`
+   * （:5003-5032）里是**最后一层覆盖**，写在 rule pin / slot run pin / slot 链 / spawn pin
+   * 组合出的 composed 之后（`if effectivePin.exists(_.ruleAssigned) then composed else
+   * ownerBot → resolveBotSubagentModel`）——钉槽位（`repinRunningSlot` 那套 SlotModelPin）
+   * 根本压不住它。会话级 `sessionModelOverrides` 才是所有选择路径之上的一层（llm/interface.scala
+   * 每次调用整表替换候选，:822-831 / :1044-1052），所以「仅新派发」= 把在跑会话显式钉在
+   * **旧** Bot 级 ref 上（方向与 repinRunningSlot 相反：钉旧值，不是钉新值）。
+   *
+   * 口径：该 Bot 名下、状态 ∈ Processing ∪ Frozen、且归 subagent 槽的活体会话；已存在
+   * 会话级 override 的跳过（那是用户对单会话的显式路由，不能被一次 Bot 设置悄悄改写）。
+   * 旧 ref 缺席时无需钉——此时解析根本不经过 Bot 覆盖层，Bot 一改也影响不到它们。
+   *
+   * @return 本次真正钉住的会话数（响应字段 pinnedRunningCount）
+   */
+  private def pinInFlightSubagentSessions(
+    ctx: RestApiCtx,
+    botId: String,
+    oldSubagentModelRef: Option[String]
+  ): IO[Int] =
+    import ctx.*
+    val oldRef = oldSubagentModelRef.map(_.trim).filter(_.nonEmpty)
+    if oldRef.isEmpty || sharedResources.providerRegistry == null then IO.pure(0)
+    else
+      sharedResources.providerRegistry.getCandidateForRef(oldRef.get).flatMap {
+        case None => IO.pure(0)
+        case Some(cand) =>
+          val canonical = s"${cand.providerId}/${cand.model}"
+          val broadcastPinned: String => IO[Unit] = (sid: String) =>
+            if wsHub == null then IO.unit
+            else
+              wsHub.broadcast(
+                Json.obj(
+                  "type" -> "sessionModelSet".asJson,
+                  "sessionId" -> sid.asJson,
+                  "modelRef" -> canonical.asJson
+                )
+              )
+          sharedResources.agentRegistry.get.flatMap { registry =>
+            // 槽归属以 actor 记录**自带的 modelSlot** 为准（spawn 时刻定的权威槽）；
+            // 缺席（旧记录/测试）才回退会话 id 前缀判据（ModelRoles.slotOfSessionId）。
+            val subagentSlot = nebflow.core.ModelRoles.SubagentWire
+            def inSubagentSlot(r: AgentRecord): Boolean =
+              r.modelSlot match
+                case Some(slot) => slot == subagentSlot
+                case None =>
+                  nebflow.core.ModelRoles.slotOfSessionId(Some(r.sessionId)).contains(subagentSlot)
+            val ownedInFlight = registry.values
+              .filter(r => r.status == AgentStatus.Processing || r.status == AgentStatus.Frozen)
+              .filter(inSubagentSlot)
+              .filter(r =>
+                AgentRecord
+                  .resolveBotIdFromRegistry(r.sessionId, r.parentSessionId, r.rootSessionId, registry)
+                  .contains(botId)
+              )
+              .toList
+            sharedResources.sessionModelOverrides.get.flatMap { overrides =>
+              val pending = ownedInFlight.filterNot(r => overrides.contains(r.sessionId))
+              pending
+                .traverse_ { rec =>
+                  sessionStore.updateSessionModel(rec.sessionId, Some(canonical)) *>
+                    sharedResources.sessionModelOverrides.update(_ + (rec.sessionId -> cand)) *>
+                    broadcastPinned(rec.sessionId)
+                }
+                .as(pending.size)
+            }
+          }
+      }
+
   private def syncBotRuntimeAfterUpdate(
     ctx: RestApiCtx,
     bot: BotRecord,
@@ -168,6 +239,17 @@ private[gateway] object BotRoutes:
         if subagentModelRefField.succeeded then
           Some(subagentModelRefField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty))
         else None
+      // 生效范围（作者令 2026-12-14 第二阶段）：只对 subagentModelRef 有意义——'new-only'
+      // = 先把在跑子智能体会话钉在旧模型上再更新；'with-running' = 不钉（下一请求自然读到
+      // 新值，今天已有的行为）。字段缺席 / 未改 subagentModelRef ⇒ 不钉。
+      val subagentModelScopeField = c.downField("subagentModelScope")
+      val parsedSubagentModelScope: Either[String, Option[String]] =
+        if !subagentModelScopeField.succeeded then Right(None)
+        else
+          subagentModelScopeField.as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty) match
+            case None => Right(None)
+            case Some(raw) if raw == "new-only" || raw == "with-running" => Right(Some(raw))
+            case Some(raw) => Left(s"Invalid subagentModelScope '$raw' — valid: new-only, with-running")
       // Bot 级思考（thinking-mode-gap 阶段 2 批）：字段在场才写（与 modelRef 同一
       // presence 纪律——缺席 = 不动存量）；null = 清空（跟随下层）。
       val mainThinkingField = c.downField("mainThinking")
@@ -200,43 +282,62 @@ private[gateway] object BotRoutes:
       val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
         case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
         case None => IO.pure(Right(None))
-      (parsedSafetyMode, decodedAvatarBytes) match
-        case (Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
-        case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
-        case (Right(safetyMode), Right(avatarBytesOpt)) =>
+      (parsedSafetyMode, decodedAvatarBytes, parsedSubagentModelScope) match
+        case (Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+        case (Right(safetyMode), Right(avatarBytesOpt), Right(subagentModelScope)) =>
           validatedPluginsIO.flatMap {
             case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
             case Right(validPlugins) =>
-              store
-                .update(
-                  botId,
-                  name = name,
-                  avatar = avatar,
-                  intro = intro,
-                  plugins = validPlugins,
-                  modelRef = modelRef,
-                  subagentModelRef = subagentModelRef,
-                  avatarUrl = avatarUrl,
-                  projectIds = projectIds,
-                  safetyMode = safetyMode,
-                  mainThinking = mainThinking,
-                  subagentThinking = subagentThinking
-                )
-                .flatMap {
-                  case Right(bot) =>
-                    val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
-                      case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
-                      case None => IO.pure(bot)
-                    persistAvatarIO.flatMap { savedBot =>
-                      syncBotRuntimeAfterUpdate(
-                        ctx,
-                        savedBot,
-                        modelRefUpdated = modelRefField.succeeded,
-                        pluginsUpdated = pluginsOpt.isDefined
-                      ) *> Ok(Json.obj("bot" -> savedBot.asJson))
-                    }
-                  case Left(err) => NotFound(Json.obj("error" -> err.asJson))
-                }
+              // 钉在 store.update **之前**：窗口越窄越好（update 之后到钉值之间新到的请求
+              // 会按新模型起跑，那是「仅新派发」语义本身的边界）。
+              val pinRunning: IO[Int] =
+                if subagentModelScope.contains("new-only") && subagentModelRef.isDefined then
+                  store.get(botId).flatMap {
+                    case Some(prev) => pinInFlightSubagentSessions(ctx, prev.id, prev.subagentModelRef)
+                    case None => IO.pure(0)
+                  }
+                else IO.pure(0)
+              pinRunning.flatMap { pinnedRunningCount =>
+                store
+                  .update(
+                    botId,
+                    name = name,
+                    avatar = avatar,
+                    intro = intro,
+                    plugins = validPlugins,
+                    modelRef = modelRef,
+                    subagentModelRef = subagentModelRef,
+                    avatarUrl = avatarUrl,
+                    projectIds = projectIds,
+                    safetyMode = safetyMode,
+                    mainThinking = mainThinking,
+                    subagentThinking = subagentThinking
+                  )
+                  .flatMap {
+                    case Right(bot) =>
+                      val persistAvatarIO: IO[BotRecord] = avatarBytesOpt match
+                        case Some(bytes) => store.writeBotAvatar(bot.id, bytes).map(_.getOrElse(bot))
+                        case None => IO.pure(bot)
+                      persistAvatarIO.flatMap { savedBot =>
+                        syncBotRuntimeAfterUpdate(
+                          ctx,
+                          savedBot,
+                          modelRefUpdated = modelRefField.succeeded,
+                          pluginsUpdated = pluginsOpt.isDefined
+                        ) *> Ok(
+                          Json.obj(
+                            "bot" -> savedBot.asJson,
+                            // 附加字段（作者令：卡上不显示在跑任务数量，数量只在这里）——
+                            // 本次「仅新派发」真正钉住的在跑子智能体会话数。
+                            "pinnedRunningCount" -> pinnedRunningCount.asJson
+                          )
+                        )
+                      }
+                    case Left(err) => NotFound(Json.obj("error" -> err.asJson))
+                  }
+              }
           }
     }
 

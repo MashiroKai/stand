@@ -158,27 +158,29 @@ async function run() {
     await p1.waitForSelector('#model-chain-section-body [data-role="bot-default"]', { state: 'visible' });
     await settle(p1);
 
-    // Verify ONLY 3 default model cards, no 5-role or model-rules UI
+    // 简化批（作者令 2026-12-14 19:02）：本节只留三类——智能体默认卡 + 小LLM 行 +
+    // 生图分组；子智能体 / Temp 行移出本节（子智能体按 Bot 在资料页调，节尾留一行指引）。
     assert.equal(await p1.locator('#model-chain-modes').count(), 0, '3-way mode control must be removed');
     assert.equal(await p1.locator('#model-rules-section-body').count(), 0, 'model rules section must be removed');
     assert.equal(await p1.locator('#model-chain-section-body [data-role="kernel"]').count(), 0, 'kernel role must be removed');
     assert.equal(await p1.locator('#model-chain-section-body [data-role="project-dispatcher"]').count(), 0, 'dispatcher role must be removed');
     assert.equal(await p1.locator('#model-chain-section-body [data-role="node"]').count(), 0, 'node role must be removed');
-    assert.equal(await p1.locator('#model-chain-section-body > .mp-settings-role-panel').count(), 3, 'exactly 3 default model cards');
-    assert.equal(await p1.locator('#model-chain-section-body [data-role="bot-default"]').count(), 1, 'Bot default card present');
-    assert.equal(await p1.locator('#model-chain-section-body [data-role="subagent"]').count(), 1, 'Subagent default card present');
-    assert.equal(await p1.locator('#small-llm-settings-row').count(), 1, 'Small LLM default card present');
+    assert.equal(await p1.locator('#model-chain-section-body > .mp-settings-role-panel').count(), 2, 'exactly 2 cards (agent default + small LLM)');
+    assert.equal(await p1.locator('#model-chain-section-body [data-role="bot-default"]').count(), 1, 'Agent default card present');
+    assert.equal(await p1.locator('#model-chain-section-body [data-role="subagent"]').count(), 0, 'Subagent card must be removed from settings');
+    assert.equal(await p1.locator('#small-llm-settings-row').count(), 1, 'Small LLM card present');
+    assert.equal(await p1.locator('#model-subagent-pointer').count(), 1, 'Subagent pointer note present');
+    assert.ok((await p1.locator('#model-subagent-pointer').innerText()).includes('Bot 资料页'), 'pointer note must say where the subagent model moved');
 
-    // Click each of the 3 `i` buttons and verify popover content
+    // Click each of the 2 `i` buttons and verify popover content
     const infoBtns = p1.locator('#model-chain-section-body .mp-info-btn');
-    assert.equal(await infoBtns.count(), 3, 'all 3 default model cards must have an i info button');
-    for (let i = 0; i < 3; i++) {
+    assert.equal(await infoBtns.count(), 2, 'both remaining cards must have an i info button');
+    for (let i = 0; i < 2; i++) {
       await infoBtns.nth(i).click();
       await p1.waitForSelector('.mp-info-popover', { state: 'visible' });
       const text = await p1.locator('.mp-info-popover').innerText();
-      if (i === 0) assert.ok(text.includes('Temp'), 'Bot default info must mention Temp sessions');
-      if (i === 1) assert.ok(text.includes('Delegate') || text.includes('Subagent'), 'Subagent default info must mention Delegate/Subagent');
-      if (i === 2) assert.ok(text.includes('小 LLM') || text.includes('轻量'), 'Small LLM default info must explain purpose');
+      if (i === 0) assert.ok(text.includes('Temp'), 'Agent default info must mention Temp sessions');
+      if (i === 1) assert.ok(text.includes('小 LLM') || text.includes('轻量'), 'Small LLM default info must explain purpose');
       const metrics = await p1.evaluate(() => {
         const pop = document.querySelector('.mp-info-popover');
         if (!pop) return null;
@@ -227,11 +229,30 @@ async function run() {
       await haikuOpt.click();
       await settle(p1);
     }
+    // 两档询问卡（作者令 2026-12-14 第二阶段）：选完模型立刻问「仅新派发 / 同时切换在跑
+    // 任务」，卡上不显示在跑任务数量；确认 = 仅新派发，第三钮 = 同时切换，保留键 = 取消。
+    await p1.waitForSelector('#delete-box', { state: 'visible' });
+    assert.ok((await p1.locator('#delete-box').innerText()).includes('确认切换模型'), 'ask card title');
+    assert.equal(await p1.locator('#delete-alt').isVisible(), true, 'third action button (also switch running) must be visible');
+    assert.equal((await p1.locator('#delete-confirm').innerText()).trim(), '仅新派发', 'confirm button = new dispatches only');
+    assert.equal((await p1.locator('#delete-alt').innerText()).trim(), '同时切换在跑任务', 'alt button = also switch running');
+    assert.equal((await p1.locator('#delete-cancel').innerText()).trim(), '取消', 'keep button = cancel');
+    const cardText = await p1.locator('#delete-box').innerText();
+    assert.ok(!/\d+\s*个运行中任务/.test(cardText), 'ask card must not show a running-task count');
+    await p1.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-bot-subagent-ask-card.png') });
+    await p1.locator('#delete-confirm').click();
+    await settle(p1);
+    const scopeReadout = (await p1.locator('.bot-profile-subagent-scope').innerText()).trim();
+    assert.ok(scopeReadout.includes('仅新派发') && scopeReadout.includes('保存后生效'),
+      `scope readout under the row (got "${scopeReadout}")`);
     await p1.screenshot({ path: join(EVIDENCE_DIR, 'desktop-light-bot-profile-subagent.png') });
     const saveProfileBtn = p1.locator('.bot-profile-save-btn');
     await saveProfileBtn.click();
     await settle(p1);
-    assert.equal(captured.botProfilePut?.subagentModelRef, 'anthropic/claude-haiku-4', 'Bot profile save must include subagentModelRef');
+    // 模型与范围走 PUT /api/bots/:id（updateBot 单腿）；资料 PUT 不再双写 subagentModelRef。
+    assert.equal(captured.botPut?.subagentModelRef, 'anthropic/claude-haiku-4', 'bot update must carry subagentModelRef');
+    assert.equal(captured.botPut?.subagentModelScope, 'new-only', 'bot update must carry the chosen apply scope');
+    assert.equal(captured.botProfilePut?.subagentModelRef, undefined, 'profile save must not double-write subagentModelRef');
 
     // ── 2. Desktop Dark 1440x900: Ask session model & thinking pickers ──
     const deskDark = await createSession(browser, {

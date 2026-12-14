@@ -34,6 +34,10 @@ import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+// 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
+// 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
+// 不新造组件、不新造术语。
+import { showConfirm, canShowConfirm } from './modal.js';
 // 合并面板单一化批（2026-12-12）：后台任务计数单点（面板徽章/空态/行集同源）。
 import { countLiveBgTasks } from './bgMergedPanel.js';
 import {
@@ -340,8 +344,14 @@ export async function createBot({ name, avatar, avatarDataUrl = undefined, intro
   return data.bot;
 }
 
+/**
+ * 更新 Bot。`subagentModelScope`（作者令 2026-12-14 第二阶段）只在**本次保存**要改
+ * subagentModelRef 时上送：'new-only' = 先把该 Bot 名下在跑（Processing ∪ Frozen）子
+ * 智能体会话钉在旧模型上再更新；'with-running' = 不钉（下一请求自然读到新值，今天已有
+ * 行为，显式传只为让后端记一次审计口径）。省略 = 后端只有「同时切换」行为。
+ */
 export async function updateBot(id, opts = {}) {
-  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef, mainThinking, subagentThinking } = opts;
+  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef, subagentModelScope, mainThinking, subagentThinking } = opts;
   /** @type {Record<string, any>} */
   const payload = {};
   if (name !== undefined) payload.name = name;
@@ -353,6 +363,7 @@ export async function updateBot(id, opts = {}) {
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (modelRef !== undefined) payload.modelRef = modelRef || null;
   if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
+  if (subagentModelScope !== undefined) payload.subagentModelScope = subagentModelScope;
   // Bot 级思考成对字段（阶段 2 批）：undefined = 不动存量；null = 清空（跟随默认）。
   if (mainThinking !== undefined) payload.mainThinking = mainThinking;
   if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
@@ -519,14 +530,17 @@ export async function fetchBotProfile(id) {
   return data;
 }
 
-export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins, modelRef, subagentModelRef }) {
+/**
+ * 保存 Bot 资料（名称 / Soul / 人设 / 项目 / 插件）。模型与思考字段不在这里写——它们
+ * 走 `updateBot`（PUT /api/bots/:id）：同一份 subagentModelRef 曾在本函数与 updateBot
+ * 各写一遍（双写），task#4833 第二阶段按作者令清掉资料页腿。
+ */
+export async function saveBotProfile(id, { name, soul, intro, projectIds, plugins }) {
   /** @type {Record<string, any>} */
   const payload = { name, soul };
   if (intro !== undefined) payload.intro = intro;
   if (projectIds !== undefined) payload.projectIds = projectIds;
   if (plugins !== undefined) payload.plugins = plugins;
-  if (modelRef !== undefined) payload.modelRef = modelRef || null;
-  if (subagentModelRef !== undefined) payload.subagentModelRef = subagentModelRef || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}/profile`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -1469,9 +1483,8 @@ function openBotFormModal(opts = {}) {
         // （作者令 2026-12-14），新建不带该键 → 引擎按槽位/全局解析。
         subagentThinking: botThinkingValueToWire(subagentThinkingSelect.value),
       });
-      if (saved?.id && selectedSubagentModelRef && !saved.subagentModelRef) {
-        await updateBot(saved.id, { subagentModelRef: selectedSubagentModelRef }).catch(() => {});
-      }
+      // 双写退役（task#4833 第二阶段顺手清）：createBot 的 POST 体本已带 subagentModelRef，
+      // 事后那次 updateBot 只是给「旧服务端不吃该键」留的兜底——同一份数据写两遍，删。
       close();
       syncUpdatedBotCache(saved);
       if (typeof onSaved === 'function') onSaved(saved);
@@ -1737,6 +1750,32 @@ export function openBotProfileModal(bot) {
   if (currentBot.intro) introInput.value = currentBot.intro;
 
   let selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+  // 生效范围（作者令 2026-12-14 第二阶段）：下拉一改就问「仅新派发 / 同时切换在跑任务」，
+  // 答案只在本面暂存（行下灰字读数），随整页 ✓ 保存上送 subagentModelScope；改回原值 ⇒
+  // 读数消失、不上送（等同没动过）。originalSubagentModelRef = 该 Bot 的存量值（profile
+  // 重读时同步刷新），用于判「改回原值」。
+  let originalSubagentModelRef = selectedSubagentModelRef;
+  let subagentModelScope = '';
+  const subagentScopeNote = document.createElement('div');
+  subagentScopeNote.className = 'set-row-hint bot-profile-subagent-scope';
+  subagentScopeNote.hidden = true;
+  const paintScope = () => {
+    if (!subagentModelScope) {
+      subagentScopeNote.hidden = true;
+      subagentScopeNote.textContent = '';
+      return;
+    }
+    subagentScopeNote.hidden = false;
+    subagentScopeNote.textContent = t('bot.subagentScopeReadout', {
+      scope: subagentModelScope === 'new-only'
+        ? t('bot.subagentScopeNewOnly')
+        : t('bot.subagentScopeWithRunning'),
+    });
+  };
+  const applyScope = (scope) => {
+    subagentModelScope = scope === 'new-only' ? 'new-only' : 'with-running';
+    paintScope();
+  };
   const subagentModelPicker = createStandSelect({
     multiple: false,
     searchable: true,
@@ -1755,7 +1794,52 @@ export function openBotProfileModal(bot) {
     ],
     value: selectedSubagentModelRef,
     onChange: (val) => {
-      selectedSubagentModelRef = typeof val === 'string' ? val.trim() : '';
+      const next = typeof val === 'string' ? val.trim() : '';
+      const prev = selectedSubagentModelRef;
+      if (next === prev) return;
+      const revert = () => { subagentModelPicker.setValue(prev); };
+      if (next === originalSubagentModelRef) {
+        // 改回存量值 ⇒ 无待生效改动（读数行隐藏、不上送 scope）。
+        selectedSubagentModelRef = next;
+        subagentModelScope = '';
+        paintScope();
+        return;
+      }
+      // 两档询问卡（词面沿用 model.switch*）：确认 = 仅新派发，第三钮 = 同时切换在跑任务，
+      // 保留键 = 取消。卡上不显示在跑任务数量（作者令）——数量只留在后端响应里。
+      if (!canShowConfirm()) { revert(); return; }
+      let opened = false;
+      try {
+        opened = showConfirm(
+          t('model.switchConfirmTitle'),
+          t('model.switchConfirmMessage', {
+            role: t('bot.subagentModel'),
+            model: next || t('bot.subagentModelFollow'),
+          }),
+          () => {
+            selectedSubagentModelRef = next;
+            applyScope('new-only');
+          },
+          {
+            tone: 'neutral',
+            confirmLabel: t('model.switchNewOnly'),
+            keepLabel: t('model.switchCancel'),
+            alt: {
+              label: t('model.switchAlsoRunning'),
+              onAlt: () => {
+                selectedSubagentModelRef = next;
+                applyScope('with-running');
+              },
+            },
+            focus: 'keep',
+            failClosed: true,
+            onDismiss: revert,
+          }
+        );
+      } catch {
+        opened = false;
+      }
+      if (!opened) revert();
     },
   });
 
@@ -1884,6 +1968,8 @@ export function openBotProfileModal(bot) {
     hint: '此 Bot 派发后台任务时使用的模型',
     ctrlEl: subagentModelPicker.el,
   });
+  // 生效范围读数（「已选：…（保存后生效）」）挂在模型行 hint 之下，未选择时 hidden。
+  subagentRow.frag.appendChild(subagentScopeNote);
   // 思考行（作者令 2026-12-14「Bot 资料页只调整子智能体的模型」）：只留子智能体
   // 思考一格（模型行 → 思考行成对；说明行 hint 小字保持既有口径）。
   const subagentThinkingRow = createBotSettingRow({
@@ -2458,6 +2544,11 @@ export function openBotProfileModal(bot) {
         introNavRow.valEl.textContent = summarizeIntro(currentBot.intro);
         introNavRow.valEl.title = introNavRow.valEl.textContent;
         selectedSubagentModelRef = currentBot.subagentModelRef ? String(currentBot.subagentModelRef).trim() : '';
+        // profile 重读 = 新基线（存量值 + 读数清零）：重读回来的值是权威值，未保存的
+        // 范围选择随之作废（同一份数据不能一半新一半旧）。
+        originalSubagentModelRef = selectedSubagentModelRef;
+        subagentModelScope = '';
+        paintScope();
         // 子智能体思考随 profile 重读重播（主会话思考不在本面）。
         subagentThinkingSelect.value = botThinkingWireToValue(currentBot.subagentThinking);
         selectedProjects.clear();
@@ -2565,6 +2656,10 @@ export function openBotProfileModal(bot) {
       const nextProjects = Array.from(selectedProjects);
       const nextPlugins = Array.from(selectedPlugins);
       const nextSubagentModelRef = selectedSubagentModelRef || null;
+      // 只有本面真的改了模型、且问到过生效范围 → 才带上 subagentModelScope；模型没动时
+      // 范围没有意义，上送只会让后端白跑一遍在跑任务枚举。
+      const subagentRefChanged = (nextSubagentModelRef || '') !== (originalSubagentModelRef || '');
+      const nextSubagentScope = subagentRefChanged && subagentModelScope ? subagentModelScope : undefined;
       const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
@@ -2575,6 +2670,7 @@ export function openBotProfileModal(bot) {
         projectIds: nextProjects,
         plugins: nextPlugins,
         subagentModelRef: nextSubagentModelRef,
+        subagentModelScope: nextSubagentScope,
         // 子智能体思考：'' → null（跟随默认）。主会话思考不在本面提供入口——**不带
         // mainThinking 键**，updateBot 的 `if (mainThinking !== undefined)` 守卫保证
         // 存量 BotRecord 的既有值原样保留（作者令：已有配置值不能丢）。
@@ -2586,7 +2682,6 @@ export function openBotProfileModal(bot) {
         intro: nextIntro,
         projectIds: nextProjects,
         plugins: nextPlugins,
-        subagentModelRef: nextSubagentModelRef,
       });
       const finalBot = (res && res.bot) || updatedBot;
       if (finalBot) {
