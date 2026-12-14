@@ -310,9 +310,11 @@ async function run() {
 
       await verifyNoChevronMinimalistSelects(page, '.bot-profile-modal');
       await page.screenshot({ path: path.join(EVIDENCE_DIR, '01-desktop-light-bot-profile.png') });
+      // nf4800 追加批：滚动域收进 .bot-profile-modal-scroll（悬浮钮安全带批），
+      // 菜单随动判据照旧——只是滚动容器跟随结构迁移。
       await verifyDropdownLifecycle(
         page,
-        '.bot-profile-modal',
+        '.bot-profile-modal-scroll',
         path.join(EVIDENCE_DIR, '02-desktop-light-dropdown-scrolled.png'),
       );
 
@@ -350,7 +352,7 @@ async function run() {
       );
       await verifyDropdownLifecycle(
         page,
-        '.bot-profile-modal',
+        '.bot-profile-modal-scroll',
         path.join(EVIDENCE_DIR, '04-desktop-dark-dropdown-scrolled.png'),
       );
       await context.close();

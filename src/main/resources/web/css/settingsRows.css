@@ -1251,7 +1251,10 @@ body:not(.mobile-layer) #profile-face-overlay.pf-modal-backdrop .pf-modal {
   border-radius: var(--ds-radius-card-lg);
 }
 
-body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
+/* nf4800 追加批：主 Bot 资料卡（[data-profile-card="bot-profile"]）的底部净空
+   升级为悬浮钮安全带（botMode.css --fab-corner-bottom + --fab-size 令牌口径），
+   此处 64px 只保留给子页面板（.bot-profile-subpage-panel）既有几何。 */
+body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profile-card="bot-profile"]) {
   padding-bottom: 64px;
 }
 
