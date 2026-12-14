@@ -184,8 +184,9 @@ def audit(project, wt, ttl_days=TTL_DAYS):
 
 # --- #4789 (2026-12-14): project-wide dual-ledger drift audit + legacy cleanup. ---
 # binding-drift / ghost-bindings 两节只读对账；瞬时态窗口（bindings mtime <60s、
-# updatedAt <600s、路径仍在 git worktree list）标 in-flight 不计发现；绕过
-# `stand change rebranch` 的树内改分支会以 BRANCH_DRIFT 报违规。
+# updatedAt <600s）只抑制字段级比对与 ghost 误报；BRANCH_DRIFT（树分支≠账本分支）
+# 不吃在飞抑制——它是绕过 `stand change rebranch` 树内改名的唯一审计信号，
+# 已注册 worktree 恰是其唯一载体（裁定 #5：受支持 rebranch + audit 报违规）。
 
 def _ledger_branch_exists(project, ref):
     if not ref:
@@ -202,6 +203,12 @@ def _ledger_age_seconds(stamp, now):
         return abs((dt.datetime.now(dt.timezone.utc) - created).total_seconds())
     except (TypeError, ValueError):
         return float('inf')
+
+
+def _wt_key(p):
+    """Windows 下账本路径分隔符/大小写与 `git worktree list` 输出可能不一致（不同写入方），
+    统一归一化后再对键，避免 BRANCH_DRIFT 因路径书写差异漏报。"""
+    return os.path.normcase(os.path.normpath(str(p)))
 
 
 def binding_ledger_sections(project, now=None):
@@ -238,7 +245,7 @@ def binding_ledger_sections(project, now=None):
             if line.startswith('worktree '):
                 cur = line[9:]
             elif line.startswith('branch ') and cur:
-                wt_branch[cur] = line[7:]
+                wt_branch[_wt_key(cur)] = line[7:]
     except subprocess.CalledProcessError:
         pass
 
@@ -249,31 +256,35 @@ def binding_ledger_sections(project, now=None):
         bid = str(b.get('bindingId', ''))
         reg_name = reg_by_bid.get(bid) or reg_by_task.get(tid)
         wt_path = str(b.get('path') or '')
-        live = (now - mtime < 60) or (_ledger_age_seconds(b.get('updatedAt', ''), now) < 600) or (wt_path in wt_branch)
-        if live:
+        live = (now - mtime < 60) or (_ledger_age_seconds(b.get('updatedAt', ''), now) < 600)
+        tree_branch = wt_branch.get(_wt_key(wt_path), '')
+        src = str(b.get('sourceBranch', ''))
+        branch_drift = bool(wt_path and tree_branch and src and tree_branch != src)
+        if reg_name is not None:
+            joined_regs.add(reg_name)
+        if live and not branch_drift:
             in_flight += 1
             continue
         if reg_name is None:
             drift_lines.append(f'{tid}: binding-only (no registry row) bindingId={bid}')
             continue
-        joined_regs.add(reg_name)
         r = regs[reg_name]
         diffs = []
-        if (b.get('baseSha') or '') != (r.get('base_sha') or ''):
-            diffs.append(f"baseSha bind={str(b.get('baseSha', ''))[:10]} reg={str(r.get('base_sha', ''))[:10]}")
-        if (b.get('targetLine') or '') != (r.get('target_line') or ''):
-            diffs.append(f"targetLine bind={b.get('targetLine', '')} reg={r.get('target_line', '')}")
-        if (b.get('sourceBranch') or '') != (r.get('branch') or ''):
-            diffs.append(f"sourceBranch bind={b.get('sourceBranch', '')} reg={r.get('branch', '')}")
-        tree_branch = wt_branch.get(wt_path, '')
-        src = str(b.get('sourceBranch', ''))
-        if wt_path and tree_branch and src and tree_branch != src:
+        if not live:
+            if (b.get('baseSha') or '') != (r.get('base_sha') or ''):
+                diffs.append(f"baseSha bind={str(b.get('baseSha', ''))[:10]} reg={str(r.get('base_sha', ''))[:10]}")
+            if (b.get('targetLine') or '') != (r.get('target_line') or ''):
+                diffs.append(f"targetLine bind={b.get('targetLine', '')} reg={r.get('target_line', '')}")
+            if (b.get('sourceBranch') or '') != (r.get('branch') or ''):
+                diffs.append(f"sourceBranch bind={b.get('sourceBranch', '')} reg={r.get('branch', '')}")
+        if branch_drift:
             diffs.append(f'BRANCH_DRIFT tree={tree_branch} ledger={src} (out-of-band rename — use `stand change rebranch`)')
         if diffs:
             drift_lines.append(f'{tid} ({reg_name}): ' + '; '.join(diffs))
-        active = b.get('state') == 'active' and b.get('lifecycle', 'active') == 'active'
-        if active and wt_path and not os.path.isdir(wt_path) and not _ledger_branch_exists(project, src):
-            ghost_lines.append(f'{tid}: active binding whose tree dir and branch are both gone ({src})')
+        if not live:
+            active = b.get('state') == 'active' and b.get('lifecycle', 'active') == 'active'
+            if active and wt_path and not os.path.isdir(wt_path) and not _ledger_branch_exists(project, src):
+                ghost_lines.append(f'{tid}: active binding whose tree dir and branch are both gone ({src})')
     for k in sorted(set(regs) - joined_regs):
         drift_lines.append(f'{k}: registry-only (no binding joins by binding_id/task_id)')
     return drift_lines, ghost_lines, in_flight
