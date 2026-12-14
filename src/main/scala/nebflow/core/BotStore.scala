@@ -81,6 +81,149 @@ object BotGroupInfo:
 end BotGroupInfo
 
 /**
+ * 宠物形象系统 B1（契约批，设计见提供方报告 §B6）：精灵表里的**单个动作**声明。
+ *
+ * `row` = 精灵表行号（0 基）；`count` = 该行**有效帧数**（锯齿表尾空，帧数只能靠
+ * 声明，不能由表宽推出）；`frameMs` = 每帧时长（毫秒）；`once` = 只播一遍（否则循环）。
+ */
+final case class BotPetAction(
+  name: String,
+  row: Int = -1,
+  count: Int = 0,
+  frameMs: Int = 0,
+  once: Boolean = false
+)
+
+object BotPetAction:
+
+  given Encoder[BotPetAction] = Encoder.instance { a =>
+    Json.obj(
+      "name" -> a.name.asJson,
+      "row" -> a.row.asJson,
+      "count" -> a.count.asJson,
+      "frameMs" -> a.frameMs.asJson,
+      "once" -> a.once.asJson
+    )
+  }
+
+  /** 宽容解码：缺键留**必然校验不过**的哨兵值（row=-1 / count=0 / frameMs=0），
+   *  写入腿的校验才会给出可读原因，而不是在解码期丢整条 Bot。 */
+  given Decoder[BotPetAction] = Decoder.instance { c =>
+    for
+      name <- c.downField("name").as[Option[String]].map(_.map(_.trim).getOrElse(""))
+      row <- c.downField("row").as[Option[Int]].map(_.getOrElse(-1))
+      count <- c.downField("count").as[Option[Int]].map(_.getOrElse(0))
+      frameMs <- c.downField("frameMs").as[Option[Int]].map(_.getOrElse(0))
+      once <- c.downField("once").as[Option[Boolean]].map(_.getOrElse(false))
+    yield BotPetAction(name, row, count, frameMs, once)
+  }
+
+end BotPetAction
+
+/**
+ * 宠物形象系统 B1（契约批，报告 §B6 建议形状）：Bot 的**形象声明**。
+ *
+ * 纪律：**只存声明，不存磁盘路径**。精灵表字节落 `<dataRoot>/bots/<botId>/pet/`
+ * （与 `avatar` 同父目录），URL 由 `botId` 派生 ⇒ `sheet` 字段不落盘、出参恒为
+ * `null`（`GET /api/bots/<id>/pet/sheet.png` 就是派生根）。
+ *
+ * 动作集是**两层**命名：`actions[].name` = 「画什么」（行号/帧数/节奏），
+ * `stateMap` = 「何时播」（九态键 → 动作名）。本期 `kind` 只接受 `"pet"`，
+ * 枚举口子留着（第二套动作集 = 同一字段加枚举值，不预造第二套结构）。
+ */
+final case class BotPetConfig(
+  kind: String = BotPetConfig.KindPet,
+  frameSize: Int = BotPetConfig.DefaultFrameSize,
+  baseline: Int = BotPetConfig.DefaultBaseline,
+  cols: Int = 0,
+  rows: Int = 0,
+  actions: List[BotPetAction] = Nil,
+  stateMap: Map[String, String] = Map.empty
+):
+
+  /** 写入腿校验（`BotRoutes` 400 的唯一判据）。空 = 合法。 */
+  def validate: Either[String, Unit] =
+    if kind != BotPetConfig.KindPet then
+      Left(s"pet.kind must be '${BotPetConfig.KindPet}' — got '$kind'")
+    else if frameSize <= 0 then Left("pet.frameSize must be > 0")
+    else if baseline < 0 then Left("pet.baseline must be >= 0")
+    else if cols <= 0 then Left("pet.cols must be > 0")
+    else if rows <= 0 then Left("pet.rows must be > 0")
+    else if actions.isEmpty then Left("pet.actions must not be empty")
+    else
+      val names = actions.map(_.name)
+      val badName = actions.zipWithIndex.collectFirst {
+        case (a, i) if a.name.trim.isEmpty => s"pet.actions[$i].name must not be empty"
+        case (a, i) if names.count(_ == a.name) > 1 => s"pet.actions[$i] has duplicate name '${a.name}'"
+        case (a, i) if a.row < 0 || a.row >= rows =>
+          s"pet.actions[$i] '${a.name}' row ${a.row} is out of range (rows=$rows)"
+        case (a, i) if a.count <= 0 || a.count > cols =>
+          s"pet.actions[$i] '${a.name}' count ${a.count} must be 1..$cols"
+        case (a, i) if a.frameMs <= 0 => s"pet.actions[$i] '${a.name}' frameMs ${a.frameMs} must be > 0"
+      }
+      badName match
+        case Some(err) => Left(err)
+        case None =>
+          val known = names.toSet
+          stateMap.toList.sortBy(_._1).collectFirst {
+            case (state, action) if !known.contains(action) =>
+              s"pet.stateMap['$state'] -> '$action' is not a declared action name"
+          } match
+            case Some(err) => Left(err)
+            case None => Right(())
+
+end BotPetConfig
+
+object BotPetConfig:
+
+  /** 本期唯一 kind；后续形象类型（如 `"human"`）在此加值并放宽 `validate`。 */
+  val KindPet = "pet"
+  /** 蓝本帧尺寸（`out_ai/spritesheet.json` 的 128/2x 假设）。 */
+  val DefaultFrameSize = 128
+  /** 蓝本基线（角色脚底在帧内的 y 坐标）。 */
+  val DefaultBaseline = 112
+  /** `GET /api/bots/<id>/pet/<file>` 的**唯一**白名单（路由与存储共用一份）。 */
+  val ServedFiles: List[String] = List("sheet.png", "frames.json", "actions.json")
+  val SheetFile = "sheet.png"
+  /** 九态键（逐字，顺序即渲染批的默认优先级）。 */
+  val StateKeys: List[String] =
+    List("idle", "listening", "processing", "nebula-busy", "bg-agents", "frozen", "frozen-error", "mic-error", "offline")
+
+  given Encoder[BotPetConfig] = Encoder.instance { p =>
+    val known = StateKeys.flatMap(k => p.stateMap.get(k).map(v => k -> v.asJson))
+    val extra = p.stateMap.keySet.diff(StateKeys.toSet).toList.sorted.map(k => k -> p.stateMap(k).asJson)
+    Json.obj(
+      "kind" -> p.kind.asJson,
+      // sheet 不落盘：由 botId 派生（`/api/bots/<id>/pet/sheet.png`），出参字面为 null。
+      "sheet" -> Json.Null,
+      "frameSize" -> p.frameSize.asJson,
+      "baseline" -> p.baseline.asJson,
+      "cols" -> p.cols.asJson,
+      "rows" -> p.rows.asJson,
+      "actions" -> p.actions.asJson,
+      "stateMap" -> Json.fromFields(known ++ extra)
+    )
+  }
+
+  given Decoder[BotPetConfig] = Decoder.instance { c =>
+    for
+      kind <- c.downField("kind").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty).getOrElse(KindPet))
+      frameSize <- c.downField("frameSize").as[Option[Int]].map(_.getOrElse(DefaultFrameSize))
+      baseline <- c.downField("baseline").as[Option[Int]].map(_.getOrElse(DefaultBaseline))
+      cols <- c.downField("cols").as[Option[Int]].map(_.getOrElse(0))
+      rows <- c.downField("rows").as[Option[Int]].map(_.getOrElse(0))
+      actions <- c.downField("actions").as[Option[List[BotPetAction]]].map(_.getOrElse(Nil))
+      stateMap <- c
+        .downField("stateMap")
+        .as[Option[Map[String, String]]]
+        .map(_.getOrElse(Map.empty))
+        .map(_.map { case (k, v) => k.trim -> v.trim }.filter { case (k, v) => k.nonEmpty && v.nonEmpty })
+    yield BotPetConfig(kind, frameSize, baseline, cols, rows, actions, stateMap)
+  }
+
+end BotPetConfig
+
+/**
  * Bot v2 P0: Resident Bot record persisted in `<dataRoot>/bots/bots.json`.
  * `plugins` reserves the "capability = plugin set" data slot for P1 without exposing a picker UI in P0.
  * thinking-mode-gap 阶段 2 批（2026-12-14）：`mainThinking` / `subagentThinking` =
@@ -109,7 +252,12 @@ case class BotRecord(
    */
   group: Option[BotGroupInfo] = None,
   mainThinking: Option[ThinkingConfig] = None,
-  subagentThinking: Option[ThinkingConfig] = None
+  subagentThinking: Option[ThinkingConfig] = None,
+  /**
+   * 宠物形象系统 B1：Bot 的形象声明（加性可选 —— 缺席 = 没有形象 ⇒ 既有
+   * `bots.json` 读入写出逐字节等价，与 `group` / `mainThinking` 同一条稀疏键纪律）。
+   */
+  pet: Option[BotPetConfig] = None
 )
 
 object BotRecord:
@@ -138,6 +286,8 @@ object BotRecord:
       .deepMerge(b.group.fold(Json.obj())(g => Json.obj("group" -> g.asJson)))
       .deepMerge(b.mainThinking.map(t => Json.obj("mainThinking" -> t.asJson)).getOrElse(Json.obj()))
       .deepMerge(b.subagentThinking.map(t => Json.obj("subagentThinking" -> t.asJson)).getOrElse(Json.obj()))
+      // 宠物形象 B1：`pet` 为 Some ⇒ 加性出键；None ⇒ **省键**（老 bots.json 字节等价）。
+      .deepMerge(b.pet.map(p => Json.obj("pet" -> p.asJson)).getOrElse(Json.obj()))
   }
 
   given Decoder[BotRecord] = Decoder.instance { c =>
@@ -174,6 +324,9 @@ object BotRecord:
         .map(_.filter(_.conversationId.trim.nonEmpty))
       mainThinking <- c.downField("mainThinking").as[Option[ThinkingConfig]]
       subagentThinking <- c.downField("subagentThinking").as[Option[ThinkingConfig]]
+      // 宠物形象 B1：加性可选（缺键/null ⇒ None）；形状坏掉也只丢 `pet`，不丢整条 Bot
+      // （与 `group` 同一宽容纪律）。
+      pet = c.downField("pet").as[Option[BotPetConfig]].toOption.flatten
     yield BotRecord(
       id,
       name,
@@ -191,7 +344,8 @@ object BotRecord:
       safetyMode,
       group,
       mainThinking,
-      subagentThinking
+      subagentThinking,
+      pet
     )
   }
 
@@ -204,6 +358,33 @@ final class BotStore(storeFile: => os.Path):
   def botSoulPath(botId: String): os.Path = botDir(botId) / "Soul.md"
 
   def botAvatarFile(botId: String): os.Path = botDir(botId) / "avatar"
+
+  /** 宠物形象系统 B1：精灵表目录 `<dataRoot>/bots/<botId>/pet/`（与 `avatar` 同父目录）。 */
+  def botPetDir(botId: String): os.Path = botDir(botId) / "pet"
+
+  /** 白名单内为真；`BotPetConfig.ServedFiles` 是路由与存储共用的唯一一份。 */
+  def readBotPetFile(botId: String, fileName: String): IO[Option[Array[Byte]]] =
+    if !BotPetConfig.ServedFiles.contains(fileName) then IO.pure(None)
+    else
+      IO.blocking {
+        val f = botPetDir(botId) / fileName
+        if os.isFile(f) then Some(os.read.bytes(f)) else None
+      }
+
+  /**
+   * 宠物形象系统 B1：写回精灵表 PNG（`PUT /api/bots/:id/pet/sheet.png` 的存储腿）。
+   * 只写字节 + bump `updatedAt`（前端 `?v=<updatedAt>` 破缓存靠它，同头像）。
+   */
+  def writeBotPetSheet(botId: String, bytes: Array[Byte]): IO[Either[String, BotRecord]] =
+    get(botId).flatMap {
+      case None => IO.pure(Left(s"Bot not found: $botId"))
+      case Some(_) =>
+        IO.blocking {
+          val f = botPetDir(botId) / BotPetConfig.SheetFile
+          os.makeDir.all(f / os.up)
+          os.write.over(f, bytes, createFolders = true)
+        } *> update(botId)
+    }
 
   private def readAllSync(): List[BotRecord] =
     ioLock.lock()
@@ -271,7 +452,8 @@ final class BotStore(storeFile: => os.Path):
     projectIds: List[String] = Nil,
     safetyMode: Option[String] = None,
     mainThinking: Option[ThinkingConfig] = None,
-    subagentThinking: Option[ThinkingConfig] = None
+    subagentThinking: Option[ThinkingConfig] = None,
+    pet: Option[BotPetConfig] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -305,7 +487,8 @@ final class BotStore(storeFile: => os.Path):
             projectIds = cleanProjectIds,
             safetyMode = cleanSafetyMode,
             mainThinking = mainThinking,
-            subagentThinking = subagentThinking
+            subagentThinking = subagentThinking,
+            pet = pet
           )
           val existing = readAllSync()
           writeAllSync(record :: existing)
@@ -343,7 +526,8 @@ final class BotStore(storeFile: => os.Path):
     projectIds: Option[List[String]] = None,
     safetyMode: Option[Option[String]] = None,
     mainThinking: Option[Option[ThinkingConfig]] = None,
-    subagentThinking: Option[Option[ThinkingConfig]] = None
+    subagentThinking: Option[Option[ThinkingConfig]] = None,
+    pet: Option[Option[BotPetConfig]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -367,6 +551,7 @@ final class BotStore(storeFile: => os.Path):
                 .getOrElse(cur.safetyMode)
             val nextMainThinking = mainThinking.getOrElse(cur.mainThinking)
             val nextSubagentThinking = subagentThinking.getOrElse(cur.subagentThinking)
+            val nextPet = pet.getOrElse(cur.pet)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
@@ -379,6 +564,7 @@ final class BotStore(storeFile: => os.Path):
               safetyMode = nextSafetyMode,
               mainThinking = nextMainThinking,
               subagentThinking = nextSubagentThinking,
+              pet = nextPet,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))
