@@ -32,6 +32,10 @@ export const SETTINGS_SUB = [
     zh: '消息展示', en: 'Message display' },
   { id: 'settings-stt', bodyId: 'stt-advance-body', toggleSel: '#stt-advance-toggle',
     zh: 'STT 高级设置', en: 'STT advanced settings' },
+  // 录音面板批 2a（2026-12-14）：录音转写引擎节在手机上同样「点行 → 全屏页」，
+  // 折叠体 #reng-section-body 由 recordingEngineSettings.js 唯一持有（重渲后按 id 取新副本）。
+  { id: 'settings-recording-engines', bodyId: 'recording-section-body', toggleSel: '#recording-advance-toggle',
+    zh: '录音转写引擎', en: 'Recording transcription engines' },
   { id: 'settings-ttl', bodyId: 'ttl-advance-body', toggleSel: '#ttl-advance-toggle',
     zh: '旧工具结果清理', en: 'Tool result cleanup' },
 ];

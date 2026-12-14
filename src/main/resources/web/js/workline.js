@@ -405,6 +405,32 @@ function swap(wl, item, { key, kind, roll }) {
   wl.slot.appendChild(item);
 }
 
+/**
+ * 当前工作线上仍在场的项（任何 kind；节点已脱离文档 ⇒ null）。
+ *
+ * 切会话/重连恢复腿的判据：恢复补件只在「线上**什么都没在跑**」时落，
+ * 已有思维流/工具项则一律不打扰——`startWorklineDots` 自己的 kind 判据只在
+ * `kind === 'dots'` 时早退，遇到 thinking/tool 会 swap 掉，不能当恢复判据用。
+ * @param {any} view
+ * @returns {HTMLElement|null}
+ */
+export function worklineItemOf(view) {
+  const wl = state(view);
+  return wl && wl.item && wl.item.isConnected ? wl.item : null;
+}
+
+/**
+ * 恢复腿：线上没有项时补一枚 dots（带上「思考中」段的计时锚）。
+ * @param {any} view
+ * @param {number} [startedAt] 当前「思考中」段起点（state.phaseStartAt）
+ * @returns {boolean} 是否补了 dots
+ */
+export function ensureWorklineDots(view, startedAt) {
+  if (!view || worklineItemOf(view)) return false;
+  startWorklineDots(view, startedAt);
+  return true;
+}
+
 /** Turn started, nothing streaming yet: dots + 「思考中」 + a live seconds
  *  timer, on the turn line (the old `.thinking-placeholder` bubble's face,
  *  moved onto the line by the 2026-10-03 redesign). The timer stops itself the
@@ -606,6 +632,54 @@ export function thinkingWorklineItem(view, text) {
   think._nfText = next;
   // Tail anchor (see the doc above): pin the scroller to its right edge so the
   // newest text sits at the row's end and the old text slides out left.
+  pinTail(think);
+}
+
+/** 正文预览的取尾口径（单点）：去掉 report 标签与行首 markdown 记号，取最后
+ *  一条非空行；超长只留尾部 220 字（预览是「此刻在说什么」，不是全文）。 */
+function answerPreviewText(text) {
+  const src = String(text == null ? '' : text).replace(/<\/?report>/g, '');
+  const lines = src.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].replace(/^[\s>*#`\-+|]+/, '').replace(/[*_`]/g, '').trim();
+    if (line) return line.length > 220 ? '…' + line.slice(-220) : line;
+  }
+  return '';
+}
+
+/**
+ * 正文流式预览项（stream-visible 批 2026-12-14）。
+ *
+ * 作者报「切换窗口之后只有一个干巴巴的思考中，可能要等很久才有单行流式过程」：
+ * 主窗正文受 report/过程可见性纪律闸（且 2026-11-26 的缓冲契约）约束，ask 正文
+ * 在回合边界前只进缓冲——两条腿在「模型正在吐正文」的整个窗口里都没有可见反馈。
+ * 本函数把最新一段正文落到工作线**单行**（视觉件 = 既有 `.nf-wl-think`：尾锚 +
+ * 光标，与思维揭示同一形态），于是过程面从首个 textDelta 起就有动静。
+ *
+ * 纪律：工具项在跑时不抢行（工具名/参数是更具体的在飞事实）；kind 固定 'text'，
+ * 与 thinking/tool 的 swap 互斥由本函数首行判据保证。正文终态仍由气泡面唯一收口，
+ * 本项只活到下一次 swap / turn 终态。
+ * @param {any} view
+ * @param {string} text 已累积的正文（调用方给全量，本函数自己取尾）
+ */
+export function streamTextWorklineItem(view, text) {
+  const wl = ensureRow(view);
+  if (!wl) return;
+  if (wl.kind === 'tool') return;
+  const preview = answerPreviewText(text);
+  if (!preview) return;
+  if (!wl.item || wl.kind !== 'text') {
+    const item = buildItem('', '', '');
+    const label = item.querySelector('.nf-wl-label');
+    label.textContent = '';
+    const think = document.createElement('span');
+    think.className = 'nf-wl-think';
+    item.replaceChild(think, label);
+    swap(wl, item, { key: 'text', kind: 'text', roll: true });
+  }
+  const think = wl.item.querySelector('.nf-wl-think');
+  if (!think) return;
+  if (think.textContent !== preview) think.textContent = preview;
   pinTail(think);
 }
 

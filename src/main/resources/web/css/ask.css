@@ -368,8 +368,9 @@ body.mobile-layer .ask-dock.selection-dock {
  *     闪断或合成跳变（作者③）。
  * 内容（气泡列 / 文本域 / 状态行）只做**显隐**不参与材质：收起态整列
  * `visibility: hidden`（不靠 opacity 渐隐 —— 渐隐会把 .ask-col 变成 backdrop root，
- * 正是毛玻璃批定的禁忌）；展开时各气泡自身的 askBubIn 入场动画（.ask-bub 上，
- * 动的是气泡自己的 opacity，不影响其 backdrop 采样）承担「自然长出」的读感。
+ * 正是毛玻璃批定的禁忌）。展开时的「自然长出」读感由面板自身形变承担：行组件
+ * 统一批（2026-12-15）把气泡的 askBubIn 入场动画一并撤出（与 bot 窗 .bubble 同款：
+ * 零入场动画），读感来源只剩形变本体。
  * ⚠ 已知几何限制（如实记录）：`.ask-input` 的展开高度是**内容自适应（auto）**，
  * auto 不与 40px 插值 ⇒ 它的 height 在开合首帧是一步离散值（此刻宽度只有 40px，
  * 视觉不可辨）；记事本 .note-body 的高度两端都是 px（--note-h），是全插值形变。 */
@@ -922,21 +923,12 @@ body.mobile-layer .note-dock .ds-resize-handle {
 .ask-card-row { width: 100%; }
 .ask-card-host { width: 100%; }
 
-/* 回合标记（canvas ask 状态可视批 2026-11-21）：最后一条用户问下方的常驻一行
- * 「处理中 / 已回复 / 已中止 / 失败」。右贴（与用户气泡同侧）、小字、弱色，不抢正文。 */
-.ask-reply-mark {
-  align-self: flex-end;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--color-text-muted, #888);
-  margin: 2px 4px 6px 0;
-}
-.ask-reply-mark[data-nf-reply-state="working"] { color: var(--color-primary, #5e6ad2); }
-.ask-reply-mark[data-nf-reply-state="failed"] { color: var(--color-error, #d0342c); }
+/* 回合标记（「处理中 / 已回复 / 已中止 / 失败”）整件退役——行组件统一批
+ * 2026-12-15，作者令「连右下角的已回复都去掉」。回合事实仍由面板状态行承担。 */
 
 /* ═══ 时间分隔线（canvas ask 时间分隔线批）═════════════════════════════════
  * 微信式：段界处居中一条细横线，线上是时间。细线 + 浅色小字，不抢内容；
- * 颜色走既有 muted 槽（同 .ask-reply-mark），零新材质。 */
+ * 颜色走既有 muted 槽（同 .duration-badge 时间字），零新材质。 */
 .ask-time-divider {
   /* 列是 flex 纵向且气泡按 flex-end 贴右：分隔线必须自己拉满整列宽，细线才横贯。 */
   align-self: stretch;
@@ -1005,8 +997,23 @@ body.mobile-layer .note-dock .ds-resize-handle {
  * 文档会话批②（2026-11-01）：max-width 306 档退役 = 100%（列满档）——宽内容
  * （表格/代码块/长行）左右缘与输入条一致；窄内容仍右贴自然宽（两族气泡形态
  * 不变，只是不再被 306px 帽压窄）。 */
+/* ── 行组件统一批（2026-12-15 作者令「完全统一」）────────────────────────
+ * ask 的 user/ai 行改由 bot 窗同一枚装配器（chat/messageRow.js）产出：
+ *   · 行壳 = .row user/ai；气泡 = .bubble user/ai（归属方底色/圆角/字阶全部
+ *     走 glass.css + chat.css 的既有单点）；
+ *   · footer = chatItem.messageFooter 同一基座（时间 + 复制），「每行恰好一枚」；
+ *   · `.ask-bub` 只保留为**身份钩子**（既有 QA/选区探针寻址）与 ask 面唯一的
+ *     横轴锁；任何几何/材质/动画都在本批撤出，不允许第二套气泡外观。
+ * 列的左右贴靠仍由 .ask-col 的 flex-end + 行自身 .row.user/.row.ai 决定。 */
+.ask-col > .row {
+  /* .ask-col 是 align-items:flex-end 的纵向 flex：行必须自己拉满列宽，
+     行内的 justify-content/气泡贴靠才有意义。行距交给列 gap，行自身零 margin。 */
+  align-self: stretch;
+  width: 100%;
+  margin: 0;
+}
+.ask-row-content { min-width: 0; max-width: 100%; }
 .ask-bub {
-  max-width: 100%;
   /* ── 横向锁定批（2026-12-12）：气泡是**最后一道**横轴锁 ────────────────────
    * 气泡本体横轴 `clip`（纵轴保持 visible ⇒ 规范不翻转，见 .ask-colwrap 块注），
    * `.ask-bub` 因此不进滚动容器集合、也不把宽度传给任何祖先：任何后来者塞进来
@@ -1016,17 +1023,7 @@ body.mobile-layer .note-dock .ds-resize-handle {
    * 公式 = .nf-math .katex-display、卡内 = .nf-uicard（清单见 .ask-dock 块注）。 */
   overflow-x: clip;
   min-width: 0;
-  /* 圆角档：15px 不在 --ds-radius 阶梯（4/6/8/10/12/14/16/18/20/999）⇒ 落最接近的
-     聊天浮层卡档 --ds-radius-card-lg 16px（缺档按最近档，见批报告清单）。
-     字档 13.5px = --ds-fs-row（会话行主文案既有档，逐值相等，零漂移）。 */
-  padding: var(--ds-space-2) var(--ds-space-3); border-radius: var(--ds-radius-card-lg);
-  font-size: var(--ds-fs-row); line-height: 1.6; word-break: break-word;
-  color: var(--color-text);
-  border: var(--ds-border-width) solid var(--glass-bub-ai-border);
-  box-shadow: var(--cv-shadow);
-  animation: askBubIn 0.34s cubic-bezier(0.16, 1, 0.3, 1);
 }
-@keyframes askBubIn { from { opacity: 0; transform: translateY(12px) scale(0.9); } }
 /* bubble-side-color 批（2026-11-06）：`.ask-bub.user { border-color: rgb(var(--sapphire)
    / 0.35) }` 已退役 —— ask 面全部消息都代表本机账号，按「问/答」分色相即按
    「消息类型」另开配色（作者令禁）。左右识别由贴靠侧承担。 */
@@ -1251,7 +1248,7 @@ body.mobile-layer .note-dock {
   bottom: calc(var(--mobile-dock-top) + 16px + var(--ask-fab-size) + 10px);
   z-index: 260;
 }
-body.mobile-layer .ask-bub { font-size: var(--ds-fs-body); padding: var(--ds-space-2) var(--ds-space-3); }
+/* 手机档气泡几何/字阶随 .bubble 单点（统一批：ask 不再有第二档）。 */
 /* 表格族（同族竖排 bug 修 · 作者实拍 IMG_1721：首列「还挂旧数 / 不需动 / 待办」
  * 逐字竖排）。根因与面板 IA 竖排 bug 同族 = 窄列被压到 min-content（CJK 可在任意
  * 两字间断行 ⇒ min-content = 1 个字宽），不是 writing-mode。
