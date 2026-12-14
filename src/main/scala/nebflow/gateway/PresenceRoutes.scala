@@ -2119,8 +2119,9 @@ private[gateway] object PresenceRoutes:
       // own-chain|nebula-chain|seed, so merging the two would make the field
       // mean two things at once.
       // GET /agents/:name/thinking — 思考解析链的槽位面读点（thinking-mode-gap
-      // 阶段 2 批，2026-12-14）。合法面 = 三类模型槽 + temp 思考槽（口径 B：
-      // Temp 临时会话思考独立面，模型格跟随 Bot 默认不可选）。`thinking` null =
+      // 阶段 2 批，2026-12-14）。合法面 = 四类槽（bot-default/subagent/small-llm/
+      // temp——temp 自作者 2026-12-14 10:15 令起为模型+思考成对槽，不再是
+      // 「思考独立面 + 模型格跟随 Bot 默认不可选」的口径 B）。`thinking` null =
       // 未配置（跟随下层，不是「关」）。
       case req @ GET -> Root / "agents" / agentName / "thinking" =>
         withAuth(req) {
@@ -2153,9 +2154,12 @@ private[gateway] object PresenceRoutes:
               Json.obj(
                 "error" ->
                   (s"Agent '$agentName' does not accept a thinking config: only "
-                    + (nebflow.core.ModelRoles.Slots.map(_._1) :+ nebflow.core.ModelRoles.TempThinkingSlot)
-                      .mkString(", ")
-                    + " are thinking slots.").asJson
+                    + // 作者 2026-12-14 10:15 令后 temp 已入 Slots（模型+思考成对槽），
+                      // 槽清单 = Slots 全集（temp 不再需要 `:+ TempThinkingSlot` 追加）。
+                      nebflow.core.ModelRoles.Slots
+                        .map(_._1)
+                        .mkString(", ")
+                      + " are thinking slots.").asJson
               )
             )
           else

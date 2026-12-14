@@ -267,9 +267,9 @@ async function fetchAllRoles(onUpdate = () => {}) {
   // GET /api/agents/:role/model），是本节唯一的串行瀑布 —— 本机实测每次 1.8–6.2ms，
   // 但公网隧道腿每趟要多付一整趟 RTT（实测 link.mystand.space 单请求 0.11–0.28s），
   // 六趟串起来就是三次「点了没反应」。并行后首屏只等一趟。
-  await Promise.all([...ROLES, SMALL_LLM].map((role) => fetchModelOf(role, onUpdate)));
-  // 思考槽位面（阶段 2 批）：temp 思考独立面预取（失败静默）。
-  await fetchTempThinking();
+  await Promise.all([...ROLES, SMALL_LLM, 'temp'].map((role) => fetchModelOf(role, onUpdate)));
+  // Temp 槽（作者令 2026-12-14 10:15「temp 的模型跟 bot 一样可配」）：模型+思考
+  // 同一面读回（GET /agents/temp/model 响应含 thinking 字段，思考格单源此读）。
 }
 
 /** 台账 #937：全部角色读数失败 = 面板不可用态（未登录 / 引擎不可达）。
@@ -818,98 +818,110 @@ function renderSettingsRoleSelector(container, refreshTarget = container, roles 
           ? (st.data.mode === 'explicit' ? t('model.defaultSubagentStatus') : t('model.defaultSubagentFollow'))
           : (st.data.mode === 'explicit' ? t('model.independent') : t('model.followsBotDefault', rootNameParams()));
       row.appendChild(status);
-      {
-        const select = document.createElement('select');
-        select.id = `model-role-select-${role}`;
-        select.className = 'mp-add-select mp-settings-role-model';
-        select.setAttribute('aria-label', `${roleLabel(role)} — ${t('model.addModel')}`);
-        const refs = getAllModelRefs();
-        if (role !== BOT_DEFAULT) {
-          const inherit = document.createElement('option');
-          inherit.value = '';
-          inherit.textContent = t('model.followsBotDefault', rootNameParams());
-          select.appendChild(inherit);
-        }
-        for (const ref of refs) {
-          const option = document.createElement('option');
-          option.value = ref;
-          option.textContent = ref;
-          if (ref === effective && (role === BOT_DEFAULT || st.data.mode === 'explicit')) option.selected = true;
-          select.appendChild(option);
-        }
-        if (!effective && role === BOT_DEFAULT) {
-          const placeholder = document.createElement('option');
-          placeholder.value = '';
-          placeholder.textContent = t('model.seedNote');
-          placeholder.selected = true;
-          select.insertBefore(placeholder, select.firstChild);
-        }
-        select.addEventListener('change', async () => {
-          const selectedValue = select.value;
-          const selectedChain = selectedValue ? [selectedValue] : null;
-          const previousValue = (role === BOT_DEFAULT || st.data.mode === 'explicit') ? effective : '';
-          select.disabled = true;
-          let submitted = false;
-          const dismiss = () => {
-            select.value = previousValue;
-            select.disabled = false;
-            select.focus({ preventScroll: true });
-          };
-          const onConfirm = (repinRunning) => {
-            if (submitted) return;
-            submitted = true;
-            void (async () => {
-              try { await putChain(role, selectedChain, { rethrow: true, repinRunning }); }
-              catch { /* putChain refreshes authoritative value and reports the failure */ }
-              finally { select.disabled = false; }
-            })();
-          };
-          let runningCount = typeof st.data?.runningCount === 'number' ? st.data.runningCount : null;
-          try {
-            const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, { headers: authHeaders() });
-            if (resp.ok) {
-              const fresh = await resp.json();
-              if (typeof fresh?.runningCount === 'number') runningCount = fresh.runningCount;
-            }
-          } catch { /* fallback to cached runningCount */ }
-          if (!select.isConnected) return;
-          if (!canShowConfirm()) { dismiss(); return; }
-          const modelLabel = selectedValue || t('model.followsBotDefault', rootNameParams());
-          const roleLabelText = roleLabel(role);
-          const message = runningCount === null
-            ? t('model.switchConfirmMessage', { role: roleLabelText, model: modelLabel })
-            : runningCount > 0
-              ? t('model.switchConfirmMessageWithCount', { role: roleLabelText, model: modelLabel, count: runningCount })
-              : t('model.switchConfirmMessageNoRunning', { role: roleLabelText, model: modelLabel });
-          try {
-            const opened = showConfirm(
-              t('model.switchConfirmTitle'),
-              message,
-              () => onConfirm(false),
-              {
-                tone: 'neutral',
-                confirmLabel: t('model.switchNewOnly'),
-                keepLabel: t('model.switchCancel'),
-                alt: { label: t('model.switchAlsoRunning'), onAlt: () => onConfirm(true) },
-                focus: 'keep',
-                failClosed: true,
-                onDismiss: dismiss,
-              }
-            );
-            if (!opened) dismiss();
-          } catch {
-            disarmConfirm(() => {});
-            dismiss();
-          }
-        });
-        row.appendChild(select);
-        // 思考强度（样张视图②：紧跟模型选格）。作者令 2026-12-14：无小字注记，
-        // 只挂控件本身；保存路径经 emitChainChange 全节重渲自然刷新。
-        row.appendChild(buildSlotThinkingControl(role, st.data.thinking));
-      }
+      row.appendChild(buildSlotModelSelect(role, st));
+      // 思考强度（样张视图②：紧跟模型选格）。作者令 2026-12-14：无小字注记，
+      // 只挂控件本身；保存路径经 emitChainChange 全节重渲自然刷新。
+      row.appendChild(buildSlotThinkingControl(role, st.data.thinking));
     }
     container.appendChild(row);
   }
+}
+
+/**
+ * 槽位模型下拉（含 change → running 重钉确认 → putChain 的完整写流）——
+ * renderSettingsRoleSelector 的角色行与 Temp 行（作者令 2026-12-14 10:15「temp
+ * 的模型跟 bot 一样可配」）共用单点。temp- 会话可能有 running 实例，Temp 行
+ * 与 bot-default/subagent 同款确认流（small-llm 无 running 概念、维持直写）。
+ * @param {string} role 槽名（bot-default / subagent / temp / …）
+ * @param {object} st roleState 条目（fetchModelOf 读回的 data：effectiveChain/mode/runningCount）
+ * @returns {HTMLSelectElement}
+ */
+function buildSlotModelSelect(role, st) {
+  const effective = chainRefs(st.data.effectiveChain)[0] || '';
+  const select = document.createElement('select');
+  select.id = `model-role-select-${role}`;
+  select.className = 'mp-add-select mp-settings-role-model';
+  select.setAttribute('aria-label', `${roleLabel(role)} — ${t('model.addModel')}`);
+  const refs = getAllModelRefs();
+  if (role !== BOT_DEFAULT) {
+    const inherit = document.createElement('option');
+    inherit.value = '';
+    inherit.textContent = t('model.followsBotDefault', rootNameParams());
+    select.appendChild(inherit);
+  }
+  for (const ref of refs) {
+    const option = document.createElement('option');
+    option.value = ref;
+    option.textContent = ref;
+    if (ref === effective && (role === BOT_DEFAULT || st.data.mode === 'explicit')) option.selected = true;
+    select.appendChild(option);
+  }
+  if (!effective && role === BOT_DEFAULT) {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = t('model.seedNote');
+    placeholder.selected = true;
+    select.insertBefore(placeholder, select.firstChild);
+  }
+  select.addEventListener('change', async () => {
+    const selectedValue = select.value;
+    const selectedChain = selectedValue ? [selectedValue] : null;
+    const previousValue = (role === BOT_DEFAULT || st.data.mode === 'explicit') ? effective : '';
+    select.disabled = true;
+    let submitted = false;
+    const dismiss = () => {
+      select.value = previousValue;
+      select.disabled = false;
+      select.focus({ preventScroll: true });
+    };
+    const onConfirm = (repinRunning) => {
+      if (submitted) return;
+      submitted = true;
+      void (async () => {
+        try { await putChain(role, selectedChain, { rethrow: true, repinRunning }); }
+        catch { /* putChain refreshes authoritative value and reports the failure */ }
+        finally { select.disabled = false; }
+      })();
+    };
+    let runningCount = typeof st.data?.runningCount === 'number' ? st.data.runningCount : null;
+    try {
+      const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, { headers: authHeaders() });
+      if (resp.ok) {
+        const fresh = await resp.json();
+        if (typeof fresh?.runningCount === 'number') runningCount = fresh.runningCount;
+      }
+    } catch { /* fallback to cached runningCount */ }
+    if (!select.isConnected) return;
+    if (!canShowConfirm()) { dismiss(); return; }
+    const modelLabel = selectedValue || t('model.followsBotDefault', rootNameParams());
+    const roleLabelText = roleLabel(role);
+    const message = runningCount === null
+      ? t('model.switchConfirmMessage', { role: roleLabelText, model: modelLabel })
+      : runningCount > 0
+        ? t('model.switchConfirmMessageWithCount', { role: roleLabelText, model: modelLabel, count: runningCount })
+        : t('model.switchConfirmMessageNoRunning', { role: roleLabelText, model: modelLabel });
+    try {
+      const opened = showConfirm(
+        t('model.switchConfirmTitle'),
+        message,
+        () => onConfirm(false),
+        {
+          tone: 'neutral',
+          confirmLabel: t('model.switchNewOnly'),
+          keepLabel: t('model.switchCancel'),
+          alt: { label: t('model.switchAlsoRunning'), onAlt: () => onConfirm(true) },
+          focus: 'keep',
+          failClosed: true,
+          onDismiss: dismiss,
+        }
+      );
+      if (!opened) dismiss();
+    } catch {
+      disarmConfirm(() => {});
+      dismiss();
+    }
+  });
+  return select;
 }
 
 /**
@@ -1120,7 +1132,7 @@ function orderSectionHead(container) {
 // 「每个槽内先选模型、紧跟选思考强度」成对控件（样张视图②）+ Temp 独立思考行（口径 B）。
 // 写面 = PUT /api/agents/:role/thinking（引擎 slot sidecar `thinking` 键热读）；
 // null = 跟随下层（temp/small-llm 语义：跟随全局默认 / 默认关）。作者令 2026-12-14：
-// 无小字注记——映射在后端做（引擎按端点能力表实发），本面不拉 thinking-caps。
+// 无小字注记——映射在后端做（引擎按端点能力表实发），本面不拉能力表接口。
 const THINKING_TIERS = ['minimal', 'low', 'medium', 'high', 'max'];
 const THINKING_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 32768, max: 65536 };
 
@@ -1191,54 +1203,32 @@ function buildSlotThinkingControl(role, current) {
   return select;
 }
 
-/** 槽位面思考读数合并进 fetchAllRoles（temp 思考槽单独读）。 */
-async function fetchTempThinking() {
-  const st = roleState.get('temp-thinking') || {};
-  roleState.set('temp-thinking', st);
-  try {
-    const resp = await fetch('/api/agents/temp/thinking', { headers: authHeaders() });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    st.data = await resp.json();
-    st.error = null;
-  } catch (error) {
-    st.data = null;
-    st.error = { kind: 'error', detail: String(error?.message || error) };
-  }
-}
-
 /**
- * Temp 临时会话思考行（口径 B 2026-12-14）：模型格跟随 Bot 默认**不可选**，
- * 只有思考独立面（默认 =「跟随全局默认」）。
+ * Temp 临时会话行（作者令 2026-12-14 10:15「temp 的模型跟 bot 一样可配 不要灰色
+ * 不需要跟随 bot」——推翻口径 B 的「模型格跟随 Bot 默认不可选」）：模型格 =
+ * 与其它槽位完全一致的可配下拉（buildSlotModelSelect 单点，含 running 重钉确认
+ * 流）；思考格成对（独立可选）。数据单源 = GET /api/agents/temp/model（模型 +
+ * thinking 一并回）。未配置（空值「跟随 Bot 默认」）时引擎解析与其它 follower
+ * 槽同款：own > Bot 默认链 > seed（resolvedFrom=nebula-chain）。
  */
 function buildTempThinkingRow(container) {
-  const botSt = roleState.get(BOT_DEFAULT);
-  const botEffective = chainRefs(botSt?.data?.effectiveChain)[0] || '';
-  const st = roleState.get('temp-thinking');
-  // 作者令 2026-12-14：小字说明一律去（tempInfo 原在 i 钮浮层里——拿不准是否
-  // 作者所指，按「先去掉再报经理」处理；要恢复可复用 settingsModelCard 第 4 参）。
-  const row = settingsModelCard(t('thinking.tempTitle'), 'temp-thinking-select', '', '');
+  const st = roleState.get('temp');
+  const row = settingsModelCard(t('thinking.tempTitle'), 'model-role-select-temp', '', '');
   row.id = 'temp-thinking-settings-row';
   // 🔴 data-role 必须在册：syncRows 以 [data-role] 匹配增量行——无 role 的行会被
   // 兜底选择器 '#small-llm-settings-row' 错误匹配（重渲时错位替换）。
   row.dataset.role = 'temp-thinking';
-  const modelSelect = document.createElement('select');
-  modelSelect.id = 'temp-thinking-model-follow';
-  modelSelect.className = 'mp-add-select mp-settings-role-model';
-  modelSelect.disabled = true;
-  const opt = document.createElement('option');
-  opt.value = '';
-  opt.textContent = botEffective
-    ? t('thinking.tempModelFollow', { model: botEffective })
-    : t('thinking.tempModelFollowsEmpty');
-  modelSelect.appendChild(opt);
-  row.appendChild(modelSelect);
-  row.appendChild(buildSlotThinkingControl('temp', st?.data?.thinking ?? null));
-  if (st?.error) {
+  if (!st?.data) {
     const message = document.createElement('div');
     message.className = 'mp-note';
-    message.textContent = `${t('model.loadFailed')} · ${st.error.detail}`;
+    message.textContent = `${t('model.loadFailed')}${st?.error?.detail ? ` · ${st.error.detail}` : ''}`;
     row.appendChild(message);
+    return row;
   }
+  // 模型格（作者令 2026-12-14 10:15）：可配，不再是禁用的「跟随 Bot 默认模型 · …」。
+  row.appendChild(buildSlotModelSelect('temp', st));
+  // 思考格成对（独立可选，沿用成对规则；无小字注记——作者 03:58 令仍有效）。
+  row.appendChild(buildSlotThinkingControl('temp', st.data.thinking));
   return row;
 }
 
@@ -1381,9 +1371,10 @@ function renderChainSectionBody(container) {
   const draft = document.createElement('div');
   renderSettingsRoleSelector(draft, container, [BOT_DEFAULT, 'subagent']);
   draft.appendChild(buildSmallLlmRow(container));
-  // Temp 临时会话默认思考行（口径 B，2026-12-14）：模型格跟随 Bot 默认不可选，
-  // 思考独立面默认「跟随全局默认」。行序 = 三槽之后（样张视图②）；进 **draft 流**
-  // （syncRows 以 data-role 增量同步——直挂 container 会在每次重渲重复堆行）。
+  // Temp 临时会话成对行（作者令 2026-12-14 10:15「temp 的模型跟 bot 一样可配 不要灰色
+  // 不需要跟随 bot」——推翻口径 B）：模型格与其它槽位同款可配下拉 + 思考独立可选。
+  // 行序 = 三槽之后（样张视图②）；进 **draft 流**（syncRows 以 data-role 增量同步——
+  // 直挂 container 会在每次重渲重复堆行）。
   draft.appendChild(buildTempThinkingRow(container));
   syncRows(draft, container, list);
   // 分叉披露注记（model-route 分叉不可见批）：三类默认模型行恒在册 ⇒ 这行**必须**

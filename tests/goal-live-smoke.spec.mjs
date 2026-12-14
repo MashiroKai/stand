@@ -31,7 +31,8 @@ for (const mobile of [true, false]) {
           await expect(page.getByRole('tab', { name: '工作台', exact: true })).toHaveAttribute('aria-selected', 'true');
         } else {
           await page.locator('#settings-btn').click();
-          await expect(page.getByRole('button', { name: '5 类会话模型', exact: true })).toBeVisible();
+          // 作者 2026-12-14 10:27 令：折叠入口行承载「模型配置」标题（计数小字已去）。
+          await expect(page.getByRole('button', { name: '模型配置', exact: true })).toBeVisible();
         }
         await page.screenshot({ path: join(shots, `${port}-${mobile ? 'mobile-workbench' : 'desktop-settings'}-${theme}.png`) });
         const metrics = await page.evaluate(() => ({ width: innerWidth, body: document.body.scrollWidth, root: document.documentElement.scrollWidth }));

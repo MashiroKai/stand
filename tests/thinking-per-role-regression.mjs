@@ -319,12 +319,25 @@ async function selectOptionStable(page, selector, value, attempts = 4) {
       return;
     } catch (e) {
       if (i === attempts - 1) throw e;
-      await page.waitForTimeout(900); // WS echo 重渲会整建披露体——等待新 DOM 落定后重解析
+      // WS echo 重渲会整建披露体——等待新 DOM 落定后重解析。若上一轮 change 流程
+      // 的确认弹窗与重渲竞争（弹窗 DOM 被换走、select 停在禁用态），等待救不回：
+      // 重发开面板事件（main.js 幂等）强制 refreshChainSection + fetchAllRoles
+      // 整建行 DOM，甩掉禁用残影再重试。
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('nf:open-settings-models')));
+      await page.waitForTimeout(1200);
     }
   }
 }
 
-/** 实拍：把「模型（按会话类别）」节滚进视口（三槽思考下拉 + Temp 行同框）。
+/** 确认弹窗按钮等待式点击：弹窗若已被重渲清走则立即失败（暴露竞态），
+ *  绝不 getElementById?.click() 静默跳过——那会让 change 流程卡在禁用态。 */
+async function clickConfirmOrThrow(page, timeout = 4000) {
+  const btn = page.locator('#delete-confirm');
+  await btn.waitFor({ state: 'visible', timeout });
+  await btn.click();
+}
+
+/** 实拍：把「模型配置」节滚进视口（三槽思考下拉 + Temp 行同框）。
  *  桌面滚设置弹窗体；手机滚收编页体（scope=手机域时滚那个 body）。 */
 async function scrollChainSectionIntoView(page, mobile = false) {
   await page.evaluate((scope) => {
@@ -374,7 +387,12 @@ const settingsSnapshot = (page, scopeSel = null) => page.evaluate((scope) => {
       const el = root.querySelector('#temp-thinking-settings-row[data-role="temp-thinking"]');
       return !!el && el.getBoundingClientRect().width > 0;
     })(),
-    tempModelDisabled: q('temp-thinking-model-follow')?.disabled ?? null,
+    tempModelEditable: (() => {
+      // 作者令 2026-12-14 10:15：Temp 模型格可配（不再是禁用的跟随显示格）——
+      // 与其它槽位同一 buildSlotModelSelect 单点（id = model-role-select-temp）。
+      const el = q('model-role-select-temp');
+      return !!el && !el.disabled && el.options.length >= 2;
+    })(),
     tempSelectPresent: !!q('thinking-slot-select-temp'),
     tempSelectVisible: (() => {
       const el = q('thinking-slot-select-temp');
@@ -493,7 +511,8 @@ try {
     ok(`B2. 槽思考下拉带 mp-settings-role-thinking 类`, s.cls.includes('mp-settings-role-thinking'));
   }
   ok('B3. Temp 独立思考行在位（data-role=temp-thinking）', snapB.tempRowPresent && snapB.tempRowVisible);
-  ok('B4. Temp 行模型格禁用（跟随 Bot 默认不可选）', snapB.tempModelDisabled === true, `disabled=${snapB.tempModelDisabled}`);
+  ok('B4. Temp 行模型格可配（作者令 10:15：跟 bot 一样可配，不再灰色）',
+    snapB.tempModelEditable === true, JSON.stringify({ editable: snapB.tempModelEditable }));
   ok('B5. Temp 行思考下拉在位', snapB.tempSelectPresent && snapB.tempSelectVisible);
 
   // ── C. 槽位思考写路只认角色（PUT → GET 回读）──────────────────────────────
@@ -613,7 +632,25 @@ try {
   await openSettingsModelsSection(page);
   await scrollChainSectionIntoView(page);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-desktop-dark.png') });
+
+  // ── F+. Temp 模型可配写路（作者令 2026-12-14 10:15）+ 配置后实拍 ────────────
+  // Temp 行模型格与其它槽位同一 buildSlotModelSelect 单点（含 running 重钉确认
+  // 弹窗）。此刻 temp 槽仍空值（B/F 段实拍 = 配置前），在此选模型 → 确认 → API
+  // 回读 explicit own-chain → 配置后实拍（暗/亮）。
+  await selectOptionStable(page, '#model-role-select-temp', 'irical/deepseek-flash');
+  await clickConfirmOrThrow(page); // 确认弹窗「仅新会话」
+  const tempModelRead = await pollApi('GET', '/api/agents/temp/model',
+    (j) => j?.mode === 'explicit' && j?.chain?.preferred === 'irical/deepseek-flash');
+  ok('C6. Temp 槽选模型 → GET /agents/temp/model 回读 explicit own-chain',
+    !!(tempModelRead?.json?.mode === 'explicit'
+      && tempModelRead?.json?.chain?.preferred === 'irical/deepseek-flash'
+      && tempModelRead?.json?.resolvedFrom === 'own-chain'),
+    JSON.stringify({ mode: tempModelRead?.json?.mode, chain: tempModelRead?.json?.chain, resolvedFrom: tempModelRead?.json?.resolvedFrom }));
+  await scrollChainSectionIntoView(page);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-configured-desktop-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
+  await scrollChainSectionIntoView(page);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-configured-desktop-light.png') });
 
   // ── G. 手机 390 组合（reload 后走 nav.pushPage('settings')）────────────────
   await page.setViewportSize({ width: 390, height: 844 });
@@ -654,15 +691,32 @@ try {
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-mobile-dark.png') });
   await shotSelectOpenMenu(page, 'thinking-slot-select-bot-default',
     path.join(EVIDENCE_DIR, 'slot-dropdown-mobile-dark.png'), true);
-  await tempRowIntoView();
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-mobile-dark.png') });
+  // Temp 模型实拍矩阵（作者令：该行桌面+手机 390、明暗、配置前/后）。此刻引擎
+  // 里 temp = C6 配置的 explicit 态——先拍配置后（亮），回置空再拍配置前（亮/暗），
+  // 最后再配上拍配置后（暗）。手机点按一律走域内 evaluate（#mobile-pages 拦 pointer）。
   await page.emulateMedia({ colorScheme: 'light' });
+  await tempRowIntoView();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-configured-mobile-light.png') });
+  // 回置空值（「跟随 Bot 默认」）= 配置前态；确认弹窗同款。
+  await selectOptionStable(page, '#model-role-select-temp', '');
+  await clickConfirmOrThrow(page);
+  await page.waitForTimeout(800); // putChain → refreshPanel 重渲落定
   await scrollChainSectionIntoView(page, true);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-slots-mobile-light.png') });
   await tempRowIntoView();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(400);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-mobile-light.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await tempRowIntoView();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-mobile-dark.png') });
+  await selectOptionStable(page, '#model-role-select-temp', 'irical/deepseek-flash');
+  await clickConfirmOrThrow(page);
+  await page.waitForTimeout(800);
+  await tempRowIntoView();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-configured-mobile-dark.png') });
 
   // ── G+. 手机 390 思考浮层亮暗（作者令：改回后的浮层各拍一张）────────────────
   // reload 甩掉设置页全屏面（手机层设置面会拦截 composer 点击）；先关 onboarding

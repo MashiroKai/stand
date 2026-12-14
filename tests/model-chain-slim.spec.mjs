@@ -49,10 +49,13 @@ const RETIRED_KEYS = [
   // switch 批 2026-11-21：整句模式注记退役（类别名从句子中间挪到胶囊行，句子由
   // model.divergedNoteLead / model.followsBotDefault 作引导语，当前态走 model.modeState*）。
   'settings.modelModeUnifiedNote',
+  // 作者 2026-12-14 10:27 令：标题改「模型配置」+ 去「N 类会话模型」计数行——
+  // modelsSummary 与零消费死键 modelChainTitle 连根拔除。
+  'settings.modelsSummary', 'settings.modelChainTitle',
 ];
 /** switch 批新增的四个键（两侧必须对称在册）。 */
 const MODE_KEYS = ['model.modeSeparateHint', 'model.modeStateUnified', 'model.modeStateSeparate', 'model.divergedNoteLead'];
-const TITLES = { 'zh-CN': '模型（按会话类别）', en: 'Model (per session class)' };
+const TITLES = { 'zh-CN': '模型配置', en: 'Models' };
 
 /* ─────────────── 静态服务（真 web/ 树） ─────────────── */
 const MIME = {
@@ -199,13 +202,14 @@ async function openSettings(page, { mobile }) {
   await sleep(350);
   if (mobile) {
     const clearance = await page.evaluate(() => {
-      const cardTitle = document.querySelector('#model-chain-section > .set-card-title');
+      // 作者 2026-12-14 10:27 令后卡上无顶标题——可见性判据 = 折叠入口行（标题承载行）。
+      const entry = document.querySelector('#model-chain-section [data-settings-disclosure="models"]');
       const disclosure = document.querySelector('#model-chain-disclosure');
-      if (!cardTitle || !disclosure) return null;
-      const cardRect = cardTitle.getBoundingClientRect();
+      if (!entry || !disclosure) return null;
+      const cardRect = entry.getBoundingClientRect();
       return { cardTitleTop: cardRect.top, disclosureTop: disclosure.getBoundingClientRect().top };
     });
-    ok('mobile/clearance', '模型卡标题在视口内可见',
+    ok('mobile/clearance', '模型卡入口行在视口内可见',
       !!clearance && clearance.cardTitleTop >= 0, JSON.stringify(clearance));
   }
 }
@@ -252,9 +256,9 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
       greyed: document.querySelectorAll('.mp-role-follow, .mp-follow-readout').length,
     };
   });
-  ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM）',
-    rowsState.roles.join(',') === 'bot-default,subagent' &&
-    rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT' &&
+  ok(tag, '① 三类行恒在册且各带单模型选择器（Bot 默认模型 / 子智能体 / 小 LLM；Temp 成对行随 2026-12-14 10:15 令入册）',
+    rowsState.roles.join(',') === 'bot-default,subagent,temp-thinking' &&
+    rowsState.selects.join(',') === 'bot-default:SELECT,subagent:SELECT,temp-thinking:SELECT' &&
     rowsState.small === 1, JSON.stringify(rowsState));
   ok(tag, '① 零置灰跟随卡残留（跟随态由选择器的空值选项表达）',
     rowsState.greyed === 0 && rowsState.notes === 0, JSON.stringify(rowsState));
@@ -269,7 +273,9 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     await small.evaluate((el) => el.classList.contains('mp-settings-role-panel') &&
       el.querySelectorAll('.mp-role-name').length === 1 &&
       el.querySelectorAll('select.mp-add-select.mp-settings-role-model').length === 1));
-  const smallSelect = small.locator('select');
+  const smallSelect = small.locator('select.mp-settings-role-model');
+  // 阶段 2 批起行内成对了思考下拉（.mp-settings-role-thinking）——裸 locator('select')
+  // 会 strict 冲突两元素，必须钉模型选择器类。
   // 空值选项 = 「未配置（回退 Bot 默认模型）」（三类收敛批 2026-12-11：回退目标从
   // 「主模型」改名为「Bot 默认模型」，文案随叫法统一）。
   ok(tag, '小模型空值选项 = 未配置（回退 Bot 默认模型）',
@@ -278,16 +284,15 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   await smallSelect.selectOption('kimi/kimi-for-coding');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === 'kimi/kimi-for-coding');
   ok(tag, '小模型选择写入独立槽', sim.puts.some(p => p.role === 'small-llm' && p.model?.preferred === 'kimi/kimi-for-coding'));
-  await page.locator('#small-llm-settings-row select').selectOption('');
+  await page.locator('#small-llm-settings-row select.mp-settings-role-model').selectOption('');
   await page.waitForFunction(() => document.querySelector('#small-llm-settings-row select')?.value === '');
   ok(tag, '清除小模型配置', sim.puts.some(p => p.role === 'small-llm' && p.model === null));
   sim.puts.length = 0;
-  // ③ 标题
-  const title = (await page.locator('#model-chain-section > .set-card-title').textContent() || '').trim();
-  const disclosureTitle = (await page.locator('#model-chain-section [data-settings-disclosure="models"]').textContent() || '').trim();
-  const summary = await page.locator('#model-chain-section [data-settings-disclosure="models"]').textContent();
-  ok(tag, '③ 标题 = 模型（按会话类别） / Model (per session class)', title === TITLES[locale] && disclosureTitle.startsWith(locale === 'zh-CN' ? '3 类会话模型' : '3 session classes'), `title="${title}" disclosure="${disclosureTitle}"`);
-  ok(tag, '④ 摘要显示可配置会话类别数量', (summary || '').includes('3'), `summary="${summary}"`);
+  // ③ 标题（作者 2026-12-14 10:27 令：卡上无顶标题（同栏目名不重复），折叠入口行
+  // 本身承载「模型配置 / Models」标题 + 展开箭头，零计数小字）。
+  const cardTitle = await page.locator('#model-chain-section > .set-card-title').count();
+  const disclosureTitle = (await page.locator('#model-chain-section [data-settings-disclosure="models"] .set-disclosure-label').textContent() || '').trim();
+  ok(tag, '③ 卡上无重复顶标题 + 入口行 = 模型配置 / Models', cardTitle === 0 && disclosureTitle === TITLES[locale], `cardTitles=${cardTitle} entry="${disclosureTitle}"`);
 
   // ④ 说明一行内：高度 = 单行行高，且横向不溢出（无 ellipsis 截断）
   //    3-model-defaults 批（fe114a90d）起披露体内只剩 `#model-chain-section-body`，
@@ -304,7 +309,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     height: row.querySelector('select')?.getBoundingClientRect().height || 0,
     overflow: row.scrollWidth > row.clientWidth,
   })));
-  ok(tag, '两类角色独立行齐全', roles.length === 2 && roles.map((r) => r.role).join(',') === 'bot-default,subagent', JSON.stringify(roles));
+  ok(tag, '三类角色独立行齐全（Bot 默认 / 子智能体 / Temp 成对行，作者令 2026-12-14）', roles.length === 3 && roles.map((r) => r.role).join(',') === 'bot-default,subagent,temp-thinking', JSON.stringify(roles));
   ok(tag, '两类角色均有单模型选择器、继承状态和44px触控高度', roles.every((r) => r.select === 'SELECT' && r.options >= 2 && r.height >= 44 && !r.overflow), JSON.stringify(roles));
 
   // i18n 双语键：新文案在册、旧键连根拔除、两字典同长
@@ -312,18 +317,15 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     const zh = (await import('/js/locales/zh-CN.js')).default;
     const en = (await import('/js/locales/en.js')).default;
     return {
-      zhTitle: zh['settings.modelChainTitle'], enTitle: en['settings.modelChainTitle'],
+      zhTitle: zh['settings.modelChainDisclosureTitle'], enTitle: en['settings.modelChainDisclosureTitle'],
       zhHint: zh['settings.modelChainSectionHint'], enHint: en['settings.modelChainSectionHint'],
-      zhSummary: zh['settings.modelsSummary'], enSummary: en['settings.modelsSummary'],
       zhLeak: retired.filter((k) => k in zh), enLeak: retired.filter((k) => k in en),
       zhMode: modeKeys.filter((k) => !zh[k]), enMode: modeKeys.filter((k) => !en[k]),
       zhCount: Object.keys(zh).length, enCount: Object.keys(en).length,
     };
   }, { retired: RETIRED_KEYS, modeKeys: MODE_KEYS });
-  ok(tag, 'i18n 双语标题齐', dict.zhTitle === TITLES['zh-CN'] && dict.enTitle === TITLES.en,
+  ok(tag, 'i18n 双语标题齐（模型配置 / Models）', dict.zhTitle === TITLES['zh-CN'] && dict.enTitle === TITLES.en,
     `zh="${dict.zhTitle}" en="${dict.enTitle}"`);
-  ok(tag, '渐进披露摘要双语键齐', dict.zhSummary === '{n} 类会话模型' && dict.enSummary === '{n} session classes',
-    `zh="${dict.zhSummary}" en="${dict.enSummary}"`);
   ok(tag, 'i18n 双语说明齐', !!dict.zhHint && !!dict.enHint, `zh="${dict.zhHint}" en="${dict.enHint}"`);
   ok(tag, 'i18n 开关档四键双语对称在册', dict.zhMode.length === 0 && dict.enMode.length === 0,
     JSON.stringify({ zh: dict.zhMode, en: dict.enMode }));
@@ -366,7 +368,7 @@ async function functionalLeg(browser) {
 
   // Failed writes must restore the server value in the live select control.
   for (const role of ['bot-default', 'small-llm']) {
-    const selector = role === 'small-llm' ? '#small-llm-settings-row select' : '#model-role-select-bot-default';
+    const selector = role === 'small-llm' ? '#small-llm-settings-row select.mp-settings-role-model' : '#model-role-select-bot-default';
     sim.failRole = role;
     const write = page.waitForResponse((response) => response.request().method() === 'PUT' &&
       new URL(response.url()).pathname.endsWith(`/agents/${role}/model`));
