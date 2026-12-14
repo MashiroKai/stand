@@ -1132,15 +1132,16 @@ button.fm-req-decline:focus-visible {
        特例随结构退役，死 CSS 不留）；
      · 状态等价适配：`expired`（终态：灰态 + 名字划线，真名/大小保留，无键）/
        `uploading` / `unreadable`（灰态，无键——不可下载者绝不渲染成可点按钮）。 */
-.fm-att-list {
-  /* 排列格式变体（容器基线排布 = chat.css `.pop-group, .fm-att-list` 单定义块，
-     2026-11-18 统一批）：本处只留**变体档**——间距档 / 落位 / 宽度档。 */
+/* 统一批 2026-12-14：附件容器名收敛为 `.pop-group`（chat.css 单定义块；旧
+   `.fm-att-list` 别名随词表退役，检索零残留）。本处只留三窗**落位档**（间距 /
+   侧别对齐 / 宽度），基线排布（列向 + 起缘对齐 + 可收缩）不在本文件。 */
+.fm-msg .pop-group {
   gap: var(--ds-space-2);
   margin-top: var(--ds-space-2);
   max-width: 100%;
 }
-.fm-msg.out .fm-att-list { align-items: flex-end; }
-.fm-msg.in .fm-att-list { align-items: flex-start; }
+.fm-msg.out .pop-group { align-items: flex-end; }
+.fm-msg.in .pop-group { align-items: flex-start; }
 /* 卡区加宽标记（messages.js 挂）：叠卡盒 220 + 扇形出画 + 「展开 N」角标 ≈ 350px，
    行 78% 上限放不下 ⇒ 带卡区的行放开 max-width（泡宽 = 内容自适应，不受影响）。 */
 .fm-msg.fm-msg-atts { max-width: 100%; }
@@ -1324,21 +1325,13 @@ button.fm-req-decline:focus-visible {
    才真的产生滚动。 */
 .fm-msg-bubble:has(> .fm-msg-text.fm-msg-md) { min-width: 0; max-width: 100%; }
 
-.fm-msg-md p { margin: var(--ds-space-1) 0; }
-.fm-msg-md p:first-child { margin-top: 0; }
-.fm-msg-md p:last-child { margin-bottom: 0; }
-/* 全局 reset（base.css `* { margin:0; padding:0 }`）把 ul/ol 缩进清零 ⇒ 圆点会掉到
-   气泡左内边距之外（chat.css 同款注释）。此处补回 18px 档。 */
-.fm-msg-md ul, .fm-msg-md ol { margin: var(--ds-space-1) 0 var(--ds-space-1) var(--ds-space-5); padding: 0; }
-.fm-msg-md li { margin: var(--ds-space-half) 0; }
-.fm-msg-md li > p { margin: var(--ds-space-half) 0; }
-.fm-msg-md strong, .fm-msg-md b { font-weight: 600; }
+/* 统一批 2026-12-14：元素档（p / ul / ol / li / strong / b）收敛进 chat.css
+   `.fm-msg-bubble` 变体（与 bot 气泡同一份规则），此处零副本。保留的只有
+   bot 面没有的适配层语义：em / del 观感 + h4-h6 字阶下限 + 外链安全面。 */
 .fm-msg-md em { font-style: italic; }
 .fm-msg-md del { text-decoration: line-through; opacity: 0.75; }
+.fm-msg-md h4, .fm-msg-md h5, .fm-msg-md h6 { font-size: 1em; }
 .fm-msg-md a {
-  color: rgb(var(--sapphire));
-  text-decoration: underline;
-  text-underline-offset: 2px;
   /* 外链钮热区：行内锚的纵向不足 44px ⇒ ::before 外扩命中盒（视觉形态不变，
      触控面达 Apple 档；mobileLayer.css 的 --mhit 同一手法）。 */
   position: relative;
@@ -1388,108 +1381,33 @@ button.fm-req-decline:focus-visible {
   pointer-events: none;
 }
 
-.fm-msg-md h1, .fm-msg-md h2, .fm-msg-md h3,
-.fm-msg-md h4, .fm-msg-md h5, .fm-msg-md h6 {
-  margin: var(--ds-space-2) 0 var(--ds-space-1);
-  font-weight: 600;
-  line-height: 1.35;
-}
-.fm-msg-md h1 { font-size: 1.35em; }
-.fm-msg-md h2 { font-size: 1.22em; }
-.fm-msg-md h3 { font-size: 1.1em; }
-.fm-msg-md h4, .fm-msg-md h5, .fm-msg-md h6 { font-size: 1em; }
-
-.fm-msg-md blockquote {
-  border-left: 3px solid var(--color-border);
-  margin: var(--ds-space-1h) 0;
-  padding-left: var(--ds-space-inline-x);
-  color: var(--color-text-muted);
-}
-.fm-msg-md hr {
-  border: none;
-  border-top: 1px solid var(--color-border);
-  margin: var(--ds-space-2) 0;
-}
-
-/* 行内代码：等宽 + 底纹（与 chat.css `.bubble.ai code` 同形，取色换 token）。 */
-.fm-msg-md code {
-  background: var(--color-frame-hover);
-  padding: var(--ds-space-hair) var(--ds-space-1);
-  border-radius: var(--ds-radius-badge);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  /* 可读辅助字下限 13px（Apple footnote 档）：气泡正文 13px ⇒ 代码不得更小。 */
-  font-size: var(--ds-fs-body);
-  overflow-wrap: anywhere;
-  word-break: break-all;
-}
-
-/* 代码块：块级容器 + 横向滚动 + 右缘**模糊淡出**（不用省略号 —— 长内容/超宽内容
-   的既有表达法；mask 只在溢出侧生效，短代码块不产生视觉差）。 */
+/* 统一批 2026-12-14：h1-h3 / blockquote / hr / 行内 code / pre / code-block-wrap /
+   table 族收敛进 chat.css `.fm-msg-bubble` 变体（与 bot 气泡同一份规则），此处零副本；
+   保留的覆写只有适配层语义：正文字阶下限（Apple HIG 13px 档，bot 面是 hint 档）、
+   右缘模糊淡出、代码复制钮热区、KaTeX/mermaid 超宽横滚。 */
+.fm-msg-md code { font-size: var(--ds-fs-body); word-break: break-all; }
 .fm-msg-md pre {
-  background: var(--color-frame-hover);
-  padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-block-y);
-  border-radius: var(--ds-radius-input);
-  margin: var(--ds-space-1h) 0;
-  max-width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  line-height: 1.45;
-  scrollbar-color: var(--color-border) transparent;
+  font-size: var(--ds-fs-body);
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
   mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
 }
-.fm-msg-md pre code {
-  background: none;
-  padding: 0;
-  font-size: var(--ds-fs-body);
-  overflow-x: visible;
-  overflow-wrap: normal;
-  word-break: normal;
-  white-space: pre;
-}
-/* 复制按钮的定位上下文（渲染管线注入 `.code-block-wrap` + `.code-copy-btn`，
-   按钮是 absolute；缺这条会落到最近定位祖先 = 气泡右上角压住内容 ——
-   flowMap.css `.fm-md` 段同款注释、同一处修补）。 */
-.fm-msg-md .code-block-wrap { position: relative; max-width: 100%; min-width: 0; margin: var(--ds-space-1h) 0; }
-.fm-msg-md .code-block-wrap pre { margin: 0; padding-top: var(--ds-space-3); }
-/* 复制钮热区 ≥44×44（Apple HIG）：本体保持既有小钮视觉，::before 外扩命中盒。
-   触摸端（hover:none）常显（无 hover 可依赖）。 */
-.fm-msg-md .code-copy-btn { position: absolute; }
+.fm-msg-md pre code { font-size: var(--ds-fs-body); }
+/* 复制按钮热区 ≥44×44（Apple HIG）：本体保持既有小钮视觉，::before 外扩命中盒。
+   （hover:none 常显档 = chat.css `.code-copy-btn` 全局既有规则，此处不再复写。） */
 .fm-msg-md .code-copy-btn::before {
   content: '';
   position: absolute;
   inset: -12px -6px;
 }
-@media (hover: none) {
-  .fm-msg-md .code-copy-btn { opacity: 1; }
-}
 
-/* 表格：小屏横向滚动（作者令「不许挤成一团」）+ 右缘模糊淡出；单元格换行关闭
-   ⇒ 列不被压成竖排字。外层 .md-table-wrap 承接横向滚动。 */
+/* 表格：小屏横向滚动（作者令「不许挤成一团」）+ 右缘模糊淡出由 chat.css 既有
+   `.md-table-wrap` 几何承担（th/td 圆角/描边/换行档 = `.fm-msg-bubble th/td` 单点）；
+   本处只留字阶下限与淡出覆写。 */
+.fm-msg-md table { font-size: var(--ds-fs-body); }
 .fm-msg-md .md-table-wrap {
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
   mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
 }
-.fm-msg-md table {
-  border-collapse: collapse;
-  margin: var(--ds-space-1h) 0;
-  font-size: var(--ds-fs-body);
-}
-.fm-msg-md .md-table-wrap > table {
-  margin: 0;
-}
-.fm-msg-md th, .fm-msg-md td {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip);
-  border: 1px solid var(--color-border);
-  padding: var(--ds-space-1) var(--ds-space-2);
-  white-space: nowrap;
-  text-align: left;
-}
-.fm-msg-md th {
-  /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
-  border-radius: var(--ds-radius-chip); background: var(--color-frame-hover); font-weight: 600; }
 
 /* 数学（KaTeX 产物）与 mermaid 占位：超宽同样横向滚动而不是撑破气泡。 */
 .fm-msg-md .katex-display { overflow-x: auto; overflow-y: hidden; }
@@ -1557,88 +1475,30 @@ button.fm-req-decline:focus-visible {
    同构同款，死规则不留。 */
 
 /* 触摸端兜底（全仓首个 (hover: none) 分支）：常显档下天然可见，本规则为零成本
-   显式声明，防将来回退到揭示式显隐时触摸端不可达。S13：随三面复制键统一扩为
-   复制键选择器（好友面 .fm-msg-act；设备面同款声明在 dropbox.css）。 */
+   显式声明，防将来回退到揭示式显隐时触摸端不可达。 */
 @media (hover: none) {
   .fm-msg-actions { opacity: 1; }
-  .fm-msg-act { opacity: 1; }
 }
 
-/* S08/S09/S10：复制键盒收敛到主对话口径（chat.css:783-789）= 13×13 盒 / padding 1px
-   / r4 / svg 11px / 常驻 `.35`（R2 = 常显半透明）/ hover **仅**透明度 .6
-   （去掉现状的色变 + 圆角底色）。
-   🔴 回归登记（G4/E3）：`.fm-msg-act` 是「复制 + 转发」两颗按钮的共用类 ⇒ 本段
-   同时把转发键缩到 13×13、并把它一并纳入常驻 .35 与 hover .6 档（转发键无主对话
-   对照，属「顺带改样」，已记入变更单）。 */
-.fm-msg-act {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 13px;
-  height: 13px;
-  padding: var(--ds-space-hair);
-  border: none;
-  border-radius: var(--ds-radius-badge);
-  background: transparent;
-  color: var(--color-text);
-  opacity: 0.35;
-  cursor: pointer;
-  transition: opacity 0.15s;
-  -webkit-user-select: none;
-  user-select: none;
-}
+/* 统一批 2026-12-14：动作键盒 / hover / svg / copied / copy-failed 各档**整段退役**
+   —— 三颗键（复制/转发/引用）现挂 `.msg-copy` 键族（js/messages.js::fmRowActions），
+   全部视觉档 = chat.css `.msg-copy` + `.duration-badge .msg-copy` 单点（bot footer
+   同一枚键语言，含 11px svg / .35 常驻 / .6 hover / 绿勾 / 错误色）；焦点环同批
+   升为 chat.css `.msg-copy:focus-visible` 共享档。`.fm-msg-act` 只剩语义标记。 */
 
-.fm-msg-act:hover { opacity: 0.6; }
-.fm-msg-act svg { width: 11px; height: 11px; }
-
-/* S14/R3：复制成功反馈——原好友面**完全缺失**（点复制零反馈），现收敛到主对话
-   语义（绿对勾 + 1500ms 复位，逻辑在 messages.js）并保持「绿勾全亮」= opacity 1。
-   置于 `:hover` 之后 ⇒ 同特异度(0,2,0)后置获胜，悬停中也不被压回 .6。 */
-.fm-msg-act.copied { color: #34c759; opacity: 1; }
-
-/* S15/R4：复制失败就地提示态（图标转错误色；文案由 utils.js 的
-   `markCopyFailed()` 以 `aria-live` 行注入，不用 toast）。
-   fm-footer-align 批 2026-11-02：取色对齐主会话同一规则（chat.css:1065
-   `.msg-copy.copy-failed { color: var(--status-error-icon) }`）—— 同 token、
-   同失败色（旧值 `--color-error` 是另一档红族，取色单源）。 */
-.fm-msg-act.copy-failed { color: var(--status-error-icon); opacity: 1; }
-
-/* 焦点环补齐（现状 = 浏览器默认蓝环）：与 .fm-row:focus-visible 同款 */
-.fm-msg-act:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-}
-
-/* ── 手机档热区（≥44×44，Apple 硬标准）—— ui-final-four ⑧（2026-11-03）──────────
-   修前实测：`.fm-msg-act` 本体 13×13（真 hit-test 探针 = 13×13）、`.fm-msg-time`
-   30×12 ⇒ 手机档**全部不达 44**；同一 footer 族在**主对话面**早已补齐
-   （css/mobileLayer.css:4789-4805 `body.mobile-layer :is(.duration-badge .msg-copy,
-   .duration-badge-time)`），消息面这条生产线漏了同一档 —— 本段把它补齐，**解法逐字
-   同源**（不另造第二套）。
-   ⚠ 同源解法已随作者令 2026-11-05 09:29 换代（「手机端的消息的footer…跟电脑端不
-   一致，间距拉的很开」）：主对话面把 footer 键**横向回自然宽 + 半个键缝外扩**、
-   键缝抬到 --ds-space-3（12px）；本段的「本体加宽到 44」是旧档，会把好友会话的
-   模式 pill 撑成与主对话面**不同**的间距 ⇒ 同步换代，保持两端同一套语义：
-     · 本体回自然宽（= 桌面同款，图标仍 11px、时间仍 12px，视觉零放大）；
-     · ::after 横向 = 本体宽 + 一个键缝（左右各半缝，与邻键命中盒相邻不重叠）；
-     · ::after 纵向 = max(100%, 44) ⇒ 一排横键真正需要的纵轴仍是 44；
-     · 键缝 = --ds-space-3（12px）⇒ 相邻键中心距 25px ≥ 24（WCAG 2.5.8 间距例外）。
-   完整推导与主对话面的实测对照见 css/mobileLayer.css 的 .duration-badge 块头。
-   🔴 本段挂 `body.mobile-layer`（与 mobileLayer.css 同开关）：桌面档零影响；
-   本文件是消息面样式所有权面，手机覆盖不落 mobileLayer.css（另一腿所有）。 */
-/* 🔴 四会话统一批 2026-11-05：原 `body.mobile-layer .fm-msg-meta { gap:
-   var(--ds-space-3) }` 已撤 —— pill 改挂 `.duration-badge` 后，同一手机档在
-   mobileLayer.css `body.mobile-layer .duration-badge` 一条声明里给出（同值 12，
-   本批实测键缝一致）。同值双写正是要挡的漂移形态。 */
-body.mobile-layer .fm-msg-time,
-body.mobile-layer .fm-msg-act {
+/* ── 手机档热区（≥44×44，Apple 硬标准）──────────────────────────────────────
+   统一批 2026-12-14：`.fm-msg-act` 半段退役 —— 动作键挂 `.msg-copy` 键族后，手机档
+   热区 = mobileLayer.css `body.mobile-layer :is(.duration-badge .msg-copy,
+   .duration-badge-time)` 既有单点（本体回自然宽 + 半键缝外扩 + 44 纵轴，键缝
+   --ds-space-3；推导与主对话面实测对照见该块头）。本文件只保留 `.fm-msg-time`
+   半段（时间字仍在 `duration-badge-time` 之外的语义标记上，热区并行覆盖）。 */
+body.mobile-layer .fm-msg-time {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-body.mobile-layer .fm-msg-time::after,
-body.mobile-layer .fm-msg-act::after {
+body.mobile-layer .fm-msg-time::after {
   content: '';
   position: absolute;
   left: 50%;
@@ -2131,8 +1991,11 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
    与 :184 `:focus-visible` 同款值）⇒ 零新色值；🔴 高亮**不是**左缘色条/高亮条
    （设计硬约束「无 accent bars」）—— 是一次性整块 fade，与 `.search-hit-flash` 同族。 */
 .fm-quote-block[data-quote-jump="ready"] {
-  /* 标记类：圆角跟随引用块本体（inherit）。 */
-  border-radius: inherit;
+  /* 圆角不在本规则：quotejump 批写的是 `border-radius: inherit`（圆角跟随
+     「引用块本体」= 当年的宿主气泡 16/16/4）。消息行统一批（2026-12-14）后引用牌
+     是泡外复合盒里的独立牌面（宿主 = `.msg-quote-composite`，无 radius），inherit
+     把牌角吃成 0px，与主会话 bot 窗（`.msg-quote-block` 单源
+     var(--ds-radius-button)=10px）四窗不一致。牌角回归类单源 —— 本规则只留指针。 */
   cursor: pointer;
 }
 .fm-quote-block[data-quote-jump="ready"]:focus-visible {
