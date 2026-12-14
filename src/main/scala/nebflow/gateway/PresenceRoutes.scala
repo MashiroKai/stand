@@ -3,7 +3,7 @@ package nebflow.gateway
 
 import cats.effect.std.Queue
 import cats.effect.unsafe.implicits.global
-import cats.effect.{IO, Ref}
+import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import fs2.{Pipe, Stream}
 import io.circe.syntax.*
@@ -81,6 +81,13 @@ private[gateway] object PresenceRoutes:
 
   private val quotaGates =
     new java.util.concurrent.ConcurrentHashMap[String, ProviderModelProbe.Gate]()
+
+  // 搭车注册表（quota-swr 批 2026-12-14）：撞单飞闸的请求挂起等在途探测的共享
+  // 结果（Deferred），不再 409 拒绝——上游恒只被打一次，防打爆语义不变；N 个
+  // 并发打开面板全部拿到同一份读数（根治「智谱慢 → 撞 409 → 前端安静放弃 →
+  // 等重画」的体验坑，作者令 2026-12-14 10:56）。
+  private val quotaRides =
+    new java.util.concurrent.ConcurrentHashMap[String, Deferred[IO, Response[IO]]]()
   private val QuotaOkTtlMs: Long = 60_000L
   private val QuotaFailTtlMs: Long = 15_000L
 
@@ -3739,8 +3746,22 @@ private[gateway] object PresenceRoutes:
                 .map(json => Ok(json))
                 .getOrElse {
                   val gate = quotaGates.computeIfAbsent(name, _ => new ProviderModelProbe.Gate)
+                  // 先注册搭车票再抢闸（时序契约）：持闸者与撞闸者 computeIfAbsent
+                  // 拿到的是同一个 Deferred——撞闸者挂起等它，持闸者完成时 complete，
+                  // 不存在「等一张没人写的票」的窗口。
+                  val ride = quotaRides.computeIfAbsent(name, _ => Deferred.unsafe[IO, Response[IO]])
                   if !gate.tryAcquire() then
-                    Conflict(Json.obj("error" -> "a quota query for this provider is already in flight".asJson))
+                    // 搭车腿（quota-swr 批）：等在途探测的共享结果；上游恒只被打一次。
+                    // 25s 兜底 > 出站 15s 预算——complete 在 guarantee 必达，超时即
+                    // 引擎异常态，回 409 语义（前端安静纪律照旧）。
+                    ride.get
+                      .timeout(25.seconds)
+                      .handleErrorWith(_ =>
+                        IO.pure(
+                          Response[IO](org.http4s.Status.Conflict)
+                            .withEntity(Json.obj("error" -> "quota query wait timeout".asJson))
+                        )
+                      )
                   else
                     configRef.get
                       .flatMap { cfg =>
@@ -3775,7 +3796,20 @@ private[gateway] object PresenceRoutes:
                           quotaCache.put(name, (System.currentTimeMillis(), out, cacheOk))
                           Ok(out): IO[Response[IO]]
                       }
-                      .guarantee(IO.blocking(gate.release()))
+                      // 结果先写搭车票（attempt 保证异常路径也 complete——搭车者绝不永挂）
+                      // 再回探测者自己；release + 撤票在 guarantee 收口。
+                      .attempt
+                      .flatMap {
+                        case Right(resp) => ride.complete(resp).as(resp)
+                        case Left(e) =>
+                          Response[IO](org.http4s.Status.InternalServerError)
+                            .withEntity(Json.obj("error" -> "quota probe internal error".asJson))
+                            .pure[IO]
+                            .flatMap(r => ride.complete(r)) *> IO.raiseError(e)
+                      }
+                      .guarantee(
+                        IO.blocking(gate.release()) *> IO(quotaRides.remove(name))
+                      )
                 }
             req
               .as[Json]
