@@ -1255,10 +1255,12 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
   padding-bottom: 64px;
 }
 
+/* ×去冗余批 2026-12-14（作者令「统一只保留左上角的一个叉号」）：唯一 × 贴左上角，
+   标题 flex:1 光学居中（padding-right 让位左叉）——与 .bot-profile-modal-header 同款。 */
 .profile-modal-header {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 12px;
   position: relative;
   min-height: 36px;
   margin-bottom: var(--ds-space-1);
@@ -1271,12 +1273,16 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell {
 
 .profile-modal-title {
   margin: 0;
+  flex: 1;
+  min-width: 0;
+  padding-right: var(--fab-size, 40px);
   font-size: var(--ds-fs-title, 15px);
   font-weight: 600;
   color: var(--ds-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: center;
 }
 
 .profile-subpage-back-btn {

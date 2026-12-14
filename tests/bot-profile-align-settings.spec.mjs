@@ -374,7 +374,7 @@ try {
   await assertProfileFieldsAndLayout(ds.page, '.bot-profile-modal', '桌面深色(默认Bot)');
   const defaultDelCount = await ds.page.locator('.bot-profile-delete-btn').count();
   ok('默认 Bot 不显示删除按钮', defaultDelCount === 0);
-  await ds.page.click('.bot-profile-close-btn');
+  await ds.page.click('.bot-profile-modal .bot-profile-modal-close');
   await ds.page.waitForSelector('.bot-profile-modal', { state: 'detached', timeout: 5000 });
   await ds.close();
 

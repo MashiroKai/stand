@@ -218,7 +218,9 @@ async function verifyIconOnlyPillGroup(page, groupSelector) {
       title: el.getAttribute('title') || '',
     })),
   );
-  assert(btns.length >= 2, `expected >= 2 buttons in ${groupSelector}, got ${btns.length}`);
+  // ×去冗余批 2026-12-14：关闭叉退役后资料卡药丸栏只剩保存一颗 ⇒ 下限 2 → 1；
+  // 「≥2 颗必须并组」是 ui-kit 对多钮行的规则，单钮玻璃胶囊同样合规。
+  assert(btns.length >= 1, `expected >= 1 button in ${groupSelector}, got ${btns.length}`);
   for (const b of btns) {
     assert.equal(b.text, '', `floating pill button must be icon-only (no text), got "${b.text}"`);
     assert(b.hasSvg, `floating pill button in ${groupSelector} must contain <svg>`);
@@ -302,7 +304,8 @@ async function run() {
       assert.equal(saveStyle.color, 'rgb(255, 255, 255)', `desktop light save text must be white, got ${saveStyle.color}`);
       assert.notEqual(saveStyle.bg, 'rgb(255, 255, 255)', 'desktop light save bg must not be white');
 
-      const closeBtnBorder = await page.locator('.bot-profile-close-btn').evaluate((el) => getComputedStyle(el).borderTopWidth);
+      // ×去冗余批 2026-12-14：药丸栏旧叉退役 ⇒ 0px 边框判据改锚在栏内幸存子钮（保存）。
+      const closeBtnBorder = await page.locator('.bot-profile-fab-bar .bot-profile-save-btn').evaluate((el) => getComputedStyle(el).borderTopWidth);
       assert.equal(closeBtnBorder, '0px', 'pill group child button must have 0px border');
 
       await verifyNoChevronMinimalistSelects(page, '.bot-profile-modal');

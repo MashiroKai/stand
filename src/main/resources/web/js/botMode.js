@@ -1432,15 +1432,8 @@ function openBotFormModal(opts = {}) {
   };
   document.addEventListener('keydown', onKey);
 
-  const closeBtn = createUiButton({
-    icon: 'x',
-    label: '取消',
-    title: '取消',
-    variant: 'pill',
-    iconOnly: true,
-    className: 'bot-profile-close-btn',
-    onClick: close,
-  });
+  // 底部药丸栏旧叉退役（作者令 2026-12-14 ×去冗余，与 openBotProfileModal 同款）：
+  // 关闭单源 = 左上角 ×；创建卡药丸栏只剩「创建」一钮。
   const submitBtn = createUiButton({
     icon: 'check',
     label: '创建 Bot',
@@ -1516,7 +1509,7 @@ function openBotFormModal(opts = {}) {
     submitBtn.addEventListener('click', handleSubmit);
     const actionsBar = document.createElement('div');
     actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
-    actionsBar.appendChild(createUiPillGroup([closeBtn, submitBtn], { ariaLabel: '创建 Bot 操作' }));
+    actionsBar.appendChild(createUiPillGroup([submitBtn], { ariaLabel: '创建 Bot 操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
     modalFrameEl = modalFrame;
@@ -2529,15 +2522,9 @@ export function openBotProfileModal(bot) {
     document.removeEventListener('keydown', onKey);
   };
 
-  const closeBtn = createUiButton({
-    icon: 'x',
-    label: '关闭',
-    title: '关闭',
-    variant: 'pill',
-    iconOnly: true,
-    className: 'bot-profile-close-btn',
-    onClick: close,
-  });
+  // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：底部药丸栏
+  // 旧叉整件退役，关闭单源 = 左上角 ×（.ui-close-btn.nf-glass 统一悬浮按钮标准）；
+  // 遮罩点击 / Esc / 返回手势原样保留。药丸栏只剩保存一钮。
   const saveBtn = createUiButton({
     icon: 'check',
     label: '保存',
@@ -2787,7 +2774,7 @@ export function openBotProfileModal(bot) {
     saveBtn.addEventListener('click', handleSave);
     const actionsBar = document.createElement('div');
     actionsBar.className = 'ui-panel-fab-bar bot-profile-fab-bar';
-    actionsBar.appendChild(createUiPillGroup([closeBtn, saveBtn], { ariaLabel: 'Bot 资料操作' }));
+    actionsBar.appendChild(createUiPillGroup([saveBtn], { ariaLabel: 'Bot 资料操作' }));
     const modalFrame = document.createElement('div');
     modalFrame.className = 'bot-profile-modal-frame';
     modalFrameEl = modalFrame;
