@@ -566,6 +566,39 @@ const setScroll = (page, where) => page.evaluate((w) => {
     popupBusy && popupBusy.legacyBar === 0, `legacy=${popupBusy?.legacyBar}`);
   ok('W2 回包后指示器收起', popupIdle && !popupIdle.visible, JSON.stringify(popupIdle));
 
+  // ── W5 手机档（有手机布局就也出）：390×844 —— 贴底 + 末条完整 + 状态条 ──
+  {
+    const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    const mp = await mctx.newPage();
+    mp.on('pageerror', (e) => errors.push('mobile pageerror: ' + e.message.slice(0, 200)));
+    await bootApp(mp);
+    await mp.evaluate(async ([sid, name]) => {
+      const m = await import('/js/bgAgentPopup.js');
+      m.openStepPopup(sid, name, name);
+    }, [SID, AGENT]);
+    await mp.waitForTimeout(2000);
+    const mOpen = await mp.evaluate(GEO);
+    await mp.screenshot({ path: join(SHOTS, 'w5-mobile-bottom.png') });
+    await setScroll(mp, 'top');
+    await mp.waitForTimeout(500);
+    const mTop = await mp.evaluate(GEO);
+    await mp.screenshot({ path: join(SHOTS, 'w5-mobile-top.png') });
+    const mStats = await mp.evaluate(() => ({
+      tokens: (document.querySelector('#bgagent-stat-tokens')?.textContent || '').trim(),
+      diff: (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim(),
+      bar: !!document.querySelector('#bgagent-bottom-bar'),
+    }));
+    readings.mobile = { open: mOpen, top: mTop, stats: mStats };
+    ok('W5 手机档（390×844）初载贴底（残差 ≤1px）',
+      !!mOpen && Math.abs(mOpen.atEndResidue) <= 1, JSON.stringify(mOpen));
+    ok('W5 手机档末条完整可见（留白 = 容器内距 ±8px）',
+      !!mOpen && mOpen.lastBottomGap != null && Math.abs(mOpen.lastBottomGap - parseFloat(mOpen.padBottom || '0')) <= 8,
+      JSON.stringify(mOpen));
+    ok('W5 手机档顶部无死白（末条不在视口内即可，行数不变）',
+      !!mTop && !!mOpen && mTop.rows === mOpen.rows, `top=${mTop?.rows} open=${mOpen?.rows}`);
+    await mctx.close();
+  }
+
   await page.screenshot({ path: join(SHOTS, 'w5-final.png') });
   readings.errors = errors;
   writeFileSync(join(OUT, 'readings.json'), JSON.stringify(readings, null, 2));
