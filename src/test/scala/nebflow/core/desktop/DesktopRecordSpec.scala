@@ -25,7 +25,7 @@ import scala.collection.mutable
  *  4. manifest/statusJson 字段契约。
  *  5. 工具面门控：desktop_record **写类同门**（开关关拒／急停拒＝WRITE-KILL-ALL／
  *     放行占熔断 1 格，3 次后第 4 次拒）；desktop_record_stop 安全动词（匿名身份拒、
- *     无在录如实回错 RECORD-INACTIVE 不计熔断、放行审计 ok）。
+ *     无在录如实回错 RECORD-INACTIVE、放行审计 ok；他会话持锁 CU-BUSY 零 launch）。
  */
 class DesktopRecordSpec extends CatsEffectSuite:
 
@@ -36,15 +36,13 @@ class DesktopRecordSpec extends CatsEffectSuite:
   private val sid = "cu-record-probe"
   private val auditRows = mutable.ArrayBuffer[JsonObject]()
 
-  // 每测前全缝复位（零跨测残留；开关钉开=放行路径，开关关的专测再改钉）。
+  // 每测前全缝复位（零跨测残留；租约/时钟复位，测试不依赖本机数据根配置）。
   override def beforeEach(context: munit.BeforeEach): Unit =
     DesktopRecord.reset()
     DesktopRecord.rootOverride = None
     DesktopRecord.controller = DesktopRecord.LiveController
-    DesktopWriteGate.DesktopWriteBreaker.reset()
-    DesktopWriteGate.DesktopWriteBreaker.clockMillis = () => System.currentTimeMillis()
-    DesktopWriteGate.KillSwitch.reset()
-    DesktopWriteGate.switchOverride = Some(true)
+    DesktopWriteLease.reset()
+    DesktopWriteLease.clockMillis = () => System.currentTimeMillis()
     DesktopWrite.reset()
     DesktopWrite.Audit.reset()
     auditRows.clear()
@@ -274,43 +272,31 @@ class DesktopRecordSpec extends CatsEffectSuite:
 
   test("静态面：desktop_record 免目标形状（TargetFreeVerbs 单点）；写类名单收录") {
     assertEquals(DesktopWriteGate.TargetFreeVerbs, Vector("desktop_key", "desktop_record"))
-    val d = DesktopWriteGate.staticCheck(callerOk = true, switchOn = true, verb = "desktop_record", input = inputOf())
+    val d = DesktopWriteGate.staticCheck(callerOk = true, verb = "desktop_record", input = inputOf())
     assertEquals(d, DesktopWriteGate.StaticDecision.NeedRuntimeProbe, "record needs no target window")
     assert(DesktopWriteGate.isWriteVerb("desktop_record"), "record start rides the write-verb gate")
   }
 
-  test("工具面：开关关 → desktop_record 拒绝（审计 denied 行；零 launch）") {
+  test("工具面：他会话持锁 → desktop_record 拒绝（CU-BUSY 卡前零 launch；本会话续用放行）") {
     DesktopRecord.rootOverride = Some(tmpRoot())
     val fake = new FakeController()
     DesktopRecord.controller = fake
     installAuditSink()
-    DesktopWriteGate.switchOverride = Some(false)
-    DesktopRecordStartTool.call(inputOf("frameMs" -> 1000.asJson), ctx).map { r =>
-      assert(r.isLeft, "record start must be refused while the switch is off")
-      assertEquals(fake.launched.size, 0, "no loop may launch when denied")
+    var now = 1_000_000L
+    DesktopWriteLease.clockMillis = () => now
+    DesktopWriteLease.blockedCode("holder-session") // 他会话取锁
+    DesktopRecordStartTool.call(inputOf(), ctx).map { r =>
+      assert(r.isLeft, "record start must be refused while another session holds the lease")
+      assert(r.left.toOption.exists(_.message.contains("CU-BUSY")), r.toString)
+      assertEquals(fake.launched.size, 0, "no loop may launch when the lease is held elsewhere")
       val row = auditRows.lastOption.getOrElse(fail("no audit row"))
       assertEquals(row("verb").flatMap(_.asString), Some("desktop_record"))
       assertEquals(row("result").flatMap(_.asString), Some("denied"))
-      assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.CodeSwitchOff))
+      assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.CodeBusy))
     }
   }
 
-  test("工具面：急停全局 → desktop_record 拒绝（WRITE-KILL-ALL 卡前零 launch）") {
-    DesktopRecord.rootOverride = Some(tmpRoot())
-    val fake = new FakeController()
-    DesktopRecord.controller = fake
-    installAuditSink()
-    DesktopWriteGate.KillSwitch.stopAll()
-    DesktopRecordStartTool.call(inputOf(), ctx).map { r =>
-      assert(r.isLeft)
-      assert(r.left.toOption.exists(_.message.contains("WRITE-KILL-ALL")), r.toString)
-      assertEquals(fake.launched.size, 0)
-      val row = auditRows.lastOption.getOrElse(fail("no audit row"))
-      assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.KillSwitch.CodeKillAll))
-    }
-  }
-
-  test("工具面：放行 → 假控制器 launch＋ok 审计＋熔断占 1 格（3 轮后第 4 次 start 拒）") {
+  test("工具面：放行 → 假控制器 launch＋ok 审计（3 轮 start/stop 全过——无上限）") {
     DesktopRecord.rootOverride = Some(tmpRoot())
     val fake = new FakeController()
     DesktopRecord.controller = fake
@@ -318,28 +304,23 @@ class DesktopRecordSpec extends CatsEffectSuite:
     val start = DesktopRecordStartTool.call(inputOf("frameMs" -> 800.asJson, "maxDurationSec" -> 60.asJson), ctx)
     val stop = DesktopRecordStopTool.call(inputOf(), ctx)
     List.fill(3)(start.flatMap(sr => stop.map(sr2 => (sr, sr2)))).sequence.flatMap { rs =>
-      assert(rs.forall(_._1.isRight), s"three record starts must pass: $rs")
-      assert(rs.forall(_._2.isRight), s"three record stops must pass: $rs")
+      assert(rs.forall(_._1.isRight), s"all record starts must pass (no session cap): $rs")
+      assert(rs.forall(_._2.isRight), s"all record stops must pass: $rs")
       assert(rs.head._1.toOption.get.contains("record-start"), rs.head._1.toString)
       assert(rs.head._2.toOption.get.contains("desktop_record stopped"), rs.head._2.toString)
-      assertEquals(DesktopWriteGate.DesktopWriteBreaker.snapshot(sid).approved, 3, "each start occupies one slot")
       val stopOk = auditRows.count { row =>
         row("verb").flatMap(_.asString) == Some("desktop_record_stop") &&
         row("result").flatMap(_.asString) == Some("ok")
       }
       assertEquals(stopOk, 3, "each stop audits one ok row")
-      start.flatMap { r4 =>
-        assert(r4.isLeft, "4th record start must hit the session limit")
-        assert(r4.left.toOption.exists(_.message.contains("写类熔断")), r4.toString)
-        IO {
-          assertEquals(fake.launched.size, 3, "denied start must not launch")
-          assertEquals(fake.killed.size, 3, "each stop kills the loop tree")
-        }
+      IO {
+        assertEquals(fake.launched.size, 3)
+        assertEquals(fake.killed.size, 3, "each stop kills the loop tree")
       }
     }
   }
 
-  test("工具面：stop 安全动词——无在录如实回错（RECORD-INACTIVE）不计熔断；匿名身份拒") {
+  test("工具面：stop 安全动词——无在录如实回错（RECORD-INACTIVE）；匿名身份拒") {
     DesktopRecord.rootOverride = Some(tmpRoot())
     DesktopRecord.controller = new FakeController()
     installAuditSink()
@@ -347,11 +328,7 @@ class DesktopRecordSpec extends CatsEffectSuite:
       IO {
         assert(r.isLeft)
         assert(r.left.toOption.exists(_.message.contains("RECORD-INACTIVE")), r.toString)
-        assertEquals(
-          DesktopWriteGate.DesktopWriteBreaker.snapshot(sid),
-          DesktopWriteGate.DesktopWriteBreaker.Snapshot(0, 0, 0L),
-          "stop must never touch the breaker (stopping removes the sensitive surface)"
-        )
+        assertEquals(DesktopWriteLease.holderSessionId, None, "stop must never take or touch the lease")
         val row = auditRows.lastOption.getOrElse(fail("no audit row"))
         assertEquals(row("verb").flatMap(_.asString), Some("desktop_record_stop"))
         assertEquals(row("code").flatMap(_.asString), Some("RECORD-INACTIVE"))

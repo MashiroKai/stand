@@ -1,6 +1,10 @@
 // CU M2 只读窗口观察查看器（严格只读：零输入控件、零接管按钮、零重复关闭按钮）。
+// cu-align-1（2026-12-14）：缩放/平移改走共享 pointerZoom 引擎——双指捏合（中点锚）
+// + 放大后单指平移 + 双击 fit⇄2x + ctrl/cmd 滚轮锚点缩放；胶囊钮同状态机。
+// （此前：按钮步进缩放 origin top-left、放大后不可平移、移动端无手势。）
 import { viewerControlIcon } from './shared.js';
 import { createIconsIn } from '../utils.js';
+import { bindPointerZoom } from './pointerZoom.js';
 
 const disposers = new WeakMap();
 
@@ -172,35 +176,59 @@ function mountCuWatch(pane, ctx) {
 
   pills.append(zoomInBtn, zoomResetBtn, fullscreenBtn);
 
+  // cu-align-1（2026-12-14）：手势态机 = pointerZoom 共享引擎（捏合/平移/双击/滚轮）。
+  // fit 形态 = CSS max-width/max-height 100%（无 transform）；manual 形态 = origin 0 0
+  // 的 translate+scale。scale>1 才劫持单指（平移）；scale=1 放行页面纵向滚动。
   let zoomMode = 'fit';
-  let scale = 1;
-  const applyZoom = () => {
-    if (zoomMode === 'fit') {
-      scale = 1;
-      image.style.maxWidth = '';
-      image.style.maxHeight = '';
-      image.style.transform = '';
-      zoomResetBtn.classList.add('is-active');
-      zoomInBtn.classList.remove('is-active');
-    } else {
-      image.style.maxWidth = 'none';
-      image.style.maxHeight = 'none';
-      image.style.transform = `scale(${scale})`;
-      image.style.transformOrigin = 'top left';
-      zoomResetBtn.classList.remove('is-active');
-      zoomInBtn.classList.add('is-active');
-    }
+  image.style.transformOrigin = '0 0';
+
+  const applyManual = (s) => {
+    image.style.transform = `translate(${s.tx}px, ${s.ty}px) scale(${s.scale})`;
   };
-  zoomInBtn.addEventListener('click', () => {
+
+  const enterManual = (s) => {
     zoomMode = 'manual';
-    scale = Math.min(2.5, +(scale + 0.25).toFixed(2));
-    applyZoom();
-  });
-  zoomResetBtn.addEventListener('click', () => {
+    image.style.maxWidth = 'none';
+    image.style.maxHeight = 'none';
+    applyManual(s);
+    zoomResetBtn.classList.remove('is-active');
+    zoomInBtn.classList.add('is-active');
+  };
+
+  const setFit = () => {
     zoomMode = 'fit';
-    applyZoom();
+    image.style.transform = '';
+    image.style.maxWidth = '100%';
+    image.style.maxHeight = '100%';
+    zoomResetBtn.classList.add('is-active');
+    zoomInBtn.classList.remove('is-active');
+  };
+
+  const gz = bindPointerZoom(stage, {
+    min: 0.25,
+    max: 2.5,
+    panWhen: () => zoomMode === 'manual' && gz.getState().scale > 1,
+    fitMode: () => zoomMode === 'fit',
+    contentSize: () => ({ w: image.clientWidth, h: image.clientHeight }),
+    onState: (s) => {
+      if (zoomMode === 'manual') applyManual(s);
+      else if (s.scale > 1) enterManual(s); // fit 态捏合/滚轮进入 manual
+    },
+    onManualZoomRequested: (z) => {
+      const r = stage.getBoundingClientRect();
+      gz.setState({ scale: z, tx: r.width / 2, ty: r.height / 2 });
+    },
+    onFitRequested: () => {
+      setFit();
+      gz.setState({ scale: 1, tx: 0, ty: 0 });
+    },
   });
-  applyZoom();
+
+  zoomInBtn.addEventListener('click', () => gz.zoomBy(1.25));
+  zoomResetBtn.addEventListener('click', () => {
+    setFit();
+    gz.setState({ scale: 1, tx: 0, ty: 0 });
+  });
 
   root.append(banner, viewport, leftPills, pills, closedOverlay);
   pane.append(root);
@@ -291,6 +319,7 @@ function mountCuWatch(pane, ctx) {
 
   const cleanup = () => {
     disposed = true;
+    gz.destroy();
     if (socket) {
       try {
         socket.close(1000);
