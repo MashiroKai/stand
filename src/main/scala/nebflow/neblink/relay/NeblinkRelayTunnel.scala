@@ -1197,6 +1197,12 @@ final class NeblinkRelayTunnel(
             case Right(json) => (json.noSpaces, "")
             case Left(err) => ("", err)
           }
+        case "BgStatus" =>
+          // B4（GRR-12）远端后台任务只读探活 relay 分发：与 BgCancel 同表同语义。
+          nebflow.neblink.misc.BgStatusAction.handle(params).map {
+            case Right(json) => (json.noSpaces, "")
+            case Left(err) => ("", err)
+          }
         case "RevealPath" =>
           // 对端「在所在设备的文件浏览器中定位」（pop-file-card-ctx 批 2026-12-01）
           // relay 分发：与 P2P 腿同表同语义，隧道会话鉴权。旧引擎无本 case ⇒

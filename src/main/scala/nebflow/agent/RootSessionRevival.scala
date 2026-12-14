@@ -3,7 +3,7 @@ package nebflow.agent
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.actor.{ActorRef, AgentCommand, RootAgentIdentity}
-import nebflow.core.{ResumeHandoff, SessionStore}
+import nebflow.core.{RestartNotice, ResumeHandoff, SessionStore}
 import nebflow.shared.{Defaults, Message, NebflowLogger}
 
 /**
@@ -104,7 +104,19 @@ object RootSessionRevival:
      * 阻塞型 Subagent 复活）：命中的 `tool_use` 对应子会话已被本 boot 复活 ⇒ 父会话该调用
      * **保持等待**（不配 recovered-after-crash 收尾）。缺省空 = 既有全量收尾语义。
      */
-    waitingSubagentCalls: Map[String, Set[String]] = Map.empty
+    waitingSubagentCalls: Map[String, Set[String]] = Map.empty,
+    /**
+     * B4 缺口③：上一实例 park 窗口的 parked 名单（跨进程经既有 `shutdown-marker.json`）。
+     * `None` = 旧行为（不注入截断行——既有定向 spec 的缺省）；`Some(set)` = 干净边界尾
+     * 续跑时**不在名单内**的会话必带一行截断事实并计入 `truncatedToolCalls`。
+     */
+    parkedSessions: Option[Set[String]] = None,
+    /**
+     * B4 裁定①：上一实例被重启截断的后台任务快照（`bg-tasks-inflight.json` 只读窥视）。
+     * 命中本会话（sessionId 或 rootSessionId）的条目 ⇒ 续跑注入带一行「该任务因重启终止」
+     * 终态告知。缺省空 = 既有行为零变。
+     */
+    terminatedBgTasks: List[RestartNotice.BgTaskSnapshotEntry] = Nil
   )
 
   /**
@@ -119,6 +131,7 @@ object RootSessionRevival:
 
   /** 单会话判读 + 资格闸 + 断点台账 + 交接单（两类形态共一处；禁另写第二份）。 */
   private def planFor(
+    deps: Deps,
     sid: String,
     transcript: List[Message],
     nowMs: Long,
@@ -139,12 +152,36 @@ object RootSessionRevival:
             .as(None)
         case true =>
           val note = ResumeHandoff.restartNoteLine(ResumeHandoff.Cause.EngineRestart, nowMs)
+          // B4 缺口③：干净边界尾 ∧ 不在上一实例 parked 名单内 ⇒ 不静默当 parked——续跑
+          // 必带一行截断事实（并计入 truncatedToolCalls）。名单缺失（None）保持旧行为。
+          val truncationNote =
+            if boundary && deps.parkedSessions.exists(ps => !ps.contains(sid)) then
+              Some(ResumeHandoff.TruncatedToolCallNoteText)
+            else None
+          // B4 裁定①：本会话名下在上一实例运行、被重启截断的后台任务 ⇒ 终态告知。
+          val bgNotes = deps.terminatedBgTasks
+            .filter(e => e.sessionId == sid || e.rootSessionId == sid)
+            .map(e => ResumeHandoff.bgTerminatedByRestartLine(e.jobId, e.description, e.kind, e.deviceName))
           RevivalCheckpoint.bump(sid, transcript, nowMs).flatMap { ck =>
             val ckNote = ck.map(f => RevivalCheckpoint.factsLine(f, sid))
             val built =
               if boundary then
-                ResumeHandoff.boundaryResumePlan(transcript, ResumeHandoff.Cause.EngineRestart, Some(note), ckNote)
-              else ResumeHandoff.inFlightPlan(transcript, ResumeHandoff.Cause.EngineRestart, Some(note), ckNote)
+                ResumeHandoff.boundaryResumePlan(
+                  transcript,
+                  ResumeHandoff.Cause.EngineRestart,
+                  Some(note),
+                  ckNote,
+                  truncationNote,
+                  bgNotes
+                )
+              else
+                ResumeHandoff.inFlightPlan(
+                  transcript,
+                  ResumeHandoff.Cause.EngineRestart,
+                  Some(note),
+                  ckNote,
+                  extraNotes = bgNotes
+                )
             IO.pure(built)
           }
       }
@@ -168,7 +205,7 @@ object RootSessionRevival:
         .traverse { b =>
           deps.sessionStore
             .loadMessagesForSession(b.id)
-            .flatMap(ts => planFor(b.id, ts, nowMs, includeBoundaryTail).map(_.map(p => (b.id, p, b.createdAt))))
+            .flatMap(ts => planFor(deps, b.id, ts, nowMs, includeBoundaryTail).map(_.map(p => (b.id, p, b.createdAt))))
         }
         .map(_.flatten)
     }
@@ -233,7 +270,7 @@ object RootSessionRevival:
       items
         .filterNot(it => isBotSessionKind(it.sessionKind))
         .traverse { it =>
-          planFor(it.sid, it.transcript, nowMs, includeBoundaryTail).map(_.map(p => (it.sid, p, it.at)))
+          planFor(deps, it.sid, it.transcript, nowMs, includeBoundaryTail).map(_.map(p => (it.sid, p, it.at)))
         }
         .map(_.flatten)
         .map(
@@ -332,6 +369,8 @@ object RootSessionRevival:
             )
         found <- candidates(deps, nowMs = nowMs, includeBoundaryTail = includeBoundaryTail)
         foundIds = found.map(_._1).toSet
+        // B4 缺口③：不在 parked 名单内、带截断事实续跑的干净边界尾会话数（每次截断计 1）。
+        truncatedFromBoundary = found.count { case (_, p) => p.truncationNote.isDefined }
         // ① 收尾先于续跑派发：未命中的悬挂尾部（unparked / 未知工具结局）按 recovered-after-crash
         //    如实收尾并立即刷盘——早于任何后续读盘腿（重启通报 / 会话 spawn 的回退）。
         settled1 <- settleUnresumable(deps, nowMs, foundIds).attempt.flatMap {
@@ -378,7 +417,7 @@ object RootSessionRevival:
         _ = bootCountsRef.set(
           BootCounts(
             resumed = resumed.size,
-            truncatedToolCalls = settled1 + settled2,
+            truncatedToolCalls = settled1 + settled2 + truncatedFromBoundary,
             manualBotSessions = manualBots.size
           )
         )

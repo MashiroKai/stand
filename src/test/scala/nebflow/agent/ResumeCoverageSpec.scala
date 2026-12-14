@@ -456,6 +456,111 @@ class ResumeCoverageSpec extends CatsEffectSuite:
     }
   }
 
+  // ── B4 缺口③：parked 名单跨进程（parked 无截断行；不在名单带截断行）───────
+
+  test(
+    "GRR-8f parked list crosses the restart: parked resumes clean; unparked boundary resume carries the truncation line"
+  ) {
+    withStore("parkedlist") { fx =>
+      withCapture("parkedlist") { capture =>
+        for
+          parkedSess <- fx.store.createSession("parked root", agentName = Some("Nebula"))
+          unparkedSess <- fx.store.createSession("unparked root", agentName = Some("Nebula"))
+          _ <- List(parkedSess.id, unparkedSess.id).traverse_(sid =>
+            fx.store.saveMessagesForSession(sid, boundaryTailTranscript)
+          )
+          _ <- fx.store.flushPendingMessages
+          // 上一实例 park 窗口的名单经既有停机标记跨进程：只有 parkedSess 在名单里
+          _ <- IO(
+            nebflow.core.RestartNotice.writeShutdownMarker(
+              PathUtil.dataRoot,
+              bootId = "old-boot",
+              cause = "hot-restart",
+              parked = List(parkedSess.id),
+              unparked = List(unparkedSess.id)
+            )
+          )
+          marker <- nebflow.core.RestartNotice.peekShutdownMarker(PathUtil.dataRoot)
+          _ = assertEquals(marker.map(_.parked), Some(List(parkedSess.id)), "parked list survives on disk")
+          _ = assertEquals(marker.map(_.unparked), Some(List(unparkedSess.id)), "unparked list survives on disk")
+          deps = depsOf(fx.store, capture).copy(parkedSessions = marker.map(_.parked.toSet))
+          outcome <- RootSessionRevival.resumeAllDetailed(deps, includeBoundaryTail = true)
+          _ = assertEquals(outcome.resumed.toSet, Set(parkedSess.id, unparkedSess.id), "both resume")
+          injections <- waitForInjections(capture, min = 2)
+          bySid = outcome.resumed.zip(injections).toMap
+          parkedText = visibleText(bySid(parkedSess.id)).mkString("\n")
+          unparkedText = visibleText(bySid(unparkedSess.id)).mkString("\n")
+          _ = assert(
+            !parkedText.contains(nebflow.core.ResumeHandoff.TruncatedToolCallNoteText),
+            s"parked resume must NOT carry the truncation line: $parkedText"
+          )
+          _ = assert(
+            unparkedText.contains(nebflow.core.ResumeHandoff.TruncatedToolCallNoteText),
+            s"unparked (not in parked list) boundary resume MUST carry the truncation fact line: $unparkedText"
+          )
+          _ = assertEquals(
+            unparkedText.linesIterator.count(_.contains("上次有一个工具调用在重启时被截断，结果丢失")),
+            1,
+            "exactly one truncation fact line"
+          )
+          // 截断数读数：不在 parked 名单的边界续跑各计 1
+          counts = RootSessionRevival.lastBootCounts
+          _ = assertEquals(
+            counts.truncatedToolCalls,
+            1,
+            "one truncated tool call accounted for the unparked boundary resume"
+          )
+        yield ()
+      }
+    }
+  }
+
+  test("GRR-8g bg task terminated by restart is announced as a terminal fact on the resumed session's context") {
+    withStore("bgterm") { fx =>
+      withCapture("bgterm") { capture =>
+        for
+          s <- fx.store.createSession("root with bg", agentName = Some("Nebula"))
+          _ <- fx.store.saveMessagesForSession(s.id, interruptedTranscript)
+          _ <- grantAskLedger(s.id)
+          _ <- fx.store.flushPendingMessages
+          snap = List(
+            nebflow.core.RestartNotice.BgTaskSnapshotEntry(
+              jobId = "job-bg-1",
+              sessionId = s.id,
+              rootSessionId = s.id,
+              description = "long build",
+              kind = "local",
+              startedAtMs = 1000L,
+              persistent = false
+            ),
+            nebflow.core.RestartNotice.BgTaskSnapshotEntry(
+              jobId = "job-other",
+              sessionId = "someone-else",
+              rootSessionId = "someone-else",
+              description = "unrelated",
+              kind = "local",
+              startedAtMs = 2000L,
+              persistent = false
+            )
+          )
+          deps = depsOf(fx.store, capture).copy(terminatedBgTasks = snap)
+          resumed <- RootSessionRevival.resumeAll(deps)
+          _ = assertEquals(resumed, List(s.id))
+          injections <- waitForInjections(capture, min = 1)
+          texts = visibleText(injections.head)
+          joined = texts.mkString("\n")
+          _ = assert(
+            joined.contains("该任务因重启终止") && joined.contains("job-bg-1"),
+            s"resumed session is told the bg task terminated by restart: $joined"
+          )
+          _ = assert(!joined.contains("job-other"), s"other sessions' bg tasks are not injected: $joined")
+          notes = restartNoteLines(texts)
+          _ = assertEquals(notes.size, 1, "the bg terminal line must not add a second Δ restart-fact line")
+        yield ()
+      }
+    }
+  }
+
   // ── unparked / 未知工具结局：recovered-after-crash 收尾腿 ────────────────
 
   test("GRR-8d 未知工具结局的悬挂尾部不自动续跑，boot 按 recovered-after-crash 如实收尾落盘（未配对 == 0）") {

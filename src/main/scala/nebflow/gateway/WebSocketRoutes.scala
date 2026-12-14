@@ -259,12 +259,31 @@ class WebSocketRoutes(
           // 让出的盘上形态）；普通冷启动只扫悬挂尾部——不得把用户手动 Interrupt 停掉的
           // 边界会话自动续回去。
           val hotRestartSuccessor = nebflow.core.hotrestart.SuccessorContext.get.isDefined
-          RootSessionRevival
-            .resumeAll(
-              RootSessionRevival.Deps(sessionStore, ensureRootAgent, waitingSubagentCalls),
-              includeBoundaryTail = hotRestartSuccessor
+          // B4 缺口③ + 裁定①：在重启通报腿 consume 之前**只读窥视**上一实例留下的
+          // 停机标记（parked/unparked 名单）与在途后台任务快照（被截断任务终态告知）。
+          // 后继 boot 的 parked 名单缺失/为空 ⇒ 干净边界尾一律按「不属名单」带截断行
+          // （宁可如实告知截断，不静默当 parked）。
+          (for
+            markerOpt <- nebflow.core.RestartNotice
+              .peekShutdownMarker(nebflow.shared.PathUtil.dataRoot)
+              .attempt
+              .map(_.toOption.flatten)
+            bgSnapshot <- nebflow.core.RestartNotice
+              .peekBgTasksInFlight(nebflow.shared.PathUtil.dataRoot, System.currentTimeMillis())
+              .attempt
+              .map(_.getOrElse(Nil))
+            parkedSessions =
+              if hotRestartSuccessor then Some(markerOpt.map(_.parked.toSet).getOrElse(Set.empty[String]))
+              else None
+            deps = RootSessionRevival.Deps(
+              sessionStore,
+              ensureRootAgent,
+              waitingSubagentCalls,
+              parkedSessions,
+              bgSnapshot
             )
-            .attempt
+            resumed <- RootSessionRevival.resumeAll(deps, includeBoundaryTail = hotRestartSuccessor)
+          yield resumed).attempt
             .flatMap:
               case Right(resumed) => logger.info(RootSessionRevival.summary(resumed)).as(resumed)
               case Left(e) =>

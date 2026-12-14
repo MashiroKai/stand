@@ -44,6 +44,18 @@ object RestartRecoveryNotice:
     notifiedRoots: List[String]
   )
 
+  /**
+   * B4 重启通报读数（本 boot 的续跑实测；跨通报全局口径，来源于
+   * `RootSessionRevival.lastBootCounts`）：接回会话数 / 截断工具调用数 / 留人工 bot 会话数。
+   * 每条 owner 根会话通报都携带这三项读数（GRR-14：「每 owner 根会话恰一条通报，含原因、
+   * 时间、接回数、截断数」）。
+   */
+  final case class ResumeReadout(
+    resumed: Int = 0,
+    truncatedToolCalls: Int = 0,
+    manualBotSessions: Int = 0
+  )
+
   def truncateTitle(raw: String, maxChars: Int = MaxDisplayTitleChars): String =
     val clean = Option(raw).getOrElse("").replaceAll("\\s+", " ").trim
     if clean.length <= maxChars then clean
@@ -153,7 +165,8 @@ object RestartRecoveryNotice:
     prevLastActiveAtMs: Option[Long],
     rootInterrupt: RootInterruptState,
     items: List[PendingItem],
-    killedBgTasks: List[RestartNotice.BgTaskSnapshotEntry]
+    killedBgTasks: List[RestartNotice.BgTaskSnapshotEntry],
+    readout: ResumeReadout = ResumeReadout()
   ): String =
     val sb = new StringBuilder
     sb.append("[系统通知 · 引擎已重启]\n")
@@ -162,6 +175,11 @@ object RestartRecoveryNotice:
     sb.append(s"- 重启原因：${cause.label}\n")
     sb.append(s"- 判定依据：${cause.evidence}\n")
     sb.append(s"- 根会话状态：${rootInterrupt.detail}\n")
+    // B4（裁定 ① + 验收补 A）：接回数 / 截断数 + 留人工 bot 会话数（GRR-14 逐条）
+    sb.append(
+      s"- 接回数：${readout.resumed} 个会话；截断数：${readout.truncatedToolCalls} 次工具调用（重启瞬间被截断，已如实标记）\n"
+    )
+    sb.append(s"- 留人工：${readout.manualBotSessions} 个 bot 会话（无出站去重，不自动续跑）\n")
 
     if killedBgTasks.nonEmpty then
       sb.append(s"\n### 上一实例被中断的后台任务（${killedBgTasks.size}）\n")
@@ -209,7 +227,8 @@ object RestartRecoveryNotice:
     actualNewPid: Long = ProcessHandle.current().pid(),
     hotRestartActive: Boolean = false,
     osBootTimeMsIo: IO[Option[Long]] = RestartNotice.currentOsBootTimeMs,
-    registryLookup: String => Option[DelegateRegistry.Record] = id => DelegateRegistry.find(id)
+    registryLookup: String => Option[DelegateRegistry.Record] = id => DelegateRegistry.find(id),
+    resumeReadout: ResumeReadout = ResumeReadout()
   )(
     notifyRoot: (String, String) => IO[Unit]
   ): IO[NoticeSummary] =
@@ -286,7 +305,8 @@ object RestartRecoveryNotice:
                 prevLastActiveAtMs = prevLastActiveAtMs,
                 rootInterrupt = rootInterrupt,
                 items = ownerItems,
-                killedBgTasks = ownerBg
+                killedBgTasks = ownerBg,
+                readout = resumeReadout
               )
               notifyRoot(rootSid, msg)
                 .handleErrorWith(e => logger.warn(s"[restart-notice] failed to notify root $rootSid: ${e.getMessage}"))

@@ -61,6 +61,8 @@ class HotRestartSpec extends CatsEffectSuite:
     os.remove.all(tempRoot / "restart")
     os.remove.all(tempRoot / "subagent-tasks")
     os.remove.all(tempRoot / "ws-f1")
+    os.remove.all(tempRoot / "shutdown-marker.json")
+    os.remove.all(tempRoot / "bg-tasks-inflight.json")
 
   override def afterEach(context: munit.AfterEach): Unit =
     HotRestart.resetForTest.unsafeRunSync()(using cats.effect.unsafe.implicits.global)

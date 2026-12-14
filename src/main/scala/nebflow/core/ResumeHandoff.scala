@@ -149,7 +149,14 @@ object ResumeHandoff:
      */
     restartNote: Option[String] = None,
     /** 断点台账读数一句（`RevivalCheckpoint.Facts.describe`；GRR-8 的「断点读数进上下文」）。 */
-    checkpointNote: Option[String] = None
+    checkpointNote: Option[String] = None,
+    /**
+     * B4 缺口③：干净边界尾续跑但不在上一实例 parked 名单内时必须携带的一行截断事实
+     * （[[TruncatedToolCallNoteText]]）。None = 在名单内（真 parked）或旧调用方。
+     */
+    truncationNote: Option[String] = None,
+    /** B4 裁定①：后台任务因重启终止的终态告知行（每个被截断任务一行，不占 `Δ` 领跑）。 */
+    extraNotes: List[String] = Nil
   ):
 
     /** True when the rolled-back transcript ends at a User/ToolResult boundary and can re-issue the model call directly. */
@@ -478,9 +485,25 @@ object ResumeHandoff:
       .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
     s"$RestartNoteLead engine restart (cause: ${causeWire(cause)}, at: $stamp) — completed steps will not be redone; continue from the breakpoint."
 
-  /** 把若干可选上下文行（重启事实 / 断点读数）与基础文案拼成注入文本（去空行）。 */
-  private def withNotes(notes: List[Option[String]], base: String): String =
-    (notes.flatten.map(_.trim).filter(_.nonEmpty) :+ base.trim).filter(_.nonEmpty).mkString("\n")
+  /**
+   * B4 缺口③：不属 parked 名单的干净边界尾续跑必须携带的一行事实（作者裁定原文）。
+   * 不能把「盘上停在更早的干净边界」静默当成 parked 续回——那意味着上次工具调用被
+   * 重启截断而模型看不见。
+   */
+  val TruncatedToolCallNoteText: String =
+    "上次有一个工具调用在重启时被截断，结果丢失 (a tool call was truncated when the engine restarted; its result is lost)."
+
+  /**
+   * B4 裁定①：后台任务因重启终止的终态告知（同一会话续跑时随上下文交付；恰好一行，
+   * 不以 `Δ` 领跑，保持「恰好一行重启事实」只由 [[restartNoteLine]] 产出）。
+   */
+  def bgTerminatedByRestartLine(jobId: String, description: String, kind: String, deviceName: String = ""): String =
+    val dev = if deviceName.trim.nonEmpty then s", device=${deviceName.trim}" else ""
+    s"[Background task terminated] \"$description\" (jobId=$jobId, kind=$kind$dev): 该任务因重启终止，结果丢失；如需继续请重新发起。"
+
+  /** 把若干上下文行（重启事实 / 断点读数 / 截断事实 / 后台任务终态）与基础文案拼成注入文本（去空行）。 */
+  private def withNotes(notes: List[String], base: String): String =
+    (notes.map(_.trim).filter(_.nonEmpty) :+ base.trim).filter(_.nonEmpty).mkString("\n")
 
   /**
    * **交接单生成单点**（纯函数；零 IO——transcript 由调用方读盘后传入）。
@@ -513,7 +536,11 @@ object ResumeHandoff:
      */
     restartNote: Option[String] = None,
     /** 断点台账读数一句（可核的「已完成到哪」；随同一注入消息交付）。 */
-    checkpointNote: Option[String] = None
+    checkpointNote: Option[String] = None,
+    /** B4 缺口③：不在 parked 名单内的干净边界尾截断事实行（可选）。 */
+    truncationNote: Option[String] = None,
+    /** B4 裁定①：后台任务因重启终止的终态告知行（可多条）。 */
+    extraNotes: List[String] = Nil
   ): Plan =
     val answered = answeredIds(transcript)
     val lastIdx = transcript.size - 1
@@ -523,7 +550,10 @@ object ResumeHandoff:
     val instr = Option(instruction).getOrElse("").trim
     val rNote = restartNote.map(_.trim).filter(_.nonEmpty)
     val cNote = checkpointNote.map(_.trim).filter(_.nonEmpty)
-    val noteBlocks = (rNote.toList ++ cNote.toList).map(ContentBlock.Text(_))
+    val tNote = truncationNote.map(_.trim).filter(_.nonEmpty)
+    val eNotes = extraNotes.map(_.trim).filter(_.nonEmpty)
+    val allNotes = List(rNote, cNote, tNote).flatten ++ eNotes
+    val noteBlocks = allNotes.map(ContentBlock.Text(_))
 
     // 例外：尾部悬空全部是合法 AskHost 调用（批前已落盘、等待 AskHostLedger 人工审批），
     // 保留无感工具边界等待 resolveAskHost 填入审批结果。
@@ -546,7 +576,9 @@ object ResumeHandoff:
         fallbackReason = None,
         repairedMidHistory = 0,
         restartNote = rNote,
-        checkpointNote = cNote
+        checkpointNote = cNote,
+        truncationNote = tNote,
+        extraNotes = eNotes
       )
     else
       val rb = rollbackToNormalBoundary(transcript)
@@ -557,7 +589,7 @@ object ResumeHandoff:
             if instr.nonEmpty then instr
             else if rb.kept.lastOption.exists(_.role == MessageRole.User) then ""
             else legacyText
-          withNotes(List(rNote, cNote), base)
+          withNotes(allNotes, base)
         Plan(
           transcript = rb.kept,
           pending = Nil,
@@ -571,7 +603,9 @@ object ResumeHandoff:
           rollbackSummary = Some(rb.summary),
           rollbackResult = Some(rb),
           restartNote = rNote,
-          checkpointNote = cNote
+          checkpointNote = cNote,
+          truncationNote = tNote,
+          extraNotes = eNotes
         )
       else
         val textToInject =
@@ -579,7 +613,7 @@ object ResumeHandoff:
             if instr.nonEmpty then instr
             else if rb.kept.lastOption.exists(_.role == MessageRole.User) && legacyText.isEmpty then ""
             else legacyText
-          withNotes(List(rNote, cNote), base)
+          withNotes(allNotes, base)
         Plan(
           transcript = rb.kept,
           pending = Nil,
@@ -593,7 +627,9 @@ object ResumeHandoff:
           rollbackSummary = None,
           rollbackResult = Some(rb),
           restartNote = rNote,
-          checkpointNote = cNote
+          checkpointNote = cNote,
+          truncationNote = tNote,
+          extraNotes = eNotes
         )
       end if
     end if
@@ -721,11 +757,20 @@ object ResumeHandoff:
     transcript: List[Message],
     cause: Cause = Cause.EngineRestart,
     restartNote: Option[String] = None,
-    checkpointNote: Option[String] = None
+    checkpointNote: Option[String] = None,
+    truncationNote: Option[String] = None,
+    extraNotes: List[String] = Nil
   ): Option[Plan] =
     if transcript.isEmpty then None
     else
-      val p = plan(transcript, cause, restartNote = restartNote, checkpointNote = checkpointNote)
+      val p = plan(
+        transcript,
+        cause,
+        restartNote = restartNote,
+        checkpointNote = checkpointNote,
+        truncationNote = truncationNote,
+        extraNotes = extraNotes
+      )
       if p.atToolBoundary && p.pending.nonEmpty && p.repairedMidHistory == 0 then Some(p) else None
 
   /** 干净边界 = 不在飞（B2 落盘确认的反面读数；判据仍走 [[inFlightPlan]] 单点）。 */
@@ -759,23 +804,30 @@ object ResumeHandoff:
     transcript: List[Message],
     cause: Cause = Cause.EngineRestart,
     restartNote: Option[String] = None,
-    checkpointNote: Option[String] = None
+    checkpointNote: Option[String] = None,
+    truncationNote: Option[String] = None,
+    extraNotes: List[String] = Nil
   ): Option[Plan] =
     if !atCleanToolBoundaryTail(transcript) then None
     else
       val rNote = restartNote.map(_.trim).filter(_.nonEmpty)
       val cNote = checkpointNote.map(_.trim).filter(_.nonEmpty)
+      val tNote = truncationNote.map(_.trim).filter(_.nonEmpty)
+      val eNotes = extraNotes.map(_.trim).filter(_.nonEmpty)
+      val allNotes = List(rNote, cNote, tNote).flatten ++ eNotes
       Some(
         Plan(
           transcript = transcript,
           pending = Nil,
           injectBlocks = None,
-          injectText = withNotes(List(rNote, cNote), ""),
+          injectText = withNotes(allNotes, ""),
           atToolBoundary = true,
           fallbackReason = Some("clean tool boundary tail — session yielded at the boundary"),
           repairedMidHistory = 0,
           restartNote = rNote,
-          checkpointNote = cNote
+          checkpointNote = cNote,
+          truncationNote = tNote,
+          extraNotes = eNotes
         )
       )
 

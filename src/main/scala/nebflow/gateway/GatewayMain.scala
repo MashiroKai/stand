@@ -1744,6 +1744,41 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"bg-task crash accounting failed: ${e.getMessage}")
                                                 )
+                                            // B4：上一实例后台任务的**处置**（只读窥视 bg-tasks-inflight.json，
+                                            // 不消费——稍后由 RestartRecoveryNotice.consumeKilledBgTasks 消费）：
+                                            //   - 本地 / 不可判别条目 ⇒ 面板终态展示行 interrupted-by-restart；
+                                            //   - 远端 kind=remote ⇒ 按 jobId+deviceName 只读探活：alive 重挂输出腿
+                                            //     （重新登记 remote 行，/bg-tasks/:jobId/remote-output 恢复可用），
+                                            //     对端已结束（alive=false）标 broken，不可达按 interrupted 如实呈现。
+                                            // fail-soft：异常只 WARN 不阻塞 boot。
+                                            val bgRestartDisposition: IO[Unit] =
+                                              (for
+                                                bootNow <- IO(System.currentTimeMillis())
+                                                snap <- nebflow.core.RestartNotice
+                                                  .peekBgTasksInFlight(PathUtil.dataRoot, bootNow)
+                                                _ <- IO.whenA(snap.nonEmpty)(IO {
+                                                  logger.infoSync(
+                                                    s"[bg-restart] ${snap.size} background task(s) were in flight when the previous instance stopped — restoring disposition (interrupted-by-restart / remote reattach)"
+                                                  )
+                                                })
+                                                _ <- IO.whenA(snap.nonEmpty)(
+                                                  nebflow.core.tools.BgTaskRegistry
+                                                    .restoreFromSnapshot(
+                                                      snap,
+                                                      probeRemote = e =>
+                                                        nebflow.core.tools.RemoteExecutor
+                                                          .probeRemoteBgStatus(e.deviceName, e.jobId)
+                                                          .map {
+                                                            case Right(alive) => Some(alive)
+                                                            case Left(_) => None
+                                                          }
+                                                          .handleErrorWith(_ => IO.pure(None: Option[Boolean]))
+                                                    )
+                                                    .void
+                                                )
+                                              yield ()).handleErrorWith(e =>
+                                                logger.warn(s"bg restart disposition failed: ${e.getMessage}")
+                                              )
                                             // N1 刀1（v3 §6/A2）：delegate 作用域 boot sweep——flow-maps/
                                             // 目录族扫描（已挂载项目 workspace ∪ general），有
                                             // Running/Interrupted 残留的作用域重挂宿主→同判据认领→慢段
@@ -2065,7 +2100,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> bgRestartDisposition *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源
@@ -3389,7 +3424,19 @@ object GatewayMain extends IOApp:
                                                                               bootId = bootId,
                                                                               currentStartedAtMs = procStartMs,
                                                                               actualNewPid = selfPid,
-                                                                              hotRestartActive = hotRestartActive
+                                                                              hotRestartActive = hotRestartActive,
+                                                                              // B4：本 boot 的续跑读数（接回 / 截断 / 留人工 bot）进通报
+                                                                              resumeReadout =
+                                                                                val c =
+                                                                                  nebflow.agent.RootSessionRevival.lastBootCounts
+                                                                                nebflow.agent.RestartRecoveryNotice
+                                                                                  .ResumeReadout(
+                                                                                    resumed = c.resumed,
+                                                                                    truncatedToolCalls =
+                                                                                      c.truncatedToolCalls,
+                                                                                    manualBotSessions =
+                                                                                      c.manualBotSessions
+                                                                                  )
                                                                             ) { (sid, msg) =>
                                                                               wsRoutesHolder match
                                                                                 case Some(wsRoutes) =>

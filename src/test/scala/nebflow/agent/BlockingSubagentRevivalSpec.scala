@@ -152,7 +152,11 @@ class BlockingSubagentRevivalSpec extends CatsEffectSuite:
     )
 
   /** 与 `BlockingSubagent` spawn 点写入的座位记录同形（B3/B4）。 */
-  private def seatRecord(childId: String, parentSid: String, cwd: String): nebflow.core.delegate.DelegateRegistry.Record =
+  private def seatRecord(
+    childId: String,
+    parentSid: String,
+    cwd: String
+  ): nebflow.core.delegate.DelegateRegistry.Record =
     nebflow.core.delegate.DelegateRegistry.Record(
       id = childId,
       executor = nebflow.core.executor.ExecutorRegistry.DefaultId,
@@ -201,11 +205,9 @@ class BlockingSubagentRevivalSpec extends CatsEffectSuite:
     }.flatten
 
   private def toolResultsOf(messages: List[Message]): List[ContentBlock.ToolResult] =
-    messages
-      .collect { case Message(MessageRole.User, Right(blocks), _, _, _, _) =>
-        blocks.collect { case r: ContentBlock.ToolResult => r }
-      }
-      .flatten
+    messages.collect { case Message(MessageRole.User, Right(blocks), _, _, _, _) =>
+      blocks.collect { case r: ContentBlock.ToolResult => r }
+    }.flatten
 
   // ── B0 纯函数 ──────────────────────────────────────────────────────────────
 
@@ -253,7 +255,10 @@ class BlockingSubagentRevivalSpec extends CatsEffectSuite:
           // 可续转录（delegate 复活腿的准入形态：非空 + 无未知工具结局）
           _ <- fx.sessionStore.saveMessagesForSession(
             child,
-            List(Message(MessageRole.User, Left("probe the workspace")), Message(MessageRole.Assistant, Left("partial work")))
+            List(
+              Message(MessageRole.User, Left("probe the workspace")),
+              Message(MessageRole.Assistant, Left("partial work"))
+            )
           )
           _ <- fx.sessionStore.flushPendingMessages
           // 资格闸（一字不改）+ delegate 复活腿
@@ -285,7 +290,9 @@ class BlockingSubagentRevivalSpec extends CatsEffectSuite:
             "no recovered-after-crash result is written for the revived child's call"
           )
           _ = assert(
-            !parentAfter.flatMap(_.content.toOption.getOrElse(Nil)).collect { case ContentBlock.Text(t) => t }
+            !parentAfter
+              .flatMap(_.content.toOption.getOrElse(Nil))
+              .collect { case ContentBlock.Text(t) => t }
               .mkString
               .contains("recovered-after-crash"),
             "no crash-settle text on the parent"

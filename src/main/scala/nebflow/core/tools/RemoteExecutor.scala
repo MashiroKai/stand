@@ -341,6 +341,32 @@ class RemoteExecutor(
   private[tools] def requestPeerCancel(deviceName: String, jobId: String): IO[Either[String, String]] =
     requestPeerCancel(deviceName, jobId, cancelLocalWait = true)
 
+  /**
+   * B4（GRR-12）：远端后台任务**只读探活**（经既有已鉴权通道下发 `BgStatus` 动作，
+   * 对端只答 `{jobId, alive}` 绝不取消/杀进程）。重启后继 boot 按 `jobId + deviceName`
+   * 对快照里的 remote 行分流：alive ⇒ 重挂输出腿；已结束（alive=false）⇒ 标 broken。
+   * Left = 探活失败/不可达（无法证明对端已结束——调用方按 interrupted 处理）。
+   */
+  private[tools] def probeRemoteBgStatus(deviceName: String, jobId: String): IO[Either[String, Boolean]] =
+    resolvePeerByName(deviceName).flatMap {
+      case None => IO.pure(Left(s"device '$deviceName' not found among peers (already unpaired/offline?)"))
+      case Some(peer) =>
+        executeViaBestPath(
+          peer,
+          "BgStatus",
+          JsonObject("jobId" -> jobId.asJson),
+          RemoteExecutor.BgStatusTimeout,
+          "",
+          kind = "bg-status"
+        ).map {
+          case Left(err) => Left(err.message)
+          case Right(out) =>
+            io.circe.parser.parse(out).toOption.flatMap(_.hcursor.get[Boolean]("alive").toOption) match
+              case Some(alive) => Right(alive)
+              case None => Left(s"unexpected BgStatus reply: ${out.take(160)}")
+        }
+    }
+
   private[tools] def requestPeerCancel(
     deviceName: String,
     jobId: String,
@@ -3068,6 +3094,9 @@ object RemoteExecutor:
   /** `GitGraph` 只读远端采集动作往返等待上限（fix/remote-git-graph-20261206）。 */
   val GitGraphTimeout: FiniteDuration = 30.seconds
 
+  /** `BgStatus` 只读探活动作往返等待上限（B4 GRR-12）：轻量控制帧，短档。 */
+  val BgStatusTimeout: FiniteDuration = 20.seconds
+
   /**
    * 本侧生命周期旗标摘除（下发对端前）：`run_in_background`（execute 分流已消费）
    * 与 `persistent`（本侧登记/等待集豁免/HTTP 豁免记账）不过线——对端按前台同步
@@ -3228,6 +3257,15 @@ object RemoteExecutor:
 
   /** Get the current instance, or None if neblink is not initialized. */
   def current: Option[RemoteExecutor] = instance
+
+  /**
+   * B4（GRR-12）：远端后台任务只读探活（公开包装；boot 处置腿调用）。未初始化
+   * （NebLink 关）⇒ Left（不可判别 ⇒ 调用方按 interrupted 如实呈现，不误标 broken）。
+   */
+  def probeRemoteBgStatus(deviceName: String, jobId: String): IO[Either[String, Boolean]] =
+    current match
+      case None => IO.pure(Left("remote executor not initialized (NebLink disabled?)"))
+      case Some(exec) => exec.probeRemoteBgStatus(deviceName, jobId)
 
   /**
    * 测试接缝（存量红清欠批 2026-10-30）：全量闸门单 JVM 内多套件经

@@ -1208,6 +1208,12 @@ private[gateway] object NeblinkRoutes:
                     case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
                     case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
                   }
+                case "BgStatus" =>
+                  // B4（GRR-12）远端后台任务只读探活：与 BgCancel 同表同安全面。
+                  nebflow.neblink.misc.BgStatusAction.handle(params).flatMap {
+                    case Right(json) => Ok(Json.obj("output" -> json.noSpaces.asJson))
+                    case Left(err) => Ok(Json.obj("error" -> err.asJson, "output" -> "".asJson))
+                  }
                 case "RevealPath" =>
                   // 对端「在所在设备的文件浏览器中定位」（pop-file-card-ctx 批
                   // 2026-12-01）：与 BgCancel 同表同安全面；收端两道闸（共享白名单 +
