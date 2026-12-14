@@ -10,7 +10,7 @@ package nebflow.core
 
 import cats.effect.IO
 import io.circe.{Encoder, Json, JsonObject}
-import nebflow.neblink.core.SenderBotIdentity
+import nebflow.neblink.core.{FriendCodecs, SenderBotIdentity}
 import nebflow.shared.*
 
 import java.nio.file.Path
@@ -433,6 +433,15 @@ trait FriendServicePort:
     body: String,
     senderBot: Option[SenderBotIdentity] = None
   ): IO[Either[String, String]]
+
+  /**
+   * 群聊 Bot 通道（group-bot 批2，2026-12-14，design §6）：`GET /api/my-group-bots`
+   * 名册对账面 —— 本账号名下全部 state 的群 Bot 行 + 鉴权 `selfUserId`。旧服务端
+   * 无该路由 ⇒ `Left`（GBP-SCN-025：调用方静默降级，不抛错、不写绑定）。
+   * 默认实现 = 未接线（离线 fake / 旧装配），与上方会话面缺省同律。
+   */
+  def myGroupBots: IO[Either[String, FriendCodecs.MyGroupBotsPage]] =
+    IO.pure(Left("my-group-bots unavailable"))
   def listFriends: IO[Either[String, FriendListResponse]]
 
   def listConversationEntries: IO[Either[String, List[SocialConversationEntry]]] =

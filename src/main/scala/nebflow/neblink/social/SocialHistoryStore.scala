@@ -6,6 +6,7 @@ import io.circe.parser.*
 import io.circe.syntax.*
 import nebflow.core.{SocialMentionHit, SocialMentionRef, SocialSearchMessageHit}
 import nebflow.neblink.core.*
+import nebflow.neblink.core.FriendCodecs.MyGroupBotRow
 import nebflow.neblink.core.FriendCodecs.given
 import nebflow.shared.{FriendSummary, GroupSummary, PathUtil, SocialMessageEntry, SocialMessageWindow}
 import org.slf4j.LoggerFactory
@@ -980,6 +981,49 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
         case Right(Some(names)) => names
         case _ => Map.empty[String, String]
       }
+
+  /**
+   * 群聊 Bot 批2（design §6）：`roster_group_bots` 缓存的**对账写面** —— 服务端
+   * 名册页（`GET /api/my-group-bots`，全部 state）为真源，本地整表替换（同一
+   * 写事务先清后插，缓存与服务端逐行一致）。本表唯一写者 = [[nebflow.neblink.social.GroupBotReconciler]]。
+   */
+  def upsertRosterGroupBots(rows: List[MyGroupBotRow]): IO[Either[SocialStoreError, Int]] =
+    withWrite { conn =>
+      val del = conn.createStatement()
+      try del.executeUpdate("DELETE FROM roster_group_bots")
+      finally del.close()
+      val ps = conn.prepareStatement(
+        """INSERT INTO roster_group_bots(
+          |  conversation_id, owner_user_id, bot_id, display_name, state,
+          |  host_device_id, created_ms, approved_ms, activated_ms, removed_ms, removed_by, synced_at
+          |) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          |""".stripMargin
+      )
+      try
+        val now = System.currentTimeMillis()
+        rows.foreach { r =>
+          ps.setString(1, r.conversationId)
+          ps.setString(2, r.ownerUserId)
+          ps.setString(3, r.botId)
+          ps.setString(4, r.displayName)
+          ps.setString(5, r.state)
+          r.hostDeviceId.map(_.trim).filter(_.nonEmpty) match
+            case Some(h) => ps.setString(6, h)
+            case None => ps.setNull(6, java.sql.Types.VARCHAR)
+          ps.setLong(7, r.createdAtMs)
+          ps.setNull(8, java.sql.Types.INTEGER)
+          ps.setNull(9, java.sql.Types.INTEGER)
+          ps.setNull(10, java.sql.Types.INTEGER)
+          r.removedBy match
+            case Some(b) => ps.setString(11, b)
+            case None => ps.setNull(11, java.sql.Types.VARCHAR)
+          ps.setLong(12, now)
+          ps.addBatch()
+        }
+        ps.executeBatch()
+        rows.size
+      finally ps.close()
+    }
 
   /**
    * 群聊 Bot 批2（design §7，GBP-SCN-017/019）：触发幂等台账的**记账面**。
