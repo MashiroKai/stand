@@ -1,34 +1,41 @@
-// recordingTranscriptTab.js — 录音面板批 2b：看板页签里的「录音文稿」页。
+// recordingTranscriptTab.js — 录音面板：看板页签里的「录音文稿」页（批 2b + 批 2c 审计补齐）。
 //
-// 页签机制与 projectTab.js / askEditReview.js 同源（canvas.js 无渲染器注册表）：
-// openTab(id, title, { type }) 只建一个空 pane + data-type 钩子，内容由本模块
-// 经 getTabPane(id) 自己画；刷新/重启后 canvas.js 重建 pane 并派发
-// `canvas-tab-restore`，本模块按 id 认领（否则恢复出来是空壳）。
+// 页签机制与 projectTab.js / askEditReview.js 同源：openTab(id, title, { type })
+// 只建空 pane + data-type 钩子，内容由本模块经 getTabPane(id) 自己画；刷新后
+// canvas.js 重建 pane 并派发 `canvas-tab-restore`，本模块按 id 认领。
 //
-// 页面内容：标题 + 状态读数（进行中显示进度与预计剩余）+ 说话人分块正文
-// （说话人名 · 时间戳）+ 动作组（导出 / 交给智能体 / 重试 / 取消 / 删除）。
-// 「交给智能体」复用统一转发弹窗（forwardPicker.js）——录音转写作为一条可转发
-// 数据源，整理要求取导出腿给的 suggestedPrompt。
+// 页面结构（示意 v2 画面 b）：
+//   · 头：标题 + 状态读数（进行中进度）；右上纯图标动作胶囊组（说话人与声纹 /
+//     术语表 / 导出，按录音能力裁剪：不支持声纹只显示「说话人」，不支持术语表不出
+//     「术语表」）
+//   · 播放条（引擎给了时间戳才有）：点文稿里任意一句，音频跳到那一句
+//    · 说话人胶囊：点开改名 + 同一张卡里顺手登记声纹；绿勾 = 已登记声纹
+//   · 正文 turn 列表（头像 + 名字 + 时间 + 文本）
+//   · 右下蓝宝石主按钮「交给智能体」（走统一转发弹窗）
+// 「交给智能体」复用统一转发弹窗（forwardPicker.js）：导出件 = 带说话人和时间戳的
+// Markdown 文件（在对话里是一张文件卡）+ 可改可关的整理要求 + 当前项目术语表。
 
 import { t } from '../i18n.js';
-import { escapeHtml } from '../utils.js';
+import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
-import { openTab, getTabPane, closeTab } from '../canvas.js';
+import { openTab, getTabPane, closeTab, updateBrowserTabMeta } from '../canvas.js';
 import {
   getRecording, exportRecording, retryRecording, cancelRecording, deleteRecording,
-  listVoiceprints, subscribeRecordingUpdates, RecordingApiError,
+  renameSpeakers, registerVoiceprint, listVoiceprints, subscribeRecordingUpdates, RecordingApiError,
 } from './recordingApi.js';
 import {
   recordStatusView, recordMetaParts, progressView, transcriptBlocks, transcriptPlainText,
-  forwardSourceOf, formatClock,
+  forwardSourceOf, formatClock, speakerDisplayName, speakerLabelsOf, audioUrlOf,
+  playableAudioUrl, revokePlayableAudioUrl,
 } from './recordingPanelCore.js';
 import { errorView } from './recordingApiCore.js';
+import { toggleHTML, setToggleState } from '../toggle.js';
 
 const TAB_PREFIX = 'recording:';
 const PANE_ID = 'recording-doc';
 
-/** 每份录音的页面状态：详情、导出结果、本地动作错误、进行中的动作。 */
-/** @type {Map<string, {detail: any, loading: boolean, loadError: any, exported: any, busy: string, actionError: any}>} */
+/** 每份录音的页面状态（同一录音一个页签）。 */
+/** @type {Map<string, any>} */
 const pages = new Map();
 
 function tabIdOf(recordingId) {
@@ -40,8 +47,9 @@ function recordingIdOf(tabId) {
   return s.startsWith(TAB_PREFIX) ? s.slice(TAB_PREFIX.length) : '';
 }
 
-/** 声纹 id → 声纹名（autoNamedBy 只给 id，界面显示人名；取一次全量缓存）。 */
+/** 声纹 id → 声纹名；以及最小语音时长（登记卡 hint 用）。 */
 let vpNames = {};
+let vpMinS = 0;
 let vpNamesLoading = null;
 
 /** @returns {Promise<Record<string, string>>} */
@@ -56,26 +64,244 @@ function ensureVpNames() {
           if (id) map[id] = String(vp?.name || '');
         }
         vpNames = map;
+        vpMinS = Number(body?.minSpeechS) || 0;
         return map;
       })
       .catch(() => {
-        vpNamesLoading = null; // 网络抖动：下次打开再试
+        vpNamesLoading = null;
         return {};
       });
   }
   return vpNamesLoading;
 }
 
+async function refreshVpNames() {
+  vpNamesLoading = null;
+  await ensureVpNames();
+}
+
 function pageState(id) {
   let st = pages.get(id);
   if (!st) {
-    st = { detail: null, loading: false, loadError: null, exported: null, busy: '', actionError: null };
+    st = {
+      detail: null, loading: false, loadError: null, exported: null, busy: '', actionError: null,
+      notice: '', sheet: null, termsOpen: false, playing: false, activeIdx: -1,
+      audio: null, audioUrl: '',
+    };
     pages.set(id, st);
   }
   return st;
 }
 
-/** 状态读数 + 进度（进行中时）。 */
+function initialOf(name) {
+  const s = String(name || '').trim();
+  return s ? s.charAt(0).toUpperCase() : '?';
+}
+
+// ── 音频播放条 ──────────────────────────────────────────────────────────────
+
+function hasPlayer(detail) {
+  if (!detail) return false;
+  const st = recordStatusView(detail);
+  if (st.running || st.errorCode) return false;
+  if (!audioUrlOf(detail)) return false;
+  const caps = detail.capabilities && typeof detail.capabilities === 'object' ? detail.capabilities : null;
+  return !caps || caps.timestamps !== false;
+}
+
+function destroyAudio(id) {
+  const st = pageState(id);
+  if (st.audio) {
+    try { st.audio.pause(); } catch { /* 已卸载 */ }
+  }
+  revokePlayableAudioUrl(st.audioSrc);
+  st.audio = null;
+  st.audioUrl = '';
+  st.audioSrc = '';
+  st.audioToken = (st.audioToken || 0) + 1;
+  st.playing = false;
+  st.activeIdx = -1;
+}
+
+async function ensureAudio(id) {
+  const st = pageState(id);
+  const d = st.detail;
+  if (!d || !hasPlayer(d)) {
+    if (st.audio) destroyAudio(id);
+    return;
+  }
+  const url = audioUrlOf(d);
+  if ((st.audio && st.audioUrl === url) || (st.audioPending === url)) return;
+  destroyAudio(id);
+  st.audioUrl = url;
+  st.audioPending = url;
+  const token = st.audioToken;
+  const src = await playableAudioUrl(url);
+  if (token !== st.audioToken || pageState(id) !== st || st.audioUrl !== url) {
+    revokePlayableAudioUrl(src);
+    return;
+  }
+  st.audioPending = '';
+  st.audioSrc = src;
+  try {
+    st.audio = new Audio(src);
+  } catch {
+    st.audio = null;
+    return;
+  }
+  st.audio.preload = 'metadata';
+  st.audio.addEventListener('timeupdate', () => {
+    updatePlayerProgress(id);
+    updateHighlight(id);
+  });
+  st.audio.addEventListener('play', () => { st.playing = true; paintPlayer(id); });
+  st.audio.addEventListener('pause', () => { st.playing = false; paintPlayer(id); });
+  st.audio.addEventListener('ended', () => {
+    st.playing = false;
+    st.activeIdx = -1;
+    paintPlayer(id);
+    updateHighlight(id);
+  });
+  paintPlayer(id);
+}
+
+function audioDurationOf(st) {
+  const a = st.audio;
+  if (a && Number.isFinite(a.duration) && a.duration > 0) return a.duration;
+  return Number(st.detail?.durationS) || 0;
+}
+
+function playerInnerHtml(st) {
+  const dur = audioDurationOf(st);
+  const cur = st.audio ? Number(st.audio.currentTime) || 0 : 0;
+  const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+  const label = st.playing ? t('recording.mobile.pauseAria') : t('recording.mobile.playAria');
+  return `<button type="button" class="recording-doc-play" data-recording-act="play" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${statusIcon(st.playing ? 'pause' : 'play', 16)}</button>`
+    + `<button type="button" class="recording-doc-wave" data-recording-act="seek" title="${escapeHtml(t('recording.mobile.seekAria'))}" aria-label="${escapeHtml(t('recording.mobile.seekAria'))}">`
+    + `<span class="recording-doc-wave-fill" style="width:${pct.toFixed(1)}%"></span></button>`
+    + `<span class="recording-doc-time" data-rec-time>${escapeHtml(formatClock(cur))} / ${escapeHtml(formatClock(dur))}</span>`;
+}
+
+function paneOf(id) {
+  const pane = getTabPane(tabIdOf(id));
+  return pane && pane.isConnected ? pane : null;
+}
+
+function paintPlayer(id) {
+  const pane = paneOf(id);
+  if (!pane) return;
+  const host = pane.querySelector('[data-rec-player]');
+  if (!host) return;
+  setHtmlTree(host, playerInnerHtml(pageState(id)));
+}
+
+function updatePlayerProgress(id) {
+  const pane = paneOf(id);
+  if (!pane) return;
+  const st = pageState(id);
+  const dur = audioDurationOf(st);
+  const cur = st.audio ? Number(st.audio.currentTime) || 0 : 0;
+  const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+  const fill = pane.querySelector('[data-rec-player] .recording-doc-wave-fill');
+  if (fill instanceof HTMLElement) fill.style.width = `${pct.toFixed(1)}%`;
+  const time = pane.querySelector('[data-rec-player] [data-rec-time]');
+  if (time) time.textContent = `${formatClock(cur)} / ${formatClock(dur)}`;
+}
+
+function activeTurnOf(blocks, tNow) {
+  let idx = -1;
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (Number(blocks[i]?.startS || 0) <= tNow) idx = i;
+    else break;
+  }
+  return idx;
+}
+
+function updateHighlight(id, tOverride) {
+  const pane = paneOf(id);
+  if (!pane) return;
+  const st = pageState(id);
+  if (!st.detail) return;
+  const blocks = transcriptBlocks(st.detail, vpNames);
+  const tNow = typeof tOverride === 'number' ? tOverride : (st.audio ? (Number(st.audio.currentTime) || 0) : -1);
+  const next = st.audio ? activeTurnOf(blocks, tNow) : -1;
+  st.activeIdx = next;
+  // 不按 activeIdx 短路：正文重绘会换掉节点，类名要重新落到当前句上。
+  const on = next >= 0 ? pane.querySelector(`.recording-doc-turn[data-rec-turn="${next}"]`) : null;
+  const had = on ? on.classList.contains('is-on') : false;
+  for (const node of pane.querySelectorAll('.recording-doc-turn.is-on')) {
+    if (node !== on) node.classList.remove('is-on');
+  }
+  if (on) {
+    on.classList.add('is-on');
+    if (!had && st.audio && !st.audio.paused && typeof on.scrollIntoView === 'function') {
+      on.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+}
+
+function togglePlay(id) {
+  const st = pageState(id);
+  if (!st.audio) return;
+  if (st.audio.paused) {
+    const p = st.audio.play();
+    if (p && typeof p.catch === 'function') p.catch(() => { /* 浏览器拒绝：保持暂停态 */ });
+  } else {
+    st.audio.pause();
+  }
+}
+
+function seekTo(id, startS) {
+  const st = pageState(id);
+  const s = Number(startS) || 0;
+  if (st.audio) {
+    try { st.audio.currentTime = s; } catch { /* 元数据未就绪：先高亮，就绪后再跳 */ }
+    if (st.audio.paused) {
+      const p = st.audio.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  }
+  // 点句立刻把高亮落到这一句（音频就绪前也有反馈）。
+  updateHighlight(id, s);
+}
+
+function seekByClick(id, el, ev) {
+  const st = pageState(id);
+  if (!st.audio || !st.detail) return;
+  const dur = audioDurationOf(st);
+  if (!(dur > 0)) return;
+  const rect = el.getBoundingClientRect();
+  const clientX = ev && typeof ev.clientX === 'number' ? ev.clientX : rect.left + rect.width / 2;
+  const ratio = rect.width > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0;
+  try { st.audio.currentTime = ratio * dur; } catch { /* ignore */ }
+}
+
+// ── 渲染 ────────────────────────────────────────────────────────────────────
+
+function capsOf(detail) {
+  const c = detail?.capabilities;
+  return c && typeof c === 'object' ? c : null;
+}
+
+/** 右上纯图标动作胶囊组（标注 7）：按引擎能力裁剪。 */
+function toolsHtml(detail) {
+  if (!detail) return '';
+  const caps = capsOf(detail);
+  const labels = speakerLabelsOf(detail);
+  const showSpeakers = caps ? caps.diarization !== false : labels.length > 0;
+  const showTerms = !caps || caps.terms !== false;
+  const st = pageState(String(detail.id || ''));
+  const buttons = [];
+  if (showSpeakers) {
+    buttons.push(`<button type="button" class="recording-doc-tool" data-recording-act="voiceprints" title="${escapeHtml(t('recording.mobile.voiceprintsBtn'))}" aria-label="${escapeHtml(t('recording.mobile.voiceprintsBtn'))}">${statusIcon('users', 18)}</button>`);
+  }
+  if (showTerms) {
+    buttons.push(`<button type="button" class="recording-doc-tool${st.termsOpen ? ' is-on' : ''}" data-recording-act="terms" aria-pressed="${st.termsOpen ? 'true' : 'false'}" title="${escapeHtml(t('recording.doc.termsBtn'))}" aria-label="${escapeHtml(t('recording.doc.termsBtn'))}">${statusIcon('book-open', 18)}</button>`);
+  }
+  buttons.push(`<button type="button" class="recording-doc-tool" data-recording-act="export" title="${escapeHtml(t('recording.doc.exportBtn'))}" aria-label="${escapeHtml(t('recording.doc.exportBtn'))}">${statusIcon('download', 18)}</button>`);
+  return `<div class="recording-doc-tools" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">${buttons.join('')}</div>`;
+}
+
 function statusLineHtml(summary) {
   const st = recordStatusView(summary);
   const pv = progressView(summary);
@@ -94,7 +320,6 @@ function statusLineHtml(summary) {
   return `<div class="recording-doc-status recording-tone--${st.tone}">${escapeHtml(label)}</div>${progress}`;
 }
 
-/** 元信息行（时长 · 说话人 · 段数 · 引擎 · 转写于）。 */
 function metaLineHtml(summary) {
   const m = recordMetaParts(summary);
   const parts = [];
@@ -105,22 +330,44 @@ function metaLineHtml(summary) {
   return parts.join(' · ');
 }
 
-/** 正文（说话人分块 + 时间戳）；无正文时按状态给出提示。 */
-function bodyHtml(detail) {
+/** 说话人胶囊行（标注 9）：绿勾 = 已登记声纹；点开改名 + 登记声纹卡。 */
+function chipsHtml(detail) {
+  const caps = capsOf(detail);
+  if (caps && caps.diarization === false) return '';
+  const labels = speakerLabelsOf(detail);
+  if (!labels.length) return '';
+  const auto = detail?.autoNamedBy && typeof detail.autoNamedBy === 'object' ? detail.autoNamedBy : {};
+  return `<div class="recording-doc-chips" role="group" aria-label="${escapeHtml(t('recording.voiceprint.speakerLabel'))}">`
+    + labels.map((label) => {
+      const name = speakerDisplayName(detail, label, vpNames) || t('recording.doc.unknownSpeaker');
+      const registered = !!auto[label];
+      return `<button type="button" class="recording-doc-chip" data-rec-chip="${escapeHtml(label)}">`
+        + `<span class="recording-doc-av" aria-hidden="true">${escapeHtml(initialOf(name))}</span>`
+        + `<span class="recording-doc-chip-name">${escapeHtml(name)}</span>`
+        + (registered ? statusIcon('check', 13, 'recording-doc-chip-vp') : '')
+        + `</button>`;
+    }).join('')
+    + `</div>`;
+}
+
+/** 正文（说话人分块 + 时间戳）；可播时每句是按钮（点句跳播）。 */
+function bodyHtml(id, detail) {
   const summary = detail || {};
   const st = recordStatusView(summary);
   if (st.running) {
     return `<div class="recording-doc-note">${escapeHtml(t('recording.doc.runningNote'))}</div>`;
   }
-  if (st.errorCode) {
-    const notGranted = st.errorCode === 'SERVICE_NOT_GRANTED' || /45000030/.test(st.errorMessage);
+  if (st.errorCode || st.errorMessage) {
+    const ev = errorView({ code: st.errorCode, message: st.errorMessage });
+    const title = ev.through ? t('recording.doc.failedTitle') : t(ev.titleKey);
+    const hint = notGrantedOf(st)
+      ? t('recording.doc.errNotGrantedHint')
+      : (ev.hintKey ? t(ev.hintKey) : t('recording.doc.errGenericHint'));
     return `<div class="recording-doc-error" role="alert">`
       + `<div class="recording-doc-error-title">${escapeHtml(t('recording.doc.failedTitle'))}</div>`
-      + `<div class="recording-doc-error-code">${escapeHtml(t('recording.list.errorLine', { code: st.errorCode }))}</div>`
-      + `<div class="recording-doc-error-reason">${escapeHtml(st.errorMessage)}</div>`
-      + `<div class="recording-doc-error-hint">${escapeHtml(
-        notGranted ? t('recording.doc.errNotGrantedHint') : t('recording.doc.errGenericHint'),
-      )}</div>`
+      + `<div class="recording-doc-error-code">${escapeHtml(title)}${st.errorCode ? ` · ${escapeHtml(t('recording.list.errorLine', { code: st.errorCode }))}` : ''}</div>`
+      + `<div class="recording-doc-error-reason">${escapeHtml(st.errorMessage || '')}</div>`
+      + `<div class="recording-doc-error-hint">${escapeHtml(hint)}</div>`
       + `</div>`;
   }
   const blocks = transcriptBlocks(summary, vpNames);
@@ -130,64 +377,149 @@ function bodyHtml(detail) {
   const head = summary.truncated
     ? `<div class="recording-doc-warn">${escapeHtml(t('recording.doc.truncatedWarn'))}</div>`
     : '';
-  return head + blocks.map((b) => `<section class="recording-doc-block">`
-    + `<header class="recording-doc-block-head">`
-    + `<span class="recording-doc-speaker">${escapeHtml(b.name || b.speaker || t('recording.doc.unknownSpeaker'))}</span>`
-    + `<span class="recording-doc-at">${escapeHtml(b.at)}</span>`
-    + `</header>`
-    + `<p class="recording-doc-text">${escapeHtml(b.text)}</p>`
-    + `</section>`).join('');
+  const playable = hasPlayer(detail);
+  const st0 = pageState(id);
+  const q = String(st0.query || '').trim().toLowerCase();
+  const turns = blocks.map((b, idx) => {
+    if (q && !String(b.text || '').toLowerCase().includes(q) && !String(b.name || '').toLowerCase().includes(q)) return '';
+    const name = b.name || b.speaker || t('recording.doc.unknownSpeaker');
+    const cls = `recording-doc-turn${idx === st0.activeIdx ? ' is-on' : ''}`;
+    const inner = `<span class="recording-doc-av" aria-hidden="true">${escapeHtml(initialOf(name))}</span>`
+      + `<span class="recording-doc-turn-body">`
+      + `<span class="recording-doc-turn-head"><span class="recording-doc-turn-name">${escapeHtml(name)}</span>`
+      + `<span class="recording-doc-turn-at">${escapeHtml(String(b.at || ''))}</span></span>`
+      + `<span class="recording-doc-turn-text">${escapeHtml(String(b.text || ''))}</span>`
+      + `</span>`;
+    if (playable) {
+      return `<button type="button" class="${cls} is-seek" data-rec-turn="${idx}" data-rec-start="${escapeHtml(String(b.startS ?? 0))}">${inner}</button>`;
+    }
+    return `<div class="${cls}">${inner}</div>`;
+  }).join('');
+  return head + `<div class="recording-doc-turns" data-rec-turns>${turns}</div>`;
 }
 
-/** 动作组（.ds-btn-row：并排文本钮的共享族，等距/玻璃壳/nowrap 全由族给）。 */
-function actionsHtml(summary) {
-  const st = recordStatusView(summary);
-  const buttons = [];
-  if (st.running) {
-    buttons.push(`<button type="button" class="ds-btn-row__item" data-recording-act="cancel">${escapeHtml(t('recording.doc.cancelBtn'))}</button>`);
-  } else {
-    buttons.push(`<button type="button" class="ds-btn-row__item" data-recording-act="export">${escapeHtml(t('recording.doc.exportBtn'))}</button>`);
-    buttons.push(`<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-recording-act="forward">${escapeHtml(t('recording.doc.forwardBtn'))}</button>`);
-    buttons.push(`<button type="button" class="ds-btn-row__item" data-recording-act="retry">${escapeHtml(t('recording.doc.retryBtn'))}</button>`);
-    buttons.push(`<button type="button" class="ds-btn-row__item" data-recording-act="delete">${escapeHtml(t('recording.doc.deleteBtn'))}</button>`);
-  }
-  return `<div class="ds-btn-row recording-doc-actions" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">${buttons.join('')}</div>`;
+function notGrantedOf(st) {
+  return st.errorCode === 'SERVICE_NOT_GRANTED' || /45000030/.test(String(st.errorMessage || ''));
 }
 
-/** 面板整页 HTML。 */
+/** 术语表面板（右上「术语表」钮展开；读的是导出腿返回的项目术语表）。 */
+function termsHtml(st) {
+  if (!st.termsOpen) return '';
+  const terms = Array.isArray(st.exported?.terms) ? st.exported.terms : [];
+  const body = terms.length
+    ? terms.map((tm) => `<div class="recording-term-row"><span class="recording-term-name">${escapeHtml(String(tm?.name || ''))}</span>`
+      + `<span class="recording-term-summary">${escapeHtml(String(tm?.summary || ''))}</span></div>`).join('')
+    : `<div class="recording-doc-note">${escapeHtml(t('recording.doc.termsEmpty'))}</div>`;
+  return `<div class="recording-terms-box" role="region" aria-label="${escapeHtml(t('recording.doc.termsTitle'))}">`
+    + `<div class="recording-terms-title">${escapeHtml(t('recording.doc.termsTitle'))}</div>${body}</div>`;
+}
+
+/** 说话人卡（改名 + 登记声纹）：桌面居中玻璃小卡，挂在 pane 内。 */
+function sheetHtml(id) {
+  const st = pageState(id);
+  const sh = st.sheet;
+  if (!sh) return '';
+  const detail = st.detail || {};
+  const profiles = Array.isArray(detail.speakerProfiles) ? detail.speakerProfiles : [];
+  const profile = profiles.find((p) => String(p?.speaker || '') === sh.label) || null;
+  const hint = t('recording.mobile.vpRegisterNote', {
+    time: formatClock(Number(profile?.speechS) || 0),
+    min: formatClock(Number(vpMinS) || 0),
+  });
+  const err = sh.error
+    ? `<div class="recording-vp-error" role="alert">${escapeHtml(String(sh.error.message || ''))}</div>`
+    : '';
+  return `<div class="recording-doc-sheetwrap" data-rec-sheetwrap>`
+    + `<div class="recording-speaker-card nf-glass" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.doc.speakerTitle'))}">`
+    + `<div class="recording-speaker-title">${escapeHtml(t('recording.doc.speakerTitle'))}</div>`
+    + `<div class="recording-speaker-row">`
+    + `<span class="recording-doc-av" aria-hidden="true">${escapeHtml(initialOf(sh.name || sh.label))}</span>`
+    + `<input class="nf-field recording-speaker-name" type="text" value="${escapeHtml(sh.name || '')}" aria-label="${escapeHtml(t('recording.doc.speakerTitle'))}" autocomplete="off" spellcheck="false">`
+    + `</div>`
+    + (profile
+      ? `<div class="recording-speaker-tog"><span>${escapeHtml(t('recording.mobile.vpToggle'))}</span>`
+        + `${toggleHTML({ on: sh.register === true, label: t('recording.mobile.vpToggle'), attrs: 'data-recording-act="vp-toggle"' })}</div>`
+        + `<div class="recording-speaker-note">${escapeHtml(hint)}</div>`
+      : '')
+    + err
+    + `<div class="ds-btn-row recording-speaker-actions">`
+    + `<button type="button" class="ds-btn-row__item" data-recording-act="sheet-cancel">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
+    + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-recording-act="sheet-save"${sh.busy ? ' disabled' : ''}>${escapeHtml(t('recording.voiceprint.saveBtn'))}</button>`
+    + `</div></div></div>`;
+}
+
+function primaryFabHtml(detail) {
+  if (!detail) return '';
+  const st = recordStatusView(detail);
+  const blocks = transcriptBlocks(detail, vpNames);
+  const canRead = !st.running && !st.errorCode;
+  if (!st.running && !(canRead && blocks.length > 0)) return '';
+  const label = st.running ? t('recording.doc.cancelBtn') : t('recording.doc.forwardBtn');
+  const icon = st.running ? 'x' : 'forward';
+  return `<div class="recording-doc-fabwrap">`
+    + `<button type="button" class="recording-doc-fab" data-recording-act="${st.running ? 'cancel' : 'forward'}">`
+    + `${statusIcon(icon, 18)}<span>${escapeHtml(label)}</span></button></div>`;
+}
+
+/** 面板整页 HTML（pane 里两件：可滚正文 + 右下主按钮）。 */
 function pageHtml(id) {
   const st = pageState(id);
   const detail = st.detail;
   const title = String(detail?.title || t('recording.doc.title'));
   const head = `<div class="recording-doc-head">`
-    + `<div class="recording-doc-title-row">`
+    + `<div class="recording-doc-headrow">`
+    + `<div class="recording-doc-title-wrap">`
     + `<h2 class="recording-doc-title">${escapeHtml(title)}</h2>`
-    + `${detail ? statusLineHtml(detail) : ''}`
-    + `</div>`
     + `<div class="recording-doc-meta">${escapeHtml(detail ? metaLineHtml(detail) : '')}</div>`
+    + `</div>`
+    + `${toolsHtml(detail)}`
+    + `</div>`
+    + `${detail ? statusLineHtml(detail) : ''}`
     + `</div>`;
+  const fab = primaryFabHtml(detail);
   if (st.loading && !detail) {
-    return `<div class="recording-doc" id="${PANE_ID}">${head}<div class="recording-doc-note">${escapeHtml(t('recording.doc.loading'))}</div></div>`;
+    return `<div class="recording-pane"><div class="recording-doc cv-safe-pad" id="${PANE_ID}">${head}<div class="recording-doc-note">${escapeHtml(t('recording.doc.loading'))}</div></div>${fab}</div>`;
   }
   if (st.loadError && !detail) {
-    return `<div class="recording-doc" id="${PANE_ID}">${head}`
+    return `<div class="recording-pane"><div class="recording-doc cv-safe-pad" id="${PANE_ID}">${head}`
       + `<div class="recording-doc-error" role="alert"><div class="recording-doc-error-title">${escapeHtml(t('recording.doc.loadFailedTitle'))}</div>`
       + `<div class="recording-doc-error-code">${escapeHtml(t('recording.list.errorLine', { code: String(st.loadError.code || '') }))}</div>`
-      + `<div class="recording-doc-error-reason">${escapeHtml(String(st.loadError.message || ''))}</div></div></div>`;
+      + `<div class="recording-doc-error-reason">${escapeHtml(String(st.loadError.message || ''))}</div></div></div></div>`;
   }
   const actionError = st.actionError
     ? `<div class="recording-doc-error" role="alert"><div class="recording-doc-error-code">${escapeHtml(
       t('recording.list.errorLine', { code: String(st.actionError.code || '') }),
     )}</div><div class="recording-doc-error-reason">${escapeHtml(String(st.actionError.message || ''))}</div></div>`
     : '';
+  const notice = st.notice
+    ? `<div class="recording-doc-note">${escapeHtml(String(st.notice))}</div>`
+    : '';
   const exported = st.exported
     ? `<div class="recording-doc-exported">${escapeHtml(t('recording.doc.exportedLine', { path: String(st.exported.markdownPath || '') }))}</div>`
     : '';
-  return `<div class="recording-doc cv-safe-pad" id="${PANE_ID}">`
+  const player = detail && hasPlayer(detail)
+    ? `<div class="recording-doc-player" role="group" data-rec-player>${playerInnerHtml(st)}</div>`
+    : '';
+  const chips = detail ? chipsHtml(detail) : '';
+  const retryRow = detail && !recordStatusView(detail).running
+    ? `<div class="ds-btn-row recording-doc-actions" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">`
+      + `<button type="button" class="ds-btn-row__item" data-recording-act="retry">${escapeHtml(t('recording.doc.retryBtn'))}</button>`
+      + `<button type="button" class="ds-btn-row__item" data-recording-act="delete">${escapeHtml(
+        armedDelete.has(id) ? t('recording.doc.deleteConfirmBtn') : t('recording.doc.deleteBtn'))}</button>`
+      + `</div>`
+    : '';
+  return `<div class="recording-pane">`
+    + `<div class="recording-doc cv-safe-pad" id="${PANE_ID}">`
     + head
-    + actionsHtml(detail || {})
-    + actionError + exported
-    + `<div class="recording-doc-body">${bodyHtml(detail || {})}</div>`
+    + player
+    + chips
+    + actionError + notice + exported
+    + termsHtml(st)
+    + retryRow
+    + `<div class="recording-doc-body">${bodyHtml(id, detail || {})}</div>`
+    + `</div>`
+    + `${fab}`
+    + `${sheetHtml(id)}`
     + `</div>`;
 }
 
@@ -198,12 +530,9 @@ function paint(id) {
   if (!pane || !pane.isConnected) return;
   const st = pageState(id);
   const title = String(st.detail?.title || t('recording.doc.title'));
-  // 页签标题跟随录音标题（画布标签条 = 用户可见的身份）。
-  if (title) {
-    const label = document.querySelector(`.canvas-tab[data-tab-id="${tabId}"] .canvas-tab-label`);
-    if (label && label.textContent !== title) label.textContent = title;
-  }
+  if (title) updateBrowserTabMeta(tabId, { title }); // 居中标题胶囊 + 标签同步
   setHtmlTree(pane, pageHtml(id));
+  updateHighlight(id);
 }
 
 /** 读详情（打开 / 状态翻转后重取）。 */
@@ -213,16 +542,24 @@ async function loadDetail(id) {
   st.loadError = null;
   paint(id);
   try {
-    // 传输层已经摊平信封：getRecording 回的就是 recording 本体（不是 {recording}）。
     const [detail] = await Promise.all([getRecording(id), ensureVpNames()]);
     st.detail = detail || null;
+    if (st.detail && String(st.detail.status || '') === 'completed') markSeen(id);
   } catch (err) {
     const e = /** @type {any} */ (err);
     st.loadError = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
   } finally {
     st.loading = false;
     paint(id);
+    ensureAudio(id);
   }
+}
+
+/** 打开过（转写完成）= 已看过：活动栏数字丸减一（侧栏模块动态 import，避免循环边）。 */
+function markSeen(id) {
+  void import('./recordingSidebar.js')
+    .then((m) => { if (typeof m.markRecordingSeen === 'function') m.markRecordingSeen(id); })
+    .catch(() => {});
 }
 
 /**
@@ -239,11 +576,14 @@ export function openRecordingTab(id) {
   if (!entry) return null;
   paint(recId);
   if (!pageState(recId).detail) void loadDetail(recId);
+  else ensureAudio(recId);
   return entry;
 }
 
-/** 导出 markdown（POST export）：成功把路径与全文留在页面状态里（转发腿复用）。 */
-async function runExport(id) {
+// ── 动作 ────────────────────────────────────────────────────────────────────
+
+/** 导出 markdown：POST export；成功把路径与全文留在页面状态里（转发腿复用）。 */
+async function runExport(id, { download = false } = {}) {
   const st = pageState(id);
   st.busy = 'export';
   st.actionError = null;
@@ -254,7 +594,10 @@ async function runExport(id) {
       markdownPath: String(body.markdownPath || ''),
       markdown: String(body.markdown || ''),
       suggestedPrompt: String(body.suggestedPrompt || ''),
+      terms: Array.isArray(body.terms) ? body.terms : [],
+      fileCard: body.fileCard && typeof body.fileCard === 'object' ? body.fileCard : null,
     };
+    if (download) downloadMarkdown(st.exported, String(st.detail?.title || ''));
   } catch (err) {
     st.actionError = actionErrorOf(err);
   } finally {
@@ -264,7 +607,25 @@ async function runExport(id) {
   return st.exported;
 }
 
-/** 「交给智能体」：先取导出件（含建议整理要求），再开统一转发弹窗。 */
+function downloadMarkdown(exported, title) {
+  const md = String(exported?.markdown || '');
+  if (!md) return;
+  const name = String(exported?.fileCard?.name || `${title || t('recording.doc.title')}.md`);
+  try {
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+  } catch { /* 下载不可用：导出记录仍留在页面上 */ }
+}
+
+/** 「交给智能体」：先取导出件（含建议整理要求 + 项目术语表），再开统一转发弹窗。 */
 async function runForward(id) {
   const st = pageState(id);
   const exported = st.exported || (await runExport(id));
@@ -272,7 +633,11 @@ async function runForward(id) {
   const body = exported && exported.markdown
     ? exported.markdown
     : transcriptPlainText(detail, vpNames);
-  const source = forwardSourceOf({ ...detail, id }, body);
+  // 文件卡需要 name + path（转发腿据此走 refType=file 文件卡）；durationLabel/speakers 供来源行。
+  const fc = exported && exported.fileCard
+    ? { ...exported.fileCard, name: String(exported.fileCard.name || ''), path: String(exported.markdownPath || ''), text: String(exported.markdown || '') }
+    : null;
+  const source = forwardSourceOf({ ...detail, id }, body, { fileCard: fc });
   if (!source) {
     st.actionError = { code: 'EMPTY_TRANSCRIPT', message: t('recording.doc.forwardEmpty') };
     paint(id);
@@ -282,10 +647,11 @@ async function runForward(id) {
   await openForwardPicker({
     ...source,
     defaultPrompt: exported && exported.suggestedPrompt ? exported.suggestedPrompt : '',
+    terms: exported && Array.isArray(exported.terms) ? exported.terms : [],
+    fileCard: fc,
   });
 }
 
-/** 失败分态：错误对象原样带出 code 与原因（不吞成一句「失败了」）。 */
 function actionErrorOf(err) {
   const e = /** @type {any} */ (err);
   if (err instanceof RecordingApiError || e?.code) {
@@ -328,17 +694,13 @@ async function runCancel(id) {
   }
 }
 
-/** 删除（两段式：第二击即确认位，与设置页既有两段式一致）。 */
+/** 删除（两段式）。 */
 const armedDelete = new Set();
 
 async function runDelete(id) {
   if (!armedDelete.has(id)) {
     armedDelete.add(id);
     paint(id);
-    const btn = /** @type {HTMLElement|null} */ (
-      document.querySelector(`.canvas-tab-pane[data-tab-id="${tabIdOf(id)}"] [data-recording-act="delete"]`)
-    );
-    if (btn) btn.textContent = t('recording.doc.deleteConfirmBtn');
     setTimeout(() => {
       if (!armedDelete.delete(id)) return;
       paint(id);
@@ -360,7 +722,6 @@ async function runDelete(id) {
   }
 }
 
-/** 删除后让侧栏同步（动态 import 防循环：侧栏 → 文稿页是静态边）。 */
 async function reloadAfterDelete() {
   try {
     const mod = await import('./recordingSidebar.js');
@@ -368,31 +729,142 @@ async function reloadAfterDelete() {
   } catch { /* 侧栏未挂载 = 无需同步 */ }
 }
 
+// ── 说话人卡（改名 + 登记声纹）──────────────────────────────────────────────
+
+function openSpeakerCard(id, label) {
+  const st = pageState(id);
+  if (!label || !st.detail) return;
+  const cur = speakerDisplayName(st.detail, label, vpNames);
+  st.sheet = { label, name: cur && cur !== label ? cur : (cur || ''), register: false, busy: false, error: null };
+  paint(id);
+  requestAnimationFrame(() => {
+    const input = /** @type {HTMLInputElement|null} */ (paneOf(id)?.querySelector('.recording-speaker-name') || null);
+    input?.focus();
+    input?.select();
+  });
+}
+
+function readSpeakerInput(id) {
+  const st = pageState(id);
+  if (!st.sheet) return;
+  const input = /** @type {HTMLInputElement|null} */ (paneOf(id)?.querySelector('.recording-speaker-name') || null);
+  if (input) st.sheet.name = input.value;
+}
+
+async function saveSpeakerCard(id) {
+  const st = pageState(id);
+  const sh = st.sheet;
+  if (!sh || sh.busy) return;
+  readSpeakerInput(id);
+  const name = String(sh.name || '').trim();
+  if (!name) {
+    sh.error = { message: t('recording.voiceprint.nameRequired') };
+    paint(id);
+    return;
+  }
+  sh.busy = true;
+  sh.error = null;
+  paint(id);
+  const profiles = Array.isArray(st.detail?.speakerProfiles) ? st.detail.speakerProfiles : [];
+  const profile = profiles.find((p) => String(p?.speaker || '') === sh.label) || null;
+  try {
+    if (sh.register && profile) {
+      const res = await registerVoiceprint(id, sh.label, name);
+      if (res && res.recording) st.detail = res.recording;
+      st.notice = res && res.warning ? String(res.warning) : '';
+    } else {
+      const rec = await renameSpeakers(id, { [sh.label]: name });
+      if (rec) st.detail = rec;
+    }
+    st.sheet = null;
+    await refreshVpNames();
+    paint(id);
+  } catch (err) {
+    sh.busy = false;
+    sh.error = { message: actionErrorOf(err).message || t('recording.doc.failedTitle') };
+    paint(id);
+  }
+}
+
+/** 术语表钮：首次点开先取一次导出件（术语表来自导出腿的 terms）。 */
+async function toggleTerms(id) {
+  const st = pageState(id);
+  st.termsOpen = !st.termsOpen;
+  if (st.termsOpen && !st.exported) await runExport(id);
+  else paint(id);
+}
+
 /** 关闭并清掉页面状态。 */
 export function closeRecordingTab(id) {
   const recId = String(id || '');
   if (!recId) return;
+  destroyAudio(recId);
   pages.delete(recId);
   armedDelete.delete(recId);
   closeTab(tabIdOf(recId));
 }
 
-/** 点击委托（整页一次挂载，动作钮/删除两段式都走它）。 */
+/** 点击委托（整页一次挂载）。 */
 function onPaneClick(ev) {
   const target = ev.target instanceof Element ? ev.target : null;
   if (!target) return;
-  const act = target.closest('[data-recording-act]');
-  if (!act) return;
-  const pane = act.closest('.canvas-tab-pane[data-tab-id]');
-  const tabId = pane ? pane.getAttribute('data-tab-id') : '';
-  const id = recordingIdOf(tabId);
+  const pane = target.closest('.canvas-tab-pane[data-tab-id]');
+  const id = recordingIdOf(pane ? pane.getAttribute('data-tab-id') : '');
   if (!id) return;
+  const st = pageState(id);
+  const chip = target.closest('[data-rec-chip]');
+  if (chip) {
+    openSpeakerCard(id, chip.getAttribute('data-rec-chip') || '');
+    return;
+  }
+  const turn = target.closest('[data-rec-turn]');
+  if (turn) {
+    seekTo(id, turn.getAttribute('data-rec-start') || 0);
+    return;
+  }
+  const act = target.closest('[data-recording-act]');
+  if (!act) {
+    if (st.sheet && !target.closest('.recording-speaker-card')) {
+      st.sheet = null;
+      paint(id);
+    }
+    return;
+  }
   const kind = act.getAttribute('data-recording-act');
-  if (kind === 'export') void runExport(id);
-  else if (kind === 'forward') void runForward(id);
-  else if (kind === 'retry') void runRetry(id);
-  else if (kind === 'cancel') void runCancel(id);
-  else if (kind === 'delete') void runDelete(id);
+  if (kind === 'export') { void runExport(id, { download: true }); return; }
+  if (kind === 'forward') { void runForward(id); return; }
+  if (kind === 'retry') { void runRetry(id); return; }
+  if (kind === 'cancel') { void runCancel(id); return; }
+  if (kind === 'delete') { void runDelete(id); return; }
+  if (kind === 'voiceprints') {
+    void import('./recordingVoiceprints.js').then((m) => m.openVoiceprintDialog({ recordings: st.detail ? [st.detail] : [] }));
+    return;
+  }
+  if (kind === 'terms') { void toggleTerms(id); return; }
+  if (kind === 'play') { togglePlay(id); return; }
+  if (kind === 'seek') { seekByClick(id, act, ev); return; }
+  if (kind === 'sheet-cancel') {
+    st.sheet = null;
+    paint(id);
+    return;
+  }
+  if (kind === 'sheet-save') { void saveSpeakerCard(id); return; }
+  if (kind === 'vp-toggle') {
+    if (!st.sheet) return;
+    st.sheet.register = !st.sheet.register;
+    setToggleState(act, st.sheet.register);
+  }
+}
+
+function onPaneInput(ev) {
+  const target = ev.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  if (!target.classList.contains('recording-speaker-name')) return;
+  const pane = target.closest('.canvas-tab-pane[data-tab-id]');
+  const id = recordingIdOf(pane ? pane.getAttribute('data-tab-id') : '');
+  if (!id) return;
+  const st = pageState(id);
+  if (st.sheet) st.sheet.name = target.value;
 }
 
 /** 文稿页消费侧栏同一份 WS 帧：进行中只更新读数，终态则重取详情。 */
@@ -419,15 +891,16 @@ function wireOnce() {
   if (wired) return;
   wired = true;
   document.addEventListener('click', onPaneClick);
+  document.addEventListener('input', onPaneInput);
   subscribeRecordingUpdates((frame) => {
     if (frame && frame.recording) broadcastRecordingFrame(frame.recording);
   });
-  // 刷新/重启后 canvas.js 重建 pane ⇒ 按 id 认领并重画（否则恢复出来是空壳）。
   const adopt = (tabId) => {
     const id = recordingIdOf(tabId);
     if (!id) return;
     paint(id);
     if (!pageState(id).detail) void loadDetail(id);
+    else ensureAudio(id);
   };
   window.addEventListener('canvas-tab-restore', (e) => {
     adopt((/** @type {any} */ (e)).detail?.id || '');

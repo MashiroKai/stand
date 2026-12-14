@@ -61,6 +61,19 @@ let toastTimer = null;
 /** 本次打开指定的「默认整理要求」（调用方给的输入，如录音转写导出腿的
  *  suggestedPrompt）。空 ⇒ 退回通稿文案；关窗即清，无跨次遗留。 */
 let pickerDefaultPrompt = '';
+/** 本次打开是否启用「整理要求」（标注 18：发送前可改可关；关 = 退回通稿文案）。 */
+let pickerPromptEnabled = false;
+/** 本次打开随附的项目术语表（导出腿给的 terms；转发时作为文本附在文稿后）。 */
+let pickerTerms = [];
+/** 本次打开的来源文件卡（文稿名 · 时长 · 人数；弹窗底部来源行）。 */
+let pickerFileCard = null;
+
+/** 术语表文本块（附在转发内容末尾；无术语 = 空串）。 */
+function termsBlock() {
+  if (!pickerTerms.length) return '';
+  const lines = pickerTerms.slice(0, 20).map((tm) => `- ${String(tm?.name || '')}：${String(tm?.summary || '').slice(0, 80)}`);
+  return `〔${t('forwardPicker.termsHeading')}〕\n${lines.join('\n')}`;
+}
 
 function isMobileMode() {
   return document.body.classList.contains('mobile-layer') || window.innerWidth <= 640;
@@ -205,10 +218,21 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
       attachmentImage: t('forwardPicker.attachmentImage'),
       attachmentFile: t('forwardPicker.attachmentFile'),
     },
-    defaultPrompt: pickerDefaultPrompt || t('forwardPicker.defaultBotPrompt'),
+    defaultPrompt: (pickerPromptEnabled && pickerDefaultPrompt) ? pickerDefaultPrompt : t('forwardPicker.defaultBotPrompt'),
     makeReferenceFn: makeReference,
   });
   if (!plan.ok) throw new Error(planErrorText(plan.reason));
+  // 随附当前项目术语表：Bot 消息拼在整理要求之后；社媒/设备拼在文稿正文之后。
+  const termsText = termsBlock();
+  if (termsText) {
+    if (plan.transport === 'bot-ws' && plan.payload) {
+      plan.payload.content = `${plan.payload.content}\n\n${termsText}`;
+    } else if (plan.payload && Array.isArray(plan.payload.messages)) {
+      plan.payload.messages = plan.payload.messages.map((m) => (
+        !m.isNote && m.text ? { ...m, text: `${m.text}\n\n${termsText}`, summary: `${m.summary} · ${t('forwardPicker.termsAttached', { n: String(pickerTerms.length) })}` } : m
+      ));
+    }
+  }
 
   if (plan.transport === 'bot-ws') {
     const payload = plan.payload;
@@ -226,13 +250,29 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
     }));
     const chatEl = document.getElementById('chat');
     const chatWidth = chatEl ? Math.round(chatEl.clientWidth || 0) : 0;
+    // 录音文稿：随消息附一份 Markdown 文件（文件卡，示意 v2 画面 e 标注 17）。
+    // 走既有文件附件腿（base64 → 服务端落 uploads、UiMessage 带 path、对话里是文件卡，
+    // 刷新后仍在）；refs 里的 file 引用同时保留，供引擎侧结构化注入。
+    const wireAtts = [];
+    if (pickerFileCard && typeof pickerFileCard.text === 'string' && pickerFileCard.text) {
+      const bytes = new TextEncoder().encode(pickerFileCard.text);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      wireAtts.push({
+        mimeType: 'text/markdown',
+        data: btoa(bin),
+        name: String(pickerFileCard.name || 'recording.md'),
+        hash: '',
+        size: bytes.length,
+      });
+    }
     const ok = dispatchUserMessageFrames({
       sessionId: payload.sessionId,
       content: payload.content,
       clientMessageId,
       taskRefs: [],
       refs: wireRefs,
-      wireAtts: [],
+      wireAtts,
       chatWidth,
     });
     if (!ok) {
@@ -274,6 +314,9 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
 
 export function closeForwardPicker() {
   pickerDefaultPrompt = '';
+  pickerPromptEnabled = false;
+  pickerTerms = [];
+  pickerFileCard = null;
   if (!activePicker) return;
   if (activePicker.onKeyDown) {
     document.removeEventListener('keydown', activePicker.onKeyDown, true);
@@ -312,6 +355,11 @@ export function closeForwardPicker() {
 export async function openForwardPicker(input) {
   closeForwardPicker();
   pickerDefaultPrompt = input && typeof input.defaultPrompt === 'string' ? input.defaultPrompt.trim() : '';
+  pickerPromptEnabled = !!pickerDefaultPrompt;
+  pickerTerms = (input && Array.isArray(input.terms)) ? input.terms.filter((tm) => tm && tm.name) : [];
+  pickerFileCard = (input && input.fileCard && typeof input.fileCard === 'object' && input.fileCard.name)
+    ? input.fileCard
+    : null;
 
   // Single message and message set are the same payload surface (one normalizer).
   const { sources } = normalizeForwardSources(Array.isArray(input && input.sources)
@@ -374,6 +422,23 @@ export async function openForwardPicker(input) {
   const listWrap = el('div', 'nf-fwd-list-wrap');
   listWrap.dataset.testid = 'nf-forward-list';
   dialog.appendChild(listWrap);
+
+  // 底部来源行（示意 v2 画面 e 标注 17）：文稿名 · 时长 · 人数（+ 随附术语表条数）。
+  if (pickerFileCard || pickerTerms.length) {
+    const srcBar = el('div', 'nf-fwd-source');
+    srcBar.dataset.testid = 'nf-forward-source';
+    if (pickerFileCard) {
+      srcBar.appendChild(el('b', 'nf-fwd-source-name', String(pickerFileCard.name)));
+      const meta = [];
+      if (pickerFileCard.durationLabel) meta.push(String(pickerFileCard.durationLabel));
+      if (Number(pickerFileCard.speakers) > 0) meta.push(t('forwardPicker.sourceSpeakers', { n: String(pickerFileCard.speakers) }));
+      if (meta.length) srcBar.appendChild(el('span', 'nf-fwd-source-meta', ` · ${meta.join(' · ')}`));
+    }
+    if (pickerTerms.length) {
+      srcBar.appendChild(el('span', 'nf-fwd-source-terms', t('forwardPicker.termsAttached', { n: String(pickerTerms.length) })));
+    }
+    dialog.appendChild(srcBar);
+  }
 
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
@@ -475,14 +540,45 @@ export async function openForwardPicker(input) {
     const previewBox = el('div', 'nf-fwd-confirm-preview', summaryText);
     previewBox.dataset.testid = 'nf-forward-preview';
     card.appendChild(previewBox);
+    let noteInput = null;
 
-    const noteInput = document.createElement('textarea');
-    noteInput.className = 'nf-fwd-confirm-note';
-    noteInput.rows = 2;
-    noteInput.placeholder = t('forwardPicker.notePlaceholder');
-    noteInput.setAttribute('aria-label', t('forwardPicker.notePlaceholder'));
-    noteInput.dataset.testid = 'nf-forward-note';
-    card.appendChild(noteInput);
+    // 默认整理要求（标注 18）：预填可改，也可一键去掉（回到通稿文案）。
+    let promptOn = pickerPromptEnabled;
+    if (pickerDefaultPrompt) {
+      const promptRow = el('div', 'nf-fwd-prompt-row');
+      promptRow.appendChild(el('span', 'nf-fwd-prompt-hint', t('forwardPicker.promptAttachHint')));
+      const promptToggle = el('button', 'nf-fwd-prompt-toggle', promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn'));
+      promptToggle.type = 'button';
+      promptToggle.dataset.testid = 'nf-forward-prompt-toggle';
+      promptRow.appendChild(promptToggle);
+      card.appendChild(promptRow);
+
+      const noteInput0 = document.createElement('textarea');
+      noteInput0.className = 'nf-fwd-confirm-note';
+      noteInput0.rows = 2;
+      noteInput0.placeholder = t('forwardPicker.notePlaceholder');
+      noteInput0.setAttribute('aria-label', t('forwardPicker.notePlaceholder'));
+      noteInput0.dataset.testid = 'nf-forward-note';
+      noteInput0.value = promptOn ? pickerDefaultPrompt : '';
+      noteInput0.hidden = !promptOn;
+      promptToggle.addEventListener('click', () => {
+        promptOn = !promptOn;
+        pickerPromptEnabled = promptOn;
+        noteInput0.hidden = !promptOn;
+        noteInput0.value = promptOn ? pickerDefaultPrompt : '';
+        promptToggle.textContent = promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn');
+      });
+      card.appendChild(noteInput0);
+      noteInput = noteInput0;
+    } else {
+      noteInput = document.createElement('textarea');
+      noteInput.className = 'nf-fwd-confirm-note';
+      noteInput.rows = 2;
+      noteInput.placeholder = t('forwardPicker.notePlaceholder');
+      noteInput.setAttribute('aria-label', t('forwardPicker.notePlaceholder'));
+      noteInput.dataset.testid = 'nf-forward-note';
+      card.appendChild(noteInput);
+    }
 
     const errorEl = el('div', 'nf-fwd-confirm-error');
     errorEl.hidden = true;

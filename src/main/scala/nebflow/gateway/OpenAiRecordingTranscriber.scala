@@ -323,11 +323,18 @@ final class OpenAiRecordingTranscriber(timeoutS: Int = 3600):
       case Right(resp) =>
         parseVerboseJson(resp.body()) match
           case Right(outcome) =>
+            // 0.3 秒静音短探测不出分说话人 / 时间戳 / 声纹（没有语音、没有说话人、
+            // 没有向量）：这三项不覆盖引擎的协议默认能力（审计 G1 裁定「测不出的
+            // 项不覆盖默认值」）；短探只采信它能真正读到的项（terms = 两条批 1
+            // 协议都自带）。真实能力仍由每次转写结果的 RecordingCapabilities.detect
+            // 按实际输出判定，不受此表影响。
+            val measured = outcome.capabilities
+            val caps = req.engine.defaultCapabilities.copy(terms = measured.terms)
             Right(
               RecordingTranscriber.ProbeResult(
-                capabilities = outcome.capabilities,
+                capabilities = caps,
                 latencyMs = System.currentTimeMillis() - started,
-                detail = "probed with short audio",
+                detail = "probed with short audio (diarization/timestamps/voiceprint not measurable by short probe; protocol defaults kept)",
                 maxDurationS = None,
                 capabilitySource = RecordingTranscriber.ProbeResult.SourceProbe
               )

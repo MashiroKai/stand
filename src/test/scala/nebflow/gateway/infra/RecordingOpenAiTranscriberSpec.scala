@@ -318,13 +318,15 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
     }
   }
 
-  test("probeHealth：两处 health 都拿不到 ⇒ 短音频实测且来源标 probe") {
+  test("probeHealth：两处 health 都拿不到 ⇒ 短音频实测且来源标 probe；测不出的项保留协议默认") {
+    // 短探回的是无说话人/无声纹的标准 verbose_json（0.3 秒静音的真实形态）：
+    // 短探读不出的分说话人 / 时间戳 / 声纹不得覆盖协议默认能力（审计 G1）。
     val handler = new HttpHandler:
       def handle(exchange: HttpExchange): Unit =
         val isGet = exchange.getRequestMethod == "GET"
         exchange.getRequestBody.readAllBytes()
         val (status, body) =
-          if isGet then (404, """{"detail":"Not Found"}""") else (200, profilesBody)
+          if isGet then (404, """{"detail":"Not Found"}""") else (200, stdBody)
         val bytes = body.getBytes(StandardCharsets.UTF_8)
         exchange.sendResponseHeaders(status, bytes.length)
         exchange.getResponseBody.write(bytes)
@@ -337,7 +339,13 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
           .unsafeRunSync()
       )
       assertEquals(probe.capabilitySource, RecordingTranscriber.ProbeResult.SourceProbe)
-      assertEquals(probe.detail, "probed with short audio")
+      assertEquals(
+        probe.detail,
+        "probed with short audio (diarization/timestamps/voiceprint not measurable by short probe; protocol defaults kept)"
+      )
+      assertEquals(probe.capabilities.diarization, true)  // 协议默认，不被短探拉成 false
+      assertEquals(probe.capabilities.timestamps, true)
+      assertEquals(probe.capabilities.terms, true)
     }
   }
 

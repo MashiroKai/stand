@@ -216,13 +216,13 @@ export function speakerLabelsOf(recording) {
  * @param {string} body
  * @returns {object|null} 没有正文 ⇒ null（转发员不接受空正文）
  */
-export function forwardSourceOf(recording, body) {
+export function forwardSourceOf(recording, body, opts) {
   const text = String(body || '').trim();
   const id = String(recording?.id || '');
   if (!text || !id) return null;
   const title = String(recording?.title || '');
   const createdAtMs = nonNeg(recording?.createdAtMs);
-  return {
+  const out = {
     kind: '',
     sessionId: 'recordings',
     messageId: `recording:${id}`,
@@ -235,6 +235,45 @@ export function forwardSourceOf(recording, body) {
     body: text,
     attachments: [],
   };
+  // 导出件（Markdown 文件）⇒ 转发时是一张文件卡（示意 v2 画面 e 标注 17）。
+  const fc = opts && opts.fileCard;
+  if (fc && fc.name && fc.path) {
+    out.fileCard = { name: String(fc.name), path: String(fc.path) };
+  }
+  return out;
+}
+
+/** 录音音频的取用地址：`/uploads/` + audioPath（recordings/<file>，逐段转义）。 */
+export function audioUrlOf(recording) {
+  const ap = String(recording?.audioPath || '').trim();
+  if (!ap) return '';
+  return '/uploads/' + ap.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+}
+
+/**
+ * 音频播放用地址：先把 `/uploads/...` 取成同源 blob URL 再交给 `<audio>`。
+ * `/uploads` 路由不做 Range（无 Accept-Ranges），Chromium 媒体元素直连时会卡在
+ * readyState=0 十几秒才回退重连；先 fetch 成 blob 后加载与拖动都即时生效
+ * （拖动依赖 blob 自带的可寻址区间）。取失败则退回原地址。
+ * @param {string} url
+ * @returns {Promise<string>}
+ */
+export async function playableAudioUrl(url) {
+  if (!url) return '';
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) return url;
+    return URL.createObjectURL(await res.blob());
+  } catch {
+    return url;
+  }
+}
+
+/** 释放 playableAudioUrl 产生的 blob URL（非 blob 地址忽略）。 */
+export function revokePlayableAudioUrl(url) {
+  if (typeof url === 'string' && url.startsWith('blob:')) {
+    try { URL.revokeObjectURL(url); } catch { /* 已释放 */ }
+  }
 }
 
 /** 进度条读数文案的数据面（界面自己 t()）：进行中 = 百分比 + 预计剩余。 */

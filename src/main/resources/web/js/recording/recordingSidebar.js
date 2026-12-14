@@ -1,51 +1,115 @@
-// recordingSidebar.js — 录音面板批 2b：侧栏录音列表（电脑端）。
+// recordingSidebar.js — 录音面板（电脑端侧栏列表，批 2b + 批 2c 审计补齐）。
 //
-// 宿主机制照收藏面板（index.html 的 #panel-favorites + activityBar.js 的
+// 宿主机制照收藏面板（index.html 的 #panel-recordings + activityBar.js 的
 // registerSidePanel/showSidePanel/initSidePanels）：本模块只负责把列表画进
 // #panel-recordings，侧栏的显隐/激活态全归 activityBar 的注册表。
 //
-// 结构（两段，单例）：
-//   · 头：panel-header / panel-title（与 #panel-favorites 同族）
-//   · 体：#recording-panel-list（行 = 标题 + 状态读数 + 副行读数 + 进度条）
-// 交互：点行 → 看板文稿页（recordingTranscriptTab.js）；「导入音频」→ 上传 +
-// 建任务（批 1 的 POST /api/uploads/single + POST /api/recordings/import）；
-// 「声纹」→ 声纹管理窗（recordingVoiceprints.js）。
-//
-// 进度实时更新：唯一数据源 = 批 1 的 WS 推送（subscribeRecordingUpdates，
-// 事件 recordingUpdated）；每拍只重画变化的那一行，不做整表重取。
+// 结构（示意 v2 画面 a）：
+//   · 头：panel-title「录音」+ 右上玻璃圆钮导入（点开选文件 / 也可把音频直接拖进面板）
+//   · 体：当前引擎胶囊（名字 + 在线状态点；点开列引擎 + 末项「管理转写引擎…」；
+//     一条都没配 = 「配置转写引擎」引导钮）→ 搜索框 → 录音卡片列表
+//   · 活动栏图标右上绿色数字丸 = 已完成还没打开看过的条数（localStorage 记 seen）
+// 交互：点卡片 → 看板文稿页（recordingTranscriptTab.js）；失败行原地重试。
+// 进度实时更新：唯一数据源 = 批 1 的 WS 推送（subscribeRecordingUpdates）。
 
 import { t } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import {
-  listRecordings, uploadRecordingAudio, importRecording, subscribeRecordingUpdates,
+  listRecordings, uploadRecordingAudio, importRecording, retryRecording,
+  subscribeRecordingUpdates, listRecordingEngines, setEngineRoles, testRecordingEngine,
 } from './recordingApi.js';
 import {
   recordStatusView, recordMetaParts, engineShortName, formatClock, formatBytes, progressView,
 } from './recordingPanelCore.js';
+import { errorView, engineUsable } from './recordingApiCore.js';
 import { openRecordingTab, broadcastRecordingFrame } from './recordingTranscriptTab.js';
-import { openVoiceprintDialog } from './recordingVoiceprints.js';
 
 const PANEL_ID = 'panel-recordings';
 const LIST_ID = 'recording-panel-list';
+const ENGINE_HOST_ID = 'recording-engine-host';
+const SEARCH_INPUT_ID = 'recording-search-input';
+/** 已看过的录音 id（「已完成还没看过」= 不在本表里的 completed 条数）。 */
+const SEEN_KEY = 'nebflow_recording_seen_v1';
+/** 引擎在线探测节流（真实 /test 探测，每引擎 60 秒最多一次）。 */
+const PROBE_TTL_MS = 60000;
 
-/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean}} */
+/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, query: string, dragOver: boolean}} */
 const state = {
   items: [],
   loaded: false,
   loading: false,
   error: null,
   importing: false,
+  query: '',
+  dragOver: false,
 };
+
+/** @type {{loaded: boolean, loading: boolean, error: any, engines: any[], defaultEngineId: string|null, backupEngineId: string|null, menuOpen: boolean, busy: string}} */
+const engineState = {
+  loaded: false,
+  loading: false,
+  error: null,
+  engines: [],
+  defaultEngineId: null,
+  backupEngineId: null,
+  menuOpen: false,
+  busy: '',
+};
+
+/** @type {Map<string, {ok: boolean, atMs: number}>} 引擎在线状态（最近一次真实探测）。 */
+const probes = new Map();
 
 let mounted = false;
 /** @type {null | (() => void)} */
 let unsubscribe = null;
 
-/** 面板体宿主（未挂载 ⇒ null）。 */
 function listHost() {
   return document.getElementById(LIST_ID);
 }
+
+// ── 未读数字丸（活动栏图标）───────────────────────────────────────────────
+
+function seenSet() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw.map(String) : []);
+  } catch { return new Set(); }
+}
+
+function saveSeen(set) {
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify([...set].slice(-500))); } catch { /* 存不了只影响下次 */ }
+}
+
+function unreadCount() {
+  const seen = seenSet();
+  return state.items.filter((r) => String(r?.status || '') === 'completed'
+    && !seen.has(String(r?.id || ''))).length;
+}
+
+function paintBadge() {
+  const btn = document.getElementById('recording-btn');
+  if (!btn) return;
+  // 角标槽在 index.html 的按钮里（.activity-badge = 全站统一绿色计数丸，零新样式）。
+  const badge = btn.querySelector('.activity-badge');
+  if (!badge) return;
+  const n = unreadCount();
+  badge.textContent = n > 99 ? '99+' : String(n);
+  badge.hidden = n <= 0;
+}
+
+/** 打开过一份录音的文稿（转写完成）= 记入 seen ⇒ 数字丸减一。 */
+export function markRecordingSeen(id) {
+  const recId = String(id || '');
+  if (!recId) return;
+  const seen = seenSet();
+  if (seen.has(recId)) return;
+  seen.add(recId);
+  saveSeen(seen);
+  paintBadge();
+}
+
+// ── 列表 ──────────────────────────────────────────────────────────────────
 
 /** 副行读数（时长 · 说话人 · 段数 · 引擎 · 体积），缺席项不出。 */
 function metaLine(summary) {
@@ -55,17 +119,23 @@ function metaLine(summary) {
   if (m.speakerCount) parts.push(t('recording.list.speakerCount', { n: String(m.speakerCount) }));
   if (m.segmentCount) parts.push(t('recording.list.segmentCount', { n: String(m.segmentCount) }));
   if (m.engineName) {
-    // 窄栏：括注截在词中间比截掉更难看（裁定 2026-12-15），只留不截词的短名。
     const short = engineShortName(m.engineName);
-    parts.push(m.usedBackup
-      ? t('recording.list.engineBackup', { name: short })
-      : short);
+    parts.push(m.usedBackup ? t('recording.list.engineBackup', { name: short }) : short);
   }
   if (m.sizeBytes) parts.push(formatBytes(m.sizeBytes));
   return parts.join(' · ');
 }
 
-/** 行 HTML：一条录音 = 标题 + 状态读数 + 副行 + （进行中）进度条。 */
+/** 失败原因（错误码映射的标题句；未收录的码原样带原因）。 */
+function errorReasonOf(st) {
+  if (!st.errorCode && !st.errorMessage) return '';
+  const ev = errorView({ code: st.errorCode, message: st.errorMessage });
+  if (ev.through) return st.errorMessage || t('recording.list.errorLine', { code: st.errorCode });
+  const hint = ev.hintKey ? ` ${t(ev.hintKey)}` : '';
+  return `${t(ev.titleKey)}${hint}`;
+}
+
+/** 一张录音卡片：标题 / 元信息 / 状态（/进度/失败原因）+ 右侧缩略块；失败行原地重试。 */
 function rowHtml(summary) {
   const id = String(summary?.id || '');
   const title = String(summary?.title || id);
@@ -83,18 +153,31 @@ function rowHtml(summary) {
           : t('recording.list.progressOnly', { pct: String(pv.pct) }),
       )}</div>`
     : '';
-  const err = st.errorCode
-    ? `<div class="recording-item-error">${escapeHtml(t('recording.list.errorLine', { code: st.errorCode }))}</div>`
-    : '';
-  return `<button type="button" class="recording-item recording-tone--${st.tone}" data-recording-open="${escapeHtml(id)}" title="${escapeHtml(title)}">`
+  const reason = errorReasonOf(st);
+  const err = reason ? `<div class="recording-item-error">${escapeHtml(reason)}</div>` : '';
+  const thumbIcon = String(summary?.status || '') === 'completed' ? 'audio-lines' : 'mic';
+  const retry = st.errorCode
+    ? `<button type="button" class="recording-item-retry" data-rec-retry="${escapeHtml(id)}" title="${escapeHtml(t('recording.doc.retryBtn'))}" aria-label="${escapeHtml(t('recording.doc.retryBtn'))}">${statusIcon('rotate-ccw', 16)}</button>`
+    : `<span class="recording-item-thumb" aria-hidden="true">${statusIcon(thumbIcon, 16)}</span>`;
+  return `<div class="recording-row recording-tone--${st.tone}" data-rec-row="${escapeHtml(id)}">`
+    + `<button type="button" class="recording-item" data-recording-open="${escapeHtml(id)}">`
     + `<span class="recording-item-main">`
     + `<span class="recording-item-title">${escapeHtml(title)}</span>`
-    + `<span class="recording-item-status">${escapeHtml(statusText)}</span>`
     + `<span class="recording-item-meta">${escapeHtml(metaLine(summary))}</span>`
+    + `<span class="recording-item-status">${escapeHtml(statusText)}</span>`
     + `${progress}${err}`
     + `</span>`
-    + `<span class="recording-item-chev">${statusIcon('chevron-right', 14)}</span>`
-    + `</button>`;
+    + `</button>`
+    + `${retry}`
+    + `</div>`;
+}
+
+function visibleItems() {
+  const q = state.query.trim().toLowerCase();
+  const list = q
+    ? state.items.filter((r) => String(r?.title || '').toLowerCase().includes(q))
+    : state.items;
+  return list.slice().sort((a, b) => Number(b?.createdAtMs || 0) - Number(a?.createdAtMs || 0));
 }
 
 /** 重画列表体（空/载入/失败/正常四态）。 */
@@ -115,16 +198,16 @@ function paintList() {
     );
     return;
   }
-  const vpRow = `<button type="button" class="recording-item recording-item--utility" id="recording-vp-btn">`
-    + `<span class="recording-item-main"><span class="recording-item-title">${escapeHtml(t('recording.list.voiceprintBtn'))}</span>`
-    + `<span class="recording-item-meta">${escapeHtml(t('recording.list.voiceprintHint'))}</span></span>`
-    + `<span class="recording-item-chev">${statusIcon('users', 14)}</span>`
-    + `</button>`;
   if (!state.items.length) {
-    setHtmlTree(host, `<div class="recording-list-note">${escapeHtml(t('recording.list.empty'))}</div>` + vpRow);
+    setHtmlTree(host, `<div class="recording-list-note">${escapeHtml(t('recording.list.empty'))}</div>`);
     return;
   }
-  setHtmlTree(host, state.items.map(rowHtml).join('') + vpRow);
+  const items = visibleItems();
+  if (!items.length) {
+    setHtmlTree(host, `<div class="recording-list-note">${escapeHtml(t('recording.mobile.noMatch'))}</div>`);
+    return;
+  }
+  setHtmlTree(host, items.map(rowHtml).join(''));
 }
 
 /** 读一次列表（打开面板 / 手动刷新 / 导入完成后）。 */
@@ -142,16 +225,8 @@ export async function reloadRecordingList() {
   } finally {
     state.loading = false;
     paintList();
-    paintToolbar();
-  }
-}
-
-/** 工具栏（导入中 / 导入失败就地说明）。 */
-function paintToolbar() {
-  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('recording-import-btn'));
-  if (btn) {
-    btn.disabled = state.importing;
-    btn.textContent = state.importing ? t('recording.list.importing') : t('recording.list.importBtn');
+    paintImportBtn();
+    paintBadge();
   }
 }
 
@@ -163,7 +238,6 @@ function applyFrame(rec) {
   const summary = { ...(rec || {}) };
   if (idx >= 0) state.items[idx] = { ...state.items[idx], ...summary, segments: state.items[idx].segments };
   else state.items = [summary, ...state.items];
-  // 进行中 ⇒ 置顶（新任务出现在最上面，符合「刚倒进来的在最前」）。
   if (summary.status === 'running' || summary.status === 'queued' || summary.status === 'submitting') {
     const at = state.items.findIndex((r) => String(r?.id || '') === id);
     if (at > 0) {
@@ -172,11 +246,156 @@ function applyFrame(rec) {
     }
   }
   paintList();
-  // 文稿页同源消费（同一帧，不重复订阅）。
+  paintBadge();
   broadcastRecordingFrame(summary);
 }
 
-/** 导入：选文件 → 上传（uploads/single）→ 建任务（recordings/import）。 */
+// ── 引擎胶囊（当前引擎 + 在线点 + 下拉）───────────────────────────────────
+
+function engineById(id) {
+  return engineState.engines.find((e) => String(e?.id || '') === String(id || '')) || null;
+}
+
+async function reloadEngines() {
+  engineState.loading = true;
+  engineState.error = null;
+  paintEngine();
+  try {
+    const cfg = await listRecordingEngines();
+    engineState.engines = Array.isArray(cfg.engines) ? cfg.engines : [];
+    engineState.defaultEngineId = cfg.defaultEngineId || null;
+    engineState.backupEngineId = cfg.backupEngineId || null;
+    engineState.loaded = true;
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    engineState.error = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+    engineState.loaded = true;
+  } finally {
+    engineState.loading = false;
+  }
+  paintEngine();
+  probeDefaultEngine();
+}
+
+/** 当前默认引擎的在线状态 = 一次真实 /test 探测（60 秒节流；结果只读，不写回配置）。 */
+function probeDefaultEngine() {
+  const def = engineById(engineState.defaultEngineId);
+  if (!def || !engineUsable(def)) {
+    paintEngine();
+    return;
+  }
+  const id = String(def.id);
+  const last = probes.get(id);
+  if (last && Date.now() - last.atMs < PROBE_TTL_MS) return;
+  probes.set(id, { ok: false, atMs: 0 }); // 在途占位（避免并发翻倍）
+  void testRecordingEngine(id)
+    .then((res) => { probes.set(id, { ok: !!res, atMs: Date.now() }); })
+    .catch(() => { probes.set(id, { ok: false, atMs: Date.now() }); })
+    .finally(() => { paintEngine(); });
+}
+
+function enginePillHtml() {
+  if (!engineState.loaded && engineState.loading) {
+    return `<button type="button" class="recording-engine" disabled><span class="recording-engine-dot"></span>`
+      + `<span class="recording-engine-name">${escapeHtml(t('recording.engine.summaryLoading'))}</span></button>`;
+  }
+  const def = engineById(engineState.defaultEngineId);
+  if (!def) {
+    return `<button type="button" class="recording-engine recording-engine--guide" data-rec-engine-act="manage">`
+      + `<span class="recording-engine-name">${escapeHtml(t('recording.list.engineNone'))}</span>`
+      + `<span class="recording-item-chev" aria-hidden="true">${statusIcon('chevron-right', 14)}</span></button>`;
+  }
+  const usable = engineUsable(def);
+  const probe = probes.get(String(def.id));
+  const dotCls = !usable ? 'is-off' : (probe && probe.atMs ? (probe.ok ? 'is-on' : 'is-off') : '');
+  return `<button type="button" class="recording-engine" id="recording-engine-btn" data-rec-engine-act="toggle"`
+    + ` aria-haspopup="listbox" aria-expanded="${engineState.menuOpen ? 'true' : 'false'}">`
+    + `<span class="recording-engine-dot ${dotCls}" aria-hidden="true"></span>`
+    + `<span class="recording-engine-name" title="${escapeHtml(String(def.name || ''))}">${escapeHtml(engineShortName(String(def.name || '')))}</span>`
+    + `</button>`;
+}
+
+function engineMenuHtml() {
+  if (!engineState.menuOpen) return '';
+  const rows = engineState.engines.map((e) => {
+    const id = String(e?.id || '');
+    const isDef = id === String(engineState.defaultEngineId || '');
+    const isBackup = id === String(engineState.backupEngineId || '');
+    const usable = engineUsable(e);
+    const tag = isDef
+      ? t('recording.engine.roleDefault')
+      : (isBackup ? t('recording.engine.roleBackup')
+        : (usable ? t('recording.engine.configured') : t('recording.engine.credentialMissing')));
+    return `<button type="button" class="recording-engine-item${isDef ? ' is-on' : ''}" role="option" aria-selected="${isDef ? 'true' : 'false'}"`
+      + ` data-rec-engine-pick="${escapeHtml(id)}"${usable ? '' : ' disabled'}>`
+      + `<span class="recording-engine-dot ${usable ? 'is-on' : 'is-off'}" aria-hidden="true"></span>`
+      + `<span class="recording-engine-item-name">${escapeHtml(String(e?.name || id))}</span>`
+      + `<span class="recording-engine-item-tag">${escapeHtml(tag)}</span>`
+      + `${isDef ? statusIcon('check', 14) : ''}</button>`;
+  }).join('');
+  const err = engineState.error
+    ? `<div class="recording-list-note recording-list-note--err" role="alert">${escapeHtml(
+      t('recording.list.errorLine', { code: String(engineState.error.code || '') }),
+    )}${engineState.error.message ? ` · ${escapeHtml(String(engineState.error.message))}` : ''}</div>`
+    : '';
+  return `<div class="recording-engine-menu" role="listbox" aria-label="${escapeHtml(t('recording.mobile.engineSheetTitle'))}">`
+    + (rows || `<div class="recording-list-note">${escapeHtml(t('recording.engine.empty'))}</div>`)
+    + err
+    + `<button type="button" class="recording-engine-item recording-engine-item--manage" data-rec-engine-act="manage">`
+    + `<span class="recording-engine-item-name">${escapeHtml(t('recording.list.engineManage'))}</span>`
+    + `${statusIcon('chevron-right', 14)}</button>`
+    + `</div>`;
+}
+
+function paintEngine() {
+  const host = document.getElementById(ENGINE_HOST_ID);
+  if (!host) return;
+  setHtmlTree(host, enginePillHtml() + engineMenuHtml());
+}
+
+async function pickEngine(id) {
+  if (!id || engineState.busy) return;
+  if (String(engineState.defaultEngineId || '') === id) { engineState.menuOpen = false; paintEngine(); return; }
+  engineState.busy = id;
+  engineState.error = null;
+  const backup = String(engineState.backupEngineId || '');
+  try {
+    await setEngineRoles({ defaultEngineId: id, backupEngineId: backup === id ? null : (backup || null) });
+    engineState.menuOpen = false;
+    await reloadEngines();
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    engineState.error = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+    paintEngine();
+  } finally {
+    engineState.busy = '';
+  }
+}
+
+/** 「管理转写引擎…」/「配置转写引擎」⇒ 设置面板的录音转写引擎节。 */
+async function openEngineSettings() {
+  engineState.menuOpen = false;
+  paintEngine();
+  try {
+    const { openSettingsPanel } = await import('../sidebar.js');
+    if (typeof openSettingsPanel === 'function') openSettingsPanel();
+  } catch { /* 设置面板打不开时保持原位 */ }
+  requestAnimationFrame(() => {
+    const body = document.getElementById('recording-section-body');
+    const toggle = document.getElementById('recording-advance-toggle');
+    if (body && body.hidden && toggle) toggle.click();
+    const sec = document.getElementById('recording-section');
+    if (sec && typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+}
+
+// ── 导入（玻璃圆钮 / 拖入面板）─────────────────────────────────────────────
+
+function paintImportBtn() {
+  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('recording-import-btn'));
+  if (btn) btn.disabled = state.importing;
+}
+
 async function pickAndImport() {
   if (state.importing) return;
   const input = document.createElement('input');
@@ -192,11 +411,10 @@ async function pickAndImport() {
 /** @param {File} file */
 async function doImport(file) {
   state.importing = true;
-  paintToolbar();
+  paintImportBtn();
   try {
     const up = await uploadRecordingAudio(file, { name: file.name, mimeType: file.type || undefined });
-    // 契约（批 1）：导入腿认 `path` = 上传腿回来的 resourceKey（uploads 的
-    // recordings 作用域里的裸文件名；后端按 takeWhile('/') 取段校验归属）。
+    // 契约（批 1）：导入腿认 `path` = 上传腿回来的 resourceKey。
     await importRecording({
       path: up.resourceKey,
       title: file.name.replace(/\.[^.]+$/, ''),
@@ -208,9 +426,106 @@ async function doImport(file) {
     paintList();
   } finally {
     state.importing = false;
-    paintToolbar();
+    paintImportBtn();
   }
 }
+
+function firstAudioFile(ev) {
+  const dt = ev && ev.dataTransfer;
+  if (!dt || !dt.files || !dt.files.length) return null;
+  for (const f of dt.files) {
+    if (!f) continue;
+    if (/^audio\//.test(String(f.type || '')) || /\.(wav|mp3|m4a|aac|flac|ogg|mp4|mov)$/i.test(String(f.name || ''))) return f;
+  }
+  return null;
+}
+
+/** 失败行原地重试。 */
+async function retryFromRow(id) {
+  if (!id) return;
+  state.error = null;
+  try {
+    await retryRecording(id);
+    await reloadRecordingList();
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    state.error = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+    paintList();
+  }
+}
+
+/** 拖音频进面板 = 导入。 */
+function onPanelDragOver(ev) {
+  if (!ev.dataTransfer) return;
+  const types = Array.from(ev.dataTransfer.types || []);
+  if (!types.includes('Files')) return;
+  ev.preventDefault();
+  if (!state.dragOver) {
+    state.dragOver = true;
+    document.getElementById(PANEL_ID)?.classList.add('is-dragover');
+  }
+}
+
+function onPanelDragLeave(ev) {
+  const panel = document.getElementById(PANEL_ID);
+  if (!panel) return;
+  if (ev.relatedTarget && panel.contains(/** @type {Node} */ (ev.relatedTarget))) return;
+  state.dragOver = false;
+  panel.classList.remove('is-dragover');
+}
+
+function onPanelDrop(ev) {
+  const panel = document.getElementById(PANEL_ID);
+  state.dragOver = false;
+  panel?.classList.remove('is-dragover');
+  const file = firstAudioFile(ev);
+  if (!file) return;
+  ev.preventDefault();
+  void doImport(file);
+}
+
+/** 委托点击：行 → 文稿页；重试；引擎胶囊/下拉项。 */
+function onPanelClick(ev) {
+  const target = ev.target instanceof Element ? ev.target : null;
+  if (!target) return;
+  const row = target.closest('[data-recording-open]');
+  if (row) {
+    openRecordingTab(row.getAttribute('data-recording-open') || '');
+    return;
+  }
+  const retryBtn = target.closest('[data-rec-retry]');
+  if (retryBtn) {
+    void retryFromRow(retryBtn.getAttribute('data-rec-retry') || '');
+    return;
+  }
+  if (target.closest('#recording-import-btn')) {
+    void pickAndImport();
+    return;
+  }
+  const pick = target.closest('[data-rec-engine-pick]');
+  if (pick) {
+    void pickEngine(pick.getAttribute('data-rec-engine-pick') || '');
+    return;
+  }
+  const act = target.closest('[data-rec-engine-act]');
+  if (act) {
+    const kind = act.getAttribute('data-rec-engine-act');
+    if (kind === 'toggle') {
+      engineState.menuOpen = !engineState.menuOpen;
+      paintEngine();
+    } else if (kind === 'manage') {
+      void openEngineSettings();
+    }
+    return;
+  }
+  // 点面板空白处收起引擎下拉
+  if (engineState.menuOpen && !target.closest('.recording-engine-host')) {
+    engineState.menuOpen = false;
+    paintEngine();
+  }
+}
+
+// ── 挂载 ──────────────────────────────────────────────────────────────────
 
 /**
  * 面板首帧（activityBar 初始化时经动态 import 拉起一次）。
@@ -223,39 +538,44 @@ export function mountRecordingSidebar() {
     mounted = true;
     setHtmlTree(
       panel,
-      `<div class="panel-header"><span class="panel-title">${escapeHtml(t('recording.list.title'))}</span>`
-      + `<button type="button" class="recording-panel-btn" id="recording-import-btn">${escapeHtml(t('recording.list.importBtn'))}</button>`
+      `<div class="panel-header">`
+      + `<span class="panel-title">${escapeHtml(t('recording.list.title'))}</span>`
+      + `<button type="button" class="recording-import-btn g2-fab nf-glass" id="recording-import-btn"`
+      + ` title="${escapeHtml(t('recording.mobile.importBtn'))}" aria-label="${escapeHtml(t('recording.mobile.importBtn'))}">`
+      + `${statusIcon('upload', 16)}</button>`
       + `</div>`
-      + `<div class="recording-panel-body" id="${LIST_ID}"></div>`,
+      + `<div class="recording-panel-body" id="recording-panel-body">`
+      + `<div class="recording-engine-host" id="${ENGINE_HOST_ID}"></div>`
+      + `<div class="recording-search-row">`
+      + `<input class="nf-field recording-search-input" id="${SEARCH_INPUT_ID}" type="search"`
+      + ` placeholder="${escapeHtml(t('recording.list.searchPlaceholder'))}" aria-label="${escapeHtml(t('recording.list.searchPlaceholder'))}"`
+      + ` autocomplete="off" spellcheck="false"></div>`
+      + `<div class="recording-panel-list" id="${LIST_ID}"></div>`
+      + `</div>`,
     );
     panel.addEventListener('click', onPanelClick);
+    panel.addEventListener('dragover', onPanelDragOver);
+    panel.addEventListener('dragleave', onPanelDragLeave);
+    panel.addEventListener('drop', onPanelDrop);
+    const search = /** @type {HTMLInputElement|null} */ (document.getElementById(SEARCH_INPUT_ID));
+    if (search) {
+      search.addEventListener('input', () => {
+        state.query = search.value || '';
+        paintList();
+      });
+    }
     unsubscribe = subscribeRecordingUpdates((frame) => {
       if (frame && frame.recording) applyFrame(frame.recording);
     });
     window.addEventListener('locale-changed', () => {
-      paintToolbar();
+      paintImportBtn();
       paintList();
+      paintEngine();
     });
   }
   if (!state.loaded) void reloadRecordingList();
-}
-
-/** 委托点击：行 → 文稿页；导入 / 声纹 / 显式刷新。 */
-function onPanelClick(ev) {
-  const target = ev.target instanceof Element ? ev.target : null;
-  if (!target) return;
-  const row = target.closest('[data-recording-open]');
-  if (row) {
-    openRecordingTab(row.getAttribute('data-recording-open') || '');
-    return;
-  }
-  if (target.closest('#recording-import-btn')) {
-    void pickAndImport();
-    return;
-  }
-  if (target.closest('#recording-vp-btn')) {
-    openVoiceprintDialog({ recordings: state.items });
-  }
+  if (!engineState.loaded && !engineState.loading) void reloadEngines();
+  paintBadge();
 }
 
 /** 侧栏面板每次被激活时调（activityBar 的按钮点击路径）——首帧已读过则不重复取。 */

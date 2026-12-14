@@ -3825,7 +3825,15 @@ class WebSocketRoutes(
                                             logger.info(s"Attachment '$name' resolved to local file: $path")
                                           }
                                         case None if data.nonEmpty =>
-                                          val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
+                                          // ResourceKey 只收 ASCII 文件名字母表（[A-Za-z0-9._-]）：
+                                          // 中文/带空格的文件名（录音文稿 xxx.md、截图）原样拼进去会
+                                          // 让 from() 返回 Left ⇒ 附件永不落盘（path=null，对话里
+                                          // 「无文件来源，无法下载」）。落盘键只做 ASCII 清洗，显示名
+                                          // 仍用原 name（UiMessage 里保存的是原 name）。
+                                          val safeName = name
+                                            .replaceAll("[^A-Za-z0-9._-]", "_")
+                                            .replace("..", "_")
+                                            .take(80)
                                           val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
                                           val decoded =
                                             scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption

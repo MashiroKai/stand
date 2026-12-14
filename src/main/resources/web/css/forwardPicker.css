@@ -540,3 +540,43 @@ html[data-theme="dark"] .nf-fwd-overlay {
 .nf-fwd-toast-jump:hover {
   background: rgba(255, 255, 255, 0.14);
 }
+
+/* ── 录音文稿转发（批 2c 审计 E2–E5）────────────────────────────────────── */
+/* 来源行（标注 17）：文稿名 · 时长 · 人数（+ 随附术语表条数）。 */
+.nf-fwd-source {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--fwd-border);
+  background: var(--fwd-surface-sub);
+  font-size: 12px;
+  color: var(--fwd-text);
+  min-width: 0;
+}
+.nf-fwd-source-name { font-size: 13px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.nf-fwd-source-meta { color: var(--fwd-text-muted); }
+.nf-fwd-source-terms { color: var(--fwd-text-muted); }
+
+/* 整理要求行（标注 18）：可改（textarea 预填）可关（去掉/附上）。 */
+.nf-fwd-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.nf-fwd-prompt-hint { font-size: 12px; color: var(--fwd-text); opacity: 0.8; min-width: 0; overflow-wrap: anywhere; }
+.nf-fwd-prompt-toggle {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--fwd-border);
+  background: var(--fwd-surface-sub);
+  color: var(--fwd-text);
+  font-size: 12px;
+  cursor: pointer;
+}

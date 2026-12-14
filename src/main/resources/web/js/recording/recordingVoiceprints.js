@@ -16,6 +16,7 @@ import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import {
   listVoiceprints, renameVoiceprint, deleteVoiceprint, registerVoiceprint, getRecording,
+  updateRecordingSettings,
 } from './recordingApi.js';
 import {
   voiceprintRowView, voiceprintCandidates, speakerLabelsOf, formatClock,
@@ -105,9 +106,7 @@ function registerHtml() {
 
 /** 整窗 HTML。 */
 function dialogHtml() {
-  const threshold = state.threshold
-    ? t('recording.voiceprint.thresholdLine', { v: String(Math.round(state.threshold * 100) / 100) })
-    : '';
+  const thresholdValue = state.threshold ? String(Math.round(state.threshold * 100) / 100) : '';
   const list = state.loading && !state.items.length
     ? `<div class="recording-vp-note">${escapeHtml(t('recording.list.loading'))}</div>`
     : state.items.length
@@ -115,9 +114,13 @@ function dialogHtml() {
       : `<div class="recording-vp-note">${escapeHtml(t('recording.voiceprint.empty'))}</div>`;
   return `<div class="recording-vp-dialog nf-glass" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.voiceprint.title'))}">`
     + `<div class="recording-vp-head">`
+    + `<button type="button" class="recording-vp-close g2-fab nf-glass" data-vp-act="close" aria-label="${escapeHtml(t('recording.voiceprint.close'))}">${statusIcon('x', 16)}</button>`
     + `<span class="recording-vp-title">${escapeHtml(t('recording.voiceprint.title'))}</span>`
-    + `<span class="recording-vp-threshold">${escapeHtml(threshold)}</span>`
-    + `<button type="button" class="recording-vp-close" data-vp-act="close" aria-label="${escapeHtml(t('recording.voiceprint.close'))}">${statusIcon('x', 16)}</button>`
+    + `</div>`
+    + `<div class="recording-vp-threshold-row">`
+    + `<label class="recording-vp-threshold-label" for="recording-vp-threshold-input">${escapeHtml(t('recording.voiceprint.thresholdLabel'))}</label>`
+    + `<input class="nf-field recording-vp-threshold-input" id="recording-vp-threshold-input" type="number" min="0.3" max="0.95" step="0.05" inputmode="decimal" value="${escapeHtml(thresholdValue)}" aria-label="${escapeHtml(t('recording.voiceprint.thresholdLabel'))}">`
+    + `<button type="button" class="ds-btn-row__item" data-vp-act="threshold-save">${escapeHtml(t('recording.voiceprint.thresholdSave'))}</button>`
     + `</div>`
     + (state.error ? errLine(state.error) : '')
     + `<div class="recording-vp-list">${list}</div>`
@@ -273,6 +276,10 @@ async function onDialogClick(ev) {
     closeDialog();
     return;
   }
+  if (kind === 'threshold-save') {
+    void saveThreshold();
+    return;
+  }
   if (kind === 'rename') {
     state.renameId = id;
     state.actionError = null;
@@ -334,6 +341,30 @@ async function onDialogClick(ev) {
       state.busy = '';
       await reload();
     }
+  }
+}
+
+/** 认人阈值可调（设计稿 327 行）：PUT /api/recording-settings 的 voiceprintThreshold。 */
+async function saveThreshold() {
+  const input = /** @type {HTMLInputElement|null} */ (document.getElementById('recording-vp-threshold-input'));
+  const raw = input ? Number(String(input.value || '').trim()) : NaN;
+  if (!Number.isFinite(raw) || raw < 0.3 || raw > 0.95) {
+    state.actionError = { code: 'INVALID_THRESHOLD', message: t('recording.voiceprint.thresholdInvalid') };
+    paint();
+    return;
+  }
+  if (state.busy) return;
+  state.busy = 'threshold';
+  state.actionError = null;
+  paint();
+  try {
+    await updateRecordingSettings({ voiceprintThreshold: Math.round(raw * 100) / 100 });
+  } catch (err) {
+    const e = /** @type {any} */ (err);
+    state.actionError = { code: String(e?.code || ''), message: String(e?.detail || e?.message || '') };
+  } finally {
+    state.busy = '';
+    await reload();
   }
 }
 
