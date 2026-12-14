@@ -210,13 +210,19 @@ object RootSessionRevival:
                   logger.warn(s"[root-resume] crash-settle write failed for $sid: ${e.getMessage}").as(None)
                 )
         }
-        .flatTap { ids =>
-          if ids.isEmpty then IO.unit
+        .flatMap { ids =>
+          if ids.isEmpty then IO.pure(ids)
           else
-            logger.info(
-              s"[root-resume] ${ids.size} session(s) settled with recovered-after-crash tool_result(s) " +
-                s"(not auto-resumed; left for manual continue): ${ids.mkString(", ")}"
-            )
+            // 立刻刷盘：收尾结果必须早于本 boot 的「重启通报」等读盘腿可见（否则它读到旧
+            // 悬挂尾部 → 走 doSpawnRootAgent 的回退把悬挂消息整条丢掉，收尾白做）。
+            deps.sessionStore.flushPendingMessages
+              .handleErrorWith(e => logger.warn(s"[root-resume] crash-settle flush failed: ${e.getMessage}")) *>
+              logger
+                .info(
+                  s"[root-resume] ${ids.size} session(s) settled with recovered-after-crash tool_result(s) " +
+                    s"(not auto-resumed; left for manual continue): ${ids.mkString(", ")}"
+                )
+                .as(ids)
         }
     }
 
@@ -239,40 +245,49 @@ object RootSessionRevival:
     else
       val nowMs = System.currentTimeMillis()
       candidates(deps, nowMs = nowMs, includeBoundaryTail = includeBoundaryTail).flatMap { found =>
-        val resumedIO =
-          if found.isEmpty then IO.pure(Nil: List[String])
-          else
-            logger
-              .info(
-                s"[root-resume] ${found.size} interrupted root session(s) detected: ${found.map(_._1).mkString(", ")} — resuming from the disk breakpoint (ResumeHandoff payload)"
-              )
-              *> found
-                .traverse { case (sid, plan) =>
-                  deps
-                    .ensureRootAgent(sid)
-                    .flatMap { ref =>
-                      // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
-                      IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
-                        (ref ! ResumeHandoff.dispatchCommand(plan)).as(Option(sid))
-                    }
-                    .handleErrorWith(e =>
-                      logger
-                        .warn(
-                          s"[root-resume] resume failed for $sid (session left for manual continue): ${e.getMessage}"
-                        )
-                        .as(None)
-                    )
-                }
-                .map(_.flatten)
-        resumedIO.flatTap { resumed =>
-          // 未续跑的悬挂尾部（unparked / 未知工具结局）按 recovered-after-crash 如实收尾；
-          // 收尾腿自身 fail-soft，绝不拖垮已发起的续跑。
-          settleUnresumable(deps, nowMs, resumed.toSet).attempt.flatMap {
-            case Right(_) => IO.unit
-            case Left(e) =>
-              logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}")
+        val foundIds = found.map(_._1).toSet
+        // ① 收尾先于续跑派发：未命中的悬挂尾部（unparked / 未知工具结局）按 recovered-after-crash
+        //    如实收尾并立即刷盘——早于任何后续读盘腿（重启通报 / 会话 spawn 的回退）。
+        settleUnresumable(deps, nowMs, foundIds).attempt.flatMap {
+          case Right(_) => IO.unit
+          case Left(e) => logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}")
+        } *>
+          // ② 续跑派发
+          (if found.isEmpty then IO.pure(Nil: List[String])
+           else
+             logger
+               .info(
+                 s"[root-resume] ${found.size} interrupted root session(s) detected: ${found.map(_._1).mkString(", ")} — resuming from the disk breakpoint (ResumeHandoff payload)"
+               )
+               *> found
+                 .traverse { case (sid, plan) =>
+                   deps
+                     .ensureRootAgent(sid)
+                     .flatMap { ref =>
+                       // logPlan 是纯 Unit（fail-soft 审计行）——IO 化后串接
+                       IO(ResumeHandoff.logPlan(sid, plan, ResumeHandoff.Cause.EngineRestart)) *>
+                         (ref ! ResumeHandoff.dispatchCommand(plan)).as(Option(sid))
+                     }
+                     .handleErrorWith(e =>
+                       logger
+                         .warn(
+                           s"[root-resume] resume failed for $sid (session left for manual continue): ${e.getMessage}"
+                         )
+                         .as(None)
+                     )
+                 }
+                 .map(_.flatten)
+          ).flatTap { resumed =>
+            val failed = foundIds -- resumed.toSet
+            // 派发失败的会话同样进收尾腿（悬挂尾部仍须配对成 recovered-after-crash）
+            (if failed.isEmpty then IO.unit
+             else
+               settleUnresumable(deps, nowMs, resumed.toSet).attempt.flatMap {
+                 case Right(_) => IO.unit
+                 case Left(e) => logger.warn(s"[root-resume] crash-settle leg failed (non-blocking): ${e.getMessage}")
+               }
+            ).as(resumed)
           }
-        }
       }
 
   /** 汇总一行（boot 日志；机械可核）。 */

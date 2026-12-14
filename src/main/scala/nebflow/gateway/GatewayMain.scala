@@ -3278,11 +3278,21 @@ object GatewayMain extends IOApp:
                                                                           Some(routes.ensureSessionActor)
                                                                         )
                                                                       case None => IO.unit
+                                                                    // 同步 await（B3）：root 续跑腿的 recovered-after-crash 收尾必须先
+                                                                    // 于本链随后的 RestartRecoveryNotice（否则通报读到旧悬挂尾部 →
+                                                                    // 会话 spawn 的回退把悬挂消息整条丢掉，收尾白做）。腿内自带
+                                                                    // attempt 兜底，绝不拖垮 boot；返回后接续 phase=Ready。
                                                                     val wireRootResume = wsRoutesHolder match
                                                                       case Some(routes) =>
                                                                         routes
                                                                           .bootResumeInterruptedRootSessions()
-                                                                          .start
+                                                                          .handleErrorWith(e =>
+                                                                            logger
+                                                                              .warn(
+                                                                                s"root resume leg failed (non-blocking): ${e.getMessage}"
+                                                                              )
+                                                                              .as(Nil)
+                                                                          )
                                                                           .void
                                                                       case None => IO.unit
                                                                     wireBridge *> wireSessionEnsurer *>

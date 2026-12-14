@@ -287,3 +287,61 @@ final case class RestartReceipt(
    - **park 窗口到期后 unparked 会话的 `recovered-after-crash` 收尾**未在 B2 加新代码：既有
      `SubagentCrashRecovery.terminateDanglingToolCalls` / 续跑腿已覆盖悬挂尾部形态；B2 只负责
      记账与照走。
+
+### 实现批 B3 的落地偏离与缺口（2026-12-15；逐条点名，作者可逐条核）
+
+1. **重启事实行的块序**：§5-2 写「排在回放的 `tool_result` 之前」；实现排在**回放的
+   `tool_result` 块之后、指令块之前**（无回放块时作为注入文本首行）。理由：Anthropic
+   协议的块序要求 `tool_result` 紧随对应 `tool_use`（`ResumeHandoff.plan` 既有注释
+   「工具边界先，指令随后 —— 协议的块序要求」）。`GRR-7` 断言 `toolResultIdx < noteIdx`
+   与「恰好一行重启事实」。文字载荷本身不变（`Δ engine restart (cause: …, at: <ISO>)`）。
+2. **干净边界尾（parked 形态）续跑只在热重启后继 boot 生效**：`WebSocketRoutes.bootResumeInterruptedRootSessions`
+   以 `SuccessorContext.get.isDefined` 作 `includeBoundaryTail` 闸。理由：普通冷启动里
+   用户手动 Interrupt 也可能停在批边界（盘上 = 干净工具边界尾），不得把用户停掉的会话
+   自动续回去。cold boot 仍只扫「悬挂尾」。
+3. **「parked 干净边界尾」与「unparked 但盘上停在更早的干净边界尾」不可区分（缺口）**：
+   B2 偏离 9 已记「parked/unparked 名单不跨进程传递」（本批不新增盘上文件）。普通长工具
+   调用（非 AskHost 混合批）在崩溃时盘上留下的是**上一批**的干净边界 ⇒ 后继 boot 的边界
+   尾续跑会把它当成 parked 续回（重发该轮 LLM 派发）。带 AskHost 的混合批（本批 e2e 的
+   会话 B）因 AskHost 持久化腿留下悬挂尾 ⇒ 落 recovered-after-crash 收尾（见 7）。
+   要彻底消除该歧义需要把 unparked 名单跨进程传给后继（B4 的通报/处置面或复用 intent
+   文件扩字段）——本批不做，如实列缺口。
+4. **temp 会话不参与本腿**：`candidate` 与收尾扫描池都过滤 `sessionKind=temp`（它们是
+   即用即弃会话，续跑无意义）。
+5. **ask 会话扫描面**：ask-<8hex> 不进 `_index.json` ⇒ 经 `AskGatewayServices.instance.registry.all`
+   （AskSessionRegistry 绑定表）逐条读转录；判据/资格闸与 root 同一点。待答卡片的重激活
+   复用既有 `AskHostTools.recoverPending` boot replay（`GatewayMain.scala:3646`），本批不另造。
+6. **bot 会话续跑腿 + 出站去重（部分落地，缺口点名）**：bot 会话（`sessionKind="bot"`，
+   meta `agentName = Nebula`）本就在 root 索引扫描面内 ⇒ 随 root 腿续跑（无单独代码）。
+   出站方面：core 里**不存在** bot 出站 outbox / 幂等键（`grep outbox` 只在 BU 接管完成桥、
+   DeviceResultOutbox、邮箱等，无 bot 出站面）；bot 的出站是回合内的插件工具调用，已完成的
+   调用在转录里是配对的，续跑只回放 `tool_result` 不重执行；未知工具结局（未配对）不自动
+   续跑（资格闸拒绝）⇒ 走 recovered-after-crash 收尾。**未新增 outbox 去重层**——若后续给
+   bot 加独立出站队列，需按该队列的幂等键补去重（本批如实留缺口，不宣称已有去重）。
+7. **未续跑会话的 `recovered-after-crash` 收尾腿（新增）**：`RootSessionRevival.settleUnresumable`
+   在续跑派发前扫描同一扫描池：盘上有未配对 `tool_use` ∧ 不属本 boot 自动续跑集的会话 ⇒
+   复用 `SubagentCrashRecovery.terminateDanglingToolCalls` 配 `recovered-after-crash` 错误
+   `tool_result` 并立即 `flushPendingMessages` 刷盘（幂等、fail-soft、不改
+   `ProjectCrashRecovery` 判据）。boot 序：`GatewayMain` 的 root 续跑腿由 fork 改为同步
+   `await`（先于 `RestartRecoveryNotice`）——否则通报腿先读到旧悬挂尾 → 会话 spawn 时
+   `doSpawnRootAgent` 的边界回退会把悬挂消息整条丢掉，收尾白做。
+8. **RevivalCheckpoint 扩面不新增盘上文件**：`bump` = 读旧 `revivalCount` + 1 重写既有
+   `<dataRoot>/sessions/<sid>/revival-checkpoint.json`（delegate 独享扩到 root/bot/ask；
+   `factsLine` 同一 `Facts.describe` 读数进注入上下文）。
+9. **阻塞型 Subagent（§13 裁定③）——未实现（缺口，如实点名）**：本批未改
+   `DelegateRevival.eligibility`（其 `source != "delegate"` 闸按铁律不动），也未新增阻塞
+   Subagent 子会话的同 id 复活腿；现状 = 父会话的悬挂 `Subagent` 调用不自动续跑（资格闸
+   只放纯 AskHost），boot 时由 7 的收尾腿配 `recovered-after-crash` 后留人工；子会话
+   （`source="subagent"` 任务行）仍按既有 `suspectedLostTerminal` 路径留人工。落地它需要
+   新的 spawn/收结果腿（或放开 `DelegateRevival` 的 source 闸），超出「不改资格闸」的约束
+   面，未在本批硬做。
+10. **活体观测到的既有竞态（HotRestart 面，本批未改、未修；记档）**：新实例 bind 之后、
+   它自己的启动终态 `SuccessorContext.traverse_`（`writeSuccessor *> archiveIntent` 归档
+   上一代 intent，`GatewayMain.scala:3445-3469`）跑完之前（约 0.1–1s 窗口，Zone B 的
+   `/api/sessions` 已 200 但该块尚未落完），若下一拍重启已被受理并写入新 `intent.json`，
+   新实例自己的 `archiveIntent` 会把**新** intent 一并归档/移走 ⇒ 后继读到 `intent file not
+   found` ⇒ 拒绝启动 ⇒ `RESTART ABORTED: C1: successor died within 2000ms`（零停机、旧实例
+   继续服务——设计内中止腿）。B3 的 e2e 连跑重启在间隔 ~3s 时复现 4 次；脚本现等
+   `handover complete — successor pid <pid> serving` 与前任进程退出后再发下一拍，未再复现。
+   修复落点应属 HotRestart（如 `archiveIntent` 只归档本代 generation 的 intent 或交接终态
+   先于 Zone B 就绪），不在 B3 授权面，未改。

@@ -84,14 +84,14 @@
    ],
    "tests": [
     {
-     "path": "src/test/scala/nebflow/core/hotrestart/RestartParkWindowSpec.scala",
-     "name": "GRR-5 parkWindow 到期照走：切换完成且 unparked 列名"
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-8d 未知工具结局的悬挂尾部不自动续跑，boot 按 recovered-after-crash 如实收尾落盘（未配对 == 0）"
     }
    ],
    "manual": {
-    "reason": "boot 后 recovered-after-crash 配对属恢复侧读数，需活体一次重启。",
-    "steps": "重启时保持一个会话卡在单次长工具调用里；boot 后读该会话转录。",
-    "expected": "receipt.unparked 含该会话 id；boot 后其悬挂 tool_use 被 recovered-after-crash 配对，未配对计数 0。"
+    "reason": "真 jar 形态活体：脚本 scripts/e2e-hotrestart-b3.mjs（两个会话：A 工具边界让出=parked / B 长工具调用里=unparked）。",
+    "steps": "从本分支打 assembly jar、隔离 --home、端口 47911/47912、stub 模型；B 用混合批（AskHost + Bash sleep 45）在盘上留悬挂尾；触发热重启。",
+    "expected": "receipt.unparked 含 B；新实例 boot 后 B 的悬挂 tool_use 配 recovered-after-crash 错误 result（未配对计数 0），不自动续跑。"
    }
   },
   {
@@ -119,11 +119,16 @@
     "src/main/scala/nebflow/agent/RootSessionRevival.scala",
     "src/main/scala/nebflow/core/ResumeHandoff.scala"
    ],
-   "tests": [],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-7 root 续跑注入 = 回放 tool_result + 恰好一行重启事实（含原因与时间）"
+    }
+   ],
    "manual": {
-    "reason": "设计批交付：一行重启事实（Plan.restartNote）是 B3 新增载荷，现注入面按「无感、末条是 tool_result」设计，故必带新用例钉住「边界 + 恰好一行事实」。",
-    "steps": "B3 落地后运行 ResumeCoverageSpec 用例「GRR-7 root 续跑注入 = 回放 tool_result + 恰好一行重启事实（含原因与时间）」，并跑既有 RootSessionRevival 的 R1-R7 全量确认零回归。",
-    "expected": "注入上下文末条为 tool_result；重启事实行恰一条；既有 R1-R7 全绿。"
+    "reason": "真 jar 形态活体读数由 scripts/e2e-hotrestart-b3.mjs 给出（A 被自动接回：下一轮模型请求带 park-probe-done 工具结果、恰一行 Δ 重启事实、一行断点读数）。",
+    "steps": "隔离实例上让 A 在工具批边界让出（parked）后热重启到新实例（jar 形态），读 stub 请求账本与盘上转录。",
+    "expected": "新实例 bind；A 的续跑轮带工具结果 + 恰一行重启事实（cause: engine-restart + ISO 时刻）+ 断点读数；既有 RootSessionRevival R1-R7 全绿。"
    }
   },
   {
@@ -133,11 +138,16 @@
     "src/main/scala/nebflow/agent/RevivalCheckpoint.scala",
     "src/main/scala/nebflow/agent/RootSessionRevival.scala"
    ],
-   "tests": [],
+   "tests": [
+    {
+     "path": "src/test/scala/nebflow/agent/ResumeCoverageSpec.scala",
+     "name": "GRR-8 全形态续跑后未配对 tool_use 计数为 0 且断点读数进上下文"
+    }
+   ],
    "manual": {
-    "reason": "设计批交付：台账从 delegate 独享扩到全部续跑腿是 B3 改动，现有 RevivalCheckpoint 用例只覆盖 delegate 轨，需新增全覆盖断言。",
-    "steps": "B3 落地后运行 ResumeCoverageSpec 用例「GRR-8 全形态续跑后未配对 tool_use 计数为 0 且断点读数进上下文」，逐形态（root / delegate / bot / 阻塞 Subagent / ask）各断言一次。",
-    "expected": "五形态全部 0 未配对；断点读数（cursor / completedTurns / completedToolRounds）均出现在续跑上下文。"
+    "reason": "形态覆盖 root / bot / ask（同一扫描/资格闸/断点台账单点）；阻塞 Subagent 的自动复活未实现（见 design §13 B3 偏离 9），活体读数见 scripts/e2e-hotrestart-b3.mjs。",
+    "steps": "跑 ResumeCoverageSpec 的 GRR-8 / GRR-8b（parked 边界尾仅后继 boot）/ GRR-8c（ask）/ GRR-8d（recovered-after-crash 收尾）；活体脚本断言 boot 后全会话未配对 tool_use == 0。",
+    "expected": "root/bot/ask 续跑后未配对 == 0；断点读数（cursor / completedTurns / completedToolRounds）进上下文且与盘上台账一致；台账计数单调。"
    }
   },
   {
