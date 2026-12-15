@@ -260,7 +260,8 @@ body:not(.mobile-layer) .recording-vp-body {
   color: var(--ds-text-muted);
 }
 .recording-vp-threshold-label { flex: none; }
-.recording-vp-threshold-input { width: var(--ds-space-16); min-width: 0; }
+.recording-vp-threshold-input { flex: 0 0 auto; width: var(--ds-space-16); min-width: 0; }
+.recording-vp-threshold-actions { flex: 0 0 auto; }
 
 .recording-vp-list { display: flex; flex-direction: column; }
 
@@ -296,7 +297,7 @@ body:not(.mobile-layer) .recording-vp-body {
 
 .recording-vp-register-title { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); }
 .recording-vp-register-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--ds-space-2); }
-.recording-vp-register-btn { align-self: flex-end; }
+.recording-vp-register-actions { align-self: flex-start; }
 .recording-vp-note { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
 
 .recording-vp-error {
