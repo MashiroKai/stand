@@ -44,20 +44,6 @@ const RULES = [
     why: 'root 系统提示词只准有这一份正文；改它 = 改模型可见字节，须在 catalog 内改。',
   },
   {
-    id: 'R2 dispatcher 角色正文',
-    literal: 'You are project-dispatcher: the per-project task dispatcher',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: '项目分发器正文单源。',
-  },
-  {
-    id: 'R3 node 角色正文',
-    literal: 'You are a task node running inside Stand',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Node-face system prompt single source (carrier of the terminal text protocol).',
-  },
-  {
     id: 'R4 delegate 角色正文',
     literal: 'You are a Stand delegate — a background executor spawned by',
     expectIn: { [CATALOG]: 1 },
@@ -151,20 +137,6 @@ const RULES = [
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
     why: 'Worker profile 压缩正文单源。',
-  },
-  {
-    id: 'C5 Dispatcher 压缩正文',
-    literal: 'You are a PROJECT DISPATCHER — a single-session task dispatcher',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Dispatcher profile 压缩正文单源。',
-  },
-  {
-    id: 'C6 Node 压缩正文',
-    literal: 'You are a NODE WORKER — a one-shot task node',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Node profile 压缩正文单源。',
   },
   {
     id: 'C7 压缩续跑句',

@@ -494,6 +494,10 @@ object ContextRefresher:
    */
   private def applyRuntimeOverrides(running: AgentDef, fresh: AgentDef): AgentDef =
     fresh.copy(
+      // Spawn-time systemPrompt overrides (temp sessions, ask sessions) are not on disk:
+      // keep the running prompt when the disk reload carries none, otherwise the
+      // fallback prompt replaces the temp session prompt on the very first turn.
+      systemPrompt = if fresh.systemPrompt.nonEmpty then fresh.systemPrompt else running.systemPrompt,
       flowContract = if running.flowContract.nonEmpty then running.flowContract else fresh.flowContract,
       // 阶段 2b Plugins（§B.4 第 3/4 步）：node 分配是 spawn 时运行时注入
       // （NodeEngine 写入 pluginMcpServers/pluginTools，不落 agent.json）——

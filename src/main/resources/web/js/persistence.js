@@ -26,11 +26,11 @@ import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
 import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
 import { setHtmlTree } from './dom.js';
+import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
 import { isBotOnboardingMarker, renderBotOnboardingMessage, applyDiscreteOnboardingPop } from './botOnboardingCard.js';
-import { syncFirstUserOnboarding } from './firstUserOnboarding.js';
 // schedule-created-card 批（2026-11-05）：历史重放两腿与 live renderTool 共用
 // 同一个卡片行 builder（零第二套判据）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
@@ -1816,7 +1816,6 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   }
   chat.appendChild(fragment);
   applyDiscreteOnboardingPop(chat, ownerSessionId);
-  if (chat.id === 'chat') syncFirstUserOnboarding();
   // quote-message 一期：fragment 已入 DOM ⇒ 引用块可点性统一收敛（挂载时目标行
   // 可能在本页靠后位置，创建顺序倒挂 ⇒ 此刻才有完整答案）。
   syncQuoteJumpStates(chat);
@@ -1865,6 +1864,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
       const { el, text, parseVoice, opts } = pendingRenders[ri];
       try {
         el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
+        void enhanceChatMarkdownImages(el);
         renderTakeoverCards(el);
         if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
@@ -2115,6 +2115,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     for (const j of pendingRenders) jobs.push(() => {
       // retire-report-block PR B（design §5）：升级批渲染正文（无 report 面）。
       j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
+      void enhanceChatMarkdownImages(j.el);
       renderTakeoverCards(j.el);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
