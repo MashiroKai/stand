@@ -41,6 +41,7 @@ class WsEventTaskTriggerFixesSpec extends CatsEffectSuite:
     frames: Ref[IO, List[Json]],
     sid: String
   ):
+
     def send(frame: Json): IO[Unit] =
       routes.handleMessagePublic(frame.noSpaces, j => frames.update(_ :+ j))
 
