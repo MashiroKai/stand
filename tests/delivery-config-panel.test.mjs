@@ -177,6 +177,56 @@ test.after(async () => browser.close());
     await s.close();
   });
 
+  test('项目多（>5）时顶部切标准单级选择器：不再字云、触发胶囊单行、可切换项目', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      name: i === 0 ? 'stand' : `project-${i}`,
+      workspace: `D:\\projects\\project-${i}`,
+      description: '',
+    }));
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: many } } },
+    });
+    await s.page.route('**/api/projects/*/delivery-config', async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ config: { ...policy, acceptCheck: policy.acceptCheck || null }, numbers: REAL_NUMBERS }),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: true, config: policy }) });
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    // 分段切换条只适合少量选项（2–5）；项目多时顶栏不再是项目胶囊条
+    assert.equal(await page.locator('.cq-topbar .cq-tabs').count(), 0, 'no segmented project pills');
+    const trigger = page.locator('.dcp-project-picker .stand-select-trigger');
+    assert.equal(await trigger.count(), 1, 'standard single-select trigger');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'stand');
+    const geom = await trigger.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const vs = getComputedStyle(el.querySelector('.stand-select-val'));
+      return { h: Math.round(r.height), whiteSpace: vs.whiteSpace, overflow: vs.overflow, textOverflow: vs.textOverflow };
+    });
+    assert.ok(geom.h <= 28, `trigger is one single-line capsule (h=${geom.h})`);
+    assert.equal(geom.whiteSpace, 'nowrap');
+    assert.equal(geom.overflow, 'hidden');
+    assert.equal(geom.textOverflow, 'ellipsis');
+
+    // 标准菜单（可搜索 + 12 项）：选中 project-3 → 触发胶囊显示当前项目
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item').count(), 12);
+    assert.equal(await page.locator('.stand-select-menu .stand-select-search').count(), 1, 'searchable above threshold');
+    await page.locator('.stand-select-menu .stand-select-item', { hasText: 'project-3' }).click();
+    await page.waitForFunction(() => document.querySelector('.dcp-project-picker .stand-select-val')?.textContent === 'project-3', null, { timeout: 8000 });
+    await s.close();
+  });
+
   test('Git 候选/证据视图独立挂载：真实 change 渲染，返回键收场', async () => {
     const s = await createSession(browser, {
       width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',

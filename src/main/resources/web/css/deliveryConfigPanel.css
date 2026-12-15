@@ -91,6 +91,18 @@
   gap: 5px;
 }
 
+/* 交付配置顶栏：标题 + 项目切换控件同处一行；项目多时控件为全站唯一单级选择器
+   （createStandSelect，触发胶囊单行、可收缩不换行），少量项目时仍为分段切换条。 */
+.dcp-topbar-left {
+  flex-wrap: nowrap;
+}
+
+.dcp-project-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .cq-icon-btn {
   appearance: none;
   width: 24px;

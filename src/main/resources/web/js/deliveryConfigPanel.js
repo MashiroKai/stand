@@ -5,8 +5,14 @@
 // 校验在 DeliveryConfigStore（A→B 需目标线/基线/门禁齐备）——409 拒绝框只给人话：不出现 HTTP 码、error code、文件名。
 import { fetchDeliveryConfig, putDeliveryConfig } from './nodeData.js';
 import { bindUiSegmentedBar } from './uiKit.js';
+import { createStandSelect } from './components/standSelect.js';
+import { t } from './i18n.js';
 
 const STORE_SYM = Symbol.for('stand.deliveryConfigStore');
+// 分段切换条只适合少量选项（segmented-switch-bar-spec §1：2–5 个）；项目数超过此档
+// 改用全站唯一单级选择器 createStandSelect（selector-standard-spec §1/§2/§4）；
+// 否则 48 个项目会被压成逐字竖排的「字云」（面板标准整改批一）。
+const PROJECT_SEG_MAX = 5;
 
 /** 模式说明（一句为限，随所选模式切换）。 */
 const MODE_NOTES = {
@@ -97,6 +103,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       draftDev: '',
       draftInt: '',
       draftGate: '',
+      picker: null,
       loadData: async () => {},
       render: () => {},
     };
@@ -138,6 +145,33 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
     store.config = null;
     store.numbers = null;
     loadData();
+  }
+
+  /**
+   * 项目选择器（项目数 > PROJECT_SEG_MAX 时使用）：全站唯一单级选择器
+   * createStandSelect——触发胶囊单行（长名省略在胶囊内）、菜单项名称折行读全、
+   * 可搜索、双端零溢出；当前项目在触发胶囊上一眼可见。
+   * 复用同一实例，render 重入不产生悬挂菜单。
+   */
+  function ensureProjectPicker() {
+    const options = store.projectNames.map((nm) => ({ value: nm, label: nm }));
+    if (!store.picker) {
+      store.picker = createStandSelect({
+        multiple: false,
+        searchable: true,
+        className: 'dcp-project-picker',
+        ariaLabel: t('deliveryConfig.switchProject'),
+        searchPlaceholder: t('deliveryConfig.searchProject'),
+        emptyText: t('deliveryConfig.noProjectMatch'),
+        options,
+        value: store.projectName || '',
+        onChange: (val) => { if (val) selectProject(String(val)); },
+      });
+    } else {
+      store.picker.setOptions(options);
+      store.picker.setValue(store.projectName || '');
+    }
+    return store.picker;
   }
 
   /** @param {'A'|'B'} m */
@@ -206,27 +240,39 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
   function render() {
     const host = store.host;
     if (!host) return;
+    if (store.picker) store.picker.close();
     host.textContent = '';
     const root = el('div', { className: 'cq-view', id: 'delivery-config-panel' });
     const wrap = el('div', { className: 'cq-wrap' });
 
-    // 顶栏：标题 + 项目 pills + 刷新
-    const pills = el('nav', { className: 'ui-seg-bar ui-seg-bar--inline ui-seg-bar--compact cq-tabs', role: 'tablist', 'aria-label': '切换项目' },
-      ...store.projectNames.map((nm) => el('button', {
-        type: 'button',
-        className: `ui-seg-tab cq-tab-btn${nm === store.projectName ? ' active' : ''}`,
-        role: 'tab',
-        'aria-selected': String(nm === store.projectName),
-        'data-cq-project': nm,
-        textContent: nm,
-        onClick: () => selectProject(nm),
-      }))
-    );
-    bindUiSegmentedBar(pills);
+    // 顶栏：标题 + 项目切换控件 + 刷新。
+    // 少量项目（≤ PROJECT_SEG_MAX）沿用分段切换条；项目多时改用标准单级选择器，
+    // 保证任何项目数下都不出现逐字竖排换行。
+    const count = store.projectNames.length;
+    const useSeg = count > 0 && count <= PROJECT_SEG_MAX;
+    const projectControl = count > 0
+      ? (useSeg
+        ? (() => {
+          const pills = el('nav', { className: 'ui-seg-bar ui-seg-bar--inline ui-seg-bar--compact cq-tabs', role: 'tablist', 'aria-label': t('deliveryConfig.switchProject') },
+            ...store.projectNames.map((nm) => el('button', {
+              type: 'button',
+              className: `ui-seg-tab cq-tab-btn${nm === store.projectName ? ' active' : ''}`,
+              role: 'tab',
+              'aria-selected': String(nm === store.projectName),
+              'data-cq-project': nm,
+              textContent: nm,
+              onClick: () => selectProject(nm),
+            }))
+          );
+          bindUiSegmentedBar(pills);
+          return pills;
+        })()
+        : ensureProjectPicker().el)
+      : null;
     wrap.appendChild(el('header', { className: 'cq-topbar' },
-      el('div', { className: 'cq-topbar-left' },
+      el('div', { className: 'cq-topbar-left dcp-topbar-left' },
         el('span', { className: 'dcp-title', textContent: '交付配置' }),
-        store.projectNames.length > 0 ? pills : null
+        projectControl
       ),
       el('button', {
         type: 'button',
