@@ -6,6 +6,7 @@
 import { onMessage } from './ws.js';
 import { authHeaders } from './flowHelpers.js';
 import state from './state.js';
+import { createCounterScheduler } from './chat/liveCounterScheduler.js';
 
 /**
  * @typedef {Object} DelegateCardState
@@ -24,6 +25,9 @@ import state from './state.js';
  * @property {string} model
  * @property {{ additions: number, deletions: number, files?: number } | null} diffStats
  * @property {{ inputTokens: number, outputTokens: number, cacheReadTokens?: number, cacheWriteTokens?: number, totalTokens: number, rounds?: number } | null} tokenUsage
+ * @property {{ inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, rounds: number } | null} liveUsage
+ * @property {{ additions: number, deletions: number, paths: Set<string> } | null} localDiff
+ * @property {{ additions: number, deletions: number, files: number } | null} serverDiffStats
  * @property {number} startedAt
  * @property {number} completedAt
  * @property {number} lastWsEventAt
@@ -42,10 +46,62 @@ const inflightHydrations = new Map();
 const throttledRefreshTimers = new Map();
 
 const STREAM_THROTTLE_MS = 1500;
-const ELAPSED_TICK_MS = 5000;
+const ELAPSED_TICK_MS = 1000;
 
 let wsSubscribed = false;
 let elapsedTimerId = null;
+
+/** @type {Set<string>} */
+const pendingStatRefreshes = new Set();
+let statWindowFocused = true;
+let statListenersBound = false;
+
+function statRefreshPaused() {
+  if (typeof document === 'undefined') return true;
+  return document.visibilityState === 'hidden' || !statWindowFocused;
+}
+
+// 实时计数（token/diff）走 #4864 同款帧合并调度：事件到 → 每动画帧最多写一次 DOM，
+// 页面隐藏/窗口失焦期间零渲染，恢复可见时一次性对齐最新值；零定时器、零轮询。
+const statRefreshScheduler = createCounterScheduler({
+  raf: (cb) => requestAnimationFrame(cb),
+  caf: (id) => cancelAnimationFrame(id),
+  isPaused: statRefreshPaused,
+  apply: () => {
+    const ids = Array.from(pendingStatRefreshes);
+    pendingStatRefreshes.clear();
+    for (const id of ids) refreshCardsForId(id);
+  },
+});
+
+function ensureStatVisibilityBinding() {
+  if (statListenersBound || typeof window === 'undefined') return;
+  statListenersBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resumeStatRefresh();
+  });
+  window.addEventListener('focus', () => {
+    statWindowFocused = true;
+    resumeStatRefresh();
+  });
+  window.addEventListener('blur', () => {
+    statWindowFocused = false;
+  });
+}
+
+function resumeStatRefresh() {
+  if (statRefreshPaused()) return;
+  statRefreshScheduler.resume();
+  tickElapsedCards();
+}
+
+/** 统计数字刷新队列：按 delegate 去重，下一动画帧统一落地。 */
+function scheduleStatRefresh(delegateId) {
+  if (!delegateId) return;
+  ensureStatVisibilityBinding();
+  pendingStatRefreshes.add(delegateId);
+  statRefreshScheduler.push(delegateId);
+}
 
 const STATUS_LABELS = {
   running: '运行中',
@@ -110,7 +166,7 @@ function formatModelName(raw) {
   return slashIdx > 0 ? trimmed.slice(slashIdx + 1).trim() : trimmed;
 }
 
-function formatCompactTokens(raw) {
+export function formatCompactTokens(raw) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return '';
   if (n < 1000) return `${Math.round(n)}`;
@@ -123,7 +179,7 @@ function formatCompactTokens(raw) {
   return `${m.toFixed(2).replace(/\.?0+$/, '')}M`;
 }
 
-function normalizeDiffStats(raw) {
+export function normalizeDiffStats(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const additions = Number(raw.additions ?? raw.added ?? 0) || 0;
   const deletions = Number(raw.deletions ?? raw.removed ?? 0) || 0;
@@ -132,7 +188,7 @@ function normalizeDiffStats(raw) {
   return { additions, deletions, files };
 }
 
-function normalizeTokenUsage(raw) {
+export function normalizeTokenUsage(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const inputTokens = Math.max(0, Number(raw.inputTokens ?? 0) || 0);
   const outputTokens = Math.max(0, Number(raw.outputTokens ?? 0) || 0);
@@ -163,6 +219,91 @@ function normalizeTokenUsage(raw) {
     hasNetTokens,
     rounds,
   };
+}
+
+/** DiffUtil 结果契约（src/main/scala/nebflow/core/tools/DiffUtil.scala）：Write/Edit 成功
+ *  首行 `OK:CREATED <name>, N lines` 或 `OK:UPDATED <name>, A added, R removed`。 */
+const CREATED_RESULT_RE = /^OK:CREATED\s+(\S+?),\s*(\d+)\s+lines?/i;
+const UPDATED_RESULT_RE = /^OK:UPDATED\s+(\S+?),\s*(\d+)\s+added,\s*(\d+)\s+removed/i;
+
+/**
+ * 解析一条 Write/Edit 成功结果（agentToolEnd.content / summary）为增删行数。
+ * 无 worktree 的 delegate（seat 运行模式）靠它在前端实时累计 diff。
+ * @param {unknown} text
+ * @param {string} [path]
+ * @returns {{ path: string, additions: number, deletions: number } | null}
+ */
+export function parseToolResultDiff(text, path = '') {
+  if (typeof text !== 'string' || !text) return null;
+  const header = text.split(/\r?\n/, 1)[0] || '';
+  const updated = UPDATED_RESULT_RE.exec(header);
+  if (updated) {
+    return {
+      path: path || updated[1],
+      additions: Number(updated[2]) || 0,
+      deletions: Number(updated[3]) || 0,
+    };
+  }
+  const created = CREATED_RESULT_RE.exec(header);
+  if (created) {
+    return {
+      path: path || created[1],
+      additions: Number(created[2]) || 0,
+      deletions: 0,
+    };
+  }
+  return null;
+}
+
+/** @param {any} input */
+function toolInputPath(input) {
+  if (!input || typeof input !== 'object') return '';
+  const raw = input.file_path || input.path || input.notebook_path || input.filePath || '';
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/** @param {ReturnType<typeof normalizeTokenUsage>} usage */
+function usageAccumulatorFrom(usage) {
+  if (!usage) return null;
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    rounds: usage.rounds || 0,
+  };
+}
+
+/** 服务端 worktree diffStats 优先；无 worktree 时回落到本轮本地解析累计。 */
+function applyEffectiveDiff(st) {
+  if (st.serverDiffStats) {
+    st.diffStats = st.serverDiffStats;
+    return;
+  }
+  if (st.localDiff && (st.localDiff.additions > 0 || st.localDiff.deletions > 0)) {
+    st.diffStats = normalizeDiffStats({
+      additions: st.localDiff.additions,
+      deletions: st.localDiff.deletions,
+      files: st.localDiff.paths.size,
+    });
+  }
+}
+
+function recordLocalDiff(st, msg) {
+  if (!msg || msg.isError) return false;
+  const content = typeof msg.content === 'string' && msg.content
+    ? msg.content
+    : (typeof msg.summary === 'string' ? msg.summary : '');
+  const parsed = parseToolResultDiff(content, toolInputPath(msg.input));
+  if (!parsed) return false;
+  if (!st.localDiff) {
+    st.localDiff = { additions: 0, deletions: 0, paths: new Set() };
+  }
+  st.localDiff.additions += parsed.additions;
+  st.localDiff.deletions += parsed.deletions;
+  if (parsed.path) st.localDiff.paths.add(parsed.path);
+  applyEffectiveDiff(st);
+  return true;
 }
 
 function getStatusLabel(st) {
@@ -303,7 +444,38 @@ function pruneOrTrackConnected(els) {
   }
 }
 
+function tickElapsedCards() {
+  if (statRefreshPaused()) return;
+  const now = Date.now();
+  let stillRunning = false;
+  for (const [id, els] of cardElements.entries()) {
+    const st = delegateStates.get(id);
+    if (!st) continue;
+    if (isRunningLike(st.status)) {
+      stillRunning = true;
+      const text = computeElapsedText(st, now);
+      for (const el of els) {
+        if (el.isConnected) {
+          el.dataset.nfMounted = '1';
+        } else if (el.dataset.nfMounted === '1') {
+          els.delete(el);
+          continue;
+        }
+        const elapsedEl = el.querySelector('.nf-dc-elapsed');
+        if (elapsedEl && elapsedEl.textContent !== text) {
+          elapsedEl.textContent = text;
+        }
+      }
+    }
+  }
+  if (!stillRunning && elapsedTimerId !== null) {
+    window.clearInterval(elapsedTimerId);
+    elapsedTimerId = null;
+  }
+}
+
 function syncElapsedTimer() {
+  ensureStatVisibilityBinding();
   let hasRunning = false;
   for (const [id, els] of cardElements.entries()) {
     pruneOrTrackConnected(els);
@@ -318,34 +490,7 @@ function syncElapsedTimer() {
   }
 
   if (hasRunning && elapsedTimerId === null) {
-    elapsedTimerId = window.setInterval(() => {
-      const now = Date.now();
-      let stillRunning = false;
-      for (const [id, els] of cardElements.entries()) {
-        const st = delegateStates.get(id);
-        if (!st) continue;
-        if (isRunningLike(st.status)) {
-          stillRunning = true;
-          const text = computeElapsedText(st, now);
-          for (const el of els) {
-            if (el.isConnected) {
-              el.dataset.nfMounted = '1';
-            } else if (el.dataset.nfMounted === '1') {
-              els.delete(el);
-              continue;
-            }
-            const elapsedEl = el.querySelector('.nf-dc-elapsed');
-            if (elapsedEl && elapsedEl.textContent !== text) {
-              elapsedEl.textContent = text;
-            }
-          }
-        }
-      }
-      if (!stillRunning && elapsedTimerId !== null) {
-        window.clearInterval(elapsedTimerId);
-        elapsedTimerId = null;
-      }
-    }, ELAPSED_TICK_MS);
+    elapsedTimerId = window.setInterval(tickElapsedCards, ELAPSED_TICK_MS);
   } else if (!hasRunning && elapsedTimerId !== null) {
     window.clearInterval(elapsedTimerId);
     elapsedTimerId = null;
@@ -355,7 +500,7 @@ function syncElapsedTimer() {
 /** @type {WeakMap<HTMLElement, { sig: string, addText: string, addNum: number, delText: string, delNum: number, tokText: string, tokNum: number }>} */
 const prevMetaState = new WeakMap();
 
-function renderFlipText(targetEl, nextText, prevText, dir) {
+export function renderFlipText(targetEl, nextText, prevText, dir) {
   targetEl.textContent = '';
   const shouldFlip = Boolean(prevText && prevText !== nextText);
   if (!shouldFlip) {
@@ -567,6 +712,7 @@ function flushImmediateRefresh(delegateId) {
     window.clearTimeout(pending);
     throttledRefreshTimers.delete(delegateId);
   }
+  pendingStatRefreshes.delete(delegateId);
   refreshCardsForId(delegateId);
 }
 
@@ -588,7 +734,10 @@ function ensureState(delegateId, seed = {}) {
       resultSummary: '',
       model: formatModelName(seed.model || ''),
       diffStats: normalizeDiffStats(seed.diffStats),
+      serverDiffStats: normalizeDiffStats(seed.diffStats),
+      localDiff: null,
       tokenUsage: normalizeTokenUsage(seed.tokenUsage),
+      liveUsage: null,
       startedAt: seed.startedAt || Date.now(),
       completedAt: seed.completedAt || 0,
       lastWsEventAt: 0,
@@ -700,9 +849,13 @@ function hydrateDelegateCard(delegateId, opts = {}) {
       if (data.resultSummary) st.resultSummary = data.resultSummary;
       if (data.model) st.model = formatModelName(data.model);
       const nextDiff = normalizeDiffStats(data.diffStats);
-      if (nextDiff) st.diffStats = nextDiff;
+      if (nextDiff) st.serverDiffStats = nextDiff;
+      applyEffectiveDiff(st);
       const nextUsage = normalizeTokenUsage(data.tokenUsage);
-      if (nextUsage) st.tokenUsage = nextUsage;
+      if (nextUsage) {
+        st.tokenUsage = nextUsage;
+        st.liveUsage = usageAccumulatorFrom(nextUsage);
+      }
       if (typeof data.waitingReason === 'string') {
         st.waitingMode = data.waitingReason;
       }
@@ -814,20 +967,31 @@ function ensureWsSubscribed() {
     }
   });
 
-  onMessage('agentToolEnd', (msg) => {
+  const handleToolEnd = (msg) => {
+    // ws.js 对 bg-agent 帧会先派发 convertAgentEvent 产物（无 nodeSessionId，
+    // sessionId=delegate id）再派发原始帧；只认原始帧，避免 diff 重复累计。
+    if (!msg?.nodeSessionId) return;
     for (const id of matchMsgDelegateIds(msg)) {
       const st = ensureState(id);
       st.lastWsEventAt = Date.now();
+      let diffChanged = false;
       if (!TERMINAL_STATUSES.has(st.status)) {
         const unchanged = st.phase === 'thinking' && !st.currentTool;
         st.currentTool = '';
         st.phase = 'thinking';
         if (!unchanged) scheduleThrottledRefresh(id);
       }
+      diffChanged = recordLocalDiff(st, msg);
+      if (diffChanged) scheduleStatRefresh(id);
     }
-  });
+  };
+  onMessage('agentToolEnd', handleToolEnd);
+  // 非子代理形态的 delegate（depth=0）ToolEnd 帧类型为 toolEnd，同样带 nodeSessionId。
+  onMessage('toolEnd', handleToolEnd);
 
   onMessage('usageUpdate', (msg) => {
+    // 同上：converted 副本（sessionId=nodeSessionId、无 nodeSessionId）不重复累计。
+    if (!msg?.nodeSessionId) return;
     for (const id of matchMsgDelegateIds(msg)) {
       const st = ensureState(id);
       let changed = false;
@@ -839,10 +1003,41 @@ function ensureWsSubscribed() {
         }
       }
       if (msg.tokenUsage !== undefined) {
-        st.tokenUsage = normalizeTokenUsage(msg.tokenUsage);
-        changed = true;
+        const next = normalizeTokenUsage(msg.tokenUsage);
+        if (next) {
+          st.tokenUsage = next;
+          st.liveUsage = usageAccumulatorFrom(next);
+          changed = true;
+        }
+      } else if (msg.inputTokens != null || msg.outputTokens != null) {
+        // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（没有汇总
+        // tokenUsage 对象）：前端按轮累计成卡片同口径的 tokenUsage，实时可见。
+        const inTok = Math.max(0, Number(msg.inputTokens) || 0);
+        const outTok = Math.max(0, Number(msg.outputTokens) || 0);
+        if (inTok > 0 || outTok > 0) {
+          const acc = st.liveUsage || {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            rounds: 0,
+          };
+          acc.inputTokens += inTok;
+          acc.outputTokens += outTok;
+          acc.rounds += 1;
+          st.liveUsage = acc;
+          st.tokenUsage = normalizeTokenUsage({
+            inputTokens: acc.inputTokens,
+            outputTokens: acc.outputTokens,
+            cacheReadTokens: acc.cacheReadTokens,
+            cacheWriteTokens: acc.cacheWriteTokens,
+            totalTokens: acc.inputTokens + acc.outputTokens,
+            rounds: acc.rounds,
+          });
+          changed = true;
+        }
       }
-      if (changed) scheduleThrottledRefresh(id);
+      if (changed) scheduleStatRefresh(id);
     }
   });
 
@@ -851,11 +1046,17 @@ function ensureWsSubscribed() {
       const st = ensureState(id);
       let changed = false;
       if (msg.diffStats !== undefined) {
-        st.diffStats = normalizeDiffStats(msg.diffStats);
+        const next = normalizeDiffStats(msg.diffStats);
+        if (next) st.serverDiffStats = next;
+        applyEffectiveDiff(st);
         changed = true;
       }
       if (msg.tokenUsage !== undefined) {
-        st.tokenUsage = normalizeTokenUsage(msg.tokenUsage);
+        const next = normalizeTokenUsage(msg.tokenUsage);
+        if (next) {
+          st.tokenUsage = next;
+          st.liveUsage = usageAccumulatorFrom(next);
+        }
         if (msg.tokenUsage?.model) {
           const nextModel = formatModelName(msg.tokenUsage.model);
           if (nextModel && nextModel !== st.model) {
@@ -864,7 +1065,7 @@ function ensureWsSubscribed() {
         }
         changed = true;
       }
-      if (changed) scheduleThrottledRefresh(id);
+      if (changed) scheduleStatRefresh(id);
     }
   });
 
