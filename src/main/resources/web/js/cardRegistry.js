@@ -883,14 +883,17 @@ export function renderCardWarnings(wrap, iframe, warnings) {
 
 /**
  * Render the compact NOT-RENDERED notice for a failed Card call
- * (card-tool-revise-in-place batch, 2026-12-15).
+ * (card-tool-revise-in-place batch, 2026-12-15; user-facing copy + compact
+ * mobile layout收口 2026-12-15).
  *
  * A call whose local references could not be proxied never renders a card:
  * the payload has `rendered: false` and no `html`. The user sees a compact
- * failure explanation instead of a half-rendered card: what failed (ref →
- * resolved path → reason), where the draft was saved, and the one-line next
- * step. Reuses the existing `.html-card-warning-head` / `.html-card-warning-list`
- * typography; textContent only, never innerHTML.
+ * failure explanation instead of a half-rendered card: what failed (ref +
+ * reason, full paths behind a disclosure), where the draft was kept (file name
+ * only; the full path opens on click), and a human one-liner. The model-facing
+ * instructions in `nextStep` stay in the tool result and are NOT shown here.
+ * Reuses the existing `.html-card-warning-head` / `.html-card-warning-list` /
+ * `.html-card-footer-*` typography; textContent only, never innerHTML.
  */
 export function renderCardFailure(container, data) {
   if (!container) return null;
@@ -916,13 +919,22 @@ export function renderCardFailure(container, data) {
       ref.textContent = String(ww.ref || '(unknown reference)') + count;
       item.appendChild(ref);
       const why = document.createElement('span');
-      why.textContent = ' — ' + String(ww.reason || 'unknown') + (ww.detail ? ': ' + String(ww.detail) : '');
+      why.textContent = ' — ' + String(ww.reason || 'unknown');
       item.appendChild(why);
-      if (ww.resolvedPath) {
-        const resolved = document.createElement('div');
-        resolved.className = 'html-card-failure-resolved';
-        resolved.textContent = t('card.resolvedPath') + ' ' + String(ww.resolvedPath);
-        item.appendChild(resolved);
+      if (ww.resolvedPath || ww.detail) {
+        const more = document.createElement('details');
+        more.className = 'html-card-failure-more';
+        const sum = document.createElement('summary');
+        sum.textContent = t('card.failureDetails');
+        more.appendChild(sum);
+        const detail = document.createElement('div');
+        detail.className = 'html-card-failure-resolved';
+        detail.textContent = [
+          ww.resolvedPath ? t('card.resolvedPath') + ' ' + String(ww.resolvedPath) : '',
+          ww.detail ? String(ww.detail) : '',
+        ].filter(Boolean).join(' · ');
+        more.appendChild(detail);
+        item.appendChild(more);
       }
       list.appendChild(item);
     });
@@ -932,24 +944,45 @@ export function renderCardFailure(container, data) {
     d.draftPath || (d.persist && d.persist.ok && d.persist.path) || ''
   );
   if (draftPath) {
-    const saved = document.createElement('div');
-    saved.className = 'html-card-failure-path';
+    const base = draftPath.split(/[\\/]/).filter(Boolean).pop() || draftPath;
+    const foot = document.createElement('div');
+    foot.className = 'html-card-footer html-card-failure-draft';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'html-card-footer-btn';
+    btn.setAttribute('aria-expanded', 'false');
     const label = document.createElement('span');
-    label.textContent = t('card.draftSavedTo') + ' ';
+    label.className = 'html-card-footer-label';
+    label.textContent = t('card.draftSaved');
+    const name = document.createElement('span');
+    name.className = 'html-card-footer-name';
+    name.textContent = base;
+    btn.appendChild(label);
+    btn.appendChild(name);
+    const panel = document.createElement('div');
+    panel.className = 'html-card-footer-path';
+    panel.hidden = true;
     const code = document.createElement('code');
     code.textContent = draftPath;
-    saved.appendChild(label);
-    saved.appendChild(code);
-    box.appendChild(saved);
-    const next = document.createElement('div');
-    next.className = 'html-card-failure-next';
-    next.textContent = t('card.failureNextStep', { path: draftPath });
-    box.appendChild(next);
-  } else if (d.nextStep) {
-    const next = document.createElement('div');
-    next.className = 'html-card-failure-next';
-    next.textContent = String(d.nextStep);
-    box.appendChild(next);
+    panel.appendChild(code);
+    btn.addEventListener('click', () => {
+      const open = panel.hidden;
+      panel.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      foot.classList.toggle('is-open', open);
+    });
+    foot.appendChild(btn);
+    foot.appendChild(panel);
+    box.appendChild(foot);
+    const hint = document.createElement('div');
+    hint.className = 'html-card-failure-next';
+    hint.textContent = t('card.failureHint');
+    box.appendChild(hint);
+  } else {
+    const hint = document.createElement('div');
+    hint.className = 'html-card-failure-next';
+    hint.textContent = t('card.failureNotSaved');
+    box.appendChild(hint);
   }
   container.appendChild(box);
   return box;
@@ -972,7 +1005,7 @@ export function renderCardSavedBar(wrap, persist) {
   btn.type = 'button';
   btn.className = 'html-card-footer-btn';
   btn.setAttribute('aria-expanded', 'false');
-  btn.title = t('card.reviseHint', { path });
+  btn.title = t('card.reviseHint');
   const label = document.createElement('span');
   label.className = 'html-card-footer-label';
   label.textContent = t('card.savedSource');

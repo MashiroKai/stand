@@ -4375,16 +4375,31 @@ body.mobile-layer #notification-banner .notif-item {
   font-size: var(--ds-fs-meta);
   word-break: break-all;
 }
-.html-card-failure-path {
-  color: var(--color-text);
-  word-break: break-all;
+.html-card-failure-more {
+  margin-top: 2px;
 }
-.html-card-failure-path code {
+.html-card-failure-more > summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
   font-size: var(--ds-fs-meta);
+}
+.html-card-failure-more .html-card-failure-resolved {
+  margin-top: 2px;
 }
 .html-card-failure-next {
   color: var(--color-text-muted);
   word-break: break-word;
+}
+/* The draft-location row inside the failure notice reuses the card bottom-bar
+   classes; drop the doubled horizontal padding because the notice box already
+   pads its sides. The absolute path stays hidden until the user opens it. */
+.html-card-failure-draft {
+  margin-top: 2px;
+}
+.html-card-failure-draft .html-card-footer-btn,
+.html-card-failure-draft .html-card-footer-path {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 /* Saved-source bottom bar on a rendered card (card-tool-revise-in-place batch,

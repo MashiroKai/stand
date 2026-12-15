@@ -103,8 +103,10 @@ const CARD_HTML = `<!DOCTYPE html>
   </div>
 </body></html>`;
 
-const DRAFT_PATH = 'D:/stand-data/cards/20261215_143800_draft_ModeTools.html';
-const SUCCESS_PATH = 'D:/stand-data/cards/20261215_143915_ModeTools.html';
+// In-place iteration (2026-12-15 收口): the failure draft and the repaired
+// success card are the SAME file in cards/ — no `_draft_` name marker, no copy.
+const DRAFT_PATH = 'D:/stand-data/cards/20261215_143800_ModeTools.html';
+const SUCCESS_PATH = DRAFT_PATH;
 const BROKEN_REF = 'D:/TokenWorks/captures/audit-desktop/04-科研模式-新会话.png';
 
 const FAILURE = {
@@ -215,26 +217,70 @@ try {
     const failState = await page.evaluate(() => {
       const boxes = [...document.querySelectorAll('.html-card-failure')];
       const box = boxes[0];
+      const draft = box?.querySelector('.html-card-failure-draft');
+      const draftBtn = draft?.querySelector('.html-card-footer-btn');
+      const draftPanel = draft?.querySelector('.html-card-footer-path');
+      const details = box?.querySelector('.html-card-failure-more');
       return {
         failureBoxes: boxes.length,
         iframes: document.querySelectorAll('#chat iframe.html-card-iframe').length,
         head: box?.querySelector('.html-card-warning-head')?.textContent || '',
         listItems: [...(box?.querySelectorAll('.html-card-warning-list li') || [])].map(li => li.textContent || ''),
-        saved: box?.querySelector('.html-card-failure-path')?.textContent || '',
+        detailsOpen: details?.open === true,
+        resolvedHidden: details ? !details.open : false,
+        draftBtnText: draftBtn?.textContent || '',
+        draftPanelHidden: draftPanel?.hidden !== false,
+        draftPanelText: draftPanel?.textContent || '',
         next: box?.querySelector('.html-card-failure-next')?.textContent || '',
+        boxText: box?.textContent || '',
       };
     });
     ok('F1 failure renders a compact failure notice', failState.failureBoxes === 1, JSON.stringify(failState));
     ok('F1 failure does NOT render a card iframe', failState.iframes === 0, `iframes=${failState.iframes}`);
     ok('F1 notice head says not rendered (1 reference)', /未渲染|not rendered/i.test(failState.head) && failState.head.includes('1'), failState.head);
-    ok('F1 notice lists ref + reason + resolved path',
+    ok('F1 notice lists ref + reason',
       failState.listItems.length === 1 && failState.listItems[0].includes(BROKEN_REF) &&
-      failState.listItems[0].includes('not-found') && /解析路径|Resolved path/.test(failState.listItems[0]),
+      failState.listItems[0].includes('not-found'),
       JSON.stringify(failState.listItems));
-    ok('F1 notice shows the draft path', failState.saved.includes(DRAFT_PATH), failState.saved);
-    ok('F1 notice shows the next step (Edit + filePath, no resend)',
-      failState.next.includes('Edit') && failState.next.includes('filePath') && failState.next.includes(DRAFT_PATH),
-      failState.next);
+    ok('F1 full resolved path is hidden until details are opened',
+      failState.resolvedHidden && !failState.detailsOpen && failState.listItems[0].includes(BROKEN_REF),
+      JSON.stringify({ resolvedHidden: failState.resolvedHidden, detailsOpen: failState.detailsOpen }));
+    ok('F1 compact draft row shows the file name, not the full path',
+      failState.draftBtnText.includes('ModeTools.html') && !failState.draftBtnText.includes(DRAFT_PATH) &&
+      failState.draftPanelHidden && failState.draftPanelText === DRAFT_PATH,
+      JSON.stringify({ btn: failState.draftBtnText, hidden: failState.draftPanelHidden, panel: failState.draftPanelText }));
+    ok('F1 notice shows the human hint, never the model instruction',
+      /已留存草稿|Draft kept/.test(failState.next) &&
+      !/filePath|Edit|不要重发|do not resend/i.test(failState.boxText),
+      JSON.stringify({ next: failState.next, boxText: failState.boxText }));
+
+    // Click the draft row: the absolute path opens; details opens the resolved path.
+    await page.click('.html-card-failure-draft .html-card-footer-btn');
+    await page.click('.html-card-failure-more > summary');
+    await sleep(150);
+    const openedFailState = await page.evaluate(() => {
+      const box = document.querySelector('.html-card-failure');
+      const draft = box?.querySelector('.html-card-failure-draft');
+      const panel = draft?.querySelector('.html-card-footer-path');
+      const btn = draft?.querySelector('.html-card-footer-btn');
+      const details = box?.querySelector('.html-card-failure-more');
+      return {
+        panelHidden: panel?.hidden,
+        expanded: btn?.getAttribute('aria-expanded'),
+        panelCode: panel?.querySelector('code')?.textContent || '',
+        panelVisible: panel ? getComputedStyle(panel).display !== 'none' : false,
+        detailsOpen: details?.open === true,
+        detailsText: details?.textContent || '',
+      };
+    });
+    ok('F1 clicking the draft row reveals the full absolute path',
+      openedFailState.panelHidden === false && openedFailState.expanded === 'true' &&
+      openedFailState.panelVisible && openedFailState.panelCode === DRAFT_PATH,
+      JSON.stringify(openedFailState));
+    ok('F1 opening details reveals the resolved path',
+      openedFailState.detailsOpen && openedFailState.detailsText.includes(BROKEN_REF) &&
+      /解析路径|Resolved path/.test(openedFailState.detailsText),
+      JSON.stringify(openedFailState));
 
     // Repaired render (the ONLY card in the conversation)
     await emitTool(page, { label: okLabel, summary: '模式工具分流 rendered', payload: SUCCESS });
@@ -249,7 +295,8 @@ try {
       const frames = [...document.querySelectorAll('#chat iframe.html-card-iframe')];
       const cardRow = frames[0]?.closest('.row.card-content');
       const prev = cardRow?.previousElementSibling;
-      const footer = document.querySelector('.html-card-footer');
+      // The success card's own footer (the failure notice has its own draft row).
+      const footer = cardRow?.querySelector('.html-card-footer');
       const btn = footer?.querySelector('.html-card-footer-btn');
       return {
         iframes: frames.length,
@@ -257,7 +304,7 @@ try {
         footerPresent: Boolean(footer),
         btnText: btn?.textContent || '',
         btnTitle: btn?.title || '',
-        footerHasPath: (footer?.querySelector('.html-card-footer-path code')?.textContent || '') === 'D:/stand-data/cards/20261215_143915_ModeTools.html',
+        footerPath: footer?.querySelector('.html-card-footer-path code')?.textContent || '',
         cardFrameDocTitle: frames[0]?.contentDocument?.querySelector('h2')?.textContent || '',
       };
     });
@@ -265,16 +312,22 @@ try {
     ok('F2 the failure notice survives next to the repaired card', okState.failureBoxes === 1);
     ok('F2 repaired card rendered the real content', okState.cardFrameDocTitle.includes('目标方向'), okState.cardFrameDocTitle);
     ok('F3 success card carries the saved-source entry', okState.footerPresent && okState.btnText.includes('源文件已留存'), JSON.stringify(okState));
-    ok('F3 saved-source entry holds the persisted absolute path', okState.footerHasPath);
-    ok('F3 entry tooltip states the revise-in-place next step',
-      okState.btnTitle.includes('filePath') && okState.btnTitle.toLowerCase().includes('不要重发'),
+    ok('F3 saved-source entry holds the persisted absolute path (same in-place file)',
+      okState.footerPath === SUCCESS_PATH, okState.footerPath);
+    ok('F3 entry tooltip is user-facing (no model instruction)',
+      /路径|path/i.test(okState.btnTitle) &&
+      !/filePath|不要重发|do not resend/i.test(okState.btnTitle),
       okState.btnTitle);
 
     // Click the entry: path becomes visible (the entry is a real affordance)
-    await page.click('.html-card-footer-btn');
+    await page.evaluate(() => {
+      const frame = document.querySelector('#chat iframe.html-card-iframe');
+      frame?.closest('.row.card-content')?.querySelector('.html-card-footer-btn')?.click();
+    });
     await sleep(150);
     const clickState = await page.evaluate(() => {
-      const footer = document.querySelector('.html-card-footer');
+      const footer = document.querySelector('#chat iframe.html-card-iframe')
+        ?.closest('.row.card-content')?.querySelector('.html-card-footer');
       const panel = footer?.querySelector('.html-card-footer-path');
       const btn = footer?.querySelector('.html-card-footer-btn');
       return {
@@ -321,7 +374,10 @@ try {
       }, { timeout: 10000 });
       await sleep(500);
       // Expand the saved-source entry so its absolute path is visible in the shot.
-      await page.click('.html-card-footer-btn');
+      await page.evaluate(() => {
+        const frame = document.querySelector('#chat iframe.html-card-iframe');
+        frame?.closest('.row.card-content')?.querySelector('.html-card-footer-btn')?.click();
+      });
       await sleep(200);
       await page.evaluate(() => {
         const chat = document.querySelector('#chat');

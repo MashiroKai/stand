@@ -651,7 +651,7 @@ Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, s
 
 **Images are embedded, not referenced** (2026-09-16): a local `png`/`jpg`/`jpeg`/`gif`/`webp`/`svg`/`bmp` referenced by `src=`, a `srcset` candidate or a CSS `url(...)` is embedded in the card as a base64 `data:` URI when it is ≤5MB — it renders with no request at all, and keeps rendering on replay. Inline bytes are capped **per card in TOTAL**: at most 40,000 characters of `data:` URI (≈30 KB of source bytes) go inline in one card, counted in document order — once that budget is spent, further images of the same card keep the `/api/nf-file?path=…` reference instead (they still render, but need the ticket below). Everything else (larger images, video/audio/fonts/PDF/office/CSS/JS) is referenced as `/api/nf-file?path=…` and needs a per-path ticket the gateway mints at render time; the gateway serves the path only if its credential-namespace policy allows it — the data directory serves `${DataRootServedNamespacesText}` and the project `.nebflow/` serves `evidence*/**`. A >5MB image or a non-image asset in a location the gateway does not serve cannot be shown. To show such a file, put it under one of the served locations above — `projects/**` is the usual route, but not the only one: a path outside the data directory and the project `.nebflow/` stays servable where it is (an absolute `/tmp/output.svg` renders), as long as it is not credential-shaped. (Shrinking the image below 5MB also works.)
 
-Every reference that could not be proxied is reported in this tool's result under `warnings` (`ref` → `resolvedPath` → `reason`: not-found / unresolvable / extension-not-allowed / size-exceeded / not-regular-file / not-readable / not-servable, plus `fileRefs` counts) and makes the ENTIRE call fail closed: the card is NOT rendered (no half-rendered card appears in the chat), the render source is saved verbatim as an unrendered draft `<dataRoot>/cards/yyyyMMdd_HHmmss_draft_<title>.html`, and the result carries `rendered: false`, `draftPath`, `nextStep` and `warnings`. Scanned: `src=`, `href=`, every `srcset` candidate, every CSS `url(...)`, a bare `@import "..."`. The app's own routes (`/js/`, `/css/`, `/assets/`, `/vendor/`, `/uploads/`, `/agents/`, `/voice-models/`, plus `/style.css` `/app.js` `/logo.svg` `/favicon.*`) are exempt — the app serves them, not the disk — and are counted in `fileRefs.exempt` instead of being reported. `notes` (for example a path whose `+` or `%20` was resolved in decoded form) is disclosure only and never blocks rendering. Read `warnings`, fix the references in the saved draft, then render it with `filePath` — do not resend the full card. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so."""
+Every reference that could not be proxied is reported in this tool's result under `warnings` (`ref` → `resolvedPath` → `reason`: not-found / unresolvable / extension-not-allowed / size-exceeded / not-regular-file / not-readable / not-servable, plus `fileRefs` counts) and makes the ENTIRE call fail closed: the card is NOT rendered (no half-rendered card appears in the chat), the render source is saved verbatim at `<dataRoot>/cards/yyyyMMdd_HHmmss_<title>.html` (or, when `filePath` already names a file inside `cards/`, that same file is kept in place), and the result carries `rendered: false`, `draftPath`, `nextStep` and `warnings`. Scanned: `src=`, `href=`, every `srcset` candidate, every CSS `url(...)`, a bare `@import "..."`. The app's own routes (`/js/`, `/css/`, `/assets/`, `/vendor/`, `/uploads/`, `/agents/`, `/voice-models/`, plus `/style.css` `/app.js` `/logo.svg` `/favicon.*`) are exempt — the app serves them, not the disk — and are counted in `fileRefs.exempt` instead of being reported. `notes` (for example a path whose `+` or `%20` was resolved in decoded form) is disclosure only and never blocks rendering. Read `warnings`, fix the references in the saved draft, then render it with `filePath` — do not resend the full card. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so."""
 
   /**
    * Load the design prompt for the data root in force NOW (cached by
@@ -760,11 +760,12 @@ Rule of thumb: **if the card would contain only sentences, do not use Card.** Th
 
 ## Persistence and in-place revision
 
-Every card call saves its **render source** exactly as supplied (`html`, or the file's own bytes on the `filePath` leg — never the rewritten markup) under `${nebflow.shared.PathUtil.dataRootRenderValue}/cards/`:
-- Rendered card: `yyyyMMdd_HHmmss_<title>.html` (same-second collision gets `-1`, `-2`, …; nothing is overwritten). The result keeps `persist`: `{"ok": true, "path": "<absolute path>", "draft": false}` (or `{"ok": false, "reason": "…"}` — a failed write never affects the rendered card) plus a one-line `nextStep`.
-- Failed render (any `warnings` entry — a local reference that could not be resolved/proxied): NOTHING is rendered. The source is saved as an unrendered draft `yyyyMMdd_HHmmss_draft_<title>.html`; the result carries `rendered: false`, the per-reference `warnings` (ref → resolvedPath → reason), `draftPath`, `persist` (`draft: true`), and `nextStep`.
+Every card call keeps its **render source** exactly as supplied (`html`, or the file's own bytes on the `filePath` leg — never the rewritten markup):
+- `html` input, or a `filePath` OUTSIDE `<dataRoot>/cards/`: the source is copied verbatim into `${nebflow.shared.PathUtil.dataRootRenderValue}/cards/` as `yyyyMMdd_HHmmss_<title>.html` (same-second collision gets `-1`, `-2`, …; nothing is overwritten). The result keeps `persist`: `{"ok": true, "path": "<absolute path>", "draft": <failed?>}` (or `{"ok": false, "reason": "…"}` — a failed write never affects the rendered card) plus a one-line `nextStep`.
+- `filePath` INSIDE `<dataRoot>/cards/` (the normal Edit → re-render loop): NO copy is made — `persist.path` is that same file, for a failed and a successful call alike, so the path never changes between iterations.
+- Failed render (any `warnings` entry — a local reference that could not be resolved/proxied): NOTHING is rendered. The source is kept verbatim in `cards/` (same in-place rule); the result carries `rendered: false`, the per-reference `warnings` (ref → resolvedPath → reason), `draftPath`, `persist` (`draft: true`), and `nextStep`. The file name carries no `_draft_` marker — the unrendered state lives in the result, not in the name.
 
-**Next step after any call:** to change the card, `Edit` the saved file (or the failure draft) and call Card again with `filePath=<that absolute path>` — never resend the full card content. `notes` (decoded-form disclosures such as a `+` or `%20` path resolved as a space) never block rendering.
+**Next step after any call:** to change the card, `Edit` the saved file and call Card again with `filePath=<that absolute path>` — never resend the full card content. `notes` (decoded-form disclosures such as a `+` or `%20` path resolved as a space) never block rendering.
 
 **Large or repeatedly edited cards:** `Write` the HTML to a file first (inside the data root or this project's `.nebflow/` directory — the only trees Card reads `filePath` from) and call Card with `filePath` directly; subsequent edits are `Edit` + `filePath` calls carrying only the path. Passing `html` directly stays supported for one-shot small cards.
 
@@ -780,7 +781,7 @@ Pass `filePath` instead of `html` to render a local `.html`/`.htm` file (at most
 
 Note: Local file paths in `src`/`href` are proxied by the backend to `/api/nf-file`, so **you MUST use absolute paths** — `/Users/you/project/plot.png`, `/tmp/output.svg`, `C:\\Users\\you\\project\\plot.png` (a Windows drive path; either separator works — `C:/Users/you/project/plot.png` too), or `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/reports/plot.svg`. `~` expands to the user's home directory, and project workspaces live under `${nebflow.shared.PathUtil.dataRootRenderValue}/projects/<name>/` — write that full path, not `~/projects/<name>/…`. Relative paths are never resolved, on either leg — a card has no containing directory, so even when the HTML came from a file, a relative `src` is left alone and reported; that includes a drive-relative `C:plot.png`; Windows UNC references (`\\\\server\\share\\…`) are not resolved either. Local images ≤5MB (`png`/`jpg`/`jpeg`/`gif`/`webp`/`svg`/`bmp`) are embedded as base64 `data:` URIs, so they need no request — up to a TOTAL of 40,000 characters of `data:` URI per card, spent in document order (images past that total keep the `/api/nf-file?path=…` reference); every other reference needs a ticket the gateway mints only for paths its credential-namespace policy serves (data root: `${DataRootServedNamespacesText}`; project `.nebflow/`: `evidence*/`).
 
-Every reference that could not be proxied is reported in this tool's result under `warnings` (`ref` → `resolvedPath` → `reason`: not-found / unresolvable / extension-not-allowed / size-exceeded / not-regular-file / not-readable / not-servable / other, plus `fileRefs` counts) and blocks rendering: the call does NOT render a card; the source is saved as an unrendered draft (`_draft_` name under `cards/`), and the result carries `rendered: false`, `draftPath`, `nextStep` and the `warnings` list. Read `warnings`, fix the references in that draft, then render it with `filePath=<draftPath>` — do not resend the full card. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so — `notes` is disclosure only and does not block rendering.
+Every reference that could not be proxied is reported in this tool's result under `warnings` (`ref` → `resolvedPath` → `reason`: not-found / unresolvable / extension-not-allowed / size-exceeded / not-regular-file / not-readable / not-servable / other, plus `fileRefs` counts) and blocks rendering: the call does NOT render a card; the source is kept verbatim in `cards/` (an existing `filePath` inside `cards/` stays in place, otherwise it is copied in as `yyyyMMdd_HHmmss_<title>.html`), and the result carries `rendered: false`, `draftPath`, `nextStep` and the `warnings` list. Read `warnings`, fix the references in that file, then render it with `filePath=<draftPath>` — do not resend the full card. A path containing spaces is fine and needs no special spelling: write it as it is on disk (the server reads a bare `+` in a URL's `path=` parameter as a space, and `%20` also works). If a reference you wrote used URL escapes or a `+` and the tool resolved it in the decoded form, `notes` in this result says so — `notes` is disclosure only and does not block rendering.
 
 Example (graphviz SVG via img — recommended default):
 {"html":"<img src=\"/tmp/output.svg\" style=\"width:100%;height:auto;display:block\" alt=\"Architecture\"/>","title":"Architecture"}
@@ -858,14 +859,15 @@ Example (render a card from a file on disk — including one you saved earlier a
    *  render must produce a SECOND file, never overwrite the first: the `-n`
    *  suffix is added until the name is free (`Files.exists` probe).
    */
-  private def cardFileName(stamp: String, title: String, draft: Boolean = false): String =
+  private def cardFileName(stamp: String, title: String): String =
     val slug =
       val kept = title.filter(c => c.isLetterOrDigit && c < 128 || c == '.' || c == '_' || c == '-')
       if kept.isEmpty then "card" else kept.take(60)
-    // A failed render's source is kept as an unmistakable UNRENDERED DRAFT:
-    // the `_draft_` segment sits right after the timestamp so `ls cards/`
-    // separates drafts from rendered cards at a glance.
-    val stem = if draft then s"${stamp}_draft_$slug" else s"${stamp}_$slug"
+    // No `_draft_`/state marker in the name: `cards/` is a source store, not a
+    // rendered-card gallery (nothing lists it as a card list). The unrendered
+    // state lives in the result payload (`rendered:false` / `persist.draft:true`),
+    // so a draft that later renders in place keeps ONE stable file name.
+    val stem = s"${stamp}_$slug"
     var n = 0
     var candidate = s"$stem.html"
     while java.nio.file.Files.exists(cardsDir.resolve(candidate)) do
@@ -889,10 +891,10 @@ Example (render a card from a file on disk — including one you saved earlier a
    * must still render — the caller gets the ordinary payload plus
    * `"persist":{"ok":false,"reason":"…"}`, never a `Left`.
    */
-  private def persistCardSource(source: String, title: String, draft: Boolean = false): Json =
+  private def persistCardSource(source: String, title: String, draft: Boolean): Json =
     try
       java.nio.file.Files.createDirectories(cardsDir)
-      val name = cardFileName(java.time.LocalDateTime.now().format(CardFileStamp), title, draft)
+      val name = cardFileName(java.time.LocalDateTime.now().format(CardFileStamp), title)
       val path = cardsDir.resolve(name)
       java.nio.file.Files.write(path, source.getBytes(java.nio.charset.StandardCharsets.UTF_8))
       Json.obj(
@@ -909,6 +911,27 @@ Example (render a card from a file on disk — including one you saved earlier a
           "reason" -> s"${e.getClass.getSimpleName}: $reason".asJson,
           "draft" -> draft.asJson
         )
+
+  /** True when `file` really resolves to a file inside `<dataRoot>/cards/`. */
+  private def isInsideCardsDir(file: Path): Boolean =
+    try
+      val dir = cardsDir.toRealPath()
+      val real = file.toRealPath()
+      real.startsWith(dir) && real != dir
+    catch case _: Throwable => false
+
+  /**
+   * Persist result for a `filePath` that ALREADY lives in `<dataRoot>/cards/`:
+   * the file itself IS the persisted source (no second copy). Both a failed and
+   * a successful re-render report the same stable path, so Edit → re-render
+   * iterates on one file forever. `draft` still reflects this call's outcome.
+   */
+  private def inPlaceCardPersist(file: Path, draft: Boolean): Json =
+    Json.obj(
+      "ok" -> true.asJson,
+      "path" -> file.toAbsolutePath.normalize.toString.asJson,
+      "draft" -> draft.asJson
+    )
 
   /**
    * The directories this server reads a card source from: the **data root**
@@ -979,9 +1002,9 @@ Example (render a card from a file on disk — including one you saved earlier a
    *  throws) refuses. Every message names the reason; the file's bytes and the
    *  credential path's own content are never echoed.
    */
-  private def readCardSource(rawPath: String): Either[ToolError, String] =
+  private def readCardSource(rawPath: String): Either[ToolError, (Path, String)] =
     val supplied = rawPath.trim
-    def refuse(reason: String): Either[ToolError, String] =
+    def refuse(reason: String): Either[ToolError, (Path, String)] =
       Left(ToolError(s"Card: cannot render `filePath` — $reason. Supplied: `$supplied`"))
     if supplied.isEmpty then refuse("the path is empty")
     else
@@ -1078,10 +1101,11 @@ Example (render a card from a file on disk — including one you saved earlier a
                         )
                       else
                         Right(
-                          new String(
-                            java.nio.file.Files.readAllBytes(real),
-                            java.nio.charset.StandardCharsets.UTF_8
-                          )
+                          path.toAbsolutePath.normalize ->
+                            new String(
+                              java.nio.file.Files.readAllBytes(real),
+                              java.nio.charset.StandardCharsets.UTF_8
+                            )
                         )
                   end match
                 end if
@@ -1139,7 +1163,7 @@ Example (render a card from a file on disk — including one you saved earlier a
         IO.blocking {
           readCardSource(filePath) match
             case Left(error) => Left(error)
-            case Right(source) => Right(completeCardSource(source, title))
+            case Right((sourcePath, source)) => Right(completeCardSource(source, title, Some(sourcePath)))
         }
       case _ =>
         extractHtml(input) match
@@ -1175,15 +1199,21 @@ Example (render a card from a file on disk — including one you saved earlier a
    *
    * 2026-12-15 card-tool-revise-in-place 作者令：任何会让卡片内容不对的
    * warning（本地引用解析/铸票失败）⇒ **不渲染**。卡片不进入对话流，源文件
-   * 原样落盘为未渲染草稿（`_draft_` 命名），结果携带逐条错误、草稿绝对路径
-   * 与下一步。`notes`（解码形态披露，例如 `+` 被解成空格）不阻断，照旧。
+   * 原样落盘，结果携带逐条错误、草稿绝对路径与下一步。`notes`（解码形态披露，
+   * 例如 `+` 被解成空格）不阻断，照旧。
    * A3 不变：落盘的永远是 source 原文，绝不是改写后的 markup。
+   * 2026-12-15 收口：`filePath` 指向的文件若已经在 `<dataRoot>/cards/` 内，
+   * 不再另存副本 —— persist.path 就是该文件本身，成功与失败都指向同一路径。
+   * 只有来源在卡片目录之外（项目/临时文件，或 `html` 直传）才复制进 `cards/`。
    */
-  private def completeCardSource(source: String, title: String): String =
+  private def completeCardSource(source: String, title: String, sourceFile: Option[Path] = None): String =
     val outcome = embedLocalFiles(source)
     val distinct = distinctRejections(outcome.rejects)
     val failed = distinct.nonEmpty
-    val persist = persistCardSource(source, title, draft = failed)
+    val persist = sourceFile
+      .filter(isInsideCardsDir)
+      .map(p => inPlaceCardPersist(p, failed))
+      .getOrElse(persistCardSource(source, title, draft = failed))
     if failed then
       val listed = distinct.take(MaxListedWarnings)
       logger.warn(
