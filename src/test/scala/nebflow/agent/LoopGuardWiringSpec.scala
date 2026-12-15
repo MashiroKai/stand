@@ -67,10 +67,21 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
               ),
               StreamChunk.Done(None, None)
             )
-          else Stream(StreamChunk.TextDelta("all done"), StreamChunk.Done(None, None))
+          else terminalReply(req, s"tc-finish-$n", "all done")
         }
 
   end LoopLlm
+
+  /** 执行面（工具面含 Finish）以 Finish 收口；root 仍纯文本收尾。 */
+  private def terminalReply(req: LlmRequest, id: String, summary: String): Stream[IO, StreamChunk] =
+    if req.tools.exists(_.exists(_.name == "Finish")) then
+      Stream(
+        StreamChunk.ToolCallChunk(
+          ToolCall(id, "Finish", JsonObject("status" -> "done".asJson, "summary" -> summary.asJson))
+        ),
+        StreamChunk.Done(None, None)
+      )
+    else Stream(StreamChunk.TextDelta(summary), StreamChunk.Done(None, None))
 
   private def mkResources(system: ActorSystem, tmp: os.Path, llm: LlmHandle[IO]): IO[SharedResources] =
     for
@@ -241,7 +252,7 @@ class LoopGuardWiringSpec extends CatsEffectSuite:
               ),
               StreamChunk.Done(None, None)
             )
-          else Stream(StreamChunk.TextDelta("all done"), StreamChunk.Done(None, None))
+          else terminalReply(req, s"tc-finish-$n", "all done")
         }
 
   end ScriptedLlm

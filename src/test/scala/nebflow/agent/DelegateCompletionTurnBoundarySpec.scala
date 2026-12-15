@@ -453,8 +453,22 @@ class DelegateCompletionTurnBoundarySpec extends CatsEffectSuite:
   // ── 4. 迟到结算不串轮：债重放只认最新一轮终稿 ───────────────────────────
 
   test("late settlement (supervisor-restart debt replay) never settles a round-B empty burn with round-A's final") {
+    // retire-report-block PR-A：执行面以 Finish 收口（design §2）；旧纯文本桩不再触发额外提醒轮。
     val llm = new ScriptedLlm(
-      Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](List(textStream("ROUND-C-POST-REPLAY-OK")))
+      Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
+        List(
+          Stream(
+            StreamChunk.ToolCallChunk(
+              ToolCall(
+                "tc-finish-late",
+                "Finish",
+                JsonObject("status" -> "done".asJson, "summary" -> "ROUND-C-POST-REPLAY-OK".asJson)
+              )
+            ),
+            StreamChunk.Done(None, None)
+          )
+        )
+      )
     )
     val parentSid = "dctb-parent-late"
     val childSid = "delegate-dctb-late"

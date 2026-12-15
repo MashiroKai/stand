@@ -67,6 +67,12 @@ private[agent] object AgentFinishTurn:
       state.sessionId,
       state.isFlowNode
     )
+    // 保护执行面没有第 2 层提醒通道（design §4「protected / external executors have no
+    // reminder path ⇒ they go straight to layer 3」；见 handleExecutorTextEnding 类注）。
+    // 其纯文本收尾直接落 finishTurnBody 的 protected 终态分支，不数提醒、不再开模型轮
+    // （重新走 pipeLlmCall 会因 ModelDecided 后 phase != active 抛 execution-not-active）。
+    // thinking-only 空烧轮不算纯文本收尾（作者裁定 2026-12-15 14:35），沿下方旧续跑路径。
+    val isProtectedExecution = state.sessionId.exists(resources.protectedExecutions.contains)
     val piBranch = PiLoopWiring.classifyLlmComplete(state, result)
     if piBranch != "tool-batch" then
       PiLoopWiring
@@ -103,9 +109,26 @@ private[agent] object AgentFinishTurn:
       handleAskComplete(agentDef, resources, depth, parentRef, state, result.text, result.model)
     else if result.toolCalls.nonEmpty then
       pipeToolExecutions(agentDef, resources, depth, parentRef, state.withEmptyResponseRetries(0), result, replyTo)
-    else if (result.text.nonEmpty || result.thinking.nonEmpty) && isExecutorTurnFace then
+    else if (result.text.nonEmpty && isProtectedExecution) then
+      // 保护执行面：无提醒腿，直接走 finishTurnBody 的 protected 分支（design §4）。
+      finishTurn(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state.withEmptyResponseRetries(0),
+        replyTo,
+        result.text,
+        result.thinking,
+        result.thinkingSignature,
+        textAlreadyStreamed = true,
+        result.model
+      )
+    else if (result.text.nonEmpty && isExecutorTurnFace && !isProtectedExecution) then
       // 执行面回合边界规则（design §4 layer 2；作者裁定 2026-12-14 21:24/21:36：只约束
-      // 执行面）。root / bot / temp / ask 走下方逐字未动的旧分支（结束回合等唤醒）。
+      // 执行面）。只认**纯文本收尾**：thinking-only 空烧轮不算纯文本，沿下方旧续跑路径
+      // （作者裁定 2026-12-15 14:35：空烧轮不得提前结算、不得丢 completionTargets）。
+      // root / bot / temp / ask 走下方逐字未动的旧分支（结束回合等唤醒）。
       handleExecutorTextEnding(agentDef, resources, depth, parentRef, state, replyTo, result)
     else if result.text.nonEmpty || result.thinking.nonEmpty then
       // Mail check: team members must call Mail before finishing.
@@ -211,14 +234,35 @@ private[agent] object AgentFinishTurn:
             s"jobs=$jobs attempt=$attempt/${FinishPolicy.MaxInFlightReminders} textLen=${result.text.length}"
           )
         case FinishPolicy.TextEnding.FinishReminder(attempt) =>
-          remind(
-            "Call `Finish` now — status (`done` or `waiting`), the deliverable in `summary`, and `artifacts` / " +
-              "`verification` / `issues` where they apply. The call is the result and it ends the turn. " +
-              s"(reminder $attempt/${FinishPolicy.MaxFinishReminders})",
-            state.withFinishReminders(attempt),
-            "executor-finish-reminder",
-            s"attempt=$attempt/${FinishPolicy.MaxFinishReminders} textLen=${result.text.length}"
-          )
+          if state.execution.owedCompletion.nonEmpty then
+            // #3372 续跑注入轮（finishTurnCont 的 boundaryEvents / immediateInput /
+            // mailQueue 三腿把 completionTargets 寄存在 owedCompletion 上）：本轮是
+            // 原续跑路径的一跳，不是新的回合边界——沿旧 finishTurn 收口，不再开一条
+            // 「call Finish」提醒轮，完成目标随 finishTurnCont 照常结算一次。空烧轮
+            // 自己（thinking-only）也不进这里：ladder 只看纯文本 text（作者 2026-12-15
+            // 14:35 裁定 c2）。
+            finishTurn(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              state.withEmptyResponseRetries(0),
+              replyTo,
+              result.text,
+              result.thinking,
+              result.thinkingSignature,
+              textAlreadyStreamed = true,
+              result.model
+            )
+          else
+            remind(
+              "Call `Finish` now — status (`done` or `waiting`), the deliverable in `summary`, and `artifacts` / " +
+                "`verification` / `issues` where they apply. The call is the result and it ends the turn. " +
+                s"(reminder $attempt/${FinishPolicy.MaxFinishReminders})",
+              state.withFinishReminders(attempt),
+              "executor-finish-reminder",
+              s"attempt=$attempt/${FinishPolicy.MaxFinishReminders} textLen=${result.text.length}"
+            )
         case FinishPolicy.TextEnding.InFlightExhausted(jobs) =>
           // 提醒用完、活还在飞 ⇒ 照常收尾；父会话由既有完成门 hold（layer 3），
           // 任务集清空后唤醒本会话再 Finish。这里不再提醒（有界）。

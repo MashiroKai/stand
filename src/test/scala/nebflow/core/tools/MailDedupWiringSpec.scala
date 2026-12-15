@@ -35,7 +35,7 @@ class MailDedupWiringSpec extends FunSuite:
 
   nebflow.core.LlmLogWriter.setEnabled(false)
 
-  private class RecordingLlm(delayMs: Long = 0L) extends LlmHandle[IO]:
+  private class RecordingLlm(delayMs: Long = 0L, thinkingOnly: Boolean = false) extends LlmHandle[IO]:
     val requests: Ref[IO, List[LlmRequest]] = Ref.unsafe(Nil)
 
     def send(req: LlmRequest): IO[LlmResponse] =
@@ -47,7 +47,8 @@ class MailDedupWiringSpec extends FunSuite:
     ): Stream[IO, StreamChunk] =
       Stream.eval(requests.update(req :: _)) >>
         Stream.eval(IO.sleep(delayMs.millis)) >>
-        Stream(StreamChunk.TextDelta("ok"), StreamChunk.Done(None, None))
+        (if thinkingOnly then Stream(StreamChunk.ThinkingDelta("ok-thinking"), StreamChunk.Done(None, None))
+         else Stream(StreamChunk.TextDelta("ok"), StreamChunk.Done(None, None)))
 
   private def mkResources(
     system: ActorSystem,
@@ -272,7 +273,8 @@ class MailDedupWiringSpec extends FunSuite:
     MailDeliveryDedup.reset()
     // Slow LLM: keeps the first turn in-flight so the second MailQueued lands
     // while busy — exercising the turn-end drain path (site 2), not idle.
-    val llm = new RecordingLlm(delayMs = 1500L)
+    // thinking-only（空烧轮）走续跑收口路径 drain turn-end 队列（PR-A 执行面纯文本走 Finish 提醒）。
+    val llm = new RecordingLlm(delayMs = 1500L, thinkingOnly = true)
 
     val io = for
       sessionStore <- IO.pure(SessionStore(tmp / "sessions", tmp / "tasks"))

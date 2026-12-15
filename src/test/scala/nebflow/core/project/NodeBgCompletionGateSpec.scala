@@ -106,49 +106,60 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
         }
       yield ()
 
+    // 执行面纯文本收尾触发 Finish 提醒轮：提醒轮重放同一答复，不推进轮计数、不重复立后台任务。
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
+
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
       def sendStream(
         req: LlmRequest,
         onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
       ): Stream[IO, StreamChunk] =
-        Stream
-          .eval {
-            for
-              turn <- turnCount.updateAndGet(_ + 1)
-              _ <-
-                if turn == 1 && registerTask then
-                  // 首轮：找到本节点会话（kind=Flow + node- 前缀），登记等待型任务
-                  Option(res) match
-                    case None => IO.raiseError(new RuntimeException("spec res not injected"))
-                    case Some(r) =>
-                      r.agentRegistry.get.flatMap { reg =>
-                        reg.values.find(rec => rec.kind == AgentKind.Flow && rec.sessionId.startsWith("node-")) match
-                          case Some(rec) =>
-                            val jobId = s"bg-gate-spec-${java.util.UUID.randomUUID().toString.take(8)}"
-                            ShellSession.forSession(rec.sessionId).flatMap { shell =>
-                              shell.executeBackground("sleep 3600", jobIdOverride = Some(jobId)) *>
-                                BgTaskRegistry.register(
-                                  jobId,
-                                  rec.sessionId,
-                                  "spec bg task",
-                                  "local",
-                                  "nebula-root",
-                                  persistent
-                                )
-                            } *>
-                              jobIds.update(_ :+ jobId) *> nodeSessions.update(_ :+ rec.sessionId)
-                          case None =>
-                            IO.raiseError(new RuntimeException("node session record not found at first LLM request"))
-                      }
-                else IO.unit
-            yield turn
-          }
-          .flatMap { turn =>
-            val text = req.messages.map(_.textContent).mkString("\n")
-            val reply = if turn == 1 then text.linesIterator.nextOption().getOrElse("").take(200) else "bg-noted"
-            Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None))
-          }
+        val last = req.messages.lastOption.map(_.textContent).getOrElse("")
+        if last.contains("Call `Finish` now") || last.contains("background job(s) in flight") then
+          Stream
+            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "bg-noted")))
+            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+        else
+          Stream
+            .eval {
+              for
+                turn <- turnCount.updateAndGet(_ + 1)
+                _ <-
+                  if turn == 1 && registerTask then
+                    // 首轮：找到本节点会话（kind=Flow + node- 前缀），登记等待型任务
+                    Option(res) match
+                      case None => IO.raiseError(new RuntimeException("spec res not injected"))
+                      case Some(r) =>
+                        r.agentRegistry.get.flatMap { reg =>
+                          reg.values.find(rec => rec.kind == AgentKind.Flow && rec.sessionId.startsWith("node-")) match
+                            case Some(rec) =>
+                              val jobId = s"bg-gate-spec-${java.util.UUID.randomUUID().toString.take(8)}"
+                              ShellSession.forSession(rec.sessionId).flatMap { shell =>
+                                shell.executeBackground("sleep 3600", jobIdOverride = Some(jobId)) *>
+                                  BgTaskRegistry.register(
+                                    jobId,
+                                    rec.sessionId,
+                                    "spec bg task",
+                                    "local",
+                                    "nebula-root",
+                                    persistent
+                                  )
+                              } *>
+                                jobIds.update(_ :+ jobId) *> nodeSessions.update(_ :+ rec.sessionId)
+                            case None =>
+                              IO.raiseError(new RuntimeException("node session record not found at first LLM request"))
+                        }
+                  else IO.unit
+              yield turn
+            }
+            .flatMap { turn =>
+              val text = req.messages.map(_.textContent).mkString("\n")
+              val reply = if turn == 1 then text.linesIterator.nextOption().getOrElse("").take(200) else "bg-noted"
+              Stream
+                .eval(lastReplies.update(_.updated(req.sessionId, reply)))
+                .drain ++ Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None))
+            }
 
   end BgStubLlm
 

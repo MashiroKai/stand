@@ -61,23 +61,34 @@ class NodeFailedRetrySpec extends CatsEffectSuite:
   ) extends LlmHandle[IO]:
     val inputs: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
     private val seen: Ref[IO, Map[String, Int]] = Ref.unsafe[IO, Map[String, Int]](Map.empty)
+    // 执行面纯文本收尾触发 Finish 提醒轮：提醒轮重放上一答复，不推进代次计数、不计入 inputs。
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
     def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
 
     def sendStream(req: LlmRequest, onAttempt: Option[FallbackAttempt => IO[Unit]] = None): Stream[IO, StreamChunk] =
       val text = req.messages.map(_.textContent).mkString("\n")
-      Stream
-        .eval {
-          inputs.update(_ :+ text) *>
-            seen.modify { m =>
-              val marker = markers.find(text.contains).getOrElse(text)
-              val n = m.getOrElse(marker, 0) + 1
-              (m.updated(marker, n), script(marker, n))
-            }
-        }
-        .flatMap {
-          case Right(reply) => Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None))
-          case Left(err) => Stream.raiseError[IO](new RuntimeException(err))
-        }
+      val last = req.messages.lastOption.map(_.textContent).getOrElse("")
+      if last.contains("Call `Finish` now") then
+        Stream
+          .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "ok")))
+          .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+      else
+        Stream
+          .eval {
+            inputs.update(_ :+ text) *>
+              seen.modify { m =>
+                val marker = markers.find(text.contains).getOrElse(text)
+                val n = m.getOrElse(marker, 0) + 1
+                (m.updated(marker, n), script(marker, n))
+              }
+          }
+          .flatMap {
+            case Right(reply) =>
+              Stream
+                .eval(lastReplies.update(_.updated(req.sessionId, reply)))
+                .drain ++ Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None))
+            case Left(err) => Stream.raiseError[IO](new RuntimeException(err))
+          }
 
     end sendStream
 
