@@ -4005,5 +4005,15 @@ export default {
   'deliveryConfig.switchProject': '切换项目',
   'deliveryConfig.searchProject': '搜索项目…',
   'deliveryConfig.noProjectMatch': '没有匹配的项目',
+  'deliveryConfig.selectBranch': '选择分支',
+  'deliveryConfig.searchBranch': '搜索分支…',
+  'deliveryConfig.noBranchMatch': '没有匹配的分支',
+  'deliveryConfig.customValue': '自定义…',
+  'deliveryConfig.currentValueNotListed': '当前值，不在本地分支里',
+  'deliveryConfig.customBranchPlaceholder': '输入分支名',
+  'deliveryConfig.gateCandidates': '候选',
+  'deliveryConfig.gateCandidatesAria': '选择门禁候选',
+  'deliveryConfig.searchCandidates': '搜索候选…',
+  'deliveryConfig.noGateCandidates': '没有匹配的候选',
 };
 
