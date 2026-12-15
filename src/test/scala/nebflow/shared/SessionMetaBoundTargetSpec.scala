@@ -40,10 +40,12 @@ class SessionMetaBoundTargetSpec extends FunSuite:
 
   test("BoundTarget display name is 问 · <file> and params are clamped"):
     assertEquals(sampleBound.displaySessionName, "问 · spec.md")
-    val over = sampleBound.copy(params = Map(
-      "shortDocMaxChars" -> Json.fromInt(999999),
-      "selectionWindowChars" -> Json.fromInt(999999)
-    ))
+    val over = sampleBound.copy(params =
+      Map(
+        "shortDocMaxChars" -> Json.fromInt(999999),
+        "selectionWindowChars" -> Json.fromInt(999999)
+      )
+    )
     assertEquals(over.shortDocMaxChars, BoundTarget.MaxShortDocMaxChars)
     assertEquals(over.selectionWindowChars, BoundTarget.MaxSelectionWindowChars)
 
@@ -82,7 +84,8 @@ class SessionMetaBoundTargetSpec extends FunSuite:
         boundTarget = Some(sampleBound)
       )
       loaded <- store.getSessionMeta(meta.id)
-      updatedBound = sampleBound.withAnchor(Some(Json.obj("kind" -> "selection".asJson, "text" -> "world".asJson)))
+      updatedBound = sampleBound
+        .withAnchor(Some(Json.obj("kind" -> "selection".asJson, "text" -> "world".asJson)))
         .withParams(Map("contextInjected" -> Json.True, "contextMode" -> Json.fromString("full")))
       updated <- store.updateSessionBoundTarget(meta.id, Some(updatedBound))
       reloadedStore = SessionStore(home / "sessions", home / "tasks")

@@ -14,6 +14,7 @@ import nebflow.shared.BoundTarget
 class BoundTempToolFaceSpec extends FunSuite:
 
   private object CoreProbe extends AgentCore:
+
     def allowed(
       defn: AgentDef,
       tempSession: Boolean = false,
@@ -38,6 +39,7 @@ class BoundTempToolFaceSpec extends FunSuite:
         .map(_.name)
 
   private val tempDef = AgentDef(name = "temp", description = "", tools = Nil, systemPrompt = "")
+
   private val rootDef = AgentDef(
     name = nebflow.actor.RootAgentIdentity.Name,
     description = "",

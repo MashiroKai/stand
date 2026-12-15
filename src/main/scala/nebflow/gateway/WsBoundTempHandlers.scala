@@ -23,6 +23,9 @@ private[nebflow] object WsBoundTempHandlers:
     "boundDocHistory" -> handleDocHistory
   )
 
+  /** Bounded page size for history summaries (never an unbounded read). */
+  private val HistorySummaryMessages = 200
+
   private def handleAnchorUpdate(
     ctx: WsDispatchCtx,
     text: String,
@@ -34,22 +37,25 @@ private[nebflow] object WsBoundTempHandlers:
     if sid.isEmpty then IO.unit
     else
       val anchorOpt = json.hcursor.downField("anchor").as[Option[Json]].toOption.flatten.filterNot(_.isNull)
-      ctx.sessionStore.getSessionMeta(sid).flatMap {
-        case Some(meta) if meta.sessionKind.contains("temp") =>
-          meta.boundTarget match
-            case Some(bt) =>
-              val updated = bt.withAnchor(anchorOpt)
-              ctx.sessionStore.updateSessionBoundTarget(sid, Some(updated)).flatMap { updatedMeta =>
-                val payload = Json.obj(
-                  "type" -> "boundTargetUpdated".asJson,
-                  "sessionId" -> sid.asJson,
-                  "boundTarget" -> updated.asJson
-                )
-                wsSend(payload).handleError(_ => ()).as(())
-              }
-            case None => IO.unit
-        case _ => IO.unit
-      }.handleError(_ => ())
+      ctx.sessionStore
+        .getSessionMeta(sid)
+        .flatMap {
+          case Some(meta) if meta.sessionKind.contains("temp") =>
+            meta.boundTarget match
+              case Some(bt) =>
+                val updated = bt.withAnchor(anchorOpt)
+                ctx.sessionStore.updateSessionBoundTarget(sid, Some(updated)).flatMap { updatedMeta =>
+                  val payload = Json.obj(
+                    "type" -> "boundTargetUpdated".asJson,
+                    "sessionId" -> sid.asJson,
+                    "boundTarget" -> updated.asJson
+                  )
+                  wsSend(payload).handleError(_ => ()).as(())
+                }
+              case None => IO.unit
+          case _ => IO.unit
+        }
+        .handleError(_ => ())
 
   private def handleDocHistory(
     ctx: WsDispatchCtx,
@@ -70,28 +76,30 @@ private[nebflow] object WsBoundTempHandlers:
         )
       ).handleError(_ => ())
     else
-      ctx.sessionStore.listSessions.flatMap { sessions =>
-        val matching = sessions
-          .filter(m => BoundSessionHistory.matches(m, ref, device))
-          .sortBy(m => (-m.updatedAt, m.id))
-          .take(30)
-        matching
-          .traverse((m: SessionMeta) =>
-            ctx.sessionStore
-              .getUiMessages(m.id, 0, 0)
-              .map { case (ui, _) => (m, ui) }
-              .handleError(_ => (m, List.empty[UiMessage]))
-          )
-          .map { pairs =>
-            val entries = pairs.map { case (m, ui) => BoundSessionHistory.summarize(m, ui) }
-            Json.obj(
-              "type" -> "boundDocHistory".asJson,
-              "ref" -> ref.asJson,
-              "device" -> device.asJson,
-              "sessions" -> entries.map(_.toJson).asJson
+      ctx.sessionStore.listSessions
+        .flatMap { sessions =>
+          val matching = sessions
+            .filter(m => BoundSessionHistory.matches(m, ref, device))
+            .sortBy(m => (-m.updatedAt, m.id))
+            .take(30)
+          matching
+            .traverse((m: SessionMeta) =>
+              ctx.sessionStore
+                .getUiMessages(m.id, 0, HistorySummaryMessages)
+                .map { case (ui, _) => (m, ui) }
+                .handleError(_ => (m, List.empty[UiMessage]))
             )
-          }
-      }.flatMap(payload => wsSend(payload).handleError(_ => ()))
+            .map { pairs =>
+              val entries = pairs.map { case (m, ui) => BoundSessionHistory.summarize(m, ui) }
+              Json.obj(
+                "type" -> "boundDocHistory".asJson,
+                "ref" -> ref.asJson,
+                "device" -> device.asJson,
+                "sessions" -> entries.map(_.toJson).asJson
+              )
+            }
+        }
+        .flatMap(payload => wsSend(payload).handleError(_ => ()))
         .handleError(_ => ())
 
 end WsBoundTempHandlers

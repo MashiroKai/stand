@@ -21,6 +21,7 @@ object BoundSessionHistory:
     turnCount: Int,
     boundTarget: BoundTarget
   ):
+
     def toJson: Json = Json.obj(
       "sessionId" -> sessionId.asJson,
       "id" -> sessionId.asJson,

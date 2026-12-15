@@ -15,7 +15,15 @@ class BoundSessionHistorySpec extends FunSuite:
     kind: Option[String] = Some("temp"),
     bound: Option[BoundTarget] = None
   ): SessionMeta =
-    SessionMeta(id = id, name = s"问 · $id", createdAt = updatedAt - 10, updatedAt = updatedAt, hasUnread = false, sessionKind = kind, boundTarget = bound)
+    SessionMeta(
+      id = id,
+      name = s"问 · $id",
+      createdAt = updatedAt - 10,
+      updatedAt = updatedAt,
+      hasUnread = false,
+      sessionKind = kind,
+      boundTarget = bound
+    )
 
   private def docBound(path: String, device: Option[String] = None): BoundTarget =
     BoundTarget.doc(ref = path, device = device, name = path.split('/').lastOption.getOrElse(path), anchor = None)
