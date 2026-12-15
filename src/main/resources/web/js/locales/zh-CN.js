@@ -4000,5 +4000,10 @@ export default {
   'perception.addrInvalid': '这些地址格式不对：{list} · 请改正后再发送。',
   'perception.addrEmpty': '请先填写收件人地址。',
   'perception.addrBlank': '（空地址）',
+  // 面板设计标准整改批一（2026-12-15）：交付配置面板项目切换控件（>5 项时由分段条
+  // 切到标准单级选择器 createStandSelect）的 aria-label / 搜索占位 / 空结果三句。
+  'deliveryConfig.switchProject': '切换项目',
+  'deliveryConfig.searchProject': '搜索项目…',
+  'deliveryConfig.noProjectMatch': '没有匹配的项目',
 };
 
