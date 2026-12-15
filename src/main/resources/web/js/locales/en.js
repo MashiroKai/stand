@@ -1599,9 +1599,10 @@ export default {
   // which changes from "Model Configuration" to "Models" so entry and panel share
   // one name in English).
   'settings.modelChainDisclosureTitle': 'Models',
-  'settings.modelChainSectionHint': 'Session class models sync with /model.',
-  'settings.modelRulesTitle': 'Model rules',
-  'settings.modelRulesHint': 'Scripted model selection (by time window, level, slot, call point). Only the Rules mode takes effect; the other two modes keep existing behavior.',
+  // Author report 2026-12-14 (residual cleanup batch): settings.modelChainSectionHint died with
+  // its hint row, and settings.modelRulesTitle / settings.modelRulesHint died when the rules
+  // editor moved to the /model panel — all three had zero consumers and are deleted at the root
+  // (anti-resurrection pin = RETIRED_KEYS in tests/model-chain-slim.spec.mjs).
   'modelRules.mode.follow': 'Follow all',
   'modelRules.mode.slots': 'Per-slot',
   'modelRules.mode.rules': 'Rules (takeover)',
@@ -1630,18 +1631,15 @@ export default {
   'modelRules.modeSaved': 'Mode saved',
   'modelRules.applied': 'Applied',
   'modelRules.rejected': 'Validation failed; not saved',
-  'settings.modelRoleTabs': 'Choose a conversation category',
+  // The whole settings "switch" era (2026-11-21) is retired: the toggle and its two current-state
+  // lines (model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate) and the
+  // category tabs (settings.modelRoleTabs) are deleted at the root in the 2026-12-14 residual
+  // cleanup batch (the full-sentence note settings.modelModeUnifiedNote retired earlier).
   // /model panel (modelcfg Phase 1)
   'model.title': 'Models',
   'model.modeUnified': 'All follow default Bot',
   'model.modeSeparate': 'Per-role',
-  'model.modeSeparateHint': 'On: configure each class; off: every class follows the default Bot',
-  'model.modeStateUnified': 'Current: following the default Bot',
-  'model.modeStateSeparate': 'Current: per-class configuration',
   'model.mainChain': 'Bot default chain',
-  'model.mainChainDesc': 'Every role follows this chain by default',
-  'model.chainHead': 'Primary',
-  'model.chainFallback': 'Fallback',
   'model.addModel': 'Add model',
   // fallback-abolition batch (author order 2026-11-06 20:36): the order face is
   // retired — one model per class; failure = invalid state + silent wait.
@@ -1654,7 +1652,6 @@ export default {
   'model.restoreFollowConfirm': 'Re-following clears this role\u2019s own chain; the Bot default chain ({chain}) will apply. Continue?',
   'model.effectivePreview': 'Effective chain (live preview)',
   'model.kernelNote': 'Kernel sessions are per-delegation; chain changes apply from the next turn',
-  'model.errMinOne': 'A chain needs at least one model',
   'model.errDuplicate': 'Model already in chain',
   'model.unavailable': 'Currently unavailable ({reason})',
   'model.healthFiltered': 'filtered by health',
@@ -1675,17 +1672,10 @@ export default {
   'model.loadFailedHint': 'Not signed in, or the engine is unreachable — sign in (see the top banner), then retry.',
   'model.retry': 'Retry',
   'model.roleBotDefault': 'Bot default model',
-  'model.roleExecutor': 'Executor agent',
-  // P1-2 batch registration (2026-10-03): the two keys below name the retired
-  // kernel/general roles and have ZERO consumers since the panel role table
-  // converged; dictionary entries are display-only (never enter the LLM
-  // context), so they are registered and deferred to the comment/text cleanup batch.
-  'model.roleKernel': 'kernel',
-  'model.roleGeneral': 'Node',
-  // Model-granularity batch (author order 2026-11-06 20:36, five class slots):
-  // display names for the three virtual model slots (kernel/node/subagent) —
-  // the P1-2 "zero consumers" registration is lifted: kernel returns as a slot.
-  'model.roleNode': 'Node',
+  // After the three-class convergence batch (2026-12-11) only two role names remain — bot-default
+  // and subagent (ROLE_KEY in modelPanel.js:162 maps exactly those two). The old four/five-class
+  // role names (model.roleExecutor / roleKernel / roleGeneral / roleNode) had zero consumers and
+  // are deleted at the root in the 2026-12-14 residual cleanup batch.
   'model.roleSubagent': 'Subagent',
   'model.smallLlm': 'Small LLM default model',
   // Author order 2026-12-14 12:11 (unify unconfigured copy to "Follows the Bot default model"): model.smallLlmFallback retired — unconfigured state reads model.followsBotDefault.
@@ -1701,13 +1691,14 @@ export default {
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
-  'bot.subagentModelHint': 'Default model for Delegate / Subagent tasks spawned by this Bot; follows the global subagent default when unset.',
   // Bot-level thinking field (thinking-mode-gap phase 2, 2026-12-14); same-day author
   // order "Bot profile only adjusts the subagent model": the main-session thinking row
   // and its key bot.mainThinking retired — main-session thinking lives in Settings →
   // Model config → "Bot default model" row's thinking-effort control.
   'bot.subagentThinking': 'Subagent thinking',
-  'settings.modelDefaultsSectionHint': 'Configure global defaults in 3 categories only: Bot default, Subagent default, and Small LLM default.',
+  // Residual-cleanup batch (2026-12-14): settings.modelDefaultsSectionHint has zero consumers in
+  // every tree (grep hits only the locale files themselves), so the dead key retires with the rest;
+  // feat/base 27a8f20fd only rewrote its wording on dead copy — that wording change goes with the key.
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',
   'model.switchConfirmTitle': 'Confirm model switch',
@@ -1727,7 +1718,6 @@ export default {
   'settings.editRawJson': 'Edit Raw JSON',
   'settings.reload': 'Reload',
   'settings.general': 'General',
-  'settings.modelsAndServices': 'Models & services',
   'profile.cancelEdit': 'Cancel changes',
   // 件四 · settings identity card localization (author ruling 2026-11-02: avatar on
   // top, one capsule below with username + email; the capsule opens the profile page).

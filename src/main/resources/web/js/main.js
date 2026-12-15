@@ -153,6 +153,9 @@ import {
 } from './modal.js';
 import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
+// 宠物形象批 B3（#4868）：语音气泡的宠物形象面。挂载点与气泡同序 —— 气泡在
+// （voiceOrbEnabled）才谈得上「把中间那颗球换成宠物」，故与 initMicOrb 同块 latch。
+import { initPetOrb } from './petOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
 // 读取口调用）零改动；夹具在场 = stub 读取口恒夹具优先（harness 兼容缝）。
@@ -3999,6 +4002,9 @@ onMessage('configData', (msg, view) => {
     voiceGateDecided = true;
     applyVoiceSeal(voiceEnabled(), voiceOrbEnabled());
     if (voiceOrbEnabled()) initMicOrb();
+    // 宠物形象批 B3（#4868）：气泡形象面。幂等；自带会话/Bot 事件订阅与首刷，
+    // 没有形象的会话一个节点都不建（见 js/petOrb.js 顶部判据）。
+    initPetOrb();
   }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
   const editor = document.getElementById('config-editor');
