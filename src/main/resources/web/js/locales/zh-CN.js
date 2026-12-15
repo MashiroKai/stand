@@ -621,6 +621,7 @@ export default {
   'messages.selectItem': '选择消息',
   'messages.forward': '转发',
   'messages.selectExit': '退出',
+  'messages.explain': '解释',
   // ── forward-generalize 批 1（作者 2026-12-12 裁定 3）：D7 转发窗口退役 ──────────
   // 随 D7 面板整条退役的 16 个键（逐条转发 / 合并转发 / 转发到 / 单聊 / 群聊 /
   // 留言占位 / 未选择 / 发送 / 取消 / 移除 chip / 无可转目标 / 无可转消息 / 已转发 N

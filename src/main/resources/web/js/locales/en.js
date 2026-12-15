@@ -611,6 +611,7 @@ export default {
   'messages.selectItem': 'Select message',
   'messages.forward': 'Forward',
   'messages.selectExit': 'Exit',
+  'messages.explain': 'Explain',
   // ── forward-generalize batch 1 (author 2026-12-12 ruling 3): D7 forward window retired ──
   // The 16 keys that only the D7 panel used are gone with it (forward one by one /
   // merge forward / forward to / direct / group / note placeholder / no pick / send /
