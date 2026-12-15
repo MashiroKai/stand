@@ -85,7 +85,11 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
    * 应答请求首行；后续轮（通知唤醒轮）应答 "bg-noted"。
    * 登记的 jobId/sessionId 记入 Ref 供 spec 断言与 cleanupBg 清理。
    */
-  private class BgStubLlm(persistent: Boolean = false, registerTask: Boolean = true):
+  private class BgStubLlm(
+    persistent: Boolean = false,
+    registerTask: Boolean = true,
+    replayOnInflight: Boolean = false
+  ):
     val jobIds: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
     val nodeSessions: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
     val turnCount: Ref[IO, Int] = Ref.unsafe[IO, Int](0)
@@ -117,11 +121,17 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
       ): Stream[IO, StreamChunk] =
         val last = req.messages.lastOption.map(_.textContent).getOrElse("")
         if last.contains("background job(s) in flight") then
-          // in-flight 提醒轮沿原桩的后续轮答复（"bg-noted"），并记作最新答复：任务被杀通知
-          // 在提醒循环中到达时，InFlightExhausted / FinishReminder 的收口文本仍是 bg-noted。
-          Stream
-            .eval(lastReplies.update(_.updated(req.sessionId, "bg-noted")))
-            .drain ++ Stream(StreamChunk.TextDelta("bg-noted"), StreamChunk.Done(None, None))
+          if replayOnInflight then
+            // 封存档（G9）：首轮文本即最终结果——in-flight 提醒轮重放上一答复，保持首轮文本。
+            Stream
+              .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "bg-noted")))
+              .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+          else
+            // 默认：in-flight 提醒轮沿原桩的后续轮答复（"bg-noted"），并记作最新答复：
+            // 任务被杀通知在提醒循环中到达时，InFlightExhausted / FinishReminder 的收口文本仍是 bg-noted。
+            Stream
+              .eval(lastReplies.update(_.updated(req.sessionId, "bg-noted")))
+              .drain ++ Stream(StreamChunk.TextDelta("bg-noted"), StreamChunk.Done(None, None))
         else if last.contains("Call `Finish` now") then
           Stream
             .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "bg-noted")))
@@ -729,7 +739,7 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
     val ws = tempRoot / "ws-g9"
     os.makeDir.all(ws)
     val system = ActorSystem(s"bg-g9-${scala.util.Random.nextInt(100000)}")
-    val llm = BgStubLlm()
+    val llm = BgStubLlm(replayOnInflight = true)
     for
       res <- SpecResources.mkResources(system, tempRoot, llm.handle)
       _ <- IO(llm.res = res)
