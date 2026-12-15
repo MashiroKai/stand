@@ -130,3 +130,75 @@ class DeliveryConfigStoreSpec extends FunSuite:
       assertEquals(kept.version, 3)
       assert(readPolicy(dir).contains("customKey"), readPolicy(dir))
     }
+
+  test("write: protectedTargets 写入已有字段（trim + 去重保序），不带时保持原值"):
+    withRepo("protected") { dir =>
+      val c = writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          protectedTargets = Some(List("  main  ", "release*", "main", "hotfix-*"))
+        )
+      )
+      assertEquals(c.protectedTargets, List("main", "release*", "hotfix-*"))
+      val json = readPolicy(dir)
+      assert(json.contains("\"protectedTargets\""), json)
+      assert(!json.contains("protectedPush"), s"no new structure added: $json")
+      // 老调用方不带 protectedTargets：保持原值不动（版本照常 +1）
+      val kept = writeOk(dir, 2, DeliveryConfigStore.WritePatch(acceptCheck = Some(Some("make check"))))
+      assertEquals(kept.protectedTargets, List("main", "release*", "hotfix-*"))
+      assertEquals(kept.version, 3)
+      // 显式空数组 = 清空保护目标
+      val cleared = writeOk(dir, 3, DeliveryConfigStore.WritePatch(protectedTargets = Some(Nil)))
+      assertEquals(cleared.protectedTargets, Nil)
+      assertEquals(readOk(dir).protectedTargets, Nil)
+    }
+
+  test("write: protectedTargets 非法项整笔拒绝（空白 / 超长），不静默丢弃、不落盘"):
+    withRepo("protected-invalid") { dir =>
+      writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          protectedTargets = Some(List("main", "release*"))
+        )
+      )
+      val before = readPolicy(dir)
+      val emptyReason = writeRejected(
+        dir, 2,
+        DeliveryConfigStore.WritePatch(protectedTargets = Some(List("main", "   ")))
+      )
+      assert(emptyReason.contains("第 2 项"), emptyReason)
+      assert(emptyReason.contains("为空"), emptyReason)
+      val longReason = writeRejected(
+        dir, 2,
+        DeliveryConfigStore.WritePatch(protectedTargets = Some(List("x" * 121)))
+      )
+      assert(longReason.contains("太长"), longReason)
+      assertEquals(readOk(dir).version, 2, "rejected writes must not bump version")
+      assertEquals(readPolicy(dir), before, "rejected writes must not touch the file")
+    }
+
+  test("write: protectedTargets 只接受精确分支名或单个 * 结尾前缀（hotfix/* 等写法整笔拒绝）"):
+    withRepo("protected-pattern") { dir =>
+      val ok = writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          protectedTargets = Some(List("release*", "hotfix-*", "feat/base", "main"))
+        )
+      )
+      assertEquals(ok.protectedTargets, List("release*", "hotfix-*", "feat/base", "main"))
+      val before = readPolicy(dir)
+      val v = readOk(dir).version
+      for bad <- List("hotfix/*", "feat/*", "*", "release**", "a*b") do
+        val reason = writeRejected(
+          dir, v,
+          DeliveryConfigStore.WritePatch(protectedTargets = Some(List("main", bad)))
+        )
+        assert(reason.contains("写法不支持"), s"$bad => $reason")
+        assert(reason.contains("精确分支名"), reason)
+        assert(reason.contains("单个 * 结尾"), reason)
+      assertEquals(readOk(dir).version, v, "rejected patterns must not bump version")
+      assertEquals(readPolicy(dir), before, "rejected patterns must not touch the file")
+    }

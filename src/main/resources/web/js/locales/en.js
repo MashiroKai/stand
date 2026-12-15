@@ -4120,5 +4120,11 @@ export default {
   'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
   'deliveryConfig.searchCandidates': 'Search candidates…',
   'deliveryConfig.noGateCandidates': 'No matching candidates',
+  'deliveryConfig.selectProtected': 'Select protected targets',
+  'deliveryConfig.customProtectedPlaceholder': 'Exact branch or prefix ending in *, e.g. hotfix-*',
+  'deliveryConfig.protectedFormatHint': 'Exact branch names or prefixes ending in * only',
+  'deliveryConfig.protectedEmptyNote': 'No protected targets: every target follows the mode automatic merge',
+  'deliveryConfig.addProtected': 'Add',
+  'deliveryConfig.clearSelection': 'Clear',
 };
 

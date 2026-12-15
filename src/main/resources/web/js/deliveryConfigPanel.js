@@ -1,6 +1,6 @@
 // deliveryConfigPanel.js — 交付配置面板（#4801 批 2026-12-14，作者裁定引用卡〔引用 · 交付配置面板裁定 · 来自 作者 · 2026-12-14 14:06〕「按样张做，去掉小字说明」）：
 // 项目 tabs + 两数字（本地分支/工作树）+ 模式开关（A·手动开发 / B·Auto FIFO Merge，随所选模式一句话说明）+
-// 四项配置（基线 developmentLine / 目标 integrationLine / 保护目标（只读）/ 门禁 acceptCheck）+ 保存。
+// 四项配置（基线 developmentLine / 目标 integrationLine / 保护目标（多选可改 + 自定义通配）/ 门禁 acceptCheck）+ 保存。
 // 读 = GET /api/projects/<name>/delivery-config（Git 实读数字）；写 = PUT（expectedVersion CAS），
 // 校验在 DeliveryConfigStore（A→B 需目标线/基线/门禁齐备）——409 拒绝框只给人话：不出现 HTTP 码、error code、文件名。
 import { fetchDeliveryConfig, putDeliveryConfig } from './nodeData.js';
@@ -78,6 +78,10 @@ function syncDraft(store) {
   store.draftDev = (c && c.developmentLine) || '';
   store.draftInt = (c && c.integrationLine) || '';
   store.draftGate = (c && c.acceptCheck) || '';
+  store.draftProtected = Array.isArray(c && c.protectedTargets)
+    ? c.protectedTargets.filter((v) => typeof v === 'string')
+    : [];
+  store.draftProtectedCustom = '';
 }
 
 /**
@@ -111,6 +115,8 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       draftDev: '',
       draftInt: '',
       draftGate: '',
+      draftProtected: [],
+      draftProtectedCustom: '',
       picker: null,
       loadData: async () => {},
       render: () => {},
@@ -164,6 +170,8 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
     store.gateCandidates = [];
     store.customDev = false;
     store.customInt = false;
+    store.draftProtected = [];
+    store.draftProtectedCustom = '';
     loadData();
   }
 
@@ -217,6 +225,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
         developmentLine: store.draftDev.trim(),
         integrationLine: store.draftInt.trim(),
         acceptCheck: store.draftGate.trim(),
+        protectedTargets: Array.isArray(store.draftProtected) ? store.draftProtected.slice() : [],
       });
       if (data && data.config) {
         store.config = data.config;
@@ -372,6 +381,94 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
     );
   }
 
+  /**
+   * 保护目标：标准多选（createStandSelect multiple，候选 = 本地分支 + 当前值保留项）＋
+   * 既有单行输入与按钮加自定义通配（只支持精确分支名或单个 * 结尾前缀，如 hotfix-*，不新造选择器控件）。
+   * 当前值即使不在本地分支里（如 main、release*）也作为已选项保留。
+   */
+  function protectedField() {
+    const branches = Array.isArray(store.branches) ? store.branches : [];
+    const selected = Array.isArray(store.draftProtected) ? store.draftProtected : [];
+    const branchSet = new Set(branches);
+    const preserved = selected
+      .filter((v) => !branchSet.has(v))
+      .map((v) => ({ value: v, label: v, desc: t('deliveryConfig.currentValueNotListed') }));
+    const options = [...branches.map((b) => ({ value: b, label: b })), ...preserved];
+    const emptyNote = el('span', {
+      className: 'cq-muted cq-fs-sm dcp-protected-empty-note',
+      id: 'dcp-protected-empty-note',
+      textContent: t('deliveryConfig.protectedEmptyNote'),
+      hidden: selected.length > 0,
+    });
+    const picker = createStandSelect({
+      multiple: true,
+      clearable: true,
+      searchable: true,
+      fullWidth: true,
+      className: 'dcp-protected-picker',
+      ariaLabel: '保护目标',
+      placeholder: t('deliveryConfig.selectProtected'),
+      emptyText: t('deliveryConfig.noBranchMatch'),
+      searchPlaceholder: t('deliveryConfig.searchBranch'),
+      clearLabel: t('deliveryConfig.clearSelection'),
+      options,
+      value: selected,
+      onChange: (val) => {
+        store.draftProtected = Array.isArray(val) ? val.map(String) : [];
+        emptyNote.hidden = store.draftProtected.length > 0;
+      },
+    });
+    picker.trigger.id = 'dcp-protected-trigger';
+    store.fieldPickers.push(picker);
+
+    function addCustom() {
+      const raw = String(store.draftProtectedCustom || '').trim();
+      if (!raw) return;
+      const next = Array.isArray(store.draftProtected) ? store.draftProtected.slice() : [];
+      if (!next.includes(raw)) next.push(raw);
+      store.draftProtected = next;
+      store.draftProtectedCustom = '';
+      store.focusId = 'dcp-protected-custom';
+      render();
+    }
+
+    const customInput = el('input', {
+      type: 'text',
+      className: 'dcp-field-input cq-mono',
+      id: 'dcp-protected-custom',
+      value: store.draftProtectedCustom,
+      placeholder: t('deliveryConfig.customProtectedPlaceholder'),
+      spellcheck: 'false',
+      maxlength: '120',
+      'aria-describedby': 'dcp-protected-format',
+      onInput: (e) => { store.draftProtectedCustom = /** @type {HTMLInputElement} */ (e.target).value; },
+      onKeyDown: (e) => {
+        if (/** @type {KeyboardEvent} */ (e).key === 'Enter') {
+          e.preventDefault();
+          addCustom();
+        }
+      },
+    });
+    const addBtn = el('button', {
+      type: 'button',
+      className: 'cq-btn',
+      id: 'dcp-protected-add',
+      textContent: t('deliveryConfig.addProtected'),
+      onClick: () => addCustom(),
+    });
+    return el('div', { className: 'cq-section dcp-protected' },
+      el('label', { className: 'dcp-field-label', for: 'dcp-protected-trigger', textContent: '保护目标' }),
+      picker.el,
+      el('div', { className: 'dcp-protected-custom-row' }, customInput, addBtn),
+      el('span', {
+        className: 'cq-muted cq-fs-sm dcp-protected-format',
+        id: 'dcp-protected-format',
+        textContent: t('deliveryConfig.protectedFormatHint'),
+      }),
+      emptyNote
+    );
+  }
+
   function render() {
     const host = store.host;
     if (!host) return;
@@ -468,7 +565,6 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
         );
         bindUiSegmentedBar(modeBar);
 
-        const protectedTargets = Array.isArray(c.protectedTargets) ? c.protectedTargets : [];
         wrap.appendChild(el('section', { className: 'cq-panel' },
           el('div', { className: 'cq-section' },
             modeBar,
@@ -479,14 +575,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
             branchField('目标 integrationLine', 'dcp-int-line', 'draftInt', 'customInt'),
             gateField()
           ),
-          el('div', { className: 'cq-section dcp-protected' },
-            el('span', { className: 'dcp-field-label', textContent: '保护目标' }),
-            el('div', { className: 'cq-rule-chips dcp-chips', id: 'dcp-protected-chips' },
-              protectedTargets.length > 0
-                ? protectedTargets.map((t) => el('span', { className: 'cq-chip cq-mono', textContent: t }))
-                : el('span', { className: 'cq-muted cq-fs-sm', textContent: '无' })
-            )
-          ),
+          protectedField(),
           el('div', { className: 'cq-section dcp-save-row' },
             el('button', {
               type: 'button',
@@ -544,6 +633,8 @@ export function setDeliveryConfigProjects(pane, names) {
     store.gateCandidates = [];
     store.customDev = false;
     store.customInt = false;
+    store.draftProtected = [];
+    store.draftProtectedCustom = '';
     store.loadData();
   } else {
     store.render();

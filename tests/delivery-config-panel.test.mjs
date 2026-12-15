@@ -84,6 +84,11 @@ async function stubDeliveryConfig(page, policy, extra = {}) {
     if (body.developmentLine !== undefined) policy.developmentLine = String(body.developmentLine).trim();
     if (body.integrationLine !== undefined) policy.integrationLine = String(body.integrationLine).trim();
     if (body.acceptCheck !== undefined) policy.acceptCheck = String(body.acceptCheck).trim();
+    if (Array.isArray(body.protectedTargets)) {
+      policy.protectedTargets = Array.from(new Set(
+        body.protectedTargets.map((v) => String(v).trim()).filter(Boolean)
+      ));
+    }
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -290,7 +295,7 @@ test.after(async () => browser.close());
       null, { timeout: 8000 }
     );
     assert.equal(putLog.length, 1);
-    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode']);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
     assert.equal(putLog[0].developmentLine, 'release-1');
     assert.equal(putLog[0].integrationLine, 'feat/base');
     assert.equal(putLog[0].mode, 'A');
@@ -328,7 +333,7 @@ test.after(async () => browser.close());
     );
     assert.equal(putLog.length, 1);
     assert.equal(putLog[0].developmentLine, 'feat/custom-xyz');
-    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode']);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
     assert.equal(await page.locator('#dcp-dev-line-custom').inputValue(), 'feat/custom-xyz', 'custom value retained after save');
     await s.close();
   });
@@ -379,7 +384,184 @@ test.after(async () => browser.close());
     );
     assert.equal(putLog.length, 1);
     assert.equal(putLog[0].acceptCheck, 'custom gate --fast');
-    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode']);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
+    await s.close();
+  });
+
+  test('保护目标改标准多选：保留非分支当前值、增删/清空，保存 PUT 含 protectedTargets 且其余字段不变', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: ['main', 'feat/base', 'release-1', 'fix/custom-probe'], gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    // 旧只读 chips 退役，换成标准多选
+    assert.equal(await page.locator('#dcp-protected-chips').count(), 0, 'readonly chips removed');
+    const trigger = page.locator('#dcp-protected-trigger');
+    assert.equal(await trigger.count(), 1, 'standard multi-select trigger');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main, release*');
+    assert.equal(await trigger.getAttribute('aria-multiselectable'), 'true');
+
+    // 展开候选：本地分支 4 + 当前值保留项 1（release* 不在本地分支里）= 5
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item').count(), 5);
+    assert.equal(await page.locator('.stand-select-menu .stand-select-clear').count(), 1, 'clear action');
+    const preserved = page.locator('.stand-select-menu .stand-select-item[data-value="release*"]');
+    assert.equal(await preserved.count(), 1, 'current value kept as option');
+    assert.equal((await preserved.locator('.stand-select-item-desc').textContent()).trim(), '当前值，不在本地分支里');
+    assert.equal(await preserved.getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item[data-value="main"]').getAttribute('aria-selected'), 'true');
+
+    // 多选：加选一个分支 → 3 项摘要 A +N
+    await page.locator('.stand-select-menu .stand-select-item[data-value="release-1"]').click();
+    assert.equal(
+      (await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2',
+      'three selected items summarize as first +N'
+    );
+    assert.equal(
+      await page.locator('.stand-select-menu .stand-select-item[data-value="release-1"]').getAttribute('aria-selected'),
+      'true'
+    );
+    // 取消勾选 main → 2 项逐名显示
+    await page.locator('.stand-select-menu .stand-select-item[data-value="main"]').click();
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'release-1, release*');
+    // 清空 → 占位文案 + 未保护说明出现
+    await page.locator('.stand-select-menu .stand-select-clear').click();
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), '选择保护目标');
+    assert.equal(await page.locator('#dcp-protected-empty-note').isVisible(), true, 'empty note shown when list is empty');
+    assert.equal(
+      (await page.locator('#dcp-protected-empty-note').textContent()).trim(),
+      '未保护任何目标：所有目标都按模式自动合入'
+    );
+    // 重新选 feat/base 后关闭菜单（未保护说明收起）
+    await page.locator('.stand-select-menu .stand-select-item[data-value="feat/base"]').click();
+    await page.keyboard.press('Escape');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'feat/base');
+    assert.equal(await page.locator('#dcp-protected-empty-note').isVisible(), false, 'empty note hidden once something is selected');
+
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.deepEqual(putLog[0].protectedTargets, ['feat/base']);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
+    assert.equal(putLog[0].expectedVersion, 3);
+    assert.equal(putLog[0].mode, 'A');
+    assert.equal(putLog[0].developmentLine, 'feat/base');
+    assert.equal(putLog[0].integrationLine, 'feat/base');
+    assert.equal(putLog[0].acceptCheck, '');
+    assert.deepEqual(policy.protectedTargets, ['feat/base'], 'saved value retained after re-render');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'feat/base');
+    await s.close();
+  });
+
+  test('自定义通配加入保护目标：去重、保存 PUT 含 protectedTargets 且回显保留', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'dark', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: ['main', 'feat/base', 'release-1'], gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    const trigger = page.locator('#dcp-protected-trigger');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main, release*');
+    assert.equal(
+      await page.locator('#dcp-protected-custom').getAttribute('placeholder'),
+      '精确分支名或以 * 结尾的前缀，如 hotfix-*'
+    );
+    assert.equal(
+      (await page.locator('#dcp-protected-format').textContent()).trim(),
+      '只支持精确分支名或以 * 结尾的前缀'
+    );
+    // 加一条自定义通配
+    await page.locator('#dcp-protected-custom').fill('hotfix-*');
+    await page.locator('#dcp-protected-add').click();
+    await page.waitForFunction(() => document.activeElement?.id === 'dcp-protected-custom', null, { timeout: 4000 });
+    assert.equal(await page.locator('#dcp-protected-custom').inputValue(), '', 'custom input cleared after add');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2', '3 items summarized');
+
+    // 再加一次同样的通配：去重不增项
+    await page.locator('#dcp-protected-custom').fill('  hotfix-*  ');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'dcp-protected-custom', null, { timeout: 4000 });
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2');
+
+    // 展开菜单：自定义通配作为已选项可见
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    const custom = page.locator('.stand-select-menu .stand-select-item[data-value="hotfix-*"]');
+    assert.equal(await custom.count(), 1);
+    assert.equal(await custom.getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('Escape');
+
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.deepEqual(putLog[0].protectedTargets, ['main', 'release*', 'hotfix-*']);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
+    assert.equal(putLog[0].developmentLine, 'feat/base');
+    assert.equal(putLog[0].integrationLine, 'feat/base');
+    assert.deepEqual(policy.protectedTargets, ['main', 'release*', 'hotfix-*']);
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2', 'echo retained after save');
+    await s.close();
+  });
+
+  test('保护目标清单为空：面板显示未保护说明，保存 PUT protectedTargets 为空数组', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: ['main', 'feat/base', 'release-1'], gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    assert.equal(await page.locator('#dcp-protected-empty-note').isVisible(), false, 'not empty initially');
+    const trigger = page.locator('#dcp-protected-trigger');
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    await page.locator('.stand-select-menu .stand-select-clear').click();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-protected-empty-note')?.getClientRects().length > 0,
+      null, { timeout: 4000 }
+    );
+    assert.equal(
+      (await page.locator('#dcp-protected-empty-note').textContent()).trim(),
+      '未保护任何目标：所有目标都按模式自动合入'
+    );
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), '选择保护目标');
+
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.deepEqual(putLog[0].protectedTargets, []);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
+    assert.deepEqual(policy.protectedTargets, []);
+    assert.equal(await page.locator('#dcp-protected-empty-note').isVisible(), true, 'echo keeps empty note after save');
     await s.close();
   });
 
