@@ -44,10 +44,9 @@ import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongP
 import { enterPrimaryMultiSelect } from './messageSelect.js';
 import { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS } from './quoteConstants.js';
 import { copyToClipboard } from './clipboard.js';
-import { showToast } from './modal.js';
 import {
-  captureSelectionForMenu, clearSelectionForMenu, explainFromMenu, selectionCoversRow,
-} from './selectionAsk.js';
+  captureSelectionForMenu, clearSelectionForMenu, selectionCoversRow,
+} from './selectionMenu.js';
 export { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS };
 // 循环门禁修复批（2026-11-04）：本模块只要**模型**（makeReference = 行描述符 →
 // Reference 对象），故从叶子 refModel.js 取，不再静态 import reference.js 的渲染面
@@ -682,7 +681,11 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
         // 统一走 clipboard.js（安全上下文 writeText + 非安全上下文 textarea 回退）
         // + 统一通知组件（modal.showToast）给可见反馈。
         void copyToClipboard(copyText).then((ok) => {
-          try { showToast(t(ok ? 'messages.copied' : 'messages.copyFailed'), ok ? 'success' : 'error'); } catch { /* noop */ }
+          // modal.js 动态取：静态 import 会把 scheduleCard 拉进 msgQuote 的
+          // Node 单测静态闭包（msgquote-hitarea.test 无 customElements shim）。
+          void import('./modal.js').then(({ showToast }) => {
+            try { showToast(t(ok ? 'messages.copied' : 'messages.copyFailed'), ok ? 'success' : 'error'); } catch { /* noop */ }
+          }).catch(() => {});
         });
       },
     });
@@ -725,7 +728,11 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
       icon: 'lightbulb',
       label: t('messages.explain'),
       onClick: () => {
-        try { explainFromMenu(rowEl, selectionCap); } catch { /* noop */ }
+        // selectionAsk.js 动态取：保持 msgQuote 的静态闭包不拉入 askPanel→askDialog→
+        // persistence→chat→scheduleCard（Node 单测 msgquote-hitarea 无浏览器 shim）。
+        void import('./selectionAsk.js').then(({ explainFromMenu }) => {
+          try { explainFromMenu(rowEl, selectionCap); } catch { /* noop */ }
+        }).catch(() => {});
       },
     });
   }

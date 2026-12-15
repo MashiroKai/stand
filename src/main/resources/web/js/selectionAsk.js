@@ -30,9 +30,14 @@ import state, { uiBridge } from './state.js';
 import { sendWs } from './ws.js';
 import { getLocale } from './i18n.js';
 import { createAskPanel } from './askPanel.js';
+// 选区跨度/快照/分段纯读写 = 叶子模块 selectionMenu.js（msgQuote 同步菜单路径同源；
+// 避免本模块的 askPanel→askDialog→persistence→chat→scheduleCard 静态链污染单测）。
 import {
-  SELECTION_CONTEXT_CHARS, MAX_PENDING_QUOTES,
-} from './quoteConstants.js';
+  selectionSpan, rowRoleOf, bodyBubbleOf, coveredRows,
+  mergedSelectionSnapshot, selectionSegments, selectionSnapshot,
+  registerSelectionAskHider,
+} from './selectionMenu.js';
+export { MAX_MERGE_MESSAGES, mergedSelectionSnapshot, selectionSegments, selectionSnapshot } from './selectionMenu.js';
 // 回答词条化（设计正本 §5 G4/G5）：钩子在本模块注入，实现由 viewers/markdown.js
 // 的 termsForScope/buildTermMatcher/resolveTermKey 同一族承担（同源、不另建词表）。
 import { linkifyAskAnswer } from './askTermLinks.js';
@@ -598,158 +603,10 @@ let pressedSpan = null;
 let pressReleaseTimer = 0;
 
 // ── 多选合并（实施批 2026-11-23；设计正本 §5 P7 G1–G3/G6）──────────────────
-// 设计口径逐条照录（`model-rule-engine-and-panel-design__20261121_172934.md` §5，
-// 作者 2026-11-21 17:24 令「像我们主会话的多选ask，你再去搜一下我的设计原话，现在
-// 实现不完整」）：
-//   G1 `selectionAsk.js:183` `startB !== endB ⇒ null`（跨气泡选区不出按钮）
-//      → **允许连续跨气泡选区**，取两端之间的正文；
-//   G2 `selectionSnapshot` 窗口只在单气泡内 → 跨气泡时窗口取**会话列**；
-//   G3 「多选」语义 = **跨气泡连续选区**（设计推荐，OQ11 同批默认执行）；
-//      **非连续多段不做**（Selection API 默认单 range，Ctrl 多段仅 Firefox 支持）；
-//   G6 按钮纵向 = 气泡盒垂直居中（不随选区中点漂移）。
-// 「合并」的落法 = 覆盖 N 条消息的**一次** Ask：选中正文按消息分段（第几条、谁说的）
-// 进同一条提问（agent 侧收到的就是这张合并引用结构）。不做合并预览条（见 openSelectionAsk）。
-
-/** 一次合并 Ask 覆盖的消息上限（= 引用态上限 `MAX_PENDING_QUOTES`，同档不另立数）。 */
-export const MAX_MERGE_MESSAGES = MAX_PENDING_QUOTES;
-
-/** 行角色（会话流里的两种正文行：我方 user / 对方 ai；其余行不参与合并）。 */
-function rowRoleOf(row) {
-  if (!row || !row.classList) return '';
-  if (row.classList.contains('user')) return 'user';
-  if (row.classList.contains('ai')) return 'ai';
-  return '';
-}
-
-/** 本行与选区相交的正文（只取 `.bubble` 子树——行级 footer 徽章是 `.row` 的子节点、
- *  不在 `.bubble` 内，故时间/复制/引用钮的文本天然不进合并正文）。 */
-/**
- * 行的**正文气泡**（一条 row 可能挂多枚 `.bubble`：主会话显示档批的
- * `.nf-main-filtered`（空壳）+ `.nf-main-original`（正文）就是一对）。按「先命中
- * 选区所在气泡，其次取有正文的那一枚」定，不写死取第一枚 —— 取第一枚在显示档打开时
- * 会拿到空壳，分段正文整条丢失（合并 Ask 少一条来源）。
- */
-function bodyBubbleOf(row, range) {
-  if (!row || !row.querySelectorAll) return null;
-  const list = Array.from(row.querySelectorAll('.bubble'));
-  if (!list.length) return null;
-  if (range) {
-    const hit = list.find((b) => b.contains(range.startContainer) || b.contains(range.endContainer));
-    if (hit) return hit;
-  }
-  return list.find((b) => String(b.textContent || '').trim()) || list[0];
-}
-
-function segmentTextOf(row, range) {
-  const bubble = bodyBubbleOf(row, range);
-  if (!bubble) return '';
-  const r = document.createRange();
-  r.selectNodeContents(bubble);
-  try {
-    if (bubble.contains(range.startContainer)) r.setStart(range.startContainer, range.startOffset);
-    if (bubble.contains(range.endContainer)) r.setEnd(range.endContainer, range.endOffset);
-  } catch { return ''; }
-  if (r.collapsed) return '';
-  return String(r.toString() || '').trim();
-}
-
-/** 选区内按 DOM 顺序覆盖的正文行（首末行部分覆盖，中间行整条覆盖）。 */
-function coveredRows(chat, startRow, endRow) {
-  const rows = [];
-  if (!startRow || !endRow || startRow === endRow) return rows;
-  let cur = startRow;
-  const stop = endRow;
-  while (cur) {
-    if (cur.classList && cur.classList.contains('row') && rowRoleOf(cur)) rows.push(cur);
-    if (cur === stop) break;
-    cur = cur.nextElementSibling;
-  }
-  return rows;
-}
-
-/** 会话列内方向的正文窗口（G2：跨气泡时上下文取会话列）。 */
-function columnText(chat, fromRow, dir, budget) {
-  const out = [];
-  let len = 0;
-  let cur = fromRow && (dir === 'prev' ? fromRow.previousElementSibling : fromRow.nextElementSibling);
-  while (cur && len < budget) {
-    const b = cur.classList && cur.classList.contains('row') ? bodyBubbleOf(cur) : null;
-    const t = b ? String(b.textContent || '').trim() : '';
-    if (t) { out.push(t); len += t.length + 1; }
-    cur = dir === 'prev' ? cur.previousElementSibling : cur.nextElementSibling;
-  }
-  const joined = dir === 'prev' ? out.reverse().join('\n') : out.join('\n');
-  return dir === 'prev' ? joined.slice(-budget) : joined.slice(0, budget);
-}
-
-/**
- * 选区跨度（单气泡或连续跨气泡）。**取代**旧的 `selectionBubble()`：
- * 跨气泡不再返回 null（G1），而是带回两端行/气泡给分段器。
- * @returns {{chat: HTMLElement, range: Range, startB: Element, endB: Element,
- *            startRow: HTMLElement, endRow: HTMLElement, multi: boolean}|null}
- */
-function selectionSpan() {
-  const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-  const range = sel.getRangeAt(0);
-  if (!range.toString().trim()) return null;
-  const chat = document.getElementById('chat');
-  if (!chat) return null;
-  const el = (c) => (c && c.nodeType === 1 ? /** @type {Element} */ (c) : (c && c.parentElement) || null);
-  const startB = el(range.startContainer)?.closest('.bubble');
-  const endB = el(range.endContainer)?.closest('.bubble');
-  if (!startB || !endB) return null;
-  if (!chat.contains(startB) || !chat.contains(endB)) return null;
-  const startRow = /** @type {HTMLElement|null} */ (startB.closest('.row'));
-  const endRow = /** @type {HTMLElement|null} */ (endB.closest('.row'));
-  if (!startRow || !endRow) return null;
-  return { chat, range, startB, endB, startRow, endRow, multi: startB !== endB };
-}
-
-/** 合并正文分段（顺序 = 消息在会话流里的顺序 = 引用牌顺序 = 提问里的 quote 顺序）。 */
-export function selectionSegments(span) {
-  if (!span) return [];
-  if (!span.multi) {
-    const text = String(span.range.toString() || '').trim();
-    return text ? [{ role: rowRoleOf(span.startRow), msgId: msgIdOf(span.startRow), text }] : [];
-  }
-  const segs = [];
-  for (const row of coveredRows(span.chat, span.startRow, span.endRow)) {
-    const text = segmentTextOf(row, span.range);
-    if (!text) continue;
-    segs.push({ role: rowRoleOf(row), msgId: msgIdOf(row), text });
-    if (segs.length >= MAX_MERGE_MESSAGES) break;
-  }
-  return segs;
-}
-
-function msgIdOf(row) {
-  return (row && row.dataset && row.dataset.msgId) || '';
-}
-
-/**
- * 合并快照（选区正文 + 分段 + 会话列上下文窗口）。
- * 单条面**逐字沿用**旧口径（`selectionSnapshot` within-bubble 窗口）——多选形态只在
- * 覆盖 ≥2 条时出现，零回归面。
- */
-export function mergedSelectionSnapshot(span) {
-  if (!span) return null;
-  if (!span.multi) {
-    const snap = selectionSnapshot(span.startB, span.range);
-    return { ...snap, segments: selectionSegments(span), multi: false };
-  }
-  const segments = selectionSegments(span);
-  return {
-    selected: segments.map((s) => s.text).join('\n\n'),
-    before: columnText(span.chat, span.startRow, 'prev', SELECTION_CONTEXT_CHARS),
-    after: columnText(span.chat, span.endRow, 'next', SELECTION_CONTEXT_CHARS),
-    segments,
-    multi: true,
-  };
-}
-
-// 合并提问正文的旧实现已并入上方 `buildQuestion`/`buildSelectionContext`（同一份围栏
-// 单点，2026-11-26 批）：多选分段形态仍逐字相同，只是围栏正文抽成可复用的一段。
+// 选区跨度 / 快照 / 分段实现已抽到叶子模块 selectionMenu.js（2026-12-15 手机端
+// 转发链路整改：msgQuote 同步菜单路径需要同一份读写，且不能静态拉入本模块的
+// askPanel→askDialog→persistence→chat 闭包）。本文件只保留 Ask 按钮/对话框/解释
+// 管线，所有选区读写从 selectionMenu.js 取。
 
 function ensureAnchor() {
   if (anchorEl) return anchorEl;
@@ -804,45 +661,13 @@ function hideAnchor() {
   anchorSpan = null;
 }
 
-/** 菜单（长按/右键）打开前收起选区 Ask 按钮（外部入口；hideAnchor 仍私有）。 */
-export function hideSelectionAskAnchor() {
-  hideAnchor();
-}
-
-/**
- * 菜单打开前抓取当前选区快照（单气泡/跨气泡均可）。只读，不动 DOM、不清选区
- * —— 调用方拿到快照后自行决定是否 clearSelectionForMenu()。
- * @returns {{snapshot: any, span: any}|null}
- */
-export function captureSelectionForMenu() {
-  let span = null;
-  try { span = selectionSpan(); } catch { span = null; }
-  if (!span) return null;
-  let snapshot = null;
-  try { snapshot = mergedSelectionSnapshot(span); } catch { snapshot = null; }
-  if (!snapshot || !String(snapshot.selected || '').trim()) return null;
-  return { snapshot, span };
-}
-
-/** 选区快照是否覆盖该行（长按/右键落在被选中的消息上才用选区文本）。 */
-export function selectionCoversRow(captured, rowEl) {
-  if (!captured || !captured.span || !rowEl) return false;
-  const s = captured.span;
-  if (s.startRow === rowEl || s.endRow === rowEl) return true;
-  return !!(s.multi && coveredRows(s.chat, s.startRow, s.endRow).includes(rowEl));
-}
-
-/**
- * 菜单打开时清掉系统选区并收起选区 Ask 按钮（作者实拍：菜单与解释圆钮重叠 +
- * 气泡保留系统蓝色选区）。清选区会触发 selectionchange → scheduleAnchor 再收一次。
- */
-export function clearSelectionForMenu() {
+// selectionMenu.clearSelectionForMenu（菜单打开前收圆钮）经本回调收起圆钮并复位按压态。
+registerSelectionAskHider(() => {
   hideAnchor();
   pressingAnchor = false;
   pressedSpan = null;
   if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = 0; }
-  try { window.getSelection()?.removeAllRanges(); } catch { /* noop */ }
-}
+});
 
 /** 行的可见正文气泡（避开主会话显示档的空壳 `.nf-main-filtered`）。 */
 function rowBubbleForSpan(rowEl) {
@@ -954,36 +779,6 @@ function placeAnchor(span) {
   btn.style.top = Math.round(top) + 'px';
   btn.style.left = Math.round(left) + 'px';
   anchorSpan = span;
-}
-
-/** 选区快照（within-bubble before/after 窗口；与上一批口径一致）。 */
-export function selectionSnapshot(bubble, range) {
-  const scope = bubble && range && bubble.contains(range.endContainer) ? bubble : (bubble || document.body);
-  let selected = '';
-  try { selected = range ? String(range.toString() || '') : ''; } catch { selected = ''; }
-  let beforeText = '';
-  let afterText = '';
-  try {
-    if (range && scope.contains(range.startContainer)) {
-      const before = document.createRange();
-      before.selectNodeContents(scope);
-      before.setEnd(range.startContainer, range.startOffset);
-      beforeText = before.toString().slice(-SELECTION_CONTEXT_CHARS);
-    }
-  } catch { beforeText = ''; }
-  try {
-    if (range && scope.contains(range.endContainer)) {
-      const after = document.createRange();
-      after.selectNodeContents(scope);
-      after.setStart(range.endContainer, range.endOffset);
-      afterText = after.toString().slice(0, SELECTION_CONTEXT_CHARS);
-    }
-  } catch { afterText = ''; }
-  return {
-    selected,
-    before: beforeText,
-    after: afterText,
-  };
 }
 
 function onAnchorClick() {
