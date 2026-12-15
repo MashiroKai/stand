@@ -62,7 +62,17 @@ object RichProduct:
    * a rich product at all (the overwhelmingly common case).
    */
   def of(content: String, input: Option[Json], label: String, documentExtensions: Set[String]): Option[RichProduct] =
-    if RichKind.isCardContent(content) then Some(RichProduct(content, Nil, label))
+    if RichKind.isCardContent(content) then
+      // 2026-12-15 card-tool-revise-in-place: a failed Card call carries the
+      // sentinel with `rendered:false` and NO html — it was never rendered, so
+      // it is not a rich card product (outbound channels must not screenshot
+      // the JSON or claim a card was sent).
+      val rendered = io.circe.parser
+        .parse(content.stripPrefix(RichKind.CardSentinel))
+        .toOption
+        .flatMap(_.hcursor.get[Boolean]("rendered").toOption)
+        .getOrElse(true)
+      if rendered then Some(RichProduct(content, Nil, label)) else None
     else if content.startsWith(PopSentinel) then
       PopProduct.fromPayload(content.stripPrefix(PopSentinel)) match
         case Nil => None // nothing carriable in the payload (e.g. video-only) — not a rich product
