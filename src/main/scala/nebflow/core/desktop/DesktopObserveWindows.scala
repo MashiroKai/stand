@@ -34,7 +34,7 @@ object DesktopObserveWindows:
 
   /** PowerShell 编码纪律的公共前缀：UTF-8 控制台输出 + 静默非致命错误（只读查询的空结果不算故障）。 */
   val ScriptPreamble: String =
-    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'; "
+    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'; "
 
   /** 脚本 → base64(UTF-16LE)，经 powershell -EncodedCommand 执行（无引号转义面）。 */
   def encodedCommand(script: String): String =
@@ -53,17 +53,28 @@ object DesktopObserveWindows:
     "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | " +
       "ForEach-Object { \"{0}`t{1}\" -f $_.ProcessName, $_.Id }"
 
-  /** UIA 根元素子树顶层窗口：`app\ttitle\tx\ty\tw\th`（DesktopPolicy.parseWindowLines 同形）。 */
+  /**
+   * UIA 根元素子树顶层窗口：`app\ttitle\tx\ty\tw\th`（DesktopPolicy.parseWindowLines 同形）。
+   * 2026-12-15 修复：个别窗口 BoundingRectangle 为 Infinity/NaN，[int] 强转会抛非终止错误
+   * 导致进程 exit 1；改为 double 读取 + 有限值守卫跳过，并逐窗口 try/catch 隔离。
+   */
   val ListWindowsScript: String =
     """Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;
       |$root=[Windows.Automation.AutomationElement]::RootElement;
       |$cond=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Window);
       |$ws=$root.FindAll([Windows.Automation.TreeScope]::Children,$cond);
-      |foreach($w in $ws){ $c=$w.Current; $r=$c.BoundingRectangle;
-      |  $p=Get-Process -Id $c.ProcessId;
-      |  $app=if($p){ $p.ProcessName } else { '' };
-      |  $title=($c.Name -replace "[`t`r`n]",' ');
-      |  "{0}`t{1}`t{2}`t{3}`t{4}`t{5}" -f $app,$title,[int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height }""".stripMargin
+      |foreach($w in $ws){ try { $c=$w.Current; $r=$c.BoundingRectangle;
+      |  $x=[double]$r.X; $y=[double]$r.Y; $wd=[double]$r.Width; $ht=[double]$r.Height;
+      |  $finite = -not ([double]::IsNaN($x) -or [double]::IsInfinity($x) -or
+      |    [double]::IsNaN($y) -or [double]::IsInfinity($y) -or
+      |    [double]::IsNaN($wd) -or [double]::IsInfinity($wd) -or
+      |    [double]::IsNaN($ht) -or [double]::IsInfinity($ht));
+      |  if ($finite) {
+      |    $p=Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue;
+      |    $app=if($p){ $p.ProcessName } else { '' };
+      |    $title=($c.Name -replace "[`t`r`n]",' ');
+      |    "{0}`t{1}`t{2}`t{3}`t{4}`t{5}" -f $app,$title,[int]$x,[int]$y,[int]$wd,[int]$ht
+      |  } } catch { } }""".stripMargin
 
   /** 区域截图（x,y,w,h 为引擎侧已校验整数；落 captures 目录）。PS 变量经 $$ 转义（s 插值）。 */
   def screenshotScript(x: Int, y: Int, w: Int, h: Int, out: String): String =

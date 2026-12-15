@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "pet-creator",
+  "version": "1.0.0",
+  "description": "宠物形象制作包（B4）：生图网格 → 检测网格 → 纯色底抠图 → 切帧拼表 → 量化闸 → 预览 → 写回 Bot 的 pet 配置（头像与语音气泡共用同一份）。能力全在 skills/pet-creator/SKILL.md（temp 会话读它自己走完），切帧与写回是两条命令行脚本（Python 3 + Pillow，无 MCP、无常驻进程）。前提：生图已配置 —— 未配置时会话原话回「请先配置生图（imagegen）」且不产生任何 job。写回只走引擎 REST，禁止直写 bots.json；形象字段以 BotPetConfig 契约为准。不适用于人形动作集与照片直出（仅文生图）。",
+  "author": {
+    "name": "Stand"
+  }
+}

@@ -5,6 +5,7 @@
 import { t } from './i18n.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { createMessageSelect } from './messageSelect.js';
+import { copyToClipboard } from './clipboard.js';
 import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
@@ -439,6 +440,29 @@ const HISTORY_WINDOW = 200;
 // 最小可判定页（不是可调参数，不对外暴露）。
 const PROBE_LIMIT = 1;
 let chatMsgs = [];              // ascending messages currently loaded in the modal
+// 多选转发行→源查找索引（2026-12-15 性能）：原 `chatMsgs.find(...)` 在 多选 enter
+// 全表 refresh 时是 O(N²)。按数组身份+长度缓存 Map；未命中时重建一次（兼容原地
+// 换键 `chatMsgs[i] = {...}` 后长度不变的情形——命中项仍校验 id 一致）。
+let chatMsgIndexRef = null;
+let chatMsgIndexLen = -1;
+let chatMsgIndexMap = new Map();
+function rebuildChatMsgIndex() {
+  chatMsgIndexMap = new Map();
+  for (const x of chatMsgs) chatMsgIndexMap.set(String(x.id), x);
+  chatMsgIndexRef = chatMsgs;
+  chatMsgIndexLen = chatMsgs.length;
+}
+function chatMsgById(id) {
+  const k = String(id);
+  if (chatMsgIndexRef !== chatMsgs || chatMsgIndexLen !== chatMsgs.length) rebuildChatMsgIndex();
+  let m = chatMsgIndexMap.get(k);
+  if (m && String(m.id) !== k) m = null;
+  if (!m) {
+    rebuildChatMsgIndex();
+    m = chatMsgIndexMap.get(k) || null;
+  }
+  return m;
+}
 let oldestLoadedId = 0;         // keyset anchor for load-more
 let hasMoreHistory = false;
 let loadingHistory = false;
@@ -3365,10 +3389,10 @@ function renderChatModal(conv) {
     countHost: selectCount,
     getSource: (row) => {
       const id = String(row.dataset.messageId || '');
-      const m = chatMsgs.find((x) => String(x.id) === id);
+      const m = chatMsgById(id);
       return m ? forwardSourceOfBubble(row, conv, m) : null;
     },
-    onForward: (sources) => { void openForwardPicker({ sources }); },
+    onForward: (sources) => { void openForwardPicker({ sources, onSent: () => exitSelection() }); },
   });
 
   // 引用态条宿主（**D2**：挂载点 = 输入条**之后** ⇒ DOM 序 header→flow→input-bar→strip，
@@ -7182,15 +7206,12 @@ function attachCheck(node) {
   if (msgSelect) msgSelect.attachRow(node);
 }
 
-/** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。 */
+/** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。
+ *  2026-12-15 整改：统一走 clipboard.js（非安全上下文 LAN http 无 navigator.clipboard
+ *  时回退 textarea+execCommand，不再直接抛错/静默失败）。 */
 async function copyBubbleText(wrap) {
-  try {
-    await navigator.clipboard.writeText((wrap && wrap.dataset.body) || '');
-    modalToast(t('messages.copied'));
-  } catch (err) {
-    console.error('[messages] Copy failed:', err);
-    modalToast(t('messages.copyFailed'));
-  }
+  const ok = await copyToClipboard((wrap && wrap.dataset.body) || '');
+  modalToast(t(ok ? 'messages.copied' : 'messages.copyFailed'));
 }
 
 // ── 幂等键（P2-b）：**发送动作**粒度 ───────────────────────────────────

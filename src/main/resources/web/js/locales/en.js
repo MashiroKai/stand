@@ -20,7 +20,6 @@ export default {
   'activity.files': 'Files',
   'activity.messages': 'Messages',
   'activity.contacts': 'Contacts',
-  'activity.projects': 'Projects',
   'panel.explorer': 'Explorer',
   'panel.messages': 'Messages',
   'panel.contacts': 'Contacts & Devices',
@@ -207,7 +206,6 @@ export default {
   'project.descCancel': 'Cancel',
   'project.descSaved': '"{name}" description updated',
   'project.descSaveFail': 'Failed to save description ({detail})',
-  'flowmap.title': 'Flow Map',
   'flowmap.cardRunning': 'Running…',
   // Node card agent retirement (node-flowmap-slim): restrained empty state when no preset
   'flowmap.presetDefault': 'Default preset',
@@ -224,14 +222,9 @@ export default {
   'flowmap.fail': 'failed',
   'flowmap.done': 'done',
   'flowmap.idle': 'idle',
-  'flowmap.resultTitle': 'Node result',
-  'flowmap.noResult': 'No result',
-  'flowmap.runningDetail': 'Node is running; when it completes its result is saved and delivered along the out edge.',
-  'flowmap.noResultDetail': 'This node has no result yet (running / waiting / dangling).',
   // blocked（20260902 反馈路径设计 §4.2/§4.3）：状态计数 + 详情窗结构化反馈
   'flowmap.blocked': 'blocked',
   'flowmap.blockedRounds': 'Blocked ×{n}',
-  'flowmap.blockedCategory': 'Category',
   'flowmap.blockedDetail': 'Detail',
   'flowmap.blockedSuggestion': 'Suggestion',
   'flowmap.blockedRawTitle': 'Node output (raw)',
@@ -342,7 +335,6 @@ export default {
   'flowmap.chain.cardHint': 'Collapsed chain "{chain}" ({n} nodes) — click to expand',
   // Task panel chain badge (P1 · spec §7-B): row-level capsule (short chain title +
   // same-chain color dot); click jumps to the node on the main graph.
-  'flowmap.chain.badgeHint': 'Chain "{chain}" · click to jump to the graph',
   // Special-node flag badges (badge batch 2026-09-05): head-row capsule labels;
   // appended at the tail of the flowmap block to minimize merge-conflict surface
   // with other locales branches in this batch
@@ -426,8 +418,6 @@ export default {
   'profile.saved': 'Saved',
   'profile.sendMessage': 'Send message',
   'profile.accountLabel': 'Account',
-  'profile.identityGroup': 'Identity',
-  'profile.chatSettingsGroup': 'Chat settings',
   'profile.friendBadge': 'Friend',
   'profile.groupBadge': 'Group',
   'profile.online': 'Online',
@@ -545,16 +535,13 @@ export default {
   // ── quote-message phase 1 (main-chat right-click quote, spec §6 list): 9 new keys ──
   'chat.quoteJumpHint': 'Jump to quoted message',
   'chat.quoteDeleted': 'Original message deleted',
-  'chat.quoteDeletedSnapshot': 'Original message deleted · snapshot kept',
   'chat.quoteSenderMe': 'Me',
   'chat.quoteTypeImage': '[Image]',
   // Stack-card per-image quote batch (2026-11-02): position label on a quote chip.
   'chat.quoteImagePos': 'Image {n}/{total}',
-  'chat.quoteItemAria': 'Quote image {n}',
   'chat.quoteTypeFile': '[File]',
   'chat.quoteTypeTool': '[Tool]',
   'chat.quoteTypeAsk': '[Q&A]',
-  'chat.quoteTypeSystem': '[System]',
   // ── multi-quote batch (2026-11-22 author order: quote several messages at once) ──
   // Same-message action name while the target is already quoted (click again = remove).
   'messages.unquote': 'Unquote',
@@ -573,7 +560,6 @@ export default {
   // attachment group a quote carries (per-item names stay in title/aria-label).
   'att.quoteAtts': 'Attachments in this quote',
   // Quote cap (MAX_PENDING_QUOTES) reached.
-  'chat.quoteLimitReached': 'At most {n} messages can be quoted at once',
   // ── msgchip batch (msg-token short-name quote, author order 2026-11-01): new keys ──
   'chat.msgTokenChipHint': 'View original message',
   'chat.msgTokenUnresolved': 'Unresolved quote',
@@ -625,6 +611,7 @@ export default {
   'messages.selectItem': 'Select message',
   'messages.forward': 'Forward',
   'messages.selectExit': 'Exit',
+  'messages.explain': 'Explain',
   // ── forward-generalize batch 1 (author 2026-12-12 ruling 3): D7 forward window retired ──
   // The 16 keys that only the D7 panel used are gone with it (forward one by one /
   // merge forward / forward to / direct / group / note placeholder / no pick / send /
@@ -673,9 +660,6 @@ export default {
   'messages.attachDownload': 'Download',
   'messages.attachUnavailable': 'Download unavailable: no file source',
   'messages.groupDownloadUnavailable': 'Group download unavailable: some files have no source',
-  'messages.attachDownloading': 'Downloading…',
-  'messages.attachDownloaded': 'Downloaded',
-  'messages.attachDownloadFailed': 'Download failed — click to retry',
   'messages.attachExpired': 'Attachment expired',
   'messages.attachUploading': 'Uploading — not downloadable yet',
   'messages.attachUnreadable': 'Attachment state unreadable — not downloadable',
@@ -698,7 +682,6 @@ export default {
   // coexisted with different capitalisation ⇒ the latter is deleted (direct
   // chat / friends / group / list-summary prefix all read `messages.agentBadge`;
   // no dead keys).
-  'messages.groupTag': 'Group',
   'messages.draftTag': '[Draft]',
   'messages.groupUntitled': 'Group chat',
   'messages.memberCount': '{n} members',
@@ -748,7 +731,6 @@ export default {
   'messages.groupMemberNotFound': 'That person is no longer in this group',
   'messages.groupRoleInvalid': 'Invalid role value',
   'messages.groupsUnavailable': 'Group chat is unavailable',
-  'messages.attachUnsupportedGroup': 'No attachment entry point in the group window yet (attachments can be received and downloaded)',
   'messages.notFriendBlocked': 'You can no longer message this contact',
   'messages.loginRequired': 'Log in to your {lowerBrand} account to use messages and contacts',
   // Expired ≠ never-logged-in (2026-12-06 report batch): both used to share the
@@ -779,7 +761,6 @@ export default {
   'messages.sendFailedCode': 'Send failed ({code})',
   'messages.yesterday': 'Yesterday',
   'messages.ariaUnread': '{n} unread messages',
-  'messages.ariaActionable': '{n} items need you',
   'messages.copy': 'Copy',
   // fm-md-social batch (2026-11-02): markdown external links in friend/group/device
   // messages need a second confirmation — the body comes from a peer, not from us.
@@ -801,7 +782,6 @@ export default {
   'contacts.createGroup': 'New Group',
   'contacts.createGroupTitle': 'Start a group chat',
   // Unified-panel batch (2026-11-06): label for the top-left back round button.
-  'contacts.back': 'Back',
   // Panel-header single-source batch (2026-11-30): shared factory back label.
   'nav.back': 'Back',
   'contacts.createGroupName': 'Group name',
@@ -817,7 +797,6 @@ export default {
   'contacts.createGroupSubmit': 'Create',
   'contacts.groupInvites': 'Group invites',
   'contacts.groupInviteFrom': '{name} invited you to join',
-  'header.memory': 'Memory',
   'header.bgTasks': 'Background tasks',
   'input.placeholder': 'Type a message...',
   'input.ph.attachments': 'Files attached — type a message to send together',
@@ -835,7 +814,6 @@ export default {
   'voiceMode.error': 'Voice unavailable. Check microphone permission or connection, then exit and try again.',
   'voiceMode.sendFailed': 'Message not sent — connection is offline',
   'input.voiceHint': 'Release to send',
-  'input.voiceError': 'Voice input not supported in this browser. Try Chrome.',
   'input.queued': 'Queued',
   'input.sendImmediate': 'Send Now',
   // Conversation-liveness batch (2026-10-22): instant ack mark for busy-queued
@@ -885,7 +863,6 @@ export default {
   // request card — button uses the author's verbatim phrase; copy assertions key
   // on i18n, never hardcoded strings.
   'takeover.openInCanvas': 'Open in Canvas',
-  'takeover.openAndTakeover': 'Open in Canvas and take over',
   'takeover.openBtn': 'Open Canvas Takeover',
   'takeover.pan': 'Pan view',
   'takeover.keyboard': 'Keyboard',
@@ -901,21 +878,17 @@ export default {
   'takeover.disconnectDesc': 'Agent stays paused until ownership is re-verified (prevents double-write). Re-verify to reconnect or hand back explicitly.',
   'takeover.reconnectBtn': 'Re-verify & reconnect',
   'takeover.explicitHandbackBtn': 'Hand back explicitly',
-  'takeover.askHostPopHead': 'Bot · AskHost request from background agent',
-  'takeover.askHostPopSub': 'AskHost authorized · Click to view and take over in Canvas',
   'browserWatch.tabTitle': 'Read-only observe · {name}',
   'browserWatch.statusWatching': 'Observing',
   'browserWatch.statusTakingOver': 'Taking over',
   'browserWatch.pendingTag': 'Pending',
   'browserWatch.windowClosed': 'This window has been closed',
-  'browserWatch.closeThisTab': 'Close this tab',
   'browserWatch.bannerReadonly': 'Read-only observing · Agent running (no input)',
   'browserWatch.bannerLiveTag': 'Live 200ms',
   'browserWatch.bannerDisconnected': 'Last frame (stale) · Disconnected',
   'browserWatch.zoomIn': 'Zoom in',
   'browserWatch.streamError': 'Stream failed to start; reopen from the background agent panel',
   'browserWatch.statusRestartGap': 'Stream disconnected: engine restarted, ticket & subscription expired — reopen from panel',
-  'subagents.watchAction': 'Observe',
   'subagents.askHostSent': 'AskHost sent',
   'subagents.watchTip': 'Observe live session in Canvas (read-only)',
   'subagents.watchTipIdle': 'No active live session',
@@ -1006,7 +979,6 @@ export default {
   'settings.removeSegment': 'Remove segment',
   'settings.segmentLabel': 'Segment {n}',
   'settings.segmentEdit': 'Edit freeze window',
-  'settings.segmentTo': 'to',
   'settings.scheduleInvalidTime': 'Time must be in HH:mm format',
   'settings.scheduleInvalidRange': 'Start and end must differ',
   'settings.scheduleEmpty': 'Add at least one freeze segment when enabled',
@@ -1015,7 +987,6 @@ export default {
   'settings.scheduleSave': 'Save schedule',
   'settings.scheduleReset': 'Reset',
   'settings.scheduleDirtyHint': 'Unsaved edits · the freeze engine applies changes after Save',
-  'settings.sttTitle': 'Speech-to-text',
   'settings.sttAdvanceTitle': 'STT advanced settings',
   'settings.sttConfiguredStatus': 'Cloud STT configured: {endpoint} · {model}',
   'settings.sttUnconfiguredStatus': 'Not configured — using the browser built-in recognizer (free)',
@@ -1086,7 +1057,6 @@ export default {
   'manage.stuckFailed': 'Stuck · needs manual attention (progress saved)',
   // Sub-Agents panel (2026-08-25 subagents-panel spec) — state labels + empty state
   'subagents.header': 'Sub-agents · {count}',
-  'subagents.empty': 'No running sub-agents',
   // Row-level delete / restore round buttons (author ruling 2026-11-26 17:09: no history
   // fold in the panel; each entry gets round buttons to delete or restore). Buttons are
   // icon-only on screen — these keys feed aria-label / title only.
@@ -1242,7 +1212,6 @@ export default {
   'subagents.executorTip': 'Executor: {name}',
   'manage.uptime': 'Up {time}',
   'manage.readonlyRoot': 'Root session agents are read-only (self-preservation guard)',
-  'manage.readonlyTeam': 'Team agents are read-only',
   'manage.readonlyFlow': 'Flow node agents are read-only',
   'manage.stopSent': 'Stop command sent',
   'manage.stopFailed': 'Stop failed',
@@ -1296,7 +1265,6 @@ export default {
   'slash.model': '/model — View or edit model configuration',
   'slash.title': 'Slash Commands',
   'settings.save': 'Save',
-  'settings.saved': 'Saved ✓',
   'settings.saveFailed': 'Save failed',
   // cfgwrite ③ (2026-12-01, #3581 reason face): split save-failure tracks —
   // timeout (no server answer) vs explicit refusal (error frame carries the
@@ -1307,10 +1275,7 @@ export default {
   // provider card keys — one copy for the LLM / Jev / imagegen faces; the
   // rendering single source is js/cfgProviderCard.js.
   'settings.cfgCard.addProvider': '＋ Add provider',
-  'settings.cfgCard.delete': 'Delete this provider',
-  'settings.cfgCard.deleteConfirm': 'Click again to confirm',
   'settings.cfgCard.deleted': 'Provider deleted',
-  'settings.cfgCard.inUse': 'In use',
   'settings.cfgCard.keyConfigured': 'Saved',
   'settings.cfgCard.keyMissing': 'Not configured',
   // Endpoint readout (author 2026-11-18: configured endpoints must be visible in
@@ -1445,13 +1410,59 @@ export default {
   'recording.err.cancelledTitle': 'Cancelled',
   'recording.err.interruptedTitle': 'Transcription interrupted by a restart',
   'recording.err.interruptedHint': 'The recording is kept; just retry.',
+  'recording.list.title': 'Recordings',
+  'recording.list.loading': 'Loading...',
+  'recording.list.loadFailed': 'Cannot load recordings ({code})',
+  'recording.list.empty': 'No recordings yet - hit Import to add an audio file.',
+  'recording.list.speakerCount': '{n} speakers',
+  'recording.list.segmentCount': '{n} segments',
+  'recording.list.engineBackup': '{name} (backup)',
+  'recording.list.backupBadge': 'backup',
+  'recording.list.progressEta': '{pct}% - about {eta} left',
+  'recording.list.progressOnly': '{pct}%',
+  'recording.list.errorLine': 'Error code: {code}',
+  'recording.doc.title': 'Transcript',
+  'recording.doc.actionsLabel': 'Transcript actions',
+  'recording.doc.loading': 'Loading this recording...',
+  'recording.doc.loadFailedTitle': 'Cannot open this recording',
+  'recording.doc.runningNote': 'Transcribing - the text will appear here when it finishes.',
+  'recording.doc.emptyNote': 'This recording has no transcript yet.',
+  'recording.doc.unknownSpeaker': 'Unknown speaker',
+  'recording.doc.truncatedWarn': 'The engine hit its length limit; the transcript may be incomplete.',
+  'recording.doc.failedTitle': 'Transcription failed',
+  'recording.doc.errNotGrantedHint': 'The Volcano account has not enabled transcription; enable it in the console and retry.',
+  'recording.doc.errGenericHint': 'Transcription did not finish; try again with another engine.',
+  'recording.doc.exportBtn': 'Export Markdown',
+  'recording.doc.forwardBtn': 'Send to an agent',
+  'recording.doc.retryBtn': 'Retry',
+  'recording.doc.cancelBtn': 'Cancel transcription',
+  'recording.doc.deleteBtn': 'Delete',
+  'recording.doc.deleteConfirmBtn': 'Confirm delete',
+  'recording.doc.exportedLine': 'Exported: {path}',
+  'recording.doc.forwardEmpty': 'This recording has no transcript to send yet.',
+  'recording.voiceprint.title': 'Voiceprints',
+  'recording.voiceprint.close': 'Close',
+  'recording.voiceprint.rowActions': 'Voiceprint actions',
+  'recording.voiceprint.renameBtn': 'Rename',
+  'recording.voiceprint.deleteBtn': 'Delete',
+  'recording.voiceprint.deleteConfirmBtn': 'Confirm delete',
+  'recording.voiceprint.saveBtn': 'Save',
+  'recording.voiceprint.cancelBtn': 'Cancel',
+  'recording.voiceprint.empty': 'No voiceprints yet: register a speaker from a recording and the same voice is recognised next time.',
+  'recording.voiceprint.speechLabel': 'speech {time}',
+  'recording.voiceprint.sourceLabel': 'from {title}',
+  'recording.voiceprint.registerTitle': 'Register a voiceprint',
+  'recording.voiceprint.registering': 'Registering...',
+  'recording.voiceprint.registerBtn': 'Register',
+  'recording.voiceprint.registerEmpty': 'No registrable recording: transcribe one with speakers first.',
+  'recording.voiceprint.registerHint': 'The speaker needs at least {min} of speech to register.',
+  'recording.voiceprint.recordingLabel': 'Recording',
+  'recording.voiceprint.speakerLabel': 'Speaker',
+  'recording.voiceprint.nameLabel': 'Name',
+  'recording.voiceprint.namePlaceholder': 'e.g. Alice',
+  'recording.voiceprint.nameRequired': 'A name is required.',
   // settings-panel batch #2/#3 (2026-10-28): imagegen settings section — two
   // faces (seal OFF hint / seal ON config face) + debug badge.
-  'settings.imagegenTitle': 'Image generation',
-  'settings.imagegenDebug': 'Debug',
-  'settings.imagegenDebugTitle': 'Debug capability — API and output shapes still evolving',
-  'settings.imagegenLoading': '…',
-  'settings.imagegenStatusError': 'Status read failed — engine unreachable',
   'settings.imagegenNotCompiled': 'Not compiled in (zero-trace release build)',
   'settings.imagegenNotCompiledHint': 'This build was made without STAND_IMAGEGEN, so the image generation face is entirely absent; this slot is status-only. Start a dev build with STAND_IMAGEGEN=1 to enable it.',
   'settings.imagegenEnabled': 'Enable image generation',
@@ -1460,26 +1471,14 @@ export default {
   // engine-internal long hints (EnabledHint/KeyHint/MissingKeyHint) and the
   // keyRef keys (KeyRef/KeyRefRequired/KeySave) are removed wholesale — the
   // face is a plain "type API key, save" flow; the pointer name is invisible.
-  'settings.imagegenShortHint': 'Enter the API key and save; without a key, image generation stays off.',
-  'settings.imagegenProvider': 'Provider',
   // jev-imagegen-align-llm batch (2026-11-02, contract §D.3): imagegen provider
   // name / empty-state hint — 3 keys.
-  'settings.imagegen.name': 'Provider name',
-  'settings.imagegen.namePlaceholder': 'e.g. zhipu',
-  'settings.imagegen.emptyHint': 'No provider yet — fill in the form below and save.',
-  'settings.imagegenProviderNamePlaceholder': 'New provider name (letters/digits/._-)',
-  'settings.imagegenType': 'Adapter type',
   'settings.imagegenTypePlaceholder': 'Choose an adapter type',
   'settings.imagegenModel': 'Model',
   'settings.imagegenModelPlaceholder': 'Model ID',
   'settings.imagegenBaseUrl': 'Custom endpoint (optional)',
   'settings.imagegenBaseUrlPlaceholder': 'Empty = adapter default endpoint',
-  'settings.imagegenKeyEntry': 'API Key',
-  'settings.imagegenKeyShow': 'Show key value',
-  'settings.imagegenKeyHide': 'Hide key value',
-  'settings.imagegenKeySaved': 'Key saved',
   'settings.imagegenKeySaveFailed': 'Save failed ({code})',
-  'settings.imagegenKeyEmpty': 'Key value is empty',
   'settings.imagegenModelRequired': 'Model is required',
   'settings.imagegenTypeRequired': 'Choose an adapter type first',
   'settings.imagegenNameRequired': 'Enter a provider name first',
@@ -1563,8 +1562,6 @@ export default {
   'settings.webSearchTest': 'Test connection',
   'settings.webSearchSaved': 'Web search settings saved',
   'settings.webSearchSaveFailed': 'Save failed',
-  'settings.webSearchTesting': 'Testing connection…',
-  'settings.webSearchTestOk': 'Connection OK',
   'settings.webSearchTestFail': 'Test failed',
   'settings.webSearchKeyRequired': 'Please enter a valid API key',
   'settings.providersSummary': '{n} configured providers',
@@ -1590,7 +1587,6 @@ export default {
   'settings.secretsManage': 'Manage secrets',
   'settings.secretsCount': '{n} secrets',
   'settings.secretsNone': 'No secrets yet',
-  'settings.addProvider': '+ Add Provider',
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
@@ -1608,7 +1604,6 @@ export default {
   'modelRules.mode.rules': 'Rules (takeover)',
   'modelRules.modeLabel': 'Model selection mode',
   'modelRules.useConfig': 'Use this configuration',
-  'modelRules.diagram': 'Diagram',
   'modelRules.source': 'Source',
   'modelRules.diagramEmpty': 'No rules yet.',
   'modelRules.draftLabel': 'Rule draft',
@@ -1714,16 +1709,11 @@ export default {
   'model.groupImagegen': 'Image generation',
   'model.groupSwitch': 'Switch',
   'model.groupSwitched': 'Switched to {name}',
-  'settings.advanced': 'Advanced',
   'settings.editRawJson': 'Edit Raw JSON',
   'settings.reload': 'Reload',
-  'settings.general': 'General',
-  'profile.cancelEdit': 'Cancel changes',
   // 件四 · settings identity card localization (author ruling 2026-11-02: avatar on
   // top, one capsule below with username + email; the capsule opens the profile page).
   // zh/en added **symmetrically** (14 keys x 2 files).
-  'settings.identityCardLabel': 'Account details',
-  'settings.identityChangeAvatar': 'Change avatar',
   'settings.identityNotSignedIn': 'Not signed in',
   'settings.identityBound': 'Linked',
   'settings.identityNotBound': 'Not linked',
@@ -1738,7 +1728,6 @@ export default {
   'settings.profileGoogle': 'Google binding',
   'settings.profileReadonlyNote': 'Everything below is a live reading from the account service; the client caches nothing and fills nothing in.',
   'settings.accountServiceUnavailable': 'The account service does not offer this endpoint yet, so it cannot be edited in the app.',
-  'settings.about': 'About',
   'settings.connection': 'Connection',
   'settings.connected': 'Connected',
   'settings.disconnected': 'Disconnected',
@@ -1769,7 +1758,6 @@ export default {
   'settings.fileCache': 'File cache',
   'settings.fileCacheClear': 'Clear file cache',
   'settings.fileCacheClearConfirm': 'Confirm clear?',
-  'settings.migration': 'Data Backup & Packaging',
   'migration.panelRowTitle': 'Data Pack',
   'migration.claimBannerTitle': '{n} local project(s) ready to reclaim',
   'migration.claimBannerDesc': 'Folders exist locally—reclaim to resume. Non-project flow maps with source absolute paths need reopening if data root differs.',
@@ -1847,20 +1835,11 @@ export default {
   'migration.step3': 'Check local data state (direct import if empty, backup first otherwise)',
   'migration.step4': 'Write chats, projects, and task records',
   'migration.step5': 'Refresh search index and bind local projects',
-  'migration.importReadyHint': 'Verified. Sign in, quit Stand, and run below. Reopen non-project flow maps if source absolute paths differ:',
-  'migration.copyCmdBtn': 'Copy command',
-  'migration.copiedCmdBtn': 'Copied',
-  'migration.conflictsTitle': 'Existing files that differ (backed up automatically before overwrite):',
-  'migration.noConflicts': 'No file conflicts — existing local files will not be overwritten.',
-  'migration.skippedIdentical': '{n} identical file(s) will be skipped',
   'migration.previewTitle': 'Export Preview',
   'migration.previewTierATitle': 'Tier A · Always Included (User Data)',
   'migration.previewTierBTitle': 'Tier B · Included When History Toggle Is On',
-  'migration.previewTierCTitle': 'Tier C · Excluded (Derived Indexes, Locks, Caches, Logs & Device Identity)',
   'migration.previewTierBOn': 'History toggle ON: will be packed',
-  'migration.previewTierBOff': 'History toggle OFF: not counted',
   'migration.previewTierBExcluded': 'Not counted',
-  'migration.previewTierCLocalSize': 'Stays on this device',
   'migration.previewDefaultTotal': 'Pack size (default toggle)',
   'migration.previewAllHistoryTotal': 'With all history enabled',
   'migration.previewColDir': 'Directory',
@@ -1981,8 +1960,6 @@ export default {
   // mailmodel batch (2026-09-25): the mailType.* label table was removed — the
   // Mail tool's `type` parameter is retired; pending-mail tags render the raw
   // protocol type (flowViewers.js).
-  'mailFlow.noBody': '(no body)',
-  'mailFlow.renderFailed': '(render failed: {msg})',
 
   // === Session context menu ===
   'ctx.markUnread': 'Mark as unread',
@@ -2058,8 +2035,6 @@ export default {
   // count arm and the conversation-list entry (one thing, one sentence); hidden
   // at zero (see scrollPill / renderUnreadJumpEntry).
   'chat.unreadJump': '{n} unread',
-  'chat.unreadJumpAria': 'Jump to the earliest unread message ({n} unread)',
-  'chat.jumpUnreadShortcut': 'Jump to earliest unread',
   // Search jump return pill (author order 2026-11-01, searchReturnPill.js):
   // anchor live => back to the pre-jump reading spot; anchor gone => honest
   // degrade to the latest message.
@@ -2140,8 +2115,6 @@ export default {
   // "Frozen" is the needs-a-human label, a backoff/window wait is not it.
   'chat.freezeAutoTile': 'Retrying · {reason}',
   'chat.freezeWindowTile': 'Waiting for the work window',
-  'chat.frozenPlaceholder': 'Frozen · resumes {time}',
-  'chat.frozenPlaceholderNoTime': 'Frozen · waiting to resume',
   'chat.skipFreeze': 'Skip this freeze',
   /* Mic bubble orb v8 state labels (#419, spec §10.2). */
   'chat.micOrb.idle': 'Idle',
@@ -2180,14 +2153,10 @@ export default {
   'composer.safety.autoEdits': 'Auto edits',
   'composer.safety.autoAll': 'Auto all',
   'settings.safetyDefaultLabel': 'Default permission mode',
-  'settings.safetyDefaultHint': 'Applies when neither Bot nor session overrides it; new instances default to Confirm edits.',
   'settings.safetyDefaultInfoTitle': 'Default permission mode',
   'settings.safetyDefaultInfoBody': 'Global default sets the baseline for new sessions and Bots without an explicit override: Confirm edits (approve file writes & risky commands), Auto edits (auto-allow file writes, approve risky commands), Auto all (auto-allow all). Bot defaults and session overrides take precedence; Delegates spawned by a Bot inherit the source session or Bot permission level.',
   'settings.safetyDefaultSaved': 'Default permission mode updated',
 
-  'bot.safetyModeLabel': 'Default permission mode',
-  'bot.safetyModeFollow': 'Follow global default',
-  'bot.safetyModeHint': 'Sessions and Delegates spawned by this Bot inherit this level unless overridden in the composer.',
   'composer.think.level.minimal': 'Minimal',
   'composer.think.level.low': 'Low',
   'composer.think.level.medium': 'Medium',
@@ -2208,13 +2177,11 @@ export default {
   'chat.loopFrozenStrip': 'Loop detected · the same action kept failing — no auto-recovery, retry or cancel the task',
   'chat.errorRecoveringStrip': 'Recovering · {reason} · {retry}',
   'chat.errorRecoveringStripNoRetry': 'Recovering · {reason}',
-  'chat.errorRecoveringHint': 'Recovering · send a message to retry now',
   'chat.errorRecoveringRetryCount': 'retry {n}',
   'chat.errorRetry': 'Retry now',
   'chat.recovery.retry': 'Retry',
   'chat.recovery.release': 'Dismiss',
   'chat.recovery.releaseFreezeTitle': 'Unfreeze (skip this freeze window)',
-  'chat.recovery.releaseErrorTitle': 'Dismiss recovery (cancel task)',
   'chat.errorRetryNoText': 'Nothing to resend',
   'chat.errorRetryNoTextTitle': 'This session has no text message you sent, so there is nothing to resend. Type in the input box and send to wake it.',
   'chat.errorAbandon': 'Cancel task',
@@ -2236,8 +2203,6 @@ export default {
   // effect; effective on the next restart window (static assets are served
   // from inside the jar).
   'askUser.attachmentsTitle': 'Attachments',
-  'askUser.attachmentsCount': '{n} attachments',
-  'askUser.attachmentUnavailable': 'unavailable',
   'askUser.attachmentPreview': 'Preview {name}',
   'askUser.attachmentDownload': 'Download {name}',
   // ui-unification-20261103-askuser-attach batch (2026-11-04, IMG_1725): the
@@ -2308,10 +2273,6 @@ export default {
   // past the loaded conversation page becomes a CONCRETE todo entry (the entry
   // itself is the carrier); the question card lives inside that row and answers
   // there. Both answer sites share one state and one resolution point.
-  'askUser.todoBadge': 'Answer',
-  'askUser.todoSubmit': 'Submit answer',
-  'askUser.todoCancel': 'Cancel',
-  'askUser.todoManual': 'Answer this one on its original card (secret value / directory picker)',
   'askUser.cancelledElsewhere': 'This question was cancelled',
   // askuser-secret batch (2026-10-08): secret-question face (showOptions secret
   // branch) + the plain-text-reflux rejection toast (hub reason
@@ -2328,7 +2289,6 @@ export default {
   // author corrections ①②; ≤9 files / 100MB each).
   'askUser.replyAttachTitle': 'Reply attachments (optional)',
   'askUser.attachEmpty': 'Drop files or images, paste with Ctrl/⌘+V, or click to choose',
-  'askUser.attachDropHint': 'Drop to attach',
   'askUser.attachUploading': 'Uploading {n}%',
   'askUser.attachUploadingLabel': 'Uploading…',
   'askUser.attachAttached': 'Attached',
@@ -2366,14 +2326,11 @@ export default {
   'fence.svgNothingLeft': 'Nothing drawable left',
   'fence.mathFailed': 'Formula failed to render',
   'fence.openViewer': 'Open full size',
-  'mermaid.showSource': 'Show source',
-  'mermaid.hideSource': 'Hide source',
   'chat.copied': 'Copied!',
   'chat.copy': 'Copy',
   'chat.copyFailed': 'Copy failed',
   'chat.noMoreMessages': '— No more messages —',
   'chat.loading': 'Loading...',
-  'chat.thinking': 'Thinking...',
   'chat.thinking.now': 'Thinking',
   'chat.thinkingLabel': 'Thinking',
   'chat.thinkingInProgress': 'Thinking…',
@@ -2386,20 +2343,10 @@ export default {
   // Work-line (stream-ux §二.1.1/§二.1.4): the completed badge of the running
   // turn's single-line indicator. The expand surface stays `.turn-header`
   // (existing expand face unchanged) — the hint only points at it.
-  'chat.workline.tools': '{n} tools completed',
-  'chat.workline.thinking': '{n} thinking rounds',
-  'chat.workline.expandHint': 'Click to expand',
-  'chat.thinking.0': 'Drifting through the cosmos...',
-  'chat.thinking.1': 'Gazing into the deep...',
-  'chat.thinking.2': 'Sailing the stellar winds...',
-  'chat.thinking.3': 'Charting the stars...',
-  'chat.thinking.4': 'Traversing the nebula...',
-  'chat.thinking.5': 'Reaching for the light...',
   'chat.compacting': 'Compacting context...',
   'chat.compactElapsed': ' · took {seconds}s',
   'chat.compacted': 'Context compacted: {before} → {after} messages{detail}',
   'chat.compactFailed': 'Context compaction failed (attempt {attempt}/{maxAttempts})',
-  'chat.compactCircuitBreaker': 'Context compaction circuit breaker open after {attempt} attempts',
   'chat.configUpdateFailed': 'Config update failed',
 
   // === Thinking phrases (cosmic theme, light and casual) ===
@@ -2452,8 +2399,6 @@ export default {
   // still translate them, as may pre-removal engine UI history)
   'slash.clearDone': 'Context cleared. LLM memory reset.',
   'slash.compactDone': 'Compaction triggered...',
-  'slash.fork': 'Fork this session (branch the conversation)',
-  'slash.forkPending': 'Forking session...',
   'slash.ask': 'Ask a question about the latest response (does not affect context)',
   'slash.skillDefault': 'Run a skill',
   'slash.skillActivated': 'Using skill: {skill}',
@@ -2476,7 +2421,6 @@ export default {
   'bg.cancelling': 'Cancelling...',
   'bg.running': 'Running',
   'bg.persistent': 'Service',
-  'bg.ended': 'Process ended',
   'bg.stuck': 'No output for 10+ min',
   'bg.lines': '{count} lines',
   'bg.header': 'Background tasks · {count}',
@@ -2522,7 +2466,6 @@ export default {
   'aih.task': 'Task',
   'aih.taskNo': 'Task no.',
   'aih.taskTitle': 'Title',
-  'aih.brief': 'Brief',
   'aih.briefShort': 'Text',
   'aih.briefGone': 'Task row cleared · brief unreachable',
   'aih.mounted': 'Mounted',
@@ -2615,11 +2558,8 @@ export default {
   // Task panel = pure Flow Map node view (2026-09-05 10:54 ruling): the old
   // task area is retired; sectionProgress/pendingShort/globalSource keys
   // removed with their retired paths. Node-view keys kept.
-  'task.expand': 'Show details',
-  'task.collapse': 'Hide details',
   // progressEmpty: empty-state fallback key (builder kept, not wired into
   // the main path — the panel collapses when there are no nodes)
-  'task.progressEmpty': 'No active tasks',
   'task.justNow': 'Just now',
   'task.statsProgress': '{progress} tasks',
   'task.inProgressShort': 'In progress',
@@ -2628,8 +2568,6 @@ export default {
   // Restart reconciliation batch 2026-10-22: interrupted-state trio (gray-state
   // word / inline badge / fold relation word).
   'task.nodeInterrupted': 'Interrupted',
-  'task.restartBadge': 'Restart interrupted',
-  'task.continuedBy': 'Continued by {session}',
   // === Delegate faces (#1228 换源接线批 · §16 七键 §16-passed verbatim, zh/en paired) ===
   // 🔴 Values are author-approved verbatim (§16 verdict #1228 两裁①) — no rewording.
   // Key names follow the delegate.* family (delegateChainStub/task-delegate namespace).
@@ -2638,7 +2576,6 @@ export default {
   'delegate.readyToMerge': 'Ready to merge',
   // Manual-recovery batch (author order 2026-11-06 20:36): the two invalid
   // states + restore actions (sub-agent panel).
-  'delegate.invalidWaiting': 'Invalid · waiting for recovery',
   'delegate.pendingRecovery': 'Restart-interrupted · pending recovery',
   'delegate.restore': 'Restore',
   'delegate.restoreAll': 'Restore all',
@@ -2651,7 +2588,6 @@ export default {
   'delegate.wakeAllModelUnavailable': 'Wake all (model unavailable)',
   'delegate.wakeAllQueued': 'Queued {count} session(s) (model unavailable); waking one every 2 seconds',
   'delegate.wakeAllNone': 'Nothing to wake (no model-unavailable frozen rows)',
-  'delegate.modelSwitch': 'Switch model',
   'delegate.modelFollowSlot': 'Follow class (default)',
   'delegate.externalModelFuture': 'Model for future dispatches with this executor (not this session)',
   'delegate.externalModelUnsupported': 'This CLI does not provide a headless model parameter',
@@ -2676,19 +2612,14 @@ export default {
   // delegate-ui batch (2026-10-08 · view ④ delegate detail strip: star section
   // header / archive entry)
   'delegate.children': 'Sub-agents',
-  'delegate.archive': 'Archive',
-  'delegate.archived': 'Archived',
-  'delegate.archiveFailed': 'Archive failed',
   // delegate-ui revision batch (user's 9 points ③⑨ · 2026-10-09)
   'delegate.chainSteps': 'chain · {n} steps',
-  'delegate.flowNodes': 'Flow nodes',
   // === delegate/flowmap two-layer batch (2026-10-09 · spec §C/§D/§E/H.4) ===
   // Two-layer title keys (E visual signatures) + drawer/auto-archive keys (D the
   // only archive face) + L1 empty hint. kidsBadge/flowBadge reuse existing keys:
   // sub-agent word = delegate.children, flow stays a data word.
   'delegate.flowmap.title': 'Delegate flow',
   'delegate.projectflow.title': 'Project flow',
-  'delegate.kids.empty': 'No subagent / flow calls yet',
   'delegate.archive.toast': '{n} settled',
   'delegate.disposition.move': 'Move to history',
   'delegate.disposition.undo': 'Undo',
@@ -2701,24 +2632,7 @@ export default {
   // Five badge states (§II.1.3) + three hover labels + cancel dialog + ungrouped.
   // 🔴 Final wording is extracted by the verify node and presented to the author
   //    (this node only drafts against the mockup wording).
-  'task.chain.badge.running': 'Running',
-  'task.chain.badge.paused': 'Paused',
-  'task.chain.badge.completed': 'Done',
-  'task.chain.badge.failed': 'Failed',
-  'task.chain.badge.cancelled': 'Cancelled',
-  'task.chain.pause': 'Pause this chain',
-  'task.chain.resume': 'Resume this chain',
-  'task.chain.cancel': 'Cancel this chain',
-  'task.chain.cancel.title': 'Cancel the whole chain',
-  'task.chain.cancel.confirm': 'Cancel "{chain}"? This cannot be undone — members that have not started will no longer be dispatched.',
-  'task.chain.ungrouped': 'Ungrouped',
-  'task.chain.rowHint': 'Chain "{chain}" ({n} nodes) — click to expand',
   // §16-pending wording (author to review verbatim before it takes effect)
-  'task.chain.activeCount': '{n} working',
-  'task.chain.overflow': '{n} more not shown',
-  'task.chain.pausing': 'Pausing…',
-  'task.chain.cancelling': 'Cancelling…',
-  'task.chain.ctrl.failed': 'Chain control did not take effect — please retry',
   // Generic "Remove" accessible name (visup-b batch: the main window's attachment ❌
   // — the icon-only ❌ carries no text, so it must have an accessible name; kept
   // separate from `ref.remove`, which is the semantic "Remove reference").
@@ -2726,7 +2640,6 @@ export default {
   // Re-login action for the expired state (2026-12-06 report batch).
   'common.relogin': 'Log in again',
   'ref.cardAria': 'Reference',
-  'ref.expand': 'Expand',
   'ref.collapse': 'Collapse',
   'ref.remove': 'Remove reference',
   'ref.typeTask': 'Task',
@@ -2760,7 +2673,6 @@ export default {
   // forward-generalize batch 1: multi-message payload / mode switch (merge = batch 2)
   'forwardPicker.modeEach': 'One by one',
   'forwardPicker.modeMerge': 'Merge',
-  'forwardPicker.modeMergePhase2': 'Merged forward (next batch)',
   'forwardPicker.multiCount': 'Forward {n} messages',
   'forwardPicker.sentSuccessMulti': 'Forwarded {n} messages to {name}',
   'forwardPicker.errorEmptyPayload': 'Nothing to forward',
@@ -2776,7 +2688,6 @@ export default {
   // previously hardcoded English chrome strings, now keyed.
   'canvas.viewSource': 'View source',
   'canvas.viewRendered': 'View rendered',
-  'canvas.zoomOut': 'Zoom out',
   'canvas.zoomIn': 'Zoom in',
   'canvas.zoomFit': 'Fit to view',
   'canvas.pan': 'Pan (or hold Space)',
@@ -2822,7 +2733,6 @@ export default {
   'canvas.fav.added': 'Added to favorites',
   'canvas.fav.removed': 'Removed from favorites',
   'canvas.fav.saveFailed': 'Could not save favorite. Please try again',
-  'canvas.fav.open': 'Favorites',
   'canvas.favPage.open': 'Open favorites',
   'canvas.favPage.title': 'Favorites',
   'canvas.favPage.search': 'Search favorites',
@@ -2947,7 +2857,6 @@ export default {
   'reader.jumpPct': 'Position %',
   'reader.refresh': 'Refresh',
   'reader.pos': '{title} · {pct}%',
-  'reader.chapter': 'Part {n}',
   // Reader P3 batch (design §3.2/§4.2): mobi/azw3 degrade faces + annotation face
   'mobi.encrypted': 'This ebook is encrypted — the reader never decrypts. Download only.',
   'mobi.unsupported': 'This ebook uses an unsupported compression (HUFF/CDIC). Download only.',
@@ -3018,39 +2927,9 @@ export default {
   'tool.result.ofLines': '{current} of {total} lines',
 
   // === Scheduled Tasks ===
-  'task.empty': 'No scheduled tasks',
-  'task.emptyHint': 'Click empty area or press + to create',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
-  'task.sheetTitle': 'New scheduled task',
-  'task.sheetCancel': 'Cancel',
-  'task.sheetDone': 'Create',
   // schedule-todo-unify 2026-11-06: name + description split (content line 1 = name).
-  'task.inputPlaceholder': 'Task name',
-  'task.descPlaceholder': 'Description (optional)',
-  'task.editTitle': 'Edit scheduled task',
-  'task.nameRequired': 'Name cannot be empty',
-  'task.detailTitle': 'Details',
-  'task.detailEmpty': 'No description',
-  'task.triggerTime': 'Trigger time',
-  'task.triggered': 'Triggered',
-  'task.triggerTitle': 'Scheduled Task Triggered',
-  'task.scheduledAt': 'Scheduled at {time}, executing...',
-  'task.overdue': 'overdue',
-  'task.today': 'Today',
-  'task.tomorrow': 'Tomorrow',
-  'task.yesterday': 'Yesterday',
-  'task.lastTriggered': 'Last triggered',
-  'task.queuedOffline': 'Connection lost — task queued and will be saved on reconnect',
-  'task.createFailed': 'Failed to create scheduled task',
-  'task.repeat': 'Repeat',
-  'task.repeatOnce': 'Once',
-  'task.grpUpcoming': 'Coming up',
-  'task.grpDisabled': 'Disabled',
   // Cognition phase-2 batch 3 check-in: todo group label / check-in / cancel / miss suggestion
-  'task.grpCheckin': 'Check-in',
-  'task.checkin': 'Check in (write off)',
-  'task.cancel': 'Cancel (no record)',
-  'task.missSuggest': 'Surfaced {n} times without write-off — consider lowering frequency or splitting it; just say the word',
   'task.repeatHourly': 'Hourly',
   'task.repeatDaily': 'Daily',
   'task.repeatWeekly': 'Weekly',
@@ -3059,36 +2938,19 @@ export default {
   'task.cardScheduledAt': 'Scheduled {time}',
 
   // === To-dos (todo-split batch 2026-10-30: to-dos get their own sidebar panel) ===
-  'activity.todo': 'To-dos',
-  'todo.title': 'To-dos',
-  'todo.empty': 'No to-dos',
-  'todo.emptyHint': 'Click empty area or press + to create',
-  'todo.inputPlaceholder': 'Enter a to-do...',
   // AskUserQuestion mirror rows (engine AskTodoBridge product): click jumps back
   // to the question card; answering retires the mirror (Ask→todo→answer→write-off).
-  'todo.askChip': 'Awaiting',
-  'todo.askJump': 'Click to jump to the question card',
   // Todo-inbox redesign batch (2026-10-31 author order): user-facing inbox —
   // message-list entry row + Reminders-style page (groups: overdue floats top /
   // decisions / approvals / planned).
-  'todo.entryTitle': 'To-Dos',
-  'todo.entryEmpty': 'All clear',
-  'todo.grpOverdue': 'Overdue',
   // Separation discipline (2026-11-22): AskUser-converted immediate questions (ask-
   // mirrors) are grouped apart from agent-raised suggestions / planned to-dos.
   'todo.grpAskConverted': 'Asked · Awaiting',
-  'todo.grpApproval': 'Approvals',
   'todo.grpPlan': 'Suggested · Planned',
   // Permission / McpPermission mirror rows (engine AskTodoBridge perm- product):
   // click jumps back to the approval card; the card's terminal state retires it.
-  'todo.permChip': 'Approval',
-  'todo.permJump': 'Click to jump to the approval card',
   // Added order (2026-10-31 23:14): project dimension (grouping/filter) + full
   // CRUD on the user face.
-  'todo.filterAll': 'All',
-  'todo.filterUngrouped': 'Ungrouped',
-  'todo.projectPlaceholder': 'Project (optional)',
-  'todo.edit': 'Edit',
   // Task-mode badge batch (2026-10-30 author order "show dispatch execution mode"):
   // delegate/node tasks carry their execution-mode badge — kernel vs dispatcher.
   // Task mode badge batch (2026-10-30) + term-unification batch (2026-11-06):
@@ -3099,7 +2961,6 @@ export default {
   // Base-drift state slot (`[base-moved]` noise-reduction batch 2026-11-05): how many
   // times the base branch advanced since this task was dispatched — a STATE FACT only
   // ("base moved" belongs on the panel, not in the message stream). No mechanism talk.
-  'task.baseDrift': 'base advanced {n}×',
   'bg.modeTitle': 'Execution mode: {mode}',
 
   // NebLink
@@ -3148,7 +3009,6 @@ export default {
   'fleet.cancel': 'Stop',
   'fleet.retry': 'Retry failed',
   'fleet.startConfirm': 'Update everything',
-  'fleet.updateThisDevice': 'Update this device',
   'fleet.thisDevice': 'this device',
   'fleet.online': 'online',
   'fleet.offline': 'offline',
@@ -3160,26 +3020,14 @@ export default {
   // cannot be pushed is carried by the capability badge; the row keeps name + version.
   'fleet.pendingTitle': 'Waiting for the device to come online (pushed automatically)',
   'fleet.summary.counts': '{updated} updated, {failed} failed, {manual} need a manual update, {pending} waiting to come online',
-  'fleet.summary.all-consistent': 'All devices consistent',
   'fleet.summary.manual-required': 'Some devices need a manual update',
-  'fleet.summary.pending-online': 'Some devices are waiting to come online',
   'fleet.summary.out-of-sync': 'Versions are not unified yet (remotely updatable devices are listed)',
   'fleet.job.running': 'in progress',
   'fleet.job.completed': 'all done',
   'fleet.job.partial': 'partially succeeded',
   'fleet.job.cancelled': 'stopped',
-  'fleet.stage.queued': 'queued',
   'fleet.stage.prepare': 'preparing',
-  'fleet.stage.download': 'downloading',
-  'fleet.stage.verify': 'verifying',
-  'fleet.stage.switch': 'switching',
-  'fleet.stage.restart': 'restarting',
-  'fleet.stage.healthcheck': 'self-check',
-  'fleet.stage.done': 'done',
-  'fleet.stage.failed': 'failed',
-  'fleet.stage.manual': 'manual update required',
   'fleet.stage.waiting-online': 'waiting for the device',
-  'fleet.stage.cancelled': 'stopped',
   'fleet.failure.download-failed': 'download failed',
   // Self-explaining batch (2026-11-04, rule 8): dropped the second clause ("update that
   // device manually …") — the capability badge already states it (duplicate explanation).
@@ -3258,7 +3106,6 @@ export default {
   'mhsearch.descHits': 'Profile matches · {n} chats',
   'mhsearch.noResults': 'No matches',
   'mhsearch.noResultsHint': 'Try a different keyword or scope',
-  'mhsearch.error': 'Search failed, try again later',
   'mhsearch.capNote': 'Up to 1000 messages per segment',
   'mhsearch.scanScope': 'Scanned {pages} pages',
   'mhsearch.scanPartial': 'Partial results: stopped on a match or scan limit',
@@ -3345,7 +3192,6 @@ export default {
   // === Explorer (file tree multi-select) ===
   'explorer.selectedCount': '{count} selected',
   // B1-1: accessible name for the role="tree" container
-  'explorer.treeLabel': 'File tree',
   'explorer.delete': 'Delete',
   'explorer.deleteN': 'Delete {count} Selected Items',
   'explorer.deleteTitle': 'Delete Files',
@@ -3383,8 +3229,6 @@ export default {
   'explorer.addHere': 'Add Files Here',
   'explorer.revealUnsupported': 'Revealing in the file manager is not supported on this platform',
   'explorer.importTooLarge': '{name}: exceeds the 20 MB limit ({size}) and was not added.',
-  'flow.noSession': 'No session recorded for this node yet',
-  'flow.runningInTab': 'Running flows are shown in their own tab',
   // Running flows indicator (2026-08-26 flow-complement-design §5.3)
   'flows.cancel': 'Cancel',
   // === Canvas save feedback ===
@@ -3426,8 +3270,6 @@ export default {
   'termPreview.close': 'Close',
   'termPreview.openSource': 'Open source',
   // Term citation batch 2 (hover bubble + back-to-source button)
-  'wiki.termSource': 'Source: ',
-  'wiki.termJumpHint': 'Click to jump',
   // Term index block (term-system-v2 term face batch 2026-11-05): the doc-foot
   // collapsible listing each cited term and the document it lives in.
   'wiki.termIndexCount': 'Term index ({n})',
@@ -3459,11 +3301,8 @@ export default {
   'lightbox.clickHint': 'Click to view the full-size image',
   // Mobile image gallery (mobile-image-lightbox batch 2026-11-17): the explicit
   // secondary entry keeping the P16 direct-open capability.
-  'lightbox.openTab': 'Open in a tab',
   // Diagram viewer (mermaid-viewer-stability batch 2026-11-06)
   'lightbox.diagramLabel': 'Diagram viewer',
-  'lightbox.zoomIn': 'Zoom in',
-  'lightbox.zoomOut': 'Zoom out',
   'lightbox.zoomFit': 'Fit to view',
   'lightbox.downloadSvg': 'Download SVG',
   'lightbox.downloadPng': 'Download PNG',
@@ -3473,14 +3312,7 @@ export default {
   'usage.title': 'Usage Dashboard',
   'usage.activityEntry': 'Usage Dashboard',
   'usage.activityEntryHint': 'View token usage heatmap & cache hit rate',
-  'usage.open': 'Open usage dashboard',
-  'usage.range.7': '7 days',
-  'usage.range.30': '30 days',
-  'usage.range.90': '90 days',
-  'usage.range.custom': 'Custom',
-  'usage.range.tooLong': 'Range limit is 365 days',
   'usage.filterAll': 'All',
-  'usage.filterNeedsBackend': 'Dimension filtering requires backend support',
   'usage.stats.1d': '1 day',
   'usage.stats.1w': '1 week',
   'usage.stats.1m': '1 month',
@@ -3514,7 +3346,6 @@ export default {
   'usage.cacheWrite': 'Cache write',
   'usage.hitRate': 'Hit rate',
   'usage.hitRateUnit': '{pct}%',
-  'usage.hitRateDelta': '{pct}% ({dir}{delta}pp)',
   'usage.colorMode': 'Color mode',
   'usage.colorMode.cost': 'Cost',
   'usage.colorMode.hitRate': 'Hit rate',
@@ -3545,7 +3376,6 @@ export default {
   'usage.noData': '—',
   'usage.agentLabel.temp': 'Temporary session',
   'usage.agentLabel.botDefault': 'Bot default model',
-  'usage.agentLabel.unattributed': 'Unattributed',
   'usage.cat.default': 'Bot session',
   'usage.cat.subagent': 'Subagent',
   'usage.cat.small-llm': 'Small LLM',
@@ -3571,8 +3401,6 @@ export default {
   // why it is flagged, and the scope. Reason/level are copied from the engine's
   // own verdict — the UI never guesses.
   'perm.detail.command': 'Command to run',
-  'perm.detail.reason': 'Why this is flagged',
-  'perm.detail.scope': 'Scope',
   'perm.detail.expand': 'Expand all ({lines} lines)',
   'perm.detail.collapse': 'Collapse',
   'perm.detail.device': 'Device',
@@ -3619,7 +3447,6 @@ export default {
   'plugins.typeBot': 'Bot',
   'plugins.typeGeneral': 'General',
   'plugins.builtin': 'Built-in',
-  'plugins.typeProject': 'Project',
   'plugins.typeProjectTagged': 'Project · {projects}',
   'plugins.projectScopeLabel': 'Projects',
   'plugins.projectScopeHintGeneral': 'No projects assigned — general plugin (visible to all project delegates)',
@@ -3692,38 +3519,12 @@ export default {
   'explorer.loading': 'Loading...',
   'explorer.empty': 'Empty',
   'flowViewers.saving': 'Saving…',
-  'flowViewers.retry': 'Retry',
   'flowViewers.save': 'Save',
   'flowViewers.loading': 'Loading…',
   'flowViewers.saved': '✓ Saved',
   'flowViewers.saveFailed': 'Save failed: {msg}',
-  'flowViewers.rulesHint': 'Injected into every team agent\'s system prompt at activation.',
   'flowList.createHint': 'Create ~/{dir}/flows/&lt;name&gt;/flow.json to define a DAG pipeline',
-  'flowList.loading': 'Loading flows…',
   // i18n sweep batch (2026-08-30): entity types / flow terminology / panel strings
-  'entity.standalone': 'Standalone Agent',
-  'entity.team': 'Team',
-  'entity.agent': 'Agent',
-  'entity.node': 'Node',
-  'flowViewers.pending': 'Pending',
-  'flowViewers.history': 'History',
-  'flowViewers.duty': 'Duty',
-  'flowViewers.capability': 'Capability',
-  'flowViewers.tools': 'Tools',
-  'flowViewers.systemPrompt': 'System Prompt',
-  'flowViewers.model': 'Model',
-  'flowViewers.teamDescription': 'Team Description',
-  'flowViewers.team': 'Team',
-  'flowViewers.extends': 'extends {name}',
-  'flowViewers.sourceCustom': 'custom',
-  'flowViewers.sourceInherited': 'inherited from {name}',
-  'flowViewers.sourceNone': '(none)',
-  'flowViewers.empty': '(empty)',
-  'flowViewers.manager': 'manager',
-  'flowViewers.teamRules': 'Team rules',
-  'flowViewers.inbox': 'Inbox',
-  'flowViewers.viewTeamDef': 'View team definition',
-  'flowViewers.removeFromQueue': 'Remove from queue',
   'agentManager.systemPrompt': 'System Prompt',
   'agentManager.viewSource': 'View source',
   'agentManager.viewRendered': 'View rendered',
@@ -3761,7 +3562,6 @@ export default {
   'workspacePicker.browseTitle': 'Pick Workspace',
   'workspacePicker.home': 'Home',
   'workspacePicker.drives': 'This PC',
-  'workspacePicker.up': 'Up',
   'workspacePicker.newFolder': 'New Folder',
   'workspacePicker.folderPlaceholder': 'Folder name',
   'workspacePicker.create': 'Create',
@@ -3809,7 +3609,6 @@ export default {
   // 🔴 The only new copy in this batch (2 keys; see the report's copy declaration):
   // the contract §1.1 bubble wording `read {readCount}/{memberCount}` for groups,
   // plus the same derivation's delivered count. Direct/device faces add none.
-  'messages.receiptReadCount': 'Read {read}/{total}',
   'messages.receiptSentCount': 'Sent {sent}/{total}',
   'messages.deliverySending': 'Sending',
   'messages.deliverySent': 'Sent',
@@ -3826,7 +3625,6 @@ export default {
   'contacts.sectionFriends': 'Friends',
   'contacts.devicesEmpty': 'No other devices',
   'messages.deviceTag': 'Device',
-  'contacts.botNew': '+ New',
   'contacts.createBot': 'Create Bot',
   'contacts.botEmpty': 'No Bots yet',
   'contacts.botSearchEmpty': 'No matching Bots',
@@ -4058,116 +3856,25 @@ export default {
   // Profile panel (extension 3: header avatar entry + avatar/name quick settings)
   'profile.title': 'Agent',
   'profile.openAria': 'Agent profile',
-  'profile.closeAria': 'Close',
   'profile.upload': 'Upload avatar',
   'profile.nameLabel': 'Name',
   'profile.namePlaceholder': 'Type a name, press Enter to save',
   'profile.note': 'Avatars are saved locally first (per agent), then synced to every signed-in device of this engine; names save on Enter (across devices).',
   // Task panel (v3.5: secondary-liquid task surface)
   'taskpanel.title': 'Tasks',
-  'taskpanel.collapse': 'Collapse',
-  'taskpanel.stats': '{n} · {run} running',
-  'taskpanel.grpRunning': 'Running',
-  'taskpanel.grpQueued': 'Queued',
-  'taskpanel.empty': 'No tasks yet',
   // ── To-do list face (ReminderIsland replica batch 2026-11-02; L10n pairs ported verbatim) ──
-  'todoface.aria': 'To-do list',
-  'todoface.capsuleCount': '{n} to-dos',
-  'todoface.overdue': '{n} overdue',
-  'todoface.filter': 'Filter',
-  'todoface.collapse': 'Collapse',
-  'todoface.all': 'All',
-  'todoface.add': 'Add reminder',
-  'todoface.done': 'Done',
-  'todoface.titlePh': 'Title',
-  'todoface.notesPh': 'Notes (optional)',
   // Two-field split (todo name+detail batch, 2026-11-05).
-  'todoface.detailToggle': 'Show details',
-  'todoface.detailFieldLabel': 'Details',
-  'todoface.prioNone': 'None',
-  'todoface.prioLow': 'Low',
-  'todoface.prioMed': 'Med',
-  'todoface.prioHigh': 'High',
-  'todoface.hasDue': 'Has due date',
-  'todoface.noDue': 'No due date',
-  'todoface.emptyAll': 'No reminders',
-  'todoface.emptyAdd': 'Tap to add a reminder',
-  'todoface.complete': 'Mark complete',
-  'todoface.del': 'Delete',
-  'todoface.fabAdd': 'New to-do',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
-  'todoface.sheetTitle': 'New to-do',
-  'todoface.cancel': 'Cancel',
-  'todoface.completedToast': 'Completed',
-  'todoface.undo': 'Undo',
-  'todoface.tagName': 'Tag name',
-  'todoface.tagNew': 'New tag',
-  'todoface.tagRename': 'Rename',
-  'todoface.tagDelete': 'Delete',
-  'todoface.tagDeleteTitle': 'Delete tag',
-  'todoface.tagDeleteConfirm': 'Deleting “{name}” removes it from every todo. This cannot be undone.',
-  'todoface.colorN': 'Color {n}',
   // ── Mobile to-do page, Apple Reminders information architecture (implementation
   //    batch 2026-11-02; shared by the three pages) ──
-  'todoapple.aria': 'To-Dos',
-  'todoapple.today': 'Today',
-  'todoapple.overdue': 'Overdue',
-  'todoapple.all': 'All',
-  'todoapple.completed': 'Completed',
-  'todoapple.myLists': 'My Lists',
-  'todoapple.allTodos': 'All To-Dos',
-  'todoapple.search': 'Search to-dos',
-  'todoapple.searchPh': 'Search to-dos',
-  'todoapple.searchResults': 'Search results',
-  'todoapple.searchEmpty': 'No matching to-dos',
-  'todoapple.newList': 'New list',
-  'todoapple.newListPh': 'New list',
-  'todoapple.more': 'More',
-  'todoapple.newTodo': 'New to-do',
-  'todoapple.createUnconfirmed': 'Save not confirmed. Check your connection and retry in the original session to avoid duplicates.',
-  'todoapple.discardPending': 'Discard retry',
-  'todoapple.replyFailed': 'Reply not sent. Please try again.',
-  'todoapple.answerFirst': 'Choose an option first',
-  'todoapple.decisionPending': 'Awaiting answer',
-  'todoapple.decisionAnswered': 'Answered',
-  'todoapple.answerSubmit': 'Submit answer',
-  'todoapple.answerRejected': 'Answer not saved',
-  'todoapple.answerSecretBlocked': 'Sensitive decisions cannot be answered in todos yet',
-  'todoapple.notes': 'Notes (optional)',
-  'todoapple.save': 'Save',
-  'todoapple.markComplete': 'Mark complete',
-  'todoapple.emptyDone': 'All done',
-  'todoapple.emptyCompleted': 'No completed to-dos yet',
-  'todoapple.info': 'Add notes',
-  'todoapple.toDue': 'Date',
-  'todoapple.toPriority': 'Flag',
-  'todoapple.toTag': 'List',
-  'todoapple.noDue': 'No date',
-  'todoapple.none': 'None',
-  'todoapple.dueTomorrow': 'Tomorrow',
   // Quick-decision face (todo-quick-decision, 2026-11-18): entry label, card
   // reading, and the "answering is not wired" fact line (same fact as the list
   // page's decision rows).
-  'todoapple.quickDecision': 'Quick decision',
-  'todoapple.quickCount': '{n} of {m}',
   // Todo inbox UI batch (author order 2026-11-21 ⑤): the top-right filter key, the
   // two panel row labels, and the two distinct empty-state facts.
-  'todoapple.filter': 'Filter',
-  'todoapple.filterPriority': 'Priority',
-  'todoapple.emptyDeck': 'No todos',
-  'todoapple.emptyFiltered': 'Nothing matches this filter',
-  'todoface.tagSave': 'Save',
-  'todoface.tagErrEmpty': 'Name cannot be empty',
-  'todoface.tagErrDup': 'A tag with this name already exists',
   // Top floating "⋯" two-level menu (todo-mobile-topmenu batch 2026-11-06)
-  'todoface.menu': 'Menu',
-  'todoface.menuView': 'Tags',
-  'todoface.menuPrio': 'Priority',
-  'todoface.menuNoTags': 'No tags yet',
   // item box (impl-row-reply batch 2026-11-06)
-  'todoface.edit': 'Edit',
   'todoface.replyPh': 'Reply to this todo…',
-  'todoface.send': 'Send',
   // ── Perception domain (mail-perception-impl batch) ──
   'perception.title': 'Perception',
   'perception.close': 'Close',
@@ -4341,5 +4048,71 @@ export default {
   'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',
   'project.openAppsNoEditor': 'No installed editor was detected',
   'project.openAppsNoFileManager': 'No file manager found on this host',
+  // Background disposition batch B4 (2026-12-15): terminal display rows for
+  // background tasks cut off by a restart (interrupted-by-restart = truncated /
+  // remote unreachable; broken = the remote peer already ended).
+  'bg.interruptedByRestart': 'Interrupted by restart',
+  'bg.broken': 'Peer ended',
+  // recording-panel-mobile batch 2c (2026-12-15): phone layer list/detail copy.
+  'recording.mobile.searchBtn': 'Search recordings',
+  'recording.mobile.importBtn': 'Import recording',
+  'recording.mobile.listFindPlaceholder': 'Search recordings',
+  'recording.mobile.findBtn': 'Search transcript',
+  'recording.mobile.findPlaceholder': 'Search transcript',
+  'recording.mobile.today': 'Today',
+  'recording.mobile.earlier': 'Earlier',
+  'recording.mobile.noMatch': 'No matching recordings',
+  'recording.mobile.engineNone': 'Set up transcription',
+  'recording.mobile.engineManage': 'Manage engines…',
+  'recording.mobile.engineSheetTitle': 'Transcription engines',
+  'recording.mobile.speakerTitle': 'Speaker',
+  'recording.mobile.vpToggle': 'Register voiceprint to recognize later',
+  'recording.mobile.vpRegisterNote': 'Uses the {time} this speaker talks in this recording to recognize them; at least {min} recommended. Applies to all recordings once registered.',
+  'recording.mobile.playAria': 'Play',
+  'recording.mobile.pauseAria': 'Pause',
+  'recording.mobile.seekAria': 'Jump to this point',
+  'recording.mobile.voiceprintsBtn': 'Speakers & voiceprints',
+  // recording-panel desktop audit batch 2c (2026-12-15): sidebar engine pill/search/import + doc tools/speaker card + forward prompt/terms.
+  'recording.list.searchPlaceholder': 'Search recordings',
+  'recording.list.engineNone': 'Set up transcription',
+  'recording.list.engineManage': 'Manage engines…',
+  'recording.doc.termsBtn': 'Terms',
+  'recording.doc.termsTitle': 'Project terms',
+  'recording.doc.termsEmpty': 'No terms in this project yet.',
+  'recording.doc.speakerTitle': 'Speaker',
+  'recording.voiceprint.thresholdLabel': 'Match threshold',
+  'recording.voiceprint.thresholdSave': 'Apply',
+  'recording.voiceprint.thresholdInvalid': 'Threshold must be between 0.3 and 0.95.',
+  'forwardPicker.promptAttachHint': 'Attach a short instruction with the transcript (topics / decisions / todos); edit or remove it before sending.',
+  'forwardPicker.promptDropBtn': 'Remove instructions',
+  'forwardPicker.promptAddBtn': 'Attach instructions',
+  'forwardPicker.termsAttached': 'Project terms attached: {n}',
+  'forwardPicker.termsHeading': 'Project terms',
+  'forwardPicker.sourceSpeakers': '{n} speakers',
+  // Compose-face batch (2026-12-14 #4873): canvas attachment picker, BCC row on the
+  // snapshot card, and the pre-send address gate. New perception.* keys only.
+  'perception.addAtt': 'Add attachment',
+  'perception.attUploading': 'Adding attachment: {name}...',
+  'perception.attUploadFailed': '{name} could not be added ({reason}); please try again.',
+  'perception.attUploadUnknown': 'unknown reason',
+  'perception.attMissingPaths': 'These files are missing: {list} - remove them before sending.',
+  'perception.addrInvalid': 'These addresses are not valid: {list} - fix them before sending.',
+  'perception.addrEmpty': 'Add a recipient address first.',
+  'perception.addrBlank': '(empty address)',
+  // Panel-standard batch 1 (2026-12-15): delivery-config project switcher (switches
+  // from the segmented bar to the standard single-select above 5 projects).
+  'deliveryConfig.switchProject': 'Switch project',
+  'deliveryConfig.searchProject': 'Search projects…',
+  'deliveryConfig.noProjectMatch': 'No matching projects',
+  'deliveryConfig.selectBranch': 'Select branch',
+  'deliveryConfig.searchBranch': 'Search branches…',
+  'deliveryConfig.noBranchMatch': 'No matching branches',
+  'deliveryConfig.customValue': 'Custom…',
+  'deliveryConfig.currentValueNotListed': 'Current value (not in local branches)',
+  'deliveryConfig.customBranchPlaceholder': 'Enter branch name',
+  'deliveryConfig.gateCandidates': 'Candidates',
+  'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
+  'deliveryConfig.searchCandidates': 'Search candidates…',
+  'deliveryConfig.noGateCandidates': 'No matching candidates',
 };
 

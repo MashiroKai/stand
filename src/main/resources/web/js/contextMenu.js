@@ -123,7 +123,7 @@ function appendMenuItems(menuEl, items, { grid = false } = {}) {
         const ic = document.createElement('span');
         ic.className = 'nf-anchor-ic';
         ic.setAttribute('aria-hidden', 'true');
-        ic.innerHTML = statusIcon(item.icon, 23);
+        ic.innerHTML = statusIcon(item.icon, 18);
         btn.appendChild(ic);
       }
       const labelSpan = document.createElement('span');

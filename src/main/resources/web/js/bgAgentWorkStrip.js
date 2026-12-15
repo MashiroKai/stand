@@ -107,6 +107,9 @@ function taskStateWord(task) {
   if (task.status === 'failed') return t('bg.failed');
   if (task.status === 'cancelled') return t('bg.cancelled');
   if (task.status === 'cancelling') return t('bg.cancelling');
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束。
+  if (task.status === 'interrupted-by-restart') return t('bg.interruptedByRestart');
+  if (task.status === 'broken') return t('bg.broken');
   return t('bg.running');
 }
 

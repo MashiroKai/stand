@@ -3923,35 +3923,39 @@ private[gateway] object PresenceRoutes:
                 // changed under a running entry) must stop the stale process NOW,
                 // not leave a ghost holding the port until the panel's stop can
                 // no longer reach it (id changed/removed → 404).
-                svc.reconcile(configs) *> svc.getStates(configs).flatMap { states =>
-                  val cfgById = configs.map(c => c.id -> c).toMap
-                  configRef.get.flatMap { svcCfg =>
-                    // daemonpanel Phase A: publish the panel flag ONLY when the
-                    // declaration is USABLE (validated, and for `htmlFile` panels
-                    // actually carryable). A daemon without a usable panel keeps
-                    // its response key set byte-for-byte identical to the baseline
-                    // — that is the F1 / C7 zero-regression pin (an invalid
-                    // declaration is rejected whole, so its entry is hidden rather
-                    // than partially rendered).
-                    val flags: IO[List[Boolean]] =
-                      states.toList.traverse(st => panelUsable(cfgById.get(st.id), svcCfg).map(_.isDefined))
-                    flags.flatMap { flagsByIndex =>
-                      val statesJson: Json = states
-                        .zip(flagsByIndex)
-                        .map { case (st, hasPanel) =>
-                          val cfg = cfgById.get(st.id)
-                          val base: Json = Json.obj(
-                            "autoStart" -> cfg.exists(_.autoStart).asJson,
-                            "restartOnExit" -> cfg.exists(_.restartOnExit).asJson
-                          )
-                          val merged: Json =
-                            if hasPanel then base.deepMerge(Json.obj("hasConfigPanel" -> true.asJson)) else base
-                          st.asJson.deepMerge(merged)
-                        }
-                        .asJson
-                      Ok(Json.obj("daemons" -> statesJson))
+                // 内置感知守护进程**不在**可见清单里（面板显式过滤），但绝不能被
+                // 对账判成「config removed」停掉——否则本 GET 一被控制台调用，草稿/
+                // 附件/发送面立刻 503（2026-12-15 实测，作者报「卡片空白」的一半成因）。
+                svc.reconcile(configs, keep = Set(PerceptionDaemonDock.EntryId)) *> svc.getStates(configs).flatMap {
+                  states =>
+                    val cfgById = configs.map(c => c.id -> c).toMap
+                    configRef.get.flatMap { svcCfg =>
+                      // daemonpanel Phase A: publish the panel flag ONLY when the
+                      // declaration is USABLE (validated, and for `htmlFile` panels
+                      // actually carryable). A daemon without a usable panel keeps
+                      // its response key set byte-for-byte identical to the baseline
+                      // — that is the F1 / C7 zero-regression pin (an invalid
+                      // declaration is rejected whole, so its entry is hidden rather
+                      // than partially rendered).
+                      val flags: IO[List[Boolean]] =
+                        states.toList.traverse(st => panelUsable(cfgById.get(st.id), svcCfg).map(_.isDefined))
+                      flags.flatMap { flagsByIndex =>
+                        val statesJson: Json = states
+                          .zip(flagsByIndex)
+                          .map { case (st, hasPanel) =>
+                            val cfg = cfgById.get(st.id)
+                            val base: Json = Json.obj(
+                              "autoStart" -> cfg.exists(_.autoStart).asJson,
+                              "restartOnExit" -> cfg.exists(_.restartOnExit).asJson
+                            )
+                            val merged: Json =
+                              if hasPanel then base.deepMerge(Json.obj("hasConfigPanel" -> true.asJson)) else base
+                            st.asJson.deepMerge(merged)
+                          }
+                          .asJson
+                        Ok(Json.obj("daemons" -> statesJson))
+                      }
                     }
-                  }
                 }
               }
         }
