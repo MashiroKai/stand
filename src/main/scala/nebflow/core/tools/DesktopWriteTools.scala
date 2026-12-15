@@ -124,13 +124,13 @@ abstract class DesktopWriteVerbTool extends Tool:
         CuSessionTarget.registerBestEffort(ctx, CuSessionTarget.hintsFromInput(input)) *>
           IO(nebflow.core.desktop.CuWatchSignal.poke()) *>
           audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
-          .as(
-            Right(
-              s"$verb executed: execLevel=${outcome.level}${
-                  if outcome.detail.nonEmpty then s" ($outcome.detail)" else ""
-                }, ${ms}ms — 审计=events/desktop-write.jsonl"
+            .as(
+              Right(
+                s"$verb executed: execLevel=${outcome.level}${
+                    if outcome.detail.nonEmpty then s" ($outcome.detail)" else ""
+                  }, ${ms}ms — 审计=events/desktop-write.jsonl"
+              )
             )
-          )
       case Left(err) =>
         val ms = System.currentTimeMillis() - started
         DesktopWriteLease.touch(sid)

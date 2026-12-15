@@ -238,8 +238,10 @@ object DesktopObserveWindows:
        |};
        |$$rows -join "`n"""".stripMargin
 
-  /** bot / temp 现场可视批（2026-12-15 · D3）前台窗口身份：与 ListWindowsWithIdScript 同一
-   *  行格式（`app\ttitle\thwnd\tpid\tprocessStartTimeMs\tx\ty\tw\th`），只读；无前台窗口输出空串。 */
+  /**
+   * bot / temp 现场可视批（2026-12-15 · D3）前台窗口身份：与 ListWindowsWithIdScript 同一
+   *  行格式（`app\ttitle\thwnd\tpid\tprocessStartTimeMs\tx\ty\tw\th`），只读；无前台窗口输出空串。
+   */
   val ForegroundWindowScript: String =
     s"""Add-Type -TypeDefinition @'
        |$Win32WindowHelperCSharp

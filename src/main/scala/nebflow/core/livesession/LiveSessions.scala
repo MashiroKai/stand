@@ -33,13 +33,14 @@ object LiveSessions:
    */
   def agentNameOf(sessionId: String, botId: Option[String] = None): IO[Option[String]] =
     val sid = sessionId.trim
-    val delegateName = if sid.isEmpty then None
-    else
-      nebflow.core.delegate.DelegateRegistry
-        .find(sid)
-        .flatMap(_.name)
-        .map(_.trim)
-        .filter(_.nonEmpty)
+    val delegateName =
+      if sid.isEmpty then None
+      else
+        nebflow.core.delegate.DelegateRegistry
+          .find(sid)
+          .flatMap(_.name)
+          .map(_.trim)
+          .filter(_.nonEmpty)
     delegateName match
       case Some(n) => IO.pure(Some(n))
       case None =>

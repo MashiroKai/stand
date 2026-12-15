@@ -111,7 +111,7 @@ class WebSocketRoutes(
   nebflow.core.desktop.CuWatchSignal.handler = () => cuWatchHub.pokeAllActive()
   // bot / temp 现场可视批（2026-12-15 · D3）：引擎侧 CU target 自动登记的 ownerKey 锚读缝
   // ——与 WS liveSessions / cuSelectTarget / cuWatchTicket 三处门同一条 ownerKey 公式
-  //（LiveSessions.ownerKey；core 不得反向依赖 gateway，故在此装配）。
+  // （LiveSessions.ownerKey；core 不得反向依赖 gateway，故在此装配）。
   nebflow.core.livesession.LiveSessions.localAnchorSub = () => OwnerIdentity.localAnchor.map(_.map(_.sub))
 
   private val cuWatchTickets =
