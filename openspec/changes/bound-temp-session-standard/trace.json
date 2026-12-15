@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "change": "bound-temp-session-standard",
+  "mappings": [
+    {
+      "requirement": "BTS-REQ-001",
+      "scenario": "BTS-SCN-001",
+      "implementation": [
+        "openspec/changes/bound-temp-session-standard/proposal.md",
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "openspec/changes/bound-temp-session-standard/tasks.md",
+        "openspec/changes/bound-temp-session-standard/specs/bound-temp-session/spec.md",
+        "openspec/changes/bound-temp-session-standard/trace.json",
+        "openspec/changes/bound-temp-session-standard/figs/standard-flow.svg",
+        "openspec/changes/bound-temp-session-standard/specs/bound-temp-session/figs/standard-flow.svg",
+        "openspec/changes/bound-temp-session-standard/figs/pet-overlap.svg",
+        "openspec/changes/bound-temp-session-standard/pet-avatar-inventory.md",
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "design-language/README.md",
+        "src/main/resources/web/js/askDock.js",
+        "src/main/resources/web/js/botMode.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "本 change 只出标准与清单，尚无业务实现，入口与界面行为只能在实施后人工复核。",
+        "steps": "在文档 Ask 与宠物形象设计两个入口分别点击，观察是否直接进入主聊天的临时会话；检查是否出现独立问答窗口或专属发送/停止按钮。",
+        "expected": "两个入口都打开或进入主聊天中的临时会话，没有任何独立问答界面；标准正文 §1 与入口规则一致。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-001",
+      "scenario": "BTS-SCN-002",
+      "implementation": [
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/bound-temp-session-standard/specs/bound-temp-session/spec.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "适用判据属于评审口径，需由评审者对照标准条文逐类功能判定。",
+        "steps": "取常驻任务、多对象对比、纯表单、一次性确认、专用可视化编辑器五类功能，逐条对照标准 §1 表格并记录结论。",
+        "expected": "五类功能均被标准明确排除，不要求走绑定临时会话；对照记录与 §1 判据一致。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-002",
+      "scenario": "BTS-SCN-003",
+      "implementation": [
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "src/main/resources/web/js/canvas.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "字段写入与旧会话兼容需在实现后读取会话元数据文件核验。",
+        "steps": "打开一份文档并通过入口开始问答，查看该会话的 SessionMeta JSON；再打开一份旧的无 boundTarget 会话文件确认可读。",
+        "expected": "新会话含 boundTarget（type=doc、规范化路径 ref、device、name、anchor、params）且 sessionKind=temp；旧会话无该键仍正常读取显示。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-002",
+      "scenario": "BTS-SCN-004",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "openspec/changes/bound-temp-session-standard/specs/bound-temp-session/spec.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "跨对象类型字段一致性需在实现后抽样核对多种绑定会话的元数据。",
+        "steps": "分别创建文档、Bot、图片、任务四类绑定临时会话，导出各自 SessionMeta 的 boundTarget 键集合比对。",
+        "expected": "四类会话的 boundTarget 顶层字段名与必填规则一致，仅 type/ref 与 anchor/params 内容不同。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-003",
+      "scenario": "BTS-SCN-005",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/scala/nebflow/llm/decision/SessionAutoTitleLeg.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "自动标题覆盖行为需在会话创建后等待自动标题流程完成再核验名称。",
+        "steps": "创建一个绑定临时会话并等待自动标题触发；查看会话名是否保持「动词 · 对象名」；再手动重命名一次。",
+        "expected": "自动标题后名称仍是「动词 · 对象名」，未被默认名替换；手动重命名可生效。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-003",
+      "scenario": "BTS-SCN-006",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/resources/web/js/canvas.js",
+        "src/main/resources/web/js/viewers/markdown.js",
+        "src/main/resources/web/js/reference.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "会话头显示与点击跳转属于界面行为，需在实现后人工操作核验。",
+        "steps": "进入绑定会话查看会话头；点击对象 chip；分别在文档与 Bot 对象上重复并核对落点。",
+        "expected": "会话头显示对象名与范围；点击后文档定位到锚点并高亮，Bot 打开资料/形象区，图片定位区域，任务打开详情。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-004",
+      "scenario": "BTS-SCN-007",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/resources/web/js/messages.js",
+        "openspec/changes/bound-temp-session-standard/design.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "历史聚合与主列表隔离需在实现后对照界面条目核验。",
+        "steps": "为同一对象创建两次绑定会话；打开主会话列表检查条目；再从对象入口与会话头分别打开对象历史并点击条目。",
+        "expected": "主会话列表不出现这些绑定会话；对象历史按最近活动倒序列出两条并显示时间、首问摘要、轮次数，点击可进入。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-005",
+      "scenario": "BTS-SCN-008",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/bound-temp-session-standard/design.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "短/长文档上下文差异需在实现后抓取发往模型的首条消息核对。",
+        "steps": "准备 6000 字与 30000 字两份文档，各自选中一段后通过入口提问；抓取首条用户消息并核对字符数与内容。",
+        "expected": "6000 字文档首条消息携带整篇正文；30000 字文档只带标题结构与选区附近片段，未带全文；模型可按需 Read/Grep。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-005",
+      "scenario": "BTS-SCN-009",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/bound-temp-session-standard/pet-avatar-inventory.md",
+        "openspec/changes/bound-temp-session-standard/design.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "Bot 对象上下文需在宠物形象设计接入后按首条消息内容核验。",
+        "steps": "为一个已有形象的 Bot 从入口开始设计会话，抓取首条用户消息；再对一个没有形象的 Bot 重复。",
+        "expected": "首条消息含该 Bot 的 id、名称与当前形象状态摘要（有/无、更新时间）；详细内容由工具按需读取。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-005",
+      "scenario": "BTS-SCN-010",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "src/main/resources/web/js/canvasSelectionAsk.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "选区变化后的快照更新与不重复注入需在实现后连续两轮提问观察。",
+        "steps": "在绑定文档会话中选中 A 段提问；再选中 B 段提问；检查两轮消息与会话 boundTarget.anchor。",
+        "expected": "第二轮消息只带 B 段选区片段，boundTarget.anchor 更新为 B 段，两轮都未重复注入整篇文档。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-006",
+      "scenario": "BTS-SCN-011",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "src/main/resources/web/js/botMode.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "生命周期行为需在实现后跨关闭画布与切换对象人工验证。",
+        "steps": "在绑定会话问一轮后关闭画布，稍后重新从该对象入口进入；再切换到另一对象后返回；最后手动删除会话。",
+        "expected": "关闭画布与切换对象后会话仍存在且消息完整；未被自动清理；手动删除后才消失。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-006",
+      "scenario": "BTS-SCN-012",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/resources/web/js/mobile/navController.js",
+        "src/main/resources/web/js/botMode.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "手机端一进一出需在手机视口真实操作核对步数与返回页。",
+        "steps": "在手机端对象页点击入口进入会话；点击会话头对象 chip 返回；核对返回后的页面与标签。",
+        "expected": "进入聊天页一步完成；返回原对象页一步完成且停留在原对象标签。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-007",
+      "scenario": "BTS-SCN-013",
+      "implementation": [
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/bound-temp-session-standard/design.md",
+        "src/main/resources/web/js/askEditReview.js",
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "diff edit 工具与内联审阅界面属实现后行为，需按界面与工具清单人工核验。",
+        "steps": "在绑定文档的临时会话中要求修改文档；查看工具清单与文档页内联 diff；逐块接受与拒绝；再在主会话与其他临时会话中尝试修改同一文档。",
+        "expected": "只有绑定该文档的临时会话可调用 diff edit，文档页内联展示差异块并可逐块接受/拒绝；该会话普通 Edit/Write 对绑定文档不可用；主会话与其他临时会话无 diff edit。"
+      }
+    },
+    {
+      "requirement": "BTS-REQ-008",
+      "scenario": "BTS-SCN-014",
+      "implementation": [
+        "openspec/changes/bound-temp-session-standard/pet-avatar-inventory.md",
+        "openspec/changes/bound-temp-session-standard/figs/pet-overlap.svg",
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "openspec/changes/bound-temp-session-standard/design.md"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "宠物形象设计对齐依赖在飞批落地后再实施与实测，本变更阶段只给文件级清单。",
+        "steps": "按 pet-avatar-inventory.md 的 P0–P2 实施后，从宠物形象设计入口为目标 Bot 开始设计；检查会话元数据、会话名、主列表过滤与会话头对象 chip；从形象区与会话头进入按 Bot 历史。",
+        "expected": "会话为 sessionKind=temp 且 boundTarget.type=bot、ref=Bot id，名为「设计 · Bot 名」；不出现在主会话列表；会话头点击回到 Bot 资料/形象区；历史按 Bot 聚合可进入。"
+      }
+    }
+  ]
+}
