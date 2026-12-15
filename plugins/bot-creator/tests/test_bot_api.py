@@ -315,7 +315,7 @@ class EngineFace(unittest.TestCase):
 
 class DocumentationDrift(unittest.TestCase):
     def test_every_verb_named_in_docs_exists(self):
-        pattern = re.compile(r'(?:\$BOT_API"?|bot_api\.py)\s+([a-z]+)')
+        pattern = re.compile(r'(?:\$BOT_API"?|bot_api\.py"?)\s+([a-z]+)')
         named = set()
         for doc in (SKILL, PLUGIN_MD):
             named |= set(pattern.findall(doc.read_text(encoding="utf-8")))
@@ -350,7 +350,11 @@ class DocumentationDrift(unittest.TestCase):
         self.assertIn("这台机器上没有可用的 Python 3.8+（建 Bot 的小工具要用它，本期已知限制）。", section)
         self.assertIn("Add python.exe to PATH", section)
         self.assertIn("装好后再回来说一声就能继续。", section)
-        self.assertIn('$PY "$BOT_API" preflight', section)
+        # 第 0 步一条命令做完：找根 → 选解释器 → 取 sys.executable 字面路径 → preflight
+        self.assertIn('BOT_EXE="$($PICK -c "import sys; print(sys.executable)")"', section)
+        self.assertIn("echo \"当前解释器：$BOT_EXE\"", section)
+        self.assertIn('"$BOT_EXE" "$BOT_ROOT/scripts/bot_api.py" preflight', section)
+        self.assertIn("当前解释器：", section)
         for code in ("退出 0", "退出 2", "退出 4"):
             self.assertIn(code, section)
         self.assertIn("停在这里", section)
@@ -359,6 +363,27 @@ class DocumentationDrift(unittest.TestCase):
         self.assertIn("不要让用户自己猜", section)
         self.assertIn("只用标准库", section)           # 不依赖 Pillow，得跟用户交代清楚
         self.assertIn("不对外承诺时间", section)       # 引擎化记下期
+
+    def test_commands_use_literal_paths_not_shell_vars_or_bare_python3(self):
+        """每条工具调用都是全新 shell（补条 2026-12-15 作者令，对齐 B4 864d7bae5）。
+
+        `$PY` / 写死的 `python3 "$BOT_API"` 一次也活不过下一条工具调用：
+        正文与速查表必须写 `<BOT_EXE>` / `<BOT_ROOT>` 两个字面路径占位符。
+        """
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertEqual(text.count("$PY"), 0, "SKILL 里不许再出现 $PY（每条工具调用都是新 shell，变量活不过去）")
+        self.assertEqual(text.count("$BOT_API"), 0, "不许再用 $BOT_API 变量传脚本路径")
+        self.assertEqual(text.count('python3 "$BOT_API'), 0, "正文命令不许写死 python3")
+        literal = '"<BOT_EXE>" "<BOT_ROOT>/scripts/bot_api.py"'
+        self.assertGreaterEqual(text.count(literal), 12, "字面路径命令数低于下限（有人把命令改回写死解释器了？）")
+        self.assertIn("<BOT_EXE>", text)
+        self.assertIn("<BOT_ROOT>", text)
+        self.assertIn("每条工具调用都是全新 shell", text)
+        self.assertIn('echo "BOT_ROOT=$BOT_ROOT"', text)   # 插件根也要打出来给会话记
+        # 0b 段的无壳重名检查也必须走字面路径
+        self.assertIn('"<BOT_EXE>" "<BOT_ROOT>/scripts/bot_api.py" list', text)
+        # Plugin.md 的诊断命令同样不许写死 python3
+        self.assertNotIn("python3 plugins/bot-creator/tests", PLUGIN_MD.read_text(encoding="utf-8"))
 
     def test_skill_and_script_share_the_same_python_floor(self):
         """文档门槛（3.8）与脚本判据（PYTHON_MIN）必须同一个数，否则会各说各话。"""

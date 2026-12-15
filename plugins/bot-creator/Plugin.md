@@ -46,5 +46,6 @@ mtime 缓存与稀疏键纪律（`BotStore` 的 Encoder 只写 `Some` 字段）�
 
 - SKILL.md 里出现的每条 `bot_api.py` 子命令都必须在脚本 `VERBS` 里存在——`tests/test_bot_api.py`
   有一条机械校验盯着这件事（文档漂移即红）。
-- 引擎路由/字段改名时，同步改 `scripts/bot_api.py` 与 SKILL.md 的对照表，再跑
-  `python3 plugins/bot-creator/tests/test_bot_api.py`。
+- 引擎路由/字段改名时，同步改 `scripts/bot_api.py` 与 SKILL.md 的对照表，再跑单测：
+  `"<解释器的绝对路径>" plugins/bot-creator/tests/test_bot_api.py` —— 解释器用 SKILL 第 0 步
+  选中的那个（Windows 上没有 `python3` 命令就换 `py -3` / `python`；选法与判据见 SKILL 0a 段）。
