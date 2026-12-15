@@ -109,7 +109,7 @@ private[agent] object AgentFinishTurn:
       handleAskComplete(agentDef, resources, depth, parentRef, state, result.text, result.model)
     else if result.toolCalls.nonEmpty then
       pipeToolExecutions(agentDef, resources, depth, parentRef, state.withEmptyResponseRetries(0), result, replyTo)
-    else if (result.text.nonEmpty && isProtectedExecution) then
+    else if result.text.nonEmpty && isProtectedExecution then
       // 保护执行面：无提醒腿，直接走 finishTurnBody 的 protected 分支（design §4）。
       finishTurn(
         agentDef,
@@ -124,7 +124,7 @@ private[agent] object AgentFinishTurn:
         textAlreadyStreamed = true,
         result.model
       )
-    else if (result.text.nonEmpty && isExecutorTurnFace && !isProtectedExecution) then
+    else if result.text.nonEmpty && isExecutorTurnFace && !isProtectedExecution then
       // 执行面回合边界规则（design §4 layer 2；作者裁定 2026-12-14 21:24/21:36：只约束
       // 执行面）。只认**纯文本收尾**：thinking-only 空烧轮不算纯文本，沿下方旧续跑路径
       // （作者裁定 2026-12-15 14:35：空烧轮不得提前结算、不得丢 completionTargets）。

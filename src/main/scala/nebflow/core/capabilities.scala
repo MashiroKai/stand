@@ -23,7 +23,7 @@
 package nebflow.core
 
 import cats.effect.{IO, Ref}
-import nebflow.actor.AgentRecord
+import nebflow.actor.{AgentKind, AgentRecord, AgentStatus}
 
 /**
  * 统一注册表(`SharedResources.agentRegistry`)的窄能力投影(D 步)。core 当前只
@@ -35,6 +35,25 @@ trait AgentRegistryPort:
 
   /** status == Processing 的会话 id 清单(hot-restart 五域判定 F3 的唯一读数)。 */
   def processingSessionIds: IO[List[String]]
+
+  /**
+   * 边界让出(park)的候选会话清单(graceful-restart-resume B2):活跃 turn **且**
+   * `kind != Flow`。flow 节点不参与 park——它的边界是节点级 `interrupted` +
+   * 整体重跑(`ProjectCrashRecovery`),叠加工具级 checkpoint 是重复机制
+   * (设计 §13-3)。**负控在本成员内**(不在编排器里再判一次 kind),故候选集
+   * = `receipt.parked ∪ receipt.unparked` 的全集,守恒可机械验。
+   *
+   * 默认实现 = 由注册表镜像单点派生(与 `processingSessionIds` 同一过滤 + kind 负控);
+   * 定向 spec 的窄桩无需重写本成员。
+   */
+  def parkCandidates: IO[List[String]] =
+    agentRegistry.get.map(
+      _.values
+        .filter(r => r.status == AgentStatus.Processing && r.kind != AgentKind.Flow)
+        .map(_.sessionId)
+        .toList
+        .sorted
+    )
 
   // 严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-A=A1):镜像 SharedResources.agentRegistry
   // 的原样成员(AgentRecord 已在 actor 包,core→actor 合法;行上方法体/字段由 agent 侧

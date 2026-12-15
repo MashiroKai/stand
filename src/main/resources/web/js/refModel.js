@@ -137,7 +137,7 @@ export function makeReference(input) {
 
   if (rt === 'file') {
     const mime = src.mimeType || '';
-    return {
+    const fileRef = {
       type: 'ref', refType: 'file', id: nextRefId('file'),
       source: { kind: src.kind || 'workspace', path: src.path || '', fileName: name, title: src.title || name, mimeType: mime },
       anchor,
@@ -146,6 +146,15 @@ export function makeReference(input) {
       meta: { mimeType: mime, sizeBytes: src.sizeBytes, icon: fileIcon(name, mime), typeLabel: extLabel(src.path || name, mime) },
       display: { label: name, preview: previewOf(name, src.preview || src.text, 160), lineBadge: pageBadge(anchor) },
     };
+    // 带全文的文件引用（录音文稿交 Bot）：content 原样随引用走，渲染面不受影响。
+    const c = input.content;
+    if (c && (c.fullText || c.preview || c.excerpt)) {
+      fileRef.content = {
+        preview: String(c.preview || c.excerpt || ''),
+        fullText: String(c.fullText || ''),
+      };
+    }
+    return fileRef;
   }
 
   if (rt === 'document') {

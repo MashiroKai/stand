@@ -147,6 +147,7 @@ function setMarkdownHtml(node, text, streaming) {
  * @property {number} [lastFrameAt]
  * @property {string} [mailAddress]
  * @property {any} [askWorklineView]
+ * @property {{sentAt?: number, lastFrameAt?: number, inflight?: boolean, unconfirmed?: boolean, delivered?: boolean}|null} [turn] 回合事实（消费者 askDock 写入；本内核只读取时锚）
  * @property {string} [askThinking]
  * @property {string} [askTool]
  * @property {string} [askToolDetail]

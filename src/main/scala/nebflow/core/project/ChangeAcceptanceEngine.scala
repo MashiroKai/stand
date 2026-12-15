@@ -9,7 +9,7 @@ import nebflow.core.project.ChangeQueueModels.*
 import nebflow.shared.NebflowLogger
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
@@ -326,65 +326,70 @@ object ChangeAcceptanceEngine:
                 val worktreeId = s"task-$safeTask-$suffix"
                 val worktreePath = mainRoot.resolve(".stand/worktrees").resolve(worktreeId).toAbsolutePath.normalize
                 val sourceBranch = s"delegate/$rawDelegateId"
-                if sourceBranch == targetLine || sourceBranch == baseLine then
-                  Left(
-                    s"TARGET_LINE_AS_WORKING_BRANCH: resolved working branch '$sourceBranch' collides with baseline/target line — refusing to bind"
-                  )
-                else Files.createDirectories(worktreePath.getParent)
-                val wtAddRes =
-                  if Files.isDirectory(worktreePath) then Right("reused")
-                  else git(mainRoot, List("worktree", "add", "-b", sourceBranch, worktreePath.toString, baseSha))
-
-                wtAddRes.flatMap { _ =>
-                  val bindingId = s"bind-$safeTask-${UUID.randomUUID().toString.take(8)}"
-                  bindTask(
-                    store = store,
-                    taskId = taskId,
-                    repoId = repoId,
-                    originDevice = originDevice,
-                    workspaceId = worktreeId,
-                    worktreePath = Some(worktreePath.toString),
-                    branch = Some(sourceBranch),
-                    baseSha = Some(baseSha),
-                    lifecycle = "active",
-                    owner = owner,
-                    bindingId = bindingId,
-                    delegate = delegateAddr,
-                    worktreeId = worktreeId,
-                    targetLine = targetLine,
-                    policyRevision = policy.version,
-                    state = "active"
-                  ).map { binding =>
-                    val regDir = mainRoot.resolve(".stand/registry")
-                    Files.createDirectories(regDir)
-                    val regFile = regDir.resolve(s"$worktreeId.json")
-                    val regJson = Json.obj(
-                      "wt" -> worktreeId.asJson,
-                      "path" -> worktreePath.toString.asJson,
-                      "branch" -> sourceBranch.asJson,
-                      "base_ref" -> baseLine.asJson,
-                      "base_sha" -> baseSha.asJson,
-                      "task_id" -> taskId.asJson,
-                      "binding_id" -> binding.bindingId.asJson,
-                      "delegate" -> delegateAddr.asJson,
-                      "target_line" -> targetLine.asJson,
-                      "development_line" -> baseLine.asJson,
-                      "policy_revision" -> policy.version.asJson,
-                      "state" -> "active".asJson,
-                      "created_at" -> Instant.now().toString.asJson
+                // P0 批交回（#4803）：此守卫的结果原先被丢弃——命中碰撞时 Left 构造后即弃，
+                // 建树照常继续。按消息既有设计意图（refusing to bind）改为真正中止。
+                val collisionGuard: Either[String, Unit] =
+                  if sourceBranch == targetLine || sourceBranch == baseLine then
+                    Left(
+                      s"TARGET_LINE_AS_WORKING_BRANCH: resolved working branch '$sourceBranch' collides with baseline/target line — refusing to bind"
                     )
-                    Try(Files.writeString(regFile, regJson.spaces2, StandardCharsets.UTF_8))
-                    EnsuredWorkspace(
+                  else Right(Files.createDirectories(worktreePath.getParent))
+                collisionGuard.flatMap { _ =>
+                  val wtAddRes =
+                    if Files.isDirectory(worktreePath) then Right("reused")
+                    else git(mainRoot, List("worktree", "add", "-b", sourceBranch, worktreePath.toString, baseSha))
+
+                  wtAddRes.flatMap { _ =>
+                    val bindingId = s"bind-$safeTask-${UUID.randomUUID().toString.take(8)}"
+                    bindTask(
+                      store = store,
+                      taskId = taskId,
+                      repoId = repoId,
+                      originDevice = originDevice,
+                      workspaceId = worktreeId,
+                      worktreePath = Some(worktreePath.toString),
+                      branch = Some(sourceBranch),
+                      baseSha = Some(baseSha),
+                      lifecycle = "active",
+                      owner = owner,
+                      bindingId = bindingId,
+                      delegate = delegateAddr,
                       worktreeId = worktreeId,
-                      worktreePath = worktreePath.toString,
-                      sourceBranch = sourceBranch,
-                      baseSha = baseSha,
                       targetLine = targetLine,
                       policyRevision = policy.version,
-                      repoId = repoId,
-                      binding = binding
-                    )
-                  }.map(ew => seat.copy(ensured = Some(ew)))
+                      state = "active"
+                    ).map { binding =>
+                      val regDir = mainRoot.resolve(".stand/registry")
+                      Files.createDirectories(regDir)
+                      val regFile = regDir.resolve(s"$worktreeId.json")
+                      val regJson = Json.obj(
+                        "wt" -> worktreeId.asJson,
+                        "path" -> worktreePath.toString.asJson,
+                        "branch" -> sourceBranch.asJson,
+                        "base_ref" -> baseLine.asJson,
+                        "base_sha" -> baseSha.asJson,
+                        "task_id" -> taskId.asJson,
+                        "binding_id" -> binding.bindingId.asJson,
+                        "delegate" -> delegateAddr.asJson,
+                        "target_line" -> targetLine.asJson,
+                        "development_line" -> baseLine.asJson,
+                        "policy_revision" -> policy.version.asJson,
+                        "state" -> "active".asJson,
+                        "created_at" -> Instant.now().toString.asJson
+                      )
+                      Try(Files.writeString(regFile, regJson.spaces2, StandardCharsets.UTF_8))
+                      EnsuredWorkspace(
+                        worktreeId = worktreeId,
+                        worktreePath = worktreePath.toString,
+                        sourceBranch = sourceBranch,
+                        baseSha = baseSha,
+                        targetLine = targetLine,
+                        policyRevision = policy.version,
+                        repoId = repoId,
+                        binding = binding
+                      )
+                    }.map(ew => seat.copy(ensured = Some(ew)))
+                }
                 }
     }
 
@@ -412,6 +417,233 @@ object ChangeAcceptanceEngine:
               }
           released
         }
+
+  // ── 绑定账订正批（#4789，2026-12-14）：引擎侧唯一合法订正写入口。 ──
+  // 作者裁定（2026-12-14 02:05）：订正工具必须同时覆盖权威账或只写权威账；
+  // 不得再出现只改一边的订正。本入口对 bindings（权威）与 registry（投影）
+  // 双写同形（与 releaseBinding 一致），并内建审计 JSONL 与零写入的 dry-run。
+  // 终态闸：字段订正与 released 翻转要求任务账终态（open 任务可能仍被在飞
+  // delegate 持有）；任务账终态翻转（complete/close）是唯一允许 open→终态的
+  // 操作，且要求绑定树目录已不存在（僵尸收口）。
+
+  final case class BindingCorrectInput(
+    taskId: String,
+    setTargetLine: Option[String] = None,
+    setBaseSha: Option[String] = None,
+    setSourceBranch: Option[String] = None,
+    release: Boolean = false,
+    completeTask: Boolean = false,
+    closeTask: Boolean = false,
+    reason: String,
+    actor: String = "author",
+    dryRun: Boolean = true
+  )
+
+  final case class BindingCorrectReport(
+    taskId: String,
+    dryRun: Boolean,
+    bindingBefore: TaskBinding,
+    bindingAfter: TaskBinding,
+    registryPresent: Boolean,
+    registryStateBefore: String,
+    registryStateAfter: String,
+    taskStatusBefore: String,
+    taskStatusAfter: String
+  )
+
+  private def readRegistryObject(root: Path, worktreeId: String): Option[io.circe.JsonObject] =
+    if worktreeId.isEmpty then None
+    else
+      val regFile = root.resolve(".stand/registry").resolve(s"$worktreeId.json")
+      if !Files.isRegularFile(regFile) then None
+      else
+        Try(Files.readString(regFile, StandardCharsets.UTF_8)).toOption
+          .flatMap(raw => decode[Json](raw).toOption)
+          .flatMap(_.asObject)
+
+  private def writeRegistryObject(root: Path, worktreeId: String, obj: io.circe.JsonObject): Unit =
+    val regFile = root.resolve(".stand/registry").resolve(s"$worktreeId.json")
+    Try(Files.writeString(regFile, Json.fromJsonObject(obj).spaces2, StandardCharsets.UTF_8))
+
+  private def appendCorrectionAudit(root: Path, entry: Json): Unit =
+    Try {
+      val file = root.resolve(".stand/change-queue/bindings-corrections.jsonl")
+      Files.createDirectories(file.getParent)
+      Files.writeString(
+        file,
+        entry.noSpaces + "\n",
+        StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.APPEND
+      )
+    }
+
+  private def taskStatusOf(taskId: String): Option[String] =
+    Try(TaskLedgerStore.open().findSync(taskId).map(_.status)).toOption.flatten
+
+  def bindingCorrect(workspace: Path, input: BindingCorrectInput): Either[String, BindingCorrectReport] =
+    val root = workspace.toAbsolutePath.normalize
+    val store = new ChangeQueueStore(root)
+    val taskId = input.taskId.trim
+    if taskId.isEmpty then Left("TASK_PARAM: --task required")
+    else if input.reason.trim.isEmpty then Left("TASK_PARAM: --reason required (audit trail)")
+    else if input.completeTask && input.closeTask then Left("TASK_PARAM: complete-task and close-task are mutually exclusive")
+    else store.getBinding(taskId) match
+      case None => Left(s"TASK_BINDING_NOT_FOUND: $taskId — unknown ids are never corrected blind")
+      case Some(before) =>
+        val treePathOpt = Option(before.path).filter(_.nonEmpty).map(Path.of(_))
+        val treeExists = treePathOpt.exists(p => Files.isDirectory(p))
+        val fieldOrRelease = input.setTargetLine.isDefined || input.setBaseSha.isDefined || input.setSourceBranch.isDefined || input.release
+        val ledgerFlip = input.completeTask || input.closeTask
+        val taskStatus = taskStatusOf(taskId)
+        val guardRes: Either[String, Unit] =
+          if !fieldOrRelease && !ledgerFlip then
+            Left("TASK_PARAM: nothing to do — pass at least one of set-*/release/complete-task/close-task")
+          else if fieldOrRelease then
+            taskStatus match
+              case None =>
+                Left(s"TASK_LEDGER_MISSING: $taskId — no task-ledger entry; refusing blind correction")
+              case Some(st) if !TaskLedgerStore.Status.isTerminal(st) =>
+                Left(s"TASK_NOT_TERMINAL: $taskId status=$st — field corrections and release require a terminal task")
+              case _ => Right(())
+          else if input.completeTask && taskStatus.contains(TaskLedgerStore.Status.Completed) then
+            Left(s"TASK_ALREADY_COMPLETED: $taskId — already completed; nothing to flip")
+          else if treeExists then
+            Left(s"LEDGER_FLIP_TREE_STILL_EXISTS: $taskId ${before.path} — a task with a live tree is not a zombie; reclaim first")
+          else Right(())
+        guardRes.flatMap { _ =>
+          if fieldOrRelease && input.release && treeExists then
+            Left(s"RELEASE_TREE_STILL_EXISTS: $taskId ${before.path} — reclaim the tree first (A-class criterion: active registration with a missing tree)")
+          else
+            val regBefore = readRegistryObject(root, before.worktreeId)
+            val regStateBefore = regBefore.flatMap(_("state")).flatMap(_.asString).getOrElse("")
+            val withTarget = input.setTargetLine.map(v => before.copy(targetLine = v.trim)).getOrElse(before)
+            val withBase = input.setBaseSha.map(v => withTarget.copy(baseSha = Some(v.trim))).getOrElse(withTarget)
+            val withBranch = input.setSourceBranch.map(v => withBase.copy(branch = Some(v.trim), sourceBranch = v.trim)).getOrElse(withBase)
+            val corrected =
+              if input.release then withBranch.copy(lifecycle = "completed", state = "released", updatedAt = Instant.now().toString)
+              else withBranch.copy(updatedAt = Instant.now().toString)
+            val taskStatusBefore = taskStatus.getOrElse("")
+            val taskStatusAfter =
+              if input.completeTask then "completed"
+              else if input.closeTask then "closed"
+              else taskStatusBefore
+            val regStateAfter = if input.release then "released" else regStateBefore
+            if input.dryRun then
+              Right(BindingCorrectReport(taskId, dryRun = true, before, corrected, regBefore.isDefined, regStateBefore, regStateAfter, taskStatusBefore, taskStatusAfter))
+            else
+              val now = Instant.now().toString
+              val auditEntry = Json.obj(
+                "kind" -> "binding-correct".asJson,
+                "at" -> now.asJson,
+                "actor" -> input.actor.asJson,
+                "reason" -> input.reason.asJson,
+                "taskId" -> taskId.asJson,
+                "worktreeId" -> before.worktreeId.asJson,
+                "bindingBefore" -> before.asJson,
+                "bindingAfter" -> corrected.asJson,
+                "registryStateBefore" -> regStateBefore.asJson,
+                "registryStateAfter" -> regStateAfter.asJson,
+                "taskStatusBefore" -> taskStatusBefore.asJson,
+                "taskStatusAfter" -> taskStatusAfter.asJson
+              )
+              val writeRes = for
+                _ <- store.saveBinding(corrected)
+                _ <- Right {
+                  regBefore.foreach { obj =>
+                    var updated = obj
+                    input.setTargetLine.foreach(v => updated = updated.add("target_line", v.trim.asJson))
+                    input.setBaseSha.foreach(v => updated = updated.add("base_sha", v.trim.asJson))
+                    input.setSourceBranch.foreach(v => updated = updated.add("branch", v.trim.asJson))
+                    if input.release then updated = updated.add("state", "released".asJson).add("released_at", now.asJson)
+                    writeRegistryObject(root, before.worktreeId, updated)
+                  }
+                }
+                ledgerNote <- if input.completeTask then TaskLedgerStore.open().completeSync(taskId, actor = input.actor).left.map(_.message)
+                              else if input.closeTask then TaskLedgerStore.open().closeSync(taskId, actor = input.actor).left.map(_.message)
+                              else Right("")
+                _ <- Right {
+                  appendCorrectionAudit(root, Json.fromJsonObject(auditEntry.asObject.getOrElse(io.circe.JsonObject.empty).add("ledgerNote", ledgerNote.asJson)))
+                }
+              yield ()
+              writeRes.map { _ =>
+                BindingCorrectReport(taskId, dryRun = false, before, corrected, regBefore.isDefined, regStateBefore, regStateAfter, taskStatusBefore, taskStatusAfter)
+              }
+        }
+
+  final case class RebranchReport(
+    taskId: String,
+    worktreeId: String,
+    fromBranch: String,
+    toBranch: String,
+    dryRun: Boolean,
+    treeRebranched: Boolean
+  )
+
+  /**
+   * 受支持的树内改分支（#4789 分叉生成器收口，2026-12-14）：改名必须走这里——
+   * 一次操作同时双写两账的 branch 字段并留审计；绕过本命令的改名会被
+   * stand-wt.py audit 的 binding-drift 节报为违规。工作分支不得是目标线/
+   * 固定分支（裁定 1a 与裁定 2），树必须干净，新分支名不得已存在。
+   */
+  def rebranchWorkspace(workspace: Path, taskId: String, newBranch: String, reason: String, actor: String = "author", dryRun: Boolean = true): Either[String, RebranchReport] =
+    val root = workspace.toAbsolutePath.normalize
+    val store = new ChangeQueueStore(root)
+    val branch = newBranch.trim
+    if branch.isEmpty then Left("TASK_PARAM: --branch required")
+    else if reason.trim.isEmpty then Left("TASK_PARAM: --reason required (audit trail)")
+    else store.getBinding(taskId.trim) match
+      case None => Left(s"TASK_BINDING_NOT_FOUND: ${taskId.trim}")
+      case Some(binding) =>
+        Option(binding.path).filter(_.nonEmpty).map(Path.of(_)) match
+          case None => Left(s"NO_BOUND_WORKTREE: ${taskId.trim} has no worktree path")
+          case Some(tree) if !Files.isDirectory(tree) => Left(s"WORKTREE_MISSING: ${binding.path}")
+          case Some(tree) =>
+            DeliveryMergeCoordinator.resolvePolicy(root, None).flatMap { policy =>
+              val reserved = Set("main", "feat/base", "develop", policy.integrationLine, policy.developmentLine)
+              if !branch.startsWith("feat/") && !branch.startsWith("bug/") then
+                Left(s"REBRANCH_ILLEGAL_NAME: $branch — working branches must be feat/* or bug/*")
+              else if reserved.contains(branch) || branch.startsWith("release/") then
+                Left(s"REBRANCH_TARGET_LINE: $branch is a fixed/integration line — a working branch must never be the target line (ruling 2026-12-13 1a / ruling 2)")
+              else
+                val currentOpt = git(tree, List("rev-parse", "--abbrev-ref", "HEAD")).toOption.map(_.trim)
+                val dirty = git(tree, List("status", "--porcelain")).toOption.exists(_.nonEmpty)
+                val exists = git(root, List("show-ref", "--verify", "--quiet", s"refs/heads/$branch")).isRight
+                if currentOpt.isEmpty then Left(s"REBRANCH_TREE_UNREADABLE: ${tree}")
+                else if dirty then Left(s"REBRANCH_DIRTY: tree ${tree} has uncommitted changes; commit or stash them first (stash by the session owner, not this tool)")
+                else if exists then Left(s"REBRANCH_BRANCH_EXISTS: refs/heads/$branch already exists")
+                else
+                  val from = currentOpt.getOrElse("")
+                  if from == branch then
+                    Right(RebranchReport(taskId.trim, binding.worktreeId, from, branch, dryRun, treeRebranched = false))
+                  else if dryRun then
+                    Right(RebranchReport(taskId.trim, binding.worktreeId, from, branch, dryRun, treeRebranched = false))
+                  else
+                    git(tree, List("checkout", "-b", branch)).flatMap { _ =>
+                      val corrected = binding.copy(branch = Some(branch), sourceBranch = branch, updatedAt = Instant.now().toString)
+                      store.saveBinding(corrected).map { _ =>
+                        val regBefore = readRegistryObject(root, binding.worktreeId)
+                        regBefore.foreach { obj =>
+                          writeRegistryObject(root, binding.worktreeId, obj.add("branch", branch.asJson).add("rebranched_at", Instant.now().toString.asJson))
+                        }
+                        appendCorrectionAudit(
+                          root,
+                          Json.obj(
+                            "kind" -> "rebranch".asJson,
+                            "at" -> Instant.now().toString.asJson,
+                            "actor" -> actor.asJson,
+                            "reason" -> reason.asJson,
+                            "taskId" -> taskId.trim.asJson,
+                            "worktreeId" -> binding.worktreeId.asJson,
+                            "fromBranch" -> from.asJson,
+                            "toBranch" -> branch.asJson,
+                            "registryUpdated" -> regBefore.isDefined.asJson
+                          )
+                        )
+                        RebranchReport(taskId.trim, binding.worktreeId, from, branch, dryRun = false, treeRebranched = true)
+                      }
+                    }
+            }
 
   /**
    * SI-03 & GIT-HANDOFF-01: Persist ChangeRequest durably before returning ACK.
@@ -1301,52 +1533,93 @@ object ChangeAcceptanceEngine:
       val root = Path.of(rec.projectWorkspace.getOrElse(rec.cwd)).toAbsolutePath.normalize
       val store = new ChangeQueueStore(root)
       val bindingOpt = store.getBinding(taskId)
-      val sourceBranchOpt = bindingOpt.map(_.sourceBranch).filter(_.nonEmpty).orElse(rec.branch.filter(_.nonEmpty))
-      sourceBranchOpt match
+      // 入队前三校验自愈（#4789，2026-12-14）：派发意图与账本/政策现实分叉时纠偏并留 WARN，
+      // 而不是把陈旧值静默投进错误的目标队列。bug/* 热修的 main 目标是合法例外（保留）。
+      val policyLineOpt = DeliveryMergeCoordinator.resolvePolicy(root, None).toOption.map(_.integrationLine)
+      // 校验③：binding_id 两账不一致 ⇒ 拒绝入队（投影错位 = 登记被绕过引擎改写过）。
+      val bindingIdMismatch: Option[String] = bindingOpt.flatMap { b =>
+        if b.worktreeId.isEmpty || b.bindingId.isEmpty then None
+        else
+          val regBid = readRegistryObject(root, b.worktreeId).flatMap(_("binding_id")).flatMap(_.asString).getOrElse("")
+          if regBid.nonEmpty && regBid != b.bindingId then Some(regBid) else None
+      }
+      bindingIdMismatch match
+        case Some(regBid) =>
+          Left(s"BINDING_ID_MISMATCH: task=$taskId binding=${bindingOpt.map(_.bindingId).getOrElse("")} registry=$regBid — refuse to enqueue on a crossed projection")
         case None =>
-          Left(s"NO_BOUND_BRANCH: task=$taskId delegate=${rec.id} has no bound source branch")
-        case Some(sourceBranch) =>
-          val targetLine = bindingOpt.map(_.targetLine).filter(_.nonEmpty).orElse(rec.baseBranch.filter(_.nonEmpty)).getOrElse {
-            DeliveryMergeCoordinator.resolvePolicy(root, None).map(_.integrationLine).getOrElse("main")
-          }
+          // 校验①：binding.targetLine ≠ 政策目标线 ⇒ 改按政策线入队并 WARN（bug/* 保留原值）。
+          val policyOpt = DeliveryMergeCoordinator.resolvePolicy(root, None).toOption
+          val policyLineOpt = policyOpt.map(_.integrationLine)
+          val fixedLines: Set[String] =
+            Set("main", "feat/base", "develop") ++ policyOpt.map(p => Set(p.integrationLine, p.developmentLine)).getOrElse(Set.empty)
+          val bindingTargetLine = bindingOpt.map(_.targetLine).filter(_.nonEmpty)
+          val sourceBranchRaw = bindingOpt.map(_.sourceBranch).filter(_.nonEmpty).orElse(rec.branch.filter(_.nonEmpty))
+          val isHotfix = sourceBranchRaw.exists(_.startsWith("bug/"))
+          val targetLine = bindingTargetLine match
+            case Some(tl) if isHotfix => tl
+            case Some(tl) if policyLineOpt.exists(_ != tl) =>
+              logger.warn(s"[binding-correct] targetLine drift: task=$taskId binding=$tl policy=${policyLineOpt.getOrElse("?")} — enqueueing against the policy line")
+              policyLineOpt.getOrElse(tl)
+            case Some(tl) => tl
+            case None => rec.baseBranch.filter(_.nonEmpty).orElse(policyLineOpt).getOrElse("main")
           val targetRef = normalizeFullRef(targetLine)
-          val ahead = git(root, List("rev-list", "--count", s"$targetRef..refs/heads/$sourceBranch"))
-            .toOption
-            .flatMap(_.toIntOption)
-            .getOrElse(0)
-          if ahead <= 0 then
-            Left(s"NO_COMMITS_AHEAD: branch=$sourceBranch has 0 commits ahead of $targetRef")
-          else
-            git(root, List("rev-parse", "--verify", s"refs/heads/$sourceBranch^{commit}")).flatMap { sourceSha =>
-              val worktreeId = bindingOpt.map(_.worktreeId).filter(_.nonEmpty).getOrElse {
-                rec.worktree.map(p => Path.of(p).getFileName.toString).getOrElse(s"task-$taskId")
-              }
-              val repoId = bindingOpt.map(_.repoId).filter(_.nonEmpty).getOrElse(root.toString.replace('\\', '/'))
-              val originDevice = bindingOpt.map(_.originDevice).filter(_.nonEmpty).getOrElse("local")
-              val delegateAddr = bindingOpt.map(_.delegate).filter(_.nonEmpty).getOrElse(s"delegate:${rec.id}")
-              val specId = s"TASK-$taskId"
-              val idempotencyKey = s"delegate-complete:$taskId:${rec.id}:$sourceSha"
-              submitChange(
-                root,
-                SubmitInput(
-                  repoId = repoId,
-                  project = project,
-                  taskId = taskId,
-                  worktreeId = worktreeId,
-                  originDevice = originDevice,
-                  workspaceId = worktreeId,
-                  targetRef = targetRef,
-                  sourceBranch = sourceBranch,
-                  sourceSha = sourceSha,
-                  specId = specId,
-                  constraints = Nil,
-                  idempotencyKey = idempotencyKey,
-                  note = Some(rec.title),
-                  specRefs = List(SpecRef(specId, SpecRefOp.Reference)),
-                  submittedBy = delegateAddr
-                )
-              )
-            }
+          def aheadOf(branch: String): Int =
+            git(root, List("rev-list", "--count", s"$targetRef..refs/heads/$branch")).toOption.flatMap(_.toIntOption).getOrElse(0)
+          // 校验②：binding 分支没有真实工作（ref 不存在或 0 领先）而树内实际分支带
+          // 提交 ⇒ 改用树内实际分支并 WARN；树分支是目标线/固定分支时不接管
+          // （目标线检出的落地拒绝由 WorktreeBaselineGuardSpec 守卫面负责）。
+          val sourceBranchOpt: Option[String] = sourceBranchRaw match
+            case None => None
+            case Some(sb) if aheadOf(sb) > 0 => Some(sb)
+            case Some(sb) =>
+              val treeBranch = bindingOpt
+                .flatMap(b => Option(b.path).filter(_.nonEmpty))
+                .flatMap(p => git(Path.of(p), List("rev-parse", "--abbrev-ref", "HEAD")).toOption)
+                .map(_.trim).filter(_.nonEmpty)
+                .filter(tb => tb != sb && !fixedLines.contains(tb) && aheadOf(tb) > 0)
+              treeBranch match
+                case Some(tb) =>
+                  logger.warn(s"[binding-correct] sourceBranch drift: task=$taskId binding branch=$sb is missing or has 0 commits ahead of $targetRef; using the tree's actual branch=$tb")
+                  Some(tb)
+                case None => Some(sb)
+          sourceBranchOpt match
+            case None =>
+              Left(s"NO_BOUND_BRANCH: task=$taskId delegate=${rec.id} has no bound source branch")
+            case Some(sourceBranch) =>
+              val ahead = aheadOf(sourceBranch)
+              if ahead <= 0 then
+                Left(s"NO_COMMITS_AHEAD: branch=$sourceBranch has 0 commits ahead of $targetRef")
+              else
+                git(root, List("rev-parse", "--verify", s"refs/heads/$sourceBranch^{commit}")).flatMap { sourceSha =>
+                  val worktreeId = bindingOpt.map(_.worktreeId).filter(_.nonEmpty).getOrElse {
+                    rec.worktree.map(p => Path.of(p).getFileName.toString).getOrElse(s"task-$taskId")
+                  }
+                  val repoId = bindingOpt.map(_.repoId).filter(_.nonEmpty).getOrElse(root.toString.replace('\\', '/'))
+                  val originDevice = bindingOpt.map(_.originDevice).filter(_.nonEmpty).getOrElse("local")
+                  val delegateAddr = bindingOpt.map(_.delegate).filter(_.nonEmpty).getOrElse(s"delegate:${rec.id}")
+                  val specId = s"TASK-$taskId"
+                  val idempotencyKey = s"delegate-complete:$taskId:${rec.id}:$sourceSha"
+                  submitChange(
+                    root,
+                    SubmitInput(
+                      repoId = repoId,
+                      project = project,
+                      taskId = taskId,
+                      worktreeId = worktreeId,
+                      originDevice = originDevice,
+                      workspaceId = worktreeId,
+                      targetRef = targetRef,
+                      sourceBranch = sourceBranch,
+                      sourceSha = sourceSha,
+                      specId = specId,
+                      constraints = Nil,
+                      idempotencyKey = idempotencyKey,
+                      note = Some(rec.title),
+                      specRefs = List(SpecRef(specId, SpecRefOp.Reference)),
+                      submittedBy = delegateAddr
+                    )
+                  )
+                }
 
   /**
    * Hard Acceptance Query 1: given taskId, answer worktree / branch / baseSha / targetLine / delegate in one query.

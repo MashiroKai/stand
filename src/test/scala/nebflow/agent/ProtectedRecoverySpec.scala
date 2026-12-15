@@ -315,7 +315,9 @@ class ProtectedRecoverySpec extends CatsEffectSuite:
     }
   }
 
-  test("protected execution plain-text ending reaches the terminal on the first model round with zero reminder requests") {
+  test(
+    "protected execution plain-text ending reaches the terminal on the first model round with zero reminder requests"
+  ) {
     fixture(finish = true).use { f =>
       def awaitTerminal: IO[ExecutionChainState] =
         f.store.observeChain(f.admission.sessionId, f.admission.executionId).flatMap {
@@ -332,20 +334,23 @@ class ProtectedRecoverySpec extends CatsEffectSuite:
             .flatMap(chain => IO.raiseError(new IllegalStateException(s"terminal not reached: $chain")))
         )
         calls <- f.modelCalls.get
-        _ <- f.resources.subAgentTaskStore.findByTaskId(f.admission.sessionId).flatMap { row =>
-          def awaitRow(current: Option[SubAgentTask]): IO[Unit] =
-            if current.flatMap(_.executionStatus).contains("finished") then IO.unit
-            else
-              IO.sleep(20.millis) *> f.resources.subAgentTaskStore
-                .findByTaskId(f.admission.sessionId)
-                .flatMap(awaitRow)
-          awaitRow(row)
-        }.timeoutTo(
-          15.seconds,
-          f.resources.subAgentTaskStore
-            .findByTaskId(f.admission.sessionId)
-            .flatMap(row => IO.raiseError(new IllegalStateException(s"task row did not finish: $row")))
-        )
+        _ <- f.resources.subAgentTaskStore
+          .findByTaskId(f.admission.sessionId)
+          .flatMap { row =>
+            def awaitRow(current: Option[SubAgentTask]): IO[Unit] =
+              if current.flatMap(_.executionStatus).contains("finished") then IO.unit
+              else
+                IO.sleep(20.millis) *> f.resources.subAgentTaskStore
+                  .findByTaskId(f.admission.sessionId)
+                  .flatMap(awaitRow)
+            awaitRow(row)
+          }
+          .timeoutTo(
+            15.seconds,
+            f.resources.subAgentTaskStore
+              .findByTaskId(f.admission.sessionId)
+              .flatMap(row => IO.raiseError(new IllegalStateException(s"task row did not finish: $row")))
+          )
       yield
         assertEquals(terminal.phase, "terminal")
         assertEquals(

@@ -262,8 +262,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       intent <- SuccessorGate.readIntent(intentFile)
       _ = assertEquals(
         intent.map(_.triggerSource),
-        Some("update:settings"),
-        "restart phase must delegate to the existing orchestrator with the update source"
+        Some("update:" + settingsReq().effectiveKey),
+        "restart phase must delegate to the existing orchestrator with the update source " +
+          "(graceful-restart-resume B1: the door carries Intent.Update(runId = the run key))"
       )
       _ = assertEquals(intent.map(_.phase), Some("spawned"))
       // 后继门口回执 → 四档健康自检 → 优雅让渡 ⇒ 编排器此时才收「已完成」
@@ -592,7 +593,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       )
       _ = assertEquals(
         UpdateRequest(source = UpdateSource.Settings, confirm = true).mode,
-        RestartMode.WaitIdle(300_000L)
+        RestartMode.RestartNow,
+        "graceful-restart-resume B1: the update request default mode is derived from Intent.Update " +
+          "(restart now; no caller-supplied wait duration)"
       )
     yield ()
   }

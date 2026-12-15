@@ -98,7 +98,7 @@ private[gateway] object PerceptionRoutes:
    * daemon 面板面挂 `/api/perception/…`  全路径（本侧 pathInfo 已剥离 /api
    * 挂载前缀——转发时补回）。
    */
-  private def proxy(req: Request[IO]): IO[Response[IO]] =
+  private[gateway] def proxy(req: Request[IO]): IO[Response[IO]] =
     val query = req.uri.query.renderString
     val path = s"/api${req.pathInfo.renderString}" + (if query.isEmpty then "" else s"?$query")
     req.bodyText.compile.string.flatMap { bodyText =>
@@ -109,7 +109,11 @@ private[gateway] object PerceptionRoutes:
             case Right(_) => headers.`Content-Type`(org.http4s.MediaType.application.json)
             case Left(_) => headers.`Content-Type`(org.http4s.MediaType.text.plain)
           Response[IO](org.http4s.Status.fromInt(status).getOrElse(Status.InternalServerError))
-            .withEntity(respBody)
+            // 原样转字节：String 的 EntityEncoder 会在 `application/json` 头下走
+            // JSON 编码，把上游 `{"a":1}` 变成 `"{\"a\":1}"`（前端 JSON.parse 得
+            // 字符串 ⇒ 卡面空白，实测 2026-12-15 复现）。显式 stringEncoder 保证
+            // 「上游体 = 本侧体」逐字节相同。
+            .withEntity(respBody)(EntityEncoder.stringEncoder[IO])
             .putHeaders(ct)
             .pure[IO]
         case None => daemonUnavailable
