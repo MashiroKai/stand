@@ -4,8 +4,8 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
 
-import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedDeque, Executors, ScheduledExecutorService, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong}
+import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedDeque, Executors, ScheduledExecutorService, TimeUnit}
 
 /**
  * 卡顿防回归（2026-12-16 批）——「看得见」的唯一记分卡。
@@ -335,6 +335,7 @@ object LagScorecard:
   val AlertWindowMs: Long = 60_000L
   val DefaultWindowMs: Long = 300_000L
   val DefaultUplinkCapacity: Int = 64
+
   val SweepIntervalSec: Int =
     sys.props.getOrElse("nebflow.lag.sweepIntervalSec", "60").toInt.max(10)
 

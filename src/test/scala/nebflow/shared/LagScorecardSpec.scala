@@ -94,8 +94,10 @@ class LagScorecardSpec extends FunSuite:
     val (sc, clock) = mk()
     val infos = scala.collection.mutable.ListBuffer.empty[String]
     val warns = scala.collection.mutable.ListBuffer.empty[String]
-    val info: String => Unit = s => { infos += s; () }
-    val warn: String => Unit = s => { warns += s; () }
+    val info: String => Unit = s =>
+      infos += s; ()
+    val warn: String => Unit = s =>
+      warns += s; ()
 
     sc.emitSweep(info, warn)
     assertEquals(infos.toList.size, 1)
