@@ -1810,6 +1810,48 @@ end ShellSession
 
 object ShellSession:
 
+  /** One-shot shell launch spec shared by the Bash tool and conditional probes. */
+  final case class ShellLaunch(
+    executable: String,
+    args: List[String],
+    env: Map[String, String],
+    feedStdin: Boolean
+  )
+
+  private val isWindowsPlatform: Boolean =
+    sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private val windowsBashCandidates: List[String] =
+    val progFiles = sys.env.getOrElse("ProgramFiles", "C:\\Program Files")
+    val progFilesX86 = sys.env.getOrElse("ProgramFiles(x86)", "C:\\Program Files (x86)")
+    val localAppData = sys.env.getOrElse("LOCALAPPDATA", "")
+    nebflow.core.InstallLayout.bundledBash.toList ++
+      List(
+        s"$progFiles\\Git\\bin\\bash.exe",
+        s"$progFilesX86\\Git\\bin\\bash.exe"
+      ) ++ (if localAppData.nonEmpty then List(s"$localAppData\\Programs\\Git\\bin\\bash.exe") else Nil)
+
+  /**
+   * Build the exact shell invocation used by BashTool: on Windows the resolved
+   * Git Bash path with the command fed through stdin, on POSIX `bash -c`.
+   * Returns Left when Windows has no resolvable Git Bash (startup failure, not Unmet).
+   */
+  def shellLaunch(command: String): Either[String, ShellLaunch] =
+    if !isWindowsPlatform then Right(ShellLaunch(resolvedBashPath, List("-c", command), Map.empty, feedStdin = false))
+    else
+      windowsBashCandidates.find(p => new File(p).exists()) match
+        case Some(path) =>
+          val bundled = nebflow.core.InstallLayout.bundledBash.contains(path)
+          val baseArgs = if bundled then List("-l", "-s") else List("-s")
+          val baseEnv = Map("PYTHONUTF8" -> "1", "PYTHONIOENCODING" -> "utf-8")
+          val env = if bundled then baseEnv + ("MSYSTEM" -> "MINGW64") else baseEnv
+          Right(ShellLaunch(path, baseArgs, env, feedStdin = true))
+        case None =>
+          Left(
+            "Git Bash not found. Install Git for Windows or re-run the Stand installer " +
+              "(no candidate in bundled MinGit / Program Files / LOCALAPPDATA)."
+          )
+
   /**
    * 任务图观测腿 logger（[bg-job-graph] 结构化行统一出口）——death-watch 误报
    * 修复批 ④：companion 级（类体与清理 fiber 两腿共用）。
@@ -1892,19 +1934,8 @@ object ShellSession:
    * tested with the release, and zero external dependency.
    */
   lazy val resolvedBashPath: String =
-    val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    if !isWindows then "bash"
-    else
-      val progFiles = sys.env.getOrElse("ProgramFiles", "C:\\Program Files")
-      val progFilesX86 = sys.env.getOrElse("ProgramFiles(x86)", "C:\\Program Files (x86)")
-      val localAppData = sys.env.getOrElse("LOCALAPPDATA", "")
-      val candidates =
-        nebflow.core.InstallLayout.bundledBash.toList ++
-          List(
-            s"$progFiles\\Git\\bin\\bash.exe",
-            s"$progFilesX86\\Git\\bin\\bash.exe"
-          ) ++ (if localAppData.nonEmpty then List(s"$localAppData\\Programs\\Git\\bin\\bash.exe") else Nil)
-      candidates.find(p => new File(p).exists()).getOrElse("bash")
+    if !isWindowsPlatform then "bash"
+    else windowsBashCandidates.find(p => new File(p).exists()).getOrElse("bash")
 
   /**
    * True when resolvedBashPath picked the bundled MinGit copy — that one is
