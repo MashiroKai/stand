@@ -199,16 +199,55 @@ export function selectionCoversRow(captured, rowEl) {
   return !!(s.multi && coveredRows(s.chat, s.startRow, s.endRow).includes(rowEl));
 }
 
-/** selectionAsk 在模块装配时登记的「收起 Ask 圆钮 + 复位按压态」回调。 */
+/** selectionAsk 在模块装配时登记的「收起 / 重锚 Ask 圆钮」回调。 */
 let askHider = null;
+let askRestorer = null;
+/** 菜单在场标记（打开菜单时保留选区，但圆钮不得在菜单下方重新露出）。 */
+let menuOpen = false;
+let menuToken = 0;
 /** @param {(() => void)|null} fn */
 export function registerSelectionAskHider(fn) {
   askHider = typeof fn === 'function' ? fn : null;
 }
+/** @param {(() => void)|null} fn */
+export function registerSelectionAskRestorer(fn) {
+  askRestorer = typeof fn === 'function' ? fn : null;
+}
+
+/** 菜单在场时选区动作不重开圆钮（selectionAsk.scheduleAnchor 读面）。 */
+export function isSelectionMenuOpen() {
+  return menuOpen;
+}
 
 /**
- * 菜单打开时清掉系统选区并收起选区 Ask 按钮（作者实拍：菜单与解释圆钮重叠 +
- * 气泡保留系统蓝色选区）。清选区会触发 selectionchange → scheduleAnchor 再收一次。
+ * 菜单打开前：保留系统选区高亮（作者令 2026-12-15：不再清选区），只收起解释
+ * 圆钮，避免与菜单同屏重叠。返回 token 供 onClose 归还；后续再开菜单会递增 token
+ * 使旧 close 的回调失效。
+ */
+export function hideSelectionAskForMenu() {
+  menuOpen = true;
+  const token = ++menuToken;
+  try { askHider?.(); } catch { /* noop */ }
+  return token;
+}
+
+/**
+ * 菜单关闭后：按**当前选区**恢复解释圆钮（点外/返回关闭时选区仍在 ⇒ 圆钮回来；
+ * 点了菜单项则调用方已 clearSelectionForMenu，选区已散 ⇒ 圆钮保持收起）。
+ * 微任务延后一拍：选项点击路径是 hidePopupMenu() 后才跑 item.onClick，需等它
+ * 同步清完选区再判断，避免圆钮闪一下。
+ */
+export function restoreSelectionAskAfterMenu(token) {
+  queueMicrotask(() => {
+    if (token !== menuToken) return;
+    menuOpen = false;
+    try { askRestorer?.(); } catch { /* noop */ }
+  });
+}
+
+/**
+ * 点了菜单项之后再清系统选区并收起圆钮（与原菜单打开前清选区同效；选区快照已在
+ * 菜单弹出前捕获，复制/解释照旧取快照）。
  */
 export function clearSelectionForMenu() {
   try { askHider?.(); } catch { /* noop */ }

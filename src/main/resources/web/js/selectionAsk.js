@@ -35,7 +35,7 @@ import { createAskPanel } from './askPanel.js';
 import {
   selectionSpan, rowRoleOf, bodyBubbleOf, coveredRows,
   mergedSelectionSnapshot, selectionSegments, selectionSnapshot,
-  registerSelectionAskHider,
+  registerSelectionAskHider, registerSelectionAskRestorer, isSelectionMenuOpen,
 } from './selectionMenu.js';
 export { MAX_MERGE_MESSAGES, mergedSelectionSnapshot, selectionSegments, selectionSnapshot } from './selectionMenu.js';
 // 回答词条化（设计正本 §5 G4/G5）：钩子在本模块注入，实现由 viewers/markdown.js
@@ -661,12 +661,16 @@ function hideAnchor() {
   anchorSpan = null;
 }
 
-// selectionMenu.clearSelectionForMenu（菜单打开前收圆钮）经本回调收起圆钮并复位按压态。
+// selectionMenu.hideSelectionAskForMenu（菜单打开前只收圆钮、保留选区高亮）经本
+// 回调收起圆钮并复位按压态；菜单因点外/返回关闭后由 restorer 按当前选区重锚。
 registerSelectionAskHider(() => {
   hideAnchor();
   pressingAnchor = false;
   pressedSpan = null;
   if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = 0; }
+});
+registerSelectionAskRestorer(() => {
+  scheduleAnchor();
 });
 
 /** 行的可见正文气泡（避开主会话显示档的空壳 `.nf-main-filtered`）。 */
@@ -1323,9 +1327,11 @@ function explainNode() {
 
 function scheduleAnchor() {
   // 无选区 ⇒ 收起（按钮按需惰性创建：首次选区即 ensureAnchor）；对话框开着时选区
-  // 动作不重开按钮（避免与对话框抢焦点）。按下过程中不收起（防触控/鼠标点击前 selectionchange 提前隐藏导致 click 不触发）。
+  // 动作不重开按钮（避免与对话框抢焦点）；菜单在场时选区高亮保留但圆钮不得在
+  // 菜单下方重新露出（按当前选区重锚由菜单 close 后的 restorer 触发）。
+  // 按下过程中不收起（防触控/鼠标点击前 selectionchange 提前隐藏导致 click 不触发）。
   if (pressingAnchor) return;
-  if (isSelectionAskOpen()) { hideAnchor(); return; }
+  if (isSelectionMenuOpen() || isSelectionAskOpen()) { hideAnchor(); return; }
   const cur = selectionSpan();
   if (!cur) { hideAnchor(); return; }
   placeAnchor(cur);

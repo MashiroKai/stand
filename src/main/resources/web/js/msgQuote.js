@@ -45,7 +45,8 @@ import { enterPrimaryMultiSelect } from './messageSelect.js';
 import { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS } from './quoteConstants.js';
 import { copyToClipboard } from './clipboard.js';
 import {
-  captureSelectionForMenu, clearSelectionForMenu, selectionCoversRow,
+  captureSelectionForMenu, clearSelectionForMenu, hideSelectionAskForMenu,
+  restoreSelectionAskAfterMenu, selectionCoversRow,
 } from './selectionMenu.js';
 export { MAX_PENDING_QUOTES, SELECTION_CONTEXT_CHARS };
 // 循环门禁修复批（2026-11-04）：本模块只要**模型**（makeReference = 行描述符 →
@@ -737,12 +738,26 @@ export function openQuoteMenuForRow(rowEl, x, y, targetEl = null) {
     });
   }
   if (items.length === 0) return false;
-  // 菜单即将出现：清系统选区 + 收起选区 Ask 圆钮（三条可见层不再叠在一条气泡上）。
-  clearSelectionForMenu();
+  // 菜单即将出现：保留系统选区高亮，只收起解释圆钮（作者令 2026-12-15：菜单弹出
+  // 时蓝色选区原样留着，画面能看出选了哪段；选区快照已在上面捕获，复制/解释照旧
+  // 取快照）。点中任一菜单项后才清选区；点外/返回关菜单则选区保持、圆钮按原规则回来。
+  const menuToken = hideSelectionAskForMenu();
+  const menuOpts = { onClose: () => restoreSelectionAskAfterMenu(menuToken) };
+  const actionItems = items.map((item) => {
+    if (!item || typeof item.onClick !== 'function') return item;
+    const action = item.onClick;
+    return {
+      ...item,
+      onClick: () => {
+        clearSelectionForMenu();
+        action();
+      },
+    };
+  });
   // 手机层 = 锚定浮层（task#4749 阶段 2 · 作者令「只换消息类菜单的壳」②⑤）：
   // 锚 = 坐标命中的消息内容盒；桌面右键玻璃面板逐字不变（弹窗退场批令不回退）。
-  if (isMobileInteractionLayer()) return showAnchoredMenu(anchorElForMenu(rowEl, x, y), x, y, items);
-  showPopupMenu(x, y, items);
+  if (isMobileInteractionLayer()) return showAnchoredMenu(anchorElForMenu(rowEl, x, y), x, y, actionItems, menuOpts);
+  showPopupMenu(x, y, actionItems, menuOpts);
   return true;
 }
 
