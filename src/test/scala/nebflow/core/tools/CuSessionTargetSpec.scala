@@ -219,6 +219,46 @@ class CuSessionTargetSpec extends CatsEffectSuite:
     yield ()
   }
 
+  test("bot 会话 live 形态（agentDef=Nebula / role=root + botId）：登记；无 botId 的 root 与带 botId 的 subagent 不登记") {
+    val reg = new LiveSessionRegistry()
+    val fg = row("notepad", "Note", 0x30L, 9L, 300L)
+    val nebula = AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "", tools = Nil)
+    val liveBot = ToolContext(
+      projectRoot = "/tmp",
+      sessionId = Some("bot-sess-live-1"),
+      depth = 0,
+      agentDef = Some(nebula),
+      executionIdentity = Some(ToolExecutionIdentity.issue(nebula.name, "root")),
+      botId = Some("bot-123")
+    )
+    val subWithBot = ToolContext(
+      projectRoot = "/tmp",
+      sessionId = Some("sub-with-bot"),
+      depth = 1,
+      agentDef = Some(nebula),
+      executionIdentity = Some(ToolExecutionIdentity.issue(nebula.name, "subagent")),
+      botId = Some("bot-123")
+    )
+    def run(ctx: ToolContext): IO[Unit] =
+      CuSessionTarget.registerFor(
+        ctx,
+        CuSessionTarget.WindowHints(None, None),
+        listWindows = IO.pure(Right(Nil)),
+        foreground = IO.pure(Some(fg)),
+        ownerKey = IO.pure("owner-live"),
+        agentNameOf = (_, _) => IO.pure(Some("Live Bot")),
+        registry = reg,
+        isWindows = true
+      )
+    for
+      _ <- run(liveBot)
+      _ <- run(rootCtx)
+      _ <- run(subWithBot)
+      _ = assertEquals(reg.listForOwner("owner-live").map(_.identity.taskSessionId), List("bot-sess-live-1"))
+      _ = assertEquals(reg.listForOwner("owner-live").head.agentName, Some("Live Bot"))
+    yield ()
+  }
+
   test("LiveSessions.ownerKey 单公式（anchor sub → session accountSub → local）与 engineOwnerKey 装配缝") {
     assertEquals(LiveSessions.ownerKey(Some("anchor-1"), Some("acct-1")), "anchor-1")
     assertEquals(LiveSessions.ownerKey(None, Some("acct-1")), "acct-1")

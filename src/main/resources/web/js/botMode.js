@@ -3198,7 +3198,11 @@ export function syncMainSessionChrome() {
   }
   // bot / temp 现场可视批（2026-12-15 · D2）：会话级「现场」入口（BU / CU 只读）。
   // 仅 bot / temp 会话显示；按钮可点与否由 liveSessions(agentSessionId) 结果决定。
-  syncSessionLiveWatch(isSpecial ? state.activeSessionId : '', isSpecial ? kind : '', tempBgBtn);
+  // 传统主会话（无 sessionKind 的 legacy root，经默认 bot 兜底渲染）不做 bot/temp 身份，不给入口。
+  const watchExplicitKind = active && (active.sessionKind === 'bot' || active.sessionKind === 'temp') ? active.sessionKind : '';
+  const watchKind = watchExplicitKind || (isSpecial && !isLegacyRootSession(active) ? kind : '');
+  const watchAnchor = kind === 'bot' ? pillEl : tempBgBtn;
+  syncSessionLiveWatch(watchKind ? state.activeSessionId : '', watchKind, watchAnchor);
   const bgDropdownEl = document.getElementById('bg-dropdown');
   if (bgDropdownEl) {
     bgDropdownEl.classList.toggle('bg-temp-tasks', isTempSession);

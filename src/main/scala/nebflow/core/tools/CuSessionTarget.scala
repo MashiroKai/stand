@@ -51,9 +51,14 @@ object CuSessionTarget:
         titleFilter.forall(w => r.title.toLowerCase.contains(w))
       }
 
-  /** 是否应为本调用自动登记（bot / temp 身份层面）。 */
+  /**
+   * 是否应为本调用自动登记（bot / temp 身份层面）。bot 会话引擎侧沿用 Nebula
+   * agentDef（role=root）但 `botId` 在场：按 bot 会话口径同样登记；depth>0 的
+   * subagent 即使带 botId 也不登记（D4：不放开 subagent）。
+   */
   def shouldRegister(ctx: ToolContext): Boolean =
-    ctx.isTrustedTempExecution || ctx.isTrustedBotExecution
+    ctx.isTrustedTempExecution || ctx.isTrustedBotExecution ||
+      (ctx.depth == 0 && ctx.hasTrustedExecutionIdentity && ctx.botId.exists(_.trim.nonEmpty))
 
   /**
    * 登记 / 刷新本次 CU 调用的 live target。可注入面供单测覆盖（缺省 = 真实 Windows 腿 +

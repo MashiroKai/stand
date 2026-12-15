@@ -243,19 +243,25 @@ function renderMenu() {
  */
 export function syncSessionLiveWatch(sid, kind, anchorEl) {
   ensureInit();
-  if (btnEl && !btnEl.isConnected && anchorEl && anchorEl.parentNode) {
-    anchorEl.parentNode.insertBefore(btnEl, anchorEl);
-  }
   const nextSid = String(sid || '').trim();
   const nextKind = String(kind || '').trim();
   const show = !!nextSid && (nextKind === 'bot' || nextKind === 'temp');
   if (!show) {
+    if (btnEl && btnEl.isConnected) btnEl.remove();
     activeSid = '';
     activeKind = '';
     targets = [];
     stopPoll();
     syncButtonState();
     return;
+  }
+  if (btnEl && anchorEl) {
+    const inBotPill = anchorEl.classList?.contains('bot-topbar-pill');
+    if (inBotPill) {
+      if (btnEl.parentNode !== anchorEl || anchorEl.firstChild !== btnEl) anchorEl.insertBefore(btnEl, anchorEl.firstChild);
+    } else if (anchorEl.parentNode && (btnEl.parentNode !== anchorEl.parentNode || btnEl.nextSibling !== anchorEl)) {
+      anchorEl.parentNode.insertBefore(btnEl, anchorEl);
+    }
   }
   if (activeSid !== nextSid || activeKind !== nextKind) {
     activeSid = nextSid;
