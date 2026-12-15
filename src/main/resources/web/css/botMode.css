@@ -957,6 +957,28 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   padding-bottom: 84px;
 }
 
+/* 悬浮钮安全区（nf4800 追加批，panel-spec.md §3.2.3「三端防遮挡与安全区」）：
+   Bot 资料卡桌面玻璃卡壳固定不滚，滚动域收进 .bot-profile-modal-scroll；卡壳
+   底部预留带高 = 悬浮钮槽位同一对令牌（--fab-corner-bottom + --fab-size，
+   与 ui-kit.css .ui-panel-fab-bar 消费口径同源）——✓ 悬浮钮任何滚动位都压不到
+   内容，最后一行（置顶聊天）完整露出、可点。仅作用主资料卡
+   [data-profile-card="bot-profile"]，子页面板（.bot-profile-subpage-panel）与
+   手机层（.bot-subpage-scroll 既有结构）不受影响。 */
+.bot-profile-modal-frame > .bot-profile-modal[data-profile-card="bot-profile"] {
+  padding: 0 0 calc(var(--fab-corner-bottom, 16px) + var(--fab-size, 40px));
+}
+
+.bot-profile-modal-frame > .bot-profile-modal[data-profile-card="bot-profile"] > .bot-profile-modal-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 18px 内衬承接 .bot-modal 原卡壳内衬（滚动条贴卡缘不变）；64px = 滚域尾部
+     净空（原 settingsRows.css 同值口径迁移），与 scroll-padding-bottom 成对。 */
+  padding: 18px 18px 64px;
+  scroll-padding-bottom: 64px;
+}
+
 body.mobile-layer .bot-mobile-subpage[data-subpage="bot-profile"] {
   --fab-corner-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }

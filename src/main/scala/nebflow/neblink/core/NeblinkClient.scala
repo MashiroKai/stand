@@ -2184,8 +2184,9 @@ class NeblinkClient(
           )
         case Right((status, body, etag)) if status >= 200 && status < 300 =>
           CloudSyncCodec.decodePullResult(body, etag)
-        case Right((status, _, _)) =>
-          Left(s"HTTP $status")
+        // 失败原因透传（不要只剩 "HTTP 403"）：服务端错误信封里的原因进日志与既有自愈判据。
+        case Right((status, body, _)) =>
+          Left(CloudSyncCodec.describeHttpFailure(status, body))
       }
     }
 
@@ -2198,8 +2199,8 @@ class NeblinkClient(
           case Left(err) => Left(err)
           case Right((status, body, etag)) if status >= 200 && status < 300 =>
             CloudSyncCodec.decodePushResult(body, etag, items.size)
-          case Right((status, _, _)) =>
-            Left(s"HTTP $status")
+          case Right((status, body, _)) =>
+            Left(CloudSyncCodec.describeHttpFailure(status, body))
         }
       }
 

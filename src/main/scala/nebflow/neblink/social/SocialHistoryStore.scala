@@ -1492,6 +1492,105 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
     }.map(_.map(_.getOrElse(Nil)))
 
   /**
+   * 会话列表对账的**本地快照写入**（会话列表本地优先批 2026-12-14）。
+   *
+   * 与 `upsertMessages` 里那段会话 upsert 的分工：消息侧 ingest 是 `messages` 表的
+   * 属主（顺带推进会话水位），本函数只写**会话元数据**（kind / peer / title），消息
+   * 水位沿用同一「只进不退」语义（`excluded.last_message_id >= 既有` 才换）——
+   * 因此上游列表比本地消息旧时不会把水位写回去。
+   *
+   * `kind` 收口到 DDL CHECK 允许的三值（`friend|group|device`）：上游行可能缺 `kind`
+   * 或用 `grp-` 前缀裸行，直接落值会撞 CHECK 约束（整批 rollback）。
+   */
+  def upsertConversationSummaries(
+    convs: List[ConversationSummary],
+    now: Long = System.currentTimeMillis()
+  ): IO[Either[SocialStoreError, Unit]] =
+    if convs.isEmpty then IO.pure(Right(()))
+    else
+      withWrite { conn =>
+        val sql =
+          """INSERT INTO conversations(
+            |  conversation_id, kind, peer_id, title, last_message_id, last_message_at, updated_at
+            |) VALUES(?, ?, ?, ?, ?, ?, ?)
+            |ON CONFLICT(conversation_id) DO UPDATE SET
+            |  kind = excluded.kind,
+            |  peer_id = CASE WHEN excluded.peer_id <> '' THEN excluded.peer_id ELSE conversations.peer_id END,
+            |  title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE conversations.title END,
+            |  last_message_id = CASE
+            |    WHEN excluded.last_message_id IS NULL THEN conversations.last_message_id
+            |    WHEN conversations.last_message_id IS NULL OR excluded.last_message_id >= conversations.last_message_id
+            |    THEN excluded.last_message_id ELSE conversations.last_message_id END,
+            |  last_message_at = CASE
+            |    WHEN excluded.last_message_id IS NULL THEN conversations.last_message_at
+            |    WHEN conversations.last_message_id IS NULL OR excluded.last_message_id >= conversations.last_message_id
+            |    THEN excluded.last_message_at ELSE conversations.last_message_at END,
+            |  updated_at = excluded.updated_at
+            |""".stripMargin
+        val ps = conn.prepareStatement(sql)
+        try
+          convs.foreach { c =>
+            val kind = c.kind
+              .filter(k => k == "friend" || k == "group" || k == "device")
+              .getOrElse {
+                if c.conversationId.startsWith("grp-") then "group"
+                else if c.deviceId.exists(_.nonEmpty) then "device"
+                else "friend"
+              }
+            val peerId = kind match
+              case "group" => c.conversationId
+              case "device" => c.deviceId.getOrElse(c.friend.userId)
+              case _ => c.friend.userId
+            val title =
+              if c.friend.displayName.trim.nonEmpty then c.friend.displayName
+              else if c.friend.username.trim.nonEmpty then c.friend.username
+              else ""
+            ps.setString(1, c.conversationId)
+            ps.setString(2, kind)
+            ps.setString(3, peerId)
+            ps.setString(4, title)
+            c.lastMessage match
+              case Some(m) =>
+                ps.setLong(5, m.id)
+                ps.setLong(6, m.createdAt)
+              case None =>
+                ps.setNull(5, java.sql.Types.INTEGER)
+                ps.setNull(6, java.sql.Types.INTEGER)
+            ps.setLong(7, now)
+            ps.addBatch()
+          }
+          ps.executeBatch()
+          ()
+        finally ps.close()
+      }
+
+  /**
+   * 上次**成功**从上游取到会话列表的时刻（epoch ms；`None` = 本机从未同步成功）。
+   * 存 `meta` 表 ⇒ 跨重启仍可如实回答「这份本地列表有多旧」。
+   */
+  def conversationSyncedAt: IO[Either[SocialStoreError, Option[Long]]] =
+    withRead { conn =>
+      val ps = conn.prepareStatement("SELECT value FROM meta WHERE key = 'conversations_synced_at'")
+      try
+        val rs = ps.executeQuery()
+        try if rs.next() then rs.getString(1).toLongOption else None
+        finally rs.close()
+      finally ps.close()
+    }.map(_.map(_.flatten))
+
+  /** 记上次成功同步时刻（唯一写点；只在上游答复 `Right` 时调用）。 */
+  def markConversationSyncedAt(at: Long = System.currentTimeMillis()): IO[Either[SocialStoreError, Unit]] =
+    withWrite { conn =>
+      val ps =
+        conn.prepareStatement("INSERT OR REPLACE INTO meta(key, value) VALUES('conversations_synced_at', ?)")
+      try
+        ps.setString(1, at.toString)
+        ps.executeUpdate()
+        ()
+      finally ps.close()
+    }
+
+  /**
    * Local-authoritative deletion: clears conversation messages and conversation metadata
    * without any server round-trip. Keeps delivery_state watermark so already-acked messages
    * are not re-ingested on reconnect against an era-1 server.
