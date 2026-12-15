@@ -3390,7 +3390,7 @@ function renderChatModal(conv) {
       const m = chatMsgById(id);
       return m ? forwardSourceOfBubble(row, conv, m) : null;
     },
-    onForward: (sources) => { void openForwardPicker({ sources }); },
+    onForward: (sources) => { void openForwardPicker({ sources, onSent: () => exitSelection() }); },
   });
 
   // 引用态条宿主（**D2**：挂载点 = 输入条**之后** ⇒ DOM 序 header→flow→input-bar→strip，

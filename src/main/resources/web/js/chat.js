@@ -187,7 +187,7 @@ function ensureChatSelect() {
     barHost: host,
     barAnchor: inputArea,
     getSource: chatForwardSourceOfRow,
-    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources })); },
+    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources, onSent: () => ensureChatSelect().exit() })); },
   });
   registerPrimaryMessageSelect(chatSelect);
   return chatSelect;

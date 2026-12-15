@@ -361,9 +361,11 @@ export function closeForwardPicker() {
  * @param {string} [input.defaultPrompt] bot 目标的默认整理要求（空 = 通稿文案）
  * @param {Array<{name: string, summary?: string}>} [input.terms] 当前项目的术语表（随附消息）
  * @param {{name?: string, path?: string, text?: string, durationLabel?: string, speakers?: number}} [input.fileCard] 录音文稿文件卡（随转发作文件附件落对话）
+ * @param {() => void} [input.onSent] 发送成功后的宿主收口回调（多选转发自动退出多选；取消路径不调用）
  */
 export async function openForwardPicker(input) {
   closeForwardPicker();
+  const onSent = input && typeof input.onSent === 'function' ? input.onSent : null;
   pickerDefaultPrompt = input && typeof input.defaultPrompt === 'string' ? input.defaultPrompt.trim() : '';
   pickerPromptEnabled = !!pickerDefaultPrompt;
   pickerTerms = (input && Array.isArray(input.terms)) ? input.terms.filter((tm) => tm && tm.name) : [];
@@ -617,6 +619,11 @@ export async function openForwardPicker(input) {
           'success',
           { action: { label: t('forwardPicker.jumpToTarget'), onClick: () => jumpToTarget(target) } }
         );
+        // 多选转发成功后自动退出多选（作者令 2026-12-15）：统一通知弹出后由宿主
+        // 收口（清勾选 + 收选择条，等同点「退出」）；取消路径不传/不调，保持多选。
+        if (onSent) {
+          try { onSent(); } catch { /* 宿主收口失败不得把成功发送判成失败 */ }
+        }
       } catch (err) {
         cSend.disabled = false;
         cCancel.disabled = false;
