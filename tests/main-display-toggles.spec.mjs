@@ -1,36 +1,47 @@
-// Primary conversation display preferences: settings must expose independent controls.
+// Primary conversation display preferences: settings expose independent controls.
+// retire-report-block PR B（design §5）：报告面/过程面过滤退役 —— 两个开关只控制
+// 「注入消息」与「过程行（tool / thinking / bgwait / turn-header）」；
+// 所有助手文本气泡一律逐字可见、复制全文、引用取原文首行摘要。
 import { test, expect } from '@playwright/test';
 import { createSession } from '../scripts/lib/visual-harness.mjs';
+
+const TOOL_ROW = timestamp => ({
+  type: 'tool', label: 'Bash\n  (npm test)', summary: '成功', content: 'ok', isError: false,
+  input: { command: 'npm test' }, timestamp,
+});
+
+async function setDisplayPrefs(session, { blue, process }) {
+  await session.page.addInitScript(prefs => {
+    localStorage.setItem('nebflow_mainBlueMessages', prefs.blue ? '1' : '0');
+    localStorage.setItem('nebflow_mainNonReport', prefs.process ? '1' : '0');
+  }, { blue, process });
+}
 
 for (const path of ['history', 'live', 'reconnect']) {
   test(`all-off visible layers: ${path}`, async ({ browser }) => {
     const session = await createSession(browser, { width: 1280, height: 800 });
     try {
+      await setDisplayPrefs(session, { blue: false, process: false });
       await session.boot({ messages: [
         { type: 'user', text: 'own green fixture' },
         { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'injected fixture' },
       ] });
       const page = session.page;
       const ownBefore = await page.locator('#chat .bubble.user:not(.injected)').first().evaluate(el => getComputedStyle(el).backgroundColor);
-      await page.locator('#settings-btn').click();
-      await page.locator('#message-display-entry').click();
-      await page.locator('#toggle-main-blue-messages').click();
-      await page.locator('#toggle-main-non-report').click();
-      await page.locator('#settings-modal-close').click();
       if (path === 'history') {
         await page.evaluate(async () => {
           const { default: state, LS_SESSIONS_KEY } = await import('/js/state.js');
           const { restoreFromStorage } = await import('/js/persistence.js');
           localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify({ [state.activeSessionId]: [
             { type: 'ai', text: 'process one' }, { type: 'ai', text: 'process two' },
-            { type: 'ai', text: 'process exterior<report>report fixture</report>closing fixture' },
+            { type: 'ai', text: 'process exterior report fixture closing fixture' },
           ] }));
           restoreFromStorage();
         });
       } else if (path === 'live') {
         await page.evaluate(async () => {
           const chat = await import('/js/chat.js');
-          for (const text of ['process one', 'process two', 'process exterior<report>report fixture</report>closing fixture']) { chat.appendAiText(text); chat.finishAi(); }
+          for (const text of ['process one', 'process two', 'process exterior report fixture closing fixture']) { chat.appendAiText(text); chat.finishAi(); }
         });
       } else {
         await page.evaluate(async () => {
@@ -39,7 +50,7 @@ for (const path of ['history', 'live', 'reconnect']) {
           const { replayHistoryPageInitialLoad } = await import('/js/chat/historyReplay.js');
           const sid = state.activeSessionId;
           state.busySessionIds.delete(sid);
-          state.pendingRestore[sid] = { text: 'process exterior<report>report fixture</report>closing fixture' };
+          state.pendingRestore[sid] = { text: 'process exterior report fixture closing fixture' };
           replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [
             { type: 'user', text: 'own green fixture' },
             { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'injected fixture' },
@@ -54,16 +65,14 @@ for (const path of ['history', 'live', 'reconnect']) {
         const rows = [...chat.querySelectorAll(':scope > .row')];
         return {
           injected: bubbles.filter(el => el.matches('.injected') && visible(el)).length,
-          process: bubbles.filter(el => /process (one|two|exterior)|closing fixture/.test(el.innerText) && visible(el)).length,
-          hiddenRowsWithBox: rows.filter(el => (el.matches('.nf-main-no-report') || el.querySelector(':scope > .bubble.injected')) && visible(el)).length,
-          report: bubbles.filter(el => el.innerText.includes('report fixture') && visible(el)).length,
+          text: bubbles.filter(el => /process (one|two|exterior)|closing fixture/.test(el.innerText) && visible(el)).length,
+          hiddenRowsWithBox: rows.filter(el => el.querySelector(':scope > .bubble.injected') && visible(el)).length,
           own: bubbles.filter(el => el.innerText.includes('own green fixture') && !el.matches('.injected') && visible(el)).map(el => getComputedStyle(el).backgroundColor),
         };
       });
       expect(counts.injected).toBe(0);
-      expect(counts.process).toBe(0);
+      expect(counts.text).toBe(3);
       expect(counts.hiddenRowsWithBox).toBe(0);
-      expect(counts.report).toBeGreaterThan(0);
       expect(counts.own.length).toBeGreaterThan(0);
       expect(counts.own[0]).toBe(ownBefore);
       const channels = await page.evaluate(color => {
@@ -215,160 +224,137 @@ test('primary turn completion removes the status line', async ({ browser }) => {
   } finally { await session.close(); }
 });
 
-test('legacy unmarked history obeys non-report switch', async ({ browser }) => {
+test('legacy unmarked history text stays verbatim with process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot({ messages: [
       { type: 'user', text: 'question' },
       { type: 'ai', text: 'legacy private narration' },
-      { type: 'ai', text: 'legacy outside<report>legacy visible report</report>' },
+      { type: 'ai', text: 'legacy outside legacy visible report' },
     ] });
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
-    await expect(session.page.locator('#chat')).not.toContainText('legacy private narration', { useInnerText: true });
-    await expect(session.page.locator('#chat')).not.toContainText('legacy outside', { useInnerText: true });
-    await expect(session.page.locator('#chat')).toContainText('legacy visible report', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('legacy private narration', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('legacy outside legacy visible report', { useInnerText: true });
   } finally { await session.close(); }
 });
 
-test('report copy excludes outside text when non-report is off', async ({ browser }) => {
+test('copy carries whole text with process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.page.addInitScript(() => {
       window.__copiedText = '';
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copiedText = text; } } });
     });
-    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', isRoot: true, text: 'outside secret<report>report only</report>', timestamp: 1795320001000 }] });
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', text: 'outside prose report only', timestamp: 1795320001000 }] });
     await session.page.locator('#chat .row.ai .msg-copy:not(.msg-quote-btn)').click();
-    expect(await session.page.evaluate(() => window.__copiedText)).toBe('report only');
+    expect(await session.page.evaluate(() => window.__copiedText)).toBe('outside prose report only');
   } finally { await session.close(); }
 });
 
-test('hidden zero-block has no quote entry; report quote excludes narration', async ({ browser }) => {
+test('every ai row keeps its quote entry and quote carries whole text', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot({ messages: [
       { type: 'user', text: 'question' },
       { type: 'ai', text: 'private zero', timestamp: 1795320001000 },
-      { type: 'ai', text: 'private prefix<report>quoted report</report>', timestamp: 1795320002000 },
+      { type: 'ai', text: 'private prefix quoted report', timestamp: 1795320002000 },
     ] });
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
     const zero = session.page.locator('#chat > .row.ai').filter({ hasText: 'private zero' });
-    await expect(zero).toBeHidden();
-    await expect(zero.locator('.msg-quote-btn')).toBeHidden();
+    await expect(zero).toBeVisible();
+    await expect(zero.locator('.msg-quote-btn')).toBeVisible();
     const report = session.page.locator('#chat > .row.ai').filter({ hasText: 'quoted report' });
+    await expect(report).toBeVisible();
     await report.locator('.msg-quote-btn').click();
     const refs = await session.page.evaluate(async () => (await import('/js/chatView.js')).activeView.pendingAttachments);
-    expect(JSON.stringify(refs)).toContain('quoted report');
-    expect(JSON.stringify(refs)).not.toContain('private prefix');
+    expect(JSON.stringify(refs)).toContain('private prefix quoted report');
+    expect(refs[0].content.fullText).toBe('private prefix quoted report');
   } finally { await session.close(); }
 });
 
-test('default-on copy preserves original report source', async ({ browser }) => {
+test('default-on copy is verbatim text', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
     await session.page.addInitScript(() => {
       window.__copiedText = '';
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.__copiedText = text; } } });
     });
-    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', isRoot: true, text: 'outside<report>report</report>', timestamp: 1795320001000 }] });
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', text: 'outside prose report prose', timestamp: 1795320001000 }] });
     await session.page.locator('#chat .row.ai .msg-copy:not(.msg-quote-btn)').click();
-    expect(await session.page.evaluate(() => window.__copiedText)).toBe('outside<report>report</report>');
+    expect(await session.page.evaluate(() => window.__copiedText)).toBe('outside prose report prose');
   } finally { await session.close(); }
 });
 
-test('default-on quote preserves existing report excerpt', async ({ browser }) => {
+test('default-on quote uses first-line excerpt of the whole text', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
-    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', text: 'outside<report>report</report>', timestamp: 1795320001000 }] });
+    await session.boot({ messages: [{ type: 'user', text: 'question' }, { type: 'ai', text: 'outside report first\nsecond line', timestamp: 1795320001000 }] });
     await session.page.locator('#chat .row.ai .msg-quote-btn').click();
     const refs = await session.page.evaluate(async () => (await import('/js/chatView.js')).activeView.pendingAttachments);
-    expect(refs[0].content.excerpt).toBe('report');
-    expect(refs[0].content.fullText).toBe('outside<report>report</report>');
+    expect(refs[0].content.excerpt).toBe('outside report first');
+    expect(refs[0].content.fullText).toBe('outside report first\nsecond line');
   } finally { await session.close(); }
 });
 
-test('live unmarked terminal narration is hidden with non-report disabled', async ({ browser }) => {
+test('live text stays verbatim with process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot({ messages: [{ type: 'user', text: 'question' }] });
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
       const chat = await import('/js/chat.js');
       chat.appendAiText('live private narration');
       chat.finishAi();
     });
-    await expect(session.page.locator('#chat')).not.toContainText('live private narration', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('live private narration', { useInnerText: true });
   } finally { await session.close(); }
 });
 
-test('live report and quote exclude exterior when non-report disabled', async ({ browser }) => {
+test('live quote carries whole text when process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot({ messages: [{ type: 'user', text: 'question' }] });
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
       const chat = await import('/js/chat.js');
-      chat.appendAiText('live outside<report>live report</report>');
+      chat.appendAiText('live outside live report');
       chat.finishAi();
     });
     const row = session.page.locator('#chat > .row.ai').filter({ hasText: 'live report' });
-    await expect(row).not.toContainText('live outside', { useInnerText: true });
+    await expect(row).toContainText('live outside', { useInnerText: true });
     await row.locator('.msg-quote-btn').click();
     const refs = await session.page.evaluate(async () => (await import('/js/chatView.js')).activeView.pendingAttachments);
-    expect(JSON.stringify(refs)).toContain('live report');
-    expect(JSON.stringify(refs)).not.toContain('live outside');
+    expect(JSON.stringify(refs)).toContain('live outside live report');
   } finally { await session.close(); }
 });
 
-test('local history filters unmarked narration and report exterior', async ({ browser }) => {
+test('local history text stays verbatim with process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot();
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
       const { default: state, LS_SESSIONS_KEY } = await import('/js/state.js');
       const { restoreFromStorage } = await import('/js/persistence.js');
       localStorage.setItem(LS_SESSIONS_KEY, JSON.stringify({ [state.activeSessionId]: [
         { type: 'ai', text: 'local hidden' },
-        { type: 'ai', text: 'local outside<report>local report</report>' },
+        { type: 'ai', text: 'local outside local report' },
       ] }));
       document.querySelector('#chat').replaceChildren();
       restoreFromStorage();
     });
-    await expect(session.page.locator('#chat')).not.toContainText('local hidden', { useInnerText: true });
-    await expect(session.page.locator('#chat')).not.toContainText('local outside', { useInnerText: true });
-    await expect(session.page.locator('#chat')).toContainText('local report', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('local hidden', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('local outside local report', { useInnerText: true });
   } finally { await session.close(); }
 });
 
-test('reconnect busy partial narration is not visible when disabled', async ({ browser }) => {
+test('reconnect busy partial buffer stays verbatim with process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot();
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
-    await session.page.evaluate(async () => {
+    const state = await session.page.evaluate(async () => {
       const { default: state } = await import('/js/state.js');
       const { activeView } = await import('/js/chatView.js');
       const { replayHistoryPageInitialLoad } = await import('/js/chat/historyReplay.js');
@@ -376,30 +362,28 @@ test('reconnect busy partial narration is not visible when disabled', async ({ b
       state.busySessionIds.add(sid);
       state.sessionTexts[sid] = 'reconnect partial private';
       replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [] }, activeView);
+      return { aiText: activeView.stream.aiText, buffered: activeView.stream.currentAiBubble?._nfText || '' };
     });
-    await expect(session.page.locator('#chat')).not.toContainText('reconnect partial private', { useInnerText: true });
+    expect(state.aiText).toBe('reconnect partial private');
+    expect(state.buffered).toBe('reconnect partial private');
   } finally { await session.close(); }
 });
 
-test('reconnect completed unmarked report excludes outside text', async ({ browser }) => {
+test('reconnect completed text stays verbatim with process switch off', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot();
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
     await session.page.evaluate(async () => {
       const { default: state } = await import('/js/state.js');
       const { activeView } = await import('/js/chatView.js');
       const { replayHistoryPageInitialLoad } = await import('/js/chat/historyReplay.js');
       const sid = state.activeSessionId;
       state.busySessionIds.delete(sid);
-      state.pendingRestore[sid] = { text: 'reconnect outside<report>reconnect report</report>' };
+      state.pendingRestore[sid] = { text: 'reconnect outside reconnect report' };
       replayHistoryPageInitialLoad({ type: 'historyPage', sessionId: sid, messages: [] }, activeView);
     });
-    await expect(session.page.locator('#chat')).toContainText('reconnect report', { useInnerText: true });
-    await expect(session.page.locator('#chat')).not.toContainText('reconnect outside', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('reconnect outside reconnect report', { useInnerText: true });
   } finally { await session.close(); }
 });
 
@@ -422,29 +406,36 @@ for (const preference of ['injected', 'process']) {
   test(`independent ${preference} visibility toggles off and on`, async ({ browser }) => {
     const session = await createSession(browser, { width: 1280, height: 800 });
     try {
+      await setDisplayPrefs(session, { blue: true, process: true });
       await session.boot({ messages: [
         { type: 'user', text: 'own message' },
         { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'event' },
-        { type: 'ai', text: 'narration unique<report>report unique</report>closing unique' },
+        TOOL_ROW(1795320000500),
+        { type: 'ai', text: 'narration unique report unique closing unique' },
       ] });
       const page = session.page, chat = page.locator('#chat');
       const injected = chat.locator('.bubble.injected');
-      const original = chat.locator('.nf-main-original').filter({ hasText: 'narration unique' });
+      const text = chat.locator('.bubble.ai').filter({ hasText: 'narration unique' });
+      const toolRow = chat.locator('.row.tool').first();
+      const toolDisplay = () => toolRow.evaluate(el => getComputedStyle(el).display);
       await expect(injected).toBeVisible();
-      await expect(original).toBeVisible();
+      await expect(text).toBeVisible();
+      expect(await toolDisplay()).not.toBe('none');
       await page.locator('#settings-btn').click();
       await page.locator('#message-display-entry').click();
       await page.locator(preference === 'injected' ? '#toggle-main-blue-messages' : '#toggle-main-non-report').click();
       await page.locator('#settings-modal-close').click();
-      if (preference === 'injected') { await expect(injected).toBeHidden(); await expect(original).toBeVisible(); }
-      else { await expect(original).toBeHidden(); await expect(injected).toBeVisible(); }
-      await expect(chat).toContainText('report unique', { useInnerText: true });
+      if (preference === 'injected') { await expect(injected).toBeHidden(); expect(await toolDisplay()).not.toBe('none'); }
+      else { expect(await toolDisplay()).toBe('none'); await expect(injected).toBeVisible(); }
+      await expect(text).toBeVisible();
+      await expect(chat).toContainText('narration unique report unique closing unique', { useInnerText: true });
       await page.locator('#settings-btn').click();
       if (await page.locator('#message-display-entry').getAttribute('aria-expanded') === 'false') await page.locator('#message-display-entry').click();
       await page.locator(preference === 'injected' ? '#toggle-main-blue-messages' : '#toggle-main-non-report').click();
       await page.locator('#settings-modal-close').click();
       await expect(injected).toBeVisible();
-      await expect(original).toBeVisible();
+      expect(await toolDisplay()).not.toBe('none');
+      await expect(text).toBeVisible();
     } finally { await session.close(); }
   });
 }
@@ -452,13 +443,18 @@ for (const preference of ['injected', 'process']) {
 test('each display switch restores its own visible history content', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: true, process: true });
     await session.boot({ messages: [
       { type: 'user', text: 'own message' },
       { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'event' },
-      { type: 'ai', text: 'process before<report>final report</report>closing note' },
+      TOOL_ROW(1795320000500),
+      { type: 'ai', text: 'process before final report closing note' },
     ] });
     const page = session.page, chat = page.locator('#chat');
+    const toolRow = chat.locator('.row.tool').first();
+    const toolDisplay = () => toolRow.evaluate(el => getComputedStyle(el).display);
     await expect(chat.locator('.bubble.injected')).toBeVisible();
+    expect(await toolDisplay()).not.toBe('none');
     await expect(chat).toContainText('process before', { useInnerText: true });
     await page.locator('#settings-btn').click();
     await page.locator('#message-display-entry').click();
@@ -466,9 +462,8 @@ test('each display switch restores its own visible history content', async ({ br
     await page.locator('#toggle-main-non-report').click();
     await page.locator('#settings-modal-close').click();
     await expect(chat.locator('.bubble.injected')).toBeHidden();
-    await expect(chat).not.toContainText('process before', { useInnerText: true });
-    await expect(chat).not.toContainText('closing note', { useInnerText: true });
-    await expect(chat).toContainText('final report', { useInnerText: true });
+    expect(await toolDisplay()).toBe('none');
+    await expect(chat).toContainText('process before final report closing note', { useInnerText: true });
     await expect(chat).toContainText('own message', { useInnerText: true });
     await page.locator('#settings-btn').click();
     if (await page.locator('#message-display-entry').getAttribute('aria-expanded') === 'false') await page.locator('#message-display-entry').click();
@@ -476,28 +471,26 @@ test('each display switch restores its own visible history content', async ({ br
     await page.locator('#toggle-main-non-report').click();
     await page.locator('#settings-modal-close').click();
     await expect(chat.locator('.bubble.injected')).toBeVisible();
-    await expect(chat).toContainText('process before', { useInnerText: true });
-    await expect(chat).toContainText('closing note', { useInnerText: true });
+    expect(await toolDisplay()).not.toBe('none');
+    await expect(chat).toContainText('process before final report closing note', { useInnerText: true });
   } finally { await session.close(); }
 });
 
-test('all off hides injected messages and root narration but keeps report', async ({ browser }) => {
+test('all off hides injected messages and process rows but keeps all text verbatim', async ({ browser }) => {
   const session = await createSession(browser, { width: 1280, height: 800 });
   try {
+    await setDisplayPrefs(session, { blue: false, process: false });
     await session.boot({ messages: [
       { type: 'user', text: 'question' },
       { type: 'user', injected: true, source: 'delegate', eventType: 'completed', sender: 'worker', text: 'injected detail' },
-      { type: 'ai', isRoot: true, text: 'secret narration' },
-      { type: 'ai', isRoot: true, text: 'outside narration<report>visible report</report>' },
+      TOOL_ROW(1795320000500),
+      { type: 'ai', text: 'secret narration' },
+      { type: 'ai', text: 'outside narration visible report' },
     ] });
-    await session.page.locator('#settings-btn').click();
-    await session.page.locator('#message-display-entry').click();
-    await session.page.locator('#toggle-main-blue-messages').click();
-    await session.page.locator('#toggle-main-non-report').click();
-    await session.page.locator('#settings-modal-close').click();
     await expect(session.page.locator('#chat .bubble.injected')).toBeHidden();
-    await expect(session.page.locator('#chat')).not.toContainText('secret narration', { useInnerText: true });
-    await expect(session.page.locator('#chat')).not.toContainText('outside narration', { useInnerText: true });
-    await expect(session.page.locator('#chat')).toContainText('visible report', { useInnerText: true });
+    expect(await session.page.locator('#chat .row.tool').first().evaluate(el => getComputedStyle(el).display)).toBe('none');
+
+    await expect(session.page.locator('#chat')).toContainText('secret narration', { useInnerText: true });
+    await expect(session.page.locator('#chat')).toContainText('outside narration visible report', { useInnerText: true });
   } finally { await session.close(); }
 });

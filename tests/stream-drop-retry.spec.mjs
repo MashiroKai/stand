@@ -172,7 +172,7 @@ async function runScenario({ emitStreamReset, screenshotPath, expectClean }) {
         let dropped = false;
         try {
           await callFakeLlmStream(LLM_PORT, (delta) => {
-            ws.send(JSON.stringify({ type: 'textDelta', sessionId: SID, delta, round: 1, block: 0, isRoot: false }));
+            ws.send(JSON.stringify({ type: 'textDelta', sessionId: SID, delta, round: 1, block: 0 }));
           });
         } catch {
           dropped = true;
@@ -189,7 +189,7 @@ async function runScenario({ emitStreamReset, screenshotPath, expectClean }) {
           }
           await sleep(150);
           await callFakeLlmStream(LLM_PORT, (delta) => {
-            ws.send(JSON.stringify({ type: 'textDelta', sessionId: SID, delta, round: 1, block: 0, isRoot: false }));
+            ws.send(JSON.stringify({ type: 'textDelta', sessionId: SID, delta, round: 1, block: 0 }));
           });
         }
         ws.send(JSON.stringify({

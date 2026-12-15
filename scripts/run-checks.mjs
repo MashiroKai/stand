@@ -58,6 +58,10 @@ export const CHECKS = [
   // 索引。判据依赖真实排版读数 ⇒ frontend 闸，不随 static 跑。
   { name: 'bgagent-popup-capsule-menus', profiles: ['frontend'], timeoutMs: 480_000,
     argv: [process.execPath, 'tests/bgagent-popup-capsule-menus.spec.mjs'] },
+  // #4891：主会话消息流 delegate 卡片横幅实时 token/diff/耗时；真实布局与 WS 帧
+  // 行为在桌面/手机、亮暗色和失焦暂停状态都验证，纳入 frontend 全量门禁。
+  { name: 'delegate-banner-live-stats', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/delegate-banner-live-stats.spec.mjs', '--workers=1'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),
@@ -147,8 +151,6 @@ export const CHECKS = [
   // `<report></report>` 后渲染出空白小气泡 + 空白 footer）。两条发射腿都判：直播
   // （textDelta/textDone ⇒ chat.js finishAi）与历史回放（historyPage ⇒ persistence.js），
   // 判据 = 真排版读数（getBoundingClientRect / getComputedStyle）⇒ frontend 闸。
-  { name: 'reply-empty-face', profiles: ['frontend'], timeoutMs: 300_000,
-    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/reply-empty-face.spec.mjs', '--workers=1'] },
   // Card 手机横向截断（作者 2026-12-12 01:45 报障，裁定「①写卡规范 + ②平台卡壳」）：
   // 卡壳把「排不下」当「裁掉」——不滚、不缩、不提示，页面还 user-scalable=no。真壳
   // 393×852 / 1280 两档 M1–M8：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡
@@ -317,6 +319,11 @@ export const CHECKS = [
   // 全屏页两形态都跑（tests/media-backdrop-close.spec.mjs）。
   { name: 'media-backdrop-close', profiles: ['frontend'], timeoutMs: 240_000,
     argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/media-backdrop-close.spec.mjs', '--workers=1'] },
+  // 图像查看统一 + 双击放大/缩小手势批（2026-12-15）：桌面左键双击 2.5×/回位、
+  // 触屏双击、单击/双指/拖动不误判、reduced-motion、以及全部图片入口打开同一个
+  // 灯箱单例（连通 Ask 面板 stopPropagation 内的图片）。
+  { name: 'unified-image-viewer-double-tap', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/unified-image-viewer-double-tap.spec.mjs', '--workers=1'] },
   nodeCheck('bubble-side', 'check-bubble-side'),
   nodeCheck('self-explaining', 'check-self-explaining'),
   nodeCheck('badge-words', 'check-badge-words'),

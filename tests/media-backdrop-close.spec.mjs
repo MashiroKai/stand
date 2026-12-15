@@ -243,16 +243,16 @@ test.describe('backdrop close after a drag — desktop', () => {
     await openStack(page);
     const lb = page.locator('.nf-lightbox.on');
 
-    // 先真放大（双击 = 2×），否则桌面鼠标腿不开平移会话。
+    // 先真放大（双击 = 2.5× 统一手势档位），否则桌面鼠标腿不开平移会话。
     await page.locator('.nf-lightbox-img').dispatchEvent('dblclick');
-    await expect(lb).toHaveAttribute('data-nf-lb-zoom', '2');
+    await expect(lb).toHaveAttribute('data-nf-lb-zoom', '2.5');
     // 真鼠标平移一段。
     await page.mouse.move(640, 450);
     await page.mouse.down();
     await page.mouse.move(700, 490, { steps: 5 });
     await page.mouse.up();
     const v = await page.evaluate(VIEW);
-    expect(v.zoom).toBe(2);
+    expect(v.zoom).toBe(2.5);
     expect(v.panX).toBe(60);
     expect(v.panY).toBe(40);
 

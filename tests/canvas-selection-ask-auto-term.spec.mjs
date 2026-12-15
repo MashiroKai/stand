@@ -481,8 +481,8 @@ test.describe('Real-app Canvas selection ask & auto glossary term', () => {
     await page.waitForTimeout(80);
     ws.send(JSON.stringify({ type: 'done', sessionId: 'sess-main', text: chatText }));
     await page.evaluate(() => {
-      document.documentElement.classList.remove('nf-hide-main-non-report');
-      document.body.classList.remove('nf-hide-main-non-report');
+      document.documentElement.classList.remove('nf-hide-main-process');
+      document.body.classList.remove('nf-hide-main-process');
     });
     await page.locator('#chat .bubble.ai').first().waitFor({ state: 'visible', timeout: 10000 });
     await page.evaluate(() => {

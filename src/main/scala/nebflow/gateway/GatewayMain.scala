@@ -751,6 +751,12 @@ object GatewayMain extends IOApp:
               // 原文件保留只读备份（回滚路径见 SoulMigration 头注）。失败不阻断
               // 启动（与上两行迁移同款纪律）。
             nebflow.core.SoulMigration.runAtBoot()
+            // retire-report-block PR B（design §7）：`<report>` 块一次性迁移——启动时
+            // 每个数据根跑一次（幂等，标记在 `.migrations/report-block-retired.json`）。
+            // 摘除围栏感知（围栏内 / 引用行 / 行内代码是正文）；先干跑记日志，再逐文件
+            // 备份进 `.migrations/report-block-retired/backup/`，原子写；之后重建召回索引。
+            // 失败不阻断启动（与上面各迁移同款纪律；失败不写标记 ⇒ 下次重试）。
+            nebflow.core.migration.ReportBlockMigration.runAtBoot()
             // LLM 日志记录（2026-09-13「默认关」批 + D-A 持久化）：启动时以
             // nebflow.json 顶层 `llmLog.enabled` 落盘值为准；**无落盘值 ⇒ 保持
             // 默认关**（`LlmLogWriter` 初值 = false）。显式改动过的值由此跨重启

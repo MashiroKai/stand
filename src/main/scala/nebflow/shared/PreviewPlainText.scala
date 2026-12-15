@@ -3,12 +3,11 @@ package nebflow.shared
 /**
  * Single-source plain-text sanitizer for session list previews (`lastPreview`).
  * Mirrors `web/js/chat/previewPlainText.js` so backend pre-truncation never slices
- * Stand tokens, `<report>`/`<details>` blocks, or Markdown syntax in half.
+ * Stand tokens, `<details>` blocks, or Markdown syntax in half. (retire-report-block
+ * PR B: the `<report>` rules are gone — a legacy marker is plain text now.)
  */
 object PreviewPlainText:
 
-  private val ReportClosed = "(?is)<report\\b[^>]*>([\\s\\S]*?)</report>".r
-  private val ReportTag = "(?is)</?report\\b[^>]*>".r
   private val DetailsClosed = "(?is)<details\\b[^>]*>[\\s\\S]*?</details>".r
   private val DetailsUnclosed = "(?is)<details\\b[^>]*>[\\s\\S]*$".r
 
@@ -96,13 +95,7 @@ object PreviewPlainText:
     else
       var out = text
 
-      // 1. Prefer <report>...</report> body when present
-      val reportBodies = ReportClosed.findAllMatchIn(out).map(_.group(1).trim).filter(_.nonEmpty).toList
-      out =
-        if reportBodies.nonEmpty then reportBodies.mkString(" ")
-        else ReportTag.replaceAllIn(out, " ")
-
-      // 2. Strip <details>...</details>
+      // 1. Strip <details>...</details> (retire-report-block PR B: no report rules)
       out = DetailsClosed.replaceAllIn(out, " ")
       out = DetailsUnclosed.replaceAllIn(out, " ")
 

@@ -176,15 +176,16 @@ object DelegateTool extends Tool:
   /**
    * delegate brief 装配单点（sleep-poll 禁令批 C 段抽纯函数——spec 判红锚）。
    * 布局：工作座行（+ 绑定行）→ reset 警示行（D12-b）→ 终态语义行
-   * （[[BriefReportLine]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
-   * worktree/tmp 落点批 2026-11-19）→ 等待纪律铁律（[[Defaults.NoSleepPollRule]]）→
-   * 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，stand-plugins 批）→
-   * 空行 → 任务全文（→ 插件注入块）。
+   * （[[BriefReportLine]]）→ 终态契约（[[Defaults.FinishRule]]）→ 执行面等待纪律
+   * （[[Defaults.ExecutorWaitingRule]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
+   * worktree/tmp 落点批 2026-11-19）→ 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，
+   * stand-plugins 批）→ 空行 → 任务全文（→ 插件注入块）。
    *
    * retire-report-block PR A（作者裁定 2026-12-14 21:14/21:24）：后台三面的
-   * `OutputBlockRule` 注入（delegate / 节点 / subagent）整体删除——执行面不再产出
-   * `<report>` 块，收口改由 `Finish` 工具承担；`NoSleepPollRule` 换成执行面专用的
+   * report 块纪律注入（delegate / 节点 / subagent）整体删除——执行面不再产出
+   * `<report>` 块，收口改由 `Finish` 工具承担；执行面的等待纪律改引
    * [[Defaults.ExecutorWaitingRule]]（在飞的活必须在回合内 bgwait 等完）。
+   * PR B 删除旧等待铁律常量本身（零注入点，不反向注入 root / temp）。
    * 铁律置于任务正文之前：单 turn 会话的第一屏即见（747cd36a 形态的启动面
    * 防线——与其在长轮询后靠 LoopGuard 兜底，不如开局立规）。
    *
@@ -1576,9 +1577,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         projectBinding = projectBinding
       )
       // brief：工作座行 + 终态语义行（[[BriefReportLine]]，来源拆分批上提为公开
-      // 常量以便判据门钉住）+ sleep-poll 禁令批 C 段：等待纪律铁律
-      // （Defaults.NoSleepPollRule 单点文本）。装配单点 = [[assembleBrief]]（spec
-      // 判红锚）。
+      // 常量以便判据门钉住）+ 执行面等待纪律（[[Defaults.ExecutorWaitingRule]] 单点
+      // 文本）。装配单点 = [[assembleBrief]]（spec 判红锚）。
       val reportLine = BriefReportLine
       // 设备项目 workspace 行（跨设备批）：真实工作区在设备本盘——行里给设备盘
       // 路径 + 默认路由语义（本机座位 = brain 根仅是引擎侧锚点，非项目文件）。

@@ -52,7 +52,7 @@ class NodeSeedOutputContractSpec extends FunSuite:
   private def contentLines: List[String] =
     promptText.split("\n", -1).toList.filterNot(_.trim.startsWith("<!--"))
 
-  test("执行 agent 代码级 prompt 首内容行 = 节点身份句（末条输出 = 自身交付物；五要素 Report 段在位）"):
+  test("执行 agent 代码级 prompt 首内容行 = 节点身份句（末条输出 = 自身交付物；五要素 Finish 报告段在位）"):
     val firstContent = contentLines
       .dropWhile(_.trim.isEmpty)
       .headOption
@@ -62,7 +62,7 @@ class NodeSeedOutputContractSpec extends FunSuite:
     assert(firstContent.startsWith("You are a Stand delegate"), s"首内容行语域被改：${firstContent.take(80)}")
     val text = promptText
     assert(text.contains("your final assistant text IS the deliverable"), "交付物身份句在位（node deliverable semantics）")
-    assert(text.contains("## Report (your final text)"), "五要素 Report 段在位（single-track evidence block）")
+    assert(text.contains("## Report (the Finish summary)"), "五要素 Finish 报告段在位（report block 已退役）")
     assert(!text.contains("Deliver in two parts"), "dual-track 体例已退役（防复活）")
     // 退役体例零复活（零出现）
     assertEquals(contentLines.count(_.contains("Deliver in two parts")), 0, "dual-track 体例已退役（任何行零出现，防复活）")

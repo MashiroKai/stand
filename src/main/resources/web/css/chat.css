@@ -1513,34 +1513,6 @@
 /* 零正文终轮行（footer-leak 批 2026-11-22）：无正文的 AI 终轮只余徽章，整行收起——
    不留空泡壳、不留行距空白、不上胶囊。DOM 保留（turnGroup 读 terminal/nfPhrase）。 */
 .row.row-empty-final { display: none; }
-/* footer 只跟「回复内容」走（作者令 2026-11-23「没有回复的内容，不用footer」）：
-   root 零块气泡（data-nf-zero-output ＝ 无 report 块的过程叙述，已折进角标）所在行
-   不渲染消息 footer（时间/复制键）——无回复内容的回合（纯过程 / 零块 / 折叠）整枚
-   不显 footer，点开角标看过程也不出现。DOM 保留（turnGroup 仍读 .duration-badge 的
-   phrase / data-ts 判 done）；有 report 块的消息（data-nf-output）不受影响，混合回合
-   只在其 report 块消息上保留 footer。 */
-#chat .row:has(> .bubble[data-nf-zero-output]) > .duration-badge { display: none; }
-/* footer-leak 二批（2026-12-01 作者 16:11「现在还是有footer泄露，可能是你那些没有
-   report块包裹的消息，也输出了footer」）：root report 面**盖面后可见内容为零**的行
-   ——空 `<report></report>`、纯空白、仅含被移除的 nf-human-details 过程块
-   （outputTag.applyOutputFace 单点盖 `data-nf-empty-output`，五条渲染腿同戳）。
-   整行收起 = 同 .row-empty-final 口径：不渲染 footer、不留空行与游离时间戳。
-   DOM 保留（turnGroup 仍读 terminal / nfPhrase / data-ts，角标照旧）。 */
-#chat .row:has(> .bubble[data-nf-empty-output]) { display: none; }
-/* ═══ 行级收起戳（2026-12-13 修复批，作者 12:12 实拍「空白小气泡 + 空白 footer」）═══
-   上两条 `:has(> …)` 判据要求气泡是 `.row` 的**直接**子元素、且在 `#chat` 内——历史
-   分页面（`.history-page`）与任何中间包一层的渲染腿都漏判，空块行于是照旧留一枚
-   空白 footer。`outputTag` 的面盖章点现在同时给**行**打标（markZeroBlockFace /
-   applyOutputFace 单点），选择器不再依赖层级与容器身份：
-     · data-nf-empty-row ＝ 面渲染后**无任何可见内容** ⇒ 整行收起（气泡、footer、
-       行距、游离时间戳一概不显；DOM 保留，角标照旧可展开）；
-     · data-nf-zero-row  ＝ root 零块过程叙述（已折进角标）⇒ 不显 footer，气泡由
-       `hidden` 折起，点开角标看原文。
-   bot/temp 对话型会话的复原档在 botMode.css 同批登记。 */
-.row[data-nf-empty-row],
-.row:has(> .bubble[data-nf-empty-row]) { display: none; }
-.row[data-nf-zero-row] > .duration-badge,
-.row:has(> .bubble[data-nf-zero-row]) > .duration-badge { display: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- Message copy button ----------
@@ -1694,48 +1666,20 @@
 /* BU 按需围观入口批 · 支4 / 二期 F4：接管请求 Pop 文件卡行豁免于隐藏开关（.takeover-card）。 */
 .nf-hide-main-blue #chat > .row:has(> .bubble.injected:not(.schedule-card):not(.nf-handoff-mini-wrap)):not(:has(.takeover-card)),
 .nf-hide-main-blue #chat .row.nf-main-injected:not(:has(.takeover-card)) { display: none; }
-/* procleak 批（2026-12-01，作者报障「开关已关仍泄露」）：同一 `>` 直子项判据
-   在**补页容器**（.history-page）与初载重放腿上不命中 —— 补页把整页行装进容器
-   后 `.row` 不再是 #chat 直子，零块戳行与无块行照显（实测 h≈43 徽标泄露）。
-   结构判据保留为直子形态兜底，容器形态由无 `>` 的后代选择器覆盖。 */
-.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-output]),
-.nf-hide-main-non-report #chat .row.nf-main-no-report { display: none; }
-/* 主窗零块角标批（作者裁定 2026-12-14「主窗零块角标可点开」）：角标展开 ⇒ 零块行
-   回显——上一条收起规则的展开态豁免（展开戳双形态：行侧键 + 气泡侧 `:has`，同
-   1540-1543 口径；本条紧随其后同特异性 ⇒ 展开态胜）。setZeroBlockExpanded 收回
-   即摘戳，行回收起档；footer 仍不显（1522/1542 口径不动）。 */
-.nf-hide-main-non-report #chat .row[data-nf-zero-expanded],
-.nf-hide-main-non-report #chat .row:has(> .bubble[data-nf-zero-expanded]) { display: flex; }
-/* procleak 批（2026-12-01）修2：过程行门控 —— 失败轮平铺（failTurn 剥
-   nf-tucked）与补页/回放腿现形的思考/工具行，开关关闭下一并不可见。 */
-.nf-hide-main-non-report #chat .row.ai.thinking-row,
-.nf-hide-main-non-report #chat .row.tool,
-.nf-hide-main-non-report #chat .row.bgwait-group { display: none; }
-/* procleak 批（2026-12-01）修3 v2 —— 作者裁定「仅关闭态：单行流式时显示、
-   结束后不显示」：live `.nf-workline` 单行（workline.js 2026-10-03 demo 设计）
-   是流式状态行，开关关闭下保留显示（9e28cb5ca 的直子项门回退，33372c02e spec
-   presence 语义保留）；终态 turn-header（过程行唯一展开开关，turnGroup.js
-   aria-expanded）在关闭态隐藏 —— 思考/工具行保持折叠，汇报正文不受影响。
-   后代选择器不带 `>`：turn-header 在补页容器 .history-page 与初载重放腿上
-   也要命中（修1 的直子项绕过口教训）。 */
-.nf-hide-main-non-report #chat .turn-header { display: none; }
-/* 零块角标隐藏档口径（作者裁定 2026-12-14 续令：设置「过程不可见」时零块角标也
-   不出现）：hiding 档下 turn-header 一律隐藏，零块角标不再豁免 —— 零块轮的展开
-   入口随档收起，要看零块原文去设置里打开过程可见。turnGroup 侧照常盖章/绑
-   toggle（无档依赖，data-nf-zero-badge 标保留），过程可见档下角标行为与从前
-   一致；搜索揭示（下方 nf-search-reveal 族）是另一条既有口径，不动。 */
-#chat .nf-main-filtered { display: none; }
-.nf-hide-main-non-report #chat .nf-main-filtered { display: block; }
-.nf-hide-main-non-report #chat .nf-main-original { display: none; }
-/* 搜索跳转临时揭示（2026-12-08）：nf-hide-main-non-report 开启时，仅对命中行做临时揭示，
-   不影响其他非报告行与全局开关。 */
-.nf-hide-main-non-report #chat .row.nf-search-reveal,
-.nf-hide-main-non-report #chat .row.nf-search-reveal.nf-main-no-report,
-.nf-hide-main-non-report #chat .row.nf-search-reveal:has(> .bubble[data-nf-zero-output]),
-.nf-hide-main-non-report #chat .row.ai.thinking-row.nf-search-reveal,
-.nf-hide-main-non-report #chat .row.tool.nf-search-reveal { display: flex; }
-.nf-hide-main-non-report #chat .row.nf-search-reveal .nf-main-filtered { display: none; }
-.nf-hide-main-non-report #chat .row.nf-search-reveal .nf-main-original { display: block; }
+/* ══ 过程行显隐档（retire-report-block PR B，design §5/§6）══════════════════════
+   设置「过程不可见」= html.nf-hide-main-process（原 nf-hide-main-non-report）。
+   本档只碰**过程行**（思考 / 工具 / 后台等待）与 turn-header；任何文本气泡、
+   任何 assistant 正文都不再被本档隐藏（report 面 / dual face / 零块戳已整体退役）。
+   补页容器 .history-page 与初载重放腿同样命中（不带 `>` 的后代选择器）。 */
+.nf-hide-main-process #chat .row.ai.thinking-row,
+.nf-hide-main-process #chat .row.tool,
+.nf-hide-main-process #chat .row.bgwait-group { display: none; }
+/* 终态 turn-header（过程行唯一展开开关）：关闭态隐藏；live .nf-workline 单行保留。 */
+.nf-hide-main-process #chat .turn-header { display: none; }
+/* 搜索跳转临时揭示（2026-12-08）：命中行在关闭档下临时回显。 */
+.nf-hide-main-process #chat .row.nf-search-reveal,
+.nf-hide-main-process #chat .row.ai.thinking-row.nf-search-reveal,
+.nf-hide-main-process #chat .row.tool.nf-search-reveal { display: flex; }
 
 .bubble.injected {
   color: var(--color-text);
@@ -6323,6 +6267,57 @@ body.nf-stack-dragging {
 /* Expanded media retain their own aspect ratios and can be narrower than the
    stack column. Anchor each user card (and its footer) to the bubble edge. */
 .row.pop-artifact.user .pop-expanded-card { align-items: flex-end; }
+
+/* ── 展开态：图片卡整宽展示 + 「收起」落栈底右下角（两端同套，2026-12-15 作者令）──
+   作者原话（14:00 网页控制台）：「关于这个叠卡，因为我想要图片展开时以最大尺寸
+   展示，所以希望它在叠卡视角时保持不变；但展开时，收起按钮应该放到底部的右下角，
+   这样就不会挡住图片的横向展宽，让每张图片能够以最大的宽度来展示」。
+   16:56 作者加裁（「桌面也改成整宽（推荐）」）：同一套布局手机层与桌面共用——不另造
+   第二套样式，不加 `body.mobile-layer` 作用域；两端的窄屏差异只剩 mobileLayer.css
+   既有的 `body.mobile-layer .ds-media-stack__pill` 行高档（不动）。
+   · 仅展开态 `:has(> .pop-expand-view.show)` 命中 ⇒ 叠卡（收起）视角的位置/外观/
+     交互逐字不变（收起后选择器失配，回到 [展开 N 钮 | 叠卡脸] 既有横排）。
+   · 范围 = 消息卡区 `.pop-group` 内的叠卡（主会话 Pop 交付行 / 用户媒体行 +
+     会话窗同族）；提问卡（`.option-media-stack`）不在 `.pop-group` 内，不受影响。
+   · 展开态：卡区与叠卡容器放到消息内容区整宽（手机 16px 留白 / 桌面 482px 内容区
+     口径各自沿用宿主既有 padding）；展开列占满整宽；每张媒体层 `width:100%`
+     并沿组件已写入的内联 `aspect-ratio` 定高（own-ratio 不裁切）⇒ 图片以可用
+     最大宽度展示，不再给「收起」让出右侧一列。
+   · 「收起」胶囊本体/材质/字档/触达高度一律不新造（沿用 `.ds-media-stack__pill`
+     既有控件 + mobileLayer.css 既有 `body.mobile-layer .ds-media-stack__pill`
+     行高档），只改布局：栈底独立一行、右对齐（`align-self:flex-end`），与图片
+     零重叠；`margin:0` 覆盖两端既有侧列间距（`.row.pop-artifact… > .pill` 的 32px、
+     `.row.pop-artifact.user … > .pill` 的 margin-right 32px、friends 同值镜像）。 */
+.row.pop-artifact:has(.pop-expand-view.show),
+.row.fm-msg:has(.pop-expand-view.show) {
+  width: 100%;
+  max-width: 100%;
+  align-items: stretch;
+}
+/* 选择器带 `> .pop-stack-area > .pop-expand-view.show`（0,4,0）⇒ 稳压
+   `.row.user-media .pop-group { max-width: 80% }`（0,3,0，文件后段）与 friends 同族档。 */
+.pop-group:has(> .pop-stack-area > .pop-expand-view.show) {
+  max-width: 100%;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) {
+  width: 100%;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view {
+  width: 100%;
+  order: 1;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view .media-layer {
+  width: 100% !important;
+  max-width: 100%;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pill {
+  order: 2;
+  align-self: flex-end;
+  margin: 0;
+}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    attach-bubble-unify (2026-10-20 author ruling 「用户发送附件与气泡设计语言统一

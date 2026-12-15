@@ -497,8 +497,7 @@ object UiMessage:
      * 先例同款条件编码 ⇒ 旧 `.ui.json` 行字节形态与旧读法逐字不变；解码宽松
      * 回落 None，新增可选键绝不改变任何既有行的可解析性）。
      */
-    terminal: Option[Boolean] = None,
-    isRoot: Option[Boolean] = None
+    terminal: Option[Boolean] = None
   ) extends UiMessage:
     val typeName = "ai"
 
@@ -723,7 +722,7 @@ object UiMessage:
       // （缺席即不落键 ⇒ 无标记行与旧字节形态逐字相同）。
       val withTerminal =
         if m.terminal.contains(true) then withTs.deepMerge(Json.obj("terminal" -> true.asJson)) else withTs
-      m.isRoot.fold(withTerminal)(root => withTerminal.deepMerge(Json.obj("isRoot" -> root.asJson)))
+      withTerminal
     case m: Tool =>
       val base = Json.obj(
         "type" -> "tool".asJson,
@@ -882,8 +881,7 @@ object UiMessage:
           // replay-terminal 批：轮终态标记（旧行无本键 ⇒ None；形态不合同样回落
           // None —— 宽松透传，新增可选键绝不改变任何既有行的可解析性）
           terminal <- cursor.downField("terminal").as[Option[Boolean]]
-          isRoot <- cursor.downField("isRoot").as[Option[Boolean]]
-        yield Ai(text, durationMs, model, thinking, timestamp.getOrElse(0L), terminal, isRoot)
+        yield Ai(text, durationMs, model, thinking, timestamp.getOrElse(0L), terminal)
       case "tool" =>
         for
           label <- cursor.downField("label").as[String]

@@ -181,8 +181,8 @@ class SubagentWritableSpec extends CatsEffectSuite:
         toolNames = reqs.head.tools.getOrElse(Nil).map(_.name).toSet
         _ = assertEquals(
           toolNames,
-          Set("Read", "Edit", "Bash"),
-          "one-way tightening must intersect with parentAllowedTools"
+          Set("Read", "Edit", "Bash", FinishTool.name),
+          "one-way tightening must intersect with parentAllowedTools; Finish is the executor terminal channel appended after intersection"
         )
       yield ()
     }
@@ -389,9 +389,11 @@ class SubagentWritableSpec extends CatsEffectSuite:
           _ = assert(out.isRight, s"maxTurns run failed: $out")
           _ = assert(out.toOption.get.contains("forced summary at maxTurns"))
           reqs = captured.values.flatten.toList
-          _ = assertEquals(reqs.size, 2)
+          // 首轮工具调用 + maxTurns 文本轮 + 收尾无 Finish 提醒轮（AF-SCN-007 语义，提醒只发一次）
+          _ = assertEquals(reqs.size, 3)
           _ = assert(reqs.head.tools.getOrElse(Nil).nonEmpty, "turn 1 should have tools")
           _ = assertEquals(reqs(1).tools, Some(Nil), "turn 2 (>= maxTurns=2) must strip all tools")
+          _ = assertEquals(reqs(2).tools, Some(Nil), "reminder turn stays tool-stripped")
         yield ()
       }).guarantee(IO {
       if prevProp == null then System.clearProperty("nebflow.subagent.workerMaxTurns")

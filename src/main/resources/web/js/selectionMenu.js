@@ -26,10 +26,8 @@ function msgIdOf(row) {
 }
 
 /**
- * 行的**正文气泡**（一条 row 可能挂多枚 `.bubble`：主会话显示档批的
- * `.nf-main-filtered`（空壳）+ `.nf-main-original`（正文）就是一对）。按「先命中
- * 选区所在气泡，其次取有正文的那一枚」定，不写死取第一枚 —— 取第一枚在显示档打开时
- * 会拿到空壳，分段正文整条丢失（合并 Ask 少一条来源）。
+ * 行的**正文气泡**（一条 row 可能挂多枚 `.bubble`；dual face 已随 retire-report-block
+ * PR B 退役，此处仍按「先命中选区所在气泡，其次取有正文的那一枚」定，不写死取第一枚）。
  */
 export function bodyBubbleOf(row, range) {
   if (!row || !row.querySelectorAll) return null;

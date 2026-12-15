@@ -669,64 +669,9 @@ body.mobile-layer .mh-idhead .bot-header-avatar svg:not(.bot-avatar-svg) {
   display: none !important;
 }
 
-/* Bot & temp sessions are conversational — never hide non-<report> assistant bubbles.
-   🔴 2026-12-13 二批：`display:flex !important` 会压掉 chat.css 的行级收起戳
-   （`.row[data-nf-empty-row]{display:none}` 没有 !important）——而「bot 壳」并不等于
-   「非纪律面」：真机主会话就是 bot-default 绑定会话（bot 模式），空 `<report></report>`
-   的整行收起正被这条规则强行掀开（空白气泡 + 空白 footer 的 CSS 一半根因）。故豁免
-   带收起戳的行：壳类型的复原档只管**未盖戳**的行。
-   🔴 2026-12-14 续令缺陷修复（作者令：在飞 temp/根会话切走再切回漏灰色「思考过程」
-   气泡）：`.row.ai` 复原再豁 `:not(.thinking-row)`——思考行是过程行，过程不可见档
-   （chat.css `.nf-hide-main-non-report #chat .row.ai.thinking-row{display:none}`，无
-   !important）此前被本条 `display:flex !important` 压过，在飞重放腿（sidebar
-   resetChatForActiveSession / historyReplay 种思考缓冲）切回即现灰泡。并列的
-   `.row.nf-main-no-report` 选择器不涉思考行（该行级键只落非纪律面无块行），不动。 */
-#main[data-session-kind="bot"] #chat .row.ai:not([data-nf-empty-row]):not(.thinking-row),
-#main[data-session-kind="bot"] #chat .row.nf-main-no-report {
-  display: flex !important;
-}
-
-/* 🔴 2026-12-14 三批（作者裁定：temp 的显示面与根会话完全同口径）：temp 会话从此
-   走 isReportDisciplineFace 纪律面，行会带上零块/空面行戳——戳与 chat.css 同批口径
-   **双形态**（2026-12-13 修复批先例）：行侧键 `data-nf-*-row` + 气泡侧键（延迟升级腿
-   在 appendChild 前盖面，行键以 `:has(> .bubble[…])` 形式存活）。temp 复原档在 bot 档
-   豁免的基础上**再豁免零块/空面戳**（两种形态都豁）：零块行与空块对在缺省「隐藏过程
-   文本」档下由 chat.css 整行收起（与根会话同口径），这里的 !important 不得再把它掀开。
-   未盖戳的行（非根 temp 的自由面）照旧复原。
-   🔴 2026-12-14 续令缺陷修复（同 bot 档）：再豁 `:not(.thinking-row)`——思考行归
-   chat.css 的过程行门控（过程不可见档 display:none），壳复原不得强行掀开。 */
-#main[data-session-kind="temp"] #chat .row.ai:not([data-nf-empty-row]):not([data-nf-zero-row]):not(:has(> .bubble[data-nf-empty-row])):not(:has(> .bubble[data-nf-zero-row])):not(.thinking-row),
-#main[data-session-kind="temp"] #chat .row.nf-main-no-report {
-  display: flex !important;
-}
-
-/* 面戳复原档已删除（2026-12-13 二批，删净优先）：
-   以下四条规则原本给「bot/temp 会话」复原被 `<report>` 纪律收起的行——
-     · `.row:has(> .bubble[data-nf-zero-output])` / `[data-nf-empty-output]` 的行壳复原；
-     · 同两族的 footer（`.duration-badge`）复原；
-     · `.bubble.ai[data-nf-zero-output]{display:block !important}`（连 `hidden` 一起掀开）。
-   但戳只会落在**纪律面**上，而壳类型从不是身份判据（bot 绑定的根会话 = 真机主会话 =
-   纪律面，见 outputTag.isReportDisciplineFace 二批头注；2026-12-14 三批起根 Agent 的
-   temp 会话同口径、行同样带戳）⇒ 复原无对象；反过来，带戳的壳根会话行又被这些
-   !important 强行掀开，正是本批要修的症状。未盖戳的行由上方两段规则保持既有可见性，
-   零行为变化。 */
-
-#main[data-session-kind="bot"] #chat .nf-main-original {
-  display: block !important;
-}
-
-/* temp 档（三批收窄）：原文泡复原只作用在**未盖纪律戳**的行（行侧键与气泡侧键
-   双形态同豁，见上段头注）——盖了戳的行即使（回归事故里）带出 .nf-main-original，
-   `hidden` 折叠也不得被 !important 掀开（display:block !important 会压过 UA 的
-   [hidden]）。 */
-#main[data-session-kind="temp"] #chat .row:not([data-nf-empty-row]):not([data-nf-zero-row]):not(:has(> .bubble[data-nf-empty-row])):not(:has(> .bubble[data-nf-zero-row])) .nf-main-original {
-  display: block !important;
-}
-
-#main[data-session-kind="bot"] #chat .nf-main-filtered,
-#main[data-session-kind="temp"] #chat .nf-main-filtered {
-  display: none !important;
-}
+/* retire-report-block PR B（design §5/§6）：bot / temp 壳的「report 面复原档」整段
+   删除——没有 report 面、没有 dual face、没有零块/空面戳，也就没有任何东西需要在
+   bot / temp 壳里掀开。过程行显隐仍是 chat.css 的 nf-hide-main-process 一条规则。 */
 
 /* Mixed Bot/Temp session rows in Messages (#fm-conversations) — 消费统一 --conv-row-* 令牌 */
 .bot-conv-row {

@@ -118,7 +118,7 @@ async function bootOnboarding(page, { mobile, theme }) {
         const introText =
           '你好！我是你的默认智能体助手。\n\n在开始之前，先花几分钟完成基础设置吧。';
         const messages = [
-          { type: 'ai', text: introText, timestamp: 1700000000001, isRoot: true },
+          { type: 'ai', text: introText, timestamp: 1700000000001 },
           {
             type: 'ai',
             text: `___BOT_ONBOARDING_PROFILE___${JSON.stringify({ botId: 'bot-default', botName: bot.name })}`,

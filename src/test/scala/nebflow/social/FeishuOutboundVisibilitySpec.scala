@@ -12,21 +12,12 @@ import scala.jdk.CollectionConverters.*
 /**
  * 飞书腿「出站绝不静默」spec（社交出站 P0 批 2026-11-21，作者实证 + 铁律②）。
  *
- * 实证（作者 2026-11-21 01:50）：「飞书收不到你的消息」。canary 重启之后
- * 01:35–02:09 之间的助手回复里，**带 `<report>` 块的两轮全部到达、不带块的 5 轮
- * 一条都没到**，而 bridge 日志只有 inbound routed ——出站发送零日志、零报错。
- * 这不是连接问题（长连接、路由表、凭据都正常），而是：
+ * retire-report-block PR B（design §5/§8）：`<report>` 块闸与 `extractGated`
+ * 整体退役——用户可见面一律原文直通，出站腿不再有「无块 ⇒ 零发送」的回退面。
+ * 本 spec 钉住「出站绝不静默」在退役后的新口径：
  *
- *   主会话轮尾的 `<report>` 块闸（[[nebflow.social.outbound.OutputBlock.extractGated]]）
- *   对「无块」的回复判 `NoBlocks` ⇒ 文字腿熄灭 ⇒ **不发、也不打一行日志**。
- *
- * 本批**不动线上语义**（作者令「不要回退成发全文」逐字有效）：块闸照旧不投递
- * 块外文本。改的是**可观测性**——同一件事现在落一条 ERROR + 一条面板可见的
- * 健康 strike。本 spec 把这条边界两侧都钉住：
- *
- *   - 无块 ⇒ **零发送**（线上一字不改）**且有一条 ERROR**（不再静默）；
- *   - 有块 ⇒ 只发块内内容（既有契约）；
- *   - 非主会话 ⇒ 原文直通（既有契约，无抑制、无 ERROR）；
+ *   - 任意回复（含字面 `<report>` 记号）⇒ 原文直通（经 `OutboundText.toPlain`），
+ *     **永不静默丢弃**；
  *   - 发送失败 ⇒ ERROR 带 channel/to/code/attempt，且**永不写 msg**（零泄漏）；
  *   - 有界退避（作者令③）⇒ 恢复即停、确定性拒绝一次即止。
  *
@@ -83,7 +74,6 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
       root,
       send = send,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => rootSession),
       retryPolicy = retry
     )
 
@@ -118,7 +108,7 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
 
   // ─────────────── ① 静默丢失点：无块的主会话回复 ───────────────
 
-  test("FS-P0-1 主会话无 report 块 ⇒ 零发送（线上不变）且一条 ERROR —— 静默丢失点被堵住") {
+  test("FS-P0-1 主会话纯文本回复 ⇒ 原文直通（无块闸，永不静默丢弃）且无抑制 ERROR") {
     val root = tmpRoot()
     val rec = RecordingSend(_ => okResult)
     val p = bridge(root, rec.fn, rootSession = true)
@@ -130,31 +120,19 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
         _ <- p.onAgentEvent("s1", done("s1"))
         cs <- rec.calls.get
       yield cs).unsafeRunSync()
-      assertEquals(calls, Nil, "无块 ⇒ 一条都不发（作者令：不要回退成发全文，线上语义一字不改）")
-      val fired = errors(appender)
-      val line = fired
-        .find(_.contains("turn text suppressed"))
-        .getOrElse(fail(s"作者实证的那次静默丢失必须有 ERROR，got $fired"))
-      assert(line.contains("channel=feishu"), s"ERROR 必带渠道：$line")
-      assert(line.contains("to=oc_1"), s"ERROR 必带投递目标：$line")
-      assert(line.contains("no-report-block"), s"ERROR 必带原因：$line")
-      assert(line.contains("chars="), s"ERROR 必带被吞的文本规模：$line")
+      calls match
+        case (chat, text) :: Nil =>
+          assertEquals(chat, "oc_1")
+          assertEquals(text, "查到了，跟重启直接相关：你的端重连时一次性重放几百条链面板请求…", "原文直通")
+        case other => fail(s"应有一条直通投递，got $other")
+      assert(
+        !errors(appender).exists(_.contains("turn text suppressed")),
+        s"退役后不该再有抑制 ERROR：${errors(appender)}"
+      )
     }
-    // 面板可见性：同一条失败同时落一条通道健康 strike。
-    val health = SocialChannels
-      .channelHealth(root, FeishuBridgePlugin.Name)
-      .getOrElse(fail("面板健康面必须能看到这条丢失"))
-    val strike = health.hcursor
-      .downField("strikes")
-      .as[List[Json]]
-      .toOption
-      .getOrElse(Nil)
-      .find(_.hcursor.downField("reason").as[String].toOption.contains(FeishuBridgePlugin.ReasonOutboundSend))
-      .getOrElse(fail(s"strike 必须写入（reason=${FeishuBridgePlugin.ReasonOutboundSend}）：$health"))
-    assertEquals(strike.hcursor.downField("to").as[String].toOption, Some("oc_1"))
   }
 
-  test("FS-P0-2 有块的主会话回复照旧只发块内内容，且不产生抑制 ERROR（对照臂）") {
+  test("FS-P0-2 主会话文本里的字面 <report> 记号也原文直通（不再抽取块内）") {
     val root = tmpRoot()
     val rec = RecordingSend(_ => okResult)
     val p = bridge(root, rec.fn, rootSession = true)
@@ -162,22 +140,22 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
     withAppender { appender =>
       (for
         _ <- p.rebuildRoutes(ctx)
-        _ <- p.onAgentEvent("s1", delta("s1", "块外叙述不出站。<report>这条该到</report>"))
+        _ <- p.onAgentEvent("s1", delta("s1", "块外叙述。<report>这条该到</report>"))
         _ <- p.onAgentEvent("s1", done("s1"))
         calls <- rec.calls.get
       yield calls).unsafeRunSync() match
         case (chat, text) :: Nil =>
           assertEquals(chat, "oc_1")
-          assertEquals(text, "这条该到", "只发块内拼接（既有契约）")
-        case other => fail(s"应有且仅有一条块内投递，got $other")
+          assertEquals(text, "块外叙述。<report>这条该到</report>", "文本原样出站，不再抽取块内")
+        case other => fail(s"应有一条直通投递，got $other")
       assert(
         !errors(appender).exists(_.contains("turn text suppressed")),
-        s"有块的一轮不该报抑制：${errors(appender)}"
+        s"不该报抑制：${errors(appender)}"
       )
     }
   }
 
-  test("FS-P0-3 非主会话无块 ⇒ 原文直通（既有契约），无抑制 ERROR") {
+  test("FS-P0-3 非主会话纯文本 ⇒ 原文直通，无抑制 ERROR") {
     val root = tmpRoot()
     val rec = RecordingSend(_ => okResult)
     val p = bridge(root, rec.fn, rootSession = false)
@@ -206,7 +184,7 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
     withAppender { appender =>
       (for
         _ <- p.rebuildRoutes(ctx)
-        _ <- p.onAgentEvent("s1", delta("s1", "<report>会失败这条</report>"))
+        _ <- p.onAgentEvent("s1", delta("s1", "会失败这条"))
         _ <- p.onAgentEvent("s1", done("s1"))
       yield ()).unsafeRunSync()
       val line = errors(appender)
@@ -228,7 +206,7 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
     withAppender { appender =>
       val calls = (for
         _ <- p.rebuildRoutes(ctx)
-        _ <- p.onAgentEvent("s1", delta("s1", "<report>退避之后送达</report>"))
+        _ <- p.onAgentEvent("s1", delta("s1", "退避之后送达"))
         _ <- p.onAgentEvent("s1", done("s1"))
         cs <- rec.calls.get
       yield cs).unsafeRunSync()
@@ -250,7 +228,7 @@ class FeishuOutboundVisibilitySpec extends CatsEffectSuite:
     val ctx = RecordingCtx(List(meta("s1", Some("oc_1"))))
     val calls = (for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", delta("s1", "<report>x</report>"))
+      _ <- p.onAgentEvent("s1", delta("s1", "x"))
       _ <- p.onAgentEvent("s1", done("s1"))
       cs <- rec.calls.get
     yield cs).unsafeRunSync()

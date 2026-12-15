@@ -23,7 +23,7 @@ import java.util.UUID
  *   `staleAfter`，历史淤积条目也能进核验面；
  * - 重要度（`importance`）高者置顶，单轮最多注入 `maxItems` 条，避免历史 open 任务刷屏；
  * - **消警不绑 `<report>`**：主代理更新账本（`lastEvidenceAt` / `phase` / `nextCheckAt` / `staleAfter` /
- *   关闭或完成）即自动消警；仅需作者拍板或知情时才在 `<report>` 中汇报。
+ *   关闭或完成）即自动消警；仅需作者拍板或知情时才在回复中汇报（retire-report-block PR B：`<report>` 块已退役）。
  */
 final class TaskLedgerDueReminder(
   stateFile: os.Path,
@@ -315,7 +315,7 @@ object TaskLedgerDueReminder:
       .mkString(", ")
     val lines = summary.topAlerts.map(formatAlertLine)
     val header =
-      s"[Task Ledger Due Verification] 共 ${summary.totalCount} 条任务到达核验窗口（已合并为 1 条摘要，展示最需关注的前 ${summary.topAlerts.size} 条）；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才写 <report>："
+      s"[Task Ledger Due Verification] 共 ${summary.totalCount} 条任务到达核验窗口（已合并为 1 条摘要，展示最需关注的前 ${summary.topAlerts.size} 条）；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才在回复里说明："
     val breakdown = List(
       s"按类别汇总：$tierLine",
       s"按重要度汇总：$impLine"
@@ -331,7 +331,7 @@ object TaskLedgerDueReminder:
   def formatPayload(alerts: List[DueAlert]): String =
     val lines = alerts.map(formatAlertLine)
     (List(
-      "[Task Ledger Due Verification] 以下任务到达核验窗口；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才写 <report>："
+      "[Task Ledger Due Verification] 以下任务到达核验窗口；核验后更新 Task 账本（phase / blocker / nextAction / lastEvidenceAt / nextCheckAt / completed / closed）即自动消警，仅需作者拍板或知情时才在回复里说明："
     ) ++ lines).mkString("\n")
 
   def firingKey(alerts: List[DueAlert], nowMs: Long): String =

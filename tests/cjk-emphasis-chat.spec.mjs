@@ -116,14 +116,14 @@ try {
     const chat = document.getElementById('chat');
     chat.innerHTML = '';
     const mid = Math.floor(msg.length / 2);
-    appendAiText(msg.slice(0, mid), { isRoot: false });
-    appendAiText(msg.slice(mid), { isRoot: false });
+    appendAiText(msg.slice(0, mid), );
+    appendAiText(msg.slice(mid), );
     finishAi(900, 'gemini-4-neon');
   }, TEST_MSG);
   await sleep(800);
 
   const liveResult = await page.evaluate(() => {
-    const bubble = document.getElementById('chat').querySelector('.row.ai .bubble.ai:not(.nf-main-filtered)');
+    const bubble = document.getElementById('chat').querySelector('.row.ai .bubble.ai');
     if (!bubble) return null;
     const clone = bubble.cloneNode(true);
     // Strip code blocks, inline code, links, and math before checking for raw ** in prose
@@ -152,13 +152,13 @@ try {
   await page.evaluate(async (msg) => {
     const { restoreFromBackendHistory } = await import('/js/persistence.js');
     restoreFromBackendHistory([
-      { type: 'ai', text: msg, terminal: true, durationMs: 900, model: 'gemini-4-neon', isRoot: false, timestamp: Date.now() - 1000 },
+      { type: 'ai', text: msg, terminal: true, durationMs: 900, model: 'gemini-4-neon', timestamp: Date.now() - 1000 },
     ]);
   }, TEST_MSG);
   await sleep(600);
 
   const replayResult = await page.evaluate(() => {
-    const bubble = document.getElementById('chat').querySelector('.row.ai .bubble.ai:not(.nf-main-filtered)');
+    const bubble = document.getElementById('chat').querySelector('.row.ai .bubble.ai');
     if (!bubble) return null;
     const clone = bubble.cloneNode(true);
     clone.querySelectorAll('pre, code, a, .nf-math, .katex').forEach((el) => el.remove());

@@ -62,7 +62,7 @@ import { nfViewerSource, nfViewerSourceSync, nfCacheDrop } from './nfFileCache.j
 import {
   ZOOM_MIN, PINCH_MIN_DIST, EDGE_SWITCH_PX,
   clampZoom, axisBounds, rubber, overrun, anchorZoom, pinchView, fitDragOutcome,
-  createWheelClassifier, wheelPanDelta, wheelZoomFactor, doubleTapTarget,
+  createWheelClassifier, wheelPanDelta, wheelZoomFactor, doubleTapTarget, createDoubleTapTracker,
 } from './mediaZoom.js';
 // 弹窗退场批（作者令 2026-10-31②）：手机层灯箱补左上返回（灯箱本已全屏；桌面零变化）。
 import { registerOverlayBack } from './gesture/backSwipe.js';
@@ -193,6 +193,24 @@ let galPendingPinch = false;
 let galSwallowClick = false;
 /** 滚轮判别器（有状态：触控板会话粘连；见 mediaZoom.js 的判定次序）。 */
 const galClassifyWheel = createWheelClassifier();
+/** 最近一次 pointerdown 的指针类型：桌面鼠标 dblclick 腿与触屏 tap 腿的分流闸
+ *  （图像查看统一手势批 2026-12-15：触屏双击走 tap 判定，浏览器合成的 dblclick
+ *  让路，两路不会各触发一次）。 */
+let galPointerType = 'mouse';
+/** 触屏双击判定器（两次 tap 间隔 ≤ DOUBLE_TAP_MS 且位移 ≤ DOUBLE_TAP_SLOP_PX）。
+ *  纯状态机在 mediaZoom.js；这里只在纯点按收尾喂 tap，成轴拖动/双指/取消时 cancel。 */
+const galTap = createDoubleTapTracker();
+/** 双击手势读数序号（落 data-nf-lb-dbl-seq，供验收区分「无双击」与「已双击过」）。 */
+let galDblSeq = 0;
+/** 手势判定轨迹（仅内存读数组，供实拍/触摸序列读数：事件时刻 + 判定结果）。
+ *  上限 400 条，防长会话无界增长。 */
+function galLog(entry) {
+  if (typeof window === 'undefined') return;
+  const w = /** @type {any} */ (window);
+  const log = w.__nfLightboxGestureLog || (w.__nfLightboxGestureLog = []);
+  log.push({ t: Math.round(performance.now()), ...entry });
+  if (log.length > 400) log.shift();
+}
 
 /** The proxied local path behind an /api/nf-file URL ('' when not one). */
 function nfPathOf(src) {
@@ -471,6 +489,13 @@ function ensureDom() {
   overlayEl.addEventListener('click', (e) => {
     if (galSuppressBackdrop) { galSuppressBackdrop = false; return; }
     if (e.target !== overlayEl) return;
+    // 触屏点按图片：指针捕获会把随后的合成 click 重定向到遮罩（e.target = overlayEl）。
+    // 落点实际仍在媒体盒上 ⇒ 这不是点遮罩，不关闭（单击图面零动作；双击由 tap 腿判）。
+    if (galItems && lmode === 'img' && (e.clientX || e.clientY)) {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const el = galTarget();
+      if (el && hit && (hit === el || el.contains(hit))) return;
+    }
     closeLightbox();
   });
   document.body.appendChild(overlayEl);
@@ -1128,6 +1153,9 @@ function clearGalleryState() {
   galSwallowClick = false;
   galSuppressBackdrop = false;    // 关灯箱即复位：闸绝不跨「开」存活
   galPendingPinch = false;
+  galPointerType = 'mouse';
+  galTap.reset();
+  galDblSeq = 0;
   if (galTransitionTimer) { clearTimeout(galTransitionTimer); galTransitionTimer = 0; }
   if (galEdgeTimer) { clearTimeout(galEdgeTimer); galEdgeTimer = 0; }
   if (galEdgeClassTimer) { clearTimeout(galEdgeClassTimer); galEdgeClassTimer = 0; }
@@ -1161,6 +1189,8 @@ function clearGalleryState() {
   overlayEl.removeAttribute('data-nf-lb-gal-index');
   overlayEl.removeAttribute('data-nf-lb-gal-total');
   overlayEl.removeAttribute('data-nf-lb-edge');
+  overlayEl.removeAttribute('data-nf-lb-dbl-at');
+  overlayEl.removeAttribute('data-nf-lb-dbl-seq');
   if (galPagerEl) galPagerEl.style.display = 'none';
   if (galTabBtnEl) galTabBtnEl.style.display = 'none';
   if (galPrevBtnEl) galPrevBtnEl.style.display = 'none';
@@ -1276,7 +1306,11 @@ function galGo(i) {
   galPinch = null;
   galDrag = null;
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0;
-  if (overlayEl) overlayEl.removeAttribute('data-nf-lb-edge');
+  galTap.reset();
+  if (overlayEl) {
+    overlayEl.removeAttribute('data-nf-lb-edge');
+    overlayEl.removeAttribute('data-nf-lb-dbl-at');
+  }
   if (statusEl && statusEl.dataset.nfEdgeHint === '1') {
     delete statusEl.dataset.nfEdgeHint;
     statusEl.style.display = 'none';
@@ -1535,6 +1569,36 @@ function galSnapToFit() {
   galPaint();
 }
 
+/**
+ * 双击放大 / 还原（图像查看统一手势批 2026-12-15）：未放大（≤1.05×适应档）→
+ * 2.5× 以双击点为锚；已放大 → 回适应屏幕居中。动画 = CSS `.nf-lightbox-img` 的
+ * 200ms ease transform 过渡（reduced-motion 由 CSS 直接关掉过渡 ⇒ 无动画到位）；
+ * 进行中的跟手过渡定时器先收掉并把内联 transition 交还 CSS。
+ * 鼠标 dblclick 与触屏 double-tap 共用这一个收束点 ⇒ 所有入口同一套手感与参数。
+ * @param {{x:number,y:number}|null} pivot 视口中心相对的双击点（null = 居中）
+ */
+function galDoubleTap(pivot) {
+  const it = galItems ? (galItems[galIndex] || null) : null;
+  if (!it || it.kind !== 'image') return;
+  const next = doubleTapTarget(galZoom);
+  if (galTransitionTimer) { clearTimeout(galTransitionTimer); galTransitionTimer = 0; }
+  const el = galTarget();
+  if (el) el.style.transition = '';
+  if (overlayEl) {
+    galDblSeq += 1;
+    overlayEl.setAttribute('data-nf-lb-dbl-seq', String(galDblSeq));
+    overlayEl.setAttribute('data-nf-lb-dbl-at',
+      pivot ? `${Math.round(pivot.x)},${Math.round(pivot.y)}` : 'center');
+  }
+  galLog({
+    type: 'dbltap', next,
+    pivot: pivot ? { x: Math.round(pivot.x), y: Math.round(pivot.y) } : null,
+  });
+  if (next <= ZOOM_MIN) { galSnapToFit(); return; }
+  const v = anchorZoom({ s: galZoom, tx: galPanX, ty: galPanY }, next, pivot);
+  galSetView(v.s, v.tx, v.ty, false);
+}
+
 /** 视频/音频**原生控件带**（元素盒下沿起量）：落在这里的指针与滚轮一律交给元素
  *  自己 —— 作者令「缩放手势不得吞掉播放控件区域的操作」。取值 56px = 浏览器原生
  *  控件条的实际高度档（Chromium / Safari 48–56px）取上界，保证整条控件被让开；
@@ -1643,9 +1707,14 @@ function bindGalleryGestures() {
     galSetView(galZoom, galPanX + d.dx, galPanY + d.dy, false);
   }, { passive: false });
 
-  /* ── 鼠标腿 ②：双击 fit ↔ 2×（锚 = 双击点；视频不夺原生双击全屏）────── */
+  /* ── 鼠标腿 ②：左键双击 fit ↔ 2.5×（锚 = 双击点；视频不夺原生双击全屏）──────
+     触屏双击由下方 pointer 腿的 tap 判定接管（同一收束点 galDoubleTap）；触屏起手
+     或手机层里浏览器合成的 dblclick 一律让路，避免同一次双击被两路各触发一次。 */
   overlayEl.addEventListener('dblclick', (e) => {
     if (!active()) return;
+    if (e.button !== 0) return;                       // 只认鼠标左键双击
+    if (galPointerType === 'touch') return;            // 触屏合成 dblclick：让给 tap 腿
+    if (document.body.classList.contains('mobile-layer')) return; // 手机层单一手势管线
     const it = current();
     if (!it || it.kind !== 'image') return;
     const pivot = pivotOf(e);
@@ -1656,10 +1725,7 @@ function bindGalleryGestures() {
     // pivot 非空 = 点在媒体盒内且不受捕获影响；pivot 为空时仍保留既有的
     // 「合成 dblclick 直落在 img 上」腿（既有桌面 spec 就是这样派的）。
     if (!pivot && e.target !== galTarget()) return;
-    const next = doubleTapTarget(galZoom);
-    if (next <= ZOOM_MIN) { galSnapToFit(); return; }
-    const v = anchorZoom({ s: galZoom, tx: galPanX, ty: galPanY }, next, pivot);
-    galSetView(v.s, v.tx, v.ty, false);
+    galDoubleTap(pivot);
   });
   /* ── 键盘：←/→ 切图（既有面零改动；缩放态下同样生效） ── */
   document.addEventListener('keydown', e => {
@@ -1672,6 +1738,7 @@ function bindGalleryGestures() {
   /* ── 指针起手：鼠标腿（放大态按住拖动平移）与触屏腿（捏合 / 单指）分流 ── */
   overlayEl.addEventListener('pointerdown', (e) => {
     if (!active()) return;
+    galPointerType = e.pointerType || 'mouse';
     galSwallowClick = false;
     galSuppressBackdrop = false;   // 新手势起手：作废上一轮遗留的收尾闸
     if (e.pointerType === 'mouse' && !document.body.classList.contains('mobile-layer')) {
@@ -1680,6 +1747,7 @@ function bindGalleryGestures() {
       if (e.button !== 0 || galZoom <= ZOOM_MIN || !zoomable()) return;
       if (galOnAvControl(e.target, e.clientX, e.clientY)) return;
       if (e.target !== galTarget()) return;
+      galTap.cancel();
       galMouseDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: galPanX, ty: galPanY };
       galHoldTransition();
       try { overlayEl.setPointerCapture(e.pointerId); } catch (err) { /* released */ }
@@ -1697,6 +1765,8 @@ function bindGalleryGestures() {
     galHoldTransition();                     // 跟手期间零过渡（见 galHoldTransition）
     if (galPts.size === 2) {
       if (!zoomable()) { galPts.delete(e.pointerId); return; }
+      galTap.cancel();                       // 双指手势一旦开始就不判双击
+      galLog({ type: 'pinch-start', pointerType: galPointerType });
       const [a, b] = twoPts();
       const f = galFrame();
       const mid = midOf(a, b);
@@ -1756,6 +1826,8 @@ function bindGalleryGestures() {
     if (!d.axis) {
       if (Math.abs(d.dx) < DRAG_SLOP && Math.abs(d.dy) < DRAG_SLOP) return;
       d.axis = Math.abs(d.dx) > Math.abs(d.dy) ? 'x' : 'y';
+      galTap.cancel();                       // 拖动起手后不再是点按：作废双击序列
+      galLog({ type: 'drag-axis', axis: d.axis });
     }
     if (d.mode === 'pan') {
       // 放大态：单指平移（触屏腿 pin=true：装得下的轴钉居中；界外橡皮筋）。
@@ -1831,7 +1903,24 @@ function bindGalleryGestures() {
     galDrag = null;
     if (!d.axis) {
       // 纯点按：click 语义自己走；但若这一枚是捏合收束的挂起腿，收束仍要执行。
+      const hadPendingPinch = galPendingPinch;
       if (galPendingPinch) { galPendingPinch = false; finishPinch(); }
+      if (!cancelled && !hadPendingPinch) {
+        const it = current();
+        const pivot = pivotOf(e);            // 落在媒体盒内才是「点图」；落在遮罩上不算
+        if (it && it.kind === 'image' && pivot) {
+          const verdict = galTap.tap(e.clientX, e.clientY, performance.now());
+          galLog({
+            type: 'tap', x: Math.round(e.clientX), y: Math.round(e.clientY),
+            pointerType: e.pointerType || galPointerType, verdict,
+          });
+          if (verdict === 'double') galDoubleTap(pivot);
+        } else {
+          galTap.cancel();                   // 点遮罩/视频/音频：作废双击序列，单击不误判
+        }
+      } else if (cancelled) {
+        galTap.cancel();
+      }
       return;
     }
     galPendingPinch = false;
@@ -1907,23 +1996,13 @@ export function initLightbox() {
   // （模块重入、宿主重初始化）不得叠第二份监听——叠了就会一次点击开两次。
   if (initDone) return;
   initDone = true;
-  // 1. Delegated click on tagged markdown images (chat + canvas md viewer).
-  //    媒体点击统一批 P16：分流单点——手机 = 系统直开；桌面带 path（nf-file /
-  //    原始本机路径）= Canvas；桌面 pathless（data:/远程）= 灯箱（既 Face）。
-  document.addEventListener('click', (e) => {
-    const img = /** @type {HTMLImageElement|null} */ ((/** @type {Element} */ (e.target)).closest('img.nf-zoom-img'));
-    if (!img) return;
-    e.preventDefault();
-    const src = img.currentSrc || img.src;
-    // Canvas 文档腿的图在 hydration 后常为 blob: src（账本命中零抓取）——真实
-    // 本机路径在 data-nf-md-path（markdown viewer 改写腿写入），优先取它。
-    const dsPath = (img.dataset && img.dataset.nfMdPath) || '';
-    const path = mediaPathOf(src, dsPath);
-    // 画廊图组（mobile-image-lightbox 批）：同一消息气泡内的全部 .nf-zoom-img
-    // 为一组（微信式多图消息，手机画廊可左右滑）；无气泡宿主（Canvas 文档等）
-    // = 单图。group 只被手机腿消费——桌面行为逐字不变。
-    const host = img.closest('.bubble, .fm-msg-bubble');
-    const imgs = host ? Array.from(host.querySelectorAll(/** @type {'img'} */ ('img.nf-zoom-img'))) : [img];
+  // 1. Delegated click on tagged images. 图像查看统一批（2026-12-15）：本委托在
+  //    **捕获阶段** —— Ask 面板在面板根上 stopPropagation（askDialog.js 的 panel
+  //    click 监听），冒泡阶段到不了 document；捕获阶段先于它收到，于是 Ask 内图片
+  //    （用户气泡附图 / 输入条附图 / AI 正文图）与聊天、Canvas、设置页生图测试缩略、
+  //    输入队列附件缩略全部汇入同一个媒体点击单点 routeMediaClick → 统一灯箱。
+  //    媒体点击统一批 P16：分流单点（图片/视频/音频一律灯箱画廊；非媒体文档走 Canvas）。
+  const routeElGroup = (imgs, img) => {
     const gi = Math.max(0, imgs.indexOf(img));
     const row = /** @type {any} */ (img.closest('.row'));
     const fmWrap = !row ? /** @type {any} */ (img.closest('[data-message-id]')) : null;
@@ -1937,21 +2016,64 @@ export function initLightbox() {
       const p = mediaPathOf(s, (im.dataset && im.dataset.nfMdPath) || '');
       return {
         kind: 'image',
-        name: im.alt || p.split('/').pop(),
+        name: im.alt || p.split('/').pop() || '',
         src: s,
         path: p,
         ...(quoteImgRow ? { onQuote: quoteImgRow } : {}),
       };
     });
+    const first = group[gi] || {
+      kind: 'image', name: img.alt || '', src: img.currentSrc || img.src, path: '',
+      ...(quoteImgRow ? { onQuote: quoteImgRow } : {}),
+    };
     routeMediaClick(
-      group[gi] || { kind: 'image', name: img.alt || path.split('/').pop(), src, path, ...(quoteImgRow ? { onQuote: quoteImgRow } : {}) },
+      first,
       openCanvasLazy,
-      () => openLightbox(src, img.alt, { path, onQuote: quoteImgRow }),
+      () => openLightbox(img.currentSrc || img.src, img.alt, { path: first.path || '', onQuote: quoteImgRow }),
       group,
       gi,
       img
     );
-  });
+  };
+  document.addEventListener('click', (e) => {
+    const target = /** @type {Element} */ (e.target);
+    if (!(target instanceof Element)) return;
+    const img = /** @type {HTMLImageElement|null} */ (target.closest(
+      'img.nf-zoom-img, img.ask-msg-img, img.ask-media-thumb, img.cfg-test-thumb, img.queue-item-att-thumb'
+    ));
+    if (!img) return;
+    e.preventDefault();
+    if (img.classList.contains('nf-zoom-img')) {
+      // 画廊图组：同一消息气泡内的全部 .nf-zoom-img 为一组（微信式多图消息可左右滑）；
+      // 无气泡宿主（Canvas 文档等） = 单图。Canvas 文档腿的图在 hydration 后常为
+      // blob: src——真实本机路径在 data-nf-md-path（markdown viewer 改写腿写入），优先取它。
+      const host = img.closest('.bubble, .fm-msg-bubble');
+      const imgs = host
+        ? Array.from(host.querySelectorAll(/** @type {'img'} */ ('img.nf-zoom-img')))
+        : [img];
+      routeElGroup(imgs, img);
+      return;
+    }
+    if (img.classList.contains('ask-msg-img')) {
+      const wrap = img.closest('.ask-msg-imgs');
+      const imgs = wrap
+        ? Array.from(wrap.querySelectorAll(/** @type {'img'} */ ('img.ask-msg-img')))
+        : [img];
+      routeElGroup(imgs, img);
+      return;
+    }
+    if (img.classList.contains('ask-media-thumb')) {
+      const chip = img.closest('.ask-media-chip');
+      const strip = chip ? chip.parentElement : null;
+      const imgs = strip
+        ? Array.from(strip.querySelectorAll(/** @type {'img'} */ ('img.ask-media-thumb')))
+        : [img];
+      routeElGroup(imgs, img);
+      return;
+    }
+    // 设置页生图测试缩略（.cfg-test-thumb）/ 输入队列附件缩略（.queue-item-att-thumb）。
+    routeElGroup([img], img);
+  }, true);
 
   // 1b. 框图（mermaid / 内联 SVG 围栏）→ 看大图。**一处接线覆盖气泡与 Canvas
   //     文档两面**：两面走同一条围栏渲染（js/fenceKit.js），DOM 形态一致，所以

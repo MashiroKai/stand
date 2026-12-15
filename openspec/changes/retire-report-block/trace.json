@@ -50,7 +50,7 @@
         },
         {
           "path": "src/test/scala/nebflow/agent/FinishToolFaceSpec.scala",
-          "name": "A3 声明面授不了 Finish：tools = [\"*\"] 的 depth-0 会话（bot 面）拿不到名字"
+          "name": "A3 声明面授不了 Finish：tools = [\\\"*\\\"] 的 depth-0 会话（bot 面）拿不到名字"
         }
       ]
     },
@@ -102,6 +102,18 @@
         {
           "path": "src/test/scala/nebflow/agent/FinishTurnBoundarySpec.scala",
           "name": "A8 分支 2：有活在飞、3 次提醒用尽 ⇒ InFlightExhausted，照常收尾由 completionHold 兜底，0 模型轮"
+        },
+        {
+          "path": "scripts/e2e-executor-inflight-reminder.mjs",
+          "name": "E1 执行面模型请求数 = 5（1 工具轮 + 4 纯文本收尾轮）"
+        },
+        {
+          "path": "scripts/e2e-executor-inflight-reminder.mjs",
+          "name": "E3 第 3 次请求携带提醒 1/3（点名 1 个后台任务 + bgwait + background_job_id）"
+        },
+        {
+          "path": "scripts/e2e-executor-inflight-reminder.mjs",
+          "name": "E6 第 5 次请求之后不再有第 6 轮（提醒用尽不再提醒）"
         }
       ]
     },
@@ -132,6 +144,18 @@
         {
           "path": "src/test/scala/nebflow/agent/FinishTurnBoundarySpec.scala",
           "name": "A8 分支 4：没活在飞、提醒用尽 ⇒ AcceptAsDone（按 done 接受 + [no-finish] 注记），0 模型轮"
+        },
+        {
+          "path": "scripts/e2e-executor-no-finish.mjs",
+          "name": "E1 执行面模型请求数 = 2（首轮 + 1 次提醒轮）"
+        },
+        {
+          "path": "scripts/e2e-executor-no-finish.mjs",
+          "name": "E3 第 2 次请求携带 1 条「Call `Finish` now」提醒（计数 1/1）"
+        },
+        {
+          "path": "scripts/e2e-executor-no-finish.mjs",
+          "name": "E4 第 2 次之后不再有第 3 轮（按 done 接受，不再开模型轮）"
         }
       ]
     },
@@ -155,8 +179,16 @@
       ],
       "tests": [
         {
-          "path": "tests/report-tier-face.spec.mjs",
-          "name": "no content filter on any face"
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "legacy unmarked history text stays verbatim with process switch off"
+        },
+        {
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "live text stays verbatim with process switch off"
+        },
+        {
+          "path": "tests/history-paged-injected-hide.spec.mjs",
+          "name": "H2c 助手文本行齐且可见"
         }
       ]
     },
@@ -164,12 +196,24 @@
       "requirement": "AF-REQ-007",
       "scenario": "AF-SCN-012",
       "implementation": [
-        "src/main/scala/nebflow/core/memory/ReportBlockMigration.scala"
+        "src/main/scala/nebflow/core/migration/ReportBlockMigration.scala"
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/core/memory/ReportBlockMigrationSpec.scala",
-          "name": "migration removes markers once and is idempotent"
+          "path": "src/test/scala/nebflow/core/migration/ReportBlockMigrationSpec.scala",
+          "name": "strips markers from both sources, backs up every touched file, writes the marker"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/migration/ReportBlockMigrationSpec.scala",
+          "name": "fenced / blockquote / inline-code markers stay (content); real markers are stripped"
+        },
+        {
+          "path": "src/test/scala/nebflow/core/migration/ReportBlockMigrationSpec.scala",
+          "name": "second run is a no-op: AlreadyMigrated, zero rewrites, bytes identical"
+        },
+        {
+          "path": "scripts/tests/preview-plain-text.test.mjs",
+          "name": "details and inline HTML tags are sanitized; report markers are plain text (no report-body extraction)"
         }
       ]
     },
@@ -188,59 +232,6 @@
         {
           "path": "tests/finish-card.spec.mjs",
           "name": "A12 流式占位：pending 类 + submitting 文案（参数还在流里时的面）"
-        }
-      ]
-    },
-    {
-      "requirement": "RV-REQ-001",
-      "implementation": [
-        {
-          "path": "src/main/resources/web/js/outputTag.js",
-          "deleted": true
-        }
-      ]
-    },
-    {
-      "requirement": "RV-REQ-002",
-      "implementation": [
-        {
-          "path": "src/main/scala/nebflow/agent/ChildReport.scala",
-          "deleted": true
-        },
-        {
-          "path": "src/main/scala/nebflow/agent/ChildReportJournal.scala",
-          "deleted": true
-        }
-      ]
-    },
-    {
-      "requirement": "RV-REQ-003",
-      "implementation": [
-        {
-          "path": "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
-          "deleted": true
-        },
-        "src/main/scala/nebflow/prompts/PromptCatalog.scala",
-        "src/main/scala/nebflow/shared/Defaults.scala"
-      ]
-    },
-    {
-      "requirement": "RV-REQ-004",
-      "implementation": [
-        "src/main/scala/nebflow/agent/PromptSections.scala",
-        "src/main/scala/nebflow/core/ask/AskContextAssembler.scala",
-        "src/main/scala/nebflow/core/ask/AskGitVizPrompt.scala",
-        "src/main/scala/nebflow/core/tools/DelegateTool.scala",
-        "src/main/scala/nebflow/core/project/NodeEngineContract.scala",
-        "src/main/scala/nebflow/core/tools/BlockingSubagent.scala"
-      ]
-    },
-    {
-      "requirement": "RV-REQ-005",
-      "implementation": [
-        {
-          "path": "src/main/scala/nebflow/agent/ChildReport.scala",
-          "deleted": true
         }
       ]
     }
