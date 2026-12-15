@@ -45,7 +45,7 @@ Waiting on the merge queue SHALL be an explicit operation (`deliver wait`) that 
 
 ### Requirement: [UDP-REQ-004] The gate blocks only new red against the baseline and retests flaky failures
 
-The engine MUST run the check command itself and MUST NOT rely on the batch's own result report. Results SHALL be collected per test name via JUnit XML, TAP, or the line protocol. A failure SHALL be waived only when the baseline for the target base commit has the same test id and failure signature; a red baseline MUST NOT block merging. Failing tests SHALL be retried up to two more rounds; passing in any retry records flaky and does not block.
+The engine MUST run checks itself and MUST NOT rely on the batch report. Results SHALL be collected per test name via JUnit XML, TAP, or the line protocol. When discovery finds several commands, all SHALL run and each SHALL show no new red before landing. A failure SHALL be waived only when the base commit baseline has the same test id and signature; a red baseline MUST NOT block merging. Failures SHALL be retried up to two more rounds; passing in any retry records flaky and does not block.
 
 #### Scenario: [UDP-SCN-008] Red baseline merges and only identical pre-existing failures are waived
 - **WHEN** the target base commit fails a set of tests and the merge result fails exactly the same test ids with the same signatures
@@ -58,6 +58,14 @@ The engine MUST run the check command itself and MUST NOT rely on the batch's ow
 #### Scenario: [UDP-SCN-010] Flaky failures are retested and classified
 - **WHEN** a test fails in the first run on the merge result and passes in a later retry round
 - **THEN** the test is recorded as flaky and does not block landing, while a test that fails all rounds is treated as red
+
+#### Scenario: [UDP-SCN-029] New baseline is inherited from the merge result run
+- **WHEN** a merge result passes and lands on the target line
+- **THEN** the baseline list for the new target commit is taken from the per-test results already produced on that merge result without re-running (failures failing all three rounds recorded as stable red, flaky ones listed separately), and it is recomputed only when the toolchain environment or gate version changes
+
+#### Scenario: [UDP-SCN-030] All discovered check commands run and all must be clean
+- **WHEN** discovery finds more than one check command for the project
+- **THEN** the engine runs every discovered command and reports per-test results per command, landing happens only when every command shows no new red, and the panel allows deleting individual commands
 
 ### Requirement: [UDP-REQ-005] Behavior changes without matching spec or test changes go to the author
 
@@ -117,7 +125,7 @@ Merge steps SHALL persist intent before mutating the target ref, and a boot reco
 
 ### Requirement: [UDP-REQ-010] Zero-config defaults and de-overfit discovery
 
-Branch names, check commands, test patterns, spec registries and repository identifiers MUST come from the project policy or engine discovery rather than stand-specific constants. A project with no policy SHALL receive a first-run confirmation card that offers to enable automatic merging, using a detected check command and an inferred integration line. The engine SHALL verify the self-check receipt and reject mismatched claims before queueing.
+Branch names, check commands, test patterns, spec registries and repository identifiers MUST come from the project policy or engine discovery rather than stand-specific constants. A project with no policy SHALL receive a first-run confirmation card that offers to enable automatic merging, with the target line chosen in the project panel and the detected check commands. The engine SHALL verify the self-check receipt and reject mismatched claims before queueing.
 
 #### Scenario: [UDP-SCN-020] Engine runs the detected check command and rejects mismatched receipt
 - **WHEN** a batch submits a receipt whose changed-file list differs from the actual diff, or the engine finds a detected check command for the project
@@ -125,4 +133,48 @@ Branch names, check commands, test patterns, spec registries and repository iden
 
 #### Scenario: [UDP-SCN-021] First completion on a policy-less project offers one-click B enablement
 - **WHEN** a batch completes on a project with no policy file
-- **THEN** mode A applies, the confirmation card shows the inferred integration line and the detected check command, and accepting automatic merging writes the policy for mode B
+- **THEN** mode A applies, the confirmation card shows the target line and the detected check commands, and accepting automatic merging opens the project panel to choose the target line and writes the policy for mode B
+
+### Requirement: [UDP-REQ-011] Post-land primary checkout fast-forward is opt-out and condition-guarded
+
+After a landing, the engine SHALL fast-forward the primary checkout to the merge result only when the primary checkout is checked out on the target line and has no uncommitted changes. When it has uncommitted changes, is on another branch, or the policy switch (default on) is off, the engine MUST NOT touch the primary checkout and SHALL state the reason in the panel. A fast-forward failure MUST NOT roll back the landing.
+
+#### Scenario: [UDP-SCN-023] Clean primary checkout on the target line is fast-forwarded
+- **WHEN** a batch lands on the target line, the policy switch is on, and the primary checkout is on the target line with no uncommitted changes
+- **THEN** the engine fast-forwards the primary checkout to the merge result and records the result in the ledger
+
+#### Scenario: [UDP-SCN-024] Dirty or detached primary checkout is left untouched with a reason
+- **WHEN** a batch lands but the primary checkout has uncommitted changes, is on another branch, or the switch is off
+- **THEN** the primary checkout is not modified, the reason is shown in the delivery panel, and the landing still stands
+
+### Requirement: [UDP-REQ-012] Delegate prompt lines are injected by project mode at dispatch time
+
+At dispatch the engine SHALL inject mode-specific prompt lines into the batch brief. Mode A lines: work on a branch in the dispatch workspace without creating a worktree, submit the receipt, leave merging to the author's card. Mode B lines: use the engine-created worktree path and branch, `deliver submit` / `deliver wait`, resolve conflicts yourself, expect reclamation after landing. The mode snapshots at dispatch, so a later switch MUST NOT change a dispatched batch's rules.
+
+#### Scenario: [UDP-SCN-025] Mode A batch receives mode A prompt lines
+- **WHEN** a batch is dispatched to a project resolving to mode A
+- **THEN** its brief tells it to work on a branch in the dispatch workspace without creating a worktree, deliver the self-check receipt, and not merge by itself
+
+#### Scenario: [UDP-SCN-026] Mode B batch receives mode B prompt lines and keeps them across a switch
+- **WHEN** a batch is dispatched to a project in mode B and the project is later switched to mode A
+- **THEN** its brief names the managed worktree path and branch and instructs `deliver submit` / `deliver wait`, self-resolved conflicts and post-land reclamation, and the switch does not alter those rules for that batch
+
+### Requirement: [UDP-REQ-013] Mode A pre-checks the merge result before asking the author
+
+After a mode A batch submits, the engine SHALL run steps (a) and (b) as a pre-check without holding the queue lease. Conflicts, new red results, or unverifiable results MUST be returned directly to the batch without an author card; a clean pre-check SHALL produce the card showing the results. When the author confirms and the target tip and batch commit are unchanged, the engine SHALL reuse the pre-check results and perform only steps (c) and (d).
+
+#### Scenario: [UDP-SCN-027] Failed pre-check returns to the batch without a card
+- **WHEN** a mode A batch submits and the pre-check finds a conflict, a new red, or unverifiable criteria
+- **THEN** the outcome is returned to the batch directly, no author card is created, and no queue lease was held
+
+#### Scenario: [UDP-SCN-028] Clean pre-check shows the card and confirmation reuses results
+- **WHEN** the pre-check is clean, the author card displays the results, and the author confirms while the target tip and batch commit are unchanged
+- **THEN** the engine reuses the pre-check results and runs only steps (c) and (d)
+
+### Requirement: [UDP-REQ-014] Enabling mode B configures the target line in the project panel
+
+When mode B is enabled, the engine MUST let the author pick the target line in the project panel: the default is the current branch and any existing branch (such as `feat/base`) is allowed; the engine MUST NOT create a `dev` branch automatically. If the chosen target line matches the protected targets, the panel SHALL prompt on the spot to choose another line or unprotect it.
+
+#### Scenario: [UDP-SCN-022] Target line is picked in the panel with a protected-hit prompt
+- **WHEN** the author enables mode B on a project and picks a target line in the panel
+- **THEN** the panel defaults to the current branch, lists existing branches only without creating `dev`, and when the picked line matches the protected targets it prompts on the spot to change the line or unprotect it

@@ -301,7 +301,140 @@
       "manual": {
         "reason": "设计批交付：零配置首次路径的问人卡与一键开 B 需 P3 端到端用例；现有面板只做手填配置。",
         "steps": "实现批 P3 落地后运行 DeliverFirstRunSpec 用例「UDP-021 无策略项目首票给出可一键开启 B 的问人卡」；在全新目录派发并完成一批。",
-        "expected": "默认 A 完成；问人卡显示推断目标线与探测命令；点以后自动合后策略 mode=B 落盘。"
+        "expected": "默认 A 完成；问人卡显示目标线与探测命令；点以后自动合后打开面板选目标线并写策略 mode=B 落盘。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-014",
+      "scenario": "UDP-SCN-022",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/DeliveryConfigStore.scala",
+        "src/main/scala/nebflow/gateway/ProjectsRoutes.scala",
+        "src/main/resources/web/js/deliveryConfigPanel.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：打开 B 时面板当场配置目标线并拦保护名单是 P3 新行为，现有面板只写静态字段且强制校验。",
+        "steps": "实现批 P3 落地后运行 DeliverPipelineSpec 用例「UDP-022 打开 B 时面板配置目标线且不自动建 dev、受保护命中当场提示」；在只有 main 的临时仓与已有 feat/base 的仓分别打开 B 并选受保护分支。",
+        "expected": "候选只列已有分支、默认当前分支且不新建 dev；选中受保护分支当场提示换线或解除保护，未改前不能保存 B。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-011",
+      "scenario": "UDP-SCN-023",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/TaskLedgerStore.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：落线后主检出快进是 P3 新行为，现有 update-ref 之后不动主检出。",
+        "steps": "实现批 P3 落地后运行 DeliverFourStepSpec 用例「UDP-023 落线后主检出干净且在目标线则快进到合并结果」；主检出停在目标线且无改动，落线一个批次。",
+        "expected": "主检出 HEAD 等于合并结果 M，台账记录快进成功，开关默认开。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-011",
+      "scenario": "UDP-SCN-024",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "src/main/scala/nebflow/gateway/ProjectsRoutes.scala",
+        "src/main/resources/web/js/deliveryConfigPanel.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：主检出脏/别分支/开关关时不碰并面板说明原因需 P3 用例；现有面板无该原因展示。",
+        "steps": "实现批 P3 落地后运行 DeliverFourStepSpec 用例「UDP-024 主检出脏/停别分支/开关关时不碰并面板说明原因」；分别构造未提交改动、停在别分支与 fastForwardPrimaryCheckout=false。",
+        "expected": "三种情形主检出均不动，落线仍成立，面板显示对应原因。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-012",
+      "scenario": "UDP-SCN-025",
+      "implementation": [
+        "src/main/scala/nebflow/prompts/PromptCatalog.scala",
+        "src/main/scala/nebflow/core/tools/DelegateTool.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：按模式注入批次须知是 P3 提示词新行为，现有提示词让批次自建工作树并默认合 feat/base。",
+        "steps": "实现批 P3 落地后运行 DeliverPipelineSpec 用例「UDP-025 A 模式注入 A 须知（不必建工作树、不自合）」；派发一个 A 模式批次并读其 brief。",
+        "expected": "brief 含「在派发工作区分支上干活、不必建工作树、交自验回执、合并由作者点、不要自己合」，不含自建工作树或自合要求。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-012",
+      "scenario": "UDP-SCN-026",
+      "implementation": [
+        "src/main/scala/nebflow/prompts/PromptCatalog.scala",
+        "src/main/scala/nebflow/core/tools/DelegateTool.scala",
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：B 套须知与派发时刻快照需 P3 用例；现有派发无模式片段注入与快照。",
+        "steps": "实现批 P3 落地后运行 DeliverPipelineSpec 用例「UDP-026 B 模式注入 B 须知（工作树路径/分支、deliver submit/wait）且中途切换不换规则」；B 模式派发后立刻把项目切回 A 再读 brief 与座位。",
+        "expected": "brief 含托管工作树路径与分支、deliver submit/wait、冲突自解、合入后回收；切换后本批 brief 与座位不变。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-013",
+      "scenario": "UDP-SCN-027",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：A 模式申报后预检（不占租约、失败直接交回）是 P3 新行为，现有路径直接出卡或落线。",
+        "steps": "实现批 P3 落地后运行 DeliverPrecheckSpec 用例「UDP-027 A 申报后先预检且不占租约，预检失败直接交回批次不出卡」；构造冲突、新红与判据不明三种申报。",
+        "expected": "三种情形均直接回结果给批次，无作者卡，队列租约未被占用。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-013",
+      "scenario": "UDP-SCN-028",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "src/main/scala/nebflow/gateway/ProjectsRoutes.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：预检干净才出卡、确认未变复用 a/b 只做 c/d 需 P3 用例；现有卡片无预检结果与复用判定。",
+        "steps": "实现批 P3 落地后运行 DeliverPrecheckSpec 用例「UDP-028 预检干净才出卡摆结果，确认未变复用 a、b 只做 c、d」；预检干净出卡后点现在合并，再构造目标线已动重测。",
+        "expected": "卡片展示逐名摘要；未变时只执行 c、d 且检查不重跑；目标线动了则从 a 重来。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-004",
+      "scenario": "UDP-SCN-029",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/ChangeQueueStore.scala",
+        "src/main/scala/nebflow/core/project/ChangeQueueModels.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：落线后新基线继承合并结果不重跑是 P2 新行为，现有缓存只在 key 变化时重算。",
+        "steps": "实现批 P2 落地后运行 DeliverGateSpec 用例「UDP-029 落线后新基线继承合并结果且仅工具链变化重算」；落线后读新 targetBaseSha 的基线名单并检查是否复跑命令。",
+        "expected": "新基线等于 M 上刚跑出的逐名结果（三轮全败=稳定红、抖动单列），不重跑；改 toolchainEnv 后才重算。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-004",
+      "scenario": "UDP-SCN-030",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/resources/web/js/deliveryConfigPanel.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：多条探测命令全部执行与面板可删是 P2 新行为，现有门禁只跑一条命令。",
+        "steps": "实现批 P2 落地后运行 DeliverGateSpec 用例「UDP-030 多条探测命令全跑且全部无新红才落线」；构造含两条探测命令的项目，其中一条有新红，再在面板删掉该条重跑。",
+        "expected": "两条都执行并各出逐名结果；任一有新红不落线；面板删除后仅剩一条且通过即落线。"
       }
     }
   ]
