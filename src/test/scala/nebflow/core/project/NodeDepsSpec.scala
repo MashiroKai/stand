@@ -77,6 +77,8 @@ class NodeDepsSpec extends CatsEffectSuite:
     gateOf: String => Option[cats.effect.Deferred[IO, Unit]] = _ => None
   ):
     val inputs: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
+    // 执行面纯文本收尾触发 Finish 提醒轮：提醒轮重放同一答复，不计入 inputs、不重走延迟/闸门。
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
 
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
@@ -84,15 +86,24 @@ class NodeDepsSpec extends CatsEffectSuite:
         req: LlmRequest,
         onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
       ): Stream[IO, StreamChunk] =
-        val text = req.messages.map(_.textContent).mkString("\n")
-        Stream
-          .eval(inputs.update(_ :+ text) >> IO.sleep(delayOf(text)))
-          .flatMap { _ =>
-            val wait: Stream[IO, Nothing] = gateOf(text) match
-              case Some(g) => Stream.eval(g.get).drain
-              case None => Stream.empty
-            wait ++ Stream(StreamChunk.TextDelta(replyOf(text)), StreamChunk.Done(None, None))
-          }
+        val last = req.messages.lastOption.map(_.textContent).getOrElse("")
+        if last.contains("Call `Finish` now") then
+          Stream
+            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "ok")))
+            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+        else
+          val text = req.messages.map(_.textContent).mkString("\n")
+          Stream
+            .eval(inputs.update(_ :+ text) >> IO.sleep(delayOf(text)))
+            .flatMap { _ =>
+              val wait: Stream[IO, Nothing] = gateOf(text) match
+                case Some(g) => Stream.eval(g.get).drain
+                case None => Stream.empty
+              val reply = replyOf(text)
+              wait ++ (Stream
+                .eval(lastReplies.update(_.updated(req.sessionId, reply)))
+                .drain ++ Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None)))
+            }
 
   end DispatchLlm
 
@@ -106,6 +117,7 @@ class NodeDepsSpec extends CatsEffectSuite:
     delayBeforeFail: FiniteDuration = 0.millis
   ):
     val inputs: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
 
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
@@ -114,13 +126,19 @@ class NodeDepsSpec extends CatsEffectSuite:
         onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
       ): Stream[IO, StreamChunk] =
         val text = req.messages.map(_.textContent).mkString("\n")
-        if failWhen(text) then
+        val last = req.messages.lastOption.map(_.textContent).getOrElse("")
+        if last.contains("Call `Finish` now") then
+          Stream
+            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "ok")))
+            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+        else if failWhen(text) then
           Stream.eval(inputs.update(_ :+ text) >> IO.sleep(delayBeforeFail)) >>
             Stream.raiseError[IO](new RuntimeException("boom-exploded"))
         else
+          val reply = replyOf(text)
           Stream
-            .eval(inputs.update(_ :+ text))
-            .flatMap(_ => Stream(StreamChunk.TextDelta(replyOf(text)), StreamChunk.Done(None, None)))
+            .eval(inputs.update(_ :+ text) >> lastReplies.update(_.updated(req.sessionId, reply)))
+            .flatMap(_ => Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None)))
 
   end FailOnLlm
 

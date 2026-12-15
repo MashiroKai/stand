@@ -314,6 +314,104 @@ class DelegateTerminalSpec extends CatsEffectSuite:
     end for
   }
 
+  // ── A6：Finish 载荷的三种终态判定（retire-report-block PR A）─────────────
+  // 作者裁定 2026-12-14 21:14 ②：执行面靠 `Finish` 收口，五字段即交付。判定钩子按
+  // status 分流——`waiting` 是**显式申报待命**（任务行留 running，Mail 唤醒续跑），
+  // `done` 是释放（父载荷由五字段拼成），None 保持旧的文本终态语义（逐字不变）。
+
+  test("A6 Finish(done) ⇒ Release，父载荷含 summary / artifacts / verification / issues 四块") {
+    val system = ActorSystem(s"dt-a6-done-${scala.util.Random.nextInt(100000)}")
+    val payload = nebflow.shared.FinishPayload(
+      status = nebflow.shared.FinishPayload.Done,
+      summary = "Shipped the gate fix.",
+      artifacts = List(nebflow.shared.FinishArtifact("/abs/report.md", Some("report"), Some("the PR report"))),
+      verification = Some("sbt compile EXIT=0"),
+      issues = List("PR-B pending")
+    )
+    for
+      res <- mkResources(system, tempRoot, new SilentLlm)
+      (child, sup) <- noopRefs(system)
+      outcome <- DelegateTerminal.onCompleted(
+        res,
+        "delegate-a6-done",
+        "nebula-root",
+        "gate fix",
+        "brief",
+        "ignored text",
+        child,
+        sup,
+        finish = Some(payload)
+      )
+      _ <- IO(system.stopAll.handleErrorWith(_ => IO.unit))
+    yield outcome match
+      case DelegateTerminal.Outcome.Release(verdict) =>
+        assert(verdict.contains("Shipped the gate fix."), verdict)
+        assert(verdict.contains("/abs/report.md (report) — the PR report"), verdict)
+        assert(verdict.contains("Verification: sbt compile EXIT=0"), verdict)
+        assert(verdict.contains("Issues:") && verdict.contains("- PR-B pending"), verdict)
+        assert(!verdict.contains("ignored text"), "the finish summary wins over the loose text")
+      case other => fail(s"done must Release, got $other")
+  }
+
+  test("A6 Finish(waiting) ⇒ Standby(declared = true)，不释放、不写终判词（外部等待不是完成）") {
+    val system = ActorSystem(s"dt-a6-wait-${scala.util.Random.nextInt(100000)}")
+    val payload = nebflow.shared.FinishPayload(
+      status = nebflow.shared.FinishPayload.Waiting,
+      summary = "Waiting for the author's approval."
+    )
+    for
+      res <- mkResources(system, tempRoot, new SilentLlm)
+      (child, sup) <- noopRefs(system)
+      _ = seedRecord("delegate-a6-wait", Some("46"))
+      outcome <- DelegateTerminal.onCompleted(
+        res,
+        "delegate-a6-wait",
+        "nebula-root",
+        "approval",
+        "brief",
+        "text",
+        child,
+        sup,
+        finish = Some(payload)
+      )
+      verdict <- IO(verdictLine("delegate-a6-wait"))
+      _ <- IO(system.stopAll.handleErrorWith(_ => IO.unit))
+    yield
+      assertEquals(outcome, DelegateTerminal.Outcome.Standby("Waiting for the author's approval.", declared = true))
+      assertEquals(verdict, None, "waiting is not a verdict")
+  }
+
+  test("A6 finish = None ⇒ 旧文本语义逐字不变（无载荷的终态不因新通道改判）") {
+    val system = ActorSystem(s"dt-a6-none-${scala.util.Random.nextInt(100000)}")
+    for
+      res <- mkResources(system, tempRoot, new SilentLlm)
+      (child, sup) <- noopRefs(system)
+      outcome <- DelegateTerminal.onCompleted(
+        res,
+        "delegate-a6-none",
+        "nebula-root",
+        "legacy",
+        "brief",
+        "the old text",
+        child,
+        sup
+      )
+      empty <- DelegateTerminal.onCompleted(
+        res,
+        "delegate-a6-none-empty",
+        "nebula-root",
+        "legacy",
+        "brief",
+        "   ",
+        child,
+        sup
+      )
+      _ <- IO(system.stopAll.handleErrorWith(_ => IO.unit))
+    yield
+      assertEquals(outcome, DelegateTerminal.Outcome.Release("\"legacy\":\nthe old text"))
+      assertEquals(empty, DelegateTerminal.Outcome.Release("\"legacy\":\n(no text output)"))
+  }
+
   /**
    * 真仓夹具（⑬ 判据需要 git 面可读）：main 上 init；ahead > 0 ⇒ branch 上造领先
    * 提交（工作座位形态），ahead = 0 ⇒ branch park 在 main HEAD。

@@ -52,10 +52,23 @@ object DelegateTerminal:
     resultText: String,
     childRef: ActorRef[AgentCommand],
     supervisorRef: ActorRef[AgentEvent],
-    sessionToolCalls: Option[Int] = None
+    sessionToolCalls: Option[Int] = None,
+    /**
+     * retire-report-block PR A（design §3）：执行面 `Finish` 工具携带的结构化终态。
+     * `done` ⇒ 释放（父载荷由五个字段拼成：description / summary / artifacts /
+     * verification / issues）；`waiting` ⇒ 显式申报待命（任务行留 running，Mail
+     * 唤醒续跑）；None ⇒ 旧的文本终态语义（逐字不变）。
+     */
+    finish: Option[nebflow.shared.FinishPayload] = None
   ): IO[Outcome] =
-    val body = if resultText.trim.nonEmpty then resultText.trim else "(no text output)"
-    IO.pure(Outcome.Release(s"\"$description\":\n$body"))
+    finish match
+      case Some(p) if p.isWaiting =>
+        val detail = if p.summary.trim.nonEmpty then p.summary.trim else "(standing by)"
+        IO.pure(Outcome.Standby(detail, declared = true))
+      case Some(p) => IO.pure(Outcome.Release(nebflow.shared.FinishPayload.textPayload(description, p)))
+      case None =>
+        val body = if resultText.trim.nonEmpty then resultText.trim else "(no text output)"
+        IO.pure(Outcome.Release(s"\"$description\":\n$body"))
   end onCompleted
 
   // ── 基线漂移注记（annotation only）────────────────────────────────────

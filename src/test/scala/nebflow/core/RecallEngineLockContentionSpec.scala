@@ -101,12 +101,16 @@ class RecallEngineLockContentionSpec extends FunSuite:
 
       val pool = Executors.newFixedThreadPool(2)
       try
-        val bigTask = pool.submit(new Callable[Unit] {
-          def call(): Unit = RecallEngine.upsertSession(root, BigId)
-        })
+        val bigTask = pool.submit(
+          new Callable[Unit]:
+            def call(): Unit = RecallEngine.upsertSession(root, BigId)
+        )
         Thread.sleep(150L) // 让大会话先进入慢读
         val tinyMs = pool
-          .submit(new Callable[Long] { def call(): Long = elapsedMs(RecallEngine.upsertSession(root, tinyId(1))) })
+          .submit(
+            new Callable[Long]:
+              def call(): Long = elapsedMs(RecallEngine.upsertSession(root, tinyId(1)))
+          )
           .get(180, TimeUnit.SECONDS)
         bigTask.get(180, TimeUnit.SECONDS)
         println(s"[recall-lock] bigExtract=${bigMs}ms tinyAlone=${tinyAloneMs}ms tinyDuringBigRead=${tinyMs}ms")

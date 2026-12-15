@@ -343,7 +343,7 @@ class RecordingOpenAiTranscriberSpec extends FunSuite:
         probe.detail,
         "probed with short audio (diarization/timestamps/voiceprint not measurable by short probe; protocol defaults kept)"
       )
-      assertEquals(probe.capabilities.diarization, true)  // 协议默认，不被短探拉成 false
+      assertEquals(probe.capabilities.diarization, true) // 协议默认，不被短探拉成 false
       assertEquals(probe.capabilities.timestamps, true)
       assertEquals(probe.capabilities.terms, true)
     }

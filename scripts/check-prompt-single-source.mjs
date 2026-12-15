@@ -74,11 +74,25 @@ const RULES = [
 
   // ── 共享片段（PromptCatalog.Shared；Defaults 侧只剩转派 val）──
   {
-    id: 'S1 等待纪律（iron rule）',
+    id: 'S1 等待纪律（iron rule，root / temp 的说法）',
     literal: '── Waiting discipline (iron rule) ──',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'delegate brief / 节点脚注 / subagent 三面同源，正文只准一处。',
+    why: 'root / temp 的「结束回合等唤醒」单源；执行面用 S8 / S9 两条，不再引用本条（PR A）。',
+  },
+  {
+    id: 'S8 收口契约（Finish）',
+    literal: '── Finish (your terminal call) ──',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: '执行面终态契约单源（delegate brief / 节点脚注 / subagent 包装三面逐字引用）。',
+  },
+  {
+    id: 'S9 等待纪律（executor）',
+    literal: '── Waiting (executor) ──',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: '执行面 bgwait 纪律单源——「有活在飞不准结束回合」，与 S1（root / temp）分面。',
   },
   {
     id: 'S2 插件能力查询行',

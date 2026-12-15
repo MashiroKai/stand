@@ -29,6 +29,7 @@ import { renderWithRegistry } from './cardRegistry.js';
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
 import { delegateCardRowForTool } from './delegateCard.js';
+import { isFinishToolLabel, normalizeFinishPayload, renderFinishCard, finishPendingHtml } from './finishCard.js';
 import { stampBgWaitRow, collapseConsecutiveBgWaits } from './bgWaitCollapse.js';
 import { t } from './i18n.js';
 // mobile-download 批（2026-11-18 作者令）：「下载落点」单点——AskUser 附件下载腿
@@ -1568,7 +1569,23 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
   card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
     '<div class="content"><div class="label">' + labelHtml + '</div></div>';
-  const { hasBody } = mountToolCardBody(card, { detailHtml, promptText, content, label, labelTail: labelParts[1] || '' });
+  // ═══ Finish 卡（retire-report-block PR A，design §6）══════════════════════
+  // 执行面的 `Finish` 调用不画通用工具卡：参数就是交付本体，卡面 = 状态 pill +
+  // summary（走同一套 markdown 管线）+ artifacts 文件片 + verification/issues 折叠。
+  // 载荷来源 = 那条 tool_use 的**参数**（转录里的 tool_result 只有 "accepted"）。
+  const finishPayload = isFinishToolLabel(_toolName) ? normalizeFinishPayload(inputJson) : null;
+  let hasBody = false;
+  if (finishPayload) {
+    const host = renderFinishCard(finishPayload, {
+      renderMarkdown: (md) => renderMarkdownWithMath(md, false, { cache: false }),
+    });
+    if (host) {
+      card.querySelector('.content').appendChild(host);
+      card.classList.add('nf-finish-tool-card');
+    }
+  } else {
+    ({ hasBody } = mountToolCardBody(card, { detailHtml, promptText, content, label, labelTail: labelParts[1] || '' }));
+  }
   smartScroll();
 
   if (hasBody) attachToolClick(card);
@@ -1697,6 +1714,12 @@ export function renderToolPending(label, sessionId) {
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
   card.innerHTML = '<span class="icon"><span class="spinner"></span></span>' +
     '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  if (isFinishToolLabel(label)) {
+    // Finish 在飞：参数还在到达 —— 「submitting result…」占位（design §6），
+    // 解析成功后由完成面换成整卡。
+    card.classList.add('nf-finish-tool-card');
+    card.querySelector('.content').insertAdjacentHTML('beforeend', finishPendingHtml());
+  }
   row.appendChild(card);
   appendChatRow(chat, row);
   smartScroll();

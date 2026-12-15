@@ -63,11 +63,21 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
       req: LlmRequest,
       onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
-      Stream.eval(IO(captured.put(req.sessionId, req))).drain ++
-        Stream(
-          StreamChunk.TextDelta(script(req.sessionId)),
-          StreamChunk.Done(None, None)
-        )
+      Stream.eval(IO(captured.put(req.sessionId, req))).drain ++ {
+        val reply = script(req.sessionId)
+        if req.tools.exists(_.exists(_.name == "Finish")) then
+          Stream(
+            StreamChunk.ToolCallChunk(
+              nebflow.shared.ToolCall(
+                "tc-finish",
+                "Finish",
+                JsonObject("status" -> "done".asJson, "summary" -> reply.asJson)
+              )
+            ),
+            StreamChunk.Done(None, None)
+          )
+        else Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None))
+      }
 
   private def ctxFor(
     system: nebflow.actor.ActorSystem,
@@ -171,8 +181,8 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
         assertEquals(request.agentId, nebflow.core.entity.BuiltinAgents.SubagentName)
         assertEquals(
           request.tools.toList.flatten.map(_.name).toSet,
-          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash"),
-          "the dispatcher must not broaden the child's fixed six-tool face"
+          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "Finish"),
+          "the dispatcher must not broaden the child's fixed six-tool face (+ Finish for the executor face)"
         )
         assert(!registry.contains(request.sessionId), "the child registry entry must be reaped")
         assert(registry.contains(dispatcherId), "the parent must remain registered")
@@ -225,7 +235,19 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
                   content
                 }
                 .getOrElse("missing Bash result")
-              Stream(StreamChunk.TextDelta(s"Shell reconnaissance: $result"), StreamChunk.Done(None, None))
+              val summary = s"Shell reconnaissance: $result"
+              if req.tools.exists(_.exists(_.name == "Finish")) then
+                Stream(
+                  StreamChunk.ToolCallChunk(
+                    nebflow.shared.ToolCall(
+                      "tc-finish",
+                      "Finish",
+                      JsonObject("status" -> "done".asJson, "summary" -> summary.asJson)
+                    )
+                  ),
+                  StreamChunk.Done(None, None)
+                )
+              else Stream(StreamChunk.TextDelta(summary), StreamChunk.Done(None, None))
           }
     def awaitCleanup(childId: String, res: SharedResources, attempts: Int = 100): IO[Unit] =
       for
@@ -251,7 +273,7 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
         val request = captured.values.head
         assertEquals(
           request.tools.toList.flatten.map(_.name).toSet,
-          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash")
+          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "Finish")
         )
         val result = request.messages
           .flatMap(_.content.toOption.toList.flatten)

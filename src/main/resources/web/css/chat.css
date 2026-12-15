@@ -7399,3 +7399,118 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 40%, transparent);
   }
 }
+
+/* ══ Finish 卡（retire-report-block PR A，design §6）══════════════════════════
+   执行面（delegate / Subagent / 流程节点）的 `Finish` 调用渲染面。卡体挂在既有
+   工具卡的 `.content` 下（行/图标/标签仍是 `.tool-card ds-tool-card` 家族，零新行
+   类），这里只管卡内四段：状态 pill、summary、artifact 文件片、verification 与
+   issues 折叠。颜色全走 --ds-* 槽（design-system.css 唯一家），深色模式随
+   [data-theme="dark"] 的槽值自动成立，无第二套色值。*/
+.nf-finish-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface-raised, var(--ds-surface));
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.nf-finish-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.nf-finish-card__pill {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ds-text-sub);
+  background: var(--ds-box);
+  border: 1px solid var(--ds-line);
+}
+.nf-finish-card__pill--done {
+  color: var(--color-success, var(--ds-text));
+  border-color: color-mix(in srgb, var(--color-success, var(--ds-line)) 45%, transparent);
+}
+.nf-finish-card__pill--waiting {
+  color: var(--color-warning, var(--ds-text));
+  border-color: color-mix(in srgb, var(--color-warning, var(--ds-line)) 45%, transparent);
+}
+.nf-finish-card__title {
+  font-size: 12px;
+  color: var(--ds-text-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-finish-card__summary {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ds-text);
+}
+.nf-finish-card__summary > :first-child { margin-top: 0; }
+.nf-finish-card__summary > :last-child { margin-bottom: 0; }
+.nf-finish-card__artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nf-finish-card__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ds-text);
+  background: var(--ds-box);
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-radius-input);
+  cursor: pointer;
+}
+.nf-finish-card__chip:hover { border-color: var(--ds-accent, var(--ds-line)); }
+.nf-finish-card__chip-kind {
+  flex: none;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-sub);
+}
+.nf-finish-card__chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-finish-card__details {
+  font-size: 12px;
+  color: var(--ds-text-sub);
+}
+.nf-finish-card__details > summary { cursor: pointer; }
+.nf-finish-card__detail-key {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-sub);
+}
+.nf-finish-card__issues ul { margin: 2px 0 0; padding-left: 18px; }
+.nf-finish-card--pending {
+  margin-top: 6px;
+  border-style: dashed;
+  background: transparent;
+}
+/* 移动端单列（design §6）。 */
+@media (max-width: 720px) {
+  .nf-finish-card { padding: 8px 10px; }
+  .nf-finish-card__artifacts { flex-direction: column; align-items: stretch; }
+  .nf-finish-card__chip { justify-content: flex-start; }
+}
