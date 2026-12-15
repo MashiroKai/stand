@@ -3989,5 +3989,15 @@ export default {
   'forwardPicker.termsAttached': '随附项目术语表 {n} 条',
   'forwardPicker.termsHeading': '项目术语表',
   'forwardPicker.sourceSpeakers': '{n} 人',
+  // 写信面补齐批（2026-12-14 #4873）：画布新增附件 + 快照卡密送行 + 发送前地址闸。
+  // 只在本块出现 perception.* 新键；既有键不改（多批共触文件，尾部集中追加）。
+  'perception.addAtt': '添加附件',
+  'perception.attUploading': '正在加入附件：{name}…',
+  'perception.attUploadFailed': '{name} 没能加进附件（{reason}），请重试。',
+  'perception.attUploadUnknown': '未知原因',
+  'perception.attMissingPaths': '这些附件找不到：{list} · 请移除后再发送。',
+  'perception.addrInvalid': '这些地址格式不对：{list} · 请改正后再发送。',
+  'perception.addrEmpty': '请先填写收件人地址。',
+  'perception.addrBlank': '（空地址）',
 };
 
