@@ -4110,5 +4110,15 @@ export default {
   'deliveryConfig.switchProject': 'Switch project',
   'deliveryConfig.searchProject': 'Search projects…',
   'deliveryConfig.noProjectMatch': 'No matching projects',
+  'deliveryConfig.selectBranch': 'Select branch',
+  'deliveryConfig.searchBranch': 'Search branches…',
+  'deliveryConfig.noBranchMatch': 'No matching branches',
+  'deliveryConfig.customValue': 'Custom…',
+  'deliveryConfig.currentValueNotListed': 'Current value (not in local branches)',
+  'deliveryConfig.customBranchPlaceholder': 'Enter branch name',
+  'deliveryConfig.gateCandidates': 'Candidates',
+  'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
+  'deliveryConfig.searchCandidates': 'Search candidates…',
+  'deliveryConfig.noGateCandidates': 'No matching candidates',
 };
 
