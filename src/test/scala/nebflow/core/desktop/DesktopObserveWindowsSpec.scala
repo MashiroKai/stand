@@ -111,7 +111,29 @@ class DesktopObserveWindowsSpec extends FunSuite:
     assert(sta.contains("-STA"), "clipboard leg must run STA")
   }
 
+  test("list_windows 脚本防御：BoundingRectangle 有限值守卫 + 逐窗口 try/catch + ProgressPreference 静默") {
+    val s = DesktopObserveWindows.ListWindowsScript
+    assert(s.contains("IsInfinity"), "list_windows must skip Infinity bounds instead of throwing")
+    assert(s.contains("IsNaN"), "list_windows must skip NaN bounds instead of throwing")
+    assert(s.contains("catch { }"), "list_windows must isolate per-window failures")
+    assert(s.contains("-ErrorAction SilentlyContinue"), "process lookup must tolerate vanished windows")
+    assert(
+      DesktopObserveWindows.ScriptPreamble.contains("$ProgressPreference='SilentlyContinue'"),
+      "preamble must suppress progress stream (CLIXML pollution on stderr)"
+    )
+  }
+
   // ══════════ 4. 只读探针（本机 Windows；截图/剪贴板/启动不进测试） ══════════
+
+  test("list_windows 真实执行（本机 Windows）：不再 CLIXML exit 1，解析结果宿主零泄漏") {
+    assume(onWindows, "list_windows execution probe needs Windows host")
+    import cats.effect.unsafe.implicits.global
+    DesktopObserveWindows.listWindows(None).unsafeRunSync() match
+      case Left(e) => fail(s"listWindows failed: $e")
+      case Right(ws) =>
+        val leak = ws.filter(w => DesktopPolicy.isHostName(w.app))
+        assert(leak.isEmpty, s"host windows leaked: $leak")
+  }
 
   private lazy val onWindows: Boolean =
     sys.props("os.name") != null && sys.props("os.name").toLowerCase.contains("windows")
