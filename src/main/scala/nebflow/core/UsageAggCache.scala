@@ -141,6 +141,9 @@ object UsageAggCache:
    * `dim=provider_model` 的桶键：`provider/model`（缺 provider ⇒ `unknown/model`）。
    * 增量路径（cell → build）与全量路径（record → aggregateFull）共用这一条拼法，
    * 保证两条路径逐字一致；`dim=model` 的裸模型名旧语义保持不变。
+   *
+   * 假设：provider 名不含 `/`（模型名可含 `/`）。若遇到含 `/` 的 provider，
+   * 键仍按首个 `/` 切分（= 第一个片段/余下片段），前端同口径拆回；不猜来源。
    */
   def providerModelKey(provider: String, model: String): String =
     val p = Option(provider).map(_.trim).filter(_.nonEmpty).getOrElse(UnknownProvider)

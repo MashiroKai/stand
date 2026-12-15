@@ -5,6 +5,8 @@
 //   B. 排名照样修：按桶级 costEquivalent（计费等效，与总消耗卡同口径）选真正的
 //      Top——桶级字段由后端 UsageBucket 发出（公式单源 UsageCounters.costEquivalent），
 //      前端 pickTop/热力图维度排名读同一字段；热力图按维度聚焦时必须取真 Top。
+//   C. 最耗模型卡按「provider 小字在上、模型名在下」两行展示（模型名不截断）；
+//      最耗 agent 卡名字单行省略不拆词。
 //
 // 🔴 防复活形态：夹具让**字典序第一个桶刻意不是最大**（agent-alpha < subagent < temp
 // 的 key 序、cost 序相反），并携带新契约的桶级 costEquivalent。旧码（无副行逻辑 +
@@ -124,7 +126,19 @@ test('最耗卡选真 Top、不带副行；热力图维度聚焦取真 Top（des
   const topAgentCard = page.locator('#usage-summary .ud-card', { hasText: '最耗 agent' });
   const topModelCard = page.locator('#usage-summary .ud-card', { hasText: '最耗模型' });
   await expect(topAgentCard.locator('.ud-topagent-name')).toHaveText('子智能体');
-  await expect(topModelCard.locator('.ud-card-value')).toHaveText('google · deepseek-flash');
+  await expect(topModelCard.locator('.ud-topmodel-provider')).toHaveText('google');
+  await expect(topModelCard.locator('.ud-topmodel-name')).toHaveText('deepseek-flash');
+  await expect(topModelCard).toHaveAttribute('title', 'google · deepseek-flash');
+
+  // C：最耗模型 = 两行（provider 小字在上、模型名在下，模型名不截断）；
+  //    最耗 agent 名字单行省略不拆词（完整名见 title）。
+  await expect(topModelCard.locator('.ud-topmodel')).toHaveCSS('display', 'flex');
+  await expect(topModelCard.locator('.ud-topmodel')).toHaveCSS('flex-direction', 'column');
+  await expect(topModelCard.locator('.ud-topmodel-provider')).toHaveCSS('font-size', '11px');
+  await expect(topModelCard.locator('.ud-topmodel-name')).toHaveCSS('white-space', 'normal');
+  await expect(topAgentCard.locator('.ud-card-value')).toHaveCSS('white-space', 'nowrap');
+  await expect(topAgentCard.locator('.ud-card-value')).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('white-space', 'nowrap');
 
   // A：两张最耗卡只留名称——无 .ud-card-sub（旧码在此处渲染「0」副行 ⇒ 必红）
   await expect(topAgentCard.locator('.ud-card-sub')).toHaveCount(0);

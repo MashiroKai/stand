@@ -934,8 +934,8 @@ function renderSummaryCards() {
     hitSub, true);
   cards.push(hitCard);
 
-  // 最耗 agent 卡片（按 Bot 拆分批）：头像 + Bot 名，名字不截断（`.ud-topagent-name`
-  // 允许换行，见 usage.css）。无 Bot 归属的桶键（子智能体 / 小 LLM 站点）照旧纯文本。
+  // 最耗 agent 卡片（按 Bot 拆分批）：头像 + Bot 名；名字单行省略不拆词（完整名
+  // 在卡片 title，见 usage.css）。无 Bot 归属的桶键（子智能体 / 小 LLM 站点）照旧纯文本。
   // task-4755 作者令（2026-12-14）：不再带副行——桶级计费等效只供排名（真正选出
   // Top），不在卡面显示数字。
   const topAgentLabel = topAgent ? agentDisplayName(topAgent) : '';
@@ -956,7 +956,17 @@ function renderSummaryCards() {
 
   cards.push(card(t('usage.topAgent'), topAgentValue, topAgentLabel));
   const topModelLabel = topModel ? modelDisplayLabel(topModel) : '';
-  cards.push(card(t('usage.topModel'), topModelLabel || t('usage.noData'), topModelLabel));
+  let topModelValue = topModelLabel || t('usage.noData');
+  if (topModel) {
+    const { provider, model } = splitModelKey(topModel);
+    const node = el('span', 'ud-topmodel');
+    const prov = el('span', 'ud-topmodel-provider', providerDisplayLabel(provider || UNKNOWN_PROVIDER));
+    const name = el('span', 'ud-topmodel-name', model);
+    name.title = model;
+    node.append(prov, name);
+    topModelValue = node;
+  }
+  cards.push(card(t('usage.topModel'), topModelValue, topModelLabel));
 
   for (const c of cards) wrap.appendChild(c);
 }
@@ -964,9 +974,9 @@ function card(label, value, title, sub, trend) {
   const c = el('div', 'ud-card');
   c.setAttribute('role', 'group');
   const isNode = value && typeof value === 'object' && value.nodeType === 1;
-  c.setAttribute('aria-label', label + ' ' + (isNode ? (value.textContent || '') : value));
+  c.setAttribute('aria-label', label + ' ' + (isNode ? (title || value.textContent || '') : value));
   const l = el('div', 'ud-card-label', label);
-  const v = el('div', 'ud-card-value' + (isNode ? ' ud-card-value-node' : ''));
+  const v = el('div', 'ud-card-value');
   if (isNode) v.appendChild(value);
   else v.textContent = value;
   if (title) c.title = title;
