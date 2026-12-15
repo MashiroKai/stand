@@ -20,7 +20,6 @@ export default {
   'activity.files': '文件',
   'activity.messages': '消息',
   'activity.contacts': '联系人',
-  'activity.projects': '项目',
   'panel.explorer': '文件浏览器',
   'panel.messages': '消息',
   'panel.contacts': '联系人和设备',
@@ -194,7 +193,6 @@ export default {
   'project.descCancel': '取消',
   'project.descSaved': '「{name}」描述已更新',
   'project.descSaveFail': '描述保存失败（{detail}）',
-  'flowmap.title': 'Flow Map',
   'flowmap.cardRunning': '运行中…',
   // 节点卡 Agent 退役（node-flowmap-slim）：preset 未配置的克制空态文案
   'flowmap.presetDefault': '默认预设',
@@ -210,14 +208,9 @@ export default {
   'flowmap.fail': '失败',
   'flowmap.done': '已完成',
   'flowmap.idle': '空闲',
-  'flowmap.resultTitle': '节点结果',
-  'flowmap.noResult': '暂无结果',
-  'flowmap.runningDetail': '节点运行中，完成后结果将自动保存并沿出边投递。',
-  'flowmap.noResultDetail': '该节点尚未产生结果（运行中/等待/悬空）。',
   // blocked（20260902 反馈路径设计 §4.2/§4.3）：状态计数 + 详情窗结构化反馈
   'flowmap.blocked': '已阻断',
   'flowmap.blockedRounds': '已被阻断 {n} 轮',
-  'flowmap.blockedCategory': '原因分类',
   'flowmap.blockedDetail': '说明',
   'flowmap.blockedSuggestion': '建议',
   'flowmap.blockedRawTitle': '节点输出原文',
@@ -324,7 +317,6 @@ export default {
   'flowmap.chain.cardHint': '折叠的链「{chain}」（{n} 节点）— 点击展开',
   // 任务面板链徽标（P1 · spec §7-B ⭐）：行级链胶囊（链短名 + 同链同色圆点，色板由
   // 前端按链 id 稳定映射）；点击跳主图定位该节点。
-  'flowmap.chain.badgeHint': '链「{chain}」· 点击跳到主图',
   // 特殊节点标识徽标（badge 批 2026-09-05）：head 行胶囊文案；追加锚在 flowmap 块
   // 尾部，最小化与同批其他 locales 支的合并冲突面
   'flowmap.flag.merge': '合并',
@@ -399,8 +391,6 @@ export default {
   'profile.saved': '已保存',
   'profile.sendMessage': '发消息',
   'profile.accountLabel': '账号',
-  'profile.identityGroup': '身份信息',
-  'profile.chatSettingsGroup': '聊天设置',
   'profile.friendBadge': '好友',
   'profile.groupBadge': '群聊',
   'profile.online': '在线',
@@ -447,7 +437,6 @@ export default {
   'contacts.createGroup': '发起群聊',
   'contacts.createGroupTitle': '发起群聊',
   // 统一面板批（2026-11-06）：顶栏返回圆钮的读屏/悬浮文案（原右上 X 无文案面）。
-  'contacts.back': '返回',
   // 手机面板顶栏单源批（2026-11-30）：共享工厂 panelHeader.js 的返回键文案
   // （原各页自取 '返回'，随顶栏 DOM 单源一并收编为通用键）。
   'nav.back': '返回',
@@ -553,17 +542,14 @@ export default {
   // ── quote-message 一期（主聊天区消息右键引用，spec §6 清单）新增 9 键 ──────
   'chat.quoteJumpHint': '跳转到被引消息',
   'chat.quoteDeleted': '原消息已删除',
-  'chat.quoteDeletedSnapshot': '原消息已删除 · 已保留快照文',
   'chat.quoteSenderMe': '我',
   'chat.quoteTypeImage': '[图片]',
   // 叠卡单张引用批（2026-11-02 作者令「让叠卡的图片可以分开引用」）：引用牌上的
   // 位置标注 —— 同一叠卡内不同张的引用牌靠它彼此可区分。
   'chat.quoteImagePos': '第 {n}/{total} 张',
-  'chat.quoteItemAria': '引用第 {n} 张',
   'chat.quoteTypeFile': '[文件]',
   'chat.quoteTypeTool': '[工具]',
   'chat.quoteTypeAsk': '[提问]',
-  'chat.quoteTypeSystem': '[系统]',
   // ── 多选引用批（2026-11-22 作者令「还有支持 多选引用 现在引用两个还做不到」）────
   // 引用态非空时的**同一条消息**菜单项/动作名（再点 = 取消该条）。
   'messages.unquote': '取消引用',
@@ -582,7 +568,6 @@ export default {
   // 可访问名（组容器 role=group 的 aria-label；件名不在此，逐件进 title/aria-label）。
   'att.quoteAtts': '引用携带的附件',
   // 引用态条数上限（MAX_PENDING_QUOTES）触顶提示。
-  'chat.quoteLimitReached': '同时最多引用 {n} 条消息',
   // ── msgchip 批（消息身份牌带短名引用，作者令 2026-11-01）新增键 ─────────────
   'chat.msgTokenChipHint': '查看原消息',
   'chat.msgTokenUnresolved': '引用未能解析',
@@ -681,9 +666,6 @@ export default {
   'messages.attachDownload': '下载',
   'messages.attachUnavailable': '无文件来源，无法下载',
   'messages.groupDownloadUnavailable': '部分文件无来源，无法整组下载',
-  'messages.attachDownloading': '下载中…',
-  'messages.attachDownloaded': '已下载',
-  'messages.attachDownloadFailed': '下载失败，点击重试',
   'messages.attachExpired': '附件已过期',
   'messages.attachUploading': '上传中，暂不可下载',
   'messages.attachUnreadable': '附件状态不可判读，暂不可下载',
@@ -703,7 +685,6 @@ export default {
   // 2026-09-16 决策卡 F1：全站统一为通用「Agent 代发」徽章）：原 `agentBadge`
   // `Agent 代发` 与 `agentGroupBadge` `由 Agent 发` 二值并存 ⇒ 后者已删（主对话面 /
   // 好友面 / 群面 / 列表摘要前缀四处同取 `messages.agentBadge`；禁死键）。
-  'messages.groupTag': '群',
   'messages.draftTag': '[草稿]',
   'messages.groupUntitled': '群聊',
   'messages.memberCount': '{n} 名成员',
@@ -751,7 +732,6 @@ export default {
   'messages.groupMemberNotFound': '该成员已不在群里',
   'messages.groupRoleInvalid': '角色取值无效',
   'messages.groupsUnavailable': '群聊功能暂不可用',
-  'messages.attachUnsupportedGroup': '群聊窗暂无附件发送入口（附件可正常接收与下载）',
   'messages.notFriendBlocked': '对方已不是你的好友，无法发送消息',
   'messages.loginRequired': '登录 {lowerBrand} 账号后使用消息与联系人',
   // 失效态 ≠ 未登录态（报障批 2026-12-06：两态原先共用上面这句 ⇒ 用户被告诉
@@ -778,14 +758,12 @@ export default {
   'messages.sendFailedCode': '发送失败（{code}）',
   'messages.yesterday': '昨天',
   'messages.ariaUnread': '{n} 条未读消息',
-  'messages.ariaActionable': '{n} 项待你处理',
   'messages.copy': '复制',
   // fm-md-social 批（2026-11-02）：好友/群聊/设备消息里的 markdown 外链点击**二次确认**
   // （正文来自外部，外跳动作要确认；确认框 = 全站既有 __showConfirm）。
   'messages.mdLinkTitle': '打开外部链接',
   'messages.mdLinkConfirm': '这条消息来自外部，链接指向 {host}。确认在新窗口打开？',
   'messages.mdLinkOpen': '打开',
-  'header.memory': '记忆',
   'header.bgTasks': '后台任务',
   'input.placeholder': '输入消息...',
   'input.ph.attachments': '已附加文件——输入一句话一起发送',
@@ -803,7 +781,6 @@ export default {
   'voiceMode.error': '语音暂不可用。请检查麦克风权限或网络连接，然后退出并重试。',
   'voiceMode.sendFailed': '消息未发送——连接已断开',
   'input.voiceHint': '松开发送',
-  'input.voiceError': '语音输入不可用，请使用 Chrome 浏览器',
   'input.queued': '排队中',
   'input.sendImmediate': '立即发送',
   // 对话层活性批（2026-10-22）：插话即时确认标 + 断连横幅文案。
@@ -853,7 +830,6 @@ export default {
   // 挂键不硬编码。openInCanvas 是动作钮；requestFrom 是卡头来源行前缀；pending /
   // timedOut 是状态行两态（timedOut 沿用围观签现状句逐字）。
   'takeover.openInCanvas': '在 Canvas 打开',
-  'takeover.openAndTakeover': '在 Canvas 打开并接入接管',
   'takeover.openBtn': '打开 Canvas 接管',
   'takeover.pan': '平移视图',
   'takeover.keyboard': '键盘输入',
@@ -869,21 +845,17 @@ export default {
   'takeover.disconnectDesc': '无法确认归属前不会恢复代理（防止双写）。请重新验证后重连，或显式交还。',
   'takeover.reconnectBtn': '重新验证并重连',
   'takeover.explicitHandbackBtn': '显式交还',
-  'takeover.askHostPopHead': 'Bot · 收到后台智能体 AskHost 请求',
-  'takeover.askHostPopSub': 'AskHost 授权接管 · 点击在 Canvas 查看并接管',
   'browserWatch.tabTitle': '只读观察 · {name}',
   'browserWatch.statusWatching': '只读观察',
   'browserWatch.statusTakingOver': '接管中',
   'browserWatch.pendingTag': '待接管',
   'browserWatch.windowClosed': '该窗口已关闭',
-  'browserWatch.closeThisTab': '关闭本页',
   'browserWatch.bannerReadonly': '只读观察中 · 代理继续运行（无输入权限）',
   'browserWatch.bannerLiveTag': '实时 200ms',
   'browserWatch.bannerDisconnected': '最后一帧（非实时）· 连接已断开',
   'browserWatch.zoomIn': '放大',
   'browserWatch.streamError': '画面流启动失败；可稍后从后台面板重开观察',
   'browserWatch.statusRestartGap': '画面断开：引擎重启，观察票与订阅已失效——请回后台面板重新打开观察',
-  'subagents.watchAction': '观察',
   'subagents.askHostSent': '已发 AskHost',
   'subagents.watchTip': '在 Canvas 只读观察实时现场',
   'subagents.watchTipIdle': '暂无活跃实时现场',
@@ -973,7 +945,6 @@ export default {
   'settings.removeSegment': '删除该时段',
   'settings.segmentLabel': '时段 {n}',
   'settings.segmentEdit': '编辑冻结时段',
-  'settings.segmentTo': '至',
   'settings.scheduleInvalidTime': '时间格式应为 HH:mm',
   'settings.scheduleInvalidRange': '时段起止不能相同',
   'settings.scheduleEmpty': '开启时至少需要一段冻结时间',
@@ -982,7 +953,6 @@ export default {
   'settings.scheduleSave': '保存冻结设置',
   'settings.scheduleReset': '恢复',
   'settings.scheduleDirtyHint': '编辑未保存 · 点「保存」后冻结引擎才生效',
-  'settings.sttTitle': '语音转文字',
   'settings.sttAdvanceTitle': 'STT 高级设置',
   'settings.sttConfiguredStatus': '已配置云端 STT：{endpoint} · {model}',
   'settings.sttUnconfiguredStatus': '未配置，使用浏览器内置语音识别（免费）',
@@ -1052,7 +1022,6 @@ export default {
   'manage.stuckFailed': '卡死 · 需人工处理（进度已保存）',
   // Sub-Agents 面板（2026-08-25 subagents-panel spec）——状态标签与空态
   'subagents.header': '子智能体 · {count}',
-  'subagents.empty': '当前无运行中的子智能体',
   // 行级删除／恢复圆钮（作者令 2026-11-26 17:09：面板不再有历史折叠态；每条右边
   // 用圆形按钮删除或恢复）。按钮零文字上屏，这几个键只作 aria-label / title。
   'subagents.rowActions': '条目操作',
@@ -1209,7 +1178,6 @@ export default {
   'subagents.executorTip': '执行器：{name}',
   'manage.uptime': '运行 {time}',
   'manage.readonlyRoot': '根会话 agent 只读（自我保护），不可操作',
-  'manage.readonlyTeam': '团队 agent 只读，不可操作',
   'manage.readonlyFlow': 'Flow 节点 agent 只读，不可操作',
   'manage.stopSent': '已发送停止指令',
   'manage.stopFailed': '停止失败',
@@ -1258,7 +1226,6 @@ export default {
   'settings.autostartFailed': '开机自启设置失败',
   'slash.model': '/model — 查看/修改模型配置',
   'settings.save': '保存',
-  'settings.saved': '已保存 ✓',
   'settings.saveFailed': '保存失败',
   // cfgwrite ③（2026-12-01，#3581 原因面）：保存失败分轨——超时（服务端零应答）
   // 与明确拒绝（error 帧带服务端原因原文）分开提示。
@@ -1267,10 +1234,7 @@ export default {
   // jev-imagegen-align-llm 批（2026-11-02，契约 §D.1）：配置提供方卡片共用组
   // —— LLM / Jev / 生图三面同一份文案，组件单源 = js/cfgProviderCard.js。
   'settings.cfgCard.addProvider': '＋ 新增提供方',
-  'settings.cfgCard.delete': '删除此提供方',
-  'settings.cfgCard.deleteConfirm': '再点一次确认删除',
   'settings.cfgCard.deleted': '提供方已删除',
-  'settings.cfgCard.inUse': '当前使用',
   'settings.cfgCard.keyConfigured': '已保存',
   'settings.cfgCard.keyMissing': '未配置',
   // 端点读数（2026-11-18 作者令「端点的配置这些……在设置里应该要可见」）：
@@ -1406,11 +1370,6 @@ export default {
   'recording.err.interruptedHint': '录音还在，重试即可。',
   // settings-panel 批 ②③件（2026-10-28）：生图设置节——两形态（seal OFF
   // 提示位 / seal ON 配置面）+ 调试中徽标。
-  'settings.imagegenTitle': '生图',
-  'settings.imagegenDebug': '调试中',
-  'settings.imagegenDebugTitle': '调试能力——接口与产物形态仍在演进',
-  'settings.imagegenLoading': '…',
-  'settings.imagegenStatusError': '状态读取失败——引擎不可达',
   'settings.imagegenNotCompiled': '未编入（release 构建零痕迹）',
   'settings.imagegenNotCompiledHint': '本构建未开启 STAND_IMAGEGEN，生图能力面整体未编入，此处仅显示状态位；开发构建以 STAND_IMAGEGEN=1 启用。',
   'settings.imagegenEnabled': '启用生图',
@@ -1418,25 +1377,13 @@ export default {
   // secrets 指针这类字眼与解释文案」）：engine 内部措辞长文案（EnabledHint/
   // KeyHint/MissingKeyHint）与 keyRef 键（KeyRef/KeyRefRequired/KeySave）整链
   // 移除——面板只认「填 API Key 值、保存」；指针名对用户不可见。
-  'settings.imagegenShortHint': '填入 API Key 并保存即可；未配 key 时生图停用。',
-  'settings.imagegenProvider': '提供方',
   // jev-imagegen-align-llm 批（2026-11-02，契约 §D.3）：生图提供方名/空态提示 3 键。
-  'settings.imagegen.name': '提供方名称',
-  'settings.imagegen.namePlaceholder': '如 zhipu',
-  'settings.imagegen.emptyHint': '尚未配置提供方——填写下方表单并保存。',
-  'settings.imagegenProviderNamePlaceholder': '新提供方名称（字母/数字/._-）',
-  'settings.imagegenType': '协议适配',
   'settings.imagegenTypePlaceholder': '选择协议适配',
   'settings.imagegenModel': '模型',
   'settings.imagegenModelPlaceholder': '模型 ID',
   'settings.imagegenBaseUrl': '自定义端点（可选）',
   'settings.imagegenBaseUrlPlaceholder': '留空 = 适配器缺省端点',
-  'settings.imagegenKeyEntry': 'API Key',
-  'settings.imagegenKeyShow': '显示 key 值',
-  'settings.imagegenKeyHide': '隐藏 key 值',
-  'settings.imagegenKeySaved': '密钥已保存',
   'settings.imagegenKeySaveFailed': '保存失败（{code}）',
-  'settings.imagegenKeyEmpty': 'key 值为空',
   'settings.imagegenModelRequired': '模型不能为空',
   'settings.imagegenTypeRequired': '先选择协议适配',
   'settings.imagegenNameRequired': '先填写提供方名称',
@@ -1518,8 +1465,6 @@ export default {
   'settings.webSearchTest': '测试连通',
   'settings.webSearchSaved': '联网工具配置已保存',
   'settings.webSearchSaveFailed': '保存失败',
-  'settings.webSearchTesting': '正在测试连通性…',
-  'settings.webSearchTestOk': '连通性正常',
   'settings.webSearchTestFail': '测试失败',
   'settings.webSearchKeyRequired': '请输入有效的 API Key',
   'settings.providersSummary': '{n} 个已配置服务商',
@@ -1545,7 +1490,6 @@ export default {
   'settings.secretsManage': '密钥管理',
   'settings.secretsCount': '{n} 个密钥',
   'settings.secretsNone': '尚无密钥',
-  'settings.addProvider': '+ 添加服务商',
   // 配置面风格统一批②（2026-10-31 作者令）：设置页顺序节（/model 顺序编辑器
   // 同款内容面，两份共享同一状态/保存通道）。
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
@@ -1559,7 +1503,6 @@ export default {
   'modelRules.mode.rules': '规则（接管）',
   'modelRules.modeLabel': '模型选择模式',
   'modelRules.useConfig': '使用此配置',
-  'modelRules.diagram': '框图',
   'modelRules.source': '源码',
   'modelRules.diagramEmpty': '暂无规则。',
   'modelRules.draftLabel': '规则草稿',
@@ -1664,15 +1607,10 @@ export default {
   'model.groupImagegen': '生图',
   'model.groupSwitch': '切换',
   'model.groupSwitched': '已切换到 {name}',
-  'settings.advanced': '高级',
   'settings.editRawJson': '编辑原始 JSON',
   'settings.reload': '重新加载',
-  'settings.general': '通用',
-  'profile.cancelEdit': '取消修改',
   // 件四 · 设置页身份卡本地化（作者令 2026-11-02「头像在上，下面是用户名和邮箱…
   // 点击胶囊直接进自己的 profile 设置页」）。zh/en **同键对称**新增（14 键 × 2 文件）。
-  'settings.identityCardLabel': '账号资料',
-  'settings.identityChangeAvatar': '更换头像',
   'settings.identityNotSignedIn': '未登录',
   'settings.identityBound': '已绑定',
   'settings.identityNotBound': '未绑定',
@@ -1687,7 +1625,6 @@ export default {
   'settings.profileGoogle': 'Google 绑定',
   'settings.profileReadonlyNote': '以下均为账号服务当前返回的真实读数，客户端不缓存、不代填。',
   'settings.accountServiceUnavailable': '账号服务暂未提供该接口，当前无法在应用内修改。',
-  'settings.about': '关于',
   'settings.connection': '连接状态',
   'settings.connected': '已连接',
   'settings.disconnected': '已断开',
@@ -1717,7 +1654,6 @@ export default {
   'settings.fileCache': '文件缓存',
   'settings.fileCacheClear': '清空文件缓存',
   'settings.fileCacheClearConfirm': '确认清空？',
-  'settings.migration': '数据备份与打包',
   'migration.panelRowTitle': '打包数据',
   'migration.claimBannerTitle': '{n} 个本机项目可绑定到当前设备',
   'migration.claimBannerDesc': '仅更新设备标记，不移动文件',
@@ -1795,20 +1731,11 @@ export default {
   'migration.step3': '检测本机数据状态（空态直导 / 非空先备份）',
   'migration.step4': '写入对话、项目与任务记录',
   'migration.step5': '刷新检索索引并绑定本机项目',
-  'migration.importReadyHint': '退出 Stand 后执行：',
-  'migration.copyCmdBtn': '复制命令',
-  'migration.copiedCmdBtn': '已复制',
-  'migration.conflictsTitle': '将覆盖以下已有文件（执行前会自动备份）：',
-  'migration.noConflicts': '没有文件冲突，本机已有内容不会被覆盖。',
-  'migration.skippedIdentical': '将跳过 {n} 个与本机完全相同的文件',
   'migration.previewTitle': '打包清单预览',
   'migration.previewTierATitle': '必带数据（用户数据）',
   'migration.previewTierBTitle': '可选数据（随「包含全部历史后台会话」开关带入）',
-  'migration.previewTierCTitle': '不会带入（派生索引、锁、缓存、日志与设备身份）',
   'migration.previewTierBOn': '当前开关已开启：将随包导出',
-  'migration.previewTierBOff': '当前开关未开启：不计入包',
   'migration.previewTierBExcluded': '未计入',
-  'migration.previewTierCLocalSize': '留在本机的大小',
   'migration.previewDefaultTotal': '默认开关下打包大小',
   'migration.previewAllHistoryTotal': '打开「包含全部历史」后',
   'migration.previewColDir': '目录',
@@ -1931,8 +1858,6 @@ export default {
   // mailmodel batch (2026-09-25): the mailType.* label table is removed — the Mail
   // tool's `type` parameter is retired, and pending-mail badges render the protocol
   // raw value directly (flowViewers.js).
-  'mailFlow.noBody': '（无正文）',
-  'mailFlow.renderFailed': '（正文渲染失败：{msg}）',
 
   // === Session context menu (already Chinese) ===
   'ctx.markUnread': '标记为未读',
@@ -2002,8 +1927,6 @@ export default {
   // 一键跳转到未读消息」）。计数档胶囊与消息列表页入口**同一句文案**（同一件事，
   // 禁第二套说法）；计数为 0 时不出现（显隐口径在 scrollPill / renderUnreadJumpEntry）。
   'chat.unreadJump': '{n} 条未读',
-  'chat.unreadJumpAria': '跳到最上面那条未读消息（共 {n} 条）',
-  'chat.jumpUnreadShortcut': '跳到最早未读',
   // 搜索跳转回位胶囊（作者令 2026-11-01，searchReturnPill.js）：锚在 ⇒ 回跳转前
   // 位置；锚失 ⇒ 诚实降级回最新。
   'chat.backToPrevPosition': '回到跳转前位置',
@@ -2074,8 +1997,6 @@ export default {
   // 退避/时间表等待不是它。
   'chat.freezeAutoTile': '自动重试中 · {reason}',
   'chat.freezeWindowTile': '等待工作时段',
-  'chat.frozenPlaceholder': '已冻结 · {time} 恢复',
-  'chat.frozenPlaceholderNoTime': '已冻结 · 等待恢复',
   'chat.skipFreeze': '跳过本次',
   /* Mic bubble orb v8 state labels (#419, spec §10.2): 11.5px / weight 500 /
      semantic color >= 4.5:1 / 6px color dot. Frozen states stay terse per the
@@ -2115,14 +2036,10 @@ export default {
   'composer.safety.autoEdits': '自动编辑',
   'composer.safety.autoAll': '全部放行',
   'settings.safetyDefaultLabel': '默认权限模式',
-  'settings.safetyDefaultHint': '未在 Bot 或会话单独指定时生效；新实例默认逐次确认。',
   'settings.safetyDefaultInfoTitle': '默认权限模式说明',
   'settings.safetyDefaultInfoBody': '全局默认决定新会话和未单独配置 Bot 的初始权限：逐次确认（写文件与危险命令需审批）、自动编辑（写/改文件自动放行，危险命令仍需审批）、全部放行（全部自动允许）。Bot 默认与会话覆写优先于全局默认；Bot 派发的 Delegate 继承来源会话或 Bot 的生效级别。',
   'settings.safetyDefaultSaved': '默认权限模式已更新',
 
-  'bot.safetyModeLabel': '默认权限模式',
-  'bot.safetyModeFollow': '跟随全局默认',
-  'bot.safetyModeHint': '该 Bot 的会话及派发的 Delegate 默认继承此权限级别；可在对话输入框单独覆写。',
   'composer.think.level.minimal': '最小',
   'composer.think.level.low': '低',
   'composer.think.level.medium': '中',
@@ -2143,13 +2060,11 @@ export default {
   'chat.loopFrozenStrip': '循环检测暂停 · 同一操作重复失败，不会自动恢复，请重试或取消任务',
   'chat.errorRecoveringStrip': '错误恢复中 · {reason} · {retry}',
   'chat.errorRecoveringStripNoRetry': '错误恢复中 · {reason}',
-  'chat.errorRecoveringHint': '错误恢复中 · 输入消息可立即重试',
   'chat.errorRecoveringRetryCount': '第 {n} 次重试',
   'chat.errorRetry': '立即重试',
   'chat.recovery.retry': '重试',
   'chat.recovery.release': '解除',
   'chat.recovery.releaseFreezeTitle': '解除冻结（跳过本次冻结窗口）',
-  'chat.recovery.releaseErrorTitle': '解除恢复（取消当前任务）',
   'chat.errorRetryNoText': '无可重发',
   'chat.errorRetryNoTextTitle': '本会话中没有你发送过的文本消息，无法自动重发；直接在输入框输入内容发送即可唤醒。',
   'chat.errorAbandon': '取消任务',
@@ -2169,8 +2084,6 @@ export default {
   // 渲染为整次提问层的可点击附件行。🔴 草案：候作者逐字过目（§16 冻结闸）后才生效；
   // 生效候重启窗（静态资源服务自 jar 内资源）。
   'askUser.attachmentsTitle': '附件',
-  'askUser.attachmentsCount': '{n} 个附件',
-  'askUser.attachmentUnavailable': '不可用',
   'askUser.attachmentPreview': '预览 {name}',
   'askUser.attachmentDownload': '下载 {name}',
   // ui-unification-20261103-askuser-attach 批（2026-11-04，IMG_1725 实拍）：附件区
@@ -2232,10 +2145,6 @@ export default {
   // 溢出转待办批（2026-11-18 作者令·第二轮）：超出对话分页的待答问题 ⇒ 转为
   // **具体待办条目**（承载面 = 条目自身），条目内的问题卡可就地作答；两处作答
   // 同一份状态、同一收口，原卡片同步收口。
-  'askUser.todoBadge': '待答',
-  'askUser.todoSubmit': '提交回答',
-  'askUser.todoCancel': '取消',
-  'askUser.todoManual': '该题需在原卡片上作答（含敏感值 / 目录选择）',
   'askUser.cancelledElsewhere': '该提问已取消',
   // askuser-secret 批（2026-10-08）：密码题面（showOptions secret 分支）+ 明文回流
   // 拒收 toast（hub reason="secret-slot-mismatch"，规格 §5.1）。
@@ -2250,7 +2159,6 @@ export default {
   // 选择题/secret/已终结卡一律静默无入口，作者修正①②；多文件 ≤9/单件 ≤100MB）。
   'askUser.replyAttachTitle': '回复附件（可选）',
   'askUser.attachEmpty': '拖入文件或图片，或 Ctrl/⌘+V 粘贴 —— 也可点击选择',
-  'askUser.attachDropHint': '松手附上文件',
   'askUser.attachUploading': '上传中 {n}%',
   'askUser.attachUploadingLabel': '上传中…',
   'askUser.attachAttached': '已附',
@@ -2283,8 +2191,6 @@ export default {
   // 审批卡三要素（报障批 2026-11-19：作者「这个危险操作给的信息太少了」）——
   // 命令正文 / 为什么危险 / 作用域三块 + 折叠开关。理由与档位一律照抄后端判定。
   'perm.detail.command': '要执行的命令',
-  'perm.detail.reason': '为什么危险',
-  'perm.detail.scope': '作用域',
   'perm.detail.expand': '展开全部（共 {lines} 行）',
   'perm.detail.collapse': '收起',
   'perm.detail.device': '设备',
@@ -2306,12 +2212,9 @@ export default {
   'fence.svgNothingLeft': '无可绘制内容',
   'fence.mathFailed': '公式渲染失败',
   'fence.openViewer': '看大图',
-  'mermaid.showSource': '查看源码',
-  'mermaid.hideSource': '收起源码',
   'chat.copyFailed': '复制失败',
   'chat.noMoreMessages': '— 没有更多消息 —',
   'chat.loading': '加载中...',
-  'chat.thinking': '思考中...',
   'chat.thinking.now': '思考中',
   'chat.thinkingLabel': '思考过程',
   'chat.thinkingInProgress': '思考中…',
@@ -2322,20 +2225,10 @@ export default {
   'chat.turnHeaderFiles': '读写 {n} 文件',
   // 工作行（stream-ux §二.1.1/§二.1.4）：运行期单行徽标的完成态文案。
   // 终态展开面仍是 .turn-header（既有展开面不动），故 hint 只指路。
-  'chat.workline.tools': '已完成 {n} 个工具',
-  'chat.workline.thinking': '思考 {n} 轮',
-  'chat.workline.expandHint': '点击展开',
-  'chat.thinking.0': '星海漫游中...',
-  'chat.thinking.1': '凝望深空中...',
-  'chat.thinking.2': '星际航行中...',
-  'chat.thinking.3': '推演星轨中...',
-  'chat.thinking.4': '穿越星云中...',
-  'chat.thinking.5': '追光逐影中...',
   'chat.compacting': '正在压缩上下文...',
   'chat.compactElapsed': ' · 用时 {seconds}s',
   'chat.compacted': '上下文已压缩：{before} → {after} 条消息{detail}',
   'chat.compactFailed': '上下文压缩失败（第 {attempt}/{maxAttempts} 次）',
-  'chat.compactCircuitBreaker': '上下文压缩连续 {attempt} 次失败，已熔断',
   'chat.configUpdateFailed': '配置更新失败',
 
   // === Thinking phrases (宇宙主题，口语轻描) ===
@@ -2386,8 +2279,6 @@ export default {
   // compact 态发送路径与持久化队列回放仍会翻译它们，摘除前的引擎 UI 历史亦然）
   'slash.clearDone': '上下文已清除，LLM 记忆已重置。',
   'slash.compactDone': '压缩已触发...',
-  'slash.fork': '分叉此会话（继承完整对话历史）',
-  'slash.forkPending': '正在分叉会话...',
   'slash.ask': '对最新回复提问（不影响上下文）',
   'slash.skillDefault': '运行技能',
   'slash.skillActivated': '使用技能: {skill}',
@@ -2411,7 +2302,6 @@ export default {
   'bg.cancelling': '取消中...',
   'bg.running': '运行中',
   'bg.persistent': '服务型',
-  'bg.ended': '进程已结束',
   'bg.stuck': '超过 10 分钟无输出',
   'bg.lines': '{count}行',
   'bg.header': '后台任务 · {count}',
@@ -2455,7 +2345,6 @@ export default {
   'aih.task': '任务',
   'aih.taskNo': '任务号',
   'aih.taskTitle': '标题',
-  'aih.brief': '任务原文',
   'aih.briefShort': '原文',
   'aih.briefGone': '任务行已清理 · 原文不可达',
   'aih.mounted': '已挂载',
@@ -2548,10 +2437,7 @@ export default {
   // sectionProgress/pendingShort/globalSource 键随退役路径一并清除；节点视图
   // 键（nodePending/nodeBlocked/inProgressShort/statsProgress/expand/
   // collapse/justNow/progressEmpty）保留。
-  'task.expand': '展开详情',
-  'task.collapse': '收起详情',
   // progressEmpty：空态兜底键（builder 保留未接主路径，无节点时面板收起）
-  'task.progressEmpty': '暂无任务',
   'task.justNow': '刚刚',
   'task.statsProgress': '{progress} 任务',
   'task.inProgressShort': '进行中',
@@ -2559,15 +2445,12 @@ export default {
   'task.nodeBlocked': '阻塞',
   // 重启对账批 2026-10-22：打断态三键（灰态词 / 行内徽标 / 折叠关系词）。
   'task.nodeInterrupted': '已中断',
-  'task.restartBadge': '重启打断',
-  'task.continuedBy': '已由 {session} 接续',
   // === Delegate 面（#1228 换源接线批 · §16 七键逐字过目已过，zh/en 成对）===
   // 🔴 值为作者 §16 裁定逐字（#1228 两裁①），禁改一字。键名按 delegate.* 族
   // （delegateChainStub / .task-delegate 命名空间同族）。
   // ① ready-to-merge 状态词（delegate 行状态列；历史盘面记录值）
   'delegate.readyToMerge': '待合并',
   // 手动恢复批（作者令 2026-11-06 20:36）：失效态两档 + 恢复动作（子代理面板）。
-  'delegate.invalidWaiting': '失效 · 静默等待恢复',
   'delegate.pendingRecovery': '重启中断 · 待恢复',
   'delegate.restore': '恢复',
   'delegate.restoreAll': '一键全部恢复',
@@ -2579,7 +2462,6 @@ export default {
   'delegate.wakeAllModelUnavailable': '唤醒全部（模型不可用）',
   'delegate.wakeAllQueued': '已排队 {count} 个（模型不可用），按 2 秒错峰逐个唤醒',
   'delegate.wakeAllNone': '没有可唤醒的会话（当前没有模型不可用的冻结行）',
-  'delegate.modelSwitch': '切换模型',
   'delegate.modelFollowSlot': '跟随类别（默认）',
   'delegate.externalModelFuture': '该执行器后续新派发的模型（不影响当前会话）',
   'delegate.externalModelUnsupported': '该 CLI 未提供 headless 模型参数',
@@ -2602,18 +2484,13 @@ export default {
   'delegate.chainUnavailable': '链视图暂时打不开，点击重试',
   // delegate-ui 批（2026-10-08 · 视图④ delegate 详情条：星型区头/归档入口）
   'delegate.children': '子代理',
-  'delegate.archive': '归档',
-  'delegate.archived': '已归档',
-  'delegate.archiveFailed': '归档失败',
   // delegate-ui 修订批（用户九点③⑨ · 2026-10-09）
   'delegate.chainSteps': '链 {n} 步',
-  'delegate.flowNodes': 'flow 节点',
   // === delegate/flowmap 两层架构批（2026-10-09 · 规格 §C/§D/§E/H.4）===
   // 两层标题键（E 两层视觉签名）＋ 抽屉/自动归档键（D 唯一归档面）＋ L1 空态。
   // kidsBadge/flowBadge 不另设键：子代理词复用 delegate.children，flow 保持数据词。
   'delegate.flowmap.title': '委托流程图',
   'delegate.projectflow.title': '项目流程图',
-  'delegate.kids.empty': '尚未产生 subagent / flow 调用',
   'delegate.archive.toast': '{n} 已收口',
   'delegate.disposition.move': '移入历史',
   'delegate.disposition.undo': '撤销',
@@ -2623,24 +2500,7 @@ export default {
   // === 链视图（链视图紧凑 v2 批 2026-10-01 · 前端面 §16 草案键表）===
   // 徽标五态（§二.1.3）+ 悬停三条 + 取消确认框一条 + 未分组一条。
   // 🔴 定稿由复核位抽取呈作者（本位只按 mockup 措辞起草）。
-  'task.chain.badge.running': '运行',
-  'task.chain.badge.paused': '暂停',
-  'task.chain.badge.completed': '完成',
-  'task.chain.badge.failed': '失败',
-  'task.chain.badge.cancelled': '取消',
-  'task.chain.pause': '暂停该链',
-  'task.chain.resume': '继续该链',
-  'task.chain.cancel': '取消该链',
-  'task.chain.cancel.title': '取消整条链',
-  'task.chain.cancel.confirm': '取消「{chain}」？取消不可逆，链内未起跑节点将不再派发。',
-  'task.chain.ungrouped': '未分组',
-  'task.chain.rowHint': '链「{chain}」（{n} 节点）— 点击展开',
   // §16-pending wording (author to review verbatim before it takes effect)
-  'task.chain.activeCount': '{n} 位进行中',
-  'task.chain.overflow': '还有 {n} 位未显示',
-  'task.chain.pausing': '暂停中',
-  'task.chain.cancelling': '取消中',
-  'task.chain.ctrl.failed': '链控操作未生效，请重试',
   // 通用「移除」可访问名（visup-b 批：主窗口附件 ❌ 的 aria-label/title —— 图形式 ❌
   // 无文本可读，必须挂可访问名；与 `ref.remove`（语义化「移除引用」）分开）。
   'common.remove': '移除',
@@ -2648,7 +2508,6 @@ export default {
   // 不描述机制（跳官网 / 静默重座 / ingress 登录腿由 sessionGate.reloginNow 选）。
   'common.relogin': '重新登录',
   'ref.cardAria': '引用',
-  'ref.expand': '展开',
   'ref.collapse': '收起',
   'ref.remove': '移除引用',
   'ref.typeTask': '任务',
@@ -2682,7 +2541,6 @@ export default {
   // forward-generalize 批 1：多消息载荷 / 模式切换位（合并转发 = 批 2 落地）
   'forwardPicker.modeEach': '逐条',
   'forwardPicker.modeMerge': '合并',
-  'forwardPicker.modeMergePhase2': '合并转发（下一批开放）',
   'forwardPicker.multiCount': '转发 {n} 条消息',
   'forwardPicker.sentSuccessMulti': '已转发 {n} 条消息给 {name}',
   'forwardPicker.errorEmptyPayload': '没有可转发的消息',
@@ -2698,7 +2556,6 @@ export default {
   // 硬编码英文控件文案入键（源码钮/缩放条/抓手/图片失败/新顶栏双钮）。
   'canvas.viewSource': '查看源码',
   'canvas.viewRendered': '查看渲染',
-  'canvas.zoomOut': '缩小',
   'canvas.zoomIn': '放大',
   'canvas.zoomFit': '适应视图',
   'canvas.pan': '抓手（或按住空格）',
@@ -2746,7 +2603,6 @@ export default {
   'canvas.fav.added': '已收藏',
   'canvas.fav.removed': '已取消收藏',
   'canvas.fav.saveFailed': '收藏保存失败，请重试',
-  'canvas.fav.open': '收藏',
   'canvas.favPage.open': '打开收藏页',
   'canvas.favPage.title': '收藏',
   'canvas.favPage.search': '搜索收藏',
@@ -2871,7 +2727,6 @@ export default {
   'reader.jumpPct': '进度 %',
   'reader.refresh': '刷新',
   'reader.pos': '{title} · {pct}%',
-  'reader.chapter': '第 {n} 节',
   // 阅读器 P3 生态批（设计稿 §3.2/§4.2）：mobi/azw3 降级面 + 引擎通用标注面
   'mobi.encrypted': '此电子书已加密，阅读器不解密——仅可下载。',
   'mobi.unsupported': '此电子书用了暂不支持的压缩编码（HUFF/CDIC）——仅可下载。',
@@ -2940,40 +2795,10 @@ export default {
   'tool.result.ofLines': '{current} / {total} 行',
 
   // === Scheduled Tasks ===
-  'task.empty': '暂无定时任务',
-  'task.emptyHint': '点击空白处或按 + 创建',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
-  'task.sheetTitle': '新建定时任务',
-  'task.sheetCancel': '取消',
-  'task.sheetDone': '创建',
   // schedule-todo-unify 批 2026-11-06：新建/编辑面拆 name + description 两段
   // （数据面约定 = content 首行 name、其余行 description，见 scheduled-task.js nameOf/descriptionOf）。
-  'task.inputPlaceholder': '任务名称',
-  'task.descPlaceholder': '描述（可选）',
-  'task.editTitle': '编辑定时任务',
-  'task.nameRequired': '名称不能为空',
-  'task.detailTitle': '详情',
-  'task.detailEmpty': '无描述',
-  'task.triggerTime': '触发时间',
-  'task.triggered': '已触发',
-  'task.triggerTitle': '定时任务已触发',
-  'task.scheduledAt': '预定于 {time} 触发，正在执行...',
-  'task.overdue': '已超时',
-  'task.today': '今天',
-  'task.tomorrow': '明天',
-  'task.yesterday': '昨天',
-  'task.lastTriggered': '上次触发',
-  'task.queuedOffline': '连接中断，任务已排队，将在重连后保存',
-  'task.createFailed': '定时任务创建失败',
-  'task.repeat': '周期',
-  'task.repeatOnce': '单次',
-  'task.grpUpcoming': '即将触发',
-  'task.grpDisabled': '已停用',
   // 认知二期产品批③打卡：待办组签 / 打卡销账 / 取消 / 缺卡调整建议
-  'task.grpCheckin': '打卡',
-  'task.checkin': '打卡销账',
-  'task.cancel': '取消（不留痕）',
-  'task.missSuggest': '已连续 {n} 次浮出未销账——建议降频或拆小，要调整请直接说',
   'task.repeatHourly': '每小时',
   'task.repeatDaily': '每天',
   'task.repeatWeekly': '每周',
@@ -2982,34 +2807,17 @@ export default {
   'task.cardScheduledAt': '预定 {time}',
 
   // === 待办（待办分家批 2026-10-30：待办独立侧边栏面板，与定时任务分家）===
-  'activity.todo': '待办',
-  'todo.title': '待办',
-  'todo.empty': '暂无待办',
-  'todo.emptyHint': '点击空白处或按 + 创建',
-  'todo.inputPlaceholder': '输入待办内容...',
   // AskUserQuestion 镜像行（引擎 AskTodoBridge 产物）：点击跳回提问卡作答，
   // 作答后镜像随行销账（闭环 Ask→待办→答→销账）。
-  'todo.askChip': '待答',
-  'todo.askJump': '点击跳转到提问卡片作答',
   // 待办体系改版批（2026-10-31 作者令）：用户面收件箱——消息列表入口行 +
   // 提醒事项页（分组：已到期浮顶 / 待决策 / 待批准 / 计划）。
-  'todo.entryTitle': '待办事项',
-  'todo.entryEmpty': '全部清零',
-  'todo.grpOverdue': '已到期',
   // 分离纪律（2026-11-22）：AskUser 转入的即时裁定条目（ask- 镜像）与 agent 派发的
   // 建议 / 计划待办分组命名分开，避免把「即时问题」与「闲时建议」混为一谈。
   'todo.grpAskConverted': '提问转入 · 待答',
-  'todo.grpApproval': '待批准',
   'todo.grpPlan': '建议 · 计划',
   // Permission / McpPermission 镜像行（引擎 AskTodoBridge perm- 产物）：点击
   // 跳回批准卡处理，卡终态随行销账。
-  'todo.permChip': '待批准',
-  'todo.permJump': '点击跳转到批准卡片处理',
   // 追加令（2026-10-31 23:14）：项目维度（分组/筛选）+ 增删改查全量能力。
-  'todo.filterAll': '全部',
-  'todo.filterUngrouped': '未分组',
-  'todo.projectPlaceholder': '项目（可选）',
-  'todo.edit': '编辑',
   // 任务模式标注批（2026-10-30 作者令「派发任务显示执行模式」）+ 术语统一批
   // （2026-11-06 作者令「统一 根据英文」）：执行形态徽标的词面**不再走 locale**——
   // task.mode.kernel / task.mode.dispatcher 两键随本批删除，词面单源 =
@@ -3018,7 +2826,6 @@ export default {
   // base 漂移状态位（`[base-moved]` 降噪重写批 2026-11-05）：基分支自本任务派发以来
   // 前进的次数——**只陈述状态事实**（作者令「base 动了放面板可见即可，不进消息流」），
   // 不解释机制、不给建议。
-  'task.baseDrift': 'base 已前进 {n} 次',
   'bg.modeTitle': '执行模式：{mode}',
 
   // NebLink
@@ -3064,7 +2871,6 @@ export default {
   'fleet.cancel': '中断',
   'fleet.retry': '重试失败项',
   'fleet.startConfirm': '开始全部更新',
-  'fleet.updateThisDevice': '更新此设备',
   'fleet.thisDevice': '本机',
   'fleet.online': '在线',
   'fleet.offline': '离线',
@@ -3078,9 +2884,7 @@ export default {
   'fleet.pendingTitle': '待上线（上线后自动补推）',
   'fleet.summary.counts': '{updated} 台已更新、{failed} 台失败、{manual} 台需手动、{pending} 台待上线',
   // 收口状态（引擎 `FleetSummary.status` 的 messageKey 面）
-  'fleet.summary.all-consistent': '全部一致',
   'fleet.summary.manual-required': '有待手动更新的设备',
-  'fleet.summary.pending-online': '有待上线设备',
   'fleet.summary.out-of-sync': '版本尚未统一（可推送更新的设备已列出）',
   // 任务状态（`fleet.job.<status>`）
   'fleet.job.running': '进行中',
@@ -3088,18 +2892,8 @@ export default {
   'fleet.job.partial': '部分成功',
   'fleet.job.cancelled': '已中断',
   // 七阶段 + 非进度态（`fleet.stage.<wire>`，与 FleetStage 的 wire 值一一对应）
-  'fleet.stage.queued': '排队中',
   'fleet.stage.prepare': '准备',
-  'fleet.stage.download': '下载中',
-  'fleet.stage.verify': '校验中',
-  'fleet.stage.switch': '切换中',
-  'fleet.stage.restart': '正在重启',
-  'fleet.stage.healthcheck': '健康自检',
-  'fleet.stage.done': '完成',
-  'fleet.stage.failed': '失败',
-  'fleet.stage.manual': '需手动更新',
   'fleet.stage.waiting-online': '待上线',
-  'fleet.stage.cancelled': '已中断',
   // 失败五类 + 可操作建议（`fleet.failure.<wire>` / `.advice`）
   'fleet.failure.download-failed': '下载失败',
   // 自解释批（2026-11-04 铁律 8）：删两条 advice 的第二句「多次失败请在该设备上手动更新」
@@ -3180,7 +2974,6 @@ export default {
   'mhsearch.descHits': '资料命中 · {n} 个会话',
   'mhsearch.noResults': '无匹配结果',
   'mhsearch.noResultsHint': '试试更换关键词或切换范围',
-  'mhsearch.error': '搜索失败，请稍后重试',
   'mhsearch.capNote': '每段最多 1000 条消息',
   'mhsearch.scanScope': '已扫描 {pages} 页',
   'mhsearch.scanPartial': '结果不完整：命中或达到扫描上限即停止',
@@ -3266,7 +3059,6 @@ export default {
   // === Explorer（文件浏览器多选） ===
   'explorer.selectedCount': '已选 {count} 项',
   // B1-1：树容器 role="tree" 的可及名（读屏与键盘断言共用的稳定标签）
-  'explorer.treeLabel': '文件树',
   'explorer.delete': '删除',
   'explorer.deleteN': '删除 {count} 个所选项',
   'explorer.deleteTitle': '删除文件',
@@ -3304,8 +3096,6 @@ export default {
   'explorer.addHere': '添加文件到此处',
   'explorer.revealUnsupported': '当前平台不支持在文件管理器中显示',
   'explorer.importTooLarge': '{name}：超过 20 MB 上限（{size}），未添加。',
-  'flow.noSession': '该节点还没有会话记录',
-  'flow.runningInTab': '正在运行的工作流已在其标签页中展示',
   // Running flows indicator (2026-08-26 flow-complement-design §5.3)
   'flows.cancel': '取消',
   // === Canvas 保存反馈 ===
@@ -3345,8 +3135,6 @@ export default {
   'termPreview.close': '关闭',
   'termPreview.openSource': '打开原文',
   // 词条引用批 batch 2（hover 气泡 + 返回原文档钮）
-  'wiki.termSource': '来源：',
-  'wiki.termJumpHint': '点击跳转',
   // 词条索引块（term-system-v2 词条视觉面批 2026-11-05）：文档尾自动生成的
   // 「本文引用的词条 + 它所在的文档」折叠小节；{n} = 词条条数。
   'wiki.termIndexCount': '词条索引（{n}）',
@@ -3377,11 +3165,8 @@ export default {
   'lightbox.loadError': '图片加载失败',
   'lightbox.clickHint': '点击查看大图',
   // 手机图片画廊（mobile-image-lightbox 批 2026-11-17）：P16 直开能力的显式次级入口。
-  'lightbox.openTab': '在标签页打开',
   // 框图大图查看（mermaid-viewer-stability 批 2026-11-06）
   'lightbox.diagramLabel': '框图查看',
-  'lightbox.zoomIn': '放大',
-  'lightbox.zoomOut': '缩小',
   'lightbox.zoomFit': '适应视图',
   'lightbox.downloadSvg': '下载 SVG',
   'lightbox.downloadPng': '下载 PNG',
@@ -3391,14 +3176,7 @@ export default {
   'usage.title': '用量看板',
   'usage.activityEntry': '用量看板',
   'usage.activityEntryHint': '查看 Token 消耗热力图与缓存命中率',
-  'usage.open': '打开用量看板',
-  'usage.range.7': '7 天',
-  'usage.range.30': '30 天',
-  'usage.range.90': '90 天',
-  'usage.range.custom': '自定义',
-  'usage.range.tooLong': '范围上限 365 天',
   'usage.filterAll': '全部',
-  'usage.filterNeedsBackend': '维度过滤需后端支持',
   'usage.stats.1d': '1 天',
   'usage.stats.1w': '1 周',
   'usage.stats.1m': '1 月',
@@ -3432,7 +3210,6 @@ export default {
   'usage.cacheWrite': '缓存写',
   'usage.hitRate': '命中率',
   'usage.hitRateUnit': '{pct}%',
-  'usage.hitRateDelta': '{pct}%（{dir}{delta}pp）',
   'usage.colorMode': '着色模式',
   'usage.colorMode.cost': '消耗量',
   'usage.colorMode.hitRate': '命中率',
@@ -3463,7 +3240,6 @@ export default {
   'usage.noData': '—',
   'usage.agentLabel.temp': '临时会话',
   'usage.agentLabel.botDefault': 'Bot 默认模型',
-  'usage.agentLabel.unattributed': '未归属',
   'usage.cat.default': 'Bot 自身会话',
   'usage.cat.subagent': '子智能体',
   'usage.cat.small-llm': '小 LLM',
@@ -3524,7 +3300,6 @@ export default {
   'plugins.typeBot': 'Bot 型',
   'plugins.typeGeneral': '通用',
   'plugins.builtin': '内置',
-  'plugins.typeProject': '项目型',
   'plugins.typeProjectTagged': '项目型 · {projects}',
   'plugins.projectScopeLabel': '归属项目',
   'plugins.projectScopeHintGeneral': '未配置归属项目，当前为通用插件（所有项目 Delegate 均可见）',
@@ -3596,38 +3371,12 @@ export default {
   'explorer.loading': '加载中...',
   'explorer.empty': '空',
   'flowViewers.saving': '保存中…',
-  'flowViewers.retry': '重试',
   'flowViewers.save': '保存',
   'flowViewers.loading': '加载中…',
   'flowViewers.saved': '✓ 已保存',
   'flowViewers.saveFailed': '保存失败: {msg}',
-  'flowViewers.rulesHint': '注入到每个团队智能体的系统提示词中，激活时生效。',
   'flowList.createHint': '创建 ~/{dir}/flows/&lt;name&gt;/flow.json 以定义 DAG 工作流',
-  'flowList.loading': '正在加载工作流…',
   // 中文化补漏批（2026-08-30）：实体类型/工作流术语/面板硬编码收口
-  'entity.standalone': '独立智能体',
-  'entity.team': '团队',
-  'entity.agent': '智能体',
-  'entity.node': '节点',
-  'flowViewers.pending': '待处理',
-  'flowViewers.history': '历史',
-  'flowViewers.duty': '职责',
-  'flowViewers.capability': '能力',
-  'flowViewers.tools': '工具',
-  'flowViewers.systemPrompt': '系统提示词',
-  'flowViewers.model': '模型',
-  'flowViewers.teamDescription': '团队描述',
-  'flowViewers.team': '团队',
-  'flowViewers.extends': '继承 {name}',
-  'flowViewers.sourceCustom': '自定义',
-  'flowViewers.sourceInherited': '继承自 {name}',
-  'flowViewers.sourceNone': '（无）',
-  'flowViewers.empty': '（空）',
-  'flowViewers.manager': '管理者',
-  'flowViewers.teamRules': '团队规则',
-  'flowViewers.inbox': '收件箱',
-  'flowViewers.viewTeamDef': '查看团队定义',
-  'flowViewers.removeFromQueue': '从队列移除',
   'agentManager.systemPrompt': '系统提示词',
   'agentManager.viewSource': '查看源码',
   'agentManager.viewRendered': '查看渲染',
@@ -3666,7 +3415,6 @@ export default {
   'workspacePicker.browseTitle': '选择工作区',
   'workspacePicker.home': '主目录',
   'workspacePicker.drives': '此电脑',
-  'workspacePicker.up': '上级',
   'workspacePicker.newFolder': '新建文件夹',
   'workspacePicker.folderPlaceholder': '文件夹名称',
   'workspacePicker.create': '创建',
@@ -3711,7 +3459,6 @@ export default {
   // 🔴 本批**唯一新增文案**（2 枚，见报告「文案申报」）：契约 §1.1 逐字给出的气泡文案
   // `已读 {readCount}/{memberCount}`（群聊）+ 同一派生式 `deliveredCount` 的送达计数。
   // 直聊 / 设备面**零新增**（复用上方 `deviceSent` / `deviceRead` 两枚既有键）。
-  'messages.receiptReadCount': '已读 {read}/{total}',
   'messages.receiptSentCount': '已送达 {sent}/{total}',
   'messages.deliverySending': '发送中',
   'messages.deliverySent': '已发送',
@@ -3730,7 +3477,6 @@ export default {
   'contacts.sectionFriends': '好友',
   'contacts.devicesEmpty': '暂无其他设备',
   'messages.deviceTag': '设备',
-  'contacts.botNew': '+ 新建',
   'contacts.createBot': '新建 Bot',
   'contacts.botEmpty': '暂无 Bot',
   'contacts.botSearchEmpty': '未找到匹配的 Bot',
@@ -3953,116 +3699,25 @@ export default {
   // profile 面板（扩展③：会话头头像入口 + 头像/名称便捷设置）
   'profile.title': '智能体',
   'profile.openAria': '智能体资料',
-  'profile.closeAria': '关闭',
   'profile.upload': '上传头像',
   'profile.nameLabel': '名称',
   'profile.namePlaceholder': '输入名称，回车保存',
   'profile.note': '头像本地优先保存（按智能体各自记忆），保存后同步到本引擎的所有登录设备；名称回车即存（跨设备生效）。',
   // 任务浮层（v3⑤：二级液态任务面板）
   'taskpanel.title': '任务',
-  'taskpanel.collapse': '收回',
-  'taskpanel.stats': '{n} · {run} 运行中',
-  'taskpanel.grpRunning': '运行中',
-  'taskpanel.grpQueued': '排队',
-  'taskpanel.empty': '暂无任务',
   // ── 待办列表面（ReminderIsland 复刻批 2026-11-02；词条 = ReminderIsland L10n 逐对迁）──
-  'todoface.aria': '待办列表',
-  'todoface.capsuleCount': '{n} 待办',
-  'todoface.overdue': '{n} 逾期',
-  'todoface.filter': '筛选',
-  'todoface.collapse': '收起',
-  'todoface.all': '全部',
-  'todoface.add': '添加提醒',
-  'todoface.done': '完成',
-  'todoface.titlePh': '标题',
-  'todoface.notesPh': '备注（可选）',
   // 两段化（待办结构化批 2026-11-05）：detail 折叠钮与编辑面字段名的可读标签。
-  'todoface.detailToggle': '展开详情',
-  'todoface.detailFieldLabel': '详情',
-  'todoface.prioNone': '无',
-  'todoface.prioLow': '低',
-  'todoface.prioMed': '中',
-  'todoface.prioHigh': '高',
-  'todoface.hasDue': '有截止时间',
-  'todoface.noDue': '无截止时间',
-  'todoface.emptyAll': '暂无提醒',
-  'todoface.emptyAdd': '点按添加提醒',
-  'todoface.complete': '标记完成',
-  'todoface.del': '删除',
-  'todoface.fabAdd': '新建待办',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
-  'todoface.sheetTitle': '新建待办',
-  'todoface.cancel': '取消',
-  'todoface.completedToast': '已完成',
-  'todoface.undo': '撤回',
-  'todoface.tagName': '提醒标签',
-  'todoface.tagNew': '新建标签',
-  'todoface.tagRename': '重命名',
-  'todoface.tagDelete': '删除',
-  'todoface.tagDeleteTitle': '删除标签',
-  'todoface.tagDeleteConfirm': '删除「{name}」后，该标签下的待办不再带此标签。此操作不可撤销。',
-  'todoface.colorN': '颜色 {n}',
   // -- Mobile todo pages, Apple Reminders information architecture (entries
   // shared by the three pages) --
-  'todoapple.aria': '待办',
-  'todoapple.today': '今天',
-  'todoapple.overdue': '逾期',
-  'todoapple.all': '全部',
-  'todoapple.completed': '已完成',
-  'todoapple.myLists': '我的列表',
-  'todoapple.allTodos': '全部待办',
-  'todoapple.search': '搜索待办',
-  'todoapple.searchPh': '搜索待办',
-  'todoapple.searchResults': '搜索结果',
-  'todoapple.searchEmpty': '没有匹配的待办',
-  'todoapple.newList': '新建列表',
-  'todoapple.newListPh': '新建列表',
-  'todoapple.more': '更多',
-  'todoapple.newTodo': '新待办',
-  'todoapple.createUnconfirmed': '尚未确认保存，请检查连接并重试。为避免重复，请回到原会话重试。',
-  'todoapple.discardPending': '放弃重试',
-  'todoapple.replyFailed': '回复未发送，请重试一次。',
-  'todoapple.answerFirst': '先选一项',
-  'todoapple.decisionPending': '待作答',
-  'todoapple.decisionAnswered': '已作答',
-  'todoapple.answerSubmit': '提交作答',
-  'todoapple.answerRejected': '作答未保存',
-  'todoapple.answerSecretBlocked': '敏感决策题本期不能在待办里作答',
-  'todoapple.notes': '备注（可选）',
-  'todoapple.save': '保存',
-  'todoapple.markComplete': '标记完成',
-  'todoapple.emptyDone': '全部完成',
-  'todoapple.emptyCompleted': '还没有已完成的待办',
-  'todoapple.info': '添加备注',
-  'todoapple.toDue': '日期',
-  'todoapple.toPriority': '旗标',
-  'todoapple.toTag': '列表',
-  'todoapple.noDue': '无日期',
-  'todoapple.none': '无',
-  'todoapple.dueTomorrow': '明天',
   // 快速决策视角（todo-quick-decision 批 2026-11-18）：入口钮名 + 卡位读数 +
   // 回答未接线的事实行（与列表页既有「决策 · 回答未接线」同一事实，措辞收敛为
   // 一处键；禁教学句，只写事实）。
-  'todoapple.quickDecision': '快速决策',
-  'todoapple.quickCount': '第 {n} / {m} 条',
   // 待办收件箱 UI 批（作者令 2026-11-21 ⑤）：右上角过滤钮 + 面板两行标题 + 两张
   // 空态事实行（牌堆为空 / 过滤后为空 —— 只在事实不同的时候分开说）。
-  'todoapple.filter': '过滤',
-  'todoapple.filterPriority': '重要度',
-  'todoapple.emptyDeck': '暂无待办',
-  'todoapple.emptyFiltered': '没有符合条件的待办',
-  'todoface.tagSave': '保存',
-  'todoface.tagErrEmpty': '名称不能为空',
-  'todoface.tagErrDup': '已有同名标签',
   // 顶部悬浮「⋯」两级菜单（todo-mobile-topmenu 批 2026-11-06）
-  'todoface.menu': '菜单',
-  'todoface.menuView': '标签',
-  'todoface.menuPrio': '重要度',
-  'todoface.menuNoTags': '暂无标签',
   // 互动框（impl-row-reply 批 2026-11-06）
-  'todoface.edit': '编辑',
   'todoface.replyPh': '回复这个待办…',
-  'todoface.send': '发送',
   // ── 感知域（mail-perception-impl 批）──
   'perception.title': '感知',
   'perception.close': '关闭',
