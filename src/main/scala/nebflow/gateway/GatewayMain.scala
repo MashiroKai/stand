@@ -3324,6 +3324,11 @@ object GatewayMain extends IOApp:
                                                                     )
                                                                   )
                                                                   val accessLimiter = AccessLog.newLimiter()
+                                                                  // 卡顿记分卡周期摘要（2026-12-16 批）：固定前缀 lag-scorecard:
+                                                                  // 每 60s 一行；越阈另出 lag-alert: WARN（同因限频）。
+                                                                  LagScorecard.installSweep(
+                                                                    sharedResourcesWithDaemon.dispatcher
+                                                                  )
                                                                   // 访问日志（作者 2026-12-14 20:15 令）：最外层 tap，环回腿 /
                                                                   // 隧道进程内腿 / 静态面同口径一行（method path status ms peer），
                                                                   // 查询串在源头不取，同因限速（AccessLog 头注 = 红线清单）。

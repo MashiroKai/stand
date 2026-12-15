@@ -2287,6 +2287,7 @@ private[gateway] object WsSessionChatHandlers:
     val requestId = json.hcursor.downField("requestId").as[Option[String]].getOrElse(None).filter(_.nonEmpty)
     val expectedTrimVersion = json.hcursor.downField("expectedTrimVersion").as[Option[Long]].getOrElse(None)
     if sessionId.nonEmpty then
+      val startedNanos = System.nanoTime()
       fetchHistoryPageFrame(
         sharedResources.sessionStore,
         sessionId,
@@ -2297,12 +2298,17 @@ private[gateway] object WsSessionChatHandlers:
         requestId,
         expectedTrimVersion
       ).flatMap { frame =>
-        NfFileRoutes.recordWsHistoryBytes(frame.noSpaces.getBytes("UTF-8").length.toLong)
+        val frameBytes = frame.noSpaces.getBytes("UTF-8").length.toLong
+        NfFileRoutes.recordWsHistoryBytes(frameBytes)
         val isSuccessPage = frame.hcursor.downField("type").as[String].contains("historyPage")
+        val recordLag = IO {
+          val elapsedMs = math.max(0L, (System.nanoTime() - startedNanos) / 1000000L)
+          nebflow.shared.LagScorecard.current.recordHistoryPage(elapsedMs, frameBytes)
+        }
         wsSend(frame) *> (
           if beforeIndex.isEmpty && isSuccessPage then replayPendingAsks(sessionId, wsSend)
           else IO.unit
-        )
+        ) *> recordLag
       }.handleErrorWith { e =>
         wsSend(
           io.circe.Json
