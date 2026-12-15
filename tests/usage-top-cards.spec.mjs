@@ -6,7 +6,8 @@
 //      Top——桶级字段由后端 UsageBucket 发出（公式单源 UsageCounters.costEquivalent），
 //      前端 pickTop/热力图维度排名读同一字段；热力图按维度聚焦时必须取真 Top。
 //   C. 最耗模型卡按「provider 小字在上、模型名在下」两行展示（模型名不截断）；
-//      最耗 agent 卡名字单行省略不拆词。
+//      最耗 agent 卡按「类别小字在上、名字大字在下」两行展示（自然断点折行，
+//      超过两行才在第二行末尾省略；无括号类别不可拆时整串作名字）。
 //
 // 🔴 防复活形态：夹具让**字典序第一个桶刻意不是最大**（agent-alpha < subagent < temp
 // 的 key 序、cost 序相反），并携带新契约的桶级 costEquivalent。旧码（无副行逻辑 +
@@ -37,11 +38,18 @@ const bucket = (key, count, ti, to, cr, cwr) => ({
   costEquivalent: costOf(ti, to, cr),
 });
 
-// 字典序：agent-alpha < subagent < temp；成本序：subagent(65 万) ≫ temp(2.75 万) > agent-alpha(1 万)。
+// 字典序：agent-alpha < bot:bot-clamp < bot:bot-token < subagent < temp；
+// 成本序：subagent(65 万) ≫ temp(2.75 万) > agent-alpha(1 万) > bot buckets。
 const AGENT_BUCKETS = [
   bucket('agent-alpha', 10, 10_000, 1_000, 0, 0),
+  bucket('bot:bot-clamp', 1, 100, 10, 0, 0),
+  bucket('bot:bot-token', 1, 100, 10, 0, 0),
   bucket('subagent', 79_494, 2_000_000, 400_000, 1_500_000, 50_000),
   bucket('temp', 4, 50_000, 6_000, 25_000, 1_000),
+];
+const BOT_RECORDS = [
+  { id: 'bot-token', name: 'Tokenworks', avatar: { color: '#6366f1', pattern: [], palette: [] } },
+  { id: 'bot-clamp', name: 'Supercalifragilistic-Expialidocious-Extra-Long-Name', avatar: { color: '#FACC15', pattern: [], palette: [] } },
 ];
 // 字典序：google/aaa-model < google/deepseek-flash；成本序相反。
 // 模型维度已按 provider+模型 分行（dim=provider_model，键 = provider/model）。
@@ -79,7 +87,7 @@ async function mountRoutes(page) {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...totals, buckets }) });
     }
-    if (p === '/api/bots') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bots: [] }) });
+    if (p === '/api/bots') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ bots: BOT_RECORDS }) });
     if (p === '/api/config') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ llm: { providers: { google: { models: [{ id: 'gemini-4-hydrogen' }] } } } }) });
     if (p === '/api/plugins') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ plugins: [], rejected: [] }) });
     if (p.startsWith('/api/')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -126,19 +134,23 @@ test('最耗卡选真 Top、不带副行；热力图维度聚焦取真 Top（des
   const topAgentCard = page.locator('#usage-summary .ud-card', { hasText: '最耗 agent' });
   const topModelCard = page.locator('#usage-summary .ud-card', { hasText: '最耗模型' });
   await expect(topAgentCard.locator('.ud-topagent-name')).toHaveText('子智能体');
+  await expect(topAgentCard.locator('.ud-topagent-category')).toHaveCount(0);
   await expect(topModelCard.locator('.ud-topmodel-provider')).toHaveText('google');
   await expect(topModelCard.locator('.ud-topmodel-name')).toHaveText('deepseek-flash');
   await expect(topModelCard).toHaveAttribute('title', 'google · deepseek-flash');
 
   // C：最耗模型 = 两行（provider 小字在上、模型名在下，模型名不截断）；
-  //    最耗 agent 名字单行省略不拆词（完整名见 title）。
+  //    最耗 agent 同构：类别小字在上、名字大字在下，自然断点折行，>2 行才省略。
   await expect(topModelCard.locator('.ud-topmodel')).toHaveCSS('display', 'flex');
   await expect(topModelCard.locator('.ud-topmodel')).toHaveCSS('flex-direction', 'column');
   await expect(topModelCard.locator('.ud-topmodel-provider')).toHaveCSS('font-size', '11px');
   await expect(topModelCard.locator('.ud-topmodel-name')).toHaveCSS('white-space', 'normal');
-  await expect(topAgentCard.locator('.ud-card-value')).toHaveCSS('white-space', 'nowrap');
-  await expect(topAgentCard.locator('.ud-card-value')).toHaveCSS('text-overflow', 'ellipsis');
-  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('white-space', 'nowrap');
+  await expect(topAgentCard.locator('.ud-topagent')).toHaveCSS('display', 'flex');
+  await expect(topAgentCard.locator('.ud-topagent')).toHaveCSS('flex-direction', 'column');
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('white-space', 'normal');
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('overflow-wrap', 'normal');
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('word-break', 'normal');
+  await expect(topAgentCard.locator('.ud-topagent-name')).not.toHaveClass(/ud-topagent-name-clamped/);
 
   // A：两张最耗卡只留名称——无 .ud-card-sub（旧码在此处渲染「0」副行 ⇒ 必红）
   await expect(topAgentCard.locator('.ud-card-sub')).toHaveCount(0);
@@ -149,8 +161,38 @@ test('最耗卡选真 Top、不带副行；热力图维度聚焦取真 Top（des
   await page.locator('#usage-heat-dims .ud-hdim[data-dim="agent"]').click();
   await expect.poll(() => aggCalls.filter((c) => c.dim === 'day' && c.agent === 'subagent').length).toBeGreaterThan(0);
 
-  // 筛选态：Top = 被筛的那个桶（唯一桶），同样无副行
+  // C-agent：Bot 显示名 `Bot（Tokenworks）` 拆成 类别=Bot 小字 + 名字=Tokenworks 大字；
+  // 名字完整可见、无省略号、自然断点不拆词；头像保留在类别行。
+  await page.selectOption('#usage-filter-agent', 'bot:bot-token');
+  await expect(topAgentCard.locator('.ud-topagent-category')).toHaveText('Bot');
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveText('Tokenworks');
+  await expect(topAgentCard.locator('.ud-topagent-head .ud-bot-avatar')).toHaveCount(1);
+  await expect(topAgentCard.locator('.ud-topagent-name')).not.toHaveClass(/ud-topagent-name-clamped/);
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('text-overflow', 'clip');
+  const tokenName = await topAgentCard.locator('.ud-topagent-name').evaluate((el) => {
+    const lh = parseFloat(getComputedStyle(el).lineHeight);
+    return { lines: Math.round(el.getBoundingClientRect().height / lh), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+  });
+  expect(tokenName.lines).toBe(1);
+  expect(tokenName.scrollWidth).toBeLessThanOrEqual(tokenName.clientWidth + 1);
+
+  // C-agent 超 2 行：只在自然断点折行，超过两行才在第二行末尾省略（clamp 类）。
+  await page.selectOption('#usage-filter-agent', 'bot:bot-clamp');
+  await expect(topAgentCard.locator('.ud-topagent-category')).toHaveText('Bot');
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveText(BOT_RECORDS[1].name);
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveClass(/ud-topagent-name-clamped/);
+  await expect(topAgentCard.locator('.ud-topagent-name')).toHaveCSS('text-overflow', 'ellipsis');
+  const clamped = await topAgentCard.locator('.ud-topagent-name').evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const lh = parseFloat(cs.lineHeight);
+    return { height: el.getBoundingClientRect().height, lh, textOverflow: cs.textOverflow };
+  });
+  expect(clamped.textOverflow).toBe('ellipsis');
+  expect(clamped.height).toBeLessThanOrEqual(clamped.lh * 2 + 1);
+
+  // 筛选态：Top = 被筛的那个桶（唯一桶），同样无副行；无括号标签整串占大字行
   await page.selectOption('#usage-filter-agent', 'temp');
   await expect(topAgentCard.locator('.ud-topagent-name')).toHaveText('临时会话');
+  await expect(topAgentCard.locator('.ud-topagent-category')).toHaveCount(0);
   await expect(topAgentCard.locator('.ud-card-sub')).toHaveCount(0);
 });

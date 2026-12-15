@@ -934,21 +934,28 @@ function renderSummaryCards() {
     hitSub, true);
   cards.push(hitCard);
 
-  // 最耗 agent 卡片（按 Bot 拆分批）：头像 + Bot 名；名字单行省略不拆词（完整名
-  // 在卡片 title，见 usage.css）。无 Bot 归属的桶键（子智能体 / 小 LLM 站点）照旧纯文本。
+  // 最耗 agent 卡片（按 Bot 拆分批）：与最耗模型卡同构——上一行类别小字（Bot 等），
+  // 下一行完整名字大字；名字按自然断点折行，超过两行才在第二行末尾省略。
   // task-4755 作者令（2026-12-14）：不再带副行——桶级计费等效只供排名（真正选出
   // Top），不在卡面显示数字。
   const topAgentLabel = topAgent ? agentDisplayName(topAgent) : '';
   let topAgentValue = t('usage.noData');
   if (topAgent) {
+    const { category, name } = agentCardParts(topAgent);
+    const isBot = /^(bot:|bot-sess-)/i.test(topAgent);
     const node = el('span', 'ud-topagent');
-    if (/^(bot:|bot-sess-)/i.test(topAgent)) {
-      const botId = topAgent.toLowerCase().startsWith('bot:')
-        ? topAgent.slice(4)
-        : topAgent.slice('bot-sess-'.length);
-      node.appendChild(botAvatarNode(botId, 22));
+    if (isBot || category) {
+      const head = el('span', 'ud-topagent-head');
+      if (isBot) {
+        const botId = topAgent.toLowerCase().startsWith('bot:')
+          ? topAgent.slice(4)
+          : topAgent.slice('bot-sess-'.length);
+        head.appendChild(botAvatarNode(botId, 22));
+      }
+      if (category) head.appendChild(el('span', 'ud-topagent-category', category));
+      node.appendChild(head);
     }
-    const nm = el('span', 'ud-topagent-name', topAgentLabel);
+    const nm = el('span', 'ud-topagent-name', name);
     nm.title = topAgentLabel;
     node.appendChild(nm);
     topAgentValue = node;
@@ -969,6 +976,37 @@ function renderSummaryCards() {
   cards.push(card(t('usage.topModel'), topModelValue, topModelLabel));
 
   for (const c of cards) wrap.appendChild(c);
+  clampTopAgentCardName(wrap);
+}
+
+/**
+ * 最耗 agent 卡两行拆分（渲染层规则，基于本地化显示名）：
+ *   · 显示名整体形如 `类别（名字）` / `类别 (名字)`（末尾闭合括号）⇒
+ *     category = 括号前类别文本，name = 括号内名字（取首个左括号与末尾右括号，
+ *     名字内部的括号原样保留）；
+ *   · 其余无括号显示名（如「子智能体」「临时会话」，或 Bot 缺目录名）⇒
+ *     category = ''，整串直接作为 name 占大字那一行。
+ *   例：`Bot（Tokenworks）` → { category: 'Bot', name: 'Tokenworks' }；
+ *       `Bot (Mashiro)` → { category: 'Bot', name: 'Mashiro' }；
+ *       `子智能体` → { category: '', name: '子智能体' }。
+ */
+function agentCardParts(rawKey) {
+  const label = agentDisplayName(rawKey);
+  const m = label.match(/^(.+?)\s*[（(](.+)[）)]$/);
+  if (!m) return { category: '', name: label };
+  const category = m[1].trim();
+  const name = m[2].trim();
+  return category && name ? { category, name } : { category: '', name: label };
+}
+
+/** 名字超过两行才在第二行末尾省略：先按自然断点排版，实测超过 2 行再加 clamp 类。 */
+function clampTopAgentCardName(wrap) {
+  const nm = wrap ? wrap.querySelector('.ud-topagent-name') : null;
+  if (!nm) return;
+  nm.classList.remove('ud-topagent-name-clamped');
+  const lh = parseFloat(getComputedStyle(nm).lineHeight);
+  if (!Number.isFinite(lh) || lh <= 0) return;
+  if (nm.getBoundingClientRect().height > lh * 2 + 0.5) nm.classList.add('ud-topagent-name-clamped');
 }
 function card(label, value, title, sub, trend) {
   const c = el('div', 'ud-card');
@@ -1655,4 +1693,15 @@ export function initUsageDashboard() {
   btn.title = t('usage.activityEntryHint');
   btn.setAttribute('aria-label', t('usage.activityEntry'));
   window.addEventListener('locale-changed', () => { if (isOpen) refreshLocale(); else { btn.title = t('usage.activityEntryHint'); btn.setAttribute('aria-label', t('usage.activityEntry')); } });
+  // 宽度变化（桌面窄卡 ↔ 手机）后按新宽度重判 agent 名字是否超过两行再决定 clamp。
+  let clampRaf = 0;
+  window.addEventListener('resize', () => {
+    if (!isOpen) return;
+    if (clampRaf) cancelAnimationFrame(clampRaf);
+    clampRaf = requestAnimationFrame(() => {
+      clampRaf = 0;
+      const wrap = document.getElementById('usage-summary');
+      if (wrap) clampTopAgentCardName(wrap);
+    });
+  }, { passive: true });
 }

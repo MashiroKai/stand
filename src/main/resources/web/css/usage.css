@@ -510,10 +510,52 @@
 .ud-cat-total { color: var(--color-text); }
 .ud-cat-calls { color: var(--color-text-muted); }
 .ud-cat-empty, .ud-cat-loading { font-size: var(--ds-fs-meta); color: var(--color-text-muted); }
-/* 最耗 agent：头像 + Bot 名；沿用 .ud-card-value 单行省略标准，不拆词（完整名在卡片 title）。 */
-.ud-topagent { display: inline; }
-.ud-topagent .ud-bot-avatar { vertical-align: middle; margin-right: var(--ds-space-1h); }
-.ud-topagent-name { vertical-align: middle; }
+/* 最耗 agent：与最耗模型卡同构——类别小字在上、完整名字大字在下；
+   名字按自然断点（连字符/空格）折行，超过 2 行才由 JS 加 clamp 类在第二行末尾省略。 */
+.ud-topagent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.25;
+  white-space: normal;
+}
+.ud-topagent-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.25;
+}
+.ud-topagent-head .ud-bot-avatar { flex: 0 0 auto; }
+.ud-topagent-category {
+  max-width: 100%;
+  font-size: var(--ds-fs-meta);
+  font-weight: 500;
+  color: var(--color-text-muted);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.ud-topagent-name {
+  max-width: 100%;
+  font-size: var(--ds-fs-title);
+  font-weight: 600;
+  color: var(--color-text);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.ud-topagent-name-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* 最耗模型：provider 小字在上、模型名在下（模型名完整可见，不截断）。 */
 .ud-topmodel {
   display: flex;
@@ -543,5 +585,5 @@
   overflow-wrap: break-word;
 }
 @media (max-width: 480px) {
-  .ud-topmodel-provider { font-size: var(--mfs-min, var(--ds-fs-body)); }
+  .ud-topmodel-provider, .ud-topagent-category { font-size: var(--mfs-min, var(--ds-fs-body)); }
 }
