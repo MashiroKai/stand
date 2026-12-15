@@ -22,16 +22,17 @@
 
 | 文件 | 来源 | `/api/console-origin` | 项目卡探针 |
 | --- | --- | --- | --- |
-| `desktop-local-1280x844.png` | http://127.0.0.1:50365（真实回环） | `{"local":true}` | split 无 `is-builtin-only`，label=内置，`hasCaret:true`（caret 可见） |
-| `desktop-nonlocal-1280x844.png` | http://100.65.27.162:50365（WLAN 地址，非环回） | `{"local":false}` | split `is-builtin-only`，label=内置，`hasCaret:false` |
-| `mobile-local-390x844.png` | http://127.0.0.1:50365 + 390×844 | `{"local":true}` | `is-builtin-only`，label=内置，`hasCaret:false`（手机层只留内置） |
-| `mobile-nonlocal-390x844.png` | http://100.65.27.162:50365 + 390×844 | `{"local":false}` | `is-builtin-only`，label=内置，`hasCaret:false` |
+| `desktop-local-1280x844.png` | http://127.0.0.1:{port}（真实回环） | `{"local":true}` | split 无 `is-builtin-only`，label=内置，`hasCaret:true`（caret 可见） |
+| `desktop-nonlocal-1280x844.png` | http://100.65.27.162:{port}（WLAN 地址，非环回） | `{"local":false}` | split `is-builtin-only`，label=内置，`hasCaret:false` |
+| `mobile-local-390x844.png` | http://127.0.0.1:{port} + 390×844 | `{"local":true}` | `is-builtin-only`，label=内置，`hasCaret:false`（手机层只留内置） |
+| `mobile-nonlocal-390x844.png` | http://100.65.27.162:{port} + 390×844 | `{"local":false}` | `is-builtin-only`，label=内置，`hasCaret:false` |
 
 说明：非本机实拍的登录用 file Bearer 头（`context.setExtraHTTPHeaders({Authorization: Bearer …})`），
 因为 `?ticket=` 铸出的 `local-ticket` 会话按设计只在环回腿有效（`GatewayAuth.localTicketOnLeg`），
 从 WLAN 地址重放本就会被拒；页面读取到的 `local:false` 由服务端按真实 `remoteAddr=100.65.27.162` 计算。
-隔离实例回收自证：`进程已退=true 端口已关=true 目录已删=true`，宿主端口命中 `hostHits:[0,0]`，
-详见 `evidence/close-proof.json` 与 `evidence/capture-readings.json`。
+隔离实例回收自证：`ps` 无该实例 home 进程、`netstat` 端口无 LISTEN、临时根已删，宿主端口命中
+`hostHits:[0,0]`（末次实拍后 harness `rmSync` 曾因 `delegates.db` EBUSY 失败，确认进程已退后手工删除
+临时根；如实读数见 `evidence/close-proof.json` 与 `evidence/capture-readings.json`）。
 
 ## Fixture or command
 
