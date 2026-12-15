@@ -541,12 +541,12 @@ test.describe('desktop gallery interactions', () => {
     await page.locator('.nf-lightbox-img').dispatchEvent('dblclick');
     await expect(lb).toHaveAttribute('data-nf-lb-zoom', '1');
     await page.locator('.nf-lightbox-img').dispatchEvent('dblclick');
-    await expect(lb).toHaveAttribute('data-nf-lb-zoom', '2');
+    await expect(lb).toHaveAttribute('data-nf-lb-zoom', '2.5');
     await page.mouse.move(640, 450);
     await page.mouse.down();
     await page.mouse.move(700, 490, { steps: 5 });
     await page.mouse.up();
-    await expect(lb.locator('.nf-lightbox-img')).toHaveCSS('transform', /matrix\(2, 0, 0, 2, 60, 40\)/);
+    await expect(lb.locator('.nf-lightbox-img')).toHaveCSS('transform', /matrix\(2\.5, 0, 0, 2\.5, 60, 40\)/);
     await page.keyboard.press('ArrowLeft');
     await expect(lb).toHaveAttribute('data-nf-lb-gal-index', '0');
     await page.keyboard.press('Escape');

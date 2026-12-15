@@ -105,6 +105,10 @@ body.nf-lightbox-open { overflow: hidden; }
 
 /* Visual hint: images tagged .nf-zoom-img are clickable (open lightbox) */
 img.nf-zoom-img { cursor: pointer; }
+/* 图像查看统一批（2026-12-15）：并入统一灯箱的其余图片入口同款可点提示
+   （Ask 气泡附图 / Ask 输入条附图 / Ask 旧选项缩略 / 设置页生图测试缩略 / 输入队列附件缩略） */
+img.ask-msg-img, img.ask-media-thumb, img.cfg-test-thumb, img.queue-item-att-thumb,
+.option-preview img.preview-img { cursor: pointer; }
 
 /* ── 图形（SVG 框图）模式 ────────────────────────────────────────────────
    mermaid-viewer-stability 批 2026-11-06（作者令「你气泡里渲染的 要点击能变成

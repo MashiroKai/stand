@@ -15,8 +15,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ZOOM_MIN, ZOOM_MAX, RUBBER_RESIST, WHEEL_NOTCH_PX, TRACKPAD_SESSION_MS,
+  DOUBLE_TAP_ZOOM, DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX,
   clampZoom, axisBounds, rubber, overrun, anchorZoom, pinchScale, pinchView,
   fitDragOutcome, createWheelClassifier, wheelPanDelta, wheelZoomFactor, doubleTapTarget,
+  createDoubleTapTracker,
 } from '../../src/main/resources/web/js/mediaZoom.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} !≈ ${b}`);
@@ -148,8 +150,45 @@ test('Z8: wheel zoom factor and double-tap target', () => {
   near(wheelZoomFactor(-1), Math.pow(1.2, 1 / 120));
   assert.deepEqual(wheelPanDelta({ deltaX: 6, deltaY: -12 }), { dx: -6, dy: 12 });
   assert.deepEqual(wheelPanDelta({ deltaX: 0, deltaY: 20, shiftKey: true }), { dx: -20, dy: 0 });
-  assert.equal(doubleTapTarget(1), 2);
-  assert.equal(doubleTapTarget(1.02), 2);
+  assert.equal(DOUBLE_TAP_ZOOM, 2.5);
+  assert.equal(doubleTapTarget(1), 2.5);
+  assert.equal(doubleTapTarget(1.02), 2.5);
   assert.equal(doubleTapTarget(2), 1);
+  assert.equal(doubleTapTarget(2.5), 1);
   assert.equal(doubleTapTarget(5), 1);
+  assert.equal(doubleTapTarget(1, 3), 3);       // 显式档位覆写仍生效
+});
+
+test('Z9: double-tap tracker separates single / double; cancel kills the sequence', () => {
+  const t = createDoubleTapTracker();
+  const dt = DOUBLE_TAP_MS;
+  const slop = DOUBLE_TAP_SLOP_PX;
+  // 第一次单击 = single；窗口内同点第二击 = double；随后状态清空，第三击重新 single。
+  assert.equal(t.tap(100, 100, 1000), 'single');
+  assert.equal(t.tap(100 + slop, 100, 1000 + dt), 'double');
+  assert.equal(t.tap(100, 100, 2000), 'single');
+  // 超出间隔窗口 ⇒ 不判 double（单击不会因为之前的点击被误判成双击）。
+  const t2 = createDoubleTapTracker();
+  assert.equal(t2.tap(100, 100, 0), 'single');
+  assert.equal(t2.tap(100, 100, dt + 1), 'single');
+  // 位移超容差 ⇒ 不判 double（两次独立点按）。
+  const t3 = createDoubleTapTracker();
+  assert.equal(t3.tap(100, 100, 0), 'single');
+  assert.equal(t3.tap(100 + slop + 1, 100, 50), 'single');
+  // cancel（双指开始 / 成轴拖动 / 点遮罩）后上一枚 tap 作废，紧跟的点按仍是 single。
+  const t4 = createDoubleTapTracker();
+  assert.equal(t4.tap(50, 50, 100), 'single');
+  t4.cancel();
+  assert.equal(t4.tap(50, 50, 140), 'single');
+  assert.equal(t4.tap(50, 50, 180), 'double');
+  // 负时间差（时钟异常）不判 double。
+  const t5 = createDoubleTapTracker();
+  assert.equal(t5.tap(10, 10, 500), 'single');
+  assert.equal(t5.tap(10, 10, 400), 'single');
+  // 同时开启的实例互不共享状态。
+  const a = createDoubleTapTracker();
+  const b = createDoubleTapTracker();
+  assert.equal(a.tap(1, 1, 0), 'single');
+  assert.equal(b.tap(1, 1, 10), 'single');
+  assert.equal(a.tap(1, 1, 20), 'double');
 });
