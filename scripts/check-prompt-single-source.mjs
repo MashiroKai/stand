@@ -88,6 +88,13 @@ const RULES = [
     why: 'SendMessage 只发 NebLink 的边界声明单源。',
   },
   {
+    id: 'S10 临时会话交接口径（单源）',
+    literal: 'Explicit-Request-Only Handoff (Hard Rule)',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: 'temp handoff discipline single source, shared by PromptSections.tempSessionSection and BotIdentityResolver temp prompt.',
+  },
+  {
     id: 'S5 KG 落地纪律（去重后）',
     literal: 'Knowledge-graph landing discipline (KG audit ①, 2026-10-28; location ruling 2026-11-03)',
     expectIn: { [CATALOG]: 1 },

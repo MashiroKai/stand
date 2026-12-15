@@ -136,7 +136,7 @@ project's OWN registration dir, not in this workspace:
 - The workspace `docs/` dir is NOT the knowledge vault (it stays for transient process
   output and is gitignored in this repo). Deliverables written there are not indexed.
 - Format: Obsidian (YAML frontmatter `type:` / `status:` + at least one `[[wikilink]]`).
-- Validate before closing: `python3 <data_root>/plugins/visual-report/skills/wiki-docs/scripts/check_wiki_docs.py --project <this project>` (exit 0 = compliant).
+- Validate before closing: follow the mounted visual-report / wiki-docs discipline (its vault checker takes `--project <this project>`, exit 0 = compliant).
 """
 
   // ============================================================

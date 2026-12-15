@@ -353,10 +353,14 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(blocks.contains("# Mounted Projects"))
     assert(blocks.contains(MountedProjectList.EmptyText))
 
-  test("Mounted Projects section NOT injected for non-root agents (dispatcher/node sessions)"):
-    val ctx = PromptContext(isRootAgent = false, mountedProjectsText = "- nebflow: Scala version")
-    val blocks = buildConditionalBlocks(ctx)
-    assert(!blocks.contains("# Mounted Projects"), "non-root agents must not see the mounted-projects section")
+  test("Mounted Projects section NOT injected for non-root agents (dispatcher/node/temp sessions)"):
+    for ctx <- List(
+        PromptContext(isRootAgent = false, mountedProjectsText = "- nebflow: Scala version"),
+        PromptContext(isRootAgent = false, isTempSession = true, mountedProjectsText = "- nebflow: Scala version")
+      )
+    do
+      val blocks = buildConditionalBlocks(ctx)
+      assert(!blocks.contains("# Mounted Projects"), "non-root agents must not see the mounted-projects section")
 
   test("MountedProjectList.renderLinesWithLocation pins assigned projects before [只读] projects"):
     val entries = List(
@@ -1022,7 +1026,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     }
 
   test(
-    "temp session receives project-responsible Bot priority rule and # Mounted Projects with path, device, and responsible Bot"
+    "temp session receives the handoff rule but NOT # Mounted Projects (root-only project list)"
   ):
     withIsolatedDataRoot {
       val mounted = MountedProjectList.renderLinesWithLocation(
@@ -1034,23 +1038,6 @@ class PromptSectionsSpec extends munit.FunSuite:
             platform = Some("windows"),
             description = Some("立方体项目"),
             responsibleBots = List(("bot-pscube", "PsCube"))
-          ),
-          MountedProjectList.MountedProjectEntry(
-            name = "SharedProj",
-            workspace = "/srv/shared",
-            deviceDisplay = "MacBook",
-            platform = Some("macos"),
-            description = None,
-            responsibleBots = List(("bot-a", "BotA"), ("bot-b", "BotB"))
-          ),
-          MountedProjectList.MountedProjectEntry(
-            name = "StandCore",
-            workspace = "D:\\stand\\stand",
-            deviceDisplay = "DESKTOP-SPE3UDA",
-            platform = Some("windows"),
-            description = None,
-            responsibleBots = Nil,
-            defaultBot = Some(("bot-default", "Stand"))
           )
         )
       )
@@ -1065,29 +1052,12 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!blocks.contains("HandoffToBot"), blocks)
       assert(!blocks.contains("2. The task requires"), "the modification-based auto-handoff clause must be gone")
       assert(!blocks.contains("prioritize forwarding the task to that responsible Bot"), blocks)
-      assert(blocks.contains("# Mounted Projects"), blocks)
+      assert(!blocks.contains("# Mounted Projects"), blocks)
+      assert(!blocks.contains("PsCubeProj"), blocks)
       assert(
         !buildConditionalBlocks(PromptContext(isTempSession = false, isRootAgent = false)).contains(
           "Temporary Session Scope & Bot Handoff"
         )
-      )
-      assert(
-        blocks.contains(
-          "- PsCubeProj (DESKTOP-SPE3UDA · windows): D:\\proj\\pscube — 立方体项目 [负责 Bot: PsCube (id: bot-pscube)]"
-        ),
-        blocks
-      )
-      assert(
-        blocks.contains(
-          "- SharedProj (MacBook · macos): /srv/shared [负责 Bot: BotA (id: bot-a)、BotB (id: bot-b)]"
-        ),
-        blocks
-      )
-      assert(
-        blocks.contains(
-          "- StandCore (DESKTOP-SPE3UDA · windows): D:\\stand\\stand [负责 Bot: 无专属 Bot，默认主控 Stand (id: bot-default)]"
-        ),
-        blocks
       )
     }
 

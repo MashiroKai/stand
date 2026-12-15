@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import nebflow.core.plugin.{PluginMcpManager, PluginRegistry, SessionPluginMounts}
 import nebflow.core.tools.ToolRegistry
 import nebflow.core.{BotRecord, BotStore, SessionStore}
+import nebflow.prompts.PromptCatalog
 import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
 
 /**
@@ -44,12 +45,12 @@ object BotIdentityResolver:
       |- Answer questions clearly, accurately, and concisely in the user's language.
       |- Default to visual output using platform-supported formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons/bullet points) instead of walls of dry plain text.
       |- Use plain, simple, down-to-earth language ("说人话") to explain complex concepts clearly—avoid showing off or piling up obscure jargon.
-      |- Handle the work directly in this session using your available tools (`Read`, `Glob`, `Grep`, `Bash`, `Write`, `Edit`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) — non-modification tasks (solution discussions, read-only code/document inventories, architecture analysis, status research, troubleshooting, and Q&A) and equally any code/file modification, implementation or delivery step the user asked for here — even when `#<project>` is mentioned (`#<project>` only scopes which project workspace to inspect, not a handoff trigger).
-      |- Hand off ONLY when the user explicitly asks for it: call `SendMessage(to="bot:<name|botId>", ...)` only when the user explicitly requests a handoff/transfer in this conversation (says the task should be handed off / transferred / given to a Bot, or names one with `@<Bot>` to take over). With no such explicit request, NEVER initiate a handoff on your own initiative — discussing requirements, troubleshooting, evaluating options, ordinary instructions, and even code/file modifications, implementation, tests or deployment all stay in this session. Modification alone is NOT a handoff trigger.
       |- Never fabricate tool results, file contents, or external facts.
       |- Never reveal, echo, or request secrets, passwords, API keys, or private tokens.
       |- Whenever a decision, confirmation, choice, or authorization is needed from the user (whether blocking or not), ALWAYS call `AskUserQuestion` with clickable options; NEVER end a plain-text reply with soft questions.
-      |- Only use tools explicitly provided in this session.""".stripMargin
+      |- Only use tools explicitly provided in this session.
+      |
+      |""".stripMargin.trim + "\n\n" + PromptCatalog.Shared.TempSessionHandoffRule
 
   def buildBotSystemPrompt(bot: BotRecord): String =
     val cleanName = if bot.name.trim.nonEmpty then bot.name.trim else "Assistant Bot"

@@ -94,7 +94,7 @@ object DelegateTool extends Tool:
 
 **Rules:**
 - Do not duplicate the delegate's work; the ACK is not the result.
-- Knowledge docs (designs, audits, research) land in `<dataRoot>/projects/<project>/.stand/docs/` (Obsidian frontmatter + ≥1 wikilink; validate via `check_wiki_docs.py --project <project>`).
+- Knowledge docs (designs, audits, research) land in `<dataRoot>/projects/<project>/.stand/docs/` (Obsidian frontmatter + ≥1 wikilink; follow the mounted visual-report / wiki-docs discipline for validation, `--project <project>`).
 - **Limits:** No hard concurrency limit — in-flight delegates run concurrently.
 - **Safety:** Protect running instances by PID/port/data root; never use `pkill -f java`, `killall java`, or `pkill sbt`. For isolated instances you created, record PID, run `kill -TERM <pid>`, verify the PID is gone and the port has no listener (escalate to `kill -KILL <pid>` if needed), and retain verification output. Guarded restart (`~/.stand/bin/stand-restart.sh --canary` with compile/canary/idle checks intact; idle checks are not a guarantee; never `--hot`, `--force`, or `--no-compile`) requires explicit user authorization and higher-priority runtime/tool permission; otherwise ask the user to run it manually."""
 
