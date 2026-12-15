@@ -200,6 +200,9 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 47 | 新建 Bot 次级页 (`bot-form`) | `panelHeader` + `mountCornerFabs` 共享族 | `js/botMode.js` | 手机端去遮罩弹窗改为全屏次级页（`.mobile-subpage`）：左 `.mobile-back-btn.g2-fab` + 居中 `.mobile-panel-capsule.nf-glass` + 右上 `mountCornerFabs` 单圆钮创建，通顶滚动无截断 |
 | 48 | 转发目标选择器 (`forward-picker`) | 独立全屏模态（无顶部悬浮胶囊/返回钮，顶栏「取消」+ 居中标题） | `js/forwardPicker.js` | 登记免检：手机层全屏 `nf-fwd-overlay.is-mobile`，顶栏使用「取消」钮（`nf-fwd-header-cancel`）与 Esc 关闭，不走 `mobileSheetBack` 悬浮返回胶囊；桌面层 440px 居中实底模态 |
 | 49 | 消息多选动作条 (`message-select`) | 边界登记（**态**，非浮层/悬浮钮） | `js/messageSelect.js` | 手机层无悬浮胶囊/返回钮：动作条是窗内常驻条（社媒窗在输入条下方、主会话在 `#input-area` 上方），唯一出口 = 「退出」键 `nf-select-exit`；勾选圆视觉 22px 但触控命中区经 `.mobile-layer .fm-msg-check::after` 扩到 44×44（裁定 2 验收尺）。手机长按呼出消息菜单的触发腿 = `js/messageLongPress.js`（与本表无顶栏冲突） |
+| 50 | 工作台·录音 (`recordings`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingListFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊「录音」；右上 `.mobile-panel-actions` 内挂一枚玻璃胶囊 `.rm-act.nf-glass`（搜索 / 导入两颗 `.rm-act-btn`，槽宽随内容）；页体 = 引擎胶囊 → 搜索行（展开占第二行）→ 按日分组录音行 |
+| 51 | 录音文稿 (`recording-detail`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingDetailFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊（`${title} · ${时长}`，窄档 max-width 150px）；右上 `.rm-act.nf-glass` 胶囊（说话人与声纹 / 导出）；页内右下 `.rm-fab`（搜索圆钮 + 蓝宝石主钮「交给智能体」），挂 `--mobile-fab-layer` 让位 |
+| 52 | 声纹管理窗 (`recording-voiceprints`) | `popSheet` + 共享胶囊族 | `js/recording/recordingVoiceprints.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.recording-vp-head`（桌面层关闭钮 = 左上 `.ui-close-btn.nf-glass`） |
 
 ### 3.3 顶部统一机检
 
