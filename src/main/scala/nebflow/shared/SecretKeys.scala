@@ -97,12 +97,21 @@ object SecretKeys:
   /** `Bearer <value>`（保留 `Bearer` 一词，值换标记；无长度下限 —— 短令牌同样是令牌）。 */
   private val BearerPattern = Pattern.compile("(?i)bearer\\s+[A-Za-z0-9._~+/-]+=*")
 
-  /** JWT（三段 base64url；`eyJ` 是 `{"` 的 base64 头，形状唯一）。 */
+  /** JWT（三段 base64url；`eyJ` 是 `{"` 的 base64 头，形状唯一；左侧须非 base64url 字符）。 */
   private val JwtPattern =
-    Pattern.compile("eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}(\\.[A-Za-z0-9_-]+)?")
+    Pattern.compile("(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}(\\.[A-Za-z0-9_-]+)?")
 
-  /** 已知密钥前缀（OpenAI `sk-`）。 */
-  private val SkPattern = Pattern.compile("sk-[A-Za-z0-9_\\-]{12,}")
+  /**
+   * 已知密钥前缀（OpenAI `sk-`）。
+   *
+   * 左侧负向回顾 `(?<![A-Za-z0-9_.\-])` 是「不误伤」的关键：`sk-` 必须出现在
+   * 词首边界，否则任何以 `sk` 结尾的普通词接 `-` 与 ≥12 字符都会被误当密钥——
+   * `task-journal-guard` / `disk-usage-report-20261215.txt` / `bug/eventtask-…`
+   * 会从 `sk-` 起被替换成 `sk-<redacted>`（即 `task-<redacted>`）。
+   * `-` / `.` 同样计入左边界：连字符分段名 `bash-tail-truncation-and-sk-redaction-20261215`
+   * 里的 `sk-redaction-…` 曾被掩码，导致含该路径的 `pwd` 读数与期望不符（#4936）。
+   */
+  private val SkPattern = Pattern.compile("(?<![A-Za-z0-9_.\\-])sk-[A-Za-z0-9_\\-]{12,}")
 
   /**
    * 赋值语境：`<key><sep><value>`，其中
@@ -121,6 +130,79 @@ object SecretKeys:
   private val Mask = "<redacted>"
 
   /**
+   * 常见令牌前缀（#4936 追加 C）。每条都带**左边界 + 长度/字符集约束**，
+   * 掩码沿用「保留前缀 + `<redacted>`」（前缀 = 第 1 捕获组 `$1`）：
+   *
+   * | 名称 | 前缀 | 约束（本体） |
+   * |---|---|---|
+   * | GitLab PAT | `glpat-` | ≥20 位 `[A-Za-z0-9_-]` |
+   * | GitHub classic | `ghp_` / `gho_` / `ghu_` / `ghs_` / `ghr_` | ≥30 位 `[A-Za-z0-9]` |
+   * | GitHub fine-grained | `github_pat_` | ≥40 位 `[A-Za-z0-9_]` |
+   * | Slack | `xox[baprs]-` | ≥10 位 `[A-Za-z0-9-]` |
+   * | AWS access key id | `AKIA` | 16 位 `[0-9A-Z]` |
+   * | Google API key | `AIza` | ≥30 位 `[0-9A-Za-z_-]` |
+   * | Hugging Face | `hf_` | ≥30 位 `[A-Za-z0-9]` |
+   * | Shopify | `shpat_` / `shpss_` | ≥20 位 `[A-Za-z0-9]` |
+   * | npm | `npm_` | ≥30 位 `[A-Za-z0-9]` |
+   * | Stripe live | `sk_live_` / `pk_live_` / `rk_live_` | ≥16 位 `[A-Za-z0-9]` |
+   * | Telegram bot | `<8-12 位数字>:` | ≥30 位 `[A-Za-z0-9_-]` |
+   *
+   * 左边界统一为 `(?<![A-Za-z0-9_])`（AWS 用 `(?<![A-Za-z0-9])`，Telegram 用
+   * `(?<![0-9A-Za-z])`），避免把普通标识符中段当令牌。AWS secret access key 的
+   * 赋值形态由 [[AssignmentPattern]] 的 `secret` 词根覆盖（不另设前缀正则）；
+   * JWT 由 [[JwtPattern]] 覆盖；`Authorization: Bearer <值>` 由 [[BearerPattern]]
+   * 覆盖（均已有的不重复）。
+   */
+  private final case class PrefixTokenPattern(pattern: Pattern, replacement: String)
+
+  private val PrefixTokenPatterns: List[PrefixTokenPattern] = List(
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(glpat-)[A-Za-z0-9_-]{20,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(gh[pousr]_)[A-Za-z0-9]{30,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(github_pat_)[A-Za-z0-9_]{40,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(xox[baprs]-)[A-Za-z0-9-]{10,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9])(AKIA)[0-9A-Z]{16}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(AIza)[0-9A-Za-z_-]{30,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(hf_)[A-Za-z0-9]{30,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(shp(?:at|ss)_)[A-Za-z0-9]{20,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])(npm_)[A-Za-z0-9]{30,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![A-Za-z0-9_])((?:sk|pk|rk)_live_)[A-Za-z0-9]{16,}"),
+      "$1" + Mask
+    ),
+    PrefixTokenPattern(
+      Pattern.compile("(?<![0-9A-Za-z])([0-9]{8,12}:)[A-Za-z0-9_-]{30,}"),
+      "$1" + Mask
+    )
+  )
+
+  /**
    * 文本腿：把凭据形态抹成标记。**幂等**（掩码产物不会再被掩码）。
    *
    * 顺序有讲究（`LlmHttpErrorLogSpec` T4 钉死）：`Bearer` 腿**先**跑 —— 否则
@@ -133,7 +215,10 @@ object SecretKeys:
       val bearers = BearerPattern.matcher(s).replaceAll("Bearer " + Mask)
       val assigned = replaceAssignments(bearers)
       val sk = SkPattern.matcher(assigned).replaceAll("sk-" + Mask)
-      JwtPattern.matcher(sk).replaceAll("<redacted-jwt>")
+      val prefixed = PrefixTokenPatterns.foldLeft(sk) { case (acc, PrefixTokenPattern(p, replacement)) =>
+        p.matcher(acc).replaceAll(replacement)
+      }
+      JwtPattern.matcher(prefixed).replaceAll("<redacted-jwt>")
 
   /** 逐匹配回调：只有键名过 [[isSensitive]] 才换值，否则**原地不动**（unmodified 判据）。 */
   private def replaceAssignments(s: String): String =
