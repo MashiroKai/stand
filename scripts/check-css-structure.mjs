@@ -23,10 +23,12 @@
 //      这条正是本事故的形态（`:root { --ds-x: …; @media … {` 之外的任何嵌套规则
 //      都算），且不影响合法写法：顶层 at-rule 里没有声明，故不会被误判。
 //   S3 注释闭合：`/*` 必须有对应 `*/`（未闭合注释会把其后全部规则吞掉，同族事故）。
-//   S4 注释行内提前闭合：`*/` 之后同一行还有非空白内容（不在行尾）⇒ 红。
-//      典型事故：注释正文写成 `--ds-*/--status-*` / `ds-space-*/ds-fs-*` /
-//      `var(--btn-*/--ds-*)` / `.task-check*/`，`*/` 把块注释提前收尾，残文被
-//      当作 CSS 语法，紧随其后的第一条规则被整条吞掉（2026-12-15 批）。
+//   S4 注释提前闭合：注释内的 `*/` 紧贴在前一个词上（`*/` 的前一个字符属于
+//      [A-Za-z0-9_.\-/]）⇒ 红。合法闭合 ` */`、`**/` 不报（前一字符是空白或
+//      `*`），单行行内注释后接 CSS 也不报。典型事故：注释正文写成
+//      `--ds-*/--status-*` / `ds-space-*/ds-fs-*` / `var(--btn-*/--ds-*)` /
+//      `.task-check*/` / 行尾 `--g2-fab-*/`，`*/` 被前面的词吃成注释终止符，
+//      紧随其后的第一条规则被整条吞掉（2026-12-15 批）。
 //
 // 白名单：`--allow-nesting=<relpath,...>`（只对「确实故意使用 CSS 嵌套」的文件
 // 开口子；开口即须在文件里写清理由）。当前仓内零嵌套 ⇒ 白名单为空是常态。
@@ -85,17 +87,15 @@ export function scanCss(src) {
 
     if (state === 'comment') {
       if (ch === '*' && src[i + 1] === '/') {
-        // S4：块注释在行内提前闭合（`*/` 之后同一行还有非空白内容、不在行尾）。
-        // 典型事故：多行注释正文里的 `--ds-*/--status-*` / `ds-space-*/ds-fs-*`
-        // 被 `*/` 提前收尾，残文进入 CSS 语法，紧随其后的第一条规则被吞掉。
-        let k = i + 2;
-        while (k < src.length && src[k] !== '\n' && src[k] !== '\r') k += 1;
-        const tail = src.slice(i + 2, k);
-        if (tail.trim()) {
+        // S4：块注释被前面的词提前闭合（`*/` 的前一字符属于
+        // [A-Za-z0-9_.\-/]）。合法闭合 ` */`、`**/` 前一字符是空白或 `*`，不报。
+        // 典型事故：`--ds-*/--status-*`、`.task-check*/`、行尾 `--g2-fab-*/`。
+        const prev = i > 0 ? src[i - 1] : '';
+        if (/[A-Za-z0-9_.\-\/]/.test(prev)) {
           issues.push({
             line,
             code: 'S4',
-            msg: `块注释在行内提前闭合：\`*/\` 之后同一行还有内容 \`${tail.trim().slice(0, 50)}\``,
+            msg: '块注释提前闭合：`*/` 紧贴在前面的词上',
           });
         }
         state = 'code'; i += 2; segStart = i; continue;
@@ -256,10 +256,39 @@ body.mobile-layer .option-box .att-file.ask-att-file { min-height: var(--mtap); 
       want: ['S4'],
     },
     {
-      name: 'S4 边界：input.css:2050 行尾闭合（*/ 在行尾，无尾随内容 ⇒ 不报）',
+      name: 'S4 正例：input.css:2050 行尾写法（--g2-fab-*/，*/ 紧贴前面的词）',
       css: `/* 换装批：暗档覆写整体退役 —— 材质已换代 --g2-fab-*/
 /* --g2-ink-* token，双档由 stand-tokens.css 自解析。 */
 .att-file { background: #282b33; }
+`,
+      want: ['S4'],
+    },
+    {
+      name: 'S4 反例：chat.css:5969 单行合法注释（*/ 前有空格，后接代码）',
+      css: `.option-box > div {
+  border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */ cursor: pointer; max-width: 100%; }
+`,
+      want: [],
+    },
+    {
+      name: 'S4 反例：reminder.css:251 单行合法注释（*/ 前有空格，后接选择器）',
+      css: `/* ── Empty State ──────────────────────────────────────────────────────── */.reminder-empty {
+  display: flex;
+}
+`,
+      want: [],
+    },
+    {
+      name: 'S4 反例：合法闭合 **/（*/ 前是 *）',
+      css: `/* 合法闭合 **/
+.a { color: red; }
+`,
+      want: [],
+    },
+    {
+      name: 'S4 反例：合法闭合  */（*/ 前是空格）',
+      css: `/* 合法闭合 */
+.a { color: red; }
 `,
       want: [],
     },

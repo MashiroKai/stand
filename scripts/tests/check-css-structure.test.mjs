@@ -69,10 +69,43 @@ test('S4 追加拦住 taskList.css 写法（注释内 .task-check*/）', () => {
   assert.match(r.output, /\[S4\]/);
 });
 
-test('input.css:2050 行尾闭合（*/ 在行尾）按判据不报 S4（非行内提前闭合）', () => {
+test('S4 拦住 input.css:2050 行尾写法（--g2-fab-*/ 紧贴前面的词）', () => {
   const r = scanCssFile(`/* 换装批：暗档覆写整体退役 —— 材质已换代 --g2-fab-*/
 /* --g2-ink-* token，双档由 stand-tokens.css 自解析。 */
 .att-file { background: #282b33; }
+`);
+  assert.equal(r.status, 1, r.output);
+  assert.match(r.output, /\[S4\]/);
+});
+
+test('S4 不报 chat.css:5969 单行合法注释（*/ 前有空格，后接代码）', () => {
+  const r = scanCssFile(`.option-box > div {
+  border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */ cursor: pointer; max-width: 100%; }
+`);
+  assert.equal(r.status, 0, r.output);
+  assert.doesNotMatch(r.output, /S4/);
+});
+
+test('S4 不报 reminder.css:251 单行合法注释（*/ 前有空格，后接选择器）', () => {
+  const r = scanCssFile(`/* ── Empty State ──────────────────────────────────────────────────────── */.reminder-empty {
+  display: flex;
+}
+`);
+  assert.equal(r.status, 0, r.output);
+  assert.doesNotMatch(r.output, /S4/);
+});
+
+test('S4 不报合法闭合 **/（*/ 前是 *）', () => {
+  const r = scanCssFile(`/* 合法闭合 **/
+.a { color: red; }
+`);
+  assert.equal(r.status, 0, r.output);
+  assert.doesNotMatch(r.output, /S4/);
+});
+
+test('S4 不报合法闭合  */（*/ 前是空格）', () => {
+  const r = scanCssFile(`/* 合法闭合 */
+.a { color: red; }
 `);
   assert.equal(r.status, 0, r.output);
   assert.doesNotMatch(r.output, /S4/);

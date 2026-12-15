@@ -4998,7 +4998,7 @@ body.mobile-layer .fm-quote-strip .att-quote-atts .att-remove::after {
    ③ 降级原因档/重试键同升 --mfs-min，重试键热区 --mtap；
    ④ 折叠键（共 N 个）/「展开 N」钮 44 热区档；
    ⑤ 附件区标题词 --mfs-min。
-   令牌全走 --mfs-*/--mtap 桥（--ds-* 手机字号层），零新色值。 */
+   令牌全走 --mfs-* 与 --mtap 桥（--ds-* 手机字号层），零新色值。 */
 body.mobile-layer .option-box .att-file.ask-att-file {
   min-height: var(--mtap);
   padding: var(--ds-space-block-y) var(--ds-space-3);
