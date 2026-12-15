@@ -311,9 +311,8 @@ body:not(.mobile-layer) .recording-vp-body {
 }
 .recording-vp-error-detail { color: var(--ds-text-muted); overflow-wrap: anywhere; }
 
-/* 手机层：声纹窗铺满可用宽度，登记字段改单列；标题/返回归共享顶栏（返回钮 + 标题胶囊
-   由 mobileSheetBack 注入），本窗自带头隐藏。 */
-body.mobile-layer .recording-vp-dialog { width: calc(100vw - var(--ds-space-4)); }
+/* 手机层：声纹窗随 mobileLayer.css A 族铺平（全屏页 + 不改圆角）；标题/返回归共享顶栏
+   （返回钮 + 标题胶囊由 mobileSheetBack 注入），本窗自带头隐藏；登记字段改单列。 */
 body.mobile-layer .recording-vp-overlay[data-mfs-has-capsule="1"] .recording-vp-head { display: none; }
 body.mobile-layer .recording-vp-register-fields { grid-template-columns: 1fr; }
 body.mobile-layer .recording-doc { padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-6); }
