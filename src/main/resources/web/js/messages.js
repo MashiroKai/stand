@@ -1421,7 +1421,9 @@ function getBotAndTempSessions() {
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
-      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview || getBotSessionUnreadCount(s.id) > 0)) {
+      if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')
+        && !(s.sessionKind === 'temp' && s.boundTarget)
+        && (s.lastMessageAt || s.lastPreview || getBotSessionUnreadCount(s.id) > 0)) {
         map.set(s.id, s);
       }
     }

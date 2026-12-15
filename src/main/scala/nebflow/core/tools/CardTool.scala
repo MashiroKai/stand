@@ -1278,8 +1278,7 @@ Example (render a card from a file on disk — including one you saved earlier a
           s"$CardSentinel${cardFailurePayload(outcome, title, persist, s"render source could not be saved ($reason)")}"
         else
           val unresolved = distinctRejections(outcome.rejects).size
-          if unresolved > 0 then
-            logger.info(s"Card rendered with $unresolved unresolved local reference(s) left blank")
+          if unresolved > 0 then logger.info(s"Card rendered with $unresolved unresolved local reference(s) left blank")
           s"$CardSentinel${cardPayload(outcome, title, persist)}"
 
   /** One-line next step for a NOT-RENDERED structural failure. */
@@ -1291,8 +1290,7 @@ Example (render a card from a file on disk — including one you saved earlier a
       val p = persist.hcursor.get[String]("path").getOrElse("")
       s"Card NOT rendered — $reason. Source at $p. Next: Edit this file, then call Card with " +
         s"{\"filePath\":\"$p\"} to render it again — do not resend the full card."
-    else
-      s"Card NOT rendered — $reason. Fix the problem and call Card again."
+    else s"Card NOT rendered — $reason. Fix the problem and call Card again."
 
   /** One-line next step for a rendered card: revise in place via filePath. */
   private def successNextStep(persist: Json): String =
