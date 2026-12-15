@@ -81,12 +81,18 @@ class CompactionLadderSpec extends FunSuite:
     val msgs = mkHistory(9, "Bash")
     val Some(slim) = CompactUtils.slimCompactableToolResults(msgs, keepRecent = 2): @unchecked
     assertEquals(slim.messages.size, msgs.size, "no message removed or added")
-    val uses = slim.messages.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolUse(id, _, _, _) => id
-    }.toSet
-    val results = slim.messages.flatMap(_.content.toOption.toList.flatten).collect {
-      case ContentBlock.ToolResult(id, _, _) => id
-    }.toSet
+    val uses = slim.messages
+      .flatMap(_.content.toOption.toList.flatten)
+      .collect { case ContentBlock.ToolUse(id, _, _, _) =>
+        id
+      }
+      .toSet
+    val results = slim.messages
+      .flatMap(_.content.toOption.toList.flatten)
+      .collect { case ContentBlock.ToolResult(id, _, _) =>
+        id
+      }
+      .toSet
     assertEquals(results, uses, "every tool_result still has its matching tool_use")
   }
 

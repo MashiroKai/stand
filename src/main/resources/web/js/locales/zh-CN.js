@@ -4015,5 +4015,10 @@ export default {
   'deliveryConfig.protectedEmptyNote': '未保护任何目标：所有目标都按模式自动合入',
   'deliveryConfig.addProtected': '添加',
   'deliveryConfig.clearSelection': '清空',
+  // bot / temp 现场可视批（2026-12-15 · D2）：会话头部「现场」入口（BU / CU 只读）与
+  // liveSessions 行的临时会话展示名。
+  'liveSessions.tempSessionName': '临时会话',
+  'liveSessions.entryTitle': '本会话现场（BU / CU 只读）',
+  'liveSessions.entryEmpty': '本会话暂无在线现场目标',
 };
 

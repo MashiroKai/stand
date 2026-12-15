@@ -23,6 +23,7 @@ import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm, resol
 import { nfIconHtml } from '../iconButtons.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from '../components/botIdentityPill.js';
 import { initLiveSessions, openLiveSessionsPanel } from './liveSessions.js';
+import { setBrowserWatchRequester } from './sessionLiveWatch.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
 import { findViewBySessionId, activeView, setActiveView, chatViews } from '../chatView.js';
@@ -4123,6 +4124,30 @@ function findAgentWatch(sid) {
   return null;
 }
 
+/**
+ * bot / temp 现场可视批（2026-12-15 · D2）：会话头部「现场」入口的 BU 行索票——
+ * 与面板行共用下方 browserWatchTicketResult 单点消费；开签走 background（不抢焦点，
+ * 遵守 canvas-tab-no-auto，未读点由 markTabUnread 记账），agentName 由调用方带入
+ * （bot 名 / temp locale 标签），避免签题回落到裸 sessionId。
+ */
+export function requestBrowserWatchTicketBackground(agentSessionId, session, tabId, agentName) {
+  const sid = String(agentSessionId || '').trim();
+  if (!sid) return;
+  pendingWatchFocus.set(sid, {
+    focusKey: '',
+    remaining: 1,
+    background: true,
+    agentName: String(agentName || '').trim(),
+  });
+  const msg = { type: 'browserWatchTicket', agentSessionId: sid };
+  if (session) msg.session = String(session);
+  if (tabId) msg.tabId = String(tabId);
+  sendWs(msg);
+}
+
+// 会话头部「现场」入口（sessionLiveWatch.js）的 BU 索票走本模块的 background 腿。
+setBrowserWatchRequester(requestBrowserWatchTicketBackground);
+
 initLiveSessions();
 
 onMessage('browserWatchTicketResult', (msg) => {
@@ -4138,10 +4163,13 @@ onMessage('browserWatchTicketResult', (msg) => {
     return;
   }
   import('../viewers/browserTakeover.js').then((bt) => {
-    let agentName = '';
-    for (const bucket of Object.values(state.sessionBgAgents || {})) {
-      const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
-      if (hit && hit.name) { agentName = hit.name; break; }
+    const batch = pendingWatchFocus.get(sid);
+    let agentName = String((batch && batch.agentName) || '').trim();
+    if (!agentName) {
+      for (const bucket of Object.values(state.sessionBgAgents || {})) {
+        const hit = Object.values(bucket || {}).find((e) => e && e.sessionId === sid);
+        if (hit && hit.name) { agentName = hit.name; break; }
+      }
     }
     const session = String((msg && msg.session) || '').trim();
     const tabId = String((msg && msg.tabId) || '').trim();
@@ -4158,24 +4186,26 @@ onMessage('browserWatchTicketResult', (msg) => {
     const buStatus = winMeta && winMeta.takingOver
       ? 'takingOver'
       : ((winMeta && winMeta.pendingRequest) ? 'pending' : '');
-    const batch = pendingWatchFocus.get(sid);
-    let background = false;
+    let background = !!(batch && batch.background);
     if (batch) {
-      background = tabKey !== batch.focusKey;
+      if (!batch.background) background = tabKey !== batch.focusKey;
       batch.remaining -= 1;
       if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
     }
-    return import('../canvas.js').then((c) => c.openWorkspaceItem({
-      id: tabKey,
-      itemType: 'browser-watch',
-      ticket: msg.ticket,
-      agentSessionId: sid,
-      agentName,
-      session,
-      tabId,
-      title,
-      buStatus,
-      background,
-    }));
+    return import('../canvas.js').then(async (c) => {
+      await c.openWorkspaceItem({
+        id: tabKey,
+        itemType: 'browser-watch',
+        ticket: msg.ticket,
+        agentSessionId: sid,
+        agentName,
+        session,
+        tabId,
+        title,
+        buStatus,
+        background,
+      });
+      if (background) c.markTabUnread?.(tabKey);
+    });
   }).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

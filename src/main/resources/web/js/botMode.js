@@ -34,6 +34,7 @@ import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
 // 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
 // 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
 // 不新造组件、不新造术语。
@@ -3195,6 +3196,13 @@ export function syncMainSessionChrome() {
     tempBgBtn.hidden = !isTempSession;
     if (!isTempSession) tempBgBtn.setAttribute('aria-expanded', 'false');
   }
+  // bot / temp 现场可视批（2026-12-15 · D2）：会话级「现场」入口（BU / CU 只读）。
+  // 仅 bot / temp 会话显示；按钮可点与否由 liveSessions(agentSessionId) 结果决定。
+  // 传统主会话（无 sessionKind 的 legacy root，经默认 bot 兜底渲染）不做 bot/temp 身份，不给入口。
+  const watchExplicitKind = active && (active.sessionKind === 'bot' || active.sessionKind === 'temp') ? active.sessionKind : '';
+  const watchKind = watchExplicitKind || (isSpecial && !isLegacyRootSession(active) ? kind : '');
+  const watchAnchor = kind === 'bot' ? pillEl : tempBgBtn;
+  syncSessionLiveWatch(watchKind ? state.activeSessionId : '', watchKind, watchAnchor);
   const bgDropdownEl = document.getElementById('bg-dropdown');
   if (bgDropdownEl) {
     bgDropdownEl.classList.toggle('bg-temp-tasks', isTempSession);

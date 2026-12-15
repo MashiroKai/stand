@@ -4114,5 +4114,10 @@ export default {
   'deliveryConfig.protectedEmptyNote': 'No protected targets: every target follows the mode automatic merge',
   'deliveryConfig.addProtected': 'Add',
   'deliveryConfig.clearSelection': 'Clear',
+  // bot / temp live-canvas batch (2026-12-15 · D2): session-header "live view" entry
+  // (BU / CU read-only) and the temp-session display name for liveSessions rows.
+  'liveSessions.tempSessionName': 'Temp session',
+  'liveSessions.entryTitle': 'Session live view (BU / CU read-only)',
+  'liveSessions.entryEmpty': 'No live target for this session yet',
 };
 
