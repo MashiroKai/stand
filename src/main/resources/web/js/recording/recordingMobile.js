@@ -595,8 +595,8 @@ function engineSheetHtml() {
     + `<span class="rm-sheet-item-name">${escapeHtml(t('recording.mobile.engineManage'))}</span>`
     + statusIcon('chevron-right', 16)
     + `</button>`
-    + `<div class="rm-sheet-actions">`
-    + `<button type="button" class="ds-btn-row__item" data-rm-act="sheet-close">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
+    + `<div class="rm-sheet-foot">`
+    + `<button type="button" class="ds-btn" data-rm-act="sheet-close">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
     + `</div>`
     + `</div>`;
 }

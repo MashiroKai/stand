@@ -97,9 +97,9 @@ function registerHtml() {
     + `<label class="recording-vp-field"><span>${escapeHtml(t('recording.voiceprint.nameLabel'))}</span>`
     + `<input class="recording-vp-input nf-field" id="recording-vp-name" type="text" value="${escapeHtml(state.formName)}" placeholder="${escapeHtml(t('recording.voiceprint.namePlaceholder'))}" autocomplete="off" spellcheck="false"></label>`
     + `</div>`
-    + `<div class="ds-btn-row recording-vp-register-actions"><button type="button" class="ds-btn-row__item ds-btn-row__item--primary" id="recording-vp-register-btn">${escapeHtml(
+    + `<button type="button" class="ds-btn ds-btn--primary recording-vp-register-btn" id="recording-vp-register-btn">${escapeHtml(
       state.busy === 'register' ? t('recording.voiceprint.registering') : t('recording.voiceprint.registerBtn'),
-    )}</button></div>`
+    )}</button>`
     + `<div class="recording-vp-note">${escapeHtml(t('recording.voiceprint.registerHint', { min: formatClock(state.minSpeechS) }))}</div>`
     + `</div>`;
 }

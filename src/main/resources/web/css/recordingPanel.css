@@ -240,7 +240,7 @@
 
 .recording-vp-register-title { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); }
 .recording-vp-register-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--ds-space-2); }
-.recording-vp-register-actions { align-self: flex-end; justify-content: flex-end; }
+.recording-vp-register-btn { align-self: flex-end; }
 .recording-vp-note { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
 
 .recording-vp-error {
@@ -773,10 +773,9 @@ body.mobile-layer .rm-sheet-note {
   line-height: var(--ds-lh-body);
   overflow-wrap: anywhere;
 }
-body.mobile-layer .rm-sheet-actions {
-  align-self: flex-end;
+body.mobile-layer .rm-sheet-foot {
+  display: flex;
   justify-content: flex-end;
-  flex-wrap: wrap;
 }
 body.mobile-layer .rm-sheet-item {
   display: flex;
