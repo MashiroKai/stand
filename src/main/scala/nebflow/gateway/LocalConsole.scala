@@ -29,8 +29,8 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.shared.TunnelOriginMark
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.{HttpRoutes, Request, Response}
 import org.http4s.dsl.io.*
+import org.http4s.{HttpRoutes, Request, Response}
 
 private[gateway] object LocalConsole:
 
