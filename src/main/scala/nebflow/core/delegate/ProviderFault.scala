@@ -373,7 +373,7 @@ object ProviderFault:
       case FailoverReason.Overloaded | FailoverReason.ServerError | FailoverReason.ProviderError |
           FailoverReason.EmptyStream =>
         Some(Family.Upstream5xx)
-      case FailoverReason.Format => Some(Family.FormatRejected)
+      case FailoverReason.Format | FailoverReason.ContextOverflow => Some(Family.FormatRejected)
       case FailoverReason.ConnectionReset | FailoverReason.Timeout | FailoverReason.NetworkUnreachable =>
         Some(Family.ConnectTimeout)
       case FailoverReason.Unknown => None

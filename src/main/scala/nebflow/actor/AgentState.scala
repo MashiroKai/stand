@@ -393,7 +393,14 @@ case class CompactionJob(
   replyTo: Option[ActorRef[AgentEvent]] = None,
   resumeAfterCompact: Boolean = true,
   postCompactInstruction: Option[String] = None,
-  phase: CompactionPhase = CompactionPhase.Compact // single-stage: always Compact
+  phase: CompactionPhase = CompactionPhase.Compact, // single-stage: always Compact
+  /**
+   * Compaction fallback ladder stage (author ruling 2026-12-16 00:32):
+   * 0 = L0 normal LLM compact; 1 = L1 slimmed-tool-results retry;
+   * 2 = L2 emergencyClean + LLM summary; 3 = L3 mechanical degraded summary /
+   * terminal. Default 0 keeps every existing construction site compatible.
+   */
+  fallbackStage: Int = 0
 )
 
 case class TurnContext(

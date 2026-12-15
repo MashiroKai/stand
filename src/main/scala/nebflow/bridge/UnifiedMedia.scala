@@ -98,7 +98,7 @@ object UnifiedMedia:
             if mime == WildcardImageMime || mime.isEmpty then Nil
             else
               nebflow.core.tools.ImageInject.prepareImage(bytes, mime, nameOf(a)) match
-                case nebflow.core.tools.ImageInject.TooLarge(_) => Nil
+                case nebflow.core.tools.ImageInject.TooLarge(_) | nebflow.core.tools.ImageInject.Invalid(_) => Nil
                 case nebflow.core.tools.ImageInject.Prepared(prepared, preparedMime, _) =>
                   List(ContentBlock.Image(Base64.getEncoder.encodeToString(prepared), preparedMime))
         end if

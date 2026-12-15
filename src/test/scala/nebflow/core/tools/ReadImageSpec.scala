@@ -20,78 +20,11 @@ class ReadImageSpec extends CatsEffectSuite:
     JsonObject("file_path" -> io.circe.Json.fromString(path))
 
   test("Read on PNG file returns image description and extractImages provides Image block"):
-    // Create a minimal valid PNG (1x1 red pixel)
-    val pngBytes = Array[Byte](
-      0x89.toByte,
-      0x50,
-      0x4e,
-      0x47,
-      0x0d,
-      0x0a,
-      0x1a,
-      0x0a, // PNG signature
-      0x00,
-      0x00,
-      0x00,
-      0x0d, // IHDR length
-      0x49,
-      0x48,
-      0x44,
-      0x52, // "IHDR"
-      0x00,
-      0x00,
-      0x00,
-      0x01, // width=1
-      0x00,
-      0x00,
-      0x00,
-      0x01, // height=1
-      0x08,
-      0x02, // bit depth=8, color type=RGB
-      0x00,
-      0x00,
-      0x00, // compression, filter, interlace
-      0x90.toByte,
-      0x77,
-      0x53,
-      0xde.toByte, // CRC
-      0x00,
-      0x00,
-      0x00,
-      0x0c, // IDAT length
-      0x49,
-      0x44,
-      0x41,
-      0x54, // "IDAT"
-      0x08,
-      0xd7.toByte,
-      0x63,
-      0xf8.toByte,
-      0xcf.toByte,
-      0xc0.toByte,
-      0x00,
-      0x00,
-      0x00,
-      0x03,
-      0x00,
-      0x01, // zlib data
-      0x50,
-      0x74,
-      0x1c.toByte,
-      0xae.toByte, // CRC
-      0x00,
-      0x00,
-      0x00,
-      0x00, // IEND length
-      0x49,
-      0x45,
-      0x4e,
-      0x44, // "IEND"
-      0xae.toByte,
-      0x42,
-      0x60,
-      0x82.toByte // CRC
-    )
+    // Real ImageIO-encoded PNG (structurally valid: signature + IEND; decodable)
+    val img = new java.awt.image.BufferedImage(4, 4, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "png", baos)
+    val pngBytes = baos.toByteArray
     val pngPath = testDir.resolve("test.png").toString
     Files.write(Paths.get(pngPath), pngBytes)
 
@@ -112,31 +45,12 @@ class ReadImageSpec extends CatsEffectSuite:
       case Left(err) => fail(s"Read failed: ${err.message}")
 
   test("Read on JPG file returns image description"):
-    // Create a minimal JPEG (just enough bytes to have the right extension)
-    val jpgBytes = Array[Byte](
-      0xff.toByte,
-      0xd8.toByte,
-      0xff.toByte,
-      0xe0.toByte,
-      0x00,
-      0x10,
-      0x4a,
-      0x46,
-      0x49,
-      0x46,
-      0x00,
-      0x01,
-      0x01,
-      0x00,
-      0x00,
-      0x01,
-      0x00,
-      0x01,
-      0x00,
-      0x00,
-      0xff.toByte,
-      0xd9.toByte
-    )
+    // Real decodable JPEG (ImageIO-encoded): header-only fake JPEGs are now
+    // rejected by ImageInject.validateImageBytes.
+    val img = new java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "jpeg", baos)
+    val jpgBytes = baos.toByteArray
     val jpgPath = testDir.resolve("photo.jpg").toString
     Files.write(Paths.get(jpgPath), jpgBytes)
 

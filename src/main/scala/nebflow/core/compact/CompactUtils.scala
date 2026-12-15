@@ -5,9 +5,79 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import nebflow.shared.{NebflowLogger, *}
 
+/**
+ * Single source of truth for the "re-runnable tool" scope (author ruling
+ * 2026-12-16 00:32): FastMicroCompact, ToolResultTtl and the L1 compaction
+ * ladder slim pass all share this set. Mail / SubTask / user text are NEVER
+ * in this set and must never be slimmed.
+ */
+object CompactableTools:
+
+  val names: Set[String] = Set(
+    "Read",
+    "Bash",
+    "Grep",
+    "Glob",
+    "WebSearch",
+    "WebFetch",
+    "Curl",
+    "Edit",
+    "Write"
+  )
+
 object CompactUtils:
 
   private val logger = NebflowLogger.forName("nebflow.compact")
+
+  /** L1 slim result: rewritten messages (request-side copy), replaced count, freed chars. */
+  final case class SlimResult(messages: List[Message], replaced: Int, freedChars: Int)
+
+  /**
+   * L1 compaction ladder leg (author ruling 2026-12-16 00:32): slim the OLDEST
+   * re-runnable tool results ([[CompactableTools]] scope, keeping the newest
+   * `keepRecent` results untouched) to a short placeholder. Request-side only —
+   * callers must NOT write the result back to persisted history.
+   *
+   * Messages are never removed or reordered, only ToolResult content is
+   * replaced ⇒ no orphan tool_result can be produced. Mail / SubTask / user
+   * text and non-compactable tool results are left verbatim.
+   */
+  def slimCompactableToolResults(
+    messages: List[Message],
+    keepRecent: Int = 5
+  ): Option[SlimResult] =
+    val ids = messages.flatMap {
+      case Message(MessageRole.Assistant, Right(blocks), _, _, _, _) =>
+        blocks.collect {
+          case ContentBlock.ToolUse(id, name, _, _) if CompactableTools.names.contains(name) => id
+        }
+      case _ => Nil
+    }.distinct
+    if ids.size <= keepRecent then None
+    else
+      val keepSet = ids.takeRight(keepRecent).toSet
+      val clearSet = ids.filterNot(keepSet.contains).toSet
+      var replaced = 0
+      var freed = 0
+      val out = messages.map {
+        case msg @ Message(_, Right(blocks), _, _, _, _) =>
+          val newBlocks = blocks.map {
+            case tr: ContentBlock.ToolResult if clearSet.contains(tr.toolUseId) =>
+              val marker = "[Tool output slimmed to free context space — re-run the tool if you need it again"
+              if tr.content.startsWith(marker) then tr
+              else
+                replaced += 1
+                freed += math.max(0, tr.content.length - marker.length - 20)
+                tr.copy(
+                  content = s"$marker; ${tr.content.length} chars removed]"
+                )
+            case other => other
+          }
+          msg.copy(content = Right(newBlocks))
+        case other => other
+      }
+      if replaced > 0 then Some(SlimResult(out, replaced, freed)) else None
+  end slimCompactableToolResults
 
   // Placeholder for stripped tool results
   private val ToolResultPlaceholder = "[Output removed to free context space]"
@@ -50,7 +120,7 @@ object CompactUtils:
         if p1Freed > 0
         then s"Stripped ${countToolResults(phase1)} tool results, kept all ${phase1.size} messages"
         else s"No tool results to strip, ${phase1.size} messages kept"
-      (ensureHeadUser(phase1, messages.size), desc)
+      (ensureHeadUser(dropOrphanHeadToolResults(phase1), messages.size), desc)
     else
       // Phase 2: Remove oldest tool-result message pairs (user messages containing ToolResult blocks)
       val phase2 = removeOldToolResultMessages(phase1, keepAtEnd)
@@ -63,7 +133,7 @@ object CompactUtils:
 
       if phase2.size <= keepAtEnd * 2 then
         val desc = s"Stripped tool results + removed $p2Removed oldest tool-result messages, ${phase2.size} remaining"
-        (ensureHeadUser(phase2, messages.size), desc)
+        (ensureHeadUser(dropOrphanHeadToolResults(phase2), messages.size), desc)
       else
         // Phase 3: Keep only last N messages
         val phase3 = phase2.takeRight(keepAtEnd)
@@ -151,7 +221,7 @@ object CompactUtils:
    * mixes text with tool results is KEPT as-is (it has content beyond the
    * dangling result). Returns the cleaned list.
    */
-  private def dropOrphanHeadToolResults(messages: List[Message]): List[Message] =
+  def dropOrphanHeadToolResults(messages: List[Message]): List[Message] =
     def headIsOrphanResult(msgs: List[Message]): Boolean =
       msgs.headOption match
         case Some(Message(MessageRole.User, Right(blocks), _, _, _, _)) =>

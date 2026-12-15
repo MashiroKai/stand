@@ -389,23 +389,25 @@ object Fallback:
     error match
       case e: sttp.client4.HttpError[?] =>
         val c = e.statusCode.code
+        // 上下文窗口超限（扩容令 2026-12-16）：判据单点 = [[ContextOverflow]]，
+        // 覆盖 litellm.ContextWindowExceededError / context_length_exceeded /
+        // maximum context length 等 400 形态。命中时 reason 单列为 ContextOverflow
+        // （不再混入 Format），由 agent 层触发压缩阶梯。
+        val isContextOverflow = ContextOverflow.isMessage(e.getMessage)
         val reason = c match
           case 401 | 403 => FailoverReason.Auth
           case 404 => FailoverReason.ModelNotFound
           case 429 => FailoverReason.RateLimit
           case n if UpstreamUnavailable.isStatus(n) => FailoverReason.ServerError
           case 529 => FailoverReason.Overloaded
-          case 400 => FailoverReason.Format
+          case 400 => if isContextOverflow then FailoverReason.ContextOverflow else FailoverReason.Format
           case _ => FailoverReason.ProviderError
-        // Context overflow affects all providers — abort immediately.
+        // Context overflow affects all providers — abort immediately (the agent
+        // layer intercepts this reason and compacts rather than failing).
         // Other 400 errors are permanent for this provider but may not affect others.
         // 审计 20260903 子项②：400 Format 类 = 请求形状 vs 契约问题，provider
         // 本身健康（秒回 400 = 活着）——不参与驱逐（evict=false），只跳本次请求。
         // 上下文溢出仍 Fatal（影响所有 provider，保持现行为）。
-        val msgLower = Option(e.getMessage).map(_.toLowerCase).getOrElse("")
-        val isContextOverflow = msgLower.contains("context_length_exceeded")
-          || msgLower.contains("maximum context length")
-          || msgLower.contains("reduce the length of the messages")
         val permanence = c match
           case 400 if isContextOverflow => ErrorPermanence.Fatal
           case 401 | 403 | 404 | 400 => ErrorPermanence.Permanent
@@ -487,7 +489,15 @@ object Fallback:
         ErrorClassification(FailoverReason.Timeout, ErrorPermanence.Permanent, message = Some("timeout"))
       case _ =>
         val msg = causeChainMessages(error)
-        if msg.contains("connection reset") || msg.contains("econnreset") || msg.contains("econnrefused") || msg
+        if ContextOverflow.isMessage(msg) then
+          // 字符串路径（无结构化 400）同样单列 ContextOverflow（Fatal ⇒ 链层面
+          // 不换 provider 重试；agent 层拦截并走压缩阶梯后重发）。
+          ErrorClassification(
+            FailoverReason.ContextOverflow,
+            ErrorPermanence.Fatal,
+            message = Some(Option(error.getMessage).getOrElse(msg))
+          )
+        else if msg.contains("connection reset") || msg.contains("econnreset") || msg.contains("econnrefused") || msg
             .contains(
               "epipe"
             ) || msg.contains("broken pipe") || msg.contains("chunked") || msg.contains("invalid chunk") || msg

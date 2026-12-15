@@ -292,7 +292,20 @@ class OpenAiAdapter(
           List(Json.obj("role" -> Json.fromString(role), "content" -> Json.fromString(text)))
         case Right(blocks) =>
           val textParts = blocks.collect { case ContentBlock.Text(t) => t }
-          val imageParts = blocks.collect { case ContentBlock.Image(data, mediaType) => (data, mediaType) }
+          // Wire-side image self-heal (author ruling 2026-12-16 00:40): every
+          // image block is validated before serialisation; undecodable /
+          // truncated / mime-mismatched historical images degrade to a text
+          // placeholder + warn observation (session file stays untouched).
+          val imageParts = blocks.collect { case ContentBlock.Image(data, mediaType) => (data, mediaType) }.map {
+            case (data, mediaType) =>
+              nebflow.core.tools.ImageInject.validateWireImage(data, mediaType) match
+                case Right(mime) => (Some((data, mime)), None)
+                case Left(reason) =>
+                  logger.warnSync(
+                    s"openai wire: image degraded to text placeholder (provider=$providerId): $reason"
+                  )
+                  (None, Some(nebflow.core.tools.ImageInject.omittedImageText(reason)))
+          }
           val toolUseParts = blocks.collect { case ContentBlock.ToolUse(id, name, input, _) => (id, name, input) }
           val toolResultParts = blocks.collect { case ContentBlock.ToolResult(toolUseId, content, _) =>
             (toolUseId, content)
@@ -342,11 +355,15 @@ class OpenAiAdapter(
           else
             val contentParts = scala.collection.mutable.ListBuffer.empty[Json]
             textParts.foreach(t => contentParts += Json.obj("type" -> "text".asJson, "text" -> t.asJson))
-            imageParts.foreach { case (data, mediaType) =>
-              contentParts += Json.obj(
-                "type" -> "image_url".asJson,
-                "image_url" -> Json.obj("url" -> s"data:$mediaType;base64,$data".asJson)
-              )
+            imageParts.foreach {
+              case (Some((data, mediaType)), _) =>
+                contentParts += Json.obj(
+                  "type" -> "image_url".asJson,
+                  "image_url" -> Json.obj("url" -> s"data:$mediaType;base64,$data".asJson)
+                )
+              case (None, Some(placeholder)) =>
+                contentParts += Json.obj("type" -> "text".asJson, "text" -> placeholder.asJson)
+              case _ => ()
             }
             val base =
               if contentParts.nonEmpty then

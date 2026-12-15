@@ -22,78 +22,13 @@ class ImageAttachSpec extends CatsEffectSuite:
 
   private val testDir = Files.createTempDirectory("g3-image-attach")
 
-  // Minimal valid 1x1 red PNG (same fixture as ReadImageSpec)
-  private val pngBytes: Array[Byte] = Array[Byte](
-    0x89.toByte,
-    0x50,
-    0x4e,
-    0x47,
-    0x0d,
-    0x0a,
-    0x1a,
-    0x0a,
-    0x00,
-    0x00,
-    0x00,
-    0x0d,
-    0x49,
-    0x48,
-    0x44,
-    0x52,
-    0x00,
-    0x00,
-    0x00,
-    0x01,
-    0x00,
-    0x00,
-    0x00,
-    0x01,
-    0x08,
-    0x02,
-    0x00,
-    0x00,
-    0x00,
-    0x90.toByte,
-    0x77,
-    0x53,
-    0xde.toByte,
-    0x00,
-    0x00,
-    0x00,
-    0x0c,
-    0x49,
-    0x44,
-    0x41,
-    0x54,
-    0x08,
-    0xd7.toByte,
-    0x63,
-    0xf8.toByte,
-    0xcf.toByte,
-    0xc0.toByte,
-    0x00,
-    0x00,
-    0x00,
-    0x03,
-    0x00,
-    0x01,
-    0x50,
-    0x74,
-    0x1c.toByte,
-    0xae.toByte,
-    0x00,
-    0x00,
-    0x00,
-    0x00,
-    0x49,
-    0x45,
-    0x4e,
-    0x44,
-    0xae.toByte,
-    0x42,
-    0x60,
-    0x82.toByte
-  )
+  // Real ImageIO-encoded PNG (structurally valid + decodable; replaces the old
+  // hand-crafted minimal PNG whose IDAT was rejected by strict decode validation)
+  private val pngBytes: Array[Byte] =
+    val img = new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val baos = new java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "png", baos)
+    baos.toByteArray
 
   private def writePng(name: String): String =
     val p = testDir.resolve(name)

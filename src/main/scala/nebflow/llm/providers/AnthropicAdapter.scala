@@ -56,6 +56,7 @@ class AnthropicAdapter(
   thinkingCaps: Option[Map[String, EndpointThinkingCap]] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
+  private val logger = NebflowLogger.forName("nebflow.llm.anthropic")
 
   /** Full endpoint URL: use base as-is if it already points to /v1/messages, otherwise append. */
   private val endpoint =
@@ -91,24 +92,41 @@ class AnthropicAdapter(
             )
           )
         case Right(blocks) =>
-          val content = blocks.map {
+          val content = blocks.flatMap {
             case ContentBlock.Text(text) =>
-              Json.obj("type" -> "text".asJson, "text" -> text.asJson)
+              List(Json.obj("type" -> "text".asJson, "text" -> text.asJson))
             case ContentBlock.Image(data, mediaType) =>
-              Json.obj(
-                "type" -> "image".asJson,
-                "source" -> Json.obj(
-                  "type" -> "base64".asJson,
-                  "media_type" -> mediaType.asJson,
-                  "data" -> data.asJson
-                )
-              )
+              // Wire-side image self-heal (author ruling 2026-12-16 00:40).
+              nebflow.core.tools.ImageInject.validateWireImage(data, mediaType) match
+                case Right(mime) =>
+                  List(
+                    Json.obj(
+                      "type" -> "image".asJson,
+                      "source" -> Json.obj(
+                        "type" -> "base64".asJson,
+                        "media_type" -> mime.asJson,
+                        "data" -> data.asJson
+                      )
+                    )
+                  )
+                case Left(reason) =>
+                  logger.warnSync(
+                    s"anthropic wire: image degraded to text placeholder (provider=$providerId): $reason"
+                  )
+                  List(
+                    Json.obj(
+                      "type" -> "text".asJson,
+                      "text" -> nebflow.core.tools.ImageInject.omittedImageText(reason).asJson
+                    )
+                  )
             case ContentBlock.ToolUse(id, name, input, _) =>
-              Json.obj(
-                "type" -> "tool_use".asJson,
-                "id" -> id.asJson,
-                "name" -> name.asJson,
-                "input" -> Json.fromJsonObject(input)
+              List(
+                Json.obj(
+                  "type" -> "tool_use".asJson,
+                  "id" -> id.asJson,
+                  "name" -> name.asJson,
+                  "input" -> Json.fromJsonObject(input)
+                )
               )
             case ContentBlock.ToolResult(toolUseId, content, isError) =>
               val base = Json.obj(
@@ -116,17 +134,19 @@ class AnthropicAdapter(
                 "tool_use_id" -> toolUseId.asJson,
                 "content" -> content.asJson
               )
-              if isError.contains(true) then base.deepMerge(Json.obj("is_error" -> true.asJson)) else base
+              List(if isError.contains(true) then base.deepMerge(Json.obj("is_error" -> true.asJson)) else base)
             case ContentBlock.Thinking(thinking, signature) =>
               // Anthropic requires signature when thinking mode is enabled.
               // Providers that don't send signature (e.g. DeepSeek) will have None here.
               // Including a thinking block without signature causes API rejection.
               signature.filter(_.nonEmpty) match
                 case Some(sig) =>
-                  Json.obj(
-                    "type" -> "thinking".asJson,
-                    "thinking" -> thinking.asJson,
-                    "signature" -> sig.asJson
+                  List(
+                    Json.obj(
+                      "type" -> "thinking".asJson,
+                      "thinking" -> thinking.asJson,
+                      "signature" -> sig.asJson
+                    )
                   )
                 case None =>
                   // Unsigned thinking: replay it only for providers that demand
@@ -134,11 +154,13 @@ class AnthropicAdapter(
                   // recurring deepseek DOWN cycles on 2026-08-15 — its thinking
                   // mode rejects history that omits thinking blocks.
                   if requireThinkingPassback then
-                    Json.obj(
-                      "type" -> "thinking".asJson,
-                      "thinking" -> thinking.asJson
+                    List(
+                      Json.obj(
+                        "type" -> "thinking".asJson,
+                        "thinking" -> thinking.asJson
+                      )
                     )
-                  else Json.Null
+                  else List(Json.Null)
           }
           val filtered = content.filterNot(_ == Json.Null)
           // 无可编码内容的消息整条丢弃（旧形态发 " " 字符串，同样是空白内容 400）。

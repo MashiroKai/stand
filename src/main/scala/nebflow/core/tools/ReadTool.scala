@@ -24,6 +24,7 @@ object ReadTool extends Tool:
   private[tools] type ImagePrep = ImageInject.ImagePrep
   private[tools] val Prepared = ImageInject.Prepared
   private[tools] val TooLarge = ImageInject.TooLarge
+  private[tools] val Invalid = ImageInject.Invalid
 
   private[tools] def prepareImage(bytes: Array[Byte], mediaType: String, fileName: String): ImagePrep =
     ImageInject.prepareImage(bytes, mediaType, fileName)
@@ -141,6 +142,7 @@ Guidelines:
                 val bytes = Files.readAllBytes(filePath)
                 prepareImage(bytes, mediaType, fileName) match
                   case TooLarge(detail) => Left(ToolError(detail))
+                  case Invalid(detail) => Left(ToolError(detail))
                   case Prepared(_, preparedMime, note) =>
                     val sizeKb = bytes.length.toDouble / 1024
                     val noteStr = note.fold("")(n => s" | $n")
@@ -302,7 +304,7 @@ Guidelines:
           prepareImage(bytes, mediaType, fileName) match
             // Mirror of call()'s decision — call() has already surfaced the
             // TooLarge error, so here it degrades to no image blocks.
-            case TooLarge(_) => None
+            case TooLarge(_) | Invalid(_) => None
             case Prepared(prepared, preparedMime, _) =>
               val base64Data = Base64.getEncoder.encodeToString(prepared)
               Some(List(ContentBlock.Image(base64Data, preparedMime)))

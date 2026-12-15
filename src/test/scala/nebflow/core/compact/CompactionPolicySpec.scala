@@ -20,22 +20,22 @@ class CompactionPolicySpec extends CatsEffectSuite:
     assertEquals(TokenEstimator.estimate(msgs), 75)
   }
 
-  test("TokenEstimator: image block counts 1500 tokens each, text separate") {
+  test("TokenEstimator: image priced by max(85 base, pixel/750, encodedBytes/3), text separate") {
     val msgs = List(
       Message(
         MessageRole.User,
         Right(
           List(
-            ContentBlock.Text("x" * 300),
-            ContentBlock.Image("data", "image/png")
+            ContentBlock.Text("x" * 300), // 75 tokens
+            ContentBlock.Image("data", "image/png") // tiny payload -> 85 base tokens
           )
         )
       )
     )
-    assertEquals(TokenEstimator.estimate(msgs), 1575)
+    assertEquals(TokenEstimator.estimate(msgs), 75 + 85)
   }
 
-  test("TokenEstimator: multiple images accumulate") {
+  test("TokenEstimator: two tiny images each cost the 85-token base floor") {
     val msgs = List(
       Message(
         MessageRole.User,
@@ -47,7 +47,22 @@ class CompactionPolicySpec extends CatsEffectSuite:
         )
       )
     )
-    assertEquals(TokenEstimator.estimate(msgs), 3000)
+    assertEquals(TokenEstimator.estimate(msgs), 170)
+  }
+
+  test("TokenEstimator: encoded bytes drive image tokens (4000 b64 chars = 3000 raw bytes -> 1000 tokens)") {
+    val b64 = "A" * 4000
+    assertEquals(TokenEstimator.estimateImageTokens(b64, "image/png"), 1000)
+    val msgs = List(Message(MessageRole.User, Right(List(ContentBlock.Image(b64, "image/png")))))
+    assertEquals(TokenEstimator.estimate(msgs), 1000)
+  }
+
+  test("TokenEstimator: 9-image / 1.33MB-class session crosses the 256k threshold (0394ddc4 shape)") {
+    val perImgRaw = 1329126 / 9
+    val perImgB64 = "A" * (((perImgRaw + 2) / 3) * 4)
+    val blocks = List.fill(9)(ContentBlock.Image(perImgB64, "image/jpeg"))
+    val est = TokenEstimator.estimate(List(Message(MessageRole.User, Right(blocks))))
+    assert(est > 400000, s"conservative image estimate must cross 256k, got $est")
   }
 
   test("TokenEstimator: mixed blocks (text + image + tool_use + tool_result + thinking)") {
@@ -73,7 +88,7 @@ class CompactionPolicySpec extends CatsEffectSuite:
     )
     val est = TokenEstimator.estimate(msgs)
     assert(est > 0)
-    assert(est >= 1667) // 150 (600/4) + 1500 + 17 (70/4)
+    assert(est >= 252) // 150 (600/4) + 85 base image + 17 (70/4)
   }
 
   // ---------- CompactConfig 字段有效性 ----------
@@ -91,7 +106,7 @@ class CompactionPolicySpec extends CatsEffectSuite:
   }
 
   test("CompactThreshold provides unified threshold (replaces bufferForWindow)") {
-    assertEquals(CompactThreshold.threshold(128000), 102400)
+    assertEquals(CompactThreshold.threshold(128000), 115200)
     assertEquals(CompactThreshold.threshold(500000), 256000)
   }
 
