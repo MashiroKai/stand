@@ -26,6 +26,7 @@ import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
 import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
 import { setHtmlTree } from './dom.js';
+import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
 import { applyOutputFace, hasOutputBlock, isReportDisciplineFace, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
@@ -1929,6 +1930,7 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
       try {
         const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
         if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
+        void enhanceChatMarkdownImages(el);
         if (opts?.report) renderTakeoverCards(el);
         if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
@@ -2183,6 +2185,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       // 批）。短路由 && 承担，赋值点仍只有一处（component-contract R5 零新增）。
       const faced = j.el.dataset && j.el.dataset.nfDeferOutput === '1' && applyOutputFace(j.el, j.text);
       if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
+      void enhanceChatMarkdownImages(j.el);
       if (j.opts?.report) renderTakeoverCards(j.el);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });

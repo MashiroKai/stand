@@ -100,6 +100,10 @@ import { createMsgFooterBadge, renderDurationBadge } from './chat/durationBadges
 // output 块语法批（作者令 2026-10-31）：<output> 包裹内容 = 用户可见全部——
 // 正常态只渲染块内（框外正文摘除），turn-header 角标展开见 outputTag.js。
 import { applyOutputFace, isReportDisciplineFace, markZeroBlockFace } from './outputTag.js';
+// 聊天消息正文图片（chat-markdown-inline-images 原型批）：第三消费面 = mdImagePass
+// DOM 级 pass 的聊天挂点；开关默认 ON（featureFlags.chatMarkdownImagesEnabled）。
+import { enhanceChatMarkdownImages, installChatMdImagesObserver } from './chatMdImages.js';
+installChatMdImagesObserver();
 import { bindCollapsibleToggle } from './chat/collapsible.js';
 // 输入行为包批（2026-11-02 作者令）：busy↔idle 按钮 chrome = input/composer.js
 // 统一状态机（主会话 setBusy/clearBusy 与 canvas ask 共用同一实现）。
@@ -1037,8 +1041,10 @@ export function finishAi(durationMs, model) {
         if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
         bubble.classList.add('nf-main-original');
         row.appendChild(filtered);
+        if (inner !== null) void enhanceChatMarkdownImages(filtered);
       }
     }
+    void enhanceChatMarkdownImages(bubble);
     if (rootFace) renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
@@ -1229,6 +1235,7 @@ export function finishAgent(agentId) {
       if (a.row) a.row.remove();
     } else {
       a.bubble.innerHTML = renderMarkdownWithMath(a.text);
+      void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
       if (a.row) applyRowFooter(a.row, { variant: 'bot', ts: Date.now(), footer: { copyText: a.text } });
@@ -4945,6 +4952,7 @@ export function finishAskAnswer(durationMs, model) {
     const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
     if (contentEl) {
       contentEl.innerHTML = renderMarkdownWithMath(activeView.stream.askAnswerText || '');
+      void enhanceChatMarkdownImages(contentEl);
     }
     if (durationMs != null && durationMs > 0) {
       const seed = activeView.dom.chat.querySelectorAll('.duration-badge').length;

@@ -311,6 +311,20 @@ export function hashTopicSealed() {
   return HASH_TOPIC_SEALED === true;
 }
 
+/**
+ * chatMarkdownImagesEnabled — 聊天消息正文「图文并茂」图片管线总开关
+ * （2026-12-15 原型批：作者令「合不合由作者定，做法克制、可整块关掉」）。
+ *
+ * 语义 = **默认开启（缺席/非 false = ON）**，显式 `"features": { "chatMarkdownImages": false }`
+ * 一整块关闭（回到改前：流式不做图片语法抑制、聊天气泡不做块级图/图注/本地图片
+ * 铸票解析；Canvas 文档查看器与 Ask 的既有图片管线不受本开关影响）。默认开理由：
+ * 本批就是出真实效果给作者看，原型默认就能看到；作者不满意时改这一键 + 刷新即
+ * 整块关掉（形态同 friendsEnabled / voiceOrbEnabled：configData → state.parsedConfig）。
+ */
+export function chatMarkdownImagesEnabled() {
+  return state.parsedConfig?.features?.chatMarkdownImages !== false;
+}
+
 // `outputBlockEnabled()`（output-block-gate 批 2026-11-01 的 `<output>` 用户可见块
 // 特性总闸）已在 report 块可见性批（作者令 2026-11-20）**整件退役**：可见性改由
 // 逐条消息的**发射会话身份**决定（帧上的 `isRoot` 正面打标），不再有「关 = 全文
