@@ -140,6 +140,15 @@ function buildThumbPreview(pv) {
   img.loading = 'lazy';
   img.addEventListener('load', () => img.classList.add('nf-loaded'));
   img.addEventListener('error', () => { span.style.display = 'none'; });
+  // 图像查看统一批（2026-12-15）：旧单图缩略也点开统一灯箱（同一套手势/双击缩放）；
+  // 媒体操作独立于选项选择 —— stopPropagation 防冒泡触发选项选中，preventDefault 防默认动作。
+  img.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const item = normalizeAskMedia({ kind: 'image', src: pv.src }, 'image');
+    if (!item) return;
+    openMediaLightbox(item, [item], 0);
+  });
   span.appendChild(img);
   return span;
 }

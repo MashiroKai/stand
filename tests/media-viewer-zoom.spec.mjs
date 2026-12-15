@@ -619,12 +619,14 @@ test.describe('desktop media viewer zoom (wheel / trackpad / dblclick)', () => {
     const lb = page.locator('.nf-lightbox.on');
     await expect(lb).toHaveAttribute('data-nf-lb-gal-total', '2');
     const before = await page.evaluate(VIEW);
-    const pivot = { x: before.rect.x + 70, y: before.rect.y + 60 };
+    // 2.5× 档位下 300×400 图纵向 (1000px) 超出 900px 视口 ⇒ 纵向硬边界会钳制平移、
+    // 干扰锚点不变式读数；取纵向中线（该轴无平移）＋横向偏离中心的点验锚点。
+    const pivot = { x: before.rect.x + 70, y: before.center.y };
     await page.mouse.move(pivot.x, pivot.y);
     await page.mouse.dblclick(pivot.x, pivot.y);
     await waitPainted(page);
     const after = await page.evaluate(VIEW);
-    expect(after.zoom).toBe(2);
+    expect(after.zoom).toBe(2.5);
     expect(anchorError(before, after, pivot)).toBeLessThan(2);
     // 还原：双击回适应档并居中。两次 dblclick 之间留出 >600ms —— 否则连续四次点击
     // 落在 browser 的双击判定窗里，事件按 click-detail 合并，断言面会数错次数。
