@@ -41,10 +41,11 @@ const AGENT_BUCKETS = [
   bucket('subagent', 79_494, 2_000_000, 400_000, 1_500_000, 50_000),
   bucket('temp', 4, 50_000, 6_000, 25_000, 1_000),
 ];
-// 字典序：aaa-model < deepseek-flash；成本序相反。
+// 字典序：google/aaa-model < google/deepseek-flash；成本序相反。
+// 模型维度已按 provider+模型 分行（dim=provider_model，键 = provider/model）。
 const MODEL_BUCKETS = [
-  bucket('aaa-model', 5, 10_000, 1_000, 0, 0),
-  bucket('deepseek-flash', 26_510, 400_000, 60_000, 72_000, 3_000),
+  bucket('google/aaa-model', 5, 10_000, 1_000, 0, 0),
+  bucket('google/deepseek-flash', 26_510, 400_000, 60_000, 72_000, 3_000),
 ];
 
 async function mountRoutes(page) {
@@ -67,7 +68,7 @@ async function mountRoutes(page) {
       if (dim === 'agent') {
         const list = agentF ? AGENT_BUCKETS.filter((b) => b.key === agentF) : AGENT_BUCKETS;
         buckets = list;
-      } else if (dim === 'model') {
+      } else if (dim === 'provider_model') {
         buckets = MODEL_BUCKETS;
       } else if (dim === 'day') {
         buckets = [{ key: new Date().toISOString().slice(0, 10), count: 92, inputTokens: 3000, outputTokens: 600, cacheReadTokens: 1800, cacheWriteTokens: 90 }];
@@ -123,7 +124,7 @@ test('最耗卡选真 Top、不带副行；热力图维度聚焦取真 Top（des
   const topAgentCard = page.locator('#usage-summary .ud-card', { hasText: '最耗 agent' });
   const topModelCard = page.locator('#usage-summary .ud-card', { hasText: '最耗模型' });
   await expect(topAgentCard.locator('.ud-topagent-name')).toHaveText('子智能体');
-  await expect(topModelCard.locator('.ud-card-value')).toHaveText('deepseek-flash');
+  await expect(topModelCard.locator('.ud-card-value')).toHaveText('google · deepseek-flash');
 
   // A：两张最耗卡只留名称——无 .ud-card-sub（旧码在此处渲染「0」副行 ⇒ 必红）
   await expect(topAgentCard.locator('.ud-card-sub')).toHaveCount(0);

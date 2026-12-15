@@ -64,8 +64,8 @@ async function mountRoutes(page) {
         // 🔴 过滤态只回 1 个桶 = 旧缺陷下选项被藏空的复刻面（修复后选项源走
         // 无过滤读数，这里照旧只回 1 桶也不影响下拉全量）。
         buckets = agentF ? AGENTS.filter(([k]) => k === agentF).map(bucket) : AGENTS.map(bucket);
-      } else if (dim === 'model') {
-        buckets = [bucket(['gpt-6-luna', 628])];
+      } else if (dim === 'provider_model') {
+        buckets = [bucket(['google/gpt-6-luna', 628])];
       } else if (dim === 'day') {
         buckets = [{ key: new Date().toISOString().slice(0, 10), count: 92, inputTokens: 3000, outputTokens: 600, cacheReadTokens: 1800, cacheWriteTokens: 90 }];
       } else if (dim === 'hour') {

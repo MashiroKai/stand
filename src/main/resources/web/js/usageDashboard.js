@@ -25,6 +25,7 @@ import { authHeaders } from './flowHelpers.js';
 import { createIconsIn } from './utils.js';
 import { withFocusKey } from './focusTrap.js';
 import { createUiSegmentedBar } from './uiKit.js';
+import { createStandSelect } from './components/standSelect.js';
 
 /** Providers known not to report cache fields (spec §6.9c).
  *  Empty since 2026-08-21: reconciliation (report f5e80ca §4 F2) confirmed kimi
@@ -45,6 +46,14 @@ let heatDim = 'total'; // 'total' | 'model' | 'agent'
 let heatDimValue = '';
 /** @type {{provider: string, model: string, agent: string}} */
 let filters = { provider: '', model: '', agent: '' };
+/** 模型筛选二级选择（provider → 模型，复用 standSelect cascaded）。 */
+/** @type {ReturnType<typeof createStandSelect>|null} */
+let modelPicker = null;
+/** provider/model 筛选的选项源（配置 ∪ 实际用量，未过滤全量）。 */
+/** @type {string[]} */
+let filterProviders = [];
+/** @type {Map<string, string[]>} */
+let filterModelsByProvider = new Map();
 let colorMode = 'cost'; // 'cost' | 'hitRate'
 /** @type {Map<string, any>} day buckets backing the current heatmap render */
 let activeDayData = new Map();
@@ -266,6 +275,48 @@ export function agentDisplayName(rawKey) {
   return k;
 }
 
+const UNKNOWN_PROVIDER = 'unknown';
+
+/** Split a `provider/model` bucket key on the FIRST slash — providers never
+ *  contain '/', model ids may (e.g. vendor/model), remainder stays intact. */
+function splitModelKey(key) {
+  const raw = String(key ?? '');
+  const i = raw.indexOf('/');
+  if (i < 0) return { provider: '', model: raw };
+  return { provider: raw.slice(0, i), model: raw.slice(i + 1) };
+}
+function modelKeyFor(provider, model) {
+  if (!model) return '';
+  const p = String(provider ?? '').trim() || UNKNOWN_PROVIDER;
+  return p + '/' + String(model);
+}
+function providerDisplayLabel(provider) {
+  const raw = String(provider ?? '').trim();
+  if (!raw || raw.toLowerCase() === UNKNOWN_PROVIDER) return t('usage.unknownProvider');
+  return raw;
+}
+/** 模型维度行身份：`provider · 模型名`；缺 provider ⇒ `未知来源 / 模型名`。 */
+function modelDisplayLabel(key) {
+  const { provider, model } = splitModelKey(key);
+  if (!provider) return model;
+  return provider.toLowerCase() === UNKNOWN_PROVIDER
+    ? t('usage.unknownModelRow', { model })
+    : t('usage.modelRow', { provider, model });
+}
+/** 模型维度值（复合键）转回正交过滤参数：provider 与 model 同时绑定。 */
+function dimFilterParamsFor(dim, value) {
+  if (!value) return {};
+  if (dim === 'model') {
+    const { provider, model } = splitModelKey(value);
+    return { provider: provider || UNKNOWN_PROVIDER, model };
+  }
+  return { [dim]: value };
+}
+function heatDimFilterParams() {
+  if (heatDim === 'total' || !heatDimValue) return {};
+  return dimFilterParamsFor(heatDim, heatDimValue);
+}
+
 // ── API ─────────────────────────────────────────────────────────────
 function aggUrl(params) {
   const q = new URLSearchParams();
@@ -314,19 +365,55 @@ function buildShell() {
   title.id = 'usage-title';
   header.append(closeBtn, title);
 
-  // filter row (global filters — spec §2.3)
+  // filter row (global filters — spec §2.3). provider/model are bound through
+  // the cascaded model picker (先 provider 再模型; 选中模型带 provider).
   const filtersWrap = el('div', 'ud-filters');
-  for (const dim of ['provider', 'model', 'agent']) {
-    const sel = document.createElement('select');
-    sel.className = 'ud-select glass-control';
-    sel.id = 'usage-filter-' + dim;
-    sel.setAttribute('aria-label', t('usage.dim.' + dim));
-    sel.addEventListener('change', () => {
-      filters[dim] = sel.value;
+  const provSel = document.createElement('select');
+  provSel.className = 'ud-select glass-control';
+  provSel.id = 'usage-filter-provider';
+  provSel.setAttribute('aria-label', t('usage.dim.provider'));
+  provSel.addEventListener('change', () => {
+    filters.provider = provSel.value;
+    if (filters.model) {
+      filters.model = '';
+      modelPicker?.setValue('');
+    }
+    reloadAll();
+  });
+  filtersWrap.appendChild(provSel);
+
+  modelPicker = createStandSelect({
+    className: 'ud-model-picker',
+    ariaLabel: t('usage.dim.model'),
+    options: [{ value: '', label: t('usage.filterAll') }],
+    get placeholder() { return t('usage.filterAll'); },
+    onChange: (val) => {
+      const key = String(val || '');
+      if (!key) {
+        filters.model = '';
+      } else {
+        const { provider, model } = splitModelKey(key);
+        filters.provider = provider || UNKNOWN_PROVIDER;
+        filters.model = model;
+        const ps = /** @type {HTMLSelectElement|null} */ (document.getElementById('usage-filter-provider'));
+        if (ps) ps.value = filters.provider;
+      }
       reloadAll();
-    });
-    filtersWrap.appendChild(sel);
-  }
+    },
+  });
+  modelPicker.trigger.id = 'usage-filter-model';
+  modelPicker.el.id = 'usage-filter-model-wrap';
+  filtersWrap.appendChild(modelPicker.el);
+
+  const agentSel = document.createElement('select');
+  agentSel.className = 'ud-select glass-control';
+  agentSel.id = 'usage-filter-agent';
+  agentSel.setAttribute('aria-label', t('usage.dim.agent'));
+  agentSel.addEventListener('change', () => {
+    filters.agent = agentSel.value;
+    reloadAll();
+  });
+  filtersWrap.appendChild(agentSel);
 
   // stats range + summary cards (ruling ④ — range drives ONLY the cards)
   const statsWrap = el('div', 'ud-stats');
@@ -585,20 +672,23 @@ async function loadSummary() {
   const today = startOfToday();
   const wkStart = addDays(today, -6); // rolling 7 calendar days including today
   try {
-    const [totals, todayH, yestH, thisW, lastW, agents, models, agentOpts] = await Promise.all([
+    const [totals, todayH, yestH, thisW, lastW, agents, models, agentOpts, modelOpts] = await Promise.all([
       fetchAgg({ from, to, ...fp }),
       fetchAgg({ dim: 'hour', from: today, to: addDays(today, 1), ...fp }),
       fetchAgg({ dim: 'hour', from: addDays(today, -1), to: today, ...fp }),
       fetchAgg({ from: wkStart, to: addDays(today, 1), ...fp }),
       fetchAgg({ from: addDays(wkStart, -7), to: wkStart, ...fp }),
       fetchAgg({ dim: 'agent', from, to, ...fp }),
-      fetchAgg({ dim: 'model', from, to, ...fp }),
+      fetchAgg({ dim: 'provider_model', from, to, ...fp }),
       // 标签筛选的**选项源**（作者令 2026-12-14「保留下拉框，只修内部逻辑」）：
       // 不带任何维度过滤的 agent 聚合。此前选项直接取自上面带全量过滤的 `agents`
       // 读数 —— 选中某 agent 后，同维聚合只剩它自己，下拉里其余标签全被藏掉，
       // 必须先点「全部」才能换选。下拉菜单（dropdown.js openMenu）每次展开现读
       // select 的 options，选项源稳定后「全部标签常在、点另一项即切换」自然成立。
       fetchAgg({ dim: 'agent', from, to }),
+      // 模型筛选选项源：全量（不设时间窗、不带维度过滤）的 provider_model 聚合，
+      // 与配置里的 provider/models 取并集 —— provider 选项同样来自这份并集。
+      fetchAgg({ dim: 'provider_model' }),
     ]);
     mainFailCount = 0;
     lastTotals = totals;
@@ -635,7 +725,7 @@ async function loadSummary() {
     // Bot 目录与筛选选项都吃**未过滤**的选项源（全量桶键才能给下拉补齐
     // Bot 名/头像；带过滤的 `agents` 只供最耗卡数据，不再反过来决定选项面）。
     await ensureBotDirectory(agentOpts.buckets);
-    populateFilterOptions(agentOpts);
+    populateFilterOptions(agentOpts, modelOpts);
     renderSummary();
     const emptyEl = document.getElementById('usage-empty');
     if (emptyEl) emptyEl.hidden = (totals.count || 0) > 0 || activeDayData.size > 0;
@@ -655,10 +745,13 @@ async function loadHeatmap() {
       activeDayData = bucketsToMap(mainDayAgg.buckets || []);
       heatDimValue = '';
     } else {
-      let target = filters[heatDim];
+      const queryDim = heatDim === 'model' ? 'provider_model' : heatDim;
+      let target = heatDim === 'model'
+        ? (filters.model ? modelKeyFor(filters.provider, filters.model) : '')
+        : filters[heatDim];
       if (!target) {
         if (!rankCache.has(heatDim)) {
-          rankCache.set(heatDim, await fetchAgg({ dim: heatDim, from, to, ...fp }));
+          rankCache.set(heatDim, await fetchAgg({ dim: queryDim, from, to, ...fp }));
         }
         const rk = /** @type {any} */ (rankCache.get(heatDim));
         let best = null;
@@ -673,8 +766,12 @@ async function loadHeatmap() {
         if (!dimDayCache.has(cacheKey)) {
           // NB: ...fp first — its empty-string values must not clobber the
           // dimension filter (aggUrl drops '' params, but ordering matters
-          // for the computed key when both are set).
-          dimDayCache.set(cacheKey, await fetchAgg({ ...fp, dim: 'day', [heatDim]: target, from, to }));
+          // for the computed key when both are set). Model focus becomes
+          // {provider, model} (two orthogonal filters), never `model=a/b`.
+          dimDayCache.set(
+            cacheKey,
+            await fetchAgg({ ...fp, dim: 'day', ...dimFilterParamsFor(heatDim, target), from, to }),
+          );
         }
         activeDayData = bucketsToMap((/** @type {any} */ (dimDayCache.get(cacheKey))).buckets || []);
       } else {
@@ -708,22 +805,58 @@ async function switchHeatDim() {
   }
 }
 
-function populateFilterOptions(agentsAgg) {
+function populateFilterOptions(agentsAgg, modelOptsAgg) {
   const provSel = document.getElementById('usage-filter-provider');
-  const modelSel = document.getElementById('usage-filter-model');
   const agentSel = document.getElementById('usage-filter-agent');
-  if (!provSel || !modelSel || !agentSel) return;
-  const providers = state.parsedConfig?.llm?.providers || {};
-  fillSelect(provSel, Object.keys(providers), filters.provider);
-  const models = new Set();
-  for (const p of Object.values(providers)) {
-    for (const m of (/** @type {any} */ (p)?.models || [])) {
-      models.add(typeof m === 'string' ? m : (m?.id || m?.name || ''));
+  if (!provSel || !modelPicker || !agentSel) return;
+  const providersCfg = state.parsedConfig?.llm?.providers || {};
+  const providerSet = new Set(Object.keys(providersCfg));
+  /** @type {Map<string, Set<string>>} */
+  const modelsByProvider = new Map();
+  const addModel = (provider, model) => {
+    const p = String(provider ?? '').trim();
+    if (!p) return;
+    providerSet.add(p);
+    const m = String(model ?? '').trim();
+    if (!m) return;
+    if (!modelsByProvider.has(p)) modelsByProvider.set(p, new Set());
+    modelsByProvider.get(p).add(m);
+  };
+  for (const [p, cfg] of Object.entries(providersCfg)) {
+    for (const m of (/** @type {any} */ (cfg)?.models || [])) {
+      addModel(p, typeof m === 'string' ? m : (m?.id || m?.name || ''));
     }
   }
-  models.delete('');
-  fillSelect(modelSel, [...models], filters.model);
+  for (const b of (modelOptsAgg?.buckets || [])) {
+    const { provider, model } = splitModelKey(b?.key);
+    if (provider) addModel(provider, model);
+  }
+  filterProviders = [...providerSet];
+  filterModelsByProvider = new Map(
+    [...modelsByProvider.entries()].map(([p, set]) => [p, [...set]]),
+  );
+  fillSelect(provSel, filterProviders, filters.provider, providerDisplayLabel);
+  if (filters.provider && !filterProviders.includes(filters.provider)) filters.provider = '';
+  syncModelPicker();
   fillSelect(agentSel, (agentsAgg.buckets || []).map((b) => b.key), filters.agent, agentDisplayName);
+}
+
+/** 二级模型筛选（cascaded standSelect）：第一级 provider，第二级「provider · 模型」。 */
+function syncModelPicker() {
+  if (!modelPicker) return;
+  const options = [{ value: '', label: t('usage.filterAll') }];
+  for (const p of filterModelsByProvider.keys()) {
+    const groupLabel = providerDisplayLabel(p);
+    const models = [...(filterModelsByProvider.get(p) || [])].sort();
+    for (const m of models) {
+      const key = modelKeyFor(p, m);
+      options.push({ value: key, label: modelDisplayLabel(key), group: groupLabel });
+    }
+  }
+  modelPicker.setOptions(options);
+  const current = filters.model ? modelKeyFor(filters.provider, filters.model) : '';
+  const exists = current && options.some((o) => o.value === current);
+  modelPicker.setValue(exists ? current : '');
 }
 function fillSelect(sel, keys, current, labelOf) {
   const prev = current;
@@ -822,7 +955,8 @@ function renderSummaryCards() {
   }
 
   cards.push(card(t('usage.topAgent'), topAgentValue, topAgentLabel));
-  cards.push(card(t('usage.topModel'), topModel || t('usage.noData'), ''));
+  const topModelLabel = topModel ? modelDisplayLabel(topModel) : '';
+  cards.push(card(t('usage.topModel'), topModelLabel || t('usage.noData'), topModelLabel));
 
   for (const c of cards) wrap.appendChild(c);
 }
@@ -963,7 +1097,9 @@ function renderHeatmap() {
   if (dimLabel) {
     if (heatDim !== 'total' && heatDimValue) {
       dimLabel.hidden = false;
-      const displayVal = heatDim === 'agent' ? agentDisplayName(heatDimValue) : heatDimValue;
+      const displayVal = heatDim === 'agent'
+        ? agentDisplayName(heatDimValue)
+        : heatDim === 'model' ? modelDisplayLabel(heatDimValue) : heatDimValue;
       dimLabel.textContent = t('usage.heatDimLabel', { dim: t('usage.heatDim.' + heatDim), value: displayVal });
     } else {
       dimLabel.hidden = true;
@@ -1050,7 +1186,7 @@ async function loadCurve(dateKey) {
   const from = keyToMs(dateKey);
   const to = addDays(from, 1);
   const fp = filterParams();
-  const dimFp = heatDim !== 'total' && heatDimValue ? { [heatDim]: heatDimValue } : {};
+  const dimFp = heatDimFilterParams();
   curve.innerHTML = '';
 
   const header = el('div', 'ud-curve-header');
@@ -1185,7 +1321,7 @@ async function loadDrill(dateKey) {
   const from = keyToMs(dateKey);
   const to = addDays(from, 1);
   const fp = filterParams();
-  const dimFp = heatDim !== 'total' && heatDimValue ? { [heatDim]: heatDimValue } : {};
+  const dimFp = heatDimFilterParams();
   // 行内「类别明细」二次聚合沿用同一窗口（含维度过滤）。
   drillWindow = { from, to, extra: dimFp };
   drill.innerHTML = '';
@@ -1225,7 +1361,8 @@ async function loadDrill(dateKey) {
   drill.appendChild(rankWrap);
 
   try {
-    const agg = await fetchAgg({ dim: drillDim, from, to, ...fp, ...dimFp });
+    const queryDim = drillDim === 'model' ? 'provider_model' : drillDim;
+    const agg = await fetchAgg({ dim: queryDim, from, to, ...fp, ...dimFp });
     const buckets = agg.buckets || [];
     if (buckets.length === 0) {
       drill.appendChild(el('div', 'ud-drill-empty', t('usage.drillEmpty')));
@@ -1266,6 +1403,14 @@ function renderRank(wrap, buckets) {
           key.appendChild(botAvatarNode(botId, 16));
         }
         key.appendChild(el('span', 'ud-keyname', agentDisplayName(b.key)));
+      } else if (drillDim === 'model') {
+        const label = modelDisplayLabel(b.key);
+        key.textContent = label;
+        key.title = label;
+      } else if (drillDim === 'provider') {
+        const label = providerDisplayLabel(b.key);
+        key.textContent = label;
+        if (label !== String(b.key || '')) key.title = label;
       } else {
         key.textContent = b.key;
       }
@@ -1314,7 +1459,13 @@ function renderTable(drill, buckets) {
     tdKey.setAttribute('role', 'rowheader');
     tdKey.className = 'ud-keycell';
     if (drillDim === 'agent') renderAgentKeyCell(tdKey, String(b.key || ''));
-    else tdKey.textContent = b.key;
+    else if (drillDim === 'model') {
+      const label = modelDisplayLabel(b.key);
+      tdKey.textContent = label;
+      tdKey.title = label;
+    } else if (drillDim === 'provider') {
+      tdKey.textContent = providerDisplayLabel(b.key);
+    } else tdKey.textContent = b.key;
     if (NO_CACHE_PROVIDERS.includes(String(b.key)) && drillDim === 'provider' && !hasCacheData(b)) tdKey.title = t('usage.noCacheReported');
     tr.appendChild(tdKey);
     const vals = [b.count || 0, b.inputTokens || 0, b.outputTokens || 0, b.cacheReadTokens || 0, b.cacheWriteTokens || 0, totalOf(b)];
@@ -1460,6 +1611,16 @@ function refreshLocale() {
   if (emptyEl) {
     emptyEl.innerHTML = '';
     emptyEl.append(el('div', 'ud-empty-title', t('usage.empty')), el('div', 'ud-empty-hint', t('usage.emptyHint')));
+  }
+  const provSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('usage-filter-provider'));
+  if (provSel) {
+    for (const opt of Array.from(provSel.options)) {
+      opt.textContent = opt.value === '' ? t('usage.filterAll') : providerDisplayLabel(opt.value);
+    }
+  }
+  if (modelPicker) {
+    modelPicker.trigger.setAttribute('aria-label', t('usage.dim.model'));
+    syncModelPicker();
   }
   const agentSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('usage-filter-agent'));
   if (agentSel) {
