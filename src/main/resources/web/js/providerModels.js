@@ -14,9 +14,16 @@
 // Backend contract (PresenceRoutes.scala "Provider model discovery"): POST body
 // {baseUrl, apiKey?, protocol?, name?} → `{models: [...]}` on success, 502 +
 // {error} on any probe failure — best-effort by design, the frontend degrades.
-// Elements arrive either as plain id strings (old contract) or objects with an
-// optional contextLength (e.g. OpenRouter exposes context_length; OpenAI and
-// Anthropic do not) — normalized to {id, contextLength|null} below.
+// `protocol` is sent only when the caller supplies one (the settings dialog
+// forwards the selected protocol face; omitting it keeps the backend's
+// stored-provider/anthropic fallback).
+// Elements arrive either as plain id strings (old contract) or objects carrying
+// optional metadata (OpenRouter: context_length + architecture input modalities
+// + top_provider.max_completion_tokens; Gemini: inputTokenLimit +
+// outputTokenLimit; OpenAI and Anthropic report ids only) — normalized to
+// {id, contextLength|null, maxOutputTokens|null, vision|null} below. `vision`
+// is true ONLY when the provider explicitly lists an image modality;
+// missing/unknown stays null (never false).
 
 import { key } from './branding.js';
 
@@ -25,28 +32,57 @@ function providerAuthHeaders() {
   return tok ? { Authorization: `Bearer ${tok}` } : {};
 }
 
-/** Normalize one models[] element: 'id-string' | {id, contextLength?} →
- *  {id, contextLength|null}. Unknown shapes are dropped. */
+/** Normalize one models[] element: 'id-string' | {id, contextLength?,
+ *  maxOutputTokens?, vision?} → {id, contextLength|null, maxOutputTokens|null,
+ *  vision|null}. `vision` is true only for an explicit `true`; anything else is
+ *  unknown (null), never false. Unknown shapes are dropped. */
 export function normalizeModelEntry(m) {
-  if (typeof m === 'string' && m) return { id: m, contextLength: null };
+  if (typeof m === 'string' && m) {
+    return { id: m, contextLength: null, maxOutputTokens: null, vision: null };
+  }
   if (m && typeof m.id === 'string' && m.id) {
-    return { id: m.id, contextLength: Number.isFinite(m.contextLength) ? m.contextLength : null };
+    return {
+      id: m.id,
+      contextLength: Number.isFinite(m.contextLength) ? m.contextLength : null,
+      maxOutputTokens: Number.isFinite(m.maxOutputTokens) ? m.maxOutputTokens : null,
+      vision: m.vision === true ? true : null,
+    };
   }
   return null;
+}
+
+/** Merge a live provider-reported entry with a built-in catalog entry, per
+ *  field: live value > catalog value > unknown (null). `vision` follows the
+ *  same rule and is never fabricated (no data on either side stays null).
+ *  Pure; exported for tests. */
+export function mergeModelMetadata(liveEntry, catalogEntry) {
+  const live = liveEntry || {};
+  const catalog = catalogEntry || {};
+  const num = (a, b) => (Number.isFinite(a) ? a : Number.isFinite(b) ? b : null);
+  const flag = (a, b) => (typeof a === 'boolean' ? a : typeof b === 'boolean' ? b : null);
+  return {
+    id: live.id || catalog.id || null,
+    contextLength: num(live.contextLength, catalog.contextLength),
+    maxOutputTokens: num(live.maxOutputTokens, catalog.maxOutputTokens),
+    vision: flag(live.vision, catalog.vision),
+  };
 }
 
 /** Ask the gateway to fetch one provider's live model list. Never throws — the
  *  {ok, models|error} shape IS the error path (settings parity: the caller
  *  degrades to manual input instead of blocking the flow). 10s abort, matching
- *  the settings dialog's patience. */
-export async function fetchProviderModels(baseUrl, apiKey) {
+ *  the settings dialog's patience. A non-empty `protocol` is forwarded so the
+ *  backend probes the face the user selected. */
+export async function fetchProviderModels(baseUrl, apiKey, protocol) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10000);
   try {
+    const proto = typeof protocol === 'string' ? protocol.trim() : '';
+    const payload = proto ? { baseUrl, apiKey, protocol: proto } : { baseUrl, apiKey };
     const resp = await fetch('/api/provider/models', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...providerAuthHeaders() },
-      body: JSON.stringify({ baseUrl, apiKey }),
+      body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
     const data = await resp.json().catch(() => ({}));

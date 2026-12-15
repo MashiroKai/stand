@@ -135,7 +135,7 @@
   padding: var(--ds-space-1) var(--ds-space-half);
 }
 
-/* 旧任务行 CSS（.task-item/.task-check*/.task-label/.task-desc/.task-meta/
+/* 旧任务行 CSS（.task-item/.task-check-/.task-label/.task-desc/.task-meta/
    .task-status-word/.task-last-active/.task-entering 及 task-enter keyframes）
    随旧任务区退役整体移除（2026-09-05 10:54 裁定）——面板行只剩 .task-node-*。
    例外保留 @keyframes spin：chat.css / sidebar.css 多处 spinner 共享此全局

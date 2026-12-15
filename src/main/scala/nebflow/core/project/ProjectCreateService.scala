@@ -102,7 +102,7 @@ object ProjectCreateService:
     AgentMdTemplate +
       nebflow.core.device.FleetConfig.agentsMdSection +
       ProjectStore.docsLandingSection +
-      "\n## Worktrees and temporary artifacts\nUse the platform workspace-artifacts reference at <data_root>/plugins/stand-dev/skills/stand-dev/references/engine/workspace-artifacts.md.\n"
+      "\n## Worktrees and temporary artifacts\nUse <project>/.stand/worktrees/<wt> for isolated checkouts and <project>/.stand/tmp/<wt>/{delivery,evidence} for process artifacts; validate the manifest in the linked worktree before delivery.\n"
 
   /**
    * Create + idempotently mount. `name` defaults to the workspace basename.

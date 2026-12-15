@@ -158,6 +158,10 @@ export const CHECKS = [
   // 判据口径单源 = tests/card-mobile-fit-probe.mjs（与交付 sweep 同尺）。
   { name: 'card-mobile-fit', profiles: ['frontend'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/card-mobile-fit.spec.mjs'] },
+  // 光标色 + 文字选区高亮色防复活闸（2026-12-15 作者令回滚绿色）：身份绿
+  // --color-primary(#07c160) 必须同时钉住全局 caret（含表单控件高特异性兜底）
+  // 与 ::selection 底色，回滚落点文件输入面 caret 只许身份绿。
+  nodeCheck('caret-selection-green', 'check-caret-selection-green'),
   nodeCheck('design-tokens', 'check-design-tokens'),
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
   // 方角 / 字面量圆角命中即红，除非登记放行理由（ALLOW 表）。
@@ -219,6 +223,12 @@ export const CHECKS = [
   // 并排按钮标准闸（button-row-standard-20261204）：Apple Reminders 胶囊风格，
   // 容器 .ds-btn-row 走玻璃单源，成员 .ds-btn-row__item 禁常态描边/分隔；存量台账棘轮。
   nodeCheck('button-row', 'check-button-row'),
+  // 共享按钮基类 `.ds-btn` 回归闸（2026-12-15 fix）：基类常态外观必须同时在
+  // hover:none（手机）与 hover:hover（桌面）生效——曾被包进 @media (hover: hover)
+  // 且注释提前闭合 ⇒ 两腿都退化成原生 button。真 Chromium 四上下文钉
+  // appearance/边框/圆角/内边距/高度 + hover 变色仍关在媒体块内。
+  { name: 'ds-btn-base-hover-media', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, 'tests/ds-btn-base-outside-hover-media.spec.mjs'] },
   // 主会话交互卡统一风格（作者裁定 B，2026-11-21）：卡族（.option-box / llm-failure-card / .nfc）
   // 卡面表面属性只许经 var(--…) 令牌承载；新造字面量卡面即红。与 check-component-contract
   // 判据不重叠（本闸只读 CSS 卡面声明，不看 JS DOM 写法）。

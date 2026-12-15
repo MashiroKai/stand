@@ -143,7 +143,16 @@ export const FAMILY = {
       // 该文件的 `#input:active, .fm-input-bar .fm-input:active` 变体（press tint /
       // press radius 两个 --nf-field-* 令牌），`#input` 基座几何不动 ⇒ 属合法上下文
       // 变体，只登记不改判据、不改任何 CSS。
-      'background-color', 'border-radius', '-webkit-tap-highlight-color'],
+      'background-color', 'border-radius', '-webkit-tap-highlight-color',
+      // `-webkit-user-select` / `user-select` / `-webkit-touch-callout` 为具名登记
+      // （2026-12-15 iOS 非聚焦输入框内滚批，源支 fix/ios-composer-inner-scroll-20261214
+      // 7f91421aa，作者线索逐字：「在输入框上下滑动看内容还是滑动不了……点文字先来触感
+      // 反馈，而不是滚动文字」）⇒ iOS 文本交互把非聚焦 textarea 的触摸起手认领为选词/
+      // 光标拖动。落点唯一 = css/input.css 的 `#input:not(:focus), .fm-input:not(:focus)`
+      // （@media (hover:none) and (pointer:coarse)）：非聚焦态关选词/长按菜单，让触摸
+      // 回落给 textarea 自身滚动层，`:focus` 命中即自动恢复；`#input` 基座几何
+      // （identityProps）不动 ⇒ 属合法上下文变体，只登记不改判据、不改任何 CSS。
+      '-webkit-user-select', 'user-select', '-webkit-touch-callout'],
   },
 };
 
