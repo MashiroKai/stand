@@ -95,6 +95,9 @@ import state, { uiBridge } from './state.js';
 import { sendWs, setAskFrameSink, onReconnect, onDisconnect } from './ws.js';
 import { activeCanvasEntry, activeCanvasPane } from './canvas.js';
 import { isAskableFile, isPdfFile } from './mdHtmlGate.js';
+// canvas-ask-temp-session：文档 Ask 改道绑定临时会话（开关默认 ON；关掉回退旧面板）。
+import { askBoundTempEnabled } from './featureFlags.js';
+import { openBoundDocAsk } from './boundDocAsk.js';
 // ask-file-identity 批（2026-11-30）：会话号派生单点（规范拼写哈希，服务端同口径）。
 import { askSidFor } from './askSid.js';
 // PDF note/ask 批残留面收口（文本层批 2026-11-19）：侧边栏面板全链已删净（见
@@ -844,7 +847,24 @@ function reclampSize() {
 // ── 元素级监听（只绑一次：节点跨宿主迁移复用，重绑会叠双份）─────────────────
 
 function wireElements() {
-  el.fab.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+  el.fab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (askBoundTempEnabled()) {
+      const entry = activeCanvasEntry();
+      const absPath = entry?.absPath || currentFile;
+      if (absPath && isAskableFile(absPath)) {
+        const fileName = entry?.title || String(absPath).replace(/\\/g, '/').split('/').pop() || absPath;
+        void openBoundDocAsk({
+          absPath,
+          fileName,
+          device: entry?.device || currentFileDevice || '',
+          projectId: entry?.project || undefined,
+        }).then((ok) => { if (!ok && !askBoundTempEnabled()) toggle(); }).catch(() => { /* ignore */ });
+        return;
+      }
+    }
+    toggle();
+  });
   // Ask 对话框内核（发送/中断钮、输入条按键与 IME、多行长高、贴底跟随/胶囊、
   // 气泡穿入输入条的中线实测）全部随内核搬进 askDialog.js —— 这里只把画布侧
   // 「窗内点击/按下不外溢」的一条补上（内核的 wire() 已挡一次，与记事本同写法）。

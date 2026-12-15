@@ -186,6 +186,18 @@ export function botEnabled() {
 }
 
 /**
+ * askBoundTempEnabled — Canvas 文档 Ask 改道绑定临时会话（canvas-ask-temp-session）
+ * 的入口切换开关。**默认 ON**（缺席 = 新路径）：点击文档 Ask 按钮打开/进入该文档
+ * 的绑定临时会话（主聊天界面 + diff edit）；显式 `"features": { "askBoundTemp": false }`
+ * 关掉即回到旧问答面板（旧代码保留不删，便于回退）。
+ */
+export function askBoundTempEnabled() {
+  const w = /** @type {Window & { __NF_ASK_BOUND_TEMP__?: boolean }} */ (window);
+  if (typeof w.__NF_ASK_BOUND_TEMP__ === 'boolean') return w.__NF_ASK_BOUND_TEMP__;
+  return state.parsedConfig?.features?.askBoundTemp !== false; // 缺席 = 默认 ON
+}
+
+/**
  * consoleInputMode — 控制台输入「忙时投递模式」（queuedirect 批，作者令
  * 2026-10-28 11:1x「取消我们的这个输入排队功能（不删代码）……改为，直接输入给你」；
  * 11:14 补充裁定「应该不会打断你的 llm 调用吧？效果就像是我们现在的立即发送一样」）。

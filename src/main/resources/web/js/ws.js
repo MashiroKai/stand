@@ -274,6 +274,11 @@ var handlers = handlers || {};
 // the main thread is busy).
 const GLOBAL_MSG_TYPES = new Set([
   'sessionList', 'serverConfig', 'toolsList', 'agentList', 'agentSessionList', 'sessionRenamed',
+  // Bound temp session (canvas-ask-temp-session): header chip context update + per-document history
+  // reply + inline diff edit review frames (session-scoped temp session ids, must survive the
+  // active-session filter while the Canvas document tab stays open).
+  'boundTargetUpdated', 'boundDocHistory',
+  'diffEditPending', 'diffEditState', 'diffEditResolved',
   'agentSystemPrompt', 'agentSystemPromptSaved',
   'configData', 'configUpdated', 'configUpdateFailed',
   'toolResultTtl', 'toolResultTtlSaved', 'modelOptions',

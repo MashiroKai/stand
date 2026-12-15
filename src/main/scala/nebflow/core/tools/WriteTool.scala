@@ -74,6 +74,8 @@ Usage:
         // 消灭）。沙箱关时保持旧行为（要求绝对路径，无根校验）。
         FileSandbox.checkWrite(ctx, filePathStr) match
           case Left(err) => IO.pure(Left(err))
+          case Right(filePath) if nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Write").isDefined =>
+            IO.pure(Left(ToolError(nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Write").get)))
           case Right(filePath) => doWrite(filePath, content, ctx)
       case None => IO.pure(Left(ToolError("Field 'content' must be a string")))
 
