@@ -640,4 +640,17 @@ class HealthRoutesSpec extends FunSuite:
     val getEvil = app.run(req(path = "/health", origin = Some("https://evil.example"))).unsafeRunSync()
     assertEquals(getEvil.status, Status.Ok)
     assertEquals(header(getEvil, "Access-Control-Allow-Origin"), None)
+
+  test("health exposes the lag scorecard (degraded flag + reasons + counters)"):
+    val served = bodyJson(serve(req()))
+    val lag = served.hcursor.downField("lag")
+    assertEquals(
+      lag.downField("degraded").as[Boolean].toOption.map(_ => true),
+      Some(true),
+      "degraded key must be boolean"
+    )
+    assert(lag.downField("reasons").as[List[String]].isRight, "reasons must be an array")
+    assertEquals(lag.downField("uplinkQueueCapacity").as[Int].toOption, Some(64))
+    assert(lag.downField("history").downField("p95Ms").succeeded, "history p95 must be present")
+    assert(lag.downField("thresholds").downField("inboxFullPer5Min").succeeded, "thresholds must be present")
 end HealthRoutesSpec
