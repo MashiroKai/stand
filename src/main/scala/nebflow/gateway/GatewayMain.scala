@@ -2709,7 +2709,10 @@ object GatewayMain extends IOApp:
                                                     // §2.6：ProxyEnable=1 且 ProxyServer 在场才可用，
                                                     // 缺一项 ⇒ 直连；AutoConfigURL 在场＝PAC ⇒ 备腿不可用）。
                                                     netLayer = Some(nebflow.net.NetLayer.production),
-                                                    updateOrchestrator = Some(updateOrchestrator)
+                                                    updateOrchestrator = Some(updateOrchestrator),
+                                                    // #4841 续令：带 action 的 RemoteUpdate（prepare/confirm/later）
+                                                    // 走统一更新协调器；无 action 旧请求仍走上面的旧编排器路径。
+                                                    updateCoordinator = Some(updateCoordinator)
                                                   )(dispatcher)
                                                   neblinkService.setRelayTunnel(relayTunnel)
                                                   // 阶段 0b 观测收口：一次诊断查询落日志（设计稿 §4.3「启动时打印

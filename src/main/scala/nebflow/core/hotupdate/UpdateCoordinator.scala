@@ -425,7 +425,15 @@ class UpdateCoordinator(
           )
         )
       case Some(prepared) =>
-        ready.stagedJar(prepared).flatMap {
+        val versionNote: IO[Unit] = req.version match
+          case Some(v) if v != prepared.version =>
+            logger.warn(
+              s"[hotupdate] confirm requested version '$v' differs from the prepared package ${prepared.version} — the READY state on disk stays authoritative"
+            )
+          case Some(v) =>
+            logger.info(s"[hotupdate] confirm requested version '$v' matches the prepared package")
+          case None => IO.unit
+        versionNote *> ready.stagedJar(prepared).flatMap {
           case None =>
             ready.clear *>
               emit(
@@ -516,8 +524,76 @@ class UpdateCoordinator(
         }
     }
 
-  /** 用户点了「稍后」：保留包，只翻标记（下次启动提示一次）。 */
-  def later(): IO[Option[PreparedUpdate]] = ready.markLater
+  /**
+   * 用户点了「稍后」：保留包，只翻标记（下次启动提示一次），并**发一帧 READY 状态的
+   * 统一进度帧**（`readyVersion / readyAt / readyLater=true`）。
+   *
+   * 为什么必须发帧（#4841 续令 D）：官网/link-server 的待装身份**以帧为准**
+   * （`remote_update_status` 的 ready 三键）。旧实现只 `ready.markLater` 落盘、不发帧 ⇒
+   * 服务端永远看不到 `readyLater:true`。本帧与 prepare 结束时的 READY 帧同形，只是
+   * `readyLater` 翻成 true。
+   *
+   * `req` 缺席（CLI / 控制台旧调用点）时从待装区状态自身取 source / channel 作为帧上下文；
+   * 传入 `req`（relay 腿）时用请求的 source / channel / idempotencyKey。
+   */
+  def later(
+    req: Option[UpdateRequest] = None,
+    onProgress: Json => IO[Unit] = _ => IO.unit
+  ): IO[Option[PreparedUpdate]] =
+    ready.markLater.flatMap {
+      case Some(p) =>
+        val startedAt = now()
+        val source = req
+          .map(_.source)
+          .getOrElse(
+            UpdateSource.values.find(_.wire == p.source).getOrElse(UpdateSource.Relay)
+          )
+        val channel = req
+          .map(_.channel)
+          .getOrElse(
+            UpdateChannel.values.find(_.wire == p.channel).getOrElse(UpdateChannel.Stable)
+          )
+        val key = req.map(_.effectiveKey).getOrElse(s"later:${p.version}")
+        val detail =
+          s"deferred: version ${p.version} stays in the pending-update area and is reminded once on next start"
+        val sub = UpdateProgressDetail(
+          step = UpdateStep.Staging,
+          stepIndex = UpdateStep.Staging.defaultIndex,
+          totalSteps = 6,
+          downloadedBytes = Some(p.sizeBytes),
+          totalBytes = Some(p.sizeBytes),
+          percent = Some(100.0),
+          detail = detail
+        )
+        val frame = UpdateFrames.frame(
+          ctx = UpdateFrames.Context(source, key, channel, startedAt),
+          phase = UpdatePhase.Ready,
+          detail = detail,
+          latest = Some(p.version),
+          currentVersion = currentVersion(),
+          progress = Some(1.0),
+          reason = None,
+          sub = sub,
+          stepStartMs = startedAt,
+          nowMs = startedAt,
+          ready = Some(UpdateFrames.ReadyInfo(p.version, p.downloadedAt, p.later))
+        )
+        val requestedNote = req.flatMap(_.version) match
+          case Some(v) if v != p.version =>
+            logger.warn(
+              s"[hotupdate] later requested version '$v' differs from the prepared package ${p.version} — keeping the prepared package"
+            )
+          case _ => IO.unit
+        requestedNote *>
+          logger.info(
+            s"[hotupdate] later phase=${UpdatePhase.Ready.wire} step=${UpdateStep.Staging.wire} key=$key: $detail (readyVersion=${p.version}, readyLater=${p.later})"
+          ) *>
+          onProgress(frame).handleErrorWith(e =>
+            logger.warn(s"[hotupdate] later observer failed (ignored): ${msg(e)}")
+          ) *>
+          broadcast(frame).as(Some(p))
+      case None => IO.pure(None)
+    }
 
   /** 丢弃待装区的包与状态（用户明确不要了）。 */
   def discard(): IO[Unit] =

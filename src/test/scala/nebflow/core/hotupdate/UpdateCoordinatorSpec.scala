@@ -336,6 +336,31 @@ class UpdateCoordinatorSpec extends FunSuite:
     assertEquals(freshStore.read.unsafeRunSync().map(_.later), Some(true))
   }
 
+  test("later：翻标记并广播一帧 ready 状态帧（readyVersion/readyAt 原样，readyLater=true）") {
+    val dir = os.temp.dir(prefix = "b1-later-frame")
+    val jar = dir / nebflow.core.hotrestart.InstallPointer.jarName(latest)
+    val program = for
+      h <- harness(dir)
+      _ <- IO.blocking(os.write.over(jar, Array.fill[Byte](1024)(6)))
+      _ <- h.ready.write(
+        PreparedUpdate(latest, "stable", jar.toString, "a" * 64, 1024L, 1_600_000_000_000L, later = false, "cli")
+      )
+      framesRef <- Ref.of[IO, Vector[Json]](Vector.empty)
+      out <- h.coordinator.later(onProgress = f => framesRef.update(_ :+ f))
+      frames <- framesRef.get
+    yield (out, frames)
+    val (out, frames) = program.unsafeRunSync()
+    assertEquals(out.map(_.later), Some(true))
+    assertEquals(frames.size, 1)
+    val c = frames.head.hcursor
+    assertEquals(c.downField("phase").as[String].toOption, Some("ready"))
+    assertEquals(c.downField("state").as[String].toOption, Some("ready"))
+    assertEquals(c.downField("step").as[String].toOption, Some("staging"))
+    assertEquals(c.downField("readyVersion").as[String].toOption, Some(latest))
+    assertEquals(c.downField("readyAt").as[Long].toOption, Some(1_600_000_000_000L))
+    assertEquals(c.downField("readyLater").as[Boolean].toOption, Some(true))
+  }
+
   // ===== 失败类别 → 原因（单点映射）=====
 
   test("StageFailureKind 六值全部映射到冻结原因字面（无兜底遗漏）") {

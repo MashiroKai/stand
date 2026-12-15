@@ -259,7 +259,14 @@ final case class UpdateRequest(
       installPhase = InstallPhase.AfterHandover
     )
   ),
-  idempotencyKey: Option[String] = None
+  idempotencyKey: Option[String] = None,
+  /**
+   * 请求方声明的目标/待确认版本（#4841 续令 · UPDATE-UNIFIED §3.2.1）：官网
+   * confirm/later 的 `version` 经 link-server 原样转发到设备 relay 腿，这里**原样**
+   * 收下（不剥前导 v、不归一化）。缺席 = 未声明（既有调用方零改动）。协调器只记录它，
+   * 不据此设闸——待装区（`update-state.json`）才是 READY 版本的唯一事实源。
+   */
+  version: Option[String] = None
 ):
 
   /**
