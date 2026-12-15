@@ -93,10 +93,9 @@ test('prompt source keeps exact live counts and rejects classifier resurrection 
   try {
     const baseline = run(dir, script);
     assert.equal(baseline.status, 0, baseline.output);
-    assert.match(baseline.output, /19 rules/);
+    assert.match(baseline.output, /16 rules/);
     for (const literal of [
       'You are {{agent_display_name}}, the Stand orchestrator',
-      'You are a task node running inside Stand',
       'You are a Stand delegate — a background executor spawned by',
       'Knowledge-graph landing discipline (KG audit ①, 2026-10-28; location ruling 2026-11-03)',
     ]) {
@@ -104,7 +103,7 @@ test('prompt source keeps exact live counts and rejects classifier resurrection 
       mutate(dir, script, catalog, literal, `${literal} ${literal}`);
     }
     const duplicate = join(dir, scala, 'DuplicatePrompt.scala');
-    writeFileSync(duplicate, 'val duplicate = "You are a task node running inside Stand"');
+    writeFileSync(duplicate, 'val duplicate = "You are a Stand delegate — a background executor spawned by"');
     assert.equal(run(dir, script).status, 1);
     rmSync(duplicate);
     for (const literal of [
