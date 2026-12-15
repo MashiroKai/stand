@@ -1606,8 +1606,6 @@ export default {
   'modelRules.mode.follow': 'Follow all',
   'modelRules.mode.slots': 'Per-slot',
   'modelRules.mode.rules': 'Rules (takeover)',
-  'modelRules.modeLabel': 'Model selection mode',
-  'modelRules.useConfig': 'Use this configuration',
   'modelRules.source': 'Source',
   'modelRules.diagramEmpty': 'No rules yet.',
   'modelRules.draftLabel': 'Rule draft',
@@ -2919,9 +2917,7 @@ export default {
   'tool.result.ofLines': '{current} of {total} lines',
 
   // === Scheduled Tasks ===
-  'task.empty': 'No scheduled tasks',
   'task.probeRunFailed': 'Probe failed: {reason}',
-  'task.emptyHint': 'Click empty area or press + to create',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
   // schedule-todo-unify 2026-11-06: name + description split (content line 1 = name).
   // Cognition phase-2 batch 3 check-in: todo group label / check-in / cancel / miss suggestion
