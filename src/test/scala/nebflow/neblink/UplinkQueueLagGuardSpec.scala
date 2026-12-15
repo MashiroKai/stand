@@ -24,7 +24,10 @@ import java.util.concurrent.ConcurrentLinkedQueue
  *     `uplink-wait-timeout`，原因写明 `explicit failure`，超时计数可观测；
  *  3. **单消息大小上限 + 分片策略**：`PortalWsMessageAssembler` 超过 maxBytes 拒绝
  *     （`message-too-large`），`encodeWsUplink`（v2）按 shardBytes 切片，每片不超
- *     分片上限且拼接字节级还原。
+ *     分片上限且拼接字节级还原；
+ *  4. **连续同帧去重合并（D 面补丁）**：满队列再投与队尾逐字节同内容的帧 ⇒ 不等容量、
+ *     不重复入队、不落死信（coalesced 计数 +1）；不同内容或队列中段已有同内容件仍走
+ *     原超时明确失败路径（保留既有「逐件不丢」语义）。
  *
  * 既有 PortalUplinkBackpressureSpec / PortalWsMessageAssemblerSpec / PortalWsShardSpec
  * 的断言保持不动，本 spec 只加「满队列行为 + 预算」这一组回归钉子。
@@ -50,21 +53,26 @@ class UplinkQueueLagGuardSpec extends CatsEffectSuite:
 
     private def done: java.util.concurrent.CompletableFuture[java.net.http.WebSocket] =
       java.util.concurrent.CompletableFuture.completedFuture(this)
+
     override def sendText(
       data: CharSequence,
       last: Boolean
     ): java.util.concurrent.CompletableFuture[java.net.http.WebSocket] =
       sent.add(data.toString()); done
+
     override def sendBinary(
       data: java.nio.ByteBuffer,
       last: Boolean
     ): java.util.concurrent.CompletableFuture[java.net.http.WebSocket] =
       done
+
     override def sendClose(code: Int, reason: String): java.util.concurrent.CompletableFuture[java.net.http.WebSocket] =
       done
     override def request(n: Long): Unit = ()
+
     override def sendPing(data: java.nio.ByteBuffer): java.util.concurrent.CompletableFuture[java.net.http.WebSocket] =
       done
+
     override def sendPong(data: java.nio.ByteBuffer): java.util.concurrent.CompletableFuture[java.net.http.WebSocket] =
       done
     override def getSubprotocol: String = ""
@@ -116,7 +124,11 @@ class UplinkQueueLagGuardSpec extends CatsEffectSuite:
       _ = assert(wallMs < 2000L, s"fast fail must not hang callers, took ${wallMs}ms")
       _ = assertEquals(cycle.uplink.size(), Slots, "超时失败不得改动原队列（不丢旧件、不重复入队）")
       entries <- PortalUplinkDeadLetter.pending
-      _ = assertEquals(entries.size, 1, s"same-cycle same-frame retry must coalesce in dead letter, got ${entries.size}")
+      _ = assertEquals(
+        entries.size,
+        1,
+        s"same-cycle same-frame retry must coalesce in dead letter, got ${entries.size}"
+      )
       e = entries.head
       _ = assertEquals(e.source, PortalUplinkDeadLetter.SourceWaitTimeout)
       _ = assertEquals(e.requestId, Rid)
@@ -128,6 +140,49 @@ class UplinkQueueLagGuardSpec extends CatsEffectSuite:
       )
     yield ()
     end for
+
+  test("同周期连续同帧去重合并：满队列再投队尾同帧快速返回，不入队/不等容量/不落死信"):
+    val bridge = mkBridge()
+    val cycle = new WsCycle(Rid)
+    bridge.wsCycles.put(Rid, cycle)
+    // 队尾 = 0x33；队内另有 0x05（同内容但不在队尾——模拟「同文发两次」的合法重复消息）
+    (0 until Slots - 1).foreach(i => cycle.uplink.offer(frame(i)))
+    cycle.uplink.offer(frame(0x33))
+    val beforeCoalesced = PortalRelayMetrics.uplinkCoalescedCount
+    val beforeTimeout = PortalRelayMetrics.uplinkWaitTimeoutCount
+    val dup = frame(0x33) // 与队尾逐字节同内容（新对象，非同一引用）
+    var clockCalls = 0L
+    val clock = () =>
+      clockCalls += 1
+      1_000_000L * clockCalls
+    val wall0 = System.currentTimeMillis()
+    bridge.offerUplinkAwaitCapacity(cycle, dup, waitBudgetMs = 2L, nowNanos = clock)
+    val wallMs = System.currentTimeMillis() - wall0
+    assert(wallMs < 500L, s"coalesce must return immediately without waiting, took ${wallMs}ms")
+    assertEquals(clockCalls, 1L, "只需读一次起始时钟，不得进入等容量回合")
+    assertEquals(cycle.uplink.size(), Slots, "去重合并不得改动队列大小")
+    assertEquals(PortalRelayMetrics.uplinkCoalescedCount - beforeCoalesced, 1L, "coalesced 计数必须 +1")
+    assertEquals(PortalRelayMetrics.uplinkWaitTimeoutCount - beforeTimeout, 0L, "去重合并不算超时失败")
+    for
+      entries <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(entries, Nil, s"去重合并不得落死信：${entries.map(_.id)}")
+    yield ()
+    // 1) 不同内容的帧在满队列上仍按原路径等待预算后明确失败（不误合并）
+    val distinct = frame(0x7f)
+    val clock2 = () =>
+      clockCalls += 1
+      1_000_000L * clockCalls
+    bridge.offerUplinkAwaitCapacity(cycle, distinct, waitBudgetMs = 2L, nowNanos = clock2)
+    assertEquals(PortalRelayMetrics.uplinkWaitTimeoutCount - beforeTimeout, 1L, "不同帧仍走超时明确失败")
+    assertEquals(PortalRelayMetrics.uplinkCoalescedCount - beforeCoalesced, 1L, "不同帧不得计入 coalesced")
+    // 2) 与队列中段某件同内容、但不是队尾连续件的帧：不合并（保留既有逐件不丢语义）
+    val middleSame = frame(0x05)
+    val clock3 = () =>
+      clockCalls += 1
+      1_000_000L * clockCalls
+    bridge.offerUplinkAwaitCapacity(cycle, middleSame, waitBudgetMs = 2L, nowNanos = clock3)
+    assertEquals(PortalRelayMetrics.uplinkWaitTimeoutCount - beforeTimeout, 2L, "队中段同内容件仍走原超时路径")
+    assertEquals(PortalRelayMetrics.uplinkCoalescedCount - beforeCoalesced, 1L, "队中段同内容件不得计入 coalesced")
 
   test("单消息大小上限：超过 assembler maxBytes 拒绝 message-too-large（含 UTF-8 多字节）"):
     val cap = 64

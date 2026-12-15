@@ -1143,10 +1143,16 @@ private[neblink] final class PortalTunnelBridge(
       val startedNanos = nowNanos()
       val deadlineNanos = startedNanos + math.max(0L, waitBudgetMs) * 1000000L
       var accepted = cycle.uplink.offer(item)
+      // 去重/合并（D 面 2026-12-16）：队列已满且**队尾同周期同内容件**（连续重复
+      // 的同帧重投）⇒ 不重复入队、不等容量、不落死信；返回即「件已收下」。只合并
+      // 紧邻队尾的连续同件：不同内容、以及队列中段已有同内容件（可能是发两次的
+      // 同文消息）一律保留原等容量/超时明确失败路径——既有
+      // PortalUplinkBackpressureSpec 的「逐件不丢」断言不破。
+      var coalesced = !accepted && cycle.tailEquivalentUplink(item)
       LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
       var waited = false
       var timedOut = false
-      while !accepted && !cycleDead(cycle) && !timedOut do
+      while !accepted && !coalesced && !cycleDead(cycle) && !timedOut do
         if waited && nowNanos() >= deadlineNanos then timedOut = true
         else
           waited = true
@@ -1161,7 +1167,16 @@ private[neblink] final class PortalTunnelBridge(
           val round = if sender.isWriteStalled then baseRound + 2 else baseRound
           UplinkBackoff.park(round = round)
           accepted = cycle.uplink.offer(item)
-      if accepted then
+          if !accepted && cycle.tailEquivalentUplink(item) then coalesced = true
+      if coalesced then
+        PortalRelayMetrics.recordUplinkCoalesced()
+        LagScorecard.current.recordUplinkCoalesced()
+        logger.debugSync(
+          s"portal uplink coalesced duplicate frame: requestId=${cycle.requestId} kind=${cycle.itemKind(item)} " +
+            s"bytes=${cycle.itemBytes(item)} depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
+            "(equivalent payload already queued; not re-enqueued)"
+        )
+      else if accepted then
         cycle.uplinkSignal.release() // 数据件同样由入队事件唤醒 pump（无轮询）
         LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
         if waited then cycle.alarm.recovered().foreach(logger.infoSync)
@@ -2413,6 +2428,24 @@ private[neblink] object PortalTunnelBridge:
       case WsCycle.UplinkItem.Frame(f) => f.data.length.toLong
       case WsCycle.UplinkItem.Sharded(_, data) => data.length.toLong
       case _ => 0L
+
+    /** 同周期同内容等价判定（D 面 2026-12-16 去重/合并；与死信区内容键同语义）。 */
+    private def sameUplinkContent(a: WsCycle.UplinkItem, b: WsCycle.UplinkItem): Boolean =
+      (a, b) match
+        case (WsCycle.UplinkItem.Frame(f), WsCycle.UplinkItem.Frame(g)) =>
+          f.requestId == g.requestId && f.kind == g.kind && f.fin == g.fin &&
+          java.util.Arrays.equals(f.data, g.data)
+        case (WsCycle.UplinkItem.Sharded(k1, d1), WsCycle.UplinkItem.Sharded(k2, d2)) =>
+          k1 == k2 && java.util.Arrays.equals(d1, d2)
+        case _ => false
+
+    /** 数据上行队列队尾是否已有与 `item` 同内容的待发件（连续同帧重投判定）。 */
+    def tailEquivalentUplink(item: WsCycle.UplinkItem): Boolean =
+      // LinkedBlockingQueue 无 O(1) 队尾读：仅在满队列路径调用，弱一致遍历到末件。
+      val it = uplink.iterator()
+      var last: WsCycle.UplinkItem = null
+      while it.hasNext do last = it.next()
+      last != null && sameUplinkContent(last, item)
   end WsCycle
 
   object WsCycle:
