@@ -111,9 +111,11 @@ class ImageDecodeSpec extends FunSuite:
       Files.write(tmp, resourceBytes("c0139_truncated.jpg"))
       val input = io.circe.JsonObject("file_path" -> io.circe.Json.fromString(tmp.toString))
       val ctx = ToolContext(projectRoot = Option(tmp.getParent).map(_.toString).getOrElse("."))
-      val res = ReadTool.call(input, ctx).unsafeRunSync()(using
-        cats.effect.unsafe.implicits.global
-      )
+      val res = ReadTool
+        .call(input, ctx)
+        .unsafeRunSync()(using
+          cats.effect.unsafe.implicits.global
+        )
       assert(res.isLeft, s"ReadTool must reject truncated image, got $res")
       assert(res.swap.exists(_.message.contains("EOI")), res.toString)
     finally Files.deleteIfExists(tmp)
