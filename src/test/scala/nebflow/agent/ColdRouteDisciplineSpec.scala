@@ -60,7 +60,7 @@ class ColdRouteDisciplineSpec extends munit.FunSuite:
       val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, agentName = "Nebula"))
       assert(blocks.contains(memoryIndexHeader))
       assert(blocks.contains("trigger → memory source") || blocks.contains("trigger → source"))
-      assert(blocks.contains("profile-db K3"))
+      assert(blocks.contains("profile-db <dimension>"))
       assert(blocks.contains("stand-recall"))
     }
 

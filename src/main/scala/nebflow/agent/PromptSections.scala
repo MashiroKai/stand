@@ -220,7 +220,7 @@ object PromptSections:
 
   /** Shared clause for both T1 variants (extracted single point — no duplication). */
   private val flowWorkerCommonClause: String =
-    """- Write every intermediate artifact to disk and give absolute paths in the FlowReport;
+    """- Write every intermediate artifact to disk and give absolute paths in your report;
       |  "write a file for downstream" always beats "render it for a human".""".stripMargin
 
   /** T1 flow worker 条款。userFacing=false：受众=编排器与下游节点（严格版）。 */
@@ -485,11 +485,14 @@ object PromptSections:
       condition = _ => true,
       body = nebflow.shared.Defaults.TimeDisciplineRule
     ),
-    PromptSection.fixed(
+    // Memory index is a ROOT-ONLY instruction (its header says "(root agent)"):
+    // other faces get their memory context from their own prompt / brief.
+    PromptSection(
       381,
+      condition = ctx => ctx.isRootAgent,
       """## Memory index (root agent)
 
-Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences, e.g. K3) or `stand-recall` conversation search (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- Alex prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile-db K3`."""
+Read `~/.stand/Memory.md` when a request depends on prior user/profile context or a historical decision. It is an index only: maintain one `- trigger → memory source` case per line. Point to profile dimensions (for current identity/preferences) or `stand-recall` conversation search (for how/when a decision was made). Never put the remembered fact, personal detail, event summary or decision outcome in Memory.md. Invalid example: `- <user> prefers compact blue UI` (content); rewrite as `- When deciding visual style → profile-db <dimension>`."""
     ),
 
     // --- 动态插件加载用法（dynload-layer2 批，作者令三连 02:22/08:12/08:27）：
@@ -1019,7 +1022,7 @@ External executors receive the task text only — no platform tools or plugins a
   private def languageBlock(lang: String): String =
     s"# Language\n" +
       s"- Respond in $lang.\n" +
-      s"- When creating tasks (TeamTaskCreate), the `subject` and `activeForm` fields MUST be in $lang.\n" +
+
       s"- When writing to persona files (Soul.md / User.md) or project memory, all content MUST be in $lang.\n" +
       s"- All user-visible text must be in $lang."
 

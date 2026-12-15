@@ -4,7 +4,7 @@ import munit.FunSuite
 
 /**
  * 根会话提示词记忆口径防回退（root-prompt-memory-rule 批 2026-12-02）：
- *  - `<dataRoot>/Soul.md` 只放 Spider 形象，`<dataRoot>/User.md` 只放用户形象；
+ *  - `<dataRoot>/Soul.md` 只放 agent 形象，`<dataRoot>/User.md` 只放用户形象；
  *  - 禁止向两份文件写入工作笔记、调度教训、事故记录或任务状态；
  *  - 过去工作的记忆只通过检索对话历史获取；
  *  - 两份文件极少变动，只因形象且按作者指令修改，写前先快照；
@@ -23,7 +23,7 @@ class NebulaPromptMemoryRuleSpec extends FunSuite:
     val dataDir = s"~/.${nebflow.shared.Branding.lowerName}"
     assert(
       text.contains(
-        s"`$dataDir/Soul.md` holds ONLY Spider's persona (identity, voice, conduct navigation); `$dataDir/User.md` holds ONLY the user's persona."
+        s"`$dataDir/Soul.md` holds ONLY the agent's persona (identity, voice, conduct navigation); `$dataDir/User.md` holds ONLY the user's persona."
       ),
       "要义①：Soul.md 与 User.md 只放形象"
     )
