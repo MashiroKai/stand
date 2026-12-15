@@ -269,6 +269,20 @@ class AskTranscriptReplaySpec extends CatsEffectSuite:
     }
   }
 
+  test("⑦ askOpen 历史回放取最新 200 行：超过 200 行时丢最旧、保最新") {
+    withStore { (store, _) =>
+      val rows = (1 to 205).toList.map(i => UiMessage.User(s"q$i", Nil, timestamp = i.toLong))
+      for
+        _ <- rows.traverse_(r => store.appendUiMessages(Sid, List(r)))
+        page <- store.getUiMessages(Sid, -1, 200)
+      yield
+        assertEquals(page._2, 205)
+        assertEquals(page._1.size, 200, "must keep latest 200, not oldest 200")
+        assertEquals(page._1.headOption.collect { case u: UiMessage.User => u.text }, Some("q6"))
+        assertEquals(page._1.lastOption.collect { case u: UiMessage.User => u.text }, Some("q205"))
+    }
+  }
+
   test("⑥ fallbackStatusFromRegistry: Processing/Frozen/Error/Idle 映射正确，不误报 idle") {
     val dummyRef = null.asInstanceOf[nebflow.actor.ActorRef[nebflow.actor.AgentCommand]]
     val base = nebflow.actor.AgentRecord(
