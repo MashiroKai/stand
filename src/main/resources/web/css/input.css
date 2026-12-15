@@ -2104,7 +2104,7 @@ html.no-backdrop #mention-dropdown {
     }
   }
 
-  /* 换装批：slash/mention 浮层暗档覆写整体退役 —— 材质已换代 --g2-fab-*/
+  /* 换装批：slash/mention 浮层暗档覆写整体退役 —— 材质已换代 --g2-fab-* */
   /* --g2-ink-* token，双档由 stand-tokens.css 自解析（data-theme + media）， */
   /* 此处不再留字面量分支。 */
 

@@ -2756,7 +2756,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
    （原 ① 列表行 @Bot ×N 角标已按作者令 2026-12-14 14:08 移除，fm-row-badge--bot
    随之退役。）
    🔴 取色一律走既有主题 token（sapphire / glass / color-*），零新字面量色值；
-   尺寸/间距档沿用 ds-space-*/ds-fs-* 单源（check-msgstyle-single-source 门禁）。
+   尺寸/间距档沿用 ds-space-* 与 ds-fs-* 单源（check-msgstyle-single-source 门禁）。
    ══════════════════════════════════════════════════════════════════════════ */
 
 /* ② 群窗入站 Bot 行作者槽：容器复用 .fm-msg-sender 的宽度/溢出面（上方规则），
