@@ -591,12 +591,12 @@ export async function openForwardPicker(input) {
     card.appendChild(errorEl);
 
     const actions = el('div', 'nf-fwd-confirm-actions');
-    const cCancel = el('button', 'nf-fwd-btn-cancel', t('forwardPicker.cancel'));
+    const cCancel = el('button', 'nf-fwd-btn-cancel ds-btn', t('forwardPicker.cancel'));
     cCancel.type = 'button';
     cCancel.dataset.testid = 'nf-forward-confirm-cancel';
     cCancel.addEventListener('click', () => closeConfirm());
 
-    const cSend = el('button', 'nf-fwd-btn-send', t('forwardPicker.send'));
+    const cSend = el('button', 'nf-fwd-btn-send ds-btn ds-btn--primary', t('forwardPicker.send'));
     cSend.type = 'button';
     cSend.dataset.testid = 'nf-forward-confirm-send';
     cSend.addEventListener('click', async () => {
