@@ -98,7 +98,10 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
     NfOfficeRoutes.officeRoutes(store, policy, legs = legs, cacheDir = cacheDir)
 
   private def get(rt: org.http4s.HttpRoutes[IO], path: String) =
-    rt(Request[IO](Method.GET, Uri.unsafeFromString(path))).value.unsafeRunSync()
+    rt(
+      SpecRequests.withRemote(Request[IO](Method.GET, Uri.unsafeFromString(path)), Some(SpecRequests.LoopbackV4))
+    ).value
+      .unsafeRunSync()
 
   /**
    * C7 窄修（Gate F 批2 §五）：query 里的路径值一律走仓内正规编码
@@ -290,7 +293,10 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
     NfOfficeRoutes.officeRoutes(store, policy, legs = noLegs, cacheDir = cacheDir)
 
   private def postJson(rt: org.http4s.HttpRoutes[IO], path: String, body: String) =
-    val req = Request[IO](Method.POST, Uri.unsafeFromString(path)).withEntity(body)
+    val req = SpecRequests.withRemote(
+      Request[IO](Method.POST, Uri.unsafeFromString(path)).withEntity(body),
+      Some(SpecRequests.LoopbackV4)
+    )
     rt(req).value.unsafeRunSync().get
 
   private def buildZipBytes(entries: List[(String, Array[Byte])]): Array[Byte] =
@@ -366,6 +372,58 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
           io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "nonexistent-editor").noSpaces
         )
         assertEquals(rBadApp.status, Status.BadRequest)
+      }
+    }
+  }
+
+  test("office local-app endpoints refuse non-local console origins (LAN, remote-less, tunnel-marked)") {
+    withTempCache { cache =>
+      val rt = officeOnlyRoutes(cache)
+      // LAN 来源：探测与启动都拒绝，且不执行任何本机应用启动。
+      val lanGet = rt(
+        SpecRequests.withRemote(
+          Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx")),
+          Some(SpecRequests.Lan)
+        )
+      ).value.unsafeRunSync().get
+      assertEquals(lanGet.status, Status.Forbidden)
+      val lanBody = io.circe.parser.parse(lanGet.as[String].unsafeRunSync()).toOption.get
+      assertEquals(lanBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
+
+      // 中继 HTTP 腿（隧道桥进程内请求，remoteAddr=None）+ 一个真实种子文件与可选 app：
+      // 非本机来源必须在路径校验/启动之前就被 403 拒绝。
+      withSeedFile("nonlocal.docx", "PK".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
+        val body = io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "system").noSpaces
+        val tunnelHttp =
+          rt(Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app")).withEntity(body)).value
+            .unsafeRunSync()
+            .get
+        assertEquals(tunnelHttp.status, Status.Forbidden)
+        val tunnelJson = io.circe.parser.parse(tunnelHttp.as[String].unsafeRunSync()).toOption.get
+        assertEquals(tunnelJson.hcursor.get[String]("code").toOption, Some("local-console-only"))
+
+        // 中继 WS 腿形态：环回 socket + 进程自签隧道标记头 ⇒ 仍是非本机。
+        nebflow.shared.TunnelOriginMark.arm()
+        val mark = nebflow.shared.TunnelOriginMark.armedValue.getOrElse(sys.error("tunnel mark unarmed"))
+        val marked = SpecRequests.withRemote(
+          Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app"))
+            .withEntity(body)
+            .putHeaders(
+              org.http4s.Header.Raw(org.typelevel.ci.CIString(nebflow.shared.TunnelOriginMark.headerName), mark)
+            ),
+          Some(SpecRequests.LoopbackV4)
+        )
+        val markedResp = rt(marked).value.unsafeRunSync().get
+        assertEquals(markedResp.status, Status.Forbidden)
+
+        // 局域网 POST 同样拒绝（不启动本机应用）。
+        val lanPost = rt(
+          SpecRequests.withRemote(
+            Request[IO](Method.POST, Uri.unsafeFromString("/api/office/open-in-app")).withEntity(body),
+            Some(SpecRequests.Lan)
+          )
+        ).value.unsafeRunSync().get
+        assertEquals(lanPost.status, Status.Forbidden)
       }
     }
   }

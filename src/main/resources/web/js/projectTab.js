@@ -7,6 +7,7 @@ import { nfIconHtml } from './iconButtons.js';
 import { createPlusIcon } from './components/createFab.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from './components/botIdentityPill.js';
 import { openAppIconSvg } from './openAppIcons.js';
+import { ensureLocalConsole, isLocalConsole } from './localConsole.js';
 // projectTab.js — Project 标签页（#27 方向调整：项目入口以标签页呈现，参考 team 面板设计）。
 // 点击侧边栏 Project 按钮 → 打开 `projects` Canvas 标签页；一行/卡片一个 project，
 // 沿用 .team-card 视觉与交互范式。点击 project name → 同一标签页就地切换到
@@ -746,7 +747,10 @@ function applyProjectsList(scroll, projects) {
 async function renderProjectsInto(scroll) {
   if (!scroll) return;
   const seq = ++renderSeq;
+  // 本机控制台标记先就位再渲卡（首次单飞一次；失败按非本机渲染，绝不阻塞）。
+  await ensureLocalConsole();
   const stale = () => seq !== renderSeq || !scroll.isConnected;
+  if (stale()) return;
   const cached = !scroll.querySelector('.project-card') ? getCachedProjectsRaw() : null;
   if (cached) {
     // SWR 热开：有内存缓存时 0ms 立即渲染上次列表，后台静默校验更新（零闪烁）。
@@ -1152,10 +1156,14 @@ function projectCardHtml(p) {
   // 为什么可以安全隐藏（不是断供）：跨设备项目点这枚键时本来也只有「内置」一项
   // （系统级应用打不开远端），替代路径 = 文件浏览器切到那台设备 / 进那台设备自己的
   // 控制台（设计 §7.3）。
-  // 手机端首期不提供入口（任务 #3884 既有裁定）：「用其他编辑器打开」是宿主桌面动作，
-  // 手机拿不到本机程序。渲染期直接不出这枚按钮（不是点了才报错）；接口本身零设备判据
-  // ⇒ 手机若经别的路径触达 POST open-in-app 也不会因设备而报错，只是打不开本机程序。
-  const hideOpenWorkspace = p.local === false || isMobileLayer();
+  // 本机控制台门（作者 2026-12-16 01:27 令）：「用其他编辑器打开」只应在本机控制台显示；
+  // 从别的电脑/手机（经 link.mystand.space 中继或局域网）打开控制台时隐藏所有本地应用入口，
+  // 只保留「内置浏览器打开」（内置入口对任意来源都有意义，保留）。
+  // 判据 = 引擎侧能力标记 `GET /api/console-origin`（localConsole.js），前端不自判。
+  // 手机层不提供本地应用入口（任务 #3884 既有裁定：宿主桌面动作，手机拿不到本机程序），
+  // 但内置浏览器入口保留（作者 2026-12-16：「只能使用内置浏览器打开」）。
+  const showWorkspaceOpen = p.local !== false;
+  const showLocalApps = showWorkspaceOpen && isLocalConsole() && !isMobileLayer();
 
   const desc = typeof p.description === 'string' ? p.description : '';
   return `
@@ -1180,13 +1188,13 @@ function projectCardHtml(p) {
         <div class="project-field" title="${esc(p.workspace)}">
           <span class="project-field-label">${esc(t('project.workspace'))}</span>
           <span class="project-field-value mono">${esc(p.workspace)}</span>
-          ${hideOpenWorkspace ? '' : `<div class="project-open-split" data-open-split="${esc(p.workspace || '')}">
+          ${showWorkspaceOpen ? `<div class="project-open-split${showLocalApps ? '' : ' is-builtin-only'}" data-open-split="${esc(p.workspace || '')}">
             <button type="button" class="project-open-primary" data-open-direct="${esc(p.workspace || '')}" title="${esc(t('project.openWorkspace'))}" aria-label="${esc(t('project.openWorkspace'))}">
               <span class="project-open-primary-icon" aria-hidden="true"><i data-lucide="folder-open"></i></span>
               <span class="project-open-primary-label">内置</span>
             </button>
-            <button type="button" class="project-open-caret" data-open-menu="${esc(p.workspace || '')}" title="选择编辑器" aria-label="选择编辑器" aria-haspopup="menu" aria-expanded="false">▾</button>
-          </div>`}
+            ${showLocalApps ? `<button type="button" class="project-open-caret" data-open-menu="${esc(p.workspace || '')}" title="选择编辑器" aria-label="选择编辑器" aria-haspopup="menu" aria-expanded="false">▾</button>` : ''}
+          </div>` : ''}
         </div>
         <div class="project-field">
           <span class="project-field-label">${esc(t('project.agentFileLabel'))}</span>
@@ -1358,7 +1366,9 @@ function updateProjectOpenSplit(split) {
   if (!primary) return;
   const iconSlot = primary.querySelector('.project-open-primary-icon');
   const labelSlot = primary.querySelector('.project-open-primary-label');
-  const displayLabel = selectedProjectApp === 'builtin'
+  // 非本机控制台 / 手机层：入口只剩「内置浏览器打开」（持久化的本地编辑器偏好在此不生效）。
+  const builtinOnly = split.classList.contains('is-builtin-only');
+  const displayLabel = builtinOnly || selectedProjectApp === 'builtin'
     ? '内置'
     : (selectedProjectLabel || selectedProjectApp);
   if (labelSlot) labelSlot.textContent = displayLabel;
@@ -1368,7 +1378,7 @@ function updateProjectOpenSplit(split) {
   iconSlot.innerHTML = '';
   // 图标单源（作者令 2026-12-12）：渲染后端从本机已安装应用本体提取的**真实原生图标**；
   // 已选编辑器与下拉里那一条必须是同一张图。取不到就回落通用图标（不手绘任何品牌图形）。
-  if (selectedProjectIcon) {
+  if (!builtinOnly && selectedProjectIcon) {
     const image = document.createElement('img');
     image.className = 'project-open-current-icon';
     image.alt = '';
@@ -1376,7 +1386,7 @@ function updateProjectOpenSplit(split) {
     image.onerror = () => { iconSlot.innerHTML = openAppIconSvg(selectedProjectApp); };
     iconSlot.append(image);
   } else {
-    iconSlot.innerHTML = openAppIconSvg(selectedProjectApp);
+    iconSlot.innerHTML = openAppIconSvg(builtinOnly ? 'builtin' : selectedProjectApp);
   }
 }
 
@@ -1386,7 +1396,8 @@ function updateAllProjectOpenSplits() {
 
 async function openWorkspaceWithSelection(name, path, sel) {
   if (!path) return;
-  if (sel.id === 'builtin') {
+  // 非本机控制台：只走内置浏览器打开（不调用本机应用启动接口，哪怕偏好里存着旧编辑器）。
+  if (sel.id === 'builtin' || !isLocalConsole()) {
     const { openExplorerAt } = await import('./explorer.js');
     openExplorerAt(path);
     return;
@@ -1527,6 +1538,7 @@ function fillProjectOpenRows(menu, apps, error, name, path) {
  *  作者令 2026-12-14：点击必须**立刻**有反应 —— 菜单同步上屏（含「正在探测…」行），
  *  探测结果到达后只做定点填行。 */
 function showProjectOpenMenu(caretBtn, name) {
+  if (!isLocalConsole() || isMobileLayer()) return;
   closeProjectOpenMenu();
   const path = caretBtn.getAttribute('data-open-menu') || '';
   if (!path) return;

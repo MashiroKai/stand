@@ -1,5 +1,6 @@
 // officeShell.js — Stand 轻量 Office Canvas 原生外壳（复用 Canvas 顶栏、左下角组胶囊 + 打开方式 + 外部保存自动刷新）
 import { openDropdownMenu } from '../dropdownMenu.js';
+import { ensureLocalConsole } from '../localConsole.js';
 
 const ICONS = {
   word: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#2B579A"/><path d="M7.5 8l2 8 2.5-6 2.5 6 2-8" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -161,9 +162,14 @@ export function createOfficeShell(pane, opts) {
   fabRowRight.appendChild(fabPillGroupRight);
 
   // ── Open-With Split Pill (.project-open-split) ──
+  // 本机控制台门（作者 2026-12-16）：外部编辑器/本地应用打开只在本机控制台显示；
+  // 非本机控制台隐藏整枚入口（Office 内置视图本身就是「内置打开」）。标记到达前先隐身，
+  // 判定为本地后再显示，避免远端短暂闪烁。
   if (absPath && !readOnly) {
+    let localAppsAllowed = false;
     const split = document.createElement('div');
     split.className = 'project-open-split nf-glass';
+    split.style.display = 'none';
 
     const primaryBtn = document.createElement('button');
     primaryBtn.type = 'button';
@@ -209,6 +215,7 @@ export function createOfficeShell(pane, opts) {
     };
 
     const launchExternal = async (appIdOverride, customOverride) => {
+      if (!localAppsAllowed) return;
       const pref = loadPref(fmt);
       const app = appIdOverride !== undefined ? appIdOverride : (pref.appId || (detectedApps[0]?.id || 'system'));
       const customPath = customOverride !== undefined ? customOverride : pref.customPath;
@@ -326,10 +333,21 @@ export function createOfficeShell(pane, opts) {
       openDropdownMenu(caretBtn, menu);
     });
 
-    fetchOfficeApps(fmt).then((list) => {
+    ensureLocalConsole().then((local) => {
       if (disposed) return;
-      detectedApps = list;
-      renderPrimaryApp();
+      if (!local) {
+        // 非本机控制台：整枚外部打开入口摘除（隐藏，不是置灰）；不探测也不调用本地应用。
+        split.remove();
+        fabRowRight.hidden = fabPillGroupRight.hidden && !fabRowRight.querySelector('.project-open-split');
+        return;
+      }
+      localAppsAllowed = true;
+      split.style.display = '';
+      fetchOfficeApps(fmt).then((list) => {
+        if (disposed) return;
+        detectedApps = list;
+        renderPrimaryApp();
+      });
     });
   }
 

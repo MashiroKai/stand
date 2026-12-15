@@ -107,6 +107,8 @@ class RestApiRoutes(
       LinkUnfurlRoutes.routes(ctx) <+>
       ConfigRoutes.routes(ctx) <+>
       MigrationRoutes.routes(ctx) <+>
+      // 本机控制台能力标记（作者 2026-12-16）：GET /api/console-origin → {local}。
+      LocalConsole.routes(ctx) <+>
       ProjectsRoutes.routes(ctx) <+> WikiRoutes.routes(ctx) <+> RegistryRoutes.routes(ctx) <+>
       // canvas-reveal-in-finder 批（2026-11-19，作者令「电脑端的canvas标签页右键，
       // 多一个选项，在访达/文件浏览器打开」）：GET = 平台能力（前端据它挑文案），

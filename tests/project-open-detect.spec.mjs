@@ -94,6 +94,7 @@ async function session({ theme = 'light', apps = DETECTED_APPS, storedPref = nul
       '/api/canvas-tabs': { body: { v: 2, tabs: [] } },
       '/api/projects': { body: { projects: [{ name: 'Example', workspace: '/example/workspace', description: 'Project workspace' }] } },
       '/api/project-open-apps': appsStub,
+      '/api/console-origin': { body: { local: true } },
       '/api/projects/Example/open-in-app': { body: { opened: true } },
       ...ICON_STUBS,
     },
