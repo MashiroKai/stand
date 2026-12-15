@@ -5,6 +5,7 @@ package nebflow.gateway
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.core.secrets.AccountCloudSyncHooks
 import nebflow.shared.PathUtil
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -25,7 +26,12 @@ private[gateway] object CanvasFavoritesRoutes:
 
   val MaxEntries: Int = 200
 
-  private def storeFile: os.Path = PathUtil.dataRoot / "canvas-favorites.json"
+  /** 收藏档文件名（落在数据根上；账号级云同步引擎按同一文件名读写物化结果）。 */
+  val StoreFileName: String = "canvas-favorites.json"
+
+  def storeFileAt(root: os.Path): os.Path = root / StoreFileName
+
+  private def storeFile: os.Path = storeFileAt(PathUtil.dataRoot)
 
   /**
    * 绝对路径判据（与前端 canvasPath.normalizeWindowsPath 对齐）：
@@ -89,16 +95,14 @@ private[gateway] object CanvasFavoritesRoutes:
   // 不变（整表替换、最后写者赢，读恒见完整旧档或完整新档）。KB 级小档，锁无竞争之忧。
   private val storeIoLock = new java.util.concurrent.locks.ReentrantLock()
 
-  private def writeStateUnlocked(list: Vector[Json], version: Long): Unit =
-    val f = storeFile
+  private def writeStateUnlocked(f: os.Path, list: Vector[Json], version: Long): Unit =
     os.makeDir.all(f / os.up)
     // tmp 名每次唯一：即使有锁，唯一名也让任何绕开锁的写腿互不可见（纵深防御）。
     val tmp = f / os.up / s"${f.last}.${java.util.UUID.randomUUID()}.tmp"
     os.write.over(tmp, Json.obj("version" -> version.asJson, "list" -> Json.arr(list*)).spaces2)
     os.move(tmp, f, replaceExisting = true, atomicMove = true)
 
-  private def readStateUnlocked(): (Long, Vector[Json]) =
-    val f = storeFile
+  private def readStateUnlocked(f: os.Path): (Long, Vector[Json]) =
     if !os.isFile(f) then (0L, Vector.empty)
     else
       val parsed = io.circe.parser.parse(os.read(f)).toOption
@@ -111,8 +115,45 @@ private[gateway] object CanvasFavoritesRoutes:
       (ver, list)
 
   private def readState(): (Long, Vector[Json]) =
+    readStateAt(storeFile)
+
+  private[gateway] def readStateAt(f: os.Path): (Long, Vector[Json]) =
     storeIoLock.lock()
-    try readStateUnlocked()
+    try readStateUnlocked(f)
+    finally storeIoLock.unlock()
+
+  /** 收藏档当前条目（已归一；供账号级云同步引擎收集本机收藏）。 */
+  private[gateway] def readEntries(root: os.Path): Vector[Json] =
+    readStateAt(storeFileAt(root))._2.flatMap(normalizeEntry)
+
+  /**
+   * 云端收藏物化回本机档（账号级云同步引擎专用）：`upserts` 按 path 覆盖/置顶，
+   * `removals` 是需删除条目的归一键集合，其余条目保持原顺序。版本号 +1（前端乐观闸与
+   * WS 帧读它）；无实际变化则不写盘、版本不动。锁与路由写腿共用 ⇒ 不会与前端
+   * PUT/mutate 的 atomic move 撞句柄（同一条 Windows 冲突理由，见 [[storeIoLock]]）。
+   *
+   * 返回值 = 写后的档版本（未写 = 原版本）。
+   */
+  private[gateway] def materializeSynced(
+    root: os.Path,
+    upserts: Vector[Json],
+    removals: Set[String]
+  ): Long =
+    val f = storeFileAt(root)
+    storeIoLock.lock()
+    try
+      val (curVer, cur) = readStateUnlocked(f)
+      val cleanUpserts = upserts.flatMap(normalizeEntry)
+      def keyOf(e: Json): Option[String] =
+        e.hcursor.downField("path").as[String].toOption.map(canonicalFavKey)
+      val touched = cleanUpserts.flatMap(keyOf).toSet ++ removals
+      val kept = cur.filterNot(e => keyOf(e).exists(touched.contains))
+      val next = (cleanUpserts ++ kept).take(MaxEntries)
+      if next == cur then curVer
+      else
+        val nextVer = curVer + 1L
+        writeStateUnlocked(f, next, nextVer)
+        nextVer
     finally storeIoLock.unlock()
 
   private def writeListVersioned(
@@ -122,14 +163,14 @@ private[gateway] object CanvasFavoritesRoutes:
   ): Either[(Long, Vector[Json]), (Long, Vector[Json])] =
     storeIoLock.lock()
     try
-      val (curVer, curList) = readStateUnlocked()
+      val (curVer, curList) = readStateUnlocked(storeFile)
       if expectedVersion.exists(
           _ != curVer
         ) || (ifEmpty && curList.nonEmpty) || (expectedVersion.isEmpty && curList.nonEmpty)
       then Left((curVer, curList))
       else
         val nextVer = curVer + 1L
-        writeStateUnlocked(list, nextVer)
+        writeStateUnlocked(storeFile, list, nextVer)
         Right((nextVer, list))
     finally storeIoLock.unlock()
 
@@ -143,7 +184,7 @@ private[gateway] object CanvasFavoritesRoutes:
             val key = canonicalFavKey(path)
             storeIoLock.lock()
             try
-              val (curVer, cur) = readStateUnlocked()
+              val (curVer, cur) = readStateUnlocked(storeFile)
               val prevSavedAt = cur
                 .find(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
                 .flatMap(_.hcursor.downField("savedAt").as[Long].toOption)
@@ -152,7 +193,7 @@ private[gateway] object CanvasFavoritesRoutes:
                 cur.filterNot(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
               val next = (merged +: rest).take(MaxEntries)
               val nextVer = curVer + 1L
-              writeStateUnlocked(next, nextVer)
+              writeStateUnlocked(storeFile, next, nextVer)
               Right((nextVer, next))
             finally storeIoLock.unlock()
       case "remove" =>
@@ -162,10 +203,10 @@ private[gateway] object CanvasFavoritesRoutes:
           val key = canonicalFavKey(rawPath)
           storeIoLock.lock()
           try
-            val (curVer, cur) = readStateUnlocked()
+            val (curVer, cur) = readStateUnlocked(storeFile)
             val next = cur.filterNot(e => e.hcursor.downField("path").as[String].exists(p => canonicalFavKey(p) == key))
             val nextVer = curVer + 1L
-            writeStateUnlocked(next, nextVer)
+            writeStateUnlocked(storeFile, next, nextVer)
             Right((nextVer, next))
           finally storeIoLock.unlock()
       case _ => Left("unsupported op")
@@ -189,7 +230,9 @@ private[gateway] object CanvasFavoritesRoutes:
             IO.blocking(mutateEntry(op, entry)).flatMap {
               case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
               case Right((ver, next)) =>
-                wsHub.broadcast(changedFrame(ver)) *>
+                // 本机收藏变了 ⇒ 账号级云同步引擎防抖推送（作者裁定：收藏并入同一套云同步）。
+                IO.delay(AccountCloudSyncHooks.notifyFavoritesChanged(PathUtil.dataRoot)) *>
+                  wsHub.broadcast(changedFrame(ver)) *>
                   Ok(Json.obj("ok" -> true.asJson, "version" -> ver.asJson, "list" -> Json.arr(next*)))
             }
           }
@@ -214,7 +257,8 @@ private[gateway] object CanvasFavoritesRoutes:
                       )
                     )
                   case Right((ver, written)) =>
-                    wsHub.broadcast(changedFrame(ver)) *>
+                    IO.delay(AccountCloudSyncHooks.notifyFavoritesChanged(PathUtil.dataRoot)) *>
+                      wsHub.broadcast(changedFrame(ver)) *>
                       Ok(Json.obj("ok" -> true.asJson, "version" -> ver.asJson, "count" -> written.size.asJson))
                 }
           }

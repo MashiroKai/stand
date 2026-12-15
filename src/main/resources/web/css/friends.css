@@ -239,6 +239,36 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   line-height: 1.6;
 }
 
+/* ── 会话列表同步状态条（本地优先批 2026-12-14）───────────────────────────
+   与 `.fm-list-error` **形状相反**：错误态 = 没有行可看的整块居中；本条 =
+   行照常在上、只在顶部压一行状态 + 重试键。所以它是**横条**（不是整块居中），
+   且不参与行集定位（不带 `.fm-conv-row` / `data-focus-key`）。 */
+.fm-sync-note {
+  display: flex;
+  /* 面板最窄时（三栏并排 ≈ 190px）文案先换行，重试键**不许**被压成两字一行
+     ⇒ 允许整行回绕 + 键自身 nowrap（本地优先批实拍读数：改前键被压成「重/试」）。 */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  margin: var(--ds-space-1) var(--ds-space-2) var(--ds-space-2);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-radius: var(--ds-radius-sm);
+  background: var(--surface-sunken, rgba(127, 127, 127, 0.1));
+}
+
+.fm-sync-note-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ds-fs-hint);
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+.fm-sync-note .fm-sync-retry {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .fm-login-text {
   font-size: var(--ds-fs-hint);
   color: var(--color-text-muted, #888);

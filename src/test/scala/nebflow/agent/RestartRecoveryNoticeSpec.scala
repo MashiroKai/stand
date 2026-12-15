@@ -300,4 +300,75 @@ class RestartRecoveryNoticeSpec extends CatsEffectSuite:
     finally os.remove.all(tmp)
   }
 
+  test(
+    "formatNotification renders plain text (no Markdown markers) and dedupes the evidence prefix"
+  ) {
+    import nebflow.core.RestartNotice
+    val ts = 1_700_000_120_000L
+    val items = List(
+      RestartRecoveryNotice.PendingItem(
+        mkTask("delegate-inplace-9", "root-1", "pending-recovery", Some("root-1")),
+        "root-1",
+        "可原地恢复任务",
+        Some("4001"),
+        RestartRecoveryNotice.RecoveryDisposition.InPlaceReady
+      ),
+      RestartRecoveryNotice.PendingItem(
+        mkTask("delegate-rollback-9", "root-1", "pending-recovery", Some("root-1")),
+        "root-1",
+        "回退恢复任务",
+        Some("4002"),
+        RestartRecoveryNotice.RecoveryDisposition.CheckpointRollback(List("Bash" -> "call-1"), 5, 2)
+      ),
+      RestartRecoveryNotice.PendingItem(
+        mkTask("delegate-lost-9", "root-1", "pending-recovery", Some("root-1")),
+        "root-1",
+        "无法恢复任务",
+        Some("4003"),
+        RestartRecoveryNotice.RecoveryDisposition.Unrecoverable("转录历史缺失")
+      )
+    )
+    val bg = RestartNotice.BgTaskSnapshotEntry(
+      jobId = "bg-restart-77",
+      sessionId = "sess-1",
+      rootSessionId = "root-1",
+      description = "长跑构建任务",
+      kind = "remote",
+      startedAtMs = ts - 5000L,
+      persistent = false
+    )
+    val rootState = RestartRecoveryNotice.RootInterruptState(true, "根回合等待模型响应期间被中断")
+    val upgradeBody = RestartRecoveryNotice.formatNotification(
+      RestartNotice.RestartCause.Upgrade("依据：热重启交接上下文（SuccessorContext）到位"),
+      ts,
+      Some(ts - 1000L),
+      rootState,
+      items,
+      List(bg)
+    )
+    assert(upgradeBody.contains("- 判定依据：热重启交接上下文（SuccessorContext）到位\n"), upgradeBody)
+    assert(!upgradeBody.contains("判定依据：依据："), upgradeBody)
+    assert(!upgradeBody.contains("###"), upgradeBody)
+    assert(!upgradeBody.contains("`"), upgradeBody)
+    assert(upgradeBody.contains("上一实例被中断的后台任务（1）\n"), upgradeBody)
+    assert(upgradeBody.contains("- bg-restart-77 | 长跑构建任务 | 类型=remote | 所属会话=sess-1\n"), upgradeBody)
+    assert(upgradeBody.contains("- delegate-inplace-9 | 可原地恢复任务 | 任务=#4001 | 状态=pending-recovery"), upgradeBody)
+    assert(upgradeBody.contains("待恢复工作清单（共 3 项）"), upgradeBody)
+    assert(upgradeBody.contains("\n1. 可原地唤醒（1 项"), upgradeBody)
+    assert(upgradeBody.contains("\n2. 已支持检查点回退恢复（1 项"), upgradeBody)
+    assert(upgradeBody.contains("\n3. 无法恢复／需重派（1 项"), upgradeBody)
+
+    val unknownBody = RestartRecoveryNotice.formatNotification(
+      RestartNotice.RestartCause.Unknown("无优雅停机标记、无看门狗通知"),
+      ts,
+      None,
+      RestartRecoveryNotice.RootInterruptState(false, "根会话空闲"),
+      Nil,
+      Nil
+    )
+    assert(unknownBody.contains("- 判定依据：无优雅停机标记、无看门狗通知\n"), unknownBody)
+    assert(!unknownBody.contains("判定依据：依据："), unknownBody)
+    assert(!unknownBody.contains("上一实例被中断的后台任务"), unknownBody)
+  }
+
 end RestartRecoveryNoticeSpec

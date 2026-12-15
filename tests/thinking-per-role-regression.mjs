@@ -11,8 +11,9 @@
 //   D. 输入栏浮层如实标注（样张视图①）：选 zhipu/glm-5.4 →「关」行 disabled +
 //      「不可关」短标记（口径 A，点不出假关态）；选 irical/deepseek-flash →
 //      minimal 行 sub 显示端点 400 自动映射去向（reasoning_effort:low）。
-//   E. Bot 页成对字段（样张视图③）：创建弹窗两个 .bot-thinking-picker → 建 Bot →
-//      GET /api/bots/:id 回读 mainThinking / subagentThinking。
+//   E. Bot 页只留子智能体思考（作者令 2026-12-14「Bot 资料页只调整子智能体的模型」）：
+//      创建弹窗单个 .bot-thinking-picker → 建 Bot → GET /api/bots/:id 回读
+//      mainThinking（无键 ⇒ 未配置）与 subagentThinking。
 //   F. 零 console error + 零横向溢出（scrollWidth ≤ innerWidth）+ 1440/390 × 明暗 4 组合实拍。
 //
 // 形态：standalone node（仿 per-session-model-thinking-isolation.mjs）——隔离 home
@@ -597,17 +598,16 @@ try {
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-deepseek-light.png') });
   await closeThinkMenu(page);
 
-  // ── E. Bot 创建弹窗成对字段 → 回读 ─────────────────────────────────────────
+  // ── E. Bot 创建弹窗只留子智能体思考 → 回读 ─────────────────────────────────
   await page.click('#contacts-btn');
   await page.waitForSelector('#panel-contacts', { timeout: 10_000 });
   await page.locator('#panel-contacts [aria-label="新建 Bot"]').first().click();
   await page.waitForSelector('[data-profile-card="bot-create"]', { timeout: 10_000 });
   const pickers = page.locator('[data-profile-card="bot-create"] .bot-thinking-picker');
-  ok('E1. 创建弹窗两个思考下拉（主会话/子智能体成对）', (await pickers.count()) === 2, `count=${await pickers.count()}`);
+  ok('E1. 创建弹窗只有子智能体思考一格（主会话思考行已退役）', (await pickers.count()) === 1, `count=${await pickers.count()}`);
   const botName = `思考回归Bot-${Date.now() % 100000}`;
   await page.fill('[data-profile-card="bot-create"] .bot-profile-name-input', botName);
-  await pickers.nth(0).selectOption('low');   // mainThinking
-  await pickers.nth(1).selectOption('off');   // subagentThinking
+  await pickers.nth(0).selectOption('off');   // subagentThinking
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'bot-create-dialog.png') });
   // 保存钮在 modalFrame 的 actionsBar 里（modal 的**兄弟**，不在 [data-profile-card] 之内）。
   await page.click('.bot-modal-backdrop .bot-profile-save-btn');
@@ -617,8 +617,8 @@ try {
   ok('E2. Bot 已建（UI 创建流落库）', !!created?.id, JSON.stringify(created ? { id: created.id, name: created.name } : botsRes?.json).slice(0, 200));
   const botRead = await api('GET', `/api/bots/${created.id}`);
   const bot = botRead.json?.bot || {};
-  ok('E3. GET /api/bots/:id 回读 mainThinking={enabled:true,effort:low}',
-    bot.mainThinking?.enabled === true && bot.mainThinking?.effort === 'low',
+  ok('E3. 创建不带 mainThinking 键 ⇒ 回读无主会话思考（槽位/全局解析）',
+    !bot.mainThinking,
     JSON.stringify({ mainThinking: bot.mainThinking, subagentThinking: bot.subagentThinking }));
   ok('E4. 回读 subagentThinking={enabled:false}',
     bot.subagentThinking?.enabled === false && bot.subagentThinking?.effort === undefined,

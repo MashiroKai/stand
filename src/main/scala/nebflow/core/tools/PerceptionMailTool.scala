@@ -22,8 +22,10 @@ import nebflow.shared.*
  *
  * 附件（r3 裁决 4 / r2 §7.2）：路径进草稿与 chip 行（画布可 ×移除），发送时
  * 逐路径读盘组装 MIME multipart——任一路径不存在 ⇒ MissingAttachment 逐路径
- * 报告拒发（不静默丢弃）。「添加附件」的画布入口无路径拾取机制 → 开放问题。
- * 多收件人/多附件校验为宽进（卡片/画布阶段再拦）。
+ * 报告拒发（不静默丢弃）。画布「添加附件」入口（#4873）由用户挑本机文件，落盘
+ * 复用既有上传腿（`uploads/<sid>/<file>`）后在草稿里记**绝对路径**——发送仍只
+ * 走本工具这条「按路径读盘」的腿，不存在绕过磁盘的内存附件通道。
+ * 多收件人/多附件解析为宽进；地址格式闸在发送前（画布/快照卡与服务端同判据）。
  */
 object PerceptionMailTool extends Tool:
 
@@ -41,7 +43,7 @@ Parameters:
 - subject (string, required).
 - body (string, required): plain text body; converted to a clean HTML mail body (line breaks become paragraphs). Use bodyHtml only when you need rich formatting.
 - cc / bcc (string or array of string, optional).
-- attachments (array of string, optional): absolute local paths — shown as attachment chips in the canvas editor and SENT as real MIME attachments. Every path must exist at send time; a missing path is reported per-path and the send is refused until the user removes the chip in Canvas.
+- attachments (array of string, optional): absolute local paths — shown as attachment chips in the canvas editor and SENT as real MIME attachments. Every path must exist at send time; a missing path is reported per-path and the send is refused until the user removes the chip in Canvas. The user can also add files of their own from the canvas editor (file picker), which lands them on disk and records their paths in the same draft.
 - quoteFrom / quoteText (string, optional): when replying to a received mail, pass the original sender and an excerpt — rendered as the read-only quote block below the compose area (real-mail-client reply semantics).
 - inReplyTo (string, optional): Message-ID of the mail being replied to (sets the In-Reply-To header).
 
@@ -175,7 +177,8 @@ The mailbox must already be connected in the perception panel (未连接时本�
   private def snapshotSummary(doc: DraftCodec.DraftDoc): String =
     val att =
       if doc.attachments.isEmpty then ""
-      else s"\n附件：${doc.attachments.map(n => n.replaceAll(".*/", "")).mkString("、")}"
+      // 末段取文件名（Windows 落盘路径用反斜杠——只切 "/" 会把整条路径当名字）
+      else s"\n附件：${doc.attachments.map(n => n.replaceAll("""^.*[/\\]""", "")).mkString("、")}"
     s"待发送的邮件\n收件人：${doc.to.mkString("、")}" +
       (if doc.cc.nonEmpty then s"\n抄送：${doc.cc.mkString("、")}" else "") +
       s"\n主题：${doc.subject}$att"

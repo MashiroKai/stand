@@ -182,6 +182,172 @@ def audit(project, wt, ttl_days=TTL_DAYS):
     return counts
 
 
+# --- #4789 (2026-12-14): project-wide dual-ledger drift audit + legacy cleanup. ---
+# binding-drift / ghost-bindings 两节只读对账；瞬时态窗口（bindings mtime <60s、
+# updatedAt <600s）只抑制字段级比对与 ghost 误报；BRANCH_DRIFT（树分支≠账本分支）
+# 不吃在飞抑制——它是绕过 `stand change rebranch` 树内改名的唯一审计信号，
+# 已注册 worktree 恰是其唯一载体（裁定 #5：受支持 rebranch + audit 报违规）。
+
+def _ledger_branch_exists(project, ref):
+    if not ref:
+        return False
+    probe = subprocess.run(
+        ['git', '--no-optional-locks', 'show-ref', '--verify', '--quiet', 'refs/heads/' + str(ref)],
+        cwd=project, stderr=subprocess.DEVNULL)
+    return probe.returncode == 0
+
+
+def _ledger_age_seconds(stamp, now):
+    try:
+        created = dt.datetime.fromisoformat(str(stamp).replace('Z', '+00:00'))
+        return abs((dt.datetime.now(dt.timezone.utc) - created).total_seconds())
+    except (TypeError, ValueError):
+        return float('inf')
+
+
+def _wt_key(p):
+    """Windows 下账本路径分隔符/大小写与 `git worktree list` 输出可能不一致（不同写入方），
+    统一归一化后再对键，避免 BRANCH_DRIFT 因路径书写差异漏报。"""
+    return os.path.normcase(os.path.normpath(str(p)))
+
+
+def binding_ledger_sections(project, now=None):
+    """Project-wide registry×bindings×git 对账。返回 (drift_lines, ghost_lines, in_flight)。"""
+    now = now if now is not None else time.time()
+    bind_dir = project / '.stand' / 'change-queue' / 'bindings'
+    binds = []
+    if bind_dir.is_dir() and not bind_dir.is_symlink():
+        for p in sorted(bind_dir.glob('*.json')):
+            if p.name.startswith('.tmp-'):
+                continue
+            try:
+                d = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict):
+                binds.append((p.stem, d, p.stat().st_mtime))
+    regs = {k: v for k, v in load_all_registries(project).items() if k.startswith('task-')}
+    reg_by_bid, reg_by_task = {}, {}
+    for k, v in regs.items():
+        bid = str(v.get('binding_id', ''))
+        if bid:
+            reg_by_bid.setdefault(bid, k)
+        tid = str(v.get('task_id', '')).strip()
+        if tid:
+            reg_by_task.setdefault(tid, k)
+    wt_branch = {}
+    try:
+        out = subprocess.check_output(
+            ['git', '--no-optional-locks', 'worktree', 'list', '--porcelain'],
+            cwd=project, stderr=subprocess.DEVNULL, text=True)
+        cur = None
+        for line in out.splitlines():
+            if line.startswith('worktree '):
+                cur = line[9:]
+            elif line.startswith('branch ') and cur:
+                wt_branch[_wt_key(cur)] = line[7:]
+    except subprocess.CalledProcessError:
+        pass
+
+    drift_lines, ghost_lines = [], []
+    in_flight = 0
+    joined_regs = set()
+    for tid, b, mtime in sorted(binds, key=lambda x: (not x[0].isdigit(), x[0])):
+        bid = str(b.get('bindingId', ''))
+        reg_name = reg_by_bid.get(bid) or reg_by_task.get(tid)
+        wt_path = str(b.get('path') or '')
+        live = (now - mtime < 60) or (_ledger_age_seconds(b.get('updatedAt', ''), now) < 600)
+        tree_branch = wt_branch.get(_wt_key(wt_path), '')
+        src = str(b.get('sourceBranch', ''))
+        branch_drift = bool(wt_path and tree_branch and src and tree_branch != src)
+        if reg_name is not None:
+            joined_regs.add(reg_name)
+        if live and not branch_drift:
+            in_flight += 1
+            continue
+        if reg_name is None:
+            drift_lines.append(f'{tid}: binding-only (no registry row) bindingId={bid}')
+            continue
+        r = regs[reg_name]
+        diffs = []
+        if not live:
+            if (b.get('baseSha') or '') != (r.get('base_sha') or ''):
+                diffs.append(f"baseSha bind={str(b.get('baseSha', ''))[:10]} reg={str(r.get('base_sha', ''))[:10]}")
+            if (b.get('targetLine') or '') != (r.get('target_line') or ''):
+                diffs.append(f"targetLine bind={b.get('targetLine', '')} reg={r.get('target_line', '')}")
+            if (b.get('sourceBranch') or '') != (r.get('branch') or ''):
+                diffs.append(f"sourceBranch bind={b.get('sourceBranch', '')} reg={r.get('branch', '')}")
+        if branch_drift:
+            diffs.append(f'BRANCH_DRIFT tree={tree_branch} ledger={src} (out-of-band rename — use `stand change rebranch`)')
+        if diffs:
+            drift_lines.append(f'{tid} ({reg_name}): ' + '; '.join(diffs))
+        if not live:
+            active = b.get('state') == 'active' and b.get('lifecycle', 'active') == 'active'
+            if active and wt_path and not os.path.isdir(wt_path) and not _ledger_branch_exists(project, src):
+                ghost_lines.append(f'{tid}: active binding whose tree dir and branch are both gone ({src})')
+    for k in sorted(set(regs) - joined_regs):
+        drift_lines.append(f'{k}: registry-only (no binding joins by binding_id/task_id)')
+    return drift_lines, ghost_lines, in_flight
+
+
+def cmd_legacy_clean(project, apply=False):
+    """非 task-* 命名的遗留 registry 行清理（#4789，作者裁定同批清理 2026-12-14）。
+    判据：文件名不带 task- 前缀、绑定树目录不存在、分支 ref 不存在、且没有任何
+    binding 以该行 worktreeId 为 worktreeId。默认干跑；--apply 先把整行快照
+    追加 .stand/registry/legacy-clean-audit.jsonl，再删除文件。"""
+    rdir = registry_dir(project)
+    bind_dir = project / '.stand' / 'change-queue' / 'bindings'
+    bound_wtids = set()
+    if bind_dir.is_dir() and not bind_dir.is_symlink():
+        for p in sorted(bind_dir.glob('*.json')):
+            if p.name.startswith('.tmp-'):
+                continue
+            try:
+                d = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict) and d.get('worktreeId'):
+                bound_wtids.add(str(d['worktreeId']))
+    candidates = []
+    if rdir.is_dir() and not rdir.is_symlink():
+        for p in sorted(rdir.glob('*.json')):
+            if p.stem.startswith('task-'):
+                continue
+            try:
+                d = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(d, dict):
+                continue
+            wtid = str(d.get('wt', '') or p.stem)
+            if wtid in bound_wtids:
+                print(f'KEEP {p.name}: a binding references worktreeId={wtid}')
+                continue
+            keep = []
+            if d.get('path') and os.path.isdir(d['path']):
+                keep.append('tree-dir-exists')
+            if _ledger_branch_exists(project, d.get('branch', '')):
+                keep.append('branch-exists')
+            if keep:
+                print(f'KEEP {p.name}: ' + '; '.join(keep))
+                continue
+            candidates.append((p, d))
+    mode = 'LEGACY-CLEAN' if apply else 'DRY-RUN'
+    for p, d in candidates:
+        print(f'{mode} {p.name} wt={d.get("wt", "")} branch={d.get("branch", "")} state={d.get("state", "")}')
+    print(f'{mode}: {len(candidates)} legacy row(s)')
+    if apply and candidates:
+        audit_file = rdir / 'legacy-clean-audit.jsonl'
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
+        with audit_file.open('a', encoding='utf-8') as fh:
+            for p, d in candidates:
+                fh.write(json.dumps({'at': stamp, 'kind': 'legacy-clean', 'file': p.name, 'row': d}, ensure_ascii=False) + '\n')
+        for p, _ in candidates:
+            p.unlink()
+        print(f'APPLIED: removed {len(candidates)} row(s); snapshot audit {audit_file}')
+    return len(candidates)
+
+
 def list_worktrees(project):
     raw = git('worktree', 'list', '--porcelain', cwd=project)
     entries = []
@@ -831,7 +997,8 @@ def main():
     p = sub.add_parser('orphan', help='list worktrees whose owning session heartbeat is older than grace'); p.add_argument('--grace-hours', type=float, default=2)
     p = sub.add_parser('heartbeat', help='update owning-session liveness timestamp'); p.add_argument('name', type=name); p.add_argument('--session', required=True)
     p = sub.add_parser('archive-dirty', help='create a read-only tar archive of dirty worktree contents'); p.add_argument('name', type=name)
-    p = sub.add_parser('audit'); p.add_argument('name', nargs='?', type=name)
+    p = sub.add_parser('audit'); p.add_argument('name', nargs='?', type=name); p.add_argument('--check', action='store_true', help='exit non-zero when binding-drift/ghost-bindings findings exist (in-flight suppressed)')
+    p = sub.add_parser('legacy-clean', help='remove non-task legacy registry rows whose tree and branch are gone (dry-run default; --apply removes, snapshot audited)'); p.add_argument('--apply', action='store_true')
     p = sub.add_parser('clean'); p.add_argument('--ttl-days', type=float, default=TTL_DAYS); p.add_argument('--apply', action='store_true'); p.add_argument('--force', action='store_true'); p.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     if args.root is not None:
@@ -1076,11 +1243,23 @@ def main():
             reason = f' backendReason={backend_reason}' if backend_reason else ''
             print(f'{wt} path={path} branch={branch} HEAD={head} dirty={dirty} backend={backend}{reason} {counts}')
     elif args.command == 'audit':
+        drift, ghosts, in_flight = binding_ledger_sections(project)
+        print(f'binding-drift findings={len(drift)} in-flight-suppressed={in_flight}')
+        for line in drift[:120]:
+            print(f'  DRIFT {line}')
+        print(f'ghost-bindings findings={len(ghosts)}')
+        for line in ghosts[:120]:
+            print(f'  GHOST {line}')
         dirs = [tmp / args.name] if args.name else sorted(tmp.iterdir()) if tmp.exists() else []
         for directory in dirs:
             if directory.name != 'worktree-audit' and directory.is_dir() and not directory.is_symlink():
                 uncommitted, committed = audit(project, directory.name)
                 print(f'{directory.name}: committed={committed} uncommitted={uncommitted}')
+        if getattr(args, 'check', False) and (drift or ghosts):
+            print(f'RED binding-ledger audit: {len(drift) + len(ghosts)} finding(s)')
+            raise SystemExit(1)
+    elif args.command == 'legacy-clean':
+        cmd_legacy_clean(project, apply=args.apply)
     else:
         if args.ttl_days < 0 or (args.apply and args.dry_run):
             raise ValueError('invalid TTL or conflicting apply/dry-run')

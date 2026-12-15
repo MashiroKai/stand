@@ -36,6 +36,15 @@ trait SessionStorePort:
   def flushPendingMessages: IO[Unit]
 
   /**
+   * 读某会话的转录（graceful-restart-resume B2 的**落盘确认**读数：编排器在 park
+   * 窗口内复读候选会话的转录，用 `ResumeHandoff.inFlightPlan` 判「末轮无悬挂
+   * tool_use」）。gateway `SessionStore` 已有同签名成员（先查 2s debounce 的在队写、
+   * 再回磁盘读）⇒ mixin 零改动满足，故本成员看到的是**最新**的批边界形态，不需要
+   * 为确认再强刷一次盘。
+   */
+  def loadMessagesForSession(id: String): IO[List[Message]] = IO.pure(Nil)
+
+  /**
    * 读一页 UI 消息（⑤触发链上下文批 2026-10-29）：scheduler 在例行任务再次触发
    * 时取「上一轮执行的结果摘要」（作者原令六条之⑤「重复任务再次触发时自动附带
    * 上一次执行的结果摘要，执行者不用从零考古」）。gateway `SessionStore.getUiMessages`

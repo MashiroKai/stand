@@ -33,13 +33,24 @@ final case class TranscribeRequest(
 
 object RecordingTranscriber:
 
-  /** 连通测试结果（契约 §3）。 */
+  /**
+   * 连通测试结果（契约 §3）。
+   *
+   *  `capabilitySource` 说明这一组能力读数从哪来：`health` = 引擎健康检查
+   *  （`<base>/health` 或站点根 `/health`）给了读数；`probe` = 健康检查拿不到，
+   *  改由 0.3 秒静音短音频实测。界面据此决定要不要提示「短探实测」。
+   */
   final case class ProbeResult(
     capabilities: RecordingCapabilities,
     latencyMs: Long,
     detail: String,
-    maxDurationS: Option[Long]
+    maxDurationS: Option[Long],
+    capabilitySource: String = ProbeResult.SourceProbe
   )
+
+  object ProbeResult:
+    val SourceHealth: String = "health"
+    val SourceProbe: String = "probe"
 
   // ── multipart 构造（OpenAI 兼容腿；SttService.transcribeViaMultipart 同法泛化）──
 

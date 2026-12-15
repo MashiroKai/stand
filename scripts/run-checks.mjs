@@ -493,6 +493,16 @@ export const CHECKS = [
   nodeCheck('settings-ios-rows', 'check-settings-ios-rows'),
   nodeCheck('edge-padding', 'check-edge-padding'),
   nodeCheck('profile-card-standard', 'check-profile-card-standard', ['static', 'frontend']),
+  // 残留双门（residue-gates 批，作者 2026-12-14 21:17 裁定「加」）——今天那处缺陷
+  // （Bot 资料卡撤掉「默认模型」格后，联系面板仍在显示 bot.modelRef）既有门禁一条都拦不住：
+  //   resource-field-surfaces = 可见 ↔ 可编辑一致性：/api/bots 每个出键字段都要么有在册
+  //     编辑入口（真进保存 payload），要么带理由进只读清单；退役字段在其展示面**零命中**
+  //     （allow 位点逐条带理由）。与上面的 profile-card-standard 是两条腿：那条管卡面
+  //     允许哪些字段，这条管字段被投影到别的面之后还成不成立。
+  //   dead-copy-keys = 死文案键：locales 里零消费的键即红（动态拼装点逐条登记 + 位点自检）。
+  // 两条都是纯静态扫描（零浏览器、零实例）⇒ 与其它前端静态闸同档，static/frontend 双档跑。
+  nodeCheck('resource-field-surfaces', 'check-resource-field-surfaces', ['static', 'frontend']),
+  nodeCheck('dead-copy-keys', 'check-dead-copy-keys', ['static', 'frontend']),
   { name: 'profile-card-standard-e2e', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/profile-card-standard.spec.mjs'] },
   // 前端设计要求批（ui-design-requirements 2026-11-18）：作者令「浮现式披露 / 不要有重复的

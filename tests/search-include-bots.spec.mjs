@@ -319,3 +319,41 @@ for (const theme of ['light', 'dark']) {
     await ctx.close();
   });
 }
+
+// ── 防复活钉（作者报告 2026-12-14：删得不干净）────────────────────────────────
+// Bot 资料卡精简批（05898075c）撤掉「Bot 默认模型」配置后，联系人行仍把 bot.modelRef
+// 尾段拼在副标题上——资料卡里已经没有的配置，联系面板还在显示旧值。钉住两件事：
+//   ① 行副标题只留插件数（模型名不出现）；
+//   ② 模型名不再进搜索索引（看不见的文字不该被搜到）。
+// 独立成用例而非塞进上面两条搜索用例：那两条在更早的步骤已有基线红（与本缺陷无关），
+// 塞进去的断言永远不会执行 = 假钉子。
+for (const theme of ['light', 'dark']) {
+  test(`desktop: contacts Bot row drops the retired Bot default model (${theme})`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    await bootApp(page, { mobile: false, theme });
+    await page.click('#contacts-btn');
+    const contactsBody = page.locator('#fm-contacts-body');
+    await expect(contactsBody.locator('.fm-bot-row')).toHaveCount(2, { timeout: 8000 });
+    await expect(contactsBody.locator('.fm-bot-row[data-bot-id="bot-ops"] .fm-row-sub')).toHaveText('Bot · 1 个插件');
+    await expect(contactsBody).not.toContainText('claude-sonnet-4');
+    const q = contactsBody.locator('.fm-search-input');
+    await q.fill('claude-sonnet');
+    await q.press('Enter');
+    await expect(contactsBody.locator('.fm-bot-row')).toHaveCount(0, { timeout: 8000 });
+    await ctx.close();
+  });
+
+  test(`mobile: contacts Bot row drops the retired Bot default model (${theme})`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true });
+    const page = await ctx.newPage();
+    await bootApp(page, { mobile: true, theme });
+    await dockTo(page, 'contacts');
+    const contactsBody = page.locator('#fm-contacts-body');
+    await expect(contactsBody.locator('.fm-bot-row')).toHaveCount(2, { timeout: 8000 });
+    // 手机联系人页 = 桌面 #fm-contacts-body 收编（socialFaces.js），故同一份渲染同一判据。
+    await expect(contactsBody.locator('.fm-bot-row[data-bot-id="bot-ops"] .fm-row-sub')).toHaveText('Bot · 1 个插件');
+    await expect(contactsBody).not.toContainText('claude-sonnet-4');
+    await ctx.close();
+  });
+}

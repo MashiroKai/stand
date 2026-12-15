@@ -351,7 +351,7 @@ export async function setEngineRoles(roles) {
  * 测试连通：OpenAI 兼容会真发一次短探测并读出实测能力；火山不做在线探测，
  * 返回协议默认能力（「已配置」）。
  * @param {string} id
- * @returns {Promise<{capabilities: Record<string, boolean>, latencyMs: number, detail: string, maxDurationS: number|null}>}
+ * @returns {Promise<{capabilities: Record<string, boolean>, latencyMs: number, detail: string, maxDurationS: number|null, capabilitySource: string}>}
  */
 export async function testRecordingEngine(id) {
   const body = await request(`/recording-engines/${encodeURIComponent(id)}/test`, { method: 'POST' });
@@ -361,6 +361,11 @@ export async function testRecordingEngine(id) {
     latencyMs: Number(body.latencyMs) || 0,
     detail: typeof body.detail === 'string' ? body.detail : '',
     maxDurationS: Number.isFinite(maxDurationS) && maxDurationS > 0 ? maxDurationS : null,
+    // 能力读数来源（后端 capabilitySource）：'health' = 引擎健康检查；'probe' =
+    // 退化为 0.3 秒短音频实测；'' = 老后端没有这个字段（界面按 detail 兜底判断）。
+    capabilitySource: body.capabilitySource === 'health' || body.capabilitySource === 'probe'
+      ? body.capabilitySource
+      : '',
   };
 }
 

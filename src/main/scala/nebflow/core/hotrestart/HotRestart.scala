@@ -162,10 +162,25 @@ class HotRestart(
         .flatMap(_.fold(err => IO.pure(Left(err): Either[HotRestart.HandoverFailure, Unit]), _ => outcome.get))
     }
 
-  private def requestRestartInternal(
+  /**
+   * 本件的**唯一编排机器**（graceful-restart-resume B1 起 `private[hotrestart]`）：
+   * 同包的 [[GracefulRestart]] 门从这里进，不再有第二个入口自选模式或时长。
+   * 既有两个公开窄入口（[[requestRestart]] / [[requestRestartAwaitingHandover]]）行为零变，
+   * 仅余定向 spec 与内部调用使用。
+   */
+  private[hotrestart] def requestRestartInternal(
     source: String,
     mode: RestartMode,
-    outcome: Option[HotRestart.HandoverSignal]
+    outcome: Option[HotRestart.HandoverSignal],
+    /**
+     * 边界让出窗（graceful-restart-resume B2；设计 §4 状态 2–4）。`Some(ms)` = 先广播
+     * park 信号并最多等 ms，再进既有切换链；`None` = 无 park 相位（既有两条窄入口
+     * 与定向 spec 的路径逐字不变）。只对 `RestartMode.RestartNow` 生效——显式
+     * `WaitIdle` 的让出由既有排空环承担（那时五域已空，park 是空操作）。
+     */
+    parkWindowMs: Option[Long] = None,
+    /** park 窗口读数（门用它填回执 `parked` / `unparked`；窗口结束前绝不 complete）。 */
+    parkOutcome: Option[Deferred[IO, ParkOutcome]] = None
   ): IO[Either[HotRestart.HandoverFailure, Unit]] =
     if HotRestart.isDisabled then
       IO.pure(
@@ -221,21 +236,30 @@ class HotRestart(
                   quiesceReport.flatMap { q =>
                     mode match
                       case RestartMode.RestartNow =>
-                        // 直接重启（热重启恢复批 2026-11-30）：F1–F4 忙不等（恢复面接管，
-                        // 见 RestartMode.RestartNow 注释）；唯 F5 硬拦——不可跨进程接管的
-                        // bg 任务列名拒绝 + 释放占位（与验收 2 同款即时回报形态）。
-                        val f5 = q.waitingBgTasks ::: q.serviceBgTasks
-                        if f5.nonEmpty then
-                          HotRestart.inProgressRef.set(false) *>
-                            IO.pure(
-                              Left(
-                                HotRestart.HandoverFailure(
-                                  HotRestart.FailureKind.Busy,
-                                  s"restart-now refused — background task(s) cannot survive a restart: ${f5.mkString(", ")}"
+                        // 直接重启（热重启恢复批 2026-11-30）：F1–F4 忙不等（恢复面接管）。
+                        // B4（作者裁定 ①）：F5 硬拦**删除**——正在跑的后台任务/长命令允许被
+                        // 重启截断，改为「记账 + 通报 + 面板态」：begin 在切换前把在册 bg 任务
+                        // 写进 bg-tasks-inflight.json；后继 boot 面板按 interrupted-by-restart
+                        // 呈现、同一会话续跑时收到「该任务因重启终止」终态告知；远端任务另按
+                        // jobId+deviceName 重挂输出腿（对端已结束标 broken）。
+                        val chain: IO[Either[String, Unit]] =
+                          parkWindowMs match
+                            case None => begin(source, outcome, settle = false)
+                            case Some(ms) =>
+                              parkSessions(ms)
+                                .handleErrorWith(e =>
+                                  logger
+                                    .warn(
+                                      s"[hot-restart] park window failed, proceeding with the switch: ${e.getMessage}"
+                                    )
+                                    .as(ParkOutcome(Nil, Nil, ms))
                                 )
-                              )
-                            )
-                        else begin(source, outcome, settle = false).start.as(Right(()))
+                                .flatMap { po =>
+                                  // 先让门拿到读数（同步回执要它），再进切换链：
+                                  parkOutcome.traverse_(_.complete(po).void) *>
+                                    begin(source, outcome, settle = false)
+                                }
+                        chain.start.as(Right(()))
                       case _ if q.isIdle =>
                         begin(source, outcome).start.as(Right(()))
                       case RestartMode.RejectIfBusy =>
@@ -255,6 +279,9 @@ class HotRestart(
   /**
    * WaitIdle：每 waitIdlePollMs 复查五域，上限 timeoutMs——超时放弃 + 上报明细 +
    * 释放占位（验收 3 第二 case）；转空闲 → begin。
+   *
+   * graceful-restart-resume B1：本模式只剩**显式 opt-in 一条可达路**
+   * （`Intent.Manual(waitIdle = true)`，上限由门内常量派生），任何调用方不自带数值。
    */
   private def waitThenBegin(
     source: String,
@@ -263,8 +290,9 @@ class HotRestart(
     outcome: Option[HotRestart.HandoverSignal] = None
   ): IO[Unit] =
     val deadline = System.currentTimeMillis() + timeoutMs
+    // 文案（B1 删词清单）：进度句不得再承诺任何「等多久」的口径——此处只报 opt-in 事实。
     broadcast(
-      statusFrame("quiesce", s"waiting for in-flight work to finish (up to ${timeoutMs / 1000}s): ${initial.detail}")
+      statusFrame("quiesce", s"opt-in idle wait requested before the switch: ${initial.detail}")
     ) *>
       logger.info(s"[hot-restart] WaitIdle queued (source=$source, timeout=${timeoutMs}ms): ${initial.detail}") *>
       pollIdle(deadline).flatMap {
@@ -322,7 +350,7 @@ class HotRestart(
           case RestartMode.WaitIdle(timeoutMs) =>
             val deadline = System.currentTimeMillis() + timeoutMs
             logger.info(
-              s"[hot-restart] update freeze: waiting for in-flight work (up to ${timeoutMs / 1000}s): ${q.detail}"
+              s"[hot-restart] update freeze: opt-in idle wait (cap ${timeoutMs / 1000}s) before closing admission: ${q.detail}"
             ) *>
               pollIdle(deadline).flatMap {
                 case Left(stillBusy) =>
@@ -341,14 +369,102 @@ class HotRestart(
     logger.warn("[hot-restart] admission reopened (drain released for an aborted update)") *>
       HotRestart.drainingRef.set(false)
 
+  // ===== 边界让出窗（graceful-restart-resume B2；设计 §4 状态 2–4）=====
+
+  /**
+   * **边界让出窗**：广播 park 信号 → 等各会话在工具批边界停住（最多 `windowMs`）→
+   * 复读转录确认 → 关准入 → 既有两步 flush。窗口到期**照走不中止**（B 分支，本变更
+   * 的心脏）：没到边界的会话记进 `unparked`，boot 后由既有 `recovered-after-crash`
+   * 口径收尾。
+   *
+   * 落盘确认（不写第二份悬挂判定）：候选会话「已在边界」的判据 = ①它自己回报
+   * （[[HotRestart.noteParked]]，唯一写点在 `AgentProcessing` 的工具批边界）**且**
+   * ②编排器复读它的转录 `ResumeHandoff.inFlightPlan(...).isEmpty`（末轮无悬挂
+   * `tool_use`）。只有 ①没 ②就是自报未落盘；只有 ②没 ①是「卡在本批工具调用中途」
+   * （盘上仍是上一批的干净边界）——两者都不算 parked，正是需要区分的那一格。
+   *
+   * 准入（设计 §12-1 的收窄）：窗口期内**不关**；「全部 park 完成」或窗口到期那一刻
+   * 才关（比 `RestartNow` 的「准入根本不关」更紧，比 `WaitIdle` 的排空轻）。
+   */
+  private[hotrestart] def parkSessions(windowMs: Long): IO[ParkOutcome] =
+    val window = math.max(0L, math.min(windowMs, GracefulRestart.MaxParkWindowMs))
+    for
+      candidates <- agentRegistry.parkCandidates
+      _ <- HotRestart.beginParking
+      _ <- broadcast(
+        statusFrame("quiesce", s"parking sessions at their next tool boundary (up to ${window / 1000}s)")
+      )
+      _ <- logger.info(
+        s"[hot-restart] park signal broadcast to ${candidates.size} live session(s) " +
+          s"(window ${window}ms, flow nodes excluded): ${candidates.mkString(", ")}"
+      )
+      startedAt <- IO(System.currentTimeMillis())
+      parked <- confirmParked(candidates, startedAt + window)
+      unparked = candidates.filterNot(parked.contains)
+      _ <- HotRestart.endParking
+      _ <- broadcast(statusFrame("draining", "closing work admission before the switch"))
+      _ <- HotRestart.drainingRef.set(true)
+      _ <- flushPersistentSurfaces
+      _ <- HotRestart.noteParkOutcome(ParkOutcome(parked, unparked, window))
+      _ <- logger.info(
+        s"[hot-restart] park window closed after ${System.currentTimeMillis() - startedAt}ms: " +
+          s"parked=${parked.size}${if parked.isEmpty then "" else s" (${parked.mkString(", ")})"} " +
+          s"unparked=${unparked.size}${if unparked.isEmpty then "" else s" (${unparked.mkString(", ")})"} " +
+          (if unparked.isEmpty then "— every session yielded at a tool boundary"
+           else "— proceeding anyway (B branch: those sessions are closed after boot as recovered-after-crash)")
+      )
+    yield ParkOutcome(parked, unparked, window)
+  end parkSessions
+
+  /** park 窗口的收敛环：每条候选先看自报，再复读转录确认；全中即提前收工，否则到期。 */
+  private def confirmParked(candidates: List[String], deadlineMs: Long): IO[List[String]] =
+    val poll = math.max(10L, timing.parkPollMs)
+    def loop(confirmed: List[String]): IO[List[String]] =
+      if confirmed.size == candidates.size then IO.pure(confirmed)
+      else
+        val waiting = candidates.filterNot(confirmed.contains)
+        for
+          acked <- HotRestart.parkedAcks
+          checked <- waiting
+            .filter(acked.contains)
+            .traverse { sid =>
+              sessionStore
+                .loadMessagesForSession(sid)
+                .map(ts => sid -> ResumeHandoff.atCleanBoundary(ts))
+                .handleErrorWith(e =>
+                  logger
+                    .warn(s"[hot-restart] park confirm read failed for $sid (treated as not parked): ${e.getMessage}")
+                    .as(sid -> false)
+                )
+            }
+          next = confirmed ++ checked.collect { case (sid, true) => sid }
+          now <- IO(System.currentTimeMillis())
+          out <-
+            if next.size == candidates.size then IO.pure(next)
+            else if now >= deadlineMs then IO.pure(next)
+            else IO.sleep(poll.millis) *> loop(next)
+        yield out
+    if candidates.isEmpty then IO.pure(Nil) else loop(Nil)
+
+  /**
+   * 既有持久面 flush（八步第 [3] 步的两步；B2 的 park 窗口结束时同一调用）。异常
+   * **WARN 后继续**——已 park 的批边界早已在盘上，残余 debris 由崩溃恢复 sweep 兜底，
+   * 绝不因为一次 flush 失败就不重启（B 分支同款纪律）。
+   */
+  private def flushPersistentSurfaces: IO[Unit] =
+    (sessionStore.flushPendingUiWrites *> sessionStore.flushPendingMessages)
+      .handleErrorWith(e =>
+        logger.warn(
+          s"[hot-restart] state flush failed (continuing — the crash-recovery sweep is the backstop): ${e.getMessage}"
+        )
+      )
+
   // ===== [2]-[8] 重启编排（begin 起在 fork fiber 上跑）=====
 
   /**
    * @param settle 排空相位开关（热重启恢复批 2026-11-30）：true = 既有语义（关准入
    *   闸 + 收敛环含 15s 观察窗）；false = [[RestartMode.RestartNow]] 专用——跳过排空
-   *   （F1–F4 由恢复面接管），原位换成对 F5 的**单次复检**（admit→spawn 窗口期可能
-   *   新进来不可接管的 bg 任务；发现即走中止腿，零损失）。复检后、spawn 前仍有残窗
-   *   （TOCTOU 与既有准入检查同口径的已收窄窗口，不宣称归零）。settle=false 期间
+   *   （F1–F4 由恢复面接管，bg 任务按裁定 ① 允许被截断并记账）。settle=false 期间
    *   准入闸**不关闭**（在飞工作照常准入/续跑直到让渡）。
    */
   private def begin(
@@ -358,35 +474,30 @@ class HotRestart(
   ): IO[Either[String, Unit]] =
     val settlePhase: IO[Either[String, Unit]] =
       if settle then
-        broadcast(statusFrame("draining", "in-flight work settled — closing work admission")) *>
+        broadcast(statusFrame("draining", "closing work admission before the switch")) *>
           logger.info(s"[hot-restart] draining on (source=$source) — work admission closed") *>
           HotRestart.drainingRef.set(true) *>
           drainLoop
-      else
-        quiesceReport.flatMap { q =>
-          val f5 = q.waitingBgTasks ::: q.serviceBgTasks
-          if f5.nonEmpty then
-            IO.pure(
-              Left(
-                s"restart-now pre-spawn check: background task(s) cannot survive a restart: ${f5.mkString(", ")}"
-              )
-            )
-          else IO.pure(Right(()))
-        }
+      else IO.pure(Right(()))
     settlePhase.flatMap {
       case Left(err) => abort(None, err, outcome).as(Left(err))
       case Right(()) =>
         // [3] 状态落盘核验：既有持久面 flush（2s debounce 尾巴清零）。
         //     flow-map/results/tasks/F2 队列/freeze skip/配置均为 write-through
-        //     或变更即持久——零动作（设计 §3.4 落盘清单）。
-        sessionStore.flushPendingUiWrites *>
-          sessionStore.flushPendingMessages *>
+        //     或变更即持久——零动作（设计 §3.4 落盘清单）。B2 起异常 WARN 后继续
+        //     （[[flushPersistentSurfaces]]；park 窗口结束时已走过同一步）。
+        flushPersistentSurfaces *>
+          // B4：切换前把在册后台任务显式写入 bg-tasks-inflight.json（复用既有
+          // BgTaskRegistry → RestartNotice.writeBgTasksInFlight；fail-soft 不阻塞切换）。
+          // 后继 boot 据此做处置：本地任务面板标 interrupted-by-restart、远端按
+          // jobId+deviceName 重挂/标 broken、续跑会话收到「该任务因重启终止」终态。
+          BgTaskRegistry.writeInFlightSnapshot(PathUtil.dataRoot) *>
           logger.info("[hot-restart] state flushed (dirty session UI + message writes drained)") *>
           // [4] intent write-ahead
           writeIntent(source).flatMap {
             case Left(err) => abort(None, err, outcome).as(Left(err))
             case Right(intent) =>
-              broadcast(statusFrame("spawning", "successor process launching")) *>
+              broadcast(statusFrame("spawning", "switching to the new instance")) *>
                 // [5] spawn（env 主保险 + argv belt；失败零损失——C1 语义前移到 spawn 异常）
                 spawn(intent)
                   .handleErrorWith(e =>
@@ -437,12 +548,29 @@ class HotRestart(
                                       broadcast(
                                         statusFrame(
                                           "handing-over",
-                                          s"successor at the port and health-verified (${report.detail}) — old instance handing over now"
+                                          s"the new instance is ready — re-attaching tasks (self-check ${report.detail})"
                                         )
                                       ) *>
                                         logger.info(
                                           s"[hot-restart] handover: graceful shutdown triggered (successor pid ${proc.pid} ready; health ${report.detail}; old pid ${intent.oldPid} exiting via the graceful chain)"
                                         ) *>
+                                        // B4 缺口③：让出窗名单（parked/unparked）跨进程传递——
+                                        // 复用既有停机标记文件（不新增文件；unparked 名单不再被
+                                        // 后继 boot 静默当成 parked）。写点选在让渡已定的一刻：
+                                        // 中止腿不写 ⇒ 不留下「假热重启」标记。
+                                        HotRestart.lastParkOutcome.flatMap { po =>
+                                          IO(
+                                            RestartNotice.writeShutdownMarker(
+                                              PathUtil.dataRoot,
+                                              bootId = nebflow.core.project.BootDispatcherWake.instanceId,
+                                              cause = "hot-restart",
+                                              at = System.currentTimeMillis(),
+                                              overwriteIfRecent = true,
+                                              parked = po.parked,
+                                              unparked = po.unparked
+                                            )
+                                          )
+                                        } *>
                                         signal(outcome, Right(())) *>
                                         gatewayShutdown.complete(()).attempt.void *>
                                         IO.pure(Right(()))
@@ -664,8 +792,53 @@ class HotRestart(
       logger.error(
         s"[hot-restart] RESTART ABORTED: $reason — old instance keeps serving (draining cleared, zero downtime)"
       ) *>
+      // B2 的「零停机」成交面：本窗口里已停在工具边界的会话必须被**放回去继续**——
+      // 否则旧实例继续服务、这些会话却停在半回合（盘上批边界是干净的，但没人再派发
+      // 下一轮）。只在**中止**腿做；成功让渡腿恒不做（进程即将退出，boot 腿接回）。
+      resumeParkedSessions *>
       broadcast(statusFrame("failed", s"hot restart aborted: $reason — this instance keeps serving")) *>
       signal(outcome, Left(HotRestart.HandoverFailure(kind, reason)))
+
+  /**
+   * 中止后唤醒本窗口内已 park 的会话（`AgentCommand.ResumeFromBoundary` —— 从盘上
+   * 干净边界直接续跑的那条既有命令，不注入任何文本）。会话已不在注册表 / 已回到忙态
+   * ⇒ 该条被忽略（幂等：idle 行为对非 idle 消息无副作用）。
+   */
+  private def resumeParkedSessions: IO[Unit] =
+    HotRestart.lastParkOutcome.flatMap { po =>
+      if po.parked.isEmpty then IO.unit
+      else
+        agentRegistry.agentRegistry.get.flatMap { rows =>
+          resumeParkedInPlace(po, rows).flatMap { sids =>
+            if sids.isEmpty then IO.unit
+            else
+              logger.warn(
+                s"[hot-restart] zero-downtime: ${sids.size} parked session(s) resumed in place after the abort " +
+                  s"(${sids.mkString(", ")})"
+              )
+          }
+        }
+    }
+
+  /**
+   * 选出本窗口已 park 且仍在注册表里的会话并逐条发出 [[nebflow.actor.AgentCommand.ResumeFromBoundary]]。
+   * 返回实际发出命令的会话 id（GRR-6b 直接调用它核命令确实投递，不被 IO 包装悬空）。
+   */
+  private[hotrestart] def resumeParkedInPlace(
+    po: ParkOutcome,
+    rows: Map[String, nebflow.actor.AgentRecord]
+  ): IO[List[String]] =
+    val targets = HotRestart.parkedResumeTargets(po, rows)
+    targets
+      .traverse_ { (sid, ref) =>
+        // `IO.defer`：`!` 的构造本身也可能抛（如测试桩的 null ref）——那条会话的失败绝不许
+        // 打断中止腿的尾巴（信号 / 帧 / 占位释放都在它之后）。
+        IO.defer(ref ! nebflow.actor.AgentCommand.ResumeFromBoundary(None))
+          .handleErrorWith(e =>
+            logger.warn(s"[hot-restart] could not resume parked session $sid in place: ${e.getMessage}")
+          )
+      }
+      .as(targets.map(_._1))
 
   private def statusFrame(phase: String, detail: String): Json =
     Json.obj("type" -> "restartStatus".asJson, "phase" -> phase.asJson, "detail" -> detail.asJson)
@@ -715,6 +888,18 @@ final case class QuiesceReport(
         serviceBgTasks.mkString(", ")
     parts.result().mkString("; ")
 end QuiesceReport
+
+/**
+ * 边界让出窗的读数（graceful-restart-resume B2；设计 §4 状态 2–4）。
+ *
+ * **守恒**：`parked ++ unparked` = park 信号广播那一刻的候选全集（活跃 turn ∩ 非
+ * flow 节点，见 `AgentRegistryPort.parkCandidates`），无漏无重——回执与验收仪表读的
+ * 就是这两个字段（`receipt.parked ∪ receipt.unparked`）。
+ */
+final case class ParkOutcome(parked: List[String], unparked: List[String], windowMs: Long):
+
+  /** 全部会话都在窗口内到了工具边界（= 关准入那一刻的唯一条件）。 */
+  def allParked: Boolean = unparked.isEmpty
 
 object HotRestart:
   private val logger = NebflowLogger.forName("nebflow.hotrestart")
@@ -769,7 +954,56 @@ object HotRestart:
    * 复位同一批 Ref（测试串行、每例复位——否则上一个成功例的占位会合并下一例的请求）。
    */
   private[core] def resetForTest: IO[Unit] =
-    drainingRef.set(false) *> inProgressRef.set(false) *> lastCompletedAtRef.set(0L)
+    drainingRef.set(false) *> inProgressRef.set(false) *> lastCompletedAtRef.set(0L) *>
+      parkingRef.set(false) *> parkAcksRef.set(Map.empty) *> lastParkRef.set(ParkOutcome(Nil, Nil, 0L))
+
+  // ===== 边界让出信号面（graceful-restart-resume B2；进程内信号，零持久面）=====
+
+  /**
+   * park 闸（进程内布尔 Ref；`drainingRef` 同款先例——会话执行器在**无编排器引用**
+   * 处（`AgentProcessing` 的工具批边界）读它，故只能放伴随对象全局）。
+   *
+   * **它不是准入闸**：窗口期内工作照常准入；关准入发生在「全部 park 完成 / 窗口
+   * 到期」那一刻（设计 §12-1 的收窄）。也不落盘：park 是否完成由转录直接判读
+   * （`ResumeHandoff.inFlightPlan`），本 Ref 只承载一次让出期的进程内信号。
+   */
+  private[hotrestart] val parkingRef: Ref[IO, Boolean] = Ref.unsafe(false)
+
+  /** 会话侧「我已停在工具批边界」的回报（唯一写点 = `AgentProcessing` 的 park 落点）。 */
+  private val parkAcksRef: Ref[IO, Map[String, Long]] = Ref.unsafe(Map.empty)
+
+  /** 会话在工具批边界自查的读数：true = 门正在让出 ⇒ 停在这里，不派发下一轮。 */
+  def isParking: IO[Boolean] = parkingRef.get
+
+  /** 会话回报「已在工具批边界停住」（编排器随后复读转录确认，不据此直接记账）。 */
+  def noteParked(sessionId: String): IO[Unit] =
+    parkAcksRef.update(_.updated(sessionId, System.currentTimeMillis()))
+
+  /** 已回报到边界的会话 id（编排器 confirm pass 的输入）。 */
+  def parkedAcks: IO[Set[String]] = parkAcksRef.get.map(_.keySet)
+
+  /** 开始一次让出期（先清上一次的回报**再**开闸：会话看到闸开之后的回报绝不被抹掉）。 */
+  private[hotrestart] def beginParking: IO[Unit] = parkAcksRef.set(Map.empty) *> parkingRef.set(true)
+
+  /** 让出期结束（会话边界自查回到零动作）。 */
+  private[hotrestart] def endParking: IO[Unit] = parkingRef.set(false)
+
+  /** 最近一次 park 窗口读数（**中止**腿据此把已停住的会话放回去继续；零持久面）。 */
+  private val lastParkRef: Ref[IO, ParkOutcome] = Ref.unsafe(ParkOutcome(Nil, Nil, 0L))
+
+  private[hotrestart] def noteParkOutcome(po: ParkOutcome): IO[Unit] = lastParkRef.set(po)
+
+  private[hotrestart] def lastParkOutcome: IO[ParkOutcome] = lastParkRef.get
+
+  /**
+   * 中止后该放回去继续的会话（纯函数；spec 直驱）：本窗口 parked ∩ 仍在注册表。
+   * 注册表里已没有它（会话结束/被删）⇒ 不碰。
+   */
+  private[hotrestart] def parkedResumeTargets(
+    po: ParkOutcome,
+    rows: Map[String, nebflow.actor.AgentRecord]
+  ): List[(String, nebflow.actor.ActorRef[nebflow.actor.AgentCommand])] =
+    po.parked.flatMap(sid => rows.get(sid).map(rec => sid -> rec.ref))
 
   // ===== 窄入口的交接结果信号（hotupdate 批 2 G0）=====
 
@@ -816,7 +1050,7 @@ object HotRestart:
     /** 忙且请求为「忙即拒绝」模式。 */
     case Busy(detail: String)
 
-    /** 等待上限到达仍忙（更新场景默认 300s，裁定 7）。 */
+    /** 显式 opt-in 的空闲等待上限到达仍忙（B1 起该上限只来自门内常量，调用方不自带）。 */
     case WaitLimitExceeded(detail: String, timeoutMs: Long)
 
     /** 排空收敛期限到达仍忙（既有 `drainDeadlineMs`）。 */
@@ -856,7 +1090,9 @@ object HotRestart:
     /** 第四档：版本核对期限。 */
     healthT4VersionMatchMs: Long = 5000L,
     /** 自检轮询间隔。 */
-    healthPollMs: Long = 250L
+    healthPollMs: Long = 250L,
+    /** 边界让出窗的确认轮询间隔（B2；窗口通常 3s ⇒ 每 100ms 复读一次足够密）。 */
+    parkPollMs: Long = 100L
   )
 
   object Timing:
@@ -1105,16 +1341,24 @@ enum RestartMode:
   /** 忙 → 拒绝并回报五域明细。 */
   case RejectIfBusy
 
-  /** 忙 → 排队等空闲（draining 不置位，每轮重判），上限 timeoutMs。 */
+  /**
+   * 忙 → 排队等空闲（draining 不置位，每轮重判），上限 timeoutMs。
+   *
+   * graceful-restart-resume B1 起：**只剩显式 opt-in 一条可达路**——`Intent.Manual(waitIdle =
+   * true)` 经 [[GracefulRestart.modeFor]] 派生，上限 = 门内常量；任何调用方不得再自带
+   * 时长（作者裁定 2026-12-14 23:53 第 ② 项：保留为 opt-in，默认永不使用）。
+   */
   case WaitIdle(timeoutMs: Long)
 
   /**
    * 直接重启（热重启恢复批 2026-11-30）：不等 F1–F4 在飞工作终局——在飞会话由恢复
    * 面接管（root：转录末轮悬挂工具调用判定 + RootSessionRevival 复活；delegate：
    * DelegateRevival StandbyEvidence；新包：HotRestartIntent 后继包闸），新实例起来
-   * 即续跑。唯 F5 硬拦：BgTaskRegistry 的等待型 ∪ persistent 服务型任务不可跨进程
-   * 接管（等待/取消/结果腿全失）——准入处与 spawn 前各查一次、列名拒绝。跳过
-   * draining 收敛环与 15s 观察窗（`begin(settle=false)`）——准入不关闭，重启窗口
-   * 缩到秒级。
+   * 即续跑。跳过 draining 收敛环与 15s 观察窗（`begin(settle=false)`）——准入不关闭，
+   * 重启窗口缩到秒级。
+   *
+   * B4（作者裁定 ①）：F5 硬拦已删除——后台任务/长命令允许被重启截断，改为记账
+   * （切换前 `bg-tasks-inflight.json`）+ 通报 + 面板 `interrupted-by-restart`；远端任务
+   * 后继按 `jobId + deviceName` 重挂输出腿（对端已结束标 broken）。
    */
   case RestartNow
