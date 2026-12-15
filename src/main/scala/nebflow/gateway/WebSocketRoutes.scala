@@ -4975,8 +4975,7 @@ class WebSocketRoutes(
                             None,
                             None,
                             Option.when(thinking.nonEmpty)(thinking),
-                            System.currentTimeMillis(),
-                            isRoot = hc.get[Boolean]("isRoot").toOption
+                            System.currentTimeMillis()
                           )
                       )
                     )
@@ -5011,8 +5010,7 @@ class WebSocketRoutes(
                           None,
                           None,
                           Option.when(thinking.nonEmpty)(thinking),
-                          System.currentTimeMillis(),
-                          isRoot = hc.get[Boolean]("isRoot").toOption
+                          System.currentTimeMillis()
                         )
                     )
                   )
@@ -5059,8 +5057,7 @@ class WebSocketRoutes(
                                 model,
                                 thinkingOpt,
                                 System.currentTimeMillis(),
-                                terminal = Some(true),
-                                isRoot = hc.get[Boolean]("isRoot").toOption
+                                terminal = Some(true)
                               )
                           )
                         )

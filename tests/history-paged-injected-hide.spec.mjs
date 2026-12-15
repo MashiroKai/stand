@@ -75,8 +75,8 @@ function buildPage(offset) {
           text: `[delegate 完工] 第 ${idx} 条注入事件正文`, timestamp: ts });
         break;
       case 2:
-        // 正式报告行（`<report>` 块在场 ⇒ 常显面），与「过程性文本」档区分开
-        rows.push({ type: 'ai', text: `<report>助手报告 #${idx}：正式交付正文。</report>`, timestamp: ts });
+        // 助手文本行（retire-report-block PR B：原文直通，始终可见）
+        rows.push({ type: 'ai', text: `助手报告 #${idx}：正式交付正文。`, timestamp: ts });
         break;
       case 3:
         rows.push({ type: 'user', injected: true, source: 'background', eventType: 'completed',
@@ -97,7 +97,7 @@ function buildPage(offset) {
 }
 
 function expectedCounts(pages) {
-  const acc = { userText: 0, aiReport: 0, media: 0, genericInjected: 0, schedule: 0, total: 0 };
+  const acc = { userText: 0, aiReport: 0, media: 0, genericInjected: 0, schedule: 0, total: 0 }; // aiReport = 助手文本行计数
   for (const off of pages) {
     for (let i = 0; i < PAGE_ROWS; i++) {
       acc.total++;
@@ -190,6 +190,7 @@ async function main() {
           ws.send(JSON.stringify({
             type: 'historyPage', sessionId: SID, messages: buildPage(offset),
             hasMore, offset, total: TOTAL_PAGES * PAGE_ROWS,
+            requestId: m.requestId,
           }));
         }, 150);
       }
@@ -234,11 +235,8 @@ async function main() {
     const scheduleRows = [...new Set(allInjected.filter(b => b.classList.contains('schedule-card')).map(rowOf).filter(Boolean))];
     const uniq = (arr) => [...new Set(arr)];
     const userTextRows = uniq([...chat.querySelectorAll('.bubble.user:not(.injected)')].map(rowOf).filter(Boolean));
-    // 助手正式报告行（`<report>` 块已过摘除面）与纯过程文本行分开计数。
-    // 注意：report 面同一行内有两枚 .bubble.ai（nf-main-original / nf-main-filtered）
-    // ⇒ 必须按行去重，否则重复计数。
-    const aiAll = uniq([...chat.querySelectorAll('.bubble.ai')].map(rowOf).filter(Boolean));
-    const aiReportRows = aiAll.filter(r => !r.classList.contains('nf-main-no-report'));
+    // 助手文本行：retire-report-block PR B 后每行只有一枚 .bubble.ai（按行去重）。
+    const aiTextRows = uniq([...chat.querySelectorAll('.bubble.ai')].filter(b => !b.closest('.thinking-row')).map(rowOf).filter(Boolean));
     const mediaRows = rows.filter(r => /user-media|pop-row|media-row/.test(r.className) || r.querySelector('.nf-media, .pop-grid, .att-card'));
     const pages = [...chat.querySelectorAll('.history-page')].map(c => {
       const kids = [...c.children];
@@ -263,8 +261,7 @@ async function main() {
       genericInjected: { total: genericRows.length, visible: genericRows.filter(vis).length },
       schedule: { total: scheduleRows.length, visible: scheduleRows.filter(vis).length },
       userText: { total: userTextRows.length, visible: userTextRows.filter(vis).length },
-      aiReport: { total: aiReportRows.length, visible: aiReportRows.filter(vis).length },
-      aiProcess: { total: aiAll.length - aiReportRows.length, visible: aiAll.filter(r => !aiReportRows.includes(r)).filter(vis).length },
+      aiText: { total: aiTextRows.length, visible: aiTextRows.filter(vis).length },
       media: { total: mediaRows.length, visible: mediaRows.filter(vis).length },
       visibleInjectedTexts: genericRows.filter(vis).map(r => (r.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 42)),
       pages,
@@ -316,11 +313,11 @@ async function main() {
     `total=${state0.genericInjected.total} visible=${state0.genericInjected.visible}`);
   ok('H2a 初载用户/助手/附件/定时卡齐且可见',
     state0.userText.visible === state0.userText.total &&
-    state0.aiReport.visible === state0.aiReport.total &&
+    state0.aiText.visible === state0.aiText.total &&
     state0.media.visible === state0.media.total &&
     state0.schedule.visible === state0.schedule.total &&
     state0.userText.total > 0,
-    JSON.stringify({ u: state0.userText, a: state0.aiReport, m: state0.media, s: state0.schedule }));
+    JSON.stringify({ u: state0.userText, a: state0.aiText, m: state0.media, s: state0.schedule }));
 
   // ── 实时注入帧 ────────────────────────────────────────────────────────────
   liveWs.send(JSON.stringify({ type: 'user', sessionId: SID, injected: true, source: 'delegate',
@@ -390,8 +387,8 @@ async function main() {
   // H2：未误吞正常消息
   ok('H2b 用户文本齐且可见', statePaginated.userText.visible === expect.userText,
     `visible=${statePaginated.userText.visible} expect=${expect.userText}`);
-  ok('H2c 助手正式报告行齐且可见', statePaginated.aiReport.visible === expect.aiReport,
-    `visible=${statePaginated.aiReport.visible} expect=${expect.aiReport}`);
+  ok('H2c 助手文本行齐且可见', statePaginated.aiText.visible === expect.aiReport,
+    `visible=${statePaginated.aiText.visible} expect=${expect.aiReport}`);
   ok('H2d 附件媒体行齐且可见', statePaginated.media.visible === expect.media,
     `visible=${statePaginated.media.visible} expect=${expect.media}`);
   ok('H2e 定时任务卡（常显操作性卡片）未被误吞', statePaginated.schedule.visible === expect.schedule,

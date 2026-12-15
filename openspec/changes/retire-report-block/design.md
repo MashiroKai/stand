@@ -67,7 +67,7 @@ An executor may not end its turn while its own background work is still in fligh
 
 **Layer 3 — engine hold (existing, unchanged, safety net).** `Completed` is not released while `BgTaskRegistry.waitingFor` is non-empty (`nebflow.bgGate.completionHold`): the parent never sees a false completion; when the set drains the executor is woken and must `Finish`. This is what catches a model that ignores every reminder.
 
-Scope (ruling 2026-12-14 21:36): the rule applies to executors only. Root and temp sessions keep "end the turn, get woken" — a human is watching and the wake is visible. The Bash tool description's "end your turn for the completion notification instead" becomes tier-aware (executors read "wait with `background_job_id` + `timeout`"), and the executor prompts get an `ExecutorWaitingRule` instead of the `NoSleepPollRule` sentence "then END YOUR TURN immediately".
+Scope (ruling 2026-12-14 21:36; author ruling 2026-12-15 07:18 PR-B item 2): the rule applies to executors only. Root and temp sessions keep "end the turn, get woken" — a human is watching and the wake is visible. That sentence lives only in the Bash tool description (tier-aware: executors read "wait with `background_job_id` + `timeout`"); `NoSleepPollRule` is **deleted** in PR B (not injected into root / temp, no reverse injection). The executor prompts quote `ExecutorWaitingRule`.
 
 ## 5. User-facing face: no filter
 
@@ -105,7 +105,7 @@ Why startup-time rather than a CLI: four devices carry their own data roots; a C
 - Delete `PromptCatalog.Shared.OutputBlockRule` and `nebflow.shared.Defaults.OutputBlockRule`; remove the seven injections: `PromptSections` order-375 (root) and order-374 (temp), `AskContextAssembler.promptFor`, `AskGitVizPrompt.build`, `DelegateTool.assembleBrief` (`outputRuleBlock`), `NodeEngineContract.protocolFootnoteFor`, `BlockingSubagent.promptWithRule` / `promptWithWorkerRule`.
 - `Defaults.FinishRule` (one constant, quoted verbatim at three sites): "End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (Mail, an approval, an engine restart)."
 - `Defaults.ExecutorWaitingRule` replaces the executor copy of `NoSleepPollRule`: "Start long work with `run_in_background: true`, then wait inside the turn with `background_job_id` + `timeout` (bgwait). Never end the turn while a job is still running; never `sleep` or poll."
-- Sites: `DelegateTool.BriefReportLine` (new wording) + `DelegateTool.assembleBrief` layout, `PromptCatalog.Roles.NebflowDelegatePrompt` "Finish and waiting", the node footnote (`NodeEngineContract.protocolFootnoteFor` — **deviation (implemented):** `NebflowNodePrompt` no longer exists in the tree, only comment/checker literals mention it; node terminal semantics ride the footnote constant), the subagent first-message wrapper (`BlockingSubagent.promptWithRule` / `promptWithWorkerRule`); the Bash tool description gets a tier-aware waiting sentence. `NoSleepPollRule` is left in place unchanged as the root / temp wording (ruling 6) — after this PR it has no production injection site on the executor faces; whether it should host the root / temp section is a PR-B decision (§10 item 2).
+- Sites: `DelegateTool.BriefReportLine` (new wording) + `DelegateTool.assembleBrief` layout, `PromptCatalog.Roles.NebflowDelegatePrompt` "Finish and waiting", the node footnote (`NodeEngineContract.protocolFootnoteFor` — **deviation (implemented):** `NebflowNodePrompt` no longer exists in the tree, only comment/checker literals mention it; node terminal semantics ride the footnote constant), the subagent first-message wrapper (`BlockingSubagent.promptWithRule` / `promptWithWorkerRule`); the Bash tool description gets a tier-aware waiting sentence. `NoSleepPollRule` is **deleted** in PR B (author ruling 2026-12-15 07:18): the constant and every remaining reference disappear; no root / temp section is injected in its place — root / temp "end the turn, get woken" is carried only by the tier-aware Bash tool description sentence (§4, §14 item 3).
 - The `Finish` tool description carries the full field contract (tool descriptions are the usage contract in this repo).
 - Nebula root `## Voice` edits per §5; "write the full derivation inside the `<report>` block" ⇒ "write the full derivation in your reply".
 - Test pins: `SleepPollStartupRuleSpec` (background faces carry `FinishRule` + `ExecutorWaitingRule`, never `OutputBlockRule` / the end-your-turn sentence), `NebulaPromptOutputStyleGateRetiredSpec` / `PromptSectionsSpec` (no report section on any face), `scripts/check-prompt-single-source.mjs` / `check-ack-phrases.mjs` updated.
@@ -160,5 +160,55 @@ a **correction to the design**, not a workaround around it (author instruction: 
    to become 4-argument: 7 sites in `src/main/scala`, 1 in tests. Mechanical, compile-forced.
 5. **Open consequence: `NoSleepPollRule` has no production consumer left.** Its three
    consumers (delegate brief / node footnote / subagent wrapper) now quote
-   `ExecutorWaitingRule`. It is retained verbatim as the root / temp wording (ruling 6) —
-   PR B (B8) decides whether the root / temp sections quote it or it goes away.
+   `ExecutorWaitingRule`. **Closed in PR B** (author ruling 2026-12-15 07:18): the
+   constant and its residual references were deleted outright — root / temp get no
+   replacement section (§14 item 3).
+
+## 14. Implementation deviations and decisions (recorded by PR B, 2026-12-15)
+
+1. **`_maskCodeFences` retained in `utils.js`.** The design listed it among the deletions,
+   but it is still the single implementation of the unknown-tag defence (an unknown tag
+   name containing an inline-code backtick must not be swallowed by `mdSanitize` /
+   preview text). It is no longer report-related — no report branch calls it — and the
+   retirement pins assert that the report pass (`RE_OUTPUT_PAIR`,
+   `extractOutputInner`, `_outputTagsBalanced*`) is gone while this helper stays.
+2. **Ack phrase pool retired.** `durationBadges.js` chose its ack pool keyed on
+   `hasOutputBlock` (`pickAckPhrase` / locale `ack.*` keys). With `outputTag.js` gone
+   there is only one pool: the thinking phrases (`pickThinkingPhrase`, seeded through
+   `pickFromPool`). `pickTurnPhrase` remains as the single call-site entry and delegates
+   to `pickThinkingPhrase`; `scripts/check-ack-phrases.mjs` is now a retirement pin
+   (no `ack.*` keys, no `outputTag.js` / `hasOutputBlock` references).
+3. **`NoSleepPollRule` deleted, not injected** (author ruling 2026-12-15 07:18 item 2).
+   The constant, `Defaults` forwarder, `PromptSections` root-375 / temp-374 sections and
+   the ask injections are gone. Root / temp "end the turn, get woken" is carried only by
+   the tier-aware Bash tool description sentence — design §4 / §9 were corrected
+   accordingly (the earlier "root / temp keep `NoSleepPollRule`" wording was inaccurate).
+4. **`ReportBlockMigration` placement and storage.** `nebflow/core/migration/ReportBlockMigration.scala`,
+   run once at startup. Marker `dataRoot/.migrations/report-block-retired.json`; backups
+   under `dataRoot/.migrations/report-block-retired/backup/` (one copy per touched
+   file); atomic temp+rename writes; fence-aware removal (fenced code, `>` blockquote
+   lines and inline code spans are content and stay). Sources: engine transcript store
+   plus `sessions/*.ui.json`; a half-open marker (open without close) is removed to end
+   of text; second run reports `AlreadyMigrated` with zero rewrites.
+5. **Locale copy for the second display toggle.** `settings.mainNonReport` /
+   `settings.mainNonReportHint` keep their existing keys; the wording is corrected to the
+   process-row meaning (zh-CN `过程行` / `显示工具调用、思考过程与后台等待行`; en
+   `Process rows` / `Show tool calls, thinking and background-wait rows`), since the
+   report-face wording describes a concept that no longer exists.
+6. **`MailboxDrain.IdleInjection` two-state** was not required by B1–B10; left as a
+   follow-up item (留待后续).
+7. **Completed 4-arg matches / `ToolsComplete` arm length** — mechanical consistency
+   from PR A (§13 item 4) stayed in place; `compile` / `Test/compile` are green.
+8. **Live e2e scripts** for the two author hard-verification scenarios:
+   `scripts/e2e-executor-inflight-reminder.mjs` (AF-SCN-006) and
+   `scripts/e2e-executor-no-finish.mjs` (AF-SCN-007), isolated home + stub model,
+   same facilities as `scripts/e2e-finish-terminal.mjs`. Readings are listed in the
+   PR B report and mapped into `trace.json`.
+9. **Test inventory changes.** Deleted `tests/output-tag.spec.mjs`,
+   `tests/report-tier-face.spec.mjs`, `tests/zero-report-visibility.spec.mjs`,
+   `tests/reply-empty-face.spec.mjs`, `tests/footer-empty-turn.spec.mjs`,
+   `scripts/test-output-block.mjs`, `scripts/tests/chat-empty-output-footer.test.mjs`;
+   the report-face specs that used the toolbar / turn / zero-block faces were rewritten
+   as retirement pins (verbatim text, first-line quote excerpt, whole-text copy);
+   `tests/temp-real-shape-three-legs.spec.mjs` was restored as a trimmed spec covering
+   only its still-live in-flight thinking row regression.

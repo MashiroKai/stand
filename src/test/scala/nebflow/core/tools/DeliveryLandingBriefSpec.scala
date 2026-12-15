@@ -13,8 +13,8 @@ import nebflow.shared.Defaults
  * 钉三件事：
  *  1. 单源：`Defaults.DeliveryLandingLine` 逐字等于
  *     `PromptCatalog.Shared.DeliveryLandingLine`（文字面零散落）；
- *  2. delegate brief（[[DelegateTool.assembleBrief]]）携带该行，且位于 report 行
- *     之后、等待纪律铁律之前（首屏即见）；
+ *  2. delegate brief（[[DelegateTool.assembleBrief]]）携带该行，且位于 `[finish]`
+ *     行与 Finish / Waiting 规则之后、plugin 行与 task 之前；
  *  3. 节点脚注（`NodeEngine.protocolFootnoteFor`）同源携带，且既有
  *     `endsWith(ProtocolFootnote)` 身份断言零波及。
  *
@@ -38,7 +38,7 @@ class DeliveryLandingBriefSpec extends FunSuite:
     assert(line.contains("[artifacts]"), s"scan prefix required: $line")
   }
 
-  test("delegate brief 装配：落点行在 report 行之后、等待纪律铁律之前") {
+  test("delegate brief 装配：落点行在 [finish] 行与 Finish/Waiting 规则之后、plugin 行与 task 之前") {
     val brief = DelegateTool.assembleBrief(
       workspaceLine = "[workspace] /tmp/ws",
       bindingLine = Some("[branch] delegate/delegate-x from main"),
@@ -46,11 +46,17 @@ class DeliveryLandingBriefSpec extends FunSuite:
       injectedBlock = ""
     )
     assert(brief.contains(line), s"delegate brief must carry the landing line: $brief")
-    val reportAt = brief.indexOf("[report]")
+    val finishLineAt = brief.indexOf("[finish]")
+    val finishRuleAt = brief.indexOf("Finish (your terminal call)")
+    val waitingRuleAt = brief.indexOf("Waiting (executor)")
     val landAt = brief.indexOf("[artifacts]")
-    val ruleAt = brief.indexOf("Waiting discipline")
+    val pluginAt = brief.indexOf("[plugin discovery]")
     val taskAt = brief.indexOf("Harden the bind flow.")
-    assert(reportAt >= 0 && landAt > reportAt && landAt < ruleAt && ruleAt < taskAt, s"section order: $brief")
+    assert(
+      finishLineAt >= 0 && finishRuleAt > finishLineAt && waitingRuleAt > finishRuleAt &&
+        landAt > waitingRuleAt && pluginAt > landAt && taskAt > pluginAt,
+      s"section order: $brief"
+    )
   }
 
   test("节点脚注同源注入：携带落点行，endsWith(ProtocolFootnote) 身份保持") {

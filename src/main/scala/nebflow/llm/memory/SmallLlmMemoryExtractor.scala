@@ -20,7 +20,7 @@ import scala.concurrent.duration.*
  * 阶段二压缩边界小 LLM 提炼管线（设计件 §2.5「先翻记忆，再改写与补充」+ 审核意见 7/8/9）。
  *
  * 特性：
- *   1. 输入经 `VisibleMessageFilter` 硬过滤（仅 `user` + `<report>` 块 + 凭据脱敏 + 只读信封）。
+ *   1. 输入经 `VisibleMessageFilter` 硬过滤（仅 `user` + `assistant` 原文 + 凭据脱敏 + 只读信封）。
  *   2. 窗口级幂等键 `windowKey`，已提交窗口直接跳过。
  *   3. 工具循环：最多 3 轮 `MemoryLookup` 回灌旧条目 + 1 次 `MemoryCommit`（Gate ① 失败最多重试 1 次）。
  *   4. Fail-closed：校验不通过写 `extraction-failures.jsonl` 留痕；小 LLM 异常或超时静默降级，绝不阻断主会话压缩。
@@ -338,7 +338,7 @@ object SmallLlmMemoryExtractor:
       ).asJson
     }
     s"""You are a structured memory extractor running at a compaction boundary.
-       |Read ONLY the filtered user messages and assistant <report> blocks below.
+       |Read ONLY the filtered user messages and assistant messages below.
        |Workflow:
        |1. First extract clues (taskIds, project names, decision keywords) and call `MemoryLookup` (up to $MaxLookupRounds rounds) to inspect existing facts and avoid duplicates.
        |2. Then call `MemoryCommit` ONCE with:

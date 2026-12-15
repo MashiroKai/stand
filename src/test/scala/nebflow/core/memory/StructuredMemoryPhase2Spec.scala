@@ -21,7 +21,7 @@ class StructuredMemoryPhase2Spec extends FunSuite:
   override def afterEach(context: AfterEach): Unit =
     if tmpRoot != null && os.exists(tmpRoot) then os.remove.all(tmpRoot)
 
-  test("VisibleMessageFilter keeps user + <report> blocks, strips <system-reminder>, redacts credentials"):
+  test("VisibleMessageFilter keeps user + assistant text verbatim, strips <system-reminder>, redacts credentials"):
     val msgs = List(
       Message(MessageRole.System, Left("system prompt"), timestamp = T0),
       Message(
@@ -44,7 +44,7 @@ class StructuredMemoryPhase2Spec extends FunSuite:
             ContentBlock.Thinking("hidden reasoning"),
             ContentBlock.ToolUse("t1", "Bash", JsonObject.empty),
             ContentBlock.Text(
-              "draft noise outside report\n<report>Task #3988 phase moved to design-review.</report>\nmore draft"
+              "Task #3988 phase moved to design-review."
             )
           )
         ),

@@ -523,8 +523,8 @@ private[project] object NodeEngineContract:
    * 查询行（[[Defaults.PluginDiscoveryLine]]）——节点会话有 Bash，可自主查目录；
    * 仍前缀注入位形（endsWith 断言零波及）。
    *
-   * retire-report-block PR A（作者裁定 2026-12-14）：output 块纪律行（原
-   * [[Defaults.OutputBlockRule]]）**从本面删除**——节点执行面不再产出 `<report>` 块；
+   * retire-report-block PR A / PR B（作者裁定 2026-12-14）：原 `<report>` 块纪律行已随
+   * PR B 删除常量而绝迹——节点执行面不再产出 `<report>` 块；
    * 同缝改注入执行面等待纪律（[[Defaults.ExecutorWaitingRule]]）与终态契约
    * （[[Defaults.FinishRule]]）。仍前缀注入位形（endsWith 断言零波及）。
    *

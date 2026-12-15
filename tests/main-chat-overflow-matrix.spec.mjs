@@ -41,7 +41,7 @@ for (const [kind, message] of items) for (const width of [375, 390, 430, 1280]) 
         expect(widths[0]).toBeLessThanOrEqual(widths[1]);
         return;
       }
-      const selectors = { table: 'table', code: 'pre', mermaid: '.nf-mermaid', link: 'a', 'long-text': '.bubble.ai.nf-main-original', image: 'img', file: '.file-card', reference: '.msg-quote-att-file', tool: '.tool-card .body', thinking: '.thinking-content', ask: '.option-box', system: '.notice-card', schedule: '.schedule-card' };
+      const selectors = { table: 'table', code: 'pre', mermaid: '.nf-mermaid', link: 'a', 'long-text': '.bubble.ai', image: 'img', file: '.file-card', reference: '.msg-quote-att-file', tool: '.tool-card .body', thinking: '.thinking-content', ask: '.option-box', system: '.notice-card', schedule: '.schedule-card' };
       await expect(s.page.locator('#chat').locator(selectors[kind]).first()).toBeVisible();
       if (kind === 'table') {
         const table = s.page.locator('#chat table').first();

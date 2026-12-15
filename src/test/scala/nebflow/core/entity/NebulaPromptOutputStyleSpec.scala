@@ -11,7 +11,8 @@ import munit.FunSuite
  *  - 删除说话人身份分档（不再有 terse/detailed 两档、不再有 `{{voice_tiers}}` 装配层）；
  *  - 提示词改动范围内**零作者个人信息**（不出现名字、画像库路径、「the author」式指称）。
  * 本 spec 的断言同步翻转为上面三条的机械形态，并保留未被裁定的既有钉子（Card/Pop 指针、
- * 停教态、缩进撤回、`<report>` 红线）。
+ * 停教态、缩进撤回）。retire-report-block PR B 起 `<report>` 块纪律已退役（块内/块外
+ * 之别不再存在），原「report 红线」翻转为「不再教 report 块 + 可视化建议行」。
  *
  * 断言面 = `entry("Nebula")` 公开读路（与 [[NebulaPromptOutputStyleGateRetiredSpec]] /
  * [[SleepPollStartupRuleSpec]] 同一单点）——不是读源文件文本：断言必须证明**加载路径上
@@ -59,13 +60,14 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
   // 2026-12-12 补充裁定：按问题类型分流
   // ============================================================
 
-  test("分析/解释/教学型问题：推导就是交付物，写全且写进 <report> 块内"):
+  test("分析/解释/教学型问题：推导就是交付物，写全且直接写进回复"):
     val v = voiceSection(nebulaPrompt)
     assert(v.contains("Conclusion first"), "结论先行仍在")
     assert(v.contains("the reasoning IS the deliverable"), "推导即交付物")
     assert(v.contains("For explain/analyze/teach questions"), "问题类型被点名")
     assert(v.contains("为什么") && v.contains("帮我分析") && v.contains("怎么做"), "三个中文判据样例在位")
-    assert(v.contains("write the full derivation inside the `<report>` block"), "推导写进 report 块内")
+    assert(v.contains("write the full derivation in your reply"), "推导写进回复（PR B：块机制退役，原文直通）")
+    assert(!v.contains("<report>"), "不再教 report 块")
     assert(v.contains("premises, trade-offs, and why the rejected options were rejected"), "推导要含前提/权衡/否决理由")
     assert(v.contains("Never amputate the reasoning to look brief"), "反「砍过程求短」")
     assert(v.contains("never pad to look thorough"), "反「凑篇幅求全」")
@@ -102,22 +104,17 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
     assert(v.contains("colour only for a real escalation"), "颜色仅真升级")
     assert(!v.toLowerCase.contains("must use colour"), "不存在「必须用颜色」的措辞")
 
-  test("过程折叠：仅在渲染它的面折叠；纯文本渠道要么不出现，要么并入正文"):
+  test("可视化是建议不是门：uicard / Card / mermaid / GFM 表格 / Pop 行在位，过程折叠 /details 行退役"):
     val v = voiceSection(nebulaPrompt)
-    assert(v.contains("<details><summary>过程</summary>...</details>"), "折叠块形态在位")
-    assert(v.contains("at the bottom"), "位置在底部")
-    assert(v.contains("only on surfaces that render it"), "只在会渲染它的面上折")
-    assert(v.contains("either stays out (task reports) or joins the report body"), "纯文本渠道的两种归宿")
-    val processLines = v.linesIterator
-      .filter(l => l.toLowerCase.contains("details") || l.toLowerCase.contains("process detail"))
-      .toList
-    assert(processLines.nonEmpty, "过程规则可定位")
-    List("every message", "always fold", "must always", "每条消息").foreach { phrase =>
-      assert(
-        !processLines.exists(_.toLowerCase.contains(phrase)),
-        s"过程规则上不得挂普遍强制（found '$phrase'）: ${processLines.mkString(" | ")}"
-      )
-    }
+    assert(v.contains("Visualization is advice, not a gate"), "可视化建议行在位")
+    assert(v.contains("uicard") && v.contains("Card") && v.contains("mermaid"), "可视化形态被点名")
+    assert(v.contains("GFM tables") && v.contains("Pop"), "表格与文件交付形态被点名")
+    assert(
+      v.contains("Adjust length and tone to the user's communication-style answers in `~/.stand/User.md`"),
+      "User.md 调整句保留"
+    )
+    assert(!v.contains("<details>"), "过程折叠 <details> 行退役")
+    assert(!v.contains("wrap everything"), "「全部裹进 report 块」bullet 退役")
 
   // ============================================================
   // 2026-12-12 补充裁定：零作者个人信息 + 无说话人分档残留
@@ -143,7 +140,7 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
     assert(!nebulaPrompt.contains("{{agent_display_name}}"), "显示名占位仍按原装配面渲染")
 
   // ============================================================
-  // 保留的既有钉子：缩进撤回 / Card 指针 / report 红线
+  // 保留的既有钉子：缩进撤回 / Card 指针 / report 块退役
   // ============================================================
 
   test("缩进：层级缩进规则已撤回（撤回批 2026-11-05 16:43 作者令「你发的消息不加缩进功能」）"):
@@ -161,11 +158,12 @@ class NebulaPromptOutputStyleSpec extends FunSuite:
       assert(!v.toLowerCase.contains(phrase.toLowerCase), s"no reverse rule may replace it ('$phrase')")
     )
 
-  test("report 红线：块闸教条与「零块允许」原样保留"):
+  test("report 块退役红线：根提示词零 report 块教条，零块/全文回退面已删"):
     val p = nebulaPrompt
-    assert(p.contains("paired `<report>...</report>` tags"), "块闸教条仍在")
-    assert(p.contains("Zero blocks is allowed"), "零块允许（闸的语义）原样")
-    assert(p.contains("agent-to-agent handoffs remain complete"), "agent 间交接不受影响")
+    assert(!p.contains("<report>"), "块闸教条已删")
+    assert(!p.contains("Zero blocks is allowed"), "零块语义随块机制一并退役")
+    assert(!p.contains("ONLY content wrapped in"), "「只有块内可见」的纪律文本不存在")
+    assert(p.contains("Visualization is advice, not a gate"), "替代的 Voice 行在位")
 
   test("Card 指针已同步为 2026-12-09 全会话恢复口径（Card = 演示，Pop = 交付）"):
     val p = nebulaPrompt

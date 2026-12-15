@@ -190,7 +190,7 @@ async function openPage(browser, opts = {}) {
 async function waitRows(page) {
   // 主会话「只看 report」显示档（作者设置，缺省=关）会把不含 report 的 ai 行 display:none；
   // 本闸要量正文与命中区，故打开显示（等价于把该开关置 '1'，不动别的东西）。
-  await page.evaluate(() => { try { document.documentElement.classList.remove('nf-hide-main-non-report'); } catch { /* 无 DOM */ } });
+  await page.evaluate(() => { try { document.documentElement.classList.remove('nf-hide-main-process'); } catch { /* 无 DOM */ } });
   await page.waitForFunction(() => document.querySelectorAll('#chat .row').length >= 1, null, { timeout: 20000 }).catch(() => {});
   // markdown 升级批两相渲染（先 textContent 后 innerHTML）：等正文落定再动选区。
   await page.waitForFunction(() => {

@@ -1329,7 +1329,6 @@ onMessage('textDelta', (msg, view) => {
   if (sid) {
     state.sessionTexts[sid] = (state.sessionTexts[sid] || '') + msg.delta;
     // 追加批（2026-11-22）：缓冲身份 = 帧上服务端戳（`=== true` 才是 root；缺戳 ⇒ false，不猜）。
-    state.sessionTextIdentity[sid] = msg.isRoot === true;
   }
   resetStreamTimeout(sid);
   state.lastStreamActivity = Date.now();
@@ -1340,7 +1339,7 @@ onMessage('textDelta', (msg, view) => {
     // Finish thinking bubble before first text delta
     if (activeView.stream.currentThinkingBubble) finishThinking();
     // B2 (RC-2): hand the frame's identity (round, block) to the renderer.
-    appendAiText(msg.delta, { round: msg.round, block: msg.block, isRoot: msg.isRoot });
+    appendAiText(msg.delta, { round: msg.round, block: msg.block });
     // 正文流式预览（stream-visible 批 2026-12-14）：主窗正文受 report 纪律与缓冲
     // 契约闸住，段末才整段落地；把最新一段正文同步到工作线单行，过程面从首个
     // delta 起就有可见动静（工作线无法被「过程不可见」开关压掉，见 chat.css
@@ -1384,7 +1383,7 @@ onMessage('textDone', (msg, view) => {
     // (must reset between turns to avoid cross-turn concatenation).
     const thinkingText = state.sessionThinkingBuffers[sid] || '';
     saveMsg({type: 'ai', text: state.sessionTexts[sid], thinking: thinkingText || undefined}, sid);
-    state.pendingRestore[sid] = { text: state.sessionTexts[sid], thinking: thinkingText || undefined, isRoot: state.sessionTextIdentity[sid] === true };
+    state.pendingRestore[sid] = { text: state.sessionTexts[sid], thinking: thinkingText || undefined };
     delete state.sessionTexts[sid];
     if (state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
   }
@@ -1704,7 +1703,7 @@ onMessage('done', (msg, view) => {
         saveMsg({type: 'ai', text, thinking: thinkingText || undefined, durationMs, model: msg.model, terminal: true}, msg.sessionId);
         // pendingRestore only contains the LAST round's data (not concatenated across rounds),
         // so dedup against backend history (last Ai message) works correctly.
-        state.pendingRestore[msg.sessionId] = { text, thinking: thinkingText || undefined, durationMs, model: msg.model, isRoot: state.sessionTextIdentity[msg.sessionId] === true };
+        state.pendingRestore[msg.sessionId] = { text, thinking: thinkingText || undefined, durationMs, model: msg.model };
       }
       delete state.sessionTexts[msg.sessionId];
       delete state.sessionThinkingBuffers[msg.sessionId];

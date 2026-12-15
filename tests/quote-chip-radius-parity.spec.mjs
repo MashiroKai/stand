@@ -78,7 +78,7 @@ async function singleSourceRadius(page) {
 
 test('四窗引用牌圆角相等：bot == 好友 == 群 == 设备 == .msg-quote-block 单源', async ({ page }) => {
   // ── ① bot 窗（主会话真 #chat；ref 附件腿 = 生产引用信封同形状）──
-  await bootChat(page, { history: [{ type: 'ai', text: '<report>\n钉子种子行。\n</report>' }] });
+  await bootChat(page, { history: [{ type: 'ai', text: '\n钉子种子行。\n' }] });
   await page.evaluate(async () => {
     const chatMod = await import('/js/chat.js');
     chatMod.renderUserBubble('这是一条带引用的回复。', [{

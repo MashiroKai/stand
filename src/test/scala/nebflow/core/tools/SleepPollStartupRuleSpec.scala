@@ -11,7 +11,7 @@ import nebflow.shared.{Defaults, PathUtil}
  * **等待纪律**换成执行面专用的一份：后台活在飞时**不准结束回合**，回合内用
  * `background_job_id` + `timeout`（bgwait）有界等待，收口靠显式 `Finish` 工具
  * （作者裁定 2026-12-14 21:24 ②③）。`<report>` 块纪律行
- * （[[Defaults.OutputBlockRule]]）从这三面**整体撤除**——收口不再靠包裹标签。
+ * 已随 retire-report-block PR B 整个删除——收口不再靠包裹标签。
  *
  * 单源纪律：[[Defaults.FinishRule]] / [[Defaults.ExecutorWaitingRule]] /
  * [[Defaults.PluginDiscoveryLine]] 三段文本只在 `PromptCatalog` 里有一份，
@@ -24,7 +24,6 @@ class SleepPollStartupRuleSpec extends FunSuite:
 
   private val finishRule = Defaults.FinishRule
   private val waitRule = Defaults.ExecutorWaitingRule
-  private val sleepRule = Defaults.NoSleepPollRule
 
   private def renderedBrief: String =
     DelegateTool.assembleBrief("[workspace] /tmp/ws", None, "Do the thing.", "")
@@ -59,12 +58,11 @@ class SleepPollStartupRuleSpec extends FunSuite:
     assert(waitRule.length < 600, s"compact: ${waitRule.length} chars")
   }
 
-  test("A15 NoSleepPollRule 保留为 root / temp 的说法（本次不注入执行面，文本不动）") {
-    assert(sleepRule.contains("NEVER wait with `sleep` or polling loops"), sleepRule)
-    assert(sleepRule.contains("END YOUR TURN"), "root / temp keep end-your-turn")
+  test("A15 NoSleepPollRule 已删除（PR B 删除常量与残留引用，不反向注入 root / temp）") {
+    val brief = renderedBrief
     assert(
-      !sleepRule.contains("── Waiting (executor) ──"),
-      "the executor rule is a DIFFERENT constant — no wording drift between the two faces"
+      !brief.contains("NEVER wait with `sleep` or polling loops"),
+      "the retired iron rule is gone from executor faces"
     )
   }
 
@@ -74,8 +72,8 @@ class SleepPollStartupRuleSpec extends FunSuite:
     val brief = renderedBrief
     assert(brief.contains(finishRule), s"brief must carry the Finish rule: $brief")
     assert(brief.contains(waitRule), s"brief must carry the executor waiting rule: $brief")
-    assert(!brief.contains(Defaults.OutputBlockRule), "the <report> discipline line is retired on this face")
-    assert(!brief.contains(sleepRule), "the end-your-turn iron rule belongs to root / temp, not the executor")
+    assert(!brief.contains("<report>"), "the <report> discipline line is retired on this face")
+    assert(!brief.contains("END YOUR TURN"), "no end-your-turn wording on an executor face")
     val wsAt = brief.indexOf("[workspace]")
     val finishLineAt = brief.indexOf("[finish] For implementation tasks")
     val finishRuleAt = brief.indexOf(finishRule)
@@ -124,8 +122,8 @@ class SleepPollStartupRuleSpec extends FunSuite:
     val plain = NodeEngine.protocolFootnoteFor(None)
     assert(plain.contains(finishRule), "node footnote must carry the Finish rule")
     assert(plain.contains(waitRule), "node footnote must carry the executor waiting rule")
-    assert(!plain.contains(Defaults.OutputBlockRule), "the report discipline line is retired on the node face")
-    assert(!plain.contains(sleepRule), "no end-your-turn wording on an executor face")
+    assert(!plain.contains("<report>"), "the report discipline line is retired on the node face")
+    assert(!plain.contains("END YOUR TURN"), "no end-your-turn wording on an executor face")
     assert(plain.indexOf(Defaults.PluginDiscoveryLine) > plain.indexOf(waitRule), "discovery line after the rules")
     assert(plain.endsWith(NodeEngine.ProtocolFootnote), "identity pin intact (NodeChainAttributionSpec anchor)")
     val verifier = NodeEngine.protocolFootnoteFor(Some("verifier"))
@@ -146,8 +144,8 @@ class SleepPollStartupRuleSpec extends FunSuite:
     val wrapped = BlockingSubagent.promptWithRule("Find all callers of X.")
     assert(wrapped.startsWith(finishRule), s"the Finish rule is the prefix: $wrapped".take(400))
     assert(wrapped.endsWith("Find all callers of X."), "original prompt intact")
-    assert(!wrapped.contains(Defaults.OutputBlockRule), "report discipline line retired on the subagent face")
-    assert(!wrapped.contains(sleepRule), "no end-your-turn wording on a blocking subagent")
+    assert(!wrapped.contains("<report>"), "report discipline line retired on the subagent face")
+    assert(!wrapped.contains("END YOUR TURN"), "no end-your-turn wording on a blocking subagent")
     assert(BlockingSubagent.promptWithRule("").startsWith(finishRule), "empty prompt still gets the rule")
   }
 
@@ -156,7 +154,7 @@ class SleepPollStartupRuleSpec extends FunSuite:
     assert(worker.startsWith(finishRule), "Finish rule first")
     assert(worker.indexOf(DelegateTool.ResetHazardLine) > worker.indexOf(finishRule), "reset hazard line follows")
     assert(worker.endsWith("Do work."))
-    assert(!worker.contains(Defaults.OutputBlockRule), "report discipline line retired on the worker face too")
+    assert(!worker.contains("<report>"), "report discipline line retired on the worker face too")
   }
 
   // ── 闸态零回退面 ────────────────────────────────────────────────────
@@ -170,20 +168,19 @@ class SleepPollStartupRuleSpec extends FunSuite:
       os.write(cfg, """{"outputBlock":{"enabled":false}}""", createFolders = true)
       val brief = DelegateTool.assembleBrief("[workspace] /tmp/ws", None, "Do the thing.", "")
       assert(brief.contains(finishRule) && brief.contains(waitRule), s"executor rules are unconditional: $brief")
-      assert(!brief.contains(Defaults.OutputBlockRule), "the retired rule stays out regardless of config")
+      assert(!brief.contains("<report>"), "the retired rule stays out regardless of config")
     finally
       PathUtil.setDataRoot(prev)
       os.remove.all(home)
   }
 
-  // ── PR-B 范围（本文档只钉「还没动」）───────────────────────────────
+  // ── PR-B 收口：用户面也不再教 report 块 ──────────────────────────────
 
-  test("PR-B 范围未动：root Nebula 提示词正文仍带 report 块纪律（PR A 不碰用户面）") {
+  test("PR-B：root Nebula 提示词正文不再含 report 块纪律，Voice 节换成可视化建议") {
     val prompt = nebflow.core.entity.BuiltinAgents.entry("Nebula").map(_.systemPrompt).getOrElse("")
-    assert(
-      prompt.contains("<report>") && prompt.contains("</report>"),
-      "root prompt keeps the paired-tag rule until PR B"
-    )
+    assert(!prompt.contains("<report>"), "the paired report tag is retired from the root prompt")
+    assert(!prompt.contains("</report>"), "no closing tag either")
     assert(prompt.contains("## Voice"), "Voice section stays")
+    assert(prompt.contains("Visualization is advice, not a gate"), "the visualization-advice bullet")
   }
 end SleepPollStartupRuleSpec

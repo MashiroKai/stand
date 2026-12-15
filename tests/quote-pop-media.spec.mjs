@@ -204,10 +204,10 @@ test.describe('Pop 媒体与文件卡引用回归', () => {
     }
   });
 
-  test('实时 Pop 文件卡右键菜单含引用项 + nf-hide-main-non-report 下不误杀非文本行', async ({ browser }) => {
+  test('实时 Pop 文件卡右键菜单含引用项 + nf-hide-main-process 下不误杀非文本行', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     try {
-      await page.evaluate(() => document.documentElement.classList.add('nf-hide-main-non-report'));
+      await page.evaluate(() => document.documentElement.classList.add('nf-hide-main-process'));
       const filePopId = await page.evaluate(() => window.__renderPopArtifact([
         { kind: 'file', name: 'audit.pdf', path: '/tmp/audit.pdf', ext: 'pdf', size: 2048 },
       ], 'pop-file'));

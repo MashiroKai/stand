@@ -402,114 +402,38 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(!rwOnlyBlocks.contains(MountedProjectList.ReadOnlyBoundaryRule))
 
   // ============================================================
-  // Report block discipline (output 块注入链核验批 2026-10-31):
-  // order-375 独立段，逐字承载 Defaults.OutputBlockRule，root-only。
-  // 钉因：注入链核验实证 Voice 节单 bullet 已在根上下文（builtin 代码解析 +
-  // 重启 lifecycle 重建），但根回复零包裹、模型自述「规则没进我
-  // 的上下文」——显著性不足；本段为引擎编译注入的存在性保证。
-  //
-  // report 块可见性批（作者令 2026-11-20）：`outputBlock.enabled` 总闸**整体
-  // 退役**（设计稿 proposal 逐字「retired ... rather than allowing a full-text
-  // leak」）。判据从「两态参数化」翻转为**恒注入**：段条件只剩 isRootAgent，
-  // 配置里写不写那个键都不影响组装——「关 ⇒ 全文泄漏」的回退面已不存在。
+  // retire-report-block PR B（design §5/§9）：order-375（root）/ order-374（temp）
+  // 两段 report 块纪律已随 `Defaults.OutputBlockRule` 一并删除；用户可见面一律
+  // 原文直通，组装出的提示词里不再出现任何 report 块纪律文本。
   // ============================================================
 
-  test("Report discipline section injected for root agent (order 375, verbatim OutputBlockRule)"):
+  test("root prompt carries no report discipline section (order-375 deleted)"):
     withIsolatedDataRoot {
-      val ctx = PromptContext(isRootAgent = true)
-      val blocks = buildConditionalBlocks(ctx)
-      assert(
-        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "root agent systemStable must carry the report rule as its own section"
-      )
-      assert(blocks.contains("<report>...</report>"), "section body is the paired-tag rule text")
-      // 段序钉：必须排在 order-370 根路由纪律段之后、order-500 voice 段之前
-      assert(
-        blocks.indexOf("## Routing discipline (root agent)") < blocks.indexOf("── Report discipline ──"),
-        "report discipline section must follow the root routing discipline section (order 375 > 370)"
-      )
-    }
-
-  test("Retired kill switch: the section is injected whether or not `outputBlock.enabled` exists in config"):
-    withIsolatedDataRoot {
-      val cfg = PathUtil.configJsonReadPath(PathUtil.dataRoot)
-      os.write(cfg, """{"outputBlock":{"enabled":false}}""", createFolders = true)
       val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      assert(
-        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "the retired gate key must NOT be able to suppress the section (no full-text-leak fallback face)"
-      )
-      assert(blocks.contains("── Report discipline ──"), "the section header is present regardless of config")
+      assert(!blocks.contains("── Report discipline ──"), "the report discipline section is gone from root")
+      assert(!blocks.contains("<report>"), "no block teaches the retired paired tag")
     }
 
-  test("Report discipline section NOT injected for non-root agents (root scoping holds)"):
-    withIsolatedDataRoot {
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
-      assert(
-        !dispatcher.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "dispatcher/node sessions carry no rule: they are background faces (reclaimed 2026-12-11)"
-      )
-      val nodeCtx = PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
-      val node = buildConditionalBlocks(nodeCtx)
-      assert(
-        !node.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "flow-node sessions must not receive the section"
-      )
-    }
-
-  // ============================================================
-  // 等级泄露修复批（2026-12-11，作者裁定②「temp / ask 补注入」）：
-  // report 块纪律只服务**用户可见会话**——root（order-375）之外，temp 临时会话是
-  // 用户与 agent 直接对话的第二张可见面（显示面按 sessionKind=temp 认领），此前
-  // 只有 root 被注入 ⇒ 等级不对称。order-374 与 order-375 **同源同文本**（同一
-  // Defaults.OutputBlockRule 单点），且两段条件互斥：任一会话至多命中一段。
-  // ============================================================
-
-  test("Report discipline section injected for temp sessions (order 374, verbatim OutputBlockRule)"):
+  test("temp prompt carries no report discipline section (order-374 deleted)"):
     withIsolatedDataRoot {
       val blocks = buildConditionalBlocks(PromptContext(isTempSession = true))
-      assert(
-        blocks.contains(nebflow.shared.Defaults.OutputBlockRule),
-        "temp session systemStable must carry the report rule as its own section"
-      )
-      assert(blocks.contains("── Report discipline ──"), "temp face gets the same header text (single source)")
-      // 单次注入：temp 段与 root 段互斥（condition 已排除 isRootAgent），不重复。
-      val once = blocks
-        .sliding(nebflow.shared.Defaults.OutputBlockRule.length)
-        .count(_ == nebflow.shared.Defaults.OutputBlockRule)
-      assertEquals(once, 1, "the constant appears exactly once (no duplicate injection path)")
-      // 反面：temp 面拿不到 root 专属段（路由纪律），可见等级注入不是把 root 面
-      // 整段抄给 temp ——只有 report 纪律这一段按可见性下发。
+      assert(!blocks.contains("── Report discipline ──"), "the report discipline section is gone from temp")
+      assert(!blocks.contains("<report>"), "no block teaches the retired paired tag")
       assert(!blocks.contains("## Routing discipline (root agent)"), "root-only routing discipline stays root-only")
     }
 
-  test("temp sessions and root sessions never both receive the rule (mutually exclusive conditions)"):
-    withIsolatedDataRoot {
-      // root 会话（isRootAgent=true 且 isTempSession=false）只有 root 段。
-      val rootOnly = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      assertEquals(
-        rootOnly
-          .sliding(nebflow.shared.Defaults.OutputBlockRule.length)
-          .count(_ == nebflow.shared.Defaults.OutputBlockRule),
-        1,
-        "root sessions carry the constant once"
-      )
-      // bot 会话（isBotSession 且非 temp/root）：后台/历史面不注入，行为逐字不变。
-      val bot = buildConditionalBlocks(PromptContext(isBotSession = true))
-      assertEquals(
-        bot.sliding(nebflow.shared.Defaults.OutputBlockRule.length).count(_ == nebflow.shared.Defaults.OutputBlockRule),
-        0,
-        "bot-only contexts stay byte-identical (bot injection is out of this batch's scope)"
-      )
-    }
-
-  test("joined root prompt carries the report rule once from the section, and teaches no `<output>` tag"):
+  test("joined root prompt carries no report discipline and the Voice guidance is the visualization advice"):
     withIsolatedDataRoot {
       val base = nebflow.core.entity.BuiltinAgents.entry("Nebula").map(_.systemPrompt).getOrElse("")
       val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isRootAgent = true)))
-      assert(joined.contains(nebflow.shared.Defaults.OutputBlockRule), "order-375 section in the assembly")
-      assert(joined.contains("User-visible output: wrap everything"), "Voice bullet in the base prompt")
-      assert(joined.contains("<report>...</report>"), "the paired report tag is the only taught form")
+      assert(!joined.contains("── Report discipline ──"), "order-375 section is not in the assembly")
+      assert(!joined.contains("<report>...</report>"), "the retired paired tag is not taught")
+      assert(!joined.contains("<details><summary>过程</summary>"), "the process-details line is retired")
+      assert(!joined.contains("wrap everything"), "the wrap-everything Voice bullet is retired")
+      assert(
+        joined.contains("Visualization is advice, not a gate"),
+        "the visualization-advice Voice bullet replaced it"
+      )
       assert(
         !joined.contains("<output>"),
         s"the retired tag must not be taught anywhere: ${joined.linesIterator.filter(_.contains("output")).mkString("\n")}"
@@ -619,7 +543,7 @@ class PromptSectionsSpec extends munit.FunSuite:
   // SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10 令
   // + 22:30 追加令）：order-376 独立段，逐字承载 Defaults.SendMessageScopeRule，
   // root-only。追加令明示「不能只进画像记忆，要改在提示词源」——order-375
-  // （OutputBlockRule）同款存在性保证机制。
+  // 同款存在性保证机制（原 order-375 report 段已随 PR B 删除）。
   // ============================================================
 
   test("SendMessage scope section injected for root agent (order 376, verbatim SendMessageScopeRule)"):
@@ -631,10 +555,10 @@ class PromptSectionsSpec extends munit.FunSuite:
         "root agent systemStable must carry the SendMessage scope rule as its own section"
       )
       assert(blocks.contains("── SendMessage scope ──"), "section body is the scope-rule text")
-      // 段序钉：必须排在 order-375 report 块纪律段之后
+      // 段序钉：必须排在 order-370 根路由纪律段之后（PR B 删除了 375 report 段）
       assert(
-        blocks.indexOf("── Report discipline ──") < blocks.indexOf("── SendMessage scope ──"),
-        "SendMessage scope section must follow the report discipline section (order 376 > 375)"
+        blocks.indexOf("## Routing discipline (root agent)") < blocks.indexOf("── SendMessage scope ──"),
+        "SendMessage scope section must follow the root routing discipline section (order 376 > 370)"
       )
     }
 

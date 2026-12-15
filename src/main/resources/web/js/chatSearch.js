@@ -4040,20 +4040,10 @@ function flashRow(el, matchedSnippet = '') {
       if (r !== row) r.classList.remove('nf-search-reveal');
     });
   }
-  if (document.documentElement.classList.contains('nf-hide-main-non-report')) {
-    const rowHidden = getComputedStyle(row).display === 'none';
-    const filteredEl = row.querySelector('.nf-main-filtered');
-    const originalEl = row.querySelector('.nf-main-original');
-    const hitInOriginalOnly = !!(
-      matchedSnippet &&
-      filteredEl &&
-      originalEl &&
-      !stripForMatch(filteredEl.textContent).includes(matchedSnippet) &&
-      stripForMatch(originalEl.textContent).includes(matchedSnippet)
-    );
-    if (rowHidden || hitInOriginalOnly) {
-      row.classList.add('nf-search-reveal');
-    }
+  // retire-report-block PR B（design §5）：dual face 已删——搜索跳转只处理
+  // 过程行隐藏档下的整行隐藏（nf-hide-main-process + 被折进的过程行）。
+  if (document.documentElement.classList.contains('nf-hide-main-process')) {
+    if (getComputedStyle(row).display === 'none') row.classList.add('nf-search-reveal');
   }
   expandGroupContaining(el); // #346 E10: reveal collapsed turn before scrolling
   // 就近滚容器（overflow-y auto/scroll 的最近祖先）内平滑居中——禁

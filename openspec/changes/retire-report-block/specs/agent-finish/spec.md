@@ -39,7 +39,7 @@ Delegate, Subagent and flow-node sessions SHALL end a completed or standing-by t
 
 ### Requirement: [AF-REQ-003] An executor does not end its turn while background work is in flight
 
-An executor SHALL wait for its own background jobs inside the turn, through the bounded wait primitive (Bash `background_job_id` + `timeout`). When an executor's response would end the turn with plain text while background jobs are still in flight, the engine SHALL NOT accept the ending: it SHALL inject a reminder naming the count and the primitive and continue the turn, up to a bounded number of times; the existing completion hold SHALL keep the parent from receiving a completion while the set is non-empty. `Finish(status = waiting)` SHALL be rejected while background work is in flight. The rule SHALL apply to executors only; root, bot, temp and ask sessions keep their existing turn-ending behaviour.
+An executor SHALL wait for its own background jobs inside the turn through the bounded wait primitive (Bash `background_job_id` + `timeout`). A plain-text ending while jobs are in flight SHALL NOT be accepted: the engine SHALL inject a bounded reminder naming the count and the primitive and continue the turn, while the completion hold keeps the parent from receiving a completion. `Finish(status = waiting)` SHALL be rejected with jobs in flight. The rule applies to executors only.
 
 #### Scenario: [AF-SCN-006] Plain-text ending with jobs in flight is refused
 

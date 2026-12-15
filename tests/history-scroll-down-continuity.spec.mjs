@@ -39,7 +39,7 @@ function makeDataset(total = 150) {
     if (i % 2 === 0) {
       rows.push({ type: 'user', text: `User msg #${i} — continuity marker`, timestamp: ts });
     } else {
-      rows.push({ type: 'ai', text: `<report>\nAssistant msg #${i}\n\nDetail paragraph for #${i}.\n</report>`, timestamp: ts });
+      rows.push({ type: 'ai', text: `\nAssistant msg #${i}\n\nDetail paragraph for #${i}.\n`, timestamp: ts });
     }
   }
   return rows;
@@ -240,7 +240,7 @@ async function runViewportScenario(browser, label, viewport, shotName) {
     await sleep(120);
 
     const ws = getWs();
-    ws.send(JSON.stringify({ type: 'textDelta', sessionId: sid, delta: '<report>\nLive pushed reply #150\n</report>' }));
+    ws.send(JSON.stringify({ type: 'textDelta', sessionId: sid, delta: '\nLive pushed reply #150\n' }));
     ws.send(JSON.stringify({ type: 'textDone', sessionId: sid }));
     ws.send(JSON.stringify({ type: 'done', sessionId: sid }));
     await sleep(250);

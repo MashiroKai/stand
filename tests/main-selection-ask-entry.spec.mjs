@@ -173,8 +173,7 @@ const GEOM = () => {
 };
 
 /** 造跨两条气泡的真 Selection（起点 = 首条文本偏移 0，终点 = 末条文本 len）。
- *  行的正文气泡可能有多枚（主会话显示档批的 `.nf-main-filtered` 空壳 +
- *  `.nf-main-original`）：取**有正文**的那一枚，不写死第一枚。 */
+ *  行的正文气泡只有一枚（retire-report-block PR B 后无双面）：取有正文的那一枚。 */
 const SELECT_SPAN = (firstId, lastId, len) => {
   const textOf = (id) => {
     const row = document.querySelector(`#chat .row[data-msg-id="${id}"]`);

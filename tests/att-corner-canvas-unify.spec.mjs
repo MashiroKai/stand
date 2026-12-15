@@ -120,7 +120,7 @@ async function openFm(page, convKey, atts) {
 test('附件卡角键四窗统一：同工厂 Canvas 字形 + 下载键在行 footer 不退役', async ({ page }) => {
   const captured = { downloads: [] };
   // ── ① bot 窗（主会话真 #chat；图片附件腿 → buildUserMediaRow 平面媒体卡）──
-  await bootChat(page, { history: [{ type: 'ai', text: '<report>\n钉子种子行。\n</report>' }] });
+  await bootChat(page, { history: [{ type: 'ai', text: '\n钉子种子行。\n' }] });
   await page.route('**/mock/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }));
   await page.evaluate(async () => {
     const chatMod = await import('/js/chat.js');

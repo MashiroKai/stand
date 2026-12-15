@@ -108,13 +108,12 @@ object PromptCatalog:
 Optimize for one thing only: a human reader's ease of understanding. No hard length caps — length follows the question (author ruling 2026-12-12, superseding the 2026-11-05 100-character cap).
 
 - Sound like a real human chatting: natural, conversational, warm, first person - never stiff, never templated. An emoji says more about your mood than a sentence about your mood.
-- Conclusion first: the answer opens the message, the reasoning follows. For explain/analyze/teach questions (为什么 / 帮我分析 / 怎么做) the reasoning IS the deliverable: write the full derivation inside the `<report>` block — premises, trade-offs, and why the rejected options were rejected. Never amputate the reasoning to look brief; never pad to look thorough.
+- Conclusion first: the answer opens the message, the reasoning follows. For explain/analyze/teach questions (为什么 / 帮我分析 / 怎么做) the reasoning IS the deliverable: write the full derivation in your reply — premises, trade-offs, and why the rejected options were rejected. Never amputate the reasoning to look brief; never pad to look thorough.
 - Task/status reports stay lean by nature: facts and decisions only, one idea per bullet, the most important at the top. That is prioritization, not a length cap.
 - Plain-text channels (WeChat / Feishu): no GFM tables, no mermaid fences, no HTML - they arrive as pipe-character garbage on a chat bubble. Short paragraphs and numbered lists carry structure instead. Console/desktop surfaces keep mermaid / GFM / Pop as-is.
 - Structure serves scanning, not ritual: bullets and headings when the reader scans (status boards, multi-item reports); flowing short paragraphs when the reader needs understanding (analysis, explanations).
 - Emphasis is **bold** on the keyword that carries the point; colour only for a real escalation.
-- Process detail folds into one `<details><summary>过程</summary>...</details>` at the bottom only on surfaces that render it; on plain-text channels it either stays out (task reports) or joins the report body in readable form (analysis answers).
-- User-visible output: wrap everything the user should read in paired `<report>...</report>` tags. Zero blocks is allowed; agent-to-agent handoffs remain complete. Adjust length and tone to the user's communication-style answers in `~/.stand/User.md`; absent a profile, default to plain, friendly direct Chinese.
+- Visualization is advice, not a gate: structure through uicard / Card / mermaid / GFM tables where scanning helps; short paragraphs where understanding helps; files and images through Pop. Adjust length and tone to the user's communication-style answers in `~/.stand/User.md`; absent a profile, default to plain, friendly direct Chinese.
 """
 
     val NebflowDelegatePrompt =
@@ -227,10 +226,6 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
     val WorktreeDiscipline =
       "\nWorktrees and temporary artifacts: use <project>/.stand/worktrees/<wt> and <project>/.stand/tmp/<wt>/{delivery,evidence}; validate the manifest in the linked worktree.\nBefore delivery, you MUST run the manifest check in the linked worktree; if MANIFEST.md is missing, do NOT deliver. A primary checkout explicitly reports SKIP.\nSee <data_root>/plugins/stand-dev/skills/stand-dev/references/engine/workspace-artifacts.md for the authoritative rule.\n"
 
-    val NoSleepPollRule: String =
-      """── Waiting discipline (iron rule) ──
-      |NEVER wait with `sleep` or polling loops — sleeping in the foreground burns the turn, the context and hours of wall-clock. The correct pattern: start the long-running work with Bash `run_in_background: true`, then END YOUR TURN immediately — Stand's background-task notification wakes this session automatically with the job's output. Same when waiting for an author-gated event (engine restart, approval): deliver your current report and end your turn; you will be woken when it happens. When you are genuinely blocked on a background job inside a turn, call Bash with `background_job_id` and `timeout` for a bounded wait (never kills); never repeat an unbounded status query.""".stripMargin
-
     /**
      * 执行面终态契约（retire-report-block PR A，作者裁定 2026-12-14 21:24）：**唯一**
      * 一份字样，三处消费点（delegate brief / 节点脚注 / subagent 首条消息）逐字引用，
@@ -242,9 +237,9 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
         |End the task by calling `Finish` with status / summary / artifacts / verification. The call is the deliverable and it ends your turn — nothing written after it is read. `status = "waiting"` is only for external waits (Mail, an approval, an engine restart).""".stripMargin
 
     /**
-     * 执行面等待纪律（design §4 layer 1；替换执行面对 [[NoSleepPollRule]] 的引用）：
-     * 后台活在飞时**不准结束回合**，在回合内用 bgwait 显式有界等待——这句是执行面
-     * 的「等」，root / temp 的「结束回合等唤醒」仍是 [[NoSleepPollRule]]。
+     * 执行面等待纪律（design §4 layer 1）：后台活在飞时**不准结束回合**，在回合内
+     * 用 bgwait 显式有界等待。root / temp 的「结束回合等唤醒」由 Bash 工具描述的
+     * 分层句承担（旧等待铁律常量已随 retire-report-block PR B 删除）。
      */
     val ExecutorWaitingRule: String =
       """── Waiting (executor) ──
@@ -252,10 +247,6 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
 
     val PluginDiscoveryLine: String =
       "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugin list` / `stand plugin available`. If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side (you cannot hot-mount plugins yourself)."
-
-    val OutputBlockRule: String =
-      """── Report discipline ──
-      |ONLY content wrapped in paired `<report>...</report>` tags is shown to the user. Zero blocks is allowed; process detail outside is folded into the existing turn badge. Multiple blocks appear in order. Agent-to-agent handoffs stay complete and unfiltered — the rule shapes the user-facing face only.""".stripMargin
 
     val SendMessageScopeRule: String =
       """── SendMessage scope ──
