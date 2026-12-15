@@ -881,6 +881,138 @@ export function renderCardWarnings(wrap, iframe, warnings) {
   return box;
 }
 
+/**
+ * Render the compact NOT-RENDERED notice for a failed Card call
+ * (card-tool-revise-in-place batch, 2026-12-15).
+ *
+ * A call whose local references could not be proxied never renders a card:
+ * the payload has `rendered: false` and no `html`. The user sees a compact
+ * failure explanation instead of a half-rendered card: what failed (ref →
+ * resolved path → reason), where the draft was saved, and the one-line next
+ * step. Reuses the existing `.html-card-warning-head` / `.html-card-warning-list`
+ * typography; textContent only, never innerHTML.
+ */
+export function renderCardFailure(container, data) {
+  if (!container) return null;
+  container.innerHTML = '';
+  const d = data || {};
+  const warnings = Array.isArray(d.warnings) ? d.warnings : [];
+  const box = document.createElement('div');
+  box.className = 'html-card-failure';
+  const head = document.createElement('div');
+  head.className = 'html-card-warning-head';
+  head.textContent = warnings.length === 1
+    ? t('card.notRenderedHeadOne')
+    : t('card.notRenderedHeadMany', { count: warnings.length });
+  box.appendChild(head);
+  if (warnings.length) {
+    const list = document.createElement('ul');
+    list.className = 'html-card-warning-list';
+    warnings.forEach((w) => {
+      const ww = w || {};
+      const item = document.createElement('li');
+      const ref = document.createElement('code');
+      const count = Number(ww.count) > 1 ? ' (x' + ww.count + ')' : '';
+      ref.textContent = String(ww.ref || '(unknown reference)') + count;
+      item.appendChild(ref);
+      const why = document.createElement('span');
+      why.textContent = ' — ' + String(ww.reason || 'unknown') + (ww.detail ? ': ' + String(ww.detail) : '');
+      item.appendChild(why);
+      if (ww.resolvedPath) {
+        const resolved = document.createElement('div');
+        resolved.className = 'html-card-failure-resolved';
+        resolved.textContent = t('card.resolvedPath') + ' ' + String(ww.resolvedPath);
+        item.appendChild(resolved);
+      }
+      list.appendChild(item);
+    });
+    box.appendChild(list);
+  }
+  const draftPath = String(
+    d.draftPath || (d.persist && d.persist.ok && d.persist.path) || ''
+  );
+  if (draftPath) {
+    const saved = document.createElement('div');
+    saved.className = 'html-card-failure-path';
+    const label = document.createElement('span');
+    label.textContent = t('card.draftSavedTo') + ' ';
+    const code = document.createElement('code');
+    code.textContent = draftPath;
+    saved.appendChild(label);
+    saved.appendChild(code);
+    box.appendChild(saved);
+    const next = document.createElement('div');
+    next.className = 'html-card-failure-next';
+    next.textContent = t('card.failureNextStep', { path: draftPath });
+    box.appendChild(next);
+  } else if (d.nextStep) {
+    const next = document.createElement('div');
+    next.className = 'html-card-failure-next';
+    next.textContent = String(d.nextStep);
+    box.appendChild(next);
+  }
+  container.appendChild(box);
+  return box;
+}
+
+/**
+ * Bottom bar on a rendered card showing where the render source was saved
+ * (card-tool-revise-in-place batch, 2026-12-15). Reuses the card shell's
+ * existing hairline strip / hint typography (`html-card-wide-hint` /
+ * `html-card-warning` family) — no new toolbar system. Clicking the bar
+ * reveals the absolute path (and a copy button); the bar itself is the entry.
+ */
+export function renderCardSavedBar(wrap, persist) {
+  if (!wrap || !persist || !persist.ok || !persist.path) return null;
+  const path = String(persist.path);
+  const base = path.split(/[\\/]/).filter(Boolean).pop() || path;
+  const footer = document.createElement('div');
+  footer.className = 'html-card-footer';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'html-card-footer-btn';
+  btn.setAttribute('aria-expanded', 'false');
+  btn.title = t('card.reviseHint', { path });
+  const label = document.createElement('span');
+  label.className = 'html-card-footer-label';
+  label.textContent = t('card.savedSource');
+  const name = document.createElement('span');
+  name.className = 'html-card-footer-name';
+  name.textContent = base;
+  btn.appendChild(label);
+  btn.appendChild(name);
+  const panel = document.createElement('div');
+  panel.className = 'html-card-footer-path';
+  panel.hidden = true;
+  const code = document.createElement('code');
+  code.textContent = path;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'html-card-footer-copy';
+  copy.textContent = t('card.copyPath');
+  copy.addEventListener('click', () => {
+    try {
+      const p = navigator.clipboard && navigator.clipboard.writeText(path);
+      if (p && typeof p.then === 'function') {
+        p.then(() => { copy.textContent = t('card.copied'); }, () => {});
+      }
+    } catch (e) { /* clipboard unavailable — path stays visible/selectable */ }
+  });
+  panel.appendChild(code);
+  panel.appendChild(copy);
+  btn.addEventListener('click', () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    footer.classList.toggle('is-open', open);
+  });
+  footer.appendChild(btn);
+  footer.appendChild(panel);
+  wrap.appendChild(footer);
+  wrap.classList.add('has-saved-footer');
+  return footer;
+}
+
 /** Render HTML content inside a sandboxed iframe.
  *  Uses lazy loading: the iframe's srcdoc is not set until it scrolls near the
  *  viewport (IntersectionObserver). This prevents dozens of iframe browsing
@@ -888,7 +1020,7 @@ export function renderCardWarnings(wrap, iframe, warnings) {
  *  being created simultaneously when a session with many cards is opened.
  *  Additionally, <audio>/<video> elements get preload="none" so the browser
  *  never auto-fetches media files; the user must click play. */
-function renderHtmlCard(container, html, title, warnings) {
+function renderHtmlCard(container, html, title, warnings, persist) {
   container.innerHTML = '';
   // One global listener for the whole app (idempotent) — the chat card is a
   // second producer of the same _nfOpenLocalFile / _nfOpenExternalUrl messages.
@@ -977,6 +1109,11 @@ function renderHtmlCard(container, html, title, warnings) {
   wideHint.className = 'html-card-wide-hint';
   wideHint.textContent = t('card.wideHint');
   wrap.appendChild(wideHint);
+
+  // Saved-source entry (card-tool-revise-in-place batch): the success card
+  // exposes where its editable render source lives, reusing the card shell's
+  // existing bottom-strip style (no new toolbar system).
+  renderCardSavedBar(wrap, persist);
 
   container.appendChild(wrap);
 
@@ -1158,9 +1295,15 @@ export function cleanupCardIframes(root) {
  */
 export function renderWithRegistry(container, text, toolName) {
   // Direct {html, title} object — used by Card tool (no marker needed)
-  if (text && typeof text === 'object' && !Array.isArray(text) && text.html) {
-    renderHtmlCard(container, text.html, text.title || '', text.warnings);
-    return true;
+  if (text && typeof text === 'object' && !Array.isArray(text)) {
+    if (text.rendered === false) {
+      renderCardFailure(container, text);
+      return true;
+    }
+    if (text.html) {
+      renderHtmlCard(container, text.html, text.title || '', text.warnings, text.persist);
+      return true;
+    }
   }
 
   // Extract string from wrapped object (persistence format: {content, summary, ...})
@@ -1186,8 +1329,14 @@ export function renderWithRegistry(container, text, toolName) {
     try {
       const json = text.substring(htmlMatch[0].length);
       const data = JSON.parse(json);
+      // Failed Card call (rendered:false, no html): compact failure notice,
+      // never an iframe / half-rendered card.
+      if (data.rendered === false) {
+        renderCardFailure(container, data);
+        return true;
+      }
       if (data.html) {
-        renderHtmlCard(container, data.html, data.title || '', data.warnings);
+        renderHtmlCard(container, data.html, data.title || '', data.warnings, data.persist);
         return true;
       }
     } catch (e) {}
@@ -1200,8 +1349,12 @@ export function renderWithRegistry(container, text, toolName) {
       const json = text.substring(jsonMatch[0].length);
       const data = JSON.parse(json);
       const inner = data.data || data;
+      if (inner.rendered === false) {
+        renderCardFailure(container, inner);
+        return true;
+      }
       if (inner.html) {
-        renderHtmlCard(container, inner.html, inner.title || '', inner.warnings);
+        renderHtmlCard(container, inner.html, inner.title || '', inner.warnings, inner.persist);
         return true;
       }
     } catch (e) {}

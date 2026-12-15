@@ -2875,6 +2875,13 @@ function mountResultCard(host, payload, rowEl) {
     return;
   }
   if (!ok) { fail(t('search.cardRenderFailed')); return; }
+  // A failed Card call renders a compact failure notice (no iframe) — it was
+  // answered on purpose, so the iframe liveness probe below must not turn it
+  // into a second "card render failed" notice.
+  if (host.querySelector('.html-card-failure')) {
+    host.dataset.cardState = 'not-rendered';
+    return;
+  }
   host.dataset.cardState = 'rendered';
   // Late failure detector: a card iframe that got its srcdoc but never reported
   // a height means its own content/assets never rendered (the height protocol

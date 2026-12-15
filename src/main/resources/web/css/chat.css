@@ -4352,6 +4352,99 @@ body.mobile-layer #notification-banner .notif-item {
   color: var(--color-text);
 }
 
+/* Failed Card call notice (card-tool-revise-in-place batch, 2026-12-15): a
+   blocking warning means the card is NOT rendered — this compact explanation
+   replaces the card (no half-rendered card in the chat). Head/list reuse the
+   .html-card-warning typography above; the box reuses the card shell tokens. */
+.html-card-failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--ds-space-2) var(--ds-space-inline-x);
+  border: 1px solid var(--ask-card-bd);
+  border-radius: var(--ds-radius-card-lg);
+  background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
+  box-shadow: var(--ask-card-shadow), var(--ask-<redacted>);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.45;
+}
+.html-card-failure-resolved {
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-meta);
+  word-break: break-all;
+}
+.html-card-failure-path {
+  color: var(--color-text);
+  word-break: break-all;
+}
+.html-card-failure-path code {
+  font-size: var(--ds-fs-meta);
+}
+.html-card-failure-next {
+  color: var(--color-text-muted);
+  word-break: break-word;
+}
+
+/* Saved-source bottom bar on a rendered card (card-tool-revise-in-place batch,
+   2026-12-15): same hairline strip + hint typography as .html-card-wide-hint
+   above — the card's existing bottom-bar family, no new toolbar system. */
+.html-card-footer {
+  border-top: 1px solid var(--color-border);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+.html-card-footer-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  width: 100%;
+  padding: var(--ds-space-1) var(--ds-space-inline-x);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.html-card-footer-label {
+  flex: none;
+  color: var(--color-text);
+}
+.html-card-footer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.html-card-footer-path {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  padding: 0 var(--ds-space-inline-x) var(--ds-space-1);
+  word-break: break-all;
+}
+.html-card-footer-path[hidden] {
+  display: none;
+}
+.html-card-footer-path code {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text);
+}
+.html-card-footer-copy {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
 /* Same notice, hosted by the Canvas HTML viewer (toolfail batch 2026-09-11):
    the pane is a column flex container, so the notice is the first child and the
    frame takes the remaining height. A long list scrolls inside the strip
