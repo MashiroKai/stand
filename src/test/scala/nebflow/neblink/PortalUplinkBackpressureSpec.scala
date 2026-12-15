@@ -100,6 +100,7 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
   private val UuidT1 = "00000000-0000-4000-8000-0000000000d1"
   private val UuidT2 = "00000000-0000-4000-8000-0000000000d2"
   private val UuidRe = "00000000-0000-4000-8000-000000000009"
+  private val UuidTimeout = "00000000-0000-4000-8000-00000000000a"
 
   // Inbox depth follows the production constant (ledger #949 §2 face-③: tuned
   // 128→64) — specs never hardcode it, so a future retune can't rot assertions.
@@ -121,11 +122,11 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
       loop
     }
 
-  // ── 面一：同因限频 ────────────────────────────────────────────────────────
+  // ── 面一：同因限频（作者 2026-12-14 20:15 令：限速合并，保留首条 + 计数 + 恢复行） ──
 
-  test("面一: 满态首条即报、中间静默计数、第32条再报、恢复即报、新回合重新起算"):
+  test("面一: 计数跨回合累计——首条即报、中间静默计数、第32条再报；短回合不再各报一条"):
     val alarm = new UplinkFullAlarm("req-1")
-    // 第 1 条：状态变化（flowing → full），即报
+    // 第 1 条：即报
     val first = alarm.strike(depth = Slots, capacity = Slots, itemBytes = 4096)
     assert(first.isDefined, "first strike must log")
     assert(clue(first.get).contains("strike=1"))
@@ -135,25 +136,50 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
       val l = alarm.strike(Slots, Slots, 4096)
       assert(l.isEmpty, s"strike #$n must be suppressed")
     }
-    assert(alarm.strikeCount == 31)
-    // 第 32 条：再报一条
+    assertEquals(alarm.strikeCount, 31L)
+    assertEquals(alarm.totalStrikeCount, 31L)
+    // 第 32 条：再报一条，欠账读数 = 自上次报出以来吞掉的 30 条
     val at32 = alarm.strike(Slots, Slots, 4096)
     assert(clue(at32).isDefined, "strike #32 must log")
     assert(clue(at32.get).contains("strike=32"))
     assert(clue(at32.get).contains("suppressed=30"), "the compression reading must be carried")
-    // 恢复：状态变化即报，带回合计数
+    // 恢复：报过 WARN ⇒ 恢复行配平出现
     val rec = alarm.recovered()
-    assert(clue(rec).isDefined, "recovery must log (state change)")
+    assert(clue(rec).isDefined, "recovery after a reported episode must log")
     assert(clue(rec.get).contains("32 full strikes"))
-    assert(clue(rec.get).contains("suppressed=30"))
-    // 新回合重新起算
-    val again = alarm.strike(Slots / 2, Slots, 1)
-    assert(clue(again).isDefined, "new episode first strike must log")
-    assert(clue(again.get).contains("episode=2"))
-    // 回合内又静默 31 条
-    (2 to 31).foreach { _ =>
-      assert(alarm.strike(Slots / 2, Slots, 1).isEmpty)
+    assert(clue(rec.get).contains("suppressed=0"))
+    assert(clue(rec.get).contains("totalStrikes=32"))
+    // 修前病根（2026-12-14 实测 4746 行）：每个短回合都算「首条」⇒ 每回合一条。
+    // 修后计数跨回合累计 ⇒ 第 33 条起继续静默，不再按回合报。
+    (33 to 63).foreach { n =>
+      val l = alarm.strike(Slots / 2, Slots, 1)
+      assert(l.isEmpty, s"strike #$n must be suppressed (cumulative counting, not per episode)")
     }
+    assertEquals(alarm.episodeCount, 2L, "the short episode is still COUNTED (readouts stay truthful)")
+    val at64 = alarm.strike(Slots / 2, Slots, 1)
+    assert(clue(at64).isDefined, "strike #64 must log")
+    assert(clue(at64.get).contains("suppressed=31"))
+    // 33..63 这 31 发都落在**同一个**满态回合里（中间没有恢复）⇒ episode 仍是 2，
+    // 但事件数照涨：报出行必须带上这 31 条欠账。
+    assert(clue(at64.get).contains("episode=2"))
+    assert(clue(at64.get).contains("recoveries=1"))
+
+  test("面一: 短回合（1 strike 即恢复）只累计恢复计数，不再每回合刷一条"):
+    val alarm = new UplinkFullAlarm("req-short")
+    // 第 1 回合：首条即报 + 恢复行
+    assert(alarm.strike(Slots, Slots, 1).isDefined)
+    assert(alarm.recovered().isDefined)
+    // 之后 30 个「打满即腾位」的来回：一条都不许再报（修前 = 31 条 WARN + 31 条恢复）
+    val emitted = (2 to 31).flatMap { _ =>
+      alarm.strike(Slots, Slots, 1) ++ alarm.recovered()
+    }
+    assertEquals(emitted.toList, List.empty[String], s"coalesced episodes must stay silent, got=$emitted")
+    assertEquals(alarm.episodeCount, 31L)
+    // 下一发被报出的行必须把被吞掉的回合数交代清楚
+    val next = alarm.strike(Slots, Slots, 1)
+    assert(clue(next).isDefined)
+    assert(clue(next.get).contains("strike=32"))
+    assert(clue(next.get).contains("suppressed=30"))
 
   test("面一: 无满态时 recovered 静默（不刷无事件恢复行）"):
     val alarm = new UplinkFullAlarm("req-2")
@@ -172,6 +198,75 @@ class PortalUplinkBackpressureSpec extends CatsEffectSuite:
     assertEquals(UplinkBackoff.parkMillisFor(6), 16L * UplinkBackoff.BaseBeatMillis)
 
   // ── 面二：inbox full 排队等容量（不丢件） ────────────────────────────────
+
+  test("面二: 排队容量有界（64 槽）——满态深度读数与容量常量一致"):
+    assertEquals(Slots, 64, "生产 inbox 深度 = 64（ledger #949 §2 face-③ 定的值）")
+    assertEquals(PortalTunnelBridge.UplinkControlSlots, 16, "控制件独立队列深度")
+
+  test("面二: 等待上限——队列持续满时到点明确失败（死信 source=uplink-wait-timeout），不死等"):
+    val fake = new FakeWebSocket
+    val bridge = mkBridge(fake)
+    val cycle = new PortalTunnelBridge.WsCycle(UuidTimeout)
+    bridge.wsCycles.put(UuidTimeout, cycle) // 活周期：死亡分支不会抢到
+    (0 until Slots).foreach(i => cycle.uplink.offer(frame(i, UuidTimeout)))
+    // 假时钟：每次读数前进 1ms ⇒ 2ms 预算在一次停等后即到点（零额外 sleep）
+    var t = 0L
+    val clock = () =>
+      t += 1000000L
+      t
+    val before = PortalRelayMetrics.uplinkWaitTimeoutCount
+    for
+      _ <- IO.blocking(
+        bridge.offerUplinkAwaitCapacity(cycle, frame(0x11, UuidTimeout), waitBudgetMs = 2L, nowNanos = clock)
+      )
+      _ = assertEquals(cycle.uplink.size(), Slots, "超时后队列不得被改动（原件一件不丢，新件不入队）")
+      entries <- PortalUplinkDeadLetter.pending
+      _ = assertEquals(entries.size, 1, s"超时件必须落死信区（at-least-once），实际=${entries.map(_.source)}")
+      e = entries.head
+      _ = assertEquals(e.source, PortalUplinkDeadLetter.SourceWaitTimeout)
+      _ = assertEquals(e.requestId, UuidTimeout)
+      _ = assertEquals(e.kind, "ws_frame")
+      _ = assert(clue(e.reason).contains("explicit failure"), "死信原因必须写明「明确失败」而非静默丢弃")
+      _ = assertEquals(
+        PortalRelayMetrics.uplinkWaitTimeoutCount - before,
+        1L,
+        "超时计数必须可观测（snapshotSummary 的 waitTimeouts=）"
+      )
+      // 帧原文可回放（没有因为超时而变形）
+      decoded = PortalWireCodec.decode(e.frameText)
+      _ = assert(decoded.isRight, s"超时件必须仍可回放，实际=$decoded")
+    yield ()
+    end for
+
+  test("面二: 预算充足时照旧等到容量（上限只管「无限等」，不提前放弃）"):
+    Dispatcher.parallel[IO].use { _ =>
+      val fake = new FakeWebSocket
+      val bridge = mkBridge(fake)
+      for
+        cycle <- IO(new PortalTunnelBridge.WsCycle(UuidTimeout))
+        _ = bridge.wsCycles.put(UuidTimeout, cycle)
+        _ = (0 until Slots).foreach(i => cycle.uplink.offer(frame(i, UuidTimeout)))
+        worker <- IO
+          .blocking(
+            bridge.offerUplinkAwaitCapacity(
+              cycle,
+              frame(0x22, UuidTimeout),
+              waitBudgetMs = 30000L,
+              nowNanos = () => System.nanoTime()
+            )
+          )
+          .start
+        _ <- IO.sleep(100.millis)
+        midway <- IO(cycle.uplink.size())
+        _ = assertEquals(midway, Slots, "预算内仍在等，不丢也不提前死信")
+        _ = cycle.uplink.poll()
+        done <- waitUntil(10.seconds)(worker.join.attempt.map(_.isRight))
+        _ = assert(done, "腾位后必须落地")
+        dead <- PortalUplinkDeadLetter.pending
+        _ = assertEquals(dead, Nil, "正常等待不得留下死信")
+      yield ()
+      end for
+    }
 
   test("面二: 满队列时件排队等容量——pump 腾位后入队，零丢件零死信"):
     Dispatcher.parallel[IO].use { _ =>
