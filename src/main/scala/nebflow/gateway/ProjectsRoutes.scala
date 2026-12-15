@@ -86,74 +86,82 @@ private[gateway] object ProjectsRoutes:
       // （`?refresh=1` 绕过 60s 缓存，供前端「重新检测」）；不再需要用户手输路径。
       case req @ GET -> Root / "project-open-apps" =>
         withAuth(req) {
-          val force = req.uri.query.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
-          IO.blocking(ProjectOpenApps.detect(force)).flatMap(apps => Ok(ProjectOpenApps.appsJson(apps)))
+          // 本机控制台门（作者 2026-12-16）：本机应用探测只对本机控制台开放；远端/局域网来源 403。
+          LocalConsole.refuseUnlessLocal(req) {
+            val force = req.uri.query.params.get("refresh").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+            IO.blocking(ProjectOpenApps.detect(force)).flatMap(apps => Ok(ProjectOpenApps.appsJson(apps)))
+          }
         }
 
       // 原生图标（作者令 2026-12-12）：只按已探测到的 appId 查表返回本机应用的真实图标。
       // 路由不接收任何路径参数 ⇒ 不存在任意文件读取面；未探测到的 id 一律 404。
       case req @ GET -> Root / "project-open-apps" / id / "icon" =>
         withAuth(req) {
-          IO.blocking(
-            ProjectOpenApps
-              .detect()
-              .find(_.id == id)
-              .flatMap(ProjectOpenApps.iconBytes)
-          ).flatMap {
-            case None => NotFound()
-            case Some((bytes, contentType)) =>
-              IO.pure(
-                Response[IO](
-                  status = Status.Ok,
-                  headers = Headers(
-                    org.http4s.headers.`Content-Type`(
-                      if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+          LocalConsole.refuseUnlessLocal(req) {
+            IO.blocking(
+              ProjectOpenApps
+                .detect()
+                .find(_.id == id)
+                .flatMap(ProjectOpenApps.iconBytes)
+            ).flatMap {
+              case None => NotFound()
+              case Some((bytes, contentType)) =>
+                IO.pure(
+                  Response[IO](
+                    status = Status.Ok,
+                    headers = Headers(
+                      org.http4s.headers.`Content-Type`(
+                        if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+                      ),
+                      "Cache-Control" -> "private, max-age=300"
                     ),
-                    "Cache-Control" -> "private, max-age=300"
-                  ),
-                  body = fs2.Stream.emits(bytes).covary[IO]
+                    body = fs2.Stream.emits(bytes).covary[IO]
+                  )
                 )
-              )
+            }
           }
         }
 
       case req @ POST -> Root / "projects" / name / "open-in-app" =>
         withAuth(req) {
-          req.as[Json].flatMap { body =>
-            val path = body.hcursor.get[String]("path").getOrElse("")
-            val appId = body.hcursor.get[String]("app").getOrElse("")
-            ProjectStore.list().flatMap { projects =>
-              projects.find(_.name == name) match
-                case None => NotFound(Json.obj("error" -> "Project not found".asJson))
-                case Some(project) if !ProjectStore.isLocalDevice(project) =>
-                  BadRequest(Json.obj("error" -> "Remote workspaces cannot be opened on the engine host".asJson))
-                case Some(project) =>
-                  ProjectOpenApps.registeredPath(path, project.workspace) match
-                    case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
-                    case Right(real) =>
-                      // 只接受探测面里真实存在的 id（无手输路径 → 无第二套解析分支）。
-                      ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available") match
-                        case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
-                        case Right(app) =>
-                          IO.blocking(ProjectOpenApps.launch(app, real)).flatMap { result =>
-                            // 进程起不来才是失败；GUI 启动器（explorer.exe / open / xdg-open）
-                            // 本来就秒退，退出码只回传作诊断（作者 2026-12-14：「点了没反应」
-                            // ——旧实现把 explorer 的 exit 1 当成 500 打回前端）。
-                            if result.started then
-                              Ok(
-                                Json.obj(
-                                  "opened" -> true.asJson,
-                                  "label" -> app.label.asJson,
-                                  "exitCode" -> result.exitCode.asJson
+          // 本机控制台门（作者 2026-12-16）：非本机来源拒绝且不读 body、不探测、不启动任何进程。
+          LocalConsole.refuseUnlessLocal(req) {
+            req.as[Json].flatMap { body =>
+              val path = body.hcursor.get[String]("path").getOrElse("")
+              val appId = body.hcursor.get[String]("app").getOrElse("")
+              ProjectStore.list().flatMap { projects =>
+                projects.find(_.name == name) match
+                  case None => NotFound(Json.obj("error" -> "Project not found".asJson))
+                  case Some(project) if !ProjectStore.isLocalDevice(project) =>
+                    BadRequest(Json.obj("error" -> "Remote workspaces cannot be opened on the engine host".asJson))
+                  case Some(project) =>
+                    ProjectOpenApps.registeredPath(path, project.workspace) match
+                      case Left(error) => BadRequest(Json.obj("error" -> error.asJson))
+                      case Right(real) =>
+                        // 只接受探测面里真实存在的 id（无手输路径 → 无第二套解析分支）。
+                        ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available") match
+                          case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
+                          case Right(app) =>
+                            IO.blocking(ProjectOpenApps.launch(app, real)).flatMap { result =>
+                              // 进程起不来才是失败；GUI 启动器（explorer.exe / open / xdg-open）
+                              // 本来就秒退，退出码只回传作诊断（作者 2026-12-14：「点了没反应」
+                              // ——旧实现把 explorer 的 exit 1 当成 500 打回前端）。
+                              if result.started then
+                                Ok(
+                                  Json.obj(
+                                    "opened" -> true.asJson,
+                                    "label" -> app.label.asJson,
+                                    "exitCode" -> result.exitCode.asJson
+                                  )
                                 )
-                              )
-                            else
-                              InternalServerError(
-                                Json.obj(
-                                  "error" -> s"Could not open application: ${result.error.getOrElse("unknown")}".asJson
+                              else
+                                InternalServerError(
+                                  Json.obj(
+                                    "error" -> s"Could not open application: ${result.error.getOrElse("unknown")}".asJson
+                                  )
                                 )
-                              )
-                          }
+                            }
+              }
             }
           }
         }
@@ -871,8 +879,7 @@ private[gateway] object ProjectsRoutes:
                       Left("保护目标必须是字符串数组（例如 [\"main\", \"release*\"]）")
                     case Some(arr) =>
                       val items = arr.toList.map(_.asString)
-                      if items.exists(_.isEmpty) then
-                        Left("保护目标的每一项都必须是字符串（例如 \"main\"、\"release*\"）")
+                      if items.exists(_.isEmpty) then Left("保护目标的每一项都必须是字符串（例如 \"main\"、\"release*\"）")
                       else Right(Some(items.flatten))
             (expectedVersion, protectedRes) match
               case (None, _) => BadRequest(Json.obj("error" -> "缺少 expectedVersion，无法做防覆盖校验".asJson))

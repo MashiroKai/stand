@@ -519,88 +519,98 @@ object NfOfficeRoutes:
         NoContent().map(_.putHeaders(CorsHeaders*))
 
       case req @ GET -> Root / "api" / "office-open-apps" =>
-        val rawExt = req.params.get("ext").getOrElse("docx")
-        val ext = ProjectOpenApps.normalizeOfficeExt(rawExt)
-        IO.blocking(ProjectOpenApps.detectOfficeApps(ext).map { a =>
-          Json.obj(
-            "id" := a.id,
-            "label" := a.label,
-            "icon" := a.icon.map(_ => s"/api/office-open-apps/${a.id}/icon")
-          )
-        }).map(apps => jsonResp(Status.Ok, Json.obj("ext" := ext, "apps" := apps)).putHeaders(CorsHeaders*))
-
-      case GET -> Root / "api" / "office-open-apps" / id / "icon" =>
-        val allExtApps = List("docx", "pptx", "xlsx").flatMap(ProjectOpenApps.detectOfficeApps)
-        IO.blocking(
-          allExtApps
-            .find(_.id == id)
-            .flatMap(ProjectOpenApps.iconBytes)
-        ).flatMap {
-          case None => NotFound()
-          case Some((bytes, contentType)) =>
-            IO.pure(
-              Response[IO](
-                status = Status.Ok,
-                headers = Headers(
-                  `Content-Type`(
-                    if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
-                  )
-                ),
-                body = fs2.Stream.emits(bytes).covary[IO]
-              )
+        if !LocalConsole.isLocal(req) then
+          IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
+        else
+          val rawExt = req.params.get("ext").getOrElse("docx")
+          val ext = ProjectOpenApps.normalizeOfficeExt(rawExt)
+          IO.blocking(ProjectOpenApps.detectOfficeApps(ext).map { a =>
+            Json.obj(
+              "id" := a.id,
+              "label" := a.label,
+              "icon" := a.icon.map(_ => s"/api/office-open-apps/${a.id}/icon")
             )
-        }
+          }).map(apps => jsonResp(Status.Ok, Json.obj("ext" := ext, "apps" := apps)).putHeaders(CorsHeaders*))
+
+      case req @ GET -> Root / "api" / "office-open-apps" / id / "icon" =>
+        if !LocalConsole.isLocal(req) then
+          IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
+        else
+          val allExtApps = List("docx", "pptx", "xlsx").flatMap(ProjectOpenApps.detectOfficeApps)
+          IO.blocking(
+            allExtApps
+              .find(_.id == id)
+              .flatMap(ProjectOpenApps.iconBytes)
+          ).flatMap {
+            case None => NotFound()
+            case Some((bytes, contentType)) =>
+              IO.pure(
+                Response[IO](
+                  status = Status.Ok,
+                  headers = Headers(
+                    `Content-Type`(
+                      if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+                    )
+                  ),
+                  body = fs2.Stream.emits(bytes).covary[IO]
+                )
+              )
+          }
 
       case req @ POST -> Root / "api" / "office" / "open-in-app" =>
-        req.bodyText.compile.string.flatMap { rawBody =>
-          parser.parse(rawBody) match
-            case Left(_) =>
-              IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
-            case Right(body) =>
-              val rawPath = body.hcursor.get[String]("path").getOrElse("").trim
-              val appId = body.hcursor.get[String]("app").getOrElse("").trim
-              val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
-              if rawPath.isEmpty then
-                IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "missing-path")).putHeaders(CorsHeaders*))
-              else
-                NfFilePolicy
-                  .nfFileVerdictTolerant(rawPath, policy, home)
-                  .flatMap {
-                    case denied: NfVerdict.Denied =>
-                      IO.pure(
-                        jsonResp(denied.status, Json.obj("error" := denied.reason, "message" := denied.message))
-                          .putHeaders(reasonHead(denied.reason))
-                          .putHeaders(CorsHeaders*)
-                      )
-                    case NfVerdict.Allowed(real, _) =>
-                      val ext = ProjectOpenApps.normalizeOfficeExt(os.Path(real).ext)
-                      val resolvedApp: Either[String, ProjectOpenApps.App] =
-                        if appId == "custom" || customPath.nonEmpty then
-                          ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
-                        else
-                          val detected = ProjectOpenApps.detectOfficeApps(ext)
-                          if appId.isEmpty then detected.headOption.toRight("No local application available")
-                          else detected.find(_.id == appId).toRight("Application is not available")
-                      resolvedApp match
-                        case Left(err) =>
-                          IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := err)).putHeaders(CorsHeaders*))
-                        case Right(app) =>
-                          // `ProjectOpenApps.launch` 的语义与项目卡同一条（open-with-fix
-                          // 批）：进程起来即成功，GUI 启动器秒退的退出码只作诊断。
-                          IO.blocking(ProjectOpenApps.launch(app, real)).map { result =>
-                            if result.started then
-                              jsonResp(Status.Ok, Json.obj("opened" := true, "label" := app.label, "id" := app.id))
-                                .putHeaders(CorsHeaders*)
-                            else
-                              jsonResp(
-                                Status.InternalServerError,
-                                Json.obj(
-                                  "error" := s"Could not open application: ${result.error.getOrElse("unknown")}"
-                                )
-                              ).putHeaders(CorsHeaders*)
-                          }
-                  }
-        }
+        // 本机控制台门（作者 2026-12-16）：非本机来源拒绝且不读 body、不探测、不启动任何本机应用。
+        if !LocalConsole.isLocal(req) then
+          IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
+        else
+          req.bodyText.compile.string.flatMap { rawBody =>
+            parser.parse(rawBody) match
+              case Left(_) =>
+                IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
+              case Right(body) =>
+                val rawPath = body.hcursor.get[String]("path").getOrElse("").trim
+                val appId = body.hcursor.get[String]("app").getOrElse("").trim
+                val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
+                if rawPath.isEmpty then
+                  IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "missing-path")).putHeaders(CorsHeaders*))
+                else
+                  NfFilePolicy
+                    .nfFileVerdictTolerant(rawPath, policy, home)
+                    .flatMap {
+                      case denied: NfVerdict.Denied =>
+                        IO.pure(
+                          jsonResp(denied.status, Json.obj("error" := denied.reason, "message" := denied.message))
+                            .putHeaders(reasonHead(denied.reason))
+                            .putHeaders(CorsHeaders*)
+                        )
+                      case NfVerdict.Allowed(real, _) =>
+                        val ext = ProjectOpenApps.normalizeOfficeExt(os.Path(real).ext)
+                        val resolvedApp: Either[String, ProjectOpenApps.App] =
+                          if appId == "custom" || customPath.nonEmpty then
+                            ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
+                          else
+                            val detected = ProjectOpenApps.detectOfficeApps(ext)
+                            if appId.isEmpty then detected.headOption.toRight("No local application available")
+                            else detected.find(_.id == appId).toRight("Application is not available")
+                        resolvedApp match
+                          case Left(err) =>
+                            IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := err)).putHeaders(CorsHeaders*))
+                          case Right(app) =>
+                            // `ProjectOpenApps.launch` 的语义与项目卡同一条（open-with-fix
+                            // 批）：进程起来即成功，GUI 启动器秒退的退出码只作诊断。
+                            IO.blocking(ProjectOpenApps.launch(app, real)).map { result =>
+                              if result.started then
+                                jsonResp(Status.Ok, Json.obj("opened" := true, "label" := app.label, "id" := app.id))
+                                  .putHeaders(CorsHeaders*)
+                              else
+                                jsonResp(
+                                  Status.InternalServerError,
+                                  Json.obj(
+                                    "error" := s"Could not open application: ${result.error.getOrElse("unknown")}"
+                                  )
+                                ).putHeaders(CorsHeaders*)
+                            }
+                    }
+          }
 
       case req @ GET -> Root / "api" / "office" / "meta" =>
         val rawPath = req.params.get("path").getOrElse("")

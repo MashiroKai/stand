@@ -14,6 +14,7 @@ try {
    '/api/canvas-tabs':{body:{v:2,tabs:[]}},
    '/api/projects':{body:{projects:[{name:'Example',workspace:'/example/workspace',description:'Project workspace'}]}},
    '/api/project-open-apps':{body:{apps:[{id:'editor',label:'Editor',icon:'/favicon-32.png'}]}},
+   '/api/console-origin':{body:{local:true}},
    '/api/projects/Example/open-in-app':{body:{ok:true}}
   }});
   await s.boot(); const {page}=s;
