@@ -135,15 +135,23 @@ private[gateway] object ProjectsRoutes:
                       ProjectOpenApps.detect().find(_.id == appId).toRight("Application is not available") match
                         case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                         case Right(app) =>
-                          IO.blocking(ProjectOpenApps.launch(app, real)).attempt.flatMap {
-                            case Right(0) => Ok(Json.obj("opened" -> true.asJson, "label" -> app.label.asJson))
-                            case Right(code) =>
-                              InternalServerError(
-                                Json.obj("error" -> s"Application opener exited with code $code".asJson)
+                          IO.blocking(ProjectOpenApps.launch(app, real)).flatMap { result =>
+                            // 进程起不来才是失败；GUI 启动器（explorer.exe / open / xdg-open）
+                            // 本来就秒退，退出码只回传作诊断（作者 2026-12-14：「点了没反应」
+                            // ——旧实现把 explorer 的 exit 1 当成 500 打回前端）。
+                            if result.started then
+                              Ok(
+                                Json.obj(
+                                  "opened" -> true.asJson,
+                                  "label" -> app.label.asJson,
+                                  "exitCode" -> result.exitCode.asJson
+                                )
                               )
-                            case Left(e) =>
+                            else
                               InternalServerError(
-                                Json.obj("error" -> s"Could not open application: ${e.getMessage}".asJson)
+                                Json.obj(
+                                  "error" -> s"Could not open application: ${result.error.getOrElse("unknown")}".asJson
+                                )
                               )
                           }
             }

@@ -467,9 +467,10 @@ html[data-theme="light"] {
    叠在玻璃面板底上 = 「不透明面压玻璃底」的合规形态；律四「玻璃上的玻璃」随气泡
    去玻璃一并消失。豁免账本：scripts/check-bubble-side.mjs __ask-bub（理由随本批
    更新）。 */
-.ask-bub {
-  background: var(--color-surface);
-}
+/* 行组件统一批（2026-12-15 作者令「完全统一」）：ask 气泡改由 bot 窗同一枚
+   `.bubble` 组件装配（messageRow），底色回归全站气泡归属方单点
+   （--nf-bub-ours-bg / --nf-bub-theirs-bg）——`.ask-bub` 降级为**纯身份钩子**，
+   本文件不再给它任何 background/材质声明。 */
 
 /* ── ② 面级浮件档（材质三件套 + 顶缘折射线）──────────────────────────── */
 
@@ -557,7 +558,10 @@ html[data-theme="light"] {
   z-index: 1;
 }
 
-/* 对话框共享实底卡（modal.css 整块迁入；desktop-solid-panels-20261208 去毛玻璃透底）。 */
+/* 对话框共享实底卡（modal.css 整块迁入；desktop-solid-panels-20261208 去毛玻璃透底）。
+   录音声纹窗 / 说话人卡同配方登记（覆盖内容之上的弹窗：实底 var(--ds-surface) 零透底）。 */
+.recording-vp-dialog,
+.recording-speaker-card,
 #modal-box,
 #delete-box,
 #conflict-box,
@@ -1633,6 +1637,8 @@ html.no-backdrop #sidebar::before {
    小悬浮控件仍保持既有毛玻璃规范。 */
 body:not(.mobile-layer) :is(
   .ui-panel,
+  .recording-vp-dialog,
+  .recording-speaker-card,
   #modal-box,
   #delete-box,
   #conflict-box,

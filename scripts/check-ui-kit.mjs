@@ -92,9 +92,16 @@ const profileSlice = profileStart >= 0 && profileEnd > profileStart ? botModeJs.
 
 assert(profileSlice.includes('createUiPillGroup('), 'botMode.js openBotProfileModal 桌面端必须使用 createUiPillGroup 包裹操作按钮');
 assert(profileSlice.includes('createUiButton('), 'botMode.js openBotProfileModal 必须使用 createUiButton');
+// ×去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：药丸栏只剩 check 一颗
+// 纯图标钮；关闭 × 单源 = 左上角 .ui-close-btn（bot-profile-modal-close），底部旧叉
+// （bot-profile-close-btn / icon: 'x'）不得回流。
 assert(
-  profileSlice.includes("icon: 'x'") && profileSlice.includes("icon: 'check'"),
-  'botMode.js openBotProfileModal 桌面端悬浮胶囊必须全部使用纯图标（x / check），禁止文字按钮',
+  profileSlice.includes("icon: 'check'") && !profileSlice.includes("icon: 'x'"),
+  'botMode.js openBotProfileModal 桌面端悬浮胶囊必须全部使用纯图标（check），禁止文字按钮',
+);
+assert(
+  profileSlice.includes('bot-profile-modal-close') && !profileSlice.includes('bot-profile-close-btn'),
+  'botMode.js openBotProfileModal 关闭×必须单源左上角（bot-profile-modal-close），底部药丸栏旧叉已退役',
 );
 assert(!profileSlice.includes('openEditBotModal'), 'botMode.js openBotProfileModal 不得再跳转已删除的编辑 Bot 次级面板');
 assert(!profileSlice.includes('bot-btn-primary') && !profileSlice.includes('bot-btn-secondary'), 'botMode.js openBotProfileModal 不得再使用旧版 bot-btn-primary/secondary');

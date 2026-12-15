@@ -435,14 +435,24 @@ private[gateway] object SocialRoutes:
        *     补的机器可读原因键 —— **只**在本 case，`friendErr` 其余调用方的响应体
        *     逐字不变）。前端据此进错误态而非空态。
        * 200 + `[]` 自此**只**表示「服务端明确答复没有会话」。
+       *
+       * 🟢 本地优先批（2026-12-14）：本 case 的数据源换成
+       * `fs.listConversationsLocalFirst` —— 本机存储有行就**立刻**以本地为准返回，
+       * 云端只做后台对账；本地无行才直取上游（失败仍按上面的判据落 401/502）。
+       * 出参姿态保持向后兼容：**默认仍逐字返回行数组**（既有调用方零改动）；
+       * `?envelope=1` 才返回加性信封 `{conversations:[…], sync:{…}}`，`sync` 的字段
+       * 语义只此一处（`ConversationListSync`），前端据它显示「本机记录 / 离线 /
+       * 上次同步」而不是靠行数猜。
        */
       case req @ GET -> Root / "conversations" =>
         withAuth(req) {
           sharedResources.friendService match
             case None => NotFound(Json.obj("error" -> "NebLink not enabled".asJson))
             case Some(fs) =>
-              fs.listConversations.flatMap {
-                case Right(convs) => Ok(convs.asJson)
+              val envelope = req.uri.query.params.get("envelope").exists(v => v == "1" || v.equalsIgnoreCase("true"))
+              fs.listConversationsLocalFirst.flatMap {
+                case Right(res) =>
+                  if envelope then Ok(res.asJson) else Ok(res.conversations.asJson)
                 case Left(err) =>
                   // 502 = 上游失败（`friendErr` 的其余分支不动：401 未登录 / 404 未启用）。
                   friendErr(err).map { resp =>

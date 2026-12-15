@@ -1382,14 +1382,22 @@ private[agent] object AgentProcessing:
               // 幂等）；气泡面与既有 drainedEvents 同点补发（邮箱件没有 arrive 时点）。
               _ <- MailboxDrain.unlinkConsumed(state.sessionId.getOrElse(""), mailboxTaken)
               _ <- MailboxDrain.notifyBatch(resources, state, mailboxTaken, depth)
-              result <- pipeLlmCall(
-                agentDef,
-                resources,
-                depth,
-                parentRef,
-                finalState.copy(execution = finalState.execution.copy(childReportSlot = None)),
-                tc.replyTo
-              )
+              // ── 边界让出（graceful-restart-resume B2）────────────────────────────
+              // 落点 = 本工具批**持久记账之后**、下一轮模型调用**派发之前**：批结果已配
+              // 对落盘（finalState.messages 上面已 persistIfSession / persistQueues），
+              // 此刻正是设计 §3 的边界形状。看到 park 信号就不再派发，停在这里。
+              parked <- parkAtToolBoundary(agentDef, resources, depth, state, finalState)
+              result <-
+                if parked then parkStop(agentDef, resources, depth, parentRef, finalState)
+                else
+                  pipeLlmCall(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    finalState.copy(execution = finalState.execution.copy(childReportSlot = None)),
+                    tc.replyTo
+                  )
             yield result
         end match
 
@@ -2301,6 +2309,71 @@ private[agent] object AgentProcessing:
           _ <- emitStream(state.wsSend, AgentStreamEvent.Interrupted, isSubagent = depth > 0, state.sessionId)
         yield idle(agentDef, resources, depth, parentRef, state.withStatus(AgentStatus.Idle).withInteraction(None))
   end processing
+
+  // ============================================================
+  // 边界让出（graceful-restart-resume 实现批 B2）
+  // ============================================================
+
+  /**
+   * **会话侧边界自查**（B2；设计 §3 / §4 状态 2–3）：在工具批边界看到 park 信号就
+   * 停住，不再派发下一轮模型调用。
+   *
+   * 落点（唯一）：`ToolsComplete` 普通臂，本批结果已配对落盘、下一轮派发之前。判定
+   * 顺序也是语义顺序——
+   *   ① 信号读数：`HotRestart.isParking`（进程内信号面，零持久面；`drainingRef` 同款）；
+   *   ② 边界落盘：本批的状态**同步**写进持久面（不 fork——回报之前必须已落盘）；
+   *   ③ 回报：`HotRestart.noteParked`。编排器**不**据自报直接记账，它会复读转录用
+   *      `ResumeHandoff.inFlightPlan` 确认为干净边界才算 parked（落盘确认单点）。
+   *
+   * 返回 true = 本会话停在这里（调用方转 [[parkStop]]，零 LLM 派发）。
+   */
+  private def parkAtToolBoundary(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    state: AgentState,
+    finalState: AgentState
+  )(using ctx: ActorContext[AgentCommand]): IO[Boolean] =
+    nebflow.core.hotrestart.HotRestart.isParking.flatMap {
+      case false => IO.pure(false)
+      case true =>
+        state.sessionId match
+          case None => IO.pure(false)
+          case Some(sid) =>
+            persistIfSession(resources, finalState)
+              .handleErrorWith(e =>
+                NebflowLogger.forName("nebflow.agent").warn(s"park persist failed for $sid: ${e.getMessage}")
+              ) *>
+              nebflow.core.hotrestart.HotRestart.noteParked(sid) *>
+              IO(
+                logAgentEvent(
+                  agentDef,
+                  depth,
+                  state.sessionId,
+                  state.sessionName,
+                  "park-at-tool-boundary",
+                  "hot restart park signal seen at the tool batch boundary — next LLM turn NOT dispatched"
+                )
+              ) *>
+              IO.pure(true)
+    }
+
+  /**
+   * 停在边界：把会话交回 idle，**不**派发下一轮、**不**收束回合（进程即将让渡）。
+   *
+   * 盘上形态 = 干净的批边界（末轮 = 已配对的工具结果，零悬挂 `tool_use`），这正是
+   * 编排器复读确认的那一格；重启后该会话的历史停在「工具结果已到手、模型还没答」，
+   * 不会重做已完成的步骤（续跑腿的接线见 B3）。
+   */
+  private def parkStop(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    touchRegistryActivity(resources, state.sessionId, AgentStatus.Idle) *>
+      IO.pure(idle(agentDef, resources, depth, parentRef, state.withStatus(AgentStatus.Idle)))
 
   // ============================================================
   // Mail check — flow agents must call Mail before finishing

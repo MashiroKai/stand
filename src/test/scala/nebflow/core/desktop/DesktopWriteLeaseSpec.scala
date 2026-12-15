@@ -66,7 +66,11 @@ class DesktopWriteLeaseSpec extends FunSuite:
     now += DesktopWriteLease.IdleReleaseMillis - 1_000L
     DesktopWriteLease.touch("a") // 窗刷新到 t-1000
     now += 1_000L
-    assertEquals(DesktopWriteLease.blockedCode("b").map(_._1), Some(DesktopWriteLease.CodeBusy), "touch keeps the lease alive")
+    assertEquals(
+      DesktopWriteLease.blockedCode("b").map(_._1),
+      Some(DesktopWriteLease.CodeBusy),
+      "touch keeps the lease alive"
+    )
     now += DesktopWriteLease.IdleReleaseMillis + 1L // touch("b") 不持锁 ⇒ 无效果
     DesktopWriteLease.touch("b")
     assertEquals(DesktopWriteLease.blockedCode("c"), None, "b's touch must not refresh a's expired lease")

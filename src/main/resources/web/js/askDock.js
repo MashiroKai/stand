@@ -1209,7 +1209,13 @@ function syncToActiveTab() {
       // 切卡即切 session（作者令⑦）：新文件的会话未回放过 → 即刻 askOpen
       // （绑定 + 历史回放；服务端为权威，重复帧幂等）。
       ensureActiveSession().then((loaded) => {
-        if (isOpen() && loaded && !loaded.bound && currentFile) askOpen(loaded, { force: true });
+        if (!isOpen() || !loaded || !currentFile) return;
+        if (!loaded.bound) askOpen(loaded, { force: true });
+        // 切卡即对账（stream-visible 批 2026-12-14）：本卡的服务端回合可能在
+        // 本页没有本地事实（刷新后首次切到、或在别的设备发起）——只按本地
+        // s.busy 落按钮会显示「发送」而服务端其实在跑。每切一次就拉一次权威
+        // 状态；running 回帧经 armTurn 同时纠正状态行与按钮（幂等）。
+        if (loaded.sid && state.connected) requestAskStatus(loaded);
       }).catch(() => {});
     } else close();
   }
@@ -2349,6 +2355,11 @@ function syncTurnStatus() {
   el.stateDiag.hidden = !diag;
   if (el.stateFoot) el.stateFoot.hidden = !actNow && !diag;
   seamSettle(shiftProbe);
+  // 按钮补拍（stream-visible 批 2026-12-14）：状态行每秒重投影、服务端快照也会
+  // 纠正回合事实，按钮却只在切卡/宿主迁移两处落——把 chrome 重放并到同一条投影
+  // 腿上（幂等，判据仍是内核 busy 位）。重载/刷新后服务端还在跑的回合由切卡/开窗
+  // 主动拉 askStatus（running ⇒ armTurn ⇒ busy ⇒ 这里落中止钮）。
+  dlg?.setTurnChrome(s);
   lastTurnView = view;
   return view;
 }

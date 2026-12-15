@@ -116,7 +116,7 @@ import {
 } from './chat.js';
 // stream-ux redesign (2026-10-03): the pre-token 「思考中」 placeholder lives
 // ON the turn line (dots + live timer), not in a bubble row.
-import { startWorklineDots, beginRound } from './workline.js';
+import { startWorklineDots, ensureWorklineDots, streamTextWorklineItem, beginRound } from './workline.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 // 进场落底「武装窗」撤窗口（手机端进场落顶修复批 · 2026-11-02）：回看补页腿
 // （分帧挂载 + 相对补偿）必须与每帧钉底互斥 —— 见下方补页分支的注释。
@@ -149,6 +149,9 @@ import {
 } from './modal.js';
 import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
+// 宠物形象批 B3（#4868）：语音气泡的宠物形象面。挂载点与气泡同序 —— 气泡在
+// （voiceOrbEnabled）才谈得上「把中间那颗球换成宠物」，故与 initMicOrb 同块 latch。
+import { initPetOrb } from './petOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
 // 读取口调用）零改动；夹具在场 = stub 读取口恒夹具优先（harness 兼容缝）。
@@ -1338,6 +1341,11 @@ onMessage('textDelta', (msg, view) => {
     if (activeView.stream.currentThinkingBubble) finishThinking();
     // B2 (RC-2): hand the frame's identity (round, block) to the renderer.
     appendAiText(msg.delta, { round: msg.round, block: msg.block, isRoot: msg.isRoot });
+    // 正文流式预览（stream-visible 批 2026-12-14）：主窗正文受 report 纪律与缓冲
+    // 契约闸住，段末才整段落地；把最新一段正文同步到工作线单行，过程面从首个
+    // delta 起就有可见动静（工作线无法被「过程不可见」开关压掉，见 chat.css
+    // 的 live workline 豁免规则）。弹窗视图正文本来就逐帧可见，不重复投影。
+    if (activeView.id === 'primary') streamTextWorklineItem(activeView, state.sessionTexts[sid] || activeView.stream.aiText);
   }
 });
 
@@ -3990,6 +3998,9 @@ onMessage('configData', (msg, view) => {
     voiceGateDecided = true;
     applyVoiceSeal(voiceEnabled(), voiceOrbEnabled());
     if (voiceOrbEnabled()) initMicOrb();
+    // 宠物形象批 B3（#4868）：气泡形象面。幂等；自带会话/Bot 事件订阅与首刷，
+    // 没有形象的会话一个节点都不建（见 js/petOrb.js 顶部判据）。
+    initPetOrb();
   }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
   const editor = document.getElementById('config-editor');
@@ -4264,6 +4275,13 @@ onMessage('sessionBusy', (msg, view) => {
     setBusy(msg.sessionId);
     // 回合单元（G2）：本回合内到达的真实行先进暂存集 —— 进行中不弹、不计。
     if (view) beginMainTurn(view);
+    // 流式可见性批（2026-12-14，作者报「切窗后只剩一个干巴巴的思考中」）：
+    // 回合在飞 = 工作线该在。改前工作线只在 `thinking` / `thinkingDelta` 帧到场时
+    // 由 appendThinkingDelta／thinking 处理器开面——模型长时间不吐思考增量（或
+    // provider 不流式回传 reasoning）时，主窗一个可见过程面都没有；切窗重放又把
+    // 上一枚 dots 一并拆掉。此处按引擎权威开轮事实补一拍：线上已有思维/工具项
+    // 时 ensureWorklineDots 不动它（恢复腿判据见 workline.worklineItemOf）。
+    if (view) ensureWorklineDots(view, state.phaseStartAt[sid] || state.turnStartTimes[sid]);
     // Server explicitly set busy — mark as expecting a turn (e.g. pendingEvents round)
     if (sid) state.turnExpecting[sid] = true;
   } else {
@@ -4473,6 +4491,9 @@ function formatDuration(ms) {
 function bgTaskRowState(task) {
   if (task.status === 'cancelling') return 'cancelling';
   if (task.status === 'failed') return 'failed';
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束 —— 各走 bgRowStatus
+  // 单表同名键（图标/色调/无障碍词由表出，行内状态词走 statusLabel）。
+  if (task.status === 'interrupted-by-restart' || task.status === 'broken') return task.status;
   if (task.status === 'completed' || task.status === 'cancelled') return 'done';
   const hb = task.heartbeat;
   if (hb) {
@@ -4582,8 +4603,10 @@ const bgFamilyExpanded = new Map();
 
 function bgAggregateDot(states) {
   if (states.includes('stuck')) return 'bg-status-stuck';
-  if (states.includes('failed')) return 'bg-status-error';
+  if (states.includes('failed') || states.includes('broken')) return 'bg-status-error';
   if (states.includes('running') || states.includes('idle') || states.includes('cancelling')) return 'bg-status-active';
+  // 后台处置批 B4（2026-12-15）：同族全为重启截断终态 ⇒ 中性灰档（非完成 ✓）。
+  if (states.includes('interrupted-by-restart')) return 'bg-status-cancelled';
   return 'bg-status-done';
 }
 
@@ -4644,13 +4667,15 @@ function renderBgDropdown() {
       task.status === 'completed' ? t('bg.completed')
       : task.status === 'failed' ? t('bg.failed')
       : task.status === 'cancelled' ? t('bg.cancelled')
+      : task.status === 'interrupted-by-restart' ? t('bg.interruptedByRestart')
+      : task.status === 'broken' ? t('bg.broken')
       : rowState === 'cancelling' ? t('bg.cancelling')
       : rowState === 'stuck' ? t('bg.stuck')
       : t('bg.running');
     // 三行结构批：状态位走 bgRowStatus 单表（图标 + 色调 + 无障碍词），行内不再写
     // 中文状态词——词只作 aria-label / title / sr-only 文本存在。
     const bgState = rowState === 'failed' ? 'error' : rowState;
-    const endedClass = (rowState === 'done' || rowState === 'failed') ? ' bg-task-ended' : '';
+    const endedClass = (rowState === 'done' || rowState === 'failed' || rowState === 'interrupted-by-restart' || rowState === 'broken') ? ' bg-task-ended' : '';
     const { cat, label } = bgTaskOrigin(task);
     // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：行内一律带设备
     // chip（本机也是普通设备——读设备名册现名，不再出现「本地」字样），原
@@ -4778,6 +4803,8 @@ function renderBgDropdown() {
     const states = members.map((m) => bgTaskRowState(m));
     const runningCount = states.filter((s) => s === 'running' || s === 'idle' || s === 'stuck').length;
     const cancellingCount = states.filter((s) => s === 'cancelling').length;
+    const brokenCount = states.filter((s) => s === 'broken').length;
+    const interruptedCount = states.filter((s) => s === 'interrupted-by-restart').length;
     // 族头聚合态（三行结构批）：聚合点词表 → bgRowStatus 状态键（stuck > failed >
     // running/idle/cancelling > done 的优先级同 bgAggregateDot，单表出图标/色调）。
     const aggTone = bgAggregateDot(states).replace('bg-status-', '');
@@ -4785,6 +4812,8 @@ function renderBgDropdown() {
     const stateWord = runningCount > 0
       ? t('bg.familyRunning', { count: runningCount })
       : cancellingCount > 0 ? t('bg.cancelling')
+      : brokenCount > 0 ? t('bg.broken')
+      : interruptedCount > 0 ? t('bg.interruptedByRestart')
       : t('bg.familyDone', { count: members.length });
     const totalLines = members.reduce((acc, m) => {
       const hb = m.heartbeat;
@@ -6264,7 +6293,10 @@ onMessage('activeBgTasks', (msg) => {
         status: (prev && prev.status === 'cancelling' && t.status === 'running') ? 'cancelling' : t.status,
         startedAt: t.startedAt || (prev ? prev.startedAt : Date.now()),
         heartbeat: (prev && prev.heartbeat) || t.heartbeat || null,
-        finishedAt: prev ? prev.finishedAt : undefined,
+        // 后台处置批 B4（2026-12-15）：快照终态展示行（interrupted-by-restart /
+        // broken）带后端 finishedAt —— 冻结时长与留存截止都读它（旧行为只用本地
+        // prev.finishedAt，刷新后新会话桶里 prev 缺席会丢时间戳）。
+        finishedAt: (typeof t.finishedAt === 'number') ? t.finishedAt : (prev ? prev.finishedAt : undefined),
         evictAt: prev ? prev.evictAt : undefined,
         // 来源/kind（2026-09-07 重设计）：快照为权威源（BgTaskRegistry
         // activeTasksJson 已补 origin/originLabel/kind），旧后端缺省时沿用

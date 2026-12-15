@@ -29,7 +29,8 @@ object AccountCloudSyncRoutes:
       "lastSyncAt" -> s.lastSyncAt.asJson,
       "lastError" -> s.lastError.asJson,
       "syncedLlmCount" -> s.syncedLlmCount.asJson,
-      "syncedSecretCount" -> s.syncedSecretCount.asJson
+      "syncedSecretCount" -> s.syncedSecretCount.asJson,
+      "syncedFavoriteCount" -> s.syncedFavoriteCount.asJson
     )
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =

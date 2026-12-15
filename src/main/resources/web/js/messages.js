@@ -5,6 +5,7 @@
 import { t } from './i18n.js';
 import { openForwardPicker, registerForwardDataSource } from './forwardPicker.js';
 import { createMessageSelect } from './messageSelect.js';
+import { copyToClipboard } from './clipboard.js';
 import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongPress.js';
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
@@ -196,7 +197,7 @@ import {
 } from './sendState.js';
 // 头像复用池 + 九宫格内容签名（uifix 批 2026-09-17，「群头像没有被缓存」修复）：
 // 唯一入口 = avatarRender.js（判据与池都在那边，本模块只消费）。
-import { avatarImgNode, avatarCellsSignature, avatarNodeFor, avatarFallbackText } from './avatarRender.js';
+import { avatarImgNode, avatarCellsSignature, avatarNodeFor, avatarFallbackText, avatarIsLocal } from './avatarRender.js';
 // 本地优先层（sessperf Phase B · 2026-09-20；卡
 // `.nebflow/20260920_184900_sessperf-local-first-card__chain-sessperf.md` §4①②③）：
 // 唯一属主 = `localStore.js`（IndexedDB）。本模块**只消费**其冻结接口面：
@@ -238,6 +239,15 @@ let friendsFetchedAt = 0;       // ⑨ L1 新鲜度锚：好友列表最后一�
 // 吞掉 ⇒ 面板渲染「暂无会话」，一天无人发现。渲染判据链（`renderListInner`）
 // 因此固定为：未登录 → 取数失败态 → 真空态 → 列表，逐级只认前一档。
 let convListError = null;
+// ── 会话列表**同步状态**（会话列表本地优先批 2026-12-14）──────────────────────
+// 服务端 `?envelope=1` 的 `sync` 归一值（`friendsApi.normalizeSyncState`）；
+// `null` = 服务端没给状态（旧服务端 / mock / 尚未取过）⇒ 与改前逐字同行为：
+// 有行就画行，**不**凭空造「离线」提示（状态是事实，不是装饰）。
+// 判定只有一条：`convSync.source === 'local'`（本机存储给的行）且
+// `convSync.upstreamOk === false`（最近一次对上游失败）⇒ 列表上方挂离线提示 +
+// 重试入口；行一个不动（keep-last-known 的口径）。`lastSyncedAt` 只用于把
+// 「多久没同步上」如实说出来，不参与是否显示行的判定。
+let convSync = null;
 let openConvId = null;          // conversation shown in the chat modal
 let modalEls = null;            // {overlay, flow, input, sendBtn, toast}
 let triggeringRow = null;       // for focus return (A18)
@@ -430,6 +440,29 @@ const HISTORY_WINDOW = 200;
 // 最小可判定页（不是可调参数，不对外暴露）。
 const PROBE_LIMIT = 1;
 let chatMsgs = [];              // ascending messages currently loaded in the modal
+// 多选转发行→源查找索引（2026-12-15 性能）：原 `chatMsgs.find(...)` 在 多选 enter
+// 全表 refresh 时是 O(N²)。按数组身份+长度缓存 Map；未命中时重建一次（兼容原地
+// 换键 `chatMsgs[i] = {...}` 后长度不变的情形——命中项仍校验 id 一致）。
+let chatMsgIndexRef = null;
+let chatMsgIndexLen = -1;
+let chatMsgIndexMap = new Map();
+function rebuildChatMsgIndex() {
+  chatMsgIndexMap = new Map();
+  for (const x of chatMsgs) chatMsgIndexMap.set(String(x.id), x);
+  chatMsgIndexRef = chatMsgs;
+  chatMsgIndexLen = chatMsgs.length;
+}
+function chatMsgById(id) {
+  const k = String(id);
+  if (chatMsgIndexRef !== chatMsgs || chatMsgIndexLen !== chatMsgs.length) rebuildChatMsgIndex();
+  let m = chatMsgIndexMap.get(k);
+  if (m && String(m.id) !== k) m = null;
+  if (!m) {
+    rebuildChatMsgIndex();
+    m = chatMsgIndexMap.get(k) || null;
+  }
+  return m;
+}
 let oldestLoadedId = 0;         // keyset anchor for load-more
 let hasMoreHistory = false;
 let loadingHistory = false;
@@ -1024,9 +1057,9 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
         ])
       : Promise.resolve();
     const [convRes, fr, grp] = await Promise.all([
-      api.getConversations().then(
-        rows => ({ rows, err: null }),
-        err => ({ rows: null, err })),
+      api.getConversationsWithSync().then(
+        res => ({ rows: res.rows, sync: res.sync, err: null }),
+        err => ({ rows: null, sync: null, err })),
       wantFriends
         // 好友腿失败 ⇒ null（= keep-last-known 既有的第三态），**不**让它拖垮会话
         // 列表这一腿（旧形态共用一个 `Promise.all`：好友 5xx 会把已到手的会话行
@@ -1040,6 +1073,9 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
     ]);
     // 失败态与成功态**互斥落位**：成功一次即清零（错误态不得粘滞到下次成功）。
     convListError = convRes.err ? api.errKind(convRes.err) : null;
+    // 同步状态与行同拍落位：取数失败 ⇒ 状态归 null（失败本身已由错误态承载，
+    // 不许两条提示同时出场）；取数成功 ⇒ 服务端说是什么就是什么。
+    convSync = convRes.err ? null : (convRes.sync || null);
     const direct = convRes.err ? null : (convRes.rows || []);
     // 设备会话行（设备会话统一批 MVP-1 · 卡 A3 合并点）：**本账号自有设备** ⇒
     // 与好友行/群行同列同排序（排序键 = lastMessage.createdAt 不变）。
@@ -1185,6 +1221,9 @@ function rosterSignature(list) {
   parts.push(`open:${openConvId || ''}`);
   parts.push(`activeDraft:${getActiveDraftKey()}`);
   parts.push(`err:${convListError || ''}`);
+  // 同步状态同样是渲染输入（本地优先批 2026-12-14）：离线提示出场/退场而行长一个
+  // 没变时，若不进签名就会被零 DOM 闸跳过 ⇒ 提示永远画不出来（与 `err:` 同族）。
+  parts.push(`sync:${syncState()}`);
   // unreadjump 批：列表顶部「N 条未读」入口的在场与否取决于**有没有会话窗**（单一
   // 一颗入口的口径，见 renderUnreadJumpEntry），它同样是渲染输入 —— 不进签名就会
   // 出现「窗关了但入口没回来」（签名闸跳过重建）。开/关窗本身各自会直接调
@@ -1804,7 +1843,11 @@ function convAvatarSignature(conv) {
   }
   const f = conv.friend || {};
   const url = typeof f.avatarUrl === 'string' ? f.avatarUrl.trim() : '';
-  return `direct:${f.userId || ''}:${url}:${avatarFallbackText(f)}`;
+  // 本地缓存到位（`blob:`）与「还在回源」是**两个不同的渲染结果** ⇒ 必须进签名，
+  // 否则磁盘层 hydrate 完成后的重渲会被签名闸跳过，头像永远停在远端直拉那一版
+  // （本地优先批 2026-12-14：有缓存即秒显的机械前提）。
+  const local = avatarIsLocal(f) ? '1' : '0';
+  return `direct:${f.userId || ''}:${url}:${avatarFallbackText(f)}:${local}`;
 }
 
 function renderConvAvatarInto(avatarCol, conv) {
@@ -1866,6 +1909,45 @@ function updateConvRowInPlace(row, conv) {
   }
 }
 
+// ── 会话列表同步状态（会话列表本地优先批 2026-12-14）────────────────────────
+/** 「上次同步」多久算旧：本地快照仍在、最近一次对上游也成功，但已超过这个窗口
+ *  没同步上 ⇒ 如实说一句「上次同步：X」，不假装最新。 */
+const SYNC_STALE_MS = 30 * 60 * 1000;
+
+/** 同步状态的**单点**判据（渲染与内容签名共用；禁第二处各读一次 `convSync`）。
+ *  'error' 取数失败 / 'offline' 本机快照 + 最近一次对上游失败 / 'stale' 本地快照
+ *  过期 / 'local' 本地快照且刚同步过 / 'live' 本次直取上游 / 'unknown' 服务端没给状态。 */
+function syncState() {
+  if (convListError) return 'error';
+  if (!convSync) return 'unknown';
+  if (convSync.upstreamOk === false) return 'offline';
+  if (convSync.source === 'local') {
+    if (convSync.lastSyncedAt && Date.now() - convSync.lastSyncedAt > SYNC_STALE_MS) return 'stale';
+    return 'local';
+  }
+  return 'live';
+}
+
+/** 需要挂提示条的状态（其余状态不占版面：没有坏消息就不加一行小字）。 */
+function syncNoteKind() {
+  const s = syncState();
+  return s === 'offline' || s === 'stale' ? s : '';
+}
+
+/** 列表上方那条同步提示（调用方已判 `syncNoteKind()` 非空）。 */
+function syncNoteNode(kind) {
+  const note = el('div', 'fm-sync-note');
+  note.dataset.syncState = kind;
+  const text = kind === 'offline'
+    ? t('messages.syncOffline')
+    : t('messages.syncStale', { when: fmtTime(convSync ? convSync.lastSyncedAt : 0) });
+  note.appendChild(el('span', 'fm-sync-note-text', text));
+  const retry = el('button', 'glass-control fm-sync-retry', t('messages.retry'));
+  retry.addEventListener('click', () => { void refreshConversations({ friends: 'force' }); });
+  note.appendChild(retry);
+  return note;
+}
+
 function reconcileListChildren(box, desiredNodes) {
   const keep = new Set(desiredNodes);
   for (const child of [...box.children]) {
@@ -1890,6 +1972,9 @@ function renderListInner() {
   updateBadge();
   const sig = rosterSignature(conversations);
   const botTempSessions = getBotAndTempSessions();
+  // 同步状态是**机器可读的渲染事实**（QA 断言面 + 排障读数）：与行同拍落位，
+  // 不靠「有没有行」反推。
+  box.dataset.syncState = syncState();
 
   if (!loggedIn()) {
     box.innerHTML = '';
@@ -1979,6 +2064,11 @@ function renderListInner() {
     isSessionPinned: sessionPinned,
   });
   const desiredNodes = [];
+  // 同步提示条（离线 / 过期）：**只加一行如实说明 + 重试**，既有行一个不动
+  // （keep-last-known 口径）。状态回到 'local'/'live' ⇒ 本条不再进 desiredNodes，
+  // 由下面的位置重建自然摘掉（不残留）。
+  const noteKind = syncNoteKind();
+  if (noteKind) desiredNodes.push(syncNoteNode(noteKind));
   for (const entry of mixed) {
     if (entry.kind === 'conv') {
       const key = `conv:${entry.item.conversationId}`;
@@ -3297,10 +3387,10 @@ function renderChatModal(conv) {
     countHost: selectCount,
     getSource: (row) => {
       const id = String(row.dataset.messageId || '');
-      const m = chatMsgs.find((x) => String(x.id) === id);
+      const m = chatMsgById(id);
       return m ? forwardSourceOfBubble(row, conv, m) : null;
     },
-    onForward: (sources) => { void openForwardPicker({ sources }); },
+    onForward: (sources) => { void openForwardPicker({ sources, onSent: () => exitSelection() }); },
   });
 
   // 引用态条宿主（**D2**：挂载点 = 输入条**之后** ⇒ DOM 序 header→flow→input-bar→strip，
@@ -7114,15 +7204,12 @@ function attachCheck(node) {
   if (msgSelect) msgSelect.attachRow(node);
 }
 
-/** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。 */
+/** 右键菜单「复制」项（既有复制键的同一动作；菜单项点击后菜单即关 ⇒ 反馈走 toast）。
+ *  2026-12-15 整改：统一走 clipboard.js（非安全上下文 LAN http 无 navigator.clipboard
+ *  时回退 textarea+execCommand，不再直接抛错/静默失败）。 */
 async function copyBubbleText(wrap) {
-  try {
-    await navigator.clipboard.writeText((wrap && wrap.dataset.body) || '');
-    modalToast(t('messages.copied'));
-  } catch (err) {
-    console.error('[messages] Copy failed:', err);
-    modalToast(t('messages.copyFailed'));
-  }
+  const ok = await copyToClipboard((wrap && wrap.dataset.body) || '');
+  modalToast(t(ok ? 'messages.copied' : 'messages.copyFailed'));
 }
 
 // ── 幂等键（P2-b）：**发送动作**粒度 ───────────────────────────────────
@@ -8402,6 +8489,14 @@ export function initMessages() {
   // clientconn item 2：回前台 / 回网即增量拉（唤醒源 = ws.js 的 `fm-wake`）。
   // 只在登录态 + 前台动作（wakeResync 内部守卫）。
   window.addEventListener('fm-wake', () => { void wakeResync(); });
+  // 本地层冷启动 hydrate 落位（本地优先批 2026-12-14）：首帧头像必然「未命中」
+  // （IDB 异步、渲染同步），hydrate 完成后**重解析一次头像** —— 有缓存的那些此刻
+  // 直接拿到 objectURL（零网络、零解码），这就是「有缓存即秒显」的落点。
+  // 只重画列表（`renderList` 走节点复用），零网络、不改行集。
+  document.addEventListener('nf-local-store-hydrated', () => {
+    if (!document.getElementById('fm-conversations')) return;
+    renderList();
+  });
   // #290: deleting/blocking a friend (contacts panel) flips the open chat
   // into the read-only gate - resync the friend cache and re-apply.
   window.addEventListener('fm-friends-changed', async () => {

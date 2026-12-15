@@ -30,13 +30,14 @@ class CuWatchHubSpec extends CatsEffectSuite:
     invalidate: mutable.ListBuffer[String]
   ): CuWatchHub =
     new CuWatchHub(
-      openCaptureSession = () => new DesktopObserveWindows.WindowCaptureSession:
-        @volatile var lastTag: String = "A"
-        def capture(hwnd: Long, pid: Long, startMs: Long): Either[String, DesktopObserveWindows.CapturedWindowFrame] =
-          val next = frames.poll()
-          if next != null then lastTag = next
-          Right(frameOf(lastTag))
-        def close(): Unit = ()
+      openCaptureSession = () =>
+        new DesktopObserveWindows.WindowCaptureSession:
+          @volatile var lastTag: String = "A"
+          def capture(hwnd: Long, pid: Long, startMs: Long): Either[String, DesktopObserveWindows.CapturedWindowFrame] =
+            val next = frames.poll()
+            if next != null then lastTag = next
+            Right(frameOf(lastTag))
+          def close(): Unit = ()
       ,
       pollIntervalMs = 10L,
       onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason)
@@ -67,10 +68,15 @@ class CuWatchHubSpec extends CatsEffectSuite:
     IO {
       val invalidate = mutable.ListBuffer[String]()
       val hub = new CuWatchHub(
-        openCaptureSession = () => new DesktopObserveWindows.WindowCaptureSession:
-          def capture(hwnd: Long, pid: Long, startMs: Long): Either[String, DesktopObserveWindows.CapturedWindowFrame] =
-            Left("TARGET_GONE")
-          def close(): Unit = ()
+        openCaptureSession = () =>
+          new DesktopObserveWindows.WindowCaptureSession:
+            def capture(
+              hwnd: Long,
+              pid: Long,
+              startMs: Long
+            ): Either[String, DesktopObserveWindows.CapturedWindowFrame] =
+              Left("TARGET_GONE")
+            def close(): Unit = ()
         ,
         pollIntervalMs = 10L,
         onInvalidate = (sid, dev, key, reason) => invalidate.synchronized(invalidate += reason)

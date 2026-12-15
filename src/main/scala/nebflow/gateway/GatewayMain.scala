@@ -1336,6 +1336,12 @@ object GatewayMain extends IOApp:
                                             // 记录/座位/转录/预算俱在）由 DelegateRevival 同 id 从
                                             // transcript checkpoint 续跑，父会话最终收续作结果；
                                             // 复活慢段 fork（并发护栏），收殓同步段不变。
+                                            // 阻塞型 Subagent 复活父会话分流表（B3/B4）：sweep 复活报告
+                                            // → 父会话 boot 收尾输入（wireRootResume 读取）。boot 级单值。
+                                            val revivedBlockingWaitRef =
+                                              new java.util.concurrent.atomic.AtomicReference[Map[String, Set[String]]](
+                                                Map.empty
+                                              )
                                             val sweepWithRevivalDeps: IO[Unit] =
                                               // 手动恢复批（2026-11-06 20:36 作者令「不自动恢复…由用户手动恢复」）：
                                               // manual = true（缺省）⇒ 在飞孤儿标 pending-recovery、零复活零收殓零
@@ -1365,13 +1371,28 @@ object GatewayMain extends IOApp:
                                                   )
                                                   .attempt
                                                   .flatMap {
-                                                    case Right(report)
-                                                        if report.terminalized.nonEmpty || report.revived.nonEmpty || report.pended.nonEmpty =>
-                                                      logger
-                                                        .info(
-                                                          s"Subagent crash sweep: ${report.summary} — terminalized: ${report.terminalized.mkString(",")}"
+                                                    case Right(report) =>
+                                                      nebflow.agent.SubAgentStartupRecovery
+                                                        .waitingBlockingSubagentCalls(
+                                                          sharedResources.subAgentTaskStore,
+                                                          report.revived.toSet
                                                         )
-                                                        .void
+                                                        .attempt
+                                                        .flatMap {
+                                                          case Right(waitMap) => IO(revivedBlockingWaitRef.set(waitMap))
+                                                          case Left(e) =>
+                                                            logger.warn(
+                                                              s"blocking-subagent wait map scan failed: ${e.getMessage}"
+                                                            )
+                                                        } *>
+                                                        (if report.terminalized.nonEmpty || report.revived.nonEmpty || report.pended.nonEmpty
+                                                         then
+                                                           logger
+                                                             .info(
+                                                               s"Subagent crash sweep: ${report.summary} — terminalized: ${report.terminalized.mkString(",")}"
+                                                             )
+                                                             .void
+                                                         else IO.unit)
                                                     case _ => IO.unit
                                                   }
                                               }
@@ -1723,6 +1744,70 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"bg-task crash accounting failed: ${e.getMessage}")
                                                 )
+                                            // B4：上一实例后台任务的**处置**（只读窥视 bg-tasks-inflight.json，
+                                            // 不消费——稍后由 RestartRecoveryNotice.consumeKilledBgTasks 消费）：
+                                            //   - 本地 / 不可判别条目 ⇒ 面板终态展示行 interrupted-by-restart；
+                                            //   - 远端 kind=remote ⇒ 按 jobId+deviceName 只读探活：alive ⇒
+                                            //     重挂等待/轮询腿（B4 收尾 · 作者裁定⑤：复用新发起远端任务那条腿
+                                            //     `RemoteExecutor.reattachRemoteBackground`——先置重挂保护再登记行、
+                                            //     起心跳与等待 fiber，对端结束落终态并收全输出；对端已结束
+                                            //     alive=false ⇒ broken；不可达 ⇒ interrupted 如实呈现。
+                                            // **本腿必须在 `RemoteExecutor.initialize` 之后运行**（原先在早段
+                                            // boot 链、initialize 之前 ⇒ `probeRemoteBgStatus` 恒 Left ⇒ 所有 remote
+                                            // 条目永远落 interrupted、重挂分支从不触发）——故移到 neblink 装配后的
+                                            // 就绪链（wireSessionEnsurer 之后、wireRootResume 与启动通报之前）。
+                                            // fail-soft：异常只 WARN 不阻塞 boot。
+                                            val bgRestartDisposition: IO[Unit] =
+                                              (for
+                                                bootNow <- IO(System.currentTimeMillis())
+                                                snap <- nebflow.core.RestartNotice
+                                                  .peekBgTasksInFlight(PathUtil.dataRoot, bootNow)
+                                                _ <- IO.whenA(snap.nonEmpty)(IO {
+                                                  logger.infoSync(
+                                                    s"[bg-restart] ${snap.size} background task(s) were in flight when the previous instance stopped — restoring disposition (interrupted-by-restart / remote reattach)"
+                                                  )
+                                                })
+                                                _ <- IO.whenA(snap.nonEmpty)(
+                                                  nebflow.core.tools.BgTaskRegistry
+                                                    .restoreFromSnapshot(
+                                                      snap,
+                                                      probeRemote = e =>
+                                                        nebflow.core.tools.RemoteExecutor
+                                                          .probeRemoteBgStatus(e.deviceName, e.jobId)
+                                                          .map {
+                                                            case Right(alive) => Some(alive)
+                                                            case Left(_) => None
+                                                          }
+                                                          .handleErrorWith(_ => IO.pure(None: Option[Boolean])),
+                                                      reattach = e =>
+                                                        nebflow.core.tools.RemoteExecutor
+                                                          .reattachRemoteBackground(
+                                                            e,
+                                                            ctx = nebflow.core.tools.ToolContext(
+                                                              projectRoot = PathUtil.dataRoot.toString,
+                                                              sessionId = Option(e.sessionId).filter(_.nonEmpty),
+                                                              rootSessionId =
+                                                                Option(e.rootSessionId).filter(_.nonEmpty),
+                                                              wsSend = Some((j: io.circe.Json) => wsHub.broadcast(j)),
+                                                              sharedResources = Some(sharedResources)
+                                                            ),
+                                                            // 终态投递时（数分钟~数小时后）再解析属主会话 ref：
+                                                            // 只唤醒已持久化的既有会话，不造幽灵会话；缺口回落
+                                                            // 到 None（账本+留存+轨迹仍完整）。
+                                                            resolveAgentRef = Some(sid =>
+                                                              sharedResources.ensureSessionActorRef.get.flatMap {
+                                                                case Some(ensure) =>
+                                                                  ensure(sid).handleErrorWith(_ => IO.pure(None))
+                                                                case None => IO.pure(None)
+                                                              }
+                                                            )
+                                                          )
+                                                    )
+                                                    .void
+                                                )
+                                              yield ()).handleErrorWith(e =>
+                                                logger.warn(s"bg restart disposition failed: ${e.getMessage}")
+                                              )
                                             // N1 刀1（v3 §6/A2）：delegate 作用域 boot sweep——flow-maps/
                                             // 目录族扫描（已挂载项目 workspace ∪ general），有
                                             // Running/Interrupted 残留的作用域重挂宿主→同判据认领→慢段
@@ -3112,6 +3197,10 @@ object GatewayMain extends IOApp:
                                                               )
                                                               tsDiscoveryRef.set(Some(tsDiscovery)) *>
                                                                 daemonServiceRef.set(Some(daemonService)) *>
+                                                                // 录音面板批 1（2026-12-14）：启动即恢复
+                                                                // 后台转写任务（火山凭远端任务号续轮，
+                                                                // OpenAI 兼容腿标记 INTERRUPTED 可重试）。
+                                                                RecordingPanel.initialize(wsHub).void *>
                                                                 ConnGuard.create(connGuardLogger).flatMap { connGuard =>
                                                                   val wsb = wsbRef
                                                                     .get()
@@ -3274,15 +3363,27 @@ object GatewayMain extends IOApp:
                                                                           Some(routes.ensureSessionActor)
                                                                         )
                                                                       case None => IO.unit
+                                                                    // 同步 await（B3）：root 续跑腿的 recovered-after-crash 收尾必须先
+                                                                    // 于本链随后的 RestartRecoveryNotice（否则通报读到旧悬挂尾部 →
+                                                                    // 会话 spawn 的回退把悬挂消息整条丢掉，收尾白做）。腿内自带
+                                                                    // attempt 兜底，绝不拖垮 boot；返回后接续 phase=Ready。
                                                                     val wireRootResume = wsRoutesHolder match
                                                                       case Some(routes) =>
                                                                         routes
-                                                                          .bootResumeInterruptedRootSessions()
-                                                                          .start
+                                                                          .bootResumeInterruptedRootSessions(
+                                                                            revivedBlockingWaitRef.get
+                                                                          )
+                                                                          .handleErrorWith(e =>
+                                                                            logger
+                                                                              .warn(
+                                                                                s"root resume leg failed (non-blocking): ${e.getMessage}"
+                                                                              )
+                                                                              .as(Nil)
+                                                                          )
                                                                           .void
                                                                       case None => IO.unit
                                                                     wireBridge *> wireSessionEnsurer *>
-                                                                      wireGroupBotInject *> wireRootResume *>
+                                                                      wireGroupBotInject *> bgRestartDisposition *> wireRootResume *>
                                                                       phaseRef.set(GatewayReadiness.Phase.Ready.wire) *>
                                                                       liveAppRef.set(Some(readyApp)) *> (for
                                                                         _ <- logger.info(
@@ -3352,7 +3453,19 @@ object GatewayMain extends IOApp:
                                                                               bootId = bootId,
                                                                               currentStartedAtMs = procStartMs,
                                                                               actualNewPid = selfPid,
-                                                                              hotRestartActive = hotRestartActive
+                                                                              hotRestartActive = hotRestartActive,
+                                                                              // B4：本 boot 的续跑读数（接回 / 截断 / 留人工 bot）进通报
+                                                                              resumeReadout =
+                                                                                val c =
+                                                                                  nebflow.agent.RootSessionRevival.lastBootCounts
+                                                                                nebflow.agent.RestartRecoveryNotice
+                                                                                  .ResumeReadout(
+                                                                                    resumed = c.resumed,
+                                                                                    truncatedToolCalls =
+                                                                                      c.truncatedToolCalls,
+                                                                                    manualBotSessions =
+                                                                                      c.manualBotSessions
+                                                                                  )
                                                                             ) { (sid, msg) =>
                                                                               wsRoutesHolder match
                                                                                 case Some(wsRoutes) =>
@@ -3440,7 +3553,10 @@ object GatewayMain extends IOApp:
                                                                                     newPid
                                                                                   ) *>
                                                                                   nebflow.core.hotrestart.SuccessorGate
-                                                                                    .archiveIntent(PathUtil.dataRoot) *>
+                                                                                    .archiveIntent(
+                                                                                      PathUtil.dataRoot,
+                                                                                      Some(ctx.generation)
+                                                                                    ) *>
                                                                                   nebflow.core.hotrestart.HotRestart
                                                                                     .noteRestartCompleted() *>
                                                                                   wsHub.broadcast(

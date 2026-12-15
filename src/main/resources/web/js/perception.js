@@ -26,6 +26,12 @@ import { noteAuthRejected } from './sessionGate.js';
 import { toggleHTML, setToggleState, setToggleBusy } from './toggle.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { createTagInput, getTagInput } from './components/tagInput.js';
+// 画布「添加附件」的落盘腿（#4873）：复用主会话同一条二进制上传器
+// （`/api/uploads/single` 或分块），不新造第二条上传通道。该模块是纯叶子
+// （只取 deviceScope），静态边无环。
+import { uploadAttachmentBinary } from './input/uploader.js';
+// 面板设计标准（panel-spec §3.2）：视角悬浮按钮 + 同角自动胶囊（跨端单源挂载器）。
+import { mountCornerFabs } from './components/viewportFabs.js';
 
 // ── api ─────────────────────────────────────────────────────────────────
 
@@ -76,6 +82,57 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
+}
+
+// ── 地址形态闸（发送前；卡片与画布同一条尺）──────────────────────────────
+// 宽进解析（DraftCodec.parseAddresses 只滤掉没有 @ 的碎片）保持原样——本尺只在
+// 「发送」前把不对的地址**指名**拦住：空、缺 @、域名段缺失/没有点都算不对。
+// 画布 chip 输入框用的是同一条正则（toLine 的 Enter/blur 判定），两个面不会漂移。
+const ADDR_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** 地址是否有用户可直接理解的形状（本函数不做 DNS/MX 判定）。 */
+export function isValidAddress(addr) {
+  return ADDR_OK.test(String(addr ?? '').trim());
+}
+
+/** 一批地址里形态不对的那些（去重保序；空串也算不对）。 */
+export function invalidAddresses(list) {
+  const seen = new Set();
+  const out = [];
+  (list || []).forEach((a) => {
+    const s = String(a ?? '').trim();
+    if (isValidAddress(s)) return;
+    const key = s || ' ';
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(s);
+  });
+  return out;
+}
+
+/** 绝对路径 → 文件名。Windows 落盘路径是真反斜杠（uploads 腿返回 `D:\\…\\x.pdf`），
+ *  只按 `/` 切会把整条路径当名字（#4873 实拍抓到）——两种分隔符都切。 */
+function baseNameOf(p) {
+  return String(p ?? '').split(/[\\/]/).pop() || String(p ?? '');
+}
+
+/** 草稿里的全部地址（三行合一；快照面发送前闸的取值面）。 */
+function docAddresses(doc) {
+  if (!doc) return [];
+  return [...(doc.to || []), ...(doc.cc || []), ...(doc.bcc || [])];
+}
+
+/**
+ * 发送前地址闸的单一判据面（卡片与画布共用，防两面文案/判据漂移）。
+ * @param {string[]} addrs 全部地址（to+cc+bcc）
+ * @param {string[]|null} toList 收件人行（`null` = 还没加载，不判空——服务端兜底）
+ * @returns {string|null} 提示文案；`null` = 放行
+ */
+function addressBlockMessage(addrs, toList) {
+  if (Array.isArray(toList) && toList.length === 0) return t('perception.addrEmpty');
+  const bad = invalidAddresses(addrs);
+  if (bad.length === 0) return null;
+  return t('perception.addrInvalid', { list: bad.map(a => a || t('perception.addrBlank')).join('、') });
 }
 
 /** 卡面答复：与 chat.js ask 卡同一帧形（answers + requestId；secret 键缺席）。 */
@@ -724,11 +781,12 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
   detailsEl.hidden = true;
   detailsEl.innerHTML = `
     <div class="pdraft-mrow" data-cc-row hidden><span class="pdraft-mlabel">${esc(t('perception.cc'))}</span><span class="pdraft-mval" data-f="cc"></span></div>
+    <div class="pdraft-mrow" data-bcc-row hidden><span class="pdraft-mlabel">${esc(t('perception.bcc'))}</span><span class="pdraft-mval" data-f="bcc"></span></div>
     <div class="pdraft-body"></div>
     <div class="pdraft-atts" hidden></div>`;
   face.appendChild(detailsEl);
 
-  const previewEl = head.querySelector('[data-f="preview"]');
+  const previewEl = /** @type {HTMLElement|null} */ (head.querySelector('[data-f="preview"]'));
   const disclosureLabel = disclosureBtn.querySelector('.pdraft-disclosure-label');
   disclosureBtn.addEventListener('click', () => {
     const expanded = disclosureBtn.getAttribute('aria-expanded') === 'true';
@@ -743,6 +801,11 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
   staleEl.className = 'pdraft-stale';
   staleEl.innerHTML = `<i></i><span>${esc(t('perception.staleNote'))}</span>`;
   face.appendChild(staleEl);
+
+  // 地址格式闸的可见面（发送前拦下时指名——不是「发送失败」，请求根本没发出去）。
+  const addrErrEl = document.createElement('div');
+  addrErrEl.className = 'pdraft-addr-err';
+  face.appendChild(addrErrEl);
 
   const btnrow = document.createElement('div');
   btnrow.className = 'pdraft-actions';
@@ -768,6 +831,16 @@ function renderSnapshotFace(bubble, items, draftItem, draftId, targetSid, reques
 
   const sendBtn = asBtn(btnrow.querySelector('[data-act="send"]'));
   sendBtn?.addEventListener('click', async () => {
+    // 发送前地址闸（作者令）：形态不对就指名拦住，一个请求都不发。
+    const addrs = docAddresses(loadedDoc);
+    const toList = loadedDoc ? (loadedDoc.to || []) : null;
+    const badMsg = addressBlockMessage(addrs, toList);
+    if (badMsg) {
+      addrErrEl.textContent = badMsg;
+      addrErrEl.classList.add('show');
+      return;
+    }
+    addrErrEl.classList.remove('show');
     sendBtn.disabled = true;
     const r = await api('POST', '/api/perception/mail/send', { draftId, snapshot: true });
     sendBtn.disabled = false;
@@ -834,6 +907,13 @@ function fillSnapshot(face, d) {
     if (ccList.length) { ccRow.hidden = false; setF('cc', ccList.join('、')); }
     else ccRow.hidden = true;
   }
+  // 密送行（与 cc 行同样式；没有密送 ⇒ 该行不出现——现状保留）
+  const bccList = doc.bcc || [];
+  const bccRow = face.querySelector('[data-bcc-row]');
+  if (bccRow) {
+    if (bccList.length) { bccRow.hidden = false; setF('bcc', bccList.join('、')); }
+    else bccRow.hidden = true;
+  }
   const previewEl = face.querySelector('[data-f="preview"]');
   const snippet = mailHtmlToSnippet(doc.bodyHtml || '');
   if (previewEl) {
@@ -861,7 +941,7 @@ function fillSnapshot(face, d) {
       atts.forEach(a => {
         const chip = document.createElement('div');
         chip.className = 'pdraft-att';
-        const name = String(a).split('/').pop() || String(a);
+        const name = baseNameOf(a);
         chip.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 4.5l-5.6 5.6a1.8 1.8 0 0 1-2.5-2.5l6.3-6.3a3 3 0 0 1 4.2 4.2L7.6 11.8a4.2 4.2 0 0 1-5.9-5.9L7.3.3"/></svg><span class="nm">${esc(name)}</span>`;
         attsWrap.appendChild(chip);
       });
@@ -871,6 +951,7 @@ function fillSnapshot(face, d) {
   }
   const metaParts = [];
   if (ccList.length) metaParts.push(`${t('perception.cc')} ${ccList.length}`);
+  if (bccList.length) metaParts.push(`${t('perception.bcc')} ${bccList.length}`);
   if (atts.length) metaParts.push(`${t('perception.attachments')} ${atts.length}`);
   const metaEl = face.querySelector('.pdraft-disclosure-meta');
   if (metaEl) {
@@ -935,19 +1016,46 @@ export async function openMailEditor(draftId, opts = {}) {
   const pane = entry.paneEl;
   pane.innerHTML = '';
   pane.classList.add('perception-draft-pane');
-  pane.style.cssText += 'overflow-y:auto;position:relative;';
+  // 滚动体 = .mailcompose（CSS 里 flex:1 + overflow-y:auto）——pane 自己不滚，
+  // 视角悬浮按钮才不会随内容滚走（panel-spec §6 头带让位 = .mailcompose 的 padding-top）。
 
-  const tools = document.createElement('div');
-  tools.className = 'canvas-tools';
-  tools.style.cssText = 'position:absolute;top:10px;right:14px;z-index:30;display:flex;align-items:center;gap:var(--ds-space-1h);padding:var(--ds-space-1) var(--ds-space-1h) var(--ds-space-1) var(--ds-space-inline-x);border-radius:var(--ds-radius-pill);background:var(--st-control-bg);border:1px solid var(--st-control-border);box-shadow:inset 0 1px 0 var(--st-control-highlight),inset 0 -1px 0 var(--st-control-underedge),0 1px 3px var(--st-control-glow),0 2px 8px var(--st-control-shadow)';
-  tools.innerHTML = `
-    <button class="pp-btn" data-t="abandon">${esc(t('perception.abandon'))}</button>
-    <button class="pp-btn primary" data-t="send">${esc(t('perception.send'))}</button>`;
-  pane.appendChild(tools);
+  // 面板设计标准（panel-spec §3.2）：面板内功能动作一律**视角悬浮按钮**，经跨端
+  // 单源挂载器上角位；同角 ≥2 枚自动合成无缝胶囊（.stand-fab-group.is-pill），
+  // 胶囊材质/几何/防遮挡全由 glass.css 单点供给。成员 = 纯图标 + title/aria-label
+  // （action-pill-group §1.2）。手写的旧胶囊条（.canvas-tools 及其内联阴影/边框/
+  // 圆角字面量）退役：那是同一形态的第二套实现。
+  // 角位取 br：画布面板自己的右上角已有 `#canvas-tr-pill`（项目筛选 + 叠卡切换，
+  // z 250，fixed 钉面板顶右）——同角再挂一组必然被它压住（panel-spec §3.2.3
+  // 三端防遮挡）。右下角是这类无文档 pane 的实测空角；滚动体底部已按
+  // 「FAB 径 + 分组缝」留净空，内容不会被胶囊盖住。
+  mountCornerFabs(pane, {
+    br: [
+      {
+        id: 'mail-abandon-fab',
+        icon: 'trash-2',
+        label: t('perception.abandon'),
+        dataset: { t: 'abandon' },
+        // 回调必须走 item.onClick：底角组在视口翻转（≤768px）时由渲染器
+        // 整组重建，挂载后 addEventListener 的监听会在重建里丢掉。
+        onClick: () => { void abandonNow(); },
+      },
+      {
+        id: 'mail-send-fab',
+        icon: 'send',
+        label: t('perception.send'),
+        className: 'ui-pill-btn-primary',
+        dataset: { t: 'send' },
+        onClick: () => { void sendNow(); },
+      },
+    ],
+  });
+  const fabBtn = (sel) => {
+    const el = pane.querySelector(sel);
+    return el instanceof HTMLButtonElement ? el : null;
+  };
 
   const wrap = document.createElement('div');
   wrap.className = 'mailcompose';
-  wrap.style.paddingTop = '56px';
   pane.appendChild(wrap);
 
   // ── 收件人 chips ──
@@ -1027,9 +1135,45 @@ export async function openMailEditor(draftId, opts = {}) {
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
     return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')} ${units[i]}`;
   };
-  const hasMissingAtt = () => attachments.some((a) => attStats[a] && attStats[a].exists === false);
+  const baseName = baseNameOf;
+  const missingAtts = () => attachments.filter((a) => attStats[a] && attStats[a].exists === false);
+  const hasMissingAtt = () => missingAtts().length > 0;
+
   const attRow = document.createElement('div');
   attRow.className = 'att-row';
+  const note = document.createElement('div');
+  note.className = 'mail-send-note';
+  let missingNoteOn = false; // 缺失提示由 renderAtts 独占；其它文案出现时让位
+  const setNote = (kind, text) => {
+    note.className = 'mail-send-note' + (kind ? ` show ${kind}` : '');
+    note.textContent = text || '';
+    if (kind !== 'err' || !text) missingNoteOn = false;
+  };
+
+  // 新增附件：产品既有文件选择样式（虚线 ghost 按钮 + 隐藏多选 input，
+  // 与 AskUser 卡答复附件同一套交互），不新造一套选择器。
+  const attAdd = document.createElement('button');
+  attAdd.type = 'button';
+  attAdd.className = 'att-add';
+  attAdd.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span>`;
+  attAdd.querySelector('.nm').textContent = t('perception.addAtt');
+  const filePick = document.createElement('input');
+  filePick.type = 'file';
+  filePick.multiple = true;
+  filePick.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  filePick.setAttribute('aria-hidden', 'true');
+  filePick.tabIndex = -1;
+  filePick.addEventListener('change', () => {
+    const files = Array.from(filePick.files || []);
+    filePick.value = '';
+    if (files.length) void addAttachments(files);
+  });
+  attAdd.addEventListener('click', () => {
+    if (attAdd.disabled) return;
+    filePick.value = '';
+    filePick.click();
+  });
+
   const renderAtts = () => {
     attRow.innerHTML = '';
     attachments.forEach((a) => {
@@ -1037,7 +1181,7 @@ export async function openMailEditor(draftId, opts = {}) {
       chip.className = 'att-chip' + (attStats[a] && attStats[a].exists === false ? ' missing' : '');
       chip.title = attStats[a] && attStats[a].exists === false ? t('perception.attMissingNote') : String(a);
       chip.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span class="nm"></span><span class="sz"></span><button class="x" title="${esc(t('perception.removeAtt'))}">${nfIconHtml('delete', 12)}</button>`;
-      chip.querySelector('.nm').textContent = String(a).split('/').pop();
+      chip.querySelector('.nm').textContent = baseName(a);
       const sz = attStats[a] ? humanBytes(attStats[a].sizeBytes) : '';
       if (sz) chip.querySelector('.sz').textContent = sz;
       chip.querySelector('.x').addEventListener('click', () => {
@@ -1047,16 +1191,64 @@ export async function openMailEditor(draftId, opts = {}) {
       });
       attRow.appendChild(chip);
     });
-    // 路径不存在 → 发送禁用并标红（r2 §7.3）；全移除后自动解禁。
-    const sendNode = tools.querySelector('[data-t="send"]');
+    attRow.appendChild(attAdd);
+    // 路径不存在 → 发送禁用并标红（r2 §7.3）；**逐路径指名**在提示行里看得见
+    // （只禁按钮不说话 = 用户不知道为什么点不动）；全移除后自动解禁。
+    const sendNode = fabBtn('[data-t="send"]');
     if (sendNode instanceof HTMLButtonElement) sendNode.disabled = hasMissingAtt();
+    const missing = missingAtts();
+    if (missing.length) {
+      setNote('err', t('perception.attMissingPaths', { list: missing.map(baseName).join('、') }));
+      missingNoteOn = true;
+    } else if (missingNoteOn) {
+      setNote('', '');
+    }
   };
-  renderAtts();
   wrap.appendChild(attRow);
-
-  const note = document.createElement('div');
-  note.className = 'mail-send-note';
   wrap.appendChild(note);
+  wrap.appendChild(filePick);
+  renderAtts();
+
+  /**
+   * 用户亲手挑的文件 → 落盘 → 草稿里记路径。
+   *
+   * 落盘复用仓内既有上传腿（`POST /api/uploads/single` → `uploads/<sid>/<file>`，
+   * OwnerAccess 鉴权、AttachmentCommitService 落盘登记，与主会话附件同一条链路）；
+   * 草稿只记落盘后的**绝对本地路径**，发送仍由 `PerceptionService.prepareAttachments`
+   * 逐路径读盘组 MIME——不存在绕过磁盘的内存附件通道。
+   */
+  async function addAttachments(files) {
+    const sid = String(state.activeSessionId || '').trim() || 'perception-drafts';
+    attAdd.disabled = true;
+    try {
+      for (const f of files) {
+        setNote('', '');
+        setNote('warn', t('perception.attUploading', { name: f.name }));
+        try {
+          const res = await uploadAttachmentBinary({ sessionId: sid, blob: f, name: f.name, mimeType: f.type });
+          const path = res && typeof res.path === 'string' ? res.path.trim() : '';
+          if (!path) throw new Error(t('perception.attUploadUnknown'));
+          if (!attachments.includes(path)) attachments.push(path);
+          attStats[path] = {
+            path,
+            name: String(f.name || baseName(path)),
+            exists: true,
+            sizeBytes: Number(res.size) || Number(f.size) || 0,
+          };
+          setNote('', '');
+          renderAtts();
+          scheduleSave();
+        } catch (err) {
+          setNote('err', t('perception.attUploadFailed', {
+            name: f.name,
+            reason: (err && err.message) || t('perception.attUploadUnknown'),
+          }));
+        }
+      }
+    } finally {
+      attAdd.disabled = false;
+    }
+  }
 
   // ── 行为：编辑 → 防抖保存（实时写盘语义）；工具栏命令 ──
   toolbar.querySelectorAll('.mt-btn').forEach(node => {
@@ -1111,46 +1303,54 @@ export async function openMailEditor(draftId, opts = {}) {
     if (opts.onEdited) opts.onEdited();
   }
 
-  // ── 发送 / 放弃 ──
-  const toolBtn = (sel) => {
-    const el = tools.querySelector(sel);
-    return el instanceof HTMLButtonElement ? el : null;
-  };
-  const sendToolBtn = toolBtn('[data-t="send"]');
-  sendToolBtn?.addEventListener('click', async () => {
-    if (hasMissingAtt()) {
-      note.className = 'mail-send-note show err';
-      note.textContent = t('perception.attMissingNote');
+  // ── 发送 / 放弃（视角悬浮按钮：data-t 选择器与旧工具条同形，交互口径不变）──
+  async function sendNow() {
+    const missing = missingAtts();
+    if (missing.length) {
+      setNote('err', t('perception.attMissingPaths', { list: missing.map(baseName).join('、') }));
+      missingNoteOn = true;
       return;
     }
-    sendToolBtn.disabled = true;
+    // 发送前地址闸（作者令）：空收件人 / 缺 @ / 缺域名的地址**指名**拦住，
+    // 一个请求都不发（宽进解析不变——不对的地址由用户在看板上改正）。
+    const toAddrs = collectChips('to').concat(pendingAddr('to'));
+    const badMsg = addressBlockMessage(
+      toAddrs.concat(collectChips('cc'), pendingAddr('cc'), collectChips('bcc'), pendingAddr('bcc')),
+      toAddrs,
+    );
+    if (badMsg) { setNote('err', badMsg); return; }
+    const sendToolBtn = fabBtn('[data-t="send"]');
+    if (sendToolBtn) sendToolBtn.disabled = true;
     if (saveTimer) { clearTimeout(saveTimer); await saveDraftContent(); }
     const r = await api('POST', '/api/perception/mail/send', { draftId, snapshot: false });
-    sendToolBtn.disabled = hasMissingAtt(); // 失败可重试；缺失态仍禁发
+    const doneBtn = fabBtn('[data-t="send"]');
+    if (doneBtn) doneBtn.disabled = hasMissingAtt(); // 失败可重试；缺失态仍禁发
     if (r.ok) {
-      note.className = 'mail-send-note ok show';
-      note.textContent = t('perception.receiptSent');
+      setNote('ok', t('perception.receiptSent'));
       if (opts.onSent) opts.onSent(r.data);
     } else {
-      note.className = 'mail-send-note show ' + (r.status === 409 ? 'warn' : 'err');
-      note.textContent = authErrMsg(r, t('perception.sendFailed'));
+      setNote(r.status === 409 ? 'warn' : 'err', authErrMsg(r, t('perception.sendFailed')));
     }
-  });
-  tools.querySelector('[data-t="abandon"]').addEventListener('click', async () => {
+  }
+  async function abandonNow() {
     await api('POST', `/api/perception/mail/drafts/${encodeURIComponent(draftId)}/abandon`, {});
-    note.className = 'mail-send-note warn show';
-    note.textContent = t('perception.abandoned');
+    setNote('warn', t('perception.abandoned'));
     if (opts.onAbandoned) opts.onAbandoned();
-  });
+  }
+
+  /** 收件人行里**还没回车成 chip** 的输入值（发送前闸也要看得见它）。 */
+  function pendingAddr(kind) {
+    const line = kind === 'to' ? toLine0 : kind === 'cc' ? ccLine : bccLine;
+    const inp = line ? line.querySelector('.to-input') : null;
+    const v = inp instanceof HTMLInputElement ? inp.value.trim() : '';
+    return v ? [v] : [];
+  }
 
   // sent 帧也路由到画布页（画布与卡片同时开着时状态一致）
   const prevHandler = draftCardHandlers.get(draftId);
   draftCardHandlers.set(draftId, (frame) => {
     if (prevHandler) prevHandler(frame);
-    if (frame.type === 'perception.draft.sent') {
-      note.className = 'mail-send-note ok show';
-      note.textContent = t('perception.receiptSent');
-    }
+    if (frame.type === 'perception.draft.sent') setNote('ok', t('perception.receiptSent'));
   });
 
   // ── chips 行构造 ──
@@ -1177,7 +1377,7 @@ export async function openMailEditor(draftId, opts = {}) {
       if (e.key === 'Enter' || e.key === ',') {
         e.preventDefault();
         const v = input.value.trim();
-        if (v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { line.insertBefore(toChip(v), input); input.value = ''; scheduleSave(); }
+        if (v && isValidAddress(v)) { line.insertBefore(toChip(v), input); input.value = ''; scheduleSave(); }
         else if (v) input.classList.add('bad');
       } else if (e.key === 'Backspace' && !input.value) {
         const chips = line.querySelectorAll('.to-chip');
@@ -1186,7 +1386,7 @@ export async function openMailEditor(draftId, opts = {}) {
     });
     input.addEventListener('blur', () => {
       const v = input.value.trim();
-      if (v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { line.insertBefore(toChip(v), input); input.value = ''; scheduleSave(); }
+      if (v && isValidAddress(v)) { line.insertBefore(toChip(v), input); input.value = ''; scheduleSave(); }
     });
     input.addEventListener('input', () => input.classList.remove('bad'));
     line.appendChild(input);
