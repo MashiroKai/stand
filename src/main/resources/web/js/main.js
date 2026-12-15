@@ -2866,6 +2866,8 @@ onMessage('historyPage', (msg, view) => {
       }
       for (const m of fresh) mountedKeys.add(historyRowKey(m));
       view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
+      view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
+      view.pagination.hasMore = !!msg.hasMore;
       if (fresh.length) {
         appendCachedSessionHistory(sid, fresh, msg.total, msg.pageFingerprint);
         const paginationAtStart = view.pagination;
@@ -2875,7 +2877,15 @@ onMessage('historyPage', (msg, view) => {
             chatEl.append(container);
             return true;
           },
+          onDone: () => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return;
+            view.pagination.pendingInitialLoad = false;
+            view.pagination.pendingReconcile = false;
+          },
         }).catch(() => {});
+      } else {
+        view.pagination.pendingInitialLoad = false;
+        view.pagination.pendingReconcile = false;
       }
       return;
     }
