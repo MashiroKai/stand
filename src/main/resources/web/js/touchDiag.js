@@ -173,8 +173,12 @@ function main() {
   }
 
   // ── 事件监听（全程默认 passive 语义，永不干预） ──
+  // selectstart / contextmenu = 2026-12-15 作者线索批补录面：「点文字先来触感反馈，
+  // 而不是滚动文字」⇒ iOS 文本交互在非聚焦 textarea 上把触摸起手认领为选词/光标
+  // 拖动。真机 JSON 里出现 selectstart / contextmenu（长按菜单）即坐实该路径。
   const WATCH = ['touchstart', 'touchmove', 'touchend', 'touchcancel',
-    'pointerdown', 'pointermove', 'pointerup', 'pointercancel'];
+    'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
+    'selectstart', 'contextmenu'];
 
   function onTouch(e) {
     const isTouch = e.type.indexOf('touch') === 0;
@@ -196,6 +200,14 @@ function main() {
   for (const ty of WATCH) {
     document.addEventListener(ty, onTouch, { capture: true });
   }
+  // 选区变化（iOS 选词手势起手的直接痕迹）——节流 300ms 防刷屏，仍走同一环形缓冲。
+  let lastSelChange = 0;
+  document.addEventListener('selectionchange', () => {
+    const n = now();
+    if (n - lastSelChange < 300) return;
+    lastSelChange = n;
+    push(snapshot('selectionchange'));
+  }, { passive: true });
 
   const vv = window.visualViewport;
   if (vv) {
