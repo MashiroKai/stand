@@ -2781,7 +2781,13 @@ onMessage('historyPage', (msg, view) => {
       const paginationAtStart = view.pagination;
       const followBottom = shouldFollowBottom(view, chat);
       const hasTransientDom = !!(state.pendingRestore[sid] || chat.querySelector('.thinking-row, .cursor'));
-      if (hasTransientDom && updatedEntry) {
+      // scroll-up-jump fix (2026-12-15): while the reader is paused up in history,
+      // never full-replay from the cache-capped message list — that wipes the
+      // prepended older pages in the DOM and clamps the scroll anchor to the
+      // shorter list (viewport jumps back to newer messages). Append the delta
+      // rows instead, keeping the DOM and reading position intact.
+      const readingHistory = !followBottom && !!chat.querySelector('.row');
+      if (hasTransientDom && updatedEntry && !readingHistory) {
         replayHistoryPageInitialLoad({
           type: 'historyPage',
           sessionId: sid,
@@ -2842,6 +2848,49 @@ onMessage('historyPage', (msg, view) => {
     view.pagination.pendingReconcile = false;
   }
   if (isInitialLoad) {
+    // scroll-up-jump fix (2026-12-15): a reconnect/reconcile initial frame carries
+    // only the latest tail page (limit 50) — it does NOT contain the older pages
+    // the reader scrolled up into. While the user is paused in history, replaying
+    // it wipes the DOM (`chat.innerHTML = ''`) and applies the old absolute
+    // scrollTop to the much shorter list, which clamps to the tail bottom ⇒ the
+    // viewport jumps back to newer messages. Preserve the DOM and append only the
+    // genuinely new tail rows (same row-key ledger as the prepend path).
+    const chatEl = view.dom?.chat;
+    const mountedKeys = view.pagination.mountedKeys;
+    const readingHistory = !!chatEl && !!chatEl.querySelector('.row') && !shouldFollowBottom(view, chatEl);
+    if (readingHistory && mountedKeys && mountedKeys.size && Array.isArray(msg.messages)) {
+      const msgs = msg.messages;
+      const fresh = [];
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const k = historyRowKey(msgs[i]);
+        if (mountedKeys.has(k)) break;
+        fresh.unshift(msgs[i]);
+      }
+      for (const m of fresh) mountedKeys.add(historyRowKey(m));
+      view.pagination.total = typeof msg.total === 'number' ? msg.total : view.pagination.total;
+      view.pagination.offset = typeof msg.offset === 'number' ? msg.offset : view.pagination.offset;
+      view.pagination.hasMore = !!msg.hasMore;
+      if (fresh.length) {
+        appendCachedSessionHistory(sid, fresh, msg.total, msg.pageFingerprint);
+        const paginationAtStart = view.pagination;
+        mountHistoryPageChunked(fresh, { scrollAnchor: chatEl }, {
+          onBuilt: (container) => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return false;
+            chatEl.append(container);
+            return true;
+          },
+          onDone: () => {
+            if (view.pagination !== paginationAtStart || view.sessionId !== sid) return;
+            view.pagination.pendingInitialLoad = false;
+            view.pagination.pendingReconcile = false;
+          },
+        }).catch(() => {});
+      } else {
+        view.pagination.pendingInitialLoad = false;
+        view.pagination.pendingReconcile = false;
+      }
+      return;
+    }
     // 重连折叠持久批（2026-10-20，续作 chain 69e5e2e1）：初载重放腿整体迁至
     // chat/historyReplay.js —— main.js 与 reconnect-collapse harness 同源驱动
     // 真实代码；幂等重放（#570 家族封口 + 整块重挂载抽动收敛）与折叠态跨重放
