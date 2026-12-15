@@ -133,9 +133,17 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
               .eval(lastReplies.update(_.updated(req.sessionId, "bg-noted")))
               .drain ++ Stream(StreamChunk.TextDelta("bg-noted"), StreamChunk.Done(None, None))
         else if last.contains("Call `Finish` now") then
-          Stream
-            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "bg-noted")))
-            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+          if registerTask && !replayOnInflight then
+            // 已登记过后台任务的用例（G4/G2/G6 等）：任务被杀通知可能与提醒轮竞态，
+            // 提醒轮沿原桩的后续轮答复 "bg-noted" 并记为最新答复，保证收口文本仍是 bg-noted。
+            Stream
+              .eval(lastReplies.update(_.updated(req.sessionId, "bg-noted")))
+              .drain ++ Stream(StreamChunk.TextDelta("bg-noted"), StreamChunk.Done(None, None))
+          else
+            // 无后台任务（G1）或封存档（G9，replayOnInflight=true）：重放上一答复，保持首轮文本。
+            Stream
+              .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "bg-noted")))
+              .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
         else
           Stream
             .eval {
