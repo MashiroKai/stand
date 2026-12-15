@@ -116,7 +116,13 @@ class NodeBgCompletionGateSpec extends CatsEffectSuite:
         onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
       ): Stream[IO, StreamChunk] =
         val last = req.messages.lastOption.map(_.textContent).getOrElse("")
-        if last.contains("Call `Finish` now") || last.contains("background job(s) in flight") then
+        if last.contains("background job(s) in flight") then
+          // in-flight 提醒轮沿原桩的后续轮答复（"bg-noted"），并记作最新答复：任务被杀通知
+          // 在提醒循环中到达时，InFlightExhausted / FinishReminder 的收口文本仍是 bg-noted。
+          Stream
+            .eval(lastReplies.update(_.updated(req.sessionId, "bg-noted")))
+            .drain ++ Stream(StreamChunk.TextDelta("bg-noted"), StreamChunk.Done(None, None))
+        else if last.contains("Call `Finish` now") then
           Stream
             .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "bg-noted")))
             .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
