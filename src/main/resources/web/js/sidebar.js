@@ -49,7 +49,7 @@ import { sendWs, onMessage } from './ws.js';
 function showBatchDeleteModalLazy() {
   import('./modal.js').then(({ showBatchDeleteModal }) => showBatchDeleteModal());
 }
-import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill } from './utils.js';
+import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
@@ -63,7 +63,8 @@ import { chatViews, setActiveView, activeView } from './chatView.js';
 import { emit } from './events.js';
 import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
-import { getCachedSessionHistory, getCachedSessionHistoryAsync, saveSessionScrollState, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
+import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
+import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 import { hideHistoryLoader } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
@@ -237,15 +238,22 @@ export function switchToSession(sessionId) {
     persistMarkedUnread();
     updateSessionStatus(sessionId);
     renderSessionSidebar(state.sessions, state.activeSessionId);
-    if (chatViews.primary?.dom?.chat) {
-      chatViews.primary.dom.chat.scrollTop = chatViews.primary.dom.chat.scrollHeight;
+    const pv = chatViews.primary;
+    const chat = pv?.dom?.chat;
+    if (chat) {
+      // Re-selecting the active session is an explicit "open at latest" gesture:
+      // resume follow intent (a reader who had scrolled up stays followed) and
+      // arm the settle window for late layout growth.
+      resumeScrollFollow(pv);
+      chat.scrollTop = chat.scrollHeight;
+      settleBottom(chat);
+      syncScrollPill(pv, true);
     }
     return;
   }
 
-  // Different session: save draft & scroll, switch, reset
+  // Different session: save draft, switch, reset
   const prevId = state.activeSessionId;
-  saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
   state.activeSessionId = sessionId;
   setActiveView(chatViews.primary);
   saveInputDraft(prevId);
@@ -1807,7 +1815,6 @@ function renderSessionSidebarInner(sessionData, activeId) {
   }
   // If active session changed (new session, agent session, delete active), reset chat area
   if (activeId && activeId !== prevActiveId) {
-    saveSessionScrollState(prevActiveId, chatViews.primary?.dom?.chat);
     emit(window, 'AGENT_VIEW_REQUESTED', { sessionId: activeId });
     setActiveView(chatViews.primary);
     saveInputDraft(prevActiveId);
@@ -2119,6 +2126,14 @@ export function resetChatForActiveSession() {
   // historyPage and streaming events to this view after session switch.
   pv.sessionId = state.activeSessionId;
   setActiveView(pv);
+  // Author ruling 2026-12-16 01:17: clicking a session always opens at the bottom.
+  // The chat view is shared across sessions, so the follow-intent latch from the
+  // session we are leaving (a reader who had scrolled up sets userPausedFollow=true)
+  // must not leak into the newly opened session, and any still-armed settle window
+  // from the previous session belongs to that session only.
+  cancelSettleBottom(pv.dom.chat);
+  pv.stream.userPausedFollow = false;
+  pv.stream.scrollSnapped = true;
   pv.stream.aiText = '';
   pv.stream.currentAiBubble = null;
   pv.stream.currentThinkingBubble = null;
@@ -2161,8 +2176,6 @@ export function resetChatForActiveSession() {
       hasMore: cached.hasMore,
       pageFingerprint: cached.pageFingerprint,
       _fromCache: true,
-      _scrollTop: cached.scrollTop,
-      _atBottom: cached.atBottom,
     }, pv);
     pv.pagination.pendingReconcile = true;
     sendTrackedGetHistory(pv, sid, {
@@ -2203,8 +2216,6 @@ export function resetChatForActiveSession() {
               hasMore: bHit.hasMore,
               pageFingerprint: bHit.pageFingerprint,
               _fromCache: true,
-              _scrollTop: bHit.scrollTop,
-              _atBottom: bHit.atBottom,
             }, pv);
             sendTrackedGetHistory(pv, sid, {
               limit: 20,
@@ -2241,8 +2252,6 @@ export function resetChatForActiveSession() {
             hasMore: idbHit.hasMore,
             pageFingerprint: idbHit.pageFingerprint,
             _fromCache: true,
-            _scrollTop: idbHit.scrollTop,
-            _atBottom: idbHit.atBottom,
           }, pv);
         });
       }
