@@ -442,6 +442,8 @@ export async function resolveRelativeImages(scope, opts = {}) {
   const targets = [];
   for (const el of Array.from(scope.querySelectorAll('img'))) {
     const img = /** @type {HTMLImageElement} */ (el);
+    // 已在处理中 / 已落位（同一气泡内增补渲染对同一 root 再跑一次 pass 时幂等跳过）。
+    if (img.dataset.nfMdInFlight === '1' || img.dataset.nfMdPath) continue;
     const raw = img.dataset.nfMdSrc != null ? String(img.dataset.nfMdSrc) : img.getAttribute('src');
     if (raw == null || !raw) continue;
     const ref = decodeImgRef(raw);
@@ -458,6 +460,7 @@ export async function resolveRelativeImages(scope, opts = {}) {
     img.removeAttribute('src');
     img.dataset.nfMdSrc = raw;
     img.dataset.nfMdErr = '';
+    img.dataset.nfMdInFlight = '1';
     targets.push({ img, ref, cands: imageCandidates(ref, docDir, vaultRoot).filter((candidate) => typeof candidate === 'string') });
   }
   if (!targets.length) return;

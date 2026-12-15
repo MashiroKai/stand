@@ -119,9 +119,6 @@
       "TS2339": 3,
       "TS2552": 1
     },
-    "src/main/resources/web/js/firstUserOnboarding.js": {
-      "TS2339": 1
-    },
     "src/main/resources/web/js/focusTrap.js": {
       "TS8024": 2,
       "TS2322": 5

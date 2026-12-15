@@ -2166,6 +2166,93 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   color: var(--color-text-muted);
   font-size: var(--ds-fs-hint);
 }
+/* ── 聊天消息正文图文并茂（chat-markdown-inline-images 原型批，2026-12-15）──
+   块级图（独占一个段落 = figure.nf-md-figure）铺满气泡内容区宽度、圆角与消息卡
+   一致（--ds-radius-card-lg）；alt 文字作图注（小字 + 次要色）；加载中占位不塌缩
+   不跳动；失败沿用 nf-md-img-fail 既有占位（mdImagePass 单源）。行内图维持上方
+   既有 220px 小图档。点击放大 = 既有 .nf-zoom-img → lightbox（零新第三方库）。 */
+.bubble.ai .nf-md-figure,
+.bubble.injected .nf-md-figure {
+  margin: var(--ds-space-2) 0;
+  max-width: 100%;
+}
+.bubble.ai .nf-md-figure:first-child,
+.bubble.injected .nf-md-figure:first-child { margin-top: 0; }
+.bubble.ai .nf-md-figure:last-child,
+.bubble.injected .nf-md-figure:last-child { margin-bottom: 0; }
+.bubble.ai .nf-md-img-wrap,
+.bubble.injected .nf-md-img-wrap {
+  display: grid;
+  width: 100%;
+  max-width: 100%;
+  border-radius: var(--ds-radius-card-lg);
+  overflow: hidden;
+  background: var(--sapphire-edge);
+}
+.bubble.ai .nf-md-img-wrap > *,
+.bubble.injected .nf-md-img-wrap > * { grid-area: 1 / 1; }
+.bubble.ai .nf-md-img-wrap.is-loading,
+.bubble.injected .nf-md-img-wrap.is-loading { min-height: 140px; }
+.bubble.ai .nf-md-img-wrap.is-loading img,
+.bubble.injected .nf-md-img-wrap.is-loading img { opacity: 0; }
+.bubble.ai .nf-md-img-loading,
+.bubble.injected .nf-md-img-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+}
+.bubble.ai .nf-md-img-loading::after,
+.bubble.injected .nf-md-img-loading::after {
+  content: '';
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--sapphire-edge-strong);
+  border-top-color: var(--color-text-muted);
+  animation: nf-md-img-spin 0.9s linear infinite;
+}
+.bubble.ai .nf-md-img-wrap.is-loaded .nf-md-img-loading,
+.bubble.ai .nf-md-img-wrap.is-failed .nf-md-img-loading,
+.bubble.ai .nf-md-img-wrap:has([data-nf-md-img-fail]) .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap.is-loaded .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap.is-failed .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap:has([data-nf-md-img-fail]) .nf-md-img-loading { display: none; }
+@keyframes nf-md-img-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .bubble.ai .nf-md-img-loading::after,
+  .bubble.injected .nf-md-img-loading::after { animation: none; }
+}
+.bubble.ai .nf-md-figure img,
+.bubble.injected .nf-md-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  height: auto;
+  margin: 0;
+  border-radius: inherit;
+  object-fit: contain;
+  background: transparent;
+  transition: opacity 0.18s ease;
+}
+.bubble.ai .nf-md-figcaption,
+.bubble.injected .nf-md-figcaption {
+  margin-top: var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bubble.ai .nf-md-img-wrap .nf-md-img-fail,
+.bubble.injected .nf-md-img-wrap .nf-md-img-fail { margin: 0; }
+.bubble.ai .nf-md-img-wrap:has([data-nf-md-img-fail]),
+.bubble.injected .nf-md-img-wrap:has([data-nf-md-img-fail]) {
+  min-height: 0;
+  background: transparent;
+  overflow: visible;
+}
 .bubble.ai .file-tag {
   background: rgba(0,0,0,0.06);
   padding: var(--ds-space-1) var(--ds-space-2);
