@@ -1304,6 +1304,26 @@ body.mobile-layer .mobile-page[data-page='conversation'] .fm-select-bar:not([hid
   z-index: 4;
   border-radius: var(--ds-radius-input);
 }
+/* 主会话 / Bot 窗（2026-12-15 手机端转发链路整改）：`#input-area` 是 bottom:0
+   绝对层（含 dock 座位内距）⇒ 流内的 `.fm-select-bar` 落到 dock 之下，转发/退出
+   被 dock 拦截点击（before 实拍复现）。改为悬浮在整块 #input-area 之上（高度由
+   chat.js watchComposerFootprint 实测发布到 body 的 --mobile-main-composer-measured），
+   材质/圆角/描边取输入条同族玻璃单源 ⇒ 条在消息之上可读、两枚动作键可点。 */
+body.mobile-layer #main .fm-select-bar:not([hidden]) {
+  position: absolute;
+  left: var(--dock-inset-x);
+  right: var(--dock-inset-x);
+  bottom: calc(var(--mobile-main-composer-measured, 128px) + var(--ds-space-2, 8px));
+  margin: 0;
+  z-index: 4;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--ds-border, var(--color-frame-border));
+  border-top: 1px solid var(--ds-border, var(--color-frame-border));
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface, var(--color-surface));
+  box-shadow: var(--ds-shadow-pop);
+  color: var(--color-text);
+}
 /* 玻璃 backdrop 捕获修复（浮层三件批实测）：`overflow: hidden` 的祖先会把
    `backdrop-filter` 的取材截断到该祖先自己的底面上（实测：输入条玻璃带在
    背后气泡可见/不可见两态下像素逐值相同、sd=0.00 ⇒ 玻璃其实取到的是**平坦的
@@ -4487,11 +4507,17 @@ body.mobile-layer .nf-anchor-menu {
   left: 0;
   width: max-content;
   max-width: calc(100vw - 16px);
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: 14px;
-  box-shadow: var(--ds-shadow-pop);
-  padding: 6px;
+  /* 2026-12-15 手机端转发链路整改（作者令：长按菜单做小一点，风格与 Canvas 合并
+     按钮/胶囊组一致）：材质 = Canvas 胶囊组共享的玻璃单源（--fab-glass-bg /
+     --nf-glass-input-filter / --fab-glass-border / --btn-shadow），几何 =
+     --ds-radius-pill 胶囊，内距收小（5px）。 */
+  background: var(--fab-glass-bg, var(--nf-glass-input-bg));
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+  border: 1px solid var(--fab-glass-border, var(--glass-border));
+  border-radius: var(--ds-radius-pill);
+  box-shadow: var(--btn-shadow);
+  padding: 5px;
   color: var(--color-frame-text, var(--color-text));
   z-index: 330;
   animation: nf-anchor-pop 0.14s ease-out;
@@ -4501,13 +4527,14 @@ body.mobile-layer .nf-anchor-menu {
   -webkit-touch-callout: none;
 }
 /* 网格与滚动在内层（外层零裁剪——::after 尾半出框才可见，见 showAnchoredMenu
-   注释；max-height 同步下移：100vh-88px 减外层上下 padding 12px）。
+   注释；max-height 同步下移：100vh-88px 减外层上下 padding）。
    终审作者令 2026-12-14 09:54 裁定 2：横排一格一项、菜单宽度随内容收窄——
-   列数随项数（auto-flow column + auto-columns），不再声明 5 列定宽。 */
+   列数随项数（auto-flow column + auto-columns），不再声明 5 列定宽。
+   2026-12-15：列宽 64 → 54（菜单整体收小，5 项仍在 390 视口内单行）。 */
 body.mobile-layer .nf-anchor-menu .nf-anchor-scroll {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: min(64px, calc((100vw - 44px) / 5));
+  grid-auto-columns: min(54px, calc((100vw - 36px) / 5));
   justify-content: center;
   align-content: start;
   max-height: calc(100vh - 100px);
@@ -4529,7 +4556,7 @@ body.mobile-layer .nf-anchor-menu::after {
   position: absolute;
   width: 12px;
   height: 12px;
-  background: var(--ds-surface);
+  background: var(--fab-glass-bg, var(--nf-glass-input-bg));
   border-radius: 2px;
   transform: rotate(45deg);
   left: var(--nf-tail-x, 50%);
@@ -4560,15 +4587,15 @@ body.mobile-layer .nf-anchor-menu button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
-  gap: 5px;
+  justify-content: center;
+  gap: 2px;
   min-height: var(--mtap, 44px);
-  padding: 9px 4px 7px;
+  padding: 5px 2px 6px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-pill);
   background: none;
   color: inherit;
-  font-size: var(--mfs-min, 13px);
+  font-size: var(--ds-fs-hint, 12px);
   text-align: center;
   -webkit-user-select: none;
   user-select: none;
@@ -4591,11 +4618,11 @@ body.mobile-layer .nf-anchor-menu button .nf-anchor-ic {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 23px;
+  height: 18px;
 }
 body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
-  width: 23px;
-  height: 23px;
+  width: 18px;
+  height: 18px;
   stroke: currentColor;
   fill: none;
   stroke-width: 1.7;

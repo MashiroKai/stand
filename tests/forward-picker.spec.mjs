@@ -214,10 +214,10 @@ try {
 
     ok('desktop: picker closes after send', !(await picker.isVisible()));
 
-    const toast = page.locator('.nf-fwd-toast');
+    const toast = page.locator('.nebflow-toast.nebflow-toast-success');
     ok('desktop: success toast shown with jump button', await toast.isVisible());
     const toastText = (await toast.textContent()) || '';
-    const jumpText = (await toast.locator('.nf-fwd-toast-jump').textContent())?.trim();
+    const jumpText = (await toast.locator('.nebflow-toast-action').textContent())?.trim();
     ok('desktop: toast renders localized zh-CN 已转发给 & 前往查看 without raw keys', toastText.includes('已转发给') && jumpText === '前往查看' && !toastText.includes('forwardPicker.'), `got=${toastText}`);
 
     // Inspect WS frame sent to Bot
@@ -240,7 +240,7 @@ try {
     );
 
     // Click jump button -> opens Bot session
-    await page.locator('.nf-fwd-toast-jump').click();
+    await page.locator('.nebflow-toast-action').click();
     await page.waitForTimeout(250);
     const activeSid = await page.evaluate(() => window.__standDebug?.activeSessionId || null);
     // Also verify Bot message bubble context menu has 转发
@@ -279,7 +279,7 @@ try {
     await bubble.dispatchEvent('contextmenu', { clientX: 180, clientY: 240 });
     await page.waitForTimeout(150);
 
-    const fwdMenuItem = page.locator('.fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^转发$/ }).first();
+    const fwdMenuItem = page.locator('.nf-anchor-menu [role="menuitem"], .fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^转发$/ }).first();
     ok('mobile: context menu shows 转发 item', await fwdMenuItem.isVisible());
     await fwdMenuItem.click();
     await page.waitForTimeout(250);
@@ -443,7 +443,7 @@ try {
     await touchLongPress(page, '.fm-msg[data-message-id="101"]');
     await page.waitForTimeout(250);
 
-    const sheet = page.locator('.fm-context-menu');
+    const sheet = page.locator('.nf-anchor-menu, .fm-context-menu');
     ok('mobile long-press: message menu opens from the touch timer leg', await sheet.isVisible());
     const menuText = (await sheet.textContent()) || '';
     for (const label of ['复制', '转发', '引用', '多选转发']) {
@@ -453,7 +453,7 @@ try {
     await shot(page, 'mobile-longpress-menu.png');
 
     // 多选入口（裁定 2 / G）
-    await page.locator('.fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^多选转发$/ }).first().click();
+    await page.locator('.nf-anchor-menu [role="menuitem"], .fm-context-menu [role="menuitem"], .mobile-pop-sheet button', { hasText: /^多选转发$/ }).first().click();
     await page.waitForTimeout(250);
     const bar = page.locator('[data-testid="nf-select-bar"]');
     ok('mobile multi-select: action bar opens from the long-press menu', await bar.isVisible());
@@ -486,6 +486,11 @@ try {
     await shot(page, 'mobile-multiselect-state.png');
 
     // C-2 多消息转发（手机全屏）
+    const fwdPosts = [];
+    page.on('request', (r) => {
+      if (r.method() !== 'POST') return;
+      if (/\/api\/(friends\/[^/]+\/messages|groups\/[^/]+\/messages)\b/.test(new URL(r.url()).pathname)) fwdPosts.push(r.url());
+    });
     await page.locator('[data-testid="nf-select-forward"]').click();
     await page.waitForTimeout(350);
     const overlay = page.locator('[data-testid="nf-forward-picker-overlay"]');
@@ -499,6 +504,43 @@ try {
     await page.waitForTimeout(250);
     ok('mobile multi-payload: confirm card reachable', await page.locator('[data-testid="nf-forward-confirm-card"]').isVisible());
     await shot(page, 'mobile-forward-multimessage.png');
+
+    // 取消确认卡 / 关闭弹窗都不退多选（作者裁定 3）：取消确认卡后选择条与勾选面仍在、零发送
+    await page.locator('[data-testid="nf-forward-confirm-cancel"]').click();
+    await page.waitForTimeout(150);
+    ok('auto-exit: confirm cancel closes only the card (picker + multi-select stay)',
+      (await page.locator('[data-testid="nf-forward-confirm-card"]').count()) === 0
+      && await page.locator('[data-testid="nf-forward-picker"]').isVisible()
+      && await bar.isVisible() && fwdPosts.length === 0,
+      `posts=${fwdPosts.length}`);
+    await page.locator('[data-testid="nf-forward-cancel"]').click();
+    await page.waitForTimeout(150);
+    ok('auto-exit: picker cancel keeps multi-select intact',
+      !(await page.locator('[data-testid="nf-forward-picker"]').isVisible())
+      && await bar.isVisible()
+      && (await page.locator('.fm-msg-check').count()) >= 2,
+      `checks=${await page.locator('.fm-msg-check').count()}`);
+
+    // 发送成功 ⇒ 统一 toast + 自动退出多选（勾选清空、选择条收起）
+    await page.locator('[data-testid="nf-select-forward"]').click();
+    await page.waitForSelector('[data-testid="nf-forward-picker"]', { timeout: 5000 });
+    await page.locator('.nf-fwd-list-wrap [data-testid="nf-forward-item-friend"]', { hasText: 'Bob' }).first().click();
+    await page.waitForSelector('[data-testid="nf-forward-confirm-card"]', { timeout: 5000 });
+    await page.locator('[data-testid="nf-forward-confirm-send"]').click();
+    await page.waitForSelector('.nebflow-toast.nebflow-toast-success', { timeout: 5000 });
+    await page.waitForTimeout(350);
+    const autoExitToast = (await page.locator('.nebflow-toast.nebflow-toast-success').textContent()) || '';
+    const autoExitState = await page.evaluate(() => ({
+      barHidden: !!document.querySelector('.fm-select-bar')?.hidden,
+      checks: document.querySelectorAll('.fm-msg-check').length,
+      selecting: !!document.querySelector('.fm-flow.fm-select-mode'),
+      modalAlive: !!document.getElementById('fm-chat-overlay'),
+    }));
+    ok('auto-exit: successful multi-select forward shows unified toast and exits multi-select',
+      /已转发给/.test(autoExitToast) && fwdPosts.length === 1
+      && autoExitState.barHidden === true && autoExitState.checks === 0
+      && autoExitState.selecting === false && autoExitState.modalAlive === true,
+      JSON.stringify({ toast: autoExitToast, posts: fwdPosts.length, ...autoExitState }));
 
     await session.close();
   }
