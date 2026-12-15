@@ -64,7 +64,7 @@ class ModelCatalogSpec extends FunSuite:
     for tag <- List("latest", "free", "batch", "tee") do
       assertEquals(
         ModelCatalog.candidateKeys(s"vendor/model-x:$tag"),
-        List(s"vendor/model-x:$tag", "vendor/model-x")
+        List(s"vendor/model-x:$tag", s"model-x:$tag", "vendor/model-x", "model-x")
       )
     // 只按最后一个 `:` 切一次
     assertEquals(ModelCatalog.candidateKeys("a:b:c"), List("a:b:c", "a:b"))

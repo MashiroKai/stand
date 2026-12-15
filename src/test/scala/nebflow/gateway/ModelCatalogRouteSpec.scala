@@ -107,7 +107,10 @@ class ModelCatalogRouteSpec extends FunSuite:
         _ <- IO {
           assertEquals(status, 200, s"body=$body")
           val models = parseModels(body)
-          assertEquals(models.keys.toSet, Set("gpt-5.5", "anthropic/claude-sonnet-4.5", "Llama-3.3-70b-instruct:latest"))
+          assertEquals(
+            models.keys.toSet,
+            Set("gpt-5.5", "anthropic/claude-sonnet-4.5", "Llama-3.3-70b-instruct:latest")
+          )
 
           val gpt = models("gpt-5.5").getOrElse(fail("missing gpt-5.5 entry"))
           assertEquals(gpt.hcursor.downField("matchedId").as[String].toOption, Some("gpt-5-5"))

@@ -30,7 +30,9 @@ final class ModelCatalog(private val entries: Map[String, CatalogEntry]):
 
   /** 按候选键顺序解析：返回命中的目录键与条目。 */
   def resolve(rawId: String): Option[(String, CatalogEntry)] =
-    ModelCatalog.candidateKeys(rawId).iterator
+    ModelCatalog
+      .candidateKeys(rawId)
+      .iterator
       .map(key => entries.get(key).map(key -> _))
       .collectFirst { case Some(hit) => hit }
 
@@ -61,6 +63,7 @@ object ModelCatalog:
 
   /** classpath 种子数据源：首次访问 lazy 解析（解析失败降级为空表并 warn 一次）。 */
   object ClasspathSeed extends Source:
+
     lazy val entries: Map[String, CatalogEntry] =
       val stream = Option(getClass.getClassLoader.getResourceAsStream(ResourceName))
       stream match
