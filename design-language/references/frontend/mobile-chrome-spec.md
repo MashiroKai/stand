@@ -137,6 +137,13 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | T-5 小屏不裁与桌面零改动 | 360×780 / 390×844 / 430×932 × 深/浅色均不得越界、裁切或压安全区；桌面端（`body:not(.mobile-layer)`）零改动 | 运行时 `left >= 0`、`right <= vw`、`top >= 0`；桌面端按钮/弹窗保持原形态 |
 | T-6 通知胶囊对齐 | `#top-overlays > #notification-banner` 对齐胶囊圆角与毛玻璃材质，位于顶栏/头像下方不遮挡 | `.notif-item` 使用胶囊圆角（`--ds-radius-pill`）与 `.nf-glass` 材质令牌 |
 
+> **例外（T-3 / §3.2 登记表 #24 · Canvas 活签两行封顶）**：**Canvas 顶部标签活签**（`.mf-strip-chip.on`）与 **Canvas 中部悬浮胶囊文件名**不适用 T-3「禁省略号截断」及登记表 #24 的截断/换行口径，**保持两行封顶设计**。作者三令逐字：
+> - 2026-12-01 07:34：「最多就显示两行」
+> - 2026-12-06 08:35：「再长的名字也只保持这个大小」
+> - 2026-12-08：「这个就是这么设计的 不用改」
+>
+> 守护测试 = `tests/canvas-tab-pill-size.spec.mjs` 及 `canvas-project-tab-filter` 的相关断言；任何按本标准整改的批次**不得改动**这一两行封顶设计。
+
 ### 3.2 手机顶部悬浮件全量登记表（本表被 `scripts/check-mobile-top-chrome.mjs` 逐行解析，禁改格式）
 
 列定义：`编号 | 面板/浮层 | 现属族 | 构造/模块锚点 | 处置与规范口径`

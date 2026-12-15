@@ -54,9 +54,13 @@ const RETIRED_KEYS = [
   // 作者 2026-12-14 10:27 令：标题改「模型配置」+ 去「N 类会话模型」计数行——
   // modelsSummary 与零消费死键 modelChainTitle 连根拔除。
   'settings.modelsSummary', 'settings.modelChainTitle',
+  // 作者报告 2026-12-14（清残留批）：上述「说明一行 / 规则节标题」的键与 switch 档整列
+  // 当时仍留册，实际零消费——本批连根拔除，故由「在册」断言改为「退役」断言。
+  'settings.modelChainSectionHint', 'settings.modelRulesTitle', 'settings.modelRulesHint',
+  'model.modeSeparateHint', 'model.modeStateUnified', 'model.modeStateSeparate',
 ];
-/** switch 批新增的四个键（两侧必须对称在册）。 */
-const MODE_KEYS = ['model.modeSeparateHint', 'model.modeStateUnified', 'model.modeStateSeparate', 'model.divergedNoteLead'];
+/** switch 批留下的唯一在册键：设置页分叉注记的引导语（其余三键已退役，见 RETIRED_KEYS）。 */
+const MODE_KEYS = ['model.divergedNoteLead'];
 const TITLES = { 'zh-CN': '模型配置', en: 'Models' };
 
 /* ─────────────── 静态服务（真 web/ 树） ─────────────── */
@@ -305,8 +309,9 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
 
   // ④ 说明一行内：高度 = 单行行高，且横向不溢出（无 ellipsis 截断）
   //    3-model-defaults 批（fe114a90d）起披露体内只剩 `#model-chain-section-body`，
-  //    原「说明一行」的 `.set-row-hint` 行随该批退役（文案键 settings.modelChainSectionHint
-  //    仍在册，见下方 i18n 断言）；本节只保留标题/摘要与逐行控件断言。
+  //    原「说明一行」的 `.set-row-hint` 行随该批退役；其文案键 settings.modelChainSectionHint
+  //    当时留册（本文件旧断言把它当「在册」钉子），2026-12-14 清残留批已连根拔除 →
+  //    现由 RETIRED_KEYS 断言它在两侧都不存在。本节只保留标题/摘要与逐行控件断言。
 
   // 两类角色各有独立有效值与选择器，不显示后备链编辑器。
   const roles = await page.evaluate(() => [...document.querySelectorAll('#model-chain-section-body [data-role]')].map((row) => ({
@@ -327,7 +332,6 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
     const en = (await import('/js/locales/en.js')).default;
     return {
       zhTitle: zh['settings.modelChainDisclosureTitle'], enTitle: en['settings.modelChainDisclosureTitle'],
-      zhHint: zh['settings.modelChainSectionHint'], enHint: en['settings.modelChainSectionHint'],
       zhLeak: retired.filter((k) => k in zh), enLeak: retired.filter((k) => k in en),
       zhMode: modeKeys.filter((k) => !zh[k]), enMode: modeKeys.filter((k) => !en[k]),
       zhCount: Object.keys(zh).length, enCount: Object.keys(en).length,
@@ -335,8 +339,7 @@ async function leg(engineName, browser, { theme, locale = 'zh-CN', mobile = fals
   }, { retired: RETIRED_KEYS, modeKeys: MODE_KEYS });
   ok(tag, 'i18n 双语标题齐（模型配置 / Models）', dict.zhTitle === TITLES['zh-CN'] && dict.enTitle === TITLES.en,
     `zh="${dict.zhTitle}" en="${dict.enTitle}"`);
-  ok(tag, 'i18n 双语说明齐', !!dict.zhHint && !!dict.enHint, `zh="${dict.zhHint}" en="${dict.enHint}"`);
-  ok(tag, 'i18n 开关档四键双语对称在册', dict.zhMode.length === 0 && dict.enMode.length === 0,
+  ok(tag, 'i18n 分叉注记引导语双语在册', dict.zhMode.length === 0 && dict.enMode.length === 0,
     JSON.stringify({ zh: dict.zhMode, en: dict.enMode }));
   ok(tag, 'i18n 退役键零残留（zh/en 双向）', dict.zhLeak.length === 0 && dict.enLeak.length === 0,
     JSON.stringify({ zhLeak: dict.zhLeak, enLeak: dict.enLeak }));

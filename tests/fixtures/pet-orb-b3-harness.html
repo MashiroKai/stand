@@ -1,0 +1,157 @@
+<!doctype html>
+<!-- pet-orb-b3-harness.html — tests/pet-orb-b3.spec.mjs 的夹具页
+     （Bot 宠物形象系统 · 语音气泡形象面 B3，#4868）。
+
+     只做两件事：
+       1. 用**生产同一份**结构单源（js/chatUi.js 的 composer()）把主输入条原地
+          长出来 —— 结构/类名/属性与 index.html 逐字节一致，不手抄一份模板；
+       2. 用**真实**的生产模块（js/micOrb.js / js/petOrb.js / js/petAssets.js /
+          js/state.js）跑真链路，只把两个协作方换成桩：
+          · /js/botMode.js —— 桩（真件会拉起 ws/messages 全图；本批只消费
+             `getBotBySessionId` / `ensureBotsLoaded` 两个读口）；
+          · /api/bots/** —— 由 spec 的静态服务器按夹具返回。
+     CSS 走 index.html 的**原链接顺序**（服务器在请求时从 index.html 抄 link 表），
+     亮/暗两档的观感因此与生产一致。
+
+     暴露 window.__petTest（驱动状态、切会话、快照 DOM/计算样式）。 -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>pet orb B3 harness</title>
+<!--CSS_LINKS-->
+<style>
+  /* 舞台：定在窗体上部、四周留白 —— 宠物探出气泡时上下左右都不裁，
+     截图取景因此是稳定的一块（spec 固定 viewport 760×420 后整屏截图）。 */
+  html, body { margin: 0; padding: 0; min-height: 100%; }
+  .pet-stage {
+    position: fixed;
+    left: 40px;
+    right: 40px;
+    top: 130px;
+    max-width: 640px;
+  }
+</style>
+</head>
+<body>
+<script>
+  /* Bot 夹具（由 spec 的静态服务器注入同名常量，两边同源）。 */
+  window.__BOTS_FIXTURE__ = window.__BOTS_FIXTURE__ || [];
+</script>
+<div class="pet-stage">
+  <div id="input-bar" data-chatui-mount="composer"></div>
+</div>
+<script type="module">
+  import state from '/js/state.js';
+  import * as micOrb from '/js/micOrb.js';
+  import * as petAssets from '/js/petAssets.js';
+  import { composer } from '/js/chatUi.js';
+  import { initPetOrb } from '/js/petOrb.js';
+
+  /* 生产里 ws.js 会在 socket 打开时置 connected；裸 harness 没有 ws，
+     state.connected 缺省会一直是 false ⇒ micOrb 的 1s 轮询会把球翻成 offline。 */
+  state.connected = true;
+  /* voiceOrbMountable() = 气泡 flag ON + 配置已到；harness 直接给一个空配置。 */
+  state.parsedConfig = { features: {} };
+  state.sessions = [];
+  state.activeSessionId = null;
+
+  // ① 结构：生产同一份工厂（= index.html 的 #input-bar 原位渲染）。
+  composer({ mount: document.getElementById('input-bar') });
+
+  // ② 光球挂载（真实 MicOrb 单例：canvas + WebGL 渲染器 + 9 态类）。
+  micOrb.initMicOrb();
+
+  /** 「没有任何宠物」时的气泡 DOM 基准（本批要求：无 pet ⇒ 与改动前逐字节相同）。 */
+  const baselineHTML = document.querySelector('#mic-orb-wrap .micbubble').outerHTML;
+
+  // ③ 宠物面挂载（真实 petOrb：自带会话/Bot 事件订阅 + 首刷）。
+  initPetOrb();
+
+  const wrap = () => document.getElementById('mic-orb-wrap');
+  const bubble = () => wrap().querySelector('.micbubble');
+  const sprite = () => bubble().querySelector('.pet-sprite');
+
+  window.__petTest = {
+    ready: true,
+    baselineHTML,
+    petAssets,
+    /** 生产状态驱动路径（MicOrb.apply —— 与真实语音/冻结/后台任务同一条腿）。 */
+    apply: (k) => micOrb.getMicOrb().apply(k),
+    /** 当前光球单例（读 petOn / renderer.running / webglOk）。 */
+    orb: () => micOrb.getMicOrb(),
+    /** 会话表 + 当前会话（切会话走生产事件通道）。 */
+    setSessions: (sessions, activeSessionId) => {
+      state.sessions = sessions;
+      state.activeSessionId = activeSessionId;
+      window.dispatchEvent(new CustomEvent('nebflow-session-change', { detail: { sessionId: activeSessionId } }));
+    },
+    /** 快照：DOM 节点数、精灵计算样式、光球两个显示开关、渲染循环状态。 */
+    snap: () => {
+      const b = bubble();
+      const el = sprite();
+      const cs = el ? getComputedStyle(el) : null;
+      const orb = micOrb.getMicOrb();
+      return {
+        bubbleChildren: Array.from(b.children).map((c) => c.className),
+        bubbleHTML: b.outerHTML,
+        sprite: el
+          ? {
+              bgImage: cs.backgroundImage,
+              bgPos: cs.backgroundPosition,
+              bgSize: cs.backgroundSize,
+              width: el.offsetWidth,
+              height: el.offsetHeight,
+              transform: cs.transform,
+              imageRendering: cs.imageRendering,
+              pointerEvents: cs.pointerEvents,
+              rect: (() => {
+                const r = el.getBoundingClientRect();
+                const br = b.getBoundingClientRect();
+                return { x: r.x, y: r.y, w: r.width, h: r.height, bubbleX: br.x, bubbleY: br.y, bubbleW: br.width, bubbleH: br.height };
+              })(),
+            }
+          : null,
+        canvasDisplay: b.querySelector('.orb-canvas').style.display,
+        cssOrbDisplay: b.querySelector('.css-orb').style.display,
+        orbState: orb ? orb.state : null,
+        petOn: orb ? orb.petOn : null,
+        rendererRunning: orb && orb.renderer ? orb.renderer.running : null,
+        wrapClasses: Array.from(wrap().classList).sort(),
+      };
+    },
+    /** 观察精灵节点：ms 内的变更明细（「状态不变不重排 DOM」判据）。 */
+    watch: (ms) =>
+      new Promise((resolve) => {
+        const el = sprite();
+        const counts = { attr: 0, child: 0, relayout: 0, rows: [], images: [] };
+        if (!el) {
+          resolve(counts);
+          return;
+        }
+        counts.images.push(el.style.backgroundImage);
+        const mo = new MutationObserver((records) => {
+          for (const r of records) {
+            if (r.type === 'childList') {
+              counts.child += 1;
+              continue;
+            }
+            counts.attr += 1;
+            if (r.attributeName !== 'style') counts.relayout += 1;
+            const y = el.style.backgroundPosition.split(' ')[1] || '';
+            if (!counts.rows.includes(y)) counts.rows.push(y);
+            const img = el.style.backgroundImage;
+            if (!counts.images.includes(img)) counts.images.push(img);
+          }
+        });
+        mo.observe(el, { attributes: true, childList: true, subtree: true });
+        setTimeout(() => {
+          mo.disconnect();
+          counts.bgSize = el.style.backgroundSize;
+          resolve(counts);
+        }, ms);
+      }),
+  };
+  window.__harnessReady = true;
+</script>
+</body>
+</html>

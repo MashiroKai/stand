@@ -1551,9 +1551,9 @@ export default {
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
   // 压到一行以内（超长删繁就简，不再折行）。作者 2026-12-14 10:27 令：值改「模型配置」。
   'settings.modelChainDisclosureTitle': '模型配置',
-  'settings.modelChainSectionHint': '各会话类别的模型与 /model 同步。',
-  'settings.modelRulesTitle': '模型规则',
-  'settings.modelRulesHint': '按时段、层级、槽和调用点选择模型。仅规则态生效，其余两态沿用原配置。',
+  // 作者报告 2026-12-14（清残留批）：说明一行的 settings.modelChainSectionHint 随该行退役、
+  // settings.modelRulesTitle / settings.modelRulesHint 随规则编辑器搬去 /model 面板后**零消费**
+  // ——三键连根拔除（防复活钉 = tests/model-chain-slim.spec.mjs 的 RETIRED_KEYS）。
   'modelRules.mode.follow': '全部跟随',
   'modelRules.mode.slots': '分开配置（槽）',
   'modelRules.mode.rules': '规则（接管）',
@@ -1582,25 +1582,15 @@ export default {
   'modelRules.modeSaved': '模式已保存',
   'modelRules.applied': '已应用',
   'modelRules.rejected': '校验未通过，未保存',
-  // 模型设置页 switch 批（2026-11-21 作者令）：两段式按钮收成一个开关 —— 开 =
-  // 分开配置，关 = 全部跟随主会话；开关下的一行当前态文字由 model.modeState* 两键
-  // 出（修前是 settings.modelModeUnifiedNote「{roles} 跟随主会话。」整句，类别名串在
-  // 句子里，窄屏在括号中间折行；现改为「引导语 + 类别胶囊」，用 model.followsNebula
-  // 作引导语，该键随之退役）。
-  'settings.modelRoleTabs': '选择会话类别',
+  // 模型设置页 switch 档（2026-11-21）整列退役（2026-12-14 清残留批）：开关 + 当前态两行
+  // （model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate）与类别页签
+  // （settings.modelRoleTabs）连根拔除（整句注记 settings.modelModeUnifiedNote 早前已退），
+  // 防复活钉 = tests/model-chain-slim.spec.mjs。
   // /model 面板文案（modelcfg Phase 1）
   'model.title': '模型配置',
   'model.modeUnified': '全部跟随默认 Bot',
   'model.modeSeparate': '分开配置',
-  // 模型设置页 switch 批（2026-11-21）：开关语义 + 当前态两行文案（全站开关组件
-  // .nb-toggle 无内建文案位，说明文字走本节自己的 .mp-mode-state / title）。
-  'model.modeSeparateHint': '开：各类别单独设模型；关：全部跟随默认 Bot',
-  'model.modeStateUnified': '当前：全部跟随默认 Bot',
-  'model.modeStateSeparate': '当前：分开配置',
   'model.mainChain': 'Bot 默认模型链',
-  'model.mainChainDesc': '所有角色默认跟随此链',
-  'model.chainHead': '首选',
-  'model.chainFallback': '备用',
   'model.addModel': '添加模型',
   // fallback 废除批（2026-11-06 20:36 作者令「不再支持模型fallback」）：顺序面退役
   // ——每类恒单模型；失效 = 失效态静默等待 + 面板显式切换。
@@ -1613,7 +1603,6 @@ export default {
   'model.restoreFollowConfirm': '恢复跟随将清除该角色的独立链，生效链变为 Bot 默认模型链（{chain}）。继续？',
   'model.effectivePreview': '生效链（实时预览）',
   'model.kernelNote': 'kernel 是每次委派临时实例，改链自下一轮对话生效',
-  'model.errMinOne': '链至少保留一个模型',
   'model.errDuplicate': '该模型已在链中',
   'model.unavailable': '当前不可用（{reason}）',
   'model.healthFiltered': '健康层过滤中',
@@ -1636,15 +1625,9 @@ export default {
   'model.loadFailedHint': '未登录或引擎不可达——登录（见顶部横幅）后点「重试」重新拉取。',
   'model.retry': '重试',
   'model.roleBotDefault': 'Bot 默认模型',
-  'model.roleExecutor': '执行 agent',
-  // P1-2 批登记项（2026-10-03）：以下两键对应已退役的 kernel/general 角色名，
-  // 面板角色表收敛后**零消费点**；字典条目本身是显示面（不进 LLM 上下文），
-  // 按本批口径登记并延后到注释/文本清理批删除。
-  'model.roleKernel': 'kernel',
-  'model.roleGeneral': '节点',
-  // 模型粒度批（2026-11-06 20:36 作者令五类槽）：kernel/node/subagent 三个虚拟
-  // 模型槽的显示名（原 P1-2 的「零消费点」登记就此解除——kernel 以独立槽身份回归）。
-  'model.roleNode': 'node（节点）',
+  // 三类收敛批（2026-12-11）后角色名只剩 bot-default / subagent 两枚（面板角色表
+  // ROLE_KEY，modelPanel.js:162 只映射两键）：旧四/五类时代的 model.roleExecutor /
+  // roleKernel / roleGeneral / roleNode 零消费，2026-12-14 清残留批连根拔除。
   'model.roleSubagent': '子智能体',
   'model.smallLlm': '小 LLM 默认模型',
   // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
@@ -1660,12 +1643,12 @@ export default {
   'model.infoLabel': '{label} 说明',
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
-  'bot.subagentModelHint': '该 Bot 派发 Delegate / Subagent 任务时的默认模型；未设置时跟随全局子智能体默认。',
   // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
   // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
   // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
-  'settings.modelDefaultsSectionHint': '仅按三类默认配置全局模型：Bot 默认模型、子智能体默认模型、小 LLM 默认模型。',
+  // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
+  // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
   'model.switchConfirmTitle': '确认切换模型',
@@ -1685,7 +1668,6 @@ export default {
   'settings.editRawJson': '编辑原始 JSON',
   'settings.reload': '重新加载',
   'settings.general': '通用',
-  'settings.modelsAndServices': '模型与服务',
   'profile.cancelEdit': '取消修改',
   // 件四 · 设置页身份卡本地化（作者令 2026-11-02「头像在上，下面是用户名和邮箱…
   // 点击胶囊直接进自己的 profile 设置页」）。zh/en **同键对称**新增（14 键 × 2 文件）。
