@@ -350,6 +350,17 @@ private[agent] object AgentProcessing:
               "llm-fail-retry",
               s"err=${error.getMessage.take(80)} retry=${retryState.llmFailRetries}/$OverloadRetryMax backoff=${delayMs}ms"
             )
+            // 流中途停摆（StreamInactivityTimeout）时上游可能已吐出半截正文：重发前
+            // 必须发 streamReset，清掉录制缓冲与前端草稿——否则残文会与新回答拼成
+            // 一条中途截断的消息落盘（ask-29098444 ui 行 35 的实测根因）。
+            // 429/529 过载发生在出正文之前，不发 reset（StreamDropRetrySpec 集成4 钉着）。
+            val resetEffect =
+              if isStreamInactivity then
+                val resetFrame = AgentStreamEvent
+                  .StreamReset("stream-inactivity-retry", retryState.llmFailRetries, OverloadRetryMax)
+                  .toJson(ctx.self.path.name, isSubagent = depth > 0, state.sessionId)
+                state.wsSend(resetFrame).handleErrorWith(_ => IO.unit)
+              else IO.unit
             // The failed LLM call produced no content — re-dispatch with the
             // same messages from the last checkpoint, after a backoff delay.
             // The sleep must be INLINE: ctx.forkTurn is fire-and-forget
@@ -358,7 +369,7 @@ private[agent] object AgentProcessing:
             // 08-18 overload retry and the P1 inactivity retry re-sent into a
             // still-stalled upstream). Inline sleep is consistent with how
             // pipeLlmCall itself runs (whole turns block the actor loop).
-            IO.sleep(delayMs.millis) *>
+            resetEffect *> IO.sleep(delayMs.millis) *>
               pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
           else if recoverableAbortYieldsToQueued then
             // ── Hard-recovery P4「用户意图优先」（2026-09-15 ub 缺陷批改形态）──
@@ -896,15 +907,35 @@ private[agent] object AgentProcessing:
             ProtectedAgentExecution.suspend(handle, "unsupported-input-order") *>
               IO.pure(processing(agentDef, resources, depth, parentRef, state, pending))
           else
-            ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
-              pipeLlmCall(
-                agentDef,
-                resources,
-                depth,
-                parentRef,
-                cleanState.withMessages(cleanState.messages ++ selectedImmediate ++ selectedUsers),
-                tc.replyTo
-              )
+            // retire-report-block PR A（design §2 mechanics 3/6 + A7）：保护执行面的
+            // `Finish` 同样**调用即终态**——批里带载荷就不续轮，走 finishViaTool 的
+            // protected 分支（收据前缀 / 诊断 / 链损失注记逐字保留，metadata.finish 带上）。
+            val nextTurnState = cleanState.withMessages(cleanState.messages ++ selectedImmediate ++ selectedUsers)
+            tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get } match
+              case Some(payload) =>
+                ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
+                  AgentFinishTurn.finishViaTool(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    nextTurnState,
+                    tc.replyTo,
+                    payload,
+                    turnFinal = assistantMsgOf(tc),
+                    thinking = tc.thinking,
+                    model = state.lastModel
+                  )
+              case None =>
+                ProtectedAgentExecution.commitTranscriptRound(handle, cleanState) *>
+                  pipeLlmCall(
+                    agentDef,
+                    resources,
+                    depth,
+                    parentRef,
+                    nextTurnState,
+                    tc.replyTo
+                  )
         end if
 
       case tc: ToolsComplete =>
@@ -1382,22 +1413,45 @@ private[agent] object AgentProcessing:
               // 幂等）；气泡面与既有 drainedEvents 同点补发（邮箱件没有 arrive 时点）。
               _ <- MailboxDrain.unlinkConsumed(state.sessionId.getOrElse(""), mailboxTaken)
               _ <- MailboxDrain.notifyBatch(resources, state, mailboxTaken, depth)
-              // ── 边界让出（graceful-restart-resume B2）────────────────────────────
-              // 落点 = 本工具批**持久记账之后**、下一轮模型调用**派发之前**：批结果已配
-              // 对落盘（finalState.messages 上面已 persistIfSession / persistQueues），
-              // 此刻正是设计 §3 的边界形状。看到 park 信号就不再派发，停在这里。
-              parked <- parkAtToolBoundary(agentDef, resources, depth, state, finalState)
-              result <-
-                if parked then parkStop(agentDef, resources, depth, parentRef, finalState)
-                else
-                  pipeLlmCall(
+              // ── retire-report-block PR A（design §2 mechanics 3）：终态收口 ──────
+              // 批里有 `Finish` 载荷 ⇒ **不再开模型轮**：转录已含 assistant(tool_use) +
+              // user(tool_result="accepted") 对（上面组装并随 finalState 落盘），直接走
+              // finishViaTool 收尾。这里是「批边界 + 持久记账之后、下一次模型调用之前」
+              // 的唯一漏斗，所以判定放在这一行而不是另开分支路径。
+              // 与 B2 边界让出的顺序：先判本轮是否已由 Finish 工具终态收口（已收口就
+              // 无需停驻、也不派发下一轮）；未收口才做 parkAtToolBoundary 停驻检查，
+              // 只有未停驻才派发下一轮模型调用。
+              result <- tc.results.collectFirst { case (_, r) if r.finish.isDefined => r.finish.get } match
+                case Some(payload) =>
+                  AgentFinishTurn.finishViaTool(
                     agentDef,
                     resources,
                     depth,
                     parentRef,
-                    finalState.copy(execution = finalState.execution.copy(childReportSlot = None)),
-                    tc.replyTo
+                    finalState,
+                    tc.replyTo,
+                    payload,
+                    turnFinal = assistantMsg,
+                    thinking = tc.thinking,
+                    model = state.lastModel
                   )
+                case None =>
+                  // ── 边界让出（graceful-restart-resume B2）────────────────────────────
+                  // 落点 = 本工具批**持久记账之后**、下一轮模型调用**派发之前**：批结果已配
+                  // 对落盘（finalState.messages 上面已 persistIfSession / persistQueues），
+                  // 此刻正是设计 §3 的边界形状。看到 park 信号就不再派发，停在这里。
+                  parkAtToolBoundary(agentDef, resources, depth, state, finalState).flatMap { parked =>
+                    if parked then parkStop(agentDef, resources, depth, parentRef, finalState)
+                    else
+                      pipeLlmCall(
+                        agentDef,
+                        resources,
+                        depth,
+                        parentRef,
+                        finalState,
+                        tc.replyTo
+                      )
+                  }
             yield result
         end match
 
@@ -1492,13 +1546,6 @@ private[agent] object AgentProcessing:
             .flatMap(_.replyDeferred)
             .traverse_(d => d.complete(Left("Restarted by supervisor")).void.handleErrorWith(_ => IO.unit))
           _ <- emitStream(state.wsSend, AgentStreamEvent.Interrupted, isSubagent = depth > 0, state.sessionId)
-          // child-report 日志收口（restart-recovery 批 2026-11-21）：被取消的 turn 若已
-          // 消费一个 open 槽，就再没人会为它写报告 ⇒ 槽会永久 open，而 `beginRequest`
-          // 的 require（"open request must be recovered before allocation"）正是这条
-          // 不变式的门 —— 重启腿此前不收口，Soft/Full 重启后**首个** turn 立刻被打回
-          // idle（RestartRecoverySpec #13A/#13B/#13C 三红，实测日志即该 require 文本）。
-          // 口径与 BackoffSupervisor respawn 腿一致：open ⇒ no-report 收口。
-          _ <- closeAbandonedChildReports(state)
           restartState <- restartStateFor(level, state, resources)
           _ <- state
             .wsSend(
@@ -2446,30 +2493,6 @@ private[agent] object AgentProcessing:
   // ============================================================
 
   /**
-   * 重启/中断收口本会话遗留的 open child-report 槽：被取消的 turn 不会再产出报告，
-   * 槽按 no-report 落终态。不这么做，`ChildReportJournal.beginRequest` 的
-   * require（open 未恢复不得分配）会让重启后的首个 turn 直接失败——重启语义本身
-   * 没有错，缺的是这条收口。与 [[BackoffSupervisor]] respawn 腿同一口径（open ⇒
-   * no-report）。
-   *
-   * 逐槽容错（restart-recovery 批 2026-11-21）：取消是**竞态**的——被取消的 turn 自己
-   * 也在收尾它的槽，于是本腿可能在 `openRequests()` 与收口之间看到槽已被对方关掉。
-   * 故一律走幂等收口 [[ChildReportJournal.closeNoReportIfOpen]]（终态之后再收口是空操作，
-   * 不是错误）；整体失败也不阻断重启（fail-soft）。
-   */
-  private def closeAbandonedChildReports(state: AgentState): IO[Unit] =
-    state.sessionId.filter(_.nonEmpty) match
-      case None => IO.unit
-      case Some(sid) =>
-        IO.blocking {
-          val journal =
-            ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, sid)
-          journal.openRequests().foreach(journal.closeNoReportIfOpen)
-        }.handleErrorWith(e =>
-          logger.warn(s"child-report open-slot close on restart failed for ${sid}: ${e.getMessage}")
-        )
-
-  /**
    * Rollback the last tool call: truncate messages from the last ToolUse
    *  Assistant message onwards, inject a supervisor error message.
    *  If no tool call is found, returns state unchanged.
@@ -2666,6 +2689,16 @@ private[agent] object AgentProcessing:
    * continuation a synthetic reminder would have to stand for. The produced
    * tool results are the artifact; they are kept verbatim.
    */
+  /** The assistant message of a completed batch (shared by the finish + normal arms). */
+  private def assistantMsgOf(tc: ToolsComplete): Message =
+    val blocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+    tc.thinking.foreach(t => blocks += ContentBlock.Thinking(t, tc.thinkingSignature))
+    if !tc.originalText.isBlank then blocks += ContentBlock.Text(tc.originalText)
+    tc.results.foreach((call, _) =>
+      blocks += ContentBlock.ToolUse(call.id, call.name, call.input, tc.delegatedTo.get(call.id))
+    )
+    Message(MessageRole.Assistant, Right(blocks.toList))
+
   private def batchMessages(tc: ToolsComplete, current: List[Message]): List[Message] =
     val toolCalls = tc.results.map((call, _) => call)
     val assistantBlocks = scala.collection.mutable.ListBuffer.empty[ContentBlock]

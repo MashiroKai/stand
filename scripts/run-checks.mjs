@@ -147,8 +147,6 @@ export const CHECKS = [
   // `<report></report>` 后渲染出空白小气泡 + 空白 footer）。两条发射腿都判：直播
   // （textDelta/textDone ⇒ chat.js finishAi）与历史回放（historyPage ⇒ persistence.js），
   // 判据 = 真排版读数（getBoundingClientRect / getComputedStyle）⇒ frontend 闸。
-  { name: 'reply-empty-face', profiles: ['frontend'], timeoutMs: 300_000,
-    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/reply-empty-face.spec.mjs', '--workers=1'] },
   // Card 手机横向截断（作者 2026-12-12 01:45 报障，裁定「①写卡规范 + ②平台卡壳」）：
   // 卡壳把「排不下」当「裁掉」——不滚、不缩、不提示，页面还 user-scalable=no。真壳
   // 393×852 / 1280 两档 M1–M8：原生排版够就不动、需缩才缩（0.8 下限）、再不够才整卡

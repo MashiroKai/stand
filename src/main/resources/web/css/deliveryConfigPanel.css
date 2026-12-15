@@ -369,7 +369,7 @@
   min-width: 0;
 }
 
-/* 三项单行配置（mono 输入）+ 保护目标 chips */
+/* 三项单行配置（mono 输入）+ 保护目标多选 */
 .dcp-fields {
   display: flex;
   flex-direction: column;
@@ -444,8 +444,34 @@
   gap: 4px;
 }
 
-.dcp-chips {
-  margin: 0;
+/* 保护目标：标准多选整行宽 + 自定义通配输入行（输入可收缩，手机不溢出） */
+.dcp-protected-picker {
+  width: 100%;
+  min-width: 0;
+}
+
+.dcp-protected-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.dcp-protected-custom-row .dcp-field-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.dcp-protected-format {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.dcp-protected-empty-note {
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 /* 保存行 */

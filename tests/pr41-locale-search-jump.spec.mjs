@@ -67,7 +67,7 @@ async function newPage(locale) {
   await page.addInitScript((loc) => {
     localStorage.setItem('nebflow_token', 'smoke-token');
     localStorage.setItem('nebflow_locale', loc);
-    // 2026-11-26 起 mainNonReport 缺省关闭（nf-hide-main-non-report 会隐藏 .row.tool）；
+    // 2026-11-26 起 mainNonReport 缺省关闭（nf-hide-main-process 会隐藏 .row.tool，PR B 改名）；
     // S1 前提需显式开启主会话非报告行以验证 #41 tool-card 本地化标签。
     localStorage.setItem('nebflow_mainNonReport', '1');
     localStorage.setItem('stand_mainNonReport', '1');

@@ -139,7 +139,7 @@ try {
         {
           type: 'ai',
           msgId: 'ai-target',
-          text: '<report>在探测器标定中，整体拟合往往会掩盖局部偏差；但逐箱解能谱的下限受限于单箱计数统计涨落，需要配合正则化约束。</report>',
+          text: '在探测器标定中，整体拟合往往会掩盖局部偏差；但逐箱解能谱的下限受限于单箱计数统计涨落，需要配合正则化约束。',
         },
       ], { scrollToBottom: true, busyTail: false });
       const aiRows = [...document.querySelectorAll('#chat .row.ai')].filter((r) => r.getBoundingClientRect().height > 0);

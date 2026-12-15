@@ -125,15 +125,6 @@ final class FeishuBridgePlugin(
    */
   fetchResource: FeishuBridgePlugin.FetchResource = FeishuBridgePlugin.defaultFetchResource,
   /**
-   * Root-session scope seam for the report face (author ruling 2026-11-20:
-   * the visibility rule is root-only). The bridge remembers the source flag
-   * carried by each event and asks this seam per outbound flush; `false` =
-   * NOT root ⇒ full text (the previous behavior for every other session).
-   * Production default reads that remembered flag; specs inject a constant.
-   * 微信腿同款缝，同一实现源 [[OutputBlock.extractGated]]。
-   */
-  rootSessionGate: Option[String => Boolean] = None,
-  /**
    * 出站有界退避缝（社交出站 P0 批 2026-11-21，作者令③「排队出站按有界退避
    * 重试排空，不许一次失败就放弃」）。
    *
@@ -142,7 +133,7 @@ final class FeishuBridgePlugin(
    * `got.size` 计数、`attempts=1` 语义）逐字保持，本批一处不碰。生产装配点
    * （[[FeishuBridgePlugin.sync]] 的工厂）显式传
    * [[nebflow.social.outbound.RetryPolicy.Bounded]] 才启用退避重试——判别式
-   * 装配，与两条桥既有的 `rootSessionGate` / `send` 缝同一形状，不是新机制。
+   * 装配，与两条桥既有的 `send` 缝同一形状，不是新机制。
    *
    * 重试只吃**确定性未送达**的分类（[[FeishuBridgePlugin.retryableFailure]]）：
    * 鉴权/参数/目标不存在一类的确定性拒绝立刻停手（重试同一条只是拖时间），
@@ -234,14 +225,6 @@ final class FeishuBridgePlugin(
    */
   private[social] val pacer = nebflow.social.outbound.SegmentPacer.unsafe()
 
-  /** Source identity carried by this session's frames (stamped by the emitting actor). */
-  private[social] val sourceRootRef = cats.effect.Ref.unsafe[IO, Map[String, Boolean]](Map.empty)
-
-  private[social] def isRootSource(sessionId: String): IO[Boolean] =
-    rootSessionGate match
-      case Some(injected) => IO.pure(injected(sessionId))
-      case None => sourceRootRef.get.map(_.getOrElse(sessionId, false))
-
   /**
    * 逐段即时推送批：失败段的「注明」闸——sessionId 已注明 ⇒ true。同一段
    * 连续失败只注明一次（一条提示消息），任一次发送成功即复位（下一段失败
@@ -250,33 +233,6 @@ final class FeishuBridgePlugin(
    */
   private[social] val segmentFailNoted =
     cats.effect.Ref.unsafe[IO, Set[String]](Set.empty)
-
-  /**
-   * 轮尾静默丢失面（社交出站 P0 批，2026-11-21）的两个 per-session 记账：
-   *
-   *   - [[turnTextRef]]：本轮原文**字符数**（`textDelta` 累加）。缓冲会被段级
-   *     flush 逐段消费，所以 `done` 手里的 `text` 只是「最后一个段边界之后的
-   *     尾巴」——光看尾巴无法判断「本轮到底有没有过可投递的文本」。
-   *   - [[turnOutboundRef]]：本轮**是否真的向飞书发起过出站**（任一段或尾段
-   *     交给了 pacer 即为真）。
-   *
-   * `done` 据此回答作者实证的那个问题：本轮有文本、却一次出站都没发起 ⇒
-   * 这条回复被 `<report>` 块闸整条吃掉且不打一行日志——**这就是 2026-11-21
-   * 重启后飞书腿「零出站日志、零报错、消息全无」的静默丢失点**。现在它落一条
-   * ERROR + 一条面板可见的健康 strike，而不是消失。
-   *
-   * 两本账都在 `done` 读后即清（`interrupted`/`retryStatus`/`stop` 同清）：
-   * 撕裂的一轮从来不是一条回复。
-   */
-  private[social] val turnTextRef = cats.effect.Ref.unsafe[IO, Map[String, Int]](Map.empty)
-  private[social] val turnOutboundRef = cats.effect.Ref.unsafe[IO, Set[String]](Set.empty)
-
-  /**
-   * 本轮出站已发起——段级/尾段在**入队时刻**记账（异步 runner 完成时刻太晚，
-   * `done` 会读到 0 并误报）。
-   */
-  private def markTurnOutbound(sessionId: String): IO[Unit] =
-    turnOutboundRef.update(_ + sessionId)
 
   /**
    * The member allowlist in force; empty = unrestricted (shipped default).
@@ -544,8 +500,6 @@ final class FeishuBridgePlugin(
       *> ctxRef.set(None)
       *> pendingRef.set(Map.empty) // a torn turn is never a reply, also across restarts
       *> richRef.set(Map.empty) // …and neither is a rich product from a torn turn
-      *> turnTextRef.set(Map.empty) // …nor a half-counted turn (the loss face reads these)
-      *> turnOutboundRef.set(Set.empty)
       *> askChatRef.set(Map.empty) // askuser-remote P1: a torn ask's routing cache dies with the bridge
       *> permissionRoutes.set(Map.empty)
 
@@ -1143,21 +1097,12 @@ final class FeishuBridgePlugin(
 
   private def onAgentEventForTarget(sessionId: String, event: Json): IO[Unit] =
     val c = event.hcursor
-    val rememberSource =
-      c.downField("isRoot")
-        .as[Boolean]
-        .toOption
-        .fold(IO.unit)(root =>
-          sourceRootRef.update(m => if m.get(sessionId).contains(root) then m else m.updated(sessionId, root))
-        )
-    rememberSource *> (c.downField("type").as[String].getOrElse("") match
+    (c.downField("type").as[String].getOrElse("") match
       case "textDelta" =>
         c.downField("delta").as[String].getOrElse("") match
           case "" => IO.unit
           case delta =>
-            pendingRef.update(m => m.updated(sessionId, m.getOrElse(sessionId, "") + delta)) *>
-              // 轮尾静默丢失面的记账（见 [[turnTextRef]]）：本轮有没有过文本。
-              turnTextRef.update(m => m.updated(sessionId, m.getOrElse(sessionId, 0) + delta.length))
+            pendingRef.update(m => m.updated(sessionId, m.getOrElse(sessionId, "") + delta))
       case "toolEnd" =>
         // A tool result is only a rich product when it was NOT an error; an
         // errored tool's content is an error string, never an artifact.
@@ -1186,39 +1131,14 @@ final class FeishuBridgePlugin(
           val richLeg = richs match
             case Nil => IO.unit
             case rs => pacer.enqueue(deliverRichAll(sessionId, rs))
-          // output 块纪律渠道接线批（2026-11-01，作者令「飞书端收到的消息也要
-          // 做 output 块剥离，只显示 output 块内部的内容」）：轮尾只吃单一提取
-          // 源 [[OutputBlock.extractGated]]（output-block-gate 批起闸感知——闸开
-          // =提取，闸关=原文直通）的块内拼接——块外叙述不出站；无块/散标签
-          // 轮 ⇒ 无可投递文本，文字腿熄灭（**不回退成发全文**）。
-          isRootSource(sessionId).flatMap { root =>
-            val verdict = OutputBlock.extractGated(text, root)
-            val tail = verdict match
-              case OutputBlock.Extracted(inner) => inner
-              case _ => ""
-            val textLeg =
-              if tail.trim.isEmpty then IO.unit
-              else markTurnOutbound(sessionId) *> pacer.enqueue(reply(sessionId, tail))
-            // 轮尾静默丢失面（社交出站 P0 批 2026-11-21）：本轮**有过文本**却
-            // 一次出站都没发起 ⇒ 被 `<report>` 块闸整条吃掉。线上行为不变
-            // （不回退成发全文），但这条丢失必须落 ERROR + 面板 strike——否则
-            // 就是作者实证的「等了一小时，引擎日志零出站零报错」。
-            //
-            // 空块（`<report></report>`）不算丢失：那是作者自己的选择（控制台
-            // 同样什么都不渲染），报 ERROR 只是噪音。
-            val lossFace =
-              turnTextRef.getAndUpdate(_ - sessionId).flatMap { chars =>
-                turnOutboundRef.getAndUpdate(_ - sessionId).flatMap { sent =>
-                  val had = chars.getOrElse(sessionId, 0)
-                  if !root || had <= 0 || sent.contains(sessionId) then IO.unit
-                  else
-                    verdict match
-                      case OutputBlock.Extracted(_) => IO.unit // 空块 ⇒ 无话可说，不是丢失
-                      case v => noteTurnSuppressed(sessionId, v, had)
-                }
-              }
-            richLeg *> textLeg *> lossFace
-          }
+          // retire-report-block PR B（design §5/§8）：轮尾文字**原文直通**——不再有
+          // `<report>` 块闸（extractGated 已删），也没有「被块闸整条吃掉」的静默
+          // 丢失面（report-block-migration 只看历史，运行时不剥标记）。
+          val tail = text
+          val textLeg =
+            if tail.trim.isEmpty then IO.unit
+            else pacer.enqueue(reply(sessionId, tail))
+          richLeg *> textLeg
         }
       // 逐段即时批：分段提交边界——缓冲段即推即清（空段不推），后台排队不
       // 阻塞流式事件面。
@@ -1226,8 +1146,7 @@ final class FeishuBridgePlugin(
       // A retried or interrupted turn re-streams its text; the partial buffer
       // must never flush as a duplicated/garbled reply.
       case "interrupted" | "retryStatus" =>
-        pendingRef.update(_ - sessionId) *> richRef.update(_ - sessionId) *>
-          turnTextRef.update(_ - sessionId) *> turnOutboundRef.update(_ - sessionId)
+        pendingRef.update(_ - sessionId) *> richRef.update(_ - sessionId)
       // askuser-remote P1 (L0, D-2 拍板: each bridge grows its own branch —
       // no second mechanism). The frame reached this bridge already (hub
       // render → rootWsSend → wsHub broadcast); it simply had no arm before.
@@ -1242,7 +1161,8 @@ final class FeishuBridgePlugin(
         // PATCH-based disable is a P2 candidate, not taken here).
         val rid = c.downField("requestId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
         rid.fold(IO.unit)(r => askChatRef.update(_ - r) *> permissionRoutes.update(_ - r))
-      case _ => IO.unit)
+      case _ => IO.unit
+    )
   end onAgentEventForTarget
 
   private[social] def onPermissionFrame(
@@ -1828,30 +1748,19 @@ final class FeishuBridgePlugin(
    * 空段（纯工具过程、无正文）不推；推送经 [[pacer]] 排队（段间 ≥1s 按序发）
    * 且 `.start` 后台跑——绝不阻塞流式事件面（wsHub 广播监听是内联执行）。
    *
-   * output 块纪律渠道接线批（2026-11-01）：段文本先过单一提取源
-   * [[OutputBlock.extractGated]]（闸感知；闸关 = 原文直通，HOLD 旁路）——
-   * Extracted ⇒ 只推块内拼接（块外叙述不出站，空块
-   * 消费不推）；NoBlocks ⇒ 消费不推（整段无块 ⇒ 无可投递文本，**不回退成发
-   * 全文**）；Unbalanced（`<output>` 开而未闭的流式中间态/散标签）⇒ **HOLD**：
-   * 不消费不推——块可能在后续 delta 里闭合成形，此刻弹出即永远丢失（控制台
-   * 流式纪律「不炸不吞」的渠道面）。判定在 modify 内原子完成。微信腿同款
-   * 语义，同一实现源。
+   * retire-report-block PR B（design §5）：段文本**原文直通**——`<report>` 块闸
+   * 已随 `OutputBlock` 整体删除，旧日的 hold / no-block 熄灭语义一起消失。
    */
   private def flushSegment(sessionId: String): IO[Unit] =
-    isRootSource(sessionId).flatMap(root =>
-      pendingRef.modify { m =>
-        val text = m.getOrElse(sessionId, "")
-        OutputBlock.extractGated(text, root) match
-          case OutputBlock.Unbalanced => (m, IO.unit)
-          case OutputBlock.NoBlocks => (m - sessionId, IO.unit)
-          case OutputBlock.Extracted(inner) =>
-            (
-              m - sessionId,
-              if inner.trim.isEmpty then IO.unit
-              else markTurnOutbound(sessionId) *> pacer.enqueueAsync(reply(sessionId, inner, isSegment = true))
-            )
-      }.flatten
-    )
+    // retire-report-block PR B：段文本原文直通（报告块闸已删）。
+    pendingRef.modify { m =>
+      val text = m.getOrElse(sessionId, "")
+      (
+        m - sessionId,
+        if text.trim.isEmpty then IO.unit
+        else pacer.enqueueAsync(reply(sessionId, text, isSegment = true))
+      )
+    }.flatten
 
   /**
    * 逐段即时推送批：段级失败的「注明」腿——失败的段不补发（超时可能已送达，
@@ -1896,35 +1805,6 @@ final class FeishuBridgePlugin(
       s"$stem channel=${FeishuBridgePlugin.Name} to=${maskTarget(chatId)} code=$code " +
         s"reason=$reason attempt=$attempt/${retryPolicy.maxAttempts}"
     ) *> writeOutboundStrike(sessionId, chatId, code, reason)
-
-  /**
-   * 轮尾静默丢失面（见 [[turnTextRef]]）：本轮有文本、却一次出站都没发起 ⇒
-   * 这条回复**被 `<report>` 块闸整条吃掉**。线上面不做任何回退（作者令
-   * 「不要回退成发全文」逐字有效），但这条丢失必须可见——否则就是 2026-11-21
-   * 实证那次的复查：作者等了一小时，日志里一行都没有。
-   */
-  private[social] def noteTurnSuppressed(
-    sessionId: String,
-    verdict: OutputBlock.Verdict,
-    chars: Int
-  ): IO[Unit] =
-    routesRef.get.flatMap { routes =>
-      routes.collectFirst { case (chatId, sid) if sid == sessionId => chatId } match
-        case None => IO.unit // 不是飞书流量：本就无所欠
-        case Some(chatId) =>
-          val label = verdict match
-            case OutputBlock.NoBlocks => "no-report-block"
-            case OutputBlock.Unbalanced => "unbalanced-report-block"
-            case _ => "empty-report-block"
-          noteOutboundFailure(
-            sessionId,
-            chatId,
-            0,
-            s"turn-suppressed:$label chars=$chars",
-            1,
-            SuppressedStem
-          )
-    }
 
   /**
    * 通道健康面的一次读-改-写（strike 按 `sessionId` + reason 归并计数，重复
@@ -2178,9 +2058,6 @@ object FeishuBridgePlugin:
 
   /** 出站失败 ERROR 行的词头（含 `send rejected`，既有日志钉子逐字保持）。 */
   val OutboundSendStem = "feishu bridge: send rejected"
-
-  /** 轮尾「有文本、零出站」的 ERROR 词头（与发送失败区分开，便于检索）。 */
-  val SuppressedStem = "feishu bridge: turn text suppressed — nothing sent"
 
   /**
    * 生产装配的出站退避策略（社交出站 P0 批 2026-11-21，作者令③）：

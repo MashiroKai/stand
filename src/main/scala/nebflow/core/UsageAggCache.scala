@@ -132,7 +132,22 @@ object UsageAggCache:
   val SchemaVersion: Int = 4
 
   /** The dimensions `aggregate` accepts (anything else falls back to totals only). */
-  val Dims: Set[String] = Set("provider", "model", "agent", "category", "hour", "day")
+  val Dims: Set[String] = Set("provider", "model", "provider_model", "agent", "category", "hour", "day")
+
+  /** 缺 provider 的历史行/桶键占位（解码容错口径，不猜来源）。 */
+  val UnknownProvider: String = "unknown"
+
+  /**
+   * `dim=provider_model` 的桶键：`provider/model`（缺 provider ⇒ `unknown/model`）。
+   * 增量路径（cell → build）与全量路径（record → aggregateFull）共用这一条拼法，
+   * 保证两条路径逐字一致；`dim=model` 的裸模型名旧语义保持不变。
+   *
+   * 假设：provider 名不含 `/`（模型名可含 `/`）。若遇到含 `/` 的 provider，
+   * 键仍按首个 `/` 切分（= 第一个片段/余下片段），前端同口径拆回；不猜来源。
+   */
+  def providerModelKey(provider: String, model: String): String =
+    val p = Option(provider).map(_.trim).filter(_.nonEmpty).getOrElse(UnknownProvider)
+    s"$p/$model"
 
   /** 用量类别（第二维）词汇。 */
   val CategoryDefault = "default"
@@ -424,6 +439,7 @@ object UsageAggCache:
     val dimKey: UsageAggCell => String = dim.map(_.toLowerCase) match
       case Some("provider") => c => c.provider
       case Some("model") => c => c.model
+      case Some("provider_model") => c => providerModelKey(c.provider, c.model)
       case Some("agent") => c => c.agent
       case Some("category") => c => c.category
       case Some("hour") => c => c.hourKey

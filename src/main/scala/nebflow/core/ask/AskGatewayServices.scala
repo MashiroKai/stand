@@ -125,8 +125,11 @@ final case class AskServices(
       ).mapN { (ctx, identity) =>
         val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block, identity)
         prompts.put(sessionId, prompt, now)
-        registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint))
-        prompt
+        (prompt, AskCooldown.afterAssemble(now, ctx.fingerprint))
+      }.flatMap { (prompt, state) =>
+        // setAssemblyState 返回 IO，必须执行：丢弃它会让 lastAssembledAt 恒为 0，
+        // AskCooldown.plan 每次都判 Assemble（askOpen 每次同步跑 RecallEngine）。
+        registry.setAssemblyState(sessionId, state).as(prompt)
       }
   end assembleNow
 
@@ -157,8 +160,10 @@ final case class AskServices(
           ).mapN { (ctx, identity) =>
             val prompt = AskContextAssembler.promptFor(binding.fileName, binding.file, ctx.block, identity)
             prompts.put(sessionId, prompt, now)
-            registry.setAssemblyState(sessionId, AskCooldown.afterAssemble(now, ctx.fingerprint))
-            Some(ctx.sources): Option[List[String]]
+            (Some(ctx.sources): Option[List[String]], AskCooldown.afterAssemble(now, ctx.fingerprint))
+          }.flatMap { (sourcesOpt, st) =>
+            // 同 assembleNow：冷却状态 IO 必须执行，否则每次 askOpen 都重组装。
+            registry.setAssemblyState(sessionId, st).as(sourcesOpt)
           }
     yield res
     end for

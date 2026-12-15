@@ -166,11 +166,16 @@ object AgentEvent:
    *   None = 旧发送方（升级前落盘的债重放 / cap 强制终判的 transcript 重载件）
    *   ——消费端回落「载荷尾部即本轮产出」的保守读法，绝不向前回扫取旧终稿。
    *   缺省 None ⇒ 全部既有构造点逐字节零改动。
+   * @param finish retire-report-block PR A（作者裁定 2026-12-14 21:24）：执行面以
+   *   `Finish` 工具收口时携带的**结构化终态载荷**（status / summary / artifacts /
+   *   verification / issues）。`metadata.finish` = 卡片面，文本载荷 = 模型面，两者
+   *   同源同刻。缺省 None ⇒ 既有构造点零改动（读取方按 `finish.isEmpty` 走旧语义）。
    */
   case class Completed(
     sessionId: String,
     messages: List[Message] = Nil,
-    turnFinal: Option[Message] = None
+    turnFinal: Option[Message] = None,
+    finish: Option[nebflow.shared.FinishPayload] = None
   ) extends AgentEvent
   case class Failed(sessionId: String, error: AgentError) extends AgentEvent
 

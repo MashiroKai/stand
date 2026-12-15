@@ -8,10 +8,10 @@ import java.security.MessageDigest
 /**
  * 阶段二小 LLM 输入过滤器（设计件 §2.1 可见范围契约 + 审核意见 8 脱敏 + 审核意见 9 源流对齐）。
  *
- * 规则：
- *   1. 保留：`role == user` 的真实用户文本；`role == assistant` 中成对 `<report>...</report>` 标签内部的文本。
- *   2. 剔除：工具调用/回执、`<system-reminder>` 注入块、模型推理过程、`assistant` 在 `<report>` 之外的过程文本、
- *      系统/派发/Mail 等非用户输入源。
+ * 规则（retire-report-block PR B，design §8）：`<report>` 块机制退役后，assistant 的
+ * `textContent` **原样**进小 LLM（`extractReports` 已删）——不再只取标签内部。
+ *   1. 保留：`role == user` 的真实用户文本；`role == assistant` 的整段文本。
+ *   2. 剔除：工具调用/回执、`<system-reminder>` 注入块、系统/派发/Mail 等非用户输入源。
  *   3. 脱敏：送入小 LLM 前统一经 `Redaction.mask` 对凭据形态打码。
  *   4. 信封：每条保留文本附带只读信封 `{ sourceMsgId, sessionId, role, ts }`。
  */
@@ -26,7 +26,6 @@ object VisibleMessageFilter:
   )
 
   private val SystemReminderPattern = """(?s)<system-reminder>.*?</system-reminder>""".r
-  private val ReportTagPattern = """(?s)<report>(.*?)</report>""".r
   private val NonUserSources = Set("mail", "delegate", "subtask", "flow", "skill", "tool", "system", "reminder")
 
   def filter(messages: List[Message], sessionId: Option[String]): List[MessageEnvelope] =
@@ -43,8 +42,7 @@ object VisibleMessageFilter:
             if cleaned.isEmpty then None
             else Some(MessageEnvelope(msgId, sid, "user", msg.timestamp, cleaned))
         case MessageRole.Assistant =>
-          val reports = extractReports(msg.textContent)
-          val cleaned = cleanAndMask(reports)
+          val cleaned = cleanAndMask(msg.textContent)
           if cleaned.isEmpty then None
           else Some(MessageEnvelope(msgId, sid, "assistant", msg.timestamp, cleaned))
     }
@@ -60,7 +58,7 @@ object VisibleMessageFilter:
           if cleaned.isEmpty then None
           else Some(MessageEnvelope(msgId, sessionOpt, "user", ts, cleaned))
         case "assistant" =>
-          val cleaned = cleanAndMask(extractReports(text))
+          val cleaned = cleanAndMask(text)
           if cleaned.isEmpty then None
           else Some(MessageEnvelope(msgId, sessionOpt, "assistant", ts, cleaned))
         case _ => None
@@ -76,10 +74,6 @@ object VisibleMessageFilter:
       val md = MessageDigest.getInstance("SHA-256")
       val hash8 = md.digest(digestInput.getBytes(StandardCharsets.UTF_8)).map(b => f"$b%02x").mkString.take(8)
       s"$sid:$fromTs-$toTs:$hash8"
-
-  private[memory] def extractReports(raw: String): String =
-    if raw == null || raw.isEmpty then ""
-    else ReportTagPattern.findAllMatchIn(raw).map(_.group(1).trim).filter(_.nonEmpty).mkString("\n\n")
 
   private def cleanAndMask(raw: String): String =
     if raw == null || raw.isEmpty then ""

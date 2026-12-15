@@ -43,8 +43,29 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
  */
 private[neblink] object UplinkBackpressure:
 
-  /** 面一限频 N：同因满态第 1 条报，之后每第 N 次事件报一条。 */
+  /** 面一限频 N：同因满态每第 N 次事件报一条（**跨回合累计**，见 [[UplinkFullAlarm]]）。 */
   val FullWarnEveryN: Int = 32
+
+  /**
+   * 容量等待上限（作者 2026-12-14 20:15 令「排队容量与等待上限（超时后明确失败，
+   * 不是无限等）」）。
+   *
+   * 修前（#949 面二）是**零墙钟、无放弃时限**：listener 线程在 `offer` 上无限拍
+   * 退避（封顶 400ms/拍），实测同一 requestId 的排队 episode 1…N 持续数分钟
+   * （D:\stand-data\logs\daemon.out 2026-12-14 `portal uplink inbox full … depth=64/64`）。
+   * 无限等 = 一条隧道拥塞把本地 WS listener 线程钉死，既不上行也不释放，且日志
+   * 无法区分「还在等」与「永远等」。
+   *
+   * 现在：等待达到本上限 ⇒ **明确失败**并返回（不阻塞调用方线程），件落死信区
+   * （[[PortalUplinkDeadLetter]]，来源 [[PortalUplinkDeadLetter.SourceWaitTimeout]]，
+   * 后续连接按入队序补投 —— at-least-once 不变），同时一条 WARN 写明
+   * requestId / 等待毫秒 / 预算 / 深度 —— 这就是「明确失败」的读数面。
+   *
+   * env `NEBLINK_UPLINK_CAPACITY_WAIT_MS` 可覆写，钳位 [100, 120000]。
+   */
+  val DefaultCapacityWaitMs: Long =
+    val raw = sys.env.get("NEBLINK_UPLINK_CAPACITY_WAIT_MS").map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption)
+    math.max(100L, math.min(120000L, raw.getOrElse(5000L)))
 
 end UplinkBackpressure
 
@@ -52,60 +73,93 @@ end UplinkBackpressure
  * 同因限频报警器（面一）：一个 ws 周期（requestId）一个实例，单生产者
  * （该周期的本地 listener 回调串行）调用。
  *
- * 状态机：flowing --strike--> full（episode+1，第 1 条即报）
- *         full --strike--> full（每第 N 条报一条，其余 suppressed++）
- *         full --recovered--> flowing（状态变化即报，带 suppressed 读数）
+ * 作者 2026-12-14 20:15 令「这类 WARN 限速合并，保留首条、计数和恢复行」——
+ * 修前的实现是**按回合**起算的：每进入满态报首条（`episode=N`），恢复即报一行。
+ * 当天实测该形态在本机是 4746 行（2371 条 WARN + 2375 条恢复），因为满态
+ * episode 极短（打满一拍就腾位、下一秒又满）：**每个回合都算「首条」**，限频
+ * 等于没限。
  *
- * 所有计数纯事件驱动（strike / recovered 调用次数），零 wall-clock。
+ * 修后：计数**跨回合累计**（`strike` 全程累加，恢复不清零），
+ *  - 报第 1 条，之后每第 [[UplinkBackpressure.FullWarnEveryN]] 条事件报一条；
+ *    未报的那一条只累计 `suppressed`，欠账落在下一条报出的行上（`suppressed=N`）；
+ *  - 恢复行**只在「自上次恢复以来确实报过 WARN」时**才出（1:1 配平，不再每回合
+ *    一条）；没报过的短回合只累计 `recoveries` 读数，进下一条 WARN/恢复行。
+ *
+ * 全部计数纯事件驱动（`strike` / `recovered` 调用次数），零 wall-clock。
  */
 private[neblink] final class UplinkFullAlarm(val requestId: String, everyN: Int = UplinkBackpressure.FullWarnEveryN):
 
   private val inFull = new AtomicBoolean(false)
+
+  /** 本回合 strike 数（恢复即清零）——拍退避轮次的输入。 */
   private val strikes = new AtomicLong(0L)
+
+  /** 全生命周期 strike 数——限频计数的唯一基数（跨回合作废 = 修前刷屏根因）。 */
+  private val totalStrikes = new AtomicLong(0L)
   private val episodes = new AtomicLong(0L)
+  private val recoveries = new AtomicLong(0L)
+
+  /** 自上次报出行以来被吞掉的事件数（欠账读数）。 */
   private val suppressed = new AtomicLong(0L)
 
-  /** 当前满态累计 strike 数（等容量期间经历的事件读数）。 */
+  /** 自上次恢复行以来是否报过 WARN（恢复行 1:1 配平用）。 */
+  private val reportedSinceRecovery = new AtomicBoolean(false)
+
+  /** 当前回合累计 strike 数（等容量期间经历的事件读数；拍退避轮次用它）。 */
   def strikeCount: Long = strikes.get()
 
+  /** 全生命周期累计 strike 数（限频基数；spec 与诊断读数）。 */
+  def totalStrikeCount: Long = totalStrikes.get()
+
+  /** 全生命周期进入满态的次数（原 `episode=` 读数）。 */
+  def episodeCount: Long = episodes.get()
+
   /**
-   * 一次「inbox 满」事件。返回 Some(line) = 这一条必须上 WARN（首条 / 每 N 条 /
-   * 状态变化进入满态），None = 被限频吞掉（只累计 suppressed）。
+   * 一次「inbox 满」事件。返回 Some(line) = 这一条必须上 WARN（全程第 1 条 /
+   * 每第 N 条），None = 被限频吞掉（只累计欠账）。
    *
    * @param depth     当前 inbox 深度读数（积压件数）
    * @param capacity  inbox 容量
    * @param itemBytes 触发本条的帧 payload 字节读数（0 = 非帧件）
    */
   def strike(depth: Int, capacity: Int, itemBytes: Long): Option[String] =
-    val entered = !inFull.getAndSet(true) // flowing → full：状态变化，即报
-    val n = strikes.incrementAndGet()
-    if entered then
-      episodes.incrementAndGet()
-      Some(fullLine(n, depth, capacity, itemBytes))
-    else if n % everyN == 0 then Some(fullLine(n, depth, capacity, itemBytes))
+    val entered = !inFull.getAndSet(true) // flowing → full：状态变化，只计回合数
+    strikes.incrementAndGet()
+    if entered then episodes.incrementAndGet()
+    val n = totalStrikes.incrementAndGet()
+    if n == 1L || n % everyN.toLong == 0L then
+      val coalesced = suppressed.getAndSet(0L)
+      reportedSinceRecovery.set(true)
+      Some(fullLine(n, coalesced, depth, capacity, itemBytes))
     else
       suppressed.incrementAndGet()
       None
   end strike
 
-  private def fullLine(n: Long, depth: Int, capacity: Int, itemBytes: Long): String =
+  private def fullLine(n: Long, coalesced: Long, depth: Int, capacity: Int, itemBytes: Long): String =
     s"portal uplink inbox full: requestId=$requestId — capacity-wait (item QUEUED, NOT dropped) " +
       s"strike=$n episode=${episodes.get()} depth=$depth/$capacity " +
-      s"lastItemBytes=$itemBytes suppressed=${suppressed.get()} " +
+      s"lastItemBytes=$itemBytes suppressed=$coalesced recoveries=${recoveries.get()} " +
       "(relay slower than the local peer; beat backoff active — ledger #949)"
 
   /**
-   * 状态变化 full → flowing（拿到容量恢复流动）：每个满态回合恰一条恢复读数，
-   * 然后清回合计数。
+   * 状态变化 full → flowing（拿到容量恢复流动）。
+   *
+   * 只有「自上次恢复以来报过 WARN」才出一条恢复行（1:1 配平，根治修前每回合一条
+   * 的 2375 行）；否则只累计 `recoveries`，该读数随下一条 WARN/恢复行交出。
    */
   def recovered(): Option[String] =
     if inFull.getAndSet(false) then
-      val n = strikes.getAndSet(0)
-      val sup = suppressed.getAndSet(0)
-      Some(
-        s"portal uplink inbox full recovered: requestId=$requestId — episode=${episodes.get()} ended " +
-          s"after $n full strikes (suppressed=$sup); uplink flowing again"
-      )
+      val episodeStrikes = strikes.getAndSet(0L)
+      recoveries.incrementAndGet()
+      if reportedSinceRecovery.getAndSet(false) then
+        val coalesced = suppressed.getAndSet(0L)
+        Some(
+          s"portal uplink inbox full recovered: requestId=$requestId — episode=${episodes.get()} " +
+            s"ended after $episodeStrikes full strikes in this episode " +
+            s"(totalStrikes=${totalStrikes.get()} suppressed=$coalesced); uplink flowing again"
+        )
+      else None
     else None
   end recovered
 
@@ -114,12 +168,16 @@ end UplinkFullAlarm
 /**
  * 面二·拍退避（纯函数 + 停等）：第 r 轮停等 `min(2^(r-1), MaxBeats)` 个拍
  * （1 拍 = [[BaseBeatMillis]] 毫秒，与 `RelayFrameSender.PendingRetryMillis`
- * 同拍长——同一 socket 面统一的节拍单位）。**纯拍计数，无截止时刻**：调用方
- * 退出循环只看「拿到容量 / 周期死亡」两个事件，不看时钟。
+ * 同拍长——同一 socket 面统一的节拍单位）。
+ *
+ * 上限归属（作者 2026-12-14 20:15 令）：**等待总量**由
+ * [[UplinkBackpressure.DefaultCapacityWaitMs]] 封顶并**明确失败**；本对象只负责
+ * 「怎么等」、不再宣称「永不放弃」（修前那条「零墙钟无放弃时限」的红线已被本令
+ * 取代，见 [[PortalUplinkDeadLetter.SourceWaitTimeout]]）。
  */
 private[neblink] object UplinkBackoff:
 
-  /** 一拍的停等毫秒数（事件节拍单位，非超时——没有任何放弃语义）。 */
+  /** 一拍的停等毫秒数（事件节拍单位，本身不含放弃语义——放弃在预算侧）。 */
   val BaseBeatMillis: Long = 25L
 
   /** 拍数封顶：第 r 轮起不再翻倍（16 拍 = 400ms 顶，保住 selector 线程让位）。 */
@@ -155,9 +213,12 @@ object PortalUplinkDeadLetter:
 
   private val logger = NebflowLogger.forName("nebflow.neblink.relay")
 
-  /** 件来源（审计读数）：capacity-wait 中周期死亡 / 连接收尾时仍有积压。 */
+  /** 件来源（审计读数）：capacity-wait 中周期死亡 / 连接收尾时仍有积压 / 等待超预算。 */
   val SourceWaitCycleDeath: String = "uplink-wait-cycle-death"
   val SourceTeardown: String = "teardown-connection-end"
+
+  /** 等待上限到点（[[UplinkBackpressure.DefaultCapacityWaitMs]]）——「明确失败」的那一类。 */
+  val SourceWaitTimeout: String = "uplink-wait-timeout"
 
   /** 一件死信。`id` = 幂等键（`<seq>-<requestId>`）。 */
   final case class Entry(
@@ -532,6 +593,7 @@ private[neblink] object PortalRelayMetrics:
   private val writeStallEvents = new AtomicLong(0L)
   private val lastWriteStallAtMs = new AtomicLong(0L)
   private val uplinkBackpressureEvents = new AtomicLong(0L)
+  private val uplinkWaitTimeouts = new AtomicLong(0L)
   private val uplinkCoalescedFrames = new AtomicLong(0L)
   private val shortDisconnects = new AtomicLong(0L)
   private val lastTunnelLifetimeMs = new AtomicLong(0L)
@@ -578,6 +640,13 @@ private[neblink] object PortalRelayMetrics:
     uplinkBackpressureEvents.incrementAndGet()
     ()
 
+  /** 一次「等容量超预算 ⇒ 明确失败」（件落死信区，见 [[PortalUplinkDeadLetter.SourceWaitTimeout]]）。 */
+  def recordUplinkWaitTimeout(): Unit =
+    uplinkWaitTimeouts.incrementAndGet()
+    ()
+
+  def uplinkWaitTimeoutCount: Long = uplinkWaitTimeouts.get()
+
   def recordUplinkCoalesced(): Unit =
     uplinkCoalescedFrames.incrementAndGet()
     ()
@@ -606,6 +675,7 @@ private[neblink] object PortalRelayMetrics:
       s"dlFailed=${deadLetterReplayFailed.get()} dlDropped=${deadLetterDroppedMaxAttempts.get()} " +
       s"writeStalls=${writeStallEvents.get()} shortDisc=${shortDisconnects.get()} " +
       s"lastLifeMs=${lastTunnelLifetimeMs.get()} bp=${uplinkBackpressureEvents.get()} " +
+      s"waitTimeouts=${uplinkWaitTimeouts.get()} " +
       s"coalesced=${uplinkCoalescedFrames.get()} " +
       s"frameBuckets=[<1K:${frameBucketLt1K.get()},1-16K:${frameBucket1KTo16K.get()}," +
       s"16-64K:${frameBucket16KTo64K.get()},64-256K:${frameBucket64KTo256K.get()},>256K:${frameBucketGt256K.get()}]"

@@ -113,23 +113,12 @@ final class AskToolFaceSpec extends munit.FunSuite:
     assert(askText.contains("说人话"))
   }
 
-  // 等级泄露修复批（2026-12-11，作者裁定②「temp / ask 补注入」）：ask 面此前无
-  // report 块纪律（显示面对其惰性）。判据 = 两条 ask 提示词构造点（文件 ask /
-  // 分支问答）**逐字**携带同源单点常量——不是「措辞相似」，是同一份文本；删掉注入
-  // 本用例即红。反向钉：ask 面不再有第二份手写纪律文本（常量出现恰一次）。
-  test("F7 Ask prompts carry the report-block discipline verbatim from the single source"):
-    val rule = nebflow.shared.Defaults.OutputBlockRule
+  // retire-report-block PR B（design §5/§9）：`<report>` 块纪律段已从 ask 两面撤除——
+  // 用户可见面一律原文直通，提示词层不再有任何「用 report 块包裹」的纪律文本。
+  test("F7 ask prompts carry no report-block discipline"):
     val filePrompt = AskContextAssembler.promptFor("notes.md", "/vault/notes.md", "CTX-MARKER")
-    assert(filePrompt.contains(rule), "the file ask prompt must carry OutputBlockRule verbatim")
-    assertEquals(
-      filePrompt.sliding(rule.length).count(_ == rule),
-      1,
-      "exactly one copy (single source, no duplicated hand-written text)"
-    )
-    assert(
-      filePrompt.indexOf(rule) < filePrompt.indexOf("CTX-MARKER"),
-      "the rule precedes the retrieved context block"
-    )
+    assert(filePrompt.contains("CTX-MARKER"), "the retrieved context block still renders")
+    assert(!filePrompt.contains("<report>"), "the file ask prompt must not carry report-block discipline")
     val gitVizPrompt = AskGitVizPrompt.build(
       AskBinding(
         id = "ask-gitviz-rule",
@@ -139,12 +128,7 @@ final class AskToolFaceSpec extends munit.FunSuite:
         kind = AskBinding.KindGitViz
       )
     )
-    assert(gitVizPrompt.contains(rule), "the gitviz ask prompt must carry OutputBlockRule verbatim")
-    assertEquals(
-      gitVizPrompt.sliding(rule.length).count(_ == rule),
-      1,
-      "exactly one copy on the gitviz face too"
-    )
+    assert(!gitVizPrompt.contains("<report>"), "the gitviz ask prompt must not carry report-block discipline")
 
   /* Superseded historical prompt assertions retained for provenance:
   test("F5 Ask prompt derives the tool list from the registry and states both hard constraints") {

@@ -74,11 +74,18 @@ const RULES = [
 
   // ── 共享片段（PromptCatalog.Shared；Defaults 侧只剩转派 val）──
   {
-    id: 'S1 等待纪律（iron rule）',
-    literal: '── Waiting discipline (iron rule) ──',
+    id: 'S8 收口契约（Finish）',
+    literal: '── Finish (your terminal call) ──',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'delegate brief / 节点脚注 / subagent 三面同源，正文只准一处。',
+    why: '执行面终态契约单源（delegate brief / 节点脚注 / subagent 包装三面逐字引用）。',
+  },
+  {
+    id: 'S9 等待纪律（executor）',
+    literal: '── Waiting (executor) ──',
+    expectIn: { [CATALOG]: 1 },
+    allowOther: [],
+    why: '执行面 bgwait 纪律单源——「有活在飞不准结束回合」（PR B 已删除旧 root / temp 铁律 S1 与 report 纪律 S3，两条正文永不复活）。',
   },
   {
     id: 'S2 插件能力查询行',
@@ -86,13 +93,6 @@ const RULES = [
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
     why: '装插件查询行单源（挂载权仍在派发侧）。',
-  },
-  {
-    id: 'S3 report 块纪律',
-    literal: '── Report discipline ──',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: '`<report>` 包裹纪律单源；多面注入（brief / 脚注 / subagent / root 两条）。',
   },
   {
     id: 'S4 SendMessage 边界',
@@ -215,11 +215,14 @@ const files = walkScala(SRC);
 const violations = [];
 
 // Old role and location bodies must not survive as a second prompt source.
+// retire-report-block PR B：被删除的两条纪律正文（旧等待铁律 / report 块纪律头）也不得复活。
 const OLD_BODIES = [
   'You are {{agent_display_name}}, the Nebflow orchestrator',
   'You are a task node running inside Nebflow',
   'You are a Nebflow delegate — a background executor spawned by',
   'Knowledge-graph landing discipline (KG audit ①, 2026-10-28)',
+  '── Waiting discipline (iron rule) ──',
+  '── Report discipline ──',
 ];
 
 // The mode classifier has no production definition or caller; its body must not return.

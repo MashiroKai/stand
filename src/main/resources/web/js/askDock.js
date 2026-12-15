@@ -2663,6 +2663,17 @@ function consumeFrame(msg) {
     applyAskStatusSnapshot(entry, msg, { fromSnapshot: !!msg.requestId });
     return;
   }
+  if (msg.type === 'streamReset') {
+    // 流中途重试（stream-drop / stream-inactivity）：服务端录制缓冲已清，本页
+    // 也必须丢弃半截草稿——否则重发的新正文会拼接在旧残文后面（半句残留）。
+    entry.askBufferedText = '';
+    entry.askThinking = '';
+    entry.askTool = '';
+    entry.askToolDetail = '';
+    entry.askLastKind = '';
+    if (entry.busy && entry === activeSession() && isOpen()) dlg.appendTyping();
+    return;
+  }
   if (msg.type === 'askState') {
     if (sid && entry.sid !== sid) {
       entry.sid = sid;

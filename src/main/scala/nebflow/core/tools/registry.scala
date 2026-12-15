@@ -68,6 +68,12 @@ object ToolRegistry:
       "gitviz_handoff" -> GitVizHandoffTool,
       // User interaction
       "AskUserQuestion" -> AskUserQuestionTool,
+      // Finish（retire-report-block PR A，作者裁定 2026-12-14 21:14/21:24）：执行面
+      // （delegate / 阻塞型 Subagent / flow node）的**结构化终态调用**。注册面只让
+      // 名字可解析；授权面 = `FinishPolicy.isExecutorSession`（buildAllowedToolSet
+      // 的机制层追加，晚于一切角色过滤与 parentAllowedTools 收窄）——root / bot /
+      // temp / ask 会话的 allowedSet 里没有这个名字 ⇒ 它们看不到也调不到。
+      "Finish" -> FinishTool,
       "AskHost" -> AskHostTool,
       "AskHostReply" -> AskHostReplyTool,
       "AskHostClarify" -> AskHostClarifyTool,

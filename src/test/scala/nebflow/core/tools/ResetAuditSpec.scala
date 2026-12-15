@@ -264,7 +264,7 @@ class ResetAuditSpec extends CatsEffectSuite:
 
   // ── 派发面警示行（brief 头部） ───────────────────────────────
 
-  test("brief hazard line: assembled into the delegate brief header, between workspace and report discipline") {
+  test("brief hazard line: assembled into the delegate brief header, between workspace and [finish] line") {
     val brief = DelegateTool.assembleBrief(
       workspaceLine = "[workspace] /tmp/ws",
       bindingLine = None,
@@ -274,7 +274,7 @@ class ResetAuditSpec extends CatsEffectSuite:
     assert(brief.contains(DelegateTool.ResetHazardLine), s"hazard line must be in the brief: $brief")
     val wsAt = brief.indexOf("[workspace]")
     val hazardAt = brief.indexOf("[reset hazard]")
-    val reportAt = brief.indexOf("[report]")
+    val reportAt = brief.indexOf("[finish]")
     assert(wsAt < hazardAt && hazardAt < reportAt, s"header order: $brief")
     // 警示行两要素（作者裁定 b 方案第 2 条）：未持久化工作会丢；已落盘工作不受影响。
     assert(DelegateTool.ResetHazardLine.contains("unpersisted in-progress work"), "loss clause")

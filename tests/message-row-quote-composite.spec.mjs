@@ -68,7 +68,7 @@ async function liveQuoteRow(page, { text = '不要做小字说明，样式改回
 }
 
 test('live 腿：引用块与文本气泡同进复合盒，逐值同宽、引用块在气泡正上方', async ({ page }) => {
-  await bootChat(page, { history: [{ type: 'ai', text: '<report>\n钉子种子行。\n</report>' }] });
+  await bootChat(page, { history: [{ type: 'ai', text: '\n钉子种子行。\n' }] });
   await enterChatFace(page);
   const r = await liveQuoteRow(page);
   expect(r.rowFound, '行已装配').toBe(true);
@@ -84,7 +84,7 @@ test('live 腿：引用块与文本气泡同进复合盒，逐值同宽、引用
 });
 
 test('历史恢复腿：quotes 快照行同形态（修复不得破坏该腿既有正确形态）', async ({ page }) => {
-  await bootChat(page, { history: [{ type: 'ai', text: '<report>\n钉子种子行。\n</report>' }] });
+  await bootChat(page, { history: [{ type: 'ai', text: '\n钉子种子行。\n' }] });
   await enterChatFace(page);
   const r = await page.evaluate(async () => {
     const persistMod = await import('/js/persistence.js');
@@ -92,7 +92,7 @@ test('历史恢复腿：quotes 快照行同形态（修复不得破坏该腿既�
     cv.width = 120; cv.height = 90;
     cv.getContext('2d').fillRect(0, 0, 120, 90);
     persistMod.restoreFromBackendHistory([
-      { type: 'ai', text: '<report>\n钉子目标行。\n</report>' },
+      { type: 'ai', text: '\n钉子目标行。\n' },
       {
         type: 'user', text: '不要做小字说明', timestamp: Date.now(),
         quotes: [{ refMessageId: 'h-0-1', excerpt: '[图片]', senderRole: 'ai', senderName: 'Nebula', attachments: [{ type: 'image', name: 'IMG_2561.png', preview: cv.toDataURL('image/png') }] }],
@@ -118,7 +118,7 @@ test('历史恢复腿：quotes 快照行同形态（修复不得破坏该腿既�
 });
 
 test('仅引用无文本：不包裹复合盒（防御分支零回归）', async ({ page }) => {
-  await bootChat(page, { history: [{ type: 'ai', text: '<report>\n钉子种子行。\n</report>' }] });
+  await bootChat(page, { history: [{ type: 'ai', text: '\n钉子种子行。\n' }] });
   await enterChatFace(page);
   const r = await page.evaluate(async () => {
     const chatMod = await import('/js/chat.js');

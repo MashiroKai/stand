@@ -9,6 +9,10 @@ export default {
   'card.imageEmpty': '图片内容为空或无效。',
   'card.imageRetry': '重试',
   'card.wideHint': '内容较宽 · 可左右滑动',
+  'card.savedSource': '源文件已留存',
+  'card.reviseHint': '点击查看留存源文件的完整路径，修改后可原地重新渲染',
+  'card.copyPath': '复制路径',
+  'card.copied': '已复制',
   'nav.newAgent': '新建智能体 — 添加一个新的对话智能体',
   'nav.settings': '设置 — 配置提供商、模型和偏好',
   'sidebar.sessions': '会话',
@@ -1215,8 +1219,8 @@ export default {
   'settings.messageDisplay': '消息展示',
   'settings.mainBlueMessages': '事件注入消息',
   'settings.mainBlueMessagesHint': '显示系统与外部事件注入的消息',
-  'settings.mainNonReport': '过程性文本',
-  'settings.mainNonReportHint': '显示回复中正式报告之外的过程说明与收尾结语',
+  'settings.mainNonReport': '过程行',
+  'settings.mainNonReportHint': '显示工具调用、思考过程与后台等待行',
   'settings.autostart': '开机自启动',
   'settings.autostartUnsupported': '当前运行形态不支持开机自启',
   'settings.autostartOn': '已开启开机自启，登录后 {brand} 将自动启动',
@@ -1591,7 +1595,7 @@ export default {
   // ——每类恒单模型；失效 = 失效态静默等待 + 面板显式切换。
   'model.orderNote': '每类会话固定一个模型——出错不再自动切换（模型失效在子代理面板标失效、静默等待）',
   'model.followers': '跟随方',
-  'model.followsBotDefault': '跟随 Bot 默认模型',
+  'model.followsBotDefault': '跟随智能体默认',
   'model.independent': '已独立配置',
   'model.makeIndependent': '独立配置',
   'model.restoreFollow': '恢复跟随默认模型',
@@ -1606,9 +1610,6 @@ export default {
   'model.scheduleRestrictedSuffix': '{windows} 不可用',
   'model.saved': '已保存',
   'model.divergedBar': '{roles} 已独立配置，不受主链影响',
-  // 设置页分叉注记的引导语（switch 批 2026-11-21）：类别名从句子中间挪到胶囊行，
-  // 句子只留这句话（/model 面板横幅仍用上面的整句键）。
-  'model.divergedNoteLead': '已独立配置，不受主链影响',
   'model.divergedView': '查看',
   'model.seedNote': '未配置，请明确选择模型后再发起请求',
   'model.singleModelNote': '单模型：模型失效时会话进入失效态、静默等待恢复；可在子代理面板或具体对话框里切换模型',
@@ -1624,26 +1625,35 @@ export default {
   // ROLE_KEY，modelPanel.js:162 只映射两键）：旧四/五类时代的 model.roleExecutor /
   // roleKernel / roleGeneral / roleNode 零消费，2026-12-14 清残留批连根拔除。
   'model.roleSubagent': '子智能体',
-  'model.smallLlm': '小 LLM 默认模型',
-  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
-  'model.defaultBot': 'Bot 默认模型',
-  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultBotStatus 退役——
-  // 「Bot 会话与 Temp 临时会话默认走此模型」声明随 Temp 分槽可配过时，卡片不再渲染灰字。
+  'model.smallLlm': '小LLM',
+  // 简化批（作者令 2026-12-14 19:02）：面板只留三类，「Bot 默认模型」改称作者原话的
+  // 「智能体默认」；说明行去掉 Temp 字样（Temp 行已移出面板，值仍保留在存储里）。
+  'model.defaultBot': '智能体默认',
+  // 说明行（作者令 2026-12-14 第二阶段逐字）：「Bot 会话默认走此模型。」——12:43 批退役
+  // 的是其它卡上重复的灰字状态句，本行是作者点名要留的那一句，随本批回册。
+  'model.defaultBotStatus': 'Bot 会话默认走此模型',
   'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
-  'model.defaultSubagent': '子智能体默认模型',
-  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultSubagentStatus 退役——显式配置态不再渲染灰字。
-  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.defaultSubagentFollow 退役——未单独配置态改读 model.followsBotDefault。
-  'model.defaultSubagentInfo': '覆盖 Delegate、Subagent 及后台派发智能体任务的默认模型。若所属 Bot 资料卡中设置了「子智能体默认模型」，则优先使用该 Bot 的设置。',
-  'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到 Bot 默认模型。',
+  // 控件小字标签（作者令 2026-12-14 20:55：说清哪个下拉调模型、哪个调思考强度）。
+  'model.fieldModel': '模型',
+  'model.fieldThinking': '思考强度',
+  // 子智能体行移出面板后的去向指引（一行灰字）。
+  'model.subagentMovedHint': '子智能体模型在 Bot 资料页调整。',
+  'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到智能体默认模型。',
   'model.infoLabel': '{label} 说明',
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
+  // 生效范围读数（作者令 2026-12-14 第二阶段：Bot 资料页改模型先问两档，答案在行下
+  // 以「已选：…（保存后生效）」示人；按 ✓ 整页保存才真写）。
+  'bot.subagentScopeNewOnly': '仅新派发',
+  'bot.subagentScopeWithRunning': '同时切换在跑任务',
+  'bot.subagentScopeReadout': '已选：{scope}（保存后生效）',
   // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
   // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
   // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
   // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
   // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
+  // （简化批独立做了同一个删除，两侧一致：键已不在册。）
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
   'model.switchConfirmTitle': '确认切换模型',
@@ -2307,24 +2317,6 @@ export default {
   // === Ack phrases（零 <report> 块回合的 ✻ 字句，ack-badge-pool 批 2026-11-23 作者令）===
   // 语义 = 收到 / 已办 / 轻量完成；同一宇宙意象、同一口气（think 池同族）。
   // 每条恰一个 {d} 时长占位；条数/字数/两语言对齐由 scripts/check-ack-phrases.mjs 把关。
-  'ack.0': '朝这边轻轻点了点头，用了 {d}',
-  'ack.1': '一声「收到」掠过星海，飞了 {d}',
-  'ack.2': '把回执折成纸飞机，递了 {d}',
-  'ack.3': '在星图上盖了个「已办」，花了 {d}',
-  'ack.4': '隔着舷窗挥了挥手，前后 {d}',
-  'ack.5': '流星捎来一句「办好了」，路上 {d}',
-  'ack.6': '对讲机应了一声，用了 {d}',
-  'ack.7': '灯塔眨了下眼作答，隔了 {d}',
-  'ack.8': '把答案轻轻搁上轨道，落稳用了 {d}',
-  'ack.9': '信鸽落回舷窗，扑棱了 {d}',
-  'ack.10': '沿航线报了声平安，用了 {d}',
-  'ack.11': '回音贴着星轨荡回来，荡了 {d}',
-  'ack.12': '摊开掌心递过一颗小星星，用了 {d}',
-  'ack.13': '星光点了下头，来回 {d}',
-  'ack.14': '月背传来一句「收到」，走了 {d}',
-  'ack.15': '把想说的话凝成一粒星子，凝了 {d}',
-  'ack.16': '掸掉星尘应了一声，花了 {d}',
-  'ack.17': '把「办好了」落在月面上，绕了 {d}',
 
   // === Slash commands ===
   //（/clear /compact 的下拉帮助文案随命令摘除退役，2026-10-09；*Done 两条保留 ——
@@ -2847,6 +2839,9 @@ export default {
   'tool.result.ofLines': '{current} / {total} 行',
 
   // === Scheduled Tasks ===
+  'task.empty': '暂无定时任务',
+  'task.probeRunFailed': '探针运行失败：{reason}',
+  'task.emptyHint': '点击空白处或按 + 创建',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
   // schedule-todo-unify 批 2026-11-06：新建/编辑面拆 name + description 两段
   // （数据面约定 = content 首行 name、其余行 description，见 scheduled-task.js nameOf/descriptionOf）。
@@ -3253,6 +3248,9 @@ export default {
   'usage.noCacheReported': 'provider 未上报缓存数据',
   'usage.topAgent': '最耗 agent',
   'usage.topModel': '最耗模型',
+  'usage.modelRow': '{provider} · {model}',
+  'usage.unknownModelRow': '未知来源 / {model}',
+  'usage.unknownProvider': '未知来源',
   'usage.costEquivalent': '计费等效',
   'usage.costEquivalentHint': '计费等效 · cache 0.1x 假设',
   'usage.calls': '调用次数',
@@ -4015,5 +4013,11 @@ export default {
   'deliveryConfig.gateCandidatesAria': '选择门禁候选',
   'deliveryConfig.searchCandidates': '搜索候选…',
   'deliveryConfig.noGateCandidates': '没有匹配的候选',
+  'deliveryConfig.selectProtected': '选择保护目标',
+  'deliveryConfig.customProtectedPlaceholder': '精确分支名或以 * 结尾的前缀，如 hotfix-*',
+  'deliveryConfig.protectedFormatHint': '只支持精确分支名或以 * 结尾的前缀',
+  'deliveryConfig.protectedEmptyNote': '未保护任何目标：所有目标都按模式自动合入',
+  'deliveryConfig.addProtected': '添加',
+  'deliveryConfig.clearSelection': '清空',
 };
 

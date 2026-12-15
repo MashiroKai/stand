@@ -67,6 +67,7 @@ Service-type background jobs (persistent):
 Waiting on background jobs:
 - `background_job_id` starts a bounded wait (card: `bgwait`); without `timeout` it uses the foreground wait budget (default 300s). An explicit timeout below 60000ms is clamped to 60000ms and the response notes the clamp. This minimum may be configured by the host.
 - Timeout is a maximum: if the job completes earlier, the wait returns immediately. At the deadline the job is not killed or cancelled. Never poll for status; end your turn for the completion notification instead.
+  Executor sessions (delegate / Subagent / flow node): do NOT end your turn while a job is still running — wait inside the turn with `background_job_id` + `timeout` (call again on timeout), and end the task with `Finish` once nothing is in flight. Root, bot, temp and ask sessions keep "end the turn, get woken".
 - Pair the ID with `cancel_background_job: true` to cancel (card: `bgcancel`).
 
 Do not use Bash when a dedicated tool exists:
@@ -585,21 +586,55 @@ Git safety:
   // ── Pipe truncation handling ──────────────────────────────────────────
   // `cmd | tail -N` causes tail to buffer ALL output until EOF, so the stuck
   // detector sees zero output lines even though the real command is printing.
-  // We strip the trailing `| tail -N` and apply truncation in Java instead.
+  // We strip the trailing `| tail -N` and apply truncation in Java instead —
+  // but ONLY for a single-pipeline command (no newline, `;`, `&&`, `||`).
+  //
+  // Why the restriction (#4936): for that form the stdout tail would have
+  // received IS the whole stdout, so "strip pipe + keep last N lines in Java"
+  // is equivalent to bash running `| tail -N`. A multi-statement command
+  // (`echo a; echo b; ls | tail -n 1`) has earlier statements' output on the
+  // same stdout; applying tail-N to the WHOLE stdout silently discards every
+  // earlier line. Multi-statement commands therefore keep `| tail -N`
+  // verbatim and bash executes the pipeline as written.
+  //
+  // Exit-code semantics (pinned by spec):
+  //  · single pipeline, stripped: the returned exit code is the UPSTREAM
+  //    command's exit code (`false | tail -n 1` ⇒ exit 1), not tail's. This
+  //    has always been the stripped form's behavior (one of its original
+  //    motivations) and is kept as-is;
+  //  · multi-statement: bash semantics (the pipeline's own exit status,
+  //    normally tail's 0).
+  //
+  // For un-stripped trailing-tail pipelines the stall detectors treat "output
+  // line count not growing" as a legitimate wait, not a stall — see
+  // `ShellSession.isTrailingTailPipe`.
 
   private val TrailingTailRe = """\|\s*tail\s+(?:-n\s+)?-?(\d+)\s*$""".r
 
-  /** Extract trailing `| tail -N`, returning (command without pipe, N). */
-  private def extractTailTruncation(command: String): (String, Option[Int]) =
-    TrailingTailRe.findFirstMatchIn(command) match
-      case Some(m) =>
-        val stripped = command.substring(0, m.start).trim
-        if stripped.nonEmpty then (stripped, Some(m.group(1).toInt))
-        else (command, None)
-      case None => (command, None)
+  /** True when the whole command is a single pipeline: no newline, `;`, `&&`, `||`. */
+  private[tools] def isSinglePipelineCommand(command: String): Boolean =
+    command != null &&
+      !command.exists(ch => ch == '\n' || ch == '\r' || ch == ';') &&
+      !command.contains("&&") &&
+      !command.contains("||")
+
+  /**
+   * Extract trailing `| tail -N`, returning (command without pipe, N).
+   * Only enabled for a single-pipeline command; multi-statement commands keep
+   * the pipeline verbatim (see block comment above).
+   */
+  private[tools] def extractTailTruncation(command: String): (String, Option[Int]) =
+    if !isSinglePipelineCommand(command) then (command, None)
+    else
+      TrailingTailRe.findFirstMatchIn(command) match
+        case Some(m) =>
+          val stripped = command.substring(0, m.start).trim
+          if stripped.nonEmpty then (stripped, Some(m.group(1).toInt))
+          else (command, None)
+        case None => (command, None)
 
   /** Take the last N lines of output. */
-  private def applyTailTruncation(stdout: String, n: Int): String =
+  private[tools] def applyTailTruncation(stdout: String, n: Int): String =
     val lines = stdout.split("\n")
     if lines.length <= n then stdout
     else lines.takeRight(n).mkString("\n")
@@ -1442,7 +1477,11 @@ Git safety:
               IO(if elapsed >= 600 then handlersLogger.warnSync(msg) else handlersLogger.infoSync(msg))
             else IO.unit
           val sleepLike = shell.SleepCommandRe.findFirstIn(command).isDefined
-          val hasProgress = alive && (lines > lastLines || cpuActive || sleepLike)
+          // An un-stripped trailing `| tail` pipeline waits silently (tail buffers
+          // until EOF) — treat its zero line-growth as a legitimate wait, same as
+          // sleep-like commands (the existing exemption point in this bridge).
+          val idleSafe = sleepLike || shell.isTrailingTailPipe(command)
+          val hasProgress = alive && (lines > lastLines || cpuActive || idleSafe)
           runningLog *> (if hasProgress then touchProcessActivity(ctx) *> loop(lines, cpu, tick)
                          else loop(lastLines, lastCpu, tick))
         }

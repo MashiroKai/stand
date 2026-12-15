@@ -4871,6 +4871,42 @@ class WebSocketRoutes(
   ): io.circe.Json => IO[Unit] = json =>
     val hc = json.hcursor
     val eventType = hc.downField("type").as[String].getOrElse("")
+
+    /**
+     * Flush whatever the current attempt streamed into a partial Ai row and clear
+     * the per-session buffers + turn start. Used on terminal `interrupted`: the
+     * turn fiber is cancelled without a `done`, so without this the half-sentence
+     * stayed in `sessionTextBuffers` and got concatenated into the NEXT turn's
+     * reply (or flushed at its next toolStart). Matches the frontend ask dock's
+     * settleTurn → flushBufferedText behavior (partial answer, once).
+     */
+    def flushPartialAndClear(): IO[Unit] =
+      sessionTextBuffers
+        .modify(m => (m - sessionId, m.getOrElse(sessionId, "")))
+        .flatMap { text =>
+          sessionThinkingBuffers
+            .modify(m => (m - sessionId, m.getOrElse(sessionId, "")))
+            .flatMap { thinking =>
+              sessionTurnStarts.update(_ - sessionId) *>
+                (Option.when(thinking.nonEmpty)(thinking) match
+                  case thinkingOpt if text.nonEmpty || thinkingOpt.isDefined =>
+                    sharedResources.sessionStore.appendUiMessages(
+                      sessionId,
+                      List(
+                        UiMessage.Ai(
+                          text,
+                          None,
+                          None,
+                          thinkingOpt,
+                          System.currentTimeMillis(),
+                          isRoot = hc.get[Boolean]("isRoot").toOption
+                        )
+                      )
+                    )
+                  case _ => IO.unit)
+            }
+        }
+
     val record = eventType match
       case "thinkingDelta" =>
         val delta = hc.downField("delta").as[String].getOrElse("")
@@ -4939,8 +4975,7 @@ class WebSocketRoutes(
                             None,
                             None,
                             Option.when(thinking.nonEmpty)(thinking),
-                            System.currentTimeMillis(),
-                            isRoot = hc.get[Boolean]("isRoot").toOption
+                            System.currentTimeMillis()
                           )
                       )
                     )
@@ -4975,8 +5010,7 @@ class WebSocketRoutes(
                           None,
                           None,
                           Option.when(thinking.nonEmpty)(thinking),
-                          System.currentTimeMillis(),
-                          isRoot = hc.get[Boolean]("isRoot").toOption
+                          System.currentTimeMillis()
                         )
                     )
                   )
@@ -5023,8 +5057,7 @@ class WebSocketRoutes(
                                 model,
                                 thinkingOpt,
                                 System.currentTimeMillis(),
-                                terminal = Some(true),
-                                isRoot = hc.get[Boolean]("isRoot").toOption
+                                terminal = Some(true)
                               )
                           )
                         )
@@ -5071,23 +5104,24 @@ class WebSocketRoutes(
           }
 
       case "interrupted" =>
-        if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
-          val now = System.currentTimeMillis()
-          nebflow.core.ask.AskGatewayServices.instance.traverse_(
-            _.registry.recordTerminal(
-              sessionId,
-              nebflow.core.ask.AskTerminalStatus.Cancelled,
-              endedAt = now
-            )
-          ) *>
-            underlying(
-              WsAskHandlers.askStatusJson(
-                sessionId,
-                status = "cancelled",
-                endedAt = now
-              )
-            ).handleError(_ => ())
-        else IO.unit
+        flushPartialAndClear() *>
+          (if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+             val now = System.currentTimeMillis()
+             nebflow.core.ask.AskGatewayServices.instance.traverse_(
+               _.registry.recordTerminal(
+                 sessionId,
+                 nebflow.core.ask.AskTerminalStatus.Cancelled,
+                 endedAt = now
+               )
+             ) *>
+               underlying(
+                 WsAskHandlers.askStatusJson(
+                   sessionId,
+                   status = "cancelled",
+                   endedAt = now
+                 )
+               ).handleError(_ => ())
+           else IO.unit)
 
       case "error" =>
         if nebflow.core.ask.AskSessions.isAskSession(sessionId) then

@@ -551,7 +551,7 @@ export async function fetchDeliveryConfig(projectName) {
 
 /** 保存项目交付配置（expectedVersion CAS 写穿）。409 = 拒绝（Error.message = 服务端人话，无码）。
  *  @param {string} projectName
- *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string}} body
+ *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string, protectedTargets?: string[]}} body
  *  @returns {Promise<{saved: boolean, config: any}>} */
 export async function putDeliveryConfig(projectName, body) {
   const r = await fetch(API.deliveryConfig(projectName), {

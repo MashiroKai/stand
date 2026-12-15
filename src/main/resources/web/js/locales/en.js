@@ -9,6 +9,10 @@ export default {
   'card.imageEmpty': 'The image is empty or invalid.',
   'card.imageRetry': 'Retry',
   'card.wideHint': 'Wide content · swipe sideways',
+  'card.savedSource': 'Source saved',
+  'card.reviseHint': 'Click to show the saved source path; edit it and render it in place again',
+  'card.copyPath': 'Copy path',
+  'card.copied': 'Copied',
   'nav.newAgent': 'New Agent — add a new conversation agent',
   'nav.settings': 'Settings — configure providers, models, and preferences',
   'sidebar.sessions': 'Sessions',
@@ -1252,8 +1256,8 @@ export default {
   'settings.messageDisplay': 'Message display',
   'settings.mainBlueMessages': 'Injected events',
   'settings.mainBlueMessagesHint': 'Show messages injected by system and external events',
-  'settings.mainNonReport': 'Process text',
-  'settings.mainNonReportHint': 'Show process notes and closing remarks outside the report',
+  'settings.mainNonReport': 'Process rows',
+  'settings.mainNonReportHint': 'Show tool calls, thinking and background-wait rows',
   'settings.autostart': 'Launch at Login',
   'settings.autostartUnsupported': 'Autostart is not supported in this runtime mode',
   'settings.autostartOn': 'Autostart enabled — {brand} will launch at login',
@@ -1640,7 +1644,7 @@ export default {
   // retired — one model per class; failure = invalid state + silent wait.
   'model.orderNote': 'One model per class — no automatic failover (a failed model marks the session invalid; it waits silently)',
   'model.followers': 'Followers',
-  'model.followsBotDefault': 'Follows the Bot default model',
+  'model.followsBotDefault': 'Follows the agent default',
   'model.independent': 'Independently configured',
   'model.makeIndependent': 'Configure independently',
   'model.restoreFollow': 'Re-follow the default',
@@ -1655,7 +1659,6 @@ export default {
   'model.scheduleRestrictedSuffix': 'unavailable {windows}',
   'model.saved': 'Saved',
   'model.divergedBar': '{roles} configured independently; unaffected by the primary chain',
-  'model.divergedNoteLead': 'Configured independently — unaffected by the primary chain',
   'model.divergedView': 'View',
   'model.seedNote': 'Not configured — select an explicit model to enable requests',
   'model.singleModelNote': 'Single model: on failure the session is marked invalid and waits silently — switch it from the sub-agent panel or the dialog',
@@ -1672,20 +1675,26 @@ export default {
   // role names (model.roleExecutor / roleKernel / roleGeneral / roleNode) had zero consumers and
   // are deleted at the root in the 2026-12-14 residual cleanup batch.
   'model.roleSubagent': 'Subagent',
-  'model.smallLlm': 'Small LLM default model',
-  // Author order 2026-12-14 12:11 (unify unconfigured copy to "Follows the Bot default model"): model.smallLlmFallback retired — unconfigured state reads model.followsBotDefault.
-  'model.defaultBot': 'Bot default model',
-  // Author order 2026-12-14 12:43 (grey status lines retired): model.defaultBotStatus retired —
-  // the "Bot and Temp sessions" claim is stale now that Temp has its own slot; cards render no grey line.
+  'model.smallLlm': 'Small LLM',
+  'model.defaultBot': 'Agent default',
+  // Status line (author order 2026-12-14 phase 2, verbatim zh "Bot 会话默认走此模型"): the
+  // 12:43 batch retired duplicated grey lines on the other cards; this sentence was asked for
+  // by name, so it comes back in this batch.
+  'model.defaultBotStatus': 'Used by Bot sessions by default',
   'model.defaultBotInfo': 'Covers all Bot sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
-  'model.defaultSubagent': 'Subagent default model',
-  // Author order 2026-12-14 12:43 (grey status lines retired): model.defaultSubagentStatus retired — explicit state renders no grey line.
-  // Author order 2026-12-14 12:11 (unify unconfigured copy): model.defaultSubagentFollow retired — reads model.followsBotDefault.
-  'model.defaultSubagentInfo': 'Covers Delegate, Subagent, and background agent tasks by default. If the owning Bot profile sets a Subagent default model, that Bot setting takes precedence.',
-  'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the Bot default model when unset.',
+  'model.fieldModel': 'Model',
+  'model.fieldThinking': 'Thinking',
+  'model.subagentMovedHint': 'Subagent models are set on each Bot profile page.',
+  'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the agent default model when unset.',
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
+  // Apply-scope readout (author order 2026-12-14 phase 2: changing the model on a Bot
+  // profile asks the two-way question first; the answer shows under the row as
+  // "Selected: … (applied on save)" and is only written by the page-level ✓ save).
+  'bot.subagentScopeNewOnly': 'New dispatches only',
+  'bot.subagentScopeWithRunning': 'Also switch running',
+  'bot.subagentScopeReadout': 'Selected: {scope} (applied on save)',
   // Bot-level thinking field (thinking-mode-gap phase 2, 2026-12-14); same-day author
   // order "Bot profile only adjusts the subagent model": the main-session thinking row
   // and its key bot.mainThinking retired — main-session thinking lives in Settings →
@@ -1694,6 +1703,7 @@ export default {
   // Residual-cleanup batch (2026-12-14): settings.modelDefaultsSectionHint has zero consumers in
   // every tree (grep hits only the locale files themselves), so the dead key retires with the rest;
   // feat/base 27a8f20fd only rewrote its wording on dead copy — that wording change goes with the key.
+  // (Simplification batch made the same deletion independently; both sides agree — the key is gone.)
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',
   'model.switchConfirmTitle': 'Confirm model switch',
@@ -2374,24 +2384,6 @@ export default {
   // Semantics = received / done / light acknowledgement; same cosmic imagery and
   // cadence as the think pool. Exactly one {d} placeholder each; count / length /
   // cross-locale parity are guarded by scripts/check-ack-phrases.mjs.
-  'ack.0': 'Gave a soft nod this way, {d} all told',
-  'ack.1': 'A quiet "got it" skimmed the stars, {d} in flight',
-  'ack.2': 'Folded the receipt into a paper plane, {d} aloft',
-  'ack.3': 'Stamped "done" on the star chart, {d} at the desk',
-  'ack.4': 'Waved once across the porthole glass, {d} in all',
-  'ack.5': 'A meteor carried my "all set", {d} en route',
-  'ack.6': 'The radio answered with a crackle, {d} on air',
-  'ack.7': 'The lighthouse blinked its reply, {d} apart',
-  'ack.8': 'Set the answer gently into orbit, {d} to settle',
-  'ack.9': 'The pigeon landed back on the porthole, {d} of flutter',
-  'ack.10': 'Called in all-clear along the route, {d} on the line',
-  'ack.11': 'The echo came riding a star trail, {d} of ripple',
-  'ack.12': 'Opened a palm with a small star in it, {d} to unfold',
-  'ack.13': 'Starlight nodded back, {d} there and back',
-  'ack.14': 'A "received" from the moon\'s far side, {d}',
-  'ack.15': 'Condensed the reply into a grain of stardust, {d}',
-  'ack.16': 'Brushed off the stardust and answered, {d} in a breath',
-  'ack.17': 'Left "done" on the lunar dust, {d} in orbit',
 
   // === Slash commands ===
   // (/clear //compact dropdown help removed with the commands, 2026-10-09; the
@@ -2927,6 +2919,9 @@ export default {
   'tool.result.ofLines': '{current} of {total} lines',
 
   // === Scheduled Tasks ===
+  'task.empty': 'No scheduled tasks',
+  'task.probeRunFailed': 'Probe failed: {reason}',
+  'task.emptyHint': 'Click empty area or press + to create',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
   // schedule-todo-unify 2026-11-06: name + description split (content line 1 = name).
   // Cognition phase-2 batch 3 check-in: todo group label / check-in / cancel / miss suggestion
@@ -3337,6 +3332,9 @@ export default {
   'usage.noCacheReported': 'Provider does not report cache data',
   'usage.topAgent': 'Top agent',
   'usage.topModel': 'Top model',
+  'usage.modelRow': '{provider} · {model}',
+  'usage.unknownModelRow': 'Unknown source / {model}',
+  'usage.unknownProvider': 'Unknown source',
   'usage.costEquivalent': 'Cost-equivalent',
   'usage.costEquivalentHint': 'Cost-equivalent · cache 0.1x assumption',
   'usage.calls': 'Calls',
@@ -4114,5 +4112,11 @@ export default {
   'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
   'deliveryConfig.searchCandidates': 'Search candidates…',
   'deliveryConfig.noGateCandidates': 'No matching candidates',
+  'deliveryConfig.selectProtected': 'Select protected targets',
+  'deliveryConfig.customProtectedPlaceholder': 'Exact branch or prefix ending in *, e.g. hotfix-*',
+  'deliveryConfig.protectedFormatHint': 'Exact branch names or prefixes ending in * only',
+  'deliveryConfig.protectedEmptyNote': 'No protected targets: every target follows the mode automatic merge',
+  'deliveryConfig.addProtected': 'Add',
+  'deliveryConfig.clearSelection': 'Clear',
 };
 

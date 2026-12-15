@@ -512,8 +512,8 @@ private[project] object NodeEngineContract:
    * 附录；其余（含 None / 未知）= 基线**逐字原文**（旧行为零漂移——既有
    * `endsWith(ProtocolFootnote)` / 末行断言全部保持）。
    *
-   * sleep-poll 禁令批 C 段（作者令 2026-10-20）：基线前**前缀注入**等待纪律
-   * 铁律（[[Defaults.NoSleepPollRule]]）——前缀（而非尾缀）注入保住
+   * sleep-poll 禁令批 C 段（作者令 2026-10-20）：基线前**前缀注入**执行面等待
+   * 纪律（PR A 起为 [[Defaults.ExecutorWaitingRule]]）——前缀（而非尾缀）注入保住
    * `endsWith(ProtocolFootnote)` 身份断言（NodeChainAttributionSpec :324/:379）
    * 与末行措辞钉（TaskBoardInjectionSpec）。delegate brief（DelegateTool）与
    * subagent/workflow 步首条消息（BlockingSubagent）同源注入本常量——三启动面
@@ -523,9 +523,10 @@ private[project] object NodeEngineContract:
    * 查询行（[[Defaults.PluginDiscoveryLine]]）——节点会话有 Bash，可自主查目录；
    * 仍前缀注入位形（endsWith 断言零波及）。
    *
-   * output 块语法批（作者令 2026-10-31）：查询行之后再同缝注入 output 块纪律行
-   * （[[Defaults.OutputBlockRule]]）——节点终稿亦只显 `<report>` 包裹内容；
-   * 仍前缀注入位形（endsWith 断言零波及）。
+   * retire-report-block PR A / PR B（作者裁定 2026-12-14）：原 `<report>` 块纪律行已随
+   * PR B 删除常量而绝迹——节点执行面不再产出 `<report>` 块；
+   * 同缝改注入执行面等待纪律（[[Defaults.ExecutorWaitingRule]]）与终态契约
+   * （[[Defaults.FinishRule]]）。仍前缀注入位形（endsWith 断言零波及）。
    *
    * report 块可见性批（2026-11-20）：旧的 `outputBlock.enabled` 总闸**整体退役**
    * （设计稿 proposal 逐字：the kill switch is retired rather than allowing a
@@ -541,9 +542,8 @@ private[project] object NodeEngineContract:
       if NodeRoles.normalize(role.getOrElse("")) == NodeRoles.Verifier then
         ProtocolFootnote + "\n" + VerifierVerdictFootnote
       else ProtocolFootnote
-    val outputRuleBlock = "\n\n" + Defaults.OutputBlockRule
-    Defaults.NoSleepPollRule + "\n\n" + Defaults.PluginDiscoveryLine + "\n\n" + Defaults.DeliveryLandingLine +
-      outputRuleBlock + "\n\n" + base
+    Defaults.ExecutorWaitingRule + "\n\n" + Defaults.FinishRule + "\n\n" + Defaults.PluginDiscoveryLine +
+      "\n\n" + Defaults.DeliveryLandingLine + "\n\n" + base
 
   // ── 链级抽象 P2：链上下文透传（过程文档溯源 §9.2）──
 

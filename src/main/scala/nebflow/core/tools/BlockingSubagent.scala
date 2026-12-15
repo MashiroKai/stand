@@ -443,13 +443,15 @@ object BlockingSubagent:
     ctx.rootSessionId.orElse(ctx.sessionId).getOrElse("")
 
   /**
-   * 首条用户消息包装：等待纪律铁律（[[Defaults.NoSleepPollRule]]）→ report 块纪律行
-   * （[[Defaults.OutputBlockRule]]，作者 2026-12-14 回滚令恢复后台注入）→ 原文
+   * 首条用户消息包装：终态契约（[[Defaults.FinishRule]]）→ 原文（worker 面另有
+   * reset 警示行）。retire-report-block PR A：report 块纪律行与「结束回合等唤醒」的
+   * 等待句已从本面删除——阻塞型 Subagent 的每一轮都在调用方的回合内，没有可用来
+   * 「结束回合」的空档，收口唯一形态是 `Finish`。
    * （worker 版在纪律行与原文之间再插 [[DelegateTool.ResetHazardLine]]）。
    */
   private[tools] def promptWithRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n$prompt"
+    s"${Defaults.FinishRule}\n\n$prompt"
 
   private[tools] def promptWithWorkerRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
+    s"${Defaults.FinishRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
 end BlockingSubagent

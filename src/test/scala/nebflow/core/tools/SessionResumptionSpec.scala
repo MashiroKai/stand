@@ -72,7 +72,8 @@ class SessionResumptionSpec extends CatsEffectSuite:
    * transcript write). `gate` holds every LLM call until it is completed, which keeps the resumed
    * session in flight (live in the registry) for as long as a spec needs.
    */
-  private class StubLlm(hang: Boolean, gate: Option[Deferred[IO, Unit]] = None) extends LlmHandle[IO]:
+  private class StubLlm(hang: Boolean, gate: Option[Deferred[IO, Unit]] = None, thinkingOnly: Boolean = false)
+      extends LlmHandle[IO]:
     val requests = new java.util.concurrent.ConcurrentLinkedQueue[LlmRequest]()
 
     def send(req: LlmRequest): IO[LlmResponse] =
@@ -86,14 +87,17 @@ class SessionResumptionSpec extends CatsEffectSuite:
         (if hang then Stream.never[IO]
          else
            gate.fold(Stream.empty.covaryAll[IO, StreamChunk])(g => Stream.eval(g.get).drain) ++
-             Stream(StreamChunk.TextDelta("RESUMED_TURN_DONE"), StreamChunk.Done(None, None)))
+             (if thinkingOnly then
+                Stream(StreamChunk.ThinkingDelta("RESUMED_TURN_THINKING"), StreamChunk.Done(None, None))
+              else Stream(StreamChunk.TextDelta("RESUMED_TURN_DONE"), StreamChunk.Done(None, None))))
 
   end StubLlm
 
   private def mkResources(
     system: ActorSystem,
     hang: Boolean,
-    gate: Option[Deferred[IO, Unit]] = None
+    gate: Option[Deferred[IO, Unit]] = None,
+    thinkingOnly: Boolean = false
   ): IO[SharedResources] =
     for
       dispatcher <- Dispatcher.parallel[IO].allocated.map(_._1)
@@ -104,7 +108,7 @@ class SessionResumptionSpec extends CatsEffectSuite:
       modelOverrides <- Ref.of[IO, Map[String, ModelCandidate]](Map.empty)
       voiceMuted <- Ref.of[IO, Boolean](false)
     yield SharedResources(
-      llm = new StubLlm(hang, gate),
+      llm = new StubLlm(hang, gate, thinkingOnly),
       dispatcher = dispatcher,
       sessionStore = SessionStore(tempRoot / "sessions", tempRoot / "tasks"),
       projectRoot = os.pwd,
@@ -543,7 +547,8 @@ class SessionResumptionSpec extends CatsEffectSuite:
     val ws = workspaceOf("b3")
     for
       gate <- Deferred[IO, Unit]
-      resources <- mkResources(system, hang = false, gate = Some(gate))
+      // thinking-only（空烧轮）走续跑收口路径 drain 在飞节点通知（PR-A 执行面纯文本走 Finish 提醒）。
+      resources <- mkResources(system, hang = false, gate = Some(gate), thinkingOnly = true)
       parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
       parentRef <- system.spawn(mkRecording(parentEvents), "b3-parent-rec")
       _ <- resources.agentRegistry.update(

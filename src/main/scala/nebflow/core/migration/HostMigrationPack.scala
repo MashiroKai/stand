@@ -291,13 +291,6 @@ object HostMigrationPack:
       "理由：可视化卡片渲染产物；后果：可由会话数据重新生成，旧会话里直接引用的历史卡片文件在新机将打不开"
     ),
     DataRootInventoryEntry(
-      "child-report-journal",
-      InventoryTier.C,
-      "JSONL / 流水",
-      "不进包（运行期流水）",
-      "理由：子节点汇报中间流水日志；后果：结果已汇总至会话/任务，流水不迁移"
-    ),
-    DataRootInventoryEntry(
       "memory-backups",
       InventoryTier.C,
       "SQLite 备份",

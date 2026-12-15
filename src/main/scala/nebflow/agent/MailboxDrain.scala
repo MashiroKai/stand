@@ -388,19 +388,11 @@ private[agent] object MailboxDrain:
   /**
    * idle 面邮箱注入的裁决结果。
    *
-   * 为什么需要三态而不是 `Option[Behavior]`（2026-12-13 二批，作者实机打回 P0 ②）：
-   * 「不唤醒」不等于「什么都没发生」——过程件（[[TurnBoundaryDrains.isProgressNotice]]）
-   * 必须**进上下文 + 上气泡**却**不开 turn**，其正文只能由本函数交回调用方落进
-   * `state.messages`（物理入箱件已在 unlink 中清掉，状态不接住 = 内容真丢）。
-   * `Option[Behavior]` 无法表达「有消费、无新行为」，调用方于是只能二选一：
-   * 要么开 turn（14:28:47 实机复发的形态），要么丢正文。
+   * 两态：`Woken` 采纳唤醒轮；`Nothing` 保持调用方状态（空箱 / 自动注入闸关闭）。
    */
   enum IdleInjection:
     /** 唤醒轮已装配：调用方采纳该行为（注入轮续 run）。 */
     case Woken(behavior: Behavior[AgentCommand])
-
-    /** 过程件吸收：**无 turn**，调用方必须采纳携带的状态（正文已进上下文）。 */
-    case Absorbed(state: AgentState)
 
     /** 空箱 / 自动注入闸关闭：逐字现状，调用方保持自身状态。 */
     case Nothing
@@ -410,13 +402,9 @@ private[agent] object MailboxDrain:
    * pipeLlmCall）。空集 = [[IdleInjection.Nothing]]（调用方逐字现状）。delegate 轨
    * 完成事件的续跑 replyTo 与 idle 直投腿同判据（屏障依赖唤醒轮的 Completed 复检投递集）。
    *
-   * 🔴 过程件闸（2026-12-13 二批 · W1/W3/W5 单点）：本批取走集**全部**是过程件时
-   * 走 [[IdleInjection.Absorbed]]——正文进上下文 + 上气泡，**不**调用 pipeLlmCall。
-   * 这就是邮箱腿此前漏判的分流点：`AgentIdle` 直投腿的 isProgressNotice 分支只覆盖
-   * 「事件直接投给 live 行为体」，而 P3 磁盘邮箱批之后过程件走的是
-   * `mailOnce → 门铃 → W5/W3 扫箱 → 本函数`，于是每条中间叙述都开了一个根会话 turn
-   * （实证：`2026-12-13 14:28:47` 日志 `mailbox-drained events=1 sources=child-report/progress`
-   * 紧接 `pilogic-run-started`）。混批（含真结局件）⇒ 照旧整批注入，过程件作为上下文照常在场。
+   * retire-report-block PR A：进程内「子会话中间进度」通道已整体删除（裁定 ④）——
+   * 邮箱里的每一件都是真事件（结局件 / 回执 / 冻结通知…），逐件唤醒的判据从此只有
+   * 「有没有件」，不再有过程件侧门。
    *
    * 监督回执批（2026-11-29）：装配**前**先过 [[nebflow.core.delegate.FreezeNotice.reconcileReceiptTense]]
    * ——迟到监督回执与已解冻共存时改判 `resolved`（硬门：不把已恢复显示成当前故障）。
@@ -439,32 +427,6 @@ private[agent] object MailboxDrain:
         }
       }
 
-  /**
-   * 过程件吸收腿（[[injectIdleTurn]] 的全过程件分支）：气泡 + 上下文，零 turn。
-   * 与 `AgentIdle` 直投腿的过程件分支同形（那里也是「上下文 + 可见泡 + 台账，回 idle」）。
-   */
-  private def absorbProgressNotices(
-    agentDef: AgentDef,
-    resources: SharedResources,
-    depth: Int,
-    baseState: AgentState,
-    notices: List[AgentCommand.ExternalEvent]
-  )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
-    val progressed = baseState.withMessages(baseState.messages ++ injectionMessages(notices))
-    IO(
-      logAgentEvent(
-        agentDef,
-        depth,
-        baseState.sessionId,
-        baseState.sessionName,
-        "mailbox-progress-absorbed",
-        s"notices=${notices.size} sources=${notices.map(e => s"${e.source}/${e.eventType}").mkString(",").take(200)}"
-      )
-    ) *>
-      notifyBatch(resources, baseState, notices, depth) *>
-      unlinkConsumed(baseState.sessionId.getOrElse(""), notices) *>
-      IO.pure(IdleInjection.Absorbed(progressed))
-
   private def injectIdleTurnAdmitted(
     agentDef: AgentDef,
     resources: SharedResources,
@@ -474,10 +436,7 @@ private[agent] object MailboxDrain:
     events: List[AgentCommand.ExternalEvent]
   )(using ctx: ActorContext[AgentCommand]): IO[IdleInjection] =
     if events.isEmpty then IO.pure(IdleInjection.Nothing)
-    else
-      val (notices, wake) = TurnBoundaryDrains.splitProgressNotices(events)
-      if wake.isEmpty then absorbProgressNotices(agentDef, resources, depth, baseState, notices)
-      else injectIdleTurnWoken(agentDef, resources, depth, parentRef, baseState, events)
+    else injectIdleTurnWoken(agentDef, resources, depth, parentRef, baseState, events)
 
   private def injectIdleTurnWoken(
     agentDef: AgentDef,
@@ -535,7 +494,7 @@ private[agent] object MailboxDrain:
 
   /**
    * W1 spawn/恢复扫箱：taken 残差重注 + pending 全取 → 空箱 [[IdleInjection.Nothing]]
-   * （逐字现状）；有件 = 注入轮（过程件批：全过程件 ⇒ [[IdleInjection.Absorbed]]）。
+   * （逐字现状）；有件 = 注入轮。
    * 恢复重注件与首批共用一轮（都是恢复面）。
    */
   def recoverSweep(

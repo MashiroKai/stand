@@ -70,7 +70,7 @@ class InterruptRecoveryLegsSpec extends CatsEffectSuite:
       ) =
         fs2.Stream.eval(
           requests.update(_ :+ req.messages.map(m => m.textContent).mkString("\n---\n"))
-        ) >> fs2.Stream(StreamChunk.TextDelta("INTERRUPT_RECOVERY_STUB_TURN_OK"), StreamChunk.Done(None, None))
+        ) >> fs2.Stream(StreamChunk.ThinkingDelta("INTERRUPT_RECOVERY_STUB_THINKING"), StreamChunk.Done(None, None))
 
   // ── 夹具（盘面 = 崩溃后的现场；真 SessionStore / 真 SubAgentTaskStore / 真 ActorSystem） ──
 

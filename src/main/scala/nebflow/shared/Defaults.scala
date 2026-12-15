@@ -115,12 +115,19 @@ object Defaults:
   // 变参 ⇒ 指纹恒新、永不命中（B 段护栏补位）。
 
   /**
-   * 启动注入铁律文本单点（sleep-poll 禁令批 C 段）：delegate brief /
-   * 节点 ProtocolFootnote / subagent·workflow 步首条消息三面同源注入
-   * （文字面禁字面量散落——三消费点只引本常量）。措辞三要素：禁止 +
-   * 正确姿势（run_in_background + 结束回合）+ 作者门控事件（重启/批准）处置。
+   * 执行面终态契约（retire-report-block PR A）：`Finish` 工具的唯一文本面。三条消费点
+   * （delegate brief [[nebflow.core.tools.DelegateTool.BriefReportLine]] 邻位、节点
+   * `NodeEngineContract.protocolFootnoteFor`、`BlockingSubagent` 首条消息包装）逐字
+   * 引用本常量；root / temp 面不引用（它们的回合靠纯文本收尾，没有工具终态）。
    */
-  val NoSleepPollRule: String = PromptCatalog.Shared.NoSleepPollRule
+  val FinishRule: String = PromptCatalog.Shared.FinishRule
+
+  /**
+   * 执行面等待纪律（design §4）：后台活在飞 ⇒ 回合内 bgwait，**不准**结束回合。
+   * root / temp 的「结束回合等唤醒」由 Bash 工具描述的分层句承担（旧等待铁律常量已随
+   * retire-report-block PR B 删除，不做反向注入）。
+   */
+  val ExecutorWaitingRule: String = PromptCatalog.Shared.ExecutorWaitingRule
 
   /**
    * 插件能力查询行（stand-plugins 批，作者令 2026-10-23：像记忆检索一样把插件
@@ -149,32 +156,10 @@ object Defaults:
   val DeliveryLandingLine: String = PromptCatalog.Shared.DeliveryLandingLine
 
   /**
-   * output 块语法批（作者令 2026-10-31 16:13，16:16 修订标签式）：用户可见输出
-   * 铁律单点。只有 `<output>...</output>` 成对标签包裹的内容会呈现给用户——
-   * 框外（推理、工具叙述、机器面细节）默认一概摘除不显示，用户点开角标才见
-   * 全文（且标签语法原样现形）；未包裹的历史内容照常全显（降级语义）。
-   *
-   * 注入面（同源单点，勿散落复制）：root 侧两处（`BuiltinAgents.NebulaPromptTemplate`
-   * 的 Voice 节 bullet 风格面 + `PromptSections` order-375 独立段，条件 isRootAgent；
-   * output 块注入链核验批 2026-10-31：单 bullet 显著性不足被实证，独立段为引擎编译
-   * 注入的存在性保证）、temp 临时会话（`PromptSections` order-374，条件
-   * isTempSession；等级泄露修复批 2026-12-11 作者裁定②补注入）、ask 面
-   * （`AskContextAssembler.promptFor` / `AskGitVizPrompt.build`——ask 提示词的单一
-   * 构造点）、以及后台三面（delegate brief `DelegateTool.assembleBrief`、节点
-   * `NodeEngineContract.protocolFootnoteFor`、subagent/workflow 步首条消息
-   * `BlockingSubagent.promptWithRule`/`promptWithWorkerRule`——等级泄露修复批曾整体
-   * 回收，作者 2026-12-14 回滚令恢复；后台产出按块语义由 `ChildReport.body` 收敛）。
-   * 风格面：块内写法类微信（短句、结论先行、零客套）；有用户画像
-   * （`~/.stand/User.md` 交流方式段，经 ContextRefresher 注入）按画像调整，
-   * 无画像默认中文简洁直白。
-   */
-  val OutputBlockRule: String = PromptCatalog.Shared.OutputBlockRule
-
-  /**
    * SendMessage/Pop 边界（作者 2026-10-31 22:10 令 + 22:30 追加令）：SendMessage
    * 只发 NebLink 好友/群/设备；给用户走渠道（微信/飞书等社交腿）的消息与文件
    * 一律 Pop 或正常回复，不经 SendMessage。追加令明示「不能只进画像记忆，要改在
-   * 提示词源」——order-375（OutputBlockRule 同源单点）同款机制：本常量为段体
+   * 提示词源」——常量为段体单点
    * 单点，PromptSections order-376 条件段（isRootAgent）逐字引用；与
    * `FriendMessageTool.FullDescription/SealedDescription` 的 Scope 节、
    * `BuiltinAgents.NebulaPromptTemplate` Tool surface 行同口径三处并存

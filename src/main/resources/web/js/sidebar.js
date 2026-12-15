@@ -39,7 +39,7 @@ function applyMainDisplayPreferences() {
   try {
     // hide 类 = 「关」；缺省（无值）现在也归关，故两条 class 都按 !on 发。
     document.documentElement.classList.toggle('nf-hide-main-blue', !mainDisplayOn('mainBlueMessages'));
-    document.documentElement.classList.toggle('nf-hide-main-non-report', !mainDisplayOn('mainNonReport'));
+    document.documentElement.classList.toggle('nf-hide-main-process', !mainDisplayOn('mainNonReport'));
   } catch { /* Local storage may be unavailable. */ }
 }
 applyMainDisplayPreferences();
@@ -52,7 +52,6 @@ function showBatchDeleteModalLazy() {
 import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
-import { applyReplayFace, isReportDisciplineFace } from './outputTag.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
 // 切窗单行流式恢复（stream-visible-restore 批 2026-12-14）：工作线是流式期唯一
 // 可见过程面，切会话重放不会自动重建它——恢复腿只补「线上什么都没在跑」的那一档
@@ -104,7 +103,7 @@ import { bindImeGuard, isImeComposing } from './imeGuard.js';
 import { withFocusKey, pushLayer, popLayer } from './focusTrap.js';
 // Root agent's DISPLAY name — the single read point shared with onboarding /
 // micOrb / chat / modelPanel (leaf module; no cycle risk).
-import { rootDisplayName, isRootNamed, agentDisplayName, isRootAgentSession, isTempSessionRow, ROOT_AGENT_KEY } from './rootName.js';
+import { rootDisplayName, isRootNamed, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // 文件缓存设置行（M2 · 设计 v1 §6.4/§7 表5）：占用读数/清空 seam 单源 = nfFileCache.js。
 // 依赖纪律安全：nfFileCache 只 import state.js/branding.js（后者为叶子），本边不成环。
 import { nfCacheStats, nfCacheReset } from './nfFileCache.js';
@@ -2300,21 +2299,8 @@ export function resetChatForActiveSession() {
         row.className = 'row ai';
         pv.stream.currentAiBubble = document.createElement('div');
         pv.stream.currentAiBubble.className = 'bubble ai';
-        // 身份判据（2026-12-14 三批收口）：走 isReportDisciplineFace 单点（会话身份 >
-        // 帧戳）——侧栏弹窗重放与主腿 / historyReplay 落同一面（temp 壳不再走旧全文
-        // 腿）。缓冲身份仍取服务端戳（sessionTextIdentity 与 sessionTexts 同写；仅剩
-        // pendingRestore 时取其落盘的 isRoot）。根 Agent 会话或 temp 壳会话（真机形态
-        // 批 2026-12-14：清单行 sessionKind=temp，见 rootName.isTempSessionRow——只读
-        // 清单行，不读主窗 DOM 壳，弹窗目标会话 ≠ 主窗活动会话）⇒ 报告面（与主腿
-        // 同款）；非根非 temp ⇒ 下方原全文渲染逐字不变。
-        const txtRoot = isReportDisciplineFace({
-          stamp: state.sessionTexts[sid] ? state.sessionTextIdentity[sid] === true : pendingData?.isRoot === true,
-          rootAgentSession: isRootAgentSession(sid),
-          tempSession: isTempSessionRow(sid),
-        });
-        if (!applyReplayFace(pv.stream.currentAiBubble, pv.stream.aiText, { root: txtRoot, streaming: isStreaming, cache: !isStreaming })) {
-          pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
-        }
+        // retire-report-block PR B（design §5）：侧栏弹窗重放原文直通（无 report 面）。
+        pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
         row.appendChild(pv.stream.currentAiBubble);
         chat.appendChild(row);
         if (!isStreaming) {
