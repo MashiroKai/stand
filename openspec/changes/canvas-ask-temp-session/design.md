@@ -6,7 +6,7 @@
 
 ## 0. 结论先行
 
-文档上的 Ask 按钮改为直接打开该文档的绑定临时会话，问答界面、消息渲染、流式、卡片、工具调用全部复用主聊天。旧 Ask 问答窗口分三期退役；旧历史只留盘上、界面不列。作者五项裁定 2026-12-15 18:51 已闭环，方案通过，折入裁定后开工第一期。
+文档上的 Ask 按钮改为直接打开该文档的绑定临时会话，问答界面、消息渲染、流式、卡片、工具调用全部复用主聊天。旧 Ask 问答窗口分三期退役；旧历史只留盘上、界面不列。作者五项裁定 2026-12-15 18:51 已闭环并已通过；随后作者折入裁定：**绑定契约、diff edit、Ask 入口改道同批上线，不设只读空窗**（旧改文档能力保留到切换那一刻）。本批已实现同批内容，第三期删码未做，落地对照见第 9 节。
 
 | 承诺 | 方案怎么保住 | 口径 |
 | --- | --- | --- |
@@ -140,7 +140,7 @@
 | 上下文 | 三路预注入，最坏 38600 字符 | ≤8000 整篇 / >8000 标题结构 + 选区附近；按需 Read/Grep |
 | 工具 | Kernel 基础 + Ask 专属 + AskUserQuestion 被剔除 | temp 完整工具面 + PDF 时 PdfPage + 文档类 diff edit；绑定文档关闭普通 Edit/Write（把关补充） |
 | 模型/思考 | bot-default 槽 | temp 槽（回落同链） |
-| 文档修改 | ask_edit/ask_write + 旧差异审阅面板 | 通用 diff edit 工具 + Canvas 文档内联 diff 审阅（第二期 2a） |
+| 文档修改 | ask_edit/ask_write + 旧差异审阅面板 | 通用 diff edit 工具 + Canvas 文档内联 diff 审阅（与入口改道同批上线） |
 | 记忆/图谱预注入 | 有（10 分钟冷却重组装） | 无，由工具按需检索 |
 
 ### Q5 布局（引用标准 §4、§8）
@@ -158,10 +158,8 @@
 
 | 步骤 | 动作 | 用户看到 |
 | --- | --- | --- |
-| 第 1 步（第一期） | 入口改道：Ask 按钮打开绑定临时会话；旧问答面板不再被入口触发（代码暂留）；旧 `ask_edit`/`ask_write` 不进入新会话，**绑定文档修改暂只读**：普通 Edit/Write 对绑定文档关闭，界面/回复提示「文档修改暂不可用，将随第二期 diff edit 上线」 | 点 Ask 出现聊天栏临时会话，不再弹独立问答窗口；可问可答，改文档需等 diff edit 或走主会话 |
-| 第 2 步（第二期 · 2a） | 上线通用 diff edit 工具 + Canvas 文档内联 diff 审阅（逐块接受/拒绝）；仅绑定该文档的临时会话可用；绑定文档修改能力恢复，旧 ask 编辑面板不再开放 | 让模型改文档时，文档页内联出现 diff；逐块点接受或拒绝，像 Cursor |
-| 第 2 步（第二期 · 2b） | 隐藏旧历史入口与专属外观；记事本拆出保留；手机端走新路径；旧 Ask 历史界面不列 | 界面只有一套聊天样式；手机一步进、一步回；文档历史可找回 |
-| 第 3 步（第三期） | 删除旧代码与专门门禁（明细见第 4 节）；`AskEditReviews`/`AskEditTools`/`askEditReview.js` 迁移完成后的旧实现一并删除 | 功能路径完全不变，只是不再有两套界面 |
+| 同批上线（折入裁定：绑定契约 + 入口改道 + 2a diff edit + 2b 好找） | Ask 按钮打开/创建文档绑定临时会话（旧问答面板不再被入口触发，代码暂留）；旧 `ask_edit`/`ask_write` 不进入新会话；通用 `diff_edit` 工具 + Canvas 文档内联 diff 审阅（逐块/全部接受拒绝、外部修改提示）**同批上线**，不设只读空窗；绑定文档普通 Edit/Write 关闭；按文档历史入口；手机一步进、一步回；入口开关 `features.askBoundTemp` 默认 ON，关掉回旧面板；旧 Ask 历史界面不列 | 点 Ask 出现聊天栏临时会话并与文档并排/手机上一步进；改文档时文档页内联出现 diff，逐块点接受或拒绝，像 Cursor；历史跟着文档走；不再弹独立问答窗口 |
+| 第 3 步（第三期，未开始） | 删除旧代码与专门门禁（明细见第 4 节）；`AskEditReviews`/`AskEditTools`/`askEditReview.js` 迁移完成后的旧实现一并删除；记事本拆出保留 | 功能路径完全不变，只是不再有两套界面 |
 
 - 保留：记事本 note（`askNote*` 帧，`WsAskHandlers.scala:783`；`askDock.js` 的 `.note-fab`/`.note-dock` 拆出独立模块）；主会话选区 Ask（`selectionAsk.js`、`askDialog.js`、`askPanel.js`、`askFab.js`、`AskService.scala` 内联 `/ask`）不在退役范围。
 - 【口径第 2 条】【裁定 2】
@@ -203,7 +201,7 @@
 | D12 在飞分支整支合入，Ask 专属两修随退役删、通用两修保留，caller 登记 | 裁定 4 |
 | D13 文档修改只走 diff edit，Canvas 文档内联 diff 审阅逐块接受/拒绝，仅绑定文档 temp 可用 | 裁定 2 |
 | D14 绑定文档的普通 Edit/Write 关闭（防绕过） | 把关补充（作者原话未逐字说） |
-| D15 diff edit 先于第三期删码上线；第一期改道后文档只读并有提示 | 裁定 2 + 把关补充（作者原话未逐字说） |
+| D15 diff edit 先于第三期删码上线；按作者折入裁定与入口改道同批上线，无只读空窗 | 裁定 2 + 折入裁定（作者 2026-12-15） |
 
 ## 3. diff edit 工具规格（裁定 2 + 把关补充）
 
@@ -232,15 +230,12 @@
 | `AskPathBoundary.scala`（137 行） | 复用逻辑后随 `core/ask` 退役迁出 | 路径规范化与边界判定 | 移到文档绑定权限判据（与 `boundTarget.ref` 等值校验） |
 | `WsAskHandlers.scala` `askEdit*` 帧（约 600 行内） | 第三期与旧面板一起删 | 审阅事件的 JSON 形态可作参考 | 新 diff review 事件走通用会话通道，不带 `ask` 前缀 |
 
-### 3.3 分期建议与第一期空窗
+### 3.3 上线方式（作者折入裁定：同批上线，无只读空窗）
 
-- **建议期位：第二期首位（2a）**，先于第二期 2b（历史/手机）也先于第三期删码。理由：工具 + 内联审阅 UI + 权限/防绕过 + 测试的体量明显大于第一期「入口改道」，硬塞进第一期会拖慢第一阶段可用；但它**必须先于旧面板下线（第三期删码）落地**（裁定 2 的收束要求），旧 `ask_edit`/`ask_write` 与旧审阅面板要等 diff edit 全绿后再删。
-- **第一期改道到 diff edit 上线前的空窗处理**：
-  1. 绑定文档临时会话**只读**：普通 `Edit`/`Write` 对绑定文档关闭（把关补充），旧 `ask_edit`/`ask_write` 不带入新会话；
-  2. 会话内与文档入口明确提示「文档修改暂不可用，将随第二期 diff edit 上线」；
-  3. 期间用户需要改文档，走主会话/普通会话修改，或等 2a 上线后回到同一绑定会话修改；
-  4. 不保留旧问答面板作为改文档的后门（避免第二套界面复活）。
-- **与作者原话的关系**：五项裁定与上述方向一致，无冲突；「普通 Edit/Write 对绑定文档关闭」「diff edit 先于删码上线」「第一期空窗提示」是 caller 的把关补充，作者 18:51 原话未逐字说，已在正文与任务清单里标注。
+- **折入裁定（2026-12-15）**：原「第一期改道 → 第二期 2a diff edit」的分批排期与第一期只读空窗提示**作废**；改为**绑定契约、diff edit、Ask 入口改道同批上线**，中间不留只能读不能改的空窗；旧改文档能力保留到切换那一刻。
+- **防绕过仍然成立**：绑定文档临时会话中普通 `Edit`/`Write` 对绑定文档关闭（工具面不注入 + 执行时按 `boundTarget.ref` 拒绝），修改绑定文档只走同批上线的 `diff_edit` 工具 + Canvas 内联审阅。
+- **落地名（实施值）**：工具名 `diff_edit`（`core/docedit/DiffEditTool.scala`，注册于 `tools/registry.scala`）；审阅模块 `core/docedit/DocEditReviews.scala`；权限守卫 `core/docedit/BoundDocGuard.scala`；WS 帧 `diffEditPending` / `diffEditState` / `diffEditResolved` / `diffEditAccept` / `diffEditReject` / `diffEditDismiss`；前端内联审阅 `web/js/diffEditReview.js`；入口开关 `features.askBoundTemp`（默认 ON）。
+- **旧资产**：`AskEditReviews.scala` / `AskEditTools.scala` / `askEditReview.js` 本批不删，留第三期（迁移/重做已完成，旧实现未删）。
 
 ## 4. 退役清单（文件与大致行数）
 
@@ -293,12 +288,10 @@
 
 | 期 | 交付 | 用户看到 |
 | --- | --- | --- |
-| 第一期 · 能用 | 点 Ask 开/进绑定临时会话（标准 §1–§4）；文档绑定与命名；并排布局；会话头（文件名 + 选区，点击回文档）；引用点击回原文；上下文 ≤8000 整篇 / >8000 标题结构 + 选区附近；绑定文档修改暂只读并有提示 | 不再出现问答窗口，聊天栏与文档并排，问答像普通聊天 |
-| 第二期 · 2a diff edit | 通用 diff edit 工具 + Canvas 文档内联 diff 审阅（逐块接受/拒绝）；仅绑定文档 temp 可用；绑定文档普通 Edit/Write 关闭（把关补充）；**先于第三期删码** | 让模型改文档时有 Cursor 式内联 diff 审阅 |
-| 第二期 · 2b 好找 | 按文档聚合历史入口；手机一进一出；旧历史只留盘上界面不列 | 历史跟着文档走；手机上一步进、一步回 |
-| 第三期 · 瘦身 | 删除旧 ask 面板、旧 ask 专属历史加载/样式/发送停止钮、旧 ask 后端与门禁及迁移完成后的旧 AskEdit 实现；记事本独立 | 功能不变，只剩一套聊天界面 |
+| 同批上线（已实现；折入裁定：绑定契约 + 入口改道 + 2a + 2b） | 点 Ask 开/进绑定临时会话（标准 §1–§4）；文档绑定与命名；并排/窄窗/手机进出；会话头（文件名 + 选区 + 上下文模式，点击回文档）；按文档历史；引用点击回原文；上下文 ≤8000 整篇 / >8000 标题结构 + 选区附近；通用 diff edit 工具 + Canvas 文档内联 diff 审阅（逐块/全部接受拒绝、外部修改提示）；仅绑定文档 temp 可用；绑定文档普通 Edit/Write 关闭；入口开关默认 ON 可回旧面板；旧历史只留盘上界面不列 | 不再出现问答窗口，聊天栏与文档并排；改文档有 Cursor 式内联 diff 审阅；历史跟着文档走；手机上一步进、一步回 |
+| 第三期 · 瘦身（未开始） | 删除旧 ask 面板、旧 ask 专属历史加载/样式/发送停止钮、旧 ask 后端与门禁及迁移完成后的旧 AskEdit 实现；记事本独立 | 功能不变，只剩一套聊天界面 |
 
-每期独立可交付、可回退；第三期删码前先完成 diff edit 验收、人工回归与只读保留检查。
+同批内容已实现并验收；第三期删码前先完成人工回归与只读保留检查。
 
 ## 6. 在飞分支衔接摘要（裁定 4）
 
@@ -307,11 +300,11 @@
 ## 7. 假设与待核实
 
 - 数据统计取自 `D:\stand-data` 只读实测（2026-12-15），未写入。
-- 手机「返回文档」一步回到原 canvas 页与标签，需要现有手机返回栈保留 canvas 页状态；实施前核实。
-- 窄窗浮层进入问答时自动收起，需核对 `canvas.js` 布局模式（`:1145-1245`）与 `split.css:1218-1254` 的现有状态机。
+- 手机「返回文档」一步回到原 canvas 页与标签：已核实并实现（`goToBoundDocument` 派发 `workspace-open-item` + `nf:canvas-open-intent`，手机 nav 从 chat 回到 canvas，见 Playwright 手机例）。
+- 窄窗浮层进入问答时自动收起：已实现（`boundDocAsk.js` `collapseNarrowOverlay` → `canvas.closeCanvas`），Playwright 800px 窄窗例验证面板收起且输入框不被遮挡。
 - 绑定元数据字段与文档类参数按标准 §2/§6 固定（`boundTarget`、`shortDocMaxChars=8000`、`selectionWindowChars`）；实施时只按 `SessionMeta` 末尾追加规则编码。
-- diff edit 的工具名、审阅帧名与挂载文件名为建议名，实施时按仓内命名习惯可调整，规格语义不变。
-- 本 change 只出设计：`tasks.md` 全部未勾选；`trace.json` 全部用人工复核记录（实现尚未开始）。作者 2026-12-15 18:51 已通过方案并令开工第一期。
+- diff edit 工具名/审阅帧名/挂载文件名按实施值落定：见第 9 节「实现落地对照」（`diff_edit`、`diffEditPending/State/Resolved/Accept/Reject/Dismiss`、`diffEditReview.js`、`features.askBoundTemp`）。
+- 本批已按折入裁定实现第一期 + 2a（含 2b 历史/手机），`tasks.md` 已勾选并附证据；第三期删码未开始。
 
 ## 8. 作者裁定（5 条，已闭环）与把关补充
 
@@ -326,4 +319,23 @@
 **把关补充（作者原话未逐字说，与作者原话无冲突）**：
 1. 绑定文档的修改只走 diff edit，普通 Edit 与 Write 对该文档关闭；
 2. diff edit 工具必须先于旧面板下线（第三期删码）落地（建议期位：第二期首位 2a）；
-3. 第一期改道到 diff edit 上线前，绑定文档问答只读并在界面/回复给出明确提示。
+3. ~~第一期改道到 diff edit 上线前，绑定文档问答只读并在界面/回复给出明确提示~~ — **作者折入裁定作废**：绑定契约、diff edit、入口改道同批上线，不设只读空窗。
+
+
+## 9. 实现落地对照（本批实际代码，2026-12-15）
+
+| 主题 | 实际落点 |
+| --- | --- |
+| 绑定对象与参数 | `src/main/scala/nebflow/shared/BoundTarget.scala`（`BoundTarget`、`displaySessionName` =「问 · 文件名」、`shortDocMaxChars` 默认 8000 上限 8000、`selectionWindowChars` 默认 1000 上限 2000、`normalizeDocRef`） |
+| 会话元数据/接口 | `SessionMeta.scala`（末尾 `boundTarget: Option[BoundTarget]`，无绑定时不写键）、`SessionStore.scala`（`createSession` 透传 + `updateSessionBoundTarget`）、`SessionService.scala`、`SessionRoutes.scala`（POST `/api/sessions` 解析 `boundTarget`，缺省名用 `displaySessionName`）、`SessionAutoTitleLeg.scala`（有绑定不自动改标题） |
+| 上下文分发 | `src/main/scala/nebflow/core/docedit/BoundDocContext.scala`（`planInjection`：≤8000 首问整篇 `<document-content>`；>8000 标题大纲 + 选区附近片段，不出现全文；已注入后同锚不重复；锚变只附选区新快照；PDF 走 `PdfPage` 提示）、`AgentSessionExecution.scala`（`boundCtxResult` 注入 + `updateSessionBoundTarget` + `boundTargetUpdated` 广播；`buildToolList/buildAllowedToolSet/buildToolPlan` 接收 `boundTarget`） |
+| 工具面与防绕过 | `AgentSessionExecution.scala` `buildAllowedToolSet` temp 分支：绑定 doc 时 `(tempTools - "Edit" - "Write") + "diff_edit"`（PDF 加 `PdfPage`）；`core/docedit/BoundDocGuard.scala`（`authorizeDiffEdit`、`ordinaryWriteDenied`、错误码 `DIFF_EDIT_FORBIDDEN/NO_BINDING/DEVICE_MISMATCH/PATH_MISMATCH`、`BOUND_DOC_WRITE_CLOSED`）；`EditTool.scala`/`WriteTool.scala` 守卫；`tools/registry.scala` 注册 `"diff_edit"`；`tools/types.scala` `ToolContext.boundTarget` |
+| diff edit 工具与审阅记录 | `core/docedit/DiffEditTool.scala`（名 `diff_edit`，input `{path, device, edits:[{oldText,newText,label,anchor}]}`，调用只 propose 不写盘，WS 推 `diffEditPending`，回复 `OK:PENDING diff_edit review ... NOT changed yet`）、`core/docedit/DocEditReviews.scala`（propose/accept/reject/dismiss/reviewFor/resetForTest；接受合并原子写盘；外部修改 `staleCheck` 拒绝并提示 regenerate；`MaxFileChars=512K`）、`core/docedit/DocEditAudit.scala`（`<dataRoot>/docedit/audit.jsonl`，`injectTargetForTest`）、`core/docedit/DocPathBoundary.scala` |
+| diff edit WS 帧 | `gateway/WsDiffEditHandlers.scala`（`diffEditState`/`diffEditAccept`/`diffEditReject`/`diffEditDismiss`；未授权会话 state 返回 `null`、动作返回 error `DIFF_EDIT_FORBIDDEN`）；`WsDispatch.scala` 注册；前端 `ws.js` GLOBAL_MSG_TYPES 加 `diffEditPending/State/Resolved`、`boundTargetUpdated`、`boundDocHistory` |
+| 内联审阅前端 | `web/js/diffEditReview.js`（消费 `diffEditPending`/`diffEditState`/`diffEditResolved`；在 `canvas.findFileTabPane(path)` 文档页内插入 `#nf-de-review-<sid>`；删除/新增行、逐块接受拒绝、全部接受拒绝、`.nf-de-error` 错误条、部分接受与终态后 `refreshFileTabByPath(path,{force:true})` 刷新文档）；`web/css/boundDoc.css`；`canvas.js` 导出 `findFileTabPane` |
+| 会话头 chip 与历史 | `web/js/boundSessionChrome.js`（桌面挂 `#header .header-center`、移动挂 `#chat .g2-chat-head` 且 `pointer-events:auto`；chip 显示文档名 + 选区/行页 + 上下文模式「整篇上下文/结构+选区/PDF 按页/选区更新」；点击走 `goToBoundDocument`；下拉与 `.bound-doc-history-pop` 支持按文档历史）；`boundDocAsk.js`（`formatAnchorRange`/`formatContextMode`/`getDocHistory`/`openBoundDocAsk`/`goToBoundDocument`/`captureSelectionAnchor`） |
+| 按文档历史后端 | `core/docedit/BoundSessionHistory.scala`（temp+doc+ref+device 匹配，local/空等价，Windows 小写；首问摘要/轮次倒序，limit 30）；`gateway/WsBoundTempHandlers.scala`（`boundAnchorUpdate` 更新 `boundTarget.anchor` 并广播 `boundTargetUpdated`；`boundDocHistory` 返回 `{type,ref,device,sessions}`）；`WsDispatch.scala` 注册 |
+| Ask 入口改道与开关 | `web/js/askDock.js`（fab click 在开关 ON 且当前文件 askable 时 `openBoundDocAsk`；contextmenu 与移动长按 550ms 触发 `nf:bound-doc-history` 次级历史入口；记事本 `.note-fab` 不变）；`featureFlags.js` `askBoundTempEnabled()`（`window.__NF_ASK_BOUND_TEMP__` 优先；`state.parsedConfig.features.askBoundTemp !== false` 默认 ON）；`index.html` 引入 `boundDoc.css`；`main.js` 引入 `boundSessionChrome.js` / `diffEditReview.js` |
+| 布局与引用 | `boundDocAsk.js` `collapseNarrowOverlay`（窄窗 `body.canvas-overlay` 收起浮层）；`goToBoundDocument` 派发 `workspace-open-item` 带 anchor + 手机 `nf:canvas-open-intent`；`viewers/markdown.js` `applyJumpAnchor` 支持 `selection`/`range`（text 或 lineStart）定位与 `nf-jump-flash` 高亮 |
+| 新增测试 | Scala：`src/test/scala/nebflow/core/docedit/{DocEditToolSpec,BoundDocContextSpec,BoundSessionHistorySpec}.scala`、`src/test/scala/nebflow/shared/SessionMetaBoundTargetSpec.scala`、`src/test/scala/nebflow/agent/BoundTempToolFaceSpec.scala`（共 34 例）；前端：`tests/bound-doc-ask-diff-edit.spec.mjs`（7 例，桌面/窄窗/手机/开关/历史/diff 审阅） |
+| 实拍证据 | `D:/stand/stand/.stand/tmp/canvas-ask-bound-temp-diff-edit-20261215/evidence/*.png`（桌面亮/暗、手机亮/暗、绑定会话头、短/长上下文、diff pending/接受/拒绝/外部修改、手机进出、开关关闭旧面板、历史下拉） |
