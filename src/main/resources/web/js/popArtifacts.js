@@ -1024,11 +1024,19 @@ function buildMediaStack(items, opts) {
 
   /** The expanded column's natural height: the sum of its layers plus the
    *  column gap. Every layer has a definite height (its own ratio × the column
-   *  width) even while its bytes are still loading, so the value is stable. */
-  const expandHeight = () => Array.from(expandView.children).reduce((s, c) => {
-    const el = /** @type {HTMLElement} */ (c);
-    return s + el.offsetHeight;
-  }, 0) + 20 * (expandView.children.length - 1);
+   *  width) even while its bytes are still loading, so the value is stable.
+   *  手机端展开态（chat.css `body.mobile-layer … :has(> .pop-expand-view.show)`）
+   *  把栈区改成列向、胶囊落在栈底独立一行 ⇒ 过渡高度同时带上行缝与胶囊高度，
+   *  否则高度过渡终点少算一行（过渡结束清 height 时跳高）。桌面横排零变化。 */
+  const expandHeight = () => {
+    const base = Array.from(expandView.children).reduce((s, c) => {
+      const el = /** @type {HTMLElement} */ (c);
+      return s + el.offsetHeight;
+    }, 0) + 20 * (expandView.children.length - 1);
+    const cs = getComputedStyle(area);
+    if (cs.flexDirection !== 'column' || !pill.offsetHeight) return base;
+    return base + (parseFloat(cs.rowGap) || 0) + pill.offsetHeight;
+  };
 
   /** 展开列宽度 = **折叠卡脸宽度**（卡面尺度单源）：主会话/好友窗的卡脸是 220
    *  ⇒ 与 EXPAND_MAX.w 同值、逐字不变；宿主把卡面尺度收小（引用牌 96 档，
