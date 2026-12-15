@@ -497,4 +497,30 @@ class DesktopWriteGateSpec extends CatsEffectSuite:
       }
   }
 
+  test("工具面：desktop_click 宿主目标 → HOST-PROTECTED 判定回执 + denied 审计（零执行）") {
+    installFakeExec()
+    DesktopClickTool
+      .call(inputOf("app" -> "sbt".asJson, "x" -> 1.asJson, "y" -> 1.asJson), ctx)
+      .map { r =>
+        assert(r.isLeft, "host target must be refused")
+        val msg = r.left.toOption.get.message
+        assert(msg.contains("HOST-PROTECTED"), msg)
+        val row = auditRows.lastOption.getOrElse(fail("no audit row"))
+        assertEquals(row("result").flatMap(_.asString), Some("denied"))
+        assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.CodeHost))
+      }
+  }
+
+  test("工具面：desktop_key 仅修饰键 → INVALID-PARAM 判定回执 + denied 审计（零按键）") {
+    installFakeExec()
+    DesktopKeyTool
+      .call(inputOf("keys" -> "Shift".asJson), ctx)
+      .map { r =>
+        assert(r.isLeft, "modifier-only key sequence must be refused")
+        val row = auditRows.lastOption.getOrElse(fail("no audit row"))
+        assertEquals(row("result").flatMap(_.asString), Some("denied"))
+        assertEquals(row("code").flatMap(_.asString), Some(DesktopWriteGate.CodeInvalidParam))
+      }
+  }
+
 end DesktopWriteGateSpec
