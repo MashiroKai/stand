@@ -62,6 +62,7 @@ object DesktopRecordStopTool extends Tool:
   override def name: String = Name
 
   override def requiresTrustedExecutionIdentity: Boolean = true
+  override def allowsTempSessionIdentity: Boolean = true
 
   override def description: String =
     """Stop the running screen recording (SAFE verb — auto-allowed, audited; kills the frame-loop process tree and writes manifest.json into the recording directory). Returns the recording summary (dir/frames/duration). RECORD-INACTIVE if nothing is recording."""

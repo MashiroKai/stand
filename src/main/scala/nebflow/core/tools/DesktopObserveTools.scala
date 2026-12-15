@@ -25,6 +25,7 @@ import nebflow.core.desktop.{DesktopObserve, DesktopPolicy}
 abstract class DesktopVerbTool extends Tool:
 
   override def requiresTrustedExecutionIdentity: Boolean = true
+  override def allowsTempSessionIdentity: Boolean = true
 
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 160 then result.take(157) + "..." else result

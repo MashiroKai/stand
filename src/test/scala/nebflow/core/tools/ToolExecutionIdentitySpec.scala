@@ -7,6 +7,12 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
   /** 九动词是 2026-12-11 放行批显式 opt-in 全会话层面的工具面（下面两条隔离断言要排除它们）。 */
   private def isBrowserVerb(name: String): Boolean = BrowserVerbNames.All.contains(name)
 
+  /** computer-use 十三动词 2026-12-15 放行 temp 会话（temp 隔离断言排除它们；bot/subagent 仍不认）。 */
+  private def isComputerUseVerb(name: String): Boolean =
+    DesktopVerbNames.All.contains(name) ||
+      DesktopWriteVerbNames.All.contains(name) ||
+      DesktopRecordVerbNames.All.contains(name)
+
   test("identity is absent by default and a minted root identity is recognized") {
     val plain = ToolContext(projectRoot = "/tmp")
     val rootDef = nebflow.actor.AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)
@@ -55,7 +61,11 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.trustedIdentityError(temp).isEmpty)
     assert(AskUserQuestionTool.trustedIdentityError(temp.copy(depth = 1)).nonEmpty)
     ToolRegistry.TOOL_MAP.values
-      .filter(t => t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool && !isBrowserVerb(t.name))
+      .filter(t =>
+        t.requiresTrustedExecutionIdentity && t != AskUserQuestionTool && !isBrowserVerb(t.name) && !isComputerUseVerb(
+          t.name
+        )
+      )
       .foreach { tool =>
         assert(!tool.allowsTempSessionIdentity, s"${tool.name} must not allow temp session identity")
       }
