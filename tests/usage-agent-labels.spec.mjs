@@ -202,7 +202,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
           }),
         });
       }
-      if (dim === 'model') {
+      if (dim === 'model' || dim === 'provider_model') {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -215,7 +215,7 @@ async function mountRoutes(page, locale = 'zh-CN', theme = 'dark') {
             costEquivalent: 925_000,
             buckets: [
               {
-                key: 'gemini-4-hydrogen',
+                key: 'google/gemini-4-hydrogen',
                 count: 92,
                 inputTokens: 3_340_000,
                 outputTokens: 563_000,
