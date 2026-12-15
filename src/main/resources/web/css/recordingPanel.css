@@ -1097,7 +1097,7 @@ body.mobile-layer .rm-sheet-item--manage {
   width: min(360px, 100%);
   max-height: 80%;
   overflow-y: auto;
-  padding: var(--ds-space-3);
+  padding: var(--ds-space-5);   /* L4 弹窗整卡档 ≥20px（edge-padding-spec §2） */
   border-radius: var(--ds-radius-shell);
 }
 .recording-speaker-title { font-size: var(--ds-fs-body); font-weight: var(--ds-fw-title); }
