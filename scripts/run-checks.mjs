@@ -223,6 +223,12 @@ export const CHECKS = [
   // 并排按钮标准闸（button-row-standard-20261204）：Apple Reminders 胶囊风格，
   // 容器 .ds-btn-row 走玻璃单源，成员 .ds-btn-row__item 禁常态描边/分隔；存量台账棘轮。
   nodeCheck('button-row', 'check-button-row'),
+  // 共享按钮基类 `.ds-btn` 回归闸（2026-12-15 fix）：基类常态外观必须同时在
+  // hover:none（手机）与 hover:hover（桌面）生效——曾被包进 @media (hover: hover)
+  // 且注释提前闭合 ⇒ 两腿都退化成原生 button。真 Chromium 四上下文钉
+  // appearance/边框/圆角/内边距/高度 + hover 变色仍关在媒体块内。
+  { name: 'ds-btn-base-hover-media', profiles: ['frontend'], timeoutMs: 120_000,
+    argv: [process.execPath, 'tests/ds-btn-base-outside-hover-media.spec.mjs'] },
   // 主会话交互卡统一风格（作者裁定 B，2026-11-21）：卡族（.option-box / llm-failure-card / .nfc）
   // 卡面表面属性只许经 var(--…) 令牌承载；新造字面量卡面即红。与 check-component-contract
   // 判据不重叠（本闸只读 CSS 卡面声明，不看 JS DOM 写法）。
