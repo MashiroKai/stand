@@ -4261,5 +4261,10 @@ export default {
   'project.openAppsFailed': '本机应用探测失败（{reason}），请重开本菜单重试',
   'project.openAppsNoEditor': '未检测到本机已安装的编辑器',
   'project.openAppsNoFileManager': '未找到本机文件管理器',
+  // 面板设计标准整改批一（2026-12-15）：交付配置面板项目切换控件（>5 项时由分段条
+  // 切到标准单级选择器 createStandSelect）的 aria-label / 搜索占位 / 空结果三句。
+  'deliveryConfig.switchProject': '切换项目',
+  'deliveryConfig.searchProject': '搜索项目…',
+  'deliveryConfig.noProjectMatch': '没有匹配的项目',
 };
 

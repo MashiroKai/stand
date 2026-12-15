@@ -4351,5 +4351,10 @@ export default {
   'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',
   'project.openAppsNoEditor': 'No installed editor was detected',
   'project.openAppsNoFileManager': 'No file manager found on this host',
+  // Panel-standard batch 1 (2026-12-15): delivery-config project switcher (switches
+  // from the segmented bar to the standard single-select above 5 projects).
+  'deliveryConfig.switchProject': 'Switch project',
+  'deliveryConfig.searchProject': 'Search projects…',
+  'deliveryConfig.noProjectMatch': 'No matching projects',
 };
 
