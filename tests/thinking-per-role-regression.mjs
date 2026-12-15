@@ -719,12 +719,10 @@ try {
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'settings-temp-configured-mobile-dark.png') });
 
   // ── G+. 手机 390 思考浮层亮暗（作者令：改回后的浮层各拍一张）────────────────
-  // reload 甩掉设置页全屏面（手机层设置面会拦截 composer 点击）；先关 onboarding
-  // 引导卡（裸键名既有缺口，与本批无关，不入实拍）；会话模型沿用 D2 的
-  // deepseek-flash——「关」可点，正是改回后样貌。
+  // reload 甩掉设置页全屏面（手机层设置面会拦截 composer 点击）；会话模型沿用
+  // D2 的 deepseek-flash——「关」可点，正是改回后样貌。
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#composer-think-chip', { timeout: 20_000 });
-  await page.evaluate(() => document.querySelector('.nf-ob-close')?.click());
   await page.waitForTimeout(600);
   await openThinkMenu(page, true);
   await page.screenshot({ path: path.join(EVIDENCE_DIR, 'think-menu-mobile-light.png') });
