@@ -4141,6 +4141,5 @@ export default {
   'liveSessions.tempSessionName': 'Temp session',
   'liveSessions.entryTitle': 'Session live view (BU / CU read-only)',
   'liveSessions.entryEmpty': 'No live target for this session yet',
-  'liveSessions.openWatch': 'Read-only view',
 };
 

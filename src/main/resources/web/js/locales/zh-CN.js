@@ -4042,6 +4042,5 @@ export default {
   'liveSessions.tempSessionName': '临时会话',
   'liveSessions.entryTitle': '本会话现场（BU / CU 只读）',
   'liveSessions.entryEmpty': '本会话暂无在线现场目标',
-  'liveSessions.openWatch': '只读观察',
 };
 
