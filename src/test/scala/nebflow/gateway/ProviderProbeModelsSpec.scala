@@ -85,28 +85,39 @@ class ProviderProbeModelsSpec extends FunSuite:
     assertEquals(keysOf(anthropic.head), Set("id"))
   }
 
-  test("contextLength priority: context_length > context_window > context_size > top_provider.context_length > inputTokenLimit") {
+  test(
+    "contextLength priority: context_length > context_window > context_size > top_provider.context_length > inputTokenLimit"
+  ) {
     def ctx(entry: String): Option[Long] =
       extract(s"""{"data":[$entry]}""").headOption.flatMap(longOf(_, "contextLength"))
     assertEquals(
-      ctx("""{"id":"m","context_length":1,"context_window":2,"context_size":3,"top_provider":{"context_length":4},"inputTokenLimit":5}"""),
+      ctx(
+        """{"id":"m","context_length":1,"context_window":2,"context_size":3,"top_provider":{"context_length":4},"inputTokenLimit":5}"""
+      ),
       Some(1L)
     )
     assertEquals(
       ctx("""{"id":"m","context_window":2,"context_size":3,"top_provider":{"context_length":4},"inputTokenLimit":5}"""),
       Some(2L)
     )
-    assertEquals(ctx("""{"id":"m","context_size":3,"top_provider":{"context_length":4},"inputTokenLimit":5}"""), Some(3L))
+    assertEquals(
+      ctx("""{"id":"m","context_size":3,"top_provider":{"context_length":4},"inputTokenLimit":5}"""),
+      Some(3L)
+    )
     assertEquals(ctx("""{"id":"m","top_provider":{"context_length":4},"inputTokenLimit":5}"""), Some(4L))
     assertEquals(ctx("""{"id":"m","inputTokenLimit":5}"""), Some(5L))
     assertEquals(ctx("""{"id":"m"}"""), None)
   }
 
-  test("maxOutputTokens priority: max_output_tokens > max_completion_tokens > top_provider.max_completion_tokens > outputTokenLimit") {
+  test(
+    "maxOutputTokens priority: max_output_tokens > max_completion_tokens > top_provider.max_completion_tokens > outputTokenLimit"
+  ) {
     def out(entry: String): Option[Long] =
       extract(s"""{"data":[$entry]}""").headOption.flatMap(longOf(_, "maxOutputTokens"))
     assertEquals(
-      out("""{"id":"m","max_output_tokens":1,"max_completion_tokens":2,"top_provider":{"max_completion_tokens":3},"outputTokenLimit":4}"""),
+      out(
+        """{"id":"m","max_output_tokens":1,"max_completion_tokens":2,"top_provider":{"max_completion_tokens":3},"outputTokenLimit":4}"""
+      ),
       Some(1L)
     )
     assertEquals(
