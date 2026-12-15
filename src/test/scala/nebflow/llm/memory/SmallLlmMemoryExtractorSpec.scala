@@ -41,7 +41,7 @@ class SmallLlmMemoryExtractorSpec extends FunSuite:
       ),
       Message(
         MessageRole.Assistant,
-        Left("<report>Confirmed #3988 uses structured-memory.db.</report>"),
+        Left("Confirmed #3988 uses structured-memory.db."),
         timestamp = baseTs + 3000L,
         messageId = Some("a-1")
       )
@@ -156,7 +156,7 @@ class SmallLlmMemoryExtractorSpec extends FunSuite:
         s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(101, 's-rec', ${T0 + 1000}, 'user', 'Decided on SQLite WAL mode', 'sqlite wal', 'h1')"
       )
       st.execute(
-        s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(102, 's-rec', ${T0 + 2000}, 'assistant', '<report>SQLite WAL mode enabled.</report>', 'sqlite wal', 'h2')"
+        s"INSERT INTO messages(id, session_id, ts, role, text, idx_text, hash) VALUES(102, 's-rec', ${T0 + 2000}, 'assistant', 'SQLite WAL mode enabled.', 'sqlite wal', 'h2')"
       )
       st.close()
     finally conn.close()

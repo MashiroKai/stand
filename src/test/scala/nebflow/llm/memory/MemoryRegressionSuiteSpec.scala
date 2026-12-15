@@ -859,16 +859,18 @@ class MemoryRegressionSuiteSpec extends FunSuite:
   }
 
   regCase(
-    "33. [NEGATIVE] system-reminder and draft text outside <report> are stripped by VisibleMessageFilter",
+    "33. [NEGATIVE] system-reminder and injected mail rows are stripped by VisibleMessageFilter (assistant text stays verbatim)",
     isNegative = true
   ) {
     val msgs = List(
       Message(MessageRole.User, Left("<system-reminder>Secret reminder #3988</system-reminder>Hello"), timestamp = T0),
-      Message(MessageRole.Assistant, Left("Internal draft thinking should not leak."), timestamp = T0 + 1000)
+      Message(MessageRole.User, Left("mail body"), timestamp = T0 + 500, source = Some("mail")),
+      Message(MessageRole.Assistant, Left("Answer text."), timestamp = T0 + 1000)
     )
     val envs = VisibleMessageFilter.filter(msgs, Some("s1"))
-    assertEquals(envs.size, 1)
-    assertEquals(envs.head.text, "Hello")
+    assertEquals(envs.map(_.text), List("Hello", "Answer text."))
+    assert(!envs.exists(_.text.contains("Secret reminder")), "system-reminder never leaks")
+    assert(!envs.exists(_.text.contains("mail body")), "injected mail source is excluded")
   }
 
   regCase("34. [NEGATIVE] hallucinated targetFactId not in MemoryLookup is rejected at Gate 2", isNegative = true) {

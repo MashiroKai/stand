@@ -60,7 +60,7 @@ export function attachMarkdownExpandButtons(stage, msgs, truncatedMap) {
   if (fullTexts.length === 0) return;
 
   // 找出所有包含较长文本的 ai 气泡（排除注入气泡和主窗过滤副本）
-  const aiBubbles = Array.from(stage.querySelectorAll('.row.ai .bubble.ai:not(.injected):not(.nf-main-filtered)'));
+  const aiBubbles = Array.from(stage.querySelectorAll('.row.ai .bubble.ai:not(.injected)'));
   let matchIdx = 0;
   for (const bubble of aiBubbles) {
     if (matchIdx >= fullTexts.length) break;

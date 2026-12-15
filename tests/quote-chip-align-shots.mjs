@@ -179,9 +179,8 @@ const run = async () => {
       window.__renderUserRow('用户消息正文，验证右键范围。');
       return window.__renderHistory([{ type: 'ai', text: '助手回复正文，验证右键范围三点位。' }]);
     });
-    // 🔴 .row.ai 内有隐藏腿 .bubble.ai.nf-main-filtered（高度 0）——必须定位可见腿
-    // .nf-main-original，否则 waitForSelector(:visible) 与几何读取都命中隐藏盒。
-    await page2.waitForSelector('#chat .row.ai .bubble.ai.nf-main-original');
+    // retire-report-block PR B：.row.ai 内只有一枚正文 .bubble.ai（双面/隐藏腿已退役）。
+    await page2.waitForSelector('#chat .row.ai .bubble.ai');
     await page2.waitForTimeout(150);
 
     const geom = await page2.evaluate(() => {
@@ -191,7 +190,7 @@ const run = async () => {
         return { sel, left: r.left, right: r.right, top: r.top, bottom: r.bottom, cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2 };
       };
       return {
-        aiBubble: pick('#chat .row.ai .bubble.ai.nf-main-original'),
+        aiBubble: pick('#chat .row.ai .bubble.ai'),
         userBubble: pick('#chat .row.user .bubble.user:not(.att-bubble)'),
         chat: pick('#chat'),
       };

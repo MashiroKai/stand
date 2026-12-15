@@ -222,7 +222,7 @@ try {
       const chat = await import('/js/chat.js');
       chat.renderUserBubble('first user line for multi select', [], Date.now(), { msgId: 'multi-fixture-user' });
       const persist = await import('/js/persistence.js');
-      persist.restoreFromBackendHistory([{ type: 'ai', text: '<report>second ai line for multi select</report>', isRoot: true }], { scrollToBottom: false, busyTail: false });
+      persist.restoreFromBackendHistory([{ type: 'ai', text: 'second ai line for multi select' }], { scrollToBottom: false, busyTail: false });
     });
     await page.waitForTimeout(400);
     const aiId = await page.evaluate(() => [...document.querySelectorAll('#chat .row.ai')].find(row => row.textContent.includes('second ai line for multi select'))?.dataset.msgId || null);

@@ -156,7 +156,7 @@ try {
         {
           type: 'ai',
           text: [
-            '<report>',
+            '',
             'Bot（assistant）消息回复已解除 `max-width: 80%` 上限，现在可以铺满整个对话框可用宽度，同时保持横向 `min-width: 0` 与 `overflow-x: clip` 保护：',
             '',
             '| 列名 A | 列名 B | 列名 C | 列名 D | 列名 E | 列名 F | 列名 G |',
@@ -166,7 +166,7 @@ try {
             '```js',
             'const veryLongCodeLine = "this_is_a_very_long_unbroken_identifier_for_horizontal_overflow_check_0123456789_abcdefghijklmnopqrstuvwxyz";',
             '```',
-            '</report>',
+            '',
           ].join('\n'),
         },
         {
@@ -177,7 +177,7 @@ try {
         {
           type: 'ai',
           msgId: 'ai-compare',
-          text: '<report>第二条 Bot 回复：选中多条消息时，Ask 悬浮按钮不再固定在气泡旁上下居中，而是根据选区位置在靠近选中消息的上方或安全角落悬浮呈现。</report>',
+          text: '第二条 Bot 回复：选中多条消息时，Ask 悬浮按钮不再固定在气泡旁上下居中，而是根据选区位置在靠近选中消息的上方或安全角落悬浮呈现。',
         },
       ], { scrollToBottom: true, busyTail: false });
       const userRows = [...document.querySelectorAll('#chat .row.user')];

@@ -180,7 +180,6 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
       send = send.fn,
       pinnedAllowedOpenIds = None,
       pinnedCreds = Some(FeishuCredentials.Credential("test-app", "test-secret", "spec")),
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       buildRichAdapter = (_, _, _) =>
         new RichFeishuAdapter(
           rec.uploadImage,
@@ -269,7 +268,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
 
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", textDelta("s1", "<report>here is the card</report>"))
+      _ <- p.onAgentEvent("s1", textDelta("s1", "here is the card"))
       _ <- p.onAgentEvent("s1", toolEnd("s1", cardPayload()))
       _ <- p.onAgentEvent("s1", done("s1"))
       imgs <- rec.images.get
@@ -438,7 +437,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
 
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", textDelta("s1", "<report>failed</report>"))
+      _ <- p.onAgentEvent("s1", textDelta("s1", "failed"))
       _ <- p.onAgentEvent("s1", toolEnd("s1", cardPayload(), isError = true))
       _ <- p.onAgentEvent("s1", done("s1"))
       imgs <- rec.images.get
@@ -461,7 +460,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
 
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", textDelta("s1", s"<report>$raw</report>"))
+      _ <- p.onAgentEvent("s1", textDelta("s1", s"$raw"))
       _ <- p.onAgentEvent("s1", done("s1"))
       calls <- renderer.calls.get
       imgs <- rec.images.get
@@ -488,7 +487,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
 
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", textDelta("s1", "<report>done</report>"))
+      _ <- p.onAgentEvent("s1", textDelta("s1", "done"))
       _ <- p.onAgentEvent("s1", toolEnd("s1", s"file at $odd", Some(Json.obj("path" -> odd.toString.asJson))))
       _ <- p.onAgentEvent("s1", done("s1"))
       imgs <- rec.images.get
@@ -683,7 +682,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
 
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", textDelta("s1", "<report>两张图如下</report>"))
+      _ <- p.onAgentEvent("s1", textDelta("s1", "两张图如下"))
       _ <- p.onAgentEvent("s1", toolEnd("s1", popPayload(item("image", "a.png", a), item("image", "b.png", b))))
       _ <- p.onAgentEvent("s1", done("s1"))
       order <- wire.get
@@ -712,7 +711,7 @@ class FeishuRichMainLinkSpec extends CatsEffectSuite:
 
     for
       _ <- p.rebuildRoutes(ctx)
-      _ <- p.onAgentEvent("s1", textDelta("s1", "<report>正文照发</report>"))
+      _ <- p.onAgentEvent("s1", textDelta("s1", "正文照发"))
       _ <- p.onAgentEvent(
         "s1",
         toolEnd("s1", popPayload(item("image", "a.png", a), item("image", "bad.png", bad), item("image", "c.png", c)))

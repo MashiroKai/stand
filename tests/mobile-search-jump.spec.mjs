@@ -39,8 +39,8 @@ const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message));
 await page.addInitScript(() => {
   localStorage.setItem('nebflow_token', 'smoke-token');
-  // 「主会话只看报告」偏好缺省隐藏非报告 AI 行（nf-hide-main-non-report）——
-  // 与本回归无关的既有过滤；测试里显式打开，保证命中行可见可断言。
+  // 过程行开关缺省关闭（nf-hide-main-process 只隐藏 tool/thinking/bgwait/turn-header；
+  // retire-report-block PR B 后助手文本行始终可见）——显式打开以覆盖默认档。
   localStorage.setItem('nebflow_mainNonReport', '1');
   localStorage.setItem('nebflow_mainBlueMessages', '1');
 });
@@ -69,7 +69,7 @@ await page.routeWebSocket(/\/ws/, (ws) => {
     let msg; try { msg = JSON.parse(raw); } catch { return; }
     if (msg.type === 'getConfig') sendConfig();
     else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
-    else if (msg.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: HISTORY, hasMore: false, offset: HISTORY.length, total: HISTORY.length }));
+    else if (msg.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: HISTORY, hasMore: false, offset: HISTORY.length, total: HISTORY.length, requestId: msg.requestId }));
   });
 });
 
@@ -128,7 +128,7 @@ if (!DESKTOP) {
 }
 check('无页面错误', pageErrors.length === 0, pageErrors.join('; '));
 
-// ── 场景二：「主会话只看报告」开启时，跳转到被隐藏的非报告 AI 行临时揭示 ──
+// ── 场景二：retire-report-block PR B —— 过程行开关关闭档下助手文本行仍原文可见，搜索跳转高亮照常 ──
 {
   const HIDDEN_HISTORY = [
     { type: 'user', text: '用户提问普通消息', timestamp: NOW - 3600000 },
@@ -170,7 +170,7 @@ check('无页面错误', pageErrors.length === 0, pageErrors.join('; '));
       let msg; try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === 'getConfig') sendConfig();
       else if (msg.type === 'getSessions' || msg.type === 'listSessions') sendSessions();
-      else if (msg.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: HIDDEN_HISTORY, hasMore: false, offset: HIDDEN_HISTORY.length, total: HIDDEN_HISTORY.length }));
+      else if (msg.type === 'getHistory') ws.send(JSON.stringify({ type: 'historyPage', sessionId: msg.sessionId, messages: HIDDEN_HISTORY, hasMore: false, offset: HIDDEN_HISTORY.length, total: HIDDEN_HISTORY.length, requestId: msg.requestId }));
     });
   });
 
@@ -185,13 +185,14 @@ check('无页面错误', pageErrors.length === 0, pageErrors.join('; '));
     const rows = [...document.querySelectorAll('#chat .row.ai')];
     const target = rows.find((r) => r.textContent.includes('hidden-target-marker'));
     const other = rows.find((r) => r.textContent.includes('hidden-other-marker'));
+    const vis = el => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0;
     return {
-      hasGlobalHide: document.documentElement.classList.contains('nf-hide-main-non-report'),
-      targetHidden: !!target && getComputedStyle(target).display === 'none',
-      otherHidden: !!other && getComputedStyle(other).display === 'none',
+      hasGlobalHide: document.documentElement.classList.contains('nf-hide-main-process'),
+      targetVisible: vis(target),
+      otherVisible: vis(other),
     };
   });
-  check('只看报告初始态：全局类在位且两非报告 AI 行均隐藏', preHidden.hasGlobalHide && preHidden.targetHidden && preHidden.otherHidden, JSON.stringify(preHidden));
+  check('PR B 过程关档初始态：全局类在位且两助手文本行仍可见（原文直通）', preHidden.hasGlobalHide && preHidden.targetVisible && preHidden.otherVisible, JSON.stringify(preHidden));
 
   if (!DESKTOP) {
     await p2.evaluate(async () => {
@@ -211,7 +212,7 @@ check('无页面错误', pageErrors.length === 0, pageErrors.join('; '));
     return rows.length === 1 && rows[0].textContent.includes('hidden-target-marker');
   }, null, { timeout: 8000 });
   await p2.locator('#search-results .search-result').first().click();
-  await p2.waitForSelector('#chat .row.nf-search-reveal.search-hit-flash', { timeout: 8000 });
+  await p2.waitForSelector('#chat .row.search-hit-flash', { timeout: 8000 });
 
   const postReveal = await p2.evaluate(() => {
     const rows = [...document.querySelectorAll('#chat .row.ai')];
@@ -219,20 +220,20 @@ check('无页面错误', pageErrors.length === 0, pageErrors.join('; '));
     const other = rows.find((r) => r.textContent.includes('hidden-other-marker'));
     const rect = target ? target.getBoundingClientRect() : { width: 0, height: 0 };
     return {
-      hasGlobalHide: document.documentElement.classList.contains('nf-hide-main-non-report'),
+      hasGlobalHide: document.documentElement.classList.contains('nf-hide-main-process'),
       rowCount: rows.length,
       targetCls: target?.className || null,
       targetDisplay: target ? getComputedStyle(target).display : null,
       targetRect: rect,
       otherCls: other?.className || null,
       otherDisplay: other ? getComputedStyle(other).display : null,
-      targetRevealed: !!target && target.classList.contains('nf-search-reveal') && getComputedStyle(target).display !== 'none' && rect.width > 0 && rect.height > 0,
-      otherStillHidden: !!other && !other.classList.contains('nf-search-reveal') && getComputedStyle(other).display === 'none',
+      targetRevealed: !!target && (target.classList.contains('nf-search-reveal') || target.classList.contains('search-hit-flash')) && getComputedStyle(target).display !== 'none' && rect.width > 0 && rect.height > 0,
+      otherStillVisible: !!other && getComputedStyle(other).display !== 'none' && other.getBoundingClientRect().height > 0,
     };
   });
-  check('只看报告跳转：仅目标非报告行临时揭示并有非零几何', postReveal.targetRevealed, JSON.stringify(postReveal));
-  check('只看报告跳转：其余非报告行仍隐藏且全局开关不变', postReveal.hasGlobalHide && postReveal.otherStillHidden, JSON.stringify(postReveal));
-  check('只看报告跳转：无页面错误', p2Errors.length === 0, p2Errors.join('; '));
+  check('PR B 搜索跳转：目标行带揭示高亮并有非零几何', postReveal.targetRevealed, JSON.stringify(postReveal));
+  check('PR B 搜索跳转：其余文本行仍可见且全局开关不变', postReveal.hasGlobalHide && postReveal.otherStillVisible, JSON.stringify(postReveal));
+  check('PR B 搜索跳转：无页面错误', p2Errors.length === 0, p2Errors.join('; '));
   await ctx2.close();
 }
 

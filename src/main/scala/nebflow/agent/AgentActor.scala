@@ -22,34 +22,6 @@ object AgentActor extends AgentCore with AgentSession:
 
   private[agent] val MaxEmptyResponseRetries = 5
 
-  /**
-   * 帧级源头身份戳：`isRoot` = 「本条帧的**说话人**是不是根 Agent 本体」。
-   *
-   * 🔴 2026-12-13 二批（作者实机打回 P0 ①「空 `<report></report>` 仍渲染气泡和 footer」）：
-   * 本函数此前用 `!isTempOrBot` 否掉 **bot 绑定会话**——而根会话在 bot 模式安装里正是
-   * bot-default 的 `sessionId`（`bots/bots.json` 的 `bot-default.sessionId` =
-   * 根会话 id），于是根 Agent 自己每一条回复都被戳成 `isRoot=false`。前端据此判
-   * 「非纪律面」⇒ `<report>` 摘除面整条失效：空块渲染成空白气泡 + 空白 footer
-   * （实机落盘 `/sessions/<根会话>.ui.json` 末条 AI 行逐字为 `"isRoot": false`）。
-   *
-   * 判据收窄为**只排除 temp**：`RootAgentIdentity.isRootAgent`（名 == Nebula 且
-   * depth == 0）本来就是全仓唯一的根身份单点，bot 绑定只是会话壳/项目绑定，不改变
-   * 说话人身份（同一判据在 `AgentSessionExecution` 里也是 `botRecordOpt.isDefined ||
-   * name == Nebula`）。temp 会话按 prompt 面定义恒非根（`isTempSession && !isRootAgent`），
-   * 故仍否掉。`bot` 会话若其 agentDef 不是 Nebula ⇒ `isRootAgent` 自然假，无需外层再否。
-   */
-  private[agent] def stampSourceIdentity(
-    json: Json,
-    agentDef: AgentDef,
-    depth: Int,
-    isTempSession: Boolean = false
-  ): Json =
-    json.asObject match
-      case Some(obj) if !obj.contains("isRoot") =>
-        val isRoot = !isTempSession && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
-        Json.fromJsonObject(obj.add("isRoot", isRoot.asJson))
-      case _ => json
-
   /** Overload-class reasons: provider saturated, backoff can heal it. */
   def isOverloadReason(r: FailoverReason): Boolean =
     r == FailoverReason.Overloaded || r == FailoverReason.RateLimit
@@ -1268,8 +1240,6 @@ object AgentActor extends AgentCore with AgentSession:
         case _ => IO.pure(None)
       ).flatMap { sessionKind =>
         val isTempOrBotSession = sessionKind.exists(k => k == "temp" || k == "bot")
-        // 帧戳只排除 temp（见 stampSourceIdentity 头注：bot 绑定不改变说话人身份）。
-        val isTempSession = sessionKind.contains("temp")
         (if sessionId.exists(resources.protectedExecutions.contains) then IO.unit
          else ctx.self ! AgentCommand.RecoverPersistedQueues) *>
           // 乒乓压缩重启恢复自投（主会话无感上下文压缩一期，2026-10-09 spec §E-7/8）：
@@ -1298,7 +1268,7 @@ object AgentActor extends AgentCore with AgentSession:
                   latestUsage = None,
                   pendingAskUser = None,
                   pendingPermission = None,
-                  wsSend = json => wsSend(stampSourceIdentity(json, agentDef, depth, isTempSession)),
+                  wsSend = json => wsSend(json),
                   readTracker = readTracker,
                   fileHistory = fileHistory,
                   contextWindow = contextWindow,

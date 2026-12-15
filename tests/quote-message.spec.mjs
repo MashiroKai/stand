@@ -1176,8 +1176,8 @@ test.describe('B18 — 右键作用域整体门控（r2）', () => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate(() => window.__renderUserRow('用户消息正文，验证右键范围。'));
     await page.evaluate(() => window.__renderHistory([{ type: 'ai', text: '助手回复正文，验证右键范围四点位。' }]));
-    // 🔴 .row.ai 内有隐藏腿 .bubble.ai.nf-main-filtered（高 0）——几何读取必须用可见腿。
-    const aiSel = '#chat .row.ai .bubble.ai.nf-main-original';
+    // retire-report-block PR B：.row.ai 内只有一枚正文 .bubble.ai（双面/隐藏腿已退役）。
+    const aiSel = '#chat .row.ai .bubble.ai';
     await page.waitForSelector(aiSel);
     const geom = await page.evaluate((sel) => {
       const pick = (s) => {

@@ -68,8 +68,8 @@ async function runLeg(browser, vp, { switchesOn, tag }) {
   }, switchesOn);
   try {
     await bootChat(page, { history });
-    const gateOn = await page.evaluate(() => document.documentElement.classList.contains('nf-hide-main-non-report'));
-    check(`S0${tag}`, switchesOn ? !gateOn : gateOn, `缺省开关⇒nf-hide-main-non-report=${switchesOn ? '不挂' : '挂'}`, gateOn);
+    const gateOn = await page.evaluate(() => document.documentElement.classList.contains('nf-hide-main-process'));
+    check(`S0${tag}`, switchesOn ? !gateOn : gateOn, `缺省开关⇒nf-hide-main-process=${switchesOn ? '不挂' : '挂'}`, gateOn);
 
     // W1：live 单行思考揭示（真实模块入口 thinkingWorklineItem）—— 两态均可见
     //     （关闭态：单行流式是状态行，作者裁定保留显示）

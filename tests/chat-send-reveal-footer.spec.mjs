@@ -14,7 +14,7 @@ const LONG = '这是一段用于撑出聊天滚动条的测试文本，用来验
 const HISTORY = Array.from({ length: 24 }, (_, i) => ({
   type: i % 2 ? 'ai' : 'user',
   text: i % 2
-    ? `<report>第 ${i + 1} 条 AI 历史消息：${LONG}</report>`
+    ? `第 ${i + 1} 条 AI 历史消息：${LONG}`
     : `第 ${i + 1} 条历史消息：${LONG}`,
   timestamp: CLOCK - 3600000 + i * 60000,
 }));
@@ -89,7 +89,7 @@ async function runSuite(browser, { name, width, height, isMobile }) {
   // Scenario A2: AI streaming + done reveals AI footer
   prevRows = m.rows;
   await s.frame({ type: 'thinking', sessionId: SID });
-  await s.frame({ type: 'textDelta', sessionId: SID, delta: '<report>这是场景 A 的 AI 回复内容。</report>' });
+  await s.frame({ type: 'textDelta', sessionId: SID, delta: '这是场景 A 的 AI 回复内容。' });
   await waitFrames(s.page, 100);
   await s.frame({ type: 'textDone', sessionId: SID, model: 'test-model', durationMs: 1200 });
   await s.frame({ type: 'done', sessionId: SID, model: 'test-model' });
@@ -111,7 +111,7 @@ async function runSuite(browser, { name, width, height, isMobile }) {
   const preB2 = await s.page.evaluate(MEASURE);
   check(`${name} B2 pre-scroll 80px`, preB2.tail >= 60 && preB2.tail <= 100, preB2);
   prevRows = preB2.rows;
-  await s.frame({ type: 'textDelta', sessionId: SID, delta: '<report>场景B2：距底 80px 时来新消息应自动跟底并完整露出 footer。</report>' });
+  await s.frame({ type: 'textDelta', sessionId: SID, delta: '场景B2：距底 80px 时来新消息应自动跟底并完整露出 footer。' });
   await waitFrames(s.page, 100);
   await s.frame({ type: 'textDone', sessionId: SID, model: 'test-model', durationMs: 800 });
   await s.frame({ type: 'done', sessionId: SID, model: 'test-model' });
@@ -122,7 +122,7 @@ async function runSuite(browser, { name, width, height, isMobile }) {
   // Scenario B3: Scrolled up 120px (< 200px), incoming AI turn arrives -> follows & reveals footer
   await scrollUpBy(s.page, 120);
   prevRows = m.rows;
-  await s.frame({ type: 'textDelta', sessionId: SID, delta: '<report>场景B3：距底 120px 时来新消息也应稳定露出 footer。</report>' });
+  await s.frame({ type: 'textDelta', sessionId: SID, delta: '场景B3：距底 120px 时来新消息也应稳定露出 footer。' });
   await waitFrames(s.page, 100);
   await s.frame({ type: 'textDone', sessionId: SID, model: 'test-model', durationMs: 600 });
   await s.frame({ type: 'done', sessionId: SID, model: 'test-model' });
@@ -133,7 +133,7 @@ async function runSuite(browser, { name, width, height, isMobile }) {
   // Scenario C: Scrolled up 650px (> 200px), incoming message does NOT hijack viewport
   await scrollUpBy(s.page, 650);
   const preC = await s.page.evaluate(MEASURE);
-  await s.frame({ type: 'textDelta', sessionId: SID, delta: '<report>场景C：用户上翻 650px 看历史，不应强行拉回底部。</report>' });
+  await s.frame({ type: 'textDelta', sessionId: SID, delta: '场景C：用户上翻 650px 看历史，不应强行拉回底部。' });
   await waitFrames(s.page, 100);
   await s.frame({ type: 'textDone', sessionId: SID, model: 'test-model', durationMs: 500 });
   await s.frame({ type: 'done', sessionId: SID, model: 'test-model' });

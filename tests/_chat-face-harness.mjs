@@ -38,7 +38,7 @@ export function historyFixture(n = 8, { lastRole = 'ai' } = {}) {
     out.push({
       type: ai ? 'ai' : 'user',
       text: ai
-        ? `<report>\n第 ${i + 1} 条助手消息：用于撑出可滚消息列并量末条气泡几何。\n</report>`
+        ? `\n第 ${i + 1} 条助手消息：用于撑出可滚消息列并量末条气泡几何。\n`
         : `第 ${i + 1} 条用户消息：收到。`,
       timestamp: now - 600_000 + i * 10_000,
     });
@@ -49,7 +49,7 @@ export function historyFixture(n = 8, { lastRole = 'ai' } = {}) {
       type: lastRole,
       text: lastRole === 'user'
         ? '末条用户消息：本批判定对象。'
-        : '<report>\n末条助手消息：本批判定对象。\n</report>',
+        : '\n末条助手消息：本批判定对象。\n',
       timestamp: now,
     });
   }
@@ -131,7 +131,7 @@ function startWebServer({ agentName, sessionKind } = {}) {
  *
  * `agentName`（2026-12-13 二批 · 真机形态腿；🔴 2026-12-14 真机形态批改缺省）：
  * 会话的 **说话人身份**——`agentName` 与 `ROOT_AGENT_KEY`（`Nebula`）相等的会话就是
- * 根 Agent 会话（bot 绑定也照样是根）：`isRootAgentSession` / `isReportDisciplineFace`
+ * （retire-report-block PR B：纪律面/报告面已退役，仅余会话身份与显示档说明）
  * 的身份分量读它。缺省分两档：
  *   · `sessionKind === 'temp'` ⇒ **真机形态**：会话行**不带** `agentName`（实读
  *     `sessions/_index.json`：temp 行 127 条、带 agentName 的 0 条——真机 temp 的
@@ -152,8 +152,8 @@ function startWebServer({ agentName, sessionKind } = {}) {
  * 缓冲行洗掉（无回帧 = matchHistoryResponse 对账悬着，DOM 停在缓冲渲染面）。
  *
  * `processVisible`（零块角标隐藏档批 2026-12-14 续令 · 过程可见档腿）：boot 前写
- * `nebflow_mainNonReport = '1'`（= 设置「显示过程文本」显式开）⇒ 页面不带
- * `nf-hide-main-non-report` class，零块角标/turn-header/思考行走过程可见档口径。
+ * `nebflow_mainNonReport = '1'`（= 设置「过程行」显式开）⇒ 页面不带
+ * `nf-hide-main-process` class（tool / thinking / bgwait / turn-header 可见档口径）。
  * 需要过程可见档的用例**必须显式传**（作者令：不靠缺省档）；缺省 undefined = 缺省
  * 隐藏档（存量 spec 逐字不变）。
  */

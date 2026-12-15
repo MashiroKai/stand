@@ -81,7 +81,7 @@ class WeixinInboundSeamSpec extends CatsEffectSuite:
   end SeamCtx
 
   private def plugin(): WeixinIlinkBridgePlugin =
-    new WeixinIlinkBridgePlugin(tmpRoot(), pinnedAllowedIlinkUserIds = Some(Nil), rootSessionGate = Some(_ => true))
+    new WeixinIlinkBridgePlugin(tmpRoot(), pinnedAllowedIlinkUserIds = Some(Nil))
 
   /** The route's parse step, lifted into IO (a parse failure IS a test failure). */
   private def parse(body: Json): IO[WeixinIlinkBridgePlugin.Inbound] =

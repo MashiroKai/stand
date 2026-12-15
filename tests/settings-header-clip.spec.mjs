@@ -116,7 +116,7 @@ async function bootApp(page, { mobile, theme }) {
       else if (msg.type === 'getToolResultTtl') ws.send(JSON.stringify({ type: 'toolResultTtl', ttlDays: 7 }));
       else if (msg.type === 'getHistory') {
         const messages = [
-          { type: 'ai', text: '你好！我是你的默认智能体助手。', timestamp: 1700000000001, isRoot: true },
+          { type: 'ai', text: '你好！我是你的默认智能体助手。', timestamp: 1700000000001 },
           {
             type: 'ai',
             text: `___BOT_ONBOARDING_MODEL___${JSON.stringify({ botId: 'bot-default' })}`,

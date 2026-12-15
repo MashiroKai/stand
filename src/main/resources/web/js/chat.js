@@ -23,7 +23,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, extractOutputInner, escapeHtml, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
@@ -80,7 +80,7 @@ import { startWorklineItem, doneWorklineItem, failWorklineItem, thinkingWorkline
 // Root agent DISPLAY name (single read point — rootName.js). Leaf module
 // (state.js only) ⇒ no cycle. Used only on display faces; mechanism keys stay
 // the literal "Nebula".
-import { isRootNamed, isRootAgentSession, isTempSessionRow, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { isRootNamed, rootDisplayName, agentDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 // askuser-dragdrop 实施批（2026-10-19，批 #551）：卡片作用域答复附件面（拖入即传
 // / 粘贴 / 点选；入口判据 = `answerAttachmentsAllowed`——只给开放题，secret/dirPicker/
 // 选择题卡一律静默无入口，作者修正①②）+ 历史卡「已回答 · 附 N 个文件」徽标。
@@ -98,9 +98,8 @@ function worklineLabel(rawLabel) {
 // 五簇实现迁至 ./chat/*.js。以下显式转发保持公共导出面不缩水(全部符号仍可自 ./chat.js 取得,
 // 含动态 import('./chat.js') 解构形态);import 方文件零改动。主体自用符号另行 import。
 import { createMsgFooterBadge, renderDurationBadge } from './chat/durationBadges.js';
-// output 块语法批（作者令 2026-10-31）：<output> 包裹内容 = 用户可见全部——
-// 正常态只渲染块内（框外正文摘除），turn-header 角标展开见 outputTag.js。
-import { applyOutputFace, isReportDisciplineFace, markZeroBlockFace } from './outputTag.js';
+// retire-report-block PR B（design §5）：assistant 文本原文直通——没有 report 面，
+// 没有 dual face，没有零块戳；turn-header 角标只剩过程行折叠（turnGroup.js）。
 import { bindCollapsibleToggle } from './chat/collapsible.js';
 // 输入行为包批（2026-11-02 作者令）：busy↔idle 按钮 chrome = input/composer.js
 // 统一状态机（主会话 setBusy/clearBusy 与 canvas ask 共用同一实现）。
@@ -933,7 +932,6 @@ export function appendAiText(text, mark) {
   // Deltas 仍旧累积进 view.stream.aiText + 节点 _nfText（bgAgentPopup 的 reopen-adopt
   // 读它），增量渲染只是**多了一条逐帧腿**，终态收口渲染点仍唯一在 finishAi()。
   const bubble = view.stream.currentAiBubble;
-  if (mark && typeof mark.isRoot === 'boolean') bubble._nfIsRoot = mark.isRoot;
   bubble._nfText = view.stream.aiText || '';
   // B2 consumption ②: the bubble carries the identity of the frame that last
   // wrote it. `finishAi`/`finishThinking` clear the mark when the segment ends,
@@ -953,23 +951,8 @@ export function appendAiText(text, mark) {
         if (!target.bubble.isConnected) return;
         const stats = _aiStreamStats;
         const t0 = stats ? performance.now() : 0;
-        // Report face is opt-in by POSITIVE source identity (author ruling
-        // 2026-11-20: root-only, unknown identity is never guessed).
-        // 2026-12-13 二批：判据收口到 isReportDisciplineFace 单点（说话人身份优先于
-        // 帧戳与壳类型）——流式腿此前用「壳不是 bot/temp && 戳 true」，与终态腿的判据
-        // 分叉：bot 绑定的根会话（实机主会话）流式期露裸 `<report>` 标签、终态又被判
-        // 非纪律面，正是「标签闪现 + 空白气泡」两连的上游。两腿现在同一判据。
-        // 流式期：root 无 report 块的文本先照常流出（不吞）；仅当出现了标签但尚未配平
-        // （流式中间态）时才隐藏，免得裸标签闪现。终态（finishAi）零块 root 折进角标。
-        const rawStream = target.bubble._nfText || '';
-        const streamFace = isReportDisciplineFace({
-          stamp: target.bubble._nfIsRoot,
-          rootAgentSession: isRootAgentSession(view.sessionId || state.activeSessionId),
-          tempSession: isTempSessionRow(view.sessionId || state.activeSessionId),
-        });
-        const streamInner = streamFace ? extractOutputInner(rawStream) : null;
-        const visible = !streamFace ? rawStream
-          : (streamInner !== null ? streamInner : (/<\/?report>/.test(rawStream) ? '' : rawStream));
+        // retire-report-block PR B（design §5）：流式腿原文直通（没有 report 面）。
+        const visible = target.bubble._nfText || '';
         target.bubble.hidden = !visible;
         renderStreamMarkdown(target.bubble, visible, true,
           imgKeepFor(target.bubble), false, target.mark || null);
@@ -1014,33 +997,10 @@ export function finishAi(durationMs, model) {
     if (askBox) askBox.remove();
     const bubble = activeView.stream.currentAiBubble;
     const firstPaint = !bubble._nfRendered;
-    // report 块可见性批（作者令 2026-11-20）：可见性只作用于**源头身份为 root**
-    // 的那条消息——判据单点 outputTag.isReportDisciplineFace（2026-12-13 二批：
-    // 说话人身份优先于帧戳与壳类型，见该函数头注）。
-    const rootFace = isReportDisciplineFace({
-      stamp: bubble._nfIsRoot,
-      rootAgentSession: isRootAgentSession(activeView.sessionId || state.activeSessionId),
-      tempSession: isTempSessionRow(activeView.sessionId || state.activeSessionId),
-    });
-    if (!rootFace || !applyOutputFace(bubble, activeView.stream.aiText || '')) {
-      // 零块 root（无平衡块）：过程叙述 ⇒ 盖零块戳并**折进角标**（markZeroBlockFace 置
-      // hidden；turn-header 角标展开见原文，turnGroup 读戳）。非 root 逐字不变。
-      bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true, rootFace ? { report: true } : undefined);
-      if (rootFace) markZeroBlockFace(bubble, activeView.stream.aiText || '');
-    }
-    if (activeView.dom.chat.id === 'chat' && !rootFace) {
-      const row = bubble.closest('.row');
-      const inner = extractOutputInner(activeView.stream.aiText || '');
-      if (row) {
-        row.classList.toggle('nf-main-no-report', inner === null);
-        const filtered = document.createElement('div');
-        filtered.className = 'bubble ai nf-main-filtered';
-        if (inner !== null) filtered.innerHTML = renderMarkdownWithMath(inner);
-        bubble.classList.add('nf-main-original');
-        row.appendChild(filtered);
-      }
-    }
-    if (rootFace) renderTakeoverCards(bubble);
+    // retire-report-block PR B（design §5）：终态腿原文直通——渲染正文，收口
+    // takeover 卡；不再有 report 面 / dual face / 零块戳。
+    bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true);
+    renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
     const termText = bubble._nfText;

@@ -100,7 +100,7 @@ const enableMessageStreamRows = (page) => page.evaluate(() => {
     localStorage.setItem('stand_mainNonReport', '1');
   } catch { /* storage unavailable：下面摘类仍然生效 */ }
   // 与 js/sidebar.js#applyMainDisplayPreferences（'1' 分支）逐字同效。
-  document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-non-report');
+  document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-process');
 });
 
 /** 页内几何读数：只读，零假设选择器（缺失即 null，由断言侧判违例）。 */

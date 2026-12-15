@@ -817,9 +817,6 @@ const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 const RE_PRE_TAG = /<pre[^>]*>|<\/pre>/g;
 const RE_TABLE_TAG = /<table(?:\s[^>]*)?>|<\/table>/gi;
 const RE_VOICE_RESTORE = /VOICEBLOCK(\d+)END/g;
-const RE_OUTPUT_RESTORE = /<p>OUTPUTBLOCK(\d+)END<\/p>|OUTPUTBLOCK(\d+)END/g;
-const RE_OUTPUT_PAIR = /<report>([\s\S]*?)<\/report>/g;
-const RE_OUTPUT_ANY_TAG = /<\/?report>/g;
 const KNOWN_HTML_TAGS = new Set(
   'a abbr b blockquote br button code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead tr u ul var script iframe object embed form meta base style link template textarea select option svg math'.split(' ')
 );
@@ -955,23 +952,21 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // 见 _renderMarkdownInternal 的 allowDiagram）。判据单点在管道里，调用点只报
   // 事实（自己是否流式中），不做任何围栏语法判断。
   const stream = !!(opts && opts.stream);
-  // Report face is opt-in: only the chat face for root-owned messages asks
-  // for it. Every other surface keeps its previous literal-tag rendering
-  // (the retired gate defaulted off => tags stayed literal text).
-  const reportFace = !!(opts && opts.report);
+  // retire-report-block PR B（design §5）：`<report>` 面整体退役——管线里没有
+  // report 选项，也没有任何剥标记的代码；legacy 标记由启动迁移一次性清掉。
   // Streaming bypass (mem-diagnosis 20260907 D3): per-frame stream renders
   // re-parse the SAME growing text — every intermediate snapshot used to
   // enter this LRU and evict real entries until the hit rate hit 0. Stream
   // renderers pass { cache:false } and go straight to the parser; only
   // finish*/history renders (stable text) populate the cache.
-  if (opts && opts.cache === false) return _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace);
+  if (opts && opts.cache === false) return _renderMarkdownWithMath(text, parseVoice, safe, stream);
   // 🔴 safe 是 key 的一部分：同一段文本在两条信任档下产物不同，混键会把
   // 「agent 面可信渲染」与「外部消息安全渲染」互相串味（缓存投毒面）。
   // stream 同理（同名文本在流式档下不产图围栏占位，终态档产）——混键会让
   // 图片在流式中途借缓存漏出。
   // `#` 待办引用代次（待办结构化批 2026-11-05）同理：待办清单变了，已缓存 HTML
   // 里的 chip 就可能指向改名/删除前的旧名 ⇒ 代次进键。
-  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${reportFace ? 'R' : 'r'}|${text}`;
+  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${text}`;
   const hit = _mdCache.get(key);
   if (hit !== undefined) {
     _mdCache.delete(key);
@@ -985,7 +980,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // escapeHtml 纯文本（安全、可读、绝不整行消失，也区别于编辑态显源码）。
   let html;
   try {
-    html = _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace);
+    html = _renderMarkdownWithMath(text, parseVoice, safe, stream);
   } catch (e) {
     html = escapeHtml(text);
   }
@@ -996,7 +991,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   return html;
 }
 
-function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
+function _renderMarkdownWithMath(text, parseVoice, safe, stream) {
   if (typeof marked === 'undefined') return escapeHtml(text);
   // safe 档（外部消息面）：渲染器形态不可用 ⇒ **整段回落转义纯文本**（fail
   // closed），绝不落到可信腿上——外部输入不接受「降级但仍可信」。
@@ -1012,60 +1007,6 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
   // 入口）；features.voice:true 解封时提取路径原样回归（零删除惯例）。
   if (parseVoice && !voiceEnabled()) {
     text = text.replace(RE_VOICE, '$1');
-  }
-  // output 块语法批（作者令 2026-10-31 16:13，16:16 修订标签式）：成对
-  // `<report>…</report>` 标签 = 用户可见内容。提取照 voice 块同构（占位符
-  // 先行、marked 后恢复）；平衡闸照 ```human 围栏「整段等闭合」同构——全部
-  // 成对闭合才提取，散标签（流式中间态/手误）转义为字面文本：marked 会把裸
-  // `<report>` 当 HTML 块把后续内容整段吞掉，必须先行掐断。无标签文本零改动
-  // （降级语义：未包裹的旧内容照常全显，不吞历史消息）。
-  // 根因修复（2026-12-08）：此前仅在 `reportFace === true` 时提取/转义 `<report>`，
-  // 导致 Bot / Temp 会话、非 root 消息与增量流式路径把 `<report>` 裸送进 marked，
-  // 触发 CommonMark Type 7 HTML 块吞掉首段至空行前的全部 Markdown（`**加粗**` /
-  // `` `code` `` 裸露源码，空行后的列表却正常渲染），随后又被 sanitizeMarkdownHtml
-  // 剥去 `<report>` 标签。无论是否摘除框外文本（摘除仍由调用方 `applyOutputFace`
-  // 控制），管线本身都必须透明提取成对 `<report>`、转义散标签，绝不让裸标签
-  // 破坏 Markdown 块边界。
-  const outputBlocks = [];
-  if (text.indexOf('<report>') !== -1 || text.indexOf('</report>') !== -1) {
-    // 围栏安全批（作者令：块形态就是为了避开 md 语法冲突，提取器不能反被
-    // 围栏骗了）：扫描/提取都先过 _maskCodeFences 掩码——围栏内的字面标签
-    // 是代码内容，不触发剥离，也吃不到转义（转义会腐蚀围栏体）。与渠道侧
-    // 单一实现源（scala nebflow.social.outbound.OutputBlock）同一条规则。
-    const masked = _maskCodeFences(text);
-    if (_outputTagsBalancedOn(masked)) {
-      // 成对闭合 ⇒ 占位替换只落在围栏外的对上：掩码串上找对、按 1:1 偏移
-      // 回原文 splice（尾→头，偏移保持有效；块序 = 出现序）。
-      const pairs = [];
-      RE_OUTPUT_PAIR.lastIndex = 0;
-      let pm;
-      while ((pm = RE_OUTPUT_PAIR.exec(masked)) !== null) {
-        pairs.push({
-          start: pm.index,
-          end: pm.index + pm[0].length,
-          inner: text.slice(pm.index + 8, pm.index + pm[0].length - 9).trim()
-        });
-      }
-      for (let i = pairs.length - 1; i >= 0; i--) {
-        const p = pairs[i];
-        outputBlocks[i] = p.inner;
-        text = text.slice(0, p.start) + `OUTPUTBLOCK${i}END` + text.slice(p.end);
-      }
-    } else {
-      // 散标签（流式中间态/手误）只在围栏外转义为字面文本：marked 会把裸
-      // `<report>` 当 HTML 块把后续内容整段吞掉，必须先行掐断。
-      const tags = [];
-      RE_OUTPUT_ANY_TAG.lastIndex = 0;
-      let tm;
-      while ((tm = RE_OUTPUT_ANY_TAG.exec(masked)) !== null) {
-        tags.push({ start: tm.index, end: tm.index + tm[0].length, tag: tm[0] });
-      }
-      for (let i = tags.length - 1; i >= 0; i--) {
-        const s = tags[i];
-        text =
-          text.slice(0, s.start) + (s.tag === '<report>' ? '&lt;report&gt;' : '&lt;/report&gt;') + text.slice(s.end);
-      }
-    }
   }
   // 防御其他未知自定义标签独占一行触发 CommonMark Type 7 HTML 块：
   // 非白名单 HTML/Math/SVG 标签且不在围栏内 ⇒ 转义尖括号，避免吞掉空行前段落的 Markdown。
@@ -1090,55 +1031,17 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream, reportFace) {
       voiceBlocks.push(content.trim());
       return `VOICEBLOCK${voiceBlocks.length - 1}END`;
     });
-    return _renderMarkdownInternal(vp, voiceBlocks, false, outputBlocks, msgTokens, safe, safeRenderer, !stream);
+    return _renderMarkdownInternal(vp, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream);
   }
-  return _renderMarkdownInternal(text, voiceBlocks, false, outputBlocks, msgTokens, safe, safeRenderer, !stream);
-}
-
-// ── <report> user-visible block (output 块语法批 2026-10-31) ────────────────
-// 设计稿：docs/design/20261030_human-readable-presentation.zh-CN.md §11。
-// 单管线透明面：标签不现形、内容照 markdown 渲染——canvas md viewer / wiki
-// docs / flow 卡 / report 卡四面经此 pass 读得了 output 文档；聊天气泡面的
-// 「只显块内容 + 角标展开」摘除语义在 chat.js/outputTag.js（不在管线内做，
-// 那里需要源文本级的摘除与原文回填）。
-//
-/** Source-level gate: true only when the text has ≥1 `<report>...</report>` pair
- *  AND every tag is properly paired in order (no stray close, no nesting). The
- *  fast indexOf pre-check keeps the per-frame streaming hot path at one cheap
- *  scan for the overwhelmingly common no-tag case (same shape as
- *  _humanFencesBalanced). 围栏安全：扫描前先过 _maskCodeFences——围栏内的字面
- *  标签是内容不是结构。 */
-function _outputTagsBalanced(text) {
-  return _outputTagsBalancedOn(_maskCodeFences(text));
-}
-
-/** The balance walk on an ALREADY-masked text (fence regions are NUL runs, so
- *  their literal tags are invisible to the scan). */
-function _outputTagsBalancedOn(masked) {
-  if (masked.indexOf('<report>') === -1) return false;
-  let open = false;
-  let saw = false;
-  const re = /<\/?report>/g;
-  let m;
-  while ((m = re.exec(masked)) !== null) {
-    if (m[0] === '<report>') {
-      if (open) return false; // nesting = not the agreed shape
-      open = true;
-      saw = true;
-    } else {
-      if (!open) return false; // stray close
-      open = false;
-    }
-  }
-  return saw && !open;
+  return _renderMarkdownInternal(text, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream);
 }
 
 /** 同长掩码：``` 围栏区逐字符替换为 NUL（换行保留 ⇒ 偏移与原文 1:1）。围栏
  *  安全批（作者令原文：块形态当初就是为了避开 md 语法冲突，提取器不能反被
  *  围栏骗了）：围栏内字面 <report> 是内容不是结构。开栏 = trim 后以 ```
  *  开头的行；关栏 = trim 后仅 ≥3 个反引号的行（CommonMark；同 ```human 闸的
- *  读法）；未闭合围栏跑到底。与渠道侧单一实现源（scala
- *  nebflow.social.outbound.OutputBlock.maskFences）同一条规则。 */
+ *  读法）；未闭合围栏跑到底。同一条规则（原记于
+ *  已删除的 OutputBlock.maskFences / retire-report-block PR B 的迁移里）。 */
 function _maskCodeFences(text) {
   const lines = text.split('\n');
   let fence = 0;
@@ -1159,24 +1062,6 @@ function _maskCodeFences(text) {
     }
   }
   return lines.join('\n');
-}
-
-/** Shared inner-content joiner: every balanced pair's body, blank-line joined —
- *  the chat face (outputTag.js) renders this as the whole visible message.
- *  围栏安全：对掩码串找对、按偏移回原文切片（围栏内的字面标签永不入块）。
- *  report 块可见性批（2026-11-20）：总闸 `outputBlock.enabled` 已退役，本提取器
- *  不再读任何开关——调用面（outputTag.hasOutputBlock / applyOutputFace /
- *  defer-output 标记）由**发射会话身份**决定是否呼它，非 root 面根本不进来。 */
-export function extractOutputInner(text) {
-  const masked = _maskCodeFences(text);
-  if (!_outputTagsBalancedOn(masked)) return null;
-  const parts = [];
-  RE_OUTPUT_PAIR.lastIndex = 0;
-  let m;
-  while ((m = RE_OUTPUT_PAIR.exec(masked)) !== null) {
-    parts.push(text.slice(m.index + 8, m.index + m[0].length - 9).trim());
-  }
-  return parts.length ? parts.join('\n\n') : null;
 }
 
 // ── ```human filter fence (human-face batch 2026-10-30) ────────────────────
@@ -1285,7 +1170,7 @@ function _transformHumanFace(html, humanStream) {
     if (p.kind === 'card') {
       // Inner render with noHuman=true: a nested ```human fence inside a card
       // stays a plain code block (no unbounded recursion).
-      const inner = _renderMarkdownInternal(_decodeHumanEntities(p.code), [], true, undefined, [], false, null, humanStream);
+      const inner = _renderMarkdownInternal(_decodeHumanEntities(p.code), [], true, [], false, null, humanStream);
       result += '<div class="nf-human-card">' + inner + '</div>';
     } else {
       const text = p.html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
@@ -1404,7 +1289,7 @@ function _copyBlockButtonHtml(extraClass = '') {
   return '<button class="' + cls + '" type="button" title="' + label + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + label + '</span></button>';
 }
 
-function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks, msgTokens, safe, safeRenderer, allowDiagram) {
+function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, safe, safeRenderer, allowDiagram) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
   // human-face batch (2026-10-30): the ```human filter fence renders ONLY when
@@ -1528,19 +1413,6 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, outputBlocks,
     tableDepth += 1;
     return open;
   });
-  // Restore output blocks (output 块语法批 2026-10-31): each pair's body is
-  // rendered by a NESTED internal pass (own math/mermaid/<pre>-wrap handling),
-  // so the restore runs AFTER the outer <pre> copy-button pass — restoring
-  // earlier would double-wrap the inner code blocks. Tags stay invisible
-  // (transparent face); the chat removal/expand semantics live in outputTag.js.
-  if (outputBlocks && outputBlocks.length) {
-    html = html.replace(RE_OUTPUT_RESTORE, (m, pIdx, idx) => {
-      const inner = outputBlocks[parseInt(pIdx ?? idx, 10)] || '';
-      // 信任档随嵌套下传（safe + 硬化渲染器）：output 块的内容同样来自外部
-      // 消息面，不能靠「嵌套一层」逃出白名单。
-      return '<div class="nf-output">' + _renderMarkdownInternal(inner, [], true, undefined, [], safe, safeRenderer) + '</div>';
-    });
-  }
   // Restore math blocks as KaTeX
   // rich-render 批（2026-11-05 作者令 08:53）：KaTeX 从「开屏就装」改为**按需
   // 装载**（index.html 不再挂 275KB 的 defer script）。katex 缺席时这里产出
@@ -3780,9 +3652,8 @@ export function createMsgCopyButton(text) {
     }
     clearTimeout(_activeCopyTimeout);
     try {
-      const row = btn.closest('#chat > .row.ai');
-      const filtered = row && document.documentElement.classList.contains('nf-hide-main-non-report');
-      await navigator.clipboard.writeText(filtered ? (extractOutputInner(text) || '').trim() : text);
+      // retire-report-block PR B：复制按钮永远复制原文（dual face 已删）。
+      await navigator.clipboard.writeText(text);
       btn.innerHTML = CHECK_SVG;
       btn.classList.add('copied');
       _activeCopyBtn = btn;
@@ -3941,7 +3812,7 @@ if (typeof window !== 'undefined') {
     const warmMd = () => {
       try {
         if (typeof marked !== 'undefined') {
-          renderMarkdownWithMath('### 预热 ok\n\n- 要点 **b** `c`\n\n```js\nfunction f(x) { return x; }\n```', true, { report: false });
+          renderMarkdownWithMath('### 预热 ok\n\n- 要点 **b** `c`\n\n```js\nfunction f(x) { return x; }\n```', true);
         } else if (++warmTries < 100) {
           scheduleWarm(warmMd, 50);
         }

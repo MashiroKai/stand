@@ -29,17 +29,13 @@ try {
   for (const [name, text] of Object.entries(samples)) {
     prompt = text;
     if (surface === 'agent') await page.evaluate(async () => (await import('/js/agentManager.js')).openAgentDetail('spider-test'));
-    else if (surface === 'report') await page.evaluate(async text => {
-      const {applyReplayFace} = await import('/js/outputTag.js');
-      const box = document.createElement('div'); box.id = 'matrix-result'; document.body.append(box);
-      applyReplayFace(box, `<report>${text}</report>`, {root:true, streaming:false, cache:false});
-    }, text);
     else if (surface === 'archive') await page.evaluate(async () => { const host = document.createElement('div'); host.className = 'flowmap-view-body'; document.body.append(host); (await import('/js/flowMapArchive.js')).openDetailForMember(host, 'matrix', {id:'matrix-node', status:'completed', hasResult:true}); });
     else if (['social', 'group', 'device'].includes(surface)) await page.evaluate(async ({text, surface}) => { const host = document.createElement('div'); host.id = 'matrix-result'; document.body.append(host); const kind = surface === 'social' ? 'direct' : surface; const conv = {conversationId:'c1', kind, friend:{userId:'u-f',name:'Friend'}, deviceId:'d1', members:[{userId:'u-f',name:'Friend'}]}; host.append((await import('/js/messages.js')).bubbleEl({id:'m1', senderId:'u-f', body:text, createdAt:1, attachments:[]},conv)); }, {text, surface});
     else if (surface === 'todo') await page.evaluate(async text => { const {todoStore} = await import('/js/todoStore.js'); todoStore.__seed({tagList:[], itemList:[{id:'i1',name:'Fixture',detail:text,priority:0}]}); const section = document.createElement('div'); section.className = 'mobile-page'; const body = document.createElement('div'); section.append(body); document.body.append(section); (await import('/js/mobile/todoAppleFace.js')).mountTodoAppleInto('todo-quick-decision',body,{push(){},pop(){}}); }, text);
     else if (surface === 'ask') await page.evaluate(async text => { const s={sid:'matrix-ask',msgs:[{role:'assistant',text}],busy:false}; const d=(await import('/js/askDialog.js')).createAskDialog({tt:zh=>zh,placeholder:'Ask',panelClass:'ask-dock',activeSession:()=>s}); document.body.append(d.panel); d.panel.classList.remove('closed'); d.isOpen=()=>true; d.render(); }, text);
     else throw Error(`unsupported surface: ${surface}`);
     const pane = page.locator(surface === 'agent' ? '#agent-detail-prompt-render' : surface === 'archive' ? '.fm-detail-result' : surface === 'todo' ? '.ta-qd-content' : surface === 'ask' ? '.ask-dock .ai' : '#matrix-result');
+    // retire-report-block PR B：report 展示面已退役（outputTag.js 删除），surface 仅余下方各腿。
     // 终态判据：loaded 或 empty 任一即视为本轮完成。empty 是净化后的诚实终态
     // （例：xssScript 样本的 script 载荷被 mdSanitize 删掉 ⇒ 结果区判空），不是未收敛。
     if (surface === 'archive') await page.waitForFunction(() => ['loaded','empty'].includes(document.querySelector('.fm-detail-result')?.dataset.fmResultState));

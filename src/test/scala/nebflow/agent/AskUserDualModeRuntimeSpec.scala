@@ -319,16 +319,17 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
 
   /** 从 LLM 请求里取最后一次 tool_result 文本（工具返回值 = 模型的可见反馈）。 */
   private def lastToolResults(reqs: List[LlmRequest]): List[String] =
-    reqs.lastOption.toList.flatMap { r =>
-      r.messages.reverse
-        .collectFirst {
+    reqs.reverseIterator
+      .flatMap { r =>
+        r.messages.reverse.collectFirst {
           case m if m.role == nebflow.shared.MessageRole.User =>
             m.content.toOption.toList.flatMap(_.collect { case t: nebflow.shared.ContentBlock.ToolResult =>
               t.content
             })
-        }
-        .getOrElse(Nil)
-    }
+        }.toList
+      }
+      .find(_.nonEmpty)
+      .getOrElse(Nil)
 
   private def statusOf(resources: SharedResources, sid: String): IO[AgentStatus] =
     resources.agentRegistry.get.map(_(sid).status)

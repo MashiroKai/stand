@@ -2,7 +2,7 @@
 //
 // 覆盖：Temp / Bot / 好友 / 群聊 / 设备 会话行。
 // 断言：
-//   1. 所有预览文本不含 `{{msg:` / `{{delegate:` / `{{takeover:` / `**` / `<report>` / `<span` / `引用未能解析` 等裸语法。
+//   1. 所有预览文本不含 `{{msg:` / `{{delegate:` / `{{takeover:` / `**` / `` / `<span` / `引用未能解析` 等裸语法。
 //   2. 390px 手机端零横向溢出（scrollWidth <= clientWidth + 1）。
 //   3. 支持输出亮/暗双端实拍截图到 PREVIEW_SHOTS_DIR。
 
@@ -39,7 +39,7 @@ const FRIEND1 = { userId: 'u-1', neblinkId: 'f1', name: 'Alice', avatarUrl: '', 
 const BOT_UNRESOLVED_PREVIEW =
   '[引用未能解析：{{msg:4127caaf-000004 收工令}}] 原因：格式残缺——牌面核心格式不符：须 `msg:` + 8 位小写十六进制会话短码 + `-` + 6 位序号（可选 `|短名`，短名 1-40 字、禁花括号/竖线/换行）。请让发送方按「双花括号 + msg:sid8-seq6」重写。 收工。';
 const TEMP_REPORT_PREVIEW =
-  '<details><summary>思考</summary>内部推理</details><report><span style="color:red">最终结论</span>：**全部通过** [文档](https://example.com) 🎉</report>';
+  '<details><summary>思考</summary>内部推理</details><span style="color:red">最终结论</span>：**全部通过** [文档](https://example.com) 🎉';
 const FRIEND_DELEGATE_MSG =
   '[引用 · 收工令 · 来自 作者 · 2026-12-09 22:26 · 共 3 字]\n先到这\n[引用结束 · 4127caaf-000004 · 共 3 字]\n已派发 {{delegate:del-123|任务一}} 请查收';
 const GROUP_FENCE_MSG =
@@ -107,7 +107,7 @@ const API_STUBS = {
   '/api/bots': { body: { bots: [BOT] } },
 };
 
-const FORBIDDEN_PATTERNS = ['{{msg:', '{{delegate:', '{{takeover:', '**', '<report>', '<span', '引用未能解析', '```'];
+const FORBIDDEN_PATTERNS = ['{{msg:', '{{delegate:', '{{takeover:', '**', '', '<span', '引用未能解析', '```'];
 
 async function inspectList(page) {
   return page.evaluate(() => {
