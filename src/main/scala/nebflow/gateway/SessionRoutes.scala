@@ -238,10 +238,17 @@ private[gateway] object SessionRoutes:
       case req @ POST -> Root / "sessions" =>
         withAuth(req) {
           req.as[Json].flatMap { body =>
-            val name = body.hcursor.downField("name").as[String].getOrElse("New Session")
             val agentName = body.hcursor.downField("agentName").as[Option[String]].getOrElse(None)
             val folderId = body.hcursor.downField("folderId").as[Option[String]].getOrElse(None)
             val sessionKind = body.hcursor.downField("sessionKind").as[Option[String]].getOrElse(None)
+            // bound-temp-session standard §2: optional bound object for a temp session.
+            val boundTarget =
+              body.hcursor.downField("boundTarget").as[Option[nebflow.shared.BoundTarget]].toOption.flatten
+            val rawName = body.hcursor.downField("name").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+            // Naming (§3): a bound session without an explicit name gets `<verb> · <name>`.
+            val name = rawName.getOrElse(
+              boundTarget.map(_.displaySessionName).getOrElse("New Session")
+            )
             // 宠物形象 B1：可选**目标 Bot**。归属仍走 `SessionMeta.botId` 这一条既有
             // 语义（写腿 = promoteToBotSession），不新造归属；`sessionKind` 原样保留
             // ⇒ `{"sessionKind":"temp","botId":"x"}` 得到 kind=temp + botId=x。
@@ -255,7 +262,8 @@ private[gateway] object SessionRoutes:
               name,
               agentName = agentName,
               folderId = folderId,
-              sessionKind = sessionKind
+              sessionKind = sessionKind,
+              boundTarget = boundTarget
             )
             targetBotId match
               case None => createSessionIO.flatMap(meta => Ok(meta.asJson))

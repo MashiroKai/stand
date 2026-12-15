@@ -135,11 +135,11 @@ class BotSubagentModelScopeSpec extends CatsEffectSuite:
     )
 
   private def botWithOldRef(name: String): IO[BotRecord] =
-    for {
+    for
       store <- IO.pure(BotStore.default)
       bot <- store.create(name = name).map(_.toOption.get)
       updated <- store.update(bot.id, subagentModelRef = Some(Some(OldRef))).map(_.toOption.get)
-    } yield updated
+    yield updated
 
   private def putBot(botId: String, body: Json): IO[Response[IO]] =
     routes.run(
@@ -151,7 +151,7 @@ class BotSubagentModelScopeSpec extends CatsEffectSuite:
 
   test("仅新派发：在跑（Processing ∪ Frozen）子智能体会话钉在旧模型上，Idle / 他 Bot / 已有 override 不动") {
     val store = BotStore.default
-    for {
+    for
       bot <- botWithOldRef("ScopeBot")
       other <- botWithOldRef("OtherBot")
       priorOverride <- new ProviderRegistry(configRef, NullBackend).getCandidateForRef(NewRef).map(_.get)
@@ -182,7 +182,7 @@ class BotSubagentModelScopeSpec extends CatsEffectSuite:
       overrides2 <- overridesRef.get
       // ⑤ 数量口径 = Processing ∪ Frozen（Idle / 他 Bot / temp 槽不计）。
       slotCount <- resources.runningSlotCount("subagent")
-    } yield {
+    yield
       assertEquals(resp.status, Status.Ok)
       assertEquals(body.hcursor.downField("bot").downField("subagentModelRef").as[String], Right(NewRef))
       assertEquals(refreshed.flatMap(_.subagentModelRef), Some(NewRef))
@@ -202,12 +202,11 @@ class BotSubagentModelScopeSpec extends CatsEffectSuite:
       // ⑤ 数量口径 = Processing ∪ Frozen（跨 Bot 计数，Idle / temp 槽不计）：run-1 +
       //    frozen-1 + otherbot + overridden = 4。
       assertEquals(slotCount, 4, "subagent 槽在跑数应含 Frozen，且排除 Idle / temp 槽")
-    }
   }
 
   test("同时切换在跑任务：零钉值，Bot 记录照常更新（下一请求自然读到新值）") {
     val store = BotStore.default
-    for {
+    for
       bot <- botWithOldRef("ScopeBot")
       _ <- agentRegistryRef.update(
         _ + ("subagent-run-1" -> record("subagent-run-1", Some(bot.id), AgentStatus.Processing))
@@ -219,32 +218,30 @@ class BotSubagentModelScopeSpec extends CatsEffectSuite:
       body <- resp.as[Json]
       overrides <- overridesRef.get
       refreshed <- store.get(bot.id)
-    } yield {
+    yield
       assertEquals(resp.status, Status.Ok)
       assertEquals(body.hcursor.downField("pinnedRunningCount").as[Int], Right(0))
       assertEquals(overrides, Map.empty[String, ModelCandidate])
       assertEquals(refreshed.flatMap(_.subagentModelRef), Some(NewRef))
-    }
   }
 
   test("非法 subagentModelScope ⇒ 400，Bot 记录不变") {
     val store = BotStore.default
-    for {
+    for
       bot <- botWithOldRef("ScopeBot")
       resp <- putBot(
         bot.id,
         Json.obj("subagentModelRef" -> NewRef.asJson, "subagentModelScope" -> "bogus".asJson)
       )
       refreshed <- store.get(bot.id)
-    } yield {
+    yield
       assertEquals(resp.status, Status.BadRequest)
       assertEquals(refreshed.flatMap(_.subagentModelRef), Some(OldRef))
-    }
   }
 
   test("字段缺席（旧客户端）⇒ 零钉值，沿用既有语义") {
     val store = BotStore.default
-    for {
+    for
       bot <- botWithOldRef("ScopeBot")
       _ <- agentRegistryRef.update(
         _ + ("subagent-run-1" -> record("subagent-run-1", Some(bot.id), AgentStatus.Processing))
@@ -252,9 +249,8 @@ class BotSubagentModelScopeSpec extends CatsEffectSuite:
       resp <- putBot(bot.id, Json.obj("subagentModelRef" -> NewRef.asJson))
       body <- resp.as[Json]
       overrides <- overridesRef.get
-    } yield {
+    yield
       assertEquals(resp.status, Status.Ok)
       assertEquals(body.hcursor.downField("pinnedRunningCount").as[Int], Right(0))
       assertEquals(overrides, Map.empty[String, ModelCandidate])
-    }
   }

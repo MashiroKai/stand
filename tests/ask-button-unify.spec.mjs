@@ -119,6 +119,8 @@ async function boot(browserType, mobile) {
   const viewport = mobile ? { width: 390, height: 812 } : { width: 1600, height: 1000 };
   const ctx = await browser.newContext({ viewport, colorScheme: 'dark', hasTouch: !!mobile, deviceScaleFactor: 2, locale: 'zh-CN' });
   await ctx.addInitScript(() => {
+    // 旧问答面板验收：显式关掉 canvas-ask-temp-session 入口开关（默认 ON）。
+    window.__NF_ASK_BOUND_TEMP__ = false;
     localStorage.setItem('nebflow_token', 't'); localStorage.setItem('neblink_token', 't');
     localStorage.setItem('nebflow_locale', 'zh-CN'); localStorage.setItem('neblink_locale', 'zh-CN');
     localStorage.setItem('stand_sw', '0');
