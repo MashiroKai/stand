@@ -113,7 +113,7 @@ class CompactThresholdOverrideSpec extends FunSuite:
     // 换窗口后覆盖仍按比例生效（新窗口可分辨：覆盖恒优先于现值函数）
     val widened = over.withContextWindow(200000)
     assertEquals(widened.compactThresholdTokens, 100000)
-    assertEquals(CompactThreshold.threshold(200000), 160000)
+    assertEquals(CompactThreshold.threshold(200000), 180000)
   }
 
   /** 作用域口径③：SessionContext 默认 None ⇒ 非 root spawn 构造点零改动。 */

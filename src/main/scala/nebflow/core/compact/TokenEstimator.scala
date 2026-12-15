@@ -14,8 +14,60 @@ import nebflow.shared.{ContentBlock, Message}
  */
 object TokenEstimator:
 
-  private val ImageTokenEstimate = 1500
   private val CharsPerToken = 4
+
+  /**
+   * Image token pricing (author ruling 2026-12-16 00:42 — the old fixed 1500
+   * tokens/image underestimated a 9-image / 1.33 MB session at 13.5k tokens
+   * while the real request was 2.2 MB and overflowed the upstream window).
+   *
+   * Conservative per-image estimate = max of three documented lower bounds:
+   *   1. [[ImageBaseTokens]] = 85 — the OpenAI vision low-detail base cost
+   *      (docs: "low detail 85 tokens per image").
+   *   2. pixel cost = ceil(width × height / [[ImagePixelsPerToken]]) with
+   *      divisor 750 (Anthropic vision docs: tokens ≈ width×height/750).
+   *      Dimensions are read header-only via ImageIO (no full decode); an
+   *      undecodable image contributes 0 to this term.
+   *   3. transport cost = ceil(encodedBytes / 3) — the base64 data URI is
+   *      4/3× the raw bytes, and at the [[CharsPerToken]] (4 chars/token)
+   *      baseline used for text this is rawBytes/3 tokens. This is the
+   *      conservative bound for providers/paths that tokenize the data URI
+   *      rather than vision-tokenizing the decoded image (the UTSC/qwen
+   *      overflow case: 1.33 MB raw → ~443k transport tokens).
+   *
+   * Taking the max means a missing usage report errs toward EARLY compaction
+   * (author requirement: 宁可早压缩), never toward silently skipping it.
+   */
+  private val ImageBaseTokens = 85
+  private val ImagePixelsPerToken = 750L
+
+  /** Conservative token estimate for one image block (data = base64 payload). */
+  def estimateImageTokens(dataB64: String, mediaType: String = ""): Int =
+    val b64Chars = if dataB64 == null then 0 else dataB64.length
+    val rawBytes = (b64Chars.toLong * 3L) / 4L
+    val transportTokens = ((rawBytes + 2L) / 3L).max(if b64Chars > 0 then 1L else 0L).toInt
+    var pixelTokens = 0
+    if b64Chars > 0 then
+      try
+        val bytes = java.util.Base64.getDecoder.decode(dataB64)
+        val iis = javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))
+        if iis != null then
+          try
+            val readers = javax.imageio.ImageIO.getImageReaders(iis)
+            if readers.hasNext then
+              val reader = readers.next()
+              try
+                reader.setInput(iis, true, true)
+                val w = reader.getWidth(0)
+                val h = reader.getHeight(0)
+                if w > 0 && h > 0 then
+                  pixelTokens = ((w.toLong * h.toLong + ImagePixelsPerToken - 1L) / ImagePixelsPerToken).toInt
+              finally reader.dispose()
+          finally iis.close()
+      catch case _: Exception => ()
+    end if
+    math.max(ImageBaseTokens, math.max(pixelTokens, transportTokens))
+  end estimateImageTokens
 
   /** Code-point ranges of non-Latin scripts that take ~1 token/char. */
   private def isDenseChar(cp: Int): Boolean =
@@ -46,7 +98,7 @@ object TokenEstimator:
   end estimateWeightedChars
 
   def estimate(messages: List[Message]): Int =
-    val (textChars, imageCount) = messages.foldLeft((0, 0)) { case ((tc, ic), msg) =>
+    val (textChars, imageTokens) = messages.foldLeft((0, 0)) { case ((tc, ic), msg) =>
       msg.content match
         case Left(text) => (tc + estimateWeightedChars(text), ic)
         case Right(blocks) =>
@@ -54,11 +106,11 @@ object TokenEstimator:
             case ((t, i), ContentBlock.Text(text)) => (t + estimateWeightedChars(text), i)
             case ((t, i), ContentBlock.ToolUse(_, _, input, _)) => (t + estimateWeightedChars(input.toString), i)
             case ((t, i), ContentBlock.ToolResult(_, content, _)) => (t + estimateWeightedChars(content), i)
-            case ((t, i), ContentBlock.Image(_, _)) => (t, i + 1) // 每张图按固定 token 计
+            case ((t, i), ContentBlock.Image(data, mediaType)) => (t, i + estimateImageTokens(data, mediaType))
             case ((t, i), ContentBlock.Thinking(t2, _)) => (t + estimateWeightedChars(t2), i)
           }
     }
-    (textChars / CharsPerToken) + (imageCount * ImageTokenEstimate)
+    (textChars / CharsPerToken) + imageTokens
   end estimate
 
 end TokenEstimator

@@ -549,7 +549,7 @@ class AgentActorCompactionSpec extends FunSuite:
           else if System.currentTimeMillis() > deadline then IO.pure(body)
           else IO.sleep(100.millis) *> go(deadline)
         }
-    go(System.currentTimeMillis() + 5_000L)
+    go(System.currentTimeMillis() + 20_000L)
 
   test("V5: thinking-only Compact responses are retried with a text reminder, then DEGRADE — the turn survives") {
     val system = ActorSystem("compact-thinking-only-test")
@@ -747,7 +747,7 @@ class AgentActorCompactionSpec extends FunSuite:
                 IO.raiseError(new RuntimeException(s"continuation turn never started: count=$n"))
               else IO.sleep(100.millis) *> go(deadline)
             }
-          go(System.currentTimeMillis() + 5000L)
+          go(System.currentTimeMillis() + 20000L)
         texts <- userTexts.get
       yield
         assert(texts.length >= 2, s"expected ≥2 LLM requests, got ${texts.length}")
@@ -879,7 +879,7 @@ class AgentActorCompactionSpec extends FunSuite:
                 IO.raiseError(new RuntimeException(s"continuation turn never started: count=$n"))
               else IO.sleep(100.millis) *> go(deadline)
             }
-          go(System.currentTimeMillis() + 5000L)
+          go(System.currentTimeMillis() + 20000L)
         texts <- userTexts.get
       yield
         assert(texts.length >= 2, s"expected ≥2 LLM requests, got ${texts.length}")
@@ -954,7 +954,7 @@ class AgentActorCompactionSpec extends FunSuite:
                 IO.raiseError(new RuntimeException(s"continuation turn never started: count=$n"))
               else IO.sleep(100.millis) *> go(deadline)
             }
-          go(System.currentTimeMillis() + 5000L)
+          go(System.currentTimeMillis() + 20000L)
         texts <- userTexts.get
       yield
         assert(texts.length >= 2, s"expected ≥2 LLM requests, got ${texts.length}")

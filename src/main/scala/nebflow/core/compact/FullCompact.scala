@@ -231,7 +231,11 @@ object FullCompact:
    *
    * 纯函数（无 IO / 无 provider 依赖），spec 直接钉字节面。
    */
-  def degradedSummary(messages: List[Message], budgetChars: Int = DegradedSummaryBudgetChars): String =
+  def degradedSummary(
+    messages: List[Message],
+    budgetChars: Int = DegradedSummaryBudgetChars,
+    reason: String = "thinking-only response"
+  ): String =
     val conversation = dropTrailingCompactReminder(messages)
 
     def clip(text: String, limit: Int): String =
@@ -250,7 +254,7 @@ object FullCompact:
 
     val head =
       "<summary>\n" +
-        "[DEGRADED SUMMARY] The compaction model returned no summary TEXT (thinking-only response) — " +
+        s"[DEGRADED SUMMARY] The compaction model returned no summary TEXT ($reason) — " +
         "this summary was built mechanically from the transcript tail, no model involvement. " +
         s"${conversation.size} messages were compressed; detail is lost here, the verbatim tail rounds below " +
         "are the authoritative recent context.\n\n" +

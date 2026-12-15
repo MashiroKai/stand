@@ -284,7 +284,22 @@ private[agent] object AgentProcessing:
           // Fallback.isWaitingRetryableExhaustion（网络不可达 + 5xx 两面的并集）。
           val isStreamDrop = Fallback.isStreamReadDrop(error)
           val networkWaitable = !isStreamDrop && !state.isFlowNode && Fallback.isWaitingRetryableExhaustion(error)
-          if isStreamDrop && state.streamDropRetries < StreamDropRetryMax then
+          // Compaction ladder entry (author ruling 2026-12-16 00:32/00:40):
+          // context-overflow 400 (e.g. litellm.ContextWindowExceededError) or a
+          // LLM failure while a compact turn is in flight must NOT fail the turn
+          // — compact / advance the ladder (L1 slim → L2 emergencyClean → L3).
+          if ContextOverflow.isError(error) || state.pendingCompaction.isDefined then
+            AgentCompactionHandlers.handleCompactionLlmFailure(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              cleanedState,
+              replyTo,
+              error,
+              (ad, r, d, p, s) => processing(ad, r, d, p, s)
+            )
+          else if isStreamDrop && state.streamDropRetries < StreamDropRetryMax then
             val retryState = state.withStreamDropRetries(state.streamDropRetries + 1)
             val delayMs = effectiveStreamDropBackoffMs(retryState.streamDropRetries)
             val resetFrame = AgentStreamEvent
@@ -1808,53 +1823,8 @@ private[agent] object AgentProcessing:
                 end for
               end if
             case Left(err) =>
-              logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "compaction-failed", s"err=$err")
-              val now = System.currentTimeMillis()
-              // P1（2026-12-12）：失败轮先摘掉压缩轮临时输入（摘要 reminder）再继续——
-              // checkpoint 里留下的必须是可续跑的历史，不是「请给我摘要」这句指令。
-              val failedState = dropCompactionScratch(state)
-                .withPendingCompaction(None)
-                .withCompactionFailures(state.compactionFailures + 1)
-                .withLastCompactionFailureAt(now)
-                .withCompactionTextRetries(0)
-              val baseIO: IO[Unit] = for
-                _ <- ctx.forkTurn(
-                  emitStreamIO(
-                    state.wsSend,
-                    AgentStreamEvent.CompactFailed(
-                      err,
-                      state.compactionFailures + 1,
-                      CompactConfig().circuitBreakerMax
-                    ),
-                    isSubagent = depth > 0,
-                    state.sessionId
-                  ).handleErrorWith(_ => IO.unit)
-                )
-                _ <- compactionPending
-                  .flatMap(_.replyDeferred)
-                  .fold(IO.unit)(d => d.complete(Left(err)).void.handleErrorWith(_ => IO.unit))
-              yield ()
-              compactionPending.flatMap(_.replyTo) match
-                case Some(replyTo) =>
-                  baseIO *> finishTurn(
-                    agentDef,
-                    resources,
-                    depth,
-                    parentRef,
-                    failedState,
-                    Some(replyTo),
-                    // P0-2：终稿带 `compact_failed` 机读锚 ⇒ 监督者绝不结算 completed。
-                    CompactionTerminal.failureText(err),
-                    None,
-                    None,
-                    textAlreadyStreamed = false,
-                    None
-                  )
-                case None =>
-                  if compactionPending.exists(!_.resumeAfterCompact) then
-                    baseIO *> IO.pure(idle(agentDef, resources, depth, parentRef, failedState))
-                  else baseIO *> IO.pure(processing(agentDef, resources, depth, parentRef, failedState, pending))
-              end match
+              // 压缩失败统一入口（阶梯 L1/L2/L3 + 终态），与 handleCompactFailure 同源。
+              AgentCompactionHandlers.handleCompactFailure(agentDef, resources, depth, parentRef, state, err)
           end match
         end if
 

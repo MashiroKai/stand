@@ -951,7 +951,16 @@ object GatewayMain extends IOApp:
                                         config.llm.providers
                                           .get(providerId)
                                           .flatMap(_.models.find(_.id == modelId))
-                                          .map(m => (m.contextWindow, ref))
+                                          // 生效窗口单点算式（同 ProviderRegistry.effectiveContextWindow）：
+                                          // min(configured, modelMaxContext)。目录/live 探测值不写入
+                                          // modelMaxContext（作者裁定 5）；此处只消费已落盘真值。
+                                          .map(m =>
+                                            (
+                                              m.modelMaxContext
+                                                .fold(m.contextWindow)(mx => math.min(m.contextWindow, mx)),
+                                              ref
+                                            )
+                                          )
                                       catch case _: Exception => None
                                     }
                                     resolved.headOption match
