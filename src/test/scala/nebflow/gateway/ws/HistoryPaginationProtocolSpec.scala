@@ -206,7 +206,9 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
     }
   }
 
-  test("append-driven head-trim at the retention cap keeps the older-page cursor valid (mobile scroll-up P0 2026-12-15)") {
+  test(
+    "append-driven head-trim at the retention cap keeps the older-page cursor valid (mobile scroll-up P0 2026-12-15)"
+  ) {
     withStore { res =>
       val sid = s"capped-head-trim-${scala.util.Random.nextInt(10000)}"
       val seeded = (1 to 1600).map(i => UiMessage.Ai(f"cap-$i%04d")).toList
@@ -228,7 +230,11 @@ class HistoryPaginationProtocolSpec extends CatsEffectSuite:
       yield
         assertEquals(initFrame.hcursor.get[String]("type").toOption, Some("historyPage"))
         assertEquals(initOffset, 1550)
-        assertEquals(page.hcursor.get[String]("type").toOption, Some("historyPage"), s"head-trim must not reject older page: ${page.noSpaces.take(400)}")
+        assertEquals(
+          page.hcursor.get[String]("type").toOption,
+          Some("historyPage"),
+          s"head-trim must not reject older page: ${page.noSpaces.take(400)}"
+        )
         assertEquals(page.hcursor.get[String]("status").toOption, Some("ok"))
         assertEquals(page.hcursor.get[String]("requestId").toOption, Some("req-cap-older"))
         assertEquals(page.hcursor.get[Int]("requestedBeforeIndex").toOption, Some(1550))

@@ -436,7 +436,8 @@ class SessionStore(
     entries: Map[String, UiCacheEntry],
     dirty: Set[String], // sessions whose cache diverged from disk (pinned against eviction)
     revisions: Map[String, Long] = Map.empty, // monotonic per-session revision for downstream WS page cache
-    trimVersions: Map[String, Long] = Map.empty, // bumped on structural mutation (recall / replacement); head-trim stays cursor-compatible
+    trimVersions: Map[String, Long] =
+      Map.empty, // bumped on structural mutation (recall / replacement); head-trim stays cursor-compatible
     unconfirmedCorruptUi: Set[String] = Set.empty // sessions whose .ui.json was quarantined without shadow recovery
   ):
     def size: Int = entries.size
