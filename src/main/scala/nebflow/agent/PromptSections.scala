@@ -385,6 +385,28 @@ object PromptSections:
       |- **(d) 无法开工回报**：无法开工也要向 `replyTo` 回一条说明原因。""".stripMargin
 
   // ============================================================
+  // 自动任务使用指引（#4984，作者裁定 2026-12-16：「可以加 但是代码要注释好 如果这个
+  // 工具被移除 这个提示词要一起移除」）
+  //
+  // 🔴 依赖声明（机械绑定，勿拆）：本段是 Schedule 工具的使用指引——工具入口 =
+  // ScheduleTool.scala（nebflow.core.tools.ScheduleTool），定时/条件任务载体 =
+  // EventTaskTool.scala（nebflow.core.tools.EventTaskTool）。注册项（order 373）的
+  // 注入闸 = `ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule")`：
+  // 一旦 Schedule / EventTask 工具退役，或 bot 会话不再授予 Schedule 工具，本段自动
+  // 不再注入；此时**必须把本常量与 order-373 注册项一并删除**，不得留下无工具承载
+  // 的提示词（机械闸只保证不再注入，删代码仍需随工具退役一起做）。
+  // ============================================================
+  val eventTaskGuideSection: String =
+    """## 自动任务使用指引（Schedule）
+      |
+      |当用户提出跨回合、需要等待的诉求——「X 发生之后提醒我」「看到某状态就做某事」「某时刻提醒我」「每天 / 每周重复做某事」——用 `Schedule` 工具建自动任务，别只口头答应自己盯。
+      |
+      |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
+      |- **建前查重**：先 `Schedule`（`action="list"`）看看是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
+      |- **建后回报**：把任务 id 与触发条件告诉用户，并说明可在「自动任务」面板暂停 / 编辑 / 删除。
+      |- **未满足不注入**：一次性条件每 30 分钟复查、满 24 小时自动暂停；重复任务未满足顺延到下一个周期。""".stripMargin
+
+  // ============================================================
   // Dynamic section registry
   // ============================================================
 
@@ -421,6 +443,18 @@ object PromptSections:
       372,
       condition = ctx => ctx.isBotSession && !ctx.isTempSession,
       body = botHandoffSection
+    ),
+
+    // --- 自动任务使用指引（#4984，作者裁定 2026-12-16）：段体 = eventTaskGuideSection。
+    // 条件**机械绑定 Schedule 工具存在**（isBotSession && !isTempSession &&
+    // availableTools.contains("Schedule")）⇒ Schedule 一旦从工具面移除 / 不再授予 bot，
+    // 本段自动不再注入；该工具退役时仍须连同常量与注册项一并删除（见上方依赖声明）。
+    // 无 Schedule 的会话（root / temp / standalone / 无该工具的 bot）零命中 ⇒ 提示词
+    // 逐字不变（前缀缓存零扰动）。
+    PromptSection(
+      373,
+      condition = ctx => ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule"),
+      body = eventTaskGuideSection
     ),
 
     // --- SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10
