@@ -621,6 +621,7 @@ export default {
   'messages.selectItem': '选择消息',
   'messages.forward': '转发',
   'messages.selectExit': '退出',
+  'messages.explain': '解释',
   // ── forward-generalize 批 1（作者 2026-12-12 裁定 3）：D7 转发窗口退役 ──────────
   // 随 D7 面板整条退役的 16 个键（逐条转发 / 合并转发 / 转发到 / 单聊 / 群聊 /
   // 留言占位 / 未选择 / 发送 / 取消 / 移除 chip / 无可转目标 / 无可转消息 / 已转发 N
@@ -3999,5 +4000,20 @@ export default {
   'perception.addrInvalid': '这些地址格式不对：{list} · 请改正后再发送。',
   'perception.addrEmpty': '请先填写收件人地址。',
   'perception.addrBlank': '（空地址）',
+  // 面板设计标准整改批一（2026-12-15）：交付配置面板项目切换控件（>5 项时由分段条
+  // 切到标准单级选择器 createStandSelect）的 aria-label / 搜索占位 / 空结果三句。
+  'deliveryConfig.switchProject': '切换项目',
+  'deliveryConfig.searchProject': '搜索项目…',
+  'deliveryConfig.noProjectMatch': '没有匹配的项目',
+  'deliveryConfig.selectBranch': '选择分支',
+  'deliveryConfig.searchBranch': '搜索分支…',
+  'deliveryConfig.noBranchMatch': '没有匹配的分支',
+  'deliveryConfig.customValue': '自定义…',
+  'deliveryConfig.currentValueNotListed': '当前值，不在本地分支里',
+  'deliveryConfig.customBranchPlaceholder': '输入分支名',
+  'deliveryConfig.gateCandidates': '候选',
+  'deliveryConfig.gateCandidatesAria': '选择门禁候选',
+  'deliveryConfig.searchCandidates': '搜索候选…',
+  'deliveryConfig.noGateCandidates': '没有匹配的候选',
 };
 

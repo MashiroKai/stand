@@ -611,6 +611,7 @@ export default {
   'messages.selectItem': 'Select message',
   'messages.forward': 'Forward',
   'messages.selectExit': 'Exit',
+  'messages.explain': 'Explain',
   // ── forward-generalize batch 1 (author 2026-12-12 ruling 3): D7 forward window retired ──
   // The 16 keys that only the D7 panel used are gone with it (forward one by one /
   // merge forward / forward to / direct / group / note placeholder / no pick / send /
@@ -4098,5 +4099,20 @@ export default {
   'perception.addrInvalid': 'These addresses are not valid: {list} - fix them before sending.',
   'perception.addrEmpty': 'Add a recipient address first.',
   'perception.addrBlank': '(empty address)',
+  // Panel-standard batch 1 (2026-12-15): delivery-config project switcher (switches
+  // from the segmented bar to the standard single-select above 5 projects).
+  'deliveryConfig.switchProject': 'Switch project',
+  'deliveryConfig.searchProject': 'Search projects…',
+  'deliveryConfig.noProjectMatch': 'No matching projects',
+  'deliveryConfig.selectBranch': 'Select branch',
+  'deliveryConfig.searchBranch': 'Search branches…',
+  'deliveryConfig.noBranchMatch': 'No matching branches',
+  'deliveryConfig.customValue': 'Custom…',
+  'deliveryConfig.currentValueNotListed': 'Current value (not in local branches)',
+  'deliveryConfig.customBranchPlaceholder': 'Enter branch name',
+  'deliveryConfig.gateCandidates': 'Candidates',
+  'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
+  'deliveryConfig.searchCandidates': 'Search candidates…',
+  'deliveryConfig.noGateCandidates': 'No matching candidates',
 };
 

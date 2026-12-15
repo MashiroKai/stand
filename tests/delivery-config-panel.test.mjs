@@ -28,18 +28,39 @@ function makePolicy() {
   };
 }
 
-/** 动态打桩：GET/PUT delivery-config 走有状态路由（后注册的路由先命中）。 */
-async function stubDeliveryConfig(page, policy) {
+const REAL_BRANCHES = ['main', 'feat/base', 'release-1', 'fix/custom-probe'];
+const REAL_GATE_CANDIDATES = [
+  { source: 'package.json', label: 'check', command: 'npm run check' },
+  { source: 'package.json', label: 'lint', command: 'npm run lint' },
+  { source: 'Makefile', label: 'check', command: 'make check' },
+  { source: 'run-checks.mjs', label: 'js-types', command: 'node scripts/check-js-types.mjs' },
+  { source: 'run-checks.mjs', label: 'selector-standard', command: 'node scripts/check-selector-standard.mjs' },
+  { source: 'AGENTS.md', label: 'npm run check', command: 'npm run check' },
+  { source: 'README.md', label: 'make check', command: 'make check' },
+];
+
+/** 动态打桩：GET/PUT delivery-config 走有状态路由（后注册的路由先命中）。
+ *  @param {{branches?: string[], gateCandidates?: Array<{source:string,label:string,command:string}>, putLog?: any[]}} [extra] */
+async function stubDeliveryConfig(page, policy, extra = {}) {
+  const branches = extra.branches ?? REAL_BRANCHES;
+  const gateCandidates = extra.gateCandidates ?? REAL_GATE_CANDIDATES;
+  const putLog = extra.putLog ?? [];
   await page.route('**/api/projects/stand/delivery-config', async (route) => {
     const req = route.request();
     if (req.method() === 'GET') {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ config: { ...policy, acceptCheck: policy.acceptCheck || null }, numbers: REAL_NUMBERS }),
+        body: JSON.stringify({
+          config: { ...policy, acceptCheck: policy.acceptCheck || null },
+          numbers: REAL_NUMBERS,
+          branches,
+          gateCandidates,
+        }),
       });
     }
     const body = JSON.parse(req.postData() || '{}');
+    putLog.push(body);
     if (typeof body.expectedVersion !== 'number') {
       return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: '缺少 expectedVersion，无法做防覆盖校验' }) });
     }
@@ -69,6 +90,7 @@ async function stubDeliveryConfig(page, policy) {
       body: JSON.stringify({ saved: true, config: { ...policy, acceptCheck: policy.acceptCheck || null } }),
     });
   });
+  return { putLog };
 }
 
 async function openPanel(page) {
@@ -174,6 +196,190 @@ test.after(async () => browser.close());
     assert.ok(reject.includes('刷新'), reject);
     assert.ok(reject.includes('配置没改，还是 B'), reject);
     assert.ok(!/HTTP|\b409\b|E\d{3}|\.(scala|json|mjs)\b/i.test(reject), `no codes in reject box: ${reject}`);
+    await s.close();
+  });
+
+  test('项目多（>5）时顶部切标准单级选择器：不再字云、触发胶囊单行、可切换项目', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      name: i === 0 ? 'stand' : `project-${i}`,
+      workspace: `D:\\projects\\project-${i}`,
+      description: '',
+    }));
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: many } } },
+    });
+    await s.page.route('**/api/projects/*/delivery-config', async (route) => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ config: { ...policy, acceptCheck: policy.acceptCheck || null }, numbers: REAL_NUMBERS }),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ saved: true, config: policy }) });
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    // 分段切换条只适合少量选项（2–5）；项目多时顶栏不再是项目胶囊条
+    assert.equal(await page.locator('.cq-topbar .cq-tabs').count(), 0, 'no segmented project pills');
+    const trigger = page.locator('.dcp-project-picker .stand-select-trigger');
+    assert.equal(await trigger.count(), 1, 'standard single-select trigger');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'stand');
+    const geom = await trigger.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const vs = getComputedStyle(el.querySelector('.stand-select-val'));
+      return { h: Math.round(r.height), whiteSpace: vs.whiteSpace, overflow: vs.overflow, textOverflow: vs.textOverflow };
+    });
+    assert.ok(geom.h <= 28, `trigger is one single-line capsule (h=${geom.h})`);
+    assert.equal(geom.whiteSpace, 'nowrap');
+    assert.equal(geom.overflow, 'hidden');
+    assert.equal(geom.textOverflow, 'ellipsis');
+
+    // 标准菜单（可搜索 + 12 项）：选中 project-3 → 触发胶囊显示当前项目
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item').count(), 12);
+    assert.equal(await page.locator('.stand-select-menu .stand-select-search').count(), 1, 'searchable above threshold');
+    await page.locator('.stand-select-menu .stand-select-item', { hasText: 'project-3' }).click();
+    await page.waitForFunction(() => document.querySelector('.dcp-project-picker .stand-select-val')?.textContent === 'project-3', null, { timeout: 8000 });
+    await s.close();
+  });
+
+  test('基线/目标改标准单选：列本地分支、当前值不在列表时保留并标注、选分支后 PUT 字段不变', async () => {
+    const policy = makePolicy();
+    policy.developmentLine = 'feat/legacy';
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: ['main', 'feat/base', 'release-1'], gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    // 两个分支字段都是标准选择器；不再是自由文本输入
+    assert.equal(await page.locator('.dcp-branch-picker .stand-select-trigger').count(), 2);
+    assert.equal(await page.locator('#dcp-dev-line').count(), 0, 'baseline is no longer a plain text input');
+    assert.equal((await page.locator('#dcp-dev-line-trigger .stand-select-val').textContent()).trim(), 'feat/legacy');
+
+    // 展开基线下拉：当前值保留并标注 + 本地分支 3 + 自定义 1 = 5 项
+    await page.locator('#dcp-dev-line-trigger').click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item').count(), 5, 'preserved current + 3 branches + custom');
+    const preserved = page.locator('.stand-select-menu .stand-select-item[data-value="feat/legacy"]');
+    assert.equal(await preserved.count(), 1, 'current value kept as option');
+    assert.equal((await preserved.locator('.stand-select-item-desc').textContent()).trim(), '当前值，不在本地分支里');
+    assert.equal(await preserved.getAttribute('aria-selected'), 'true');
+
+    // 选一个分支 → 触发胶囊显示新值；保存后 PUT body 字段不变
+    await page.locator('.stand-select-menu .stand-select-item', { hasText: 'release-1' }).click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-dev-line-trigger .stand-select-val')?.textContent === 'release-1',
+      null, { timeout: 8000 }
+    );
+    assert.equal(await page.locator('.dcp-cand-picker').count(), 0, 'no candidate picker when no candidates');
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode']);
+    assert.equal(putLog[0].developmentLine, 'release-1');
+    assert.equal(putLog[0].integrationLine, 'feat/base');
+    assert.equal(putLog[0].mode, 'A');
+    await s.close();
+  });
+
+  test('选「自定义…」带出输入框：填列表外分支名保存生效', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: ['main', 'feat/base', 'release-1'], gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    await page.locator('#dcp-dev-line-trigger').click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item').count(), 4, '3 branches + custom');
+    await page.locator('.stand-select-menu .stand-select-item', { hasText: '自定义…' }).click();
+    await page.waitForSelector('#dcp-dev-line-custom', { state: 'visible', timeout: 4000 });
+    assert.equal((await page.locator('#dcp-dev-line-trigger .stand-select-val').textContent()).trim(), '自定义…');
+    assert.equal(await page.locator('#dcp-dev-line-custom').inputValue(), 'feat/base', 'custom input seeded with current value');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dcp-dev-line-custom', 'focus moves to custom input');
+
+    await page.locator('#dcp-dev-line-custom').fill('feat/custom-xyz');
+    assert.equal((await page.locator('#dcp-dev-line-trigger .stand-select-val').textContent()).trim(), '自定义…');
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.equal(putLog[0].developmentLine, 'feat/custom-xyz');
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode']);
+    assert.equal(await page.locator('#dcp-dev-line-custom').inputValue(), 'feat/custom-xyz', 'custom value retained after save');
+    await s.close();
+  });
+
+  test('门禁候选按来源分组：展开 → 钻取 → 选中即填入输入框，仍可手改并保存', async () => {
+    const policy = makePolicy();
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy);
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    assert.equal(await page.locator('#dcp-gate').count(), 1, 'gate input kept');
+    const trigger = page.locator('.dcp-cand-picker .stand-select-trigger');
+    assert.equal(await trigger.count(), 1);
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), '候选');
+
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    const groups = page.locator('.stand-select-menu .stand-select-group-item');
+    assert.equal(await groups.count(), 5, '5 sources grouped');
+    const groupNames = await groups.allTextContents();
+    for (const g of ['package.json', 'Makefile', 'run-checks.mjs', 'AGENTS.md', 'README.md']) {
+      assert.ok(groupNames.some((x) => x.includes(g)), `group ${g} in ${JSON.stringify(groupNames)}`);
+    }
+
+    await groups.filter({ hasText: 'package.json' }).click();
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item:not(.stand-select-back)').count(), 2, 'package.json has 2 candidates');
+    await page.locator('.stand-select-menu .stand-select-item:not(.stand-select-back)', { hasText: 'lint' }).click();
+    assert.equal(await page.locator('#dcp-gate').inputValue(), 'npm run lint');
+    assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), '候选', 'picker resets after pick');
+
+    await trigger.click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    await page.locator('.stand-select-menu .stand-select-group-item', { hasText: 'Makefile' }).click();
+    await page.locator('.stand-select-menu .stand-select-item:not(.stand-select-back)').first().click();
+    assert.equal(await page.locator('#dcp-gate').inputValue(), 'make check');
+
+    // 仍可手改
+    await page.locator('#dcp-gate').fill('custom gate --fast');
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.equal(putLog[0].acceptCheck, 'custom gate --fast');
+    assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode']);
     await s.close();
   });
 

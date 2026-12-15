@@ -17,6 +17,15 @@
  * 视觉族沿用既有 `fm-*` 声明块（`css/friends.css` 的「多选态 / 多选工具条」段，
  * 设计语言已登记）：勾选圆 22px 视觉 + 手机层 ≥44px 触控命中区（同段 CSS），
  * 动作条 `.fm-select-bar` 与输入条同族。本文件**零新色值、零新材质**。
+ *
+ * 2026-12-15 手机端转发链路整改（性能）：
+ *   · 勾选点击改**容器级委托**（捕获相一个监听器），不再每行绑一个 listener；
+ *   · 行挂载幂等判据改行上缓存引用（row.__nfCheckBtn），不再每行 querySelector；
+ *   · `refresh()` 跳过已挂勾选面的行（不重复调 getSource）；
+ *   · 退出清理只遍历已挂行集合（不再全表扫）；
+ *   · 主会话宿主可先注册**工厂**（`registerPrimaryMessageSelectFactory`）——
+ *     历史-only 会话（全量走 persistence 重放，不经过 chat.js appendChatRow）里
+ *     点「多选转发」也有实例可进，不再无反应。
  */
 
 import { t } from './i18n.js';
@@ -34,6 +43,8 @@ function el(tag, className, text) {
  *  注册方 = `chat.js`（装配期），消费方 = `msgQuote.js` 的消息菜单「多选转发」
  *  —— 菜单模块不能反向 import `chat.js`（成环），故由本模块作单一持有面。 */
 let primarySelect = null;
+/** @type {null | (() => object)} 惰性装配工厂（DOM 未就绪/实例未建时按需造）。 */
+let primarySelectFactory = null;
 
 /**
  * 注册主会话多选实例（幂等：重复注册即替换）。
@@ -43,9 +54,23 @@ export function registerPrimaryMessageSelect(sel) {
   primarySelect = sel;
 }
 
+/**
+ * 注册主会话多选实例的**惰性工厂**（模块装配期调用一次；首次进场/首次点
+ * 「多选转发」时按需实例化）。历史-only 会话不经过 chat.js 的 appendChatRow，
+ * 懒注册会缺席 ⇒ 菜单点了没反应（2026-12-15 实测复现）；改由工厂兜底。
+ * @param {null | (() => object)} factory
+ */
+export function registerPrimaryMessageSelectFactory(factory) {
+  primarySelectFactory = typeof factory === 'function' ? factory : null;
+}
+
 /** 主会话「多选转发」入口（手机长按菜单与桌面右键菜单共用同一条）。 */
 export function enterPrimaryMultiSelect() {
+  if (!primarySelect && primarySelectFactory) {
+    try { primarySelect = primarySelectFactory(); } catch { primarySelect = null; }
+  }
   if (primarySelect) primarySelect.enter();
+  return !!primarySelect;
 }
 
 /**
@@ -77,6 +102,10 @@ export function createMessageSelect(cfg) {
   let active = false;
   /** @type {Set<string>} 选中 id 集（顺序不参与语义：发送序 = DOM 序）。 */
   const selected = new Set();
+  /** 已挂勾选面的行（退出只清这一批，不再全表 querySelector）。 */
+  const attachedRows = new Set();
+  /** 已绑定委托监听的容器（容器可能被重建 ⇒ WeakSet 幂等）。 */
+  const delegatedFlows = new WeakSet();
   let bar = null;
   let forwardBtn = null;
   let exitBtn = null;
@@ -93,11 +122,21 @@ export function createMessageSelect(cfg) {
   };
 
   /** @param {any} row */
-  const rowCheckOf = (row) => row.querySelector(':scope > .fm-msg-check');
+  const rowCheckOf = (row) => {
+    if (!row) return null;
+    const cached = row.__nfCheckBtn;
+    if (cached && cached.parentNode === row) return cached;
+    const btn = row.querySelector(':scope > .fm-msg-check');
+    if (btn) row.__nfCheckBtn = btn;
+    return btn;
+  };
+
+  /** @param {any} row */
+  const rowIdOf = (row) => String(row.dataset.messageId || row.dataset.msgId || '');
 
   /** @param {any} row */
   const syncRow = (row) => {
-    const id = String(row.dataset.messageId || row.dataset.msgId || '');
+    const id = rowIdOf(row);
     const on = selected.has(id);
     row.dataset.selected = on ? '1' : '0';
     row.classList.toggle('fm-selected', on);
@@ -107,11 +146,27 @@ export function createMessageSelect(cfg) {
 
   /** @param {any} row */
   const toggle = (row) => {
-    const id = String(row.dataset.messageId || row.dataset.msgId || '');
+    const id = rowIdOf(row);
     if (!id) return;
     if (selected.has(id)) selected.delete(id); else selected.add(id);
     syncRow(row);
     syncCount();
+  };
+
+  /** 容器级点击委托（捕获相）：一次绑定覆盖所有行，先于行点击处理器拦下事件。 */
+  const bindFlowDelegation = (flow) => {
+    if (!flow || delegatedFlows.has(flow)) return;
+    delegatedFlows.add(flow);
+    flow.addEventListener('click', (e) => {
+      if (!active) return;
+      const tgt = e.target;
+      const btn = tgt && typeof tgt.closest === 'function' ? tgt.closest('.fm-msg-check') : null;
+      if (!btn || !flow.contains(btn)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const row = btn.closest(rowSelector);
+      if (row) toggle(row);
+    }, true);
   };
 
   /**
@@ -119,8 +174,8 @@ export function createMessageSelect(cfg) {
    * @param {any} row
    */
   const attachRow = (row) => {
-    if (!active || !row || row.querySelector(':scope > .fm-msg-check')) return;
-    const id = String(row.dataset.messageId || row.dataset.msgId || '');
+    if (!active || !row || rowCheckOf(row)) return;
+    const id = rowIdOf(row);
     if (!id) return;
     row.classList.add('fm-selecting');
     const on = selected.has(id);
@@ -136,8 +191,9 @@ export function createMessageSelect(cfg) {
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.innerHTML = '<i data-lucide="check"></i>';
-    btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(row); });
     row.appendChild(btn);
+    row.__nfCheckBtn = btn;
+    attachedRows.add(row);
   };
 
   const rowsNow = () => {
@@ -150,7 +206,7 @@ export function createMessageSelect(cfg) {
   const selectedSources = () => {
     const out = [];
     for (const row of rowsNow()) {
-      const id = String(row.dataset.messageId || row.dataset.msgId || '');
+      const id = rowIdOf(row);
       if (!id || !selected.has(id)) continue;
       const src = typeof getSource === 'function' ? getSource(row) : null;
       if (src) out.push(src);
@@ -197,10 +253,12 @@ export function createMessageSelect(cfg) {
       buildBar();
       bar.hidden = false;
       const flow = typeof getFlow === 'function' ? getFlow() : null;
-      if (flow) flow.classList.add('fm-select-mode');
+      if (flow) {
+        flow.classList.add('fm-select-mode');
+        bindFlowDelegation(flow);
+      }
       controller.refresh();
       createIconsIn(bar);
-      syncCount();
     },
     /** 出多选态（Esc / 动作条退出 / 转发完成 / 关窗 —— 共用同一条收口）。 */
     exit() {
@@ -209,14 +267,15 @@ export function createMessageSelect(cfg) {
       selected.clear();
       if (bar) bar.hidden = true;
       const flow = typeof getFlow === 'function' ? getFlow() : null;
-      if (flow) {
-        flow.classList.remove('fm-select-mode');
-        for (const row of /** @type {any[]} */ (Array.from(flow.querySelectorAll(rowSelector)))) {
-          row.classList.remove('fm-selecting', 'fm-selected');
-          row.dataset.selected = '0';
-          rowCheckOf(row)?.remove();
-        }
+      if (flow) flow.classList.remove('fm-select-mode');
+      for (const row of attachedRows) {
+        row.classList.remove('fm-selecting', 'fm-selected');
+        if (row.dataset) row.dataset.selected = '0';
+        const btn = row.__nfCheckBtn || rowCheckOf(row);
+        if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
+        try { delete row.__nfCheckBtn; } catch { /* noop */ }
       }
+      attachedRows.clear();
       if (countHost) countHost.hidden = true;
       syncCount();
       if (typeof onExit === 'function') onExit();
@@ -224,10 +283,13 @@ export function createMessageSelect(cfg) {
     isActive() { return active; },
     size() { return selected.size; },
     attachRow,
-    /** 重扫容器：新渲染的消息行也带勾选面（与既有节点同一条 `attachRow`）。 */
+    /** 重扫容器：新渲染的消息行也带勾选面（已挂的行跳过，不重复 getSource）。 */
     refresh() {
       if (!active) return;
+      const flow = typeof getFlow === 'function' ? getFlow() : null;
+      if (flow) bindFlowDelegation(flow);
       for (const row of rowsNow()) {
+        if (rowCheckOf(row)) continue;
         if (typeof getSource === 'function' && !getSource(row)) continue;
         attachRow(row);
       }
