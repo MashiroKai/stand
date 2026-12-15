@@ -523,7 +523,10 @@ private[gateway] object RecordingRoutes:
                                   "capabilities" -> result.capabilities.asJson,
                                   "latencyMs" -> result.latencyMs.asJson,
                                   "detail" -> result.detail.asJson,
-                                  "maxDurationS" -> result.maxDurationS.asJson
+                                  "maxDurationS" -> result.maxDurationS.asJson,
+                                  // 能力读数来源：health = 引擎健康检查给了读数；
+                                  // probe = 退化为 0.3 秒短音频实测（界面据此提示）。
+                                  "capabilitySource" -> result.capabilitySource.asJson
                                 )
                               )
                           }

@@ -192,6 +192,59 @@ object SubAgentStartupRecovery:
   private def isReconciliationRow(t: SubAgentTask): Boolean =
     Set("subagent", "subtask").contains(t.source) && Set("running", "pending-recovery").contains(t.status)
 
+  /**
+   * 阻塞型 Subagent 的在飞行（`source=subagent` + toolCallId 在场）：父会话转录里有一条
+   * 同 id 的悬挂 `Subagent` 调用可按它配对分流（graceful-restart-resume B3/B4 作者裁定：
+   * 阻塞型 Subagent 自动复活，与 delegate 同款资格闸）。子会话被复活的 ⇒ 父调用保持等待；
+   * 子会话不可续的 ⇒ 父调用照常 recovered-after-crash 收尾。
+   */
+  private def isBlockingSubagentRow(t: SubAgentTask): Boolean =
+    t.source == "subagent" && Set("running", "pending-recovery").contains(t.status) && t.toolCallId.exists(_.nonEmpty)
+
+  /**
+   * 阻塞型子会话是否「有可续转录」——与 `DelegateRevival.reviveImpl` 的准入条件同义
+   * （转录非空 ∧ (recoverableAskHostOnly ∨ checkpoint 回退后仍有已验证消息)）。
+   */
+  private def resumableBlockingSubagent(sessionStore: SessionStore, task: SubAgentTask): IO[Boolean] =
+    sessionStore
+      .loadMessagesForSession(task.taskId)
+      .flatMap { ts =>
+        if ts.isEmpty then IO.pure(false)
+        else
+          nebflow.core.ResumeHandoff.recoverableAskHostOnly(task.taskId, ts).map { safe =>
+            safe || nebflow.core.ResumeHandoff.rollbackToCheckpoint(ts).verifiedMessages.nonEmpty
+          }
+      }
+      .handleErrorWith(e =>
+        logger
+          .warn(s"[startup-recovery] blocking subagent transcript read failed for ${task.taskId}: ${e.getMessage}")
+          .as(false)
+      )
+
+  /**
+   * 本 boot 已复活的阻塞型子会话 → 父会话悬挂调用分流表（`parentSessionId -> toolCallIds`）。
+   * 父会话 boot 收尾（`RootSessionRevival.settleUnresumable`）据此让对应 tool_use 保持等待。
+   */
+  def waitingBlockingSubagentCalls(
+    store: SubAgentTaskStore,
+    revivedIds: Set[String]
+  ): IO[Map[String, Set[String]]] =
+    if revivedIds.isEmpty then IO.pure(Map.empty)
+    else
+      store
+        .findAllTasks()
+        .map { rows =>
+          rows
+            .filter(t => revivedIds.contains(t.taskId) && t.source == "subagent" && t.toolCallId.exists(_.nonEmpty))
+            .groupMap(_.parentSessionId)(_.toolCallId.get)
+            .view
+            .mapValues(_.toSet)
+            .toMap
+        }
+        .handleErrorWith(e =>
+          logger.warn(s"[startup-recovery] waiting blocking-subagent scan failed: ${e.getMessage}").as(Map.empty)
+        )
+
   def sweep(
     store: SubAgentTaskStore,
     sessionStore: SessionStore,
@@ -289,10 +342,15 @@ object SubAgentStartupRecovery:
     val tasks = recoverPendingInternal(store, sessionStore, revival.map(_.resources)) *> interruptExternalRuns(store) *>
       inFlightTasks(store, includeRestartLost = revival.isDefined && Defaults.DelegateRevivalEnabled)
     tasks
-      .map(_.filterNot(t => isReconciliationRow(t) || revival.exists(_.resources.isProtectedExecution(t.taskId))))
+      .map { all =>
+        val (blockingRaw, restRaw) = all.partition(isBlockingSubagentRow)
+        def unprotected(t: SubAgentTask): Boolean = !revival.exists(_.resources.isProtectedExecution(t.taskId))
+        // 阻塞型 Subagent 行单列（候选集扩面，B3/B4 作者裁定）；其余 reconciliation 行照旧旁路。
+        (blockingRaw.filter(unprotected), restRaw.filter(unprotected).filterNot(isReconciliationRow))
+      }
       .flatMap {
-        case Nil => settle().as(Report())
-        case allOrphans =>
+        case (blockingRows, Nil) if blockingRows.isEmpty => settle().as(Report())
+        case (blockingRows, allOrphans) =>
           // ── 会话死亡台账结算（2026-10-28 · R1 同族监督持久性面）────────────────
           // ready-to-merge 行（legacy 状态值）单独分诊：终态化/待恢复见 rtmSettled。
           val (rtmRows, rest1) = allOrphans.partition(_.status == "ready-to-merge")
@@ -430,8 +488,16 @@ object SubAgentStartupRecovery:
                     // 冻结行复活腿（错误冻结批）：先于在飞孤儿判据——冻结行的 eligibility
                     // 走冻结预算/保留期，与在飞孤儿的年龄预算分道。
                     revivedFrozen <- reviveFrozen()
-                    judged <- orphans.traverse { t =>
-                      DelegateRevival.eligibility(sessionStore, t).map(reason => (t, reason))
+                    // 阻塞型 Subagent 候选集扩面（B3/B4 作者裁定）：有可续转录的子会话与
+                    // delegate 孤儿一起喂给同一个资格闸（闸的判定逻辑一字不改）。
+                    blockingResumable <- blockingRows
+                      .traverse(t => resumableBlockingSubagent(sessionStore, t).map(ok => (t, ok)))
+                      .map(_.collect { case (t, true) => t })
+                    judged <- (orphans ++ blockingResumable).traverse { t =>
+                      // 过闸投影：闸唯一的轨判定是 `source == "delegate"`；盘上任务行仍保持
+                      // source=subagent（只有喂给闸的候选形态投影，闸本身不改一字）。
+                      val gateInput = if isBlockingSubagentRow(t) then t.copy(source = "delegate") else t
+                      DelegateRevival.eligibility(sessionStore, gateInput).map(reason => (t, reason))
                     }
                     eligible = judged.collect { case (t, None) => t }.sortBy(-_.spawnedAt) // 新者优先（设计 §2.2 #8）
                     cap = math.max(0, Defaults.DelegateRevivalBootCap)
@@ -448,13 +514,21 @@ object SubAgentStartupRecovery:
                             skipped.map((id, r) => s"; skip $id: $r").mkString
                         )
                     // 慢段：fork 复活（并发护栏；spawn 失败的单条 fork 内落回收殓链）。
+                    // 阻塞型子会话的复活失败**不**落 delegate 收殓链（行保持原状；父会话的
+                    // recovered-after-crash 收尾腿接管其悬挂调用分流）。
                     revivedRef <-
                       if reviveSet.isEmpty then Ref.of[IO, List[String]](Nil)
                       else
                         DelegateRevival.reviveAll(
                           DelegateRevival.Deps(deps.resources, deps.system, deps.wsSend),
                           reviveSet,
-                          salvage = t => recoverOne(store, sessionStore, t, revival.map(_.resources)).as(())
+                          salvage = t =>
+                            if isBlockingSubagentRow(t) then
+                              logger.warn(
+                                s"[startup-recovery] blocking subagent revival failed for ${t.taskId} — row left as-is; " +
+                                  "parent dangling call falls through to recovered-after-crash settlement"
+                              )
+                            else recoverOne(store, sessionStore, t, revival.map(_.resources)).as(())
                         )
                     // 同步段：复活集之外的孤儿收殓（F2 队列单写者纪律——复活 fork 零触碰
                     // 队列文件，收殓全部在本同步段串行完成，无并发写）。

@@ -1,6 +1,6 @@
 package nebflow.core.hotupdate
 
-import nebflow.core.hotrestart.RestartMode
+import nebflow.core.hotrestart.{GracefulRestart, InstallPhase, Intent, RestartMode}
 
 /**
  * 更新请求来源（设计 §4 请求契约：设置页｜设备列表｜中继｜官网｜命令行）。
@@ -37,9 +37,9 @@ object UpdateDefaults:
   /**
    * 更新场景等待空闲上限**独立值 = 300 秒**（作者 22:17 终裁第 7 项）。
    *
-   * 与界面重启命令的 600 秒默认（`WebSocketRoutes.scala:1585-1619` 的 `waitTimeoutMs`）
-   * **互不影响**：本值只被更新链路取用，既有重启命令那一处本批零改动。
-   * 参数面口径对齐既有编排器的 `Timing` 面（`HotRestart.scala:364-393`）。
+   * **B1 起不再作为任何重启的默认**（graceful-restart-resume：`UpdateRequest.mode` 的缺省
+   * 改由 `Intent.Update` 派生 = 直接重启，调用方不自带等待时长）。本值保留为显式
+   * opt-in / 运维 prop 面的读数与既有 spec 的锚点，删除动作归后续批次。
    */
   val AwaitIdleDefaultMs: Long = 300_000L
 
@@ -194,14 +194,22 @@ final case class UpdateProgressDetail(
  * `confirm` 沿用既有重启命令（`WebSocketRoutes.scala:1586-1601`）的强制位语义：
  * 缺确认 ⇒ 直接拒绝 + 可行动错误（不是静默忽略）。
  *
- * `mode` 复用既有 `RestartMode`（等待空闲 / 忙即拒绝）——不新造第二套模式枚举。
+ * `mode` 复用既有 `RestartMode`——不新造第二套模式枚举。**缺省由 `Intent.Update` 派生**
+ * （graceful-restart-resume B1）：更新链路不再自带等待时长，直接重启、在飞会话由恢复面
+ * 接回（作者裁定 2026-12-14 23:53 第 ② 项）。
  */
 final case class UpdateRequest(
   source: UpdateSource,
   confirm: Boolean,
   channel: UpdateChannel = UpdateChannel.Stable,
   targetDevice: Option[String] = None,
-  mode: RestartMode = RestartMode.WaitIdle(UpdateDefaults.awaitIdleMs),
+  mode: RestartMode = GracefulRestart.modeFor(
+    Intent.Update(
+      runId = "",
+      targetVersion = None,
+      installPhase = InstallPhase.AfterHandover
+    )
+  ),
   idempotencyKey: Option[String] = None
 ):
 

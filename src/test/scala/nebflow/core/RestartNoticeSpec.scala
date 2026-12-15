@@ -99,6 +99,54 @@ class RestartNoticeSpec extends CatsEffectSuite:
     finally os.remove.all(home)
   }
 
+  test("shutdown marker carries parked/unparked lists; old-format marker (missing keys) decodes with empty lists") {
+    val home = os.temp.dir(prefix = "restart-notice-parked")
+    try
+      RestartNotice.writeShutdownMarker(
+        home,
+        "old-boot",
+        "hot-restart",
+        at = 1_700_000_000_000L,
+        parked = List("s-parked"),
+        unparked = List("s-unparked")
+      )
+      val peeked = RestartNotice.peekShutdownMarker(home).unsafeRunSync()
+      assertEquals(peeked.map(_.parked), Some(List("s-parked")))
+      assertEquals(peeked.map(_.unparked), Some(List("s-unparked")))
+      assert(os.exists(home / BootDispatcherWake.ShutdownMarkerFileName), "peek must not consume the marker")
+      // 旧格式（无 parked/unparked 键）兼容：withDefaults 解码为 Nil
+      os.write.over(
+        home / BootDispatcherWake.ShutdownMarkerFileName,
+        """{"v":1,"kind":"graceful","at":1700000000000,"bootId":"old-boot","cause":"manual-stop"}"""
+      )
+      val legacy = RestartNotice.consumeShutdownMarker(home, currentBootId = "new-boot").unsafeRunSync()
+      assertEquals(legacy.map(_.cause), Some("manual-stop"))
+      assertEquals(legacy.map(_.parked), Some(Nil))
+      assertEquals(legacy.map(_.unparked), Some(Nil))
+    finally os.remove.all(home)
+  }
+
+  test("BgTaskSnapshotEntry decodes the legacy 8-field snapshot with defaults; peek keeps the file for consume") {
+    val home = os.temp.dir(prefix = "restart-notice-bgpeek")
+    try
+      os.write.over(
+        RestartNotice.bgTasksInFlightPath(home),
+        """[{"jobId":"job-legacy","sessionId":"s1","rootSessionId":"r1","description":"old","kind":"local","startedAtMs":1000,"persistent":false,"originLabel":"Nebula"}]"""
+      )
+      val program = for
+        peeked <- RestartNotice.peekBgTasksInFlight(home, 5000L)
+        stillThere <- IO(os.exists(RestartNotice.bgTasksInFlightPath(home)))
+        consumed <- RestartNotice.consumeKilledBgTasks(home, 5000L)
+      yield (peeked, stillThere, consumed)
+      val (peeked, stillThere, consumed) = program.unsafeRunSync()
+      assertEquals(peeked.map(_.jobId), List("job-legacy"))
+      assertEquals(peeked.map(_.deviceName), List(""))
+      assertEquals(peeked.map(_.origin), List("nebula"))
+      assert(stillThere, "peek is read-only")
+      assertEquals(consumed.map(_.jobId), List("job-legacy"))
+    finally os.remove.all(home)
+  }
+
   test("consumeKilledBgTasks filters out tasks from current boot and clears snapshot") {
     val home = os.temp.dir(prefix = "restart-notice-bg")
     try
