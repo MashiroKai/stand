@@ -334,7 +334,8 @@ final class OpenAiRecordingTranscriber(timeoutS: Int = 3600):
               RecordingTranscriber.ProbeResult(
                 capabilities = caps,
                 latencyMs = System.currentTimeMillis() - started,
-                detail = "probed with short audio (diarization/timestamps/voiceprint not measurable by short probe; protocol defaults kept)",
+                detail =
+                  "probed with short audio (diarization/timestamps/voiceprint not measurable by short probe; protocol defaults kept)",
                 maxDurationS = None,
                 capabilitySource = RecordingTranscriber.ProbeResult.SourceProbe
               )
