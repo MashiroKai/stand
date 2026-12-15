@@ -711,9 +711,7 @@ html[data-theme="dark"] {
    ⇒ 图片整组消失只剩钮。诊断与回归 = tests/image-stack-expand.spec.mjs，
    机检 = scripts/check-css-structure.mjs（禁再出现未闭合块）。 */
 
-@media (hover: hover) {
-  
-  /* ══ 组件类层（`.ds-*`）══════════════════════════════════════════════
+/* ══ 组件类层（`.ds-*`）══════════════════════════════════════════════
      五组件 = 按钮 / 行 / 徽标 / 输入 / 卡（SKILL.md §7 固定尺寸档）。
      所有值走 `--ds-*`；本层不覆盖任何既有类，只在 `.ds-*` 命名空间内生效
      ⇒ 引入即用，零回归面。文档页样张 = 历史 kit.html（随本批文档归档）。 */
@@ -732,10 +730,18 @@ html[data-theme="dark"] {
        按下    = 再深一档 + scale(var(--btn-press-scale))（2%，不配影、不位移）
        键盘    = 2px outline 描边环 + 2px offset（环不占盒、不改几何）
        禁用    = opacity 50% + not-allowed（不额外灰字：禁用 ≠ 不可读）
-       主题    = 全部 var(--btn-*/--ds-*) 双主题令牌，零裸色值、零暗自适应分叉
+       主题    = 全部 var(--btn-*) / var(--ds-*) 双主题令牌，零裸色值、零暗自适应分叉
      状态过渡只列扁平允许项——transition 里连 box-shadow 都不出现，属性不存在
-     就不会有人再顺手加回来。 */
-  .ds-btn {
+     就不会有人再顺手加回来。
+     ⚠ 基类必须留在 @media (hover: hover) 之外（2026-12-15 fix）：形状/尺寸/圆角/
+     内边距/字体是任何输入设备都要有的常态，关进 hover 媒体块会让手机
+     （hover: none）退化成浏览器原生控件。上方注释里原先写 `var(--btn-` 加
+     星号斜杠的写法会提前闭合注释（CSSOM 实测该 media 块内 0 条规则），
+     桌面（hover: hover）也整块失效 —— 注释内禁出现该字符组合。
+     只有纯 hover 反馈留在下方 @media (hover: hover) 块；active/focus/disabled 两腿共享。 */
+.ds-btn {
+    appearance: none;
+    -webkit-appearance: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -756,8 +762,7 @@ html[data-theme="dark"] {
                 color var(--btn-dur-state) var(--ds-ease-std),
                 opacity var(--btn-dur-state) var(--ds-ease-std),
                 transform var(--btn-dur-press) var(--ds-ease-std);
-  box-shadow: var(--btn-shadow);
-  }
+    box-shadow: var(--btn-shadow);
 }
 
 .ds-btn--primary {
