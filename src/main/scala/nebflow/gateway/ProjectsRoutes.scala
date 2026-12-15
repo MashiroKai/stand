@@ -797,7 +797,9 @@ private[gateway] object ProjectsRoutes:
       // GET /projects/<name>/delivery-config
       //   → 200 {config:{version,mode,developmentLine,integrationLine,protectedTargets,
       //             gateTier,acceptCheck,mergeOnComplete},
-      //             numbers:{branches,worktrees,readAt}}（数字 = git 实读快照）
+      //             numbers:{branches,worktrees,readAt}（数字 = git 实读快照）,
+      //             branches:[本地分支名]（GitWorktrees.branchTips；非本机项目为空）,
+      //             gateCandidates:[{source,label,command}]（门禁候选，按来源；非本机项目为空）}
       // PUT /projects/<name>/delivery-config  body {expectedVersion, mode?, developmentLine?,
       //   integrationLine?, acceptCheck?} → 200 {saved:true, config} / 409 {error:人话}
       //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验）；成功后 DeliveryNotify 推责任
@@ -818,10 +820,12 @@ private[gateway] object ProjectsRoutes:
                   "worktrees" -> nebflow.core.GitWorktrees.worktreeList(wsock).size.asJson,
                   "readAt" -> java.time.Instant.now().toString.asJson
                 )
-                (config, numbers)
+                val branches = DeliveryConfigHints.branchNamesFor(project, ws)
+                val gateCandidates = DeliveryConfigHints.gateCandidatesFor(project, ws)
+                (config, numbers, branches, gateCandidates)
               }.flatMap {
-                case (Left(err), _) => Conflict(Json.obj("error" -> err.asJson))
-                case (Right(config), numbers) =>
+                case (Left(err), _, _, _) => Conflict(Json.obj("error" -> err.asJson))
+                case (Right(config), numbers, branches, gateCandidates) =>
                   Ok(
                     Json.obj(
                       "config" -> Json.obj(
@@ -834,7 +838,15 @@ private[gateway] object ProjectsRoutes:
                         "acceptCheck" -> config.acceptCheck.map(_.asJson).getOrElse(Json.Null),
                         "mergeOnComplete" -> config.mergeOnComplete.asJson
                       ),
-                      "numbers" -> numbers
+                      "numbers" -> numbers,
+                      "branches" -> branches.asJson,
+                      "gateCandidates" -> gateCandidates.map { c =>
+                        Json.obj(
+                          "source" -> c.source.asJson,
+                          "label" -> c.label.asJson,
+                          "command" -> c.command.asJson
+                        )
+                      }.asJson
                     )
                   )
               }

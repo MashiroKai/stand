@@ -33,7 +33,17 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
 
   override def afterEach(context: munit.AfterEach): Unit =
     PathUtil.setDataRoot(savedRoot)
-    os.remove.all(tmpDir)
+    try
+      if java.nio.file.Files.exists(tmpDir.toNIO) then
+        import scala.jdk.CollectionConverters.*
+        val stream = java.nio.file.Files.walk(tmpDir.toNIO)
+        try
+          stream.iterator().asScala.toList.sortBy(_.toString.length).reverse.foreach { f =>
+            try f.toFile.setWritable(true) catch case _: Throwable => ()
+            try java.nio.file.Files.deleteIfExists(f) catch case _: Throwable => ()
+          }
+        finally stream.close()
+    catch case _: Throwable => ()
 
   private def initGitRepo(dir: os.Path): Unit =
     os.makeDir.all(dir)
@@ -110,6 +120,49 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
         assert(nums.get[Int]("branches").toOption.exists(_ >= 0), body.toString)
         assert(nums.get[Int]("worktrees").toOption.exists(_ >= 1), s"worktrees should count the repo itself: $body")
         assert(nums.get[String]("readAt").toOption.exists(_.nonEmpty), body.toString)
+    }
+
+  test("GET：branches 列本地分支（与 numbers.branches 同源）；gateCandidates 按来源返回"):
+    val repo = tmpDir / "repo3"
+    initGitRepo(repo)
+    os.proc("git", "branch", "feat/base").call(cwd = repo)
+    os.proc("git", "branch", "release-1").call(cwd = repo)
+    os.write.over(repo / "package.json", """{"scripts":{"check":"node scripts/run-checks.mjs"}}""")
+    os.write.over(repo / "Makefile", "check:\n\techo ok\n")
+    os.write.over(repo / "scripts" / "run-checks.mjs", "const CHECKS = [nodeCheck('js-types', 'check-js-types')];\n", createFolders = true)
+    os.write.over(repo / "AGENTS.md", "跑 `npm run check` 门禁。\n")
+    os.write.over(repo / "README.md", "```\nmake check\n```\n")
+    registerProject("cfgproj3", repo)
+    Dispatcher.parallel[IO].use { d =>
+      for
+        routes <- mkRoutes(d)
+        resp <- call(routes, Method.GET, "/projects/cfgproj3/delivery-config")
+        body <- resp.as[Json]
+      yield
+        assertEquals(resp.status, Status.Ok, body.toString)
+        val branches = body.hcursor.downField("branches").as[List[String]].getOrElse(Nil)
+        assert(branches.contains("feat/base"), body.toString)
+        assert(branches.contains("release-1"), body.toString)
+        val numBranches = body.hcursor.downField("numbers").get[Int]("branches").toOption.getOrElse(-1)
+        assertEquals(branches.size, numBranches, body.toString)
+        val cands = body.hcursor.downField("gateCandidates").as[List[Json]].getOrElse(Nil)
+        def has(source: String, command: String): Boolean = cands.exists { c =>
+          c.hcursor.get[String]("source").toOption.contains(source) &&
+          c.hcursor.get[String]("command").toOption.contains(command)
+        }
+        assert(has("package.json", "npm run check"), body.toString)
+        assert(has("Makefile", "make check"), body.toString)
+        assert(has("run-checks.mjs", "node scripts/check-js-types.mjs"), body.toString)
+        assert(has("AGENTS.md", "npm run check"), body.toString)
+        assert(has("README.md", "make check"), body.toString)
+        assert(
+          cands.forall { c =>
+            c.hcursor.get[String]("source").toOption.exists(_.nonEmpty) &&
+            c.hcursor.get[String]("label").toOption.exists(_.nonEmpty) &&
+            c.hcursor.get[String]("command").toOption.exists(_.nonEmpty)
+          },
+          body.toString
+        )
     }
 
   test("PUT 全链路：保存（version+1）→ GET 读回；A→B 拒绝 → 409 人话；CAS 过期 → 409"):

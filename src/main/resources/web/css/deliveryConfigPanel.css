@@ -411,6 +411,33 @@
 
 .dcp-field-input::placeholder { color: var(--cq-muted); }
 
+/* 分支字段：标准单选胶囊整行宽；「自定义…」带出的输入框同列贴在选择器下 */
+.dcp-branch-picker {
+  width: 100%;
+  min-width: 0;
+}
+
+.dcp-custom-input { margin-top: 2px; }
+
+/* 门禁行：输入框（可手改）+ 候选选择器同排；手机上输入框可收缩不溢出 */
+.dcp-gate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dcp-gate-row .dcp-field-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.dcp-cand-picker {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
 .dcp-protected {
   display: flex;
   flex-direction: column;
