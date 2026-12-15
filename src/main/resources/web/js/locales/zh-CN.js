@@ -1591,7 +1591,7 @@ export default {
   // ——每类恒单模型；失效 = 失效态静默等待 + 面板显式切换。
   'model.orderNote': '每类会话固定一个模型——出错不再自动切换（模型失效在子代理面板标失效、静默等待）',
   'model.followers': '跟随方',
-  'model.followsBotDefault': '跟随 Bot 默认模型',
+  'model.followsBotDefault': '跟随智能体默认',
   'model.independent': '已独立配置',
   'model.makeIndependent': '独立配置',
   'model.restoreFollow': '恢复跟随默认模型',
@@ -1606,9 +1606,6 @@ export default {
   'model.scheduleRestrictedSuffix': '{windows} 不可用',
   'model.saved': '已保存',
   'model.divergedBar': '{roles} 已独立配置，不受主链影响',
-  // 设置页分叉注记的引导语（switch 批 2026-11-21）：类别名从句子中间挪到胶囊行，
-  // 句子只留这句话（/model 面板横幅仍用上面的整句键）。
-  'model.divergedNoteLead': '已独立配置，不受主链影响',
   'model.divergedView': '查看',
   'model.seedNote': '未配置，请明确选择模型后再发起请求',
   'model.singleModelNote': '单模型：模型失效时会话进入失效态、静默等待恢复；可在子代理面板或具体对话框里切换模型',
@@ -1624,26 +1621,35 @@ export default {
   // ROLE_KEY，modelPanel.js:162 只映射两键）：旧四/五类时代的 model.roleExecutor /
   // roleKernel / roleGeneral / roleNode 零消费，2026-12-14 清残留批连根拔除。
   'model.roleSubagent': '子智能体',
-  'model.smallLlm': '小 LLM 默认模型',
-  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
-  'model.defaultBot': 'Bot 默认模型',
-  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultBotStatus 退役——
-  // 「Bot 会话与 Temp 临时会话默认走此模型」声明随 Temp 分槽可配过时，卡片不再渲染灰字。
+  'model.smallLlm': '小LLM',
+  // 简化批（作者令 2026-12-14 19:02）：面板只留三类，「Bot 默认模型」改称作者原话的
+  // 「智能体默认」；说明行去掉 Temp 字样（Temp 行已移出面板，值仍保留在存储里）。
+  'model.defaultBot': '智能体默认',
+  // 说明行（作者令 2026-12-14 第二阶段逐字）：「Bot 会话默认走此模型。」——12:43 批退役
+  // 的是其它卡上重复的灰字状态句，本行是作者点名要留的那一句，随本批回册。
+  'model.defaultBotStatus': 'Bot 会话默认走此模型',
   'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
-  'model.defaultSubagent': '子智能体默认模型',
-  // 作者令 2026-12-14 12:43（灰字状态句整排退役）：model.defaultSubagentStatus 退役——显式配置态不再渲染灰字。
-  // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.defaultSubagentFollow 退役——未单独配置态改读 model.followsBotDefault。
-  'model.defaultSubagentInfo': '覆盖 Delegate、Subagent 及后台派发智能体任务的默认模型。若所属 Bot 资料卡中设置了「子智能体默认模型」，则优先使用该 Bot 的设置。',
-  'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到 Bot 默认模型。',
+  // 控件小字标签（作者令 2026-12-14 20:55：说清哪个下拉调模型、哪个调思考强度）。
+  'model.fieldModel': '模型',
+  'model.fieldThinking': '思考强度',
+  // 子智能体行移出面板后的去向指引（一行灰字）。
+  'model.subagentMovedHint': '子智能体模型在 Bot 资料页调整。',
+  'model.defaultSmallLlmInfo': '覆盖轻量、快速后台任务（如会话自动标题、摘要提炼、记忆抽取与辅助判断等）的默认模型；未单独配置时回落到智能体默认模型。',
   'model.infoLabel': '{label} 说明',
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
+  // 生效范围读数（作者令 2026-12-14 第二阶段：Bot 资料页改模型先问两档，答案在行下
+  // 以「已选：…（保存后生效）」示人；按 ✓ 整页保存才真写）。
+  'bot.subagentScopeNewOnly': '仅新派发',
+  'bot.subagentScopeWithRunning': '同时切换在跑任务',
+  'bot.subagentScopeReadout': '已选：{scope}（保存后生效）',
   // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
   // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
   // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
   // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
   // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
+  // （简化批独立做了同一个删除，两侧一致：键已不在册。）
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
   'model.switchConfirmTitle': '确认切换模型',
