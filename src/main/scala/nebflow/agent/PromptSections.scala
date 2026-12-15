@@ -3,6 +3,7 @@ package nebflow.agent
 import io.circe.{Json, parser}
 import nebflow.actor.*
 import nebflow.neblink.core.*
+import nebflow.prompts.PromptCatalog
 import nebflow.shared.PathUtil
 
 /**
@@ -370,17 +371,9 @@ object PromptSections:
       |
       |This is a lightweight temporary session (`sessionKind = "temp"`) designed for fast discussion, exploration, and direct answers. It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
-      |- **Explicit-Request-Only Handoff (Hard Rule)**:
-      |  - You hand off to another Bot **ONLY when the user explicitly asks for it in this conversation** — the user says the work should be handed off / transferred / given to a Bot, or names a Bot with `@<Bot>` to take it over.
-      |  - With **no such explicit request you NEVER initiate a handoff on your own initiative**. Discussing requirements, troubleshooting, evaluating options/plans, ordinary instructions, and even code/file modifications, implementation, tests or deployment all stay in **this** session. Requiring a modification is **not by itself** a handoff trigger.
-      |- **Default Self-Handling (Everything the User Did Not Ask to Hand Off)**:
-      |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, `Bash`, `Write`, `Edit`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and talk with the user right here.
-      |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>`, resolve its workspace path from `# Mounted Projects` and work on it directly with your tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
-      |- **When the User Explicitly Asks for a Handoff (`SendMessage`)**:
-      |  - Call `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) only in that case.
-      |  - When multiple Bots are responsible for the project and the user did not say which, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
-      |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
-      |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
+      |""".stripMargin + "\n" + PromptCatalog.Shared.TempSessionHandoffRule + "\n" +
+      """- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
+        |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   val botHandoffSection: String =
     """## 转交任务回报义务（Bot 会话）
@@ -390,6 +383,28 @@ object PromptSections:
       |- **(b) 过程回报**：每个里程碑 / 关卡 / 阻塞向 `replyTo` 回报一次；
       |- **(c) 结束回报**：结束时向 `replyTo` 回报：**已完成 / 未完成清单 + 证据路径**；
       |- **(d) 无法开工回报**：无法开工也要向 `replyTo` 回一条说明原因。""".stripMargin
+
+  // ============================================================
+  // 自动任务使用指引（#4984，作者裁定 2026-12-16：「可以加 但是代码要注释好 如果这个
+  // 工具被移除 这个提示词要一起移除」）
+  //
+  // 🔴 依赖声明（机械绑定，勿拆）：本段是 Schedule 工具的使用指引——工具入口 =
+  // ScheduleTool.scala（nebflow.core.tools.ScheduleTool），定时/条件任务载体 =
+  // EventTaskTool.scala（nebflow.core.tools.EventTaskTool）。注册项（order 373）的
+  // 注入闸 = `ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule")`：
+  // 一旦 Schedule / EventTask 工具退役，或 bot 会话不再授予 Schedule 工具，本段自动
+  // 不再注入；此时**必须把本常量与 order-373 注册项一并删除**，不得留下无工具承载
+  // 的提示词（机械闸只保证不再注入，删代码仍需随工具退役一起做）。
+  // ============================================================
+  val eventTaskGuideSection: String =
+    """## 自动任务使用指引（Schedule）
+      |
+      |当用户提出跨回合、需要等待的诉求——「X 发生之后提醒我」「看到某状态就做某事」「某时刻提醒我」「每天 / 每周重复做某事」——用 `Schedule` 工具建自动任务，别只口头答应自己盯。
+      |
+      |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
+      |- **建前查重**：先 `Schedule`（`action="list"`）看看是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
+      |- **建后回报**：把任务 id 与触发条件告诉用户，并说明可在「自动任务」面板暂停 / 编辑 / 删除。
+      |- **未满足不注入**：一次性条件每 30 分钟复查、满 24 小时自动暂停；重复任务未满足顺延到下一个周期。""".stripMargin
 
   // ============================================================
   // Dynamic section registry
@@ -428,6 +443,18 @@ object PromptSections:
       372,
       condition = ctx => ctx.isBotSession && !ctx.isTempSession,
       body = botHandoffSection
+    ),
+
+    // --- 自动任务使用指引（#4984，作者裁定 2026-12-16）：段体 = eventTaskGuideSection。
+    // 条件**机械绑定 Schedule 工具存在**（isBotSession && !isTempSession &&
+    // availableTools.contains("Schedule")）⇒ Schedule 一旦从工具面移除 / 不再授予 bot，
+    // 本段自动不再注入；该工具退役时仍须连同常量与注册项一并删除（见上方依赖声明）。
+    // 无 Schedule 的会话（root / temp / standalone / 无该工具的 bot）零命中 ⇒ 提示词
+    // 逐字不变（前缀缓存零扰动）。
+    PromptSection(
+      373,
+      condition = ctx => ctx.isBotSession && !ctx.isTempSession && ctx.availableTools.contains("Schedule"),
+      body = eventTaskGuideSection
     ),
 
     // --- SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10
@@ -583,13 +610,14 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     ),
     // --- Mounted projects (progressive disclosure, 2026-09-07) ---
     // 根 Nebula 会话可见当前挂载项目清单（project.json name/description）。
-    // 分发器/节点会话不注入（isRootAgent=false）——它们已有 AGENTS.md / 项目
-    // memory。mountedProjectsText 对根代理恒非空（无项目时渲染为占位
+    // 分发器/节点/temp 会话不注入（isRootAgent=false）——它们已有 AGENTS.md / 项目
+    // memory；temp 只在本轮自处理范围内用工作区上下文，不暴露全局项目清单。
+    // mountedProjectsText 对根代理恒非空（无项目时渲染为占位
     // 「当前无挂载项目」），空清单也显式呈现。mid-session 挂载/卸载/新建由
     // SystemReminders.projectsReminder 增量通报（不改 systemStable 缓存）。
     PromptSection.dynamic(
       630,
-      condition = ctx => (ctx.isRootAgent || ctx.isTempSession) && ctx.mountedProjectsText.nonEmpty,
+      condition = ctx => ctx.isRootAgent && ctx.mountedProjectsText.nonEmpty,
       renderer = ctx =>
         val boundaryRule =
           if ctx.mountedProjectsText.contains("[只读]") then "\n\n" + MountedProjectList.ReadOnlyBoundaryRule

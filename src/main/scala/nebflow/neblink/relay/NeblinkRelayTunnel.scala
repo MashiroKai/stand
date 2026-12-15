@@ -705,6 +705,7 @@ final class NeblinkRelayTunnel(
                                                  else NeblinkRelayTunnel.backoffSeconds(next)) * 1000L
                                               lastBackoffMs.set(backoffMs)
                                               reconnectTotal.incrementAndGet()
+                                              nebflow.shared.LagScorecard.current.recordRelayReconnect()
                                               emitConn(
                                                 nebflow.shared.ConnectionEvent(
                                                   "relay",
@@ -754,6 +755,7 @@ final class NeblinkRelayTunnel(
                                       val backoffMs = NeblinkRelayTunnel.backoffSeconds(attempt + 1) * 1000L
                                       lastBackoffMs.set(backoffMs)
                                       reconnectTotal.incrementAndGet()
+                                      nebflow.shared.LagScorecard.current.recordRelayReconnect()
                                       val reason =
                                         if failure.authRejected then
                                           s"auth-rejected${failure.statusCode.map(s => s"-$s").getOrElse("")}"

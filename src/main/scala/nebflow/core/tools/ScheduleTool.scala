@@ -101,7 +101,7 @@ object ScheduleTool extends Tool:
         ),
         "condition" -> Json.obj(
           "type" -> "string".asJson,
-          "description" -> "(create, kind=\"task\" only) conditional trigger — fires only when TRUE at trigger time. Forms: bare `sh -c` probe (exit 0 = true; fast, absolute paths, 60s timeout = unmet); \"git-tip:<repoPath>[#<branch>]\" (stateful sentinel — fires when branch tip changed since last check); \"task-terminal:<project>:<nodeId>\" (fires when that flow-map node reaches a terminal state). Unmet: repeating tasks skip silently to the next cycle; one-shots re-check every 30 min for up to 24h then auto-PAUSE. Nothing is injected while unmet.".asJson
+          "description" -> "(create, kind=\"task\" only) conditional trigger — fires only when TRUE at trigger time. Forms: bare `sh -c` probe (exit 0 = true; fast, absolute paths, 60s timeout = unmet); \"git-tip:<repoPath>[#<branch>]\" (stateful sentinel — fires when branch tip changed since last check); \"task-terminal:<project>:<nodeId>\" (fires when that flow-map node reaches a terminal state). Scenario: \"X 之后提醒我 / 做某事\" (a state appears, a file exists, a repo gets a new commit, a node finishes) → pick the matching probe (sh / git-tip / task-terminal); plain time or daily/weekly repetition → omit `condition` and use `triggerAt` + `repeat` (or cron). Unmet: repeating tasks skip silently to the next cycle; one-shots re-check every 30 min for up to 24h then auto-PAUSE. Nothing is injected while unmet.".asJson
         ),
         "creationZone" -> Json.obj(
           "type" -> "string".asJson,

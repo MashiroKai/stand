@@ -951,7 +951,16 @@ object GatewayMain extends IOApp:
                                         config.llm.providers
                                           .get(providerId)
                                           .flatMap(_.models.find(_.id == modelId))
-                                          .map(m => (m.contextWindow, ref))
+                                          // 生效窗口单点算式（同 ProviderRegistry.effectiveContextWindow）：
+                                          // min(configured, modelMaxContext)。目录/live 探测值不写入
+                                          // modelMaxContext（作者裁定 5）；此处只消费已落盘真值。
+                                          .map(m =>
+                                            (
+                                              m.modelMaxContext
+                                                .fold(m.contextWindow)(mx => math.min(m.contextWindow, mx)),
+                                              ref
+                                            )
+                                          )
                                       catch case _: Exception => None
                                     }
                                     resolved.headOption match
@@ -3324,6 +3333,11 @@ object GatewayMain extends IOApp:
                                                                     )
                                                                   )
                                                                   val accessLimiter = AccessLog.newLimiter()
+                                                                  // 卡顿记分卡周期摘要（2026-12-16 批）：固定前缀 lag-scorecard:
+                                                                  // 每 60s 一行；越阈另出 lag-alert: WARN（同因限频）。
+                                                                  LagScorecard.installSweep(
+                                                                    sharedResourcesWithDaemon.dispatcher
+                                                                  )
                                                                   // 访问日志（作者 2026-12-14 20:15 令）：最外层 tap，环回腿 /
                                                                   // 隧道进程内腿 / 静态面同口径一行（method path status ms peer），
                                                                   // 查询串在源头不取，同因限速（AccessLog 头注 = 红线清单）。

@@ -648,15 +648,20 @@ class NeblinkService private (
   def applyServerPeerStatus(deviceId: String, online: Boolean): IO[Unit] =
     for
       _ <- if online then pendingRemovals.update(_ - deviceId) else IO.unit
-      known <- peersRef.modify { peers =>
+      status <- peersRef.modify { peers =>
         peers.get(deviceId) match
           case Some(p) =>
+            val wasOnline = p.lastSeen > 0L
             val updated =
               if online then p.copy(lastSeen = System.currentTimeMillis())
               else p.copy(lastSeen = 0L)
-            (peers + (deviceId -> updated), true)
-          case None => (peers, false)
+            (peers + (deviceId -> updated), (true, !online && wasOnline))
+          case None => (peers, (false, false))
       }
+      known = status._1
+      wentOffline = status._2
+      // 卡顿记分卡（2026-12-16 批）：只在在线→离线翻转时记一次，避免重复离线写覆盖计数。
+      _ <- if wentOffline then IO(nebflow.shared.LagScorecard.current.recordDeviceOffline()) else IO.unit
       // 在线证据打断（第 2 阶段条目 1，作者裁定 2026-12-01）：名册在线翻转 = 服务端
       // 确认的新鲜在线证据 ⇒ 清负缓存＋（确有清账才）触发付费探测。离线分支不碰账本
       // （门控不放宽：离线判死语义原样）。

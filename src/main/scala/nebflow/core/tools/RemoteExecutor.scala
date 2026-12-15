@@ -260,7 +260,7 @@ private[nebflow] object RemoteImage:
     ImageInject.imageMimeType(fileName).flatMap { mediaType =>
       try
         ImageInject.prepareImage(bytes, mediaType, fileName) match
-          case ImageInject.TooLarge(_) => None
+          case ImageInject.TooLarge(_) | ImageInject.Invalid(_) => None
           case ImageInject.Prepared(prepared, preparedMime, _) =>
             Some(List(ContentBlock.Image(java.util.Base64.getEncoder.encodeToString(prepared), preparedMime)))
       catch case _: Exception => None

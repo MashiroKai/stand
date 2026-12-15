@@ -39,17 +39,6 @@ object ToolResultTtl:
   val ColdAfterMs: Long = FastMicroCompact.DefaultColdAfterMs
 
   /** Re-runnable tools whose results may be archived (mirrors FastMicroCompact). */
-  private val CompactableTools = Set(
-    "Read",
-    "Bash",
-    "Grep",
-    "Glob",
-    "WebSearch",
-    "WebFetch",
-    "Curl",
-    "Edit",
-    "Write"
-  )
 
   /**
    * Build the cleaned request view of the messages. Returns None when the
@@ -119,7 +108,7 @@ object ToolResultTtl:
     messages.flatMap {
       case Message(MessageRole.Assistant, Right(blocks), _, _, _, _) =>
         blocks.collect {
-          case ContentBlock.ToolUse(id, name, _, _) if CompactableTools.contains(name) => id
+          case ContentBlock.ToolUse(id, name, _, _) if nebflow.core.compact.CompactableTools.names.contains(name) => id
         }
       case _ => Nil
     }.distinct
