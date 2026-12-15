@@ -181,17 +181,25 @@ def read_sheet(path):
 PILLOW_MIN = "3.8"
 
 
+def _current_interpreter():
+    """当前这个解释器的绝对路径（= sys.executable；取不到时退回 'python'）。"""
+    return sys.executable or "python"
+
+
 def _pillow_install_lines():
-    """可复制的安装命令；按当前 OS 把对应的那条排在最前。"""
-    win = "py -m pip install pillow"
-    unix = "python3 -m pip install pillow"
+    """可复制的安装命令 —— **用当前这个解释器自己的可执行文件拼**（带引号，Windows 常有空格）。
+
+    选中的解释器与安装命令必须是同一个 Python，否则用户装完回头还是「没装」。
+    操作系统默认拼法（py -m pip … / python3 -m pip …）只作「备选」附在后面。
+    """
+    exe = _current_interpreter()
+    main = '"%s" -m pip install pillow' % exe
     if os.name == "nt":
-        return ["装法（Windows，复制这一行）：", "  " + win,
-                "（没有 py 启动器就改用：python -m pip install pillow）",
-                "装法（macOS / Linux）：", "  " + unix,
-                "装好后回来说一声「装好了」，我重跑这条自检就能继续。"]
-    return ["装法（macOS / Linux，复制这一行）：", "  " + unix,
-            "装法（Windows）：", "  " + win,
+        alt = "py -m pip install pillow（没有 py 启动器就用 python -m pip install pillow）"
+    else:
+        alt = "python3 -m pip install pillow"
+    return ["装法（复制这一行，装进当前这个解释器）：", "  " + main,
+            "备选（上面那条的 pip 用不了时）：" + alt,
             "装好后回来说一声「装好了」，我重跑这条自检就能继续。"]
 
 
@@ -202,7 +210,7 @@ def _runtime_items():
     这才叫"在出图之前就把依赖查清楚"。
     """
     ok_py = sys.version_info >= (3, 8)
-    py_read = "%s (%s)" % (sys.version.split()[0], sys.executable)
+    py_read = sys.version.split()[0]
     py_note = [] if ok_py else ["Python 版本太低（%s），需要 3.8+。" % sys.version.split()[0]]
     try:
         import PIL  # noqa: F401 — 只为在位性与版本号
@@ -287,7 +295,9 @@ def cmd_preflight(args):
     except ApplyError as e:                       # 令牌缺失/读不出
         ig, fatal = [("生图", False, "无法检查", [e.msg])], e.code
     items += ig
-    rc = _print_report(items, "[preflight] 宠物形象制作 · 环境自检（一条命令同时查运行时与生图）")
+    rc = _print_report(items,
+                       "[preflight] 宠物形象制作 · 环境自检（一条命令同时查运行时与生图）\n"
+                       "当前解释器：%s" % _current_interpreter())
     if rc == 2 and fatal:
         return 4
     return rc

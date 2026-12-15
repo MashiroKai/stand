@@ -31,11 +31,13 @@ pet-creator 让一个 temp 会话端到端做完「给某个 Bot 做一套会动
 
 ## 前提（缺一条就停，别硬走）
 
-1. **第 0 步一条命令同时查两件事**：`<python3 | py -3 | python> scripts/pet_apply.py preflight`
-   （解释器按 `python3 → py -3 → python` 的顺序找）。退出 0 才继续；退出 2 = 有缺项
-   （缺什么分项列出 + 各给可复制的安装命令：Windows `py -m pip install pillow`、macOS/Linux
-   `python3 -m pip install pillow`；生图缺项原话 **「请先配置生图（imagegen）」**）——
-   **在问需求/出图之前就停下**，不产生任何生图 job；退出 4 = 连不上引擎/没令牌。
+1. **第 0 步一条命令做完三件事**：找插件根 + 两段式选解释器 + `pet_apply.py preflight`
+   （先取 `python3 → py -3 → python` 里第一个「能跑 + ≥3.8 + `import PIL` 成功」的；都没有再取第一个
+   「能跑 + ≥3.8」的，由自检报缺 Pillow；自检会打印「当前解释器：<绝对路径>」，之后每条命令都用这串
+   字面路径、带引号）。退出 0 才继续；退出 2 = 有缺项（分项列出 + 一行可复制安装命令
+   **用当前这个解释器自己的可执行文件**：`"<绝对路径>" -m pip install pillow`，OS 默认拼法只作备选；
+   生图缺项原话 **「请先配置生图（imagegen）」**）—— **在问需求/出图之前就停下**，不产生任何生图 job；
+   退出 4 = 连不上引擎/没令牌。
 2. **已知限制（本期）**：切帧依赖本机 Python 3 + Pillow；把它搬进引擎（JVM 原生实现）记入
    下期待办，不对外承诺时间。
 3. **目标 Bot 明确**：用户没说、会话首条消息也没带 ⇒ 必须 `AskUserQuestion` 问，**不许猜**。
@@ -66,7 +68,7 @@ GET /api/bots/<id>/pet/sheet.png?v=<updatedAt>   回读字节（带版本号破�
 ## 停用
 
 面板「更多 → 封禁该插件」。已写进 Bot 的形象不会因此消失 —— 关掉形象请用
-`python3 scripts/pet_apply.py clear --bot <id>`（没有形象配置 = 关）。
+`"<当前解释器>" scripts/pet_apply.py clear --bot <id>`（没有形象配置 = 关）。
 
 ## 维护约定
 

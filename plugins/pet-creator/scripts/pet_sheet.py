@@ -65,11 +65,20 @@ SHEET_MAX_BYTES = 4 * 1024 * 1024
 CHROMA = {"magenta": (255, 0, 255), "green": (0, 255, 0)}
 CHROMA_HEX = {"magenta": "#FF00FF", "green": "#00FF00"}
 
-DEP_HINT = (
-    "切帧拼表工具缺少运行时依赖：需要 Python 3.8+ 与 Pillow（图片库）。\n"
-    "修法：`python3 -m pip install --upgrade Pillow`（Windows 上若 `python3` 不在 PATH，"
-    "把命令里的 python3 换成 `py -3`）。装好后重跑 `python3 pet_sheet.py doctor`。"
-)
+def dep_hint():
+    """缺依赖时的人话：安装命令用**当前这个解释器**自己的可执行文件拼（带引号）。
+
+    选中的解释器与安装命令必须是同一个 Python，否则用户装完还是缺。
+    操作系统默认拼法只作「备选」附在后面。
+    """
+    exe = sys.executable or "python"
+    alt = ("py -m pip install pillow（没有 py 启动器就用 python -m pip install pillow）"
+           if os.name == "nt" else "python3 -m pip install pillow")
+    return ("切帧拼表工具缺少运行时依赖：需要 Python 3.8+ 与 Pillow（图片库）。\n"
+            "修法（复制这一行，装进当前这个解释器）：\n"
+            '  "%s" -m pip install pillow\n'
+            "备选（上面那条的 pip 用不了时）：%s\n"
+            '装好后重跑："%s" pet_sheet.py doctor。' % (exe, alt, exe))
 
 
 class Reject(Exception):
@@ -93,7 +102,7 @@ def load_pil():
     try:
         from PIL import Image as _Image, ImageChops as _ImageChops
     except Exception as e:  # noqa: BLE001 — 缺依赖就是只回一句人话
-        sys.stderr.write(DEP_HINT + "\n（底层报错：%s）\n" % e)
+        sys.stderr.write(dep_hint() + "\n（底层报错：%s）\n" % e)
         raise SystemExit(2)
     Image, ImageChops = _Image, _ImageChops
     warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -116,7 +125,7 @@ def cmd_doctor(_args):
         from PIL import Image, ImageChops  # noqa: F401
         import PIL
     except Exception as e:  # noqa: BLE001
-        sys.stderr.write(DEP_HINT + "\n（底层报错：%s）\n" % e)
+        sys.stderr.write(dep_hint() + "\n（底层报错：%s）\n" % e)
         return 2
     print("OK  python=%s  Pillow=%s  pet_sheet=%s" % (sys.version.split()[0], PIL.__version__, TOOL_VERSION))
     return 0

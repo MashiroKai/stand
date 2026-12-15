@@ -213,6 +213,49 @@ def shadow_pillow(tmp):
     return {"PYTHONPATH": d + os.pathsep + os.environ.get("PYTHONPATH", "")}
 
 
+def _posix(p):
+    """Windows 路径 → MSYS bash 认的 /c/... 形式；其它平台原样。"""
+    p = os.path.abspath(p).replace("\\", "/")
+    if len(p) > 1 and p[1] == ":":
+        p = "/" + p[0].lower() + p[2:]
+    return p
+
+
+def make_shims(d, shadow_dir, real_py, with_pillow):
+    """三个假解释器 python3 / py / python（各是一个 sh 垫片，exec 真解释器）。
+
+    with_pillow 里的名字带真 Pillow；其余用 PYTHONPATH 遮住 Pillow。
+    每次调用往 <d>/calls.log 记一行自己的名字（断言「选中了哪个候选」）。
+    """
+    os.makedirs(d, exist_ok=True)
+    log = os.path.join(d, "calls.log")
+    rp, sh, lg = _posix(real_py), _posix(shadow_dir), _posix(log)
+    for name in ("python3", "py", "python"):
+        body = "#!/bin/sh\n"
+        body += 'echo "%s" >> "%s"\n' % (name, lg)
+        if name == "py":
+            body += 'if [ "$1" = "-3" ]; then shift; fi\n'
+        if name in with_pillow:
+            body += 'exec "%s" "$@"\n' % rp
+        else:
+            body += 'export PYTHONPATH="%s"\n' % sh
+            body += 'exec "%s" "$@"\n' % rp
+        fp = os.path.join(d, name)
+        with open(fp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(body)
+        os.chmod(fp, 0o755)
+    return log
+
+
+def pick_loop_from_skill():
+    """从 SKILL.md 抠出第 0 步「两段式选解释器」那段真实 bash（到 preflight 之前）—— 测的就是正文。"""
+    p = os.path.join(os.path.dirname(HERE), "skills", "pet-creator", "SKILL.md")
+    skill = open(p, encoding="utf-8").read()
+    a = skill.index('PICK=""')
+    b = skill.index('"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" preflight')
+    return skill[a:b]
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="pet-apply-test-")
     root = os.path.join(tmp, "root")
@@ -229,6 +272,7 @@ def main():
         check("rc=0", rc == 0, err)
         check("三行读数齐全", all(k in out for k in ("Python", "Pillow", "生图")), out)
         check("给出结论", "全部就绪" in out, out)
+        check("打印「当前解释器：== sys.executable」", ("当前解释器：%s" % sys.executable) in out, out)
 
         print("[0b] preflight：缺 Pillow（PYTHONPATH 遮住真 Pillow）→ 仍然同一条命令把生图也查了")
         rc, out, err = run_apply(tmp, root, base, "preflight", env=shadow_pillow(tmp))
@@ -238,8 +282,9 @@ def main():
         check("Pillow 标 ✗", "✗ Pillow" in out, out)
         check("生图仍被查了（✓）", "✓ 生图" in out, out)
         check("说明缺什么", "图片库 Pillow 还没装" in out, out)
-        check("给可复制安装命令", "py -m pip install pillow" in out or "python3 -m pip install pillow" in out, out)
-        check("两平台命令都给", ("py -m pip install pillow" in out) and ("python3 -m pip install pillow" in out), out)
+        want = '"%s" -m pip install pillow' % sys.executable
+        check("(a) 装法命令用当前解释器自己的可执行文件（带引号）", want in out, out)
+        check("OS 默认拼法只作备选附在后面", "备选" in out and ("py -m pip install pillow" in out or "python3 -m pip install pillow" in out), out)
         check("说明装好后再回来", "装好后回来说一声" in out, out)
 
         print("[0c] preflight：Pillow 与生图同时缺 → 一次报两项")
@@ -258,6 +303,50 @@ def main():
         check("rc=4", rc == 4, err)
         check("运行时照样报", "✓ Python" in out, out)
         check("说清连不上", "连不上" in out, out)
+
+        bash = shutil.which("bash")
+        if not bash:
+            print("[0e]/[0f] 选解释器：跳过（本机没有 bash）")
+        else:
+            loop = pick_loop_from_skill()
+            shadow = os.path.join(tmp, "shadow_pil")
+            print("[0e] 选解释器（两段式）：三个候选里只有第二个（py -3）带 Pillow → 选它")
+            d_b = os.path.join(tmp, "shim_b")
+            log_b = make_shims(d_b, shadow, sys.executable, with_pillow={"py"})
+            env_b = dict(os.environ)
+            env_b["PATH"] = _posix(d_b)
+            r = subprocess.run([bash, "-c", loop], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", env=env_b)
+            out_b = r.stdout or ""
+            calls = open(log_b, encoding="utf-8").read().split()
+            print("  rc=%d calls=%s\n  %s" % (r.returncode, calls, out_b.strip().replace("\n", "\n  ")))
+            check("(b) 选中了第二个候选（py -3）", bool(calls) and calls[-1] == "py", str(calls))
+            check("(b) 打印的「当前解释器」== sys.executable", ("当前解释器：%s" % sys.executable) in out_b, out_b)
+
+            print("[0f] 选解释器（两段式）：三个候选都不带 Pillow → 选第一个真解释器 + 退出码落「缺依赖」档(2)")
+            d_c = os.path.join(tmp, "shim_c")
+            log_c = make_shims(d_c, shadow, sys.executable, with_pillow=set())
+            env_c = dict(os.environ)
+            env_c["PATH"] = _posix(d_c)
+            r = subprocess.run([bash, "-c", loop], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", env=env_c)
+            out_c = r.stdout or ""
+            calls_c = open(log_c, encoding="utf-8").read().split()
+            print("  rc=%d calls=%s\n  %s" % (r.returncode, calls_c, out_c.strip().replace("\n", "\n  ")))
+            check("(c) 选中了第一个真解释器（python3）", bool(calls_c) and calls_c[-1] == "python3", str(calls_c))
+            exe_line = [ln for ln in out_c.splitlines() if ln.startswith("当前解释器：")]
+            check("(c) 打印的「当前解释器」== sys.executable",
+                  bool(exe_line) and exe_line[0].split("：", 1)[1].strip() == sys.executable, out_c)
+            if exe_line:
+                picked = exe_line[0].split("：", 1)[1].strip()
+                e = dict(os.environ)
+                e.update(shadow_pillow(tmp))
+                p = subprocess.run([picked, APPLY, "--data-root", root, "--base-url", base, "preflight"],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", env=e)
+                print("  picked preflight rc=%d\n  %s" % (p.returncode, (p.stdout or "").strip().replace("\n", "\n  ")))
+                check("(c) 用选中的解释器跑自检 → rc=2（缺依赖档）", p.returncode == 2, p.stderr or "")
+                check("(c) 文案里装法路径 == 选中的解释器",
+                      ('"%s" -m pip install pillow' % picked) in (p.stdout or ""), p.stdout or "")
 
         print("[1] check-imagegen：已配置")
         rc, out, err = run_apply(tmp, root, base, "check-imagegen")

@@ -12,6 +12,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -307,6 +308,42 @@ def t10_noisy_offchroma_bg(work):
     check("格边 alpha 为 0（没留半透底雾）", c0["edgeAlphaMax"] == 0, str(c0["edgeAlphaMax"]))
     check("半透明占比低（<8%）", c0["semiRatio"] < 0.08, str(c0["semiRatio"]))
     check("裁剪到了主体框（不是整格）", c0["trim"] != c0["box"], "%s vs %s" % (c0["trim"], c0["box"]))
+
+
+@case
+def t11_skill_interpreter_literals(work):
+    """(d) SKILL 正文：不再写死 python3 的后续命令，也不再出现 $PY 变量写法。"""
+    print("\n[T11] SKILL 正文：解释器一律字面路径（写死 python3 / $PY 都清零）")
+    p = os.path.join(os.path.dirname(HERE), "skills", "pet-creator", "SKILL.md")
+    skill = open(p, encoding="utf-8").read()
+    check("没有 python3 \"$PET_ROOT 的写死命令", 'python3 "$PET_ROOT' not in skill)
+    check("没有 python3 $PET_ROOT 的写死命令", "python3 $PET_ROOT" not in skill)
+    check("没有 $PY 变量写法", re.search(r"\$PY\b", skill) is None,
+          str(re.findall(r".{0,20}\$PY.{0,20}", skill))[:200])
+    check("后续命令用 <PET_EXE> 字面路径（≥5 处）", skill.count('"<PET_EXE>"') >= 5, str(skill.count('"<PET_EXE>"')))
+    check("第 0 步选解释器是两段式（先 PIL 后裸版本）",
+          skill.count("import sys, PIL") == 1 and skill.count("PICK=") >= 3)
+    check("第 0 步会打印「当前解释器：」", "当前解释器：" in skill)
+
+
+@case
+def t12_dep_hint_uses_current_interpreter(work):
+    """(a) pet_sheet.py 的 DEP_HINT：安装命令 == 当前解释器（sys.executable）自己的路径。"""
+    print("\n[T12] 缺 Pillow 的 DEP_HINT 用当前解释器自己的可执行文件（带引号）")
+    shadow = os.path.join(work, "shadow_pil2")
+    os.makedirs(os.path.join(shadow, "PIL"), exist_ok=True)
+    with open(os.path.join(shadow, "PIL", "__init__.py"), "w", encoding="utf-8") as f:
+        f.write("raise ImportError('shadowed')\n")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = shadow + os.pathsep + env.get("PYTHONPATH", "")
+    p = subprocess.run([sys.executable, SCRIPT, "doctor"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=env)
+    err = p.stderr or ""
+    print("  rc=%d stderr 前两行: %s" % (p.returncode, " / ".join(err.strip().splitlines()[:2])))
+    check("缺 Pillow 退出 2", p.returncode == 2, "rc=%d" % p.returncode)
+    want = '"%s" -m pip install pillow' % sys.executable
+    check("装法命令里的路径 == sys.executable", want in err, err[:300])
+    check("另有备选（OS 默认拼法）", "备选" in err and ("py -m pip install pillow" in err or "python3 -m pip install pillow" in err))
 
 
 def main(argv):

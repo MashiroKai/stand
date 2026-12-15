@@ -35,11 +35,16 @@ description: 给某个 Bot 做一套会动的宠物形象（生图 → 切帧拼
 
 ## 第 0 步 · 环境检查（**一条命令**同时查运行时与生图，不过就此打住）
 
-先定位插件根目录（`$PET_ROOT`）。**插件根 = 本文件所在目录的上两级**
-（`<插件根>/skills/pet-creator/SKILL.md`）—— 你刚才读本文件时就知道它在哪，直接用它。
-不确定就以此脚本找，找不到会**明确报错**（不会给你一个错的路径）：
+**0a. 找插件根 + 选解释器 + 环境自检 —— 一条命令做完，缺什么当场停**：
+
+插件根 = 本文件所在目录的上两级（`<插件根>/skills/pet-creator/SKILL.md`）—— 你刚才读本文件时就知道它在哪；
+不确定就靠下面这段找（找不到会**明确报错**，不会给你一个错的路径）。
+解释器用**两段式**选：先找 `python3 → py -3 → python` 里第一个「能跑 + ≥3.8 + `import PIL` 成功」的；
+一个都没有，再退而取第一个「能跑 + ≥3.8」的真解释器（Windows 的 Store 空壳跑 `-c` 会失败，自然被跳过）——
+缺 Pillow 由紧接着的自检报出来。
 
 ```bash
+# ① 插件根
 PET_ROOT=""
 for p in "$HOME/.stand/plugins/pet-creator" "$HOME/.stand/plugins-versions/pet-creator"/*/pet-creator \
          "$STAND_HOME/plugins/pet-creator" "$PWD/plugins/pet-creator"; do
@@ -48,44 +53,54 @@ done
 if [ -z "$PET_ROOT" ]; then
   echo "找不到 pet-creator 插件根：以上候选人目录里都没有 scripts/pet_sheet.py。"
   echo "问用户这个插件装在哪（或让他先安装/启用 pet-creator 插件），然后停。"
+  exit 1
 fi
-echo "PET_ROOT=$PET_ROOT"; ls "$PET_ROOT/scripts"
-```
+echo "PET_ROOT=$PET_ROOT"
 
-**0a. 环境自检 —— 一条命令，同时查「运行时」与「生图」**：
-
-先按固定顺序找一个能用的 Python 解释器（`python3` → `py -3` → `python`；Windows 上常常只有 `py` 或 `python`），
-再用它跑**同一条**自检命令：
-
-```bash
-PY=""
+# ② 两段式选解释器
+PICK=""
 for c in "python3" "py -3" "python"; do
-  if $c -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then PY="$c"; break; fi
+  if $c -c "import sys, PIL; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then PICK="$c"; break; fi
 done
-if [ -z "$PY" ]; then
+if [ -z "$PICK" ]; then
+  for c in "python3" "py -3" "python"; do
+    if $c -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then PICK="$c"; break; fi
+  done
+fi
+if [ -z "$PICK" ]; then
   echo "这台机器上没有可用的 Python 3.8+（切帧工具要用它，本期已知限制）。"
   echo "Windows：去 https://www.python.org/downloads/windows/ 装 Python 3.8+（安装时勾选 Add python.exe to PATH）；"
   echo "macOS / Linux：装 python3 即可。装好后再回来说一声就能继续。"
   exit 1
 fi
-$PY "$PET_ROOT/scripts/pet_apply.py" preflight
+PET_EXE="$($PICK -c "import sys; print(sys.executable)")"
+echo "当前解释器：$PET_EXE"
+
+# ③ 同一条命令同时查运行时（Python + Pillow）与生图配置；退出 0 才继续
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" preflight
 ```
 
-它会一次给出三行读数（Python / Pillow / 生图）与一个结论：
+输出有两行要记下来：`PET_ROOT=<插件根>` 与 `当前解释器：<解释器绝对路径>`（自检里还会再打一次「当前解释器：」）。
+**每条工具调用都是全新 shell**：上一条里的变量、`export` 都不会带过来 —— 所以下面每条命令里的
+`<PET_ROOT>` 与 `<PET_EXE>` 都要替换成这两串**字面路径**（照抄，带引号）—— 不要靠变量记解释器路径
+（要省事可以在**同一条命令里**先 `PET_EXE="<字面路径>"` 再 `"$PET_EXE" …`）。
+
+自检会给出「当前解释器：…」+ 三行读数（Python / Pillow / 生图）与一个结论：
 
 - **退出 0**（「结论：全部就绪」）⇒ 继续第 1 步。
 - **退出 2** ⇒ 把输出里「结论：还差 N 项」之后的内容**原样**转给用户（它已经分项写好缺什么 +
-  可直接复制的安装命令，例如 `py -m pip install pillow` / `python3 -m pip install pillow`），
+  一行可直接复制的安装命令 —— 形如 `"<当前解释器的绝对路径>" -m pip install pillow`，用的是**这个**解释器
+  自己的可执行文件，后面附的操作系统默认拼法（`py -m pip …` / `python3 -m pip …`）只是备选），
   然后**停在这里**。**不许**调用生图工具试探、不许先建目录、不许产生任何 job、不许拖到第 4 步才报。
-  用户回来说「装好了 / 配好了」⇒ 重跑这条命令，过了再继续。
+  用户回来说「装好了 / 配好了」⇒ 用**同一个解释器**重跑这条命令，过了再继续。
 - **退出 4** ⇒ 连不上本机引擎 / 没令牌：把那一行原因贴给用户，然后停。
-- 命令本身报 `command not found` ⇒ 说明连 `py`/`python` 都没有：用上面 `if [ -z "$PY" ]` 那段话回用户，然后停。
+- 命令本身报 `command not found` ⇒ 说明连 `py`/`python` 都没有：用上面 `if [ -z "$PICK" ]` 那段话回用户，然后停。
   不要尝试用别的语言/别的库替它实现。
 
 > 已知限制：切帧依赖本机 Python 3 + Pillow（本期如此）。把切帧搬进引擎（JVM 原生实现）记在
 > 下期待办里，**不对外承诺时间** —— 对用户只说「现在这台机器上要先装 Pillow」。
-> 单面排障：`$PY "$PET_ROOT/scripts/pet_apply.py" check-imagegen`（只看生图）、
-> `$PY "$PET_ROOT/scripts/pet_sheet.py" doctor`（只看 Python + Pillow）。
+> 单面排障：`"<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" check-imagegen`（只看生图）、
+> `"<PET_EXE>" "<PET_ROOT>/scripts/pet_sheet.py" doctor`（只看 Python + Pillow）。
 
 **0b. 数一下工具面**：你的工具里应该有 `GenerateImage`（引擎内置，生图设置开着时 temp 会话就有）。没有 ⇒
 告诉用户「请先在插件面板启用生图插件（imagegen）」，然后停（不要自己试着装）。
@@ -111,7 +126,7 @@ $PY "$PET_ROOT/scripts/pet_apply.py" preflight
 ]}
 ```
 
-- `bot` 这一问的选项来自 **`python3 "$PET_ROOT/scripts/pet_apply.py" list`** 的真实输出（每项 label 用 Bot 名字，description 放 id）。
+- `bot` 这一问的选项来自 **`"<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" list`** 的真实输出（每项 label 用 Bot 名字，description 放 id）。
 - **首条消息里已经明确说了给哪个 Bot** ⇒ 这一问去掉，直接用它，并在回复里复述一遍确认。
 - 用户答了「有，我发一张」⇒ 等他把图发来（**不要**自己猜路径）。收到后用 Read 看图。
 - 用户只说「随便」「你定」⇒ 取第一项的默认（奶白小猫 + 无照片），但**目标 Bot 仍然必须问**。
@@ -250,7 +265,7 @@ mkdir -p "$PET_WORK"
 ### 4.2 跑闸
 
 ```bash
-python3 "$PET_ROOT/scripts/pet_sheet.py" build --spec "$PET_WORK/job.json" --out "$PET_WORK/out"
+"<PET_EXE>" "<PET_ROOT>/scripts/pet_sheet.py" build --spec "$PET_WORK/job.json" --out "$PET_WORK/out"
 ```
 
 - 退出 0 ⇒ 看它打印的「动作 9 行、帧 72 个」与产物三件 + `preview.html`。
@@ -292,7 +307,7 @@ Pop <PET_WORK>/out/preview.html
 ## 第 5 步 · 写回目标 Bot（只走 REST）
 
 ```bash
-python3 "$PET_ROOT/scripts/pet_apply.py" apply \
+"<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" apply \
   --bot "$BOT_ID" --pet "$PET_WORK/out/pet.json" --sheet "$PET_WORK/out/sheet.png"
 ```
 
@@ -302,7 +317,7 @@ python3 "$PET_ROOT/scripts/pet_apply.py" apply \
 - 想在真写之前先看一眼要发什么：`--dry-run` 是**全局参数，必须写在子命令前面**：
 
   ```bash
-  python3 "$PET_ROOT/scripts/pet_apply.py" --dry-run apply --bot "$BOT_ID" \
+  "<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" --dry-run apply --bot "$BOT_ID" \
     --pet "$PET_WORK/out/pet.json" --sheet "$PET_WORK/out/sheet.png"
   ```
 
@@ -322,7 +337,7 @@ python3 "$PET_ROOT/scripts/pet_apply.py" apply \
 ### 5.2 清除形象（用户说「不要了/恢复原样」时）
 
 ```bash
-python3 "$PET_ROOT/scripts/pet_apply.py" clear --bot "$BOT_ID"
+"<PET_EXE>" "<PET_ROOT>/scripts/pet_apply.py" clear --bot "$BOT_ID"
 ```
 
 回读里 `pet` 为空才算清掉了（脚本会自证）。这是**关闭形象的唯一方式**：没有形象配置 = 关。
@@ -353,16 +368,18 @@ python3 "$PET_ROOT/scripts/pet_apply.py" clear --bot "$BOT_ID"
 ## 附 · 命令速查
 
 ```bash
-PET_ROOT=<插件根>                       # 见第 0 步
-PY=<python3 | py -3 | python>            # 第 0 步那段循环选出来的解释器
-$PY $PET_ROOT/scripts/pet_apply.py preflight                       # 第 0 步唯一入口：运行时 + 生图一起查
-$PY $PET_ROOT/scripts/pet_apply.py check-imagegen                  # 只看生图（排障用，零成本）
-$PY $PET_ROOT/scripts/pet_sheet.py doctor                          # 只看 Python + Pillow（排障用）
-python3 $PET_ROOT/scripts/pet_apply.py list                        # 既有 Bot（id/名字/有没有形象）
-python3 $PET_ROOT/scripts/pet_sheet.py build --spec job.json --out out [--check-only]
-python3 $PET_ROOT/scripts/pet_apply.py apply --bot <id> --pet out/pet.json --sheet out/sheet.png
-python3 $PET_ROOT/scripts/pet_apply.py --dry-run apply --bot <id> --pet out/pet.json --sheet out/sheet.png
-python3 $PET_ROOT/scripts/pet_apply.py clear --bot <id>
+# 两条字面量：都抄第 0 步 echo 出来的字面路径（带引号），别指望变量跨命令活着
+PET_ROOT="<第 0 步 echo 的 PET_ROOT>"
+PET_EXE="<第 0 步打印的「当前解释器：」后面的绝对路径>"
+
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" preflight               # 第 0 步唯一入口：运行时 + 生图一起查
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" check-imagegen          # 只看生图（排障用，零成本）
+"$PET_EXE" "$PET_ROOT/scripts/pet_sheet.py" doctor                  # 只看 Python + Pillow（排障用）
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" list                    # 既有 Bot（id/名字/有没有形象）
+"$PET_EXE" "$PET_ROOT/scripts/pet_sheet.py" build --spec job.json --out out [--check-only]
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" apply --bot <id> --pet out/pet.json --sheet out/sheet.png
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" --dry-run apply --bot <id> --pet out/pet.json --sheet out/sheet.png
+"$PET_EXE" "$PET_ROOT/scripts/pet_apply.py" clear --bot <id>
 ```
 
 （`--dry-run` 是全局参数，必须写在 `apply` / `clear` / `list` **前面**。）
