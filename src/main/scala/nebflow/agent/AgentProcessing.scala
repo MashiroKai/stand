@@ -350,6 +350,17 @@ private[agent] object AgentProcessing:
               "llm-fail-retry",
               s"err=${error.getMessage.take(80)} retry=${retryState.llmFailRetries}/$OverloadRetryMax backoff=${delayMs}ms"
             )
+            // 流中途停摆（StreamInactivityTimeout）时上游可能已吐出半截正文：重发前
+            // 必须发 streamReset，清掉录制缓冲与前端草稿——否则残文会与新回答拼成
+            // 一条中途截断的消息落盘（ask-29098444 ui 行 35 的实测根因）。
+            // 429/529 过载发生在出正文之前，不发 reset（StreamDropRetrySpec 集成4 钉着）。
+            val resetEffect =
+              if isStreamInactivity then
+                val resetFrame = AgentStreamEvent
+                  .StreamReset("stream-inactivity-retry", retryState.llmFailRetries, OverloadRetryMax)
+                  .toJson(ctx.self.path.name, isSubagent = depth > 0, state.sessionId)
+                state.wsSend(resetFrame).handleErrorWith(_ => IO.unit)
+              else IO.unit
             // The failed LLM call produced no content — re-dispatch with the
             // same messages from the last checkpoint, after a backoff delay.
             // The sleep must be INLINE: ctx.forkTurn is fire-and-forget
@@ -358,7 +369,7 @@ private[agent] object AgentProcessing:
             // 08-18 overload retry and the P1 inactivity retry re-sent into a
             // still-stalled upstream). Inline sleep is consistent with how
             // pipeLlmCall itself runs (whole turns block the actor loop).
-            IO.sleep(delayMs.millis) *>
+            resetEffect *> IO.sleep(delayMs.millis) *>
               pipeLlmCall(agentDef, resources, depth, parentRef, retryState, replyTo)
           else if recoverableAbortYieldsToQueued then
             // ── Hard-recovery P4「用户意图优先」（2026-09-15 ub 缺陷批改形态）──

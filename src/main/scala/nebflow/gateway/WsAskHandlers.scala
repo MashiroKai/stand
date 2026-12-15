@@ -312,7 +312,7 @@ private[nebflow] object WsAskHandlers:
                     device = device
                   )
                   sid = binding.id
-                  msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
+                  msgs <- sessionStore.getUiMessages(sid, -1, 200).map(_._1)
                   statusSnap <- resolveAskStatus(ctx, svc, sid, None)
                   modelOv <- sharedResources.sessionModelOverrides.get.map(
                     _.get(sid).map(c => s"${c.providerId}/${c.model}")
@@ -365,7 +365,7 @@ private[nebflow] object WsAskHandlers:
               _ <- svc
                 .assembleIfDue(sid, freshBinding)
                 .handleErrorWith(e => logger.warn(s"ask assemble failed (non-fatal,问答继续): ${e.getMessage}"))
-              msgs <- sessionStore.getUiMessages(sid, 0, 200).map(_._1)
+              msgs <- sessionStore.getUiMessages(sid, -1, 200).map(_._1)
               projRes <- AskSessions
                 .resolveProjectBotsForFile(canonical)
                 .handleError(_ => AskSessions.ProjectBotResolution(None, Nil))
