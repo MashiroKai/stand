@@ -4915,14 +4915,13 @@ class WebSocketRoutes(
                     sharedResources.sessionStore.appendUiMessages(
                       sessionId,
                       List(
-                        // fix(base-sync): feat/base PR-B（retire-report-block）删除了 UiMessage.Ai.isRoot
-                        // 与参数，但此处调用点漏改；合入后必须同步去掉该实参。
                         UiMessage.Ai(
                           text,
                           None,
                           None,
                           thinkingOpt,
-                          System.currentTimeMillis()
+                          System.currentTimeMillis(),
+                          isRoot = hc.get[Boolean]("isRoot").toOption
                         )
                       )
                     )
