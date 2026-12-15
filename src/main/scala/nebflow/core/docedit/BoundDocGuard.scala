@@ -21,7 +21,11 @@ object BoundDocGuard:
     ctx.boundTarget.filter(_.isDoc)
 
   /** Full authorization for diff_edit: temp session + doc binding + requested target matches. */
-  def authorizeDiffEdit(ctx: ToolContext, requestedPath: String, requestedDevice: Option[String]): Either[String, nebflow.shared.BoundTarget] =
+  def authorizeDiffEdit(
+    ctx: ToolContext,
+    requestedPath: String,
+    requestedDevice: Option[String]
+  ): Either[String, nebflow.shared.BoundTarget] =
     if ctx.sessionId.forall(_.trim.isEmpty) then
       Left("diff_edit: permission denied — a temporary session identity is required. (DIFF_EDIT_FORBIDDEN)")
     else if !isTempSessionCtx(ctx) then

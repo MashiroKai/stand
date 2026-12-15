@@ -78,14 +78,16 @@ object BoundTarget:
   val MaxSelectionWindowChars: Int = 2000
 
   given Encoder[BoundTarget] = Encoder.instance { t =>
-    Json.obj(
-      "type" -> t.`type`.asJson,
-      "ref" -> t.ref.asJson,
-      "device" -> t.device.asJson,
-      "name" -> t.name.asJson,
-      "anchor" -> t.anchor.getOrElse(Json.Null),
-      "params" -> Json.fromFields(t.params.toList.sortBy(_._1))
-    ).deepMerge(t.projectId.fold(Json.obj())(p => Json.obj("projectId" -> p.asJson)))
+    Json
+      .obj(
+        "type" -> t.`type`.asJson,
+        "ref" -> t.ref.asJson,
+        "device" -> t.device.asJson,
+        "name" -> t.name.asJson,
+        "anchor" -> t.anchor.getOrElse(Json.Null),
+        "params" -> Json.fromFields(t.params.toList.sortBy(_._1))
+      )
+      .deepMerge(t.projectId.fold(Json.obj())(p => Json.obj("projectId" -> p.asJson)))
   }
 
   given Decoder[BoundTarget] = Decoder.instance { c =>

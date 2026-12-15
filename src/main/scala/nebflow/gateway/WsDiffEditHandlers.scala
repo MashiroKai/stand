@@ -54,6 +54,15 @@ private[nebflow] object WsDiffEditHandlers:
       "review" -> review.map(_.toJson).getOrElse(Json.Null)
     )
 
+  /** diff_edit review actions are only available to a doc-bound temp session. */
+  private def authorizedSession(ctx: WsDispatchCtx, sid: String): IO[Boolean] =
+    if sid.trim.isEmpty then IO.pure(false)
+    else
+      ctx.sessionStore
+        .getSessionMeta(sid)
+        .map(_.exists(m => m.sessionKind.contains("temp") && m.boundTarget.exists(_.isDoc)))
+        .handleError(_ => false)
+
   private def handleState(
     ctx: WsDispatchCtx,
     text: String,
@@ -62,68 +71,88 @@ private[nebflow] object WsDiffEditHandlers:
   ): IO[Unit] =
     val json = WsDispatch.parsedJson(text)
     val sid = json.hcursor.downField("sessionId").as[String].getOrElse("")
-    wsSend(stateFrame(sid, DocEditReviews.reviewFor(sid))).handleError(_ => ())
+    authorizedSession(ctx, sid).flatMap { ok =>
+      wsSend(stateFrame(sid, if ok then DocEditReviews.reviewFor(sid) else None)).handleError(_ => ())
+    }
 
   private def handleResolve(
     action: String,
+    ctx: WsDispatchCtx,
     text: String,
     wsSend: Json => IO[Unit]
   ): IO[Unit] =
     val json = WsDispatch.parsedJson(text)
     val sid = json.hcursor.downField("sessionId").as[String].getOrElse("")
     val blockId = json.hcursor.downField("blockId").as[Option[String]].toOption.flatten.filter(_.nonEmpty)
-    val run = action match
+    val run: IO[Either[String, DocEditReviews.ResolveResult]] = action match
       case "accept" => DocEditReviews.accept(sid, blockId)
       case "reject" => DocEditReviews.reject(sid, blockId)
       case _ => DocEditReviews.dismiss(sid)
-    run
-      .flatMap {
-        case Right(DocEditReviews.ResolveResult.Kept(review)) =>
-          wsSend(
-            resolvedFrame(sid, action, blockId, "done", None, review.path, Some(review))
-          ).handleError(_ => ())
-        case Right(DocEditReviews.ResolveResult.Cleared(path, _)) =>
-          wsSend(resolvedFrame(sid, action, blockId, "done", None, path, None)).handleError(_ => ())
-        case Left(why) =>
-          val path = DocEditReviews.reviewFor(sid).map(_.path).getOrElse("")
-          val review = DocEditReviews.reviewFor(sid)
-          wsSend(
-            resolvedFrame(sid, action, blockId, "error", Some(why), path, review)
-          ).handleError(_ => ())
-      }
-      .handleErrorWith(e =>
+    authorizedSession(ctx, sid).flatMap {
+      case false =>
         wsSend(
           resolvedFrame(
             sid,
             action,
             blockId,
             "error",
-            Some(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)),
-            "",
+            Some(
+              "diff_edit: permission denied — only a temporary session bound to a document can review diff edits. (DIFF_EDIT_FORBIDDEN)"
+            ),
+            DocEditReviews.reviewFor(sid).map(_.path).getOrElse(""),
             DocEditReviews.reviewFor(sid)
           )
         ).handleError(_ => ())
-      )
+      case true =>
+        run
+          .flatMap {
+            case Right(DocEditReviews.ResolveResult.Kept(review)) =>
+              wsSend(
+                resolvedFrame(sid, action, blockId, "done", None, review.path, Some(review))
+              ).handleError(_ => ())
+            case Right(DocEditReviews.ResolveResult.Cleared(path, _)) =>
+              wsSend(resolvedFrame(sid, action, blockId, "done", None, path, None)).handleError(_ => ())
+            case Left(why) =>
+              val path = DocEditReviews.reviewFor(sid).map(_.path).getOrElse("")
+              val review = DocEditReviews.reviewFor(sid)
+              wsSend(
+                resolvedFrame(sid, action, blockId, "error", Some(why), path, review)
+              ).handleError(_ => ())
+          }
+          .handleErrorWith(e =>
+            wsSend(
+              resolvedFrame(
+                sid,
+                action,
+                blockId,
+                "error",
+                Some(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)),
+                "",
+                DocEditReviews.reviewFor(sid)
+              )
+            ).handleError(_ => ())
+          )
+    }
 
   private def handleAccept(
     ctx: WsDispatchCtx,
     text: String,
     wsSend: Json => IO[Unit],
     session: ExplorerWatchSession
-  ): IO[Unit] = handleResolve("accept", text, wsSend)
+  ): IO[Unit] = handleResolve("accept", ctx, text, wsSend)
 
   private def handleReject(
     ctx: WsDispatchCtx,
     text: String,
     wsSend: Json => IO[Unit],
     session: ExplorerWatchSession
-  ): IO[Unit] = handleResolve("reject", text, wsSend)
+  ): IO[Unit] = handleResolve("reject", ctx, text, wsSend)
 
   private def handleDismiss(
     ctx: WsDispatchCtx,
     text: String,
     wsSend: Json => IO[Unit],
     session: ExplorerWatchSession
-  ): IO[Unit] = handleResolve("dismiss", text, wsSend)
+  ): IO[Unit] = handleResolve("dismiss", ctx, text, wsSend)
 
 end WsDiffEditHandlers

@@ -50,6 +50,7 @@ private[gateway] object WsDispatch:
     WsDropboxHandlers.handlers,
     WsMemoryFoldersHandlers.handlers,
     WsAskHandlers.handlers,
+    WsBoundTempHandlers.handlers,
     WsDiffEditHandlers.handlers,
     WsSystemHandlers.handlers
   ).reduce(_ ++ _)

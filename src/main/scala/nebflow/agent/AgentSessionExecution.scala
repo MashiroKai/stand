@@ -714,6 +714,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   resources.sessionStore
                 )
             isTempSession <- BotIdentityResolver.isTempSession(stateForLlm.sessionId, resources.sessionStore)
+            // bound-temp-session standard §2: bound object of this session (temp sessions only).
+            sessionMetaOpt <- stateForLlm.sessionId match
+              case Some(sid) =>
+                resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
+              case None => IO.pure(None: Option[nebflow.shared.SessionMeta])
+            boundTargetOpt = sessionMetaOpt.flatMap(_.boundTarget).filter(_ => isTempSession)
             tools =
               if isCompactTurn then Some(Nil)
               else
@@ -731,7 +737,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   tempSession = isTempSession,
                   delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(runState.sessionId),
                   dynCfg = dynCfg,
-                  sessionId = runState.sessionId
+                  sessionId = runState.sessionId,
+                  boundTarget = boundTargetOpt
                 )
             // 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
             // Bot 面 = Bot 主会话的 mainThinking；子智能体（depth>0）= owner bot 的
@@ -839,7 +846,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               askGitViz = nebflow.core.ask.AskSessions.isGitVizSession(stateForLlm.sessionId),
               tempSession = isTempSession,
               delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
-              sessionId = stateForLlm.sessionId
+              sessionId = stateForLlm.sessionId,
+              boundTarget = boundTargetOpt
             )
             allowedTools = botRecordOpt match
               case Some(bot) =>
@@ -1173,6 +1181,44 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 stateForCold.withMessages(
                   SystemReminders.prunePluginSurfaceReminders(stateForCold.messages ++ pluginSurfaceMsg)
                 )
+            // bound-temp-session standard §6 (doc class, author ruling 1): short doc
+            // (≤ shortDocMaxChars) → full text on the first question; long doc →
+            // heading outline + selection snippet only (rest on demand); later turns
+            // never re-inject the whole document; a changed anchor injects a fresh
+            // selection snippet. `contextInjected`/`lastAnchorSig` live in
+            // boundTarget.params so the same session never repeats the injection.
+            boundCtxResult <-
+              (stateForLlm.sessionId, boundTargetOpt.filter(_.isDoc)) match
+                case (Some(sid), Some(bt)) =>
+                  IO.blocking(nebflow.core.docedit.BoundDocContext.readDocText(bt.ref)).flatMap { text =>
+                    val injected = bt.params.get("contextInjected").flatMap(_.asBoolean).getOrElse(false)
+                    val prevSig = bt.params.get("lastAnchorSig").flatMap(_.asString)
+                    nebflow.core.docedit.BoundDocContext.planInjection(bt, text, injected, prevSig) match
+                      case None => IO.pure((stateWithReminder, Some(bt)))
+                      case Some(inj) =>
+                        val updated = bt.withParams(inj.paramsUpdate)
+                        resources.sessionStore.updateSessionBoundTarget(sid, Some(updated)).handleError(_ => None) *>
+                          state
+                            .wsSend(
+                              Json.obj(
+                                "type" -> "boundTargetUpdated".asJson,
+                                "sessionId" -> sid.asJson,
+                                "boundTarget" -> updated.asJson
+                              )
+                            )
+                            .handleError(_ => ()) *>
+                          IO.pure(
+                            (
+                              stateWithReminder.withMessages(
+                                nebflow.core.docedit.BoundDocContext
+                                  .appendToLastUserMessage(stateWithReminder.messages, inj.block)
+                              ),
+                              Some(updated)
+                            )
+                          )
+                  }
+                case _ => IO.pure((stateWithReminder, boundTargetOpt))
+            stateWithBound = boundCtxResult._1
             // Cache v2: persist the rebuilt systemStable + snapshot in state at
             // lifecycle nodes (next turns reuse it). Non-lifecycle turns keep the
             // existing cache untouched — except the per-axis baselines that advance
@@ -1201,11 +1247,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             identityDeltaInjected =
               contextMsg.nonEmpty && contextReminders.exists(_.category == "identity")
             stateWithCache =
-              if isLifecycleRebuild then stateWithReminder.withSystemStableCache(systemStable, currentSnapshot)
+              if isLifecycleRebuild then stateWithBound.withSystemStableCache(systemStable, currentSnapshot)
               else
                 val withPluginBaseline =
-                  if pluginSurfaceMsg.nonEmpty then stateWithReminder.withPluginSurfaceBaseline(pluginSurfaceText)
-                  else stateWithReminder
+                  if pluginSurfaceMsg.nonEmpty then stateWithBound.withPluginSurfaceBaseline(pluginSurfaceText)
+                  else stateWithBound
                 // 三轴同一轮可各自推进（devices / identity 各自的播报判据独立，
                 // 链式 copy 而非 else-if——「双变更同一轮」不漏轴）。语义与既有
                 // `withPluginSurfaceBaseline` 逐字同构（无快照 ⇒ 空转不炸）。
@@ -1222,7 +1268,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 else withDevicesBaseline
             // Maintenance check: every N delegate/flow calls
             maintenanceMsg =
-              if MaintenanceService.shouldTrigger(stateWithReminder, depth, isCompactTurn, isAskTurn) then
+              if MaintenanceService.shouldTrigger(stateWithBound, depth, isCompactTurn, isAskTurn) then
                 List(MaintenanceService.buildReminder(stateWithReminder.delegateCount))
               else Nil
             toolPlan =
@@ -1260,7 +1306,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         tempSession = isTempSession,
                         delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(stateForLlm.sessionId),
                         dynCfg = dynCfg,
-                        sessionId = stateForLlm.sessionId
+                        sessionId = stateForLlm.sessionId,
+                        boundTarget = boundTargetOpt
                       )
                     )
             maxTurnsReached = freshDef.maxTurns.exists(max => turnId >= max)
@@ -1310,7 +1357,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             ttlCfg <- resources.toolResultTtlRef.get
             ttlCleanedMessages =
               if isCompactTurn || isAskTurn then None
-              else ToolResultTtl.cleanRequestMessages(stateWithReminder.messages, ttlCfg)
+              else ToolResultTtl.cleanRequestMessages(stateWithBound.messages, ttlCfg)
             _ = ttlCleanedMessages.foreach { _ =>
               logAgentEvent(
                 agentDef,
@@ -1382,7 +1429,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 适配器把它们排在持久历史断点之后上线。旧形态「H ++ R 拼进 messages」
               // 会让尾断点落在 R 上 ⇒ 缓存写到 H+R ⇒ 下一轮（H+assistant）必 miss
               // （CachePrefixAssemblySpec 判据①②的红）。
-              messages = ttlCleanedMessages.getOrElse(stateWithReminder.messages),
+              messages = ttlCleanedMessages.getOrElse(stateWithBound.messages),
               requestOnlyContext = contextMsg ++ branchMsg ++ maintenanceMsg ++ dynAdvertMsg ++ dynMountSkillsMsg,
               sessionId = stateForLlm.sessionId.getOrElse(ctx.self.path.name),
               agentId = freshDef.name,
@@ -1764,6 +1811,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       guardrailsOn <- nebflow.core.Guardrails.enabled
       botRecordOpt <- BotIdentityResolver.resolveForSession(state.sessionId, resources.sessionStore)
       isTempSession <- BotIdentityResolver.isTempSession(state.sessionId, resources.sessionStore)
+      boundMetaOpt <- state.sessionId match
+        case Some(sid) => resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
+        case None => IO.pure(None: Option[nebflow.shared.SessionMeta])
+      boundTargetOpt = boundMetaOpt.flatMap(_.boundTarget).filter(_ => isTempSession)
       // 会话级模型覆盖（小 LLM 档门批 2026-12-11）：`/model` 面板切换的现读值——
       // 消费单点 = BrowserSmallLlmGate（浏览器九动词的小 LLM 档门）。
       sessionModelOverrides <- resources.sessionModelOverrides.get
@@ -1790,7 +1841,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             askGitViz = askGitViz,
             tempSession = isTempSession,
             delegateMode = nebflow.core.delegate.DelegateRegistry.modeFaceOf(state.sessionId),
-            sessionId = state.sessionId
+            sessionId = state.sessionId,
+            boundTarget = boundTargetOpt
           )
           botRecordOpt match
             case Some(bot) =>
@@ -2088,7 +2140,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         ).map(role => nebflow.core.tools.ToolExecutionIdentity.issue(effectiveDef.name, role)),
         sandbox = sandboxPolicy,
         parentAllowedTools = Some(allowedTools),
-        botId = botRecordOpt.map(_.id)
+        botId = botRecordOpt.map(_.id),
+        boundTarget = boundTargetOpt
       )
       _ <- sessionIdOpt.filter(resources.protectedExecutions.contains).traverse_ { sid =>
         val execution = resources.protectedExecutions(sid)
@@ -4207,7 +4260,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** dynload-layer2 批：所属会话 id（第二层挂载账本判据腿；None = 旧形态逐字节）。 */
     sessionId: Option[String] = None,
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
-    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
+    /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
+    boundTarget: Option[nebflow.shared.BoundTarget] = None
   ): Set[String] =
     // Ask uses the ordinary authorization chain; scoped extras are added at the end.
     // 阶段 2c（§C.1/裁定 11）：收敛三定义（Nebula/project-dispatcher/general）
@@ -4387,8 +4442,17 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           nebflow.core.plugin.SessionPluginMounts
             .builtinToolsFor(sessionId)
             .filter(nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist)
-        nebflow.core.ask.AskSessions
-          .tempSessionAllowedTools(imagegenEnabled) ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
+        val tempTools = nebflow.core.ask.AskSessions.tempSessionAllowedTools(imagegenEnabled)
+        // canvas-ask-temp-session 2a: a temp session bound to a document keeps
+        // ordinary Edit/Write closed and gets the dedicated diff_edit tool instead
+        // (standard §8). PDF bindings additionally get PdfPage. Unbound temp sessions
+        // keep the legacy tool face unchanged.
+        val boundDocTools = boundTarget.filter(_.isDoc) match
+          case Some(bt) =>
+            val pdf = bt.ref.toLowerCase.endsWith(".pdf")
+            (tempTools - "Edit" - "Write") + "diff_edit" ++ Option.when(pdf)("PdfPage")
+          case None => tempTools
+        boundDocTools ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
       then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
@@ -4473,7 +4537,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** dynload-layer2 批：所属会话 id（透传 buildToolPlan；None = 旧形态）。 */
     sessionId: Option[String] = None,
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
-    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
+    /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
+    boundTarget: Option[nebflow.shared.BoundTarget] = None
   ): Option[List[ToolDefinition]] =
     Some(
       buildToolPlan(
@@ -4494,7 +4560,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         delegateMode,
         dynCfg,
         sessionId,
-        imagegenEnabled
+        imagegenEnabled,
+        boundTarget
       ).wireTools
     )
 
@@ -4535,7 +4602,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     /** dynload-layer2 批：所属会话 id（观测面 / 第二层挂载账本判据；None = 旧形态）。 */
     sessionId: Option[String] = None,
     /** 生图设置开关（默认读 AgentCore.isImageGenToolEnabled；测试可显式注入）。 */
-    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled
+    imagegenEnabled: Boolean = AgentCore.isImageGenToolEnabled,
+    /** bound-temp-session standard §2/§8: bound object of this session (None = unbound). */
+    boundTarget: Option[nebflow.shared.BoundTarget] = None
   ): nebflow.llm.DynamicToolLoad.Plan =
     val allowedSet = buildAllowedToolSet(
       agentDef,
@@ -4553,7 +4622,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       tempSession = tempSession,
       delegateMode,
       sessionId = sessionId,
-      imagegenEnabled = imagegenEnabled
+      imagegenEnabled = imagegenEnabled,
+      boundTarget = boundTarget
     )
     // 2026-09-06 工具面裁撤批：FlowReport 的 per-node contract describe 注入
     // 随工具退役一并移除（contract 数据本体仍在 AgentDef.flowContract，引擎

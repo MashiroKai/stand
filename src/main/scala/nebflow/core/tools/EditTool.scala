@@ -136,8 +136,11 @@ Edit patterns:
     // 阶段 2a 沙箱（§A.3）：写闸门——fresh canonical 路径执行。沙箱关时旧行为。
     FileSandbox.checkWrite(ctx, filePathStr) match
       case Left(err) => IO.pure(Left(err))
-      case Right(filePath) if nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Edit").isDefined =>
-        IO.pure(Left(ToolError(nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Edit").get)))
+      case Right(filePath)
+          if nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Edit").isDefined =>
+        IO.pure(
+          Left(ToolError(nebflow.core.docedit.BoundDocGuard.ordinaryWriteDenied(ctx, filePath.toString, "Edit").get))
+        )
       case Right(filePath) =>
         val oldString = input("old_string").flatMap(_.asString).getOrElse("")
         val newString = input("new_string").flatMap(_.asString).getOrElse("")

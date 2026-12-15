@@ -63,7 +63,9 @@ object DocPathBoundary:
           Decision(
             false,
             raw,
-            refusal(s"the requested path could not be resolved (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
+            refusal(
+              s"the requested path could not be resolved (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
+            )
           )
 
   private def resolveSpelling(bound: Path, raw: String): Path =

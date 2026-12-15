@@ -37,14 +37,16 @@ class SessionService(
     agentName: Option[String] = None,
     folderId: Option[String] = None,
     flowName: Option[String] = None,
-    sessionKind: Option[String] = None
+    sessionKind: Option[String] = None,
+    boundTarget: Option[nebflow.shared.BoundTarget] = None
   ): IO[SessionMeta] =
     store.createSession(
       name,
       agentName = agentName,
       folderId = folderId,
       flowName = flowName,
-      sessionKind = sessionKind
+      sessionKind = sessionKind,
+      boundTarget = boundTarget
     )
 
   def deleteSession(id: String): IO[Unit] =

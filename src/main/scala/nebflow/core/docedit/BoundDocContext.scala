@@ -48,14 +48,29 @@ object BoundDocContext:
       case None => "none"
       case Some(j) =>
         val c = j.hcursor
-        val kind = c.downField("kind").as[Option[String]].toOption.flatten.orElse(
-          c.downField("type").as[Option[String]].toOption.flatten
-        )
+        val kind = c
+          .downField("kind")
+          .as[Option[String]]
+          .toOption
+          .flatten
+          .orElse(
+            c.downField("type").as[Option[String]].toOption.flatten
+          )
         val parts = List(
           kind.map(k => s"kind=$k"),
-          c.downField("startLine").as[Option[Int]].toOption.flatten.orElse(c.downField("line").as[Option[Int]].toOption.flatten).map(l => s"line=$l"),
+          c.downField("startLine")
+            .as[Option[Int]]
+            .toOption
+            .flatten
+            .orElse(c.downField("line").as[Option[Int]].toOption.flatten)
+            .map(l => s"line=$l"),
           c.downField("endLine").as[Option[Int]].toOption.flatten.map(l => s"endLine=$l"),
-          c.downField("page").as[Option[Int]].toOption.flatten.orElse(c.downField("pageStart").as[Option[Int]].toOption.flatten).map(p => s"page=$p")
+          c.downField("page")
+            .as[Option[Int]]
+            .toOption
+            .flatten
+            .orElse(c.downField("pageStart").as[Option[Int]].toOption.flatten)
+            .map(p => s"page=$p")
         ).flatten
         if parts.nonEmpty then parts.mkString(", ") else j.noSpaces.take(160)
 
@@ -73,10 +88,18 @@ object BoundDocContext:
   private def selectionLineRange(anchor: Option[Json]): Option[(Int, Int)] =
     anchor.flatMap { j =>
       val c = j.hcursor
-      val start = c.downField("startLine").as[Option[Int]].toOption.flatten
+      val start = c
+        .downField("startLine")
+        .as[Option[Int]]
+        .toOption
+        .flatten
         .orElse(c.downField("lineStart").as[Option[Int]].toOption.flatten)
         .orElse(c.downField("line").as[Option[Int]].toOption.flatten)
-      val end = c.downField("endLine").as[Option[Int]].toOption.flatten
+      val end = c
+        .downField("endLine")
+        .as[Option[Int]]
+        .toOption
+        .flatten
         .orElse(c.downField("lineEnd").as[Option[Int]].toOption.flatten)
         .orElse(start)
       start.map(s => (s, end.getOrElse(s)))
@@ -87,8 +110,8 @@ object BoundDocContext:
     val lines = text.split("\\r?\\n", -1)
     val mdHeading = """^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$""".r
     val htmlHeading = """(?is)<h([1-6])[^>]*>(.*?)</h\1>""".r
-    val md = lines.zipWithIndex.collect {
-      case (mdHeading(hashes, title), idx) => s"${idx + 1}: ${"  " * (hashes.length - 1)}${hashes.length} ${title.trim}"
+    val md = lines.zipWithIndex.collect { case (mdHeading(hashes, title), idx) =>
+      s"${idx + 1}: ${"  " * (hashes.length - 1)}${hashes.length} ${title.trim}"
     }.toList
     if md.nonEmpty then md
     else
@@ -104,20 +127,22 @@ object BoundDocContext:
   ): String =
     val window = math.max(1, math.min(windowChars, MaxSelectionSnippetChars))
     val sel = selectionText(anchor)
-    val found: Option[(Int, Int)] = sel.flatMap { s =>
-      val idx = text.indexOf(s)
-      if idx >= 0 then Some((idx, idx + s.length)) else None
-    }.orElse {
-      selectionLineRange(anchor).flatMap { case (sLine, eLine) =>
-        val lines = text.split("\\r?\\n", -1)
-        val startLine = math.max(1, math.min(sLine, lines.length))
-        val endLine = math.max(startLine, math.min(eLine, lines.length))
-        val before = lines.take(startLine - 1).mkString("\n")
-        val picked = lines.slice(startLine - 1, endLine).mkString("\n")
-        val start = if startLine == 1 then 0 else before.length + 1
-        Some((start, start + picked.length))
+    val found: Option[(Int, Int)] = sel
+      .flatMap { s =>
+        val idx = text.indexOf(s)
+        if idx >= 0 then Some((idx, idx + s.length)) else None
       }
-    }
+      .orElse {
+        selectionLineRange(anchor).flatMap { case (sLine, eLine) =>
+          val lines = text.split("\\r?\\n", -1)
+          val startLine = math.max(1, math.min(sLine, lines.length))
+          val endLine = math.max(startLine, math.min(eLine, lines.length))
+          val before = lines.take(startLine - 1).mkString("\n")
+          val picked = lines.slice(startLine - 1, endLine).mkString("\n")
+          val start = if startLine == 1 then 0 else before.length + 1
+          Some((start, start + picked.length))
+        }
+      }
     found match
       case Some((s, e)) =>
         val center = (s + e) / 2

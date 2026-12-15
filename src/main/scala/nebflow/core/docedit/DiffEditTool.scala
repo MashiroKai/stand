@@ -3,6 +3,7 @@ package nebflow.core.docedit
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
+import nebflow.core.tools.{Tool, ToolContext, ToolError}
 
 import scala.util.control.NonFatal
 
@@ -46,16 +47,20 @@ object DiffEditTool extends Tool:
       "edits" -> Json.obj(
         "type" -> "array".asJson,
         "description" -> "List of replacement blocks; each oldText must match the document uniquely.".asJson,
-        "items" -> Json.obj(
-          "type" -> "object".asJson,
-          "properties" -> Json.obj(
-            "oldText" -> Json.obj("type" -> "string".asJson, "description" -> "Exact existing text to replace.".asJson),
-            "newText" -> Json.obj("type" -> "string".asJson, "description" -> "Replacement text.".asJson),
-            "label" -> Json.obj("type" -> "string".asJson, "description" -> "Optional short block label.".asJson),
-            "anchor" -> Json.obj("type" -> "object".asJson, "description" -> "Optional anchor hint (block/heading/line).".asJson)
-          ),
-          "required" -> Json.arr("oldText".asJson, "newText".asJson)
-        ).asJson
+        "items" -> Json
+          .obj(
+            "type" -> "object".asJson,
+            "properties" -> Json.obj(
+              "oldText" -> Json
+                .obj("type" -> "string".asJson, "description" -> "Exact existing text to replace.".asJson),
+              "newText" -> Json.obj("type" -> "string".asJson, "description" -> "Replacement text.".asJson),
+              "label" -> Json.obj("type" -> "string".asJson, "description" -> "Optional short block label.".asJson),
+              "anchor" -> Json
+                .obj("type" -> "object".asJson, "description" -> "Optional anchor hint (block/heading/line).".asJson)
+            ),
+            "required" -> Json.arr("oldText".asJson, "newText".asJson)
+          )
+          .asJson
       )
     ),
     "required" -> Json.arr("path".asJson, "edits".asJson)
@@ -106,7 +111,9 @@ object DiffEditTool extends Tool:
                   pushPendingFrame(review, ctx).as(Right(reply(review)))
               }
               .handleErrorWith(e =>
-                IO.pure(Left(ToolError(s"diff_edit failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")))
+                IO.pure(
+                  Left(ToolError(s"diff_edit failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+                )
               )
     end match
   end call

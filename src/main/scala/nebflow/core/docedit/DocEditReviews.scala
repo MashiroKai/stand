@@ -41,6 +41,7 @@ final case class DocEditBlock(
   removedLines: List[String],
   addedLines: List[String]
 ):
+
   def toJson: Json = Json.obj(
     "id" -> id.asJson,
     "label" -> label.asJson,
@@ -99,6 +100,7 @@ object DocEditReviews:
   private def lockOf(sid: String): AnyRef = locks.getOrElseUpdate(sid, new Object)
 
   sealed trait ResolveResult
+
   object ResolveResult:
     final case class Kept(review: DocEditReview) extends ResolveResult
     final case class Cleared(path: String, reviewId: String) extends ResolveResult
@@ -147,10 +149,13 @@ object DocEditReviews:
       Right(text.substring(0, i) + block.newText + text.substring(i + block.oldText.length))
 
   private def normalizedDevice(raw: Option[String]): Option[String] =
-    raw.flatMap(d => Option(d.trim).filter(_.nonEmpty)).map(d => if d.equalsIgnoreCase("local") then "" else d).flatMap {
-      case "" => None
-      case d => Some(d)
-    }
+    raw
+      .flatMap(d => Option(d.trim).filter(_.nonEmpty))
+      .map(d => if d.equalsIgnoreCase("local") then "" else d)
+      .flatMap {
+        case "" => None
+        case d => Some(d)
+      }
 
   /**
    * Create a pending review (no disk write).
@@ -207,7 +212,9 @@ object DocEditReviews:
                         proposeUnlocked(sessionId, bound, d.canonical, text, edits, deny)
               catch
                 case NonFatal(e) =>
-                  deny(s"diff_edit failed to read the bound document (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
+                  deny(
+                    s"diff_edit failed to read the bound document (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
+                  )
     }
 
   private def proposeUnlocked(
@@ -246,24 +253,27 @@ object DocEditReviews:
               case _ =>
                 val now = System.currentTimeMillis()
                 val rid = s"dr-${seq.incrementAndGet()}"
-                val blocks = edits.zipWithIndex.zip(spans).map { case ((e, i), (start, _)) =>
-                  val oldStart = lineOf(text, start)
-                  val removed = e.oldText.split("\n", -1).toList
-                  val added = e.newText.split("\n", -1).toList
-                  DocEditBlock(
-                    id = s"b$i",
-                    label = e.label,
-                    oldText = e.oldText,
-                    newText = e.newText,
-                    anchor = e.anchor,
-                    oldStartLine = oldStart,
-                    oldLineCount = removed.length,
-                    newStartLine = oldStart,
-                    newLineCount = added.length,
-                    removedLines = removed,
-                    addedLines = added
-                  )
-                }.toList
+                val blocks = edits.zipWithIndex
+                  .zip(spans)
+                  .map { case ((e, i), (start, _)) =>
+                    val oldStart = lineOf(text, start)
+                    val removed = e.oldText.split("\n", -1).toList
+                    val added = e.newText.split("\n", -1).toList
+                    DocEditBlock(
+                      id = s"b$i",
+                      label = e.label,
+                      oldText = e.oldText,
+                      newText = e.newText,
+                      anchor = e.anchor,
+                      oldStartLine = oldStart,
+                      oldLineCount = removed.length,
+                      newStartLine = oldStart,
+                      newLineCount = added.length,
+                      removedLines = removed,
+                      addedLines = added
+                    )
+                  }
+                  .toList
                 val review = DocEditReview(
                   reviewId = rid,
                   sessionId = sessionId,
@@ -353,7 +363,8 @@ object DocEditReviews:
                             Right(ResolveResult.Kept(updated))
                         catch
                           case NonFatal(e) =>
-                            val why = s"accept failed: could not write ${review.path} (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
+                            val why =
+                              s"accept failed: could not write ${review.path} (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
                             DocEditAudit.record(sessionId, "accept", review.path, blockId.getOrElse("*"), "deny", why)
                             Left(why)
       }
@@ -376,7 +387,9 @@ object DocEditReviews:
                 val (toReject, remaining) = blockId match
                   case None => (review.blocks, Nil)
                   case Some(id) => (review.blocks.filter(_.id == id), review.blocks.filterNot(_.id == id))
-                toReject.foreach(b => DocEditAudit.record(sessionId, "reject", review.path, b.id, "dropped", "rejected by user"))
+                toReject.foreach(b =>
+                  DocEditAudit.record(sessionId, "reject", review.path, b.id, "dropped", "rejected by user")
+                )
                 if remaining.isEmpty then
                   store.remove(sessionId)
                   Right(ResolveResult.Cleared(review.path, review.reviewId))

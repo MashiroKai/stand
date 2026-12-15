@@ -42,8 +42,11 @@ class BoundDocContextSpec extends FunSuite:
     assert(inj.block.contains("Section Two"), inj.block)
     assert(inj.block.contains("TAIL_MARKER_UNIQUE"), inj.block)
     assert(inj.block.contains("Read") && inj.block.contains("Grep"), inj.block)
-    // full body must NOT be injected
-    assert(!inj.block.contains("Lorem ipsum dolor sit amet. Lorem ipsum dolor sit amet. Lorem ipsum dolor sit amet."))
+    // full body must NOT be injected (only the heading outline + a bounded snippet
+    // around the selection; the 600x repeated body is far larger than the block)
+    assert(!inj.block.contains("<document-content>"), inj.block)
+    assert(inj.block.length < md.length / 2, s"block=${inj.block.length} doc=${md.length}")
+    assert(!inj.block.contains(body), "full repeated body must not be injected")
     // selection snippet window is capped at 2000 chars
     val snippet = BoundDocContext.selectionSnippet(md, Some(selection), 1000)
     assert(snippet.length <= BoundDocContext.MaxSelectionSnippetChars, s"snippet=${snippet.length}")
@@ -56,9 +59,13 @@ class BoundDocContextSpec extends FunSuite:
     val first = BoundDocContext.planInjection(doc(Some(a1)), Some(text), injected = false, prevSig = None).get
     assertEquals(first.mode, "full")
     // same anchor -> nothing
-    assertEquals(BoundDocContext.planInjection(doc(Some(a1)), Some(text), injected = true, prevSig = Some(first.anchorSig)), None)
+    assertEquals(
+      BoundDocContext.planInjection(doc(Some(a1)), Some(text), injected = true, prevSig = Some(first.anchorSig)),
+      None
+    )
     // changed anchor -> selection-only update
-    val second = BoundDocContext.planInjection(doc(Some(a2)), Some(text), injected = true, prevSig = Some(first.anchorSig)).get
+    val second =
+      BoundDocContext.planInjection(doc(Some(a2)), Some(text), injected = true, prevSig = Some(first.anchorSig)).get
     assertEquals(second.mode, "selection")
     assert(second.block.contains("second part"), second.block)
     assert(!second.block.contains("<document-content>"), second.block)
@@ -67,7 +74,8 @@ class BoundDocContextSpec extends FunSuite:
 
   test("PDF document first question yields pdf structure and points at PdfPage") {
     val pdf = BoundTarget("doc", "/tmp/paper.pdf", None, "paper.pdf", None, Map.empty)
-    val inj = BoundDocContext.planInjection(pdf, BoundDocContext.readDocText(pdf.ref), injected = false, prevSig = None).get
+    val inj =
+      BoundDocContext.planInjection(pdf, BoundDocContext.readDocText(pdf.ref), injected = false, prevSig = None).get
     assertEquals(inj.mode, "pdf")
     assert(inj.block.contains("PdfPage"), inj.block)
     assert(inj.block.contains("paper.pdf"))
@@ -95,9 +103,11 @@ class BoundDocContextSpec extends FunSuite:
       Message(MessageRole.User, Left("<system-reminder>time</system-reminder>"))
     )
     val out = BoundDocContext.appendToLastUserMessage(msgs, "<bound-document-context>CTX</bound-document-context>")
-    val last = out.last
-    assertEquals(last.role, MessageRole.User)
-    assertEquals(last.content, Left("first question\n\n<bound-document-context>CTX</bound-document-context>"))
+    // The trailing system-reminder is skipped; the last real user message gets the block.
+    val target = out.head
+    assertEquals(target.role, MessageRole.User)
+    assertEquals(target.content, Left("first question\n\n<bound-document-context>CTX</bound-document-context>"))
+    assertEquals(out(1), msgs(1))
     assertEquals(out.length, 2)
   }
 
