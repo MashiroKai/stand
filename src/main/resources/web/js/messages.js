@@ -2355,8 +2355,8 @@ function rerenderConvRow(conversationId) {
  *  `navController.closePageFace('conversation')` 以动态 import 调本函数（禁第二套
  *  关窗实现；桌面零变化 —— 桌面 caller 仍走内部引用）。 */
 export function closeChat(opts) {
-  // The draft and the reading position of the conversation being left are kept for its next opening.
-  rememberConvUi();
+  // The draft of the conversation being left is kept for its next opening.
+  if (modalEls && modalEls.conv) setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
   // Every close path (ESC, backdrop, ×, post-send) funnels through here —
   // detach the document listener centrally so open/close cycles stay
   // symmetric (D4, mem-diag 20260907). removeEventListener is idempotent.
@@ -2412,27 +2412,11 @@ export function closeChat(opts) {
   triggeringConvId = null;
 }
 
-/** Draft and reading position per conversation id, so that leaving a conversation for another one, or for the Agent,
- *  and coming back finds it as it was. Entries are independent: nothing is shared between conversations. */
-const convUi = new Map();
-
-/** What a conversation is called in everything kept per conversation: its id, or the friend's id while the
+/** What a conversation is called when matching the shown window: its id, or the friend's id while the
  *  conversation does not exist yet (the first send creates it), so that two such conversations never share a key. */
 function convKeyOf(conv) {
   if (conv && conv.conversationId) return String(conv.conversationId);
   return '__pending__' + (conv && conv.friend && conv.friend.userId);
-}
-
-/** Remember the draft (both desktop and mobile) and the reading position (desktop only) of the shown conversation. */
-function rememberConvUi() {
-  if (!modalEls || !modalEls.conv) return;
-  setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
-  if (!modalEls.inMain) return;
-  const flow = modalEls.flow;
-  const id = convKeyOf(modalEls.conv);
-  const entry = { draft: modalEls.input.value, scrollTop: flow.scrollTop, atBottom: isAtBottom(flow) };
-  if (!entry.draft && entry.atBottom) convUi.delete(id);
-  else convUi.set(id, entry);
 }
 
 /** Give a text that was not sent back to the conversation it was typed in: into the input of the window that shows that
@@ -2444,20 +2428,7 @@ function restoreUnsentText(win, conv, text) {
   if (modalEls && modalEls.conv && (modalEls === win || convKeyOf(modalEls.conv) === id)) {
     setComposerText(modalEls.input, text);
     syncComposerSend();
-    return;
   }
-  if (!win || !win.inMain) return;
-  convUi.set(id, { scrollTop: 0, atBottom: true, ...convUi.get(id), draft: text });
-}
-
-/** First render of a reopened conversation: put the reading position back instead of pinning to the bottom. */
-function restorePendingScroll() {
-  const pending = modalEls && modalEls.restore;
-  if (!modalEls || !pending) return;
-  modalEls.restore = null;
-  cancelSettleBottom(modalEls.flow);
-  modalEls.flow.scrollTop = pending.scrollTop;
-  fmSyncFollowPill();
 }
 
 /** Root that holds the header parts (avatar, name, sub line, trust slot): the window itself, except in the main
@@ -2957,8 +2928,8 @@ function renderChatModal(conv) {
   // `markConvRead` 把它清零（现役「窗开着 ⇒ 即已读」，messages.js openConversation
   // 两处调用点），清零之后这个数字就只存在于本游标里了。
   fmUnreadBase = Math.max(0, Math.floor(Number(conv && conv.unreadCount) || 0));
-  // Replacing the conversation that is shown: it keeps its draft and reading position.
-  rememberConvUi();
+  // Replacing the conversation that is shown: it keeps its draft.
+  if (modalEls && modalEls.conv) setDraft(convDraftKey(modalEls.conv), modalEls.input.value);
   // 社交同标准批：换窗重建 composer ⇒ 旧窗预发送队列就地作废（缩略 objectURL 回收，
   // 禁跨窗残留；文本草稿的保留腿不受影响 —— 队列本就不进草稿）。
   if (modalEls && modalEls.composer) modalEls.composer.clearPendingFiles();
@@ -3409,7 +3380,7 @@ function renderChatModal(conv) {
   } else {
     document.body.appendChild(overlay);
   }
-  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectCount, select: msgSelect, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain, restore: null };
+  modalEls = { overlay, modal, flow, input, sendBtn, toast, offline, failedBar, failedText, conv, quoteStrip, selectCount, select: msgSelect, stopVoice: composer.stopVoice, disposeComposer: composer.dispose, stopComposerFootprint, composer, idHead, head: header, inMain };
   mountFmChatView(conv, {
     chat: flow,
     input,
@@ -3447,10 +3418,10 @@ function renderChatModal(conv) {
   hasMoreHistory = false;
   loadingHistory = false;
 
-  // A conversation that was shown before gets its draft back (both desktop and mobile); its reading position is applied by the first render.
-  const savedDraft = getDraft(convDraftKey(conv));
-  const kept = inMain ? convUi.get(convKeyOf(conv)) : null;
-  const draftToRestore = savedDraft || (kept && kept.draft) || '';
+  // A conversation that was shown before gets its draft back (both desktop and mobile).
+  // Every opening lands at the bottom (author ruling 2026-12-16 01:17): no reading
+  // position is restored, so the newest message is what the user sees first.
+  const draftToRestore = getDraft(convDraftKey(conv)) || '';
   if (draftToRestore) {
     setComposerText(input, draftToRestore);
   } else {
@@ -3458,9 +3429,6 @@ function renderChatModal(conv) {
     input.style.height = 'auto';
   }
   syncComposerSend();
-  if (kept) {
-    modalEls.restore = kept.atBottom ? null : { scrollTop: kept.scrollTop };
-  }
 
   // A dialog closes on a click outside it; the main-area host has no outside.
   if (!inMain) overlay.addEventListener('click', (e) => { if (e.target === overlay) closeChat(); });
@@ -6049,7 +6017,6 @@ function renderMessages(msgs, { stickBottom = true } = {}) {
     //   用户一动手即解除，窗口有截止时刻——见 chat/settleBottom.js 头注）。
     apply();
     settleBottom(flow);
-    restorePendingScroll();
     return;
   }
   // ⑩ 合并/增量路径（`appendMessages` 等）：以**可视锚点**为准补偿。

@@ -341,11 +341,6 @@ export function replayHistoryPageInitialLoad(msg, view) {
   // markdown/iframe layout settle.
   requestAnimationFrame(() => {
     const chat = view.dom.chat;
-    if (msg._fromCache && msg._atBottom === false && typeof msg._scrollTop === 'number') {
-      chat.scrollTop = msg._scrollTop;
-      view.stream.scrollSnapped = false;
-      return;
-    }
     if (shouldFollowBottom(view, chat)) {
       chat.scrollTop = chat.scrollHeight;
       view.stream.scrollSnapped = true;

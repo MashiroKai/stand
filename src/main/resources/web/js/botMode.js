@@ -3,7 +3,7 @@ import state, { uiBridge } from './state.js';
 import { sendWs, onMessage } from './ws.js';
 import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
-import { saveSessionScrollState, evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
+import { evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
 import { EVENTS, emit } from './events.js';
 import { clearBotUnread, getBotSessionUnreadCount } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
@@ -3318,7 +3318,6 @@ export function returnToMainSession() {
     if (!target) {
       const prevId = state.activeSessionId;
       if (prevId) {
-        saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
         saveInputDraft(prevId);
       }
       state.activeSessionId = null;
@@ -3344,7 +3343,6 @@ export function returnToMainSession() {
   }
   const prevId = state.activeSessionId;
   if (prevId && prevId !== target.id) {
-    saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
     saveInputDraft(prevId);
   }
   state.activeSessionId = target.id;
@@ -3395,7 +3393,6 @@ export function openSessionInMainWindow(sessionMeta) {
     state.sessions = [sessionMeta, ...state.sessions];
   }
   if (prevId && prevId !== sessionMeta.id) {
-    saveSessionScrollState(prevId, chatViews.primary?.dom?.chat);
     saveInputDraft(prevId);
   }
   state.activeSessionId = sessionMeta.id;
