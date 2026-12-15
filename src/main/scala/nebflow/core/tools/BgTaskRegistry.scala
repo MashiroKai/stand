@@ -320,25 +320,40 @@ object BgTaskRegistry:
   def enableSnapshotPersistence(dataRoot: os.Path): Unit =
     snapshotRootRef.set(Some(dataRoot))
 
+  /** spec 清扫面：关闭在途快照落盘（进程级单发，测试间不互相泄漏）。 */
+  private[nebflow] def disableSnapshotPersistenceForTest(): Unit = snapshotRootRef.set(None)
+
+  private def toSnapshotEntry(t: ActiveTask): nebflow.core.RestartNotice.BgTaskSnapshotEntry =
+    nebflow.core.RestartNotice.BgTaskSnapshotEntry(
+      jobId = t.jobId,
+      sessionId = t.sessionId,
+      rootSessionId = t.rootSessionId,
+      description = t.description,
+      kind = t.kind,
+      startedAtMs = t.startedAtMs,
+      persistent = t.persistent,
+      originLabel = t.originLabel,
+      deviceName = t.deviceName,
+      outputPath = t.outputPath,
+      origin = t.origin,
+      ownerMode = t.ownerMode,
+      ownerName = t.ownerName
+    )
+
+  /**
+   * 显式把当前在册任务写成 `bg-tasks-inflight.json`（B4：HotRestart.begin 切换前调用；
+   * 复用既有 [[nebflow.core.RestartNotice.writeBgTasksInFlight]]，fail-soft 不阻塞切换）。
+   */
+  def writeInFlightSnapshot(dataRoot: os.Path): IO[Unit] =
+    tasks.get.flatMap { m =>
+      val entries = m.values.toList.map(toSnapshotEntry)
+      IO.blocking(nebflow.core.RestartNotice.writeBgTasksInFlight(dataRoot, entries)).attempt.void
+    }
+
   private def persistSnapshotIfEnabled: IO[Unit] =
     Option(snapshotRootRef.get()).flatten match
       case None => IO.unit
-      case Some(root) =>
-        tasks.get.flatMap { m =>
-          val entries = m.values.toList.map { t =>
-            nebflow.core.RestartNotice.BgTaskSnapshotEntry(
-              jobId = t.jobId,
-              sessionId = t.sessionId,
-              rootSessionId = t.rootSessionId,
-              description = t.description,
-              kind = t.kind,
-              startedAtMs = t.startedAtMs,
-              persistent = t.persistent,
-              originLabel = t.originLabel
-            )
-          }
-          IO.blocking(nebflow.core.RestartNotice.writeBgTasksInFlight(root, entries)).attempt.void
-        }
+      case Some(root) => writeInFlightSnapshot(root)
 
   def register(
     jobId: String,
@@ -754,59 +769,229 @@ object BgTaskRegistry:
       (kept, hit.values.toList)
     }
 
+  // ── B4：上一实例重启截断 / 远端 broken 的终态展示行（进程内，不动 tasks 活性面）──
+  //
+  // 语义：`bg-tasks-inflight.json` 记录的上一实例在跑任务中，本地任务随旧引擎被截断、
+  // 对端已结束的远端任务无法重挂 → 作为**终态展示行**进面板（status =
+  // `interrupted-by-restart` / `broken`）。它们**不进 `tasks`**（否则污染
+  // waitingTasks / restartBlockers / 节点完成闸），只在 `activeTasksJson` 快照与
+  // 重启通报的「被杀后台任务」清单中出现。
+
+  val StatusInterruptedByRestart: String = "interrupted-by-restart"
+  val StatusBroken: String = "broken"
+
+  final case class InterruptedBgRow(
+    jobId: String,
+    sessionId: String,
+    rootSessionId: String,
+    description: String,
+    kind: String,
+    startedAtMs: Long,
+    finishedAtMs: Long,
+    persistent: Boolean,
+    origin: String,
+    originLabel: String,
+    deviceName: String,
+    outputPath: String,
+    ownerMode: String,
+    ownerName: String,
+    status: String,
+    brokenReason: String = ""
+  )
+
+  private val interruptedRowsRef: Ref[IO, Map[String, InterruptedBgRow]] = Ref.unsafe(Map.empty)
+
+  /** 当前展示的上一实例终态行（spec / 验收读面）。 */
+  def interruptedRows: IO[List[InterruptedBgRow]] = interruptedRowsRef.get.map(_.values.toList)
+
+  /** spec 清扫面：清空终态展示行。 */
+  private[nebflow] def resetInterruptedRowsForTest: IO[Unit] = interruptedRowsRef.set(Map.empty)
+
+  private def interruptedRowOf(
+    e: nebflow.core.RestartNotice.BgTaskSnapshotEntry,
+    status: String,
+    nowMs: Long,
+    reason: String
+  ): InterruptedBgRow =
+    InterruptedBgRow(
+      jobId = e.jobId,
+      sessionId = e.sessionId,
+      rootSessionId = e.rootSessionId,
+      description = e.description,
+      kind = e.kind,
+      startedAtMs = e.startedAtMs,
+      finishedAtMs = nowMs,
+      persistent = e.persistent,
+      origin = e.origin,
+      originLabel = e.originLabel,
+      deviceName = e.deviceName,
+      outputPath = e.outputPath,
+      ownerMode = e.ownerMode,
+      ownerName = e.ownerName,
+      status = status,
+      brokenReason = reason
+    )
+
+  /**
+   * B4 boot 处置（GRR-12 / 面板态 interrupted-by-restart）：
+   *   - 本地 / 不可判别的快照条目 ⇒ 终态展示行 `interrupted-by-restart`；
+   *   - 远端条目（kind=remote ∧ deviceName 在场）按 `jobId + deviceName` 探活：
+   *       - 对端答复 alive=true ⇒ **重挂输出腿**：按原 jobId/deviceName/outputPath/
+   *         会话归属重新登记进 `tasks`（`/bg-tasks/:jobId/remote-output` 路由据
+   *         `find(jobId)` + 对端日志路径恢复可用）；
+   *       - 对端答复 alive=false（对端已结束）⇒ 终态展示行 `broken`；
+   *       - 探活失败/不可达（无法证明已结束）⇒ 终态展示行 `interrupted-by-restart`。
+   * 只读探活绝不取消/杀对端进程（BgStatus 只读动作）；fail-soft，单条异常不拖垮其余。
+   * 返回本次落成的终态行（spec 断言面）。
+   */
+  def restoreFromSnapshot(
+    entries: List[nebflow.core.RestartNotice.BgTaskSnapshotEntry],
+    probeRemote: nebflow.core.RestartNotice.BgTaskSnapshotEntry => IO[Option[Boolean]],
+    nowMs: Long = System.currentTimeMillis(),
+    /**
+     * 探活 alive=true 后的「重挂动作」（B4 收尾 · 作者裁定⑤）：缺省 = 仅按原字段
+     * 重新登记行（GRR-12 既有语义）；生产 boot 传
+     * `RemoteExecutor.reattachRemoteBackground`——先置重挂保护再登记行、起心跳与
+     * 等待/轮询 fiber，对端结束落终态并收全输出。回调在探活返回后调用，失败按
+     * None 支路（interrupted）如实呈现（调用方兜底）。
+     */
+    reattach: nebflow.core.RestartNotice.BgTaskSnapshotEntry => IO[Unit] = e => registerFromSnapshotEntry(e)
+  ): IO[List[InterruptedBgRow]] =
+    entries.traverseFilter { e =>
+      val isRemote = e.kind == "remote" && e.deviceName.trim.nonEmpty
+      if isRemote then
+        probeRemote(e).attempt
+          .map(_.toOption.flatten)
+          .flatMap {
+            case Some(true) =>
+              reattach(e).attempt.flatMap {
+                case Right(_) => IO.pure(None)
+                case Left(err) =>
+                  val reason =
+                    s"remote reattach failed: ${Option(err.getMessage).getOrElse(err.getClass.getSimpleName)}"
+                  val row = interruptedRowOf(e, StatusInterruptedByRestart, nowMs, reason)
+                  interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
+              }
+            case Some(false) =>
+              val row = interruptedRowOf(e, StatusBroken, nowMs, "remote peer reported the job is no longer running")
+              interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
+            case None =>
+              val row =
+                interruptedRowOf(e, StatusInterruptedByRestart, nowMs, "remote peer unreachable or status unknown")
+              interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
+          }
+      else
+        val row = interruptedRowOf(e, StatusInterruptedByRestart, nowMs, "")
+        interruptedRowsRef.update(_ + (e.jobId -> row)).as(Some(row))
+    }
+
+  /** B4 收尾：按快照条目原字段重新登记 remote 行（缺省重挂面 = 仅登记）。 */
+  private[nebflow] def registerFromSnapshotEntry(e: nebflow.core.RestartNotice.BgTaskSnapshotEntry): IO[Unit] =
+    register(
+      e.jobId,
+      e.sessionId,
+      e.description,
+      "remote",
+      e.rootSessionId,
+      e.persistent,
+      e.origin,
+      e.originLabel,
+      e.deviceName,
+      e.outputPath,
+      e.ownerMode,
+      e.ownerName,
+      startedAtMs = e.startedAtMs
+    )
+
+  /** 单条活动行的快照 JSON 形状（`activeTasksJson` 恒等字段，零改动）。 */
+  private def activeTaskJson(t: ActiveTask, outputLines: Long): io.circe.Json =
+    io.circe.Json.obj(
+      "taskId" -> t.jobId.asJson,
+      "description" -> t.description.asJson,
+      // P0 面板投影批（设计稿 §3.4）：status 改读行内实际态、不再硬编码
+      // "running"（P0 在册即未终态，行字段恒 "running"——形状先行，终态
+      // 记账随 P2 批；向后兼容：旧调用方默认值填 "running"，输出逐字节不变）。
+      "status" -> t.status.asJson,
+      "startedAt" -> t.startedAtMs.asJson,
+      // 后台任务面板重设计：快照补 kind（local/remote）与
+      // 来源字段（origin 类别 + originLabel 显示名）——前端来源 chip
+      // 与类别样式在刷新恢复路径同样可渲染。
+      "kind" -> t.kind.asJson,
+      "origin" -> t.origin.asJson,
+      "originLabel" -> t.originLabel.asJson,
+      // 任务模式标注批（2026-10-30）：delegate 会话生效执行形态随快照下发
+      // （kernel/dispatcher；空 = 无徽标——旧行/非 delegate 恒空，零渲染）。
+      "ownerMode" -> t.ownerMode.asJson,
+      "persistent" -> t.persistent.asJson,
+      // 后台任务归属批（2026-10-31）：行归属短名随快照下发（delegate 批次
+      // 短名；空 = 非 delegate/无名 ⇒ 前端回退既有来源显示，零渲染）。
+      "ownerName" -> t.ownerName.asJson,
+      // #753 行带已产出行数（刷新恢复路径）：实时行由心跳帧携带
+      // outputLines，快照行此前无来源——面板行在页面刷新后行数 chip
+      // 消失。本字段 = BgTaskOutputStore 的当前 totalLines（无缓冲
+      // 任务 = 0，前端 falsy 不渲染）。remote 任务无缓冲，恒 0。
+      "outputLines" -> outputLines.asJson,
+      // P0 面板投影批（设计稿 §3.4 · 单一事实源）：健康枚举由行内
+      // suspicionLevel/escalatedAtMs 派生（BgHealth.of）——快照帧、
+      // bgWaiting 实时载荷、bgHealth 徽标帧三处同源，禁第二状态源。
+      // 非法行值经派生天然容错（escalatedAtMs<=0 且 suspicionLevel<=0
+      // ⇒ healthy）；行字段默认值全零 ⇒ 旧行恒 healthy（纯增量零变化）。
+      "health" -> BgHealth.of(t).asJson,
+      "lastActivityMs" -> t.lastActivityMs.asJson,
+      // 弹窗「会话在做什么」条按 task.sessionId === nodeSessionId 过滤；
+      // 桶键是 rootSessionId，快照行缺 sessionId 会导致页面刷新后弹窗
+      // 过滤全落空（显示「本会话无后台任务」）。
+      "sessionId" -> t.sessionId.asJson
+    )
+
+  /** B4 终态展示行 JSON（与活动行同形 + finishedAt / broken / device 字段）。 */
+  private def interruptedRowJson(r: InterruptedBgRow): io.circe.Json =
+    io.circe.Json.obj(
+      "taskId" -> r.jobId.asJson,
+      "description" -> r.description.asJson,
+      "status" -> r.status.asJson,
+      "startedAt" -> r.startedAtMs.asJson,
+      "finishedAt" -> r.finishedAtMs.asJson,
+      "kind" -> r.kind.asJson,
+      "origin" -> r.origin.asJson,
+      "originLabel" -> r.originLabel.asJson,
+      "ownerMode" -> r.ownerMode.asJson,
+      "persistent" -> r.persistent.asJson,
+      "ownerName" -> r.ownerName.asJson,
+      "outputLines" -> 0L.asJson,
+      "health" -> BgHealth.Healthy.asJson,
+      "lastActivityMs" -> 0L.asJson,
+      "sessionId" -> r.sessionId.asJson,
+      "deviceName" -> r.deviceName.asJson,
+      "outputPath" -> r.outputPath.asJson,
+      "broken" -> (r.status == StatusBroken).asJson,
+      "brokenReason" -> r.brokenReason.asJson
+    )
+
   /**
    * Returns active tasks grouped by root session id (rootSessionId, falling
-   * back to sessionId when absent), as JSON for the frontend.
+   * back to sessionId when absent), as JSON for the frontend. B4 起把上一实例
+   * 重启截断 / broken 的终态展示行并入同一快照（面板刷新/重连即可见）。
    */
   def activeTasksJson: IO[io.circe.Json] =
     for
       m <- tasks.get
+      interrupted <- interruptedRowsRef.get
       lineCounts <- BgTaskOutputStore.lineCounts
-    yield m.values
-      .groupBy(t => if t.rootSessionId.nonEmpty then t.rootSessionId else t.sessionId)
-      .map { case (sid, taskSet) =>
-        sid -> taskSet.map { t =>
-          io.circe.Json.obj(
-            "taskId" -> t.jobId.asJson,
-            "description" -> t.description.asJson,
-            // P0 面板投影批（设计稿 §3.4）：status 改读行内实际态、不再硬编码
-            // "running"（P0 在册即未终态，行字段恒 "running"——形状先行，终态
-            // 记账随 P2 批；向后兼容：旧调用方默认值填 "running"，输出逐字节不变）。
-            "status" -> t.status.asJson,
-            "startedAt" -> t.startedAtMs.asJson,
-            // 后台任务面板重设计：快照补 kind（local/remote）与
-            // 来源字段（origin 类别 + originLabel 显示名）——前端来源 chip
-            // 与类别样式在刷新恢复路径同样可渲染。
-            "kind" -> t.kind.asJson,
-            "origin" -> t.origin.asJson,
-            "originLabel" -> t.originLabel.asJson,
-            // 任务模式标注批（2026-10-30）：delegate 会话生效执行形态随快照下发
-            // （kernel/dispatcher；空 = 无徽标——旧行/非 delegate 恒空，零渲染）。
-            "ownerMode" -> t.ownerMode.asJson,
-            "persistent" -> t.persistent.asJson,
-            // 后台任务归属批（2026-10-31）：行归属短名随快照下发（delegate 批次
-            // 短名；空 = 非 delegate/无名 ⇒ 前端回退既有来源显示，零渲染）。
-            "ownerName" -> t.ownerName.asJson,
-            // #753 行带已产出行数（刷新恢复路径）：实时行由心跳帧携带
-            // outputLines，快照行此前无来源——面板行在页面刷新后行数 chip
-            // 消失。本字段 = BgTaskOutputStore 的当前 totalLines（无缓冲
-            // 任务 = 0，前端 falsy 不渲染）。remote 任务无缓冲，恒 0。
-            "outputLines" -> lineCounts.getOrElse(t.jobId, 0L).asJson,
-            // P0 面板投影批（设计稿 §3.4 · 单一事实源）：健康枚举由行内
-            // suspicionLevel/escalatedAtMs 派生（BgHealth.of）——快照帧、
-            // bgWaiting 实时载荷、bgHealth 徽标帧三处同源，禁第二状态源。
-            // 非法行值经派生天然容错（escalatedAtMs<=0 且 suspicionLevel<=0
-            // ⇒ healthy）；行字段默认值全零 ⇒ 旧行恒 healthy（纯增量零变化）。
-            "health" -> BgHealth.of(t).asJson,
-            "lastActivityMs" -> t.lastActivityMs.asJson,
-            // 弹窗「会话在做什么」条按 task.sessionId === nodeSessionId 过滤；
-            // 桶键是 rootSessionId，快照行缺 sessionId 会导致页面刷新后弹窗
-            // 过滤全落空（显示「本会话无后台任务」）。
-            "sessionId" -> t.sessionId.asJson
-          )
-        }.toList
+    yield
+      def bucket(root: String, sid: String): String = if root.nonEmpty then root else sid
+      val activeByBucket = m.values.toList.groupBy(t => bucket(t.rootSessionId, t.sessionId)).map { case (sid, ts) =>
+        sid -> ts.map(t => activeTaskJson(t, lineCounts.getOrElse(t.jobId, 0L)))
       }
-      .asJson
+      val interruptedByBucket = interrupted.values.toList.groupBy(r => bucket(r.rootSessionId, r.sessionId)).map {
+        case (sid, rs) => sid -> rs.map(interruptedRowJson)
+      }
+      (activeByBucket.keySet ++ interruptedByBucket.keySet)
+        .map { sid =>
+          sid -> (activeByBucket.getOrElse(sid, Nil) ++ interruptedByBucket.getOrElse(sid, Nil))
+        }
+        .toMap
+        .asJson
 
   /**
    * #752 空闲 delegate 在等什么（快照面数据源）：按**自有 sessionId** 分组的

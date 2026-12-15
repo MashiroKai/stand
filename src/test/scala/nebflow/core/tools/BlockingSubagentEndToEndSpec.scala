@@ -447,6 +447,72 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
       }
       .guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
 
+  // ── 阻塞型子会话座位记录（graceful-restart-resume B3/B4 B 项）──────
+  // boot 复活腿把阻塞型 Subagent 喂给既有 delegate 资格闸（闸要求
+  // DelegateRegistry.find(taskId) 在场并据此重建座位）。本 spec 钉：
+  // spawn 即写在飞座位记录（executor/cwd/父会话/项目绑定），正常 reap 即摘除。
+
+  private def waitSeatRecord(
+    timeout: FiniteDuration,
+    every: FiniteDuration = 50.millis
+  )(
+    cond: IO[Option[nebflow.core.delegate.DelegateRegistry.Record]]
+  ): IO[Option[nebflow.core.delegate.DelegateRegistry.Record]] =
+    def go(deadline: Long): IO[Option[nebflow.core.delegate.DelegateRegistry.Record]] =
+      cond.flatMap {
+        case some @ Some(_) => IO.pure(some)
+        case None =>
+          if System.currentTimeMillis() >= deadline then IO.pure(None)
+          else IO.sleep(every) *> go(deadline)
+      }
+    go(System.currentTimeMillis() + timeout.toMillis)
+
+  test("seat record: BlockingSubagent writes the delegate seat record while in flight and removes it at reap"):
+    val system = nebflow.actor.ActorSystem("bse2e-seat")
+    (for
+      gate <- cats.effect.Deferred[IO, Unit]
+      gated = new LlmHandle[IO]:
+        def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+        def sendStream(
+          req: LlmRequest,
+          onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
+        ): Stream[IO, StreamChunk] =
+          Stream.eval(gate.get).drain ++ Stream(StreamChunk.TextDelta("SEAT-OK"), StreamChunk.Done(None, None))
+      parent <- dummyParent(system)
+      res <- SpecResources.mkResources(system, tempRoot, gated)
+      before <- IO.blocking(nebflow.core.delegate.DelegateRegistry.list().map(_.id).toSet)
+      runFiber <- BlockingSubagent
+        .run(
+          prompt = "survey the repo",
+          description = "seat-record-recon",
+          ctx = ctxFor(system, res, parent),
+          defName = nebflow.core.entity.BuiltinAgents.SubagentName
+        )
+        .start
+      recOpt <- waitSeatRecord(10.seconds)(
+        IO.blocking(
+          nebflow.core.delegate.DelegateRegistry
+            .list()
+            .find(r => r.id.startsWith("subagent-") && !before.contains(r.id))
+        )
+      )
+      _ <- gate.complete(()).attempt.void
+      out <- runFiber.joinWithNever
+      afterOpt <- IO.blocking(
+        recOpt.flatMap(r => nebflow.core.delegate.DelegateRegistry.find(r.id))
+      )
+    yield (out, recOpt, afterOpt))
+      .map { case (out, recOpt, afterOpt) =>
+        assert(out.isRight, s"the gated blocking bridge must COMPLETE after the gate opens: $out")
+        assertEquals(out.getOrElse(""), "SEAT-OK")
+        val rec = recOpt.getOrElse(fail("seat record must exist while the blocking child is in flight"))
+        assertEquals(rec.executor, nebflow.core.executor.ExecutorRegistry.DefaultId)
+        assertEquals(rec.parentSessionId, "e2e-parent")
+        assertEquals(rec.cwd, os.pwd.toString)
+        assert(afterOpt.isEmpty, s"seat record must be removed at reap, still present: $afterOpt")
+      }
+      .guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
+
   // ── 生产者排他钉（机器可查验收点 3）──────────────────────────
   // 断言升级（dispatcher 重设计 P0「抽件」，2026-11-19）：此处原先是**路径钉**——只查
   // `actor/AgentEvent.scala` + `core/tools/BlockingSubagent.scala` 两个具名文件。P0 把完成桥
