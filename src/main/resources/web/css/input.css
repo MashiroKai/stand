@@ -1035,6 +1035,23 @@ body.mobile-layer .input-recovery-btn {
   box-sizing: border-box;
   color: var(--color-text);
 }
+/* iOS 输入框内滚缺陷批（2026-12-15 作者线索：「在输入框上下滑动看内容还是滑动不了……
+   我点击文字的话，它会先给我一个触感反馈，而不是滚动文字」）：
+   键盘收起（非聚焦）的 textarea 上，iOS 文本交互把触摸起手认领为**选词/光标拖动**
+   （触感反馈 + 放大镜）而不是让框内滚动 —— 这是桌面模拟引擎（Chromium 触屏 /
+   WebKit）复现不出来的平台行为（它们没有 iOS 文本交互层）。
+   对策单一杠杆：非聚焦态关掉选字与长按菜单 ⇒ 文本交互不回抢手势，触摸回落给
+   textarea 自身的滚动层（原生内滚）；`:focus` 一旦命中即不再适用 ⇒ 聚焦后选区/
+   光标/长按照常恢复。范围 = 触摸设备（coarse pointer）⇒ 桌面鼠标形态零变化；
+   #input 与 .fm-input 同件（composer 统一批）同列。 */
+@media (hover: none) and (pointer: coarse) {
+  #input:not(:focus),
+  .fm-input:not(:focus) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
 #input::placeholder,
 .fm-input::placeholder {
   color: var(--color-text-muted);
@@ -2087,7 +2104,7 @@ html.no-backdrop #mention-dropdown {
     }
   }
 
-  /* 换装批：slash/mention 浮层暗档覆写整体退役 —— 材质已换代 --g2-fab-*/
+  /* 换装批：slash/mention 浮层暗档覆写整体退役 —— 材质已换代 --g2-fab-* */
   /* --g2-ink-* token，双档由 stand-tokens.css 自解析（data-theme + media）， */
   /* 此处不再留字面量分支。 */
 

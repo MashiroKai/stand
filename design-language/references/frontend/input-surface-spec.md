@@ -17,6 +17,10 @@ status: active
 > 可执行面 = `scripts/check-input-surface.mjs`（前端门禁链 `make frontend-gates` +
 > `make input-surface`）。**改判据改本文，改豁免也改本文**，脚本只是执行器。
 
+> **光标与选区（作者专项要求，2026-12-15）**：文本输入件的光标颜色与划词选区底色固定为身份绿
+> `--color-primary`（现 `#07c160`），亮暗两档、桌面与手机一致；表单对比度类整改不得改动；暗色下选中的浅色字压在绿底上保持现状，不改选区前景色。
+> 守护检查 = `caret-selection-green`（`scripts/check-caret-selection-green.mjs`）。
+
 ## 0. 词条（术语表条目）
 
 | 词条 | 别名 | 唯一落点 |

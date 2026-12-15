@@ -114,6 +114,8 @@ const PROBE = 'src/main/scala/nebflow/gateway/ProviderProbe.scala';
 // moved out of RestApiRoutes into PresenceRoutes (behavior-preserving split,
 // gate semantics unchanged) — the two caller arms scan both files.
 const PRESENCE = 'src/main/scala/nebflow/gateway/PresenceRoutes.scala';
+const PROVIDER_MODELS_JS = 'src/main/resources/web/js/providerModels.js';
+const PROVIDERS_UI_JS = 'src/main/resources/web/js/sidebar/providersUi.js';
 const FACES = 'src/main/scala/nebflow/llm/providers/ModelListFaces.scala';
 const ANTHROPIC = 'src/main/scala/nebflow/llm/providers/AnthropicAdapter.scala';
 const OPENAI = 'src/main/scala/nebflow/llm/providers/OpenAiAdapter.scala';
@@ -197,6 +199,37 @@ const STRUCTURAL = [
       return out;
     },
     fix: 'keep "unreachable" and "no models" as two distinct messages (they are different user actions)'
+  },
+  {
+    name: 'protocol-forwarded',
+    what: 'the dialog forwards the selected protocol face into the model-list probe',
+    run: () => {
+      const out = [];
+      const models = read(PROVIDER_MODELS_JS);
+      const ui = read(PROVIDERS_UI_JS);
+      if (!/function\s+fetchProviderModels\s*\(\s*baseUrl\s*,\s*apiKey\s*,\s*protocol\s*\)/.test(models))
+        out.push(`${PROVIDER_MODELS_JS}: fetchProviderModels has no protocol parameter`);
+      if (!/function\s+fetchProviderModels[\s\S]*?protocol\s*:/.test(models))
+        out.push(`${PROVIDER_MODELS_JS}: the POST /api/provider/models request body does not carry protocol`);
+      if (!/fetchProviderModels\s*\([^\n]*protocol/i.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: wireProviderModelFetch does not pass the protocol field to fetchProviderModels`);
+      if (!/protocolInput\??\.addEventListener\(\s*['"]change['"]\s*,\s*autoFetch\s*\)/.test(ui))
+        out.push(`${PROVIDERS_UI_JS}: the protocol select has no change listener re-probing the list`);
+      return out;
+    },
+    fix: 'forward the dialog protocol into POST /api/provider/models and re-probe when the protocol changes'
+  },
+  {
+    name: 'model-metadata-keys',
+    what: 'the probe extracts max output tokens, Gemini limits and image-modality vision data',
+    run: () => {
+      const probe = read(PROBE);
+      const required = ['top_provider', 'inputTokenLimit', 'max_completion_tokens', 'outputTokenLimit', 'input_modalities'];
+      return required
+        .filter((key) => !probe.includes(key))
+        .map((key) => `${PROBE}: missing metadata key ${key}`);
+    },
+    fix: 'keep the OpenRouter/Gemini/NewAPI metadata keys in ProviderProbe.extractModels'
   }
 ];
 
