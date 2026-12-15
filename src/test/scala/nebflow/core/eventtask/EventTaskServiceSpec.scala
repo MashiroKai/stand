@@ -153,6 +153,47 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       )
     yield assert(res.isLeft)
 
+  test("EventTaskStore.resume 以 triggerSpec 为准：暂停期间编辑过 triggerAt 后恢复不沿用旧 nextTriggerAt"):
+    val now = 1_764_672_000_000L
+    val t1 = now + 3_600_000L
+    val t2 = now + 7_200_000L
+    val store = new EventTaskStore(tempRoot / "event-tasks")
+    val pausedStale = EventTask
+      .create(
+        title = "暂停旧时间残留",
+        content = "旧 nextTriggerAt 不得生效",
+        targetSessionId = "s1",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(t2),
+        now = now - 1000L,
+        id = "ev-paused-stale"
+      )
+      .copy(
+        status = EventTaskStatus.Paused,
+        triggerSpec = EventTriggerSpec.Scheduled(t2),
+        nextTriggerAt = Some(t1)
+      )
+    for
+      _ <- resetRoot()
+      _ <- store.create(pausedStale)
+      resumed <- store.resume("ev-paused-stale", now)
+      unedited = EventTask
+        .create(
+          title = "暂停未编辑",
+          content = "保持现状",
+          targetSessionId = "s1",
+          kind = EventTaskKind.Scheduled,
+          triggerSpec = EventTriggerSpec.Scheduled(t1),
+          now = now - 1000L,
+          id = "ev-paused-unedited"
+        )
+        .copy(status = EventTaskStatus.Paused, nextTriggerAt = Some(t1))
+      _ <- store.create(unedited)
+      uneditedResumed <- store.resume("ev-paused-unedited", now)
+    yield
+      assertEquals(resumed.flatMap(_.nextTriggerAt), Some(t2), "resume 必须以 spec.triggerAt 为准，旧 nextTriggerAt t1 不得生效")
+      assertEquals(uneditedResumed.flatMap(_.nextTriggerAt), Some(t1), "未编辑的暂停任务 resume 保持现状（沿用 t1）")
+
   test(
     "EventTaskService.fireNow records summary (plus negative control)"
   ):

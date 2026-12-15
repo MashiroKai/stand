@@ -138,18 +138,19 @@ class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
     updateById(id) { t =>
       if t.status == EventTaskStatus.Completed then t
       else
-        val nextAt = t.nextTriggerAt.filter(_ > now).orElse {
-          t.triggerSpec match
-            case EventTriggerSpec.Heartbeat(intervalMs, _, _) => Some(now + math.max(1000L, intervalMs))
-            case EventTriggerSpec.Conditional(_, _, intervalMs, _, _, _, _, _) =>
-              Some(now + math.max(1000L, intervalMs))
-            case EventTriggerSpec.Scheduled(at, _, _, cronOpt) =>
-              cronOpt
-                .map(_.trim)
-                .filter(_.nonEmpty)
-                .flatMap(expr => CronExpression.parse(expr).toOption.flatMap(_.nextFireAfter(now)))
-                .orElse(Some(math.max(at, now)))
-        }
+        // triggerSpec 是下次触发时间的唯一真源：暂停期间编辑过的任务可能留下旧
+        // nextTriggerAt（修复：暂停态改 triggerAt 后恢复仍按旧时间），不得优先沿用。
+        val nextAt = t.triggerSpec match
+          case EventTriggerSpec.Heartbeat(intervalMs, nextBeatAt, _) =>
+            Some(if nextBeatAt > now then nextBeatAt else now + math.max(1000L, intervalMs))
+          case EventTriggerSpec.Conditional(_, _, intervalMs, nextCheckAt, _, _, _, _) =>
+            Some(if nextCheckAt > now then nextCheckAt else now + math.max(1000L, intervalMs))
+          case EventTriggerSpec.Scheduled(at, _, _, cronOpt) =>
+            cronOpt
+              .map(_.trim)
+              .filter(_.nonEmpty)
+              .flatMap(expr => CronExpression.parse(expr).toOption.flatMap(_.nextFireAfter(now)))
+              .orElse(Some(if at > now then at else math.max(at, now)))
         t.copy(
           status = EventTaskStatus.Running,
           nextTriggerAt = nextAt,

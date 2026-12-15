@@ -301,7 +301,7 @@ object AgentActor extends AgentCore with AgentSession:
    * 前端却零气泡 ⇒ 作者只看到「我又被触发了」，看不到触发内容。白名单的存在本身
    * 就是「新增源默认不可见」的漏点，故改成总函数：新增外部源**默认可见**。
    *
-   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的两族）：
+   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的三族）：
    * 它们的事件也会走到本门，若此处再发一条会变成**双泡**（气泡流里同一件事两行）。
    *
    *   delegate / subtask        → A6/A9 sub-agent completion
@@ -330,13 +330,14 @@ object AgentActor extends AgentCore with AgentSession:
    * **自写行腿**（外部注入统一通道批 2026-11-05）：该 source 的注入气泡行由**事件
    * 生产方自己**落盘+广播（`ScheduledTaskActor#injectScheduleCard` /
    * `#injectTodoDigest`，两者走同一 `InjectionChannel.deliver` 但带调度卡载荷与
-   * 自己的呈现源名 `schedule` / `todo`）。
+   * 自己的呈现源名 `schedule` / `todo`；EventTask 的 `EventTaskService.injectAndBroadcast`
+   * 同款——先落 `source=schedule` 的注入行再路由 `ExternalEvent(source="event-task")`）。
    *
    * 判据 = 「本门的标签 ≠ 该腿实际落盘行的 source」⇒ 本门再发一条就是双泡。
    * 加新条目等于新增一条双泡风险面，因此本集合是**封闭**的（新增自写腿须在此表态）。
    */
   private[agent] val SelfEmittingSources: Set[String] =
-    Set("scheduled-task", "todo-surface")
+    Set("scheduled-task", "todo-surface", "event-task")
 
   /**
    * **呈现级去重源集**（外部注入统一通道批 2026-11-05）：这一族 source 的注入气泡
