@@ -69,10 +69,20 @@ class LoopGuardFrozenWakeSpec extends CatsEffectSuite:
                 StreamChunk.Done(None, None)
               )
             case Step.Echo =>
-              Stream(
-                StreamChunk.TextDelta("WOKE:" + req.messages.map(_.textContent).mkString("|").take(4000)),
-                StreamChunk.Done(None, None)
-              )
+              val echo = "WOKE:" + req.messages.map(_.textContent).mkString("|").take(4000)
+              // 执行面（工具面含 Finish）以 Finish 收口，否则纯文本会多开一轮提醒请求。
+              if req.tools.exists(_.exists(_.name == "Finish")) then
+                Stream(
+                  StreamChunk.ToolCallChunk(
+                    ToolCall(s"tc-finish-$n", "Finish", JsonObject("status" -> "done".asJson, "summary" -> echo.asJson))
+                  ),
+                  StreamChunk.Done(None, None)
+                )
+              else
+                Stream(
+                  StreamChunk.TextDelta(echo),
+                  StreamChunk.Done(None, None)
+                )
         }
 
   private def mkResources(system: ActorSystem, tmp: os.Path, llm: LlmHandle[IO]): IO[SharedResources] =

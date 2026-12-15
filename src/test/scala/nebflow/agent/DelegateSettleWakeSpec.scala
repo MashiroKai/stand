@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord}
-import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk}
+import nebflow.shared.{FallbackAttempt, LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ToolCall}
 
 import scala.concurrent.duration.*
 
@@ -70,6 +70,15 @@ class DelegateSettleWakeSpec extends CatsEffectSuite:
   private def text(s: String): Stream[IO, StreamChunk] =
     Stream(StreamChunk.TextDelta(s), StreamChunk.Done(None, None))
 
+  /** 执行面（delegate，工具面含 Finish）以 Finish 收口：design PR-A 执行面回合边界。 */
+  private def finish(s: String): Stream[IO, StreamChunk] =
+    Stream(
+      StreamChunk.ToolCallChunk(
+        ToolCall("tc-finish", "Finish", JsonObject("status" -> "done".asJson, "summary" -> s.asJson))
+      ),
+      StreamChunk.Done(None, None)
+    )
+
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 25.millis)(cond: IO[Boolean]): IO[Boolean] =
     def go(deadline: Long): IO[Boolean] =
       cond.flatMap {
@@ -96,8 +105,11 @@ class DelegateSettleWakeSpec extends CatsEffectSuite:
     nebflow.core.LlmLogWriter.setEnabled(false)
     PathUtil.setDataRoot(tempRoot / "data")
     val system = ActorSystem(s"delegate-settle-$name")
+    // delegate 会话（有 supervisor）= 执行面，桩以 Finish 收口；根会话（无 supervisor）
+    // 工具面不含 Finish，保持纯文本收尾。
     val streams = Ref.unsafe[IO, List[Stream[IO, StreamChunk]]](
-      List(text("turn one answer"), text("turn two answer"))
+      if supervisor.isDefined then List(finish("turn one answer"), finish("turn two answer"))
+      else List(text("turn one answer"), text("turn two answer"))
     )
     val llm = new ScriptedLlm(streams)
     val program = for
