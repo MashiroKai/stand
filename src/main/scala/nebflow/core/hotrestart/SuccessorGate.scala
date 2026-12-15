@@ -142,13 +142,59 @@ object SuccessorGate:
     val rec = SuccessorRecord(generation, newPid, nebflow.Version.string, System.currentTimeMillis())
     AtomicJson.write(successorPath(dataRoot), rec.asJson.noSpaces)
 
-  /** intent 归档为 last-restart.json（后继握手完成终态动作；成功重启后 intent 不残留）。 */
-  def archiveIntent(dataRoot: os.Path): IO[Unit] =
+  private enum ArchiveOutcome:
+    case Archived
+    case Missing
+    case KeepNewer(diskGen: Long, expected: Long)
+    case KeepUnreadable
+
+  /**
+   * intent 归档为 last-restart.json（后继握手完成终态动作；成功重启后 intent 不残留）。
+   *
+   * 缺口⑩（B4 竞态修复 · 2026-12-15）：`expectedGeneration` 非空时只归档**自己消费过
+   * 的那一份** intent——按 generation 判。竞态形态：新实例 bind 后、启动终态链的
+   * `archiveIntent` 落完之前又收到一次重启请求，`HotRestart.writeIntent` 已经把
+   * `intent.json` 覆写为**新一代** intent；此时无条件 move 会把新 intent 卷进
+   * last-restart.json，新后继 `SuccessorContext.load` 读不到 intent → C1 秒死中止。
+   *   - 盘上 generation == expectedGeneration ⇒ 归档（正常完成态）；
+   *   - 盘上已是另一代 ⇒ 保留新 intent（info 日志），留给新一代后继消费；
+   *   - 盘上不可解码 ⇒ 保守保留 + WARN（不毁可能的新 intent，留取证）。
+   * `None`（旧调用/单测向后兼容）保持原无条件归档语义。
+   *
+   * 选「按 generation 判」而非「让 C1 对已归档 intent 有确定行为」的理由：不动 C1 的
+   * fail-closed 中止语义（后继缺 intent 仍大声失败，不 gambling 进场），只在归档侧
+   * 消除「错主归档」这一根因；新 intent 完好保留 ⇒ 新后继照常读它、照常进场。
+   */
+  def archiveIntent(dataRoot: os.Path, expectedGeneration: Option[Long] = None): IO[Unit] =
     IO.blocking {
       val ip = intentPath(dataRoot)
-      if os.exists(ip) then
-        os.makeDir.all(lastRestartPath(dataRoot) / os.up)
-        os.move(ip, lastRestartPath(dataRoot), replaceExisting = true)
+      if !os.exists(ip) then ArchiveOutcome.Missing
+      else
+        val raw = os.read(ip)
+        val diskGen = io.circe.parser.decode[HotRestartIntent](raw).toOption.map(_.generation)
+        expectedGeneration match
+          case None =>
+            os.makeDir.all(lastRestartPath(dataRoot) / os.up)
+            os.move(ip, lastRestartPath(dataRoot), replaceExisting = true)
+            ArchiveOutcome.Archived
+          case Some(gen) =>
+            diskGen match
+              case Some(g) if g == gen =>
+                os.makeDir.all(lastRestartPath(dataRoot) / os.up)
+                os.move(ip, lastRestartPath(dataRoot), replaceExisting = true)
+                ArchiveOutcome.Archived
+              case Some(g) => ArchiveOutcome.KeepNewer(g, gen)
+              case None => ArchiveOutcome.KeepUnreadable
+    }.flatMap {
+      case ArchiveOutcome.Archived | ArchiveOutcome.Missing => IO.unit
+      case ArchiveOutcome.KeepNewer(diskGen, expected) =>
+        logger.info(
+          s"[hot-restart] archiveIntent skipped: intent.json now holds generation $diskGen (expected the consumed generation $expected) — kept for the newer successor"
+        )
+      case ArchiveOutcome.KeepUnreadable =>
+        logger.warn(
+          "[hot-restart] archiveIntent skipped: on-disk intent.json could not be decoded — kept untouched for forensics"
+        )
     }
 
   /**

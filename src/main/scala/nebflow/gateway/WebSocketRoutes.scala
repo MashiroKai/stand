@@ -245,7 +245,9 @@ class WebSocketRoutes(
    * root 会话 boot 续跑（GatewayMain 装配点调用）。返回已续跑的会话 id（boot 汇总读数；
    * 第二次调用恒 Nil）。失败只 WARN 不抛——续跑腿绝不阻塞 boot（delegate sweep 同款纪律）。
    */
-  def bootResumeInterruptedRootSessions(): IO[List[String]] =
+  def bootResumeInterruptedRootSessions(
+    waitingSubagentCalls: Map[String, Set[String]] = Map.empty
+  ): IO[List[String]] =
     rootResumeDone
       .modify:
         case false => (true, true)
@@ -253,9 +255,35 @@ class WebSocketRoutes(
       .flatMap:
         case false => IO.pure(Nil)
         case true =>
-          RootSessionRevival
-            .resumeAll(RootSessionRevival.Deps(sessionStore, ensureRootAgent))
-            .attempt
+          // B3：热重启后继 boot（SuccessorContext 在场）才扫「干净工具边界尾部」（B2 park
+          // 让出的盘上形态）；普通冷启动只扫悬挂尾部——不得把用户手动 Interrupt 停掉的
+          // 边界会话自动续回去。
+          val hotRestartSuccessor = nebflow.core.hotrestart.SuccessorContext.get.isDefined
+          // B4 缺口③ + 裁定①：在重启通报腿 consume 之前**只读窥视**上一实例留下的
+          // 停机标记（parked/unparked 名单）与在途后台任务快照（被截断任务终态告知）。
+          // 后继 boot 的 parked 名单缺失/为空 ⇒ 干净边界尾一律按「不属名单」带截断行
+          // （宁可如实告知截断，不静默当 parked）。
+          (for
+            markerOpt <- nebflow.core.RestartNotice
+              .peekShutdownMarker(nebflow.shared.PathUtil.dataRoot)
+              .attempt
+              .map(_.toOption.flatten)
+            bgSnapshot <- nebflow.core.RestartNotice
+              .peekBgTasksInFlight(nebflow.shared.PathUtil.dataRoot, System.currentTimeMillis())
+              .attempt
+              .map(_.getOrElse(Nil))
+            parkedSessions =
+              if hotRestartSuccessor then Some(markerOpt.map(_.parked.toSet).getOrElse(Set.empty[String]))
+              else None
+            deps = RootSessionRevival.Deps(
+              sessionStore,
+              ensureRootAgent,
+              waitingSubagentCalls,
+              parkedSessions,
+              bgSnapshot
+            )
+            resumed <- RootSessionRevival.resumeAll(deps, includeBoundaryTail = hotRestartSuccessor)
+          yield resumed).attempt
             .flatMap:
               case Right(resumed) => logger.info(RootSessionRevival.summary(resumed)).as(resumed)
               case Left(e) =>
