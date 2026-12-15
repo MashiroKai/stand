@@ -31,7 +31,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
-          "name": "分析/解释/教学型问题：推导就是交付物，写全且写进 <report> 块内"
+          "name": "分析/解释/教学型问题：推导就是交付物，写全且直接写进回复"
         },
         {
           "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
@@ -54,7 +54,7 @@
         },
         {
           "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleSpec.scala",
-          "name": "过程折叠：仅在渲染它的面折叠；纯文本渠道要么不出现，要么并入正文"
+          "name": "可视化是建议不是门：uicard / Card / mermaid / GFM 表格 / Pop 行在位，过程折叠 /details 行退役"
         }
       ]
     },
