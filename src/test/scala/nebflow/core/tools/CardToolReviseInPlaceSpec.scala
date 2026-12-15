@@ -9,23 +9,20 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 /**
- * card-tool-revise-in-place batch (2026-12-15; in-place收口 same day) — the
- * Card outcome paths and the stable-file iteration contract.
+ * card-tool-revise-in-place batch (2026-12-15; relaxed-refs + in-place收口).
  *
- *   1. failure (any `warnings` entry): NOT rendered (no html in payload),
- *      source kept verbatim in `cards/` (no `_draft_` name marker), result
- *      carries the per-reference error list, the draft's absolute path and a
- *      one-line next step; the model-facing projection exposes the same facts
- *      and the chat header says NOT rendered;
- *   2. fix path: Edit that same file, then Card(filePath=<file>) renders it
- *      with only `filePath` in the second call's input — persist.path stays
- *      THAT file, one file in `cards/` across failure → fix → success and
- *      across consecutive failures;
- *   3. external `filePath` (outside `cards/`): still copied into `cards/`;
- *   4. success from `html`: payload keeps `persist` and adds `nextStep`; the
- *      persisted source equals the submitted bytes;
- *   5. `notes` (decoded-form disclosure, e.g. `+` folded to a space) never
- *      blocks rendering.
+ *   1. unresolved local references NEVER block rendering: `rendered:true` +
+ *      html are present, the raw reference stays blank in the card, the model
+ *      face gets a short neutral `unresolved` line + structured warnings (no
+ *      prose detail), and the chat header has no warning note;
+ *   2. in-place iteration: html → saved file → Edit → Card(filePath) keeps ONE
+ *      file in `cards/` with the same `persist.path` across iterations;
+ *   3. an external `filePath` (outside `cards/`) is still copied into `cards/`;
+ *   4. structural failure ONLY (source can't be saved) → `rendered:false`, no
+ *      html, `notRenderedReason` + `nextStep`;
+ *   5. relaxed path forms resolve: WSL `/mnt/<d>/…`, MSYS `/<d>/…`, `file:///…`
+ *      URLs and backslash paths (normalized forms still run the shared probe);
+ *   6. `notes` (decoded-form disclosure) still rides and never blocks.
  */
 class CardToolReviseInPlaceSpec extends FunSuite:
 
@@ -76,7 +73,7 @@ class CardToolReviseInPlaceSpec extends FunSuite:
   private def cardsDir: Path = root.resolve("cards")
 
   private def cardFiles: List[Path] =
-    if !Files.exists(cardsDir) then Nil
+    if !Files.exists(cardsDir) || !Files.isDirectory(cardsDir) then Nil
     else
       val s = Files.list(cardsDir)
       try s.toArray.map(_.asInstanceOf[Path]).toList
@@ -88,177 +85,199 @@ class CardToolReviseInPlaceSpec extends FunSuite:
   private def fieldStr(json: Json, name: String): String =
     json.hcursor.get[String](name).toOption.getOrElse("")
 
-  test("failure: blocking warning does NOT render, persists an unrendered draft verbatim, and reports errors + draft + next step"):
-    val html =
-      """<div class="revise-demo"><img src="images/missing.png" alt="shot"><p>content</p></div>"""
-    val input = JsonObject("html" -> html.asJson, "title" -> "Revise Failure Demo".asJson)
+  private def persistPathOf(payload: Json): String =
+    fieldStr(field(payload, "persist").getOrElse(Json.obj()), "path")
+
+  private def writePng(path: Path): Unit =
+    Files.createDirectories(path.getParent)
+    val bytes = java.util.Base64.getDecoder.decode(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    Files.write(path, bytes)
+
+  test("unresolved references do NOT block rendering; model gets a neutral one-line list; header stays clean"):
+    val missing = "D:/TokenWorks/captures/audit-desktop/04-missing.png"
+    val html = s"""<div class="revise-demo"><img src="$missing" alt="shot"><p>content</p></div>"""
+    val input = JsonObject("html" -> html.asJson, "title" -> "Unresolved Ref Demo".asJson)
     val raw = callCard(input)
     val payload = parsePayload(raw)
 
-    assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(false), "blocking warnings must set rendered=false")
-    assert(field(payload, "html").isEmpty, "a failed render must not carry html")
+    assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true), "unresolved refs must NOT block rendering")
+    assertEquals(fieldStr(payload, "html").contains(missing), true, "the unresolved reference stays in the card markup (blank slot)")
     val warnings = payload.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil)
-    assertEquals(warnings.length, 1, s"one warning expected: $warnings")
+    assertEquals(warnings.length, 1, s"one structured warning expected: $warnings")
     val w = warnings.head
-    assertEquals(w.hcursor.get[String]("ref").toOption, Some("images/missing.png"))
-    assertEquals(w.hcursor.get[String]("reason").toOption, Some("unresolvable"))
-    assert(w.hcursor.get[String]("detail").toOption.exists(_.contains("relative")), s"detail: $w")
-    assert(w.hcursor.downField("resolvedPath").focus.exists(_.isNull), "unresolvable ref carries resolvedPath=null")
+    assertEquals(w.hcursor.get[String]("ref").toOption, Some(missing))
+    assertEquals(w.hcursor.get[String]("reason").toOption, Some("not-found"))
+    val fileRefs = payload.hcursor.downField("fileRefs")
+    assertEquals(fileRefs.get[Int]("failed").toOption, Some(1))
 
-    val draftPath = fieldStr(payload, "draftPath")
-    assert(draftPath.nonEmpty, "draftPath must be present")
-    val persist = payload.hcursor.downField("persist")
-    assertEquals(persist.get[Boolean]("ok").toOption, Some(true))
-    assertEquals(persist.get[Boolean]("draft").toOption, Some(true))
-    assertEquals(persist.get[String]("path").toOption, Some(draftPath))
-    val nextStep = fieldStr(payload, "nextStep")
-    assert(nextStep.contains(draftPath), s"nextStep must name the draft path: $nextStep")
-    assert(nextStep.contains("filePath"), s"nextStep must name filePath: $nextStep")
-    assert(nextStep.toLowerCase.contains("do not resend"), s"nextStep must say not to resend: $nextStep")
-
-    val draftFile = Path.of(draftPath)
-    assert(Files.exists(draftFile), s"draft file must exist: $draftPath")
-    assertEquals(draftFile.getParent.getFileName.toString, "cards", "draft lives in the card dir")
-    assert(!draftFile.getFileName.toString.contains("_draft_"), s"file name carries no _draft_ state marker: ${draftFile.getFileName}")
-    assert(draftFile.getFileName.toString.matches("""\d{8}_\d{6}_.*\.html"""), s"ordinary card file name: ${draftFile.getFileName}")
+    val persistPath = persistPathOf(payload)
+    assert(persistPath.nonEmpty && Files.exists(Path.of(persistPath)), s"source persists normally: $persistPath")
+    assertEquals(Path.of(persistPath).getParent.getFileName.toString, "cards")
+    assert(!Path.of(persistPath).getFileName.toString.contains("_draft_"), "no _draft_ marker")
+    assertEquals(cardFiles.length, 1, s"only one card file written: ${cardFiles.map(_.getFileName)}")
     assertEquals(
-      new String(Files.readAllBytes(draftFile), StandardCharsets.UTF_8),
+      new String(Files.readAllBytes(Path.of(persistPath)), StandardCharsets.UTF_8),
       html,
-      "draft bytes must equal the submitted source verbatim"
+      "persisted bytes equal the submitted source verbatim"
     )
-    assertEquals(cardFiles.length, 1, s"only the draft file may be written on failure: ${cardFiles.map(_.getFileName)}")
+    val nextStep = fieldStr(payload, "nextStep")
+    assert(nextStep.contains(persistPath), s"success nextStep names the saved path: $nextStep")
+    assert(nextStep.contains("filePath"), s"success nextStep names filePath: $nextStep")
 
     val modelFace = CardTool.modelFacingResult(raw)
     val modelJson = io.circe.parser.parse(modelFace).getOrElse(fail(s"model face not JSON: $modelFace"))
-    assertEquals(modelJson.hcursor.get[Boolean]("rendered").toOption, Some(false))
-    assertEquals(fieldStr(modelJson, "draftPath"), draftPath)
-    assertEquals(modelJson.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil).length, 1)
-    assertEquals(fieldStr(modelJson, "nextStep"), nextStep)
-    assert(field(modelJson, "html").isEmpty, "model face succeeds without html")
+    assertEquals(modelJson.hcursor.get[Boolean]("rendered").toOption, Some(true))
+    assert(field(modelJson, "html").isEmpty, "model face never carries html")
+    val unresolved = fieldStr(modelJson, "unresolved")
+    assertEquals(unresolved, "04-missing.png (missing)", s"one neutral line: $unresolved")
+    assert(!modelFace.contains("could not"), s"no error wording in model face: $modelFace")
+    assert(!modelFace.contains("nearest existing parent"), s"no long prose in model face: $modelFace")
+    val modelWarnings = modelJson.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil)
+    assertEquals(modelWarnings.length, 1)
+    assert(field(modelWarnings.head, "detail").isEmpty, s"model warnings are structured without prose detail: ${modelWarnings.head}")
+    assertEquals(
+      modelWarnings.head.hcursor.get[String]("reason").toOption,
+      Some("not-found"),
+      "structured warning keeps the machine code for tests"
+    )
+    assert(fieldStr(modelJson, "note").toLowerCase.contains("left blank"), s"note says left blank: $modelFace")
+    assert(fieldStr(modelJson, "note").toLowerCase.contains("no re-render"), s"note says no re-render needed: $modelFace")
 
     val summary = CardTool.summarizeResult(input, modelFace)
-    assert(summary.contains("NOT rendered"), s"header must not claim rendered: $summary")
-    assert(summary.contains("NOT proxied"), s"header must surface the failure: $summary")
+    assertEquals(summary, "Unresolved Ref Demo rendered", "header carries no warning note")
 
-  test("fix path: Edit the same card file, then Card(filePath) renders in place — ONE file throughout"):
-    val broken = """<div class="revise-demo"><img src="images/missing.png" alt="shot"><p>content</p></div>"""
-    val first = parsePayload(callCard(JsonObject("html" -> broken.asJson, "title" -> "Fix Path Demo".asJson)))
-    assertEquals(first.hcursor.get[Boolean]("rendered").toOption, Some(false))
-    val draftPath = fieldStr(first, "draftPath")
-    val draftFile = Path.of(draftPath)
-    assertEquals(cardFiles.length, 1, s"failure writes exactly one card file: ${cardFiles.map(_.getFileName)}")
+  test("in-place iteration: html → saved card → Edit → Card(filePath) keeps ONE file and the same path"):
+    val v1 = """<div class="revise-demo"><p>content v1</p></div>"""
+    val first = parsePayload(callCard(JsonObject("html" -> v1.asJson, "title" -> "In Place Demo".asJson)))
+    assertEquals(first.hcursor.get[Boolean]("rendered").toOption, Some(true))
+    val savedPath = persistPathOf(first)
+    val savedFile = Path.of(savedPath)
+    assertEquals(cardFiles.length, 1, s"html call writes ONE card file: ${cardFiles.map(_.getFileName)}")
 
-    // Simulate the model's Edit step on the SAME saved file.
-    val fixed = """<div class="revise-demo"><p>content</p><span>fixed</span></div>"""
-    Files.write(draftFile, fixed.getBytes(StandardCharsets.UTF_8))
-
-    val secondInput = JsonObject("filePath" -> draftPath.asJson)
+    val v2 = """<div class="revise-demo"><p>content v2</p></div>"""
+    Files.write(savedFile, v2.getBytes(StandardCharsets.UTF_8))
+    val secondInput = JsonObject("filePath" -> savedPath.asJson)
     assertEquals(secondInput.keys.toSet, Set("filePath"), "the second call input carries only filePath")
-    val raw2 = callCard(secondInput)
-    val payload2 = parsePayload(raw2)
-    assertEquals(payload2.hcursor.get[Boolean]("rendered").toOption, Some(true), "fixed render must succeed")
-    assertEquals(payload2.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil), Nil)
-    assertEquals(fieldStr(payload2, "html"), fixed, "rendered html is the edited file's content")
-    val persist2 = payload2.hcursor.downField("persist").focus.getOrElse(Json.obj())
-    val persisted2 = fieldStr(persist2, "path")
-    assertEquals(persisted2, draftPath, "an in-cards filePath is kept in place — persist.path is the same file")
-    assertEquals(persist2.hcursor.get[Boolean]("draft").toOption, Some(false))
-    assertEquals(
-      new String(Files.readAllBytes(Path.of(persisted2)), StandardCharsets.UTF_8),
-      fixed,
-      "the kept file still holds the edited source verbatim"
-    )
-    assert(fieldStr(payload2, "nextStep").contains(draftPath), s"success nextStep names the stable path: $payload2")
-    assertEquals(cardFiles.length, 1, s"failure → edit → success keeps ONE card file: ${cardFiles.map(_.getFileName)}")
-    assertEquals(cardFiles.head, draftFile, "the single card file is the draft path itself")
+    val second = parsePayload(callCard(secondInput))
+    assertEquals(second.hcursor.get[Boolean]("rendered").toOption, Some(true))
+    assertEquals(fieldStr(second, "html"), v2, "rendered html is the edited file's content")
+    assertEquals(persistPathOf(second), savedPath, "persist.path stays the same in-cards file")
+    assertEquals(fieldStr(second, "nextStep").contains(savedPath), true, s"nextStep names the stable path: $second")
+    assertEquals(cardFiles.length, 1, s"html → edit → filePath keeps ONE card file: ${cardFiles.map(_.getFileName)}")
+    assertEquals(cardFiles.head, savedFile)
 
-    // Second in-place iteration: Edit again → Card(filePath) still overwrites nothing.
-    val fixedAgain = """<div class="revise-demo"><p>content</p><span>fixed twice</span></div>"""
-    Files.write(draftFile, fixedAgain.getBytes(StandardCharsets.UTF_8))
-    val payload3 = parsePayload(callCard(JsonObject("filePath" -> draftPath.asJson)))
-    assertEquals(fieldStr(payload3.hcursor.downField("persist").focus.getOrElse(Json.obj()), "path"), draftPath)
-    assertEquals(fieldStr(payload3, "html"), fixedAgain)
+    val v3 = """<div class="revise-demo"><p>content v3</p></div>"""
+    Files.write(savedFile, v3.getBytes(StandardCharsets.UTF_8))
+    val third = parsePayload(callCard(JsonObject("filePath" -> savedPath.asJson)))
+    assertEquals(fieldStr(third, "html"), v3)
+    assertEquals(persistPathOf(third), savedPath)
     assertEquals(cardFiles.length, 1, s"second iteration still keeps ONE card file: ${cardFiles.map(_.getFileName)}")
 
-  test("in-place failures: a second failed call on the same file stays on that ONE file"):
-    val broken = """<div class="revise-demo"><img src="images/missing.png" alt="shot"><p>v1</p></div>"""
-    val first = parsePayload(callCard(JsonObject("html" -> broken.asJson, "title" -> "Repeat Fail Demo".asJson)))
-    assertEquals(first.hcursor.get[Boolean]("rendered").toOption, Some(false))
-    val draftPath = fieldStr(first, "draftPath")
-    val draftFile = Path.of(draftPath)
-    assertEquals(cardFiles.length, 1)
-
-    val stillBroken = """<div class="revise-demo"><img src="images/also-missing.png" alt="shot"><p>v2</p></div>"""
-    Files.write(draftFile, stillBroken.getBytes(StandardCharsets.UTF_8))
-    val second = parsePayload(callCard(JsonObject("filePath" -> draftPath.asJson)))
-    assertEquals(second.hcursor.get[Boolean]("rendered").toOption, Some(false), "still-broken file must not render")
-    assertEquals(fieldStr(second, "draftPath"), draftPath, "failure keeps the same draft path")
-    val persist2 = second.hcursor.downField("persist").focus.getOrElse(Json.obj())
-    assertEquals(fieldStr(persist2, "path"), draftPath)
-    assertEquals(persist2.hcursor.get[Boolean]("draft").toOption, Some(true))
-    assert(fieldStr(second, "nextStep").contains(draftPath), s"failure nextStep names the stable path: $second")
-    assertEquals(
-      new String(Files.readAllBytes(draftFile), StandardCharsets.UTF_8),
-      stillBroken,
-      "the single file keeps the edited broken source verbatim"
-    )
-    assertEquals(cardFiles.length, 1, s"consecutive failures still keep ONE card file: ${cardFiles.map(_.getFileName)}")
-
-  test("external filePath: a source outside cards/ is still copied into cards/ and the copy is persisted"):
+  test("external filePath: a source outside cards/ is copied into cards/; the copy then iterates in place"):
     val external = root.resolve("project-src.html")
     val html = """<div style="padding:12px">external source</div>"""
     Files.write(external, html.getBytes(StandardCharsets.UTF_8))
     val payload = parsePayload(callCard(JsonObject("filePath" -> external.toAbsolutePath.normalize.toString.asJson)))
     assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true))
-    val persisted = fieldStr(payload.hcursor.downField("persist").focus.getOrElse(Json.obj()), "path")
+    val persisted = persistPathOf(payload)
     assert(persisted.nonEmpty, s"external source is persisted: $payload")
     assert(Path.of(persisted) != external.toAbsolutePath.normalize, "external source is copied, not used in place")
     assertEquals(Path.of(persisted).getParent.getFileName.toString, "cards")
     assertEquals(new String(Files.readAllBytes(Path.of(persisted)), StandardCharsets.UTF_8), html)
     assert(Files.exists(external), "the original external file is left untouched")
     assertEquals(cardFiles.length, 1, s"exactly one copy lands in cards/: ${cardFiles.map(_.getFileName)}")
-    assert(fieldStr(payload, "nextStep").contains(persisted), s"nextStep names the in-cards copy: $payload")
 
-  test("success: payload keeps persist and carries the revise hint; summary says rendered"):
-    val html = """<div style="padding:12px">ok</div>"""
-    val input = JsonObject("html" -> html.asJson, "title" -> "Success Hint Demo".asJson)
+    val edited = """<div style="padding:12px">edited external</div>"""
+    Files.write(Path.of(persisted), edited.getBytes(StandardCharsets.UTF_8))
+    val again = parsePayload(callCard(JsonObject("filePath" -> persisted.asJson)))
+    assertEquals(persistPathOf(again), persisted, "the in-cards copy is kept in place on the next call")
+    assertEquals(fieldStr(again, "html"), edited)
+    assertEquals(cardFiles.length, 1)
+
+  test("structural failure ONLY: an unsaveable source yields rendered=false, no html, and a next step"):
+    // A plain file named `cards` makes the card directory impossible to create.
+    Files.write(root.resolve("cards"), "blocker".getBytes(StandardCharsets.UTF_8))
+    val html = """<div>structural failure probe</div>"""
+    val input = JsonObject("html" -> html.asJson, "title" -> "Structural Fail".asJson)
     val raw = callCard(input)
     val payload = parsePayload(raw)
-
-    assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true))
-    assertEquals(fieldStr(payload, "html"), html)
-    assertEquals(payload.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil), Nil)
-    assertEquals(payload.hcursor.downField("notes").as[List[Json]].getOrElse(Nil), Nil)
-
+    assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(false))
+    assert(field(payload, "html").isEmpty, "a structural failure carries no html")
     val persist = payload.hcursor.downField("persist")
-    assertEquals(persist.get[Boolean]("ok").toOption, Some(true))
-    assertEquals(persist.get[Boolean]("draft").toOption, Some(false))
-    val path = persist.get[String]("path").getOrElse("")
-    assert(path.nonEmpty && Files.exists(Path.of(path)), s"persisted source must exist: $path")
-    assertEquals(
-      new String(Files.readAllBytes(Path.of(path)), StandardCharsets.UTF_8),
-      html,
-      "persisted bytes equal the submitted source"
-    )
-    val nextStep = fieldStr(payload, "nextStep")
-    assert(nextStep.contains(path), s"nextStep names the persisted path: $nextStep")
-    assert(nextStep.contains("filePath"), s"nextStep names filePath: $nextStep")
-    assert(nextStep.toLowerCase.contains("do not resend"), s"nextStep says not to resend: $nextStep")
+    assertEquals(persist.get[Boolean]("ok").toOption, Some(false))
+    assert(field(payload, "draftPath").exists(_.isNull), s"no draft path when saving failed: ${field(payload, "draftPath")}")
+    assert(fieldStr(payload, "notRenderedReason").nonEmpty, s"structural reason present: $payload")
+    assert(fieldStr(payload, "nextStep").contains("NOT rendered"), s"nextStep explains the structural failure: $payload")
 
     val modelFace = CardTool.modelFacingResult(raw)
     val modelJson = io.circe.parser.parse(modelFace).getOrElse(fail(s"model face not JSON: $modelFace"))
-    assertEquals(modelJson.hcursor.get[Boolean]("rendered").toOption, Some(true))
-    assertEquals(fieldStr(modelJson.hcursor.downField("persist").focus.getOrElse(Json.obj()), "path"), path)
-    assertEquals(fieldStr(modelJson, "nextStep"), nextStep)
-    assert(field(modelJson, "html").isEmpty, "model face still never carries html")
+    assertEquals(modelJson.hcursor.get[Boolean]("rendered").toOption, Some(false))
+    assert(field(modelJson, "html").isEmpty)
+    assertEquals(CardTool.summarizeResult(input, modelFace), "Structural Fail NOT rendered")
 
-    assertEquals(CardTool.summarizeResult(input, modelFace), "Success Hint Demo rendered")
+  test("relaxed path forms resolve: WSL /mnt/<drive>, MSYS /<drive>, file:/// URL and backslash paths"):
+    val img = root.resolve("projects/demo/02_仿真/fig.png")
+    writePng(img)
+    val abs = img.toAbsolutePath.normalize.toString
+    assert(abs.length >= 3 && abs.charAt(1) == ':', s"expected a Windows drive path fixture, got: $abs")
+    val drive = abs.charAt(0)
+    val lower = drive.toLower
+    val rest = abs.substring(3).replace('\\', '/')
+    val restEncoded = rest.replace("02_仿真", "02_%E4%BB%BF%E7%9C%9F")
+    val forms = List(
+      "wsl" -> s"/mnt/$lower/$restEncoded",
+      "msys" -> s"/$lower/$rest",
+      "file-url" -> s"file:///$drive:/$rest",
+      "backslash" -> s"\\mnt\\$lower\\${rest.replace('/', '\\')}"
+    )
+    forms.foreach { (label, ref) =>
+      val html = s"""<div class="path-form"><img src="$ref" alt="fig"></div>"""
+      val payload = parsePayload(callCard(JsonObject("html" -> html.asJson, "title" -> s"Path Form ${label}".asJson)))
+      assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true), s"$label renders: $payload")
+      assertEquals(
+        payload.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil),
+        Nil,
+        s"$label resolved with no warnings: $payload"
+      )
+      val outHtml = fieldStr(payload, "html")
+      assert(
+        outHtml.contains("data:image/png;base64,") || outHtml.contains("/api/nf-file?path="),
+        s"$label rewritten to a servable reference: $outHtml"
+      )
+      assertEquals(payload.hcursor.downField("fileRefs").get[Int]("failed").toOption, Some(0), s"$label no failed refs")
+    }
+
+  test("author examples: /mnt/d/projects/PsCube/... resolves to the real D: images (when present)"):
+    val names = List(
+      "fig1_s13360_asic_chain.png",
+      "fig2_asic_discrimination_gcr_sep.png",
+      "fig3_asic_unfolding_and_saturation.png"
+    )
+    val dir = Path.of("D:/projects/PsCube/02_仿真/nustrip_nuslab/figs")
+    val files = names.map(dir.resolve)
+    if files.forall(Files.exists(_)) then
+      val refs = names.map(n => s"/mnt/d/projects/PsCube/02_%E4%BB%BF%E7%9C%9F/nustrip_nuslab/figs/$n")
+      val html = refs.map(r => s"""<img src="$r" alt="fig">""").mkString("<div>", "", "</div>")
+      val payload = parsePayload(callCard(JsonObject("html" -> html.asJson, "title" -> "Author Examples".asJson)))
+      assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true))
+      assertEquals(
+        payload.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil),
+        Nil,
+        s"all three author refs resolve: $payload"
+      )
+      val outHtml = fieldStr(payload, "html")
+      assert(outHtml.contains("/api/nf-file?path="), s"resolved to proxied URLs: $outHtml")
+      val fileRefs = payload.hcursor.downField("fileRefs")
+      val served = fileRefs.get[Int]("proxied").toOption.getOrElse(0) + fileRefs.get[Int]("inlined").toOption.getOrElse(0)
+      assertEquals(served, 3, s"all three images served: $fileRefs")
+    else
+      println(s"[skip] author example files not present on this host under $dir")
 
   test("notes: a decoded-form hit is disclosure only and never blocks rendering"):
-    // The raw `+`-spelled reference names no file; the plus-folded form names
-    // the real space-bearing file ⇒ `notes` is emitted and the card renders.
     val img = root.resolve("plots/space dir/demo shot.png")
-    Files.write(img, Array[Byte](1, 2, 3, 4))
+    writePng(img)
     val real = img.toAbsolutePath.normalize.toString.replace('\\', '/')
     val plusSpelled = real.replace(" ", "+")
     assert(plusSpelled != real, s"fixture must exercise the decoded form: $real")
@@ -272,7 +291,7 @@ class CardToolReviseInPlaceSpec extends FunSuite:
     assertEquals(payload.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil), Nil)
     val notes = payload.hcursor.downField("notes").as[List[String]].getOrElse(Nil)
     assert(notes.nonEmpty, s"decoded-form disclosure must be present: $payload")
-    val persistPath = fieldStr(payload.hcursor.downField("persist").focus.getOrElse(Json.obj()), "path")
+    val persistPath = persistPathOf(payload)
     assert(persistPath.nonEmpty && Files.exists(Path.of(persistPath)), s"success persisted: $persistPath")
     assert(!Path.of(persistPath).getFileName.toString.contains("_draft_"), "notes path renders normally")
     assert(Path.of(persistPath).getParent.getFileName.toString == "cards")

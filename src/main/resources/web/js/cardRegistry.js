@@ -777,12 +777,18 @@ window.addEventListener('message', (e) => {
  *   - scope is img/video/audio (+ a <source> child targets its media parent);
  *     <script>/<link>/CSS url() failures are NOT covered (registered as an
  *     open gap in the batch report, deliberately not widened here). */
-function buildMediaFallbackScript(id) {
+function buildMediaFallbackScript(id, unresolvedRefs) {
   const labels = JSON.stringify({ failed: t('card.imageFailed'), ticket: t('card.imageTicketFailed'), fetch: t('card.imageFetchFailed'), empty: t('card.imageEmpty'), retry: t('card.imageRetry') }).replace(/</g, '\\u003c');
+  const blankRefs = JSON.stringify(Array.isArray(unresolvedRefs) ? unresolvedRefs.map(String) : []).replace(/</g, '\\u003c');
   return `<script>
 (function(){
-  var labels=${labels}, cardId=${id};
+  var labels=${labels}, cardId=${id}, blankRefs=${blankRefs};
   var HINT='This reference was not proxied or the file is unreachable. The Card tool result lists unresolved references (warnings).';
+  function isBlankRef(s){ return !!s && blankRefs.indexOf(s) >= 0; }
+  function blank(el){
+    el.setAttribute('data-nf-blank','1');
+    el.style.visibility='hidden';
+  }
   var stripToken=${stripCredentialParams.toString()};
   function placeholder(el,src){
     var tag=(el.tagName||'media').toLowerCase();
@@ -825,14 +831,24 @@ function buildMediaFallbackScript(id) {
       tag=hostTag;
     }
     if(tag!=='IMG'&&tag!=='VIDEO'&&tag!=='AUDIO') return;
-    if(t.getAttribute('data-nf-load-error')) return;
+    if(t.getAttribute('data-nf-load-error')||t.getAttribute('data-nf-blank')) return;
     if(!reported) reported=t.currentSrc||'';
+    var rawSrc=(t.getAttribute&&t.getAttribute('src'))||'';
+    if(isBlankRef(rawSrc)||isBlankRef(reported)){
+      blank(t);
+      return;
+    }
     t.setAttribute('data-nf-load-error','1');
     placeholder(t,reported);
   },true);
   document.addEventListener('load',function(ev){
     var img=ev.target;
-    if(img&&img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.getAttribute('data-nf-load-error')){
+    if(img&&img.tagName==='IMG'&&img.complete&&img.naturalWidth===0&&!img.getAttribute('data-nf-load-error')&&!img.getAttribute('data-nf-blank')){
+      var rawSrc=(img.getAttribute&&img.getAttribute('src'))||'';
+      if(isBlankRef(rawSrc)||isBlankRef(img.currentSrc||'')){
+        blank(img);
+        return;
+      }
       img.setAttribute('data-nf-empty','1'); img.setAttribute('data-nf-load-error','1'); placeholder(img,img.currentSrc||img.getAttribute('src')||'');
     }
   },true);
@@ -882,110 +898,16 @@ export function renderCardWarnings(wrap, iframe, warnings) {
 }
 
 /**
- * Render the compact NOT-RENDERED notice for a failed Card call
- * (card-tool-revise-in-place batch, 2026-12-15; user-facing copy + compact
- * mobile layout收口 2026-12-15).
- *
- * A call whose local references could not be proxied never renders a card:
- * the payload has `rendered: false` and no `html`. The user sees a compact
- * failure explanation instead of a half-rendered card: what failed (ref +
- * reason, full paths behind a disclosure), where the draft was kept (file name
- * only; the full path opens on click), and a human one-liner. The model-facing
- * instructions in `nextStep` stay in the tool result and are NOT shown here.
- * Reuses the existing `.html-card-warning-head` / `.html-card-warning-list` /
- * `.html-card-footer-*` typography; textContent only, never innerHTML.
+ * A NOT-RENDERED Card call (`rendered:false`, structural failure only) renders
+ * NOTHING in the conversation (2026-12-15 作者令：「失败说明不需要显示，就空白就行」).
+ * Mark the host so search-result rows do not run their iframe liveness probe.
  */
-export function renderCardFailure(container, data) {
-  if (!container) return null;
-  container.innerHTML = '';
-  const d = data || {};
-  const warnings = Array.isArray(d.warnings) ? d.warnings : [];
-  const box = document.createElement('div');
-  box.className = 'html-card-failure';
-  const head = document.createElement('div');
-  head.className = 'html-card-warning-head';
-  head.textContent = warnings.length === 1
-    ? t('card.notRenderedHeadOne')
-    : t('card.notRenderedHeadMany', { count: warnings.length });
-  box.appendChild(head);
-  if (warnings.length) {
-    const list = document.createElement('ul');
-    list.className = 'html-card-warning-list';
-    warnings.forEach((w) => {
-      const ww = w || {};
-      const item = document.createElement('li');
-      const ref = document.createElement('code');
-      const count = Number(ww.count) > 1 ? ' (x' + ww.count + ')' : '';
-      ref.textContent = String(ww.ref || '(unknown reference)') + count;
-      item.appendChild(ref);
-      const why = document.createElement('span');
-      why.textContent = ' — ' + String(ww.reason || 'unknown');
-      item.appendChild(why);
-      if (ww.resolvedPath || ww.detail) {
-        const more = document.createElement('details');
-        more.className = 'html-card-failure-more';
-        const sum = document.createElement('summary');
-        sum.textContent = t('card.failureDetails');
-        more.appendChild(sum);
-        const detail = document.createElement('div');
-        detail.className = 'html-card-failure-resolved';
-        detail.textContent = [
-          ww.resolvedPath ? t('card.resolvedPath') + ' ' + String(ww.resolvedPath) : '',
-          ww.detail ? String(ww.detail) : '',
-        ].filter(Boolean).join(' · ');
-        more.appendChild(detail);
-        item.appendChild(more);
-      }
-      list.appendChild(item);
-    });
-    box.appendChild(list);
+function suppressNotRendered(container) {
+  if (container) {
+    container.innerHTML = '';
+    if (container.dataset) container.dataset.cardNotRendered = '1';
   }
-  const draftPath = String(
-    d.draftPath || (d.persist && d.persist.ok && d.persist.path) || ''
-  );
-  if (draftPath) {
-    const base = draftPath.split(/[\\/]/).filter(Boolean).pop() || draftPath;
-    const foot = document.createElement('div');
-    foot.className = 'html-card-footer html-card-failure-draft';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'html-card-footer-btn';
-    btn.setAttribute('aria-expanded', 'false');
-    const label = document.createElement('span');
-    label.className = 'html-card-footer-label';
-    label.textContent = t('card.draftSaved');
-    const name = document.createElement('span');
-    name.className = 'html-card-footer-name';
-    name.textContent = base;
-    btn.appendChild(label);
-    btn.appendChild(name);
-    const panel = document.createElement('div');
-    panel.className = 'html-card-footer-path';
-    panel.hidden = true;
-    const code = document.createElement('code');
-    code.textContent = draftPath;
-    panel.appendChild(code);
-    btn.addEventListener('click', () => {
-      const open = panel.hidden;
-      panel.hidden = !open;
-      btn.setAttribute('aria-expanded', String(open));
-      foot.classList.toggle('is-open', open);
-    });
-    foot.appendChild(btn);
-    foot.appendChild(panel);
-    box.appendChild(foot);
-    const hint = document.createElement('div');
-    hint.className = 'html-card-failure-next';
-    hint.textContent = t('card.failureHint');
-    box.appendChild(hint);
-  } else {
-    const hint = document.createElement('div');
-    hint.className = 'html-card-failure-next';
-    hint.textContent = t('card.failureNotSaved');
-    box.appendChild(hint);
-  }
-  container.appendChild(box);
-  return box;
+  return true;
 }
 
 /**
@@ -1066,7 +988,13 @@ function renderHtmlCard(container, html, title, warnings, persist) {
   const themeCSS = buildThemeVarsCSS();
   const heightScript = buildHeightScript(id);
   const fitScript = buildFitScript(id);
-  const mediaFallbackScript = buildMediaFallbackScript(id);
+  // Unresolved local references are left BLANK inside the card (no placeholder
+  // text, no chat warning banner — 2026-12-15 作者令). The media fallback stays
+  // for other load failures (tickets/fetch) and skips these known refs.
+  const unresolvedRefs = (Array.isArray(warnings) ? warnings : [])
+    .map((w) => (w && w.ref ? String(w.ref) : ''))
+    .filter(Boolean);
+  const mediaFallbackScript = buildMediaFallbackScript(id, unresolvedRefs);
 
   // Add preload="none" to <audio>/<video> elements that don't already have it.
   // Without this, a session with 200+ audio elements causes the browser to
@@ -1128,10 +1056,6 @@ function renderHtmlCard(container, html, title, warnings, persist) {
   // dataset is a DOMStringMap: assignment stringifies the numeric id.
   iframe.dataset.nfCardId = String(id);
   wrap.appendChild(iframe);
-
-  // Unresolved local references reported by the Card tool (carderr batch):
-  // list them above the card so a broken asset is never a silent blank box.
-  renderCardWarnings(wrap, iframe, warnings);
 
   // Phone-width swipe hint (card-mobile-fit batch): inert until the frame's fit
   // script reports wide content (`_nfCardWide` above toggles `.is-wide`). The
@@ -1330,8 +1254,7 @@ export function renderWithRegistry(container, text, toolName) {
   // Direct {html, title} object — used by Card tool (no marker needed)
   if (text && typeof text === 'object' && !Array.isArray(text)) {
     if (text.rendered === false) {
-      renderCardFailure(container, text);
-      return true;
+      return suppressNotRendered(container);
     }
     if (text.html) {
       renderHtmlCard(container, text.html, text.title || '', text.warnings, text.persist);
@@ -1362,11 +1285,9 @@ export function renderWithRegistry(container, text, toolName) {
     try {
       const json = text.substring(htmlMatch[0].length);
       const data = JSON.parse(json);
-      // Failed Card call (rendered:false, no html): compact failure notice,
-      // never an iframe / half-rendered card.
+      // Structural failure ONLY (rendered:false, no html): render nothing.
       if (data.rendered === false) {
-        renderCardFailure(container, data);
-        return true;
+        return suppressNotRendered(container);
       }
       if (data.html) {
         renderHtmlCard(container, data.html, data.title || '', data.warnings, data.persist);
@@ -1383,8 +1304,7 @@ export function renderWithRegistry(container, text, toolName) {
       const data = JSON.parse(json);
       const inner = data.data || data;
       if (inner.rendered === false) {
-        renderCardFailure(container, inner);
-        return true;
+        return suppressNotRendered(container);
       }
       if (inner.html) {
         renderHtmlCard(container, inner.html, inner.title || '', inner.warnings, inner.persist);

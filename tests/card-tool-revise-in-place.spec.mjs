@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-// card-tool-revise-in-place.spec.mjs — Card failure/revise-in-place frontend proof
-// (card-tool-revise-in-place batch, 2026-12-15).
+// card-tool-revise-in-place.spec.mjs — Card relaxed-refs + in-place revision proof
+// (card-tool-revise-in-place batch, 2026-12-15; relaxed-refs收口 same day).
 //
-// Pins the user-visible half of the batch on the REAL shell (index.html + real
-// ws frames + real cardRegistry renderer + real payload shapes):
-//   F1 failure payload (`rendered:false`, no html) renders a compact failure
-//      notice — NOT a card iframe — showing each broken reference (ref →
-//      resolvedPath → reason), the draft path, and the next step;
-//   F2 the repaired render is the ONLY card in the conversation (exactly one
-//      iframe total);
-//   F3 the rendered card carries the saved-source entry (bottom bar, existing
-//      card-shell strip family); clicking reveals the absolute path;
+// Pins the user-visible half on the REAL shell (index.html + real WS frames +
+// real cardRegistry renderer + real payload shapes):
+//   F1 an unresolved reference does NOT block rendering: the card renders, the
+//      broken slot stays BLANK (no placeholder text), and the chat shows NO
+//      warning banner / failure notice at all;
+//   F2 the saved-source bottom bar still carries the (stable) in-place path and
+//      opens it on click, with a user-facing tooltip (no model instruction);
+//   F3 a structural NOT-RENDERED payload renders NOTHING (blank, no notice,
+//      no iframe) — 「失败说明不需要显示，就空白就行」;
 //   F4 desktop 1280 and mobile 390, light and dark: capture real-content
-//      screenshots (failure notice + repaired card + saved-source entry).
+//      screenshots of the unresolved-blank card and the repaired card + footer.
 //
 // Run: node tests/card-tool-revise-in-place.spec.mjs
 // Optional env: CARD_REVISE_SHOTS_DIR=<dir>
@@ -60,10 +60,21 @@ function ok(name, cond, extra = '') {
   else { fail++; failures.push(name); console.log(`FAIL  ${name}${extra ? '  — ' + extra : ''}`); }
 }
 
-// ── Real-content fixture card (fixed after Edit) ───────────────────────────
-const CARD_HTML = `<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
+// ── Real-content fixtures ───────────────────────────────────────────────────
+const CARD_PATH = 'D:/stand-data/cards/20261215_143800_ModeTools.html';
+const BROKEN_REF = 'D:/TokenWorks/captures/audit-desktop/04-科研模式-新会话.png';
+const REPAIRED_IMG_SRC = 'data:image/svg+xml;base64,' + Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 96">' +
+  '<rect width="320" height="96" rx="8" fill="#eef2f0"/>' +
+  '<rect x="24" y="54" width="36" height="30" rx="4" fill="#16a34a"/>' +
+  '<rect x="82" y="34" width="36" height="50" rx="4" fill="#16a34a"/>' +
+  '<rect x="140" y="64" width="36" height="20" rx="4" fill="#86efac"/>' +
+  '<rect x="198" y="22" width="36" height="62" rx="4" fill="#16a34a"/>' +
+  '<rect x="256" y="46" width="36" height="38" rx="4" fill="#86efac"/>' +
+  '</svg>'
+).toString('base64');
+
+const CARD_SHELL_CSS = `
   html,body{margin:0;padding:0;background:var(--color-bg,#fff);color:var(--color-text,#1b1e26);}
   body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;padding:16px 16px 14px;}
   .top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
@@ -74,12 +85,13 @@ const CARD_HTML = `<!DOCTYPE html>
   .box{border:1px solid var(--color-border,#ddd);border-radius:10px;padding:10px 12px;background:var(--color-surface,rgba(127,127,127,.06));}
   .box-h{font-size:12px;font-weight:600;margin-bottom:2px;}
   .box-s{font-size:11px;color:var(--color-text-muted,#8b8e96);margin-bottom:8px;}
-  .bars{display:flex;align-items:flex-end;gap:8px;height:64px;}
-  .bar{border-radius:5px 5px 0 0;background:var(--color-primary,#3b82f6);flex:1;}
-  .bar.dim{opacity:.45;}
-  .labels{display:flex;gap:8px;margin-top:4px;font-size:10px;color:var(--color-text-muted,#8b8e96);}
-  .labels span{flex:1;text-align:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-</style></head>
+  .shot{display:block;width:100%;height:96px;object-fit:contain;border-radius:8px;background:var(--color-surface,rgba(127,127,127,.06));}
+`;
+
+function cardHtml(imgTag, extra) {
+  return `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>${CARD_SHELL_CSS}</style></head>
 <body>
   <div class="top">
     <div>
@@ -90,26 +102,14 @@ const CARD_HTML = `<!DOCTYPE html>
   </div>
   <p class="sub">用于和王老师讨论的交互示意 · 沿用现有主界面，不代表已实现</p>
   <div class="box">
-    <div class="box-h">当前：模式只改名称</div>
+    <div class="box-h">${extra || '当前：模式只改名称'}</div>
     <div class="box-s">切换后，展示对应的快捷工具与工作流程</div>
-    <div class="bars">
-      <div class="bar" style="height:46%"></div>
-      <div class="bar" style="height:72%"></div>
-      <div class="bar dim" style="height:34%"></div>
-      <div class="bar" style="height:88%"></div>
-      <div class="bar dim" style="height:58%"></div>
-    </div>
-    <div class="labels"><span>科研</span><span>工作</span><span>写作</span><span>分析</span><span>代码</span></div>
+    ${imgTag}
   </div>
 </body></html>`;
+}
 
-// In-place iteration (2026-12-15 收口): the failure draft and the repaired
-// success card are the SAME file in cards/ — no `_draft_` name marker, no copy.
-const DRAFT_PATH = 'D:/stand-data/cards/20261215_143800_ModeTools.html';
-const SUCCESS_PATH = DRAFT_PATH;
-const BROKEN_REF = 'D:/TokenWorks/captures/audit-desktop/04-科研模式-新会话.png';
-
-const FAILURE = {
+const UNRESOLVED_CARD = {
   fileRefs: { proxied: 0, failed: 1, omitted: 0, exempt: 0, inlined: 0, deferred: 0 },
   warnings: [{
     ref: BROKEN_REF,
@@ -119,22 +119,34 @@ const FAILURE = {
     count: 1,
   }],
   notes: [],
-  rendered: false,
+  rendered: true,
+  html: cardHtml(`<img class="shot" src="${BROKEN_REF}" alt="shot">`),
   title: '模式工具分流',
-  persist: { ok: true, path: DRAFT_PATH, draft: true },
-  draftPath: DRAFT_PATH,
-  nextStep: `Card NOT rendered — 1 file reference(s) could not be proxied. Draft saved to ${DRAFT_PATH}. Next: Edit this file, then call Card with {"filePath":"${DRAFT_PATH}"} to render it again — do not resend the full card.`,
+  persist: { ok: true, path: CARD_PATH, draft: false },
+  nextStep: `To revise this card, Edit ${CARD_PATH} and call Card with {"filePath":"${CARD_PATH}"} to render it again — do not resend the full card.`,
 };
 
-const SUCCESS = {
-  fileRefs: { proxied: 0, failed: 0, omitted: 0, exempt: 0, inlined: 0, deferred: 0 },
+const REPAIRED_CARD = {
+  fileRefs: { proxied: 0, failed: 0, omitted: 0, exempt: 0, inlined: 1, deferred: 0 },
   warnings: [],
   notes: [],
   rendered: true,
-  html: CARD_HTML,
+  html: cardHtml(`<img class="shot" src="${REPAIRED_IMG_SRC}" alt="shot">`, '已修复：图片正常显示'),
   title: '模式工具分流',
-  persist: { ok: true, path: SUCCESS_PATH, draft: false },
-  nextStep: `To revise this card, Edit ${SUCCESS_PATH} and call Card with {"filePath":"${SUCCESS_PATH}"} to render it again — do not resend the full card.`,
+  persist: { ok: true, path: CARD_PATH, draft: false },
+  nextStep: `To revise this card, Edit ${CARD_PATH} and call Card with {"filePath":"${CARD_PATH}"} to render it again — do not resend the full card.`,
+};
+
+const STRUCTURAL_FAILURE = {
+  fileRefs: { proxied: 0, failed: 0, omitted: 0, exempt: 0, inlined: 0, deferred: 0 },
+  warnings: [],
+  notes: [],
+  rendered: false,
+  title: '模式工具分流',
+  persist: { ok: false, reason: 'FileAlreadyExistsException: cards', draft: true },
+  draftPath: null,
+  notRenderedReason: 'render source could not be saved (FileAlreadyExistsException: cards)',
+  nextStep: 'Card NOT rendered — render source could not be saved (FileAlreadyExistsException: cards). Fix the problem and call Card again.',
 };
 
 let ws = null;
@@ -148,9 +160,6 @@ async function bootPage(browser, { width, height, colorScheme }) {
     isMobile,
     hasTouch: isMobile,
     deviceScaleFactor: 1,
-    // Avoid the service worker's own /api/static-manifest fetch bypassing
-    // page.route in this static harness (same reason as
-    // tests/canvas-preview-nav-parity.spec.mjs).
     serviceWorkers: 'block',
   });
   await ctx.addInitScript(() => {
@@ -202,132 +211,87 @@ async function emitTool(page, { label, summary, payload, isError = false }) {
   await sleep(500);
 }
 
+async function waitCard(page) {
+  await page.waitForSelector('#chat iframe.html-card-iframe[srcdoc]', { timeout: 10000 });
+  await page.waitForFunction(() => {
+    const f = document.querySelector('#chat iframe.html-card-iframe');
+    return f && parseInt(f.style.height || '0', 10) > 100 && f.style.opacity === '1';
+  }, { timeout: 10000 });
+  await sleep(700);
+}
+
 const browser = await chromium.launch({ headless: true });
 let rc = 0;
 try {
   // ── Functional face (desktop, light) ─────────────────────────────────────
   {
     const { ctx, page, pageErrors, consoleErrors } = await bootPage(browser, { width: 1280, height: 1000, colorScheme: 'light' });
-    const failLabel = `Card\n  (revise-fail-${++seq})`;
-    const okLabel = `Card\n  (revise-ok-${++seq})`;
 
-    await emitTool(page, { label: failLabel, summary: '模式工具分流 NOT rendered — 1 file reference(s) NOT proxied', payload: FAILURE });
-
-    // F1: failure notice (no iframe)
-    const failState = await page.evaluate(() => {
-      const boxes = [...document.querySelectorAll('.html-card-failure')];
-      const box = boxes[0];
-      const draft = box?.querySelector('.html-card-failure-draft');
-      const draftBtn = draft?.querySelector('.html-card-footer-btn');
-      const draftPanel = draft?.querySelector('.html-card-footer-path');
-      const details = box?.querySelector('.html-card-failure-more');
+    // F1: unresolved reference — card renders, blank slot, no banner / notice
+    await emitTool(page, {
+      label: `Card\n  (relaxed-ok-${++seq})`,
+      summary: '模式工具分流 rendered',
+      payload: UNRESOLVED_CARD,
+    });
+    await waitCard(page);
+    const renderState = await page.evaluate(() => {
+      const frame = document.querySelector('#chat iframe.html-card-iframe');
+      const doc = frame?.contentDocument;
+      const img = doc?.querySelector('img.shot');
+      const txt = doc?.body?.innerText || '';
+      const chatText = document.querySelector('#chat')?.innerText || '';
       return {
-        failureBoxes: boxes.length,
         iframes: document.querySelectorAll('#chat iframe.html-card-iframe').length,
-        head: box?.querySelector('.html-card-warning-head')?.textContent || '',
-        listItems: [...(box?.querySelectorAll('.html-card-warning-list li') || [])].map(li => li.textContent || ''),
-        detailsOpen: details?.open === true,
-        resolvedHidden: details ? !details.open : false,
-        draftBtnText: draftBtn?.textContent || '',
-        draftPanelHidden: draftPanel?.hidden !== false,
-        draftPanelText: draftPanel?.textContent || '',
-        next: box?.querySelector('.html-card-failure-next')?.textContent || '',
-        boxText: box?.textContent || '',
+        warningBanners: document.querySelectorAll('#chat .html-card-warning').length,
+        failureBoxes: document.querySelectorAll('#chat .html-card-failure').length,
+        chatHasProxiedWording: /could not be proxied|NOT proxied|无法代理|未渲染/.test(chatText),
+        imgBlank: img?.getAttribute('data-nf-blank') === '1',
+        imgVisibility: img ? getComputedStyle(img).visibility : '',
+        placeholderCount: doc ? doc.querySelectorAll('[data-nf-load-error]').length : -1,
+        iframePlaceholderText: /图片未能加载|未能取得文件票据|图片获取失败|This reference was not proxied/.test(txt),
+        heading: doc?.querySelector('h2')?.textContent || '',
       };
     });
-    ok('F1 failure renders a compact failure notice', failState.failureBoxes === 1, JSON.stringify(failState));
-    ok('F1 failure does NOT render a card iframe', failState.iframes === 0, `iframes=${failState.iframes}`);
-    ok('F1 notice head says not rendered (1 reference)', /未渲染|not rendered/i.test(failState.head) && failState.head.includes('1'), failState.head);
-    ok('F1 notice lists ref + reason',
-      failState.listItems.length === 1 && failState.listItems[0].includes(BROKEN_REF) &&
-      failState.listItems[0].includes('not-found'),
-      JSON.stringify(failState.listItems));
-    ok('F1 full resolved path is hidden until details are opened',
-      failState.resolvedHidden && !failState.detailsOpen && failState.listItems[0].includes(BROKEN_REF),
-      JSON.stringify({ resolvedHidden: failState.resolvedHidden, detailsOpen: failState.detailsOpen }));
-    ok('F1 compact draft row shows the file name, not the full path',
-      failState.draftBtnText.includes('ModeTools.html') && !failState.draftBtnText.includes(DRAFT_PATH) &&
-      failState.draftPanelHidden && failState.draftPanelText === DRAFT_PATH,
-      JSON.stringify({ btn: failState.draftBtnText, hidden: failState.draftPanelHidden, panel: failState.draftPanelText }));
-    ok('F1 notice shows the human hint, never the model instruction',
-      /已留存草稿|Draft kept/.test(failState.next) &&
-      !/filePath|Edit|不要重发|do not resend/i.test(failState.boxText),
-      JSON.stringify({ next: failState.next, boxText: failState.boxText }));
+    ok('F1 unresolved reference still renders the card (one iframe)', renderState.iframes === 1, JSON.stringify(renderState));
+    ok('F1 card rendered the real content', renderState.heading.includes('目标方向'), renderState.heading);
+    ok('F1 NO warning banner / failure notice in the chat',
+      renderState.warningBanners === 0 && renderState.failureBoxes === 0 &&
+      !renderState.chatHasProxiedWording, JSON.stringify(renderState));
+    ok('F1 unresolved img slot is blank (data-nf-blank + hidden, no placeholder text)',
+      renderState.imgBlank && renderState.imgVisibility === 'hidden' &&
+      renderState.placeholderCount === 0 && !renderState.iframePlaceholderText,
+      JSON.stringify(renderState));
 
-    // Click the draft row: the absolute path opens; details opens the resolved path.
-    await page.click('.html-card-failure-draft .html-card-footer-btn');
-    await page.click('.html-card-failure-more > summary');
-    await sleep(150);
-    const openedFailState = await page.evaluate(() => {
-      const box = document.querySelector('.html-card-failure');
-      const draft = box?.querySelector('.html-card-failure-draft');
-      const panel = draft?.querySelector('.html-card-footer-path');
-      const btn = draft?.querySelector('.html-card-footer-btn');
-      const details = box?.querySelector('.html-card-failure-more');
-      return {
-        panelHidden: panel?.hidden,
-        expanded: btn?.getAttribute('aria-expanded'),
-        panelCode: panel?.querySelector('code')?.textContent || '',
-        panelVisible: panel ? getComputedStyle(panel).display !== 'none' : false,
-        detailsOpen: details?.open === true,
-        detailsText: details?.textContent || '',
-      };
-    });
-    ok('F1 clicking the draft row reveals the full absolute path',
-      openedFailState.panelHidden === false && openedFailState.expanded === 'true' &&
-      openedFailState.panelVisible && openedFailState.panelCode === DRAFT_PATH,
-      JSON.stringify(openedFailState));
-    ok('F1 opening details reveals the resolved path',
-      openedFailState.detailsOpen && openedFailState.detailsText.includes(BROKEN_REF) &&
-      /解析路径|Resolved path/.test(openedFailState.detailsText),
-      JSON.stringify(openedFailState));
-
-    // Repaired render (the ONLY card in the conversation)
-    await emitTool(page, { label: okLabel, summary: '模式工具分流 rendered', payload: SUCCESS });
-    await page.waitForSelector('#chat iframe.html-card-iframe[srcdoc]', { timeout: 10000 });
-    await page.waitForFunction(() => {
-      const f = document.querySelector('iframe.html-card-iframe');
-      return f && parseInt(f.style.height || '0', 10) > 100 && f.style.opacity === '1';
-    }, { timeout: 10000 });
-    await sleep(400);
-
-    const okState = await page.evaluate(() => {
-      const frames = [...document.querySelectorAll('#chat iframe.html-card-iframe')];
-      const cardRow = frames[0]?.closest('.row.card-content');
-      const prev = cardRow?.previousElementSibling;
-      // The success card's own footer (the failure notice has its own draft row).
-      const footer = cardRow?.querySelector('.html-card-footer');
+    // F2: saved-source bottom bar on the rendered card
+    const footerState = await page.evaluate(() => {
+      const frame = document.querySelector('#chat iframe.html-card-iframe');
+      const row = frame?.closest('.row.card-content');
+      const footer = row?.querySelector('.html-card-footer');
       const btn = footer?.querySelector('.html-card-footer-btn');
       return {
-        iframes: frames.length,
-        failureBoxes: document.querySelectorAll('.html-card-failure').length,
         footerPresent: Boolean(footer),
         btnText: btn?.textContent || '',
         btnTitle: btn?.title || '',
-        footerPath: footer?.querySelector('.html-card-footer-path code')?.textContent || '',
-        cardFrameDocTitle: frames[0]?.contentDocument?.querySelector('h2')?.textContent || '',
+        pathHidden: footer?.querySelector('.html-card-footer-path')?.hidden !== false,
+        pathText: footer?.querySelector('.html-card-footer-path code')?.textContent || '',
       };
     });
-    ok('F2 only ONE card in the conversation after failure → repair', okState.iframes === 1, JSON.stringify(okState));
-    ok('F2 the failure notice survives next to the repaired card', okState.failureBoxes === 1);
-    ok('F2 repaired card rendered the real content', okState.cardFrameDocTitle.includes('目标方向'), okState.cardFrameDocTitle);
-    ok('F3 success card carries the saved-source entry', okState.footerPresent && okState.btnText.includes('源文件已留存'), JSON.stringify(okState));
-    ok('F3 saved-source entry holds the persisted absolute path (same in-place file)',
-      okState.footerPath === SUCCESS_PATH, okState.footerPath);
-    ok('F3 entry tooltip is user-facing (no model instruction)',
-      /路径|path/i.test(okState.btnTitle) &&
-      !/filePath|不要重发|do not resend/i.test(okState.btnTitle),
-      okState.btnTitle);
+    ok('F2 rendered card carries the saved-source entry', footerState.footerPresent && footerState.btnText.includes('源文件已留存'), JSON.stringify(footerState));
+    ok('F2 entry shows the stable in-place file name', footerState.btnText.includes('20261215_143800_ModeTools.html'), footerState.btnText);
+    ok('F2 entry holds the persisted absolute path (hidden until click)',
+      footerState.pathHidden && footerState.pathText === CARD_PATH, JSON.stringify(footerState));
+    ok('F2 entry tooltip is user-facing (no model instruction)',
+      /路径|path/i.test(footerState.btnTitle) &&
+      !/filePath|不要重发|do not resend/i.test(footerState.btnTitle), footerState.btnTitle);
 
-    // Click the entry: path becomes visible (the entry is a real affordance)
     await page.evaluate(() => {
       const frame = document.querySelector('#chat iframe.html-card-iframe');
       frame?.closest('.row.card-content')?.querySelector('.html-card-footer-btn')?.click();
     });
     await sleep(150);
     const clickState = await page.evaluate(() => {
-      const footer = document.querySelector('#chat iframe.html-card-iframe')
-        ?.closest('.row.card-content')?.querySelector('.html-card-footer');
+      const frame = document.querySelector('#chat iframe.html-card-iframe');
+      const footer = frame?.closest('.row.card-content')?.querySelector('.html-card-footer');
       const panel = footer?.querySelector('.html-card-footer-path');
       const btn = footer?.querySelector('.html-card-footer-btn');
       return {
@@ -337,13 +301,44 @@ try {
         codeVisible: panel ? getComputedStyle(panel).display !== 'none' : false,
       };
     });
-    ok('F3 clicking the entry reveals the absolute saved path',
+    ok('F2 clicking the entry reveals the absolute saved path',
       clickState.hidden === false && clickState.expanded === 'true' && clickState.codeVisible &&
-      clickState.codeText === SUCCESS_PATH,
-      JSON.stringify(clickState));
+      clickState.codeText === CARD_PATH, JSON.stringify(clickState));
+
+    // F3: structural NOT-RENDERED payload renders NOTHING (blank, no notice)
+    const beforeRows = await page.evaluate(() => document.querySelectorAll('#chat .row.card-content').length);
+    await emitTool(page, {
+      label: `Card\n  (structural-fail-${++seq})`,
+      summary: '模式工具分流 NOT rendered',
+      payload: STRUCTURAL_FAILURE,
+    });
+    await sleep(400);
+    const structuralState = await page.evaluate((before) => {
+      const rows = [...document.querySelectorAll('#chat .row.card-content')];
+      const last = rows[rows.length - 1];
+      const chatText = document.querySelector('#chat')?.innerText || '';
+      return {
+        rowDelta: rows.length - before,
+        lastText: (last?.innerText || '').trim(),
+        failureBoxes: document.querySelectorAll('#chat .html-card-failure').length,
+        warningBanners: document.querySelectorAll('#chat .html-card-warning').length,
+        iframes: document.querySelectorAll('#chat iframe.html-card-iframe').length,
+        showsFailureCopy: /could not be saved|NOT rendered|失败说明|未渲染/.test(chatText),
+      };
+    }, beforeRows);
+    ok('F3 structural failure renders nothing (blank row, no iframe, no notice)',
+      structuralState.failureBoxes === 0 && structuralState.warningBanners === 0 &&
+      structuralState.iframes === 1 && structuralState.lastText === '' &&
+      !structuralState.showsFailureCopy,
+      JSON.stringify(structuralState));
 
     ok('F4 zero pageerror', pageErrors.length === 0, pageErrors.join(' | '));
-    ok('F4 zero console.error', consoleErrors.length === 0, consoleErrors.join(' | '));
+    // The raw unresolved reference stays in the iframe markup (blank slot); the
+    // browser logs its blocked local-resource fetch once — expected, not ours.
+    const unexpectedConsole = consoleErrors.filter(
+      (line) => !/Not allowed to load local resource:.*04-/.test(line)
+    );
+    ok('F4 zero unexpected console.error', unexpectedConsole.length === 0, unexpectedConsole.join(' | '));
     await ctx.close();
   }
 
@@ -356,38 +351,41 @@ try {
       { name: 'mobile-dark', width: 390, height: 1180, colorScheme: 'dark' },
     ];
     for (const c of cases) {
-      const { ctx, page } = await bootPage(browser, c);
-      await emitTool(page, {
-        label: `Card\n  (revise-fail-${++seq})`,
-        summary: '模式工具分流 NOT rendered — 1 file reference(s) NOT proxied',
-        payload: FAILURE,
-      });
-      await emitTool(page, {
-        label: `Card\n  (revise-ok-${++seq})`,
-        summary: '模式工具分流 rendered',
-        payload: SUCCESS,
-      });
-      await page.waitForSelector('#chat iframe.html-card-iframe[srcdoc]', { timeout: 10000 });
-      await page.waitForFunction(() => {
-        const f = document.querySelector('iframe.html-card-iframe');
-        return f && parseInt(f.style.height || '0', 10) > 100 && f.style.opacity === '1';
-      }, { timeout: 10000 });
-      await sleep(500);
-      // Expand the saved-source entry so its absolute path is visible in the shot.
-      await page.evaluate(() => {
-        const frame = document.querySelector('#chat iframe.html-card-iframe');
-        frame?.closest('.row.card-content')?.querySelector('.html-card-footer-btn')?.click();
-      });
-      await sleep(200);
-      await page.evaluate(() => {
-        const chat = document.querySelector('#chat');
-        if (chat) chat.scrollTop = 0;
-      });
-      await sleep(150);
-      await page.screenshot({ path: join(SHOTS_DIR, `card-revise-${c.name}.png`) });
-      await ctx.close();
+      // 1) unresolved reference: card renders, broken slot blank, no notice.
+      {
+        const { ctx, page } = await bootPage(browser, c);
+        await emitTool(page, {
+          label: `Card\n  (relaxed-ok-${++seq})`,
+          summary: '模式工具分流 rendered',
+          payload: UNRESOLVED_CARD,
+        });
+        await waitCard(page);
+        await page.evaluate(() => { const chat = document.querySelector('#chat'); if (chat) chat.scrollTop = 0; });
+        await sleep(150);
+        await page.screenshot({ path: join(SHOTS_DIR, `card-revise-unresolved-${c.name}.png`) });
+        await ctx.close();
+      }
+      // 2) repaired card: image loads, saved-source footer entry expanded.
+      {
+        const { ctx, page } = await bootPage(browser, c);
+        await emitTool(page, {
+          label: `Card\n  (repaired-${++seq})`,
+          summary: '模式工具分流 rendered',
+          payload: REPAIRED_CARD,
+        });
+        await waitCard(page);
+        await page.evaluate(() => {
+          const frame = document.querySelector('#chat iframe.html-card-iframe');
+          frame?.closest('.row.card-content')?.querySelector('.html-card-footer-btn')?.click();
+        });
+        await sleep(200);
+        await page.evaluate(() => { const chat = document.querySelector('#chat'); if (chat) chat.scrollTop = 0; });
+        await sleep(150);
+        await page.screenshot({ path: join(SHOTS_DIR, `card-revise-repaired-${c.name}.png`) });
+        await ctx.close();
+      }
     }
-    ok('F4 screenshots captured for desktop/mobile × light/dark', true);
+    ok('F4 screenshots captured for desktop/mobile × light/dark (unresolved + repaired)', true);
   }
 
   console.log(`\n=== ${pass}/${pass + fail} PASS ===`);
