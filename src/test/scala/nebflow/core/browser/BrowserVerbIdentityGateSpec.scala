@@ -116,7 +116,7 @@ class BrowserVerbIdentityGateSpec extends FunSuite:
     }
   }
 
-  test("回归：computer-use 六动词身份边界不变——temp / bot / subagent 仍只认 root 腿（⑤ 不动）") {
+  test("computer-use 十三动词身份边界：只放行 temp（2026-12-15），bot / subagent 仍拒") {
     val rootDef = defn(nebflow.actor.RootAgentIdentity.Name)
     val root = ToolContext(
       projectRoot = "/tmp",
@@ -124,18 +124,24 @@ class BrowserVerbIdentityGateSpec extends FunSuite:
       agentDef = Some(rootDef),
       executionIdentity = Some(ToolExecutionIdentity.issue(rootDef.name, "root"))
     )
+    val temp = layer(TempName, "temp-live-1a2b", "temp")
     val closed = List(
-      layer(TempName, "temp-live-1a2b", "temp"),
       layer("custom-bot", "bot-session-1", "bot"),
+      layer("delegate-agent", "delegate-abc12345", "bot"),
       subagent("subagent-worker", "delegate-abc12345", depth = 1)
     )
-    (DesktopVerbNames.All ++ DesktopRecordVerbNames.All ++ DesktopWriteVerbNames.All).foreach { n =>
+    val verbs = DesktopVerbNames.All ++ DesktopRecordVerbNames.All ++ DesktopWriteVerbNames.All
+    assertEquals(verbs.size, 13)
+    verbs.foreach { n =>
       val tool = ToolRegistry.TOOL_MAP.getOrElse(n, fail(s"desktop verb $n is not registered"))
       assert(tool.requiresTrustedExecutionIdentity, s"$n keeps the trusted-identity requirement")
+      assert(tool.allowsTempSessionIdentity, s"$n must opt into the temp layer")
       assert(tool.admitsExecutionIdentity(root), s"$n must still admit the root session")
+      assert(tool.admitsExecutionIdentity(temp), s"$n must admit a temp session")
       closed.foreach { c =>
         assert(!tool.admitsExecutionIdentity(c), s"$n must keep refusing ${c.agentDef.map(_.name).getOrElse("?")}")
       }
+      assert(!tool.allowsBotSessionIdentity, s"$n must not opt into the bot layer")
       assert(!tool.allowsSubagentIdentity, s"$n must not opt into the subagent layer")
     }
   }

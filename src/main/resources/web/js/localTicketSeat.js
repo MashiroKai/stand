@@ -33,10 +33,23 @@
 export const MINT_URL = '/api/auth/console-ticket';
 
 /**
+ * 铸票请求的形状（ws.js 侧直接把它喂给 `fetch(mint.url, { method: mint.method,
+ * credentials, headers: mint.headers })`）：
+ *   - `url`     `MINT_URL` 同源相对路径，凭据绝不进 URL；
+ *   - `method`  恒为 `'POST'`（铸票是写操作，不接受 GET）；
+ *   - `headers` `Authorization: Bearer <本机 file token>`，唯一凭据载体。
+ *
+ * @typedef {object} LocalTicketMintRequest
+ * @property {string} url 铸票端点（同源相对路径）
+ * @property {'POST'} method 恒为 POST
+ * @property {Record<string, string>} headers 只含 Authorization 头
+ */
+
+/**
  * 铸票请求的判决（纯函数）。
  *
- * @param {string} token localStorage 里的本机 file token（缺省/空白 ⇒ null）
- * @returns {{url: string, method: string, headers: Object<string,string>}|null}
+ * @param {unknown} token localStorage 里的本机 file token（非字符串/空白 ⇒ null）
+ * @returns {LocalTicketMintRequest|null}
  */
 export function localTicketMintRequest(token) {
   const t = typeof token === 'string' ? token.trim() : '';
@@ -50,8 +63,8 @@ export function localTicketMintRequest(token) {
  * 只回同源根路径 —— 其余 query（卡窗契约等）由 ws.js 既有的 reseatTarget 补齐，
  * 票值因此不会在 URL 里出现第二次。
  *
- * @param {string} ticket 铸票应答里的 ticket
- * @param {string} locationHref 当前页 location.href
+ * @param {unknown} ticket 铸票应答里的 ticket（非字符串/空白 ⇒ null）
+ * @param {unknown} locationHref 当前页 location.href（非字符串/不可解析 ⇒ null）
  * @returns {string|null} 兑换 URL；输入不可用 ⇒ null（调用方落既有失败面）
  */
 export function localTicketSeatUrl(ticket, locationHref) {

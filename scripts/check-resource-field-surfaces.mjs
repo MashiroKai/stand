@@ -68,7 +68,7 @@ export const RESOURCES = [
       intro: { status: 'edit', payloadKey: 'intro', payloadFn: 'saveBotProfile', control: '资料卡简介输入 + 创建表单' },
       plugins: { status: 'edit', payloadKey: 'plugins', payloadFn: 'saveBotProfile', control: '资料卡插件复选 + 创建表单' },
       projectIds: { status: 'edit', payloadKey: 'projectIds', payloadFn: 'saveBotProfile', control: '资料卡项目绑定 + 创建表单' },
-      subagentModelRef: { status: 'edit', payloadKey: 'subagentModelRef', payloadFn: 'saveBotProfile', control: '资料卡「后台智能体默认模型」选择器' },
+      subagentModelRef: { status: 'edit', payloadKey: 'subagentModelRef', payloadFn: 'updateBot', control: '资料卡「后台智能体默认模型」选择器（随整页保存走 PUT /api/bots/:id）' },
       subagentThinking: { status: 'edit', payloadKey: 'subagentThinking', payloadFn: 'updateBot', control: '资料卡「后台智能体思考」选择器 + 创建表单' },
       isDefault: { status: 'readonly', reason: '默认 Bot 标记由引擎判定（不可改）：资料卡 hero 胶囊显示，删除钮对它置灰' },
       avatarUrl: { status: 'readonly', reason: '头像地址由 /api/bots/:id/avatar 上传腿写回；资料页只给「清除/替换」（走 avatarDataUrl），不直接编辑 URL' },
@@ -83,7 +83,6 @@ export const RESOURCES = [
           + '但 UI 侧只保留通用 PUT 通道与缓存同步，不得再投影到任何展示面',
         allow: [
           { file: 'js/botMode.js', fn: 'updateBot', reason: '通用 PUT 通道：调用方给了才带，资料卡不再给' },
-          { file: 'js/botMode.js', fn: 'saveBotProfile', reason: '可选参数：资料卡保存调用不再传它（spec 钉住）' },
           { file: 'js/botMode.js', fn: 'syncBotSessionModelState', reason: '读引擎值同步会话模型态（非展示）' },
           { file: 'js/botMode.js', fn: 'syncBotModelInCache', reason: '缓存回写比较（非展示）' },
           { file: 'js/botMode.js', fn: 'compactBotMeta', reason: '缓存投影原样传递（非展示）' },

@@ -1098,22 +1098,29 @@ function reseatTarget(target) {
  * @returns {Promise<'navigating'|'auth_failed'>}
  */
 async function remintLocalTicketSessionOutcome() {
+  /** @type {string} 本机 file token（REST 全线在用的同一份凭据） */
   let token = '';
   try {
     token = localStorage.getItem(key('token')) || '';
   } catch (_) {
     return 'auth_failed'; // 隐私模式/存储禁用：无凭据 ⇒ 保持修前形态（票门）
   }
+  /** @type {import('./localTicketSeat.js').LocalTicketMintRequest | null} */
   const mint = localTicketMintRequest(token);
   if (!mint) return 'auth_failed';
   try {
+    /** @type {Response} */
     const resp = await fetch(mint.url, {
       method: mint.method,
+      // 同源带 cookie（与 ws.js 其余 fetch 同一口径）；凭据本体走 Authorization 头。
       credentials: 'same-origin',
       headers: mint.headers,
     });
     if (!resp.ok) return 'auth_failed'; // 401/403（token 轮换过）/429（铸票限流）⇒ 既有失败面
-    const seat = localTicketSeatUrl((await resp.json().catch(() => null))?.ticket, location.href);
+    /** @type {{ ticket?: unknown } | null} 铸票应答（异形/非 JSON 体 ⇒ null，绝不抛） */
+    const minted = await resp.json().catch(() => null);
+    /** @type {string | null} 兑换 URL（null = 无票/异形 location ⇒ 既有失败面） */
+    const seat = localTicketSeatUrl(minted?.ticket, location.href);
     if (!seat) return 'auth_failed';
     // 旧域回跳批的域闸复用（同一条纪律：只跟随本控制台域）。
     if (!consoleNavAllowed(seat, location.href)) return 'auth_failed';

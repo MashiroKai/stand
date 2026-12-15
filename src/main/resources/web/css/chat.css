@@ -2166,6 +2166,93 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
   color: var(--color-text-muted);
   font-size: var(--ds-fs-hint);
 }
+/* ── 聊天消息正文图文并茂（chat-markdown-inline-images 原型批，2026-12-15）──
+   块级图（独占一个段落 = figure.nf-md-figure）铺满气泡内容区宽度、圆角与消息卡
+   一致（--ds-radius-card-lg）；alt 文字作图注（小字 + 次要色）；加载中占位不塌缩
+   不跳动；失败沿用 nf-md-img-fail 既有占位（mdImagePass 单源）。行内图维持上方
+   既有 220px 小图档。点击放大 = 既有 .nf-zoom-img → lightbox（零新第三方库）。 */
+.bubble.ai .nf-md-figure,
+.bubble.injected .nf-md-figure {
+  margin: var(--ds-space-2) 0;
+  max-width: 100%;
+}
+.bubble.ai .nf-md-figure:first-child,
+.bubble.injected .nf-md-figure:first-child { margin-top: 0; }
+.bubble.ai .nf-md-figure:last-child,
+.bubble.injected .nf-md-figure:last-child { margin-bottom: 0; }
+.bubble.ai .nf-md-img-wrap,
+.bubble.injected .nf-md-img-wrap {
+  display: grid;
+  width: 100%;
+  max-width: 100%;
+  border-radius: var(--ds-radius-card-lg);
+  overflow: hidden;
+  background: var(--sapphire-edge);
+}
+.bubble.ai .nf-md-img-wrap > *,
+.bubble.injected .nf-md-img-wrap > * { grid-area: 1 / 1; }
+.bubble.ai .nf-md-img-wrap.is-loading,
+.bubble.injected .nf-md-img-wrap.is-loading { min-height: 140px; }
+.bubble.ai .nf-md-img-wrap.is-loading img,
+.bubble.injected .nf-md-img-wrap.is-loading img { opacity: 0; }
+.bubble.ai .nf-md-img-loading,
+.bubble.injected .nf-md-img-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+}
+.bubble.ai .nf-md-img-loading::after,
+.bubble.injected .nf-md-img-loading::after {
+  content: '';
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--sapphire-edge-strong);
+  border-top-color: var(--color-text-muted);
+  animation: nf-md-img-spin 0.9s linear infinite;
+}
+.bubble.ai .nf-md-img-wrap.is-loaded .nf-md-img-loading,
+.bubble.ai .nf-md-img-wrap.is-failed .nf-md-img-loading,
+.bubble.ai .nf-md-img-wrap:has([data-nf-md-img-fail]) .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap.is-loaded .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap.is-failed .nf-md-img-loading,
+.bubble.injected .nf-md-img-wrap:has([data-nf-md-img-fail]) .nf-md-img-loading { display: none; }
+@keyframes nf-md-img-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .bubble.ai .nf-md-img-loading::after,
+  .bubble.injected .nf-md-img-loading::after { animation: none; }
+}
+.bubble.ai .nf-md-figure img,
+.bubble.injected .nf-md-figure img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  height: auto;
+  margin: 0;
+  border-radius: inherit;
+  object-fit: contain;
+  background: transparent;
+  transition: opacity 0.18s ease;
+}
+.bubble.ai .nf-md-figcaption,
+.bubble.injected .nf-md-figcaption {
+  margin-top: var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.45;
+  color: var(--color-text-muted);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bubble.ai .nf-md-img-wrap .nf-md-img-fail,
+.bubble.injected .nf-md-img-wrap .nf-md-img-fail { margin: 0; }
+.bubble.ai .nf-md-img-wrap:has([data-nf-md-img-fail]),
+.bubble.injected .nf-md-img-wrap:has([data-nf-md-img-fail]) {
+  min-height: 0;
+  background: transparent;
+  overflow: visible;
+}
 .bubble.ai .file-tag {
   background: rgba(0,0,0,0.06);
   padding: var(--ds-space-1) var(--ds-space-2);
@@ -6267,6 +6354,57 @@ body.nf-stack-dragging {
 /* Expanded media retain their own aspect ratios and can be narrower than the
    stack column. Anchor each user card (and its footer) to the bubble edge. */
 .row.pop-artifact.user .pop-expanded-card { align-items: flex-end; }
+
+/* ── 展开态：图片卡整宽展示 + 「收起」落栈底右下角（两端同套，2026-12-15 作者令）──
+   作者原话（14:00 网页控制台）：「关于这个叠卡，因为我想要图片展开时以最大尺寸
+   展示，所以希望它在叠卡视角时保持不变；但展开时，收起按钮应该放到底部的右下角，
+   这样就不会挡住图片的横向展宽，让每张图片能够以最大的宽度来展示」。
+   16:56 作者加裁（「桌面也改成整宽（推荐）」）：同一套布局手机层与桌面共用——不另造
+   第二套样式，不加 `body.mobile-layer` 作用域；两端的窄屏差异只剩 mobileLayer.css
+   既有的 `body.mobile-layer .ds-media-stack__pill` 行高档（不动）。
+   · 仅展开态 `:has(> .pop-expand-view.show)` 命中 ⇒ 叠卡（收起）视角的位置/外观/
+     交互逐字不变（收起后选择器失配，回到 [展开 N 钮 | 叠卡脸] 既有横排）。
+   · 范围 = 消息卡区 `.pop-group` 内的叠卡（主会话 Pop 交付行 / 用户媒体行 +
+     会话窗同族）；提问卡（`.option-media-stack`）不在 `.pop-group` 内，不受影响。
+   · 展开态：卡区与叠卡容器放到消息内容区整宽（手机 16px 留白 / 桌面 482px 内容区
+     口径各自沿用宿主既有 padding）；展开列占满整宽；每张媒体层 `width:100%`
+     并沿组件已写入的内联 `aspect-ratio` 定高（own-ratio 不裁切）⇒ 图片以可用
+     最大宽度展示，不再给「收起」让出右侧一列。
+   · 「收起」胶囊本体/材质/字档/触达高度一律不新造（沿用 `.ds-media-stack__pill`
+     既有控件 + mobileLayer.css 既有 `body.mobile-layer .ds-media-stack__pill`
+     行高档），只改布局：栈底独立一行、右对齐（`align-self:flex-end`），与图片
+     零重叠；`margin:0` 覆盖两端既有侧列间距（`.row.pop-artifact… > .pill` 的 32px、
+     `.row.pop-artifact.user … > .pill` 的 margin-right 32px、friends 同值镜像）。 */
+.row.pop-artifact:has(.pop-expand-view.show),
+.row.fm-msg:has(.pop-expand-view.show) {
+  width: 100%;
+  max-width: 100%;
+  align-items: stretch;
+}
+/* 选择器带 `> .pop-stack-area > .pop-expand-view.show`（0,4,0）⇒ 稳压
+   `.row.user-media .pop-group { max-width: 80% }`（0,3,0，文件后段）与 friends 同族档。 */
+.pop-group:has(> .pop-stack-area > .pop-expand-view.show) {
+  max-width: 100%;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) {
+  width: 100%;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view {
+  width: 100%;
+  order: 1;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pop-expand-view .media-layer {
+  width: 100% !important;
+  max-width: 100%;
+}
+.pop-group .pop-stack-area:has(> .pop-expand-view.show) > .pill {
+  order: 2;
+  align-self: flex-end;
+  margin: 0;
+}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    attach-bubble-unify (2026-10-20 author ruling 「用户发送附件与气泡设计语言统一

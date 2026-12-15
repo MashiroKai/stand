@@ -25,6 +25,7 @@ import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
 import { renderMarkdownWithMath, shouldFollowBottom, seedMainUnreadOnOpen } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
+import { enhanceChatMarkdownImages } from '../chatMdImages.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
 import {
   renderToolPending, renderAskUser, renderPermissionPrompt,
@@ -263,6 +264,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
         }
         row.appendChild(activeView.stream.currentAiBubble);
         chat.appendChild(row);
+        if (!isStillBusy) void enhanceChatMarkdownImages(activeView.stream.currentAiBubble);
         if (!isStillBusy) {
           activeView.stream.currentAiBubble = null;
           activeView.stream.aiText = '';
