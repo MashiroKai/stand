@@ -4898,8 +4898,7 @@ class WebSocketRoutes(
                           None,
                           None,
                           thinkingOpt,
-                          System.currentTimeMillis(),
-                          isRoot = hc.get[Boolean]("isRoot").toOption
+                          System.currentTimeMillis()
                         )
                       )
                     )

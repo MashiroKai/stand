@@ -1109,7 +1109,7 @@ async function remintLocalTicketSessionOutcome() {
   try {
     const resp = await fetch(mint.url, {
       method: mint.method,
-      credentials: '<redacted>',
+      credentials: 'same-origin',
       headers: mint.headers,
     });
     if (!resp.ok) return 'auth_failed'; // 401/403（token 轮换过）/429（铸票限流）⇒ 既有失败面

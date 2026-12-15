@@ -52,7 +52,9 @@ class BashTrailingTailSpec extends CatsEffectSuite:
 
   // ── pure rewrite decision ────────────────────────────────────────────────
 
-  test("single-pipeline command is stripped + tailN extracted; multi-statement / multi-line / && / || are left verbatim") {
+  test(
+    "single-pipeline command is stripped + tailN extracted; multi-statement / multi-line / && / || are left verbatim"
+  ) {
     assertEquals(BashTool.extractTailTruncation("seq 1 10 | tail -n 5"), ("seq 1 10", Some(5)))
     assertEquals(
       BashTool.extractTailTruncation("echo a; echo b; printf 'x\\ny\\n' | tail -n 1"),
@@ -130,11 +132,10 @@ class BashTrailingTailSpec extends CatsEffectSuite:
     val system = ActorSystem(s"bash-tail-notify-${scala.util.Random.nextInt(100000)}")
     (for
       record <- Ref.of[IO, List[AgentCommand]](Nil)
-      target <- {
+      target <-
         def loop: Behavior[AgentCommand] =
           Behaviors.receiveMessage[AgentCommand](c => record.update(_ :+ c).as(loop))
         system.spawn(loop, s"target-$jobId")
-      }
       _ <- BgTaskOutputStore.open(jobId, None)
       c = ToolContext(projectRoot = tmpDir.toString, sessionId = Some(sid), agentActorRef = Some(target))
       cb <- IO(
