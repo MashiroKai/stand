@@ -1,15 +1,21 @@
 # 设计：Canvas 文档问答改为临时会话
 
+> 通用机制（判据、绑定字段、命名、会话头、历史、上下文规则、生命周期、手机进出）以《绑定临时会话标准》为唯一正文：
+> `design-language/references/frontend/bound-temp-session-spec.md`（契约见 `openspec/changes/bound-temp-session-standard/`）。
+> 本文只保留文档类（`type:"doc"`）的参数、差异、退役与 diff edit 工具规格。
+
 ## 0. 结论先行
 
-文档上的 Ask 按钮改为直接打开该文档的临时会话，问答界面、消息渲染、流式、卡片、工具调用全部复用主聊天。旧 Ask 问答窗口分三期退役；旧历史只读保留。
+文档上的 Ask 按钮改为直接打开该文档的绑定临时会话，问答界面、消息渲染、流式、卡片、工具调用全部复用主聊天。旧 Ask 问答窗口分三期退役；旧历史只留盘上、界面不列。作者五项裁定 2026-12-15 18:51 已闭环，方案通过，折入裁定后开工第一期。
 
 | 承诺 | 方案怎么保住 | 口径 |
 | --- | --- | --- |
 | 文档还在旁边 | 桌面沿用文档与聊天栏并排；点 Ask 只切聊天栏，不动画布 | 口径第 3a 条 |
-| 看得出在问哪份文档 | 会话头显示文件名与选中范围，点一下回到文档对应位置 | 口径第 3b 条 |
-| 按文档找回历史 | 从文档 Ask 入口/会话头文档 chip 打开该文档的问答历史；不进主会话列表 | 口径第 3c 条 |
-| 手机一进一出各一步 | 点 Ask 一步进聊天页；会话头「返回文档」一步回原文档 | 口径第 3d 条 |
+| 看得出在问哪份文档 | 会话头显示文件名与选中范围，点一下回到文档对应位置（标准 §4） | 口径第 3b 条 |
+| 按文档找回历史 | 从文档 Ask 入口/会话头文档 chip 打开该文档的问答历史；不进主会话列表（标准 §5） | 口径第 3c 条 |
+| 手机一进一出各一步 | 点 Ask 一步进聊天页；会话头「返回文档」一步回原文档（标准 §8） | 口径第 3d 条 |
+| 上下文不爆量 | ≤8000 字符整篇；>8000 字符只给标题结构 + 选区附近；其余按需读 | 裁定 1 |
+| 改文档有 diff 审阅 | 专用 diff edit 工具 + Canvas 文档内联 diff 审阅，逐块接受/拒绝；仅绑定文档 temp 可用 | 裁定 2、把关补充 |
 
 ![上下文与引用定位](./figs/context-flow.svg)
 
@@ -47,7 +53,7 @@
 - Ask 工具面（`AskSessions.scala:40-77`）：`AskExclusiveTools` `:40-53` = `message_record_search`、`ask_edit`、`ask_write`、`PdfPage`、`gitviz_graph`、`gitviz_handoff`；`KernelBaseTools` `:56-57` = Read/Glob/Grep/Write/Edit/Bash；`UserFacingOnlyTools` `:60-61` = ChatHistorySearch/SocialRead/SendMessage/Card；`TempSessionAllowedTools` `:64-65` = KernelBase + WebSearch/WebFetch/AskUserQuestion/Pop + UserFacingOnly（imagegen 开启时 `:68-69` 加 GenerateImage）；`AllowedTools` `:73-74` = AskExclusive + (Temp − AskUserQuestion − Pop)。
 - 临时会话运行面：`AgentSessionExecution.scala:4377-4395`（temp 取 `tempSessionAllowedTools` + ledger MCP/engine/builtin）；身份角色 `depth0 temp → "temp"` `:4427`；系统提示 `BotIdentityResolver.buildTempSessionSystemPrompt`（`BotIdentityResolver.scala:40-52`，`isTempSessionMeta` `:26-27`，`TempSessionAgentName="temp"` `:35`）；记忆与 skill 不注入 temp（`ContextRefresher.scala:264`、`:576`；`PromptSections.scala` 条件分支）。
 - 模型与思考槽：`ModelRoles.scala:63-68` 槽表（主会话/Bot → `bot-default`、子智能体 → `subagent`、小模型 → `small-llm`、临时会话 → `temp`）；`slotOfSessionId` `:93-115`（`ask-` → `bot-default` `:109-110`，`temp-` → `temp` `:109`）；`slotChainOf` `:138-148`；temp 思考 `SchemePolicy.tempThinking`（`SchemePolicy.scala:157`）用于 `AgentSessionExecution.scala:748`。
-- 单次问答 token 量级：现 Ask 最坏 38600 字符 ≈ 30k tokens，加人设/输出规则/项目身份/PDF 补章与 18 个工具 schema；新方案常态 1–3k tokens（路径 + 选区窗口），更大内容由模型按需 Read/Grep。
+- 单次问答 token 量级：现 Ask 最坏 38600 字符 ≈ 30k tokens，加人设/输出规则/项目身份/PDF 补章与 18 个工具 schema；新方案短文档整篇（≤8000 字符）或长文档结构 + 选区窗口（约 1–4k tokens），更大内容由模型按需 Read/Grep。
 
 ### 1.5 主会话已有的临时会话机制
 
@@ -85,46 +91,59 @@
 
 规模：Ask 专属前端约 7.7k 行（askDock 2752、askDialog 1268、askEditReview 722、canvasSelectionAsk 681、askTurnState 479、askPanel 108、askFab 115、askSid 44、selectionAsk 1515）+ `ask.css` 1390 行；后端 `core/ask` 合计 3079 行 + `WsAskHandlers.scala` 862 行；配套 51 个前端测试、13 个后端 spec、5 个门禁脚本。
 
-## 2. 十个问题逐条回答
+### 1.8 现有内联差异审阅资产（diff edit 迁移来源）
 
-### Q1 临时会话身份
+| 资产 | 行数 | 现值 |
+| --- | --- | --- |
+| `src/main/scala/nebflow/core/ask/AskEditReviews.scala` | 560 | 审阅记录落盘、基线 rebase / 冲突检查、审阅状态广播与清理 |
+| `src/main/scala/nebflow/core/tools/AskEditTools.scala` | 287 | `ask_edit` / `ask_write` 工具参数校验、路径权限与差异生成 |
+| `src/main/resources/web/js/askEditReview.js` | 722 | 差异行渲染、逐块接受/拒绝、审阅帧交互 |
+| `src/main/scala/nebflow/core/ask/AskPathBoundary.scala` | 137 | 文档路径边界判定（绑定文档路径判据可沿用其逻辑） |
+| `src/main/scala/nebflow/gateway/WsAskHandlers.scala` | 862 | `askEdit*` 帧（约 `:640-783`） |
 
-- 身份：`sessionKind:"temp"` 的普通临时会话；`SessionMeta` 末尾追加文档绑定（追加在末，保持位置构造兼容，`SessionMeta.scala:63-70`），记录规范化路径、设备、文档名、选区/锚点快照、项目。绑定键与字段名实施时定，语义固定。
-- 命名：「问 · 文件名」。它不在 `DefaultTempNames`（`SessionAutoTitleLeg.scala:34`），自动标题不会覆盖；仍可手动重命名。
-- 复用：点 Ask → 该文档有未删除的问答会话就进入，没有就新建；一次点击一步到位。要另起一段用会话头「新开问答」。【口径第 1 条】
-- 活多久：跟随普通临时会话；关画布、切卡、切文档都不结束；手动删除才结束（不自动过期，见开放问题 4）。【口径第 1 条】【口径第 2 条】
+## 2. 设计问答（Q1–Q10）
+
+### Q1 临时会话身份（引用标准 §2–§3）
+
+- 身份：`sessionKind:"temp"` 的普通临时会话；通用绑定字段按标准 §2 固定为 `SessionMeta` 末尾追加的 `boundTarget`（`type:"doc"`、`ref`=规范化绝对路径、`device`、`name`=文档名、`anchor`=选区/锚点快照、`params`、`projectId`）。本方案不另定字段名。
+- 文档类参数写入 `boundTarget.params`：`shortDocMaxChars=8000`、`selectionWindowChars`（默认 1000，上限 2000）。【裁定 1】
+- 命名：「问 · 文件名」，按标准 §3 不落入 `DefaultTempNames`，自动标题不覆盖；仍可手动重命名。
+- 复用：点 Ask → 该文档有未删除的绑定会话就进入，没有就新建；一次点击一步到位。要另起一段用会话头「新开问答」。【口径第 1 条】
+- 活多久：遵循标准 §7；关画布、切卡、切文档都不结束；手动删除才结束。【口径第 1 条】【口径第 2 条】
 - 关画布算不算结束：不算。【口径第 1 条】
 
-### Q2 历史归档
+### Q2 历史归档（引用标准 §5）
 
-- 聚合：按文档规范化路径聚合该文档的所有问答临时会话，按最近活动倒序；条目显示时间、首问摘要、轮次数。
+- 聚合：按文档规范化路径聚合该文档的所有绑定临时会话，按最近活动倒序；条目显示时间、首问摘要、轮次数。
 - 入口：文档 Ask 按钮的次级动作，以及会话头的文档 chip（下拉）；点条目进入对应会话。【口径第 3c 条】
-- 主会话列表：文档问答临时会话默认不出现（主会话列表数据源 `messages.js:1343-1406` 过滤掉带文档绑定的 temp 会话），只能从文档入口进入，符合「不散落在会话列表」。【口径第 3c 条】
-- 过期清理：不自动清理（推荐，见开放问题 4）。删除会话后从历史消失。
-- 旧 Ask 历史：只读保留，不列入新历史（见 Q8）。
+- 主会话列表：文档绑定临时会话默认不出现（主会话列表数据源 `messages.js:1343-1406` 过滤掉带 `boundTarget` 的 temp 会话），只能从文档入口进入。【口径第 3c 条】
+- 过期清理：不自动清理（标准 §7）。删除会话后从历史消失。
+- 旧 Ask 历史：文件只在盘上保留，界面不列（见 Q8、裁定 3）。
 
-### Q3 上下文怎么带
+### Q3 上下文怎么带（引用标准 §6 文档类；裁定 1）
 
-- 首次：首条用户消息带 `<doc_ask>` 围栏：文档路径（设备 + 绝对路径）、文件名、选区/锚点、选区窗口正文（选区前后各约 1000 字，上限 2000 字），并说明「需要更多用 Read/Grep」。不整篇注入。【口径第 1 条】
-- 后续：同一会话内不重复带全文；选区变化时下一条消息附新的 `<selection>` 片段，并更新会话元数据的选区快照。
-- 切换文档：进入另一份文档自己的临时会话，上下文不混。
-- 大文档成本：常态 1–3k tokens（现 Ask 最坏 38.6k 字符 ≈ 30k tokens）；按需 Read/Grep 取更多。
+- **短文档（≤8000 字符）**：首问带文档路径、文件名、选区/锚点与**整篇正文**（`shortDocMaxChars=8000`），说明「需要修改或引用位置请用现有引用约定」。【裁定 1】
+- **长文档（>8000 字符）**：首问只带文档路径、文件名、选区/锚点、**标题结构**（各级标题及行号）与**选区附近片段**（`selectionWindowChars` 默认前后各 1000 字符，上限 2000），并说明「其余内容按需用 Read/Grep 读取」；不整篇注入。【裁定 1】
+- **PDF**：给页数/大纲结构与当前页（或选区页）附近文本，其余页用 `PdfPage` 按需读取。
+- **后续**：同一会话内不重复整篇注入；选区变化时下一条消息附新的 `<selection>` 片段并更新 `boundTarget.anchor`。
+- **切换文档**：进入另一份文档自己的绑定临时会话，上下文不混。
+- **成本**：短文档最多 8000 字符；长文档常态约 1–4k tokens（现 Ask 最坏 38.6k 字符 ≈ 30k tokens）。
 
-### Q4 工具与模型
+### Q4 工具与模型（引用标准 §9；裁定 2 + 把关补充）
 
-- 工具：走临时会话工具面（`AskSessions.scala:64-65`）：Read/Glob/Grep/Bash/Write/Edit、WebSearch/WebFetch/AskUserQuestion/Pop、ChatHistorySearch/SocialRead/SendMessage/Card（图片生成开启时加 GenerateImage）；PDF 文档额外允许 `PdfPage`（仅 PDF，沿用可问面白名单 `:144-177`）。不提供 `ask_edit` / `ask_write`（推荐退役，见开放问题 2）。【口径第 1 条】
+- 工具：走临时会话工具面（`AskSessions.scala:64-65`）：Read/Glob/Grep/Bash/Write/Edit、WebSearch/WebFetch/AskUserQuestion/Pop、ChatHistorySearch/SocialRead/SendMessage/Card（图片生成开启时加 GenerateImage）；PDF 文档额外允许 `PdfPage`（沿用可问面白名单 `:144-177`）。临时会话工具面在绑定文档会话中的**唯一改动**：注入通用 `diff edit` 工具，并对绑定文档关闭普通 `Edit` 与 `Write`（把关补充）。旧 `ask_edit` / `ask_write` 不进入新会话。
 - 模型与思考：temp 模型槽与 temp 思考槽（`ModelRoles.scala:63-68`、`:109`；`SchemePolicy.tempThinking` `:157`）；未配置 temp 槽时回落链与 bot-default 同链，成本档位不高于今天。【口径第 1 条】
 - 与现 Ask 对比：
 
-| 维度 | 现 Ask | 新临时会话 |
+| 维度 | 现 Ask | 新绑定临时会话 |
 | --- | --- | --- |
-| 上下文 | 三路预注入，最坏 38600 字符 | 路径 + 选区窗口，按需 Read/Grep |
-| 工具 | Kernel 基础 + Ask 专属 + AskUserQuestion 被剔除 | temp 完整工具面（含 AskUserQuestion/Pop/WebSearch/WebFetch）+ PDF 时 PdfPage |
+| 上下文 | 三路预注入，最坏 38600 字符 | ≤8000 整篇 / >8000 标题结构 + 选区附近；按需 Read/Grep |
+| 工具 | Kernel 基础 + Ask 专属 + AskUserQuestion 被剔除 | temp 完整工具面 + PDF 时 PdfPage + 文档类 diff edit；绑定文档关闭普通 Edit/Write（把关补充） |
 | 模型/思考 | bot-default 槽 | temp 槽（回落同链） |
-| 专属编辑 | ask_edit/ask_write 内联差异审阅 | 普通 Edit/Write（推荐） |
+| 文档修改 | ask_edit/ask_write + 旧差异审阅面板 | 通用 diff edit 工具 + Canvas 文档内联 diff 审阅（第二期 2a） |
 | 记忆/图谱预注入 | 有（10 分钟冷却重组装） | 无，由工具按需检索 |
 
-### Q5 布局
+### Q5 布局（引用标准 §4、§8）
 
 - 桌面宽窗：沿用文档与聊天栏并排（`split.css:1202`）；点 Ask 只把聊天栏切到临时会话，文档留在画布。会话头显示文件名与选中范围（行/页/字数），点一下回到文档对应位置并高亮。【口径第 3a 条】【口径第 3b 条】
 - 窄窗/浮层：文档为浮层时（`split.css:1218-1254`），进入问答先收起浮层，保证输入框不被遮挡；点会话头文档 chip 再次展开或回到原位置。【口径第 3a 条】
@@ -139,124 +158,172 @@
 
 | 步骤 | 动作 | 用户看到 |
 | --- | --- | --- |
-| 第 1 步（第一期） | 入口改道：Ask 按钮打开临时会话；旧问答面板不再被入口触发（代码暂留） | 点 Ask 出现聊天栏临时会话，不再弹独立问答窗口 |
-| 第 2 步（第二期） | 隐藏旧历史入口与专属外观；记事本拆出保留；手机端走新路径 | 界面只有一套聊天样式；手机一步进、一步回；文档历史可找回 |
-| 第 3 步（第三期） | 删除代码与专门门禁（明细见第 3 节） | 功能路径完全不变，只是不再有两套界面 |
+| 第 1 步（第一期） | 入口改道：Ask 按钮打开绑定临时会话；旧问答面板不再被入口触发（代码暂留）；旧 `ask_edit`/`ask_write` 不进入新会话，**绑定文档修改暂只读**：普通 Edit/Write 对绑定文档关闭，界面/回复提示「文档修改暂不可用，将随第二期 diff edit 上线」 | 点 Ask 出现聊天栏临时会话，不再弹独立问答窗口；可问可答，改文档需等 diff edit 或走主会话 |
+| 第 2 步（第二期 · 2a） | 上线通用 diff edit 工具 + Canvas 文档内联 diff 审阅（逐块接受/拒绝）；仅绑定该文档的临时会话可用；绑定文档修改能力恢复，旧 ask 编辑面板不再开放 | 让模型改文档时，文档页内联出现 diff；逐块点接受或拒绝，像 Cursor |
+| 第 2 步（第二期 · 2b） | 隐藏旧历史入口与专属外观；记事本拆出保留；手机端走新路径；旧 Ask 历史界面不列 | 界面只有一套聊天样式；手机一步进、一步回；文档历史可找回 |
+| 第 3 步（第三期） | 删除旧代码与专门门禁（明细见第 4 节）；`AskEditReviews`/`AskEditTools`/`askEditReview.js` 迁移完成后的旧实现一并删除 | 功能路径完全不变，只是不再有两套界面 |
 
 - 保留：记事本 note（`askNote*` 帧，`WsAskHandlers.scala:783`；`askDock.js` 的 `.note-fab`/`.note-dock` 拆出独立模块）；主会话选区 Ask（`selectionAsk.js`、`askDialog.js`、`askPanel.js`、`askFab.js`、`AskService.scala` 内联 `/ask`）不在退役范围。
-- 【口径第 2 条】
+- 【口径第 2 条】【裁定 2】
 
-### Q8 存量迁移
+### Q8 存量迁移（裁定 3）
 
 - 事实：296 条绑定、203 份会话 json、181 份 `.ui.json`、252 个 ask 子目录，全部独立于主会话索引。
-- 推荐：文件只读保留、不导入新会话、界面不列旧问答；不碰 `D:\stand-data`。理由：导入要重写 203 份转录，且要为旧形态长期保留第二套回放渲染，与「只留一套」相反；文件保留可查、可回滚。
-- 备选：若要在界面查旧问答，第二期可加「旧问答（只读）」分组（需保留旧回放只读面），代价是退役不彻底。
+- 裁定（2026-12-15 18:51）：**文件只在盘上保留，界面不列**。文件只读保留、不导入新会话、界面不提供旧问答入口；不碰 `D:\stand-data`。理由：导入要重写 203 份转录，且要为旧形态长期保留第二套回放渲染，与「只留一套」相反；文件保留可查、可回滚。
 - 【口径第 2 条】
 
-### Q9 与在飞批次衔接
+### Q9 与在飞批次衔接（裁定 4）
 
-- 分支 `fix/ask-history-slow-truncated-20261215` @ `be38bbc20`，基线 `6c0927904`，8 文件 +173/−24；工作树 `.stand/worktrees/ask-history-slow-truncated-20261215`。已令其只收尾交回、不加范围。
+- 分支 `fix/ask-history-slow-truncated-20261215` @ `be38bbc20`，基线 `6c0927904`，8 文件 +173/−24；工作树 `.stand/worktrees/ask-history-slow-truncated-20261215`。
+- 裁定（2026-12-15 18:51）：**整支合入**，Ask 专属两修随旧面板退役一起删；通用两修保留（所有会话受益）。**合入由 caller 登记，本方不动该分支。**
 
-| 改动 | 归属 | 建议 |
+| 改动 | 归属 | 处置 |
 | --- | --- | --- |
-| `AskGatewayServices` 组装冷却修复（`:102-165`） | ask 专属；Ask 退役后是死代码 | 不合 / 丢弃 |
-| `WsAskHandlers` `askOpen` 取末尾 200 条（`:368` 两处） | ask 专属 | 不合 / 丢弃 |
-| `AgentProcessing` 重试前发 `StreamReset` | 通用，所有会话受益（含 temp） | 摘出独立小批合入 |
-| `WebSocketRoutes` interrupted 落半截正文（`flushPartialAndClear`） | 通用，所有会话受益 | 摘出独立小批合入 |
-| `askDock.js` 消费 `streamReset` 清前端残文缓冲 | 挂在 Ask 面板；新方案没有该面板 | 主聊天对应清缓冲单列，不随 ask 面板走 |
+| `AskGatewayServices` 组装冷却修复（`:102-165`） | ask 专属；旧面板退役后是死代码 | 合入后随面板退役一起删 |
+| `WsAskHandlers` `askOpen` 取末尾 200 条（`:368` 两处） | ask 专属 | 合入后随面板退役一起删 |
+| `AgentProcessing` 重试前发 `StreamReset` | 通用，所有会话受益（含 temp） | 保留 |
+| `WebSocketRoutes` interrupted 落半截正文（`flushPartialAndClear`） | 通用，所有会话受益 | 保留 |
+| `askDock.js` 消费 `streamReset` 清前端残文缓冲 | 挂在旧 Ask 面板；新方案没有该面板 | 随旧面板退役删除；主聊天如有对应清缓冲需求单列 |
 
-- 去留建议：按本方案第一期启动退役 → 不合整支，只摘通用两修；若退役延期且分支全绿 → 可整支合入止损。【口径第 4 条】
+### Q10 每条设计决定旁注口径/裁定
 
-### Q10 每条设计决定旁注口径
-
-| 决定 | 口径 |
+| 决定 | 口径/裁定 |
 | --- | --- |
-| D1 点 Ask 打开/进入该文档的临时会话 | 口径第 1 条 |
+| D1 点 Ask 打开/进入该文档的绑定临时会话（标准 §1–§3） | 口径第 1 条 |
 | D2 用主聊天界面，问答窗口退役 | 口径第 2 条 |
 | D3 桌面并排；窄窗浮层收起不遮输入 | 口径第 3a 条 |
-| D4 会话头文件名 + 选区，点击回文档 | 口径第 3b 条 |
-| D5 按文档聚合历史，不散落在会话列表 | 口径第 3c 条 |
-| D6 手机一进一出各一步 | 口径第 3d 条 |
-| D7 路径 + 选区窗口 + 按需 Read，不整篇注入 | 口径第 1 条 |
+| D4 会话头文件名 + 选区，点击回文档（标准 §4） | 口径第 3b 条 |
+| D5 按文档聚合历史，不散落在会话列表（标准 §5） | 口径第 3c 条 |
+| D6 手机一进一出各一步（标准 §8） | 口径第 3d 条 |
+| D7 上下文 ≤8000 整篇 / >8000 标题结构 + 选区附近，其余按需读 | 裁定 1 |
 | D8 工具走 temp 面，模型/思考走 temp 槽 | 口径第 1 条、第 2 条 |
 | D9 引用复用锚点点击回原文 | 口径第 3b 条 |
-| D10 退役分三步：先改道、再隐藏、后删码 | 口径第 2 条 |
-| D11 旧数据只读保留、不导入界面 | 口径第 2 条 |
-| D12 在飞分支只摘通用两修 | 口径第 4 条 |
+| D10 退役分三步：先改道、再上 diff edit/隐藏、后删码 | 口径第 2 条、裁定 2 |
+| D11 旧数据只在盘上保留、界面不列 | 裁定 3 |
+| D12 在飞分支整支合入，Ask 专属两修随退役删、通用两修保留，caller 登记 | 裁定 4 |
+| D13 文档修改只走 diff edit，Canvas 文档内联 diff 审阅逐块接受/拒绝，仅绑定文档 temp 可用 | 裁定 2 |
+| D14 绑定文档的普通 Edit/Write 关闭（防绕过） | 把关补充（作者原话未逐字说） |
+| D15 diff edit 先于第三期删码上线；第一期改道后文档只读并有提示 | 裁定 2 + 把关补充（作者原话未逐字说） |
 
-## 3. 退役清单（文件与大致行数）
+## 3. diff edit 工具规格（裁定 2 + 把关补充）
 
-### 3.1 前端
+> 定位：替代旧 `ask_edit` / `ask_write` 与旧差异面板的**通用**文档编辑工具；只对绑定该文档的临时会话开放。审阅界面挂在 Canvas 文档页内联，不在聊天栏里另开面板。
+
+### 3.1 工具规格
+
+| 项 | 规格 |
+| --- | --- |
+| 名称/注册 | 通用 `diff_edit`（不再带 `ask_` 前缀，不再属于 Ask 专属工具面）；只在绑定文档的临时会话工具面中出现 |
+| 输入 | 必填：目标文档（`device` + 规范化路径，必须等于会话 `boundTarget.ref`/`device`）与修改集合（每项为 `oldText` → `newText` 替换块，可带 `anchor` 定位块/行/标题）；可选：块标签 |
+| 输出 | 差异块列表（块 id、文档范围、删除行、新增行）+ 审阅入口标识（reviewId）与审阅链接/命令；**工具调用本身不直接改盘**，先进入待审阅态 |
+| 写入时机 | 用户在接受/拒绝界面逐块决定后：接受的块合并写回文档并记录审计；拒绝的块丢弃；全部处理完后审阅态关闭 |
+| 审阅界面 | Canvas 文档页内联渲染：文档原文位置覆盖显示删除/新增行（对标准 diff 配色），每个差异块带「接受」「拒绝」按钮；支持全部接受/全部拒绝；待审阅区间只读锁定，文档若被外部修改则 rebase 或提示重新生成 |
+| 权限 | 仅 `sessionKind=="temp"` 且 `boundTarget.type=="doc"` 且对象与该文档匹配的会话可用；主会话、普通 temp 会话、其他文档的绑定会话都**不提供**该工具，调用亦拒绝 |
+| 防绕过（把关补充） | 绑定文档的修改**只走** diff edit：对绑定文档，普通 `Edit` 与 `Write` 在该临时会话中关闭（工具面不注入/执行时按 `boundTarget.ref` 拒绝写）。作者原话未逐字说，此条为 caller 把关意见 |
+| 审计与失败 | 每次接受/拒绝按审阅记录落盘（沿用 `AskEditReviews` 的落盘与状态广播思路）；写入失败回滚该块并保留审阅态 |
+
+### 3.2 旧资产怎么处理：可复用 vs 重写
+
+| 旧资产 | 处置 | 可复用 | 重写/新建 |
+| --- | --- | --- | --- |
+| `AskEditReviews.scala`（560 行） | 迁移为通用审阅记录模块（移出 `core/ask`） | 审阅记录落盘、基线 rebase/冲突检查、审阅状态广播、过期清理 | 权限判据从 ask 绑定表改为 `boundTarget`；审阅对象从 ask 会话改为「文档 + 临时会话」；帧/事件名去 `ask` 前缀；终态与文档写回衔接 |
+| `AskEditTools.scala`（287 行） | 重做为通用 `diff_edit` 工具 | `ask_edit`/`ask_write` 的 Edit/Write 参数校验与差异生成思路、路径权限检查 | 工具名与注册通用化；只注入绑定文档临时会话；普通 Edit/Write 对绑定文档关闭的判定；输出改为差异块 + 审阅入口（不直接写盘） |
+| `askEditReview.js`（722 行） | 重构为 Canvas 文档内联 diff 审阅组件 | 差异行渲染、逐块接受/拒绝的交互状态机、审阅帧收发 | 挂载点从 ask 面板改为 Canvas 文档页内联；按文档/审阅块而非 ask 会话渲染；全部接受/拒绝与锁定/滚动联动；节点样式改文档页样式 |
+| `AskPathBoundary.scala`（137 行） | 复用逻辑后随 `core/ask` 退役迁出 | 路径规范化与边界判定 | 移到文档绑定权限判据（与 `boundTarget.ref` 等值校验） |
+| `WsAskHandlers.scala` `askEdit*` 帧（约 600 行内） | 第三期与旧面板一起删 | 审阅事件的 JSON 形态可作参考 | 新 diff review 事件走通用会话通道，不带 `ask` 前缀 |
+
+### 3.3 分期建议与第一期空窗
+
+- **建议期位：第二期首位（2a）**，先于第二期 2b（历史/手机）也先于第三期删码。理由：工具 + 内联审阅 UI + 权限/防绕过 + 测试的体量明显大于第一期「入口改道」，硬塞进第一期会拖慢第一阶段可用；但它**必须先于旧面板下线（第三期删码）落地**（裁定 2 的收束要求），旧 `ask_edit`/`ask_write` 与旧审阅面板要等 diff edit 全绿后再删。
+- **第一期改道到 diff edit 上线前的空窗处理**：
+  1. 绑定文档临时会话**只读**：普通 `Edit`/`Write` 对绑定文档关闭（把关补充），旧 `ask_edit`/`ask_write` 不带入新会话；
+  2. 会话内与文档入口明确提示「文档修改暂不可用，将随第二期 diff edit 上线」；
+  3. 期间用户需要改文档，走主会话/普通会话修改，或等 2a 上线后回到同一绑定会话修改；
+  4. 不保留旧问答面板作为改文档的后门（避免第二套界面复活）。
+- **与作者原话的关系**：五项裁定与上述方向一致，无冲突；「普通 Edit/Write 对绑定文档关闭」「diff edit 先于删码上线」「第一期空窗提示」是 caller 的把关补充，作者 18:51 原话未逐字说，已在正文与任务清单里标注。
+
+## 4. 退役清单（文件与大致行数）
+
+### 4.1 前端
 
 | 文件 | 行数 | 处置 |
 | --- | --- | --- |
 | `src/main/resources/web/js/askDock.js` | 2752 | ask 面板部分（约 1900 行）退役；记事本 `.note-fab`/`.note-dock`（约 600–800 行）拆出保留 |
 | `src/main/resources/web/js/askTurnState.js` | 479 | 退役（仅 askDock 用） |
 | `src/main/resources/web/js/askSid.js` | 44 | 退役（仅 askDock 用） |
-| `src/main/resources/web/js/askEditReview.js` | 722 | 若 `ask_edit`/`ask_write` 退役则退役（推荐） |
+| `src/main/resources/web/js/askEditReview.js` | 722 | **不整体退役**：重构为 Canvas 文档内联 diff 审阅组件（复用差异行渲染与接受/拒绝交互，重写挂载点与权限语境，见 3.2）；旧文件在第三期删码时删 |
 | `src/main/resources/web/css/ask.css` | 1390 | 其中 canvas ask dock 专属段退役；note 与 selection-dock 段保留 |
-| `src/main/resources/web/js/canvasSelectionAsk.js` | 681 | 保留，改接临时会话 |
+| `src/main/resources/web/js/canvasSelectionAsk.js` | 681 | 保留，改接绑定临时会话 |
 | `src/main/resources/web/js/askDialog.js` | 1268 | 保留（主会话选区 Ask 仍用） |
 | `src/main/resources/web/js/askPanel.js` | 108 | 保留（主会话选区 Ask） |
 | `src/main/resources/web/js/askFab.js` | 115 | 保留（选区入口复用） |
 | `src/main/resources/web/js/selectionAsk.js` | 1515 | 保留（主会话选区 Ask） |
 | `src/main/resources/web/js/ws.js:749-757` | — | 去掉 `ask-` 会话帧的专属拦截面（随 ask 帧退役） |
+| 新增（第二期 2a） | — | Canvas 文档内联 diff 审阅组件（如 `diffReview.js` / 文档查看器内挂载）与新测试 |
 
-### 3.2 后端
+### 4.2 后端
 
 | 文件 | 行数 | 处置 |
 | --- | --- | --- |
 | `src/main/scala/nebflow/gateway/WsAskHandlers.scala` | 862 | askOpen/askQuestion/askReply/askEdit* 等约 600 行退役；`askNote*` 保留 |
 | `src/main/scala/nebflow/core/ask/AskSessions.scala` | 785 | 绑定/会话 id/冷却部分退役；可问面白名单 `:144-177`、工作目录解析 `:88-124`、工具面常量抽取后退役 |
 | `src/main/scala/nebflow/core/ask/AskGatewayServices.scala` | 369 | 退役 |
-| `src/main/scala/nebflow/core/ask/AskContextAssembler.scala` | 364 | 退役（上下文改为路径 + 选区窗口） |
-| `src/main/scala/nebflow/core/ask/AskEditReviews.scala` | 560 | 若 `ask_edit`/`ask_write` 退役则退役 |
-| `src/main/scala/nebflow/core/tools/AskEditTools.scala` | 287 | 同上 |
+| `src/main/scala/nebflow/core/ask/AskContextAssembler.scala` | 364 | 退役（上下文改为标准 §6 文档类规则：≤8000 整篇 / >8000 结构 + 选区附近） |
+| `src/main/scala/nebflow/core/ask/AskEditReviews.scala` | 560 | **不整体退役**：迁移为通用 diff 审阅记录模块（移出 `core/ask`，见 3.2）；旧文件第三期删码时删 |
+| `src/main/scala/nebflow/core/tools/AskEditTools.scala` | 287 | **不整体退役**：重做为通用 `diff_edit` 工具（见 3.2） |
 | `src/main/scala/nebflow/core/ask/AskBashGuard.scala` | 446 | 退役 |
-| `src/main/scala/nebflow/core/ask/AskPathBoundary.scala` | 137 | 退役 |
+| `src/main/scala/nebflow/core/ask/AskPathBoundary.scala` | 137 | 复用逻辑后迁移到 diff edit 权限判据，旧文件随 `core/ask` 退役 |
 | `src/main/scala/nebflow/core/ask/AskWriteAudit.scala` | 124 | 退役 |
 | `src/main/scala/nebflow/core/ask/AskGitVizPrompt.scala` | 19 | 退役评估（gitviz ask 产品面零入口） |
 | `src/main/scala/nebflow/core/ask/AskNotes.scala` | 238 | 保留（记事本） |
 | `src/main/scala/nebflow/core/ask/AskService.scala` | 37 | 保留（主会话选区内联 `/ask`） |
+| 新增（第二期 2a） | — | 通用 `diff_edit` 工具与审阅网关/事件（如 `core/docedit/`），及绑定文档权限与普通 Edit/Write 关闭判定 |
 
-### 3.3 门禁与测试
+### 4.3 门禁与测试
 
 | 类别 | 内容 | 处置 |
 | --- | --- | --- |
 | 专门门禁 | `scripts/check-ask-status.mjs`、`scripts/check-ask-write-scope.mjs`、`scripts/check-ask-time-divider.mjs`、`scripts/check-ask-todo-lifecycle.mjs`（`check-askpanel-facade.mjs` 视选区 Ask 去留） | 随对应代码退役，同步 `scripts/run-checks.mjs` |
-| 前端测试 | `tests/ask-*.spec.mjs`、`tests/canvas-ask-*.spec.mjs`、`tests/askpanel-facade.test.mjs`、`tests/ask-workline.spec.mjs` 等共 51 个（其中面板专属退役，选区/记事本保留） | 分文件判定 |
-| 后端 spec | `src/test/scala/nebflow/core/ask/` 下 13 个 + 网关 ask 相关 spec | 随代码退役；新增临时会话文档绑定 spec |
+| 前端测试 | `tests/ask-*.spec.mjs`、`tests/canvas-ask-*.spec.mjs`、`tests/askpanel-facade.test.mjs`、`tests/ask-workline.spec.mjs` 等共 51 个（其中面板专属退役，选区/记事本保留；差异审阅测试迁移改写成文档内联审阅测试） | 分文件判定 |
+| 后端 spec | `src/test/scala/nebflow/core/ask/` 下 13 个 + 网关 ask 相关 spec（`AskEdit*` 相关用例迁移为 diff edit 权限、防绕过与审阅用例） | 随代码退役或迁移；新增绑定临时会话文档绑定 spec |
 
-## 4. 分期路线
+## 5. 分期路线
 
-![分期路线：先用起来，再好找，最后瘦身](./figs/phases.svg)
+![分期路线：先用起来，再上 diff edit 与好找，最后瘦身](./figs/phases.svg)
 
 | 期 | 交付 | 用户看到 |
 | --- | --- | --- |
-| 第一期 · 能用 | 点 Ask 开/进临时会话；会话元数据文档绑定；并排布局；会话头（文件名 + 选区，点击回文档）；引用点击回原文 | 不再出现问答窗口，聊天栏与文档并排，问答像普通聊天 |
-| 第二期 · 好找 | 按文档聚合历史入口；手机一进一出；旧历史只读入口（若开放问题 3 选择列出） | 历史跟着文档走；手机上一步进、一步回 |
-| 第三期 · 瘦身 | 删除 ask 面板、ask 专属历史加载/样式/发送停止钮、ask 专属后端与门禁；记事本独立 | 功能不变，只剩一套聊天界面 |
+| 第一期 · 能用 | 点 Ask 开/进绑定临时会话（标准 §1–§4）；文档绑定与命名；并排布局；会话头（文件名 + 选区，点击回文档）；引用点击回原文；上下文 ≤8000 整篇 / >8000 标题结构 + 选区附近；绑定文档修改暂只读并有提示 | 不再出现问答窗口，聊天栏与文档并排，问答像普通聊天 |
+| 第二期 · 2a diff edit | 通用 diff edit 工具 + Canvas 文档内联 diff 审阅（逐块接受/拒绝）；仅绑定文档 temp 可用；绑定文档普通 Edit/Write 关闭（把关补充）；**先于第三期删码** | 让模型改文档时有 Cursor 式内联 diff 审阅 |
+| 第二期 · 2b 好找 | 按文档聚合历史入口；手机一进一出；旧历史只留盘上界面不列 | 历史跟着文档走；手机上一步进、一步回 |
+| 第三期 · 瘦身 | 删除旧 ask 面板、旧 ask 专属历史加载/样式/发送停止钮、旧 ask 后端与门禁及迁移完成后的旧 AskEdit 实现；记事本独立 | 功能不变，只剩一套聊天界面 |
 
-每期独立可交付、可回退；第三期删码前先完成人工回归与只读保留检查。
+每期独立可交付、可回退；第三期删码前先完成 diff edit 验收、人工回归与只读保留检查。
 
-## 5. 在飞分支衔接摘要
+## 6. 在飞分支衔接摘要（裁定 4）
 
-分支 `fix/ask-history-slow-truncated-20261215` @ `be38bbc20`（基线 `6c0927904`）的 8 文件 +173/−24 拆成两类：ask 专属两修（组装冷却、`askOpen` 取末尾 200 条）随 Ask 退役成为死代码，不合；通用两修（重试前 `StreamReset`、interrupted 落盘半截正文）对所有会话有益，摘出为独立小批合入。若 Ask 退役延期且分支全绿，可整支合入止损。完整拆分见 Q9。【口径第 4 条】
+分支 `fix/ask-history-slow-truncated-20261215` @ `be38bbc20`（基线 `6c0927904`）的 8 文件 +173/−24 **整支合入**；Ask 专属两修（组装冷却、`askOpen` 取末尾 200 条）随旧 Ask 面板退役一起删；通用两修（重试前 `StreamReset`、interrupted 落盘半截正文）保留，所有会话受益（含 temp）。合入由 caller 登记，本方不动该分支。完整拆分见 Q9。
 
-## 6. 假设与待核实
+## 7. 假设与待核实
 
 - 数据统计取自 `D:\stand-data` 只读实测（2026-12-15），未写入。
 - 手机「返回文档」一步回到原 canvas 页与标签，需要现有手机返回栈保留 canvas 页状态；实施前核实。
 - 窄窗浮层进入问答时自动收起，需核对 `canvas.js` 布局模式（`:1145-1245`）与 `split.css:1218-1254` 的现有状态机。
-- 文档绑定的元数据键名、选区锚点字段名在实施时按 `SessionMeta` 末尾追加规则确定。
-- 本 change 只出设计：`tasks.md` 全部未勾选；`trace.json` 全部用人工复核记录（实现尚未开始）。
+- 绑定元数据字段与文档类参数按标准 §2/§6 固定（`boundTarget`、`shortDocMaxChars=8000`、`selectionWindowChars`）；实施时只按 `SessionMeta` 末尾追加规则编码。
+- diff edit 的工具名、审阅帧名与挂载文件名为建议名，实施时按仓内命名习惯可调整，规格语义不变。
+- 本 change 只出设计：`tasks.md` 全部未勾选；`trace.json` 全部用人工复核记录（实现尚未开始）。作者 2026-12-15 18:51 已通过方案并令开工第一期。
 
-## 7. 需要作者裁的开放问题（每条带推荐）
+## 8. 作者裁定（5 条，已闭环）与把关补充
 
-| # | 问题 | 选项 | 推荐与理由 |
+| # | 问题 | 作者裁定（2026-12-15 18:51） | 落点 |
 | --- | --- | --- | --- |
-| 1 | 上下文给法 | A 路径 + 选区窗口 + 按需 Read；B 沿用整篇注入（32000 字符）；C 路径 + 选区窗口 + 自动检索片段 | **推荐 A**：常态 1–3k tokens（B 最坏约 30k tokens），大文档不截断；C 多一层索引与注入维护 |
-| 2 | 是否保留 `ask_edit` / `ask_write` 与内联差异审阅 | A 退役；B 保留 | **推荐 A**：编辑走普通 Edit/Write；退役可少维护 `AskEditReviews.scala` 560 行、`AskEditTools.scala` 287 行、`askEditReview.js` 722 行；B 需把审阅界面迁进主聊天 |
-| 3 | 旧 Ask 历史是否在界面可查 | A 文件只读保留、界面不列；B 文档历史里增加「旧问答（只读）」分组 | **推荐 A**：只留一套界面；B 要长期保留旧回放只读面，退役不彻底 |
-| 4 | 文档问答临时会话是否自动过期 | A 不自动过期、手动删除；B 30 天无活动自动清理 | **推荐 A**：普通临时会话现无 TTL，文档问答需要可回访；B 引入新的清理任务与误删风险 |
-| 5 | 在飞分支 `fix/ask-history-slow-truncated-20261215` 去留 | A 只摘通用两修为独立小批合入、放弃 ask 专属两修；B 整支合入止损 | **推荐 A**：Ask 退役后 ask 专属两修是死代码；仅当 Ask 退役延期且分支全绿时选 B |
+| 1 | 上下文给法 | 短文档（≤8000 字）整篇，长文档给标题结构与选区附近，其余按需读 | Q3、标准 §6、`CATS-REQ-003` |
+| 2 | diff edit 与内联差异审阅 | 保留，做成专门的 diff edit 工具；编辑完 Canvas 文档可见 diff 审阅（对标 Cursor）；只对文档 temp 开放 | 第 3 节、Q4、Q7、`CATS-REQ-008` |
+| 3 | 旧 Ask 历史界面 | 只在盘上保留，界面不列 | Q8、`CATS-SCN-015` |
+| 4 | 在飞分支 | 整支合入，随面板退役一起删（caller 登记） | Q9、第 6 节 |
+| 5 | 方案通过后第一期排期 | 通过，折入裁定后开工第一期 | `tasks.md` 第一期、第 5 节 |
+
+**把关补充（作者原话未逐字说，与作者原话无冲突）**：
+1. 绑定文档的修改只走 diff edit，普通 Edit 与 Write 对该文档关闭；
+2. diff edit 工具必须先于旧面板下线（第三期删码）落地（建议期位：第二期首位 2a）；
+3. 第一期改道到 diff edit 上线前，绑定文档问答只读并在界面/回复给出明确提示。

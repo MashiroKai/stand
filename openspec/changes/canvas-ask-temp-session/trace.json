@@ -242,8 +242,82 @@
       "tests": [],
       "manual": {
         "reason": "存量保留是数据面要求，需在实现后核对数据目录文件数量与可读性。",
-        "steps": "记录改造前 <dataRoot>/sessions 下 ask-*.json 与 ask-*.ui.json 数量及 <dataRoot>/ask/index.json 内容；完成上线后再次读取核对。",
-        "expected": "旧 Ask 会话文件与 index.json 原样存在且可读；未把旧 Ask 会话导入为新的文档临时会话。"
+        "steps": "记录改造前 <dataRoot>/sessions 下 ask-*.json 与 ask-*.ui.json 数量及 <dataRoot>/ask/index.json 内容；完成上线后再次读取核对，并打开文档 Ask 入口及历史界面查找旧问答入口。",
+        "expected": "旧 Ask 会话文件与 index.json 原样存在且可读；未把旧 Ask 会话导入为新的文档绑定临时会话；新旧界面均不列出旧 Ask 历史入口或分组。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-008",
+      "scenario": "CATS-SCN-016",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "design-language/references/frontend/bound-temp-session-spec.md",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala",
+        "src/main/scala/nebflow/core/ask/AskPathBoundary.scala",
+        "src/main/scala/nebflow/shared/SessionMeta.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "diff edit 工具权限按绑定文档的临时会话判定，本 change 只出设计，需在实现后逐个会话形态核验工具面与拒绝行为。",
+        "steps": "分别创建主会话、无绑定临时会话、绑定文档 A 的临时会话、绑定文档 B 的临时会话；检查各自工具面；在绑定文档 A 的会话请求修改文档 B，在无绑定临时会话请求修改文档 A，观察是否被拒绝。",
+        "expected": "仅绑定文档 A 的会话在请求修改文档 A 时提供并可调用 diff edit；主会话、无绑定临时会话与跨文档请求均不提供或调用被拒绝。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-008",
+      "scenario": "CATS-SCN-017",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/resources/web/js/askEditReview.js",
+        "src/main/resources/web/js/viewers/markdown.js",
+        "src/main/scala/nebflow/core/ask/AskEditReviews.scala",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/gateway/WsAskHandlers.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "内联差异审阅与逐块接受拒绝是文档页界面行为，需在实现后操作文档页审阅 UI 并核对文件实际写入结果。",
+        "steps": "在绑定文档的临时会话中让模型用 diff edit 对同一文档提出两处修改；观察文档页是否内联显示差异块且文件尚未改动；接受第一块、拒绝第二块；核对文档内容与审阅记录。",
+        "expected": "文档页内联显示删除/新增差异块与逐块接受拒绝入口；工具调用未直接写盘；接受块写入且内容正确，拒绝块保留原文未写入。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-008",
+      "scenario": "CATS-SCN-018",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala",
+        "src/main/scala/nebflow/core/ask/AskPathBoundary.scala",
+        "src/main/scala/nebflow/core/ask/AskSessions.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "防绕过要求绑定文档的普通 Edit/Write 关闭，需在实现后于绑定临时会话中实际尝试写入并检查拒绝结果。",
+        "steps": "在绑定文档的临时会话中要求模型用普通 Edit 或 Write 修改绑定文档路径；观察工具面与调用结果；再要求模型用 diff edit 修改同一文档并检查是否走审阅流程。",
+        "expected": "绑定文档的普通 Edit/Write 不可用或调用被拒绝，文档未被改写；只有经 diff edit 的审阅接受流程才能写入该绑定文档。"
+      }
+    },
+    {
+      "requirement": "CATS-REQ-009",
+      "scenario": "CATS-SCN-019",
+      "implementation": [
+        "openspec/changes/canvas-ask-temp-session/design.md",
+        "openspec/changes/canvas-ask-temp-session/tasks.md",
+        "openspec/changes/canvas-ask-temp-session/specs/canvas-doc-ask/spec.md",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/resources/web/js/askDock.js",
+        "src/main/scala/nebflow/core/tools/AskEditTools.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "第一期改道到 diff edit 上线前的只读空窗与提示文案属于阶段性界面行为，需在第一期实现后实际对话核验。",
+        "steps": "第一期改造完成后在文档绑定临时会话中要求修改绑定文档；观察回复或界面提示；尝试让会话用普通 Edit/Write 修改绑定文档；再在主会话中修改同一文档。",
+        "expected": "绑定文档未被改写，普通 Edit/Write 对该文档不可用；界面或回复明确提示文档修改暂不可用并将随第二期 diff edit 上线；主会话或其他普通会话仍可修改该文档。"
       }
     }
   ]
