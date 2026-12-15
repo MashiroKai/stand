@@ -485,18 +485,39 @@ html[data-theme="dark"] #perception-panel {
 .pdraft-receipt.bad { color: var(--st-mail-danger-icon); }
 
 /* ═══════════════ ④ Canvas 邮件编辑器（草稿专用内容组件）═══════════════ */
-/* 画布壳（#canvas-panel）由平台提供；本段只负责其内的邮件内容面。 */
-.mailcompose { max-width: 640px; margin: 0 auto; padding: 0 30px 30px; display: flex; flex-direction: column; }
-.mailcompose .crow { display: flex; gap: var(--ds-space-3); align-items: flex-start; padding: var(--ds-space-2) var(--ds-space-half); border-bottom: 1px solid var(--st-etched-border); }
-.mailcompose .crow:first-child { padding-top: var(--ds-space-half); }
-.mailcompose .clabel { flex-shrink: 0; width: 48px; font-size: var(--ds-fs-hint); color: var(--st-text-muted); padding-top: var(--ds-space-1h); }
+/* 画布壳（#canvas-panel）由平台提供；本段只负责其内的邮件内容面。
+   面板设计标准（panel-spec，P-A 页化面板 = 画布页签 pane）：
+   · §5 宽度：不用居中窄栏——撑满所在表面（旧 `max-width:640px; margin:0 auto` 退役）；
+   · §6 滚动/吸顶：滚动体 = .mailcompose，头带让位 = `--ds-panel-head-clear`
+     （内容从头带下真穿过，pane 自身不滚 ⇒ 视角悬浮按钮不随内容滚走）；
+   · §2 间距：左右内距 `--ds-panel-pad-x`（16）· 分组间距 `--ds-panel-group-gap`（16）
+     · 字段行节奏 `--ds-panel-row-h`（48）；单层供距（行不再各自加横内距）；
+   · §4 分隔线：默认无分隔线（留白分隔，旧 `border-bottom: --st-etched-border` 退役）；
+   · §3.1 危险项配色：红单源 `--ds-panel-danger-fg`（裸 rgba 字面量退役）。 */
+.perception-draft-pane { display: flex; flex-direction: column; min-height: 0; }
+.mailcompose {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+  padding: var(--ds-panel-head-clear) var(--ds-panel-pad-x)
+    calc(var(--fab-size, var(--cv-size-circle, 40px)) + var(--ds-panel-group-gap) + var(--ds-space-3));
+  scrollbar-color: var(--color-frame-border) transparent;
+}
+/* 手机档顶让位换尺：canvas 内容安全区在手机层是 `--mf-strip-h`（= --mchrome-clear
+   72，mobileLayer.css `.mf-canvas-page` 单源）——桌面档 `--ds-panel-head-clear` 56
+   在手机层不换尺（mobileLayer 只覆写 --cv-safe-top），直用会让首行落到顶钮簇/胶囊
+   下（实测首 chip 被切 ~20px）。底净空照旧交 `--mobile-scroll-end`（已含浮钮层）。 */
+body.mobile-layer .mailcompose {
+  padding-top: var(--mf-strip-h, var(--mchrome-clear, var(--ds-panel-head-clear)));
+  padding-bottom: var(--mobile-scroll-end, var(--ds-panel-group-gap));
+}
+.mailcompose .crow { display: flex; gap: var(--ds-space-3); align-items: center; min-height: var(--ds-panel-row-h); padding: 0; }
+.mailcompose .clabel { flex-shrink: 0; width: 48px; font-size: var(--ds-fs-hint); color: var(--st-text-muted); }
 .mailcompose .cval { flex: 1; min-width: 0; }
 .to-line { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); align-items: center; }
 .to-chip {
   display: inline-flex; align-items: center; gap: var(--ds-space-1); font-size: var(--ds-fs-hint); padding: 3.5px var(--ds-space-1h) 3.5px var(--ds-space-inline-x);
-  border-radius: var(--ds-radius-input); background: var(--st-etched-bg); border: 1px solid var(--st-etched-border);
+  border-radius: var(--ds-radius-chip); background: var(--st-etched-bg); border: 1px solid var(--st-etched-border);
 }
-.to-chip.bad { border-color: rgba(214, 69, 69, .45); color: var(--st-mail-danger-icon); }
+.to-chip.bad { border-color: var(--ds-panel-danger-fg); color: var(--ds-panel-danger-fg); }
 .to-chip .x {
   width: 15px; height: 15px; border-radius: var(--ds-radius-chip); border: none; background: transparent; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; color: var(--st-text-dim); padding: 0;
@@ -537,9 +558,10 @@ html[data-theme="dark"] #perception-panel {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-thin); width: 1px; height: 14px; background: var(--st-etched-border); margin: 0 var(--ds-space-1); }
 
-/* 正文（contenteditable，官网档正文排版 13.5px/1.8） */
+/* 正文（contenteditable，官网档正文排版 13.5px/1.8）——焦点环由键盘层基线
+   （css/keyboard.css 的 :focus-visible 单源）给，不再裸写 outline:none（§3.1）。 */
 .mail-body-edit {
-  padding: 14px var(--ds-space-half) var(--ds-space-1h); min-height: 230px; outline: none; font-size: var(--ds-fs-row); line-height: 1.8;
+  padding: var(--ds-space-3) 0 var(--ds-space-2); min-height: 230px; font-size: var(--ds-fs-row); line-height: 1.8;
   color: var(--st-text); word-break: break-word;
 }
 .mail-body-edit:empty::before { content: attr(data-placeholder); color: var(--st-text-dim); }
@@ -553,7 +575,7 @@ html[data-theme="dark"] #perception-panel {
 
 /* 引用上下文（回复时只读引用块；在工具栏与正文之间） */
 .mail-quote {
-  margin: var(--ds-space-stack-gap) var(--ds-space-half) 0; padding: var(--ds-space-2) var(--ds-space-3); border-radius: var(--ds-radius-button);
+  margin: var(--ds-panel-group-gap) 0 0; padding: var(--ds-space-2) var(--ds-space-3); border-radius: var(--ds-radius-button);
   background: var(--st-etched-bg); border: 1px solid var(--st-etched-border);
   font-size: var(--ds-fs-hint); line-height: 1.65; color: var(--st-text-muted);
 }
@@ -561,16 +583,16 @@ html[data-theme="dark"] #perception-panel {
 .mail-quote .pq-body { max-height: 88px; overflow-y: auto; }
 
 /* 附件行（本批只读展示 + ×移除 + 新增） */
-.att-row { display: flex; flex-wrap: wrap; gap: var(--ds-space-1h); padding: var(--ds-space-1) var(--ds-space-half) 0; }
+.att-row { display: flex; flex-wrap: wrap; gap: var(--ds-space-1h); padding: var(--ds-panel-group-gap) 0 0; }
 .att-chip {
-  display: inline-flex; align-items: center; gap: var(--ds-space-1h); padding: var(--ds-space-1h) var(--ds-space-2) var(--ds-space-1h) var(--ds-space-inline-x); border-radius: var(--ds-radius-button);
+  display: inline-flex; align-items: center; gap: var(--ds-space-1h); padding: var(--ds-space-1h) var(--ds-space-2) var(--ds-space-1h) var(--ds-space-inline-x); border-radius: var(--ds-radius-chip);
   background: var(--st-etched-bg); border: 1px solid var(--st-etched-border); font-size: var(--ds-fs-hint);
 }
 .att-chip svg { width: 13px; height: 13px; stroke: rgb(var(--st-sapphire)); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .att-chip .sz { font-size: var(--ds-fs-meta); color: var(--st-text-dim); }
 /* 路径不存在（r2 §7.3）：chip 标红（载体上色——红只上描边/图标/底纹），发送腿同步禁用 */
-.att-chip.missing { border-color: var(--st-error); background: color-mix(in srgb, var(--st-error) 8%, transparent); }
-.att-chip.missing svg, .att-chip.missing .nm { color: var(--st-error); stroke: var(--st-error); }
+.att-chip.missing { border-color: var(--ds-panel-danger-fg); background: color-mix(in srgb, var(--ds-panel-danger-fg) 8%, transparent); }
+.att-chip.missing svg, .att-chip.missing .nm { color: var(--ds-panel-danger-fg); stroke: var(--ds-panel-danger-fg); }
 .att-chip .x {
   width: 16px; height: 16px; border-radius: var(--ds-radius-chip); border: none; background: transparent; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; color: var(--st-text-dim); padding: 0;
@@ -591,10 +613,10 @@ html[data-theme="dark"] #perception-panel {
 
 /* 画布内发送状态（409 stale / 失败人话） */
 .mail-send-note {
-  display: none; align-items: center; gap: var(--ds-space-1h); font-size: var(--ds-fs-btn); margin: var(--ds-space-stack-gap) var(--ds-space-half) 0;
+  display: none; align-items: center; gap: var(--ds-space-1h); font-size: var(--ds-fs-btn); margin: var(--ds-space-2) 0 0;
   border-radius: var(--ds-radius-input); padding: var(--ds-space-1h) var(--ds-space-inline-x);
 }
 .mail-send-note.show { display: flex; }
-.mail-send-note.err { background: rgba(214, 69, 69, .07); border: 1px solid rgba(214, 69, 69, .3); color: var(--st-text); }
+.mail-send-note.err { background: color-mix(in srgb, var(--ds-panel-danger-fg) 7%, transparent); border: 1px solid color-mix(in srgb, var(--ds-panel-danger-fg) 30%, transparent); color: var(--st-text); }
 .mail-send-note.warn { background: rgb(var(--st-amber) / .08); border: 1px solid rgb(var(--st-amber) / .28); color: var(--st-text); }
 .mail-send-note.ok { background: rgb(76, 175, 80, .08); border: 1px solid rgba(76, 175, 80, .28); color: var(--st-text); }

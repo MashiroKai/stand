@@ -30,6 +30,8 @@ import { createTagInput, getTagInput } from './components/tagInput.js';
 // （`/api/uploads/single` 或分块），不新造第二条上传通道。该模块是纯叶子
 // （只取 deviceScope），静态边无环。
 import { uploadAttachmentBinary } from './input/uploader.js';
+// 面板设计标准（panel-spec §3.2）：视角悬浮按钮 + 同角自动胶囊（跨端单源挂载器）。
+import { mountCornerFabs } from './components/viewportFabs.js';
 
 // ── api ─────────────────────────────────────────────────────────────────
 
@@ -1014,19 +1016,46 @@ export async function openMailEditor(draftId, opts = {}) {
   const pane = entry.paneEl;
   pane.innerHTML = '';
   pane.classList.add('perception-draft-pane');
-  pane.style.cssText += 'overflow-y:auto;position:relative;';
+  // 滚动体 = .mailcompose（CSS 里 flex:1 + overflow-y:auto）——pane 自己不滚，
+  // 视角悬浮按钮才不会随内容滚走（panel-spec §6 头带让位 = .mailcompose 的 padding-top）。
 
-  const tools = document.createElement('div');
-  tools.className = 'canvas-tools';
-  tools.style.cssText = 'position:absolute;top:10px;right:14px;z-index:30;display:flex;align-items:center;gap:var(--ds-space-1h);padding:var(--ds-space-1) var(--ds-space-1h) var(--ds-space-1) var(--ds-space-inline-x);border-radius:var(--ds-radius-pill);background:var(--st-control-bg);border:1px solid var(--st-control-border);box-shadow:inset 0 1px 0 var(--st-control-highlight),inset 0 -1px 0 var(--st-control-underedge),0 1px 3px var(--st-control-glow),0 2px 8px var(--st-control-shadow)';
-  tools.innerHTML = `
-    <button class="pp-btn" data-t="abandon">${esc(t('perception.abandon'))}</button>
-    <button class="pp-btn primary" data-t="send">${esc(t('perception.send'))}</button>`;
-  pane.appendChild(tools);
+  // 面板设计标准（panel-spec §3.2）：面板内功能动作一律**视角悬浮按钮**，经跨端
+  // 单源挂载器上角位；同角 ≥2 枚自动合成无缝胶囊（.stand-fab-group.is-pill），
+  // 胶囊材质/几何/防遮挡全由 glass.css 单点供给。成员 = 纯图标 + title/aria-label
+  // （action-pill-group §1.2）。手写的旧胶囊条（.canvas-tools 及其内联阴影/边框/
+  // 圆角字面量）退役：那是同一形态的第二套实现。
+  // 角位取 br：画布面板自己的右上角已有 `#canvas-tr-pill`（项目筛选 + 叠卡切换，
+  // z 250，fixed 钉面板顶右）——同角再挂一组必然被它压住（panel-spec §3.2.3
+  // 三端防遮挡）。右下角是这类无文档 pane 的实测空角；滚动体底部已按
+  // 「FAB 径 + 分组缝」留净空，内容不会被胶囊盖住。
+  mountCornerFabs(pane, {
+    br: [
+      {
+        id: 'mail-abandon-fab',
+        icon: 'trash-2',
+        label: t('perception.abandon'),
+        dataset: { t: 'abandon' },
+        // 回调必须走 item.onClick：底角组在视口翻转（≤768px）时由渲染器
+        // 整组重建，挂载后 addEventListener 的监听会在重建里丢掉。
+        onClick: () => { void abandonNow(); },
+      },
+      {
+        id: 'mail-send-fab',
+        icon: 'send',
+        label: t('perception.send'),
+        className: 'ui-pill-btn-primary',
+        dataset: { t: 'send' },
+        onClick: () => { void sendNow(); },
+      },
+    ],
+  });
+  const fabBtn = (sel) => {
+    const el = pane.querySelector(sel);
+    return el instanceof HTMLButtonElement ? el : null;
+  };
 
   const wrap = document.createElement('div');
   wrap.className = 'mailcompose';
-  wrap.style.paddingTop = '56px';
   pane.appendChild(wrap);
 
   // ── 收件人 chips ──
@@ -1165,7 +1194,7 @@ export async function openMailEditor(draftId, opts = {}) {
     attRow.appendChild(attAdd);
     // 路径不存在 → 发送禁用并标红（r2 §7.3）；**逐路径指名**在提示行里看得见
     // （只禁按钮不说话 = 用户不知道为什么点不动）；全移除后自动解禁。
-    const sendNode = tools.querySelector('[data-t="send"]');
+    const sendNode = fabBtn('[data-t="send"]');
     if (sendNode instanceof HTMLButtonElement) sendNode.disabled = hasMissingAtt();
     const missing = missingAtts();
     if (missing.length) {
@@ -1274,13 +1303,8 @@ export async function openMailEditor(draftId, opts = {}) {
     if (opts.onEdited) opts.onEdited();
   }
 
-  // ── 发送 / 放弃 ──
-  const toolBtn = (sel) => {
-    const el = tools.querySelector(sel);
-    return el instanceof HTMLButtonElement ? el : null;
-  };
-  const sendToolBtn = toolBtn('[data-t="send"]');
-  sendToolBtn?.addEventListener('click', async () => {
+  // ── 发送 / 放弃（视角悬浮按钮：data-t 选择器与旧工具条同形，交互口径不变）──
+  async function sendNow() {
     const missing = missingAtts();
     if (missing.length) {
       setNote('err', t('perception.attMissingPaths', { list: missing.map(baseName).join('、') }));
@@ -1295,22 +1319,24 @@ export async function openMailEditor(draftId, opts = {}) {
       toAddrs,
     );
     if (badMsg) { setNote('err', badMsg); return; }
-    sendToolBtn.disabled = true;
+    const sendToolBtn = fabBtn('[data-t="send"]');
+    if (sendToolBtn) sendToolBtn.disabled = true;
     if (saveTimer) { clearTimeout(saveTimer); await saveDraftContent(); }
     const r = await api('POST', '/api/perception/mail/send', { draftId, snapshot: false });
-    sendToolBtn.disabled = hasMissingAtt(); // 失败可重试；缺失态仍禁发
+    const doneBtn = fabBtn('[data-t="send"]');
+    if (doneBtn) doneBtn.disabled = hasMissingAtt(); // 失败可重试；缺失态仍禁发
     if (r.ok) {
       setNote('ok', t('perception.receiptSent'));
       if (opts.onSent) opts.onSent(r.data);
     } else {
       setNote(r.status === 409 ? 'warn' : 'err', authErrMsg(r, t('perception.sendFailed')));
     }
-  });
-  tools.querySelector('[data-t="abandon"]').addEventListener('click', async () => {
+  }
+  async function abandonNow() {
     await api('POST', `/api/perception/mail/drafts/${encodeURIComponent(draftId)}/abandon`, {});
     setNote('warn', t('perception.abandoned'));
     if (opts.onAbandoned) opts.onAbandoned();
-  });
+  }
 
   /** 收件人行里**还没回车成 chip** 的输入值（发送前闸也要看得见它）。 */
   function pendingAddr(kind) {
