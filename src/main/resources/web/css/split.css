@@ -374,6 +374,35 @@
   color: var(--color-text-muted);
   background: var(--color-bg);
 }
+/* bot / temp 现场可视批（2026-12-15 · D2）：会话头部现场入口 + 轻量目标列表 */
+.session-live-watch-btn {
+  margin-inline: 2px;
+}
+.session-live-watch-btn.has-live-target {
+  color: var(--color-primary);
+}
+/* 浮层材质 / 固定定位 / 圆角 / 滚动单源在 .stand-select-menu（standSelect.css + glass.css） */
+.session-live-watch-menu {
+  gap: 4px;
+  padding: 8px;
+}
+.session-live-watch-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  padding: 0 2px;
+}
+.session-live-watch-row {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.session-live-watch-row .live-session-title,
+.session-live-watch-row .live-session-sub {
+  display: block;
+}
 .takeover-viewport { display:flex; flex-direction:column; overflow:auto; min-height:0; flex:1; padding-inline:var(--ds-space-3); padding-bottom:max(calc(var(--fab-size, 40px) + var(--ds-space-4) * 2), var(--canvas-bottom-clearance, 0px)); scroll-padding-bottom:var(--canvas-bottom-clearance, 0px); background:var(--color-bg); border-radius:var(--ds-radius-chip); box-sizing:border-box; }
 #canvas-content .cu-watch-root > .takeover-viewport.canvas-viewer-safe-top { padding-top:0; scroll-padding-top:0; }
 .takeover-stage { position:relative; width:max-content; max-width:100%; margin:auto; }

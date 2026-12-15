@@ -3,6 +3,8 @@ import { sendWs, onMessage } from '../ws.js';
 import { escapeHtml, createIconsIn } from '../utils.js';
 import { nfIconHtml } from '../iconButtons.js';
 import { cuWatchTabKey } from '../viewers/cuWatch.js';
+import state from '../state.js';
+import { t } from '../i18n.js';
 
 let initialized = false;
 let sheetEl = null;
@@ -14,6 +16,53 @@ let lastCapabilities = {
 let lastWindows = [];
 let cuListError = '';
 let pendingCuSelectTitle = '';
+// bot / temp 现场可视批（2026-12-15 · D2）：cuWatchTicketResult 单点消费的开签参数
+// （标题 + 是否后台开签不抢焦点；会话头部现场入口传 background=true）。
+let pendingCuOpen = { title: '', background: false };
+
+/** 会话种类读取（state.sessions 的 sessionKind；缺失时回退 #main 数据集）。 */
+export function sessionKindOf(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return '';
+  const hit = (state.sessions || []).find((s) => s && s.id === sid);
+  if (hit && hit.sessionKind) return String(hit.sessionKind);
+  if (state.activeSessionId === sid) {
+    const kind = document.getElementById('main')?.dataset?.sessionKind || '';
+    if (kind) return kind;
+  }
+  return '';
+}
+
+/** liveSessions 行展示名：后端 agentName（delegate 名 / bot 名）优先；temp 会话走 locale 标签。 */
+export function liveAgentDisplayName(item) {
+  const name = String(item?.agentName || '').trim();
+  if (name) return name;
+  if (sessionKindOf(item?.taskSessionId) === 'temp') return t('liveSessions.tempSessionName');
+  return String(item?.taskSessionId || '');
+}
+
+/**
+ * bot / temp 现场可视批（D2）：CU 观察票索票单点（全局面板与会话头部现场入口共用）。
+ * cuWatchTicketResult 由本模块单点消费，按 `background` 决定开签是否抢焦点。
+ */
+export function requestCuWatchTicket(meta) {
+  pendingCuOpen = {
+    title: String(meta?.title || '').trim(),
+    background: !!meta?.background,
+  };
+  sendWs({
+    type: 'cuWatchTicket',
+    taskSessionId: meta.taskSessionId,
+    deviceId: meta.deviceId || 'local',
+    targetKey: meta.targetKey,
+    generation: meta.generation,
+  });
+}
+
+/** 只读观察行标题（供会话入口复用，避免面板/入口出现裸 targetKey）。 */
+export function cuRowTitle(item) {
+  return String(item?.title || item?.targetKey || '').trim();
+}
 
 function ensureSheet() {
   if (sheetEl && document.body.contains(sheetEl)) return sheetEl;
@@ -74,12 +123,13 @@ function ensureSheet() {
         const tabId = parts.slice(1).join(':') || '';
         sendWs({ type: 'browserWatchTicket', agentSessionId: item.taskSessionId, session: bSession, tabId });
       } else if (item.kind === 'cu') {
-        sendWs({
-          type: 'cuWatchTicket',
+        requestCuWatchTicket({
           taskSessionId: item.taskSessionId,
           deviceId: item.deviceId || 'local',
           targetKey: item.targetKey,
           generation: item.generation,
+          title: cuRowTitle(item),
+          background: false,
         });
       }
       return;
@@ -119,7 +169,7 @@ function renderSheet() {
         .map((s, idx) => {
           const kindBadge = s.kind === 'cu' ? 'CU' : 'BU';
           const title = escapeHtml(s.title || s.targetKey || '未命名目标');
-          const sub = escapeHtml([s.agentName || s.taskSessionId, s.connection, s.controller].filter(Boolean).join(' · '));
+          const sub = escapeHtml([liveAgentDisplayName(s), s.connection, s.controller].filter(Boolean).join(' · '));
           const watchBtn = s.canObserve
             ? '<button type="button" class="nf-ic-btn nf-ic-key bg-watch-btn live-session-watch-btn" data-nf-ic="monitor" data-live-observe-idx="'
               + idx
@@ -241,16 +291,19 @@ export function initLiveSessions() {
     }
     const s = msg.summary;
     pendingCuSelectTitle = s.title || pendingCuSelectTitle;
-    sendWs({
-      type: 'cuWatchTicket',
+    requestCuWatchTicket({
       taskSessionId: s.taskSessionId,
       deviceId: s.deviceId || 'local',
       targetKey: s.targetKey,
       generation: s.generation,
+      title: pendingCuSelectTitle,
+      background: false,
     });
   });
 
   onMessage('cuWatchTicketResult', msg => {
+    const pending = pendingCuOpen;
+    pendingCuOpen = { title: '', background: false };
     if (msg.error || !msg.ticket) {
       cuListError = msg.error || msg.errorCode || '获取 CU 观察票失败';
       renderSheet();
@@ -258,8 +311,8 @@ export function initLiveSessions() {
     }
     closeLiveSessionsPanel();
     const tabId = cuWatchTabKey(msg.taskSessionId, msg.deviceId, msg.targetKey, msg.generation);
-    import('../canvas.js').then(({ openWorkspaceItem }) => {
-      openWorkspaceItem({
+    import('../canvas.js').then(({ openWorkspaceItem, markTabUnread }) => {
+      return openWorkspaceItem({
         id: tabId,
         itemType: 'cu-watch',
         ticket: msg.ticket,
@@ -268,8 +321,11 @@ export function initLiveSessions() {
         targetKey: msg.targetKey,
         generation: msg.generation,
         stableId: msg.stableId,
-        title: pendingCuSelectTitle || msg.targetKey || 'CU 窗口只读观察',
+        title: pending.title || msg.targetKey || 'CU 窗口只读观察',
+        background: pending.background,
+      }).then(() => {
+        if (pending.background) markTabUnread?.(tabId);
       });
-    });
+    }).catch(() => {});
   });
 }
