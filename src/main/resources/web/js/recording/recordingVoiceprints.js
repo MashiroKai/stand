@@ -1,7 +1,9 @@
 // recordingVoiceprints.js — 录音面板批 2b：声纹管理窗（列出 / 改名 / 删除 / 登记）。
 //
-// 形态 = 桌面玻璃覆盖层（.ds-overlay + .nf-glass，与设置/社交弹窗同族），手机层
-// 同 DOM 收编（body.mobile-layer 的浮层规则由 css/recordingPanel.css 给）。
+// 形态 = 弹窗族（.ds-overlay 透明承接 + 实底卡 .recording-vp-dialog；与设置 /
+// 自我资料卡 / cfg-modal 同配方）：桌面卡体实底 var(--ds-surface) + 标题条 T1
+// （.cfg-modal-title）+ 居中标题胶囊 + 左上 .ui-close-btn；手机层同 DOM 收编
+// （mobileSheetBack 注入左上返回钮，标题由共享胶囊承载）。
 //
 // 数据面全归批 1 后端（契约冻结）：
 //   GET    /api/voiceprints                       列表 + 阈值/最小语音时长读数
@@ -22,6 +24,7 @@ import {
   voiceprintRowView, voiceprintCandidates, speakerLabelsOf, formatClock,
 } from './recordingPanelCore.js';
 import { createStandSelect } from '../components/standSelect.js';
+import { isMobileLayer, mobileSheetBack } from '../mobile/popSheet.js';
 
 const OVERLAY_ID = 'recording-vp-overlay';
 
@@ -60,7 +63,7 @@ function rowHtml(vp) {
   const v = voiceprintRowView(vp);
   const renaming = state.renameId === v.id;
   const nameCell = renaming
-    ? `<input class="recording-vp-input" id="recording-vp-rename" type="text" value="${escapeHtml(v.name)}" autocomplete="off" spellcheck="false">`
+    ? `<input class="recording-vp-input nf-field" id="recording-vp-rename" type="text" value="${escapeHtml(v.name)}" autocomplete="off" spellcheck="false">`
     : `<span class="recording-vp-name">${escapeHtml(v.name)}</span>`;
   const metaParts = [];
   if (v.model) metaParts.push(v.model);
@@ -97,10 +100,12 @@ function registerHtml() {
     + `<label class="recording-vp-field"><span>${escapeHtml(t('recording.voiceprint.nameLabel'))}</span>`
     + `<input class="recording-vp-input nf-field" id="recording-vp-name" type="text" value="${escapeHtml(state.formName)}" placeholder="${escapeHtml(t('recording.voiceprint.namePlaceholder'))}" autocomplete="off" spellcheck="false"></label>`
     + `</div>`
-    + `<button type="button" class="ds-btn ds-btn--primary recording-vp-register-btn" id="recording-vp-register-btn">${escapeHtml(
+    + `<div class="recording-vp-note">${escapeHtml(t('recording.voiceprint.registerHint', { min: formatClock(state.minSpeechS) }))}</div>`
+    + `<div class="ds-btn-row recording-vp-register-actions">`
+    + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" id="recording-vp-register-btn">${escapeHtml(
       state.busy === 'register' ? t('recording.voiceprint.registering') : t('recording.voiceprint.registerBtn'),
     )}</button>`
-    + `<div class="recording-vp-note">${escapeHtml(t('recording.voiceprint.registerHint', { min: formatClock(state.minSpeechS) }))}</div>`
+    + `</div>`
     + `</div>`;
 }
 
@@ -112,20 +117,26 @@ function dialogHtml() {
     : state.items.length
       ? state.items.map(rowHtml).join('')
       : `<div class="recording-vp-note">${escapeHtml(t('recording.voiceprint.empty'))}</div>`;
-  return `<div class="recording-vp-dialog nf-glass" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.voiceprint.title'))}">`
-    + `<div class="recording-vp-head">`
-    + `<button type="button" class="recording-vp-close g2-fab nf-glass" data-vp-act="close" aria-label="${escapeHtml(t('recording.voiceprint.close'))}">${statusIcon('x', 16)}</button>`
-    + `<span class="recording-vp-title">${escapeHtml(t('recording.voiceprint.title'))}</span>`
+  const closeBtn = isMobileLayer()
+    ? ''
+    : `<button type="button" class="recording-vp-close ui-close-btn nf-glass" data-vp-act="close" aria-label="${escapeHtml(t('recording.voiceprint.close'))}">${statusIcon('x', 16)}</button>`;
+  return `<div class="recording-vp-dialog ds-layer" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.voiceprint.title'))}">`
+    + `<div class="cfg-modal-title recording-vp-head">${closeBtn}`
+    + `<span class="recording-vp-title nf-glass">${escapeHtml(t('recording.voiceprint.title'))}</span>`
     + `</div>`
+    + `<div class="recording-vp-body">`
     + `<div class="recording-vp-threshold-row">`
     + `<label class="recording-vp-threshold-label" for="recording-vp-threshold-input">${escapeHtml(t('recording.voiceprint.thresholdLabel'))}</label>`
     + `<input class="nf-field recording-vp-threshold-input" id="recording-vp-threshold-input" type="number" min="0.3" max="0.95" step="0.05" inputmode="decimal" value="${escapeHtml(thresholdValue)}" aria-label="${escapeHtml(t('recording.voiceprint.thresholdLabel'))}">`
-    + `<button type="button" class="ds-btn" data-vp-act="threshold-save">${escapeHtml(t('recording.voiceprint.thresholdSave'))}</button>`
+    + `<div class="ds-btn-row recording-vp-threshold-actions">`
+    + `<button type="button" class="ds-btn-row__item" data-vp-act="threshold-save">${escapeHtml(t('recording.voiceprint.thresholdSave'))}</button>`
+    + `</div>`
     + `</div>`
     + (state.error ? errLine(state.error) : '')
     + `<div class="recording-vp-list">${list}</div>`
     + (state.actionError ? errLine(state.actionError) : '')
     + registerHtml()
+    + `</div>`
     + `</div>`;
 }
 
@@ -133,6 +144,8 @@ function paint() {
   const ov = overlayEl();
   if (!ov) return;
   setHtmlTree(ov, dialogHtml());
+  // 手机层：注入左上返回钮 + 共享标题胶囊（桌面不注入，零 DOM 变化）。
+  mobileSheetBack(ov, closeDialog);
   mountSelects();
 }
 

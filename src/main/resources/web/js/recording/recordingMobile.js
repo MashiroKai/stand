@@ -596,7 +596,9 @@ function engineSheetHtml() {
     + statusIcon('chevron-right', 16)
     + `</button>`
     + `<div class="rm-sheet-foot">`
-    + `<button type="button" class="ds-btn" data-rm-act="sheet-close">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
+    + `<div class="ds-btn-row">`
+    + `<button type="button" class="ds-btn-row__item" data-rm-act="sheet-close">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
+    + `</div>`
     + `</div>`
     + `</div>`;
 }

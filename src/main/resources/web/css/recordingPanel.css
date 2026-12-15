@@ -175,25 +175,81 @@
 .recording-vp-overlay { display: flex; }
 .recording-vp-overlay[hidden] { display: none; }
 
+/* 弹窗壳：材质/描边/圆角/投影归 css/glass.css 共享实底弹窗组（var(--ds-surface) +
+   backdrop-filter:none，与 settings / settingsIdentity / cfg-modal 同配方）；本面只持
+   几何与滚动。壳固定、滚动归内部正文（高度上限配可滚轴，铁律 9）。 */
 .recording-vp-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - var(--ds-space-6)));
+  max-height: min(72vh, 720px);
+  overflow: hidden;
+  margin: auto;
+}
+
+.recording-vp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
-  width: min(560px, calc(100vw - var(--ds-space-6)));
-  max-height: min(72vh, 720px);
-  overflow-y: auto;             /* 高度上限必须配可滚轴（铁律 9） */
-  margin: auto;
   padding: var(--ds-space-5);
-  border-radius: var(--ds-radius-shell);
 }
 
-.recording-vp-head { display: flex; align-items: center; gap: var(--ds-space-2); }
-.recording-vp-title { font-size: var(--ds-fs-body); font-weight: var(--ds-fw-title); }
-.recording-vp-threshold { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
-/* 关闭钮（任务书【规范】：电脑端关闭钮在左上 40×40 毛玻璃）：
-   几何/材质全归共享圆钮族 .g2-fab + .nf-glass（40 = --cv-size-circle 档），本处只换墨色。 */
-.recording-vp-close { flex: none; color: var(--ds-text-muted); }
-.recording-vp-close:hover { color: var(--ds-text); }
+/* 头 = 面板标题条 T1（panel-spec §1.1 `.cfg-modal-title`）。桌面端沿用同族现成配方
+   （settings / settingsIdentity / fm-pick-modal）：头部绝对定位于卡片顶带，关闭钮
+   .ui-close-btn.nf-glass 左上 40×40，标题居中毛玻璃胶囊；手机层标题归共享胶囊
+   （mobileSheetBack 注入），本头在注入后隐藏。 */
+.recording-vp-head { flex: none; }
+.recording-vp-title {
+  min-width: 0;
+  color: var(--color-frame-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body:not(.mobile-layer) .recording-vp-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: calc(var(--fab-size, 40px) + var(--ds-space-3, 12px) * 2);
+  padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
+  border-bottom: none;
+  background: transparent;
+  pointer-events: none;
+}
+body:not(.mobile-layer) .recording-vp-head > * { pointer-events: auto; }
+body:not(.mobile-layer) .recording-vp-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--fab-size, 40px);
+  max-width: calc(100% - 140px);
+  padding: 0 var(--ds-space-5, 20px);
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-panel-title-fs);
+  font-weight: var(--ds-panel-title-fw);
+  line-height: 1;
+  color: var(--color-frame-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+body:not(.mobile-layer) .recording-vp-body {
+  padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+  scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
+}
 
 /* 认人阈值可调（设计稿 327 行）：数字框 + 应用钮。 */
 .recording-vp-threshold-row {
@@ -204,7 +260,8 @@
   color: var(--ds-text-muted);
 }
 .recording-vp-threshold-label { flex: none; }
-.recording-vp-threshold-input { width: var(--ds-space-16); min-width: 0; }
+.recording-vp-threshold-input { flex: 0 0 auto; width: var(--ds-space-16); min-width: 0; }
+.recording-vp-threshold-actions { flex: 0 0 auto; }
 
 .recording-vp-list { display: flex; flex-direction: column; }
 
@@ -240,7 +297,7 @@
 
 .recording-vp-register-title { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); }
 .recording-vp-register-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--ds-space-2); }
-.recording-vp-register-btn { align-self: flex-end; }
+.recording-vp-register-actions { align-self: flex-start; }
 .recording-vp-note { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
 
 .recording-vp-error {
@@ -255,8 +312,9 @@
 }
 .recording-vp-error-detail { color: var(--ds-text-muted); overflow-wrap: anywhere; }
 
-/* 手机层：声纹窗铺满可用宽度，登记字段改单列。 */
-body.mobile-layer .recording-vp-dialog { width: calc(100vw - var(--ds-space-4)); }
+/* 手机层：声纹窗随 mobileLayer.css A 族铺平（全屏页 + 不改圆角）；标题/返回归共享顶栏
+   （返回钮 + 标题胶囊由 mobileSheetBack 注入），本窗自带头隐藏；登记字段改单列。 */
+body.mobile-layer .recording-vp-overlay[data-mfs-has-capsule="1"] .recording-vp-head { display: none; }
 body.mobile-layer .recording-vp-register-fields { grid-template-columns: 1fr; }
 body.mobile-layer .recording-doc { padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-6); }
 
