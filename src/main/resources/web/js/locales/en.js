@@ -1640,7 +1640,7 @@ export default {
   // retired — one model per class; failure = invalid state + silent wait.
   'model.orderNote': 'One model per class — no automatic failover (a failed model marks the session invalid; it waits silently)',
   'model.followers': 'Followers',
-  'model.followsBotDefault': 'Follows the Bot default model',
+  'model.followsBotDefault': 'Follows the agent default',
   'model.independent': 'Independently configured',
   'model.makeIndependent': 'Configure independently',
   'model.restoreFollow': 'Re-follow the default',
@@ -1655,7 +1655,6 @@ export default {
   'model.scheduleRestrictedSuffix': 'unavailable {windows}',
   'model.saved': 'Saved',
   'model.divergedBar': '{roles} configured independently; unaffected by the primary chain',
-  'model.divergedNoteLead': 'Configured independently — unaffected by the primary chain',
   'model.divergedView': 'View',
   'model.seedNote': 'Not configured — select an explicit model to enable requests',
   'model.singleModelNote': 'Single model: on failure the session is marked invalid and waits silently — switch it from the sub-agent panel or the dialog',
@@ -1672,20 +1671,26 @@ export default {
   // role names (model.roleExecutor / roleKernel / roleGeneral / roleNode) had zero consumers and
   // are deleted at the root in the 2026-12-14 residual cleanup batch.
   'model.roleSubagent': 'Subagent',
-  'model.smallLlm': 'Small LLM default model',
-  // Author order 2026-12-14 12:11 (unify unconfigured copy to "Follows the Bot default model"): model.smallLlmFallback retired — unconfigured state reads model.followsBotDefault.
-  'model.defaultBot': 'Bot default model',
-  // Author order 2026-12-14 12:43 (grey status lines retired): model.defaultBotStatus retired —
-  // the "Bot and Temp sessions" claim is stale now that Temp has its own slot; cards render no grey line.
+  'model.smallLlm': 'Small LLM',
+  'model.defaultBot': 'Agent default',
+  // Status line (author order 2026-12-14 phase 2, verbatim zh "Bot 会话默认走此模型"): the
+  // 12:43 batch retired duplicated grey lines on the other cards; this sentence was asked for
+  // by name, so it comes back in this batch.
+  'model.defaultBotStatus': 'Used by Bot sessions by default',
   'model.defaultBotInfo': 'Covers all Bot sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
-  'model.defaultSubagent': 'Subagent default model',
-  // Author order 2026-12-14 12:43 (grey status lines retired): model.defaultSubagentStatus retired — explicit state renders no grey line.
-  // Author order 2026-12-14 12:11 (unify unconfigured copy): model.defaultSubagentFollow retired — reads model.followsBotDefault.
-  'model.defaultSubagentInfo': 'Covers Delegate, Subagent, and background agent tasks by default. If the owning Bot profile sets a Subagent default model, that Bot setting takes precedence.',
-  'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the Bot default model when unset.',
+  'model.fieldModel': 'Model',
+  'model.fieldThinking': 'Thinking',
+  'model.subagentMovedHint': 'Subagent models are set on each Bot profile page.',
+  'model.defaultSmallLlmInfo': 'Covers lightweight, fast background tasks (such as auto-titling, summaries, memory extraction, and helper judgments). Falls back to the agent default model when unset.',
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
+  // Apply-scope readout (author order 2026-12-14 phase 2: changing the model on a Bot
+  // profile asks the two-way question first; the answer shows under the row as
+  // "Selected: … (applied on save)" and is only written by the page-level ✓ save).
+  'bot.subagentScopeNewOnly': 'New dispatches only',
+  'bot.subagentScopeWithRunning': 'Also switch running',
+  'bot.subagentScopeReadout': 'Selected: {scope} (applied on save)',
   // Bot-level thinking field (thinking-mode-gap phase 2, 2026-12-14); same-day author
   // order "Bot profile only adjusts the subagent model": the main-session thinking row
   // and its key bot.mainThinking retired — main-session thinking lives in Settings →
@@ -1694,6 +1699,7 @@ export default {
   // Residual-cleanup batch (2026-12-14): settings.modelDefaultsSectionHint has zero consumers in
   // every tree (grep hits only the locale files themselves), so the dead key retires with the rest;
   // feat/base 27a8f20fd only rewrote its wording on dead copy — that wording change goes with the key.
+  // (Simplification batch made the same deletion independently; both sides agree — the key is gone.)
   'model.viaSlash': 'Edit with the /model command',
   'model.currentRun': 'Running',
   'model.switchConfirmTitle': 'Confirm model switch',
