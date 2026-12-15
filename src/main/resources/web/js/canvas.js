@@ -29,6 +29,10 @@ import { EVENTS } from './events.js';
 import { registerCanvasPanelGetter } from './viewers/shared.js';
 import { key, deviceKey, deviceScopePrefix, getDeviceScopeId, onDeviceScopeChange } from './branding.js';
 import { t } from './i18n.js';
+// 进度占位单源（pop-optimistic-canvas 批）：乐观打开腿在点击瞬间**同步**建签 +
+// 挂占位（不等 attachmentPreview 懒分片网络往返）⇒ 本模块静态 import 同一份实现。
+// 叶子模块（只连 i18n/canvasNotify），不成环。
+import { renderProgressPane } from './progressPane.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
 import { openTermSearch, setTermSearchOpenHandler } from './termSearch.js';
@@ -3282,7 +3286,33 @@ const OPTIMISTIC_FILE_TIMEOUT_MS = 30000;
  */
 async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath }) {
   const remote = !!device && !!srcPath;
+  // ── 点击瞬间同步出签 + 占位（2026-12-16 报障修复）─────────────────────────
+  // 报障：点击文件后没有立即在 Canvas 出现标签页，而是过了一会儿才出现并显示加载中。
+  // 根因：旧形态在 previewWithProgress 之前先 `await import('./attachmentPreview.js')`
+  // —— 生产 esbuild 包里 attachmentPreview 的薄门面是独立懒分片（dynamic import 必发
+  // 一次网络请求）⇒ 建签被押在分片网络往返之后（源码树因 messages.js 已静态加载该
+  // 模块而隐蔽不现）。此处改用本模块的 openTab 同步先落占位签 + 进度环，再把该签
+  // 交给 previewWithProgress（preopenedEntry）续跑取数/渲染：内容与错误态仍走同一
+  // 单点，typeGuess 真源补正也在 previewWithProgress 内完成。
+  let preopenedEntry = null;
+  if (!tabs.has(id)) {
+    preopenedEntry = openTab(id, title || id, {
+      type: 'generic',
+      absPath,
+      pinned: !!pinned,
+      device: device || '',
+      filePath: srcPath || null,
+    });
+    if (preopenedEntry) {
+      preopenedEntry.paneEl.dataset.attachmentPreview = '1';
+      renderProgressPane(preopenedEntry.paneEl, t('canvas.loadingFile'));
+    }
+  }
   const { previewWithProgress } = await import('./attachmentPreview.js');
+  // 分片到达前用户已关掉页签 ⇒ 不再为已关闭的签发起取数（取消语义沿用 aborted）。
+  if (preopenedEntry && (!preopenedEntry.paneEl.isConnected || tabs.get(preopenedEntry.id) !== preopenedEntry)) {
+    return 'aborted';
+  }
   const result = await previewWithProgress({
     id,
     title,
@@ -3291,6 +3321,7 @@ async function openOptimisticFile({ id, title, absPath, pinned, device, srcPath 
     pinned,
     device: remote ? device : undefined,
     srcPath: remote ? srcPath : undefined,
+    preopenedEntry,
     cacheKey: 'nf:' + absPath,
     // Pop 交付件常是 HTML 动画：html 在附件预览腿被排除（不受信远端内容），
     // 但 Pop 文件是用户自己的本机交付件（explorer 双击同一文件即走同一 html

@@ -123,6 +123,16 @@ const splitCss = read('css/split.css');
   check('G-PO1c previewWithProgress: openTab 之前**零 await**（tab 同步出，不被取数挡住）',
     iOpen > 0 && iAwaitBeforeOpen < 0,
     `await-before-openTab@${iAwaitBeforeOpen}`);
+  // G-PO1d（2026-12-16 报障修复 · 回归探针本体②）：调用方必须**同步**先建签，
+  // 不能被 `await import('./attachmentPreview.js')` 的懒分片网络往返挡在前面
+  // （生产 esbuild 包里该 import 是一次独立分片请求 ⇒ 点击到出签 = 网络往返）。
+  const helper = bodyOf(canvasJs, 'openOptimisticFile');
+  const helperCode = helper == null ? '' : helper.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const iHelperOpen = at(helperCode, 'openTab(');
+  const iHelperAwaits = iHelperOpen < 0 ? -1 : helperCode.slice(0, iHelperOpen).indexOf('await');
+  check('G-PO1d openOptimisticFile: 同步建签（openTab）先于一切 await（含懒分片 import）',
+    iHelperOpen >= 0 && iHelperAwaits < 0,
+    `openTab@${iHelperOpen} await-before@${iHelperAwaits}`);
 }
 
 // ── G-PO2 环单源（禁第二套）─────────────────────────────────────────────────

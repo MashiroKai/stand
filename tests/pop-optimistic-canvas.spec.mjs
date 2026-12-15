@@ -221,6 +221,26 @@ for (const [label, engine] of [['chromium', chromium], ['webkit(Safari引擎族)
     await browser.close();
   }
 
+  // ── 站1h：同步出签（2026-12-16 报障「点击后过了一会儿才出现标签页」）──
+  // 同一 JS 任务内调真实发射点后立刻查 DOM（零 await 窗口）⇒ 修前必红（旧形态
+  // 先 await import('./attachmentPreview.js')，即使模块已加载也会让出一拍；生产
+  // esbuild 包里更是独立的懒分片网络请求），修后必须同帧出签 + 占位环。
+  {
+    const { browser, page, errors } = await bootPage(engine, { delayMs: 1500 });
+    const syncOpen = await page.evaluate(async (path) => {
+      const m = await import('/js/popArtifacts.js');
+      m.openPopArtifact(path, 'shot.png');
+      return {
+        tab: !!document.querySelector(`.canvas-tab-pane[data-tab-id="file:${path}"]`),
+        progress: !!document.querySelector('[data-nf-progress]'),
+      };
+    }, IMG_PATH);
+    t('1h 点击同步出签 + 占位（同一任务内，零 await 窗口）',
+      syncOpen.tab === true && syncOpen.progress === true, JSON.stringify(syncOpen));
+    t('1i 同步出签腿零 JS 异常', errors.length === 0, errors.join(' | '));
+    await browser.close();
+  }
+
   // Cached ticket belongs to the previous gateway generation; the card event
   // must reach Canvas and the file read must re-mint exactly once.
   {
