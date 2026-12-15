@@ -286,6 +286,9 @@ function statusView(status) {
   if (status === 'failed') return { label: t('bg.failed'), dot: 'bg-task-status bg-status-error', state: 'failed' };
   if (status === 'cancelled') return { label: t('bg.cancelled'), dot: 'bg-task-status bg-status-done', state: 'done' };
   if (status === 'cancelling') return { label: t('bg.cancelling'), dot: 'bg-task-status bg-status-done', state: 'done' };
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束（与行面板同两态同词）。
+  if (status === 'interrupted-by-restart') return { label: t('bg.interruptedByRestart'), dot: 'bg-task-status bg-status-cancelled', state: 'done' };
+  if (status === 'broken') return { label: t('bg.broken'), dot: 'bg-task-status bg-status-error', state: 'failed' };
   return { label: t('bg.running'), dot: 'bg-task-status bg-status-active', state: '' };
 }
 

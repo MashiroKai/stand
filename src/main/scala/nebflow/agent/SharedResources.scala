@@ -631,9 +631,20 @@ case class SharedResources(
   private def writePinAndSend(rec: AgentRecord, pin: nebflow.core.SlotModelPin): IO[Unit] =
     rec.ref ! AgentCommand.UpdateRunSlotModel(pin)
 
-  /** 查询当前正在运行且属于目标模型槽的会话数。 */
+  /**
+   * 查询当前正在运行且属于目标模型槽的会话数。
+   *
+   * 口径与 [[repinRunningSlot]] **同一枚举**（Processing ∪ Frozen，2026-12-14 task#4833
+   * 第二阶段同批修）：此前只数 Processing，而「切换模型」的询问卡用它给「同时切换在跑
+   * 任务」贴数量、repin 动作却会连 Frozen 一起重钉——冻结会话被钉了却不算在数里，用户
+   * 看到 0 仍被改。两处必须同源，否则数量与动作各说各话。
+   */
   def runningSlotCount(slot: String): IO[Int] =
-    agentRegistry.get.map(_.values.count(r => r.status == AgentStatus.Processing && r.modelSlot.contains(slot)))
+    agentRegistry.get.map(
+      _.values.count(r =>
+        (r.status == AgentStatus.Processing || r.status == AgentStatus.Frozen) && r.modelSlot.contains(slot)
+      )
+    )
 
   /**
    * 唤醒前路由预检（frozen-wake follow-up 批 2026-12-14 · 作者裁定①推论的**生产实装**）：

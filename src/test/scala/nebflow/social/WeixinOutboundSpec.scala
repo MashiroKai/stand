@@ -135,7 +135,6 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     new WeixinIlinkBridgePlugin(
       root,
       pinnedAllowedIlinkUserIds = None,
-      rootSessionGate = Some(_ => true), // 根会话范围缝：钉住剥离行为（与机器配置解耦）
       send = send,
       sendMedia = sendMedia,
       sendMediaGroup = sendMediaGroup
@@ -221,7 +220,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
 
   // ───────────────────────── reply flush shape ─────────────────────────
   //
-  // output 块纪律渠道接线批（2026-11-01）：渠道出站只投 `<report>` 块内拼接
+  // output 块纪律渠道接线批（2026-11-01）：渠道出站只投 `` 块内拼接
   // （作者令「不要回退成发全文」）——本节起的轮文本夹具一律裹块，块内内容
   // 即断言值；裸叙述轮在改后是零出站（WO-GT3 纯媒体轮照发的口径不变）。
 
@@ -230,8 +229,8 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>你好".asJson))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "，世界</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "你好".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "，世界".asJson))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
       calls <- rec.calls.get
       after <- p.pendingRef.get
@@ -248,7 +247,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val raw = "引用 {{msg:abcd1234-000001|输入统一令}} 已收到 {{not_a_token}}"
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> s"<report>$raw</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> s"$raw".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       calls <- rec.calls.get
     yield
@@ -272,7 +271,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
         "s1",
         Json.obj(
           "type" -> "textDelta".asJson,
-          "delta" -> s"<report>$raw\n</report>".asJson
+          "delta" -> s"$raw\n".asJson
         )
       )
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
@@ -348,7 +347,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")), meta("s2", Some("wx_bob")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>for alice</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "for alice".asJson))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
       calls <- rec.calls.get
     yield assertEquals(calls, List(("wx_alice", "for alice")), "s2's buffer is untouched by s1's flush")
@@ -371,7 +370,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), failing.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>hi</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "hi".asJson))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
       calls <- failing.calls.get
     yield assertEquals(calls.size, 1, "the attempt WAS made (fail-closed, not silently skipped)")
@@ -431,12 +430,12 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>第一段"))
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "①</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "第一段"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "①"))
       _ <- p.onAgentEvent("s1", wxToolStart) // 分段提交边界 1：第一段即推
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>第二段</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "第二段"))
       _ <- p.onAgentEvent("s1", wxRoundComplete) // 分段提交边界 2：第二段即推
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>第三段</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "第三段"))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson)) // 只补发尾段
       calls <- rec.calls.get
       after <- p.pendingRef.get
@@ -455,9 +454,9 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), _ => (_, _) => IO.monotonic.flatMap(d => stamps.update(_ :+ d.toMillis)).as(okResult))
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>seg one</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "seg one"))
       _ <- p.onAgentEvent("s1", wxToolStart)
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>seg two</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "seg two"))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
       ss <- stamps.get
     yield
@@ -474,11 +473,11 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>第一段</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "第一段"))
       _ <- p.onAgentEvent("s1", wxToolStart)
       _ <- p.onAgentEvent("s1", wxToolStart) // 空缓冲：纯工具过程不推
       _ <- p.onAgentEvent("s1", wxRoundComplete) // 仍空：不推
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>尾段</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "尾段"))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson))
       calls <- rec.calls.get
     yield assertEquals(
@@ -494,7 +493,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>已推段</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "已推段"))
       _ <- p.onAgentEvent("s1", wxToolStart)
       _ <- p.onAgentEvent("s1", wxDelta("s1", "torn tail"))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "interrupted".asJson))
@@ -528,11 +527,11 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), failing.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>段一</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "段一"))
       _ <- p.onAgentEvent("s1", wxToolStart) // 段一失败 → 注明 #1
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>段二</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "段二"))
       _ <- p.onAgentEvent("s1", wxRoundComplete) // 段二失败 → 连续失败只注明一次
-      _ <- p.onAgentEvent("s1", wxDelta("s1", "<report>尾</report>"))
+      _ <- p.onAgentEvent("s1", wxDelta("s1", "尾"))
       _ <- p.onAgentEvent("s1", Json.obj("type" -> "done".asJson)) // 尾失败：轮终腿保持既有仅 WARN
       calls <- awaitCalls(failing.calls, 4).timeout(10.seconds)
     yield
@@ -687,7 +686,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", img))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>图好了</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "图好了".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
@@ -730,7 +729,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", img))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>正文</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "正文".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
@@ -790,7 +789,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(card))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>卡片说明</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "卡片说明".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
@@ -888,7 +887,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", md))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>正文照发</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "正文照发".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       mediaCalls <- media.calls.get
       calls <- rec.calls.get
@@ -1117,7 +1116,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(imgs.map(i => popItem("image", i))*)))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>十一张都好了</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "十一张都好了".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       groupCalls <- group.calls.get
       mediaCalls <- media.calls.get
@@ -1184,7 +1183,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", i1), popItem("image", i2), popItem("image", i3))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>正文</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "正文".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       groupCalls <- group.calls.get
       calls <- rec.calls.get
@@ -1261,7 +1260,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory, RecordingMedia(okResult).factory, group.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>两张图如下</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "两张图如下".asJson))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", a), popItem("image", b))))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       order <- wire.get
@@ -1284,7 +1283,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory, RecordingMedia(okResult).factory, group.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> s"<report>$long</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> s"$long".asJson))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", a), popItem("image", b))))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       order <- wire.get
@@ -1309,7 +1308,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory, RecordingMedia(okResult).factory, group.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>正文照发</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "正文照发".asJson))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", a), popItem("image", b), popItem("image", c))))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       calls <- rec.calls.get
@@ -1339,7 +1338,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     val p = plugin(tmpRoot(), rec.factory, media.factory, group.factory)
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>正文照发</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "正文照发".asJson))
       _ <- p.onAgentEvent(
         "s1",
         toolEnd(popPayload(popItem("image", a), popItem("file", bad), popItem("image", b)))
@@ -1384,7 +1383,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       // media FIRST (remembered at toolEnd), the text only afterwards
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("image", a), popItem("image", b))))
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>看这两张</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "看这两张".asJson))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       order <- wire.get
     yield assertEquals(
@@ -1408,7 +1407,7 @@ class WeixinOutboundSpec extends CatsEffectSuite:
     for
       _ <- p.start(recordingCtx(List(meta("s1", Some("wx_alice")))))
       // text FIRST, the media only afterwards (files never group — sequential form)
-      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "<report>正文</report>".asJson))
+      _ <- p.onAgentEvent("s1", Json.obj("type" -> "textDelta".asJson, "delta" -> "正文".asJson))
       _ <- p.onAgentEvent("s1", toolEnd(popPayload(popItem("file", doc1))))
       _ <- p.onAgentEvent("s1", doneEv("s1"))
       order <- wire.get

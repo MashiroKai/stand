@@ -6,80 +6,90 @@
       "requirement": "RV-REQ-001",
       "scenario": "RV-SCN-001",
       "implementation": [
-        "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
-        "src/main/resources/web/js/outputTag.js"
+        {
+          "path": "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
+          "deleted": true
+        },
+        {
+          "path": "src/main/resources/web/js/outputTag.js",
+          "deleted": true
+        },
+        "scripts/run-checks.mjs"
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/social/outbound/OutputBlockSpec.scala",
-          "name": "OB-2 single block ⇒ the trimmed body, nothing else"
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "legacy unmarked history text stays verbatim with process switch off"
         },
         {
-          "path": "src/test/scala/nebflow/social/outbound/OutputBlockSpec.scala",
-          "name": "OB-G1 extractGated(false) bypasses the extraction face — text passes through minus the two markers"
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "live text stays verbatim with process switch off"
         },
         {
-          "path": "src/test/scala/nebflow/social/outbound/ReportBlockSpec.scala",
-          "name": "an outbound payload never carries the markers: the bodies survive whole (one and several blocks)"
-        },
-        {
-          "path": "src/test/scala/nebflow/social/outbound/ReportBlockSpec.scala",
-          "name": "strip markers keeps the surrounding blank lines — blocks are never run together"
-        },
-        {
-          "path": "src/test/scala/nebflow/social/OutputBlockChannelWireSpec.scala",
-          "name": "⑥ stamped frames drive the face: isRoot=true ships the block join, isRoot=false ships the raw text"
+          "path": "src/test/scala/nebflow/social/FeishuOutboundVisibilitySpec.scala",
+          "name": "FS-P0-1 主会话纯文本回复 ⇒ 原文直通（无块闸，永不静默丢弃）且无抑制 ERROR"
         }
       ],
       "manual": {
-        "reason": "Parser and wire unit tests do not verify the rendered console faces.",
-        "steps": "Run tests/output-tag.spec.mjs (R1-R7 + R3b/R5d non-root contrast + R6b dual-theme and non-root screenshots).",
-        "expected": "Only root blocks appear on the console; non-root rows keep the previous presentation verbatim and process detail remains in the existing badge."
+        "reason": "Parser and wire unit tests do not verify the rendered console faces; the report face has since been retired.",
+        "steps": "The historical browser face was removed with tests/output-tag.spec.mjs in retire-report-block; retirement pins in tests/main-display-toggles.spec.mjs assert assistant text stays verbatim.",
+        "expected": "Assistant text renders verbatim on every console face; no report markers or block bodies are extracted."
       }
     },
     {
       "requirement": "RV-REQ-002",
       "scenario": "RV-SCN-002",
       "implementation": [
-        "src/main/scala/nebflow/agent/ChildReport.scala",
-        "src/main/scala/nebflow/agent/AgentFinishTurn.scala",
-        "src/main/scala/nebflow/agent/ChildReportJournal.scala"
+        {
+          "path": "src/main/scala/nebflow/agent/ChildReport.scala",
+          "deleted": true
+        },
+        {
+          "path": "src/main/scala/nebflow/agent/ChildReportJournal.scala",
+          "deleted": true
+        },
+        "src/main/scala/nebflow/agent/AgentFinishTurn.scala"
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/agent/ChildReportSpec.scala",
-          "name": "final message is structurally excluded from the progress channel"
+          "path": "scripts/e2e-finish-terminal.mjs",
+          "name": "S7 执行面只跑了一轮模型（Finish 之后零轮）"
         },
         {
-          "path": "src/test/scala/nebflow/agent/ChildReportWriteAheadSpec.scala",
-          "name": "RED-2 crash recovery redelivers with the ORIGINAL identity and folds"
-        },
-        {
-          "path": "src/test/scala/nebflow/agent/ChildReportRoutingSpec.scala",
-          "name": "E2E final exclusion: only intermediate turns enqueue progress; the final text does not"
+          "path": "scripts/e2e-executor-inflight-reminder.mjs",
+          "name": "S4 子会话无 Finish 工具卡"
         }
       ],
       "manual": {
-        "reason": "Actor delivery and durable retry identity are exercised on the real durable journal + mailbox disk faces, not a full engine run.",
-        "steps": "Run the four ChildReport* specs; the evidence archive records the change-before red state.",
-        "expected": "Intermediate progress reaches the parent exactly once per identity; final text is delivered only through the result channel."
+        "reason": "The historical progress channel was deleted with ChildReport/ChildReportJournal; the Finish tool replaced it as the only child result path.",
+        "steps": "Run the executor e2e scripts; they assert the Finish tool contract and the absence of a child report tool card.",
+        "expected": "Intermediate child narration never becomes a progress event; only the structured Finish call reaches the parent."
       }
     },
     {
       "requirement": "RV-REQ-003",
       "scenario": "RV-SCN-003",
       "implementation": [
+        {
+          "path": "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
+          "deleted": true
+        },
+        {
+          "path": "scripts/tests/chat-empty-output-footer.test.mjs",
+          "deleted": true
+        },
         "src/main/scala/nebflow/prompts/PromptCatalog.scala",
         "src/main/scala/nebflow/core/project/NodeEngineContract.scala",
         "src/main/scala/nebflow/core/tools/DelegateTool.scala",
         "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
         "src/main/scala/nebflow/agent/PromptSections.scala",
-        "src/main/resources/web/js/featureFlags.js"
+        "src/main/resources/web/js/featureFlags.js",
+        "scripts/tests/preview-plain-text.test.mjs"
       ],
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：退役的闸键写在配置里也压不住 brief（无全文泄漏回退面）"
+          "name": "A11 退役闸键压不住任何执行面：配置里写 outputBlock.enabled 也不改变三条规则的存在"
         },
         {
           "path": "src/test/scala/nebflow/core/entity/NebulaPromptOutputStyleGateRetiredSpec.scala",
@@ -87,17 +97,17 @@
         },
         {
           "path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
-          "name": "Retired kill switch: the section is injected whether or not `outputBlock.enabled` exists in config"
+          "name": "root prompt carries no report discipline section (order-375 deleted)"
         },
         {
-          "path": "src/test/scala/nebflow/social/outbound/OutputBlockSpec.scala",
-          "name": "OB-G3 the retired `outputBlock.enabled` key is NOT read by this face any more"
+          "path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
+          "name": "temp prompt carries no report discipline section (order-374 deleted)"
         }
       ],
       "manual": {
         "reason": "The four prompt faces plus the web flag is a whole-face claim; a single grep cannot prove byte identity.",
-        "steps": "rg -n 'OutputBlockGate|outputBlockEnabled|includeOutputRule' src/main returns no live reader; node scripts/test-output-block.mjs re-asserts the retired key is unread by utils.js.",
-        "expected": "No live reader remains on any side; the discipline line is present regardless of configuration."
+        "steps": "rg -n 'OutputBlockGate|outputBlockEnabled|includeOutputRule' src/main returns no live reader; retirement pins cover the former flag readers.",
+        "expected": "No live reader remains on any side; no configuration value can change any prompt face."
       }
     },
     {
@@ -114,56 +124,132 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
-          "name": "Report discipline section injected for temp sessions (order 374, verbatim OutputBlockRule)"
+          "name": "temp prompt carries no report discipline section (order-374 deleted)"
         },
         {
           "path": "src/test/scala/nebflow/agent/PromptSectionsSpec.scala",
-          "name": "temp sessions and root sessions never both receive the rule (mutually exclusive conditions)"
+          "name": "root prompt carries no report discipline section (order-375 deleted)"
         },
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：delegate brief 插件行之后、任务正文之前注入（恒注入，无闸态）"
+          "name": "A15 NoSleepPollRule 已删除（PR B 删除常量与残留引用，不反向注入 root / temp）"
         },
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：节点脚注同源注入（endsWith 身份断言零波及）"
+          "name": "A11 delegate brief：FinishRule + ExecutorWaitingRule 在正文之前，report 块纪律行与旧铁律零出现"
         },
         {
           "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
-          "name": "report 块纪律行：subagent/workflow 步包装同源注入（铁律之后、原文之前）"
+          "name": "A11 节点脚注（protocolFootnoteFor）：两条执行面规则 + 查询行；report 块纪律行零出现"
         },
         {
-          "path": "src/test/scala/nebflow/core/ask/AskToolFaceSpec.scala",
-          "name": "F7 Ask prompts carry the report-block discipline verbatim from the single source"
+          "path": "src/test/scala/nebflow/core/tools/SleepPollStartupRuleSpec.scala",
+          "name": "A11 subagent/workflow 步包装（promptWithRule）：FinishRule 前缀 + 原文保全 + 无 report 纪律行"
         }
       ],
       "manual": {
-        "reason": "Prompt assembly is asserted offline; the rendered temp/ask faces are browser surfaces.",
-        "steps": "Run tests/report-tier-face.spec.mjs (R1/R2: temp face renders block bodies only, no raw markers) and scripts/tests/ask-report-face.test.mjs (AF-1..AF-5).",
-        "expected": "Temp and ask transcripts never show a literal <report> marker; background faces carry the discipline line again (2026-12-14 rollback)."
+        "reason": "Prompt assembly is asserted offline; the historical discipline line and its browser faces are gone after retirement.",
+        "steps": "Run SleepPollStartupRuleSpec and PromptSectionsSpec; they pin FinishRule/ExecutorWaitingRule and the absence of the report discipline line on every face.",
+        "expected": "Every prompt face carries no report discipline line; executor faces carry FinishRule and ExecutorWaitingRule instead."
+      }
+    },
+    {
+      "requirement": "RV-REQ-004",
+      "scenario": "RV-SCN-005",
+      "implementation": [
+        "src/main/resources/web/js/askDialog.js",
+        "scripts/tests/ask-report-face.test.mjs",
+        {
+          "path": "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
+          "deleted": true
+        }
+      ],
+      "tests": [
+        {
+          "path": "scripts/tests/ask-report-face.test.mjs",
+          "name": "AF-3 setMarkdownHtml renders the raw source verbatim (no block extraction)"
+        },
+        {
+          "path": "src/test/scala/nebflow/social/FeishuOutboundVisibilitySpec.scala",
+          "name": "FS-P0-2 主会话文本里的字面 <report> 记号也原文直通（不再抽取块内）"
+        }
+      ]
+    },
+    {
+      "requirement": "RV-REQ-004",
+      "scenario": "RV-SCN-007",
+      "implementation": [
+        "src/main/resources/web/js/chat.js",
+        "src/main/resources/web/js/persistence.js",
+        "src/main/resources/web/js/chat/historyReplay.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "legacy unmarked history text stays verbatim with process switch off"
+        },
+        {
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "all off hides injected messages and process rows but keeps all text verbatim"
+        }
+      ],
+      "manual": {
+        "reason": "The historical zero-block and empty-pair temp faces were removed with outputTag.js; surviving console pins assert verbatim text rendering.",
+        "steps": "Run tests/main-display-toggles.spec.mjs; live, local history and reconnect text legs assert plain verbatim rows without a zero-output badge.",
+        "expected": "Temp and root replies render verbatim text with no zero-block stamp or empty-pair collapse."
+      }
+    },
+    {
+      "requirement": "RV-REQ-004",
+      "scenario": "RV-SCN-008",
+      "implementation": [
+        "src/main/resources/web/js/chat.js",
+        "src/main/resources/web/js/persistence.js",
+        "src/main/resources/web/js/chat/historyReplay.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "live text stays verbatim with process switch off"
+        },
+        {
+          "path": "tests/main-display-toggles.spec.mjs",
+          "name": "reconnect completed text stays verbatim with process switch off"
+        }
+      ],
+      "manual": {
+        "reason": "The main-window zero-block badge toggle was deleted with the report mechanism; retirement pins assert one verbatim row per assistant message.",
+        "steps": "Run tests/main-display-toggles.spec.mjs; live and history paths render the full assistant text without a badge-driven fold.",
+        "expected": "No zero-block badge or fold toggle exists; the reply text is always present verbatim."
       }
     },
     {
       "requirement": "RV-REQ-005",
       "scenario": "RV-SCN-006",
       "implementation": [
-        "src/main/scala/nebflow/agent/ChildReport.scala",
-        "src/main/scala/nebflow/social/outbound/OutputBlock.scala"
+        {
+          "path": "src/main/scala/nebflow/agent/ChildReport.scala",
+          "deleted": true
+        },
+        {
+          "path": "src/main/scala/nebflow/social/outbound/OutputBlock.scala",
+          "deleted": true
+        }
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/agent/ChildReportSpec.scala",
-          "name": "text without a complete report block produces no progress event"
+          "path": "scripts/e2e-finish-terminal.mjs",
+          "name": "S12 信封 metadata 带结构化 finish 载荷"
         },
         {
-          "path": "src/test/scala/nebflow/agent/ChildReportSpec.scala",
-          "name": "final message is structurally excluded from the progress channel"
+          "path": "src/test/scala/nebflow/social/FeishuOutboundVisibilitySpec.scala",
+          "name": "FS-P0-2 主会话文本里的字面 <report> 记号也原文直通（不再抽取块内）"
         }
       ],
       "manual": {
-        "reason": "The progress body is asserted offline; the rendered process bubble is a browser surface.",
-        "steps": "Run tests/report-tier-face.spec.mjs (R3/R4: engine-shaped payload renders verbatim, summary = first valid line).",
-        "expected": "A child message without a balanced non-empty block produces no progress event; a block body renders verbatim (2026-12-14 rollback)."
+        "reason": "The block-based progress channel was deleted in full; the Finish payload is the only structured child result.",
+        "steps": "Run scripts/e2e-finish-terminal.mjs; S12 asserts the envelope metadata carries the structured finish payload.",
+        "expected": "No child progress event is derived from report text; the structured Finish call carries the result."
       }
     }
   ]

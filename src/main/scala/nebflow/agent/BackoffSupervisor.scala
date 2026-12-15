@@ -496,17 +496,24 @@ object BackoffSupervisor:
         def completeNormally(
           messages: List[Message],
           backgroundWaitNote: Option[String] = None,
-          turnFinal: Option[Message] = None
+          turnFinal: Option[Message] = None,
+          finish: Option[nebflow.shared.FinishPayload] = None
         ): IO[Behavior[AgentEvent]] =
           // 终文提取以生产者显式携带的本轮终稿为准（None ⇒ 保守尾部读法，
           // 绝不回扫旧终稿——#3372 二次返修判据，见 [[extractLastAssistantText]]）。
           val text = extractLastAssistantText(messages, turnFinal)
-          val hasText = text.trim.nonEmpty && text.trim != Defaults.MaxTokensStubText
+          // Finish 腿（design §3）：交付本体 = 结构化参数（五个字段），父载荷的模型可见
+          // 形态由 [[nebflow.shared.FinishPayload.textPayload]] 拼；卡片面板读
+          // `metadata.finish`。旧的文本末轮语义逐字保留给 `finish = None`。
+          val hasText = finish.exists(_.summary.trim.nonEmpty) ||
+            (text.trim.nonEmpty && text.trim != Defaults.MaxTokensStubText)
           // trim guard: a whitespace-only tail ("\n\n") is NOT a real output —
           // render "(no text output)" instead of an empty-shell payload
-          val payload =
-            if hasText then s""""$description":\n${text.trim}"""
-            else s""""$description" (no text output)"""
+          val payload = finish match
+            case Some(p) => nebflow.shared.FinishPayload.textPayload(description, p)
+            case None =>
+              if hasText then s""""$description":\n${text.trim}"""
+              else s""""$description" (no text output)"""
           // delegate 轨的 Completed 在等待屏障放行后，将最终 assistant 文本直接作为
           // 完成载荷交给父会话；后台任务等待由下方 completion barrier 负责，不要求额外
           // report 工具或终态判定中转。subtask 轨保留原通知形态。
@@ -528,7 +535,8 @@ object BackoffSupervisor:
               face <- settlementFace()
               chainLossOpt <- resources.subAgentTaskStore.readChainLoss(subagentId)
               chainLossNote = chainLossOpt.fold("")(SubAgentTaskStore.formatChainLossReceipt)
-              metaWithLoss = chainLossOpt.fold(face._1)(cl => face._1.add("chainLoss", cl.asJson))
+              metaWithFinish = finish.fold(face._1)(p => face._1.add("finish", p.toJson))
+              metaWithLoss = chainLossOpt.fold(metaWithFinish)(cl => metaWithFinish.add("chainLoss", cl.asJson))
               result <- notifyParentAndStop(
                 "completed",
                 receiptPrefix + payload + diagnostic + note + chainLossNote,
@@ -902,7 +910,18 @@ object BackoffSupervisor:
             // 消费端按保守尾部读法判（尾条 Assistant 才算本轮产出，绝不回扫
             // 旧终稿——#3372 二次返修）。
             latestMessages(subagentId, messages)
-              .flatMap(latest => (ctx.self ! AgentEvent.Completed(subagentId, latest)).void)
+              .flatMap { latest =>
+                // A9（design §2 Recovery）：转录尾部若是一条 `Finish` tool_use，载荷就是
+                // 已发生的终态事实——按同一 `Completed(finish = …)` 形态交给终判链，
+                // 绝不因为 actor 死在批边界与收口之间就降级成文本终态。
+                val trailing = nebflow.core.tools.FinishTool.trailingFrom(latest)
+                (ctx.self ! AgentEvent.Completed(
+                  subagentId,
+                  latest,
+                  trailing.map(_._2),
+                  trailing.map(_._1)
+                )).void
+              }
 
         /**
          * cap 触发的强制终判用消息快照：优先会话持久层的最新 transcript
@@ -1131,7 +1150,7 @@ object BackoffSupervisor:
             }
 
         event match
-          case AgentEvent.Completed(sessionId, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
+          case AgentEvent.Completed(sessionId, _, _, _) if sessionId.nonEmpty && sessionId != subagentId =>
             logger
               .warn(s"BackoffSupervisor: ignored completion for foreign session '$sessionId' (owner=$subagentId)")
               .as(this)
@@ -1146,7 +1165,7 @@ object BackoffSupervisor:
           //      摘要 reminder 已在失败腿摘除，恢复轮不会一上来就被要求写摘要）；
           //   ② 预算耗尽 ⇒ 显式 failed 终态：lastError 带 `compact_failed` 原因码 +
           //      failureType 元数据（监督面/stuck 面/面板一律可见），投递不成功也不谎称回投。
-          case AgentEvent.Completed(_, messages, turnFinal)
+          case AgentEvent.Completed(_, messages, turnFinal, _)
               if CompactionTerminal.failureReason(messages, turnFinal).isDefined =>
             val reason = CompactionTerminal.failureReason(messages, turnFinal).getOrElse("")
             val now = System.currentTimeMillis()
@@ -1169,7 +1188,57 @@ object BackoffSupervisor:
                 CompactionTerminal.failureMetadata.add("failedSessionId", subagentId.asJson)
               )
 
-          case AgentEvent.Completed(_, messages, turnFinal) =>
+          case AgentEvent.Completed(_, messages, turnFinal, finish) if finish.exists(_.isWaiting) =>
+            // ═══ Finish(waiting)（design §3）：显式申报待命 ═══════════════════════
+            // 任务行留 running、会话停靠（standbySince），父会话**不收到**完成——Mail
+            // 唤醒它续跑（`MailTool` 的 deliverToDelegate live 腿清停靠槽）。外部等待
+            // 之外的 `waiting` 已在工具侧拒绝（有后台活在飞 ⇒ ToolError）。
+            val detail = finish.map(_.summary.trim).getOrElse("")
+            for
+              _ <- logger.info(
+                s"BackoffSupervisor: $subagentId declared standby via Finish(waiting) detailLen=${detail.length}"
+              )
+              _ <- IO
+                .blocking {
+                  nebflow.core.delegate.DelegateRegistry
+                    .updateReport(subagentId, nebflow.core.delegate.DelegateRegistry.StandbyValue, detail, "")
+                  nebflow.core.delegate.DelegateRegistry.parkStandby(subagentId)
+                  ()
+                }
+                .handleErrorWith(e => logger.warn(s"standby record failed for $subagentId: ${e.getMessage}"))
+            yield active(
+              childRef,
+              childSpawnFn,
+              childName,
+              parentRef,
+              description,
+              agentName,
+              subagentId,
+              parentSessionId,
+              resources,
+              initialPrompt,
+              source,
+              extraMetadata,
+              wsSend,
+              restartCount,
+              restartHistory,
+              breaker,
+              minBackoff,
+              maxBackoff,
+              maxRestarts,
+              withinTimeRange,
+              completionCapMs,
+              bgIdleCapMs,
+              checkBackoffMs,
+              backgroundHeld,
+              completionCapArm,
+              completionCapFired,
+              checksDoneRef,
+              lastSeenWaitRef,
+              nextCheckAtRef
+            )
+
+          case AgentEvent.Completed(_, messages, turnFinal, finish) =>
             if !isEmptyBurnCompletion(messages, turnFinal) then
               // A 段等待屏障先于终判：有未结等待型后台作业 ⇒ hold 唤醒复检；
               // cap 兜底触发 ⇒ 带注记强制终判。turnFinal（生产者显式携带的本轮
@@ -1209,8 +1278,8 @@ object BackoffSupervisor:
                       nextCheckAtRef
                     )
                   )
-                case CompletionProceed => completeNormally(messages, turnFinal = turnFinal)
-                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal)
+                case CompletionProceed => completeNormally(messages, turnFinal = turnFinal, finish = finish)
+                case CompletionForce(note) => completeNormally(messages, Some(note), turnFinal, finish)
               }
             else
               val now = System.currentTimeMillis()
@@ -1952,26 +2021,6 @@ object BackoffSupervisor:
           // 预算：旧通道释放（respawn 视为一次新的执行窗口 → 重新计时）。
           _ <- DelegateBudget.release(subagentId)
           oldRecord <- resources.agentRegistry.get.map(_.get(subagentId))
-          // Flush prepared child progress before the recovered actor can dispatch a new request.
-          _ <-
-            val journal =
-              ChildReportJournal.open((nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO, subagentId)
-            IO.blocking((journal.openRequests(), journal.pendingRecovery())).flatMap { case (open, prepared) =>
-              open.traverse_(slot => IO.blocking(journal.closeNoReportIfOpen(slot))) *>
-                prepared.traverse_ { case (id, body) =>
-                  // 恢复重投 = 同一构造点（[[ChildReport.event]]）+ 同一持久身份：
-                  // 崩溃前已投过的进度按原 id 重投，父端既有判重把它折叠成一件
-                  // （at-least-once + 父端按 correlation id 折叠，不做父端事务确认）。
-                  val event = ChildReport.event(id, body, agentName)
-                  MailboxProducer
-                    .deliver(resources, parentSessionId, event, id, "child-report", producer = "child-report-recovery")
-                    .flatMap {
-                      case nebflow.core.mail.SessionMailbox.MailResult.Failed(reason) =>
-                        IO.raiseError(new IllegalStateException(s"child report recovery delivery failed: $reason"))
-                      case _ => IO.blocking(journal.markFlushed(id.substring(id.lastIndexOf(':') + 1).toLong))
-                    }
-                }
-            }
           // Crash recovery: load persisted messages from the session store
           // so the child can resume from where it left off (断点续跑).
           // If no messages are found (e.g. first turn crashed before any

@@ -1,21 +1,20 @@
 #!/usr/bin/env node
-// procleak-history-page-gate.spec.mjs — 修1「补页 `>` 直子项绕过口」红/绿/负控 spec
-// （procleak 批 2026-12-01；作者报障「设置里已关闭过程类消息展示，聊天里仍泄露」）。
+// procleak-history-page-gate.spec.mjs — 补页腿「过程行 / 注入行」显示档门禁 spec
+// （procleak 批 2026-12-01；retire-report-block PR B 改为过程行语义）。
+//
+// retire-report-block PR B（design §5 B4）：报告面 / 零块面退役；设置两项只控制
+// 「事件注入消息」（nf-hide-main-blue）与「过程行」（nf-hide-main-process：tool /
+// thinking / bgwait / turn-header）。助手文本行一律原文可见。
 //
 // 判据（真实浏览器 + 真实模块图 + 真实 CSS + 几何读数；零实例、零登录 —— WS 帧镜像
-// 桩，形态沿 _chat-face-harness.mjs；本 spec 自带**多页** getHistory 桩以驱动补页腿）：
-//   S0  缺省（localStorage 无开关值）⇒ html 挂 nf-hide-main-non-report（11-26 缺省关闭）。
-//   A5  初载腿（直子项）行为不变：无块行隐藏、注入行隐藏、定时卡可见（基点/修复一致）；
-//       开关打开时三者可见（isOutgoingInjection 需 eventType，见 persistence.js:611）。
-//   A3  补页腿：.history-page 内 .row.nf-main-no-report 开关关闭下不可见
-//       —— 基点（`#chat > .row` 直子项判据不命中容器）必红（徽标 pill 泄露 h≈43）；
-//       修复（去 `>`）后绿；负控（仅回退本修两行）必红。
-//   A4  补页腿：零块行结构卫兵（戳存在且不占可见高）——基点折角面折收本就不占高、
-//       修复后 display:none，两态一致；补页腿零块轮无 turn-header（诊断见 progress.md），
-//       「展开泄露」路径不存在 ⇒ 修1 的红由 A3 独自承担（诚实记录）。
-//   A6  回归卫兵：补页注入行仍被 11-29 蓝门类选择器盖住；补页定时卡照常常显。
-//   A7+ 开关打开（mainBlueMessages=1 / mainNonReport=1）：无块/注入/定时卡行可见；
-//       零块行仅断言结构存在（无展开路径）。
+// 桩；本 spec 自带**多页** getHistory 桩以驱动补页腿）：
+//   S0  缺省（localStorage 无开关值）⇒ html 挂 nf-hide-main-process 与 nf-hide-main-blue。
+//   A5  初载腿：注入行按蓝门显隐、定时卡常显、助手文本行常显；
+//       过程行（tool）开关关时 display:none，开关开时不被该门隐藏（仍按既有 tuck 折叠）。
+//   A3  补页腿：.history-page 内注入行按蓝门显隐；定时卡常显；助手文本行常显。
+//   A4  补页腿：过程行（tool / thinking）开关关时 display:none，开关开时不挂 display:none。
+//   A6  回归卫兵：补页注入行仍被蓝门选择器盖住；补页定时卡照常常显。
+//   A7+ 开关打开（mainBlueMessages=1 / mainNonReport=1）：注入行可见、过程行不被门隐藏。
 //
 // 运行：node tests/procleak-history-page-gate.spec.mjs
 //   SHOT_DIR=<绝对目录> 落截图；CHATFACE_WEB_ROOT=<web 树> 指向被测树（负控腿用）。
@@ -46,21 +45,19 @@ const long = '这一段是较长的正文填充，用于把消息列撑出可滚
 const fillers = [];
 for (let i = 1; i <= 10; i++) {
   fillers.push({ type: 'user', text: `填充第${i}问：请展开说明并给结论。`, timestamp: T0 + i * 12_000 });
-  fillers.push({ type: 'ai', text: `<report>\n填充第${i}答：${long.repeat(4)}\n</report>`, isRoot: true, timestamp: T0 + i * 12_000 + 500 });
+  fillers.push({ type: 'ai', text: `\n填充第${i}答：${long.repeat(4)}\n`, timestamp: T0 + i * 12_000 + 500 });
 }
 const initialTail = [
-  { type: 'ai', text: '初载腿无块回复（直子项判据）：开关关闭下隐藏，基点与修复两版行为一致。', timestamp: T0 + 130_000 },
+  { type: 'ai', text: '初载腿助手文本：retire-report-block PR B 后原文直通，始终可见。', timestamp: T0 + 130_000 },
   { type: 'user', injected: true, source: 'delegate', text: '初载注入：委托完成', header: 'DELEGATE · TEST · COMPLETED', eventType: 'delegate.completed', timestamp: T0 + 130_500 },
   { type: 'user', injected: true, source: 'schedule', text: '初载定时卡：巡检提醒', schedule: { name: '巡检', time: '12:00' }, timestamp: T0 + 131_000 },
   { type: 'user', text: '初载收尾前的用户行。', timestamp: T0 + 131_500 },
 ];
 const olderPage = [
   { type: 'user', text: '旧页开场：翻历史看过程行。', timestamp: T0 + 0 },
-  { type: 'ai', text: '旧页无块回复：没有 report 块的旧正文（补页腿 nf-main-no-report 判据对象）。', timestamp: T0 + 1_000 },
-  { type: 'user', text: '旧页：零块轮。', timestamp: T0 + 2_000 },
-  { type: 'ai', text: '旧页零块 root 正文：无输出块。', isRoot: true, terminal: true, durationMs: 500, model: 'stub-x', timestamp: T0 + 3_000 },
+  { type: 'ai', text: '旧页助手文本：原文直通，始终可见。', timestamp: T0 + 1_000 },
   { type: 'user', text: '旧页：思考与工具。', timestamp: T0 + 4_000 },
-  { type: 'ai', thinking: '旧页思考内容：过程性文本（补页腿，归思考行门管，本 spec 不断言）。', timestamp: T0 + 5_000 },
+  { type: 'ai', thinking: '旧页思考内容：过程行（补页腿，归 nf-hide-main-process 门管）。', timestamp: T0 + 5_000 },
   { type: 'tool', label: 'Bash', summary: '旧页工具：npm run check:static', timestamp: T0 + 6_000 },
   { type: 'user', injected: true, source: 'delegate', text: '旧页注入：委托完成', header: 'DELEGATE · TEST · COMPLETED', eventType: 'delegate.completed', timestamp: T0 + 7_000 },
   { type: 'user', injected: true, source: 'schedule', text: '旧页定时卡：每日提醒喝水', schedule: { name: '喝水提醒', time: '09:30', repeat: 'daily' }, timestamp: T0 + 8_000 },
@@ -69,13 +66,13 @@ const olderPage = [
 const ALL = [...olderPage, ...fillers, ...initialTail];
 const INITIAL_COUNT = ALL.length - olderPage.length; // 初载页 = 末 24 条
 
-// --- 被测树指纹（结果文件溯源：基点 vs 修复 css 标记） ---
+// --- 被测树指纹（结果文件溯源） ---
 function cssFingerprint() {
   try {
     const css = readFileSync(join(WEB, 'css', 'chat.css'), 'utf8');
     return {
-      fixedNonReportGate: css.includes('.nf-hide-main-non-report #chat .row.nf-main-no-report'),
-      baseDirectChildGate: css.includes('.nf-hide-main-non-report #chat > .row.nf-main-no-report'),
+      processGate: css.includes('.nf-hide-main-process #chat .row.tool'),
+      retiredReportFace: /nf-main-no-report|nf-main-filtered|nf-main-original|data-nf-zero-output/.test(css),
     };
   } catch (e) { return { error: String(e) }; }
 }
@@ -113,6 +110,7 @@ const probe = (page, sel) => page.evaluate((s) => {
   return { found: true, display: getComputedStyle(el).display, h: Math.round(r.height * 10) / 10 };
 }, sel);
 const visible = (p) => p.found && p.display !== 'none' && p.h > 1;
+const displayable = (p) => p.found && p.display !== 'none';
 
 async function boot(browser, vp, { switchesOn = false } = {}) {
   const context = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
@@ -144,10 +142,10 @@ async function boot(browser, vp, { switchesOn = false } = {}) {
       if (m.type === 'getHistory') {
         if (m.beforeIndex == null) {
           const start = Math.max(0, ALL.length - INITIAL_COUNT);
-          ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: ALL.slice(start), hasMore: start > 0, offset: start, total: ALL.length }));
+          ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: ALL.slice(start), hasMore: start > 0, offset: start, total: ALL.length, requestId: m.requestId }));
         } else {
           const start = Math.max(0, m.beforeIndex - 50);
-          ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: ALL.slice(start, m.beforeIndex), hasMore: start > 0, offset: start, total: ALL.length }));
+          ws.send(JSON.stringify({ type: 'historyPage', sessionId: m.sessionId, messages: ALL.slice(start, m.beforeIndex), hasMore: start > 0, offset: start, total: ALL.length, requestId: m.requestId }));
         }
       }
     });
@@ -181,45 +179,41 @@ const check = (id, ok, desc, actual) => {
 async function runLeg(browser, vp, { switchesOn, tag }) {
   const { context, page } = await boot(browser, vp, { switchesOn });
   try {
-    const gateOn = await page.evaluate(() => document.documentElement.classList.contains('nf-hide-main-non-report'));
-    check(`S0${tag}`, switchesOn ? !gateOn : gateOn, `缺省开关⇒nf-hide-main-non-report=${switchesOn ? '不挂' : '挂'}`, gateOn);
+    const cls = await page.evaluate(() => document.documentElement.className);
+    const gateOn = /\bnf-hide-main-process\b/.test(cls);
+    const blueOn = /\bnf-hide-main-blue\b/.test(cls);
+    check(`S0a${tag}`, switchesOn ? !gateOn : gateOn, `缺省开关⇒nf-hide-main-process=${switchesOn ? '不挂' : '挂'}`, cls);
+    check(`S0b${tag}`, switchesOn ? !blueOn : blueOn, `缺省开关⇒nf-hide-main-blue=${switchesOn ? '不挂' : '挂'}`, cls);
 
-    // A5：初载腿（直子项）——开关关隐藏 / 开关开可见（两版一致）
-    const initNoReport = await probe(page, '#chat > .row.nf-main-no-report');
-    check(`A5a${tag}`, initNoReport.found && (switchesOn ? visible(initNoReport) : !visible(initNoReport)),
-      `初载无块行（直子项）${switchesOn ? '可见（开关开）' : '隐藏（开关关，两版一致）'}`, initNoReport);
-    const initZero = await probe(page, '#chat > .row:has(> .bubble[data-nf-zero-output])');
-    if (initZero.found) check(`A5b${tag}`, switchesOn ? true : !visible(initZero), '初载零块行（重放腿盖戳则关⇒隐）', initZero);
-    else console.log(`[SKIP] A5b${tag} 初载重放腿未盖零块戳（historyReplay 不落标，已知形态）`);
+    // A5：初载腿
+    const initText = await probe(page, '#chat > .row.ai:not(.thinking-row)');
+    check(`A5a${tag}`, visible(initText), '初载助手文本行始终可见（原文直通）', initText);
     const initInj = await probe(page, '#chat > .row.nf-main-injected');
-    check(`A5c${tag}`, initInj.found && (switchesOn ? visible(initInj) : !visible(initInj)),
+    check(`A5b${tag}`, initInj.found && (switchesOn ? visible(initInj) : !visible(initInj)),
       `初载注入行（蓝门）${switchesOn ? '可见' : '隐藏'}`, initInj);
     const initSched = await probe(page, '#chat > .row:has(> .bubble.injected.schedule-card)');
-    check(`A5d${tag}`, visible(initSched), '初载定时卡可见（常显；bubble 是 .row 子级，须经行探针）', initSched);
+    check(`A5c${tag}`, visible(initSched), '初载定时卡可见（常显；bubble 是 .row 子级，须经行探针）', initSched);
     await shot(page, `hpg-init-${switchesOn ? 'on' : 'off'}-${vp.name}`);
 
     // 补页腿
     await paginate(page);
+    const pageText = await probe(page, '.history-page .row.ai:not(.thinking-row)');
+    check(`A3a${tag}`, visible(pageText), '补页助手文本行始终可见（原文直通）', pageText);
+    const pageTool = await probe(page, '.history-page .row.tool');
+    const pageThink = await probe(page, '.history-page .row.ai.thinking-row');
+    const pageInj = await probe(page, '.history-page .row.nf-main-injected');
+    const pageSched = await probe(page, '.history-page .bubble.injected.schedule-card');
     if (!switchesOn) {
-      const noReport = await probe(page, '.history-page .row.nf-main-no-report');
-      check(`A3${tag}`, noReport.found && !visible(noReport), '补页无块行隐藏（修1对象：基点必红 h≈43 徽标泄露）', noReport);
-      const zeroRow = await probe(page, '.history-page .row:has(> .bubble[data-nf-zero-output])');
-      check(`A4${tag}`, zeroRow.found && !visible(zeroRow),
-        '补页零块行存在且不占可见高（结构卫兵：基点折角面折收本就不占高 / 修复后 display:none，两态一致；修1 的红由 A3 独担）', zeroRow);
-      const inj = await probe(page, '.history-page .row.nf-main-injected');
-      check(`A6a${tag}`, inj.found && !visible(inj), '补页注入行隐藏（蓝门类选择器，回归卫兵）', inj);
-      const sched = await probe(page, '.history-page .bubble.injected.schedule-card');
-      check(`A6b${tag}`, visible(sched), '补页定时卡可见（常显，回归卫兵）', sched);
+      check(`A3b${tag}`, pageInj.found && !visible(pageInj), '补页注入行隐藏（蓝门类选择器）', pageInj);
+      check(`A3c${tag}`, visible(pageSched), '补页定时卡可见（常显）', pageSched);
+      check(`A4a${tag}`, pageTool.found && pageTool.display === 'none', '补页工具行 display:none（过程门）', pageTool);
+      check(`A4b${tag}`, pageThink.found && pageThink.display === 'none', '补页思考行 display:none（过程门）', pageThink);
       await shot(page, `hpg-pag-off-${vp.name}`);
     } else {
-      const noReport = await probe(page, '.history-page .row.nf-main-no-report');
-      check(`A7${tag}`, visible(noReport), '开关开：补页无块行可见', noReport);
-      const zeroOn = await probe(page, '.history-page .row:has(> .bubble[data-nf-zero-output])');
-      check(`A8${tag}`, zeroOn.found, '开关开：补页零块行结构存在（无 turn-header 展开路径，见诊断）', zeroOn);
-      const inj = await probe(page, '.history-page .row.nf-main-injected');
-      check(`A9${tag}`, visible(inj), '开关开：补页注入行可见', inj);
-      const sched = await probe(page, '.history-page .bubble.injected.schedule-card');
-      check(`A10${tag}`, visible(sched), '开关开：补页定时卡可见', sched);
+      check(`A7${tag}`, visible(pageInj), '开关开：补页注入行可见', pageInj);
+      check(`A8${tag}`, visible(pageSched), '开关开：补页定时卡可见', pageSched);
+      check(`A9a${tag}`, displayable(pageTool), '开关开：补页工具行不挂 display:none（仍按既有 tuck 折叠）', pageTool);
+      check(`A9b${tag}`, displayable(pageThink), '开关开：补页思考行不挂 display:none（仍按既有 tuck 折叠）', pageThink);
       await shot(page, `hpg-pag-on-${vp.name}`);
     }
   } finally {
@@ -229,8 +223,11 @@ async function runLeg(browser, vp, { switchesOn, tag }) {
 
 const main = async () => {
   console.log(`[spec] procleak-history-page-gate WEB=${WEB}`);
-  console.log(`[spec] css fingerprint=${JSON.stringify(cssFingerprint())}`);
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const fp = cssFingerprint();
+  console.log(`[spec] css fingerprint=${JSON.stringify(fp)}`);
+  check('F1', fp.processGate === true, 'chat.css 含 nf-hide-main-process 过程门规则', fp);
+  check('F2', fp.retiredReportFace === false, 'chat.css 不含已退役报告面/零块面类名', fp);
+  const browser = await chromium.launch({ headless: true });
   try {
     for (const vp of [{ name: 'desktop', w: 1280, h: 800 }, { name: 'mobile', w: 390, h: 844 }]) {
       await runLeg(browser, vp, { switchesOn: false, tag: `-off-${vp.name}` });

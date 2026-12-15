@@ -301,6 +301,8 @@ async function probeMenu(page) {
       scrollDisplay: scroll ? getComputedStyle(scroll).display : null,
       scrollOverflowY: scroll ? getComputedStyle(scroll).overflowY : null,
       background: bs.backgroundColor,
+      backdropFilter: bs.backdropFilter || bs.webkitBackdropFilter || 'none',
+      radius: bs.borderRadius,
       userSelect: bs.userSelect,
       itemText: items.map((b) => b.textContent.trim()),
       itemMinH: btn0 ? parseFloat(btn0.minHeight) : 0,
@@ -386,8 +388,13 @@ try {
       ok(`${tag} 尾尖命中浮层（elementFromPoint，上方姿态）`, p.tailTipHit, JSON.stringify({ tip: p.tailTip, hit: p.tailTipHitTag }));
       const lw = await probeLabelLines(page);
       ok(`${tag} 标签全部单行（Range 行盒数 = 1）`, lw.allSingleLine, JSON.stringify(lw.perLabel));
-      const themeBg = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(28, 31, 39)';
-      ok(`${tag} 底色跟随主题（--ds-surface=${themeBg}）`, p.background === themeBg, p.background);
+      // 2026-12-15 手机端转发链路整改：消息菜单壳对齐 Canvas 顶栏合并按钮的
+      // 玻璃胶囊组（--fab-glass-bg / --nf-glass-input-filter / --ds-radius-pill），
+      // 不再是旧的实底 --ds-surface 圆角14块。
+      const themeGlass = theme === 'light' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(24, 28, 38, 0.16)';
+      ok(`${tag} 底色跟随主题（玻璃胶囊 --fab-glass-bg=${themeGlass}）`, p.background === themeGlass, p.background);
+      ok(`${tag} 玻璃材质 backdrop-filter 生效`, /blur\(/.test(p.backdropFilter), p.backdropFilter);
+      ok(`${tag} 胶囊圆角（--ds-radius-pill）`, parseFloat(p.radius) >= 999, p.radius);
       ok(`${tag} 浮层在锚上方且不遮锚`, p.anchorRect && p.menuRect.bottom <= p.anchorRect.top + 2, JSON.stringify({ menu: p.menuRect, anchor: p.anchorRect }));
       ok(`${tag} 未翻面（尾在下缘）`, !p.belowClass, String(p.belowClass));
       ok(`${tag} 横向钳在视口内`, p.menuRect.left >= 8 && p.menuRect.right <= 382, JSON.stringify(p.menuRect));

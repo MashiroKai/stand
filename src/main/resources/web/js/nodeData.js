@@ -536,8 +536,11 @@ export async function fetchProjectChanges(projectName, target) {
 }
 
 /** 拉取项目交付配置（面板数据源；Git 实读数字随载荷）。
+ *  branches = 本地分支名列表（GitWorktrees.branchTips；非本机项目为空）；
+ *  gateCandidates = 门禁候选 [{source,label,command}]（package.json / Makefile /
+ *  scripts/run-checks.mjs / AGENTS.md / README.md；非本机项目为空）。
  *  @param {string} projectName
- *  @returns {Promise<{config:any, numbers:any}>} */
+ *  @returns {Promise<{config:any, numbers:any, branches:string[], gateCandidates:Array<{source:string,label:string,command:string}>}>} */
 export async function fetchDeliveryConfig(projectName) {
   const r = await fetch(API.deliveryConfig(projectName), { headers: authHeaders() });
   if (r.status === 401 || r.status === 403) noteAuthRejected('delivery-config');
@@ -548,7 +551,7 @@ export async function fetchDeliveryConfig(projectName) {
 
 /** 保存项目交付配置（expectedVersion CAS 写穿）。409 = 拒绝（Error.message = 服务端人话，无码）。
  *  @param {string} projectName
- *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string}} body
+ *  @param {{expectedVersion: number, mode?: string, developmentLine?: string, integrationLine?: string, acceptCheck?: string, protectedTargets?: string[]}} body
  *  @returns {Promise<{saved: boolean, config: any}>} */
 export async function putDeliveryConfig(projectName, body) {
   const r = await fetch(API.deliveryConfig(projectName), {

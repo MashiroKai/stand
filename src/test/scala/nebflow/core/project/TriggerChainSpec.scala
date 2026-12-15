@@ -66,6 +66,8 @@ class TriggerChainSpec extends CatsEffectSuite:
     delayOf: String => FiniteDuration = _ => 0.millis
   ):
     val inputs: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
+    // 执行面纯文本收尾触发 Finish 提醒轮：提醒轮重放同一答复，不计入 inputs、不重走延迟。
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
 
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
@@ -73,10 +75,17 @@ class TriggerChainSpec extends CatsEffectSuite:
         req: LlmRequest,
         onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
       ): Stream[IO, StreamChunk] =
-        val text = req.messages.map(_.textContent).mkString("\n")
-        Stream
-          .eval(inputs.update(_ :+ text) >> IO.sleep(delayOf(text)))
-          .flatMap(_ => Stream(StreamChunk.TextDelta(replyOf(text)), StreamChunk.Done(None, None)))
+        val last = req.messages.lastOption.map(_.textContent).getOrElse("")
+        if last.contains("Call `Finish` now") then
+          Stream
+            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, "ok")))
+            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+        else
+          val text = req.messages.map(_.textContent).mkString("\n")
+          val reply = replyOf(text)
+          Stream
+            .eval(inputs.update(_ :+ text) >> lastReplies.update(_.updated(req.sessionId, reply)) >> IO.sleep(delayOf(text)))
+            .flatMap(_ => Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None)))
 
   end DispatchLlm
 

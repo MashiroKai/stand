@@ -216,6 +216,28 @@ object BlockingSubagent:
             )
           )
           .handleErrorWith(e => logger.warn(s"subAgentTaskStore.recordTask failed: ${e.getMessage}"))
+        // 阻塞型子会话的「座位记录」（graceful-restart-resume B3/B4）：写一条 DelegateRegistry
+        // 记录（cwd / 项目绑定 / 父会话），boot 复活腿才能把这类子会话喂给既有 delegate 复活
+        // 资格闸（闸要求 registry.find(taskId) 在场）并据此重建座位。正常收尾（reap）即移除，
+        // 只有进程崩溃留下的在飞子会话记录会跨 boot 存在。失败软化——不拖累 spawn 本体。
+        _ <- IO
+          .blocking(
+            DelegateRegistry.put(
+              DelegateRegistry.Record(
+                id = childId,
+                executor = nebflow.core.executor.ExecutorRegistry.DefaultId,
+                cwd = effectiveCwd,
+                project = ctx.projectBinding.map(_.project),
+                projectBinding = ctx.projectBinding,
+                taskId = None,
+                parentSessionId = parentSid.getOrElse(""),
+                title = description,
+                createdAt = startMs,
+                projectWorkspace = Some(effectiveProjectRoot)
+              )
+            )
+          )
+          .handleErrorWith(e => logger.warn(s"subagent seat record write failed for $childId: ${e.getMessage}"))
         includeResetHazard = mode == SubagentMode.Worker && isolation == SubagentIsolation.Workspace
         firstMessage =
           if includeResetHazard then promptWithWorkerRule(resolvedPrompt)
@@ -249,6 +271,11 @@ object BlockingSubagent:
           childRef = ref,
           completed = result.isRight
         )
+        // 座位记录只在「在飞（可被 boot 复活）」期间有意义；正常收尾即摘掉，零残留。
+        _ <- IO.blocking(DelegateRegistry.remove(childId)).attempt.flatMap {
+          case Left(err) => logger.warn(s"subagent seat record cleanup failed for $childId: $err")
+          case Right(_) => IO.unit
+        }
         durationMs = System.currentTimeMillis() - startMs
         finalResult <- worktreeSetup match
           case Some((branchName, baseSha)) =>
@@ -416,13 +443,15 @@ object BlockingSubagent:
     ctx.rootSessionId.orElse(ctx.sessionId).getOrElse("")
 
   /**
-   * 首条用户消息包装：等待纪律铁律（[[Defaults.NoSleepPollRule]]）→ report 块纪律行
-   * （[[Defaults.OutputBlockRule]]，作者 2026-12-14 回滚令恢复后台注入）→ 原文
+   * 首条用户消息包装：终态契约（[[Defaults.FinishRule]]）→ 原文（worker 面另有
+   * reset 警示行）。retire-report-block PR A：report 块纪律行与「结束回合等唤醒」的
+   * 等待句已从本面删除——阻塞型 Subagent 的每一轮都在调用方的回合内，没有可用来
+   * 「结束回合」的空档，收口唯一形态是 `Finish`。
    * （worker 版在纪律行与原文之间再插 [[DelegateTool.ResetHazardLine]]）。
    */
   private[tools] def promptWithRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n$prompt"
+    s"${Defaults.FinishRule}\n\n$prompt"
 
   private[tools] def promptWithWorkerRule(prompt: String): String =
-    s"${Defaults.NoSleepPollRule}\n\n${Defaults.OutputBlockRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
+    s"${Defaults.FinishRule}\n\n${DelegateTool.ResetHazardLine}\n\n$prompt"
 end BlockingSubagent

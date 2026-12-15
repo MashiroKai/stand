@@ -312,8 +312,8 @@ async function setupSessionAndMeasure(browser, vpCfg) {
     const chatNodes = chat ? chat.querySelectorAll('*').length : 0;
     const totalNodes = document.querySelectorAll('*').length;
     const rows = chat ? chat.querySelectorAll('.row').length : 0;
-    const loadMoreBtn = chat ? chat.querySelector('.bgagent-load-more-btn') : null;
-    const historyBar = chat ? chat.querySelector('.bgagent-history-bar') : null;
+    const loadMoreBtn = chat ? chat.querySelector('.history-loader') : null;
+    const historyBar = chat ? chat.querySelector('.history-loader') : null;
     const mdExpandBtns = chat ? chat.querySelectorAll('.bgagent-md-expand-btn').length : 0;
     return {
       chatNodes,
@@ -340,15 +340,14 @@ async function setupSessionAndMeasure(browser, vpCfg) {
   let interactionMetrics = null;
   if (MODE === 'verify') {
     if (wantVideo) await page.waitForTimeout(2400);
-    // 1. Test scroll & click "load older messages"
+    // 1. Test scroll to top (auto older-page gate; 弹窗自画按钮已随显示批退役)
     const framesBeforeLoadMore = wsFrames.length;
     const clickedLoadMore = await page.evaluate(() => {
       const chat = document.querySelector('.bgagent-overlay .flow-agent-chat');
       if (!chat) return false;
       chat.scrollTop = 0;
-      const btn = chat.querySelector('.bgagent-load-more-btn');
-      if (btn) { btn.click(); return true; }
-      return false;
+      chat.dispatchEvent(new Event('scroll'));
+      return true;
     });
     await page.waitForTimeout(wantVideo ? 2600 : 350);
     await settle(page, 150);
@@ -358,7 +357,7 @@ async function setupSessionAndMeasure(browser, vpCfg) {
       return {
         chatNodes: chat ? chat.querySelectorAll('*').length : 0,
         rows: chat ? chat.querySelectorAll('.row').length : 0,
-        historyBarText: chat?.querySelector('.bgagent-history-bar')?.textContent.trim() || '',
+        historyBarText: chat?.querySelector('.history-loader')?.textContent.trim() || '',
       };
     });
 
@@ -383,20 +382,19 @@ async function setupSessionAndMeasure(browser, vpCfg) {
       return { found: true, hasMoreBtn: !!moreBtn, linesBefore, linesAfter };
     }, wantVideo);
 
-    // 3. Test long Markdown expand + "继续展开"
+    // 3. 长 Markdown：显示集中优化批（2026-12-14）后正文一次到底，
+    //    没有「继续展开」按钮 —— 这里钉「尾段一次可见、零折起件」。
     const mdExpandResult = await page.evaluate(async (slow) => {
       const chat = document.querySelector('.bgagent-overlay .flow-agent-chat');
-      // Scroll back to bottom where big markdown rows are
       chat.scrollTop = chat.scrollHeight;
       await new Promise((r) => setTimeout(r, slow ? 1800 : 120));
-      const btn = chat.querySelector('.bgagent-md-expand-btn');
-      if (!btn) return { found: false };
-      const bubble = btn.closest('.row')?.querySelector('.bubble.ai') || btn.closest('.bubble') || btn.parentElement;
-      const lenBefore = bubble ? bubble.textContent.length : 0;
-      btn.click();
-      await new Promise((r) => setTimeout(r, slow ? 2200 : 60));
-      const lenAfter = bubble ? bubble.textContent.length : 0;
-      return { found: true, lenBefore, lenAfter };
+      const btns = chat.querySelectorAll('.bgagent-md-expand-btn').length;
+      const bubbles = Array.from(chat.querySelectorAll('.row.ai .bubble.ai'));
+      const longest = bubbles.reduce((best, b) => {
+        const n = (b.textContent || '').length;
+        return n > best.len ? { len: n, el: b } : best;
+      }, { len: 0, el: null });
+      return { found: longest.len > 1200, foldButtons: btns, longestBubbleChars: longest.len };
     }, wantVideo);
 
     // 4. Test switching to session B and back to A
@@ -500,23 +498,30 @@ async function main() {
   console.log(`Saved metrics -> ${outJson}`);
 
   if (MODE === 'verify') {
+    // 显示集中优化批（2026-12-14）：虚拟窗口整件退役 ⇒ 「≤14 行 / chatNodes<1500」这条
+    // 改前预算不再成立（作者令「消息完整显示，不做折起」= 全量行在 DOM）。新的上界 =
+    // 分页预算：BG_PAGE_LIMIT=30 行/页 ⇒ 一页 + 实时尾行的节点量级，留 3 倍余量到 4500。
+    const CHAT_NODE_BUDGET = 4500;
     const failures = [];
     for (const r of results) {
       if (r.wsRequestCount !== 1) failures.push(`${r.viewport}: wsRequestCount=${r.wsRequestCount} !== 1`);
       if (r.wsBytes >= 300 * 1024) failures.push(`${r.viewport}: wsBytes=${r.wsBytes} >= 307200`);
-      if (r.chatNodes >= 1500) failures.push(`${r.viewport}: chatNodes=${r.chatNodes} >= 1500`);
+      if (r.chatNodes >= CHAT_NODE_BUDGET) failures.push(`${r.viewport}: chatNodes=${r.chatNodes} >= ${CHAT_NODE_BUDGET}`);
       if (r.longTaskCount > 0) failures.push(`${r.viewport}: longTaskCount=${r.longTaskCount} > 0`);
       if (r.pageErrors.length > 0) failures.push(`${r.viewport}: pageErrors=${r.pageErrors.length}`);
-      if (!r.hasLoadMoreBtn) failures.push(`${r.viewport}: missing .bgagent-load-more-btn`);
+      if (!r.hasLoadMoreBtn) failures.push(`${r.viewport}: missing the shared .history-loader row`);
       const im = r.interactionMetrics;
       if (!im || !im.clickedLoadMore || im.newFramesOnLoadMore !== 1) {
-        failures.push(`${r.viewport}: loadMore did not trigger exactly 1 getHistory frame`);
+        failures.push(`${r.viewport}: scroll-to-top did not trigger exactly 1 getHistory frame`);
       }
-      if (im && im.afterLoadMore.chatNodes >= 1500) {
-        failures.push(`${r.viewport}: chatNodes after loadMore=${im.afterLoadMore.chatNodes} >= 1500`);
+      if (im && im.afterLoadMore.chatNodes >= CHAT_NODE_BUDGET) {
+        failures.push(`${r.viewport}: chatNodes after loadMore=${im.afterLoadMore.chatNodes} >= ${CHAT_NODE_BUDGET}`);
       }
-      if (im && im.switchBackA.chatNodes >= 1500) {
-        failures.push(`${r.viewport}: chatNodes after switchBack=${im.switchBackA.chatNodes} >= 1500`);
+      if (im && im.switchBackA.chatNodes >= CHAT_NODE_BUDGET) {
+        failures.push(`${r.viewport}: chatNodes after switchBack=${im.switchBackA.chatNodes} >= ${CHAT_NODE_BUDGET}`);
+      }
+      if (im && im.mdExpandResult && im.mdExpandResult.foldButtons !== 0) {
+        failures.push(`${r.viewport}: retired md fold buttons present=${im.mdExpandResult.foldButtons}`);
       }
     }
     if (failures.length > 0) {

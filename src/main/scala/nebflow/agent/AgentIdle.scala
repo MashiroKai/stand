@@ -168,10 +168,8 @@ private[agent] object AgentIdle:
   /**
    * 邮箱注入裁决 → 下一行为（W1/W5 两条 idle 面腿的唯一收口）。
    *
-   * 三态语义见 [[MailboxDrain.IdleInjection]]：`Woken` 采纳唤醒轮；`Absorbed` **不**
-   * 开 turn 但必须采纳携带的状态（过程件正文已进上下文）；`Nothing` 回原 idle。
-   * 过程件批（2026-12-13 二批）之前这里只可能是 `Option[Behavior]`，`Absorbed` 态
-   * 无处表达 ⇒ 过程件要么唤醒父会话、要么正文丢失。
+   * 两态语义见 [[MailboxDrain.IdleInjection]]：`Woken` 采纳唤醒轮；`Nothing` 回原 idle。
+   * （retire-report-block PR A：过程件通道删除后「吸收态」不再存在。）
    */
   private[agent] def idleInjectionBehavior(
     agentDef: AgentDef,
@@ -184,7 +182,6 @@ private[agent] object AgentIdle:
   )(using ctx: ActorContext[AgentCommand]): Behavior[AgentCommand] =
     injection match
       case MailboxDrain.IdleInjection.Woken(behavior) => behavior
-      case MailboxDrain.IdleInjection.Absorbed(absorbed) => idle(agentDef, resources, depth, parentRef, absorbed)
       case MailboxDrain.IdleInjection.Nothing => idle(agentDef, resources, depth, parentRef, state)
 
   private[agent] def idle(
@@ -850,26 +847,6 @@ private[agent] object AgentIdle:
               )
             yield result
             end for
-          else if TurnBoundaryDrains.isProgressNotice(event) then
-            // ═══ 过程件（非终态 child-report progress）：只进上下文 + 上气泡，
-            //     **绝不唤醒父会话**（2026-12-13 作者实机打回 P0，本批根治）════════
-            // 机制：本分支此前属于下方 else 的「immediate result」腿 ⇒ 每条中间文本
-            // 都走 pipeLlmCall + withNextLoopTurn，父会话被强行开一个新 turn。过程件
-            // 是背景叙述，不是结果：落进 state.messages（父会话下一个回合自然读到）
-            // 并保留可见注入泡（作者裁定③「delegate 过程全部显示」），然后回 idle。
-            // 无 turn = 无 LLM 调用 = 无「Noted (…)」对白；终态腿零改动。
-            val progressed =
-              state.withMessages(
-                state.messages :+ immediateEventMessage(injectionText, event, visSource.orElse(Some("external")))
-              )
-            for
-              _ <- receiveVisibility(waiting = false)
-              // 投递台账照记（同 identity 的过程件重投在这里折掉，防上下文重复堆积）。
-              _ <- DeliveredReceiptLedger.markDelivered(
-                state.sessionId.getOrElse(""),
-                DeliveredReceiptLedger.identityKeys(event)
-              )
-            yield idle(agentDef, resources, depth, parentRef, progressed)
           else
             // Single immediate result (no batch in flight) or non-subagent event.
             // ═══ 节点完成闸（bgtask-completion-gate 批，作者 2026-09-05 18:29 裁定）═══
@@ -1207,8 +1184,6 @@ private[agent] object AgentIdle:
       // ═══ W5 邮箱门铃（P2 邮箱化批，设计 §3.4 唤醒点⑤）═════════════════════
       // idle 即扫即注：信早已在盘上（mailOnce），门铃只是「请扫箱」的唤醒信号。
       // 空箱（竞态迟到门铃/已被 W3 收口抢先消费）= 幂等 no-op 回 idle。
-      // 🔴 过程件批（2026-12-13 二批）：全过程件批 ⇒ `Absorbed`（正文进上下文 + 上气泡，
-      //    **不开 turn**）——必须采纳其携带的状态，否则正文在 unlink 之后就真丢了。
       case AgentCommand.MailboxArrived =>
         MailboxDrain.automaticInjectionAllowed(resources, state.sessionId).flatMap {
           case false => IO.pure(idle(agentDef, resources, depth, parentRef, state))

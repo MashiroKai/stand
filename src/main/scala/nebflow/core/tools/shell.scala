@@ -915,6 +915,20 @@ final class ShellSession private (
   private[tools] val SleepCommandRe = """\bsleep\s+\d+""".r
 
   /**
+   * 末尾是 `| tail`（含 `| tail -n N` / `| tail N`）的命令。tail 会把输入缓冲
+   * 到 EOF 才输出，期间 stdout 行数零增长。
+   *
+   * BashTool 只对「整条命令是单一管道」剥掉 tail 并在 Java 侧截尾（见 BashTool
+   * `extractTailTruncation`）；多语句命令保留原管道 ⇒ 这里命中即「末尾是
+   * `| tail` 且未被剥尾」：停滞类检测（前台 no-progress / 后台 B1/B2 / 活动桥）
+   * 不得把「输出行数长时间不增长」判成停滞。
+   */
+  private[tools] val TrailingTailPipeRe = """\|\s*tail(?:\s+[^\n]*)?\s*$""".r
+
+  private[tools] def isTrailingTailPipe(command: String): Boolean =
+    command != null && TrailingTailPipeRe.findFirstMatchIn(command).isDefined
+
+  /**
    * Foreground no-progress ceiling. A foreground command
    * that makes NO progress — no new output AND no CPU progress within a
    * single sample window (see Defaults.ForegroundCpuProgressNanos) — for this
@@ -1141,9 +1155,10 @@ final class ShellSession private (
       // 的带——①「前 30s 零输出 ∧ CPU 率 ∈ (0.333, 5] ms/s」；② `persistent=true`
       // 服务型（B1/B2 整条跳过，M3 是其现读唯一杀器）。二者均为已知情接受项。
       //
-      // Sleep-like commands are excluded — they legitimately produce no
-      // output while their timer runs.
-      val isSleepLike = SleepCommandRe.findFirstIn(command).isDefined
+      // Sleep-like commands and un-stripped trailing `| tail` pipelines are
+      // excluded — they legitimately produce no output while waiting.
+      val isSleepLike =
+        SleepCommandRe.findFirstIn(command).isDefined || isTrailingTailPipe(command)
 
       // Set when WE killed the tree (vs. natural exit) so the result carries the
       // informative TimeoutException instead of a bare exit code.
@@ -1534,7 +1549,11 @@ final class ShellSession private (
               IO.unit
             else
               // Process still alive — B1/B2 checks
-              val isSleepLike = SleepCommandRe.findFirstIn(command).isDefined
+              // Sleep-like commands and un-stripped trailing `| tail` pipelines
+              // (tail buffers until EOF ⇒ zero line growth is not a stall) are
+              // exempt from B1 idle and B2 stall-kill judgments.
+              val isSleepLike =
+                SleepCommandRe.findFirstIn(command).isDefined || isTrailingTailPipe(command)
               val now = System.currentTimeMillis()
               val idleMs = now - health.lastActivityMs.get()
               val runningMs = now - health.startedAtMs.get()
@@ -1573,8 +1592,10 @@ final class ShellSession private (
                     // 之外再无其它出口守卫。（`slowNotified` 已置位 ⇒ 不再重复提醒。）
                     loop(lines, cpu, stuckStartMs)
                 else loop(lines, cpu, stuckStartMs)
-              else if hardTimeoutHit && !progress then
+              else if hardTimeoutHit && !progress && !isTrailingTailPipe(command) then
                 // B2：硬超时后停滞观察——零输出零 CPU 连续 ≥ stuckWindowSec 才杀
+                // （只豁免未剥尾的尾部 `| tail` 命令：tail 缓冲期零行增长不是停滞；
+                //   `sleep` 的既有语义保持不变——硬超时后仍会被 B2 杀。）
                 if stuckStartMs == 0L then loop(lines, cpu, now)
                 else if now - stuckStartMs >= stuckWindowMs then
                   if health.deadNotified.compareAndSet(false, true) then
@@ -1810,6 +1831,48 @@ end ShellSession
 
 object ShellSession:
 
+  /** One-shot shell launch spec shared by the Bash tool and conditional probes. */
+  final case class ShellLaunch(
+    executable: String,
+    args: List[String],
+    env: Map[String, String],
+    feedStdin: Boolean
+  )
+
+  private val isWindowsPlatform: Boolean =
+    sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private val windowsBashCandidates: List[String] =
+    val progFiles = sys.env.getOrElse("ProgramFiles", "C:\\Program Files")
+    val progFilesX86 = sys.env.getOrElse("ProgramFiles(x86)", "C:\\Program Files (x86)")
+    val localAppData = sys.env.getOrElse("LOCALAPPDATA", "")
+    nebflow.core.InstallLayout.bundledBash.toList ++
+      List(
+        s"$progFiles\\Git\\bin\\bash.exe",
+        s"$progFilesX86\\Git\\bin\\bash.exe"
+      ) ++ (if localAppData.nonEmpty then List(s"$localAppData\\Programs\\Git\\bin\\bash.exe") else Nil)
+
+  /**
+   * Build the exact shell invocation used by BashTool: on Windows the resolved
+   * Git Bash path with the command fed through stdin, on POSIX `bash -c`.
+   * Returns Left when Windows has no resolvable Git Bash (startup failure, not Unmet).
+   */
+  def shellLaunch(command: String): Either[String, ShellLaunch] =
+    if !isWindowsPlatform then Right(ShellLaunch(resolvedBashPath, List("-c", command), Map.empty, feedStdin = false))
+    else
+      windowsBashCandidates.find(p => new File(p).exists()) match
+        case Some(path) =>
+          val bundled = nebflow.core.InstallLayout.bundledBash.contains(path)
+          val baseArgs = if bundled then List("-l", "-s") else List("-s")
+          val baseEnv = Map("PYTHONUTF8" -> "1", "PYTHONIOENCODING" -> "utf-8")
+          val env = if bundled then baseEnv + ("MSYSTEM" -> "MINGW64") else baseEnv
+          Right(ShellLaunch(path, baseArgs, env, feedStdin = true))
+        case None =>
+          Left(
+            "Git Bash not found. Install Git for Windows or re-run the Stand installer " +
+              "(no candidate in bundled MinGit / Program Files / LOCALAPPDATA)."
+          )
+
   /**
    * 任务图观测腿 logger（[bg-job-graph] 结构化行统一出口）——death-watch 误报
    * 修复批 ④：companion 级（类体与清理 fiber 两腿共用）。
@@ -1892,19 +1955,8 @@ object ShellSession:
    * tested with the release, and zero external dependency.
    */
   lazy val resolvedBashPath: String =
-    val isWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
-    if !isWindows then "bash"
-    else
-      val progFiles = sys.env.getOrElse("ProgramFiles", "C:\\Program Files")
-      val progFilesX86 = sys.env.getOrElse("ProgramFiles(x86)", "C:\\Program Files (x86)")
-      val localAppData = sys.env.getOrElse("LOCALAPPDATA", "")
-      val candidates =
-        nebflow.core.InstallLayout.bundledBash.toList ++
-          List(
-            s"$progFiles\\Git\\bin\\bash.exe",
-            s"$progFilesX86\\Git\\bin\\bash.exe"
-          ) ++ (if localAppData.nonEmpty then List(s"$localAppData\\Programs\\Git\\bin\\bash.exe") else Nil)
-      candidates.find(p => new File(p).exists()).getOrElse("bash")
+    if !isWindowsPlatform then "bash"
+    else windowsBashCandidates.find(p => new File(p).exists()).getOrElse("bash")
 
   /**
    * True when resolvedBashPath picked the bundled MinGit copy — that one is

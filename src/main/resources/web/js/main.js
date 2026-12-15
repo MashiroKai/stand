@@ -149,6 +149,9 @@ import {
 } from './modal.js';
 import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
+// 宠物形象批 B3（#4868）：语音气泡的宠物形象面。挂载点与气泡同序 —— 气泡在
+// （voiceOrbEnabled）才谈得上「把中间那颗球换成宠物」，故与 initMicOrb 同块 latch。
+import { initPetOrb } from './petOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
 // 读取口调用）零改动；夹具在场 = stub 读取口恒夹具优先（harness 兼容缝）。
@@ -1326,7 +1329,6 @@ onMessage('textDelta', (msg, view) => {
   if (sid) {
     state.sessionTexts[sid] = (state.sessionTexts[sid] || '') + msg.delta;
     // 追加批（2026-11-22）：缓冲身份 = 帧上服务端戳（`=== true` 才是 root；缺戳 ⇒ false，不猜）。
-    state.sessionTextIdentity[sid] = msg.isRoot === true;
   }
   resetStreamTimeout(sid);
   state.lastStreamActivity = Date.now();
@@ -1337,7 +1339,7 @@ onMessage('textDelta', (msg, view) => {
     // Finish thinking bubble before first text delta
     if (activeView.stream.currentThinkingBubble) finishThinking();
     // B2 (RC-2): hand the frame's identity (round, block) to the renderer.
-    appendAiText(msg.delta, { round: msg.round, block: msg.block, isRoot: msg.isRoot });
+    appendAiText(msg.delta, { round: msg.round, block: msg.block });
     // 正文流式预览（stream-visible 批 2026-12-14）：主窗正文受 report 纪律与缓冲
     // 契约闸住，段末才整段落地；把最新一段正文同步到工作线单行，过程面从首个
     // delta 起就有可见动静（工作线无法被「过程不可见」开关压掉，见 chat.css
@@ -1381,7 +1383,7 @@ onMessage('textDone', (msg, view) => {
     // (must reset between turns to avoid cross-turn concatenation).
     const thinkingText = state.sessionThinkingBuffers[sid] || '';
     saveMsg({type: 'ai', text: state.sessionTexts[sid], thinking: thinkingText || undefined}, sid);
-    state.pendingRestore[sid] = { text: state.sessionTexts[sid], thinking: thinkingText || undefined, isRoot: state.sessionTextIdentity[sid] === true };
+    state.pendingRestore[sid] = { text: state.sessionTexts[sid], thinking: thinkingText || undefined };
     delete state.sessionTexts[sid];
     if (state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
   }
@@ -1701,7 +1703,7 @@ onMessage('done', (msg, view) => {
         saveMsg({type: 'ai', text, thinking: thinkingText || undefined, durationMs, model: msg.model, terminal: true}, msg.sessionId);
         // pendingRestore only contains the LAST round's data (not concatenated across rounds),
         // so dedup against backend history (last Ai message) works correctly.
-        state.pendingRestore[msg.sessionId] = { text, thinking: thinkingText || undefined, durationMs, model: msg.model, isRoot: state.sessionTextIdentity[msg.sessionId] === true };
+        state.pendingRestore[msg.sessionId] = { text, thinking: thinkingText || undefined, durationMs, model: msg.model };
       }
       delete state.sessionTexts[msg.sessionId];
       delete state.sessionThinkingBuffers[msg.sessionId];
@@ -3995,6 +3997,9 @@ onMessage('configData', (msg, view) => {
     voiceGateDecided = true;
     applyVoiceSeal(voiceEnabled(), voiceOrbEnabled());
     if (voiceOrbEnabled()) initMicOrb();
+    // 宠物形象批 B3（#4868）：气泡形象面。幂等；自带会话/Bot 事件订阅与首刷，
+    // 没有形象的会话一个节点都不建（见 js/petOrb.js 顶部判据）。
+    initPetOrb();
   }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
   const editor = document.getElementById('config-editor');
@@ -4485,6 +4490,9 @@ function formatDuration(ms) {
 function bgTaskRowState(task) {
   if (task.status === 'cancelling') return 'cancelling';
   if (task.status === 'failed') return 'failed';
+  // 后台处置批 B4（2026-12-15）：重启截断终态 / 远端对端已结束 —— 各走 bgRowStatus
+  // 单表同名键（图标/色调/无障碍词由表出，行内状态词走 statusLabel）。
+  if (task.status === 'interrupted-by-restart' || task.status === 'broken') return task.status;
   if (task.status === 'completed' || task.status === 'cancelled') return 'done';
   const hb = task.heartbeat;
   if (hb) {
@@ -4594,8 +4602,10 @@ const bgFamilyExpanded = new Map();
 
 function bgAggregateDot(states) {
   if (states.includes('stuck')) return 'bg-status-stuck';
-  if (states.includes('failed')) return 'bg-status-error';
+  if (states.includes('failed') || states.includes('broken')) return 'bg-status-error';
   if (states.includes('running') || states.includes('idle') || states.includes('cancelling')) return 'bg-status-active';
+  // 后台处置批 B4（2026-12-15）：同族全为重启截断终态 ⇒ 中性灰档（非完成 ✓）。
+  if (states.includes('interrupted-by-restart')) return 'bg-status-cancelled';
   return 'bg-status-done';
 }
 
@@ -4656,13 +4666,15 @@ function renderBgDropdown() {
       task.status === 'completed' ? t('bg.completed')
       : task.status === 'failed' ? t('bg.failed')
       : task.status === 'cancelled' ? t('bg.cancelled')
+      : task.status === 'interrupted-by-restart' ? t('bg.interruptedByRestart')
+      : task.status === 'broken' ? t('bg.broken')
       : rowState === 'cancelling' ? t('bg.cancelling')
       : rowState === 'stuck' ? t('bg.stuck')
       : t('bg.running');
     // 三行结构批：状态位走 bgRowStatus 单表（图标 + 色调 + 无障碍词），行内不再写
     // 中文状态词——词只作 aria-label / title / sr-only 文本存在。
     const bgState = rowState === 'failed' ? 'error' : rowState;
-    const endedClass = (rowState === 'done' || rowState === 'failed') ? ' bg-task-ended' : '';
+    const endedClass = (rowState === 'done' || rowState === 'failed' || rowState === 'interrupted-by-restart' || rowState === 'broken') ? ' bg-task-ended' : '';
     const { cat, label } = bgTaskOrigin(task);
     // 设备同级批（作者令 2026-11-01「本地/远程这组徽标整对退役」）：行内一律带设备
     // chip（本机也是普通设备——读设备名册现名，不再出现「本地」字样），原
@@ -4790,6 +4802,8 @@ function renderBgDropdown() {
     const states = members.map((m) => bgTaskRowState(m));
     const runningCount = states.filter((s) => s === 'running' || s === 'idle' || s === 'stuck').length;
     const cancellingCount = states.filter((s) => s === 'cancelling').length;
+    const brokenCount = states.filter((s) => s === 'broken').length;
+    const interruptedCount = states.filter((s) => s === 'interrupted-by-restart').length;
     // 族头聚合态（三行结构批）：聚合点词表 → bgRowStatus 状态键（stuck > failed >
     // running/idle/cancelling > done 的优先级同 bgAggregateDot，单表出图标/色调）。
     const aggTone = bgAggregateDot(states).replace('bg-status-', '');
@@ -4797,6 +4811,8 @@ function renderBgDropdown() {
     const stateWord = runningCount > 0
       ? t('bg.familyRunning', { count: runningCount })
       : cancellingCount > 0 ? t('bg.cancelling')
+      : brokenCount > 0 ? t('bg.broken')
+      : interruptedCount > 0 ? t('bg.interruptedByRestart')
       : t('bg.familyDone', { count: members.length });
     const totalLines = members.reduce((acc, m) => {
       const hb = m.heartbeat;
@@ -6276,7 +6292,10 @@ onMessage('activeBgTasks', (msg) => {
         status: (prev && prev.status === 'cancelling' && t.status === 'running') ? 'cancelling' : t.status,
         startedAt: t.startedAt || (prev ? prev.startedAt : Date.now()),
         heartbeat: (prev && prev.heartbeat) || t.heartbeat || null,
-        finishedAt: prev ? prev.finishedAt : undefined,
+        // 后台处置批 B4（2026-12-15）：快照终态展示行（interrupted-by-restart /
+        // broken）带后端 finishedAt —— 冻结时长与留存截止都读它（旧行为只用本地
+        // prev.finishedAt，刷新后新会话桶里 prev 缺席会丢时间戳）。
+        finishedAt: (typeof t.finishedAt === 'number') ? t.finishedAt : (prev ? prev.finishedAt : undefined),
         evictAt: prev ? prev.evictAt : undefined,
         // 来源/kind（2026-09-07 重设计）：快照为权威源（BgTaskRegistry
         // activeTasksJson 已补 origin/originLabel/kind），旧后端缺省时沿用

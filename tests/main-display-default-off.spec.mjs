@@ -118,7 +118,7 @@ async function seedAndRead(page, seed) {
     };
     return {
       hideBlue: html.classList.contains('nf-hide-main-blue'),
-      hideNonReport: html.classList.contains('nf-hide-main-non-report'),
+      hideNonReport: html.classList.contains('nf-hide-main-process'),
       blueToggle: state('toggle-main-blue-messages'),
       nonReportToggle: state('toggle-main-non-report'),
       stored: {

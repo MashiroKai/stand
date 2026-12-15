@@ -750,30 +750,47 @@ object RecallEngine:
           SessionMeta(sid, "画布问答", None, mt, mt)
         }
 
-  private def upsertOneSession(
-    conn: Connection,
-    dataRoot: os.Path,
-    s: SessionMeta,
-    kind: String,
-    reason: String,
-    incrementalFts: Boolean
-  ): (Int, Int) =
+  /**
+   * 单会话的**落盘面抽取结果**（纯磁盘读 + 解析，零 DB 访问）。
+   *
+   * 抽取必须在 [[writeLock]] **外**完成（2026-12-14 召回锁争用批）：锁内的慢读点
+   * 实测就在 `readSessionFile`（`os.read` 一个大会话 JSON / 压缩快照），生产线程
+   * 快照里它当持锁者时 48 个通知纤维 BLOCKED 在同一把锁上，而 `queryChatSearch`
+   * 的历史加载腿也走 `upsertSession` ⇒ 作者「什么都加载不出来」。抽取口径与顺序
+   * （主文件 + compaction 快照 + ui 附件去重）与原 `upsertOneSession` 首段逐行同源。
+   */
+  private final case class SessionPayload(rows: List[MessageRow], atts: List[AttachmentRow], diskMtime: Long)
+
+  private def extractPayload(dataRoot: os.Path, sid: String): SessionPayload =
     val (rows, baseAtts) =
-      iterSessionSources(s.id, dataRoot)
+      iterSessionSources(sid, dataRoot)
         .map { p => extractMessages(readSessionFile(p)) }
         .foldLeft((List.empty[MessageRow], List.empty[AttachmentRow])) { case ((r1, a1), (r2, a2)) =>
           (r1 ++ r2, a1 ++ a2)
         }
-    val uiAtts = extractUiArtifacts(dataRoot / "sessions" / s"${s.id}.ui.json")
+    val uiAtts = extractUiArtifacts(dataRoot / "sessions" / s"$sid.ui.json")
     val atts = (baseAtts ++ uiAtts).distinctBy(a => (a.ts, a.kind, a.path))
+    val jsonPath = dataRoot / "sessions" / s"$sid.json"
+    val uiPath = dataRoot / "sessions" / s"$sid.ui.json"
+    val diskMtime = List(jsonPath, uiPath).filter(os.isFile).map(os.mtime).foldLeft(0L)(math.max)
+    SessionPayload(rows, atts, diskMtime)
+
+  /** 抽取结果落库（**必须在 [[writeLock]] 内**：单写者 + 单一事务不变）。SQL 与写入口径零改动。 */
+  private def writeOneSession(
+    conn: Connection,
+    s: SessionMeta,
+    kind: String,
+    reason: String,
+    payload: SessionPayload,
+    incrementalFts: Boolean
+  ): (Int, Int) =
+    val rows = payload.rows
+    val atts = payload.atts
     if rows.isEmpty && atts.isEmpty then (0, 0)
     else
       val firstTs = if rows.nonEmpty then rows.map(_.ts).min else atts.map(_.ts).min
       val lastTs = if rows.nonEmpty then rows.map(_.ts).max else atts.map(_.ts).max
-      val jsonPath = dataRoot / "sessions" / s"${s.id}.json"
-      val uiPath = dataRoot / "sessions" / s"${s.id}.ui.json"
-      val diskMtime = List(jsonPath, uiPath).filter(os.isFile).map(os.mtime).foldLeft(0L)(math.max)
-      val effectiveUpdatedAt = math.max(s.updatedAt, diskMtime)
+      val effectiveUpdatedAt = math.max(s.updatedAt, payload.diskMtime)
       execUpdate(
         conn,
         "INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?) " +
@@ -843,45 +860,79 @@ object RecallEngine:
         execUpdate(conn, "UPDATE sessions SET msg_count=? WHERE session_id=?", Seq(java.lang.Long.valueOf(cnt), s.id))
       (nNew, atts.length)
 
-  def upsertSession(dataRoot: os.Path, sid: String): Unit =
-    if !SessionScope.isMainSession(sid) || ExcludeIdPrefixes.exists(sid.startsWith) then ()
+  /**
+   * 锁外：为一批 sid 生成入库计划（`_index.json` 一次读、各会话文件抽取完成，零 DB）。
+   * 排除面与分类规则逐条沿用既有口径（`upsertSession` 单会话语义不变）。
+   */
+  private def planUpserts(
+    dataRoot: os.Path,
+    sids: Seq[String]
+  ): List[(SessionMeta, String, String, SessionPayload)] =
+    val wanted =
+      sids.distinct.filter(sid => SessionScope.isMainSession(sid) && !ExcludeIdPrefixes.exists(sid.startsWith))
+    if wanted.isEmpty || !os.isFile(dbPathOf(dataRoot)) then Nil
     else
+      val idxSessions = scala.util.Try(loadIndex(dataRoot)).getOrElse(Nil)
+      val byId = idxSessions.iterator.map(m => m.id -> m).toMap
+      wanted.flatMap { sid =>
+        byId.get(sid) match
+          case Some(meta) =>
+            classifySessions(List(meta), dataRoot).headOption.flatMap { c =>
+              c.kind.map(k => (meta, k, c.reason, extractPayload(dataRoot, meta.id)))
+            }
+          case None if sid.startsWith("ask-") =>
+            val p = dataRoot / "sessions" / s"$sid.json"
+            val mt = scala.util.Try(os.mtime(p)).getOrElse(System.currentTimeMillis())
+            Some(
+              (SessionMeta(sid, "画布问答", None, mt, mt), "canvas-ask", "画布问答会话", extractPayload(dataRoot, sid))
+            )
+          case None => None
+      }.toList
+
+  def upsertSession(dataRoot: os.Path, sid: String): Unit = upsertSessions(dataRoot, Seq(sid))
+
+  /**
+   * 批量增量入库（2026-12-14 召回锁争用批）：锁外抽取全部会话，锁内**一次加锁 + 一次开库
+   * 连接**写完整批。
+   *
+   * 为什么批量而不是逐个：单次 upsert 的锁内成本主要是开库（DDL/PRAGMA）与提交，实测
+   * ≈17ms；48 个会话同时落盘时逐个走锁 = 48 次排队 ≈0.8s（并发通知压测：max 788ms）。
+   * 合批后同一批只换一次锁 ⇒ 别的读者（UI 历史加载腿 `queryChatSearch`）最多等一批。
+   * 每个会话仍各自提交（一个会话失败不影响同批其它会话，与原逐个写入的失败面一致）。
+   */
+  def upsertSessions(dataRoot: os.Path, sids: Seq[String]): Unit =
+    val planned = planUpserts(dataRoot, sids)
+    if planned.nonEmpty then
       writeLock.synchronized {
-        val db = dbPathOf(dataRoot)
-        if os.isFile(db) then
-          val conn = openDb(dataRoot, readonly = false)
-          try
-            val idxSessions = scala.util.Try(loadIndex(dataRoot)).getOrElse(Nil)
-            idxSessions.find(_.id == sid) match
-              case Some(meta) =>
-                val c = classifySessions(List(meta), dataRoot).headOption
-                c.flatMap(_.kind) match
-                  case Some(k) => upsertOneSession(conn, dataRoot, meta, k, c.get.reason, incrementalFts = true)
-                  case None => ()
-              case None if sid.startsWith("ask-") =>
-                val p = dataRoot / "sessions" / s"$sid.json"
-                val mt = scala.util.Try(os.mtime(p)).getOrElse(System.currentTimeMillis())
-                upsertOneSession(
-                  conn,
-                  dataRoot,
-                  SessionMeta(sid, "画布问答", None, mt, mt),
-                  "canvas-ask",
-                  "画布问答会话",
-                  incrementalFts = true
-                )
-              case None => ()
-            conn.commit()
-          catch
-            case e: Throwable =>
-              try conn.rollback()
-              catch case _: Throwable => ()
-              throw e
-          finally conn.close()
+        val conn = openDb(dataRoot, readonly = false)
+        try
+          var firstError: Option[Throwable] = None
+          planned.foreach { case (meta, kind, reason, payload) =>
+            try
+              writeOneSession(conn, meta, kind, reason, payload, incrementalFts = true)
+              conn.commit()
+            catch
+              case e: Throwable =>
+                try conn.rollback()
+                catch case _: Throwable => ()
+                if firstError.isEmpty then firstError = Some(e)
+          }
+          firstError.foreach(e => throw e)
+        finally conn.close()
       }
 
   def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats =
-    writeLock.synchronized {
-      os.makeDir.all(dataRoot / "memory-db")
+    os.makeDir.all(dataRoot / "memory-db")
+    // ── 锁外：全量入库的磁盘读面（_index.json / 每条会话 JSON / 压缩快照 / ui.json）──
+    // 2026-12-14 召回锁争用批：这段曾是锁内最长的部分（生产快照持锁者正是在这里读
+    // 文件），把同进程所有增量通知挡在锁外。抽取出来 ⇒ 锁内只剩 SQL，通知与全量入库
+    // 互不等待对方的读盘。
+    val classified = classifySessions(loadIndex(dataRoot), dataRoot)
+    val knownIds = classified.map(_.meta.id).toSet
+    val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
+    val sessionPayloads = classified.map(c => (c, extractPayload(dataRoot, c.meta.id)))
+    val canvasPayloads = canvasAsks.map(s => (s, extractPayload(dataRoot, s.id)))
+    val (stats, manifestJson) = writeLock.synchronized {
       val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
       try
         setJournalWal(conn)
@@ -897,16 +948,13 @@ object RecallEngine:
           execDdl(conn, "DROP TABLE IF EXISTS messages")
           execDdl(conn, "DROP TABLE IF EXISTS sessions")
           runDdl(conn)
-        val classified = classifySessions(loadIndex(dataRoot), dataRoot)
-        val knownIds = classified.map(_.meta.id).toSet
-        val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
         var nSessions = 0
         var nMessages = 0
         var nAttachments = 0
         var nExcluded = 0
         val byKind = scala.collection.mutable.Map.empty[String, Int]
         val manifest = List.newBuilder[Json]
-        classified.foreach { case Classified(s, kind, reason) =>
+        sessionPayloads.foreach { case (Classified(s, kind, reason), payload) =>
           val base = JsonObject(
             "id" -> Json.fromString(s.id),
             "name" -> Json.fromString(s.name.take(80)),
@@ -918,7 +966,7 @@ object RecallEngine:
               nExcluded += 1
               manifest += Json.fromJsonObject(base)
             case Some(k) =>
-              val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, k, reason, incrementalFts = false)
+              val (nNew, nAtt) = writeOneSession(conn, s, k, reason, payload, incrementalFts = false)
               if nNew == 0 && nAtt == 0 && queryOne(
                   conn,
                   "SELECT COUNT(*) c FROM messages WHERE session_id=?",
@@ -935,8 +983,8 @@ object RecallEngine:
                 manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
           end match
         }
-        canvasAsks.foreach { s =>
-          val (nNew, nAtt) = upsertOneSession(conn, dataRoot, s, "canvas-ask", "画布问答会话", incrementalFts = false)
+        canvasPayloads.foreach { case (s, payload) =>
+          val (nNew, nAtt) = writeOneSession(conn, s, "canvas-ask", "画布问答会话", payload, incrementalFts = false)
           if nNew > 0 || nAtt > 0 then byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
         }
         val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
@@ -948,7 +996,7 @@ object RecallEngine:
         conn.commit()
         val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
         val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
-        val stats = Json.obj(
+        val statsJson = Json.obj(
           "sessions" -> Json.fromInt(nSessions),
           "messages" -> Json.fromInt(nMessages),
           "attachments" -> Json.fromInt(nAttachments),
@@ -958,11 +1006,13 @@ object RecallEngine:
         val mf = Json.obj(
           "schema_version" -> Json.fromInt(SchemaVersion),
           "last_update_source" -> Json.fromString(source),
-          "stats" -> stats,
+          "stats" -> statsJson,
           "sessions" -> Json.fromValues(manifest.result())
         )
-        os.write.over(manifestPathOf(dataRoot), mf.spaces2)
-        UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments)
+        (
+          UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments),
+          mf
+        )
       catch
         case e: Throwable =>
           try conn.rollback()
@@ -970,6 +1020,9 @@ object RecallEngine:
           throw e
       finally conn.close()
     }
+    // manifest 落盘同样出临界区（内容只由 stats 决定，原子写 + 覆盖与原先一致）。
+    os.write.over(manifestPathOf(dataRoot), manifestJson.spaces2)
+    stats
 
   // ── 检索（脚本 search/fts_search/like_search/neighbors/attachments_for 孪生）──
 

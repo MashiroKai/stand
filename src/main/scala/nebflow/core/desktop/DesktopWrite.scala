@@ -170,13 +170,15 @@ object DesktopWrite:
     /** 数据根 events/desktop-write.jsonl（设计稿 §四③）。 */
     val FilePath: os.Path = PathUtil.dataRoot / "events" / "desktop-write.jsonl"
 
-    @volatile private var currentSink: JsonObject => IO[Unit] = defaultSink
-
     private val defaultSink: JsonObject => IO[Unit] = row =>
       IO.blocking {
         os.makeDir.all(FilePath / os.up)
         os.write.append(FilePath, row.asJson.noSpaces + "\n")
       }.handleErrorWith(_ => IO.unit) // best-effort：审计失败绝不改变判定
+
+    // defaultSink 必须先于 currentSink 初始化（2026-12-15 修复）：原顺序下
+    // currentSink 的初始化表达式求值时 defaultSink 仍为 null，首次 audit 即 NPE。
+    @volatile private var currentSink: JsonObject => IO[Unit] = defaultSink
 
     /** 测试装配点。 */
     def install(f: JsonObject => IO[Unit]): Unit = currentSink = f

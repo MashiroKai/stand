@@ -90,6 +90,33 @@ private[neblink] final class PortalTunnelBridge(
   private val logger = NebflowLogger.forName("nebflow.neblink.relay")
 
   /**
+   * portal 请求**配对日志**的限频器（作者 2026-12-14 20:15 令「requestId 与响应的
+   * 配对日志，能看出一条请求卡在哪」）。
+   *
+   * 修前：一个 http_request 何时进来、何时答出去、花了多久——一条都不记（只有
+   * `portal http cycle failed` 与 `inbox full` 这两类异常面有痕）⇒ 记录里能看到的
+   * requestId 全是「已经出事的」，答不出来的请求连痕迹都没有。
+   *
+   * 现在每类各一行，按 requestId 配对：
+   *  - `portal cycle start: requestId=… method=… path=…`（帧到手、本地请求开跑）；
+   *  - `portal cycle response: requestId=… status=… ms=…`（响应头已上行）；
+   *  - 失败腿仍是既有 `portal http cycle failed`（本次补 `ms=` 读数）。
+   *
+   * 「卡在哪」的读法由此成立：有 start 无 response ⇒ 卡在本地处理器或上行发送；
+   * 两行都在但 ms 大 ⇒ 本地慢；两行都没有 ⇒ 帧没到桥（更上游）。
+   *
+   * 限频：同 `method path`（start）/ `method path status`（response）一秒内最多
+   * [[PortalTunnelBridge.CyclePairLinesPerKey]] 行，其余只计数（`coalesced=N` 落在
+   * 下一行）——只压同因洪峰，不改配对语义（首条必在）。
+   */
+  private val cyclePairLimiter = new nebflow.shared.LogRateLimiter(CyclePairLinesPerKey, 1000L)
+
+  /** 配对日志单点（限频 + 欠账读数拼装；日志侧绝不抛）。 */
+  private def emitCyclePair(limiterKey: String, line: => String): Unit =
+    try cyclePairLimiter.admit(limiterKey).foreach(c => logger.infoSync(s"$line coalesced=$c"))
+    catch case _: Throwable => ()
+
+  /**
    * pong-reliability 批（2026-10-22）：隧道活性 pong 的上行口——包内唯一授权
    * 访问器，供 [[PortalConnection.sendControlText]] 把控制帧路由进与本业务
    * bulk 同一把单发位锁的发送器（Send pending 重试 + 预算）。
@@ -250,7 +277,22 @@ private[neblink] final class PortalTunnelBridge(
 
   end handleHttpRequest
 
+  /** 配对日志用的路径读数：只留路径部分（查询串整段不取，令牌类参数在源头不存在）。 */
+  private def loggedPath(raw: String): String =
+    val head = Option(raw).getOrElse("").takeWhile(_ != '?')
+    val path = if head.isEmpty then "/" else head
+    if path.length > MaxLoggedPathChars then path.take(MaxLoggedPathChars) else path
+
+  /** 帧到手即记 start（配对的前半边；「有 start 无 response」= 卡在这一发上）。 */
+  private def logCycleStart(frame: PortalWireCodec.HttpRequest): Unit =
+    val path = loggedPath(frame.path)
+    emitCyclePair(
+      s"start ${frame.method} $path",
+      s"portal cycle start: requestId=${frame.requestId} method=${frame.method} path=$path"
+    )
+
   private def startHttpCycle(frame: PortalWireCodec.HttpRequest, bodyEncWanted: Boolean): IO[Unit] =
+    logCycleStart(frame)
     deps.faces.httpApp match
       case None =>
         logger.warn(
@@ -335,6 +377,9 @@ private[neblink] final class PortalTunnelBridge(
     bodyEncWanted: Boolean
   ): IO[Unit] =
     val headSent = new java.util.concurrent.atomic.AtomicBoolean(false)
+    val startedNanos = System.nanoTime()
+    val path = loggedPath(req.uri.path.renderString)
+    def elapsedMs: Long = math.max(0L, (System.nanoTime() - startedNanos) / 1000000L)
     (for
       resp <- app.run(req)
       (headers, setCookies) = toResponseFaces(resp)
@@ -344,6 +389,12 @@ private[neblink] final class PortalTunnelBridge(
         )
       )
       _ = headSent.set(true)
+      // 配对的后半边（响应头已上行）：与 start 行按 requestId 配对，ms = 本发的
+      // 本地处理 + 上行耗时（作者令「能看出一条请求卡在哪」）。
+      _ = emitCyclePair(
+        s"response ${req.method.name} $path ${resp.status.code}",
+        s"portal cycle response: requestId=$requestId status=${resp.status.code} ms=$elapsedMs"
+      )
       bodyGzipEligible =
         portalV2 && bodyEncWanted && PortalTunnelBridge.bodyCompressibleResponse(headers)
       _ <- streamResponseBody(requestId, resp.body, bodyGzipEligible)
@@ -351,7 +402,8 @@ private[neblink] final class PortalTunnelBridge(
       .guarantee(IO { bodyChannels.remove(requestId); () })
       .handleErrorWith { e =>
         logger.warn(
-          s"portal http cycle failed: requestId=$requestId error=${NeblinkRelayTunnel.describeErr(e)}"
+          s"portal http cycle failed: requestId=$requestId error=${NeblinkRelayTunnel.describeErr(e)} " +
+            s"ms=$elapsedMs path=$path headSent=${headSent.get()}"
         ) *>
           IO.whenA(!headSent.get())(
             respondStatus(requestId, 502, "text/plain", "portal http cycle failed")
@@ -1046,14 +1098,35 @@ private[neblink] final class PortalTunnelBridge(
   /**
    * #949（2026-10-26）——修前这里「满了就丢 + 每次一条 WARN」：丢件=浏览器流
    * 永久缺帧，且固定 2-3 个 requestId 每秒数条刷了 2000 行（无退避无同因去重，
-   * 死循环空烧 CPU）。修后 = **排队等容量**：拍退避（[[UplinkBackoff]]，翻倍
-   * 封顶，零墙钟无放弃时限）等待 pump 腾位；同因 WARN 走 [[UplinkFullAlarm]]
-   * 限频（首条 + 每 32 事件一条，状态变化即报）；本地 peer 由调用方的
-   * `request(1)` 窗口第一次被真实背压。退出只有两个事件：拿到容量；周期死亡
-   * （注册表摘除）——死亡件进 [[PortalUplinkDeadLetter]] 落盘补投，永不静默
-   * 消失（#944「宁重勿丢」同款语义）。package-private：spec 直驱。
+   * 死循环空烧 CPU）。修后 = **排队等容量**：拍退避（[[UplinkBackoff]]，翻倍封顶）
+   * 等待 pump 腾位；同因 WARN 走 [[UplinkFullAlarm]] 限频（跨回合累计：首条 +
+   * 每 32 事件一条，恢复行与报出行 1:1 配平）。
+   *
+   * 等待上限（作者 2026-12-14 20:15 令「排队容量与等待上限（超时后明确失败，不是
+   * 无限等）」）：修前是零墙钟无限等 —— 实测同一 requestId 的 episode 1…N 持续
+   * 数分钟。现在等待总预算 [[UplinkBackpressure.DefaultCapacityWaitMs]]（默认 5s，
+   * env 可覆写），到点即**明确失败**：一条 WARN 写明 requestId/等待毫秒/预算/深度，
+   * 件进 [[PortalUplinkDeadLetter]]（来源 [[PortalUplinkDeadLetter.SourceWaitTimeout]]）
+   * 由后续连接按入队序补投（at-least-once 不变），调用方线程**立刻返回**。
+   *
+   * 退出条件因此有三个：拿到容量；周期死亡（注册表摘除，件进死信）；等待超预算
+   * （件进死信 + 明确失败读数）。package-private：spec 直驱（含假时钟重载）。
    */
   private[neblink] def offerUplinkAwaitCapacity(cycle: WsCycle, item: WsCycle.UplinkItem): Unit =
+    offerUplinkAwaitCapacity(
+      cycle,
+      item,
+      UplinkBackpressure.DefaultCapacityWaitMs,
+      () => System.nanoTime()
+    )
+
+  /** spec 缝：预算与单调时钟可注入（生产只有一个调用点 = 上面的默认重载）。 */
+  private[neblink] def offerUplinkAwaitCapacity(
+    cycle: WsCycle,
+    item: WsCycle.UplinkItem,
+    waitBudgetMs: Long,
+    nowNanos: () => Long
+  ): Unit =
     if WsCycle.isControlItem(item) then
       // 阶段 1（中继通路分离 C 批 2026-12-05）：控制件（`relay_close` /
       // `ws_open_result`）走**独立队列**，不参与数据容量等待——它按件数记账
@@ -1064,22 +1137,47 @@ private[neblink] final class PortalTunnelBridge(
       cycle.offerControl(item)
       cycle.uplinkSignal.release()
     else
+      val startedNanos = nowNanos()
+      val deadlineNanos = startedNanos + math.max(0L, waitBudgetMs) * 1000000L
       var accepted = cycle.uplink.offer(item)
       var waited = false
-      while !accepted && !cycleDead(cycle) do
-        waited = true
-        PortalRelayMetrics.recordUplinkBackpressure()
-        cycle.alarm
-          .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
-          .foreach(logger.warnSync)
-        // 拍退避：轮次 = 本回合已历满态事件数；若 sender 正处于写停顿态，额外加速退避减少无效自旋。
-        val baseRound = cycle.alarm.strikeCount.toInt.max(1)
-        val round = if sender.isWriteStalled then baseRound + 2 else baseRound
-        UplinkBackoff.park(round = round)
-        accepted = cycle.uplink.offer(item)
+      var timedOut = false
+      while !accepted && !cycleDead(cycle) && !timedOut do
+        if waited && nowNanos() >= deadlineNanos then timedOut = true
+        else
+          waited = true
+          PortalRelayMetrics.recordUplinkBackpressure()
+          cycle.alarm
+            .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
+            .foreach(logger.warnSync)
+          // 拍退避：轮次 = 本回合已历满态事件数；若 sender 正处于写停顿态，额外加速退避减少无效自旋。
+          val baseRound = cycle.alarm.strikeCount.toInt.max(1)
+          val round = if sender.isWriteStalled then baseRound + 2 else baseRound
+          UplinkBackoff.park(round = round)
+          accepted = cycle.uplink.offer(item)
       if accepted then
         cycle.uplinkSignal.release() // 数据件同样由入队事件唤醒 pump（无轮询）
         if waited then cycle.alarm.recovered().foreach(logger.infoSync)
+      else if timedOut then
+        // 明确失败（作者 2026-12-14 20:15 令）：不再无限等。件不丢——落死信区
+        // 等下一连接按入队序补投；读数一行说清「等了多久、预算多少、卡在哪」。
+        val waitedMs = math.max(0L, (nowNanos() - startedNanos) / 1000000L)
+        PortalRelayMetrics.recordUplinkWaitTimeout()
+        logger.warnSync(
+          s"portal uplink capacity wait exceeded: requestId=${cycle.requestId} waitedMs=$waitedMs " +
+            s"budgetMs=$waitBudgetMs depth=${cycle.uplink.size()}/${PortalTunnelBridge.WsQueueSlots} " +
+            s"kind=${cycle.itemKind(item)} bytes=${cycle.itemBytes(item)} — failing explicitly " +
+            "(item preserved in the dead-letter ledger for in-order replay)"
+        )
+        PortalUplinkDeadLetter.enqueueSync(
+          cycle.requestId,
+          PortalUplinkDeadLetter.SourceWaitTimeout,
+          cycle.itemKind(item),
+          PortalWireCodec.encode(cycle.itemFrame(item)),
+          cycle.itemBytes(item),
+          s"uplink inbox still full after ${waitedMs}ms (budget ${waitBudgetMs}ms) — explicit failure, replay later",
+          cycle.uid
+        )
       else
         // 周期已死而件未走（pump 死亡/周期被摘）：死信落盘，状态变化即报。
         PortalUplinkDeadLetter.enqueueSync(
@@ -1934,6 +2032,17 @@ private[neblink] object PortalTunnelBridge:
    * is the request(n) flow-control delivered by the #949 batch.
    */
   val WsQueueSlots: Int = 64
+
+  /**
+   * 请求配对日志的同因限频（作者 2026-12-14 20:15 令）——同 `method path[ status]`
+   * 一秒内最多这么多行 `portal cycle start` / `portal cycle response`，其余只计数。
+   * 20 的取法：单页正常并发请求量级之内，既不会把一次页面加载的配对拆散，
+   * 又能在「同一个接口每秒几百发」时把行数压住。
+   */
+  val CyclePairLinesPerKey: Int = 20
+
+  /** 配对/访问日志的路径字段封顶（畸形超长 path 不撑爆日志行）。 */
+  val MaxLoggedPathChars: Int = 160
 
   /**
    * 阶段 1（中继通路分离 C 批 2026-12-05）——per-cycle **控制件**队列深度。

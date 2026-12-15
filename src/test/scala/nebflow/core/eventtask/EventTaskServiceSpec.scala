@@ -153,6 +153,47 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       )
     yield assert(res.isLeft)
 
+  test("EventTaskStore.resume 以 triggerSpec 为准：暂停期间编辑过 triggerAt 后恢复不沿用旧 nextTriggerAt"):
+    val now = 1_764_672_000_000L
+    val t1 = now + 3_600_000L
+    val t2 = now + 7_200_000L
+    val store = new EventTaskStore(tempRoot / "event-tasks")
+    val pausedStale = EventTask
+      .create(
+        title = "暂停旧时间残留",
+        content = "旧 nextTriggerAt 不得生效",
+        targetSessionId = "s1",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(t2),
+        now = now - 1000L,
+        id = "ev-paused-stale"
+      )
+      .copy(
+        status = EventTaskStatus.Paused,
+        triggerSpec = EventTriggerSpec.Scheduled(t2),
+        nextTriggerAt = Some(t1)
+      )
+    for
+      _ <- resetRoot()
+      _ <- store.create(pausedStale)
+      resumed <- store.resume("ev-paused-stale", now)
+      unedited = EventTask
+        .create(
+          title = "暂停未编辑",
+          content = "保持现状",
+          targetSessionId = "s1",
+          kind = EventTaskKind.Scheduled,
+          triggerSpec = EventTriggerSpec.Scheduled(t1),
+          now = now - 1000L,
+          id = "ev-paused-unedited"
+        )
+        .copy(status = EventTaskStatus.Paused, nextTriggerAt = Some(t1))
+      _ <- store.create(unedited)
+      uneditedResumed <- store.resume("ev-paused-unedited", now)
+    yield
+      assertEquals(resumed.flatMap(_.nextTriggerAt), Some(t2), "resume 必须以 spec.triggerAt 为准，旧 nextTriggerAt t1 不得生效")
+      assertEquals(uneditedResumed.flatMap(_.nextTriggerAt), Some(t1), "未编辑的暂停任务 resume 保持现状（沿用 t1）")
+
   test(
     "EventTaskService.fireNow records summary (plus negative control)"
   ):
@@ -185,4 +226,83 @@ class EventTaskServiceSpec extends CatsEffectSuite:
       _ = assertEquals(missingFire, None)
       _ = assertEquals(firedOpt.flatMap(_.lastResultSummary), Some("已立即转发至 Bot 会话"))
       _ = assertEquals(routed.size, 1)
+    yield ()
+
+  test(
+    "conditional probe failure is visible, skips firing, and notifies owning session once after 3 consecutive failures"
+  ):
+    var nowMs = 1_764_672_000_000L
+    val routed = ListBuffer.empty[(String, AgentCommand.ExternalEvent)]
+    val store = new EventTaskStore(tempRoot / "event-tasks")
+    var probeOutcome: ConditionOutcome =
+      ConditionOutcome(ConditionVerdict.Failed("Git Bash not found"), None)
+    val evaluator = new TaskConditionEvaluator:
+      def handles(condition: String): Boolean = true
+      def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome] =
+        IO.pure(probeOutcome)
+    val svc = new EventTaskService(
+      dispatcher = null,
+      store = store,
+      routeToAgent = (sid, ev) => IO.delay { routed += ((sid, ev)) }.void,
+      broadcast = _ => IO.unit,
+      sessionStore = fakeSessionStore(routed),
+      clock = () => nowMs,
+      bootAtMs = nowMs,
+      conditionEvaluator = _ => evaluator
+    )
+    val tCond = EventTask.create(
+      title = "探针失败任务",
+      content = "条件探针失败可见",
+      targetSessionId = "s1",
+      kind = EventTaskKind.Conditional,
+      triggerSpec = EventTriggerSpec.Conditional(
+        ConditionalProbeKind.ShellProbe,
+        "sh -c \"exit 0\"",
+        intervalMs = 10_000L,
+        nextCheckAt = nowMs - 1000L,
+        repeat = Some("hourly")
+      ),
+      now = nowMs - 5000L,
+      id = "ev-probe-fail"
+    )
+    def tick(): IO[EventTask] =
+      for
+        _ <- svc.fireDueTasks()
+        t <- store.findById("ev-probe-fail").map(_.get)
+        _ = nowMs += 3_700_000L
+      yield t
+    for
+      _ <- resetRoot()
+      _ <- store.create(tCond)
+      after1 <- tick()
+      _ = assertEquals(routed.size, 0)
+      _ = assertEquals(after1.status, EventTaskStatus.Running)
+      _ = assertEquals(after1.lastError, Some("Git Bash not found"))
+      _ = assert(after1.lastResultSummary.exists(_.contains("探针运行失败")))
+      _ = assertEquals(after1.probeFailureStreak, 1)
+      _ = assert(after1.nextTriggerAt.exists(_ > nowMs - 3_700_000L))
+      after2 <- tick()
+      _ = assertEquals(routed.size, 0)
+      _ = assertEquals(after2.probeFailureStreak, 2)
+      after3 <- tick()
+      _ = assertEquals(routed.size, 1)
+      _ = assertEquals(routed.head._1, "s1")
+      _ = assertEquals(routed.head._2.eventType, "probe-failed")
+      _ = assert(routed.head._2.payload.contains("探针运行失败"))
+      _ = assert(routed.head._2.payload.contains("Git Bash not found"))
+      _ = assertEquals(after3.probeFailureStreak, 3)
+      _ = assertEquals(after3.probeFailureNotified, true)
+      after4 <- tick()
+      _ = assertEquals(routed.size, 1) // still the same streak: notify once only
+      _ = assertEquals(after4.probeFailureStreak, 4)
+      // Probe resumes successfully -> failure state resets and condition fires normally.
+      _ = nowMs = after4.nextTriggerAt.get
+      _ = probeOutcome = ConditionOutcome(ConditionVerdict.Met, None, Some("ok"))
+      _ <- svc.fireDueTasks()
+      resetTask <- store.findById("ev-probe-fail").map(_.get)
+      _ = assertEquals(routed.size, 2)
+      _ = assertEquals(routed.last._2.eventType, "trigger")
+      _ = assertEquals(resetTask.lastError, None)
+      _ = assertEquals(resetTask.probeFailureStreak, 0)
+      _ = assertEquals(resetTask.probeFailureNotified, false)
     yield ()

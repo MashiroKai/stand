@@ -337,7 +337,7 @@ test('P5 过程事件收起/关闭时，可见消息仍可引用且各自引自�
   await page.evaluate(() => {
     const chat = document.getElementById('chat');
     chat.dataset.nfBgFoldProcess = '1';
-    document.documentElement.classList.add('nf-hide-main-non-report');
+    document.documentElement.classList.add('nf-hide-main-process');
   });
   const msgs = [
     { type: 'user', text: 'P5 可见用户消息', timestamp: 1700000000000 },

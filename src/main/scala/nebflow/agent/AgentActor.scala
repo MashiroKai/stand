@@ -22,34 +22,6 @@ object AgentActor extends AgentCore with AgentSession:
 
   private[agent] val MaxEmptyResponseRetries = 5
 
-  /**
-   * 帧级源头身份戳：`isRoot` = 「本条帧的**说话人**是不是根 Agent 本体」。
-   *
-   * 🔴 2026-12-13 二批（作者实机打回 P0 ①「空 `<report></report>` 仍渲染气泡和 footer」）：
-   * 本函数此前用 `!isTempOrBot` 否掉 **bot 绑定会话**——而根会话在 bot 模式安装里正是
-   * bot-default 的 `sessionId`（`bots/bots.json` 的 `bot-default.sessionId` =
-   * 根会话 id），于是根 Agent 自己每一条回复都被戳成 `isRoot=false`。前端据此判
-   * 「非纪律面」⇒ `<report>` 摘除面整条失效：空块渲染成空白气泡 + 空白 footer
-   * （实机落盘 `/sessions/<根会话>.ui.json` 末条 AI 行逐字为 `"isRoot": false`）。
-   *
-   * 判据收窄为**只排除 temp**：`RootAgentIdentity.isRootAgent`（名 == Nebula 且
-   * depth == 0）本来就是全仓唯一的根身份单点，bot 绑定只是会话壳/项目绑定，不改变
-   * 说话人身份（同一判据在 `AgentSessionExecution` 里也是 `botRecordOpt.isDefined ||
-   * name == Nebula`）。temp 会话按 prompt 面定义恒非根（`isTempSession && !isRootAgent`），
-   * 故仍否掉。`bot` 会话若其 agentDef 不是 Nebula ⇒ `isRootAgent` 自然假，无需外层再否。
-   */
-  private[agent] def stampSourceIdentity(
-    json: Json,
-    agentDef: AgentDef,
-    depth: Int,
-    isTempSession: Boolean = false
-  ): Json =
-    json.asObject match
-      case Some(obj) if !obj.contains("isRoot") =>
-        val isRoot = !isTempSession && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
-        Json.fromJsonObject(obj.add("isRoot", isRoot.asJson))
-      case _ => json
-
   /** Overload-class reasons: provider saturated, backoff can heal it. */
   def isOverloadReason(r: FailoverReason): Boolean =
     r == FailoverReason.Overloaded || r == FailoverReason.RateLimit
@@ -301,7 +273,7 @@ object AgentActor extends AgentCore with AgentSession:
    * 前端却零气泡 ⇒ 作者只看到「我又被触发了」，看不到触发内容。白名单的存在本身
    * 就是「新增源默认不可见」的漏点，故改成总函数：新增外部源**默认可见**。
    *
-   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的两族）：
+   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的三族）：
    * 它们的事件也会走到本门，若此处再发一条会变成**双泡**（气泡流里同一件事两行）。
    *
    *   delegate / subtask        → A6/A9 sub-agent completion
@@ -330,13 +302,14 @@ object AgentActor extends AgentCore with AgentSession:
    * **自写行腿**（外部注入统一通道批 2026-11-05）：该 source 的注入气泡行由**事件
    * 生产方自己**落盘+广播（`ScheduledTaskActor#injectScheduleCard` /
    * `#injectTodoDigest`，两者走同一 `InjectionChannel.deliver` 但带调度卡载荷与
-   * 自己的呈现源名 `schedule` / `todo`）。
+   * 自己的呈现源名 `schedule` / `todo`；EventTask 的 `EventTaskService.injectAndBroadcast`
+   * 同款——先落 `source=schedule` 的注入行再路由 `ExternalEvent(source="event-task")`）。
    *
    * 判据 = 「本门的标签 ≠ 该腿实际落盘行的 source」⇒ 本门再发一条就是双泡。
    * 加新条目等于新增一条双泡风险面，因此本集合是**封闭**的（新增自写腿须在此表态）。
    */
   private[agent] val SelfEmittingSources: Set[String] =
-    Set("scheduled-task", "todo-surface")
+    Set("scheduled-task", "todo-surface", "event-task")
 
   /**
    * **呈现级去重源集**（外部注入统一通道批 2026-11-05）：这一族 source 的注入气泡
@@ -1268,8 +1241,6 @@ object AgentActor extends AgentCore with AgentSession:
         case _ => IO.pure(None)
       ).flatMap { sessionKind =>
         val isTempOrBotSession = sessionKind.exists(k => k == "temp" || k == "bot")
-        // 帧戳只排除 temp（见 stampSourceIdentity 头注：bot 绑定不改变说话人身份）。
-        val isTempSession = sessionKind.contains("temp")
         (if sessionId.exists(resources.protectedExecutions.contains) then IO.unit
          else ctx.self ! AgentCommand.RecoverPersistedQueues) *>
           // 乒乓压缩重启恢复自投（主会话无感上下文压缩一期，2026-10-09 spec §E-7/8）：
@@ -1281,34 +1252,6 @@ object AgentActor extends AgentCore with AgentSession:
            else IO.unit) *>
           (if continueOnSpawn && sessionId.exists(resources.protectedExecutions.contains) then
              ctx.self ! AgentCommand.ContinueProtectedRun
-           else IO.unit) *>
-          // child-report 残槽收口（checkpoint-restart 批 2026-11-21）：**同一 sessionId
-          // 换 actor 实例续跑**时（flow 层 retryable 失败 → FlowDagExecutor 恢复消息后
-          // 派生新 actor；BackoffSupervisor respawn 同形），上一个实例被取消的 turn 若已
-          // 消费过 open 槽就再没人会写报告 ⇒ 槽永久 open ⇒ 本实例首个 turn 的
-          // `ChildReportJournal.beginRequest` 的 require（"open request must be
-          // recovered before allocation"）把它直接打回 idle（实测日志：spawn 后
-          // turn=1 立刻 `Actor error: requirement failed: open request must be
-          // recovered before allocation`，FlowNodeSupervisionSpec P2-1/P1-backoff 120s 超时）。
-          // 判据 = `initialMessages` 非空（恢复续跑；全新派发无残槽）；收口实现单点 =
-          // [[ChildReportJournal.closeAllOpenAsNoReport]]（与 RestartAgent 腿同一幂等口径）。
-          (if initialMessages.nonEmpty then
-             sessionId match
-               case Some(sid) if sid.nonEmpty =>
-                 IO.blocking {
-                   val journal = ChildReportJournal.open(
-                     (nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO,
-                     sid
-                   )
-                   val closed = journal.closeAllOpenAsNoReport()
-                   if closed.nonEmpty then
-                     logger.info(
-                       s"child-report: closed ${closed.size} orphan open slot(s) on respawn for $sid: ${closed.mkString(",")}"
-                     )
-                 }.handleErrorWith(e =>
-                   logger.warn(s"child-report orphan open-slot close on respawn failed for $sid: ${e.getMessage}")
-                 )
-               case _ => IO.unit
            else IO.unit) *>
           IO.pure(
             idle(
@@ -1326,7 +1269,7 @@ object AgentActor extends AgentCore with AgentSession:
                   latestUsage = None,
                   pendingAskUser = None,
                   pendingPermission = None,
-                  wsSend = json => wsSend(stampSourceIdentity(json, agentDef, depth, isTempSession)),
+                  wsSend = json => wsSend(json),
                   readTracker = readTracker,
                   fileHistory = fileHistory,
                   contextWindow = contextWindow,

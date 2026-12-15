@@ -56,7 +56,13 @@ object DelegateTool extends Tool:
    * 的腿照常收尾，阻塞事实写进终稿正文。
    */
   val BriefReportLine: String =
-    """[report] For implementation tasks, reconnaissance and a decision are intermediate steps: continue the authorized implementation and checks, and map each acceptance criterion to its artifact and verification before ending. Your final assistant text IS the deliverable: end the task by writing the work result as your final text — self-contained, the work result first, verification evidence included. Commit changes on your branch before wrapping up when the task produces them. If the task could not be completed, say the blocker plainly in the same final text — there is no separate blocked channel. Your identity and workspace remain open for Mail after this round. Once your branch passes full green verification, merge it promptly into the local baseline branch (`feat/base` or the project's local integration line) by default unless the task specifies otherwise, and state plainly what landed or sits on which branch. Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval. Wrapping up while your own scope still has nonterminal nodes is refused by the engine: finish or cancel them first."""
+    """[finish] For implementation tasks, reconnaissance and a decision are intermediate steps: continue the authorized implementation and checks, and map each acceptance criterion to its artifact and verification before ending. Your deliverable goes into `Finish(summary)` — the call is what the caller receives, so put the work result first, self-contained, with the verification evidence, and list produced files under `artifacts`. Commit changes on your branch before calling Finish when the task produces them. If the task could not be completed, say the blocker plainly under `issues` — there is no separate blocked channel. Your identity and workspace remain open for Mail after this round. Once your branch passes full green verification, merge it promptly into the local baseline branch (`feat/base` or the project's local integration line) by default unless the task specifies otherwise, and state plainly what landed or sits on which branch. Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval."""
+
+  /**
+   * 执行面终态契约行（retire-report-block PR A）：逐字引用 [[Defaults.FinishRule]]，
+   * 与节点脚注 / subagent 首条消息同源（禁复制改写）。
+   */
+  val FinishLine: String = nebflow.shared.Defaults.FinishRule
 
   /**
    * D12-b reset 警示行（delegate reset 零闸治理，作者裁定 2026-10-23）：就地腿
@@ -170,12 +176,16 @@ object DelegateTool extends Tool:
   /**
    * delegate brief 装配单点（sleep-poll 禁令批 C 段抽纯函数——spec 判红锚）。
    * 布局：工作座行（+ 绑定行）→ reset 警示行（D12-b）→ 终态语义行
-   * （[[BriefReportLine]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
-   * worktree/tmp 落点批 2026-11-19）→ 等待纪律铁律（[[Defaults.NoSleepPollRule]]）→
-   * 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，stand-plugins 批）→
-   * output 块纪律行（[[Defaults.OutputBlockRule]]，作者令 2026-10-31；作者
-   * 2026-12-14 回滚令恢复后台注入）→
-   * 空行 → 任务全文（→ 插件注入块）。
+   * （[[BriefReportLine]]）→ 终态契约（[[Defaults.FinishRule]]）→ 执行面等待纪律
+   * （[[Defaults.ExecutorWaitingRule]]）→ 交付落点纪律行（[[Defaults.DeliveryLandingLine]]，
+   * worktree/tmp 落点批 2026-11-19）→ 插件能力查询行（[[Defaults.PluginDiscoveryLine]]，
+   * stand-plugins 批）→ 空行 → 任务全文（→ 插件注入块）。
+   *
+   * retire-report-block PR A（作者裁定 2026-12-14 21:14/21:24）：后台三面的
+   * report 块纪律注入（delegate / 节点 / subagent）整体删除——执行面不再产出
+   * `<report>` 块，收口改由 `Finish` 工具承担；执行面的等待纪律改引
+   * [[Defaults.ExecutorWaitingRule]]（在飞的活必须在回合内 bgwait 等完）。
+   * PR B 删除旧等待铁律常量本身（零注入点，不反向注入 root / temp）。
    * 铁律置于任务正文之前：单 turn 会话的第一屏即见（747cd36a 形态的启动面
    * 防线——与其在长轮询后靠 LoopGuard 兜底，不如开局立规）。
    *
@@ -199,18 +209,19 @@ object DelegateTool extends Tool:
     attachmentSection: String = "",
     reportLine: String = BriefReportLine
   ): String =
-    val outputRuleBlock = s"\n${Defaults.OutputBlockRule}"
     val attachmentBlock = if attachmentSection.isEmpty then "" else s"\n\n$attachmentSection"
     s"""$workspaceLine${bindingLine.map(l => s"\n$l").getOrElse("")}
 ${ResetHazardLine}
 ${nebflow.prompts.PromptCatalog.Shared.WorktreeDiscipline}
 ${reportLine}
 
+${Defaults.FinishRule}
+
+${Defaults.ExecutorWaitingRule}
+
 ${Defaults.DeliveryLandingLine}
 
-${Defaults.NoSleepPollRule}
-
-${Defaults.PluginDiscoveryLine}${outputRuleBlock}${dispatcherDiscipline.map(l => s"\n\n$l").getOrElse("")}
+${Defaults.PluginDiscoveryLine}${dispatcherDiscipline.map(l => s"\n\n$l").getOrElse("")}
 
 $task${if injectedBlock.isEmpty then "" else s"\n\n$injectedBlock"}$attachmentBlock"""
 
@@ -1566,9 +1577,8 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
         projectBinding = projectBinding
       )
       // brief：工作座行 + 终态语义行（[[BriefReportLine]]，来源拆分批上提为公开
-      // 常量以便判据门钉住）+ sleep-poll 禁令批 C 段：等待纪律铁律
-      // （Defaults.NoSleepPollRule 单点文本）。装配单点 = [[assembleBrief]]（spec
-      // 判红锚）。
+      // 常量以便判据门钉住）+ 执行面等待纪律（[[Defaults.ExecutorWaitingRule]] 单点
+      // 文本）。装配单点 = [[assembleBrief]]（spec 判红锚）。
       val reportLine = BriefReportLine
       // 设备项目 workspace 行（跨设备批）：真实工作区在设备本盘——行里给设备盘
       // 路径 + 默认路由语义（本机座位 = brain 根仅是引擎侧锚点，非项目文件）。

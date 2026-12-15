@@ -216,15 +216,15 @@ class FlowNodeSupervisionSpec extends CatsEffectSuite:
         pRounds = caps.getOrElse(pSessions.head, Nil)
         _ = assertEquals(
           pRounds.size,
-          4,
-          s"P expected 4 LLM requests (stall, retry-stall, resume FlowReport, resume text-done), got ${pRounds.size}"
+          6,
+          s"P expected 6 LLM requests (stall, retry-stall, resume FlowReport, resume text-done, PR A Finish reminder, accepted text), got ${pRounds.size}"
         )
         // The resumed request carries the checkpoint history: its messages
         // include the ORIGINAL instruction plus the continue prompt.
         reqs <- texts.get.map(_.getOrElse(pSessions.head, Nil))
         // The resume round's FIRST request is the one that carries the
-        // checkpoint (the last request is the FlowReport tool-result round).
-        resumed = reqs(reqs.size - 2)
+        // checkpoint (index 2 = first request after the checkpoint restart).
+        resumed = reqs(2)
         hasOriginal = resumed.exists { m =>
           m.role == MessageRole.User && m.content.fold(
             _.contains("do P"),

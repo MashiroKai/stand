@@ -91,6 +91,18 @@
   gap: 5px;
 }
 
+/* 交付配置顶栏：标题 + 项目切换控件同处一行；项目多时控件为全站唯一单级选择器
+   （createStandSelect，触发胶囊单行、可收缩不换行），少量项目时仍为分段切换条。 */
+.dcp-topbar-left {
+  flex-wrap: nowrap;
+}
+
+.dcp-project-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .cq-icon-btn {
   appearance: none;
   width: 24px;
@@ -357,7 +369,7 @@
   min-width: 0;
 }
 
-/* 三项单行配置（mono 输入）+ 保护目标 chips */
+/* 三项单行配置（mono 输入）+ 保护目标多选 */
 .dcp-fields {
   display: flex;
   flex-direction: column;
@@ -399,14 +411,67 @@
 
 .dcp-field-input::placeholder { color: var(--cq-muted); }
 
+/* 分支字段：标准单选胶囊整行宽；「自定义…」带出的输入框同列贴在选择器下 */
+.dcp-branch-picker {
+  width: 100%;
+  min-width: 0;
+}
+
+.dcp-custom-input { margin-top: 2px; }
+
+/* 门禁行：输入框（可手改）+ 候选选择器同排；手机上输入框可收缩不溢出 */
+.dcp-gate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dcp-gate-row .dcp-field-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.dcp-cand-picker {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
 .dcp-protected {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.dcp-chips {
-  margin: 0;
+/* 保护目标：标准多选整行宽 + 自定义通配输入行（输入可收缩，手机不溢出） */
+.dcp-protected-picker {
+  width: 100%;
+  min-width: 0;
+}
+
+.dcp-protected-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.dcp-protected-custom-row .dcp-field-input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.dcp-protected-format {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.dcp-protected-empty-note {
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 /* 保存行 */

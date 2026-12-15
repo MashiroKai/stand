@@ -28,7 +28,7 @@ try {
       window.sent = [];
       state.ws = { readyState: WebSocket.OPEN, send: s => window.sent.push(JSON.parse(s)) };
       const chat = await import(`${web}/chat.js`);
-      chat.appendAiText('<report>请点击 {{takeover:abc-123}}</report>', {isRoot:true});
+      chat.appendAiText('请点击 {{takeover:abc-123}}', );
       chat.finishAi();
     });
     const card = page.locator('.takeover-card');
@@ -53,7 +53,7 @@ try {
       state.ws = { readyState: WebSocket.OPEN, send: s => window.sent.push(JSON.parse(s)) };
       document.querySelector('#chat').replaceChildren();
       const { restoreFromBackendHistory } = await import('/src/main/resources/web/js/persistence.js');
-      restoreFromBackendHistory([{type:'ai', isRoot:true, text:'<report>历史 {{takeover:history-456}}</report>'}], {scrollToBottom:false});
+      restoreFromBackendHistory([{type:'ai', text:'历史 {{takeover:history-456}}'}], {scrollToBottom:false});
     });
     await page.waitForSelector('.takeover-card');
     assert.equal(await page.locator('.takeover-card').count(), 1, `${label}: history card`);

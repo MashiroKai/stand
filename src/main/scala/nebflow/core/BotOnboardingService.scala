@@ -107,8 +107,7 @@ object BotOnboardingService:
   def buildInitialMessages(bot: BotRecord, baseTs: Long = System.currentTimeMillis()): List[UiMessage] =
     val introMsg = UiMessage.Ai(
       text = buildIntroText,
-      timestamp = baseTs,
-      isRoot = Some(true)
+      timestamp = baseTs
     )
     val profilePayload = Json
       .obj(

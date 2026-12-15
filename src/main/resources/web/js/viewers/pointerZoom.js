@@ -17,6 +17,26 @@
 // 进本管线，无 pointercancel 争抢），纵向页面滚动保留——scale=1 时单指不拦。
 // 手机层控制条零 DOM 口径不受影响：缩放控制依旧全手势 + 既有胶囊钮（桌面腿）。
 
+/**
+ * 单态缩放/平移态（引擎唯一事实，emit/setState 两侧同形）。
+ * @typedef {{scale: number, tx: number, ty: number}} PointerZoomState
+ */
+
+/**
+ * 绑定指针手势引擎（纯装配，无 DOM 产出）。
+ * @param {HTMLElement} el 手势宿主（transform 由 onState 侧落）
+ * @param {{
+ *   min?: number,
+ *   max?: number,
+ *   panWhen?: (state: PointerZoomState) => boolean,
+ *   onState?: ((state: PointerZoomState) => void) | null,
+ *   fitMode?: () => boolean,
+ *   onManualZoomRequested?: ((zoom: number) => void) | null,
+ *   onFitRequested?: (() => void) | null,
+ *   doubleTapZoom?: number,
+ *   contentSize?: (() => {w: number, h: number} | null) | null
+ * }} [opts]
+ */
 export function bindPointerZoom(el, {
   min = 0.25,
   max = 5,

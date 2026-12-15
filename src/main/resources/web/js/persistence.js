@@ -24,12 +24,11 @@ import { sendWs } from './ws.js';
 import { midOfCarrier } from './messageIdentity.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml, extractOutputInner } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
 import { setHtmlTree } from './dom.js';
 import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
 // 平衡 <output> 对 ⇒ 正常态只渲染块内，角标展开回原文（turnGroup toggle）。
-import { applyOutputFace, hasOutputBlock, isReportDisciplineFace, markZeroBlockFace, outputFirstPaintText } from './outputTag.js';
 import { renderWithRegistry, cleanupCardIframes } from './cardRegistry.js';
 import { isBotOnboardingMarker, renderBotOnboardingMessage, applyDiscreteOnboardingPop } from './botOnboardingCard.js';
 import { syncFirstUserOnboarding } from './firstUserOnboarding.js';
@@ -65,7 +64,7 @@ import { renderGateBegin, renderGateEnd } from './chat/renderGate.js'; // perf �
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
 // quote-message 一期：被引用者名（助手/工具/提问行）= agent 显示名 —— ownAgentName
 // （会话行）缺席时回落 rootDisplayName（叶模块，只读 state，无环）。
-import { isRootAgentSession, isTempSessionRow, rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
+import { rootDisplayName, ROOT_AGENT_KEY } from './rootName.js';
 
 // ---------- AI message badge (no duration) ----------
 // Builds the unified v1.2 footer pill (time + copy), matching finishAi() in
@@ -819,31 +818,9 @@ export function restoreFromStorage(opts = {}) {
         const row = rowMeta;
         if (m.text) {
           const bubble = bubbleOfRow(row);
-          // report 块可见性批（作者令 2026-11-20）：只对**源头身份为 root** 的行
-          // 摘除面生效（`m.isRoot === true`，缺席 = 旧存量/子会话 ⇒ 全文渲染，
-          // 与改前逐字一致）。无平衡块 ⇒ 全文，但 root 面照过 `report:true` 管线
-          // （散标签转义字面，防 marked 当 HTML 块吞文）。
-          const rootFace = isReportDisciplineFace({
-            stamp: m.isRoot,
-            rootAgentSession: isRootAgentSession(state.activeSessionId),
-            tempSession: isTempSessionRow(state.activeSessionId),
-          });
-          if (!rootFace || !applyOutputFace(bubble, m.text || '', chat.id === 'chat')) {
-            bubble.innerHTML = renderMarkdownWithMath(m.text || '', true, rootFace ? { report: true } : undefined);
-            // 零块面只在「这是某轮终态、有角标可展开」时折叠（2026-12-13 二批：
-            // 无 terminal / 无 duration 的存量纯文本行折了就没有展开入口，行高恒 0）。
-            if (rootFace && m.text) markZeroBlockFace(bubble, m.text || '', isTurnTerminal || hasDuration);
-          }
-          if (chat.id === 'chat' && !rootFace) {
-            const inner = extractOutputInner(m.text || '');
-            const filtered = document.createElement('div');
-            filtered.className = 'bubble ai nf-main-filtered';
-            if (inner === null) row.classList.add('nf-main-no-report');
-            else setHtmlTree(filtered, renderMarkdownWithMath(inner));
-            bubble.classList.add('nf-main-original');
-            row.appendChild(filtered);
-          }
-          if (rootFace) renderTakeoverCards(bubble);
+          // retire-report-block PR B（design §5）：同步回放腿原文直通（无 report 面）。
+          bubble.innerHTML = renderMarkdownWithMath(m.text || '', true);
+          renderTakeoverCards(bubble);
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
         }
@@ -1405,42 +1382,8 @@ function buildHistoryRowInner(m, i, ctx) {
           });
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
-          const rootFace = isReportDisciplineFace({
-            stamp: m.isRoot,
-            rootAgentSession: isRootAgentSession(ownerSessionId),
-            tempSession: isTempSessionRow(ownerSessionId),
-          });
-          if (chatEl.id === 'chat' && !rootFace) {
-            const filtered = document.createElement('div');
-            filtered.className = 'bubble ai nf-main-filtered';
-            const inner = extractOutputInner(m.text || '');
-            if (inner !== null) deferMd(filtered, inner, true);
-            else row.classList.add('nf-main-no-report');
-            row.appendChild(filtered);
-            bubble.classList.add('nf-main-original');
-          }
-          // report 面标记：升级批渲染时走 applyOutputFace（与 live/sync 两腿同面）。
-          // 只对源头身份为 root 的行落标（非 root / 旧存量行逐字保留原展示）。
-          if (rootFace && m.text) {
-            if (hasOutputBlock(m.text)) {
-              bubble.dataset.nfDeferOutput = '1';
-              // footer-leak 二批（2026-12-01）：inner 纯空白的空 report ⇒ 第一相就盖
-              // 空面戳（chat.css 整行收起）——升级批前 footer/游离时间戳不闪一帧。
-              // 仅含过程块的行仍由升级批 applyOutputFace 盖戳（第一相短暂现过程
-              // 文本，与既有两相行为一致）。
-              const inner0 = extractOutputInner(m.text);
-              if (inner0 !== null && !inner0.trim()) {
-                bubble.dataset.nfEmptyOutput = '1';
-                // 行级空面戳（2026-12-13 修复批）：容器/层级无关的收起判据，历史分页
-                // 面同样命中（见 outputTag 的 stampRow 说明与 chat.css 同批规则）。
-                bubble.dataset.nfEmptyRow = '1';
-              }
-            }
-            // 零块 root：折进角标（戳 + hidden；角标展开见原文）——只在「有角标可展开」
-            // 的终态行折叠（2026-12-13 二批：无 terminal / 无 duration 的存量行不折）。
-            else markZeroBlockFace(bubble, m.text, isTurnTerminal || hasDuration);
-          }
-          deferMd(bubble, m.text || '', true, rootFace ? { report: true } : undefined);
+          // retire-report-block PR B（design §5）：历史行第一相纯文本、升级批渲染正文。
+          deferMd(bubble, m.text || '', true);
           row.appendChild(bubble);
         }
         if (isTurnTerminal) {
@@ -1861,15 +1804,9 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
   // Defer expensive markdown+KaTeX rendering into post-append batches.
   // DOM elements are created synchronously with plain text; innerHTML is upgraded via rAF.
   const pendingRenders = [];
-  /** `opts` rides along to `renderMarkdownWithMath` in the rAF batch — the report
-   *  block visibility batch passes `{ report: true }` for root-source rows only,
-   *  so the transparent face reads blocks for root and leaves tags literal for
-   *  every other session. */
-  // 第一相（textContent 纯文本）同样按该 opts 收口（outputTag.outputFirstPaintText）：
-  // 升级批落地前气泡也绝不暴露 `<report>` 源语法（作者 2026-11-22 09:04 报障实证
-  // —— 手机端这一窗口可观且可长）。
+  // retire-report-block PR B（design §5）：第一相就是原文（无 report 面、无两相面差）。
   const deferMd = (el, text, parseVoice = true, opts) => {
-    el.textContent = outputFirstPaintText(text, opts);
+    el.textContent = text || '';
     pendingRenders.push({ el, text, parseVoice, opts });
   };
   const rowCtx = { msgs, fragment, deferMd, chatEl: chat, ownerSessionId, skip: false };
@@ -1928,10 +1865,9 @@ export function restoreFromBackendHistory(msgs, opts = {}) {
     for (; ri < end; ri++) {
       const { el, text, parseVoice, opts } = pendingRenders[ri];
       try {
-        const faced = el.dataset && el.dataset.nfDeferOutput === '1' && applyOutputFace(el, text);
-        if (!faced) el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
+        el.innerHTML = renderMarkdownWithMath(text, parseVoice, opts);
         void enhanceChatMarkdownImages(el);
-        if (opts?.report) renderTakeoverCards(el);
+        renderTakeoverCards(el);
         if (!isBgFold && el.closest('#chat')) el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
       } catch (e) {
         el.textContent = text;
@@ -2148,7 +2084,7 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
       // 透明面（散标签按 HTML 元素吞掉块内 markdown），第一相又吐源文本 ⇒ 分页
       // 页里的 root report 气泡显示为裸标签 + 未渲染 markdown。与同步腿同一收口。
       deferMd: (el, text, parseVoice = true, opts) => {
-        el.textContent = outputFirstPaintText(text, opts);
+        el.textContent = text || '';
         pendingRenders.push({ el, text, parseVoice, opts });
       },
       chatEl: activeView.dom.chat,
@@ -2179,14 +2115,10 @@ export async function mountHistoryPageChunked(msgs, opts = {}, hooks = {}) {
     const jobs = [];
     for (const j of pendingToolBodies) jobs.push(() => { j.el.innerHTML = j.build(); });
     for (const j of pendingRenders) jobs.push(() => {
-      // report 块可见性批：标记泡走摘除面（与 upgradeBatch 同处置）；其余按行
-      // 自己的 opts 过透明面（root 源行 = `{report:true}`，非 root = 无选项）。
-      // 摘除面拒收 ⇒ 同一处赋值回落透明面（不得留在第一相纯文本态；report-filter-gap
-      // 批）。短路由 && 承担，赋值点仍只有一处（component-contract R5 零新增）。
-      const faced = j.el.dataset && j.el.dataset.nfDeferOutput === '1' && applyOutputFace(j.el, j.text);
-      if (!faced) j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
+      // retire-report-block PR B（design §5）：升级批渲染正文（无 report 面）。
+      j.el.innerHTML = renderMarkdownWithMath(j.text, j.parseVoice, j.opts);
       void enhanceChatMarkdownImages(j.el);
-      if (j.opts?.report) renderTakeoverCards(j.el);
+      renderTakeoverCards(j.el);
       if (j.el.closest('#chat')) j.el.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
     });
     for (let ji = 0; ji < jobs.length;) {

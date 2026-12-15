@@ -245,7 +245,9 @@ class WebSocketRoutes(
    * root 会话 boot 续跑（GatewayMain 装配点调用）。返回已续跑的会话 id（boot 汇总读数；
    * 第二次调用恒 Nil）。失败只 WARN 不抛——续跑腿绝不阻塞 boot（delegate sweep 同款纪律）。
    */
-  def bootResumeInterruptedRootSessions(): IO[List[String]] =
+  def bootResumeInterruptedRootSessions(
+    waitingSubagentCalls: Map[String, Set[String]] = Map.empty
+  ): IO[List[String]] =
     rootResumeDone
       .modify:
         case false => (true, true)
@@ -253,9 +255,35 @@ class WebSocketRoutes(
       .flatMap:
         case false => IO.pure(Nil)
         case true =>
-          RootSessionRevival
-            .resumeAll(RootSessionRevival.Deps(sessionStore, ensureRootAgent))
-            .attempt
+          // B3：热重启后继 boot（SuccessorContext 在场）才扫「干净工具边界尾部」（B2 park
+          // 让出的盘上形态）；普通冷启动只扫悬挂尾部——不得把用户手动 Interrupt 停掉的
+          // 边界会话自动续回去。
+          val hotRestartSuccessor = nebflow.core.hotrestart.SuccessorContext.get.isDefined
+          // B4 缺口③ + 裁定①：在重启通报腿 consume 之前**只读窥视**上一实例留下的
+          // 停机标记（parked/unparked 名单）与在途后台任务快照（被截断任务终态告知）。
+          // 后继 boot 的 parked 名单缺失/为空 ⇒ 干净边界尾一律按「不属名单」带截断行
+          // （宁可如实告知截断，不静默当 parked）。
+          (for
+            markerOpt <- nebflow.core.RestartNotice
+              .peekShutdownMarker(nebflow.shared.PathUtil.dataRoot)
+              .attempt
+              .map(_.toOption.flatten)
+            bgSnapshot <- nebflow.core.RestartNotice
+              .peekBgTasksInFlight(nebflow.shared.PathUtil.dataRoot, System.currentTimeMillis())
+              .attempt
+              .map(_.getOrElse(Nil))
+            parkedSessions =
+              if hotRestartSuccessor then Some(markerOpt.map(_.parked.toSet).getOrElse(Set.empty[String]))
+              else None
+            deps = RootSessionRevival.Deps(
+              sessionStore,
+              ensureRootAgent,
+              waitingSubagentCalls,
+              parkedSessions,
+              bgSnapshot
+            )
+            resumed <- RootSessionRevival.resumeAll(deps, includeBoundaryTail = hotRestartSuccessor)
+          yield resumed).attempt
             .flatMap:
               case Right(resumed) => logger.info(RootSessionRevival.summary(resumed)).as(resumed)
               case Left(e) =>
@@ -3825,7 +3853,15 @@ class WebSocketRoutes(
                                             logger.info(s"Attachment '$name' resolved to local file: $path")
                                           }
                                         case None if data.nonEmpty =>
-                                          val safeName = name.replaceAll("[/\\\\]", "_").replace("..", "_")
+                                          // ResourceKey 只收 ASCII 文件名字母表（[A-Za-z0-9._-]）：
+                                          // 中文/带空格的文件名（录音文稿 xxx.md、截图）原样拼进去会
+                                          // 让 from() 返回 Left ⇒ 附件永不落盘（path=null，对话里
+                                          // 「无文件来源，无法下载」）。落盘键只做 ASCII 清洗，显示名
+                                          // 仍用原 name（UiMessage 里保存的是原 name）。
+                                          val safeName = name
+                                            .replaceAll("[^A-Za-z0-9._-]", "_")
+                                            .replace("..", "_")
+                                            .take(80)
                                           val keyResult = ResourceKey.from(s"${System.nanoTime()}_$safeName")
                                           val decoded =
                                             scala.util.Try(java.util.Base64.getDecoder.decode(data)).toOption
@@ -4835,6 +4871,42 @@ class WebSocketRoutes(
   ): io.circe.Json => IO[Unit] = json =>
     val hc = json.hcursor
     val eventType = hc.downField("type").as[String].getOrElse("")
+
+    /**
+     * Flush whatever the current attempt streamed into a partial Ai row and clear
+     * the per-session buffers + turn start. Used on terminal `interrupted`: the
+     * turn fiber is cancelled without a `done`, so without this the half-sentence
+     * stayed in `sessionTextBuffers` and got concatenated into the NEXT turn's
+     * reply (or flushed at its next toolStart). Matches the frontend ask dock's
+     * settleTurn → flushBufferedText behavior (partial answer, once).
+     */
+    def flushPartialAndClear(): IO[Unit] =
+      sessionTextBuffers
+        .modify(m => (m - sessionId, m.getOrElse(sessionId, "")))
+        .flatMap { text =>
+          sessionThinkingBuffers
+            .modify(m => (m - sessionId, m.getOrElse(sessionId, "")))
+            .flatMap { thinking =>
+              sessionTurnStarts.update(_ - sessionId) *>
+                (Option.when(thinking.nonEmpty)(thinking) match
+                  case thinkingOpt if text.nonEmpty || thinkingOpt.isDefined =>
+                    sharedResources.sessionStore.appendUiMessages(
+                      sessionId,
+                      List(
+                        UiMessage.Ai(
+                          text,
+                          None,
+                          None,
+                          thinkingOpt,
+                          System.currentTimeMillis(),
+                          isRoot = hc.get[Boolean]("isRoot").toOption
+                        )
+                      )
+                    )
+                  case _ => IO.unit)
+            }
+        }
+
     val record = eventType match
       case "thinkingDelta" =>
         val delta = hc.downField("delta").as[String].getOrElse("")
@@ -4903,8 +4975,7 @@ class WebSocketRoutes(
                             None,
                             None,
                             Option.when(thinking.nonEmpty)(thinking),
-                            System.currentTimeMillis(),
-                            isRoot = hc.get[Boolean]("isRoot").toOption
+                            System.currentTimeMillis()
                           )
                       )
                     )
@@ -4939,8 +5010,7 @@ class WebSocketRoutes(
                           None,
                           None,
                           Option.when(thinking.nonEmpty)(thinking),
-                          System.currentTimeMillis(),
-                          isRoot = hc.get[Boolean]("isRoot").toOption
+                          System.currentTimeMillis()
                         )
                     )
                   )
@@ -4987,8 +5057,7 @@ class WebSocketRoutes(
                                 model,
                                 thinkingOpt,
                                 System.currentTimeMillis(),
-                                terminal = Some(true),
-                                isRoot = hc.get[Boolean]("isRoot").toOption
+                                terminal = Some(true)
                               )
                           )
                         )
@@ -5035,23 +5104,24 @@ class WebSocketRoutes(
           }
 
       case "interrupted" =>
-        if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
-          val now = System.currentTimeMillis()
-          nebflow.core.ask.AskGatewayServices.instance.traverse_(
-            _.registry.recordTerminal(
-              sessionId,
-              nebflow.core.ask.AskTerminalStatus.Cancelled,
-              endedAt = now
-            )
-          ) *>
-            underlying(
-              WsAskHandlers.askStatusJson(
-                sessionId,
-                status = "cancelled",
-                endedAt = now
-              )
-            ).handleError(_ => ())
-        else IO.unit
+        flushPartialAndClear() *>
+          (if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
+             val now = System.currentTimeMillis()
+             nebflow.core.ask.AskGatewayServices.instance.traverse_(
+               _.registry.recordTerminal(
+                 sessionId,
+                 nebflow.core.ask.AskTerminalStatus.Cancelled,
+                 endedAt = now
+               )
+             ) *>
+               underlying(
+                 WsAskHandlers.askStatusJson(
+                   sessionId,
+                   status = "cancelled",
+                   endedAt = now
+                 )
+               ).handleError(_ => ())
+           else IO.unit)
 
       case "error" =>
         if nebflow.core.ask.AskSessions.isAskSession(sessionId) then

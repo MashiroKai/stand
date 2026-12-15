@@ -128,6 +128,8 @@ class BootCrashRecoverySpec extends CatsEffectSuite:
   private class ScriptLlm(respond: String => String):
     val fullReqs: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
     val lastTurns: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil)
+    // 执行面纯文本收尾触发 Finish 提醒轮：提醒轮重放上一答复（不推进剧本计数、不计入捕获）。
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
 
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
@@ -137,9 +139,15 @@ class BootCrashRecoverySpec extends CatsEffectSuite:
       ): Stream[IO, StreamChunk] =
         val text = req.messages.map(_.textContent).mkString("\n---\n")
         val last = req.messages.lastOption.map(_.textContent).getOrElse("")
-        Stream
-          .eval(fullReqs.update(_ :+ text) >> lastTurns.update(_ :+ last))
-          .flatMap(_ => Stream(StreamChunk.TextDelta(respond(last)), StreamChunk.Done(None, None)))
+        if last.contains("Call `Finish` now") then
+          Stream
+            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, respond(last))))
+            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+        else
+          val reply = respond(last)
+          Stream
+            .eval(fullReqs.update(_ :+ text) >> lastTurns.update(_ :+ last) >> lastReplies.update(_.updated(req.sessionId, reply)))
+            .flatMap(_ => Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None)))
 
   end ScriptLlm
 

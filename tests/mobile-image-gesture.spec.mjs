@@ -18,7 +18,7 @@
 //   N8  正文 md 面竖滚不受影响；图片面拖动零正文滚动
 //   N9  捏合+平移过程 rAF 帧率采样读数（≥45fps 近似门）
 //   N10 reduced-motion：双击直切（无过渡帧）
-//   N11 桌面回归：控制栏在、四钮齐、双击 fit↔100%
+//   N11 桌面回归：控制栏在、四钮齐、双击 fit↔2.5×fit（统一手势档位）
 //   N12 压力：≥20 轮捏合/平移/双击，零 pageerror、DOM 节点数不增长、变换恒有限
 //
 // 运行：隔离静态服务器 + workspace-open-item 直灌页签 + nf-ticket 假票 +
@@ -525,7 +525,7 @@ if (!BEFORE) {
   await page.mouse.dblclick(dcx, dcy);
   await sleep(350);
   const d2 = await page.evaluate(READ);
-  ok('N11c 桌面：双击 → 100%（scale=1 ±1%）', Math.abs(d2.s - 1) <= 0.01, `s=${round2(d2.s)}`);
+  ok('N11c 桌面：双击 → 2.5×fit（统一手势档位）', Math.abs(d2.s - dFit * 2.5) <= dFit * 2.5 * 0.02, `s=${round2(d2.s)} target=${round2(dFit * 2.5)}`);
   await page.mouse.dblclick(dcx, dcy);
   await sleep(350);
   const d3 = await page.evaluate(READ);

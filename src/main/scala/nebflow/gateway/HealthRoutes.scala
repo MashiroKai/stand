@@ -326,7 +326,8 @@ private[gateway] object HealthRoutes:
 
       // Token consumption dashboard aggregate (2026-08-18): structured LLM usage
       // telemetry with dimension slicing.
-      //   dim=provider|model|agent|hour|day (absent = totals only)
+      //   dim=provider|model|provider_model|agent|category|hour|day (absent = totals only)
+      //     provider_model keys buckets as `provider/model` (missing provider ⇒ `unknown/model`)
       //   from/to = epoch millis, inclusive lower / exclusive upper (both optional)
       //   provider/model/agent = exact-match filters, applied before grouping
       //     (dashboard D1: orthogonal to dim — all absent = unfiltered, and an

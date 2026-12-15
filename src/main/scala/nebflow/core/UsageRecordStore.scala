@@ -58,7 +58,22 @@ case class LlmUsageRecord(
 
 object LlmUsageRecord:
   given Encoder[LlmUsageRecord] = deriveEncoder
-  given Decoder[LlmUsageRecord] = deriveDecoder
+
+  private val rawDecoder: Decoder[LlmUsageRecord] = deriveDecoder[LlmUsageRecord]
+
+  /**
+   * 解码容错：历史行若缺 `provider`（或缺空/非字符串），按 `"unknown"` 补齐而不是
+   * 整行丢弃 —— `dim=provider_model` 下它单独落 `unknown/<model>` 一行，不猜来源。
+   */
+  given Decoder[LlmUsageRecord] = Decoder.instance { c =>
+    val value = c.value
+    val fixed = value.asObject match
+      case Some(obj) if obj("provider").flatMap(_.asString).exists(_.trim.nonEmpty) => value
+      case Some(obj) =>
+        io.circe.Json.fromJsonObject(obj.add("provider", io.circe.Json.fromString(UsageAggCache.UnknownProvider)))
+      case None => value
+    rawDecoder.decodeJson(fixed)
+  }
 
 /** One aggregation bucket (grouped by dimension). */
 case class UsageBucket(
@@ -314,7 +329,9 @@ class UsageRecordStore(baseDir: os.Path):
    * Aggregate records over [from, to) with an optional grouping dimension —
    * incremental path (cache) with a full-recompute fallback.
    *
-   * dim: "provider" | "model" | "agent" | "hour" | "day" | absent (totals only)
+   * dim: "provider" | "model" | "provider_model" | "agent" | "category" | "hour" | "day"
+   *      | absent (totals only). `provider_model` keys buckets as `provider/model`
+   *      (missing provider ⇒ `unknown/model`); `model` keeps its bare-model semantics.
    * from/to: epoch millis, inclusive lower / exclusive upper. Both optional.
    * provider/model/agent: optional exact-match filters applied BEFORE grouping
    * (orthogonal to dim — e.g. dim=agent + provider=gw-a groups by agent within
@@ -365,6 +382,7 @@ class UsageRecordStore(baseDir: os.Path):
       val dimKey: LlmUsageRecord => String = dim.map(_.toLowerCase) match
         case Some("provider") => r => r.provider
         case Some("model") => r => r.model
+        case Some("provider_model") => r => UsageAggCache.providerModelKey(r.provider, r.model)
         case Some("agent") => r => UsageAggCache.canonicalAgent(r)
         case Some("category") => r => UsageAggCache.canonicalCategory(r)
         case Some("hour") => r => hourKey(r.timestamp)

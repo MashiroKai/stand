@@ -688,7 +688,6 @@ case class ExecutionContext(
   pendingImmediateInputs: List[AgentCommand.ImmediateInput] = Nil,
   emptyResponseRetries: Int = 0,
   lastDispatch: Option[LastDispatch] = None,
-  childReportSlot: Option[Long] = None,
   delegateCount: Int = 0,
   lastMaintenanceDelegateCount: Int = 0,
   // Snapshot of messages.size at turn start. Used to scope the expectsMail
@@ -708,6 +707,16 @@ case class ExecutionContext(
   // a flow agent that keeps producing text-without-Mail cannot loop forever —
   // after the cap it is allowed to finishTurn (emit agentDone, release busy).
   mailReminders: Int = 0,
+  /**
+   * 执行面回合边界提醒计数（retire-report-block PR A，design §4 layer 2）：
+   * `inFlightReminders` = 「后台任务在飞，不准结束回合」提醒次数（上限
+   * [[nebflow.agent.FinishPolicy.MaxInFlightReminders]]）；`finishReminders` =
+   * 「call Finish」提醒次数（上限 `MaxFinishReminders`）。只对执行面（delegate /
+   * 阻塞型 Subagent / flow node）计数，root / bot / temp / ask 恒 0（它们不触发
+   * 本规则）。两者每条提醒 +1，回合真正收尾后随 idle 底座归零。
+   */
+  inFlightReminders: Int = 0,
+  finishReminders: Int = 0,
   // Consecutive transient LLM failures auto-retried this turn (bounded by
   // AgentActor.LlmFailRetryMax). Reset on any successful LLM completion.
   llmFailRetries: Int = 0,
@@ -1352,6 +1361,13 @@ extension (s: AgentState)
 
   def withMailReminders(n: Int): AgentState =
     s.copy(execution = s.execution.copy(mailReminders = n))
+
+  /** 执行面回合边界提醒计数（design §4 layer 2；见 [[ExecutionContext.inFlightReminders]]）。 */
+  def withInFlightReminders(n: Int): AgentState =
+    s.copy(execution = s.execution.copy(inFlightReminders = n))
+
+  def withFinishReminders(n: Int): AgentState =
+    s.copy(execution = s.execution.copy(finishReminders = n))
 
   def withInteraction(interaction: Option[InteractionState]): AgentState =
     s.copy(execution = s.execution.copy(interaction = interaction))

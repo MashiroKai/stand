@@ -105,17 +105,18 @@ class PromptFaceSplitSpec extends FunSuite:
     )
     assert(!brief.contains("Do not merge, push, publish, tag or delete branches/worktrees on your own initiative"))
 
-  test("delegate 面系统提示词 = 终态语义在位（回合结束 = 完成事件；无申报工具；blocked 类别退役）"):
+  test("delegate 面系统提示词 = 终态语义在位（Finish 工具收口；blocked 类别退役）"):
     val text = delegatePrompt
-    assert(text.contains("no declaration tool"), "「无申报工具」明示句在位")
-    assert(text.contains("Finish and waiting (plain text, no declaration tool)"), "终态语义段头在位")
+    assert(text.contains("## Finish and waiting"), "终态语义段头在位")
+    assert(text.contains(nebflow.shared.Defaults.FinishRule), "FinishRule 单源逐字在位")
+    assert(text.contains(nebflow.shared.Defaults.ExecutorWaitingRule), "ExecutorWaitingRule 单源逐字在位")
     assert(text.contains("- Done (or blocked for good):"), "完成腿（含 blocked 折终稿）在位")
     assert(text.contains("- Waiting (not done):"), "等待腿在位")
     assert(!text.contains("- `blocked` —"), "blocked 类别整行退役（delegate 面无 blocked 态——作者令）")
     assert(!text.contains("`merge` —"), "merge 申报类别退役（集成 = 项目 merger 的授权任务）")
     assert(
-      text.contains("If the task could not be completed, state the blocker plainly in the same text."),
-      "「报不了 = 阻塞写进终稿正文」的语义在位"
+      text.contains("state the blocker plainly under `issues`"),
+      "「报不了 = 阻塞写进 Finish issues」的语义在位"
     )
     assert(text.contains("Integration discipline (hard)"), "集成纪律在位")
     assert(text.contains("merge it promptly into the local baseline branch"), "全绿默认合入本地基线纪律在位")
@@ -133,7 +134,7 @@ class PromptFaceSplitSpec extends FunSuite:
 
   test("entry 与 delegateEntry 在 node 面退役后统一产出 NebflowDelegatePrompt"):
     assertEquals(nodePrompt, delegatePrompt, "node 面退役后 entry 与 delegateEntry 统一产出 NebflowDelegatePrompt")
-    assert(delegatePrompt.contains("no declaration tool"), "delegate 面持终态语义（无申报工具）")
+    assert(delegatePrompt.contains(nebflow.shared.Defaults.FinishRule), "delegate 面持终态语义（Finish 工具）")
 
   test("非 nebflow 名无 delegate 面变体：delegateEntry 逐字回落 entry（机械完备性）"):
     for name <- nebflow.core.entity.BuiltinAgents.Names if name != executorName do
@@ -141,12 +142,13 @@ class PromptFaceSplitSpec extends FunSuite:
       val viaDelegate = nebflow.core.entity.BuiltinAgents.delegateEntry(name).map(_.systemPrompt)
       assertEquals(viaDelegate, viaEntry, s"'$name' 无 delegate 面变体（回落 entry）")
 
-  test("brief 终态语义行（DelegateTool.BriefReportLine）= 正文交付钉、零申报工具指令（blocked 折终稿；merge 类别退役）"):
+  test("brief 终态语义行（DelegateTool.BriefReportLine）= Finish(summary) 交付钉、零申报工具指令（merge 类别退役）"):
     val line = nebflow.core.tools.DelegateTool.BriefReportLine
-    assert(line.contains("Your final assistant text IS the deliverable"), "brief 交付钉在位（末条正文 = 交付物）")
+    assert(line.startsWith("[finish]"), "brief 语义行前缀 [finish]（PR A 终态通道）")
+    assert(line.contains("`Finish(summary)`"), "brief 交付钉在位（Finish summary = 交付物）")
     assert(!line.contains("category="), "brief 语义行零申报工具调用形态（通道退役）")
     assert(!line.contains("\"merge\""), "merge 申报类别退役（集成 = 项目 merger 的授权任务）")
-    assert(line.contains("say the blocker plainly in the same final text"), "blocked 折终稿语义在位（无独立 blocked 通道）")
+    assert(line.contains("say the blocker plainly under `issues`"), "blocked 折终稿语义在位（无独立 blocked 通道）")
     assert(!line.contains("node_report"), "brief 语义行零 node_report（delegate brief 面同判据）")
     assert(
       line.contains(

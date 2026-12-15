@@ -175,8 +175,8 @@ test('气泡内点命中、行内留白/气泡外空白不命中', () => {
 test('AI 行隐藏气泡（零尺寸）不命中、可见气泡命中', () => {
   const row = fakeRow([
     ['.bubble', [
-      { left: 0, right: 0, top: 0, bottom: 0 },          // .nf-main-filtered 隐藏腿
-      { left: 40, right: 300, top: 0, bottom: 44 },      // .nf-main-original 可见腿
+      { left: 0, right: 0, top: 0, bottom: 0 },          // 隐藏腿
+      { left: 40, right: 300, top: 0, bottom: 44 },      // 可见腿（正文气泡只有一枚）
     ]],
   ]);
   assert.equal(isPointInMessageContent(row, 200, 20), true);

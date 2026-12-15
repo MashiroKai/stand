@@ -16,11 +16,8 @@
 //      竞争规则**（.flow-agent-overlay.fullscreen .flow-agent-modal，flowAgentPopup
 //      的单源规则）之后仍然放大 —— 这是本批把选择器抬到 `html …` 权重的目的：
 //      展开成功不再取决于两个模块的样式注入顺序。
-//   R5 「继续展开（剩余 N 字）」：点击按步进展开到全文并移除按钮（截断原文完整
-//      可见 = 尾标记出现）。
-//   R6 跨次挂接索引：同一 stage 二次挂接时，已带按钮的气泡不得吞掉后续气泡的
-//      原文位次（改前 continue 分支漏 matchIdx++ ⇒ 后面那颗按钮点出来是**别人**
-//      的全文）。
+//   R5 长文完整渲染（显示集中优化批 2026-12-14）：正文折起/「继续展开」整件退役
+//      ——长消息一次到底（尾标记可见、字符数远超改前 120 字首屏），零展开按钮。
 //   R7 运行中口径（作者裁定 2026-12-12 23:53「运行中也允许改，下一轮生效」）：
 //      运行中两个菜单顶部都必须有「下一轮生效」副注且可见、可点选；终态会话不挂
 //      这条承诺。
@@ -118,52 +115,9 @@ const MEASURE_EXPAND = () => {
   };
 };
 
-const CROSS_ATTACH = async () => {
-  // R6：同一 stage 的二次挂接。手工搭 stage（不依赖历史渲染顺序），把第一颗
-  // 气泡的按钮**留下**、删掉第二颗的按钮，再挂接一次 ⇒ 得到「已带按钮的气泡在
-  // 前面、缺按钮的气泡在后面」这一 continue 分支的真实前置状态。
-  const mod = await import('/js/bgAgentVirtualList.js');
-  const stage = document.createElement('div');
-  stage.style.cssText = 'position:absolute;left:-9999px;top:0;width:600px';
-  const mk = (txt) => {
-    const row = document.createElement('div'); row.className = 'row ai';
-    const bubble = document.createElement('div'); bubble.className = 'bubble ai';
-    const body = document.createElement('div'); body.className = 'markdown-body'; body.textContent = txt;
-    bubble.appendChild(body); row.appendChild(bubble); stage.appendChild(row);
-    return { row, bubble };
-  };
-  const A = 'A'.repeat(260) + '-AAA-END';
-  const B = 'B'.repeat(260) + '-BBB-END';
-  mk(A.slice(0, 120)); mk(B.slice(0, 120));
-  document.body.appendChild(stage);
-  const msgs = [{ type: 'ai', text: A }, { type: 'ai', text: B }];
-  const { truncatedMap } = mod.prepareMessagesForPopup(msgs);
-  mod.attachMarkdownExpandButtons(stage, msgs, truncatedMap);
-  const first = Array.from(stage.querySelectorAll('.bgagent-md-expand-btn'));
-  // 只留第一颗按钮，删掉第二颗 ⇒ 下一次挂接命中 continue 分支。
-  if (first[1]) first[1].remove();
-  mod.attachMarkdownExpandButtons(stage, msgs, truncatedMap);
-  const bubbles = Array.from(stage.querySelectorAll('.bubble.ai'));
-  const secondBtn = bubbles[1].parentElement.querySelector('.bgagent-md-expand-btn');
-  const before = bubbles[1].textContent;
-  if (secondBtn) secondBtn.click();
-  const after = bubbles[1].textContent;
-  const out = {
-    keptFirstBtn: !!bubbles[0].parentElement.querySelector('.bgagent-md-expand-btn'),
-    secondBtnPresent: !!secondBtn,
-    secondBtnLabel: secondBtn ? secondBtn.textContent : null,
-    secondShowsOwnTail: after.includes('-BBB-END'),
-    secondLeakedFirstText: after.includes('-AAA-END'),
-    beforeChars: before.length,
-    afterChars: after.length,
-    violations: [],
-  };
-  if (!secondBtn) out.violations.push({ rule: 'R6a', what: 'second bubble got no expand button after re-attach' });
-  if (!out.secondShowsOwnTail) out.violations.push({ rule: 'R6b', what: 'second bubble did not expand to ITS OWN full text (index mismatch)' });
-  if (out.secondLeakedFirstText) out.violations.push({ rule: 'R6c', what: 'second bubble expanded the FIRST message text' });
-  stage.remove();
-  return out;
-};
+// 显示集中优化批（作者令 2026-12-14 23:00 第三项）：正文折起整件退役 ——
+// 原 R6「跨次挂接索引」的被测实现（bgAgentVirtualList.js 的 truncate/attach 对）
+// 已删除，本节改为钉**新口径**：正文一次完整渲染（不得出现任何截断按钮/省略尾巴）。
 
 const CLICK_THINK_OPTION = (effort) => {
   const row = document.querySelector(`#bgagent-think-menu button[data-effort="${effort}"]`);
@@ -355,44 +309,23 @@ async function popupCase(browser, { tag, dark, status = 'Processing', terminal =
     }
   }
 
-  // ── R5 继续展开 ──
+  // ── R5 长文完整渲染（折起已退役：一次到底，无按钮、无省略尾巴）──
   if (doLongText) {
     res.longText = await s.page.evaluate(async () => {
-      const f = (n) => +Number(n).toFixed(1);
-      const out = { clicks: 0, violations: [] };
-      const btn = () => document.querySelector('.bgagent-md-expand-btn');
-      const bubble = () => {
-        const bs = Array.from(document.querySelectorAll('.bgagent-overlay .row.ai .bubble.ai'));
-        return bs[bs.length - 1] || null;
-      };
-      const b0 = bubble();
-      if (!btn() || !b0) { out.violations.push({ rule: 'R5-0', what: 'no expand button / bubble', btn: !!btn(), bubble: !!b0 }); return out; }
-      out.btnLabel = btn().textContent;
-      out.beforeChars = b0.textContent.length;
-      out.tailBefore = b0.textContent.includes('TAILTOKEN9F3');
-      out.btnHitSelf = (() => {
-        const r = btn().getBoundingClientRect();
-        const hit = document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
-        return !!hit && (hit === btn() || btn().contains(hit));
-      })();
-      out.btnRect = (() => { const r = btn().getBoundingClientRect(); return { w: f(r.width), h: f(r.height) }; })();
-      for (let i = 0; i < 8 && btn(); i++) {
-        btn().click();
-        out.clicks++;
-        await new Promise((r) => setTimeout(r, 60));
-      }
-      const b1 = bubble();
-      out.afterChars = b1 ? b1.textContent.length : 0;
-      out.tailAfter = b1 ? b1.textContent.includes('TAILTOKEN9F3') : false;
-      out.btnGone = !btn();
-      if (!out.btnGone) out.violations.push({ rule: 'R5a', what: 'expand button survived full expansion' });
-      if (!out.tailAfter) out.violations.push({ rule: 'R5b', what: 'full text tail token never appeared' });
-      if (!(out.afterChars > out.beforeChars)) out.violations.push({ rule: 'R5c', what: 'bubble text did not grow' });
-      if (out.tailBefore) out.violations.push({ rule: 'R5d', what: 'bubble was not truncated to begin with' });
+      const out = { violations: [] };
+      const bubbles = () => Array.from(document.querySelectorAll('.bgagent-overlay .row.ai .bubble.ai'));
+      const bs = bubbles();
+      const target = bs.find((b) => (b.textContent || '').includes('TAILTOKEN9F3')) || bs[bs.length - 1] || null;
+      out.buttons = document.querySelectorAll('.bgagent-overlay .bgagent-md-expand-btn').length;
+      out.bubbleChars = target ? target.textContent.length : 0;
+      out.tailVisible = target ? (target.textContent || '').includes('TAILTOKEN9F3') : false;
+      out.fences = target ? target.querySelectorAll('pre').length : 0;
+      if (out.buttons !== 0) out.violations.push({ rule: 'R5a', what: 'retired expand button still rendered', buttons: out.buttons });
+      if (!out.tailVisible) out.violations.push({ rule: 'R5b', what: 'long message tail missing (body truncated)' });
+      if (!(out.bubbleChars > 1200)) out.violations.push({ rule: 'R5c', what: 'long bubble shorter than the pre-batch 120-char fold', chars: out.bubbleChars });
       return out;
     });
     await s.page.screenshot({ path: join(SHOTS, `${tag}-longtext.png`), animations: 'disabled', scale: 'css' });
-    res.crossAttach = await s.page.evaluate(CROSS_ATTACH);
   }
 
   // ── 违例汇总（本格）──
@@ -404,7 +337,6 @@ async function popupCase(browser, { tag, dark, status = 'Processing', terminal =
   collect('think', res.think);
   collect('model', res.model);
   collect('longText', res.longText);
-  collect('crossAttach', res.crossAttach);
   collect('expandBefore', res.expandBefore);
   collect('expandAfter', res.expandAfter);
   // R3 交互完整性

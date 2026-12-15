@@ -216,10 +216,15 @@ class AgentConvergenceSpec extends FunSuite:
     val mountToolFace =
       if ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
       else Set.empty[String]
+    // Finish（retire-report-block PR A，2026-12-14 作者裁定 ②）：执行面（delegate /
+    // 阻塞 subagent / flow node）的收口通道由 [[FinishPolicy.isExecutorSession]] 单点
+    // 追加，因此交付面 = 静态集 ∩ 注册表 + 该件。root / bot / temp / ask 面不带它
+    // （`FinishToolFaceSpec` 钉反向）。
+    val terminalFace = Set(nebflow.core.tools.FinishTool.name)
     assertEquals(
       delivered,
-      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains) ++ mountToolFace,
-      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致（+ 全会话挂载请求件 request_plugin_mount）"
+      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains) ++ mountToolFace ++ terminalFace,
+      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致（+ 挂载请求件 + 收口件 Finish）"
     )
 
   // ===== ToolRegistry 面变化 =====

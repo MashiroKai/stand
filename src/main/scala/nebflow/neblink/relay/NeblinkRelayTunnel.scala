@@ -7,15 +7,7 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.RelayTunnelPort
-import nebflow.core.hotrestart.RestartMode
-import nebflow.core.hotupdate.{
-  UpdateAdmission,
-  UpdateChannel,
-  UpdateDefaults,
-  UpdateOrchestrator,
-  UpdateRequest,
-  UpdateSource
-}
+import nebflow.core.hotupdate.{UpdateAdmission, UpdateChannel, UpdateOrchestrator, UpdateRequest, UpdateSource}
 import nebflow.core.tools.{RemoteShellLane, ToolContext, ToolRegistry}
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
@@ -1205,6 +1197,12 @@ final class NeblinkRelayTunnel(
             case Right(json) => (json.noSpaces, "")
             case Left(err) => ("", err)
           }
+        case "BgStatus" =>
+          // B4（GRR-12）远端后台任务只读探活 relay 分发：与 BgCancel 同表同语义。
+          nebflow.neblink.misc.BgStatusAction.handle(params).map {
+            case Right(json) => (json.noSpaces, "")
+            case Left(err) => ("", err)
+          }
         case "RevealPath" =>
           // 对端「在所在设备的文件浏览器中定位」（pop-file-card-ctx 批 2026-12-01）
           // relay 分发：与 P2P 腿同表同语义，隧道会话鉴权。旧引擎无本 case ⇒
@@ -1267,7 +1265,8 @@ final class NeblinkRelayTunnel(
                 source = source,
                 confirm = confirmed,
                 channel = channel,
-                mode = RestartMode.WaitIdle(UpdateDefaults.awaitIdleMs),
+                // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                // 中继触发面不自带等待时长。
                 idempotencyKey = idemKey
               )
               val onProgress: Json => IO[Unit] = frame =>

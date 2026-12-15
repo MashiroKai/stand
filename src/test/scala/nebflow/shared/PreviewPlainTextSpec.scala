@@ -30,10 +30,12 @@ class PreviewPlainTextSpec extends FunSuite:
     assertEquals(PreviewPlainText.toPlainPreview("处理 {{takeover:corr-1}}"), "处理 [浏览器接管]")
   }
 
-  test("report, details, inline HTML, and Markdown are sanitized") {
+  test("details, inline HTML, report markers, and Markdown are sanitized (no report-body extraction)") {
     val raw =
       "过程<details><summary>思考</summary>细节</details><report><span style=\"color:red\">结论</span>：**完成** [链接](https://a.com) ![图](https://a.png) 🎉</report>"
-    assertEquals(PreviewPlainText.toPlainPreview(raw), "结论：完成 链接 [图片] 🎉")
+    // retire-report-block PR B：块外文字不再被丢弃（「过程」保留）；<report> 记号按普通 HTML 标签剥除。
+    assertEquals(PreviewPlainText.toPlainPreview(raw), "过程 结论：完成 链接 [图片] 🎉")
+    assertEquals(PreviewPlainText.toPlainPreview("块外 <report>块内</report>"), "块外 块内")
     assertEquals(PreviewPlainText.toPlainPreview("```mermaid\ngraph TD\n```"), "[图表]")
     assertEquals(PreviewPlainText.toPlainPreview("```uicard\n{}\n```"), "[卡片]")
     assertEquals(PreviewPlainText.toPlainPreview("# 标题\n- 项1\n1. 项2"), "标题 项1 项2")
