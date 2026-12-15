@@ -512,9 +512,19 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 /* Fixed 6px width everywhere. Previous auto-slim toggled between 6px/10px,
    which changed content area width and caused bubbles to re-flow (jump). */
 
-/* Unified green caret for all inputs */
+/* Unified green caret & text selection for all inputs (2026-12-15 restore):
+   both consume the frozen identity green --color-primary (#07c160).
+   The form-control rule keeps the green above the specific form-contrast
+   rules (inputSurface / botMode / settingsRows) that sit later in the sheet;
+   ::selection pins the highlight to the same green instead of the UA default. */
 * {
-  caret-color: #07c160;
+  caret-color: var(--color-primary);
+}
+:root :is(input, textarea, select) {
+  caret-color: var(--color-primary);
+}
+::selection {
+  background: var(--color-primary);
 }
 
 ::-webkit-scrollbar {
