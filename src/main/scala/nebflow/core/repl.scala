@@ -89,6 +89,14 @@ object Repl:
   }
 
   def loadSystemPrompt(): String = // public for AgentActor
-    val path = PathUtil.dataRoot / "agents" / RootAgentIdentity.Name / "system.md"
-    if os.exists(path) then os.read(path) else ""
+    // Built-in root prompt comes from code (BuiltinAgents); disk system.md is a
+    // stale legacy file for that name and must never override the code prompt.
+    nebflow.core.entity.BuiltinAgents
+      .entry(RootAgentIdentity.Name)
+      .map(_.systemPrompt)
+      .filter(_.nonEmpty)
+      .getOrElse {
+        val path = PathUtil.dataRoot / "agents" / RootAgentIdentity.Name / "system.md"
+        if os.exists(path) then os.read(path) else ""
+      }
 end Repl
