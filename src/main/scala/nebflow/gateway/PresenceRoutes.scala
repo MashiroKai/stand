@@ -53,6 +53,9 @@ private[gateway] object PresenceRoutes:
    */
   private val MaxChildBatchIds = 128
 
+  /** `POST /provider/model-info` 单请求批量 id 上限（超限截断，不报错）。 */
+  private val MaxModelInfoIds = 200
+
   /**
    * 绑定即通批 (weixin bind-through, 2026-10-11): the per-channel
    * default-session whitelist — the two cards that carry a defaultSessionId
@@ -3644,6 +3647,37 @@ private[gateway] object PresenceRoutes:
                       }
               end if
             }
+        }
+
+      // POST /provider/model-info — 内置模型能力目录只读查询（provider-model-autofill
+      // 批 B）。Body: {"models":["id1", ...]}（上限 [[MaxModelInfoIds]]，超限截断）。
+      // 逐个经 ModelCatalog.resolve 查打包目录，返回：
+      //   {"models":{"<rawId>":{"matchedId":"…","contextLength":n,
+      //     "maxOutputTokens":n,"vision":true?}}}
+      // 未命中 id 不出现在 map 里（不是错误，不返回 5xx）。纯本地种子查询：**零出站**、
+      // 不设 ExecutorRoleGate（该闸只针对出站探针）；目录值只作展示/预填参考，不写回
+      // 任何配置（尤其不进 modelMaxContext）。
+      case req @ POST -> Root / "provider" / "model-info" =>
+        withAuth(req) {
+          req.as[Json].attempt.map(_.getOrElse(Json.obj())).flatMap { body =>
+            val ids = body.hcursor
+              .downField("models")
+              .as[List[String]]
+              .getOrElse(Nil)
+              .take(MaxModelInfoIds)
+            val hits = ids.distinct.flatMap { raw =>
+              ModelCatalog.resolve(raw).map { case (matchedId, entry) =>
+                val fields = List(
+                  Some("matchedId" -> matchedId.asJson),
+                  entry.context.map(v => "contextLength" -> v.asJson),
+                  entry.maxOutput.map(v => "maxOutputTokens" -> v.asJson),
+                  Option.when(entry.vision)("vision" -> true.asJson)
+                ).flatten
+                raw -> Json.obj(fields*)
+              }
+            }
+            Ok(Json.obj("models" -> Json.obj(hits*)))
+          }
         }
 
       // POST /provider/test — per-model connectivity test (settings-panel batch
