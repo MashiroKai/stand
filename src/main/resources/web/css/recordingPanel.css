@@ -125,22 +125,18 @@
   flex-direction: column;
   gap: var(--ds-space-2);
   /* pane 契约（split.css:1618）：pane 是 overflow:hidden 的定高盒子 ⇒ 正文必须
-     自己 flex:1 + min-height:0 + overflow-y 才能滚；四边净空交给 .cv-safe-pad
-     （顶胶囊/页签条的安全区），本处只留横向内距。 */
+     自己 flex:1 + min-height:0 + overflow-y 才能滚；四边净空全归 .cv-safe-pad
+     （css/canvasHint.css 的 `--cv-safe-*` 单源），本处不写 padding、不设窄列
+     （panel-spec §5：画布面板运用整个面板宽度，禁居中窄卡形态）。 */
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   scrollbar-color: var(--color-frame-border) transparent;
-  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-4);
-  max-width: 72ch;
-  margin: 0 auto;
   width: 100%;
   box-sizing: border-box;
 }
 
 .recording-doc-head { display: flex; flex-direction: column; gap: var(--ds-space-hair); }
-.recording-doc-title-row { display: flex; align-items: baseline; gap: var(--ds-space-2); flex-wrap: wrap; }
-.recording-doc-title { font-size: var(--ds-fs-title); font-weight: var(--ds-fw-title); margin: 0; }
 .recording-doc-status { font-size: var(--ds-fs-meta); color: var(--ds-text-muted); }
 .recording-doc-meta { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
 .recording-doc-progress-text { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
@@ -152,12 +148,6 @@
 }
 
 .recording-doc-body { display: flex; flex-direction: column; gap: var(--ds-space-3); }
-
-.recording-doc-block { display: flex; flex-direction: column; gap: var(--ds-space-hair); }
-.recording-doc-block-head { display: flex; align-items: baseline; gap: var(--ds-space-2); }
-.recording-doc-speaker { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); color: rgb(var(--sapphire)); }
-.recording-doc-at { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
-.recording-doc-text { margin: 0; font-size: var(--ds-fs-body); line-height: var(--ds-lh-body); white-space: pre-wrap; }
 
 .recording-doc-note { font-size: var(--ds-fs-meta); color: var(--ds-text-muted); padding: var(--ds-space-2) 0; }
 .recording-doc-warn { font-size: var(--ds-fs-meta); color: var(--ds-warn-icon); }
@@ -193,7 +183,7 @@
   max-height: min(72vh, 720px);
   overflow-y: auto;             /* 高度上限必须配可滚轴（铁律 9） */
   margin: auto;
-  padding: var(--ds-space-3);
+  padding: var(--ds-space-5);
   border-radius: var(--ds-radius-shell);
 }
 
@@ -215,7 +205,6 @@
 }
 .recording-vp-threshold-label { flex: none; }
 .recording-vp-threshold-input { width: var(--ds-space-16); min-width: 0; }
-.recording-vp-threshold-row .ds-btn-row__item { box-shadow: none; }
 
 .recording-vp-list { display: flex; flex-direction: column; }
 
@@ -224,7 +213,7 @@
   align-items: center;
   gap: var(--ds-space-2);
   padding: var(--ds-space-2) 0;
-  border-bottom: 1px solid var(--ds-border-hairline);
+  border-bottom: 1px solid var(--ds-panel-sep);
 }
 
 .recording-vp-main { display: flex; flex-direction: column; gap: var(--ds-space-hair); min-width: 0; flex: 1 1 auto; }
@@ -233,11 +222,6 @@
 .recording-vp-actions {
   flex: 0 0 auto;
   flex-wrap: nowrap;
-  min-height: 0;
-  padding: 0;
-  box-shadow: none;
-  background: none;
-  border: 0;
 }
 
 .recording-vp-field { display: flex; flex-direction: column; gap: var(--ds-space-hair); font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
@@ -251,13 +235,12 @@
   flex-direction: column;
   gap: var(--ds-space-2);
   padding-top: var(--ds-space-2);
-  border-top: 1px solid var(--ds-border-hairline);
+  border-top: 1px solid var(--ds-panel-sep);
 }
 
 .recording-vp-register-title { font-size: var(--ds-fs-meta); font-weight: var(--ds-fw-btn); }
 .recording-vp-register-fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--ds-space-2); }
-.recording-vp-register-actions { display: flex; justify-content: flex-end; }
-.recording-vp-register-actions .ds-btn-row__item { box-shadow: none; }
+.recording-vp-register-actions { align-self: flex-end; justify-content: flex-end; }
 .recording-vp-note { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); }
 
 .recording-vp-error {
@@ -697,7 +680,7 @@ body.mobile-layer .rm-turn-text {
 }
 
 /* 主按钮固定右下（标注 15）：左侧搜索圆钮 + 蓝宝石主钮；只在有内容时出现。 */
-body.mobile-layer .rm-fab {
+body.mobile-layer .rm-fabbar {
   position: absolute;
   right: var(--fab-corner-right);
   bottom: var(--fab-corner-bottom);
@@ -719,14 +702,15 @@ body.mobile-layer .rm-fab-primary {
   color: var(--ctl-send-ink);
   font-size: var(--mfs-sub);
   font-weight: var(--ds-fw-title);
+  box-shadow: var(--btn-shadow);
   cursor: pointer;
 }
 body.mobile-layer .rm-fab-primary-label { white-space: nowrap; }
-body.mobile-layer .rm-fab[hidden],
+body.mobile-layer .rm-fabbar[hidden],
 body.mobile-layer .rm-fab-search[hidden],
 body.mobile-layer .rm-fab-primary[hidden] { display: none; }
-/* 浮钮出现即让出末端净空（同 mobileLayer 的钮带档，接 rm-fab 这一件）。 */
-body.mobile-layer .mobile-page:has(.rm-fab:not([hidden])) {
+/* 浮钮出现即让出末端净空（同 mobileLayer 的钮带档，接 rm-fabbar 这一件）。 */
+body.mobile-layer .mobile-page:has(.rm-fabbar:not([hidden])) {
   --mobile-fab-layer: var(--mpage-fab-clearance);
 }
 
@@ -790,11 +774,9 @@ body.mobile-layer .rm-sheet-note {
   overflow-wrap: anywhere;
 }
 body.mobile-layer .rm-sheet-actions {
-  display: flex;
-  flex-wrap: wrap;
+  align-self: flex-end;
   justify-content: flex-end;
-  gap: var(--ds-space-2);
-  padding-top: var(--ds-space-2);
+  flex-wrap: wrap;
 }
 body.mobile-layer .rm-sheet-item {
   display: flex;
@@ -817,8 +799,7 @@ body.mobile-layer .rm-sheet-item[disabled] { opacity: 0.6; cursor: default; }
 body.mobile-layer .rm-sheet-item-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 body.mobile-layer .rm-sheet-item-tag { flex: none; font-size: var(--mfs-min); color: var(--ds-text-muted); }
 body.mobile-layer .rm-sheet-item--manage {
-  border-top: 1px solid var(--ds-border-hairline);
-  border-radius: 0;
+  margin-top: var(--ds-space-1);
   color: var(--ds-text-muted);
   font-size: var(--mfs-min);
 }
@@ -833,7 +814,7 @@ body.mobile-layer .rm-sheet-item--manage {
 .recording-import-btn[disabled] { opacity: 0.5; cursor: default; }
 
 /* 拖音频进面板 = 导入（标注 2）：整面板虚线高亮。 */
-#panel-recordings.is-dragover { outline: 2px dashed rgb(var(--sapphire)); outline-offset: calc(var(--ds-space-1) * -1); }
+#panel-recordings.is-dragover { border-radius: var(--ds-radius-xl); outline: 2px dashed rgb(var(--sapphire)); outline-offset: calc(var(--ds-space-1) * -1); }
 
 .recording-panel-list { display: flex; flex-direction: column; gap: var(--ds-space-2); min-width: 0; }
 
@@ -876,6 +857,7 @@ body.mobile-layer .rm-sheet-item--manage {
   border: 1px solid var(--ds-border-hairline);
   border-radius: var(--ds-radius-xl);
   background: var(--ds-surface);
+  box-shadow: var(--cv-shadow);
 }
 .recording-engine-item {
   display: flex;
@@ -899,8 +881,7 @@ body.mobile-layer .rm-sheet-item--manage {
 .recording-engine-item-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .recording-engine-item-tag { flex: none; font-size: var(--ds-fs-meta); color: var(--ds-text-muted); }
 .recording-engine-item--manage {
-  border-top: 1px solid var(--ds-border-hairline);
-  border-radius: 0;
+  margin-top: var(--ds-space-1);
   color: var(--ds-text-muted);
   font-size: var(--ds-fs-hint);
 }
@@ -953,42 +934,17 @@ body.mobile-layer .rm-sheet-item--manage {
 }
 .recording-doc-headrow {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-2);
   min-width: 0;
 }
-.recording-doc-title-wrap { display: flex; flex-direction: column; gap: var(--ds-space-hair); min-width: 0; flex: 1 1 auto; }
 
-/* 右上纯图标动作胶囊组（标注 7）：一枚玻璃胶囊装 N 颗图标钮，按能力裁剪。 */
-.recording-doc-tools {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-hair);
-  padding: var(--ds-space-half);
-  border: 1px solid var(--ds-border-hairline);
-  border-radius: var(--ds-radius-pill);
-  background: var(--ds-control-bg);
-}
-.recording-doc-tool {
-  width: var(--ds-space-8);
-  height: var(--ds-space-8);
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  appearance: none;
-  border: 0;
-  border-radius: var(--ds-radius-pill);
-  background: none;
-  color: var(--ds-text-muted);
-  cursor: pointer;
-}
-.recording-doc-tool:hover { background: var(--ds-control-bg-hover); color: var(--ds-text); }
-.recording-doc-tool.is-on { color: rgb(var(--sapphire)); }
+/* 右上纯图标动作胶囊组（标注 7）：容器/成员类在 JS 里走面板设计标准共享单源
+   `.ui-pill-group.ui-pill-group--compact` + `.ui-pill-btn`（action-pill-group-spec
+   §1.1 · ui-kit.css 几何/态层），本文件不再持有第二份私有胶囊几何。
 
-/* 播放条（标注 8）：圆形播放键 + 可点轨（蓝色 = 已播放）+ 时间；点句跳播。 */
+   播放条（标注 8）：圆形播放键 + 可点轨（蓝色 = 已播放）+ 时间；点句跳播。 */
 .recording-doc-player {
   display: flex;
   align-items: center;
@@ -1010,6 +966,7 @@ body.mobile-layer .rm-sheet-item--manage {
   border-radius: var(--ds-radius-pill);
   background: rgb(var(--sapphire));
   color: var(--ctl-send-ink);
+  box-shadow: var(--btn-shadow);
   cursor: pointer;
 }
 .recording-doc-wave {
@@ -1120,29 +1077,8 @@ body.mobile-layer .rm-sheet-item--manage {
 .recording-term-name { font-size: var(--ds-fs-body); font-weight: var(--ds-fw-btn); }
 .recording-term-summary { font-size: var(--ds-fs-hint); color: var(--ds-text-muted); overflow-wrap: anywhere; }
 
-/* 右下主按钮（标注 10）：蓝宝石色全圆角「交给智能体」。 */
-.recording-doc-fabwrap {
-  position: absolute;
-  right: var(--ds-space-4);
-  bottom: var(--ds-space-4);
-  z-index: 5;
-}
-.recording-doc-fab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-height: var(--ds-space-12);
-  padding: 0 var(--ds-space-4);
-  appearance: none;
-  border: 0;
-  border-radius: var(--ds-radius-pill);
-  background: rgb(var(--sapphire));
-  color: var(--ctl-send-ink);
-  font-size: var(--ds-fs-body);
-  font-weight: var(--ds-fw-title);
-  box-shadow: var(--cv-shadow);
-  cursor: pointer;
-}
+/* 右下主操作（标注 10）：Canvas 单钮共享面 `.g2-fab.ui-fab-primary.stand-fab--br`
+   （几何/材质/主色/投影单源 = glass.css + ui-kit.css；本文件零私有几何）。 */
 
 /* 说话人卡（改名 + 登记声纹）：pane 内居中玻璃小卡。 */
 .recording-doc-sheetwrap {

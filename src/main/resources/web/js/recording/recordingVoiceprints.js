@@ -97,7 +97,7 @@ function registerHtml() {
     + `<label class="recording-vp-field"><span>${escapeHtml(t('recording.voiceprint.nameLabel'))}</span>`
     + `<input class="recording-vp-input nf-field" id="recording-vp-name" type="text" value="${escapeHtml(state.formName)}" placeholder="${escapeHtml(t('recording.voiceprint.namePlaceholder'))}" autocomplete="off" spellcheck="false"></label>`
     + `</div>`
-    + `<div class="recording-vp-register-actions"><button type="button" class="ds-btn-row__item ds-btn-row__item--primary" id="recording-vp-register-btn">${escapeHtml(
+    + `<div class="ds-btn-row recording-vp-register-actions"><button type="button" class="ds-btn-row__item ds-btn-row__item--primary" id="recording-vp-register-btn">${escapeHtml(
       state.busy === 'register' ? t('recording.voiceprint.registering') : t('recording.voiceprint.registerBtn'),
     )}</button></div>`
     + `<div class="recording-vp-note">${escapeHtml(t('recording.voiceprint.registerHint', { min: formatClock(state.minSpeechS) }))}</div>`
@@ -120,7 +120,7 @@ function dialogHtml() {
     + `<div class="recording-vp-threshold-row">`
     + `<label class="recording-vp-threshold-label" for="recording-vp-threshold-input">${escapeHtml(t('recording.voiceprint.thresholdLabel'))}</label>`
     + `<input class="nf-field recording-vp-threshold-input" id="recording-vp-threshold-input" type="number" min="0.3" max="0.95" step="0.05" inputmode="decimal" value="${escapeHtml(thresholdValue)}" aria-label="${escapeHtml(t('recording.voiceprint.thresholdLabel'))}">`
-    + `<button type="button" class="ds-btn-row__item" data-vp-act="threshold-save">${escapeHtml(t('recording.voiceprint.thresholdSave'))}</button>`
+    + `<button type="button" class="ds-btn" data-vp-act="threshold-save">${escapeHtml(t('recording.voiceprint.thresholdSave'))}</button>`
     + `</div>`
     + (state.error ? errLine(state.error) : '')
     + `<div class="recording-vp-list">${list}</div>`

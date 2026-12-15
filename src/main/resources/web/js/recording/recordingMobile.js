@@ -987,7 +987,7 @@ export function buildRecordingDetailFace(body, ctx) {
   }
 
   const fabbar = document.createElement('div');
-  fabbar.className = 'rm-fab';
+  fabbar.className = 'rm-fabbar';
   fabbar.hidden = true;
   const fabSearch = document.createElement('button');
   fabSearch.type = 'button';
@@ -1108,7 +1108,7 @@ function sheetHtml() {
     const text = ev.through ? String(sh.error.message || '') : t(ev.titleKey);
     html += `<div class="rm-note rm-note--err" role="alert">${escapeHtml(text)}${!ev.through && sh.error.message ? ` · ${escapeHtml(String(sh.error.message))}` : ''}</div>`;
   }
-  html += `<div class="rm-sheet-actions">`
+  html += `<div class="ds-btn-row rm-sheet-actions">`
     + `<button type="button" class="ds-btn-row__item" data-rm-act="sheet-cancel">${escapeHtml(t('recording.voiceprint.cancelBtn'))}</button>`
     + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rm-act="sheet-save"${sh.busy ? ' disabled' : ''}>${escapeHtml(t('recording.voiceprint.saveBtn'))}</button>`
     + `</div></div>`;

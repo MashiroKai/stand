@@ -48,6 +48,7 @@ function recordingIdOf(tabId) {
 }
 
 /** 声纹 id → 声纹名；以及最小语音时长（登记卡 hint 用）。 */
+/** @type {Record<string, string>} */
 let vpNames = {};
 let vpMinS = 0;
 let vpNamesLoading = null;
@@ -283,7 +284,10 @@ function capsOf(detail) {
   return c && typeof c === 'object' ? c : null;
 }
 
-/** 右上纯图标动作胶囊组（标注 7）：按引擎能力裁剪。 */
+/** 右上纯图标动作胶囊组（标注 7）：按引擎能力裁剪。
+ * 几何/材质走面板设计标准共享容器 `.ui-pill-group.ui-pill-group--compact` + 成员
+ * `.ui-pill-btn`（action-pill-group-spec §1.1「密集面板/卡片头部」档，与项目面板卡头
+ * 同源），本面零私有几何。 */
 function toolsHtml(detail) {
   if (!detail) return '';
   const caps = capsOf(detail);
@@ -293,13 +297,13 @@ function toolsHtml(detail) {
   const st = pageState(String(detail.id || ''));
   const buttons = [];
   if (showSpeakers) {
-    buttons.push(`<button type="button" class="recording-doc-tool" data-recording-act="voiceprints" title="${escapeHtml(t('recording.mobile.voiceprintsBtn'))}" aria-label="${escapeHtml(t('recording.mobile.voiceprintsBtn'))}">${statusIcon('users', 18)}</button>`);
+    buttons.push(`<button type="button" class="recording-doc-tool ui-pill-btn" data-recording-act="voiceprints" title="${escapeHtml(t('recording.mobile.voiceprintsBtn'))}" aria-label="${escapeHtml(t('recording.mobile.voiceprintsBtn'))}">${statusIcon('users', 18)}</button>`);
   }
   if (showTerms) {
-    buttons.push(`<button type="button" class="recording-doc-tool${st.termsOpen ? ' is-on' : ''}" data-recording-act="terms" aria-pressed="${st.termsOpen ? 'true' : 'false'}" title="${escapeHtml(t('recording.doc.termsBtn'))}" aria-label="${escapeHtml(t('recording.doc.termsBtn'))}">${statusIcon('book-open', 18)}</button>`);
+    buttons.push(`<button type="button" class="recording-doc-tool ui-pill-btn" data-recording-act="terms" aria-pressed="${st.termsOpen ? 'true' : 'false'}" title="${escapeHtml(t('recording.doc.termsBtn'))}" aria-label="${escapeHtml(t('recording.doc.termsBtn'))}">${statusIcon('book-open', 18)}</button>`);
   }
-  buttons.push(`<button type="button" class="recording-doc-tool" data-recording-act="export" title="${escapeHtml(t('recording.doc.exportBtn'))}" aria-label="${escapeHtml(t('recording.doc.exportBtn'))}">${statusIcon('download', 18)}</button>`);
-  return `<div class="recording-doc-tools" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">${buttons.join('')}</div>`;
+  buttons.push(`<button type="button" class="recording-doc-tool ui-pill-btn" data-recording-act="export" title="${escapeHtml(t('recording.doc.exportBtn'))}" aria-label="${escapeHtml(t('recording.doc.exportBtn'))}">${statusIcon('download', 18)}</button>`);
+  return `<div class="recording-doc-tools ui-pill-group ui-pill-group--compact" role="group" aria-label="${escapeHtml(t('recording.doc.actionsLabel'))}">${buttons.join('')}</div>`;
 }
 
 function statusLineHtml(summary) {
@@ -448,6 +452,9 @@ function sheetHtml(id) {
     + `</div></div></div>`;
 }
 
+/** 右下主操作（标注 10）：Canvas 单钮共享面 `.g2-fab.ui-fab-primary.stand-fab--br`
+ *  （面板设计标准 = 视角悬浮按钮；几何/材质/主色/投影全部由 css/glass.css +
+ *  css/ui-kit.css 单源供给，本面不写第二份几何）。icon-only + title/aria-label。 */
 function primaryFabHtml(detail) {
   if (!detail) return '';
   const st = recordStatusView(detail);
@@ -456,32 +463,33 @@ function primaryFabHtml(detail) {
   if (!st.running && !(canRead && blocks.length > 0)) return '';
   const label = st.running ? t('recording.doc.cancelBtn') : t('recording.doc.forwardBtn');
   const icon = st.running ? 'x' : 'forward';
-  return `<div class="recording-doc-fabwrap">`
-    + `<button type="button" class="recording-doc-fab" data-recording-act="${st.running ? 'cancel' : 'forward'}">`
-    + `${statusIcon(icon, 18)}<span>${escapeHtml(label)}</span></button></div>`;
+  return `<button type="button" class="recording-doc-fab g2-fab ui-fab-primary stand-fab--br"`
+    + ` data-recording-act="${st.running ? 'cancel' : 'forward'}"`
+    + ` title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">`
+    + `${statusIcon(icon, 18)}</button>`;
 }
 
-/** 面板整页 HTML（pane 里两件：可滚正文 + 右下主按钮）。 */
+/** 面板整页 HTML（pane 里两件：可滚正文 + 右下主按钮）。
+ *  标题只在 Canvas 居中标题胶囊（.canvas-header T2 槽）里出现一次 —— 画布面板
+ *  不再在正文里重复同一标题（panel-spec §3.1 信息不重复）；正文只留元信息读数。 */
 function pageHtml(id) {
   const st = pageState(id);
   const detail = st.detail;
   const title = String(detail?.title || t('recording.doc.title'));
+  const span = `class="recording-doc cv-safe-pad" id="${PANE_ID}" role="region" aria-label="${escapeHtml(title)}"`;
   const head = `<div class="recording-doc-head">`
     + `<div class="recording-doc-headrow">`
-    + `<div class="recording-doc-title-wrap">`
-    + `<h2 class="recording-doc-title">${escapeHtml(title)}</h2>`
     + `<div class="recording-doc-meta">${escapeHtml(detail ? metaLineHtml(detail) : '')}</div>`
-    + `</div>`
     + `${toolsHtml(detail)}`
     + `</div>`
     + `${detail ? statusLineHtml(detail) : ''}`
     + `</div>`;
   const fab = primaryFabHtml(detail);
   if (st.loading && !detail) {
-    return `<div class="recording-pane"><div class="recording-doc cv-safe-pad" id="${PANE_ID}">${head}<div class="recording-doc-note">${escapeHtml(t('recording.doc.loading'))}</div></div>${fab}</div>`;
+    return `<div class="recording-pane"><div ${span}>${head}<div class="recording-doc-note">${escapeHtml(t('recording.doc.loading'))}</div></div>${fab}</div>`;
   }
   if (st.loadError && !detail) {
-    return `<div class="recording-pane"><div class="recording-doc cv-safe-pad" id="${PANE_ID}">${head}`
+    return `<div class="recording-pane"><div ${span}>${head}`
       + `<div class="recording-doc-error" role="alert"><div class="recording-doc-error-title">${escapeHtml(t('recording.doc.loadFailedTitle'))}</div>`
       + `<div class="recording-doc-error-code">${escapeHtml(t('recording.list.errorLine', { code: String(st.loadError.code || '') }))}</div>`
       + `<div class="recording-doc-error-reason">${escapeHtml(String(st.loadError.message || ''))}</div></div></div></div>`;
@@ -509,7 +517,7 @@ function pageHtml(id) {
       + `</div>`
     : '';
   return `<div class="recording-pane">`
-    + `<div class="recording-doc cv-safe-pad" id="${PANE_ID}">`
+    + `<div ${span}>`
     + head
     + player
     + chips
@@ -523,6 +531,16 @@ function pageHtml(id) {
     + `</div>`;
 }
 
+/** 右下主操作在场 ⇒ 滚动体末端底部净空（单圆钮 40 + 底距 24 + 呼吸 12 = 76）。
+ *  机制 = Canvas 底部浮钮让位单源 `--canvas-bottom-clearance`（split.css 尾块，
+ *  `.cv-safe-pad` 的 padding-bottom 跟随 `--cv-safe-bottom`）。 */
+function fabClearance(detail) {
+  if (!detail) return '0px';
+  const st = recordStatusView(detail);
+  const blocks = transcriptBlocks(detail, vpNames);
+  return st.running || (!st.errorCode && blocks.length > 0) ? '76px' : '0px';
+}
+
 /** 把当前状态画进 pane（键为 pane 的 data-tab-id）。 */
 function paint(id) {
   const tabId = tabIdOf(id);
@@ -531,6 +549,7 @@ function paint(id) {
   const st = pageState(id);
   const title = String(st.detail?.title || t('recording.doc.title'));
   if (title) updateBrowserTabMeta(tabId, { title }); // 居中标题胶囊 + 标签同步
+  pane.style.setProperty('--canvas-bottom-clearance', fabClearance(st.detail));
   setHtmlTree(pane, pageHtml(id));
   updateHighlight(id);
 }

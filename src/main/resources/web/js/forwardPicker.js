@@ -351,6 +351,8 @@ export function closeForwardPicker() {
  * @param {Array} [input.attachments]
  * @param {string} [input.sessionId]
  * @param {string} [input.defaultPrompt] bot 目标的默认整理要求（空 = 通稿文案）
+ * @param {Array<{name: string, summary?: string}>} [input.terms] 当前项目的术语表（随附消息）
+ * @param {{name?: string, path?: string, text?: string, durationLabel?: string, speakers?: number}} [input.fileCard] 录音文稿文件卡（随转发作文件附件落对话）
  */
 export async function openForwardPicker(input) {
   closeForwardPicker();

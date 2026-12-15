@@ -92,7 +92,7 @@ function paintBadge() {
   if (!btn) return;
   // 角标槽在 index.html 的按钮里（.activity-badge = 全站统一绿色计数丸，零新样式）。
   const badge = btn.querySelector('.activity-badge');
-  if (!badge) return;
+  if (!(badge instanceof HTMLElement)) return;
   const n = unreadCount();
   badge.textContent = n > 99 ? '99+' : String(n);
   badge.hidden = n <= 0;
