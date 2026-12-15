@@ -277,6 +277,7 @@ function wireProviderModelFetch() {
   providerModelChoices = null;
   const baseInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="baseUrl"]'));
   const keyInput = /** @type {HTMLInputElement|null} */ (overlay.querySelector('[data-field="apiKey"]'));
+  const protocolInput = /** @type {HTMLSelectElement|null} */ (overlay.querySelector('[data-field="protocol"]'));
   const container = overlay.querySelector('[data-field="models"]');
   const group = container?.closest('.cfg-form-group');
   if (!baseInput || !container || !group) return;
@@ -300,7 +301,7 @@ function wireProviderModelFetch() {
     fetchBtn.disabled = true;
     status.textContent = t('provider.fetchingModels');
     status.className = 'cfg-fetch-status loading';
-    const res = await fetchProviderModels(baseUrl, keyInput ? keyInput.value.trim() : '');
+    const res = await fetchProviderModels(baseUrl, keyInput ? keyInput.value.trim() : '', protocolInput?.value || '');
     if (gen !== fetchGen || !overlay.isConnected) return;
     fetchBtn.disabled = false;
     if (res.ok && res.models.length > 0) {
@@ -325,6 +326,7 @@ function wireProviderModelFetch() {
   const autoFetch = () => { clearTimeout(debounceTimer); debounceTimer = setTimeout(runFetch, 400); };
   baseInput.addEventListener('change', autoFetch);
   keyInput?.addEventListener('change', autoFetch);
+  protocolInput?.addEventListener('change', autoFetch);
   // Delegated: picking a model from the dropdown auto-fills an empty
   // contextWindow from the fetched contextLength (never overwrites).
   container.addEventListener('change', (e) => {

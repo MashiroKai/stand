@@ -39,8 +39,10 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
         val stream = java.nio.file.Files.walk(tmpDir.toNIO)
         try
           stream.iterator().asScala.toList.sortBy(_.toString.length).reverse.foreach { f =>
-            try f.toFile.setWritable(true) catch case _: Throwable => ()
-            try java.nio.file.Files.deleteIfExists(f) catch case _: Throwable => ()
+            try f.toFile.setWritable(true)
+            catch case _: Throwable => ()
+            try java.nio.file.Files.deleteIfExists(f)
+            catch case _: Throwable => ()
           }
         finally stream.close()
     catch case _: Throwable => ()
@@ -129,7 +131,11 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
     os.proc("git", "branch", "release-1").call(cwd = repo)
     os.write.over(repo / "package.json", """{"scripts":{"check":"node scripts/run-checks.mjs"}}""")
     os.write.over(repo / "Makefile", "check:\n\techo ok\n")
-    os.write.over(repo / "scripts" / "run-checks.mjs", "const CHECKS = [nodeCheck('js-types', 'check-js-types')];\n", createFolders = true)
+    os.write.over(
+      repo / "scripts" / "run-checks.mjs",
+      "const CHECKS = [nodeCheck('js-types', 'check-js-types')];\n",
+      createFolders = true
+    )
     os.write.over(repo / "AGENTS.md", "跑 `npm run check` 门禁。\n")
     os.write.over(repo / "README.md", "```\nmake check\n```\n")
     registerProject("cfgproj3", repo)

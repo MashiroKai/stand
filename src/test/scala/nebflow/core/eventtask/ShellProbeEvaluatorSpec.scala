@@ -20,8 +20,7 @@ class ShellProbeEvaluatorSpec extends CatsEffectSuite:
       assertEquals(unmet.exitCode, Some(1))
 
   test("unresolvable shell returns Failed instead of Unmet"):
-    for
-      outcome <- ShellProbeEvaluator.evaluateWithLaunch(
+    for outcome <- ShellProbeEvaluator.evaluateWithLaunch(
         _ => Left("Git Bash not found"),
         "probe-missing",
         "sh -c \"exit 0\""
@@ -40,8 +39,7 @@ class ShellProbeEvaluatorSpec extends CatsEffectSuite:
       env = Map.empty,
       feedStdin = false
     )
-    for
-      outcome <- ShellProbeEvaluator.evaluateWithLaunch(
+    for outcome <- ShellProbeEvaluator.evaluateWithLaunch(
         _ => Right(missing),
         "probe-start-io",
         "sh -c \"exit 0\""
@@ -54,8 +52,7 @@ class ShellProbeEvaluatorSpec extends CatsEffectSuite:
 
   test("real upstream-watch check.sh condition through probe path (read-only)"):
     val script = new File("D:/TokenWorks/tools/upstream-watch/check.sh")
-    if !script.exists() then
-      IO.println(s"[probe-real-case] skipped: script not found at ${script.getPath}")
+    if !script.exists() then IO.println(s"[probe-real-case] skipped: script not found at ${script.getPath}")
     else
       val condition = "sh -c \"bash D:/TokenWorks/tools/upstream-watch/check.sh\""
       val started = System.nanoTime()

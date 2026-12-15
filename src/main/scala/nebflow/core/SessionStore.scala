@@ -1587,7 +1587,8 @@ class SessionStore(
     folderId: Option[String] = None,
     flowName: Option[String] = None,
     safetyMode: String = "confirm-edits",
-    sessionKind: Option[String] = None
+    sessionKind: Option[String] = None,
+    boundTarget: Option[nebflow.shared.BoundTarget] = None
   ): IO[SessionMeta] =
     val id = UUID.randomUUID().toString
     val now = System.currentTimeMillis()
@@ -1601,7 +1602,8 @@ class SessionStore(
       folderId = folderId,
       safetyMode = safetyMode,
       flowName = flowName,
-      sessionKind = sessionKind
+      sessionKind = sessionKind,
+      boundTarget = boundTarget
     )
     val writeInitialMsgs =
       if initialMsgs.isEmpty then IO.unit
@@ -1982,6 +1984,29 @@ class SessionStore(
       val updated = sessions.map(_.copy(modelRef = None))
       (activeId, updated, folders)
     } *> saveIndex
+
+  /**
+   * Bound-temp-session standard §2: persist the session's bound object
+   * (anchor updates, context injection params, ...). Returns the updated meta
+   * when the session exists.
+   */
+  def updateSessionBoundTarget(
+    id: String,
+    boundTarget: Option[nebflow.shared.BoundTarget]
+  ): IO[Option[SessionMeta]] =
+    indexRef
+      .modify { case (activeId, sessions, folders) =>
+        var matched: Option[SessionMeta] = None
+        val updated = sessions.map { s =>
+          if s.id == id then
+            val next = s.copy(boundTarget = boundTarget)
+            matched = Some(next)
+            next
+          else s
+        }
+        ((activeId, updated, folders), matched)
+      }
+      .flatTap(res => if res.isDefined then saveIndex else IO.unit)
 
   def updateSessionBridge(id: String, platform: String, config: Option[Json]): IO[Unit] =
     indexRef.update { case (activeId, sessions, folders) =>

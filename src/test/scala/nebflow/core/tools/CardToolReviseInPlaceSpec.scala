@@ -102,8 +102,16 @@ class CardToolReviseInPlaceSpec extends FunSuite:
     val raw = callCard(input)
     val payload = parsePayload(raw)
 
-    assertEquals(payload.hcursor.get[Boolean]("rendered").toOption, Some(true), "unresolved refs must NOT block rendering")
-    assertEquals(fieldStr(payload, "html").contains(missing), true, "the unresolved reference stays in the card markup (blank slot)")
+    assertEquals(
+      payload.hcursor.get[Boolean]("rendered").toOption,
+      Some(true),
+      "unresolved refs must NOT block rendering"
+    )
+    assertEquals(
+      fieldStr(payload, "html").contains(missing),
+      true,
+      "the unresolved reference stays in the card markup (blank slot)"
+    )
     val warnings = payload.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil)
     assertEquals(warnings.length, 1, s"one structured warning expected: $warnings")
     val w = warnings.head
@@ -136,14 +144,20 @@ class CardToolReviseInPlaceSpec extends FunSuite:
     assert(!modelFace.contains("nearest existing parent"), s"no long prose in model face: $modelFace")
     val modelWarnings = modelJson.hcursor.downField("warnings").as[List[Json]].getOrElse(Nil)
     assertEquals(modelWarnings.length, 1)
-    assert(field(modelWarnings.head, "detail").isEmpty, s"model warnings are structured without prose detail: ${modelWarnings.head}")
+    assert(
+      field(modelWarnings.head, "detail").isEmpty,
+      s"model warnings are structured without prose detail: ${modelWarnings.head}"
+    )
     assertEquals(
       modelWarnings.head.hcursor.get[String]("reason").toOption,
       Some("not-found"),
       "structured warning keeps the machine code for tests"
     )
     assert(fieldStr(modelJson, "note").toLowerCase.contains("left blank"), s"note says left blank: $modelFace")
-    assert(fieldStr(modelJson, "note").toLowerCase.contains("no re-render"), s"note says no re-render needed: $modelFace")
+    assert(
+      fieldStr(modelJson, "note").toLowerCase.contains("no re-render"),
+      s"note says no re-render needed: $modelFace"
+    )
 
     val summary = CardTool.summarizeResult(input, modelFace)
     assertEquals(summary, "Unresolved Ref Demo rendered", "header carries no warning note")
@@ -207,9 +221,15 @@ class CardToolReviseInPlaceSpec extends FunSuite:
     assert(field(payload, "html").isEmpty, "a structural failure carries no html")
     val persist = payload.hcursor.downField("persist")
     assertEquals(persist.get[Boolean]("ok").toOption, Some(false))
-    assert(field(payload, "draftPath").exists(_.isNull), s"no draft path when saving failed: ${field(payload, "draftPath")}")
+    assert(
+      field(payload, "draftPath").exists(_.isNull),
+      s"no draft path when saving failed: ${field(payload, "draftPath")}"
+    )
     assert(fieldStr(payload, "notRenderedReason").nonEmpty, s"structural reason present: $payload")
-    assert(fieldStr(payload, "nextStep").contains("NOT rendered"), s"nextStep explains the structural failure: $payload")
+    assert(
+      fieldStr(payload, "nextStep").contains("NOT rendered"),
+      s"nextStep explains the structural failure: $payload"
+    )
 
     val modelFace = CardTool.modelFacingResult(raw)
     val modelJson = io.circe.parser.parse(modelFace).getOrElse(fail(s"model face not JSON: $modelFace"))
@@ -270,10 +290,10 @@ class CardToolReviseInPlaceSpec extends FunSuite:
       val outHtml = fieldStr(payload, "html")
       assert(outHtml.contains("/api/nf-file?path="), s"resolved to proxied URLs: $outHtml")
       val fileRefs = payload.hcursor.downField("fileRefs")
-      val served = fileRefs.get[Int]("proxied").toOption.getOrElse(0) + fileRefs.get[Int]("inlined").toOption.getOrElse(0)
+      val served =
+        fileRefs.get[Int]("proxied").toOption.getOrElse(0) + fileRefs.get[Int]("inlined").toOption.getOrElse(0)
       assertEquals(served, 3, s"all three images served: $fileRefs")
-    else
-      println(s"[skip] author example files not present on this host under $dir")
+    else println(s"[skip] author example files not present on this host under $dir")
 
   test("notes: a decoded-form hit is disclosure only and never blocks rendering"):
     val img = root.resolve("plots/space dir/demo shot.png")

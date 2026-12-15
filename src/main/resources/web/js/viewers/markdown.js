@@ -198,6 +198,18 @@ function applyJumpAnchor(mdViewer, anchor, blockIds) {
     }
   } else if (anchor.kind === 'line' && Number.isFinite(anchor.line)) {
     target = blockAtOrBefore(mdViewer, anchor.line);
+  } else if ((anchor.kind === 'selection' || anchor.kind === 'range') && typeof anchor.text === 'string' && anchor.text.trim()) {
+    // Selection-text jump (bound document session header chip): locate the first
+    // block containing the selected text (prefix match for long selections).
+    const needle = anchor.text.trim();
+    const probe = needle.slice(0, Math.min(needle.length, 48));
+    let best = null;
+    mdViewer.querySelectorAll('[data-src-line], p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td, th').forEach((el) => {
+      if (!best && (el.textContent || '').includes(probe)) best = el.closest('[data-src-line]') || el;
+    });
+    target = best;
+  } else if ((anchor.kind === 'selection' || anchor.kind === 'range') && Number.isFinite(anchor.lineStart)) {
+    target = blockAtOrBefore(mdViewer, anchor.lineStart);
   }
   if (!target) {
     window.__showToast?.('已打开来源文档，但未找到指定锚点。', 'info');

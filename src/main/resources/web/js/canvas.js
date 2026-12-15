@@ -2433,6 +2433,13 @@ export function refreshFileTabByPath(absPath, opts = {}) {
   else scheduleFileRefresh(entry);
 }
 
+/** Pane element for a file tab by path (used by the inline diff edit review mount). */
+export function findFileTabPane(absPath) {
+  if (!absPath) return null;
+  const entry = findFileTab(absPath);
+  return entry && entry.paneEl ? entry.paneEl : null;
+}
+
 /** Re-read for a file tab (canvas 文件刷新批, 作者令 2026-10-25；canvas-auto-refresh
  *  批 2026-11-17 起无手动钮，调用面 = 迟滞引擎到点腿 / 脏态「有更新」提示点击 /
  *  冲突条「重载」/ 阅读菜单 canvas-request-refresh). Rides the SAME readFile round
