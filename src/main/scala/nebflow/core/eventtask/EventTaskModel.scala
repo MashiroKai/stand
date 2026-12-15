@@ -209,6 +209,8 @@ final case class EventTask(
   lastFiredAt: Option[Long] = None,
   lastResultSummary: Option[String] = None,
   lastError: Option[String] = None,
+  probeFailureStreak: Int = 0,
+  probeFailureNotified: Boolean = false,
   revision: Long = 0L,
   executionPolicy: Option[String] = None,
   botId: Option[String] = None,

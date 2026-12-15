@@ -3,22 +3,30 @@ package nebflow.core.eventtask
 import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.parser.parse
+import nebflow.core.tools.ShellSession
 import nebflow.shared.{NebflowLogger, PathUtil}
 
-import scala.io.Source
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
-/** 评估判定。Met = 条件为真（注入）；Unmet = 未满足（静默顺延，零注入）。 */
+import scala.io.Source
+import scala.util.control.NonFatal
+
+/** 评估判定。Met = 条件为真（注入）；Unmet = 未满足；Failed = 探针自身运行失败（跳过触发且可见）。 */
 sealed trait ConditionVerdict
 
 object ConditionVerdict:
   case object Met extends ConditionVerdict
   case object Unmet extends ConditionVerdict
+  final case class Failed(reason: String) extends ConditionVerdict
 
-/** 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出。 */
+/** 评估结果：判定 + 可选的新评估器状态（Some ⇒ 调用方持久化到 conditionState）+ 可选探针输出 / 退出码。 */
 case class ConditionOutcome(
   verdict: ConditionVerdict,
   nextState: Option[String],
-  output: Option[String] = None
+  output: Option[String] = None,
+  exitCode: Option[Int] = None
 )
 
 trait TaskConditionEvaluator:
@@ -27,9 +35,8 @@ trait TaskConditionEvaluator:
   def handles(condition: String): Boolean
 
   /**
-   * 评估条件。实现纪律：任何内部失败（探针超时/命令失败/文件缺失）一律按
-   * Unmet 处理并打日志——条件面宁可沉默不可误醒（空闲安静红线）；同时
-   * nextState 返回 None（失败不得推进有状态哨兵的基线）。
+   * 评估条件。探针启动失败以 Failed 返回（失败不等于满足，也不伪装成未满足）；
+   * 超时仍按 Unmet（静默顺延）；nextState 返回 None 时不得推进有状态哨兵的基线。
    */
   def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome]
 
@@ -41,7 +48,7 @@ object TaskConditionEvaluator:
   val prefixed: List[TaskConditionEvaluator] =
     List(GitTipChangeEvaluator, TaskTerminalEvaluator)
 
-  /** 兜底评估器：无前缀条件串 = 原样 `sh -c` 探针。 */
+  /** 兜底评估器：无前缀条件串 = 与 Bash 工具同源 shell 的探针。 */
   val fallback: TaskConditionEvaluator = ShellProbeEvaluator
 
   /** 条件串 → 评估器（纯函数，spec 可钉分发面）。 */
@@ -51,7 +58,7 @@ object TaskConditionEvaluator:
 end TaskConditionEvaluator
 
 // ------------------------------------------------------------
-// 兜底：sh -c 探针（退出码 0 = 条件为真；捕获 stdout/stderr 供载荷传递与边沿判定）
+// 兜底：与 Bash 工具同源 shell 探针（退出码 0 = 条件为真；启动失败 = Failed）
 // ------------------------------------------------------------
 
 object ShellProbeEvaluator extends TaskConditionEvaluator:
@@ -67,27 +74,67 @@ object ShellProbeEvaluator extends TaskConditionEvaluator:
   override def handles(condition: String): Boolean = true // 兜底：恒受理
 
   override def evaluate(taskId: String, conditionState: Option[String], condition: String): IO[ConditionOutcome] =
+    evaluateWithLaunch(ShellSession.shellLaunch, taskId, condition)
+
+  private[eventtask] def evaluateWithLaunch(
+    resolve: String => Either[String, ShellSession.ShellLaunch],
+    taskId: String,
+    condition: String
+  ): IO[ConditionOutcome] =
     IO.blocking {
-      val pb = new ProcessBuilder("sh", "-c", condition)
-      pb.redirectErrorStream(true)
-      val p = pb.start()
-      val rawOut = scala.util.Try(Source.fromInputStream(p.getInputStream).mkString).getOrElse("")
-      val finished = p.waitFor(ProbeTimeoutSecs, java.util.concurrent.TimeUnit.SECONDS)
-      if !finished then
-        p.destroyForcibly()
-        logger.warnSync(s"Condition probe timed out (${ProbeTimeoutSecs}s) — treated as unmet: ${condition.take(80)}")
-        (false, None)
-      else
-        val trimmed = rawOut.trim
-        val capped =
-          if trimmed.isEmpty then None
-          else if trimmed.length > MaxOutputChars then Some(trimmed.take(MaxOutputChars) + "\n...(truncated)")
-          else Some(trimmed)
-        (p.exitValue() == 0, capped)
-    }.handleErrorWith(e => logger.warn(s"Condition probe failed — treated as unmet: ${e.getMessage}").as((false, None)))
-      .map { case (met, out) =>
-        ConditionOutcome(if met then ConditionVerdict.Met else ConditionVerdict.Unmet, None, out)
-      }
+      resolve(condition) match
+        case Left(reason) =>
+          logger.errorSync(s"Condition probe failed — cannot resolve shell for $taskId: $reason")
+          ConditionOutcome(ConditionVerdict.Failed(reason), None)
+        case Right(launch) =>
+          var p: Process = null
+          try
+            val pb = new ProcessBuilder((launch.executable :: launch.args)*)
+            pb.redirectErrorStream(true)
+            launch.env.foreach { case (k, v) => pb.environment().put(k, v) }
+            if launch.feedStdin then pb.redirectInput(ProcessBuilder.Redirect.PIPE)
+            p = pb.start()
+            if launch.feedStdin then
+              val os = p.getOutputStream
+              try os.write(condition.getBytes(StandardCharsets.UTF_8))
+              finally os.close()
+            val outRef = new AtomicReference[String]("")
+            val reader = new Thread(
+              new Runnable:
+                def run(): Unit =
+                  try outRef.set(new String(p.getInputStream.readAllBytes(), StandardCharsets.UTF_8))
+                  catch case _: java.io.IOException => ()
+            )
+            reader.setDaemon(true)
+            reader.setName("eventtask-probe-reader")
+            reader.start()
+            val finished = p.waitFor(ProbeTimeoutSecs, TimeUnit.SECONDS)
+            if !finished then
+              p.destroyForcibly()
+              logger.warnSync(
+                s"Condition probe timed out (${ProbeTimeoutSecs}s) — treated as unmet for $taskId: ${condition.take(80)}"
+              )
+              ConditionOutcome(ConditionVerdict.Unmet, None)
+            else
+              try reader.join(2000L)
+              catch
+                case _: InterruptedException =>
+                  Thread.currentThread().interrupt()
+              val trimmed = outRef.get().trim
+              val capped =
+                if trimmed.isEmpty then None
+                else if trimmed.length > MaxOutputChars then Some(trimmed.take(MaxOutputChars) + "\n...(truncated)")
+                else Some(trimmed)
+              val code = p.exitValue()
+              if code == 0 then ConditionOutcome(ConditionVerdict.Met, None, capped, Some(code))
+              else ConditionOutcome(ConditionVerdict.Unmet, None, capped, Some(code))
+          catch
+            case NonFatal(e) =>
+              if p != null then p.destroyForcibly()
+              val reason = Option(e.getMessage).filter(_.trim.nonEmpty).getOrElse(e.getClass.getSimpleName)
+              logger.errorSync(s"Condition probe failed — skipped trigger for $taskId: $reason")
+              ConditionOutcome(ConditionVerdict.Failed(reason), None)
+    }
 
 end ShellProbeEvaluator
 

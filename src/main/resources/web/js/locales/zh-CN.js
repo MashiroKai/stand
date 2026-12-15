@@ -2853,6 +2853,9 @@ export default {
   'tool.result.ofLines': '{current} / {total} 行',
 
   // === Scheduled Tasks ===
+  'task.empty': '暂无定时任务',
+  'task.probeRunFailed': '探针运行失败：{reason}',
+  'task.emptyHint': '点击空白处或按 + 创建',
   // 新建抽屉（todo-fullbleed 批 2026-11-05：手机页面态新建入口改底部抽屉）
   // schedule-todo-unify 批 2026-11-06：新建/编辑面拆 name + description 两段
   // （数据面约定 = content 首行 name、其余行 description，见 scheduled-task.js nameOf/descriptionOf）。
