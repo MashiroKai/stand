@@ -60,10 +60,12 @@ private[gateway] object HealthRoutes:
         sharedResources.providerRegistry.throttleHealthJson.flatMap { throttleKey =>
           sharedResources.providerConcurrencyJson.flatMap { concKey =>
             val concStateKey = if concKey.isNull then Json.obj() else Json.obj("providerConcurrency" -> concKey)
+            val lagKey = Json.obj("lag" -> nebflow.shared.LagScorecard.current.healthJson)
             val extraAll =
               throttleKey
                 .fold(updateKey)(t => updateKey.deepMerge(Json.obj("throttle" -> t)))
                 .deepMerge(concStateKey)
+                .deepMerge(lagKey)
             ClientVersionHandshake.readout(req).flatMap { clientKey =>
               readinessPhase.sequence.flatMap { phaseOpt =>
                 val phaseKey = phaseOpt.map(p => Json.obj("phase" -> p.asJson)).getOrElse(Json.obj())

@@ -6,7 +6,7 @@ import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import fs2.{Chunk, Pull, Stream}
 import nebflow.neblink.relay.*
-import nebflow.shared.{NebflowLogger, TunnelOriginMark}
+import nebflow.shared.{LagScorecard, NebflowLogger, TunnelOriginMark}
 import org.http4s.{Header, Headers, HttpApp, Method, Request, Response, Uri}
 import org.typelevel.ci.CIString
 
@@ -845,7 +845,9 @@ private[neblink] final class PortalTunnelBridge(
   private def takeUplinkItem(cycle: WsCycle): IO[WsCycle.UplinkItem] =
     IO.interruptible(cycle.uplinkSignal.acquire()).flatMap { _ =>
       Option(cycle.nextUplinkForPump()) match
-        case Some(item) => IO.pure(item)
+        case Some(item) =>
+          LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), WsQueueSlots)
+          IO.pure(item)
         case None => takeUplinkItem(cycle) // 信号与件数瞬态失配：再取一拍（无自旋，信号已归零）
     }
 
@@ -992,6 +994,7 @@ private[neblink] final class PortalTunnelBridge(
   private def cancelPumps(cycle: WsCycle): IO[Unit] =
     IO {
       wsCycles.remove(cycle.requestId, cycle) // idempotent two-arg remove
+      LagScorecard.current.removeUplinkCycle(cycle.requestId)
       (cycle.downPump.getAndSet(None), cycle.upPump.getAndSet(None))
     }.flatMap { (down, up) =>
       down.fold(IO.unit)(_.cancel).void *> up.fold(IO.unit)(_.cancel).void
@@ -1140,6 +1143,7 @@ private[neblink] final class PortalTunnelBridge(
       val startedNanos = nowNanos()
       val deadlineNanos = startedNanos + math.max(0L, waitBudgetMs) * 1000000L
       var accepted = cycle.uplink.offer(item)
+      LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
       var waited = false
       var timedOut = false
       while !accepted && !cycleDead(cycle) && !timedOut do
@@ -1147,6 +1151,8 @@ private[neblink] final class PortalTunnelBridge(
         else
           waited = true
           PortalRelayMetrics.recordUplinkBackpressure()
+          LagScorecard.current.recordInboxFull()
+          LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
           cycle.alarm
             .strike(cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots, cycle.itemBytes(item))
             .foreach(logger.warnSync)
@@ -1157,6 +1163,7 @@ private[neblink] final class PortalTunnelBridge(
           accepted = cycle.uplink.offer(item)
       if accepted then
         cycle.uplinkSignal.release() // 数据件同样由入队事件唤醒 pump（无轮询）
+        LagScorecard.current.updateUplinkDepth(cycle.requestId, cycle.uplink.size(), PortalTunnelBridge.WsQueueSlots)
         if waited then cycle.alarm.recovered().foreach(logger.infoSync)
       else if timedOut then
         // 明确失败（作者 2026-12-14 20:15 令）：不再无限等。件不丢——落死信区

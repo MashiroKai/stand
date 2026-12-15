@@ -2314,6 +2314,7 @@ object NeblinkClient:
       val count = outboundFailureCounts
         .computeIfAbsent(bucket, _ => new java.util.concurrent.atomic.AtomicLong(0L))
         .incrementAndGet()
+      if bucket == Bucket.ConnectTimeout then nebflow.shared.LagScorecard.current.recordOutboundConnectTimeout()
       lastOutboundFailureAtMs = System.currentTimeMillis()
       connEventSink(
         nebflow.shared.ConnectionEvent(
