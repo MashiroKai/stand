@@ -362,6 +362,8 @@ try {
       `noteFab=${visIn(diffProbe, 'note-fab')} entry=${visIn(diffProbe, 'diff-entry')}`);
 
     const askOpened = await d14.page.evaluate(async () => {
+      // 本断言验收旧 `.ask-dock` 面板：显式关掉新入口开关（默认 ON）。
+      window.__NF_ASK_BOUND_TEMP__ = false;
       const fab = document.querySelector('.ask-fab:not(.note-fab)');
       if (!fab) return { visible: false, open: false };
       fab.click();

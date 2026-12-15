@@ -188,7 +188,9 @@ object SessionAutoTitleLeg:
         case true =>
           val fallback = fallbackTitle(cleanText)
           val run = sessionStore.getSessionMeta(sessionId).flatMap {
-            case Some(meta) if meta.sessionKind.contains("temp") && DefaultTempNames.contains(meta.name.trim) =>
+            case Some(meta)
+                if meta.sessionKind.contains("temp") && meta.boundTarget.isEmpty &&
+                  DefaultTempNames.contains(meta.name.trim) =>
               val immediateStep =
                 if fallback.nonEmpty && fallback != meta.name.trim then
                   sessionStore.renameSession(sessionId, fallback) *>
@@ -207,7 +209,7 @@ object SessionAutoTitleLeg:
                   // Re-check meta after async LLM call so a manual rename or concurrent update is never overwritten.
                   sessionStore.getSessionMeta(sessionId).flatMap {
                     case Some(latest)
-                        if latest.sessionKind.contains("temp") &&
+                        if latest.sessionKind.contains("temp") && latest.boundTarget.isEmpty &&
                           (DefaultTempNames.contains(latest.name.trim) || latest.name.trim == fallback) =>
                       sessionStore.renameSession(sessionId, title) *>
                         wsSend(

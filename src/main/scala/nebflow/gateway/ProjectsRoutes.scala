@@ -871,8 +871,7 @@ private[gateway] object ProjectsRoutes:
                       Left("保护目标必须是字符串数组（例如 [\"main\", \"release*\"]）")
                     case Some(arr) =>
                       val items = arr.toList.map(_.asString)
-                      if items.exists(_.isEmpty) then
-                        Left("保护目标的每一项都必须是字符串（例如 \"main\"、\"release*\"）")
+                      if items.exists(_.isEmpty) then Left("保护目标的每一项都必须是字符串（例如 \"main\"、\"release*\"）")
                       else Right(Some(items.flatten))
             (expectedVersion, protectedRes) match
               case (None, _) => BadRequest(Json.obj("error" -> "缺少 expectedVersion，无法做防覆盖校验".asJson))
