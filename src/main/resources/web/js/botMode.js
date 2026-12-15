@@ -34,6 +34,7 @@ import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
+import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
 // 合并面板单一化批（2026-12-12）：后台任务计数单点（面板徽章/空态/行集同源）。
 import { countLiveBgTasks } from './bgMergedPanel.js';
 import {
@@ -3100,6 +3101,9 @@ export function syncMainSessionChrome() {
     tempBgBtn.hidden = !isTempSession;
     if (!isTempSession) tempBgBtn.setAttribute('aria-expanded', 'false');
   }
+  // bot / temp 现场可视批（2026-12-15 · D2）：会话级「现场」入口（BU / CU 只读）。
+  // 仅 bot / temp 会话显示；按钮可点与否由 liveSessions(agentSessionId) 结果决定。
+  syncSessionLiveWatch(isSpecial ? state.activeSessionId : '', isSpecial ? kind : '', tempBgBtn);
   const bgDropdownEl = document.getElementById('bg-dropdown');
   if (bgDropdownEl) {
     bgDropdownEl.classList.toggle('bg-temp-tasks', isTempSession);

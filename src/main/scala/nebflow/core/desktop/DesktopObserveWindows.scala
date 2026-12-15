@@ -180,6 +180,7 @@ object DesktopObserveWindows:
       |  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
       |  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
       |  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+      |  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
       |  public static string GetTitle(IntPtr hWnd) {
       |    int len = GetWindowTextLengthW(hWnd);
       |    if (len <= 0) return "";
@@ -225,6 +226,29 @@ object DesktopObserveWindows:
        |  } catch {}
        |};
        |$$rows -join "`n"""".stripMargin
+
+  /** bot / temp 现场可视批（2026-12-15 · D3）前台窗口身份：与 ListWindowsWithIdScript 同一
+   *  行格式（`app\ttitle\thwnd\tpid\tprocessStartTimeMs\tx\ty\tw\th`），只读；无前台窗口输出空串。 */
+  val ForegroundWindowScript: String =
+    s"""Add-Type -TypeDefinition @'
+       |$Win32WindowHelperCSharp
+       |'@;
+       |$$h = [StandCuWin32]::GetForegroundWindow();
+       |if ($$h -eq [IntPtr]::Zero) { exit 0 }
+       |$$title = [StandCuWin32]::GetTitle($$h);
+       |if ([string]::IsNullOrWhiteSpace($$title)) { exit 0 }
+       |$$wpid = [StandCuWin32]::GetPid($$h);
+       |if ($$wpid -eq 0) { exit 0 }
+       |$$r = New-Object StandCuWin32+RECT;
+       |if (-not [StandCuWin32]::GetWindowRect($$h, [ref]$$r)) { exit 0 }
+       |$$w = $$r.Right - $$r.Left; $$hgt = $$r.Bottom - $$r.Top;
+       |if ($$w -le 0 -or $$hgt -le 0) { exit 0 }
+       |try {
+       |  $$p = [System.Diagnostics.Process]::GetProcessById([int]$$wpid);
+       |  $$startMs = ([DateTimeOffset]$$p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds();
+       |  $$cleanTitle = ($$title -replace "[`t`r`n]", ' ').Trim();
+       |  "{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`t{7}`t{8}" -f $$p.ProcessName, $$cleanTitle, $$h.ToInt64(), $$wpid, $$startMs, $$r.Left, $$r.Top, $$w, $$hgt
+       |} catch {}""".stripMargin
 
   /** R2 窗口三元组存活探针脚本：输出 ALIVE 或 GONE。 */
   def probeWindowScript(hwnd: Long, pid: Long, processStartTimeMs: Long): String =
@@ -353,6 +377,14 @@ object DesktopObserveWindows:
 
   def listWindowsWithId: IO[Either[String, List[DesktopPolicy.WindowIdentityRow]]] =
     execPs(ListWindowsWithIdScript).map(_.map(parseWindowsWithId))
+
+  /** 前台窗口行解析（与 [[parseWindowsWithId]] 同行格式 + 同一宿主剔除）；空/坏行 ⇒ None。 */
+  def parseForegroundWindow(text: String): Option[DesktopPolicy.WindowIdentityRow] =
+    parseWindowsWithId(text).headOption
+
+  /** 读当前前台窗口的实例身份（只读；无前台/宿主窗口/查询失败 ⇒ None）。 */
+  def foregroundWindowWithId: IO[Option[DesktopPolicy.WindowIdentityRow]] =
+    execPs(ForegroundWindowScript).map(_.toOption.flatMap(parseForegroundWindow))
 
   def probeWindowAlive(hwnd: Long, pid: Long, processStartTimeMs: Long): IO[Either[String, Boolean]] =
     execPs(probeWindowScript(hwnd, pid, processStartTimeMs)).map(_.map(_.trim == "ALIVE"))

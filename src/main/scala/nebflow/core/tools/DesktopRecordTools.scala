@@ -63,6 +63,11 @@ object DesktopRecordStopTool extends Tool:
 
   override def requiresTrustedExecutionIdentity: Boolean = true
   override def allowsTempSessionIdentity: Boolean = true
+  // bot / temp 现场可视批（2026-12-15 · D1）：bot 层同样放行，与 BU（BrowserTools.scala:49-52）
+  // 同一 opt-in 口径。`toolExecutionIdentityRole` 判据下 depth 0 的非 root / 非 temp 主会话
+  // （bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate）role 都是
+  // `bot`，放行面即该口径；subagent（depth>0，role=subagent）不放行，匿名 REST 照旧 fail-closed。
+  override def allowsBotSessionIdentity: Boolean = true
 
   override def description: String =
     """Stop the running screen recording (SAFE verb — auto-allowed, audited; kills the frame-loop process tree and writes manifest.json into the recording directory). Returns the recording summary (dir/frames/duration). RECORD-INACTIVE if nothing is recording."""

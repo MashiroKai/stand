@@ -210,4 +210,26 @@ class DesktopObserveWindowsSpec extends FunSuite:
     }
   }
 
+  // ══════════ 6. bot / temp 现场可视批（2026-12-15 · D3）前台窗口身份 ══════════
+
+  test("前台窗口脚本只读（GetForegroundWindow 非写原语），parseForegroundWindow 同行格式解析并剔除宿主") {
+    val script = DesktopObserveWindows.ForegroundWindowScript
+    assert(script.contains("GetForegroundWindow"))
+    assert(!script.contains("CopyFromScreen"))
+    writePrimitives.foreach { p =>
+      assert(!script.contains(p), s"ForegroundWindowScript must not contain write primitive `$p`")
+    }
+    val raw = "notepad\tDoc A\t1048576\t1234\t1700000000000\t10\t20\t800\t600"
+    val r = DesktopObserveWindows.parseForegroundWindow(raw).getOrElse(fail("expected foreground row"))
+    assertEquals(r.app, "notepad")
+    assertEquals(r.hwnd, 1048576L)
+    assertEquals(r.targetKey, "hwnd:100000:pid:1234:start:1700000000000")
+    assertEquals(
+      DesktopObserveWindows.parseForegroundWindow("java\tHost\t2097152\t5678\t1700000000001\t0\t0\t400\t300"),
+      None
+    )
+    assertEquals(DesktopObserveWindows.parseForegroundWindow(""), None)
+    assertEquals(DesktopObserveWindows.parseForegroundWindow("garbage"), None)
+  }
+
 end DesktopObserveWindowsSpec

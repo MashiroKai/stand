@@ -4351,5 +4351,11 @@ export default {
   'project.openAppsFailed': 'Local app detection failed ({reason}) — reopen this menu to retry',
   'project.openAppsNoEditor': 'No installed editor was detected',
   'project.openAppsNoFileManager': 'No file manager found on this host',
+  // bot / temp live-canvas batch (2026-12-15 · D2): session-header "live view" entry
+  // (BU / CU read-only) and the temp-session display name for liveSessions rows.
+  'liveSessions.tempSessionName': 'Temp session',
+  'liveSessions.entryTitle': 'Session live view (BU / CU read-only)',
+  'liveSessions.entryEmpty': 'No live target for this session yet',
+  'liveSessions.openWatch': 'Read-only view',
 };
 

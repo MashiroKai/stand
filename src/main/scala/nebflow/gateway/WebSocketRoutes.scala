@@ -109,6 +109,10 @@ class WebSocketRoutes(
   // cu-align-1（2026-12-14）：写类执行 → 观测泵 ACTIVE 提升的单点装配（DesktopWriteTools
   // 经 CuWatchSignal.poke 调进来；缺省 no-op，装配即生效）。
   nebflow.core.desktop.CuWatchSignal.handler = () => cuWatchHub.pokeAllActive()
+  // bot / temp 现场可视批（2026-12-15 · D3）：引擎侧 CU target 自动登记的 ownerKey 锚读缝
+  // ——与 WS liveSessions / cuSelectTarget / cuWatchTicket 三处门同一条 ownerKey 公式
+  //（LiveSessions.ownerKey；core 不得反向依赖 gateway，故在此装配）。
+  nebflow.core.livesession.LiveSessions.localAnchorSub = () => OwnerIdentity.localAnchor.map(_.map(_.sub))
 
   private val cuWatchTickets =
     new nebflow.core.browser.BrowserTakeoverTickets(() => System.currentTimeMillis(), 120000L)
@@ -1795,7 +1799,7 @@ class WebSocketRoutes(
               !BrowserTakeoverAuth.validRequestOrigin(req)
             then Forbidden("CU 观察未授权")
             else
-              val ownerKey = anchor.map(_.sub).orElse(subject).getOrElse("local")
+              val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(anchor.map(_.sub), subject)
               for
                 outbound <- Queue.bounded[IO, WebSocketFrame](16)
                 started <- Ref.of[IO, Boolean](false)
@@ -2380,61 +2384,77 @@ class WebSocketRoutes(
                                         )
                                       )
                                     else
-                                      IO.blocking {
-                                        val ownerKey =
-                                          anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
-                                        val activeSids = filterAgentSid match
-                                          case Some(sid) => List(sid)
-                                          case None =>
-                                            nebflow.core.browser.BrowserSessions.takeoverRegistry.activeOwners()
-                                        activeSids.foreach { sid =>
-                                          val agentName = nebflow.core.delegate.DelegateRegistry
-                                            .find(sid)
-                                            .flatMap(_.name)
-                                            .map(_.trim)
-                                            .filter(_.nonEmpty)
-                                          val liveSessions =
-                                            nebflow.core.browser.BrowserSessions.watchableSessionsOf(sid)
-                                          liveSessions.foreach { bSession =>
-                                            val targets = nebflow.core.browser.BrowserSessions.livePageTargets(bSession)
-                                            targets.foreach { t =>
-                                              val pending =
-                                                nebflow.core.tools.AskHostLedger.pendingTakeoverId(bSession, Some(t.id))
-                                              nebflow.core.livesession.LiveSessions.registry.registerTarget(
-                                                owner = ownerKey,
-                                                taskSessionId = sid,
-                                                kind = nebflow.core.livesession.LiveKind.Bu,
-                                                deviceId = "local",
-                                                targetKey = s"$bSession:${t.id}",
-                                                agentName = agentName,
-                                                title = t.title,
-                                                redactedUrl = Some(nebflow.core.browser.BrowserPolicy.redactUrl(t.url)),
-                                                pendingAskHostId = pending,
-                                                canObserve = true,
-                                                canTakeover = pending.isDefined
-                                              )
+                                      val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(
+                                        anchor.map(_.sub),
+                                        sessionIdentity.map(_.accountSub)
+                                      )
+                                      val activeSids = filterAgentSid match
+                                        case Some(sid) => List(sid)
+                                        case None =>
+                                          nebflow.core.browser.BrowserSessions.takeoverRegistry.activeOwners()
+                                      // agentName 补全（bot / temp 现场可视批 2026-12-15 · D2）：
+                                      // delegate 名 → bots 表名 → None（temp 会话的「临时会话」标签由
+                                      // 前端 locale 按会话种类显示，避免行里出现裸 UUID）。
+                                      activeSids
+                                        .traverse(sid =>
+                                          nebflow.core.livesession.LiveSessions
+                                            .agentNameOf(sid)
+                                            .map(name => sid -> name)
+                                        )
+                                        .flatMap { namePairs =>
+                                          val names = namePairs.toMap
+                                          IO.blocking {
+                                            activeSids.foreach { sid =>
+                                              val agentName = names.getOrElse(sid, None)
+                                              val liveSessions =
+                                                nebflow.core.browser.BrowserSessions.watchableSessionsOf(sid)
+                                              liveSessions.foreach { bSession =>
+                                                val targets =
+                                                  nebflow.core.browser.BrowserSessions.livePageTargets(bSession)
+                                                targets.foreach { t =>
+                                                  val pending =
+                                                    nebflow.core.tools.AskHostLedger.pendingTakeoverId(
+                                                      bSession,
+                                                      Some(t.id)
+                                                    )
+                                                  nebflow.core.livesession.LiveSessions.registry.registerTarget(
+                                                    owner = ownerKey,
+                                                    taskSessionId = sid,
+                                                    kind = nebflow.core.livesession.LiveKind.Bu,
+                                                    deviceId = "local",
+                                                    targetKey = s"$bSession:${t.id}",
+                                                    agentName = agentName,
+                                                    title = t.title,
+                                                    redactedUrl =
+                                                      Some(nebflow.core.browser.BrowserPolicy.redactUrl(t.url)),
+                                                    pendingAskHostId = pending,
+                                                    canObserve = true,
+                                                    canTakeover = pending.isDefined
+                                                  )
+                                                }
+                                              }
                                             }
+                                            val list = nebflow.core.livesession.LiveSessions.registry.listForOwner(
+                                              ownerKey,
+                                              filterAgentSid.map(Set(_))
+                                            )
+                                            Json.obj(
+                                              "type" -> "liveSessionsResult".asJson,
+                                              "sessions" -> list.asJson,
+                                              "capabilities" -> Json.obj(
+                                                "bu" -> Json.obj("observe" -> true.asJson, "takeover" -> true.asJson),
+                                                "cu" -> Json.obj(
+                                                  "observe" -> cuWindowSource.isWindowsPlatform.asJson,
+                                                  "takeover" -> false.asJson,
+                                                  "platform" -> cuWindowSource.platformName.asJson,
+                                                  "reason" -> (if cuWindowSource.isWindowsPlatform then Json.Null
+                                                               else "当前平台未验证 CU 实时窗口观察，默认不开放".asJson)
+                                                )
+                                              )
+                                            )
                                           }
                                         }
-                                        val list = nebflow.core.livesession.LiveSessions.registry.listForOwner(
-                                          ownerKey,
-                                          filterAgentSid.map(Set(_))
-                                        )
-                                        Json.obj(
-                                          "type" -> "liveSessionsResult".asJson,
-                                          "sessions" -> list.asJson,
-                                          "capabilities" -> Json.obj(
-                                            "bu" -> Json.obj("observe" -> true.asJson, "takeover" -> true.asJson),
-                                            "cu" -> Json.obj(
-                                              "observe" -> cuWindowSource.isWindowsPlatform.asJson,
-                                              "takeover" -> false.asJson,
-                                              "platform" -> cuWindowSource.platformName.asJson,
-                                              "reason" -> (if cuWindowSource.isWindowsPlatform then Json.Null
-                                                           else "当前平台未验证 CU 实时窗口观察，默认不开放".asJson)
-                                            )
-                                          )
-                                        )
-                                      }.flatMap(perConnJsonSend)
+                                        .flatMap(perConnJsonSend)
                                   }
                                 else if parsedJson(text).hcursor
                                     .get[String]("type")
@@ -2572,10 +2592,10 @@ class WebSocketRoutes(
                                         case (Some(hwnd), Some(pid), Some(startMs)) =>
                                           cuWindowSource.probeWindowAlive(hwnd, pid, startMs).flatMap {
                                             case Right(true) =>
-                                              val ownerKey = anchor
-                                                .map(_.sub)
-                                                .orElse(sessionIdentity.map(_.accountSub))
-                                                .getOrElse("local")
+                                              val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(
+                                                anchor.map(_.sub),
+                                                sessionIdentity.map(_.accountSub)
+                                              )
                                               val targetKey =
                                                 s"hwnd:${java.lang.Long.toHexString(hwnd)}:pid:$pid:start:$startMs"
                                               val agentName = nebflow.core.delegate.DelegateRegistry
@@ -2684,8 +2704,10 @@ class WebSocketRoutes(
                                         )
                                       )
                                     else
-                                      val ownerKey =
-                                        anchor.map(_.sub).orElse(sessionIdentity.map(_.accountSub)).getOrElse("local")
+                                      val ownerKey = nebflow.core.livesession.LiveSessions.ownerKey(
+                                        anchor.map(_.sub),
+                                        sessionIdentity.map(_.accountSub)
+                                      )
                                       (
                                         nebflow.core.livesession.LiveSessions.registry.authorizeObserver(
                                           ownerKey,

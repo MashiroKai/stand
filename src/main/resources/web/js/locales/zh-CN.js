@@ -4261,5 +4261,11 @@ export default {
   'project.openAppsFailed': '本机应用探测失败（{reason}），请重开本菜单重试',
   'project.openAppsNoEditor': '未检测到本机已安装的编辑器',
   'project.openAppsNoFileManager': '未找到本机文件管理器',
+  // bot / temp 现场可视批（2026-12-15 · D2）：会话头部「现场」入口（BU / CU 只读）与
+  // liveSessions 行的临时会话展示名。
+  'liveSessions.tempSessionName': '临时会话',
+  'liveSessions.entryTitle': '本会话现场（BU / CU 只读）',
+  'liveSessions.entryEmpty': '本会话暂无在线现场目标',
+  'liveSessions.openWatch': '只读观察',
 };
 

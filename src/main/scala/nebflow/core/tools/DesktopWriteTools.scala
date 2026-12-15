@@ -30,6 +30,11 @@ abstract class DesktopWriteVerbTool extends Tool:
 
   override def requiresTrustedExecutionIdentity: Boolean = true
   override def allowsTempSessionIdentity: Boolean = true
+  // bot / temp 现场可视批（2026-12-15 · D1）：bot 层同样放行，与 BU（BrowserTools.scala:49-52）
+  // 同一 opt-in 口径。`toolExecutionIdentityRole` 判据下 depth 0 的非 root / 非 temp 主会话
+  // （bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate）role 都是
+  // `bot`，放行面即该口径；subagent（depth>0，role=subagent）不放行，匿名 REST 照旧 fail-closed。
+  override def allowsBotSessionIdentity: Boolean = true
 
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 160 then result.take(157) + "..." else result
@@ -113,8 +118,12 @@ abstract class DesktopWriteVerbTool extends Tool:
       case Right(outcome) =>
         val ms = System.currentTimeMillis() - started
         DesktopWriteLease.touch(sid)
-        nebflow.core.desktop.CuWatchSignal.poke()
-        audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
+        // bot / temp 现场可视批（2026-12-15 · D3）：写类动词成功后顺手登记 / 刷新本会话的
+        // CU live target（操作窗口身份取 app/window 提示匹配，取不到退回前台窗口），再 poke
+        // 观测泵；best-effort 不影响动词结果。
+        CuSessionTarget.registerBestEffort(ctx, CuSessionTarget.hintsFromInput(input)) *>
+          IO(nebflow.core.desktop.CuWatchSignal.poke()) *>
+          audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
           .as(
             Right(
               s"$verb executed: execLevel=${outcome.level}${
