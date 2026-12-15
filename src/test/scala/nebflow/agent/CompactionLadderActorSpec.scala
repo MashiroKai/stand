@@ -52,7 +52,9 @@ class CompactionLadderActorSpec extends FunSuite:
   ) extends LlmHandle[IO]:
 
     private def isCompact(req: LlmRequest): Boolean =
-      req.messages.exists(_.content.fold(_.contains(nebflow.prompts.PromptCatalog.Compact.ReminderSignature), _ => false))
+      req.messages.exists(
+        _.content.fold(_.contains(nebflow.prompts.PromptCatalog.Compact.ReminderSignature), _ => false)
+      )
 
     def send(req: LlmRequest): IO[LlmResponse] =
       IO.raiseError(new RuntimeException("send not expected"))
@@ -157,16 +159,28 @@ class CompactionLadderActorSpec extends FunSuite:
         assertEquals(compacts, 3, "L0, L1 and L2 compact LLM calls must each be attempted once before L3")
         assertEquals(msgs.size, 3)
         // L1 (2nd compact request) carries slimmed old tool results.
-        val l1Body = msgs(1).flatMap(m => m.content.toOption.toList.flatten).collect {
-          case ContentBlock.ToolResult(_, c, _) => c
-        }.mkString("\n")
+        val l1Body = msgs(1)
+          .flatMap(m => m.content.toOption.toList.flatten)
+          .collect { case ContentBlock.ToolResult(_, c, _) =>
+            c
+          }
+          .mkString("\n")
         assert(l1Body.contains("slimmed"), s"L1 input must carry slimmed tool results: ${l1Body.take(200)}")
         // L2 (3rd compact request) carries emergencyClean placeholders.
-        val l2Body = msgs(2).flatMap(m => m.content.toOption.toList.flatten).collect {
-          case ContentBlock.ToolResult(_, c, _) => c
-        }.mkString("\n")
-        assert(l2Body.contains("Output removed to free context space"), s"L2 input must be emergency-cleaned: ${l2Body.take(200)}")
-        assert(body.contains("DEGRADED SUMMARY"), s"L3 must continue with a mechanical degraded summary:\n${body.take(600)}")
+        val l2Body = msgs(2)
+          .flatMap(m => m.content.toOption.toList.flatten)
+          .collect { case ContentBlock.ToolResult(_, c, _) =>
+            c
+          }
+          .mkString("\n")
+        assert(
+          l2Body.contains("Output removed to free context space"),
+          s"L2 input must be emergency-cleaned: ${l2Body.take(200)}"
+        )
+        assert(
+          body.contains("DEGRADED SUMMARY"),
+          s"L3 must continue with a mechanical degraded summary:\n${body.take(600)}"
+        )
         assert(!body.contains(CompactionTerminal.Marker), "L3 degraded continuation must not be a compaction terminal")
       program.unsafeRunSync()
     finally
@@ -220,7 +234,10 @@ class CompactionLadderActorSpec extends FunSuite:
         compacts <- compactCalls.get
       yield
         assert(compacts >= 2, s"overflow must trigger compaction (L0 then L1), got $compacts compact calls")
-        assert(body.contains("COMPACTED SUMMARY"), s"session must recover with the compacted summary:\n${body.take(600)}")
+        assert(
+          body.contains("COMPACTED SUMMARY"),
+          s"session must recover with the compacted summary:\n${body.take(600)}"
+        )
         assert(!body.contains(CompactionTerminal.Marker), "overflow recovery must not end in a compaction terminal")
       program.unsafeRunSync()
     finally
