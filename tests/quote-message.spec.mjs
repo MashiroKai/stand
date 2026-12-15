@@ -108,40 +108,77 @@ async function newPage(browser) {
   return { context, page, pageErrors };
 }
 
-/* ═══════════ B1 — 右键菜单（文本行 = 复制+引用；工具行 = 仅引用）═══════════ */
+/** 在真实内容盒中心派发 contextmenu（桌面右键 / 手机长按同一入口），返回菜单读数：
+ *  项集、壳计数、当前系统选区（高亮是否保留）与解释圆钮显隐。 */
+async function openRowMenu(page, rowId) {
+  return page.evaluate((id) => {
+    const row = window.__rowById(id);
+    if (!row) return { labels: [], popupCount: 0, anchorCount: 0, selected: '', rangeCount: 0, askBtnHidden: true };
+    const candidates = Array.from(row.querySelectorAll('.bubble, .msg-quote-composite, .tool-card, .pop-group'));
+    const target = candidates.find(el => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }) || row;
+    const rect = target.getBoundingClientRect();
+    const clientX = Math.round(rect.left + rect.width / 2);
+    const clientY = Math.round(rect.top + rect.height / 2);
+    row.dispatchEvent(new MouseEvent('contextmenu', { clientX, clientY, bubbles: true, cancelable: true }));
+    const popup = document.querySelector('.fm-context-menu');
+    const anchor = document.querySelector('.nf-anchor-menu');
+    const menu = popup || anchor;
+    const btn = document.querySelector('.selection-ask-btn');
+    const sel = window.getSelection();
+    return {
+      labels: menu ? Array.from(menu.querySelectorAll('button')).map(b => b.textContent.trim()) : [],
+      popupCount: document.querySelectorAll('.fm-context-menu').length,
+      anchorCount: document.querySelectorAll('.nf-anchor-menu').length,
+      selected: sel ? sel.toString() : '',
+      rangeCount: sel ? sel.rangeCount : 0,
+      askBtnHidden: !btn || !!btn.hidden,
+    };
+  }, rowId);
+}
+
+const PRIMARY_MENU_FIVE = ['复制', '转发', '引用', '多选转发', '解释'];
+
+/* ═══════════ B1 — 右键菜单（主会话五项：复制/转发/引用/多选转发/解释）═══════════ */
 
 test.describe('B1 — 右键菜单项', () => {
-  test('用户文本行菜单 = 复制 + 引用；工具卡行 = 仅引用', async ({ browser }) => {
+  test('用户文本行/注入行 = 五项；工具卡行 = 引用 + 多选转发', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
+    // 本用例断言「行可见时」的菜单项集：显式摘掉 harness 默认显示档过滤类，避免默认
+    // 隐藏行导致菜单无法被内容盒命中（隐藏行归另一批，不改 harness/产品）。
+    await page.evaluate(() => document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-non-report'));
     const userId = await page.evaluate(() => window.__renderUserRow('用户的一条消息'));
     expect(userId, '用户行 data-msg-id 在场').toBeTruthy();
-    expect(await page.evaluate(id => window.__menuLabelsOn(id), userId)).toEqual(['复制', '引用']);
+    expect(await page.evaluate(id => window.__menuLabelsOn(id), userId)).toEqual(PRIMARY_MENU_FIVE);
 
     const toolId = await page.evaluate(() => window.__renderToolRow('Read', '读取 src/main.rs'));
     expect(toolId, '工具行 data-msg-id 在场').toBeTruthy();
-    expect(await page.evaluate(id => window.__menuLabelsOn(id), toolId)).toEqual(['引用']);
+    expect(await page.evaluate(id => window.__menuLabelsOn(id), toolId)).toEqual(['引用', '多选转发']);
 
     const injId = await page.evaluate(() => window.__renderInjectedRow('Mail · 项目周报已送达'));
     expect(injId, '注入行 data-msg-id 在场').toBeTruthy();
-    expect(await page.evaluate(id => window.__menuLabelsOn(id), injId)).toEqual(['复制', '引用']);
+    expect(await page.evaluate(id => window.__menuLabelsOn(id), injId)).toEqual(PRIMARY_MENU_FIVE);
 
     expect(pageErrors).toEqual([]);
     await context.close();
   });
 });
 
-/* ═══ B16 — 选区面收敛（作者令 2026-11-18：选区「复制/引用去掉，只留 Ask」）═══
- * 逐字：「现在选中ask 不可用 然后选中的复制和引用去掉 就只保留ask 然后是选中就在
- * 气泡的旁边 你发的是右边 我发的是左边 出现一个ask按钮 点击就可以出现canvas Ask
- * 那样的对话框提问」。断言面 = ①有选区 ⇒ **零菜单**（`.fm-context-menu` 数与
- * 「复制/引用」两项都不存在，且旧 `.selection-ask-panel` 卡片整族退役）
- * ②按钮**与气泡同侧**（左右各一次，逐条 rect 读数）③点击开**共用件**对话框
- * （`.ask-dock.selection-dock`，与 canvas 档同一实现）+ 选区正文进提问 + 帧回包落地。 */
+/* ═══ B16 — 选区面（2026-12-15 作者三裁定后的新口径）═══
+ * 旧规格「有选区 ⇒ 零菜单、只留 Ask」被本批合法推翻：
+ *  · 有选区、无选区都出五项菜单（复制 / 转发 / 引用 / 多选转发 / 解释）；
+ *  · 菜单弹出时保留系统选区蓝色高亮，只收起解释圆钮（.selection-ask-btn 不可见）；
+ *  · 点了菜单任一项后才清选区；点外/返回关菜单 ⇒ 选区保持、圆钮按原规则回来；
+ *  · 重新选区后仍可点圆钮开共用件 Ask 对话框（/ask 同一腿）。 */
 
-test.describe('B16 — 选区面收敛（只留 Ask）', () => {
-  test('有选区 ⇒ 零菜单；按钮与气泡同侧（左右各一次）；点击开共用件对话框', async ({ browser }) => {
+test.describe('B16 — 选区面（五项菜单 + 保留高亮 + 收起圆钮）', () => {
+  test('有选区 ⇒ 五项菜单 + 选区高亮保留 + 解释圆钮收起；点项才清选区并走解释快照；返回后圆钮回来', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    // AI 行在 harness 默认显示档下隐藏；本用例要量两侧气泡，临时摘掉过滤类（不改 harness）。
+    await page.evaluate(() => document.documentElement.classList.remove('nf-hide-main-blue', 'nf-hide-main-non-report'));
     const userId = await page.evaluate(() => window.__renderUserRow('before selected after'));
     await page.evaluate(() => window.__renderHistory([{ type: 'ai', text: 'before selected after' }]));
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -154,122 +191,106 @@ test.describe('B16 — 选区面收敛（只留 Ask）', () => {
 
     const sides = [];
     for (const [role, rowId, expectSide] of [['user', userId, 'right'], ['ai', aiId, 'left']]) {
-      // 真 Selection（Range）⇒ 选区面事件
       const sel = await page.evaluate(id => window.__selectTextInRow(id, 0, 6), rowId);
       expect(sel.ok, `${role} 选区成功`).toBe(true);
       expect(sel.text).toBe('before');
 
-      // ① 有选区 ⇒ 零菜单：旧「复制/引用」永不进选区面
-      const withSel = await page.evaluate(id => window.__menuLabelsOn(id), rowId);
-      expect(withSel, `${role}：有选区 ⇒ 菜单零出场（复制/引用退役）`).toEqual([]);
-      expect(withSel).not.toContain('复制');
-      expect(withSel).not.toContain('引用');
-      expect(withSel).not.toContain('Ask');
-      await expect(page.locator('.selection-ask-panel')).toHaveCount(0); // 旧卡片整族退役
-
-      // ③ 按钮出场且与气泡同侧（几何读数）
+      // 菜单弹出前：选区已成立，Ask 圆钮可见且与气泡同侧
       await expect(page.locator('.selection-ask-btn')).toBeVisible();
       const p = await page.evaluate(() => window.__selAskProbe());
-      // ③ 现场读数（rect 证据面）：按钮 / 气泡 / 会话列中点 + 菜单计数
       console.log(`[B16/${role}] ${JSON.stringify(p)}`);
+      expect(p.btnPresent, `${role}：选区圆钮在场`).toBe(true);
       expect(p.btnSide, `${role}：按钮侧别`).toBe(expectSide);
       expect(p.bubbleSide, `${role}：按钮记录的侧别 = 气泡侧别`).toBe(expectSide);
-      expect(p.menuCount, `${role}：选区面零菜单`).toBe(0);
-      if (expectSide === 'right') expect(p.gapRight, `${role}：按钮在气泡右侧外面`).toBeGreaterThanOrEqual(0);
-      else expect(p.gapLeft, `${role}：按钮在气泡左侧外面`).toBeGreaterThanOrEqual(0);
+      expect(p.selected, `${role}：系统选区高亮在场`).toBe('before');
       const bubbleMid = p.bubbleRect.mid, chatMid = p.chatMid;
       if (expectSide === 'right') expect(bubbleMid, `${role}：气泡中点与会话列中点同侧（右）`).toBeGreaterThan(chatMid);
       else expect(bubbleMid, `${role}：气泡中点与会话列中点同侧（左）`).toBeLessThan(chatMid);
-      sides.push({ role, ...p });
+      sides.push({ role, btnSide: p.btnSide, bubbleSide: p.bubbleSide, selected: p.selected });
 
-      // ④ 点击 ⇒ 共用件对话框 + **可输入的同一条输入行**；问句由用户键入后经同一
-      //    /ask 腿发出（ask-entry-unify 2026-11-26 作者令：「点击之后，出现一样的
-      //    输入框，让我可以问问题」—— 旧断言「点开即自动发帧」是被本批合法推翻的
-      //    形态：点开只开窗与解释首答，不替用户发问）。
-      const opened = await page.evaluate(() => window.__selAskClick());
-      expect(opened.ok, `${role}：对话框打开`).toBe(true);
-      expect(opened.className, `${role}：面板 = 共用件 .ask-dock 的第二份实例`).toContain('ask-dock');
-      expect(opened.className).toContain('selection-dock');
-      expect(opened.open, `${role}：对话框处于打开态`).toBe(true);
-      expect(await page.evaluate(() => {
-        const t = document.querySelector('.ask-dock.selection-dock textarea');
-        return !!t && t.getBoundingClientRect().height > 0;
-      }), `${role}：输入行可见可输入（改前 display:none）`).toBe(true);
-      await page.fill('.ask-dock.selection-dock textarea', '这段什么意思？');
-      await page.press('.ask-dock.selection-dock textarea', 'Enter');
-      await page.waitForFunction(() => !!window.__lastFrameOfType('ask'), null, { timeout: 5000 });
-      const askFrame = await page.evaluate(() => window.__lastFrameOfType('ask'));
-      expect(askFrame.type, `${role}：真心跳帧（主会话 /ask 腿）`).toBe('ask');
-      expect(askFrame.question, `${role}：用户问句原样进帧`).toContain('这段什么意思？');
-      // 围栏格式：单条选区 = `<selection>`（无 count；逐条形态才带 count/quote），
-      // 见 js/selectionAsk.js buildSelectionContext —— 此处按真实形态断言，不写死多选格式。
-      expect(askFrame.question, `${role}：选区正文带进提问`).toMatch(/<selection( count="\d+")?>\n/);
-      expect(askFrame.question, `${role}：上下文窗口同帧`).toContain('<before>\n');
-      expect(askFrame.question, `${role}：选中原文进围栏`).toContain('before');
-      await page.evaluate(() => {
-        window.__selAskFrame('askTextDelta', { sessionId: 'quote-harness', delta: '合成解释文本' });
-        window.__selAskFrame('askDone', { sessionId: 'quote-harness' });
-      });
-      await expect(page.locator('.ask-dock.selection-dock .ask-bub').last()).toContainText('合成解释文本');
-      await page.evaluate(() => window.__selectionAskClose());
-      // 关窗后按当前选区重锚：选区还在 ⇒ 按钮回来（可再问一次）；选区散 ⇒ 收起。
+      // 有选区打开菜单 ⇒ 五项菜单 + 选区高亮原样保留 + 解释圆钮收起
+      const opened = await openRowMenu(page, rowId);
+      expect(opened.labels, `${role}：有选区 ⇒ 五项菜单`).toEqual(PRIMARY_MENU_FIVE);
+      expect(opened.popupCount, `${role}：桌面菜单壳 1 枚`).toBe(1);
+      expect(opened.selected, `${role}：菜单弹出后选区高亮保留`).toBe('before');
+      expect(opened.rangeCount, `${role}：选区 Range 未被清掉`).toBeGreaterThan(0);
+      expect(opened.askBtnHidden, `${role}：菜单在场 ⇒ 解释圆钮收起`).toBe(true);
+      await expect(page.locator('.selection-ask-panel')).toHaveCount(0); // 旧卡片整族退役
+
+      // 点外/返回（Esc）关菜单 ⇒ 选区保持不动 + 解释圆钮按原规则回来
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(80);
+      expect(await page.locator('.fm-context-menu').count(), `${role}：Esc 收菜单`).toBe(0);
+      expect(await page.evaluate(() => window.getSelection() ? window.getSelection().toString() : ''), `${role}：关菜单后选区仍在`).toBe('before');
       await expect(page.locator('.selection-ask-btn')).toBeVisible();
-      await page.evaluate(() => window.getSelection().removeAllRanges());
-      await page.evaluate(() => document.dispatchEvent(new Event('selectionchange')));
+
+      // 点菜单任一项 ⇒ 才清选区（高亮消失 + 圆钮收起）；「解释」仍取菜单弹出前捕获的选区快照
+      const reopened = await openRowMenu(page, rowId);
+      expect(reopened.labels).toEqual(PRIMARY_MENU_FIVE);
+      await page.locator('.fm-context-menu button', { hasText: '解释' }).first().click();
+      await page.waitForTimeout(120);
+      expect(await page.locator('.fm-context-menu').count()).toBe(0);
+      expect(await page.evaluate(() => window.getSelection() ? window.getSelection().toString() : ''), `${role}：点项后清选区`).toBe('');
       await expect(page.locator('.selection-ask-btn')).toBeHidden();
+      await page.waitForFunction(() => !!window.__lastFrameOfType('selectionExplain'), null, { timeout: 5000 });
+      const explainFrame = await page.evaluate(() => window.__lastFrameOfType('selectionExplain'));
+      expect(explainFrame.question, `${role}：解释取菜单弹出前的选区快照`).toContain('before');
     }
-    // 左右两测的真实读数（证据面）：两条 rect 差
     expect(sides.length).toBe(2);
-    expect(sides[0].gapRight).toBeGreaterThanOrEqual(0);
-    expect(sides[1].gapLeft).toBeGreaterThanOrEqual(0);
+    expect(sides[0].btnSide).toBe(sides[0].bubbleSide);
+    expect(sides[1].btnSide).toBe(sides[1].bubbleSide);
     expect(pageErrors).toEqual([]);
     await context.close();
   });
 
-  test('触屏档（390×844）：有选区 ⇒ 长按零菜单 + Ask 按钮同侧；无选区 ⇒ 既有行为不变', async ({ browser }) => {
+  test('触屏档（390×844）：无选区长按 = 五项锚定菜单；有选区出五项菜单且保留高亮 + 收起圆钮；返回后圆钮回来；点项清选区并走解释快照', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${port}${HARNESS_PATH}`);
     await page.waitForFunction(() => window.__ready === true);
     const id = await page.evaluate(() => { document.body.classList.add('mobile-layer'); return window.__renderUserRow('before selected after'); });
-    const cdp = await context.newCDPSession(page);
-    const center = async () => {
-      const box = await page.locator(`.row[data-msg-id="${id}"] .bubble`).boundingBox();
-      return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-    };
-    // A. 无选区：长按 800ms ⇒ 不出菜单（attachQuoteMenu 既有纪律「只对已有选区动作」
-    //    逐字不变；触屏长按退役批 2026-10-31 之后的现状照旧，本批零改动这条）。
-    let c = await center();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: c.x, y: c.y }] });
-    await page.waitForTimeout(800);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    expect(await page.locator('.fm-context-menu').count(), '无选区 ⇒ 不出菜单（既有行为不变）').toBe(0);
-    // B. 有选区：长按 ⇒ 零菜单（② 收敛：复制/引用永不进选区面）+ Ask 按钮出场（③ 同侧）
-    await page.evaluate(id => window.__selectTextInRow(id, 0, 6), id);
-    c = await center();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: c.x, y: c.y }] });
-    await page.waitForTimeout(800);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    expect(await page.locator('.fm-context-menu').count(), '有选区 ⇒ 长按也不出菜单').toBe(0);
+    // A. 无选区：手机层菜单（Android contextmenu 长按腿）⇒ 锚定浮层五项（旧 .fm-context-menu 壳不再出现）
+    const noSelOpened = await openRowMenu(page, id);
+    expect(noSelOpened.labels, '无选区 ⇒ 也出五项菜单').toEqual(PRIMARY_MENU_FIVE);
+    expect(noSelOpened.anchorCount, '手机层锚定菜单 1 枚').toBe(1);
+    expect(noSelOpened.popupCount, '手机层壳 = .nf-anchor-menu，非 .fm-context-menu').toBe(0);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(80);
+    expect(await page.locator('.nf-anchor-menu').count()).toBe(0);
+
+    // B. 有选区：圆钮先可见；菜单弹出（Android contextmenu 腿）⇒ 五项 + 高亮保留 + 圆钮收起
+    const sel = await page.evaluate(id => window.__selectTextInRow(id, 0, 6), id);
+    expect(sel.ok, '触屏选区成功').toBe(true);
+    expect(sel.text).toBe('before');
     await expect(page.locator('.selection-ask-btn')).toBeVisible();
-    const p = await page.evaluate(() => window.__selAskProbe());
-    expect(p.menuCount, '选区面零菜单').toBe(0);
-    expect(p.menuLabels, '复制/引用不在选区面').toEqual([]);
-    expect(p.btnSide, '移动端按钮侧别 = 气泡侧别（本方气泡 ⇒ 右）').toBe('right');
-    expect(p.gapRight, '移动端按钮在气泡右侧外面').toBeGreaterThanOrEqual(0);
-    // C. 触屏点按 ⇒ 同一个共用件对话框 + 可输入的同一条输入行 ⇒ 键入后同一 /ask 腿
-    const opened = await page.evaluate(() => window.__selAskClick());
-    expect(opened.ok, '移动端点击也开共用件对话框').toBe(true);
-    expect(opened.className).toContain('selection-dock');
-    expect(await page.evaluate(() => {
-      const t = document.querySelector('.ask-dock.selection-dock textarea');
-      return !!t && t.getBoundingClientRect().height > 0;
-    }), '移动端输入行可见可输入').toBe(true);
-    await page.fill('.ask-dock.selection-dock textarea', '这段什么意思？');
-    await page.press('.ask-dock.selection-dock textarea', 'Enter');
-    await page.waitForFunction(() => !!window.__lastFrameOfType('ask'), null, { timeout: 5000 });
-    expect(await page.evaluate(() => window.__lastFrameOfType('ask').type), '移动端同一条 /ask 腿').toBe('ask');
-    await page.evaluate(() => window.__selectionAskClose());
+    const pBefore = await page.evaluate(() => window.__selAskProbe());
+    expect(pBefore.btnPresent, '选区圆钮在场').toBe(true);
+    expect(pBefore.btnSide, '移动端按钮侧别 = 气泡侧别（本方气泡 ⇒ 右）').toBe('right');
+    expect(pBefore.selected, '系统选区高亮在场').toBe('before');
+    const opened = await openRowMenu(page, id);
+    expect(opened.labels, '有选区 ⇒ 五项菜单').toEqual(PRIMARY_MENU_FIVE);
+    expect(opened.anchorCount, '手机层锚定菜单 1 枚').toBe(1);
+    expect(opened.popupCount, '手机层不出旧 .fm-context-menu').toBe(0);
+    expect(opened.selected, '菜单弹出后选区高亮保留').toBe('before');
+    expect(opened.rangeCount, '选区 Range 未被清掉').toBeGreaterThan(0);
+    expect(opened.askBtnHidden, '菜单在场 ⇒ 解释圆钮不可见').toBe(true);
+    await expect(page.locator('.selection-ask-panel')).toHaveCount(0);
+    // 返回/点外关菜单 ⇒ 选区保持 + 圆钮按原规则回来
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(80);
+    expect(await page.locator('.nf-anchor-menu').count()).toBe(0);
+    expect(await page.evaluate(() => window.getSelection() ? window.getSelection().toString() : ''), '关菜单后选区仍在').toBe('before');
+    await expect(page.locator('.selection-ask-btn')).toBeVisible();
+    // C. 重新打开菜单点「解释」⇒ 清选区 + 解释取菜单弹出前的选区快照
+    const reopened = await openRowMenu(page, id);
+    expect(reopened.labels).toEqual(PRIMARY_MENU_FIVE);
+    await page.locator('.nf-anchor-menu button', { hasText: '解释' }).first().click();
+    await page.waitForTimeout(120);
+    expect(await page.locator('.nf-anchor-menu').count()).toBe(0);
+    expect(await page.evaluate(() => window.getSelection() ? window.getSelection().toString() : ''), '点项后清选区').toBe('');
+    await expect(page.locator('.selection-ask-btn')).toBeHidden();
+    await page.waitForFunction(() => !!window.__lastFrameOfType('selectionExplain'), null, { timeout: 5000 });
+    expect(await page.evaluate(() => window.__lastFrameOfType('selectionExplain').question || ''), '移动端解释取选区快照').toContain('before');
     await context.close();
   });
 });

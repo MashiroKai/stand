@@ -83,6 +83,9 @@ import { pushLayer } from '../focusTrap.js';
 import { t } from '../i18n.js';
 // 弹窗退场批③（2026-10-31）：设置页折叠配置项 → 层级子页（meFace 同款注入式）。
 import { buildSettingsSubFace, syncSettingsSubFaces, initSettingsSub, SETTINGS_SUB } from './settingsSub.js';
+// 录音面板批 2c（2026-12-15）：手机层两页（录音整页列表 / 整页文稿）——面内容由
+// recordingMobile.js 注入（push/pop 注入式，meFace 同款；叶子面零回边）。
+import { buildRecordingListFace, buildRecordingDetailFace, syncRecordingMobileFaces, MOBILE_LIST_PAGE, MOBILE_DETAIL_PAGE } from '../recording/recordingMobile.js';
 // 手机面板顶栏单源批（2026-11-30 作者反馈 IMG_2117）：详情页顶栏 DOM 构造单源
 // = panelHeader.js 工厂（收藏页 overlay 同源消费；本模块不再内联建顶栏，
 // check-panel-header-single-source 闸钉死「构造只许在工厂」）。
@@ -118,6 +121,9 @@ function dockDef(id) {
 const HUB_ROWS = [
   // 收藏（2026-11-23 收藏 r2）：不是 push 页——打开独立收藏页 overlay（action = 'favorites'）。
   { page: 'favorites',     icon: 'star',          zh: '收藏',          en: 'Favorites',             action: 'favorites' },
+  // 录音面板批 2c（2026-12-15，设计稿「手机端：工作台里『收藏』下面加一行『录音』」）：
+  // 位置恒在收藏下一行；进去是整页列表（recordingMobile.js），详情 = 整页文稿。
+  { page: 'recordings',    icon: 'audio-lines',   zh: '录音',          en: 'Recordings' },
   { page: 'projects',      icon: 'folder-kanban', zh: '项目',          en: 'Projects' },
   { page: 'plugins',       icon: 'puzzle',        zh: '插件',          en: 'Plugins' },
   { page: 'usage',         icon: 'bar-chart-3',   zh: 'token 用量',    en: 'Usage' },
@@ -156,6 +162,10 @@ export const PAGES = [
   // 随 search.title 同批改「搜索」）；面内部那枚重复的 `.search-modal-header`
   // 标题已由 mobileLayer.css 隐藏（顶部只剩这一个胶囊）。
   { id: 'search',   tabId: null,       icon: 'search',          zh: '搜索',     en: 'Search' },
+  // 录音面板批 2c：工作台「录音」行 → 整页列表；点行 → 整页文稿。两面内容 =
+  // recordingMobile.js（buildRecordingListFace / buildRecordingDetailFace）。
+  { id: 'recordings',       tabId: null, icon: 'audio-lines', zh: '录音',     en: 'Recordings' },
+  { id: 'recording-detail', tabId: null, icon: 'audio-lines', zh: '录音文稿', en: 'Recording transcript' },
   { id: 'reminder', tabId: null,       icon: 'alarm-clock',     zh: '自动任务', en: 'Auto Tasks' },
   // 改版批（2026-10-31 作者令）：待办事项页——入口 = 消息列表顶部行（桌面 =
   // #todo-page 玻璃 overlay；手机 = 本详情页收编同一 DOM，层级下钻左上返回）。
@@ -323,7 +333,7 @@ function buildSection(def) {
     // 详情页 = 仅返回键悬浮带。悬浮钮统一批（作者令 10-31 16:03）的几何
     // 口径（48px g2-fab 基准、左 16 / top 16+safe）由 mobileLayer.css 既有块
     // 承担，本壳只经工厂保证 DOM 结构同源。
-    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'reminder', 'background', 'me', 'search', 'profile', ...SETTINGS_SUB.map((item) => item.id)]);
+    const workbenchDetails = new Set([...HUB_ROWS.map((row) => row.page), 'reminder', 'background', 'me', 'search', 'profile', MOBILE_DETAIL_PAGE, ...SETTINGS_SUB.map((item) => item.id)]);
     const head = buildPanelPageHeader({
       label: workbenchDetails.has(def.id) ? tt(def.zh, def.en) : '',
       onBack: () => backOut(),
@@ -345,6 +355,8 @@ function buildSection(def) {
   if (def.id === 'canvas') buildCanvasPage(body);
   if (ME_PAGE_IDS.has(def.id)) unsubs.push(buildMeFace(def.id, body, { push: pushPage, goHome }));
   if (SETTINGS_SUB.some((d) => d.id === def.id)) buildSettingsSubFace(def.id, body);
+  if (def.id === MOBILE_LIST_PAGE) unsubs.push(buildRecordingListFace(body, { push: pushPage, pop: popPage }));
+  if (def.id === MOBILE_DETAIL_PAGE) unsubs.push(buildRecordingDetailFace(body, { push: pushPage, pop: popPage }));
   return section;
 }
 
@@ -2723,6 +2735,7 @@ function renderPages() {
   syncDockBadges();
   syncOverlayFaces();
   syncSettingsSubFaces(stack);
+  syncRecordingMobileFaces(stack);
   syncSocialFaces((id) => stack.includes(id));
   if (top === 'canvas') syncCanvasPage();
 }

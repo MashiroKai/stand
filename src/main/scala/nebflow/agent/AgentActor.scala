@@ -301,7 +301,7 @@ object AgentActor extends AgentCore with AgentSession:
    * 前端却零气泡 ⇒ 作者只看到「我又被触发了」，看不到触发内容。白名单的存在本身
    * 就是「新增源默认不可见」的漏点，故改成总函数：新增外部源**默认可见**。
    *
-   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的两族）：
+   * 唯一的 None 例外 = [[SelfEmittingSources]]（调度器自己落卡广播的三族）：
    * 它们的事件也会走到本门，若此处再发一条会变成**双泡**（气泡流里同一件事两行）。
    *
    *   delegate / subtask        → A6/A9 sub-agent completion
@@ -330,13 +330,14 @@ object AgentActor extends AgentCore with AgentSession:
    * **自写行腿**（外部注入统一通道批 2026-11-05）：该 source 的注入气泡行由**事件
    * 生产方自己**落盘+广播（`ScheduledTaskActor#injectScheduleCard` /
    * `#injectTodoDigest`，两者走同一 `InjectionChannel.deliver` 但带调度卡载荷与
-   * 自己的呈现源名 `schedule` / `todo`）。
+   * 自己的呈现源名 `schedule` / `todo`；EventTask 的 `EventTaskService.injectAndBroadcast`
+   * 同款——先落 `source=schedule` 的注入行再路由 `ExternalEvent(source="event-task")`）。
    *
    * 判据 = 「本门的标签 ≠ 该腿实际落盘行的 source」⇒ 本门再发一条就是双泡。
    * 加新条目等于新增一条双泡风险面，因此本集合是**封闭**的（新增自写腿须在此表态）。
    */
   private[agent] val SelfEmittingSources: Set[String] =
-    Set("scheduled-task", "todo-surface")
+    Set("scheduled-task", "todo-surface", "event-task")
 
   /**
    * **呈现级去重源集**（外部注入统一通道批 2026-11-05）：这一族 source 的注入气泡
@@ -1281,34 +1282,6 @@ object AgentActor extends AgentCore with AgentSession:
            else IO.unit) *>
           (if continueOnSpawn && sessionId.exists(resources.protectedExecutions.contains) then
              ctx.self ! AgentCommand.ContinueProtectedRun
-           else IO.unit) *>
-          // child-report 残槽收口（checkpoint-restart 批 2026-11-21）：**同一 sessionId
-          // 换 actor 实例续跑**时（flow 层 retryable 失败 → FlowDagExecutor 恢复消息后
-          // 派生新 actor；BackoffSupervisor respawn 同形），上一个实例被取消的 turn 若已
-          // 消费过 open 槽就再没人会写报告 ⇒ 槽永久 open ⇒ 本实例首个 turn 的
-          // `ChildReportJournal.beginRequest` 的 require（"open request must be
-          // recovered before allocation"）把它直接打回 idle（实测日志：spawn 后
-          // turn=1 立刻 `Actor error: requirement failed: open request must be
-          // recovered before allocation`，FlowNodeSupervisionSpec P2-1/P1-backoff 120s 超时）。
-          // 判据 = `initialMessages` 非空（恢复续跑；全新派发无残槽）；收口实现单点 =
-          // [[ChildReportJournal.closeAllOpenAsNoReport]]（与 RestartAgent 腿同一幂等口径）。
-          (if initialMessages.nonEmpty then
-             sessionId match
-               case Some(sid) if sid.nonEmpty =>
-                 IO.blocking {
-                   val journal = ChildReportJournal.open(
-                     (nebflow.shared.PathUtil.dataRoot / "child-report-journal").toNIO,
-                     sid
-                   )
-                   val closed = journal.closeAllOpenAsNoReport()
-                   if closed.nonEmpty then
-                     logger.info(
-                       s"child-report: closed ${closed.size} orphan open slot(s) on respawn for $sid: ${closed.mkString(",")}"
-                     )
-                 }.handleErrorWith(e =>
-                   logger.warn(s"child-report orphan open-slot close on respawn failed for $sid: ${e.getMessage}")
-                 )
-               case _ => IO.unit
            else IO.unit) *>
           IO.pure(
             idle(

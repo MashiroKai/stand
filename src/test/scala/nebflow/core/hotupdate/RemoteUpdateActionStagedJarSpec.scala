@@ -271,15 +271,25 @@ class RemoteUpdateActionStagedJarSpec extends CatsEffectSuite:
     }
   }
 
-  test("交接临时件用后即删（guarantee 清理，零泄漏）") {
+  /**
+   * 本用例**自己创建**的那一格的读数：staged jar 由 `os.temp(prefix="stand-staged-jar-")`
+   * 直接落在 `java.io.tmpdir` 顶层，故只列该目录一层并按唯一前缀过滤即可——不再
+   * `os.walk` 整棵临时树（本机实测整树 491,595 个文件 / 59.1s，撞 munit 60s 上限；
+   * 断言语义不变，读数面收窄到本件自己的产物）。#4841 在干净 feat/base 上复现同一条
+   * 超时，同样指向这次整树遍历。
+   */
+  private def stagedJarsInTmpDir: Set[String] =
     val tmp = os.Path(java.lang.System.getProperty("java.io.tmpdir"))
-    val before = os.walk(tmp).count(_.last.startsWith("stand-staged-jar-"))
+    os.list(tmp).map(_.last).filter(_.startsWith("stand-staged-jar-")).toSet
+
+  test("交接临时件用后即删（guarantee 清理，零泄漏）") {
+    val before = stagedJarsInTmpDir
     val manifestUrl = writeFile("m-clean", manifestFor())
     withProps(manifestProp -> manifestUrl.toNIO.toUri.toString, installProp -> "true") {
       RemoteUpdateAction.runInstallScript(beta = false).flatMap { _ =>
         IO {
-          val after = os.walk(tmp).count(_.last.startsWith("stand-staged-jar-"))
-          assertEquals(after, before)
+          val after = stagedJarsInTmpDir
+          assertEquals(after.diff(before), Set.empty[String], "this run's staged jar must be gone (guarantee)")
         }
       }
     }

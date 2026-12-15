@@ -110,7 +110,7 @@ function formatModelName(raw) {
   return slashIdx > 0 ? trimmed.slice(slashIdx + 1).trim() : trimmed;
 }
 
-function formatCompactTokens(raw) {
+export function formatCompactTokens(raw) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return '';
   if (n < 1000) return `${Math.round(n)}`;
@@ -123,7 +123,7 @@ function formatCompactTokens(raw) {
   return `${m.toFixed(2).replace(/\.?0+$/, '')}M`;
 }
 
-function normalizeDiffStats(raw) {
+export function normalizeDiffStats(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const additions = Number(raw.additions ?? raw.added ?? 0) || 0;
   const deletions = Number(raw.deletions ?? raw.removed ?? 0) || 0;
@@ -132,7 +132,7 @@ function normalizeDiffStats(raw) {
   return { additions, deletions, files };
 }
 
-function normalizeTokenUsage(raw) {
+export function normalizeTokenUsage(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const inputTokens = Math.max(0, Number(raw.inputTokens ?? 0) || 0);
   const outputTokens = Math.max(0, Number(raw.outputTokens ?? 0) || 0);
@@ -355,7 +355,7 @@ function syncElapsedTimer() {
 /** @type {WeakMap<HTMLElement, { sig: string, addText: string, addNum: number, delText: string, delNum: number, tokText: string, tokNum: number }>} */
 const prevMetaState = new WeakMap();
 
-function renderFlipText(targetEl, nextText, prevText, dir) {
+export function renderFlipText(targetEl, nextText, prevText, dir) {
   targetEl.textContent = '';
   const shouldFlip = Boolean(prevText && prevText !== nextText);
   if (!shouldFlip) {

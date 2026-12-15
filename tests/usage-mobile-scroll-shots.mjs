@@ -64,9 +64,10 @@ function aggregate(params) {
     }
     return { buckets, count: buckets.length, totalInput: 0, totalOutput: 0, totalCacheRead: 0, totalCacheWrite: 0, costEquivalent: 0 };
   }
-  if (dim === 'agent' || dim === 'model' || dim === 'provider') {
+  if (dim === 'agent' || dim === 'model' || dim === 'provider_model' || dim === 'provider') {
     const keys = dim === 'agent' ? ['Nebula', 'delegate-usage-fix', 'delegate-merge', 'qa-probe', 'explorer', 'kernel-1']
-      : dim === 'model' ? ['claude-sonnet-4-6', 'claude-opus-4-8', 'gpt-5-2', 'gemini-3-pro', 'glm-5', 'deepseek-v4']
+      : (dim === 'model' || dim === 'provider_model')
+        ? ['sapphire/claude-sonnet-4-6', 'sapphire/claude-opus-4-8', 'deepseek/gpt-5-2', 'deepseek/gemini-3-pro', 'zhipu/glm-5', 'zhipu/deepseek-v4']
         : ['sapphire', 'kimi', 'glm', 'deepseek'];
     const buckets = keys.map((k, i) => {
       const inp = (2.6e6 + i * 3.1e6) * (i % 2 ? 1 : 0.6) * scale;

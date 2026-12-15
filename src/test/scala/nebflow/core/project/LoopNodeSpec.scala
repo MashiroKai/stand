@@ -68,6 +68,8 @@ class LoopNodeSpec extends CatsEffectSuite:
   ):
     val inputs: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil) // 全请求文本
     val lastTurns: Ref[IO, List[String]] = Ref.unsafe[IO, List[String]](Nil) // 每请求最后一条消息
+    // 执行面纯文本收尾触发 Finish 提醒轮：提醒轮重放同一答复（不重复计轮、不走脚本计数）
+    private val lastReplies: Ref[IO, Map[String, String]] = Ref.unsafe[IO, Map[String, String]](Map.empty)
 
     def handle: LlmHandle[IO] = new LlmHandle[IO]:
       def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
@@ -77,9 +79,19 @@ class LoopNodeSpec extends CatsEffectSuite:
       ): Stream[IO, StreamChunk] =
         val text = req.messages.map(_.textContent).mkString("\n")
         val last = req.messages.lastOption.map(_.textContent).getOrElse("")
-        Stream
-          .eval(inputs.update(_ :+ text) >> lastTurns.update(_ :+ last) >> IO.sleep(delayOf(last)) >> onTurn(last))
-          .flatMap(_ => Stream(StreamChunk.TextDelta(respond(last)), StreamChunk.Done(None, None)))
+        if last.contains("Call `Finish` now") then
+          Stream
+            .eval(lastReplies.get.map(_.getOrElse(req.sessionId, respond(last))))
+            .flatMap(r => Stream(StreamChunk.TextDelta(r), StreamChunk.Done(None, None)))
+        else
+          val reply = respond(last)
+          Stream
+            .eval(
+              inputs.update(_ :+ text) >> lastTurns.update(_ :+ last) >>
+                lastReplies.update(_.updated(req.sessionId, reply)) >>
+                IO.sleep(delayOf(last)) >> onTurn(last)
+            )
+            .flatMap(_ => Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None)))
 
   end LoopLlm
 

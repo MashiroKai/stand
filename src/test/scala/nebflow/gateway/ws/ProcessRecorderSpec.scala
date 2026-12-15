@@ -211,6 +211,63 @@ class ProcessRecorderSpec extends CatsEffectSuite:
       assertEquals(texts(WsAskHandlers.encodeTranscript(rows)), List(expected.mkString))
   }
 
+  test("流重试/中断缓冲不泄漏：streamReset 清残文，interrupted 冲半句成行并清缓冲") {
+    val store = mkStore
+    val routes = new WebSocketRoutes(
+      wsb = null,
+      sessionService = null,
+      agentService = null,
+      configService = nebflow.service.ConfigService,
+      configRef =
+        Ref.unsafe[IO, NebflowServiceConfig](NebflowServiceConfig(llm = ServiceLlmConfig(providers = Map.empty))),
+      rateLimiter = null,
+      tokenRef = cats.effect.Ref.unsafe[IO, String]("test-token"),
+      sessions = GatewaySessionStore.unsafeCreate(),
+      fileChangeTracker = null,
+      sessionStore = store,
+      wsHub = null,
+      mcpManager = null,
+      sharedResources = mkResources(store)
+    )
+    val retrySid = "retry-buffer-test"
+    val interSid = "interrupt-buffer-test"
+    val sendRetry = routes.makeRecordingWsSend(retrySid, _ => IO.unit)
+    val sendInter = routes.makeRecordingWsSend(interSid, _ => IO.unit)
+    val io = for
+      // 场景 A：流中途停摆重试 —— 半截 → streamReset → 完整正文 → done
+      _ <- sendRetry(Json.obj("type" -> "textDelta".asJson, "delta" -> "半截残文".asJson))
+      _ <- sendRetry(
+        Json.obj(
+          "type" -> "streamReset".asJson,
+          "reason" -> "stream-inactivity-retry".asJson,
+          "attempt" -> 1.asJson,
+          "maxAttempts" -> 1.asJson
+        )
+      )
+      _ <- sendRetry(Json.obj("type" -> "textDelta".asJson, "delta" -> "完整新回答".asJson))
+      _ <- sendRetry(Json.obj("type" -> "done".asJson, "model" -> "m".asJson))
+      // 场景 B：用户中断后下一轮 —— 中断冲半句成行并清缓冲，下一轮不拼接
+      _ <- sendInter(Json.obj("type" -> "thinkingDelta".asJson, "delta" -> "半截思考".asJson))
+      _ <- sendInter(Json.obj("type" -> "textDelta".asJson, "delta" -> "被中断的半句".asJson))
+      _ <- sendInter(Json.obj("type" -> "interrupted".asJson))
+      _ <- sendInter(Json.obj("type" -> "textDelta".asJson, "delta" -> "下一轮完整回答".asJson))
+      _ <- sendInter(Json.obj("type" -> "done".asJson, "model" -> "m".asJson))
+      _ <- store.flushPendingUiWrites
+      retryRows <- store.getUiMessages(retrySid, 0, 200).map(_._1)
+      interRows <- store.getUiMessages(interSid, 0, 200).map(_._1)
+    yield
+      val retryAi = retryRows.collect { case a: UiMessage.Ai => a.text }
+      assertEquals(retryAi, List("完整新回答"), "streamReset 后只落重发的完整正文，残文不得拼入")
+      val interAi = interRows.collect { case a: UiMessage.Ai => a }
+      assertEquals(
+        interAi.map(_.text),
+        List("被中断的半句", "下一轮完整回答"),
+        "中断须冲半句成行并清缓冲，下一轮独立成行"
+      )
+      assertEquals(interAi.head.thinking, Some("半截思考"))
+    io.unsafeRunSync()
+  }
+
   // ── S4 写路径契约（源码钉）：落盘只走 SessionStore 既有面 ────────────────────
 
   test("S4 写路径契约：recorder 落盘走 appendUiMessages/markRoundTerminal，零绕行介质") {

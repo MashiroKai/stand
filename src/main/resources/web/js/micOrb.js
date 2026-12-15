@@ -1143,6 +1143,11 @@ class MicOrb {
     this.state = 'idle';
     this.renderer = null;
     this.webglOk = false;
+    /* 宠物形象批 B3（#4868）：true = 主输入条这颗球的位置**已被宠物层占用**
+       （js/petOrb.js 设），光球整面让位 —— canvas 不画、css 球不叠、渲染循环停表、
+       麦克风 tap 不开。球的状态机照常跑（状态类照常挂在 wrap 上，宠物正是靠这个
+       既有的 `s-*` 信号选行），只是不再有可见的光球。 */
+    this.petOn = false;
     this.micErrorTimer = null;
     this.reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     /* v8.4.0: orb-owned read-only mic tap (Web Speech path — the cloud STT
@@ -1371,7 +1376,9 @@ class MicOrb {
       ? /** @type {Window & { __MICORB_TAP_DISABLE__?: boolean }} */ (window)
       : null;
     const disabled = w?.__MICORB_TAP_DISABLE__ === true;
-    const want = this.state === 'listening' && this.webglOk && !this.reduced && !cloudFeeds && !disabled;
+    /* 宠物形象批 B3：光球让位给宠物时不开麦克风流（没有可驱动的形变 ——
+       同 `!this.reduced` 的理由，省一次开麦）。 */
+    const want = this.state === 'listening' && this.webglOk && !this.reduced && !cloudFeeds && !disabled && !this.petOn;
     if (want) this.voiceTap.start();
     else this.voiceTap.stop();
   }
@@ -1384,15 +1391,23 @@ class MicOrb {
   apply(key) {
     const s = STATE_BY_KEY[key] || STATE_BY_KEY.idle;
     this.state = s.k;
+    /* 宠物形象批 B3：petOn ⇒ 光球整面让位（canvas/css 球都不可见）。
+       useCss 照旧是「WebGL 不可用 ⇒ CSS 球」的降级判据 —— 宠物在，两种降级
+       下都不显球（宠物自己按状态播），所以两个显示开关都要与 petOn 相与。 */
+    const petOn = !!this.petOn;
     const useCss = !this.webglOk;
     if (this.cssOrb) {
       this.cssOrb.className = 'css-orb orb ' + s.cls;
-      this.cssOrb.style.display = useCss ? 'block' : 'none';
+      this.cssOrb.style.display = useCss && !petOn ? 'block' : 'none';
     }
-    if (this.canvas) this.canvas.style.display = useCss ? 'none' : 'block';
+    if (this.canvas) this.canvas.style.display = !useCss && !petOn ? 'block' : 'none';
     if (!useCss && this.renderer) {
       this.renderer.setStateCfg(s);
       this.applyTheme();
+      /* 宠物在 ⇒ 停表（不再逐帧画一颗看不见的球）；宠物走了 ⇒ 复播
+         （reduced-motion 的静态初始化不许被复播口令推翻，故同判据跳过）。 */
+      if (petOn) this.renderer.pause();
+      else if (!this.renderer.reducedMotion) this.renderer.resume();
     }
     /* v8.4.0: the mic level tap follows the listening state (start on enter,
        stop + release on leave; see syncVoiceTap for the gating rules). */
@@ -1413,6 +1428,18 @@ class MicOrb {
       if (!surf.owned) this.renderSurface(surf);
     }
     this.updateA11y();
+  }
+
+  /**
+   * 宠物形象批 B3（#4868）：主输入条这颗球的位置交给宠物层 / 还回来。
+   * 幂等；只在真变化时重放一次状态（不重建 DOM、不动状态类）。宠物层由
+   * js/petOrb.js 负责建/拆，本方法只管「光球让不让位」。
+   * @param {boolean} on
+   */
+  setPetOn(on) {
+    if (this.petOn === !!on) return;
+    this.petOn = !!on;
+    this.apply(this.state);
   }
 
   /* v8.1: no visual text label — state reaches screen readers via aria-label

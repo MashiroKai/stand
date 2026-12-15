@@ -1,6 +1,7 @@
 package nebflow.core
 
 import cats.effect.IO
+import io.circe.derivation.{Configuration, ConfiguredCodec}
 import io.circe.generic.semiauto.{deriveDecoder, deriveEncoder}
 import io.circe.parser.parse as parseJson
 import io.circe.syntax.*
@@ -46,6 +47,11 @@ object RestartNotice:
   object InstanceActivity:
     given Codec[InstanceActivity] = Codec.from(deriveDecoder, deriveEncoder)
 
+  /**
+   * 后台任务在途快照条目（`bg-tasks-inflight.json`）。B4 起补全重挂 / 面板恢复所需
+   * 字段（deviceName/outputPath/origin/ownerMode/ownerName）——全部带缺省值 +
+   * withDefaults 解码 ⇒ 旧快照（8 字段）照读，新快照旧代码亦忽略未知键。
+   */
   final case class BgTaskSnapshotEntry(
     jobId: String,
     sessionId: String,
@@ -54,11 +60,17 @@ object RestartNotice:
     kind: String,
     startedAtMs: Long,
     persistent: Boolean,
-    originLabel: String = ""
+    originLabel: String = "",
+    deviceName: String = "",
+    outputPath: String = "",
+    origin: String = "nebula",
+    ownerMode: String = "",
+    ownerName: String = ""
   )
 
   object BgTaskSnapshotEntry:
-    given Codec[BgTaskSnapshotEntry] = Codec.from(deriveDecoder, deriveEncoder)
+    given Configuration = Configuration.default.withDefaults
+    given Codec[BgTaskSnapshotEntry] = ConfiguredCodec.derived
 
   sealed trait RestartCause:
     def label: String
@@ -110,7 +122,9 @@ object RestartNotice:
     bootId: String,
     cause: String,
     at: Long = System.currentTimeMillis(),
-    overwriteIfRecent: Boolean = true
+    overwriteIfRecent: Boolean = true,
+    parked: List[String] = Nil,
+    unparked: List[String] = Nil
   ): Unit =
     try
       val p = dataRoot / BootDispatcherWake.ShutdownMarkerFileName
@@ -127,13 +141,28 @@ object RestartNotice:
           kind = "graceful",
           at = at,
           bootId = bootId,
-          cause = cause
+          cause = cause,
+          parked = parked,
+          unparked = unparked
         )
         os.makeDir.all(dataRoot)
         AtomicJson.writeSync(p, m.asJson.noSpaces)
     catch
       case e: Throwable =>
         logger.warn(s"writeShutdownMarker failed at $dataRoot: ${e.getMessage}")
+
+  /**
+   * 只读窥视停机标记（不归档/不移走）——B4 缺口③：后继 boot 的续跑腿需要先读上一实例
+   * 写下的 parked/unparked 名单，早于重启通报腿 `consumeShutdownMarker` 的归档。
+   */
+  def peekShutdownMarker(dataRoot: os.Path): IO[Option[BootDispatcherWake.ShutdownMarker]] =
+    IO.blocking {
+      val p = dataRoot / BootDispatcherWake.ShutdownMarkerFileName
+      if !os.exists(p) then None
+      else
+        try parseJson(os.read(p)).flatMap(_.as[BootDispatcherWake.ShutdownMarker]).toOption
+        catch case _: Throwable => None
+    }
 
   /** 读取并原子归档 `shutdown-marker.json`（排除本实例自己写的）。 */
   def consumeShutdownMarker(dataRoot: os.Path, currentBootId: String): IO[Option[BootDispatcherWake.ShutdownMarker]] =
@@ -204,6 +233,22 @@ object RestartNotice:
     catch
       case e: Throwable =>
         logger.warn(s"writeBgTasksInFlight failed: ${e.getMessage}")
+
+  /**
+   * 只读窥视上一实例遗留的后台任务快照（不删除文件；仅取 startedAtMs < currentStartedAtMs
+   * 的条目）——B4：boot 处置腿（面板 interrupted-by-restart / 远端重挂 / 续跑终态告知）
+   * 读它，而重启通报腿稍后仍经 [[consumeKilledBgTasks]] 消费同一份。
+   */
+  def peekBgTasksInFlight(dataRoot: os.Path, currentStartedAtMs: Long): IO[List[BgTaskSnapshotEntry]] =
+    IO.blocking {
+      val p = bgTasksInFlightPath(dataRoot)
+      if !os.exists(p) then Nil
+      else
+        val parsed =
+          try parseJson(os.read(p)).flatMap(_.as[List[BgTaskSnapshotEntry]]).getOrElse(Nil)
+          catch case _: Throwable => Nil
+        parsed.filter(_.startedAtMs < currentStartedAtMs)
+    }
 
   /** 读取并清空上一实例遗留的未完成后台任务快照（仅取 startedAtMs < currentStartedAtMs 的条目）。 */
   def consumeKilledBgTasks(dataRoot: os.Path, currentStartedAtMs: Long): IO[List[BgTaskSnapshotEntry]] =

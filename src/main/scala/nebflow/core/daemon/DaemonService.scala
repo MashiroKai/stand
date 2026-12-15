@@ -186,11 +186,20 @@ final class DaemonService(
    *     drop; the new config starts fresh on demand (autoStart at boot).
    * Running entries whose config is unchanged are left untouched.
    */
-  def reconcile(configs: List[DaemonConfig]): IO[Unit] =
+  /**
+   * 对账：daemons.json 热改（配置被删 / 被改）必须**当场**停掉旧进程，否则幽灵
+   *   进程会一直占着端口（面板的 stop 再也够不着它：id 变了/没了 ⇒ 404）。
+   *
+   * `keep` = 「不在可见配置清单里、但也不许被对账停掉」的 id 白名单。典型成员是
+   *   引擎内置的 `perception-daemon`：它不出现在心跳进程面板（PresenceRoutes 显式
+   *   过滤），若对账只看过滤后的清单，就会把它判成「config removed」当场停掉——
+   *   感知面随即 503（2026-12-15 实测：控制台一打开草稿面就 503）。
+   */
+  def reconcile(configs: List[DaemonConfig], keep: Set[String] = Set.empty): IO[Unit] =
     val cfgById = configs.map(c => c.id -> c).toMap
     entries.get.flatMap { map =>
       map.toList.traverse_ { case (id, entry) =>
-        if !cfgById.contains(id) then dropEntry(id, "config removed")
+        if !cfgById.contains(id) then if keep.contains(id) then IO.unit else dropEntry(id, "config removed")
         else if cfgById(id) != entry.config then dropEntry(id, "config changed")
         else IO.unit
       }

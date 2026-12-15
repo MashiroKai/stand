@@ -2875,6 +2875,13 @@ function mountResultCard(host, payload, rowEl) {
     return;
   }
   if (!ok) { fail(t('search.cardRenderFailed')); return; }
+  // A structural NOT-RENDERED Card call renders nothing (blank, no iframe) —
+  // it was answered on purpose, so the iframe liveness probe below must not
+  // turn it into a "card render failed" notice.
+  if (host.dataset.cardNotRendered === '1') {
+    host.dataset.cardState = 'not-rendered';
+    return;
+  }
   host.dataset.cardState = 'rendered';
   // Late failure detector: a card iframe that got its srcdoc but never reported
   // a height means its own content/assets never rendered (the height protocol

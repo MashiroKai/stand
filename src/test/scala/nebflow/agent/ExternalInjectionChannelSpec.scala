@@ -90,10 +90,12 @@ class ExternalInjectionChannelSpec extends FunSuite:
     // API 注入源由调用方提供（用户域），恒可见。
     assertEquals(AgentActor.visibleExternalEventSource("custom-source", "inject"), Some("custom-source"))
 
-  test("③ 自写行腿不重复算（scheduled-task / todo-surface 由调度器自己落卡，走本门会双泡）"):
+  test("③ 自写行腿不重复算（scheduled-task / todo-surface / event-task 由调度器自己落卡，走本门会双泡）"):
     assertEquals(AgentActor.visibleExternalEventSource("scheduled-task", "trigger"), None)
     assertEquals(AgentActor.visibleExternalEventSource("scheduled-task", "trigger-batch"), None)
     assertEquals(AgentActor.visibleExternalEventSource("todo-surface", "digest"), None)
+    assertEquals(AgentActor.visibleExternalEventSource("event-task", "trigger"), None)
+    assertEquals(AgentActor.visibleExternalEventSource("event-task", "trigger-batch"), None)
 
   // ── 判据 ①②③④：单点投递同时满足落盘 + 广播 + 正文一致 + 刷新仍在 ────────
 

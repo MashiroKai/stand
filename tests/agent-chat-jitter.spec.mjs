@@ -161,17 +161,9 @@ async function runCase(browser, { tag, dark, view, mobile }) {
       const rr = r.getBoundingClientRect();
       return rr.height > 0 && rr.bottom > cr.top + 10 && rr.top < cr.bottom - 10;
     });
-    let expandedClicked = false;
-    for (const r of rows) {
-      const btn = r.querySelector('.bgagent-md-expand-btn');
-      if (btn) {
-        btn.click();
-        expandedClicked = true;
-        window.__expandedRow = r;
-        window.__expandedTextBefore = r.querySelector('.bubble.ai')?.textContent || '';
-        break;
-      }
-    }
+    // 显示集中优化批（2026-12-14）：正文折起/「继续展开」已退役，改前这里先点一次
+    // 展开按钮再测锚点抖动；现在没有按钮，直接测纯滚动锚点稳定性（判定强度不变）。
+    const expandedClicked = false;
     const anchor = rows[Math.min(1, rows.length - 1)] || rows[0] || null;
     window.__anchorEl = anchor;
     const anchorTop0 = anchor ? anchor.getBoundingClientRect().top : null;
@@ -237,7 +229,6 @@ async function runCase(browser, { tag, dark, view, mobile }) {
     window.__j1Sampling = false;
     const chat = document.querySelector('.bgagent-overlay .flow-agent-chat');
     const a = window.__anchorEl;
-    const exp = window.__expandedRow;
     const samples = window.__j1Samples || [];
     const anchorTop0 = samples[0]?.anchorTop;
     const scrollTop0 = samples[0]?.scrollTop;
@@ -256,8 +247,8 @@ async function runCase(browser, { tag, dark, view, mobile }) {
         maxAnchorDelta = Math.max(maxAnchorDelta, Math.abs(sp.anchorTop - anchorTop0));
       }
     }
-    const expTextAfter = exp && exp.isConnected ? (exp.querySelector('.bubble.ai')?.textContent || '') : '';
-    const expandedPreserved = !!(exp && exp.isConnected && expTextAfter.length >= (window.__expandedTextBefore || '').length && expTextAfter.length > 130);
+    // 折起退役后不再有「展开态是否保住」这一项（无按钮 ⇒ 无展开态可丢）。
+    const expandedPreserved = true;
     return {
       sampleCount: samples.length,
       disconnectedCount,
@@ -401,7 +392,7 @@ async function runCase(browser, { tag, dark, view, mobile }) {
   }
   j3MaxDelta = +j3MaxDelta.toFixed(2);
   if (j3MaxDelta > 1.0) {
-    violations.push({ rule: 'J3-vlist-reconcile-jump', j3MaxDelta });
+    violations.push({ rule: 'J3-scroll-anchor-jump', j3MaxDelta });
   }
 
   await s.page.screenshot({ path: join(SHOTS, `${tag}.png`), animations: 'disabled', scale: 'css' });

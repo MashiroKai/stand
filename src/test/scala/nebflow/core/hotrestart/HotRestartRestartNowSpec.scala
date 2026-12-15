@@ -44,11 +44,15 @@ class HotRestartRestartNowSpec extends CatsEffectSuite:
   override def beforeEach(context: munit.BeforeEach): Unit =
     HotRestart.resetForTest.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     os.remove.all(tempRoot / "restart")
+    os.remove.all(tempRoot / "shutdown-marker.json")
+    os.remove.all(tempRoot / "bg-tasks-inflight.json")
 
   override def afterEach(context: munit.AfterEach): Unit =
     HotRestart.resetForTest.unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     LlmInterface.cancelAllInflight().unsafeRunSync()(using cats.effect.unsafe.implicits.global)
     os.remove.all(tempRoot / "restart")
+    os.remove.all(tempRoot / "shutdown-marker.json")
+    os.remove.all(tempRoot / "bg-tasks-inflight.json")
 
   // ── 基建（与 HotRestartSpec 同款）──────────────────────────────────
 
@@ -130,29 +134,45 @@ class HotRestartRestartNowSpec extends CatsEffectSuite:
   private def readIntentPhase: IO[Option[String]] =
     SuccessorGate.readIntent(intentFile).map(_.map(_.phase))
 
-  // ── EN1：F5 硬拦（准入即拒，列名回报）──────────────────────────────
+  // ── EN1：B4 —— F5 硬拦已删：等待型/服务型 bg 在跑时 RestartNow 照常受理并记账 ──
 
-  test("EN1: F5 hard-block at admission — waiting ∪ service named, no intent, claim released, zero frames") {
+  test("EN1 (B4): bg tasks in flight no longer block restart-now — accepted, snapshot written, handover completes") {
     val run: IO[Unit] =
       for
         shutdownD <- Deferred[IO, Unit]
         res <- mkResources(shutdownD)
         (broadcast, frames) <- mkBroadcastCapture
-        hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", broadcast, tinyTiming)
+        (spawnFn, _) <- mkFakeSpawn(aliveAfterGrace = true)
+        hr = new HotRestart(
+          res,
+          res,
+          res.sessionStore,
+          res.gatewayShutdown,
+          8080,
+          "0.0.0.0",
+          broadcast,
+          tinyTiming,
+          spawnFn
+        )
         _ <- BgTaskRegistry.register("job-en1-wait", "sess-en1", "waiting job", "local")
         _ <- BgTaskRegistry.register("job-en1-svc", "sess-en1", "service job", "local", persistent = true)
         result <- hr.requestRestart("cli", RestartMode.RestartNow)
-        _ = assert(result.isLeft, s"F5 must hard-block restart-now: $result")
-        _ = assert(result.left.toOption.get.contains("job-en1-wait"), result.left.toOption.get)
-        _ = assert(result.left.toOption.get.contains("job-en1-svc"), result.left.toOption.get)
-        intentExists <- IO(os.exists(intentFile))
-        _ = assertEquals(intentExists, false, "F5 refuse must not write intent")
-        claimReleased <- HotRestart.inProgressRef.get
-        _ = assertEquals(claimReleased, false, "F5 refuse must release the in-progress claim")
-        draining <- HotRestart.isDraining
-        _ = assertEquals(draining, false, "F5 refuse must not close admission")
+        _ = assertEquals(
+          result,
+          Right(()),
+          s"F5 hard-block removed (B4 ruling ①): bg tasks are accounted, not rejected: $result"
+        )
+        _ <- waitUntil("intent written") { readIntentPhase.map(_.isDefined) }
+        snap <- nebflow.core.RestartNotice.peekBgTasksInFlight(tempRoot, Long.MaxValue)
+        _ = assertEquals(
+          snap.map(_.jobId).toSet,
+          Set("job-en1-wait", "job-en1-svc"),
+          s"bg tasks written to snapshot: $snap"
+        )
+        _ <- SuccessorGate.markPhase(intentFile, "readyToBind")
+        _ <- shutdownD.get.timeout(15.seconds)
         broadcastFrames <- frames.get
-        _ = assertEquals(broadcastFrames, Nil, "admission reject happens before any broadcast")
+        _ = assert(!broadcastFrames.contains("draining"), s"no draining frame in restart-now: $broadcastFrames")
       yield ()
     run.guarantee(
       BgTaskRegistry.unregister("job-en1-wait") *> BgTaskRegistry.unregister("job-en1-svc")

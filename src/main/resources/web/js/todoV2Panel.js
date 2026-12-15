@@ -1,6 +1,7 @@
 // todoV2Panel.js — 自动任务（面向 Spider）独立面板组件
 
 import { todoStore } from './todoStore.js';
+import { t as tr } from './i18n.js';
 import { toggleHTML } from './toggle.js';
 import { setHtmlTree } from './dom.js';
 import { createFab } from './components/createFab.js';
@@ -335,9 +336,12 @@ export function mountAutoTaskPanel(container, { isMobile = false, showHeader = t
         ? '暂停中'
         : (Number.isFinite(t.nextTriggerAt) ? formatTimeShort(t.nextTriggerAt) : '已完成'));
     const lastAt = Number.isFinite(t.lastFiredAt) ? formatTimeShort(t.lastFiredAt) : '';
+    const probeFailure = t.kind === 'conditional' && t.lastError
+      ? tr('task.probeRunFailed', { reason: t.lastError })
+      : '';
     const lastSummary = isFailed
-      ? (t.lastError || t.lastResultSummary || '执行失败')
-      : (t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发'));
+      ? (probeFailure || t.lastError || t.lastResultSummary || '执行失败')
+      : (probeFailure || t.lastResultSummary || (t.lastFiredAt ? '已转发至 Bot 会话' : '尚未触发'));
     const lastLine = lastAt ? `上次（${lastAt}）：${lastSummary}` : `上次：${lastSummary}`;
     return `
       <div class="v2-row ${isFailed ? 'v2-row-failed' : ''}" data-event-id="${esc(t.id)}">

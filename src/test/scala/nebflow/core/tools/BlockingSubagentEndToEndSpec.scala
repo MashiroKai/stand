@@ -63,11 +63,21 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
       req: LlmRequest,
       onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
     ): Stream[IO, StreamChunk] =
-      Stream.eval(IO(captured.put(req.sessionId, req))).drain ++
-        Stream(
-          StreamChunk.TextDelta(script(req.sessionId)),
-          StreamChunk.Done(None, None)
-        )
+      Stream.eval(IO(captured.put(req.sessionId, req))).drain ++ {
+        val reply = script(req.sessionId)
+        if req.tools.exists(_.exists(_.name == "Finish")) then
+          Stream(
+            StreamChunk.ToolCallChunk(
+              nebflow.shared.ToolCall(
+                "tc-finish",
+                "Finish",
+                JsonObject("status" -> "done".asJson, "summary" -> reply.asJson)
+              )
+            ),
+            StreamChunk.Done(None, None)
+          )
+        else Stream(StreamChunk.TextDelta(reply), StreamChunk.Done(None, None))
+      }
 
   private def ctxFor(
     system: nebflow.actor.ActorSystem,
@@ -171,8 +181,8 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
         assertEquals(request.agentId, nebflow.core.entity.BuiltinAgents.SubagentName)
         assertEquals(
           request.tools.toList.flatten.map(_.name).toSet,
-          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash"),
-          "the dispatcher must not broaden the child's fixed six-tool face"
+          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "Finish"),
+          "the dispatcher must not broaden the child's fixed six-tool face (+ Finish for the executor face)"
         )
         assert(!registry.contains(request.sessionId), "the child registry entry must be reaped")
         assert(registry.contains(dispatcherId), "the parent must remain registered")
@@ -225,7 +235,19 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
                   content
                 }
                 .getOrElse("missing Bash result")
-              Stream(StreamChunk.TextDelta(s"Shell reconnaissance: $result"), StreamChunk.Done(None, None))
+              val summary = s"Shell reconnaissance: $result"
+              if req.tools.exists(_.exists(_.name == "Finish")) then
+                Stream(
+                  StreamChunk.ToolCallChunk(
+                    nebflow.shared.ToolCall(
+                      "tc-finish",
+                      "Finish",
+                      JsonObject("status" -> "done".asJson, "summary" -> summary.asJson)
+                    )
+                  ),
+                  StreamChunk.Done(None, None)
+                )
+              else Stream(StreamChunk.TextDelta(summary), StreamChunk.Done(None, None))
           }
     def awaitCleanup(childId: String, res: SharedResources, attempts: Int = 100): IO[Unit] =
       for
@@ -251,7 +273,7 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
         val request = captured.values.head
         assertEquals(
           request.tools.toList.flatten.map(_.name).toSet,
-          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash")
+          Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "Finish")
         )
         val result = request.messages
           .flatMap(_.content.toOption.toList.flatten)
@@ -444,6 +466,72 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
           assertEquals(rec.status, "completed", s"task record must be terminalized: ${rec.taskId}=${rec.status}")
           assert(rec.completedAt.isDefined, s"completedAt must be set on ${rec.taskId}")
         }
+      }
+      .guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
+
+  // ── 阻塞型子会话座位记录（graceful-restart-resume B3/B4 B 项）──────
+  // boot 复活腿把阻塞型 Subagent 喂给既有 delegate 资格闸（闸要求
+  // DelegateRegistry.find(taskId) 在场并据此重建座位）。本 spec 钉：
+  // spawn 即写在飞座位记录（executor/cwd/父会话/项目绑定），正常 reap 即摘除。
+
+  private def waitSeatRecord(
+    timeout: FiniteDuration,
+    every: FiniteDuration = 50.millis
+  )(
+    cond: IO[Option[nebflow.core.delegate.DelegateRegistry.Record]]
+  ): IO[Option[nebflow.core.delegate.DelegateRegistry.Record]] =
+    def go(deadline: Long): IO[Option[nebflow.core.delegate.DelegateRegistry.Record]] =
+      cond.flatMap {
+        case some @ Some(_) => IO.pure(some)
+        case None =>
+          if System.currentTimeMillis() >= deadline then IO.pure(None)
+          else IO.sleep(every) *> go(deadline)
+      }
+    go(System.currentTimeMillis() + timeout.toMillis)
+
+  test("seat record: BlockingSubagent writes the delegate seat record while in flight and removes it at reap"):
+    val system = nebflow.actor.ActorSystem("bse2e-seat")
+    (for
+      gate <- cats.effect.Deferred[IO, Unit]
+      gated = new LlmHandle[IO]:
+        def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new RuntimeException("send not expected"))
+        def sendStream(
+          req: LlmRequest,
+          onAttempt: Option[nebflow.shared.FallbackAttempt => IO[Unit]] = None
+        ): Stream[IO, StreamChunk] =
+          Stream.eval(gate.get).drain ++ Stream(StreamChunk.TextDelta("SEAT-OK"), StreamChunk.Done(None, None))
+      parent <- dummyParent(system)
+      res <- SpecResources.mkResources(system, tempRoot, gated)
+      before <- IO.blocking(nebflow.core.delegate.DelegateRegistry.list().map(_.id).toSet)
+      runFiber <- BlockingSubagent
+        .run(
+          prompt = "survey the repo",
+          description = "seat-record-recon",
+          ctx = ctxFor(system, res, parent),
+          defName = nebflow.core.entity.BuiltinAgents.SubagentName
+        )
+        .start
+      recOpt <- waitSeatRecord(10.seconds)(
+        IO.blocking(
+          nebflow.core.delegate.DelegateRegistry
+            .list()
+            .find(r => r.id.startsWith("subagent-") && !before.contains(r.id))
+        )
+      )
+      _ <- gate.complete(()).attempt.void
+      out <- runFiber.joinWithNever
+      afterOpt <- IO.blocking(
+        recOpt.flatMap(r => nebflow.core.delegate.DelegateRegistry.find(r.id))
+      )
+    yield (out, recOpt, afterOpt))
+      .map { case (out, recOpt, afterOpt) =>
+        assert(out.isRight, s"the gated blocking bridge must COMPLETE after the gate opens: $out")
+        assertEquals(out.getOrElse(""), "SEAT-OK")
+        val rec = recOpt.getOrElse(fail("seat record must exist while the blocking child is in flight"))
+        assertEquals(rec.executor, nebflow.core.executor.ExecutorRegistry.DefaultId)
+        assertEquals(rec.parentSessionId, "e2e-parent")
+        assertEquals(rec.cwd, os.pwd.toString)
+        assert(afterOpt.isEmpty, s"seat record must be removed at reap, still present: $afterOpt")
       }
       .guarantee(system.stopAll.handleErrorWith(_ => IO.unit))
 

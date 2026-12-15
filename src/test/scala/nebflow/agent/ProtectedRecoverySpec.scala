@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import cats.effect.std.Dispatcher
-import cats.effect.{Deferred, IO, Resource}
+import cats.effect.{Deferred, IO, Ref, Resource}
 import cats.syntax.all.*
 import fs2.Stream
 import io.circe.Json
@@ -22,7 +22,8 @@ class ProtectedRecoverySpec extends CatsEffectSuite:
     store: ExecutionCommitStore,
     admission: ExecutionAdmission,
     request: ProtectedRecoveryRequest,
-    modelRequest: Deferred[IO, LlmRequest]
+    modelRequest: Deferred[IO, LlmRequest],
+    modelCalls: Ref[IO, Int]
   )
 
   private def fixture(
@@ -44,13 +45,14 @@ class ProtectedRecoverySpec extends CatsEffectSuite:
       system <- Resource.make(IO(ActorSystem("protected-recovery-spec")))(_.stopAll)
       store <- ExecutionCommitStore.resource((root / "sessions").toNIO)
       observed <- Resource.eval(Deferred[IO, LlmRequest])
+      modelCalls <- Resource.eval(Ref.of[IO, Int](0))
       llm = new LlmHandle[IO]:
         def send(req: LlmRequest): IO[LlmResponse] = IO.raiseError(new IllegalStateException("unexpected send"))
         def sendStream(
           req: LlmRequest,
           onAttempt: Option[FallbackAttempt => IO[Unit]] = None
         ): Stream[IO, StreamChunk] =
-          Stream.eval(observed.complete(req).void).drain ++
+          Stream.eval(modelCalls.update(_ + 1) *> observed.complete(req).void).drain ++
             (if finish then Stream(StreamChunk.TextDelta("recovered result"), StreamChunk.Done(None, None))
              else Stream.eval(IO.never[StreamChunk]))
       definition = nebflow.core.entity.BuiltinAgents
@@ -211,7 +213,7 @@ class ProtectedRecoverySpec extends CatsEffectSuite:
             ProtectedRecoveryResult(admission.sessionId, "run", "attempt", "incarnation", chain.ref, duplicate = false)
           )
       )
-    yield Fixture(resources, store, admission, request, observed)
+    yield Fixture(resources, store, admission, request, observed, modelCalls)
 
   test("a retained initial attempt can resume after durable suspension and runner quiescence") {
     fixture().use { f =>
@@ -310,6 +312,52 @@ class ProtectedRecoverySpec extends CatsEffectSuite:
         assertEquals(conflict, Left("idempotency-conflict"))
         assertEquals(entries.count(_.identity == "recovery-child#run"), 1)
         assert(entries.exists(_.event.payload.contains("recovered result")))
+    }
+  }
+
+  test(
+    "protected execution plain-text ending reaches the terminal on the first model round with zero reminder requests"
+  ) {
+    fixture(finish = true).use { f =>
+      def awaitTerminal: IO[ExecutionChainState] =
+        f.store.observeChain(f.admission.sessionId, f.admission.executionId).flatMap {
+          case ExecutionChainObservation.Verified(chain) if chain.phase == "terminal" => IO.pure(chain)
+          case _ => IO.sleep(20.millis) *> awaitTerminal
+        }
+      for
+        result <- f.resources.resumeProtectedExecution(f.request)
+        _ = assert(result.isRight, result.toString)
+        terminal <- awaitTerminal.timeoutTo(
+          15.seconds,
+          f.store
+            .observeChain(f.admission.sessionId, f.admission.executionId)
+            .flatMap(chain => IO.raiseError(new IllegalStateException(s"terminal not reached: $chain")))
+        )
+        calls <- f.modelCalls.get
+        _ <- f.resources.subAgentTaskStore
+          .findByTaskId(f.admission.sessionId)
+          .flatMap { row =>
+            def awaitRow(current: Option[SubAgentTask]): IO[Unit] =
+              if current.flatMap(_.executionStatus).contains("finished") then IO.unit
+              else
+                IO.sleep(20.millis) *> f.resources.subAgentTaskStore
+                  .findByTaskId(f.admission.sessionId)
+                  .flatMap(awaitRow)
+            awaitRow(row)
+          }
+          .timeoutTo(
+            15.seconds,
+            f.resources.subAgentTaskStore
+              .findByTaskId(f.admission.sessionId)
+              .flatMap(row => IO.raiseError(new IllegalStateException(s"task row did not finish: $row")))
+          )
+      yield
+        assertEquals(terminal.phase, "terminal")
+        assertEquals(
+          calls,
+          1,
+          "protected execution has no reminder path — the plain-text ending must not request another model round"
+        )
     }
   }
 

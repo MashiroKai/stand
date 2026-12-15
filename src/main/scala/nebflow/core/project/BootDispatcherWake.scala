@@ -290,7 +290,19 @@ object BootDispatcherWake:
    * 优雅停机标记（`GracefulInterruptHook` 起步时 fail-soft 写；下次 boot 读之区分
    * 「优雅停机」与「断电/kill-9/崩溃」——取证开放项①「信号来源无留痕」的闭环面）。
    */
-  final case class ShutdownMarker(v: Int, kind: String, at: Long, bootId: String, cause: String)
+  final case class ShutdownMarker(
+    v: Int,
+    kind: String,
+    at: Long,
+    bootId: String,
+    cause: String,
+    /**
+     * graceful-restart-resume B4 缺口③：上一实例 park 窗口结束时的名单（跨进程载体 =
+     * 既有停机标记文件，不新增盘上文件）。旧标记缺键 ⇒ withDefaults 解码为 Nil。
+     */
+    parked: List[String] = Nil,
+    unparked: List[String] = Nil
+  )
 
   object ShutdownMarker:
     given Configuration = Configuration.default.withDefaults

@@ -123,6 +123,21 @@ object Defaults:
   val NoSleepPollRule: String = PromptCatalog.Shared.NoSleepPollRule
 
   /**
+   * 执行面终态契约（retire-report-block PR A）：`Finish` 工具的唯一文本面。三条消费点
+   * （delegate brief [[nebflow.core.tools.DelegateTool.BriefReportLine]] 邻位、节点
+   * `NodeEngineContract.protocolFootnoteFor`、`BlockingSubagent` 首条消息包装）逐字
+   * 引用本常量；root / temp 面不引用（它们的回合靠纯文本收尾，没有工具终态）。
+   */
+  val FinishRule: String = PromptCatalog.Shared.FinishRule
+
+  /**
+   * 执行面等待纪律（design §4）：后台活在飞 ⇒ 回合内 bgwait，**不准**结束回合。
+   * 与 [[NoSleepPollRule]]（root / temp 的「结束回合等唤醒」）分面：执行面的唤醒
+   * 由监督者/邮箱驱动，结束回合不是合法等待姿势。
+   */
+  val ExecutorWaitingRule: String = PromptCatalog.Shared.ExecutorWaitingRule
+
+  /**
    * 插件能力查询行（stand-plugins 批，作者令 2026-10-23：像记忆检索一样把插件
    * 目录做成只读 CLI，在各级提示词里告知用法——「除了自动分配，还能主动获取」）。
    *
@@ -163,7 +178,7 @@ object Defaults:
    * 构造点）、以及后台三面（delegate brief `DelegateTool.assembleBrief`、节点
    * `NodeEngineContract.protocolFootnoteFor`、subagent/workflow 步首条消息
    * `BlockingSubagent.promptWithRule`/`promptWithWorkerRule`——等级泄露修复批曾整体
-   * 回收，作者 2026-12-14 回滚令恢复；后台产出按块语义由 `ChildReport.body` 收敛）。
+   * 回收，作者 2026-12-14 回滚令恢复）。
    * 风格面：块内写法类微信（短句、结论先行、零客套）；有用户画像
    * （`~/.stand/User.md` 交流方式段，经 ContextRefresher 注入）按画像调整，
    * 无画像默认中文简洁直白。

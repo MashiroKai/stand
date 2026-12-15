@@ -4352,6 +4352,64 @@ body.mobile-layer #notification-banner .notif-item {
   color: var(--color-text);
 }
 
+/* Saved-source bottom bar on a rendered card (card-tool-revise-in-place batch,
+   2026-12-15): same hairline strip + hint typography as .html-card-wide-hint
+   above — the card's existing bottom-bar family, no new toolbar system. */
+.html-card-footer {
+  border-top: 1px solid var(--color-border);
+  font-size: var(--ds-fs-hint);
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+.html-card-footer-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  width: 100%;
+  padding: var(--ds-space-1) var(--ds-space-inline-x);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.html-card-footer-label {
+  flex: none;
+  color: var(--color-text);
+}
+.html-card-footer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.html-card-footer-path {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  padding: 0 var(--ds-space-inline-x) var(--ds-space-1);
+  word-break: break-all;
+}
+.html-card-footer-path[hidden] {
+  display: none;
+}
+.html-card-footer-path code {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text);
+}
+.html-card-footer-copy {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
 /* Same notice, hosted by the Canvas HTML viewer (toolfail batch 2026-09-11):
    the pane is a column flex container, so the notice is the first child and the
    frame takes the remaining height. A long list scrolls inside the strip
@@ -5563,6 +5621,14 @@ body.mobile-layer #notification-banner .notif-item {
 .nf-static .nf-wl-think,
 .nf-static .nf-wl-label,
 .nf-static .nf-wl-detail { -webkit-mask-image: none !important; mask-image: none !important; }
+
+/* 静态窗里**唯一**放行的动画（delegate 窗口显示批 2026-12-14 23:00，作者令
+   「上滑加载消息的时候 不要做第二套设计，和主会话的spinner保持一致」）：
+   `.history-loader` 是主会话与 delegate 弹窗**同一个件**（js/main/historyIndicators.js
+   的 showHistoryLoaderIn），上一条 `*.nf-static *` 会把它的转圈一并归零 —— 轮子不动
+   就变成另一个件了（等待补页时读起来像卡住）。故只对这一枚放行 `animation`；
+   `transition` 仍归零，静态窗的别的动效一律不动。 */
+.nf-static .history-loader .history-spinner { animation: spin 0.8s linear infinite !important; }
 
 /* ---------- message entrance animations (stream-ux redesign 2026-10-03) ----------
    EVERY message is "one message, one animation": the whole bubble pops in once
@@ -7332,4 +7398,119 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
     animation: none;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 40%, transparent);
   }
+}
+
+/* ══ Finish 卡（retire-report-block PR A，design §6）══════════════════════════
+   执行面（delegate / Subagent / 流程节点）的 `Finish` 调用渲染面。卡体挂在既有
+   工具卡的 `.content` 下（行/图标/标签仍是 `.tool-card ds-tool-card` 家族，零新行
+   类），这里只管卡内四段：状态 pill、summary、artifact 文件片、verification 与
+   issues 折叠。颜色全走 --ds-* 槽（design-system.css 唯一家），深色模式随
+   [data-theme="dark"] 的槽值自动成立，无第二套色值。*/
+.nf-finish-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-radius-input);
+  background: var(--ds-surface-raised, var(--ds-surface));
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.nf-finish-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.nf-finish-card__pill {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ds-text-sub);
+  background: var(--ds-box);
+  border: 1px solid var(--ds-line);
+}
+.nf-finish-card__pill--done {
+  color: var(--color-success, var(--ds-text));
+  border-color: color-mix(in srgb, var(--color-success, var(--ds-line)) 45%, transparent);
+}
+.nf-finish-card__pill--waiting {
+  color: var(--color-warning, var(--ds-text));
+  border-color: color-mix(in srgb, var(--color-warning, var(--ds-line)) 45%, transparent);
+}
+.nf-finish-card__title {
+  font-size: 12px;
+  color: var(--ds-text-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-finish-card__summary {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ds-text);
+}
+.nf-finish-card__summary > :first-child { margin-top: 0; }
+.nf-finish-card__summary > :last-child { margin-bottom: 0; }
+.nf-finish-card__artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.nf-finish-card__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ds-text);
+  background: var(--ds-box);
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-radius-input);
+  cursor: pointer;
+}
+.nf-finish-card__chip:hover { border-color: var(--ds-accent, var(--ds-line)); }
+.nf-finish-card__chip-kind {
+  flex: none;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-sub);
+}
+.nf-finish-card__chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nf-finish-card__details {
+  font-size: 12px;
+  color: var(--ds-text-sub);
+}
+.nf-finish-card__details > summary { cursor: pointer; }
+.nf-finish-card__detail-key {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ds-text-sub);
+}
+.nf-finish-card__issues ul { margin: 2px 0 0; padding-left: 18px; }
+.nf-finish-card--pending {
+  margin-top: 6px;
+  border-style: dashed;
+  background: transparent;
+}
+/* 移动端单列（design §6）。 */
+@media (max-width: 720px) {
+  .nf-finish-card { padding: 8px 10px; }
+  .nf-finish-card__artifacts { flex-direction: column; align-items: stretch; }
+  .nf-finish-card__chip { justify-content: flex-start; }
 }

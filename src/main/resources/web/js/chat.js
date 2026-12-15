@@ -29,6 +29,7 @@ import { renderWithRegistry } from './cardRegistry.js';
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
 import { scheduleCardRowForTool } from './scheduleCard.js';
 import { delegateCardRowForTool } from './delegateCard.js';
+import { isFinishToolLabel, normalizeFinishPayload, renderFinishCard, finishPendingHtml } from './finishCard.js';
 import { stampBgWaitRow, collapseConsecutiveBgWaits } from './bgWaitCollapse.js';
 import { t } from './i18n.js';
 // mobile-download 批（2026-11-18 作者令）：「下载落点」单点——AskUser 附件下载腿
@@ -48,7 +49,8 @@ import { composerStrip, removeQuoteAttachment, isMessageQuoteRef } from './input
 // quote-message 一期（spec §7）：主聊天区右键引用 —— 菜单/引用条/引用块/跳转收口在
 // msgQuote.js 单模块（chat.js 只挂点，不复制逻辑）。
 import { attachQuoteMenu, renderQuoteBlock, quoteFromRef, nextChatMsgId, syncQuoteJumpStates, scheduleQuoteButtonMount, revealQuoteTarget } from './msgQuote.js';
-import { createMessageSelect, registerPrimaryMessageSelect } from './messageSelect.js';
+import { createMessageSelect, registerPrimaryMessageSelect, registerPrimaryMessageSelectFactory } from './messageSelect.js';
+import { watchComposerFootprint } from './mobile/bottomChrome.js';
 // 图标眼单源（设计语言批 2026-10-21）：AskUser 密钥题的「显示」眼与设置页
 // provider 密码域（sidebar.js）同一份 SVG——providersUi.js 单向提供，无环。
 import { eyeSvg, eyeOffSvg } from './sidebar/providersUi.js';
@@ -174,17 +176,27 @@ function ensureChatSelect() {
   if (chatSelect) return chatSelect;
   const inputArea = document.getElementById('input-area');
   const host = (inputArea && inputArea.parentElement) || document.getElementById('main') || document.body;
+  // 手机层：主会话 `#input-area` 是 bottom:0 绝对定位（含 dock 座位内距）⇒
+  // 多选动作条在 mobileLayer.css 里按本变量绝对定位到输入条之上（不再被 dock
+  // 盖住/拦截点击）。桌面层写了也只是 body 上一个自定义属性，无消费方。
+  if (inputArea) {
+    try { watchComposerFootprint(inputArea, '--mobile-main-composer-measured'); } catch { /* noop */ }
+  }
   chatSelect = createMessageSelect({
     getFlow: () => document.getElementById('chat'),
     rowSelector: '#chat > .row',
     barHost: host,
     barAnchor: inputArea,
     getSource: chatForwardSourceOfRow,
-    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources })); },
+    onForward: (sources) => { void import('./forwardPicker.js').then(({ openForwardPicker }) => openForwardPicker({ sources, onSent: () => ensureChatSelect().exit() })); },
   });
   registerPrimaryMessageSelect(chatSelect);
   return chatSelect;
 }
+// 历史-only 会话（全量经 persistence 重放，不经过 appendChatRow）里点「多选转发」
+// 也要有实例可进（2026-12-15 复现：懒注册缺席 ⇒ 菜单点击无反应）。工厂在首次
+// 点击时按需实例化（DOM 必已就绪，实例只建一次）。
+registerPrimaryMessageSelectFactory(ensureChatSelect);
 
 /** THE single row-append path for this module. #491 (author 2026-10-05
  *  「Pop的文件和媒体，要按时间顺序显示，不要总是在文字的最下方」): appends are
@@ -1557,7 +1569,23 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
   card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
     '<div class="content"><div class="label">' + labelHtml + '</div></div>';
-  const { hasBody } = mountToolCardBody(card, { detailHtml, promptText, content, label, labelTail: labelParts[1] || '' });
+  // ═══ Finish 卡（retire-report-block PR A，design §6）══════════════════════
+  // 执行面的 `Finish` 调用不画通用工具卡：参数就是交付本体，卡面 = 状态 pill +
+  // summary（走同一套 markdown 管线）+ artifacts 文件片 + verification/issues 折叠。
+  // 载荷来源 = 那条 tool_use 的**参数**（转录里的 tool_result 只有 "accepted"）。
+  const finishPayload = isFinishToolLabel(_toolName) ? normalizeFinishPayload(inputJson) : null;
+  let hasBody = false;
+  if (finishPayload) {
+    const host = renderFinishCard(finishPayload, {
+      renderMarkdown: (md) => renderMarkdownWithMath(md, false, { cache: false }),
+    });
+    if (host) {
+      card.querySelector('.content').appendChild(host);
+      card.classList.add('nf-finish-tool-card');
+    }
+  } else {
+    ({ hasBody } = mountToolCardBody(card, { detailHtml, promptText, content, label, labelTail: labelParts[1] || '' }));
+  }
   smartScroll();
 
   if (hasBody) attachToolClick(card);
@@ -1686,6 +1714,12 @@ export function renderToolPending(label, sessionId) {
     + (labelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(labelParts[1]) + '</span>' : '');
   card.innerHTML = '<span class="icon"><span class="spinner"></span></span>' +
     '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  if (isFinishToolLabel(label)) {
+    // Finish 在飞：参数还在到达 —— 「submitting result…」占位（design §6），
+    // 解析成功后由完成面换成整卡。
+    card.classList.add('nf-finish-tool-card');
+    card.querySelector('.content').insertAdjacentHTML('beforeend', finishPendingHtml());
+  }
   row.appendChild(card);
   appendChatRow(chat, row);
   smartScroll();

@@ -44,7 +44,8 @@ class RestartRecoverySpec extends CatsEffectSuite:
     Behaviors.receiveMessage[AgentCommand](_ => IO.pure(ignoreBehavior))
 
   /** 首请求永久挂起，后续请求正常回复——模拟卡死 turn。 */
-  private class StuckThenOkLlm(counter: cats.effect.Ref[IO, Int]) extends LlmHandle[IO]:
+  private class StuckThenOkLlm(counter: cats.effect.Ref[IO, Int], thinkingOnlyAfterStuck: Boolean = false)
+      extends LlmHandle[IO]:
 
     def send(req: LlmRequest): IO[LlmResponse] =
       IO.raiseError(new RuntimeException("send not expected in this test"))
@@ -55,6 +56,9 @@ class RestartRecoverySpec extends CatsEffectSuite:
     ): Stream[IO, StreamChunk] =
       Stream.eval(counter.update(_ + 1)) >> Stream.eval(counter.get).flatMap { n =>
         if n <= stuckCount then Stream.never[IO]
+        else if thinkingOnlyAfterStuck then
+          // 空烧轮（thinking-only）：走续跑路径收口并 drain 排队的 immediate 输入。
+          Stream(StreamChunk.ThinkingDelta(s"thinking #$n"), StreamChunk.Done(None, None))
         else Stream(StreamChunk.TextDelta(s"reply #$n"), StreamChunk.Done(None, None))
       }
     def stuckCount: Int = 1
@@ -167,7 +171,7 @@ class RestartRecoverySpec extends CatsEffectSuite:
 
     val program = for
       counter <- IO.ref(0)
-      llm = new StuckThenOkLlm(counter)
+      llm = new StuckThenOkLlm(counter, thinkingOnlyAfterStuck = true)
       resources <- mkResources(system, tmp, llm)
       parentRef <- system.spawn(
         ignoreBehavior,
