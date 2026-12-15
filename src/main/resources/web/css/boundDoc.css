@@ -1,6 +1,6 @@
 /* boundDoc.css — bound temp session header chip + inline diff edit review */
 
-#header .bound-doc-chip {
+.bound-doc-chip {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -15,8 +15,8 @@
   line-height: 1.4;
   max-width: min(46vw, 380px);
 }
-#header .bound-doc-chip[hidden] { display: none; }
-#header .bound-doc-chip-main {
+.bound-doc-chip[hidden] { display: none; }
+.bound-doc-chip-main {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
@@ -28,21 +28,21 @@
   cursor: pointer;
   padding: 2px 0;
 }
-#header .bound-doc-chip-name {
+.bound-doc-chip-name {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 180px;
 }
-#header .bound-doc-chip-range {
+.bound-doc-chip-range {
   color: var(--ds-text-sub, rgba(127, 127, 127, 0.9));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 200px;
 }
-#header .bound-doc-chip-more {
+.bound-doc-chip-more {
   border: 0;
   background: transparent;
   color: inherit;
@@ -51,8 +51,8 @@
   padding: 0 4px;
   border-radius: 999px;
 }
-#header .bound-doc-chip-more:hover { background: var(--ds-hover, rgba(127, 127, 127, 0.16)); }
-#header .bound-doc-history {
+.bound-doc-chip-more:hover { background: var(--ds-hover, rgba(127, 127, 127, 0.16)); }
+.bound-doc-history {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
@@ -70,8 +70,8 @@
   flex-direction: column;
   gap: 4px;
 }
-#header .bound-doc-history[hidden] { display: none; }
-#header .bound-doc-history-row {
+.bound-doc-history[hidden] { display: none; }
+.bound-doc-history-row {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -85,10 +85,10 @@
   text-align: left;
   font: inherit;
 }
-#header .bound-doc-history-row:hover { background: var(--ds-hover, rgba(127, 127, 127, 0.14)); }
-#header .bound-doc-history-title { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#header .bound-doc-history-meta { font-size: 11px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
-#header .bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
+.bound-doc-history-row:hover { background: var(--ds-hover, rgba(127, 127, 127, 0.14)); }
+.bound-doc-history-title { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bound-doc-history-meta { font-size: 11px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
+.bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
 
 /* Inline diff edit review (document tab) */
 .nf-de-review {
@@ -157,4 +157,51 @@
 body.dark .nf-de-line-del, [data-theme="dark"] .nf-de-line-del { color: #fca5a5; }
 body.dark .nf-de-line-add, [data-theme="dark"] .nf-de-line-add { color: #86efac; }
 
-body.mobile-layer #header .bound-doc-chip { max-width: calc(100vw - 180px); }
+body.mobile-layer .bound-doc-chip { max-width: calc(100vw - 140px); margin-left: 0; margin-top: 4px; }
+/* .mh-idhead sets pointer-events:none so only interactive children receive taps
+   (pointer-events inherits); the doc chip is an interactive child like the name. */
+.g2-chat-head .bound-doc-chip { display: inline-flex; pointer-events: auto; }
+body.mobile-layer .bound-doc-history { max-width: calc(100vw - 32px); }
+
+/* Floating per-document history popover (Ask entry secondary action) */
+.bound-doc-history-pop {
+  position: fixed;
+  z-index: 320;
+  min-width: 260px;
+  max-width: 420px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-line, rgba(127, 127, 127, 0.28));
+  background: var(--ds-surface, #fff);
+  color: var(--ds-text, inherit);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bound-doc-history-pop[hidden] { display: none; }
+.bound-doc-history-pop .bound-doc-history-head {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--ds-text-sub, rgba(127, 127, 127, 0.9));
+}
+.bound-doc-history-pop .bound-doc-history-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.bound-doc-history-pop .bound-doc-history-row:hover { background: var(--ds-hover, rgba(127, 127, 127, 0.14)); }
+.bound-doc-history-pop .bound-doc-history-title { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bound-doc-history-pop .bound-doc-history-meta { font-size: 11px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
+.bound-doc-history-pop .bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }

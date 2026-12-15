@@ -234,6 +234,9 @@ function consumePending(msg) {
 function consumeState(msg) {
   const sid = sidOf(msg);
   if (!sid) return;
+  // Ignore a state reply whose review belongs to another session (e.g. a pending
+  // placeholder id while the real session is being created).
+  if (msg.review && msg.review.sessionId && msg.review.sessionId !== sid) return;
   const review = msg.review ? normalizeReview({ ...msg.review, sessionId: sid }) : null;
   if (review && review.blocks && review.blocks.length) upsertReview(review);
   else if (reviews.has(sid)) removeReview(sid);
@@ -255,6 +258,9 @@ function consumeResolved(msg) {
   const path = msg.path || reviewPaths.get(sid) || reviews.get(sid)?.path || '';
   if (msg.review) {
     upsertReview(normalizeReview({ ...msg.review, sessionId: sid }));
+    // Partially accepted blocks were already written to disk — refresh the
+    // document view so the user sees the updated text next to remaining blocks.
+    if (msg.action === 'accept') void refreshDoc(path);
   } else {
     const prev = reviews.get(sid);
     removeReview(sid);
