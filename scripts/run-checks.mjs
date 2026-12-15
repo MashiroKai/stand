@@ -58,6 +58,10 @@ export const CHECKS = [
   // 索引。判据依赖真实排版读数 ⇒ frontend 闸，不随 static 跑。
   { name: 'bgagent-popup-capsule-menus', profiles: ['frontend'], timeoutMs: 480_000,
     argv: [process.execPath, 'tests/bgagent-popup-capsule-menus.spec.mjs'] },
+  // #4891：主会话消息流 delegate 卡片横幅实时 token/diff/耗时；真实布局与 WS 帧
+  // 行为在桌面/手机、亮暗色和失焦暂停状态都验证，纳入 frontend 全量门禁。
+  { name: 'delegate-banner-live-stats', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: ['npm', 'exec', '--no', '--', 'playwright', 'test', 'tests/delegate-banner-live-stats.spec.mjs', '--workers=1'] },
   nodeCheck('floating-clearance', 'check-floating-clearance'),
   nodeCheck('floating-discovery', 'check-floating-discovery'),
   nodeCheck('mobile-floating-inventory', 'check-mobile-floating-inventory'),
