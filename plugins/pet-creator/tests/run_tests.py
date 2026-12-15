@@ -233,6 +233,82 @@ def t8_spec_bad_statemap(work):
     check("说明原因", "不是 spec 里声明过的动作名" in err, err[:200])
 
 
+@case
+def t9_state_per_state_default(work):
+    """逐态对照：spec 不写 stateMap 时，默认给「已声明的同名状态」1:1 映射（缺态不出现）。"""
+    print("\n[T9] 逐态对照：没写 stateMap → 默认按同名动作 1:1 映射")
+    spec = good_spec()
+    spec["actions"] = [
+        action("idle", "good_idle.png", 8, 400, False),
+        action("listening", "good_walk.png", 8, 200, False),
+        action("processing", "good_jump.png", 8, 220, False),
+    ]
+    spec.pop("stateMap")
+    rc, out, err, outdir = run(work, "per_state_default", spec)
+    print("  rc=%d" % rc)
+    check("退出 0", rc == 0, err[:300])
+    pet = json.load(open(os.path.join(outdir, "pet.json"), encoding="utf-8"))
+    check("stateMap 只含已声明状态",
+          pet["stateMap"] == {"idle": "idle", "listening": "listening", "processing": "processing"},
+          str(pet["stateMap"]))
+    check("没有把没画的状态写进去（offline 不在）", "offline" not in pet["stateMap"], str(pet["stateMap"]))
+
+    # 旧口径（idle/walk/jump/sleep）没写 stateMap 时仍按 LEGACY_STATE_MAP 兜底
+    spec2 = good_spec()
+    spec2.pop("stateMap")
+    rc2, _o, err2, outdir2 = run(work, "legacy_default", spec2)
+    pet2 = json.load(open(os.path.join(outdir2, "pet.json"), encoding="utf-8")) if rc2 == 0 else {}
+    check("旧动作集仍可用（legacy 回落）",
+          rc2 == 0 and pet2.get("stateMap", {}).get("processing") == "walk", err2[:200] or str(pet2.get("stateMap")))
+
+
+@case
+def t10_noisy_offchroma_bg(work):
+    """真实生图口径：底色不满溢（(0,195,0)）+ 抖动噪点 → 仍可抠，且不留半透雾。"""
+    print("\n[T10] 真实生图口径：底色 #00C300 + ±12 噪点 → 过闸且抠干净")
+    try:
+        from PIL import Image
+    except Exception as e:  # noqa: BLE001
+        check("Pillow 可用", False, str(e))
+        return
+    src = Image.open(os.path.join(FIXTURES, "good_idle.png")).convert("RGB")
+    w, h = src.size
+    px = src.load()
+    out_img = Image.new("RGB", (w, h))
+    opx = out_img.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            if max(abs(r - 255), abs(g), abs(b - 255)) <= 40:   # 原底 → 不满溢的绿 + 噪声
+                n = ((x * 13 + y * 7) % 25) - 12
+                opx[x, y] = (max(0, min(255, n)), max(0, min(255, 195 + n)), 0)
+            else:
+                opx[x, y] = (r, g, b)
+    d = os.path.join(work, "noisy_green")
+    os.makedirs(d, exist_ok=True)
+    img_path = os.path.join(d, "noisy_green_idle.png")
+    out_img.save(img_path)
+    spec = good_spec()
+    a = action("idle", "good_idle.png", 8, 400)
+    a["source"]["path"] = img_path
+    spec["actions"] = [a]
+    spec["stateMap"] = {"idle": "idle"}
+    rc, out, err, outdir = run(work, "noisy_green_run", spec)
+    print("  rc=%d %s" % (rc, (out.strip() or err.strip())[:200]))
+    check("退出 0", rc == 0, err[:300])
+    if rc != 0:
+        return
+    man = json.load(open(os.path.join(outdir, "manifest.json"), encoding="utf-8"))
+    a0 = man["actions"][0]
+    c0 = a0["cells"][0]
+    check("识别为绿底", a0["source"]["bgChroma"] == "green", str(a0["source"].get("bgChroma")))
+    check("记录了 spill 强度（≥120）", a0["source"].get("bgSpill", 0) >= 120, str(a0["source"].get("bgSpill")))
+    check("spill 分母按实测底色归一（不是死 255）", c0.get("spillRefRaw", 0) < 240, str(c0.get("spillRefRaw")))
+    check("格边 alpha 为 0（没留半透底雾）", c0["edgeAlphaMax"] == 0, str(c0["edgeAlphaMax"]))
+    check("半透明占比低（<8%）", c0["semiRatio"] < 0.08, str(c0["semiRatio"]))
+    check("裁剪到了主体框（不是整格）", c0["trim"] != c0["box"], "%s vs %s" % (c0["trim"], c0["box"]))
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     # 缺省工作目录放**系统临时目录**并在收尾删掉：跑测试不许在仓库里留任何未跟踪目录

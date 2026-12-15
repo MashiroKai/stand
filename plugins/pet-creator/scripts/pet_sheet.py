@@ -48,7 +48,9 @@ PET_JSON_VERSION = 1
 EDGE_BAND_FRAC = 0.02       # 边缘带厚度（占短边比例）
 CORNER_MAX_TOL = 24         # 四角底色与主色的最大通道偏差上限
 EDGE_P95_TOL = 18           # 边缘带底色偏差 p95 上限
-CHROMA_TOL = 60             # 主色与纯品红/纯绿的最大通道距离上限
+CHROMA_MIN_SPILL = 120      # 实测底色的「可抠色键强度」下限（纯色 255；真生图模型常 150–200）
+ALPHA_FLOOR = 0.12          # 噪声地板下限：算出来的 alpha 低于它按 0 处理（底色的抖动不留半透雾）
+ALPHA_NOISE = 26            # 底色抖动的幅度（spill 级）：地板同时取 ALPHA_NOISE/spillRef
 GRID_BG_TOL = 18            # 判「这列/这行是不是分隔带」时的底色容差
 GUTTER_FRAC = 0.985         # 一行/列 ≥98.5% 是底色 ⇒ 视作分隔带
 SPECK_FRAC = 0.01           # 窄于 1% 的内容碎片当噪声忽略（读数入 manifest）
@@ -147,16 +149,23 @@ def _now_iso():
 # ── spec ─────────────────────────────────────────────────────────────────────
 
 
+# 逐态对照：一个状态一个同名动作（九态 = 九动作）。spec 没写 stateMap 时的默认值。
 DEFAULT_STATE_MAP = {
     "idle": "idle",
-    "listening": "idle",
-    "processing": "walk",
-    "nebula-busy": "jump",
-    "bg-agents": "walk",
-    "frozen": "sleep",
-    "frozen-error": "sleep",
-    "mic-error": "sleep",
-    "offline": "sit",
+    "listening": "listening",
+    "processing": "processing",
+    "nebula-busy": "nebula-busy",
+    "bg-agents": "bg-agents",
+    "frozen": "frozen",
+    "frozen-error": "frozen-error",
+    "mic-error": "mic-error",
+    "offline": "offline",
+}
+# 旧口径（九个状态共用 idle/walk/jump/sleep/sit）的回落表：同名动作没声明时兜底，
+# 让旧 job.json 仍能跑（但看不出状态差异）。
+LEGACY_STATE_MAP = {
+    "listening": "idle", "processing": "walk", "nebula-busy": "jump", "bg-agents": "walk",
+    "frozen": "sleep", "frozen-error": "sleep", "mic-error": "sleep", "offline": "sit",
 }
 STATE_KEYS = list(DEFAULT_STATE_MAP.keys())
 
@@ -229,7 +238,12 @@ def load_spec(path):
 
     state_map = raw.get("stateMap")
     if state_map is None:
-        state_map = {k: v for k, v in DEFAULT_STATE_MAP.items() if v in seen}
+        state_map = {}
+        for k in STATE_KEYS:
+            if k in seen:
+                state_map[k] = k
+            elif LEGACY_STATE_MAP.get(k) in seen:
+                state_map[k] = LEGACY_STATE_MAP[k]
     if not isinstance(state_map, dict):
         raise Usage("stateMap 必须是对象")
     clean_map = {}
@@ -267,15 +281,21 @@ def estimate_bg(rgb):
 
 
 def purity_readings(rgb, bg):
-    """四角最大偏差 + 边缘带颜色偏差 p95（蓝本「白底不是纯白」那条硬伤的量化判据）。"""
+    """四角偏差 p98 +  máxima + 边缘带颜色偏差 p95（蓝本「白底不是纯白」那条硬伤的量化判据）。
+
+    四角判据用 **p98** 而不是 max：真实生图模型给出的「纯色底」带 ±20~30 级抖动噪点，
+    max 会被单点噪声打挂；渐变/阴影会让一半以上的角像素偏，p98 照样拒。
+    """
     w, h = rgb.size
     band = max(2, _round_half(min(w, h) * EDGE_BAND_FRAC))
-    corner_max = 0
+    corner_devs = []
     for box in [(0, 0, band, band), (w - band, 0, w, band), (0, h - band, band, h), (w - band, h - band, w, h)]:
         for p in _px(rgb.crop(box)):
-            d = _cheb(p, bg)
-            if d > corner_max:
-                corner_max = d
+            corner_devs.append(_cheb(p, bg))
+    corner_devs.sort()
+    n = len(corner_devs)
+    corner_max = corner_devs[-1] if n else 0
+    corner_p98 = corner_devs[min(n - 1, int(n * 0.98))] if n else 0
     strips = [rgb.crop((0, 0, w, band)), rgb.crop((0, h - band, w, h)),
               rgb.crop((0, 0, band, h)), rgb.crop((w - band, 0, w, h))]
     devs = []
@@ -286,12 +306,23 @@ def purity_readings(rgb, bg):
             devs.append(_cheb(p, bg))
     devs.sort()
     p95 = devs[min(len(devs) - 1, int(len(devs) * 0.95))] if devs else 0
-    return {"bg": "#%02X%02X%02X" % bg, "cornerMax": corner_max, "edgeP95": p95, "edgeSamples": len(devs)}
+    return {"bg": "#%02X%02X%02X" % bg, "cornerP98": corner_p98, "cornerMax": corner_max,
+            "edgeP95": p95, "edgeSamples": len(devs)}
 
 
 def classify_bg(bg):
+    """→ (最近的原色键, 与它的距离, 这张底的 spill 强度)。
+
+    判据是 **spill 强度**（抠底真正用的那个量），不是与 #FF00FF 的十六进制距离：
+    真生图模型的「纯色底」常是 #12C100 / #00C300 这类不满溢的色，距离纯色 60–70 级，
+    但 spill 强度 150–200，照样是合格的可抠色键。
+    """
     kind = min(CHROMA, key=lambda k: _cheb(bg, CHROMA[k]))
-    return kind, _cheb(bg, CHROMA[kind])
+    if kind == "magenta":
+        spill = min(bg[0], bg[2]) - bg[1]
+    else:
+        spill = bg[1] - max(bg[0], bg[2])
+    return kind, _cheb(bg, CHROMA[kind]), spill
 
 
 def bg_mask(rgb, bg, tol=GRID_BG_TOL):
@@ -338,9 +369,17 @@ def cell_bounds(spans, total):
 
 
 def key_cell(cell_rgb, bg, chroma_kind):
-    """返回 (RGBA 图, 读数)。浅色毛/半透明边缘靠反预乘保住，暗底不留彩边。"""
+    """返回 (RGBA 图, 读数)。浅色毛/半透明边缘靠反预乘保住，暗底不留彩边。
+
+    spill 分母取**这张图实测底色**的 spill（纯品红/纯绿时正好 255）：真生图模型的
+    「纯色底」常是 (0,195,0) 这类不满溢的色，按 255 算会把整片底留成 24% 半透明。
+    算出的 alpha 若低于 ALPHA_FLOOR（底色抖动噪声）直接按 0 处理，否则整格会糊一层半数透明雾。
+    """
     w, h = cell_rgb.size
     bx, by, bz = float(bg[0]), float(bg[1]), float(bg[2])
+    raw_ref = (min(bx, bz) - by) if chroma_kind == "magenta" else (by - max(bx, bz))
+    spill_ref = max(1.0, raw_ref)
+    floor = max(ALPHA_FLOOR, ALPHA_NOISE / spill_ref)
     out = []
     semi = 0
     fully = 0
@@ -350,8 +389,8 @@ def key_cell(cell_rgb, bg, chroma_kind):
             spill = min(r, b) - g          # 纯品红 = 255；主体（不含品红）= ≤0
         else:
             spill = g - max(r, b)          # 纯绿 = 255
-        a = 1.0 - (spill / 255.0) if spill > 0 else 1.0
-        if a <= 0.0:
+        a = 1.0 - (spill / spill_ref) if spill > 0 else 1.0
+        if a < floor:                # 底色抖动只剩一层薄雾：按全透明处理
             out.append((0, 0, 0, 0))
             continue
         if a > 1.0:
@@ -382,7 +421,8 @@ def key_cell(cell_rgb, bg, chroma_kind):
     img = Image.new("RGBA", (w, h))
     img.putdata(out)
     total = max(1, w * h)
-    return img, {"semiPixels": semi, "opaquePixels": fully, "semiRatio": round(semi / total, 4)}
+    return img, {"semiPixels": semi, "opaquePixels": fully, "semiRatio": round(semi / total, 4),
+                 "spillRef": round(spill_ref, 1), "spillRefRaw": round(raw_ref, 1)}
 
 
 def edge_ring_readings(cell_rgba):
@@ -498,29 +538,30 @@ def process_source(action, frame_size, baseline):
 
     bg = estimate_bg(rgb)
     purity = purity_readings(rgb, bg)
-    kind, chroma_dist = classify_bg(bg)
+    kind, chroma_dist, bg_spill = classify_bg(bg)
     readings = {
         "source": path,
         "imageSize": [W, H],
         "bg": purity,
         "bgChroma": kind,
         "bgChromaDist": chroma_dist,
+        "bgSpill": bg_spill,
         "grid": {"declared": [action["cols"], action["rows"]]},
     }
 
-    if chroma_dist > CHROMA_TOL:
+    if bg_spill < CHROMA_MIN_SPILL:
         raise Reject(
             "BG_NOT_CHROMA",
-            "%s：底色不是纯品红（#FF00FF）也不是纯绿（#00FF00）—— 实测主色 %s 距最近的%s仍有 %d 级（上限 %d）。"
+            "%s：底色不是纯品红（#FF00FF）也不是纯绿（#00FF00）—— 实测主色 %s，可抠色键强度 %d（下限 %d）。"
             "提示词里要写明「背景为纯品红 #FF00FF 平涂，主体不得出现该色」。"
-            % (name, purity["bg"], "品红" if kind == "magenta" else "绿色", chroma_dist, CHROMA_TOL),
+            % (name, purity["bg"], bg_spill, CHROMA_MIN_SPILL),
         )
-    if purity["cornerMax"] > CORNER_MAX_TOL or purity["edgeP95"] > EDGE_P95_TOL:
+    if purity["cornerP98"] > CORNER_MAX_TOL or purity["edgeP95"] > EDGE_P95_TOL:
         raise Reject(
             "BG_IMPURE",
-            "%s：底色不纯 —— 四角最大偏差 %d 级（上限 %d）、边缘带偏差 p95 %d 级（上限 %d）。"
+            "%s：底色不纯 —— 四角偏差 p98 %d 级（上限 %d，最大 %d）、边缘带偏差 p95 %d 级（上限 %d）。"
             "多半是渐变/阴影/纸纹/棋盘格底。要求平涂纯色底、不要投影到背景。"
-            % (name, purity["cornerMax"], CORNER_MAX_TOL, purity["edgeP95"], EDGE_P95_TOL),
+            % (name, purity["cornerP98"], CORNER_MAX_TOL, purity["cornerMax"], purity["edgeP95"], EDGE_P95_TOL),
         )
 
     mask = bg_mask(rgb, bg)
@@ -706,14 +747,14 @@ def build(spec, out_dir, check_only):
                  "scaleRefMedianHeight": med_of_med, "tallestFrameHeight": max_h},
         "appearance": spec["appearance"],
         "thresholds": {
-            "cornerMaxTol": CORNER_MAX_TOL, "edgeP95Tol": EDGE_P95_TOL, "chromaTol": CHROMA_TOL,
+            "cornerP98Tol": CORNER_MAX_TOL, "edgeP95Tol": EDGE_P95_TOL, "chromaMinSpill": CHROMA_MIN_SPILL,
             "gutterFrac": GUTTER_FRAC, "bgTol": GRID_BG_TOL, "speckFrac": SPECK_FRAC,
             "edgeRingAlpha": EDGE_RING_ALPHA, "edgeRingFrac": EDGE_RING_FRAC,
             "inkRange": [INK_MIN, INK_MAX], "centerJitter": CENTER_JITTER, "sizeVariance": SIZE_VAR,
             "sheetMaxBytes": SHEET_MAX_BYTES,
         },
-        "alpha": {"method": "chroma-spill-linear+unpremultiply", "spillRef": 255,
-                  "note": "spill = min(R,B)-G（品红）/ G-max(R,B)（绿）；alpha = 1 - spill/255；"
+        "alpha": {"method": "chroma-spill-linear+unpremultiply", "spillRef": "每张图实测底色的 spill（纯色时 = 255）",
+                  "note": "spill = min(R,B)-G（品红）/ G-max(R,B)（绿）；alpha = 1 - spill/spillRef；"
                           "再用 alpha 反预乘还原真彩并对边缘扣残溢"},
         "actions": actions_meta,
         "output": {},
