@@ -137,16 +137,16 @@ class DeliveryConfigStoreSpec extends FunSuite:
         dir, 1,
         DeliveryConfigStore.WritePatch(
           integrationLine = Some("feat/base"),
-          protectedTargets = Some(List("  main  ", "release*", "main", "hotfix/*"))
+          protectedTargets = Some(List("  main  ", "release*", "main", "hotfix-*"))
         )
       )
-      assertEquals(c.protectedTargets, List("main", "release*", "hotfix/*"))
+      assertEquals(c.protectedTargets, List("main", "release*", "hotfix-*"))
       val json = readPolicy(dir)
       assert(json.contains("\"protectedTargets\""), json)
       assert(!json.contains("protectedPush"), s"no new structure added: $json")
       // 老调用方不带 protectedTargets：保持原值不动（版本照常 +1）
       val kept = writeOk(dir, 2, DeliveryConfigStore.WritePatch(acceptCheck = Some(Some("make check"))))
-      assertEquals(kept.protectedTargets, List("main", "release*", "hotfix/*"))
+      assertEquals(kept.protectedTargets, List("main", "release*", "hotfix-*"))
       assertEquals(kept.version, 3)
       // 显式空数组 = 清空保护目标
       val cleared = writeOk(dir, 3, DeliveryConfigStore.WritePatch(protectedTargets = Some(Nil)))
@@ -177,4 +177,28 @@ class DeliveryConfigStoreSpec extends FunSuite:
       assert(longReason.contains("太长"), longReason)
       assertEquals(readOk(dir).version, 2, "rejected writes must not bump version")
       assertEquals(readPolicy(dir), before, "rejected writes must not touch the file")
+    }
+
+  test("write: protectedTargets 只接受精确分支名或单个 * 结尾前缀（hotfix/* 等写法整笔拒绝）"):
+    withRepo("protected-pattern") { dir =>
+      val ok = writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          protectedTargets = Some(List("release*", "hotfix-*", "feat/base", "main"))
+        )
+      )
+      assertEquals(ok.protectedTargets, List("release*", "hotfix-*", "feat/base", "main"))
+      val before = readPolicy(dir)
+      val v = readOk(dir).version
+      for bad <- List("hotfix/*", "feat/*", "*", "release**", "a*b") do
+        val reason = writeRejected(
+          dir, v,
+          DeliveryConfigStore.WritePatch(protectedTargets = Some(List("main", bad)))
+        )
+        assert(reason.contains("写法不支持"), s"$bad => $reason")
+        assert(reason.contains("精确分支名"), reason)
+        assert(reason.contains("单个 * 结尾"), reason)
+      assertEquals(readOk(dir).version, v, "rejected patterns must not bump version")
+      assertEquals(readPolicy(dir), before, "rejected patterns must not touch the file")
     }

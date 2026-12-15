@@ -46,20 +46,34 @@ object DeliveryConfigStore:
   /** 保护目标单条最长字符数（分支名或通配；超长整笔拒绝，不静默丢弃）。 */
   private val MaxProtectedTargetLength = 120
 
-  /** 保护目标归一：去首尾空白、非空校验、长度上限、按原顺序去重；非法项 Left（人话）。 */
+  /** 两处守卫（Scala matchesProtected / Python _matches_protected）的受支持写法：
+    * 精确分支名（不含 *，可含 /），或单个 * 结尾、不含 / 的非空前缀（如 release*、hotfix-*）。 */
+  private def protectedPatternSupported(v: String): Boolean =
+    if !v.contains('*') then true
+    else
+      val prefix = v.dropRight(1)
+      v.endsWith("*") && v.count(_ == '*') == 1 && prefix.nonEmpty && !prefix.contains('/')
+
+  /** 保护目标归一：去首尾空白、非空校验、长度上限、写法校验、按原顺序去重；非法项 Left（人话）。 */
   def normalizeProtectedTargets(raw: List[String]): Either[String, List[String]] =
     val trimmed = raw.zipWithIndex.map { case (v, i) => (v.trim, i + 1) }
     trimmed.find { case (v, _) => v.isEmpty } match
       case Some((_, idx)) =>
-        Left(s"保护目标第 $idx 项为空，请填写分支名或通配（如 release*、hotfix/*）")
+        Left(s"保护目标第 $idx 项为空，请填写分支名或通配（如 release*、hotfix-*）")
       case None =>
         trimmed.find { case (v, _) => v.length > MaxProtectedTargetLength } match
           case Some((v, idx)) =>
             Left(s"保护目标第 $idx 项太长（超过 $MaxProtectedTargetLength 字符）：${v.take(24)}…")
           case None =>
-            val seen = scala.collection.mutable.LinkedHashSet.empty[String]
-            trimmed.foreach { case (v, _) => seen += v }
-            Right(seen.toList)
+            trimmed.find { case (v, _) => !protectedPatternSupported(v) } match
+              case Some((v, idx)) =>
+                Left(
+                  s"保护目标第 $idx 项「${v.take(40)}」写法不支持：只支持精确分支名，或以单个 * 结尾的前缀（前缀不含 /，如 release*、hotfix-*）"
+                )
+              case None =>
+                val seen = scala.collection.mutable.LinkedHashSet.empty[String]
+                trimmed.foreach { case (v, _) => seen += v }
+                Right(seen.toList)
 
   /** 策略锚点：仓库主检出根（P0 裁定 d 同款判据）。 */
   def primaryRoot(workspace: Path): Path =

@@ -383,7 +383,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
 
   /**
    * 保护目标：标准多选（createStandSelect multiple，候选 = 本地分支 + 当前值保留项）＋
-   * 既有单行输入与按钮加自定义通配（如 release*、hotfix/*，不新造选择器控件）。
+   * 既有单行输入与按钮加自定义通配（只支持精确分支名或单个 * 结尾前缀，如 hotfix-*，不新造选择器控件）。
    * 当前值即使不在本地分支里（如 main、release*）也作为已选项保留。
    */
   function protectedField() {
@@ -433,6 +433,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       placeholder: t('deliveryConfig.customProtectedPlaceholder'),
       spellcheck: 'false',
       maxlength: '120',
+      'aria-describedby': 'dcp-protected-format',
       onInput: (e) => { store.draftProtectedCustom = /** @type {HTMLInputElement} */ (e.target).value; },
       onKeyDown: (e) => {
         if (/** @type {KeyboardEvent} */ (e).key === 'Enter') {
@@ -451,7 +452,12 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
     return el('div', { className: 'cq-section dcp-protected' },
       el('label', { className: 'dcp-field-label', for: 'dcp-protected-trigger', textContent: '保护目标' }),
       picker.el,
-      el('div', { className: 'dcp-protected-custom-row' }, customInput, addBtn)
+      el('div', { className: 'dcp-protected-custom-row' }, customInput, addBtn),
+      el('span', {
+        className: 'cq-muted cq-fs-sm dcp-protected-format',
+        id: 'dcp-protected-format',
+        textContent: t('deliveryConfig.protectedFormatHint'),
+      })
     );
   }
 

@@ -473,15 +473,23 @@ test.after(async () => browser.close());
 
     const trigger = page.locator('#dcp-protected-trigger');
     assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main, release*');
+    assert.equal(
+      await page.locator('#dcp-protected-custom').getAttribute('placeholder'),
+      '精确分支名或以 * 结尾的前缀，如 hotfix-*'
+    );
+    assert.equal(
+      (await page.locator('#dcp-protected-format').textContent()).trim(),
+      '只支持精确分支名或以 * 结尾的前缀'
+    );
     // 加一条自定义通配
-    await page.locator('#dcp-protected-custom').fill('hotfix/*');
+    await page.locator('#dcp-protected-custom').fill('hotfix-*');
     await page.locator('#dcp-protected-add').click();
     await page.waitForFunction(() => document.activeElement?.id === 'dcp-protected-custom', null, { timeout: 4000 });
     assert.equal(await page.locator('#dcp-protected-custom').inputValue(), '', 'custom input cleared after add');
     assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2', '3 items summarized');
 
     // 再加一次同样的通配：去重不增项
-    await page.locator('#dcp-protected-custom').fill('  hotfix/*  ');
+    await page.locator('#dcp-protected-custom').fill('  hotfix-*  ');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.activeElement?.id === 'dcp-protected-custom', null, { timeout: 4000 });
     assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2');
@@ -489,7 +497,7 @@ test.after(async () => browser.close());
     // 展开菜单：自定义通配作为已选项可见
     await trigger.click();
     await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
-    const custom = page.locator('.stand-select-menu .stand-select-item[data-value="hotfix/*"]');
+    const custom = page.locator('.stand-select-menu .stand-select-item[data-value="hotfix-*"]');
     assert.equal(await custom.count(), 1);
     assert.equal(await custom.getAttribute('aria-selected'), 'true');
     await page.keyboard.press('Escape');
@@ -500,11 +508,11 @@ test.after(async () => browser.close());
       null, { timeout: 8000 }
     );
     assert.equal(putLog.length, 1);
-    assert.deepEqual(putLog[0].protectedTargets, ['main', 'release*', 'hotfix/*']);
+    assert.deepEqual(putLog[0].protectedTargets, ['main', 'release*', 'hotfix-*']);
     assert.deepEqual(Object.keys(putLog[0]).sort(), ['acceptCheck', 'developmentLine', 'expectedVersion', 'integrationLine', 'mode', 'protectedTargets']);
     assert.equal(putLog[0].developmentLine, 'feat/base');
     assert.equal(putLog[0].integrationLine, 'feat/base');
-    assert.deepEqual(policy.protectedTargets, ['main', 'release*', 'hotfix/*']);
+    assert.deepEqual(policy.protectedTargets, ['main', 'release*', 'hotfix-*']);
     assert.equal((await trigger.locator('.stand-select-val').textContent()).trim(), 'main +2', 'echo retained after save');
     await s.close();
   });

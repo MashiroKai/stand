@@ -4277,7 +4277,8 @@ export default {
   'deliveryConfig.searchCandidates': '搜索候选…',
   'deliveryConfig.noGateCandidates': '没有匹配的候选',
   'deliveryConfig.selectProtected': '选择保护目标',
-  'deliveryConfig.customProtectedPlaceholder': '自定义通配，如 release*、hotfix/*',
+  'deliveryConfig.customProtectedPlaceholder': '精确分支名或以 * 结尾的前缀，如 hotfix-*',
+  'deliveryConfig.protectedFormatHint': '只支持精确分支名或以 * 结尾的前缀',
   'deliveryConfig.addProtected': '添加',
   'deliveryConfig.clearSelection': '清空',
 };

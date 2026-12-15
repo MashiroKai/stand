@@ -464,6 +464,11 @@
   min-width: 0;
 }
 
+.dcp-protected-format {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
 /* 保存行 */
 .dcp-save-row {
   display: flex;

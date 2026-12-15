@@ -246,7 +246,7 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
               "expectedVersion" -> 1.asJson,
               "integrationLine" -> "feat/base".asJson,
               "developmentLine" -> "feat/base".asJson,
-              "protectedTargets" -> List(" main ", "release*", "main", "hotfix/*").asJson
+              "protectedTargets" -> List(" main ", "release*", "main", "hotfix-*").asJson
             )
           )
         )
@@ -285,26 +285,35 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
           Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> Json.arr("main".asJson, 7.asJson)))
         )
         body5 <- put5.as[Json]
+        // 4b. 写法不支持（hotfix/*）→ 409 人话，版本与文件不动
+        put6 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgprotected/delivery-config",
+          Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> List("main", "hotfix/*").asJson))
+        )
+        body6 <- put6.as[Json]
+        disk4 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
         // 5. GET 读回最终态
         get1 <- call(routes, Method.GET, "/projects/cfgprotected/delivery-config")
-        body6 <- get1.as[Json]
+        body7 <- get1.as[Json]
       yield
         assertEquals(put1.status, Status.Ok, body1.toString)
         assertEquals(body1.hcursor.downField("config").get[Int]("version").toOption, Some(2), body1.toString)
         val diskJson = io.circe.parser.parse(disk1).toOption.getOrElse(Json.Null)
         assertEquals(
           diskJson.hcursor.get[List[String]]("protectedTargets").toOption,
-          Some(List("main", "release*", "hotfix/*")),
+          Some(List("main", "release*", "hotfix-*")),
           disk1
         )
         assert(!diskJson.hcursor.downField("protectedPush").focus.exists(!_.isNull), s"no new structure: $disk1")
         assertEquals(put2.status, Status.Ok, body2.toString)
         assertEquals(
           body2.hcursor.downField("config").get[List[String]]("protectedTargets").toOption,
-          Some(List("main", "release*", "hotfix/*")),
+          Some(List("main", "release*", "hotfix-*")),
           body2.toString
         )
-        assert(disk2.contains("\"hotfix/*\""), disk2)
+        assert(disk2.contains("\"hotfix-*\""), disk2)
         assertEquals(put3.status, Status.Conflict, body3.toString)
         val reason3 = body3.hcursor.get[String]("error").getOrElse("")
         assert(reason3.contains("第 2 项") && reason3.contains("为空"), reason3)
@@ -313,11 +322,15 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
         assert(body4.hcursor.get[String]("error").getOrElse("").contains("字符串数组"), body4.toString)
         assertEquals(put5.status, Status.BadRequest, body5.toString)
         assert(body5.hcursor.get[String]("error").getOrElse("").contains("字符串"), body5.toString)
-        assertEquals(get1.status, Status.Ok, body6.toString)
-        assertEquals(body6.hcursor.downField("config").get[Int]("version").toOption, Some(3), body6.toString)
+        assertEquals(put6.status, Status.Conflict, body6.toString)
+        val reason6 = body6.hcursor.get[String]("error").getOrElse("")
+        assert(reason6.contains("写法不支持") && reason6.contains("精确分支名") && reason6.contains("hotfix-*"), reason6)
+        assertEquals(disk4, disk2, "unsupported pattern must not touch branch-policy.json")
+        assertEquals(get1.status, Status.Ok, body7.toString)
+        assertEquals(body7.hcursor.downField("config").get[Int]("version").toOption, Some(3), body7.toString)
         assertEquals(
-          body6.hcursor.downField("config").get[List[String]]("protectedTargets").toOption,
-          Some(List("main", "release*", "hotfix/*")),
-          body6.toString
+          body7.hcursor.downField("config").get[List[String]]("protectedTargets").toOption,
+          Some(List("main", "release*", "hotfix-*")),
+          body7.toString
         )
     }

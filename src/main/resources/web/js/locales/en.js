@@ -4367,7 +4367,8 @@ export default {
   'deliveryConfig.searchCandidates': 'Search candidates…',
   'deliveryConfig.noGateCandidates': 'No matching candidates',
   'deliveryConfig.selectProtected': 'Select protected targets',
-  'deliveryConfig.customProtectedPlaceholder': 'Custom pattern, e.g. release*, hotfix/*',
+  'deliveryConfig.customProtectedPlaceholder': 'Exact branch or prefix ending in *, e.g. hotfix-*',
+  'deliveryConfig.protectedFormatHint': 'Exact branch names or prefixes ending in * only',
   'deliveryConfig.addProtected': 'Add',
   'deliveryConfig.clearSelection': 'Clear',
 };
