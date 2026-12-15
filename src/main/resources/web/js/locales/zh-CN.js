@@ -4279,6 +4279,7 @@ export default {
   'deliveryConfig.selectProtected': '选择保护目标',
   'deliveryConfig.customProtectedPlaceholder': '精确分支名或以 * 结尾的前缀，如 hotfix-*',
   'deliveryConfig.protectedFormatHint': '只支持精确分支名或以 * 结尾的前缀',
+  'deliveryConfig.protectedEmptyNote': '未保护任何目标：所有目标都按模式自动合入',
   'deliveryConfig.addProtected': '添加',
   'deliveryConfig.clearSelection': '清空',
 };

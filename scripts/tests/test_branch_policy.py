@@ -39,6 +39,30 @@ class BranchPolicySpec(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'boolean'):
                 policy.resolve_policy(td)
 
+    def test_release_star_not_required_and_empty_targets_allowed(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / '.nebflow' / 'branch-policy.json'
+            path.parent.mkdir()
+            for targets in (['main'], []):
+                path.write_text(json.dumps({
+                    'version': 1, 'integrationLine': 'feat/base', 'mergeOnComplete': True,
+                    'protectedTargets': targets, 'protectedPush': ['*'],
+                }))
+                got = policy.resolve_policy(td, 'release/x')
+                self.assertEqual(got['protectedTargets'], targets)
+                self.assertEqual(got['source'], 'project')
+
+    def test_invalid_protected_targets_list_still_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / '.nebflow' / 'branch-policy.json'
+            path.parent.mkdir()
+            path.write_text(json.dumps({
+                'version': 1, 'integrationLine': 'feat/base', 'mergeOnComplete': True,
+                'protectedTargets': ['main', ''], 'protectedPush': ['*'],
+            }))
+            with self.assertRaisesRegex(ValueError, 'protectedTargets must be a list of branch names'):
+                policy.resolve_policy(td)
+
 
 if __name__ == '__main__':
     unittest.main()

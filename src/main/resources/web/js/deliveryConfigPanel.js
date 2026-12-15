@@ -394,6 +394,12 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       .filter((v) => !branchSet.has(v))
       .map((v) => ({ value: v, label: v, desc: t('deliveryConfig.currentValueNotListed') }));
     const options = [...branches.map((b) => ({ value: b, label: b })), ...preserved];
+    const emptyNote = el('span', {
+      className: 'cq-muted cq-fs-sm dcp-protected-empty-note',
+      id: 'dcp-protected-empty-note',
+      textContent: t('deliveryConfig.protectedEmptyNote'),
+      hidden: selected.length > 0,
+    });
     const picker = createStandSelect({
       multiple: true,
       clearable: true,
@@ -409,6 +415,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       value: selected,
       onChange: (val) => {
         store.draftProtected = Array.isArray(val) ? val.map(String) : [];
+        emptyNote.hidden = store.draftProtected.length > 0;
       },
     });
     picker.trigger.id = 'dcp-protected-trigger';
@@ -457,7 +464,8 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
         className: 'cq-muted cq-fs-sm dcp-protected-format',
         id: 'dcp-protected-format',
         textContent: t('deliveryConfig.protectedFormatHint'),
-      })
+      }),
+      emptyNote
     );
   }
 

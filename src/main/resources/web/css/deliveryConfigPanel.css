@@ -469,6 +469,11 @@
   word-break: break-word;
 }
 
+.dcp-protected-empty-note {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
 /* 保存行 */
 .dcp-save-row {
   display: flex;
