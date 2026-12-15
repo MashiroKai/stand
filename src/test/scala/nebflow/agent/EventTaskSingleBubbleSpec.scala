@@ -37,6 +37,7 @@ class EventTaskSingleBubbleSpec extends CatsEffectSuite:
   override def munitIOTimeout: FiniteDuration = 120.seconds
 
   private val payload = "[事件任务 · scheduled] E2E_SINGLE_BUBBLE\n事件任务触发正文"
+
   private val scheduleMeta = Json.obj(
     "taskId" -> Json.fromString("single-bubble-task"),
     "kind" -> Json.fromString("scheduled"),
@@ -89,11 +90,14 @@ class EventTaskSingleBubbleSpec extends CatsEffectSuite:
   private def probeEventTaskInbound(runName: String): IO[Readings] =
     val sid = s"event-task-single-bubble-$runName"
     val ws = tempRoot / runName
+    val dataDir = tempRoot / s"data-$runName"
     os.remove.all(ws)
+    os.remove.all(dataDir)
     os.makeDir.all(ws)
     val prevLlmLog = nebflow.core.LlmLogWriter.isEnabled
     nebflow.core.LlmLogWriter.setEnabled(false)
-    PathUtil.setDataRoot(tempRoot / s"data-$runName")
+    PathUtil.setDataRoot(dataDir)
+    val correlationId = s"event-task:single-bubble-task:$runName:${System.nanoTime()}"
     val system = ActorSystem(s"event-task-single-bubble-$runName")
     val llm = new ScriptedLlm
     val program = for
@@ -146,7 +150,7 @@ class EventTaskSingleBubbleSpec extends CatsEffectSuite:
         eventType = "trigger",
         payload = payload,
         metadata = scheduleMeta.asObject.getOrElse(io.circe.JsonObject.empty),
-        correlationId = Some("event-task:single-bubble-task:1700000000000"),
+        correlationId = Some(correlationId),
         blocks = None
       )
       _ <- waitUntil(30.seconds)(llm.requests.get.map(_.nonEmpty))
@@ -172,6 +176,7 @@ class EventTaskSingleBubbleSpec extends CatsEffectSuite:
       )
       assertEquals(r.after.map(_.asInstanceOf[UiMessage.User].source), List(Some("schedule")))
       assertEquals(userTexts(r.after), List(payload), "唯一一行正文逐字等于注入 payload")
+      assert(r.modelBody.contains(payload), "前置：事件必须真的被 Agent 消费（未被 intake 去重吞掉）")
     }
 
   test("② 模型面零改：event-task 事件仍进入模型请求正文"):
