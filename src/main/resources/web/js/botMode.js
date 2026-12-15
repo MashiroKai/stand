@@ -3459,17 +3459,20 @@ function setTempCreateFabBusy(busy) {
   }
 }
 
-/** @param {{ initialDraft?: string }} [opts] */
+/** @param {{ initialDraft?: string, name?: string, sessionKind?: string, boundTarget?: any }} [opts] */
 export function createTempSession(opts = {}) {
   if (createTempInFlight) return createTempInFlight;
 
   const prevId = state.activeSessionId;
   const pendingId = `pending-temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = Date.now();
+  const pendingName = typeof opts?.name === 'string' && opts.name.trim() ? opts.name.trim() : '新对话';
+  const pendingBoundTarget = opts?.boundTarget && typeof opts.boundTarget === 'object' ? opts.boundTarget : null;
   const pendingMeta = {
     id: pendingId,
-    name: '新对话',
-    sessionKind: 'temp',
+    name: pendingName,
+    sessionKind: opts?.sessionKind || 'temp',
+    ...(pendingBoundTarget ? { boundTarget: pendingBoundTarget } : {}),
     createdAt: now,
     updatedAt: now,
     hasUnread: false,
@@ -3500,13 +3503,23 @@ export function createTempSession(opts = {}) {
         method: 'POST',
         credentials: 'same-origin',
         headers: apiHeaders(true),
-        body: JSON.stringify({ name: '新对话', sessionKind: 'temp' }),
+        body: JSON.stringify({
+          name: pendingName,
+          sessionKind: opts?.sessionKind || 'temp',
+          ...(pendingBoundTarget ? { boundTarget: pendingBoundTarget } : {}),
+        }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const meta = await res.json();
       if (!meta || !meta.id) throw new Error('Invalid session response');
 
-      const realMeta = { ...meta, sessionKind: meta.sessionKind || 'temp', _justCreated: true };
+      const realMeta = {
+        ...meta,
+        name: meta.name || pendingName,
+        sessionKind: meta.sessionKind || opts?.sessionKind || 'temp',
+        ...(pendingBoundTarget ? { boundTarget: meta.boundTarget || pendingBoundTarget } : {}),
+        _justCreated: true,
+      };
       if (Array.isArray(state.sessions)) {
         const idx = state.sessions.findIndex((s) => s && s.id === pendingId);
         if (idx >= 0) {

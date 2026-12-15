@@ -231,7 +231,14 @@ case class ToolContext(
    * 消费单点 = [[nebflow.core.browser.BrowserSmallLlmGate]]（浏览器九动词的小 LLM 档
    * 门）：`override 优先 > 会话槽链` 的解析链在那一处，本字段只提供原始读数。
    */
-  sessionModelOverride: Option[String] = None
+  sessionModelOverride: Option[String] = None,
+  /**
+   * Engine-side bound object for a bound temporary session (standard §2).
+   * Never a model parameter: populated from `SessionMeta.boundTarget` by the
+   * engine. Consumed by `diff_edit` authorization, bound-document Edit/Write
+   * closure and bound-document context assembly. None = not a bound session.
+   */
+  boundTarget: Option[nebflow.shared.BoundTarget] = None
 ):
   def hasTrustedExecutionIdentity: Boolean = executionIdentity.exists(ToolExecutionIdentity.isAuthentic)
 
