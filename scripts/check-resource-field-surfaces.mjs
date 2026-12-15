@@ -76,6 +76,7 @@ export const RESOURCES = [
       createdAt: { status: 'readonly', shows: false, reason: '创建时间：只在缓存投影里原样传递（compactBotMeta），资料卡不展示' },
       updatedAt: { status: 'readonly', shows: false, reason: '更新时间：同上，只在缓存投影里原样传递' },
       group: { status: 'readonly', shows: false, reason: '群绑定块：写入口在群聊桥（GBP-SCN 系列），Bot 资料卡不投影它（只读态由引擎闸负责）' },
+      pet: { status: 'readonly', shows: false, reason: '形象配置（B1 契约）：写入口在 pet-creator 插件（PUT /api/bots/:id/pet/sheet.png）与通用 PUT /api/bots/:id 的 pet 键，本批无资料卡表单控件；后续资料卡按钮批接入前不投影到任何展示面' },
       modelRef: {
         status: 'retired', since: '05898075c',
         reason: '「Bot 默认模型」格随资料卡精简批撤除；引擎仍读（BotIdentityResolver / AgentSessionExecution），'
