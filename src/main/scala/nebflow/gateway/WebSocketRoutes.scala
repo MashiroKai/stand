@@ -3758,14 +3758,25 @@ class WebSocketRoutes(
                                 case Some(preUploaded) =>
                                   IO.blocking {
                                     savedPaths(attIdx) = preUploaded.toString
+                                    var degraded: Option[String] = None
                                     if mimeType.startsWith("image/") then
                                       val size = java.nio.file.Files.size(preUploaded)
                                       if size > 0 && size <= 20L * 1024 * 1024 then
                                         val b64 = java.util.Base64.getEncoder
                                           .encodeToString(java.nio.file.Files.readAllBytes(preUploaded))
-                                        blocks += ContentBlock.Image(b64, mimeType)
+                                        val (blk, warn) =
+                                          nebflow.core.tools.ImageInject.wireImageBlock(b64, mimeType, name)
+                                        blocks += blk
+                                        degraded = warn
                                       blocks += ContentBlock.Text(s"[用户附加图片: $preUploaded]")
                                     else blocks += ContentBlock.Text(s"[用户附加文件: $preUploaded]")
+                                    degraded
+                                  }.flatMap {
+                                    case Some(reason) =>
+                                      logger.warn(
+                                        s"Pre-uploaded image '$name' degraded to text placeholder (sid='$msgSessionId'): $reason"
+                                      )
+                                    case None => IO.unit
                                   } *> logger.info(s"Resolved pre-uploaded attachment '$name' at $preUploaded")
                                 case None =>
                                   val warnPreUploadMissing: IO[Unit] =
@@ -3804,18 +3815,47 @@ class WebSocketRoutes(
                                               case Right(path) =>
                                                 IO {
                                                   savedPaths(attIdx) = path.toString
-                                                  blocks += ContentBlock.Image(data, mimeType)
+                                                  val (blk, warn) =
+                                                    nebflow.core.tools.ImageInject.wireImageBlock(data, mimeType, name)
+                                                  blocks += blk
                                                   blocks += ContentBlock.Text(s"[用户附加图片: $path]")
+                                                  warn
+                                                }.flatMap {
+                                                  case Some(reason) =>
+                                                    logger.warn(
+                                                      s"Inline image '$name' degraded to text placeholder: $reason"
+                                                    )
+                                                  case None => IO.unit
                                                 } *> logger.info(s"Saved image '$name' to $path")
                                               case Left(error) =>
-                                                IO(blocks += ContentBlock.Image(data, mimeType)) *>
+                                                IO {
+                                                  val (blk, warn) =
+                                                    nebflow.core.tools.ImageInject.wireImageBlock(data, mimeType, name)
+                                                  blocks += blk
+                                                  warn
+                                                }.flatMap {
+                                                  case Some(reason) =>
+                                                    logger.warn(
+                                                      s"Inline image '$name' degraded to text placeholder: $reason"
+                                                    )
+                                                  case None => IO.unit
+                                                } *>
                                                   logger.warn(s"Image '$name' was not persisted: ${error.getMessage}")
                                             }
                                         case _ =>
-                                          blocks += ContentBlock.Image(data, mimeType)
-                                          logger.warn(
-                                            s"Image '$name' was not persisted: owner access unavailable or invalid data"
-                                          )
+                                          val (blk, warn) =
+                                            nebflow.core.tools.ImageInject.wireImageBlock(data, mimeType, name)
+                                          blocks += blk
+                                          (warn match
+                                            case Some(reason) =>
+                                              logger.warn(
+                                                s"Inline image '$name' degraded to text placeholder: $reason"
+                                              )
+                                            case None => IO.unit
+                                          ) *>
+                                            logger.warn(
+                                              s"Image '$name' was not persisted: owner access unavailable or invalid data"
+                                            )
                                       end match
                                     else if mimeType.startsWith("image/") then
                                       // Image without data — cannot process

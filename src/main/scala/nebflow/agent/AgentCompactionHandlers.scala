@@ -87,6 +87,149 @@ private[agent] object AgentCompactionHandlers:
 
   end handleCompactResponse
 
+  // ============================================================
+  // Compaction fallback ladder (author ruling 2026-12-16 00:32)
+  //
+  // L0 normal LLM compaction
+  //   → on failure / context-overflow-class 400:
+  // L1 slim re-runnable tool results (CompactableTools scope, request-side
+  //    only) → retry LLM compaction
+  // L2 still failing → CompactUtils.emergencyClean (strip → drop old pairs →
+  //    keep last N, orphan-guarded) + LLM summary
+  // L3 still failing → mechanical FullCompact.degradedSummary and continue the
+  //    session (no silent failure); if even that cannot complete, the explicit
+  //    CompactionTerminal failure text is emitted.
+  // Every rung logs an observation event.
+  // ============================================================
+
+  private def ladderJob(
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    stage: Int,
+    mode: String
+  ): CompactionJob =
+    state.pendingCompaction match
+      case Some(j) => j.copy(fallbackStage = stage)
+      case None =>
+        CompactionJob(
+          s"compact-${java.util.UUID.randomUUID().toString.take(8)}",
+          mode,
+          None,
+          replyTo,
+          true,
+          None,
+          CompactionPhase.Compact,
+          stage
+        )
+
+  private def resendCompactTurn(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    job: CompactionJob,
+    messages: List[Message],
+    replyTo: Option[ActorRef[AgentEvent]]
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val reminder = CompactService.buildCompactReminder(depth, false, state.sessionId)
+    val next = state
+      .withPendingCompaction(Some(job))
+      .withCompactionTextRetries(0)
+      .withMessages(messages :+ reminder)
+    pipeLlmCall(agentDef, resources, depth, parentRef, next, replyTo)
+
+  /**
+   * Try the next rung of the compaction ladder based on the pending job's
+   * `fallbackStage`. Returns Some(new behavior) when a rung was attempted,
+   * None when the ladder is exhausted (stage >= 3 → caller emits terminal).
+   */
+  private[agent] def tryAdvanceCompactionLadder(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    err: String,
+    replyToFallback: Option[ActorRef[AgentEvent]] = None,
+    mode: String = "full"
+  )(using ctx: ActorContext[AgentCommand]): IO[Option[Behavior[AgentCommand]]] =
+    val stage = state.pendingCompaction.map(_.fallbackStage).getOrElse(0)
+    val base = state.messages.filterNot(CompactService.isCompactReminder)
+    val replyTo = state.pendingCompaction.flatMap(_.replyTo).orElse(replyToFallback)
+
+    def advanceToL2(): IO[Option[Behavior[AgentCommand]]] =
+      val (cleaned, desc) = CompactUtils.emergencyClean(base, CompactConfig().emergencyKeepMessages)
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "compaction-l2-emergency",
+        s"stage=L2 desc=$desc msgs=${base.size}->${cleaned.size} err=${err.take(120)}"
+      )
+      val job = ladderJob(state, replyTo, 2, mode)
+      resendCompactTurn(agentDef, resources, depth, parentRef, state, job, cleaned, replyTo).map(Some(_))
+
+    stage match
+      case 0 =>
+        CompactUtils.slimCompactableToolResults(base, keepRecent = 5) match
+          case Some(slim) =>
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "compaction-l1-slim",
+              s"stage=L1 replaced=${slim.replaced} freedChars=${slim.freedChars} msgs=${slim.messages.size} err=${err.take(120)}"
+            )
+            val job = ladderJob(state, replyTo, 1, mode)
+            resendCompactTurn(agentDef, resources, depth, parentRef, state, job, slim.messages, replyTo).map(Some(_))
+          case None =>
+            logAgentEvent(
+              agentDef,
+              depth,
+              state.sessionId,
+              state.sessionName,
+              "compaction-l1-slim-skipped",
+              s"stage=L1 reason=no-compactable-tool-results msgs=${base.size} err=${err.take(120)}"
+            )
+            advanceToL2()
+      case 1 => advanceToL2()
+      case 2 =>
+        val degraded = FullCompact.degradedSummary(
+          base,
+          reason = "compaction failure fallback: context overflow or oversized/undecodable history"
+        )
+        logAgentEvent(
+          agentDef,
+          depth,
+          state.sessionId,
+          state.sessionName,
+          "compaction-l3-degraded",
+          s"stage=L3 reason=window-or-bad-image err=${err.take(120)} chars=${degraded.length} msgs=${base.size}"
+        )
+        val job = ladderJob(state, replyTo, 3, mode)
+        handleCompactResponse(
+          agentDef,
+          resources,
+          depth,
+          parentRef,
+          state
+            .withPendingCompaction(Some(job))
+            .withCompactionTextRetries(0)
+            .withMessages(base),
+          degraded
+        ).map(Some(_))
+      case _ => IO.pure(None)
+    end match
+  end tryAdvanceCompactionLadder
+
+  /**
+   * Failure entry from a compact turn's LLM failure (including context-overflow
+   * 400) or from any other compaction failure: advance the ladder first; only
+   * when the ladder is exhausted emit the explicit terminal.
+   */
   private[agent] def handleCompactFailure(
     agentDef: AgentDef,
     resources: SharedResources,
@@ -95,7 +238,39 @@ private[agent] object AgentCompactionHandlers:
     state: AgentState,
     err: String
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val ladderStage = state.pendingCompaction.map(_.fallbackStage).getOrElse(0)
+    if ladderStage < 3 then
+      logAgentEvent(
+        agentDef,
+        depth,
+        state.sessionId,
+        state.sessionName,
+        "compaction-ladder-fail",
+        s"stage=L$ladderStage err=${err.take(120)}"
+      )
+      tryAdvanceCompactionLadder(agentDef, resources, depth, parentRef, state, err).flatMap {
+        case Some(beh) => IO.pure(beh)
+        case None => handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
+      }
+    else handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
+
+  private[agent] def handleCompactTerminalFailure(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    err: String
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     val pending = state.pendingCompaction
+    logAgentEvent(
+      agentDef,
+      depth,
+      state.sessionId,
+      state.sessionName,
+      "compaction-l3-terminal",
+      s"stage=L3 reason=window-or-bad-image err=${err.take(160)} msgs=${state.messages.size}"
+    )
     val now = System.currentTimeMillis()
     logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "compaction-failed", s"err=$err")
     // P1（2026-12-12 作者令「确保失败轮可从 checkpoint 恢复」）：先摘掉压缩轮的临时
@@ -142,7 +317,48 @@ private[agent] object AgentCompactionHandlers:
           else IO.pure(processing(agentDef, resources, depth, parentRef, failedState))
     yield result
     end for
-  end handleCompactFailure
+  end handleCompactTerminalFailure
+
+  /**
+   * LlmFailed entry for the compaction ladder (author ruling 2026-12-16 00:32):
+   *   - a compact turn's LLM failure (including context-overflow 400) advances
+   *     the ladder via [[handleCompactFailure]];
+   *   - a context-overflow 400 on a normal turn triggers compaction (L0, or the
+   *     L1 slim rung directly when the circuit breaker is already open) instead
+   *     of failing the turn.
+   */
+  private[agent] def handleCompactionLlmFailure(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    error: Throwable,
+    processingFn: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val err = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+    val overflow = ContextOverflow.isError(error)
+    logAgentEvent(
+      agentDef,
+      depth,
+      state.sessionId,
+      state.sessionName,
+      "compaction-overflow-entry",
+      s"overflow=$overflow pending=${state.pendingCompaction.isDefined} " +
+        s"stage=${state.pendingCompaction.map(_.fallbackStage).getOrElse(0)} msgs=${state.messages.size} err=${err.take(120)}"
+    )
+    if state.pendingCompaction.isDefined then handleCompactFailure(agentDef, resources, depth, parentRef, state, err)
+    else if state.compactionFailures >= CompactConfig().circuitBreakerMax then
+      // Breaker open: skip the full-history L0 request (would 400 again) and go
+      // straight to the L1 slim rung.
+      val job = ladderJob(state, replyTo, 0, "full")
+      val seeded = state.withPendingCompaction(Some(job))
+      tryAdvanceCompactionLadder(agentDef, resources, depth, parentRef, seeded, err, replyTo).flatMap {
+        case Some(beh) => IO.pure(beh)
+        case None => handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
+      }
+    else startDirectCompaction(agentDef, resources, depth, parentRef, state, replyTo, processingFn, "full")
 
   // ============================================================
   // Empty summary text (thinking-only) — P0-1, 2026-12-12
@@ -424,8 +640,11 @@ private[agent] object AgentCompactionHandlers:
           parentRef,
           state,
           replyTo,
-          "Context window exceeded and compaction is unavailable. " +
-            "Please start a new session or use /clear to reset.",
+          // 作者令 2026-12-16 00:40：不得再把用户推向「新建会话」死路——给出可操作
+          // 指引；本会话历史仍可从 checkpoint 继续（发送下一条消息或移除大附件即可）。
+          "Context window exceeded and compaction is unavailable — the history is likely too large " +
+            "or contains undecodable images. The session can continue after trimming attachments " +
+            "or sending a shorter message (it remains resumable from its checkpoint).",
           None,
           None,
           textAlreadyStreamed = false,

@@ -39,7 +39,8 @@ object CompactionTerminal:
   def failureText(err: String): String =
     val detail = Option(err).map(_.trim).filter(_.nonEmpty).getOrElse("unknown compaction error")
     s"$Marker Context compaction failed: $detail — this turn produced no usable result " +
-      s"(reason code: $ReasonCode). The session can be resumed from its checkpoint."
+      s"(reason code: $ReasonCode). The session remains resumable from its checkpoint — " +
+      "history may be too large or contain undecodable images; send another message or trim attachments to continue."
 
   /** 该文本是不是压缩失败终稿（纯判据，容忍前导空白）。 */
   def isFailureText(text: String): Boolean =

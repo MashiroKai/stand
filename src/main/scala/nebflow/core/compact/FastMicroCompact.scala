@@ -36,18 +36,6 @@ object FastMicroCompact:
    */
   val MinSavingsRatio: Double = 0.6
 
-  private val CompactableTools = Set(
-    "Read",
-    "Bash",
-    "Grep",
-    "Glob",
-    "WebSearch",
-    "WebFetch",
-    "Curl",
-    "Edit",
-    "Write"
-  )
-
   /**
    * Run fast micro compaction if conditions are met.
    *
@@ -86,7 +74,7 @@ object FastMicroCompact:
     val allToolUseIds = messages.flatMap {
       case Message(MessageRole.Assistant, Right(blocks), _, _, _, _) =>
         blocks.collect {
-          case ContentBlock.ToolUse(id, name, _, _) if CompactableTools.contains(name) => id
+          case ContentBlock.ToolUse(id, name, _, _) if nebflow.core.compact.CompactableTools.names.contains(name) => id
         }
       case _ => Nil
     }

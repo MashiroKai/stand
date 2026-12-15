@@ -57,6 +57,7 @@ private[gateway] object AskAttachmentIntake:
         ImageInject.prepareImage(raw, mime, name) match
           case ImageInject.Prepared(bytes, preparedMime, _) => Right(Prepared(name, preparedMime, bytes))
           case ImageInject.TooLarge(detail) => Left(s"image '$name' too large after compression: $detail")
+          case ImageInject.Invalid(detail) => Left(s"image '$name' is invalid: $detail")
       }
 
   def parse(atts: List[Json]): Either[String, List[Prepared]] =

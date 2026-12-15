@@ -110,6 +110,7 @@ object LlmFailureCard:
       case Some(FailoverReason.ServerError) => "上游服务错误（5xx）"
       case Some(FailoverReason.ModelNotFound) => "模型不存在（404）"
       case Some(FailoverReason.Format) => "请求形状被拒（400）"
+      case Some(FailoverReason.ContextOverflow) => "上下文窗口超限（400 context overflow）"
       case Some(FailoverReason.EmptyStream) => "空响应（HTTP 200 无内容）"
       case Some(FailoverReason.ProviderError) => "上游错误"
       case Some(FailoverReason.Unknown) | None => "原因未知"

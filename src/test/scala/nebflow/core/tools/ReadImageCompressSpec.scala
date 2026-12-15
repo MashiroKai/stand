@@ -65,8 +65,34 @@ class ReadImageCompressSpec extends FunSuite:
         assertEquals(decoded.getHeight, 800)
       case other => fail(s"Expected Prepared, got $other")
 
+  /** Valid GIF (1x1) padded past 2 MB with a comment extension before the 0x3B trailer. */
+  private def bigValidGif(): Array[Byte] =
+    val img = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB)
+    val baos = new ByteArrayOutputStream()
+    ImageIO.write(img, "gif", baos)
+    val base = baos.toByteArray
+    assert(base.last == 0x3b.toByte)
+    val pad = new ByteArrayOutputStream()
+    var remaining = 3 * 1024 * 1024
+    while remaining > 0 do
+      pad.write(0x21) // extension introducer
+      pad.write(0xfe) // comment label
+      var chunk = math.min(255, remaining - 2)
+      while remaining > 0 do
+        val n = math.min(255, remaining)
+        pad.write(n)
+        pad.write(Array.fill(n)(0x41.toByte))
+        remaining -= n
+      pad.write(0)
+    val out = new ByteArrayOutputStream()
+    out.write(base, 0, base.length - 1)
+    out.write(pad.toByteArray)
+    out.write(0x3b)
+    out.toByteArray
+
   test("GIF is exempt from compression"):
-    val orig = Array.fill(3 * 1024 * 1024)(0x00.toByte) // >2MB, gif media type
+    val orig = bigValidGif()
+    assert(orig.length > ReadTool.COMPRESS_TRIGGER_BYTES)
     ReadTool.prepareImage(orig, "image/gif", "anim.gif") match
       case ReadTool.Prepared(bytes, mediaType, note) =>
         assert(bytes.sameElements(orig))
@@ -74,14 +100,12 @@ class ReadImageCompressSpec extends FunSuite:
         assert(note.isEmpty)
       case other => fail(s"Expected Prepared, got $other")
 
-  test("undecodable bytes fall back to the original payload"):
+  test("undecodable bytes are rejected as Invalid (not injected verbatim)"):
     val garbage = Array.tabulate(64)(i => (i * 7).toByte)
     ReadTool.prepareImage(garbage, "image/png", "broken.png") match
-      case ReadTool.Prepared(bytes, mediaType, note) =>
-        assert(bytes.sameElements(garbage))
-        assertEquals(mediaType, "image/png")
-        assert(note.isEmpty)
-      case other => fail(s"Expected Prepared, got $other")
+      case ReadTool.Invalid(detail) =>
+        assert(detail.contains("broken.png"), detail)
+      case other => fail(s"Expected Invalid, got $other")
 
   test("PNG transparency is flattened onto white, not black"):
     // ARGB image: fully transparent center pixel on blue background

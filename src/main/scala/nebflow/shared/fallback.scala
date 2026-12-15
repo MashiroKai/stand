@@ -25,6 +25,14 @@ enum FailoverReason:
    * 终态判死。判据 = 类型化 JDK 异常（isNetworkUnreachableThrowable），非关键词。
    */
   case NetworkUnreachable
+
+  /**
+   * 上下文窗口超限（作者扩容令 2026-12-16 00:32）：上游以 HTTP 400 形态返回
+   * `litellm.ContextWindowExceededError` / context_length_exceeded 等。
+   * 旧归类为 Format 直接终态；现在命中即走压缩阶梯（瘦身→应急清理→兜底），
+   * 而非按请求形状错误失败。判据单点 = [[ContextOverflow]]。
+   */
+  case ContextOverflow
 end FailoverReason
 
 enum ErrorPermanence:
@@ -119,6 +127,7 @@ class FallbackExhaustedError(
         case Some(FailoverReason.Auth) => "auth" // key/权限问题：等不来
         case Some(FailoverReason.ModelNotFound) => "model"
         case Some(FailoverReason.Format) => "format" // 请求/响应形状 vs 契约
+        case Some(FailoverReason.ContextOverflow) => "context-overflow" // 上下文窗口超限
         case Some(FailoverReason.Timeout) => "timeout"
         case Some(FailoverReason.ConnectionReset) => "conn-reset"
         case Some(FailoverReason.NetworkUnreachable) => "network"
@@ -142,6 +151,8 @@ class FallbackExhaustedError(
         val models = ImageCapabilityRejection.rejectingModels(attempts)
         s"\nimage-capability failure: ${models.mkString("、")} does not accept image input " +
           "(plain-text model) — pick a vision-capable model or remove the image; retrying will not help"
+      else if families.contains("context-overflow") then
+        "\ncontext-overflow failure: the request exceeded the model's context window — compaction is triggered; no model switch will help while the history is oversized"
       else if families.contains("format") then
         "\nformat-class failure: at least one provider rejected the request/response shape (400) — see the [wire] line for provider, model, request block sequence and response types"
       else ""
