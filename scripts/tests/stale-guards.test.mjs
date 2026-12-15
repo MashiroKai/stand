@@ -93,11 +93,12 @@ test('prompt source keeps exact live counts and rejects classifier resurrection 
   try {
     const baseline = run(dir, script);
     assert.equal(baseline.status, 0, baseline.output);
-    assert.match(baseline.output, /16 rules/);
+    assert.match(baseline.output, /17 rules/);
     for (const literal of [
       'You are {{agent_display_name}}, the Stand orchestrator',
       'You are a Stand delegate — a background executor spawned by',
       'Knowledge-graph landing discipline (KG audit ①, 2026-10-28; location ruling 2026-11-03)',
+      'Explicit-Request-Only Handoff (Hard Rule)',
     ]) {
       mutate(dir, script, catalog, literal, 'missing prompt sentinel');
       mutate(dir, script, catalog, literal, `${literal} ${literal}`);

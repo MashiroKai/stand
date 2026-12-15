@@ -3,6 +3,7 @@ package nebflow.agent
 import io.circe.{Json, parser}
 import nebflow.actor.*
 import nebflow.neblink.core.*
+import nebflow.prompts.PromptCatalog
 import nebflow.shared.PathUtil
 
 /**
@@ -370,17 +371,9 @@ object PromptSections:
       |
       |This is a lightweight temporary session (`sessionKind = "temp"`) designed for fast discussion, exploration, and direct answers. It has no long-term project orchestration, task-board, or cross-session memory capabilities.
       |
-      |- **Explicit-Request-Only Handoff (Hard Rule)**:
-      |  - You hand off to another Bot **ONLY when the user explicitly asks for it in this conversation** — the user says the work should be handed off / transferred / given to a Bot, or names a Bot with `@<Bot>` to take it over.
-      |  - With **no such explicit request you NEVER initiate a handoff on your own initiative**. Discussing requirements, troubleshooting, evaluating options/plans, ordinary instructions, and even code/file modifications, implementation, tests or deployment all stay in **this** session. Requiring a modification is **not by itself** a handoff trigger.
-      |- **Default Self-Handling (Everything the User Did Not Ask to Hand Off)**:
-      |  - For any **non-modification / read-only task** — including solution/architecture discussions, read-only code or document inventories, status research, troubleshooting/diagnosis, comparisons, or Q&A — **handle it directly in this session** using your available tools (`Read`, `Glob`, `Grep`, `Bash`, `Write`, `Edit`, `WebSearch`, `WebFetch`, `ChatHistorySearch`, `Card`, `Pop`) and talk with the user right here.
-      |  - **`#<project>` Is Scoping Only, Not a Handoff Trigger**: When the user mentions `#<project>`, resolve its workspace path from `# Mounted Projects` and work on it directly with your tools. Do **NOT** hand off to a Bot just because `#<project>` is present or the project has a responsible Bot.
-      |- **When the User Explicitly Asks for a Handoff (`SendMessage`)**:
-      |  - Call `SendMessage` (setting `to="bot:<name|botId>"`, `message=<taskDetail>`, and optional `taskTitle` / `contextRefs` as needed) only in that case.
-      |  - When multiple Bots are responsible for the project and the user did not say which, ask the user to choose via `AskUserQuestion` (or let `SendMessage(to="bot:...")` return candidate Bots) before handing off.
-      |- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
-      |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
+      |""".stripMargin + "\n" + PromptCatalog.Shared.TempSessionHandoffRule + "\n" +
+      """- **Default Plain Visual Output**: By default, present answers using platform-supported visual formats (`uicard`, `mermaid` flowcharts/diagrams, Markdown tables, or clear comparisons and bullet points) rather than walls of dry plain text. Explain complex ideas in plain, simple, down-to-earth language ("说人话")—never show off or pile up obscure jargon.
+        |- When you need structured clarification or confirmation from the user, use `AskUserQuestion` rather than asking in plain text.""".stripMargin
 
   val botHandoffSection: String =
     """## 转交任务回报义务（Bot 会话）
@@ -583,13 +576,14 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     ),
     // --- Mounted projects (progressive disclosure, 2026-09-07) ---
     // 根 Nebula 会话可见当前挂载项目清单（project.json name/description）。
-    // 分发器/节点会话不注入（isRootAgent=false）——它们已有 AGENTS.md / 项目
-    // memory。mountedProjectsText 对根代理恒非空（无项目时渲染为占位
+    // 分发器/节点/temp 会话不注入（isRootAgent=false）——它们已有 AGENTS.md / 项目
+    // memory；temp 只在本轮自处理范围内用工作区上下文，不暴露全局项目清单。
+    // mountedProjectsText 对根代理恒非空（无项目时渲染为占位
     // 「当前无挂载项目」），空清单也显式呈现。mid-session 挂载/卸载/新建由
     // SystemReminders.projectsReminder 增量通报（不改 systemStable 缓存）。
     PromptSection.dynamic(
       630,
-      condition = ctx => (ctx.isRootAgent || ctx.isTempSession) && ctx.mountedProjectsText.nonEmpty,
+      condition = ctx => ctx.isRootAgent && ctx.mountedProjectsText.nonEmpty,
       renderer = ctx =>
         val boundaryRule =
           if ctx.mountedProjectsText.contains("[只读]") then "\n\n" + MountedProjectList.ReadOnlyBoundaryRule

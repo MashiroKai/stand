@@ -24,14 +24,9 @@ const IDB_ENTRY_MAX_BYTES = 512 * 1024;
  *   offset: number,
  *   hasMore: boolean,
  *   pageFingerprint: any,
- *   scrollTop: number | null,
- *   atBottom: boolean,
  *   updatedAt: number,
  * }>} */
 const memoryCache = new Map();
-
-/** @type {Map<string, { scrollTop: number, atBottom: boolean }>} */
-const scrollMemory = new Map();
 
 let idbPromise = null;
 
@@ -58,7 +53,6 @@ function openHistoryIdb() {
 }
 
 function hydrateEntryFromSnap(sessionId, snap) {
-  const savedScroll = scrollMemory.get(sessionId);
   return {
     sessionId,
     messages: snap.messages,
@@ -66,8 +60,6 @@ function hydrateEntryFromSnap(sessionId, snap) {
     offset: snap.offset || 0,
     hasMore: !!snap.hasMore,
     pageFingerprint: snap.pageFingerprint || null,
-    scrollTop: savedScroll ? savedScroll.scrollTop : null,
-    atBottom: savedScroll ? savedScroll.atBottom : true,
     updatedAt: snap.updatedAt || Date.now(),
   };
 }
@@ -217,17 +209,11 @@ export function getCachedSessionHistory(sessionId) {
   const mem = memoryCache.get(sessionId);
   if (mem) {
     touchLru(sessionId, mem);
-    const savedScroll = scrollMemory.get(sessionId);
-    if (savedScroll) {
-      mem.scrollTop = savedScroll.scrollTop;
-      mem.atBottom = savedScroll.atBottom;
-    }
     return mem;
   }
   const store = readStorageStore();
   const snap = store.entries[sessionId];
   if (snap && Array.isArray(snap.messages)) {
-    const savedScroll = scrollMemory.get(sessionId);
     const hydrated = {
       sessionId,
       messages: snap.messages,
@@ -235,8 +221,6 @@ export function getCachedSessionHistory(sessionId) {
       offset: snap.offset || 0,
       hasMore: !!snap.hasMore,
       pageFingerprint: snap.pageFingerprint || null,
-      scrollTop: savedScroll ? savedScroll.scrollTop : null,
-      atBottom: savedScroll ? savedScroll.atBottom : true,
       updatedAt: snap.updatedAt || Date.now(),
     };
     touchLru(sessionId, hydrated);
@@ -253,7 +237,6 @@ export function getCachedSessionHistory(sessionId) {
 export function setCachedSessionHistory(sessionId, page) {
   if (!sessionId || !page || !Array.isArray(page.messages)) return;
   const prev = memoryCache.get(sessionId);
-  const savedScroll = scrollMemory.get(sessionId);
   const msgs = page.messages.length > MAX_CACHED_MESSAGES
     ? page.messages.slice(-MAX_CACHED_MESSAGES)
     : page.messages.slice();
@@ -266,8 +249,6 @@ export function setCachedSessionHistory(sessionId, page) {
     offset,
     hasMore: offset > 0 || !!page.hasMore,
     pageFingerprint: page.pageFingerprint ?? prev?.pageFingerprint ?? null,
-    scrollTop: savedScroll ? savedScroll.scrollTop : (prev ? prev.scrollTop : null),
-    atBottom: savedScroll ? savedScroll.atBottom : (prev ? prev.atBottom : true),
     updatedAt: Date.now(),
   };
   touchLru(sessionId, entry);
@@ -430,37 +411,12 @@ export function prependCachedSessionHistory(sessionId, olderMessages, newOffset,
 }
 
 /**
- * Save scroll position before leaving `sessionId`.
- * @param {string} sessionId
- * @param {HTMLElement | null | undefined} chatEl
- */
-export function saveSessionScrollState(sessionId, chatEl) {
-  if (!sessionId || !chatEl) return;
-  // Don't overwrite scroll state if the chat container only has a loader / is empty
-  if (!chatEl.children.length || (chatEl.children.length === 1 && chatEl.firstElementChild?.classList.contains('history-loader'))) {
-    return;
-  }
-  const distFromBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight;
-  const stateObj = {
-    scrollTop: chatEl.scrollTop,
-    atBottom: distFromBottom <= 48,
-  };
-  scrollMemory.set(sessionId, stateObj);
-  const entry = memoryCache.get(sessionId);
-  if (entry) {
-    entry.scrollTop = stateObj.scrollTop;
-    entry.atBottom = stateObj.atBottom;
-  }
-}
-
-/**
  * Remove a session from cache (e.g. on deleteSession).
  * @param {string} sessionId
  */
 export function evictSessionHistoryCache(sessionId) {
   if (!sessionId) return;
   memoryCache.delete(sessionId);
-  scrollMemory.delete(sessionId);
   const store = readStorageStore();
   if (store.entries[sessionId]) {
     delete store.entries[sessionId];
@@ -480,7 +436,6 @@ export function evictSessionHistoryCache(sessionId) {
 
 export function clearSessionHistoryCache() {
   memoryCache.clear();
-  scrollMemory.clear();
   try { localStorage.removeItem(deviceScopedKey(STORAGE_KEY)); } catch { /* ignore */ }
   openHistoryIdb().then((db) => {
     if (!db) return;
