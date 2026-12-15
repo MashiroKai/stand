@@ -10,12 +10,14 @@
 运行：python3 plugins/bot-creator/tests/test_bot_api.py -v
 """
 
+import ast
 import contextlib
 import importlib.util
 import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -197,10 +199,13 @@ class RouteContract(unittest.TestCase):
         self.assertEqual(code, 0)                     # Bot 已建成 ⇒ 不是失败退出
         self.assertIn("bot-3", out)
         self.assertIn("⚠ soul 没写进去", out)
-        # 重试命令必须**照抄就能跑**：绝对脚本路径 + 真实 soul 文件路径
+        # 重试命令必须**照抄就能跑**：绝对脚本路径 + 真实 soul 文件路径 + 当前解释器字面路径
         self.assertIn("soul bot-3 --file", out)
         self.assertTrue(str(Path(bot_api.SCRIPT_PATH).resolve()) in out)
         self.assertTrue(str(Path(soul).resolve()) in out)
+        interp = sys.executable or "python3"
+        self.assertIn('"%s"' % interp, out)          # 用的是 sys.executable，不是写死的 python3
+        self.assertNotIn('python3 "', out)            # 只有 py / python 的机器照抄也不会跑不起来
 
     def test_create_requires_name(self):
         code, _, err = run(["create"], Recorder())
@@ -455,6 +460,40 @@ class PackageShape(unittest.TestCase):
         self.assertIsNotNone(desc, "frontmatter 缺 description")
         self.assertEqual(name.group(1).strip(), PACKAGE.name)     # skill id = <plugin>/<skill>
         self.assertGreater(len(desc.group(1).strip()), 20)
+
+
+class NoChildProcess(unittest.TestCase):
+    """脚本不得自己起子进程 / 再拉一个解释器（补条 2026-12-15 作者令）。
+
+    扫的是 `bot_api.py` 本体：`subprocess|os.system|Popen|os.exec|spawn|os.popen` 必须零命中。
+    真需要拉起解释器（例如给用户一条能照抄的重试命令）时，用 `sys.executable` 的**字面路径**，
+    不许写死 `python3` —— 只有 `py -3` / `python` 的 Windows 机器照抄会跑不起来。
+    """
+
+    SCAN = re.compile(r"subprocess|os\.system|Popen|os\.exec|spawn|os\.popen")
+
+    def test_no_child_process_or_interpreter_launch_in_script(self):
+        hits = [
+            "%d: %s" % (no, line.strip())
+            for no, line in enumerate(SCRIPT.read_text(encoding="utf-8").splitlines(), 1)
+            if self.SCAN.search(line)
+        ]
+        self.assertEqual(hits, [], "bot_api.py 不得起子进程/再拉解释器；要拉就用 sys.executable 的字面路径")
+
+    def test_no_hardcoded_python3_command_string_in_script(self):
+        """程序里不许拼出以写死的 `python3` 开头的命令串（只有 py / python 的机器照抄会跑不起来）。"""
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn('python3 "', text)
+        self.assertNotIn("python3 '", text)
+        # 更严的一层：AST 里任何以 "python3" 起头的字符串常量都不许有（别处仍可用于注释/安装文案）
+        tree = ast.parse(text)
+        offenders = [
+            "L%d: %r" % (node.lineno, node.value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and node.value.lstrip().startswith("python3 ")   # "python3 " + 参数 = 命令串；裸令牌（兜底默认值）不算
+        ]
+        self.assertEqual(offenders, [], "代码里拼出了写死 python3 的命令串（应改用 sys.executable 字面路径）")
 
 
 if __name__ == "__main__":

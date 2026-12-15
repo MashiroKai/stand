@@ -8,6 +8,8 @@
 
 用法：
   python3 scripts/bot_api.py [--port N] [--home DIR] [--json] <verb> [选项]
+  （Windows 上只有 `py` / `python` 时，把命令里的 python3 换成 `py -3` 或 `python`
+    —— 取哪个见 SKILL 第 0 步的探测片段；本脚本内部不起任何子进程，不会自己再拉解释器）
 
 verbs：
   preflight                   第 0 步：一条命令同时查运行时（Python ≥3.8）与引擎可达
@@ -384,11 +386,14 @@ def cmd_create(api, args, out):
         try:
             api.call("PUT", "/bots/%s/soul" % bot_id, {"content": soul})
         except Fail as exc:
+            # 补写命令里的解释器用 sys.executable 的**字面路径**（此刻正在跑的就是它），
+            # 不写死 `python3` —— 只有 `py -3` / `python` 的 Windows 机器照抄会跑不起来。
+            interp = sys.executable or "python3"
             if args.soul_file:
-                retry = 'python3 "%s" soul %s --file "%s"' % (
-                    SCRIPT_PATH, bot_id, Path(args.soul_file).resolve())
+                retry = '"%s" "%s" soul %s --file "%s"' % (
+                    interp, SCRIPT_PATH, bot_id, Path(args.soul_file).resolve())
             else:
-                retry = 'python3 "%s" soul %s --text "<同一段 soul>"' % (SCRIPT_PATH, bot_id)
+                retry = '"%s" "%s" soul %s --text "<同一段 soul>"' % (interp, SCRIPT_PATH, bot_id)
             warnings.append("soul 没写进去：%s\n  补写（不会新建 Bot）：%s" % (exc.message, retry))
 
     if args.json:
