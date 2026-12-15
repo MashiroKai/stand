@@ -48,10 +48,11 @@
 ),
 .nf-field,
 .nf-tag-input {
-  /* 文字/光标色（2026-12-11 dark-input-contrast 根治）：表单控件不继承 body color，
-     未显式声明时浏览器 UA FieldText 落回纯黑 #000，在暗色底上黑底黑字。 */
+  /* 文字色（2026-12-11 dark-input-contrast 根治）：表单控件不继承 body color，
+     未显式声明时浏览器 UA FieldText 落回纯黑 #000，在暗色底上黑底黑字。
+     光标色（2026-12-15 作者令回滚）：统一回到身份绿 --color-primary（#07c160）。 */
   color: var(--color-text, var(--text));
-  caret-color: var(--color-text, var(--text));
+  caret-color: var(--color-primary);
   /* 底：与 #input-bar 同一个玻璃底（--nf-glass-bg 单源，逐值同） */
   background: var(--nf-field-bg);
   /* 边：中性灰细边（正文色 14% 混色，两主题自适应，**永不是品牌蓝**） */
@@ -114,7 +115,7 @@
 .nf-field:-webkit-autofill:hover,
 .nf-field:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--color-text, var(--text));
-  caret-color: var(--color-text, var(--text));
+  caret-color: var(--color-primary);
   transition: background-color 999999s ease-in-out 0s;
 }
 
