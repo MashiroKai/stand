@@ -380,16 +380,21 @@ final case class RestartReceipt(
    `kind=remote ∧ deviceName 非空` 的条目调只读动作 `BgStatus`（`BgStatusAction` 经
    `NeblinkRoutes` / `NeblinkRelayTunnel` 分发；对端读 `RemoteExecCancelRegistry.isLive(jobId)`，
    **绝不取消**；`RemoteExecutor.probeRemoteBgStatus`，20s 超时）：
-   - `alive=true` ⇒ 按原 `jobId/deviceName/outputPath/归属/startedAtMs` 重新 `register` 进
-     `tasks`（输出腿 `/bg-tasks/:jobId/remote-output` 据 `find(jobId)` 恢复可用）；
+   - `alive=true` ⇒ 按原 `jobId/deviceName/outputPath/归属/startedAtMs` **重挂等待/轮询腿**
+     （B4 收尾，见下条 9；缺省重挂动作 = 仅重新 `register` 恢复输出腿，生产 boot 注入
+     `RemoteExecutor.reattachRemoteBackground`）；
    - `alive=false`（对端已结束）⇒ 终态展示行 `broken`；
    - 探活失败 / 不可达 / 对端无应答（旧对端）⇒ 保守判「不可证明已结束」⇒ 终态展示行
      `interrupted-by-restart`（`broken` 只在对端明确答复已结束时标）。
    本地任务（`kind != remote` 或 `deviceName` 空）⇒ 终态展示行 `interrupted-by-restart`。
-   **遗留（未完成）**：重挂成功的 remote 行只重新登记、未起等待/轮询 fiber——
-   `BgTaskLiveness.probeRemote` 对其可能判 Dead、`BgTaskReaper` 可能回收该行；本轮只钉
-   GRR-12（重挂输出腿登记 / 对端已结束 broken）与 GRR-12b（`BgStatus` 只读），长活轮询
-   延后。
+   B4 收尾（提交 `60c3d117a`）补齐原遗留「重挂行只登记、无等待/轮询 fiber」：重挂行
+   沿用新发起远端任务同一条腿（`startRemoteHeartbeat` / `runRemoteBgFiber` /
+   `remoteTerminalLeg` / `notifyRemoteBgResultOwned`——心跳、句柄图活性、`fillRemote`
+   输出灌账、unregister、账本、ExternalEvent、WS 终态帧同一落点）；另修一个 boot
+   顺序缺陷：`bgRestartDisposition` 原在早段 boot 链、早于 `RemoteExecutor.initialize`
+   ⇒ `probeRemoteBgStatus` 恒 `Left` ⇒ 所有 remote 条目永远落 `interrupted-by-restart`、
+   重挂分支从不触发；现移到 neblink 装配后的就绪链（`wireSessionEnsurer` 之后、
+   `wireRootResume` 与启动通报之前）。
 4. **面板态与展示行**：`interrupted-by-restart` / `broken` 是**终态展示行**
    （`BgTaskRegistry.interruptedRowsRef`，**不进 `tasks`**，不污染 waitingTasks /
    restartBlockers / 节点完成闸），经 `activeTasksJson` 与活动行同形下发（多 `finishedAt /
@@ -436,3 +441,48 @@ final case class RestartReceipt(
    gen2 后迟到的 gen1 归档保留 gen2、`SuccessorContext.load` 成功；gen2 自归档成功；
    不可解码文件保守保留）。活体脚本不再等 `handover complete`，bind 后连拍 5 次重启全成功。
 8. **活体与门禁读数**：见 tasks.md 验收仪表与交付说明（jar 形态隔离实例）。
+9. **B4 收尾（作者裁定⑤「远端重挂进 B4」，提交 `60c3d117a`）**：
+   - **重挂等待/轮询腿**（`RemoteExecutor.reattachRemoteBackground`，经
+     `BgTaskRegistry.restoreFromSnapshot(..., reattach = …)` 在探活 alive 后注入）：
+     复用新发起远端任务那条腿（`startRemoteHeartbeat` → `runRemoteBgFiber` 句柄入
+     `bgWaitFibers` 图 → `remoteTerminalLeg`/`notifyRemoteBgResultOwned`）；轮询只读
+     `BgStatus`（`probeRemoteBgStatus`）直到对端结束（`alive=false`），再经既有日志
+     分片腿 `readBgLogChunk`（generation+offset 从头分片收全；fallback `readBgLogTail`）
+     拉回输出调用 `remoteTerminalLeg(Right(output))` ⇒ `fillRemote` 完成 + 输出收全 +
+     账本 + ExternalEvent + WS 终态帧；对端不可达继续等到等待上限（沿用
+     `bgHttpWaitTimeout`：等待型 1h / persistent 30d），上限到点走既有契约 3
+     （`isWaitCapTimeout` ⇒ 先 `bg-cancel` 再落终态）；`outputPath` 缺席/输出拉取失败
+     如实落 failed 原因（不虚报）。`runRemoteBgFiber` 加注册闸（fiber 先挂 Deferred
+     闸、外层完成句柄入图后才放行）消灭「极快终态先完成、句柄后入图」的残留键竞态。
+   - **重挂保护**：`RemoteExecutor.reattachPending` 集在登记行**之前**置位、
+     `runRemoteBgFiber` guarantee 清点；`bgWaitAlive` 认在册 ⇒ 重挂行在首次探活完成
+     （及整个等待腿生命周期）期间 `BgTaskLiveness.probeRemote` 恒 `Alive`，Reaper
+     不回收。登记/预置阶段失败：清保护 + 退行，`restoreFromSnapshot` 兜底落
+     `interrupted-by-restart`（`brokenReason = remote reattach failed: …`）。
+   - **终态投递**：boot ctx 无活 agent ref；终态落账时（`remoteTerminalLeg` 前）经
+     `resolveAgentRef`（GatewayMain 注入 `sharedResources.ensureSessionActorRef`，
+     只激活已持久化会话、不造幽灵）现解析属主 ref 后写 `ctx.agentActorRef`——ExternalEvent
+     与 WS 终态帧照常；解析不到 ⇒ None（账本+输出留存+轨迹仍完整）。
+   - **用例**：`BgDispositionAcrossRestartSpec` GRR-12c（重挂→对端仍活→跟到结束→终态
+     completed + 输出完整 + exit 标记 + ExternalEvent + WS 帧）、GRR-12d（重挂→对端
+     中途结束→终态+输出）、GRR-12e（重挂行在首次探活完成前/进行中 Liveness=Alive 且
+     `BgTaskReaper.reapDead` 不回收，放行后正常落终态）、GRR-12f（boot 接线顺序：早段
+     链无 `bgRestartDisposition`、`RemoteExecutor.initialize` 之后且在
+     `wireRootResume`/`RestartRecoveryNotice.notifyOnStartup` 之前）。
+   - **活体**：远端重挂需对端运行含 `BgStatusAction` 的同版引擎并处于配对网络（隔离
+     home 默认不向生产网注册——EnrollGuard）；KAI / PC-20250724ETEA 为在线生产设备，
+     不部署新 jar 到对端、不碰对端生产实例的前提下无法构成合法对端，故本轮不跑远端
+     重挂活体（原因记档）；隔离实例活体沿用 B4 e2e（本地 bg 部分）。
+   - **通报文案**（提交 `a1b374332`）：`formatNotification` 去 Markdown 标记
+     （`###`/`####` 标题与 taskId/jobId 反引号 → 纯文本，含 `formatItemLine`）；
+     「判定依据：」判 `cause.evidence` 是否自带「依据：」前缀并剥离（消灭
+     「判定依据：依据：」）。
+   - **HealthRoutes 409 事实（不改代码）**：F5 两处硬拦删除后，`POST /api/shutdown?
+     intent=restart` 的 409 仅在 `intent` 含 `restart` ∧
+     `BgTaskRegistry.restartBlockers` 非空（即 `tasks` 里仍有任一行：等待型 ∪ persistent
+     服务型，本地+远端；含本次重挂成功的 remote 行）时触发；`dryRun=true` 同样先吃
+     409。前端无任何入口调它（settings 重启按钮 2026-11-06 已移除，locale 注释明示
+     「frontend has no emit face」；且该门自身 Loopback ∧ 无 Origin ∧ BearerFileOnly
+     拒 session cookie ⇒ 浏览器页面本就走不到）。实际调用方只有
+     `ops/stand-restart.sh --hot` 交权腿（无 dryRun）与 CLI `stand switch` /
+     `stand migrate` 的忙检（`?intent=restart&dryRun=true`）。

@@ -198,12 +198,28 @@
     {
      "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
      "name": "GRR-12b BgStatus action is read-only: reports alive=false for unknown job, never cancels, rejects empty jobId"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12c remote reattach keeps polling while peer is alive, then collects full output and settles completed"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12d remote reattach when the peer ends mid-way still settles terminal with output"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12e reattached remote row is NOT reaped by Liveness/Reaper before its first probe completes"
+    },
+    {
+     "path": "src/test/scala/nebflow/core/hotrestart/BgDispositionAcrossRestartSpec.scala",
+     "name": "GRR-12f boot wiring runs bg disposition after RemoteExecutor.initialize and before root resume / restart notice"
     }
    ],
    "manual": {
-    "reason": "B4 已落地（提交 fc74f7d9a / c44690b67）：boot 处置腿按 jobId+deviceName 调只读 BgStatus 探活——alive 重新登记恢复输出腿、peer-ended 标 broken、不可达/无应答保守标 interrupted-by-restart；面板态与通报同源下发。重挂行未起等待/轮询 fiber（遗留，见 design §13 B4 偏离 3）。",
-    "steps": "运行 BgDispositionAcrossRestartSpec 的 GRR-12（remote alive / remote ended / local 三分支）与 GRR-12b（BgStatus 只读、绝不取消）；活体脚本核对面板/通报态。",
-    "expected": "对端仍在跑：按原 jobId 重新登记、输出腿可用；对端已结束：终态展示行 status=broken；本地/不可达：interrupted-by-restart；BgStatus 永不取消对端任务。"
+    "reason": "B4 已落地（提交 fc74f7d9a / c44690b67）；B4 收尾（提交 60c3d117a）补齐远端重挂等待/轮询腿：boot 处置腿按 jobId+deviceName 调只读 BgStatus 探活——alive 经 RemoteExecutor.reattachRemoteBackground 重挂等待腿（复用远端任务终态腿，轮询到对端结束收全输出落终态+通知，重挂保护使探活窗口内不被 Liveness/Reaper 回收），peer-ended 标 broken、不可达/无应答保守标 interrupted-by-restart；boot 处置腿移到 RemoteExecutor.initialize 之后（见 design §13 B4 偏离 3/9）。",
+    "steps": "运行 BgDispositionAcrossRestartSpec 的 GRR-12/12b/12c/12d/12e/12f；活体远端重挂未跑（对端生产设备不部署新 jar；见 design §13 B4 偏离 9）。",
+    "expected": "对端仍在跑：重挂等待腿跟到结束、终态 completed + 输出完整 + 通知；重挂→对端中途结束：终态+输出；重挂行在首次探活完成前 Liveness=Alive 且 Reaper 不回收；对端已结束（探活 alive=false）：终态展示行 status=broken；本地/不可达：interrupted-by-restart；BgStatus 永不取消对端任务。"
    }
   },
   {
