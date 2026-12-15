@@ -434,7 +434,7 @@ function sheetHtml(id) {
     ? `<div class="recording-vp-error" role="alert">${escapeHtml(String(sh.error.message || ''))}</div>`
     : '';
   return `<div class="recording-doc-sheetwrap" data-rec-sheetwrap>`
-    + `<div class="recording-speaker-card nf-glass" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.doc.speakerTitle'))}">`
+    + `<div class="recording-speaker-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('recording.doc.speakerTitle'))}">`
     + `<div class="recording-speaker-title">${escapeHtml(t('recording.doc.speakerTitle'))}</div>`
     + `<div class="recording-speaker-row">`
     + `<span class="recording-doc-av" aria-hidden="true">${escapeHtml(initialOf(sh.name || sh.label))}</span>`
