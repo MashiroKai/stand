@@ -110,7 +110,7 @@ class AnthropicAdapter(
                     )
                   )
                 case Left(reason) =>
-                  logger.warn(
+                  logger.warnSync(
                     s"anthropic wire: image degraded to text placeholder (provider=$providerId): $reason"
                   )
                   List(

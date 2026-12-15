@@ -301,7 +301,7 @@ class OpenAiAdapter(
               nebflow.core.tools.ImageInject.validateWireImage(data, mediaType) match
                 case Right(mime) => (Some((data, mime)), None)
                 case Left(reason) =>
-                  logger.warn(
+                  logger.warnSync(
                     s"openai wire: image degraded to text placeholder (provider=$providerId): $reason"
                   )
                   (None, Some(nebflow.core.tools.ImageInject.omittedImageText(reason)))
