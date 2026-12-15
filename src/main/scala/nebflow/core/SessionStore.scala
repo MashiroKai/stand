@@ -2016,15 +2016,24 @@ class SessionStore(
   /**
    * Bot unify Phase 1: promote an existing (or newly created) session to a Bot session
    * in-place without touching message history files.
+   *
+   * `sessionKind`（宠物形象 B1）：默认 `Some("bot")` = 原有语义；调用方带
+   * `sessionKind = Some("temp")` 时只写归属（`botId`）而**不动** kind —— 宠物/
+   * Bot 制作会话是 temp 会话，不占 Bot 本体会话那口。
    */
-  def promoteToBotSession(id: String, botId: String, name: Option[String] = None): IO[Option[SessionMeta]] =
+  def promoteToBotSession(
+    id: String,
+    botId: String,
+    name: Option[String] = None,
+    sessionKind: Option[String] = Some("bot")
+  ): IO[Option[SessionMeta]] =
     indexRef
       .modify { case (activeId, sessions, folders) =>
         var matched: Option[SessionMeta] = None
         val updated = sessions.map { s =>
           if s.id == id then
             val next = s.copy(
-              sessionKind = Some("bot"),
+              sessionKind = sessionKind,
               botId = Some(botId),
               name = name.map(_.trim).filter(_.nonEmpty).getOrElse(s.name),
               updatedAt = System.currentTimeMillis()

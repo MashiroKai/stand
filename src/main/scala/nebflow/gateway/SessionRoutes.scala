@@ -5,6 +5,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import nebflow.core.BotStore
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -241,15 +242,37 @@ private[gateway] object SessionRoutes:
             val agentName = body.hcursor.downField("agentName").as[Option[String]].getOrElse(None)
             val folderId = body.hcursor.downField("folderId").as[Option[String]].getOrElse(None)
             val sessionKind = body.hcursor.downField("sessionKind").as[Option[String]].getOrElse(None)
+            // 宠物形象 B1：可选**目标 Bot**。归属仍走 `SessionMeta.botId` 这一条既有
+            // 语义（写腿 = promoteToBotSession），不新造归属；`sessionKind` 原样保留
+            // ⇒ `{"sessionKind":"temp","botId":"x"}` 得到 kind=temp + botId=x。
+            val targetBotId =
+              body.hcursor.downField("botId").as[Option[String]].toOption.flatten.map(_.trim).filter(_.nonEmpty)
             // 2026-09-12 权限全局单一权威源（设计 §10 #16 / §13 #13）：**不再把全局档位
             // 写进会话 meta**。新会话的**有效档位** = 全局值，由 resolver（覆盖 ?? 全局）
             // 保证，与盘上键无关 —— 此前把全局值写进 meta 正是"会话各自持有权威档位"的
             // 承载面（索引损坏恢复路径把顶档写回落盘 ⇒ R1/T-2）。
-            sessionStore
-              .createSession(name, agentName = agentName, folderId = folderId, sessionKind = sessionKind)
-              .flatMap { meta =>
-                Ok(meta.asJson)
-              }
+            val createSessionIO = sessionStore.createSession(
+              name,
+              agentName = agentName,
+              folderId = folderId,
+              sessionKind = sessionKind
+            )
+            targetBotId match
+              case None => createSessionIO.flatMap(meta => Ok(meta.asJson))
+              case Some(target) =>
+                BotStore.default.get(target).flatMap {
+                  case None =>
+                    // 不静默建一个无归属会话：目标 Bot 不存在 ⇒ 可读错误。
+                    BadRequest(Json.obj("error" -> s"Bot not found: $target".asJson))
+                  case Some(_) =>
+                    createSessionIO
+                      .flatMap(meta =>
+                        sessionStore
+                          .promoteToBotSession(meta.id, target, sessionKind = sessionKind)
+                          .map(_.getOrElse(meta))
+                      )
+                      .flatMap(meta => Ok(meta.asJson))
+                }
           }
         }
 
