@@ -236,9 +236,10 @@ export function mountBrowserTakeover(pane, ticket, correlationId, ctx = {}) {
 /**
  * Mount a direct BU browser stream inside a Canvas `url` tab (no AskHost correlationId).
  * @param {HTMLElement} pane
- * @param {{ ticket: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void }} opts
+ * @param {{ ticket?: string, session?: string, tabId?: string, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void }} [opts]
  */
 export function mountCanvasBrowserStream(pane, opts = {}) {
+  /** @type {(action: string) => boolean|void} */
   let navFn = () => false;
   const dispose = mountBrowserViewer(pane, {
     mode: 'takeover',
@@ -256,7 +257,7 @@ export function mountCanvasBrowserStream(pane, opts = {}) {
 
 /**
  * @param {HTMLElement} pane
- * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void, onNavReady?: (fn: (action: string) => boolean) => void }} opts
+ * @param {{ mode: string, ticket?: string, correlationId?: string, agentSessionId?: string, agentName?: string, session?: string, tabId?: string, canvasUrlMode?: boolean, onReady?: () => void, onUrlChange?: (msg: any) => void, onFallback?: (reason: string, code?: string) => void, onNavReady?: (fn: (action: string) => boolean|void) => void }} opts
  */
 function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId, agentName, session, tabId, canvasUrlMode = false, onReady, onUrlChange, onFallback, onNavReady }) {
   const watch = mode === 'watch';

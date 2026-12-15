@@ -45,7 +45,9 @@ import state from './state.js';
 // 判定集与 renderBgDropdown 的可见行过滤逐字同源：running / cancelling + 留存期内
 // 的终态行（completed / failed / cancelled）。留存期到点（evictAt）的行不算——
 // 1s 清扫会把它从桶里摘掉，徽章不许比行集多活一拍。
-const BG_TERMINAL_STATUSES = ['completed', 'failed', 'cancelled'];
+// 后台处置批 B4（2026-12-15）：重启后由后端快照落成的终态展示行（interrupted-by-restart /
+// broken）同属终态集——徽章计数 / 单元清扫 / 可见行过滤同源纳入；留存期与其它终态一致。
+const BG_TERMINAL_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted-by-restart', 'broken'];
 
 /** 终态判定（任务行/帧/寿命扫描共用的唯一状态集合）。 */
 export function isBgTaskTerminal(status) {

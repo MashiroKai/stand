@@ -165,23 +165,42 @@ test.describe('面板脸', () => {
     await context.close();
   });
 
-  test('P1b 面板锚定入口按钮（作者令 2026-10-26）：右缘对齐按钮右缘 + 顶缘贴按钮下缘', async ({ browser }) => {
+  test('P1b 面板锚定：入口按钮退役后走固定位（真 DOM），有入口钮时右缘对齐 + 贴钮上方', async ({ browser }) => {
     const { context, page, pageErrors } = await newPage(browser);
     await page.evaluate(() => {
       window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/entries', data: { entries: [], serverTime: 1 } });
-      // 入口按钮锚定：harness 初始化时 wirePanelButton 已造好真 #perception-btn
-      // （body 兜底腿）——直接把它钉到右下角（32×32 固定钮），量它量面板。
-      const b = document.getElementById('perception-btn');
-      b.style.cssText = 'position:fixed;right:60px;bottom:40px;width:32px;height:32px;';
     });
+    // ① 真 DOM 现状（Phase 2「顶部邮件入口已移除」）：wirePanelButton() 把
+    //    #perception-btn 删掉（perception.js:220-224），锚定腿因此走「按钮缺席 ⇒
+    //    固定位 top56/right16」的回退支。旧版用例假设该按钮还在，直接取它测宽高
+    //    ⇒ null.style 崩（既有红，2026-12-15 对齐真 DOM 修）。
+    const retired = await page.evaluate(() => document.getElementById('perception-btn') === null);
+    expect(retired, '入口按钮已由 wirePanelButton() 移除（Phase 2 裁定）').toBe(true);
     await page.evaluate(() => window.__openPanel());
+    const fallback = await page.evaluate(() => {
+      const p = document.getElementById('perception-panel').getBoundingClientRect();
+      return { top: Math.round(p.top), right: Math.round(innerWidth - p.right), vw: innerWidth, vh: innerHeight, pw: p.width, ph: p.height };
+    });
+    expect(fallback.top, '按钮缺席 ⇒ 固定位 top=56').toBe(56);
+    expect(fallback.right, '按钮缺席 ⇒ 固定位 right=16').toBe(16);
+    expect(fallback.pw, '面板不越视口右缘').toBeLessThanOrEqual(fallback.vw);
+    expect(fallback.ph, '面板不越视口下缘').toBeLessThanOrEqual(fallback.vh);
+
+    // ② 锚定数学仍被钉住（有权入口钮时）：把一枚 32×32 入口钮钉到右下角，
+    //    重开面板 ⇒ 右缘对齐钮右缘 + 下方放不下则整体翻到钮上方（作者令 2026-10-26）。
+    await page.evaluate(() => {
+      let b = document.getElementById('perception-btn');
+      if (!b) { b = document.createElement('button'); b.id = 'perception-btn'; document.body.appendChild(b); }
+      b.style.cssText = 'position:fixed;right:60px;bottom:40px;width:32px;height:32px;';
+      // 面板开着时 resize 会重跑 positionPanel（产品自身的重定位腿）——不必重开面板
+      window.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForTimeout(150);
     const anchored = await page.evaluate(() => {
       const btn = document.getElementById('perception-btn').getBoundingClientRect();
       const p = document.getElementById('perception-panel').getBoundingClientRect();
-      return { btnRight: btn.right, btnBottom: btn.bottom, pRight: p.right, pTop: p.top, vw: innerWidth };
+      return { btnRight: btn.right, btnBottom: btn.bottom, pRight: p.right, pTop: p.top };
     });
-    // 按钮贴近视口底（40px 缝 + 面板高 ~200）⇒ 下方放不下 → 翻到按钮上方；
-    // 右缘对齐恒成立（本批钉面）；顶缘 = 按钮上缘 − 8 缝 − 面板高 ≤ 按钮下缘 + 8。
     expect(Math.abs(anchored.pRight - anchored.btnRight), '面板右缘对齐入口按钮右缘').toBeLessThanOrEqual(2);
     expect(anchored.pTop, '下方放不下 → 整体翻按钮上方（顶缘高于按钮下缘）').toBeLessThan(anchored.btnBottom);
     expect(pageErrors).toEqual([]);
@@ -349,17 +368,21 @@ test.describe('快照卡脸', () => {
         subject: pd?.querySelector('[data-f="subject"]')?.textContent || '',
         to: pd?.querySelector('[data-f="to"]')?.textContent || '',
         ccRowHidden: pd?.querySelector('[data-cc-row]')?.hidden ?? null,
+        bccRowHidden: pd?.querySelector('[data-bcc-row]')?.hidden ?? null,
         fallbackHidden: (() => { const b = bubble?.querySelector('.option-box'); return b ? getComputedStyle(b).display === 'none' : null; })(),
-        btns: pd ? [...pd.querySelectorAll('.pp-btn')].map((b) => b.dataset.act) : [],
+        // 卡面三钮的真容器是 .pdraft-actions（.pp-btn 是面板/画布工具条的字形类，不在这里）
+        btns: pd ? [...pd.querySelectorAll('.pdraft-actions button')].map((b) => b.dataset.act) : [],
       };
     });
     expect(face.present, '快照面已挂载').toBe(true);
-    expect(face.rows).toEqual(['收件人', '抄送', '主题']);
+    // 主题走 .pdraft-subject（不是 .pdraft-mlabel 行）；#4873 起密送行与抄送行同为 mlabel（隐藏时也在集合里）
+    expect(face.rows).toEqual(['收件人', '抄送', '密送']);
     expect(face.subject).toBe('十月对账');
     expect(face.to).toBe('a@b.com、c@d.com');
     expect(face.ccRowHidden, 'cc 有值不隐藏').toBe(false);
+    expect(face.bccRowHidden, '无密送 ⇒ 密送行不出现（#4873）').toBe(true);
     expect(face.fallbackHidden, '默认选项区被接管隐藏').toBe(true);
-    expect(face.btns).toEqual(['send', 'canvas', 'abandon']);
+    expect(face.btns).toEqual(['abandon', 'canvas', 'send']);
     // 「照此发送」：POST send 成功 → 回执行 + answerAsk 同形帧
     await page.evaluate(() => document.querySelector('#chat .pdraft [data-act="send"]').click());
     await page.waitForTimeout(500);
@@ -426,7 +449,8 @@ test.describe('快照卡脸', () => {
     const face = await page.evaluate(() => {
       const pd = document.querySelector('#chat .pdraft');
       const receipt = pd.querySelector('.pdraft-receipt');
-      const btns = [...pd.querySelectorAll('.pp-actions button')].map((b) => ({ act: b.dataset.act, disabled: b.disabled }));
+      // 同一容器真相：卡面三钮 = .pdraft-actions button（旧 .pp-actions 选择器恒空⇒断言空转）
+      const btns = [...pd.querySelectorAll('.pdraft-actions button')].map((b) => ({ act: b.dataset.act, disabled: b.disabled }));
       return { bad: receipt?.classList.contains('bad'), text: receipt?.textContent || '', btns };
     });
     expect(face.bad, '失败回执 bad 色调').toBe(true);
@@ -702,5 +726,295 @@ test.describe('Canvas 编辑器脸', () => {
     expect(note, '移除缺失后发送成功').toBe(true);
     expect(pageErrors).toEqual([]);
     await context.close();
+  });
+});
+
+// ============================================================
+// ⑥ 写信面补齐（#4873）：快照卡密送行 / 画布新增附件 / 发送前地址闸
+//
+// 验收面（盘点报告 §I B7 五条）：
+//   ① 画布可新增附件 chip 并成功带附件发送（E3）；
+//   ② 缺附件路径时逐路径报错且拒发，画布与卡片两处都看得见（E5）；
+//   ③ 快照卡显示 BCC（S5）；
+//   ④ 未连邮箱时的错误原文可读（E6 + 卡片同形）；
+//   ⑤ 发送仍只能由用户点击——打开/编辑/加附件全程零 send 请求（E3 前置断言）。
+// 地址闸（任务书要做的第 3 项）：画布 E4 / 快照卡 S6 两面同判据、指名拦住。
+// ============================================================
+
+const DRAFT_BCC = { doc: { ...DRAFT.doc, bcc: ['g@h.com'] }, stale: false };
+const DRAFT_BADADDR = { doc: { ...DRAFT.doc, to: ['a@b.com', 'bob@'], cc: [] }, stale: false };
+const DRAFT_NO_TO = { doc: { ...DRAFT.doc, to: [], cc: [] }, stale: false };
+
+/** 草稿 mock 三件套（GET 草稿 / PUT 保存 / POST 发送并计数）。 */
+async function armDraft(page, draft) {
+  await page.evaluate((d) => {
+    window.__puts = [];
+    window.__sends = 0;
+    window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1', data: d });
+    window.__routes.push({
+      method: 'PUT', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1',
+      data: (p, opts) => { window.__puts.push(JSON.parse(opts.body).content); return { ok: true }; },
+    });
+    window.__routes.push({
+      method: 'POST', match: (p) => p === '/api/perception/mail/send',
+      data: () => { window.__sends += 1; return { draftId: 'draft-e2e-1', messageId: '<m9@x>', sentAt: 1700000000000, attachments: 1 }; },
+    });
+  }, draft);
+}
+
+test.describe('写信面补齐（#4873）', () => {
+  test('S5 快照卡显示密送行（有值才出现、与抄送行同样式）——验收 ③', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    await page.evaluate((draft) => {
+      window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1', data: draft });
+    }, DRAFT_BCC);
+    await page.evaluate(() => {
+      const bubble = window.__mkBubble(false);
+      window.__enhance(bubble, [{ id: 'perceptionDraft:draft-e2e-1', question: 'x', options: [{ label: 'a' }] }], 'ask-b1', 'sess-9');
+    });
+    await page.waitForTimeout(300);
+    // 展开渐进式披露（密送行在详情区，与抄送行同区）
+    await page.evaluate(() => document.querySelector('#chat .pdraft .pdraft-disclosure-btn').click());
+    const face = await page.evaluate(() => {
+      const pd = document.querySelector('#chat .pdraft');
+      const cc = pd.querySelector('[data-cc-row]');
+      const bcc = pd.querySelector('[data-bcc-row]');
+      const styleOf = (el) => (el ? getComputedStyle(el).display : 'absent');
+      return {
+        bccHidden: bcc?.hidden ?? null,
+        bccLabel: bcc?.querySelector('.pdraft-mlabel')?.textContent || '',
+        bccVal: bcc?.querySelector('[data-f="bcc"]')?.textContent || '',
+        ccVal: cc?.querySelector('[data-f="cc"]')?.textContent || '',
+        sameClass: !!bcc && !!cc && bcc.className === cc.className,
+        bccDisplay: styleOf(bcc),
+        ccDisplay: styleOf(cc),
+        meta: pd.querySelector('.pdraft-disclosure-meta')?.textContent || '',
+      };
+    });
+    expect(face.bccHidden, '有密送 ⇒ 该行不隐藏').toBe(false);
+    expect(face.bccLabel, '行标签 = 密送').toBe('密送');
+    expect(face.bccVal, '密送地址原文').toBe('g@h.com');
+    expect(face.ccVal, '抄送仍原样').toBe('e@f.com');
+    expect(face.sameClass, '与抄送行同一套样式（同一个 class）').toBe(true);
+    expect(face.bccDisplay, '密送行可见').not.toBe('none');
+    expect(face.bccDisplay).toBe(face.ccDisplay);
+    expect(face.meta, '披露行元信息带密送计数').toContain('密送 1');
+    expect(pageErrors).toEqual([]);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mail-perception-7-snapshot-bcc.png') });
+    await context.close();
+  });
+
+  test('E3 画布新增附件：挑本机文件 → 落盘路径进草稿并随发送带出——验收 ①⑤', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    const UPLOADED = '/home/harness/uploads/harness-session/1_report.pdf';
+    // 真上传腿 = XHR（不经 harness 的 fetch mock）⇒ 用 Playwright 在网络层应答，
+    // 形状与 UploadRoutes `/api/uploads/single` 的 200 响应逐字段一致。
+    await page.route('**/api/uploads/single**', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true, uploadId: 'up-1', path: UPLOADED, resourceKey: '1_report.pdf',
+        name: 'report.pdf', mimeType: 'application/pdf', size: 2048, sha256: 'deadbeef',
+      }),
+    }));
+    await armDraft(page, DRAFT);
+    await page.evaluate(() => window.__openEditor('draft-e2e-1', {}));
+    const pane = page.locator('#canvas-content .canvas-tab-pane[data-tab-id="perception-draft:draft-e2e-1"]');
+    await expect(pane).toBeVisible({ timeout: 10000 });
+    const before = await pane.evaluate((root) => ({
+      chips: root.querySelectorAll('.att-chip').length,
+      addLabel: root.querySelector('.att-add .nm')?.textContent || '',
+      fileInputs: root.querySelectorAll('input[type="file"]').length,
+    }));
+    expect(before, '添加前零 chip + 入口在位（产品既有文件选择样式）').toEqual({ chips: 0, addLabel: '添加附件', fileInputs: 1 });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mail-perception-8-editor-before-add.png') });
+    // 挑文件（用户的动作）→ 上传 → chip + 草稿记路径
+    await pane.locator('input[type="file"]').setInputFiles({
+      name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf-bytes'),
+    });
+    await page.waitForTimeout(1200); // 上传应答 + 600ms 防抖保存
+    const after = await pane.evaluate((root) => ({
+      chips: [...root.querySelectorAll('.att-chip')].map((c) => ({
+        name: c.querySelector('.nm')?.textContent || '',
+        sz: c.querySelector('.sz')?.textContent || '',
+        missing: c.classList.contains('missing'),
+      })),
+      noteClass: root.querySelector('.mail-send-note')?.className || '',
+      sendDisabled: root.querySelector('[data-t="send"]').disabled,
+    }));
+    // chip 名 = 落盘文件名（与 agent 给的路径同一条展示规则，不另造命名）
+    expect(after.chips, 'chip 出现且带人读大小').toEqual([{ name: '1_report.pdf', sz: '2 KB', missing: false }]);
+    expect(after.noteClass, '上传成功不落错误提示').not.toContain('err');
+    expect(after.sendDisabled, '附件在位 ⇒ 发送可用').toBe(false);
+    const puts = await page.evaluate(() => window.__puts);
+    expect(puts.some((c) => c.includes(`attach: ${UPLOADED}`)), '草稿落盘记的是落盘后的绝对路径').toBe(true);
+    // ⑤ 全程零自动发送：打开画布 + 加附件 + 保存都不发信
+    expect(await page.evaluate(() => window.__sends), '加附件不触发发送').toBe(0);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mail-perception-8b-editor-after-add.png') });
+    // 用户点「发送」才发（唯一发送入口）
+    await pane.locator('[data-t="send"]').click();
+    await page.waitForTimeout(700);
+    const sent = await pane.evaluate((root) => ({
+      n: window.__sends,
+      ok: !!root.querySelector('.mail-send-note')?.classList.contains('ok'),
+      text: root.querySelector('.mail-send-note')?.textContent || '',
+    }));
+    expect(sent.n, '点发送才发一封').toBe(1);
+    expect(sent.ok, '发送成功回执').toBe(true);
+    expect(sent.text).toContain('已发送');
+    expect(pageErrors).toEqual([]);
+    await context.close();
+  });
+
+  test('E4 画布发送前地址闸：格式不对指名拦住（一个请求都不发）', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    await armDraft(page, DRAFT_BADADDR);
+    await page.evaluate(() => window.__openEditor('draft-e2e-1', {}));
+    const pane = page.locator('#canvas-content .canvas-tab-pane[data-tab-id="perception-draft:draft-e2e-1"]');
+    await expect(pane).toBeVisible({ timeout: 10000 });
+    await pane.locator('[data-t="send"]').click();
+    await page.waitForTimeout(400);
+    const gate = await pane.evaluate((root) => ({
+      note: root.querySelector('.mail-send-note')?.textContent || '',
+      err: !!root.querySelector('.mail-send-note')?.classList.contains('err'),
+      sends: window.__sends,
+      saves: window.__puts.length,
+    }));
+    expect(gate.note, '指名道姓：坏地址原文出现').toContain('bob@');
+    expect(gate.note, '文案是地址格式不对（不是「发送失败」）').toContain('地址格式不对');
+    expect(gate.err, '错误色调').toBe(true);
+    expect(gate.sends, '被拦住 ⇒ 零发送请求').toBe(0);
+    expect(gate.saves, '被拦住 ⇒ 连保存都不做').toBe(0);
+    expect(pageErrors).toEqual([]);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mail-perception-9-editor-addr-gate.png') });
+    await context.close();
+
+    // 空收件人同样是「格式不对」的一面：没有收件人就不发
+    const { context: c2, page: p2, pageErrors: pe2 } = await newPage(browser);
+    await armDraft(p2, DRAFT_NO_TO);
+    await p2.evaluate(() => window.__openEditor('draft-e2e-1', {}));
+    const pane2 = p2.locator('#canvas-content .canvas-tab-pane[data-tab-id="perception-draft:draft-e2e-1"]');
+    await expect(pane2).toBeVisible({ timeout: 10000 });
+    await pane2.locator('[data-t="send"]').click();
+    await p2.waitForTimeout(400);
+    const empty = await pane2.evaluate((root) => ({
+      note: root.querySelector('.mail-send-note')?.textContent || '',
+      sends: window.__sends,
+    }));
+    expect(empty.note, '空收件人提示').toContain('收件人地址');
+    expect(empty.sends, '空收件人 ⇒ 零发送').toBe(0);
+    expect(pe2).toEqual([]);
+    await c2.close();
+  });
+
+  test('S6 快照卡发送前地址闸：同样的判据与指名文案', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    await armDraft(page, DRAFT_BADADDR);
+    await page.evaluate(() => {
+      const bubble = window.__mkBubble(false);
+      window.__enhance(bubble, [{ id: 'perceptionDraft:draft-e2e-1', question: 'x', options: [{ label: 'a' }] }], 'ask-bad-1', 'sess-9');
+    });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.querySelector('#chat .pdraft [data-act="send"]').click());
+    await page.waitForTimeout(400);
+    const gate = await page.evaluate(() => {
+      const el = document.querySelector('#chat .pdraft .pdraft-addr-err');
+      return {
+        shown: !!el && el.classList.contains('show'),
+        text: el?.textContent || '',
+        sends: window.__sends,
+        receipt: !!document.querySelector('#chat .pdraft .pdraft-receipt'),
+      };
+    });
+    expect(gate.shown, '卡片上的地址闸可见面出现').toBe(true);
+    expect(gate.text, '指名道姓').toContain('bob@');
+    expect(gate.sends, '被拦住 ⇒ 零发送请求').toBe(0);
+    expect(gate.receipt, '不是「发送失败」回执（请求没发出去）').toBe(false);
+    expect(pageErrors).toEqual([]);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mail-perception-9b-snapshot-addr-gate.png') });
+    await context.close();
+  });
+
+  test('E5 缺附件路径：逐路径原文在画布与卡片两处都看得见——验收 ②', async ({ browser }) => {
+    // 画布腿：开着就把缺失路径点名列在提示行（不是只把按钮变灰）
+    const { context, page, pageErrors } = await newPage(browser);
+    await armDraft(page, DRAFT_ATT);
+    await page.evaluate(() => window.__openEditor('draft-e2e-1', {}));
+    const pane = page.locator('#canvas-content .canvas-tab-pane[data-tab-id="perception-draft:draft-e2e-1"]');
+    await expect(pane).toBeVisible({ timeout: 10000 });
+    const canvasNote = await pane.evaluate((root) => ({
+      note: root.querySelector('.mail-send-note')?.textContent || '',
+      shown: !!root.querySelector('.mail-send-note')?.classList.contains('show'),
+      disabled: root.querySelector('[data-t="send"]').disabled,
+      missingChip: root.querySelectorAll('.att-chip.missing').length,
+    }));
+    expect(canvasNote.shown, '缺失提示行可见（无需点击）').toBe(true);
+    expect(canvasNote.note, '逐路径点名（缺的那一枚）').toContain('x.pdf');
+    expect(canvasNote.note, '在位的附件不误报').not.toContain('att.txt');
+    expect(canvasNote.missingChip, '缺失 chip 标红').toBe(1);
+    expect(canvasNote.disabled, '缺失 ⇒ 发送停用').toBe(true);
+    expect(await page.evaluate(() => window.__sends), '零发送').toBe(0);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'mail-perception-10-missing-att-canvas.png') });
+    await context.close();
+
+    // 卡片腿：服务端逐路径拒绝原文上回执（照此发送这条腿走服务端兜底）
+    const { context: c2, page: p2, pageErrors: pe2 } = await newPage(browser);
+    await p2.evaluate((draft) => {
+      window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1', data: draft });
+      window.__routes.push({
+        method: 'POST', match: (p) => p === '/api/perception/mail/send', status: 400,
+        data: { ok: false, code: 'invalid', error: '附件不存在：/nonexistent/x.pdf' },
+      });
+    }, DRAFT_ATT);
+    await p2.evaluate(() => {
+      const bubble = window.__mkBubble(false);
+      window.__enhance(bubble, [{ id: 'perceptionDraft:draft-e2e-1', question: 'x', options: [{ label: 'a' }] }], 'ask-att-1', 'sess-9');
+    });
+    await p2.waitForTimeout(300);
+    await p2.evaluate(() => document.querySelector('#chat .pdraft [data-act="send"]').click());
+    await p2.waitForTimeout(500);
+    const cardText = await p2.evaluate(() => document.querySelector('#chat .pdraft .pdraft-receipt')?.textContent || '');
+    expect(cardText, '卡片上看得见逐路径原文（服务端拒发文案）').toContain('/nonexistent/x.pdf');
+    expect(pe2).toEqual([]);
+    await c2.close();
+  });
+
+  test('E6 未连邮箱：错误原文可读，不被「发送失败」吞掉——验收 ④', async ({ browser }) => {
+    const UNCONNECTED = '尚未连接邮箱';
+    // 画布腿
+    const { context, page, pageErrors } = await newPage(browser);
+    await page.evaluate(({ draft, unconnected }) => {
+      window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1', data: draft });
+      window.__routes.push({ method: 'PUT', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1', data: { ok: true } });
+      // 服务端 NoAccount 的真实形状：502 + readable(f) = 「尚未连接邮箱」
+      window.__routes.push({ method: 'POST', match: (p) => p === '/api/perception/mail/send', status: 502, data: { ok: false, code: 'send_failed', error: unconnected } });
+    }, { draft: DRAFT, unconnected: UNCONNECTED });
+    await page.evaluate(() => window.__openEditor('draft-e2e-1', {}));
+    const pane = page.locator('#canvas-content .canvas-tab-pane[data-tab-id="perception-draft:draft-e2e-1"]');
+    await expect(pane).toBeVisible({ timeout: 10000 });
+    await pane.locator('[data-t="send"]').click();
+    await page.waitForTimeout(500);
+    const canvasText = await pane.evaluate((root) => root.querySelector('.mail-send-note')?.textContent || '');
+    expect(canvasText, '画布：原文可读').toContain(UNCONNECTED);
+    expect(pageErrors).toEqual([]);
+    await context.close();
+
+    // 卡片腿
+    const { context: c2, page: p2, pageErrors: pe2 } = await newPage(browser);
+    await p2.evaluate(({ draft, unconnected }) => {
+      window.__routes.push({ method: 'GET', match: (p) => p === '/api/perception/mail/drafts/draft-e2e-1', data: draft });
+      window.__routes.push({ method: 'POST', match: (p) => p === '/api/perception/mail/send', status: 502, data: { ok: false, code: 'send_failed', error: unconnected } });
+    }, { draft: DRAFT, unconnected: UNCONNECTED });
+    await p2.evaluate(() => {
+      const bubble = window.__mkBubble(false);
+      window.__enhance(bubble, [{ id: 'perceptionDraft:draft-e2e-1', question: 'x', options: [{ label: 'a' }] }], 'ask-noacct-1', 'sess-9');
+    });
+    await p2.waitForTimeout(300);
+    await p2.evaluate(() => document.querySelector('#chat .pdraft [data-act="send"]').click());
+    await p2.waitForTimeout(500);
+    const cardText = await p2.evaluate(() => document.querySelector('#chat .pdraft .pdraft-receipt')?.textContent || '');
+    expect(cardText, '卡片：原文可读').toContain(UNCONNECTED);
+    expect(pe2).toEqual([]);
+    await c2.close();
   });
 });
