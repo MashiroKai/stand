@@ -32,7 +32,7 @@ import { getLocale } from './i18n.js';
 import { createAskPanel } from './askPanel.js';
 import {
   SELECTION_CONTEXT_CHARS, MAX_PENDING_QUOTES,
-} from './msgQuote.js';
+} from './quoteConstants.js';
 // 回答词条化（设计正本 §5 G4/G5）：钩子在本模块注入，实现由 viewers/markdown.js
 // 的 termsForScope/buildTermMatcher/resolveTermKey 同一族承担（同源、不另建词表）。
 import { linkifyAskAnswer } from './askTermLinks.js';
@@ -802,6 +802,92 @@ function ensureAnchor() {
 function hideAnchor() {
   if (anchorEl) anchorEl.hidden = true;
   anchorSpan = null;
+}
+
+/** 菜单（长按/右键）打开前收起选区 Ask 按钮（外部入口；hideAnchor 仍私有）。 */
+export function hideSelectionAskAnchor() {
+  hideAnchor();
+}
+
+/**
+ * 菜单打开前抓取当前选区快照（单气泡/跨气泡均可）。只读，不动 DOM、不清选区
+ * —— 调用方拿到快照后自行决定是否 clearSelectionForMenu()。
+ * @returns {{snapshot: any, span: any}|null}
+ */
+export function captureSelectionForMenu() {
+  let span = null;
+  try { span = selectionSpan(); } catch { span = null; }
+  if (!span) return null;
+  let snapshot = null;
+  try { snapshot = mergedSelectionSnapshot(span); } catch { snapshot = null; }
+  if (!snapshot || !String(snapshot.selected || '').trim()) return null;
+  return { snapshot, span };
+}
+
+/** 选区快照是否覆盖该行（长按/右键落在被选中的消息上才用选区文本）。 */
+export function selectionCoversRow(captured, rowEl) {
+  if (!captured || !captured.span || !rowEl) return false;
+  const s = captured.span;
+  if (s.startRow === rowEl || s.endRow === rowEl) return true;
+  return !!(s.multi && coveredRows(s.chat, s.startRow, s.endRow).includes(rowEl));
+}
+
+/**
+ * 菜单打开时清掉系统选区并收起选区 Ask 按钮（作者实拍：菜单与解释圆钮重叠 +
+ * 气泡保留系统蓝色选区）。清选区会触发 selectionchange → scheduleAnchor 再收一次。
+ */
+export function clearSelectionForMenu() {
+  hideAnchor();
+  pressingAnchor = false;
+  pressedSpan = null;
+  if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = 0; }
+  try { window.getSelection()?.removeAllRanges(); } catch { /* noop */ }
+}
+
+/** 行的可见正文气泡（避开主会话显示档的空壳 `.nf-main-filtered`）。 */
+function rowBubbleForSpan(rowEl) {
+  if (!rowEl || !rowEl.querySelectorAll) return null;
+  const list = Array.from(rowEl.querySelectorAll('.bubble'));
+  if (!list.length) return null;
+  return list.find((b) => {
+    if (b.classList && b.classList.contains('nf-main-filtered')) return false;
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(b) : null;
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+    return String(b.textContent || '').trim().length > 0;
+  }) || bodyBubbleOf(rowEl, null);
+}
+
+/** 无选区时用整行正文构造伪选区跨度（不写入页面选区；只送去解释/锚点管线）。 */
+function spanForRow(rowEl) {
+  const chat = document.getElementById('chat');
+  if (!chat || !rowEl || !chat.contains(rowEl)) return null;
+  const bubble = rowBubbleForSpan(rowEl);
+  if (!bubble || !String(bubble.textContent || '').trim()) return null;
+  const range = document.createRange();
+  range.selectNodeContents(bubble);
+  if (!String(range.toString() || '').trim()) return null;
+  return { chat, range, startB: bubble, endB: bubble, startRow: rowEl, endRow: rowEl, multi: false };
+}
+
+/**
+ * 菜单「解释」项入口（菜单项把选中/整行交给本函数）：
+ *   · 有菜单捕获的选区快照（跨气泡/单气泡）⇒ 解释选区；
+ *   · 无选区 ⇒ 解释该行整条正文（同一 directExplainSelection 管线，同一锚点/弹窗）。
+ * 返回 true 表示已发起解释。
+ */
+export function explainFromMenu(rowEl, captured = null) {
+  let snapshot = captured && captured.snapshot ? captured.snapshot : null;
+  let span = captured && captured.span ? captured.span : null;
+  if (!snapshot || !String(snapshot.selected || '').trim()) {
+    span = spanForRow(rowEl);
+    if (!span) return false;
+    try { snapshot = mergedSelectionSnapshot(span); } catch { snapshot = null; }
+  }
+  if (!snapshot || !String(snapshot.selected || '').trim()) return false;
+  if (pressReleaseTimer) { clearTimeout(pressReleaseTimer); pressReleaseTimer = 0; }
+  pressingAnchor = false;
+  pressedSpan = null;
+  return directExplainSelection(snapshot, span);
 }
 
 /** 侧别判据（实测几何，不写死左右）：气泡中点相对**会话列中点**的符号。

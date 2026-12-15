@@ -18,7 +18,6 @@ import { t } from './i18n.js';
 import state from './state.js';
 import * as api from './friendsApi.js';
 import { sendDeviceText } from './dropbox.js';
-import { hardenSearchInput } from './searchFieldGuard.js';
 import { makeReference } from './refModel.js';
 import { dispatchUserMessageFrames } from './input.js';
 import {
@@ -28,7 +27,12 @@ import {
   openSessionInMainWindow,
   getBotBySessionId,
 } from './botMode.js';
-import { avatarEl } from './messages/elements.js';
+import { avatarEl, deviceAvatarEl } from './messages/elements.js';
+import { buildFieldShell } from './socialSearchCore.js';
+import { fmtTime } from './messages/timeFmt.js';
+import { toPreviewPlainText } from './chat/previewPlainText.js';
+import { showToast } from './modal.js';
+import { registerOverlayBack } from './gesture/backSwipe.js';
 import { createIconsIn } from './utils.js';
 import {
   buildForwardTargets,
@@ -57,7 +61,6 @@ export function registerForwardDataSource(ds) {
 }
 
 let activePicker = null;
-let toastTimer = null;
 /** 本次打开指定的「默认整理要求」（调用方给的输入，如录音转写导出腿的
  *  suggestedPrompt）。空 ⇒ 退回通稿文案；关窗即清，无跨次遗留。 */
 let pickerDefaultPrompt = '';
@@ -108,7 +111,7 @@ function kindBadgeFor(item) {
   return t('forwardPicker.kindFriend');
 }
 
-function renderTargetAvatar(item, size = 36) {
+function renderTargetAvatar(item, size = 40) {
   if (item.targetKind === 'bot') {
     if (item.bot) {
       return renderBotAvatarNode(item.bot, size);
@@ -122,7 +125,7 @@ function renderTargetAvatar(item, size = 36) {
     return wrap;
   }
   if (item.targetKind === 'device') {
-    return avatarEl({ isDevice: true, name: item.displayName }, size);
+    return deviceAvatarEl((item.conv && item.conv.device) || { platform: item.subtitle || '' }, size);
   }
   if (item.targetKind === 'group') {
     return avatarEl({ name: item.displayName }, size);
@@ -131,34 +134,36 @@ function renderTargetAvatar(item, size = 36) {
   return avatarEl(f, size);
 }
 
-function showForwardToast({ message, isError = false, target = null }) {
-  const existing = document.querySelector('.nf-fwd-toast');
-  if (existing) existing.remove();
-  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
-
-  const toast = el('div', `nf-fwd-toast${isError ? ' is-error' : ''}`);
-  toast.setAttribute('role', 'status');
-  toast.setAttribute('aria-live', 'polite');
-
-  const msgSpan = el('span', 'nf-fwd-toast-msg', message);
-  toast.appendChild(msgSpan);
-
-  if (!isError && target) {
-    const jumpBtn = el('button', 'nf-fwd-toast-jump', t('forwardPicker.jumpToTarget'));
-    jumpBtn.type = 'button';
-    jumpBtn.addEventListener('click', () => {
-      toast.remove();
-      if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
-      jumpToTarget(target);
-    });
-    toast.appendChild(jumpBtn);
+/** 一行目标的「最近一条 + 时间」（与消息页会话列表同一口径；纯展示，不改目标数据）。
+ *  · 好友/群/设备 = conv.lastMessage.body（toPreviewPlainText 去标记/换行）+ createdAt；
+ *  · Bot / 临时会话 = session.lastPreview + lastMessageAt（或 Bot 简介 + updatedAt）。
+ *  空摘要回落既有 subtitle（neblinkId / 群人数 / 设备 os / Bot 描述）。 */
+function previewAndTimeFor(item) {
+  const safeTime = (ts) => { try { return ts ? fmtTime(ts) : ''; } catch { return ''; } };
+  if (item.targetKind === 'bot') {
+    const s = item.session;
+    if (s) {
+      const prev = toPreviewPlainText(s.lastPreview || '') || item.subtitle || '';
+      const ts = s.lastMessageAt || s.updatedAt || s.createdAt || item.updatedAt;
+      return { preview: prev, time: safeTime(ts) };
+    }
+    let prev = item.subtitle || '';
+    if (item.bot) {
+      const intro = toPreviewPlainText(item.bot.intro || item.bot.description || '');
+      if (intro) prev = intro;
+    }
+    return { preview: prev, time: safeTime(item.updatedAt) };
   }
-
-  document.body.appendChild(toast);
-  toastTimer = setTimeout(() => {
-    toast.remove();
-    toastTimer = null;
-  }, 4500);
+  const c = item.conv;
+  if (c) {
+    const lm = c.lastMessage;
+    let prev = lm && lm.body ? toPreviewPlainText(lm.body) : '';
+    if (!prev) prev = item.subtitle || '';
+    let ts = item.updatedAt;
+    if (!ts && lm) ts = lm.createdAtMs ?? lm.createdAt ?? lm.timestamp ?? 0;
+    return { preview: prev, time: safeTime(ts) };
+  }
+  return { preview: item.subtitle || '', time: safeTime(item.updatedAt) };
 }
 
 function jumpToTarget(target) {
@@ -321,6 +326,9 @@ export function closeForwardPicker() {
   if (activePicker.onKeyDown) {
     document.removeEventListener('keydown', activePicker.onKeyDown, true);
   }
+  if (typeof activePicker.backRelease === 'function') {
+    try { activePicker.backRelease(); } catch { /* noop */ }
+  }
   if (activePicker.overlay && activePicker.overlay.parentNode) {
     activePicker.overlay.remove();
   }
@@ -371,11 +379,10 @@ export async function openForwardPicker(input) {
   const mode = (input && input.mode === FORWARD_MODE_MERGE) ? FORWARD_MODE_MERGE : FORWARD_MODE_EACH;
   const multi = sources.length > 1;
 
-  // Ensure bot list is populated if empty
-  try {
-    await ensureBotsLoaded({ force: false, emitUpdate: false });
-  } catch { /* non-fatal */ }
-
+  // 2026-12-15 性能整改（「转发窗口弹出时也非常卡顿」根因）：原实现在建任何 DOM
+  // 之前 `await ensureBotsLoaded(...)` —— bot 缓存冷/网络慢时整张弹窗被网络等待
+  // 卡住才出现。现改为：立刻用当前缓存（getCachedBots + state.sessions + 会话列表）
+  // 同步建壳渲染首屏；bot 列表在后台加载完成后（若弹窗仍开着）原位刷新列表。
   const mobile = isMobileMode();
   const overlay = el('div', `nf-fwd-overlay${mobile ? ' is-mobile' : ''}`);
   overlay.dataset.testid = 'nf-forward-picker-overlay';
@@ -398,26 +405,21 @@ export async function openForwardPicker(input) {
   header.append(cancelBtn, titleEl, spacerEl);
   dialog.appendChild(header);
 
-  // Sticky Search Bar
+  // Sticky Search Bar —— 复用全站搜索框单源（socialSearchCore.buildFieldShell →
+  // `.sf-field.nf-glass` 壳：44 高 / 12 圆角 / 16 图标 / 26 清空圆盘 / has-text 显隐 /
+  // autofill 加固三道防线），不再另造 `.nf-fwd-search-box` 一套。
   const searchWrap = el('div', 'nf-fwd-search-wrap');
-  const searchBox = el('div', 'nf-fwd-search-box');
-  const searchIcon = el('span', 'nf-fwd-search-icon');
-  searchIcon.innerHTML = '<i data-lucide="search"></i>';
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
-  searchInput.className = 'nf-fwd-search-input';
-  // autofill-guard 批（2026-12-12）：同类搜索框属性加固（js/searchFieldGuard.js 防线①）。
-  hardenSearchInput(searchInput);
-  searchInput.placeholder = t('forwardPicker.searchPlaceholder');
-  searchInput.setAttribute('aria-label', t('forwardPicker.searchPlaceholder'));
   searchInput.dataset.testid = 'nf-forward-search';
-  const clearBtn = el('button', 'nf-fwd-search-clear');
-  clearBtn.type = 'button';
-  clearBtn.hidden = true;
-  clearBtn.setAttribute('aria-label', t('forwardPicker.cancel'));
-  clearBtn.innerHTML = '<i data-lucide="x"></i>';
-  searchBox.append(searchIcon, searchInput, clearBtn);
-  searchWrap.appendChild(searchBox);
+  const searchField = buildFieldShell(searchInput, {
+    placeholder: t('forwardPicker.searchPlaceholder'),
+    shellClass: 'nf-fwd-search-field',
+  });
+  const clearBtn = searchField.clear;
+  clearBtn.classList.add('nf-fwd-search-clear');
+  clearBtn.dataset.testid = 'nf-forward-search-clear';
+  searchWrap.appendChild(searchField.shell);
   dialog.appendChild(searchWrap);
 
   // Scrollable List
@@ -446,12 +448,6 @@ export async function openForwardPicker(input) {
   document.body.appendChild(overlay);
   createIconsIn(dialog);
 
-  const conversations = typeof dataSource.getConversations === 'function'
-    ? dataSource.getConversations()
-    : [];
-  const bots = getCachedBots();
-  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
-
   // Exclude the message-set's own conversation / session: forwarding into the window
   // it came from is not a forward. Only when the whole set comes from ONE origin —
   // a mixed set has no single origin to exclude.
@@ -459,13 +455,21 @@ export async function openForwardPicker(input) {
   const originSessionIds = [...new Set(sources.map((s) => s.sessionId).filter(Boolean))];
   const allBot = sources.every((s) => s.kind === 'bot');
 
-  const allGroups = buildForwardTargets({
-    conversations,
-    bots,
-    sessions,
-    currentConvId: (!allBot && originConvIds.length === 1) ? originConvIds[0] : null,
-    currentSessionId: (allBot && originSessionIds.length === 1) ? originSessionIds[0] : null,
-  });
+  const buildGroupsNow = () => {
+    const conversations = typeof dataSource.getConversations === 'function'
+      ? dataSource.getConversations()
+      : [];
+    const bots = getCachedBots();
+    const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+    return buildForwardTargets({
+      conversations,
+      bots,
+      sessions,
+      currentConvId: (!allBot && originConvIds.length === 1) ? originConvIds[0] : null,
+      currentSessionId: (allBot && originSessionIds.length === 1) ? originSessionIds[0] : null,
+    });
+  };
+  let allGroups = buildGroupsNow();
 
   let confirmBackdrop = null;
 
@@ -604,12 +608,15 @@ export async function openForwardPicker(input) {
         await executeForward({ sources, target, note: noteInput.value, mode: chosenMode });
         closeConfirm();
         closeForwardPicker();
-        showForwardToast({
-          message: multi
+        // 2026-12-15（作者令：转发成功的通知走统一通知格式）：统一通知组件
+        // modal.showToast（success 档 + action「前往查看」），删除自造 .nf-fwd-toast。
+        showToast(
+          multi
             ? t('forwardPicker.sentSuccessMulti', { n: sources.length, name: target.displayName })
             : t('forwardPicker.sentSuccess', { name: target.displayName }),
-          target,
-        });
+          'success',
+          { action: { label: t('forwardPicker.jumpToTarget'), onClick: () => jumpToTarget(target) } }
+        );
       } catch (err) {
         cSend.disabled = false;
         cCancel.disabled = false;
@@ -632,10 +639,23 @@ export async function openForwardPicker(input) {
     noteInput.focus();
   };
 
+  /** 列表行头像列（与消息页会话列表同一行族：`.fm-conv-avatar-col` 40px 头像）。 */
+  const avatarColForItem = (item) => {
+    const col = el('div', 'fm-conv-avatar-col');
+    if (item.targetKind === 'bot') {
+      const wrap = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
+      if (item.bot) wrap.appendChild(renderBotAvatarNode(item.bot, 40));
+      else wrap.innerHTML = item.botSubKind === 'temp' ? '<i data-lucide="message-square"></i>' : '<i data-lucide="bot"></i>';
+      col.appendChild(wrap);
+      return col;
+    }
+    col.appendChild(renderTargetAvatar(item, 40));
+    return col;
+  };
+
   const renderList = () => {
     listWrap.innerHTML = '';
     const q = searchInput.value || '';
-    clearBtn.hidden = !q.trim();
     const filtered = filterForwardTargets(allGroups, q);
 
     if (!filtered.length) {
@@ -643,51 +663,48 @@ export async function openForwardPicker(input) {
       return;
     }
 
+    const frag = document.createDocumentFragment();
     for (const group of filtered) {
       const section = el('div', 'nf-fwd-section');
       section.dataset.groupKey = group.key;
       section.appendChild(el('div', 'nf-fwd-section-title', groupLabelFor(group.key)));
 
       for (const item of group.items) {
-        const row = el('button', 'nf-fwd-item');
+        // 2026-12-15（作者令：转发选会话弹窗像正常消息列表）：复用消息页会话行族
+        // `.fm-row.fm-conv-row`（头像 40 + 名称/时间 + 最近一条单行摘要），保留
+        // `.nf-fwd-item` / data-testid / data-target-id 既有测试与交互契约。
+        const row = el('button', 'nf-fwd-item fm-row fm-conv-row');
         row.type = 'button';
         row.dataset.testid = `nf-forward-item-${item.targetKind}`;
         row.dataset.targetId = item.id;
 
-        const av = renderTargetAvatar(item, 36);
-        row.appendChild(av);
+        row.appendChild(avatarColForItem(item));
 
-        const mid = el('div', 'nf-fwd-item-mid');
-        const nameRow = el('div', 'nf-fwd-item-name-row');
-        nameRow.appendChild(el('span', 'nf-fwd-item-name', item.displayName));
+        const meta = el('div', 'fm-row-meta');
+        const top = el('div', 'fm-conv-top');
+        top.appendChild(el('span', 'fm-row-name', item.displayName));
         if (group.key === 'recent' || item.targetKind === 'bot') {
-          nameRow.appendChild(el('span', 'nf-fwd-kind-tag', kindBadgeFor(item)));
+          top.appendChild(el('span', 'nf-fwd-kind-tag', kindBadgeFor(item)));
         }
-        mid.appendChild(nameRow);
-        if (item.subtitle && item.subtitle !== item.displayName) {
-          mid.appendChild(el('div', 'nf-fwd-item-sub', item.subtitle));
-        }
-        row.appendChild(mid);
-
-        const chev = el('span', 'nf-fwd-item-chev');
-        chev.innerHTML = '<i data-lucide="chevron-right"></i>';
-        row.appendChild(chev);
+        const { preview, time } = previewAndTimeFor(item);
+        if (time) top.appendChild(el('span', 'fm-conv-time', time));
+        meta.appendChild(top);
+        const bottom = el('div', 'fm-conv-bottom');
+        bottom.appendChild(el('span', 'fm-conv-summary', preview));
+        meta.appendChild(bottom);
+        row.appendChild(meta);
 
         row.addEventListener('click', () => openConfirmCard(item));
         section.appendChild(row);
       }
 
-      listWrap.appendChild(section);
+      frag.appendChild(section);
     }
+    listWrap.appendChild(frag);
     createIconsIn(listWrap);
   };
 
   searchInput.addEventListener('input', renderList);
-  clearBtn.addEventListener('click', () => {
-    searchInput.value = '';
-    renderList();
-    searchInput.focus();
-  });
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay && !confirmBackdrop) {
@@ -708,7 +725,27 @@ export async function openForwardPicker(input) {
   };
   document.addEventListener('keydown', onKeyDown, true);
 
-  activePicker = { overlay, onKeyDown };
+  // 手机层返回手势 / 系统返回键（2026-12-15 B3）：按仓里现成弹窗口径登记进
+  // backSwipe 单一返回栈（与 mobileSheetBack 同一条 registerOverlayBack / 右滑
+  // 与 hardware back 的 popstate 哨兵）——确认卡开着先关确认卡（不发送），
+  // 否则关整张弹窗（不发送）。顶部「取消」按钮仍是明确的可见取消入口。
+  let backRelease = null;
+  if (mobile) {
+    const handle = registerOverlayBack('forward-picker', () => {
+      if (confirmBackdrop) closeConfirm();
+      else closeForwardPicker();
+    }, overlay);
+    backRelease = handle && typeof handle.release === 'function' ? handle.release : null;
+  }
+
+  activePicker = { overlay, onKeyDown, backRelease };
   renderList();
   if (!mobile) searchInput.focus();
+
+  // 后台补 bot 清单（不阻塞首屏）：加载完成时弹窗若仍开着 ⇒ 原位刷新目标列表。
+  void ensureBotsLoaded({ force: false, emitUpdate: false }).then(() => {
+    if (!activePicker || activePicker.overlay !== overlay) return;
+    allGroups = buildGroupsNow();
+    renderList();
+  }).catch(() => { /* non-fatal */ });
 }
