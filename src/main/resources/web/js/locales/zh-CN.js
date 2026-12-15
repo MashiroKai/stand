@@ -460,6 +460,13 @@ export default {
   // 动作由重试键本身承载，不写「请检查网络连接」这类排查教学。
   'messages.listLoadFailed': '会话列表加载失败',
   'messages.retry': '重试',
+  // 会话列表**本地优先**的两条状态文案（本地优先批 2026-12-14）。与上面两条
+  // **互不顶替**：`messages.empty` = 服务端明确答复没有会话；`messages.listLoadFailed`
+  // = 一行都拿不到；这两条 = **有行可看**但同步不上/久未同步 —— 行的可见性不变，
+  // 只把状态如实说出来（词面纪律：不出现「快照 / 上游 / 委托」这类实现词）。
+  'messages.syncOffline': '连接不上服务器，显示的是本机记录',
+  'messages.syncStale': '上次同步：{when}',
+  'messages.backToAgent': '返回智能体对话',
   'messages.archive': '归档',
   'messages.archivedSessions': '已归档会话',
   'messages.archivedEmpty': '暂无已归档会话',
@@ -1488,9 +1495,9 @@ export default {
   // 精简批（作者令 2026-11-01）：标题「模型回退链」→「模型选择顺序」；说明
   // 压到一行以内（超长删繁就简，不再折行）。作者 2026-12-14 10:27 令：值改「模型配置」。
   'settings.modelChainDisclosureTitle': '模型配置',
-  'settings.modelChainSectionHint': '各会话类别的模型与 /model 同步。',
-  'settings.modelRulesTitle': '模型规则',
-  'settings.modelRulesHint': '按时段、层级、槽和调用点选择模型。仅规则态生效，其余两态沿用原配置。',
+  // 作者报告 2026-12-14（清残留批）：说明一行的 settings.modelChainSectionHint 随该行退役、
+  // settings.modelRulesTitle / settings.modelRulesHint 随规则编辑器搬去 /model 面板后**零消费**
+  // ——三键连根拔除（防复活钉 = tests/model-chain-slim.spec.mjs 的 RETIRED_KEYS）。
   'modelRules.mode.follow': '全部跟随',
   'modelRules.mode.slots': '分开配置（槽）',
   'modelRules.mode.rules': '规则（接管）',
@@ -1518,20 +1525,14 @@ export default {
   'modelRules.modeSaved': '模式已保存',
   'modelRules.applied': '已应用',
   'modelRules.rejected': '校验未通过，未保存',
-  // 模型设置页 switch 批（2026-11-21 作者令）：两段式按钮收成一个开关 —— 开 =
-  // 分开配置，关 = 全部跟随主会话；开关下的一行当前态文字由 model.modeState* 两键
-  // 出（修前是 settings.modelModeUnifiedNote「{roles} 跟随主会话。」整句，类别名串在
-  // 句子里，窄屏在括号中间折行；现改为「引导语 + 类别胶囊」，用 model.followsNebula
-  // 作引导语，该键随之退役）。
+  // 模型设置页 switch 档（2026-11-21）整列退役（2026-12-14 清残留批）：开关 + 当前态两行
+  // （model.modeSeparateHint / model.modeStateUnified / model.modeStateSeparate）与类别页签
+  // （settings.modelRoleTabs）连根拔除（整句注记 settings.modelModeUnifiedNote 早前已退），
+  // 防复活钉 = tests/model-chain-slim.spec.mjs。
   // /model 面板文案（modelcfg Phase 1）
   'model.title': '模型配置',
   'model.modeUnified': '全部跟随默认 Bot',
   'model.modeSeparate': '分开配置',
-  // 模型设置页 switch 批（2026-11-21）：开关语义 + 当前态两行文案（全站开关组件
-  // .nb-toggle 无内建文案位，说明文字走本节自己的 .mp-mode-state / title）。
-  'model.modeSeparateHint': '开：各类别单独设模型；关：全部跟随默认 Bot',
-  'model.modeStateUnified': '当前：全部跟随默认 Bot',
-  'model.modeStateSeparate': '当前：分开配置',
   'model.mainChain': 'Bot 默认模型链',
   'model.addModel': '添加模型',
   // fallback 废除批（2026-11-06 20:36 作者令「不再支持模型fallback」）：顺序面退役
@@ -1567,11 +1568,9 @@ export default {
   'model.loadFailedHint': '未登录或引擎不可达——登录（见顶部横幅）后点「重试」重新拉取。',
   'model.retry': '重试',
   'model.roleBotDefault': 'Bot 默认模型',
-  // P1-2 批登记项（2026-10-03）：以下两键对应已退役的 kernel/general 角色名，
-  // 面板角色表收敛后**零消费点**；字典条目本身是显示面（不进 LLM 上下文），
-  // 按本批口径登记并延后到注释/文本清理批删除。
-  // 模型粒度批（2026-11-06 20:36 作者令五类槽）：kernel/node/subagent 三个虚拟
-  // 模型槽的显示名（原 P1-2 的「零消费点」登记就此解除——kernel 以独立槽身份回归）。
+  // 三类收敛批（2026-12-11）后角色名只剩 bot-default / subagent 两枚（面板角色表
+  // ROLE_KEY，modelPanel.js:162 只映射两键）：旧四/五类时代的 model.roleExecutor /
+  // roleKernel / roleGeneral / roleNode 零消费，2026-12-14 清残留批连根拔除。
   'model.roleSubagent': '子智能体',
   'model.smallLlm': '小 LLM 默认模型',
   // 作者令 2026-12-14 12:11（未配置句统一为「跟随 Bot 默认模型」）：model.smallLlmFallback 退役——未配置态改读 model.followsBotDefault。
@@ -1587,10 +1586,12 @@ export default {
   'model.infoLabel': '{label} 说明',
   'bot.subagentModel': '子智能体默认模型',
   'bot.subagentModelFollow': '跟随全局子智能体默认',
-  // Bot 级思考成对字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日：
-  // 两行说明 hint 已去（控件保留）。
-  'bot.mainThinking': '主会话思考',
+  // Bot 级思考字段（thinking-mode-gap 阶段 2 批，2026-12-14）；作者令同日「Bot 资料页
+  // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
+  // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
+  // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
+  // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
   'model.viaSlash': '用 /model 命令编辑',
   'model.currentRun': '当前运行',
   'model.switchConfirmTitle': '确认切换模型',
@@ -3891,5 +3892,11 @@ export default {
   // 客户端版本握手批（2026-12-05）：服务端判定本端版本低于最低可接受版本时的
   // 一次性提示条正文（非阻断、可关；判定与档位见 js/clientVersionGate.js）。
   'clientVersion.upgradeNotice': '客户端 {client} 低于引擎 {min}，建议升级。',
+  // open-with-fix 批（作者 2026-12-14）：「用其他编辑器打开」下拉的三态文案。
+  // 点击即有反馈（探测中占位）+ 探测失败/无结果显式说明，禁静默。
+  'project.openAppsLoading': '正在探测本机应用…',
+  'project.openAppsFailed': '本机应用探测失败（{reason}），请重开本菜单重试',
+  'project.openAppsNoEditor': '未检测到本机已安装的编辑器',
+  'project.openAppsNoFileManager': '未找到本机文件管理器',
 };
 
