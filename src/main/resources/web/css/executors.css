@@ -3,8 +3,11 @@
    styles live beside their owner module's other styles (agent-mgr-* in
    sidebar.css); kept separate here since the panel is its own module. */
 
+/* 头带让位（panel-spec §6）：画布标题胶囊「智能体」是 pane 顶部的绝对浮层
+   （头带 46px + 10px 呼吸缝 = --panel-head-clear 56px）；滚动体自身以 padding-top
+   让位 ⇒ 初态首内容从胶囊带下方起笔，滚动后内容从头带下真穿过（不是遮罩）。 */
 #executors-content {
-  padding: var(--ds-space-4) var(--ds-space-5);
+  padding: var(--panel-head-clear) var(--ds-space-5) var(--ds-space-4);
   overflow-y: auto;
   height: 100%;
   box-sizing: border-box;
