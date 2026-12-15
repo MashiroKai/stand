@@ -3581,9 +3581,9 @@ private[gateway] object PresenceRoutes:
       // can auto-populate model ids instead of hand-typing them. Body: {baseUrl,
       // apiKey?, protocol?, name?}. When apiKey is absent or the masked "***"
       // (edit dialog), the stored key of the matched provider is used. The face
-      // comes from the body protocol when one is sent, else from the stored
-      // provider matched by name or by baseUrl (the dialog posts {baseUrl,
-      // apiKey} only), else anthropic — the dialog's own default.
+      // comes from the body protocol when one is sent (the settings dialog now
+      // forwards the selected protocol face), else from the stored provider
+      // matched by name or by baseUrl, else anthropic — the dialog's default.
       // Best-effort: any failure returns 502 + message; the frontend falls back to
       // manual entry (失败降级).
       case req @ POST -> Root / "provider" / "models" =>
