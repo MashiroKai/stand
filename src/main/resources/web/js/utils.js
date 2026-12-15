@@ -14,7 +14,7 @@ import { currentSelfDeviceName } from './deviceRoster.js';
 // voice 块补封批 2026-10-31（作者令「封存所有会话的 voice 块——应随全双工 TTS
 // 一起封存，漏网」）：<voice> TTS 输出族与全双工同 flag（voiceEnabled，缺席封存）。
 // featureFlags 只依赖 state.js，无导入环。
-import { voiceEnabled } from './featureFlags.js';
+import { voiceEnabled, chatMarkdownImagesEnabled } from './featureFlags.js';
 // 胶囊单实现批 2026-11-06（作者令「回到底部的按钮不要自己造，要跟新消息通知/
 // 搜索聊天记录跳转使用同一套」）：↓N / 回到底部 / 搜索回跳 = 同一工厂、同一类名
 // `.scroll-new-pill`、同一形态声明（css/chat.css）。
@@ -221,6 +221,26 @@ function safeMarkedRenderer() {
     return `<a href="${escapeHtml(url)}"${titleAttr} target="_blank" rel="noopener noreferrer nofollow" class="md-ext md-ext-img">${escapeHtml(alt || url)}</a>`;
   };
   _safeRenderer = r;
+  return r;
+}
+
+/** @type {any} */
+let _streamRenderer = null;
+
+/** Streaming-frame renderer (chat-markdown-inline-images prototype, 2026-12-15):
+ *  while a message is still being written (`opts.stream`), image tokens are
+ *  suppressed so a half-finished `![alt](pa…` never flashes as text and a
+ *  complete image never fires a ticket/byte request per frame. The final
+ *  render (`stream:false`) emits the images once. Null = library shape unknown
+ *  → fall through to the default renderer (fail-safe, not fail-closed: only
+ *  the image-suppression leg is skipped). */
+function streamMarkedRenderer() {
+  if (_streamRenderer !== null || typeof marked === 'undefined') return _streamRenderer;
+  const Base = /** @type {any} */ (marked).Renderer;
+  if (typeof Base !== 'function') return null;
+  const r = new Base();
+  r.image = () => '';
+  _streamRenderer = r;
   return r;
 }
 
@@ -786,14 +806,12 @@ function restoreTodoRefs(html, blocks) {
 // Bounded LRU cache for rendered markdown HTML. History restore and session
 // switching re-render identical content; caching avoids repeated
 // marked.parse + KaTeX.renderToString work.
-// - Key: `${parseVoice}${markedLoaded}${katexLoaded}${locale}|${mentionGen}|${safe}|${stream}|${reportFace}|${text}` —
+// - Key: `${parseVoice}${markedLoaded}${katexLoaded}${locale}|${mentionGen}|${safe}|${stream}|${images}|${text}` —
 //   captures every factor that changes the output (voice parsing, library
 //   load state, i18n locale used by the copy button, the @-mention project
 //   list generation (mention-render batch: a list change must not let cached
 //   HTML contradict the current list), the sandbox and streaming modes, the
-//   report-block face (report 块可见性批 2026-11-20: a root row and a non-root
-//   row render the SAME text differently, so the face must be part of the key),
-//   and the raw text).
+//   inline-images feature flag, and the raw text).
 // - Capacity: 200 entries. Map preserves insertion order; on get we
 //   delete+set to move the entry to the end (most recent); on set we evict
 //   the first (least recently used) key when over capacity.
@@ -966,7 +984,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // 图片在流式中途借缓存漏出。
   // `#` 待办引用代次（待办结构化批 2026-11-05）同理：待办清单变了，已缓存 HTML
   // 里的 chip 就可能指向改名/删除前的旧名 ⇒ 代次进键。
-  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${text}`;
+  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${chatMarkdownImagesEnabled() ? 'I' : 'i'}|${text}`;
   const hit = _mdCache.get(key);
   if (hit !== undefined) {
     _mdCache.delete(key);
@@ -1031,9 +1049,9 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream) {
       voiceBlocks.push(content.trim());
       return `VOICEBLOCK${voiceBlocks.length - 1}END`;
     });
-    return _renderMarkdownInternal(vp, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream);
+    return _renderMarkdownInternal(vp, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream);
   }
-  return _renderMarkdownInternal(text, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream);
+  return _renderMarkdownInternal(text, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream);
 }
 
 /** 同长掩码：``` 围栏区逐字符替换为 NUL（换行保留 ⇒ 偏移与原文 1:1）。围栏
@@ -1063,6 +1081,27 @@ function _maskCodeFences(text) {
   }
   return lines.join('\n');
 }
+
+/** 流式半截图片语法截尾（chat-markdown-inline-images 原型批）：源码末尾若停在
+ *  未闭合的 `![alt](…` / `![alt` / `![[…` 上，从该 `![` 起截掉，避免中间帧把半截
+ *  语法闪成原文。代码围栏/行内代码内的 `![` 不参与（走 _maskCodeFences 同长掩码）；
+ *  已闭合的图片语法原样保留（由流式渲染器吞掉）。 */
+function _stripIncompleteImageTail(text) {
+  if (!text || text.indexOf('![') === -1) return text;
+  const masked = _maskCodeFences(text);
+  const idx = masked.lastIndexOf('![');
+  if (idx < 0) return text;
+  const tail = masked.slice(idx);
+  if (tail.startsWith('![[')) return tail.includes(']]') ? text : text.slice(0, idx);
+  const closeBracket = tail.indexOf(']');
+  if (closeBracket < 0) return text.slice(0, idx);
+  if (closeBracket === tail.length - 1) return text.slice(0, idx);
+  if (tail[closeBracket + 1] !== '(') return text;
+  const closeParen = tail.indexOf(')', closeBracket + 2);
+  if (closeParen < 0) return text.slice(0, idx);
+  return text;
+}
+
 
 // ── ```human filter fence (human-face batch 2026-10-30) ────────────────────
 // 设计稿：docs/design/20261030_human-readable-presentation.zh-CN.md §3 —
@@ -1152,7 +1191,7 @@ function _highlightFencedCode(html) {
 /** Post-marked transform: split the HTML on closed ```human blocks; render each
  *  fence body as a markdown card; wrap every outside chunk that carries text
  *  in a <details> drawer (whitespace-only chunks pass through untouched). */
-function _transformHumanFace(html, humanStream) {
+function _transformHumanFace(html, humanStream, streamMode = false) {
   const parts = [];
   let last = 0;
   let m;
@@ -1170,7 +1209,7 @@ function _transformHumanFace(html, humanStream) {
     if (p.kind === 'card') {
       // Inner render with noHuman=true: a nested ```human fence inside a card
       // stays a plain code block (no unbounded recursion).
-      const inner = _renderMarkdownInternal(_decodeHumanEntities(p.code), [], true, [], false, null, humanStream);
+      const inner = _renderMarkdownInternal(_decodeHumanEntities(p.code), [], true, [], false, null, humanStream, streamMode);
       result += '<div class="nf-human-card">' + inner + '</div>';
     } else {
       const text = p.html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
@@ -1289,9 +1328,15 @@ function _copyBlockButtonHtml(extraClass = '') {
   return '<button class="' + cls + '" type="button" title="' + label + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + label + '</span></button>';
 }
 
-function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, safe, safeRenderer, allowDiagram) {
+function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, safe, safeRenderer, allowDiagram, streamMode = false) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
+  // 流式图片抑制（chat-markdown-inline-images 原型批，2026-12-15）：流式中间帧
+  // 不渲染图片 —— ① 半截 `![alt](pa…` 在进 marked 前把尾巴截掉，绝不闪成原文；
+  // ② 已闭合的图片 token 由 streamMarkedRenderer 吞掉（零出图、零铸票/取字节），
+  // 定稿帧（stream=false）一次性出图。开关整块关闭时这一腿不生效（回到改前）。
+  const chatImagesOn = chatMarkdownImagesEnabled();
+  if (streamMode && chatImagesOn) protected_ = _stripIncompleteImageTail(protected_);
   // human-face batch (2026-10-30): the ```human filter fence renders ONLY when
   // every fence in the source is closed (streaming gate, 设计稿 §7.5 落地口径
   // 「整段等闭合」). An unclosed fence (mid-stream snapshot) falls through to
@@ -1342,11 +1387,15 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，
   // 那会在流式交叠时串档）。降级器缺席 ⇒ 上游已 fail closed（走不到这里）。
+  let streamRenderer = null;
+  if (!safeRenderer && streamMode && chatImagesOn) streamRenderer = streamMarkedRenderer();
   let html = marked.parse(protected_, {
     headerIds: false,
     tokenizer: createCjkEmphasisTokenizer(marked),
-    ...(safeRenderer ? { renderer: safeRenderer } : {}),
+    ...(safeRenderer ? { renderer: safeRenderer } : streamRenderer ? { renderer: streamRenderer } : {}),
   });
+  // 流式帧里除 image token 外的裸 HTML <img>（可信档允许 raw HTML）同样不出图。
+  if (streamMode && chatImagesOn) html = html.replace(/<img\b[^>]*>/gi, '');
   // Mermaid blocks (mermaid-md batch, 2026-10-23): a ```mermaid fence is a
   // DIAGRAM, not code — swap marked's `<pre><code class="language-mermaid">`
   // for a placeholder div BEFORE the copy-button pass below sees it (so no
@@ -1385,7 +1434,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
   // button pass so a card never gets code chrome. Single pipeline ⇒ all five
   // markdown faces (chat bubbles, canvas md viewer, wiki docs, flow cards,
   // report cards) pick it up at once, same as the mermaid pass above.
-  if (humanOn) html = _transformHumanFace(html, allowDiagram === false);
+  if (humanOn) html = _transformHumanFace(html, allowDiagram === false, streamMode);
   // 代码块语法高亮（文档渲染批 2026-11-01）：图表占位与 human 卡都已出局，
   // 此处剩下的围栏才是真正的代码。跑在复制按钮包裹之前（见 _highlightFencedCode
   // 的位置契约）。
@@ -1413,6 +1462,7 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
     tableDepth += 1;
     return open;
   });
+
   // Restore math blocks as KaTeX
   // rich-render 批（2026-11-05 作者令 08:53）：KaTeX 从「开屏就装」改为**按需
   // 装载**（index.html 不再挂 275KB 的 defer script）。katex 缺席时这里产出

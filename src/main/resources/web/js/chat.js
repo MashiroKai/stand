@@ -101,6 +101,10 @@ function worklineLabel(rawLabel) {
 import { createMsgFooterBadge, renderDurationBadge } from './chat/durationBadges.js';
 // retire-report-block PR B（design §5）：assistant 文本原文直通——没有 report 面，
 // 没有 dual face，没有零块戳；turn-header 角标只剩过程行折叠（turnGroup.js）。
+// 聊天消息正文图片（chat-markdown-inline-images 原型批）：第三消费面 = mdImagePass
+// DOM 级 pass 的聊天挂点；开关默认 ON（featureFlags.chatMarkdownImagesEnabled）。
+import { enhanceChatMarkdownImages, installChatMdImagesObserver } from './chatMdImages.js';
+installChatMdImagesObserver();
 import { bindCollapsibleToggle } from './chat/collapsible.js';
 // 输入行为包批（2026-11-02 作者令）：busy↔idle 按钮 chrome = input/composer.js
 // 统一状态机（主会话 setBusy/clearBusy 与 canvas ask 共用同一实现）。
@@ -1011,6 +1015,7 @@ export function finishAi(durationMs, model) {
     // retire-report-block PR B（design §5）：终态腿原文直通——渲染正文，收口
     // takeover 卡；不再有 report 面 / dual face / 零块戳。
     bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true);
+    void enhanceChatMarkdownImages(bubble);
     renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
     bubble._nfText = activeView.stream.aiText || '';
@@ -1201,6 +1206,7 @@ export function finishAgent(agentId) {
       if (a.row) a.row.remove();
     } else {
       a.bubble.innerHTML = renderMarkdownWithMath(a.text);
+      void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
       if (a.row) applyRowFooter(a.row, { variant: 'bot', ts: Date.now(), footer: { copyText: a.text } });
@@ -4939,6 +4945,7 @@ export function finishAskAnswer(durationMs, model) {
     const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
     if (contentEl) {
       contentEl.innerHTML = renderMarkdownWithMath(activeView.stream.askAnswerText || '');
+      void enhanceChatMarkdownImages(contentEl);
     }
     if (durationMs != null && durationMs > 0) {
       const seed = activeView.dom.chat.querySelectorAll('.duration-badge').length;
