@@ -128,7 +128,8 @@ object ReportBlockMigration:
             totalHits += hits
           }
           val marker =
-            s"""{"version":$Version,"timestamp":${System.currentTimeMillis()},"files":$touched,"hits":$totalHits,"sources":{"transcripts":${transcriptPlans.size},"ui":${uiPlans.size}}}"""
+            s"""{"version":$Version,"timestamp":${System
+                .currentTimeMillis()},"files":$touched,"hits":$totalHits,"sources":{"transcripts":${transcriptPlans.size},"ui":${uiPlans.size}}}"""
           val mp = markerPath(dataRoot)
           os.makeDir.all(mp / os.up)
           val mtmp = os.Path(mp.toString + ".tmp")
