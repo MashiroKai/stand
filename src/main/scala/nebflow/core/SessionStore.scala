@@ -436,7 +436,8 @@ class SessionStore(
     entries: Map[String, UiCacheEntry],
     dirty: Set[String], // sessions whose cache diverged from disk (pinned against eviction)
     revisions: Map[String, Long] = Map.empty, // monotonic per-session revision for downstream WS page cache
-    trimVersions: Map[String, Long] = Map.empty, // bumped on head-trim / recall / replacement
+    trimVersions: Map[String, Long] =
+      Map.empty, // bumped on structural mutation (recall / replacement); head-trim stays cursor-compatible
     unconfirmedCorruptUi: Set[String] = Set.empty // sessions whose .ui.json was quarantined without shadow recovery
   ):
     def size: Int = entries.size
@@ -2570,9 +2571,7 @@ class SessionStore(
           // (and thus the cold-read decode cost) stays bounded as a session
           // grows long.
           loadUiMessages(sessionId).flatMap { existing =>
-            val totalBeforeTrim = existing.size + sanitized.size
             val combined = trimUiMessages(existing ++ sanitized)
-            val trimmed = combined.size < totalBeforeTrim
             val enqueueShadow =
               if dbHandle.isDefined then
                 pendingUiShadow.update(m => m.updated(sessionId, m.getOrElse(sessionId, Nil) ++ sanitized))
@@ -2581,11 +2580,16 @@ class SessionStore(
             // dirty in the SAME atomic modify — that flag is also the eviction
             // pin, so the unflushed value can't be dropped before it lands on
             // disk. Then arm the debounced flush.
+            //
+            // 🔴 2026-12-15 P0（手机端上滑加载不出历史）：append 触发的**头部裁移**
+            // 不得 bumpTrimVersion。顶格长会话（MaxStoredUiMessages=1600）每次追加都前裁
+            // 一行；版本号随每条新消息 +1 ⇒ 读者上滑发出的 beforeIndex 请求带着上一页
+            // 的 trimVersion 恒被判 cursor_stale ⇒ 前端只能安静地 reconcile 回尾页，永远
+            // 翻不到更早页。头部裁移是纯单调左移：页游标可能与前页有 k 行重叠，前端
+            // mountedKeys 账本（historyRowKey）按内容去重后自然接续，不存在错位风险。
+            // 结构性变更（deleteLastUserMessage 召回等）仍由 bumpTrimVersion 触发对账。
             enqueueShadow *>
-              uiCacheState.update(st =>
-                val cleared = st.clearUnconfirmedCorrupt(sessionId)
-                if trimmed then cleared.bumpTrimVersion(sessionId) else cleared
-              ) *>
+              uiCacheState.update(_.clearUnconfirmedCorrupt(sessionId)) *>
               updateUiCache(sessionId, combined, dirty = true)
           }
         }
