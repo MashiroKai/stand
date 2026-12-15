@@ -33,13 +33,33 @@ object DeliveryConfigStore:
     fileExists: Boolean
   )
 
-  /** 面板可写的四个字段；`acceptCheck` 的 Option[Option] = 不改 / 清空 / 设值。 */
+  /** 面板可写的五个字段；`acceptCheck` 的 Option[Option] = 不改 / 清空 / 设值。 */
   final case class WritePatch(
     mode: Option[String] = None,
     developmentLine: Option[String] = None,
     integrationLine: Option[String] = None,
-    acceptCheck: Option[Option[String]] = None
+    acceptCheck: Option[Option[String]] = None,
+    /** 缺省 / 未带 = 保持原值不动；Some = 整组覆盖（去空白、去重由 normalizeProtectedTargets 完成）。 */
+    protectedTargets: Option[List[String]] = None
   )
+
+  /** 保护目标单条最长字符数（分支名或通配；超长整笔拒绝，不静默丢弃）。 */
+  private val MaxProtectedTargetLength = 120
+
+  /** 保护目标归一：去首尾空白、非空校验、长度上限、按原顺序去重；非法项 Left（人话）。 */
+  def normalizeProtectedTargets(raw: List[String]): Either[String, List[String]] =
+    val trimmed = raw.zipWithIndex.map { case (v, i) => (v.trim, i + 1) }
+    trimmed.find { case (v, _) => v.isEmpty } match
+      case Some((_, idx)) =>
+        Left(s"保护目标第 $idx 项为空，请填写分支名或通配（如 release*、hotfix/*）")
+      case None =>
+        trimmed.find { case (v, _) => v.length > MaxProtectedTargetLength } match
+          case Some((v, idx)) =>
+            Left(s"保护目标第 $idx 项太长（超过 $MaxProtectedTargetLength 字符）：${v.take(24)}…")
+          case None =>
+            val seen = scala.collection.mutable.LinkedHashSet.empty[String]
+            trimmed.foreach { case (v, _) => seen += v }
+            Right(seen.toList)
 
   /** 策略锚点：仓库主检出根（P0 裁定 d 同款判据）。 */
   def primaryRoot(workspace: Path): Path =
@@ -114,48 +134,57 @@ object DeliveryConfigStore:
         normalizedMode match
           case Some("") => Left("模式只能是 A（手动开发）或 B（Auto FIFO Merge）")
           case _ =>
-            def setOrDrop(obj: io.circe.JsonObject, key: String, value: Option[Json]): io.circe.JsonObject =
-              value match { case Some(v) => obj.add(key, v); case None => obj.remove(key) }
+            val normalizedProtected: Either[String, Option[List[String]]] = patch.protectedTargets match
+              case None => Right(None)
+              case Some(raw) => normalizeProtectedTargets(raw).map(Some(_))
 
-            var obj = existing.asObject.getOrElse(io.circe.JsonObject.empty)
-            obj = obj.add("version", (current.version + 1).asJson)
-            obj = normalizedMode.map(m => obj.add("mode", m.asJson)).getOrElse(obj)
-            obj = patch.developmentLine.map { v => setOrDrop(obj, "developmentLine", Some(v.trim).filter(_.nonEmpty).map(_.asJson)) }.getOrElse(obj)
-            obj = patch.integrationLine.map { v => obj.add("integrationLine", v.trim.asJson) }.getOrElse(obj)
-            obj = patch.acceptCheck match
-              case Some(set) => setOrDrop(obj, "acceptCheck", set.map(_.trim).filter(_.nonEmpty).map(_.asJson))
-              case None => obj
+            normalizedProtected.flatMap { protectedOpt =>
+              def setOrDrop(obj: io.circe.JsonObject, key: String, value: Option[Json]): io.circe.JsonObject =
+                value match { case Some(v) => obj.add(key, v); case None => obj.remove(key) }
 
-            val patched = Json.fromJsonObject(obj)
-            // 回环校验：落盘前先过座位解析的解码（integrationLine 非空等不变量在这里兜底）。
-            val roundTrip = decode[DeliveryMergeCoordinator.BranchPolicy](patched.noSpaces) match
-              case Left(err) => Left(s"改出来的策略解析不过：${err.getMessage}")
-              case Right(p) if p.integrationLine.trim.isEmpty => Left("目标线（integrationLine）不能为空")
-              case Right(_) => Right(())
+              var obj = existing.asObject.getOrElse(io.circe.JsonObject.empty)
+              obj = obj.add("version", (current.version + 1).asJson)
+              obj = normalizedMode.map(m => obj.add("mode", m.asJson)).getOrElse(obj)
+              obj = patch.developmentLine.map { v => setOrDrop(obj, "developmentLine", Some(v.trim).filter(_.nonEmpty).map(_.asJson)) }.getOrElse(obj)
+              obj = patch.integrationLine.map { v => obj.add("integrationLine", v.trim.asJson) }.getOrElse(obj)
+              obj = patch.acceptCheck match
+                case Some(set) => setOrDrop(obj, "acceptCheck", set.map(_.trim).filter(_.nonEmpty).map(_.asJson))
+                case None => obj
+              obj = protectedOpt match
+                case Some(list) => obj.add("protectedTargets", list.asJson)
+                case None => obj
 
-            roundTrip.flatMap { _ =>
-              val next = decode[Json](patched.noSpaces).getOrElse(patched)
-              val nextConfig = DeliveryConfig(
-                version = current.version + 1,
-                mode = normalizeMode(next.hcursor.downField("mode").as[Option[String]].toOption.flatten),
-                developmentLine = str(next, "developmentLine").getOrElse(str(next, "integrationLine").getOrElse("")),
-                integrationLine = str(next, "integrationLine").getOrElse("main"),
-                protectedTargets = next.hcursor.downField("protectedTargets").as[Option[List[String]]].toOption.flatten.getOrElse(Nil),
-                gateTier = str(next, "gateTier").getOrElse("two-tier-format-affected-tests"),
-                acceptCheck = str(next, "acceptCheck"),
-                mergeOnComplete = next.hcursor.downField("mergeOnComplete").as[Option[Boolean]].toOption.flatten.getOrElse(true),
-                fileExists = true
-              )
-              humanReason(current, nextConfig) match
-                case Some(reason) => Left(reason)
-                case None =>
-                  Try {
-                    Files.createDirectories(file.getParent)
-                    val tmp = Files.createTempFile(file.getParent, ".tmp-policy-", ".json")
-                    Files.writeString(tmp, patched.spaces2 + "\n", StandardCharsets.UTF_8)
-                    Try(Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING))
-                      .getOrElse { Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING); () }
-                  }.map(_ => nextConfig).toEither.left
-                    .map(e => Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+              val patched = Json.fromJsonObject(obj)
+              // 回环校验：落盘前先过座位解析的解码（integrationLine 非空等不变量在这里兜底）。
+              val roundTrip = decode[DeliveryMergeCoordinator.BranchPolicy](patched.noSpaces) match
+                case Left(err) => Left(s"改出来的策略解析不过：${err.getMessage}")
+                case Right(p) if p.integrationLine.trim.isEmpty => Left("目标线（integrationLine）不能为空")
+                case Right(_) => Right(())
+
+              roundTrip.flatMap { _ =>
+                val next = decode[Json](patched.noSpaces).getOrElse(patched)
+                val nextConfig = DeliveryConfig(
+                  version = current.version + 1,
+                  mode = normalizeMode(next.hcursor.downField("mode").as[Option[String]].toOption.flatten),
+                  developmentLine = str(next, "developmentLine").getOrElse(str(next, "integrationLine").getOrElse("")),
+                  integrationLine = str(next, "integrationLine").getOrElse("main"),
+                  protectedTargets = next.hcursor.downField("protectedTargets").as[Option[List[String]]].toOption.flatten.getOrElse(Nil),
+                  gateTier = str(next, "gateTier").getOrElse("two-tier-format-affected-tests"),
+                  acceptCheck = str(next, "acceptCheck"),
+                  mergeOnComplete = next.hcursor.downField("mergeOnComplete").as[Option[Boolean]].toOption.flatten.getOrElse(true),
+                  fileExists = true
+                )
+                humanReason(current, nextConfig) match
+                  case Some(reason) => Left(reason)
+                  case None =>
+                    Try {
+                      Files.createDirectories(file.getParent)
+                      val tmp = Files.createTempFile(file.getParent, ".tmp-policy-", ".json")
+                      Files.writeString(tmp, patched.spaces2 + "\n", StandardCharsets.UTF_8)
+                      Try(Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING))
+                        .getOrElse { Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING); () }
+                    }.map(_ => nextConfig).toEither.left
+                      .map(e => Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+              }
             }
     }

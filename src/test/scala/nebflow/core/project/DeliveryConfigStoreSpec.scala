@@ -130,3 +130,51 @@ class DeliveryConfigStoreSpec extends FunSuite:
       assertEquals(kept.version, 3)
       assert(readPolicy(dir).contains("customKey"), readPolicy(dir))
     }
+
+  test("write: protectedTargets 写入已有字段（trim + 去重保序），不带时保持原值"):
+    withRepo("protected") { dir =>
+      val c = writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          protectedTargets = Some(List("  main  ", "release*", "main", "hotfix/*"))
+        )
+      )
+      assertEquals(c.protectedTargets, List("main", "release*", "hotfix/*"))
+      val json = readPolicy(dir)
+      assert(json.contains("\"protectedTargets\""), json)
+      assert(!json.contains("protectedPush"), s"no new structure added: $json")
+      // 老调用方不带 protectedTargets：保持原值不动（版本照常 +1）
+      val kept = writeOk(dir, 2, DeliveryConfigStore.WritePatch(acceptCheck = Some(Some("make check"))))
+      assertEquals(kept.protectedTargets, List("main", "release*", "hotfix/*"))
+      assertEquals(kept.version, 3)
+      // 显式空数组 = 清空保护目标
+      val cleared = writeOk(dir, 3, DeliveryConfigStore.WritePatch(protectedTargets = Some(Nil)))
+      assertEquals(cleared.protectedTargets, Nil)
+      assertEquals(readOk(dir).protectedTargets, Nil)
+    }
+
+  test("write: protectedTargets 非法项整笔拒绝（空白 / 超长），不静默丢弃、不落盘"):
+    withRepo("protected-invalid") { dir =>
+      writeOk(
+        dir, 1,
+        DeliveryConfigStore.WritePatch(
+          integrationLine = Some("feat/base"),
+          protectedTargets = Some(List("main", "release*"))
+        )
+      )
+      val before = readPolicy(dir)
+      val emptyReason = writeRejected(
+        dir, 2,
+        DeliveryConfigStore.WritePatch(protectedTargets = Some(List("main", "   ")))
+      )
+      assert(emptyReason.contains("第 2 项"), emptyReason)
+      assert(emptyReason.contains("为空"), emptyReason)
+      val longReason = writeRejected(
+        dir, 2,
+        DeliveryConfigStore.WritePatch(protectedTargets = Some(List("x" * 121)))
+      )
+      assert(longReason.contains("太长"), longReason)
+      assertEquals(readOk(dir).version, 2, "rejected writes must not bump version")
+      assertEquals(readPolicy(dir), before, "rejected writes must not touch the file")
+    }

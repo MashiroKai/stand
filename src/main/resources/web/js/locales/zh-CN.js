@@ -4276,5 +4276,9 @@ export default {
   'deliveryConfig.gateCandidatesAria': '选择门禁候选',
   'deliveryConfig.searchCandidates': '搜索候选…',
   'deliveryConfig.noGateCandidates': '没有匹配的候选',
+  'deliveryConfig.selectProtected': '选择保护目标',
+  'deliveryConfig.customProtectedPlaceholder': '自定义通配，如 release*、hotfix/*',
+  'deliveryConfig.addProtected': '添加',
+  'deliveryConfig.clearSelection': '清空',
 };
 

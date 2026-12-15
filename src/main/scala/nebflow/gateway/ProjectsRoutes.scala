@@ -801,9 +801,11 @@ private[gateway] object ProjectsRoutes:
       //             branches:[本地分支名]（GitWorktrees.branchTips；非本机项目为空）,
       //             gateCandidates:[{source,label,command}]（门禁候选，按来源；非本机项目为空）}
       // PUT /projects/<name>/delivery-config  body {expectedVersion, mode?, developmentLine?,
-      //   integrationLine?, acceptCheck?} → 200 {saved:true, config} / 409 {error:人话}
-      //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验）；成功后 DeliveryNotify 推责任
-      //   Bot（0 命中升级 Nebula），异步发射、不拖垮响应。
+      //   integrationLine?, acceptCheck?, protectedTargets?} → 200 {saved:true, config} /
+      //   400 {error:人话}（缺 expectedVersion / protectedTargets 形状非法）/ 409 {error:人话}
+      //   校验 = DeliveryConfigStore（CAS + A→B 门禁校验 + protectedTargets 归一/拒绝）；
+      //   protectedTargets 追加式可选：请求体不带该字段时保护目标保持原值不动。
+      //   成功后 DeliveryNotify 推责任 Bot（0 命中升级 Nebula），异步发射、不拖垮响应。
       case req @ GET -> Root / "projects" / name / "delivery-config" =>
         withAuth(req) {
           ProjectStore.load(name).flatMap {
@@ -858,17 +860,33 @@ private[gateway] object ProjectsRoutes:
           req.as[Json].attempt.flatMap { bodyOrErr =>
             val body = bodyOrErr.getOrElse(Json.obj())
             val expectedVersion = body.hcursor.get[Int]("expectedVersion").toOption
-            val patch = DeliveryConfigStore.WritePatch(
-              mode = body.hcursor.get[String]("mode").toOption,
-              developmentLine = body.hcursor.get[String]("developmentLine").toOption,
-              integrationLine = body.hcursor.get[String]("integrationLine").toOption,
-              acceptCheck = body.hcursor.downField("acceptCheck").focus.map { v =>
-                v.asString.map(Some(_)).getOrElse(if v.isNull then None else Some(v.noSpaces))
-              }
-            )
-            expectedVersion match
-              case None => BadRequest(Json.obj("error" -> "缺少 expectedVersion，无法做防覆盖校验".asJson))
-              case Some(ev) =>
+            // protectedTargets = 追加式可写字段：字段缺席 ⇒ None（保持原值不动）；
+            // 字段在场但形状不对（非数组 / 含非字符串）⇒ Left（整笔拒绝，人话原因）。
+            val protectedRes: Either[String, Option[List[String]]] =
+              body.hcursor.downField("protectedTargets").focus match
+                case None => Right(None)
+                case Some(v) =>
+                  v.asArray match
+                    case None =>
+                      Left("保护目标必须是字符串数组（例如 [\"main\", \"release*\"]）")
+                    case Some(arr) =>
+                      val items = arr.toList.map(_.asString)
+                      if items.exists(_.isEmpty) then
+                        Left("保护目标的每一项都必须是字符串（例如 \"main\"、\"release*\"）")
+                      else Right(Some(items.flatten))
+            (expectedVersion, protectedRes) match
+              case (None, _) => BadRequest(Json.obj("error" -> "缺少 expectedVersion，无法做防覆盖校验".asJson))
+              case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+              case (Some(ev), Right(protectedTargets)) =>
+                val patch = DeliveryConfigStore.WritePatch(
+                  mode = body.hcursor.get[String]("mode").toOption,
+                  developmentLine = body.hcursor.get[String]("developmentLine").toOption,
+                  integrationLine = body.hcursor.get[String]("integrationLine").toOption,
+                  acceptCheck = body.hcursor.downField("acceptCheck").focus.map { v =>
+                    v.asString.map(Some(_)).getOrElse(if v.isNull then None else Some(v.noSpaces))
+                  },
+                  protectedTargets = protectedTargets
+                )
                 ProjectStore.load(name).flatMap {
                   case None => NotFound(Json.obj("error" -> "Project not found".asJson))
                   case Some(project) if !ProjectStore.isLocalDevice(project) =>

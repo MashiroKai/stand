@@ -4366,5 +4366,9 @@ export default {
   'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
   'deliveryConfig.searchCandidates': 'Search candidates…',
   'deliveryConfig.noGateCandidates': 'No matching candidates',
+  'deliveryConfig.selectProtected': 'Select protected targets',
+  'deliveryConfig.customProtectedPlaceholder': 'Custom pattern, e.g. release*, hotfix/*',
+  'deliveryConfig.addProtected': 'Add',
+  'deliveryConfig.clearSelection': 'Clear',
 };
 

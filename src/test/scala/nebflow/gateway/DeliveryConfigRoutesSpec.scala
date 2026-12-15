@@ -228,3 +228,96 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
         assertEquals(body5.hcursor.downField("config").get[String]("mode").toOption, Some("B"), body5.toString)
         assertEquals(body5.hcursor.downField("config").get[Int]("version").toOption, Some(3), body5.toString)
     }
+
+  test("PUT protectedTargets：写入 branch-policy.json 已有字段；不带时保持原值；非法项整笔拒绝"):
+    val repo = tmpDir / "repo-protected"
+    initGitRepo(repo)
+    registerProject("cfgprotected", repo)
+    Dispatcher.parallel[IO].use { d =>
+      for
+        routes <- mkRoutes(d)
+        // 1. 带 protectedTargets（含空白/重复）→ 归一落盘
+        put1 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgprotected/delivery-config",
+          Some(
+            Json.obj(
+              "expectedVersion" -> 1.asJson,
+              "integrationLine" -> "feat/base".asJson,
+              "developmentLine" -> "feat/base".asJson,
+              "protectedTargets" -> List(" main ", "release*", "main", "hotfix/*").asJson
+            )
+          )
+        )
+        body1 <- put1.as[Json]
+        disk1 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        // 2. 不带 protectedTargets（老调用方）→ 保护目标保持原值
+        put2 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgprotected/delivery-config",
+          Some(Json.obj("expectedVersion" -> 2.asJson, "acceptCheck" -> "make check".asJson))
+        )
+        body2 <- put2.as[Json]
+        disk2 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        // 3. 非法项（空白）→ 整笔拒绝（409 人话），版本与文件不动
+        put3 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgprotected/delivery-config",
+          Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> List("main", " ").asJson))
+        )
+        body3 <- put3.as[Json]
+        disk3 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        // 4. 形状非法（非数组 / 含非字符串）→ 400 人话
+        put4 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgprotected/delivery-config",
+          Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> "main".asJson))
+        )
+        body4 <- put4.as[Json]
+        put5 <- call(
+          routes,
+          Method.PUT,
+          "/projects/cfgprotected/delivery-config",
+          Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> Json.arr("main".asJson, 7.asJson)))
+        )
+        body5 <- put5.as[Json]
+        // 5. GET 读回最终态
+        get1 <- call(routes, Method.GET, "/projects/cfgprotected/delivery-config")
+        body6 <- get1.as[Json]
+      yield
+        assertEquals(put1.status, Status.Ok, body1.toString)
+        assertEquals(body1.hcursor.downField("config").get[Int]("version").toOption, Some(2), body1.toString)
+        val diskJson = io.circe.parser.parse(disk1).toOption.getOrElse(Json.Null)
+        assertEquals(
+          diskJson.hcursor.get[List[String]]("protectedTargets").toOption,
+          Some(List("main", "release*", "hotfix/*")),
+          disk1
+        )
+        assert(!diskJson.hcursor.downField("protectedPush").focus.exists(!_.isNull), s"no new structure: $disk1")
+        assertEquals(put2.status, Status.Ok, body2.toString)
+        assertEquals(
+          body2.hcursor.downField("config").get[List[String]]("protectedTargets").toOption,
+          Some(List("main", "release*", "hotfix/*")),
+          body2.toString
+        )
+        assert(disk2.contains("\"hotfix/*\""), disk2)
+        assertEquals(put3.status, Status.Conflict, body3.toString)
+        val reason3 = body3.hcursor.get[String]("error").getOrElse("")
+        assert(reason3.contains("第 2 项") && reason3.contains("为空"), reason3)
+        assertEquals(disk3, disk2, "rejected write must not touch branch-policy.json")
+        assertEquals(put4.status, Status.BadRequest, body4.toString)
+        assert(body4.hcursor.get[String]("error").getOrElse("").contains("字符串数组"), body4.toString)
+        assertEquals(put5.status, Status.BadRequest, body5.toString)
+        assert(body5.hcursor.get[String]("error").getOrElse("").contains("字符串"), body5.toString)
+        assertEquals(get1.status, Status.Ok, body6.toString)
+        assertEquals(body6.hcursor.downField("config").get[Int]("version").toOption, Some(3), body6.toString)
+        assertEquals(
+          body6.hcursor.downField("config").get[List[String]]("protectedTargets").toOption,
+          Some(List("main", "release*", "hotfix/*")),
+          body6.toString
+        )
+    }
