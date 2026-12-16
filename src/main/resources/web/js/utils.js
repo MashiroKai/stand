@@ -887,6 +887,13 @@ const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 const RE_PRE_TAG = /<pre[^>]*>|<\/pre>/g;
 const RE_TABLE_TAG = /<table(?:\s[^>]*)?>|<\/table>/gi;
 const RE_VOICE_RESTORE = /VOICEBLOCK(\d+)END/g;
+// 2026-12-16 作者裁定（显示层兼容旧历史数据里的 `<report>` 块，不改写任何历史文件）：
+// 成对的 `<report>…</report>` 在显示时按块内正文渲染（标签不现形）；无块文本原样；
+// 围栏内字面标签是内容不是结构。
+const RE_OUTPUT_RESTORE = /<p>OUTPUTBLOCK(\d+)END<\/p>|OUTPUTBLOCK(\d+)END/g;
+const RE_OUTPUT_PAIR = /<report>([\s\S]*?)<\/report>/g;
+const RE_OUTPUT_ANY_TAG = /<\/?report>/g;
+const RE_REPORT_TAG_LOOSE = /<\/?report\b[^>]*>/g;
 const KNOWN_HTML_TAGS = new Set(
   'a abbr b blockquote br button code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead tr u ul var script iframe object embed form meta base style link template textarea select option svg math'.split(' ')
 );
@@ -1022,8 +1029,8 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // 见 _renderMarkdownInternal 的 allowDiagram）。判据单点在管道里，调用点只报
   // 事实（自己是否流式中），不做任何围栏语法判断。
   const stream = !!(opts && opts.stream);
-  // retire-report-block PR B（design §5）：`<report>` 面整体退役——管线里没有
-  // report 选项，也没有任何剥标记的代码；legacy 标记由启动迁移一次性清掉。
+  // 2026-12-16 作者裁定：启动期不再迁移历史数据；旧消息里的 `<report>` 块由显示
+  // 管线动态处理（见 _renderMarkdownWithMath 的 outputBlocks 提取/还原）。
   // Streaming bypass (mem-diagnosis 20260907 D3): per-frame stream renders
   // re-parse the SAME growing text — every intermediate snapshot used to
   // enter this LRU and evict real entries until the hit rate hit 0. Stream
@@ -1078,6 +1085,44 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream) {
   if (parseVoice && !voiceEnabled()) {
     text = text.replace(RE_VOICE, '$1');
   }
+  // 旧历史 `<report>…</report>` 块（显示层兼容，2026-12-16 作者裁定）：成对闭合 ⇒
+  // 提取块内正文走嵌套渲染（`<div class="nf-output">`），标签不现形；散标签（流式
+  // 中间态 / 截断旧消息）在围栏外转义为字面文本，绝不让 marked 把裸 `<report>` 当
+  // HTML 块把后续内容整段吞掉。无标签文本零改动（降级语义：未包裹的旧内容照常全显）。
+  // 围栏安全：扫描前先过 _maskCodeFences（围栏内字面标签是内容不是结构）。
+  const outputBlocks = [];
+  if (text.indexOf('<report>') !== -1 || text.indexOf('</report>') !== -1) {
+    const masked = _maskCodeFences(text);
+    if (_outputTagsBalancedOn(masked)) {
+      const pairs = [];
+      RE_OUTPUT_PAIR.lastIndex = 0;
+      let pm;
+      while ((pm = RE_OUTPUT_PAIR.exec(masked)) !== null) {
+        pairs.push({
+          start: pm.index,
+          end: pm.index + pm[0].length,
+          inner: text.slice(pm.index + 8, pm.index + pm[0].length - 9).trim(),
+        });
+      }
+      for (let i = pairs.length - 1; i >= 0; i--) {
+        const p = pairs[i];
+        outputBlocks[i] = p.inner;
+        text = text.slice(0, p.start) + `OUTPUTBLOCK${i}END` + text.slice(p.end);
+      }
+    } else {
+      const tags = [];
+      RE_OUTPUT_ANY_TAG.lastIndex = 0;
+      let tm;
+      while ((tm = RE_OUTPUT_ANY_TAG.exec(masked)) !== null) {
+        tags.push({ start: tm.index, end: tm.index + tm[0].length, tag: tm[0] });
+      }
+      for (let i = tags.length - 1; i >= 0; i--) {
+        const s = tags[i];
+        text =
+          text.slice(0, s.start) + (s.tag === '<report>' ? '&lt;report&gt;' : '&lt;/report&gt;') + text.slice(s.end);
+      }
+    }
+  }
   // 防御其他未知自定义标签独占一行触发 CommonMark Type 7 HTML 块：
   // 非白名单 HTML/Math/SVG 标签且不在围栏内 ⇒ 转义尖括号，避免吞掉空行前段落的 Markdown。
   if (text.indexOf('<') !== -1) {
@@ -1101,9 +1146,86 @@ function _renderMarkdownWithMath(text, parseVoice, safe, stream) {
       voiceBlocks.push(content.trim());
       return `VOICEBLOCK${voiceBlocks.length - 1}END`;
     });
-    return _renderMarkdownInternal(vp, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream);
+    return _renderMarkdownInternal(vp, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream, outputBlocks);
   }
-  return _renderMarkdownInternal(text, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream);
+  return _renderMarkdownInternal(text, voiceBlocks, false, msgTokens, safe, safeRenderer, !stream, stream, outputBlocks);
+}
+
+// ── legacy `<report>` block display helpers (2026-12-16 作者裁定) ────────────
+// 旧历史消息里的 `<report>…</report>` 块在显示时处理（不改写历史数据文件）：
+//   · 成对闭合 ⇒ extractOutputInner 取块内正文（标签不现形）；
+//   · 无平衡块 ⇒ reportFaceText 原样返回（无 report 块的内容正常显示）；
+//   · 散标签 / 截断旧消息 ⇒ reportFaceText 去掉围栏外的 `<report>` 标签记号。
+
+/** The balance walk on an ALREADY-masked text (fence regions are NUL runs, so
+ *  their literal tags are invisible to the scan). */
+function _outputTagsBalancedOn(masked) {
+  if (masked.indexOf('<report>') === -1) return false;
+  let open = false;
+  let saw = false;
+  const re = /<\/?report>/g;
+  let m;
+  while ((m = re.exec(masked)) !== null) {
+    if (m[0] === '<report>') {
+      if (open) return false; // nesting = not the agreed shape
+      open = true;
+      saw = true;
+    } else {
+      if (!open) return false; // stray close
+      open = false;
+    }
+  }
+  return saw && !open;
+}
+
+/** Shared inner-content joiner: every balanced pair's body, blank-line joined.
+ *  Returns null when the text carries no balanced pair (caller renders the full
+ *  text as before — the legacy fallback). 围栏安全：对掩码串找对、按偏移回原文切片。 */
+export function extractOutputInner(text) {
+  const src = String(text == null ? '' : text);
+  if (src.indexOf('<report>') === -1 && src.indexOf('</report>') === -1) return null;
+  const masked = _maskCodeFences(src);
+  if (!_outputTagsBalancedOn(masked)) return null;
+  const parts = [];
+  RE_OUTPUT_PAIR.lastIndex = 0;
+  let m;
+  while ((m = RE_OUTPUT_PAIR.exec(masked)) !== null) {
+    parts.push(src.slice(m.index + 8, m.index + m[0].length - 9).trim());
+  }
+  return parts.length ? parts.join('\n\n') : null;
+}
+
+/** True when `text` carries ≥1 balanced `<report>...</report>` pair. */
+export function hasOutputBlock(text) {
+  return extractOutputInner(text) !== null;
+}
+
+/** Display text for a message source: balanced report blocks ⇒ block inner only;
+ *  stray report tag tokens ⇒ removed outside code fences (streaming: hidden until
+ *  the block closes so no half tag flashes); no report tags ⇒ text unchanged.
+ *  Fence-aware, never throws. */
+export function reportFaceText(text, streaming = false) {
+  const src = String(text == null ? '' : text);
+  if (src.indexOf('<report') === -1 && src.indexOf('</report') === -1) return src;
+  const inner = extractOutputInner(src);
+  if (inner !== null) return inner;
+  if (streaming && /<\/?report>/.test(src)) return '';
+  const masked = _maskCodeFences(src);
+  RE_REPORT_TAG_LOOSE.lastIndex = 0;
+  const hits = [];
+  let m;
+  while ((m = RE_REPORT_TAG_LOOSE.exec(masked)) !== null) {
+    hits.push({ start: m.index, end: m.index + m[0].length });
+  }
+  if (!hits.length) return src;
+  let out = '';
+  let cur = 0;
+  for (const h of hits) {
+    out += src.slice(cur, h.start);
+    cur = h.end;
+  }
+  out += src.slice(cur);
+  return out;
 }
 
 /** 同长掩码：``` 围栏区逐字符替换为 NUL（换行保留 ⇒ 偏移与原文 1:1）。围栏
@@ -1380,7 +1502,7 @@ function _copyBlockButtonHtml(extraClass = '') {
   return '<button class="' + cls + '" type="button" title="' + label + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>' + label + '</span></button>';
 }
 
-function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, safe, safeRenderer, allowDiagram, streamMode = false) {
+function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, safe, safeRenderer, allowDiagram, streamMode = false, outputBlocks = null) {
   if (!msgTokens) msgTokens = [];
   if (allowDiagram === undefined) allowDiagram = true;
   // 流式图片抑制（chat-markdown-inline-images 原型批，2026-12-15）：流式中间帧
@@ -1520,6 +1642,15 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
     return open;
   });
 
+  // Restore legacy `<report>` blocks（2026-12-16 显示层兼容）：块内正文由嵌套一趟
+  // 内部渲染（自带 math/mermaid/<pre> 处理），故在 <pre> 复制按钮包裹之后还原；标签
+  // 不现形（透明面），聊天摘除面在调用点 reportFaceText 完成。
+  if (outputBlocks && outputBlocks.length) {
+    html = html.replace(RE_OUTPUT_RESTORE, (m, pIdx, idx) => {
+      const inner = outputBlocks[parseInt(pIdx ?? idx, 10)] || '';
+      return '<div class="nf-output">' + _renderMarkdownInternal(inner, [], true, [], safe, safeRenderer, true, false, null) + '</div>';
+    });
+  }
   // Restore math blocks as KaTeX
   // rich-render 批（2026-11-05 作者令 08:53）：KaTeX 从「开屏就装」改为**按需
   // 装载**（index.html 不再挂 275KB 的 defer script）。katex 缺席时这里产出
@@ -3759,8 +3890,9 @@ export function createMsgCopyButton(text) {
     }
     clearTimeout(_activeCopyTimeout);
     try {
-      // retire-report-block PR B：复制按钮永远复制原文（dual face 已删）。
-      await navigator.clipboard.writeText(text);
+      // 显示层兼容（2026-12-16）：旧消息的 `<report>` 块复制块内正文（与显示一致）；
+      // 无 report 块的文本原样复制。
+      await navigator.clipboard.writeText(reportFaceText(text));
       btn.innerHTML = CHECK_SVG;
       btn.classList.add('copied');
       _activeCopyBtn = btn;

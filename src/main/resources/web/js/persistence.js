@@ -24,7 +24,7 @@ import { sendWs } from './ws.js';
 import { midOfCarrier } from './messageIdentity.js';
 import { startWorklineDots } from './workline.js';
 import { t } from './i18n.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendUserTextWithFences, smartScroll, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, esc, localizeToolLabel, localizeToolSummary, renderHighlightedContent, isBgAgentId, shouldFollowBottom, deviceTagHtml } from './utils.js';
 import { setHtmlTree } from './dom.js';
 import { enhanceChatMarkdownImages } from './chatMdImages.js';
 // output 块语法批（作者令 2026-10-31）：历史重放腿同 live 腿一个 output 面——
@@ -818,7 +818,7 @@ export function restoreFromStorage(opts = {}) {
         if (m.text) {
           const bubble = bubbleOfRow(row);
           // retire-report-block PR B（design §5）：同步回放腿原文直通（无 report 面）。
-          bubble.innerHTML = renderMarkdownWithMath(m.text || '', true);
+          bubble.innerHTML = renderMarkdownWithMath(reportFaceText(m.text || ''), true);
           renderTakeoverCards(bubble);
           if (chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(node => node.remove());
           row.appendChild(bubble);
@@ -1101,7 +1101,7 @@ export function restoreFromStorage(opts = {}) {
         aLabel.className = 'ask-label';
         aLabel.textContent = t('chat.askLabel');
         const aContent = document.createElement('div');
-        aContent.innerHTML = renderMarkdownWithMath(m.answer);
+        aContent.innerHTML = renderMarkdownWithMath(reportFaceText(m.answer));
         aBubble.appendChild(aLabel);
         aBubble.appendChild(aContent);
         aRow.appendChild(aBubble);
@@ -1120,7 +1120,7 @@ export function restoreFromStorage(opts = {}) {
       row.className = 'row ai agent-row';
       const bubble = document.createElement('div');
       bubble.className = 'bubble ai';
-      bubble.innerHTML = renderMarkdownWithMath(m.text || '');
+      bubble.innerHTML = renderMarkdownWithMath(reportFaceText(m.text || ''));
       if (m.agentId && m.agentId !== 'default') {
         // F1（作者 2026-09-16 决策卡）：与 chat.js 同一枚通用徽章 —— 无内联色
         // （内联色/几何全部单源化到 sapphire.css 的 `.agent-badge`），文案取同一
@@ -1382,7 +1382,7 @@ function buildHistoryRowInner(m, i, ctx) {
           const bubble = document.createElement('div');
           bubble.className = 'bubble ai';
           // retire-report-block PR B（design §5）：历史行第一相纯文本、升级批渲染正文。
-          deferMd(bubble, m.text || '', true);
+          deferMd(bubble, reportFaceText(m.text || ''), true);
           row.appendChild(bubble);
         }
         if (isTurnTerminal) {
@@ -1699,7 +1699,7 @@ function buildHistoryRowInner(m, i, ctx) {
         aLabel.className = 'ask-label';
         aLabel.textContent = t('chat.askLabel');
         const aContent = document.createElement('div');
-        deferMd(aContent, m.answer);
+        deferMd(aContent, reportFaceText(m.answer));
         aBubble.appendChild(aLabel);
         aBubble.appendChild(aContent);
         aRow.appendChild(aBubble);
@@ -1718,7 +1718,7 @@ function buildHistoryRowInner(m, i, ctx) {
       row.className = 'row ai agent-row';
       const bubble = document.createElement('div');
       bubble.className = 'bubble ai';
-      deferMd(bubble, m.text || '');
+      deferMd(bubble, reportFaceText(m.text || ''));
       if (m.agentId && m.agentId !== 'default') {
         // F1（作者 2026-09-16 决策卡）：与 chat.js 同一枚通用徽章 —— 无内联色
         // （内联色/几何全部单源化到 sapphire.css 的 `.agent-badge`），文案取同一
