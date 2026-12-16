@@ -486,15 +486,4 @@ object FullCompact:
       resolved.startsWith(root)
     catch case _: Exception => false
 
-  /** Check if a message is a previously-generated compact summary. */
-  private def isCompactSummaryMessage(msg: Message): Boolean =
-    msg.content match
-      case Left(text) =>
-        text.startsWith("<context-compact") || text.startsWith("[System: Context was cleaned")
-      case Right(blocks) =>
-        blocks.exists {
-          case ContentBlock.Text(t) => t.startsWith("<context-compact")
-          case _ => false
-        }
-
 end FullCompact

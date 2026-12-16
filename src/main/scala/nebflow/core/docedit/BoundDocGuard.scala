@@ -73,6 +73,4 @@ object BoundDocGuard:
         else None
       }
 
-  val OrdinaryWriteClosedMessagePrefix: String = "BOUND_DOC_WRITE_CLOSED"
-
 end BoundDocGuard

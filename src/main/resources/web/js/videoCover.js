@@ -122,13 +122,15 @@ function seekTo(video, time) {
 /**
  * 当前帧 → JPEG data URL（`null` = 失败：未解码 / 跨域污染 / 无 2d 上下文）。
  * @param {HTMLVideoElement} video
+ * @param {number} [maxW]
+ * @param {number} [quality]
  * @returns {string|null}
  */
-function drawFrame(video) {
+function drawFrame(video, maxW = POSTER_MAX_W, quality = 0.72) {
   const w = video.videoWidth;
   const hgt = video.videoHeight;
   if (!w || !hgt) return null;
-  const scale = Math.min(1, POSTER_MAX_W / w);
+  const scale = Math.min(1, maxW / w);
   const cw = Math.max(1, Math.round(w * scale));
   const ch = Math.max(1, Math.round(hgt * scale));
   const cvs = document.createElement('canvas');
@@ -142,9 +144,100 @@ function drawFrame(video) {
     return null;
   }
   try {
-    return cvs.toDataURL('image/jpeg', 0.72);
+    return cvs.toDataURL('image/jpeg', quality);
   } catch {
     return null; // 跨域污染（画面不是同源字节）
+  }
+}
+
+/** 视频 poster 字节上限（媒体压缩批 P1 · §3：≤64 KiB）。 */
+export const POSTER_MAX_BYTES = 64 * 1024;
+
+/** dataURL 的近似字节数（base64 长度 * 3/4）。 */
+function dataUrlBytes(dataUrl) {
+  const i = String(dataUrl || '').indexOf(',');
+  if (i < 0) return 0;
+  const b64 = dataUrl.length - i - 1;
+  return Math.floor(b64 * 3 / 4);
+}
+
+/** 已回传过 poster 的本机路径（同会话不重复 POST）。 */
+const posterPosted = new Set();
+
+/**
+ * 把 poster dataURL 登记到服务端（`POST /api/nf-obj-poster`；≤64KiB；仅图片）。
+ * 失败静默（只是下次还需前端抓帧，不影响任何可见面）。返回是否成功。
+ * @param {string} path
+ * @param {string} dataUrl
+ * @returns {Promise<boolean>}
+ */
+export async function uploadVideoPoster(path, dataUrl) {
+  if (!path || !dataUrl || !dataUrl.startsWith('data:image/')) return false;
+  const bytes = dataUrlBytes(dataUrl);
+  if (bytes <= 0 || bytes > POSTER_MAX_BYTES) return false;
+  const key = path + ':' + bytes;
+  if (posterPosted.has(key)) return false;
+  posterPosted.add(key);
+  try {
+    const i = dataUrl.indexOf(',');
+    const r = await fetch('/api/nf-obj-poster', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, data: dataUrl.slice(i + 1) }),
+    });
+    if (!r.ok) { posterPosted.delete(key); return false; }
+    return true;
+  } catch {
+    posterPosted.delete(key);
+    return false;
+  }
+}
+
+/**
+ * 发送时为本机视频文件抓一帧 poster（≤64KiB；失败 ⇒ null）。
+ * 复用本模块同一套 seek/draw 算法（pickTime / drawFrame），不另立第二份抓帧口径。
+ * @param {File|Blob} file
+ * @returns {Promise<string|null>}
+ */
+export async function capturePosterFromFile(file) {
+  if (!file || typeof document === 'undefined') return null;
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'metadata';
+  video.src = url;
+  try {
+    const ok = await new Promise((resolve) => {
+      let settled = false;
+      const finish = (v) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onErr);
+        resolve(v);
+      };
+      const onMeta = () => finish(true);
+      const onErr = () => finish(false);
+      const timer = setTimeout(() => finish(false), 6000);
+      video.addEventListener('loadedmetadata', onMeta);
+      video.addEventListener('error', onErr);
+    });
+    if (!ok) return null;
+    const seeked = await seekTo(video, pickTime(video));
+    if (!seeked) return null;
+    let frame = drawFrame(video, POSTER_MAX_W, 0.72);
+    if (frame && dataUrlBytes(frame) > POSTER_MAX_BYTES) frame = drawFrame(video, 320, 0.6);
+    if (frame && dataUrlBytes(frame) > POSTER_MAX_BYTES) frame = drawFrame(video, 240, 0.5);
+    if (!frame || dataUrlBytes(frame) > POSTER_MAX_BYTES) return null;
+    return frame;
+  } catch {
+    return null;
+  } finally {
+    try { video.removeAttribute('src'); video.load(); } catch { /* noop */ }
+    try { URL.revokeObjectURL(url); } catch { /* noop */ }
   }
 }
 
@@ -208,7 +301,7 @@ async function grab(video) {
  * 封面插在 `<video>` 之后、播放键之前：DOM 层序 = 视觉层序（播放键/时长仍在上）。
  *
  * @param {HTMLVideoElement|null} video
- * @param {{alt?: string}} [opts]
+ * @param {{alt?: string, path?: string}} [opts]
  * @returns {{ destroy: () => void, img: HTMLImageElement } | null}
  */
 export function attachVideoCover(video, opts = {}) {
@@ -292,12 +385,22 @@ export function attachVideoCover(video, opts = {}) {
     enqueue(async () => {
       if (destroyed || !video.isConnected) return;
       guard.until = Number.POSITIVE_INFINITY;
+      // 历史视频（无服务端 poster）：video 是 preload=none（首屏零视频字节）——
+      // 到这里才放行一次 metadata 拉取（设计稿 §2.3.1「历史前端首见抓帧」）。
+      if (video.preload === 'none' && video.readyState === 0) {
+        video.preload = 'metadata';
+        try { video.load(); } catch { /* noop */ }
+      }
       const url = await grab(video);
       guard.until = performance.now() + 600;
       if (!url || destroyed || !video.isConnected) return;
       const k = video.currentSrc || video.src || '';
       if (k) remember(k, url);
       show(url);
+      // 历史视频 poster 回传（P2）：第二台设备/再打开即可 0 视频字节拿到封面。
+      if (opts.path && dataUrlBytes(url) <= POSTER_MAX_BYTES) {
+        void uploadVideoPoster(opts.path, url).catch(() => {});
+      }
     });
   };
 

@@ -386,11 +386,6 @@ function cardFaceParts(ch) {
   };
 }
 
-/** JSON form of [[cardFaceParts]] (cheap equality for the common no-change path). */
-function cardFaceSignature(ch) {
-  return JSON.stringify(cardFaceParts(ch));
-}
-
 /**
  * Converge ONE card on new truth, 秒显批 ③ (变更才更新界面): a card whose face
  * parts changed against the paint in flight is updated IN PLACE when the drift

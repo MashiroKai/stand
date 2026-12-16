@@ -257,4 +257,61 @@ class UploadRoutesSpec extends CatsEffectSuite:
       PathUtil.setDataRoot(original)
       os.remove.all(tmp)
   }
+
+  test("replayed complete after commit returns the same Ok response (idempotent finalize)") {
+    val tmp = os.temp.dir(prefix = "upload-complete-replay-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions) <- makeApi(tmp)
+        acc <- sessions.create("acc-replay", GatewaySessionStore.OriginRelayMint, "test")
+        totalSize = 3 * 1024 * 1024 + 123 // 2 chunks (2 MiB + 1 MiB + 123 B)
+        payload = Array.tabulate[Byte](totalSize)(i => ((i * 13 + 5) & 0xff).toByte)
+        expectedSha = sha256Hex(payload)
+        chunkSize = 2 * 1024 * 1024
+        sid = "replay-session-01"
+        initReq = Request[IO](Method.POST, Uri.unsafeFromString("/uploads/init"))
+          .withEntity(
+            Json.obj(
+              "sessionId" -> sid.asJson,
+              "name" -> "thesis.pdf".asJson,
+              "mimeType" -> "application/pdf".asJson,
+              "size" -> totalSize.toLong.asJson,
+              "chunkSize" -> chunkSize.asJson,
+              "totalChunks" -> 2.asJson
+            )
+          )
+          .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        initResp <- api(initReq).value
+        initJson <- initResp.get.as[Json]
+        uploadId = initJson.hcursor.downField("uploadId").as[String].toOption.get
+        _ <- List(0, 1).traverse_ { idx =>
+          val start = idx * chunkSize
+          val end = math.min(totalSize, start + chunkSize)
+          val slice = java.util.Arrays.copyOfRange(payload, start, end)
+          val putReq = Request[IO](Method.PUT, Uri.unsafeFromString(s"/uploads/$uploadId/chunks/$idx"))
+            .withBodyStream(fs2.Stream.emits(slice).covary[IO])
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          api(putReq).value.map(r => assertEquals(r.map(_.status), Some(Status.Ok)))
+        }
+        completeReq = Request[IO](Method.POST, Uri.unsafeFromString(s"/uploads/$uploadId/complete"))
+          .withEntity(Json.obj("sha256" -> expectedSha.asJson))
+          .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        firstResp <- api(completeReq).value
+        _ = assertEquals(firstResp.map(_.status), Some(Status.Ok))
+        firstJson <- firstResp.get.as[Json]
+        // 客户端超时后重放同一 complete（首次已提交并销毁会话）⇒ 仍是同一成功响应
+        replayResp <- api(completeReq).value
+        _ = assertEquals(replayResp.map(_.status), Some(Status.Ok))
+        replayJson <- replayResp.get.as[Json]
+        _ = assertEquals(replayJson, firstJson)
+        savedPath = Paths.get(firstJson.hcursor.downField("path").as[String].toOption.get)
+        _ = assert(Files.isRegularFile(savedPath))
+        _ = assertEquals(sha256Hex(Files.readAllBytes(savedPath)), expectedSha)
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+  }
 end UploadRoutesSpec

@@ -358,18 +358,4 @@ object CompactUtils:
     persistOversizedToolResults(messages, sessionId, maxChars)
       .map(_ => stripOversizedToolResults(messages, sessionId, maxChars))
 
-  /**
-   * Read a file's content for post-compact restoration, truncated to maxChars.
-   * Returns empty string if the file doesn't exist or can't be read.
-   */
-  def restoreFileContent(path: String, maxChars: Int): String =
-    try
-      val file = java.nio.file.Paths.get(path.replaceFirst("^~", sys.props("user.home")))
-      if !java.nio.file.Files.exists(file) || !java.nio.file.Files.isRegularFile(file) then ""
-      else
-        val content = new String(java.nio.file.Files.readAllBytes(file), "UTF-8")
-        if content.length <= maxChars then content
-        else content.take(maxChars) + s"\n... [truncated, ${content.length - maxChars} more chars]"
-    catch case _: Exception => ""
-
 end CompactUtils

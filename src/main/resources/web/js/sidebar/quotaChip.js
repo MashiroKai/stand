@@ -117,11 +117,6 @@ function toneOf(pct) {
   return 'ok';
 }
 
-/** 金额速读格式（litellm budget 窗 / totalSpend：≥100 取整，<100 一位小数）。 */
-function fmtMoney(n) {
-  return '$' + (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
-}
-
 function windowCellHTML(w, money = false) {
   const pct = typeof w.usedPercent === 'number' ? Math.round(w.usedPercent) : null;
   const tone = toneOf(pct);

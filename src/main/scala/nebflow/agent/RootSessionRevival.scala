@@ -187,30 +187,6 @@ object RootSessionRevival:
       }
 
   /**
-   * ask 会话（canvas file-QA / gitviz，`ask-<8hex>`）不在 `_index.json` 里（与 delegate 同款
-   * 口径）：扫 ask 绑定表（`AskGatewayServices.instance.registry.all`）逐条读转录，判据与
-   * 资格闸都和 root 腿同一单点。待答卡片的重激活走既有 `AskHostLedger.recover` /
-   * `resolveAskHost` 面，本腿不另造。
-   */
-  private def askHits(
-    deps: Deps,
-    nowMs: Long,
-    includeBoundaryTail: Boolean
-  ): IO[List[(String, ResumeHandoff.Plan, Long)]] =
-    val bindingsIO = nebflow.core.ask.AskGatewayServices.instance match
-      case Some(svc) => svc.registry.all
-      case None => IO.pure(Nil)
-    bindingsIO.flatMap { bindings =>
-      bindings
-        .traverse { b =>
-          deps.sessionStore
-            .loadMessagesForSession(b.id)
-            .flatMap(ts => planFor(deps, b.id, ts, nowMs, includeBoundaryTail).map(_.map(p => (b.id, p, b.createdAt))))
-        }
-        .map(_.flatten)
-    }
-
-  /**
    * 扫描池（判据与收尾共用一处）：索引里的 Nebula root 会话（含 bot：其 meta
    * `agentName = Nebula`；temp 排除；年龄预算外的不读）+ ask 绑定表。返回 PoolItem
    * （bot 会话仍在池内——收尾与「留人工」计数要看它，只是不进自动续跑集）。

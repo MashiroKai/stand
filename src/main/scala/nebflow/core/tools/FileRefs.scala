@@ -1125,7 +1125,4 @@ private[tools] object FileRefs:
       .find(_.startsWith(CountsMarker))
       .flatMap(line => io.circe.parser.parse(line.substring(CountsMarker.length)).toOption)
 
-  def failedIn(result: String): Int =
-    countsIn(result).flatMap(_.hcursor.get[Int]("failed").toOption).getOrElse(0)
-
 end FileRefs

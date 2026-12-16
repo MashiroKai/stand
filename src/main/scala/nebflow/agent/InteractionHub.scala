@@ -593,16 +593,6 @@ object InteractionHub:
       case (item, i) if item.hcursor.downField("secret").as[Boolean].toOption.getOrElse(false) => i
     }
 
-  /** 单题的一次性参数（审计/回执用；非 ephemeral 题恒 None）。 */
-  private def ephemeralTtlOf(p: PendingRequest, idx: Int): Option[Int] =
-    p.payload.hcursor
-      .downField("items")
-      .as[List[Json]]
-      .toOption
-      .getOrElse(Nil)
-      .lift(idx)
-      .flatMap(_.hcursor.downField("ttlSec").as[Int].toOption)
-
   private def isEphemeralSlot(p: PendingRequest, idx: Int): Boolean =
     p.payload.hcursor
       .downField("items")

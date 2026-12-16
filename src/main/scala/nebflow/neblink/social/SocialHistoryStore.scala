@@ -211,7 +211,6 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
   def currentBackupDir: os.Path = backupDirOf(currentDataRoot)
 
   def lastCorruptionNotice: Option[SocialStoreError] = lastCorruptionRef.get()
-  def clearCorruptionNotice(): Unit = lastCorruptionRef.set(None)
 
   private def openReadOnly(db: os.Path): Connection =
     val cfg = new SQLiteConfig()
@@ -503,35 +502,6 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
 
           validMsgs.size
       }
-
-  def updateMediaPath(
-    conversationId: String,
-    messageId: Long,
-    attachmentId: String,
-    localPath: String
-  ): IO[Either[SocialStoreError, Unit]] =
-    withWrite { conn =>
-      val sel = conn.prepareStatement("SELECT media_path FROM messages WHERE conversation_id = ? AND message_id = ?")
-      val existingRaw =
-        try
-          sel.setString(1, conversationId)
-          sel.setLong(2, messageId)
-          val rs = sel.executeQuery()
-          try if rs.next() then Option(rs.getString(1)) else None
-          finally rs.close()
-        finally sel.close()
-
-      val updated = parseMediaPaths(existingRaw) + (attachmentId -> localPath)
-      val encoded = encodeMediaPaths(updated).getOrElse(localPath)
-      val upd = conn.prepareStatement("UPDATE messages SET media_path = ? WHERE conversation_id = ? AND message_id = ?")
-      try
-        upd.setString(1, encoded)
-        upd.setString(2, conversationId)
-        upd.setLong(3, messageId)
-        upd.executeUpdate()
-        ()
-      finally upd.close()
-    }
 
   def listMessages(
     conversationId: String,
@@ -930,30 +900,6 @@ final class SocialHistoryStore(dataRootProvider: () => os.Path = () => PathUtil.
       }.map(_.map(_.getOrElse(Nil)))
 
   // ─────────── group-bot 批2（2026-12-14，design §6/§7）：触发幂等台账 + 群上下文 + 人名缓存 ───────────
-
-  /**
-   * 群聊 Bot 批2（design §6）：人名缓存写面 —— live `message_new` 帧的 `sender` 卡
-   * （`{userId,name}`）旁路写一行，群上下文块按 `sender_id` 查名。加性覆盖写。
-   */
-  def rememberPersonName(userId: String, displayName: String): IO[Unit] =
-    if userId.trim.isEmpty || displayName.trim.isEmpty then IO.unit
-    else
-      withWrite { conn =>
-        val ps = conn.prepareStatement(
-          """INSERT INTO roster_people_names(user_id, display_name, updated_at) VALUES(?, ?, ?)
-            |ON CONFLICT(user_id) DO UPDATE SET
-            |  display_name = excluded.display_name,
-            |  updated_at = excluded.updated_at
-            |""".stripMargin
-        )
-        try
-          ps.setString(1, userId.trim)
-          ps.setString(2, displayName.trim)
-          ps.setLong(3, System.currentTimeMillis())
-          ps.executeUpdate()
-          ()
-        finally ps.close()
-      }.void
 
   /**
    * 群聊 Bot 批2（design §6.1）：人名缓存批量读面（上下文块一次查齐 ≤N 个名字）。

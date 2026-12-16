@@ -53,10 +53,6 @@ private[gateway] object HttpCache:
     val sha = MessageDigest.getInstance("SHA-256").digest(seed.getBytes("UTF-8"))
     "\"" + sha.map(b => f"${b & 0xff}%02x").mkString.take(32) + "\""
 
-  /** 结构键弱 ETag（`W/"..."`）。 */
-  def ofWeakSeed(seed: String): String =
-    "W/" + ofSeed(seed)
-
   private def stripWeak(tag: String): String =
     if tag.startsWith("W/") then tag.drop(2) else tag
 

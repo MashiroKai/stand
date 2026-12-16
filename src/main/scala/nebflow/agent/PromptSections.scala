@@ -36,7 +36,7 @@ import nebflow.shared.PathUtil
  *              [[nebflow.shared.Defaults.MsgQuoteRule]]）
  *   379      — 时间纪律（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.TimeDisciplineRule]]）——**纪律**在 stable，
- *              **锚**（「现在」的值）在请求级 systemDynamic，永不进 stable
+ *              **锚**（「现在」的值）走真用户轮持久化时钟行，永不进 stable
  *   400-499  — tool-dependent sections（阶段 2d §D.2：条件工具指南段已全部
  *              下迁进工具 description——AskUserQuestion/Read/Pop/TeamTask 三件，
  *              提示词层不再按「是否有该工具」注入用法段落）
@@ -461,10 +461,9 @@ object PromptSections:
     // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：条件 isRootAgent ⇒
     // 唯一注入面 = 根 Nebula 会话（SendMessage 的机制固定携带者 = Root 静态集，
     // 正是会误用 SendMessage 给用户发渠道消息/文件的那张面）。段体逐字引用
-    // [[nebflow.shared.Defaults.SendMessageScopeRule]]（order-375 同源单点同款
-    // 机制）；与 FriendMessageTool description 的 Scope 节、NebulaPromptTemplate
-    // Tool surface 行同口径并存（工具面 = 调用边界，本段 = 存在性保证）。
-    // 段序 376 = 紧跟 order-375 后；stable 段，生命周期节点重建时携带。
+    // [[nebflow.shared.Defaults.SendMessageScopeRule]]；与 FriendMessageTool
+    // description 的 Scope 节、NebulaPromptTemplate Tool surface 行同口径并存
+    // （工具面 = 调用边界，本段 = 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
     PromptSection(
       376,
       condition = ctx => ctx.isRootAgent,
@@ -472,7 +471,7 @@ object PromptSections:
     ),
 
     // --- 密钥教义（密钥能力三件套批 B 件，作者令 2026-11-01「agent/分发器提示词
-    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-375/376 的
+    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-376 的
     // root-only 刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
     // 写进 brief、节点在 Bash 里消费它），纪律只护根会话等于没护。段体逐字引用
     // [[nebflow.shared.Defaults.SecretsRule]]（同源单点，勿复制改写）；机制细节
@@ -504,9 +503,8 @@ object PromptSections:
     // [[nebflow.shared.Defaults.TimeDisciplineRule]]（同源单点，勿复制改写）。
     // 段序 379 = 紧跟 order-378 后；静态体落 systemStable（生命周期节点重建时携带）——
     // 🔴 **纪律**（静态文本）进 stable 是对的，**锚**（「现在」的值）绝不能进：
-    // 值一旦固化进 systemStable，长会话就停在装配那一刻（本批修的正是这种冻结）。
-    // 锚的两条腿 = 请求级 `LlmRequest.systemDynamic`（每请求现取）+ 起始轮持久化
-    // reminder（`SystemReminders`），同源 [[nebflow.shared.TimeAnchor]]。
+    // 值一旦固化进 systemStable，长会话就停在装配那一刻。
+    // 锚的唯一注入面 = 真用户轮的持久化时钟行（[[nebflow.shared.TimeAnchor]]；请求级 systemDynamic 已退役）。
     PromptSection(
       379,
       condition = _ => true,
@@ -683,9 +681,6 @@ External executors receive the task text only — no platform tools or plugins a
       condition = _.rulesMd.isDefined,
       renderer = ctx => s"## Project Rules\n\n${ctx.rulesMd.get}"
     )
-    // --- 阶段 2d（§D.1-14/§D.2）：原 order 999 Worker Identity Block 注入已
-    // 删除——worker 身份由 general 模版 §C.4 第 4 节（无团队上下文）取代；
-    // 新模型 node 会话自带该节；SubTask 工具与其 worker 路径已退役。
   )
 
   // ============================================================

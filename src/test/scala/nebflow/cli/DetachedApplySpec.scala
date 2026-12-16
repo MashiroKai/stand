@@ -3,6 +3,7 @@ package nebflow.cli
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
+import nebflow.core.GuardPlan
 import nebflow.core.hotrestart.InstallPointer
 import nebflow.shared.PathUtil
 
@@ -1218,6 +1219,342 @@ class DetachedApplySpec extends CatsEffectSuite:
         case other => fail(s"expected success face, got $other")
     yield ()
     io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  // ── 2026-12-16 审查修复批（P1-1 / P1-2 / P2-1 / P2-2 / P2-6 / P2-7）──────
+
+  test("P1-1: register failure clears the watchdog pause flag; success keeps it for the apply window") {
+    // parse gate failure
+    val p1 = planIn(sandbox())
+    // schtasks create + detached fallback failure
+    val p2 = planIn(sandbox())
+    // posix registration failure (uid resolve)
+    val p3 = planIn(sandbox())
+    // success
+    val p4 = planIn(sandbox())
+    for
+      r1 <- DetachedApply.register(
+        p1,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(Some("line 1: bad script"))
+      )
+      _ = assert(r1.isLeft, r1.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p1.dataRoot)), "flag leaked after parse gate failure")
+      r2 <- DetachedApply.register(
+        p2,
+        cmd => if cmd.contains("/Create") then IO.pure(Left("access denied")) else IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        spawnDetached = (_, _) => IO.pure(Left("spawn failed"))
+      )
+      _ = assert(r2.isLeft, r2.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p2.dataRoot)), "flag leaked after registration failure")
+      r3 <- DetachedApply.register(
+        p3,
+        _ => IO.pure(Left("uid resolve failed")),
+        forcePosix = Some(true)
+      )
+      _ = assert(r3.isLeft, r3.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p3.dataRoot)), "flag leaked after posix registration failure")
+      r4 <- DetachedApply.register(
+        p4,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None)
+      )
+      _ = assert(r4.isRight, r4.toString)
+      _ = assert(
+        os.exists(GuardPlan.pauseFlagPath(p4.dataRoot)),
+        "successful registration must keep the pause flag until the apply script's finally clears it"
+      )
+    yield ()
+  }
+
+  test(
+    "P2-6: stale in-flight state self-heals to interrupted; fresh in-flight still refuses without touching the flag"
+  ) {
+    val p1 = planIn(sandbox())
+    os.makeDir.all(DetachedApply.applyDir(p1.dataRoot))
+    os.write.over(
+      DetachedApply.statePath(p1.dataRoot),
+      DetachedApply.renderStateJson("update", "running", 6138, Some("2026.12.16-beta.1"), None, "2020-01-01 00:00:00")
+    )
+    val p2 = planIn(sandbox())
+    os.makeDir.all(DetachedApply.applyDir(p2.dataRoot))
+    val now = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+    os.write.over(
+      DetachedApply.statePath(p2.dataRoot),
+      DetachedApply.renderStateJson("update", "running", 6138, Some("2026.12.16-beta.1"), None, now)
+    )
+    for
+      r1 <- DetachedApply.register(
+        p1,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None)
+      )
+      _ = assert(r1.isRight, s"stale in-flight state must self-heal, got $r1")
+      st <- DetachedApply.readState(p1.dataRoot)
+      _ = assertEquals(st.map(_.phase), Some("registered"))
+      r2 <- DetachedApply.register(
+        p2,
+        _ => IO.pure(Right("ok")),
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None)
+      )
+      _ = assert(r2.isLeft && r2.left.exists(_.contains("already in flight")), r2.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(p2.dataRoot)), "refusal must not touch the pause flag")
+    yield ()
+  }
+
+  test("P1-2: winsort precheck window sets the pause flag and clears it on precheck failure") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val dataRoot = root / "data"
+    val jar = root / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(jar, "BAD-NEW-PACKAGE")
+    val stagedJar = bin / "stand-assembly-2026.12.16-beta.1.jar"
+    var flagDuringPrecheck = false
+    var registered = 0
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(dataRoot)
+        os.write.over(dataRoot / ".pid", s"${java.lang.ProcessHandle.current().pid()}\n", createFolders = true)
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(dataRoot),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        "2026.12.16-beta.1",
+        "abc123",
+        stagedJar.last,
+        stagedJar.toString,
+        DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) =>
+          IO.blocking {
+            os.write.over(stagedJar, "BAD-NEW-PACKAGE")
+            Right(staged)
+          },
+        doRegister = _ => IO { registered += 1; Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
+        doPrecheck = Some((_, _, _) =>
+          IO.blocking {
+            flagDuringPrecheck = os.exists(GuardPlan.pauseFlagPath(dataRoot))
+            Left("canary exited before becoming healthy (exit 1)")
+          }
+        )
+      )
+      _ = assert(flagDuringPrecheck, "pause flag must be present during the winsort precheck window")
+      _ = assert(outcome.isInstanceOf[CliResult.Error], outcome.toString)
+      _ = assert(!os.exists(GuardPlan.pauseFlagPath(dataRoot)), "pause flag must be cleared on precheck failure")
+      _ = assertEquals(registered, 0)
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  test("P1-2: after a successful registration the pause flag stays for the apply script to clear") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val dataRoot = root / "data"
+    val jar = root / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(jar, "NEW-PACKAGE")
+    val stagedJar = bin / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(stagedJar, "NEW-PACKAGE")
+    var flagDuringPrecheck = false
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(dataRoot)
+        os.write.over(dataRoot / ".pid", s"${java.lang.ProcessHandle.current().pid()}\n", createFolders = true)
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(dataRoot),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        "2026.12.16-beta.1",
+        "abc123",
+        stagedJar.last,
+        stagedJar.toString,
+        DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = _ => IO.pure(Right("registered")),
+        fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
+        doPrecheck = Some((_, _, _) =>
+          IO.blocking {
+            flagDuringPrecheck = os.exists(GuardPlan.pauseFlagPath(dataRoot))
+            Right("precheck passed (injected)")
+          }
+        )
+      )
+      _ = assert(flagDuringPrecheck, "pause flag must be present during the winsort precheck window")
+      _ = assert(outcome.isInstanceOf[CliResult.Text], outcome.toString)
+      _ = assert(
+        os.exists(GuardPlan.pauseFlagPath(dataRoot)),
+        "flag must stay after successful registration (apply script finally clears it)"
+      )
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  // ── bash apply 脚本执行级用例（stub 工具；Windows 走 Git bash，找不到则跳过）──
+
+  private val onWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+
+  private def posixPath(p: os.Path): String =
+    if !onWindows then p.toString
+    else
+      val s = p.toString.replace('\\', '/')
+      s"/${s.charAt(0).toLower}/${s.substring(3)}"
+
+  private def bashExe: Option[String] =
+    if !onWindows then Some("/bin/bash")
+    else
+      List(
+        "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+        "C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe"
+      ).find(p => Files.exists(java.nio.file.Paths.get(p)))
+
+  private def runBashApply(plan: DetachedApply.Plan, launcherExtra: String = ""): Option[(Int, String)] =
+    bashExe.map { bash =>
+      val root = plan.dataRoot / os.up
+      val tools = root / "tools"
+      os.makeDir.all(tools)
+      val launcher = os.Path(plan.launcher)
+      os.makeDir.all(launcher / os.up)
+      val callsFile = root / "launcher.calls"
+      os.write.over(
+        launcher,
+        s"""#!/bin/sh
+           |echo "$$@" >> '$callsFile'
+           |$launcherExtra
+           |exit 0
+           |""".stripMargin
+      )
+      try os.perms.set(launcher, "rwxr-xr-x")
+      catch case _: Throwable => ()
+      os.write.over(tools / "lsof", "#!/bin/sh\nexit 0\n")
+      os.write.over(tools / "curl", "#!/bin/sh\nprintf '{\\\"status\\\":\\\"ok\\\"}'\n")
+      os.write.over(tools / "uname", "#!/bin/sh\necho Linux\n")
+      List("lsof", "curl", "uname").foreach { n =>
+        try os.perms.set(tools / n, "rwxr-xr-x")
+        catch case _: Throwable => ()
+      }
+      val scriptPath = plan.dataRoot / "apply" / DetachedApply.ScriptNameBash
+      os.makeDir.all(scriptPath / os.up)
+      os.write.over(scriptPath, DetachedApply.renderBash(plan))
+      try os.perms.set(scriptPath, "rwxr-xr-x")
+      catch case _: Throwable => ()
+      val pb = new ProcessBuilder(bash, scriptPath.toString).redirectErrorStream(true)
+      pb.environment().put("PATH", posixPath(tools) + ":/usr/bin:/bin")
+      val proc = pb.start()
+      val out = scala.io.Source.fromInputStream(proc.getInputStream).mkString
+      val code = proc.waitFor()
+      (code, out)
+    }
+
+  test("pre-stop hook non-zero exits 6 and never invokes the launcher stop leg") {
+    assume(bashExe.isDefined, "no bash available to execute the rendered apply script")
+    val root = sandbox()
+    val hook = root / "hooks" / "pre-stop.sh"
+    os.makeDir.all(hook / os.up)
+    os.write.over(hook, "#!/bin/sh\necho hook-refused\nexit 7\n")
+    val plan = planIn(root).copy(
+      port = 49152,
+      oldPid = None,
+      preStopHook = Some(hook.toString),
+      postStartLogMarker = None
+    )
+    val (code, out) = runBashApply(plan).getOrElse(fail("bash missing"))
+    assertEquals(code, 6, s"pre-stop refusal must exit 6, output:\n$out")
+    assert(!os.exists(root / "launcher.calls"), "launcher must not be invoked (no stop/start) when pre-stop fails")
+    val state = os.read(DetachedApply.statePath(plan.dataRoot))
+    assert(state.contains("\"phase\":\"failed\""), state)
+    val log = os.read(DetachedApply.logPath(plan.dataRoot))
+    assert(log.contains("old instance NOT stopped"), log)
+  }
+
+  test("stale log marker in the old log does not pass the post-start gate; fresh marker does") {
+    assume(bashExe.isDefined, "no bash available to execute the rendered apply script")
+    // stale marker only
+    val root1 = sandbox()
+    val dataRoot1 = root1 / "data"
+    os.makeDir.all(dataRoot1 / "logs")
+    os.write.over(dataRoot1 / "logs" / "stand.log", "2026-12-16 INFO lag-scorecard: STALE from previous run\n")
+    val stalePlan = planIn(root1).copy(
+      port = 49152,
+      oldPid = None,
+      postStartLogMarker = Some("lag-scorecard:"),
+      postStartLogDeadlineSec = 1,
+      stopDeadlineSec = 5,
+      healthDeadlineSec = 5
+    )
+    val (code1, out1) = runBashApply(stalePlan).getOrElse(fail("bash missing"))
+    assertEquals(code1, 4, s"stale marker must fail the post-start gate (exit 4):\n$out1")
+    val log1 = os.read(DetachedApply.logPath(stalePlan.dataRoot))
+    assert(log1.contains("NOT found in NEW log content"), log1)
+    assert(os.read(DetachedApply.statePath(stalePlan.dataRoot)).contains("post-start gate failed"))
+
+    // fresh marker appended by the new instance's start leg
+    val root2 = sandbox()
+    val dataRoot2 = root2 / "data"
+    os.makeDir.all(dataRoot2 / "logs")
+    os.write.over(dataRoot2 / "logs" / "stand.log", "old lag-scorecard: STALE\n")
+    val freshPlan = planIn(root2).copy(
+      port = 49153,
+      oldPid = None,
+      postStartLogMarker = Some("lag-scorecard:"),
+      postStartLogDeadlineSec = 5,
+      stopDeadlineSec = 5,
+      healthDeadlineSec = 5
+    )
+    val appendLine =
+      s"""if [ "$$1" = "start" ]; then echo "INFO lag-scorecard: fresh" >> '${freshPlan.dataRoot}/logs/stand.log'; fi"""
+    val (code2, out2) = runBashApply(freshPlan, appendLine).getOrElse(fail("bash missing"))
+    assertEquals(code2, 0, s"fresh marker must pass the post-start gate:\n$out2")
+    assert(os.read(DetachedApply.statePath(freshPlan.dataRoot)).contains("\"phase\":\"done\""))
+  }
+
+  test("P2-1/P2-2/P2-7: script gates fail closed, rollback checks data root, add-opens and task guard unified") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("cmdline unreadable - fail-closed"))
+    assert(ps1.contains("-not (IsVerifiedStandProc $lp0)"))
+    assert(ps1.contains("if (-not (IsVerifiedStandProc $forceTarget))"))
+    assert(ps1.contains("--add-opens java.base/java.lang=ALL-UNNAMED"))
+    assert(ps1.contains("CaptureLogMarkerBaseline"))
+    assert(ps1.contains("CheckLogForNewMarker"))
+    val directDelete = "schtasks /Delete /F /TN $TaskName 2>&1 | Out-Null"
+    assertEquals(
+      ps1.split(java.util.regex.Pattern.quote(directDelete), -1).length - 1,
+      1,
+      "only Remove-TaskIfOurs may issue schtasks /Delete"
+    )
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("cmdline unreadable (fail-closed)"))
+    assert(sh.contains("cmdline lacks data root - zero signal"))
+    assert(sh.contains("--add-opens java.base/java.lang=ALL-UNNAMED"))
+    assert(sh.contains("capture_log_baseline"))
+    assert(sh.contains("log_file_has_new_marker"))
   }
 
 end DetachedApplySpec

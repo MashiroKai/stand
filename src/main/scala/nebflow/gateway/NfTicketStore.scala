@@ -54,10 +54,6 @@ class NfTicketStore private (
 
   def ttlSeconds: IO[Long] = ttlSecondsRef.get
 
-  /** Force the effective TTL (tests, and any future hot-reload surface). */
-  def setTtlSeconds(seconds: Long): IO[Unit] =
-    ttlSecondsRef.set(if seconds <= 0 then NfTicketStore.DefaultTtlSeconds else seconds)
-
   /**
    * Re-read `nfFile.ticketTtlSeconds` from the data root's `nebflow.json`.
    *

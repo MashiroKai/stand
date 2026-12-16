@@ -301,10 +301,6 @@ class NodeEngine(
   private[project] def bgGateHoldEnabled: Boolean =
     bgGateCompletionHold.getOrElse(nebflow.shared.Defaults.BgGateCompletionHold)
 
-  /** 完成门腿 2 生效值（同上，现读）。 */
-  private[project] def reportGateHoldEnabled: Boolean =
-    reportGateHold.getOrElse(nebflow.shared.Defaults.NodeReportCompletionHold)
-
   /** 终态延迟销毁窗口生效值（现读；spec 走构造入参注入）。 */
   private[project] def destroyWindowDurationMs: Long =
     destroyWindowMs.getOrElse(nebflow.shared.Defaults.NodeDestroyWindowMs)
@@ -384,13 +380,6 @@ class NodeEngine(
    */
   private[project] val recentRootDeliveries: Ref[IO, Map[(String, String), Long]] =
     Ref.unsafe[IO, Map[(String, String), Long]](Map.empty)
-
-  /**
-   * Pre-W1 name for [[recentRootDeliveries]] -- the same `Ref` instance, so the
-   * dedup window table keeps exactly one source (the PR-side rename is a pure
-   * rename; see `git log -SrecentRootDeliveries`).
-   */
-  private[project] val recentNebulaDeliveries: Ref[IO, Map[(String, String), Long]] = recentRootDeliveries
 
   /**
    * **取代面跨调用判据（R2/R3，chaincancel 批 2026-09-17）**：本进程内「由级联/链级
@@ -1557,9 +1546,6 @@ object NodeEngine:
   def rootResultUndelivered(node: NodeDef): Boolean = NodeEngineContract.rootResultUndelivered(node)
 
   val RootDedupWindowMs: Long = NodeEngineContract.RootDedupWindowMs
-
-  /** Pre-W1 name for [[RootDedupWindowMs]] -- the same value (one source). */
-  val NebulaDedupWindowMs: Long = RootDedupWindowMs
 
   type PluginPreparation = NodeEngineContract.PluginPreparation
   val PluginPreparation: NodeEngineContract.PluginPreparation.type = NodeEngineContract.PluginPreparation

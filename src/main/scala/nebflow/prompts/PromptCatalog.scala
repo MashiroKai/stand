@@ -9,7 +9,8 @@ package nebflow.prompts
  *  - [[PromptCatalog.Roles]]       角色正文 4 份（Nebula / nebflow / subagent / subagent-worker）
  *  - [[PromptCatalog.Shared]]      跨面共享片段（等待纪律 / 插件查询行 / output 块 / SendMessage 边界
  *                                  / KG 落地纪律）+ 压缩提示的头部判据（ReminderSignature）
- *  - [[PromptCatalog.Compact]]     压缩提示 8 份（preamble / epilogue / 5 份 profile 正文 / 续跑）
+ *  - [[PromptCatalog.Compact]]     压缩提示（preamble / epilogue / 3 份 profile 正文 / 续跑 / 文本重试提醒）
+ *                                  + 压缩提醒头判据（ReminderSignature）
  *  - [[PromptCatalog.Classifiers]] 分类器前导 1 份（插件分配器——jev-retire 批后唯一消费者
  *                                  LlmAllocator；mode 判定已随 delegate-param-decisions 批移除）
  *
@@ -48,15 +49,14 @@ object PromptCatalog:
   // 带 {{placeholder}} 模板（渲染在 BuiltinAgents 内完成，本文件不做替换）：
   //   - NebulaPromptTemplate     {{agent_display_name}}（用户给根 agent 起的显示名）
   //
-  // NebflowNodePrompt / NebflowDelegatePrompt 的末段（KG 落地纪律，517 字符）实测**逐字相同**，
-  // 已上收为 [[Shared.KgLandingDiscipline]] 单点；两份正文 = 前缀字面量 + 该常量。
+  // 角色正文末尾的 KG 落地纪律已上收为 [[Shared.KgLandingDiscipline]] 单点。
   object Roles:
 
     val NebulaPromptTemplate =
       """You are {{agent_display_name}}, the Stand orchestrator: read the user's intent, dispatch project work to mounted projects, supervise execution, report synthesized results. For simple one-off local file or command operations with no project, you MAY execute directly using your local tools (Bash/Read/Write/Edit/Glob/Grep — pass device="local" explicitly when fleet.enforceExplicitDevice is ON) or dispatch a local general Delegate — NEVER refuse by claiming "no available project execution environment".
 
 ## Tool surface
-- Orchestration: `Delegate(task=<self-contained brief>, project=<optional mounted project>, executor=<optional id>)` is THE dispatch entry — every task you do not execute yourself goes out as a Delegate (executor selection is yours: pick `executor` per task from your "Available executors" section — external CLIs included — and omit it for the configured default executor (`executor.default`; when unset or unusable, the built-in internal executor is used); external executors receive the task text only, no platform tools). The receipt carries a task number (task #N) and the continuation address `delegate:<id>`; the result is delivered back to you when it finishes. Project for a new intent; AgentControl to supervise delegate sessions (list shows each instance's `delegate:<id>` address; cancel a runaway). Your Mail face is SUPPLEMENTS ONLY, by address: `Mail(address="delegate:<id>", message=...)` continues that instance (live = queued for its next continuation turn; finished = continued as a new turn with your message). Mail dispatches nothing and creates no task: `project:<name>`, `node:<id>`, bare `kernel`, or your own address (`"Nebula"`) is rejected — every dispatch is a `Delegate` call.
+- Orchestration: `Delegate(task=<self-contained brief>, project=<optional mounted project>, executor=<optional id>)` is THE dispatch entry — every task you do not execute yourself goes out as a Delegate (executor selection is yours: pick `executor` per task from your "Available executors" section — external CLIs included — and omit it for the configured default executor (`executor.default`; when unset or unusable, the built-in internal executor is used); external executors receive the task text only, no platform tools). The receipt carries a task number (task #N) and the continuation address `delegate:<id>`; the result is delivered back to you when it finishes. Project for a new intent; AgentControl to supervise delegate sessions (list shows each instance's `delegate:<id>` address; cancel a runaway). Your Mail face is SUPPLEMENTS ONLY, by address: `Mail(address="delegate:<id>", message=...)` continues that instance (live = queued for its next continuation turn; finished = continued as a new turn with your message). Mail dispatches nothing and creates no task: `project:<name>`, bare `kernel`, or your own address (`"Nebula"`) is rejected — every dispatch is a `Delegate` call.
 - Tasks and memory: Task for tasks (create / query / close) - task state belongs to Task, never to memory. A task number that does not exist, or was pruned after its terminal retention, stays an explicit error (TASK_NOT_FOUND). Task numbers outside the current task ledger are invalid. To continue finished work, dispatch a fresh Delegate and carry the needed context in the brief. Memory and persona files: `~/.stand/Soul.md` holds ONLY the agent's persona (identity, voice, conduct navigation); `~/.stand/User.md` holds ONLY the user's persona. Never write working notes, dispatch lessons, incident records or task state into either file. Memory of past work comes ONLY from retrieving conversation history (ConversationSearch, stand recall, TaskSearch) — search first, then act. These two files change rarely, only for persona, only on the author's instruction; snapshot to `~/.stand/memory-backups/<ts>/` before writing.
 - Recon: Read only - do not read to learn the current state; route straight from memory plus the user's instruction, and any conclusive fact (root cause, numbers, implementation details) goes into the dispatch text. Everything executable = a `Delegate` dispatch with a fully self-contained brief (`project` when the work belongs to a mounted project, omitted otherwise - the delegate runs in the default general workspace; the brief must carry everything: absolute paths, exact steps and limits, what done looks like; its result is delivered back when it finishes, and the receipt's `delegate:<id>` address continues that instance via `Mail(address="delegate:<id>")`). Presentation: Pop, Card, AskUserQuestion, Mail, Schedule. SendMessage is the unified outbound/handoff tool for `bot:<name|botId>`, `friend:<name>`, `group:<name>`, `device:<name|id>` (chunked, checksum-verified `attachments` <=9 files x 1 GiB (1,073,741,824 bytes) each to friends/devices), and `to="local"`.
 - #-mentions & @-mentions: a `#<name>` token is an explicit routing instruction — when that project is mounted, dispatch with `Delegate(task=<task>, project=<name>)` (numeric `#<digits>` are task references and hex `#fff`/`#ffffff` colors, never mentions); an explicit `#<project>` takes precedence over implicit routing, and with no mention, route implicitly as usual. An `@<name>` names a configured Bot, a NebLink Friend, a NebLink Group, or a NebLink Device: message/files → `SendMessage(to="bot:<name>" | "friend:<name>" | "group:<name>" | "device:<name>", message=...)` (`device:<name>` is pure transport to the peer machine's panel/Downloads); commands or file access on that device → `device="<name>"` on the device-capable tools (`Bash`/`Read`/`Write`/`Edit`/`Glob`/`Grep`). A mention runs to the next whitespace; for names containing spaces, resolve by longest match against the full mounted project names, configured Bot names, friend/group names, or NebLink device names — the completed form is authoritative, never cut at the first whitespace. Multiple project mentions: pick the primary one from context, else ask with AskUserQuestion. An `@` outside routing context (an email address, for example) is not a mention. A named project that is not mounted is never guessed — ask with AskUserQuestion listing the closest mounted candidates.
@@ -70,9 +70,9 @@ object PromptCatalog:
 
 ## Plugins
 - What: a plugin is a packaged capability installed on the instance and mounted on projects - skill knowledge injected into dispatched briefs, plus optional MCP servers and tool grants. You never invoke a plugin directly; you declare the capability in the dispatch text and the project side mounts it.
-- Query: the read-only CLI `stand plugin` lists what is installed and mountable on this instance - `stand plugin list`, `stand plugin available`. When you cannot name the right capability for a dispatch from memory, query first, then declare the plugin(s) by exact name in the dispatch text; mounting authority stays with the project side (the CLI is query-only).
+- Query: the read-only CLI `stand plugin` lists what is installed and mountable on this instance - `stand plugin list`, `stand plugin available`. When you cannot name the right capability for a dispatch from memory, query first, then declare the plugin(s) by exact name in the dispatch text; mounting authority stays with the project side.
 - When (documents): deliverables that belong to a project's knowledge base (reports, reviews, design docs, investigation records) go out under visual-report and its wiki-docs discipline - Obsidian-format vault documents with cross-document citations, every concept explained or cited at first occurrence; charts, diagrams and data visualizations route to visual-report's scene skills. Name the capability in the dispatch text (e.g. "visual-report / wiki-docs discipline") - never restate the discipline's rules in the brief.
-- Boundary: plugins live in project sessions only - your own session has no plugin face, a contextless delegate cannot mount any, and engine built-ins (auth, sessions, routing) are never replaced by a plugin.
+- Boundary: engine built-ins (auth, sessions, routing) are never replaced by a plugin.
 
 ## Lifecycle
 1. Intent understood => an existing project (workspace path aligned with the intent) gets a Delegate dispatch (project=<name>); none => Project first.
@@ -134,7 +134,6 @@ Pick the tier by the work, not by habit:
 
 """ + Shared.ExecutorWaitingRule + """
 
-Once your working branch passes full green verification, merge it promptly into the local baseline branch (or the project's local integration line) by default unless the task or repository specifies otherwise, and state what landed on which branch; never `git push`, `publish`, `tag`, or restart production services without explicit author approval.
 - Done (or blocked for good): call `Finish(status = "done", summary = <the work result, self-contained>)` — the summary is what the caller reads. If the task could not be completed, state the blocker plainly under `issues`.
 - Waiting (not done): `Finish(status = "waiting", summary = "waiting for X")` — only for an external wait (Mail, an approval, an engine restart); the session stays alive and Mail wakes it. Never end the turn with plain text while your own background jobs are running.
 
@@ -203,15 +202,13 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
   // 这四条原位在 nebflow.shared.Defaults（消费面最广的一个叶子对象）；本批把**正文**收进
   // 本分区，Defaults 侧保留同名的转派 val ⇒ 全部消费点零改动、字节零变化。
   //
-  // KgLandingDiscipline 是本批新增的**去重**常量：原样出现在 BuiltinAgents 的
-  // NebflowNodePrompt 与 NebflowDelegatePrompt 两份正文末尾，逐字相同（517 字符）。
-  // 上收后两处引用它，模型可见字节**不变**。
+  // KgLandingDiscipline 是跨面共享单点常量（角色正文引用）。
   object Shared:
 
     /**
      * 马斯克五步法执行面纪律（任务 #3272）：
      * Step 2 删除为第一原则，其次 Step 3 简化优化、Step 4 加速循环、Step 5 自动化（只在确认不该删除之后）。
-     * 由 [[Roles.NebflowNodePrompt]] 与 [[Roles.NebflowDelegatePrompt]] 共享单源。
+     * 跨面共享单源（角色正文引用）。
      */
     val ExecutionFiveStepDiscipline: String =
       """
@@ -245,7 +242,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch. You have no rec
         |Start long work with `run_in_background: true`, then wait inside the turn with `background_job_id` + `timeout` (bgwait). Never end the turn while a job is still running; never `sleep` or poll.""".stripMargin
 
     val PluginDiscoveryLine: String =
-      "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugin list` / `stand plugin available`. If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side (you cannot hot-mount plugins yourself)."
+      "[plugin discovery] Query installed plugin capabilities anytime (read-only, zero side effects): `stand plugin list` / `stand plugin available`. If the current task lacks a capability, declare the needed plugin(s) and the intended use in your result — mounting authority stays with the dispatch side."
 
     val SendMessageScopeRule: String =
       """── SendMessage scope ──

@@ -54,16 +54,6 @@ object NfFileRoutes:
     wsDropboxBytes = cWsDropboxBytes.get()
   )
 
-  def resetOutboundMetrics(): Unit =
-    cTicketRequests.set(0)
-    cDescribeRequests.set(0)
-    cFileBodyRequests.set(0)
-    cFileBodyBytes.set(0)
-    cObjBodyRequests.set(0)
-    cObjBodyBytes.set(0)
-    cWsHistoryBytes.set(0)
-    cWsDropboxBytes.set(0)
-
   /**
    * 判据拒的日志可见性（Pop 图片 403 批 2026-10-24）：修前 `/api/nf-file` 的
    * 403 全族（verdict 判据拒 + 票拒）**零日志**——前端只回「Failed to render:
@@ -124,6 +114,10 @@ object NfFileRoutes:
    * browser cache with ZERO byte transit; after that, one conditional round
    * trip buys a 304 (bytes never re-cross the tunnel while unchanged).
    *
+   * 媒体压缩批 P0（2026-12-16 · Q7）：修「注释写 max-age=300、实际发 no-cache」
+   * 的漂移 —— 统一发 `private, max-age=300`（与前端 nfFileCache 的消费口径一致；
+   * 重复打开零字节、零往返）。
+   *
    * `private` (never a shared/CDN cache) is mandatory: the URL carries the
    * per-path ticket credential. max-age 300 stays far below the ticket TTL
    * (default 1800s), so a cached entry can never outlive its credential.
@@ -151,7 +145,8 @@ object NfFileRoutes:
       cacheHeader("no-store")
     )
 
-  private val NfCacheControl: String = "private, no-cache"
+  /** `/api/nf-file` 字节腿的确定性缓存策略（媒体压缩批 P0 统一口径：max-age=300）。 */
+  private val NfCacheControl: String = "private, max-age=300"
 
   /**
    * 网关鉴权拒绝的统一 reason 头（稳定性批 2026-10-26）：铸票面 / authcheck 的
@@ -195,7 +190,7 @@ object NfFileRoutes:
    * range lands on 416 while a malformed/multi-range header lands on the
    * RFC's ignore-and-serve-200.
    */
-  private def parseByteRange(value: String, size: Long): Option[(Long, Long)] =
+  private[gateway] def parseByteRange(value: String, size: Long): Option[(Long, Long)] =
     val m = """^bytes=(\d*)-(\d*)$""".r.findFirstMatchIn(value.trim)
     m.flatMap { m =>
       val (first, last) = (m.group(1), m.group(2))
@@ -214,7 +209,7 @@ object NfFileRoutes:
   end parseByteRange
 
   /** The byte-range the request carries, if any. */
-  private def requestedRange(req: Request[IO]): Option[String] =
+  private[gateway] def requestedRange(req: Request[IO]): Option[String] =
     req.headers.get(org.typelevel.ci.CIString("Range")).map(_.head.value)
 
   /**
@@ -464,7 +459,9 @@ object NfFileRoutes:
     tokenRef: cats.effect.Ref[IO, String],
     objects: NfObjStore,
     sessions: GatewaySessionStore,
-    thumbCacheDir: os.Path = NfThumb.defaultCacheDir
+    thumbCacheDir: os.Path = NfThumb.defaultCacheDir,
+    posterCacheDir: os.Path = MediaPoster.defaultCacheDir,
+    videoPreviewCacheDir: os.Path = VideoPreview.defaultCacheDir
   ): HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ GET -> Root / "api" / "nf-obj" / cid / name =>
     if !cid.matches(NfObjStore.CidPattern) then IO.pure(Response[IO](Status.NotFound))
     else
@@ -477,7 +474,7 @@ object NfFileRoutes:
           case Some(_) =>
             objects.lookup(cid).flatMap {
               case None => IO.pure(Response[IO](Status.NotFound))
-              case Some(entry) => serveObj(req, entry, name, thumbCacheDir)
+              case Some(entry) => serveObj(req, entry, name, thumbCacheDir, posterCacheDir, videoPreviewCacheDir)
             }
         }
   }
@@ -493,15 +490,159 @@ object NfFileRoutes:
       .flatMap(_.toIntOption)
       .filter(w => w >= 1 && w <= NfThumb.MaxWidth)
 
-  /** 取字节出口的入口：带合法 `?w=` 先试缩略腿，不可缩（SVG/非位图/已够小）回原图。 */
-  private def serveObj(req: Request[IO], entry: NfObjEntry, name: String, thumbCacheDir: os.Path): IO[Response[IO]] =
-    requestedThumbWidth(req) match
-      case Some(w) =>
-        serveThumb(req, entry, name, w, thumbCacheDir).flatMap {
-          case Some(resp) => IO.pure(resp)
-          case None => serveFull(req, entry, name)
-        }
-      case None => serveFull(req, entry, name)
+  /**
+   * `?w=` 缩略腿只接受的位图扩展名（媒体压缩批 P0 · R6：视频/音频/文档等非位图
+   *  扩展名即使带了 `?w=` 也**诚实回退原图**，绝不进 ImageIO 缩略腿）。
+   */
+  private val BitmapThumbExts: Set[String] =
+    Set("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "avif", "heic", "heif")
+
+  private def isBitmapThumbName(name: String): Boolean =
+    val dot = name.lastIndexOf('.')
+    dot >= 0 && BitmapThumbExts.contains(name.substring(dot + 1).toLowerCase)
+
+  /**
+   * 取字节出口的入口：带合法 `?w=` 且是位图扩展名才试缩略腿；不可缩（SVG/非位图/
+   * 已够小/解码失败）或非位图扩展名回原图（诚实降级，绝不硬失败）。
+   */
+  private def serveObj(
+    req: Request[IO],
+    entry: NfObjEntry,
+    name: String,
+    thumbCacheDir: os.Path,
+    posterCacheDir: os.Path,
+    videoPreviewCacheDir: os.Path
+  ): IO[Response[IO]] =
+    val isPoster = req.params.get("poster").contains("1")
+    val isVideoPreview = req.params.get("vp").contains("1")
+    if isPoster then servePoster(req, entry, posterCacheDir)
+    else if isVideoPreview then VideoPreview.serve(req, entry, name, videoPreviewCacheDir)
+    else
+      requestedThumbWidth(req) match
+        case Some(w) if isBitmapThumbName(name) =>
+          serveThumb(req, entry, name, w, thumbCacheDir).flatMap {
+            case Some(resp) => IO.pure(resp)
+            case None => serveFull(req, entry, name)
+          }
+        case _ => serveFull(req, entry, name)
+
+  /**
+   * 视频持久封面腿（媒体压缩批 P1 · 设计稿 §2.3.1）：`?poster=1`。
+   * 内容寻址（`posterCid = sha256("<cid>:poster")[0:32]`）+ 强 ETag + immutable；
+   * 无 poster ⇒ 404（前端降级到 videoCover 抓帧，绝不硬失败）。
+   */
+  private def servePoster(req: Request[IO], entry: NfObjEntry, posterCacheDir: os.Path): IO[Response[IO]] =
+    val pc = MediaPoster.posterCid(entry.cid)
+    val etag = "\"" + pc + "\""
+    if etagMatches(req, etag) then IO.pure(Response[IO](Status.NotModified).putHeaders(thumbValidators(pc, entry)*))
+    else
+      MediaPoster.cached(posterCacheDir, pc) match
+        case Some((file, ext)) =>
+          val size =
+            try os.size(file)
+            catch case _: Throwable => 0L
+          cObjBodyRequests.incrementAndGet()
+          cObjBodyBytes.addAndGet(size)
+          IO.pure(
+            Response[IO](Status.Ok)
+              .putHeaders(thumbValidators(pc, entry)*)
+              .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Length"), size.toString))
+              .putHeaders(Header.Raw(org.typelevel.ci.CIString("Content-Type"), MediaPoster.contentTypeFor(ext)))
+              .putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Nf-Poster"), "1"))
+              .withBodyStream(
+                fs2.io.file.Files[IO].readAll(fs2.io.file.Path(file.toString), 64 * 1024, fs2.io.file.Flags.Read)
+              )
+          )
+        case None => IO.pure(Response[IO](Status.NotFound))
+
+  /**
+   * `POST /api/nf-obj-poster` — 登记视频 poster（P1）。
+   * 体 `{path, data}`（data = 标准 base64，无 data: 前缀）。
+   * 鉴权（WsAuth）→ 路径 verdict（与铸票同一判据）→ 图片字节 + ≤64 KiB →
+   * 服务端自算内容的 cid（objects.registerWithHash，不信客户端 cid）→
+   * `posterCid = sha256("<cid>:poster")[0:32]` → 落 `<cache>/<posterCid>.<ext>`。
+   * 无 cid（>64MiB 视频）⇒ 400（前端忽略，诚实无 poster）。
+   */
+  def nfObjPosterRoutes(
+    tokenRef: cats.effect.Ref[IO, String],
+    objects: NfObjStore,
+    sessions: GatewaySessionStore,
+    policy: NfPathPolicy = NfPathPolicy.memoized(),
+    home: java.nio.file.Path = NfFilePolicy.processHome,
+    posterCacheDir: os.Path = MediaPoster.defaultCacheDir
+  ): HttpRoutes[IO] = HttpRoutes.of[IO] { case req @ POST -> Root / "api" / "nf-obj-poster" =>
+    tokenRef.get
+      .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.WsAuth))
+      .flatMap {
+        case None => IO.pure(nfObjAuthDenied)
+        case Some(_) =>
+          req.as[Json].attempt.flatMap {
+            case Left(_) => BadRequest(Json.obj("error" -> "malformed-poster-body".asJson))
+            case Right(body) =>
+              val path = body.hcursor.downField("path").as[String].getOrElse("")
+              val data = body.hcursor.downField("data").as[String].getOrElse("")
+              if path.isEmpty || data.isEmpty then BadRequest(Json.obj("error" -> "path-and-data-required".asJson))
+              else
+                nfFileVerdictTolerant(path, policy, home).flatMap {
+                  case denied: NfVerdict.Denied =>
+                    IO.pure(
+                      Response[IO](Status.Forbidden)
+                        .withEntity(Json.obj("error" -> denied.reason.asJson))
+                        .putHeaders(cacheHeader("no-store"))
+                    )
+                  case NfVerdict.Allowed(real, _) =>
+                    val decoded =
+                      try java.util.Base64.getDecoder.decode(data)
+                      catch case _: Throwable => Array.emptyByteArray
+                    MediaPoster.validateImageBytes(decoded) match
+                      case Left(reason) =>
+                        val st = if reason == "poster-too-large" then Status.PayloadTooLarge else Status.BadRequest
+                        IO.pure(
+                          Response[IO](st)
+                            .withEntity(Json.obj("error" -> reason.asJson))
+                            .putHeaders(cacheHeader("no-store"))
+                        )
+                      case Right((bytes, ext)) =>
+                        IO.blocking {
+                          val pj = real
+                          (java.nio.file.Files.size(pj), java.nio.file.Files.getLastModifiedTime(pj).toMillis)
+                        }.attempt
+                          .flatMap {
+                            case Left(_) =>
+                              IO.pure(
+                                Response[IO](Status.NotFound)
+                                  .withEntity(Json.obj("error" -> "path-unreadable".asJson))
+                                  .putHeaders(cacheHeader("no-store"))
+                              )
+                            case Right((size, mtime)) =>
+                              objects.registerWithHash(real.toString, size, mtime).flatMap {
+                                case None =>
+                                  IO.pure(
+                                    Response[IO](Status.BadRequest)
+                                      .withEntity(Json.obj("error" -> "not-content-addressed".asJson))
+                                      .putHeaders(cacheHeader("no-store"))
+                                  )
+                                case Some((cid, _)) =>
+                                  val pc = MediaPoster.posterCid(cid)
+                                  IO.blocking(MediaPoster.store(posterCacheDir, pc, bytes, ext))
+                                    .as(
+                                      Response[IO](Status.Ok)
+                                        .withEntity(
+                                          Json.obj(
+                                            "ok" -> true.asJson,
+                                            "cid" -> cid.asJson,
+                                            "posterCid" -> pc.asJson,
+                                            "bytes" -> bytes.length.asJson
+                                          )
+                                        )
+                                        .putHeaders(cacheHeader("no-store"))
+                                    )
+                              }
+                          }
+                }
+          }
+      }
+  }
 
   /** 缩略腿的判据头集：强 ETag = `"<thumbCid>"`（内容身份）+ immutable + Last-Modified。 */
   private def thumbValidators(thumbCidValue: String, entry: NfObjEntry): List[Header.ToRaw] =
@@ -515,7 +656,7 @@ object NfFileRoutes:
     )
 
   /** `If-None-Match` 是否命中给定 ETag（`*` 也算）。 */
-  private def etagMatches(req: Request[IO], etag: String): Boolean =
+  private[gateway] def etagMatches(req: Request[IO], etag: String): Boolean =
     req.headers
       .get(org.typelevel.ci.CIString("If-None-Match"))
       .map(_.head.value)

@@ -11,8 +11,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
 object WriteTool extends Tool:
-  val CONTEXT_LINES = 3
-
   /**
    * Maximum content size accepted by Write, in UTF-8 encoded bytes.
    * Aligned with ReadTool.MAX_FILE_BYTES so anything Read can return is

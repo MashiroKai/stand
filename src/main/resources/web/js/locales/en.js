@@ -649,6 +649,9 @@ export default {
   // `{pct}` is derived from real chunk confirmations only (no fake progress);
   // failure/cancel strings always say "not sent" (fail-closed and visible).
   'messages.attachProgress': 'Uploading {pct}%',
+  // 2026-12-16 upload-stuck-at-99% batch: in-ring label for the stage where all bytes
+  // are sent and the client is waiting for server confirmation / commit.
+  'messages.attachFinalizing': 'Saving',
   // 🔴 `messages.attachSending` (the percentage-free "sending" state added by the imgmsg
   //    batch) was REMOVED by the sendstate batch: its only consumer was the quiet upload
   //    card's sending banner, and that banner is gone entirely (see zh-CN.js note).
@@ -3291,6 +3294,16 @@ export default {
   'lightbox.loading': 'Loading…',
   'lightbox.loadError': 'Failed to load image',
   'lightbox.clickHint': 'Click to view the full-size image',
+  'lightbox.viewOriginal': 'View original',
+  'lightbox.viewOriginalSize': 'View original {size}',
+  'lightbox.originalLoadingUnknown': 'Loading original…',
+  'lightbox.originalLoaded': 'Original',
+  'lightbox.originalRetry': 'View original · Retry',
+  'lightbox.originalProgress': 'Loading original {pct}%',
+  'media.videoSize': 'Video {size}',
+  'media.originalVideo': 'Original video {size}',
+  'media.smoothStream': 'Smooth 720p',
+  'media.originalQuality': 'Original {size}',
   // Mobile image gallery (mobile-image-lightbox batch 2026-11-17): the explicit
   // secondary entry keeping the P16 direct-open capability.
   // Diagram viewer (mermaid-viewer-stability batch 2026-11-06)
@@ -4062,7 +4075,21 @@ export default {
   'recording.mobile.engineSheetTitle': 'Transcription engines',
   'recording.mobile.speakerTitle': 'Speaker',
   'recording.mobile.vpToggle': 'Register voiceprint to recognize later',
-  'recording.mobile.vpRegisterNote': 'Uses the {time} this speaker talks in this recording to recognize them; at least {min} recommended. Applies to all recordings once registered.',
+  'recording.mobile.vpRegisterNote': 'Uses the {time} this speaker talks in this recording to recognize them. Applies to all recordings once registered.',
+  // Recording panel: project term-list picker + in-app direct recording (author order 2026-12-16).
+  'recording.project.label': 'Project',
+  'recording.project.none': 'No project',
+  'recording.project.aria': 'Linked project (attaches its term list on import)',
+  'recording.record.startBtn': 'Start recording',
+  'recording.record.stopBtn': 'Stop recording',
+  'recording.record.cancelBtn': 'Discard recording',
+  'recording.record.recording': 'Recording {time}',
+  'recording.record.defaultTitle': 'Recording {stamp}',
+  'recording.record.uploading': 'Saving recording…',
+  'recording.record.micDenied': 'Microphone permission denied — allow it in the browser settings.',
+  'recording.record.micUnavailable': 'No microphone is available.',
+  'recording.record.unsupported': 'This browser does not support in-app recording; import an audio file instead.',
+  'recording.record.failed': 'Recording failed — please try again.',
   'recording.mobile.playAria': 'Play',
   'recording.mobile.pauseAria': 'Pause',
   'recording.mobile.seekAria': 'Jump to this point',
@@ -4075,9 +4102,6 @@ export default {
   'recording.doc.termsTitle': 'Project terms',
   'recording.doc.termsEmpty': 'No terms in this project yet.',
   'recording.doc.speakerTitle': 'Speaker',
-  'recording.voiceprint.thresholdLabel': 'Match threshold',
-  'recording.voiceprint.thresholdSave': 'Apply',
-  'recording.voiceprint.thresholdInvalid': 'Threshold must be between 0.3 and 0.95.',
   'forwardPicker.promptAttachHint': 'Attach a short instruction with the transcript (topics / decisions / todos); edit or remove it before sending.',
   'forwardPicker.promptDropBtn': 'Remove instructions',
   'forwardPicker.promptAddBtn': 'Attach instructions',

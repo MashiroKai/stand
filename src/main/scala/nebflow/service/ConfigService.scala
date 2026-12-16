@@ -879,8 +879,6 @@ object ConfigService:
   private val EXECUTOR_WRITABLE_KEYS: List[String] =
     List("default", "disabled")
 
-  def executorWritableKeys: List[String] = EXECUTOR_WRITABLE_KEYS
-
   // ── 生图（imagegen）设置面（settings-panel-jev-imagegen 批 2026-10-28）──────
   //
   // 面板两形态（作者令：「seal=OFF 构建下面板显示『未编入（release 构建零痕迹）』
@@ -900,8 +898,6 @@ object ConfigService:
    */
   private val IMAGEGEN_WRITABLE_KEYS: List[String] =
     List("enabled", "defaultProvider", "providers")
-
-  def imagegenWritableKeys: List[String] = IMAGEGEN_WRITABLE_KEYS
 
   /**
    * 整节校验（纯函数）：白名单越界键拒绝；providers 各项必须可解码为
@@ -1035,8 +1031,6 @@ object ConfigService:
     "providers",
     "plan"
   )
-
-  def searchWritableKeys: List[String] = SEARCH_WRITABLE_KEYS
 
   private val VALID_SEARCH_TYPES =
     Set("zhipu", "deepseek", "kimi", "moonshot", "openai", "anthropic", "claude", "minimax")

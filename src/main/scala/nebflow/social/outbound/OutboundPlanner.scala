@@ -55,7 +55,6 @@ object OutboundPlanner:
   object Reason:
     val RenderUnavailable = "渲染件不可用"
     val RenderTimeout = "渲染超时"
-    val RenderInvalidOutput = "渲染输出非法(PNG 校验失败)"
     val SizeGateRejected = "尺寸闸拒绝"
     def channelRejected(code: Int): String = s"渠道拒绝(code=$code)"
 

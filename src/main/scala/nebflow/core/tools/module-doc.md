@@ -79,7 +79,6 @@
 | [`TaskListTool.scala`](TaskListTool.scala) | TaskList 任务工具。 动机（设计文档 ~/.nebflow/memory/tasklist-design.md）：「Nebula 把记忆当任务 |
 | [`TaskSearchTool.scala`](TaskSearchTool.scala) | TaskSearch —— 任务语义检索工具（Nebula 面；task-rag 批 #1227 / §Batch 7）。 管线（原文口径）：query → embed → cosine top-k（可选重排腿已随 JeV 退役 |
 | [`TaskTool.scala`](TaskTool.scala) | The `Task` tool -- the **single write face of the unified ledger** (Nebula-exclusive; taskunify batch 2026-09- |
-| [`TaskToolHelper.scala`](TaskToolHelper.scala) | Shared helper for task-related tools to emit list-update events. 任务工具重做（2026-08-30）：TaskArchive/归档索引退役——事件推送保留 |
 | [`TeamTaskCreateTool.scala`](TeamTaskCreateTool.scala) | Team task tool — create. 任务工具重做 (2026-08-30): injected into EVERY team member (progress-display semantics); th |
 | [`TeamTaskListTool.scala`](TeamTaskListTool.scala) | Team Manager task tool — list (spec §2.1/§2.3). READ-ONLY by hard constraint: no mutation parameters exist on  |
 | [`TeamTaskUpdateTool.scala`](TeamTaskUpdateTool.scala) | Team task tool — update. 任务工具重做 (2026-08-30): injected into every team member (progress-display). |

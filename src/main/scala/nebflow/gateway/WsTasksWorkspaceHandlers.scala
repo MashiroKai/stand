@@ -370,33 +370,6 @@ private[gateway] object WsTasksWorkspaceHandlers:
     end match
   end handleWsBrowseMkdir
 
-  private enum EventValidationMode:
-    case Create, Update
-
-  private def validateEventFields(json: Json, mode: EventValidationMode, now: Long): Either[String, Unit] =
-    val c = json.hcursor
-    val condition = c.downField("condition")
-    val time = c.downField("triggerAt")
-    val repeat = c.downField("repeat")
-    val priority = c.downField("priority")
-    if condition.succeeded && !condition.focus.exists(_.isNull) && condition.as[String].isLeft then
-      Left("condition must be a string or null")
-    else if mode == EventValidationMode.Create && condition.as[String].toOption.exists(_.isBlank) then
-      Left("condition must not be blank")
-    else if time.succeeded && time.as[Long].toOption.forall(_ <= now) then
-      Left("triggerAt must be a future epoch-ms integer")
-    else if mode == EventValidationMode.Create && !time.succeeded then Left("triggerAt is required")
-    else if repeat.succeeded && !repeat.focus.exists(_.isNull) && repeat.as[String].toOption.forall { r =>
-        !(mode == EventValidationMode.Update && r.trim.isEmpty) && !ScheduleTool.validRepeat.contains(
-          r.trim.toLowerCase
-        )
-      }
-    then Left("invalid repeat")
-    else if priority.succeeded && !(mode == EventValidationMode.Update && priority.focus
-        .exists(_.isNull)) && priority.as[Int].toOption.forall(p => p < 0 || p > 3)
-    then Left("priority must be an integer from 0 to 3")
-    else Right(())
-
   private def handlePreviewEventTask(
     ctx: WsDispatchCtx,
     text: String,

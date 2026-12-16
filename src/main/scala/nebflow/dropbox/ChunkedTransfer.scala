@@ -218,13 +218,6 @@ final class ChunkSender(
   def remaining: List[AttachContract.ChunkPlan] =
     AttachContract.plan(totalBytes, chunkSize).filter(_.offset >= bytesSent)
 
-  /** 本块是否为末块。 */
-  def isLastChunk(index: Int): Boolean =
-    AttachContract.offsetForIndex(index, chunkSize) + math.min(
-      chunkSize.toLong,
-      totalBytes - AttachContract.offsetForIndex(index, chunkSize)
-    ) >= totalBytes
-
   /**
    * 读下一块：**单遍 IO** —— 一次 read 拿原始字节，算块摘要 + 增量更新整件摘要。
    * `None` = 已发完。
@@ -331,9 +324,6 @@ final class ChunkReceiver(
 
   /** 已收到的字节数（权威 offset）。 */
   def bytesReceived: Long = bytes
-
-  /** 末块通过整件摘要比对后，接收端自算的整件 sha256。 */
-  def computedWholeSha256: String = committedWhole
 
   /** 从头开始（新建会话）：清 temp，offset = 0。 */
   def reset(): IO[Unit] =

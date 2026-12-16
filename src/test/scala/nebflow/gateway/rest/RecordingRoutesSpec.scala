@@ -7,6 +7,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.agent.SharedResources
+import nebflow.core.wiki.TermFixtureDb
 import nebflow.gateway.*
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{NebflowServiceConfig, PathUtil, ServiceLlmConfig}
@@ -28,6 +29,9 @@ import scala.jdk.CollectionConverters.*
  * 跨账号隔离。recordingUpdated WS 帧的广播面用 WsHub 读数断言（帧经 broadcast）。
  */
 class RecordingRoutesSpec extends CatsEffectSuite:
+
+  // 项目术语用例要建 SQLite 词条库 + 跑一轮真转写异步链路，Windows 上首启偶尔超过默认 30s。
+  override def munitIOTimeout: Duration = 90.seconds
 
   private final class SeqHandler extends HttpHandler:
     private val posts = scala.collection.mutable.ListBuffer.empty[Array[Byte]]
@@ -460,6 +464,109 @@ class RecordingRoutesSpec extends CatsEffectSuite:
             list.hcursor.downField("engines").as[List[Json]].toOption.get.head.hcursor.downField("role").as[String],
             Right("default")
           )
+        yield ()).unsafeRunSync()
+      }
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
+  test("导入带 projectId：项目术语进热词；摘要带 segmentCount；导出带项目术语表；不关联则术语为空") {
+    val tmp = os.temp.dir(prefix = "rec-proj-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    // 造一个 stand 项目的词条索引库（3 条词条：词条索引库 / 图谱投影 / 查询面）。
+    TermFixtureDb.create(tmp / "wiki-index" / "terms.db")
+    try
+      withStubServer(new SeqHandler) { server =>
+        val port = server.getAddress.getPort
+        (for
+          (api, sessions, _) <- makeApi(tmp)
+          acc <- sessions.create("acc-proj", GatewaySessionStore.OriginRelayMint, "test")
+          eng <- jsonReq(
+            api,
+            Method.POST,
+            "/recording-engines",
+            Json.obj(
+              "name" -> "自建转写服务".asJson,
+              "protocol" -> "openai".asJson,
+              "endpoint" -> s"http://127.0.0.1:$port/v1/audio/transcriptions".asJson
+            ),
+            acc
+          )
+          engId = eng.hcursor.downField("engine").downField("id").as[String].toOption.get
+          _ <- jsonReq(api, Method.PUT, "/recording-engines/roles", Json.obj("defaultEngineId" -> engId.asJson), acc)
+
+          wav = AudioTranscode.silenceWav(1.0)
+          uploadOnce = (name: String) =>
+            Request[IO](
+              Method.POST,
+              Uri.unsafeFromString(s"/uploads/single?sessionId=recordings&name=$name&mimeType=audio/wav")
+            )
+              .withBodyStream(fs2.Stream.emits(wav).covary[IO])
+              .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+          up1 <- api(uploadOnce("withproj.wav")).value.flatMap(_.get.as[Json])
+          key1 = up1.hcursor.downField("resourceKey").as[String].toOption.get
+
+          // 1. 带 projectId ⇒ 显式热词 + 项目术语合成转录热词。
+          imp1 <- jsonReq(
+            api,
+            Method.POST,
+            "/recordings/import",
+            Json.obj(
+              "path" -> key1.asJson,
+              "title" -> "带项目的会议".asJson,
+              "projectId" -> "stand".asJson,
+              "hotwords" -> List("碲锌镉").asJson
+            ),
+            acc
+          )
+          rec1 = imp1.hcursor.downField("recording").downField("id").as[String].toOption.get
+          done1 <- awaitCompleted(api, acc, rec1)
+          hw1 = done1.hcursor.downField("recording").downField("hotwords").as[List[String]].toOption.get
+          _ = assertEquals(done1.hcursor.downField("recording").downField("projectId").as[String], Right("stand"))
+          _ = assert(hw1.contains("碲锌镉"), s"hotwords=$hw1")
+          _ = assert(hw1.contains("词条索引库（term index db）"), s"project terms missing: $hw1")
+          _ = assert(hw1.contains("图谱投影（graph projection）"), s"project terms missing: $hw1")
+
+          // 2. 列表摘要发 segmentCount（删掉前端读 summary.segments 的死读数）。
+          list <- jsonReq(api, Method.GET, "/recordings", Json.Null, acc)
+          row1 = list.hcursor
+            .downField("recordings")
+            .as[List[Json]]
+            .toOption
+            .get
+            .find(_.hcursor.downField("id").as[String].toOption.contains(rec1))
+            .get
+          _ = assertEquals(row1.hcursor.downField("segmentCount").as[Int], Right(2))
+          _ = assertEquals(row1.hcursor.downField("segments").focus, None)
+
+          // 3. 导出带项目术语表（name + summary 摘录）。
+          exp1 <- jsonReq(api, Method.POST, s"/recordings/$rec1/export", Json.Null, acc)
+          terms1 = exp1.hcursor.downField("terms").as[List[Json]].toOption.get
+          _ = assert(terms1.nonEmpty, "export terms should include project terms")
+          names1 = terms1.flatMap(_.hcursor.downField("name").as[String].toOption)
+          _ = assert(names1.contains("词条索引库（term index db）"), s"terms=$names1")
+
+          // 4. 不传 projectId ⇒ 热词只有显式项，导出 terms 为空（口径：可选项目，不默认关联）。
+          up2 <- api(uploadOnce("noproj.wav")).value.flatMap(_.get.as[Json])
+          key2 = up2.hcursor.downField("resourceKey").as[String].toOption.get
+          imp2 <- jsonReq(
+            api,
+            Method.POST,
+            "/recordings/import",
+            Json.obj("path" -> key2.asJson, "title" -> "无项目会议".asJson, "hotwords" -> List("逃逸峰").asJson),
+            acc
+          )
+          rec2 = imp2.hcursor.downField("recording").downField("id").as[String].toOption.get
+          // 热词在导入时同步合成；导出术语只看 rec.projectId，无需等转写完成（省约 5s，避开测试级超时抖动）。
+          _ = assertEquals(
+            imp2.hcursor.downField("recording").downField("hotwords").as[List[String]],
+            Right(List("逃逸峰"))
+          )
+          exp2 <- jsonReq(api, Method.POST, s"/recordings/$rec2/export", Json.Null, acc)
+          _ = assert(exp2.hcursor.downField("terms").as[List[Json]].toOption.exists(_.isEmpty))
         yield ()).unsafeRunSync()
       }
     finally

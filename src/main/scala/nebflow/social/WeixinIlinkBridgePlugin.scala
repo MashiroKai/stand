@@ -2139,7 +2139,6 @@ object WeixinIlinkBridgePlugin:
   val ReasonNoText = "no-text-body"
   val ReasonInjectFailed = "inject-failed"
   val ReasonNotStarted = "adapter-not-started"
-  val ReasonMalformed = "malformed-body"
   // askuser-remote P1 additions (the ask legs' consumed outcomes).
   val ReasonAskRange = "ask-index-out-of-range"
   val ReasonAskAnswered = "ask-already-answered"

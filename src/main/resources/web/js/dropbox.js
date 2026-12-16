@@ -636,11 +636,6 @@ async function handleFilesSelected(deviceId, fileList) {
   });
 }
 
-/** 单件入口（保留既有调用面）。 */
-function handleFileSelected(deviceId, file) {
-  handleFilesSelected(deviceId, [file]);
-}
-
 /** 可见拒绝条（超限回显实际值）。 */
 function showDropboxNotice(deviceId, text) {
   if (!dropboxMessages[deviceId]) dropboxMessages[deviceId] = [];

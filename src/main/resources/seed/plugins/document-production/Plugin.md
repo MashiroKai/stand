@@ -18,7 +18,7 @@ document-production 是文档制作包：节点获得 Word/PDF/PPT/Excel 四类�
 
 - **安装**：本包属 Stand seed 官方分发，随实例 seed mirror 自动下发，无需手工安装。
 - **启用/选配**：装载为「在位即生效」；分发器按 description 触发词选配（做 DOCX/Word 文档、产出 PDF、做 Excel 表格、做 PPT 幻灯片、文档排版、表格格式互转、成稿视觉验收等），派发时对应 SKILL.md 全文注入节点。
-- **停用**：面板「更多 → 封禁该插件」/ `POST /api/plugins/document-production/revoke` / `nebflow plugin revoke document-production`。
+- **停用**：面板「更多 → 封禁该插件」/ `POST /api/plugins/document-production/revoke` / `stand plugin revoke document-production`。
 - **内容变更**：包内任何字节改动都会漂移 digest，面板把该包标为「内容已变更」（可见性提示，不拦截装载）。
 
 ## 3. 目录结构
@@ -81,7 +81,7 @@ document-production/                （包根）
 4. 目标是 **.xlsx/.csv 表格**（新建、编辑、分析出表、格式互转）→ `xlsx`（先过意图门确认形态）。
 5. 交付件已成型、要**逐页过目验收** → `visual-acceptance`（只判不改稿、不重渲染、不修代码）。
 6. 要**单图/图表可视化汇报** → 不在本包：另配 `visual-report`；要**插件封装** → 另配 `stand-dev 引擎章 plugin-creator`。
-7. 代码与契约层审查 → 不在本包：归 `qa` 插件（visual-acceptance 边界原文）。
+7. 代码与契约层审查 → 不在本包范围。
 8. 常连用：一次文档交付＝产线 skill 成稿 → visual-acceptance 页级过目 → fail 页回产线修→重渲染→再判。
 
 ## 7. 共享件专节（脚本与资产）
@@ -113,5 +113,5 @@ document-production/                （包根）
 - **外来源 skill 上游同步**：docx/pdf/pptx/xlsx 为带 LICENSE 的外来源 skill——上游同步时许可件随包保留，**包内增补节不得被冲掉**（docx 与 xlsx 的「交付与引用（Stand 口径）」节为 Stand 增补，同步后核对在位）。
 - **路由与配套件同步**：SKILL 路由表新增/改名配套件时，同步本文件 §3/§5/§7 的件数与清单；配套件增删以各 SKILL 路由表为权威。
 - **验收口径**：visual-acceptance 的判据分类（`Spec/Content/Visual/Design/Unverified`）与 JSON 输出格式变更时，本文件 §4/§6 同步。
-- **跨包口径**：与 `slideblocks`（Slidev）、`visual-report`（单图可视化）、`qa`（代码契约审查）的分工边界若调整，两侧同步。
+- **跨包口径**：与 `slideblocks`（Slidev）、`visual-report`（单图可视化）的分工边界若调整，两侧同步。
 - **本文件定位**：Plugin.md 是按需 Read 面——装载器不注入；SKILL.md 是注入面权威，两者不一致时以 SKILL.md 为准并回改本文。

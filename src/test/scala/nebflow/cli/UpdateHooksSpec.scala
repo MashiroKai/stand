@@ -20,7 +20,8 @@ class UpdateHooksSpec extends FunSuite:
     assertEquals(h.postStartHook, None)
     assertEquals(h.requireHealthKeys, List("lag"))
     assertEquals(h.requireLogMarker, Some("lag-scorecard:"))
-    assertEquals(h.logMarkerDeadlineSec, 150)
+    // 大数据根实测 81.5s → 150s 余量偏紧，默认放宽到 240s（P2-8）
+    assertEquals(h.logMarkerDeadlineSec, 240)
     assertEquals(h.dataPrecheck.enabled, false)
     assert(h.dataPrecheck.maxBytes > 0 && h.dataPrecheck.maxBytes <= DataPrecheckSettings.HardMaxBytes)
     assert(h.dataPrecheck.maxFiles >= 1 && h.dataPrecheck.maxFiles <= DataPrecheckSettings.HardMaxFiles)
@@ -165,6 +166,39 @@ class UpdateHooksSpec extends FunSuite:
         DataPrecheckSettings(enabled = true, sourceDir = Some((r / "nope").toString))
       ).validate.isLeft
     )
+  }
+
+  test("P2-3: relative hook/sourceDir paths resolve against dataRoot (validate and resolveBase share the base)") {
+    val r = root()
+    val hooks = r / "hooks"
+    os.makeDir.all(hooks)
+    val hook = hooks / "pre-stop.sh"
+    os.write.over(hook, "exit 0")
+    val copyDir = r / "copy"
+    os.makeDir.all(copyDir)
+    val h = UpdateHooks(
+      preStopHook = Some("hooks/pre-stop.sh"),
+      postStartHook = Some("hooks/pre-stop.sh"),
+      dataPrecheck = DataPrecheckSettings(enabled = true, sourceDir = Some("copy"))
+    )
+    // 旧行为以 os.pwd 为基准找不到；现统一 dataRoot 基准。
+    assertEquals(h.validate(r), Right(()))
+    val resolved = h.resolveBase(r)
+    assertEquals(resolved.preStopHook, Some(hook.toString))
+    assertEquals(resolved.postStartHook, Some(hook.toString))
+    assertEquals(resolved.dataPrecheck.sourceDir, Some(copyDir.toString))
+    assertEquals(resolved.validate(r), Right(()))
+    // 相对路径在 dataRoot 下不存在 ⇒ 拒绝（不会误按 os.pwd 通过）
+    assert(UpdateHooks(preStopHook = Some("hooks/missing.sh")).validate(r).isLeft)
+  }
+
+  test("P2-4: validate returns Left instead of throwing on paths with illegal characters") {
+    val r = root()
+    // NUL 在 Windows/POSIX 的 Paths.get 都是非法字符
+    val badHook = UpdateHooks(preStopHook = Some("bad\u0000hook.ps1"))
+    assert(badHook.validate(r).isLeft)
+    val badDir = UpdateHooks(dataPrecheck = DataPrecheckSettings(enabled = true, sourceDir = Some("bad\u0000dir")))
+    assert(badDir.validate(r).isLeft)
   }
 
 end UpdateHooksSpec

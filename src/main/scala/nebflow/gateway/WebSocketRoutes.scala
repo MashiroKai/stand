@@ -1342,6 +1342,11 @@ class WebSocketRoutes(
       nfPathPolicy,
       sessions,
       objects = nfObjStore
+    ) <+> NfFileRoutes.nfObjPosterRoutes(
+      tokenRef,
+      nfObjStore,
+      sessions,
+      nfPathPolicy
     ) <+> NfFileRoutes.nfCacheMetricsRoutes <+> new LocalPrivateCacheRoutes().routes <+> ExternalOpenRoutes
       .externalOpenRoutes(tokenRef, sessions, nfPathPolicy) <+> NfOfficeRoutes
       .officeRoutes(nfTicketStore, tokenRef, sessions, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes

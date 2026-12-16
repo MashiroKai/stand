@@ -83,13 +83,6 @@ object ProxyResolver:
   /** 代理地址解析（凭据剥离后只剩 host/port）。 */
   def parseProxyAuthority(s: String): Option[ProxyEndpoint] = SystemProxyDiscovery.parseAuthority(s)
 
-  /** Windows `ProxyServer` 值解析（单值 + 协议映射段，按目标 scheme 取段）。 */
-  def parseRegistryProxyServer(raw: String, targetScheme: String = "wss"): Option[ProxyEndpoint] =
-    SystemProxyDiscovery.parseWindowsProxyServer(raw, targetScheme)
-
-  /** `ProxyEnable` 取值判定（`0x1`/`1` = 开）。 */
-  def parseRegistryEnabled(raw: String): Boolean = SystemProxyDiscovery.parseWindowsEnabled(raw)
-
   /** 绕过表判定（恒直连类 + 绕过表同构语义）。 */
   def isBypassed(host: String, bypass: Iterable[String]): Boolean =
     SystemProxyDiscovery.isBypassed(host, bypass)

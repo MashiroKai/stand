@@ -62,7 +62,7 @@ import { openMediaLightbox } from './popArtifacts.js';
 // 的媒体统一都是直接打开」）：媒体命中项点击的分流单点——手机 = 系统直开；桌面带
 // path = Canvas 页签；兜底 = openMediaLightbox。
 import { routeMediaClick } from './mediaOpenRoute.js';
-import { ticketUrl } from './nfTicket.js';
+import { contentAddressedUrl } from './nfTicket.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：媒体网格的 agent 引用**图片**缩略字节
 // 改经 nfFileCache 账本单点（nfViewerSource）——命中零抓取 / 未命中取数即入账。
 import { nfViewerSource } from './nfFileCache.js';
@@ -3217,7 +3217,7 @@ function resolveEntryThumb(e) {
     if (url) return Promise.resolve(url);
   }
   if (!looksLikePath(e.ref)) return Promise.resolve('');
-  return ticketUrl(e.ref).catch(() => '');
+  return contentAddressedUrl(e.ref).catch(() => '');
 }
 
 /** Image-grid thumb bytes for one agent-ref entry, via the **ledger single
@@ -3783,33 +3783,6 @@ function rowByLegacyAnchorFiltered(locator) {
     for (const el of chat.querySelectorAll('.row, .tool-card')) {
       if (roleOk(el) && stripForMatch(el.textContent).includes(snippet)) return /** @type {HTMLElement} */ (el);
     }
-  }
-  return null;
-}
-
-/**
- * 旧兼容面：文本片段/时间戳扫描（`data-mid` 打标缺席的老行、会话窗 DOM、tool 卡）。
- * @param {any} res
- * @returns {HTMLElement|null}
- */
-function rowByLegacyAnchor(res) {
-  const chat = primaryChatEl();
-  if (!chat) return null;
-  const candidates = res.kind === 'tool' ? [res.content, res.summary, res.text] : [res.text];
-  const snippets = [];
-  for (const cand of candidates) {
-    const s = stripForMatch(cand).slice(0, 40);
-    if (s.length >= 4 && !snippets.includes(s)) snippets.push(s);
-  }
-  for (const snippet of snippets) {
-    for (const el of chat.querySelectorAll('.row, .tool-card')) {
-      if (stripForMatch(el.textContent).includes(snippet)) return /** @type {HTMLElement} */ (el);
-    }
-  }
-  if (res.ts) {
-    const badge = chat.querySelector(`[data-ts="${res.ts}"]`);
-    const row = badge?.closest('.row, .tool-card');
-    if (row) return /** @type {HTMLElement} */ (row);
   }
   return null;
 }

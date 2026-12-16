@@ -1942,10 +1942,6 @@ object PluginRegistry:
       s"blocked (deny-list, recorded at $at$who)$why"
     case TrustStatus.Trusted(_, _) => "" // 调用点已按 trust.trusted 过滤
 
-  /** 「内容已变更」包名单（非拦截可见性）：装载成功、有审批记录、digest 与记录不符。 */
-  private def contentChangedNames(snap: Snapshot): List[String] =
-    snap.plugins.filter(_.contentChanged).map(_.name).sorted
-
   /** 日志用分类 slug（英文，与既有 plugin 日志行文一致）。 */
   private def kindSlug(k: AbsenceKind): String = k match
     case AbsenceKind.LoadFailed => "load-failed"

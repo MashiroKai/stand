@@ -47,10 +47,9 @@ function recordingIdOf(tabId) {
   return s.startsWith(TAB_PREFIX) ? s.slice(TAB_PREFIX.length) : '';
 }
 
-/** 声纹 id → 声纹名；以及最小语音时长（登记卡 hint 用）。 */
+/** 声纹 id → 声纹名（登记卡 hint 只需说话时长，来自详情里的 speakerProfiles）。 */
 /** @type {Record<string, string>} */
 let vpNames = {};
-let vpMinS = 0;
 let vpNamesLoading = null;
 
 /** @returns {Promise<Record<string, string>>} */
@@ -65,7 +64,6 @@ function ensureVpNames() {
           if (id) map[id] = String(vp?.name || '');
         }
         vpNames = map;
-        vpMinS = Number(body?.minSpeechS) || 0;
         return map;
       })
       .catch(() => {
@@ -388,11 +386,17 @@ function bodyHtml(id, detail) {
     if (q && !String(b.text || '').toLowerCase().includes(q) && !String(b.name || '').toLowerCase().includes(q)) return '';
     const name = b.name || b.speaker || t('recording.doc.unknownSpeaker');
     const cls = `recording-doc-turn${idx === st0.activeIdx ? ' is-on' : ''}`;
+    const parts = Array.isArray(b.segments) && b.segments.length
+      ? b.segments
+      : [{ startS: b.startS, text: b.text }];
+    const textHtml = playable
+      ? parts.map((sg) => `<span class="recording-doc-seg" data-rec-seg-start="${escapeHtml(String(sg.startS ?? 0))}">${escapeHtml(String(sg.text || ''))}</span>`).join(' ')
+      : escapeHtml(String(b.text || ''));
     const inner = `<span class="recording-doc-av" aria-hidden="true">${escapeHtml(initialOf(name))}</span>`
       + `<span class="recording-doc-turn-body">`
       + `<span class="recording-doc-turn-head"><span class="recording-doc-turn-name">${escapeHtml(name)}</span>`
       + `<span class="recording-doc-turn-at">${escapeHtml(String(b.at || ''))}</span></span>`
-      + `<span class="recording-doc-turn-text">${escapeHtml(String(b.text || ''))}</span>`
+      + `<span class="recording-doc-turn-text">${textHtml}</span>`
       + `</span>`;
     if (playable) {
       return `<button type="button" class="${cls} is-seek" data-rec-turn="${idx}" data-rec-start="${escapeHtml(String(b.startS ?? 0))}">${inner}</button>`;
@@ -428,7 +432,6 @@ function sheetHtml(id) {
   const profile = profiles.find((p) => String(p?.speaker || '') === sh.label) || null;
   const hint = t('recording.mobile.vpRegisterNote', {
     time: formatClock(Number(profile?.speechS) || 0),
-    min: formatClock(Number(vpMinS) || 0),
   });
   const err = sh.error
     ? `<div class="recording-vp-error" role="alert">${escapeHtml(String(sh.error.message || ''))}</div>`
@@ -834,6 +837,12 @@ function onPaneClick(ev) {
   const chip = target.closest('[data-rec-chip]');
   if (chip) {
     openSpeakerCard(id, chip.getAttribute('data-rec-chip') || '');
+    return;
+  }
+  // 合并块内按「句」跳播：优先取被点那一句的起点（块头起点只作兜底）。
+  const seg = target.closest('[data-rec-seg-start]');
+  if (seg) {
+    seekTo(id, seg.getAttribute('data-rec-seg-start') || 0);
     return;
   }
   const turn = target.closest('[data-rec-turn]');
