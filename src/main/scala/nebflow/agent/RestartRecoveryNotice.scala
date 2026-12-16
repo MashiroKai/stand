@@ -255,13 +255,19 @@ object RestartRecoveryNotice:
         .map(_.lastActiveAtMs)
         .filter(_ < currentStartedAtMs)
         .orElse(fallbackLastActiveMs)
+      relaunchEvidence <-
+        if shutdownMarker.isEmpty && watchdogRecord.isEmpty then
+          RestartNotice.collectRelaunchEvidence(dataRoot, prevLastActiveAtMs, currentStartedAtMs)
+        else IO.pure(RestartNotice.RelaunchEvidence.empty)
       cause = RestartNotice.determineCause(
         shutdownMarker = shutdownMarker,
         watchdogRecord = watchdogRecord,
         osBootTimeMs = osBootTimeMs,
         prevLastActiveAtMs = prevLastActiveAtMs,
         actualNewPid = actualNewPid,
-        hotRestartActive = hotRestartActive
+        hotRestartActive = hotRestartActive,
+        relaunchEvidence = relaunchEvidence,
+        nowMs = currentStartedAtMs
       )
       items <- pendingTasks.traverse { t =>
         val owner = resolveOwnerRootSessionId(t, allTasksById, defaultRootSessionId, registryLookup)
