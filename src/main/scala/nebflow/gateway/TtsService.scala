@@ -14,7 +14,18 @@ import scala.concurrent.duration.*
 
 object TtsService:
   private val logger = NebflowLogger.forName("nebflow.tts")
-  private val configPath = PathUtil.dataRoot / "tts-config.json"
+
+  /** 配置文件名单源（账号云同步按数据根参数读写同一文件名，禁第二套拼写）。 */
+  val ConfigFileName: String = "tts-config.json"
+
+  /** 指定数据根下的 TTS 配置文件路径（云同步按自身 root 参数读写时使用）。 */
+  def configPathFor(root: os.Path): os.Path = root / ConfigFileName
+
+  /**
+   * TTS 配置文件路径。def（非 val）——PathUtil.dataRoot 可被测试 setDataRoot
+   * 重定向，val 会在类加载时冻结（SttService #295 同款）。
+   */
+  def configPath: os.Path = configPathFor(PathUtil.dataRoot)
 
   def create(): IO[Option[TtsService]] =
     IO.blocking {
@@ -23,7 +34,11 @@ object TtsService:
         parse(os.read(configPath)).toOption.flatMap { json =>
           val hc = json.hcursor
           val apiKeyOpt = hc.downField("apiKey").as[String].toOption.filter(_.nonEmpty)
-          apiKeyOpt.flatMap { apiKey =>
+          apiKeyOpt.flatMap { storedKey =>
+            // 托管凭据引用（`secret:config-<uuid>`）由 ConfigCredentialStore 解析；
+            // 存量明文 key 非引用形态原样返回（零迁移、行为不变）。
+            val apiKey =
+              nebflow.core.secrets.ConfigCredentialStore.resolveManaged(PathUtil.dataRoot, storedKey, "tts-runtime")
             val model = hc.downField("model").as[String].getOrElse("mimo-v2.5-tts")
             val endpoint = hc
               .downField("endpoint")

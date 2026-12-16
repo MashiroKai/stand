@@ -197,7 +197,12 @@ async function boot(page, opts = {}) {
         }
         if (m.blockId) {
           const block = backend.review.blocks.find((b) => b.id === m.blockId);
-          if (action === 'accept' && block) backend.docContent = backend.docContent.replace(block.oldText, block.newText);
+          if (action === 'accept' && block) {
+            backend.docContent = backend.docContent.replace(block.oldText, block.newText);
+            if (backend.review.baseText) {
+              backend.review.baseText = backend.review.baseText.replace(block.oldText, block.newText);
+            }
+          }
           const remain = backend.review.blocks.filter((b) => b.id !== m.blockId);
           backend.review = remain.length ? { ...backend.review, blocks: remain, count: remain.length, updatedAt: Date.now() } : null;
         } else {
@@ -545,32 +550,112 @@ test.describe('diff edit inline review', () => {
   test('pending diff mounts inline in the document pane; per-block accept refreshes the doc; per-block reject drops the last block', async ({ page }) => {
     const backend = await setupBound(page, { review: makeReview('bound-1') });
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('#nf-de-review-bound-1')).toHaveCount(1);
-    await expect(page.locator('#nf-de-review-bound-1')).toBeVisible();
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
-    await expect(page.locator('.nf-de-block[data-block-id="b0"]')).toContainText('hello world');
-    await expect(page.locator('.nf-de-block[data-block-id="b0"]')).toContainText('HELLO WORLD');
-    expect(await page.evaluate(() => {
-      const host = document.getElementById('nf-de-review-bound-1');
-      return !!host?.closest('.canvas-tab-pane');
-    })).toBe(true);
+    const host = page.locator('#nf-de-review-bound-1');
+    await expect(host).toHaveCount(1);
+    await expect(host).toBeVisible();
+    // 共享差异组件单源（js/diffView mountDiff）+ 编辑器形态外壳：铺满 pane、无卡片外距/圆角，
+    // 行号/等宽字体/增删 token 底色来自共享 diff 设计（不是第二套实现）
+    await expect(host.locator('.nf-dv[data-mode="review"]')).toHaveCount(1);
+    await expect(host.locator('.cm-editor')).toBeVisible();
+    await expect(host.locator('.cm-lineNumbers')).toHaveCount(1);
+    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-chunkbtn-reject')).toHaveCount(2);
+    await expect(host).toContainText('hello world');
+    await expect(host).toContainText('HELLO WORLD');
+    // 自造第二套 diff 行/块类必须 0 命中（scripts/check-diff-design-single-source.mjs 运行时镜像）
+    await expect(page.locator('.nf-de-line, .nf-de-lines, .nf-de-block, .nf-de-btn')).toHaveCount(0);
+    const shell = await page.evaluate(() => {
+      const root = document.getElementById('nf-de-review-bound-1');
+      const pane = root?.closest('.canvas-tab-pane');
+      const dv = root?.querySelector('.nf-dv');
+      const cm = root?.querySelector('.cm-editor');
+      const content = root?.querySelector('.cm-content');
+      const delRow = root?.querySelector('.cm-deletedChunk');
+      const addRow = root?.querySelector('.cm-changedLine');
+      const cs = (el) => (el ? getComputedStyle(el) : null);
+      const token = (name, prop) => {
+        const probe = document.createElement('div');
+        if (prop === 'bg') probe.style.backgroundColor = `var(${name})`;
+        else probe.style.color = `var(${name})`;
+        document.body.appendChild(probe);
+        const v = prop === 'bg' ? getComputedStyle(probe).backgroundColor : getComputedStyle(probe).color;
+        probe.remove();
+        return v;
+      };
+      const hr = root?.getBoundingClientRect();
+      const pr = pane?.getBoundingClientRect();
+      const chunkBtn = root?.querySelector('.nf-dv-chunkbtn-accept');
+      const chunkIcon = chunkBtn?.querySelector('svg');
+      const cbr = chunkBtn?.getBoundingClientRect();
+      const cir = chunkIcon?.getBoundingClientRect();
+      return {
+        inPane: !!pane,
+        fillW: !!hr && !!pr && Math.abs(hr.width - pr.width) <= 2,
+        fillH: !!hr && !!pr && Math.abs(hr.height - pr.height) <= 2,
+        hostMarginTop: cs(root)?.marginTop,
+        hostMarginLeft: cs(root)?.marginLeft,
+        hostBg: cs(root)?.backgroundColor,
+        tokenBg: token('--nf-dv-bg', 'bg'),
+        dvRadius: cs(dv)?.borderRadius,
+        dvBorderWidth: cs(dv)?.borderTopWidth,
+        editorFont: cs(content)?.fontFamily || cs(cm)?.fontFamily,
+        gutterBg: cs(root?.querySelector('.cm-gutters'))?.backgroundColor,
+        tokenGutterBg: token('--nf-dv-gutter-bg', 'bg'),
+        delBg: cs(delRow)?.backgroundColor,
+        tokenDelBg: token('--nf-dv-del-bg', 'bg'),
+        addBg: cs(addRow)?.backgroundColor,
+        tokenAddBg: token('--nf-dv-add-bg', 'bg'),
+        // 逐块 ✓/✕ 紧凑档（作者 2026-12-16 16:30 反馈：按钮太大 → 桌面 28 / 图标 14）
+        chunkBtnW: cbr?.width,
+        chunkBtnH: cbr?.height,
+        chunkIconW: cir?.width,
+        chunkIconH: cir?.height,
+        chunkBtnRadius: cs(chunkBtn)?.borderRadius,
+        chunkBtnSizeToken: cs(chunkBtn)?.getPropertyValue('--nf-dv-chunkbtn-size').trim(),
+        chunkBtnIconToken: cs(chunkBtn)?.getPropertyValue('--nf-dv-chunkbtn-icon').trim(),
+      };
+    });
+    expect(shell.inPane).toBe(true);
+    expect(shell.fillW).toBe(true);
+    expect(shell.fillH).toBe(true);
+    expect(shell.hostMarginTop).toBe('0px');
+    expect(shell.hostMarginLeft).toBe('0px');
+    expect(shell.hostBg).toBe(shell.tokenBg);
+    expect(shell.dvRadius).toBe('0px');
+    expect(shell.dvBorderWidth).toBe('0px');
+    expect(shell.editorFont).toContain('monospace');
+    expect(shell.gutterBg).toBe(shell.tokenGutterBg);
+    expect(shell.delBg).toBe(shell.tokenDelBg);
+    expect(shell.addBg).toBe(shell.tokenAddBg);
+    expect(shell.chunkBtnSizeToken).toBe('28px');
+    expect(shell.chunkBtnIconToken).toBe('14px');
+    expect(shell.chunkBtnW).toBeGreaterThanOrEqual(27.5);
+    expect(shell.chunkBtnW).toBeLessThanOrEqual(28.5);
+    expect(shell.chunkBtnH).toBeGreaterThanOrEqual(27.5);
+    expect(shell.chunkBtnH).toBeLessThanOrEqual(28.5);
+    expect(shell.chunkIconW).toBeGreaterThanOrEqual(13.5);
+    expect(shell.chunkIconW).toBeLessThanOrEqual(14.5);
+    expect(shell.chunkIconH).toBeGreaterThanOrEqual(13.5);
+    expect(shell.chunkIconH).toBeLessThanOrEqual(14.5);
+    expect(shell.chunkBtnRadius).toBe('999px');
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.screenshot({ path: join(evidenceDir, 'desktop-dark-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'light' });
 
-    // per-block accept b0
-    await page.locator('.nf-de-block[data-block-id="b0"] .nf-de-btn-accept').click();
+    // per-block accept b0 (first chunk = first block in document order)
+    await host.locator('.nf-dv-chunkbtn-accept').first().click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditAccept' && f.blockId === 'b0').length).toBe(1);
     await expect.poll(() => backend.docContent).toContain('HELLO WORLD');
-    // remaining block b1 still pending, doc view refreshed with accepted text
-    await expect(page.locator('.nf-de-block')).toHaveCount(1);
-    await expect(page.locator('.nf-de-block[data-block-id="b1"]')).toBeVisible();
+    // remaining block b1 still pending (same shared component), doc view refreshed with accepted text
+    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(1);
+    await expect(host).toContainText('- beta');
+    await expect(host).toContainText('- BETA');
     await expect.poll(async () => activeViewer(page).textContent()).toContain('HELLO WORLD');
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-after-accept.png') });
 
     // per-block reject b1
-    await page.locator('.nf-de-block[data-block-id="b1"] .nf-de-btn-reject').click();
+    await host.locator('.nf-dv-chunkbtn-reject').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditReject' && f.blockId === 'b1').length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toContain('HELLO WORLD');
@@ -584,10 +669,13 @@ test.describe('diff edit inline review', () => {
   test('accept all / reject all and external modification error', async ({ page }) => {
     const backend = await setupBound(page, { review: makeReview('bound-1') });
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
+    const host = page.locator('#nf-de-review-bound-1');
+    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(2);
+    // 全量动作钮 = 共享组件 shell.js allActionButtons 单源（.nf-dv-allbar 画面级胶囊组）
+    await expect(page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-scope="all"]')).toHaveCount(2);
 
     // reject all (no blockId): document unchanged, review closes
-    await page.locator('.nf-de-btn-reject[data-action="reject-all"]').click();
+    await page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-chunk-action="reject"][data-scope="all"]').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditReject' && !f.blockId).length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toBe(DOC_BASE);
@@ -595,8 +683,8 @@ test.describe('diff edit inline review', () => {
     // accept all: both blocks written
     backend.review = makeReview('bound-1', 'rev-2');
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
-    await page.locator('.nf-de-btn-accept[data-action="accept-all"]').click();
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-chunk-action="accept"][data-scope="all"]').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditAccept' && !f.blockId).length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toContain('HELLO WORLD');
@@ -607,11 +695,11 @@ test.describe('diff edit inline review', () => {
     backend.review = makeReview('bound-1', 'rev-3');
     backend.externalOnce = true;
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
-    await page.locator('.nf-de-block[data-block-id="b0"] .nf-de-btn-accept').click();
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept').first().click();
     await expect(page.locator('.nf-de-error')).toBeVisible();
     await expect(page.locator('.nf-de-error')).toContainText('外部修改');
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-external-error.png') });
   });
 });

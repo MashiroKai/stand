@@ -6062,6 +6062,11 @@ body.nf-stack-dragging {
 }
 .file-card:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.09); }
 .file-card:active { transform: scale(0.985); }
+/* 触屏点即翻页（URL/文件/图片卡 → 同一拍翻到 Canvas 页）：不关掉 WebKit tap highlight，
+   Chromium 会把 rgba(0,0,0,.18) 的卡形圆角高亮块叠在新页面之上约 100ms
+   （作者实拍 2026-12-16「上方黑色区域」就是这块卡形暗区）；按下反馈由 :active 自己承担。 */
+.file-card,
+.pop-media-flat { -webkit-tap-highlight-color: transparent; }
 .option-box .ask-att-question-card {
   border-radius: var(--ds-radius-chip); /* 圆角标准批 2026-11-22（作者令「要圆角的框」「落为标准」· 规范 §2.6）：F7 判据下的环基座。 */ cursor: pointer; max-width: 100%; }
 .option-box .ask-att-question-card:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
@@ -6079,7 +6084,7 @@ body.nf-stack-dragging {
 .fc-icon.pdf  { background: linear-gradient(135deg, #ff7b6b, #e64545); }
 .fc-icon.html { background: linear-gradient(135deg, #ffb340, #f57c00); }
 .fc-icon.md   { background: linear-gradient(135deg, #7f8ff0, #5568d6); }
-.fc-icon.doc  { background: linear-gradient(135deg, #5b9bf0, #3574d6); }
+.fc-icon.doc, .fc-icon.url { background: linear-gradient(135deg, #5b9bf0, #3574d6); }
 .fc-icon.xls  { background: linear-gradient(135deg, #4db874, #2e9e57); }
 .fc-icon.ppt  { background: linear-gradient(135deg, #ff9a62, #f07030); }
 .fc-icon.epub { background: linear-gradient(135deg, #b08af0, #8a5cd6); }

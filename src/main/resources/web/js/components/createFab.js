@@ -22,6 +22,37 @@ export function createPlusIcon() {
   return svg;
 }
 
+/**
+ * 「发起临时会话」入口钮的虚线气泡字形（唯一真源）。
+ * Canvas Ask 入口钮（js/askFab.js 的 chat 档）与消息面板的临时会话 / 创建宠物入口钮
+ * （js/botMode.js mountPanelFab 的 bubble 档）共用本函数——作者令 2026-12-16 10:30：
+ * 「Canvas Ask ... 图标应该要跟我们创建临时会话的图标长得一样」。不得再复制第二份 path。
+ * @param {string} [className] 附加 class（Canvas Ask 入口钮挂 `ask-fab-ic-chat` 作开合态切换钩子）
+ * @returns {SVGElement}
+ */
+export function createTempBubbleIcon(className = '') {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  if (className) svg.setAttribute('class', className);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const arcs = [
+    'M 6.2 7.2 A 7.5 7.5 0 0 1 17.8 7.2',
+    'M 19.3 10.6 A 7.5 7.5 0 0 1 14.2 19.1',
+    'M 10.4 19.3 L 4.5 20.5 L 5.7 15.2 A 7.5 7.5 0 0 1 4.7 10.6',
+  ];
+  for (const d of arcs) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
 /** @param {{label:string, onClick:()=>void, className?:string}} options */
 export function createFab({ label, onClick, className = '' }) {
   const button = document.createElement('button');

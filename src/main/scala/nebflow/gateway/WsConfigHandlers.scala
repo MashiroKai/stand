@@ -283,6 +283,9 @@ private[gateway] object WsConfigHandlers:
                 }
               }
               persistCfg.flatMap(j => AtomicJson.writeRestricted(SttService.configPath, j.noSpaces)) *>
+                // 本地写成功即通知账号云同步防抖推送（apiKey 引用另由 ConfigCredentialStore.mint
+                // 的 secret 钩子触发；endpoint/model/enabled 变更要靠这一条才会上行）。
+                IO.delay(nebflow.core.secrets.AccountCloudSyncHooks.notifyConfigChanged(PathUtil.dataRoot)) *>
                 SttService.create().flatMap { svc =>
                   sttServiceRef.set(svc) *> logger.info(
                     s"STT config set: endpoint=${svc.map(_.endpoint).getOrElse("(defaults)")}"
@@ -293,6 +296,7 @@ private[gateway] object WsConfigHandlers:
             case None =>
               (if os.exists(SttService.configPath) then IO.blocking(os.remove(SttService.configPath))
                else IO.unit) *>
+                IO.delay(nebflow.core.secrets.AccountCloudSyncHooks.notifyConfigChanged(PathUtil.dataRoot)) *>
                 sttServiceRef.set(None) *>
                 logger.info("STT config cleared (fallback to browser Web Speech)") *>
                 broadcastServerConfig *>

@@ -31,8 +31,11 @@ import java.nio.file.{Files, Path, Paths}
  *    array of strings (≤ [[MaxPopFiles]]). The frontend groups the items of
  *    one call into one stacked card / one card group.
  *
- * The Canvas tab face survives for exactly one input kind: an HTTP/HTTPS URL
- * (single-string form only) still opens an embedded iframe tab, as shipped.
+ * 2026-12-16 author ruling (URL card batch): an HTTP/HTTPS URL follows the SAME
+ * click-to-open contract as the file card — it renders as a URL card in the
+ * chat (no Canvas tab opens by itself, no WS popFile push); clicking the card
+ * opens the embedded iframe tab. The legacy "Opened X in Canvas." plain-text
+ * face retired with the auto-open behaviour.
  *
  * == Transport ==
  *
@@ -136,7 +139,7 @@ Pop is Nebula-exclusive: only the Nebula root session may call it. Every other a
 
 - **Image / video / audio** (`png jpg jpeg gif webp bmp svg`, `mp4 webm mov m4v ogv ogg`, `mp3 wav oga flac aac m4a`) — rendered DIRECTLY IN THE CHAT, no Canvas tab. Several items in one call render as one stacked card (front card + peeking layers; click / swipe switches; 「展开 N」 flattens to one card per row). A single image renders flat.
 - **Every other file** (documents, PDF, Office, markdown, code, HTML animations…) — rendered as a FILE CARD at the bottom of your message: filename + a forward button (hover: 「在 Canvas 打开」) that opens it in Canvas on click. The card survives the turn-process collapse. No Canvas tab opens by itself.
-- **HTTP/HTTPS URL** — opens a Canvas tab with an embedded iframe, as before. A URL may be the single string form or a lone array element; an array MIXING a URL with file paths is refused — pop URLs one call at a time, files may be batched.
+- **HTTP/HTTPS URL** — rendered as a URL CARD at the bottom of your message: title + address + a forward button (hover: 「在 Canvas 打开」) that opens the embedded iframe tab on click. No Canvas tab opens by itself. A URL may be the single string form or a lone array element; an array MIXING a URL with file paths is refused — pop URLs one call at a time, files may be batched.
 
 ## Cross-device references
 
@@ -165,7 +168,7 @@ Every path that could NOT be shown is reported in this tool's result under `warn
   - a reference object `{"device": "...", "path": "..."}` for a file on another device (same shape as remote delegate `artifactPointers`; the file stays on its source device);
   - a single HTTP/HTTPS URL (single-string form or one lone array element).
   At most $MaxPopFiles elements per call.
-- title (string, optional): Custom Canvas tab title — only meaningful for the single-URL form.
+- title (string, optional): Custom URL-card / Canvas tab title — only meaningful for the single-URL form.
 
 Example (one photo): {"filePath": "/tmp/output.svg"}
 Example (a batch — the usual shape): {"filePath": ["~/projects/shot1.png", "~/projects/shot2.png", "~/projects/clip.mp4"]}
@@ -212,7 +215,7 @@ Example (URL): {"filePath": "https://example.com"}"""
         ),
         "title" -> Json.obj(
           "type" -> "string".asJson,
-          "description" -> "Custom Canvas tab title (single-URL form only; defaults to hostname)".asJson
+          "description" -> "Custom URL-card / Canvas tab title (single-URL form only; defaults to hostname)".asJson
         )
       ),
       "required" -> Json.arr("filePath".asJson)
@@ -533,9 +536,9 @@ Example (URL): {"filePath": "https://example.com"}"""
 
   // ── per-item probing ──────────────────────────────────────────────────────
 
-  /** One payload item: media (image/video/audio) or a file card. */
+  /** One payload item: media (image/video/audio), a file card, or a URL card. */
   private case class PopItem(
-    kind: String, // "image" | "video" | "audio" | "file"
+    kind: String, // "image" | "video" | "audio" | "file" | "url"
     name: String,
     path: String,
     size: Option[Long] = None,
@@ -543,6 +546,8 @@ Example (URL): {"filePath": "https://example.com"}"""
     itemType: Option[String] = None,
     /** Inlined bytes (`data:` URI) — present only for embedded images. */
     src: Option[String] = None,
+    /** URL card target (`kind == "url"` only) — opens the Canvas iframe tab on click. */
+    url: Option[String] = None,
     /**
      * 跨机 Pop 批（2026-11-29）：来源披露（仅远端引用件携带）。`path` 是本机
      * 可读的 pickup 副本（`uploads` 白名单子树，票据腿/前端零策略改动），
@@ -560,9 +565,10 @@ Example (URL): {"filePath": "https://example.com"}"""
   private def itemJson(i: PopItem): Json = Json.fromFields(
     List(
       "kind" -> i.kind.asJson,
-      "name" -> i.name.asJson,
-      "path" -> i.path.asJson
+      "name" -> i.name.asJson
     ) ++
+      Option.when(i.path.nonEmpty)("path" -> i.path.asJson).toList ++
+      i.url.map(u => "url" -> u.asJson).toList ++
       i.size.map(s => "size" -> s.asJson).toList ++
       i.ext.map(e => "ext" -> e.asJson).toList ++
       i.itemType.map(t => "itemType" -> t.asJson).toList ++
@@ -971,21 +977,29 @@ Example (URL): {"filePath": "https://example.com"}"""
           .asArray
           .map(_.count(i => i.hcursor.get[String]("kind").toOption.contains("file")))
           .getOrElse(0)
+        val urls = p.hcursor
+          .downField("items")
+          .focus
+          .getOrElse(Json.arr())
+          .asArray
+          .map(_.count(i => i.hcursor.get[String]("kind").toOption.contains("url")))
+          .getOrElse(0)
         Json
           .obj(
             "pop" -> "displayed".asJson,
             "media" -> media.asJson,
             "files" -> files.asJson,
+            "urls" -> urls.asJson,
             "fileRefs" -> fileRefs,
             "warnings" -> p.hcursor.downField("warnings").focus.getOrElse(Json.arr()),
             "notes" -> p.hcursor.downField("notes").focus.getOrElse(Json.arr()),
-            "note" -> ("The media/files are rendered to the user from the payload and are not returned as text; "
+            "note" -> ("The media/files/URL cards are rendered to the user from the payload and are not returned as text; "
               + "`fileRefs.failed` and `warnings` above are the facts to act on.").asJson
           )
           .noSpaces
       case None =>
-        // URL leg (plain text) or an unparseable payload: identity is safe — the
-        // raw result is already small.
+        // Legacy plain-text result or an unparseable payload: identity is safe —
+        // the raw result is already small.
         result
     end match
   end modelFacingResult
@@ -1006,23 +1020,16 @@ Example (URL): {"filePath": "https://example.com"}"""
       case Left(err) => IO.pure(Left(err))
       case Right((refs, upfrontNotes)) =>
         refs match
-          // Single HTTP/HTTPS URL: the Canvas iframe tab, exactly as shipped.
+          // Single HTTP/HTTPS URL: a URL CARD in chat, the same click-to-open
+          // contract as the file card (2026-12-16 author ruling). No WS push and
+          // no Canvas tab by itself — clicking the card opens the iframe tab.
           case List(LocalRef(single)) if isHttpUrl(single.trim) =>
             val url = single.trim
             val customTitle = input("title").flatMap(_.asString).getOrElse("")
             val tabTitle = if customTitle.nonEmpty then customTitle else extractHostname(url)
-            val msg = Json.obj(
-              "type" -> "popFile".asJson,
-              "item" -> Json.obj(
-                "id" -> s"url:$url".asJson,
-                "itemType" -> "url".asJson,
-                "title" -> tabTitle.asJson,
-                "url" -> url.asJson,
-                "pinned" -> true.asJson
-              )
-            )
-            val sendIO = ctx.wsSend.getOrElse((_: Json) => IO.unit)
-            sendIO(msg) >> IO.pure(Right(s"Opened $tabTitle in Canvas."))
+            val item = PopItem("url", tabTitle, "", itemType = Some("url"), url = Some(url))
+            val payload = payloadJson(List(item), Nil, upfrontNotes.toList)
+            IO.pure(Right(s"$Sentinel${payload.noSpaces}"))
           case _ =>
             val urlItems = refs.collect { case LocalRef(s) if isHttpUrl(s.trim) => s }
             if urlItems.nonEmpty then
@@ -1121,7 +1128,7 @@ Example (URL): {"filePath": "https://example.com"}"""
 
   def summarizeResult(input: JsonObject, result: String): String =
     result match
-      case r if r.startsWith("Opened ") => r // URL leg, unchanged face
+      case r if r.startsWith("Opened ") => r // legacy pre-2026-12-16 URL result, unchanged face
       case _ =>
         payloadOf(result) match
           case Some(p) =>
@@ -1130,11 +1137,13 @@ Example (URL): {"filePath": "https://example.com"}"""
               i.hcursor.get[String]("kind").toOption.exists(k => k == "image" || k == "video" || k == "audio")
             )
             val files = items.count(i => i.hcursor.get[String]("kind").toOption.contains("file"))
+            val urls = items.count(i => i.hcursor.get[String]("kind").toOption.contains("url"))
             val failed = p.hcursor.downField("fileRefs").get[Int]("failed").toOption.getOrElse(0)
             // Visibility (toolfail-batch discipline): a Pop whose items were
             // dropped must not look clean.
             val note = if failed > 0 then s" — $failed path(s) NOT shown" else ""
-            s"Pop: $media media + $files file card(s) shown in chat$note"
+            val urlPart = if urls > 0 then s" + $urls URL card(s)" else ""
+            s"Pop: $media media + $files file card(s)$urlPart shown in chat$note"
           case None => result
 
 end PopTool

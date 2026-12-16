@@ -1,6 +1,6 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
-import { sendWs, onMessage } from './ws.js';
+import { sendWs, onMessage, onReconnect, onDisconnect } from './ws.js';
 import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
 import { evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
@@ -14,7 +14,7 @@ import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
-import { createPlusIcon } from './components/createFab.js';
+import { createPlusIcon, createTempBubbleIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
 import { createIconsIn, statusIcon } from './utils.js';
@@ -31,6 +31,7 @@ import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegment
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
@@ -3153,7 +3154,46 @@ function initBotTopbarPill() {
 
 let lastSyncedSessionId = null;
 
+/* ── 头像宠物的实时状态同步（作者 2026-12-16）──────────────────────────────
+   状态源 = composerCapsules.sessionStatusSnapshot 单源；这里只订阅与
+   composerCapsules 同族的既有事件/WS 帧，微任务合并后调 petAvatar.syncPetAvatars()。
+   整页生命周期只装一次（syncMainSessionChrome 在启动与会话切换时必然调到）。 */
+const PET_AVATAR_SYNC_EVENTS = [
+  EVENTS.SESSION_BUSY,
+  'session-compacting',
+  'nf:pending-asks-changed',
+  'nf:session-runtime-updated',
+  'nf:bg-agents-updated',
+  EVENTS.SESSION_CHANGE,
+  EVENTS.BOT_CACHE_UPDATED,
+  EVENTS.BOT_LIST_CHANGED,
+];
+const PET_AVATAR_SYNC_FRAMES = [
+  'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
+  'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission',
+  'frozen', 'resumed', 'error', 'errorEscalated', 'done', 'activeAgents', 'agentStart', 'agentDone',
+];
+let petAvatarLiveBound = false;
+function ensurePetAvatarLive() {
+  if (petAvatarLiveBound) return;
+  petAvatarLiveBound = true;
+  let queued = false;
+  const kick = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      syncPetAvatars();
+    });
+  };
+  for (const ev of PET_AVATAR_SYNC_EVENTS) window.addEventListener(ev, kick);
+  for (const type of PET_AVATAR_SYNC_FRAMES) onMessage(type, kick);
+  onReconnect(kick);
+  onDisconnect(kick);
+}
+
 export function syncMainSessionChrome() {
+  ensurePetAvatarLive();
   initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
@@ -3216,8 +3256,18 @@ export function syncMainSessionChrome() {
   if (avatarEl) {
     avatarEl.replaceChildren();
     if (isBotSession && botMatch) {
-      avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
+      const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
+      avatarEl.appendChild(fallbackAvatar);
+      // 宠物形象（作者 2026-12-16）：头像面之一 =「对话头像」（本窗头这枚 Bot 头像）。
+      // 尺寸取槽位内径（桌面 38 / 手机 46），让单帧盒贴合圆框内缘。
+      const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
+      attachPetAvatar(fallbackAvatar, botMatch, {
+        size: petSize,
+        // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
+        // 未注入/未到首帧 ⇒ idle。
+        getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',
+      });
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.classList.add('bot-avatar-clickable', 'chat-avatar-clickable');
       avatarEl.setAttribute('role', 'button');
@@ -3603,29 +3653,6 @@ export function createTempSession(opts = {}) {
   return run;
 }
 
-function createDashedBubbleSvg() {
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const arcs = [
-    'M 6.2 7.2 A 7.5 7.5 0 0 1 17.8 7.2',
-    'M 19.3 10.6 A 7.5 7.5 0 0 1 14.2 19.1',
-    'M 10.4 19.3 L 4.5 20.5 L 5.7 15.2 A 7.5 7.5 0 0 1 4.7 10.6',
-  ];
-  for (const d of arcs) {
-    const p = document.createElementNS(svgNS, 'path');
-    p.setAttribute('d', d);
-    svg.appendChild(p);
-  }
-  return svg;
-}
-
 function createArchiveBoxSvg() {
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
@@ -3668,7 +3695,7 @@ function mountPanelFab({ panelId, fabKey, label, onClick = null, iconType = 'plu
   btn.title = label;
   btn.setAttribute('aria-label', label);
   const iconEl = iconType === 'bubble'
-    ? createDashedBubbleSvg()
+    ? createTempBubbleIcon()
     : (iconType === 'archive' ? createArchiveBoxSvg() : createPlusIcon());
   btn.appendChild(iconEl);
 

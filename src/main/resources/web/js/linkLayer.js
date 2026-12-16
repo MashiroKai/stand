@@ -362,7 +362,7 @@ function fetchUnfurl(url) {
  *   - Prevents browser from leaking user IP to third-party origins
  *   - Works seamlessly on relay / mobile clients via `appendDeviceRouteQuery`
  */
-function buildProxiedImageUrl(rawUrl) {
+export function buildProxiedImageUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';

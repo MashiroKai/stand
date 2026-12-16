@@ -410,4 +410,61 @@ class AccountCloudSyncHttpE2ESpec extends CatsEffectSuite:
     body.guarantee(IO.delay(stub.stop()))
   }
 
+  test("real HTTP: STT config rides the server-allowed panel family and its apiKey rides the secrets family") {
+    val stub = new SyncStubServer().start()
+    val rootA = mkTempDir("e2e-http-stt-a-")
+    val rootB = mkTempDir("e2e-http-stt-b-")
+    val secret = "sk-e2e-http-stt-secret-7788"
+    val endpoint = "http://100.64.0.9:8000/v1/audio/transcriptions"
+    os.write.over(
+      SttService.configPathFor(rootA),
+      Json
+        .obj(
+          "apiKey" -> secret.asJson,
+          "endpoint" -> endpoint.asJson,
+          "model" -> "moss-asr".asJson,
+          "enabled" -> true.asJson
+        )
+        .noSpaces,
+      createFolders = true
+    )
+    val svcA = new AccountCloudSyncService(
+      rootA,
+      () => Some(mkClient(stub.url, "tok-A")),
+      () => "dev-A",
+      () => "Laptop-A",
+      debounceMs = 10L
+    )
+    val svcB = new AccountCloudSyncService(
+      rootB,
+      () => Some(mkClient(stub.url, "tok-B")),
+      () => "dev-B",
+      () => "Desktop-B",
+      debounceMs = 10L
+    )
+    val body = for
+      stA <- svcA.syncNow()
+      _ = assert(stA.isRight, s"syncA failed: $stA")
+      keys = stub.storedKeys
+      _ = assert(
+        keys.contains("panel:speech.stt"),
+        s"panel family silently dropped on the wire (CloudSyncCodec whitelist?): $keys"
+      )
+      _ = assert(keys.exists(_.startsWith("account:config-")), s"secret channel entry missing: $keys")
+      stB <- svcB.syncNow()
+      _ = assert(stB.isRight, s"syncB failed: $stB")
+      cfgB = io.circe.parser
+        .parse(os.read(SttService.configPathFor(rootB)))
+        .toOption
+        .get
+      _ = assertEquals(cfgB.hcursor.downField("endpoint").as[String].toOption, Some(endpoint))
+      _ = assertEquals(cfgB.hcursor.downField("model").as[String].toOption, Some("moss-asr"))
+      refB = cfgB.hcursor.downField("apiKey").as[String].toOption.getOrElse("")
+      _ = assert(ConfigCredentialStore.isManagedReference(refB), s"B apiKey not a managed reference: $refB")
+      _ = assertEquals(ConfigCredentialStore.resolveManaged(rootB, refB, "test"), secret)
+      _ = assert(!os.read(SttService.configPathFor(rootB)).contains(secret))
+    yield ()
+    body.guarantee(IO.delay(stub.stop()))
+  }
+
 end AccountCloudSyncHttpE2ESpec

@@ -143,6 +143,13 @@ let currentQuoteHandler = null;
 /** @type {((item: any, index: number) => any)|null} */
 let galQuoteHandler = null;
 let galMediaEl = null;
+/** 画廊临时接管的预览媒体元素（同源复用）：{ el, parent, next, classes, controls,
+ *  hadAutoplay, autoplay, hadPoster, poster }。接管 = 原元素搬进浮层（缓冲/已下字节
+ *  随元素走，点开零重取）；收尾由 [[restoreAdoptedMedia]] 原位放回。 */
+/** @type {{el: HTMLMediaElement, parent: Node|null, next: Node|null, classes: string[],
+ *   controls: boolean, hadAutoplay: boolean, autoplay: boolean,
+ *   hadPoster: boolean, poster: string}|null} */
+let galAdopted = null;
 const GAL_HEAL_BACKOFF_MS = [300, 1000, 3000];
 const galPrefetched = new Set();
 /* ── 缩放/平移态（媒体查看器缩放批 2026-11-18）─────────────────────────
@@ -1138,6 +1145,71 @@ function updateGalChrome() {
   overlayEl.setAttribute('data-nf-lb-gal-total', String(n));
 }
 
+/** 接管预览媒体元素（同源复用，作者 2026-12-16 10:21 缺陷）：
+ *  卡片叠卡/平铺的 `<video>`/`<audio>` 已经把同源字节加载（甚至播完）在元素里——
+ *  直接把这枚原元素搬进画廊浮层，缓冲与已下字节随元素走 ⇒ 点开零重取、零重播
+ *  前的重新下载。`galMediaEl` 置为该元素；旧腿（新建元素 + loadGalleryAv）仅在无
+ *  句柄/句柄不可用时出场。返回 false = 不可接管。 */
+function adoptPreviewMedia(item) {
+  const tag = item && item.kind === 'video' ? 'VIDEO' : item && item.kind === 'audio' ? 'AUDIO' : '';
+  const el = item && item.previewEl;
+  if (!tag || !(el instanceof HTMLMediaElement) || el.tagName !== tag) return false;
+  if (!el.isConnected || !(el.currentSrc || el.src)) return false;
+  if (el.dataset && el.dataset.nfMediaFailed === '1') return false;
+  const video = tag === 'VIDEO' ? /** @type {HTMLVideoElement} */ (el) : null;
+  galAdopted = {
+    el,
+    parent: el.parentNode,
+    next: el.nextSibling,
+    classes: [...el.classList],
+    controls: el.controls,
+    hadAutoplay: el.hasAttribute('autoplay'),
+    autoplay: el.autoplay,
+    hadPoster: !!video && video.hasAttribute('poster'),
+    poster: video ? video.poster : '',
+  };
+  // 画廊态外观：卸下卡片类（`.pop-video` 的 width/height:100% 会撑破适配盒），
+  // 只留 `.nf-lightbox-av` 的 contain 适配盒；controls/autoplay 按画廊语义开。
+  el.className = 'nf-lightbox-av';
+  el.controls = true;
+  if (video) {
+    if (!video.hasAttribute('playsinline')) video.setAttribute('playsinline', '');
+    video.autoplay = true;
+  }
+  overlayEl.appendChild(el);
+  galMediaEl = el;
+  return true;
+}
+
+/** 接管元素原位放回（关闭/换图/换组共用）：恢复原类名/属性，放回原父节点槽位。
+ *  **绝不** removeAttribute('src') / remove()——那会把卡片预览本身也一起废掉。 */
+function restoreAdoptedMedia() {
+  const a = galAdopted;
+  if (!a) return;
+  galAdopted = null;
+  const el = a.el;
+  try { el.pause(); } catch (e) { /* noop */ }
+  el.classList.remove('nf-lightbox-av', 'nf-gal-in-left', 'nf-gal-in-right', 'nf-gal-edge-left', 'nf-gal-edge-right');
+  el.style.transform = '';
+  el.style.opacity = '';
+  el.style.transition = '';
+  // 还回原类名，同时保留接管期间由通用失败/状态处理新加的类（如 nf-img-failed）。
+  const extra = [...el.classList].filter((c) => !a.classes.includes(c));
+  el.classList.remove(...el.classList);
+  for (const c of a.classes) el.classList.add(c);
+  for (const c of extra) el.classList.add(c);
+  el.controls = a.controls;
+  if (a.hadAutoplay) el.autoplay = a.autoplay; else el.removeAttribute('autoplay');
+  const video = el.tagName === 'VIDEO' ? /** @type {HTMLVideoElement} */ (el) : null;
+  if (video) { if (a.hadPoster) video.poster = a.poster; else video.removeAttribute('poster'); }
+  if (galMediaEl === el) galMediaEl = null;
+  const parent = a.parent;
+  if (parent && parent.isConnected) {
+    if (a.next && a.next.parentNode === parent) parent.insertBefore(el, a.next);
+    else parent.appendChild(el);
+  }
+}
+
 /** 画廊态清零：页码/钮隐藏、组内 objectURL 回收、跟手内联样式复位。openLightbox
  *  （单图面进入）与 closeLightbox 都走这里；非画廊时除属性清零外零动作。 */
 function clearGalleryState() {
@@ -1163,6 +1235,7 @@ function clearGalleryState() {
   galWheelAccX = 0;
   galWheelSuppressedUntil = 0;
   galZoom = ZOOM_MIN; galPanX = 0; galPanY = 0; galMouseDrag = null;
+  restoreAdoptedMedia();          // 接管的预览元素先原位放回（不废其 src/缓冲）
   if (galMediaEl) {
     galMediaEl.pause();
     galMediaEl.removeAttribute('src');
@@ -1316,12 +1389,33 @@ function galGo(i) {
     statusEl.style.display = 'none';
   }
   galPaint();
+  // 上一张收尾：接管的预览元素先原位放回（不摘 src/不 remove）；非接管元素照旧销毁。
+  restoreAdoptedMedia();
   if (galMediaEl) { galMediaEl.pause(); galMediaEl.removeAttribute('src'); galMediaEl.remove(); galMediaEl = null; }
   imgEl.style.display = item.kind === 'image' ? '' : 'none';
   const seq = ++galSlideSeq;
   if (item.kind === 'video' || item.kind === 'audio') {
     ++openSeq;
     imgEl.removeAttribute('src'); releaseObjectUrl();
+    // 同源复用（作者 2026-12-16 10:21）：卡片预览元素已加载/播完同源媒体 ⇒ 直接接管
+    // 原元素（缓冲与已下字节随元素走，零重取）；卡片元素自带 hydrateMedia 自愈链。
+    if (adoptPreviewMedia(item)) {
+      const media = galMediaEl;
+      if (media.readyState >= 2) {
+        statusEl.style.display = 'none';
+      } else {
+        statusEl.className = 'nf-lightbox-status loading';
+        statusEl.textContent = t('lightbox.loading');
+        statusEl.style.display = '';
+        const hideLoading = () => {
+          if (galMediaEl === media && statusEl.classList.contains('loading')) statusEl.style.display = 'none';
+        };
+        media.addEventListener('loadeddata', hideLoading, { once: true });
+      }
+      if (item.kind === 'video' && !media.ended) media.play().catch(() => {});
+      galPrefetch(galIndex);
+      return;
+    }
     if (item.previewReady) {
       statusEl.style.display = 'none';
     } else {

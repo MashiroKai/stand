@@ -234,14 +234,12 @@ try {
   ok('G2a review 面四钮在场（逐块接受/拒绝 + 全部接受/全部拒绝）',
     area.acceptAll && area.rejectAll && area.chunkAccept === 2 && area.chunkReject === 2 && area.mode === 'review',
     JSON.stringify({ a: area.acceptAll, r: area.rejectAll, ca: area.chunkAccept, cr: area.chunkReject, mode: area.mode }));
-  // 桌面档 = canvas 控件档（--cv-size-circle 40 / 圆钮族 48），触控 48 档由
-  // 手机矩阵（body.mobile-layer）覆盖；统一批 2026-12-11 后带内成员 = 48 圆钮档。
-  // G2b 三令重钉（2026-12-11 作者打回 2）：全量钮已并入**胶囊组合件**，尺寸走胶囊
-  // 成员档（panel-spec §3.2：子钮 .stand-fab-pill-btn 透明成员档，桌面 32 / 手机 36）
-  // —— 不再按独立圆钮 48 判；逐块钮仍是独立圆钮行（40 档守恒），且两颗全量钮**同尺寸**
-  // （组合件内不得一粗一细）。
-  ok('G2b 动作区尺寸：逐块 40 档 + 全量钮 = 胶囊成员档（≥32 且两枚同尺寸）',
-    minOf(area.hChunk) >= 40 && minOf(area.hAllAccept) >= 32 && minOf(area.hAllReject) >= 32
+  // 全量钮并入**胶囊组合件**（panel-spec §3.2：成员档桌面 32 / 手机 36）；
+  // 逐块钮自 2026-12-16 16:30 作者反馈起改走共享紧凑档（--nf-dv-chunkbtn-size，
+  // 本装置无 body.mobile-layer ⇒ 桌面档 28）；两颗全量钮**同尺寸**（组合件内不得一粗一细）。
+  ok('G2b 动作区尺寸：逐块紧凑档 28 + 全量钮 = 胶囊成员档（≥32 且两枚同尺寸）',
+    minOf(area.hChunk) >= 27.5 && minOf(area.hChunk) <= 28.5
+      && minOf(area.hAllAccept) >= 32 && minOf(area.hAllReject) >= 32
       && minOf(area.hAllAccept) === minOf(area.hAllReject),
     `chunk ${minOf(area.hChunk)} / acceptAll ${minOf(area.hAllAccept)} / rejectAll ${minOf(area.hAllReject)}`);
 
@@ -627,9 +625,10 @@ try {
     JSON.stringify({ bar: chrome.barPosition, btn: chrome.bandBtnPosition }));
 
   // G8e 重锚：带内成员 = canvas 圆钮族（999 圆角 + 48 触控档 + 同族 hover 节拍），
-  // 逐块钮仍守恒 48 尺寸与自己的 chip 圆角（同一「档」判据不再要求与圆钮同圆角）。
-  ok('G8e 带内成员 = 胶囊成员档（32–48 / 999 圆角 / 同族 hover），逐块钮仍 40 圆钮档',
-    chrome.chunkH !== '' && Number.parseInt(chrome.allH, 10) >= 32 && Number.parseInt(chrome.allH, 10) <= 48
+  // 逐块钮走共享紧凑档 28（--nf-dv-chunkbtn-size，仍圆钮 + 同族 hover 节拍）。
+  ok('G8e 带内成员 = 胶囊成员档（32–48 / 999 圆角 / 同族 hover），逐块钮走紧凑档 28',
+    chrome.chunkH !== '' && Number.parseInt(chrome.chunkH, 10) >= 27 && Number.parseInt(chrome.chunkH, 10) <= 29
+      && Number.parseInt(chrome.allH, 10) >= 32 && Number.parseInt(chrome.allH, 10) <= 48
       && chrome.allRadius === '999px'
       && chrome.chunkHoverScale !== '' && chrome.chunkHoverScale === chrome.allHoverScale,
     JSON.stringify({ chunkH: chrome.chunkH, allH: chrome.allH, allR: chrome.allRadius, scale: chrome.chunkHoverScale }));

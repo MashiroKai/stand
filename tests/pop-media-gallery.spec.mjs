@@ -395,10 +395,26 @@ try {
     }, { timeout: 10000 });
     assert.ok((srv.byteRequests.get('/tmp/p2.png') || 0) > p2Before, 'contentCid change must invalidate stale cache and fetch updated file');
 
-    // Switch to index 4 (clip.webm) with transient 403 armed -> must self-heal and become ready!
+    // Switch to index 4 (clip.webm) with transient 403 armed:
+    // 预览脸已 hydrated ⇒ 同源复用接管该元素，点开零追加请求（不消费 failOnce）；
+    // 这正是作者 2026-12-16 10:21「预览已加载/已播，点开又重下」缺陷的回归面。
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(() => document.querySelector('.nf-lightbox video.nf-lightbox-av')?.readyState >= 2, { timeout: 10000 });
-    assert.equal(srv.failOncePaths.get('/tmp/clip.webm'), 0, 'transient 403 on video must self-heal via reMint');
+    assert.equal(srv.failOncePaths.get('/tmp/clip.webm'), 1,
+      'hydrated preview video must be reused as-is (zero new request on open)');
+
+    // 预览元素终态失败（无可用句柄）时，画廊旧腿仍须取数并经 reMint 自愈（原 T3 语义）：
+    // 无 previewEl 的裸视频项直开画廊（不经过 Pop 预览元素复用面）；用新路径避开旧 URL 缓存。
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.nf-lightbox.on'));
+    srv.files.set('/tmp/clip2.webm', srv.files.get('/tmp/clip.webm'));
+    srv.failOncePaths.set('/tmp/clip2.webm', 1);
+    await page.evaluate(async () => {
+      const { openImageGallery } = await import('/js/lightbox.js');
+      openImageGallery([{ kind: 'video', name: 'clip2.webm', path: '/tmp/clip2.webm' }], 0);
+    });
+    await page.waitForFunction(() => document.querySelector('.nf-lightbox video.nf-lightbox-av')?.readyState >= 2, { timeout: 10000 });
+    assert.equal(srv.failOncePaths.get('/tmp/clip2.webm'), 0, 'transient 403 on video must self-heal via reMint');
 
     console.log('PASS T3: 相邻项预取 + 票据自愈 + 内容版本校验 (contentCid)');
     await ctx.close();

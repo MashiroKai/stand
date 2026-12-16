@@ -145,11 +145,17 @@ function normalizeGalleryItem(it, el) {
   if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
     const s = el.currentSrc || el.src || '';
     if (s) out.previewSrc = s;
-  } else if (el instanceof HTMLVideoElement) {
+  } else if (el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) {
     const s = el.currentSrc || el.src || '';
     if (s) out.previewSrc = s;
-    if (el.readyState >= 2) out.previewReady = true;
-    if (el.poster) out.poster = el.poster;
+    // 同源复用句柄（作者 2026-12-16 10:21）：画廊点开视频/音频时可以直接**接管**这枚
+    // 已水合的预览元素（已加载/已播放的缓冲随元素走，零重取字节，见 lightbox 的
+    // adoptPreviewMedia）；失败态元素不交出——留给画廊旧腿重铸自愈。
+    if (s && el.dataset.nfMediaFailed !== '1') out.previewEl = el;
+    if (el instanceof HTMLVideoElement) {
+      if (el.readyState >= 2) out.previewReady = true;
+      if (el.poster) out.poster = el.poster;
+    }
   }
   return out;
 }
@@ -158,7 +164,7 @@ function pickHydratedFaceEl(els, fallbackEl) {
   if (!Array.isArray(els) || !els.length) return fallbackEl;
   for (const el of els) {
     if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0 && (el.currentSrc || el.src)) return el;
-    if (el instanceof HTMLVideoElement && (el.currentSrc || el.src)) return el;
+    if ((el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) && (el.currentSrc || el.src)) return el;
   }
   return els[0] || fallbackEl;
 }

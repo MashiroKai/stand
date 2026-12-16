@@ -371,4 +371,56 @@ class RestartRecoveryNoticeSpec extends CatsEffectSuite:
     assert(!unknownBody.contains("上一实例被中断的后台任务"), unknownBody)
   }
 
+  test("notifyOnStartup never reports PostBoot for boot≈now; uses OOM log evidence as JVM crash relaunch") {
+    val nowMs = 1_800_000_120_000L
+    val prevActiveMs = nowMs - 60_000L
+    val bootApproxNow = nowMs - 5_000L // PowerShell TickCount64=$null 退化值形态
+
+    def runCase(withOomLog: Boolean): String =
+      val tmp = os.temp.dir(prefix = "restart-recovery-bootnow")
+      try
+        val dataRoot = tmp / "data"
+        os.makeDir.all(dataRoot / "logs")
+        if withOomLog then
+          os.write.over(
+            dataRoot / "logs" / "daemon.out.old",
+            "Terminating due to java.lang.OutOfMemoryError: Java heap space\n"
+          )
+        val sessionStore = SessionStore(tmp / "sessions", tmp / "tasks")
+        val taskStore = new SubAgentTaskStore(tmp / "subagent-tasks")
+        val rootId = "root-bootnow"
+        val program = for
+          _ <- RestartNotice.writeInstanceActivity(
+            dataRoot,
+            RestartNotice.InstanceActivity(1001L, "old-boot", prevActiveMs - 5000L, prevActiveMs)
+          )
+          _ <- taskStore.recordTask(mkTask("delegate-bootnow-1", rootId, "pending-recovery", Some(rootId)))
+          delivered <- Ref.of[IO, List[(String, String)]](Nil)
+          _ <- RestartRecoveryNotice.notifyOnStartup(
+            dataRoot = dataRoot,
+            store = taskStore,
+            sessionStore = sessionStore,
+            defaultRootSessionId = rootId,
+            bootId = "new-boot",
+            currentStartedAtMs = nowMs,
+            actualNewPid = 2002L,
+            osBootTimeMsIo = IO.pure(Some(bootApproxNow)),
+            registryLookup = _ => None
+          )((sid, msg) => delivered.update(_ :+ (sid, msg)))
+          msgs <- delivered.get
+        yield msgs.headOption.map(_._2).getOrElse("")
+        program.unsafeRunSync()
+      finally os.remove.all(tmp)
+
+    val crashBody = runCase(withOomLog = true)
+    assert(crashBody.contains("JVM 崩溃后拉起"), crashBody)
+    assert(!crashBody.contains("开机自启"), crashBody)
+    assert(!crashBody.contains("蓝屏"), crashBody)
+
+    val noEvidenceBody = runCase(withOomLog = false)
+    assert(noEvidenceBody.contains("未知（非优雅中断）"), noEvidenceBody)
+    assert(!noEvidenceBody.contains("开机自启"), noEvidenceBody)
+    assert(!noEvidenceBody.contains("蓝屏"), noEvidenceBody)
+  }
+
 end RestartRecoveryNoticeSpec

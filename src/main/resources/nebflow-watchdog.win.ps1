@@ -6,6 +6,14 @@
 #       ⇒ Stage1 拉起（经品牌 launcher `stand start` —— launcher winsort 选最新包，
 #          登记去版本化；限速每小时 S1PerHour 次）
 #     → 失聪 / 判据不可用 / 外人占口 / 楔死进程 ⇒ 一律「不动作 + WARN」（宁漏勿杀）
+#     → 关机滞留（SHUTDOWN_STUCK，事故修复 P1 批 2026-12-16）：本实例进程活着、
+#       端口已关、日志尾部是关机声明（gateway shutting down / engine shutting down）
+#       ⇒ 不再被 DEAF 永久掩盖：先告警并记时，持续 ≥ ShutdownStuckSecs（缺省 600s）
+#       后按 ShutdownStuckAction 处理（缺省 terminate：复核身份=java+cmdline 含本数据根
+#       后终止该僵尸进程，下一轮 DEAD 拉起；设为 warn 则只重复告警不终止）。
+#       理由：关机声明 + 端口已关 = 实例已宣告停止服务且不再可用，留下的只是
+#       占着实例锁的僵尸；「宁漏勿杀」守的是活跃实例不被误杀，而身份复核 + 关口 +
+#       关机声明 + 有界宽限四道闸之下误杀窗口为零。warn 档留给人工托管的部署。
 #   → 拉起失败 ⇒ 冷却 CooldownSec（默认 6h，镜像 v3 Stage2 外部修复冷却——
 #     拉不起说明需要外部修理，循环硬闯只会烧资源）
 #
@@ -33,6 +41,8 @@
 #   -PauseTtlSec 7200           暂停旗标 TTL（v3 PAUSE_TTL_SECS=2h）
 #   -DeafLogFreshSecs 600       日志新鲜窗（v3 DEAF_LOG_FRESH_SECS）
 #   -LockStaleSec 2700          锁陈旧阈值（v3 LOCK_STALE=45min）
+#   -ShutdownStuckSecs 600      关机滞留宽限秒数（持续观察满该值才升级动作；0=立即）
+#   -ShutdownStuckAction terminate  到期动作：terminate（自动终止本实例僵尸）| warn（只告警）
 #
 # 退出码：0 = 巡检完成（含「健康」「暂停」「失聪/外人/判据不可用不动作」）；
 #         2 = 已执行拉起（成功）；3 = 拉起失败（已落冷却）；4 = 参数/环境不可用。
@@ -46,7 +56,9 @@ param(
     [int]$CooldownSec = 21600,
     [int]$PauseTtlSec = 7200,
     [int]$DeafLogFreshSecs = 600,
-    [int]$LockStaleSec = 2700
+    [int]$LockStaleSec = 2700,
+    [int]$ShutdownStuckSecs = 600,
+    [string]$ShutdownStuckAction = "terminate"
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -60,6 +72,7 @@ $FailsFile = Join-Path $GuardDir "wd-fails"
 $S1Log = Join-Path $GuardDir "wd-stage1-history"
 $CooldownFile = Join-Path $GuardDir "wd-cooldown-ts"
 $NoticeFile = Join-Path $GuardDir "watchdog-restart-notice.json"
+$StuckStateFile = Join-Path $GuardDir "wd-shutdown-stuck.json"
 $HealthUrl = "http://127.0.0.1:$Port/api/health"
 
 function Write-Wd([string]$line) {
@@ -73,6 +86,33 @@ function File-AgeSec([string]$path) {
         $item = Get-Item -LiteralPath $path -ErrorAction Stop
         return [int]((Get-Date) - $item.LastWriteTime).TotalSeconds
     } catch { return $null }
+}
+
+function Remove-StuckState {
+    if (Test-Path -LiteralPath $StuckStateFile) {
+        Remove-Item -LiteralPath $StuckStateFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-ShutdownMarkerActive([string]$logPath) {
+    # 日志尾部最后一条「实例状态」是关机声明 ⇒ 该实例已宣告停止服务。
+    # 判据：尾部 200 行里，关机声明行（gateway shutting down / engine shutting down）
+    # 出现在最后一条启动/在役行（gateway listening / instance lock claimed / Type 'quit'
+    # / stand <version> 横幅）之后。只看尾部 —— 历史轮次的关机行会被后续启动行盖过。
+    if ([string]::IsNullOrEmpty($logPath)) { return $false }
+    if (-not (Test-Path -LiteralPath $logPath)) { return $false }
+    try {
+        $tail = Get-Content -LiteralPath $logPath -Tail 200 -Encoding UTF8 -ErrorAction Stop
+    } catch { return $false }
+    $lastBoot = -1
+    $lastShutdown = -1
+    for ($i = 0; $i -lt $tail.Count; $i++) {
+        $line = [string]$tail[$i]
+        if ($line -match "gateway listening on|instance lock claimed|Type 'quit'|stand \d{4}\.\d+\.\d+") { $lastBoot = $i }
+        if ($line -match "gateway - shutting down|engine shutting down|shutting down\.\.\.") { $lastShutdown = $i }
+    }
+    if ($lastShutdown -lt 0) { return $false }
+    return ($lastShutdown -gt $lastBoot)
 }
 
 # ---- 防重叠锁（与 v3 同形：目录锁，陈旧接管） ----
@@ -113,6 +153,7 @@ if (($code -ge 200 -and $code -le 399) -or $code -eq 401 -or $code -eq 403) {
     if (Test-Path -LiteralPath $FailsFile) { $fails = [int](Get-Content $FailsFile -TotalCount 1) }
     if ($fails -gt 0) { Write-Wd "健康恢复 HTTP=$code（此前连续失败 $fails 次已复位）" }
     Set-Content -Path $FailsFile -Value "0" -Encoding ASCII
+    Remove-StuckState
     Remove-Item -LiteralPath $LockDir -Recurse -Force
     exit 0
 }
@@ -160,27 +201,39 @@ function Cmd-IsOurs([string]$cmd) {
 # 引擎进程面（无监听时用）：本数据根进程表里有没有活着的引擎
 # （java/nebflow.Main --home <Home>）。探查方式 = Win32_Process 命令行含根路径 + java。
 $engineAlive = $false
+$enginePids = @()
 try {
     $procs = Get-CimInstance Win32_Process -Filter "Name like 'java%'" -ErrorAction Stop
     foreach ($pr in $procs) {
-        if ($null -ne $pr.CommandLine -and (Cmd-IsOurs $pr.CommandLine)) { $engineAlive = $true; break }
+        if ($null -ne $pr.CommandLine -and (Cmd-IsOurs $pr.CommandLine)) {
+            $engineAlive = $true
+            $enginePids += [int]$pr.ProcessId
+        }
     }
 } catch { $engineAlive = $false }
 
 # 日志新鲜度：多候选取最近 mtime（v3 ③ 同款；候选 = stand.log / nebflow.log）
 $logBestAge = $null
+$logBestPath = $null
 foreach ($cand in @((Join-Path $LogDir "stand.log"), (Join-Path $LogDir "nebflow.log"))) {
     $age = File-AgeSec $cand
-    if ($null -ne $age -and ($null -eq $logBestAge -or $age -lt $logBestAge)) { $logBestAge = $age }
+    if ($null -ne $age -and ($null -eq $logBestAge -or $age -lt $logBestAge)) {
+        $logBestAge = $age
+        $logBestPath = $cand
+    }
 }
+$shutdownActive = $false
+if ($null -ne $logBestPath) { $shutdownActive = Test-ShutdownMarkerActive $logBestPath }
 
 $state = "UNKNOWN"; $detail = ""
 if ($null -eq $listenerPid) {
     if (-not $engineAlive) {
         $state = "DEAD"; $detail = "无监听者且无本实例引擎进程（含开机后引擎没起来的形态）"
     } else {
-        # 本实例进程活着但端口失守——楔死形态；第一期不杀不拉（宁漏勿杀，见头注）
-        if ($null -eq $logBestAge) {
+        # 本实例进程活着但端口失守——先分辨「已宣告关机却滞留」与普通失聪/楔死
+        if ($shutdownActive) {
+            $state = "SHUTDOWN_STUCK"; $detail = "进程活（本实例 pids=$($enginePids -join ',')）、端口失守、日志尾部为关机声明（shutting down / engine shutting down）——关机滞留"
+        } elseif ($null -eq $logBestAge) {
             $state = "NOJUDGE"; $detail = "进程活、端口失守、日志候选全不可读（禁判 DEAD）"
         } elseif ($logBestAge -le $DeafLogFreshSecs) {
             $state = "DEAF"; $detail = "进程活（本实例）、端口失守、日志新（可能在启动中/短暂抖动）"
@@ -212,6 +265,52 @@ if ($null -eq $listenerPid) {
 
 Write-Wd "鉴别判据：日志候选=stand.log/nebflow.log 取最新，新鲜窗=${DeafLogFreshSecs}s ⇒ 本轮结论=$state（$detail）"
 
+if ($state -eq "SHUTDOWN_STUCK") {
+    $nowEpoch = [int][double]::Parse((Get-Date -UFormat %s))
+    $action = "terminate"
+    if (-not [string]::IsNullOrEmpty($ShutdownStuckAction)) { $action = $ShutdownStuckAction.ToLowerInvariant() }
+    $pidKey = (@($enginePids) | Sort-Object) -join ","
+    $firstSeen = $nowEpoch
+    if (Test-Path -LiteralPath $StuckStateFile) {
+        try {
+            $prev = Get-Content -LiteralPath $StuckStateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($prev.pidKey -eq $pidKey -and $null -ne $prev.firstSeen) { $firstSeen = [int]$prev.firstSeen }
+        } catch {}
+    }
+    $elapsed = $nowEpoch - $firstSeen
+    try {
+        $stateObj = [ordered]@{
+            pidKey = $pidKey; firstSeen = $firstSeen; lastSeen = $nowEpoch; action = $action; port = $Port; home = $EngineHome
+        }
+        $utf8NoBomStuck = [System.Text.UTF8Encoding]::new($false)
+        [System.IO.File]::WriteAllText($StuckStateFile, ($stateObj | ConvertTo-Json -Compress), $utf8NoBomStuck)
+    } catch {}
+    Write-Wd "WARN 判「关机滞留」（$detail；pids=$pidKey 已滞留 ${elapsed}s / 阈值 ${ShutdownStuckSecs}s，动作=$action）"
+    if ($elapsed -lt $ShutdownStuckSecs) {
+        Write-Wd "关机滞留未到阈值（${elapsed}s < ${ShutdownStuckSecs}s）——本轮只告警不动作；到期后按 $action 处理"
+        Cleanup-Lock; exit 0
+    }
+    if ($action -eq "terminate") {
+        $killed = @()
+        $failed = @()
+        foreach ($p in @($enginePids)) {
+            $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$p" -ErrorAction SilentlyContinue
+            if ($null -eq $proc -or $null -eq $proc.CommandLine) { continue }
+            if (-not ($proc.Name -like "java*" -and (Cmd-IsOurs $proc.CommandLine))) { continue }
+            try { Stop-Process -Id $p -Force -ErrorAction Stop; $killed += $p } catch { $failed += $p }
+        }
+        if ($killed.Count -gt 0) {
+            Write-Wd "ESCALATE 关机滞留超时（${elapsed}s >= ${ShutdownStuckSecs}s）⇒ 已终止本实例僵尸进程 pid=$($killed -join ',')（身份复核：java + cmdline 含本数据根；下一轮若仍无实例 ⇒ DEAD 拉起）"
+        } else {
+            Write-Wd "ESCALATE 关机滞留超时（${elapsed}s >= ${ShutdownStuckSecs}s）⇒ 终止未能执行（身份复核未通过或失败 failed=$($failed -join ',')）——等人工处理"
+        }
+        Remove-StuckState
+        Cleanup-Lock; exit 0
+    }
+    Write-Wd "ALERT 判「关机滞留」超过 ${ShutdownStuckSecs}s（action=$action，不自动终止）——需人工处理：结束僵尸进程 $pidKey 后由下一轮拉起"
+    Cleanup-Lock; exit 0
+}
+
 if ($state -ne "DEAD") {
     if ($state -eq "DEAF") { Write-Wd "WARN 判「失聪」⇒ 跳过拉起（绝不杀；fail 计数保留 #$fails、限速照旧）" }
     elseif ($state -eq "WEDGED") { Write-Wd "WARN 判「楔死」⇒ 第一期不杀不拉，等人工/apply（fail 计数保留 #$fails）" }
@@ -220,6 +319,7 @@ if ($state -ne "DEAD") {
 }
 
 Write-Wd "鉴别结果=DEAD（真死：$detail）⇒ 进入 Stage1（拉起）"
+Remove-StuckState
 
 # ---- Stage1：限速 + 冷却闸 + 经 launcher 拉起 ----
 $now = [int][double]::Parse((Get-Date -UFormat %s))

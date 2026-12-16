@@ -421,7 +421,8 @@ pub fn spawn_appcds_warmup(install_dir: &Path, version: &str, jar_path: &Path, j
 
 enum SpawnOutcome {
     Ready(u32, crate::http::HealthResponse),
-    ExitedEarly,
+    /// The daemon child exited before becoming ready — carries its exit code.
+    ExitedEarly(Option<i32>),
     TimedOutOrError(i32),
 }
 
@@ -435,6 +436,7 @@ fn spawn_and_wait_daemon(
     daemon_out: &Path,
     token: Option<&str>,
     appcds: Option<&Path>,
+    heap_args: &[String],
 ) -> SpawnOutcome {
     let out_file = match OpenOptions::new()
         .create(true)
@@ -467,6 +469,13 @@ fn spawn_and_wait_daemon(
 
     if let Some(jsa) = appcds {
         cmd.arg(format!("-XX:SharedArchiveFile={}", jsa.display()));
+    }
+
+    // JVM heap/OOM args — same single source of truth as the launcher face
+    // (`stand.cmd` → jar CLI `stand start` → JvmHeapPlan). Before 2026-12-16
+    // this path passed none (incident: heap unbounded, no OOM options).
+    for a in heap_args {
+        cmd.arg(a);
     }
 
     cmd.arg("-cp")
@@ -521,8 +530,8 @@ fn spawn_and_wait_daemon(
     let timeout = ready_timeout();
     let deadline = Instant::now() + timeout;
     loop {
-        if let Ok(Some(_status)) = child.try_wait() {
-            return SpawnOutcome::ExitedEarly;
+        if let Ok(Some(status)) = child.try_wait() {
+            return SpawnOutcome::ExitedEarly(status.code());
         }
 
         if let Some(h) = check_health(port, token, Duration::from_millis(120)) {
@@ -547,24 +556,99 @@ fn spawn_and_wait_daemon(
     }
 }
 
+/// Readable refusal when the pid ledger points at a live process but the
+/// gateway is not answering HTTP (the 2026-12-16 incident: `stand start` said
+/// "already running" from `.pid` while `stand token` reported not running).
+/// Same conclusion as the HTTP-facing commands: not serving = not healthy.
+fn pid_alive_but_unhealthy_message(pid: u32, port: u16, data_root: &Path) -> String {
+    format!(
+        "ERROR: pid file ({}) records live pid {pid}, but the gateway on port {port} is not answering HTTP \
+(unresponsive or still shutting down) — refusing to report \"already running\" and refusing to start a second instance. \
+Inspect with 'stand status'; stop the stale process with 'stand stop --force' (or from an elevated terminal if \
+access is denied), then run 'stand start'.",
+        data_root.join(".pid").display()
+    )
+}
+
+/// "daemon child died before ready" report — always carries the exit code and
+/// the root-cause soft lines; an empty/unreadable daemon.out is stated
+/// explicitly instead of printing an empty tail.
+fn report_early_exit(exit_code: Option<i32>, daemon_out: &Path, json_out: bool) {
+    let code_str = exit_code
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let tail = tail_daemon_out(daemon_out, 20);
+    if json_out {
+        println!(
+            "{}",
+            json!({
+                "started": false,
+                "reason": "daemon_child_exited_before_ready",
+                "exitCode": exit_code,
+                "daemonOut": daemon_out.display().to_string(),
+                "tail": tail,
+            })
+        );
+        return;
+    }
+    eprintln!(
+        "daemon child exited before becoming ready (exit code {code_str}) — last lines of daemon.out:"
+    );
+    if tail.is_empty() {
+        eprintln!(
+            "  (daemon.out is empty or unreadable — the child died before writing anything; check {})",
+            daemon_out.display()
+        );
+    } else {
+        for line in &tail {
+            eprintln!("{line}");
+        }
+    }
+    eprintln!("(full log: {})", daemon_out.display());
+}
+
 pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) -> i32 {
     cleanup_old_self_binary();
 
+    let token = read_auth_token(data_root);
+
+    // 1) pid ledger: "already running" must mean SERVING (HTTP health), not
+    //    merely "the pid is in the process table". A shutdown zombie kept the
+    //    pid alive with the port closed; the old fast path claimed "already
+    //    running (pid …)" while `stand token` (HTTP face) said not running.
     if let Some(pid) = read_pid(data_root) {
         if is_pid_running(pid) {
+            if check_health(port, token.as_deref(), Duration::from_millis(400)).is_some() {
+                if json_out {
+                    println!(
+                        "{}",
+                        json!({"started": true, "alreadyRunning": true, "pid": pid, "port": port})
+                    );
+                } else {
+                    println!("Stand is already running (pid {pid}) — http://localhost:{port}");
+                }
+                return 0;
+            }
+            let msg = pid_alive_but_unhealthy_message(pid, port, data_root);
             if json_out {
                 println!(
                     "{}",
-                    json!({"started": true, "alreadyRunning": true, "pid": pid, "port": port})
+                    json!({
+                        "started": false,
+                        "alreadyRunning": false,
+                        "pid": pid,
+                        "port": port,
+                        "reason": "pid_alive_but_unhealthy",
+                        "message": msg,
+                    })
                 );
             } else {
-                println!("Stand is already running (pid {pid}) — http://localhost:{port}");
+                eprintln!("{msg}");
             }
-            return 0;
+            return 1;
         }
     }
 
-    let token = read_auth_token(data_root);
     if tcp_connect_accepted(port, Duration::from_millis(15)) {
         if check_health(port, token.as_deref(), Duration::from_millis(150)).is_some() {
             if json_out {
@@ -577,7 +661,14 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
             }
             return 0;
         }
-        eprintln!("Port {port} is already occupied by another process");
+        if json_out {
+            println!(
+                "{}",
+                json!({"started": false, "reason": "port_occupied_by_another_process", "port": port})
+            );
+        } else {
+            eprintln!("Port {port} is already occupied by another process");
+        }
         return 1;
     }
 
@@ -609,6 +700,10 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
         spawn_appcds_warmup(&install_dir, &version, &jar_path, &java_exe);
     }
 
+    // Heap/OOM args: parity with the launcher face (JvmHeapPlan). Computed
+    // once; reused verbatim for the AppCDS-retry attempt.
+    let heap_args = crate::jvmargs::spawn_args(data_root);
+
     let mut outcome = spawn_and_wait_daemon(
         data_root,
         port,
@@ -618,9 +713,10 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
         &daemon_out,
         token.as_deref(),
         appcds.as_deref(),
+        &heap_args,
     );
 
-    if matches!(outcome, SpawnOutcome::ExitedEarly) {
+    if matches!(outcome, SpawnOutcome::ExitedEarly(_)) {
         if let Some(bad_jsa) = appcds.take() {
             eprintln!(
                 "warning: AppCDS archive {} failed to load; invalidating and retrying without AppCDS",
@@ -636,6 +732,7 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
                 &daemon_out,
                 token.as_deref(),
                 None,
+                &heap_args,
             );
         }
     }
@@ -660,13 +757,8 @@ pub fn cmd_start(data_root: &Path, port: u16, no_browser: bool, json_out: bool) 
             }
             0
         }
-        SpawnOutcome::ExitedEarly => {
-            let tail = tail_daemon_out(&daemon_out, 20);
-            eprintln!("daemon child exited before becoming ready — last lines of daemon.out:");
-            for line in &tail {
-                eprintln!("{line}");
-            }
-            eprintln!("(full log: {})", daemon_out.display());
+        SpawnOutcome::ExitedEarly(exit_code) => {
+            report_early_exit(exit_code, &daemon_out, json_out);
             1
         }
         SpawnOutcome::TimedOutOrError(code) => code,
@@ -784,5 +876,16 @@ mod tests {
 
         let done = json!({"kind": "restart", "phase": "done", "port": 6138});
         assert!(format_apply_failure_notice(&root, &done).is_none());
+    }
+
+    #[test]
+    fn pid_alive_but_unhealthy_message_states_not_running_and_recovery() {
+        let root = std::env::temp_dir().join("stand-daemon-test-pid");
+        let msg = pid_alive_but_unhealthy_message(41012, 6138, &root);
+        assert!(msg.contains("pid 41012"));
+        assert!(msg.contains("not answering HTTP"));
+        assert!(!msg.contains("is already running"));
+        assert!(msg.contains("stand stop --force"));
+        assert!(msg.contains(".pid"));
     }
 }

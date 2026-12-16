@@ -56,6 +56,12 @@ object GuardPlan:
   /** 防重叠锁陈旧阈值 45min（v3 LOCK_STALE）。 */
   val LockStaleSec = 2700
 
+  /** 关机滞留宽限秒数（事故修复 P1 批 2026-12-16）：持续观察到「进程活 + 端口失守 + 日志尾部关机声明」满该值才升级动作。 */
+  val ShutdownStuckSecs = 600
+
+  /** 关机滞留到期动作：terminate（复核身份后终止本实例僵尸）| warn（只重复告警）。 */
+  val ShutdownStuckAction = "terminate"
+
   // ── 纯渲染（spec 直测）────────────────────────────────────────────────
 
   /**
@@ -73,7 +79,9 @@ object GuardPlan:
     s1PerHour: Int = S1PerHour,
     cooldownSec: Int = CooldownSec,
     pauseTtlSec: Int = PauseTtlSec,
-    deafLogFreshSecs: Int = DeafLogFreshSecs
+    deafLogFreshSecs: Int = DeafLogFreshSecs,
+    shutdownStuckSecs: Int = ShutdownStuckSecs,
+    shutdownStuckAction: String = ShutdownStuckAction
   ): String =
     val sb = new StringBuilder
     sb ++= "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\""
@@ -86,6 +94,8 @@ object GuardPlan:
     if cooldownSec != CooldownSec then sb ++= " -CooldownSec " + cooldownSec
     if pauseTtlSec != PauseTtlSec then sb ++= " -PauseTtlSec " + pauseTtlSec
     if deafLogFreshSecs != DeafLogFreshSecs then sb ++= " -DeafLogFreshSecs " + deafLogFreshSecs
+    if shutdownStuckSecs != ShutdownStuckSecs then sb ++= " -ShutdownStuckSecs " + shutdownStuckSecs
+    if shutdownStuckAction != ShutdownStuckAction then sb ++= " -ShutdownStuckAction " + shutdownStuckAction
     sb.result()
   end scriptArgs
 

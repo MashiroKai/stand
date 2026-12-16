@@ -1,6 +1,6 @@
-// petAssets.js — Bot 宠物形象的**只读资产层**（宠物形象系统 B3，#4868）。
+// petAssets.js — Bot 宠物形象的**只读资产层**（宠物形象系统 B3/B2，#4868）。
 //
-// 职责只有四件（渲染面在 js/petOrb.js，头像面 B2 复用本文件）：
+// 职责只有四件（渲染面 = 头像面 js/petAvatar.js，复用本文件）：
 //   1. `fetchBotPet(botId)`  按 botId 取 `bot.pet` 并缓存（同一次刷屏不重复打 HTTP；
 //                            `GET /api/bots/:id` 是契约面，**不读** botMode 的 bots 快照
 //                            —— 快照是 compact 投影，形象字段不进快照）；
@@ -194,6 +194,29 @@ export function probePetSheet(url) {
 }
 
 /**
+ * 共享探测缓存（B2 头像面）：同一 Bot 的头像可能同时出现在对话窗头与消息列表行
+ * —— 每枚头像各调一次 `probePetSheet` 会重复建 Image / 读解码结果。
+ * 本函数把「同一 URL 的探测」收敛成一次共用的 Promise（含 404 的 false 也共享，
+ * 表换新时 URL 里的 `?v=` 会变 ⇒ 自然重新探测）。
+ * @type {Map<string, Promise<boolean>>}
+ */
+const sheetProbes = new Map();
+
+/**
+ * @param {string} url
+ * @returns {Promise<boolean>}
+ */
+export function probePetSheetShared(url) {
+  const key = String(url || '');
+  if (!key) return Promise.resolve(false);
+  const hit = sheetProbes.get(key);
+  if (hit) return hit;
+  const job = probePetSheet(key);
+  sheetProbes.set(key, job);
+  return job;
+}
+
+/**
  * 九态键 → 要播的动作。两层语义（动作名 = 画什么；stateMap = 何时播）在这里合流：
  *   该态有映射且动作存在 ⇒ 它；否则 ⇒ idle 动作；连 idle 都没有 ⇒ null（不显示宠物）。
  * 返回的是**副本**，渲染面可以放心持有/改索引，动不到 pet 声明。
@@ -213,10 +236,16 @@ export function resolvePetAction(pet, stateKey) {
 /** @param {string} [botId] 省略 = 整表清空（登出 / 测试夹具） */
 export function clearPetCache(botId) {
   if (botId) {
-    petCache.delete(String(botId));
-    inflight.delete(String(botId));
+    const id = String(botId);
+    petCache.delete(id);
+    inflight.delete(id);
+    const prefix = `${API_BASE}/${encodeURIComponent(id)}/pet/sheet.png`;
+    for (const k of [...sheetProbes.keys()]) {
+      if (k.startsWith(prefix)) sheetProbes.delete(k);
+    }
     return;
   }
   petCache.clear();
   inflight.clear();
+  sheetProbes.clear();
 }

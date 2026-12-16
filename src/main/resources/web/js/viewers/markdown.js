@@ -29,6 +29,7 @@ import { nfViewerUrl } from '../nfFileCache.js';
 import {
   MD_IMG_EXT_RE, vaultRootOf, docDirOf, escapeAttr, decodeImgRef, imageCandidates,
   remotePointerUrl, fetchRemotePointerBlob, reasonStatus, mdImageFailHtml, installMdImgFailGlobal,
+  linkFallbackHtmlFromTag,
 } from '../mdImagePass.js';
 import { noteAuthRejected } from '../sessionGate.js';
 import { t } from '../i18n.js';
@@ -1494,7 +1495,8 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       const pointer = remoteImages.get(ref);
       if (pointer) {
         const url = remoteObjectUrls.get(ref);
-        if (!url) return mdImageFailHtml(ref, 0, '远端图片读取失败；请检查来源设备连接与 browse 权限');
+        if (!url) return linkFallbackHtmlFromTag(prefix + suffix)
+          || mdImageFailHtml(ref, 0, '远端图片读取失败；请检查来源设备连接与 browse 权限');
         const index = trustedImageUrls.push(url) - 1;
         return `${prefix}__NF_TRUSTED_IMAGE_${index}__"${suffix.slice(1)}`;
       }
@@ -1510,7 +1512,10 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
         return urlWithTicket(p, tk || '');
       };
       if (!usable.length) {
-        // 全部候选被端点拒绝 ⇒ **零请求**，当场给明确失败占位（原因来自服务端判决）。
+        // 全部候选被端点拒绝 ⇒ **零请求**，当场给明确失败占位（原因来自服务端判决）；
+        // 链接形式图片（md-link-image 批）退回普通链接（[说明](x.png) 失败仍可点）。
+        const fb = linkFallbackHtmlFromTag(prefix + suffix);
+        if (fb) return fb;
         const first = all.find((p) => rejects.has(p)) || all[0];
         const status = reasonStatus(rejects.get(first));
         return mdImageFailHtml(ref, status, rejects.get(first));

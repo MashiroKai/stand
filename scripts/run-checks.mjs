@@ -196,6 +196,13 @@ export const CHECKS = [
   // 产物走 `reports-evidence/`（已 gitignore），与 bgagent-header-window 同约定。
   { name: 'diff-design-unify', profiles: ['static'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/diff-design-unify.spec.mjs', '--tag', 'gate'] },
+  // 差异面设计单源闸（2026-12-16 作者令「diff edit 怎么自己造轮子…做成自动化检查
+  // 不允许第二种设计」）：#4963 的 diff_edit 内联审阅自造 .nf-de-line/.nf-de-block
+  // 差异行 DOM 与硬编色值，绕过共享差异组件 js/diffView mountDiff 与 --nf-dv-* token。
+  // 本闸纯静态扫描（零浏览器/零实例）：差异消费面必须经既定单源、非单源模块不得
+  // 构造/定义第二套差异行类与样式、消费面 JS 零硬编色值；存量工具卡 formatDiff 与
+  // delegate 统计色在脚本内逐条登记（见 LEGACY_DIFF_FILES）。改前树直跑 35 红。
+  nodeCheck('diff-design-single-source', 'check-diff-design-single-source', ['static', 'frontend']),
   // 选区解释标注持久化闸（作者令 2026-12-05 12:15「绿色下划线……我希望它持久，让我
   // 问完之后可以一直点击查看」）：自足 mock WS（真 Chromium，桌面 + 手机深浅两档），
   // 判据 = 关窗/刷新/重进会话后标记仍在且可点开存档、原文改动后的重定位降级、
@@ -599,6 +606,8 @@ export const CHECKS = [
       'scripts/check-ui-structure.mjs', 'scripts/check-copy-budget.mjs', 'scripts/check-button-source.mjs',
       // 写时复制 M1 闸（2026-11-19）：新闸本体同受 lint 覆盖。
       'scripts/check-wt-cow.mjs',
+      // 差异面设计单源闸（2026-12-16）：闸本体同受 lint 覆盖（单测在 scripts/tests/）。
+      'scripts/check-diff-design-single-source.mjs',
       // dock 悬浮批（2026-11-21，第 9 道设计闸）
       'scripts/check-mobile-dock-float.mjs',
       'scripts/lib/', 'scripts/tests/'] },

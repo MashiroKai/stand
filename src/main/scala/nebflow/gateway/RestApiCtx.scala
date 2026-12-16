@@ -54,7 +54,8 @@ final class RestApiCtx(
   val sessionStore: SessionStore,
   val wsRoutes: WebSocketRoutes,
   val neblinkService: Option[NeblinkService],
-  val ttsService: Option[TtsService],
+  /** TTS 服务的活引用（云同步落盘热更会替换它；缺省 = 启动装配时的值）。 */
+  val ttsServiceRef: Ref[IO, Option[TtsService]],
   val neblinkDiscovery: Option[nebflow.neblink.relay.NeblinkDiscovery],
   val gatewayPort: Int,
   val wsHub: WsHub,
