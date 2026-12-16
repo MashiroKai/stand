@@ -103,6 +103,29 @@ object MainDispatch:
       case SingleInstanceGuard.PortFree => Right(())
       case _ => Left(ExitCode.Error)
 
+  /**
+   * `stand start` 的台账一致性门（事故修复 P1 批 2026-12-16）：`.pid` 记着一个
+   * **还活着**的进程，但端口上 HTTP 探测不到本实例 —— 典型形态 = 卡在关机流程的
+   * 僵尸进程（13:25 事故：`stand start` 说 already running、`stand token` 说
+   * not running）。旧臂直接进 spawn：新子进程撞 DEVICE-ROOT-BUSY 或与僵尸抢锁；
+   * 现在在 PortFree 分支先如实报「pid 活着但不服务」，与其他命令（token/status）
+   * 的 HTTP 口径一致。纯判定（spec 直测）。
+   */
+  def unresponsiveLedgerRefusal(
+    recordedPid: Option[Long],
+    pidAlive: Boolean,
+    port: Int,
+    root: String
+  ): Option[String] =
+    if !pidAlive then None
+    else
+      recordedPid.map { pid =>
+        s"ERROR: pid file ($root/.pid) records live pid $pid, but the gateway on port $port is not answering " +
+          "HTTP (unresponsive or still shutting down) — refusing to start a second instance. Inspect with " +
+          "'stand status'; stop the stale process with 'stand stop --force' (or from an elevated terminal if " +
+          "access is denied), then run 'stand start'."
+      }
+
   /** The refusal text paired with a Left from [[decideStrictPort]]. */
   def strictRefusalMessage(state: SingleInstanceGuard.PortState, port: Int): Option[String] =
     state match
@@ -387,7 +410,20 @@ private object MainBoot:
         .checkPort(cfg.host.toString, cfg.port.value)
         .flatMap {
           case nebflow.cli.SingleInstanceGuard.PortFree =>
-            onFree
+            val recordedPid = ProcessManager.readPid().filter(ProcessManager.isRunning)
+            MainDispatch.unresponsiveLedgerRefusal(
+              recordedPid = recordedPid,
+              pidAlive = recordedPid.isDefined,
+              port = cfg.port.value,
+              root = PathUtil.dataRoot.toString
+            ) match
+              case Some(msg) =>
+                IO.blocking(System.err.println(msg)) *>
+                  nebflow.cli.StartAttemptLog.io(
+                    s"start refused: pid ledger ${recordedPid.getOrElse(-1L)} alive but port ${cfg.port.value} not serving HTTP"
+                  ) *>
+                  IO.pure(ExitCode.Error)
+              case None => onFree
           case nebflow.cli.SingleInstanceGuard.NebflowInstance(url) =>
             // 门户开门（同 pid 快道）：聚焦目标换 PortalUrl 解析值；探测原样。
             nebflow.gateway.PortalUrl

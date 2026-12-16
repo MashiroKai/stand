@@ -3,7 +3,7 @@ package nebflow.cli
 import cats.effect.IO
 import cats.syntax.all.*
 import nebflow.core.{AtomicJson, GuardPlan}
-import nebflow.shared.{Branding, PathUtil}
+import nebflow.shared.{Branding, PathUtil, WindowsElevation}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -290,7 +290,9 @@ object DetachedApply:
     plan: Plan,
     run: Run = liveRun,
     forcePosix: Option[Boolean] = None,
-    psParse: os.Path => IO[Option[String]] = livePsParse
+    psParse: os.Path => IO[Option[String]] = livePsParse,
+    elevated: Boolean = WindowsElevation.isElevated(),
+    spawnDetached: SpawnDetached = liveSpawnDetached
   ): IO[Either[String, String]] =
     if !safePort(plan.port) then IO.pure(Left(s"invalid port ${plan.port}"))
     else if plan.targetVersion.exists(v => !safeToken(v)) then
@@ -310,7 +312,7 @@ object DetachedApply:
           writeScriptAndState(plan, isWindows).flatMap {
             case Left(err) => IO.pure(Left(err))
             case Right(scriptPath) =>
-              if isWindows then registerWindows(plan, scriptPath, run, psParse)
+              if isWindows then registerWindows(plan, scriptPath, run, psParse, elevated, spawnDetached)
               else registerPosix(plan, scriptPath, run)
           }
       }
@@ -394,22 +396,25 @@ object DetachedApply:
   def renderWindowsTaskXml(
     scriptPath: String,
     triggerFmt: String,
-    osBuild: Option[Int] = nebflow.shared.WindowlessTaskAction.detectWindowsBuild()
+    osBuild: Option[Int] = nebflow.shared.WindowlessTaskAction.detectWindowsBuild(),
+    elevated: Boolean = true
   ): String =
     val psFull = nebflow.shared.WindowlessTaskAction.powershellExe()
     val rawArgs = "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\""
     val wrapped = nebflow.shared.WindowlessTaskAction.wrapTaskAction(psFull, rawArgs, osBuild = osBuild)
     val cmdXml = nebflow.shared.WindowlessTaskAction.xmlEscape(wrapped.command)
     val argsXml = nebflow.shared.WindowlessTaskAction.xmlEscape(wrapped.arguments)
+    // 非管理员窗口（事故修复 P1 批 2026-12-16）：注册 HighestAvailable 任务被
+    // 系统拒绝（「拒绝访问」），而该窗口里的引擎本身也是普通令牌 —— 降为
+    // LeastPrivilege 即可正常注册，无需管理员窗口。已提权窗口仍写 HighestAvailable
+    // （管理员档跑 stand 时引擎提权，apply 任务需要同等令牌才能 Stop-Process）。
+    val runLevel = if elevated then "HighestAvailable" else "LeastPrivilege"
     s"""<?xml version="1.0" encoding="UTF-16"?>
        |<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
        |  <Principals>
        |    <Principal id="Author">
        |      <LogonType>InteractiveToken</LogonType>
-       |      <!-- 修法⑥（E2E 实证）：管理员档跑 stand 时引擎提权；apply 任务默认
-       |           LeastPrivilege 令牌 Stop-Process 提权进程必遭拒绝访问，兜底腿形同
-       |           虚设。HighestAvailable 在非管理员账户 = 普通令牌，零回归面。 -->
-       |      <RunLevel>HighestAvailable</RunLevel>
+       |      <RunLevel>$runLevel</RunLevel>
        |    </Principal>
        |  </Principals>
        |  <Settings>
@@ -432,16 +437,40 @@ object DetachedApply:
        |</Task>
        |""".stripMargin
 
+  /** 直启分离探针（非管理员回退腿）：spawn = 立即返回（不等待 apply 跑完）。 */
+  type SpawnDetached = (os.Path, List[String]) => IO[Either[String, Unit]]
+
+  /** 生产回退：ProcessBuilder 直启 PowerShell 脚本，stdin=NUL、输出追加 fallback.out。 */
+  val liveSpawnDetached: SpawnDetached = (dataRoot, argv) =>
+    IO.blocking {
+      val outPath = applyDir(dataRoot) / "fallback.out"
+      os.makeDir.all(outPath / os.up)
+      val pb = new ProcessBuilder(argv*)
+      pb.redirectInput(
+        new java.io.File(if sys.props.getOrElse("os.name", "").toLowerCase.contains("win") then "NUL" else "/dev/null")
+      )
+      pb.redirectErrorStream(true)
+      pb.redirectOutput(ProcessBuilder.Redirect.appendTo(outPath.toIO))
+      pb.start()
+      ()
+    }.attempt
+      .map {
+        case Right(_) => Right(())
+        case Left(e: Throwable) => Left(s"${e.getClass.getSimpleName}: ${Option(e.getMessage).getOrElse(e.toString)}")
+      }
+
   private def registerWindows(
     plan: Plan,
     script: os.Path,
     run: Run,
-    psParse: os.Path => IO[Option[String]]
+    psParse: os.Path => IO[Option[String]],
+    elevated: Boolean,
+    spawnDetached: SpawnDetached
   ): IO[Either[String, String]] =
     val xmlPath = plan.dataRoot / "apply" / s"${plan.winTask}.xml"
     val triggerAt = java.time.LocalDateTime.now().plusMinutes(1).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
     val triggerFmt = triggerAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-    val xml = renderWindowsTaskXml(script.toString, triggerFmt)
+    val xml = renderWindowsTaskXml(script.toString, triggerFmt, elevated = elevated)
     IO.blocking {
       // schtasks 的解析器只认 UTF-16LE+BOM（它自己写出来的就是 LE）；Java UTF_16 默认 BE BOM ⇒ malformed
       nebflow.shared.WindowlessTaskAction.writeTaskXmlUtf16Le(xmlPath, xml)
@@ -472,7 +501,12 @@ object DetachedApply:
               val fire = List("schtasks", "/Run", "/TN", plan.winTask)
               writeRegisteredState(plan).flatMap { _ =>
                 run(create).flatMap {
-                  case Left(err) => IO.pure(Left(s"schtasks create failed: $err"))
+                  case Left(err) =>
+                    // 非管理员回退路径（事故修复 P1 批 2026-12-16）：计划任务注册
+                    // 失败（如策略仍拒绝 / 任务服务不可用）⇒ 不把「无法重启」丢给
+                    // 用户，直接以分离 PowerShell 进程执行同一份 apply 脚本（同一
+                    // 日志 + 同一 state.json 相位）；返回文案如实说明走了回退腿。
+                    fallbackDetachedRun(plan, script, err, spawnDetached)
                   case Right(_) =>
                     run(fire).flatMap {
                       case Left(err) =>
@@ -494,6 +528,29 @@ object DetachedApply:
       }
 
   end registerWindows
+
+  /** 非管理员回退：检测到日程任务注册失败 → 直启分离 apply 脚本（不等待）。 */
+  private def fallbackDetachedRun(
+    plan: Plan,
+    script: os.Path,
+    createErr: String,
+    spawnDetached: SpawnDetached
+  ): IO[Either[String, String]] =
+    val ps = nebflow.shared.WindowlessTaskAction.powershellExe()
+    val argv = List(ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script.toString)
+    val note =
+      s"scheduled-task registration failed (${createErr.take(240)}); fell back to a directly detached apply script " +
+        "(non-admin fallback — no admin window or scheduled task needed; survives this CLI exit)"
+    IO.blocking {
+      os.makeDir.all(logPath(plan.dataRoot) / os.up)
+      os.write.append(logPath(plan.dataRoot), s"${isoNow()} apply: WARN $note\n")
+    }.attempt
+      .void *> spawnDetached(plan.dataRoot, argv).map {
+      case Right(_) =>
+        Right(s"$note — log: ${logPath(plan.dataRoot)}")
+      case Left(fbErr) =>
+        Left(s"schtasks create failed: $createErr; direct detached fallback also failed: $fbErr")
+    }
 
   /** macOS：launchd 一次性 agent（bootstrap+kickstart；旧版回落 load+start）；脚本自清理。 */
   private def registerPosix(plan: Plan, script: os.Path, run: Run): IO[Either[String, String]] =

@@ -262,7 +262,13 @@ class DetachedApplySpec extends CatsEffectSuite:
     val p = planIn(sandbox())
     val fakeRun: DetachedApply.Run = _ => IO.pure(Right("ok"))
     for
-      r <- DetachedApply.register(p, fakeRun, forcePosix = Some(false), psParse = _ => IO.pure(None))
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = true
+      )
       _ = assert(r.isRight, s"register must succeed, got $r")
       ps1 = os.read(p.dataRoot / "apply" / DetachedApply.ScriptNamePs1)
       _ = assert(ps1.contains("stop --home $DataRoot"), "stop leg must pin --home explicitly")
@@ -273,6 +279,92 @@ class DetachedApplySpec extends CatsEffectSuite:
         java.nio.charset.StandardCharsets.UTF_16LE
       )
       _ = assert(xml.contains("<RunLevel>HighestAvailable</RunLevel>"), "task XML must run HighestAvailable")
+    yield ()
+    end for
+  }
+
+  test("non-elevated restart registers a LeastPrivilege task (no admin window needed)") {
+    // 事故 2026-12-16 13:25：非管理员窗口里 schtasks /Create 一个 RunLevel=HighestAvailable
+    // 的任务被系统拒绝（拒绝访问）。非提权窗口里的引擎也是普通令牌 ⇒ 任务降为
+    // LeastPrivilege 即可注册成功。已提权窗口（上一用例）仍 HighestAvailable。
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val fakeRun: DetachedApply.Run = c => IO { cmds += c; Right("ok") }
+    for
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = false
+      )
+      _ = assert(r.isRight, s"register must succeed, got $r")
+      xml = new String(
+        os.read.bytes(p.dataRoot / "apply" / s"${p.winTask}.xml"),
+        java.nio.charset.StandardCharsets.UTF_16LE
+      )
+      _ = assert(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), xml)
+      _ = assert(!xml.contains("HighestAvailable"), xml)
+      _ = assert(cmds.exists(c => c.contains("/Create")), "schtasks /Create expected")
+    yield ()
+    end for
+  }
+
+  test("schtasks create failure falls back to a directly detached apply script (non-admin fallback)") {
+    // 注册面仍失败（例如策略拒绝/任务服务不可用）时的回退路径：不把「无法重启」
+    // 抛回用户，直接分离 PowerShell 进程执行同一份 apply 脚本；返回文案如实说明。
+    val p = planIn(sandbox())
+    val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+    val created = scala.collection.mutable.ListBuffer.empty[(os.Path, List[String])]
+    val fakeRun: DetachedApply.Run = c =>
+      IO {
+        cmds += c
+        if c.contains("/Create") then Left("rc=1: 拒绝访问") else Right("ok")
+      }
+    val fakeSpawn: DetachedApply.SpawnDetached = (root, argv) => IO { created += ((root, argv)); Right(()) }
+    for
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = false,
+        spawnDetached = fakeSpawn
+      )
+      _ = assert(r.isRight, s"fallback must report success, got $r")
+      msg = r.toOption.get
+      _ = assert(msg.contains("non-admin fallback"), msg)
+      _ = assert(msg.contains("scheduled-task registration failed"), msg)
+      _ = assert(created.size == 1, s"direct detached spawn expected once, got $created")
+      _ = assert(created.head._2.exists(_.endsWith(DetachedApply.ScriptNamePs1)), created.head._2)
+      _ = assert(created.head._2.contains("-File"), created.head._2)
+      log = os.read(p.dataRoot / "logs" / "apply-restart.log")
+      _ = assert(log.contains("WARN scheduled-task registration failed"), log)
+      state <- IO.blocking(os.read(DetachedApply.statePath(p.dataRoot)))
+      _ = assert(state.contains("\"phase\":\"registered\""), state)
+    yield ()
+    end for
+  }
+
+  test("fallback failure keeps both causes in the error (no silent swallow)") {
+    val p = planIn(sandbox())
+    val fakeRun: DetachedApply.Run =
+      c => IO.pure(if c.contains("/Create") then Left("rc=1: access denied") else Right("ok"))
+    val fakeSpawn: DetachedApply.SpawnDetached = (_, _) => IO.pure(Left("spawn exploded"))
+    for
+      r <- DetachedApply.register(
+        p,
+        fakeRun,
+        forcePosix = Some(false),
+        psParse = _ => IO.pure(None),
+        elevated = false,
+        spawnDetached = fakeSpawn
+      )
+      _ = assert(r.isLeft, s"register must fail when fallback also fails, got $r")
+      err = r.swap.toOption.get
+      _ = assert(err.contains("schtasks create failed"), err)
+      _ = assert(err.contains("direct detached fallback also failed"), err)
+      _ = assert(err.contains("spawn exploded"), err)
     yield ()
     end for
   }

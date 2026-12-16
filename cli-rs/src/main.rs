@@ -1,6 +1,7 @@
 mod commands;
 mod daemon;
 mod http;
+mod jvmargs;
 mod paths;
 mod proc;
 mod version;

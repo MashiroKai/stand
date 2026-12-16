@@ -191,12 +191,12 @@ object DaemonSpawn:
             .map(readyLine(childPid, _))
             .flatMap(IO.println)
             .as(ExitCode.Success)
-        case DiedBeforeReady(tail) =>
+        case DiedBeforeReady(exitCode, tail) =>
+          val lines = earlyExitLines(exitCode, tail)
           StartAttemptLog.io(
-            s"start: daemon child exited before becoming ready (port $port) — daemon.out tail: ${tail.mkString(" | ")}"
+            s"start: daemon child exited before becoming ready (port $port, exit code ${fmtExitCode(exitCode)}) — daemon.out tail: ${tail.mkString(" | ")}"
           )
-          stderrLines("daemon child exited before becoming ready — last lines of daemon.out:" :: tail)
-            .as(ExitCode.Error)
+          stderrLines(lines).as(ExitCode.Error)
         case ReadinessTimeout(childPid, tail) =>
           StartAttemptLog.io(
             s"start: daemon child readiness timeout - destroyed (pid $childPid, port $port) — daemon.out tail: ${tail.mkString(" | ")}"
@@ -208,8 +208,26 @@ object DaemonSpawn:
 
   private sealed trait LaunchResult
   private case class Launched(childPid: Long) extends LaunchResult
-  private case class DiedBeforeReady(tail: List[String]) extends LaunchResult
+  private case class DiedBeforeReady(exitCode: Option[Int], tail: List[String]) extends LaunchResult
   private case class ReadinessTimeout(childPid: Long, tail: List[String]) extends LaunchResult
+
+  /** Exit-code rendering (pure; spec 直测). */
+  private[cli] def fmtExitCode(exitCode: Option[Int]): String =
+    exitCode.map(_.toString).getOrElse("unknown")
+
+  /**
+   * Failure report for a child that died during startup (pure; spec 直测).
+   * Always names the exit code and the reason; an empty daemon.out tail is
+   * stated explicitly instead of printing nothing (incident 2026-12-16:
+   * "die during startup with no output").
+   */
+  private[cli] def earlyExitLines(exitCode: Option[Int], tail: List[String]): List[String] =
+    val header =
+      s"daemon child exited before becoming ready (exit code ${fmtExitCode(exitCode)}) — last lines of daemon.out:"
+    val hasBody = tail.exists(l => !l.startsWith("(full log:"))
+    val body =
+      if hasBody then tail else "(daemon.out is empty or unreadable — the child died before writing anything)" :: tail
+    header :: body
 
   /** Blocking core: rotate, spawn, provisional meta, readiness wait (may destroy on timeout). */
   private def spawnAndAwait(home: os.Path, port: Int, noBrowser: Boolean): LaunchResult =
@@ -268,7 +286,11 @@ object DaemonSpawn:
       ReadyPollMs
     ) match
       case Right(()) => Launched(child.pid())
-      case Left(ChildDied) => DiedBeforeReady(tailOf(daemonOut, 20) :+ s"(full log: $daemonOut)")
+      case Left(ChildDied) =>
+        val exitCode =
+          try Some(child.exitValue())
+          catch case _: Throwable => None
+        DiedBeforeReady(exitCode, tailOf(daemonOut, 20) :+ s"(full log: $daemonOut)")
       case Left(TimedOut) =>
         // Self-started process self-clean: WE spawned it, WE take it down.
         child.destroy()

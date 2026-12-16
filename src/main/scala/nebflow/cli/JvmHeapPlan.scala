@@ -19,8 +19,19 @@ import java.lang.management.ManagementFactory
  *
  * 解析链（与端口解析链同序）：`STAND_HEAP_MB`（env，Branding 双前缀）>
  * 配置 `jvm.heapMb`（显式 MB）> 配置 `jvm.heapPercent`（物理内存百分比，不夹取）>
- * 自动计算 `clamp(物理内存 × 12.5%, 1 GiB, 4 GiB)`（方案稿 4.1 推荐缺省；读不到
- * 物理内存回落 2 GiB 并标 fallback）。
+ * 自动计算 `clamp(ceilGiB(物理内存 × 12.5%), 1 GiB, 8 GiB)`（读不到物理内存回落
+ * 2 GiB 并标 fallback）。
+ *
+ * 8 GiB 上限（作者裁定 2026-12-16 15:37「从 -Xmx4096m 调上来」）：自动档 ceiling
+ * 4096 → 8192 MiB，且自动值向上取整到整 GiB —— 64891 MiB 物理内存 × 12.5% =
+ * 8111 MiB，取整后恰为 8 GiB（与 `stand.cmd` 路径同值）；小内存机仍随物理内存
+ * 缩档（8/16/32 GiB → 1/2/4 GiB），绝不出现「小机器硬吃 8 GiB」。
+ *
+ * Xms = Xmx（同裁定「如条件允许同时 -Xms8g」，OOM 排查报告建议）：定堆避免运行期
+ * 扩堆/收缩停顿，并把「承诺的内存量」在启动时一次性说清。只在**有界档**（auto /
+ * fallback / env / config.heapMb ≤ 8 GiB 量级）产出 `-Xms`；`jvm.heapPercent`
+ * 档按作者 90% 裁定可逼近物理内存全量（如 64 GiB 机 → 57 GiB），启动即承诺
+ * 57 GiB 会在内存紧张时直接起不来 —— 该档只留 `-Xmx`，不产 `-Xms`。
  *
  * 单点消费方（本批接线两处，其余按方案稿 4.1 后续接）：
  *   ① [[DaemonSpawn.spawnAndAwait]] —— 守护子进程拼装（发行面主链）；
@@ -48,10 +59,10 @@ import java.lang.management.ManagementFactory
  */
 object JvmHeapPlan:
 
-  /** 方案稿 4.1 自动缺省：12.5% 比例 + [1, 4] GiB 夹取。 */
+  /** 自动缺省：12.5% 比例 + [1, 8] GiB 夹取（作者 2026-12-16 15:37 裁定 8 GB 上限）。 */
   val AutoPercent: Double = 12.5d
   val AutoFloorMb: Long = 1024L
-  val AutoCeilMb: Long = 4096L
+  val AutoCeilMb: Long = 8192L
 
   /** 物理内存读不到（容器/异常环境）时的固定回落（方案稿 4.1 失败模式）。 */
   val FallbackHeapMb: Long = 2048L
@@ -96,12 +107,13 @@ object JvmHeapPlan:
 
   // ── 纯计算核心（spec 直测）────────────────────────────────────────────
 
-  /** 自动档：`clamp(物理 × 12.5%, 1, 4) GiB`；physicalMb 不可知 ⇒ 固定 2 GiB。 */
+  /** 自动档：`clamp(ceilGiB(物理 × 12.5%), 1, 8) GiB`；physicalMb 不可知 ⇒ 固定 2 GiB。 */
   def autoHeapMb(physicalMb: Option[Long]): Long =
     physicalMb match
       case None => FallbackHeapMb
       case Some(mb) =>
-        val raw = math.round(mb.toDouble * AutoPercent / 100.0d)
+        val gib = math.ceil(mb.toDouble * AutoPercent / 100.0d / 1024.0d) * 1024.0d
+        val raw = math.round(gib)
         math.max(AutoFloorMb, math.min(AutoCeilMb, raw))
 
   /** 百分比档：物理内存 × p/100，**不夹取**（作者 90% 裁定 = 最大程度使用）。 */
@@ -199,21 +211,21 @@ object JvmHeapPlan:
     physicalMb: Option[Long],
     freeBytesAtDumpDir: Option[Long]
   ): Plan =
-    val (heapMb, source) = heapMbFromEnv(env) match
-      case Some(mb) => (mb, "env")
+    val (heapMb, source, percentTier) = heapMbFromEnv(env) match
+      case Some(mb) => (mb, "env", false)
       case None =>
         heapMbFromConfig(config) match
-          case Some(mb) => (mb, s"config:$KeyHeapMb")
+          case Some(mb) => (mb, s"config:$KeyHeapMb", false)
           case None =>
             heapPercentFromConfig(config) match
               case Some(p) =>
                 percentHeapMb(physicalMb, p) match
-                  case Some(mb) => (mb, s"config:$KeyHeapPercent(${formatPercent(p)})")
-                  case None => (FallbackHeapMb, "fallback")
+                  case Some(mb) => (mb, s"config:$KeyHeapPercent(${formatPercent(p)})", true)
+                  case None => (FallbackHeapMb, "fallback", false)
               case None =>
                 physicalMb match
-                  case Some(_) => (autoHeapMb(physicalMb), "auto")
-                  case None => (FallbackHeapMb, "fallback")
+                  case Some(_) => (autoHeapMb(physicalMb), "auto", false)
+                  case None => (FallbackHeapMb, "fallback", false)
     end val
     val exitOnOom = exitOnOomFromConfig(config)
     val dumpEnabled = heapDumpOnOomFromConfig(config)
@@ -221,6 +233,7 @@ object JvmHeapPlan:
     val gate = heapDumpGateNote(freeBytesAtDumpDir, heapMb)
     val args = scala.collection.mutable.ListBuffer.empty[String]
     args += s"-Xmx${heapMb}m"
+    if !percentTier then args += s"-Xms${heapMb}m"
     if exitOnOom then args += "-XX:+ExitOnOutOfMemoryError"
     if dumpEnabled && dumpAllowed then
       // HeapDumpPath 由拼装方（DaemonSpawn / jvm-args 面）追加 —— 路径依赖 home，
