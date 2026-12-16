@@ -37,7 +37,8 @@ class UpgradePrecheckSpec extends FunSuite:
 
   test("pickCanaryPort: skips forbidden and invalid allocations, gives up when exhausted") {
     val seq = Iterator(0, -1, 65536, 6138, 6140, 8097, 52011).map(Some(_))
-    val picked = UpgradePrecheck.pickCanaryPort(UpgradePrecheck.forbiddenPorts(Some(6138)), () => seq.nextOption().flatten)
+    val picked =
+      UpgradePrecheck.pickCanaryPort(UpgradePrecheck.forbiddenPorts(Some(6138)), () => seq.nextOption().flatten)
     assertEquals(picked, Some(52011))
     assertEquals(
       UpgradePrecheck.pickCanaryPort(Set(6138), () => Some(6138), attempts = 3),
@@ -115,7 +116,9 @@ class UpgradePrecheckSpec extends FunSuite:
     val emptyDir = root / "empty"
     os.makeDir.all(emptyDir)
     assert(UpgradePrecheck.resolveCandidate(emptyDir, DetachedApply.Layout.Pointer, Map.empty).unsafeRunSync().isLeft)
-    assert(UpgradePrecheck.resolveCandidate(emptyDir, DetachedApply.Layout.WinsortFlat, Map.empty).unsafeRunSync().isLeft)
+    assert(
+      UpgradePrecheck.resolveCandidate(emptyDir, DetachedApply.Layout.WinsortFlat, Map.empty).unsafeRunSync().isLeft
+    )
     // pointer 布局：current-version 在场但 version 目录缺包 ⇒ Left（不猜）
     os.write.over(bin / "current-version", "2026.12.17-beta.1")
     assert(UpgradePrecheck.resolveCandidate(bin, DetachedApply.Layout.Pointer, Map.empty).unsafeRunSync().isLeft)
@@ -208,7 +211,10 @@ class UpgradePrecheckSpec extends FunSuite:
         assert(!upgradePrecheckForbidden(r.canaryPort), s"canary port ${r.canaryPort} must not be a protected port")
         assert(r.elapsedMs >= 0 && System.currentTimeMillis() - started >= r.elapsedMs)
         // 收尾核验：进程死、端口无监听、隔离 home 已删
-        assert(!java.lang.ProcessHandle.of(r.canaryPid).map(_.isAlive).orElse(false), s"canary pid ${r.canaryPid} still alive")
+        assert(
+          !java.lang.ProcessHandle.of(r.canaryPid).map(_.isAlive).orElse(false),
+          s"canary pid ${r.canaryPid} still alive"
+        )
         assert(!SingleInstanceGuard.connectProbeAccepted(r.canaryPort), s"canary port ${r.canaryPort} still listening")
         assert(!os.exists(r.canaryHome), s"canary home ${r.canaryHome} not removed")
         val log = os.read(DetachedApply.logPath(dataRoot))

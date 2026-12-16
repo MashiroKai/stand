@@ -129,8 +129,7 @@ object UpgradePrecheck:
       case Left(err) => HealthVerdict.NotServing(err)
       case Right(json) =>
         val status = json.hcursor.downField("status").as[String].toOption
-        if status != Some("ok") then
-          HealthVerdict.NotServing(s"health status=${status.getOrElse("<absent>")}")
+        if status != Some("ok") then HealthVerdict.NotServing(s"health status=${status.getOrElse("<absent>")}")
         else
           HealthPayload.versionOf(json) match
             case None => HealthVerdict.BadPayload("health payload carries no version")
@@ -239,9 +238,7 @@ object UpgradePrecheck:
                 try os.remove.all(canaryHome)
                 catch case _: Throwable => ()
                 Left(s"failed to spawn canary from $jar: ${Option(e.getMessage).getOrElse(e.toString)}")
-    }.handleErrorWith(e =>
-      IO.pure(Left(s"precheck preparation failed: ${Option(e.getMessage).getOrElse(e.toString)}"))
-    )
+    }.handleErrorWith(e => IO.pure(Left(s"precheck preparation failed: ${Option(e.getMessage).getOrElse(e.toString)}")))
 
   private def poll(req: Request, p: Prepared, startedAt: Long): IO[Either[String, Report]] =
     val deadline = startedAt + req.deadlineMs
@@ -299,7 +296,10 @@ object UpgradePrecheck:
           catch case _: Throwable => Nil
         try p.child.destroy()
         catch case _: Throwable => ()
-        descendants.foreach(h => try h.destroy() catch case _: Throwable => ())
+        descendants.foreach(h =>
+          try h.destroy()
+          catch case _: Throwable => ()
+        )
         val grace = math.max(0L, req.killGraceMs)
         val graceDeadline = System.currentTimeMillis() + grace
         while (p.child.isAlive || descendants.exists(_.isAlive)) && System.currentTimeMillis() < graceDeadline do
@@ -307,7 +307,12 @@ object UpgradePrecheck:
         if p.child.isAlive then
           try p.child.destroyForcibly()
           catch case _: Throwable => ()
-        descendants.filter(_.isAlive).foreach(h => try h.destroyForcibly() catch case _: Throwable => ())
+        descendants
+          .filter(_.isAlive)
+          .foreach(h =>
+            try h.destroyForcibly()
+            catch case _: Throwable => ()
+          )
         val killDeadline = System.currentTimeMillis() + grace
         while (p.child.isAlive || descendants.exists(_.isAlive)) && System.currentTimeMillis() < killDeadline do
           Thread.sleep(100L)
@@ -322,7 +327,8 @@ object UpgradePrecheck:
           try os.remove.all(p.canaryHome)
           catch case _: Throwable => Thread.sleep(150L)
           attempts += 1
-    }.attempt.void
+    }.attempt
+      .void
 
   private[cli] def tailOf(path: os.Path, max: Int): List[String] =
     try
@@ -338,7 +344,8 @@ object UpgradePrecheck:
       os.makeDir.all(log / os.up)
       val ts = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
       os.write.append(log, s"$ts $msg\n")
-    }.attempt.void
+    }.attempt
+      .void
 
   // ── 候选包解析（安装面单源：pointer / winsort / STAND_JAR）────────────────
 
@@ -377,12 +384,13 @@ object UpgradePrecheck:
                 case Some(n) =>
                   val p = installDir / n
                   Right((p, UpdateStage.versionOfJar(n)))
-            }.attempt.map {
-              case Right(r) => r
-              case Left(NonFatal(e)) =>
-                Left(s"candidate lookup failed in $installDir: ${Option(e.getMessage).getOrElse(e.toString)}")
-              case Left(e) => Left(e.toString)
-            }
+            }.attempt
+              .map {
+                case Right(r) => r
+                case Left(NonFatal(e)) =>
+                  Left(s"candidate lookup failed in $installDir: ${Option(e.getMessage).getOrElse(e.toString)}")
+                case Left(e) => Left(e.toString)
+              }
 
   /**
    * 解析「当前安装面」的候选包：launcher（[[nebflow.core.RestartHelper.resolveLauncher]]
