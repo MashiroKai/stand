@@ -1,12 +1,20 @@
 package nebflow.gateway.rest
 
 import cats.effect.IO
+import ch.qos.logback.classic.Logger as LogbackLogger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.core.secrets.{AccountCloudSyncHooks, ConfigCredentialStore, SecretsCatalog, SecretsStore}
 import nebflow.gateway.*
 import nebflow.neblink.core.*
+import nebflow.shared.PathUtil
+import org.slf4j.LoggerFactory
+
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import scala.jdk.CollectionConverters.*
 
 class AccountCloudSyncSpec extends CatsEffectSuite:
 
@@ -442,6 +450,281 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       _ = assertEquals(devEntry.deviceId, Some("dev-123"))
       _ = assertEquals(devEntry.deviceName, Some("My-PC"))
     yield ()
+  }
+
+  // ── 设置面板配置并入账号云同步（STT / TTS / imagegen，`panel` 族）────────────
+
+  /** 挂一个 logback 根 ListAppender：返回执行结果 + 期间全部日志行（安全断言用）。 */
+  private def withLogCapture[A](io: IO[A]): IO[(A, Vector[String])] =
+    val lb = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME).asInstanceOf[LogbackLogger]
+    val appender = new ListAppender[ILoggingEvent]
+    IO.delay { appender.start(); lb.addAppender(appender) }
+      .bracket { _ =>
+        io.map(a => (a, appender.list.asScala.toVector.map(_.getFormattedMessage)))
+      } { _ =>
+        IO.delay { lb.detachAppender(appender); appender.stop() }
+      }
+
+  private def readJsonFile(f: os.Path): Json =
+    io.circe.parser.parse(os.read(f)).toOption.get
+
+  test("panel payload codec refuses plaintext apiKey / malformed refs (fail-closed)") {
+    assert(
+      AccountCloudSyncService
+        .decodeSttPanelPayload(
+          Json.obj("endpoint" -> "https://stt.example.test/t".asJson, "apiKey" -> "sk-plaintext-123".asJson)
+        )
+        .isEmpty
+    )
+    assert(
+      AccountCloudSyncService.decodeSttPanelPayload(Json.obj("apiKeyRef" -> "sk-plaintext-123".asJson)).isEmpty
+    )
+    assert(
+      AccountCloudSyncService
+        .decodeTtsPanelPayload(
+          Json.obj("endpoint" -> "https://tts.example.test/t".asJson, "apiKey" -> "sk-plaintext-456".asJson)
+        )
+        .isEmpty
+    )
+    assert(
+      AccountCloudSyncService
+        .decodeSttPanelPayload(Json.obj("endpoint" -> "https://stt.example.test/t".asJson, "enabled" -> false.asJson))
+        .isDefined
+    )
+  }
+
+  test(
+    "STT config syncs over panel family: plaintext apiKey is minted into the secrets channel, device B materializes stt-config.json, hot-reloads, and logs never carry the key"
+  ) {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-stt-a-")
+    val rootB = mkTempDir("sync-stt-b-")
+    val sttSecret = "sk-stt-cloud-secret-9911"
+    val endpoint = "http://100.64.0.12:8000/v1/audio/transcriptions"
+
+    // 设备 A：存量形态的 stt-config.json（apiKey 还是明文）
+    os.write.over(
+      SttService.configPathFor(rootA),
+      Json
+        .obj(
+          "apiKey" -> sttSecret.asJson,
+          "model" -> "moss-asr".asJson,
+          "endpoint" -> endpoint.asJson,
+          "enabled" -> true.asJson
+        )
+        .noSpaces,
+      createFolders = true
+    )
+
+    // 设备 B 的热更回调：被调时验证「密钥已先落盘 + 配置文件已写回引用」
+    val reloadCount = new AtomicInteger(0)
+    val reloadSawSecret = new AtomicBoolean(false)
+    val reloadSawConfig = new AtomicBoolean(false)
+    SpeechConfigReload.registerStt(
+      rootB,
+      () =>
+        reloadCount.incrementAndGet()
+        val cfgFile = SttService.configPathFor(rootB)
+        if os.isFile(cfgFile) then
+          val ref = readJsonFile(cfgFile).hcursor.downField("apiKey").as[String].toOption.getOrElse("")
+          reloadSawConfig.set(ref.startsWith("secret:"))
+          val name = ref.stripPrefix("secret:")
+          val secretFile = rootB / "secrets" / name
+          if name.nonEmpty && os.isFile(secretFile) && os.read(secretFile) == sttSecret then reloadSawSecret.set(true)
+    )
+
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
+    val svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 10L)
+    val prevDataRoot = PathUtil.dataRoot
+
+    val body = for
+      resA <- withLogCapture(svcA.syncNow())
+      (stA, logsA) = resA
+      _ <- IO {
+        assert(stA.isRight, s"syncA failed: $stA")
+        // 配置载荷含明文字段 + 引用指针，绝不含 apiKey 明文
+        val panelBlob = cloud.currentBlobs.get(AccountCloudSyncService.panelItemKey("speech.stt"))
+        assert(panelBlob.isDefined, s"panel:speech.stt not pushed: ${cloud.currentBlobs.keySet}")
+        val payload = panelBlob.get.payload.get
+        val rendered = payload.noSpaces
+        assert(!rendered.contains(sttSecret), s"plaintext apiKey leaked into panel payload: $rendered")
+        assert(rendered.contains(""""apiKeyRef":""""), s"apiKeyRef pointer missing: $rendered")
+        assertEquals(payload.hcursor.downField("endpoint").as[String].toOption, Some(endpoint))
+        assertEquals(payload.hcursor.downField("model").as[String].toOption, Some("moss-asr"))
+        assertEquals(payload.hcursor.downField("enabled").as[Boolean].toOption, Some(true))
+        val ref = payload.hcursor.downField("apiKeyRef").as[String].toOption.getOrElse("")
+        assert(ConfigCredentialStore.isManagedReference(ref), s"apiKeyRef is not a managed reference: $ref")
+        // 值本身走既有 secrets 族（config-<uuid> 条目）
+        val secretKey = "account:" + ref.stripPrefix("secret:")
+        assert(cloud.currentBlobs.contains(secretKey), s"secret entry missing: ${cloud.currentBlobs.keySet}")
+        assertEquals(
+          cloud.currentBlobs(secretKey).payload.flatMap(_.hcursor.downField("value").as[String].toOption),
+          Some(sttSecret)
+        )
+        // A 本地文件被就地改写为引用指针（不再留明文）
+        val localA = readJsonFile(SttService.configPathFor(rootA))
+        assertEquals(localA.hcursor.downField("apiKey").as[String].toOption, Some(ref))
+        assert(!os.read(SttService.configPathFor(rootA)).contains(sttSecret))
+      }
+      resB <- withLogCapture(svcB.syncNow())
+      (stB, logsB) = resB
+      _ <- IO {
+        assert(stB.isRight, s"syncB failed: $stB")
+        assertEquals(cloud.pushCount, 1, "B's pull must not echo-push materialized STT config back")
+        val cfgFileB = SttService.configPathFor(rootB)
+        assert(os.isFile(cfgFileB), "device B did not materialize stt-config.json")
+        val cfgTextB = os.read(cfgFileB)
+        assert(!cfgTextB.contains(sttSecret), s"plaintext apiKey leaked into B stt-config.json: $cfgTextB")
+        val cfgB = readJsonFile(cfgFileB)
+        assertEquals(cfgB.hcursor.downField("endpoint").as[String].toOption, Some(endpoint))
+        assertEquals(cfgB.hcursor.downField("model").as[String].toOption, Some("moss-asr"))
+        assertEquals(cfgB.hcursor.downField("enabled").as[Boolean].toOption, Some(true))
+        val refB = cfgB.hcursor.downField("apiKey").as[String].toOption.getOrElse("")
+        assert(ConfigCredentialStore.isManagedReference(refB), s"B apiKey is not a managed reference: $refB")
+        // apiKey 从 secret 通道落盘并可解析
+        assertEquals(os.read(rootB / "secrets" / refB.stripPrefix("secret:")), sttSecret)
+        assertEquals(ConfigCredentialStore.resolveManaged(rootB, refB, "test"), sttSecret)
+        // 热更回调被触发，且回调当时密钥文件已在位（secrets 先于 panel 合并）
+        assert(reloadCount.get() >= 1, "STT hot reload hook was not invoked")
+        assert(reloadSawConfig.get(), "hot reload saw no stt-config.json with managed reference")
+        assert(reloadSawSecret.get(), "hot reload ran before the secret file materialized")
+        // 日志红线：两机同步全程日志不含 apiKey 明文
+        val allLogs = logsA ++ logsB
+        assert(allLogs.forall(l => !l.contains(sttSecret)), "plaintext apiKey appeared in logs")
+        // 同步状态档只存 hash，不含明文
+        assert(!os.read(rootA / AccountCloudSyncService.StateFileName).contains(sttSecret))
+        assert(!os.read(rootB / AccountCloudSyncService.StateFileName).contains(sttSecret))
+      }
+      _ <- IO.delay(PathUtil.setDataRoot(rootB))
+      svcOpt <- SttService.create()
+      _ <- IO {
+        svcOpt match
+          case Some(svc) =>
+            assertEquals(svc.endpoint, endpoint)
+            assertEquals(svc.model, "moss-asr")
+            assertEquals(svc.enabled, true)
+          case None => fail("SttService.create() returned None after cloud materialization")
+      }
+      // 删除墓碑：A 删 stt-config.json → B 机文件消失并触发热更
+      _ <- IO.delay(os.remove(SttService.configPathFor(rootA)))
+      _ <- svcA.syncNow()
+      beforeDeleteReload = reloadCount.get()
+      _ <- svcB.syncNow()
+      _ <- IO {
+        assert(!os.exists(SttService.configPathFor(rootB)), "tombstone did not remove device B stt-config.json")
+        assert(reloadCount.get() > beforeDeleteReload, "tombstone did not trigger STT hot reload")
+      }
+    yield ()
+    body.guarantee(IO.delay {
+      SpeechConfigReload.clear(rootA)
+      SpeechConfigReload.clear(rootB)
+      PathUtil.setDataRoot(prevDataRoot)
+    })
+  }
+
+  test("TTS config and imagegen section ride the same panel family; keys only travel via the secrets channel") {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-tts-img-a-")
+    val rootB = mkTempDir("sync-tts-img-b-")
+    val ttsSecret = "sk-tts-cloud-secret-2233"
+    val imagegenSecret = "zhipu-imagegen-secret-4455"
+
+    os.write.over(
+      TtsService.configPathFor(rootA),
+      Json
+        .obj(
+          "apiKey" -> ttsSecret.asJson,
+          "model" -> "mimo-v2.5-tts".asJson,
+          "endpoint" -> "https://api.example.test/v1/chat/completions".asJson,
+          "voices" -> Json.obj("zh" -> "冰糖".asJson, "en" -> "Mia".asJson)
+        )
+        .noSpaces,
+      createFolders = true
+    )
+    val imagegenSection = Json.obj(
+      "enabled" -> true.asJson,
+      "defaultProvider" -> "zhipu".asJson,
+      "providers" -> Json.obj(
+        "zhipu" -> Json.obj(
+          "type" -> "cogview".asJson,
+          "model" -> "cogview-3-flash".asJson,
+          "baseUrl" -> "https://open.bigmodel.cn/api/paas/v4".asJson,
+          "keyRef" -> "zhipu-key".asJson
+        )
+      )
+    )
+    os.write.over(
+      PathUtil.configJsonWritePath(rootA),
+      Json.obj("imagegen" -> imagegenSection).spaces2,
+      createFolders = true
+    )
+    os.makeDir.all(rootA / "secrets")
+    os.write(rootA / "secrets" / "zhipu-key", imagegenSecret)
+
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
+    val svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 10L)
+    val prevDataRoot = PathUtil.dataRoot
+
+    val body = for
+      stA <- svcA.syncNow()
+      _ <- IO {
+        assert(stA.isRight, s"syncA failed: $stA")
+        val keys = cloud.currentBlobs.keySet
+        assert(keys.contains(AccountCloudSyncService.panelItemKey("speech.tts")), s"tts panel missing: $keys")
+        assert(keys.contains(AccountCloudSyncService.panelItemKey("imagegen")), s"imagegen panel missing: $keys")
+        val ttsRendered = cloud.currentBlobs(AccountCloudSyncService.panelItemKey("speech.tts")).payload.get.noSpaces
+        assert(!ttsRendered.contains(ttsSecret), s"plaintext tts apiKey leaked into panel payload: $ttsRendered")
+        assert(ttsRendered.contains(""""apiKeyRef":""""), ttsRendered)
+        val imgRendered = cloud.currentBlobs(AccountCloudSyncService.panelItemKey("imagegen")).payload.get.noSpaces
+        assert(!imgRendered.contains(imagegenSecret), s"imagegen secret value leaked into panel payload: $imgRendered")
+        assert(imgRendered.contains(""""keyRef":"zhipu-key""""), imgRendered)
+        assert(keys.contains("account:zhipu-key"), s"imagegen keyRef secret missing: $keys")
+        // A 本地 tts 文件被改写为引用指针
+        val localTtsA = readJsonFile(TtsService.configPathFor(rootA))
+        assert(
+          localTtsA.hcursor.downField("apiKey").as[String].toOption.exists(ConfigCredentialStore.isManagedReference)
+        )
+        assert(!os.read(TtsService.configPathFor(rootA)).contains(ttsSecret))
+      }
+      stB <- svcB.syncNow()
+      _ <- IO {
+        assert(stB.isRight, s"syncB failed: $stB")
+        assertEquals(cloud.pushCount, 1, "B's pull must not echo-push materialized TTS/imagegen back")
+        val ttsFileB = TtsService.configPathFor(rootB)
+        assert(os.isFile(ttsFileB), "device B did not materialize tts-config.json")
+        assert(!os.read(ttsFileB).contains(ttsSecret))
+        val ttsB = readJsonFile(ttsFileB)
+        assertEquals(ttsB.hcursor.downField("model").as[String].toOption, Some("mimo-v2.5-tts"))
+        assertEquals(
+          ttsB.hcursor.downField("endpoint").as[String].toOption,
+          Some("https://api.example.test/v1/chat/completions")
+        )
+        assertEquals(ttsB.hcursor.downField("voices").downField("zh").as[String].toOption, Some("冰糖"))
+        val ttsRefB = ttsB.hcursor.downField("apiKey").as[String].toOption.getOrElse("")
+        assert(ConfigCredentialStore.isManagedReference(ttsRefB), s"B tts apiKey is not a managed reference: $ttsRefB")
+        assertEquals(ConfigCredentialStore.resolveManaged(rootB, ttsRefB, "test"), ttsSecret)
+
+        val cfgB = readJsonFile(PathUtil.configJsonReadPath(rootB))
+        val imgB = cfgB.hcursor.downField("imagegen")
+        assertEquals(imgB.downField("enabled").as[Boolean].toOption, Some(true))
+        assertEquals(imgB.downField("defaultProvider").as[String].toOption, Some("zhipu"))
+        assertEquals(
+          imgB.downField("providers").downField("zhipu").downField("type").as[String].toOption,
+          Some("cogview")
+        )
+        assertEquals(
+          imgB.downField("providers").downField("zhipu").downField("keyRef").as[String].toOption,
+          Some("zhipu-key")
+        )
+        assertEquals(os.read(rootB / "secrets" / "zhipu-key"), imagegenSecret)
+      }
+      _ <- IO.delay(PathUtil.setDataRoot(rootB))
+      ttsService <- TtsService.create()
+      _ <- IO {
+        assert(ttsService.isDefined, "TtsService.create() returned None after cloud materialization")
+      }
+    yield ()
+    body.guarantee(IO.delay(PathUtil.setDataRoot(prevDataRoot)))
   }
 
 end AccountCloudSyncSpec

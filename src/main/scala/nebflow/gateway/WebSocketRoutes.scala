@@ -133,6 +133,23 @@ class WebSocketRoutes(
    * 走新配置，无需重启。构造参数保留为初始值（GatewayMain 启动时装载）。
    */
   private val sttServiceRef: Ref[IO, Option[SttService]] = Ref.unsafe(sttService)
+
+  // 账号云同步拉取 stt-config.json 后的热更装配：与 setSttConfig 写后重建同一条腿
+  // （SttService.create → sttServiceRef.set → broadcastServerConfig），设备 B 无需
+  // 重启/手配即生效。按数据根登记；失败只记类名，不打印配置/凭据内容。
+  SpeechConfigReload.registerStt(
+    PathUtil.dataRoot,
+    () =>
+      import cats.effect.unsafe.implicits.global
+      SttService
+        .create()
+        .attempt
+        .flatMap {
+          case Right(svc) => sttServiceRef.set(svc) *> broadcastServerConfig
+          case Left(e) => logger.warn(s"STT config hot reload failed: ${e.getClass.getSimpleName}")
+        }
+        .unsafeRunSync()
+  )
   private val rootSystem = sharedResources.actorSystem
 
   /** Map of sessionId -> root AgentActor ref. Concurrent-safe via Ref. */

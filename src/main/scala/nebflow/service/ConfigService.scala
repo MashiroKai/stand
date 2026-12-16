@@ -952,6 +952,7 @@ object ConfigService:
                   case Some(_) => parsed.mapObject(_.remove(IMAGEGEN_SECTION))
                   case None => parsed.mapObject(_.add(IMAGEGEN_SECTION, section))
                 AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), updated.spaces2)
+                nebflow.core.secrets.AccountCloudSyncHooks.notifyConfigChanged(PathUtil.dataRoot)
                 Right(())
           }
         }

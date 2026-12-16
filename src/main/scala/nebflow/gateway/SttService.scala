@@ -18,11 +18,17 @@ import scala.concurrent.duration.*
 object SttService:
   private val logger = NebflowLogger.forName("nebflow.stt")
 
+  /** 配置文件名单源（账号云同步按数据根参数读写同一文件名，禁第二套拼写）。 */
+  val ConfigFileName: String = "stt-config.json"
+
+  /** 指定数据根下的 STT 配置文件路径（云同步按自身 root 参数读写时使用）。 */
+  def configPathFor(root: os.Path): os.Path = root / ConfigFileName
+
   /**
    * STT 配置文件路径。def（非 val）——PathUtil.dataRoot 可被测试 setDataRoot
    * 重定向，val 会在类加载时冻结（#295）。
    */
-  def configPath: os.Path = PathUtil.dataRoot / "stt-config.json"
+  def configPath: os.Path = configPathFor(PathUtil.dataRoot)
 
   /**
    * STT 总开关的盘上读数（settings-panel 批 D 件 2026-10-28）。**缺席 = true**

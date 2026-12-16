@@ -355,10 +355,10 @@ private[gateway] object HealthRoutes:
       // TTS 语音合成。门控（2026-09-20 收尾批）：原注记「无需 auth，内部调用」**已作废** ——
       // 唯一调用方是登录态 webui（`web/js/chat.js` `VoicePlayer._fetchTts`，本批已补带
       // `Authorization`）。与其余 REST 面同门：无令牌 403、带令牌照走业务体（`withAuth`
-      // 纯套壳，业务体逐行保留）。门的判据在业务判据（`ttsService` 是否配置）**之前**。
+      // 纯套壳，业务体逐行保留）。门的判据在业务判据（`ttsServiceRef` 是否配置）**之前**。
       case req @ POST -> Root / "tts" =>
         withAuth(req) {
-          ttsService match
+          ttsServiceRef.get.flatMap {
             case None => NotFound(Json.obj("error" -> "TTS not configured".asJson))
             case Some(svc) =>
               req.as[Json].flatMap { body =>
@@ -375,6 +375,7 @@ private[gateway] object HealthRoutes:
                   case None => NotFound(Json.obj("error" -> "TTS synthesis failed".asJson))
                 }
               }
+          }
         }
 
       // Generic command endpoint — mirrors WS messages

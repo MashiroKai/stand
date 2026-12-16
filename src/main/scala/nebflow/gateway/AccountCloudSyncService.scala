@@ -3,10 +3,11 @@ package nebflow.gateway
 import cats.effect.IO
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject, parser}
-import nebflow.core.secrets.{AccountCloudSyncHooks, SecretsCatalog, SecretsStore}
+import nebflow.core.secrets.{AccountCloudSyncHooks, ConfigCredentialStore, SecretsCatalog, SecretsStore}
 import nebflow.core.{AtomicJson, CredentialFileAcl}
 import nebflow.neblink.core.*
-import nebflow.shared.{NebflowLogger, PathUtil}
+import nebflow.service.ConfigService
+import nebflow.shared.{ImageGenConfig, NebflowLogger, PathUtil}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.attribute.PosixFilePermissions
@@ -30,6 +31,11 @@ import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, Time
  *   5. 收藏（作者 2026-12-14 裁定「并入同一套云同步」）与模型配置、密钥共用这条通道：
  *      本机收集 → 云端 LWW/墓碑合并 → 拉取后物化回 `<dataRoot>/canvas-favorites.json`
  *      （前端读的 `/api/canvas-favorites` 就是这份物化结果，界面零改动）；
+ *   5b. 设置面板配置（`panel` 族，条目键 `panel:<section>`）同样走这条通道：
+ *      `speech.stt`（stt-config.json）、`speech.tts`（tts-config.json）、
+ *      `imagegen`（stand.json 顶层 imagegen 节）。明文字段进配置载荷；apiKey
+ *      只以托管引用指针（`apiKeyRef`）随载荷走，值走既有 `secrets` 族；
+ *      拉取物化后经 [[SpeechConfigReload]] 热更运行时服务（无需重启/手配）；
  *   6. 失败不再无声卡死：非 2xx 把服务端原因带进 `lastError` 与日志（不再只剩 `HTTP 403`），
  *      并按 [[AccountCloudSyncService.DefaultRetryDelaysMs]] 低频重试（成功即停、单飞不叠加）；
  *   7. 严禁在任何日志/报错中打印密钥明文或 payload 明文。
@@ -80,6 +86,7 @@ final class AccountCloudSyncService(
     val llmCount = st.entries.values.count(e => !e.deleted && e.family == FamilyLlmConfig)
     val secCount = st.entries.values.count(e => !e.deleted && e.family == FamilySecrets)
     val favCount = st.entries.values.count(e => !e.deleted && e.family == FamilyFavorites)
+    val panelCount = st.entries.values.count(e => !e.deleted && e.family == FamilyPanel)
     IO.pure(
       SyncStatus(
         enabled = true,
@@ -91,7 +98,8 @@ final class AccountCloudSyncService(
         lastError = st.lastError,
         syncedLlmCount = llmCount,
         syncedSecretCount = secCount,
-        syncedFavoriteCount = favCount
+        syncedFavoriteCount = favCount,
+        syncedPanelCount = panelCount
       )
     )
   }
@@ -244,7 +252,12 @@ final class AccountCloudSyncService(
       // 收藏物化缓冲：一次同步里所有收藏变更合并成一次本机档写入（少一次 atomic move）。
       val favUpserts = scala.collection.mutable.ListBuffer.empty[Json]
       val favRemovals = scala.collection.mutable.Set.empty[String]
-      pulled.items.foreach { item =>
+      // 🔴 落盘次序：`secrets` 族必须先于 `panel` 族合并——配置载荷只带 apiKey 引用
+      // 指针（`secret:config-<uuid>`），引用目标（secrets/config-<uuid>）及
+      // imagegen 的 keyRef 密钥文件都在同一批 secrets 条目里；先落密钥再物化
+      // 配置/触发热更，才能保证回调里的 SttService.create() 解析得到 key。
+      val orderedItems = pulled.items.sortBy(i => if i.family == FamilySecrets then 0 else 1)
+      orderedItems.foreach { item =>
         if item.family == FamilySecrets then
           parseSecretItemKey(item.itemKey) match
             case Some((scope, targetDevIdOpt, secretName)) =>
@@ -268,6 +281,11 @@ final class AccountCloudSyncService(
                 st = mergeRemoteFavorite(st, item, favKey, scope, targetDevIdOpt, favUpserts, favRemovals)
             case None =>
               logger.warnSync(s"[account-sync] skipping unknown favorites itemKey: ${item.itemKey}")
+        else if item.family == FamilyPanel then
+          parsePanelItemKey(item.itemKey) match
+            case Some(section) => st = mergeRemotePanel(st, item, section)
+            case None =>
+              logger.warnSync(s"[account-sync] skipping unknown panel itemKey: ${item.itemKey}")
       }
       if favUpserts.nonEmpty || favRemovals.nonEmpty then
         AccountCloudSyncHooks.withSuppressed {
@@ -458,6 +476,66 @@ final class AccountCloudSyncService(
             )
             st.copy(entries = st.entries.updated(item.itemKey, entry))
 
+  /**
+   * 设置面板配置条目的 pull 侧合并（LWW + 墓碑；落败版本进 `history`）。
+   *
+   * 赢下来之后物化回本机盘面并触发热更缝（[[SpeechConfigReload]]）；
+   * `contentHash` 记在**规范重编码**后的载荷上（与收集侧同一份编码 ⇒ 无回声推送）。
+   */
+  private def mergeRemotePanel(
+    st: SyncState,
+    item: CloudSyncItem,
+    section: String
+  ): SyncState =
+    val existingOpt = st.entries.get(item.itemKey)
+    val cmp = existingOpt
+      .map(e => compareRank(item.updatedAt, item.deviceId, item.idem, e.updatedAt, e.deviceId, e.idem))
+      .getOrElse(1)
+    if cmp < 0 then
+      val updatedEntry = existingOpt.get.withHistory(
+        SyncHistoryEntry(item.updatedAt, item.deviceId, item.idem, item.deleted, existingOpt.get.deviceId)
+      )
+      st.copy(entries = st.entries.updated(item.itemKey, updatedEntry))
+    else if cmp == 0 then st
+    else
+      val history = existingOpt
+        .map(e =>
+          (SyncHistoryEntry(e.updatedAt, e.deviceId, e.idem, e.deleted, item.deviceId) +: e.history).take(MaxHistory)
+        )
+        .getOrElse(Vector.empty)
+      if item.deleted then
+        AccountCloudSyncHooks.withSuppressed {
+          deleteLocalPanel(section)
+        }
+        val entry = LocalSyncEntry(
+          family = FamilyPanel,
+          itemKey = item.itemKey,
+          updatedAt = item.updatedAt,
+          deviceId = item.deviceId,
+          idem = item.idem,
+          deleted = true,
+          contentHash = "",
+          history = history
+        )
+        st.copy(entries = st.entries.updated(item.itemKey, entry))
+      else
+        item.payload.flatMap(materializeRemotePanel(section, _)) match
+          case None =>
+            logger.warnSync(s"[account-sync] invalid remote panel payload for ${item.itemKey}")
+            st
+          case Some(canonical) =>
+            val entry = LocalSyncEntry(
+              family = FamilyPanel,
+              itemKey = item.itemKey,
+              updatedAt = item.updatedAt,
+              deviceId = item.deviceId,
+              idem = item.idem,
+              deleted = false,
+              contentHash = sha256Hex(canonical.noSpaces),
+              history = history
+            )
+            st.copy(entries = st.entries.updated(item.itemKey, entry))
+
   // ── Push 本地增量收集 ─────────────────────────────────────────────────────
 
   private def collectLocalDelta(state: SyncState): (List[CloudSyncPushItem], SyncState) =
@@ -467,7 +545,14 @@ final class AccountCloudSyncService(
     val out = scala.collection.mutable.ListBuffer.empty[CloudSyncPushItem]
     var entries = state.entries
 
-    // 1. 收集本地 LLM providers
+    // 1. 收集本机设置面板配置（STT / TTS / imagegen）。放在 secrets 之前：
+    //    STT/TTS 的 apiKey 若仍是存量明文，本步就地铸成 `config-<uuid>` 托管引用
+    //    并回写本地文件 ⇒ 下一步的 secrets 采集同一轮即把它带上行（值只走
+    //    secrets 族，配置载荷只带 apiKeyRef 指针）。
+    val activePanelKeys = scala.collection.mutable.Set.empty[String]
+    entries = collectPanelDelta(entries, localDevId, now, out, activePanelKeys)
+
+    // 2. 收集本地 LLM providers
     val localProviders = readLocalLlmProviders()
     val activeLlmKeys = scala.collection.mutable.Set.empty[String]
     localProviders.foreach { case (pid, pJson) =>
@@ -495,7 +580,7 @@ final class AccountCloudSyncService(
         )
     }
 
-    // 2. 收集本地 Secrets（含 config-<uuid> 与具名密钥）
+    // 3. 收集本地 Secrets（含 config-<uuid> 与具名密钥）
     val localSecrets = readLocalSecrets(localDevId, localDevName)
     val activeSecretKeys = scala.collection.mutable.Set.empty[String]
     localSecrets.foreach { sec =>
@@ -523,7 +608,7 @@ final class AccountCloudSyncService(
         )
     }
 
-    // 3. 收集本地收藏（物化档 = 前端读的那一份；按 path 归一键做条目键）
+    // 4. 收集本地收藏（物化档 = 前端读的那一份；按 path 归一键做条目键）
     val localFavs = readLocalFavorites()
     val activeFavKeys = scala.collection.mutable.Set.empty[String]
     localFavs.foreach { entry =>
@@ -560,8 +645,8 @@ final class AccountCloudSyncService(
           )
     }
 
-    // 4. 检测本地已删除项 → 发送墓碑（仅针对之前在本机活跃且属于本机作用域的条目）
-    val activeAll = activeLlmKeys ++ activeSecretKeys ++ activeFavKeys
+    // 5. 检测本地已删除项 → 发送墓碑（仅针对之前在本机活跃且属于本机作用域的条目）
+    val activeAll = activePanelKeys ++ activeLlmKeys ++ activeSecretKeys ++ activeFavKeys
     entries.foreach { case (k, e) =>
       if !e.deleted && !activeAll.contains(k) then
         if ownedByThisDevice(e.family, k, localDevId) then
@@ -613,6 +698,273 @@ final class AccountCloudSyncService(
         val nextLlm = llmObj.add("providers", Json.fromJsonObject(nextProviders))
         val nextRoot = rootObj.asObject.getOrElse(JsonObject.empty).add("llm", Json.fromJsonObject(nextLlm))
         AtomicJson.writeSyncRestricted(writePath, Json.fromJsonObject(nextRoot).spaces2)
+
+  // ── 设置面板配置（`panel` 族）：本机收集 + 拉取物化 ─────────────────────────
+
+  private def collectPanelDelta(
+    entries0: Map[String, LocalSyncEntry],
+    localDevId: String,
+    now: Long,
+    out: scala.collection.mutable.ListBuffer[CloudSyncPushItem],
+    activeKeys: scala.collection.mutable.Set[String]
+  ): Map[String, LocalSyncEntry] =
+    var entries = entries0
+    def pushPanel(section: String, payload: Option[Json]): Unit =
+      payload.foreach { payloadJson =>
+        val itemKey = panelItemKey(section)
+        activeKeys += itemKey
+        val hash = sha256Hex(payloadJson.noSpaces)
+        val prev = entries.get(itemKey)
+        if prev.forall(e => e.deleted || e.contentHash != hash) then
+          val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
+          val idem = java.util.UUID.randomUUID().toString.take(12)
+          out += CloudSyncPushItem(FamilyPanel, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
+          entries = entries.updated(
+            itemKey,
+            LocalSyncEntry(
+              FamilyPanel,
+              itemKey,
+              ts,
+              localDevId,
+              idem,
+              deleted = false,
+              hash,
+              prev.map(_.history).getOrElse(Vector.empty)
+            )
+          )
+      }
+    pushPanel(PanelSectionSpeechStt, readLocalSttConfig().map(encodeSttPanelPayload))
+    pushPanel(PanelSectionSpeechTts, readLocalTtsConfig().map(encodeTtsPanelPayload))
+    pushPanel(PanelSectionImagegen, readLocalImagegenPayload())
+    entries
+
+  /**
+   * 本机 stt-config.json → 同步模型。存量明文 apiKey 在此**就地托管**：
+   * `ConfigCredentialStore.persist` 铸成 `config-<uuid>` 并把本地文件的 apiKey
+   * 改写成引用指针（值只进 secrets/ 隐藏文件，随后由 secrets 族上行走密文载荷）。
+   * 本地文件不存在/无任何字段 ⇒ None（交给墓碑检测）。
+   */
+  private def readLocalSttConfig(): Option[SttPanelConfig] =
+    val f = SttService.configPathFor(dataRoot)
+    if !os.isFile(f) then None
+    else
+      parser.parse(os.read(f)).toOption.flatMap { j =>
+        if !j.isObject then None
+        else
+          val hc = j.hcursor
+          val endpoint = hc.downField("endpoint").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          val model = hc.downField("model").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          val enabled = hc.downField("enabled").as[Boolean].toOption.getOrElse(true)
+          val apiKeyRaw = hc.downField("apiKey").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          val present =
+            endpoint.isDefined || model.isDefined || apiKeyRaw.isDefined || hc.downField("enabled").focus.isDefined
+          if !present then None
+          else
+            val apiKeyRef = apiKeyRaw.flatMap { raw =>
+              if raw.startsWith("secret:") then
+                if ConfigCredentialStore.isManagedReference(raw) then Some(raw)
+                else
+                  logger.warnSync("[account-sync] stt-config apiKey has an invalid managed reference shape — dropped")
+                  None
+              else
+                val ref = AccountCloudSyncHooks.withSuppressed {
+                  ConfigCredentialStore.persist(dataRoot, raw)
+                }
+                writeLocalSttConfig(SttPanelConfig(endpoint, model, enabled, Some(ref)))
+                Some(ref)
+            }
+            Some(SttPanelConfig(endpoint, model, enabled, apiKeyRef))
+      }
+
+  private def writeLocalSttConfig(cfg: SttPanelConfig): Unit =
+    val fields = List(
+      cfg.apiKeyRef.map("apiKey" -> _.asJson),
+      cfg.model.map("model" -> _.asJson),
+      cfg.endpoint.map("endpoint" -> _.asJson),
+      Some("enabled" -> cfg.enabled.asJson)
+    ).flatten
+    AtomicJson.writeSyncRestricted(
+      SttService.configPathFor(dataRoot),
+      Json.fromJsonObject(JsonObject.fromIterable(fields)).noSpaces
+    )
+
+  /** 本机 tts-config.json → 同步模型（存量明文 apiKey 同 STT 就地托管）。 */
+  private def readLocalTtsConfig(): Option[TtsPanelConfig] =
+    val f = TtsService.configPathFor(dataRoot)
+    if !os.isFile(f) then None
+    else
+      parser.parse(os.read(f)).toOption.flatMap { j =>
+        if !j.isObject then None
+        else
+          val hc = j.hcursor
+          val endpoint = hc.downField("endpoint").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          val model = hc.downField("model").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          val voices = hc
+            .downField("voices")
+            .as[Map[String, String]]
+            .toOption
+            .map(_.map((k, v) => k -> v.trim).filter(_._2.nonEmpty))
+            .getOrElse(Map.empty)
+          val apiKeyRaw = hc.downField("apiKey").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+          val present =
+            endpoint.isDefined || model.isDefined || apiKeyRaw.isDefined || hc.downField("voices").focus.isDefined
+          if !present then None
+          else
+            val apiKeyRef = apiKeyRaw.flatMap { raw =>
+              if raw.startsWith("secret:") then
+                if ConfigCredentialStore.isManagedReference(raw) then Some(raw)
+                else
+                  logger.warnSync("[account-sync] tts-config apiKey has an invalid managed reference shape — dropped")
+                  None
+              else
+                val ref = AccountCloudSyncHooks.withSuppressed {
+                  ConfigCredentialStore.persist(dataRoot, raw)
+                }
+                writeLocalTtsConfig(TtsPanelConfig(endpoint, model, voices, Some(ref)))
+                Some(ref)
+            }
+            Some(TtsPanelConfig(endpoint, model, voices, apiKeyRef))
+      }
+
+  private def writeLocalTtsConfig(cfg: TtsPanelConfig): Unit =
+    val voiceFields =
+      if cfg.voices.isEmpty then None
+      else
+        Some(
+          "voices" -> Json.fromJsonObject(
+            JsonObject.fromIterable(cfg.voices.toList.sortBy(_._1).map((k, v) => k -> v.asJson))
+          )
+        )
+    val fields = List(
+      cfg.apiKeyRef.map("apiKey" -> _.asJson),
+      cfg.model.map("model" -> _.asJson),
+      cfg.endpoint.map("endpoint" -> _.asJson),
+      voiceFields
+    ).flatten
+    AtomicJson.writeSyncRestricted(
+      TtsService.configPathFor(dataRoot),
+      Json.fromJsonObject(JsonObject.fromIterable(fields)).noSpaces
+    )
+
+  /**
+   * 本机 stand.json 顶层 `imagegen` 节 → 规范载荷（白名单字段重编码：provider 上
+   * 任何额外字段/内联明文 key 都被剥离；keyRef 只是 secrets 目录里的密钥文件名）。
+   */
+  private def readLocalImagegenPayload(): Option[Json] =
+    val cfgFile = PathUtil.configJsonReadPath(dataRoot)
+    if !os.isFile(cfgFile) then None
+    else
+      parser
+        .parse(os.read(cfgFile))
+        .toOption
+        .flatMap(_.hcursor.downField(PanelSectionImagegen).focus)
+        .filterNot(_.isNull)
+        .flatMap(decodeImagegenPanelPayload)
+        .map(encodeImagegenPanelPayload)
+        .filter(_.asObject.exists(_.nonEmpty))
+        .filter { payload =>
+          ConfigService.validateImagegenSection(payload) match
+            case Right(_) => true
+            case Left(err) =>
+              logger.warnSync(s"[account-sync] local imagegen section skipped: $err")
+              false
+        }
+
+  /**
+   * 拉取侧物化：用**规范重编码**后的载荷覆盖本机配置并触发热更；返回该规范载荷
+   * （用于记 `contentHash`，与收集侧同一份编码 ⇒ 无回声推送）。None = 载荷非法
+   * （含明文 apiKey 字段 / 引用形态非法 / provider 类型无适配器），不落盘不记录。
+   */
+  private def materializeRemotePanel(section: String, payload: Json): Option[Json] =
+    section match
+      case PanelSectionSpeechStt =>
+        decodeSttPanelPayload(payload).map { cfg =>
+          AccountCloudSyncHooks.withSuppressed {
+            writeLocalSttConfig(cfg)
+            SpeechConfigReload.notifyStt(dataRoot)
+          }
+          encodeSttPanelPayload(cfg)
+        }
+      case PanelSectionSpeechTts =>
+        decodeTtsPanelPayload(payload).map { cfg =>
+          AccountCloudSyncHooks.withSuppressed {
+            writeLocalTtsConfig(cfg)
+            SpeechConfigReload.notifyTts(dataRoot)
+          }
+          encodeTtsPanelPayload(cfg)
+        }
+      case PanelSectionImagegen =>
+        decodeImagegenPanelPayload(payload)
+          .map(encodeImagegenPanelPayload)
+          .filter(_.asObject.exists(_.nonEmpty))
+          .filter { canonical =>
+            ConfigService.validateImagegenSection(canonical) match
+              case Right(_) => true
+              case Left(err) =>
+                logger.warnSync(s"[account-sync] remote imagegen section rejected: $err")
+                false
+          }
+          .map { canonical =>
+            AccountCloudSyncHooks.withSuppressed {
+              upsertLocalImagegenSection(canonical)
+            }
+            canonical
+          }
+      case _ => None
+
+  private def deleteLocalPanel(section: String): Unit =
+    section match
+      case PanelSectionSpeechStt =>
+        val f = SttService.configPathFor(dataRoot)
+        try if os.exists(f) then os.remove(f)
+        catch
+          case e: Throwable => logger.warnSync(s"[account-sync] stt-config remove failed: ${e.getClass.getSimpleName}")
+        SpeechConfigReload.notifyStt(dataRoot)
+      case PanelSectionSpeechTts =>
+        val f = TtsService.configPathFor(dataRoot)
+        try if os.exists(f) then os.remove(f)
+        catch
+          case e: Throwable => logger.warnSync(s"[account-sync] tts-config remove failed: ${e.getClass.getSimpleName}")
+        SpeechConfigReload.notifyTts(dataRoot)
+      case PanelSectionImagegen => removeLocalImagegenSection()
+      case _ => ()
+
+  private def upsertLocalImagegenSection(canonical: Json): Unit =
+    import cats.effect.unsafe.implicits.global
+    ConfigService
+      .writeLocked {
+        IO.blocking {
+          val writePath = PathUtil.configJsonWritePath(dataRoot)
+          val readPath = PathUtil.configJsonReadPath(dataRoot)
+          val rootObj =
+            if os.isFile(readPath) then parser.parse(os.read(readPath)).getOrElse(Json.obj()) else Json.obj()
+          AtomicJson.writeSyncRestricted(writePath, rootObj.mapObject(_.add(PanelSectionImagegen, canonical)).spaces2)
+        }
+      }
+      .attempt
+      .unsafeRunSync() match
+      case Left(e) => logger.warnSync(s"[account-sync] imagegen section write failed: ${e.getClass.getSimpleName}")
+      case Right(_) => nebflow.core.tools.ToolRegistry.syncImageGenTool()
+
+  private def removeLocalImagegenSection(): Unit =
+    import cats.effect.unsafe.implicits.global
+    val readPath = PathUtil.configJsonReadPath(dataRoot)
+    if os.isFile(readPath) then
+      ConfigService
+        .writeLocked {
+          IO.blocking {
+            val rootObj = parser.parse(os.read(readPath)).getOrElse(Json.obj())
+            if rootObj.hcursor.downField(PanelSectionImagegen).focus.isDefined then
+              AtomicJson.writeSyncRestricted(
+                PathUtil.configJsonWritePath(dataRoot),
+                rootObj.mapObject(_.remove(PanelSectionImagegen)).spaces2
+              )
+          }
+        }
+        .attempt
+        .unsafeRunSync() match
+        case Left(e) => logger.warnSync(s"[account-sync] imagegen section remove failed: ${e.getClass.getSimpleName}")
+        case Right(_) => nebflow.core.tools.ToolRegistry.syncImageGenTool()
 
   // ── 收藏：本机档读取 + 设备作用域判据 ─────────────────────────────────────
 
@@ -736,6 +1088,33 @@ object AccountCloudSyncService:
 
   /** 收藏族（与 `CloudSyncCodec.AllowedFamilies` 和 `AccountSyncStore.Families` 同名，禁第二套拼写）。 */
   val FamilyFavorites: String = "favorites"
+
+  /**
+   * 设置面板配置族：STT / TTS / imagegen 设置节走 `panel:<section>`。
+   *
+   * 🔴 复用 `panel` 而不新造族名：neblink-server managed 同步白名单
+   * （`ACCOUNT_SYNC_MANAGED_FAMILIES`：`llm.providers` / `llm_config` / `secrets`
+   * / `favorites` / `panel`）对未知族整批 PUT 返回 400，且本地
+   * `CloudSyncCodec.AllowedFamilies`（静默丢弃白名单外族）与
+   * `AccountSyncStore.Families` 也收 `panel`；服务端按 `(family,itemKey)` 存
+   * 密文、不解析载荷 ⇒ 设置节借 `panel` 族零服务端改动即可上线。
+   */
+  val FamilyPanel: String = "panel"
+  val PanelSectionSpeechStt: String = "speech.stt"
+  val PanelSectionSpeechTts: String = "speech.tts"
+  val PanelSectionImagegen: String = "imagegen"
+
+  private val PanelSections: Set[String] =
+    Set(PanelSectionSpeechStt, PanelSectionSpeechTts, PanelSectionImagegen)
+
+  def panelItemKey(section: String): String = s"panel:$section"
+
+  def parsePanelItemKey(itemKey: String): Option[String] =
+    if itemKey.startsWith("panel:") then
+      val section = itemKey.drop("panel:".length)
+      if PanelSections.contains(section) then Some(section) else None
+    else None
+
   val DefaultDebounceMs: Long = 800L
 
   /** 失败重试梯（毫秒）：60s → 5min → 15min，之后稳在 15min（依据见构造参数注释）。 */
@@ -782,7 +1161,8 @@ object AccountCloudSyncService:
     lastError: Option[String],
     syncedLlmCount: Int,
     syncedSecretCount: Int,
-    syncedFavoriteCount: Int = 0
+    syncedFavoriteCount: Int = 0,
+    syncedPanelCount: Int = 0
   )
 
   final case class SecretSyncPayload(
@@ -869,6 +1249,142 @@ object AccountCloudSyncService:
       (path, title, c.downField("savedAt").as[Long].toOption.getOrElse(0L))
     }
 
+  // ── 设置面板配置族载荷（STT / TTS / imagegen）────────────────────────────
+  //
+  // 收集与拉取两侧共用同一份编码 ⇒ `contentHash` 两侧同值、不产生回声推送。
+  // 🔴 凭据红线：STT/TTS 载荷只带 `apiKeyRef`（托管引用指针，形态
+  // `secret:config-<32hex>`），**绝不带 apiKey 明文**；解码侧见明文 `apiKey`
+  // 字段或非法引用形态即整条判非法（fail-closed，不落盘也不记 hash）。
+  // imagegen 只带 `keyRef`（secrets 目录里的密钥文件名），值走 secrets 族。
+
+  final case class SttPanelConfig(
+    endpoint: Option[String],
+    model: Option[String],
+    enabled: Boolean,
+    apiKeyRef: Option[String]
+  )
+
+  final case class TtsPanelConfig(
+    endpoint: Option[String],
+    model: Option[String],
+    voices: Map[String, String],
+    apiKeyRef: Option[String]
+  )
+
+  private def optTrimmedString(j: Json, field: String): Option[Option[String]] =
+    j.hcursor.downField(field).focus match
+      case None => Some(None)
+      case Some(v) if v.isNull => Some(None)
+      case Some(v) => v.asString.map(s => Some(s.trim).filter(_.nonEmpty))
+
+  private def hasPlaintextApiKeyField(j: Json): Boolean =
+    j.hcursor.downField("apiKey").focus.exists(v => !v.isNull && v.asString.exists(_.trim.nonEmpty))
+
+  private def decodeManagedRef(j: Json): Option[Option[String]] =
+    optTrimmedString(j, "apiKeyRef") match
+      case None => None
+      case Some(None) => Some(None)
+      case Some(Some(ref)) =>
+        if ConfigCredentialStore.isManagedReference(ref) then Some(Some(ref)) else None
+
+  def encodeSttPanelPayload(cfg: SttPanelConfig): Json =
+    Json.fromJsonObject(
+      JsonObject.fromIterable(
+        List(
+          cfg.endpoint.map("endpoint" -> _.asJson),
+          cfg.model.map("model" -> _.asJson),
+          Some("enabled" -> cfg.enabled.asJson),
+          cfg.apiKeyRef.map("apiKeyRef" -> _.asJson)
+        ).flatten
+      )
+    )
+
+  def decodeSttPanelPayload(j: Json): Option[SttPanelConfig] =
+    if !j.isObject || hasPlaintextApiKeyField(j) then None
+    else
+      for
+        endpoint <- optTrimmedString(j, "endpoint")
+        model <- optTrimmedString(j, "model")
+        enabled <- j.hcursor.downField("enabled").focus match
+          case None => Some(true)
+          case Some(v) if v.isNull => Some(true)
+          case Some(v) => v.asBoolean
+        apiKeyRef <- decodeManagedRef(j)
+      yield SttPanelConfig(endpoint, model, enabled, apiKeyRef)
+
+  def encodeTtsPanelPayload(cfg: TtsPanelConfig): Json =
+    val voiceFields =
+      if cfg.voices.isEmpty then None
+      else
+        Some(
+          "voices" -> Json.fromJsonObject(
+            JsonObject.fromIterable(cfg.voices.toList.sortBy(_._1).map((k, v) => k -> v.asJson))
+          )
+        )
+    Json.fromJsonObject(
+      JsonObject.fromIterable(
+        List(
+          cfg.endpoint.map("endpoint" -> _.asJson),
+          cfg.model.map("model" -> _.asJson),
+          voiceFields,
+          cfg.apiKeyRef.map("apiKeyRef" -> _.asJson)
+        ).flatten
+      )
+    )
+
+  def decodeTtsPanelPayload(j: Json): Option[TtsPanelConfig] =
+    if !j.isObject || hasPlaintextApiKeyField(j) then None
+    else
+      for
+        endpoint <- optTrimmedString(j, "endpoint")
+        model <- optTrimmedString(j, "model")
+        voices <- j.hcursor.downField("voices").focus match
+          case None => Some(Map.empty[String, String])
+          case Some(v) if v.isNull => Some(Map.empty[String, String])
+          case Some(v) =>
+            v.asObject.flatMap { o =>
+              val entries = o.toList.map { case (k, vv) => vv.asString.map(s => k -> s.trim).filter(_._2.nonEmpty) }
+              if entries.forall(_.isDefined) then Some(entries.flatten.toMap) else None
+            }
+        apiKeyRef <- decodeManagedRef(j)
+      yield TtsPanelConfig(endpoint, model, voices, apiKeyRef)
+
+  /** imagegen 载荷解码（未知字段由 circe 解码忽略，重编码时按白名单字段重建）。 */
+  def decodeImagegenPanelPayload(j: Json): Option[ImageGenConfig] =
+    if !j.isObject then None else j.as[ImageGenConfig].toOption
+
+  /** imagegen 载荷规范编码：白名单字段（enabled/defaultProvider/providers 及各 provider 已知字段）。 */
+  def encodeImagegenPanelPayload(cfg: ImageGenConfig): Json =
+    val providerFields = cfg.providers.filter(_.nonEmpty).map { providers =>
+      "providers" -> Json.fromJsonObject(
+        JsonObject.fromIterable(
+          providers.toList.sortBy(_._1).map { case (name, pc) =>
+            name -> Json.fromJsonObject(
+              JsonObject.fromIterable(
+                List(
+                  Some("type" -> pc.`type`.asJson),
+                  Some("model" -> pc.model.asJson),
+                  pc.baseUrl.map("baseUrl" -> _.asJson),
+                  pc.keyRef.map("keyRef" -> _.asJson),
+                  pc.timeoutMs.map("timeoutMs" -> _.asJson),
+                  pc.responseFormat.map("responseFormat" -> _.asJson)
+                ).flatten
+              )
+            )
+          }
+        )
+      )
+    }
+    Json.fromJsonObject(
+      JsonObject.fromIterable(
+        List(
+          cfg.enabled.map("enabled" -> _.asJson),
+          cfg.defaultProvider.map(_.trim).filter(_.nonEmpty).map("defaultProvider" -> _.asJson),
+          providerFields
+        ).flatten
+      )
+    )
+
   /** 作用域准入（密钥与收藏共用）：account 面一律准入，device 面只准入本机。 */
   def scopeAllowed(scope: String, targetDevIdOpt: Option[String], localDevId: String): Boolean =
     SecretsCatalog.normalizeScope(scope) == SecretsCatalog.ScopeAccount || targetDevIdOpt.contains(localDevId)
@@ -881,6 +1397,7 @@ object AccountCloudSyncService:
       case FamilyLlmConfig => true
       case FamilySecrets => localScope(parseSecretItemKey(itemKey))
       case FamilyFavorites => localScope(parseFavoriteItemKey(itemKey))
+      case FamilyPanel => parsePanelItemKey(itemKey).isDefined
       case _ => false
 
   def compareRank(
