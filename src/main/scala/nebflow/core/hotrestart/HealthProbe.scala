@@ -151,10 +151,18 @@ end ProbeEndpoint
 object HealthHttp:
 
   def fetch(host: String, port: Int, timeoutMs: Int, path: String = ProbeEndpoint.Path): IO[Either[String, Json]] =
+    IO.blocking(fetchSync(host, port, timeoutMs, path))
+
+  /**
+   * 同步取健康载荷（与 [[fetch]] 同一实现体）：给「单线程有界轮询」场景直接调用
+   * （例如 [[nebflow.cli.UpgradePrecheck]] 的 canary 轮询——那里的等待/取样全在有界
+   * 阻塞循环里做，不依赖定时器唤醒）。
+   */
+  def fetchSync(host: String, port: Int, timeoutMs: Int, path: String = ProbeEndpoint.Path): Either[String, Json] =
     // host 归一化唯一入口（v6 加方括号，device-flap-and-ipv6-dial 批 2026-11-26）：
     // 下面三处插值都用归一化后的 host，免得 URL 与日志说两个地址。
     val h = nebflow.neblink.core.EndpointPreference.urlHost(host)
-    IO.blocking {
+    try
       val conn = HttpFaces
         .urlConnection(
           // 恒直连（HttpFaces.UrlProxyFace.NoProxy＝openConnection(Proxy.NO_PROXY)）——loopback 探测
@@ -175,9 +183,9 @@ object HealthHttp:
           val body = Using.resource(scala.io.Source.fromInputStream(conn.getInputStream, "UTF-8"))(_.mkString)
           io.circe.parser.parse(body).left.map(err => s"undecodable health payload: ${err.message}")
       finally conn.disconnect()
-    }.handleErrorWith(e =>
-      IO.pure(Left(s"health fetch failed (http://$h:$port$path): ${Option(e.getMessage).getOrElse(e.toString)}"))
-    )
+    catch
+      case NonFatal(e) =>
+        Left(s"health fetch failed (http://$h:$port$path): ${Option(e.getMessage).getOrElse(e.toString)}")
 
 end HealthHttp
 
