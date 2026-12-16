@@ -216,6 +216,8 @@ export function mdImageFailHtml(ref, status, detail) {
 export function showMdImageFailure(img) {
   if (!img || !img.isConnected) return;
   const ds = img.dataset || {};
+  // 链接图（md-link-image 批）：失败回退成原普通链接，不落图片失败占位。
+  if (ds.nfLinkHref && replaceWithLinkImageFallback(img)) return;
   const authored = ds.nfMdEmbed ? `![[${ds.nfMdEmbed}]]` : (ds.nfMdSrc || img.getAttribute('src') || '');
   const box = document.createElement('div');
   box.className = 'nf-md-img-fail';
@@ -276,6 +278,104 @@ export function mdImageNoDocNode(ref) {
   pathEl.textContent = ref;
   box.append(head, reason, pathEl);
   return box;
+}
+
+// ── 链接形式图片的回退（md-link-image 批，2026-12-16）─────────────────────────
+// markdown 把图片写成链接（`[说明](https://…/x.png)` / 裸图片 URL）时，渲染器
+// （utils.js + mdLinkImages.js）产出 `<img class="nf-zoom-img nf-md-link-img" …>`，
+// 并用 data-nf-link-* 记住原链接三要素（href / 文本 / title）。**链接图失败 ⇒
+// 退回原普通链接**（作者要求「失败时要有优雅回退（显示为普通链接）」），而标准
+// 图片语法 `![alt](url)` 仍走既有 nf-md-img-fail 明确占位（零行为变更）。
+//   · 远端链接图经同源代理 `/api/link/img?u=` 取字节（CSP / SSRF / content-type
+//     嗅探与缓存都在既有端点一侧）——代理失败 ⇒ 文档级 error 捕获立刻换回 <a>；
+//   · 本地/相对路径链接图走既有候选级联（vault 根自愈保留），走到终局失败时
+//     （铸票全拒 / 无文档上下文 / 级联终局）换回 <a>；
+//   · Canvas viewer 的字符串级铸票失败面用 linkFallbackHtmlFromTag 同口径。
+
+/** 回退链接 href 纵深校验：http(s) 或安全相对/本机路径；其余（javascript:/data:/
+ *  protocol-relative / 控制字符）一律拒绝。 */
+export function isSafeLinkImageHref(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s || s.length > 2048) return false;
+  if (/[\u0000-\u001f\u007f]/.test(s)) return false;
+  if (s.startsWith('//') || s.startsWith('\\')) return false;
+  if (/^[A-Za-z]:(?:[\\/]|%5c|%2f)/i.test(s)) return true; // Windows 绝对路径（非 scheme）
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(s);
+  if (m) return /^(https?)$/i.test(m[1]);
+  return true; // 相对路径
+}
+
+/** 解 HTML 属性转义（linkFallbackHtmlFromTag 读回的 data-* 值）。 */
+function decodeHtmlAttrValue(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+/** 由一枚链接图 <img> 构造回退 <a>（不替换节点；非链接图 / href 不安全 ⇒ null）。 */
+export function linkImageFallbackAnchor(img) {
+  if (!img || !img.dataset) return null;
+  const href = String(img.dataset.nfLinkHref || '');
+  if (!href || !isSafeLinkImageHref(href)) return null;
+  const a = document.createElement('a');
+  a.className = 'nf-md-link-img-fallback';
+  a.setAttribute('href', href);
+  a.setAttribute('target', '_blank');
+  a.setAttribute('rel', 'noopener noreferrer nofollow');
+  const title = String(img.dataset.nfLinkTitle || '');
+  if (title) a.setAttribute('title', title);
+  a.textContent = String(img.dataset.nfLinkText || href);
+  return a;
+}
+
+/** 把链接图 <img>（连同聊天块级图外壳 .nf-md-figure / .nf-md-img-wrap）换回普通
+ *  链接 <a>。成功 true；非链接图 / 无父节点 ⇒ false（调用方继续既有失败面）。 */
+export function replaceWithLinkImageFallback(img) {
+  if (!img || !img.dataset || !img.dataset.nfLinkHref) return false;
+  const a = linkImageFallbackAnchor(img);
+  if (!a) return false;
+  const fig = img.closest ? img.closest('.nf-md-figure') : null;
+  if (fig && fig.parentNode) { fig.replaceWith(a); return true; }
+  const wrap = img.closest ? img.closest('.nf-md-img-wrap') : null;
+  if (wrap && wrap.parentNode) { wrap.replaceWith(a); return true; }
+  if (img.parentNode) { img.replaceWith(a); return true; }
+  return false;
+}
+
+/** 字符串级回退：从一枚链接图 <img ... data-nf-link-href="…"> 的标签片段产出
+ *  与原链接等价的 <a> HTML；非链接图 / href 不安全 ⇒ null。 */
+export function linkFallbackHtmlFromTag(tagHtml) {
+  const src = String(tagHtml == null ? '' : tagHtml);
+  const hrefM = /data-nf-link-href="([^"]*)"/.exec(src);
+  if (!hrefM) return null;
+  const href = decodeHtmlAttrValue(hrefM[1]);
+  if (!isSafeLinkImageHref(href)) return null;
+  const textM = /data-nf-link-text="([^"]*)"/.exec(src);
+  const titleM = /data-nf-link-title="([^"]*)"/.exec(src);
+  const text = textM ? decodeHtmlAttrValue(textM[1]) : href;
+  const title = titleM ? decodeHtmlAttrValue(titleM[1]) : '';
+  return `<a class="nf-md-link-img-fallback" href="${escapeAttr(href)}"`
+    + (title ? ` title="${escapeAttr(title)}"` : '')
+    + ` target="_blank" rel="noopener noreferrer nofollow">${escapeAttr(text || href)}</a>`;
+}
+
+let _linkImgFallbackBound = false;
+
+/** 文档级 error 捕获：远端链接图（经 /api/link/img?u= 同源代理）加载失败 ⇒ 立即
+ *  退回普通链接。本地/相对链接图的失败由候选级联走到终局后回退（保留 vault 根
+ *  自愈腿），这里只接管代理腿并拦下后续失败面（不让它再落 nf-md-img-fail）。 */
+export function installMdLinkImageFallback() {
+  if (_linkImgFallbackBound || typeof document === 'undefined') return;
+  _linkImgFallbackBound = true;
+  document.addEventListener('error', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement)) return;
+    const ds = target.dataset || {};
+    if (!ds.nfLinkHref) return;
+    const src = target.getAttribute('src') || '';
+    if (!src.startsWith('/api/link/img?')) return;
+    if (replaceWithLinkImageFallback(target)) event.stopPropagation();
+  }, true);
 }
 
 // ── onerror 级联（与文档查看器逐字同源）─────────────────────────────────────
@@ -451,8 +551,9 @@ export async function resolveRelativeImages(scope, opts = {}) {
     if (MD_IMG_BROWSER_RE.test(String(ref).trim())) continue; // 浏览器的事
     const absolute = ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref);
     // 无文档上下文 + 相对引用 ⇒ 明确占位，零网络（不发明页面相对 404）。
+    // 链接形式图片（[说明](x.png)）无文档上下文 ⇒ 退回普通链接。
     if (!docDir && !vaultRoot && !absolute) {
-      img.replaceWith(mdImageNoDocNode(ref));
+      if (!replaceWithLinkImageFallback(img)) img.replaceWith(mdImageNoDocNode(ref));
       continue;
     }
     // 同步摘 src（见头注）；dataset 载荷与字符串级 pass 同名同义（nf-md-src 一律
@@ -482,7 +583,9 @@ export async function resolveRelativeImages(scope, opts = {}) {
     const unknown = all.filter((p) => !tickets.get(p) && !rejects.has(p));
     const usable = live.concat(unknown);
     if (!usable.length) {
-      // 全部候选被端点拒绝 ⇒ 零请求，当场给明确失败占位（原因来自服务端判决）。
+      // 全部候选被端点拒绝 ⇒ 零请求，当场给明确失败占位（原因来自服务端判决）；
+      // 链接形式图片退回原普通链接（md-link-image 批）。
+      if (replaceWithLinkImageFallback(t.img)) return;
       const first = all.find((p) => rejects.has(p)) || all[0];
       t.img.replaceWith(mdImageFailNode(t.ref, reasonStatus(rejects.get(first)), rejects.get(first)));
       return;

@@ -1,7 +1,13 @@
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
 import { transformLinksAndPaths } from './linkLayer.js';
+// 链接形式图片（md-link-image 批，2026-12-16）：`[说明](https://…/x.png)` / 裸图片
+// URL → 内联图片（ChatGPT 式）；失败回退普通链接（mdImagePass 单一实现）。
+import { classifyImageLink, renderImageLinkMarkup } from './mdLinkImages.js';
+import { installMdLinkImageFallback } from './mdImagePass.js';
 import state from './state.js';
+
+installMdLinkImageFallback();
 
 // ask-code-copy 修（2026-12-01）：代码块复制改走剪贴板单源（安全上下文
 // navigator.clipboard；局域网 http 非安全上下文回退 textarea+execCommand）。
@@ -227,20 +233,66 @@ function safeMarkedRenderer() {
 /** @type {any} */
 let _streamRenderer = null;
 
+/** Normalize marked's positional link args vs. token-object form into one shape
+ *  (label HTML rendered inline). @returns {{ href: string, title: string, label: string }} */
+function _linkArgs(href, title, text, renderer) {
+  const tokenForm = href && typeof href === 'object';
+  const hrefStr = String(tokenForm ? (href.href || '') : (href || ''));
+  const titleStr = String(tokenForm ? (href.title || '') : (title || ''));
+  const label = tokenForm
+    ? (href.tokens && href.tokens.length && renderer.parser
+      ? renderer.parser.parseInline(href.tokens)
+      : String(href.text != null ? href.text : hrefStr))
+    : String(text != null ? text : hrefStr);
+  return { href: hrefStr, title: titleStr, label };
+}
+
 /** Streaming-frame renderer (chat-markdown-inline-images prototype, 2026-12-15):
  *  while a message is still being written (`opts.stream`), image tokens are
  *  suppressed so a half-finished `![alt](pa…` never flashes as text and a
  *  complete image never fires a ticket/byte request per frame. The final
- *  render (`stream:false`) emits the images once. Null = library shape unknown
- *  → fall through to the default renderer (fail-safe, not fail-closed: only
- *  the image-suppression leg is skipped). */
+ *  render (`stream:false`) emits the images once. Link-form images
+ *  (`[说明](…/x.png)`, bare image URL) are suppressed the same way (md-link-image
+ *  batch, 2026-12-16). Null = library shape unknown → fall through to the
+ *  default renderer (fail-safe, not fail-closed: only the image-suppression leg
+ *  is skipped). */
 function streamMarkedRenderer() {
   if (_streamRenderer !== null || typeof marked === 'undefined') return _streamRenderer;
   const Base = /** @type {any} */ (marked).Renderer;
   if (typeof Base !== 'function') return null;
   const r = new Base();
+  const defaultLink = r.link;
   r.image = () => '';
+  r.link = function (/** @type {any} */ href, /** @type {any} */ title, /** @type {any} */ text) {
+    const a = _linkArgs(href, title, text, r);
+    if (classifyImageLink(a.href)) return '';
+    return defaultLink.call(this, a.href, a.title, a.label);
+  };
   _streamRenderer = r;
+  return r;
+}
+
+/** @type {any} */
+let _linkImageRenderer = null;
+
+/** Trusted (non-stream) renderer (md-link-image batch, 2026-12-16): link tokens
+ *  whose href is an image URL become `<img class="nf-zoom-img nf-md-link-img">`
+ *  (markup / classification single source = mdLinkImages.js); every other link
+ *  goes through marked's default link renderer unchanged. Null = library shape
+ *  unknown → callers fall through to the default renderer (normal links). */
+function linkImageMarkedRenderer() {
+  if (_linkImageRenderer !== null || typeof marked === 'undefined') return _linkImageRenderer;
+  const Base = /** @type {any} */ (marked).Renderer;
+  if (typeof Base !== 'function') return null;
+  const r = new Base();
+  const defaultLink = r.link;
+  r.link = function (/** @type {any} */ href, /** @type {any} */ title, /** @type {any} */ text) {
+    const a = _linkArgs(href, title, text, r);
+    const img = renderImageLinkMarkup(a.href, a.title, a.label);
+    if (img != null) return img;
+    return defaultLink.call(this, a.href, a.title, a.label);
+  };
+  _linkImageRenderer = r;
   return r;
 }
 
@@ -1387,12 +1439,17 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
   // safe 档：**逐次调用**注入硬化渲染器（marked.parse 的 per-call option，
   // 实测不污染后续调用 ⇒ agent 面永远走默认渲染器；禁 marked.use 全局换装，
   // 那会在流式交叠时串档）。降级器缺席 ⇒ 上游已 fail closed（走不到这里）。
-  let streamRenderer = null;
-  if (!safeRenderer && streamMode && chatImagesOn) streamRenderer = streamMarkedRenderer();
+  // md-link-image 批（2026-12-16）：trusted 档的链接形式图片（`[说明](…/x.png)` /
+  // 裸图片 URL）走 linkImageMarkedRenderer；流式档走 streamMarkedRenderer（图片与
+  // 链接图一起吞到定稿帧）；safe 档（外部消息）永不自动取图，保持 safeRenderer。
+  let renderer = null;
+  if (safeRenderer) renderer = safeRenderer;
+  else if (streamMode && chatImagesOn) renderer = streamMarkedRenderer();
+  else if (chatImagesOn) renderer = linkImageMarkedRenderer();
   let html = marked.parse(protected_, {
     headerIds: false,
     tokenizer: createCjkEmphasisTokenizer(marked),
-    ...(safeRenderer ? { renderer: safeRenderer } : streamRenderer ? { renderer: streamRenderer } : {}),
+    ...(renderer ? { renderer } : {}),
   });
   // 流式帧里除 image token 外的裸 HTML <img>（可信档允许 raw HTML）同样不出图。
   if (streamMode && chatImagesOn) html = html.replace(/<img\b[^>]*>/gi, '');
