@@ -1,13 +1,14 @@
 /* forwardPicker.css — "Select Chat" forward target picker (C-2).
- * 2026-12-15 手机端转发链路整改（作者令）：
- *   · 视觉回到全站设计令牌（--ds-surface / --ds-border / --color-text /
- *     --glass-control-bg / --btn-shadow / --ds-radius-*），私有 --fwd-* 色板整块退役；
- *   · 列表行 = 消息页会话列表行族（.fm-row.fm-conv-row / .fm-conv-avatar-col /
- *     .fm-row-meta / .fm-conv-top / .fm-conv-summary），只是类名复用，零第二套行形态；
- *   · 搜索框 = socialSearchCore.buildFieldShell 的 `.sf-field.nf-glass`（css/searchField.css
- *     几何单源），本文件只给外壳留白；
- *   · 确认卡按钮 = `.ds-btn` / `.ds-btn--primary`（design-system.css 扁平六态）；
- *   · 自造 `.nf-fwd-toast` 整族删除（成功通知走 modal.showToast 统一通知）。
+ * 2026-12-16 面板设计标准对齐批（#4958）：
+ *   · 标题槽走面板标题三令牌（--ds-panel-title-fs/-fw/-lh，panel-spec §1.1 T6/T7）；
+ *   · 默认无分隔线（留白分隔，panel-spec §4）；间距走 --ds-space-* / --ds-panel-*；
+ *   · 列表行 = 消息页会话行族（.fm-row.fm-conv-row），选中态 = aria-selected +
+ *     --color-frame-active；搜索框 = buildFieldShell 的 `.sf-field.nf-glass`；
+ *   · 确认卡模式切换 = 标准分段切换条（js/uiKit createUiSegmentedBar，.ui-seg-*），
+ *     按钮 = createUiButton（主按钮 .ui-btn-primary = 蓝宝石蓝 + 白字，ui-kit-spec §1.2）；
+ *   · 手机层顶部悬浮件（返回钮 .mfs-back.g2-fab + 标题胶囊 .mobile-panel-capsule.nf-glass）
+ *     由 js/mobile/popSheet.js mobileSheetBack 注入（mobile-chrome-spec §3.2 #48），
+ *     弹窗体通顶滚动、内部 padding-top 让出 --mchrome-clear + 安全区（S-2）。
  * 桌面：实底居中模态；手机（is-mobile）：全屏页面（背景 --color-bg，零横向溢出）。
  */
 
@@ -16,10 +17,11 @@
   inset: 0;
   z-index: 12000;
   background: rgba(0, 0, 0, 0.45);
+  border-radius: var(--ds-radius-none);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: var(--ds-space-4);
   box-sizing: border-box;
 }
 
@@ -36,35 +38,38 @@
   -webkit-backdrop-filter: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   box-sizing: border-box;
 }
 
-/* Mobile full-screen page navigation (zero horizontal overflow at 390px) */
+/* Mobile full-screen page (zero horizontal overflow at 390px) */
 .nf-fwd-overlay.is-mobile {
   padding: 0;
   background: var(--color-bg);
+  border-radius: var(--ds-radius-none);
 }
 
 .nf-fwd-overlay.is-mobile .nf-fwd-dialog {
   width: 100%;
   max-width: 100vw;
   height: 100%;
-  max-height: 100vh;
   max-height: 100dvh;
   background: var(--color-bg);
   border: none;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   box-shadow: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
+/* Desktop / narrow fallback header: Cancel | Select Chat | spacer.
+   默认无分隔线（留白分隔）——不再画 border-bottom。 */
 .nf-fwd-header {
   display: grid;
   grid-template-columns: 72px 1fr 72px;
   align-items: center;
-  min-height: 48px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--ds-border, var(--color-frame-border));
+  min-height: var(--ds-panel-row-h, 48px);
+  padding: 0 var(--ds-space-3);
   background: transparent;
   flex-shrink: 0;
   box-sizing: border-box;
@@ -77,25 +82,27 @@
   color: var(--color-text);
   font-family: inherit;
   font-size: var(--ds-fs-body);
-  font-weight: 500;
+  font-weight: var(--ds-fw-btn);
   min-height: var(--ds-hit-control, 36px);
-  padding: 6px 8px;
+  padding: var(--ds-space-1h) var(--ds-space-2);
   border-radius: var(--ds-radius-button);
   cursor: pointer;
-}
-body.mobile-layer .nf-fwd-header-cancel {
-  min-height: var(--mtap, 44px);
-  font-size: var(--ds-fs-mobile-sub, 15px);
 }
 
 .nf-fwd-header-cancel:hover {
   background: var(--color-frame-hover);
 }
 
+.nf-fwd-header-cancel:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
 .nf-fwd-header-title {
   justify-self: center;
-  font-size: var(--ds-fs-title);
-  font-weight: 600;
+  font-size: var(--ds-panel-title-fs);
+  font-weight: var(--ds-panel-title-fw);
+  line-height: var(--ds-panel-title-lh);
   color: var(--color-text);
   white-space: nowrap;
   overflow: hidden;
@@ -112,7 +119,6 @@ body.mobile-layer .nf-fwd-header-cancel {
   z-index: 2;
   padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
   background: transparent;
-  border-bottom: 1px solid var(--ds-border, var(--color-frame-border));
   flex-shrink: 0;
   box-sizing: border-box;
 }
@@ -133,20 +139,38 @@ body.mobile-layer .nf-fwd-header-cancel {
   -webkit-overflow-scrolling: touch;
 }
 
+.nf-fwd-overlay.is-mobile .nf-fwd-search-wrap {
+  position: static;
+  top: auto;
+  z-index: auto;
+  padding: var(--ds-space-2) var(--ds-space-4) var(--ds-space-3);
+}
+
+.nf-fwd-overlay.is-mobile .nf-fwd-list-wrap {
+  flex: none;
+  overflow: visible;
+  padding-top: 0;
+  padding-bottom: var(--ds-space-4);
+}
+
 .nf-fwd-section {
-  padding: 2px 0;
+  padding: 0;
+}
+
+.nf-fwd-section + .nf-fwd-section {
+  margin-top: var(--ds-panel-group-gap);
 }
 
 .nf-fwd-section-title {
   padding: var(--ds-space-2) var(--ds-space-inline-x) var(--ds-space-1);
   font-size: var(--ds-fs-hint);
-  font-weight: 600;
+  font-weight: var(--ds-fw-title);
   color: var(--color-text-muted, var(--color-text-dim));
   letter-spacing: 0.02em;
 }
 
 /* 行 = .fm-row.fm-conv-row（消息页会话行族，friends.css）；这里只清掉 <button>
-   的 UA 默认样式并补 hover 面（几何/字阶/内距全部由 fm-conv-row 家族给）。 */
+   的 UA 默认样式并补 hover / 选中态（几何/字阶/内距全部由 fm-conv-row 家族给）。 */
 .nf-fwd-item {
   width: 100%;
   border: none;
@@ -160,9 +184,19 @@ body.mobile-layer .nf-fwd-header-cancel {
   appearance: none;
 }
 
-.nf-fwd-item:hover,
-.nf-fwd-item:focus-visible {
+/* 选择器前置 .nf-fwd-overlay：sapphire.css 的行族幽灵底
+   `:is(.fm-row, …, .neblink-peer.fm-device-row, …)` 因 :is() 取最高特异性 (0,2,0)
+   且加载更晚，会把同档 (0,2,0) 的 hover/选中底压回 transparent —— 前缀提到 (0,3,0)
+   让本弹窗行态真正生效。 */
+.nf-fwd-overlay .nf-fwd-item:hover,
+.nf-fwd-overlay .nf-fwd-item:focus-visible {
   background: var(--glass-control-bg-hover);
+}
+
+.nf-fwd-overlay .nf-fwd-item[aria-selected="true"],
+.nf-fwd-overlay .nf-fwd-item[aria-selected="true"]:hover {
+  background: var(--color-frame-active);
+  border-radius: var(--ds-radius-button);
 }
 
 .nf-fwd-avatar-fallback {
@@ -193,7 +227,7 @@ body.mobile-layer .nf-fwd-header-cancel {
 }
 
 .nf-fwd-empty {
-  padding: 40px 16px;
+  padding: 40px var(--ds-space-4);
   text-align: center;
   font-size: var(--ds-fs-body);
   color: var(--color-text-muted, var(--color-text-dim));
@@ -205,16 +239,19 @@ body.mobile-layer .nf-fwd-header-cancel {
   inset: 0;
   z-index: 5;
   background: rgba(0, 0, 0, 0.5);
+  border-radius: var(--ds-radius-none);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: var(--ds-space-4);
   box-sizing: border-box;
 }
 
 .nf-fwd-confirm-card {
   width: 360px;
   max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   background: var(--ds-surface, var(--color-surface));
   color: var(--color-text);
   border: 1px solid var(--ds-border, var(--color-frame-border));
@@ -230,15 +267,16 @@ body.mobile-layer .nf-fwd-header-cancel {
 }
 
 .nf-fwd-confirm-title {
-  font-size: var(--ds-fs-title);
-  font-weight: 600;
+  font-size: var(--ds-panel-title-fs);
+  font-weight: var(--ds-panel-title-fw);
+  line-height: var(--ds-panel-title-lh);
   color: var(--color-text);
 }
 
 .nf-fwd-confirm-target {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ds-space-inline-x);
   min-width: 0;
 }
 
@@ -247,12 +285,12 @@ body.mobile-layer .nf-fwd-header-cancel {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-2);
 }
 
 .nf-fwd-confirm-target-name {
   font-size: var(--ds-fs-subtitle);
-  font-weight: 500;
+  font-weight: var(--ds-fw-btn);
   color: var(--color-text);
   white-space: nowrap;
   overflow: hidden;
@@ -262,43 +300,13 @@ body.mobile-layer .nf-fwd-header-cancel {
 /* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）─────────────── */
 .nf-fwd-confirm-count {
   font-size: var(--ds-fs-hint);
-  font-weight: 500;
+  font-weight: var(--ds-fw-btn);
   color: var(--color-text-muted, var(--color-text-dim));
   font-variant-numeric: tabular-nums;
 }
 
-.nf-fwd-mode-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.nf-fwd-mode-btn {
-  font-family: inherit;
-  font-size: var(--ds-fs-body);
-  font-weight: 500;
-  min-height: var(--ds-hit-control, 36px);
-  padding: 6px 12px;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--ds-border, var(--color-frame-border));
-  background: transparent;
-  color: var(--color-text-muted, var(--color-text-dim));
-  cursor: pointer;
-}
-
-.nf-fwd-mode-btn.on {
-  background: var(--glass-control-bg);
-  border-color: var(--color-text);
-  color: var(--color-text);
-}
-
-.nf-fwd-mode-btn:focus-visible {
-  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: calc(var(--nf-focus-ring-w) * -1);
-}
-
 .nf-fwd-confirm-preview {
-  padding: 10px 12px;
+  padding: var(--ds-space-inline-x) var(--ds-space-3);
   border-radius: var(--ds-radius-input);
   background: var(--ds-surface-sunken, var(--color-bg));
   border: 1px solid var(--ds-border, var(--color-frame-border));
@@ -316,7 +324,7 @@ body.mobile-layer .nf-fwd-header-cancel {
 .nf-fwd-confirm-note {
   width: 100%;
   box-sizing: border-box;
-  padding: 8px 10px;
+  padding: var(--ds-space-2) var(--ds-space-inline-x);
   border-radius: var(--ds-radius-input);
   border: 1px solid var(--glass-control-border);
   background: var(--glass-control-bg);
@@ -338,17 +346,17 @@ body.mobile-layer .nf-fwd-header-cancel {
 
 .nf-fwd-confirm-actions {
   display: flex;
-  gap: 10px;
+  gap: var(--ds-space-2);
   justify-content: flex-end;
-  margin-top: 4px;
+  margin-top: var(--ds-space-1);
 }
 
-/* `.ds-btn` 给六态与配色；这里只做等分与整行高度。 */
+/* 按钮形态/配色/焦点环由 `.ui-btn`（ui-kit.css）+ createUiButton 单源给；
+   这里只做等分与整行高度。 */
 .nf-fwd-btn-cancel,
 .nf-fwd-btn-send {
-  flex: 1;
-  min-height: 38px;
-  font-size: var(--ds-fs-subtitle);
+  flex: 1 1 0;
+  min-height: var(--ds-hit-control, 36px);
 }
 
 /* ── 录音文稿转发（批 2c 审计 E2–E5 · 保留结构，色值改设计令牌）──────────── */
@@ -358,15 +366,16 @@ body.mobile-layer .nf-fwd-header-cancel {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 6px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--ds-border, var(--color-frame-border));
+  gap: var(--ds-space-1) var(--ds-space-1h);
+  margin: 0 var(--ds-space-3) var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-input);
   background: var(--ds-surface-sunken, var(--color-bg));
   font-size: var(--ds-fs-hint);
   color: var(--color-text);
   min-width: 0;
 }
-.nf-fwd-source-name { font-size: var(--ds-fs-body); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.nf-fwd-source-name { font-size: var(--ds-fs-body); font-weight: var(--ds-fw-title); min-width: 0; overflow-wrap: anywhere; }
 .nf-fwd-source-meta { color: var(--color-text-muted, var(--color-text-dim)); }
 .nf-fwd-source-terms { color: var(--color-text-muted, var(--color-text-dim)); }
 
@@ -375,7 +384,7 @@ body.mobile-layer .nf-fwd-header-cancel {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ds-space-2);
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -385,14 +394,4 @@ body.mobile-layer .nf-fwd-header-cancel {
   opacity: 0.8;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.nf-fwd-prompt-toggle {
-  flex: none;
-  padding: 4px 8px;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--ds-border, var(--color-frame-border));
-  background: var(--glass-control-bg);
-  color: var(--color-text);
-  font-size: var(--ds-fs-hint);
-  cursor: pointer;
 }

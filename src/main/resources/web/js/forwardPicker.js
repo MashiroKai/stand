@@ -32,7 +32,9 @@ import { buildFieldShell } from './socialSearchCore.js';
 import { fmtTime } from './messages/timeFmt.js';
 import { toPreviewPlainText } from './chat/previewPlainText.js';
 import { showToast } from './modal.js';
-import { registerOverlayBack } from './gesture/backSwipe.js';
+import { popBackHandler, registerOverlayBack } from './gesture/backSwipe.js';
+import { isMobileLayer, mobileSheetBack } from './mobile/popSheet.js';
+import { createUiButton, createUiSegmentedBar } from './uiKit.js';
 import { createIconsIn } from './utils.js';
 import {
   buildForwardTargets,
@@ -79,7 +81,8 @@ function termsBlock() {
 }
 
 function isMobileMode() {
-  return document.body.classList.contains('mobile-layer') || window.innerWidth <= 640;
+  // 判定单源 = popSheet.isMobileLayer()（panel-spec §7 判定单源；禁自写 body.classList）。
+  return isMobileLayer() || window.innerWidth <= 640;
 }
 
 function el(tag, className, text) {
@@ -87,6 +90,14 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+/** 统一按钮（js/uiKit createUiButton）的文案更新：保留 .ui-btn-label 结构，同步 aria-label。 */
+function setUiBtnLabel(btn, text) {
+  const span = btn.querySelector('.ui-btn-label');
+  if (span) span.textContent = text;
+  else btn.textContent = text;
+  btn.setAttribute('aria-label', text);
 }
 
 function groupLabelFor(key) {
@@ -385,8 +396,10 @@ export async function openForwardPicker(input) {
   // 之前 `await ensureBotsLoaded(...)` —— bot 缓存冷/网络慢时整张弹窗被网络等待
   // 卡住才出现。现改为：立刻用当前缓存（getCachedBots + state.sessions + 会话列表）
   // 同步建壳渲染首屏；bot 列表在后台加载完成后（若弹窗仍开着）原位刷新列表。
+  const mobileLayer = isMobileLayer();
   const mobile = isMobileMode();
   const overlay = el('div', `nf-fwd-overlay${mobile ? ' is-mobile' : ''}`);
+  overlay.id = 'nf-forward-picker-overlay';
   overlay.dataset.testid = 'nf-forward-picker-overlay';
 
   const dialog = el('div', 'nf-fwd-dialog');
@@ -395,17 +408,22 @@ export async function openForwardPicker(input) {
   dialog.setAttribute('aria-label', t('forwardPicker.title'));
   dialog.dataset.testid = 'nf-forward-picker';
 
-  // Header: Cancel | Select Chat | spacer
-  const header = el('div', 'nf-fwd-header');
-  const cancelBtn = el('button', 'nf-fwd-header-cancel', t('forwardPicker.cancel'));
-  cancelBtn.type = 'button';
-  cancelBtn.dataset.testid = 'nf-forward-cancel';
-  cancelBtn.addEventListener('click', () => closeForwardPicker());
+  // 顶栏（桌面层 + 无 body.mobile-layer 的窄屏兜底）：取消 | 选择聊天 | 占位。
+  // 手机层（body.mobile-layer）不建实底横条 —— 走共享顶部悬浮件 mobileSheetBack
+  // （.mfs-back.g2-fab + .mobile-panel-capsule.nf-glass，mobile-chrome-spec §3.2 #48），
+  // 与其它面板同一套返回钮/标题胶囊、同一套返回栈（sheet:nf-forward-picker-overlay）。
+  if (!mobileLayer) {
+    const header = el('div', 'nf-fwd-header');
+    const cancelBtn = el('button', 'nf-fwd-header-cancel', t('forwardPicker.cancel'));
+    cancelBtn.type = 'button';
+    cancelBtn.dataset.testid = 'nf-forward-cancel';
+    cancelBtn.addEventListener('click', () => closeForwardPicker());
 
-  const titleEl = el('div', 'nf-fwd-header-title', t('forwardPicker.title'));
-  const spacerEl = el('div', 'nf-fwd-header-spacer');
-  header.append(cancelBtn, titleEl, spacerEl);
-  dialog.appendChild(header);
+    const titleEl = el('div', 'nf-fwd-header-title', t('forwardPicker.title'));
+    const spacerEl = el('div', 'nf-fwd-header-spacer');
+    header.append(cancelBtn, titleEl, spacerEl);
+    dialog.appendChild(header);
+  }
 
   // Sticky Search Bar —— 复用全站搜索框单源（socialSearchCore.buildFieldShell →
   // `.sf-field.nf-glass` 壳：44 高 / 12 圆角 / 16 图标 / 26 清空圆盘 / has-text 显隐 /
@@ -450,6 +468,49 @@ export async function openForwardPicker(input) {
   document.body.appendChild(overlay);
   createIconsIn(dialog);
 
+  // 列表选中态（与消息页会话行同一 aria-selected 口径）：确认卡打开时点亮目标行。
+  let confirmBackdrop = null;
+  let selectedTargetId = null;
+  const clearRowSelection = () => {
+    selectedTargetId = null;
+    listWrap.querySelectorAll('.nf-fwd-item[aria-selected="true"]').forEach((n) => n.removeAttribute('aria-selected'));
+  };
+  const markRowSelected = (id) => {
+    selectedTargetId = id || null;
+    listWrap.querySelectorAll('.nf-fwd-item').forEach((n) => {
+      if (selectedTargetId && n.dataset.targetId === selectedTargetId) n.setAttribute('aria-selected', 'true');
+      else n.removeAttribute('aria-selected');
+    });
+  };
+  const closeConfirm = () => {
+    if (confirmBackdrop && confirmBackdrop.parentNode) {
+      confirmBackdrop.remove();
+    }
+    confirmBackdrop = null;
+    clearRowSelection();
+  };
+
+  // 手机层返回手势 / 系统返回键：确认卡开着先关确认卡（不发送），否则关整张弹窗
+  // （不发送）。手机层（body.mobile-layer）与 mobileSheetBack 共用同一条返回栈
+  // （sheet:nf-forward-picker-overlay，右滑/系统返回/点返回钮 = 同一条 onBack）；
+  // 无 body.mobile-layer 的窄屏兜底走顶栏取消 + 独立登记。
+  let backRelease = null;
+  const handleBack = () => {
+    if (confirmBackdrop) closeConfirm();
+    else closeForwardPicker();
+  };
+  if (mobileLayer) {
+    const backBtn = mobileSheetBack(overlay, handleBack, { title: t('forwardPicker.title') });
+    if (backBtn) {
+      // 手机层返回钮即本弹窗的取消出口（与桌面取消键同语义；测试/外部契约同名）。
+      backBtn.dataset.testid = 'nf-forward-cancel';
+    }
+    backRelease = () => { try { popBackHandler('sheet:nf-forward-picker-overlay'); } catch { /* noop */ } };
+  } else if (mobile) {
+    const handle = registerOverlayBack('forward-picker', handleBack, overlay);
+    backRelease = handle && typeof handle.release === 'function' ? handle.release : null;
+  }
+
   // Exclude the message-set's own conversation / session: forwarding into the window
   // it came from is not a forward. Only when the whole set comes from ONE origin —
   // a mixed set has no single origin to exclude.
@@ -473,17 +534,9 @@ export async function openForwardPicker(input) {
   };
   let allGroups = buildGroupsNow();
 
-  let confirmBackdrop = null;
-
-  const closeConfirm = () => {
-    if (confirmBackdrop && confirmBackdrop.parentNode) {
-      confirmBackdrop.remove();
-    }
-    confirmBackdrop = null;
-  };
-
   const openConfirmCard = (target) => {
     closeConfirm();
+    markRowSelected(target.id);
     confirmBackdrop = el('div', 'nf-fwd-confirm-backdrop');
     confirmBackdrop.dataset.testid = 'nf-forward-confirm-backdrop';
 
@@ -507,33 +560,33 @@ export async function openForwardPicker(input) {
     // Mode switch — the batch-2 slot. `each` is the only执行 mode in this batch;
     // `merge` is rendered and addressable but reports itself unavailable (never a
     // silent degradation): the SAME `data-phase="2"` convention the action bar uses.
+    // 组件单源 = js/uiKit.js createUiSegmentedBar（segmented-switch-bar-spec.md）：
+    // role=radiogroup + aria-checked + 方向键切换，禁再私造平行轨道/激活态样式。
     let chosenMode = mode;
-    const modeRow = el('div', 'nf-fwd-mode-row');
-    modeRow.dataset.testid = 'nf-forward-mode-row';
-    const modeEachBtn = el('button', 'nf-fwd-mode-btn', t('forwardPicker.modeEach'));
-    modeEachBtn.type = 'button';
-    modeEachBtn.dataset.mode = FORWARD_MODE_EACH;
-    modeEachBtn.dataset.testid = 'nf-forward-mode-each';
-    const modeMergeBtn = el('button', 'nf-fwd-mode-btn', t('forwardPicker.modeMerge'));
-    modeMergeBtn.type = 'button';
-    modeMergeBtn.dataset.mode = FORWARD_MODE_MERGE;
-    modeMergeBtn.dataset.phase = '2';
-    modeMergeBtn.dataset.testid = 'nf-forward-mode-merge';
     if (multi) {
       // A single message has nothing to merge — the switch is only offered for a set.
-      modeRow.append(modeEachBtn, modeMergeBtn);
-      card.appendChild(modeRow);
+      const modeBar = createUiSegmentedBar({
+        items: [
+          {
+            value: FORWARD_MODE_EACH,
+            label: t('forwardPicker.modeEach'),
+            dataset: { testid: 'nf-forward-mode-each', mode: FORWARD_MODE_EACH },
+          },
+          {
+            value: FORWARD_MODE_MERGE,
+            label: t('forwardPicker.modeMerge'),
+            dataset: { testid: 'nf-forward-mode-merge', mode: FORWARD_MODE_MERGE, phase: '2' },
+          },
+        ],
+        value: chosenMode,
+        role: 'radiogroup',
+        ariaLabel: t('forwardPicker.modeLabel'),
+        className: 'nf-fwd-mode-bar',
+        onChange: (next) => { chosenMode = next; },
+      });
+      modeBar.dataset.testid = 'nf-forward-mode-row';
+      card.appendChild(modeBar);
     }
-    const syncModeRow = () => {
-      for (const b of modeRow.querySelectorAll('.nf-fwd-mode-btn')) {
-        const on = b.dataset.mode === chosenMode;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-pressed', String(on));
-      }
-    };
-    modeEachBtn.addEventListener('click', () => { chosenMode = FORWARD_MODE_EACH; syncModeRow(); });
-    modeMergeBtn.addEventListener('click', () => { chosenMode = FORWARD_MODE_MERGE; syncModeRow(); });
-    syncModeRow();
 
     if (multi) {
       const countEl = el('div', 'nf-fwd-confirm-count', t('forwardPicker.multiCount', { n: sources.length }));
@@ -555,8 +608,11 @@ export async function openForwardPicker(input) {
     if (pickerDefaultPrompt) {
       const promptRow = el('div', 'nf-fwd-prompt-row');
       promptRow.appendChild(el('span', 'nf-fwd-prompt-hint', t('forwardPicker.promptAttachHint')));
-      const promptToggle = el('button', 'nf-fwd-prompt-toggle', promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn'));
-      promptToggle.type = 'button';
+      const promptToggle = createUiButton({
+        variant: 'secondary',
+        label: promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn'),
+        className: 'nf-fwd-prompt-toggle',
+      });
       promptToggle.dataset.testid = 'nf-forward-prompt-toggle';
       promptRow.appendChild(promptToggle);
       card.appendChild(promptRow);
@@ -574,7 +630,7 @@ export async function openForwardPicker(input) {
         pickerPromptEnabled = promptOn;
         noteInput0.hidden = !promptOn;
         noteInput0.value = promptOn ? pickerDefaultPrompt : '';
-        promptToggle.textContent = promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn');
+        setUiBtnLabel(promptToggle, promptOn ? t('forwardPicker.promptDropBtn') : t('forwardPicker.promptAddBtn'));
       });
       card.appendChild(noteInput0);
       noteInput = noteInput0;
@@ -593,18 +649,26 @@ export async function openForwardPicker(input) {
     card.appendChild(errorEl);
 
     const actions = el('div', 'nf-fwd-confirm-actions');
-    const cCancel = el('button', 'nf-fwd-btn-cancel ds-btn', t('forwardPicker.cancel'));
-    cCancel.type = 'button';
+    // 按钮单源 = js/uiKit createUiButton（ui-kit-spec §1.2）：主按钮 .ui-btn-primary
+    // = 蓝宝石蓝 + 白字（亮/暗同规，禁白底黑字）；取消 = .ui-btn-secondary。
+    const cCancel = createUiButton({
+      variant: 'secondary',
+      label: t('forwardPicker.cancel'),
+      className: 'nf-fwd-btn-cancel',
+      onClick: () => closeConfirm(),
+    });
     cCancel.dataset.testid = 'nf-forward-confirm-cancel';
-    cCancel.addEventListener('click', () => closeConfirm());
 
-    const cSend = el('button', 'nf-fwd-btn-send ds-btn ds-btn--primary', t('forwardPicker.send'));
-    cSend.type = 'button';
+    const cSend = createUiButton({
+      variant: 'primary',
+      label: t('forwardPicker.send'),
+      className: 'nf-fwd-btn-send',
+    });
     cSend.dataset.testid = 'nf-forward-confirm-send';
     cSend.addEventListener('click', async () => {
       cSend.disabled = true;
       cCancel.disabled = true;
-      cSend.textContent = t('forwardPicker.sending');
+      setUiBtnLabel(cSend, t('forwardPicker.sending'));
       errorEl.hidden = true;
       try {
         await executeForward({ sources, target, note: noteInput.value, mode: chosenMode });
@@ -627,7 +691,7 @@ export async function openForwardPicker(input) {
       } catch (err) {
         cSend.disabled = false;
         cCancel.disabled = false;
-        cSend.textContent = t('forwardPicker.send');
+        setUiBtnLabel(cSend, t('forwardPicker.send'));
         const errMsg = (err && err.message) ? err.message : 'Error';
         errorEl.textContent = t('forwardPicker.sentFailed', { error: errMsg });
         errorEl.hidden = false;
@@ -684,6 +748,7 @@ export async function openForwardPicker(input) {
         row.type = 'button';
         row.dataset.testid = `nf-forward-item-${item.targetKind}`;
         row.dataset.targetId = item.id;
+        if (selectedTargetId && item.id === selectedTargetId) row.setAttribute('aria-selected', 'true');
 
         row.appendChild(avatarColForItem(item));
 
@@ -731,19 +796,6 @@ export async function openForwardPicker(input) {
     }
   };
   document.addEventListener('keydown', onKeyDown, true);
-
-  // 手机层返回手势 / 系统返回键（2026-12-15 B3）：按仓里现成弹窗口径登记进
-  // backSwipe 单一返回栈（与 mobileSheetBack 同一条 registerOverlayBack / 右滑
-  // 与 hardware back 的 popstate 哨兵）——确认卡开着先关确认卡（不发送），
-  // 否则关整张弹窗（不发送）。顶部「取消」按钮仍是明确的可见取消入口。
-  let backRelease = null;
-  if (mobile) {
-    const handle = registerOverlayBack('forward-picker', () => {
-      if (confirmBackdrop) closeConfirm();
-      else closeForwardPicker();
-    }, overlay);
-    backRelease = handle && typeof handle.release === 'function' ? handle.release : null;
-  }
 
   activePicker = { overlay, onKeyDown, backRelease };
   renderList();
