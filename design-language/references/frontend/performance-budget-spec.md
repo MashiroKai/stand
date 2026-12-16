@@ -51,10 +51,53 @@ status: active
 | `PERF-NET-004` | **轮询有频率上限**：任何 `setInterval`/定时轮询必须具名登记周期，禁「1s 级全量轮询」；能推送就不轮询 | 周期下限 = **≥ 1 000 ms**（现有 30 处注册全部合规，静态扫描；闸内 `MinPollMs=1000`） | 静态：轮询点登记表（§5 表 4）逐行核周期常量；未登记 = 红 |
 | `PERF-NET-005` | 轮询 **payload 有上限**：轮询只取增量/摘要，禁每次拿全量再 diff | 单次轮询响应上限 = **待定**（报告无实测数值） | 渲染/网络腿读数 |
 | `PERF-NET-006` | 失败不得变成**紧循环**：429/5xx 必须退避（指数或固定下界），禁立即重试 | 退避下界 = **待定**（报告无实测数值） | 静态：退避实现在场；行为腿 = `tests/delegate-chain-bulk-load.test.mjs` 同族判据 |
+| `PERF-NET-007` | **同一资源只许有一个拉取/装载单点**：同一份字节 / 第三方资产 / 接口资源不得被多个面各自拉取；内容寻址（`/api/nf-obj/<cid>` immutable）、字节账本（`js/nfFileCache.js`）、single-flight 合流、短窗结果复用、缩略腿（`?w=<px>`）走既有单点；列表重绘（搜索逐键 / 事件重绘）不得触发重复拉取 | 重复请求数 = **0**（第二次面复用同一 URL / 账本键）；设计上必须刷新者逐条豁免并写明类别 + 理由（`scripts/check-dupe-fetch.exemptions.json`；陈旧豁免 = 红） | 静态：`scripts/check-dupe-fetch.mjs`（腿 A 取字节直连登记 / 腿 B vendor 资产单一 owner / 腿 C 手拼 URL 字面量单源）；渲染腿：CDP 请求数前后读数（`tests/favorites-dupe-fetch-network.spec.mjs`） |
 
 > 已落地的先例（可直接引作判据范例，不在本文重写）：重启重连风暴批
 > `tests/delegate-chain-bulk-load.test.mjs` —— 「一轮刷新 = 1 行面 + 1 批量摘要 +
 > 有预算的详情腿」「缓存复用」「稳态重连零详情请求」「429 退避不成紧循环」四条已具名。
+
+### 1.1 `PERF-NET-007` 单源资源复用 —— 清单（同资源不得被反复拉取）
+
+**一句话：同一份资源（文件字节 / 图片 / 视频 / 第三方库 / 接口数据）全仓只能有一个
+拉取与装载事实；多个面需要它 = 复用同一个 URL / 账本键 / 合流 promise，不得各拉一次。**
+
+**单源落点（用既有机制，禁第二套缓存框架）**
+
+| 资源 | 唯一单点 | 消费纪律 |
+|---|---|---|
+| 引擎/本机文件字节 | `js/nfFileCache.js` 账本（`nfViewerUrl` / `nfViewerSource`）+ `js/nfTicket.js` 内容寻址 `/api/nf-obj/<cid>/<name>`（immutable） | 新查看器/媒体面先走账本；同 URL 浏览器缓存承接重复加载；`nfTicket` 票据助手直连必须登记 |
+| 图片缩略 | `contentAddressedUrl(path, width)` ⇒ `/api/nf-obj/<cid>/<name>?w=<px>`（`(cid,w)` 派生的 immutable 资源） | 列表/卡片缩略图用目标宽（如 32px 盒 × 3x DPR = 160），**不得**用无 `?w=` 原图腿当缩略图；重绘复用同一 URL |
+| 第三方 vendor 资产 | `package.json.vendorAssets` 台账 + `VENDOR_OWNERS` 登记的唯一 owner 模块（如 `js/vendorQr.js`） | 一个 `/vendor/...(.js\|.css)` 只许一个 JS 文件装载；owner 内 single-flight promise；失败可重试 |
+| 流量 URL 拼装 | `js/nfTicket.js`（`/api/nf-file?path=` / `/api/nf-obj/` 字面量） | 其它文件不得手拼；纯检测/解析用途逐条登记 legC |
+| 接口资源（外部链接/头像/模型列表等） | 各自既有单点（`linkLayer` unfurl 缓存+in-flight、`avatarCache`、`providerModels`、`wikiGraph` 30s TTL+in-flight 等） | 重渲染/轮询不得绕过缓存直接打接口 |
+
+**常见坑（本批实测形态，新增面照此自检）**
+
+1. **列表每次重绘各拉一次**：搜索框逐键 `paintList()`、收藏变化事件、滚动批渲染都会重建
+   列表 DOM —— 若每行的缩略图 / 存在性探针写在渲染函数里且无记忆，就是
+   O(条目 × 重绘) 条请求。修 = URL/结果记忆 + in-flight 合流 + 短 TTL（如 30s）；
+   用户主动动作（点击打开）给 `fresh: true` 仍现判。
+2. **缩略图走票据原图**：`ticketUrl(path)` ⇒ `/api/nf-file?path=…&ticket=…`
+   （`private, no-cache` 每次都走网络）拉回整张原图只显示 32px ⇒ 改内容寻址缩略号。
+3. **同一 vendor 资产多份 loader**：两个组件各写一段「有全局就用，否则注入 script」+
+   各自 promise 缓存 ⇒ 同一资产两份装载事实（并发首用各注一次 script、失败语义漂移）。
+   收口为一个零依赖叶子模块，两处都 import 它。
+4. **`<img>` 指向视频/不可解码媒体**：浏览器把整段视频字节拉回来才报解码失败 ⇒
+   非图片扩展名改用扩展名角标（零请求）。
+5. **预览键与打开键漂移**：预览带 `width`（账本键 `nf:<path>@w<W>`、URL `?w=`）而点开
+   不带（`nf:<path>`、原图 URL）是媒体加载慢批 D5-A 的**有意分键**；但同一次打开链内
+   必须复用已水合元素/账本别名，不得因键不匹配再下载一遍（见
+   `fix/pop-media-dupe-load-20261216`：灯箱图片账本别名 + 视频接管已水合元素）。
+6. **无共享 single-flight**：同一路径多个面并发首取（预览+点开同拍、双开）必须合流为
+   恰一次网络抓取（账本 `viewerFetchInFlight` / `mintTickets` 合帧 / 模块内 promise 表）。
+
+**设计上必须刷新（不在此红线内，逐条登记豁免类别 + 理由）**
+
+存在性探针（Range 0-0 只取 1 字节，已加 in-flight + TTL 复用）、用户点击的下载/附件读取、
+视频/音频流式 Range（`nfTicket.isStreamingPath`，不内容寻址，Range seek 归原生栈）、
+失败自愈重铸（恰一次）、批量注票（合帧单飞）、轮询摘要（`PERF-NET-004/005`）、
+每次点开现读的委托引用卡（`js/chat/delegateRefCard.js`）。
 
 ## 2. 加载速度红线（PERF-LOAD-*）
 
@@ -169,12 +212,16 @@ status: active
 | 阈值回填提交（本分支） | `8767ae98a`（feat/design-spec-in-repo） |
 | 闸出生提交 | **未出生于本分支**。闸名已裁定（正文跟实现走）：静态 `scripts/check-perf-redlines.mjs`、运行时 `tests/perf-redlines-runtime.mjs`，实现位于 `5db03e7ec`（分支 `feat/panel-mobile-perf-fixes`）；并入本分支的提交待主件验收阶段追记。不另起重复闸 |
 | 待定项（无实测依据，未编数） | PERF-NET-005 / 006、PERF-LOAD-003 / 004 / 005、PERF-MEM-001 / 002 / 004、PERF-PLUGIN-001 / 004；表 1 P95 列；表 2 静态 import 面；表 3 条目与节点上限；表 4 payload 与原因列 |
+| 单源资源复用批（`PERF-NET-007` 追加） | 2026-12-16（`fix/dupe-fetch-sweep-20261216`，作者令「排查同一种资源被反复拉取…集中修复，并且形成规范和自动化检查防止回归」）：§1 追加 `PERF-NET-007` + §1.1 清单；可执行面 = `scripts/check-dupe-fetch.mjs`（挂 `run-checks.mjs` 的 `dupe-fetch`，static + frontend）+ 豁免台账 `scripts/check-dupe-fetch.exemptions.json` + 单测 `scripts/tests/check-dupe-fetch.test.mjs`；网络读数 = `tests/favorites-dupe-fetch-network.spec.mjs` |
 
 ## 9. 机检（闸未并入本分支；本节为现状说明）
 
 ```
 node scripts/check-perf-redlines.mjs            # 静态闸（A 整表读 / B 压缩管线 / C 超频轮询）— 位于 5db03e7ec，本分支未存在
 node scripts/run-checks.mjs --profile static    # 本分支静态档不含 perf-redlines（未并入）
+node scripts/check-dupe-fetch.mjs               # PERF-NET-007 静态闸（A 取字节直连 / B vendor 单一 owner / C 手拼 URL 字面量）
+node --test scripts/tests/check-dupe-fetch.test.mjs   # 上述闸单测（红/绿/陈旧豁免/陈旧 vendor 登记/真仓绿）
+node scripts/run-checks.mjs --profile static    # 含 dupe-fetch（static + frontend）
 ```
 
 - 静态腿：表 1–4 逐行 → 实现点在场 + 预算常量非占位符（闸并入后按此核）。

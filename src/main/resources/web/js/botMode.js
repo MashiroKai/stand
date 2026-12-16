@@ -36,6 +36,7 @@ import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
 import { syncSessionLiveWatch } from './main/sessionLiveWatch.js';
+import { ensureVendorQr } from './vendorQr.js';
 // 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
 // 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
 // 不新造组件、不新造术语。
@@ -427,26 +428,6 @@ export async function unbindBotFeishu(botId) {
   return data;
 }
 
-/** @type {Promise<void>|null} */
-let botQrVendorPromise = null;
-function ensureBotVendorQr() {
-  const w = /** @type {any} */ (window);
-  if (typeof w.qrcode === 'function') return Promise.resolve();
-  if (!botQrVendorPromise) {
-    botQrVendorPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = '/vendor/qrcode.js';
-      script.onload = () => resolve();
-      script.onerror = () => {
-        botQrVendorPromise = null;
-        reject(new Error('vendor qrcode.js load failed'));
-      };
-      document.head.appendChild(script);
-    });
-  }
-  return botQrVendorPromise;
-}
-
 function renderBotQrFallback(container, url) {
   const note = document.createElement('div');
   note.className = 'social-scan-fallback';
@@ -494,7 +475,7 @@ function drawBotQr(container, url) {
 function renderBotFeishuQr(container, url) {
   const w = /** @type {any} */ (window);
   if (typeof w.qrcode !== 'function') {
-    ensureBotVendorQr()
+    ensureVendorQr()
       .then(() => {
         if (container.isConnected) drawBotQr(container, url);
       })

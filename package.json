@@ -8,7 +8,7 @@
     "check:sdd": "node scripts/check-sdd.mjs",
     "check:openspec": "node scripts/check-openspec.mjs",
     "test:scripts": "node --test scripts/tests/*.test.mjs",
-    "lint:tools": "eslint eslint.config.mjs scripts/check-js-types.mjs scripts/run-checks.mjs scripts/check-sdd.mjs scripts/check-openspec.mjs scripts/check-message-item-unify.mjs scripts/check-ui-structure.mjs scripts/check-copy-budget.mjs scripts/check-button-source.mjs scripts/check-perf-redlines.mjs scripts/check-ack-phrases.mjs scripts/check-icon-button-family.mjs scripts/check-bot-identity-pill.mjs scripts/check-action-pill-group.mjs scripts/check-selector-standard.mjs scripts/check-canvas-notice-unify.mjs scripts/check-segmented-switch-bar.mjs scripts/check-no-hover-radius-morph.mjs scripts/check-outbound-net.mjs scripts/check-windowless-win.mjs scripts/check-tool-naming.mjs scripts/check-resource-field-surfaces.mjs scripts/check-dead-copy-keys.mjs scripts/check-diff-design-single-source.mjs scripts/lib/ scripts/tests/",
+    "lint:tools": "eslint eslint.config.mjs scripts/check-js-types.mjs scripts/run-checks.mjs scripts/check-sdd.mjs scripts/check-openspec.mjs scripts/check-message-item-unify.mjs scripts/check-ui-structure.mjs scripts/check-copy-budget.mjs scripts/check-button-source.mjs scripts/check-perf-redlines.mjs scripts/check-dupe-fetch.mjs scripts/check-ack-phrases.mjs scripts/check-icon-button-family.mjs scripts/check-bot-identity-pill.mjs scripts/check-action-pill-group.mjs scripts/check-selector-standard.mjs scripts/check-canvas-notice-unify.mjs scripts/check-segmented-switch-bar.mjs scripts/check-no-hover-radius-morph.mjs scripts/check-outbound-net.mjs scripts/check-windowless-win.mjs scripts/check-tool-naming.mjs scripts/check-resource-field-surfaces.mjs scripts/check-dead-copy-keys.mjs scripts/check-diff-design-single-source.mjs scripts/lib/ scripts/tests/",
     "check:wt": "python3 -B scripts/check-delivery.py --manifest-only",
     "check:static": "node scripts/run-checks.mjs --profile static",
     "check:tool-naming": "node scripts/check-tool-naming.mjs",
@@ -44,6 +44,7 @@
     "check:segmented-switch-bar": "node scripts/check-segmented-switch-bar.mjs && node --test scripts/tests/check-segmented-switch-bar.test.mjs",
     "check:profile-card-standard": "node scripts/check-profile-card-standard.mjs && node --test scripts/tests/check-profile-card-standard.test.mjs",
     "check:field-surfaces": "node scripts/check-resource-field-surfaces.mjs && node --test scripts/tests/check-resource-field-surfaces.test.mjs",
+    "check:dupe-fetch": "node scripts/check-dupe-fetch.mjs && node --test scripts/tests/check-dupe-fetch.test.mjs",
     "check:dead-copy": "node scripts/check-dead-copy-keys.mjs",
     "check:fab-unify": "node scripts/check-fab-unify.mjs",
     "check:anchored-menu": "node tests/anchored-menu-and-subpanel.spec.mjs"
@@ -99,6 +100,15 @@
         "bytes": 276192,
         "loadedBy": "js/diffView/cmLoader.js（共享差异组件首次挂载时注入一次；globalThis.NfCodeMirror）",
         "build": "scripts/build-vendor-codemirror-merge.mjs"
+      },
+      "vendor/qrcode.js": {
+        "package": "qrcode-generator",
+        "version": "1.5.0",
+        "source": "https://registry.npmjs.org/qrcode-generator/-/qrcode-generator-1.5.0.tgz",
+        "license": "MIT",
+        "sha256": "1c2fed97fc52a594d8266ad445178bbe9363996b0b0a3196bb03559633a5bf66",
+        "bytes": 57548,
+        "loadedBy": "js/vendorQr.js（同资源重复拉取专项 2026-12-16 收口：飞书绑定 QR 与渠道扫码绑定 QR 共用这一个单飞装载点；首次真实要画码才注入 script）"
       }
     },
     "noNewBareDependencies": "```svg 围栏（js/svgFence.js）零第三方依赖：解析与白名单重建用浏览器原生 DOMParser + createElementNS。"

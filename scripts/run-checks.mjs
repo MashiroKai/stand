@@ -363,6 +363,13 @@ export const CHECKS = [
   //   perf-redlines-runtime = **运行时**字节与压缩覆盖（真起浏览器量出向字节）。
   //     运行时腿默认打 6138 活面板；无实例时退出码 2 ⇒ 记为 SKIP（不假绿成 PASS）。
   nodeCheck('perf-redlines', 'check-perf-redlines'),
+  // 同资源重复拉取专项（2026-12-16 作者令「排查同一种资源被反复拉取的问题，集中修复，
+  // 并且形成规范和自动化检查防止回归」）。纯静态 AST 扫描（零浏览器/零网络）：
+  //   腿 A 取字节直连登记（nfTicket 助手绕过账本单点的每条腿在册 + 陈旧豁免红）；
+  //   腿 B vendor 资产单一装载点（同一 /vendor/… 只许一个 owner 文件）；
+  //   腿 C 手拼 /api/nf-file?path= / /api/nf-obj/ 字面量单源（nfTicket.js 之外须登记）。
+  // 规范正文 = design-language/references/frontend/performance-budget-spec.md §1 PERF-NET-007。
+  nodeCheck('dupe-fetch', 'check-dupe-fetch', ['static', 'frontend']),
   {
     name: 'perf-redlines-runtime',
     profiles: ['frontend'],

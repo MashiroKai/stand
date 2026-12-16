@@ -239,6 +239,7 @@ import { toggleHTML, bindToggle, setToggleState } from './toggle.js';
 import { getAuthToken } from './neblink.js';
 import { syncSelectFace } from './dropdown.js'; // F 批 2026-11-17：保存失败回滚是静默 .value 赋值，trigger 脸要显式跟
 import { noteAuthRejected } from './sessionGate.js';
+import { ensureVendorQr } from './vendorQr.js';
 import {
   SOCIAL_CHANNELS, visibleChannels, channelById, storedKey, channelStatus, channelProblem, fieldValues,
 } from './socialChannels.js';
@@ -1597,31 +1598,6 @@ function archiveKey(channelId, name) {
 function scanNode(channelId, sel) {
   const card = cardEl(channelId);
   return card ? /** @type {HTMLElement|null} */ (card.querySelector(sel)) : null;
-}
-
-/**
- * On-demand vendor QR loader (console-load-perf 批 2026-10-21)：qrcode.js 已摘出
- * 首开瀑布（index.html 不再预载，58KB 原始字节/首开少一个阻塞脚本位），首次真实
- * 需要渲染二维码时才注入。Promise 缓存 = 只注一次；加载失败 → 调用方走既有
- * renderQrFallback（URL 本身可用，与 vendor 缺席时同一出口）。
- * @returns {Promise<void>}
- */
-let qrVendorPromise = null;
-function ensureVendorQr() {
-  if (typeof qrcode === 'function') return Promise.resolve();
-  if (!qrVendorPromise) {
-    qrVendorPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = '/vendor/qrcode.js';
-      script.onload = () => resolve();
-      script.onerror = () => {
-        qrVendorPromise = null; // 失败可重试：下次渲染再注入
-        reject(new Error('vendor qrcode.js load failed'));
-      };
-      document.head.appendChild(script);
-    });
-  }
-  return qrVendorPromise;
 }
 
 /**
