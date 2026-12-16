@@ -234,4 +234,67 @@ class LocalConsoleRoutesSpec extends CatsEffectSuite:
         assertEquals(lanIcon.status, Status.Forbidden)
     }
   }
+
+  test("LocalConsole same-origin gate: loopback socket + cross-site Origin is refused (CSRF), same-origin passes") {
+    val base = Request[IO](Method.GET, Uri.unsafeFromString("/console-origin"))
+    val host = Header.Raw(CIString("Host"), "127.0.0.1:6138")
+    val evilOrigin = Header.Raw(CIString("Origin"), "http://evil.example")
+    val sameOrigin = Header.Raw(CIString("Origin"), "http://127.0.0.1:6138")
+    val nullOrigin = Header.Raw(CIString("Origin"), "null")
+    // 无 Origin ⇒ 仍算本机（非浏览器调用 / 同源 GET 不带 Origin）。
+    val local = SpecRequests.withRemote(base, Some(SpecRequests.LoopbackV4))
+    assert(LocalConsole.isLocal(local))
+    assert(LocalConsole.isLocal(local.putHeaders(host).putHeaders(sameOrigin)))
+    assert(!LocalConsole.isLocal(local.putHeaders(host).putHeaders(evilOrigin)))
+    assert(!LocalConsole.isLocal(local.putHeaders(host).putHeaders(nullOrigin)))
+    // 缺 Host 但有 Origin ⇒ 无同源可比对 ⇒ 拒绝。
+    assert(!LocalConsole.isLocal(local.putHeaders(sameOrigin)))
+
+    val ws = tmpDir / "csrfproj"
+    registerProject("csrfproj", ws)
+    Dispatcher.parallel[IO].use { d =>
+      for
+        routes <- mkRoutes(d)
+        crossApps <- call(
+          routes,
+          Method.GET,
+          "/project-open-apps",
+          Some(SpecRequests.LoopbackV4),
+          extraHeaders = List(host, evilOrigin)
+        )
+        crossAppsBody <- crossApps.as[Json]
+        crossPost <- call(
+          routes,
+          Method.POST,
+          "/projects/csrfproj/open-in-app",
+          Some(SpecRequests.LoopbackV4),
+          body = Some(Json.obj("path" := ws.toString, "app" := "file-manager")),
+          extraHeaders = List(host, evilOrigin)
+        )
+        crossPostBody <- crossPost.as[Json]
+        crossOriginMarker <- call(
+          routes,
+          Method.GET,
+          "/console-origin",
+          Some(SpecRequests.LoopbackV4),
+          extraHeaders = List(host, evilOrigin)
+        )
+        crossOriginMarkerBody <- crossOriginMarker.as[Json]
+        sameOriginApps <- call(
+          routes,
+          Method.GET,
+          "/project-open-apps",
+          Some(SpecRequests.LoopbackV4),
+          extraHeaders = List(host, sameOrigin)
+        )
+      yield
+        assertEquals(crossApps.status, Status.Forbidden)
+        assertEquals(crossAppsBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
+        assertEquals(crossPost.status, Status.Forbidden)
+        assertEquals(crossPostBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
+        assertEquals(crossOriginMarkerBody.hcursor.get[Boolean]("local").toOption, Some(false))
+        // 同源 Origin 仍放行。
+        assertEquals(sameOriginApps.status, Status.Ok)
+    }
+  }
 end LocalConsoleRoutesSpec
