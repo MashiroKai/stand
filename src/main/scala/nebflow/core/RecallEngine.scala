@@ -3,7 +3,7 @@ package nebflow.core
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.search.SearchIndexService
-import nebflow.shared.{ChatMessageIdentity, SessionScope}
+import nebflow.shared.{ChatMessageIdentity, JsonArrayStream, SessionScope}
 
 import java.security.MessageDigest
 import java.sql.{Connection, DriverManager, PreparedStatement, ResultSet}
@@ -182,6 +182,17 @@ object RecallEngine:
   private val writeLock = new Object
 
   /**
+   * 全量 `update`/`rebuild` 之间互斥（2026-12-16 启动 OOM 批）：整次 update 按批
+   * 抽 payload（锁外）+ 每批落库（`writeLock` 内），批间会让出 `writeLock` 给增量
+   * 通知；两场 update 不能交错执行（否则 DROP/重建/计数会互相踩）。`writeLock`
+   * 仍只守「一次 DB 写段」，本锁只串行 update 家族。
+   */
+  private val updateLock = new Object
+
+  /** update 每批会话数（锁外抽取一批 payload → 锁内落库；峰值内存与批大小成正比）。 */
+  private val UpdateBatchSize = 8
+
+  /**
    * 记忆召回/`stand recall` 语料：主会话三态 + 人工裁定（画布问答/桥接会话**不**入，
    * 已由 [[nebflow.core.ChatSearchHistorySpec]] 钉死；聊天检索腿见 [[ChatSearchKindsSql]]）。
    */
@@ -271,20 +282,16 @@ object RecallEngine:
     val path = dataRoot / "sessions" / s"$sid.json"
     if !os.exists(path) then None
     else
-      readSessionFile(path)
-        .collectFirst {
-          // python 真值语义：source 空串不算注入
-          case m if msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) =>
-            textOf(msgContent(m))
-        }
-        .filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
-
-  private def readSessionFile(path: os.Path): List[Json] =
-    try
-      io.circe.parser.parse(os.read(path)) match
-        case Left(_) => Nil
-        case Right(jsons) => jsons.asArray.fold(Nil)(_.toList)
-    catch case _: Throwable => Nil
+      var found: Option[String] = None
+      val ok = JsonArrayStream.foreach(path) { m =>
+        // python 真值语义：source 空串不算注入；与原 collectFirst 一致——只取首条命中行，
+        // 其后由外层 filter 判空/判 skip 前缀。
+        if found.isEmpty && msgRole(m).contains("user") && !msgSource(m).exists(_.nonEmpty) then
+          found = Some(textOf(msgContent(m)))
+      }
+      // 坏档（非数组 / 语法错误）按原 readSessionFile ⇒ Nil 口径处理。
+      if !ok then None
+      else found.filter(t => t.nonEmpty && !SkipTextPrefixes.exists(t.startsWith))
 
   private def msgRole(m: Json): Option[String] = m.hcursor.downField("role").as[Json].toOption.flatMap(_.asString)
   private def msgSource(m: Json): Option[String] = m.hcursor.downField("source").as[Json].toOption.flatMap(_.asString)
@@ -423,71 +430,72 @@ object RecallEngine:
     }
     out.result()
 
-  /** 消息 → (rows, attachments)；工具结果/thinking/注入全排除（脚本孪生），但补采 Pop/Card 历史卡片。 */
-  private def extractMessages(msgs: List[Json]): (List[MessageRow], List[AttachmentRow]) =
-    val rows = List.newBuilder[MessageRow]
-    val atts = List.newBuilder[AttachmentRow]
-    msgs.foreach { m =>
-      val role = msgRole(m).getOrElse("")
-      val ts = m.hcursor.downField("timestamp").as[Long].getOrElse(0L)
-      val content = msgContent(m)
-      if role == "user" then
-        val src = msgSource(m)
-        if content.isArray then
-          content.asArray.fold(Nil)(_.toList).foreach { b =>
-            if b.hcursor.downField("type").as[String].toOption.contains("tool_result") then
-              val rc = b.hcursor.downField("content").as[String].getOrElse("")
-              atts ++= extractPopItemsFromJsonStr(rc, ts)
-          }
-        if !src.exists(InjectedSources.contains) then
-          // 引用附件登记独立于文本收录（skip 前缀/壳剥不影响）：控制台引用行是
-          // 文件/媒体检索腿唯一的落点（检索盲区批 2026-12-05）。
-          val rawText = textOf(content)
-          atts ++= quoteAttachmentsOfText(rawText, ts, "user")
-          unwrapChannelShell(rawText) match
-            case None =>
+  /** 单条消息 → (rows, attachments)；工具结果/thinking/注入全排除（脚本孪生），但补采 Pop/Card 历史卡片。 */
+  private def extractOneMessage(
+    m: Json,
+    rows: scala.collection.mutable.ListBuffer[MessageRow],
+    atts: scala.collection.mutable.ListBuffer[AttachmentRow]
+  ): Unit =
+    val role = msgRole(m).getOrElse("")
+    val ts = m.hcursor.downField("timestamp").as[Long].getOrElse(0L)
+    val content = msgContent(m)
+    if role == "user" then
+      val src = msgSource(m)
+      if content.isArray then
+        content.asArray.fold(Nil)(_.toList).foreach { b =>
+          if b.hcursor.downField("type").as[String].toOption.contains("tool_result") then
+            val rc = b.hcursor.downField("content").as[String].getOrElse("")
+            atts ++= extractPopItemsFromJsonStr(rc, ts)
+        }
+      if !src.exists(InjectedSources.contains) then
+        // 引用附件登记独立于文本收录（skip 前缀/壳剥不影响）：控制台引用行是
+        // 文件/媒体检索腿唯一的落点（检索盲区批 2026-12-05）。
+        val rawText = textOf(content)
+        atts ++= quoteAttachmentsOfText(rawText, ts, "user")
+        unwrapChannelShell(rawText) match
+          case None =>
+            imageBlocks(content).foreach(mt =>
+              atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+            )
+          case Some(t) =>
+            if t.isEmpty || SkipTextPrefixes.exists(t.startsWith) then
+              // 纯附件/图片块消息也可能落在 skip 前缀外——附件登记独立于文本收录
               imageBlocks(content).foreach(mt =>
                 atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
               )
-            case Some(t) =>
-              if t.isEmpty || SkipTextPrefixes.exists(t.startsWith) then
-                // 纯附件/图片块消息也可能落在 skip 前缀外——附件登记独立于文本收录
-                imageBlocks(content).foreach(mt =>
-                  atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
-                )
-              else
-                atts ++= attachmentsOfText(t, ts, "user")
-                atts ++= linksOfText(t, ts, "user")
-                imageBlocks(content).foreach(mt =>
-                  atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
-                )
-                rows += MessageRow("user", ts, t)
-      else if role == "assistant" then
-        if content.isArray then
-          content.asArray.fold(Nil)(_.toList).foreach { b =>
-            val bt = b.hcursor.downField("type").as[String].getOrElse("")
-            val bname = b.hcursor.downField("name").as[String].getOrElse("")
-            if bt == "tool_use" && (bname == "Pop" || bname == "Card") then
-              val inp = b.hcursor.downField("input").as[Json].getOrElse(Json.Null)
-              atts ++= extractPopToolUse(inp, ts)
-          }
-        val t = textOf(content)
-        if t.strip.nonEmpty then
-          rows += MessageRow("assistant", ts, t)
-          atts ++= attachmentsOfText(t, ts, "agent")
-          atts ++= linksOfText(t, ts, "agent")
-      // role == system / 其他：不收
-    }
-    (rows.result(), atts.result())
+            else
+              atts ++= attachmentsOfText(t, ts, "user")
+              atts ++= linksOfText(t, ts, "user")
+              imageBlocks(content).foreach(mt =>
+                atts += AttachmentRow(ts, "image-inline", s"<inline $mt>", "user", s"<inline $mt>")
+              )
+              rows += MessageRow("user", ts, t)
+    else if role == "assistant" then
+      if content.isArray then
+        content.asArray.fold(Nil)(_.toList).foreach { b =>
+          val bt = b.hcursor.downField("type").as[String].getOrElse("")
+          val bname = b.hcursor.downField("name").as[String].getOrElse("")
+          if bt == "tool_use" && (bname == "Pop" || bname == "Card") then
+            val inp = b.hcursor.downField("input").as[Json].getOrElse(Json.Null)
+            atts ++= extractPopToolUse(inp, ts)
+        }
+      val t = textOf(content)
+      if t.strip.nonEmpty then
+        rows += MessageRow("assistant", ts, t)
+        atts ++= attachmentsOfText(t, ts, "agent")
+        atts ++= linksOfText(t, ts, "agent")
+    // role == system / 其他：不收
 
-  /** 从 .ui.json 补采用户附件与 Tool Pop 卡片（保证当前实况卡片 100% 在库）。 */
+  /**
+   * 从 .ui.json 补采用户附件与 Tool Pop 卡片（保证当前实况卡片 100% 在库）。
+   *  流式逐行（[[JsonArrayStream]]）——大 UI 历史（实测 284MB）不再整份进内存。
+   */
   private def extractUiArtifacts(uiPath: os.Path): List[AttachmentRow] =
     if !os.isFile(uiPath) then Nil
     else
-      val msgs = readSessionFile(uiPath)
-      val out = List.newBuilder[AttachmentRow]
+      val out = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
       var anchor = 0L
-      msgs.foreach { m =>
+      val ok = JsonArrayStream.foreach(uiPath) { m =>
         val c = m.hcursor
         val mtype = c.downField("type").as[String].getOrElse("")
         val ts = c.downField("timestamp").as[Long].getOrElse(0L)
@@ -516,7 +524,8 @@ object RecallEngine:
               val inpStr = c.downField("input").as[String].getOrElse("")
               io.circe.parser.parse(inpStr).toOption.foreach(j => out ++= extractPopToolUse(j, effTs))
       }
-      out.result()
+      // 坏档（非数组 / 语法错误）按原 readSessionFile ⇒ Nil 口径整份丢弃。
+      if ok then out.toList else Nil
 
   /** 会话的全部消息来源：主文件 + compaction 目录的 *-before.json（压缩掉的真历史）。 */
   private def iterSessionSources(sid: String, dataRoot: os.Path): List[os.Path] =
@@ -762,18 +771,24 @@ object RecallEngine:
   private final case class SessionPayload(rows: List[MessageRow], atts: List[AttachmentRow], diskMtime: Long)
 
   private def extractPayload(dataRoot: os.Path, sid: String): SessionPayload =
-    val (rows, baseAtts) =
-      iterSessionSources(sid, dataRoot)
-        .map { p => extractMessages(readSessionFile(p)) }
-        .foldLeft((List.empty[MessageRow], List.empty[AttachmentRow])) { case ((r1, a1), (r2, a2)) =>
-          (r1 ++ r2, a1 ++ a2)
-        }
+    val baseRows = scala.collection.mutable.ListBuffer.empty[MessageRow]
+    val baseAtts = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+    iterSessionSources(sid, dataRoot).foreach { p =>
+      // 逐文件流式抽取：单文件坏档整份丢弃（原 readSessionFile ⇒ Nil 口径）；
+      // 峰值只与单行消息大小有关（大转录/大 UI 历史不再整份进内存）。
+      val fileRows = scala.collection.mutable.ListBuffer.empty[MessageRow]
+      val fileAtts = scala.collection.mutable.ListBuffer.empty[AttachmentRow]
+      val ok = JsonArrayStream.foreach(p) { m => extractOneMessage(m, fileRows, fileAtts) }
+      if ok then
+        baseRows ++= fileRows
+        baseAtts ++= fileAtts
+    }
     val uiAtts = extractUiArtifacts(dataRoot / "sessions" / s"$sid.ui.json")
-    val atts = (baseAtts ++ uiAtts).distinctBy(a => (a.ts, a.kind, a.path))
+    val atts = (baseAtts.toList ++ uiAtts).distinctBy(a => (a.ts, a.kind, a.path))
     val jsonPath = dataRoot / "sessions" / s"$sid.json"
     val uiPath = dataRoot / "sessions" / s"$sid.ui.json"
     val diskMtime = List(jsonPath, uiPath).filter(os.isFile).map(os.mtime).foldLeft(0L)(math.max)
-    SessionPayload(rows, atts, diskMtime)
+    SessionPayload(baseRows.toList, atts, diskMtime)
 
   /** 抽取结果落库（**必须在 [[writeLock]] 内**：单写者 + 单一事务不变）。SQL 与写入口径零改动。 */
   private def writeOneSession(
@@ -923,106 +938,152 @@ object RecallEngine:
 
   def update(dataRoot: os.Path, source: String = "manual", rebuild: Boolean = false): UpdateStats =
     os.makeDir.all(dataRoot / "memory-db")
-    // ── 锁外：全量入库的磁盘读面（_index.json / 每条会话 JSON / 压缩快照 / ui.json）──
-    // 2026-12-14 召回锁争用批：这段曾是锁内最长的部分（生产快照持锁者正是在这里读
-    // 文件），把同进程所有增量通知挡在锁外。抽取出来 ⇒ 锁内只剩 SQL，通知与全量入库
-    // 互不等待对方的读盘。
-    val classified = classifySessions(loadIndex(dataRoot), dataRoot)
-    val knownIds = classified.map(_.meta.id).toSet
-    val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
-    val sessionPayloads = classified.map(c => (c, extractPayload(dataRoot, c.meta.id)))
-    val canvasPayloads = canvasAsks.map(s => (s, extractPayload(dataRoot, s.id)))
-    val (stats, manifestJson) = writeLock.synchronized {
+    updateLock.synchronized {
+      // 2026-12-16 启动 OOM 批：全量入库不再「先把全部会话 payload 抽进一个
+      // List 再落库」（实测 997 个索引会话 / 1.7GB 文本 + 284MB ui 历史 ⇒ 堆顶到
+      // 数 GB）。改按批抽 + 批内落库：磁盘读仍在 writeLock **外**（保持 2026-12-14
+      // 锁争用批的成果），每批只保留 UpdateBatchSize 个会话的 payload，批间让出
+      // writeLock 给增量通知；update 家族之间由 updateLock 串行。
+      val classified = classifySessions(loadIndex(dataRoot), dataRoot)
+      val knownIds = classified.map(_.meta.id).toSet
+      val canvasAsks = discoverCanvasAskSessions(knownIds, dataRoot)
+      var nSessions = 0
+      var nMessages = 0
+      var nAttachments = 0
+      var nExcluded = 0
+      val byKind = scala.collection.mutable.Map.empty[String, Int]
+      val manifest = List.newBuilder[Json]
       val conn = DriverManager.getConnection("jdbc:sqlite:" + dbPathOf(dataRoot).toString)
       try
         setJournalWal(conn)
         conn.setAutoCommit(false)
-        // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
-        // --rebuild 都走同一份 DDL。
-        runDdl(conn)
-        if rebuild then
-          // 脚本同款 drop 全量面；本实现在同一事务内（脚本 executescript 隐式
-          // COMMIT——崩溃面差异见文件头「已记偏差」）。
-          execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
-          execDdl(conn, "DROP TABLE IF EXISTS attachments")
-          execDdl(conn, "DROP TABLE IF EXISTS messages")
-          execDdl(conn, "DROP TABLE IF EXISTS sessions")
-          runDdl(conn)
-        var nSessions = 0
-        var nMessages = 0
-        var nAttachments = 0
-        var nExcluded = 0
-        val byKind = scala.collection.mutable.Map.empty[String, Int]
-        val manifest = List.newBuilder[Json]
-        sessionPayloads.foreach { case (Classified(s, kind, reason), payload) =>
-          val base = JsonObject(
-            "id" -> Json.fromString(s.id),
-            "name" -> Json.fromString(s.name.take(80)),
-            "kind" -> kind.asJson,
-            "reason" -> Json.fromString(reason)
-          )
-          kind match
-            case None =>
-              nExcluded += 1
-              manifest += Json.fromJsonObject(base)
-            case Some(k) =>
-              val (nNew, nAtt) = writeOneSession(conn, s, k, reason, payload, incrementalFts = false)
-              if nNew == 0 && nAtt == 0 && queryOne(
-                  conn,
-                  "SELECT COUNT(*) c FROM messages WHERE session_id=?",
-                  Seq(s.id)
-                )(_.getLong("c")).getOrElse(0L) == 0L
-              then
+        // 建表 /（rebuild 时）DROP 在独立锁段提交：此后每批只做自己的写事务。
+        writeLock.synchronized {
+          try
+            // 脚本 open_db 语义：每次打开即建表（幂等 IF NOT EXISTS）——--update 与
+            // --rebuild 都走同一份 DDL。
+            runDdl(conn)
+            if rebuild then
+              execDdl(conn, "DROP TABLE IF EXISTS messages_fts")
+              execDdl(conn, "DROP TABLE IF EXISTS attachments")
+              execDdl(conn, "DROP TABLE IF EXISTS messages")
+              execDdl(conn, "DROP TABLE IF EXISTS sessions")
+              runDdl(conn)
+            conn.commit()
+          catch
+            case e: Throwable =>
+              try conn.rollback()
+              catch case _: Throwable => ()
+              throw e
+        }
+
+        def inWriteLock(body: => Unit): Unit =
+          writeLock.synchronized {
+            try
+              body
+              conn.commit()
+            catch
+              case e: Throwable =>
+                try conn.rollback()
+                catch case _: Throwable => ()
+                throw e
+          }
+        def inWriteLockReturn[A](body: => A): A =
+          writeLock.synchronized {
+            try
+              val out = body
+              conn.commit()
+              out
+            catch
+              case e: Throwable =>
+                try conn.rollback()
+                catch case _: Throwable => ()
+                throw e
+          }
+
+        // ── 会话分批：锁外抽取（仅 kind=Some 才需要 payload），锁内落库 ──
+        classified.grouped(UpdateBatchSize).foreach { batch =>
+          val pending = batch.map(c => (c, c.kind.map(k => (k, extractPayload(dataRoot, c.meta.id)))))
+          def record(c: Classified, payloadOpt: Option[(String, SessionPayload)]): Unit =
+            val Classified(s, kind, reason) = c
+            val base = JsonObject(
+              "id" -> Json.fromString(s.id),
+              "name" -> Json.fromString(s.name.take(80)),
+              "kind" -> kind.asJson,
+              "reason" -> Json.fromString(reason)
+            )
+            kind match
+              case None =>
                 nExcluded += 1
-                manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
-              else
-                nSessions += 1
-                nMessages += nNew
-                nAttachments += nAtt
-                byKind(k) = byKind.getOrElse(k, 0) + 1
-                manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
-          end match
+                manifest += Json.fromJsonObject(base)
+              case Some(_) =>
+                val (k, payload) = payloadOpt.get
+                val (nNew, nAtt) = writeOneSession(conn, s, k, reason, payload, incrementalFts = false)
+                if nNew == 0 && nAtt == 0 && queryOne(
+                    conn,
+                    "SELECT COUNT(*) c FROM messages WHERE session_id=?",
+                    Seq(s.id)
+                  )(_.getLong("c")).getOrElse(0L) == 0L
+                then
+                  nExcluded += 1
+                  manifest += Json.fromJsonObject(base.add("note", Json.fromString("0 条可收录消息（空/纯工件）")))
+                else
+                  nSessions += 1
+                  nMessages += nNew
+                  nAttachments += nAtt
+                  byKind(k) = byKind.getOrElse(k, 0) + 1
+                  manifest += Json.fromJsonObject(base.add("indexed_messages", Json.fromInt(nNew)))
+          if pending.exists(_._2.isDefined) then
+            inWriteLock {
+              pending.foreach { case (c, p) => record(c, p) }
+            }
+          else pending.foreach { case (c, p) => record(c, p) }
         }
-        canvasPayloads.foreach { case (s, payload) =>
-          val (nNew, nAtt) = writeOneSession(conn, s, "canvas-ask", "画布问答会话", payload, incrementalFts = false)
-          if nNew > 0 || nAtt > 0 then byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
+
+        // ── 画布问答会话：同批语义 ──
+        canvasAsks.grouped(UpdateBatchSize).foreach { batch =>
+          val payloads = batch.map(s => (s, extractPayload(dataRoot, s.id)))
+          inWriteLock {
+            payloads.foreach { case (s, payload) =>
+              val (nNew, nAtt) =
+                writeOneSession(conn, s, "canvas-ask", "画布问答会话", payload, incrementalFts = false)
+              if nNew > 0 || nAtt > 0 then byKind("canvas-ask") = byKind.getOrElse("canvas-ask", 0) + 1
+            }
+          }
         }
-        val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
-        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
-        execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
-        // external-content FTS5 同步：messages 为内容表，FTS 由 'rebuild' 命令全量重导
-        execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
-        conn.commit()
-        val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
-        val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
-        val statsJson = Json.obj(
-          "sessions" -> Json.fromInt(nSessions),
-          "messages" -> Json.fromInt(nMessages),
-          "attachments" -> Json.fromInt(nAttachments),
-          "excluded" -> Json.fromInt(nExcluded),
-          "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
-        )
-        val mf = Json.obj(
-          "schema_version" -> Json.fromInt(SchemaVersion),
-          "last_update_source" -> Json.fromString(source),
-          "stats" -> statsJson,
-          "sessions" -> Json.fromValues(manifest.result())
-        )
-        (
-          UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments),
-          mf
-        )
-      catch
-        case e: Throwable =>
-          try conn.rollback()
-          catch case _: Throwable => ()
-          throw e
+
+        val (stats, manifestJson) = inWriteLockReturn {
+          val nowIso = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+          execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('schema_version',?)", Seq(String.valueOf(SchemaVersion)))
+          execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update',?)", Seq(nowIso))
+          execUpdate(conn, "INSERT OR REPLACE INTO meta VALUES('last_update_source',?)", Seq(source))
+          // external-content FTS5 同步：messages 为内容表，FTS 由 'rebuild' 命令全量重导
+          execDdl(conn, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+          val totalMessages = queryOne(conn, "SELECT COUNT(*) c FROM messages")(_.getLong("c")).getOrElse(0L)
+          val totalAttachments = queryOne(conn, "SELECT COUNT(*) c FROM attachments")(_.getLong("c")).getOrElse(0L)
+          val statsJson = Json.obj(
+            "sessions" -> Json.fromInt(nSessions),
+            "messages" -> Json.fromInt(nMessages),
+            "attachments" -> Json.fromInt(nAttachments),
+            "excluded" -> Json.fromInt(nExcluded),
+            "by_kind" -> Json.obj(byKind.toSeq.map { case (k, v) => k -> Json.fromInt(v) }*)
+          )
+          val mf = Json.obj(
+            "schema_version" -> Json.fromInt(SchemaVersion),
+            "last_update_source" -> Json.fromString(source),
+            "stats" -> statsJson,
+            "sessions" -> Json.fromValues(manifest.result())
+          )
+          (
+            UpdateStats(nSessions, nMessages, nAttachments, nExcluded, byKind.toMap, totalMessages, totalAttachments),
+            mf
+          )
+        }
+        // manifest 落盘同样出临界区（内容只由 stats 决定，原子写 + 覆盖与原先一致）。
+        os.write.over(manifestPathOf(dataRoot), manifestJson.spaces2)
+        stats
       finally conn.close()
     }
-    // manifest 落盘同样出临界区（内容只由 stats 决定，原子写 + 覆盖与原先一致）。
-    os.write.over(manifestPathOf(dataRoot), manifestJson.spaces2)
-    stats
 
   // ── 检索（脚本 search/fts_search/like_search/neighbors/attachments_for 孪生）──
 

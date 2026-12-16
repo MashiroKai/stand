@@ -599,24 +599,14 @@ case class SharedResources(
             if botOrTemp.isEmpty then IO.pure(withAttr)
             else
               import cats.effect.syntax.concurrent.*
+              // OOM 根因修复（2026-12-16）：预览取数不再对每个 bot/temp 无脑
+              // getHistoryPage —— 缺 .ui.json 直接空预览；按 id+revision 缓存并
+              // 单飞合并；全局有界并发（SessionStore.lastUiPreview）。
               botOrTemp
-                .parTraverseN(8) { m =>
+                .parTraverseN(SessionStore.PreviewLoadConcurrency.max(1)) { m =>
                   sessionStore
-                    .getHistoryPage(m.id, 10, None)
-                    .map { case (msgs, _, _, _) =>
-                      val lastTextOpt = msgs.reverseIterator.collectFirst {
-                        case ai: nebflow.shared.UiMessage.Ai if ai.text.trim.nonEmpty =>
-                          (ai.text, if ai.timestamp > 0L then ai.timestamp else m.updatedAt)
-                        case u: nebflow.shared.UiMessage.User if u.text.trim.nonEmpty =>
-                          (u.text, if u.timestamp > 0L then u.timestamp else m.updatedAt)
-                        case u: nebflow.shared.UiMessage.User if u.attachments.nonEmpty =>
-                          ("[附件]", if u.timestamp > 0L then u.timestamp else m.updatedAt)
-                      }
-                      lastTextOpt.map { case (raw, ts) =>
-                        val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
-                        m.id -> (snippet, ts)
-                      }
-                    }
+                    .lastUiPreview(m.id, m.updatedAt)
+                    .map(_.map { case (snippet, ts) => m.id -> (snippet, ts) })
                     .handleErrorWith(_ => IO.pure(None))
                 }
                 .map(opts => nebflow.shared.SessionMeta.withLastPreviews(withAttr, opts.flatten.toMap))
