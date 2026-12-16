@@ -131,6 +131,9 @@ try {
       width: cfg.width, height: cfg.height, isMobile: cfg.touch, hasTouch: cfg.touch, colorScheme: cfg.theme,
     });
     try {
+      // 旧问答面板验收：显式关掉 canvas-ask-temp-session 入口开关（默认 ON）；
+      // 必须在导航前装，否则 #4963 后 .ask-fab 走绑定临时会话不再渲染旧 .ask-dock。
+      await s.page.addInitScript(() => { window.__NF_ASK_BOUND_TEMP__ = false; });
       await s.boot({ messages: [] });
       await s.page.evaluate((theme) => document.documentElement.setAttribute('data-theme', theme), cfg.theme);
       await s.page.evaluate((md) => {
@@ -199,6 +202,17 @@ try {
 
       // ── L3/L4：交互口径 —— 手势落点 = 宽表本体（宽内容自己的滚动口）──────
       // 语义：横手势只带动**局部**滚动口，外层三容器与页面一律不动。
+      // 宽表须落在列可见区内（长回复自动贴底时表可能滚出列视口，table∩col
+      // 高度为负 ⇒ 手势落到表外）；先把它滚进列视口再取落点框。
+      await s.page.locator('.ask-dock .md-table-wrap').first().evaluate((w) => {
+        const col = w.closest('.ask-col');
+        if (!col) return;
+        const wr = w.getBoundingClientRect();
+        const cr = col.getBoundingClientRect();
+        const visible = Math.min(wr.bottom, cr.bottom) - Math.max(wr.top, cr.top);
+        if (visible < 8) col.scrollTop += (wr.top + wr.height / 2) - (cr.top + cr.height / 2);
+      });
+      await settle(s.page, 120);
       const tableBox = await s.page.locator('.ask-dock .md-table-wrap').first().boundingBox();
       const colBox = await s.page.locator('.ask-col').boundingBox();
       const box = tableBox && colBox
