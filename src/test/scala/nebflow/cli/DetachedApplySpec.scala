@@ -839,7 +839,8 @@ class DetachedApplySpec extends CatsEffectSuite:
         resolveL = () => Some((bin / "stand.cmd").toString), // 沙箱安装根（无 current-version ⇒ winsort ⇒ promote 无写面）
         doStage = (_, _, _) => IO.pure(Right(staged)),
         doRegister = p => IO { captured = Some(p); Right("registered") },
-        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1"))
+        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1")),
+        doPrecheck = (_, _, _) => IO.pure(Right("precheck passed (injected)"))
       )
       _ = assert(captured.isDefined, "doRegister was never called — engineRunning arm did not fire")
       plan = captured.get
@@ -850,6 +851,119 @@ class DetachedApplySpec extends CatsEffectSuite:
         case CliResult.Text(lines) => assert(lines.mkString("\n").contains("detached apply registered"), lines)
         case CliResult.Error(msg, _) => fail(s"expected success face, got error: $msg")
         case other => fail(s"unexpected CliResult: $other")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  test("twoPhaseLocal: precheck failure ⇒ no promote/register, running instance NOT stopped, winsort jar quarantined") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val jar = root / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(jar, "BAD-NEW-PACKAGE")
+    val stagedJar = bin / "stand-assembly-2026.12.16-beta.1.jar"
+    os.write.over(stagedJar, "BAD-NEW-PACKAGE")
+    var registered = 0
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        os.write.over(
+          root / "data" / ".pid",
+          s"${java.lang.ProcessHandle.current().pid()}\n",
+          createFolders = true
+        )
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        version = "2026.12.16-beta.1",
+        sha256 = "abc123",
+        jarName = "stand-assembly-2026.12.16-beta.1.jar",
+        stagedPath = stagedJar.toString,
+        layout = DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = _ => IO { registered += 1; Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
+        doPrecheck = (_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)"))
+      )
+      outcomeText = outcome match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          msg
+        case other => fail(s"expected Error, got $other")
+      _ = assert(outcomeText.contains("precheck failed"), outcomeText)
+      _ = assert(outcomeText.contains("NOT stopped and keeps serving"), outcomeText)
+      _ = assert(outcomeText.contains("quarantined"), outcomeText)
+      _ = assertEquals(registered, 0, "precheck failure must not register any apply job")
+      _ = assert(!os.exists(stagedJar), "failed staged jar must leave the winsort selection face")
+      quarantined = os.list(bin).filter(_.last.contains(".precheck-failed-")).toList
+      _ = assertEquals(quarantined.size, 1, s"expected one quarantined jar, got $quarantined")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
+  }
+
+  test("twoPhaseLocal: pointer layout precheck failure leaves current-version pointer untouched") {
+    val root = sandbox()
+    val bin = root / "bin"
+    val oldV = "2026.12.15-beta.1"
+    val newV = "2026.12.16-beta.1"
+    os.makeDir.all(bin / "versions" / oldV)
+    os.write.over(bin / "current-version", oldV)
+    os.write.over(bin / "versions" / oldV / s"stand-assembly-$oldV.jar", "OLD")
+    val jar = root / s"stand-assembly-$newV.jar"
+    os.write.over(jar, "BAD-NEW")
+    val stagedJar = bin / "versions" / newV / s"stand-assembly-$newV.jar"
+    os.makeDir.all(stagedJar / os.up)
+    os.write.over(stagedJar, "BAD-NEW")
+    var registered = 0
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        version = newV,
+        sha256 = "abc123",
+        jarName = stagedJar.last,
+        stagedPath = stagedJar.toString,
+        layout = DetachedApply.Layout.Pointer,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        jar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = _ => IO { registered += 1; Right("registered") },
+        fetchHealthVersion = IO.pure(None),
+        doPrecheck = (_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)"))
+      )
+      outcomeText = outcome match
+        case CliResult.Error(msg, code) =>
+          assertEquals(code, 1)
+          msg
+        case other => fail(s"expected Error, got $other")
+      _ = assert(outcomeText.contains("precheck failed"), outcomeText)
+      _ = assert(outcomeText.contains("engine not running"), outcomeText)
+      _ = assertEquals(registered, 0, "precheck failure must not register any apply job")
+      cur <- InstallPointer.readCurrent(bin)
+      _ = assertEquals(cur, Some(oldV), "pointer must not be promoted on precheck failure")
+      _ = assert(os.exists(stagedJar), "pointer layout keeps the staged jar on disk (not in the selection face)")
     yield ()
     io.guarantee(IO { PathUtil.setDataRoot(original) })
   }
