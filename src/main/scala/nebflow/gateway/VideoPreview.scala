@@ -89,8 +89,7 @@ object VideoPreview:
   def configuredFfmpegPath(): Option[Path] =
     try
       val cfg = nebflow.shared.PathUtil.configJsonReadPath(nebflow.shared.PathUtil.dataRoot)
-      if os.exists(cfg) then
-        parseFfmpegPath(os.read(cfg)).map(Paths.get(_)).filter(Files.isRegularFile(_))
+      if os.exists(cfg) then parseFfmpegPath(os.read(cfg)).map(Paths.get(_)).filter(Files.isRegularFile(_))
       else None
     catch case _: Throwable => None
 
@@ -98,7 +97,9 @@ object VideoPreview:
   private def onPath(name: String, env: String => Option[String], osName: String): Option[Path] =
     val exts = if osName.toLowerCase.contains("win") then List(".exe", ".cmd", ".bat", "") else List("")
     val sep = java.io.File.pathSeparatorChar
-    env("PATH").toList.flatMap(_.split(sep).toList).iterator
+    env("PATH").toList
+      .flatMap(_.split(sep).toList)
+      .iterator
       .flatMap(dir => exts.iterator.map(e => Paths.get(dir, name + e)))
       .find(p => Files.isRegularFile(p))
 
@@ -157,18 +158,20 @@ object VideoPreview:
   def probe(bin: Path, src: Path): Option[VideoInfo] =
     ffprobeOf(bin).flatMap { ffprobe =>
       try
-        val r = os.proc(
-          ffprobe.toString,
-          "-v",
-          "error",
-          "-select_streams",
-          "v:0",
-          "-show_entries",
-          "stream=width,height:format=duration",
-          "-of",
-          "json",
-          src.toString
-        ).call(check = false, mergeErrIntoOut = true, timeout = 20000L)
+        val r = os
+          .proc(
+            ffprobe.toString,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height:format=duration",
+            "-of",
+            "json",
+            src.toString
+          )
+          .call(check = false, mergeErrIntoOut = true, timeout = 20000L)
         if r.exitCode != 0 then None
         else
           val txt = r.out.text()
@@ -176,7 +179,12 @@ object VideoPreview:
             val stream = j.hcursor.downField("streams").downArray
             val w = stream.downField("width").as[Int].toOption
             val h = stream.downField("height").as[Int].toOption
-            val dur = j.hcursor.downField("format").downField("duration").as[String].toOption.flatMap(_.toDoubleOption)
+            val dur = j.hcursor
+              .downField("format")
+              .downField("duration")
+              .as[String]
+              .toOption
+              .flatMap(_.toDoubleOption)
               .orElse(j.hcursor.downField("format").downField("duration").as[Double].toOption)
             for ww <- w; hh <- h; dd <- dur yield VideoInfo(dd, ww, hh)
           }
@@ -244,13 +252,16 @@ object VideoPreview:
                 os.makeDir.all(cacheDir)
                 val tmp = cacheDir / s"$vCidValue.part.mp4"
                 try
-                  val r = os.proc(transcodeCommand(bin, src, tmp.toNIO)).call(
-                    check = false,
-                    mergeErrIntoOut = true,
-                    timeout = TimeoutMs
-                  )
+                  val r = os
+                    .proc(transcodeCommand(bin, src, tmp.toNIO))
+                    .call(
+                      check = false,
+                      mergeErrIntoOut = true,
+                      timeout = TimeoutMs
+                    )
                   if r.exitCode != 0 || !os.exists(tmp) || os.size(tmp) == 0L then
-                    try os.remove(tmp) catch case _: Throwable => ()
+                    try os.remove(tmp)
+                    catch case _: Throwable => ()
                     Left(s"ffmpeg-rc-${r.exitCode}")
                   else
                     val target = cacheDir / s"$vCidValue.mp4"
@@ -258,14 +269,17 @@ object VideoPreview:
                     Right(target)
                 catch
                   case _: Throwable =>
-                    try os.remove(tmp) catch case _: Throwable => ()
+                    try os.remove(tmp)
+                    catch case _: Throwable => ()
                     Left("ffmpeg-failed")
           finally transcodeGate.release()
 
   // ── HTTP 腿 ────────────────────────────────────────────────────────────
 
-  /** `?vp=1` 入口：命中/懒转码成功 ⇒ 预览码流（Range + immutable）；否则原视频流。
-   *  `resolveBin` / `supportCheck` 可注入（单测钉 fallback 分支；生产走默认）。 */
+  /**
+   * `?vp=1` 入口：命中/懒转码成功 ⇒ 预览码流（Range + immutable）；否则原视频流。
+   *  `resolveBin` / `supportCheck` 可注入（单测钉 fallback 分支；生产走默认）。
+   */
   def serve(
     req: Request[IO],
     entry: NfObjEntry,
@@ -301,7 +315,11 @@ object VideoPreview:
     val ct =
       val dot = name.lastIndexOf('.')
       if dot < 0 then "application/octet-stream"
-      else MediaType.forExtension(name.substring(dot + 1).toLowerCase).map(mt => s"${mt.mainType}/${mt.subType}").getOrElse("application/octet-stream")
+      else
+        MediaType
+          .forExtension(name.substring(dot + 1).toLowerCase)
+          .map(mt => s"${mt.mainType}/${mt.subType}")
+          .getOrElse("application/octet-stream")
     serveFile(req, Paths.get(entry.realPath), "\"" + entry.cid + "\"", FallbackCacheControl, ct, entry.mtimeMs)
 
   /** 单段 Range 文件服务（与 `/api/nf-file` 的 Range 语义同形）。 */

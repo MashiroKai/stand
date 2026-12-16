@@ -154,7 +154,9 @@ class VideoPreviewSpec extends CatsEffectSuite:
     val rejects: Path => Boolean = _ => false
 
     val rNoFfmpeg = VideoPreview.serve(noRangeReq, entry, "clip.mp4", emptyCache, noBin, supports).unsafeRunSync()
-    println(s"[P2-fallback] noFfmpeg status=${rNoFfmpeg.status} etag=${hdr(rNoFfmpeg, "ETag")} cc=${hdr(rNoFfmpeg, "Cache-Control")}")
+    println(
+      s"[P2-fallback] noFfmpeg status=${rNoFfmpeg.status} etag=${hdr(rNoFfmpeg, "ETag")} cc=${hdr(rNoFfmpeg, "Cache-Control")}"
+    )
     assertEquals(rNoFfmpeg.status, Status.Ok)
     assertEquals(hdr(rNoFfmpeg, "ETag"), "\"" + cid + "\"")
     assertEquals(hdr(rNoFfmpeg, "Cache-Control"), "private, max-age=300")
@@ -180,7 +182,8 @@ class VideoPreviewSpec extends CatsEffectSuite:
     assertEquals(new String(body(r206), StandardCharsets.UTF_8), "2345")
 
     // 超范围 416
-    val r416 = VideoPreview.serve(rangeReq("bytes=99-120"), entry, "clip.mp4", emptyCache, noBin, supports).unsafeRunSync()
+    val r416 =
+      VideoPreview.serve(rangeReq("bytes=99-120"), entry, "clip.mp4", emptyCache, noBin, supports).unsafeRunSync()
     assertEquals(r416.status, Status.RangeNotSatisfiable)
     assertEquals(hdr(r416, "Content-Range"), "bytes */16")
   }

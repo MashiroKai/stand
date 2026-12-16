@@ -75,7 +75,8 @@ class MediaPosterSpec extends CatsEffectSuite:
     withAuth: Boolean = true
   ): org.http4s.Response[IO] =
     val base0 = Request[IO](Method.POST, Uri.unsafeFromString("/api/nf-obj-poster"))
-    val base = SpecRequests.withRemote(if withAuth then bearer(base0) else base0, Some(SpecRequests.LoopbackV4))
+    val base = SpecRequests
+      .withRemote(if withAuth then bearer(base0) else base0, Some(SpecRequests.LoopbackV4))
       .withEntity(Json.obj("path" -> path.asJson, "data" -> dataB64.asJson))
       .putHeaders(`Content-Type`(MediaType.application.json))
     NfFileRoutes
@@ -140,7 +141,10 @@ class MediaPosterSpec extends CatsEffectSuite:
     assertEquals(MediaPoster.validateImageBytes(PngBytes).map(_._2), Right("png"))
     assertEquals(MediaPoster.validateImageBytes(WebpBytes).map(_._2), Right("webp"))
     assertEquals(MediaPoster.validateImageBytes(Array.emptyByteArray), Left("empty-poster"))
-    assertEquals(MediaPoster.validateImageBytes("hello world".getBytes(StandardCharsets.UTF_8)), Left("poster-not-image"))
+    assertEquals(
+      MediaPoster.validateImageBytes("hello world".getBytes(StandardCharsets.UTF_8)),
+      Left("poster-not-image")
+    )
     val tooBig = JpegBytes ++ Array.fill[Byte](MediaPoster.MaxPosterBytes)(0x41)
     assertEquals(MediaPoster.validateImageBytes(tooBig), Left("poster-too-large"))
     val boundary = JpegBytes ++ Array.fill[Byte](MediaPoster.MaxPosterBytes - JpegBytes.length)(0x41)
@@ -178,9 +182,15 @@ class MediaPosterSpec extends CatsEffectSuite:
       assert(java.util.Arrays.equals(bodyBytes(resp), JpegBytes), "poster 字节一致")
 
       // 条件请求 304
-      val notMod = objGet(cid, "clip.mp4", "poster=1", posterDir, _.putHeaders(
-        org.http4s.Header.Raw(org.typelevel.ci.CIString("If-None-Match"), "\"" + pc + "\"")
-      ))
+      val notMod = objGet(
+        cid,
+        "clip.mp4",
+        "poster=1",
+        posterDir,
+        _.putHeaders(
+          org.http4s.Header.Raw(org.typelevel.ci.CIString("If-None-Match"), "\"" + pc + "\"")
+        )
+      )
       assertEquals(notMod.status, Status.NotModified)
       assertEquals(header(notMod, "ETag"), "\"" + pc + "\"")
       assertEquals(header(notMod, "Cache-Control"), "private, max-age=31536000, immutable")
@@ -199,7 +209,11 @@ class MediaPosterSpec extends CatsEffectSuite:
       val tooBig = JpegBytes ++ Array.fill[Byte](MediaPoster.MaxPosterBytes)(0x41)
       val r413 = postPoster(f.toString, Base64.getEncoder.encodeToString(tooBig), posterDir)
       assertEquals(r413.status, Status.PayloadTooLarge)
-      val r400 = postPoster(f.toString, Base64.getEncoder.encodeToString("plain-text".getBytes(StandardCharsets.UTF_8)), posterDir)
+      val r400 = postPoster(
+        f.toString,
+        Base64.getEncoder.encodeToString("plain-text".getBytes(StandardCharsets.UTF_8)),
+        posterDir
+      )
       assertEquals(r400.status, Status.BadRequest)
       val rEmpty = postPoster("", "", posterDir)
       assertEquals(rEmpty.status, Status.BadRequest)
@@ -215,7 +229,10 @@ class MediaPosterSpec extends CatsEffectSuite:
     assertEquals(os.list(dir).size, 1, "同一 posterCid 幂等一份")
     val old = dir / (MediaPoster.posterCid("d" * 32) + ".jpg")
     os.write.over(old, PngBytes)
-    Files.setLastModifiedTime(old.toNIO, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 31L * 24 * 3600 * 1000))
+    Files.setLastModifiedTime(
+      old.toNIO,
+      java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 31L * 24 * 3600 * 1000)
+    )
     MediaPoster.store(dir, MediaPoster.posterCid("e" * 32), JpegBytes, "jpg")
     assert(!os.exists(old), "31 天前的 poster 应被清扫")
   }

@@ -500,8 +500,10 @@ object NfFileRoutes:
       .flatMap(_.toIntOption)
       .filter(w => w >= 1 && w <= NfThumb.MaxWidth)
 
-  /** `?w=` 缩略腿只接受的位图扩展名（媒体压缩批 P0 · R6：视频/音频/文档等非位图
-   *  扩展名即使带了 `?w=` 也**诚实回退原图**，绝不进 ImageIO 缩略腿）。 */
+  /**
+   * `?w=` 缩略腿只接受的位图扩展名（媒体压缩批 P0 · R6：视频/音频/文档等非位图
+   *  扩展名即使带了 `?w=` 也**诚实回退原图**，绝不进 ImageIO 缩略腿）。
+   */
   private val BitmapThumbExts: Set[String] =
     Set("jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp", "avif", "heic", "heif")
 
@@ -542,12 +544,13 @@ object NfFileRoutes:
   private def servePoster(req: Request[IO], entry: NfObjEntry, posterCacheDir: os.Path): IO[Response[IO]] =
     val pc = MediaPoster.posterCid(entry.cid)
     val etag = "\"" + pc + "\""
-    if etagMatches(req, etag) then
-      IO.pure(Response[IO](Status.NotModified).putHeaders(thumbValidators(pc, entry)*))
+    if etagMatches(req, etag) then IO.pure(Response[IO](Status.NotModified).putHeaders(thumbValidators(pc, entry)*))
     else
       MediaPoster.cached(posterCacheDir, pc) match
         case Some((file, ext)) =>
-          val size = try os.size(file) catch case _: Throwable => 0L
+          val size =
+            try os.size(file)
+            catch case _: Throwable => 0L
           cObjBodyRequests.incrementAndGet()
           cObjBodyBytes.addAndGet(size)
           IO.pure(
@@ -588,8 +591,7 @@ object NfFileRoutes:
             case Right(body) =>
               val path = body.hcursor.downField("path").as[String].getOrElse("")
               val data = body.hcursor.downField("data").as[String].getOrElse("")
-              if path.isEmpty || data.isEmpty then
-                BadRequest(Json.obj("error" -> "path-and-data-required".asJson))
+              if path.isEmpty || data.isEmpty then BadRequest(Json.obj("error" -> "path-and-data-required".asJson))
               else
                 nfFileVerdictTolerant(path, policy, home).flatMap {
                   case denied: NfVerdict.Denied =>
@@ -614,37 +616,39 @@ object NfFileRoutes:
                         IO.blocking {
                           val pj = real
                           (java.nio.file.Files.size(pj), java.nio.file.Files.getLastModifiedTime(pj).toMillis)
-                        }.attempt.flatMap {
-                          case Left(_) =>
-                            IO.pure(
-                              Response[IO](Status.NotFound)
-                                .withEntity(Json.obj("error" -> "path-unreadable".asJson))
-                                .putHeaders(cacheHeader("no-store"))
-                            )
-                          case Right((size, mtime)) =>
-                            objects.registerWithHash(real.toString, size, mtime).flatMap {
-                              case None =>
-                                IO.pure(
-                                  Response[IO](Status.BadRequest)
-                                    .withEntity(Json.obj("error" -> "not-content-addressed".asJson))
-                                    .putHeaders(cacheHeader("no-store"))
-                                )
-                              case Some((cid, _)) =>
-                                val pc = MediaPoster.posterCid(cid)
-                                IO.blocking(MediaPoster.store(posterCacheDir, pc, bytes, ext)).as(
-                                  Response[IO](Status.Ok)
-                                    .withEntity(
-                                      Json.obj(
-                                        "ok" -> true.asJson,
-                                        "cid" -> cid.asJson,
-                                        "posterCid" -> pc.asJson,
-                                        "bytes" -> bytes.length.asJson
-                                      )
+                        }.attempt
+                          .flatMap {
+                            case Left(_) =>
+                              IO.pure(
+                                Response[IO](Status.NotFound)
+                                  .withEntity(Json.obj("error" -> "path-unreadable".asJson))
+                                  .putHeaders(cacheHeader("no-store"))
+                              )
+                            case Right((size, mtime)) =>
+                              objects.registerWithHash(real.toString, size, mtime).flatMap {
+                                case None =>
+                                  IO.pure(
+                                    Response[IO](Status.BadRequest)
+                                      .withEntity(Json.obj("error" -> "not-content-addressed".asJson))
+                                      .putHeaders(cacheHeader("no-store"))
+                                  )
+                                case Some((cid, _)) =>
+                                  val pc = MediaPoster.posterCid(cid)
+                                  IO.blocking(MediaPoster.store(posterCacheDir, pc, bytes, ext))
+                                    .as(
+                                      Response[IO](Status.Ok)
+                                        .withEntity(
+                                          Json.obj(
+                                            "ok" -> true.asJson,
+                                            "cid" -> cid.asJson,
+                                            "posterCid" -> pc.asJson,
+                                            "bytes" -> bytes.length.asJson
+                                          )
+                                        )
+                                        .putHeaders(cacheHeader("no-store"))
                                     )
-                                    .putHeaders(cacheHeader("no-store"))
-                                )
-                            }
-                        }
+                              }
+                          }
                 }
           }
       }

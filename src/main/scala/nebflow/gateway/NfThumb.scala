@@ -5,12 +5,12 @@ import cats.effect.IO
 import java.awt.RenderingHints
 import java.awt.geom.AffineTransform
 import java.awt.image.BufferedImage
-import java.nio.file.attribute.FileTime
 import java.io.ByteArrayOutputStream
+import java.nio.file.attribute.FileTime
 import java.nio.file.{Files, Path}
 import java.security.MessageDigest
-import javax.imageio.{IIOImage, ImageIO, ImageWriteParam}
 import javax.imageio.stream.MemoryCacheImageOutputStream
+import javax.imageio.{IIOImage, ImageIO, ImageWriteParam}
 
 /**
  * Image thumbnail leg for the content-addressed byte exit
@@ -338,10 +338,17 @@ object NfThumb:
       val swap = orientation >= 5
       val dstW = if swap then h else w
       val dstH = if swap then w else h
-      val dst = new BufferedImage(dstW, dstH, src.getType match
-        case BufferedImage.TYPE_CUSTOM => if src.getColorModel.hasAlpha then BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB
-        case t if t == BufferedImage.TYPE_INT_ARGB || t == BufferedImage.TYPE_INT_ARGB_PRE || t == BufferedImage.TYPE_4BYTE_ABGR || t == BufferedImage.TYPE_4BYTE_ABGR_PRE => BufferedImage.TYPE_INT_ARGB
-        case _ => BufferedImage.TYPE_INT_RGB)
+      val dst = new BufferedImage(
+        dstW,
+        dstH,
+        src.getType match
+          case BufferedImage.TYPE_CUSTOM =>
+            if src.getColorModel.hasAlpha then BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB
+          case t
+              if t == BufferedImage.TYPE_INT_ARGB || t == BufferedImage.TYPE_INT_ARGB_PRE || t == BufferedImage.TYPE_4BYTE_ABGR || t == BufferedImage.TYPE_4BYTE_ABGR_PRE =>
+            BufferedImage.TYPE_INT_ARGB
+          case _ => BufferedImage.TYPE_INT_RGB
+      )
       val g = dst.createGraphics()
       try
         val tx = new AffineTransform()

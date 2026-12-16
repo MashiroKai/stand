@@ -23,12 +23,8 @@ class MirrorAttachmentSpec extends CatsEffectSuite:
 
   private def req(range: Option[String], extra: List[(String, String)] = Nil): Request[IO] =
     val base = Request[IO](org.http4s.Method.GET, org.http4s.Uri.unsafeFromString("/api/friends/attachments/a1"))
-    val withRange = range.fold(base)(v =>
-      base.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("Range"), v))
-    )
-    extra.foldLeft(withRange)((r, kv) =>
-      r.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString(kv._1), kv._2))
-    )
+    val withRange = range.fold(base)(v => base.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("Range"), v)))
+    extra.foldLeft(withRange)((r, kv) => r.putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString(kv._1), kv._2)))
 
   private def withMirror[A](bytes: Array[Byte])(test: os.Path => A): A =
     val tmp = Files.createTempDirectory("mirror-att")
@@ -48,7 +44,9 @@ class MirrorAttachmentSpec extends CatsEffectSuite:
       .mkString
     withMirror(payload) { file =>
       val resp = SocialRoutes.serveMirrorAttachment(req(None), file).unsafeRunSync()
-      println(s"[P2-mirror] 200 status=${resp.status} etag=${hdr(resp, "ETag")} sha=${hdr(resp, "X-Attachment-Sha256")}")
+      println(
+        s"[P2-mirror] 200 status=${resp.status} etag=${hdr(resp, "ETag")} sha=${hdr(resp, "X-Attachment-Sha256")}"
+      )
       assertEquals(resp.status, org.http4s.Status.Ok)
       assertEquals(hdr(resp, "Accept-Ranges"), "bytes")
       assertEquals(hdr(resp, "X-Attachment-Sha256"), expectedSha)
@@ -84,7 +82,8 @@ class MirrorAttachmentSpec extends CatsEffectSuite:
       assertEquals(hdr(r304, "Cache-Control"), "private, max-age=300")
 
       // 带 Range 时不走 304（Range 优先）
-      val rR = SocialRoutes.serveMirrorAttachment(req(Some("bytes=0-1"), List("If-None-Match" -> etag)), file).unsafeRunSync()
+      val rR =
+        SocialRoutes.serveMirrorAttachment(req(Some("bytes=0-1"), List("If-None-Match" -> etag)), file).unsafeRunSync()
       assertEquals(rR.status, org.http4s.Status.PartialContent)
     }
   }

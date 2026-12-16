@@ -86,20 +86,20 @@ private[gateway] object SocialRoutes:
             NfFileRoutes
               .parseByteRange(NfFileRoutes.requestedRange(req).getOrElse(""), size)
               .map { (start, end) =>
-              val len = end - start + 1
-              Response[IO](Status.PartialContent)
-                .withHeaders(baseHeaders)
-                .putHeaders(
-                  org.http4s.headers.`Content-Range`(
-                    org.http4s.RangeUnit.Bytes,
-                    org.http4s.headers.Range.SubRange(start, end),
-                    Some(size)
-                  ),
-                  Header.Raw(CIString("Content-Length"), len.toString)
-                )
-                .withBodyStream(
-                  fs2.io.file.Files[IO].readRange(real, 64 * 1024, start, end + 1)
-                )
+                val len = end - start + 1
+                Response[IO](Status.PartialContent)
+                  .withHeaders(baseHeaders)
+                  .putHeaders(
+                    org.http4s.headers.`Content-Range`(
+                      org.http4s.RangeUnit.Bytes,
+                      org.http4s.headers.Range.SubRange(start, end),
+                      Some(size)
+                    ),
+                    Header.Raw(CIString("Content-Length"), len.toString)
+                  )
+                  .withBodyStream(
+                    fs2.io.file.Files[IO].readRange(real, 64 * 1024, start, end + 1)
+                  )
               }
               .fold(
                 Response[IO](Status.RangeNotSatisfiable)

@@ -60,8 +60,7 @@ class NfThumbSweepSpec extends FunSuite:
     val dir = freshDir()
     val now = System.currentTimeMillis()
     // 5 个 1000 字节条目，mtime 从旧到新；maxBytes=3000 ⇒ 只留最新 3 个。
-    for i <- 0 until 5 do
-      mk(dir, thumb(f"$i%032x", 480) + ".jpg", 1000, now - (5 - i) * 1000L)
+    for i <- 0 until 5 do mk(dir, thumb(f"$i%032x", 480) + ".jpg", 1000, now - (5 - i) * 1000L)
     val before = names(dir).size
     NfThumb.sweepWith(dir, 3000L, 30 * Day)
     val after = names(dir)
