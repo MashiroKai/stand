@@ -9,7 +9,8 @@
 //   U1 桌面：Pop URL 载荷（kind=url）渲染成聊天里的 URL 卡（`.file-card.url-card`）
 //      —— 渲染本身不建 Canvas 标签、不开面板（禁自动打开）；
 //   U2 桌面：点卡 / 点「在 Canvas 打开」键 ⇒ Canvas 面板打开 + URL 标签激活 +
-//      iframe 指向目标 URL；
+//      内置浏览器流（/api/canvas/browser-open + /ws/browser-takeover）成功出画
+//      （真实可访问的本机 HTTP 页面截图帧；URL 标签不落 fallback「无法打开」）；
 //   U3 桌面：图片卡 / 文件卡照旧（卡可见 → 点击 ⇒ 乐观建签 + Canvas 面板打开）——
 //     #5008 乐观打开不回归；且渲染三件都不自动开 Canvas；
 //   M1 手机 390×844：URL 卡可见（几何盒在视口内且可点）→ 点 ⇒ mobile canvas 页
@@ -21,6 +22,7 @@
 // 可选：EV_SHOTS=<dir> ⇒ 逐态实拍 PNG 落到该目录（证据采集复用同一份 spec）。
 
 import { test, expect } from '@playwright/test';
+import { createServer } from 'node:http';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +37,65 @@ const MIME = {
 const SID = 'pop-url-card-session';
 const IMG_PATH = 'docs/pic.png';
 const FILE_PATH = 'docs/report.pdf';
-const TARGET_URL = 'https://example.com/staging';
+
+// 真实可访问的目标页（测试内起真 HTTP 服务，127.0.0.1 随机端口）：
+// 之前用 https://example.com/staging + 空 /api/mock，URL 标签走内置浏览器流时
+// 拿到 HTTP 200 的空 JSON ⇒ 正常触发产品 fallback「打开失败（HTTP 200）」，
+// 那张截图误导成「URL 标签打不开」；现在按仓库既有 tests/canvas-bu-browser-stream.spec.mjs
+// 的同一流协议（browser-open 票 + WS frame，JPEG base64）供给真页面截图帧。
+const STAGING_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Staging · Stand Console</title>
+<style>
+*{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0f172a;color:#e2e8f0}
+.top{display:flex;align-items:center;gap:12px;padding:18px 28px;background:#111c33;border-bottom:1px solid #22314e}
+.dot{width:10px;height:10px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.18)}
+.top h1{font-size:18px;margin:0;font-weight:600} .badge{margin-left:auto;font-size:12px;color:#7dd3fc;border:1px solid #24506e;background:#0c2a3d;border-radius:999px;padding:4px 10px}
+main{padding:34px 28px} h2{font-size:26px;margin:0 0 8px} p{margin:0 0 24px;color:#94a3b8;font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:#17233a;border:1px solid #273856;border-radius:12px;padding:18px}
+.card .k{font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.card .v{font-size:22px;font-weight:600;margin-top:8px;color:#f8fafc}
+.ok{color:#4ade80;font-size:12px;margin-top:6px}
+table{width:100%;margin-top:24px;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #22314e} th{color:#94a3b8;font-weight:500}
+</style></head><body>
+<div class="top"><span class="dot"></span><h1>Staging · Stand Console</h1><span class="badge">HEALTHY</span></div>
+<main><h2>Staging deployment is live</h2><p>Pop built-in browser renders this page in the Canvas URL tab.</p>
+<div class="cards"><div class="card"><div class="k">Build</div><div class="v">#4821</div><div class="ok">deployed 2 min ago</div></div><div class="card"><div class="k">Status</div><div class="v">200 OK</div><div class="ok">all checks passed</div></div><div class="card"><div class="k">Region</div><div class="v">cn-staging-1</div><div class="ok">latency 18 ms</div></div></div>
+<table><thead><tr><th>Endpoint</th><th>Method</th><th>Result</th></tr></thead><tbody><tr><td>/api/health</td><td>GET</td><td>200 · 12 ms</td></tr><tr><td>/api/sessions</td><td>GET</td><td>200 · 21 ms</td></tr><tr><td>/api/report</td><td>POST</td><td>201 · 34 ms</td></tr></tbody></table></main></body></html>`;
+
+/** 真实页面 URL + 该页面的真实 JPEG 截图帧（test.beforeAll 起服务/截帧）。 */
+let TARGET_URL = '';
+let FRAME_B64 = '';
+let stagingServer = null;
+
+test.beforeAll(async ({ browser }) => {
+  stagingServer = createServer((req, res) => {
+    if ((req.url || '').startsWith('/staging')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(STAGING_HTML);
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('not found');
+    }
+  });
+  await new Promise((resolve) => stagingServer.listen(0, '127.0.0.1', resolve));
+  const { port } = stagingServer.address();
+  TARGET_URL = `http://127.0.0.1:${port}/staging`;
+
+  // Capture the REAL served page as the built-in browser frame (JPEG — the
+  // takeover image src is data:image/jpeg;base64,...).
+  const frameCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const framePage = await frameCtx.newPage();
+  await framePage.goto(TARGET_URL, { waitUntil: 'load' });
+  const jpeg = await framePage.screenshot({ type: 'jpeg', quality: 88 });
+  await frameCtx.close();
+  FRAME_B64 = jpeg.toString('base64');
+});
+
+test.afterAll(async () => {
+  if (stagingServer) await new Promise((resolve) => stagingServer.close(resolve));
+});
 
 const EV_SHOTS = process.env.EV_SHOTS || '';
 function shotPath(name) {
@@ -51,6 +111,7 @@ async function maybeShot(page, name) {
 }
 
 async function bootApp(page) {
+  const state = { browserOpenCalls: [], browserCloseCalls: [], takeoverMessages: [] };
   await page.addInitScript(() => {
     localStorage.setItem('nebflow_token', 'e2e-token');
     localStorage.setItem('nebflow_locale', 'zh-CN');
@@ -59,9 +120,6 @@ async function bootApp(page) {
   });
   await page.context().route('**/*', (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === 'https://example.com') {
-      return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>staging</title><h1>staging</h1>' });
-    }
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
     if (p.startsWith('/api/')) {
@@ -86,7 +144,37 @@ async function bootApp(page) {
       return route.fulfill({ status: 404, body: 'not found' });
     }
   });
-  await page.routeWebSocket(/\/ws/, (ws) => {
+  // Canvas URL tab's built-in browser stream protocol (same contract as
+  // tests/canvas-bu-browser-stream.spec.mjs): open gives a ticket, takeover WS
+  // delivers the JPEG frame of the real page.
+  await page.route('**/api/canvas/browser-open', async (route) => {
+    const body = route.request().postDataJSON?.() || {};
+    state.browserOpenCalls.push(body);
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, session: 'canvas', tabId: 'tab-pop-url', ticket: 'mock-canvas-ticket-pop', url: body.url || TARGET_URL, title: 'Staging' }),
+    });
+  });
+  await page.route('**/api/canvas/browser-close', async (route) => {
+    state.browserCloseCalls.push(route.request().postDataJSON?.() || {});
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, closed: true }) });
+  });
+  await page.routeWebSocket(/\/ws\/browser-takeover/, (ws) => {
+    ws.onMessage((raw) => {
+      let msg;
+      try { msg = JSON.parse(String(raw)); } catch { return; }
+      state.takeoverMessages.push(msg);
+      if (msg.type === 'start') {
+        ws.send(JSON.stringify({ type: 'status', ready: true, timedOut: false }));
+        ws.send(JSON.stringify({
+          type: 'frame',
+          frame: { data: FRAME_B64, metadata: { deviceWidth: 1280, deviceHeight: 800 } },
+        }));
+      }
+    });
+  });
+  await page.routeWebSocket(/\/ws(\?.*)?$/, (ws) => {
     const sendConfig = () => ws.send(JSON.stringify({
       type: 'configData', config: '{}', configured: true, onboarding: 'done',
     }));
@@ -125,6 +213,7 @@ async function bootApp(page) {
     const s = (await import('/js/state.js')).default;
     return s.activeSessionId === rootSid && s.ws && s.ws.readyState === 1;
   }, SID, { timeout: 15000 });
+  return state;
 }
 
 /** Real production renderer: buildPopArtifactRow → appended to #chat (the same
@@ -188,7 +277,7 @@ test.describe('desktop: Pop delivery cards are click-to-open, never auto-open', 
   test('U1+U2 URL card: render opens nothing; click opens the Canvas URL tab', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 300)));
-    await bootApp(page);
+    const state = await bootApp(page);
     await page.evaluate(async () => {
       const { closeCanvas } = await import('/js/canvas.js');
       closeCanvas();
@@ -206,18 +295,35 @@ test.describe('desktop: Pop delivery cards are click-to-open, never auto-open', 
     const box = await cardBox(page, '.row.pop-artifact .url-card');
     expect(box && box.visible && box.inViewport, `URL card must be visible: ${JSON.stringify(box)}`).toBe(true);
     expect(await page.locator('.url-card .fc-name').textContent()).toBe('Staging');
-    expect(await page.locator('.url-card .fc-sub').textContent()).toContain('example.com/staging');
+    expect(await page.locator('.url-card .fc-sub').textContent()).toContain('127.0.0.1:');
     await maybeShot(page, 'desktop-url-before.png');
 
-    // U2: click the card ⇒ canvas panel opens, URL tab active, iframe points at the URL.
+    // U2: click the card ⇒ canvas panel opens, URL tab active, built-in browser
+    // stream mounts and paints the real page frame (no "无法打开" fallback).
     await page.locator('.row.pop-artifact .url-card').click();
     await page.waitForFunction(() => document.body.classList.contains('canvas-open'), null, { timeout: 5000 });
     await expect(page.locator(`.canvas-tab[data-tab-id="url:${TARGET_URL}"]`)).toHaveClass(/active/, { timeout: 5000 });
-    // The URL pane renders the embedded browser body (stream host / fallback);
-    // its address comes from the tab item url (mock backend has no browser).
-    expect(await page.locator(`.canvas-tab-pane[data-tab-id="url:${TARGET_URL}"] .canvas-url-body`).count()).toBe(1);
-    const openHref = await page.locator(`.canvas-tab-pane[data-tab-id="url:${TARGET_URL}"] .canvas-url-open-btn`).getAttribute('href');
-    expect(openHref).toBe(TARGET_URL);
+    const paneSel = `.canvas-tab-pane[data-tab-id="url:${TARGET_URL}"]`;
+    await expect(page.locator(`${paneSel} img.takeover-image`)).toBeVisible({ timeout: 10000 });
+    const streamCheck = await page.evaluate((sel) => {
+      const pane = document.querySelector(sel);
+      const img = pane?.querySelector('img.takeover-image');
+      return {
+        body: pane?.querySelectorAll('.canvas-url-body').length || 0,
+        fallback: pane?.querySelectorAll('.canvas-url-fallback').length || 0,
+        fallbackText: pane?.querySelector('.canvas-url-fallback')?.textContent || '',
+        imgW: img?.naturalWidth || 0,
+        imgH: img?.naturalHeight || 0,
+        openHref: pane?.querySelector('.canvas-url-open-btn')?.getAttribute('href') || '',
+      };
+    }, paneSel);
+    expect(streamCheck.body).toBe(1);
+    expect(streamCheck.fallback, `no fallback card: ${streamCheck.fallbackText}`).toBe(0);
+    expect(streamCheck.imgW).toBeGreaterThan(0);
+    expect(streamCheck.imgH).toBeGreaterThan(0);
+    expect(streamCheck.openHref).toBe(TARGET_URL);
+    expect(state.browserOpenCalls.some((c) => c.url === TARGET_URL), 'browser-open asked for the real URL').toBe(true);
+    expect(state.takeoverMessages.some((m) => m.type === 'start'), 'takeover WS started').toBe(true);
     await maybeShot(page, 'desktop-url-after.png');
     expect(errors).toEqual([]);
   });
@@ -277,10 +383,10 @@ test.describe('desktop: Pop delivery cards are click-to-open, never auto-open', 
 test.describe('mobile 390x844: Pop cards are visible and clickable', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'dark' });
 
-  test('M1 URL card visible on mobile; tap opens the mobile Canvas page with the URL tab', async ({ page }) => {
+  test('M1 URL card visible on mobile; tap opens the mobile Canvas page with the live built-in browser stream', async ({ page }) => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e).slice(0, 300)));
-    await bootApp(page);
+    const state = await bootApp(page);
     await page.waitForFunction(() => window.__nfMobileLayer?.active === true, null, { timeout: 15000 });
     await openMobileChat(page);
     await page.waitForTimeout(3300); // mobile nav boot suppression window
@@ -297,9 +403,27 @@ test.describe('mobile 390x844: Pop cards are visible and clickable', () => {
     await page.locator('.row.pop-artifact .url-card').tap();
     await expect(page.locator('.mobile-page[data-page="canvas"]')).toHaveClass(/live/, { timeout: 5000 });
     await expect(page.locator(`.canvas-tab[data-tab-id="url:${TARGET_URL}"]`)).toHaveClass(/active/, { timeout: 5000 });
-    expect(await page.locator(`.canvas-tab-pane[data-tab-id="url:${TARGET_URL}"] .canvas-url-body`).count()).toBe(1);
-    const openHref = await page.locator(`.canvas-tab-pane[data-tab-id="url:${TARGET_URL}"] .canvas-url-open-btn`).getAttribute('href');
-    expect(openHref).toBe(TARGET_URL);
+    const paneSel = `.canvas-tab-pane[data-tab-id="url:${TARGET_URL}"]`;
+    await expect(page.locator(`${paneSel} img.takeover-image`)).toBeVisible({ timeout: 10000 });
+    const streamCheck = await page.evaluate((sel) => {
+      const pane = document.querySelector(sel);
+      const img = pane?.querySelector('img.takeover-image');
+      return {
+        body: pane?.querySelectorAll('.canvas-url-body').length || 0,
+        fallback: pane?.querySelectorAll('.canvas-url-fallback').length || 0,
+        fallbackText: pane?.querySelector('.canvas-url-fallback')?.textContent || '',
+        imgW: img?.naturalWidth || 0,
+        imgH: img?.naturalHeight || 0,
+        openHref: pane?.querySelector('.canvas-url-open-btn')?.getAttribute('href') || '',
+      };
+    }, paneSel);
+    expect(streamCheck.body).toBe(1);
+    expect(streamCheck.fallback, `no fallback card on mobile: ${streamCheck.fallbackText}`).toBe(0);
+    expect(streamCheck.imgW).toBeGreaterThan(0);
+    expect(streamCheck.imgH).toBeGreaterThan(0);
+    expect(streamCheck.openHref).toBe(TARGET_URL);
+    expect(state.browserOpenCalls.some((c) => c.url === TARGET_URL), 'mobile browser-open asked for the real URL').toBe(true);
+    expect(state.takeoverMessages.some((m) => m.type === 'start'), 'mobile takeover WS started').toBe(true);
     await maybeShot(page, 'mobile-url-after.png');
     expect(errors).toEqual([]);
   });
