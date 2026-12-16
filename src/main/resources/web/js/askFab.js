@@ -22,14 +22,17 @@
 // （createAskFab / placeAskAnchor 两出口）：合入时按成员合并，不另立第三套。
 import { h } from './dom.js';
 import { svgNode } from './askDialog.js';
+import { createTempBubbleIcon } from './components/createFab.js';
 
 // 线性图标档（lucide 同族；构形器 svgNode 单点 = askDialog.js，命名空间理由见该文件）。
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 
-/** 入口钮字形：问（气泡）/ 解释（灯泡）/ 收（上折角）。与 canvas 档改前逐属性相同（24 视框）。 */
+/** 入口钮字形：问（虚线气泡）/ 解释（灯泡）/ 收（上折角）。24 视框。
+ *  chat = 「发起临时会话」同一枚字形（components/createFab.js createTempBubbleIcon 单源；
+ *  作者令 2026-12-16 10:30「Canvas Ask ... 图标应该要跟我们创建临时会话的图标长得一样」）。
+ *  保留 `ask-fab-ic-chat` 类名：ask.css / settingsRows.css 的开合态图标互换读它。 */
 const ICONS = {
-  chat: () => svgNode('svg', { class: 'ask-fab-ic-chat', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE },
-    [svgNode('path', { d: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z' })]),
+  chat: () => createTempBubbleIcon('ask-fab-ic-chat'),
   explain: () => svgNode('svg', { class: 'ask-fab-ic-chat ask-fab-ic-explain', viewBox: '0 0 24 24', 'stroke-width': '2', ...STROKE }, [
     svgNode('path', { d: 'M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5' }),
     svgNode('path', { d: 'M9 18h6' }),

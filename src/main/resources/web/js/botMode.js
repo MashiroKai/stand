@@ -14,7 +14,7 @@ import { readRoster, writeRoster, isLocalStoreEnabled } from './localStore.js';
 // 发布隐藏开关（bot-release-hide 批）：封存判据唯一真源，本文件只读不另立（见
 // featureFlags.js:botEnabled）。封存时 **入口不挂**、渲染腿整支不动（零删除）。
 import { botEnabled } from './featureFlags.js';
-import { createPlusIcon } from './components/createFab.js';
+import { createPlusIcon, createTempBubbleIcon } from './components/createFab.js';
 import { createMdDocToggle } from './components/mdDocToggle.js';
 import { setHtmlTree } from './dom.js';
 import { createIconsIn, statusIcon } from './utils.js';
@@ -3603,29 +3603,6 @@ export function createTempSession(opts = {}) {
   return run;
 }
 
-function createDashedBubbleSvg() {
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const arcs = [
-    'M 6.2 7.2 A 7.5 7.5 0 0 1 17.8 7.2',
-    'M 19.3 10.6 A 7.5 7.5 0 0 1 14.2 19.1',
-    'M 10.4 19.3 L 4.5 20.5 L 5.7 15.2 A 7.5 7.5 0 0 1 4.7 10.6',
-  ];
-  for (const d of arcs) {
-    const p = document.createElementNS(svgNS, 'path');
-    p.setAttribute('d', d);
-    svg.appendChild(p);
-  }
-  return svg;
-}
-
 function createArchiveBoxSvg() {
   const svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg');
@@ -3668,7 +3645,7 @@ function mountPanelFab({ panelId, fabKey, label, onClick = null, iconType = 'plu
   btn.title = label;
   btn.setAttribute('aria-label', label);
   const iconEl = iconType === 'bubble'
-    ? createDashedBubbleSvg()
+    ? createTempBubbleIcon()
     : (iconType === 'archive' ? createArchiveBoxSvg() : createPlusIcon());
   btn.appendChild(iconEl);
 
