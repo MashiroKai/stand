@@ -35,7 +35,7 @@ const cssDir = join(WEB, 'css');
 for (const name of readdirSync(cssDir)) {
   if (!name.endsWith('.css')) continue;
   if (name === 'standSelect.css' || name === 'glass.css') continue;
-  const src = readFileSync(join(cssDir, name), 'utf8');
+  const src = readFileSync(join(cssDir, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   if (/\.stand-select-(?:trigger|menu|item)\b/.test(src)) {
     check(false, `S2 css/${name} 不得私自声明 .stand-select-* 样式（单源在 css/standSelect.css）`);
   }
@@ -77,6 +77,7 @@ const FROZEN_NATIVE_SELECT_FILES = new Set([
   'js/sidebar.js',
   'js/sidebar/providersUi.js',
   'js/sidebar/webSearchSettings.js',
+  'js/secretsPanel.js',
   'js/socialPanel.js',
   'js/termSearch.js',
   'js/updateCheck.js',

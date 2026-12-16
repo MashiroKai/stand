@@ -503,7 +503,7 @@ body.mobile-layer .bgagent-overlay .bgagent-model-chip {
   border: none;
   box-shadow: var(--nf-glass-shadow);
 }
-.bgagent-turn-actions .ds-turn-btn--retry {
+.bgagent-turn-actions .bgagent-retry-btn {
   background: var(--nf-glass-input-bg);
   -webkit-backdrop-filter: var(--nf-glass-input-filter);
   backdrop-filter: var(--nf-glass-input-filter);
@@ -512,7 +512,7 @@ body.mobile-layer .bgagent-overlay .bgagent-model-chip {
   box-shadow: var(--nf-glass-shadow);
 }
 @media (hover: hover) {
-  .bgagent-turn-actions .ds-turn-btn--retry:hover:not(:disabled) {
+  .bgagent-turn-actions .bgagent-retry-btn:hover:not(:disabled) {
     background: var(--ds-wash-16, rgba(128, 128, 128, 0.14));
     border-color: transparent;
   }
@@ -1208,7 +1208,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       bar.stopBtn.appendChild(h('i', { 'data-lucide': 'square' }));
     }
     if (bar.retryBtn) {
-      bar.retryBtn.className = 'ds-turn-btn ds-turn-btn--retry';
+      bar.retryBtn.className = 'ds-turn-btn bgagent-retry-btn';
       bar.retryBtn.innerHTML = '';
       bar.retryBtn.appendChild(h('i', { 'data-lucide': 'rotate-ccw' }));
     }

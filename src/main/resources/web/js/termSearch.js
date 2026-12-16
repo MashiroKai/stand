@@ -7,6 +7,7 @@ import { t } from './i18n.js';
 import { checkWikiSource, isMobileTermViewport } from './termTip.js';
 import { createUiCloseButton } from './uiKit.js';
 import { hardenSearchInput } from './searchFieldGuard.js';
+import { createToggle, setToggleState } from './toggle.js';
 
 const CACHE_TTL_MS = 300000;
 const STATS_THROTTLE_MS = 60000;
@@ -216,14 +217,12 @@ export function openTermSearch({ initialQuery = '', initialProject = '', initial
   topicInput.setAttribute('aria-label', t('termSearch.topicPlaceholder'));
   topicInput.value = state.topic;
 
-  const summaryLabel = document.createElement('label');
+  const summaryLabel = document.createElement('span');
   summaryLabel.className = 'nf-term-search-toggle';
-  const summaryCheck = document.createElement('input');
-  summaryCheck.type = 'checkbox';
-  summaryCheck.checked = state.includeSummaries;
   const summaryText = document.createElement('span');
   summaryText.textContent = t('termSearch.includeSummaries');
-  summaryLabel.append(summaryCheck, summaryText);
+  const summaryToggle = createToggle({ on: state.includeSummaries, label: t('termSearch.includeSummaries') });
+  summaryLabel.append(summaryText, summaryToggle);
 
   filterRow.append(projectSelect, topicInput, summaryLabel);
   filtersBar.append(searchInput, filterRow);
@@ -544,7 +543,11 @@ export function openTermSearch({ initialQuery = '', initialProject = '', initial
   searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(debounceTimer); void runSearch(); } });
   projectSelect.addEventListener('change', () => { state.project = projectSelect.value; void runSearch(); });
   topicInput.addEventListener('input', () => { state.topic = topicInput.value; scheduleSearch(); });
-  summaryCheck.addEventListener('change', () => { state.includeSummaries = summaryCheck.checked; void runSearch(); });
+  summaryToggle.addEventListener('click', () => {
+    state.includeSummaries = !state.includeSummaries;
+    setToggleState(summaryToggle, state.includeSummaries);
+    void runSearch();
+  });
   backBtn.addEventListener('click', () => { state.mobileView = 'list'; renderDetail(); });
 
   root.addEventListener('pointerdown', (e) => {

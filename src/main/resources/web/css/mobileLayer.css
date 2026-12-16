@@ -5832,13 +5832,6 @@ body.mobile-layer #mobile-device-switch-menu .fm-menu-dot.is-online {
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item:not(:disabled):active {
   background: var(--ds-etched-bg);
 }
-/* 宽度纪律（裁定二·移动端下拉不越界）：长设备名单行省略，行宽由菜单 maxWidth 封顶
-   （placeStandPopover 已把 left/maxWidth 钳在视口内）⇒ 名称再长也不撑破下拉。 */
-body.mobile-layer #mobile-device-switch-menu .stand-select-item-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* 手机层：返回腿 = 注入的左上「<」(`mobileSheetBack`)，右上「×」重复 ⇒ 收掉。 */
 body.mobile-layer .ui-close-btn { display: none; }
 body.mobile-layer .settings-profile-close { display: none; }
