@@ -60,7 +60,7 @@ export const RESOURCES = [
     name: 'bots',
     api: { file: 'src/main/scala/nebflow/core/BotStore.scala', from: 'given Encoder[BotRecord]', to: 'given Decoder[BotRecord]' },
     routes: 'src/main/scala/nebflow/gateway/BotRoutes.scala',
-    surfaces: ['js/contacts.js', 'js/botMode.js', 'js/botOnboardingCard.js'],
+    surfaces: ['js/contacts.js', 'js/botMode.js', 'js/botOnboardingCard.js', 'js/petAvatar.js'],
     fields: {
       id: { status: 'readonly', reason: '身份键：会话路由 / 资料卡去重 / 行 dataset 都用它，无编辑控件（改名走 name）' },
       name: { status: 'edit', payloadKey: 'name', payloadFn: 'saveBotProfile', control: '资料卡名称输入 + 创建表单' },
@@ -76,7 +76,7 @@ export const RESOURCES = [
       createdAt: { status: 'readonly', shows: false, reason: '创建时间：只在缓存投影里原样传递（compactBotMeta），资料卡不展示' },
       updatedAt: { status: 'readonly', shows: false, reason: '更新时间：同上，只在缓存投影里原样传递' },
       group: { status: 'readonly', shows: false, reason: '群绑定块：写入口在群聊桥（GBP-SCN 系列），Bot 资料卡不投影它（只读态由引擎闸负责）' },
-      pet: { status: 'readonly', shows: false, reason: '形象配置（B1 契约）：写入口在 pet-creator 插件（PUT /api/bots/:id/pet/sheet.png）与通用 PUT /api/bots/:id 的 pet 键，本批无资料卡表单控件；后续资料卡按钮批接入前不投影到任何展示面' },
+      pet: { status: 'readonly', reason: '形象配置（B1 契约）：写入口在 pet-creator 插件（PUT /api/bots/:id/pet/sheet.png）与通用 PUT /api/bots/:id 的 pet 键，本批无资料卡表单控件；展示面 = 头像面（B2 js/petAvatar.js，经 /api/bots/:id 读腿取 pet，不读 bots 快照）与语音气泡面（B3 js/petOrb.js）' },
       modelRef: {
         status: 'retired', since: '05898075c',
         reason: '「Bot 默认模型」格随资料卡精简批撤除；引擎仍读（BotIdentityResolver / AgentSessionExecution），'

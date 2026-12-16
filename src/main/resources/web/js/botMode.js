@@ -31,6 +31,7 @@ import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegment
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { attachPetAvatar } from './petAvatar.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
@@ -276,6 +277,7 @@ export function renderBotAvatarSvg(avatar, size = 36) {
 export function renderBotAvatarNode(botOrAvatar, size = 36) {
   const rawUrl = botOrAvatar && typeof botOrAvatar.avatarUrl === 'string' ? botOrAvatar.avatarUrl.trim() : '';
   const avatarObj = botOrAvatar && botOrAvatar.avatar ? botOrAvatar.avatar : botOrAvatar;
+  let node;
   if (rawUrl) {
     const ver = botOrAvatar && botOrAvatar.updatedAt ? String(botOrAvatar.updatedAt) : '';
     let src = rawUrl;
@@ -301,9 +303,13 @@ export function renderBotAvatarNode(botOrAvatar, size = 36) {
       const fallback = renderBotAvatarSvg(avatarObj, size);
       img.replaceWith(fallback);
     }, { once: true });
-    return img;
+    node = img;
+  } else {
+    node = renderBotAvatarSvg(avatarObj, size);
   }
-  return renderBotAvatarSvg(avatarObj, size);
+  // B2 头像面（#4868）：Bot 有合法 pet 且精灵表 200 ⇒ 就地换成宠物；否则原节点不动。
+  attachPetAvatar(node, botOrAvatar, size);
+  return node;
 }
 
 function apiHeaders(json = false) {
