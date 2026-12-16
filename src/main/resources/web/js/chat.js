@@ -3487,8 +3487,8 @@ function askAttOriginLabel(items, requestId) {
  *  Canvas 打开」）：下载腿从「未认领类型的兜底」升格为**全部非图片附件的默认开法**。 */
 async function downloadAttachmentFile(path, base) {
   try {
-    const { ticketUrl } = await import('./nfTicket.js');
-    const resp = await fetch(await ticketUrl(path));
+    const { contentAddressedUrl } = await import('./nfTicket.js');
+    const resp = await fetch(await contentAddressedUrl(path));
     if (!resp.ok) return false;
     const blob = await resp.blob();
     // mobile-download 批（2026-11-18 作者令）：落点收归单点——手机层图片/视频走系统
