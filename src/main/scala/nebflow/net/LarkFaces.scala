@@ -21,6 +21,8 @@ package nebflow.net
  */
 object LarkFaces:
 
+  private val log = nebflow.shared.NebflowLogger.forName("nebflow.net.lark")
+
   /**
    * `com.lark.oapi.ws.Client` 的层内类型别名——腿侧字段/局部量声明用它，
    * 不在腿内写 SDK ws 客户端 FQN（闸对 `com.lark.oapi.ws.Client` 的保守匹配
@@ -60,5 +62,66 @@ object LarkFaces:
       .domain(domain)
       .autoReconnect(autoReconnect)
       .build()
+
+  /**
+   * 关闭 WS 客户端并回收它创建的线程（事故修复 P0-2，2026-12-16）。
+   *
+   * `com.lark.oapi.ws.Client.close()` 只置 `userClosed` 并关 websocket，**从不
+   * shutdown** 构造时创建的 `Executors.newFixedThreadPool(availableProcessors*2+1)`
+   * （默认 ThreadFactory ⇒ 非守护线程 `pool-N-thread-M`）。每次重连/重建（飞书桥健康
+   * 看门狗每 30 分钟一次）都会新建一个 Client，泄漏的池让主程序结束后的 JVM 永远
+   * 不退出（事故现场 ~1070 非守护线程、2.5 小时不退）。
+   *
+   * 这里在 `close()` 后经反射拿到 SDK 的 `executor` 与 `httpClient`（SDK 无公开
+   * 生命周期钩子），`shutdownNow()` 线程池并取消/释放 OkHttp 的 Dispatcher/连接池。
+   * 任一步失败只记 warn，不阻断其余清理。
+   */
+  def closeWsClient(client: WsHandle): Unit =
+    try client.close()
+    catch
+      case e: Exception =>
+        log.warnSync(s"lark ws close: close() threw ${e.getClass.getSimpleName}: ${String.valueOf(e.getMessage)}")
+    privateField(client, "executor").foreach { executor =>
+      try
+        executor match
+          case es: java.util.concurrent.ExecutorService =>
+            es.shutdownNow()
+            ()
+          case _ => ()
+      catch
+        case e: Exception =>
+          log.warnSync(
+            s"lark ws close: shutdownNow threw ${e.getClass.getSimpleName}: ${String.valueOf(e.getMessage)}"
+          )
+    }
+    privateField(client, "httpClient").foreach { http =>
+      http match
+        case c: com.lark.oapi.okhttp.OkHttpClient =>
+          try c.dispatcher().cancelAll()
+          catch
+            case e: Exception =>
+              log.warnSync(s"lark ws close: dispatcher.cancelAll threw ${e.getClass.getSimpleName}")
+          try Option(c.dispatcher().executorService()).foreach(_.shutdown())
+          catch
+            case e: Exception =>
+              log.warnSync(s"lark ws close: dispatcher executor shutdown threw ${e.getClass.getSimpleName}")
+          try c.connectionPool().evictAll()
+          catch
+            case e: Exception =>
+              log.warnSync(s"lark ws close: connectionPool.evictAll threw ${e.getClass.getSimpleName}")
+        case _ => ()
+    }
+
+  private def privateField(target: AnyRef, name: String): Option[AnyRef] =
+    try
+      val field = target.getClass.getDeclaredField(name)
+      field.setAccessible(true)
+      Option(field.get(target))
+    catch
+      case e: Exception =>
+        log.warnSync(
+          s"lark ws close: cannot read field '$name' (${e.getClass.getSimpleName}); pooled threads may linger"
+        )
+        None
 
 end LarkFaces

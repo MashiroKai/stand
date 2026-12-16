@@ -33,6 +33,7 @@ final class ExecutionCommitStore private (
   override val supportsProtectedExecution: Boolean = true
 
   private val monitor = new Object
+  private val log = NebflowLogger.forName("nebflow.agent.commit")
   private var closed = false
   private var uncertain = Map.empty[(String, String), ExecutionAdmission]
   private var uncertainTransitions = Map.empty[(String, String), ExecutionTransition]
@@ -1639,37 +1640,70 @@ final class ExecutionCommitStore private (
 
   end nextState
 
-  private[agent] def close(): IO[Unit] = admissionGate.permit.use { _ =>
-    IO.uncancelable { poll =>
-      IO.blocking {
-        monitor.synchronized {
-          if closed then None
-          else
-            closed = true
-            runners.values.foreach(_.revoked = true)
-            Some(runners.values.toList.map(owner => (owner.runner, owner.pending.toList)))
-        }
-      }.flatMap {
-        case None => IO.unit
-        case Some(owned) =>
-          val release = owned.traverse_ { case (runner, pending) =>
-            pending.traverse_(_.get) *> runner.awaitStoppedUnbounded.flatMap {
-              case true => IO.unit
-              case false => IO.raiseError(new IllegalStateException("runner-stop-unconfirmed"))
-            }
-          } *> IO.blocking {
+  private[agent] def close(): IO[Unit] =
+    acquireClosePermit.flatMap {
+      case false =>
+        IO(
+          log.warnSync(
+            s"execution authority close: admission gate still held after ${ClosePermitWait.toMillis}ms — " +
+              "leaving the authority open (lock stays held until process exit)"
+          )
+        )
+      case true =>
+        IO.uncancelable { poll =>
+          IO.blocking {
             monitor.synchronized {
-              if channel.isOpen then
-                try lock.release()
-                finally channel.close()
+              if closed then None
+              else
+                closed = true
+                runners.values.foreach(_.revoked = true)
+                Some(runners.values.toList.map(owner => (owner.runner, owner.pending.toList)))
             }
+          }.flatMap {
+            case None => IO.unit
+            case Some(owned) =>
+              val release = owned.traverse_ { case (runner, pending) =>
+                pending.traverse_(_.get) *> runner.awaitStoppedUnbounded.flatMap {
+                  case true => IO.unit
+                  case false => IO.raiseError(new IllegalStateException("runner-stop-unconfirmed"))
+                }
+              } *> IO.blocking {
+                monitor.synchronized {
+                  if channel.isOpen then
+                    try lock.release()
+                    finally channel.close()
+                }
+              }
+              owned.traverse_(_._1.close) *> release.start.flatMap { reaper =>
+                poll(reaper.joinWithNever).timeoutTo(1.second, IO.unit)
+              }
           }
-          owned.traverse_(_._1.close) *> release.start.flatMap { reaper =>
-            poll(reaper.joinWithNever).timeoutTo(1.second, IO.unit)
-          }
-      }
+        }.guarantee(admissionGate.release)
     }
-  }
+
+  /**
+   * Bounded admission-gate acquisition for shutdown (事故修复 P0-2: 2026-12-16).
+   *
+   * A protected delegate can hold the gate for a long time inside
+   * `withUnprotectedSession` / `withClosedParentAdmission`; the old unbounded
+   * `admissionGate.permit.use` in `close` could then stall Zone B cancellation and
+   * resp. Ember port release forever. After [[ClosePermitWait]] we give up waiting
+   * and leave the authority open — the lock stays held and no durable state is
+   * touched, matching the existing "blocked finalizer keeps the lock" contract.
+   */
+  private def acquireClosePermit: IO[Boolean] =
+    IO.monotonic.flatMap { started =>
+      def loop: IO[Boolean] =
+        admissionGate.tryAcquire.flatMap {
+          case true => IO.pure(true)
+          case false =>
+            IO.monotonic.flatMap { now =>
+              if now - started >= ClosePermitWait then IO.pure(false)
+              else IO.sleep(ClosePermitPoll) *> loop
+            }
+        }
+      loop
+    }
 
 end ExecutionCommitStore
 
@@ -1677,6 +1711,11 @@ object ExecutionCommitStore:
   private final class ParentAdmissionClosed extends Exception
 
   private[agent] val NormalBootLockGraceMs: Long = 2_000L
+
+  /** Shutdown bound for acquiring the admission gate in `close` (事故修复 P0-2). */
+  private[agent] val ClosePermitWait: FiniteDuration = 2.seconds
+
+  private[agent] val ClosePermitPoll: FiniteDuration = 20.millis
 
   def resource(sessionsDir: Path): Resource[IO, ExecutionCommitStore] =
     resourceWithFault(sessionsDir, _ => ())
