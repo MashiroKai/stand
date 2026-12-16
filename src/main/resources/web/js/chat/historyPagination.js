@@ -40,9 +40,23 @@ export function sendTrackedGetHistory(view, sessionId, opts = {}, hooks = {}) {
     pag.activeRequestTimer = null;
     pag.activeRequestId = null;
     pag.loading = false;
+    const willRetry = !!(hooks.onRetry && (pag.retryCount || 0) < MAX_AUTO_RETRIES);
+    // 手机端上滑刷不出历史（2026-12-16 复发）：初载/对账的 settle 标志
+    // （pendingInitialLoad / pendingReconcile）只由匹配的 historyPage 帧清零，
+    // 而超时放弃后迟到的帧会被 matchHistoryResponse 按 requestId 拒绝 ⇒
+    // 若超时只清 activeRequestId/loading，标志永久残留，_primScrollGate 之后
+    // 永不再发补页 getHistory。放弃请求（无重试可排）时一并释放这两个标志，
+    // 让滚动门与后续补页能自愈。
+    if (!willRetry) {
+      pag.pendingInitialLoad = false;
+      pag.pendingReconcile = false;
+    }
     try { hooks.onTimeout?.(view, sessionId, requestId, opts); } catch (_) {}
-    if (hooks.onRetry && (pag.retryCount || 0) < MAX_AUTO_RETRIES) {
-      scheduleHistoryRetry(view, sessionId, opts, hooks);
+    if (willRetry) {
+      if (!scheduleHistoryRetry(view, sessionId, opts, hooks)) {
+        pag.pendingInitialLoad = false;
+        pag.pendingReconcile = false;
+      }
     }
   }, timeoutMs);
 
