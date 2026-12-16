@@ -64,6 +64,8 @@ async function boot(page, opts = {}) {
     review: opts.review || null,
     nextBoundId: opts.nextBoundId || 1,
     externalOnce: false,
+    holdNext: false,
+    held: null,
     historyReply: opts.historyReply || null,
     ws: null,
     send(o) { if (backend.ws) backend.ws.send(JSON.stringify(o)); },
@@ -185,37 +187,50 @@ async function boot(page, opts = {}) {
         send({ type: 'diffEditState', sessionId: m.sessionId, review: rev });
       } else if (m.type === 'diffEditAccept' || m.type === 'diffEditReject') {
         const action = m.type === 'diffEditAccept' ? 'accept' : 'reject';
-        if (!backend.review) {
-          send({ type: 'diffEditResolved', sessionId: m.sessionId, action, blockId: m.blockId || null, outcome: 'error', error: '没有待审阅的 diff edit', path: DOC_PATH, review: null });
-          return;
-        }
-        const path = backend.review.path || DOC_PATH;
-        if (backend.externalOnce) {
-          backend.externalOnce = false;
-          send({ type: 'diffEditResolved', sessionId: m.sessionId, action, blockId: m.blockId || null, outcome: 'error', error: '文档已被外部修改，请重新生成 diff edit', path, review: backend.review });
-          return;
-        }
-        if (m.blockId) {
-          const block = backend.review.blocks.find((b) => b.id === m.blockId);
-          if (action === 'accept' && block) backend.docContent = backend.docContent.replace(block.oldText, block.newText);
-          const remain = backend.review.blocks.filter((b) => b.id !== m.blockId);
-          backend.review = remain.length ? { ...backend.review, blocks: remain, count: remain.length, updatedAt: Date.now() } : null;
-        } else {
-          if (action === 'accept') {
-            for (const b of backend.review.blocks) backend.docContent = backend.docContent.replace(b.oldText, b.newText);
+        const process = () => {
+          if (!backend.review) {
+            send({ type: 'diffEditResolved', sessionId: m.sessionId, action, blockId: m.blockId || null, outcome: 'error', error: '没有待审阅的 diff edit', path: DOC_PATH, review: null });
+            return;
           }
-          backend.review = null;
+          const path = backend.review.path || DOC_PATH;
+          if (backend.externalOnce) {
+            backend.externalOnce = false;
+            send({ type: 'diffEditResolved', sessionId: m.sessionId, action, blockId: m.blockId || null, outcome: 'error', error: '文档已被外部修改，请重新生成 diff edit', path, review: backend.review });
+            return;
+          }
+          if (m.blockId) {
+            const block = backend.review.blocks.find((b) => b.id === m.blockId);
+            if (action === 'accept' && block) {
+              backend.docContent = backend.docContent.replace(block.oldText, block.newText);
+              if (backend.review.baseText) {
+                backend.review.baseText = backend.review.baseText.replace(block.oldText, block.newText);
+              }
+            }
+            const remain = backend.review.blocks.filter((b) => b.id !== m.blockId);
+            backend.review = remain.length ? { ...backend.review, blocks: remain, count: remain.length, updatedAt: Date.now() } : null;
+          } else {
+            if (action === 'accept') {
+              for (const b of backend.review.blocks) backend.docContent = backend.docContent.replace(b.oldText, b.newText);
+            }
+            backend.review = null;
+          }
+          send({
+            type: 'diffEditResolved',
+            sessionId: m.sessionId,
+            action,
+            blockId: m.blockId || null,
+            outcome: 'done',
+            error: null,
+            path,
+            review: backend.review,
+          });
+        };
+        if (backend.holdNext) {
+          backend.holdNext = false;
+          backend.held = { process };
+          return;
         }
-        send({
-          type: 'diffEditResolved',
-          sessionId: m.sessionId,
-          action,
-          blockId: m.blockId || null,
-          outcome: 'done',
-          error: null,
-          path,
-          review: backend.review,
-        });
+        process();
       } else if (m.type === 'diffEditDismiss') {
         backend.review = null;
         send({ type: 'diffEditState', sessionId: m.sessionId, review: null });
@@ -542,43 +557,104 @@ test.describe('diff edit inline review', () => {
     return backend;
   }
 
-  test('pending diff mounts inline in the document pane; per-block accept refreshes the doc; per-block reject drops the last block', async ({ page }) => {
+  test('pending diff renders as document-flow annotation; per-block accept refreshes the doc; per-block reject drops the last block', async ({ page }) => {
     const backend = await setupBound(page, { review: makeReview('bound-1') });
     backend.send({ type: 'diffEditPending', ...backend.review });
     const host = page.locator('#nf-de-review-bound-1');
     await expect(host).toHaveCount(1);
     await expect(host).toBeVisible();
-    // 共享差异组件单源（js/diffView mountDiff）：同一 .nf-dv / CM 面 / 同源逐块动作钮
-    await expect(host.locator('.nf-dv[data-mode="review"]')).toHaveCount(1);
-    await expect(host.locator('.cm-editor')).toBeVisible();
-    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(2);
-    await expect(host.locator('.nf-dv-chunkbtn-reject')).toHaveCount(2);
+    // C 形态：整篇文档流 + 原位高亮（删 → 加）+ 每处小胶囊
+    await expect(host.locator('.nf-dv-inline-add')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-del')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-action-accept')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-action-reject')).toHaveCount(2);
     await expect(host).toContainText('hello world');
     await expect(host).toContainText('HELLO WORLD');
-    // 自造第二套 diff 行/块类必须 0 命中（scripts/check-diff-design-single-source.mjs 运行时镜像）
+    await expect(host).toContainText('- beta');
+    await expect(host).toContainText('- BETA');
+    // 不再是内联代码 diff 卡片；旧共享组件/自造第二套类必须 0 命中
+    await expect(host.locator('.nf-dv, .cm-editor, .nf-de-editor')).toHaveCount(0);
     await expect(page.locator('.nf-de-line, .nf-de-lines, .nf-de-block, .nf-de-btn')).toHaveCount(0);
-    expect(await page.evaluate(() => {
-      const el = document.getElementById('nf-de-review-bound-1');
-      return !!el?.closest('.canvas-tab-pane');
-    })).toBe(true);
+    const readout = await page.evaluate(() => {
+      const root = document.getElementById('nf-de-review-bound-1');
+      const del = root?.querySelector('.nf-dv-inline-del');
+      const add = root?.querySelector('.nf-dv-inline-add');
+      const doc = root?.querySelector('.nf-de-doc');
+      const cs = (el) => (el ? getComputedStyle(el) : null);
+      const token = (name, prop) => {
+        const probe = document.createElement('div');
+        if (prop === 'bg') probe.style.backgroundColor = `var(${name})`;
+        else probe.style.color = `var(${name})`;
+        document.body.appendChild(probe);
+        const v = prop === 'bg' ? getComputedStyle(probe).backgroundColor : getComputedStyle(probe).color;
+        probe.remove();
+        return v;
+      };
+      return {
+        delBg: cs(del)?.backgroundColor,
+        addBg: cs(add)?.backgroundColor,
+        tokenDelBg: token('--nf-dv-del-bg', 'bg'),
+        tokenAddBg: token('--nf-dv-add-bg', 'bg'),
+        delColor: cs(del)?.color,
+        addColor: cs(add)?.color,
+        tokenDelFg: token('--nf-dv-del-fg', 'fg'),
+        tokenAddFg: token('--nf-dv-add-fg', 'fg'),
+        delDecoration: cs(del)?.textDecorationLine || cs(del)?.textDecoration,
+        addDecoration: cs(add)?.textDecorationLine || cs(add)?.textDecoration,
+        docFont: cs(doc)?.fontFamily,
+        inPane: !!root?.closest('.canvas-tab-pane'),
+      };
+    });
+    expect(readout.delBg).toBe(readout.tokenDelBg);
+    expect(readout.addBg).toBe(readout.tokenAddBg);
+    expect(readout.delColor).toBe(readout.tokenDelFg);
+    expect(readout.addColor).toBe(readout.tokenAddFg);
+    expect(readout.delDecoration).toContain('line-through');
+    expect(readout.addDecoration).not.toContain('line-through');
+    expect(readout.docFont).not.toContain('monospace');
+    expect(readout.inPane).toBe(true);
+
+    // 右上角「改动 N 处 ▾」入口：点开列出并跳转到对应改动
+    const jump = host.locator('.nf-dv-inline-jump');
+    await expect(jump).toContainText('改动 2 处');
+    await jump.click();
+    const menu = host.locator('.nf-dv-inline-menu');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('.nf-dv-inline-menu-item')).toHaveCount(2);
+    await menu.locator('.nf-dv-inline-menu-item[data-block-id="b1"]').click();
+    await expect(menu).toBeHidden();
+    await expect(host.locator('.nf-dv-inline-change[data-block-id="b1"].nf-dv-inline-flash')).toHaveCount(1);
+
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.screenshot({ path: join(evidenceDir, 'desktop-dark-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'light' });
 
-    // per-block accept b0 (first chunk = first block in document order)
-    await host.locator('.nf-dv-chunkbtn-accept').first().click();
+    // per-block accept b0：先挂起响应，验证等待态 / 已接受状态标记（胶囊收起）
+    backend.holdNext = true;
+    await host.locator('.nf-dv-inline-action-accept[data-block-id="b0"]').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditAccept' && f.blockId === 'b0').length).toBe(1);
+    await expect.poll(() => !!backend.held).toBe(true);
+    await expect(host.locator('.nf-dv-inline-capsule[data-block-id="b0"] .nf-dv-inline-state-accepted')).toHaveCount(1);
+    await expect(host.locator('.nf-dv-inline-capsule[data-block-id="b0"] .nf-dv-inline-action')).toHaveCount(0);
+    await expect(host.locator('.nf-dv-inline-capsule[data-block-id="b0"]')).toContainText('已接受');
+    await expect(host.locator('.nf-dv-inline-all[disabled]')).toHaveCount(2);
+    await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-accepted-state.png') });
+    backend.held.process();
+    backend.held = null;
+
     await expect.poll(() => backend.docContent).toContain('HELLO WORLD');
-    // remaining block b1 still pending (same shared component), doc view refreshed with accepted text
-    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(1);
+    // 剩余 block b1 仍待定（同一高亮/胶囊），文档流全文已按新 baseText 刷新
+    await expect(host.locator('.nf-dv-inline-action-accept')).toHaveCount(1);
+    await expect(host.locator('.nf-dv-inline-action-accept')).toHaveAttribute('data-block-id', 'b1');
     await expect(host).toContainText('- beta');
     await expect(host).toContainText('- BETA');
+    await expect(host).toContainText('HELLO WORLD');
     await expect.poll(async () => activeViewer(page).textContent()).toContain('HELLO WORLD');
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-after-accept.png') });
 
     // per-block reject b1
-    await host.locator('.nf-dv-chunkbtn-reject').click();
+    await host.locator('.nf-dv-inline-action-reject[data-block-id="b1"]').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditReject' && f.blockId === 'b1').length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toContain('HELLO WORLD');
@@ -589,16 +665,19 @@ test.describe('diff edit inline review', () => {
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-after-reject.png') });
   });
 
-  test('accept all / reject all and external modification error', async ({ page }) => {
+  test('accept all / reject all, compact header controls, and external modification error', async ({ page }) => {
     const backend = await setupBound(page, { review: makeReview('bound-1') });
     backend.send({ type: 'diffEditPending', ...backend.review });
     const host = page.locator('#nf-de-review-bound-1');
-    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(2);
-    // 全量动作钮 = 共享组件 shell.js allActionButtons 单源（.nf-dv-allbar 画面级胶囊组）
-    await expect(page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-scope="all"]')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-action-accept')).toHaveCount(2);
+    // 顶部紧凑入口：全部接受 / 全部拒绝 + 改动数下拉
+    await expect(host.locator('.nf-dv-inline-all')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-all-accept')).toHaveCount(1);
+    await expect(host.locator('.nf-dv-inline-all-reject')).toHaveCount(1);
+    await expect(host.locator('.nf-dv-inline-jump')).toContainText('改动 2 处');
 
     // reject all (no blockId): document unchanged, review closes
-    await page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-chunk-action="reject"][data-scope="all"]').click();
+    await host.locator('.nf-dv-inline-all-reject').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditReject' && !f.blockId).length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toBe(DOC_BASE);
@@ -606,8 +685,8 @@ test.describe('diff edit inline review', () => {
     // accept all: both blocks written
     backend.review = makeReview('bound-1', 'rev-2');
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
-    await page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-chunk-action="accept"][data-scope="all"]').click();
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-inline-action-accept')).toHaveCount(2);
+    await page.locator('#nf-de-review-bound-1 .nf-dv-inline-all-accept').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditAccept' && !f.blockId).length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toContain('HELLO WORLD');
@@ -618,11 +697,28 @@ test.describe('diff edit inline review', () => {
     backend.review = makeReview('bound-1', 'rev-3');
     backend.externalOnce = true;
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
-    await page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept').first().click();
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-inline-action-accept')).toHaveCount(2);
+    await page.locator('#nf-de-review-bound-1 .nf-dv-inline-action-accept[data-block-id="b0"]').click();
     await expect(page.locator('.nf-de-error')).toBeVisible();
     await expect(page.locator('.nf-de-error')).toContainText('外部修改');
-    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-inline-action-accept')).toHaveCount(2);
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-inline-del')).toHaveCount(2);
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-external-error.png') });
+  });
+
+  test('falls back to context paragraphs (never an inline diff card) when full baseText is unavailable', async ({ page }) => {
+    const review = { ...makeReview('bound-1', 'rev-fallback'), baseText: '' };
+    const backend = await setupBound(page, { review });
+    backend.send({ type: 'diffEditPending', ...backend.review });
+    const host = page.locator('#nf-de-review-bound-1');
+    await expect(host).toBeVisible();
+    await expect(host.locator('.nf-de-fallback')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-del')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-add')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-inline-action-accept')).toHaveCount(2);
+    await expect(host.locator('.nf-dv, .cm-editor')).toHaveCount(0);
+    await expect(host).toContainText('hello world');
+    await expect(host).toContainText('HELLO WORLD');
+    await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-fallback.png') });
   });
 });

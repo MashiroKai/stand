@@ -1094,6 +1094,227 @@ body:has(.canvas-tab-pane[data-diff-mode='1']) .canvas-diff-entry { display: non
   white-space: nowrap;
 }
 
+/* ══ 文档流原位批注（diff_edit review C 形态，作者 2026-12-16 14:50 选定）══════
+   整篇文档按正文档阅读，提议改动原位高亮（浅红底+删除线 → 浅绿底不划掉），
+   每处改动旁一枚小胶囊（✓ 接受 / ✕ 拒绝），右上角「改动 N 处 ▾」入口 + 顶部
+   全部接受/拒绝。类名/色值单源：高亮类由 js/diffRender.js inlineDiffClass()
+   给出，颜色全走 --nf-dv-* token（--nf-dv-add-bg/fg / --nf-dv-del-bg/fg），
+   样式唯一落点在本文件。消费面 js/diffEditReview.js 不自写任何色值/差异类。 */
+.nf-dv-inline-change {
+  display: inline;
+  border-radius: var(--ds-radius-chip);
+}
+.nf-dv-inline-change.nf-dv-inline-flash {
+  outline: 2px solid var(--nf-dv-selection);
+  outline-offset: 2px;
+}
+.nf-dv-inline-add {
+  background: var(--nf-dv-add-bg);
+  color: var(--nf-dv-add-fg);
+  border-radius: var(--ds-radius-chip);
+  padding: 0 var(--ds-space-half);
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.nf-dv-inline-del {
+  background: var(--nf-dv-del-bg);
+  color: var(--nf-dv-del-fg);
+  border-radius: var(--ds-radius-chip);
+  padding: 0 var(--ds-space-half);
+  text-decoration: line-through;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.nf-dv-inline-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  margin: 0 var(--ds-space-1);
+  vertical-align: middle;
+  white-space: nowrap;
+  font-size: var(--ds-fs-meta);
+}
+.nf-dv-inline-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-pill);
+  border: var(--ds-border-width) solid var(--nf-dv-accept-border);
+  background: var(--nf-dv-accept-bg);
+  color: var(--nf-dv-accept-fg);
+  font: 500 var(--ds-fs-meta)/1.2 var(--ds-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nf-dv-inline-action:hover { background: var(--nf-dv-accept-bg-strong); }
+.nf-dv-inline-action-reject {
+  border-color: var(--nf-dv-reject-border);
+  background: var(--nf-dv-reject-bg);
+  color: var(--nf-dv-reject-fg);
+}
+.nf-dv-inline-action-reject:hover { background: var(--nf-dv-reject-bg-strong); }
+.nf-dv-inline-action:focus-visible {
+  outline: var(--nf-focus-ring-w, 2px) solid var(--nf-focus-ring);
+  outline-offset: 1px;
+}
+.nf-dv-inline-action[disabled] {
+  opacity: var(--nf-dv-ctl-disabled-opacity);
+  pointer-events: none;
+}
+.nf-dv-inline-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-pill);
+  border: var(--ds-border-width) solid transparent;
+  font: 600 var(--ds-fs-meta)/1.2 var(--ds-font-ui);
+  white-space: nowrap;
+}
+.nf-dv-inline-state-accepted {
+  color: var(--nf-dv-accept-fg);
+  background: var(--nf-dv-accept-bg);
+  border-color: var(--nf-dv-accept-border);
+}
+.nf-dv-inline-state-rejected {
+  color: var(--nf-dv-reject-fg);
+  background: var(--nf-dv-reject-bg);
+  border-color: var(--nf-dv-reject-border);
+}
+.nf-dv-inline-bar {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
+  display: block;
+  padding: calc(var(--nf-dv-top-band) + var(--ds-space-1)) var(--ds-space-4) var(--ds-space-2);
+  border-bottom: var(--ds-border-width) solid var(--nf-dv-border);
+  background: var(--nf-dv-bg);
+  color: var(--nf-dv-fg);
+}
+body.mobile-layer .nf-dv-inline-bar {
+  padding-top: calc(var(--mchrome-clear, 72px) + var(--ds-space-1));
+}
+.nf-dv-inline-bar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  min-width: 0;
+}
+.nf-dv-inline-file {
+  font-weight: 500;
+  color: var(--color-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nf-dv-inline-counts {
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+}
+.nf-dv-inline-counts-add { color: var(--nf-dv-accept-fg); }
+.nf-dv-inline-counts-del { color: var(--nf-dv-reject-fg); }
+.nf-dv-inline-status {
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-hint);
+}
+.nf-dv-inline-baractions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1);
+  margin-left: auto;
+}
+.nf-dv-inline-all,
+.nf-dv-inline-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-height: 28px;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  border: var(--ds-border-width) solid var(--nf-dv-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 500 var(--ds-fs-hint)/1.2 var(--ds-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nf-dv-inline-all-accept {
+  border-color: var(--nf-dv-accept-border);
+  background: var(--nf-dv-accept-bg);
+  color: var(--nf-dv-accept-fg);
+}
+.nf-dv-inline-all-accept:hover { background: var(--nf-dv-accept-bg-strong); }
+.nf-dv-inline-all-reject {
+  border-color: var(--nf-dv-reject-border);
+  background: var(--nf-dv-reject-bg);
+  color: var(--nf-dv-reject-fg);
+}
+.nf-dv-inline-all-reject:hover { background: var(--nf-dv-reject-bg-strong); }
+.nf-dv-inline-all[disabled],
+.nf-dv-inline-jump[disabled] {
+  opacity: var(--nf-dv-ctl-disabled-opacity);
+  pointer-events: none;
+}
+.nf-dv-inline-jumpwrap {
+  position: relative;
+  display: inline-flex;
+}
+.nf-dv-inline-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--ds-space-1));
+  z-index: 5;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 32px));
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ds-space-1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--ds-radius-card-sm);
+  border: var(--ds-border-width) solid var(--nf-dv-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--ds-shadow-card);
+}
+.nf-dv-inline-menu[hidden] { display: none; }
+.nf-dv-inline-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-chip);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nf-dv-inline-menu-item:hover { background: var(--nf-dv-add-bg); }
+.nf-dv-inline-menu-title {
+  font-size: var(--ds-fs-hint);
+  font-weight: 500;
+}
+.nf-dv-inline-menu-preview {
+  font-size: var(--ds-fs-meta);
+  color: var(--color-text-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ══ 多文件（作者令 2026-11-19「多文件 diff 适配」）════════════════════════════
    设计取舍：一段差异文本含多文件段时按**文件分节**；分节列表常驻在编辑面之上，
    单文件折叠 = 只展开被选中的那一节（同一编辑面按节重载文档 + 合并扩展）。为什么不

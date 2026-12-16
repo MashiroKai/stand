@@ -20,18 +20,23 @@
 //       js/diffView/unifiedDiff.js 的 classifyDiffLine 复用
 //
 // 本闸把「不允许第二种 diff 设计」钉成机械判据（扫描前剥注释，避免注释举例误报）：
-//   S1 单源在场：共享组件 mountDiff 导出、token 族声明、diffView.css 的差异行规则
-//      引用 --nf-dv-*（而不是写死色值）。
+//   S1 单源在场：共享组件 mountDiff 与文档流内联差异助手 inlineDiffClass 导出、
+//      token 族声明（含 C 形态 --nf-dv-add-fg / --nf-dv-del-fg）、diffView.css 的
+//      差异行与文档流内联高亮规则引用 --nf-dv-*（而不是写死色值）。
 //   S2 所有差异消费面必须经由既定单源：
-//       · js/diffEditReview.js 必须 import 并调用 mountDiff（来自 ./diffView/index.js）；
-//       · js/askEditReview.js、js/diffCanvas.js 同上；
+//       · js/diffEditReview.js（C · 文档流批注）必须 import 并调用 inlineDiffClass
+//         （来自 ./diffRender.js，内联增删类名单源）；
+//       · js/askEditReview.js、js/diffCanvas.js 必须 import 并调用 mountDiff
+//         （来自 ./diffView/index.js）；
 //       · js/diffView.js 必须走 renderFileChangesHtml（来自 ./diffRender.js）。
 //   S3 禁止第二套差异行 DOM/class 实现：除单源模块（js/diffRender.js 与
-//      js/diffView/**）外，任何 JS 不得构造差异行/增删块类名（如 nf-de-line*、
-//      nf-de-block*、任意 *diff-(line|row|add|del|hunk|ctx)* 自造类）。
+//      js/diffView/**）外，任何 JS 不得构造差异行/增删块/内联高亮类名
+//      （如 nf-de-line*、nf-de-block*、nf-dv-inline-*、任意
+//      *diff-(line|row|add|del|hunk|ctx)* 自造类）。
 //   S4 禁止第二套差异样式：除 css/diffView.css 与 css/stand-tokens.css 外，任何
-//      CSS 不得定义差异行/增删块选择器（如 .nf-de-line-del / .nf-de-line-add /
-//      .nf-de-block / .nf-diff-add / .diff-line-* 等）。
+//      CSS 不得定义差异行/增删块/内联高亮选择器（如 .nf-de-line-del /
+//      .nf-de-line-add / .nf-de-block / .nf-diff-add / .nf-dv-inline-* /
+//      .diff-line-* 等）。
 //   S5 差异消费面 JS 零硬编色值字面量（颜色只许来自 --nf-dv-* / --ds-* token 单源）。
 //
 // 用法：node scripts/check-diff-design-single-source.mjs [--json] [--root=<dir>]
@@ -78,7 +83,7 @@ export const LEGACY_DIFF_FILES = {
 
 /** 差异面消费方 → 必须接入的单源符号（import 源 + 调用符号）。 */
 export const REQUIRED_CONSUMERS = [
-  { rel: 'diffEditReview.js', from: './diffView/index.js', importSym: 'mountDiff', call: 'mountDiff' },
+  { rel: 'diffEditReview.js', from: './diffRender.js', importSym: 'inlineDiffClass', call: 'inlineDiffClass' },
   { rel: 'askEditReview.js', from: './diffView/index.js', importSym: 'mountDiff', call: 'mountDiff' },
   { rel: 'diffCanvas.js', from: './diffView/index.js', importSym: 'mountDiff', call: 'mountDiff' },
   { rel: 'diffView.js', from: './diffRender.js', importSym: 'renderFileChangesHtml', call: 'renderFileChangesHtml' },
@@ -87,8 +92,8 @@ export const REQUIRED_CONSUMERS = [
 /** 单源必须提供的 token（缺一个就意味着消费面会退回写死色值）。 */
 export const REQUIRED_TOKENS = [
   '--nf-dv-bg', '--nf-dv-fg', '--nf-dv-border',
-  '--nf-dv-add-bg', '--nf-dv-del-bg', '--nf-dv-hunk-bg',
-  '--nf-dv-accept-fg', '--nf-dv-reject-fg',
+  '--nf-dv-add-bg', '--nf-dv-del-bg', '--nf-dv-add-fg', '--nf-dv-del-fg',
+  '--nf-dv-hunk-bg', '--nf-dv-accept-fg', '--nf-dv-reject-fg',
 ];
 
 /** 第二套差异类名特征：
@@ -97,6 +102,9 @@ export const REQUIRED_TOKENS = [
  *     但绕过单源模块手工拼 DOM 的情形）。 */
 const RETIRED_DE_CLASS_RE = /\bnf-de-(?:line|lines|block|block-head|block-title|block-actions|btn)(?:-[a-z0-9]+)*\b/gi;
 const SECOND_DIFF_CLASS_RE = /(?:^|[^a-z0-9_-])(?:[a-z][a-z0-9]*-)*diff(?:-[a-z0-9]+)*-(?:line|lines|row|rows|hunk|ctx|add|del|added|removed|meta)(?:-[a-z0-9]+)*\b/gi;
+/** C 形态（文档流原位高亮）共享类族：唯一落点 = js/diffRender.js inlineDiffClass()
+ *  + css/diffView.css；其他 JS/CSS 直接出现类名即第二套实现。 */
+const INLINE_DIFF_CLASS_RE = /\bnf-dv-inline(?:-[a-z0-9]+)*\b/gi;
 const COLOR_LITERAL_RE = /#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)|\bhsla?\([^)]*\)/g;
 
 const stripJsComments = (src) => src
@@ -144,14 +152,24 @@ export function runDiffDesignSingleSourceAudit(rootDir = DEFAULT_ROOT) {
     assert(/export\s+async\s+function\s+mountDiff\s*\(/.test(src) || /export\s+function\s+mountDiff\s*\(/.test(src),
       'S1 js/diffView/index.js 未导出共享差异组件 mountDiff');
   }
+  if (exists(`${JS_REL}/diffRender.js`)) {
+    const src = stripJsComments(read(`${JS_REL}/diffRender.js`));
+    assert(/export\s+function\s+inlineDiffClass\s*\(/.test(src),
+      'S1 js/diffRender.js 未导出文档流内联差异类名单源 inlineDiffClass');
+  }
   if (exists(`${CSS_REL}/diffView.css`)) {
     const css = stripCssComments(read(`${CSS_REL}/diffView.css`));
-    for (const cls of ['.nf-dv', '.nf-diff-add', '.nf-diff-del', '.nf-diff-hunk']) {
+    for (const cls of [
+      '.nf-dv', '.nf-diff-add', '.nf-diff-del', '.nf-diff-hunk',
+      '.nf-dv-inline-add', '.nf-dv-inline-del',
+    ]) {
       assert(css.includes(cls), `S1 css/diffView.css 缺少既定差异样式 ${cls}`);
     }
     assert(/var\(--nf-dv-add-bg\)/.test(css) && /var\(--nf-dv-del-bg\)/.test(css)
       && /var\(--nf-dv-hunk-bg\)/.test(css),
     'S1 css/diffView.css 的增删/hunk 样式必须消费 --nf-dv-* token');
+    assert(/var\(--nf-dv-add-fg\)/.test(css) && /var\(--nf-dv-del-fg\)/.test(css),
+      'S1 css/diffView.css 的文档流内联高亮必须消费 --nf-dv-add-fg / --nf-dv-del-fg token');
   }
   if (exists(`${CSS_REL}/stand-tokens.css`)) {
     const tokens = stripCssComments(read(`${CSS_REL}/stand-tokens.css`));
@@ -181,6 +199,7 @@ export function runDiffDesignSingleSourceAudit(rootDir = DEFAULT_ROOT) {
     const src = stripJsComments(readFileSync(file, 'utf8'));
     scanClassMatches(src, RETIRED_DE_CLASS_RE, `js/${rel}`, 'S3', errors);
     scanClassMatches(src, SECOND_DIFF_CLASS_RE, `js/${rel}`, 'S3', errors);
+    scanClassMatches(src, INLINE_DIFF_CLASS_RE, `js/${rel}`, 'S3', errors);
   }
 
   // ── S4 CSS 侧禁止定义第二套差异行样式 ──────────────────────────────────
@@ -196,9 +215,11 @@ export function runDiffDesignSingleSourceAudit(rootDir = DEFAULT_ROOT) {
       if (!selector || selector.startsWith('@')) continue;
       RETIRED_DE_CLASS_RE.lastIndex = 0;
       SECOND_DIFF_CLASS_RE.lastIndex = 0;
-      const hit = selector.match(RETIRED_DE_CLASS_RE) || selector.match(SECOND_DIFF_CLASS_RE);
+      INLINE_DIFF_CLASS_RE.lastIndex = 0;
+      const hit = selector.match(RETIRED_DE_CLASS_RE) || selector.match(SECOND_DIFF_CLASS_RE)
+        || selector.match(INLINE_DIFF_CLASS_RE);
       if (hit) {
-        errors.push(`S4 css/${rel}:${lineOf(css, m.index)} 定义第二套差异样式选择器「${selector.slice(0, 100)}」命中「${hit[0]}」——差异行样式只许在 css/diffView.css（token 只许 css/stand-tokens.css）`);
+        errors.push(`S4 css/${rel}:${lineOf(css, m.index)} 定义第二套差异样式选择器「${selector.slice(0, 100)}」命中「${hit[0]}」——差异行/内联高亮样式只许在 css/diffView.css（token 只许 css/stand-tokens.css）`);
       }
     }
   }

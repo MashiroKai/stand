@@ -67,6 +67,48 @@ export function diffRowHtml(r) {
   return `<div class="nf-diff-row ${diffRowClass(r.kind)}">${esc(r.text) || '&nbsp;'}</div>`;
 }
 
+/** Inline document-flow diff class map (single source for the diff_edit review
+ *  C form — js/diffEditReview.js renders the document text with these spans in
+ *  place; styles live only in css/diffView.css and consume the shared
+ *  --nf-dv-add-bg/fg + --nf-dv-del-bg/fg tokens). */
+export const INLINE_DIFF_CLASS = Object.freeze({
+  add: 'nf-dv-inline-add',
+  del: 'nf-dv-inline-del',
+  change: 'nf-dv-inline-change',
+  flash: 'nf-dv-inline-flash',
+  capsule: 'nf-dv-inline-capsule',
+  action: 'nf-dv-inline-action',
+  actionAccept: 'nf-dv-inline-action-accept',
+  actionReject: 'nf-dv-inline-action-reject',
+  state: 'nf-dv-inline-state',
+  stateAccepted: 'nf-dv-inline-state-accepted',
+  stateRejected: 'nf-dv-inline-state-rejected',
+  bar: 'nf-dv-inline-bar',
+  barMain: 'nf-dv-inline-bar-main',
+  file: 'nf-dv-inline-file',
+  counts: 'nf-dv-inline-counts',
+  countsAdd: 'nf-dv-inline-counts-add',
+  countsDel: 'nf-dv-inline-counts-del',
+  status: 'nf-dv-inline-status',
+  barActions: 'nf-dv-inline-baractions',
+  all: 'nf-dv-inline-all',
+  allAccept: 'nf-dv-inline-all-accept',
+  allReject: 'nf-dv-inline-all-reject',
+  jumpWrap: 'nf-dv-inline-jumpwrap',
+  jump: 'nf-dv-inline-jump',
+  menu: 'nf-dv-inline-menu',
+  menuItem: 'nf-dv-inline-menu-item',
+  menuTitle: 'nf-dv-inline-menu-title',
+  menuPreview: 'nf-dv-inline-menu-preview',
+});
+
+/** CSS class for one inline document-flow diff highlight (single source). */
+export function inlineDiffClass(kind) {
+  return kind === 'add' ? INLINE_DIFF_CLASS.add
+    : kind === 'del' ? INLINE_DIFF_CLASS.del
+    : '';
+}
+
 /** Render one unified diff body into colored rows (+ green / − red / hunk header). */
 export function renderDiffHtml(diffText) {
   const rows = parseUnifiedDiff(diffText);
