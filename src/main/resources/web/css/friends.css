@@ -1779,7 +1779,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
   max-width: 100%;
 }
 .pf-hero-name {
-  font-size: var(--ds-fs-title-lg, 17px);
+  font-size: var(--ds-fs-title);
   font-weight: var(--ds-fw-title);
   color: var(--color-text);
   text-align: center;

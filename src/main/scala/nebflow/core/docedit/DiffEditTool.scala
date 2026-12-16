@@ -23,7 +23,7 @@ import scala.util.control.NonFatal
  */
 object DiffEditTool extends Tool:
 
-  val Name: String = "diff_edit"
+  val Name: String = "DiffEdit"
 
   override def name: String = Name
 
@@ -69,7 +69,7 @@ object DiffEditTool extends Tool:
   override def summarize(input: JsonObject): String =
     val p = input("path").flatMap(_.asString).getOrElse("").takeRight(48)
     val n = input("edits").flatMap(_.asArray).map(_.size).getOrElse(0)
-    s"diff_edit($p, $n block${if n == 1 then "" else "s"})"
+    s"DiffEdit($p, $n block${if n == 1 then "" else "s"})"
 
   override def summarizeResult(input: JsonObject, result: String): String =
     if result.length > 240 then result.take(237) + "..." else result
@@ -83,7 +83,7 @@ object DiffEditTool extends Tool:
       case None => IO.unit
 
   private def reply(review: DocEditReview): String =
-    s"OK:PENDING diff_edit review ${review.reviewId} on ${review.path}: ${review.count} block(s) awaiting user review " +
+    s"OK:PENDING DiffEdit review ${review.reviewId} on ${review.path}: ${review.count} block(s) awaiting user review " +
       "in the Canvas document page (accept / reject per block, or accept-all / reject-all). " +
       "The document on disk has NOT been changed yet; accepted blocks will be written after the user's decision. " +
       "Tell the user to review the inline diff in the document page."
@@ -112,7 +112,7 @@ object DiffEditTool extends Tool:
               }
               .handleErrorWith(e =>
                 IO.pure(
-                  Left(ToolError(s"diff_edit failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
+                  Left(ToolError(s"DiffEdit failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))
                 )
               )
     end match
@@ -120,9 +120,9 @@ object DiffEditTool extends Tool:
 
   private def parseEdits(input: JsonObject): Either[String, List[DocEditSpec]] =
     input("edits").flatMap(_.asArray) match
-      case None => Left("diff_edit: `edits` must be a non-empty array of {oldText, newText} blocks")
+      case None => Left("DiffEdit: `edits` must be a non-empty array of {oldText, newText} blocks")
       case Some(arr) if arr.isEmpty =>
-        Left("diff_edit: `edits` must be a non-empty array of {oldText, newText} blocks")
+        Left("DiffEdit: `edits` must be a non-empty array of {oldText, newText} blocks")
       case Some(arr) =>
         val parsed = arr.toList.map { item =>
           val c = item.hcursor

@@ -14,7 +14,7 @@ import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
 /**
- * Pending-review ledger for the generic `diff_edit` tool.
+ * Pending-review ledger for the generic `DiffEdit` tool.
  *
  * Model (author ruling 2, design §3): the tool call itself NEVER writes the
  * document. It validates the requested replacement blocks against the current
@@ -176,11 +176,11 @@ object DocEditReviews:
         DocEditAudit.record(sessionId, "propose", requestedPath, "", "deny", reason)
         Left(reason)
 
-      if sessionId.trim.isEmpty then deny("diff_edit requires a temporary session identity")
-      else if !bound.isDoc then deny("diff_edit is available only to document-bound temporary sessions")
+      if sessionId.trim.isEmpty then deny("DiffEdit requires a temporary session identity")
+      else if !bound.isDoc then deny("DiffEdit is available only to document-bound temporary sessions")
       else if normalizedDevice(requestedDevice) != bound.device.map(_.trim).filter(_.nonEmpty) then
         deny(
-          s"diff_edit target device ${requestedDevice.getOrElse("(local)")} does not match the bound document device " +
+          s"DiffEdit target device ${requestedDevice.getOrElse("(local)")} does not match the bound document device " +
             s"${bound.device.getOrElse("(local)")}"
         )
       else if bound.device.exists(_.trim.nonEmpty) then
@@ -189,7 +189,7 @@ object DocEditReviews:
         DocPathBoundary.decideSync(bound.ref, requestedPath) match
           case d if d.refused => deny(d.reason)
           case d =>
-            if edits.isEmpty then deny("diff_edit requires at least one {oldText, newText} change block")
+            if edits.isEmpty then deny("DiffEdit requires at least one {oldText, newText} change block")
             else
               try
                 val p = Path.of(d.canonical)
@@ -213,7 +213,7 @@ object DocEditReviews:
               catch
                 case NonFatal(e) =>
                   deny(
-                    s"diff_edit failed to read the bound document (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
+                    s"DiffEdit failed to read the bound document (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})"
                   )
     }
 
@@ -241,13 +241,13 @@ object DocEditReviews:
         val spans = edits.map(e => (text.indexOf(e.oldText), text.indexOf(e.oldText) + e.oldText.length))
         val sortedSpans = spans.sortBy(_._1)
         val overlap = sortedSpans.zip(sortedSpans.drop(1)).exists { case ((_, e1), (s2, _)) => s2 < e1 }
-        if overlap then deny("diff_edit change blocks overlap — split or reorder them so each targets distinct text")
+        if overlap then deny("DiffEdit change blocks overlap — split or reorder them so each targets distinct text")
         else
           lockOf(sessionId).synchronized {
             store.get(sessionId) match
               case Some(prev) if prev.blocks.nonEmpty =>
                 deny(
-                  s"a diff_edit review (${prev.reviewId}) is already pending for this session — " +
+                  s"a DiffEdit review (${prev.reviewId}) is already pending for this session — " +
                     "accept/reject its blocks before proposing another change"
                 )
               case _ =>
@@ -304,7 +304,7 @@ object DocEditReviews:
       else
         Left(
           "the document was modified externally after the diff was generated — " +
-            "regenerate the diff (call diff_edit again) before accepting or rejecting blocks"
+            "regenerate the diff (call DiffEdit again) before accepting or rejecting blocks"
         )
     catch
       case NonFatal(e) =>

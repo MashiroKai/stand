@@ -3140,7 +3140,9 @@ function renderUrlPane(pane, url) {
       streamHost.className = 'canvas-url-stream-host';
       body.replaceChildren(streamHost);
 
+      // BEGIN BROWSER TAKEOVER VIEWER GLUE
       const { mountCanvasBrowserStream } = await import('./viewers/browserTakeover.js');
+      // END BROWSER TAKEOVER VIEWER GLUE
       if (disposed) {
         closeServerTab();
         return;

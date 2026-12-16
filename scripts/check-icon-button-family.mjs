@@ -140,7 +140,11 @@ if (!/outline:\s*var\(--nf-focus-ring-w\)\s+solid\s+var\(--nf-focus-ring\)/.test
 const geoLiterals = [...famBlock.matchAll(/(?:^|[;{\s])(width|height|min-width|min-height)\s*:\s*([^;}]+)/g)]
   .map((m) => m[2].trim())
   .filter((v) => !/^(100%|auto)$/.test(v));
-const badGeo = geoLiterals.filter((v) => !/^(24px|28px)$/.test(v) && !v.startsWith('var('));
+// 零字面量：只认令牌表达式（var(...) 或只由 var()/运算符组成的 calc），24/28 两档字面量
+// 是既有例外（I4 钉档）；任何其它裸 px/数字都是第二套尺寸。
+const badGeo = geoLiterals.filter((v) => !/^(24px|28px)$/.test(v)
+  && !v.startsWith('var(')
+  && !(v.startsWith('calc(') && !/(?<![-\w])\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw)\b/.test(v)));
 if (badGeo.length) i3.push(`族块出现 24/28 之外的尺寸字面量：${badGeo.join(', ')}`);
 const i4 = [];
 if (!/width:\s*24px/.test(famBlock)) i4.push('族块缺桌面 24px 圆钮档');

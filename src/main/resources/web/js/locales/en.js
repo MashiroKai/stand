@@ -466,7 +466,6 @@ export default {
   // words (snapshot / upstream) in user-facing copy.
   'messages.syncOffline': "Can't reach the server — showing local history",
   'messages.syncStale': 'Last synced {when}',
-  'messages.backToAgent': 'Back to the agent conversation',
   'messages.archive': 'Archive',
   'messages.archivedSessions': 'Archived Sessions',
   'messages.archivedEmpty': 'No archived sessions',
@@ -1797,7 +1796,7 @@ export default {
   'migration.barEphemeral': 'Tier B · With history toggle',
   'migration.barExpired': 'Tier C · Excluded',
   'migration.allSessions': 'Include all past background sessions',
-  'migration.allSessionsHint': 'When off, packs Tier A user data (including social-db; the server keeps no chat history, so history is lost on disk loss unless backed up or packed). Turn on to also pack Tier B cold archives, delegate attachments, and social-media attachment mirrors',
+  'migration.allSessionsHint': 'Off: essential data only (history is not kept on the server). On: also cold archives, delegate attachments and social mirrors.',
   'migration.exportBtn': 'Export Data Pack',
   'migration.importBtn': 'Import Data Pack',
   'migration.previewBtn': 'Preview Contents',
@@ -3768,7 +3767,7 @@ export default {
   'social.weixinIlink.archive.hint': 'Unbind: stops the channel and returns the card to the not-created state. Credentials are kept — nothing is deleted.',
   'social.feishu.name': 'Feishu',
   // social-fix (2026-09-28): the manual-fill instruction is gone with the form.
-  'social.feishu.desc': '1) Create a custom enterprise app in the Feishu Open Platform and add the bot capability. 2) Copy App ID and App Secret from the credentials page into the matching fields below. 3) Select “Verify and save” to check the configuration and connect. Add an event-subscription token according to the app settings. Messages enter the bound session and replies return to Feishu.',
+  'social.feishu.desc': 'Create a Feishu enterprise app with bot capability, paste App ID and App Secret, then Verify and save. Set the event token in the app.',
   'social.feishu.field.appId': 'App ID',
   'social.feishu.field.appSecret': 'App secret',
   'social.feishu.field.verificationToken': 'Verification token',

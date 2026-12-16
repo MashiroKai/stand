@@ -36,7 +36,7 @@ test('③ 弹窗头名 fallback 顺序：批次名（taskDescription）先于定
   const src = read('bgAgentPopup.js');
   assert.match(
     src,
-    /esc\(agentName \|\| taskDescription \|\| entry\.meta\.agentName \|\| 'Sub-agent'\)/,
+    /(?:const\s+shortTitle\s*=\s*|\besc\(\s*)agentName \|\| taskDescription \|\| entry\.meta\.agentName \|\| 'Sub-agent'/,
     '弹窗头 fallback 顺序被改动',
   );
 });

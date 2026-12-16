@@ -51,13 +51,13 @@ class BoundTempToolFaceSpec extends FunSuite:
     BoundTarget.doc(ref = path, device = None, name = "doc.md", anchor = None)
 
   test("diff_edit is registered in the tool registry"):
-    assert(ToolRegistry.ALL_TOOLS.exists(_.name == "diff_edit"), "diff_edit tool must be registered")
-    assertEquals(ToolRegistry.TOOL_MAP.get("diff_edit").map(_.name), Some("diff_edit"))
+    assert(ToolRegistry.ALL_TOOLS.exists(_.name == "DiffEdit"), "DiffEdit tool must be registered")
+    assertEquals(ToolRegistry.TOOL_MAP.get("DiffEdit").map(_.name), Some("DiffEdit"))
 
   test("temp session bound to a document: diff_edit granted, Edit/Write closed"):
     val bound = docBound("D:/workspace/docs/a.md")
     val allowed = CoreProbe.allowed(tempDef, tempSession = true, boundTarget = Some(bound))
-    assert(allowed.contains("diff_edit"), s"allowed=$allowed")
+    assert(allowed.contains("DiffEdit"), s"allowed=$allowed")
     assert(allowed.contains("Read"), s"allowed=$allowed")
     assert(allowed.contains("Grep"), s"allowed=$allowed")
     assert(allowed.contains("Bash"), s"allowed=$allowed")
@@ -66,14 +66,14 @@ class BoundTempToolFaceSpec extends FunSuite:
     assert(!allowed.contains("PdfPage"), "markdown binding must not expose PdfPage")
 
     val face = CoreProbe.face(tempDef, tempSession = true, boundTarget = Some(bound))
-    assert(face.contains("diff_edit"), s"face=$face")
+    assert(face.contains("DiffEdit"), s"face=$face")
     assert(!face.contains("Edit"), s"face=$face")
     assert(!face.contains("Write"), s"face=$face")
 
   test("PDF binding: PdfPage added alongside diff_edit, Edit/Write closed"):
     val bound = docBound("D:/workspace/docs/manual.pdf")
     val allowed = CoreProbe.allowed(tempDef, tempSession = true, boundTarget = Some(bound))
-    assert(allowed.contains("diff_edit"))
+    assert(allowed.contains("DiffEdit"))
     assert(allowed.contains("PdfPage"))
     assert(!allowed.contains("Edit"))
     assert(!allowed.contains("Write"))
@@ -82,14 +82,14 @@ class BoundTempToolFaceSpec extends FunSuite:
     val allowed = CoreProbe.allowed(tempDef, tempSession = true, boundTarget = None)
     assert(allowed.contains("Edit"))
     assert(allowed.contains("Write"))
-    assert(!allowed.contains("diff_edit"))
+    assert(!allowed.contains("DiffEdit"))
     assert(!allowed.contains("PdfPage"))
 
   test("main / ask sessions never get diff_edit"):
-    assert(!CoreProbe.allowed(rootDef, tempSession = false, boundTarget = None).contains("diff_edit"))
+    assert(!CoreProbe.allowed(rootDef, tempSession = false, boundTarget = None).contains("DiffEdit"))
     assert(
-      !CoreProbe.allowed(rootDef, tempSession = false, boundTarget = Some(docBound("D:/a.md"))).contains("diff_edit")
+      !CoreProbe.allowed(rootDef, tempSession = false, boundTarget = Some(docBound("D:/a.md"))).contains("DiffEdit")
     )
-    assert(!CoreProbe.allowed(tempDef, askSession = true, boundTarget = None).contains("diff_edit"))
+    assert(!CoreProbe.allowed(tempDef, askSession = true, boundTarget = None).contains("DiffEdit"))
 
 end BoundTempToolFaceSpec

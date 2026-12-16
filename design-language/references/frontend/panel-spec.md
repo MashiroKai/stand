@@ -143,14 +143,13 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 
 ### 7.1 按钮去重登记表（本表被 `scripts/check-panel-unify.mjs` P2 解析，禁改格式）
 
-判定档：`dom-guard` = 模块调 `mobileSheetBack` + 锚形恰好 1 处且 ±3 行内有
-`isMobileLayer(` 守卫；`css-hide` = `mobileLayer.css` 必须仍有该键的手机层隐藏规则
+判定档：`dom-guard` = 模块调 `mobileSheetBack` 或 `buildPanelPageHeader`（构造共享返回钮）+ 锚形恰好 1 处且 ±3 行内有 `isMobileLayer(` 守卫（或其缓存别名 `const isMobile = isMobileLayer()` 的 `!isMobile`）；`css-hide` = `mobileLayer.css` 必须仍有该键的手机层隐藏规则
 （沿袭 2026-10-30「重复返回钮清查批」机制，键常驻 DOM 由页面壳统管）；`record` = 记录行。
 
 | 面 | 模块 | 返回键 | 关闭键锚（创建形态） | 判定档 | 删后可达性 |
 |---|---|---|---|---|---|
-| 好友信息面板 / 群信息面板（同一实现） | `js/profileFace.js` | mobileSheetBack | `'pf-close'` | dom-guard | 手机层：返回键 ✓ / Esc ✓ / 点外 ✓；桌面层：X ✓ / Esc ✓ / 点外 ✓ |
-| 后台智能体弹窗 | `js/bgAgentPopup.js` | mobileSheetBack | `id="bgagent-close"` | dom-guard | 手机层：返回键 ✓ / 点外 ✓（✕ 原为 div，本就不可键盘达）；桌面层：✕ ✓ / 点外 ✓ |
+| 好友信息面板 / 群信息面板（同一实现） | `js/profileFace.js` | buildPanelPageHeader（手机层共享返回钮） | `'pf-close'` | dom-guard | 手机层：返回键 ✓ / Esc ✓ / 点外 ✓；桌面层：X ✓ / Esc ✓ / 点外 ✓ |
+| 后台智能体弹窗 | `js/bgAgentPopup.js` | mobileSheetBack | `'bgagent-close'` | dom-guard | 手机层：返回键 ✓ / 点外 ✓（✕ 原为 div，本就不可键盘达）；桌面层：✕ ✓ / 点外 ✓ |
 | Flow 弹窗（后台智能体族） | `js/flowAgentPopup.js` | mobileSheetBack | `id="flow-agent-close"` | dom-guard | 同上（同族同款守卫） |
 | 设置·自我资料卡 | `js/settingsIdentity.js` | mobileSheetBack | `id="settings-profile-close"` | dom-guard | 手机层：返回键 ✓ / Esc ✓ / 点外 ✓（壳只建一次 ⇒ open 时对账摘除）；桌面层：X ✓ / Esc ✓ / 点外 ✓ |
 | 项目面板 | `js/projectTab.js`（画布 pane） | flowmap-nav-bar（链视图返回条） | 页签 × | record | 页签 × 关**页签**、返回条导**视图内**返回——功能不同，非重复，双保留 |
@@ -186,7 +185,7 @@ make panel-unify                                # 单闸入口（= FRONTEND_GATE
   record 行 = 登记即可（语义豁免在表内写明）。
 - 改前/改后同一份脚本（`--root`）：本批**改前 = 7 红**——P1 ×3（T1 `.cfg-modal-title`
   字号借档 `--ds-fs-subtitle` + 裸字重 `600` + 行高缺声明；T4 `.executor-card-name` /
-  T5 `.pf-hero-name` 裸字重 `600`）+ P2 ×4（`'pf-close'` / `id="bgagent-close"` /
+  T5 `.pf-hero-name` 裸字重 `600`）+ P2 ×4（`'pf-close'` / `'bgagent-close'` /
   `id="flow-agent-close"` / `id="settings-profile-close"` 锚行无
   `isMobileLayer(` 守卫）；**改后 = 0 红**（5 槽 + 9 面 + 3 例外全绿）。真渲染读数 =
   `tests/panel-language.spec.mjs`（四面板标题 computed 读数 + 375/1440 宽度 +

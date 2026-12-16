@@ -196,6 +196,9 @@
 .nf-fwd-overlay .nf-fwd-item[aria-selected="true"],
 .nf-fwd-overlay .nf-fwd-item[aria-selected="true"]:hover {
   background: var(--color-frame-active);
+}
+
+.nf-fwd-overlay .nf-fwd-item[aria-selected="true"] {
   border-radius: var(--ds-radius-button);
 }
 

@@ -295,12 +295,12 @@ function renderBody(onSaveAll) {
   modal.dataset.profileCard = current?.kind === 'group' ? 'group-profile' : 'friend-profile';
 
   const modalTitle = el('h3', 'profile-modal-title', titleText);
+  // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：每卡只留
+  // 左上角一颗 ×，走统一悬浮按钮标准（createUiCloseButton → .ui-close-btn.nf-glass，
+  // 几何/材质/悬停态单源 css/glass.css）。id=profile-face-close 自底部药丸栏旧叉
+  // 迁到本钮（check-panel-uniform 的桌面关闭单源判据锚点不变）。
+  const header = el('div', 'profile-modal-header');
   if (!isMobile) {
-    // 关闭「×」去冗余（作者令 2026-12-14「统一只保留左上角的一个叉号」）：每卡只留
-    // 左上角一颗 ×，走统一悬浮按钮标准（createUiCloseButton → .ui-close-btn.nf-glass，
-    // 几何/材质/悬停态单源 css/glass.css）。id=profile-face-close 自底部药丸栏旧叉
-    // 迁到本钮（check-panel-uniform 的桌面关闭单源判据锚点不变）。
-    const header = el('div', 'profile-modal-header');
     header.appendChild(createUiCloseButton({
       id: 'profile-face-close',
       className: 'pf-close',

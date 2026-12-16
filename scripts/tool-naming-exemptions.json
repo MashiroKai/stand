@@ -64,12 +64,6 @@
     { "name": "glob", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
     { "name": "grep", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
     { "name": "stat", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
-    { "name": "remove", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" },
-    { "name": "glossary_search", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_lookup", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_put", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_links", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_validate", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" },
-    { "name": "glossary_reindex", "scope": "mcp", "file": "src/main/resources/seed/plugins/visual-report/mcp/glossary_server.py", "reason": "Legacy visual-report glossary MCP tool (frozen)" }
+    { "name": "remove", "scope": "mcp", "file": "plugins/ptc-javascript/skills/ptc-javascript/src/ptc_tools_fs.ts", "reason": "Legacy PTC internal FS MCP tool (frozen)" }
   ]
 }

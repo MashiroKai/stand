@@ -43,6 +43,7 @@ import { getMicOrb } from '../micOrb.js';
 // 换行（textarea），本文件只留 `onSend` 接线；autosize 同走 `growComposerInput`。
 import { bindComposerKeys, growComposerInput, setComposerText, composerPlaceholder } from '../input/composer.js';
 import { bindComposerPaste } from '../input/pasteDrop.js';
+import { isImeComposing } from '../imeGuard.js';
 // 预发送附件条（社交同标准批 2026-11-30）：chip 面与主会话附件条**同一组件**
 // （js/chat/attachmentFace.js 单源 `.att-thumb`/`.att-file`/`.att-remove`）。
 // 队列/发送时机是本面行为；通道与闸位仍在宿主（dispatchFiles / attachAvailable 单点）。
@@ -326,7 +327,7 @@ export function buildFmComposer(opts) {
     onTextChange();
   });
   input.addEventListener('keydown', (e) => {
-    if (e.isComposing || input.dataset.imeComposing === '1') return;
+    if (isImeComposing(e, input)) return;
     if (e.key === 'ArrowUp' && input.selectionStart === 0 && input.selectionEnd === 0) {
       const hist = readFmHistory();
       if (!hist.length) return;

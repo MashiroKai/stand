@@ -216,7 +216,7 @@
       "tests": [
         {
           "path": "src/test/scala/nebflow/core/ModelRolesSpec.scala",
-          "name": "pinOwnerSlot owns subagent/main families, not slotless background families or blank ids"
+          "name": "pinOwnerSlot owns subagent/bot-default families, not slotless background families or blank ids"
         }
       ]
     },

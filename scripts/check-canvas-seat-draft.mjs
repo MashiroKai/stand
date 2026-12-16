@@ -82,13 +82,17 @@ const restoreBlock = slice('function restoreSeatDraft(', 'function allowCanvasMu
 
 // ── D1 落草稿被定义且接线 ──
 const hasCapture = /function captureSeatDraft\s*\(/.test(canvasJs);
-const wiredOnLoss = /if\s*\(\s*lost\s*\)[\s\S]{0,400}?captureSeatDraft\(\)/.test(writerChangedBlock);
+// lost 分支允许带同义门卫（如 switchingDevice = 设备切换不算失权），但 captureSeatDraft 必须在场。
+const wiredOnLoss = /if\s*\(\s*lost(?:\s*&&\s*![A-Za-z_$][\w$]*)?\s*\)[\s\S]{0,400}?captureSeatDraft\(\)/.test(writerChangedBlock);
 check('D1', hasCapture && wiredOnLoss,
   `captureSeatDraft=${hasCapture} fired-on-seat-loss=${wiredOnLoss}`);
 
 // ── D2 落在本机单槽 ──
+// 2026-12-03 设备切换器批：槽前缀 = deviceKey('canvas_seat_draft')（deviceKey 回退到 key），
+// 单源键仍由 LS_DRAFT_PREFIX 声明；槽键仍是 `<prefix>:<canvasDraftTabId>` 的按页签模板。
 const hasKey = /const\s+LS_DRAFT_PREFIX\s*=\s*key\(\s*'canvas_seat_draft'\s*\)/.test(jsCode)
-  && /const\s+seatDraftSlotKey\s*=\s*\(\)\s*=>\s*`\$\{LS_DRAFT_PREFIX\}:\$\{canvasDraftTabId\}`/.test(jsCode);
+  && /const\s+seatDraftPrefix\s*=\s*\(\)\s*=>\s*deviceKey\(\s*'canvas_seat_draft'\s*\)/.test(jsCode)
+  && /const\s+seatDraftSlotKey\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,120}?`\$\{prefix\}:\$\{canvasDraftTabId\}`/.test(jsCode);
 const writesSlot = /writeSeatDraftSlot\(/.test(captureBlock)
   && /function writeSeatDraftSlot\([\s\S]{0,200}?localStorage\.setItem\(\s*slotKey/.test(jsCode);
 check('D2', hasKey && writesSlot, `draft-prefix=canvas_seat_draft slot=prefix:tabId present=${hasKey} writes-own-slot=${writesSlot}`);

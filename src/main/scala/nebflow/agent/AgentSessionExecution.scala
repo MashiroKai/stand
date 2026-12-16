@@ -4510,7 +4510,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         val boundDocTools = boundTarget.filter(_.isDoc) match
           case Some(bt) =>
             val pdf = bt.ref.toLowerCase.endsWith(".pdf")
-            (tempTools - "Edit" - "Write") + "diff_edit" ++ Option.when(pdf)("PdfPage")
+            (tempTools - "Edit" - "Write") + "DiffEdit" ++ Option.when(pdf)("PdfPage")
           case None => tempTools
         boundDocTools ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
