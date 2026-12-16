@@ -164,7 +164,9 @@ class SessionListScanStormSpec extends CatsEffectSuite:
       SessionMeta("temp-2", "temp two", 1L, 20L, hasUnread = false, sessionKind = Some("temp"))
     )
     def previewOf(json: io.circe.Json, id: String): Option[String] =
-      json.asArray.getOrElse(Vector.empty).iterator
+      json.asArray
+        .getOrElse(Vector.empty)
+        .iterator
         .find(_.hcursor.get[String]("id").toOption.contains(id))
         .flatMap(_.hcursor.get[String]("lastPreview").toOption)
     (for
