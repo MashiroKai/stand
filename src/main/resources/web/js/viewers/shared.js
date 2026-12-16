@@ -469,9 +469,10 @@ const IMG_CLICK_SCRIPT = `<script>
  *  `imgClickScript` used to be — it now lives in this module, above), so
  *  page-level handlers cannot outrun it; covers
  *  left-click, middle-click (`auxclick`) and keyboard activation (a synthetic
- *  click with detail 0). `#` anchors are left to the viewer's own in-frame
- *  scroll script, and an unresolvable local link gets a VISIBLE inline note
- *  rather than a silent dead click.
+ *  click with detail 0). `#` anchors are left to `anchorNavScript` (injected
+ *  into the same two frames — Canvas HTML viewer and chat card), and an
+ *  unresolvable local link gets a VISIBLE inline note rather than a silent
+ *  dead click.
  *
  *  The routing decision is `routeLocalHref` embedded by source, so the frame
  *  and the parent-side markdown viewer share one criterion by construction.
@@ -504,6 +505,75 @@ export function localLinkNavScript() {
 <\/script>`;
 }
 
+/** Dormant script injected into an HTML frame: `#` anchor clicks scroll within
+ *  the frame instead of letting the frame navigate.
+ *
+ *  Why it must exist on BOTH surfaces (mobile-math-card batch, 2026-12-16,
+ *  author report 手机端 22:51 IMG_2644): a srcdoc iframe inherits the parent
+ *  document's base URL, so an in-page `<a href="#s1">` is resolved against the
+ *  APP url and navigates the whole frame onto the app itself. The Canvas HTML
+ *  viewer has carried this private script since 2026-09-12 (canvas-preview nav
+ *  parity; also 2026-09-20 mdscroll r2 — no host-scroller leak); the chat card
+ *  never got it. The author's card (`<nav><a href="#s1">…`) therefore replaced
+ *  the card iframe with the app shell on tap (mobile: the messages page with
+ *  its 「搜索聊天记录」 field, at the card's full height). One definition now
+ *  lives here, injected by both `viewers/html.js` and `cardRegistry.js`.
+ *
+ *  Two scroll targets, one rule — never the host scroll chain via
+ *  `scrollIntoView`:
+ *    · the frame has its own scroll range (Canvas HTML viewer) → scroll THIS
+ *      frame's scrollingElement to the target (existing behavior, pinned by
+ *      tests/mdscroll-toc-scroll.spec.mjs R5 and canvas-preview-nav-parity);
+ *    · the frame is auto-height and has no scroll range (chat card,
+ *      `scrolling="no"`, parent owns the scroll) → post the target offset to
+ *      the parent, whose `bindLocalLinkBridge` moves only the nearest host
+ *      scroll container (`_nfFrameAnchor`).
+ *
+ *  @returns {string} */
+export function anchorNavScript() {
+  return `<script>
+(function(){
+  // Scroll one anchor target to the TOP of THIS frame's own scroller - and of
+  // nothing else. Not Element.scrollIntoView: that algorithm also leaves the
+  // frame and aligns the frame element against every scrollable box of the
+  // parent document, so one in-frame hash click moved the host client too
+  // (2026-09-20 mdscroll r2 reading: tests/mdscroll-toc-scroll.spec.mjs R5).
+  // document.scrollingElement is this document's scroller (= documentElement);
+  // writing it cannot reach the host. Returns false when the frame has no
+  // scroll range of its own (auto-height card frame).
+  function scrollAnchorToTop(target){
+    var scroller = document.scrollingElement || document.documentElement;
+    if(!scroller) return false;
+    var max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if(max <= 0) return false;
+    var delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTo({ top: Math.max(0, Math.min(max, scroller.scrollTop + delta)), behavior: 'smooth' });
+    return true;
+  }
+  document.addEventListener('click', function(e) {
+    var link = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!link) return;
+    var href = link.getAttribute('href');
+    if (!href || href === '#') {
+      e.preventDefault();
+      var topScroller = document.scrollingElement || document.documentElement;
+      var topMax = topScroller ? Math.max(0, topScroller.scrollHeight - topScroller.clientHeight) : 0;
+      if (topMax > 0) window.scrollTo(0, 0);
+      else parent.postMessage({ _nfFrameAnchor: { top: 0 } }, '*');
+      return;
+    }
+    e.preventDefault();
+    var id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch (err) { /* literal % in an id */ }
+    var target = id ? document.getElementById(id) : null;
+    if (!target) return;
+    if (scrollAnchorToTop(target)) return;
+    parent.postMessage({ _nfFrameAnchor: { top: target.getBoundingClientRect().top } }, '*');
+  });
+})();
+<\/script>`;
+}
+
 let _localLinkBridgeBound = false;
 
 /** Parent side of `localLinkNavScript`. One global listener for the whole app
@@ -522,24 +592,57 @@ export function bindLocalLinkBridge() {
   _localLinkBridgeBound = true;
   window.addEventListener('message', (e) => {
     const d = e.data;
-    if (!d || (!d._nfOpenLocalFile && !d._nfOpenExternalUrl)) return;
-    if (!isRenderedFrame(/** @type {Window|null} */ (e.source))) return;
+    if (!d) return;
+    if (d._nfFrameAnchor) {
+      const frame = renderedFrameElement(/** @type {Window|null} */ (e.source));
+      if (frame) scrollFrameAnchorIntoHost(frame, d._nfFrameAnchor);
+      return;
+    }
+    if (!d._nfOpenLocalFile && !d._nfOpenExternalUrl) return;
+    const frame = renderedFrameElement(/** @type {Window|null} */ (e.source));
+    if (!frame) return;
     const local = d._nfOpenLocalFile;
     if (local) openLocalFileTab(String(local.path || ''));
     else openExternalUrlTab(String(d._nfOpenExternalUrl.url || ''));
   });
 }
 
-/** True when `src` is the contentWindow of a frame this app renders (Canvas
- *  HTML viewer or chat card).
- *  @param {Window|null} src @returns {boolean} */
-function isRenderedFrame(src) {
-  if (!src) return false;
+/** The app-rendered frame element (Canvas HTML viewer or chat card) whose
+ *  contentWindow is `src`, or null.
+ *  @param {Window|null} src @returns {HTMLIFrameElement|null} */
+function renderedFrameElement(src) {
+  if (!src) return null;
   const frames = document.querySelectorAll('iframe[data-nf-canvas-html], iframe.html-card-iframe');
   for (const f of frames) {
-    if (/** @type {HTMLIFrameElement} */ (f).contentWindow === src) return true;
+    if (/** @type {HTMLIFrameElement} */ (f).contentWindow === src) return /** @type {HTMLIFrameElement} */ (f);
   }
-  return false;
+  return null;
+}
+
+/** Parent half of `anchorNavScript`'s card branch: an auto-height frame has no
+ *  scroller of its own, so align the target inside the nearest HOST scroll
+ *  container. Only that one container's scrollTop is written (same discipline
+ *  as the frame branch — never scrollIntoView, never the whole ancestor
+ *  chain).
+ *  @param {HTMLIFrameElement} frame
+ *  @param {{top?: number}} anchor */
+function scrollFrameAnchorIntoHost(frame, anchor) {
+  const top = Number(anchor && anchor.top);
+  if (!Number.isFinite(top)) return;
+  const targetY = frame.getBoundingClientRect().top + top;
+  let box = frame.parentElement;
+  while (box && box !== document.documentElement) {
+    const cs = getComputedStyle(box);
+    const oy = cs.overflowY;
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && box.scrollHeight > box.clientHeight + 1) break;
+    box = box.parentElement;
+  }
+  if (!box) box = /** @type {HTMLElement} */ (document.scrollingElement || document.documentElement);
+  if (!box) return;
+  const max = Math.max(0, box.scrollHeight - box.clientHeight);
+  if (max <= 0) return;
+  const delta = targetY - box.getBoundingClientRect().top - 12;
+  box.scrollTo({ top: Math.max(0, Math.min(max, box.scrollTop + delta)), behavior: 'smooth' });
 }
 
 /** Open a local file as a Canvas tab.

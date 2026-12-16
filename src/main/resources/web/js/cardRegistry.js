@@ -21,7 +21,7 @@ import {
 // guard, the frame is simply gone), and `target="_blank"` does nothing at all —
 // the card sandbox has no allow-popups, so the browser swallows the popup with
 // no tab, no navigation and no message.
-import { localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './viewers/shared.js';
+import { localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScript } from './viewers/shared.js';
 // Layer identity for the phone-only card affordances (B 段 ①, 2026-12-12).
 // Single source: never re-write `body.classList.contains('mobile-layer')` here
 // (scripts/check-panel-unify.mjs P2 keeps the judgement in one place).
@@ -1035,7 +1035,12 @@ function renderHtmlCard(container, html, title, warnings, persist) {
   // closes above) is untouched, and it changes no existing message:
   // `_nfCardH` / `_nfCardFused` / `_nfThemeVars` / `_nfOpenLocalFile` keep
   // their shape.
-  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${heightScript}${fitScript}</body></html>`;
+  // anchorNavScript() (mobile-math-card batch, 2026-12-16, author report
+  // IMG_2644): the card frame inherited the app base URL, so an in-page
+  // `<a href="#s1">` navigated the whole frame onto the app shell. Same script
+  // as the Canvas HTML viewer (viewers/shared.js) — its auto-height branch
+  // forwards the target offset to the parent (bindLocalLinkBridge above).
+  const srcdocTail = `</div><style id="nf-card-lock">html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-x:hidden!important;overflow-y:hidden!important;max-width:100%!important;touch-action:pan-y;}</style>${localLinkNavScript()}${imgClickScript()}${anchorNavScript()}${heightScript}${fitScript}</body></html>`;
   /** @param {Map<string, string>} [tickets] */
   const buildSrcdoc = (tickets) =>
     srcdocHead + injectTickets(processedHtml, tickets || new Map()) + srcdocTail;
