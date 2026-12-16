@@ -1,77 +1,47 @@
 package nebflow.core.browser
 
-import nebflow.core.{ModelRoles, SchemePolicy}
+import nebflow.core.ModelRoles
 
 /**
- * **小 LLM 档门**（作者 2026-12-11 裁定 ④，方案 A：按已配置的 `small-llm` 槽比对）。
+ * **小 LLM 角色门**（作者 2026-12-11 裁定 ④ 设立；作者 2026-12-16 改判：
+ * 「应该按角色 而不是按模型，小 llm 也可能是聪明的模型」——按模型名与
+ * `small-llm` 槽首选比对的方案 A 退役，改为按**驱动身份**判）。
  *
- * 口径（作者原话：九动词对会话主模型为小 LLM 档不放行）：
- *   - 判据前提是 `agents/small-llm/agent.json` 里**显式配置**了有效 `model` 链；
- *     未配置 ⇒ 不拦（**绝不**走 `SchemePolicy.smallLlmModel()`——那条路在未配置时
- *     回落主模型链，会把主模型误判成小 LLM 档）；
- *   - 会话生效主模型 = `/model` 面板的会话级覆盖（`ToolContext.sessionModelOverride`）
- *     优先，否则按会话槽链解析（temp/ask → 主会话槽，delegate/subagent → subagent 槽）；
- *   - 生效模型 == 已配置的 small-llm 槽**首选**模型 ⇒ 浏览器九动词拒绝放行；
- *   - 其余情况（未配置 / 解析不出 / 不相等）⇒ 放行（fail-open，与本门的同向缺口一致）。
+ * 口径：
+ *   - 拒绝当且仅当本会话的**驱动身份名**（`executionIdentity.agentName`；身份缺席
+ *     或与定义名不一致时仍 fallback 到 `agentDef.name`，任一命中即拒）== `small-llm`
+ *     槽名——即该会话由 small-llm 角色驱动；
+ *   - 正式角色会话（root / temp / bot / subagent）**不因模型名被拒**——作者给正式
+ *     会话切 flash 模型是作者的显式路由，责任在人不在名（2026-12-16 误伤案例：
+ *     temp 会话生效模型与 small-llm 槽首选同名被旧判据拦下）；
+ *   - 模型能力档位的判断退出本门：模型可强可弱，与「谁在驱动会话」正交。
  *
- * 判据域：只有 [[nebflow.core.tools.BrowserVerbTool]] 消费本门——computer-use 六动词与
- * 其它工具零改动。纯判据与盘上读取分开（[[refusal]] / [[effectiveSessionModel]] 纯/
- * 半纯，[[refusalForSession]] 是生产口径单点），便于穷举单测。
+ * 现实命中面：`ToolExecutionIdentity.issue` 只铸 root / temp / bot / subagent 四种
+ * 角色，auxiliary 的 small-llm 调用点（记忆抽取 / 规则裁决）没有浏览器工具面、到不了
+ * 九动词——本门当前是**结构性零命中的防御闸**，为「未来 small-llm 定义驱动带工具
+ * 会话」预留同一判据，不再拦截任何正式角色会话。
+ *
+ * 判据域：只有 [[nebflow.core.tools.BrowserVerbTool]] 消费本门——computer-use 动词与
+ * 其它工具零改动。判据为纯函数（无盘上读取），便于穷举单测。
  */
 object BrowserSmallLlmGate:
 
   /** 拒绝码（工具回执里唯一可判据的串）。 */
   val Code: String = "BROWSER_SMALL_LLM"
 
-  /**
-   * `small-llm` 槽的**显式配置**（本判据的前提）。盘上 `agents/small-llm/agent.json`
-   * 的 `model.preferred`；文件缺失 / 无有效链 / 无首选 ⇒ None。
-   */
-  def configuredSmallLlmModel(): Option[String] =
-    SchemePolicy
-      .ownChainOf(ModelRoles.SmallLlmWire)
-      .filter(SchemePolicy.hasChain)
-      .flatMap(_.preferred)
-      .map(_.trim)
-      .filter(_.nonEmpty)
+  /** 纯判据：驱动身份名 == small-llm 槽名 ⇒ Some(命中名)；否则 None。 */
+  def refusal(driverName: Option[String]): Option[String] =
+    driverName.map(_.trim).filter(_.nonEmpty).filter(_ == ModelRoles.SmallLlmWire)
 
   /**
-   * 本会话的**生效主模型**引用：显式会话覆盖（`/model` 面板切过）优先，其次按会话槽链
-   * 解析（`ModelRoles.slotChainOf`），最后回落会话 agentDef 自带的模型链（bot 等
-   * `sessionId` 前缀不归槽的会话，其模型配置就在定义里）。
-   * None = 三处都解析不出 ⇒ 判据不成立 ⇒ 放行。
+   * 生产口径单点：执行身份名（引擎铸发、模型参数不可伪造）或 agentDef 名任一命中
+   * `small-llm` 即拒。纯函数，无盘上读取。
    */
-  def effectiveSessionModel(
-    sessionId: Option[String],
-    overrideModel: Option[String],
-    agentDefModel: Option[String]
-  ): Option[String] =
-    def clean(v: Option[String]): Option[String] = v.map(_.trim).filter(_.nonEmpty)
-    clean(overrideModel)
-      .orElse(ModelRoles.slotChainOf(sessionId).flatMap(_.preferred).flatMap(v => clean(Some(v))))
-      .orElse(clean(agentDefModel))
+  def refusalForSession(execAgentName: Option[String], agentDefName: Option[String]): Option[String] =
+    refusal(execAgentName).orElse(refusal(agentDefName))
 
-  /** 纯判据：生效模型 == 已配置的 small-llm 首选 ⇒ Some(命中模型)；否则 None。 */
-  def refusal(effectiveModel: Option[String], smallLlmModel: Option[String]): Option[String] =
-    for
-      small <- smallLlmModel.map(_.trim).filter(_.nonEmpty)
-      effective <- effectiveModel.map(_.trim).filter(_.nonEmpty)
-      if effective == small
-    yield small
-
-  /**
-   * 生产口径单点（含盘上读取）：本会话命中「小 LLM 档」时返回命中的模型引用。
-   * 调用点须在阻塞上下文（`IO.blocking`）里跑——本函数读盘。
-   */
-  def refusalForSession(
-    sessionId: Option[String],
-    overrideModel: Option[String],
-    agentDefModel: Option[String]
-  ): Option[String] =
-    refusal(effectiveSessionModel(sessionId, overrideModel, agentDefModel), configuredSmallLlmModel())
-
-  /** 工具回执文案：只说明档位不开放与命中模型，不涉及页面内容。 */
-  def refusalMessage(toolName: String, model: String): String =
-    s"$toolName: 浏览器九动词不对小 LLM 档开放（$Code）——本会话生效模型 `$model` 与已配置的 small-llm 槽首选相同；换标准档模型（或留空 small-llm 槽）后重试。"
+  /** 工具回执文案：只说明角色不开放与命中身份，不涉及页面内容。 */
+  def refusalMessage(toolName: String, driver: String): String =
+    s"$toolName: 浏览器九动词不对 small-llm 角色会话开放（$Code）——本会话驱动身份 `$driver` 即 small-llm 角色；请由正式角色（root / temp / bot / subagent）会话使用。"
 
 end BrowserSmallLlmGate
