@@ -400,15 +400,6 @@ function buildFriendPicker(opts) {
   return wrap;
 }
 
-/** lucide 图标**占位节点**（`<i data-lucide=…>`）：`createIconsIn(root)` 收尾时统一
- *  升级成 svg。存在的理由是组件契约 R5（禁裸 innerHTML 赋值）——图标不再用
- *  字符串拼进 innerHTML（该基线只降不升；脚本按源码文本计数，注释里也不写赋值式）。 */
-function lucideStub(name) {
-  const ic = document.createElement('i');
-  ic.setAttribute('data-lucide', name);
-  return ic;
-}
-
 // ── 建群对话框（contacts 面入口；成功后经 fm-groups-changed 交 messages 开窗）─
 /** 发起群聊：选好友（可多选）+ 群名 → POST /api/groups `{title}`（**契约只有
  *  title 一个字段**：GroupCreateBody，model.rs:828-830）——建群成功后对选中好友

@@ -497,18 +497,6 @@ export function __setDocument(d) { docRef = d || null; }
 let cardLocator = null;
 export function __setCardLocator(fn) { cardLocator = fn || null; }
 
-/**
- * 站点是否有「已加载的对话上下文」——判据的前置条件（见文件头边界①）。
- * 无上下文（纯镜像夹具 / 会话尚未建面）⇒ 不判定转出，保持本批之前的镜像行为。
- * @returns {boolean}
- */
-function conversationLoaded() {
-  const d = doc();
-  if (!d) return false;
-  if (d.getElementById && d.getElementById('chat')) return true;
-  return !!(d.querySelector && d.querySelector('.chat'));
-}
-
 /** 该 requestId 的卡片是否在已加载的消息页窗口内（DOM 在场）。 */
 function cardInWindow(requestId) {
   if (!requestId) return false;

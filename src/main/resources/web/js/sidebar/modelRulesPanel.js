@@ -59,46 +59,6 @@ export function lineDiff(oldText, newText) {
   return out;
 }
 
-function diagramHtml(diagram) {
-  if (!diagram || !Array.isArray(diagram.nodes) || diagram.nodes.length === 0) {
-    return `<div class="mr-empty">${escapeHtml(t('modelRules.diagramEmpty'))}</div>`;
-  }
-  const positions = new Map();
-  const wrap = (value, width = 22) => {
-    const lines = [''];
-    let size = 0;
-    for (const char of String(value)) {
-      const weight = char.codePointAt(0) > 255 ? 2 : 1;
-      if (size + weight > width) { lines.push(''); size = 0; }
-      lines[lines.length - 1] += char;
-      size += weight;
-    }
-    return lines;
-  };
-  const textLines = diagram.nodes.map(node => [wrap(node.label), wrap(`${node.ruleId} · L${Number(node.srcLine) || 1}`)]);
-  const height = Math.max(50, ...textLines.map(([label, rule]) => 12 + (label.length + rule.length) * 16));
-  const step = height + 15;
-  const nodes = diagram.nodes.map((node, index) => {
-    const x = 42;
-    const y = 12 + index * step;
-    positions.set(node.id, { x, y });
-    const label = escapeHtml(String(node.label));
-    const rule = escapeHtml(String(node.ruleId));
-    const line = Number(node.srcLine) || 1;
-    const lines = textLines[index].flat().map((text, i) => `<text x="${x + 10}" y="${y + 18 + i * 16}">${escapeHtml(text)}</text>`).join('');
-    return `<g class="mr-svg-node${node.kind === 'freeze' ? ' mr-svg-freeze' : ''}" role="button" tabindex="0" data-node-id="${escapeHtml(String(node.id))}" data-rule-id="${rule}" data-src-line="${line}" aria-label="${rule}: ${label}, L${line}"><rect x="${x}" y="${y}" width="190" height="${height}" rx="10"/>${lines}</g>`;
-  }).join('');
-  const edges = (diagram.edges || []).map((edge, index) => {
-    const from = positions.get(edge.from);
-    const to = positions.get(edge.to);
-    if (!from || !to) return '';
-    const dash = edge.kind === 'overflow' ? ' stroke-dasharray="6 4"' : '';
-    const lane = 10 + (index % 5) * 5;
-    return `<path class="mr-svg-edge" d="M${from.x} ${from.y + height / 2} H${lane} V${to.y + height / 2} H${to.x}"${dash}/>`;
-  }).join('');
-  return `<div class="mr-diagram-scroll" tabindex="0"><svg class="mr-svg" viewBox="0 0 244 ${Math.max(90, diagram.nodes.length * step + 12)}" role="group">${edges}${nodes}</svg></div>`;
-}
-
 /**
  * 挂载「模型规则」节到宿主。返回卸载函数（重渲时先卸后挂，不叠监听）。
  * @param {HTMLElement|null} host

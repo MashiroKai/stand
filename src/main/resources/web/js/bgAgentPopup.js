@@ -1563,12 +1563,6 @@ function rebuildRows(entry, msgs, opts, { keepLive = false } = {}) {
   return els;
 }
 
-function pinToEnd(entry) {
-  const c = entry.container;
-  if (!c) return;
-  c.scrollTop = c.scrollHeight;
-}
-
 function requestOlderPage(entry) {
   const pag = entry.view.pagination;
   if (!pag || pag.loading || !pag.hasMore || !(pag.offset > 0)) return false;

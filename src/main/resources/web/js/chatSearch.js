@@ -3735,33 +3735,6 @@ function rowByLegacyAnchorFiltered(locator) {
 }
 
 /**
- * 旧兼容面：文本片段/时间戳扫描（`data-mid` 打标缺席的老行、会话窗 DOM、tool 卡）。
- * @param {any} res
- * @returns {HTMLElement|null}
- */
-function rowByLegacyAnchor(res) {
-  const chat = primaryChatEl();
-  if (!chat) return null;
-  const candidates = res.kind === 'tool' ? [res.content, res.summary, res.text] : [res.text];
-  const snippets = [];
-  for (const cand of candidates) {
-    const s = stripForMatch(cand).slice(0, 40);
-    if (s.length >= 4 && !snippets.includes(s)) snippets.push(s);
-  }
-  for (const snippet of snippets) {
-    for (const el of chat.querySelectorAll('.row, .tool-card')) {
-      if (stripForMatch(el.textContent).includes(snippet)) return /** @type {HTMLElement} */ (el);
-    }
-  }
-  if (res.ts) {
-    const badge = chat.querySelector(`[data-ts="${res.ts}"]`);
-    const row = badge?.closest('.row, .tool-card');
-    if (row) return /** @type {HTMLElement} */ (row);
-  }
-  return null;
-}
-
-/**
  * 发一次 `locateHistoryAnchor`（by `mid`，保留 `ts`/`role`/`textPrefix` 兼容字段）并等结果。
  * @returns {Promise<{found:boolean, applied:boolean, mid:string, error?:string}|null>} null = 超时/无应答
  */
