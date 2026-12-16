@@ -1049,4 +1049,99 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     body.guarantee(IO.delay(PathUtil.setDataRoot(prevDataRoot)))
   }
 
+  test(
+    "unreadable local panel config (bad JSON / validation failure) keeps previous entries and never tombstones them"
+  ) {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-unreadable-a-")
+    val sttFile = SttService.configPathFor(rootA)
+    val ttsFile = TtsService.configPathFor(rootA)
+    val cfgFile = PathUtil.configJsonWritePath(rootA)
+    os.write.over(
+      sttFile,
+      Json
+        .obj(
+          "endpoint" -> "https://stt.example.test/t".asJson,
+          "model" -> "m1".asJson,
+          "enabled" -> true.asJson
+        )
+        .noSpaces,
+      createFolders = true
+    )
+    os.write.over(
+      ttsFile,
+      Json.obj("endpoint" -> "https://tts.example.test/t".asJson, "model" -> "t1".asJson).noSpaces,
+      createFolders = true
+    )
+    os.write.over(
+      cfgFile,
+      Json
+        .obj(
+          "imagegen" -> Json.obj(
+            "enabled" -> true.asJson,
+            "defaultProvider" -> "zhipu".asJson,
+            "providers" -> Json.obj(
+              "zhipu" -> Json.obj("type" -> "cogview".asJson, "model" -> "cogview-3".asJson)
+            )
+          ),
+          "search" -> Json.obj(
+            "providers" -> Json.obj("zhipu" -> Json.obj("type" -> "zhipu".asJson))
+          )
+        )
+        .spaces2,
+      createFolders = true
+    )
+
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
+    val keys = List("speech.stt", "speech.tts", "imagegen", "websearch").map(AccountCloudSyncService.panelItemKey)
+    val body = for
+      r1 <- svcA.syncNow()
+      _ <- IO {
+        assert(r1.isRight, s"initial sync failed: $r1")
+        keys.foreach(k =>
+          assert(
+            cloud.currentBlobs.get(k).exists(b => !b.deleted && b.payload.isDefined),
+            s"missing initial blob $k: ${cloud.currentBlobs.keySet}"
+          )
+        )
+      }
+      before = keys.map(k => k -> cloud.currentBlobs(k)).toMap
+      pushesBefore = cloud.pushCount
+      // 本地配置变得不可读：STT 坏 JSON，TTS 根非对象，imagegen/search 校验不过（未知 provider 类型）。
+      _ <- IO.delay {
+        os.write.over(sttFile, "{not valid json")
+        os.write.over(ttsFile, "[1,2,3]")
+        os.write.over(
+          cfgFile,
+          Json
+            .obj(
+              "imagegen" -> Json.obj(
+                "enabled" -> true.asJson,
+                "providers" -> Json.obj(
+                  "p" -> Json.obj("type" -> "no-such-adapter".asJson, "model" -> "x".asJson)
+                )
+              ),
+              "search" -> Json.obj(
+                "providers" -> Json.obj("p" -> Json.obj("type" -> "no-such-search".asJson))
+              )
+            )
+            .spaces2
+        )
+      }
+      r2 <- svcA.syncNow()
+      _ <- IO {
+        assert(r2.isRight, s"second sync failed: $r2")
+        keys.foreach { k =>
+          val b = cloud.currentBlobs(k)
+          assert(!b.deleted, s"unreadable local config must not tombstone $k: $b")
+          assertEquals(b.payload, before(k).payload, s"payload changed for unreadable $k")
+          val entry = svcA.readState().entries.get(k)
+          assert(entry.exists(e => !e.deleted), s"local sync state entry $k must stay active: $entry")
+        }
+        assertEquals(cloud.pushCount, pushesBefore, "unreadable configs must not trigger any push")
+      }
+    yield ()
+    body
+  }
+
 end AccountCloudSyncSpec

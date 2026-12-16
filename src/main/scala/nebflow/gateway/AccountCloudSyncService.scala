@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, TimeUnit}
 
+import scala.util.control.NonFatal
+
 /**
  * 账号级 LLM 配置、密钥与文档收藏全自动静默云端同步引擎（免独立主密码，服务端托管加密）。
  *
@@ -711,49 +713,68 @@ final class AccountCloudSyncService(
     activeKeys: scala.collection.mutable.Set[String]
   ): Map[String, LocalSyncEntry] =
     var entries = entries0
-    def pushPanel(section: String, payload: Option[Json]): Unit =
-      payload.foreach { payloadJson =>
-        val itemKey = panelItemKey(section)
-        activeKeys += itemKey
-        val hash = sha256Hex(payloadJson.noSpaces)
-        val prev = entries.get(itemKey)
-        if prev.forall(e => e.deleted || e.contentHash != hash) then
-          val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
-          val idem = java.util.UUID.randomUUID().toString.take(12)
-          out += CloudSyncPushItem(FamilyPanel, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
-          entries = entries.updated(
-            itemKey,
-            LocalSyncEntry(
-              FamilyPanel,
+    def pushPanel(section: String, collected: LocalPanelState): Unit =
+      collected match
+        // 读取/解析/校验失败不是「本机删了它」：把 key 视为仍活跃并保持旧条目原样
+        // （不推、不改 contentHash）⇒ 后续墓碑检测不会命中它。
+        case LocalPanelState.Unreadable(reason) =>
+          activeKeys += panelItemKey(section)
+          logger.warnSync(s"[account-sync] local $section config unreadable — keeping previous sync entry: $reason")
+        case LocalPanelState.Absent => ()
+        case LocalPanelState.Valid(payloadJson) =>
+          val itemKey = panelItemKey(section)
+          activeKeys += itemKey
+          val hash = sha256Hex(payloadJson.noSpaces)
+          val prev = entries.get(itemKey)
+          if prev.forall(e => e.deleted || e.contentHash != hash) then
+            val ts = math.max(now, prev.map(_.updatedAt + 1L).getOrElse(now))
+            val idem = java.util.UUID.randomUUID().toString.take(12)
+            out += CloudSyncPushItem(FamilyPanel, itemKey, Some(payloadJson), deleted = false, ts, localDevId, idem)
+            entries = entries.updated(
               itemKey,
-              ts,
-              localDevId,
-              idem,
-              deleted = false,
-              hash,
-              prev.map(_.history).getOrElse(Vector.empty)
+              LocalSyncEntry(
+                FamilyPanel,
+                itemKey,
+                ts,
+                localDevId,
+                idem,
+                deleted = false,
+                hash,
+                prev.map(_.history).getOrElse(Vector.empty)
+              )
             )
-          )
-      }
-    pushPanel(PanelSectionSpeechStt, readLocalSttConfig().map(encodeSttPanelPayload))
-    pushPanel(PanelSectionSpeechTts, readLocalTtsConfig().map(encodeTtsPanelPayload))
+    pushPanel(PanelSectionSpeechStt, readLocalSttConfig())
+    pushPanel(PanelSectionSpeechTts, readLocalTtsConfig())
     pushPanel(PanelSectionImagegen, readLocalImagegenPayload())
-    pushPanel(PanelSectionWebsearch, readLocalWebsearchConfig().map(encodeWebsearchPanelPayload))
+    pushPanel(PanelSectionWebsearch, readLocalWebsearchConfig())
     entries
+
+  /** 读一个 JSON 对象文件；读取异常或解析失败/根非对象 ⇒ Left(原因)（三态收集共用）。 */
+  private def readJsonObject(f: os.Path): Either[String, Json] =
+    val raw =
+      try Right(os.read(f))
+      catch case NonFatal(e) => Left(s"read failed: ${e.getClass.getSimpleName}")
+    raw.flatMap { text =>
+      parser.parse(text) match
+        case Left(_) => Left(s"${f.last} is not valid JSON")
+        case Right(j) if !j.isObject => Left(s"${f.last} root is not an object")
+        case Right(j) => Right(j)
+    }
 
   /**
    * 本机 stt-config.json → 同步模型。存量明文 apiKey 在此**就地托管**：
    * `ConfigCredentialStore.persist` 铸成 `config-<uuid>` 并把本地文件的 apiKey
    * 改写成引用指针（值只进 secrets/ 隐藏文件，随后由 secrets 族上行走密文载荷）。
-   * 本地文件不存在/无任何字段 ⇒ None（交给墓碑检测）。
+   * 三态：文件不存在/无任何字段 ⇒ `Absent`（交给墓碑检测）；读取/解析失败 ⇒
+   * `Unreadable`（保持旧条目不动，禁发墓碑）。
    */
-  private def readLocalSttConfig(): Option[SttPanelConfig] =
+  private def readLocalSttConfig(): LocalPanelState =
     val f = SttService.configPathFor(dataRoot)
-    if !os.isFile(f) then None
+    if !os.isFile(f) then LocalPanelState.Absent
     else
-      parser.parse(os.read(f)).toOption.flatMap { j =>
-        if !j.isObject then None
-        else
+      readJsonObject(f) match
+        case Left(err) => LocalPanelState.Unreadable(err)
+        case Right(j) =>
           val hc = j.hcursor
           val endpoint = hc.downField("endpoint").as[String].toOption.map(_.trim).filter(_.nonEmpty)
           val model = hc.downField("model").as[String].toOption.map(_.trim).filter(_.nonEmpty)
@@ -761,7 +782,7 @@ final class AccountCloudSyncService(
           val apiKeyRaw = hc.downField("apiKey").as[String].toOption.map(_.trim).filter(_.nonEmpty)
           val present =
             endpoint.isDefined || model.isDefined || apiKeyRaw.isDefined || hc.downField("enabled").focus.isDefined
-          if !present then None
+          if !present then LocalPanelState.Absent
           else
             val apiKeyRef = apiKeyRaw.flatMap { raw =>
               if raw.startsWith("secret:") then
@@ -776,8 +797,7 @@ final class AccountCloudSyncService(
                 writeLocalSttConfig(SttPanelConfig(endpoint, model, enabled, Some(ref)))
                 Some(ref)
             }
-            Some(SttPanelConfig(endpoint, model, enabled, apiKeyRef))
-      }
+            LocalPanelState.Valid(encodeSttPanelPayload(SttPanelConfig(endpoint, model, enabled, apiKeyRef)))
 
   private def writeLocalSttConfig(cfg: SttPanelConfig): Unit =
     val fields = List(
@@ -791,14 +811,14 @@ final class AccountCloudSyncService(
       Json.fromJsonObject(JsonObject.fromIterable(fields)).noSpaces
     )
 
-  /** 本机 tts-config.json → 同步模型（存量明文 apiKey 同 STT 就地托管）。 */
-  private def readLocalTtsConfig(): Option[TtsPanelConfig] =
+  /** 本机 tts-config.json → 同步模型（存量明文 apiKey 同 STT 就地托管；三态同 STT）。 */
+  private def readLocalTtsConfig(): LocalPanelState =
     val f = TtsService.configPathFor(dataRoot)
-    if !os.isFile(f) then None
+    if !os.isFile(f) then LocalPanelState.Absent
     else
-      parser.parse(os.read(f)).toOption.flatMap { j =>
-        if !j.isObject then None
-        else
+      readJsonObject(f) match
+        case Left(err) => LocalPanelState.Unreadable(err)
+        case Right(j) =>
           val hc = j.hcursor
           val endpoint = hc.downField("endpoint").as[String].toOption.map(_.trim).filter(_.nonEmpty)
           val model = hc.downField("model").as[String].toOption.map(_.trim).filter(_.nonEmpty)
@@ -811,7 +831,7 @@ final class AccountCloudSyncService(
           val apiKeyRaw = hc.downField("apiKey").as[String].toOption.map(_.trim).filter(_.nonEmpty)
           val present =
             endpoint.isDefined || model.isDefined || apiKeyRaw.isDefined || hc.downField("voices").focus.isDefined
-          if !present then None
+          if !present then LocalPanelState.Absent
           else
             val apiKeyRef = apiKeyRaw.flatMap { raw =>
               if raw.startsWith("secret:") then
@@ -826,8 +846,7 @@ final class AccountCloudSyncService(
                 writeLocalTtsConfig(TtsPanelConfig(endpoint, model, voices, Some(ref)))
                 Some(ref)
             }
-            Some(TtsPanelConfig(endpoint, model, voices, apiKeyRef))
-      }
+            LocalPanelState.Valid(encodeTtsPanelPayload(TtsPanelConfig(endpoint, model, voices, apiKeyRef)))
 
   private def writeLocalTtsConfig(cfg: TtsPanelConfig): Unit =
     val voiceFields =
@@ -852,26 +871,31 @@ final class AccountCloudSyncService(
   /**
    * 本机 stand.json 顶层 `imagegen` 节 → 规范载荷（白名单字段重编码：provider 上
    * 任何额外字段/内联明文 key 都被剥离；keyRef 只是 secrets 目录里的密钥文件名）。
+   * 三态：文件/节不存在或显式空 ⇒ `Absent`；解析失败/解码失败/校验不过 ⇒ `Unreadable`。
    */
-  private def readLocalImagegenPayload(): Option[Json] =
+  private def readLocalImagegenPayload(): LocalPanelState =
     val cfgFile = PathUtil.configJsonReadPath(dataRoot)
-    if !os.isFile(cfgFile) then None
+    if !os.isFile(cfgFile) then LocalPanelState.Absent
     else
-      parser
-        .parse(os.read(cfgFile))
-        .toOption
-        .flatMap(_.hcursor.downField(PanelSectionImagegen).focus)
-        .filterNot(_.isNull)
-        .flatMap(decodeImagegenPanelPayload)
-        .map(encodeImagegenPanelPayload)
-        .filter(_.asObject.exists(_.nonEmpty))
-        .filter { payload =>
-          ConfigService.validateImagegenSection(payload) match
-            case Right(_) => true
-            case Left(err) =>
-              logger.warnSync(s"[account-sync] local imagegen section skipped: $err")
-              false
-        }
+      readJsonObject(cfgFile) match
+        case Left(err) => LocalPanelState.Unreadable(err)
+        case Right(root) =>
+          root.hcursor.downField(PanelSectionImagegen).focus match
+            case None => LocalPanelState.Absent
+            case Some(section) if section.isNull => LocalPanelState.Absent
+            case Some(section) if !section.isObject =>
+              LocalPanelState.Unreadable("imagegen section is not an object")
+            case Some(section) =>
+              decodeImagegenPanelPayload(section) match
+                case None => LocalPanelState.Unreadable("imagegen section failed to decode")
+                case Some(cfg) =>
+                  val canonical = encodeImagegenPanelPayload(cfg)
+                  if !canonical.asObject.exists(_.nonEmpty) then LocalPanelState.Absent
+                  else
+                    ConfigService.validateImagegenSection(canonical) match
+                      case Right(_) => LocalPanelState.Valid(canonical)
+                      case Left(err) =>
+                        LocalPanelState.Unreadable(s"imagegen section failed validation: $err")
 
   /**
    * 拉取侧物化：用**规范重编码**后的载荷覆盖本机配置并触发热更；返回该规范载荷
@@ -991,20 +1015,23 @@ final class AccountCloudSyncService(
    * 改写成引用指针（值只进 secrets/ 隐藏文件，随后由 secrets 族上行走密文载荷）。
    * 载荷只带 `apiKeyRef` / `fetchApiKeyRef` / `providers.<name>.apiKeyRef`；
    * `keyRef` / `fetchKeyRef` 本就是 secrets 名字指针，原样随载荷走。
-   * 节不存在/为空/校验不过 ⇒ None（交给墓碑检测）。
+   * 三态：文件/节不存在或显式空 ⇒ `Absent`；解析失败/校验不过/回写失败 ⇒ `Unreadable`。
    */
-  private def readLocalWebsearchConfig(): Option[WebsearchPanelConfig] =
+  private def readLocalWebsearchConfig(): LocalPanelState =
     val cfgFile = PathUtil.configJsonReadPath(dataRoot)
-    if !os.isFile(cfgFile) then None
+    if !os.isFile(cfgFile) then LocalPanelState.Absent
     else
-      parser.parse(os.read(cfgFile)).toOption.flatMap { root =>
-        root.hcursor.downField(WebsearchConfigSection).focus.filterNot(_.isNull).flatMap { section =>
-          if !section.isObject then None
-          else canonicalizeLocalWebsearch(section).map(_._1)
-        }
-      }
+      readJsonObject(cfgFile) match
+        case Left(err) => LocalPanelState.Unreadable(err)
+        case Right(root) =>
+          root.hcursor.downField(WebsearchConfigSection).focus match
+            case None => LocalPanelState.Absent
+            case Some(section) if section.isNull => LocalPanelState.Absent
+            case Some(section) if !section.isObject =>
+              LocalPanelState.Unreadable("search section is not an object")
+            case Some(section) => canonicalizeLocalWebsearch(section)
 
-  private def canonicalizeLocalWebsearch(section: Json): Option[(WebsearchPanelConfig, Boolean)] =
+  private def canonicalizeLocalWebsearch(section: Json): LocalPanelState =
     val hc = section.hcursor
 
     def localKeyRef(label: String, raw: Option[String]): (Option[String], Boolean) =
@@ -1069,17 +1096,18 @@ final class AccountCloudSyncService(
       plan = str("plan"),
       providers = providersMap
     )
-    if cfg.isEmpty then None
+    if cfg.isEmpty then LocalPanelState.Absent
     else
       validateWebsearchPanelConfig(cfg) match
         case Left(err) =>
-          logger.warnSync(s"[account-sync] local websearch section skipped: $err")
-          None
+          LocalPanelState.Unreadable(s"search section failed validation: $err")
         case Right(_) =>
           if mutated then
             // 本地节改写成托管引用指针（不回写会让下一轮再铸新 ref → 回声循环）。
-            if writeLocalWebsearchSection(websearchSectionJson(cfg)) then Some((cfg, true)) else None
-          else Some((cfg, false))
+            if writeLocalWebsearchSection(websearchSectionJson(cfg)) then
+              LocalPanelState.Valid(encodeWebsearchPanelPayload(cfg))
+            else LocalPanelState.Unreadable("search section rewrite failed")
+          else LocalPanelState.Valid(encodeWebsearchPanelPayload(cfg))
 
   /** 写 stand.json 顶层 `search` 节（串行锁 + 0600 限权）；返回是否落盘成功。 */
   private def writeLocalWebsearchSection(section: Json): Boolean =
@@ -1270,6 +1298,16 @@ object AccountCloudSyncService:
    * 密文、不解析载荷 ⇒ 设置节借 `panel` 族零服务端改动即可上线。
    */
   val FamilyPanel: String = "panel"
+
+  /**
+   * 面板配置收集的三态结果（#4979 审查 P1-1）：只有 `Absent` 参与墓碑检测；
+   * `Unreadable`（读取/解析/校验失败）视同仍活跃，保持旧条目原样（禁推墓碑）。
+   */
+  private[gateway] enum LocalPanelState:
+    case Absent
+    case Valid(payload: Json)
+    case Unreadable(reason: String)
+
   val PanelSectionSpeechStt: String = "speech.stt"
   val PanelSectionSpeechTts: String = "speech.tts"
   val PanelSectionImagegen: String = "imagegen"
