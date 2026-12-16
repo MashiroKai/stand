@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.neblink.core.DeviceIdentity
+import nebflow.net.{HttpFaces, HttpPolicy, HttpProxyFace}
 import nebflow.shared.{CrossDeviceCacheConfig, NebflowLogger}
 import org.http4s.circe.*
 import org.http4s.dsl.io.*
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+import scala.concurrent.duration.*
 import scala.util.Try
 
 /**
@@ -55,11 +57,12 @@ final class LocalPrivateCacheRoutes(
   /** B 端本地防重放记账：已核销过的 capability 在有效期内绝不二次接受。 */
   private val consumedCapabilities = new ConcurrentHashMap[String, java.lang.Long]()
 
+  /** 出站闸（统一网络层）：原 `HttpClient.newBuilder().connectTimeout(1500ms).build()`
+    * 逐字承接——JDK 缺省代理/版本（version=None 保留 HTTP/2 偏好）、直连超时 1.5s、无重定向覆盖。 */
   private lazy val httpClient: java.net.http.HttpClient =
-    java.net.http.HttpClient
-      .newBuilder()
-      .connectTimeout(java.time.Duration.ofMillis(1500))
-      .build()
+    HttpFaces.httpClient(
+      HttpPolicy("local-private-cache", 1500.millis, HttpProxyFace.JdkDefault, version = None)
+    )
 
   private def currentEpoch(accountSub: String): Long =
     accountEpochs.computeIfAbsent(accountSub, _ => new AtomicLong(1L)).get()

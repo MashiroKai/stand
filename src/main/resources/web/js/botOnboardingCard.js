@@ -177,7 +177,7 @@ function renderProfileCard(container, payload) {
   const userNameInput = document.createElement('input');
   userNameInput.type = 'text';
   userNameInput.className = 'nf-bot-ob-input';
-  userNameInput.placeholder = '例如：Kai、老板、你的昵称';
+  userNameInput.placeholder = '例如：小明、老板、你的昵称';
   userNameInput.maxLength = 40;
   userNameWrap.append(userNameLbl, userNameInput);
 

@@ -18,7 +18,7 @@ object AudioTranscode:
 
   private val logger = NebflowLogger.forName("nebflow.recording")
 
-  /** OpenAI 兼容（含 Kai 实测）可直接收的格式。 */
+  /** OpenAI 兼容（含 自托管引擎 实测）可直接收的格式。 */
   val PassthroughExts: Set[String] = Set("wav", "flac", "ogg", "mp3")
 
   /** 引擎不收、必须先转码的格式（webm 来自浏览器直录降级路径）。 */

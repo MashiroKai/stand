@@ -73,7 +73,7 @@ object ImageGenTypes:
     model: String,
     token: String,
     timeoutMs: Long,
-    /** images 协议 response_format 声明值；缺省 "url"（USTC 生图批 2026-12-14）。 */
+    /** images 协议 response_format 声明值；缺省 "url"（Gateway 生图批 2026-12-14）。 */
     responseFormat: String = "url"
   )
 

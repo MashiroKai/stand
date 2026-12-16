@@ -124,7 +124,7 @@ object VolcanoRecordingTranscriber:
         val result = c.downField("result")
         val text = result.downField("text").as[String].toOption.getOrElse("")
         val utterances = result.downField("utterances").as[List[Json]].toOption.getOrElse(Nil)
-        // 说话人编号按首次出现顺序归一为 S01、S02…（Kai/OpenAI 腿同形状）。
+        // 说话人编号按首次出现顺序归一为 S01、S02…（自托管引擎/OpenAI 腿同形状）。
         var order: List[String] = Nil
         val segments = utterances.flatMap { u =>
           val uc = u.hcursor

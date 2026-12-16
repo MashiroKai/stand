@@ -14,13 +14,13 @@ import java.util.UUID
 import scala.concurrent.duration.*
 
 /**
- * OpenAI 兼容转写适配器（Kai 自托管走这一条，设计稿 §5「引擎」）：
+ * OpenAI 兼容转写适配器（自托管引擎 自托管走这一条，设计稿 §5「引擎」）：
  * `POST <endpoint>`，multipart `file` + `model?` + `response_format=verbose_json`
  * + `hotwords?`（逗号分隔术语表）+ `language?`。返回体解析出 `text` / `duration` /
  * `segments[{start,end,text,speaker}]` / 可选 `truncated` / 可选
  * `speaker_profiles[{speaker,speech_s,embedding,embedding_model}]`。
  *
- * 协议约定（Kai 服务）：超时长上限返回 413 ⇒ `AUDIO_TOO_LONG`（不自动重试换引擎，
+ * 协议约定（自托管引擎 服务）：超时长上限返回 413 ⇒ `AUDIO_TOO_LONG`（不自动重试换引擎，
  * 设计稿 §6）；`truncated=true` ⇒ `TRUNCATED` 按失败处理。
  */
 object OpenAiRecordingTranscriber:
@@ -131,7 +131,7 @@ object OpenAiRecordingTranscriber:
    * 端点 ⇒ 站点根（scheme://host:port）：健康检查的第二落点。
    *
    *  自建 OpenAI 兼容服务常把 `/health` 开在站点根、把转写开在 `/v1` 下
-   *  （Kai 的 MOSS 服务即如此：`/health` 200、`/v1/health` 404）。只试
+   *  （自托管引擎 的 MOSS 服务即如此：`/health` 200、`/v1/health` 404）。只试
    *  `<base>/health` 会让这类引擎退化到短音频实测，能力读数因此失真。
    */
   def originOf(endpoint: String): Option[String] =
@@ -154,7 +154,7 @@ object OpenAiRecordingTranscriber:
         val origin = originOf(endpoint).map(o => s"$o/health").filter(_ != primary)
         primary :: origin.toList
 
-  /** Kai 服务 /health 读数里与能力判定相关的字段。 */
+  /** 自托管引擎 服务 /health 读数里与能力判定相关的字段。 */
   final case class HealthReadout(
     ok: Boolean,
     voiceprintModel: Option[String],

@@ -21,7 +21,7 @@ import scala.util.control.NoStackTrace
  *    —— 413 超时长上限与格式错误不自动换引擎：换引擎救不了要用户动作的问题）；
  *  - 取消：协作式——任务在各阶段检查取消旗标；轮询循环在间隔点退出；
  *    长 HTTP 调用结束后裁决（fiber interrupt 兜底）；
- *  - 进度：引擎不给进度 ⇒ 按引擎实测速度估算（Kai ≈ 8× 实时）+ 周期广播
+ *  - 进度：引擎不给进度 ⇒ 按引擎实测速度估算（自托管引擎 ≈ 8× 实时）+ 周期广播
  *    （示意 v2「进行中显示细进度条与剩余时间」）；
  *  - 进程重启恢复：火山任务凭远端任务号（request id）续轮（设计稿「引擎重启后
  *    凭远端任务号继续轮询」）；OpenAI 兼容腿的运行中任务标记 `INTERRUPTED`
@@ -38,7 +38,7 @@ class RecordingTasks(
   /** 任务临时件（转码 WAV）登记——失败/取消/完成路径统一清理。 */
   private val tmpFiles: Ref[IO, Map[String, Path]] = Ref.unsafe(Map.empty)
 
-  /** Kai 自托管实测速度（倍实时）；进度估算用，非引擎硬编码依赖。 */
+  /** 自托管引擎 自托管实测速度（倍实时）；进度估算用，非引擎硬编码依赖。 */
   val EstimatedSpeedFactor: Double = 8.0d
 
   /** 火山轮询节奏：2s 起 ×1.5 封顶 15s；总 deadline 30 分钟（实测 20 分钟音频 220s 出结果）。 */
@@ -366,7 +366,7 @@ class RecordingTasks(
         }
 
   /**
-   * WAV 头可解析时做时长预检（引擎上限缺省 14400s=4h，Kai /health 同值）；解析不出 ⇒ 放行给引擎 413 裁决。
+   * WAV 头可解析时做时长预检（引擎上限缺省 14400s=4h，自托管引擎 /health 同值）；解析不出 ⇒ 放行给引擎 413 裁决。
    *  只流式读头部（[[AudioTranscode.wavDurationOfFile]]）——不把整段音频读进内存。
    */
   private def durationPrecheck(p: Path, engine: RecordingEngine): IO[Either[TranscribeError, Path]] =

@@ -108,8 +108,8 @@ object SecretKeys:
    * 词首边界，否则任何以 `sk` 结尾的普通词接 `-` 与 ≥12 字符都会被误当密钥——
    * `task-journal-guard` / `disk-usage-report-20261215.txt` / `bug/eventtask-…`
    * 会从 `sk-` 起被替换成 `sk-<redacted>`（即 `task-<redacted>`）。
-   * `-` / `.` 同样计入左边界：连字符分段名 `bash-tail-truncation-and-sk-redaction-20261215`
-   * 里的 `sk-redaction-…` 曾被掩码，导致含该路径的 `pwd` 读数与期望不符（#4936）。
+   * `-` / `.` 同样计入左边界：连字符分段名 `bash-tail-truncation-and-key-redaction-20261215`
+   * 里的 `key-redaction-…` 曾被掩码，导致含该路径的 `pwd` 读数与期望不符（#4936）。
    */
   private val SkPattern = Pattern.compile("(?<![A-Za-z0-9_.\\-])sk-[A-Za-z0-9_\\-]{12,}")
 

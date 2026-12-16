@@ -5,7 +5,7 @@ import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Ref}
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.net.{HttpFaces, HttpProxyFace}
+import nebflow.net.{HttpFaces, HttpProxyFace, SocketFaces}
 import nebflow.shared.NebflowLogger
 
 import java.util.UUID
@@ -342,12 +342,12 @@ object WeixinIlinkScanBind:
     finally if process.isAlive then process.destroyForcibly()
 
   private def sidecarPortListening(port: Int): Boolean =
-    val socket = new java.net.Socket()
     try
-      socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500)
-      true
+      val socket =
+        SocketFaces.connectedSocket(new java.net.InetSocketAddress("127.0.0.1", port), 500)
+      try true
+      finally socket.close()
     catch case _: java.io.IOException => false
-    finally socket.close()
 
   /** The side-car poll cadence and the overall login budget. */
   val PollIntervalMs = 2000L

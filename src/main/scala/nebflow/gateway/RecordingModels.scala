@@ -9,7 +9,7 @@ import scala.util.control.NonFatal
  * 录音面板批 1（2026-12-14）的领域模型：引擎配置、录音/转写任务记录、统一转写
  * 结果与错误码。权威输入 = 设计稿 §5「界面与功能设计 / 引擎 / 热词 / 后台任务 /
  * 交给智能体」与 §6「失败情况」、示意 v2 七画面、作者五项裁定（2026-12-14
- * 12:31）、Kai 引擎 speaker_profiles 补充事实（同日）。契约文档 =
+ * 12:31）、自托管引擎 引擎 speaker_profiles 补充事实（同日）。契约文档 =
  * `.stand/tmp/task-recording-p1/api-contract.md`（不进 git）。
  *
  * 凭据铁律：引擎的 apiKey / accessToken 在配置文件与一切响应体里只能是
@@ -92,7 +92,7 @@ object RecordingCapabilities:
   /**
    * 统一转写结果 ⇒ 能力判定（契约 §3 实测口径）：`segments[].speaker` 非空 ⇒
    * 支持分说话人；`start`/`end` 为数字 ⇒ 支持时间戳；返回带非空
-   * `speaker_profiles` ⇒ 支持声纹（**空数组一律判 false 降级**——Kai 补充事实
+   * `speaker_profiles` ⇒ 支持声纹（**空数组一律判 false 降级**——自托管引擎 补充事实
    * 第 4 条：`voiceprint_model=null` 时返回里就是空数组）。
    */
   def detect(segments: List[TranscriptSegment], profiles: List[SpeakerProfileData]): RecordingCapabilities =
@@ -130,7 +130,7 @@ object TranscriptSegment:
 
 /**
  * 引擎返回的声纹向量（OpenAI 兼容可选扩展 `speaker_profiles[]`，契约 §7）。
- * `embedding` 是原始向量（Kai 实测为单位向量，点积即余弦；实现仍写通用余弦，
+ * `embedding` 是原始向量（自托管引擎 实测为单位向量，点积即余弦；实现仍写通用余弦，
  * 不假设归一化——「有则用、无则降级」）。`embeddingModel` 不同就不参与比对。
  */
 final case class SpeakerProfileData(
@@ -211,7 +211,7 @@ final case class RecordingEngine(
   /** 协议默认能力表（示意 v2「每种带一份默认能力表」，测试连通可用实测覆盖）。 */
   def defaultCapabilities: RecordingCapabilities = protocol match
     case RecordingEngineProtocol.OpenAICompat =>
-      // OpenAI 兼容（含 Kai）：verbose_json 通常带说话人分段与时间戳；声纹只有
+      // OpenAI 兼容（含 自托管引擎）：verbose_json 通常带说话人分段与时间戳；声纹只有
       // 服务端实现了 speaker_profiles 才有——默认保守 false，实测/转写时覆盖。
       RecordingCapabilities(diarization = true, timestamps = true, terms = true, voiceprint = false)
     case RecordingEngineProtocol.Volcano =>
