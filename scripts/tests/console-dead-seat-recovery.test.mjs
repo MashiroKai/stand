@@ -66,7 +66,7 @@ test("server side: GatePassTypes includes consoleRecovery; recovery frame shape 
   // 被顶出/不可证的连接也必须能收到它，否则「撤卡」在半开连接上会被内容闸吞掉。
   assert.match(
     takeoverScala,
-    /Set\("takeover", "takeoverResult", "consoleRecovery", RecoveryClearFrameType\)/,
+    /Set\("takeover", "takeoverResult", "consoleRecovery", RecoveryClearFrameType, TakeoverClearFrameType\)/,
     "内容闸放行 consoleRecovery + consoleRecoveryClear（协议族）"
   );
   assert.match(takeoverScala, /def isRecoveryAckFrame/, "回执帧判别存在");

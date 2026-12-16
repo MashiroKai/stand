@@ -1742,7 +1742,7 @@
   font-size: 10px;
   font-weight: 600;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
   background: rgba(217, 119, 6, 0.15);
   color: #d97706;
   white-space: nowrap;
@@ -7521,7 +7521,7 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
 .nf-finish-card__pill {
   flex: none;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   font-size: 11px;
   line-height: 18px;
   font-weight: 600;

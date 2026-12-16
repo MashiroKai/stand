@@ -7,7 +7,7 @@
   gap: 2px;
   margin-left: 8px;
   padding: 2px 4px 2px 10px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface);
   color: var(--ds-text, inherit);
@@ -49,7 +49,7 @@
   cursor: pointer;
   font: inherit;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
 }
 .bound-doc-chip-more:hover { background: var(--ds-control-bg-hover); }
 .bound-doc-history {
@@ -78,7 +78,7 @@
   gap: 2px;
   padding: 7px 9px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -123,7 +123,7 @@
   height: 100%;
   max-height: none;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   background: var(--nf-dv-bg);
 }
 .nf-de-review .nf-dv-editor { flex: 1 1 auto; min-height: 0; }
@@ -171,7 +171,7 @@ body.mobile-layer .bound-doc-history { max-width: calc(100vw - 32px); }
   gap: 2px;
   padding: 7px 9px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   background: transparent;
   color: inherit;
   cursor: pointer;

@@ -730,7 +730,7 @@ function handleInboundFrame(e) {
     // 白名单 = 接管协议帧（takeover 重弹 / takeoverResult 裁决 / consoleRecovery 自愈
     // 提示 / consoleRecoveryClear 撤自愈卡 / takeoverClear 撤接管卡）。放在 pong 之后：
     // 通道活性水位（lastWsInboundAt）已推进，心跳面不受影响。
-    if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'takeoverClear') {
+    if (state.consoleSuperseded && msg.type !== 'takeover' && msg.type !== 'takeoverResult' && msg.type !== 'consoleRecovery' && msg.type !== 'consoleRecoveryClear' && msg.type !== 'takeoverClear') {
       return;
     }
 

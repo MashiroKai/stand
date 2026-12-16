@@ -33,6 +33,10 @@ function harness(wrap = 'nowrap') {
       },
       get lastElementChild() { return this.children.at(-1); },
       querySelectorAll() { return this.children.filter(c => c.classList.contains('mh-att-collapsed')); },
+      querySelector(sel) {
+        if (sel === ':scope > .att-strip-atts') return this.children.find(c => c.classList.contains('att-strip-atts')) || null;
+        return null;
+      },
     };
   }
   const row = element();

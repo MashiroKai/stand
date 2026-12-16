@@ -47,12 +47,13 @@ const audit = (entries) => auditMessageItemCss(entries
 const hasErr = (errs, needle) => errs.some((e) => e.includes(needle));
 
 test('R1 同一声明写两遍（真实单定义块 + 第二份）必须红', () => {
-  const real = extractRealRule('chat.css', '.pop-group,\n.fm-att-list');
+  // 词表收敛批（2026-12-14）：`.fm-att-list` 别名已退役，四窗单一容器名 `.pop-group`。
+  const real = extractRealRule('chat.css', '.pop-group');
   const errs = audit([
     ['chat.css', real],
-    ['friends.css', '.fm-att-list {\n  display: flex;\n}\n'],
+    ['friends.css', '.pop-group {\n  display: flex;\n}\n'],
   ]);
-  assert.ok(hasErr(errs, '基座第二份') && hasErr(errs, '.fm-att-list 的 display'), errs.join('\n'));
+  assert.ok(hasErr(errs, '基座第二份') && hasErr(errs, '.pop-group 的 display'), errs.join('\n'));
 });
 
 test('R2 第二基座块不写「枚举属性」也必须红（旧判据的 B1）', () => {

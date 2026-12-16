@@ -44,8 +44,8 @@ body.mobile-layer .fm-conv-row.conv-swipe-item > .conv-swipe-content {
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-swiping .conv-swipe-content,
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-open .conv-swipe-content {
   background: var(--color-bg);
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+  border-top-right-radius: var(--ds-radius-none);
+  border-bottom-right-radius: var(--ds-radius-none);
 }
 
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-animating .conv-swipe-content {

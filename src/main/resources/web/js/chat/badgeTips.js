@@ -6,7 +6,7 @@
 // 关键实现位置（Scala 侧工具源码，类名即检索锚点；local-coupling 闸要求 ship js
 // 注释不携带仓库路径/行号，故此处只记类名——合并批 II 闸适应，语义未动）：
 //   - 「给好友也能直接发文件」「文件也能发到自己另一台机器」→ FriendMessageTool
-//   - 「问答窗可以把任务转给主会话」→ AskTools
+//   - 「问答窗可以把任务转给默认 Bot」→ AskTools
 //   - 「密钥不用贴聊天，弹框直接存」→ AskUserQuestionTool（secret 题，只回指针）
 //
 // 混入规则（createBadgeTipMixer）：徽章每出现一次计数一次；每 TIP_EVERY 次出现中

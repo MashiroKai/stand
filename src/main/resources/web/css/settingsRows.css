@@ -530,7 +530,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   width: 20px;
   height: 20px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--border);
   background: var(--bg-tertiary, var(--bg-secondary));
   color: var(--text-secondary);
@@ -691,7 +691,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   border: 1px solid var(--ds-border-hairline);
   background: var(--ds-surface, var(--color-frame-bg));
   color: var(--ds-text);
@@ -1082,7 +1082,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 }
 .profile-set-card > .set-nav {
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
 }
 .profile-set-card > .set-nav:hover {
   background: color-mix(in srgb, var(--ds-text) 4%, transparent);

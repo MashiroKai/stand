@@ -26,7 +26,8 @@ function fixture() {
 }
 
 function run(dir, script) {
-  const result = spawnSync(process.execPath, [join(dir, 'scripts', script)], { encoding: 'utf8', timeout: 10000 });
+  // Windows 并发跑 script-tests 时磁盘争用会把全树扫描拖过 10s（单跑 ~1.5s）⇒ 30s 上限。
+  const result = spawnSync(process.execPath, [join(dir, 'scripts', script)], { encoding: 'utf8', timeout: 30000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   return { status: result.status, output: result.stdout + result.stderr };

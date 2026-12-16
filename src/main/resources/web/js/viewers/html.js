@@ -239,7 +239,7 @@ const selectionBridgeScript = `<script>
     if(document.getElementById('nf-cn-style')) return;
     var st=document.createElement('style'); st.id='nf-cn-style';
     st.textContent=
-      'mark.nf-cn-hl{color:inherit;border-radius:4px;padding:1px 2px;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:box-shadow .18s ease;}'+
+      'mark.nf-cn-hl{color:inherit;border-radius:var(--ds-radius-badge);padding:1px 2px;cursor:pointer;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:box-shadow .18s ease;}'+
       'mark.nf-cn-hl[data-cn-color="yellow"]{background:rgba(250,204,21,.34);border-bottom:1.5px solid rgba(234,179,8,.72);}'+
       'mark.nf-cn-hl[data-cn-color="green"]{background:rgba(52,211,153,.28);border-bottom:1.5px solid rgba(16,185,129,.68);}'+
       'mark.nf-cn-hl[data-cn-color="blue"]{background:rgba(56,189,248,.28);border-bottom:1.5px solid rgba(14,165,233,.68);}'+

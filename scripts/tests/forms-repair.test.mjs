@@ -72,10 +72,8 @@ test('FRM-SCN-007 active count excludes retained history and structural parent',
 // Playwright consumer specs (tests/forms-ui-consumers.spec.mjs) and the Scala specs named in the OpenSpec trace.
 test('forms structure pins: the edited lines are still in place', () => {
   assert.match(read('src/main/resources/web/js/sidebar/providersUi.js'), /if \(saved === true\) close\(\)/);
-  assert.match(read('src/main/resources/web/js/mobile/todoAppleFace.js'), /\n {4}patch\.tagId = draft\.tagId;/);
-  const face = read('src/main/resources/web/js/todoFace.js');
-  assert.match(face, /const createRow =/);
-  assert.match(face, /\.tfl-row\.tfl-row-editing\[data-id=/);
+  // 旧调度器/待办面整批退役（2026-12-11，c21ec9316）：todoAppleFace.js / todoFace.js 已删除，
+  // 对应两条结构钉随之退役；其余结构钉不动。
   assert.match(read('src/main/resources/web/js/sidebar/providerPanel.js'), /getType: \(\) => fieldValue\(overlay, 'type'\)/);
   // 重锚（2026-11-19 普查收编批）：imagegenFormReader 的取字段访问器形态已改为
   // `getType: () => fieldValue(overlay, 'type')`（providerPanel.js:610，provider-add-tabs 批起的

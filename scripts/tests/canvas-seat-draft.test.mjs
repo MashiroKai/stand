@@ -36,7 +36,7 @@ function sliceBetween(src, a, b) {
   return src.slice(i, j);
 }
 
-const DRAFT_CONST_BLOCK = sliceBetween(SRC, 'const LS_DRAFT_PREFIX = key(', '/** 列出本机全部页签草稿槽键');
+const DRAFT_CONST_BLOCK = sliceBetween(SRC, 'const LS_DRAFT_PREFIX = key(', '/** 列出本机本设备全部页签草稿槽键');
 
 const FN_SRC = [
   // 数据保护门（2026-11-21）的正文上限常量与脏判定：collectSeatDraftBuffers 依赖它。
@@ -60,7 +60,7 @@ const FN_SRC = [
  * session = 本页签的 sessionStorage（Map，刷新保留 = 同一个 Map 再建宿主）；
  * instanceId = 本次加载的 canvasTabInstanceId（刷新会换，session 不换）。
  */
-function makePage({ storage = new Map(), session = new Map(), instanceId = 'inst-1', tabs = [], dirty = {}, clock = { t: 1000 }, quota = false } = {}) {
+function makePage({ storage = new Map(), session = new Map(), instanceId = 'inst-1', tabs = [], dirty = {}, clock = { t: 1000 }, quota = false, deviceScopeId = 'dev-a' } = {}) {
   let fetchCalls = 0;
   const localStorage = {
     get length() { return storage.size; },
@@ -92,6 +92,10 @@ function makePage({ storage = new Map(), session = new Map(), instanceId = 'inst
     localStorage,
     sessionStorage,
     key: (k) => k,
+    // 设备作用域批（2026-12-03）：槽前缀经 deviceKey 派生；桩回退到裸键（槽形仍 `prefix:tabId`），
+    // getDeviceScopeId 决定旧单槽清除腿是否生效（设备范围未知时保守不动旧键）。
+    deviceKey: (k) => k,
+    getDeviceScopeId: () => deviceScopeId,
     fetch: () => { fetchCalls += 1; throw new Error('草稿路径不得发网络请求'); },
     Date: { now: () => clock.t },
     JSON, console,
@@ -296,26 +300,37 @@ test('配额满的写入路径：writeSeatDraftSlot 失败后淘汰他页（源�
 
 // ── 路径④：旧单槽迁移 ──
 
-test('迁移：本页签无自有槽时，旧单槽收编进自己的槽并删旧键（at 保留）', () => {
+test('迁移：旧单槽无设备归属 ⇒ 设备范围已知时直接安全清除（不盲目迁入当前设备）', () => {
+  // 多设备串台修复批（2026-12-03）：旧单槽没有设备归属，迁进当前设备会把别的机器的草稿
+  // 带过来 ⇒ 设备范围已知时只删旧键、不迁入。
   const legacy = JSON.stringify({ v: 2, at: 777, tabs: [tab('old')], activeTabId: 'old' });
   const storage = new Map([['canvas_seat_draft', legacy]]);
   const p = makePage({ storage, instanceId: 'FIRST', tabs: [tab('old')] });
   p.api.migrateLegacySeatDraft();
   assert.equal(storage.has('canvas_seat_draft'), false, '旧单槽键被删除');
-  assert.equal(storage.get(slotOf('FIRST')), legacy, '正文原样收进本页签槽');
-  assert.equal(p.api.readSeatDraft().at, 777);
+  assert.equal(storage.has(slotOf('FIRST')), false, '旧单槽不得迁入当前设备的页签槽');
+  assert.equal(p.api.readSeatDraft(), null);
 });
 
-test('迁移：本页签已有自有槽时，旧单槽原样保留（留给下一个没有槽的页签）', () => {
+test('迁移：本页签已有自有槽时，旧单槽仍被清除、自有槽原样保留', () => {
   const legacy = JSON.stringify({ v: 2, at: 1, tabs: [tab('old')] });
-  const storage = new Map([['canvas_seat_draft', legacy], [slotOf('X'), JSON.stringify({ v: 2, at: 2, tabs: [tab('x')] })]]);
+  const own = JSON.stringify({ v: 2, at: 2, tabs: [tab('x')] });
+  const storage = new Map([['canvas_seat_draft', legacy], [slotOf('X'), own]]);
   const p = makePage({ storage, instanceId: 'X', tabs: [tab('x')] });
   p.api.migrateLegacySeatDraft();
-  assert.equal(storage.get('canvas_seat_draft'), legacy, '旧单槽不被吞');
-  assert.equal(JSON.parse(storage.get(slotOf('X'))).tabs[0].id, 'x', '自有槽不被覆盖');
+  assert.equal(storage.has('canvas_seat_draft'), false, '旧单槽键被清除');
+  assert.equal(storage.get(slotOf('X')), own, '自有槽不被覆盖');
 });
 
-test('迁移：旧单槽不可读（坏 JSON / 旧版本）⇒ 安全丢弃并删旧键', () => {
+test('迁移：设备范围未知时保守不动旧键（防串台）', () => {
+  const legacy = JSON.stringify({ v: 2, at: 3, tabs: [tab('keep')] });
+  const storage = new Map([['canvas_seat_draft', legacy]]);
+  const p = makePage({ storage, instanceId: 'Q', tabs: [tab('keep')], deviceScopeId: '' });
+  p.api.migrateLegacySeatDraft();
+  assert.equal(storage.get('canvas_seat_draft'), legacy, '范围未知 ⇒ 旧键保留');
+});
+
+test('迁移：旧单槽坏体 / 旧版本同样只清除不迁入', () => {
   const broken = makePage({ storage: new Map([['canvas_seat_draft', '{nope']]), instanceId: 'B1' });
   broken.api.migrateLegacySeatDraft();
   assert.equal(broken.storage.has('canvas_seat_draft'), false);
@@ -330,14 +345,6 @@ test('迁移：没有旧单槽时是空操作', () => {
   const p = makePage({ instanceId: 'NONE' });
   assert.doesNotThrow(() => p.api.migrateLegacySeatDraft());
   assert.equal(p.storage.size, 0);
-});
-
-test('迁移：写不进（配额满）时旧键保留，不丢草稿', () => {
-  const legacy = JSON.stringify({ v: 2, at: 3, tabs: [tab('keep')] });
-  const storage = new Map([['canvas_seat_draft', legacy]]);
-  const p = makePage({ storage, instanceId: 'Q', tabs: [tab('keep')], quota: true });
-  p.api.migrateLegacySeatDraft();
-  assert.equal(storage.get('canvas_seat_draft'), legacy, '写不进就保留旧键，下次再迁');
 });
 
 // ── 数据保护门（2026-11-21）的四个要求面（键已切到本页签槽）──
