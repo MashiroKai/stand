@@ -2583,6 +2583,7 @@ export default {
   // forward-generalize 批 1：多消息载荷 / 模式切换位（合并转发 = 批 2 落地）
   'forwardPicker.modeEach': '逐条',
   'forwardPicker.modeMerge': '合并',
+  'forwardPicker.modeLabel': '转发方式',
   'forwardPicker.multiCount': '转发 {n} 条消息',
   'forwardPicker.sentSuccessMulti': '已转发 {n} 条消息给 {name}',
   'forwardPicker.errorEmptyPayload': '没有可转发的消息',

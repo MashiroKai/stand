@@ -43,6 +43,8 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 | T3 | `.flow-agent-name` | 后台智能体 / Flow 弹窗头身份行 | `--ds-fs-body` | `--ds-fw-title` | `--ds-lh-title` |
 | T4 | `.executor-card-name` | 执行器卡名行（后台智能体面板） | `--ds-fs-body` | `--ds-fw-title` | — |
 | T5 | `.pf-hero-name` | 好友 / 群信息面板主体名 | `--ds-fs-title` | `--ds-fw-title` | — |
+| T6 | `.nf-fwd-header-title` | 转发选择弹窗标题条（桌面层；手机层用共享标题胶囊 `.mobile-panel-capsule`） | `--ds-panel-title-fs` | `--ds-panel-title-fw` | `--ds-panel-title-lh` |
+| T7 | `.nf-fwd-confirm-title` | 转发确认卡标题（发送给） | `--ds-panel-title-fs` | `--ds-panel-title-fw` | `--ds-panel-title-lh` |
 
 登记行的语义：① 该选择器在 CSS 里必须存在（陈旧登记 = 红）；② 表内三令牌列（非 —）
 的声明必须出现在命中规则里，且值**逐字等于令牌**（`var(--ds-panel-title-fs)` 形态；
@@ -156,7 +158,7 @@ CI + 单闸 `make panel-unify`）。**改判据改本文，改豁免也改本文
 | 搜索面板 | `js/chatSearch.js` | 页壳返回（收编页） | `search-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏；搜索面归后续节点，本批不动） |
 | 设置面板（设置模态） | `index.html` 壳 + `js/sidebar.js`（关闭接线） | 页壳返回（收编页） | `settings-modal-close` | css-hide | 手机层：页壳返回 ✓ / Esc ✓（X 由 2026-10-30 批隐藏） |
 | 消息多选动作条（共享骨架 · 两窗同一实现） | `js/messageSelect.js` | 无（**态**而非浮层：动作条嵌在窗内/输入条上方） | 无 X | record | 出口 = 「退出」键（`nf-select-exit`）✓ / Esc 由宿主 `escClose` 承接 ✓ / 转发完成自动退出 ✓ / 关窗随宿主收口 ✓；零遮罩、零浮层 ⇒ 无重复出口。旧 D7「转发窗」（`js/messages.js` 的 `fm-fwd-modal`）已随本批退役（裁定 3），本行为其继任登记 |
-| 转发目标选择器（C-2） | `js/forwardPicker.js` | 无（独立全屏/居中 modal，使用顶栏「取消」键） | 无 X（顶栏 `nf-fwd-header-cancel` + 确认卡 `nf-fwd-btn-cancel`） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：全屏无返回键，顶栏取消键 ✓ / Esc ✓（一面一出口，无重复 X） |
+| 转发目标选择器（C-2） | `js/forwardPicker.js` | mobileSheetBack（手机层共享返回钮，挂 `nf-forward-cancel`；确认卡开着先关确认卡） | 无 X（手机层无实底顶栏；桌面层顶栏 `nf-fwd-header-cancel` + 确认卡 `nf-fwd-btn-cancel`） | record | 桌面层：取消键 ✓ / 点遮罩外 ✓ / Esc ✓；手机层：共享返回键 ✓ / Esc ✓ / 右滑返回 ✓（返回栈 `sheet:nf-forward-picker-overlay`，确认卡打开先关确认卡）；一面一出口，无重复 X |
 | 邮件编辑面板（感知草稿 · 画布页签 pane） | `js/perception.js`（`openMailEditor` 画布 pane） | 无（页签切换） | 页签 ×（canvas 页签条） | record | 页签 × 关页签即出口；面内「放弃」是**放弃草稿**（服务端业务动作，不动页签），非第二关闭键；面的动作钮走视角悬浮按钮胶囊（§3.2），胶囊内无 X |
 
 ## 8. 例外清单（豁免必须有理由；陈旧例外 = 红）
