@@ -74,7 +74,7 @@ export function runSegmentedSwitchBarAudit(root = DEFAULT_ROOT) {
   const retiredCssRules = [
     ['src/main/resources/web/css/botMode.css', [/^\.spm-tabs\s*\{/m, /^\.spm-tab\s*\{/m, /^\.bot-create-avatar-tabs\s*\{/m, /^\.bot-create-avatar-tab\s*\{/m]],
     ['src/main/resources/web/css/usage.css', [/^\.ud-sranges\s*\{/m, /^\.ud-srange\s*\{/m, /^\.ud-hdims\s*\{/m, /^\.ud-hdim\s*\{/m, /^\.ud-colormode,\s*\.ud-drill-dims\s*\{/m]],
-    ['src/main/resources/web/css/changeQueuePanel.css', [/^\.cq-tabs\s*\{/m, /^\.cq-ev-tabs\s*\{/m]],
+    // changeQueuePanel.css 已随 #4801 批退役；其分段条继任面 deliveryConfigPanel 已走标准组件。
   ];
   for (const [rel, patterns] of retiredCssRules) {
     const css = read(rel);

@@ -39,7 +39,8 @@ test('lexical spans preserve real identities, mixed lines, and source rules', ()
         ['const owner = "https://git.ustc.edu.cn/kaiyu/project";', true],
         ['const hidden = "mykaimashirodevice";', true],
         ['const hidden = "XkaiyuY";', true],
-        ['const hidden = "adjustCaps";', true],
+        // `\bustc\b` 收紧后（d62d45924 整词匹配），更长标识符里的 ustc 词根不再算命中。
+        ['const hidden = "adjustCaps";', false],
       ]],
       ['src/main/library.min.js', [
         ['107:[function(e,t,r){t.exports=1}]', false],

@@ -36,6 +36,15 @@ async function loadUtils() {
     "const voiceEnabled = () => false;",
     "const createScrollPill = () => null;",
     "const countUnread = () => 0;",
+    // 模块顶层调用的图片链接兜底安装器与渲染路径的能力位（Node 直跑无 DOM/设备面）。
+    "const installMdLinkImageFallback = () => {};",
+    "const chatMarkdownImagesEnabled = () => false;",
+    "const transformLinksAndPaths = (h) => h;",
+    "const renderUiCard = () => '';",
+    "const classifyImageLink = () => null;",
+    "const renderImageLinkMarkup = () => '';",
+    "const appendDeviceRouteQuery = (u) => u;",
+    "const copyToClipboard = async () => false; const copyRichToClipboard = async () => false;",
   ].join('\n');
   const stripped = source.replace(/^import [^;]+ from '\.\/[^']+';.*$/gm, '');
   return import('data:text/javascript,' + encodeURIComponent(stubs + '\n' + stripped));

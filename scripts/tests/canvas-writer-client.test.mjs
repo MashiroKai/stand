@@ -57,6 +57,7 @@ test('failed save transitions to unsynced reader, drafts the buffer, without can
   const context = { localUnsynced: false, writerStatusEl: null, writerClaimEl: null,
     captureSeatDraft: () => drafts.push(1), window: { __showToast: m => notices.push(m) },
     serverPersistTimer: null, pendingPersistPayload: null, persistDirty: false, clearTimeout,
+    switchingDevice: false, lastAckedPayloadJson: null,
     // fixclaim 批（2026-12-01）：writerChanged 晋升臂新增的协作者（本测只走
     // 失权臂，桩为空保持断言面不变）。
     readerLocalTabs: new Set(), persistTabs: () => {}, hideCanvasPersistAlert: () => {} };
@@ -82,12 +83,17 @@ test('reader can close shared tabs consecutively in order', () => {
   const closed = [];
   const makeEntry = id => ({ id, tabEl: { style: {}, addEventListener() {} }, paneEl: { style: {} } });
   const tabs = new Map([['a', makeEntry('a')], ['b', makeEntry('b')], ['c', makeEntry('c')]]);
-  const context = { tabs, activeTabId: 'a', window: {}, isTabDirty: () => false,
+  const context = { tabs, activeTabId: 'a', window: { dispatchEvent() {} }, isTabDirty: () => false,
     independentWins: new Map(), cardWinWatch: new Map(), setTimeout: fn => fn(),
     teardownTab: id => { closed.push(id); tabs.delete(id); },
     setActiveTab: id => { context.activeTabId = id; }, closeCanvas() {}, syncCanvasPanelButtons() {},
     allowCanvasMutation: () => false, readerLocalTabs: new Set(),
-    withCanvasIntent: (_kind, fn) => fn() };
+    withCanvasIntent: (_kind, fn) => fn(),
+    // closeTab 收尾协作者（可见页签序 + 项目过滤/头栏刷新单点；本测只断言页签关闭次序）。
+    visibleTabKeys: () => [...tabs.keys()],
+    selectedProjects: null, closeProjectFilterMenu() {}, syncProjectFilterEmptyPane() {},
+    syncProjectFilterUI() {}, renderCanvasHeader() {}, tabProjectKey: e => e.id,
+    CANVAS_FILTER_CHANGE_EVENT: 'canvas-filter-change', CustomEvent: class { constructor(type) { this.type = type; } } };
   vm.runInNewContext(source.slice(begin, end).replace('export function closeTab', 'function closeTab'), context);
   context.closeTab('a');
   context.closeTab('b');
@@ -209,6 +215,7 @@ test('writer promotion re-evaluates readerLocalTabs and republishes the archive'
   const readerLocalTabs = new Set(['early-a', 'early-b']);
   const context = { localUnsynced: false, captureSeatDraft: () => {}, clearTimeout,
     serverPersistTimer: null, pendingPersistPayload: null, persistDirty: false,
+    switchingDevice: false, lastAckedPayloadJson: null,
     readerLocalTabs, persistTabs: () => { calls.persist++; }, hideCanvasPersistAlert: () => { calls.hide++; } };
   vm.runInNewContext(source.slice(begin, end), context);
   context.writerChanged('writer');

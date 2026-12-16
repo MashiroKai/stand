@@ -728,7 +728,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   background: var(--accent-soft);
   color: var(--accent);
   flex: 0 0 auto;
@@ -939,7 +939,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: 100%;
   padding: 2px 9px 2px 5px;
   margin: 0 2px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   border: 1px solid var(--line);
   background: var(--box);
   color: var(--text);
@@ -989,7 +989,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   justify-content: center;
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-badge);
   background: var(--accent);
   color: #fff;
   font-size: 9px;
@@ -1012,7 +1012,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: none;
   max-height: none;
   margin-top: 0;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   object-fit: cover;
   display: block;
 }
@@ -1051,7 +1051,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 
 .nf-internal-chip {
   padding: 3px 10px;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-button);
   border-style: dashed;
   border-color: var(--accent);
   background: rgba(109, 40, 217, 0.08);
@@ -1100,7 +1100,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   height: 72px;
   aspect-ratio: 4 / 3;
   align-self: center;
-  border-radius: 9px;
+  border-radius: var(--ds-radius-input);
   flex: none;
   overflow: hidden;
   background: var(--box);
@@ -1115,7 +1115,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   max-width: none;
   max-height: none;
   margin-top: 0;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   object-fit: cover;
   display: block;
 }
@@ -1135,7 +1135,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 .nf-link-card-meta .nf-link-card-fav {
   width: 14px;
   height: 14px;
-  border-radius: 3px;
+  border-radius: var(--ds-radius-badge);
   font-size: 8.5px;
   margin-right: 0;
   vertical-align: middle;
@@ -1155,7 +1155,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 10.5px;
   font-weight: 600;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   background: rgba(217, 119, 6, 0.14);
   color: #b45309;
   border: 1px solid var(--color-border);
@@ -1202,7 +1202,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   line-height: 1;
   cursor: pointer;
   vertical-align: super;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
 }
 .nf-cite-sup:hover {
   background: var(--accent-soft);
@@ -1223,7 +1223,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   font-size: 12px;
   color: var(--text);
   text-decoration: none;
@@ -1242,7 +1242,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 .nf-source-num {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-badge);
   background: var(--box);
   border: 1px solid var(--line);
   color: var(--text-sub);

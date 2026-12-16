@@ -60,6 +60,6 @@ test("takeoverModal.js and ws.js enforce superseded content gate and takeoverAck
   // 被顶出态仍只放行协议帧，但出路提示必须可达（不许静默零帧的服务端对偶面）。
   assert.match(
     wsJs,
-    /if\s*\(\s*state\.consoleSuperseded\s*&&\s*msg\.type\s*!==\s*['"]takeover['"]\s*&&\s*msg\.type\s*!==\s*['"]takeoverResult['"]\s*&&\s*msg\.type\s*!==\s*['"]consoleRecovery['"]\s*\)/
+    /if\s*\(\s*state\.consoleSuperseded\s*&&\s*msg\.type\s*!==\s*['"]takeover['"]\s*&&\s*msg\.type\s*!==\s*['"]takeoverResult['"]\s*&&\s*msg\.type\s*!==\s*['"]consoleRecovery['"]\s*&&\s*msg\.type\s*!==\s*['"]consoleRecoveryClear['"]\s*&&\s*msg\.type\s*!==\s*['"]takeoverClear['"]\s*\)/
   );
 });

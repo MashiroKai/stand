@@ -49,9 +49,16 @@ function setupWsEnv({ onLine = false } = {}) {
   });
   globalThis.document = {
     getElementById: (id) => (id === 'conn-banner' ? banner : null),
+    createElement: () => ({ id: '', textContent: '', setAttribute() {}, appendChild() {} }),
+    head: { appendChild: () => {} },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    body: { appendChild: () => {}, classList: { add() {}, remove() {}, contains: () => false } },
     addEventListener: () => {},
     dispatchEvent: () => {},
   };
+  globalThis.HTMLElement = globalThis.HTMLElement || class HTMLElement {};
+  globalThis.customElements = globalThis.customElements || { define: () => {}, get: () => undefined };
   return { banner, span, classSet };
 }
 

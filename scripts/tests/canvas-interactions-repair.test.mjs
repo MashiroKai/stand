@@ -8,7 +8,7 @@ test('FCI-SCN-001 stale term responses are invalidated', async () => {
   const code = source('js/termTip.js');
   const fragment = code.slice(code.indexOf('async function requestTermTip('), code.indexOf('/** 选区解释'));
   const pending = []; const painted = [];
-  const ctx = { AbortController, t: key => key, setTimeout: fn => { pending.push(fn); return pending.length; }, termTipLink: null, termTipHost: null, termTipTimer: 0, termTipGeneration: 0, termTipAbort: null, termCard: null, showDocumentTermCard: async () => ({}), clearTermTip() {}, termInfoFor: () => new Promise(resolve => pending.push(resolve)), paintTermTip: (_a, info) => painted.push(info.definition), hideTermTip() { ctx.termTipGeneration++; ctx.termTipLink = null; } };
+  const ctx = { AbortController, t: key => key, setTimeout: fn => { pending.push(fn); return pending.length; }, termTipLink: null, termTipHost: null, termTipTimer: 0, termTipGeneration: 0, termTipAbort: null, termCard: null, showDocumentTermCard: async () => ({}), clearTermTip() {}, getCachedTermInfo: () => null, termInfoFor: () => new Promise(resolve => pending.push(resolve)), paintTermTip: (_a, info) => painted.push(info.definition), hideTermTip() { ctx.termTipGeneration++; ctx.termTipLink = null; } };
   vm.runInNewContext(fragment + '\nthis.request = requestTermTip;', ctx);
   const a = {dataset: {wikiTermKind: 'term'}};
   await ctx.request(a, null, 0); const first = pending.shift(); const p1 = first(); const resolve1 = pending.shift();

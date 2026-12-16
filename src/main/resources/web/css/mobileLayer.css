@@ -4411,7 +4411,7 @@ body.mobile-layer #dropbox-overlay .dropbox-modal {
   height: 100% !important;
   max-height: none !important;
   margin: 0 !important;
-  border-radius: 0 !important;
+  border-radius: var(--ds-radius-none) !important;
   border-left: none !important;
   border-right: none !important;
   transform: none !important;
@@ -4557,7 +4557,7 @@ body.mobile-layer .nf-anchor-menu::after {
   width: 12px;
   height: 12px;
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
-  border-radius: 2px;
+  border-radius: var(--ds-radius-thin);
   transform: rotate(45deg);
   left: var(--nf-tail-x, 50%);
   margin-left: -6px;

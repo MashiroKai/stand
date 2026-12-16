@@ -48,7 +48,7 @@ test('FCI-SCN-004 selected media follows desktop and mobile router', async()=>{
   assert.doesNotMatch(routeMedia, /isMobileLayer|openMediaDirect/);
   for (const mobile of [false,true]) {
     const calls=[];
-    const c={isMobileLayer:()=>mobile,__gallery:(list,i)=>calls.push(['gallery',list.map(it=>it.kind+':'+it.path).join(','),i]),openPopArtifact:path=>calls.push(['canvas',path]),openMediaLightbox:()=>calls.push(['fallback']),attachmentImageUrl:()=>'',calls};
+    const c={isMobileLayer:()=>mobile,__gallery:(list,i)=>calls.push(['gallery',list.map(it=>it.kind+':'+it.path).join(','),i]),openPopArtifact:path=>calls.push(['canvas',path]),openMediaLightbox:()=>calls.push(['fallback']),attachmentImageUrl:()=>'',HTMLImageElement:class{},HTMLVideoElement:class{},HTMLAudioElement:class{},calls};
     vm.runInNewContext(routeMedia+'\n'+route+'\nthis.run=routeSelectedFile;',c);
     c.run({kind:'image',filePath:'/tmp/a.png',title:'a.png'});
     c.run({kind:'file',filePath:'/tmp/a.pdf',title:'a.pdf'});

@@ -225,7 +225,7 @@ function main() {
   panel.setAttribute('data-nf-touchdiag', 'panel');
   panel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:2147483000;'
     + 'max-width:78vw;background:var(--color-surface);color:var(--color-text);font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
-    + 'border:1px solid rgb(var(--brand-green) / 0.45);border-radius:8px 0 0 8px;padding:6px 8px;'
+    + 'border:1px solid rgb(var(--brand-green) / 0.45);border-radius:var(--ds-radius-input) var(--ds-radius-none) var(--ds-radius-none) var(--ds-radius-input);padding:6px 8px;'
     + 'box-shadow:var(--ds-shadow-float);pointer-events:auto;user-select:none;-webkit-user-select:none;';
   panel.innerHTML = ''
     + '<div id="nf-touchdiag-head" style="display:flex;gap:6px;align-items:center;white-space:nowrap;">'

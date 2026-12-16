@@ -72,7 +72,7 @@ test("红腿 · 旧规则把卡窗导航成整控制台（card-window 丢失）"
 
 test("绿腿 · 卡窗重座后仍是卡窗（ticket + 卡窗契约都在）", () => {
   const ctx = readReseatContext(CARD_SEARCH);
-  assert.deepEqual(ctx, { cardWindow: true, path: "/tmp/notes/a.md", title: "Notes A" });
+  assert.deepEqual(ctx, { cardWindow: true, path: "/tmp/notes/a.md", title: "Notes A", device: "" });
   const out = resolveReseatTarget(CONSOLE_URL, ctx, BASE);
   const u = new URL(out);
   assert.equal(u.origin, "https://link.mystand.space");
@@ -87,7 +87,7 @@ test("不误伤 · 主窗重座目标逐字不变", () => {
   for (const target of [CONSOLE_URL, LOCAL_URL, "https://link.mystand.space/?ticket=x&cwpo=y"]) {
     assert.equal(resolveReseatTarget(target, readReseatContext(MAIN_SEARCH), BASE), target);
   }
-  assert.deepEqual(readReseatContext(MAIN_SEARCH), { cardWindow: false, path: "", title: "" });
+  assert.deepEqual(readReseatContext(MAIN_SEARCH), { cardWindow: false, path: "", title: "", device: "" });
 });
 
 test("近路腿 · 环回/LAN 目标同样守恒（绝对串与票都保持）", () => {
@@ -127,8 +127,8 @@ test("相对目标按基址解析", () => {
 });
 
 test("输入面健壮 · search 畸形不抛，判为非卡窗（现状腿）", () => {
-  assert.deepEqual(readReseatContext(undefined), { cardWindow: false, path: "", title: "" });
-  assert.deepEqual(readReseatContext(null), { cardWindow: false, path: "", title: "" });
+  assert.deepEqual(readReseatContext(undefined), { cardWindow: false, path: "", title: "", device: "" });
+  assert.deepEqual(readReseatContext(null), { cardWindow: false, path: "", title: "", device: "" });
   assert.equal(readReseatContext("card-window=1&path=%2Fb.md").cardWindow, true);
 });
 

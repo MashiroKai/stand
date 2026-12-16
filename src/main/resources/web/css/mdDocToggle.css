@@ -119,7 +119,7 @@
 /* Unclipped frameless mode (Bot profile Soul.md): natural full-height flow */
 .md-doc-box.md-doc-box--unclipped {
   border: none;
-  border-radius: 0;
+  border-radius: var(--ds-radius-none);
   background: transparent;
   overflow: visible;
 }

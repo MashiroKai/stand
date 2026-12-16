@@ -167,15 +167,18 @@ for (const [rel, re, expected] of DESKTOP_WINDOW_CLOSE_TARGETS) {
   const hits = new Set([...src.matchAll(re)].filter((m) => /\bui-close-btn\b/.test(m[0])).map((m) => m[1]));
   assert(hits.size === expected, `${rel} 存在未统一为 .ui-close-btn 的桌面端窗口关闭按钮（已合规 ${hits.size}/${expected}）`);
 }
-const FORBIDDEN_HEADER_CLOSE_RE = /class="[^"]*\b(settings-modal-close|social-modal-close|secrets-modal-close|search-modal-close|daemon-close-btn|todo-close-btn|usage-close|mp-close|fm-modal-close|bgt-close|fleet-close|flow-viewer-close|flow-agent-close|fm-panel-close|fm-detail-close|document-term-close|delegate-archive-drawer-close|settings-profile-close|daemon-config-close)\b[^"]*\b(ds-close-btn|panel-btn)\b/;
+// 注意：button-style-unify 的 U5 要求关闭叉族调用点同时挂 .ds-close-btn，
+// 与 .ui-close-btn.nf-glass 并存；此处只拦「没有 .ui-close-btn」的旧版关闭钮。
+const FORBIDDEN_HEADER_CLOSE_RE = /class="[^"]*\b(settings-modal-close|social-modal-close|secrets-modal-close|search-modal-close|daemon-close-btn|todo-close-btn|usage-close|mp-close|fm-modal-close|bgt-close|fleet-close|flow-viewer-close|flow-agent-close|fm-panel-close|fm-detail-close|document-term-close|delegate-archive-drawer-close|settings-profile-close|daemon-config-close)\b[^"]*\b(ds-close-btn|panel-btn)\b[^"]*"/g;
+const hasLegacyHeaderClose = (src) => [...src.matchAll(FORBIDDEN_HEADER_CLOSE_RE)].some((m) => !/\bui-close-btn\b/.test(m[0]));
 for (const file of jsFiles) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/');
   const src = fs.readFileSync(file, 'utf8');
-  if (FORBIDDEN_HEADER_CLOSE_RE.test(src)) {
+  if (hasLegacyHeaderClose(src)) {
     errors.push(`[CLOSE-BTN] ${rel}: 检测到窗口/弹窗关闭按钮仍使用旧版 .ds-close-btn / .panel-btn，必须统一为 .ui-close-btn.nf-glass`);
   }
 }
-if (FORBIDDEN_HEADER_CLOSE_RE.test(indexHtml)) {
+if (hasLegacyHeaderClose(indexHtml)) {
   errors.push('[CLOSE-BTN] src/main/resources/web/index.html: 检测到窗口/弹窗关闭按钮仍使用旧版 .ds-close-btn / .panel-btn');
 }
 

@@ -24,7 +24,7 @@ const appsCache = new Map();
 function iconHtmlForApp(app) {
   if (!app) return ICONS.sys;
   if (app.icon) {
-    return `<img src="${app.icon}" alt="" width="15" height="15" style="border-radius:3px;object-fit:contain;" />`;
+    return `<img src="${app.icon}" alt="" width="15" height="15" style="border-radius:var(--ds-radius-badge);object-fit:contain;" />`;
   }
   const id = String(app.id || '');
   if (id === 'ms-word') return ICONS.word;

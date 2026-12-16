@@ -30,10 +30,11 @@ test('runSegmentedSwitchBarAudit rejects retired parallel switch bar CSS regress
       'src/main/resources/web/js/userMemoryEntry.js',
       'src/main/resources/web/js/botMode.js',
       'src/main/resources/web/js/usageDashboard.js',
-      'src/main/resources/web/js/changeQueuePanel.js',
+      'src/main/resources/web/js/deliveryConfigPanel.js',
+      'src/main/resources/web/js/forwardPicker.js',
       'src/main/resources/web/css/botMode.css',
       'src/main/resources/web/css/usage.css',
-      'src/main/resources/web/css/changeQueuePanel.css',
+      'src/main/resources/web/css/deliveryConfigPanel.css',
     ]) copy(rel);
 
     fs.appendFileSync(

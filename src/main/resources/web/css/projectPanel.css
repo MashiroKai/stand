@@ -14,7 +14,7 @@
   background: var(--proj-bg);
   color: var(--proj-fg);
   border: 1px solid var(--proj-border);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -103,7 +103,7 @@
   align-items: stretch;
   margin-left: auto;
   border: 1px solid var(--proj-border, var(--ds-border));
-  border-radius: 8px;
+  border-radius: var(--ds-radius-input);
   background: var(--proj-bg, var(--ds-surface));
   overflow: hidden;
 }
@@ -209,7 +209,7 @@
   background: var(--menu-bg);
   color: var(--menu-fg);
   border: 1px solid var(--menu-border);
-  border-radius: 10px;
+  border-radius: var(--ds-radius-button);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -226,7 +226,7 @@
   -webkit-appearance: none;
   appearance: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--ds-radius-chip);
   background: transparent;
   color: var(--menu-fg);
   font: 400 12px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -331,7 +331,7 @@
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--menu-fg);
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   background: var(--menu-fg);
   color: var(--menu-bg);
   font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif;
@@ -504,7 +504,7 @@
    亮/暗两档只差 alpha；用 inset 形态避开卡片自身的 `overflow: hidden`
    （flowCss.js:31）与滚动容器的裁剪边缘（§F-3④ 焦点环同款判据）。 */
 .project-card.is-new {
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: inset 0 0 0 1px var(--ds-border);
 }
 
@@ -993,7 +993,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .delegate-chain-v
   align-items: center;
   gap: var(--ds-space-1);
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   color: var(--color-text);
