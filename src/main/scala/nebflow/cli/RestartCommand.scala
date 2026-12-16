@@ -145,17 +145,36 @@ object RestartCommand extends CliCommand:
   private[cli] def runRestart(
     opts: ProcessManager.StopOptions,
     deps: ProcessManager.StopDeps = ProcessManager.StopDeps(),
-    launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch
+    launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch,
+    // 前置校验（事故修复 P0-3，2026-12-16）：任何停机信号发出之前先验候选包能独立
+    // 起来；校验不过 ⇒ 零 stopHardened、零 spawn，旧实例继续服务。
+    precheck: () => IO[Either[String, String]] = () =>
+      GatewayConfig.load
+        .flatMap(cfg => UpgradePrecheck.precheckInstalledForRestart(PathUtil.dataRoot, Some(cfg.port.value)))
+        .handleErrorWith {
+          case e: nebflow.shared.PortRefusal => IO.pure(Left(e.getMessage))
+          case e => IO.raiseError(e)
+        }
   ): IO[CliResult] =
-    ProcessManager.stopHardened(opts, deps).flatMap {
-      case ProcessManager.StopOutcome.NotRunning =>
-        startFresh(launch)
-      case ProcessManager.StopOutcome.Stopped(_) =>
-        startFresh(launch)
-      case ProcessManager.StopOutcome.Refused(reason) =>
-        IO.pure(CliResult.Error(s"restart refused — not starting: $reason", 1))
-      case ProcessManager.StopOutcome.Failed(reason) =>
-        IO.pure(CliResult.Error(s"restart failed during stop — not starting: $reason", 1))
+    precheck().flatMap {
+      case Left(err) =>
+        IO.pure(
+          CliResult.Error(
+            s"restart refused — candidate precheck failed: $err\n  the running instance was NOT stopped and keeps serving; zero signal sent",
+            1
+          )
+        )
+      case Right(_) =>
+        ProcessManager.stopHardened(opts, deps).flatMap {
+          case ProcessManager.StopOutcome.NotRunning =>
+            startFresh(launch)
+          case ProcessManager.StopOutcome.Stopped(_) =>
+            startFresh(launch)
+          case ProcessManager.StopOutcome.Refused(reason) =>
+            IO.pure(CliResult.Error(s"restart refused — not starting: $reason", 1))
+          case ProcessManager.StopOutcome.Failed(reason) =>
+            IO.pure(CliResult.Error(s"restart failed during stop — not starting: $reason", 1))
+        }
     }
 
   private def startFresh(
@@ -188,7 +207,10 @@ object RestartCommand extends CliCommand:
   private[cli] def runDetached(
     opts: ProcessManager.StopOptions,
     register: DetachedApply.Plan => IO[Either[String, String]] = p => DetachedApply.register(p),
-    launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch
+    launch: (os.Path, Int, Boolean) => IO[ExitCode] = DaemonSpawn.launch,
+    // 前置校验（事故修复 P0-3，2026-12-16）：注册停旧/起新的 OS 作业之前先验候选包
+    // 能独立起来；校验不过 ⇒ 零注册（不停旧、不落守护暂停旗标）。
+    precheck: DetachedApply.Plan => IO[Either[String, String]] = p => UpgradePrecheck.precheckRestartCandidate(p)
   ): IO[CliResult] =
     GatewayConfig.load.flatMap { cfg =>
       val pidOpt = ProcessManager.readPid().filter(ProcessManager.isRunning)
@@ -215,17 +237,20 @@ object RestartCommand extends CliCommand:
                 1
               )
             )
-          case None => registerOrStart(port, pidAlive, pidOpt, register, launch)
+          case None => registerOrStart(port, pidAlive, pidOpt, register, launch, precheck)
         }
       }
     }
 
-  private def registerOrStart(
+  private[cli] def registerOrStart(
     port: Int,
     pidAlive: Boolean,
     pidOpt: Option[Long],
     register: DetachedApply.Plan => IO[Either[String, String]],
-    launch: (os.Path, Int, Boolean) => IO[ExitCode]
+    launch: (os.Path, Int, Boolean) => IO[ExitCode],
+    precheck: DetachedApply.Plan => IO[Either[String, String]],
+    planOf: (Int, Option[Long]) => Either[String, DetachedApply.Plan] = (p, pid) =>
+      DetachedApply.defaultPlan(DetachedApply.Kind.Restart, p, None, pid)
   ): IO[CliResult] =
     val portProbe = IO.blocking(SingleInstanceGuard.checkPortBlocking("127.0.0.1", port))
     val anyListener = IO.blocking(SingleInstanceGuard.connectProbeAccepted(port))
@@ -244,17 +269,27 @@ object RestartCommand extends CliCommand:
           )
         case (_, _, _) =>
           // 2/3. our gateway (pid alive and/or identity probe) → detached apply
-          IO.blocking(DetachedApply.defaultPlan(DetachedApply.Kind.Restart, port, None, pidOpt)).flatMap {
+          IO.blocking(planOf(port, pidOpt)).flatMap {
             case Left(err) => IO.pure(CliResult.Error(s"restart not registered: $err", 1))
             case Right(plan) =>
-              register(plan).map {
-                case Left(err) => CliResult.Error(s"restart not registered: $err", 1)
-                case Right(msg) =>
-                  CliResult.text(
-                    msg +
-                      s"\n  the running instance (pid ${pidOpt.getOrElse(-1L)}) will be stopped by the OS-managed job;" +
-                      "\n  progress: tail the log above — this command returns before the restart completes"
+              precheck(plan).flatMap {
+                case Left(err) =>
+                  IO.pure(
+                    CliResult.Error(
+                      s"restart refused — candidate precheck failed: $err\n  the running instance (pid ${pidOpt.getOrElse(-1L)}) was NOT stopped and keeps serving; no apply job was registered",
+                      1
+                    )
                   )
+                case Right(_) =>
+                  register(plan).map {
+                    case Left(err) => CliResult.Error(s"restart not registered: $err", 1)
+                    case Right(msg) =>
+                      CliResult.text(
+                        msg +
+                          s"\n  the running instance (pid ${pidOpt.getOrElse(-1L)}) will be stopped by the OS-managed job;" +
+                          "\n  progress: tail the log above — this command returns before the restart completes"
+                      )
+                  }
               }
           }
       }
