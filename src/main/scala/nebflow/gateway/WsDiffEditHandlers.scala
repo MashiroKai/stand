@@ -54,7 +54,7 @@ private[nebflow] object WsDiffEditHandlers:
       "review" -> review.map(_.toJson).getOrElse(Json.Null)
     )
 
-  /** diff_edit review actions are only available to a doc-bound temp session. */
+  /** DiffEdit review actions are only available to a doc-bound temp session. */
   private def authorizedSession(ctx: WsDispatchCtx, sid: String): IO[Boolean] =
     if sid.trim.isEmpty then IO.pure(false)
     else
@@ -97,7 +97,7 @@ private[nebflow] object WsDiffEditHandlers:
             blockId,
             "error",
             Some(
-              "diff_edit: permission denied — only a temporary session bound to a document can review diff edits. (DIFF_EDIT_FORBIDDEN)"
+              "DiffEdit: permission denied — only a temporary session bound to a document can review diff edits. (DIFF_EDIT_FORBIDDEN)"
             ),
             DocEditReviews.reviewFor(sid).map(_.path).getOrElse(""),
             DocEditReviews.reviewFor(sid)

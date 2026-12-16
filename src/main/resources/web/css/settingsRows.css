@@ -1256,7 +1256,7 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   align-items: center;
   gap: 12px;
   position: relative;
-  min-height: 36px;
+  min-height: var(--set-modal-header-min-h);
   margin-bottom: var(--ds-space-1);
 }
 
@@ -1298,7 +1298,7 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
-  min-height: 88px;
+  min-height: var(--set-textarea-min-h);
   color: var(--color-text, var(--text));
   caret-color: var(--color-primary);
 }

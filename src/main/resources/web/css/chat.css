@@ -1192,9 +1192,9 @@
   /* 手机触控档：28px 圆钮（行高仍由既有三行结构决定，行不因按钮增高而换行）。 */
   .nf-ic-btn,
   .bg-row-btn { width: 28px; height: 28px; min-width: 28px; }
-  .bg-row-actions { min-width: 60px; }
+  .bg-row-actions { min-width: calc(var(--nf-head-row-h) * 2 + var(--ds-space-1)); }
 }
-.bg-task-line3-placeholder { margin-top: var(--ds-space-half); min-height: 16px; height: 16px; pointer-events: none; user-select: none; }
+.bg-task-line3-placeholder { margin-top: var(--ds-space-half); min-height: var(--ds-space-4); height: var(--ds-space-4); pointer-events: none; user-select: none; }
 /* Mail 续传地址 chip（AgentControl name/address 批 2026-11-05 · 作者令「工具返回
    name 与地址，方便投递」的面板面）：chip 族同一形态（值全走 --ds-* 槽，与
    .bg-task-kind 族同源，不做第二套材质）；差异只在两处真实需要：

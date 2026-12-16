@@ -230,7 +230,7 @@ object ToolRegistry:
       // document-bound temp sessions only; tool call enters pending review and
       // never writes disk itself. Registered globally; tool-face gating in
       // AgentSessionExecution.buildAllowedToolSet + in-tool permission check.
-      "diff_edit" -> nebflow.core.docedit.DiffEditTool,
+      "DiffEdit" -> nebflow.core.docedit.DiffEditTool,
       // PDF note/ask 批（2026-11-18）：ask 会话绑定 PDF 的按需取页件（只读解析
       // 产物，不整篇载入；答案引用页码的取数面）。授权面同 ask_edit/ask_write
       // （AskExclusiveTools 剥除非 ask 角色；工具内侧 isAskSession 双保险）。

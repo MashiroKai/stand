@@ -167,7 +167,7 @@
       "tests": [
         {
           "path": "scripts/tests/ask-report-face.test.mjs",
-          "name": "AF-3 setMarkdownHtml renders the raw source verbatim (no block extraction)"
+          "name": "AF-3 balanced report block displays only the block inner (legacy data)"
         },
         {
           "path": "src/test/scala/nebflow/social/FeishuOutboundVisibilitySpec.scala",

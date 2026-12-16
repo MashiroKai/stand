@@ -6,14 +6,14 @@
       "requirement": "SLLM-REQ-001",
       "scenario": "SLLM-SCN-001",
       "implementation": ["src/main/scala/nebflow/core/ModelRoles.scala", "src/main/scala/nebflow/core/SchemePolicy.scala"],
-      "tests": [{"path": "src/test/scala/nebflow/core/ModelRolesSpec.scala", "name": "small LLM slot is settable and resolves its own chain before main"}]
+      "tests": [{"path": "src/test/scala/nebflow/core/ModelRolesSpec.scala", "name": "small LLM slot is settable and resolves its own chain before the Bot default slot"}]
     },
     {
       "requirement": "SLLM-REQ-001",
       "scenario": "SLLM-SCN-002",
       "implementation": ["src/main/scala/nebflow/core/SchemePolicy.scala"],
       "tests": [
-        {"path": "src/test/scala/nebflow/core/ModelRolesSpec.scala", "name": "small LLM slot is settable and resolves its own chain before main"},
+        {"path": "src/test/scala/nebflow/core/ModelRolesSpec.scala", "name": "small LLM slot is settable and resolves its own chain before the Bot default slot"},
         {"path": "src/test/scala/nebflow/core/ModelRolesSpec.scala", "name": "small LLM fallback logs WARN while configured selection does not"}
       ]
     },

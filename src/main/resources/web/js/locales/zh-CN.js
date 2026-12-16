@@ -470,7 +470,6 @@ export default {
   // 只把状态如实说出来（词面纪律：不出现「快照 / 上游 / 委托」这类实现词）。
   'messages.syncOffline': '连接不上服务器，显示的是本机记录',
   'messages.syncStale': '上次同步：{when}',
-  'messages.backToAgent': '返回智能体对话',
   'messages.archive': '归档',
   'messages.archivedSessions': '已归档会话',
   'messages.archivedEmpty': '暂无已归档会话',
@@ -1745,7 +1744,7 @@ export default {
   'migration.barEphemeral': '可选数据',
   'migration.barExpired': '不会带入',
   'migration.allSessions': '包含全部历史后台会话',
-  'migration.allSessionsHint': '关闭：仅必带数据（含好友/群/设备会话库 social-db；服务端不留存历史，本机丢失且未打包将无法找回）；开启：额外含历史归档、委托附件与社交附件镜像（social-media）',
+  'migration.allSessionsHint': '关闭仅必带数据（丢弃难找回）；开启含归档、附件、社交镜像',
   'migration.exportBtn': '打包导出',
   'migration.importBtn': '导入数据包',
   'migration.previewBtn': '预览打包清单',
@@ -3364,7 +3363,7 @@ export default {
   'plugins.typeProjectTagged': '项目型 · {projects}',
   'plugins.projectScopeLabel': '归属项目',
   'plugins.projectScopeHintGeneral': '未配置归属项目，当前为通用插件（所有项目 Delegate 均可见）',
-  'plugins.projectScopeHintScoped': '仅在 Delegate 目标项目为 {projects} 时对 allocator 可见',
+  'plugins.projectScopeHintScoped': 'Delegate 目标为 {projects} 时对 allocator 可见',
   'plugins.projectScopeEmpty': '暂无已挂载项目',
   'plugins.projectScopeSave': '保存',
   'plugins.projectScopeSaving': '保存中…',
@@ -3651,7 +3650,7 @@ export default {
   // 卡片解封并加入扫码家族，下面补齐扫码/解绑两组文案（与 feishu 同形，
   // §16 收录）。
   'social.weixinIlink.name': '微信（iLink）',
-  'social.weixinIlink.desc': '微信 iLink 机器人：扫码后凭据自动写入，消息进绑定会话。sidecar 是运行在本机、负责获取登录二维码的协议客户端。',
+  'social.weixinIlink.desc': '微信 iLink 机器人：扫码写入凭据，消息进绑定会话。',
   'social.weixinIlink.field.botToken': 'Bot Token',
   'social.weixinIlink.field.ilinkBotId': '机器人 ID',
   'social.weixinIlink.field.ilinkUserId': '登录用户 ID',
@@ -3672,7 +3671,7 @@ export default {
   'social.weixinIlink.archive.hint': '解除绑定：停用通道，卡面恢复未创建态。凭据保留，不做任何删除。',
   'social.feishu.name': '飞书',
   // social-fix (2026-09-28): the manual-fill instruction is gone with the form.
-  'social.feishu.desc': '① 在飞书开放平台创建企业自建应用并添加机器人能力；② 在凭证页复制 App ID 与 App Secret，填入下方“应用 ID”和“应用密钥”字段；③ 点击“验证并保存”验证配置并接入。事件订阅 Token 按应用设置补充。绑定会话后，飞书消息进该会话并原路回发。',
+  'social.feishu.desc': '飞书企业自建应用机器人：填 App ID 与 Secret，验证保存接入。',
   'social.feishu.field.appId': '应用 ID',
   'social.feishu.field.appSecret': '应用密钥',
   'social.feishu.field.verificationToken': '事件订阅 Token',

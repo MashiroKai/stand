@@ -131,7 +131,11 @@ if (!/def\s+endprintOf\s*\(/.test(takeoverSrc) || !/def\s+sameEnd\s*\(/.test(tak
 }
 
 // ── D. the handshake rail must stay (direct face: no extra round-trip) ──
-if (!/\?clientId=\$\{encodeURIComponent\(clientIdParam\)\}/.test(wsJs)) {
+// 2026-12-03 起握手 URL 改由 wsParams 数组拼装（同一条 ?clientId= 直连腿，只是参数
+// 多了 device）：clientId 参数必须由 clientIdParam 编码进 wsParams，并最终 join 进 /ws。
+if (!/clientId=\$\{encodeURIComponent\(clientIdParam\)\}/.test(wsJs)
+    || !/wsParams\.push\(\s*`clientId=\$\{encodeURIComponent\(clientIdParam\)\}`\s*\)/.test(wsJs)
+    || !/\/ws`[\s\S]{0,200}wsParams\.join\(['"]&['"]\)/.test(wsJs)) {
   fail('D: ws.js no longer appends ?clientId= to the handshake URL (direct-face rail regressed)');
 }
 

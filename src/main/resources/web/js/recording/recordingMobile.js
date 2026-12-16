@@ -41,7 +41,7 @@ import {
 export const MOBILE_LIST_PAGE = 'recordings';
 export const MOBILE_DETAIL_PAGE = 'recording-detail';
 
-/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, actionError: any, busyId: string, query: string, searchOpen: boolean, engine: {loaded: boolean, engines: any[], defaultEngineId: string|null, backupEngineId: string|null}, engineSheet: any}} */
+/** @type {{items: any[], loaded: boolean, loading: boolean, error: any, importing: boolean, actionError: any, busyId: string, query: string, searchOpen: boolean, engine: {loaded: boolean, engines: any[], defaultEngineId: string|null, backupEngineId: string|null}, engineSheet: any, projectId: string, projects: any[], projectsLoaded: boolean, capture: {active: boolean, busy: boolean, startedAtMs: number, error: any, timer: any}}} */
 const list = {
   items: [],
   loaded: false,
@@ -489,7 +489,7 @@ function startCaptureClock() {
     if (el) {
       el.textContent = t('recording.record.recording', { time: formatClock(captureElapsedS()) });
     }
-  }, 500);
+  }, 1000);
 }
 
 function stopCaptureClock() {

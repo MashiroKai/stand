@@ -525,7 +525,7 @@ function startCaptureClock() {
     if (timeEl) {
       timeEl.textContent = t('recording.record.recording', { time: formatClock(captureElapsedS()) });
     }
-  }, 500);
+  }, 1000);
 }
 
 function stopCaptureClock() {

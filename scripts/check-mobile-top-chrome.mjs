@@ -175,7 +175,9 @@ function main() {
   const panelHeaderPath = join(JS_DIR, 'mobile', 'panelHeader.js');
   if (existsSync(panelHeaderPath)) {
     const phSrc = stripComments(readFileSync(panelHeaderPath, 'utf8'));
-    if (!/export\s+function\s+mountCornerFabs\b/.test(phSrc)) {
+    // 挂载器可由 panelHeader 直接实现或从单源 components/viewportFabs.js 再导出
+    // （2026-12 面板族收编批把实现收进 viewportFabs.js，panelHeader 仍是对外单一面）。
+    if (!/export\s+(?:function\s+mountCornerFabs\b|\{[^}]*\bmountCornerFabs\b[^}]*\}\s*from\s*['"]\.\.\/components\/viewportFabs\.js['"])/.test(phSrc)) {
       problems.push('R4 js/mobile/panelHeader.js 缺失 mountCornerFabs 四角悬浮挂载器');
     }
   }

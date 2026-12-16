@@ -343,6 +343,7 @@ html[data-theme="light"] {
     --color-frame-border-light: #1c1f27;
     --color-frame-hover: #242730;
     --color-frame-active: #2a2d36;
+    --conv-pinned-bg: rgba(255, 255, 255, 0.055);
     --color-frame-input-bg: #0e1117;
     --color-frame-input-border: #2a2d35;
     --color-frame-input-text: #c8cad0;

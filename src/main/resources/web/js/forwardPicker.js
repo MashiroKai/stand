@@ -28,7 +28,7 @@ import {
   getBotBySessionId,
 } from './botMode.js';
 import { avatarEl, deviceAvatarEl } from './messages/elements.js';
-import { buildFieldShell } from './socialSearchCore.js';
+import { buildFieldShell } from './searchFieldShell.js';
 import { fmtTime } from './messages/timeFmt.js';
 import { toPreviewPlainText } from './chat/previewPlainText.js';
 import { showToast } from './modal.js';

@@ -196,26 +196,22 @@
       "requirement": "AF-REQ-007",
       "scenario": "AF-SCN-012",
       "implementation": [
-        "src/main/scala/nebflow/core/migration/ReportBlockMigration.scala"
+        {
+          "path": "src/main/scala/nebflow/core/migration/ReportBlockMigration.scala",
+          "deleted": true
+        }
       ],
       "tests": [
         {
-          "path": "src/test/scala/nebflow/core/migration/ReportBlockMigrationSpec.scala",
-          "name": "strips markers from both sources, backs up every touched file, writes the marker"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/migration/ReportBlockMigrationSpec.scala",
-          "name": "fenced / blockquote / inline-code markers stay (content); real markers are stripped"
-        },
-        {
-          "path": "src/test/scala/nebflow/core/migration/ReportBlockMigrationSpec.scala",
-          "name": "second run is a no-op: AlreadyMigrated, zero rewrites, bytes identical"
-        },
-        {
           "path": "scripts/tests/preview-plain-text.test.mjs",
-          "name": "details and inline HTML tags are sanitized; report markers are plain text (no report-body extraction)"
+          "name": "details and inline HTML tags are sanitized; legacy report block body wins (display-time compat)"
         }
-      ]
+      ],
+      "manual": {
+        "reason": "The one-time boot-time history migration was dropped on 2026-12-16; report markers are now stripped only at display time in utils.js reportFaceText (restored in 48b4eee88), so there is no migration artifact left to test.",
+        "steps": "Read scripts/tests/ask-report-face.test.mjs (display-time report-face contract) and scripts/tests/preview-plain-text.test.mjs (legacy report body sanitization).",
+        "expected": "Display-time stripping handles legacy report markers for any historical row; no on-disk migration occurs."
+      }
     },
     {
       "requirement": "AF-REQ-005",
