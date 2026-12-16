@@ -243,6 +243,21 @@ export async function deleteRecording(id) {
 }
 
 /**
+ * 项目名清单（GET /api/projects；导入时的「项目术语表」可选项目来源）。
+ * 失败 ⇒ 空清单（不阻断导入，只是没有项目术语可选）。
+ * @returns {Promise<string[]>}
+ */
+export async function listProjectNames() {
+  try {
+    const body = await request('/projects');
+    const list = Array.isArray(body?.projects) ? body.projects : [];
+    return list.map((p) => String(p?.name ?? '').trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 上传一段音频到 recordings scope，返回 `resourceKey`（= 导入接口的 `path`）。
  *
  * 走现有附件通道 `POST /api/uploads/single?sessionId=recordings`；格式白名单由后端

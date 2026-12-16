@@ -627,6 +627,9 @@ async function runTest() {
       capabilities: result.capabilities || {},
       latencyMs: result.latencyMs,
       detail: result.detail,
+      // 能力读数来源（health = 健康检查读数 / probe = 短音频实测）：带上后端字段，
+      // 界面优先按字段判断，不再靠 detail 英文兜底。
+      capabilitySource: result.capabilitySource || '',
     });
   } catch (err) {
     const view = errorView(err);

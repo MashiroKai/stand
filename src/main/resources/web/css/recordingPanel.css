@@ -251,18 +251,6 @@ body:not(.mobile-layer) .recording-vp-body {
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
 }
 
-/* 认人阈值可调（设计稿 327 行）：数字框 + 应用钮。 */
-.recording-vp-threshold-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  font-size: var(--ds-fs-hint);
-  color: var(--ds-text-muted);
-}
-.recording-vp-threshold-label { flex: none; }
-.recording-vp-threshold-input { flex: 0 0 auto; width: var(--ds-space-16); min-width: 0; }
-.recording-vp-threshold-actions { flex: 0 0 auto; }
-
 .recording-vp-list { display: flex; flex-direction: column; }
 
 .recording-vp-row {
@@ -364,6 +352,18 @@ body.mobile-layer .rm-list {
   min-width: 0;
 }
 body.mobile-layer .rm-engine-host { display: flex; min-width: 0; }
+body.mobile-layer .rm-project-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  font-size: var(--mfs-min);
+  color: var(--ds-text-muted);
+}
+body.mobile-layer .rm-project-row[hidden] { display: none; }
+body.mobile-layer .rm-project-label { flex: none; }
+body.mobile-layer .rm-project-host { flex: 1 1 auto; min-width: 0; }
+body.mobile-layer .rm-capture-host { min-width: 0; }
 body.mobile-layer .rm-engine {
   display: inline-flex;
   align-items: center;
@@ -865,10 +865,51 @@ body.mobile-layer .rm-sheet-item--manage {
 /* ── ⑤ 电脑端补齐（批 2c 审计：A2–A7 / B2–B6 / F3–F4）────────────────────
    与 ①–③ 同面（recording），全部消费既有令牌，零字面量。 */
 
-/* 侧栏面板头：导入 = 玻璃圆钮（共享圆钮族 .g2-fab + .nf-glass，40×40 档）。 */
-.recording-import-btn { flex: none; color: var(--ds-text-muted); }
-.recording-import-btn:hover { color: var(--ds-text); }
-.recording-import-btn[disabled] { opacity: 0.5; cursor: default; }
+/* 侧栏面板头：动作组 = 直录 + 导入两枚图标钮，收编进并排按钮胶囊 .ds-btn-row--icon
+   （造型/玻璃/态层单源归 button-row-spec；这里只保留定位钩子）。 */
+.recording-panel-head-actions { flex: none; }
+
+/* 导入关联项目（可选）：项目术语表的来源；没有可选项目时整行隐藏。 */
+.recording-project-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text-muted);
+}
+.recording-project-row[hidden] { display: none; }
+.recording-project-label { flex: none; }
+.recording-project-host { flex: 1 1 auto; min-width: 0; }
+
+/* 直录状态条（录音中 / 保存中 / 出错）：一行计时 + 停止/取消。 */
+.recording-capture-host { min-width: 0; }
+.recording-capture-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  padding: var(--ds-space-2);
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface);
+}
+.recording-capture-dot {
+  flex: none;
+  width: var(--ds-space-2);
+  height: var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  background: var(--color-danger);
+}
+.recording-capture-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text);
+  overflow-wrap: anywhere;
+}
+.recording-capture-actions { flex: none; }
 
 /* 拖音频进面板 = 导入（标注 2）：整面板虚线高亮。 */
 #panel-recordings.is-dragover { border-radius: var(--ds-radius-xl); outline: 2px dashed rgb(var(--sapphire)); outline-offset: calc(var(--ds-space-1) * -1); }
