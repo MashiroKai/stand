@@ -166,6 +166,31 @@
       "from": "src/main/scala/nebflow/core/tools/RuleGuardJudge.scala",
       "to": "llm",
       "reason": "2026-12-04 发版清债登记（新边，夜间代定，作者可推翻；只具名登记，不改判据、不并层）：loop-guard v2 三期批 21b2f06ba 引入——RuleGuardJudge.scala:5 经 nebflow.llm.decision.RuleJudgeLeg 对三处灰区做小模型裁决；使用方为 agent/AgentSessionExecution、agent/SharedResources、core/ask/AskBashGuard。倒置依赖（core 内定义裁决端口、llm 侧实现、agent 装配）排入发版后修稳批。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/UsageAggCache.scala",
+      "to": "llm",
+      "reason": "2026-12-17 清基线红登记（现状边，非本轮引入）：UsageAggCache 的 token 归类映射引用 nebflow.llm.kernel.KernelCallSites 纯 id 常量（MainAgent/DelegateCardDigest 等），不引入 LLM 运行时生命周期；分层化解需把调用位 id 表抽到 shared，排专属批。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/ports.scala",
+      "to": "neblink",
+      "reason": "2026-12-17 清基线红登记（现状边，非本轮引入）：core/ports 的端口声明引用 neblink.core.{FriendCodecs, SenderBotIdentity} 纯编解码/身份类型；跨越端口以类型别名承载，分层化解需把编解码类型下沉 shared，排专属批。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/project/ProjectCreateService.scala",
+      "to": "agent",
+      "reason": "2026-12-17 清基线红登记（现状边，非本轮引入）：ProjectCreateService 生成 agent.md 时 FQN 引用 nebflow.agent.BotIdentityResolver 解析身份名；属既有单向调用，分层化解可经 core 端口注入，排专属批。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/FriendMessageTool.scala",
+      "to": "neblink",
+      "reason": "2026-12-17 清基线红登记（现状边，非本轮引入）：FriendMessageTool 引用 nebflow.neblink.core.SenderBotIdentity 纯身份值类型；与 core/ports 同源，分层化解随类型下沉 shared 一并处理。"
+    },
+    {
+      "from": "src/main/scala/nebflow/core/tools/FriendMessageTool.scala",
+      "to": "llm",
+      "reason": "2026-12-17 清基线红登记（现状边，非本轮引入）：FriendMessageTool 经 nebflow.llm.kernel.LlmKernel.UsageBotResolver 取用量归属 bot 解析结果（纯静态函数面）；分层化解可经 core 端口注入，排专属批。"
     }
   ]
 }

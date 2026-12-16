@@ -75,9 +75,9 @@ object ImageGenAdapters:
           "n" -> 1.asJson,
           "size" -> openAiImagesSize(d).asJson,
           // gpt-image-1 只收 b64_json；兼容端点两种都给时 url 省一次下载——
-          // 但「url 声明被安全忽略」不是普适假设：USTC litellm 网关对声明值
+          // 但「url 声明被安全忽略」不是普适假设：Gateway litellm 网关对声明值
           // 强校验 400，responseFormat 须可配（stand.json providers.<n>.responseFormat，
-          // USTC 生图批 2026-12-14）；两种声明值 parseResult 都认。
+          // Gateway 生图批 2026-12-14）；两种声明值 parseResult 都认。
           "response_format" -> responseFormat.asJson
         )
         .deepDropNullValues

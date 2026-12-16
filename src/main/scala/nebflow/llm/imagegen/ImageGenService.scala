@@ -48,7 +48,7 @@ object ImageGenService:
             ImageGenAdapters.byType(pc.`type`) match
               case None => Left(E.UnknownProvider(s"$name (type '${pc.`type`}' has no adapter)", configuredNames))
               case Some(adapter) =>
-                // response_format 声明值校验（USTC 生图批 2026-12-14）：只认 url/b64_json，
+                // response_format 声明值校验（Gateway 生图批 2026-12-14）：只认 url/b64_json，
                 // 非法值在 resolve 就给出可行动错误，不放到端点上撞 400。
                 val rf = pc.responseFormat.map(_.trim).filter(_.nonEmpty)
                 val rfNorm = rf.getOrElse("url")

@@ -325,7 +325,7 @@ stand/.stand/docs/issues/templates/refactor.md
 stand/.stand/docs/issues/templates/tech-debt.md
 stand/.stand/docs/issues/templates/test.md
 stand/.stand/docs/jev-imagegen-test-buttons__20261029_221500__delegate-nebflow-48dfd701.md
-stand/.stand/docs/kai-probe-tax__20261104_113647.md
+stand/.stand/docs/user-probe-tax__20261104_113647.md
 stand/.stand/docs/keyboard-layer-monaco-quickinput__20261102_161500__delegate-nebflow-17658d72.md
 stand/.stand/docs/liquid-glass-ab-final__20261031_170000__delegate-nebflow-a1031f13.md
 stand/.stand/docs/local-acceleration-audit__20261104_103020.md
@@ -473,8 +473,8 @@ stand/.stand/docs/reviews/scala-rust-diff.md
 stand/.stand/docs/rich-render-support__20261105_094310.md
 stand/.stand/docs/rolling-72h-intent-delivery-audit__20261111_234608.md
 stand/.stand/docs/route-tiers-tailscale-p2p-relay__20261104_173000__delegate-nebflow-4d537ce5.md
-stand/.stand/docs/runbooks/kai-dispatch-route.md
-stand/.stand/docs/runbooks/kai-stand-migration.md
+stand/.stand/docs/runbooks/user-dispatch-route.md
+stand/.stand/docs/runbooks/user-stand-migration.md
 stand/.stand/docs/sbt-client-server-verification__20261104_150500__delegate-nebflow-3f40b03d.md
 stand/.stand/docs/scala-context-management-report.md
 stand/.stand/docs/schedule-created-card__20261105_100411.md
@@ -568,10 +568,10 @@ stand/.stand/docs/user-input-durable-mailbox__20261105_092434.md
 stand/.stand/docs/user-input-durable-mailbox__20261105_093026.md
 stand/.stand/docs/user-input-durable-mailbox__20261105_103234.md
 stand/.stand/docs/user-input-durable-mailbox__20261105_112946.md
-stand/.stand/docs/ustc-cicd-migration-assessment__20261101_151034__delegate-nebflow-7f8e8dec.md
-stand/.stand/docs/ustc-git-survey__20261101_172033__kernel.md
-stand/.stand/docs/ustc-gitlab-cicd-rollout__20261101_171500__delegate-nebflow-1f99803a.md
-stand/.stand/docs/ustc-zhang-merge__20261101_175329__delegate-nebflow-eed3ad45.md
+stand/.stand/docs/gateway-cicd-migration-assessment__20261101_151034__delegate-nebflow-7f8e8dec.md
+stand/.stand/docs/gateway-git-survey__20261101_172033__kernel.md
+stand/.stand/docs/gateway-gitlab-cicd-rollout__20261101_171500__delegate-nebflow-1f99803a.md
+stand/.stand/docs/gateway-zhang-merge__20261101_175329__delegate-nebflow-eed3ad45.md
 stand/.stand/docs/visual-report-doc-style-and-abbrev__20261105_114500.md
 stand/.stand/docs/visual-report-images-live-with-doc__20261105_094553.md
 stand/.stand/docs/visual-report-instance-repair__20261105_142844.md

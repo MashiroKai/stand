@@ -203,26 +203,6 @@ object ThinkingCaps:
         note = Some("端点值域 none/low/medium/high/xhigh/max；thinking 开关键无效")
       )
     ),
-    // deepseek-flash @ UTSC（LiteLLM）：六档全收原生，关归零——同一模型换网关值域不同。
-    "https://api.llm.ustc.edu.cn/v1/chat/completions" -> Map(
-      "deepseek-flash" -> EndpointThinkingCap(
-        canOff = true,
-        offWire = Some(Json.obj("reasoning_effort" -> "none".asJson)),
-        offNote = Some("实测思考归零"),
-        knob = Some("reasoning_effort"),
-        tiers = native(allTiers),
-        note = Some("同一模型换网关值域不同：六档全收原生；关同样归零")
-      ),
-      // glm-5.3-flash @ UTSC（openai 面）：不可关（disabled/none 均 400）；档位与
-      // thinking:{type:enabled} 并发被接受；不带档位的 enabled = 端点默认档（高于 high）。
-      "glm-5.3-flash" -> EndpointThinkingCap(
-        canOff = false,
-        offNote = Some("不可关 — disabled / none 均 400"),
-        knob = Some("reasoning_effort"),
-        tiers = native(allTiers, coolNote),
-        note = Some("实发 reasoning_effort + thinking:{type:enabled} 并发；不带档位的 enabled 等于端点默认档，显著高于 high")
-      )
-    ),
     // gemini-4-neon @ IricalGemini：软旋钮不可关（none 仅压至约 6 成）；其余键全被忽略。
     "https://sub.lrical.com/chat/completions" -> Map(
       "gemini-4-neon" -> EndpointThinkingCap(

@@ -7,7 +7,7 @@
  * `usage_http.rs`（401/403 = 鉴权拒绝；2xx 之外的其它状态或非法 JSON = 确定性失败）。
  * LiteLLM 腿为本仓自研：`GET {origin}/key/info` 是 LiteLLM Proxy 的标准端点
  * （docs.litellm.ai），对虚拟 key 开放的部署可直接读出 spend / max_budget /
- * budget_duration（2026-12-13 对 api.llm.ustc.edu.cn 实测通过）。
+ * budget_duration（2026-12-13 对 某自托管 LiteLLM 网关 实测通过）。
  *
  * 形态照 [[ProviderModelProbe]] 同族：JDK HttpClient（`HttpFaces.outboundSystemProxy10s`
  * ——出站必经 nebflow.net，AGENTS.md 出站网络层纪律）、15s 有界诊断超时、错误面
