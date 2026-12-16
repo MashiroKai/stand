@@ -773,13 +773,14 @@ span.nf-rcpt-note { cursor: default; }
 .nf-dv-foldallbtn:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 /* 逐块接受/拒绝（D6 核心）：merge 默认把按钮绝对定位在行尾、高约 17px；改壳为
-   **行内动作带**（position: static）＋每颗 ≥44px，绝不被顶部浮钮/卡头压住。
+   **行内动作带**（position: static），绝不被顶部浮钮/卡头压住。
    canvas 特质批 2026-11-19（作者令「逐块接受的样式也要参考 canvas 的控件风格」）：
-   几何/状态档与②（右下角控件带成员）同族同档 —— 尺寸 `--nf-dv-ctl-size`(48) /
-   胶囊圆角 `--nf-dv-band-radius`(999) / hover 1.05・active 0.96・disabled .35・
+   状态档 / 圆角 / 动效与②（右下角控件带成员）同族 —— 胶囊圆角
+   `--nf-dv-band-radius`(999) / hover 1.05・active 0.96・disabled .35 /
    focus `2px rgb(var(--sapphire)/0.5)` / 动效 0.18s 标准缓动（= glass.css §③
-   圆钮级浮件档与 `.canvas-zoom-btn` 的同一档）。底色保留语义 tint（`.canvas-*`
-   的选中档本就是「胶囊底 + 语义字」）。 */
+   圆钮级浮件档与 `.canvas-zoom-btn` 的同一档）。底色保留语义 tint。
+   尺寸自 2026-12-16 16:30 作者反馈起改走共享紧凑档（--nf-dv-chunkbtn-size/icon），
+   详见下方块尾幽灵圆钮注释。 */
 /* 渲染修复（2026-11-22 手机 diff 批）→ 定稿 ②（2026-12-01 选 B，块尾幽灵行）：
    vendor 把 .cm-chunkButtons 建为 .cm-deletedChunk 的**首子件**（deletedLine 之前），
    流内直排会插在删除块上方（块首）。定稿 = 块内**尾行**：块改 flex column、控件行
@@ -823,16 +824,18 @@ span.nf-rcpt-note { cursor: default; }
   pointer-events: none;
 }
 .nf-dv .cm-deletedChunk .cm-chunkButtons > * { pointer-events: auto; }
-/* 块尾幽灵圆钮（定稿 ② + 2026-12-02 续令）：与画布查看器底栏圆钮（.g2-fab / .ask-fab /
-   .canvas-diff-fab）同族同尺寸（桌面 --cv-size-circle 40px / 手机 --band-d 48px，
-   图标 --cv-icon 18px / --band-icon）；图标与描边同色（--nf-dv-accept-fg 绿 /
-   --nf-dv-reject-fg 红）。 */
+/* 块尾幽灵圆钮（定稿 ② + 2026-12-02 续令；2026-12-16 16:30 作者反馈
+   「逐行确认的那个按钮可以小一些吗？感觉没必要那么大」→ 紧凑档）：
+   尺寸/图标唯一出生态 = css/stand-tokens.css 的 `--nf-dv-chunkbtn-size` /
+   `--nf-dv-chunkbtn-icon`（桌面 28/14、手机 body.mobile-layer 36/16；不再沿用
+   canvas 悬浮圆钮档 40/48）。图标与描边同色（--nf-dv-accept-fg 绿 /
+   --nf-dv-reject-fg 红），圆角/状态档/hover·active·disabled/focus 不变。 */
 .nf-dv .cm-deletedChunk .cm-chunkButtons button,
 .nf-dv .nf-dv-chunkbtn {
-  width: var(--cv-size-circle, 40px);
-  height: var(--cv-size-circle, 40px);
-  min-width: var(--cv-size-circle, 40px);
-  min-height: var(--cv-size-circle, 40px);
+  width: var(--nf-dv-chunkbtn-size);
+  height: var(--nf-dv-chunkbtn-size);
+  min-width: var(--nf-dv-chunkbtn-size);
+  min-height: var(--nf-dv-chunkbtn-size);
   margin: 0;
   padding: 0;
   display: inline-flex;
@@ -847,26 +850,14 @@ span.nf-rcpt-note { cursor: default; }
 }
 .nf-dv .cm-deletedChunk .cm-chunkButtons button svg,
 .nf-dv .nf-dv-chunkbtn svg {
-  width: var(--cv-icon, 18px);
-  height: var(--cv-icon, 18px);
+  width: var(--nf-dv-chunkbtn-icon);
+  height: var(--nf-dv-chunkbtn-icon);
   pointer-events: none;
 }
 .nf-dv .cm-deletedChunk .cm-chunkButtons button.nf-dv-chunkbtn-reject,
 .nf-dv .nf-dv-chunkbtn.nf-dv-chunkbtn-reject {
   color: var(--nf-dv-reject-fg);
   border-color: var(--nf-dv-reject-fg);
-}
-body.mobile-layer .nf-dv .cm-deletedChunk .cm-chunkButtons button,
-body.mobile-layer .nf-dv .nf-dv-chunkbtn {
-  width: var(--band-d, 48px);
-  height: var(--band-d, 48px);
-  min-width: var(--band-d, 48px);
-  min-height: var(--band-d, 48px);
-}
-body.mobile-layer .nf-dv .cm-deletedChunk .cm-chunkButtons button svg,
-body.mobile-layer .nf-dv .nf-dv-chunkbtn svg {
-  width: var(--band-icon, 20px);
-  height: var(--band-icon, 20px);
 }
 @media (hover: hover) {
   .nf-dv .cm-deletedChunk .cm-chunkButtons button:hover,

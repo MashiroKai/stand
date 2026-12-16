@@ -584,6 +584,10 @@ test.describe('diff edit inline review', () => {
       };
       const hr = root?.getBoundingClientRect();
       const pr = pane?.getBoundingClientRect();
+      const chunkBtn = root?.querySelector('.nf-dv-chunkbtn-accept');
+      const chunkIcon = chunkBtn?.querySelector('svg');
+      const cbr = chunkBtn?.getBoundingClientRect();
+      const cir = chunkIcon?.getBoundingClientRect();
       return {
         inPane: !!pane,
         fillW: !!hr && !!pr && Math.abs(hr.width - pr.width) <= 2,
@@ -601,6 +605,14 @@ test.describe('diff edit inline review', () => {
         tokenDelBg: token('--nf-dv-del-bg', 'bg'),
         addBg: cs(addRow)?.backgroundColor,
         tokenAddBg: token('--nf-dv-add-bg', 'bg'),
+        // 逐块 ✓/✕ 紧凑档（作者 2026-12-16 16:30 反馈：按钮太大 → 桌面 28 / 图标 14）
+        chunkBtnW: cbr?.width,
+        chunkBtnH: cbr?.height,
+        chunkIconW: cir?.width,
+        chunkIconH: cir?.height,
+        chunkBtnRadius: cs(chunkBtn)?.borderRadius,
+        chunkBtnSizeToken: cs(chunkBtn)?.getPropertyValue('--nf-dv-chunkbtn-size').trim(),
+        chunkBtnIconToken: cs(chunkBtn)?.getPropertyValue('--nf-dv-chunkbtn-icon').trim(),
       };
     });
     expect(shell.inPane).toBe(true);
@@ -615,6 +627,17 @@ test.describe('diff edit inline review', () => {
     expect(shell.gutterBg).toBe(shell.tokenGutterBg);
     expect(shell.delBg).toBe(shell.tokenDelBg);
     expect(shell.addBg).toBe(shell.tokenAddBg);
+    expect(shell.chunkBtnSizeToken).toBe('28px');
+    expect(shell.chunkBtnIconToken).toBe('14px');
+    expect(shell.chunkBtnW).toBeGreaterThanOrEqual(27.5);
+    expect(shell.chunkBtnW).toBeLessThanOrEqual(28.5);
+    expect(shell.chunkBtnH).toBeGreaterThanOrEqual(27.5);
+    expect(shell.chunkBtnH).toBeLessThanOrEqual(28.5);
+    expect(shell.chunkIconW).toBeGreaterThanOrEqual(13.5);
+    expect(shell.chunkIconW).toBeLessThanOrEqual(14.5);
+    expect(shell.chunkIconH).toBeGreaterThanOrEqual(13.5);
+    expect(shell.chunkIconH).toBeLessThanOrEqual(14.5);
+    expect(shell.chunkBtnRadius).toBe('999px');
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.screenshot({ path: join(evidenceDir, 'desktop-dark-diff-pending.png') });

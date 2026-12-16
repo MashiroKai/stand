@@ -215,13 +215,14 @@ try {
       && !!res.chunkReject
       && res.bandRejects.every((b) => b.count === 2 && !b.hasCircle && b.paths.length === 0 && b.raw === res.chunkReject.raw);
 
-    const checkChunkSize = (res, expectedPx) => !!res.chunkAcceptBtn && !!res.chunkRejectBtn && !!res.bandAcceptBtn
+    // 逐块紧凑档（2026-12-16 16:30 作者反馈）：不再与底栏悬浮圆钮同尺寸 ——
+    // 尺寸/图标走 --nf-dv-chunkbtn-size/icon（桌面 28/14、手机 36/16）。
+    const checkChunkSize = (res, expectedPx, expectedIconPx) => !!res.chunkAcceptBtn && !!res.chunkRejectBtn && !!res.bandAcceptBtn
       && res.chunkAcceptBtn.w === expectedPx && res.chunkAcceptBtn.h === expectedPx
       && res.chunkRejectBtn.w === expectedPx && res.chunkRejectBtn.h === expectedPx
-      && res.chunkAcceptBtn.w === res.bandAcceptBtn.w && res.chunkAcceptBtn.h === res.bandAcceptBtn.h
-      && res.chunkAcceptBtn.svgW === res.bandAcceptBtn.svgW && res.chunkRejectBtn.svgW === res.bandAcceptBtn.svgW
-      && res.chunkAcceptBtn.borderW === res.bandAcceptBtn.borderW
-      && (!res.mobile ? (!!res.bandExitBtn && res.chunkAcceptBtn.w === res.bandExitBtn.w && res.chunkAcceptBtn.svgW === res.bandExitBtn.svgW) : true);
+      && res.chunkAcceptBtn.svgW === expectedIconPx && res.chunkAcceptBtn.svgH === expectedIconPx
+      && res.chunkRejectBtn.svgW === expectedIconPx && res.chunkRejectBtn.svgH === expectedIconPx
+      && res.chunkAcceptBtn.borderW === res.bandAcceptBtn.borderW;
 
     const checkSemanticColors = (res) => !!res.chunkAcceptBtn && !!res.chunkRejectBtn
       && !!res.bandAcceptBtn && !!res.bandRejectBtn && !!res.bandExitBtn
@@ -238,9 +239,9 @@ try {
     record(`S1-count-subbar-${theme}`, `浮动胶囊计数红绿与符号并存 (${theme})`, checkCounts(p.subbar), JSON.stringify(p.subbar));
     record(`S2-count-title-${theme}`, `标题胶囊计数红绿与符号并存 (${theme})`, checkCounts(p.title), JSON.stringify(p.title));
     record(`S3-icon-parity-${theme}`, `全部拒绝(桌/手)与逐块拒绝同形单叉 (${theme})`, checkIcons(p), JSON.stringify({ band: p.bandRejects, chunk: p.chunkReject }));
-    record(`S4-chunk-size-desktop-${theme}`, `桌面逐条圆钮与底栏圆钮同尺寸 40px / 图标 18px (${theme})`, checkChunkSize(p, 40),
+    record(`S4-chunk-size-desktop-${theme}`, `桌面逐条紧凑圆钮 28px / 图标 14px (${theme})`, checkChunkSize(p, 28, 14),
       JSON.stringify({ accept: p.chunkAcceptBtn, reject: p.chunkRejectBtn, exit: p.bandExitBtn }));
-    record(`S5-chunk-size-mobile-${theme}`, `手机逐条圆钮与底栏圆钮同尺寸 48px / 图标 18px (${theme})`, checkChunkSize(pm, 48),
+    record(`S5-chunk-size-mobile-${theme}`, `手机逐条紧凑圆钮 36px / 图标 16px (${theme})`, checkChunkSize(pm, 36, 16),
       JSON.stringify({ accept: pm.chunkAcceptBtn, reject: pm.chunkRejectBtn, exit: pm.bandExitBtn }));
     record(`S6-semantic-color-${theme}`, `逐条接受绿/拒绝红同色，底栏回归规范 canvas 按钮样式 (${theme})`, checkSemanticColors(p),
       JSON.stringify({ chunkA: p.chunkAcceptBtn, chunkR: p.chunkRejectBtn, bandA: p.bandAcceptBtn, bandR: p.bandRejectBtn, exit: p.bandExitBtn }));
@@ -275,7 +276,7 @@ try {
       });
       await page.addStyleTag({ content: '.nf-dv .nf-dv-chunkbtn { width: 44px !important; height: 44px !important; }' });
       const n3 = await probe();
-      const n3SizeFail = !checkChunkSize(n3, 40);
+      const n3SizeFail = !checkChunkSize(n3, 28, 14);
       const n3ColorsStillPass = checkSemanticColors(n3) && checkCounts(n3.subbar);
       record('N3-neg-chunk-size', '负控3：逐条圆钮改回 44px -> 仅尺寸判据失败，颜色/计数不误报', n3SizeFail && n3ColorsStillPass,
         JSON.stringify({ sizeFail: n3SizeFail, colorsPass: n3ColorsStillPass }));
@@ -287,7 +288,7 @@ try {
       await page.addStyleTag({ content: '.nf-dv .nf-dv-chunkbtn.nf-dv-chunkbtn-reject { color: var(--nf-dv-accept-fg) !important; border-color: var(--nf-dv-accept-fg) !important; }' });
       const n4 = await probe();
       const n4ColorFail = !checkSemanticColors(n4);
-      const n4SizeStillPass = checkChunkSize(n4, 40) && checkCounts(n4.subbar);
+      const n4SizeStillPass = checkChunkSize(n4, 28, 14) && checkCounts(n4.subbar);
       record('N4-neg-chunk-color', '负控4：逐条拒绝复现绿圈 -> 仅颜色判据失败，尺寸/计数不误报', n4ColorFail && n4SizeStillPass,
         JSON.stringify({ colorFail: n4ColorFail, sizePass: n4SizeStillPass }));
     }

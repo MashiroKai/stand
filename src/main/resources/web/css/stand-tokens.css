@@ -971,6 +971,20 @@ html[data-theme="dark"] {
   --nf-dv-ctl-hover-scale: var(--cv-hover-scale, 1.05);
   --nf-dv-ctl-active-scale: var(--cv-active-scale, 0.96);
   --nf-dv-ctl-disabled-opacity: 0.35;
+  /* 逐块接受/拒绝钮紧凑档（作者 2026-12-16 16:30 反馈「逐行确认的那个按钮可以小
+     一些吗？感觉没必要那么大」）：共享 diff 组件内唯一出生态。原先逐块钮沿用
+     canvas 悬浮圆钮档（桌面 --cv-size-circle 40 / 手机 --band-d 48），行内块尾
+     动作带用不上那么大；现改为 28/14（桌面）、36/16（手机，见下方
+     body.mobile-layer；36 = 手机层小圆钮紧凑档，同 .stand-fab-pill-btn.ask-fab）。
+     圆角 / 语义色 / hover·active·disabled / focus 档一律沿用既有 token。 */
+  --nf-dv-chunkbtn-size: 28px;
+  --nf-dv-chunkbtn-icon: 14px;
+}
+/* 手机档紧凑档（body.mobile-layer 由手机层 bootstrap 挂在 body；所有装置只装
+   stand-tokens.css 也能解析到手机档，不依赖 mobileLayer.css 的 --band-d）。 */
+body.mobile-layer {
+  --nf-dv-chunkbtn-size: 36px;
+  --nf-dv-chunkbtn-icon: 16px;
 }
 /* 暗档只留**真正需要分档**的两枚灰前景（设计统一批 2026-12-06：色底已由
    语义令牌自己翻档，本块原先 8 条色值覆盖随之退役 —— 一份值只有一处出生）。 */
