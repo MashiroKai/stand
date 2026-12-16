@@ -55,9 +55,11 @@ class ShutdownWatchdogSpec extends CatsEffectSuite:
   test("bounded contains a failing step and continues") {
     for
       t0 <- IO.monotonic
-      result <- ShutdownWatchdog.bounded("failing-step", 1.second)(
-        IO.raiseError[Unit](new IllegalStateException("boom"))
-      ).attempt
+      result <- ShutdownWatchdog
+        .bounded("failing-step", 1.second)(
+          IO.raiseError[Unit](new IllegalStateException("boom"))
+        )
+        .attempt
       elapsed <- IO.monotonic.map(_ - t0)
     yield
       assertEquals(result, Right(()), "a failing shutdown step is logged, not propagated")
