@@ -106,7 +106,13 @@ final case class WsConnectRequest(
   subprotocol: Option[String] = None,
   viaProxy: Option[ProxyEndpoint] = None,
   connectTimeout: FiniteDuration = 15.seconds,
-  version: Option[HttpClient.Version] = None
+  version: Option[HttpClient.Version] = None,
+  /**
+   * 多令牌 subprotocol offer（2026-12-16 大数据断链批）：与 [[subprotocol]] 并存，
+   * 一并加入 JDK `Builder.subprotocols(...)`（`Sec-WebSocket-Protocol` 请求头）。服务端
+   * 只能回显其中一个令牌（RFC 6455 选择语义；JDK 校验回显令牌必须 ∈ offer 列表）。
+   */
+  subprotocols: List[String] = Nil
 )
 
 object HttpFaces:
@@ -541,7 +547,8 @@ object HttpFaces:
   def wsConnect(req: WsConnectRequest): CompletableFuture[WebSocket] =
     val b = wsClientFor(req).newWebSocketBuilder()
     req.headers.foreach { case (k, v) => b.header(k, v); () }
-    req.subprotocol.foreach(b.subprotocols(_))
+    val tokens = (req.subprotocol.toList ++ req.subprotocols).map(_.trim).filter(_.nonEmpty).distinct
+    if tokens.nonEmpty then b.subprotocols(tokens.head, tokens.tail*)
     b.buildAsync(req.uri, req.listener)
 
   // —— 阶段 3 第三批：每调用新建的完整策略 client 与既有 client 的 WS upgrade 构造（2026-12-02）——
@@ -564,11 +571,13 @@ object HttpFaces:
   def wsBuilderOn(
     client: HttpClient,
     headers: List[(String, String)] = Nil,
-    subprotocol: Option[String] = None
+    subprotocol: Option[String] = None,
+    subprotocols: List[String] = Nil
   ): WebSocket.Builder =
     val b = client.newWebSocketBuilder()
     headers.foreach { case (k, v) => b.header(k, v); () }
-    subprotocol.foreach(b.subprotocols(_))
+    val tokens = (subprotocol.toList ++ subprotocols).map(_.trim).filter(_.nonEmpty).distinct
+    if tokens.nonEmpty then b.subprotocols(tokens.head, tokens.tail*)
     b
 
 end HttpFaces

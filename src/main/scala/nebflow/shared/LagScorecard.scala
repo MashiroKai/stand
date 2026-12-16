@@ -64,12 +64,11 @@ final case class LagThresholds(
    */
   historyP95Ms: Long = 2000L,
   /**
-   * `getHistory` 单页响应字节上限。服务端硬钳（`WsSessionChatHandlers`）：
-   * DefaultHistoryMaxBytes = 2 MiB，整帧兜底 MaxHistoryPageFrameBytes = 3 MiB
-   * （默认 maxBytes 下 frameCap = 2 MiB + 32 KiB）。取 2.5 MiB 为回归线：
-   * 超过说明响应钳制被绕过或失效。
+   * `getHistory` 单页响应字节上限。服务端硬钳（`WsSessionChatHandlers`，2026-12-16
+   * 大数据断链 P1-1 下调）：DefaultHistoryMaxBytes = 512 KiB，整帧兜底
+   * MaxHistoryPageFrameBytes = 1 MiB。取 640 KiB 为回归线：超过说明响应钳制被绕过或失效。
    */
-  historyMaxBytes: Long = 2560L * 1024L
+  historyMaxBytes: Long = 640L * 1024L
 )
 
 /**
@@ -119,6 +118,17 @@ final class LagScorecard(
 
   private val uplinkDepths = new ConcurrentHashMap[String, Integer]()
   private val uplinkCapacityRef = new AtomicInteger(LagScorecard.DefaultUplinkCapacity)
+  private val downlinkDepths = new ConcurrentHashMap[String, Integer]()
+  private val downlinkCapacityRef = new AtomicInteger(LagScorecard.DefaultDownlinkCapacity)
+
+  // ── P1-5 健康面（2026-12-16 大数据断链批）：写停顿 / 协议 / pong / 降级原因 ──
+  private val writeStallEvents = new AtomicLong(0L)
+  private val writeStallAtMs = new AtomicLong(0L)
+  private val writeStallRecentCounter = new TimedCounter
+  @volatile private var portalProtocolValue: String = "unknown"
+  @volatile private var lastPongAgeMsValue: Long = -1L
+  private val degradedFlags = new ConcurrentHashMap[String, java.lang.Boolean]()
+  private val degradedEvents = new ConcurrentHashMap[String, TimedCounter]()
 
   /** 历史分页样本环：(耗时 ms, 响应字节数)。 */
   private val historySamples = scala.collection.mutable.ArrayBuffer.empty[(Long, Long)]
@@ -155,7 +165,44 @@ final class LagScorecard(
 
   def removeUplinkCycle(cycleId: String): Unit =
     uplinkDepths.remove(cycleId)
+    downlinkDepths.remove(cycleId)
     ()
+
+  /** 下行队列深度读数（每周期一条，cycleId 通常 = requestId）。 */
+  def updateDownlinkDepth(cycleId: String, depth: Int, capacity: Int): Unit =
+    if capacity > 0 then downlinkCapacityRef.set(capacity)
+    downlinkDepths.put(cycleId, Integer.valueOf(math.max(0, depth)))
+    ()
+
+  def removeDownlinkCycle(cycleId: String): Unit =
+    downlinkDepths.remove(cycleId)
+    ()
+
+  /** 写停顿事件（P1-5）：累计次数 + 最近时刻 + 5 分钟窗降级原因 `write-stall`。 */
+  def recordWriteStall(nowMs: Long = System.currentTimeMillis()): Unit =
+    writeStallEvents.incrementAndGet()
+    writeStallAtMs.set(nowMs)
+    writeStallRecentCounter.record()
+    recordDegradedEvent("write-stall")
+
+  /** 活跃降级旗标（如 `v2-off` / `compression-poisoned`）：active=false 即清除。 */
+  def setDegradedFlag(reason: String, active: Boolean): Unit =
+    if active then degradedFlags.put(reason, java.lang.Boolean.TRUE)
+    else degradedFlags.remove(reason)
+    ()
+
+  /**
+   * 事件型降级原因（窗口内出现过即列入 `degradedReasons`）：如 `queue-saturated` /
+   * `reasm-timeout` / `overflow` / `write-stall`。
+   */
+  def recordDegradedEvent(reason: String): Unit =
+    val c = degradedEvents.computeIfAbsent(reason, _ => new TimedCounter)
+    c.record()
+
+  def setPortalProtocol(proto: String): Unit =
+    portalProtocolValue = if proto == null || proto.isEmpty then "unknown" else proto
+
+  def setLastPongAgeMs(ageMs: Long): Unit = lastPongAgeMsValue = ageMs
 
   // ── 读数 ────────────────────────────────────────────────────────────
 
@@ -168,6 +215,39 @@ final class LagScorecard(
       val v = it.next().intValue()
       if v > max then max = v
     max
+
+  def downlinkQueueCapacity: Int = downlinkCapacityRef.get()
+
+  def downlinkQueueDepth: Int =
+    var max = 0
+    val it = downlinkDepths.values().iterator()
+    while it.hasNext do
+      val v = it.next().intValue()
+      if v > max then max = v
+    max
+
+  def writeStallCount: Long = writeStallEvents.get()
+  def lastWriteStallAt: Long = writeStallAtMs.get()
+  def portalProtocol: String = portalProtocolValue
+  def lastPongAgeMs: Long = lastPongAgeMsValue
+
+  /** 降级原因（固定基础顺序 + 未知键排序；活跃旗标 ∪ 窗口内事件）。 */
+  def degradedReasons: List[String] =
+    val base = List("queue-saturated", "write-stall", "v2-off", "compression-poisoned", "reasm-timeout", "overflow")
+    val known = base.filter { r =>
+      degradedFlags.get(r) == java.lang.Boolean.TRUE ||
+      Option(degradedEvents.get(r)).exists(_.recentCount > 0L)
+    }
+    val extras = scala.collection.mutable.ArrayBuffer.empty[String]
+    val flagIt = degradedFlags.entrySet().iterator()
+    while flagIt.hasNext do
+      val e = flagIt.next()
+      if e.getValue == java.lang.Boolean.TRUE && !base.contains(e.getKey) then extras += e.getKey
+    val evIt = degradedEvents.entrySet().iterator()
+    while evIt.hasNext do
+      val e = evIt.next()
+      if !base.contains(e.getKey) && e.getValue.recentCount > 0L then extras += e.getKey
+    known ++ extras.sorted.toList
 
   def inboxFullRecent: Long = inboxFullCounter.recentCount
   def inboxFullTotal: Long = inboxFullCounter.totalCount
@@ -244,8 +324,11 @@ final class LagScorecard(
     Json.obj(
       "degraded" -> reasonsList.nonEmpty.asJson,
       "reasons" -> reasonsList.asJson,
+      "degradedReasons" -> degradedReasons.asJson,
       "uplinkQueueDepth" -> uplinkQueueDepth.asJson,
       "uplinkQueueCapacity" -> uplinkQueueCapacity.asJson,
+      "downlinkQueueDepth" -> downlinkQueueDepth.asJson,
+      "downlinkQueueCapacity" -> downlinkQueueCapacity.asJson,
       "inboxFull" -> Json.obj(
         "recent5m" -> inboxFullRecent.asJson,
         "total" -> inboxFullTotal.asJson
@@ -271,6 +354,10 @@ final class LagScorecard(
         "maxBytes" -> hist.maxBytes.asJson
       ),
       "uplinkCoalescedTotal" -> uplinkCoalescedTotal.asJson,
+      "writeStalls" -> writeStallCount.asJson,
+      "lastWriteStallAt" -> lastWriteStallAt.asJson,
+      "portalProtocol" -> portalProtocol.asJson,
+      "lastPongAgeMs" -> lastPongAgeMs.asJson,
       "thresholds" -> Json.obj(
         "inboxFullPer5Min" -> thresholds.inboxFullPer5Min.asJson,
         "outboundConnectTimeoutsPer5Min" -> thresholds.outboundConnectTimeoutsPer5Min.asJson,
@@ -295,6 +382,9 @@ final class LagScorecard(
       s"historyCount=${hist.count} historyP50Ms=${hist.p50Ms} historyP95Ms=${hist.p95Ms} " +
       s"historyP95Bytes=${hist.p95Bytes} historyMaxBytes=${hist.maxBytes} " +
       s"coalesced=${uplinkCoalescedTotal} " +
+      s"downlinkQueueDepth=${downlinkQueueDepth}/${downlinkQueueCapacity} " +
+      s"writeStalls=${writeStallCount} portalProtocol=$portalProtocol lastPongAgeMs=$lastPongAgeMs " +
+      s"degradedReasons=[${degradedReasons.mkString(";")}] " +
       s"reasons=[${reasonsList.mkString(";")}]"
 
   /**
@@ -321,6 +411,14 @@ final class LagScorecard(
     deviceOfflineCounter.reset()
     uplinkCoalescedCounter.set(0L)
     uplinkDepths.clear()
+    downlinkDepths.clear()
+    writeStallEvents.set(0L)
+    writeStallAtMs.set(0L)
+    writeStallRecentCounter.reset()
+    portalProtocolValue = "unknown"
+    lastPongAgeMsValue = -1L
+    degradedFlags.clear()
+    degradedEvents.clear()
     historySamples.synchronized(historySamples.clear())
     warnLimiter.clear()
 
@@ -335,6 +433,7 @@ object LagScorecard:
   val AlertWindowMs: Long = 60_000L
   val DefaultWindowMs: Long = 300_000L
   val DefaultUplinkCapacity: Int = 64
+  val DefaultDownlinkCapacity: Int = 64
 
   val SweepIntervalSec: Int =
     sys.props.getOrElse("nebflow.lag.sweepIntervalSec", "60").toInt.max(10)

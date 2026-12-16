@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.BotStore
+import nebflow.shared.UiMessage
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
@@ -16,6 +17,32 @@ import org.http4s.dsl.io.*
  * 经 RestApiRoutes.routes 级联挂载,各臂首段路径字面量与其余域互不重叠。
  */
 private[gateway] object SessionRoutes:
+
+  /**
+   * P1-2（2026-12-16 大数据断链批）：REST 历史腿单页响应字节上限。与 WS 历史腿
+   * 默认页预算对齐（512 KiB）；超限时裁掉最旧消息并推进 `offset`（保留最新尾部），
+   * 加性字段 `truncated`/`byteCap` 回显。`latest` 与普通分页均受限；本地直连
+   * `limit=all/0` 批量导出面不受此限（但隧道来源的 `limit=all/0` 被拒，见路由）。
+   */
+  private[gateway] val HistoryResponseByteCap: Int = WsSessionChatHandlers.DefaultHistoryMaxBytes
+
+  private def jsonUtf8Bytes(j: Json): Long =
+    j.noSpaces.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong
+
+  private[gateway] def trimHistoryMessagesToBytes(
+    messages: List[UiMessage],
+    capBytes: Int
+  ): (List[UiMessage], Int) =
+    if messages.isEmpty || capBytes <= 0 then (messages, 0)
+    else
+      val sizes = messages.map(m => jsonUtf8Bytes(m.asJson))
+      var total = sizes.sum
+      var dropCount = 0
+      while dropCount < messages.size - 1 && total > capBytes.toLong do
+        total -= sizes(dropCount)
+        dropCount += 1
+      if dropCount == 0 then (messages, 0)
+      else (messages.drop(dropCount), dropCount)
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
@@ -107,28 +134,46 @@ private[gateway] object SessionRoutes:
           // readers: export, index rebuild). Everything else normalizes through the
           // WS leg's own clamp — one paging vocabulary, not two.
           val unlimited = rawLimit.exists(v => v == "all" || v.trim == "0")
-          val latest = req.params.get("latest").contains("true")
-          val limit =
-            if latest then math.max(1, math.min(rawLimit.flatMap(_.toIntOption).getOrElse(4000), 4000))
-            else if unlimited then 0
-            else WsSessionChatHandlers.clampHistoryLimit(rawLimit.flatMap(_.toIntOption))
-          val offset =
-            if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
-          sessionStore.getUiMessages(sessionId, offset, limit).flatMap { case (messages, total) =>
-            val start = if latest then math.max(0, total - limit) else math.min(offset, total)
-            val returned = messages.size
-            Ok(
+          val viaTunnel = nebflow.shared.TunnelOriginMark.isMarked(req)
+          // P1-2（2026-12-16）：`limit=all/0` 不得经隧道拉整表（一次 10MB+ 响应打爆
+          // 弱网隧道/浏览器）；本地直连批量读面保持原样。经隧道时显式 400，前端走分页。
+          if unlimited && viaTunnel then
+            BadRequest(
               Json.obj(
-                "messages" -> messages.asJson,
-                "total" -> total.asJson,
-                "sessionId" -> sessionId.asJson,
-                "latestApplied" -> latest.asJson,
-                "offset" -> start.asJson,
-                "limit" -> limit.asJson,
-                "hasMore" -> (start + returned < total).asJson
+                "error" -> "limit_unbounded_rejected".asJson,
+                "message" -> "limit=all / limit=0 is not served across the relay tunnel; paginate with limit<=500".asJson,
+                "maxLimit" -> WsSessionChatHandlers.MaxHistoryPage.asJson
               )
             )
-          }
+          else
+            val latest = req.params.get("latest").contains("true")
+            val limit =
+              if latest then math.max(1, math.min(rawLimit.flatMap(_.toIntOption).getOrElse(500), 500))
+              else if unlimited then 0
+              else WsSessionChatHandlers.clampHistoryLimit(rawLimit.flatMap(_.toIntOption))
+            val offset =
+              if latest then -1 else req.params.get("offset").flatMap(_.toIntOption).filter(_ >= 0).getOrElse(0)
+            sessionStore.getUiMessages(sessionId, offset, limit).flatMap { case (messages, total) =>
+              val start0 = if latest then math.max(0, total - limit) else math.min(offset, total)
+              val (kept, dropped) =
+                if unlimited then (messages, 0) // 本地直连批量导出面：保持不限量
+                else trimHistoryMessagesToBytes(messages, HistoryResponseByteCap)
+              val start = start0 + dropped
+              val returned = kept.size
+              Ok(
+                Json.obj(
+                  "messages" -> kept.asJson,
+                  "total" -> total.asJson,
+                  "sessionId" -> sessionId.asJson,
+                  "latestApplied" -> latest.asJson,
+                  "offset" -> start.asJson,
+                  "limit" -> limit.asJson,
+                  "hasMore" -> (start + returned < total).asJson,
+                  "truncated" -> (dropped > 0).asJson,
+                  "byteCap" -> HistoryResponseByteCap.asJson
+                )
+              )
+            }
         }
 
       // On-demand fileChanges diff lookup (WS historyPage / injected frames omit

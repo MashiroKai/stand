@@ -653,4 +653,11 @@ class HealthRoutesSpec extends FunSuite:
     assertEquals(lag.downField("uplinkQueueCapacity").as[Int].toOption, Some(64))
     assert(lag.downField("history").downField("p95Ms").succeeded, "history p95 must be present")
     assert(lag.downField("thresholds").downField("inboxFullPer5Min").succeeded, "thresholds must be present")
+    // P1-5（2026-12-16）：新增健康字段面
+    assert(lag.downField("downlinkQueueDepth").as[Int].isRight, "downlinkQueueDepth must be present")
+    assert(lag.downField("degradedReasons").as[List[String]].isRight, "degradedReasons must be an array")
+    assert(lag.downField("writeStalls").as[Long].isRight, "writeStalls must be present")
+    assert(lag.downField("lastWriteStallAt").as[Long].isRight, "lastWriteStallAt must be present")
+    assert(lag.downField("portalProtocol").as[String].isRight, "portalProtocol must be a string")
+    assert(lag.downField("lastPongAgeMs").as[Long].isRight, "lastPongAgeMs must be present")
 end HealthRoutesSpec

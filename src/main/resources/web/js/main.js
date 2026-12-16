@@ -326,7 +326,7 @@ import { applyVoiceSeal } from './voiceSeal.js';
 // window.* 挂钩行与顶层 setInterval/addEventListener 挂点保留在 main.js 原位置)。
 import { stopThinkingTimer } from './main/thinkingTimer.js';
 import { applyLocalFreeze, setFrozenBarState, skipCurrentFreeze } from './main/freeze.js';
-import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators } from './main/historyIndicators.js';
+import { showHistoryLoader, hideHistoryLoader, showHistoryEnd, clearHistoryIndicators, showHistoryLoadFailed } from './main/historyIndicators.js';
 import { updateBgAgentIndicator, bgPanelRowCount, bgAgentKindFromSession, renderBgAgentDropdown, armBgUptimeTick, fetchActiveAgentsOnOpen, clearBgStuck, bgScopeRootForBucket, refreshAllBgAgentIndicators, clearBgTerminalGrace, isBgTerminalGraceActive, BG_TERMINAL_GRACE_MS } from './main/bgAgents.js';
 // 术语统一批（2026-11-06 作者令「统一 根据英文」）：身份/类型徽标词只从单源词表取
 // （js/termWords.js）——后台任务面板的 mode chip 不再走 locale 键。
@@ -2617,6 +2617,27 @@ onMessage('sessionList', (msg, view) => {
   }
 });
 
+/** P1-1 页字节上限（与后端 `WsSessionChatHandlers.DefaultHistoryMaxBytes` = 512 KiB 对齐）。 */
+const HISTORY_PAGE_MAX_BYTES = 512 * 1024;
+
+/**
+ * P1-1（2026-12-16 大数据断链审查）：主会话历史加载**可见失败态 + 手动重试**。
+ * 超时/错误在自动重试耗尽（或不可重试）后显示同一条 `.history-loader` 行上的
+ * 「加载失败 · 点击重试」；点击重置 retryCount 并重发同一请求。重试期间不静默
+ * 隐藏 loading 指示。
+ */
+function showPrimaryHistoryFailure(view, sid, retryOpts) {
+  if (!view || !view.pagination || view.sessionId !== sid) return;
+  showHistoryLoadFailed(t('bgagent.historyLoadFailed'), () => {
+    if (view.sessionId !== sid) return;
+    view.pagination.retryCount = 0;
+    view.pagination.loading = true;
+    view.pagination.pendingReconcile = false;
+    showHistoryLoader();
+    fetchPrimaryHistory(view, sid, retryOpts);
+  });
+}
+
 function fetchPrimaryHistory(view, sid, opts = {}) {
   if (!view?.pagination || !sid) return null;
   if (opts.beforeIndex != null) {
@@ -2624,8 +2645,12 @@ function fetchPrimaryHistory(view, sid, opts = {}) {
     showHistoryLoader();
   }
   return sendTrackedGetHistory(view, sid, opts, {
-    onTimeout: () => {
-      hideHistoryLoader();
+    onTimeout: (_v, _sid, _rid, _opts, willRetry) => {
+      if (willRetry) showHistoryLoader(); // 保持 loading 可见，不静默隐藏
+    },
+    onFailed: (v, targetSid, _rid, retryOpts) => {
+      if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
+      showPrimaryHistoryFailure(v, targetSid, retryOpts);
     },
     onRetry: (v, targetSid, retryOpts) => {
       if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
@@ -2644,21 +2669,36 @@ function handlePrimaryHistoryError(msg, view) {
   view.pagination.loading = false;
   view.pagination.pendingInitialLoad = false;
   view.pagination.pendingReconcile = false;
-  hideHistoryLoader();
-  // Never clear existing rows/cache, never advance cursor, never show history-end on error.
+  // P1-1：重试未耗尽时保持 loading 指示可见（不静默隐藏）；耗尽/不可重试才出可见失败态。
+  // Never clear existing rows/cache, never advance cursor, never show history-end on error
+  // while automatic retries remain.
   if (msg.errorCode === 'cursor_stale') {
+    hideHistoryLoader();
     view.pagination.pendingReconcile = true;
-    fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+    fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
     return;
   }
-  if (cursor != null && view.pagination.hasMore && view.pagination.offset > 0 && state.activeSessionId === sid) {
-    scheduleHistoryRetry(view, sid, { limit: 50, beforeIndex: cursor }, {
-      onRetry: (v, targetSid, retryOpts) => {
+  const retryOpts = (cursor != null && view.pagination.hasMore && view.pagination.offset > 0)
+    ? { limit: 50, beforeIndex: cursor }
+    : { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES };
+  const canRetry = msg.retryable !== false && state.activeSessionId === sid &&
+    (cursor == null || (view.pagination.hasMore && view.pagination.offset > 0));
+  if (canRetry) {
+    const scheduled = scheduleHistoryRetry(view, sid, retryOpts, {
+      onRetry: (v, targetSid, opts2) => {
         if (state.activeSessionId !== targetSid || v.sessionId !== targetSid) return;
-        if (!v.pagination.hasMore || v.pagination.offset <= 0) return;
-        fetchPrimaryHistory(v, targetSid, retryOpts);
+        if (opts2.beforeIndex != null && (!v.pagination.hasMore || v.pagination.offset <= 0)) return;
+        fetchPrimaryHistory(v, targetSid, opts2);
       },
     });
+    if (scheduled) {
+      view.pagination.loading = true;
+      showHistoryLoader();
+    } else {
+      showPrimaryHistoryFailure(view, sid, retryOpts);
+    }
+  } else {
+    showPrimaryHistoryFailure(view, sid, retryOpts);
   }
 }
 
@@ -6266,21 +6306,21 @@ onReconnect((isReconnect) => {
             }, view);
             fetchPrimaryHistory(view, sid, {
               limit: 50,
-              maxBytes: 2 * 1024 * 1024,
+              maxBytes: HISTORY_PAGE_MAX_BYTES,
               ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
             });
           } else {
-            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+            fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
           }
         }).catch(() => {
-          fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: 2 * 1024 * 1024 });
+          fetchPrimaryHistory(view, sid, { limit: 50, maxBytes: HISTORY_PAGE_MAX_BYTES });
         });
       } else {
         view.pagination.pendingInitialLoad = !cached;
         view.pagination.pendingReconcile = !!cached;
         fetchPrimaryHistory(view, sid, {
           limit: 50,
-          maxBytes: 2 * 1024 * 1024,
+          maxBytes: HISTORY_PAGE_MAX_BYTES,
           ...(cached?.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
         });
       }

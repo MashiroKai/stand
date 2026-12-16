@@ -85,10 +85,10 @@ class LagScorecardSpec extends FunSuite:
     List(10L, 20L, 30L, 40L, 5000L).foreach(ms => slow.recordHistoryPage(ms, 1024L))
     assertEquals(slow.reasons, List("historyP95Ms=5000>2000"))
 
-    // 响应字节超 2.5 MiB ⇒ 降级（说明服务端 2 MiB 钳制失效）
+    // 响应字节超 640 KiB 回归线（P1-1 下调：服务端 512 KiB 页上限）⇒ 降级
     val (big, _) = mk()
     big.recordHistoryPage(5L, 3L * 1024L * 1024L)
-    assertEquals(big.reasons, List("historyMaxBytes=3145728>2621440"))
+    assertEquals(big.reasons, List("historyMaxBytes=3145728>655360"))
 
   test("emitSweep：INFO 恒出；越阈 WARN 固定前缀并走 LogRateLimiter 限频（欠账 suppressed）"):
     val (sc, clock) = mk()
@@ -144,5 +144,32 @@ class LagScorecardSpec extends FunSuite:
     val clean = new LagScorecard(nowMs = () => 1_000_000L).healthJson
     assertEquals(clean.hcursor.downField("degraded").as[Boolean].toOption, Some(false))
     assertEquals(clean.hcursor.downField("reasons").as[List[String]].toOption, Some(Nil))
+
+  test("P1-5 健康面：downlinkQueueDepth/degradedReasons/writeStalls/lastWriteStallAt/portalProtocol/lastPongAgeMs"):
+    val (sc, _) = mk()
+    sc.updateDownlinkDepth("r1", 12, 64)
+    sc.recordWriteStall(1_234_567L)
+    assert(sc.writeStallCount == 1L)
+    assertEquals(sc.lastWriteStallAt, 1_234_567L)
+    sc.setPortalProtocol("v2")
+    sc.setLastPongAgeMs(4321L)
+    sc.setDegradedFlag("v2-off", true)
+    sc.setDegradedFlag("compression-poisoned", true)
+    sc.recordDegradedEvent("reasm-timeout")
+    val j = sc.healthJson
+    val c = j.hcursor
+    assertEquals(c.downField("downlinkQueueDepth").as[Int].toOption, Some(12))
+    assertEquals(c.downField("downlinkQueueCapacity").as[Int].toOption, Some(64))
+    assertEquals(c.downField("writeStalls").as[Long].toOption, Some(1L))
+    assertEquals(c.downField("lastWriteStallAt").as[Long].toOption, Some(1_234_567L))
+    assertEquals(c.downField("portalProtocol").as[String].toOption, Some("v2"))
+    assertEquals(c.downField("lastPongAgeMs").as[Long].toOption, Some(4321L))
+    val dr = c.downField("degradedReasons").as[List[String]].toOption.getOrElse(Nil)
+    assert(dr.contains("write-stall"), clue(dr))
+    assert(dr.contains("v2-off"), clue(dr))
+    assert(dr.contains("compression-poisoned"), clue(dr))
+    assert(dr.contains("reasm-timeout"), clue(dr))
+    sc.setDegradedFlag("v2-off", false)
+    assert(!sc.degradedReasons.contains("v2-off"))
 
 end LagScorecardSpec

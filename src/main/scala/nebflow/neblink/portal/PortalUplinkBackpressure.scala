@@ -597,6 +597,14 @@ private[neblink] object PortalRelayMetrics:
   private val uplinkCoalescedFrames = new AtomicLong(0L)
   private val shortDisconnects = new AtomicLong(0L)
   private val lastTunnelLifetimeMs = new AtomicLong(0L)
+  // P1-5（2026-12-16 大数据断链批）：分片/溢出/控制丢弃/重组超时计数
+  private val fragmentsSent = new AtomicLong(0L)
+  private val fragmentShards = new AtomicLong(0L)
+  private val controlDroppedEvents = new AtomicLong(0L)
+  private val pongQueueDroppedEvents = new AtomicLong(0L)
+  private val downlinkOverflowEvents = new AtomicLong(0L)
+  private val reasmTimeoutEvents = new AtomicLong(0L)
+  private val deadLetterOversizeV1Skipped = new AtomicLong(0L)
 
   // 帧大小分布桶：<1KB / 1-16KB / 16-64KB / 64-256KB / >256KB
   private val frameBucketLt1K = new AtomicLong(0L)
@@ -616,6 +624,45 @@ private[neblink] object PortalRelayMetrics:
   def recordWriteStall(nowMs: Long = System.currentTimeMillis()): Unit =
     writeStallEvents.incrementAndGet()
     lastWriteStallAtMs.set(nowMs)
+    nebflow.shared.LagScorecard.current.recordWriteStall(nowMs)
+
+  def recordFragmentsSent(shards: Long): Unit =
+    fragmentsSent.incrementAndGet()
+    fragmentShards.addAndGet(math.max(0L, shards))
+    ()
+
+  def recordControlDropped(): Unit =
+    controlDroppedEvents.incrementAndGet()
+    nebflow.shared.LagScorecard.current.recordDegradedEvent("overflow")
+    ()
+
+  def recordPongQueueDropped(): Unit =
+    pongQueueDroppedEvents.incrementAndGet()
+    nebflow.shared.LagScorecard.current.recordDegradedEvent("overflow")
+    ()
+
+  def recordDownlinkOverflow(): Unit =
+    downlinkOverflowEvents.incrementAndGet()
+    nebflow.shared.LagScorecard.current.recordDegradedEvent("overflow")
+    nebflow.shared.LagScorecard.current.recordDegradedEvent("queue-saturated")
+    ()
+
+  def recordReasmTimeout(): Unit =
+    reasmTimeoutEvents.incrementAndGet()
+    nebflow.shared.LagScorecard.current.recordDegradedEvent("reasm-timeout")
+    ()
+
+  def recordDeadLetterOversizeV1Skipped(): Unit =
+    deadLetterOversizeV1Skipped.incrementAndGet()
+    ()
+
+  def fragmentsSentCount: Long = fragmentsSent.get()
+  def fragmentShardsCount: Long = fragmentShards.get()
+  def controlDroppedCount: Long = controlDroppedEvents.get()
+  def pongQueueDroppedCount: Long = pongQueueDroppedEvents.get()
+  def downlinkOverflowCount: Long = downlinkOverflowEvents.get()
+  def reasmTimeoutCount: Long = reasmTimeoutEvents.get()
+  def deadLetterOversizeV1SkippedCount: Long = deadLetterOversizeV1Skipped.get()
 
   def lastWriteStallAt: Long = lastWriteStallAtMs.get()
   def writeStallCount: Long = writeStallEvents.get()
@@ -677,7 +724,33 @@ private[neblink] object PortalRelayMetrics:
       s"lastLifeMs=${lastTunnelLifetimeMs.get()} bp=${uplinkBackpressureEvents.get()} " +
       s"waitTimeouts=${uplinkWaitTimeouts.get()} " +
       s"coalesced=${uplinkCoalescedFrames.get()} " +
+      s"fragments=${fragmentsSent.get()}/${fragmentShards.get()} " +
+      s"controlDropped=${controlDroppedEvents.get()} pongQueueDropped=${pongQueueDroppedEvents.get()} " +
+      s"downlinkOverflow=${downlinkOverflowEvents.get()} reasmTimeouts=${reasmTimeoutEvents.get()} " +
       s"frameBuckets=[<1K:${frameBucketLt1K.get()},1-16K:${frameBucket1KTo16K.get()}," +
       s"16-64K:${frameBucket16KTo64K.get()},64-256K:${frameBucket64KTo256K.get()},>256K:${frameBucketGt256K.get()}]"
+
+  /** P1-5 健康面附加读数（`/api/neblink/status` 的 `portalHealth`）。 */
+  def healthJson: io.circe.Json =
+    import io.circe.syntax.*
+    io.circe.Json.obj(
+      "framesFragmented" -> fragmentsSent.get().asJson,
+      "fragmentShards" -> fragmentShards.get().asJson,
+      "controlDropped" -> controlDroppedEvents.get().asJson,
+      "pongQueueDropped" -> pongQueueDroppedEvents.get().asJson,
+      "downlinkOverflow" -> downlinkOverflowEvents.get().asJson,
+      "reasmTimeouts" -> reasmTimeoutEvents.get().asJson,
+      "deadLetterOversizeV1Skipped" -> deadLetterOversizeV1Skipped.get().asJson,
+      "deadLetterEnqueued" -> deadLetterEnqueued.get().asJson,
+      "deadLetterReplayed" -> deadLetterReplayed.get().asJson,
+      "deadLetterDropped" -> deadLetterDroppedMaxAttempts.get().asJson,
+      "uplinkBackpressure" -> uplinkBackpressureEvents.get().asJson,
+      "uplinkWaitTimeouts" -> uplinkWaitTimeouts.get().asJson,
+      "uplinkCoalesced" -> uplinkCoalescedFrames.get().asJson,
+      "writeStalls" -> writeStallEvents.get().asJson,
+      "lastWriteStallAt" -> lastWriteStallAtMs.get().asJson,
+      "shortDisconnects" -> shortDisconnects.get().asJson,
+      "lastTunnelLifetimeMs" -> lastTunnelLifetimeMs.get().asJson
+    )
 
 end PortalRelayMetrics

@@ -191,15 +191,16 @@ class WsHistoryPageCapSpec extends CatsEffectSuite:
     assert(txt.endsWith("[truncated for WebSocket frame size]"))
 
   test("multi-message page exceeding MaxHistoryPageFrameBytes trims oldest and advances offset"):
-    // 5 messages each ~800 KB -> 4 MB total > 3 MiB MaxHistoryPageFrameBytes
+    // 5 messages each ~800 KB: per-message compacted to 256 KiB (P1-1), page frame cap 1 MiB
     val chunk = "x" * (800 * 1024)
     val msgs = (0 until 5).toList.map(i => UiMessage.Ai(text = s"$i:$chunk", timestamp = 1000L + i))
     val (compactedJson, keptMsgs, finalOffset) =
       WsSessionChatHandlers.compactHistoryMessagesForWs(msgs, offset = 10)
-    assertEquals(keptMsgs.size, 3)
-    assertEquals(compactedJson.size, 3)
-    assertEquals(finalOffset, 12)
+    assert(keptMsgs.size >= 3 && keptMsgs.size < 5, s"expected 3-4 kept, got ${keptMsgs.size}")
+    assertEquals(compactedJson.size, keptMsgs.size)
+    assertEquals(finalOffset, 10 + (5 - keptMsgs.size))
     val totalBytes = compactedJson.asJson.noSpaces.getBytes(UTF_8).length
+    assert(totalBytes <= WsSessionChatHandlers.MaxHistoryPageFrameBytes, s"expected <=1MiB frame cap, got $totalBytes")
     assert(totalBytes < PortalMaxWsBytes, s"expected <4MiB, got $totalBytes")
 
   test(
