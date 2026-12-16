@@ -173,7 +173,7 @@ function buildPetEl(pet, action, url, size) {
 /**
  * 给已有的可回落头像节点挂宠物（异步；无 pet / 表 404 时不替换，原节点原样）。
  * 调用方同步拿到的仍是原头像节点 —— 首帧不等待网络，宠物到位再就地替换。
- * @param {HTMLElement} fallbackNode
+ * @param {Element} fallbackNode
  * @param {BotLike|null|undefined} bot
  * @param {number} [size]
  */
