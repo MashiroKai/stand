@@ -178,3 +178,35 @@ When mode B is enabled, the engine MUST let the author pick the target line in t
 #### Scenario: [UDP-SCN-022] Target line is picked in the panel with a protected-hit prompt
 - **WHEN** the author enables mode B on a project and picks a target line in the panel
 - **THEN** the panel defaults to the current branch, lists existing branches only without creating `dev`, and when the picked line matches the protected targets it prompts on the spot to change the line or unprotect it
+
+### Requirement: [UDP-REQ-015] Automatic merge follows pre-merge, test-on-merged-result, local fix, then green landing; the baseline never carries red
+
+Every automatic merge SHALL follow this order (author statement 2026-12-16): (1) pre-merge the current target line into the batch's own local independent branch; (2) run merge-time checks on that merged result, never on the unmerged branch tip; (3) when any red appears, the batch MUST fix it on its own branch and re-test until no new red remains; (4) only after all local checks pass with no new red may the merged result land on the target line; (5) the baseline MUST NEVER carry red. Existing baseline reds are legacy debt to be cleared, not permission to land new red.
+
+#### Scenario: [UDP-SCN-031] Pre-merge into the batch branch and test the merged result
+- **WHEN** a batch is ready to land on the target line
+- **THEN** the target line tip is pre-merged with the batch's local branch into a merged result M, checks run on M rather than on the unmerged branch tip, and the target ref stays unchanged until landing
+
+#### Scenario: [UDP-SCN-032] Red found on the merged result is fixed on the batch branch and re-tested until no new red
+- **WHEN** the merge-time checks on merged result M report a red result
+- **THEN** landing does not happen, the per-test red results are returned to the batch, and the batch fixes them on its own branch, resubmits, and is re-tested on the new merged result until no new red remains
+
+#### Scenario: [UDP-SCN-033] Only a green merged result lands and the baseline never carries red
+- **WHEN** the merge-time checks on merged result M report no new red
+- **THEN** step (c) may land M on the target line, and no red shall be introduced onto the baseline by this or any other landing
+
+### Requirement: [UDP-REQ-016] Merge-time test scope is three layers: L0 fast static gates, L1 affected-scope tests, L2 full suite only at the release gate
+
+Merge-time verification SHALL use L0 + L1 on every batch; L2 (full suite) SHALL run only before a release, packaging or online publication, on explicit author request, or for a cross-domain large change (several batches merged or shared core touched). L1 test selection SHALL follow a conservative path-to-test-set mapping: a change to a shared module, global style or shared component widens the scope, and cross-domain changes escalate to L2.
+
+#### Scenario: [UDP-SCN-034] L0 fast static gates run on every merge batch in seconds
+- **WHEN** a batch undergoes merge-time verification
+- **THEN** the L0 fast static gates run on the merged result every batch: format gate, gate A (`check-resource-field-surfaces`), dead-copy gate, js-types type check, CSS structure gate when CSS is touched, and other cheap gates the change touches
+
+#### Scenario: [UDP-SCN-035] L1 selects affected tests from the path mapping and escalates conservatively
+- **WHEN** the batch diff touches source code, frontend scripts, styles, check scripts or shared modules
+- **THEN** the affected test set is selected from the path-to-test-set mapping (compile plus related suites/specs/check tests), shared module, global style or shared component changes widen to every dependent spec, and a cross-domain large change escalates to L2
+
+#### Scenario: [UDP-SCN-036] L2 full suite runs only on release, author request or cross-domain large change
+- **WHEN** a batch merges and none of the L2 triggers applies (no impending release or packaging, no explicit author request, not a cross-domain large change)
+- **THEN** the full suite is not run at merge time because merge-time no-new-red rests on L0 + L1, and the full suite remains reserved for the release gate

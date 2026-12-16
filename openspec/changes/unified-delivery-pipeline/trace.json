@@ -436,6 +436,93 @@
         "steps": "实现批 P2 落地后运行 DeliverGateSpec 用例「UDP-030 多条探测命令全跑且全部无新红才落线」；构造含两条探测命令的项目，其中一条有新红，再在面板删掉该条重跑。",
         "expected": "两条都执行并各出逐名结果；任一有新红不落线；面板删除后仅剩一条且通过即落线。"
       }
+    },
+    {
+      "requirement": "UDP-REQ-015",
+      "scenario": "UDP-SCN-031",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：预合并到批次分支并在合并结果上测是 2026-12-16 铁律的 P2/P3 行为，现有试合只在临时树且无统一门禁层。",
+        "steps": "实现批 P2/P3 落地后运行 DeliverGateSpec 用例「UDP-031 预合并到批次分支并在合并结果上测（目标 ref 不动）」；在批次分支预合并目标线后记录测试工作目录与目标 ref。",
+        "expected": "检查在合并结果 M 上执行而非未合并分支 tip；目标 ref 在落线前保持不变。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-015",
+      "scenario": "UDP-SCN-032",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：合并结果有红交回批次分支修到无新红并重测是 2026-12-16 铁律的 P2/P3 行为。",
+        "steps": "实现批 P2/P3 落地后运行 DeliverGateSpec 用例「UDP-032 合并结果有红交回批次分支修到无新红并重测」；在 M 上注入一条新红后观察批次分支修复并重报。",
+        "expected": "新红不落线且逐名结果交回批次；批次在自身分支修复重报后 M 无新红才继续。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-015",
+      "scenario": "UDP-SCN-033",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：仅无新红的合并结果可落线且基线永不带红是 2026-12-16 铁律的 P2/P3 行为。",
+        "steps": "实现批 P2/P3 落地后运行 DeliverGateSpec 用例「UDP-033 仅无新红的合并结果可落线且基线不带红」；分别构造 M 有红与无新红两种落线尝试。",
+        "expected": "有红时 c 步不执行、目标 ref 不变；无新红时落线成功且目标线不新增红。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-016",
+      "scenario": "UDP-SCN-034",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "scripts/run-checks.mjs"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：合并每批跑 L0 快静态门是 2026-12-16 10:28 修正的 P2 行为，现有门禁只有单条检查命令。",
+        "steps": "实现批 P2 落地后运行 DeliverGateSpec 用例「UDP-034 合并每批跑 L0 快静态门」；记录一次合并验证实际执行的 L0 门清单与耗时。",
+        "expected": "格式门、门A check-resource-field-surfaces、死文案门 check-dead-copy-keys、js-types check-js-types、触 CSS 时的 check-css-structure 等 L0 门均在合并时执行且秒级。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-016",
+      "scenario": "UDP-SCN-035",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "src/main/resources/web/js/deliveryConfigPanel.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：L1 按路径→测试集映射表选受影响测试集并保守升级是 2026-12-16 10:28 修正的 P2 行为。",
+        "steps": "实现批 P2 落地后运行 DeliverGateSpec 用例「UDP-035 L1 按路径映射选受影响测试集且公共模块/全局样式/共享组件保守升级」；依次提交 src、web/js、css、scripts/check-* 与公共模块改动。",
+        "expected": "每类改动按映射表选出对应受影响测试集；公共模块/全局样式/共享组件改动扩到全部依赖 spec；跨域大改升级到 L2。"
+      }
+    },
+    {
+      "requirement": "UDP-REQ-016",
+      "scenario": "UDP-SCN-036",
+      "implementation": [
+        "src/main/scala/nebflow/core/project/ChangeAcceptanceEngine.scala",
+        "src/main/scala/nebflow/core/project/DeliveryMergeCoordinator.scala",
+        "src/main/resources/web/js/deliveryConfigPanel.js"
+      ],
+      "tests": [],
+      "manual": {
+        "reason": "设计批交付：L2 全量只在发布上线前、作者明确要求或跨域大改时跑是 2026-12-16 10:28 修正的 P2 行为。",
+        "steps": "实现批 P2 落地后运行 DeliverGateSpec 用例「UDP-036 L2 全量只在发布上线前/作者要求/跨域大改时跑」；在普通小改合并与发布前置两种触发下记录是否跑全量。",
+        "expected": "普通小改合并不跑全量（无新红靠 L0+L1）；发布上线前、作者明确要求或跨域大改时跑一次 L2 全量。"
+      }
     }
   ]
 }
