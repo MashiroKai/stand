@@ -6397,8 +6397,6 @@ html.nf-hide-chat-search [data-chrome="search"] {
   height: var(--fab-size, var(--cv-size-circle, 40px));
   border-radius: var(--ds-radius-pill, 999px);
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
   box-shadow: var(--btn-shadow);
   overflow: hidden;

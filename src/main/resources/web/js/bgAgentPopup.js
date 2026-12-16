@@ -302,8 +302,6 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   border-radius: var(--ds-radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--nf-glass-input-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
   color: var(--color-text);
   font-size: var(--ds-fs-body);
   font-weight: var(--ds-fw-title);
@@ -383,8 +381,6 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   padding: 6px 12px;
   border-radius: var(--ds-radius-pill);
   background: var(--nf-glass-input-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
   border: none;
   box-shadow: var(--nf-glass-shadow);
 }
@@ -505,8 +501,6 @@ body.mobile-layer .bgagent-overlay .bgagent-model-chip {
 }
 .bgagent-turn-actions .bgagent-retry-btn {
   background: var(--nf-glass-input-bg);
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
   color: var(--color-text);
   border: none;
   box-shadow: var(--nf-glass-shadow);

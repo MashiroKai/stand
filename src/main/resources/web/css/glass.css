@@ -1699,3 +1699,18 @@ body.mobile-layer.nf-selecting *::after {
 body.mobile-layer.nf-selecting :is(.mh-idhead-name, .mh-idhead > #session-name, .mobile-back-btn, .mh-chrome-btn) {
   background: var(--nf-glass-input-bg) !important;
 }
+
+/* ── 成员登记：由各消费面迁入的玻璃配方（glass-unify G1 单源；2026-12-17）────── */
+.bgagent-floating-header .bgagent-title-capsule,
+.bgagent-bottom-bar .bgagent-bottom-pill,
+.bgagent-turn-actions .bgagent-retry-btn,
+body.mobile-layer .nf-anchor-menu,
+.mobile-edge-swipe-pill,
+.office-shell :is(.nf-office-fab-row, .nf-office-fab-row-right) .project-open-split {
+  -webkit-backdrop-filter: var(--nf-glass-input-filter);
+  backdrop-filter: var(--nf-glass-input-filter);
+}
+.conv-delete-confirm-overlay {
+  -webkit-backdrop-filter: var(--nf-glass-scrim-blur);
+  backdrop-filter: var(--nf-glass-scrim-blur);
+}
