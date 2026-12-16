@@ -622,6 +622,328 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     })
   }
 
+  // ── 联网工具配置并入账号云同步（stand.json `search` 节，`panel:websearch`）──
+
+  test("websearch panel payload codec refuses plaintext keys / malformed refs (fail-closed)") {
+    def decode(j: Json) = AccountCloudSyncService.decodeWebsearchPanelPayload(j)
+    val goodRef = "secret:config-" + "a" * 32
+    val goodSection = Json.obj("providers" -> Json.obj("zhipu" -> Json.obj("type" -> "zhipu".asJson)))
+
+    // 明文 key 槽位（顶层 apiKey / fetchApiKey / provider apiKey）一律拒收
+    assert(decode(goodSection.mapObject(_.add("apiKey", "sk-plain-top".asJson))).isEmpty)
+    assert(decode(goodSection.mapObject(_.add("fetchApiKey", "sk-plain-fetch".asJson))).isEmpty)
+    assert(
+      decode(
+        Json.obj(
+          "providers" -> Json.obj("zhipu" -> Json.obj("type" -> "zhipu".asJson, "apiKey" -> "sk-plain-prov".asJson))
+        )
+      ).isEmpty
+    )
+    // 引用字段必须是托管引用（`secret:config-<32hex>`）或合法名字指针
+    assert(decode(Json.obj("apiKeyRef" -> "sk-plain-not-a-ref".asJson)).isEmpty)
+    assert(decode(Json.obj("fetchApiKeyRef" -> "secret:config-short".asJson)).isEmpty)
+    assert(
+      decode(
+        Json.obj("providers" -> Json.obj("zhipu" -> Json.obj("type" -> "zhipu".asJson, "apiKeyRef" -> "sk-raw".asJson)))
+      ).isEmpty
+    )
+    assert(decode(Json.obj("keyRef" -> "secret:bad-shape".asJson)).isEmpty)
+    // 合法形态可往返，且规范编码幂等
+    val cfg = AccountCloudSyncService.WebsearchPanelConfig(
+      enabled = Some(true),
+      activeProvider = Some("zhipu"),
+      keyRef = Some("named-key"),
+      apiKeyRef = Some(goodRef),
+      providers = Map(
+        "zhipu" -> AccountCloudSyncService.WebsearchProviderConfig(
+          `type` = "zhipu",
+          baseUrl = Some("https://open.bigmodel.cn/api/paas/v4"),
+          plan = Some("payg"),
+          apiKeyRef = Some(goodRef)
+        )
+      )
+    )
+    val payload = AccountCloudSyncService.encodeWebsearchPanelPayload(cfg)
+    assert(!payload.noSpaces.contains("sk-plain"))
+    assertEquals(decode(payload), Some(cfg))
+    assertEquals(decode(payload).map(AccountCloudSyncService.encodeWebsearchPanelPayload), Some(payload))
+    // 物化节用运行时字段名（apiKey/fetchApiKey/provider.apiKey），仍过 ConfigService 校验
+    val section = AccountCloudSyncService.websearchSectionJson(cfg)
+    assertEquals(section.hcursor.downField("apiKey").as[String].toOption, Some(goodRef))
+    assertEquals(
+      section.hcursor.downField("providers").downField("zhipu").downField("apiKey").as[String].toOption,
+      Some(goodRef)
+    )
+    assert(AccountCloudSyncService.validateWebsearchPanelConfig(cfg).isRight)
+  }
+
+  test(
+    "websearch config syncs over panel:websearch: plaintext keys are minted into the secrets channel, device B materializes search section, hot-reloads, edits propagate upstream, tombstone removes it, and logs never carry keys"
+  ) {
+    val cloud = new InMemoryManagedSyncServer
+    val rootA = mkTempDir("sync-websearch-a-")
+    val rootB = mkTempDir("sync-websearch-b-")
+    val zhipuSecret = "sk-search-zhipu-fixture-01"
+    val fetchSecret = "sk-search-fetch-fixture-02"
+    val legacySecret = "sk-search-legacy-fixture-03"
+    val namedSecret = "named-search-secret-fixture"
+    val engine = "search_std"
+
+    // 设备 A：存量形态的 stand.json `search` 节（三处 key 都还是明文）
+    val searchA = Json.obj(
+      "enabled" -> true.asJson,
+      "provider" -> "deepseek".asJson,
+      "engine" -> engine.asJson,
+      "baseUrl" -> "https://api.deepseek.com".asJson,
+      "apiKey" -> legacySecret.asJson,
+      "keyRef" -> "named-search-key".asJson,
+      "fetchProvider" -> "deepseek".asJson,
+      "fetchApiKey" -> fetchSecret.asJson,
+      "activeProvider" -> "zhipu".asJson,
+      "providers" -> Json.obj(
+        "zhipu" -> Json.obj(
+          "type" -> "zhipu".asJson,
+          "apiKey" -> zhipuSecret.asJson,
+          "plan" -> "payg".asJson,
+          "baseUrl" -> "https://open.bigmodel.cn/api/paas/v4".asJson
+        )
+      )
+    )
+    os.write.over(
+      PathUtil.configJsonWritePath(rootA),
+      Json.obj("search" -> searchA).spaces2,
+      createFolders = true
+    )
+    os.makeDir.all(rootA / "secrets")
+    os.write(rootA / "secrets" / "named-search-key", namedSecret)
+
+    // 设备 B 的热更回调：被调时验证「密钥已先落盘 + search 节已写回引用」
+    val reloadCount = new AtomicInteger(0)
+    val reloadSawConfig = new AtomicBoolean(false)
+    val reloadSawSecrets = new AtomicBoolean(false)
+    WebSearchConfigReload.register(
+      rootB,
+      () =>
+        reloadCount.incrementAndGet()
+        val cfgFile = PathUtil.configJsonReadPath(rootB)
+        if os.isFile(cfgFile) then
+          io.circe.parser.parse(os.read(cfgFile)).toOption.foreach { root =>
+            root.hcursor.downField("search").focus.foreach { sec =>
+              val ref = sec.hcursor
+                .downField("providers")
+                .downField("zhipu")
+                .downField("apiKey")
+                .as[String]
+                .toOption
+                .getOrElse("")
+              if ConfigCredentialStore.isManagedReference(ref) then
+                reloadSawConfig.set(true)
+                val name = ref.stripPrefix("secret:")
+                val secretFile = rootB / "secrets" / name
+                if os.isFile(secretFile) && os.read(secretFile) == zhipuSecret then reloadSawSecrets.set(true)
+            }
+          }
+    )
+
+    val svcA = new AccountCloudSyncService(rootA, () => Some(cloud), () => "dev-A", () => "Laptop-A", debounceMs = 10L)
+    val svcB = new AccountCloudSyncService(rootB, () => Some(cloud), () => "dev-B", () => "Desktop-B", debounceMs = 10L)
+    val prevDataRoot = PathUtil.dataRoot
+    val cfgFileA = PathUtil.configJsonWritePath(rootA)
+    val cfgFileB = PathUtil.configJsonWritePath(rootB)
+
+    val body = for
+      resA <- withLogCapture(svcA.syncNow())
+      (stA, logsA) = resA
+      refs <- IO {
+        assert(stA.isRight, s"syncA failed: $stA")
+        val itemKey = AccountCloudSyncService.panelItemKey("websearch")
+        val panelBlob = cloud.currentBlobs.get(itemKey)
+        assert(panelBlob.isDefined, s"panel:websearch not pushed: ${cloud.currentBlobs.keySet}")
+        val payload = panelBlob.get.payload.get
+        val rendered = payload.noSpaces
+        List(zhipuSecret, fetchSecret, legacySecret, namedSecret).foreach { s =>
+          assert(!rendered.contains(s), s"plaintext key leaked into panel payload: $rendered")
+        }
+        assert(payload.hcursor.downField("apiKey").focus.isEmpty, s"plaintext apiKey slot present: $rendered")
+        assert(payload.hcursor.downField("fetchApiKey").focus.isEmpty, s"plaintext fetchApiKey slot present: $rendered")
+        assert(
+          payload.hcursor.downField("providers").downField("zhipu").downField("apiKey").focus.isEmpty,
+          s"plaintext provider apiKey slot present: $rendered"
+        )
+        val topRef = payload.hcursor.downField("apiKeyRef").as[String].toOption.getOrElse("")
+        val fetchRef = payload.hcursor.downField("fetchApiKeyRef").as[String].toOption.getOrElse("")
+        val provRef = payload.hcursor
+          .downField("providers")
+          .downField("zhipu")
+          .downField("apiKeyRef")
+          .as[String]
+          .toOption
+          .getOrElse("")
+        List(topRef, fetchRef, provRef).foreach { ref =>
+          assert(ConfigCredentialStore.isManagedReference(ref), s"ref is not a managed reference: $ref")
+          val secretKey = "account:" + ref.stripPrefix("secret:")
+          assert(
+            cloud.currentBlobs.contains(secretKey),
+            s"secret entry missing: $secretKey / ${cloud.currentBlobs.keySet}"
+          )
+        }
+        assertEquals(
+          cloud
+            .currentBlobs("account:" + topRef.stripPrefix("secret:"))
+            .payload
+            .flatMap(
+              _.hcursor.downField("value").as[String].toOption
+            ),
+          Some(legacySecret)
+        )
+        assertEquals(
+          cloud
+            .currentBlobs("account:" + fetchRef.stripPrefix("secret:"))
+            .payload
+            .flatMap(
+              _.hcursor.downField("value").as[String].toOption
+            ),
+          Some(fetchSecret)
+        )
+        assertEquals(
+          cloud
+            .currentBlobs("account:" + provRef.stripPrefix("secret:"))
+            .payload
+            .flatMap(
+              _.hcursor.downField("value").as[String].toOption
+            ),
+          Some(zhipuSecret)
+        )
+        // 名字指针原样走，值走 secrets 族
+        assertEquals(payload.hcursor.downField("keyRef").as[String].toOption, Some("named-search-key"))
+        assertEquals(payload.hcursor.downField("activeProvider").as[String].toOption, Some("zhipu"))
+        assert(cloud.currentBlobs.contains("account:named-search-key"))
+        // A 本地节被就地改写为托管引用指针（不再留明文）
+        val cfgA = readJsonFile(cfgFileA)
+        val secA = cfgA.hcursor.downField("search")
+        assertEquals(secA.downField("apiKey").as[String].toOption, Some(topRef))
+        assertEquals(secA.downField("fetchApiKey").as[String].toOption, Some(fetchRef))
+        assertEquals(
+          secA.downField("providers").downField("zhipu").downField("apiKey").as[String].toOption,
+          Some(provRef)
+        )
+        assert(!os.read(cfgFileA).contains(zhipuSecret))
+        assert(!os.read(cfgFileA).contains(fetchSecret))
+        assert(!os.read(cfgFileA).contains(legacySecret))
+        (topRef, fetchRef, provRef)
+      }
+      topRef = refs._1
+      fetchRef = refs._2
+      provRef = refs._3
+      resB <- withLogCapture(svcB.syncNow())
+      (stB, logsB) = resB
+      _ <- IO {
+        assert(stB.isRight, s"syncB failed: $stB")
+        assertEquals(cloud.pushCount, 1, "B's pull must not echo-push materialized websearch config back")
+        assert(os.isFile(cfgFileB), "device B did not materialize stand.json")
+        val textB = os.read(cfgFileB)
+        List(zhipuSecret, fetchSecret, legacySecret, namedSecret).foreach { s =>
+          assert(!textB.contains(s), s"plaintext key leaked into B stand.json: $textB")
+        }
+        val secB = readJsonFile(cfgFileB).hcursor.downField("search")
+        assertEquals(secB.downField("enabled").as[Boolean].toOption, Some(true))
+        assertEquals(secB.downField("provider").as[String].toOption, Some("deepseek"))
+        assertEquals(secB.downField("engine").as[String].toOption, Some(engine))
+        assertEquals(secB.downField("baseUrl").as[String].toOption, Some("https://api.deepseek.com"))
+        assertEquals(secB.downField("keyRef").as[String].toOption, Some("named-search-key"))
+        assertEquals(secB.downField("fetchProvider").as[String].toOption, Some("deepseek"))
+        assertEquals(secB.downField("activeProvider").as[String].toOption, Some("zhipu"))
+        assertEquals(secB.downField("apiKey").as[String].toOption, Some(topRef))
+        assertEquals(secB.downField("fetchApiKey").as[String].toOption, Some(fetchRef))
+        val zhipuB = secB.downField("providers").downField("zhipu")
+        assertEquals(zhipuB.downField("type").as[String].toOption, Some("zhipu"))
+        assertEquals(zhipuB.downField("plan").as[String].toOption, Some("payg"))
+        assertEquals(zhipuB.downField("baseUrl").as[String].toOption, Some("https://open.bigmodel.cn/api/paas/v4"))
+        assertEquals(zhipuB.downField("apiKey").as[String].toOption, Some(provRef))
+        // 密钥值经 secrets 族落盘且可解析
+        assertEquals(ConfigCredentialStore.resolveManaged(rootB, topRef, "test"), legacySecret)
+        assertEquals(ConfigCredentialStore.resolveManaged(rootB, fetchRef, "test"), fetchSecret)
+        assertEquals(ConfigCredentialStore.resolveManaged(rootB, provRef, "test"), zhipuSecret)
+        assertEquals(os.read(rootB / "secrets" / "named-search-key"), namedSecret)
+        // 热更回调触发，回调当时密钥已先落盘（secrets 先于 panel 合并）
+        assert(reloadCount.get() >= 1, "websearch hot reload hook was not invoked")
+        assert(reloadSawConfig.get(), "hot reload saw no search section with managed references")
+        assert(reloadSawSecrets.get(), "hot reload ran before the secret file materialized")
+        // 日志 / 状态档红线
+        val allLogs = logsA ++ logsB
+        List(zhipuSecret, fetchSecret, legacySecret, namedSecret).foreach { s =>
+          assert(allLogs.forall(l => !l.contains(s)), s"plaintext key appeared in logs")
+        }
+        assert(!os.read(rootA / AccountCloudSyncService.StateFileName).contains(zhipuSecret))
+        assert(!os.read(rootB / AccountCloudSyncService.StateFileName).contains(zhipuSecret))
+      }
+      // 生效面：SearchProviderResolver 热读配置并解析出真 key（无需重启）
+      _ <- IO.delay(PathUtil.setDataRoot(rootB))
+      _ <- IO {
+        val searchCfg = nebflow.llm.SearchProviderResolver.loadStandaloneSearchConfig()
+        assert(searchCfg.isDefined, "SearchProviderResolver.loadStandaloneSearchConfig() returned None on B")
+        assertEquals(searchCfg.get.provider, "zhipu")
+        assertEquals(searchCfg.get.apiKey, zhipuSecret)
+        val fetchCfg = nebflow.llm.SearchProviderResolver.loadStandaloneFetchConfig()
+        assert(fetchCfg.isDefined, "SearchProviderResolver.loadStandaloneFetchConfig() returned None on B")
+        assertEquals(fetchCfg.get.apiKey, zhipuSecret)
+      }
+      // 本地修改同样上行：A 改 engine → B 收敛
+      _ <- IO {
+        val j = readJsonFile(cfgFileA)
+        val sec = j.hcursor.downField("search").focus.get.mapObject(_.add("engine", "search_pro".asJson))
+        os.write.over(cfgFileA, j.mapObject(_.add("search", sec)).spaces2)
+      }
+      stA2 <- svcA.syncNow()
+      _ <- IO {
+        assert(stA2.isRight, s"syncA2 failed: $stA2")
+        assertEquals(cloud.pushCount, 2, "A's local edit must push once")
+        // 已托管引用不再被重新铸造（无重复 config-<uuid>）
+        val secA = readJsonFile(cfgFileA).hcursor.downField("search")
+        assertEquals(secA.downField("apiKey").as[String].toOption, Some(topRef))
+      }
+      stB2 <- svcB.syncNow()
+      _ <- IO {
+        assert(stB2.isRight, s"syncB2 failed: $stB2")
+        assertEquals(cloud.pushCount, 2, "B's pull after A's edit must not echo-push")
+        assertEquals(
+          readJsonFile(cfgFileB).hcursor.downField("search").downField("engine").as[String].toOption,
+          Some("search_pro")
+        )
+      }
+      // 删除墓碑：A 删 `search` 节 → B 节消失并触发热更
+      _ <- IO {
+        val j = readJsonFile(cfgFileA)
+        os.write.over(cfgFileA, j.mapObject(_.remove("search")).spaces2)
+      }
+      stA3 <- svcA.syncNow()
+      beforeDeleteReload = reloadCount.get()
+      stB3 <- svcB.syncNow()
+      _ <- IO {
+        assert(stA3.isRight, s"syncA3 failed: $stA3")
+        assert(stB3.isRight, s"syncB3 failed: $stB3")
+        assertEquals(cloud.pushCount, 3, "A's delete must push a tombstone once")
+        val cfgB = readJsonFile(cfgFileB)
+        assert(
+          cfgB.hcursor.downField("search").focus.isEmpty,
+          s"tombstone did not remove device B search section: $cfgB"
+        )
+        assert(reloadCount.get() > beforeDeleteReload, "tombstone did not trigger websearch hot reload")
+      }
+      stB4 <- svcB.syncNow()
+      _ <- IO {
+        assert(stB4.isRight, s"syncB4 failed: $stB4")
+        assertEquals(cloud.pushCount, 3, "tombstone must not be re-pushed by B")
+        assert(readJsonFile(cfgFileB).hcursor.downField("search").focus.isEmpty)
+      }
+    yield ()
+    body.guarantee(IO.delay {
+      WebSearchConfigReload.clear(rootA)
+      WebSearchConfigReload.clear(rootB)
+      PathUtil.setDataRoot(prevDataRoot)
+    })
+  }
+
   test("TTS config and imagegen section ride the same panel family; keys only travel via the secrets channel") {
     val cloud = new InMemoryManagedSyncServer
     val rootA = mkTempDir("sync-tts-img-a-")

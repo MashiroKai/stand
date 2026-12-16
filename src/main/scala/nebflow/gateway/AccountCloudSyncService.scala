@@ -33,9 +33,11 @@ import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, Time
  *      （前端读的 `/api/canvas-favorites` 就是这份物化结果，界面零改动）；
  *   5b. 设置面板配置（`panel` 族，条目键 `panel:<section>`）同样走这条通道：
  *      `speech.stt`（stt-config.json）、`speech.tts`（tts-config.json）、
- *      `imagegen`（stand.json 顶层 imagegen 节）。明文字段进配置载荷；apiKey
- *      只以托管引用指针（`apiKeyRef`）随载荷走，值走既有 `secrets` 族；
- *      拉取物化后经 [[SpeechConfigReload]] 热更运行时服务（无需重启/手配）；
+ *      `imagegen`（stand.json 顶层 imagegen 节）、`websearch`（stand.json 顶层
+ *      search 节——联网工具配置）。明文字段进配置载荷；apiKey 只以托管引用指针
+ *      （`apiKeyRef` / `fetchApiKeyRef`）随载荷走，值走既有 `secrets` 族；
+ *      拉取物化后经 [[SpeechConfigReload]] / [[WebSearchConfigReload]] 热更运行时服务
+ *      （无需重启/手配）；
  *   6. 失败不再无声卡死：非 2xx 把服务端原因带进 `lastError` 与日志（不再只剩 `HTTP 403`），
  *      并按 [[AccountCloudSyncService.DefaultRetryDelaysMs]] 低频重试（成功即停、单飞不叠加）；
  *   7. 严禁在任何日志/报错中打印密钥明文或 payload 明文。
@@ -736,6 +738,7 @@ final class AccountCloudSyncService(
     pushPanel(PanelSectionSpeechStt, readLocalSttConfig().map(encodeSttPanelPayload))
     pushPanel(PanelSectionSpeechTts, readLocalTtsConfig().map(encodeTtsPanelPayload))
     pushPanel(PanelSectionImagegen, readLocalImagegenPayload())
+    pushPanel(PanelSectionWebsearch, readLocalWebsearchConfig().map(encodeWebsearchPanelPayload))
     entries
 
   /**
@@ -910,6 +913,16 @@ final class AccountCloudSyncService(
             }
             canonical
           }
+      case PanelSectionWebsearch =>
+        decodeWebsearchPanelPayload(payload).flatMap { cfg =>
+          val canonical = encodeWebsearchPanelPayload(cfg)
+          AccountCloudSyncHooks.withSuppressed {
+            if writeLocalWebsearchSection(websearchSectionJson(cfg)) then
+              WebSearchConfigReload.notifyWebsearch(dataRoot)
+              Some(canonical)
+            else None
+          }
+        }
       case _ => None
 
   private def deleteLocalPanel(section: String): Unit =
@@ -927,6 +940,9 @@ final class AccountCloudSyncService(
           case e: Throwable => logger.warnSync(s"[account-sync] tts-config remove failed: ${e.getClass.getSimpleName}")
         SpeechConfigReload.notifyTts(dataRoot)
       case PanelSectionImagegen => removeLocalImagegenSection()
+      case PanelSectionWebsearch =>
+        removeLocalWebsearchSection()
+        WebSearchConfigReload.notifyWebsearch(dataRoot)
       case _ => ()
 
   private def upsertLocalImagegenSection(canonical: Json): Unit =
@@ -965,6 +981,157 @@ final class AccountCloudSyncService(
         .unsafeRunSync() match
         case Left(e) => logger.warnSync(s"[account-sync] imagegen section remove failed: ${e.getClass.getSimpleName}")
         case Right(_) => nebflow.core.tools.ToolRegistry.syncImageGenTool()
+
+  // ── 联网工具配置（`panel:websearch`，stand.json 顶层 `search` 节）────────────
+
+  /**
+   * 本机 stand.json 顶层 `search` 节 → 同步模型。存量明文 key（`apiKey` /
+   * `fetchApiKey` / `providers.<name>.apiKey`）在此**就地托管**：
+   * `ConfigCredentialStore.persist` 铸成 `config-<uuid>` 并把本地节的 key 字段
+   * 改写成引用指针（值只进 secrets/ 隐藏文件，随后由 secrets 族上行走密文载荷）。
+   * 载荷只带 `apiKeyRef` / `fetchApiKeyRef` / `providers.<name>.apiKeyRef`；
+   * `keyRef` / `fetchKeyRef` 本就是 secrets 名字指针，原样随载荷走。
+   * 节不存在/为空/校验不过 ⇒ None（交给墓碑检测）。
+   */
+  private def readLocalWebsearchConfig(): Option[WebsearchPanelConfig] =
+    val cfgFile = PathUtil.configJsonReadPath(dataRoot)
+    if !os.isFile(cfgFile) then None
+    else
+      parser.parse(os.read(cfgFile)).toOption.flatMap { root =>
+        root.hcursor.downField(WebsearchConfigSection).focus.filterNot(_.isNull).flatMap { section =>
+          if !section.isObject then None
+          else canonicalizeLocalWebsearch(section).map(_._1)
+        }
+      }
+
+  private def canonicalizeLocalWebsearch(section: Json): Option[(WebsearchPanelConfig, Boolean)] =
+    val hc = section.hcursor
+
+    def localKeyRef(label: String, raw: Option[String]): (Option[String], Boolean) =
+      raw match
+        case None => (None, false)
+        case Some(v) if v.startsWith("secret:") =>
+          if ConfigCredentialStore.isManagedReference(v) then (Some(v), false)
+          else
+            logger.warnSync(s"[account-sync] $label has an invalid managed reference shape — dropped")
+            (None, false)
+        case Some(v) =>
+          val ref = AccountCloudSyncHooks.withSuppressed { ConfigCredentialStore.persist(dataRoot, v) }
+          (Some(ref), true)
+
+    def keyRaw(j: Json, field: String): Option[String] =
+      j.hcursor.downField(field).as[String].toOption.map(_.trim).filter(_.nonEmpty)
+    def str(field: String): Option[String] = keyRaw(section, field)
+    def pointer(field: String, label: String): Option[String] =
+      str(field).flatMap { v =>
+        if v.startsWith("secret:") then
+          if ConfigCredentialStore.isManagedReference(v) then Some(v)
+          else
+            logger.warnSync(s"[account-sync] $label has an invalid managed reference shape — dropped")
+            None
+        else Some(v)
+      }
+
+    val (apiKeyRef, m1) = localKeyRef("search.apiKey", keyRaw(section, "apiKey"))
+    val (fetchApiKeyRef, m2) = localKeyRef("search.fetchApiKey", keyRaw(section, "fetchApiKey"))
+    var mutated = m1 || m2
+
+    val providersMap: Map[String, WebsearchProviderConfig] =
+      hc.downField("providers").focus.flatMap(_.asObject) match
+        case None => Map.empty
+        case Some(provObj) =>
+          provObj.toList.flatMap { case (name, pj) =>
+            if !pj.isObject then None
+            else
+              val phc = pj.hcursor
+              val tpe = phc.downField("type").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("")
+              val baseUrl = phc.downField("baseUrl").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              val plan = phc.downField("plan").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+              val (pRef, pMut) =
+                localKeyRef(s"search.providers.$name.apiKey", keyRaw(pj, "apiKey"))
+              if pMut then mutated = true
+              Some(name -> WebsearchProviderConfig(tpe, baseUrl, plan, pRef))
+          }.toMap
+
+    val cfg = WebsearchPanelConfig(
+      enabled = hc.downField("enabled").as[Boolean].toOption,
+      provider = str("provider"),
+      engine = str("engine"),
+      model = str("model"),
+      baseUrl = str("baseUrl"),
+      activeProvider = str("activeProvider"),
+      keyRef = pointer("keyRef", "search.keyRef"),
+      apiKeyRef = apiKeyRef,
+      fetchProvider = str("fetchProvider"),
+      fetchBaseUrl = str("fetchBaseUrl"),
+      fetchKeyRef = pointer("fetchKeyRef", "search.fetchKeyRef"),
+      fetchApiKeyRef = fetchApiKeyRef,
+      plan = str("plan"),
+      providers = providersMap
+    )
+    if cfg.isEmpty then None
+    else
+      validateWebsearchPanelConfig(cfg) match
+        case Left(err) =>
+          logger.warnSync(s"[account-sync] local websearch section skipped: $err")
+          None
+        case Right(_) =>
+          if mutated then
+            // 本地节改写成托管引用指针（不回写会让下一轮再铸新 ref → 回声循环）。
+            if writeLocalWebsearchSection(websearchSectionJson(cfg)) then Some((cfg, true)) else None
+          else Some((cfg, false))
+
+  /** 写 stand.json 顶层 `search` 节（串行锁 + 0600 限权）；返回是否落盘成功。 */
+  private def writeLocalWebsearchSection(section: Json): Boolean =
+    import cats.effect.unsafe.implicits.global
+    ConfigService
+      .writeLocked {
+        IO.blocking {
+          val writePath = PathUtil.configJsonWritePath(dataRoot)
+          val readPath = PathUtil.configJsonReadPath(dataRoot)
+          val rootOpt =
+            if os.isFile(readPath) then parser.parse(os.read(readPath)).toOption else Some(Json.obj())
+          rootOpt match
+            case None => throw new IllegalStateException("config unparseable")
+            case Some(rootObj) =>
+              AtomicJson.writeSyncRestricted(
+                writePath,
+                rootObj.mapObject(_.add(WebsearchConfigSection, section)).spaces2
+              )
+        }
+      }
+      .attempt
+      .unsafeRunSync() match
+      case Left(e) =>
+        logger.warnSync(s"[account-sync] websearch section write failed: ${e.getClass.getSimpleName}")
+        false
+      case Right(_) => true
+
+  /** 删 stand.json 顶层 `search` 节（墓碑）；返回是否落盘成功。 */
+  private def removeLocalWebsearchSection(): Boolean =
+    import cats.effect.unsafe.implicits.global
+    val readPath = PathUtil.configJsonReadPath(dataRoot)
+    if !os.isFile(readPath) then true
+    else
+      ConfigService
+        .writeLocked {
+          IO.blocking {
+            parser.parse(os.read(readPath)) match
+              case Left(_) => throw new IllegalStateException("config unparseable")
+              case Right(rootObj) =>
+                if rootObj.hcursor.downField(WebsearchConfigSection).focus.isDefined then
+                  AtomicJson.writeSyncRestricted(
+                    PathUtil.configJsonWritePath(dataRoot),
+                    rootObj.mapObject(_.remove(WebsearchConfigSection)).spaces2
+                  )
+          }
+        }
+        .attempt
+        .unsafeRunSync() match
+        case Left(e) =>
+          logger.warnSync(s"[account-sync] websearch section remove failed: ${e.getClass.getSimpleName}")
+          false
+        case Right(_) => true
 
   // ── 收藏：本机档读取 + 设备作用域判据 ─────────────────────────────────────
 
@@ -1082,6 +1249,8 @@ end AccountCloudSyncService
 
 object AccountCloudSyncService:
 
+  private val logger = NebflowLogger.forName("nebflow.account-sync")
+
   val StateFileName: String = "account-cloud-sync.json"
   val FamilyLlmConfig: String = "llm_config"
   val FamilySecrets: String = "secrets"
@@ -1090,7 +1259,8 @@ object AccountCloudSyncService:
   val FamilyFavorites: String = "favorites"
 
   /**
-   * 设置面板配置族：STT / TTS / imagegen 设置节走 `panel:<section>`。
+   * 设置面板配置族：STT / TTS / imagegen / 联网工具（websearch）设置节走
+   * `panel:<section>`。
    *
    * 🔴 复用 `panel` 而不新造族名：neblink-server managed 同步白名单
    * （`ACCOUNT_SYNC_MANAGED_FAMILIES`：`llm.providers` / `llm_config` / `secrets`
@@ -1103,9 +1273,13 @@ object AccountCloudSyncService:
   val PanelSectionSpeechStt: String = "speech.stt"
   val PanelSectionSpeechTts: String = "speech.tts"
   val PanelSectionImagegen: String = "imagegen"
+  val PanelSectionWebsearch: String = "websearch"
+
+  /** stand.json 里的联网工具配置节名（`search`），区别于 panel 节键 `websearch`。 */
+  val WebsearchConfigSection: String = "search"
 
   private val PanelSections: Set[String] =
-    Set(PanelSectionSpeechStt, PanelSectionSpeechTts, PanelSectionImagegen)
+    Set(PanelSectionSpeechStt, PanelSectionSpeechTts, PanelSectionImagegen, PanelSectionWebsearch)
 
   def panelItemKey(section: String): String = s"panel:$section"
 
@@ -1249,13 +1423,15 @@ object AccountCloudSyncService:
       (path, title, c.downField("savedAt").as[Long].toOption.getOrElse(0L))
     }
 
-  // ── 设置面板配置族载荷（STT / TTS / imagegen）────────────────────────────
+  // ── 设置面板配置族载荷（STT / TTS / imagegen / websearch）──────────────────
   //
   // 收集与拉取两侧共用同一份编码 ⇒ `contentHash` 两侧同值、不产生回声推送。
   // 🔴 凭据红线：STT/TTS 载荷只带 `apiKeyRef`（托管引用指针，形态
   // `secret:config-<32hex>`），**绝不带 apiKey 明文**；解码侧见明文 `apiKey`
   // 字段或非法引用形态即整条判非法（fail-closed，不落盘也不记 hash）。
   // imagegen 只带 `keyRef`（secrets 目录里的密钥文件名），值走 secrets 族。
+  // websearch 同理：`apiKey`/`fetchApiKey`/provider `apiKey` → `apiKeyRef`/
+  // `fetchApiKeyRef`/provider `apiKeyRef`；`keyRef`/`fetchKeyRef` 是名字指针原样走。
 
   final case class SttPanelConfig(
     endpoint: Option[String],
@@ -1277,15 +1453,43 @@ object AccountCloudSyncService:
       case Some(v) if v.isNull => Some(None)
       case Some(v) => v.asString.map(s => Some(s.trim).filter(_.nonEmpty))
 
-  private def hasPlaintextApiKeyField(j: Json): Boolean =
-    j.hcursor.downField("apiKey").focus.exists(v => !v.isNull && v.asString.exists(_.trim.nonEmpty))
+  private def hasPlaintextApiKeyField(j: Json): Boolean = hasPlaintextKeyField(j, "apiKey")
 
-  private def decodeManagedRef(j: Json): Option[Option[String]] =
-    optTrimmedString(j, "apiKeyRef") match
+  /**
+   * 凭据槽位明文判定（fail-closed）：字段缺席/null/空串算无值；**任何其它形态**
+   * （非空字符串、数字、对象……）都判为明文 key ⇒ 整条载荷拒收。
+   */
+  private def hasPlaintextKeyField(j: Json, field: String): Boolean =
+    j.hcursor.downField(field).focus.exists { v =>
+      if v.isNull then false
+      else
+        v.asString match
+          case Some(s) => s.trim.nonEmpty
+          case None => true
+    }
+
+  private def decodeManagedRef(j: Json, field: String = "apiKeyRef"): Option[Option[String]] =
+    optTrimmedString(j, field) match
       case None => None
       case Some(None) => Some(None)
       case Some(Some(ref)) =>
         if ConfigCredentialStore.isManagedReference(ref) then Some(Some(ref)) else None
+
+  /** 指针字段：`secret:<32hex>` 必须是合法托管引用；其余非空串按 secrets 名字指针放行。 */
+  private def decodePointerRef(j: Json, field: String): Option[Option[String]] =
+    optTrimmedString(j, field) match
+      case None => None
+      case Some(None) => Some(None)
+      case Some(Some(ref)) =>
+        if ref.startsWith("secret:") then
+          if ConfigCredentialStore.isManagedReference(ref) then Some(Some(ref)) else None
+        else Some(Some(ref))
+
+  private def optBoolField(j: Json, field: String): Option[Option[Boolean]] =
+    j.hcursor.downField(field).focus match
+      case None => Some(None)
+      case Some(v) if v.isNull => Some(None)
+      case Some(v) => v.asBoolean.map(Some(_))
 
   def encodeSttPanelPayload(cfg: SttPanelConfig): Json =
     Json.fromJsonObject(
@@ -1348,6 +1552,174 @@ object AccountCloudSyncService:
             }
         apiKeyRef <- decodeManagedRef(j)
       yield TtsPanelConfig(endpoint, model, voices, apiKeyRef)
+
+  // ── 联网工具配置（`panel:websearch`）────────────────────────────────────
+  //
+  // 载荷字段 = stand.json 顶层 `search` 节的白名单投影（key 槽位改名为引用指针）：
+  //   apiKey → apiKeyRef、fetchApiKey → fetchApiKeyRef、provider.apiKey → provider.apiKeyRef
+  // 值一律走 secrets 族（托管 `secret:config-<32hex>` 指针）；解码侧见明文 key 槽位
+  // （apiKey/fetchApiKey/provider apiKey）或非法引用形态即整条判非法（fail-closed，不落盘
+  // 也不记 hash）。`keyRef`/`fetchKeyRef` 是 secrets 名字指针（或同为 `secret:` 指针）。
+
+  final case class WebsearchProviderConfig(
+    `type`: String = "",
+    baseUrl: Option[String] = None,
+    plan: Option[String] = None,
+    apiKeyRef: Option[String] = None
+  )
+
+  final case class WebsearchPanelConfig(
+    enabled: Option[Boolean] = None,
+    provider: Option[String] = None,
+    engine: Option[String] = None,
+    model: Option[String] = None,
+    baseUrl: Option[String] = None,
+    activeProvider: Option[String] = None,
+    keyRef: Option[String] = None,
+    apiKeyRef: Option[String] = None,
+    fetchProvider: Option[String] = None,
+    fetchBaseUrl: Option[String] = None,
+    fetchKeyRef: Option[String] = None,
+    fetchApiKeyRef: Option[String] = None,
+    plan: Option[String] = None,
+    providers: Map[String, WebsearchProviderConfig] = Map.empty
+  ):
+
+    def isEmpty: Boolean =
+      enabled.isEmpty && provider.isEmpty && engine.isEmpty && model.isEmpty && baseUrl.isEmpty &&
+        activeProvider.isEmpty && keyRef.isEmpty && apiKeyRef.isEmpty && fetchProvider.isEmpty &&
+        fetchBaseUrl.isEmpty && fetchKeyRef.isEmpty && fetchApiKeyRef.isEmpty && plan.isEmpty &&
+        providers.isEmpty
+
+  private def websearchProviderObject(
+    p: WebsearchProviderConfig,
+    keyField: String
+  ): Json =
+    Json.fromJsonObject(
+      JsonObject.fromIterable(
+        List(
+          if p.`type`.nonEmpty then Some("type" -> p.`type`.asJson) else None,
+          p.baseUrl.map("baseUrl" -> _.asJson),
+          p.plan.map("plan" -> _.asJson),
+          p.apiKeyRef.map(keyField -> _.asJson)
+        ).flatten
+      )
+    )
+
+  private def websearchEncode(cfg: WebsearchPanelConfig, keyField: String): Json =
+    val providerFields =
+      if cfg.providers.isEmpty then None
+      else
+        Some(
+          "providers" -> Json.fromJsonObject(
+            JsonObject.fromIterable(
+              cfg.providers.toList.sortBy(_._1).map { case (name, p) =>
+                name -> websearchProviderObject(p, keyField)
+              }
+            )
+          )
+        )
+    Json.fromJsonObject(
+      JsonObject.fromIterable(
+        List(
+          cfg.enabled.map("enabled" -> _.asJson),
+          cfg.provider.map("provider" -> _.asJson),
+          cfg.engine.map("engine" -> _.asJson),
+          cfg.model.map("model" -> _.asJson),
+          cfg.baseUrl.map("baseUrl" -> _.asJson),
+          cfg.activeProvider.map("activeProvider" -> _.asJson),
+          cfg.keyRef.map("keyRef" -> _.asJson),
+          cfg.apiKeyRef.map((if keyField == "apiKey" then "apiKey" else "apiKeyRef") -> _.asJson),
+          cfg.fetchProvider.map("fetchProvider" -> _.asJson),
+          cfg.fetchBaseUrl.map("fetchBaseUrl" -> _.asJson),
+          cfg.fetchKeyRef.map("fetchKeyRef" -> _.asJson),
+          cfg.fetchApiKeyRef.map((if keyField == "apiKey" then "fetchApiKey" else "fetchApiKeyRef") -> _.asJson),
+          cfg.plan.map("plan" -> _.asJson),
+          providerFields
+        ).flatten
+      )
+    )
+
+  /** 联网工具配置载荷规范编码（白名单字段；key 槽位只带引用指针）。 */
+  def encodeWebsearchPanelPayload(cfg: WebsearchPanelConfig): Json =
+    websearchEncode(cfg, "apiKeyRef")
+
+  /** 联网工具配置载荷 → stand.json 顶层 `search` 节（运行时字段名：apiKey/fetchApiKey/provider.apiKey）。 */
+  def websearchSectionJson(cfg: WebsearchPanelConfig): Json =
+    websearchEncode(cfg, "apiKey")
+
+  def validateWebsearchPanelConfig(cfg: WebsearchPanelConfig): Either[String, Unit] =
+    ConfigService.validateSearchSection(websearchSectionJson(cfg))
+
+  private def decodeWebsearchProvider(pj: Json): Option[WebsearchProviderConfig] =
+    if !pj.isObject || hasPlaintextKeyField(pj, "apiKey") then None
+    else
+      val tpe = pj.hcursor.downField("type").as[String].toOption.map(_.trim).filter(_.nonEmpty).getOrElse("")
+      for
+        baseUrl <- optTrimmedString(pj, "baseUrl")
+        plan <- optTrimmedString(pj, "plan")
+        apiKeyRef <- decodeManagedRef(pj, "apiKeyRef")
+      yield WebsearchProviderConfig(tpe, baseUrl, plan, apiKeyRef)
+
+  private def decodeWebsearchProviders(j: Json): Option[Map[String, WebsearchProviderConfig]] =
+    j.hcursor.downField("providers").focus match
+      case None => Some(Map.empty)
+      case Some(v) if v.isNull => Some(Map.empty)
+      case Some(v) =>
+        v.asObject.flatMap { obj =>
+          var ok = true
+          val out = Map.newBuilder[String, WebsearchProviderConfig]
+          obj.toList.foreach { case (name, pj) =>
+            if ok && !pj.isNull then
+              decodeWebsearchProvider(pj) match
+                case Some(cfg) => out += name -> cfg
+                case None => ok = false
+          }
+          if ok then Some(out.result()) else None
+        }
+
+  def decodeWebsearchPanelPayload(j: Json): Option[WebsearchPanelConfig] =
+    if !j.isObject || hasPlaintextKeyField(j, "apiKey") || hasPlaintextKeyField(j, "fetchApiKey") then None
+    else
+      val decoded =
+        for
+          enabled <- optBoolField(j, "enabled")
+          provider <- optTrimmedString(j, "provider")
+          engine <- optTrimmedString(j, "engine")
+          model <- optTrimmedString(j, "model")
+          baseUrl <- optTrimmedString(j, "baseUrl")
+          activeProvider <- optTrimmedString(j, "activeProvider")
+          keyRef <- decodePointerRef(j, "keyRef")
+          apiKeyRef <- decodeManagedRef(j, "apiKeyRef")
+          fetchProvider <- optTrimmedString(j, "fetchProvider")
+          fetchBaseUrl <- optTrimmedString(j, "fetchBaseUrl")
+          fetchKeyRef <- decodePointerRef(j, "fetchKeyRef")
+          fetchApiKeyRef <- decodeManagedRef(j, "fetchApiKeyRef")
+          plan <- optTrimmedString(j, "plan")
+          providers <- decodeWebsearchProviders(j)
+        yield WebsearchPanelConfig(
+          enabled = enabled,
+          provider = provider,
+          engine = engine,
+          model = model,
+          baseUrl = baseUrl,
+          activeProvider = activeProvider,
+          keyRef = keyRef,
+          apiKeyRef = apiKeyRef,
+          fetchProvider = fetchProvider,
+          fetchBaseUrl = fetchBaseUrl,
+          fetchKeyRef = fetchKeyRef,
+          fetchApiKeyRef = fetchApiKeyRef,
+          plan = plan,
+          providers = providers
+        )
+      decoded.filterNot(_.isEmpty).flatMap { cfg =>
+        validateWebsearchPanelConfig(cfg) match
+          case Right(_) => Some(cfg)
+          case Left(err) =>
+            logger.warnSync(s"[account-sync] remote websearch panel rejected: $err")
+            None
+      }
 
   /** imagegen 载荷解码（未知字段由 circe 解码忽略，重编码时按白名单字段重建）。 */
   def decodeImagegenPanelPayload(j: Json): Option[ImageGenConfig] =
