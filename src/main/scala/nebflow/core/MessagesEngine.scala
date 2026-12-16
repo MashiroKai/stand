@@ -123,14 +123,12 @@ object MessagesEngine:
       }
 
       if windowMatches && channelMatches then
-        val maybeArr =
-          try parser.parse(os.read(file)).toOption.flatMap(_.asArray)
-          catch case _: Exception => None
-
-        maybeArr match
-          case None => skipped += 1
-          case Some(arr) =>
-            arr.foreach { rowJson =>
+        // 2026-12-16 OOM 批：大 .ui.json 逐元素流式解析，不再整份读 + 整棵 AST
+        // （坏档语义不变：解析失败整文件计 skipped，且不保留前缀已收行）。
+        val fileRows = ListBuffer.empty[MessageRow]
+        val ok =
+          try
+            nebflow.shared.JsonArrayStream.foreach(file) { rowJson =>
               val c = rowJson.hcursor
               val role = c.downField("role").as[String].getOrElse("")
               if role == "user" || role == "ai" || role == "agent" then
@@ -169,11 +167,12 @@ object MessagesEngine:
                   val kwOk = kwNeedle.forall(k => text.toLowerCase.contains(k))
 
                   if !isSensitive && timeOk && senderOk && kwOk then
-                    collected += MessageRow(windowId, meta.name, meta.channels, sender, ts, text)
+                    fileRows += MessageRow(windowId, meta.name, meta.channels, sender, ts, text)
                 end if
               end if
             }
-        end match
+          catch case _: Exception => false
+        if ok then collected ++= fileRows else skipped += 1
       end if
     }
 

@@ -99,10 +99,13 @@ object SessionStore:
    * (2026-10-25 night, remote repair at the author's direction; Nebula).
    * On this install the fiber's full-file `loadUiMessages` parse over ~300
    * oversized `.ui.json` (sessions/ ≈ 6.5GB) raced boot and OOM'd EVERY
-   * startup 7/7 (17-26s in, ~900MB/s burst). Default stays `true`; flip via
-   * `-Dnebflow.session.shrink.enabled=false` until the migration is made
-   * streaming/bounded. Same system-prop kill-switch precedent as
-   * `Defaults.DelegateRevivalEnabled`.
+   * startup 7/7 (17-26s in, ~900MB/s burst).
+   *
+   * 2026-12-16 OOM 批：shrink 已改为流式有界（[[JsonArrayStream]] 逐元素
+   * 解析 + 只保留最新 `MaxStoredUiMessages` 条 + 流式写临时档原子替换，峰值
+   * 只与最大单条消息有关），默认 `true` 的 OOM 前提消除；杀开关继续保留，
+   * `-Dnebflow.session.shrink.enabled=false` 可随时关停迁移。Same
+   * system-prop kill-switch precedent as `Defaults.DelegateRevivalEnabled`.
    */
   private def ShrinkMigrationEnabled: Boolean =
     sys.props.getOrElse("nebflow.session.shrink.enabled", "true").toBoolean
@@ -811,11 +814,22 @@ class SessionStore(
    * One-time startup migration: walk every `.ui.json` larger than
    * `ShrinkThresholdBytes` and rewrite it with oversized tool content capped
    * by `sanitizeForStorage` AND trimmed to `MaxStoredUiMessages`. Card content
-   * is preserved. Safe to run anytime — it's idempotent (a sanitized+trimmed
-   * file stays small).
+   * is preserved. Safe to run anytime — idempotent (a sanitized+trimmed file
+   * stays small; an in-window already-clean file is not rewritten).
    *
    * Runs in the background after load. Logs a single summary line at INFO
    * (total files shrunk + bytes saved); per-file detail only at DEBUG.
+   *
+   * 2026-12-16 OOM 批：单份 298MB `.ui.json` 在 listening 后仍经 `loadUiMessages`
+   * 整份读入（298MB 字符串 + 整棵 circe AST + 解码列表 ≈ 3.4GB GC 峰值），是
+   * P0-1 启动前流式化之后残留的同族放大器。现在按文件逐份流式处理：
+   *   - 冷缓存走盘：`JsonArrayStream.foreach` 逐元素解码 → 逐条
+   *     `sanitizeForStorage` → 仅保留最新 `MaxStoredUiMessages` 条（内存有界）；
+   *   - 写回：`AtomicJson.writeStreamingDurable` 逐条写入临时档 + fsync + 原子
+   *     替换（不拼整份输出字符串）；
+   *   - 幂等：已在窗口内且无需 sanitize 的文件零写入（不改 mtime）；
+   *   - 坏档沿用三态：`quarantineEvidence` 隔离（字节保全）后跳过，绝不写空覆盖。
+   * 命中内存缓存时仍走原有落盘 + 驱逐（`saveUiMessagesUnlocked` + removeEntry，缓存值已在堆内）。
    */
   private def shrinkOversizedUiFiles: IO[Unit] =
     dirScanGate
@@ -838,17 +852,7 @@ class SessionStore(
             IO.blocking(os.size(f)).flatMap { size =>
               if size > SessionStore.ShrinkThresholdBytes then
                 val id = f.last.stripSuffix(".ui.json")
-                loadUiMessages(id)
-                  .flatMap(msgs =>
-                    val reduced = trimUiMessages(sanitizeForStorage(msgs))
-                    saveUiMessages(id, reduced) *>
-                      // Boot-migration hygiene: sessions touched only by this pass are
-                      // (by definition) not being viewed — evict so the migration leaves
-                      // no long-lived copies behind (cache repopulates on real access).
-                      // Missing id = no-op; LRU order heals around the gap.
-                      uiCacheState.modify(st => (st.removeEntry(id), ())) *>
-                      IO.blocking(os.size(f)).map(newSize => List((f.last, size, newSize, msgs.length, reduced.length)))
-                  )
+                shrinkOneUiFile(id, f, size)
                   .handleErrorWith(e => logger.warn(s"Failed to shrink ${f.last}: ${e.getMessage}").as(Nil))
               else IO.pure(Nil)
             }
@@ -863,6 +867,117 @@ class SessionStore(
             else IO.unit
           }
       }
+
+  /**
+   * Shrink one oversized `.ui.json` under its append semaphore. Returns the
+   * same result tuple shape as before: (fileName, oldBytes, newBytes,
+   * originalCount, reducedCount). Nil = quarantined corrupt input (left as
+   * quarantined evidence, no rewrite).
+   */
+  private def shrinkOneUiFile(
+    id: String,
+    f: os.Path,
+    oldSize: Long
+  ): IO[List[(String, Long, Long, Int, Int)]] =
+    getAppendSemaphore(id).flatMap(_.permit.use { _ =>
+      uiCacheState.get.flatMap { st =>
+        st.get(id) match
+          case Some(cached) =>
+            // Warm cache: the value is already resident — keep the existing
+            // save+evict semantics (write durable, clear dirty, drop entry).
+            val reduced = trimUiMessages(sanitizeForStorage(cached))
+            (saveUiMessagesUnlocked(id, reduced) *>
+              uiCacheState.modify(s => (s.removeEntry(id), ())) *>
+              IO.blocking(os.size(f)))
+              .map(newSize => List((f.last, oldSize, newSize, cached.length, reduced.length)))
+          case None =>
+            IO.blocking(streamSanitizedUiTail(f)).flatMap {
+              case Left(err) =>
+                IO.blocking(quarantineEvidence(f, s"ui-messages $id", err)).as(Nil)
+              case Right((total, reduced, changed)) if !changed =>
+                // Idempotent no-op: already within the retention window and no
+                // message needed sanitizing — do not rewrite the file.
+                IO.pure(List((f.last, oldSize, oldSize, total, reduced.length)))
+              case Right((total, reduced, _)) =>
+                for
+                  _ <- writeUiMessagesStreamingToDisk(id, reduced)
+                  // Boot-migration hygiene: sessions touched only by this pass are
+                  // (by definition) not being viewed — evict so the migration leaves
+                  // no long-lived copies behind (cache repopulates on real access).
+                  // Missing id = no-op; LRU order heals around the gap.
+                  _ <- uiCacheState.modify(s => (s.clearDirty(id).removeEntry(id), ()))
+                  newSize <- IO.blocking(os.size(f))
+                yield List((f.last, oldSize, newSize, total, reduced.length))
+            }
+      }
+    })
+
+  /**
+   * Stream a `.ui.json` top-level array element-by-element, applying
+   * `sanitizeForStorage` per message and retaining only the newest
+   * `MaxStoredUiMessages` (identical result to
+   * `trimUiMessages(sanitizeForStorage(msgs))`). Returns
+   * `(originalCount, retained, changed)` where `changed` is true when anything
+   * was sanitized or dropped, or `Left(reason)` when the file is not a complete
+   * valid UI message array (caller quarantines — bytes preserved).
+   */
+  private def streamSanitizedUiTail(
+    f: os.Path
+  ): Either[String, (Int, List[UiMessage], Boolean)] =
+    val cap = SessionStore.MaxStoredUiMessages
+    val kept = scala.collection.mutable.ArrayDeque.empty[UiMessage]
+    var total = 0
+    var changed = false
+    var decodeErr: String = null
+    val ok =
+      try
+        JsonArrayStream.foreach(f) { j =>
+          j.as[UiMessage] match
+            case Right(msg) =>
+              total += 1
+              val (clean, sanitized) = sanitizeOneForStorage(msg)
+              if sanitized then changed = true
+              if kept.size == cap then kept.removeHead()
+              kept.append(clean)
+            case Left(err) =>
+              throw new UiElementDecodeFailure(err.getMessage)
+        }
+      catch
+        case e: UiElementDecodeFailure =>
+          decodeErr = e.getMessage
+          false
+    if ok then Right((total, kept.toList, changed || total > cap))
+    else Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array or unreadable file")
+
+  /** Whole-array streaming read (no raw text / full AST), used by the cache-miss load path. */
+  private def streamUiMessages(f: os.Path): Either[String, List[UiMessage]] =
+    val openErr =
+      try
+        val in = java.nio.file.Files.newInputStream(f.toNIO)
+        in.close()
+        None
+      catch case scala.util.control.NonFatal(e) => Some(s"read: ${e.getMessage}")
+    openErr match
+      case Some(err) => Left(err)
+      case None =>
+        val buf = List.newBuilder[UiMessage]
+        var decodeErr: String = null
+        val ok =
+          try
+            JsonArrayStream.foreach(f) { j =>
+              j.as[UiMessage] match
+                case Right(msg) => buf += msg
+                case Left(err) => throw new UiElementDecodeFailure(err.getMessage)
+            }
+          catch
+            case e: UiElementDecodeFailure =>
+              decodeErr = e.getMessage
+              false
+        if ok then Right(buf.result())
+        else Left(if decodeErr != null then s"decode: $decodeErr" else "decode: malformed JSON array")
+
+  /** Marker exception to abort a streaming element decode without being folded into malformed. */
+  private final class UiElementDecodeFailure(msg: String) extends RuntimeException(msg)
 
   private def loadFromIndex: IO[Unit] =
     IO.blocking {
@@ -2679,6 +2794,9 @@ class SessionStore(
     // = 渲染史永久销毁。三态化：坏档先隔离（字节保全，坏≠无）；隔离后
     // 若有 db 影子面（C8）⇒ 从影子恢复（销毁改判为可恢复）；无影子/读失败 ⇒
     // 对历史分页严禁伪装成真空，必须显式报错。
+    //
+    // 2026-12-16 OOM 批：冷读改由 [[JsonArrayStream]] 逐元素解析（streamUiMessages），
+    // 不再 `os.read` 整份字符串 + 整棵 Json AST；三态语义（隔离/影子/严格报错）不变。
     IO.blocking {
       val f = uiFile(id)
       if !os.exists(f) then
@@ -2688,19 +2806,21 @@ class SessionStore(
           )
         else Right((Nil, true))
       else
-        scala.util.Try(os.read(f)) match
-          case scala.util.Failure(readErr) =>
+        streamUiMessages(f) match
+          case Left(err) if err.startsWith("read: ") =>
             if strict then
-              Left(Some(SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${readErr.getMessage}")))
+              Left(
+                Some(
+                  SessionStore.HistoryReadUnconfirmedException(id, s"read failed: ${err.stripPrefix("read: ")}")
+                )
+              )
             else
-              quarantineEvidence(f, s"ui-messages $id", s"read: ${readErr.getMessage}")
+              quarantineEvidence(f, s"ui-messages $id", err)
               Left(None)
-          case scala.util.Success(raw) =>
-            decode[List[UiMessage]](raw) match
-              case Right(msgs) => Right((msgs, true))
-              case Left(err) =>
-                quarantineEvidence(f, s"ui-messages $id", s"decode: ${err.getMessage}")
-                Left(None) // Corrupt（已隔离）：走影子恢复腿
+          case Left(err) =>
+            quarantineEvidence(f, s"ui-messages $id", err)
+            Left(None) // Corrupt（已隔离）：走影子恢复腿
+          case Right(msgs) => Right((msgs, true))
     }.flatMap {
       case Right((msgs, cacheable)) =>
         (if cacheable then uiCacheState.update(_.clearUnconfirmedCorrupt(id)) *> updateUiCache(id, msgs, dirty = false)
@@ -2771,6 +2891,25 @@ class SessionStore(
     AtomicJson.writeDurable(uiFile(id), msgs.asJson.noSpaces) *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
 
   /**
+   * Streaming equivalent of [[writeUiMessagesToDisk]] for the startup shrink pass
+   * (2026-12-16 OOM 批): each message is serialized and written one at a time into
+   * the durable temp file, so no whole-file JSON string is materialized. Output
+   * bytes are identical (`[msg,msg,...]`), and the sidecar index + db shadow
+   * bookkeeping match the normal write path.
+   */
+  private def writeUiMessagesStreamingToDisk(id: String, msgs: List[UiMessage]): IO[Unit] =
+    AtomicJson.writeStreamingDurable(uiFile(id)) { w =>
+      w.write("[")
+      var first = true
+      msgs.foreach { m =>
+        if !first then w.write(",")
+        first = false
+        w.write(m.asJson.noSpaces)
+      }
+      w.write("]")
+    } *> removeUiIdxQuietly(id) *> shadowUiAppend(id)
+
+  /**
    * Eager cache update + immediate disk write. Used by paths that need the
    * write durable right away (fork, cloud sync, startup migration). The
    * debounced append path uses `updateUiCache` + `scheduleFlush` instead.
@@ -2822,16 +2961,43 @@ class SessionStore(
    * persistence (`~/.nebflow/tool-results/`); this only bounds the UI replay file.
    */
   private def sanitizeForStorage(msgs: List[UiMessage]): List[UiMessage] =
-    msgs.map {
+    msgs.map(m => sanitizeOneForStorage(m)._1)
+
+  /** Single-message sanitize; the boolean reports whether this message was modified. */
+  private def sanitizeOneForStorage(msg: UiMessage): (UiMessage, Boolean) =
+    msg match
       case t: UiMessage.Tool =>
-        if isCardContent(t.content) || t.content.length <= SessionStore.MaxStoredToolContentChars then t
+        if isCardContent(t.content) || t.content.length <= SessionStore.MaxStoredToolContentChars ||
+          isAlreadyTruncatedToolContent(t.content)
+        then (t, false)
         else
-          t.copy(content =
-            t.content.take(SessionStore.MaxStoredToolContentChars) +
-              s"\n\n[...truncated, original output ${t.content.length} chars]"
+          (
+            t.copy(content =
+              t.content.take(SessionStore.MaxStoredToolContentChars) +
+                s"\n\n[...truncated, original output ${t.content.length} chars]"
+            ),
+            true
           )
-      case other => other
-    }
+      case other => (other, false)
+
+  /**
+   * True when `content` is already the exact output shape produced above
+   * (`take(MaxStoredToolContentChars) + marker`). Without this, re-sanitizing an
+   * already-shrunk file would truncate the marker and grow/replace it on every
+   * pass (breaking shrink idempotency — the 2026-12-16 streaming pass re-reads
+   * the file on every boot).
+   */
+  private def isAlreadyTruncatedToolContent(content: String): Boolean =
+    val cap = SessionStore.MaxStoredToolContentChars
+    if content.length <= cap then false
+    else
+      val suffix = content.substring(cap)
+      val prefix = "\n\n[...truncated, original output "
+      val postfix = " chars]"
+      suffix.startsWith(prefix) && suffix.endsWith(postfix) && {
+        val digits = suffix.substring(prefix.length, suffix.length - postfix.length)
+        digits.nonEmpty && digits.forall(_.isDigit)
+      }
 
   /**
    * A tool content string is "card content" if it begins with a card marker.

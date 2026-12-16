@@ -141,8 +141,16 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
       val f = uiFile(sid)
       if !os.exists(f) then None
       else
-        val msgs = decode[List[UiMessage]](os.read(f))
-          .fold(_ => throw new IllegalStateException("Invalid UI session JSON"), identity)
+        // 2026-12-16 OOM 批：检索索引对账在 listening 后跑，大 .ui.json 不能整份
+        // os.read + parse（298MB 单文件同族放大器）——逐元素流式解析，失败口径不变。
+        val buf = List.newBuilder[UiMessage]
+        val ok = JsonArrayStream.foreach(f) { j =>
+          j.as[UiMessage] match
+            case Right(msg) => buf += msg
+            case Left(_) => throw new IllegalStateException("Invalid UI session JSON")
+        }
+        if !ok then throw new IllegalStateException("Invalid UI session JSON")
+        val msgs = buf.result()
         if msgs.isEmpty then None
         else Some(extractDocs(sid, msgs) ++ extractArchiveDocs(sid, msgs))
 
@@ -265,13 +273,9 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
         archiveFile(sid) match
           case None => Nil
           case Some(f) =>
-            val raw = io.circe.parser
-              .parse(os.read(f))
-              .fold(_ => throw new IllegalStateException("Invalid archive JSON"), identity)
-              .asArray
-              .getOrElse(throw new IllegalStateException("Invalid archive array"))
+            // 归档快照同样可能很大：流式逐元素解析（口径与整份 parse 一致）。
             val out = scala.collection.mutable.ListBuffer.empty[SearchIndexService.IndexDoc]
-            raw.foreach { j =>
+            val ok = JsonArrayStream.foreach(f) { j =>
               val c = j.hcursor
               val ts = c.downField("timestamp").as[Long].toOption.getOrElse(0L)
               val role = c.downField("role").as[String].getOrElse("")
@@ -293,6 +297,7 @@ final class ChatSearchAdapter(sessionsDir: os.Path) extends SearchIndexAdapter:
                   )
                 case _ => ()
             }
+            if !ok then throw new IllegalStateException("Invalid archive JSON")
             out.toList
 
     end match
