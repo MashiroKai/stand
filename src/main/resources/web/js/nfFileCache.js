@@ -805,6 +805,24 @@ export async function nfViewerSource(p) {
         contentCid: currentCid,
         srcPath: absPath,
       });
+      // 预览腿实际回的是**原图**（作者 2026-12-16 10:21「同源复用」缺陷）：
+      // 源宽 ≤ 预览宽时服务端不缩（NfThumb.render 回 None，ETag = 整件 cid）；无 cid
+      // 的票据回退 URL 本就不带 `w`。此时 `@w` 键里的字节与原文键是同一份 ⇒ 同时挂到
+      // 原文键 `nf:<path>`（共享同一内容 id，不重复写字节）——点开大图 / 邻项预取走
+      // 原文键直接账本命中，零追加传输；真正被缩过的缩略图不满足判据，点开仍取原图
+      // （D5-A 语义不变）。
+      const servedOriginal = previewW > 0 && (
+        !/[?&]w=/.test(url) ||
+        (!!res.etag && !!currentCid && res.etag.trim() === '"' + currentCid + '"')
+      );
+      if (servedOriginal) {
+        const sharedCid = (index.meta[cacheKey] && index.meta[cacheKey].cid) || cacheKey;
+        void nfCachePut('nf:' + absPath, res.blob, res.version, {
+          hash: sharedCid,
+          contentCid: currentCid,
+          srcPath: absPath,
+        });
+      }
       return res.blob;
     })();
     viewerFetchInFlight.set(cacheKey, shared);
@@ -936,7 +954,7 @@ function overloadRetryDelayMs(resp) {
  *   2026-11-18）：关页签 / 超时腿据此**真 abort** 在飞取件（不许后台继续下）。
  *   两个开关各自缺席 = 逐字现状。落队并集口径（作者裁 2026-11-19）：两腿同一条
  *   fetch —— 不许第二份取件实现。
- * @returns {Promise<{blob: Blob, total: number, lastModified: string, version: string}>}
+ * @returns {Promise<{blob: Blob, total: number, lastModified: string, version: string, etag: string}>}
  */
 export async function fetchBlobWithProgress(url, onProgress, opts) {
   const o = opts || {};
@@ -970,6 +988,9 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
     throw err;
   }
   const lastModified = resp.headers.get('Last-Modified') || '';
+  // 应答 ETag（原图/缩略图/票据三腿同带）：预览腿据此判「服务端是否回的原图」
+  // （原图 ETag = `"<cid>"`，缩略 ETag = `"<thumbCid>"`，见 NfFileRoutes.serveFull/serveThumb）。
+  const etag = resp.headers.get('ETag') || '';
   const lmMs = Date.parse(lastModified) || 0; // HTTP-date → epoch ms（对账口径与列目录 mtime 同轴）
   // 冷启动批④（2026-10-30 作者实证：聊天搜索里 SVG 附件缩略图渲染失败出「?」
   // 占位 —— pelican-bike.svg 案）：流式拼接腿**必须**把响应 Content-Type 注进
@@ -998,5 +1019,5 @@ export async function fetchBlobWithProgress(url, onProgress, opts) {
     if (onProgress) onProgress(blob.size, blob.size || total);
   }
   const finalTotal = total || blob.size;
-  return { blob, total: finalTotal, lastModified, version: finalTotal + ':' + lmMs };
+  return { blob, total: finalTotal, lastModified, version: finalTotal + ':' + lmMs, etag };
 }
