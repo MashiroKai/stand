@@ -71,8 +71,6 @@ status: active
 | 浮条 | 选择器 | 归属页 | 座位（令牌） |
 |---|---|---|---|
 | 会话输入卡 | `.fm-input-bar` / `#input-area` | 会话页 / 聊天根 | `--mobile-dock-clearance` |
-| 待办底右浮钮组 | `.ta-fab-wrap` | 待办根页 | `--mobile-dock-clearance` + `--ds-space-2` |
-| 待办详情工具条 | `.ta-tool` | 待办详情页 | `--mobile-dock-clearance`（经 `--ta-band-bottom`） |
 | 项目新建钮 | `.proj-create-fab` | 项目/看板页 | `--mobile-dock-clearance` |
 | 插件加号 | `[data-plugins-add]` | 插件页 | `--mobile-dock-clearance` |
 | 定时任务钮 | `.reminder-fab-add` | 定时任务页 | `--mobile-dock-clearance` |
@@ -94,6 +92,8 @@ status: active
 | `.mf-deck-thumb .thumb-img` | 叠卡缩略图底色（小卡内，非带区） |
 | `.mf-deck-snap` | 叠卡吸附面（小卡内，非带区） |
 | `.fm-context-menu` | 长按/右键上下文菜单的**全屏动作表**（B 族，z 320）：那是模态接管整屏、有自己出口，不是「dock 身后的垫层」——它盖住 dock 是模态语义，不是截断 |
+| `body.mobile-layer .mobile-subpage` | 统一次级面板全屏承载层（`position: fixed; inset: 0`）：内部 `.mobile-subpage-scroll` 自持滚动，不占 dock 带区，不构成内容垫层。 |
+| `body.mobile-layer #attachment-preview .att-uploading .att-progress-ring` | 附件预览上传进度环（36px 居中小圆环，absolute 居中于缩略图），是缩略图上的进度指示不是 dock 带区垫层。 |
 
 ## 2. 机检
 

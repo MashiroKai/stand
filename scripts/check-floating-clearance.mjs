@@ -14,8 +14,17 @@ const CHROME = [
   ['page back', /\.mobile-back-btn\s*$/, /\.mobile-page:not\([^\n]+\.mobile-page-body/, 'padding-top', '--mchrome-clear'],
   ['chat top actions', /\.mh-chrome-btn\s*$/, /\.mobile-page:not\([^\n]+\.mobile-page-body/, 'padding-top', '--mchrome-clear'],
   ['canvas tab strip', /\.mf-strip\s*$/, /\.mf-canvas-page\s+\.canvas-viewer-safe-top/, 'padding-top', '--mf-strip-h'],
-  ['canvas top actions', /\.mf-cv-toolbar\s+\.g2-fab\s*$/, /\.mf-canvas-page\s+\.canvas-viewer-safe-top/, 'padding-top', '--mf-strip-h'],
+  // canvas 顶栏钮组常与同组浮条并列成逗号选择器列表 ⇒ 允许列表项内匹配（不只整串结尾）。
+  ['canvas top actions', /\.mf-cv-toolbar\s+\.g2-fab\b/, /\.mf-canvas-page\s+\.canvas-viewer-safe-top/, 'padding-top', '--mf-strip-h'],
 ];
+// 已评审放行的手机层固定承载面（非滚动内容本身；各自已有内滚或瞬态浮层语义）。
+const FIXED_HOST_ALLOW = new Map([
+  ['body.mobile-layer .mobile-subpage', '统一次级面板全屏承载层（内部 .mobile-subpage-scroll 自滚，不占 dock 滚动域）'],
+  ['body.mobile-layer .nf-anchor-menu', '长按菜单浮层（瞬态弹出，锚定视口，不占滚动内容）'],
+  ['body.mobile-layer nf-ask-dock > .stand-fab-group--br', 'Ask dock 右下角悬浮按钮组（既有 chrome 族）'],
+  ['.mobile-edge-swipe-pill', '手机边缘滑动返回手势手柄（瞬态手势指示）'],
+]);
+
 export function check(css) {
   const errors = [];
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '));
@@ -27,7 +36,7 @@ export function check(css) {
     if (/height\s*:\s*100vh\b/i.test(body)) errors.push(`${line}: height:100vh is forbidden`);
     // Any newly introduced fixed host in the mobile shell requires review and
     // a clearance mapping. #mobile-pages is the noninteractive page shell.
-    if (decl('position').includes('fixed') && !/(?:#mobile-dock|#mobile-pages)(?![\w-])/.test(selector)) errors.push(`${line}: unregistered fixed mobile host: ${selector}`);
+    if (decl('position').includes('fixed') && !/(?:#mobile-dock|#mobile-pages)(?![\w-])/.test(selector) && !FIXED_HOST_ALLOW.has(selector)) errors.push(`${line}: unregistered fixed mobile host: ${selector}`);
     if (/(?:#mobile-dock|\.mobile-page-header)(?![\w-])/.test(selector) && decl('position').includes('absolute')) errors.push(`${line}: floating chrome cannot be absolute`);
     if (/(?:mobile-page-body|fm-conversations|settings-content|canvas-md-scroll|canvas-txt-scroll)/.test(selector) && decl('height').some(v => /^(?:\d+(?:\.\d+)?(?:px|vh|dvh)|calc\()/i.test(v)) && decl('overflow').includes('hidden')) errors.push(`${line}: fixed-height content clips overflow`);
   }
