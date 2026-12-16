@@ -90,7 +90,7 @@ object UpgradePrecheck:
     requireHealthKeys: List[String] = Nil,
     /** 就绪后必须出现在隔离 home 日志（stand.log/daemon.out）中的标记（如 `lag-scorecard:`）。 */
     requireLogMarker: Option[String] = None,
-    logMarkerDeadlineMs: Long = 150_000L,
+    logMarkerDeadlineMs: Long = 240_000L, // 大数据根实测到 lag-scorecard: 81.5s → 150s 余量偏紧，放宽默认
     dataCopy: Option[DataCopySpec] = None
   )
 
@@ -287,7 +287,9 @@ object UpgradePrecheck:
               case NonFatal(e) =>
                 try os.remove.all(canaryHome)
                 catch case _: Throwable => ()
-                Left(s"failed to spawn canary from $jar: ${Option(e.getMessage).getOrElse(e.toString)}")
+                val msg = Option(e.getMessage).getOrElse(e.toString)
+                if msg.startsWith("data precheck copy failed") then Left(msg)
+                else Left(s"failed to spawn canary from $jar: $msg")
     }.handleErrorWith(e => IO.pure(Left(s"precheck preparation failed: ${Option(e.getMessage).getOrElse(e.toString)}")))
 
   private def poll(req: Request, p: Prepared, startedAt: Long): IO[Either[String, Report]] =
@@ -449,8 +451,14 @@ object UpgradePrecheck:
     catch case _: Throwable => Nil
 
   /**
-   * 把选中的关键数据文件复制进隔离 canary home（保留 `sessions/` 相对布局），返回
-   * `(文件数, 字节数)`；任何复制失败都返回 Left（调用方中止预检，旧实例不动）。
+   * 把选中的关键数据文件复制进隔离 canary home，返回 `(文件数, 字节数)`；任何复制
+   * 失败都返回 Left（调用方中止预检，旧实例不动）。
+   *
+   * 两个假通过面（2026-12-16 审查 P2-5）：
+   *   - 选中 0 个文件时旧代码仍返回 `Right((0,0))`（门形同虚设）⇒ enabled 下判 Left；
+   *   - 目标路径固定 `canaryHome/sessions/<name>`，而 sourceDir 无 `sessions/` 子目录
+   *     时选的是根目录文件 ⇒ 按来源目录相对位置对齐（有 sessions 子目录 ⇒ 保持
+   *     `sessions/<name>`；否则落 canaryHome 根 `<name>`）。
    */
   private[cli] def copyKeyDataFiles(canaryHome: os.Path, spec: DataCopySpec): Either[String, (Int, Long)] =
     try
@@ -458,14 +466,20 @@ object UpgradePrecheck:
       if !os.exists(src) then Left(s"data precheck source dir not found: $src")
       else
         val files = selectKeyDataFiles(src, spec.maxBytes, spec.maxFiles)
-        var bytes = 0L
-        files.foreach { case (p, sz) =>
-          val dest = canaryHome / "sessions" / p.last
-          os.makeDir.all(dest / os.up)
-          os.copy.over(p, dest)
-          bytes += sz
-        }
-        Right((files.size, bytes))
+        if files.isEmpty then
+          Left(
+            s"no key data files selected from $src (maxBytes=${spec.maxBytes}, maxFiles=${spec.maxFiles}) — data precheck gate would be meaningless"
+          )
+        else
+          val hasSessionsDir = os.exists(src / "sessions")
+          var bytes = 0L
+          files.foreach { case (p, sz) =>
+            val dest = if hasSessionsDir then canaryHome / "sessions" / p.last else canaryHome / p.last
+            os.makeDir.all(dest / os.up)
+            os.copy.over(p, dest)
+            bytes += sz
+          }
+          Right((files.size, bytes))
     catch case NonFatal(e) => Left(s"copy failed: ${Option(e.getMessage).getOrElse(e.toString)}")
 
   private[cli] def tailOf(path: os.Path, max: Int): List[String] =
@@ -579,7 +593,7 @@ object UpgradePrecheck:
     livePort: Option[Int],
     requireHealthKeys: List[String] = Nil,
     requireLogMarker: Option[String] = None,
-    logMarkerDeadlineMs: Long = 150_000L,
+    logMarkerDeadlineMs: Long = 240_000L,
     dataCopy: Option[DataCopySpec] = None
   ): IO[Either[String, String]] =
     run(

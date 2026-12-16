@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import io.circe.parser.*
 import io.circe.syntax.*
-import nebflow.core.RestartHelper
+import nebflow.core.{GuardPlan, RestartHelper}
 import nebflow.service.ConfigSnapshot
 
 // ===== System Commands (Offline) =====
@@ -151,18 +151,29 @@ object UpdateCommand extends CliCommand:
               case _ =>
                 ctx.args.get("from") match
                   case Some(jar) if jar != "true" && jar.trim.nonEmpty =>
-                    val settings = UpdateHooks.resolve(nebflow.shared.PathUtil.dataRoot, cli = ctx.args)
-                    settings.validate match
+                    val dataRoot = nebflow.shared.PathUtil.dataRoot
+                    // 相对路径统一以 dataRoot 为基准并解析成绝对路径（validate 与运行时同基准）。
+                    val settings = UpdateHooks.resolve(dataRoot, cli = ctx.args).resolveBase(dataRoot)
+                    settings.validate(dataRoot) match
                       case Left(err) =>
                         IO.pure(
                           CliResult.Error(s"update settings invalid (nothing staged, nothing stopped): $err", 1)
                         )
                       case Right(_) =>
-                        twoPhaseLocal(
-                          os.Path(jar.trim),
-                          stageOnly = ctx.args.get("stage-only").contains("true"),
-                          settings = settings
-                        )
+                        val parsedJar =
+                          try Right(os.Path(jar.trim))
+                          catch
+                            case scala.util.control.NonFatal(e) =>
+                              Left(Option(e.getMessage).getOrElse(e.toString))
+                        parsedJar match
+                          case Left(err) =>
+                            IO.pure(CliResult.Error(s"invalid --from jar path (nothing staged): $err", 1))
+                          case Right(jarPath) =>
+                            twoPhaseLocal(
+                              jarPath,
+                              stageOnly = ctx.args.get("stage-only").contains("true"),
+                              settings = settings
+                            )
                   case Some(_) =>
                     IO.pure(
                       CliResult.Error(
@@ -218,9 +229,11 @@ object UpdateCommand extends CliCommand:
       // 标记；校验不过 ⇒ 不 promote、不注册 apply 作业、旧进程持续服务。
       doPrecheck: Option[(os.Path, Option[String], Int) => IO[Either[String, String]]] = None
     ): IO[CliResult] =
+      val dataRootBase = nebflow.shared.PathUtil.dataRoot
+      val effectiveSettings = settings.resolveBase(dataRootBase)
       val precheckFn: (os.Path, Option[String], Int) => IO[Either[String, String]] = doPrecheck.getOrElse {
         (j, exp, lp) =>
-          UpgradePrecheck.runForUpdateFromHooks(j, exp, nebflow.shared.PathUtil.dataRoot, Some(lp), settings)
+          UpgradePrecheck.runForUpdateFromHooks(j, exp, dataRootBase, Some(lp), effectiveSettings)
       }
       IO.blocking(isWindows).flatMap { isWin =>
         resolveL() match
@@ -253,72 +266,98 @@ object UpdateCommand extends CliCommand:
                     val notStoppedNote =
                       if engineRunning then "the running instance was NOT stopped and keeps serving"
                       else "engine not running (nothing was stopped)"
-                    precheckFn(os.Path(staged.stagedPath), Some(staged.version), p).flatMap {
-                      case Left(err) =>
-                        IO.blocking(quarantineWinsortJar(layout, os.Path(staged.stagedPath))).map { q =>
-                          CliResult.Error(
-                            s"phase2 precheck failed — $notStoppedNote; nothing promoted, no apply job registered: $err$q",
-                            1
-                          )
-                        }
-                      case Right(precheckMsg) =>
-                        val promote = IO.blocking {
-                          if layout == DetachedApply.Layout.Pointer then
-                            for
-                              preCur <- nebflow.core.hotrestart.InstallPointer.readCurrent(installDir)
-                              prePrev <- nebflow.core.hotrestart.InstallPointer.readPrevious(installDir)
-                              promoted <- nebflow.core.hotrestart.InstallPointer.promote(installDir, staged.version)
-                            yield promoted
-                              .map(_ => (preCur, prePrev): (Option[String], Option[String]))
-                              .left
-                              .map(_.toString)
-                          else IO.pure(Right((None, None): (Option[String], Option[String])))
-                        }.flatten
-                        promote.flatMap {
+                    // P1-2（2026-12-16 审查）：winsort 扁平布局下候选包落位即进选用面，而
+                    // canary 预检窗口长达 4~5 分钟——期间旧实例若崩，watchdog 会拉起未
+                    // 预检的新包。precheck 前落守护暂停旗标，失败/中止路径清掉；成功后由
+                    // register/apply 脚本沿用并在 finally 清除（成功注册后**不**清）。
+                    val needPrecheckPause = layout == DetachedApply.Layout.WinsortFlat
+                    IO.blocking {
+                      val wasSet = os.exists(GuardPlan.pauseFlagPath(dataRootBase))
+                      if needPrecheckPause && !wasSet then GuardPlan.touchPauseFlag(dataRootBase)
+                      needPrecheckPause && !wasSet
+                    }.flatMap { precheckPauseTouched =>
+                      val clearPrecheckPause: IO[Unit] = IO.blocking {
+                        if precheckPauseTouched then GuardPlan.clearPauseFlag(dataRootBase)
+                      }
+                      precheckFn(os.Path(staged.stagedPath), Some(staged.version), p)
+                        .handleErrorWith(e => clearPrecheckPause *> IO.raiseError(e))
+                        .flatMap {
                           case Left(err) =>
-                            IO.pure(CliResult.Error(s"phase2 promote failed (pointer untouched): $err", 1))
-                          case Right(pointersBefore) =>
-                            if !engineRunning then
-                              IO.pure(
-                                CliResult.text(
-                                  s"phase2 done: staged ${staged.version} promoted (pointer/winsort selection face) — engine not running, next start runs ${staged.version}\n  $precheckMsg"
-                                )
+                            (clearPrecheckPause *> IO.blocking(
+                              quarantineWinsortJar(layout, os.Path(staged.stagedPath))
+                            )).map { q =>
+                              CliResult.Error(
+                                s"phase2 precheck failed — $notStoppedNote; nothing promoted, no apply job registered: $err$q",
+                                1
                               )
-                            else
-                              fetchHealthVersion.flatMap { rv =>
-                                rollbackJarOf(installDir, layout, staged.version, pointersBefore).flatMap { rbJar =>
-                                  IO.blocking(
-                                    DetachedApply.defaultPlan(
-                                      DetachedApply.Kind.Update,
-                                      p,
-                                      Some(staged.version),
-                                      ProcessManager.readPid()
+                            }
+                          case Right(precheckMsg) =>
+                            val promote = IO.blocking {
+                              if layout == DetachedApply.Layout.Pointer then
+                                for
+                                  preCur <- nebflow.core.hotrestart.InstallPointer.readCurrent(installDir)
+                                  prePrev <- nebflow.core.hotrestart.InstallPointer.readPrevious(installDir)
+                                  promoted <- nebflow.core.hotrestart.InstallPointer.promote(installDir, staged.version)
+                                yield promoted
+                                  .map(_ => (preCur, prePrev): (Option[String], Option[String]))
+                                  .left
+                                  .map(_.toString)
+                              else IO.pure(Right((None, None): (Option[String], Option[String])))
+                            }.flatten
+                            promote.flatMap {
+                              case Left(err) =>
+                                clearPrecheckPause.as(
+                                  CliResult.Error(s"phase2 promote failed (pointer untouched): $err", 1)
+                                )
+                              case Right(pointersBefore) =>
+                                if !engineRunning then
+                                  clearPrecheckPause.as(
+                                    CliResult.text(
+                                      s"phase2 done: staged ${staged.version} promoted (pointer/winsort selection face) — engine not running, next start runs ${staged.version}\n  $precheckMsg"
                                     )
-                                  ).flatMap {
-                                    case Left(err) => restoreAndFail(installDir, layout, pointersBefore, err)
-                                    case Right(plan) =>
-                                      val wired = plan.copy(
-                                        rollbackVersion = rv,
-                                        preStopHook = settings.preStopHook,
-                                        postStartHook = settings.postStartHook,
-                                        postStartHealthKeys = settings.requireHealthKeys,
-                                        postStartLogMarker = settings.requireLogMarker,
-                                        postStartLogDeadlineSec = settings.logMarkerDeadlineSec,
-                                        rollbackJar = rbJar
-                                      )
-                                      doRegister(wired).flatMap {
-                                        case Right(msg) =>
-                                          IO.pure(
-                                            CliResult.text(
-                                              s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $precheckMsg\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
-                                            )
-                                          )
+                                  )
+                                else
+                                  fetchHealthVersion.flatMap { rv =>
+                                    rollbackJarOf(installDir, layout, staged.version, pointersBefore).flatMap { rbJar =>
+                                      IO.blocking(
+                                        DetachedApply.defaultPlan(
+                                          DetachedApply.Kind.Update,
+                                          p,
+                                          Some(staged.version),
+                                          ProcessManager.readPid()
+                                        )
+                                      ).flatMap {
                                         case Left(err) =>
-                                          restoreAndFail(installDir, layout, pointersBefore, err)
+                                          clearPrecheckPause *> restoreAndFail(installDir, layout, pointersBefore, err)
+                                        case Right(plan) =>
+                                          val wired = plan.copy(
+                                            rollbackVersion = rv,
+                                            preStopHook = effectiveSettings.preStopHook,
+                                            postStartHook = effectiveSettings.postStartHook,
+                                            postStartHealthKeys = effectiveSettings.requireHealthKeys,
+                                            postStartLogMarker = effectiveSettings.requireLogMarker,
+                                            postStartLogDeadlineSec = effectiveSettings.logMarkerDeadlineSec,
+                                            rollbackJar = rbJar
+                                          )
+                                          doRegister(wired).flatMap {
+                                            case Right(msg) =>
+                                              IO.pure(
+                                                CliResult.text(
+                                                  s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $precheckMsg\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
+                                                )
+                                              )
+                                            case Left(err) =>
+                                              clearPrecheckPause *> restoreAndFail(
+                                                installDir,
+                                                layout,
+                                                pointersBefore,
+                                                err
+                                              )
+                                          }
                                       }
+                                    }
                                   }
-                                }
-                              }
+                            }
                         }
                     }
                   }

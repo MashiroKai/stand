@@ -38,6 +38,7 @@ final case class DataPrecheckSettings(
 object DataPrecheckSettings:
   val DefaultMaxBytes: Long = 512L * 1024 * 1024
   val DefaultMaxFiles: Int = 8
+
   /** 体积/文件数硬上界：配置面也不能把停前门变成无界复制。 */
   val HardMaxBytes: Long = 8L * 1024 * 1024 * 1024
   val HardMaxFiles: Int = 64
@@ -47,23 +48,51 @@ final case class UpdateHooks(
   postStartHook: Option[String] = None,
   requireHealthKeys: List[String] = List("lag"),
   requireLogMarker: Option[String] = Some("lag-scorecard:"),
-  logMarkerDeadlineSec: Int = 150,
+  // 实测大数据根启动到首个 `lag-scorecard:` 用时 81.5s（2026-12-16）：150s 余量偏紧，
+  // 默认略放宽到 240s（仍远小于 update 失败回滚的整体窗口）。
+  logMarkerDeadlineSec: Int = UpdateHooks.DefaultLogMarkerDeadlineSec,
   dataPrecheck: DataPrecheckSettings = DataPrecheckSettings()
 ):
 
-  def validate: Either[String, Unit] =
+  /**
+   * 相对路径基准统一（2026-12-16 审查 P2-3）：钩子脚本与 dataPrecheck.sourceDir
+   * 的相对路径一律相对 **dataRoot** 解析（与运行时 UpgradePrecheck 的基准一致），
+   * 结果写成绝对路径进 apply 脚本（OS 任务的 cwd 不是 dataRoot，相对串必失败）。
+   */
+  def resolveBase(dataRoot: os.Path): UpdateHooks =
+    copy(
+      preStopHook = preStopHook.map(p => UpdateHooks.resolvePathString(p, dataRoot)),
+      postStartHook = postStartHook.map(p => UpdateHooks.resolvePathString(p, dataRoot)),
+      dataPrecheck = dataPrecheck.copy(
+        sourceDir = dataPrecheck.sourceDir.map(d => UpdateHooks.resolvePathString(d, dataRoot))
+      )
+    )
+
+  /** 兼容无参调用（旧 spec/调用方）：缺省基准 os.pwd。 */
+  def validate: Either[String, Unit] = validate(os.pwd)
+
+  /**
+   * 边界与存在性校验。`dataRoot` 是相对路径的唯一基准（与运行时一致）。
+   * 非法路径字符（InvalidPathException）等 NonFatal 一律包成 Left，不向调用方抛异常。
+   */
+  def validate(dataRoot: os.Path): Either[String, Unit] =
     def checkLiteral(name: String, v: String): Either[String, Unit] =
       if v.trim.isEmpty then Left(s"$name is empty")
       else if !UpdateHooks.safeScriptLiteral(v) then Left(s"$name contains a forbidden control character")
       else Right(())
+    def exists(normOrRaw: String, name: String, kind: String): Either[String, Unit] =
+      try
+        if os.exists(os.Path(normOrRaw)) then Right(())
+        else Left(s"$name $kind not found: $normOrRaw")
+      catch
+        case NonFatal(e) =>
+          Left(s"$name path '$normOrRaw' is invalid: ${Option(e.getMessage).getOrElse(e.toString)}")
     def checkHook(name: String, v: Option[String]): Either[String, Unit] =
       v match
         case None => Right(())
         case Some(p) =>
           checkLiteral(name, p).flatMap { _ =>
-            val path = os.Path(p, os.pwd)
-            if os.exists(path) then Right(())
-            else Left(s"$name script not found: $p")
+            UpdateHooks.normalizePath(p, dataRoot).flatMap(norm => exists(norm, name, "script"))
           }
     for
       _ <- checkHook("preStopHook", preStopHook)
@@ -80,17 +109,19 @@ final case class UpdateHooks(
         else Right(())
       _ <-
         if dataPrecheck.maxBytes <= 0 || dataPrecheck.maxBytes > DataPrecheckSettings.HardMaxBytes then
-          Left(s"dataPrecheck.maxBytes out of range (1..${DataPrecheckSettings.HardMaxBytes}): ${dataPrecheck.maxBytes}")
+          Left(
+            s"dataPrecheck.maxBytes out of range (1..${DataPrecheckSettings.HardMaxBytes}): ${dataPrecheck.maxBytes}"
+          )
         else Right(())
       _ <-
         if dataPrecheck.maxFiles <= 0 || dataPrecheck.maxFiles > DataPrecheckSettings.HardMaxFiles then
-          Left(s"dataPrecheck.maxFiles out of range (1..${DataPrecheckSettings.HardMaxFiles}): ${dataPrecheck.maxFiles}")
+          Left(
+            s"dataPrecheck.maxFiles out of range (1..${DataPrecheckSettings.HardMaxFiles}): ${dataPrecheck.maxFiles}"
+          )
         else Right(())
       _ <- dataPrecheck.sourceDir match
         case Some(d) =>
-          val p = os.Path(d, os.pwd)
-          if !os.exists(p) then Left(s"dataPrecheck.sourceDir not found: $d")
-          else Right(())
+          UpdateHooks.normalizePath(d, dataRoot).flatMap(norm => exists(norm, "dataPrecheck.sourceDir", "dir"))
         case None => Right(())
     yield ()
   end validate
@@ -101,6 +132,23 @@ object UpdateHooks:
 
   val ConfigKey = "update"
   val ConventionSubdir = "hooks"
+
+  /** 缺省日志标记期限（秒）；见 [[UpdateHooks.logMarkerDeadlineSec]] 的余量说明。 */
+  val DefaultLogMarkerDeadlineSec: Int = 240
+
+  /** 相对路径 → 绝对路径（基准统一为 dataRoot）；非法路径字符返回 Left（不抛异常）。 */
+  def normalizePath(raw: String, base: os.Path): Either[String, String] =
+    try
+      val p = java.nio.file.Paths.get(raw.trim)
+      if p.isAbsolute then Right(raw)
+      else Right(base.toNIO.resolve(p).toString)
+    catch
+      case NonFatal(e) =>
+        Left(s"invalid path '$raw': ${Option(e.getMessage).getOrElse(e.toString)}")
+
+  /** [[resolveBase]] 用：解析失败保留原串，真正的报错由 [[UpdateHooks.validate]] 给出。 */
+  def resolvePathString(raw: String, base: os.Path): String =
+    normalizePath(raw, base).getOrElse(raw)
 
   /** 脚本约定文件名（Windows 优先 ps1/cmd，POSIX 为 sh）。 */
   def conventionNames(isWindows: Boolean, phase: String): List[String] =
@@ -215,8 +263,7 @@ object UpdateHooks:
     // 3) CLI overrides (stand update --from)
     nonBlank(cli.get("pre-stop-hook")).foreach(p => h = h.copy(preStopHook = Some(p)))
     nonBlank(cli.get("post-start-hook")).foreach(p => h = h.copy(postStartHook = Some(p)))
-    if cli.get("data-precheck").contains("true") then
-      h = h.copy(dataPrecheck = h.dataPrecheck.copy(enabled = true))
+    if cli.get("data-precheck").contains("true") then h = h.copy(dataPrecheck = h.dataPrecheck.copy(enabled = true))
     nonBlank(cli.get("data-precheck-dir")).foreach { p =>
       h = h.copy(dataPrecheck = h.dataPrecheck.copy(sourceDir = Some(p)))
     }

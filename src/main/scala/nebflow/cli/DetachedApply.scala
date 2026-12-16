@@ -92,7 +92,8 @@ object DetachedApply:
     postStartHealthKeys: List[String] = Nil,
     /** 起新后日志标记（如 `lag-scorecard:`，查 dataRoot/logs 的 stand.log/daemon.out）。 */
     postStartLogMarker: Option[String] = None,
-    postStartLogDeadlineSec: Int = 150,
+    // 实测大数据根到 lag-scorecard: 81.5s（2026-12-16）⇒ 150s 余量偏紧，默认 240s。
+    postStartLogDeadlineSec: Int = 240,
     /** 回滚兜底直启的旧包路径（launcher 重试后仍无监听时直接 java -jar 拉起）。 */
     rollbackJar: Option[String] = None
   )
@@ -346,21 +347,85 @@ object DetachedApply:
           // apply 中途死掉时旗标 2h TTL 自愈，不会把守护永久摁住。
           GuardPlan.touchPauseFlag(plan.dataRoot)
           val isWindows = !forcePosix.getOrElse(!sys.props.getOrElse("os.name", "").toLowerCase.contains("win"))
-          writeScriptAndState(plan, isWindows).flatMap {
+          val registered = writeScriptAndState(plan, isWindows).flatMap {
             case Left(err) => IO.pure(Left(err))
             case Right(scriptPath) =>
               if isWindows then registerWindows(plan, scriptPath, run, psParse, elevated, spawnDetached)
               else registerPosix(plan, scriptPath, run)
           }
+          // P1-1（2026-12-16 审查）：注册失败（写脚本 / 解析闸 / XML / schtasks /Run /
+          // 回退腿任一 Left）必须清掉刚落的暂停旗标，否则残留 logs/watchdog-paused
+          // 把守护摁住 2h TTL。成功路径不清（apply 脚本 finally 负责清除）。
+          registered
+            .flatMap {
+              case Right(msg) => IO.pure(Right(msg))
+              case Left(err) => IO(GuardPlan.clearPauseFlag(plan.dataRoot)).as(Left(err))
+            }
+            .handleErrorWith { e =>
+              IO(GuardPlan.clearPauseFlag(plan.dataRoot))
+                .as(Left(s"apply registration failed: ${Option(e.getMessage).getOrElse(e.toString)}"))
+            }
+      }
+
+  /**
+   * in-flight 状态的陈旧阈值（秒）：脚本相推进失败/进程被杀后 state 可能永久停在
+   * registered/running，旧实现只看 phase 不看 ts ⇒ 后续 update/restart 永远被拒。
+   * 超过该阈值无推进 ⇒ 自愈改写为 interrupted 并按无在途处理（P2-6，2026-12-16 审查）。
+   * （并发保护仍依赖 OS 任务单实例 + 调用方串行；文件锁评估未做，见回报。）
+   */
+  val InFlightStaleSec: Long = 1800L
+
+  private def stateTsMs(json: io.circe.Json, file: os.Path): Long =
+    json.hcursor
+      .downField("ts")
+      .as[String]
+      .toOption
+      .flatMap { raw =>
+        try
+          Some(
+            java.time.LocalDateTime
+              .parse(raw.trim, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+              .atZone(java.time.ZoneId.systemDefault())
+              .toInstant
+              .toEpochMilli
+          )
+        catch case _: Throwable => None
+      }
+      .getOrElse {
+        // ts 缺失/坏行 ⇒ 退到 state 文件 mtime，仍可自愈不永久锁死。
+        try os.mtime(file)
+        catch case _: Throwable => System.currentTimeMillis()
       }
 
   private def existingApplyInFlight(dataRoot: os.Path): IO[Option[String]] =
-    AtomicJson.read(statePath(dataRoot)).map { raw =>
-      raw.flatMap { text =>
-        parseStateJson(text)
-          .flatMap(_.hcursor.downField("phase").as[String].toOption)
-          .filter(InFlightPhases.contains)
-      }
+    val path = statePath(dataRoot)
+    AtomicJson.read(path).flatMap {
+      case None => IO.pure(None)
+      case Some(text) =>
+        parseStateJson(text) match
+          case None => IO.pure(None)
+          case Some(json) =>
+            val phase = json.hcursor.downField("phase").as[String].toOption.getOrElse("")
+            if !InFlightPhases.contains(phase) then IO.pure(None)
+            else
+              val ageMs = System.currentTimeMillis() - stateTsMs(json, path)
+              if ageMs <= InFlightStaleSec * 1000L then IO.pure(Some(phase))
+              else
+                val kind = json.hcursor.downField("kind").as[String].getOrElse("?")
+                AtomicJson
+                  .write(
+                    path,
+                    renderStateJson(
+                      kind,
+                      "interrupted",
+                      json.hcursor.downField("port").as[Int].getOrElse(0),
+                      json.hcursor.downField("targetVersion").as[String].toOption,
+                      Some(s"stale in-flight phase=$phase self-healed after ${ageMs / 1000}s"),
+                      isoNow()
+                    )
+                  )
+                  .attempt
+                  .as(None)
     }
 
   private def safePort(p: Int): Boolean = p > 0 && p < 65536
@@ -718,6 +783,8 @@ object DetachedApply:
 |HEALTH_URL="http://127.0.0.1:$${PORT}/api/health"
 |PAUSE_FLAG="$${DATA_ROOT}/logs/watchdog-paused"
 |LOCK_FILE="$${DATA_ROOT}/db/INSTANCE.lock"
+|LOG_BASE_STAND=0
+|LOG_BASE_DAEMON=0
 |STOP_ERROR=''
 |# OS 托管作业的 env 是全新的——引擎事实必须在这里显式重建，否则 launcher/引擎
 |# 会静默落回默认根/默认口（生产 = 恰好同值而侥幸，沙箱/自定义根 = 直接打错家）。
@@ -807,19 +874,43 @@ object DetachedApply:
 |  log "post-start health keys deadline (required: $$POST_START_HEALTH_KEYS)"
 |  return 1
 |}
+|capture_log_baseline() {
+|  # P2-1: record pre-start byte sizes so only NEW log content can satisfy the marker
+|  # (old lag-scorecard: lines from the previous run must not pass the gate).
+|  if [ -f "$$DATA_ROOT/logs/stand.log" ]; then
+|    LOG_BASE_STAND="$$(wc -c < "$$DATA_ROOT/logs/stand.log" 2>/dev/null | tr -d ' ')"
+|  else LOG_BASE_STAND=0; fi
+|  if [ -f "$$DATA_ROOT/logs/daemon.out" ]; then
+|    LOG_BASE_DAEMON="$$(wc -c < "$$DATA_ROOT/logs/daemon.out" 2>/dev/null | tr -d ' ')"
+|  else LOG_BASE_DAEMON=0; fi
+|  case "$$LOG_BASE_STAND" in ''|*[!0-9]*) LOG_BASE_STAND=0 ;; esac
+|  case "$$LOG_BASE_DAEMON" in ''|*[!0-9]*) LOG_BASE_DAEMON=0 ;; esac
+|}
+|log_file_has_new_marker() { # <path> <base-bytes>
+|  __lf="$$1"; __base="$${2:-0}"
+|  [ -f "$$__lf" ] || return 1
+|  __cur="$$(wc -c < "$$__lf" 2>/dev/null | tr -d ' ')"
+|  case "$$__cur" in ''|*[!0-9]*) __cur=0 ;; esac
+|  case "$$__base" in ''|*[!0-9]*) __base=0 ;; esac
+|  if [ "$$__cur" -lt "$$__base" ]; then __base=0; fi
+|  [ "$$__cur" -gt "$$__base" ] || return 1
+|  tail -c +$$(( __base + 1 )) "$$__lf" 2>/dev/null | grep -qF -- "$$POST_START_LOG_MARKER"
+|}
 |wait_post_start_log_marker() {
 |  [ -n "$$POST_START_LOG_MARKER" ] || return 0
 |  __dl=$$(($$(date +%s) + POST_START_LOG_DEADLINE))
 |  while [ "$$(date +%s)" -lt "$$__dl" ]; do
-|    for __lf in "$$DATA_ROOT/logs/stand.log" "$$DATA_ROOT/logs/daemon.out"; do
-|      if [ -f "$$__lf" ] && grep -qF -- "$$POST_START_LOG_MARKER" "$$__lf" 2>/dev/null; then
-|        log "post-start log marker FOUND in $$__lf"
-|        return 0
-|      fi
-|    done
+|    if log_file_has_new_marker "$$DATA_ROOT/logs/stand.log" "$$LOG_BASE_STAND"; then
+|      log "post-start log marker FOUND in $$DATA_ROOT/logs/stand.log (new content after byte $$LOG_BASE_STAND)"
+|      return 0
+|    fi
+|    if log_file_has_new_marker "$$DATA_ROOT/logs/daemon.out" "$$LOG_BASE_DAEMON"; then
+|      log "post-start log marker FOUND in $$DATA_ROOT/logs/daemon.out (new content after byte $$LOG_BASE_DAEMON)"
+|      return 0
+|    fi
 |    sleep 2
 |  done
-|  log "post-start log marker '$$POST_START_LOG_MARKER' NOT found within $${POST_START_LOG_DEADLINE}s"
+|  log "post-start log marker '$$POST_START_LOG_MARKER' NOT found in NEW log content within $${POST_START_LOG_DEADLINE}s"
 |  return 1
 |}
 |post_start_gate() {
@@ -901,7 +992,14 @@ object DetachedApply:
 |  fi
 |  if [ -n "$$__target" ]; then
 |    __cmd="$$(ps -p "$$__target" -o command= 2>/dev/null || true)"
-|    if [ -n "$$__cmd" ]; then
+|    if [ -z "$$__cmd" ]; then
+|      # P2-2: unreadable cmdline is fail-closed (only the script's own pid is exempt).
+|      if [ "$$__target" = "$$$$" ]; then
+|        log "stop leg fallback: pid $$__target is this apply script itself - not a stand engine"; __target=''
+|      else
+|        log "stop leg fallback: identity gate failed - cmdline unreadable (fail-closed)"; __target=''
+|      fi
+|    else
 |      case "$$__cmd" in
 |        *nebflow.Main*|*stand-assembly*|*nebflow-assembly*) ;;
 |        *) log "stop leg fallback: identity gate failed - cmdline is not a stand engine"; __target='' ;;
@@ -935,6 +1033,7 @@ object DetachedApply:
 |  return 1
 |}
 |start_new() {
+|  capture_log_baseline
 |  log "start leg: $$LAUNCHER start --home $$DATA_ROOT --port $$PORT"
 |  "$$LAUNCHER" start --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "start leg rc=$$? (readiness judged by health gate)"
 |  wait_health "$$HEALTH_DEADLINE" "start leg" "$$TARGET_VERSION"
@@ -983,11 +1082,19 @@ object DetachedApply:
 |  __rp="$$(rb_port_pids | head -n 1)"
 |  if [ -n "$$__rp" ]; then
 |    __rcmd="$$(ps -p "$$__rp" -o command= 2>/dev/null || true)"
-|    case "$$__rcmd" in
-|      ''|*nebflow.Main*|*stand-assembly*|*nebflow-assembly*)
-|        kill -KILL "$$__rp" 2>/dev/null || true; log "rollback stop: force-killed listener pid $$__rp"; sleep 1 ;;
-|      *) log "rollback stop: listener pid $$__rp cmdline is not a stand engine - zero signal" ;;
-|    esac
+|    if [ -z "$$__rcmd" ]; then
+|      log "rollback stop: listener pid $$__rp cmdline unreadable (fail-closed) - zero signal"
+|    else
+|      case "$$__rcmd" in
+|        *nebflow.Main*|*stand-assembly*|*nebflow-assembly*)
+|          case "$$__rcmd" in
+|            *"$$DATA_ROOT"*)
+|              kill -KILL "$$__rp" 2>/dev/null || true; log "rollback stop: force-killed listener pid $$__rp"; sleep 1 ;;
+|            *) log "rollback stop: listener pid $$__rp cmdline lacks data root - zero signal" ;;
+|          esac ;;
+|        *) log "rollback stop: listener pid $$__rp cmdline is not a stand engine - zero signal" ;;
+|      esac
+|    fi
 |  fi
 |  __i=1
 |  while [ "$$__i" -le 2 ]; do
@@ -1007,7 +1114,7 @@ object DetachedApply:
 |    if [ -z "$$__java" ] && command -v java >/dev/null 2>&1; then __java="$$(command -v java)"; fi
 |    if [ -n "$$__java" ]; then
 |      log "rollback fallback: direct java -jar $$ROLLBACK_JAR"
-|      "$$__java" -jar "$$ROLLBACK_JAR" start --home "$$DATA_ROOT" --port "$$PORT" --no-browser >> "$$LOG" 2>&1 || true
+|      "$$__java" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 --add-opens java.base/java.lang=ALL-UNNAMED -jar "$$ROLLBACK_JAR" start --home "$$DATA_ROOT" --port "$$PORT" --no-browser >> "$$LOG" 2>&1 || true
 |      if rb_wait_verified "$$ROLLBACK_VERSION" 120; then
 |        set_phase rolled-back "$$1"
 |        log "rollback version gate: $${ROLLBACK_VERSION:-status-only}"
@@ -1136,6 +1243,8 @@ object DetachedApply:
 |$$HealthUrl = "http://127.0.0.1:$$Port/api/health"
 |$$PauseFlag = Join-Path $$DataRoot 'logs\\watchdog-paused'
 |$$LockFile = Join-Path $$DataRoot 'db\\INSTANCE.lock'
+|$$LogBaseStand = 0
+|$$LogBaseDaemon = 0
 |# OS-managed jobs start with a fresh env - the engine facts must be rebuilt HERE,
 |# or the launcher/engine silently falls back to the default root/port (production
 |# only survives by coincidence; sandbox/custom roots would target the wrong home).
@@ -1230,8 +1339,13 @@ object DetachedApply:
 |  return $$null
 |}
 |function IsVerifiedStandProc([long]$$procId) {
+|  # P2-2: unreadable cmdline is fail-closed (only our own apply-script pid is named).
 |  $$cmd = GetProcCmdline $$procId
-|  if (-not $$cmd) { return $$true }
+|  if (-not $$cmd) {
+|    if ($$procId -eq $$PID) { Log "identity gate: pid $$procId is this apply script itself - not a stand engine"; return $$false }
+|    Log "identity gate: pid $$procId cmdline unreadable - fail-closed"
+|    return $$false
+|  }
 |  if ($$cmd -notmatch 'nebflow\\.Main|stand-assembly|nebflow-assembly') { return $$false }
 |  if ($$cmd -notmatch [regex]::Escape($$DataRoot)) { return $$false }
 |  return $$true
@@ -1268,27 +1382,54 @@ object DetachedApply:
 |  Log "post-start health keys deadline ($$sec s): $$last"
 |  return $$false
 |}
+|function ReadLogTail([string]$$path, [long]$$fromByte) {
+|  try {
+|    $$fs = [System.IO.File]::Open($$path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+|    try {
+|      if ($$fromByte -lt 0) { $$fromByte = 0 }
+|      if ($$fromByte -gt $$fs.Length) { $$fromByte = 0 }
+|      if ($$fromByte -ge $$fs.Length) { return '' }
+|      [void]$$fs.Seek($$fromByte, [System.IO.SeekOrigin]::Begin)
+|      $$sr = New-Object System.IO.StreamReader($$fs, [System.Text.Encoding]::UTF8)
+|      return $$sr.ReadToEnd()
+|    } finally { $$fs.Close() }
+|  } catch { return '' }
+|}
+|function GetLogFileLen([string]$$path) {
+|  try { if (Test-Path -LiteralPath $$path) { return [long](Get-Item -LiteralPath $$path).Length } } catch {}
+|  return [long]0
+|}
+|function CaptureLogMarkerBaseline {
+|  # P2-1: snapshot log sizes right before starting the new instance; only new content counts.
+|  Set-Variable -Scope Script -Name LogBaseStand -Value (GetLogFileLen (Join-Path $$DataRoot 'logs\\stand.log'))
+|  Set-Variable -Scope Script -Name LogBaseDaemon -Value (GetLogFileLen (Join-Path $$DataRoot 'logs\\daemon.out'))
+|}
+|function CheckLogForNewMarker([string]$$path, [long]$$base) {
+|  if (-not (Test-Path -LiteralPath $$path)) { return $$false }
+|  try {
+|    $$cur = [long](Get-Item -LiteralPath $$path).Length
+|    if ($$cur -lt $$base) { $$base = 0 }
+|    if ($$cur -le $$base) { return $$false }
+|    $$newText = ReadLogTail $$path $$base
+|    $$idx = $$newText.IndexOf($$PostStartLogMarker, [System.StringComparison]::Ordinal)
+|    if ($$idx -ge 0) {
+|      $$snippetLen = [Math]::Min(300, $$newText.Length - $$idx)
+|      $$snippet = $$newText.Substring($$idx, $$snippetLen).Trim()
+|      Log "post-start log marker FOUND in $$path (new content after byte $$base): $$snippet"
+|      return $$true
+|    }
+|  } catch {}
+|  return $$false
+|}
 |function WaitPostStartLogMarker {
 |  if (-not $$PostStartLogMarker) { return $$true }
 |  $$dl = (Get-Date).AddSeconds($$PostStartLogDeadlineSec)
-|  $$cands = @((Join-Path $$DataRoot 'logs\\stand.log'), (Join-Path $$DataRoot 'logs\\daemon.out'))
 |  while ((Get-Date) -lt $$dl) {
-|    foreach ($$lf in $$cands) {
-|      if (Test-Path -LiteralPath $$lf) {
-|        try {
-|          $$m = Select-String -LiteralPath $$lf -SimpleMatch -Pattern $$PostStartLogMarker -ErrorAction SilentlyContinue | Select-Object -Last 1
-|          if ($$m) {
-|            $$line = [string]$$m.Line
-|            if ($$line.Length -gt 300) { $$line = $$line.Substring(0, 300) }
-|            Log "post-start log marker FOUND: $$lf :: $$($$line.Trim())"
-|            return $$true
-|          }
-|        } catch {}
-|      }
-|    }
+|    if (CheckLogForNewMarker (Join-Path $$DataRoot 'logs\\stand.log') $$LogBaseStand) { return $$true }
+|    if (CheckLogForNewMarker (Join-Path $$DataRoot 'logs\\daemon.out') $$LogBaseDaemon) { return $$true }
 |    Start-Sleep -Seconds 2
 |  }
-|  Log "post-start log marker '$$PostStartLogMarker' NOT found within $$PostStartLogDeadlineSec s"
+|  Log "post-start log marker '$$PostStartLogMarker' NOT found in NEW log content within $$PostStartLogDeadlineSec s"
 |  return $$false
 |}
 |function PostStartGate {
@@ -1436,6 +1577,7 @@ object DetachedApply:
 |  return $$false
 |}
 |function StartNew {
+|  CaptureLogMarkerBaseline
 |  Log "start leg: $$Launcher start --home $$DataRoot --port $$Port"
 |  & $$Launcher start --home $$DataRoot --port $$Port 2>&1 | ForEach-Object { Log "start: $$_" }
 |  return (WaitHealth $$HealthDeadlineSec 'start leg' $$TargetVersion)
@@ -1470,9 +1612,8 @@ object DetachedApply:
 |  }
 |  $$lp0 = RbListenerPid
 |  if ($$null -ne $$lp0) {
-|    $$cmd0 = GetProcCmdline $$lp0
-|    if ($$cmd0 -and ($$cmd0 -notmatch 'nebflow\\.Main|stand-assembly|nebflow-assembly')) {
-|      Log "rollback stop: listener pid $$lp0 cmdline is not a stand engine - zero signal"
+|    if (-not (IsVerifiedStandProc $$lp0)) {
+|      Log "rollback stop: listener pid $$lp0 failed identity gate (unreadable cmdline or not this data root) - zero signal"
 |    } else {
 |      try { Stop-Process -Id $$lp0 -Force -ErrorAction Stop; Log "rollback stop: force-stopped listener pid $$lp0" } catch { Log "rollback stop: force-stop failed: $$_" }
 |      Start-Sleep -Seconds 2
@@ -1542,18 +1683,18 @@ object DetachedApply:
 |  if (-not (StartNew)) {
 |    if ($$Kind -eq 'update') { [void](Rollback 'new version failed the health gate'); Remove-TaskIfOurs; exit 4 }
 |    SetPhase 'failed' 'start leg failed the health gate'
-|    schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|    Remove-TaskIfOurs
 |    exit 4
 |  }
 |  if (-not (PostStartGate)) {
 |    if ($$Kind -eq 'update') { [void](Rollback 'new version failed the post-start gate'); Remove-TaskIfOurs; exit 4 }
 |    SetPhase 'failed' 'post-start gate failed'
-|    schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|    Remove-TaskIfOurs
 |    exit 4
 |  }
 |  SetPhase 'done' ''
 |  Log '=== apply done ==='
-|  schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|  Remove-TaskIfOurs
 |  exit 0
 |} finally {
 |  ClearPauseFlag 'finally (always clear watchdog pause flag)'
