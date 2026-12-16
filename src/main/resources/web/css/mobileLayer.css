@@ -4514,8 +4514,6 @@ body.mobile-layer .nf-anchor-menu {
      --nf-glass-input-filter / --fab-glass-border / --btn-shadow），几何 =
      --ds-radius-pill 胶囊，内距收小（5px）。 */
   background: var(--fab-glass-bg, var(--nf-glass-input-bg));
-  -webkit-backdrop-filter: var(--nf-glass-input-filter);
-  backdrop-filter: var(--nf-glass-input-filter);
   border: 1px solid var(--fab-glass-border, var(--glass-border));
   border-radius: var(--ds-radius-pill);
   box-shadow: var(--btn-shadow);
@@ -7553,8 +7551,6 @@ body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
   color: var(--text-primary, #ffffff);
   border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.16));
   border-left: none;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
   pointer-events: none;
   opacity: 0;

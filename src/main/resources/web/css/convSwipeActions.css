@@ -190,8 +190,6 @@ html[data-theme="dark"] .conv-swipe-btn-confirm-del {
   justify-content: center;
   padding: 16px;
   background: rgba(0, 0, 0, 0.36);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 
 .conv-delete-confirm-card {
