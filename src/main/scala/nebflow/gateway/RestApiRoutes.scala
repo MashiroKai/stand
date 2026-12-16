@@ -53,6 +53,25 @@ class RestApiRoutes(
 ):
   private val logger = nebflow.shared.NebflowLogger.forName("nebflow.rest-api")
 
+  /** TTS 服务的活引用：装配后由账号云同步落盘热更替换（缺省 = 启动装配时的值）。 */
+  private val ttsServiceRef: cats.effect.Ref[IO, Option[TtsService]] = cats.effect.Ref.unsafe(ttsService)
+
+  // 账号云同步拉取 tts-config.json 后的热更装配（与 STT 同一条缝）：按数据根登记，
+  // 未装配的测试场景 no-op；失败只记类名，不打印配置/凭据内容。
+  SpeechConfigReload.registerTts(
+    nebflow.shared.PathUtil.dataRoot,
+    () =>
+      import cats.effect.unsafe.implicits.global
+      TtsService
+        .create()
+        .attempt
+        .flatMap {
+          case Right(svc) => ttsServiceRef.set(svc)
+          case Left(e) => logger.warn(s"TTS config hot reload failed: ${e.getClass.getSimpleName}")
+        }
+        .unsafeRunSync()
+  )
+
   /**
    * REST 域分发上下文(B 步起,仿 WebSocketRoutes.wsDispatchContext 先例):把各
    * 域 routes 所需的构造参数与 logger 打包给各域(引用展开,构建零副作用)。
@@ -69,7 +88,7 @@ class RestApiRoutes(
       sessionStore = sessionStore,
       wsRoutes = wsRoutes,
       neblinkService = neblinkService,
-      ttsService = ttsService,
+      ttsServiceRef = ttsServiceRef,
       neblinkDiscovery = neblinkDiscovery,
       gatewayPort = gatewayPort,
       wsHub = wsHub,
