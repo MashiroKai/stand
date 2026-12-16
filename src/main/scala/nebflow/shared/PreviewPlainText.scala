@@ -3,11 +3,13 @@ package nebflow.shared
 /**
  * Single-source plain-text sanitizer for session list previews (`lastPreview`).
  * Mirrors `web/js/chat/previewPlainText.js` so backend pre-truncation never slices
- * Stand tokens, `<details>` blocks, or Markdown syntax in half. (retire-report-block
- * PR B: the `<report>` rules are gone — a legacy marker is plain text now.)
+ * Stand tokens, `<report>`/`<details>` blocks, or Markdown syntax in half.
+ * (2026-12-16 显示层兼容：旧历史消息的 `<report>` 块在预览时取块内正文。)
  */
 object PreviewPlainText:
 
+  private val ReportClosed = "(?is)<report\\b[^>]*>([\\s\\S]*?)</report>".r
+  private val ReportTag = "(?is)</?report\\b[^>]*>".r
   private val DetailsClosed = "(?is)<details\\b[^>]*>[\\s\\S]*?</details>".r
   private val DetailsUnclosed = "(?is)<details\\b[^>]*>[\\s\\S]*$".r
 
@@ -95,7 +97,14 @@ object PreviewPlainText:
     else
       var out = text
 
-      // 1. Strip <details>...</details> (retire-report-block PR B: no report rules)
+      // 1. Prefer <report>...</report> body when present（2026-12-16 显示层兼容：
+      //    旧历史消息的 report 块在显示/预览时取块内正文；无块时剥掉散标签记号）
+      val reportBodies = ReportClosed.findAllMatchIn(out).map(_.group(1).trim).filter(_.nonEmpty).toList
+      out =
+        if reportBodies.nonEmpty then reportBodies.mkString(" ")
+        else ReportTag.replaceAllIn(out, " ")
+
+      // 2. Strip <details>...</details>
       out = DetailsClosed.replaceAllIn(out, " ")
       out = DetailsUnclosed.replaceAllIn(out, " ")
 

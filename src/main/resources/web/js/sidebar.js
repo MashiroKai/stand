@@ -49,7 +49,7 @@ import { sendWs, onMessage } from './ws.js';
 function showBatchDeleteModalLazy() {
   import('./modal.js').then(({ showBatchDeleteModal }) => showBatchDeleteModal());
 }
-import { renderMarkdownWithMath, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow } from './utils.js';
+import { renderMarkdownWithMath, reportFaceText, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
@@ -2309,7 +2309,7 @@ export function resetChatForActiveSession() {
         pv.stream.currentAiBubble = document.createElement('div');
         pv.stream.currentAiBubble.className = 'bubble ai';
         // retire-report-block PR B（design §5）：侧栏弹窗重放原文直通（无 report 面）。
-        pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(pv.stream.aiText, true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
+        pv.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(reportFaceText(pv.stream.aiText, isStreaming), true, { cache: !isStreaming, stream: isStreaming }) + (isStreaming ? '<span class="cursor"></span>' : '');
         row.appendChild(pv.stream.currentAiBubble);
         chat.appendChild(row);
         if (!isStreaming) {

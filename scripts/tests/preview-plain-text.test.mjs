@@ -44,12 +44,14 @@ test('delegate and takeover tokens render readable text', () => {
   assert.equal(toPreviewPlainText('请处理 {{takeover:corr-999}}'), '请处理 [浏览器接管]');
 });
 
-test('details and inline HTML tags are sanitized; report markers are plain text (no report-body extraction)', () => {
+test('details and inline HTML tags are sanitized; legacy report block body wins (display-time compat)', () => {
   const raw =
     '过程说明<details><summary>思考</summary>内部推理</details><report><span style="color:red">最终结论</span>：**全部通过** 🎉</report>';
-  // retire-report-block PR B：块外文字不再被丢弃（「过程说明」保留）；<report> 记号按普通 HTML 标签剥除。
-  assert.equal(toPreviewPlainText(raw), '过程说明 最终结论：全部通过 🎉');
-  assert.equal(toPreviewPlainText('块外 <report>块内</report> 尾'), '块外 块内 尾');
+  // 2026-12-16 显示层兼容：旧消息带 <report> 块 ⇒ 预览取块内正文（块外过程文字不显示）；
+  // 无 <report> 块的内容照常显示（既有纯文本清洗不变）。
+  assert.equal(toPreviewPlainText(raw), '最终结论：全部通过 🎉');
+  assert.equal(toPreviewPlainText('块外 <report>块内</report> 尾'), '块内');
+  assert.equal(toPreviewPlainText('没有块的内容 **照常显示**'), '没有块的内容 照常显示');
 });
 
 test('markdown syntax (headings, bold, italic, strike, code, fences, links, images, lists, tables) is stripped', () => {

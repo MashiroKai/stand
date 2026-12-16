@@ -37,7 +37,7 @@ import { askBubbleClass, chatComposerClass } from './chatUi.js';
 // 消息行）；本内核只提供数据（正文节点、时间戳、复制文本）与 ask 身份尾缀。
 import { messageRow, bubbleOfRow } from './chat/messageRow.js';
 import { bindComposerPaste, bindComposerDrop } from './input/pasteDrop.js';
-import { createIconsIn } from './utils.js';
+import { createIconsIn, reportFaceText } from './utils.js';
 import './mdRender.js';
 // 图片附件（ask 附图批）：压缩管线 = 主会话同款（input/attachments.js 单点导出），
 // 上行帧形状 = 主会话 userMessage.attachments 同形（name/mimeType/data/size）。
@@ -113,8 +113,9 @@ export function svgNode(tag, attrs, children) {
  */
 function setMarkdownHtml(node, text, streaming) {
   // 唯一可见面收敛点：所有 ask 正文（终态落列 / 流式增量 / 就地换文）都经此处。
-  // retire-report-block PR B（design §5）：ask 面原文直通（无 report 面）。
-  const src = String(text == null ? '' : text);
+  // 显示层兼容旧数据（2026-12-16）：旧消息的 `<report>` 块只显块内正文；无块原样；
+  // 流式中间态已出现标签尚未配平时不吐裸标签（配平后照常落地）。
+  const src = reportFaceText(text, streaming);
   const html = streaming
     ? window.renderMarkdown(src, { cache: false })
     : window.renderMarkdown(src);

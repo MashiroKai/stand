@@ -3,6 +3,8 @@
  * Pure, DOM-free so both browser modules and Node unit tests can import it.
  */
 
+const RE_REPORT_CLOSED = /<report\b[^>]*>([\s\S]*?)<\/report>/gi;
+const RE_REPORT_TAG = /<\/?report\b[^>]*>/gi;
 const RE_DETAILS_CLOSED = /<details\b[^>]*>[\s\S]*?<\/details>/gi;
 const RE_DETAILS_UNCLOSED = /<details\b[^>]*>[\s\S]*$/gi;
 
@@ -85,7 +87,19 @@ export function toPreviewPlainText(text) {
   let out = String(text || '');
   if (!out) return '';
 
-  // 1. (retire-report-block PR B) the <report> rules are gone — text is plain.
+  // 1. Prefer <report>...</report> body when present (2026-12-16 显示层兼容：旧
+  //    历史消息的 report 块在显示时取块内正文；无块时剥掉散标签记号)
+  const reportBodies = [];
+  RE_REPORT_CLOSED.lastIndex = 0;
+  let rm;
+  while ((rm = RE_REPORT_CLOSED.exec(out)) !== null) {
+    if (rm[1] && rm[1].trim()) reportBodies.push(rm[1].trim());
+  }
+  if (reportBodies.length > 0) {
+    out = reportBodies.join(' ');
+  } else {
+    out = out.replace(RE_REPORT_TAG, ' ');
+  }
 
   // 2. Strip <details>...</details> collapsible blocks
   out = out.replace(RE_DETAILS_CLOSED, ' ').replace(RE_DETAILS_UNCLOSED, ' ');

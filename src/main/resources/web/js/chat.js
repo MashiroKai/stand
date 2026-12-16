@@ -23,7 +23,7 @@ import { voiceEnabled } from './featureFlags.js';
 // 今天仍为纯时钟（formatHm），更早按本地日历日加日期层（昨天/星期X/M月D日/跨年）。
 import { formatHm, formatFooterTime, toggleTimeFormat, bindTimeToggle } from './timeFormat.js';
 import { activeView, setActiveView, findViewBySessionId, chatViews } from './chatView.js';
-import { renderMarkdownWithMath, escapeHtml, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
+import { renderMarkdownWithMath, escapeHtml, reportFaceText, appendTextWithMentions, appendTextWithRefs, hydrateRefsInElement, appendUserTextWithFences, buildToolDetail, buildDelegatePromptHtml, attachToolClick, mountToolCardBody, delegatePromptRaw, foldToolCardMedia, smartScroll, playSpinner, stopSpinner, localizeToolLabel, localizeToolSummary, renderHighlightedContent, highlightCode, createMsgCopyButton, createIconsIn, statusIcon, isNearBottom, shouldFollowBottom, pinChatToBottom, NEAR_BOTTOM_PX, deviceTagHtml } from './utils.js';
 import { renderWithRegistry } from './cardRegistry.js';
 // schedule-created-card 批（2026-11-05）：Schedule 工具创建/编辑成功后落卡片行。
 // 单一调用点 = 本文件 renderTool + persistence.js 两条历史重放腿（同一个 builder）。
@@ -966,8 +966,8 @@ export function appendAiText(text, mark) {
         if (!target.bubble.isConnected) return;
         const stats = _aiStreamStats;
         const t0 = stats ? performance.now() : 0;
-        // retire-report-block PR B（design §5）：流式腿原文直通（没有 report 面）。
-        const visible = target.bubble._nfText || '';
+        // 显示层兼容旧数据（2026-12-16）：旧消息的 `<report>` 块只显块内正文；无块原样。
+        const visible = reportFaceText(target.bubble._nfText || '', true);
         target.bubble.hidden = !visible;
         renderStreamMarkdown(target.bubble, visible, true,
           imgKeepFor(target.bubble), false, target.mark || null);
@@ -1012,9 +1012,9 @@ export function finishAi(durationMs, model) {
     if (askBox) askBox.remove();
     const bubble = activeView.stream.currentAiBubble;
     const firstPaint = !bubble._nfRendered;
-    // retire-report-block PR B（design §5）：终态腿原文直通——渲染正文，收口
-    // takeover 卡；不再有 report 面 / dual face / 零块戳。
-    bubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText || '', true);
+    // 显示层兼容旧数据（2026-12-16 作者裁定）：旧消息的 `<report>` 块显示时取块内
+    // 正文（标签不现形）；无 report 块的内容原样渲染。启动期不再迁移历史数据。
+    bubble.innerHTML = renderMarkdownWithMath(reportFaceText(activeView.stream.aiText || ''), true);
     void enhanceChatMarkdownImages(bubble);
     renderTakeoverCards(bubble);
     if (activeView.dom.chat.id === 'chat') bubble.querySelectorAll('details.nf-human-details').forEach(el => el.remove());
@@ -1193,7 +1193,7 @@ export function appendAgentText(agentId, text) {
       if (!target.bubble.isConnected) return;
       // stream:true — 这是逐帧重渲的流式快照：图围栏保持代码块，消息收尾腿才出图
       // （rich-render 批判据，见 utils.js renderMarkdownWithMath 的 opts.stream）。
-      target.bubble.innerHTML = renderMarkdownWithMath(target.bubble._nfText || '', true, { cache: false, stream: true }) + '<span class="cursor"></span>';
+      target.bubble.innerHTML = renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>';
       rafScrollChat(target);
     });
 }
@@ -1205,7 +1205,7 @@ export function finishAgent(agentId) {
     if (!a.text || a.text.trim() === '') {
       if (a.row) a.row.remove();
     } else {
-      a.bubble.innerHTML = renderMarkdownWithMath(a.text);
+      a.bubble.innerHTML = renderMarkdownWithMath(reportFaceText(a.text));
       void enhanceChatMarkdownImages(a.bubble);
       // v1.2 unified footer (2026-09-06 补齐批): agent rows get time + copy.
       // footer 落位 = messageRow 的归属实现（单点；与首帧同一条装配路径）。
@@ -4933,7 +4933,7 @@ export function appendAskAnswer(delta) {
       if (!target.bubble.isConnected) return;
       const contentEl = target.bubble.querySelector('div:not(.ask-label)');
       if (contentEl) {
-        contentEl.innerHTML = renderMarkdownWithMath(target.bubble._nfText || '', true, { cache: false, stream: true }) + '<span class="cursor"></span>';
+        contentEl.innerHTML = renderMarkdownWithMath(reportFaceText(target.bubble._nfText || '', true), true, { cache: false, stream: true }) + '<span class="cursor"></span>';
       }
       rafScrollChat(target);
     });
@@ -4944,7 +4944,7 @@ export function finishAskAnswer(durationMs, model) {
   if (activeView.stream.currentAskBubble) {
     const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
     if (contentEl) {
-      contentEl.innerHTML = renderMarkdownWithMath(activeView.stream.askAnswerText || '');
+      contentEl.innerHTML = renderMarkdownWithMath(reportFaceText(activeView.stream.askAnswerText || ''));
       void enhanceChatMarkdownImages(contentEl);
     }
     if (durationMs != null && durationMs > 0) {

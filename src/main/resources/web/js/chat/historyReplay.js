@@ -23,7 +23,7 @@
 import state from '../state.js';
 import { activeView } from '../chatView.js';
 import { t } from '../i18n.js';
-import { renderMarkdownWithMath, shouldFollowBottom, seedMainUnreadOnOpen } from '../utils.js';
+import { renderMarkdownWithMath, reportFaceText, shouldFollowBottom, seedMainUnreadOnOpen } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import { enhanceChatMarkdownImages } from '../chatMdImages.js';
 import { restoreFromBackendHistory, findLastRealMessage, historyRowKey } from '../persistence.js';
@@ -260,7 +260,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
           // Restore the buffer, not its visible face: finishAi owns the boundary paint.
           activeView.stream.currentAiBubble._nfText = activeView.stream.aiText;
         } else {
-          activeView.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(activeView.stream.aiText, true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : '');
+          activeView.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(reportFaceText(activeView.stream.aiText, isStillBusy), true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : '');
         }
         row.appendChild(activeView.stream.currentAiBubble);
         chat.appendChild(row);
