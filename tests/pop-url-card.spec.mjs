@@ -38,6 +38,24 @@ const SID = 'pop-url-card-session';
 const IMG_PATH = 'docs/pic.png';
 const FILE_PATH = 'docs/report.pdf';
 
+// 夹具的「正常已配置桌面/手机」态（避免实拍停留在空配置加载态）：
+//   · root agent 已命名（agents/Nebula/agent.json 探针 + agentList 帧）⇒ 会话头显示名字；
+//   · 有一个已配置模型（configData + getModelOptions 回帧）⇒ 输入条不落「未配置模型」；
+//   · listDir 有回帧 ⇒ 文件浏览器不卡「加载中…」；getHistory 回带 requestId ⇒ 历史不卡加载。
+const ROOT_AGENT = 'Nebula';
+const AGENT_DISPLAY_NAME = 'Spider';
+const FIXTURE_MODEL = 'Irical/deepseek-flash';
+const FIXTURE_CONFIG = JSON.stringify({
+  llm: { providers: { Irical: { models: [{ id: 'deepseek-flash' }] } }, fallback: { preferred: FIXTURE_MODEL } },
+  features: { friends: false },
+});
+const EXPLORER_ENTRIES = [
+  { name: 'docs', type: 'dir' },
+  { name: 'src', type: 'dir' },
+  { name: 'README.md', type: 'file', size: 2048, mtime: 1757000000000 },
+  { name: 'CONTRIBUTING.md', type: 'file', size: 1024, mtime: 1757000000000 },
+];
+
 // 真实可访问的目标页（测试内起真 HTTP 服务，127.0.0.1 随机端口）：
 // 之前用 https://example.com/staging + 空 /api/mock，URL 标签走内置浏览器流时
 // 拿到 HTTP 200 的空 JSON ⇒ 正常触发产品 fallback「打开失败（HTTP 200）」，
@@ -122,9 +140,13 @@ async function bootApp(page) {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
+    // rootName.js 的持久化命名探针：裸路径 agents/<root>/agent.json（非 /api）。
+    if (p === `/agents/${ROOT_AGENT}/agent.json`) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ displayName: AGENT_DISPLAY_NAME }) });
+    }
     if (p.startsWith('/api/')) {
       if (p === '/api/sessions') {
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }], activeId: SID }) });
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: [{ id: SID, name: 'root', agentName: ROOT_AGENT }], activeId: SID }) });
       }
       if (p === '/api/nf-ticket') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tickets: { [IMG_PATH]: { t: 'e2e-ticket', exp: Date.now() + 1800000, size: 3 } }, rejected: [] }) });
@@ -176,22 +198,42 @@ async function bootApp(page) {
   });
   await page.routeWebSocket(/\/ws(\?.*)?$/, (ws) => {
     const sendConfig = () => ws.send(JSON.stringify({
-      type: 'configData', config: '{}', configured: true, onboarding: 'done',
+      type: 'configData', config: FIXTURE_CONFIG, configured: true, onboarding: 'done',
     }));
     const sendSessions = () => ws.send(JSON.stringify({
       type: 'sessionList',
-      sessions: [{ id: SID, name: 'root', agentName: 'Nebula' }],
+      sessions: [{ id: SID, name: 'root', agentName: ROOT_AGENT }],
       folders: [], activeId: SID,
+    }));
+    const sendAgents = () => ws.send(JSON.stringify({
+      type: 'agentList',
+      agents: [{ name: ROOT_AGENT, displayName: AGENT_DISPLAY_NAME, description: '' }],
+    }));
+    const sendModelOptions = (sid) => ws.send(JSON.stringify({
+      type: 'modelOptions',
+      models: [{ ref: FIXTURE_MODEL, label: 'deepseek-flash' }],
+      defaultModel: FIXTURE_MODEL,
+      defaultSafetyMode: 'confirm-edits',
+      sessionId: sid || SID,
+      current: '',
     }));
     sendConfig();
     sendSessions();
+    sendAgents();
     ws.onMessage((raw) => {
       let parsed;
       try { parsed = JSON.parse(raw); } catch { return; }
       if (parsed.type === 'getConfig') sendConfig();
       else if (parsed.type === 'getSessions' || parsed.type === 'listSessions') sendSessions();
-      else if (parsed.type === 'getHistory') {
-        ws.send(JSON.stringify({ type: 'historyPage', sessionId: parsed.sessionId, messages: [], hasMore: false, offset: 0 }));
+      else if (parsed.type === 'listAgents') sendAgents();
+      else if (parsed.type === 'getModelOptions') sendModelOptions(parsed.sessionId);
+      else if (parsed.type === 'listDir') {
+        ws.send(JSON.stringify({ type: 'dirListing', path: parsed.path, resolvedPath: parsed.path, entries: EXPLORER_ENTRIES }));
+      } else if (parsed.type === 'getHistory') {
+        // requestId 必须回带：main.js 在 activeRequestId 在位时丢弃无/错 requestId 的帧。
+        const frame = { type: 'historyPage', sessionId: parsed.sessionId, messages: [], hasMore: false, offset: 0 };
+        if (parsed.requestId) frame.requestId = parsed.requestId;
+        ws.send(JSON.stringify(frame));
       } else if (parsed.type === 'pop.readFile') {
         const isImg = String(parsed.path || '').includes('pic.png');
         ws.send(JSON.stringify({
@@ -424,6 +466,13 @@ test.describe('mobile 390x844: Pop cards are visible and clickable', () => {
     expect(streamCheck.openHref).toBe(TARGET_URL);
     expect(state.browserOpenCalls.some((c) => c.url === TARGET_URL), 'mobile browser-open asked for the real URL').toBe(true);
     expect(state.takeoverMessages.some((m) => m.type === 'start'), 'mobile takeover WS started').toBe(true);
+    // 证据实拍取稳态：等触屏 tap highlight（~100ms）与逃逸哨兵提示胶囊（autoHide 6s）退场；
+    // 断言已在上面全部完成，这里只影响 EV_SHOTS 的实拍画面。
+    await page.waitForTimeout(200);
+    if (EV_SHOTS) {
+      await page.waitForFunction(() => !document.querySelector('#canvas-notify-host .cnx-pill:not(.cnx-inactive)'),
+        null, { timeout: 8000 }).catch(() => {});
+    }
     await maybeShot(page, 'mobile-url-after.png');
     expect(errors).toEqual([]);
   });
