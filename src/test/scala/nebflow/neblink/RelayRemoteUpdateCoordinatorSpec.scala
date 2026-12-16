@@ -84,7 +84,8 @@ class RelayRemoteUpdateCoordinatorSpec extends FunSuite:
     override def abort(): Unit = ()
 
   private def withRig[A](body: (Rig, NeblinkRelayTunnel, CaptureWs) => IO[A]): A =
-    Dispatcher.parallel[IO]
+    Dispatcher
+      .parallel[IO]
       .use { dispatcher =>
         for
           dir <- IO.blocking(os.temp.dir(prefix = "relay-update-coordinator"))
