@@ -1439,8 +1439,8 @@ button.fm-req-decline:focus-visible {
   mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent 100%);
 }
 
-/* 数学（KaTeX 产物）与 mermaid 占位：超宽同样横向滚动而不是撑破气泡。 */
-.fm-msg-md .katex-display { overflow-x: auto; overflow-y: hidden; }
+/* mermaid 占位：超宽同样横向滚动而不是撑破气泡。数学（KaTeX）块与 Canvas /
+   .nf-math 共用 mermaid.css 的同一条 .katex-display 几何（单一来源）。 */
 .fm-msg-md .nf-mermaid { max-width: 100%; overflow-x: auto; }
 
 /* Chips: agent-sent + forwarded (§3.3 R6/R7) — pill, etched bg, no new color */

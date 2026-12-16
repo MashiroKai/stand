@@ -262,9 +262,34 @@ body > [id^='dnf-mermaid-svg-'] {
   color: var(--color-danger);
 }
 
+/* 数学块（KaTeX .katex-display）三面同一几何：Canvas md viewer / 聊天与 Ask
+   气泡（.nf-math）/ 好友消息（.fm-msg-md）。作者 2026-12-16 22:51 手机截图
+   （IMG_2645/2646）：
+   ① 上下截断 —— KaTeX 分数/根号/上下标的字形盒溢出 line box（17px 档实测
+      顶 ~8px、底 ~6px），容器 overflow-y:hidden 无内边距即直裁；
+   ② 横向滚动条压字 —— 手机 overlay 滚动条不占布局高，6px 全局条直接盖在分母上。
+   修法：纵向 padding 给字形让位（0.55em ≈ 9.4px@17px）；底部再多留一条
+   --ds-space-1h（6px）滚动条槽；横滚条改 4px 细条（与 .bubble.ai pre 同档）。 */
 .canvas-md-viewer .katex-display,
-.nf-math .katex-display {
+.nf-math .katex-display,
+.fm-msg-md .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
   max-width: 100%;
+  padding: 0.55em 0 calc(0.55em + var(--ds-space-1h));
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-code-block-scrollbar) transparent;
+}
+.canvas-md-viewer .katex-display::-webkit-scrollbar,
+.nf-math .katex-display::-webkit-scrollbar,
+.fm-msg-md .katex-display::-webkit-scrollbar {
+  height: 4px;
+}
+.canvas-md-viewer .katex-display::-webkit-scrollbar-thumb,
+.nf-math .katex-display::-webkit-scrollbar-thumb,
+.fm-msg-md .katex-display::-webkit-scrollbar-thumb {
+  background: var(--color-code-block-scrollbar);
+  border-radius: var(--ds-radius-thin);
 }

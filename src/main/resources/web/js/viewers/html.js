@@ -5,7 +5,7 @@
 // ctrl/cmd+wheel and ⌘/ctrl key presses over the iframe reach the parent
 // through zoomBridgeScript postMessage (cross-frame events don't bubble).
 
-import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
+import { buildThemeVarsCSS, resolveLocalFiles, addSourceToggle, addElementRefToggle, addFindToggle, localLinkNavScript, anchorNavScript, bindLocalLinkBridge, imgClickScript } from './shared.js';
 import { frameFindScript } from '../fileSearch.js';
 import { makeReference } from '../reference.js';
 import { t } from '../i18n.js';
@@ -26,66 +26,6 @@ const themePropScript = `<script>
       if(!s){s=document.createElement('style');s.id='nf-canvas-theme';document.head.appendChild(s);}
       s.textContent=':root{'+e.data._nfThemeVars+'}';
     }
-  });
-})();
-<\/script>`;
-
-/** Script injected into the iframe to intercept # anchor clicks and scroll
- *  within the iframe instead of navigating to the parent URL.
- *
- *  2026-09-12 (canvas-preview nav parity): the OTHER half of link routing — a
- *  local-file or external link — is handled by `localLinkNavScript()` from
- *  viewers/shared.js, injected into the same srcdoc below. It lives there (not
- *  here) because the chat card renders the same kind of documents and must get
- *  the identical handler: one implementation, no drift. The two scripts do not
- *  overlap — this one only ever claims `a[href^="#"]`, the shared one returns
- *  early for `#` hrefs.
- *
- *  2026-09-20 (mdscroll r2 — same-family fix, author order 「同族面……若同实现一并
- *  修」): until now this path called `target.scrollIntoView({block:'start'})`, i.e.
- *  the same leak the markdown TOC path was fixed for — and the last one. The
- *  CSSOM View algorithm is NOT scoped to this frame's scroller: after aligning
- *  the target inside the frame it leaves the nested browsing context and aligns
- *  the FRAME ELEMENT against every scrollable box of the HOST document, each one
- *  clamped to its own residual (`overflow: hidden` boxes are scroll containers
- *  too). One in-frame hash click therefore also wrote the host: in the harness
- *  (tests/mdscroll-toc-scroll.spec.mjs R5, declared host residual, both engines,
- *  both trees) `documentElement.scrollTop` 0 → 24 with `#main` +24, and
- *  `#canvas-panel.scrollTop` 0 → 26 with `#canvas-panel` +24 (the verifier's
- *  independent probe read 0 → 28 for the panel under its own injection
- *  geometry) — in both readings the write equals THAT layer's own residual.
- *  With no host residual nothing can move, which is why the pre-r2
- *  zero-residual reading was green by construction — it could not falsify this
- *  site. The fix writes ONE container's own scrollTop, and that container is
- *  this frame's own scrolling element: same discipline as
- *  viewers/markdown.js `scrollHeadingToTop` and messages.js
- *  `revealQuoteTarget`. */
-const anchorNavScript = `<script>
-(function(){
-  // Scroll one anchor target to the TOP of THIS frame's own scroller - and of
-  // nothing else. Not Element.scrollIntoView: that algorithm also leaves the
-  // frame and aligns the frame element against every scrollable box of the
-  // parent document, so one in-frame hash click moved the host client too
-  // (see the note above this script). document.scrollingElement is this
-  // document's scroller (= documentElement); writing it cannot reach the host.
-  // Same shape as the parent viewer's scrollHeadingToTop: offset = target top -
-  // scrollport top, clamped to [0, residual]; 'smooth' kept.
-  function scrollAnchorToTop(target){
-    var scroller = document.scrollingElement || document.documentElement;
-    if(!scroller) return;
-    var max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    var delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTo({ top: Math.max(0, Math.min(max, scroller.scrollTop + delta)), behavior: 'smooth' });
-  }
-  document.addEventListener('click', function(e) {
-    var link = e.target.closest('a[href^="#"]');
-    if (!link) return;
-    var href = link.getAttribute('href');
-    if (!href || href === '#') { e.preventDefault(); window.scrollTo(0, 0); return; }
-    e.preventDefault();
-    var id = href.slice(1);
-    var target = document.getElementById(id);
-    if (target) scrollAnchorToTop(target);
   });
 })();
 <\/script>`;
@@ -696,7 +636,7 @@ async function viewHtml(pane, { content, absPath, fileName, warnings }) {
   <\/script>`;
 
   // 6. Assemble srcdoc with base styles (transparent bg, theme-aware, scrollable)
-  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript}${themePropScript}</body></html>`;
+  const srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCSS}${graphvizCSS}html,body{margin:0;padding:0;font-size:var(--ds-fs-title);line-height:1.5;box-sizing:border-box;word-wrap:break-word;overflow-wrap:break-word;background:var(--color-bg,var(--color-surface,white));color:var(--color-text,#1a1a1a);overflow:auto;}*,*:before,*:after{box-sizing:inherit;}svg{max-width:100%;height:auto;}img{max-width:100%;height:auto;}mark.nf-find-hit{background:rgba(255,213,0,0.45);color:inherit;}mark.nf-find-current{background:rgba(94,106,210,0.55);color:#fff;}</style></head><body>${html}${refSelectScript}${localLinkNavScript()}${frameFindMarkup()}${zoomBridgeScript}${selectionBridgeScript}${svgInlineScript}${imgClickMarkup}${anchorNavScript()}${themePropScript}</body></html>`;
 
   const iframe = document.createElement('iframe');
   iframe.style.width = '100%';
