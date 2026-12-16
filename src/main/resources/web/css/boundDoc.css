@@ -90,72 +90,49 @@
 .bound-doc-history-meta { font-size: 11px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
 .bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
 
-/* Inline diff edit review (document tab) */
+/* Inline diff edit review (document tab) — 差异行/色/标题/动作钮全部来自共享组件
+   js/diffView（.nf-dv / --nf-dv-* token 单源）；本段只留文档页签内联卡片的定位
+   与容器几何，零自造差异样式。错误条复用共享组件冲突条 .nf-ar-conflict 的令牌样式。 */
 .nf-de-review {
   position: sticky;
   top: 0;
   z-index: 6;
-  margin: 10px 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--ds-line, rgba(127, 127, 127, 0.3));
-  background: var(--ds-surface, #fff);
-  color: var(--ds-text, inherit);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
-  font-size: 12px;
-}
-.nf-de-head {
+  margin: var(--ds-space-2) var(--ds-space-3);
+  padding: var(--ds-space-2);
+  border-radius: var(--ds-radius-card-sm);
+  border: var(--ds-border-width) solid var(--nf-dv-border);
+  background: var(--nf-dv-bg);
+  color: var(--nf-dv-fg);
+  box-shadow: var(--ds-shadow-card);
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
+  flex-direction: column;
+  gap: var(--ds-space-1h);
 }
-.nf-de-title { font-weight: 600; font-size: 13px; }
-.nf-de-count { color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
-.nf-de-actions { margin-left: auto; display: inline-flex; gap: 6px; }
-.nf-de-error {
-  margin: 6px 0 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(220, 38, 38, 0.12);
-  color: #b91c1c;
-  border: 1px solid rgba(220, 38, 38, 0.35);
-}
-.nf-de-blocks { display: flex; flex-direction: column; gap: 8px; }
-.nf-de-block {
-  border: 1px solid var(--ds-line, rgba(127, 127, 127, 0.25));
-  border-radius: 10px;
-  overflow: hidden;
-}
-.nf-de-block-head {
+.nf-de-review:empty { display: none; }
+.nf-de-editor {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  background: var(--ds-surface-2, rgba(127, 127, 127, 0.08));
+  flex-direction: column;
+  min-width: 0;
+  max-height: min(56vh, 520px);
 }
-.nf-de-block-title { font-weight: 600; }
-.nf-de-block-actions { margin-left: auto; display: inline-flex; gap: 6px; }
-.nf-de-btn {
-  border: 1px solid var(--ds-line, rgba(127, 127, 127, 0.35));
-  border-radius: 7px;
-  padding: 3px 9px;
-  font-size: 12px;
-  cursor: pointer;
-  background: transparent;
-  color: inherit;
+/* 组件根 .nf-dv 在整页面里由 flex 分配固定高；内联审阅卡没有固定高宿主，
+   这里按内容自适应、封顶 56vh 后由组件自带 .cm-scroller 滚动（只动几何，
+   动效/颜色/行样式仍全在 css/diffView.css 单源）。 */
+.nf-de-review .nf-dv {
+  flex: 0 0 auto;
+  height: auto;
+  max-height: min(56vh, 520px);
 }
-.nf-de-btn-accept { border-color: rgba(22, 163, 74, 0.55); color: #15803d; }
-.nf-de-btn-reject { border-color: rgba(220, 38, 38, 0.55); color: #b91c1c; }
-.nf-de-btn:disabled { opacity: 0.5; cursor: default; }
-.nf-de-lines { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-.nf-de-line { display: flex; gap: 6px; padding: 1px 8px; white-space: pre-wrap; word-break: break-word; }
-.nf-de-line-sign { opacity: 0.75; user-select: none; }
-.nf-de-line-del { background: rgba(220, 38, 38, 0.12); color: #991b1b; }
-.nf-de-line-add { background: rgba(22, 163, 74, 0.13); color: #166534; }
-body.dark .nf-de-line-del, [data-theme="dark"] .nf-de-line-del { color: #fca5a5; }
-body.dark .nf-de-line-add, [data-theme="dark"] .nf-de-line-add { color: #86efac; }
+.nf-de-review .nf-dv-editor { flex: 0 0 auto; }
+.nf-de-review .nf-dv .cm-editor {
+  height: auto;
+  max-height: min(56vh, 520px);
+}
+.nf-de-review .nf-dv .cm-scroller {
+  max-height: min(56vh, 520px);
+  overflow: auto;
+}
+.nf-de-review .nf-ar-conflict { border-radius: var(--ds-radius-chip); }
 
 body.mobile-layer .bound-doc-chip { max-width: calc(100vw - 140px); margin-left: 0; margin-top: 4px; }
 /* .mh-idhead sets pointer-events:none so only interactive children receive taps

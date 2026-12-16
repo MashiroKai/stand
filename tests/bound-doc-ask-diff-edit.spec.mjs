@@ -545,32 +545,40 @@ test.describe('diff edit inline review', () => {
   test('pending diff mounts inline in the document pane; per-block accept refreshes the doc; per-block reject drops the last block', async ({ page }) => {
     const backend = await setupBound(page, { review: makeReview('bound-1') });
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('#nf-de-review-bound-1')).toHaveCount(1);
-    await expect(page.locator('#nf-de-review-bound-1')).toBeVisible();
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
-    await expect(page.locator('.nf-de-block[data-block-id="b0"]')).toContainText('hello world');
-    await expect(page.locator('.nf-de-block[data-block-id="b0"]')).toContainText('HELLO WORLD');
+    const host = page.locator('#nf-de-review-bound-1');
+    await expect(host).toHaveCount(1);
+    await expect(host).toBeVisible();
+    // 共享差异组件单源（js/diffView mountDiff）：同一 .nf-dv / CM 面 / 同源逐块动作钮
+    await expect(host.locator('.nf-dv[data-mode="review"]')).toHaveCount(1);
+    await expect(host.locator('.cm-editor')).toBeVisible();
+    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await expect(host.locator('.nf-dv-chunkbtn-reject')).toHaveCount(2);
+    await expect(host).toContainText('hello world');
+    await expect(host).toContainText('HELLO WORLD');
+    // 自造第二套 diff 行/块类必须 0 命中（scripts/check-diff-design-single-source.mjs 运行时镜像）
+    await expect(page.locator('.nf-de-line, .nf-de-lines, .nf-de-block, .nf-de-btn')).toHaveCount(0);
     expect(await page.evaluate(() => {
-      const host = document.getElementById('nf-de-review-bound-1');
-      return !!host?.closest('.canvas-tab-pane');
+      const el = document.getElementById('nf-de-review-bound-1');
+      return !!el?.closest('.canvas-tab-pane');
     })).toBe(true);
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.screenshot({ path: join(evidenceDir, 'desktop-dark-diff-pending.png') });
     await page.emulateMedia({ colorScheme: 'light' });
 
-    // per-block accept b0
-    await page.locator('.nf-de-block[data-block-id="b0"] .nf-de-btn-accept').click();
+    // per-block accept b0 (first chunk = first block in document order)
+    await host.locator('.nf-dv-chunkbtn-accept').first().click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditAccept' && f.blockId === 'b0').length).toBe(1);
     await expect.poll(() => backend.docContent).toContain('HELLO WORLD');
-    // remaining block b1 still pending, doc view refreshed with accepted text
-    await expect(page.locator('.nf-de-block')).toHaveCount(1);
-    await expect(page.locator('.nf-de-block[data-block-id="b1"]')).toBeVisible();
+    // remaining block b1 still pending (same shared component), doc view refreshed with accepted text
+    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(1);
+    await expect(host).toContainText('- beta');
+    await expect(host).toContainText('- BETA');
     await expect.poll(async () => activeViewer(page).textContent()).toContain('HELLO WORLD');
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-after-accept.png') });
 
     // per-block reject b1
-    await page.locator('.nf-de-block[data-block-id="b1"] .nf-de-btn-reject').click();
+    await host.locator('.nf-dv-chunkbtn-reject').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditReject' && f.blockId === 'b1').length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toContain('HELLO WORLD');
@@ -584,10 +592,13 @@ test.describe('diff edit inline review', () => {
   test('accept all / reject all and external modification error', async ({ page }) => {
     const backend = await setupBound(page, { review: makeReview('bound-1') });
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
+    const host = page.locator('#nf-de-review-bound-1');
+    await expect(host.locator('.nf-dv-chunkbtn-accept')).toHaveCount(2);
+    // 全量动作钮 = 共享组件 shell.js allActionButtons 单源（.nf-dv-allbar 画面级胶囊组）
+    await expect(page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-scope="all"]')).toHaveCount(2);
 
     // reject all (no blockId): document unchanged, review closes
-    await page.locator('.nf-de-btn-reject[data-action="reject-all"]').click();
+    await page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-chunk-action="reject"][data-scope="all"]').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditReject' && !f.blockId).length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toBe(DOC_BASE);
@@ -595,8 +606,8 @@ test.describe('diff edit inline review', () => {
     // accept all: both blocks written
     backend.review = makeReview('bound-1', 'rev-2');
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
-    await page.locator('.nf-de-btn-accept[data-action="accept-all"]').click();
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await page.locator('.nf-dv-allbar .nf-dv-actionbtn[data-chunk-action="accept"][data-scope="all"]').click();
     await expect.poll(() => backend.frames.filter((f) => f.type === 'diffEditAccept' && !f.blockId).length).toBe(1);
     await expect(page.locator('.nf-de-review')).toHaveCount(0);
     expect(backend.docContent).toContain('HELLO WORLD');
@@ -607,11 +618,11 @@ test.describe('diff edit inline review', () => {
     backend.review = makeReview('bound-1', 'rev-3');
     backend.externalOnce = true;
     backend.send({ type: 'diffEditPending', ...backend.review });
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
-    await page.locator('.nf-de-block[data-block-id="b0"] .nf-de-btn-accept').click();
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
+    await page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept').first().click();
     await expect(page.locator('.nf-de-error')).toBeVisible();
     await expect(page.locator('.nf-de-error')).toContainText('外部修改');
-    await expect(page.locator('.nf-de-block')).toHaveCount(2);
+    await expect(page.locator('#nf-de-review-bound-1 .nf-dv-chunkbtn-accept')).toHaveCount(2);
     await page.screenshot({ path: join(evidenceDir, 'desktop-light-diff-external-error.png') });
   });
 });
