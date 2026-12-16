@@ -1158,46 +1158,6 @@ body.mobile-layer .input-recovery-btn {
   border-radius: 50%;
 }
 
-/* ── 宠物形象（语音气泡形象面，B3 #4868）──────────────────────────────────
-   `.micbubble` 的第三个兄弟节点 `div.pet-sprite` —— 由 js/petOrb.js 在「当前会话
-   归属的 Bot 配了形象 **且** 精灵表取得到」时**惰性创建**。没有形象 ⇒ **零节点**
-   （气泡 DOM 与改动前逐字节相同，不是 display:none 占位）。
-   几何三个可调变量（作者裁定 1：以 64px 为显示基准，允许宠物探出 64×64 框、
-   不做圆形裁切 —— `.mic-orb-wrap` / `.micbubble` 都不裁子节点）：
-     · --pet-display = 一帧的显示基准边长（引擎契约：frameSize 128 ⇔ 显示 64px）
-     · --pet-zoom    = 探出倍率（>1 才撑破气泡；60px 内的四足宠物细节会全丢）
-     · --pet-foot    = 脚底线相对气泡底边的余量（「略上」）
-   帧位移与精灵表总尺寸在 JS（帧数/行号是 Bot 的 pet 数据，不进样式表）；这里只管
-   盒子、脚底对位与像素渲染。交互层一毫不动：命中区/焦点环/录音计时仍归按钮本体
-   （作者裁定 4：只把中间那颗球的视觉换成宠物）。 */
-.micbubble {
-  --pet-display: 64px;
-  --pet-zoom: 1.5;
-  --pet-foot: 3px;
-}
-.micbubble .pet-sprite {
-  position: absolute;
-  left: 50%;
-  bottom: var(--pet-foot);
-  /* 帧盒是正方形 = 宽度一个约束 + aspect-ratio（不写两遍边长；也不写 height 上限，
-     这条盒子没有「内容被截」的可能 —— 溢出方向是**故意**的）。 */
-  width: calc(var(--pet-display) * var(--pet-zoom));
-  aspect-ratio: 1;
-  /* 脚底对位：`bottom` 先让**帧底**贴到气泡底边略上，再把「帧底→脚底」这一段
-     （1 - baseline/frameSize）推回气泡内 ⇒ 决定落点的是 baseline 的脚，不是帧盒。
-     变量由 JS 按 pet 声明写在节点上（缺省值 = 引擎默认 112/128）。 */
-  transform: translate(-50%, calc((1 - var(--pet-baseline-frac, 0.875)) * 100%));
-  background-repeat: no-repeat;
-  background-color: transparent;
-  /* 像素风素材必须最近邻放大，否则 1.5 倍下轮廓糊成一团。 */
-  image-rendering: pixelated;
-  /* 亮档：白毛宠物压在白色输入条上时靠这层极淡的接地影把轮廓抬出来
-     （暗档上黑影不可见 ≈ 零副作用）；只作用于渲染像素的 alpha，不吃盒模型。 */
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.20));
-  pointer-events: none; /* 点击/按住说话/悬停全在按钮上，这层是纯像素 */
-  z-index: 1;           /* 球让位后它是唯一可见层；点击涟漪（z-index 5）仍在最上 */
-}
-
 /* Click ripple (v8.1, jarvis orb-ripple paradigm): 2px ring in the current
    state's semantic color, scale 0.8->1.5 + opacity 0.6->0 over 0.8s. */
 .orb-ripple {

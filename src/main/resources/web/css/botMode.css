@@ -179,9 +179,10 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   object-fit: cover;
 }
 
-/* 头像面宠物（B2，#4868）：js/petAvatar.js 只在「有合法 pet 且表 200」时把可回落
-   头像节点换成这枚单帧盒；帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管
-   盒子与像素风渲染。无 pet / 表失败时节点不存在，原像素/图片头像原样保留。 */
+/* 头像面宠物（#4868）：js/petAvatar.js 只在两个头像面（对话窗头 #bot-header-avatar /
+   消息列表 Bot 会话行）且「有合法 pet 且表 200」时把可回落头像节点换成这枚单帧盒；
+   帧位移/表总尺寸在 JS（列数/行号来自 pet 数据），这里管盒子与像素风渲染。无 pet /
+   表失败时节点不存在，原像素/图片头像原样保留。 */
 .bot-avatar-pet {
   box-sizing: border-box;
   display: block;
@@ -191,7 +192,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   overflow: hidden;
   background-color: var(--avatar-bg);
   background-repeat: no-repeat;
-  /* 像素风素材必须最近邻缩放（与 .micbubble .pet-sprite 同一条）。 */
+  /* 像素风素材必须最近邻缩放。 */
   image-rendering: pixelated;
 }
 
@@ -1087,15 +1088,6 @@ body.mobile-layer .bot-subpage-scroll {
 .bot-profile-avatar-box:hover .bot-profile-avatar-badge {
   border-color: var(--color-primary);
   color: var(--color-primary);
-}
-
-.bot-profile-avatar-ring > .bot-avatar-pet {
-  border: 1px solid var(--avatar-border);
-  background-origin: border-box;
-  background-clip: border-box;
-  box-shadow:
-    inset 0 1px 0 var(--glass-control-highlight),
-    0 2px 8px var(--glass-control-shadow);
 }
 
 .bot-profile-avatar-ring > img,

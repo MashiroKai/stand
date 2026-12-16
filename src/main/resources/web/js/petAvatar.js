@@ -1,23 +1,34 @@
-// petAvatar.js — 头像面的宠物形象挂载器（宠物形象系统 B2，#4868）。
+// petAvatar.js — 头像面的宠物形象挂载器（宠物形象系统 B2/B2.5，#4868）。
 //
-// 作者裁定：形象落实到**头像**和**语音气泡**。语音气泡面是 js/petOrb.js（B3，
-// 行为保持不动）；本文件是头像面（B2），只做一件事：把 `renderBotAvatarNode()`
-// 已经同步返回的**可回落头像节点**，在该 Bot 有合法 `pet` 声明 **且** 精灵表
-// 200 时换成宠物单帧盒（取帧与 B3 完全同一套：petAssets 的 fetchBotPet /
-// petSheetUrl / probePetSheetShared / resolvePetAction，不另造素材或帧规则）。
+// 作者裁定（2026-12-16 15:37）：宠物只在「对话头像」（主会话窗头
+// #bot-header-avatar）与「消息列表头像」（消息面板 Bot 会话行头像）显示；
+// 语音气泡不再显示宠物（原光球已恢复）；联系人列表 / Bot 资料卡 / 转发列表 /
+// Bot 身份胶囊等其它头像面一律回落原头像。
 //
-// 显示判据（与 B3 同口径，三条同时成立，缺一条保持原头像不动）：
+// 本文件只做一件事：把调用方交给它的**可回落头像节点**，在该 Bot 有合法 `pet`
+// 声明 **且** 精灵表 200 时换成宠物单帧盒（取帧与 URL/动作完全同一套：petAssets
+// 的 fetchBotPet / petSheetUrl / probePetSheetShared / resolvePetAction，不另造
+// 素材或帧规则）。
+//
+// 显示判据（三条同时成立，缺一条保持原头像不动）：
 //   1. 传入的头像对象带 Bot id；
 //   2. `GET /api/bots/:id` 返回的 `pet` 通过 normalizePet 且能解析出 idle 动作；
 //   3. 精灵表探测 200（`probePetSheetShared` 一次探测全页面共享，不按头像重复）。
 //
-// 回落纪律：任何一步不成立（无 pet / 无 idle / 探测失败 / 网络错误）⇒ **不碰
-// 回落节点**（像素头像或图片头像原样保留，绝不破图、不空白）。探测成功但节点
+// 回落纪律：任何一步不成立（无 pet / 无 idle / 探测失败 / 网络错误）⇒ **不碰**
+// 回落节点（像素头像或图片头像原样保留，绝不破图、不空白）。探测成功但节点
 // 已脱离文档（重渲染竞态）⇒ 放弃替换，不把宠物节点挂到别处。
 //
-// 帧动画：一个全页面共用的 rAF 调度源驱动所有在文档里的宠物头像（与 petOrb
-// 同思路，各自独立不互抢）；`prefers-reduced-motion: reduce` ⇒ 只画 idle 首帧、
-// 不起循环。单帧 / `once` 动作按帧语义停住，不空转。
+// 动态 + 实时状态（作者 2026-12-16 15:37「也要是动态的。显示实时状态的」）：
+//   · 帧推进：全页面共用一个 rAF 调度源驱动所有在文档里的宠物头像，没有可播
+//     帧时立刻停表；
+//   · 状态源：复用既有会话状态单源 `sessionStatusSnapshot()`（输入条状态胶囊与
+//     消息列表共用），经既有 `bubbleStateClass()` → `micOrb.STATES` 的 `s-*` →
+//     九态键映射（`petStateKeyForStatus`）选 `stateMap` 行，不另造状态机/状态词；
+//   · 实时切换：调用方（js/botMode.js ensurePetAvatarLive）订阅既有状态事件 / WS
+//     帧后在状态变化时调 `syncPetAvatars()`，状态变即换动作行并复位帧；`once`
+//     动作播完回 idle 继续播；
+//   · prefers-reduced-motion: reduce ⇒ 只画 idle 首帧、不起循环、不订阅状态。
 
 import { fetchBotPet, petSheetUrl, probePetSheetShared, resolvePetAction } from './petAssets.js';
 
@@ -27,7 +38,10 @@ import { fetchBotPet, petSheetUrl, probePetSheetShared, resolvePetAction } from 
 /**
  * @typedef {Object} PetAvatarAnim
  * @property {HTMLElement} el
+ * @property {BotPetConfig} pet
  * @property {PetAction} action
+ * @property {string} stateKey  上一次同步的 pet 九态键
+ * @property {() => string} getStateKey
  * @property {number} idx
  * @property {number} acc
  * @property {boolean} hold
@@ -39,6 +53,12 @@ import { fetchBotPet, petSheetUrl, probePetSheetShared, resolvePetAction } from 
  * @typedef {Object} BotLike
  * @property {unknown} [id]
  * @property {unknown} [updatedAt]
+ */
+
+/**
+ * @typedef {Object} AttachOpts
+ * @property {number} [size]
+ * @property {() => string} [getStateKey]
  */
 
 /** @type {MediaQueryList} */
@@ -54,7 +74,7 @@ let lastTs = 0;
 
 /**
  * Bot 快照的 `updatedAt` 版本记忆：快照更新（PUT/PUT sheet 会 bump）⇒ 强制重取
- * `fetchBotPet`，否则 404 或无 pet 的缓存会把旧答案留在页面上（与 petOrb 同法）。
+ * `fetchBotPet`，否则 404 或无 pet 的缓存会把旧答案留在页面上（与 B3 同法）。
  * @type {Map<string, number>}
  */
 const lastVersion = new Map();
@@ -102,6 +122,15 @@ function advance(e, dt) {
       e.idx += 1;
       changed = true;
     } else if (a.once) {
+      // once 播完回 idle 继续播（没有可回落的 idle 就停在末帧）。
+      const idle = resolvePetAction(e.pet, 'idle');
+      if (idle && idle.name !== a.name) {
+        e.action = idle;
+        e.idx = 0;
+        e.acc = 0;
+        paint(e);
+        return;
+      }
       e.hold = true;
       e.acc = 0;
       break;
@@ -130,33 +159,87 @@ function step(ts) {
     }
     advance(e, dt);
     if (canAdvance(e)) again = true;
-    else active.delete(e);
   }
   if (again) raf = requestAnimationFrame(step);
   else lastTs = 0;
 }
 
-if (REDUCED && typeof REDUCED.addEventListener === 'function') {
+/* ── 状态 → 动作（实时切换） ─────────────────────────────────────────────── */
+
+/** @param {(() => string) | undefined} getStateKey @returns {string} */
+function safeKey(getStateKey) {
+  try {
+    const k = typeof getStateKey === 'function' ? getStateKey() : '';
+    return k ? String(k) : 'idle';
+  } catch {
+    return 'idle';
+  }
+}
+
+/**
+ * 按条目当前状态选动作并复位帧（状态键未变 ⇒ 一次 DOM 都不写；同动作不重排）。
+ * @param {PetAvatarAnim} e
+ */
+function syncEntry(e) {
+  const key = safeKey(e.getStateKey);
+  if (key === e.stateKey) return;
+  e.stateKey = key;
+  const action = resolvePetAction(e.pet, key);
+  if (!action) return;
+  if (e.action && e.action.name === action.name && !e.hold) return;
+  e.action = action;
+  e.idx = 0;
+  e.acc = 0;
+  e.hold = false;
+  paint(e);
+  ensureLoop();
+}
+
+/** 重新对位全部在文档里的宠物头像（既有状态事件/WS 帧驱动；reduced-motion ⇒ no-op）。 */
+export function syncPetAvatars() {
+  if (REDUCED.matches) return;
+  prune();
+  for (const e of [...active]) syncEntry(e);
+}
+
+/** reduced-motion 运行期切换：reduce ⇒ 全部停 idle 首帧；放开 ⇒ 重新对位并起表。 */
+let reducedBound = false;
+function bindReducedMotion() {
+  if (reducedBound) return;
+  reducedBound = true;
+  if (!REDUCED || typeof REDUCED.addEventListener !== 'function') return;
   REDUCED.addEventListener('change', () => {
     if (REDUCED.matches) {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       lastTs = 0;
+      for (const e of active) {
+        const idle = resolvePetAction(e.pet, 'idle');
+        if (!idle) continue;
+        e.action = idle;
+        e.idx = 0;
+        e.acc = 0;
+        e.hold = true;
+        paint(e);
+      }
     } else {
+      for (const e of active) e.stateKey = '';
+      syncPetAvatars();
       ensureLoop();
     }
   });
 }
 
+/* ── 建节点 / 挂载 ──────────────────────────────────────────────────────── */
+
 /**
- * 建宠物头像节点（单帧盒；尺寸 = 头像槽位 size，整帧等比映射到该盒子）。
+ * 建宠物头像节点（单帧盒；尺寸 = 头像槽位内径，整帧等比映射到该盒子）。
  * @param {BotPetConfig} pet
- * @param {PetAction} action
  * @param {string} url
  * @param {number} size
- * @returns {{ el: HTMLElement, anim: PetAvatarAnim }}
+ * @returns {HTMLElement}
  */
-function buildPetEl(pet, action, url, size) {
+function buildPetEl(pet, url, size) {
   const s = Number.isFinite(size) && size > 0 ? Math.floor(size) : 36;
   const el = document.createElement('span');
   el.className = 'bot-avatar-pet';
@@ -165,9 +248,7 @@ function buildPetEl(pet, action, url, size) {
   el.style.height = `${s}px`;
   el.style.backgroundImage = `url("${url}")`;
   el.style.backgroundSize = `${s * pet.cols}px ${s * pet.rows}px`;
-  const anim = { el, action, idx: 0, acc: 0, hold: false, fw: s, fh: s };
-  paint(anim);
-  return { el, anim };
+  return el;
 }
 
 /**
@@ -175,14 +256,19 @@ function buildPetEl(pet, action, url, size) {
  * 调用方同步拿到的仍是原头像节点 —— 首帧不等待网络，宠物到位再就地替换。
  * @param {Element} fallbackNode
  * @param {BotLike|null|undefined} bot
- * @param {number} [size]
+ * @param {AttachOpts} [opts]
  */
-export function attachPetAvatar(fallbackNode, bot, size = 36) {
+export function attachPetAvatar(fallbackNode, bot, opts = {}) {
   if (!fallbackNode || !bot || typeof bot !== 'object') return;
   const rawId = bot.id;
   if (typeof rawId !== 'string' && typeof rawId !== 'number') return;
   const id = String(rawId).trim();
   if (!id) return;
+
+  const size = Number(opts && opts.size) > 0 ? Number(opts.size) : 36;
+  const getStateKey = opts && typeof opts.getStateKey === 'function'
+    ? opts.getStateKey
+    : () => 'idle';
 
   const ver = Number(bot.updatedAt) || 0;
   let force = false;
@@ -195,25 +281,41 @@ export function attachPetAvatar(fallbackNode, bot, size = 36) {
   fetchBotPet(id, force ? { force: true } : undefined)
     .then(async (entry) => {
       if (!entry || !entry.pet) return;
-      const action = resolvePetAction(entry.pet, 'idle');
-      if (!action) return;
+      const idle = resolvePetAction(entry.pet, 'idle');
+      if (!idle) return;
       const url = petSheetUrl(id, entry.updatedAt);
       const ok = await probePetSheetShared(url);
       if (!ok) return;
       if (!fallbackNode.isConnected) return;
-      const { el, anim } = buildPetEl(entry.pet, action, url, size);
+      bindReducedMotion();
+      const reduced = !!REDUCED.matches;
+      const stateKey = reduced ? 'idle' : safeKey(getStateKey);
+      const action = reduced ? idle : (resolvePetAction(entry.pet, stateKey) || idle);
+      const el = buildPetEl(entry.pet, url, size);
+      /** @type {PetAvatarAnim} */
+      const anim = {
+        el,
+        pet: entry.pet,
+        action,
+        stateKey,
+        getStateKey,
+        idx: 0,
+        acc: 0,
+        hold: reduced,
+        fw: Math.floor(size),
+        fh: Math.floor(size),
+      };
+      paint(anim);
       fallbackNode.replaceWith(el);
-      if (anim.action.count > 1 && !REDUCED.matches) {
-        active.add(anim);
-        ensureLoop();
-      }
+      active.add(anim);
+      if (!reduced) ensureLoop();
     })
     .catch(() => {
       // 任何异常都只意味着「保持原头像」，不向调用方抛（头像渲染不允许破图）。
     });
 }
 
-/** 测试/诊断用：当前在播的头像宠物节点数（只读）。 */
+/** 测试/诊断用：当前在播/在管的头像宠物节点数（只读）。 */
 export function petAvatarActiveCount() {
   prune();
   return active.size;

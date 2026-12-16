@@ -12,6 +12,8 @@ import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
 import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
+// 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
+import { attachPetAvatar } from './petAvatar.js';
 // 批3（群聊 Bot）：@ 候选解析（边界 + 最长匹配）与候选类别徽标文案的既有单点 ——
 // 群发 `mentions` 组装与群 Bot 行作者槽徽标共用，禁第二份解析/文案。
 import { extractBotMentions } from './composerBotChips.js';
@@ -23,7 +25,7 @@ import { parseGroupAskBody, collectGroupAskAnswers, groupAskSig, buildGroupAskCa
 import { authHeaders } from './flowHelpers.js';
 import { getBotSessionUnreadCount, totalBotUnreadCount, isBotOrTempSessionId, isBotSessionFocused, clearBotUnread, syncBotUnreadFromSessions, applyServerSessionUnread, markSessionUnread, unmarkSessionUnread } from './botUnread.js';
 import {
-  sessionStatusSnapshot, statusWord, bubbleStateClass,
+  sessionStatusSnapshot, statusWord, bubbleStateClass, petStateKeyForSession,
   STATUS_IDLE, STATUS_OFFLINE, STATUS_WAITING, STATUS_FROZEN_ERROR, STATUS_FROZEN,
   STATUS_COMPACTING, STATUS_WORKING, STATUS_BGAGENTS,
 } from './composerCapsules.js';
@@ -1572,8 +1574,14 @@ function botSessionRow(s, opts = {}) {
   const avatarCol = el('div', 'fm-conv-avatar-col bot-conv-avatar-col');
   const av = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
   if (s.sessionKind === 'bot' || botMatch) {
-    av.appendChild(renderBotAvatarNode(botMatch, 40));
+    const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
+    av.appendChild(fallbackAvatar);
     if (botMatch) {
+      // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（本行 Bot 头像）。
+      attachPetAvatar(fallbackAvatar, botMatch, {
+        size: 40,
+        getStateKey: () => petStateKeyForSession(s.id),
+      });
       av.classList.add('bot-avatar-clickable');
       av.title = '查看 / 编辑 Bot 资料与 Soul';
       av.addEventListener('click', (e) => {

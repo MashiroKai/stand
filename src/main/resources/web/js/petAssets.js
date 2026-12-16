@@ -1,6 +1,6 @@
-// petAssets.js — Bot 宠物形象的**只读资产层**（宠物形象系统 B3，#4868）。
+// petAssets.js — Bot 宠物形象的**只读资产层**（宠物形象系统 B3/B2，#4868）。
 //
-// 职责只有四件（渲染面在 js/petOrb.js，头像面 B2 复用本文件）：
+// 职责只有四件（渲染面 = 头像面 js/petAvatar.js，复用本文件）：
 //   1. `fetchBotPet(botId)`  按 botId 取 `bot.pet` 并缓存（同一次刷屏不重复打 HTTP；
 //                            `GET /api/bots/:id` 是契约面，**不读** botMode 的 bots 快照
 //                            —— 快照是 compact 投影，形象字段不进快照）；
@@ -194,10 +194,10 @@ export function probePetSheet(url) {
 }
 
 /**
- * 共享探测缓存（B2 头像面）：同一 Bot 的头像可能同时出现在联系人行、消息列表、
- * 资料卡 —— 每枚头像各调一次 `probePetSheet` 会重复建 Image / 读解码结果。
+ * 共享探测缓存（B2 头像面）：同一 Bot 的头像可能同时出现在对话窗头与消息列表行
+ * —— 每枚头像各调一次 `probePetSheet` 会重复建 Image / 读解码结果。
  * 本函数把「同一 URL 的探测」收敛成一次共用的 Promise（含 404 的 false 也共享，
- * 表换新时 URL 里的 `?v=` 会变 ⇒ 自然重新探测）。B3 的 `probePetSheet` 行为不变。
+ * 表换新时 URL 里的 `?v=` 会变 ⇒ 自然重新探测）。
  * @type {Map<string, Promise<boolean>>}
  */
 const sheetProbes = new Map();

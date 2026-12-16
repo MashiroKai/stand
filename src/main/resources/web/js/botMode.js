@@ -1,6 +1,6 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
-import { sendWs, onMessage } from './ws.js';
+import { sendWs, onMessage, onReconnect, onDisconnect } from './ws.js';
 import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
 import { evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
@@ -31,7 +31,7 @@ import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegment
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
-import { attachPetAvatar } from './petAvatar.js';
+import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
@@ -277,7 +277,6 @@ export function renderBotAvatarSvg(avatar, size = 36) {
 export function renderBotAvatarNode(botOrAvatar, size = 36) {
   const rawUrl = botOrAvatar && typeof botOrAvatar.avatarUrl === 'string' ? botOrAvatar.avatarUrl.trim() : '';
   const avatarObj = botOrAvatar && botOrAvatar.avatar ? botOrAvatar.avatar : botOrAvatar;
-  let node;
   if (rawUrl) {
     const ver = botOrAvatar && botOrAvatar.updatedAt ? String(botOrAvatar.updatedAt) : '';
     let src = rawUrl;
@@ -303,13 +302,9 @@ export function renderBotAvatarNode(botOrAvatar, size = 36) {
       const fallback = renderBotAvatarSvg(avatarObj, size);
       img.replaceWith(fallback);
     }, { once: true });
-    node = img;
-  } else {
-    node = renderBotAvatarSvg(avatarObj, size);
+    return img;
   }
-  // B2 头像面（#4868）：Bot 有合法 pet 且精灵表 200 ⇒ 就地换成宠物；否则原节点不动。
-  attachPetAvatar(node, botOrAvatar, size);
-  return node;
+  return renderBotAvatarSvg(avatarObj, size);
 }
 
 function apiHeaders(json = false) {
@@ -3159,7 +3154,46 @@ function initBotTopbarPill() {
 
 let lastSyncedSessionId = null;
 
+/* ── 头像宠物的实时状态同步（作者 2026-12-16）──────────────────────────────
+   状态源 = composerCapsules.sessionStatusSnapshot 单源；这里只订阅与
+   composerCapsules 同族的既有事件/WS 帧，微任务合并后调 petAvatar.syncPetAvatars()。
+   整页生命周期只装一次（syncMainSessionChrome 在启动与会话切换时必然调到）。 */
+const PET_AVATAR_SYNC_EVENTS = [
+  EVENTS.SESSION_BUSY,
+  'session-compacting',
+  'nf:pending-asks-changed',
+  'nf:session-runtime-updated',
+  'nf:bg-agents-updated',
+  EVENTS.SESSION_CHANGE,
+  EVENTS.BOT_CACHE_UPDATED,
+  EVENTS.BOT_LIST_CHANGED,
+];
+const PET_AVATAR_SYNC_FRAMES = [
+  'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
+  'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission',
+  'frozen', 'resumed', 'error', 'errorEscalated', 'done', 'activeAgents', 'agentStart', 'agentDone',
+];
+let petAvatarLiveBound = false;
+function ensurePetAvatarLive() {
+  if (petAvatarLiveBound) return;
+  petAvatarLiveBound = true;
+  let queued = false;
+  const kick = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      syncPetAvatars();
+    });
+  };
+  for (const ev of PET_AVATAR_SYNC_EVENTS) window.addEventListener(ev, kick);
+  for (const type of PET_AVATAR_SYNC_FRAMES) onMessage(type, kick);
+  onReconnect(kick);
+  onDisconnect(kick);
+}
+
 export function syncMainSessionChrome() {
+  ensurePetAvatarLive();
   initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
@@ -3222,8 +3256,18 @@ export function syncMainSessionChrome() {
   if (avatarEl) {
     avatarEl.replaceChildren();
     if (isBotSession && botMatch) {
-      avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
+      const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
+      avatarEl.appendChild(fallbackAvatar);
+      // 宠物形象（作者 2026-12-16）：头像面之一 =「对话头像」（本窗头这枚 Bot 头像）。
+      // 尺寸取槽位内径（桌面 38 / 手机 46），让单帧盒贴合圆框内缘。
+      const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
+      attachPetAvatar(fallbackAvatar, botMatch, {
+        size: petSize,
+        // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
+        // 未注入/未到首帧 ⇒ idle。
+        getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',
+      });
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.classList.add('bot-avatar-clickable', 'chat-avatar-clickable');
       avatarEl.setAttribute('role', 'button');
