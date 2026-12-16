@@ -39,6 +39,20 @@ class SecretMaskingCoverageSpec extends FunSuite:
     assertEquals(leaks, Nil, s"变体键未掩码：$leaks")
   }
 
+  test("text leg: bare GitLab PAT (glpat-) is masked without any key-name context") {
+    val token = "glpat-Ab12_cd-EF34gh56IJ78"
+    val line = s"2026-12-16T22:30:00Z ERROR gitlab - remote: authentication failed for $token (repo 42)"
+    val out = LlmLogWriter.redactSecrets(line)
+    assert(!out.contains(token), s"bare glpat token left visible: $out")
+    assertEquals(
+      out,
+      "2026-12-16T22:30:00Z ERROR gitlab - remote: authentication failed for glpat-<redacted> (repo 42)"
+    )
+    val nearMisses = List("glpat-short", "glpat-A1b2C3d4E5f6G7h8I9j", s"x$token")
+    nearMisses.foreach(s => assertEquals(LlmLogWriter.redactSecrets(s), s, s"near-miss must stay unchanged: $s"))
+    println(s"[glpat] log-leg masked=${out.contains("glpat-<redacted>")} raw-visible=${out.contains(token)}")
+  }
+
   test("key predicate (GateRedact.isSecretKey): every credential key is sensitive") {
     val misses = AllKeys.filterNot(GateRedact.isSecretKey)
     assertEquals(misses, Nil, s"这些键没被当成凭据：$misses")

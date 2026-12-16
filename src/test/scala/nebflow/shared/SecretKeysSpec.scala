@@ -160,6 +160,24 @@ class SecretKeysSpec extends FunSuite:
     assert(SecretKeys.redactText("123456789:" + "AAbbCCddEEffGGhhIIjjKKllMMnnOOppQQrr") == "123456789:<redacted>")
   }
 
+  test("GitLab PAT (glpat-): bare token without key context is masked; 20-char floor and boundaries hold") {
+    val minBody = "glpat-Ab12_cd-EF34gh56IJ78" // 20 chars after prefix: letters, digits, _ and -
+    val longBody = "glpat-q1W2-e3R4_t5Y6-u7I8o9P0a1"
+    for token <- List(minBody, longBody) do
+      val out = SecretKeys.redactText(s"fatal: authentication failed for $token (repo 42)")
+      assert(!out.contains(token), s"bare glpat token must be masked without key context: $out")
+      assertEquals(out, "fatal: authentication failed for glpat-<redacted> (repo 42)")
+    assertEquals(SecretKeys.redactText(minBody), "glpat-<redacted>")
+    val json = s"""{"note":"$minBody"}"""
+    assertEquals(SecretKeys.redactText(json), """{"note":"glpat-<redacted>"}""")
+    // 19 chars after prefix is below the floor; an embedded prefix stays untouched
+    val short = "glpat-A1b2C3d4E5f6G7h8I9j"
+    assertEquals(SecretKeys.redactText(short), short)
+    val embedded = s"x$minBody"
+    assertEquals(SecretKeys.redactText(embedded), embedded)
+    println(s"[glpat] minBody-masked=${SecretKeys.redactText(minBody)} longBody-masked=ok")
+  }
+
   test("token prefix coverage C: AWS secret access key assignment / JWT / Bearer / assignment forms are masked") {
     val awsSecret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
     val awsOut = SecretKeys.redactText(s"aws_secret_access_key=$awsSecret")
