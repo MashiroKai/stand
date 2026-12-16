@@ -29,7 +29,9 @@
 //
 // 本模块不认识任何消费面（不查画布 DOM、不开面级事件）；作用域一律由调用方传入。
 
-import { mintTickets, ticketRejects, reMint, cachedContentUrl, byteUrl, stripCredentialParams, decodePathParam } from './nfTicket.js';
+import { mintTickets, ticketRejects, reMint, cachedContentUrl, byteUrl, stripCredentialParams, decodePathParam, ticketSizeOf } from './nfTicket.js';
+// 媒体压缩批 P0（Q8）：markdown 正文图也走 ?w= 缩略（宽度单源 = mediaThumbWidth 叶子）。
+import { thumbWidthForPath } from './mediaThumbWidth.js';
 // 账本单点（二次加载清剿批 2026-10-24 语义原样）：nfViewerUrl 命中零抓取 / 未命中
 // 取数即入账；blob 解码失败自愈逐出（nfCacheDrop，见下方 mdImgFail ①）。
 import { nfViewerUrl, nfCacheDrop, previewWidth } from './nfFileCache.js';
@@ -636,7 +638,8 @@ export async function resolveRelativeImages(scope, opts = {}) {
     // 级联入口（onerror）：DOM 级直接持模块引用（不依赖全局发布）。
     t.img.addEventListener('error', () => mdImgFail(t.img));
     try {
-      const finalUrl = await nfViewerUrl({ absPath: usable[0], objectUrl: null, pane, width });
+      const mdWidth = thumbWidthForPath(usable[0], ticketSizeOf(usable[0]), previewWidth());
+      const finalUrl = await nfViewerUrl({ absPath: usable[0], objectUrl: null, pane, width: mdWidth });
       if (!t.img.isConnected || !alive()) return; // 迟到 ⇒ 弃写
       // blob 回落腿（与字符串级 pass 同义）：账本 src 失败时回落的那枚票据 URL。
       if (finalUrl && finalUrl !== urls[0]) t.img.dataset.nfMdFb = urls[0];

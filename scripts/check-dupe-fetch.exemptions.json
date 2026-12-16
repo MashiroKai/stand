@@ -23,6 +23,7 @@
     { "file": "js/input.js", "fn": "addPathAttachment", "callee": "ticketUrl", "category": "download", "reason": "用户拖入路径附件：一次性读字节转 File 附件（非白名单落 WS readFile 腿）" },
     { "file": "js/lightbox.js", "fn": "presentImage>legacyFetch", "callee": "reMint", "category": "self-heal", "reason": "灯箱原图账本腿失败/坏字节时的既有直取回落（每次开图恰一次自愈机会）" },
     { "file": "js/lightbox.js", "fn": "galPrefetch", "callee": "contentAddressedUrl", "category": "stream", "reason": "灯箱画廊视频预热票据与 cid（流式件不内容寻址 ⇒ 回落票据预热，零字节预取）" },
+    { "file": "js/lightbox.js", "fn": "galGo", "callee": "contentAddressedUrl", "category": "stream", "reason": "画廊视频原画质切换 URL 解析（流式件回落票据 URL；与 loadGalleryAv 同源单点）" },
     { "file": "js/lightbox.js", "fn": "loadGalleryAv>resolveUrl", "callee": "reMint", "category": "self-heal", "reason": "灯箱图源加载失败时的重铸重试（自愈恰一次）" },
     { "file": "js/lightbox.js", "fn": "loadGalleryAv>resolveUrl", "callee": "contentAddressedUrl", "category": "content-addressed", "reason": "灯箱原图/视频内容寻址 URL 直挂（cid 在场 immutable；视频流式回落票据，Range seek 归原生栈）" },
     { "file": "js/mdImagePass.js", "fn": "mdImgFail", "callee": "reMint", "category": "self-heal", "reason": "markdown 文档图片加载失败重铸一次（失败才触发）" },

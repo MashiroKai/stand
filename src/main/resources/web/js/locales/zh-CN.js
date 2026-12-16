@@ -3211,6 +3211,17 @@ export default {
   'lightbox.loading': '加载中…',
   'lightbox.loadError': '图片加载失败',
   'lightbox.clickHint': '点击查看大图',
+  'lightbox.viewOriginal': '查看原图',
+  'lightbox.viewOriginalSize': '查看原图 {size}',
+  'lightbox.originalLoadingUnknown': '原图加载中…',
+  'lightbox.originalLoaded': '原图',
+  'lightbox.originalRetry': '查看原图 · 重试',
+  'lightbox.originalProgress': '原图加载中 {pct}%',
+  // 媒体压缩批 P1（2026-12-16）：视频气泡/画廊的大小与 Phase 2 切换文案。
+  'media.videoSize': '视频 {size}',
+  'media.originalVideo': '原视频 {size}',
+  'media.smoothStream': '流畅 720p',
+  'media.originalQuality': '原画质 {size}',
   // 手机图片画廊（mobile-image-lightbox 批 2026-11-17）：P16 直开能力的显式次级入口。
   // 框图大图查看（mermaid-viewer-stability 批 2026-11-06）
   'lightbox.diagramLabel': '框图查看',

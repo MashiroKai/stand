@@ -39,6 +39,7 @@
 // 的**既有路由 URL**（nf-ticket 票据路 / friendsApi 鉴权路）的流式读出器；
 // `nfViewerSource` 同理——URL 仍由 nfTicket 票据链铸造，账本只做「查→取→入账」。
 
+import { previewWidth } from './mediaThumbWidth.js';
 import state from './state.js';
 import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 
@@ -624,20 +625,7 @@ function trackViewerUrl(pane, url) {
   return url;
 }
 
-/** 媒体**脸**的预览目标宽（媒体加载慢批 2026-11-19 · 作者裁定 D5-A）。
- *
- *  首屏只取预览、点开才取原图：脸按「视口宽 × DPR」取缩略（服务端
- *  `/api/nf-obj/<cid>/<name>?w=<px>`），灯箱 / 查看器**不带** width ⇒ 仍取原件。
- *  封顶 1600（控制台消息列不会更宽），下限 240 防 0 / 异常值。
- *  单源放在账本模块（popArtifacts / messages / mdImagePass 同用一枚）：
- *  同一视口下同一 path 的所有「脸」（Pop 叠卡 / 消息内联图 / 文档内联图）算出
- *  同一个 `?w=` ⇒ 同一个 cid URL ⇒ 浏览器缓存/账本跨腿命中（零请求、零字节）。 */
-export function previewWidth() {
-  const vw = typeof window !== 'undefined' ? Number(window.innerWidth) || 0 : 0;
-  const dpr = typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1;
-  const px = Math.round(vw * dpr);
-  return Math.min(Math.max(px, 240), 1600);
-}
+export { previewWidth };
 
 /**
  * 同步内存账本快路（0ms 秒开）：仅查会话内 `memoryBlobs`（不触 IndexedDB/CacheStorage，
