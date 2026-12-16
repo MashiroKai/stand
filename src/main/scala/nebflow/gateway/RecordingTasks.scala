@@ -277,7 +277,7 @@ class RecordingTasks(
           cfgNow <- engineConfig()
           recNow <- RecordingStore.read(id)
           alreadyFallback = recNow.exists(_.usedBackupEngine)
-          defaultRun = cfgNow.defaultEngineId.forall(_ == engine.id)
+          defaultRun = cfgNow.defaultEngineId.contains(engine.id)
           backupOpt = cfgNow.backupEngine
           shouldFallback =
             err.fallbackEligible && !alreadyFallback && defaultRun &&
@@ -365,12 +365,13 @@ class RecordingTasks(
                 }
         }
 
-  /** WAV 头可解析时做时长预检（引擎上限缺省 14400s=4h，Kai /health 同值）；解析不出 ⇒ 放行给引擎 413 裁决。 */
+  /**
+   * WAV 头可解析时做时长预检（引擎上限缺省 14400s=4h，Kai /health 同值）；解析不出 ⇒ 放行给引擎 413 裁决。
+   *  只流式读头部（[[AudioTranscode.wavDurationOfFile]]）——不把整段音频读进内存。
+   */
   private def durationPrecheck(p: Path, engine: RecordingEngine): IO[Either[TranscribeError, Path]] =
-    IO.blocking {
-      val bytes = Files.readAllBytes(p)
-      AudioTranscode.wavDurationS(bytes)
-    }.handleError(_ => None)
+    IO.blocking(AudioTranscode.wavDurationOfFile(p))
+      .handleError(_ => None)
       .flatMap { durOpt =>
         val limit = engine.maxDurationS.getOrElse(14400L)
         durOpt match
