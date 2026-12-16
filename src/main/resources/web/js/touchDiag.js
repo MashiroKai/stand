@@ -233,11 +233,11 @@ function main() {
     + '<span id="nf-touchdiag-live" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>'
     + '</div>'
     + '<div id="nf-touchdiag-body" style="margin-top:4px;display:flex;flex-direction:column;gap:1px;"></div>'
-    + '<div id="nf-touchdiag-btns" style="display:flex;gap:4px;margin-top:5px;">'
-    + '<button data-act="copy" style="flex:1;font:inherit;color:#0b0f0c;background:#7ee787;border:0;border-radius:4px;padding:3px 0;">复制JSON</button>'
-    + '<button data-act="mark" style="flex:1;font:inherit;color:#e6c07b;background:#3a3223;border:0;border-radius:4px;padding:3px 0;">标记</button>'
-    + '<button data-act="clear" style="flex:1;font:inherit;color:#d6e2d6;background:#2a2f33;border:0;border-radius:4px;padding:3px 0;">清空</button>'
-    + '<button data-act="fold" style="width:34px;font:inherit;color:#d6e2d6;background:#2a2f33;border:0;border-radius:4px;padding:3px 0;">收起</button>'
+    + '<div id="nf-touchdiag-btns" class="ds-btn-row" style="display:flex;gap:4px;margin-top:5px;">'
+    + '<button data-act="copy" class="nf-td-act nf-td-act--copy">复制JSON</button>'
+    + '<button data-act="mark" class="nf-td-act nf-td-act--mark">标记</button>'
+    + '<button data-act="clear" class="nf-td-act">清空</button>'
+    + '<button data-act="fold" class="nf-td-act nf-td-act--fold">收起</button>'
     + '</div>';
   document.body.appendChild(panel);
 

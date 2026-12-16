@@ -155,10 +155,9 @@
    2026-11-06；`.ud-select` 登记在标准的下拉成员表里，箭头 = 标准里的
    --nf-field-caret，只由 currentColor 组成）。 */
 .ud-select:disabled { opacity: 0.5; cursor: not-allowed; }
-/* 模型筛选 = standSelect 二级选择（provider → 模型）；本面只限宽，不另造外观。 */
+/* 模型筛选 = standSelect 二级选择（provider → 模型）；本面只限宽，不另造外观。
+   `.stand-select-trigger/.stand-select-val` 的限宽归 css/standSelect.css 单源。 */
 .ud-model-picker { min-width: 0; max-width: 190px; flex: 0 1 auto; }
-.ud-model-picker .stand-select-trigger { max-width: 100%; }
-.ud-model-picker .stand-select-val { max-width: 162px; }
 .ud-colormode { margin-left: auto; }
 
 /* ── Heatmap (v1.3: full year, horizontal scroll) ─────────────────── */
@@ -446,8 +445,6 @@
   #usage-heatwrap { --ud-cell: 9px; }
   .ud-colormode { margin-left: 0; }
   .ud-model-picker { max-width: 100%; flex: 1 1 100%; }
-  .ud-model-picker .stand-select-trigger { width: 100%; justify-content: space-between; }
-  .ud-model-picker .stand-select-val { max-width: none; }
 }
 
 /* ── 用量按 Bot 拆分（2026-12-11 拍板）───────────────────────────────

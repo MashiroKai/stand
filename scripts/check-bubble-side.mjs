@@ -77,8 +77,9 @@ const EXEMPT = new Map([
   ['__card-seat', {
     reason: '承卡泡：卡**整体取代**气泡面（`.bubble.ai.ob-ghost-seat` 剥面承 ask 卡；'
       + '`.bubble.schedule-card` 是定时任务卡，自带头行/chip/参考行/时间行材质，色相族 = '
-      + 'sapphire 结构色，2026-10-30 按钮体系批既有裁定）。卡不是「消息气泡面」，'
-      + '本批不动其材质 —— 豁免按选择器精确点名，改一处不影响别处',
+      + 'sapphire 结构色，2026-10-30 按钮体系批既有裁定；`.bubble.injected.nf-handoff-mini-wrap` '
+      + '是接端轻量移交迷你卡的透明承托壳，壳自身剥去气泡面、由内层 .nf-handoff-mini-card 自管材质）。'
+      + '卡不是「消息气泡面」，本批不动其材质 —— 豁免按选择器精确点名，改一处不影响别处',
     allow: null,
   }],
 ]);
@@ -86,6 +87,7 @@ const CARD_SEAT_SELECTORS = new Set([
   '.bubble.ai.ob-ghost-seat',
   '.bubble.schedule-card',
   '.bubble.injected.schedule-card',
+  '.bubble.injected.nf-handoff-mini-wrap',
 ]);
 const INJECTED_NOTICE_SELECTOR = '.bubble.injected';
 

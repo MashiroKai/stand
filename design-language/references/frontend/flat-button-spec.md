@@ -209,6 +209,8 @@ status: active
 | `.fm-modal-close` | 按焦禁hover过减 | — |
 | `.fm-modal-title-btn` | 按禁hover过减 | — |
 | `.fm-msg-btn` | 焦 | — |
+| `.fm-req-accept` | 按禁hover过 | 联系人请求主行动胶囊（共享态层 ⑧） |
+| `.fm-req-decline` | 按焦禁hover过 | 联系人请求次级胶囊（共享态层 ⑧） |
 | `.folder-delete` | 按焦禁hover过减 | — |
 | `.icon-btn` | 禁 | — |
 | `.login-modal-btn` | 焦 | — |
@@ -238,6 +240,7 @@ status: active
 | `.tw-btn` | 按焦禁 | 本批收尾补位 |
 | `.ui-btn` | 按焦禁 | UI Kit 统一按钮基类（2026-12-08） |
 | `.ui-pill-btn` | 按焦禁 | UI Kit 胶囊组子按钮（2026-12-08） |
+| `.fm-unblock-btn` | 按焦禁hover过 | 拉黑解除次级胶囊（共享态层 ⑧） |
 | `.viewer-retry-btn` | 按焦禁hover过 | canvas-button-unify 收口（2026-11-18） |
 
 > **撤登记（与「新增一行」对称，同样两处同步）**：`.neblink-switch-btn` 行已随设置页

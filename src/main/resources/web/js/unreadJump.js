@@ -132,7 +132,7 @@ export function getEffectiveVisibleRect(scrollEl, opts = {}) {
   } else if (scrollEl.closest) {
     const modal = scrollEl.closest('.fm-modal, .flow-agent-modal, .ask-panel, .ask-dialog');
     if (modal) {
-      for (const sel of ['.fm-input-bar', '.fm-ref-strip', '.fm-select-bar', '.flow-agent-footer', '.ask-input-row']) {
+      for (const sel of ['.fm-input-bar', '.fm-ref-strip', '.fm-select-bar', '.flow-agent-footer']) {
         const el = modal.querySelector(sel);
         if (el) bottomEls.push(el);
       }
