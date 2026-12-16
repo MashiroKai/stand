@@ -467,4 +467,69 @@ class AccountCloudSyncHttpE2ESpec extends CatsEffectSuite:
     body.guarantee(IO.delay(stub.stop()))
   }
 
+  test("real HTTP: websearch config rides the server-allowed panel family and its apiKey rides the secrets family") {
+    val stub = new SyncStubServer().start()
+    val rootA = mkTempDir("e2e-http-websearch-a-")
+    val rootB = mkTempDir("e2e-http-websearch-b-")
+    val secret = "sk-search-e2e-fixture-42"
+    val baseUrl = "https://open.bigmodel.cn/api/paas/v4"
+    val searchSection = Json.obj(
+      "enabled" -> true.asJson,
+      "activeProvider" -> "zhipu".asJson,
+      "providers" -> Json.obj(
+        "zhipu" -> Json.obj(
+          "type" -> "zhipu".asJson,
+          "apiKey" -> secret.asJson,
+          "plan" -> "payg".asJson,
+          "baseUrl" -> baseUrl.asJson
+        )
+      )
+    )
+    os.write.over(
+      PathUtil.configJsonWritePath(rootA),
+      Json.obj("search" -> searchSection).spaces2,
+      createFolders = true
+    )
+    val svcA = new AccountCloudSyncService(
+      rootA,
+      () => Some(mkClient(stub.url, "tok-A")),
+      () => "dev-A",
+      () => "Laptop-A",
+      debounceMs = 10L
+    )
+    val svcB = new AccountCloudSyncService(
+      rootB,
+      () => Some(mkClient(stub.url, "tok-B")),
+      () => "dev-B",
+      () => "Desktop-B",
+      debounceMs = 10L
+    )
+    val body = for
+      stA <- svcA.syncNow()
+      _ = assert(stA.isRight, s"syncA failed: $stA")
+      keys = stub.storedKeys
+      _ = assert(
+        keys.contains("panel:websearch"),
+        s"panel family silently dropped on the wire (CloudSyncCodec whitelist?): $keys"
+      )
+      _ = assert(keys.exists(_.startsWith("account:config-")), s"secret channel entry missing: $keys")
+      stB <- svcB.syncNow()
+      _ = assert(stB.isRight, s"syncB failed: $stB")
+      cfgB = io.circe.parser
+        .parse(os.read(PathUtil.configJsonReadPath(rootB)))
+        .toOption
+        .get
+      secB = cfgB.hcursor.downField("search")
+      _ = assertEquals(secB.downField("activeProvider").as[String].toOption, Some("zhipu"))
+      zhipuB = secB.downField("providers").downField("zhipu")
+      _ = assertEquals(zhipuB.downField("type").as[String].toOption, Some("zhipu"))
+      _ = assertEquals(zhipuB.downField("baseUrl").as[String].toOption, Some(baseUrl))
+      refB = zhipuB.downField("apiKey").as[String].toOption.getOrElse("")
+      _ = assert(ConfigCredentialStore.isManagedReference(refB), s"B apiKey not a managed reference: $refB")
+      _ = assertEquals(ConfigCredentialStore.resolveManaged(rootB, refB, "test"), secret)
+      _ = assert(!os.read(PathUtil.configJsonReadPath(rootB)).contains(secret))
+    yield ()
+    body.guarantee(IO.delay(stub.stop()))
+  }
+
 end AccountCloudSyncHttpE2ESpec

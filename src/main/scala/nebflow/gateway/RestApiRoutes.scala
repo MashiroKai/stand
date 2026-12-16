@@ -72,6 +72,26 @@ class RestApiRoutes(
         .unsafeRunSync()
   )
 
+  // 账号云同步拉取 stand.json `search` 节（联网工具配置）后的热更装配：
+  // SearchProviderResolver 每次调用都热读该节 ⇒ 写盘即生效；这里再把搜索健康态
+  // 重置并把 configUpdated 外推给前端设置面（与 PUT /api/config/search 写后同面）。
+  // 按数据根登记；失败只记类名，不打印配置/凭据内容。
+  WebSearchConfigReload.register(
+    nebflow.shared.PathUtil.dataRoot,
+    () =>
+      import cats.effect.unsafe.implicits.global
+      val active = nebflow.service.ConfigService.isSearchConfiguredFromFile
+      (sharedResources.healthMonitor.syncSearchConfig(active, resetDown = true) *>
+        wsHub.broadcast(
+          io.circe.Json.obj(
+            "type" -> io.circe.Json.fromString("configUpdated"),
+            "success" -> io.circe.Json.fromBoolean(true)
+          )
+        )).attempt.unsafeRunSync() match
+        case Left(e) => logger.warn(s"websearch config hot reload failed: ${e.getClass.getSimpleName}")
+        case Right(_) => ()
+  )
+
   /**
    * REST 域分发上下文(B 步起,仿 WebSocketRoutes.wsDispatchContext 先例):把各
    * 域 routes 所需的构造参数与 logger 打包给各域(引用展开,构建零副作用)。

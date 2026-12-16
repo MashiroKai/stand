@@ -1032,7 +1032,8 @@ object ConfigService:
     "fetchKeyRef",
     "fetchApiKey",
     "activeProvider",
-    "providers"
+    "providers",
+    "plan"
   )
 
   def searchWritableKeys: List[String] = SEARCH_WRITABLE_KEYS
@@ -1140,6 +1141,7 @@ object ConfigService:
               PathUtil.configJsonWritePath(PathUtil.dataRoot),
               Json.fromJsonObject(nextRoot).spaces2
             )
+            nebflow.core.secrets.AccountCloudSyncHooks.notifyConfigChanged(PathUtil.dataRoot)
           }.attempt
             .map {
               case Left(e) => Left(describeWriteFailure(e))
