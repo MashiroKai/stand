@@ -265,30 +265,66 @@ export function isFavoritePath(path) {
   return isFavorited(loadFavorites(), path);
 }
 
+// ── 存在性判定去重（同资源重复拉取专项 2026-12-16）────────────────────────
+// 修前：侧栏列表与收藏页对每一条各发一拍 Range 0-0 探针，且收藏页每次重绘
+// （搜索框逐键 input、收藏变化事件）把整表重探一遍 ⇒ O(条目 × 重绘) 条
+// `/api/nf-file` 请求打同一个路径（`private, no-cache` 每次都走网络）。
+// 修后：同一 path 的并发判定合流（in-flight 表）+ 短窗结果复用（TTL 表）。
+// 点击打开走 fresh=true —— 用户主动动作仍现判，不读旧读数。
+const FAV_STATUS_TTL_MS = 30_000;
+/** @type {Map<string, { status: 'ok'|'missing'|'unknown', at: number }>} */
+const statusCache = new Map();
+/** @type {Map<string, Promise<'ok'|'missing'|'unknown'>>} */
+const statusInFlight = new Map();
+
+/** 清空存在性判定缓存（测试缝：换桩/换场景后不复用旧读数）。 */
+export function resetFavoriteStatusCache() {
+  statusCache.clear();
+  statusInFlight.clear();
+}
+
 /**
  * 文档存在性判定（渲染时检查）。只有明确的「不存在」（404/410）判 missing；网络/鉴权
  * 等不确定情况判 unknown —— 不把暂时不可达误标成「已失效」。
  * 走既有 nfTicket 票据通道，Range 0-0 只拉 1 字节，不下载整文件。
- * @param {string} path @returns {Promise<'ok'|'missing'|'unknown'>}
+ * @param {string} path @param {{ fresh?: boolean }} [opts] fresh=true 绕过结果缓存（点击打开用）
+ * @returns {Promise<'ok'|'missing'|'unknown'>}
  */
-export async function checkFavoriteStatus(path) {
+export async function checkFavoriteStatus(path, opts = {}) {
+  const fresh = !!opts.fresh;
+  const hit = path ? statusCache.get(path) : null;
+  if (!fresh && hit && Date.now() - hit.at < FAV_STATUS_TTL_MS) return hit.status;
+  const pending = path ? statusInFlight.get(path) : null;
+  if (pending) return pending;
+  /** @type {Promise<'ok'|'missing'|'unknown'>} */
+  const probe = (async () => {
+    /** @type {'ok'|'missing'|'unknown'} */
+    let status = 'unknown';
+    try {
+      const { ticketUrl } = await import('./nfTicket.js');
+      const url = await ticketUrl(path);
+      const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, credentials: 'same-origin' });
+      try { await res.body?.cancel(); } catch (_) { /* 丢弃 1 字节响应体 */ }
+      if (res.status === 404 || res.status === 410) status = 'missing';
+      else if (res.ok || res.status === 206 || res.status === 416) status = 'ok';
+    } catch (_) {
+      status = 'unknown';
+    }
+    if (path) statusCache.set(path, { status, at: Date.now() });
+    return status;
+  })();
+  if (path) statusInFlight.set(path, probe);
   try {
-    const { ticketUrl } = await import('./nfTicket.js');
-    const url = await ticketUrl(path);
-    const res = await fetch(url, { headers: { Range: 'bytes=0-0' }, credentials: 'same-origin' });
-    try { await res.body?.cancel(); } catch (_) { /* 丢弃 1 字节响应体 */ }
-    if (res.status === 404 || res.status === 410) return 'missing';
-    if (res.ok || res.status === 206 || res.status === 416) return 'ok';
-    return 'unknown';
-  } catch (_) {
-    return 'unknown';
+    return await probe;
+  } finally {
+    if (path && statusInFlight.get(path) === probe) statusInFlight.delete(path);
   }
 }
 
 /** 点击收藏条目：先重判存在性；失效 = 可读提示 + 不开 canvas；其余 = 交 canvas 打开。
  *  @param {FavoriteEntry} entry */
 export async function openFavorite(entry) {
-  const status = await checkFavoriteStatus(entry.path);
+  const status = await checkFavoriteStatus(entry.path, { fresh: true });
   if (status === 'missing') {
     window.__showToast?.(t('canvas.fav.missing', { title: entry.title }), 'error');
     return 'missing';
