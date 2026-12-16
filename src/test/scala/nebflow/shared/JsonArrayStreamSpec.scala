@@ -17,7 +17,9 @@ class JsonArrayStreamSpec extends FunSuite:
       f(p)
     finally os.remove.all(dir)
 
-  test("streams every top-level element identically to a whole-file circe parse (escapes / nesting / chunk-spanning rows)") {
+  test(
+    "streams every top-level element identically to a whole-file circe parse (escapes / nesting / chunk-spanning rows)"
+  ) {
     val big = "行" * 40000 + " <report>尾</report>"
     val rows = List(
       Json.obj("type" -> Json.fromString("ai"), "text" -> Json.fromString("a \"quoted\" \\ backslash\nnewline")),

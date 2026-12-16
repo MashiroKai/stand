@@ -39,7 +39,9 @@ object JsonArrayStream:
       else if pos >= len then
         len = reader.read(buf)
         pos = 0
-        if len <= 0 then -1 else { val c = buf(pos); pos += 1; c.toInt }
+        if len <= 0 then -1
+        else
+          val c = buf(pos); pos += 1; c.toInt
       else
         val c = buf(pos)
         pos += 1
@@ -115,7 +117,7 @@ object JsonArrayStream:
         try
           try
             var c = cur.read()
-            if c == 0xFEFF then c = cur.read() // 容忍 UTF-8 BOM
+            if c == 0xfeff then c = cur.read() // 容忍 UTF-8 BOM
             while isWs(c) do c = cur.read()
             if c != '[' then false
             else
