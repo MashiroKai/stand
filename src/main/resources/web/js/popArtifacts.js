@@ -59,7 +59,7 @@ import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
 import { ticketUrl, reMint, ticketRejects, ticketSizeOf, videoPosterUrl } from './nfTicket.js';
 // 媒体压缩批 P0（2026-12-16）：缩略宽度单源（按盒子取 ?w=）与 GIF 规则（叶子模块，零环）。
-import { previewWidth, resolveThumbWidth, thumbWidthForPath, formatBytes } from './mediaThumbWidth.js';
+import { resolveThumbWidth, thumbWidthForPath, formatBytes } from './mediaThumbWidth.js';
 // 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
 // 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
 import { popReadRemote } from './popRemoteRead.js';
@@ -72,7 +72,7 @@ import { routeMediaClick, mediaKind } from './mediaOpenRoute.js';
 // Canvas 打开账本命中零取数（预览 + 打开 = 恰一次网络抓取）。账本模块只 import
 // state/branding，本边不成环。nfViewerSource = 取字节单点（手机端长按退役批的
 // footer 下载键同腿复用，零新增取字节路）。
-import { nfViewerUrl, nfCacheDrop, nfViewerSource } from './nfFileCache.js';
+import { nfViewerUrl, nfCacheDrop, nfViewerSource, previewWidth } from './nfFileCache.js';
 // mobile-download 批（2026-11-18 作者令）：下载落点单点——手机层的媒体/文件下载键
 // 统一经此选路（图片/视频→系统分享→相册；其它→分享「存储到文件」；能力不支持→原下载
 // + 落点提示）；桌面层逐字保留原行为。
@@ -257,6 +257,9 @@ import { fileIconStyle, extOf } from './fileIcon.js';
 
 const FWD_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.2 5.1c0-.86 1.02-1.3 1.65-.73l7.06 6.4c.44.4.44 1.08 0 1.48l-7.06 6.4c-.63.57-1.65.13-1.65-.73v-2.9c-4.3.14-7.02 1.42-9.06 4.06-.5.65-1.55.2-1.4-.6.9-4.7 3.9-8.5 10.46-8.9V5.1z"/></svg>';
 
+/** 预览目标宽单源在 nfFileCache.previewWidth（Pop 叠卡 / 消息内联图 / 文档内联图
+ *  共用一枚，保证同一 path 的脸 URL 逐字相同）；此处转发供既有导入面使用。 */
+export { previewWidth };
 
 /** Error handlers installed by the last `hydrateMedia` run per element (see the retry note inside). */
 const hydrationHandlers = new WeakMap();

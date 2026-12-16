@@ -188,6 +188,7 @@ export async function addFileAttachment(file, callback, target) {
       uploadState: 'uploading',
       uploadProgress: 0,
       uploadedBytes: 0,
+      uploadPhase: 'uploading',
       uploadError: null,
       ...(previewUrl ? { preview: previewUrl } : {}),
       _cancelled: false,
@@ -251,6 +252,7 @@ export async function addFileAttachment(file, callback, target) {
       att.uploadState = 'uploading';
       att.uploadProgress = 0;
       att.uploadedBytes = 0;
+      att.uploadPhase = 'uploading';
       att.uploadError = null;
       renderAttachmentPreview(target);
 
@@ -260,9 +262,11 @@ export async function addFileAttachment(file, callback, target) {
         name: file.name,
         mimeType,
         signal: ctrl.signal,
-        onProgress: ({ loaded, fraction }) => {
-          att.uploadedBytes = loaded;
-          att.uploadProgress = fraction;
+        onProgress: ({ loaded, fraction, phase }) => {
+          // 高水位：即使上游回调在重试边界给出更小的值，已显示的进度也不回退。
+          att.uploadedBytes = Math.max(att.uploadedBytes || 0, loaded);
+          att.uploadProgress = Math.max(att.uploadProgress || 0, fraction);
+          att.uploadPhase = phase === 'finalizing' ? 'finalizing' : 'uploading';
           scheduleProgressUI();
         },
       }).then(
@@ -270,12 +274,14 @@ export async function addFileAttachment(file, callback, target) {
           if (!res || typeof res.path !== 'string' || !res.path.trim()) {
             const err = new Error('Upload response missing file path');
             att.uploadState = 'error';
+            att.uploadPhase = 'error';
             att.uploadError = err.message;
             renderAttachmentPreview(target);
             showAttError(`${file.name}: ${att.uploadError}`, target);
             return null;
           }
           att.uploadState = 'ready';
+          att.uploadPhase = 'ready';
           att.uploadProgress = 1;
           att.uploadedBytes = res.size || uploadBlob.size;
           att.path = res.path;
@@ -296,6 +302,7 @@ export async function addFileAttachment(file, callback, target) {
         (err) => {
           if (err && err.name === 'AbortError') return null;
           att.uploadState = 'error';
+          att.uploadPhase = 'error';
           att.uploadError = (err && err.message) || 'Upload failed';
           renderAttachmentPreview(target);
           showAttError(`${file.name}: ${att.uploadError}`, target);

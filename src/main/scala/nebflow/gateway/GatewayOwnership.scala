@@ -1,5 +1,7 @@
 package nebflow.gateway
 
+import nebflow.neblink.portal.ConsoleTicketStore
+
 /**
  * Trusted ownership primitives for owner-scoped gateway operations.
  *
@@ -26,6 +28,21 @@ object GatewayOwnership:
     (principal(credential), targetOwnerSub.filter(isKnown)) match
       case (Account(subject), Some(owner)) => subject == owner
       case _ => false
+
+  /**
+   * Resource-row ownership check. Same fail-closed equality as [[owns]], plus one
+   * compatibility arm for the machine-local break-glass sentinel owner
+   * ([[ConsoleTicketStore.LocalAccountSub]] = `"local"`): resources created by a
+   * local-ticket session have no portal subject, but they live in this machine's
+   * data root and belong to the machine's signed-in account. An authenticated
+   * account session on the same root may read them; other real accounts remain
+   * isolated and Bearer/Unknown still own nothing.
+   */
+  def ownsResource(credential: Credential, targetOwnerSub: Option[String]): Boolean =
+    owns(credential, targetOwnerSub) ||
+      (targetOwnerSub.exists(_.trim == ConsoleTicketStore.LocalAccountSub) && (principal(credential) match
+        case Account(_) => true
+        case Unknown => false))
 
   /** Bind a client-selected session id to the already-resolved server record too. */
   def ownsSession(credential: Credential, requestedSessionId: String, target: SessionRecord): Boolean =
