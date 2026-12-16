@@ -618,7 +618,17 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
             "restart-refused",
             "health-check-failed",
             "orchestrator-unavailable",
-            "unexpected-error"
+            "unexpected-error",
+            // B1（更新入口统一）新增的 9 个冻结字面：准备相位的闸/取件/校验/待确认语义
+            "already-up-to-date",
+            "no-prepared-update",
+            "manifest-unavailable",
+            "manifest-incomplete",
+            "min-engine-too-low",
+            "artifact-download-failed",
+            "artifact-verify-failed",
+            "msi-install-unsupported",
+            "update-in-flight"
           )
         )
         // source 枚举字面 = 契约词表（设置页｜设备列表｜中继｜官网｜命令行｜心跳补推）
@@ -779,6 +789,9 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
               "percent",
               "phase",
               "progress",
+              "readyAt",
+              "readyLater",
+              "readyVersion",
               "reason",
               "source",
               "speedBps",

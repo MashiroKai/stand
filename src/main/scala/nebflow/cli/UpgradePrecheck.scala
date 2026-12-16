@@ -5,7 +5,6 @@ import cats.syntax.all.*
 import nebflow.core.hotrestart.{HealthHttp, HealthPayload, InstallPointer}
 import nebflow.shared.Defaults
 
-import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 
 /**
@@ -61,6 +60,24 @@ object UpgradePrecheck:
       .map(_ * 1000L)
       .getOrElse(120_000L)
 
+  /**
+   * 停前「数据副本」门配置（换包收回产品能力批 · 2026-12-16）：
+   * 空 home canary 抓不到「只有读生产数据根大会话文件才 OOM」类失败（042e 事故：
+   * 2026.12.16-beta.1 在 41GB 数据根上启动第 72 秒 OOM）。开启后从 `sourceDir`
+   * （= 生产数据根，或指定数据根副本目录）挑出关键内容（大 `.ui.json`/`.json`，
+   * 按体积降序，受 `maxBytes`/`maxFiles` 双重上界）复制进隔离 home，再真启动
+   * 候选包验证到 listening/health；失败 ⇒ 调用方不停旧。
+   */
+  final case class DataCopySpec(
+    sourceDir: os.Path,
+    maxBytes: Long = DataCopyDefaults.MaxBytes,
+    maxFiles: Int = DataCopyDefaults.MaxFiles
+  )
+
+  object DataCopyDefaults:
+    val MaxBytes: Long = 512L * 1024 * 1024
+    val MaxFiles: Int = 8
+
   final case class Request(
     jarPath: os.Path,
     expectedVersion: Option[String],
@@ -68,7 +85,13 @@ object UpgradePrecheck:
     livePort: Option[Int],
     deadlineMs: Long = UpgradePrecheck.defaultDeadlineMs,
     pollMs: Long = 500L,
-    killGraceMs: Long = 5000L
+    killGraceMs: Long = 5000L,
+    /** 就绪健康载荷必须携带的键（如 `lag` = 完整网关面就绪；缺键按未就绪继续轮询）。 */
+    requireHealthKeys: List[String] = Nil,
+    /** 就绪后必须出现在隔离 home 日志（stand.log/daemon.out）中的标记（如 `lag-scorecard:`）。 */
+    requireLogMarker: Option[String] = None,
+    logMarkerDeadlineMs: Long = 150_000L,
+    dataCopy: Option[DataCopySpec] = None
   )
 
   final case class Report(
@@ -78,7 +101,10 @@ object UpgradePrecheck:
     canaryHome: os.Path,
     canaryPort: Int,
     canaryPid: Long,
-    elapsedMs: Long
+    elapsedMs: Long,
+    logMarker: Option[String] = None,
+    copiedFiles: Int = 0,
+    copiedBytes: Long = 0L
   )
 
   /** 健康/版本断言的三态（纯函数输出，spec 直驱零进程）。 */
@@ -122,9 +148,14 @@ object UpgradePrecheck:
 
   /**
    * 单次健康取样的判据：`status == "ok"` 且 `version` 非空；期望版本在场时版本
-   * 必须匹配（版本不符 = 候选包不对，立刻判失败，不浪费期限继续轮询）。
+   * 必须匹配（版本不符 = 候选包不对，立刻判失败，不浪费期限继续轮询）；`requiredKeys`
+   * 非空时（如 `lag`）缺键按未就绪继续轮询（启动早期 warming 载荷可能不含完整键）。
    */
-  def healthVerdict(expected: Option[String], body: Either[String, io.circe.Json]): HealthVerdict =
+  def healthVerdict(
+    expected: Option[String],
+    body: Either[String, io.circe.Json],
+    requiredKeys: List[String] = Nil
+  ): HealthVerdict =
     body match
       case Left(err) => HealthVerdict.NotServing(err)
       case Right(json) =>
@@ -135,9 +166,13 @@ object UpgradePrecheck:
             case None => HealthVerdict.BadPayload("health payload carries no version")
             case Some(v) =>
               expected match
-                case None => HealthVerdict.Ready(v)
-                case Some(e) if versionMatches(e, v) => HealthVerdict.Ready(v)
-                case Some(e) => HealthVerdict.BadPayload(s"served version '$v' != expected version '$e'")
+                case Some(e) if !versionMatches(e, v) =>
+                  HealthVerdict.BadPayload(s"served version '$v' != expected version '$e'")
+                case _ =>
+                  val missing = requiredKeys.filterNot(k => json.hcursor.downField(k).focus.isDefined)
+                  if missing.nonEmpty then
+                    HealthVerdict.NotServing(s"health payload missing required key(s): ${missing.mkString(",")}")
+                  else HealthVerdict.Ready(v)
 
   // ── 主入口（隔离 canary 真启动）───────────────────────────────────────
 
@@ -147,7 +182,9 @@ object UpgradePrecheck:
     canaryPort: Int,
     daemonOut: os.Path,
     child: Process,
-    startedAt: Long
+    startedAt: Long,
+    copiedFiles: Int = 0,
+    copiedBytes: Long = 0L
   )
 
   /**
@@ -162,7 +199,10 @@ object UpgradePrecheck:
           IO.pure(Left(err))
       case Right(p) =>
         val banner =
-          s"precheck: candidate=${req.jarPath} expected=${expectedLabel(req)} canaryHome=${p.canaryHome} port=${p.canaryPort} pid=${p.child.pid()}"
+          s"precheck: candidate=${req.jarPath} expected=${expectedLabel(req)} canaryHome=${p.canaryHome} port=${p.canaryPort} pid=${p.child.pid()}" +
+            (if p.copiedFiles > 0 then s" dataCopyFiles=${p.copiedFiles} dataCopyBytes=${p.copiedBytes}" else "") +
+            (if req.requireHealthKeys.nonEmpty then s" requireKeys=${req.requireHealthKeys.mkString(",")}" else "") +
+            req.requireLogMarker.map(m => s" requireLogMarker=$m").getOrElse("")
         logLine(req.dataRoot, banner) *>
           poll(req, p, p.startedAt)
             .guarantee(cleanup(p, req).attempt.void)
@@ -204,6 +244,14 @@ object UpgradePrecheck:
               os.copy.over(jar, copied)
               val daemonOut = logsDir / "daemon.out"
               val posix = !sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+              // 停前数据副本门（可选）：关键数据文件复制进隔离 home 后再启动。复制先于
+              // spawn，失败即中止预检（旧实例未动）。
+              val (dataFiles, dataBytes) = req.dataCopy match
+                case None => (0, 0L)
+                case Some(spec) =>
+                  copyKeyDataFiles(canaryHome, spec) match
+                    case Left(err) => throw new java.io.IOException(s"data precheck copy failed: $err")
+                    case Right(stats) => stats
               val inherited = DaemonSpawn.filterJvmArgs(DaemonSpawn.currentJvmArgs)
               // 与真实守护子进程同口径的堆参数（转储/ErrorFile 落 canary home 的 logs/jvm）
               val heapArgs =
@@ -232,7 +280,9 @@ object UpgradePrecheck:
               pb.environment().remove("STAND_GATEWAY_PORT")
               pb.environment().remove("NEBFLOW_GATEWAY_PORT")
               val child = pb.start()
-              Right(Prepared(copied, canaryHome, port, daemonOut, child, System.currentTimeMillis()))
+              Right(
+                Prepared(copied, canaryHome, port, daemonOut, child, System.currentTimeMillis(), dataFiles, dataBytes)
+              )
             catch
               case NonFatal(e) =>
                 try os.remove.all(canaryHome)
@@ -241,46 +291,83 @@ object UpgradePrecheck:
     }.handleErrorWith(e => IO.pure(Left(s"precheck preparation failed: ${Option(e.getMessage).getOrElse(e.toString)}")))
 
   private def poll(req: Request, p: Prepared, startedAt: Long): IO[Either[String, Report]] =
+    IO.blocking(pollSync(req, p, startedAt))
+      .handleErrorWith(e =>
+        IO.pure(Left(s"precheck poll failed: ${Option(e.getMessage).getOrElse(e.toString)}${tailSuffix(p)}"))
+      )
+
+  /**
+   * 有界轮询（单线程阻塞循环，不依赖定时器唤醒，见 2026-12-16 host-smoke 实测：
+   * 定时器驱动的递归轮询在 Windows 上出现过挂起）：进程存活 + `/api/health` 判据
+   * （[[healthVerdict]]，含 `requiredKeys`）+ 就绪后的日志标记等待
+   * （[[canaryLogsContain]]），全程受 `deadlineMs` / `logMarkerDeadlineMs` 上界约束。
+   */
+  private def pollSync(req: Request, p: Prepared, startedAt: Long): Either[String, Report] =
     val deadline = startedAt + req.deadlineMs
-    def loop: IO[Either[String, Report]] =
-      IO.blocking(p.child.isAlive).flatMap {
-        case false =>
-          IO.blocking {
-            val code =
-              try p.child.exitValue()
-              catch case _: Throwable => -1
-            Left(s"canary exited before becoming healthy (exit $code)${tailSuffix(p)}")
-          }
-        case true =>
-          HealthHttp.fetch("127.0.0.1", p.canaryPort, 1500).flatMap { body =>
-            healthVerdict(req.expectedVersion, body) match
-              case HealthVerdict.Ready(v) =>
-                IO.pure(
-                  Right(
-                    Report(
-                      jarPath = req.jarPath,
-                      version = v,
-                      expectedVersion = req.expectedVersion,
-                      canaryHome = p.canaryHome,
-                      canaryPort = p.canaryPort,
-                      canaryPid = p.child.pid(),
-                      elapsedMs = System.currentTimeMillis() - startedAt
-                    )
-                  )
-                )
-              case HealthVerdict.BadPayload(reason) =>
-                failWith(p, s"canary health/version check failed: $reason")
-              case HealthVerdict.NotServing(reason) =>
-                val now = System.currentTimeMillis()
-                if now >= deadline then
-                  failWith(p, s"canary did not become healthy within ${req.deadlineMs}ms: $reason")
-                else IO.sleep(math.max(50L, req.pollMs).millis) *> loop
-          }
-      }
+    val sleepMs = math.max(50L, req.pollMs)
+    def readyReport(v: String, marker: Option[String]): Either[String, Report] =
+      Right(
+        Report(
+          jarPath = req.jarPath,
+          version = v,
+          expectedVersion = req.expectedVersion,
+          canaryHome = p.canaryHome,
+          canaryPort = p.canaryPort,
+          canaryPid = p.child.pid(),
+          elapsedMs = System.currentTimeMillis() - startedAt,
+          logMarker = marker,
+          copiedFiles = p.copiedFiles,
+          copiedBytes = p.copiedBytes
+        )
+      )
+    def waitLogMarker(v: String): Either[String, Report] =
+      req.requireLogMarker match
+        case None => readyReport(v, None)
+        case Some(marker) =>
+          val dl = System.currentTimeMillis() + math.max(0L, req.logMarkerDeadlineMs)
+          @annotation.tailrec
+          def loopMarker: Either[String, Report] =
+            if !p.child.isAlive then failWith(p, s"canary exited while waiting for log marker '$marker'")
+            else if canaryLogsContain(p.canaryHome, marker) then readyReport(v, Some(marker))
+            else if System.currentTimeMillis() >= dl then
+              failWith(p, s"canary log marker '$marker' not found within ${req.logMarkerDeadlineMs}ms")
+            else
+              Thread.sleep(sleepMs)
+              loopMarker
+          loopMarker
+    @annotation.tailrec
+    def loop: Either[String, Report] =
+      if !p.child.isAlive then
+        val code =
+          try p.child.exitValue()
+          catch case _: Throwable => -1
+        Left(s"canary exited before becoming healthy (exit $code)${tailSuffix(p)}")
+      else
+        healthVerdict(
+          req.expectedVersion,
+          HealthHttp.fetchSync("127.0.0.1", p.canaryPort, 1500),
+          req.requireHealthKeys
+        ) match
+          case HealthVerdict.Ready(v) => waitLogMarker(v)
+          case HealthVerdict.BadPayload(reason) =>
+            failWith(p, s"canary health/version check failed: $reason")
+          case HealthVerdict.NotServing(reason) =>
+            if System.currentTimeMillis() >= deadline then
+              failWith(p, s"canary did not become healthy within ${req.deadlineMs}ms: $reason")
+            else
+              Thread.sleep(sleepMs)
+              loop
     loop
 
-  private def failWith(p: Prepared, msg: String): IO[Either[String, Report]] =
-    IO.blocking(Left(s"$msg${tailSuffix(p)}"))
+  /** 隔离 home 日志（stand.log / daemon.out）中是否出现标记（纯读，best-effort）。 */
+  private[cli] def canaryLogsContain(home: os.Path, marker: String): Boolean =
+    List(home / "logs" / "stand.log", home / "logs" / "daemon.out").exists { p =>
+      try os.exists(p) && new String(os.read.bytes(p), java.nio.charset.StandardCharsets.UTF_8).contains(marker)
+      catch case _: Throwable => false
+    }
+
+  private def failWith(p: Prepared, msg: String): Either[String, Report] =
+    Left(s"$msg${tailSuffix(p)}")
 
   private def tailSuffix(p: Prepared): String =
     val tail = tailOf(p.daemonOut, 12)
@@ -329,6 +416,57 @@ object UpgradePrecheck:
           attempts += 1
     }.attempt
       .void
+
+  /**
+   * 关键数据文件选择（纯函数，spec 直测）：在 `sourceDir`（数据根或数据根副本目录）
+   * 的 `sessions` 子目录（若存在，否则根目录）中挑选 `.ui.json` / `.json` 文件，
+   * 按体积降序；受 `maxFiles` 与累计 `maxBytes` 双重上界约束。单文件超过 `maxBytes`
+   * 时**跳过**（不截断——半截 JSON 不是有效输入），保证复制量有界。
+   */
+  private[cli] def selectKeyDataFiles(sourceDir: os.Path, maxBytes: Long, maxFiles: Int): List[(os.Path, Long)] =
+    try
+      val base = if os.exists(sourceDir / "sessions") then sourceDir / "sessions" else sourceDir
+      if !os.exists(base) || !os.isDir(base) then Nil
+      else
+        val cands = os.list(base).filter { p =>
+          try os.isFile(p) && p.last.endsWith(".json")
+          catch case _: Throwable => false
+        }
+        val sized = cands
+          .flatMap { p =>
+            try Some((p, os.size(p)))
+            catch case _: Throwable => None
+          }
+          .sortBy { case (_, sz) => -sz }
+        val out = scala.collection.mutable.ListBuffer.empty[(os.Path, Long)]
+        var total = 0L
+        sized.foreach { case (p, sz) =>
+          if out.size < maxFiles && sz > 0L && total + sz <= maxBytes then
+            out += ((p, sz))
+            total += sz
+        }
+        out.toList
+    catch case _: Throwable => Nil
+
+  /**
+   * 把选中的关键数据文件复制进隔离 canary home（保留 `sessions/` 相对布局），返回
+   * `(文件数, 字节数)`；任何复制失败都返回 Left（调用方中止预检，旧实例不动）。
+   */
+  private[cli] def copyKeyDataFiles(canaryHome: os.Path, spec: DataCopySpec): Either[String, (Int, Long)] =
+    try
+      val src = spec.sourceDir
+      if !os.exists(src) then Left(s"data precheck source dir not found: $src")
+      else
+        val files = selectKeyDataFiles(src, spec.maxBytes, spec.maxFiles)
+        var bytes = 0L
+        files.foreach { case (p, sz) =>
+          val dest = canaryHome / "sessions" / p.last
+          os.makeDir.all(dest / os.up)
+          os.copy.over(p, dest)
+          bytes += sz
+        }
+        Right((files.size, bytes))
+    catch case NonFatal(e) => Left(s"copy failed: ${Option(e.getMessage).getOrElse(e.toString)}")
 
   private[cli] def tailOf(path: os.Path, max: Int): List[String] =
     try
@@ -427,16 +565,59 @@ object UpgradePrecheck:
             )
 
   private def reportLine(r: Report): String =
-    s"precheck passed: ${r.jarPath.last} served version ${r.version} on isolated canary port ${r.canaryPort} (${r.elapsedMs}ms)"
+    val marker = r.logMarker.map(m => s", log marker '$m' seen").getOrElse("")
+    val dataCopy =
+      if r.copiedFiles > 0 || r.copiedBytes > 0 then s", data copy ${r.copiedFiles} file(s)/${r.copiedBytes} bytes"
+      else ""
+    s"precheck passed: ${r.jarPath.last} served version ${r.version} on isolated canary port ${r.canaryPort} (${r.elapsedMs}ms)$marker$dataCopy"
 
   /** `stand update --from` 面：候选 = 已暂存的新包。 */
   def runForUpdate(
     jar: os.Path,
     expectedVersion: Option[String],
     dataRoot: os.Path,
-    livePort: Option[Int]
+    livePort: Option[Int],
+    requireHealthKeys: List[String] = Nil,
+    requireLogMarker: Option[String] = None,
+    logMarkerDeadlineMs: Long = 150_000L,
+    dataCopy: Option[DataCopySpec] = None
   ): IO[Either[String, String]] =
-    run(Request(jar, expectedVersion, dataRoot, livePort)).map(_.map(reportLine))
+    run(
+      Request(
+        jar,
+        expectedVersion,
+        dataRoot,
+        livePort,
+        requireHealthKeys = requireHealthKeys,
+        requireLogMarker = requireLogMarker,
+        logMarkerDeadlineMs = logMarkerDeadlineMs,
+        dataCopy = dataCopy
+      )
+    ).map(_.map(reportLine))
+
+  /** `stand update --from` 面：按 [[UpdateHooks]] 解析结果装配（数据门可选）。 */
+  def runForUpdateFromHooks(
+    jar: os.Path,
+    expectedVersion: Option[String],
+    dataRoot: os.Path,
+    livePort: Option[Int],
+    hooks: UpdateHooks
+  ): IO[Either[String, String]] =
+    val dataCopy =
+      if hooks.dataPrecheck.enabled then
+        val src = hooks.dataPrecheck.sourceDir.map(d => os.Path(d, dataRoot)).getOrElse(dataRoot)
+        Some(DataCopySpec(src, hooks.dataPrecheck.maxBytes, hooks.dataPrecheck.maxFiles))
+      else None
+    runForUpdate(
+      jar,
+      expectedVersion,
+      dataRoot,
+      livePort,
+      requireHealthKeys = hooks.requireHealthKeys,
+      requireLogMarker = hooks.requireLogMarker,
+      logMarkerDeadlineMs = hooks.logMarkerDeadlineSec * 1000L,
+      dataCopy = dataCopy
+    )
 
   /** detached restart 面：候选 = Plan 的安装面（pointer/winsort 选取面当前胜者）。 */
   def precheckRestartCandidate(plan: DetachedApply.Plan): IO[Either[String, String]] =

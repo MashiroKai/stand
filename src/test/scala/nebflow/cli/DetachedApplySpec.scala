@@ -1,6 +1,7 @@
 package nebflow.cli
 
 import cats.effect.IO
+import cats.effect.unsafe.implicits.global
 import munit.CatsEffectSuite
 import nebflow.core.hotrestart.InstallPointer
 import nebflow.shared.PathUtil
@@ -743,14 +744,20 @@ class DetachedApplySpec extends CatsEffectSuite:
     val s = DetachedApply.renderPowerShell(p)
     assert(s.contains("$RollbackVersion = '2026.10.26-beta.1'"), "rollback version literal must be injected")
     assert(
-      s.contains("WaitHealth $HealthDeadlineSec 'rollback leg' $RollbackVersion"),
-      "rollback leg health gate must assert the ROLLBACK version"
+      s.contains("RbWaitVerified $RollbackVersion $HealthDeadlineSec"),
+      "rollback leg must verify independently with the ROLLBACK version"
     )
     assert(
       s.contains("WaitHealth $HealthDeadlineSec 'start leg' $TargetVersion"),
       "start leg health gate must assert the TARGET version"
     )
     assert(s.contains("rollback version gate:"), "the gate line must name which version it asserted")
+    // Independent rollback: own helpers, no shared WaitHealth/StartNew inside Rollback
+    val rb = rollbackBody(s, "function Rollback([string]$cause) {")
+    assert(!rb.contains("WaitHealth"), "rollback must not reuse the start-leg WaitHealth function")
+    assert(!rb.contains("StartNew"), "rollback must not reuse the start-leg StartNew function")
+    assert(!rb.contains("StopOld"), "rollback must not reuse the stop-leg StopOld function")
+    assert(rb.contains("RbWaitVerified"), "rollback must use its own verification helper")
   }
 
   test("ps1: no rollback version ⇒ status-only gate (never fabricates a version)") {
@@ -764,11 +771,27 @@ class DetachedApplySpec extends CatsEffectSuite:
     val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(rollbackVersion = Some("2026.10.26-beta.1"))
     val s = DetachedApply.renderBash(p)
     assert(s.contains("ROLLBACK_VERSION='2026.10.26-beta.1'"))
-    assert(s.contains("\"$LAUNCHER\" start --port \"$PORT\""), "bash mirror: explicit-port start leg")
-    assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"rollback leg\" \"$ROLLBACK_VERSION\""))
+    assert(
+      s.contains("\"$LAUNCHER\" start --home \"$DATA_ROOT\" --port \"$PORT\" --no-browser"),
+      "bash mirror: rollback start leg pins --home/--port explicitly"
+    )
+    assert(s.contains("rb_wait_verified \"$ROLLBACK_VERSION\" \"$HEALTH_DEADLINE\""))
     assert(s.contains("wait_health \"$HEALTH_DEADLINE\" \"start leg\" \"$TARGET_VERSION\""))
     assert(s.contains("if health_ok \"$3\""), "health gate reads the expect-version argument")
+    val rb = rollbackBody(s, "rollback() { #")
+    assert(!rb.contains("wait_health"), "bash rollback must not reuse start-leg wait_health")
+    assert(!rb.contains("start_new"), "bash rollback must not reuse start-leg start_new")
+    assert(!rb.contains("stop_old"), "bash rollback must not reuse stop-leg stop_old")
+    assert(rb.contains("rb_wait_verified"), "bash rollback must use its own verification helper")
   }
+
+  /** 提取从 marker 起到下一个顶层 `}`（列 0）的脚本片段；用于断言回滚函数独立性。 */
+  private def rollbackBody(script: String, marker: String): String =
+    val idx = script.indexOf(marker)
+    assert(idx >= 0, s"marker not found: $marker")
+    val rest = script.substring(idx)
+    val end = rest.indexOf("\n}\n")
+    if end >= 0 then rest.substring(0, end + 3) else rest
 
   test("ps1: update failure paths delete ONLY an owned task (path-guard before /Delete)") {
     val p = planIn(sandbox(), DetachedApply.Kind.Update)
@@ -840,7 +863,7 @@ class DetachedApplySpec extends CatsEffectSuite:
         doStage = (_, _, _) => IO.pure(Right(staged)),
         doRegister = p => IO { captured = Some(p); Right("registered") },
         fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1")),
-        doPrecheck = (_, _, _) => IO.pure(Right("precheck passed (injected)"))
+        doPrecheck = Some((_, _, _) => IO.pure(Right("precheck passed (injected)")))
       )
       _ = assert(captured.isDefined, "doRegister was never called — engineRunning arm did not fire")
       plan = captured.get
@@ -894,7 +917,7 @@ class DetachedApplySpec extends CatsEffectSuite:
         doStage = (_, _, _) => IO.pure(Right(staged)),
         doRegister = _ => IO { registered += 1; Right("registered") },
         fetchHealthVersion = IO.pure(Some("2026.12.15-beta.1")),
-        doPrecheck = (_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)"))
+        doPrecheck = Some((_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)")))
       )
       outcomeText = outcome match
         case CliResult.Error(msg, code) =>
@@ -951,7 +974,7 @@ class DetachedApplySpec extends CatsEffectSuite:
         doStage = (_, _, _) => IO.pure(Right(staged)),
         doRegister = _ => IO { registered += 1; Right("registered") },
         fetchHealthVersion = IO.pure(None),
-        doPrecheck = (_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)"))
+        doPrecheck = Some((_, _, _) => IO.pure(Left("canary exited before becoming healthy (exit 1)")))
       )
       outcomeText = outcome match
         case CliResult.Error(msg, code) =>
@@ -1007,6 +1030,194 @@ class DetachedApplySpec extends CatsEffectSuite:
         "done phase must not emit failure notice"
       )
     yield ()
+  }
+
+  test("readState tolerates the UTF-8 BOM written by PowerShell 5.1 Set-Content") {
+    val dataRoot = sandbox() / "data"
+    os.makeDir.all(DetachedApply.applyDir(dataRoot))
+    val json =
+      DetachedApply.renderStateJson("update", "done", 61941, Some("2026.12.16-beta.2"), None, "2026-12-16 21:21:33")
+    os.write.over(DetachedApply.statePath(dataRoot), "\uFEFF" + json)
+    DetachedApply.readState(dataRoot).map { st =>
+      assertEquals(st.map(_.phase), Some("done"))
+      assertEquals(st.flatMap(_.targetVersion), Some("2026.12.16-beta.2"))
+      assertEquals(st.map(_.port), Some(61941))
+    }
+  }
+
+  // ── 换包收回产品能力批（2026-12-16）：钩子/数据门前门/有界停止/独立回滚 ────
+
+  test("hooks & post-start gate render into both apply scripts (ps1 ASCII, safe quoting)") {
+    val p = planIn(sandbox(), DetachedApply.Kind.Update).copy(
+      preStopHook = Some("D:\\hooks dir\\pre'stop.ps1"),
+      postStartHook = Some("/opt/hooks/post-start.sh"),
+      postStartHealthKeys = List("lag", "fleet"),
+      postStartLogMarker = Some("lag-scorecard:"),
+      postStartLogDeadlineSec = 90,
+      rollbackJar = Some("/install/stand-assembly-2026.10.26-beta.1.jar")
+    )
+    val ps1 = DetachedApply.renderPowerShell(p)
+    assert(ps1.contains("$PreStopHook = 'D:\\hooks dir\\pre''stop.ps1'"), "ps single-quote escape expected")
+    assert(ps1.contains("$PostStartHook = '/opt/hooks/post-start.sh'"))
+    assert(ps1.contains("$PostStartHealthKeys = @('lag', 'fleet')"))
+    assert(ps1.contains("$PostStartLogMarker = 'lag-scorecard:'"))
+    assert(ps1.contains("$PostStartLogDeadlineSec = 90"))
+    assert(ps1.contains("$RollbackJar = '/install/stand-assembly-2026.10.26-beta.1.jar'"))
+    assert(ps1.contains("function Invoke-Hook"))
+    assert(ps1.contains("function PostStartGate"))
+    assert(ps1.contains("Invoke-Hook 'pre-stop' $PreStopHook"))
+    assert(ps1.contains("Invoke-Hook 'post-start' $PostStartHook"))
+    assert(ps1.contains("WaitPostStartHealthKeys $HealthDeadlineSec"))
+    assert(ps1.contains("WaitPostStartLogMarker"))
+    val sh = DetachedApply.renderBash(p)
+    assert(sh.contains("PRE_STOP_HOOK='D:\\hooks dir\\pre'\\''stop.ps1'"), "sh single-quote escape expected")
+    assert(sh.contains("POST_START_HOOK='/opt/hooks/post-start.sh'"))
+    assert(sh.contains("POST_START_HEALTH_KEYS='lag fleet'"))
+    assert(sh.contains("POST_START_LOG_MARKER='lag-scorecard:'"))
+    assert(sh.contains("POST_START_LOG_DEADLINE=90"))
+    assert(sh.contains("ROLLBACK_JAR='/install/stand-assembly-2026.10.26-beta.1.jar'"))
+    assert(sh.contains("run_hook pre-stop \"$PRE_STOP_HOOK\""))
+    assert(sh.contains("post_start_gate"))
+    assert(DetachedApply.isPureAscii(DetachedApply.renderPowerShell(p.copy(preStopHook = Some("C:/hooks/pre.ps1")))))
+  }
+
+  test("registration refuses unsafe hook / marker / health-key / rollout literals (zero OS commands)") {
+    val base = planIn(sandbox(), DetachedApply.Kind.Update)
+    val cases = List(
+      base.copy(preStopHook = Some("bad\nline")),
+      base.copy(postStartHook = Some("bad\rline")),
+      base.copy(postStartLogMarker = Some("bad\u0000marker")),
+      base.copy(rollbackJar = Some("bad\njar")),
+      base.copy(postStartHealthKeys = List("ok", "bad key"))
+    )
+    cases.zipWithIndex.foreach { case (p, i) =>
+      val cmds = scala.collection.mutable.ListBuffer.empty[List[String]]
+      DetachedApply.register(p, c => IO { cmds += c; Right("ok") }).unsafeRunSync() match
+        case Left(_) => assert(cmds.isEmpty, s"case $i: no OS command may run for an unsafe plan: $cmds")
+        case Right(r) => fail(s"case $i: unsafe plan must be refused, got $r")
+    }
+  }
+
+  test("stop leg is bounded, checks the instance lock, and only force-stops an identity-verified oldPid") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("function LockFileHeld"))
+    assert(ps1.contains("function LockOwnerAlive"))
+    assert(ps1.contains("if ((LockOwnerAlive) -eq $false) { return $false }"))
+    assert(ps1.contains("$LockFile = Join-Path $DataRoot 'db\\INSTANCE.lock'"))
+    assert(ps1.contains("if ((PortFree) -and (-not (LockFileHeld)))"))
+    assert(ps1.contains("GetLockPid"))
+    assert(ps1.contains("IsVerifiedStandProc"))
+    assert(ps1.contains("$cand -eq $OldPid"))
+    assert(ps1.contains("Stop-Process -Id $forceTarget -Force"))
+    assert(ps1.contains("stop leg timed out: port $Port free but instance lock still held"))
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("lock_held"))
+    assert(sh.contains("LOCK_FILE=\"${DATA_ROOT}/db/INSTANCE.lock\""))
+    assert(sh.contains("if port_free && ! lock_held; then"))
+    assert(sh.contains("kill -KILL \"$__target\""))
+    assert(sh.contains("[ \"$__lp\" = \"$OLD_PID\" ] || [ \"$__lpid\" = \"$OLD_PID\" ]"))
+    assert(sh.contains("stop leg timed out: port $PORT free but instance lock still held"))
+  }
+
+  test("rollback has direct-java fallback, alert file, and pause flag is cleared in finally") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("function RbListenerPid"))
+    assert(ps1.contains("function RbHealth"))
+    assert(ps1.contains("ROLLBACK-FAILED-alert.txt"))
+    assert(ps1.contains("rollback fallback: direct java -jar $RollbackJar"))
+    assert(ps1.contains("RbWaitVerified $RollbackVersion 120"))
+    assert(ps1.contains("} finally {"))
+    assert(ps1.contains("ClearPauseFlag 'finally (always clear watchdog pause flag)'"))
+    assert(ps1.contains("function ClearPauseFlag"))
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("rb_health_check"))
+    assert(sh.contains("ROLLBACK-FAILED-alert.txt"))
+    assert(sh.contains("rollback fallback: direct java -jar $ROLLBACK_JAR"))
+    assert(sh.contains("rb_wait_verified \"$ROLLBACK_VERSION\" 120"))
+    assert(sh.contains("trap clear_pause_flag EXIT"))
+  }
+
+  test("pre-stop hook failure refuses before stop; post-start gate failure routes update to rollback") {
+    val ps1 = DetachedApply.renderPowerShell(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(ps1.contains("Invoke-Hook 'pre-stop' $PreStopHook"))
+    assert(ps1.contains("SetPhase 'failed' 'pre-stop hook failed; old instance NOT stopped'"))
+    assert(ps1.contains("exit 6"))
+    assert(ps1.contains("if (-not (PostStartGate))"))
+    assert(ps1.contains("Rollback 'new version failed the post-start gate'"))
+    val sh = DetachedApply.renderBash(planIn(sandbox(), DetachedApply.Kind.Update))
+    assert(sh.contains("run_hook pre-stop \"$PRE_STOP_HOOK\""))
+    assert(sh.contains("exit 6"))
+    assert(sh.contains("rollback \"new version failed the post-start gate\""))
+  }
+
+  test("twoPhaseLocal wires hooks, post-start verification and rollbackJar into the registered plan") {
+    val root = sandbox()
+    val bin = root / "bin"
+    os.makeDir.all(bin)
+    val oldJar = bin / "stand-assembly-2026.10.26-beta.1.jar"
+    os.write.over(oldJar, "OLD-JAR")
+    val newJar = bin / "stand-assembly-2026.10.27-beta.1.jar"
+    os.write.over(newJar, "NEW-JAR")
+    val preHook = root / "pre-stop.ps1"
+    val postHook = root / "post-start.ps1"
+    os.write.over(preHook, "exit 0")
+    os.write.over(postHook, "exit 0")
+    val settings = UpdateHooks(
+      preStopHook = Some(preHook.toString),
+      postStartHook = Some(postHook.toString),
+      requireHealthKeys = List("lag"),
+      requireLogMarker = Some("lag-scorecard:"),
+      logMarkerDeadlineSec = 42
+    )
+    assert(settings.validate.isRight, settings.validate.toString)
+    var captured: Option[DetachedApply.Plan] = None
+    val original = PathUtil.dataRoot
+    val io = for
+      _ <- IO {
+        PathUtil.setDataRoot(root / "data")
+        os.write.over(
+          root / "data" / ".pid",
+          s"${java.lang.ProcessHandle.current().pid()}\n",
+          createFolders = true
+        )
+        os.write.over(
+          nebflow.shared.PathUtil.configJsonWritePath(root / "data"),
+          """{"port":61899}""",
+          createFolders = true
+        )
+      }
+      staged = UpdateStage.Staged(
+        version = "2026.10.27-beta.1",
+        sha256 = "abc123",
+        jarName = newJar.last,
+        stagedPath = newJar.toString,
+        layout = DetachedApply.Layout.WinsortFlat,
+        idempotentHit = false
+      )
+      outcome <- UpdateCommand.UpdateRun.twoPhaseLocal(
+        newJar,
+        stageOnly = false,
+        resolveL = () => Some((bin / "stand.cmd").toString),
+        doStage = (_, _, _) => IO.pure(Right(staged)),
+        doRegister = p => IO { captured = Some(p); Right("registered") },
+        fetchHealthVersion = IO.pure(Some("2026.10.26-beta.1")),
+        settings = settings,
+        doPrecheck = Some((_, _, _) => IO.pure(Right("precheck passed (injected)")))
+      )
+      _ = assert(captured.isDefined, "doRegister was never called")
+      plan = captured.get
+      _ = assertEquals(plan.preStopHook, Some(preHook.toString))
+      _ = assertEquals(plan.postStartHook, Some(postHook.toString))
+      _ = assertEquals(plan.postStartHealthKeys, List("lag"))
+      _ = assertEquals(plan.postStartLogMarker, Some("lag-scorecard:"))
+      _ = assertEquals(plan.postStartLogDeadlineSec, 42)
+      _ = assertEquals(plan.rollbackJar, Some(oldJar.toString))
+      _ = assertEquals(plan.rollbackVersion, Some("2026.10.26-beta.1"))
+      _ = outcome match
+        case CliResult.Text(_) => ()
+        case other => fail(s"expected success face, got $other")
+    yield ()
+    io.guarantee(IO { PathUtil.setDataRoot(original) })
   }
 
 end DetachedApplySpec

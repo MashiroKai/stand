@@ -118,6 +118,41 @@ enum UpdateReason(val wire: String):
   /** 编排器自身异常（兜底——绝不留下未收敛的相位）。 */
   case UnexpectedError extends UpdateReason("unexpected-error")
 
+  // ── B1（更新入口统一 · 引擎批）新增原因字面 ──────────────────────────────
+  // 语义全部属于「准备相位」（下载/校验/待确认），与安装期的 InstallFailed 分开：
+  // 界面据此把「没东西可装 / 取不到 / 包不合格」显示成不同的话，而不是一句失败。
+
+  /**
+   * 后端无更新闸：通道最新版**不比在役版本更新**（相等或更旧）。
+   * 🔴 用序比较（[[VersionCheck.compareVersions]]）而不是字符串不等——字符串不等会把
+   * 「通道比在役旧」判成有更新（既有 `hasUpdate` 的检查链语义保持不变，本闸是新面）。
+   */
+  case AlreadyUpToDate extends UpdateReason("already-up-to-date")
+
+  /** 确认相位：待装区里没有已下载且校验通过的包（没 prepare 过 / 已被清理）。 */
+  case NoPreparedUpdate extends UpdateReason("no-prepared-update")
+
+  /** 准备相位：官网 manifest 读不到（网络/超时/schema 不识别）。 */
+  case ManifestUnavailable extends UpdateReason("manifest-unavailable")
+
+  /** 准备相位：manifest 可达但缺 `artifacts.jar` 的 url/sha256/sizeBytes（发布侧违约）。 */
+  case ManifestIncomplete extends UpdateReason("manifest-incomplete")
+
+  /** 准备相位：在役版本低于清单的 `minCompatibleEngine`（须先手动跨版）。 */
+  case MinEngineTooLow extends UpdateReason("min-engine-too-low")
+
+  /** 准备相位：取件失败（DNS/连接/超时/HTTP 码）。 */
+  case ArtifactDownloadFailed extends UpdateReason("artifact-download-failed")
+
+  /** 准备相位：取件成功但与清单不符（sha256 或 sizeBytes），包已丢弃、在役包零接触。 */
+  case ArtifactVerifyFailed extends UpdateReason("artifact-verify-failed")
+
+  /** 准备/确认相位：本机是 msi 安装形态，应用内更新会把它变成 jar 布局 ⇒ 拒做。 */
+  case MsiInstallUnsupported extends UpdateReason("msi-install-unsupported")
+
+  /** 准备相位：已有一次更新在安装/重启中（更新排他、无队列）。 */
+  case UpdateInFlight extends UpdateReason("update-in-flight")
+
 end UpdateReason
 
 /**
@@ -136,6 +171,19 @@ enum UpdatePhase(val wire: String):
   case Idle extends UpdatePhase("idle")
   case Checking extends UpdatePhase("checking")
   case Preparing extends UpdatePhase("preparing")
+
+  /**
+   * **READY：已下载并通过校验，停在等你确认**（B1 新增相位）。
+   *
+   * 这是作者令「先下载安装包，下载好了再弹窗等用户确认是否现在重启安装」的那个停点：
+   * 相位是**持久状态**（落盘 `update-state.json`，见 [[UpdateReadyStore]]），关掉面板 /
+   * 断开命令行 / 关掉浏览器都还在；只有 `confirm` 或显式丢弃才离开本相位。
+   *
+   * `stateToken = "ready"` 是 additive 新 token（既有五档 pending/in-progress/failed/
+   * rolled-back/completed 不动）——三端按它显示「已下载，待确认」，不归入失败也不归入完成。
+   */
+  case Ready extends UpdatePhase("ready")
+
   case Freezing extends UpdatePhase("freezing")
   case Updating extends UpdatePhase("updating")
   case Restarting extends UpdatePhase("restarting")
@@ -149,8 +197,9 @@ enum UpdatePhase(val wire: String):
 
   /** 统一四态归属（设计 §7 表）的机器 token。 */
   def stateToken: String = this match
-    case Idle | Checking => "pending"
-    case Preparing | Freezing | Updating | Restarting | Recovering => "in-progress"
+    case Idle | Checking | Preparing => "pending"
+    case Ready => "ready"
+    case Freezing | Updating | Restarting | Recovering => "in-progress"
     case Aborted => "failed"
     case RolledBack => "rolled-back"
     case Completed => "completed"
@@ -210,7 +259,14 @@ final case class UpdateRequest(
       installPhase = InstallPhase.AfterHandover
     )
   ),
-  idempotencyKey: Option[String] = None
+  idempotencyKey: Option[String] = None,
+  /**
+   * 请求方声明的目标/待确认版本（#4841 续令 · UPDATE-UNIFIED §3.2.1）：官网
+   * confirm/later 的 `version` 经 link-server 原样转发到设备 relay 腿，这里**原样**
+   * 收下（不剥前导 v、不归一化）。缺席 = 未声明（既有调用方零改动）。协调器只记录它，
+   * 不据此设闸——待装区（`update-state.json`）才是 READY 版本的唯一事实源。
+   */
+  version: Option[String] = None
 ):
 
   /**
