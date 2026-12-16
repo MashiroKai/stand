@@ -917,6 +917,11 @@ body.mobile-layer .input-recovery-btn {
 .att-thumb-wrap.att-uploading .att-progress-pct {
   color: #fff;
 }
+/* 服务端确认阶段（字节已发完，等落盘/提交）：环内短文案比百分比更宽，缩一档字号。 */
+.att-progress-ring.att-finalizing .att-progress-pct {
+  font-size: 7px;
+  letter-spacing: -0.04em;
+}
 .att-upload-error {
   border-color: var(--status-error-icon, var(--color-error));
 }

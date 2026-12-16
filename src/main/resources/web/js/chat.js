@@ -4817,13 +4817,28 @@ function buildProgressRing(pct) {
   return ring;
 }
 
+/** 上传阶段：`finalizing` = 字节已全部发出，等待服务端确认/落盘/提交。
+ *  该阶段必须在环上明确显示「确认中」，不得把 99% 当作无期限终态。 */
+function isUploadFinalizing(att) {
+  return !!(att && att.uploadPhase === 'finalizing');
+}
+
 function decorateUploadState(wrap, att, idx) {
   if (!wrap || !att) return;
   wrap.dataset.attIdx = String(idx);
   if (att.uploadState === 'uploading') {
     wrap.classList.add('att-uploading');
-    const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
+    const finalizing = isUploadFinalizing(att);
+    wrap.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+    const pct = finalizing ? 99 : Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
     const ring = buildProgressRing(pct);
+    ring.dataset.uploadPhase = wrap.dataset.uploadPhase;
+    if (finalizing) {
+      ring.classList.add('att-finalizing');
+      const pctEl = ring.querySelector('.att-progress-pct');
+      if (pctEl) pctEl.textContent = t('messages.attachFinalizing');
+      if (att.name) wrap.title = `${att.name}: ${t('messages.attachFinalizing')}`;
+    }
     if (wrap.classList.contains('att-file')) {
       wrap.prepend(ring);
     } else {
@@ -4831,7 +4846,10 @@ function decorateUploadState(wrap, att, idx) {
     }
   } else if (att.uploadState === 'error') {
     wrap.classList.add('att-upload-error');
-    if (att.uploadError) wrap.title = `${att.name || ''}: ${att.uploadError}`;
+    if (att.uploadError) {
+      wrap.title = `${att.name || ''}: ${att.uploadError}`;
+      wrap.dataset.uploadError = String(att.uploadError);
+    }
     if (typeof att.retryUpload === 'function') {
       const retry = document.createElement('button');
       retry.type = 'button';
@@ -4865,10 +4883,11 @@ function renderUploadSummaryEl(attPreview, attachments) {
 
   const label = document.createElement('span');
   label.className = 'att-upload-summary-text';
+  const firstError = failed[0] && failed[0].uploadError ? `：${failed[0].uploadError}` : '';
   if (uploading.length === 0) {
-    label.textContent = `${failed.length} 个文件上传失败`;
+    label.textContent = `${failed.length} 个文件上传失败${firstError}`;
   } else {
-    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败)`;
+    label.textContent = `上传中 (${files.length - uploading.length - failed.length}/${files.length} · ${totalPct}% · ${failed.length} 失败${firstError})`;
   }
   summary.appendChild(label);
 
@@ -4893,13 +4912,20 @@ export function updateAttachmentProgressUI(target) {
     if (!att || att.uploadState !== 'uploading') return;
     const chip = attPreview.querySelector(`[data-att-idx="${idx}"]`);
     if (!chip) return;
-    const pct = Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
+    const finalizing = isUploadFinalizing(att);
+    chip.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+    const pct = finalizing ? 99 : Math.min(99, Math.max(0, Math.round((att.uploadProgress || 0) * 100)));
     const ring = chip.querySelector('.att-progress-ring');
-    if (ring) ring.setAttribute('aria-valuenow', String(pct));
+    if (ring) {
+      ring.setAttribute('aria-valuenow', String(pct));
+      ring.dataset.uploadPhase = chip.dataset.uploadPhase;
+      ring.classList.toggle('att-finalizing', finalizing);
+    }
     const arc = chip.querySelector('.att-progress-arc');
     if (arc) arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2)}`;
     const pctEl = chip.querySelector('.att-progress-pct');
-    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (pctEl) pctEl.textContent = finalizing ? t('messages.attachFinalizing') : `${pct}%`;
+    if (finalizing && att.name) chip.title = `${att.name}: ${t('messages.attachFinalizing')}`;
   });
   renderUploadSummaryEl(attPreview, attachments);
 }
