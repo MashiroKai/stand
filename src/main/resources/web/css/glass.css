@@ -912,7 +912,7 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
   padding: 0;
   border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
   /* 悬浮圆钮统一标准（2026-12-07 作者令：以 Canvas 底部悬浮按钮为唯一标准） */
-  box-shadow: var(--fab-glass-shadow, var(--btn-shadow));
+  box-shadow: var(--btn-shadow);
   display: inline-flex;
   align-items: center;
   justify-content: center;
