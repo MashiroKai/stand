@@ -92,8 +92,8 @@
 }
 
 .project-link-btn:focus-visible {
-  outline: 2px solid var(--proj-fg, var(--color-text));
-  outline-offset: 2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 /* 分离式工作区打开双按钮（左：当前编辑器一键打开；右：独立选择编辑器下拉） */
@@ -111,6 +111,7 @@
 .project-open-primary,
 .project-open-caret {
   border: 0;
+  border-radius: var(--ds-radius-input);
   background: transparent;
   color: var(--proj-fg, var(--color-text));
   cursor: pointer;
@@ -168,8 +169,8 @@
 
 .project-open-primary:focus-visible,
 .project-open-caret:focus-visible {
-  outline: 2px solid var(--proj-fg, var(--color-text));
-  outline-offset: -2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .project-open-app-icon {
@@ -246,7 +247,7 @@
 }
 
 .project-open-menu button:focus-visible {
-  outline: 2px solid var(--menu-fg);
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: -2px;
 }
 
@@ -321,9 +322,6 @@
   min-width: 0;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--menu-border);
-  border-radius: 6px;
-  background: var(--menu-bg);
   color: var(--menu-fg);
   font: 400 12px/1 var(--font-mono, monospace);
 }

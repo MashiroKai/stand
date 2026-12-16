@@ -1253,9 +1253,10 @@ button.glass-control.fm-login-btn:disabled {
   opacity: 1;
 }
 
-/* ── 次操作 — 描边（中性玻璃材质保留；fill 档只留给非文本控件）────────── */
+/* ── 次操作 — 描边（中性玻璃材质保留；fill 档只留给非文本控件）──────────
+   虚线添加钮 .cfg-btn-add 由 sidebar.css 自管幽灵档（见 Pattern B 注），不属本族。 */
 button.glass-control,
-.cfg-btn:not(.cfg-btn-primary),
+.cfg-btn:not(.cfg-btn-primary):not(.cfg-btn-add),
 .fm-msg-btn,
 .fm-device-desc-btn {
   background: var(--btn-secondary-bg);
@@ -1266,7 +1267,7 @@ button.glass-control,
 }
 @media (hover: hover) {
   button.glass-control:hover,
-  .cfg-btn:not(.cfg-btn-primary):hover,
+  .cfg-btn:not(.cfg-btn-primary):not(.cfg-btn-add):hover,
   .fm-msg-btn:hover,
   .fm-device-desc-btn:hover {
     border-color: var(--btn-secondary-stroke-hover);
@@ -1275,7 +1276,7 @@ button.glass-control,
 }
 
 button.glass-control:active,
-.cfg-btn:not(.cfg-btn-primary):active,
+.cfg-btn:not(.cfg-btn-primary):not(.cfg-btn-add):active,
 .fm-msg-btn:active,
 .fm-device-desc-btn:active {
   border-color: var(--btn-secondary-stroke-hover);
@@ -1285,7 +1286,7 @@ button.glass-control:active,
 @media (prefers-color-scheme: dark) {
 @media (hover: hover) {
     button.glass-control:hover,
-    .cfg-btn:not(.cfg-btn-primary):hover,
+    .cfg-btn:not(.cfg-btn-primary):not(.cfg-btn-add):hover,
     .fm-msg-btn:hover,
     .fm-device-desc-btn:hover {
       background: var(--btn-secondary-fill-hover);
@@ -1293,7 +1294,7 @@ button.glass-control:active,
 }
 
   button.glass-control:active,
-  .cfg-btn:not(.cfg-btn-primary):active,
+  .cfg-btn:not(.cfg-btn-primary):not(.cfg-btn-add):active,
   .fm-msg-btn:active,
   .fm-device-desc-btn:active {
     background: var(--btn-unavailable-bg);

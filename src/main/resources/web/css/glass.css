@@ -903,6 +903,11 @@ body:not(.mobile-layer) #main.fm-social-main #header .fm-main-head > .fm-gs-open
 }
 
 /* .stand-fab / .g2-fab 基准几何（唯一真源 --fab-size / --fab-icon-size） */
+/* 待办页加号在桌面腿可能未挂 .g2-fab：显式给同一圆角档（F7 焦点环基座圆角） */
+.tfl-fab-add {
+  border-radius: var(--fab-glass-radius, var(--ds-radius-pill));
+}
+
 .stand-fab,
 .g2-fab {
   width: var(--fab-size, var(--cv-size-circle, 40px));

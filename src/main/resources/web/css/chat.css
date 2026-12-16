@@ -1472,8 +1472,8 @@
 }
 .history-loader .history-spinner {
   width: 14px; height: 14px;
-  border: 2px solid #ddd;
-  border-top-color: #999;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-text-muted);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -2959,7 +2959,7 @@ html[data-theme="light"] {
   top: 1px;
   width: 4px;
   height: 8px;
-  border: solid #fff;
+  border: solid rgb(var(--nf-hairline-ink));
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -6000,7 +6000,7 @@ body.nf-stack-dragging {
 .play-ring {
   position: absolute; top: 50%; left: 50%;
   width: 54px; height: 54px; margin: -27px 0 0 -27px;
-  border: 2.5px solid rgba(255, 255, 255, 0.92); border-radius: 50%;
+  border: 2.5px solid rgb(var(--nf-hairline-ink) / 0.92); border-radius: 50%;
   background: rgba(0, 0, 0, 0.28);
   display: flex; align-items: center; justify-content: center;
   pointer-events: auto; transition: opacity 0.25s;
@@ -6008,7 +6008,7 @@ body.nf-stack-dragging {
 .play-ring::after {
   content: ''; display: block; margin-left: var(--ds-space-1);
   border-style: solid; border-width: 10px 0 10px 17px;
-  border-color: transparent transparent transparent rgba(255, 255, 255, 0.95);
+  border-color: transparent transparent transparent rgb(var(--nf-hairline-ink) / 0.95);
 }
 .pop-media.playing .play-ring { opacity: 0; pointer-events: none; }
 .dur-chip {
@@ -6523,7 +6523,7 @@ body.nf-stack-dragging {
   gap: var(--ds-space-2);
   padding: var(--ds-space-2) var(--ds-space-inline-x) var(--ds-space-2) var(--ds-space-2);
   background: var(--color-surface-2, rgba(127, 127, 127, 0.08));
-  border: 1px solid var(--glass-etched-border, rgba(91, 127, 191, 0.10));
+  border: 1px solid var(--glass-etched-border);
   border-radius: var(--ds-radius-card-sm);
   box-shadow: none;
 }
@@ -7053,7 +7053,7 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
   padding: var(--ds-space-hair) var(--ds-space-2);
   margin: 0 var(--ds-space-hair);
   border-radius: var(--ds-radius-input);
-  border: 1px solid var(--glass-etched-border, rgba(91, 127, 191, 0.08));
+  border: 1px solid var(--glass-etched-border);
   background: rgba(0, 0, 0, 0.045);
   color: var(--color-text);
   font-size: var(--ds-fs-hint);

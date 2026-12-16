@@ -1092,8 +1092,8 @@ body.mobile-layer .input-recovery-btn {
 }
 .icon-btn svg { width: 20px; height: 20px; stroke-width: 2; }
 @keyframes voicePulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(7,193,96,0.5); }
-  50%      { transform: scale(1.12); box-shadow: 0 0 0 10px rgba(7,193,96,0); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.5); }
+  50%      { transform: scale(1.12); box-shadow: 0 0 0 10px rgb(var(--brand-green) / 0); }
 }
 
 /* ============================================================================
@@ -1167,7 +1167,7 @@ body.mobile-layer .input-recovery-btn {
    state's semantic color, scale 0.8->1.5 + opacity 0.6->0 over 0.8s. */
 .orb-ripple {
   position: absolute; inset: 0; border-radius: 50%;
-  border: 2px solid var(--ripple, #78A0DC);
+  border: 2px solid var(--ripple, rgb(var(--sapphire-glow)));
   opacity: 0; pointer-events: none; z-index: 5;
 }
 .orb-ripple.go { animation: orb-ripple-anim 0.8s ease-out; }
@@ -1186,8 +1186,8 @@ body.mobile-layer .input-recovery-btn {
   background: var(--orb-bg, var(--orb-base));
   box-shadow:
     inset 0 0 8px rgba(255,255,255,0.10),
-    inset -3px -5px 14px var(--orb-inset, rgba(20,26,60,0.30)),
-    0 0 16px var(--orb-glow, rgba(120,160,220,0.28)),
+    inset -3px -5px 14px var(--orb-inset, rgb(var(--sapphire) / 0.30)),
+    0 0 16px var(--orb-glow, rgb(var(--sapphire-glow) / 0.28)),
     0 2px 8px rgba(0,0,0,0.22);
   filter: var(--orb-filter, none);
   transition: filter 0.7s ease, box-shadow 0.7s ease, background 0.7s ease;
@@ -1273,9 +1273,9 @@ body.mobile-layer .input-recovery-btn {
 /* nebula-busy L3: glow rhythm pulse (halo radius 12->26px, 2.2s). */
 .mic-orb-wrap.s-nebula .css-orb.orb { animation: nebula-glow 2.2s ease-in-out infinite; }
 @keyframes nebula-glow {
-  0%,100% { box-shadow: inset 0 0 8px rgba(255,255,255,0.10), inset -3px -5px 14px var(--orb-inset, rgba(20,26,60,0.30)),
+  0%,100% { box-shadow: inset 0 0 8px rgba(255,255,255,0.10), inset -3px -5px 14px var(--orb-inset, rgb(var(--sapphire) / 0.30)),
     0 0 12px var(--orb-glow), 0 2px 8px rgba(0,0,0,0.22); }
-  50% { box-shadow: inset 0 0 10px rgba(255,255,255,0.14), inset -3px -5px 14px var(--orb-inset, rgba(20,26,60,0.30)),
+  50% { box-shadow: inset 0 0 10px rgba(255,255,255,0.14), inset -3px -5px 14px var(--orb-inset, rgb(var(--sapphire) / 0.30)),
     0 0 26px var(--orb-glow), 0 2px 8px rgba(0,0,0,0.22); }
 }
 
@@ -1422,8 +1422,8 @@ body.mobile-layer .input-recovery-btn {
   color: #fff;
 }
 @keyframes voicePulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(7,193,96,0.5); }
-  50%      { transform: scale(1.15); box-shadow: 0 0 0 10px rgba(7,193,96,0); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.5); }
+  50%      { transform: scale(1.15); box-shadow: 0 0 0 10px rgb(var(--brand-green) / 0); }
 }
 .voice-text {
   flex: 1;
@@ -1629,53 +1629,53 @@ html[data-theme="dark"] #mention-dropdown {
   font-weight: 500;
   color: var(--color-accent, #2563eb);
   background: rgba(37, 99, 235, 0.1);
-  border: 1px solid rgba(37, 99, 235, 0.2);
+  border: 1px solid rgb(var(--sapphire) / 0.2);
   white-space: nowrap;
 }
 html[data-theme="dark"] .mention-badge {
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(147, 197, 253, 0.28);
+  border-color: rgb(var(--sapphire-glow) / 0.28);
 }
 .mention-badge[data-mention-kind="friend"] {
   color: #047857;
   background: rgba(16, 185, 129, 0.12);
-  border-color: rgba(16, 185, 129, 0.25);
+  border-color: rgb(var(--brand-green) / 0.25);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="friend"] {
   color: #6ee7b7;
   background: rgba(16, 185, 129, 0.18);
-  border-color: rgba(110, 231, 183, 0.3);
+  border-color: rgb(var(--brand-green) / 0.3);
 }
 .mention-badge[data-mention-kind="group"] {
   color: #b45309;
   background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.26);
+  border-color: rgb(var(--amber) / 0.26);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="group"] {
   color: #fcd34d;
   background: rgba(245, 158, 11, 0.18);
-  border-color: rgba(252, 211, 77, 0.3);
+  border-color: rgb(var(--amber) / 0.3);
 }
 .mention-badge[data-mention-kind="device"] {
   color: #0369a1;
   background: rgba(14, 165, 233, 0.12);
-  border-color: rgba(14, 165, 233, 0.26);
+  border-color: rgb(var(--sapphire) / 0.26);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="device"] {
   color: #7dd3fc;
   background: rgba(14, 165, 233, 0.18);
-  border-color: rgba(125, 211, 252, 0.3);
+  border-color: rgb(var(--sapphire-glow) / 0.3);
 }
 .mention-badge[data-mention-kind="readonly"] {
   color: var(--color-text-muted, #64748b);
   background: rgba(100, 116, 139, 0.1);
-  border-color: rgba(100, 116, 139, 0.24);
+  border-color: rgb(var(--accent-agent-light) / 0.24);
 }
 html[data-theme="dark"] .mention-badge[data-mention-kind="readonly"] {
   color: #cbd5e1;
   background: rgba(148, 163, 184, 0.16);
-  border-color: rgba(148, 163, 184, 0.28);
+  border-color: rgb(var(--sapphire-glow) / 0.28);
 }
 .device-mention-icon {
   display: inline-flex;
@@ -1733,14 +1733,14 @@ html[data-theme="dark"] .device-mention-icon {
   padding: 2px 6px 2px 4px;
   border-radius: var(--ds-radius-pill);
   background: rgba(37, 99, 235, 0.1);
-  border: 1px solid rgba(37, 99, 235, 0.22);
+  border: 1px solid rgb(var(--sapphire) / 0.22);
   color: var(--color-text);
   font-size: var(--ds-fs-hint, 12px);
   line-height: 1.2;
 }
 html[data-theme="dark"] .composer-bot-chip {
   background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(147, 197, 253, 0.3);
+  border-color: rgb(var(--sapphire-glow) / 0.3);
 }
 .composer-bot-chip-name {
   font-weight: 500;

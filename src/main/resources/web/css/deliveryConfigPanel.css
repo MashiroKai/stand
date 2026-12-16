@@ -89,6 +89,13 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
+  border-radius: var(--ds-radius-button);
+}
+
+/* 焦点环基座（F7）：标签/模式切页共用同一圆角档 */
+.cq-ev-tab,
+.dcp-mode-tab {
+  border-radius: var(--ds-radius-button);
 }
 
 /* 交付配置顶栏：标题 + 项目切换控件同处一行；项目多时控件为全站唯一单级选择器
@@ -394,19 +401,10 @@
   width: 100%;
   box-sizing: border-box;
   padding: 6px 9px;
-  border: 1px solid var(--cq-border);
-  border-radius: 7px;
-  background: var(--cq-subtle);
   color: var(--cq-fg);
   font-family: var(--cq-mono);
   font-size: 12px;
   min-width: 0;
-  box-shadow: none;
-}
-
-.dcp-field-input:focus {
-  outline: none;
-  border-color: var(--cq-fg);
 }
 
 .dcp-field-input::placeholder { color: var(--cq-muted); }
@@ -534,8 +532,7 @@
 .cq-cand-pill:focus-visible,
 .cq-ev-tab:focus-visible,
 .cq-btn:focus-visible,
-.dcp-mode-tab:focus-visible,
-.dcp-field-input:focus-visible {
+.dcp-mode-tab:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }

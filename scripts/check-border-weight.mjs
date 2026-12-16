@@ -149,7 +149,8 @@ const NEAR_WHITE_LITERAL_LEDGER = {
   // 0.614，落在近白表里）改走 `--nf-dv-warn-border`（= --status-warn-icon 的 color-mix）。
   // 该文件两表条目随之清零，按 `--freeze` 读数删除本条目（只许降不许升，这不叫放松）。
   'src/main/resources/web/css/flowMap.css': 9,
-  'src/main/resources/web/css/input.css': 4,
+  // 4 → 0：清基线红批（2026-12-17）把 orb/mention 边框字面量全部收进品牌绿通道与
+  // sapphire 通道令牌（rgb(var(--…)/α)），--freeze 读数归零 ⇒ 删本条目（只许降）。
   'src/main/resources/web/css/modal.css': 1,
   'src/main/resources/web/css/nav.css': 1,
   'src/main/resources/web/css/perception.css': 2,
@@ -158,9 +159,9 @@ const NEAR_WHITE_LITERAL_LEDGER = {
   'src/main/resources/web/css/secrets.css': 1,
   'src/main/resources/web/css/sidebar.css': 5,
   'src/main/resources/web/css/social.css': 1,
-  'src/main/resources/web/css/split.css': 3,
+  // 3 → 0：同批把面板叠影内高光与 document-term 边框字面量收进发丝边通道/单源令牌。
   'src/main/resources/web/css/taskList.css': 5,
-  'src/main/resources/web/css/todo-face.css': 4,
+  // todo-face.css 已随 s4 批（c21ec9316）整文件删除（legacy todo 退役），条目随之移除。
   'src/main/resources/web/css/voice.css': 3,
   'src/main/resources/web/css/voiceMode.css': 2,
   'src/main/resources/web/js/daemons.js': 1,
@@ -183,14 +184,14 @@ const COLORED_LITERAL_LEDGER = {
   'src/main/resources/web/css/dropbox.css': 1,
   'src/main/resources/web/css/executors.css': 3,
   'src/main/resources/web/css/flowMap.css': 12,
-  'src/main/resources/web/css/input.css': 9,
+  // 9 → 0：同批（见近白表注）把 input.css 边框字面量全部收进令牌 ⇒ 删本条目。
   'src/main/resources/web/css/modal.css': 7,
   'src/main/resources/web/css/perception.css': 4,
   'src/main/resources/web/css/reminder.css': 14,
   'src/main/resources/web/css/sidebar.css': 11,
   'src/main/resources/web/css/split.css': 3,
   'src/main/resources/web/css/taskList.css': 4,
-  'src/main/resources/web/css/todo-page.css': 5,
+  // todo-page.css 已随 s4 批（c21ec9316）整文件删除（legacy todo 退役），条目随之移除。
   'src/main/resources/web/css/voice.css': 3,
   'src/main/resources/web/css/voiceMode.css': 2,
   'src/main/resources/web/js/daemonPanel.js': 5,

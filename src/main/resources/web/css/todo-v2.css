@@ -1237,5 +1237,5 @@ body.mobile-layer .v2-top-create-btn::after {
 }
 
 .v2-row-failed {
-  border-color: rgba(239, 68, 68, 0.35);
+  border-color: color-mix(in srgb, var(--color-danger) 35%, transparent);
 }

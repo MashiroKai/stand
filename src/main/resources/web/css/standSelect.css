@@ -107,9 +107,6 @@
   color: var(--color-text);
   font: 400 var(--ds-fs-meta) inherit;
 }
-.stand-select-search:focus-visible {
-  outline: none;
-}
 .stand-select-clear {
   flex-shrink: 0;
   padding: 3px var(--ds-space-2);

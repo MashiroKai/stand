@@ -1108,7 +1108,7 @@ button.dev-chip {
   opacity: 0.85;
 }
 .explorer-pickup-bar.explorer-pickup-progress[data-stalled="1"] {
-  border-color: var(--status-warn-border, #b58900);
+  border-color: var(--status-warn-border);
 }
 .explorer-pickup-bar.explorer-pickup-progress[data-stalled="1"] .bar-ic svg {
   color: var(--status-warn-icon, #b58900);
@@ -1592,7 +1592,7 @@ body:not(.mobile-layer) .canvas-header .canvas-close-btn {
    未读恒非激活（激活即清），与 active 渐变背景零共存冲突）。颜色 = askDock
    会话绿点同源 --color-primary。 */
 .canvas-tab.nf-unread {
-  background-image: radial-gradient(circle at 8px 50%, var(--color-primary, #7c6cf4) 0 3px, transparent 3.5px);
+  background-image: radial-gradient(circle at 8px 50%, var(--color-primary) 0 3px, transparent 3.5px);
 }
 .canvas-tab-close {
   opacity: 0.45;
@@ -2406,7 +2406,7 @@ body:not(.canvas-open) #canvas-capsule-ring { display: none !important; }
   will-change: transform, opacity;
   border-color: transparent;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 1px 0 0 rgb(var(--nf-hairline-ink) / 0.25),
     var(--stacked-shadow,
       0 0 0 1px rgba(0, 0, 0, 0.02),
       0 2px 8px rgba(0, 0, 0, 0.05),
@@ -4499,7 +4499,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 .canvas-md-viewer .nf-backlinks {
   margin: 22px 0 var(--ds-space-half);
   padding-top: var(--ds-space-block-y);
-  border-top: 1px solid var(--color-border, #ddd);
+  border-top: 1px solid var(--color-border);
   font-size: var(--cv-hint-fs-h);
   font-weight: var(--cv-hint-fw);
   line-height: var(--cv-hint-lh-h);
@@ -4583,7 +4583,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--ds-space-block-y, 12px) var(--ds-space-3, 14px);
-  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+  border: 1px solid var(--color-border);
   border-radius: var(--ds-radius-xl, 12px);
   background: var(--color-surface, #ffffff);
   box-shadow: var(--frost-shadow, 0 8px 28px rgba(0, 0, 0, 0.14));
@@ -4627,18 +4627,18 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   font-weight: 500;
   line-height: 1.35;
   white-space: nowrap;
-  border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+  border: 1px solid var(--color-border);
   color: var(--cv-hint-color, var(--color-text));
   background: rgba(148, 163, 184, 0.12);
 }
 .document-term-badge.is-created {
   color: var(--color-success, #15803d);
-  border-color: rgba(34, 197, 94, 0.38);
+  border-color: rgb(var(--brand-green) / 0.38);
   background: rgba(34, 197, 94, 0.12);
 }
 .document-term-badge.is-existed {
   color: var(--color-accent, #2563eb);
-  border-color: rgba(59, 130, 246, 0.35);
+  border-color: rgb(var(--sapphire) / 0.35);
   background: rgba(59, 130, 246, 0.1);
 }
 .document-term-badge.is-pending {
@@ -4710,7 +4710,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
 .document-term-open.document-term-secondary {
   background: var(--glass-control-bg, rgba(148, 163, 184, 0.14));
   color: var(--cv-hint-color-strong, var(--color-text));
-  border-color: var(--color-border, rgba(148, 163, 184, 0.4));
+  border-color: var(--color-border);
 }
 .document-term-open:disabled {
   opacity: .6;
@@ -4720,7 +4720,7 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   margin-top: var(--ds-space-2, 8px);
   padding: var(--ds-space-1h, 6px) var(--ds-space-2, 8px);
   border-radius: var(--ds-radius-input, 6px);
-  border-left: 3px solid var(--color-danger, #dc2626);
+  border-left: 3px solid var(--color-danger);
   background: rgba(220, 38, 38, 0.10);
   color: var(--color-danger, #ef4444);
   font-size: var(--cv-hint-fs-m, 12px);
@@ -4730,11 +4730,11 @@ mark.nf-find-current { background: rgba(94, 106, 210, 0.55); color: #fff; border
   text-decoration: underline dotted;
   text-underline-offset: 2px;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: var(--ds-radius-chip);
 }
 .nf-code-path:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: 1px;
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .document-term-card [hidden] { display: none; }
 @media (hover: hover) {
@@ -4925,9 +4925,6 @@ body.mobile-layer .cn-sel-toolbar .canvas-selection-ask-btn { padding: 0 7px; }
   width: 100%;
   min-height: 62px;
   resize: vertical;
-  border: 1px solid var(--color-border);
-  border-radius: var(--ds-radius-md, 8px);
-  background: var(--color-surface);
   color: var(--color-text);
   font-family: var(--ds-font-ui);
   font-size: 12.5px;
@@ -6808,14 +6805,11 @@ html.nf-hide-chat-search [data-chrome="search"] {
 .ppt-notes-input {
   flex: 1;
   min-width: 0;
-  border: none;
-  background: transparent;
   color: var(--color-text);
   font: inherit;
   font-size: 12.5px;
   line-height: 1.5;
   resize: none;
-  outline: none;
   min-height: 36px;
 }
 
@@ -6860,16 +6854,9 @@ html.nf-hide-chat-search [data-chrome="search"] {
   min-width: 0;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
   font-size: 12.5px;
-  outline: none;
-}
-.excel-formula-input:focus {
-  border-color: var(--color-primary);
 }
 .excel-grid-scroll {
   flex: 1;

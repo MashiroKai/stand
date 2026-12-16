@@ -255,14 +255,14 @@
   border: 1px solid rgb(var(--sapphire) / 0.25);
 }
 .live-banner-disconnected {
-  background: color-mix(in srgb, #dc2626 12%, var(--color-surface));
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
   color: #b91c1c;
-  border: 1px solid color-mix(in srgb, #dc2626 32%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 32%, transparent);
 }
 [data-theme="dark"] .live-banner-disconnected {
   background: rgba(220, 38, 38, 0.16);
   color: #fca5a5;
-  border: 1px solid rgba(248, 113, 113, 0.35);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
 }
 .live-banner-meta { font-size: 11px; opacity: 1; white-space: nowrap; }
 .live-banner-strip .takeover-finish { padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
