@@ -551,7 +551,6 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   cursor: pointer;
   margin: 0;
   padding: 0;
-  border: none;
 }
 
 .bot-custom-color-dot {
@@ -1143,23 +1142,8 @@ body.mobile-layer .bot-subpage-scroll {
   font-size: var(--ds-fs-body);
   padding: 5px 10px;
   text-align: right;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--ds-radius-chip);
   color: var(--ds-text, var(--color-text));
   caret-color: var(--ds-text, var(--color-text));
-  transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
-}
-
-.bot-profile-name-input:hover {
-  background: var(--ds-control-bg);
-  border-color: var(--ds-border-hairline);
-}
-
-.bot-profile-name-input:focus {
-  outline: none;
-  background: var(--ds-control-bg);
-  border-color: rgb(var(--sapphire) / 0.55);
 }
 
 .bot-profile-pixel-panel {
@@ -1283,10 +1267,6 @@ body.mobile-layer .bot-subpage-scroll {
   line-height: 1.45;
 }
 
-.bot-profile-intro-input:focus {
-  border-color: rgb(var(--sapphire) / 0.55);
-  box-shadow: 0 0 0 2px rgb(var(--sapphire) / 0.14);
-}
 
 /* Phase 3: Shared User.md / Memory.md personal entry (Desktop Profile & Mobile Me) */
 .shared-personal-memory {
@@ -1321,17 +1301,8 @@ body.mobile-layer .bot-subpage-scroll {
   font-family: inherit;
   font-size: var(--ds-fs-body);
   line-height: 1.55;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--color-frame-input-border);
-  background: var(--color-bg);
   color: var(--color-text);
   box-sizing: border-box;
-}
-
-.spm-textarea:focus {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgb(var(--sapphire) / 0.12);
 }
 
 .spm-footer {
@@ -1788,8 +1759,8 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 }
 
 .nf-delegate-card:focus-visible {
-  outline: 2px solid rgb(var(--sapphire) / 0.6);
-  outline-offset: 2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .nf-dc-top {
@@ -1811,7 +1782,7 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 .nf-delegate-card[data-status="running"] .nf-dc-dot,
 .nf-delegate-card[data-status="restarting"] .nf-dc-dot {
   background: #10b981;
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.45);
   animation: nf-dc-pulse 1.8s ease-in-out infinite;
 }
 
@@ -1844,13 +1815,13 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
 
 @keyframes nf-dc-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.48);
+    box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0.48);
   }
   70% {
-    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 5px rgb(var(--brand-green) / 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 0 rgb(var(--brand-green) / 0);
   }
 }
 
@@ -2607,16 +2578,8 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
-  border-radius: var(--ds-radius-input);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg);
   color: var(--color-text);
   font-size: var(--ds-fs-body);
-}
-
-.nf-bot-ob-input:focus {
-  outline: none;
-  border-color: var(--color-primary);
 }
 
 .nf-bot-ob-status-msg {
@@ -2730,7 +2693,6 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 .bot-pill-btn:hover,
 .bot-pill-btn:focus-visible {
   background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
-  outline: none;
 }
 
 .bot-pill-btn:active {

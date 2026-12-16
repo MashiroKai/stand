@@ -355,5 +355,5 @@
 }
 :is(button.fm-req-decline, button.fm-unblock-btn):focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: 2px;
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }

@@ -62,8 +62,8 @@
 }
 
 .md-doc-toggle-btn:focus-visible {
-  outline: var(--nf-focus-ring-w, 2px) solid var(--nf-focus-ring, var(--color-primary));
-  outline-offset: 1px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .md-doc-toggle-icon {
@@ -108,21 +108,12 @@
   min-height: 180px;
   max-height: 320px;
   padding: 12px 14px !important;
-  border: none !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
   resize: vertical;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
   font-size: var(--ds-fs-hint, 13px) !important;
   line-height: 1.55 !important;
   color: var(--color-text);
   box-sizing: border-box;
-}
-
-.md-doc-box:not(.md-doc-box--unclipped) .md-doc-textarea:focus {
-  outline: none;
-  box-shadow: none !important;
 }
 
 /* Unclipped frameless mode (Bot profile Soul.md): natural full-height flow */

@@ -4608,7 +4608,7 @@ body.mobile-layer .nf-anchor-menu button:active {
    对脚本落焦一律命中 :focus-visible（真触腿实测同亮环），启发式不可依赖——
    contextMenu.js 开层挂 .nf-anchor-keyless，首个真实 keydown 摘除 ⇒ 指针/触摸
    开层零环、键盘 Tab/方向键立刻恢复 UA 焦点环（可达性不回退）。 */
-body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button:focus {
+body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button {
   outline: none;
 }
 body.mobile-layer .nf-anchor-menu button.danger {
@@ -7549,7 +7549,7 @@ body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
   justify-content: center;
   background: var(--glass-bg, rgba(28, 28, 32, 0.72));
   color: var(--text-primary, #ffffff);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.16));
+  border: 1px solid var(--glass-border);
   border-left: none;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
   pointer-events: none;

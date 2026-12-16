@@ -583,7 +583,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   max-width: min(360px, calc(100vw - 32px));
   padding: 12px 14px;
   border-radius: var(--ds-radius-card, 12px);
-  border: 1px solid var(--ds-border-hairline, rgba(15, 23, 42, 0.14));
+  border: 1px solid var(--ds-border-hairline);
   background: var(--ds-bg-card, #ffffff);
   color: var(--ds-text, #18181b);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
@@ -596,7 +596,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   .mp-info-popover {
     background: #1f222a;
     color: #f4f4f5;
-    border-color: rgba(255, 255, 255, 0.16);
+    border-color: rgb(var(--nf-hairline-ink) / 0.16);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   }
   .mp-info-popover-body {
@@ -606,13 +606,13 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
 [data-theme="light"] .mp-info-popover {
   background: #ffffff;
   color: #18181b;
-  border-color: rgba(15, 23, 42, 0.14);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  border-color: color-mix(in srgb, var(--color-text) 14%, transparent);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--color-text) 14%, transparent);
 }
 [data-theme="dark"] .mp-info-popover {
   background: #1f222a;
   color: #f4f4f5;
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: rgb(var(--nf-hairline-ink) / 0.16);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 .mp-info-popover-title {
@@ -708,8 +708,8 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   }
 }
 #settings-content .about-brand-logo-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 #settings-content .about-brand-logo,
 #settings-content .about-brand-logo-svg {
@@ -1167,22 +1167,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   font-size: var(--ds-fs-body);
   padding: 5px 10px;
   text-align: right;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--ds-radius-chip);
   color: var(--ds-text, var(--color-text));
-  transition: border-color var(--dur-2) ease, background var(--dur-2) ease;
-}
-
-.profile-card-ap-shell .profile-inline-input:hover:not(:disabled) {
-  background: var(--ds-control-bg);
-  border-color: var(--ds-border-hairline);
-}
-
-.profile-card-ap-shell .profile-inline-input:focus {
-  outline: none;
-  background: var(--ds-control-bg);
-  border-color: rgb(var(--sapphire) / 0.55);
 }
 
 .profile-card-ap-shell .profile-inline-input:disabled {
@@ -1310,7 +1295,7 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
   border: none;
   background: transparent;
-  color: var(--color-danger, #ef4444);
+  color: var(--color-danger);
   font-family: inherit;
   font-size: var(--ds-fs-body);
   font-weight: 500;
@@ -1330,7 +1315,7 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
 }
 
 .profile-danger-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-danger, #ef4444) 8%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
 }
 
 .profile-danger-btn:disabled {
@@ -1374,15 +1359,15 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
 .profile-member-kick-btn {
   padding: 4px 10px;
   border-radius: var(--ds-radius-pill);
-  border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
   background: transparent;
-  color: var(--color-danger, #ef4444);
+  color: var(--color-danger);
   font-size: var(--ds-fs-meta);
   cursor: pointer;
 }
 
 .profile-member-kick-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-danger, #ef4444) 10%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
 }
 
 /* ── CU 写类管理面板（cu-bu-gaps-20261213 · 作者 12-13 拍板 P2 方案 A）──────────

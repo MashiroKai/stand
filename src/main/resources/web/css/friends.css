@@ -477,7 +477,7 @@ button.fm-add-btn[aria-disabled="true"] {
 }
 button.fm-add-btn:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
-  outline-offset: 2px;
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 /* 同卡态扁平胶囊按钮（发消息 / 取消拉黑；配色与六态由 flatButtons.css 末层统一兜底） */
@@ -928,7 +928,7 @@ button.fm-req-decline:focus-visible {
    或标题首字母那一枚／`.fm-avatar-device svg`。类名与几何均既有 ⇒ 零新规则。 */
 .fm-modal-avatar { flex-shrink: 0; display: inline-flex; align-items: center; }
 .fm-modal-avatar--clickable { cursor: pointer; border-radius: 50%; }
-.fm-modal-avatar--clickable:focus-visible { outline: var(--nf-focus-ring-w, 2px) solid var(--nf-focus-ring, var(--color-primary)); outline-offset: 2px; }
+.fm-modal-avatar--clickable:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 
 .fm-modal-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--ds-space-2); }
 
@@ -1970,6 +1970,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 
 .chat-avatar-clickable {
   cursor: pointer;
+  border-radius: 50%;
   user-select: none;
   -webkit-user-select: none;
   transition: transform 0.12s ease, opacity 0.12s ease;
@@ -1982,8 +1983,8 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
 }
 
 .chat-avatar-clickable:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 .fm-msg.in.fm-msg-has-avatar {
@@ -2034,6 +2035,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
      把牌角吃成 0px，与主会话 bot 窗（`.msg-quote-block` 单源
      var(--ds-radius-button)=10px）四窗不一致。牌角回归类单源 —— 本规则只留指针。 */
   cursor: pointer;
+  border-radius: var(--ds-radius-button);
 }
 .fm-quote-block[data-quote-jump="ready"]:focus-visible {
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
@@ -2695,15 +2697,8 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
 }
 .ui-panel.fm-pick-modal .fm-gs-rename-input {
-  background: var(--ds-control-bg, rgba(128, 128, 128, 0.08));
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-input);
   color: var(--color-text);
   padding: var(--ds-space-2) var(--ds-space-3);
-}
-.ui-panel.fm-pick-modal .fm-gs-rename-input:focus {
-  border-color: rgb(var(--sapphire));
-  outline: none;
 }
 .ui-panel.fm-pick-modal .fm-pick-list {
   border-color: var(--ds-border);
@@ -3088,7 +3083,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   padding: var(--ds-space-1h) var(--ds-space-3);
   border-radius: var(--ds-radius-lg);
   background: var(--glass-control-bg);
-  border: 1px solid var(--color-error, #e53935);
+  border: 1px solid var(--color-error);
   font-size: var(--ds-fs-meta);
   color: var(--color-text);
   flex-shrink: 0;
