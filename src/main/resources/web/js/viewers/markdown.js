@@ -18,11 +18,11 @@ import { showDocumentTermCard } from '../documentTermCard.js';
 //  仅电子书格式生效（epub/mobi/azw3 等）」——md 退出统一阅读 chrome，正文
 //  滚回 .canvas-md-scroll 原生滚动面；阅读位记账（pane._mdScrollPos +
 //  canvas-tab-activated 恢复）是 pane 级机制、不依赖 chrome，逐字保留。）
-import { mintTickets, ticketRejects, urlWithTicket } from '../nfTicket.js';
+import { mintTickets, ticketRejects, byteUrl } from '../nfTicket.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：文档图片字节改经 **nfFileCache 账本
 // 单点**——`nfViewerUrl` 命中零抓取 / 未命中取数即入账；blob 解码失败自愈逐出
 // （`nfCacheDrop`，级联里的腿，见 mdImagePass.js）。
-import { nfViewerUrl } from '../nfFileCache.js';
+import { nfViewerUrl, previewWidth } from '../nfFileCache.js';
 // 图片 pass 单源（ask-image-ticket 批 2026-11-24）：候选表 / 铸票判决 / 失败占位 /
 // onerror 级联自愈整族抽到 mdImagePass.js（Ask 回答正文那条 DOM 级腿共用同一实现，
 // 零第二套）。本文件此前自有的一份逐字搬走，行为零差异。
@@ -1488,7 +1488,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     // 二次加载清剿批（2026-10-24 · #816 同法）：出帧前每张图的最终 src 先经
     // **账本单点**解析（下方 hydration）——占位符阶段保证 innerHTML 落地时图已带
     // 终局 src，浏览器不会先对票据 URL 发一轮注定重复的抓取。
-    /** @type {{ path: string, urls: string[], finalUrl?: string, errStatus?: number, errText?: string }[]} */
+    /** @type {{ path: string, paths: string[], urls: string[], finalUrl?: string, errStatus?: number, errText?: string }[]} */
     const mdImgs = [];
     html = html.replace(IMG_REWRITE_RE, (m, prefix, raw, suffix) => {
       const ref = decodeRef(raw);
@@ -1507,9 +1507,10 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       const live = all.filter((p) => tickets.get(p));
       const unknown = all.filter((p) => !tickets.get(p) && !rejects.has(p));
       const usable = live.concat(unknown);
+      const width = previewWidth();
       const urlOf = (p) => {
         const tk = tickets.get(p);
-        return urlWithTicket(p, tk || '');
+        return byteUrl(p, tk || '', width); // cid 优先（既有 /api/nf-obj 出口）；无 cid 回落票据
       };
       if (!usable.length) {
         // 全部候选被端点拒绝 ⇒ **零请求**，当场给明确失败占位（原因来自服务端判决）；
@@ -1522,7 +1523,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       }
       const urls = usable.map(urlOf);
       const i = mdImgs.length;
-      mdImgs.push({ path: usable[0], urls });
+      mdImgs.push({ path: usable[0], paths: usable.slice(1), urls });
       // token sits INSIDE the src="…" value; the fallback / 候选 / 原路径都骑
       // **属性外**的第二个占位符（把字面 URL 塞进引号值里会把标记写坏）。
       //   data-nf-md-fb   = 账本 blob 解码失败时回落的那枚票据 URL
@@ -1535,6 +1536,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
       return `${prefix}__NF_MD_IMG_${i}__"`
         + ` data-nf-md-fb="__NF_MD_FB_${i}__"`
         + ` data-nf-md-alt="${escapeAttr(encodeURIComponent(JSON.stringify(urls.slice(1))))}"`
+        + ` data-nf-md-alt-paths="${escapeAttr(encodeURIComponent(JSON.stringify(usable.slice(1))))}"`
         + ` data-nf-md-src="${escapeAttr(ref)}"`
         + ` data-nf-md-path="${escapeAttr(usable[0])}"`
         + ` data-nf-md-err="__NF_MD_ERR_${i}__"`
@@ -1550,7 +1552,7 @@ async function viewMarkdown(pane, { content, absPath, device = '', remotePath = 
     // 让终局失败占位能说出「404 不存在 / 403 票据被拒」而不是一句泛泛的失败。
     await Promise.all(mdImgs.map(async (e) => {
       try {
-        e.finalUrl = await nfViewerUrl({ absPath: e.path, objectUrl: null, pane });
+        e.finalUrl = await nfViewerUrl({ absPath: e.path, objectUrl: null, pane, width: previewWidth() });
       } catch (err) {
         e.finalUrl = e.urls[0];
         /** @type {any} */ (e).errStatus = Number(/** @type {any} */ (err).status || 0);

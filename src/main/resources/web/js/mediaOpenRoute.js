@@ -26,7 +26,7 @@
 // 参数注入。blob URL 生命周期：手机直开的新标签页活在 opener 存续期内，本模块
 // 只保留「上一枚」待换新时回收（立即 revoke 会杀掉刚打开的系统预览页）。
 
-import { ticketUrl } from './nfTicket.js';
+import { contentAddressedUrl } from './nfTicket.js';
 
 /** 上一枚本模块发出的 objectURL（手机直开腿）；下次直开时回收上一枚。 */
 let lastDirectObjectUrl = '';
@@ -61,7 +61,7 @@ export async function mediaDirectUrl(item) {
     } catch (e) { /* resolver 拒答 ⇒ 落下一腿（mediaface-resolver-fallback 同语义） */ }
   }
   if (item.path) {
-    try { return await ticketUrl(item.path); } catch (e) { /* 铸票败 ⇒ 落下一腿 */ }
+    try { return await contentAddressedUrl(item.path); } catch (e) { /* 铸票败 ⇒ 落下一腿 */ }
   }
   // 发送侧本机句柄 / 好友面整件字节（调用方取好的 Blob）——objectURL 进本模块
   // 生命周期登记（上一枚换新时回收）。
@@ -80,8 +80,8 @@ export async function mediaDirectUrl(item) {
       // 已水合的 /uploads 缩略 URL 递进来，落到下一条腿会被当 FS 路径铸票 404）。
       return s;
     } else if (s.startsWith('/')) {
-      // 原始本机路径（工具卡图片引用件的 md src 形态）——同一铸票路。
-      try { return await ticketUrl(s); } catch (e) { /* 落下一腿 */ }
+      // 原始本机路径（工具卡图片引用件的 md src 形态）——同一字节出口（cid 优先）。
+      try { return await contentAddressedUrl(s); } catch (e) { /* 落下一腿 */ }
     }
   }
   return '';

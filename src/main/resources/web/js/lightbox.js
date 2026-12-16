@@ -42,7 +42,7 @@
 import { t } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { createIconsIn } from './utils.js';
-import { reMint, decodePathParam, contentAddressedUrl, ticketRejects } from './nfTicket.js';
+import { reMint, decodePathParam, contentAddressedUrl, objUrlPath, ticketRejects } from './nfTicket.js';
 import { figureSize } from './fenceKit.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：markdown 气泡图与帧消息图片两类入口的分流单点。
@@ -219,9 +219,14 @@ function galLog(entry) {
   if (log.length > 400) log.shift();
 }
 
-/** The proxied local path behind an /api/nf-file URL ('' when not one). */
+/** The proxied local path behind an /api/nf-file URL ('' when not one).
+ *  cid URL（`/api/nf-obj/<cid>/<name>`）本身不携带 path 字形 ⇒ 反查已铸票缓存
+ *  （objUrlPath；本页发过的 cid ⇒ 真实路径），查不到才落空。 */
 function nfPathOf(src) {
-  if (typeof src !== 'string' || src.indexOf('/api/nf-file?') === -1) return '';
+  if (typeof src !== 'string') return '';
+  const objPath = objUrlPath(src);
+  if (objPath) return objPath;
+  if (src.indexOf('/api/nf-file?') === -1) return '';
   const m = /[?&]path=([^&]*)/.exec(src);
   if (!m) return '';
   // imgref batch (2026-09-18): the ONE discipline, imported — a bare `+` in a
@@ -2081,7 +2086,7 @@ function mediaPathOf(src, explicitPath) {
   if (!s) return '';
   const viaTicket = nfPathOf(s);
   if (viaTicket) return viaTicket;
-  if (s.startsWith('/') && !s.startsWith('//')) return s;
+  if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('/api/')) return s;
   return '';
 }
 
