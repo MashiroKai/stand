@@ -137,7 +137,7 @@
 body.mobile-layer .bound-doc-chip { max-width: calc(100vw - 140px); margin-left: 0; margin-top: 4px; }
 /* .mh-idhead sets pointer-events:none so only interactive children receive taps
    (pointer-events inherits); the doc chip is an interactive child like the name. */
-.g2-chat-head .bound-doc-chip { display: inline-flex; pointer-events: auto; }
+.g2-chat-head .bound-doc-chip:not([hidden]) { display: inline-flex; pointer-events: auto; }
 body.mobile-layer .bound-doc-history { max-width: calc(100vw - 32px); }
 
 /* Floating per-document history popover (Ask entry secondary action) */

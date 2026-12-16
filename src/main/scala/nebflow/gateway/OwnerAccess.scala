@@ -16,7 +16,7 @@ final class OwnerAccess private (private val credential: Credential, private val
 
   /** Resolve an owner only from the server-side registry, then compare it to this caller. */
   def ownsResource(kind: String, resourceId: String): IO[Boolean] =
-    store.resolveResource(kind, resourceId).map(GatewayOwnership.owns(credential, _))
+    store.resolveResource(kind, resourceId).map(GatewayOwnership.ownsResource(credential, _))
 
   /** Create an owner row for this authenticated account; unknown owners fail closed. */
   def createResource(kind: String, resourceId: String): IO[Boolean] =
