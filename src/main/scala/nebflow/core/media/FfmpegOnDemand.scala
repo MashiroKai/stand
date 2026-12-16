@@ -249,12 +249,14 @@ object FfmpegOnDemand:
 
   /** 按需下载状态（`?vp=1` 据此回 503 JSON reason）。 */
   sealed trait Availability
+
   object Availability:
     case object Downloading extends Availability
     final case class Unavailable(reason: String) extends Availability
     final case class Ready(path: Path) extends Availability
 
   private sealed trait Phase
+
   private object Phase:
     case object Idle extends Phase
     case object Downloading extends Phase
@@ -304,8 +306,7 @@ object FfmpegOnDemand:
       case _: java.net.SocketTimeoutException => Left("download-timeout")
       case _: java.net.UnknownHostException => Left("offline")
       case _: java.net.ConnectException => Left("offline")
-      case e: java.io.IOException
-          if Option(e.getMessage).exists(m => m.toLowerCase.contains("timed out")) =>
+      case e: java.io.IOException if Option(e.getMessage).exists(m => m.toLowerCase.contains("timed out")) =>
         Left("download-timeout")
       case NonFatal(_) => Left("download-failed")
 
@@ -344,10 +345,14 @@ object FfmpegOnDemand:
       val targets: List[(InetAddress, Int, Boolean)] =
         proxy match
           case Some(ep) =>
-            val proxyAddrs = try InetAddress.getAllByName(ep.host).toList catch case _: Throwable => Nil
+            val proxyAddrs =
+              try InetAddress.getAllByName(ep.host).toList
+              catch case _: Throwable => Nil
             proxyAddrs.map(a => (a, ep.port, true))
           case None =>
-            val hostAddrs = try InetAddress.getAllByName(host).toList catch case _: Throwable => Nil
+            val hostAddrs =
+              try InetAddress.getAllByName(host).toList
+              catch case _: Throwable => Nil
             hostAddrs.map(a => (a, port, false))
       if targets.isEmpty then Left("offline")
       else
@@ -605,9 +610,9 @@ object FfmpegOnDemand:
     else
       val norm = name.replace('\\', '/')
       norm.startsWith("/") ||
-        norm.matches("^[A-Za-z]:.*") ||
-        norm.indexOf('\u0000') >= 0 ||
-        norm.split("/", -1).exists(_ == "..")
+      norm.matches("^[A-Za-z]:.*") ||
+      norm.indexOf('\u0000') >= 0 ||
+      norm.split("/", -1).exists(_ == "..")
 
   private def baseNameOf(entryName: String): String =
     val norm = entryName.replace('\\', '/')
@@ -853,8 +858,7 @@ object FfmpegOnDemand:
         catch
           case a: DownloadAbort => completeFailure(a.reason)
           case NonFatal(_) => completeFailure("download-failed")
-      catch
-        case NonFatal(_) => completeFailure("download-failed")
+      catch case NonFatal(_) => completeFailure("download-failed")
       finally
         Try(Files.deleteIfExists(archiveTmp))
         Try(Files.deleteIfExists(extractTmp))

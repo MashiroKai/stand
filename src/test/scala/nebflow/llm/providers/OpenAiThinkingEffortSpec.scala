@@ -143,29 +143,46 @@ class OpenAiThinkingEffortSpec extends FunSuite:
   // reasoning_effort:"none"（可关模型实测归零）；不可关模型不发任何关态键（口径 A）。
 
   private val irical = OpenAiAdapter("https://sub.lrical.com/v1", "k", null)
-  private val customGatewayCaps: Option[Map[String, EndpointThinkingCap]] = Some(Map(
-    "deepseek-flash" -> EndpointThinkingCap(
-      canOff = true,
-      offWire = Some(Json.obj("reasoning_effort" -> "none".asJson)),
-      offNote = Some("实测思考归零"),
-      knob = Some("reasoning_effort"),
-      tiers = Some(
-        List(ThinkingEffort.Minimal, ThinkingEffort.Low, ThinkingEffort.Medium, ThinkingEffort.High, ThinkingEffort.Max)
-          .map(e => e -> TierSend(e)).toMap
+
+  private val customGatewayCaps: Option[Map[String, EndpointThinkingCap]] = Some(
+    Map(
+      "deepseek-flash" -> EndpointThinkingCap(
+        canOff = true,
+        offWire = Some(Json.obj("reasoning_effort" -> "none".asJson)),
+        offNote = Some("实测思考归零"),
+        knob = Some("reasoning_effort"),
+        tiers = Some(
+          List(
+            ThinkingEffort.Minimal,
+            ThinkingEffort.Low,
+            ThinkingEffort.Medium,
+            ThinkingEffort.High,
+            ThinkingEffort.Max
+          )
+            .map(e => e -> TierSend(e))
+            .toMap
+        ),
+        note = Some("六档全收原生；关同样归零")
       ),
-      note = Some("六档全收原生；关同样归零")
-    ),
-    "glm-5.3-flash" -> EndpointThinkingCap(
-      canOff = false,
-      offNote = Some("不可关 — disabled / none 均 400"),
-      knob = Some("reasoning_effort"),
-      tiers = Some(
-        List(ThinkingEffort.Minimal, ThinkingEffort.Low, ThinkingEffort.Medium, ThinkingEffort.High, ThinkingEffort.Max)
-          .map(e => e -> TierSend(e)).toMap
-      ),
-      note = Some("实发 reasoning_effort + thinking:{type:enabled} 并发")
+      "glm-5.3-flash" -> EndpointThinkingCap(
+        canOff = false,
+        offNote = Some("不可关 — disabled / none 均 400"),
+        knob = Some("reasoning_effort"),
+        tiers = Some(
+          List(
+            ThinkingEffort.Minimal,
+            ThinkingEffort.Low,
+            ThinkingEffort.Medium,
+            ThinkingEffort.High,
+            ThinkingEffort.Max
+          )
+            .map(e => e -> TierSend(e))
+            .toMap
+        ),
+        note = Some("实发 reasoning_effort + thinking:{type:enabled} 并发")
+      )
     )
-  ))
+  )
   // provider 级 thinkingCaps 显式覆盖（原内置表实测网关条目移至 provider 配置）
   private val utsc = OpenAiAdapter("http://localhost:0", "k", null, thinkingCaps = customGatewayCaps)
   private val iricalGemini = OpenAiAdapter("https://sub.lrical.com", "k", null)
