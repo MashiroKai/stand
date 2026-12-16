@@ -248,13 +248,6 @@ final class KeepWarmRuntime(
     retryAtMs: Option[Long]
   )
 
-  private[llm] final case class FailureStatus(
-    sessionCount: Int,
-    sessionReason: Option[String],
-    globalReason: Option[String],
-    retryAtMs: Option[Long]
-  )
-
   def lockoutState: LockoutState = lock.synchronized {
     val now = clockMs()
     val liveFailures = sessionFailures.values.filter(_.untilMs > now).toList

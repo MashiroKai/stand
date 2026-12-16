@@ -15,7 +15,7 @@ design-cards 是卡片与社交图设计制作包：节点获得两块能力—�
 
 - **安装**：本包不属 seed 官方分发，走**手工安装**：自插件仓获取整个包目录，拷入实例的插件目录即落位生效（拷包时连同本文件一起带走）。
 - **启用/选配**：装载为「在位即生效」；分发器按 description 触发词选配（做 HTML 卡片、做小红书图文、做公众号封面、社交图配图、卡片视觉规范落地等），派发时两份 SKILL.md 全文注入节点。
-- **停用**：面板「更多 → 封禁该插件」/ `POST /api/plugins/design-cards/revoke` / `nebflow plugin revoke design-cards`。
+- **停用**：面板「更多 → 封禁该插件」/ `POST /api/plugins/design-cards/revoke` / `stand plugin revoke design-cards`。
 - **内容变更**：包内任何字节改动都会漂移 digest，面板把该包标为「内容已变更」（可见性提示，不拦截装载；新内容对新派发即刻生效）。
 
 ## 3. 目录结构

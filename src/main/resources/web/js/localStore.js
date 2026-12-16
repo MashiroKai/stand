@@ -780,21 +780,6 @@ function devEntry(convId, m) {
   return out;
 }
 
-/** legacy 设备条目（`fmDropboxCache` 形状，带 `msgId`）→ 落盘条目。 */
-function devLegacyEntry(convId, m) {
-  if (!m || typeof m !== 'object') return null;
-  const id = m.msgId;
-  if (id === undefined || id === null || id === '') return null;
-  /** @type {Record<string, unknown>} */
-  const out = { convId, id: String(id), shape: 'dev', legacy: 1, direction: m.direction, ts: m.ts, kind: m.kind };
-  if (m.text !== undefined) out.body = m.text;
-  if (m.status !== undefined) out.status = m.status;
-  if (m.transferId !== undefined) out.transferId = m.transferId;
-  if (m.fileName !== undefined) out.fileName = m.fileName;
-  if (m.fileSize !== undefined) out.fileSize = m.fileSize;
-  return out;
-}
-
 // ── 同步读（渲染路径；**零 await、零网络**）────────────────────────────
 
 /**

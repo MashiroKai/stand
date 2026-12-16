@@ -67,8 +67,6 @@ case class FallbackResult[T](
 )
 
 object Fallback:
-  private val JitterMinMs = 1000
-  private val JitterMaxMs = 3000
   private val DefaultTimeoutMs = Defaults.LlmTimeoutMs
   val MaxRetries: Int = 1
   val InitialBackoffMs: Long = 1000L
@@ -589,10 +587,6 @@ object Fallback:
 
   private def withTimeoutIO[A](ioa: IO[A], ms: Long): IO[A] =
     ioa.timeout(ms.millis)
-
-  def sleepWithJitter(minMs: Int, maxMs: Int): IO[Unit] =
-    val delay = minMs + java.util.concurrent.ThreadLocalRandom.current().nextInt(maxMs - minMs)
-    IO.sleep(delay.millis)
 
   /**
    * Pure retry-delay decision (extracted for testability, 2026-08-18 token

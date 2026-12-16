@@ -271,8 +271,6 @@ final class ShellSession private (
    */
   val instanceId: String = java.util.UUID.randomUUID().toString.take(8)
 
-  def getCurrentDir: IO[String] = currentDir.get
-
   private[tools] def touch: IO[Unit] =
     Clock[IO].realTime.map(_.toMillis).flatMap(lastAccessed.set)
 
@@ -669,18 +667,6 @@ final class ShellSession private (
               .minByOption(_.startedAtMs)
           }
       }
-
-  /** List background jobs with completion status */
-  def listBackgroundJobs(): IO[List[(String, Boolean, String)]] =
-    lifecycleMutex.lock.surround {
-      for
-        _ <- checkAlive *> touch
-        jobs <- backgroundJobs.get
-        res <- jobs.toList.traverse { case (id, job) =>
-          job.isComplete.map((id, _, job.command))
-        }
-      yield res
-    }
 
   /**
    * Cancel a background job by its ID.
@@ -2231,9 +2217,6 @@ private[tools] final class OutputTailWindow(
   /** 全量字节数 / 行数（含未驻留内存的部分）。 */
   def bytes: Long = lock.synchronized(totalBytes)
   def lines: Long = lock.synchronized(totalLines)
-
-  /** 溢写文件路径（未溢出 / 写失败时为 None）。 */
-  def overflowPath: Option[String] = lock.synchronized(Option(spillPath).map(_.toString))
 
   /** 已溢出（= 需要回执标注；含溢写失败——同样要标注「全文拿不到」）。 */
   def overflowed: Boolean = lock.synchronized(spillPath != null)

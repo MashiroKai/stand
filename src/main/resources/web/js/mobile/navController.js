@@ -1512,16 +1512,6 @@ function syncCanvasPage() {
   if (stackOpen) syncDeck();
 }
 
-/** 全名展开的自动收起定时（同一时刻至多一枚活签展开）。@type {number} */
-let labelCollapseTimer = 0;
-function armLabelCollapse(chip) {
-  clearTimeout(labelCollapseTimer);
-  labelCollapseTimer = window.setTimeout(() => {
-    chip.classList.remove('is-expanded');
-    fitRingLabels();     // 收回常态宽度 ⇒ 重按整字收束
-  }, 2600);
-}
-
 // ══ 底部小点指示器（作者令 2026-11-02 07:22 §三）════════════════════
 // 数量规则：n = 1 不显示；n ≥ 2 显示且最多 3 点（DOTS_MAX）。n > 3 时点**不滑动**
 // ——点数恒 3，序号归一映射到 0/1/2 三档，当前位置由「高亮点」表达（申报口径）。

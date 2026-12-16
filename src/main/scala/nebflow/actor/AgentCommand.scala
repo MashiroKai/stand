@@ -601,11 +601,6 @@ object AgentCommand:
   // 无需（也无处）通知某个活的 agent 改本地副本。删除它也一并消除了三个 actor
   // 状态分支里的"本会话覆盖"写入点。
 
-  case class ResumeTurn(
-    turnStartMessageCount: Int,
-    turnIdx: Int
-  ) extends AgentCommand
-
   /**
    * Stop a session (kill shell processes, fire lifecycle hooks, stop the actor).
    *

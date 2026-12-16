@@ -1503,17 +1503,8 @@ function buildHistoryRowInner(m, i, ctx) {
         } else {
         const icon = isError ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
                              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>';
-        // perf 台账 #922（2026-10-26）：大工具正文是补页/初载长任务的大头——
-        // 实测 renderHighlightedContent 在 60KB 正文上 ~0.6s/条（正则重灾），
-        // esc+innerHTML 仅 ~3ms。三刀合一：>TOOL_HEAVY_BODY 的正文（甲）跳过
-        // 语法高亮走纯 pre（文字逐字同形，仅色面让位——60KB+ 的代码墙高亮是
-        // 纯成本）；（乙）分帧挂载腿把正文构建推进空闲升级批（卡片壳即时、
-        // .body 稍后逐字同形）；（丙）同步腿（初载/弹窗）同享甲刀（cap 在
-        // 共享 helper 内）。TOOL_HEAVY_BODY 以下逐字现状。
         // 折叠单源（ui-unification-20261103-chat-stream）：与 live 腿同构。
-        // perf 台账 #922 的闲置分帧腿被折叠面**取代**：预览只对 ≤TOOL_PREVIEW_LINES
-        // 行做渲染（capLines 后高亮，成本与行数无关的墙已拆），全文改为展开瞬间
-        // 才构建——比「空闲升级批」严格更懒，故此处不再走 deferToolBody。
+        // 预览只对 ≤TOOL_PREVIEW_LINES 行做渲染，全文在展开瞬间才构建（perf 台账 #922）。
         const detailHtml = buildToolDetail(m.input, m.label);
         const promptText = delegatePromptRaw(m.input);
         const hasBody = !!(detailHtml || promptText || m.content);
@@ -1756,21 +1747,6 @@ function buildHistoryRowInner(m, i, ctx) {
 // Same logic as restoreFromStorage but takes messages array directly (from backend).
 // Uses DocumentFragment to batch DOM insertions and avoids redundant scroll operations.
 
-/** 大工具正文门槛（perf 台账 #922）：>16KB 的正文（甲）不进语法高亮（纯 pre，
- *  文字逐字同形——60KB+ 的 renderHighlightedContent 实测 ~0.6s/条，高亮一面纯
- *  成本），（乙）分帧挂载腿把它推到空闲升级批。以下逐字现状。 */
-const TOOL_HEAVY_BODY = 16384;
-
-/** 工具正文 HTML 单源（同步腿 / 分帧腿的 deferred 构建共用）：cap 内高亮，
- *  超出纯 pre。输入 = content/input/label 三元组，输出与改前同构。 */
-function toolBodyHtml(content, input, label) {
-  const detailHtml = buildToolDetail(input, label);
-  const _delegatePrompt2 = buildDelegatePromptHtml(input);
-  const highlightHtml = (typeof content === 'string' && content.length <= TOOL_HEAVY_BODY)
-    ? renderHighlightedContent(content, label)
-    : null;
-  return (detailHtml + _delegatePrompt2 + (highlightHtml || (content ? '<pre class="tool-body-pre">' + esc(content) + '</pre>' : ''))) || '';
-}
 
 export function restoreFromBackendHistory(msgs, opts = {}) {
   const { scrollToBottom = true, busyTail = false } = opts;

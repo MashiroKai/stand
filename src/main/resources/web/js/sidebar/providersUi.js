@@ -463,15 +463,6 @@ function showProviderModal(existingName, existingData, onSave) {
 
 // --- Generic modal ---
 
-/** provider 并发上限输入解析（provider-concurrency 批）：
- *  空/纯空白 → null（不限）；正整数 → 数值；其余 → undefined（调用方拒存）。 */
-function parseActorsCap(raw) {
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const n = Number(s);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
-
 /** 一段「不可用时段」行（原子段字段 + 按星期徽标 + 删除）。
  *  值域 = 触发钮 dataset（data-start / data-end / data-days），wire 形状仍 {from,to,days?}。
  *  @param {{from?:string, to?:string, days?:number[]}} w */

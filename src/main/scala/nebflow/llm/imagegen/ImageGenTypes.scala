@@ -65,9 +65,6 @@ object ImageGenTypes:
     quality: Option[String] = None
   )
 
-  /** 一次成功生成的产物：PNG 字节（全部适配器统一落 PNG）。 */
-  final case class GeneratedImage(bytes: Array[Byte], width: Int, height: Int)
-
   /** 解析完毕、可执行的 provider（凭据已读出，绝不进日志/返回值）。 */
   final case class ResolvedProvider(
     name: String,

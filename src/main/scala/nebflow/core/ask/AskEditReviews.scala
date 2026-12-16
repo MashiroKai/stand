@@ -193,27 +193,6 @@ object AskEditReviews:
       java.nio.file.StandardCopyOption.ATOMIC_MOVE
     )
 
-  private def writeBinding(
-    binding: AskBinding,
-    path: String,
-    content: String,
-    lineSep: String
-  ): IO[Either[String, Unit]] =
-    binding.device match
-      case Some(device) =>
-        remoteBindingIo match
-          case Some(remote) => remote.write(device, path, content)
-          case None => IO.pure(Left("remote Ask write is unavailable; source was not changed"))
-      case None =>
-        IO.blocking {
-          try
-            writeAtomic(Path.of(path), content, lineSep)
-            Right(())
-          catch
-            case NonFatal(e) =>
-              Left(s"could not write $path (${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)})")
-        }
-
   /**
    * 可审块表：difflib deltas → 相邻未变行 ≤ HunkMergeGap 并块。**确定性单源**
    * ——askEditApplied 推送与 resolve 重算同一函数，同输入必同输出（id 序

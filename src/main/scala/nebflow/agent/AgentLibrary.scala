@@ -74,39 +74,6 @@ class AgentLibrary(
   // KEEP being parsed (legacy grants stay live until stage 3); only the
   // write-back path is retired.
 
-  /**
-   * Update the model configuration in agent.json. Reads the existing file,
-   *  merges the "model" field, and writes it back.
-   *
-   * builtin-def batch (2026-10-03): for the four code-defined agents agent.json
-   * is a pure MODEL-CHAIN SIDECAR — when it does not exist (fresh home) it is
-   * created with just the name + model keys (the def face stays in code).
-   *
-   * @return true if updated (created counts as updated), false only on a
-   *         corrupt existing file.
-   * @throws RuntimeException if the existing JSON is corrupt.
-   */
-  def updateModel(name: String, config: AgentModelConfig): IO[Boolean] = IO.blocking {
-    val jsonPath = agentsDir / name / "agent.json"
-    if !os.exists(jsonPath) then
-      os.makeDir.all(agentsDir / name)
-      os.write.over(
-        jsonPath,
-        io.circe.Json.obj("name" -> name.asJson, "model" -> config.asJson).noSpaces
-      )
-      true
-    else
-      val json = os.read(jsonPath)
-      io.circe.parser.parse(json) match
-        case Right(parsed) =>
-          val updated = parsed.deepMerge(io.circe.Json.obj("model" -> config.asJson))
-          os.write.over(jsonPath, updated.noSpaces)
-          true
-        case Left(err) =>
-          throw new RuntimeException(s"Failed to parse agent.json for '$name': ${err.getMessage}")
-    end if
-  }
-
   /** Read a system.md file. Builtins serve the CODE prompt (read-only face). */
   def readSystemPrompt(name: String): IO[Option[String]] = IO.blocking {
     if nebflow.core.entity.BuiltinAgents.isBuiltin(name) then

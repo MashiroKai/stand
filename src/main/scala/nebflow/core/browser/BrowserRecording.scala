@@ -144,9 +144,6 @@ object BrowserRecording:
       "note" -> evidenceNote.asJson
     )
 
-  /** 录制中会话的运行期句柄（引擎侧持有；本对象只定义形状供测试）。 */
-  final case class RecordingMeta(session: String, startedAtMs: Long, targetWsUrl: String)
-
   /** 起录重复显式报错文案（单会话同时最多一条录制）。 */
   def alreadyRecordingMsg(session: String): String =
     s"会话 '$session' 已在录制中。先调用 browser_record_stop 结束当前录制再起录。"

@@ -427,32 +427,6 @@ object DelegateRegistry:
       }
 
   /**
-   * 工作结果槽单写（delegate-finish-report 修复批 2026-10-25）：ready-to-merge
-   * 停靠点调用——把工作轮终稿保真进 `workReport`，合并轮 finish 终文不再顶掉它。
-   * **first-write-wins**：槽内已有非空文本 = 零写（幂等，工作轮终稿权威）；空文本
-   * = 零写（无可保真）。查无记录 = `Left`（与 updateReport 同纪律：只对真实
-   * spawn 生效）。
-   */
-  /** Root workspace reconciliation's structured finish update; caller supplies only a durable confirmation receipt. */
-  def confirmWorkspaceCompletion(id: String, operationId: String, confirmation: String): Either[String, Unit] =
-    if !validId(id) then Left(s"workspace reconcile: invalid delegate id '$id'")
-    else if operationId.trim.isEmpty || confirmation.trim.isEmpty then
-      Left("workspace reconcile: missing operation receipt")
-    else
-      writeLock.synchronized {
-        find(id) match
-          case None => Left(s"workspace reconcile: no registry record for '$id'")
-          case Some(rec) =>
-            decideCompletionWrite(rec, confirmation) match
-              case Left(error) => Left(error)
-              case Right(updated) =>
-                try
-                  put(updated)
-                  Right(())
-                catch case e: Throwable => Left(s"workspace reconcile registry write failed: ${e.getMessage}")
-      }
-
-  /**
    * Pure decision for the reconciliation finish write — deterministic and disk-free so
    * replays can never clobber a NEWER claim: an old receipt is idempotent only against
    * itself, allowed onto an unreported slot, and refused against any later finish /
@@ -910,15 +884,6 @@ object DelegateRegistry:
                   Right(())
                 catch case e: Throwable => Left(s"markResumedFrom: write failed: ${e.getMessage}")
       }
-
-  /**
-   * 显示名读数（会话续命名与位修正批 · A 部分单点消费）：任务账 title 的**去叠加
-   * 形态**（[[SessionResumption.displayTitle]] 单点剥离）——AgentControl 列表 /
-   * 快照面 / 任务行显示统一取本口径。剥空回落批次短名 → 会话 id。**纯读投影，
-   * 零写盘**（存量污染行当场读干净，不改历史）。
-   */
-  def displayTitleOf(id: String): String =
-    find(id).map(SessionResumption.displayTitle(_)).getOrElse(id)
 
   /**
    * 标题清洗单源（弹窗五项问题批 ⑤）：剥离行首 markdown 结构符号（标题 `#`、

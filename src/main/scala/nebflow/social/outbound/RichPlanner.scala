@@ -61,7 +61,6 @@ object RichDegrade:
     val RenderTimeout = "渲染超时"
     val RenderInvalid = "渲染输出非法(PNG 校验失败)"
     val SizeGateRejected = "尺寸闸拒绝"
-    val FileUnreadable = "原件不可读"
 
     /** 文件腿体积闸（pop-file-leg batch, 2026-10-21）：超引擎闸（sidecar 发送腿同款 25MB）。 */
     val FileOversize = "文件超出社交腿上限"
@@ -189,41 +188,4 @@ object RichPlanner:
   def planCard(rendered: os.Path): List[RichCall] =
     List(RichCall.UploadImage(rendered, thenSendImage = true), RichCall.SendText(InteractivePanelNote))
 
-  /**
-   * Card, NOT rendered: a single degraded text carrying both the §7.1
-   *  placeholder and the note, so the recipient learns that the static product
-   *  failed AND that a live version exists. Zero upload, zero image send.
-   */
-  def degradeCard(reason: String, path: os.Path, bytes: Long): List[RichCall] =
-    List(RichCall.SendText(RichDegrade.renderFailed(reason, path, bytes) + "\n" + InteractivePanelNote))
-
-  /**
-   * Image product: sent as-is (route D). Real bytes, no re-encode, no render —
-   *  handing a PNG to a renderer would be pure loss and would risk violating
-   *  the "no mock image" rule.
-   */
-  def planImage(path: os.Path): List[RichCall] =
-    List(RichCall.UploadImage(path, thenSendImage = true))
-
-  /**
-   * Document product: sent as the original file (route E for PDFs — no
-   *  rasterisation at all, the file IS the deliverable).
-   */
-  def planDocument(path: os.Path, fileName: String): List[RichCall] =
-    List(RichCall.UploadFile(path, fileName, thenSendFile = true))
-
-  /**
-   * Unknown kind: fail-closed to text, never a silent drop. The mechanism
-   * `reason` is NOT rendered (see [[RichDegrade.unknown]]): it belongs to the
-   * caller's WARN log, the recipient gets the friendly one-liner.
-   */
-  def planUnknown(path: Option[os.Path], missing: Boolean = false): List[RichCall] =
-    List(RichCall.SendText(RichDegrade.unknown(path, missing)))
-
-  /**
-   * Size-gate rejection: zero upload, zero send of the product; one explicit
-   *  text reading with the actual byte count and the limit.
-   */
-  def planTooLarge(err: AttachContract.AttachError, path: os.Path): List[RichCall] =
-    List(RichCall.SendText(RichDegrade.tooLarge(err, path)))
 end RichPlanner

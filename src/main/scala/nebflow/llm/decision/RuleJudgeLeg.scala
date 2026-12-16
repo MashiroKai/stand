@@ -146,9 +146,6 @@ final class RuleJudgeLeg private[decision] (
 
 end RuleJudgeLeg
 
-/** 判词 ADT（伴生对象持有——类型单点）。 */
-sealed trait RuleVerdict extends Product with Serializable
-
 object RuleJudgeLeg:
 
   /** 判词 ADT：allow（放行原判的拦截）/ deny（维持拦截）/ unavailable（维持拦截）。 */

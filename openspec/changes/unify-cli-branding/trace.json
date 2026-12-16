@@ -27,7 +27,7 @@
     {
       "requirement": "CB-REQ-002",
       "scenario": "CB-SCN-002",
-      "implementation": ["src/main/scala/nebflow/cli/splash.scala", "src/main/scala/nebflow/cli/ui.scala"],
+      "implementation": ["src/main/scala/nebflow/cli/splash.scala"],
       "tests": [
         {"path": "src/test/scala/nebflow/cli/SplashSpec.scala", "name": "ordinary terminals render the exact installer horizontal lockup"},
         {"path": "src/test/scala/nebflow/cli/SplashSpec.scala", "name": "native Windows shells do not need TERM to select images"},

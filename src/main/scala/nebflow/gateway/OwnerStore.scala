@@ -103,14 +103,6 @@ final class OwnerStore private (file: Path):
     catch case NonFatal(_) => false
   })
 
-  /** Permanently isolate a known resource as unknown by removing its owner row. */
-  def markUnknown(key: String): IO[Unit] = IO.blocking(synchronized {
-    try
-      val rows = read()
-      if rows.contains(key) then persist(rows - key)
-    catch case NonFatal(_) => ()
-  })
-
 end OwnerStore
 
 object OwnerStore:

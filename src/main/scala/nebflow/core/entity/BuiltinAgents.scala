@@ -237,13 +237,8 @@ object BuiltinAgents:
     NebulaPromptTemplate.replace("{{agent_display_name}}", displayNameForRoot)
 
   private val NebflowDelegatePrompt: String = PromptCatalog.Roles.NebflowDelegatePrompt
-// 🔴 上两串常量 = 提示词来源拆分批（2026-10-08 作者令）的两个独立来源——
-// 节点面（NebflowNodePrompt）/ delegate 面（NebflowDelegatePrompt），一模板双面
-// 引用的旧形态（单一 NebflowPrompt）已拆。delegate 面模型可见文本零节点申报纪律。
-// 「Integration discipline (hard)」行钉死：delegate 永不自并——落地 = 项目 merger
-// 的授权请求。§16 待过目（模型可见文案，成稿归 N3 提示词批）。
-// 注记用 Scala 注释而非 HTML 注释：种子契约（NodeSeedOutputContractSpec）要求
-// 代码级 prompt 零 HTML 注释。
+// delegate 面模型可见文本零节点申报纪律。注记用 Scala 注释而非 HTML 注释：种子契约
+// （NodeSeedOutputContractSpec）要求代码级 prompt 零 HTML 注释。
 
   /** 只读侦察子 agent 提示词（SubagentTool 的 spawn 目标；Explore 同型）。 */
   private val SubagentPrompt: String = PromptCatalog.Roles.SubagentPrompt

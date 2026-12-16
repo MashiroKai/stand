@@ -25,7 +25,6 @@ object BoundDocContext:
 
   val ContextMarker: String = "data-bound-doc=\"1\""
   val AnchorSigAttr: String = "data-anchor-sig"
-  val MaxInjectedDocChars: Int = 8000
   val DefaultSelectionWindowChars: Int = 1000
   val MaxSelectionSnippetChars: Int = 2000
 

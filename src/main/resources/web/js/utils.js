@@ -2991,14 +2991,6 @@ function ensureScrollPill(view) {
   return rec.pill;
 }
 
-/** Park the pill just above whatever sits at the bottom of the view.
- *  单实现批：落位公式只在组件里（`scrollPill.park`，视口矩形反算，手机层收编窗
- *  与桌面窗同一式）——本文件不再保留第二份 offset 算术。 */
-function positionScrollPill(view, el) {
-  const rec = pillRecord(view);
-  if (rec.pill) rec.pill.refresh();
-}
-
 /** Re-park a visible pill (called by main.js's #input-area ResizeObserver so a
  *  growing multi-line input can never be covered by the pill). */
 export function refreshScrollPill(view) {

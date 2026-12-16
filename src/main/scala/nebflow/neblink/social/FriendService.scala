@@ -2738,12 +2738,6 @@ final class FriendService(
   def backupHistoryStore(): IO[Either[SocialStoreError, os.Path]] =
     historyStore.backupVacuumInto()
 
-  def saveGroupMembersSnapshot(groupId: String, memberUserIds: List[String]): IO[Unit] =
-    historyStore.saveRosterGroupMembers(groupId, memberUserIds).void
-
-  def listGroupMembersOfflineFallback(groupId: String): IO[Either[SocialStoreError, List[String]]] =
-    historyStore.listRosterGroupMembers(groupId)
-
   private[nebflow] def searchSocial(query: String, ids: List[String]): IO[Either[String, SocialSearchScan.Result]] =
     historyStore.searchMessages(query = query, scope = "all", limit = 5000).map {
       case Left(err) => Left(err.asStructuredJson.noSpaces)

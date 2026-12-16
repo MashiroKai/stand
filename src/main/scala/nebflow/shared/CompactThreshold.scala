@@ -8,9 +8,6 @@ object CompactThreshold:
   /** Fixed upper cap for compaction trigger (256k tokens). */
   private val MaxThreshold = 256000
 
-  /** Trigger ratio of the context window (90%). */
-  private val TriggerRatio = 0.9
-
   /**
    * Unified compaction trigger threshold. Hardcoded, global, role-independent.
    *
