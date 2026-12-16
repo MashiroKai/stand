@@ -226,6 +226,16 @@ case class SharedResources(
    */
   updateConvergence: Option[nebflow.neblink.core.NeblinkUpdateConvergence] = None,
   /**
+   * **统一更新协调器**（B1，作者令 2026-12-14 20:29「先下载安装包，下载好了，弹窗等
+   * 用户确认」）：GatewayMain 装配后注入；None = 未装配（测试 / 极早期 boot）。
+   *
+   * 三条入口（设置页 / 命令行 / 官网设备卡）**共用**它：读官网 manifest → 下载 → 校验
+   * → 落待装区（`<installDir>/update-state.json`）→ 停在 READY 等确认 → 装已就位件 →
+   * 交出重启。任何入口**不得**再有第二套取件/校验/装包实现（编排器
+   * [[updateOrchestrator]] 仍是安装相位的唯一执行体，本件只调它的既有腿）。
+   */
+  updateCoordinator: Option[nebflow.core.hotupdate.UpdateCoordinator] = None,
+  /**
    * **全设备统一更新协调器**（fleet 批 2026-11-01，作者令「一键把所有设备更新到同一
    * 版本」）：GatewayMain 装配后注入；None = 未装配（测试 / 极早期 boot / neblink 关闭）。
    *

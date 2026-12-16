@@ -7,7 +7,15 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.RelayTunnelPort
-import nebflow.core.hotupdate.{UpdateAdmission, UpdateChannel, UpdateOrchestrator, UpdateRequest, UpdateSource}
+import nebflow.core.hotupdate.{
+  UpdateAdmission,
+  UpdateChannel,
+  UpdateCoordinator,
+  UpdateOrchestrator,
+  UpdateReason,
+  UpdateRequest,
+  UpdateSource
+}
 import nebflow.core.tools.{RemoteShellLane, ToolContext, ToolRegistry}
 import nebflow.neblink.core.*
 import nebflow.neblink.identity.*
@@ -115,7 +123,15 @@ final class NeblinkRelayTunnel(
    * 并经 `sendControlFrame` 回传 `remote_update_status` 状态回执。
    * None = 未装配（spec / 降级形态），`RemoteUpdate` 显式报错不绕过。
    */
-  updateOrchestrator: Option[UpdateOrchestrator] = None
+  updateOrchestrator: Option[UpdateOrchestrator] = None,
+  /**
+   * 统一更新协调器（#4841 续令 · UPDATE-UNIFIED §3.2.1）：带 `action` 的
+   * `RemoteUpdate`（prepare / confirm / later）经本实例走协调器两段式——
+   * 下载校验停 READY / 确认安装 / 稍后；不带 action 的旧请求**不经过这里**
+   * （旧编排器路径逐字节不动）。None = 未装配（spec / 降级形态），带 action 的
+   * 请求显式报错，不回退旧路径。
+   */
+  updateCoordinator: Option[UpdateCoordinator] = None
 )(dispatcher: Dispatcher[IO])
     extends RelayTunnelPort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isAlive,RemoteExecutor 选路读数)
   import NeblinkRelayTunnel.{AckOutcome, TunnelAuthStatus, shouldHealAuthFailure}
@@ -1259,61 +1275,188 @@ final class NeblinkRelayTunnel(
             case Some("heartbeat") => UpdateSource.Heartbeat
             case _ => UpdateSource.Relay
           val channel = if beta then UpdateChannel.Beta else UpdateChannel.Stable
-          updateOrchestrator match
+          // #4841 续令 · UPDATE-UNIFIED §3.2.1：action 三意图（prepare / confirm / later）
+          // 由 link-server 经同一 relay 通道转发。键名与 link-server #4898 的 params 表逐字
+          // 一致：action / later / version（version 原样进 UpdateRequest，不剥前导 v）。
+          // 没有 action 的请求 = 旧契约，继续走旧编排器路径（逐字节不变，见下方 case None）。
+          val actionParam = params("action").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
+          val laterParam = params("later").flatMap(_.asBoolean).getOrElse(false)
+          val versionParam = params("version").flatMap(_.asString).filter(_.nonEmpty)
+          actionParam match
+            case Some(act @ ("prepare" | "confirm" | "later")) =>
+              updateCoordinator match
+                case None =>
+                  IO.pure(("", "update coordinator is not available in this instance"))
+                case Some(coordinator) =>
+                  val updateReq = UpdateRequest(
+                    source = source,
+                    confirm = confirmed,
+                    channel = channel,
+                    // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                    // 中继触发面不自带等待时长。
+                    idempotencyKey = idemKey,
+                    version = versionParam
+                  )
+                  val onProgress: Json => IO[Unit] = frame =>
+                    sendControlFrame(
+                      "remote-update-status",
+                      s"remote_update_status dropped: no live socket (requestId=$requestId)",
+                      s"remote_update_status dropped: socket output closed (requestId=$requestId)",
+                      NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
+                    ).void
+                  logger.info(
+                    s"[neblink] RemoteUpdate($act) accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey}, later=$laterParam, version=${versionParam.getOrElse("<none>")})"
+                  ) *>
+                    (act match
+                      case "prepare" =>
+                        coordinator.prepare(updateReq, onProgress = onProgress).map {
+                          case UpdateCoordinator.PrepareOutcome.Ready(p) =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "ready".asJson,
+                                  "action" -> "prepare".asJson,
+                                  "version" -> p.version.asJson,
+                                  "sizeBytes" -> p.sizeBytes.asJson,
+                                  "sha256" -> p.sha256.asJson,
+                                  "downloadedAt" -> p.downloadedAt.asJson,
+                                  "later" -> p.later.asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case UpdateCoordinator.PrepareOutcome.UpToDate(current, latest) =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "up-to-date".asJson,
+                                  "action" -> "prepare".asJson,
+                                  "currentVersion" -> current.asJson,
+                                  "latestVersion" -> latest.asJson,
+                                  "reason" -> UpdateReason.AlreadyUpToDate.wire.asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case UpdateCoordinator.PrepareOutcome.Failed(reason, detail) =>
+                            ("", s"${reason.wire}: $detail")
+                        }
+                      case "confirm" =>
+                        coordinator.confirm(updateReq, onProgress = onProgress).map {
+                          case UpdateCoordinator.ConfirmOutcome.Installed =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "installed".asJson,
+                                  "action" -> "confirm".asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case UpdateCoordinator.ConfirmOutcome.InstallFailed(detail) =>
+                            ("", s"${UpdateReason.InstallFailed.wire}: $detail")
+                          case UpdateCoordinator.ConfirmOutcome.RestartNotTriggered(kind, detail) =>
+                            ("", s"${UpdateReason.RestartRefused.wire}: restart not triggered [$kind]: $detail")
+                          case UpdateCoordinator.ConfirmOutcome.Refused(reason, detail) =>
+                            ("", s"${reason.wire}: $detail")
+                        }
+                      case "later" =>
+                        coordinator.later(Some(updateReq), onProgress).map {
+                          case Some(p) =>
+                            (
+                              Json
+                                .obj(
+                                  "accepted" -> true.asJson,
+                                  "status" -> "later".asJson,
+                                  "action" -> "later".asJson,
+                                  "version" -> p.version.asJson,
+                                  "later" -> p.later.asJson,
+                                  "source" -> source.wire.asJson,
+                                  "channel" -> channel.wire.asJson,
+                                  "idempotencyKey" -> updateReq.effectiveKey.asJson
+                                )
+                                .noSpaces,
+                              ""
+                            )
+                          case None =>
+                            (
+                              "",
+                              s"${UpdateReason.NoPreparedUpdate.wire}: nothing is waiting in the pending-update area"
+                            )
+                        })
+            case Some(other) =>
+              IO.pure(("", s"Unknown update action: $other"))
             case None =>
-              IO.pure(("", "update orchestrator is not available in this instance"))
-            case Some(orchestrator) =>
-              val updateReq = UpdateRequest(
-                source = source,
-                confirm = confirmed,
-                channel = channel,
-                // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
-                // 中继触发面不自带等待时长。
-                idempotencyKey = idemKey
-              )
-              val onProgress: Json => IO[Unit] = frame =>
-                sendControlFrame(
-                  "remote-update-status",
-                  s"remote_update_status dropped: no live socket (requestId=$requestId)",
-                  s"remote_update_status dropped: socket output closed (requestId=$requestId)",
-                  NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
-                ).void
-              logger.info(
-                s"[neblink] RemoteUpdate accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
-              ) *>
-                orchestrator.request(updateReq, onProgress = onProgress).map {
-                  case UpdateAdmission.Accepted(key) =>
-                    (
-                      Json
-                        .obj(
-                          "accepted" -> true.asJson,
-                          "status" -> "accepted".asJson,
-                          "source" -> source.wire.asJson,
-                          "channel" -> channel.wire.asJson,
-                          "idempotencyKey" -> key.asJson
+              updateOrchestrator match
+                case None =>
+                  IO.pure(("", "update orchestrator is not available in this instance"))
+                case Some(orchestrator) =>
+                  val updateReq = UpdateRequest(
+                    source = source,
+                    confirm = confirmed,
+                    channel = channel,
+                    // 重启模式取缺省 = 由 `Intent.Update` 派生（graceful-restart-resume B1）：
+                    // 中继触发面不自带等待时长。
+                    idempotencyKey = idemKey
+                  )
+                  val onProgress: Json => IO[Unit] = frame =>
+                    sendControlFrame(
+                      "remote-update-status",
+                      s"remote_update_status dropped: no live socket (requestId=$requestId)",
+                      s"remote_update_status dropped: socket output closed (requestId=$requestId)",
+                      NeblinkRelayTunnel.remoteUpdateStatusFrame(requestId, frame)
+                    ).void
+                  logger.info(
+                    s"[neblink] RemoteUpdate accepted via relay tunnel (requestId=$requestId, source=${source.wire}, channel=${channel.wire}, key=${updateReq.effectiveKey})"
+                  ) *>
+                    orchestrator.request(updateReq, onProgress = onProgress).map {
+                      case UpdateAdmission.Accepted(key) =>
+                        (
+                          Json
+                            .obj(
+                              "accepted" -> true.asJson,
+                              "status" -> "accepted".asJson,
+                              "source" -> source.wire.asJson,
+                              "channel" -> channel.wire.asJson,
+                              "idempotencyKey" -> key.asJson
+                            )
+                            .noSpaces,
+                          ""
                         )
-                        .noSpaces,
-                      ""
-                    )
-                  case UpdateAdmission.AlreadyInFlight(key, phase) =>
-                    (
-                      Json
-                        .obj(
-                          "accepted" -> false.asJson,
-                          "status" -> "already-in-flight".asJson,
-                          "phase" -> phase.wire.asJson,
-                          "source" -> source.wire.asJson,
-                          "channel" -> channel.wire.asJson,
-                          "idempotencyKey" -> key.asJson
+                      case UpdateAdmission.AlreadyInFlight(key, phase) =>
+                        (
+                          Json
+                            .obj(
+                              "accepted" -> false.asJson,
+                              "status" -> "already-in-flight".asJson,
+                              "phase" -> phase.wire.asJson,
+                              "source" -> source.wire.asJson,
+                              "channel" -> channel.wire.asJson,
+                              "idempotencyKey" -> key.asJson
+                            )
+                            .noSpaces,
+                          ""
                         )
-                        .noSpaces,
-                      ""
-                    )
-                  case UpdateAdmission.Busy(phase, activeSource, key) =>
-                    ("", s"update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)")
-                  case UpdateAdmission.Refused(reason, detail) =>
-                    ("", s"${reason.wire}: $detail")
-                }
+                      case UpdateAdmission.Busy(phase, activeSource, key) =>
+                        (
+                          "",
+                          s"update already in flight (phase=${phase.wire}, source=${activeSource.wire}, key=$key)"
+                        )
+                      case UpdateAdmission.Refused(reason, detail) =>
+                        ("", s"${reason.wire}: $detail")
+                    }
         case _ =>
           toolOpt match
             case Some(tool) =>
@@ -1869,16 +2012,61 @@ end NeblinkRelayTunnel
 object NeblinkRelayTunnel:
 
   /**
+   * **引擎相位 → 契约 §B.2 十值（出中继唯一映射点）** — 作者裁定 #4841（2026-12-14）。
+   *
+   * 引擎内部 `UpdatePhase.wire` 是 checking / preparing / freezing / updating /
+   * restarting / recovering / completed / aborted / rolled-back；互联服务只认契约 §B.2 的
+   * 十个逐字小写字面 `idle / check / prepare / freeze / update / restart / recover /
+   * done / failed / rolledback`，**表外值 WARN + 丢弃、从不映射**
+   * （link-server `origin/main:src/model.rs:439-460`、`src/relay.rs:1408-1420`）。
+   * 两套词表零交集 ⇒ 相位在服务端恒为空。故映射做在**出中继这一跳**：
+   * 引擎内部 wire 与它的其它用法（WS 帧、日志、幂等表）**不动**。
+   *
+   * `ready`（B1 新增相位，下载完成待确认）不在契约十值内：契约未增补该值前映射为
+   * `prepare`（仍属准备腿、尚未安装），真相由 additive 的 `state=ready` +
+   * `step=staging` + `percent=100` 承载。link-server 词表增补后再改这一行。
+   */
+  private[neblink] val ContractPhases: Map[String, String] = Map(
+    "idle" -> "idle",
+    "checking" -> "check",
+    "preparing" -> "prepare",
+    "freezing" -> "freeze",
+    "updating" -> "update",
+    "restarting" -> "restart",
+    "recovering" -> "recover",
+    "completed" -> "done",
+    "aborted" -> "failed",
+    "rolled-back" -> "rolledback",
+    "ready" -> "prepare"
+  )
+
+  /** 出中继相位映射（单点；`None` = 不在表内 ⇒ 发 null，由服务端按缺相位处理）。 */
+  private[neblink] def contractPhaseOf(phaseWire: String): Option[String] =
+    ContractPhases.get(phaseWire)
+
+  /**
    * 远端更新状态回执帧（设备 → 中继 → 官网/发起端）：把 [[UpdateOrchestrator]] 的
    * 统一进度帧 `updateProgress` 封装为带 `requestId` 的上行控制帧 `remote_update_status`，
    * 覆盖开始/校验/换包/重启/完成/中止/回滚全相位与失败原因。
+   *
+   * 相位按契约 §B.2 十值发出（[[ContractPhases]]）；其余字段逐字转发。
+   * `reason` 保持本件冻结字面（hyphen 形式）**不映射**：契约只要求 reason 随
+   * failed/rolledback 相位出现，其字面归设备侧编排层所有、服务端逐字携带
+   * （link-server `src/routes.rs:2852-2862`、`src/relay.rs:1420-1424`）；§F.4 的
+   * 四字面（device_not_found / device_offline / outbound_queue_full / relay_timeout）
+   * 是服务端自己的传输层真相，设备从不发。
    */
   def remoteUpdateStatusFrame(requestId: String, progressFrame: Json): Json =
     val hc = progressFrame.hcursor
     Json.obj(
       "type" -> "remote_update_status".asJson,
       "requestId" -> requestId.asJson,
-      "phase" -> hc.downField("phase").as[Json].getOrElse(Json.Null),
+      "phase" -> hc
+        .downField("phase")
+        .as[String]
+        .toOption
+        .flatMap(contractPhaseOf)
+        .fold(Json.Null)(_.asJson),
       "state" -> hc.downField("state").as[Json].getOrElse(Json.Null),
       "messageKey" -> hc.downField("messageKey").as[Json].getOrElse(Json.Null),
       "reason" -> hc.downField("reason").as[Json].getOrElse(Json.Null),
@@ -1901,7 +2089,13 @@ object NeblinkRelayTunnel:
       "stepStartedAt" -> hc.downField("stepStartedAt").as[Json].getOrElse(Json.Null),
       "elapsedMs" -> hc.downField("elapsedMs").as[Json].getOrElse(Json.Null),
       "failedStep" -> hc.downField("failedStep").as[Json].getOrElse(Json.Null),
-      "error" -> hc.downField("error").as[Json].getOrElse(Json.Null)
+      "error" -> hc.downField("error").as[Json].getOrElse(Json.Null),
+      // additive READY 身份（UPDATE-UNIFIED §3.2.1 · link-server #4898 以帧为准）：
+      // 设备帧三键有值原样转发；无 READY 时设备帧带显式 null（UpdateFrames.scala），
+      // 包装层不丢键、原样透传 null —— 服务端据 null 清除已存的待装身份。
+      "readyVersion" -> hc.downField("readyVersion").as[Json].getOrElse(Json.Null),
+      "readyAt" -> hc.downField("readyAt").as[Json].getOrElse(Json.Null),
+      "readyLater" -> hc.downField("readyLater").as[Json].getOrElse(Json.Null)
     )
 
   /**

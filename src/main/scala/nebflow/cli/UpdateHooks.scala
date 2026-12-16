@@ -38,6 +38,7 @@ final case class DataPrecheckSettings(
 object DataPrecheckSettings:
   val DefaultMaxBytes: Long = 512L * 1024 * 1024
   val DefaultMaxFiles: Int = 8
+
   /** 体积/文件数硬上界：配置面也不能把停前门变成无界复制。 */
   val HardMaxBytes: Long = 8L * 1024 * 1024 * 1024
   val HardMaxFiles: Int = 64
@@ -80,11 +81,15 @@ final case class UpdateHooks(
         else Right(())
       _ <-
         if dataPrecheck.maxBytes <= 0 || dataPrecheck.maxBytes > DataPrecheckSettings.HardMaxBytes then
-          Left(s"dataPrecheck.maxBytes out of range (1..${DataPrecheckSettings.HardMaxBytes}): ${dataPrecheck.maxBytes}")
+          Left(
+            s"dataPrecheck.maxBytes out of range (1..${DataPrecheckSettings.HardMaxBytes}): ${dataPrecheck.maxBytes}"
+          )
         else Right(())
       _ <-
         if dataPrecheck.maxFiles <= 0 || dataPrecheck.maxFiles > DataPrecheckSettings.HardMaxFiles then
-          Left(s"dataPrecheck.maxFiles out of range (1..${DataPrecheckSettings.HardMaxFiles}): ${dataPrecheck.maxFiles}")
+          Left(
+            s"dataPrecheck.maxFiles out of range (1..${DataPrecheckSettings.HardMaxFiles}): ${dataPrecheck.maxFiles}"
+          )
         else Right(())
       _ <- dataPrecheck.sourceDir match
         case Some(d) =>
@@ -215,8 +220,7 @@ object UpdateHooks:
     // 3) CLI overrides (stand update --from)
     nonBlank(cli.get("pre-stop-hook")).foreach(p => h = h.copy(preStopHook = Some(p)))
     nonBlank(cli.get("post-start-hook")).foreach(p => h = h.copy(postStartHook = Some(p)))
-    if cli.get("data-precheck").contains("true") then
-      h = h.copy(dataPrecheck = h.dataPrecheck.copy(enabled = true))
+    if cli.get("data-precheck").contains("true") then h = h.copy(dataPrecheck = h.dataPrecheck.copy(enabled = true))
     nonBlank(cli.get("data-precheck-dir")).foreach { p =>
       h = h.copy(dataPrecheck = h.dataPrecheck.copy(sourceDir = Some(p)))
     }

@@ -806,6 +806,8 @@ final class FleetUpdateCoordinator(
   /** 相位映射（既有编排器七相位 → 本卡七阶段；本机腿用）。 */
   private def mapPhase(p: UpdatePhase): FleetStage = p match
     case UpdatePhase.Idle | UpdatePhase.Checking | UpdatePhase.Preparing => FleetStage.Preparing
+    // B1 新增的 READY（已下载待确认）仍属准备腿：编排器相位不受影响，本卡照旧读「准备中」。
+    case UpdatePhase.Ready => FleetStage.Preparing
     case UpdatePhase.Freezing => FleetStage.Preparing
     case UpdatePhase.Updating => FleetStage.Switching
     case UpdatePhase.Restarting => FleetStage.Restarting
