@@ -756,7 +756,10 @@ object GatewayMain extends IOApp:
             // 摘除围栏感知（围栏内 / 引用行 / 行内代码是正文）；先干跑记日志，再逐文件
             // 备份进 `.migrations/report-block-retired/backup/`，原子写；之后重建召回索引。
             // 失败不阻断启动（与上面各迁移同款纪律；失败不写标记 ⇒ 下次重试）。
-            nebflow.core.migration.ReportBlockMigration.runAtBoot()
+            // 2026-12-16 启动 OOM 批：召回索引重建（要读全部索引内会话，旧实现还会把全部
+            // payload 攒进一个 List ⇒ 数 GB 堆）不再挡在 gateway listening 之前；迁移本体
+            // 完成后在 Zone B 起后台纤维重建（见 reportBlockRecallRebuild）。
+            val reportBlockOutcome = nebflow.core.migration.ReportBlockMigration.runAtBoot()
             // LLM 日志记录（2026-09-13「默认关」批 + D-A 持久化）：启动时以
             // nebflow.json 顶层 `llmLog.enabled` 落盘值为准；**无落盘值 ⇒ 保持
             // 默认关**（`LlmLogWriter` 初值 = false）。显式改动过的值由此跨重启
@@ -2001,6 +2004,31 @@ object GatewayMain extends IOApp:
                                             // 自愈重试）；排除面（外部执行器/team 子代理不入库）由
                                             // stand-recall 既有分类规则单点承载，持久化路径零改动。
                                             val memoryRecallDaemon: IO[Unit] = nebflow.core.MemoryRecallDaemon.launch()
+                                            // report-block 迁移的召回索引重建（design §7 第 5 条）：
+                                            // 迁移只在有文件被改写时产出 Done；重建要读全部索引内会话
+                                            // （旧实现整表 payload 常驻内存），放到监听之后的后台纤维里，
+                                            // 不占启动关键路径。
+                                            val reportBlockRecallRebuild: IO[Unit] =
+                                              reportBlockOutcome match
+                                                case nebflow.core.migration.ReportBlockMigration.Outcome.Done(_, _) =>
+                                                  IO.blocking(
+                                                    nebflow.core.RecallEngine.update(
+                                                      PathUtil.dataRoot,
+                                                      source = "report-block-migration",
+                                                      rebuild = true
+                                                    )
+                                                  ).flatMap(st =>
+                                                    logger.info(
+                                                      s"report-block migration: recall index rebuilt " +
+                                                        s"(sessions=${st.sessions} messages=${st.messages})"
+                                                    )
+                                                  ).handleErrorWith(e =>
+                                                    logger.warn(
+                                                      s"report-block migration: recall rebuild failed: ${e.getMessage}"
+                                                    )
+                                                  ).start
+                                                    .void
+                                                case _ => IO.unit
                                             // Read-only listing of the retired managed-workspace
                                             // ledger: in-flight merge requests the old mechanism
                                             // left behind are logged one line each (panel/log
@@ -2144,7 +2172,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> reportBlockRecallRebuild *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源
