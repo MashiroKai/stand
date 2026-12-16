@@ -536,8 +536,8 @@
 .cq-btn:focus-visible,
 .dcp-mode-tab:focus-visible,
 .dcp-field-input:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--cq-fg);
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 
 @media (max-width: 480px) {

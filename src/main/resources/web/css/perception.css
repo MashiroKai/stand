@@ -453,7 +453,7 @@ html[data-theme="dark"] #perception-panel {
   padding: var(--ds-space-2) var(--ds-space-4);
   border: none;
   border-radius: var(--ds-radius-xl);
-  background: linear-gradient(180deg, var(--ask-green), var(--ask-green-deep));
+  background: var(--ask-green);
   color: #fff;
   font: inherit;
   font-size: var(--ds-fs-row);
