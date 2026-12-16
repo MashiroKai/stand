@@ -29,12 +29,10 @@
 //        不落 nf-md-img-fail；
 //     D6 坏本地链接（文件不存在）→ 回退普通 <a>（href = 原相对路径）；
 //     D7 不直连外域（img.test 零请求）、零 HEAD、每次代理 src 一致（不重复下载）。
-//   C 聊天面（真实气泡 DOM + enhanceChatMarkdownImages）：
-//     C1 块级链接图套 figure + 图注（alt = 链接文本）+ 满宽；
-//     C2 坏链接图回退普通链接（figure 外壳一并撤掉）；
-//     C3 行内链接图保持行内小图；普通链接不渲染成图。
-//   M 手机端（390×844）：
-//     M1 文档/聊天链接图不超视口宽、无横向溢出；M2 点图可开大图（lightbox）。
+//   M 手机端文档面（390×844）：
+//     M1 文档链接图不超视口宽、无横向溢出；M2 点图可开大图（lightbox）。
+//   （真实主会话聊天消息流里的链接图验收见 md-link-image-chat-face.spec.mjs——
+//    上一版这里在 document.body 上临时挂 .row>.bubble 的假「聊天面」已删除。）
 //
 // 运行：node tests/md-link-image-render.spec.mjs
 // 可选 env：SHOTS_DIR=<dir>
@@ -222,29 +220,6 @@ async function cleanShot(page) {
   await sleep(100);
 }
 
-/** 在真实页面里把一段 markdown 渲进聊天气泡（真实 utils + chatMdImages 管线）。 */
-async function renderChatBubble(page, md) {
-  return page.evaluate(async (text) => {
-    const { renderMarkdownWithMath } = await import('/js/utils.js');
-    const { enhanceChatMarkdownImages } = await import('/js/chatMdImages.js');
-    document.getElementById('qa-linkimg-row')?.remove();
-    const row = document.createElement('div');
-    row.id = 'qa-linkimg-row';
-    row.className = 'row';
-    row.style.cssText = window.innerWidth <= 500
-      ? 'position:fixed;left:0;right:0;top:56px;z-index:99999;margin:0;padding:12px;width:auto;max-width:none;background:var(--color-panel-solid,#fff);box-shadow:0 8px 24px rgba(0,0,0,.18);'
-      : 'width:420px;max-width:calc(100vw - 24px);margin:24px auto;position:relative;z-index:5;';
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble ai';
-    bubble.id = 'qa-linkimg-bubble';
-    bubble.innerHTML = renderMarkdownWithMath(text, false);
-    row.appendChild(bubble);
-    document.body.appendChild(row);
-    await enhanceChatMarkdownImages(bubble);
-    return true;
-  }, md);
-}
-
 /* ─────────────── 断言 ─────────────── */
 let failed = 0;
 function ok(cond, label, extra = '') {
@@ -307,76 +282,6 @@ try {
   ok(!hasImg(U.safe), 'U7 safe 档（外部消息）不自动取图', U.safe.slice(0, 140));
   ok(!hasImg(U.stream) && hasImg(U.final), 'U6 流式帧吞掉链接图、定稿帧出图', `stream=${U.stream.slice(0, 60)} final=${U.final.slice(0, 60)}`);
   ok(!hasImg(U.flagOff), 'U8 features.chatMarkdownImages:false 整块关闭链接图渲染（守住开关）', U.flagOff.slice(0, 120));
-
-  /* ── 聊天面（真实气泡） ── */
-  const CHAT_MD = [
-    '前文 [行内链接图](https://img.test/pic.png) 后文',
-    '',
-    '[块级链接图](https://img.test/pic.png)',
-    '',
-    '[坏聊天图](https://img.test/missing.png)',
-    '',
-    '[普通聊天链接](https://example.com/page)',
-  ].join('\n');
-  await renderChatBubble(page, CHAT_MD);
-  await sleep(700);
-  const C = await page.evaluate(() => {
-    const root = document.getElementById('qa-linkimg-bubble');
-    if (!root) return null;
-    const box = root.getBoundingClientRect();
-    const pick = (el) => {
-      const r = el.getBoundingClientRect();
-      return {
-        tag: el.tagName, cls: el.className, href: el.getAttribute('href') || '',
-        src: String(el.currentSrc || el.src || '').slice(0, 200),
-        alt: el.getAttribute('alt') || '', text: (el.textContent || '').trim().slice(0, 80),
-        nw: el.naturalWidth || 0, w: Math.round(r.width), h: Math.round(r.height),
-      };
-    };
-    return {
-      boxW: Math.round(box.width),
-      figures: [...root.querySelectorAll('.nf-md-figure')].map((f) => ({
-        caption: (f.querySelector('.nf-md-figcaption') || {}).textContent || '',
-        img: f.querySelector('img') ? pick(f.querySelector('img')) : null,
-      })),
-      inlineImgs: [...root.querySelectorAll('p img.nf-md-link-img')].map(pick),
-      allImgs: [...root.querySelectorAll('img')].map(pick),
-      fallbacks: [...root.querySelectorAll('a.nf-md-link-img-fallback')].map(pick),
-      anchors: [...root.querySelectorAll('a')].map((a) => ({ cls: a.className, text: (a.textContent || '').trim().slice(0, 40) })),
-    };
-  });
-  ok(!!C && C.figures.length === 1 && C.figures[0].caption === '块级链接图', 'C1 块级链接图套 figure + 图注 = 链接文本', JSON.stringify(C && C.figures));
-  ok(!!C && C.figures.length === 1 && C.figures[0].img && C.figures[0].img.nw > 0 && C.figures[0].img.w <= C.boxW,
-    'C1b 块级链接图真出图且不超气泡宽', JSON.stringify(C && C.figures[0] && C.figures[0].img));
-  ok(!!C && C.inlineImgs.length === 1 && C.inlineImgs[0].nw > 0 && C.inlineImgs[0].w < C.boxW,
-    'C3 行内链接图保持行内小图', JSON.stringify(C && C.inlineImgs));
-  ok(!!C && C.fallbacks.length === 1 && C.fallbacks[0].href === 'https://img.test/missing.png' && C.fallbacks[0].text === '坏聊天图',
-    'C2 坏链接图回退普通链接（figure 一并撤掉）', JSON.stringify(C && C.fallbacks));
-  ok(!!C && C.allImgs.every((i) => !/missing\.png/.test(i.src)), 'C2b 坏图 img 已不在 DOM');
-  ok(!!C && !C.allImgs.some((i) => /example\.com/.test(i.src)), 'C3b 普通链接不渲染成图');
-  await page.evaluate(() => document.getElementById('qa-linkimg-row')?.scrollIntoView({ block: 'center' }));
-  await sleep(200);
-  await cleanShot(page);
-  await page.screenshot({ path: join(SHOTS_DIR, 'desktop-chat-link-image.png') });
-  const figPt = await page.evaluate(() => {
-    const img = document.querySelector('#qa-linkimg-bubble .nf-md-figure img');
-    if (!img) return null;
-    img.scrollIntoView({ block: 'center' });
-    const r = img.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width };
-  });
-  if (figPt && figPt.w > 0) {
-    await page.mouse.click(figPt.x, figPt.y);
-    await sleep(700);
-    const lb = await page.evaluate(() => ({
-      on: !!document.querySelector('.nf-lightbox.on'),
-      imgs: [...document.querySelectorAll('.nf-lightbox img')].map((i) => String(i.currentSrc || i.src || '').slice(0, 160)),
-    }));
-    ok(lb.on && lb.imgs.some((s) => s.includes('/api/link/img?')), 'C4 点链接图可开大图（既有 lightbox）', JSON.stringify(lb));
-    await page.locator('.nf-lightbox > .nf-lightbox-close').click();
-    await page.waitForFunction(() => !document.querySelector('.nf-lightbox.on'), null, { timeout: 5000 });
-  } else ok(false, 'C4 点链接图可开大图（图不在）');
-  await page.evaluate(() => document.getElementById('qa-linkimg-row')?.remove());
 
   /* ── D 文档面（Canvas markdown viewer） ── */
   await openMdTab(page, { absPath: MD_PATH, content: MD_CONTENT, title: 'link-images.md' });
@@ -477,7 +382,7 @@ try {
     await page.locator('.nf-lightbox > .nf-lightbox-close').click();
     await page.waitForFunction(() => !document.querySelector('.nf-lightbox.on'), null, { timeout: 5000 });
   } else ok(false, 'D1c 点本地链接图 → 统一灯箱画廊（图不在）');
-  writeFileSync(join(SHOTS_DIR, 'readings.json'), JSON.stringify({ U, C, D, proxyReqs, nfReqs }, null, 2));
+  writeFileSync(join(SHOTS_DIR, 'readings.json'), JSON.stringify({ U, D, proxyReqs, nfReqs }, null, 2));
 
   /* ── M 手机端（390×844） ── */
   const mobile = await boot(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -526,40 +431,9 @@ try {
     await mp.waitForFunction(() => !document.querySelector('.nf-lightbox.on'), null, { timeout: 5000 });
   } else ok(false, 'M2 手机端点链接图开大图（图不在）');
 
-  // 手机端聊天面：另起一页（不叠在文档页签上）渲染真实气泡并截图
-  const mobileChat = await boot(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  const mcp = mobileChat.page;
-  await renderChatBubble(mcp, CHAT_MD);
-  await sleep(800);
-  const MC = await mcp.evaluate(() => {
-    const root = document.getElementById('qa-linkimg-bubble');
-    if (!root) return null;
-    const r = root.getBoundingClientRect();
-    const imgs = [...root.querySelectorAll('img')].map((im) => {
-      const b = im.getBoundingClientRect();
-      return { alt: im.getAttribute('alt') || '', nw: im.naturalWidth || 0, w: Math.round(b.width), right: Math.round(b.right) };
-    });
-    return {
-      boxW: Math.round(r.width), boxRight: Math.round(r.right), innerWidth: window.innerWidth,
-      scrollWidth: document.documentElement.scrollWidth,
-      figures: root.querySelectorAll('.nf-md-figure').length,
-      fallbacks: root.querySelectorAll('a.nf-md-link-img-fallback').length,
-      imgs,
-    };
-  });
-  ok(!!MC && MC.imgs.filter((i) => i.nw > 0).length === 2 && MC.figures === 1 && MC.fallbacks === 1,
-    'M3 手机端聊天链接图（块级 figure + 行内图 + 败链回退）', JSON.stringify(MC));
-  ok(!!MC && MC.imgs.every((i) => i.right <= MC.innerWidth + 1) && MC.scrollWidth <= MC.innerWidth + 1,
-    'M3b 手机端聊天气泡无横向溢出', JSON.stringify(MC && { innerWidth: MC.innerWidth, scrollWidth: MC.scrollWidth, imgs: MC.imgs }));
-  await mcp.evaluate(() => document.getElementById('qa-linkimg-row')?.scrollIntoView({ block: 'center' }));
-  await sleep(250);
-  await cleanShot(mcp);
-  await mcp.screenshot({ path: join(SHOTS_DIR, 'mobile-chat-link-image.png') });
-  ok(mobile.pageErrors.length === 0 && mobileChat.pageErrors.length === 0, 'M4 手机端零 pageerror',
-    [...mobile.pageErrors, ...mobileChat.pageErrors].join(' | '));
-  writeFileSync(join(SHOTS_DIR, 'mobile-readings.json'), JSON.stringify({ MV, MC, proxyReqs: proxyReqs.length, nfReqs: nfReqs.length }, null, 2));
+  ok(mobile.pageErrors.length === 0, 'M3 手机端文档面零 pageerror', mobile.pageErrors.join(' | '));
+  writeFileSync(join(SHOTS_DIR, 'mobile-readings.json'), JSON.stringify({ MV, proxyReqs: proxyReqs.length, nfReqs: nfReqs.length }, null, 2));
   await mobile.ctx.close();
-  await mobileChat.ctx.close();
 } finally {
   await browser.close();
   webServer.close();
