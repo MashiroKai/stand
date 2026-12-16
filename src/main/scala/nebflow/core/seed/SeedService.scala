@@ -769,14 +769,6 @@ object SeedService:
     }
 
   // ── helpers ──────────────────────────────────────────────
-  private def writeIfAbsent(path: os.Path, content: Option[String]): Boolean =
-    content match
-      case Some(text) if !os.exists(path) =>
-        os.makeDir.all(path / os.up)
-        os.write.over(path, text)
-        true
-      case _ => false
-
   private def join(base: os.SubPath, child: os.SubPath): os.SubPath =
     os.SubPath(s"${base.toString}/${child.toString}")
 

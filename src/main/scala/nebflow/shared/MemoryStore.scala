@@ -150,13 +150,6 @@ object MemoryStore:
     if clean.isEmpty then None
     else getBotSoulCache(clean).get.unsafeRunSync().flatten
 
-  /**
-   * 旧位读取（`agents/<name>/memory.md`）——**归档/诊断面**用（孤儿记忆清单、
-   * 迁移前快照）。注入路径请用 [[loadSoulMemory]]（含回落语义）。
-   */
-  def loadAgentMemory(agentName: String): Option[String] =
-    getAgentCache(agentName).get.unsafeRunSync().flatten
-
   def loadTeamAgentMemory(teamName: String, agentName: String): Option[String] =
     getTeamAgentCache(teamName, agentName).get.unsafeRunSync().flatten
 
@@ -246,14 +239,6 @@ object MemoryStore:
   def userPreview: Option[String] = preview(userMemoryPath)
   def agentPreview(agentName: String): Option[String] = preview(agentMemoryPath(agentName))
 
-  /** Soul 预览（双读，与 [[loadSoulMemory]] 同判据）。 */
-  def soulPreview(agentName: String): Option[String] =
-    preview(soulMemoryPath).orElse(preview(agentMemoryPath(agentName)))
-
-  def botSoulPreview(botId: String): Option[String] =
-    val clean = botId.trim
-    if clean.isEmpty then None else preview(botSoulPath(clean))
-
   def teamAgentPreview(teamName: String, agentName: String): Option[String] =
     preview(teamAgentMemoryPath(teamName, agentName))
 
@@ -264,14 +249,6 @@ object MemoryStore:
 
   def userExists: Boolean = fileExists(userMemoryPath)
   def agentExists(agentName: String): Boolean = fileExists(agentMemoryPath(agentName))
-
-  /** Soul 存在性（双读）。 */
-  def soulExists(agentName: String): Boolean =
-    fileExists(soulMemoryPath) || fileExists(agentMemoryPath(agentName))
-
-  def botSoulExists(botId: String): Boolean =
-    val clean = botId.trim
-    clean.nonEmpty && fileExists(botSoulPath(clean))
 
   def teamAgentExists(teamName: String, agentName: String): Boolean =
     fileExists(teamAgentMemoryPath(teamName, agentName))

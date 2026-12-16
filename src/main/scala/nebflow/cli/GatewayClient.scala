@@ -116,28 +116,6 @@ class GatewayClient(baseUri: String, token: String):
     catch case _: Exception => false
   }
 
-  /** POST /api/chat with SSE streaming — calls handler for each SSE event */
-  def chatStream(body: Json, onEvent: String => IO[Unit]): IO[Unit] = IO.blocking {
-    val uri = Uri.unsafeParse(s"$baseUri/api/chat/stream").withParam("token", token)
-    val resp = basicRequest
-      .post(uri)
-      .header("Authorization", s"Bearer $token")
-      .header("Content-Type", "application/json")
-      .header("Accept", "text/event-stream")
-      .body(body.noSpaces)
-      .response(asStringAlways)
-      .send(backend)
-    if !resp.code.isSuccess then throw new RuntimeException(GatewayClient.requestError(resp.code.code, resp.body))
-    val respBody: String = resp.body
-    // Parse SSE events: data: {...}\n\n
-    respBody.split("\n\n").filter(_.nonEmpty).foreach { block =>
-      val dataLines = block.linesIterator
-        .filter(_.startsWith("data: "))
-        .map(_.stripPrefix("data: "))
-        .mkString("\n")
-      if dataLines.nonEmpty then onEvent(dataLines).unsafeRunSync()
-    }
-  }
 end GatewayClient
 
 object GatewayClient:

@@ -131,12 +131,6 @@ object FreezeNotice:
   def inMergeWindow(i: Item): Boolean =
     i.tier == Tier.Silent && familyOfItem(i) != DeterministicFamily
 
-  /** 该冻结是否属 provider 故障族（基础设施故障，不是任务失败）。 */
-  def infraFamily(line: String): Boolean =
-    val w = Option(line).getOrElse("")
-    if !w.startsWith(DelegateFreeze.WirePrefix) then false
-    else FreezeDisplay.isInfraReasonCode(w.stripPrefix(DelegateFreeze.WirePrefix).stripPrefix(":"))
-
   /** 是否静默（provider 故障族 = 零向上通知）。 */
   def silent(line: String, detail: String = ""): Boolean = tierOfLine(line, detail) == Tier.Silent
 
@@ -170,19 +164,6 @@ object FreezeNotice:
    */
   private def receiptWhy(payload: String): String =
     Option(payload).toList.flatMap(_.split('\n')).find(_.startsWith("WHY:")).getOrElse("").take(400)
-
-  /** 回执 payload → 错误类型族（与合并窗口同一个归并键；非回执 ⇒ None）。 */
-  def receiptFamilyOf(payload: String): Option[String] =
-    receiptReasonOf(payload).map { r =>
-      val d = DelegateFreeze.stripTriggerDiagnosis(receiptWhy(payload))
-      ProviderFault.familyOf(d) match
-        case Some(f) => ProviderFault.familyWire(f)
-        case None =>
-          if tierOfReason(r, d) == Tier.Escalate then DeterministicFamily
-          else if r == DelegateFreeze.Reason.CancelledByQuota then
-            ProviderFault.familyWire(ProviderFault.Family.QuotaBalance)
-          else UnclassifiedProviderFamily
-    }
 
   /** 该回执是否静默族（provider 故障族 = 解开也不许向作者冒泡）。 */
   def receiptSilent(payload: String): Boolean =
@@ -555,9 +536,6 @@ object FreezeNotice:
     autoResumes
       .merge(key, AutoResume(1, now), (a, b) => AutoResume(a.attempts + b.attempts, now))
       .attempts
-
-  /** 台账复位（测试/复盘）。 */
-  def resetAutoResumes(): Unit = autoResumes.clear()
 
   // ── ④ 合并窗口（同类型只汇报一条）────────────────────────────────────────
 

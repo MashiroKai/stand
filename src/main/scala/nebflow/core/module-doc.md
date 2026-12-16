@@ -52,7 +52,6 @@
 | [`ratelimit.scala`](ratelimit.scala) | 定义: RateLimiter |
 | [`reminders.scala`](reminders.scala) | Plugin-surface change payload: the rendered `# Plugin Catalog` section as it was last visible to the session ( |
 | [`repl.scala`](repl.scala) | 定义: Repl |
-| [`replUi.scala`](replUi.scala) | REPL 与 UI 层的桥接接口 |
 
 ## 子模块（33）
 

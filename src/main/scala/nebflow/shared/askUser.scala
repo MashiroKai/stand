@@ -142,15 +142,11 @@ object AskUser:
   def setHandler(h: List[AskItem] => IO[List[String]]): Unit =
     handler.set(Some(h))
 
-  def clearHandler(): Unit =
-    handler.set(None)
-
   def ask(items: List[AskItem]): IO[List[String]] =
     handler.get() match
       case Some(h) => h(items)
       case None => IO.raiseError(new Exception("AskUser not available in non-interactive mode"))
 
-  def isInteractive: Boolean = handler.get().isDefined
 end AskUser
 
 /**

@@ -59,12 +59,6 @@ object DelegateTool extends Tool:
     """[finish] For implementation tasks, reconnaissance and a decision are intermediate steps: continue the authorized implementation and checks, and map each acceptance criterion to its artifact and verification before ending. Your deliverable goes into `Finish(summary)` — the call is what the caller receives, so put the work result first, self-contained, with the verification evidence, and list produced files under `artifacts`. Commit changes on your branch before calling Finish when the task produces them. If the task could not be completed, say the blocker plainly under `issues` — there is no separate blocked channel. Your identity and workspace remain open for Mail after this round. Once your branch passes full green verification, merge it promptly into the local baseline branch (or the project's local integration line) by default unless the task specifies otherwise, and state plainly what landed or sits on which branch. Do not push, publish, tag, promote to `main`/release lines, or restart production services without explicit author approval."""
 
   /**
-   * 执行面终态契约行（retire-report-block PR A）：逐字引用 [[Defaults.FinishRule]]，
-   * 与节点脚注 / subagent 首条消息同源（禁复制改写）。
-   */
-  val FinishLine: String = nebflow.shared.Defaults.FinishRule
-
-  /**
    * D12-b reset 警示行（delegate reset 零闸治理，作者裁定 2026-10-23）：就地腿
    * delegate 与根会话/人/其他会话共享检出区座位，任意一方一条 reset 系命令即
    * 清掉**未持久化**的进行中工作（auto-all 顶档下危险命令清单是死信——闸面

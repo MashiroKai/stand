@@ -66,8 +66,6 @@ final case class BoundTarget(
 object BoundTarget:
   val TypeDoc: String = "doc"
   val TypeBot: String = "bot"
-  val TypeImage: String = "image"
-  val TypeTask: String = "task"
 
   val ParamShortDocMaxChars: String = "shortDocMaxChars"
   val ParamSelectionWindowChars: String = "selectionWindowChars"

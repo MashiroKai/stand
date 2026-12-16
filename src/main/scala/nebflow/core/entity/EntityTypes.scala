@@ -519,13 +519,3 @@ case class NodeResult(
    */
   retryable: Boolean = false
 )
-
-/** Runtime context for a flow execution. */
-case class FlowExecContext(
-  flowName: String,
-  taskInput: String,
-  nodeOutputs: Map[String, String] = Map.empty, // nodeId -> output
-  nodeSlots: Map[String, Map[String, Json]] = Map.empty, // nodeId -> slot name -> value
-  loopCounts: Map[String, Int] = Map.empty, // edge -> traversal count
-  totalLoops: Int = 0
-)

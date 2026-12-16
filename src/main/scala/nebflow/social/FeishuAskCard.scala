@@ -42,9 +42,6 @@ object FeishuAskCard:
   /** S-3: the free-text entry button. */
   val OtherCopy = "其他…"
 
-  /** S-4: the form submit button. */
-  val SubmitCopy = "提交"
-
   /**
    * S-5: the degraded-text header. `{reason}` names the fact that forced the
    * fallback — never a generic "failed".

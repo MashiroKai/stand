@@ -4290,9 +4290,6 @@ private[gateway] object PresenceRoutes:
 
   // ── Flow editor helpers ──────────────────────────────────
 
-  private def isValidFlowName(name: String): Boolean =
-    name.nonEmpty && name.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*$") && !name.contains("..")
-
   private def isValidAgentName(name: String): Boolean =
     name.nonEmpty && name.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*$") && !name.contains("..")
 

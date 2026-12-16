@@ -602,18 +602,6 @@ object WikiIndex:
     }
 
   /**
-   * Full paragraph index of one document: block paragraphs + heading
-   * sections, line-ordered, capped at [[ParagraphMaxPerDoc]].
-   */
-  def paragraphsOf(
-    lines: Vector[String],
-    mask: Vector[Boolean],
-    headings: List[WikiHeading],
-    fmOffset: Int
-  ): List[WikiParagraph] =
-    paragraphIndex(lines, mask, headings, fmOffset)._1
-
-  /**
    * Paragraph index PLUS the raw block face (edge anchor → raw paragraph body)
    * that only the term tag parser consumes.
    */

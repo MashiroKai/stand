@@ -51,7 +51,6 @@
 | [`paths.scala`](paths.scala) | Cross-platform path utilities. On Windows, os.Path("D:\\foo") fails when os.pwd is on C: drive |
 | [`protocol.scala`](protocol.scala) | Injection source marker (任务 P): when a message was injected by a tool rather than typed by the user, this reco |
 | [`retry.scala`](retry.scala) | 重试/退避组合子(Phase 3 去重的公共层)。本步**零调用点改动**:只新增组合子 与测试,各站点迁移由后续步逐个做;迁移纪律 = 先对照下表逐项核对语义, |
-| [`terminal.scala`](terminal.scala) | ANSI 转义码和终端工具 |
 
 ## 依赖的兄弟模块
 

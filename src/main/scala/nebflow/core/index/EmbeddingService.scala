@@ -201,10 +201,4 @@ object EmbeddingService:
 
   end embed
 
-  /** The common call shape: resolve hot, then embed; off/failure ⇒ `None`. */
-  def embedResolved(texts: List[String], configPath: Option[String] = None): IO[Option[List[List[Float]]]] =
-    resolveSettings(configPath) match
-      case None => IO.pure(None)
-      case Some(st) => embed(st, texts)
-
 end EmbeddingService

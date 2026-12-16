@@ -24,7 +24,6 @@ final case class LoopMessage(role: LoopMessageRole, content: Json)
 sealed trait AbortCause extends Product with Serializable
 
 object AbortCause:
-  case object UserRequested extends AbortCause
   final case class External(reason: String) extends AbortCause
 
 /**

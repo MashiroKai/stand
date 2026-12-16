@@ -407,18 +407,6 @@ object NodeTools:
     )
 
   /**
-   * 悬空提示——**已声明**变体（nodegate 方案件 §1(ii) C-ii ① + §7#6：把「忘了」与
-   * 「有意」在决策当下区分开）：`dangling=true` 建位的 ⚠ 行带 declared 标记，文案
-   * 从「未声明（可疑）」升级为「已声明（预期）」。零新持久字段（wiringGap 派生键
-   * 不动，`ProjectTypes` 序列化链零改动）；声明动作另落审计事件 `dangling-declared`。
-   */
-  def wiringGapHintDeclared(nodeName: String, nodeId: String): List[String] =
-    List(
-      s"⚠ node '$nodeName' ($nodeId) declared dangling=true — the missing out edge is INTENTIONAL (no delivery, no root notify). " +
-        "Its result is retained and is auto-delivered once an out edge is wired. (dangling=true)"
-    )
-
-  /**
    * **The pass-consumer judgement single point** (design card §1.3 / §3.1, verbatim):
    *
    * ```

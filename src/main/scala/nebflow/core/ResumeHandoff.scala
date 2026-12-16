@@ -635,32 +635,6 @@ object ResumeHandoff:
     end if
   end plan
 
-  /** 中段悬挂就地修补（紧随该 assistant 消息插一条 tool_result 消息）。 */
-  private def repairMidHistory(
-    transcript: List[Message],
-    midCalls: List[(Int, (ContentBlock.ToolUse, String))],
-    cause: Cause
-  ): (List[Message], Int) =
-    if midCalls.isEmpty then (transcript, 0)
-    else
-      val byIdx = midCalls.groupBy(_._1).view.mapValues(_.map(_._2)).toMap
-      val out = scala.collection.mutable.ListBuffer.empty[Message]
-      var repaired = 0
-      transcript.zipWithIndex.foreach { (m, i) =>
-        out += m
-        byIdx.get(i).foreach { calls =>
-          repaired += calls.size
-          out += Message(
-            MessageRole.User,
-            Right(calls.map { case (u, n) =>
-              ContentBlock.ToolResult(u.id, midHistoryRepairText(cause, n, u.id), Some(true))
-            }),
-            source = Some(Source)
-          )
-        }
-      }
-      (out.toList, repaired)
-
   /**
    * 交接单 → `AgentCommand.UserInput`（注入载荷单点；各腿不得自行构造）。
    *

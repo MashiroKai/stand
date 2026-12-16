@@ -37,6 +37,5 @@ object ReadResult:
  * 的区别恰在这里：弃尾是报告出来的，不是静默归零（对齐 [[nebflow.db]] 头注与
  * AtomicJson journal 残尾纪律；中间坏帧则升级为 [[ReadResult.Corrupt]]）。
  */
-final case class StreamRead[A](records: List[A], tornTailDropped: Int):
-  def mapRecords[B](f: A => B): StreamRead[B] = copy(records = records.map(f))
+final case class StreamRead[A](records: List[A], tornTailDropped: Int)
 end StreamRead

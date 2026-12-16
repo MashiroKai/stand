@@ -380,9 +380,6 @@ class OpenAiAdapter(
 
   end toOpenAiMessages
 
-  private def toOpenAiTools(tools: List[ToolDefinition]): Json =
-    Json.fromValues(OpenAiAdapter.serializeToolsForWire(tools))
-
   // ── WebSearch P0: provider-native search injection ─────────────────
   // Injection shapes per provider (SearchProviderResolver.capabilityFor):
   //   zhipu  → {"type":"web_search","web_search":{"search_result":true}}

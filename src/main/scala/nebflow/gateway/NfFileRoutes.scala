@@ -54,16 +54,6 @@ object NfFileRoutes:
     wsDropboxBytes = cWsDropboxBytes.get()
   )
 
-  def resetOutboundMetrics(): Unit =
-    cTicketRequests.set(0)
-    cDescribeRequests.set(0)
-    cFileBodyRequests.set(0)
-    cFileBodyBytes.set(0)
-    cObjBodyRequests.set(0)
-    cObjBodyBytes.set(0)
-    cWsHistoryBytes.set(0)
-    cWsDropboxBytes.set(0)
-
   /**
    * 判据拒的日志可见性（Pop 图片 403 批 2026-10-24）：修前 `/api/nf-file` 的
    * 403 全族（verdict 判据拒 + 票拒）**零日志**——前端只回「Failed to render:

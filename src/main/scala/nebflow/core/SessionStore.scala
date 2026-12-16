@@ -377,13 +377,6 @@ class SessionStore(
           )
       case None => IO.pure(Right(None))
 
-  /** 旧档 ui.json 的 db 影子恢复读（C8）：影子面 Present ⇒ 按卷序拼接后取最新窗口（MaxStoredUiMessages）。 */
-  private def uiShadow(sessionId: String): IO[List[UiMessage]] =
-    uiShadowStrict(sessionId).map {
-      case Right(Some(windowed)) => windowed
-      case _ => Nil
-    }
-
   /** UI 帧写穿（C8）：把裁剪前入队的增量帧追加进影子流（真正 append-only）；best-effort。 */
   private def shadowUiAppend(sessionId: String): IO[Unit] =
     dbHandle match
@@ -700,33 +693,16 @@ class SessionStore(
   /** Optional hook — called with sessionId after any session data change. */
   private var sessionChangedHook: Option[String => IO[Unit]] = None
 
-  /**
-   * Optional hook — called with sessionId when a session is deleted
-   * (datalayer-spec 批 2026-10-30：索引层删片锚点——§4.3 三处写路径之一；
-   * 与 sessionChangedHook 同为既有单缝机制，不新增写面)。
-   */
-  private var sessionDeletedHook: Option[String => IO[Unit]] = None
-
   /** Register a callback invoked after session data changes (messages saved, session created/deleted). */
   def setSessionChangedHook(hook: String => IO[Unit]): Unit =
     sessionChangedHook = Some(hook)
-
-  /** Register a callback invoked when a session is deleted (index-layer prune anchor). */
-  def setSessionDeletedHook(hook: String => IO[Unit]): Unit =
-    sessionDeletedHook = Some(hook)
 
   private def notifySessionChanged(sessionId: String): IO[Unit] =
     sessionChangedHook match
       case Some(hook) => hook(sessionId).handleErrorWith(_ => IO.unit)
       case None => IO.unit
 
-  private def notifySessionDeleted(sessionId: String): IO[Unit] =
-    sessionDeletedHook match
-      case Some(hook) => hook(sessionId).handleErrorWith(_ => IO.unit)
-      case None => IO.unit
-
   private val indexFile = sessionsDir / "_index.json"
-  private val indexTempFile = sessionsDir / "_index.json.tmp"
 
   /** 第 `gen` 代索引备份（1 = 最近一次可解析落盘前的主档；见 [[SessionStore.IndexBackupGenerations]]）。 */
   private def indexBackupFile(gen: Int): os.Path = sessionsDir / s"_index.json.bak.$gen"
@@ -1757,33 +1733,6 @@ class SessionStore(
   def getSessionMeta(id: String): IO[Option[SessionMeta]] =
     indexRef.get.map { case (_, sessions, _) => sessions.find(_.id == id) }
 
-  /**
-   * Find an existing session by name and flowName. Used to reuse flow agent
-   *  sessions across server restarts instead of creating new (empty) ones.
-   *  Prefers sessions with actual message content (non-empty .json file).
-   */
-  def findSessionByName(name: String, flowName: String): IO[Option[SessionMeta]] =
-    indexRef.get.flatMap { case (_, sessions, _) =>
-      val matching = sessions.filter(s => s.name == name && s.flowName.contains(flowName))
-      matching match
-        case Nil => IO.pure(None)
-        case one :: Nil => IO.pure(Some(one))
-        case multiple =>
-          // Sort by updatedAt descending, prefer sessions with messages on disk
-          val sorted = multiple.sortBy(_.updatedAt)(Ordering[Long].reverse)
-          sorted
-            .foldLeft(IO.pure(None: Option[SessionMeta])) { (acc, meta) =>
-              for
-                prev <- acc
-                result <-
-                  if prev.isDefined then IO.pure(prev)
-                  else hasMessagesOnDisk(meta.id).map(if _ then Some(meta) else None)
-              yield result
-            }
-            .map(_.orElse(sorted.headOption))
-      end match
-    }
-
   /** Check if a session has non-empty messages on disk. */
   private def hasMessagesOnDisk(id: String): IO[Boolean] =
     IO.blocking {
@@ -2022,7 +1971,7 @@ class SessionStore(
     yield meta
 
   def deleteSession(id: String): IO[Unit] =
-    withLegacyWrite(id)(deleteSessionData(id)) *> notifySessionDeleted(id)
+    withLegacyWrite(id)(deleteSessionData(id))
 
   private def deleteSessionData(id: String): IO[Unit] =
     indexRef
