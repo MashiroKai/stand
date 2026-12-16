@@ -1,13 +1,16 @@
 package nebflow.gateway
 
 import cats.effect.IO
+import io.circe.Json
 import io.circe.parser.parse
+import io.circe.syntax.*
 import nebflow.core.browser.BrowserRecording
+import nebflow.core.media.{FfmpegCapability, FfmpegOnDemand}
 import org.http4s.*
+import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.`Content-Type`
 
 import java.nio.file.{Files, Path, Paths, StandardCopyOption}
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 视频 720p 低码率预览码流腿（媒体压缩批 P2，2026-12-16 · 作者拍板 Q3 做）。
@@ -17,17 +20,21 @@ import java.util.concurrent.ConcurrentHashMap
  *   · 命中：强 ETag=`"<vCid>"` + `private, max-age=31536000, immutable` + **单段 Range**
  *     （206/Content-Range/Accept-Ranges，`<video>` seek 必需）；
  *   · 未命中：懒转码（并发 1、墙钟 300s、CRF 30 / 720 长边 / AAC 96k / faststart）；
- *   · 诚实回退（绝不让 ?vp=1 变成失败面）：未触发（≤8 MiB 且 长边 ≤1280 且 时长 ≤15s）、
- *     扩展名不在白名单、缺 ffmpeg / ffmpeg 无 libx264+aac+mp4（例如 Playwright 精简构建）、
- *     探测/转码失败/超时 ⇒ **原视频流**（带 Range + `private, max-age=300`）。
+ *   · 诚实回退（原视频流，带 Range + `private, max-age=300`）：未触发（≤8 MiB 且 长边
+ *     ≤1280 且 时长 ≤15s）、扩展名不在白名单、探测/转码失败/超时；
+ *   · 缺可用 ffmpeg（解析不到或能力不足，例如 Playwright 精简构建）⇒ 启动/加入单飞按需下载
+ *     （[[FfmpegOnDemand]]，缓存位 `<dataRoot>/cache/ffmpeg/`），同时 `?vp=1` 返回 **503 +
+ *     JSON** `reason=ffmpeg_downloading`（下载中）或 `ffmpeg_unavailable`（离线/校验失败/
+ *     平台不支持，带冷却）；前端据此静默留在原画质。下载完成后后续 `?vp=1` 自然可用。
  *
- * ffmpeg 解析（复用 BrowserRecording 的解析顺序 + 新增 `media.ffmpegPath` 配置）：
- *   1. `nebflow.json` 的 `media.ffmpegPath`（显式配置永远赢）；
+ * ffmpeg 解析（复用 BrowserRecording 的解析顺序 + `media.ffmpegPath` 配置 + 按需下载缓存）：
+ *   1. `nebflow.json` / `stand.json` 的 `media.ffmpegPath`（显式配置永远赢）；
  *   2. env `NEBFLOW_RECORDER_FFMPEG`（BrowserRecording 既有环境键）；
  *   3. Playwright 浏览器缓存里的 `ffmpeg-*`；
- *   4. PATH 的 `ffmpeg` / `ffmpeg.exe`。
+ *   4. PATH 的 `ffmpeg` / `ffmpeg.exe`；
+ *   5. 已下载缓存 `<dataRoot>/cache/ffmpeg/ffmpeg(.exe)`（最末项）。
  * 解析到之后还要过**能力探测**（`-encoders` 含 libx264 + aac、`-muxers` 含 mp4）——
- * Playwright 精简构建会被诚实判为不可用而回退原视频。
+ * 解析链逐项找第一个可用（存在 + 能力通过）的二进制。
  */
 object VideoPreview:
 
@@ -60,10 +67,6 @@ object VideoPreview:
 
   /** 转码并发闸 = 1（后台队列语义：同一时刻只转一条）。 */
   private val transcodeGate = new java.util.concurrent.Semaphore(1)
-
-  /** 能力探测缓存（binary 路径 → (mtimeMs, ok)）。 */
-  private final case class CapEntry(mtimeMs: Long, ok: Boolean)
-  private val capCache = new ConcurrentHashMap[String, CapEntry]()
 
   /** `vCid = sha256("<cid>:vp")` 前 32 hex。 */
   def vCid(cid: String): String =
@@ -103,48 +106,51 @@ object VideoPreview:
       .flatMap(dir => exts.iterator.map(e => Paths.get(dir, name + e)))
       .find(p => Files.isRegularFile(p))
 
+  /** 解析链候选（顺序：configured → env → Playwright → PATH → 已下载缓存最末）。 */
+  private def candidatePaths(
+    configured: => Option[Path],
+    env: String => Option[String],
+    osName: String,
+    onPathLookup: (String, String => Option[String], String) => Option[Path],
+    cacheDir: os.Path
+  ): List[Path] =
+    val fromEnvOrPlaywright = BrowserRecording.ffmpegExecutable(env, osName).toList
+    val fromPath = onPathLookup("ffmpeg", env, osName).toList
+    val downloaded = FfmpegOnDemand.installedBinary(cacheDir, osName).toList
+    configured.toList ++ fromEnvOrPlaywright ++ fromPath ++ downloaded
+
   /**
    * 解析顺序：`media.ffmpegPath` 配置 → env `NEBFLOW_RECORDER_FFMPEG` → Playwright 缓存 →
-   * PATH。只返回**真实存在**的可执行文件（"ffmpeg" 名义存在不可检时由能力探测兜底拒绝）。
+   * PATH → 已下载缓存（最末）。只返回**真实存在**的可执行文件（"ffmpeg" 名义存在不可检时由
+   * 能力探测兜底拒绝）。
    */
   def resolveFfmpeg(
     configured: => Option[Path] = configuredFfmpegPath(),
     env: String => Option[String] = sys.env.get,
     osName: String = System.getProperty("os.name", ""),
-    onPathLookup: (String, String => Option[String], String) => Option[Path] = onPath
+    onPathLookup: (String, String => Option[String], String) => Option[Path] = onPath,
+    cacheDir: os.Path = FfmpegOnDemand.defaultCacheDir
   ): Option[Path] =
-    val fromEnvOrPlaywright = BrowserRecording.ffmpegExecutable(env, osName).toList
-    val candidates = configured.toList ++ fromEnvOrPlaywright ++ onPathLookup("ffmpeg", env, osName).toList
-    candidates.iterator
+    candidatePaths(configured, env, osName, onPathLookup, cacheDir).iterator
       .filter(p => Files.isRegularFile(p))
-      .find(p => true)
+      .find(_ => true)
 
-  /** 能力探测：ffmpeg 是否具备 libx264 编码器 + aac 编码器 + mp4 muxer。带 mtime 缓存。 */
+  /** 解析链里第一个**存在且能力通过**的 ffmpeg；全无 ⇒ None（调用方触发按需下载）。 */
+  def resolveUsableFfmpeg(
+    configured: => Option[Path] = configuredFfmpegPath(),
+    env: String => Option[String] = sys.env.get,
+    osName: String = System.getProperty("os.name", ""),
+    onPathLookup: (String, String => Option[String], String) => Option[Path] = onPath,
+    cacheDir: os.Path = FfmpegOnDemand.defaultCacheDir,
+    supports: Path => Boolean = supportsFullTranscode
+  ): Option[Path] =
+    candidatePaths(configured, env, osName, onPathLookup, cacheDir).iterator
+      .filter(p => Files.isRegularFile(p))
+      .find(supports)
+
+  /** 能力探测：ffmpeg 是否具备 libx264 编码器 + aac 编码器 + mp4 muxer（单点在 FfmpegCapability）。 */
   def supportsFullTranscode(bin: Path): Boolean =
-    try
-      val key = bin.toAbsolutePath.toString
-      val mtime = Files.getLastModifiedTime(bin).toMillis
-      Option(capCache.get(key)) match
-        case Some(e) if e.mtimeMs == mtime => e.ok
-        case _ =>
-          val ok = probeEncoders(bin)
-          capCache.put(key, CapEntry(mtime, ok))
-          ok
-    catch case _: Throwable => false
-
-  private def probeEncoders(bin: Path): Boolean =
-    val enc = runCapture(Seq(bin.toString, "-hide_banner", "-encoders"))
-    val mux = runCapture(Seq(bin.toString, "-hide_banner", "-muxers"))
-    val hasX264 = enc.exists(l => l.contains("libx264"))
-    val hasAac = enc.exists(l => l.split("\\s+").contains("aac"))
-    val hasMp4 = mux.exists(l => l.split("\\s+").contains("mp4"))
-    hasX264 && hasAac && hasMp4
-
-  private def runCapture(args: Seq[String]): List[String] =
-    try
-      val r = os.proc(args).call(check = false, mergeErrIntoOut = true, timeout = 15000L)
-      r.out.text().linesIterator.toList
-    catch case _: Throwable => Nil
+    FfmpegCapability.supportsFullTranscode(bin)
 
   /** ffprobe 探测（同级目录优先，否则 PATH）；失败 ⇒ None。 */
   private[gateway] final case class VideoInfo(durationS: Double, width: Int, height: Int)
@@ -277,16 +283,19 @@ object VideoPreview:
   // ── HTTP 腿 ────────────────────────────────────────────────────────────
 
   /**
-   * `?vp=1` 入口：命中/懒转码成功 ⇒ 预览码流（Range + immutable）；否则原视频流。
-   *  `resolveBin` / `supportCheck` 可注入（单测钉 fallback 分支；生产走默认）。
+   * `?vp=1` 入口：命中/懒转码成功 ⇒ 预览码流（Range + immutable）；不需要转码/白名单外/转码
+   * 失败 ⇒ 原视频流（诚实回退）；缺可用 ffmpeg ⇒ 启动/加入单飞按需下载并回 503 + JSON
+   * （`ffmpeg_downloading` / `ffmpeg_unavailable`）——前端视频 error 事件会静默切回原画质。
+   *  `resolveBin` / `supportCheck` / `onMissing` 可注入（单测钉各分支；生产走默认）。
    */
   def serve(
     req: Request[IO],
     entry: NfObjEntry,
     name: String,
     cacheDir: os.Path,
-    resolveBin: () => Option[Path] = () => resolveFfmpeg(),
-    supportCheck: Path => Boolean = supportsFullTranscode
+    resolveBin: () => Option[Path] = () => resolveUsableFfmpeg(),
+    supportCheck: Path => Boolean = supportsFullTranscode,
+    onMissing: () => FfmpegOnDemand.Availability = () => FfmpegOnDemand.ensureAvailable()
   ): IO[Response[IO]] =
     val vcid = vCid(entry.cid)
     cached(cacheDir, vcid) match
@@ -295,20 +304,49 @@ object VideoPreview:
       case None =>
         if !AllowedInputExts.contains(extOf(name)) then serveFallback(req, entry, name)
         else
-          val resolved = resolveBin()
-          resolved.filter(supportCheck) match
-            case None => serveFallback(req, entry, name)
-            case Some(bin) =>
-              IO.blocking {
-                val src = Paths.get(entry.realPath)
-                val info = probe(bin, src)
-                if !needsTranscode(entry.size, info) then Left("no-transcode-needed")
-                else ensurePreview(bin, src, cacheDir, vcid)
-              }.flatMap {
-                case Right(file) =>
-                  serveFile(req, file.toNIO, "\"" + vcid + "\"", Immutable, "video/mp4", entry.mtimeMs)
-                case Left(_) => serveFallback(req, entry, name)
-              }
+          resolveBin().filter(supportCheck) match
+            case Some(bin) => transcodeAndServe(req, entry, name, cacheDir, vcid, bin)
+            case None =>
+              onMissing() match
+                case FfmpegOnDemand.Availability.Ready(bin) if supportCheck(bin) =>
+                  transcodeAndServe(req, entry, name, cacheDir, vcid, bin)
+                case FfmpegOnDemand.Availability.Ready(_) =>
+                  unavailable("ffmpeg_unavailable", "capability-missing")
+                case FfmpegOnDemand.Availability.Downloading =>
+                  unavailable("ffmpeg_downloading", "download-in-progress")
+                case FfmpegOnDemand.Availability.Unavailable(reason) =>
+                  unavailable("ffmpeg_unavailable", reason)
+
+  private def transcodeAndServe(
+    req: Request[IO],
+    entry: NfObjEntry,
+    name: String,
+    cacheDir: os.Path,
+    vcid: String,
+    bin: Path
+  ): IO[Response[IO]] =
+    IO.blocking {
+      val src = Paths.get(entry.realPath)
+      val info = probe(bin, src)
+      if !needsTranscode(entry.size, info) then Left("no-transcode-needed")
+      else ensurePreview(bin, src, cacheDir, vcid)
+    }.flatMap {
+      case Right(file) =>
+        serveFile(req, file.toNIO, "\"" + vcid + "\"", Immutable, "video/mp4", entry.mtimeMs)
+      case Left(_) => serveFallback(req, entry, name)
+    }
+
+  /** 缺可用 ffmpeg：503 + JSON `{"reason":...,"detail":...}`，`no-store`（下载完成后下次即可用）。 */
+  private def unavailable(reason: String, detail: String): IO[Response[IO]] =
+    val base = Response[IO](Status.ServiceUnavailable)
+      .putHeaders(
+        Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "no-store"),
+        Header.Raw(org.typelevel.ci.CIString("X-Nf-Reason"), reason)
+      )
+    val withRetry =
+      if reason == "ffmpeg_downloading" then base.putHeaders(Header.Raw(org.typelevel.ci.CIString("Retry-After"), "5"))
+      else base
+    IO.pure(withRetry.withEntity(Json.obj("reason" -> reason.asJson, "detail" -> detail.asJson)))
 
   /** 回退：原视频流（带 Range；`private, max-age=300` 非 immutable —— 装好 ffmpeg 后可升级）。 */
   private def serveFallback(req: Request[IO], entry: NfObjEntry, name: String): IO[Response[IO]] =

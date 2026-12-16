@@ -5,8 +5,7 @@ import io.circe.parser.decode
 import io.circe.syntax.*
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.util.Base64
-import java.util.UUID
+import java.util.{Base64, UUID}
 
 /**
  * 大帧应用层分片（NebLink 大数据断链审查 P0-1/P1-3，2026-12-16 批）。

@@ -1039,12 +1039,27 @@ function toggleVideoQuality() {
   }, { once: true });
   media.addEventListener('error', () => {
     if (sw !== galVideoSwitchSeq || !media.isConnected) return;
-    if (galVideoMode === 'smooth' && galVideoOrigUrl) {
-      // 预览码流加载失败 ⇒ 诚实回退原画质（不卡在黑屏）。
+    if (galVideoMode === 'smooth') {
+      // 预览码流加载失败（含按需下载中/不可用的 503）⇒ 诚实回退原画质（不卡在黑屏）。
       galVideoMode = 'original';
       renderVideoMeta();
-      media.src = galVideoOrigUrl;
-      media.play().catch(() => {});
+      if (galVideoOrigUrl) {
+        media.src = galVideoOrigUrl;
+        media.play().catch(() => {});
+      } else {
+        const cur = galItems && galItems[galIndex];
+        if (cur && cur.path && typeof cur.resolver !== 'function') {
+          contentAddressedUrl(cur.path).then((u) => {
+            if (sw !== galVideoSwitchSeq || !media.isConnected) return;
+            if (u) {
+              galVideoOrigUrl = u;
+              renderVideoMeta();
+              media.src = u;
+              media.play().catch(() => {});
+            }
+          }).catch(() => {});
+        }
+      }
     }
   }, { once: true });
   media.src = target;
@@ -1648,13 +1663,30 @@ function loadGalleryAv(item, media, seq) {
   });
   media.addEventListener('error', () => {
     if (seq !== galSlideSeq) return;
-    // 媒体压缩批 P2：预览码流失败 ⇒ 先切回原画质（同一源件），再谈退避重铸。
-    if (item.kind === 'video' && galVideoMode === 'smooth' && galVideoOrigUrl) {
+    // 媒体压缩批 P2 + 按需下载：预览码流失败（含 503 ffmpeg_downloading / ffmpeg_unavailable）
+    // ⇒ 静默切回原画质（同一源件），不在 UI 上报错不卡黑屏；原画质 URL 尚未异步补齐时等它到齐。
+    if (item.kind === 'video' && galVideoMode === 'smooth') {
       galVideoMode = 'original';
       renderVideoMeta();
-      media.src = galVideoOrigUrl;
-      media.play().catch(() => {});
-      return;
+      if (galVideoOrigUrl) {
+        media.src = galVideoOrigUrl;
+        media.play().catch(() => {});
+        return;
+      }
+      if (item.path && typeof item.resolver !== 'function') {
+        contentAddressedUrl(item.path).then((u) => {
+          if (seq !== galSlideSeq) return;
+          if (u) {
+            galVideoOrigUrl = u;
+            renderVideoMeta();
+            media.src = u;
+            media.play().catch(() => {});
+          } else {
+            fail();
+          }
+        }).catch(() => { if (seq === galSlideSeq) fail(); });
+        return;
+      }
     }
     const rejectReason = item.path ? ticketRejects().get(item.path) : undefined;
     if (item.path && typeof item.resolver !== 'function' && !rejectReason && attempt < GAL_HEAL_BACKOFF_MS.length) {

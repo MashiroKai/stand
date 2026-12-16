@@ -1108,11 +1108,18 @@ object BrowserSessions:
 
   private def recordingsRoot(home: Path): Path = home.resolve("recordings")
 
+  /** 录制用 ffmpeg 解析入口（与视频预览共用「已下载缓存」最末候补）。 */
+  private def recordingFfmpegExecutable(): Option[Path] =
+    val osName = System.getProperty("os.name", "")
+    BrowserRecording.ffmpegExecutable(
+      k => sys.env.get(k),
+      osName,
+      nebflow.core.media.FfmpegOnDemand.installedBinary(nebflow.core.media.FfmpegOnDemand.defaultCacheDir, osName)
+    )
+
   /** ffmpeg 探测（fail-fast）：`-version` 跑通才算可用；缺席/起不来显式报错（不空跑）。 */
   private def requireFfmpeg(): Path =
-    val exe = BrowserRecording
-      .ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name"))
-      .getOrElse(Paths.get("ffmpeg"))
+    val exe = recordingFfmpegExecutable().getOrElse(Paths.get("ffmpeg"))
     val pb = new ProcessBuilder(List(exe.toString, "-version").asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -1127,9 +1134,7 @@ object BrowserSessions:
 
   /** ffmpeg 编码：JPEG 帧序经 stdin image2pipe → libvpx WebM。进程 120s 预算。 */
   private def ffmpegEncode(frames: List[Path], out: Path): Unit =
-    val exe = BrowserRecording
-      .ffmpegExecutable(k => sys.env.get(k), System.getProperty("os.name"))
-      .getOrElse(Paths.get("ffmpeg"))
+    val exe = recordingFfmpegExecutable().getOrElse(Paths.get("ffmpeg"))
     val pb = new ProcessBuilder((List(exe.toString) ++ BrowserRecording.ffmpegArgs(out)).asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)

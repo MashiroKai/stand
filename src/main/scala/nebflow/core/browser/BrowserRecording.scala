@@ -87,15 +87,23 @@ object BrowserRecording:
 
   /**
    * ffmpeg 可执行文件解析（IO 仅存在性探测）：env 显式路径 → Playwright 缓存 glob →
-   * PATH 名 `ffmpeg`（存在性不可检时原样返回，交由进程启动如实失败）。
+   * 已下载缓存（按需下载器落位，最末候补，调用方传入）→ PATH 名 `ffmpeg`
+   * （存在性不可检时原样返回，交由进程启动如实失败）。
    */
-  def ffmpegExecutable(env: String => Option[String], osName: String): Option[Path] =
+  def ffmpegExecutable(
+    env: String => Option[String],
+    osName: String,
+    cachedBinary: => Option[Path] = None
+  ): Option[Path] =
     env("NEBFLOW_RECORDER_FFMPEG").map(_.trim).filter(_.nonEmpty).map(Paths.get(_)) match
       case Some(p) => Some(p)
       case None =>
         cacheDirs(env, osName).flatMap(dir => globFfmpeg(dir)).headOption match
           case Some(p) => Some(p)
-          case None => Some(Paths.get("ffmpeg"))
+          case None =>
+            cachedBinary match
+              case Some(p) => Some(p)
+              case None => Some(Paths.get("ffmpeg"))
 
   /** Playwright 浏览器缓存目录候选（PLAYWRIGHT_BROWSERS_PATH 优先，Windows 默认 %LOCALAPPDATA%）。 */
   private def cacheDirs(env: String => Option[String], osName: String): List[Path] =
