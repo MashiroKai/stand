@@ -528,6 +528,42 @@ export async function contentAddressedUrl(path, width, opts) {
   return urlWithTicket(path, ticket);
 }
 
+/**
+ * 同步的「cid 优先」URL（已铸票路径）：cid 在场且非流式件 ⇒ `/api/nf-obj/<cid>/<name>[?w=]`；
+ * 否则 ''（调用方走既有票据 URL）。不新增端点、不发起请求。
+ * @param {string} path @param {number} [width] @returns {string}
+ */
+export function cachedContentUrl(path, width) {
+  const cid = cidOf(path);
+  if (cid && !isStreamingPath(path)) return objUrl(path, cid, width);
+  return '';
+}
+
+/**
+ * 从「票 + 已缓存 cid」构造字节 URL（同步、cid 优先；无 cid / 流式件回落票据 URL）。
+ * 既有批量铸票消费面（mdImagePass / 文档 markdown pass）共用这一枚，零第二套判据。
+ * @param {string} path @param {string} ticket @param {number} [width] @returns {string}
+ */
+export function byteUrl(path, ticket, width) {
+  return cachedContentUrl(path, width) || urlWithTicket(path, ticket || '');
+}
+
+/**
+ * `/api/nf-obj/<cid>/<name>` URL 里 cid 对应的已铸票路径（未知 ⇒ ''）。
+ * 供灯箱/点击路由从 cid 直链还原真实路径（cid 本身不携带 path 字形）。
+ * @param {string} raw @returns {string}
+ */
+export function objUrlPath(raw) {
+  const m = /\/api\/nf-obj\/([^/?#]+)\//.exec(String(raw || ''));
+  if (!m) return '';
+  let cid = '';
+  try { cid = decodeURIComponent(m[1]); } catch { cid = m[1]; }
+  for (const [p, hit] of cache) {
+    if (hit && hit.cid === cid) return p;
+  }
+  return '';
+}
+
 // ── 大文件 LAN 直传（console-fastpath 批 2026-10-23·作者令腿③）────────────────
 // 阈值判定三键齐备才出直传 URL：① 铸票面已知尺寸 ≥ LAN_DIRECT_MIN_BYTES
 // （4 MiB——nfFileCache 桶预算 32/96/128MiB 的下游、256KiB body_frame 的 16

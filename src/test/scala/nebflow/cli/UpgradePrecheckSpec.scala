@@ -151,6 +151,33 @@ class UpgradePrecheckSpec extends FunSuite:
     assert(missing.left.exists(_.contains("not found")))
   }
 
+  test("P2-5: copyKeyDataFiles: zero selected files under the enabled gate is Left (no false pass)") {
+    val root = sandbox()
+    val home = root / "canary"
+    os.makeDir.all(home)
+    val emptyData = root / "empty-data"
+    os.makeDir.all(emptyData)
+    val r1 = UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(emptyData))
+    assert(r1.isLeft, s"zero selected files must be Left, got $r1")
+    assert(r1.left.exists(_.contains("no key data files selected")), r1.toString)
+    val emptySessions = root / "empty-sessions"
+    os.makeDir.all(emptySessions / "sessions")
+    assert(UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(emptySessions)).isLeft)
+  }
+
+  test("P2-5: copyKeyDataFiles aligns relative position when sourceDir has no sessions/ dir") {
+    val root = sandbox()
+    val src = root / "root-data"
+    os.makeDir.all(src)
+    os.write.over(src / "big.json", "R" * 300)
+    val home = root / "canary"
+    os.makeDir.all(home)
+    val res = UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(src))
+    assertEquals(res, Right((1, 300L)))
+    assert(os.exists(home / "big.json"), "root-level source file must land at the canary root")
+    assert(!os.exists(home / "sessions" / "big.json"), "must not be misplaced under sessions/")
+  }
+
   test("canaryLogsContain finds the marker in canary stand.log/daemon.out only") {
     val home = sandbox()
     os.makeDir.all(home / "logs")
@@ -200,6 +227,48 @@ class UpgradePrecheckSpec extends FunSuite:
     // pointer 布局：current-version 在场但 version 目录缺包 ⇒ Left（不猜）
     os.write.over(bin / "current-version", "2026.12.17-beta.1")
     assert(UpgradePrecheck.resolveCandidate(bin, DetachedApply.Layout.Pointer, Map.empty).unsafeRunSync().isLeft)
+  }
+
+  test(
+    "resolveInstalledCandidate: platform launcher polarity is correct (Windows ⇒ LOCALAPPDATA stand.cmd, POSIX ⇒ ~/.stand/bin/stand)"
+  ) {
+    val root = sandbox()
+    val version = "2026.12.16-beta.1"
+    val jarName = s"stand-assembly-$version.jar"
+
+    // Windows 安装面：%LOCALAPPDATA%\stand\stand.cmd + 同目录扁平候选包
+    val localAppData = root / "LocalAppData"
+    val winInstall = localAppData / "stand"
+    os.makeDir.all(winInstall)
+    os.write.over(winInstall / "stand.cmd", "@echo off\r\n")
+    val winJar = winInstall / jarName
+    os.write.over(winJar, "WIN")
+
+    // POSIX 安装面：~/.stand/bin/stand + 同目录扁平候选包
+    val home = root / "home"
+    val posixInstall = home / nebflow.shared.Branding.homeDirName / "bin"
+    os.makeDir.all(posixInstall)
+    os.write.over(posixInstall / "stand", "#!/bin/sh\n")
+    val posixJar = posixInstall / jarName
+    os.write.over(posixJar, "POSIX")
+
+    val env = Map("LOCALAPPDATA" -> localAppData.toString)
+    // 显式 isWindows 两向都按对应平台解析（取反 bug：Windows 判 false、POSIX 判 true）。
+    assertEquals(
+      UpgradePrecheck.resolveInstalledCandidate(env, home.toString, isWindows = true).unsafeRunSync(),
+      Right((winJar, Some(version)))
+    )
+    assertEquals(
+      UpgradePrecheck.resolveInstalledCandidate(env, home.toString, isWindows = false).unsafeRunSync(),
+      Right((posixJar, Some(version)))
+    )
+    // 默认值必须与宿主平台一致（os.name 含 win ⇒ Windows，不再是 !contains）。
+    val hostIsWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    val expected = if hostIsWindows then winJar else posixJar
+    assertEquals(
+      UpgradePrecheck.resolveInstalledCandidate(env, home.toString).unsafeRunSync(),
+      Right((expected, Some(version)))
+    )
   }
 
   // ── 失败面（真实 canary 子进程）──────────────────────────────────────────

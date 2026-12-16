@@ -30,9 +30,10 @@ import java.nio.file.{Files, Paths}
  * 引擎会话」（非空 sessionId，见 [[BrowserPolicy.callerAllowed]]），不再有「是否 Nebula
  * 根」的特权腿（③）。凭据红线不在此处——见 fill。
  *
- * ④ 小 LLM 档门（2026-12-11 作者令 ④，方案 A「按已配置的 small-llm 槽比对」）：会话
- * 生效主模型 == 已显式配置的 small-llm 槽首选 ⇒ 九动词拒绝放行（判据单点 =
- * [[BrowserSmallLlmGate]]；槽未配置不拦；computer-use 六动词不受影响）。
+ * ④ 小 LLM 角色门（2026-12-11 作者令 ④ 设立，方案 A「按已配置的 small-llm 槽比对」；
+ * 2026-12-16 作者改判「应该按角色 而不是按模型，小 llm 也可能是聪明的模型」——判据
+ * 改为**驱动身份 == small-llm 角色**才拒：正式角色会话不因模型名被拒；方案 A 的
+ * 模型名比对退役。判据单点 = [[BrowserSmallLlmGate]]；computer-use 动词不受影响）。
  *
  * 凭据红线：fill 拒绝 password 字段与 `secret:` 保留语法；回执不回显输入值；错误文案不含页面内容。
  * ═══════════════════════════════════════════════════════════════════════════ */
@@ -88,16 +89,16 @@ abstract class BrowserVerbTool extends Tool:
     else if !BrowserPolicy.validSessionName(session) then
       IO.pure(Left(ToolError(s"$name: invalid session name (use [a-z0-9_-], 1-40 chars).")))
     else
-      // 小 LLM 档门（作者 2026-12-11 裁定 ④ 方案 A）：判据单点 =
-      // `BrowserSmallLlmGate`，在读会话/碰浏览器之前先拒绝（零副作用）。
-      IO.blocking(
+      // 小 LLM 角色门（作者 2026-12-11 裁定 ④ 设立；2026-12-16 改判按驱动身份、
+      // 不按模型名）：判据单点 = `BrowserSmallLlmGate`，在读会话/碰浏览器之前先拒绝
+      // （零副作用，纯函数、无盘上读取）。
+      IO.pure(
         BrowserSmallLlmGate.refusalForSession(
-          ctx.sessionId,
-          ctx.sessionModelOverride,
-          ctx.agentDef.flatMap(_.model).flatMap(_.preferred)
+          ctx.executionIdentity.map(_.agentName),
+          ctx.agentDef.map(_.name)
         )
       ).flatMap {
-        case Some(model) => IO.pure(Left(ToolError(BrowserSmallLlmGate.refusalMessage(name, model))))
+        case Some(driver) => IO.pure(Left(ToolError(BrowserSmallLlmGate.refusalMessage(name, driver))))
         case None =>
           IO.blocking {
             BrowserSessions.takeoverRegistry.withVerb(session) {

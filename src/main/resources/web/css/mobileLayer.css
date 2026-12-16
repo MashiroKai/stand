@@ -4927,6 +4927,10 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-pct {
   font-size: 10px;
   color: #fff;
 }
+body.mobile-layer #attachment-preview .att-uploading .att-progress-ring.att-finalizing .att-progress-pct {
+  font-size: 8px;
+  letter-spacing: -0.04em;
+}
 /* ⑤ ✕ 删除角标：盒子从「胶囊」缩成 28px 方盒后沿用既有 -4px 悬出位
    （.att-remove 基座），但圆盘随盒缩一档（16 → 13px，与 composer 内
    chat-message 引用 chip 的 ✕ 同档），命中域外扩同步收一档。 */
@@ -7701,38 +7705,39 @@ body.mobile-layer #rules-overlay #rules-modal {
 }
 
 /* ── B-P1 阶段 2 手机端专项：转发选择器 / 引用块 / 引用条删除钮 / 失败重试条 ── */
+/* 转发选择器（mobile-chrome-spec §3.2 #48）：顶部悬浮件 = mobileSheetBack 注入的
+   .mfs-back.g2-fab + .mobile-panel-capsule.nf-glass（与其它面板同一套）；
+   弹窗体通顶滚动（S-2：无流内实底横条），内部 padding-top 让出 --mchrome-clear + 安全区，
+   内容从玻璃胶囊下方穿过；底部留呼吸 + 安全区。 */
 body.mobile-layer .nf-fwd-overlay.is-mobile {
   z-index: 330;
 }
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-dialog {
-  height: 100dvh;
-  max-height: 100dvh;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 72px) + env(safe-area-inset-top, 0px));
 }
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-header {
-  min-height: calc(var(--mtap, 44px) + 8px);
-}
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-header-cancel,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-search-clear,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-item,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-cancel,
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-send,
-body.mobile-layer .nf-fwd-toast-jump {
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-btn-send {
   min-height: var(--mtap, 44px);
 }
-body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-search-input,
+body.mobile-layer .nf-fwd-overlay.is-mobile .sf-field-input,
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-note {
   font-size: 16px;
+}
+body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-backdrop {
+  z-index: 60;
+  padding: calc(var(--ds-space-4, 16px) + env(safe-area-inset-top, 0px))
+    var(--ds-space-4, 16px)
+    calc(var(--ds-space-4, 16px) + env(safe-area-inset-bottom, 0px));
 }
 body.mobile-layer .nf-fwd-overlay.is-mobile .nf-fwd-confirm-card {
   width: calc(100vw - 32px);
   max-width: 358px;
-}
-body.mobile-layer .nf-fwd-toast {
-  z-index: 340;
-  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
 }
 
 body.mobile-layer .fm-quote-strip .fm-quote-remove {

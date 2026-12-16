@@ -214,12 +214,12 @@ import {
 // 内联图片附件的取字节/票据面：好友·群面 = 既有鉴权路由（friendsApi），设备面 =
 // 既有本机落盘路径的 nf-ticket 链（`ticketUrl`）。两套都是**既有**取数面，
 // 本批禁新增第三条取字节路（并禁与另一套附件渲染面混淆）。
-import { ticketUrl, queuedTicketUrl } from './nfTicket.js';
+import { contentAddressedUrl, queuedTicketUrl } from './nfTicket.js';
 // imgdoor #542（三档加速）：流式读出器（边收边报进度）——只吃调用方给定的
 // **既有**路由 URL（票据路/鉴权路），禁第三条取字节路。
 // 二次加载清剿批（2026-10-24，#816 同法）：内联直显字节接 **nfFileCache 账本单点**
 // ——`nfCachedBlob` 查账 / `nfCachePut` 入账 / `nfViewerSource` 账本取数单点。
-import { fetchBlobWithProgress, nfCacheDrop, nfCachedBlob, nfCachePut, nfViewerSource } from './nfFileCache.js';
+import { fetchBlobWithProgress, nfCacheDrop, nfCachedBlob, nfCachePut, nfViewerSource, previewWidth } from './nfFileCache.js';
 import { MAX_INLINE_IMAGE_BYTES, isImageAttachmentName, isVideoAttachmentName } from './attachmentPreview.js';
 // 附件卡渲染出口（fm-att-card-unify 批 2026-11-02 · 作者令「三面板全部改接主会话卡
 // 语言，不许各自维护一套样式」；fm-att-component-lib 批 2026-11-02 · 作者令「把主
@@ -4588,8 +4588,13 @@ function attachMediaBytes(card, att, kind, src, els, opts = {}) {
     // `nfViewerSource`——`nf:<path>` 命中 = blob URL 直显（零抓取）；未命中 =
     // 合帧铸票 + 既有票据链取数 + `nfCachePut` 入账。拿不到字节（账本腿
     // 拒绝）⇒ 回落既有无票/有票 URL 腿（onerror 失败面，逐字现状）。
+    /** 图片脸预览宽（视频/音频不传：Range/流式腿留在票据 URL）；同 path 各腿共用
+     *  同一 `?w=` ⇒ 同一 cid URL（浏览器缓存/账本跨腿命中）。 */
+    const faceWidth = video ? undefined : previewWidth();
     legacyRetry = () => {
-      void nfCacheDrop('nf:' + s.path).catch(() => {});
+      const drops = [nfCacheDrop('nf:' + s.path).catch(() => {})];
+      if (faceWidth) drops.push(nfCacheDrop('nf:' + s.path + '@w' + faceWidth).catch(() => {}));
+      void Promise.all(drops);
       queuedTicketUrl(s.path)
         .then((url) => { if (url) mount(url, 'server-ticket'); else fail(); })
         .catch(() => fail());
@@ -4599,7 +4604,7 @@ function attachMediaBytes(card, att, kind, src, els, opts = {}) {
     // 账本键够不着它 ⇒ 内容变更后重渲照挂**失效前**的旧字节 URL（静默陈旧 = 失效
     // 语义破）。`nfViewerSource` 每次从账本字节现铸 URL（命中零网络）——账本即复用
     // 面；URL 生命周期归 nfViewerSource 的 trackViewerUrl（pane 摘除即撤，泄漏纪律不破）。
-    nfViewerSource({ absPath: s.path, objectUrl: null, pane: card })
+    nfViewerSource({ absPath: s.path, objectUrl: null, pane: card, width: faceWidth })
       .then(({ url, cached }) => {
         mount(url, cached ? 'server-cached' : 'server-ticket');
       })
@@ -5006,7 +5011,7 @@ function expireStackMember(area, btn, att) {
  *  @param {string} path @returns {Promise<Blob|null>} */
 async function savedPathBlob(path) {
   try {
-    const resp = await fetch(await ticketUrl(path));
+    const resp = await fetch(await contentAddressedUrl(path));
     if (!resp.ok) return null;
     return await resp.blob();
   } catch { return null; }
@@ -5065,7 +5070,7 @@ async function previewDeviceSavedAttachment(att, card, src) {
       fileName: title,
       cacheKey: `nf:${s.path}`,
       load: async ({ onProgress }) => {
-        const res = await fetchBlobWithProgress(await ticketUrl(s.path), onProgress);
+        const res = await fetchBlobWithProgress(await contentAddressedUrl(s.path), onProgress);
         return { blob: res.blob, version: res.version };
       },
     });

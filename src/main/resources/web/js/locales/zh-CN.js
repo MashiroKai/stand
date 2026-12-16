@@ -654,6 +654,9 @@ export default {
   // 进度文案的 `{pct}` 由**真实分块确认**推导（禁假进度）；失败/取消文案一律写清
   // 「未发送」（fail-closed 可见，禁静默）。
   'messages.attachProgress': '上传中 {pct}%',
+  // 2026-12-16 上传 99% 卡死批：字节已发完、等待服务端确认/落盘/提交的阶段标签
+  // （环内短文案；与 `messages.attachProgress` 的百分比阶段互斥）。
+  'messages.attachFinalizing': '确认中',
   // 🔴 `messages.attachSending`（「正在发送」，imgmsg 批 2026-09-18 决策点 ④ 加性键）已按
   //    sendstate 批作者设计令**删除**：其唯一消费者 = quiet 上传卡的发送中条幅，该条幅已
   //    **整条退场**（装配点 `js/attachUpload.js::uploadCardEl` 不再出卡）⇒ 全仓零引用
@@ -2583,6 +2586,7 @@ export default {
   // forward-generalize 批 1：多消息载荷 / 模式切换位（合并转发 = 批 2 落地）
   'forwardPicker.modeEach': '逐条',
   'forwardPicker.modeMerge': '合并',
+  'forwardPicker.modeLabel': '转发方式',
   'forwardPicker.multiCount': '转发 {n} 条消息',
   'forwardPicker.sentSuccessMulti': '已转发 {n} 条消息给 {name}',
   'forwardPicker.errorEmptyPayload': '没有可转发的消息',

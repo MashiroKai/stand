@@ -424,6 +424,8 @@ object NfOfficeRoutes:
 
   def officeRoutes(
     store: NfTicketStore,
+    tokenRef: cats.effect.Ref[IO, String],
+    sessions: GatewaySessionStore,
     policy: NfPathPolicy = NfPathPolicy.memoized(),
     home: java.nio.file.Path = NfFilePolicy.processHome,
     legs: Legs = Legs.system(),
@@ -431,6 +433,26 @@ object NfOfficeRoutes:
   ): HttpRoutes[IO] =
     val inflight: Ref[IO, Map[String, Deferred[IO, Either[String, os.Path]]]] = Ref.unsafe(Map.empty)
     val permits: Ref[IO, Int] = Ref.unsafe(0)
+
+    /**
+     * 网关鉴权门（#4979 审查 P1-2）：与其它 `/api` REST 路由同一条判据
+     * （[[GatewayAuth.Rails.ApiFull]]：会话 cookie 或 Bearer 文件令牌/PAT）。
+     * 拒绝形状与 `RestApiCtx.withAuth` 逐字一致：403
+     * `{"error":"Unauthorized"}` + `X-Nf-Reason: credential-required`（+ CORS 头）。
+     * `/api/nf-office` 仍走票据判据（ticket 即凭据），不在此门内。
+     */
+    def withAuth(req: Request[IO])(f: => IO[Response[IO]]): IO[Response[IO]] =
+      tokenRef.get
+        .flatMap(t => GatewayAuth.authenticate(req, t, sessions, GatewayAuth.Rails.ApiFull))
+        .flatMap {
+          case Some(_) => f
+          case None =>
+            IO.pure(
+              jsonResp(Status.Forbidden, Json.obj("error" := "Unauthorized"))
+                .putHeaders(Header.Raw(org.typelevel.ci.CIString("X-Nf-Reason"), "credential-required"))
+                .putHeaders(CorsHeaders*)
+            )
+        }
 
     /** 粗粒度并发闸（poll 版 Semaphore——MaxConcurrentConverts 小，竞争可忽略）。 */
     def acquire: IO[Unit] =
@@ -519,204 +541,221 @@ object NfOfficeRoutes:
         NoContent().map(_.putHeaders(CorsHeaders*))
 
       case req @ GET -> Root / "api" / "office-open-apps" =>
-        if !LocalConsole.isLocal(req) then
-          IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
-        else
-          val rawExt = req.params.get("ext").getOrElse("docx")
-          val ext = ProjectOpenApps.normalizeOfficeExt(rawExt)
-          IO.blocking(ProjectOpenApps.detectOfficeApps(ext).map { a =>
-            Json.obj(
-              "id" := a.id,
-              "label" := a.label,
-              "icon" := a.icon.map(_ => s"/api/office-open-apps/${a.id}/icon")
-            )
-          }).map(apps => jsonResp(Status.Ok, Json.obj("ext" := ext, "apps" := apps)).putHeaders(CorsHeaders*))
+        withAuth(req) {
+          if !LocalConsole.isLocal(req) then
+            IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
+          else
+            val rawExt = req.params.get("ext").getOrElse("docx")
+            val ext = ProjectOpenApps.normalizeOfficeExt(rawExt)
+            IO.blocking(ProjectOpenApps.detectOfficeApps(ext).map { a =>
+              Json.obj(
+                "id" := a.id,
+                "label" := a.label,
+                "icon" := a.icon.map(_ => s"/api/office-open-apps/${a.id}/icon")
+              )
+            }).map(apps => jsonResp(Status.Ok, Json.obj("ext" := ext, "apps" := apps)).putHeaders(CorsHeaders*))
+        }
 
       case req @ GET -> Root / "api" / "office-open-apps" / id / "icon" =>
-        if !LocalConsole.isLocal(req) then
-          IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
-        else
-          val allExtApps = List("docx", "pptx", "xlsx").flatMap(ProjectOpenApps.detectOfficeApps)
-          IO.blocking(
-            allExtApps
-              .find(_.id == id)
-              .flatMap(ProjectOpenApps.iconBytes)
-          ).flatMap {
-            case None => NotFound()
-            case Some((bytes, contentType)) =>
-              IO.pure(
-                Response[IO](
-                  status = Status.Ok,
-                  headers = Headers(
-                    `Content-Type`(
-                      if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
-                    )
-                  ),
-                  body = fs2.Stream.emits(bytes).covary[IO]
+        withAuth(req) {
+          if !LocalConsole.isLocal(req) then
+            IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
+          else
+            val allExtApps = List("docx", "pptx", "xlsx").flatMap(ProjectOpenApps.detectOfficeApps)
+            IO.blocking(
+              allExtApps
+                .find(_.id == id)
+                .flatMap(ProjectOpenApps.iconBytes)
+            ).flatMap {
+              case None => NotFound()
+              case Some((bytes, contentType)) =>
+                IO.pure(
+                  Response[IO](
+                    status = Status.Ok,
+                    headers = Headers(
+                      `Content-Type`(
+                        if contentType == "image/svg+xml" then MediaType.image.`svg+xml` else MediaType.image.png
+                      )
+                    ),
+                    body = fs2.Stream.emits(bytes).covary[IO]
+                  )
                 )
-              )
-          }
+            }
+        }
 
       case req @ POST -> Root / "api" / "office" / "open-in-app" =>
-        // 本机控制台门（作者 2026-12-16）：非本机来源拒绝且不读 body、不探测、不启动任何本机应用。
-        if !LocalConsole.isLocal(req) then
-          IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
-        else
+        withAuth(req) {
+          // 本机控制台门（作者 2026-12-16）：非本机来源拒绝且不读 body、不探测、不启动任何本机应用。
+          // 鉴权先于读 body（与 ProjectsRoutes 同序）；LocalConsole 判据含 Origin/Host 同源闸。
+          if !LocalConsole.isLocal(req) then
+            IO.pure(jsonResp(Status.Forbidden, LocalConsole.refusal).putHeaders(CorsHeaders*))
+          else
+            req.bodyText.compile.string.flatMap { rawBody =>
+              parser.parse(rawBody) match
+                case Left(_) =>
+                  IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
+                case Right(body) =>
+                  val rawPath = body.hcursor.get[String]("path").getOrElse("").trim
+                  val appId = body.hcursor.get[String]("app").getOrElse("").trim
+                  val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
+                  if rawPath.isEmpty then
+                    IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "missing-path")).putHeaders(CorsHeaders*))
+                  else
+                    NfFilePolicy
+                      .nfFileVerdictTolerant(rawPath, policy, home)
+                      .flatMap {
+                        case denied: NfVerdict.Denied =>
+                          IO.pure(
+                            jsonResp(denied.status, Json.obj("error" := denied.reason, "message" := denied.message))
+                              .putHeaders(reasonHead(denied.reason))
+                              .putHeaders(CorsHeaders*)
+                          )
+                        case NfVerdict.Allowed(real, _) =>
+                          val ext = ProjectOpenApps.normalizeOfficeExt(os.Path(real).ext)
+                          val resolvedApp: Either[String, ProjectOpenApps.App] =
+                            if appId == "custom" || customPath.nonEmpty then
+                              ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
+                            else
+                              val detected = ProjectOpenApps.detectOfficeApps(ext)
+                              if appId.isEmpty then detected.headOption.toRight("No local application available")
+                              else detected.find(_.id == appId).toRight("Application is not available")
+                          resolvedApp match
+                            case Left(err) =>
+                              IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := err)).putHeaders(CorsHeaders*))
+                            case Right(app) =>
+                              // `ProjectOpenApps.launch` 的语义与项目卡同一条（open-with-fix
+                              // 批）：进程起来即成功，GUI 启动器秒退的退出码只作诊断。
+                              IO.blocking(ProjectOpenApps.launch(app, real)).map { result =>
+                                if result.started then
+                                  jsonResp(
+                                    Status.Ok,
+                                    Json.obj("opened" := true, "label" := app.label, "id" := app.id)
+                                  ).putHeaders(CorsHeaders*)
+                                else
+                                  jsonResp(
+                                    Status.InternalServerError,
+                                    Json.obj(
+                                      "error" := s"Could not open application: ${result.error.getOrElse("unknown")}"
+                                    )
+                                  ).putHeaders(CorsHeaders*)
+                              }
+                      }
+            }
+        }
+
+      case req @ GET -> Root / "api" / "office" / "meta" =>
+        withAuth(req) {
+          val rawPath = req.params.get("path").getOrElse("")
+          val corsWrap = (io: IO[Response[IO]]) => io.map(_.putHeaders(CorsHeaders*))
+          corsWrap(
+            if rawPath.isEmpty then IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "missing-path")))
+            else
+              NfFilePolicy.nfFileVerdictTolerant(rawPath, policy, home).flatMap {
+                case denied: NfVerdict.Denied =>
+                  IO.pure(
+                    jsonResp(denied.status, Json.obj("error" := denied.reason, "message" := denied.message))
+                      .putHeaders(reasonHead(denied.reason))
+                  )
+                case NfVerdict.Allowed(real, _) =>
+                  IO.blocking((Files.getLastModifiedTime(real).toMillis, Files.size(real))).attempt.map {
+                    case Left(_) =>
+                      jsonResp(Status.NotFound, Json.obj("error" := "not-found")).putHeaders(reasonHead("not-found"))
+                    case Right((mtimeMs, size)) =>
+                      jsonResp(
+                        Status.Ok,
+                        Json.obj("path" := real.toString, "mtimeMs" := mtimeMs, "size" := size)
+                      )
+                  }
+              }
+          )
+        }
+
+      case req @ POST -> Root / "api" / "office" / "docx" / "save" =>
+        withAuth(req) {
           req.bodyText.compile.string.flatMap { rawBody =>
             parser.parse(rawBody) match
               case Left(_) =>
                 IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
               case Right(body) =>
-                val rawPath = body.hcursor.get[String]("path").getOrElse("").trim
-                val appId = body.hcursor.get[String]("app").getOrElse("").trim
-                val customPath = body.hcursor.get[String]("customPath").toOption.map(_.trim).filter(_.nonEmpty)
-                if rawPath.isEmpty then
-                  IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "missing-path")).putHeaders(CorsHeaders*))
-                else
-                  NfFilePolicy
-                    .nfFileVerdictTolerant(rawPath, policy, home)
-                    .flatMap {
-                      case denied: NfVerdict.Denied =>
-                        IO.pure(
-                          jsonResp(denied.status, Json.obj("error" := denied.reason, "message" := denied.message))
-                            .putHeaders(reasonHead(denied.reason))
-                            .putHeaders(CorsHeaders*)
-                        )
-                      case NfVerdict.Allowed(real, _) =>
-                        val ext = ProjectOpenApps.normalizeOfficeExt(os.Path(real).ext)
-                        val resolvedApp: Either[String, ProjectOpenApps.App] =
-                          if appId == "custom" || customPath.nonEmpty then
-                            ProjectOpenApps.validateCustomCommand(customPath.getOrElse(""))
-                          else
-                            val detected = ProjectOpenApps.detectOfficeApps(ext)
-                            if appId.isEmpty then detected.headOption.toRight("No local application available")
-                            else detected.find(_.id == appId).toRight("Application is not available")
-                        resolvedApp match
-                          case Left(err) =>
-                            IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := err)).putHeaders(CorsHeaders*))
-                          case Right(app) =>
-                            // `ProjectOpenApps.launch` 的语义与项目卡同一条（open-with-fix
-                            // 批）：进程起来即成功，GUI 启动器秒退的退出码只作诊断。
-                            IO.blocking(ProjectOpenApps.launch(app, real)).map { result =>
-                              if result.started then
-                                jsonResp(Status.Ok, Json.obj("opened" := true, "label" := app.label, "id" := app.id))
-                                  .putHeaders(CorsHeaders*)
-                              else
-                                jsonResp(
-                                  Status.InternalServerError,
-                                  Json.obj(
-                                    "error" := s"Could not open application: ${result.error.getOrElse("unknown")}"
-                                  )
-                                ).putHeaders(CorsHeaders*)
-                            }
+                val c = body.hcursor
+                val rawPath = c.get[String]("path").getOrElse("").trim
+                val expectedMtime = c.get[Long]("expectedMtimeMs").toOption
+                val blocksJson = c.downField("blocks").focus.flatMap(_.asArray).getOrElse(Vector.empty)
+                val blocks = blocksJson.toList.map { b =>
+                  val bc = b.hcursor
+                  val kind = bc.get[String]("kind").getOrElse("p")
+                  val runs = bc
+                    .downField("runs")
+                    .focus
+                    .flatMap(_.asArray)
+                    .getOrElse(Vector.empty)
+                    .toList
+                    .map { r =>
+                      val rc = r.hcursor
+                      OfficeOoxmlPatcher.DocxRun(
+                        text = rc.get[String]("text").getOrElse(""),
+                        bold = rc.get[Boolean]("bold").getOrElse(false),
+                        italic = rc.get[Boolean]("italic").getOrElse(false),
+                        highlight = rc.get[Boolean]("highlight").getOrElse(false)
+                      )
                     }
-          }
-
-      case req @ GET -> Root / "api" / "office" / "meta" =>
-        val rawPath = req.params.get("path").getOrElse("")
-        val corsWrap = (io: IO[Response[IO]]) => io.map(_.putHeaders(CorsHeaders*))
-        corsWrap(
-          if rawPath.isEmpty then IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "missing-path")))
-          else
-            NfFilePolicy.nfFileVerdictTolerant(rawPath, policy, home).flatMap {
-              case denied: NfVerdict.Denied =>
-                IO.pure(
-                  jsonResp(denied.status, Json.obj("error" := denied.reason, "message" := denied.message))
-                    .putHeaders(reasonHead(denied.reason))
-                )
-              case NfVerdict.Allowed(real, _) =>
-                IO.blocking((Files.getLastModifiedTime(real).toMillis, Files.size(real))).attempt.map {
-                  case Left(_) =>
-                    jsonResp(Status.NotFound, Json.obj("error" := "not-found")).putHeaders(reasonHead("not-found"))
-                  case Right((mtimeMs, size)) =>
-                    jsonResp(
-                      Status.Ok,
-                      Json.obj("path" := real.toString, "mtimeMs" := mtimeMs, "size" := size)
-                    )
+                  OfficeOoxmlPatcher.DocxBlock(kind, runs)
                 }
-            }
-        )
-
-      case req @ POST -> Root / "api" / "office" / "docx" / "save" =>
-        req.bodyText.compile.string.flatMap { rawBody =>
-          parser.parse(rawBody) match
-            case Left(_) =>
-              IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
-            case Right(body) =>
-              val c = body.hcursor
-              val rawPath = c.get[String]("path").getOrElse("").trim
-              val expectedMtime = c.get[Long]("expectedMtimeMs").toOption
-              val blocksJson = c.downField("blocks").focus.flatMap(_.asArray).getOrElse(Vector.empty)
-              val blocks = blocksJson.toList.map { b =>
-                val bc = b.hcursor
-                val kind = bc.get[String]("kind").getOrElse("p")
-                val runs = bc
-                  .downField("runs")
-                  .focus
-                  .flatMap(_.asArray)
-                  .getOrElse(Vector.empty)
-                  .toList
-                  .map { r =>
-                    val rc = r.hcursor
-                    OfficeOoxmlPatcher.DocxRun(
-                      text = rc.get[String]("text").getOrElse(""),
-                      bold = rc.get[Boolean]("bold").getOrElse(false),
-                      italic = rc.get[Boolean]("italic").getOrElse(false),
-                      highlight = rc.get[Boolean]("highlight").getOrElse(false)
-                    )
-                  }
-                OfficeOoxmlPatcher.DocxBlock(kind, runs)
-              }
-              withOptimisticMtimeWrite(rawPath, expectedMtime, policy, home, Set("docx")) { bytes =>
-                OfficeOoxmlPatcher.patchDocx(bytes, blocks)
-              }.map(_.putHeaders(CorsHeaders*))
+                withOptimisticMtimeWrite(rawPath, expectedMtime, policy, home, Set("docx")) { bytes =>
+                  OfficeOoxmlPatcher.patchDocx(bytes, blocks)
+                }.map(_.putHeaders(CorsHeaders*))
+          }
         }
 
       case req @ POST -> Root / "api" / "office" / "xlsx" / "save" =>
-        req.bodyText.compile.string.flatMap { rawBody =>
-          parser.parse(rawBody) match
-            case Left(_) =>
-              IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
-            case Right(body) =>
-              val c = body.hcursor
-              val rawPath = c.get[String]("path").getOrElse("").trim
-              val expectedMtime = c.get[Long]("expectedMtimeMs").toOption
-              val editsJson = c.downField("edits").focus.flatMap(_.asArray).getOrElse(Vector.empty)
-              val edits = editsJson.toList.flatMap { e =>
-                val ec = e.hcursor
-                for
-                  sheetIndex <- ec.get[Int]("sheetIndex").toOption
-                  row <- ec.get[Int]("row").toOption
-                  col <- ec.get[Int]("col").toOption
-                yield OfficeOoxmlPatcher.XlsxCellEdit(
-                  sheetIndex = sheetIndex,
-                  row = row,
-                  col = col,
-                  value = ec.get[String]("value").getOrElse(""),
-                  isNumber = ec.get[Boolean]("isNumber").getOrElse(false)
-                )
-              }
-              withOptimisticMtimeWrite(rawPath, expectedMtime, policy, home, Set("xlsx", "xlsm")) { bytes =>
-                OfficeOoxmlPatcher.patchXlsx(bytes, edits)
-              }.map(_.putHeaders(CorsHeaders*))
+        withAuth(req) {
+          req.bodyText.compile.string.flatMap { rawBody =>
+            parser.parse(rawBody) match
+              case Left(_) =>
+                IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
+              case Right(body) =>
+                val c = body.hcursor
+                val rawPath = c.get[String]("path").getOrElse("").trim
+                val expectedMtime = c.get[Long]("expectedMtimeMs").toOption
+                val editsJson = c.downField("edits").focus.flatMap(_.asArray).getOrElse(Vector.empty)
+                val edits = editsJson.toList.flatMap { e =>
+                  val ec = e.hcursor
+                  for
+                    sheetIndex <- ec.get[Int]("sheetIndex").toOption
+                    row <- ec.get[Int]("row").toOption
+                    col <- ec.get[Int]("col").toOption
+                  yield OfficeOoxmlPatcher.XlsxCellEdit(
+                    sheetIndex = sheetIndex,
+                    row = row,
+                    col = col,
+                    value = ec.get[String]("value").getOrElse(""),
+                    isNumber = ec.get[Boolean]("isNumber").getOrElse(false)
+                  )
+                }
+                withOptimisticMtimeWrite(rawPath, expectedMtime, policy, home, Set("xlsx", "xlsm")) { bytes =>
+                  OfficeOoxmlPatcher.patchXlsx(bytes, edits)
+                }.map(_.putHeaders(CorsHeaders*))
+          }
         }
 
       case req @ POST -> Root / "api" / "office" / "pptx" / "save-notes" =>
-        req.bodyText.compile.string.flatMap { rawBody =>
-          parser.parse(rawBody) match
-            case Left(_) =>
-              IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
-            case Right(body) =>
-              val c = body.hcursor
-              val rawPath = c.get[String]("path").getOrElse("").trim
-              val expectedMtime = c.get[Long]("expectedMtimeMs").toOption
-              val notesMap = c
-                .get[Map[String, String]]("notes")
-                .getOrElse(Map.empty)
-                .flatMap { case (k, v) => k.toIntOption.map(_ -> v) }
-              withOptimisticMtimeWrite(rawPath, expectedMtime, policy, home, Set("pptx")) { bytes =>
-                OfficeOoxmlPatcher.patchPptxNotes(bytes, notesMap)
-              }.map(_.putHeaders(CorsHeaders*))
+        withAuth(req) {
+          req.bodyText.compile.string.flatMap { rawBody =>
+            parser.parse(rawBody) match
+              case Left(_) =>
+                IO.pure(jsonResp(Status.BadRequest, Json.obj("error" := "invalid-json")).putHeaders(CorsHeaders*))
+              case Right(body) =>
+                val c = body.hcursor
+                val rawPath = c.get[String]("path").getOrElse("").trim
+                val expectedMtime = c.get[Long]("expectedMtimeMs").toOption
+                val notesMap = c
+                  .get[Map[String, String]]("notes")
+                  .getOrElse(Map.empty)
+                  .flatMap { case (k, v) => k.toIntOption.map(_ -> v) }
+                withOptimisticMtimeWrite(rawPath, expectedMtime, policy, home, Set("pptx")) { bytes =>
+                  OfficeOoxmlPatcher.patchPptxNotes(bytes, notesMap)
+                }.map(_.putHeaders(CorsHeaders*))
+          }
         }
 
       case req @ GET -> Root / "api" / "nf-office" =>

@@ -649,6 +649,9 @@ export default {
   // `{pct}` is derived from real chunk confirmations only (no fake progress);
   // failure/cancel strings always say "not sent" (fail-closed and visible).
   'messages.attachProgress': 'Uploading {pct}%',
+  // 2026-12-16 upload-stuck-at-99% batch: in-ring label for the stage where all bytes
+  // are sent and the client is waiting for server confirmation / commit.
+  'messages.attachFinalizing': 'Saving',
   // 🔴 `messages.attachSending` (the percentage-free "sending" state added by the imgmsg
   //    batch) was REMOVED by the sendstate batch: its only consumer was the quiet upload
   //    card's sending banner, and that banner is gone entirely (see zh-CN.js note).
@@ -2663,6 +2666,7 @@ export default {
   // forward-generalize batch 1: multi-message payload / mode switch (merge = batch 2)
   'forwardPicker.modeEach': 'One by one',
   'forwardPicker.modeMerge': 'Merge',
+  'forwardPicker.modeLabel': 'Forward mode',
   'forwardPicker.multiCount': 'Forward {n} messages',
   'forwardPicker.sentSuccessMulti': 'Forwarded {n} messages to {name}',
   'forwardPicker.errorEmptyPayload': 'Nothing to forward',

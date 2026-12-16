@@ -58,6 +58,22 @@ private[gateway] object UploadRoutes:
 
   private val sessionsRef: Ref[IO, Map[String, UploadSession]] = Ref.unsafe(Map.empty)
 
+  // complete 是幂等终局：客户端超时重试时首次提交可能已成功并清掉会话，重放必须拿到
+  // 同一份成功响应（而不是 404「unknown uploadId」把已落盘的文件误报成失败）。
+  private val CompletedReplayTtlMs: Long = 10L * 60 * 1000
+  private val CompletedReplayMaxEntries: Int = 64
+  private val completedRef: Ref[IO, Map[String, (Long, Json)]] = Ref.unsafe(Map.empty)
+
+  private def rememberCompleted(uploadId: String, body: Json): IO[Unit] =
+    IO(System.currentTimeMillis()).flatMap { now =>
+      completedRef.update { m =>
+        val live = m.filter { case (_, (ts, _)) => now - ts <= CompletedReplayTtlMs }
+        val withNew = live + (uploadId -> (now, body))
+        if withNew.size <= CompletedReplayMaxEntries then withNew
+        else withNew.toSeq.sortBy(_._2._1).takeRight(CompletedReplayMaxEntries).toMap
+      }
+    }
+
   private final case class InitReq(
     sessionId: String,
     name: String,
@@ -430,7 +446,13 @@ private[gateway] object UploadRoutes:
           case Right(access) =>
             sessionsRef.get.map(_.get(uploadId)).flatMap {
               case None =>
-                errJson(Status.NotFound, "UPLOAD_NOT_FOUND", s"unknown uploadId=$uploadId")
+                completedRef.get.flatMap { replay =>
+                  IO(System.currentTimeMillis()).flatMap { now =>
+                    replay.get(uploadId) match
+                      case Some((ts, body)) if now - ts <= CompletedReplayTtlMs => Ok(body)
+                      case _ => errJson(Status.NotFound, "UPLOAD_NOT_FOUND", s"unknown uploadId=$uploadId")
+                  }
+                }
               case Some(s) if s.owner != access.principal =>
                 errJson(Status.Forbidden, "UPLOAD_FORBIDDEN", "upload belongs to a different account")
               case Some(s) =>
@@ -480,21 +502,21 @@ private[gateway] object UploadRoutes:
                                       .commit(access, key, s"${s.scopeSegment}/${key.value}", in)
                                   }
                                   .flatMap { target =>
+                                    val okBody = Json.obj(
+                                      "ok" -> true.asJson,
+                                      "uploadId" -> uploadId.asJson,
+                                      "path" -> target.toString.asJson,
+                                      "resourceKey" -> key.value.asJson,
+                                      "name" -> s.name.asJson,
+                                      "mimeType" -> s.mimeType.asJson,
+                                      "size" -> s.size.asJson,
+                                      "sha256" -> sha256.asJson
+                                    )
                                     logger.info(
                                       s"chunked upload committed: sid=${s.sessionId} name='${s.name}' size=${s.size} chunks=${s.totalChunks} path=$target"
                                     ) *>
-                                      Ok(
-                                        Json.obj(
-                                          "ok" -> true.asJson,
-                                          "uploadId" -> uploadId.asJson,
-                                          "path" -> target.toString.asJson,
-                                          "resourceKey" -> key.value.asJson,
-                                          "name" -> s.name.asJson,
-                                          "mimeType" -> s.mimeType.asJson,
-                                          "size" -> s.size.asJson,
-                                          "sha256" -> sha256.asJson
-                                        )
-                                      )
+                                      rememberCompleted(uploadId, okBody) *>
+                                      Ok(okBody)
                                   }
                           yield resp).guarantee(
                             sessionsRef.update(_ - uploadId) *>

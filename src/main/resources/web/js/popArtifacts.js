@@ -70,7 +70,7 @@ import { routeMediaClick, mediaKind } from './mediaOpenRoute.js';
 // Canvas 打开账本命中零取数（预览 + 打开 = 恰一次网络抓取）。账本模块只 import
 // state/branding，本边不成环。nfViewerSource = 取字节单点（手机端长按退役批的
 // footer 下载键同腿复用，零新增取字节路）。
-import { nfViewerUrl, nfCacheDrop, nfViewerSource } from './nfFileCache.js';
+import { nfViewerUrl, nfCacheDrop, nfViewerSource, previewWidth } from './nfFileCache.js';
 // mobile-download 批（2026-11-18 作者令）：下载落点单点——手机层的媒体/文件下载键
 // 统一经此选路（图片/视频→系统分享→相册；其它→分享「存储到文件」；能力不支持→原下载
 // + 落点提示）；桌面层逐字保留原行为。
@@ -259,19 +259,9 @@ import { fileIconStyle, extOf } from './fileIcon.js';
 
 const FWD_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.2 5.1c0-.86 1.02-1.3 1.65-.73l7.06 6.4c.44.4.44 1.08 0 1.48l-7.06 6.4c-.63.57-1.65.13-1.65-.73v-2.9c-4.3.14-7.02 1.42-9.06 4.06-.5.65-1.55.2-1.4-.6.9-4.7 3.9-8.5 10.46-8.9V5.1z"/></svg>';
 
-/** 媒体**脸**的预览目标宽（媒体加载慢批 2026-11-19 · 作者裁定 D5-A）。
- *
- *  首屏只取预览、点开才取原图：脸按「视口宽 × DPR」取缩略（服务端
- *  `/api/nf-obj/<cid>/<name>?w=<px>`），灯箱 / 查看器**不带** width ⇒ 仍取原件。
- *  封顶 1600（控制台消息列不会更宽），下限 240 防 0 / 异常值。
- *
- *  不改 Pop 语义：脸渲染的仍是同一张图（只是取回的字节按显示尺寸），点开仍是原图。 */
-function previewWidth() {
-  const vw = Number(window.innerWidth) || 0;
-  const dpr = Number(window.devicePixelRatio) || 1;
-  const px = Math.round(vw * dpr);
-  return Math.min(Math.max(px, 240), 1600);
-}
+/** 预览目标宽单源在 nfFileCache.previewWidth（Pop 叠卡 / 消息内联图 / 文档内联图
+ *  共用一枚，保证同一 path 的脸 URL 逐字相同）；此处转发供既有导入面使用。 */
+export { previewWidth };
 
 /** Error handlers installed by the last `hydrateMedia` run per element (see the retry note inside). */
 const hydrationHandlers = new WeakMap();

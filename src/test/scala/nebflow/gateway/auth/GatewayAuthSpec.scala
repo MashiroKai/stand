@@ -407,6 +407,19 @@ class GatewayAuthSpec extends CatsEffectSuite:
       )
       _ = assert(!GatewayOwnership.owns(a, None), "legacy/unknown target owner is isolated")
       _ = assert(!GatewayOwnership.owns(bearer, Some("account-A")), "Bearer/PAT has no trusted owner mapping")
+      // Resource-row compatibility: the machine-local break-glass sentinel owner
+      // ("local") is readable by an authenticated account session on the same
+      // data root; cross-account mismatch and Bearer/Unknown stay fail-closed.
+      _ = assert(
+        GatewayOwnership.ownsResource(a, Some("local")),
+        "logged-in account must read local-ticket-created resources on its own data root"
+      )
+      _ = assert(!GatewayOwnership.ownsResource(a, Some("account-B")), "cross-account resource stays isolated")
+      _ = assert(!GatewayOwnership.ownsResource(bearer, Some("local")), "Bearer never reads local resources")
+      _ = assert(
+        !GatewayOwnership.ownsResource(Credential.ViaSession(unknown), Some("local")),
+        "unknown sessions never read local resources"
+      )
       _ = assert(GatewayOwnership.ownsSession(a, owner.sessionId, owner))
       _ = assert(
         !GatewayOwnership.ownsSession(a, other.sessionId, other),

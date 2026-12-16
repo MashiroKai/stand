@@ -256,9 +256,16 @@ export function syncSessionLiveWatch(sid, kind, anchorEl) {
     return;
   }
   if (btnEl && anchorEl) {
-    const inBotPill = anchorEl.classList?.contains('bot-topbar-pill');
-    if (inBotPill) {
-      if (btnEl.parentNode !== anchorEl || anchorEl.firstChild !== btnEl) anchorEl.insertBefore(btnEl, anchorEl.firstChild);
+    const anchorIsBotPill = anchorEl.classList?.contains('bot-topbar-pill');
+    if (anchorIsBotPill) {
+      // 硬性约束：bot 顶部胶囊最多 3 枚按钮（搜索/自动任务/后台智能体）。现场入口
+      // 必须做胶囊的兄弟节点（挂在 .header-right 内、胶囊之前），绝不能插入胶囊
+      // 内部——否则会把第 3 枚 bg-agents 挤成第 4 个子节点，被
+      // botMode.css `.bot-pill-btn:nth-child(n+4)` 隐藏。
+      const parent = anchorEl.parentNode;
+      if (parent && (btnEl.parentNode !== parent || btnEl.nextSibling !== anchorEl)) {
+        parent.insertBefore(btnEl, anchorEl);
+      }
     } else if (anchorEl.parentNode && (btnEl.parentNode !== anchorEl.parentNode || btnEl.nextSibling !== anchorEl)) {
       anchorEl.parentNode.insertBefore(btnEl, anchorEl);
     }
