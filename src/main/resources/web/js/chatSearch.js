@@ -62,7 +62,7 @@ import { openMediaLightbox } from './popArtifacts.js';
 // 的媒体统一都是直接打开」）：媒体命中项点击的分流单点——手机 = 系统直开；桌面带
 // path = Canvas 页签；兜底 = openMediaLightbox。
 import { routeMediaClick } from './mediaOpenRoute.js';
-import { ticketUrl } from './nfTicket.js';
+import { contentAddressedUrl } from './nfTicket.js';
 // 二次加载清剿批（2026-10-24 · #816 同法）：媒体网格的 agent 引用**图片**缩略字节
 // 改经 nfFileCache 账本单点（nfViewerSource）——命中零抓取 / 未命中取数即入账。
 import { nfViewerSource } from './nfFileCache.js';
@@ -3164,7 +3164,7 @@ function resolveEntryThumb(e) {
     if (url) return Promise.resolve(url);
   }
   if (!looksLikePath(e.ref)) return Promise.resolve('');
-  return ticketUrl(e.ref).catch(() => '');
+  return contentAddressedUrl(e.ref).catch(() => '');
 }
 
 /** Image-grid thumb bytes for one agent-ref entry, via the **ledger single

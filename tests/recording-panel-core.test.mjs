@@ -72,13 +72,14 @@ test('progressView：进行中给百分比与 ETA 时钟，静态给 0/空', () 
   });
 });
 
-test('recordMetaParts：缺席项归零，段数取 segments 长度', () => {
+test('recordMetaParts：缺席项归零，段数取 summary.segmentCount', () => {
   const m = recordMetaParts({
-    durationS: 147.4, speakerCount: 2, segments: [{}, {}, {}], engineName: 'Kai', sizeBytes: 4715564,
+    durationS: 147.4, speakerCount: 2, segmentCount: 3, segments: [{}, {}, {}, {}, {}],
+    engineName: 'Kai', sizeBytes: 4715564,
   });
   assert.equal(m.durationS, 147.4);
   assert.equal(m.speakerCount, 2);
-  assert.equal(m.segmentCount, 3);
+  assert.equal(m.segmentCount, 3); // summary 发哪项就读哪项（不再从 segments 猜）
   assert.equal(m.engineName, 'Kai');
   assert.equal(m.sizeBytes, 4715564);
   const empty = recordMetaParts({});
@@ -119,6 +120,12 @@ test('transcriptBlocks：相邻同说话人合段、时间戳取块首、空段�
   assert.equal(blocks[1].name, 'S02');
   assert.equal(blocks[1].at, '00:08');
   assert.equal(blocks[2].at, '01:05');
+  // 合并块保留逐句起点（点句跳播落在那句，而不是整块开头）
+  assert.deepEqual(blocks[0].segments, [
+    { startS: 0, at: '00:00', text: '这次中子激发的伽马能谱测的怎么样？' },
+    { startS: 3, at: '00:03', text: '数据我先过了一遍。' },
+  ]);
+  assert.deepEqual(blocks[2].segments, [{ startS: 65, at: '01:05', text: '结论我整理一下。' }]);
   assert.deepEqual(transcriptBlocks(null), []);
 });
 
@@ -133,18 +140,20 @@ test('transcriptPlainText：带说话人与时间戳的全文（转发正文）'
   assert.equal(text, '张三（00:00）甲\n\nS02（00:09）乙');
 });
 
-test('voiceprintRowView：读数成形，脏值归零', () => {
+test('voiceprintRowView：只出人话读数（不带模型/维度等技术参数），脏值归零', () => {
   const v = voiceprintRowView({
     id: 'vp-1', name: '张三', embeddingModel: 'campplus-54158b13', dims: 192,
     speechS: 42.2, sourceRecordingTitle: '术语讨论', registeredAtMs: 1765000000000,
   });
   assert.deepEqual(v, {
-    id: 'vp-1', name: '张三', model: 'campplus-54158b13', dims: 192,
+    id: 'vp-1', name: '张三',
     speechS: 42.2, sourceTitle: '术语讨论', registeredAtMs: 1765000000000,
   });
+  assert.equal('model' in v, false);
+  assert.equal('dims' in v, false);
   const empty = voiceprintRowView(null);
   assert.equal(empty.id, '');
-  assert.equal(empty.dims, 0);
+  assert.equal(empty.speechS, 0);
 });
 
 test('speakerLabelsOf：详情腿取 profiles，列表腿退回 segments，去重保序', () => {

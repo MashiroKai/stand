@@ -958,7 +958,7 @@ object StaticRoutes:
               // （200 体 / 304 须重申策略）；404 腿不动（minimal-diff）。
               if r.status == Status.Ok || r.status == Status.NotModified then
                 r.putHeaders(
-                  Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, no-cache")
+                  Header.Raw(org.typelevel.ci.CIString("Cache-Control"), "private, max-age=300")
                 )
               else r
             }

@@ -654,6 +654,9 @@ export default {
   // 进度文案的 `{pct}` 由**真实分块确认**推导（禁假进度）；失败/取消文案一律写清
   // 「未发送」（fail-closed 可见，禁静默）。
   'messages.attachProgress': '上传中 {pct}%',
+  // 2026-12-16 上传 99% 卡死批：字节已发完、等待服务端确认/落盘/提交的阶段标签
+  // （环内短文案；与 `messages.attachProgress` 的百分比阶段互斥）。
+  'messages.attachFinalizing': '确认中',
   // 🔴 `messages.attachSending`（「正在发送」，imgmsg 批 2026-09-18 决策点 ④ 加性键）已按
   //    sendstate 批作者设计令**删除**：其唯一消费者 = quiet 上传卡的发送中条幅，该条幅已
   //    **整条退场**（装配点 `js/attachUpload.js::uploadCardEl` 不再出卡）⇒ 全仓零引用
@@ -3208,6 +3211,17 @@ export default {
   'lightbox.loading': '加载中…',
   'lightbox.loadError': '图片加载失败',
   'lightbox.clickHint': '点击查看大图',
+  'lightbox.viewOriginal': '查看原图',
+  'lightbox.viewOriginalSize': '查看原图 {size}',
+  'lightbox.originalLoadingUnknown': '原图加载中…',
+  'lightbox.originalLoaded': '原图',
+  'lightbox.originalRetry': '查看原图 · 重试',
+  'lightbox.originalProgress': '原图加载中 {pct}%',
+  // 媒体压缩批 P1（2026-12-16）：视频气泡/画廊的大小与 Phase 2 切换文案。
+  'media.videoSize': '视频 {size}',
+  'media.originalVideo': '原视频 {size}',
+  'media.smoothStream': '流畅 720p',
+  'media.originalQuality': '原画质 {size}',
   // 手机图片画廊（mobile-image-lightbox 批 2026-11-17）：P16 直开能力的显式次级入口。
   // 框图大图查看（mermaid-viewer-stability 批 2026-11-06）
   'lightbox.diagramLabel': '框图查看',
@@ -3963,7 +3977,21 @@ export default {
   'recording.mobile.engineSheetTitle': '转写引擎',
   'recording.mobile.speakerTitle': '说话人',
   'recording.mobile.vpToggle': '登记声纹，以后自动认出',
-  'recording.mobile.vpRegisterNote': '用这段录音里 ta 说过的 {time} 来认人，建议至少 {min}。登记后在所有录音里生效。',
+  'recording.mobile.vpRegisterNote': '用这段录音里 ta 说过的 {time} 来认人。登记后在所有录音里生效。',
+  // 录音面板：项目术语选择 + 应用内直录（作者令 2026-12-16）。
+  'recording.project.label': '项目',
+  'recording.project.none': '不关联项目',
+  'recording.project.aria': '关联项目（导入时带上这个项目的术语表）',
+  'recording.record.startBtn': '开始录音',
+  'recording.record.stopBtn': '停止录音',
+  'recording.record.cancelBtn': '取消录音',
+  'recording.record.recording': '正在录音 {time}',
+  'recording.record.defaultTitle': '录音 {stamp}',
+  'recording.record.uploading': '正在保存录音…',
+  'recording.record.micDenied': '麦克风权限被拒绝：请在浏览器设置里允许使用麦克风。',
+  'recording.record.micUnavailable': '没有可用的麦克风。',
+  'recording.record.unsupported': '当前浏览器不支持应用内录音，请改用导入音频。',
+  'recording.record.failed': '录音没有成功，请重试。',
   'recording.mobile.playAria': '播放',
   'recording.mobile.pauseAria': '暂停',
   'recording.mobile.seekAria': '跳到这一句',
@@ -3976,9 +4004,6 @@ export default {
   'recording.doc.termsTitle': '项目术语表',
   'recording.doc.termsEmpty': '这个项目还没有术语。',
   'recording.doc.speakerTitle': '说话人',
-  'recording.voiceprint.thresholdLabel': '认人阈值',
-  'recording.voiceprint.thresholdSave': '应用',
-  'recording.voiceprint.thresholdInvalid': '阈值要在 0.3 到 0.95 之间。',
   'forwardPicker.promptAttachHint': '随文稿附一段整理要求（议题 / 结论 / 待办），发送前可改或去掉。',
   'forwardPicker.promptDropBtn': '去掉整理要求',
   'forwardPicker.promptAddBtn': '附上整理要求',

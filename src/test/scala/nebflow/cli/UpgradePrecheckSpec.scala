@@ -151,6 +151,33 @@ class UpgradePrecheckSpec extends FunSuite:
     assert(missing.left.exists(_.contains("not found")))
   }
 
+  test("P2-5: copyKeyDataFiles: zero selected files under the enabled gate is Left (no false pass)") {
+    val root = sandbox()
+    val home = root / "canary"
+    os.makeDir.all(home)
+    val emptyData = root / "empty-data"
+    os.makeDir.all(emptyData)
+    val r1 = UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(emptyData))
+    assert(r1.isLeft, s"zero selected files must be Left, got $r1")
+    assert(r1.left.exists(_.contains("no key data files selected")), r1.toString)
+    val emptySessions = root / "empty-sessions"
+    os.makeDir.all(emptySessions / "sessions")
+    assert(UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(emptySessions)).isLeft)
+  }
+
+  test("P2-5: copyKeyDataFiles aligns relative position when sourceDir has no sessions/ dir") {
+    val root = sandbox()
+    val src = root / "root-data"
+    os.makeDir.all(src)
+    os.write.over(src / "big.json", "R" * 300)
+    val home = root / "canary"
+    os.makeDir.all(home)
+    val res = UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(src))
+    assertEquals(res, Right((1, 300L)))
+    assert(os.exists(home / "big.json"), "root-level source file must land at the canary root")
+    assert(!os.exists(home / "sessions" / "big.json"), "must not be misplaced under sessions/")
+  }
+
   test("canaryLogsContain finds the marker in canary stand.log/daemon.out only") {
     val home = sandbox()
     os.makeDir.all(home / "logs")

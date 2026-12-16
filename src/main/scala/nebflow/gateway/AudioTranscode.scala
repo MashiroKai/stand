@@ -21,8 +21,8 @@ object AudioTranscode:
   /** OpenAI 兼容（含 Kai 实测）可直接收的格式。 */
   val PassthroughExts: Set[String] = Set("wav", "flac", "ogg", "mp3")
 
-  /** 引擎不收、必须先转码的格式。 */
-  val TranscodeExts: Set[String] = Set("m4a", "aac")
+  /** 引擎不收、必须先转码的格式（webm 来自浏览器直录降级路径）。 */
+  val TranscodeExts: Set[String] = Set("m4a", "aac", "webm")
 
   val TranscodeSampleRate: Int = 16000
   val TranscodeChannels: Int = 1
@@ -178,6 +178,62 @@ object AudioTranscode:
             case _ => bb.position((bb.position() + size + (size % 2)).toInt)
         if found && byteRate > 0 && dataSize > 0 then Some(dataSize.toDouble / byteRate)
         else None
+    catch case NonFatal(_) => None
+
+  /**
+   * 从磁盘**流式读取** WAV 头解析时长（只读块头与 fmt 块，不把音频读进内存——
+   * 4 小时 16k 单声道约 460MB，整文件读入会吃爆堆）。块扫描按 RIFF chunk 跳转，
+   * 解析不出 ⇒ None（调用方退回「让引擎 413 报 AUDIO_TOO_LONG」，不硬猜）。
+   */
+  def wavDurationOfFile(p: Path): Option[Double] =
+    try
+      val ch = java.nio.channels.FileChannel.open(p, java.nio.file.StandardOpenOption.READ)
+      try
+        val total = ch.size()
+        if total < 44L then None
+        else
+          def readAt(offset: Long, n: Int): Option[Array[Byte]] =
+            if offset < 0 || offset + n > total then None
+            else
+              val buf = ByteBuffer.allocate(n)
+              var pos = offset
+              var ok = true
+              while ok && buf.hasRemaining do
+                val r = ch.read(buf, pos)
+                if r <= 0 then ok = false else pos += r
+              if ok then Some(buf.array()) else None
+          readAt(0L, 12).flatMap { head =>
+            if new String(head, 0, 4, "US-ASCII") != "RIFF" then None
+            else
+              var pos = 12L
+              var byteRate = 0
+              var dataSize = 0L
+              var found = false
+              var invalid = false
+              while !found && !invalid && pos + 8L <= total do
+                readAt(pos, 8) match
+                  case None => invalid = true
+                  case Some(chunkHead) =>
+                    val id = new String(chunkHead, 0, 4, "US-ASCII")
+                    val size = Integer.toUnsignedLong(
+                      ByteBuffer.wrap(chunkHead, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt
+                    )
+                    if id == "fmt " then
+                      if size < 12L then invalid = true
+                      else
+                        readAt(pos + 8L, 12) match
+                          case Some(fmt) =>
+                            byteRate = ByteBuffer.wrap(fmt, 8, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt
+                          case None => invalid = true
+                        pos += 8L + size + (size % 2L)
+                    else if id == "data" then
+                      dataSize = size
+                      found = true
+                    else pos += 8L + size + (size % 2L)
+              if found && byteRate > 0 && dataSize > 0 then Some(dataSize.toDouble / byteRate)
+              else None
+          }
+      finally ch.close()
     catch case NonFatal(_) => None
 
   /**

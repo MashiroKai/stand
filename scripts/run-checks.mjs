@@ -682,6 +682,11 @@ export const CHECKS = [
   // 无二次书写），并把这条测试注册进 static 档 —— 不注册就等于没有这道闸。
   { name: 'unread-count', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, '--test', 'tests/unread-count.test.mjs'] },
+  // 录音面板前端真渲染覆盖（2026-12-16 缺口补齐批）：电脑端入口/侧栏（引擎胶囊/搜索/
+  // 直录/导入/项目选择器）、文稿页逐句跳播起点、说话人卡与声纹窗不露技术参数（阈值/
+  // 模型/维度）；手机端工作台行/列表/详情/直录/项目选择器/说话人底卡。静态树桩零端口。
+  { name: 'recording-panel-ui', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/recording-panel-ui.spec.mjs'] },
   nodeCheck('sdd', 'check-sdd', ['static']),
   nodeCheck('sdd-changed', 'check-sdd', ['sdd-changed']),
 ];

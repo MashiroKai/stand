@@ -4,49 +4,50 @@ import { activeView, chatViews, setActiveView, viewForUserAction } from '../chat
 import { renderAttachmentPreview, updateAttachmentProgressUI } from '../chat.js';
 import { makeReference } from '../reference.js';
 import { uploadAttachmentBinary } from './uploader.js';
+// 媒体压缩批 P1（2026-12-16 · Step 2 单点化）：图片压缩收敛到 attachImagePreview 的
+// makePreviewFrame（chat-preview 档：1600 / WebP 0.8→JPEG 0.8 / 400KiB 软上限）。
+import { makeChatPreviewFrame } from '../attachImagePreview.js';
+// 媒体压缩批 P1：视频发送时抓帧 poster 并登记服务端（≤64KiB；失败静默）。
+import { capturePosterFromFile, uploadVideoPoster } from '../videoCover.js';
 
 // ---------- Image Compression ----------
-function compressImage(file, opts = {}) {
-  const maxDim = opts.maxDim || 1920;
-  const quality = opts.quality || 0.8;
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(img.src);
-      let w = img.width, h = img.height;
-      if (w > maxDim || h > maxDim) {
-        const scale = maxDim / Math.max(w, h);
-        w = Math.round(w * scale);
-        h = Math.round(h * scale);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL('image/jpeg', quality);
-      resolve({ dataUrl, w, h });
-    };
-    img.onerror = () => { URL.revokeObjectURL(img.src); reject(new Error('Image load failed')); };
-    img.src = URL.createObjectURL(file);
-  });
+// 媒体压缩批 P1（2026-12-16）：旧的 `compressImage`（dataURL 变体）与
+// `compressImageToBlob`（1920/0.8 JPEG blob 变体）两份重复实现已删除 —— 统一走
+// `attachImagePreview.makeChatPreviewFrame`（唯一实现单点）。返回 `null` = 无收益/失败
+// （调用方诚实保留原字节）。
+
+/**
+ * 生成聊天 L1 压缩件（`chat-preview` 档）。`null` = 压不出更小/解码失败 ⇒ 用原字节。
+ * @param {File|Blob} file
+ * @returns {Promise<{blob: Blob, mime: string, width: number, height: number}|null>}
+ */
+async function chatPreviewBlob(file, opts) {
+  try {
+    const r = await makeChatPreviewFrame(file, opts);
+    if (r && r.ok && r.blob && r.blob.size > 0) {
+      return { blob: r.blob, mime: r.mime || 'image/jpeg', width: r.width, height: r.height };
+    }
+  } catch (e) { /* 压缩失败 ⇒ 诚实回落原字节 */ }
+  return null;
 }
 
 /**
  * 图片附件载荷（主会话同款压缩管线的**单点导出**，供 Canvas Ask 输入条复用）：
- * 压缩为 JPEG（1920 / 0.8）；压缩失败回落原字节。返回 WS 帧 `attachments[]` 的
- * 同形载荷 `{name, mimeType, data(base64), size}`——与 addFileAttachment 的图片
- * 分支产出同一形状（帧形状单源）。
+ * 走 chat-preview L1 档（1600 / WebP 0.8→JPEG 0.8 / ≤400KiB）；压不出收益/失败回落原字节。
+ * 返回 WS 帧 `attachments[]` 的同形载荷 `{name, mimeType, data(base64), size}`。
  * @param {File} file
  * @returns {Promise<{name:string, mimeType:string, data:string, size:number}>}
  */
 export async function imageAttachmentPayload(file) {
-  try {
-    const { dataUrl } = await compressImage(file);
-    return { name: file.name, mimeType: 'image/jpeg', data: dataUrl.split(',')[1], size: file.size };
-  } catch (e) {
-    const buffer = await file.arrayBuffer();
-    return { name: file.name, mimeType: file.type || 'image/jpeg', data: arrayBufferToBase64(buffer), size: file.size };
+  const preview = await chatPreviewBlob(file);
+  if (preview) {
+    try {
+      const buffer = await preview.blob.arrayBuffer();
+      return { name: file.name, mimeType: preview.mime, data: arrayBufferToBase64(buffer), size: file.size };
+    } catch (e) { /* 落回原字节 */ }
   }
+  const buffer = await file.arrayBuffer();
+  return { name: file.name, mimeType: file.type || 'image/jpeg', data: arrayBufferToBase64(buffer), size: file.size };
 }
 
 // ---------- File Attachment ----------
@@ -74,33 +75,6 @@ function arrayBufferToBase64(buffer) {
     binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
   }
   return btoa(binary);
-}
-
-function compressImageToBlob(file, opts = {}) {
-  const maxDim = opts.maxDim || 1920;
-  const quality = opts.quality || 0.8;
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(img.src);
-      let w = img.width, h = img.height;
-      if (w > maxDim || h > maxDim) {
-        const scale = maxDim / Math.max(w, h);
-        w = Math.round(w * scale);
-        h = Math.round(h * scale);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, w, h);
-      canvas.toBlob((blob) => {
-        if (!blob) { reject(new Error('Image toBlob failed')); return; }
-        resolve({ blob, w, h });
-      }, 'image/jpeg', quality);
-    };
-    img.onerror = () => { URL.revokeObjectURL(img.src); reject(new Error('Image load failed')); };
-    img.src = URL.createObjectURL(file);
-  });
 }
 
 // Track pending attachment operations to prevent send() race condition
@@ -174,14 +148,12 @@ export async function addFileAttachment(file, callback, target) {
     // Fallback for rare contexts with no sessionId (keep legacy small-file base64 path)
     if (!sessionId) {
       if (canCompress) {
-        try {
-          const { blob } = await compressImageToBlob(file);
-          uploadBlob = blob;
-          mimeType = 'image/jpeg';
+        const preview = await chatPreviewBlob(file);
+        if (preview && preview.blob.size < file.size) {
+          uploadBlob = preview.blob;
+          mimeType = preview.mime;
           if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
-          previewUrl = URL.createObjectURL(blob);
-        } catch (e) {
-          console.warn('[input] image compression failed, using original blob:', e);
+          previewUrl = URL.createObjectURL(preview.blob);
         }
       }
       try {
@@ -216,6 +188,7 @@ export async function addFileAttachment(file, callback, target) {
       uploadState: 'uploading',
       uploadProgress: 0,
       uploadedBytes: 0,
+      uploadPhase: 'uploading',
       uploadError: null,
       ...(previewUrl ? { preview: previewUrl } : {}),
       _cancelled: false,
@@ -236,20 +209,18 @@ export async function addFileAttachment(file, callback, target) {
     renderAttachmentPreview(target);
 
     if (canCompress) {
-      try {
-        const { blob } = await compressImageToBlob(file);
-        if (!att._cancelled && attachments.includes(att)) {
-          uploadBlob = blob;
-          mimeType = 'image/jpeg';
-          att.mimeType = mimeType;
-          att.size = blob.size;
-          if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
-          previewUrl = URL.createObjectURL(blob);
-          att.preview = previewUrl;
-          renderAttachmentPreview(target);
-        }
-      } catch (e) {
-        console.warn('[input] image compression failed, using original blob:', e);
+      // Q1=C（作者 2026-12-16 23:35）：主会话上传维持**破坏性压缩**（不留原件、无「查看原图」）；
+      // 档位按 §3 表 = chat-preview L1（1600 / WebP 0.8→JPEG 0.8 / 400KiB 软上限）。
+      const preview = await chatPreviewBlob(file);
+      if (preview && preview.blob.size < file.size && !att._cancelled && attachments.includes(att)) {
+        uploadBlob = preview.blob;
+        mimeType = preview.mime;
+        att.mimeType = mimeType;
+        att.size = preview.blob.size;
+        if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } }
+        previewUrl = URL.createObjectURL(preview.blob);
+        att.preview = previewUrl;
+        renderAttachmentPreview(target);
       }
     }
 
@@ -281,6 +252,7 @@ export async function addFileAttachment(file, callback, target) {
       att.uploadState = 'uploading';
       att.uploadProgress = 0;
       att.uploadedBytes = 0;
+      att.uploadPhase = 'uploading';
       att.uploadError = null;
       renderAttachmentPreview(target);
 
@@ -290,9 +262,11 @@ export async function addFileAttachment(file, callback, target) {
         name: file.name,
         mimeType,
         signal: ctrl.signal,
-        onProgress: ({ loaded, fraction }) => {
-          att.uploadedBytes = loaded;
-          att.uploadProgress = fraction;
+        onProgress: ({ loaded, fraction, phase }) => {
+          // 高水位：即使上游回调在重试边界给出更小的值，已显示的进度也不回退。
+          att.uploadedBytes = Math.max(att.uploadedBytes || 0, loaded);
+          att.uploadProgress = Math.max(att.uploadProgress || 0, fraction);
+          att.uploadPhase = phase === 'finalizing' ? 'finalizing' : 'uploading';
           scheduleProgressUI();
         },
       }).then(
@@ -300,12 +274,14 @@ export async function addFileAttachment(file, callback, target) {
           if (!res || typeof res.path !== 'string' || !res.path.trim()) {
             const err = new Error('Upload response missing file path');
             att.uploadState = 'error';
+            att.uploadPhase = 'error';
             att.uploadError = err.message;
             renderAttachmentPreview(target);
             showAttError(`${file.name}: ${att.uploadError}`, target);
             return null;
           }
           att.uploadState = 'ready';
+          att.uploadPhase = 'ready';
           att.uploadProgress = 1;
           att.uploadedBytes = res.size || uploadBlob.size;
           att.path = res.path;
@@ -315,11 +291,18 @@ export async function addFileAttachment(file, callback, target) {
           att.uploadError = null;
           renderAttachmentPreview(target);
           if (callback) callback();
+          // 媒体压缩批 P1（§2.3.1）：视频发送时抓一帧 poster 登记服务端（内容寻址
+          // `?poster=1`）⇒ 接收端/再打开首屏零视频字节；抓帧/登记失败静默（降级现状）。
+          if (mimeType.startsWith('video/') && att.path) {
+            const posterPath = att.path;
+            void capturePosterFromFile(file).then((d) => { if (d) return uploadVideoPoster(posterPath, d); }).catch(() => {});
+          }
           return res;
         },
         (err) => {
           if (err && err.name === 'AbortError') return null;
           att.uploadState = 'error';
+          att.uploadPhase = 'error';
           att.uploadError = (err && err.message) || 'Upload failed';
           renderAttachmentPreview(target);
           showAttError(`${file.name}: ${att.uploadError}`, target);

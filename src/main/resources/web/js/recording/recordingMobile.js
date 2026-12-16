@@ -20,7 +20,7 @@ import {
   listRecordings, getRecording, uploadRecordingAudio, importRecording, retryRecording,
   cancelRecording, deleteRecording, exportRecording, renameSpeakers, registerVoiceprint,
   listVoiceprints, listRecordingEngines, setEngineRoles, subscribeRecordingUpdates,
-  RecordingApiError,
+  RecordingApiError, listProjectNames,
 } from './recordingApi.js';
 import {
   recordStatusView, recordMetaParts, engineShortName, formatClock, progressView,
@@ -32,6 +32,10 @@ import { openVoiceprintDialog } from './recordingVoiceprints.js';
 import { buildFieldShell } from '../socialSearchCore.js';
 import { setSearchValue } from '../searchFieldGuard.js';
 import { toggleHTML, setToggleState } from '../toggle.js';
+import { createStandSelect } from '../components/standSelect.js';
+import {
+  captureElapsedS, startCapture, stopCapture, cancelCapture, isCapturing, titleStamp,
+} from './recordingCapture.js';
 
 /** 手机端两页的路由 id（navController 的 PAGES 同值）。 */
 export const MOBILE_LIST_PAGE = 'recordings';
@@ -50,7 +54,16 @@ const list = {
   searchOpen: false,
   engine: { loaded: false, engines: [], defaultEngineId: null, backupEngineId: null },
   engineSheet: null,
+  /** 导入关联项目（项目名 / 空串 = 不关联；与桌面端共用同一个记忆键）。 */
+  projectId: '',
+  projects: [],
+  projectsLoaded: false,
+  /** 直录状态（开始/停止/上传中/错误）。 */
+  capture: { active: false, busy: false, startedAtMs: 0, error: null, timer: null },
 };
+
+/** 导入时关联的项目名（与桌面端 recordingSidebar 共用，同一个记忆）。 */
+const MOBILE_PROJECT_KEY = 'nebflow_recording_project_v1';
 
 /** @type {any} */
 const detail = {
@@ -65,7 +78,6 @@ const detail = {
   notice: '',
   deleteArmed: false,
   vpNames: {},
-  vpMinS: 0,
   sheet: null,
   findOpen: false,
   query: '',
@@ -77,6 +89,9 @@ const detail = {
 let listHost = null;
 /** 详情页 DOM 句柄（buildRecordingDetailFace 建）。 */
 let detailHost = null;
+/** 列表页项目选择器实例（重挂时销毁旧实例）。 */
+/** @type {any} */
+let mobileProjectPicker = null;
 /** 注入的导航（navController 给）。 */
 let nav = { push: /** @type {(id: string) => void} */ (() => {}), pop: /** @type {() => void} */ (() => {}) };
 /** 从列表点进来的待打开录音 id（详情页入栈时消费）。 */
@@ -117,6 +132,8 @@ function onLocaleChanged() {
   paintEngine();
   paintList();
   paintDetail();
+  mountMobileProjectSelect();
+  paintCapture();
 }
 
 // ── 列表数据面 ──────────────────────────────────────────────────────────────
@@ -328,12 +345,59 @@ function paintEngine() {
 }
 
 function paintImportState() {
-  if (!listHost || !listHost.importBtn) return;
-  listHost.importBtn.disabled = list.importing;
+  if (listHost && listHost.importBtn) listHost.importBtn.disabled = list.importing || list.capture.busy;
+  paintRecordBtn();
+}
+
+// ── 导入关联项目（可选）────────────────────────────────────────────────────
+
+function saveProjectId() {
+  try {
+    if (list.projectId) localStorage.setItem(MOBILE_PROJECT_KEY, list.projectId);
+    else localStorage.removeItem(MOBILE_PROJECT_KEY);
+  } catch { /* 存不了只影响下次 */ }
+}
+
+function loadSavedProjectId() {
+  try { return String(localStorage.getItem(MOBILE_PROJECT_KEY) || ''); } catch { return ''; }
+}
+
+function mountMobileProjectSelect() {
+  if (!listHost || !listHost.projectHost) return;
+  const host = listHost.projectHost;
+  if (mobileProjectPicker) { try { mobileProjectPicker.destroy(); } catch { /* ignore */ } mobileProjectPicker = null; }
+  setHtmlTree(host, '');
+  const options = [{ value: '', label: t('recording.project.none') }]
+    .concat(list.projects.map((name) => ({ value: name, label: name })));
+  mobileProjectPicker = createStandSelect({
+    options,
+    value: list.projectId,
+    placeholder: t('recording.project.none'),
+    fullWidth: true,
+    className: 'recording-project-select',
+    ariaLabel: t('recording.project.aria'),
+    onChange: (val) => {
+      list.projectId = String(val || '');
+      saveProjectId();
+    },
+  });
+  host.appendChild(mobileProjectPicker.el);
+}
+
+async function loadProjects() {
+  if (list.projectsLoaded) return;
+  list.projectsLoaded = true;
+  list.projects = await listProjectNames();
+  if (list.projectId && !list.projects.includes(list.projectId)) {
+    list.projectId = '';
+    saveProjectId();
+  }
+  if (listHost && listHost.projectRow) listHost.projectRow.hidden = !list.projects.length;
+  mountMobileProjectSelect();
 }
 
 async function pickAndImport() {
-  if (list.importing) return;
+  if (list.importing || list.capture.busy) return;
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = 'audio/*,video/mp4,video/quicktime';
@@ -351,7 +415,11 @@ async function doImport(file) {
   paintImportState();
   try {
     const up = await uploadRecordingAudio(file, { name: file.name, mimeType: file.type || undefined });
-    await importRecording({ path: up.resourceKey, title: file.name.replace(/\.[^.]+$/, '') });
+    await importRecording({
+      path: up.resourceKey,
+      title: file.name.replace(/\.[^.]+$/, ''),
+      projectId: list.projectId || undefined,
+    });
     await reloadList();
     void loadEngine();
   } catch (err) {
@@ -361,6 +429,134 @@ async function doImport(file) {
     paintImportState();
     paintList();
   }
+}
+
+// ── 应用内直录（列表页）────────────────────────────────────────────────────
+
+function captureErrorText(err) {
+  const code = String(err?.code || '');
+  const key = code === 'MIC_DENIED' ? 'recording.record.micDenied'
+    : code === 'MIC_UNAVAILABLE' ? 'recording.record.micUnavailable'
+      : code === 'CAPTURE_UNSUPPORTED' ? 'recording.record.unsupported'
+        : 'recording.record.failed';
+  return { code: code || 'CAPTURE_FAILED', message: t(key) };
+}
+
+function captureBarHtml() {
+  const cp = list.capture;
+  if (!cp.active && !cp.busy && !cp.error) return '';
+  let body = '';
+  if (cp.busy) {
+    body = `<span class="recording-capture-text">${escapeHtml(t('recording.record.uploading'))}</span>`;
+  } else if (cp.active) {
+    body = `<span class="recording-capture-dot" aria-hidden="true"></span>`
+      + `<span class="recording-capture-text" data-rm-capture-time>${escapeHtml(t('recording.record.recording', { time: formatClock(captureElapsedS()) }))}</span>`
+      + `<div class="ds-btn-row recording-capture-actions">`
+      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rm-capture="stop">${escapeHtml(t('recording.record.stopBtn'))}</button>`
+      + `<button type="button" class="ds-btn-row__item" data-rm-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`
+      + `</div>`;
+  } else if (cp.error) {
+    body = `<span class="recording-capture-text rm-note--err" role="alert">${escapeHtml(cp.error.message)}</span>`;
+  }
+  return `<div class="recording-capture-bar${cp.active ? ' is-live' : ''}" role="status">${body}</div>`;
+}
+
+function paintCapture() {
+  if (listHost && listHost.captureHost) setHtmlTree(listHost.captureHost, captureBarHtml());
+  paintRecordBtn();
+}
+
+function paintRecordBtn() {
+  const btn = listHost && listHost.recordBtn;
+  if (!btn) return;
+  const cp = list.capture;
+  btn.setAttribute('aria-pressed', cp.active ? 'true' : 'false');
+  btn.disabled = cp.busy || list.importing;
+  const label = cp.active ? t('recording.record.stopBtn') : t('recording.record.startBtn');
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  if (btn.dataset.iconState !== (cp.active ? 'stop' : 'mic')) {
+    btn.dataset.iconState = cp.active ? 'stop' : 'mic';
+    setHtmlTree(btn, statusIcon(cp.active ? 'square' : 'mic', 18));
+  }
+}
+
+function startCaptureClock() {
+  stopCaptureClock();
+  list.capture.timer = setInterval(() => {
+    const el = listHost && listHost.captureHost
+      ? listHost.captureHost.querySelector('[data-rm-capture-time]') : null;
+    if (el) {
+      el.textContent = t('recording.record.recording', { time: formatClock(captureElapsedS()) });
+    }
+  }, 500);
+}
+
+function stopCaptureClock() {
+  if (list.capture.timer) { clearInterval(list.capture.timer); list.capture.timer = null; }
+}
+
+async function beginDirectRecording() {
+  const cp = list.capture;
+  if (cp.active || cp.busy) return;
+  cp.error = null;
+  paintCapture();
+  try {
+    const started = await startCapture();
+    cp.active = true;
+    cp.startedAtMs = Number(started?.startedAtMs) || Date.now();
+    startCaptureClock();
+  } catch (err) {
+    cp.error = captureErrorText(err);
+  }
+  paintCapture();
+}
+
+async function finishDirectRecording() {
+  const cp = list.capture;
+  if (!cp.active || cp.busy) return;
+  cp.busy = true;
+  stopCaptureClock();
+  paintCapture();
+  try {
+    const result = await stopCapture();
+    cp.active = false;
+    if (result && result.blob) {
+      const up = await uploadRecordingAudio(result.blob, {
+        name: result.filename,
+        mimeType: result.mimeType || 'audio/wav',
+      });
+      await importRecording({
+        path: up.resourceKey,
+        title: t('recording.record.defaultTitle', { stamp: titleStamp(new Date()) }),
+        projectId: list.projectId || undefined,
+      });
+      await reloadList();
+    }
+  } catch (err) {
+    cp.active = false;
+    cp.error = captureErrorText(err);
+  } finally {
+    cp.busy = false;
+    cp.startedAtMs = 0;
+    paintCapture();
+  }
+}
+
+function discardDirectRecording() {
+  const cp = list.capture;
+  if (cp.busy) return;
+  if (isCapturing()) cancelCapture();
+  cp.active = false;
+  cp.startedAtMs = 0;
+  cp.error = null;
+  stopCaptureClock();
+  paintCapture();
+}
+
+function toggleDirectRecording() {
+  if (list.capture.active) { void finishDirectRecording(); return; }
+  void beginDirectRecording();
 }
 
 async function retryFromList(id) {
@@ -412,6 +608,17 @@ export function buildRecordingListFace(body, ctx) {
   root.className = 'rm-list';
   const engineHost = document.createElement('div');
   engineHost.className = 'rm-engine-host';
+  const projectRow = document.createElement('div');
+  projectRow.className = 'rm-project-row';
+  projectRow.hidden = true;
+  const projectLabel = document.createElement('span');
+  projectLabel.className = 'rm-project-label';
+  projectLabel.textContent = t('recording.project.label');
+  const projectHost = document.createElement('div');
+  projectHost.className = 'rm-project-host';
+  projectRow.append(projectLabel, projectHost);
+  const captureHost = document.createElement('div');
+  captureHost.className = 'rm-capture-host';
   const searchRow = document.createElement('div');
   searchRow.className = 'rm-search-row';
   const searchInput = document.createElement('input');
@@ -420,29 +627,34 @@ export function buildRecordingListFace(body, ctx) {
   searchRow.appendChild(shell);
   const listBody = document.createElement('div');
   listBody.className = 'rm-list-body';
-  root.append(engineHost, searchRow, listBody);
+  root.append(engineHost, projectRow, captureHost, searchRow, listBody);
   body.appendChild(root);
 
   const actionsHost = page ? page.querySelector('.mobile-panel-actions') : null;
   let searchBtn = null;
+  let recordBtn = null;
   let importBtn = null;
   let actListener = null;
   let capsule = null;
   if (actionsHost) {
     const built = buildActionCapsule([
       { act: 'search', icon: 'search', label: t('recording.mobile.searchBtn') },
+      { act: 'record', icon: 'mic', label: t('recording.record.startBtn') },
       { act: 'import', icon: 'upload', label: t('recording.mobile.importBtn') },
     ]);
     capsule = built.cap;
     searchBtn = built.btns.search;
+    recordBtn = built.btns.record;
     importBtn = built.btns.import;
     searchBtn.setAttribute('aria-expanded', 'false');
+    recordBtn.setAttribute('aria-pressed', 'false');
     actionsHost.appendChild(capsule);
     actListener = (ev) => {
       const btn = ev.target instanceof Element ? ev.target.closest('[data-rm-act]') : null;
       if (!btn) return;
       const act = btn.getAttribute('data-rm-act');
       if (act === 'search') toggleSearch();
+      else if (act === 'record') toggleDirectRecording();
       else if (act === 'import') void pickAndImport();
     };
     capsule.addEventListener('click', actListener);
@@ -454,7 +666,10 @@ export function buildRecordingListFace(body, ctx) {
   sheetWrap.className = 'rm-sheet-wrap';
   document.body.appendChild(sheetWrap);
 
-  listHost = { page, engineHost, searchRow, searchInput, searchBtn, importBtn, listBody, sheetWrap };
+  listHost = {
+    page, engineHost, projectRow, projectHost, captureHost, searchRow, searchInput,
+    searchBtn, recordBtn, importBtn, listBody, sheetWrap,
+  };
 
   searchInput.addEventListener('input', () => {
     list.query = searchInput.value || '';
@@ -471,12 +686,17 @@ export function buildRecordingListFace(body, ctx) {
   wire();
   paintEngine();
   paintList();
+  if (!list.projectId) list.projectId = loadSavedProjectId();
+  paintCapture();
   paintImportState();
   paintListSheet();
+  void loadProjects();
   return () => {
     if (unsubscribe) { unsubscribe(); unsubscribe = null; }
     wired = false;
     window.removeEventListener('locale-changed', onLocaleChanged);
+    stopCaptureClock();
+    if (mobileProjectPicker) { try { mobileProjectPicker.destroy(); } catch { /* ignore */ } mobileProjectPicker = null; }
     root.remove();
     if (capsule) capsule.remove();
     sheetWrap.remove();
@@ -514,6 +734,13 @@ function onListClick(ev) {
   }
   if (target.closest('[data-rm-vp]')) {
     openVoiceprintDialog({ recordings: list.items });
+    return;
+  }
+  const capAct = target.closest('[data-rm-capture]');
+  if (capAct) {
+    const kind = capAct.getAttribute('data-rm-capture');
+    if (kind === 'stop') void finishDirectRecording();
+    else if (kind === 'cancel') discardDirectRecording();
     return;
   }
   const pick = target.closest('[data-rm-engine-pick]');
@@ -648,7 +875,6 @@ function applyVoiceprints(vp) {
     if (vid) map[vid] = String(item?.name || '');
   }
   detail.vpNames = map;
-  detail.vpMinS = Number(vp?.minSpeechS) || 0;
 }
 
 async function refreshVoiceprints() {
@@ -883,13 +1109,19 @@ function turnsHtml() {
 
 function turnHtml(b, idx, canSeek) {
   const name = b.name || b.speaker || t('recording.doc.unknownSpeaker');
+  const parts = Array.isArray(b.segments) && b.segments.length
+    ? b.segments
+    : [{ startS: b.startS, text: b.text }];
+  const textHtml = canSeek
+    ? parts.map((sg) => `<span class="rm-seg" data-rm-seg-start="${escapeHtml(String(sg.startS ?? 0))}">${escapeHtml(String(sg.text || ''))}</span>`).join(' ')
+    : escapeHtml(String(b.text || ''));
   if (canSeek) {
     return `<button type="button" class="rm-turn is-seek" data-rm-turn="${idx}" data-rm-start="${escapeHtml(String(b.startS ?? 0))}">`
       + `<span class="rm-av" aria-hidden="true">${escapeHtml(initialOf(name))}</span>`
       + `<span class="rm-turn-body">`
       + `<span class="rm-turn-head"><span class="rm-turn-name">${escapeHtml(name)}</span>`
       + `<span class="rm-turn-at">${escapeHtml(String(b.at || ''))}</span></span>`
-      + `<span class="rm-turn-text">${escapeHtml(String(b.text || ''))}</span>`
+      + `<span class="rm-turn-text">${textHtml}</span>`
       + `</span></button>`;
   }
   return `<div class="rm-turn">`
@@ -897,7 +1129,7 @@ function turnHtml(b, idx, canSeek) {
     + `<span class="rm-turn-body">`
     + `<span class="rm-turn-head"><span class="rm-turn-name">${escapeHtml(name)}</span>`
     + `<span class="rm-turn-at">${escapeHtml(String(b.at || ''))}</span></span>`
-    + `<span class="rm-turn-text">${escapeHtml(String(b.text || ''))}</span>`
+    + `<span class="rm-turn-text">${textHtml}</span>`
     + `</span></div>`;
 }
 
@@ -1098,7 +1330,6 @@ function sheetHtml() {
   if (profile) {
     const hintText = t('recording.mobile.vpRegisterNote', {
       time: formatClock(Number(profile.speechS) || 0),
-      min: formatClock(Number(detail.vpMinS) || 0),
     });
     html += `<div class="rm-sheet-tog"><span>${escapeHtml(t('recording.mobile.vpToggle'))}</span>`
       + toggleHTML({ on: sh.register === true, label: t('recording.mobile.vpToggle'), attrs: 'data-rm-act="vp-toggle"' })
@@ -1206,7 +1437,8 @@ function onDetailPageClick(ev) {
   }
   const turn = target.closest('[data-rm-turn]');
   if (turn) {
-    seekTurn(turn);
+    const seg = target.closest('[data-rm-seg-start]');
+    seekTurn(seg || turn);
     return;
   }
   const act = target.closest('[data-rm-act]');
@@ -1257,7 +1489,7 @@ function togglePlay() {
 }
 
 function seekTurn(turn) {
-  const start = Number(turn.getAttribute('data-rm-start')) || 0;
+  const start = Number(turn.getAttribute('data-rm-seg-start') ?? turn.getAttribute('data-rm-start')) || 0;
   if (audio) {
     try { audio.currentTime = start; } catch { /* 元数据未就绪：先高亮，就绪后再跳 */ }
     if (audio.paused) {

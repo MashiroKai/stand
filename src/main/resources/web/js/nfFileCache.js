@@ -39,6 +39,7 @@
 // 的**既有路由 URL**（nf-ticket 票据路 / friendsApi 鉴权路）的流式读出器；
 // `nfViewerSource` 同理——URL 仍由 nfTicket 票据链铸造，账本只做「查→取→入账」。
 
+import { previewWidth } from './mediaThumbWidth.js';
 import state from './state.js';
 import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 
@@ -623,6 +624,8 @@ function trackViewerUrl(pane, url) {
   }
   return url;
 }
+
+export { previewWidth };
 
 /**
  * 同步内存账本快路（0ms 秒开）：仅查会话内 `memoryBlobs`（不触 IndexedDB/CacheStorage，
