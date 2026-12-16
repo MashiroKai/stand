@@ -111,7 +111,7 @@ description: 项目文档库（vault）契约：文档写进 <dataRoot>/projects
 - `[[名]]` 解析优先级：vault 相对路径 → 全库唯一 basename → 词条注册表（词表命中优先于
   `^term-*`）→ 仍未命中即悬空。`[[名]]` 同级多命中不猜。
 - 引擎侧消费面：`GET /api/wiki/term?name=…&project=…`、文档节点的 `terms[]`；
-  本 CLI 侧：`tools/stand-terms`（见下「词条走 CLI」）。
+  本 CLI 侧：`stand terms`（见下「词条走 CLI」）。
 
 ## 文档命名（R5，作者裁定 2026-11-04 18:12）
 
@@ -129,7 +129,7 @@ description: 项目文档库（vault）契约：文档写进 <dataRoot>/projects
 **不会多出任何工具**——这是协议事实，不是故障。词条能力由 CLI 与引擎侧接口承担：
 
 ```
-tools/stand-terms rebuild|list|show|doc|refs|stats   # 词条索引库（默认 <data_root>/wiki-index/terms.db）
+stand terms rebuild|list|show|doc|refs|stats   # 词条索引库（默认 <data_root>/wiki-index/terms.db）
 python3 <本skill>/scripts/check_wiki_docs.py --dump-terms   # 词条机器出口（JSON，纯导出、exit 0）
 ```
 

@@ -216,8 +216,8 @@ object Defaults:
    * **always 段**（所有 agent 会话——相对时间误判不分角色，同 order-377/378 的收窄
    * 判据）。静态体落 systemStable（生命周期节点重建时携带）。
    *
-   * 分工：**锚**由引擎发（[[TimeAnchor]]：每请求 `systemDynamic` 现取 + 每回合起始轮
-   * 持久化 `Current time:` 行），**用法**由本段规定（换算，不许计算；没锚不许说绝对
+   * 分工：**锚**由引擎发（[[TimeAnchor]]：真用户轮起始的持久化时钟行注入，无请求级
+   * `systemDynamic`），**用法**由本段规定（换算，不许计算；没锚不许说绝对
    * 日期）。两者同批落地，缺一即为半修：只有锚没有纪律 = 模型照旧按印象推算；
    * 只有纪律没有锚 = 纪律要求它读一条不存在的时间。
    */
@@ -434,9 +434,6 @@ object Defaults:
 
   /** Curl tool max timeout in seconds. */
   val CurlMaxTimeoutSec: Int = 120
-
-  /** WebFetch tool timeout in ms. */
-  val WebFetchTimeoutMs: Int = 120_000
 
   /** Background job heartbeat interval in seconds. */
   val BgHeartbeatIntervalSec: Int = 30
@@ -1175,14 +1172,6 @@ object Defaults:
    */
   def DelegateFreezeDormantRemindMs: Long =
     sys.props.getOrElse("nebflow.delegate.freeze.dormantRemindMs", (24L * 3600 * 1000).toString).toLong
-
-  /**
-   * 单 delegate 冻结-唤醒循环次数上限（缺省 3）：超过则后续错误按既有 failed 终态
-   * 收殓（反复冻结-唤醒死循环的护栏——「冻结即停」不等于无限循环）。0 = 不限。
-   * prop `nebflow.delegate.freeze.maxRevives`。
-   */
-  def DelegateFreezeMaxRevives: Int =
-    sys.props.getOrElse("nebflow.delegate.freeze.maxRevives", "3").toInt
 
   // ── 可恢复冻结降噪批（2026-11-05 作者令逐字「然后frozen这种可恢复的，不需要通知，」）
   //    判定与聚合规则单点 = [[nebflow.core.delegate.FreezeNotice]]；本段只放参数面，
@@ -1943,13 +1932,6 @@ object Defaults:
    */
   def SessionKickIdleSec: Int =
     sys.props.getOrElse("nebflow.hardRecovery.kickIdleSec", "150").toInt
-
-  /**
-   * kick/升级动作后的回验 bound（设计 P2）：发出 abort 后在此窗口内验证会话
-   * 是否离开 Processing；未通过才升级下一级。默认 60s = 2×扫描间隔。
-   */
-  def KickVerifyBoundSec: Int =
-    sys.props.getOrElse("nebflow.hardRecovery.verifyBoundSec", "60").toInt
 
   // ---- R8 看门狗自身监测（2026-09-10 机制设计 §2–§4）----
 

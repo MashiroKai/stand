@@ -16,7 +16,7 @@ computer-use 是桌面观测与操控包：节点在本机（macOS 与 Windows �
 
 - **安装**：本包属 Stand seed 官方分发，随实例 seed mirror 自动下发，无需手工安装。
 - **启用/选配**：装载为「在位即生效」；分发器按 description 触发词选配（桌面自动化、操控鼠标键盘、点击与输入、程序化按键、屏幕截图、窗口与界面元素读取、剪贴板读写、本机 app 自动化、GUI 验收等）。**注入面是本文（Plugin.md）**；`skills/computer-use/SKILL.md` 是按需查阅件（面板胶囊点开），不随分配整文注入。挂载本插件即授权其 13 个引擎动词（六读七写），动词不进 agent 默认工具面。
-- **停用**：面板「更多 → 封禁该插件」/ `POST /api/plugins/computer-use/revoke` / `nebflow plugin revoke computer-use`。
+- **停用**：面板「更多 → 封禁该插件」/ `POST /api/plugins/computer-use/revoke` / `stand plugin revoke computer-use`。
 - **内容变更**：包内任何字节改动都会漂移 digest，面板把该包标为「内容已变更」（可见性提示，不拦截装载）。
 
 ## 3. 目录结构
