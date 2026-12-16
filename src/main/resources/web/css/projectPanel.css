@@ -76,7 +76,7 @@
 }
 
 .project-link-btn {
-  border-radius: 6px;
+  border-radius: var(--ds-radius-chip);
   border: none;
   background: transparent;
   padding: 0;

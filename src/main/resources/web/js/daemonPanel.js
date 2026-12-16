@@ -295,7 +295,7 @@ function renderOverlay() {
   const header = document.createElement('div');
   header.className = 'daemon-config-header';
   const close = document.createElement('button');
-  close.className = 'daemon-config-close ui-close-btn nf-glass';
+  close.className = 'daemon-config-close ds-close-btn ui-close-btn nf-glass';
   close.type = 'button';
   close.title = t('daemons.configClose') || 'Close';
   close.setAttribute('aria-label', close.title);

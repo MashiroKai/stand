@@ -34,7 +34,7 @@ export function openViewerShell(title, opts = {}) {
   overlay.innerHTML = `
     <div class="flow-viewer">
       <div class="flow-viewer-header">
-        <button type="button" class="flow-viewer-close ui-close-btn nf-glass" id="flow-viewer-close" aria-label="Close" title="Close">${FV_CLOSE_SVG}</button>
+        <button type="button" class="flow-viewer-close ds-close-btn ui-close-btn nf-glass" id="flow-viewer-close" aria-label="Close" title="Close">${FV_CLOSE_SVG}</button>
         <span class="flow-viewer-title">${esc(title)}</span>
       </div>
       <div class="flow-viewer-body" id="flow-viewer-body"></div>

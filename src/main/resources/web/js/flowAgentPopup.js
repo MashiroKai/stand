@@ -524,7 +524,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
   popupOverlay.innerHTML = `
     <div class="flow-agent-modal">
       <div class="flow-agent-header">
-        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ui-close-btn nf-glass" id="flow-agent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
+        ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ds-close-btn ui-close-btn nf-glass" id="flow-agent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
         <span class="flow-agent-name">${esc(agentDisplayName(agentName || entry.meta.agentName || ''))}</span>
         <span class="flow-agent-subtitle">${esc(flowName || '')}</span>
         <span class="flow-agent-model" id="flow-agent-model"></span>

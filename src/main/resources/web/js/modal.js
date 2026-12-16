@@ -442,7 +442,7 @@ export function showToast(message, type = 'error', opts = {}) {
   const existing = !opts.action ? activeToasts.get(dedupKey) : null;
   if (existing && existing.toast.isConnected) {
     existing.count += 1;
-    existing.countEl.textContent = `×${existing.count}`;
+    existing.countEl.textContent = `\u00d7${existing.count}`;
     existing.countEl.hidden = false;
     if (existing.timer) clearTimeout(existing.timer);
     existing.timer = setTimeout(() => existing.dismiss(), existing.durationMs);

@@ -682,7 +682,7 @@ export function attachStructureArchive(body) {
     head.className = 'delegate-archive-drawer-head';
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'delegate-archive-drawer-close ui-close-btn nf-glass';
+    close.className = 'delegate-archive-drawer-close ds-close-btn ui-close-btn nf-glass';
     close.title = t('delegate.archive.drawerTitle');
     close.setAttribute('aria-label', t('delegate.archive.drawerTitle'));
     close.innerHTML = nfIconHtml('delete', 12);
