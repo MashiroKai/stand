@@ -848,6 +848,7 @@ object GatewayMain extends IOApp:
                   val daemonServiceRef = Ref.unsafe[IO, Option[DaemonService]](None)
                   val tsDiscoveryRef = Ref.unsafe[IO, Option[nebflow.neblink.relay.NeblinkDiscovery]](None)
                   val mcpManagerRef = Ref.unsafe[IO, Option[McpManager]](None)
+                  val bridgeManagerRef = Ref.unsafe[IO, Option[BridgeManager]](None)
                   val connGuardLogger = NebflowLogger.forName("nebflow.conn-guard")
                   val earlyBaseUrl = s"http://localhost:${cfg.port}"
 
@@ -3240,6 +3241,7 @@ object GatewayMain extends IOApp:
                                                               )
                                                               tsDiscoveryRef.set(Some(tsDiscovery)) *>
                                                                 daemonServiceRef.set(Some(daemonService)) *>
+                                                                bridgeManagerRef.set(Some(bridgeManager)) *>
                                                                 // 录音面板批 1（2026-12-14）：启动即恢复
                                                                 // 后台转写任务（火山凭远端任务号续轮，
                                                                 // OpenAI 兼容腿标记 INTERRUPTED 可重试）。
@@ -4070,17 +4072,34 @@ object GatewayMain extends IOApp:
                         }.start
                         _ <- logger.info("Type 'quit', 'exit', or 'q' (or press Ctrl+C) to stop")
                         _ <- IO.race(waitForQuit, gatewayShutdown.get).void
-                        _ <- zoneBFiber.cancel
+                        _ <- IO(ShutdownWatchdog.arm())
+                        _ <- ShutdownWatchdog.bounded("zone-b-cancel", ShutdownWatchdog.ZoneBCancelBound)(
+                          zoneBFiber.cancel
+                        )
                       yield ()
                     }
                     .guarantee(
-                      logger.info("shutting down...") *>
+                      IO(ShutdownWatchdog.arm()) *>
+                        logger.info("shutting down...") *>
                         IO(nebflow.core.tools.BgTaskReaper.markEngineShutdown()) *>
-                        daemonServiceRef.get.flatMap(_.traverse_(_.stopAll())) *>
-                        nebflow.llm.LlmInterface.cancelAllInflight() *>
-                        tsDiscoveryRef.get.flatMap(_.traverse_(_.currentClient.flatMap(_.traverse_(_.logout)))) *>
-                        mcpManagerRef.get.flatMap(_.traverse_(_.stopAll())) *>
-                        releaseBackend
+                        ShutdownWatchdog.bounded("daemon-stop", ShutdownWatchdog.DaemonStopBound)(
+                          daemonServiceRef.get.flatMap(_.traverse_(_.stopAll()))
+                        ) *>
+                        ShutdownWatchdog.bounded("llm-abort", ShutdownWatchdog.LlmAbortBound)(
+                          nebflow.llm.LlmInterface.cancelAllInflight()
+                        ) *>
+                        ShutdownWatchdog.bounded("ts-logout", ShutdownWatchdog.TsLogoutBound)(
+                          tsDiscoveryRef.get.flatMap(_.traverse_(_.currentClient.flatMap(_.traverse_(_.logout))))
+                        ) *>
+                        ShutdownWatchdog.bounded("mcp-stop", ShutdownWatchdog.McpStopBound)(
+                          mcpManagerRef.get.flatMap(_.traverse_(_.stopAll()))
+                        ) *>
+                        ShutdownWatchdog.bounded("bridge-stop", ShutdownWatchdog.BridgeStopBound)(
+                          bridgeManagerRef.get.flatMap(_.traverse_(_.stopAll))
+                        ) *>
+                        ShutdownWatchdog.bounded("release-backend", ShutdownWatchdog.ReleaseBackendBound)(
+                          releaseBackend
+                        )
                     )
                 } // end succeedPortGate scope
               } // end createLlm
