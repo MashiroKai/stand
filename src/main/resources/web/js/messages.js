@@ -3123,7 +3123,7 @@ function renderChatModal(conv) {
   header.appendChild(selectCount);
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'fm-modal-close ui-close-btn nf-glass';
+  closeBtn.className = 'fm-modal-close ds-close-btn ui-close-btn nf-glass';
   const closeIc = nfIconEl('delete', 12);
   if (closeIc) closeBtn.replaceChildren(closeIc);
   closeBtn.title = t('modal.close') || 'Close';

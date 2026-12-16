@@ -239,7 +239,7 @@ export function openPerceptionPanel() {
     panelEl.id = 'perception-panel';
     panelEl.innerHTML = `
       <div class="pp-header">
-        <button class="pp-icon-btn ui-close-btn nf-glass" id="pp-close-btn" type="button" title="${esc(t('perception.close'))}" aria-label="${esc(t('perception.close'))}">
+        <button class="pp-icon-btn ds-close-btn ui-close-btn nf-glass" id="pp-close-btn" type="button" title="${esc(t('perception.close'))}" aria-label="${esc(t('perception.close'))}">
           ${nfIconHtml('delete', 12)}
         </button>
         <span class="pp-dot" id="pp-dot"></span>

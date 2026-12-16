@@ -301,7 +301,7 @@ function renderCard() {
 
   overlay.innerHTML = `<div id="${CARD_ID}" class="nf-glass" role="dialog" aria-modal="true">
     <div class="fleet-head">
-      <button class="fleet-close ui-close-btn nf-glass" type="button" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}" aria-label="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
+      <button class="fleet-close ds-close-btn ui-close-btn nf-glass" type="button" data-fleet-close="1" title="${escapeHtml(t('fleet.close'))}" aria-label="${escapeHtml(t('fleet.close'))}">${nfIconHtml('delete', 12)}</button>
       <span class="fleet-title">${escapeHtml(t('fleet.title'))}</span>
       <select id="fleet-channel-select" class="fleet-btn" aria-label="${escapeHtml(t('settings.updateChannel'))}" ${running ? 'disabled' : ''}>
         <option value="stable"${selectedChannel === 'stable' ? ' selected' : ''}>${escapeHtml(t('neblink.stable'))}</option>

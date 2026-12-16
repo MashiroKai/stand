@@ -333,7 +333,7 @@ function renderModal(device) {
   overlay.innerHTML = `
     <div class="cfg-modal dropbox-modal">
       <div class="cfg-modal-title">
-        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ui-close-btn nf-glass" id="dropbox-close-btn" title="${escapeHtml(t('modal.close'))}" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
+        ${isMobileLayer() ? '' : `<button type="button" class="dropbox-close ds-close-btn ui-close-btn nf-glass" id="dropbox-close-btn" title="${escapeHtml(t('modal.close'))}" aria-label="${escapeHtml(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
         <span>${deviceName}</span>
       </div>
       <div class="dropbox-device-info">

@@ -1429,7 +1429,7 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   background:
     linear-gradient(90deg, transparent 10%, var(--sapphire-refraction) 50%, transparent 90%) center top / 80% 1px no-repeat,
     var(--glass-bg);
-  box-shadow: var(--frost-shadow);
+  box-shadow: var(--btn-shadow);
   font-size: var(--ds-fs-title, 14px);
   font-weight: var(--ds-fw-btn, 500); /* visual-style 铁律 3：标题档 500 封顶（.fcv-headpill 同律） */
   color: var(--color-text);
