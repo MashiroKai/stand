@@ -45,7 +45,7 @@
   background: var(--cq-bg);
   color: var(--cq-fg);
   border: 1px solid var(--cq-border);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   padding: 12px 14px;
   max-width: 100%;
   overflow-x: hidden;
@@ -140,7 +140,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--cq-border);
-  border-radius: 9px;
+  border-radius: var(--ds-radius-button);
   background: var(--cq-subtle);
   overflow: hidden;
 }
@@ -205,7 +205,7 @@
 /* Flat opaque panel with 1px dividers */
 .cq-panel {
   border: 1px solid var(--cq-border);
-  border-radius: 9px;
+  border-radius: var(--ds-radius-button);
   background: var(--cq-bg);
   overflow: hidden;
   min-width: 0;
@@ -485,7 +485,7 @@
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--cq-danger);
-  border-radius: 9px;
+  border-radius: var(--ds-radius-button);
   background: var(--cq-danger-soft);
   min-width: 0;
 }

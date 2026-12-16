@@ -95,7 +95,7 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-row-name {
   font-size: var(--ds-fs-body);
   font-weight: 500;
-  color: var(--color-text, #000);
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -190,7 +190,7 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   border-radius: var(--ds-radius-chip);
   border: 1px solid var(--glass-etched-border);
   background: var(--glass-etched-bg);
-  color: var(--color-text, #000);
+  color: var(--color-text);
   outline: none;
   transition: border-color 0.15s ease;
 }
@@ -252,7 +252,7 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
   gap: var(--ds-space-1) var(--ds-space-2);
   margin: var(--ds-space-1) var(--ds-space-2) var(--ds-space-2);
   padding: var(--ds-space-1) var(--ds-space-2);
-  border-radius: var(--ds-radius-sm);
+  border-radius: var(--ds-radius-chip);
   background: var(--surface-sunken, rgba(127, 127, 127, 0.1));
 }
 
@@ -517,7 +517,7 @@ button.fm-unblock-btn {
   min-width: 0;
   padding: var(--ds-space-1h) var(--ds-space-inline-x);
   font-size: var(--ds-fs-hint);
-  color: var(--color-text, #000);
+  color: var(--color-text);
 }
 /* 造型 + 焦点态：归 css/inputSurface.css（输入面唯一标准批 2026-11-06）。 */
 
@@ -534,7 +534,7 @@ button.fm-verify-cancel {
   font-family: inherit;
   font-weight: 400;
   border-radius: var(--ds-radius-button);
-  color: var(--color-text, #000);
+  color: var(--color-text);
   background: var(--glass-send-bg);
   border: 1px solid var(--glass-send-border);
   transition: background 0.15s ease, border-color 0.15s ease,
@@ -558,7 +558,7 @@ button.fm-verify-cancel:active {
 button.fm-verify-cancel:disabled {
   background: var(--glass-send-bg-disabled);
   border-color: var(--glass-send-border-disabled);
-  color: color-mix(in srgb, var(--color-text, #000) 50%, transparent);
+  color: color-mix(in srgb, var(--color-text) 50%, transparent);
   cursor: not-allowed;
 }
 
@@ -600,7 +600,7 @@ button.fm-verify-cancel:focus-visible {
 
 .fm-nf-icon svg { width: 17px; height: 17px; }
 
-.fm-nf-label { flex: 1; font-size: var(--ds-fs-body); font-weight: 500; color: var(--color-text, #000); }
+.fm-nf-label { flex: 1; font-size: var(--ds-fs-body); font-weight: 500; color: var(--color-text); }
 
 .fm-nf-chevron { color: var(--color-text-muted, #888); display: flex; }
 .fm-nf-chevron svg { width: 14px; height: 14px; }
@@ -650,7 +650,7 @@ button.fm-req-accept:active { border-color: var(--glass-send-border-active); }
 button.fm-req-accept:disabled {
   background: var(--glass-send-bg-disabled);
   border-color: var(--glass-send-border-disabled);
-  color: color-mix(in srgb, var(--color-text, #000) 50%, transparent);
+  color: color-mix(in srgb, var(--color-text) 50%, transparent);
   cursor: not-allowed;
 }
 button.fm-req-accept:focus-visible {
@@ -670,8 +670,8 @@ button.fm-req-decline {
   white-space: nowrap;
   padding: var(--ds-space-1h) 14px;
   border-radius: var(--ds-radius-pill);
-  color: var(--color-text, #000);
-  background: color-mix(in srgb, var(--color-text, #000) 8%, transparent);
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
   border: none;
   cursor: pointer;
   transition: background-color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
@@ -691,7 +691,7 @@ button.fm-req-decline:active {
 button.fm-req-decline:disabled {
   background: var(--glass-send-bg-disabled);
   border-color: var(--glass-send-border-disabled);
-  color: color-mix(in srgb, var(--color-text, #000) 50%, transparent);
+  color: color-mix(in srgb, var(--color-text) 50%, transparent);
   cursor: not-allowed;
 }
 button.fm-req-decline:focus-visible {
@@ -1039,7 +1039,7 @@ button.fm-req-decline:focus-visible {
   background: var(--glass-etched-bg);
   border: 1px solid var(--glass-etched-border);
   font-size: var(--ds-fs-hint);
-  color: var(--color-text, #000);
+  color: var(--color-text);
   z-index: 2;
   pointer-events: none;
 }
@@ -1313,7 +1313,7 @@ button.fm-req-decline:focus-visible {
   border: 1px solid var(--glass-control-border);
   border-radius: var(--ds-radius-chip);
   background: transparent;
-  color: var(--color-text, #000);
+  color: var(--color-text);
   font-size: var(--ds-fs-meta);
   padding: var(--ds-space-hair) var(--ds-space-2);
   cursor: pointer;
@@ -2415,7 +2415,7 @@ body.mobile-layer .fm-msg-check::after {
   color: var(--color-text-muted, #888);
   cursor: pointer;
 }
-.fm-gs-open:hover { color: var(--color-text, #000); }
+.fm-gs-open:hover { color: var(--color-text); }
 .fm-gs-open svg { width: 16px; height: 16px; }
 
 /* 群设置抽屉（窗头下方、消息区上方；可滚动） */
@@ -2457,7 +2457,7 @@ body.mobile-layer .fm-msg-check::after {
   flex: 1;
   min-width: 0;
   font-size: var(--ds-fs-hint);
-  color: var(--color-text, #000);
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2726,7 +2726,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 
 /* 16px 微头像（群内问题卡答者 chip；createAvatarElement(person, 16) 的尺寸档 ——
    缺档 = 落 .fm-avatar 40px 缺省，chip 撑爆答案行，批3 实拍抓现形） */
-.fm-avatar-16 { width: 16px; height: 16px; font-size: 10px; }
+.fm-avatar-16 { width: 16px; height: 16px; font-size: var(--ds-fs-meta); }
 
 /* 群气泡发送者名（仅入站；名册未到时空槽，hydrate 后就地回填）。
    宽度上限**不写死数值**：消费消息列宽的单源 token `--msg-bubble-max-w`
@@ -2764,7 +2764,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 }
 .fm-msg-bot-name {
   font-weight: 600;
-  color: var(--color-text, #000);
+  color: var(--color-text);
 }
 .fm-msg-bot-tag {
   flex-shrink: 0;
@@ -2809,7 +2809,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 }
 .fm-gs-bot-name {
   font-size: var(--ds-fs-hint);
-  color: var(--color-text, #000);
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2864,7 +2864,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   gap: var(--ds-space-1h);
   min-width: 0;
   font-size: var(--ds-fs-hint);
-  color: var(--color-text, #000);
+  color: var(--color-text);
 }
 .fm-group-ask-answer-text {
   min-width: 0;
@@ -3081,7 +3081,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   gap: var(--ds-space-2);
   margin: 0 var(--ds-space-4) var(--ds-space-2);
   padding: var(--ds-space-1h) var(--ds-space-3);
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-button);
   background: var(--glass-control-bg);
   border: 1px solid var(--color-error);
   font-size: var(--ds-fs-meta);

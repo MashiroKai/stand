@@ -179,7 +179,7 @@ body.mobile-layer #canvas-fav-page .cfp-search-row.is-open + .cfp-tabs {
 body.mobile-layer #canvas-fav-page .cfp-tab {
   flex: 0 0 auto;
   height: 32px;
-  padding: 0 var(--ds-space-3h, 14px);
+  padding: 0 var(--ds-space-3, 14px);
   border-radius: var(--ds-radius-pill);
   font-size: 14px;
   font-weight: 500;

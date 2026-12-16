@@ -15,7 +15,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-modal, 18px);
+  border-radius: var(--ds-radius-card-lg, 18px);
   box-shadow: var(--cv-shadow);
   overflow: hidden;
   box-sizing: border-box;
@@ -48,7 +48,7 @@ body.mobile-layer .ui-panel {
   flex: 1 1 auto;
   min-width: 0;
   font-size: var(--ds-panel-title-fs, var(--ds-fs-title-lg, 17px));
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--ds-fw-title, 600);
   color: var(--color-text);
   line-height: 1.3;
 }

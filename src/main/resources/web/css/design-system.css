@@ -244,6 +244,7 @@
      故补一档 24px（= 6×4，落在本阶梯 4 倍值域内），只服务「浮层面壳/弹层」角色。 */
   --ds-radius-shell-2xl: 24px;
   --ds-radius-pill: 999px;
+  --ds-badge-ring-dark: #16181d;  /* 徽标计数环暗档底色（stand-tokens --badge-count-ring 消费） */
   /* 细件例外槽（design-scale-spec 2026-11-04 §2.1/§3 登记，本批出生）：
      2px 不是「差一点的 badge」，是细件几何 —— 8px 宽滚动条拇指上归 4px 会变药丸、
      改滚动条观感。故立具名例外槽，**只许细件用**（滚动条拇指 / 进度条 / 微圆点）；

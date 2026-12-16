@@ -241,9 +241,9 @@
 .live-banner-left { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; min-width: 0; }
 .live-banner-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .live-banner-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-.live-banner-dot.dot-live { background: var(--brand-green, #07c160); }
+.live-banner-dot.dot-live { background: rgb(var(--brand-green)); }
 .live-banner-dot.dot-human { background: rgb(var(--sapphire)); }
-.live-banner-dot.dot-off { background: var(--ds-danger-icon, #dc2626); }
+.live-banner-dot.dot-off { background: var(--ds-danger-icon); }
 .live-banner-watch {
   background: var(--color-surface);
   color: var(--color-text-dim);
@@ -256,12 +256,12 @@
 }
 .live-banner-disconnected {
   background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
-  color: #b91c1c;
+  color: var(--color-danger);
   border: 1px solid color-mix(in srgb, var(--color-danger) 32%, transparent);
 }
 [data-theme="dark"] .live-banner-disconnected {
-  background: rgba(220, 38, 38, 0.16);
-  color: #fca5a5;
+  background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+  color: var(--color-danger);
   border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
 }
 .live-banner-meta { font-size: 11px; opacity: 1; white-space: nowrap; }

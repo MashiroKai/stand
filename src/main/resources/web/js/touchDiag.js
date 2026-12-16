@@ -224,12 +224,12 @@ function main() {
   panel.id = PANEL_ID;
   panel.setAttribute('data-nf-touchdiag', 'panel');
   panel.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);right:0;z-index:2147483000;'
-    + 'max-width:78vw;background:rgba(12,14,16,.92);color:#d6e2d6;font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
-    + 'border:1px solid rgba(120,200,140,.45);border-radius:8px 0 0 8px;padding:6px 8px;'
-    + 'box-shadow:0 4px 16px rgba(0,0,0,.4);pointer-events:auto;user-select:none;-webkit-user-select:none;';
+    + 'max-width:78vw;background:var(--color-surface);color:var(--color-text);font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
+    + 'border:1px solid rgb(var(--brand-green) / 0.45);border-radius:8px 0 0 8px;padding:6px 8px;'
+    + 'box-shadow:var(--ds-shadow-float);pointer-events:auto;user-select:none;-webkit-user-select:none;';
   panel.innerHTML = ''
     + '<div id="nf-touchdiag-head" style="display:flex;gap:6px;align-items:center;white-space:nowrap;">'
-    + '<b style="color:#7ee787;">' + TAG + '</b>'
+    + '<b style="color:var(--color-success);">' + TAG + '</b>'
     + '<span id="nf-touchdiag-live" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>'
     + '</div>'
     + '<div id="nf-touchdiag-body" style="margin-top:4px;display:flex;flex-direction:column;gap:1px;"></div>'
@@ -282,7 +282,7 @@ function main() {
         const line = document.createElement('div');
         line.textContent = `+${rec.t}ms ${fmt(rec).slice(0, 110)}`;
         line.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:'
-          + (rec.k === 'pd' ? '#ff9d9d' : rec.k === 'm' ? '#e6c07b' : rec.k === 's' ? '#9ecbff' : '#c9d4c9') + ';';
+          + (rec.k === 'pd' ? 'var(--color-danger)' : rec.k === 'm' ? 'var(--color-warning)' : rec.k === 's' ? 'rgb(var(--sapphire-glow))' : 'var(--color-text-muted)') + ';';
         body.appendChild(line);
       }
     } catch { /* 面板渲染失败不影响记录 */ }

@@ -223,7 +223,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--glass-border);
-  border-radius: var(--ds-radius-card, 12px);
+  border-radius: var(--ds-radius-xl, 12px);
   box-shadow: var(--cv-shadow);
   overflow: hidden;
 }
@@ -2844,11 +2844,11 @@ body.canvas-overlay #deck-layer { border-radius: var(--ds-radius-shell); }
   gap: 6px;
   margin: 4px var(--ds-space-6) 0;
   padding: 6px 10px;
-  border-radius: var(--ds-radius-md, 8px);
+  border-radius: var(--ds-radius-input, 8px);
   background: var(--color-surface-subtle, rgba(128, 128, 128, 0.08));
   border: 1px solid var(--color-border-subtle, rgba(128, 128, 128, 0.14));
   color: var(--color-text-muted, var(--ds-text-muted, #6b7280));
-  font-size: var(--ds-fs-caption, 12px);
+  font-size: var(--ds-fs-hint, 12px);
   line-height: 1.4;
   min-width: 0;
   max-width: 100%;

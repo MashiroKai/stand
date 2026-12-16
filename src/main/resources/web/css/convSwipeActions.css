@@ -196,7 +196,7 @@ html[data-theme="dark"] .conv-swipe-btn-confirm-del {
   width: 100%;
   max-width: 340px;
   padding: 20px;
-  border-radius: var(--ds-radius-modal, 16px);
+  border-radius: var(--ds-radius-card-lg, 16px);
   background: var(--glass-panel-bg, var(--color-bg));
   border: 1px solid var(--glass-panel-border, rgba(128, 128, 128, 0.22));
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
