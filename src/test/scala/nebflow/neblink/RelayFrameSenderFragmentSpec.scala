@@ -23,10 +23,13 @@ class RelayFrameSenderFragmentSpec extends FunSuite:
 
   private final class RecordingWs extends WebSocket:
     val sent = new ConcurrentLinkedQueue[(String, Boolean)]()
+
     override def sendText(data: CharSequence, last: Boolean): CompletableFuture[WebSocket] =
       sent.add((data.toString, last)); CompletableFuture.completedFuture(this)
+
     override def sendBinary(data: ByteBuffer, last: Boolean): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
+
     override def sendClose(code: Int, reason: String): CompletableFuture[WebSocket] =
       CompletableFuture.completedFuture(this)
     override def request(n: Long): Unit = ()
@@ -37,7 +40,9 @@ class RelayFrameSenderFragmentSpec extends FunSuite:
     override def isOutputClosed: Boolean = false
     override def isInputClosed: Boolean = false
 
-  test("fragmentEnabled=true: >48KiB relay_response is sharded into complete JSON relay_fragment frames and reassembles"):
+  test(
+    "fragmentEnabled=true: >48KiB relay_response is sharded into complete JSON relay_fragment frames and reassembles"
+  ):
     val ws = new RecordingWs
     val sender = new RelayFrameSender(ws, sendTimeoutSec = 5, pendingRetryMillis = 5, fragmentEnabled = true)
     val big = """{"type":"relay_response","requestId":"r1","output":"""" + ("o" * (150 * 1024)) +

@@ -16,9 +16,7 @@ import org.http4s.*
 import org.http4s.server.Router
 import org.typelevel.ci.CIString
 
-/**
- * P1-2（2026-12-16 大数据断链批）：REST 历史腿字节上限 + 隧道 `limit=all/0` 拒绝。
- */
+/** P1-2（2026-12-16 大数据断链批）：REST 历史腿字节上限 + 隧道 `limit=all/0` 拒绝。 */
 class SessionHistoryByteCapSpec extends CatsEffectSuite:
 
   private val TestToken = "byte-cap-test-token"
@@ -81,7 +79,9 @@ class SessionHistoryByteCapSpec extends CatsEffectSuite:
   test("P1-2: REST history latest applies byte cap and advances offset + truncated flag"):
     val sid = store.createSession("byte cap").unsafeRunSync().id
     val big = "x" * (300 * 1024)
-    store.appendUiMessages(sid, (1 to 3).toList.map(i => UiMessage.User(s"$i:$big", timestamp = i.toLong))).unsafeRunSync()
+    store
+      .appendUiMessages(sid, (1 to 3).toList.map(i => UiMessage.User(s"$i:$big", timestamp = i.toLong)))
+      .unsafeRunSync()
     store.flushPendingUiWrites.unsafeRunSync()
     val resp = app.run(req(s"/api/sessions/$sid/history?latest=true&limit=50")).unsafeRunSync()
     assertEquals(resp.status, Status.Ok)

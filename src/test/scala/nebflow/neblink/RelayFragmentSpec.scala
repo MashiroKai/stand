@@ -73,6 +73,7 @@ class RelayFragmentSpec extends FunSuite:
     assert(!RelayFragment.shouldFragment("a" * RelayFragment.RawSliceBytes))
     assert(RelayFragment.shouldFragment("a" * (RelayFragment.RawSliceBytes + 1)))
     assert(RelayFragment.shouldFragment("中" * (RelayFragment.RawSliceBytes / 2 + 2)), "3B/char × 24Ki > 48KiB")
+
   test("Reassembler: out-of-order shards + duplicate seq tolerated; idle timeout drops slot"):
     val envs = RelayFragment.envelopes("z" * (120 * 1024))
     val frs = envs.map(e => RelayFragment.decodeText(e).toOption.get)

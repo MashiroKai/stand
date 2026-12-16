@@ -110,8 +110,9 @@ private[neblink] object RelayFragment:
         seq <- c.downField("seq").as[Int].left.map(_ => "missing seq")
         last <- c.downField("last").as[Boolean].left.map(_ => "missing last")
         dataStr <- c.downField("data").as[String].left.map(_ => "missing data")
-        data <- (try Right(b64dec.decode(dataStr))
-        catch case e: IllegalArgumentException => Left(s"invalid base64 data: ${e.getMessage}"))
+        data <-
+          (try Right(b64dec.decode(dataStr))
+          catch case e: IllegalArgumentException => Left(s"invalid base64 data: ${e.getMessage}"))
         _ <- (if id.isEmpty then Left("empty id") else if seq < 0 then Left(s"negative seq=$seq") else Right(()))
       yield Fragment(id, seq, last, data)
 
@@ -126,6 +127,7 @@ private[neblink] object RelayFragment:
     maxInFlight: Int = MaxInFlight,
     nowMs: () => Long = () => System.currentTimeMillis()
   ):
+
     private final class Slot:
       val parts = new java.util.TreeMap[Int, Array[Byte]]()
       var lastSeq: Option[Int] = None
@@ -169,7 +171,8 @@ private[neblink] object RelayFragment:
               slot.lastSeq = Some(fr.seq)
               slot.lastTime = fr.seq.toLong
             slot.lastSeq match
-              case Some(last) if slot.parts.size == last + 1 && slot.parts.containsKey(0) && slot.parts.containsKey(last) =>
+              case Some(last)
+                  if slot.parts.size == last + 1 && slot.parts.containsKey(0) && slot.parts.containsKey(last) =>
                 val out = new java.io.ByteArrayOutputStream(slot.total)
                 var ok = true
                 var i = 0
