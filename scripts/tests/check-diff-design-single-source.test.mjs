@@ -16,8 +16,7 @@ function makeFixture(overrides = {}) {
     fs.writeFileSync(full, content, 'utf8');
   };
   write('src/main/resources/web/js/diffView/index.js', 'export async function mountDiff(host, opts = {}) {}\n');
-  write('src/main/resources/web/js/diffRender.js',
-    'export function renderFileChangesHtml(p) { return ""; }\nexport function inlineDiffClass(kind) { return kind === "add" ? "nf-dv-inline-add" : "nf-dv-inline-del"; }\n');
+  write('src/main/resources/web/js/diffRender.js', 'export function renderFileChangesHtml(p) { return ""; }\n');
   write('src/main/resources/web/js/askEditReview.js',
     "import { mountDiff } from './diffView/index.js';\nmountDiff(document.body, {});\n");
   write('src/main/resources/web/js/diffCanvas.js',
@@ -25,14 +24,14 @@ function makeFixture(overrides = {}) {
   write('src/main/resources/web/js/diffView.js',
     "import { renderFileChangesHtml } from './diffRender.js';\nrenderFileChangesHtml({});\n");
   write('src/main/resources/web/js/diffEditReview.js',
-    "import { inlineDiffClass } from './diffRender.js';\nconst cls = inlineDiffClass('add');\n");
+    "import { mountDiff } from './diffView/index.js';\nmountDiff(document.body, { mode: 'review' });\n");
   write('src/main/resources/web/css/diffView.css', [
     '.nf-dv { background: var(--nf-dv-bg); border: 1px solid var(--nf-dv-border); }',
+    '.nf-dv-editor { flex: 1 1 0; min-height: 0; }',
+    '.nf-dv .cm-editor { height: 100%; }',
     '.nf-diff-add { background: var(--nf-dv-add-bg); }',
     '.nf-diff-del { background: var(--nf-dv-del-bg); }',
     '.nf-diff-hunk { background: var(--nf-dv-hunk-bg); }',
-    '.nf-dv-inline-add { background: var(--nf-dv-add-bg); color: var(--nf-dv-add-fg); }',
-    '.nf-dv-inline-del { background: var(--nf-dv-del-bg); color: var(--nf-dv-del-fg); }',
   ].join('\n'));
   write('src/main/resources/web/css/stand-tokens.css',
     REQUIRED_TOKENS.map((t) => `${t}: #000;`).join('\n') + '\n');
@@ -46,7 +45,7 @@ test('check-diff-design-single-source: real repository passes', () => {
   assert.ok(res.checkedJs > 100 && res.checkedCss > 20);
 });
 
-test('check-diff-design-single-source: compliant fixture passes', () => {
+test('check-diff-design-single-source: compliant editor-form fixture passes', () => {
   const dir = makeFixture();
   try {
     const res = runDiffDesignSingleSourceAudit(dir);
@@ -56,7 +55,7 @@ test('check-diff-design-single-source: compliant fixture passes', () => {
   }
 });
 
-test('check-diff-design-single-source: blocks a second diff row DOM/style implementation', () => {
+test('check-diff-design-single-source: blocks a second diff row/editor DOM/style implementation', () => {
   const dir = makeFixture({
     'src/main/resources/web/js/diffEditReview.js': [
       "const row = document.createElement('div');",
@@ -65,36 +64,17 @@ test('check-diff-design-single-source: blocks a second diff row DOM/style implem
     'src/main/resources/web/css/boundDoc.css': [
       '.nf-de-line-add { background: rgba(22, 163, 74, 0.13); color: #166534; }',
       '.my-diff-row-del { color: #991b1b; }',
+      '.my-diff-editor { border-radius: 4px; }',
     ].join('\n'),
   });
   try {
     const res = runDiffDesignSingleSourceAudit(dir);
     assert.equal(res.ok, false);
-    assert.ok(res.errors.some((e) => e.includes('S2') && e.includes('inlineDiffClass')));
+    assert.ok(res.errors.some((e) => e.includes('S2') && e.includes('mountDiff')));
     assert.ok(res.errors.some((e) => e.includes('S3') && e.includes('nf-de-line')));
     assert.ok(res.errors.some((e) => e.includes('S4') && e.includes('nf-de-line-add')));
     assert.ok(res.errors.some((e) => e.includes('S4') && e.includes('my-diff-row-del')));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('check-diff-design-single-source: blocks a second inline document-flow highlight class implementation', () => {
-  const dir = makeFixture({
-    'src/main/resources/web/js/diffEditReview.js': [
-      "import { inlineDiffClass } from './diffRender.js';",
-      "inlineDiffClass('add');",
-      "const inline = 'nf-dv-inline-add';",
-    ].join('\n'),
-    'src/main/resources/web/css/boundDoc.css': [
-      '.nf-dv-inline-del { background: rgba(220, 38, 38, 0.12); color: #991b1b; }',
-    ].join('\n'),
-  });
-  try {
-    const res = runDiffDesignSingleSourceAudit(dir);
-    assert.equal(res.ok, false);
-    assert.ok(res.errors.some((e) => e.includes('S3') && e.includes('nf-dv-inline-add')));
-    assert.ok(res.errors.some((e) => e.includes('S4') && e.includes('nf-dv-inline-del')));
+    assert.ok(res.errors.some((e) => e.includes('S4') && e.includes('my-diff-editor')));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -103,7 +83,7 @@ test('check-diff-design-single-source: blocks a second inline document-flow high
 test('check-diff-design-single-source: blocks hardcoded color literals in diff consumer JS', () => {
   const dir = makeFixture({
     'src/main/resources/web/js/diffEditReview.js':
-      "import { inlineDiffClass } from './diffRender.js';\ninlineDiffClass('add');\nconst tint = '#166534';\n",
+      "import { mountDiff } from './diffView/index.js';\nmountDiff(document.body, { mode: 'review' });\nconst tint = '#166534';\n",
   });
   try {
     const res = runDiffDesignSingleSourceAudit(dir);

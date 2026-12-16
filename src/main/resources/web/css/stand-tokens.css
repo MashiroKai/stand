@@ -917,10 +917,6 @@ html[data-theme="dark"] {
   --nf-dv-border: var(--color-border);
   --nf-dv-add-bg: color-mix(in srgb, var(--status-success-icon) 14%, var(--nf-dv-bg));
   --nf-dv-del-bg: color-mix(in srgb, var(--color-danger) 12%, var(--nf-dv-bg));
-  /* C 形态（文档流原位高亮）前景：新增不划掉用绿字、删除加删除线用红字；
-     前景沿用动作区同一语义文字档（双主题 ≥4.5:1），不在消费面写死色值。 */
-  --nf-dv-add-fg: var(--nf-dv-accept-fg);
-  --nf-dv-del-fg: var(--nf-dv-reject-fg);
   --nf-dv-add-word: color-mix(in srgb, var(--status-success-icon) 34%, var(--nf-dv-bg));
   --nf-dv-del-word: color-mix(in srgb, var(--color-danger) 30%, var(--nf-dv-bg));
   /* hunk 头（差异头 `@@ … @@`）：信息蓝语义档 low-alpha 底 + `--color-info` 字。 */

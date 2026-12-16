@@ -90,73 +90,48 @@
 .bound-doc-history-meta { font-size: 11px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
 .bound-doc-history-empty { padding: 8px; font-size: 12px; color: var(--ds-text-sub, rgba(127, 127, 127, 0.9)); }
 
-/* Inline diff edit review (document tab, C form 2026-12-16) — 文档流批注。
-   本面整页盖住文档 pane 并按正文档排版阅读；差异高亮/胶囊/顶栏全部走共享单源
-   css/diffView.css 的 .nf-dv-inline-* 与 --nf-dv-* token。本段只留容器定位、
-   滚动面与正文档排版几何，零自造差异样式。错误条复用冲突条 .nf-ar-conflict。 */
+/* Diff edit review (document tab, editor-style shell 2026-12-16 16:03) — 以画布
+   源码编辑器外观为底（整页铺满、顶部沿用 canvas 顶栏：✕ / 文件名 + 外部打开 /
+   右侧两钮；带行号的等宽 CM 编辑区），差异样式全部来自共享组件 js/diffView
+   （.nf-dv / .cm-editor / --nf-dv-* token 单源），本段只留编辑器外壳定位与
+   几何，不造第二套 diff 样式。错误条复用冲突条 .nf-ar-conflict 令牌样式。 */
 .nf-de-review {
   position: absolute;
   inset: 0;
   z-index: 6;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   background: var(--nf-dv-bg);
   color: var(--nf-dv-fg);
   overflow: hidden;
 }
 .nf-de-review:empty { display: none; }
-.nf-de-review > .nf-de-error {
-  flex: 0 0 auto;
-  margin: var(--ds-space-2) var(--ds-space-4) 0;
-  border-radius: var(--ds-radius-chip);
-}
-.nf-de-scroll {
+.nf-de-editor {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: clip;
-  overscroll-behavior: contain;
-}
-.nf-de-doc {
-  padding: var(--ds-space-5) var(--ds-space-6);
-  font-family: inherit;
-  font-size: var(--ds-fs-subtitle);
-  line-height: 1.55;
-  color: var(--color-text);
   min-width: 0;
-  max-width: 100%;
-  word-break: break-word;
-  overflow-wrap: anywhere;
+  min-height: 0;
 }
-.nf-de-doc-line {
-  min-height: 1.55em;
-  white-space: pre-wrap;
+/* 编辑器形态：共享差异组件铺满 pane（无卡片外距/圆角/描边），滚动权归 CM
+   .cm-scroller；差异行/增删底/hunk/逐块与全量动作样式仍在 css/diffView.css 单源。 */
+.nf-de-review .nf-dv {
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--nf-dv-bg);
 }
-.nf-de-arrow {
-  color: var(--color-text-muted);
-}
-.nf-de-doc-h1 { margin: var(--ds-space-2) 0 var(--ds-space-1); font-size: var(--ds-fs-callout); font-weight: 600; }
-.nf-de-doc-h2 { margin: var(--ds-space-2) 0 var(--ds-space-1); font-size: var(--ds-fs-title); font-weight: 600; }
-.nf-de-doc-h3 { margin: var(--ds-space-2) 0 var(--ds-space-1); font-size: var(--ds-fs-subtitle); font-weight: 600; }
-.nf-de-doc-h4,
-.nf-de-doc-h5,
-.nf-de-doc-h6 { margin: var(--ds-space-1h) 0 var(--ds-space-1); font-weight: 600; }
-.nf-de-fallback {
-  margin: var(--ds-space-2) 0;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border-radius: var(--ds-radius-card-sm);
-  border: var(--ds-border-width) solid var(--nf-dv-border);
-}
-.nf-de-fallback-label {
-  display: block;
-  margin-bottom: var(--ds-space-1);
-  font-size: var(--ds-fs-meta);
-  color: var(--color-text-muted);
-}
-@media (max-width: 768px) {
-  .nf-de-doc { padding: var(--ds-space-4); }
-  .nf-de-review > .nf-de-error { margin: var(--ds-space-2) var(--ds-space-3) 0; }
+.nf-de-review .nf-dv-editor { flex: 1 1 auto; min-height: 0; }
+.nf-de-review .nf-dv .cm-editor { height: 100%; }
+.nf-de-review .nf-dv .cm-scroller { overflow: auto; }
+.nf-de-review .nf-ar-conflict {
+  border-radius: var(--ds-radius-chip);
+  margin: var(--ds-space-2) var(--ds-space-3) 0;
 }
 
 body.mobile-layer .bound-doc-chip { max-width: calc(100vw - 140px); margin-left: 0; margin-top: 4px; }
