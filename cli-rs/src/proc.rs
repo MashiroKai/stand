@@ -96,6 +96,12 @@ mod imp {
                     return Ok(());
                 }
                 let err = GetLastError();
+                if err == ERROR_ACCESS_DENIED {
+                    return Err(format!(
+                        "OpenProcess({pid}) failed: access denied (win32 error {err}) — the process is \
+running elevated or protected; stop it from an elevated terminal, or verify the pid is gone before cleanup"
+                    ));
+                }
                 return Err(format!("OpenProcess({pid}) failed (win32 error {err})"));
             }
             let term_ok = TerminateProcess(handle, 1);
