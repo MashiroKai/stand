@@ -89,6 +89,14 @@ final class RelayAuthFixtureServer extends AutoCloseable:
   @volatile var echoPortalV2: Boolean = false
 
   /**
+   * P0-1（2026-12-16 大数据断链批）测试旋钮：新服务端口径（link-server #5075）——
+   * 客户端同时 offer 两个令牌时，服务端**只 echo 单个 `neblink.relay.frag.v1`**
+   * 令牌，但隧道保持 portal v2 面。true 且 offer 含 frag 令牌 ⇒ 只回显 frag 令牌
+   * （优先于 echoPortalV2）；未 offer ⇒ 不回显。
+   */
+  @volatile var echoRelayFrag: Boolean = false
+
+  /**
    * 压缩降流量方案 B 批：每次完成的 101 升级所收到的 `Sec-WebSocket-Protocol`
    * **offer 原文**（无头 = 空串；顺序 = 升级顺序）。毒丸回退断言面 = 「第 1 次
    * offer 含 v2 token、毒丸后的第 2 次 offer 为空」。
@@ -644,12 +652,15 @@ final class RelayAuthFixtureServer extends AutoCloseable:
         .getInstance("SHA-1")
         .digest((nonce + WsGuid).getBytes(StandardCharsets.ISO_8859_1))
     )
+    val offeredTokens = offeredProto.split(",").map(_.trim).filter(_.nonEmpty)
     val echoedProto =
-      if echoPortalV2 then
-        offeredProto
-          .split(",")
-          .map(_.trim)
-          .filter(_.nonEmpty)
+      if echoRelayFrag then
+        offeredTokens
+          .find(_.equalsIgnoreCase(nebflow.neblink.relay.RelayFragment.Subprotocol))
+          .map(t => s"Sec-WebSocket-Protocol: $t\r\n")
+          .getOrElse("")
+      else if echoPortalV2 then
+        offeredTokens
           .find(_.equalsIgnoreCase(nebflow.neblink.portal.PortalWireCodec.PortalV2Subprotocol))
           .map(t => s"Sec-WebSocket-Protocol: $t\r\n")
           .getOrElse("")
@@ -676,15 +687,30 @@ final class RelayAuthFixtureServer extends AutoCloseable:
         try
           val is = sock.getInputStream
           if pongReplies || recordClientFrames then
+            // P0-1（2026-12-16）：JDK 客户端对超过 16 KiB 的应用文本消息会在 WS 层
+            // 自动拆成「TEXT 首片 + 0..n 个 CONTINUATION 片」；这里按 RFC 6455 FIN
+            // 位把它重组成一条完整文本消息再记录/应答（修前只记 op=0x1 首片 ⇒ 大帧
+            // 读数被截在 16384 字符，测试无法断言信封完整性）。
+            val pendingText = new java.io.ByteArrayOutputStream()
+            def completeText(): Unit =
+              val text = new String(pendingText.toByteArray, StandardCharsets.UTF_8)
+              pendingText.reset()
+              if recordClientFrames then clientTextFrames.add(text)
+              if pongReplies && text.contains("\"ping\"") then
+                pongsSent.incrementAndGet()
+                writeTextFrame(sock.getOutputStream, """{"type":"pong"}""")
             var frame = readFrame(is)
             while frame.isDefined do
-              val (op, payload) = frame.get
-              if op == 0x1 then
-                val text = new String(payload, StandardCharsets.UTF_8)
-                if recordClientFrames then clientTextFrames.add(text)
-                if pongReplies && text.contains("\"ping\"") then
-                  pongsSent.incrementAndGet()
-                  writeTextFrame(sock.getOutputStream, """{"type":"pong"}""")
+              val (fin, op, payload) = frame.get
+              op match
+                case 0x1 => // TEXT 首帧
+                  pendingText.reset()
+                  pendingText.write(payload)
+                  if fin then completeText()
+                case 0x0 => // CONTINUATION 帧
+                  pendingText.write(payload)
+                  if fin then completeText()
+                case _ => () // 控制帧/二进制帧不进文本读数
               frame = readFrame(is)
           else
             val buf = new Array[Byte](4096)
@@ -699,11 +725,12 @@ final class RelayAuthFixtureServer extends AutoCloseable:
 
   end completeUpgrade
 
-  /** Read one client→server RFC 6455 frame (masked). None = stream end. */
-  private def readFrame(in: InputStream): Option[(Int, Array[Byte])] = scala.util.boundary:
+  /** Read one client→server RFC 6455 frame (masked). Returns (fin, opcode, payload); None = stream end. */
+  private def readFrame(in: InputStream): Option[(Boolean, Int, Array[Byte])] = scala.util.boundary:
     val h = in.readNBytes(2)
     if h.length < 2 then None
     else
+      val fin = (h(0) & 0x80) != 0
       val op = h(0) & 0x0f
       val masked = (h(1) & 0x80) != 0
       var len = (h(1) & 0x7f).toLong
@@ -724,7 +751,7 @@ final class RelayAuthFixtureServer extends AutoCloseable:
           while i < payloadBytes.length do
             payloadBytes(i) = (payloadBytes(i) ^ mask(i % 4)).toByte
             i += 1
-        Some((op, payloadBytes))
+        Some((fin, op, payloadBytes))
 
     end if
 

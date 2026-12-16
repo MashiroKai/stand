@@ -90,6 +90,11 @@ export function showHistoryLoader() {
   showHistoryLoaderIn(targetPrimaryChat());
 }
 
+/** 主会话容器可见失败态（P1-1：超时/重试耗尽后显示「加载失败 · 点击重试」）。 */
+export function showHistoryLoadFailed(label, onRetry) {
+  showHistoryLoadFailedIn(targetPrimaryChat(), label, onRetry);
+}
+
 export function hideHistoryLoader() {
   // 收窄批（delegate 窗口显示批 2026-12-14）：指示器现在也存在于子代理弹窗自己的
   // 聊天容器里，主会话的「收指示器」不能顺手动它 —— 改为主会话容器定向。

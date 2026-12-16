@@ -55,17 +55,19 @@ private[gateway] object WsSessionChatHandlers:
   private[gateway] val DefaultHistoryPage = 50
 
   /**
-   * Portal / 中继 WS 单帧上限保护（PortalTunnelBridge.MaxWsMessageBytes = 4 MiB）：
-   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 2 MiB，避免多条消息合帧超 4 MiB；
-   * 2) `MaxHistorySingleMessageBytes`：单条消息 JSON 超过 1 MiB 时仅对 WS 投影裁剪重字段
-   *    （先剥离 `fileChanges.files[].diff/patch/content/before/after/hunks`，仍超则截断超长文本字段），
-   *    磁盘 `.ui.json` 保持完整；
-   * 3) `MaxHistoryPageFrameBytes`：整页 `historyPage` 消息数组总字节兜底 ≤ 3 MiB，确保经过
-   *    `PortalWsMessageAssembler` 时绝不触发 `1009 message-too-large` 断连重连。
+   * Portal / 中继 WS 单帧上限保护（NebLink 大数据断链审查 P1-1，2026-12-16 下调）：
+   * 1) `DefaultHistoryMaxBytes`：未传或超限的 `maxBytes` 夹在 **512 KiB**（原 2 MiB）——
+   *    手机弱网隧道上一页 2 MiB 的 WS 文本帧仍会堵住单发位/超时重试；
+   * 2) `MaxHistorySingleMessageBytes`：单条消息 JSON 超过 **256 KiB**（原 1 MiB）时仅对 WS
+   *    投影裁剪重字段（先剥离 `fileChanges.files[].diff/patch/content/before/after/hunks`，
+   *    仍超则截断超长文本字段），磁盘 `.ui.json` 保持完整；
+   * 3) `MaxHistoryPageFrameBytes`：整页 `historyPage` 消息数组总字节兜底 ≤ **1 MiB**
+   *    （原 3 MiB），确保经过 `PortalWsMessageAssembler`（4 MiB 硬墙）与 relay 应用层
+   *    分片阈值时远低于上限，不触发 `1009 message-too-large` 断连。
    */
-  private[gateway] val DefaultHistoryMaxBytes: Int = 2 * 1024 * 1024
-  private[gateway] val MaxHistorySingleMessageBytes: Int = 1024 * 1024
-  private[gateway] val MaxHistoryPageFrameBytes: Int = 3 * 1024 * 1024
+  private[gateway] val DefaultHistoryMaxBytes: Int = 512 * 1024
+  private[gateway] val MaxHistorySingleMessageBytes: Int = 256 * 1024
+  private[gateway] val MaxHistoryPageFrameBytes: Int = 1024 * 1024
 
   /**
    * 定位腿选择：`handleLocateHistoryAnchor` 的**纯判定**，单测钉在

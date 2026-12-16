@@ -48,6 +48,12 @@ class ApiGzipMiddlewareSpec extends CatsEffectSuite:
         Ok(bigJson, `Content-Type`(MediaType.application.json))
       case GET -> Root / "ws" =>
         Ok("upgrade-simulation")
+      case GET -> Root / "stream-json" =>
+        // P1-2：无 Content-Length 的流式 JSON（chunked，模拟经 portal 桥的应答）
+        Ok(
+          fs2.Stream.emits(bigJson.getBytes("UTF-8").toList).covary[IO],
+          `Content-Type`(MediaType.application.json)
+        )
     })
 
   private def get(path: String, headers: Header.ToRaw*): IO[Response[IO]] =
@@ -143,6 +149,18 @@ class ApiGzipMiddlewareSpec extends CatsEffectSuite:
     yield
       assertEquals(resp.headers.get[`Content-Encoding`], None)
       assertEquals(new String(body.toArray, "UTF-8"), bigJson)
+  }
+
+  test("P1-2: streaming JSON without Content-Length is compressed losslessly (no longer requires Content-Length)") {
+    for
+      resp <- get("/stream-json", gzipAccepted)
+      body <- resp.body.compile.toVector
+      plain <- get("/stream-json").flatMap(_.body.compile.toVector)
+      _ = assertEquals(resp.headers.get[`Content-Length`], None)
+      _ = assertEquals(resp.headers.get[`Content-Encoding`], Some(`Content-Encoding`(ContentCoding.gzip)))
+      _ = assertEquals(gunzipToString(body.toArray), bigJson, "streaming gzip must be lossless")
+      _ = assertEquals(new String(plain.toArray, "UTF-8"), bigJson)
+    yield ()
   }
 
   test("sub-threshold constant is a real byte budget, not a placeholder") {

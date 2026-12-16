@@ -31,18 +31,31 @@ export function sendTrackedGetHistory(view, sessionId, opts = {}, hooks = {}) {
   pag.activeRequestId = requestId;
   pag.activeRequestCursor = opts.beforeIndex ?? null;
 
-  const timeoutMs = (typeof window !== 'undefined' && Number(window.__NF_HISTORY_TIMEOUT_MS) > 0)
+  const baseTimeoutMs = (typeof window !== 'undefined' && Number(window.__NF_HISTORY_TIMEOUT_MS) > 0)
     ? Number(window.__NF_HISTORY_TIMEOUT_MS)
     : DEFAULT_REQUEST_TIMEOUT_MS;
+  // P1-1（2026-12-16 弱网自适应）：重试轮次越多给越宽的等待（×1 / ×1.5 / ×2），
+  // 避免弱网下刚发出的重试被同一紧超时再次打断；首轮保持基础值不变。
+  const timeoutMs = Math.round(baseTimeoutMs * (1 + Math.min(pag.retryCount || 0, 2) * 0.5));
 
   pag.activeRequestTimer = setTimeout(() => {
     if (view.pagination !== pag || pag.viewGen !== expectedGen || pag.activeRequestId !== requestId) return;
     pag.activeRequestTimer = null;
     pag.activeRequestId = null;
-    pag.loading = false;
-    try { hooks.onTimeout?.(view, sessionId, requestId, opts); } catch (_) {}
-    if (hooks.onRetry && (pag.retryCount || 0) < MAX_AUTO_RETRIES) {
-      scheduleHistoryRetry(view, sessionId, opts, hooks);
+    const willRetry = !!(hooks.onRetry && (pag.retryCount || 0) < MAX_AUTO_RETRIES);
+    // 不要静默隐藏 loading：仍有自动重试时保持 loading 指示可见（重试定时器到点续跑）；
+    // 重试耗尽才交还 onFailed 显示可见失败态（含手动重试）。
+    pag.loading = willRetry;
+    try { hooks.onTimeout?.(view, sessionId, requestId, opts, willRetry); } catch (_) {}
+    if (willRetry) {
+      const scheduled = scheduleHistoryRetry(view, sessionId, opts, hooks);
+      if (!scheduled) {
+        pag.loading = false;
+        try { hooks.onFailed?.(view, sessionId, requestId, opts); } catch (_) {}
+      }
+    } else {
+      pag.loading = false;
+      try { hooks.onFailed?.(view, sessionId, requestId, opts); } catch (_) {}
     }
   }, timeoutMs);
 
@@ -75,12 +88,17 @@ export function scheduleHistoryRetry(view, sessionId, opts = {}, hooks = {}) {
   const baseDelay = (typeof window !== 'undefined' && Number(window.__NF_HISTORY_RETRY_DELAY_MS) >= 0)
     ? Number(window.__NF_HISTORY_RETRY_DELAY_MS)
     : DEFAULT_RETRY_DELAY_MS;
-  const delay = baseDelay * pag.retryCount;
+  // 指数退避 + 上限（弱网自适应）：base, base×2, base×4 ... 封顶 max(base*4, 5000ms)
+  // 避免固定间隔在拥堵链路上制造重试风暴；单测注入的小基数（100ms）仍保持 100/200。
+  const exp = baseDelay * Math.pow(2, pag.retryCount - 1);
+  const maxDelay = Math.max(baseDelay * 4, 5000);
+  const delay = Math.min(exp, maxDelay);
 
   pag.retryTimer = setTimeout(() => {
     if (view.pagination !== pag || pag.viewGen !== expectedGen || view.sessionId !== sessionId) return;
     pag.retryTimer = null;
-    if (pag.loading) return;
+    // 已有在飞请求（非超时空闲态）才跳过——loading 在等待重试期间保持 true，不能作为判据。
+    if (pag.activeRequestId) return;
     try { hooks.onRetry?.(view, sessionId, opts); } catch (_) {}
   }, delay);
   return true;

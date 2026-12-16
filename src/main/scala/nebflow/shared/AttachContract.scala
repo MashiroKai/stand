@@ -158,6 +158,36 @@ object AttachContract:
   def relayDeadline(chunkBytes: Long, rateBytesPerSec: Long): FiniteDuration =
     chunkDeadline(chunkBytes, rateBytesPerSec, RelayDeadlineFloor, RelayDeadlineCeiling)
 
+  // ===== P1-3（2026-12-16 大数据断链批）：relay 单帧预算与 base64 膨胀系数 =====
+
+  /**
+   * relay 单帧写预算（建议值 12s ≤ 主机写超时 15s 且 ≤ 服务端新死线 18–24s）：
+   * relay_response / 中继块帧经 base64 后体积 ×4/3，1–2s 写完是片间让位目标，12s
+   * 是慢链路下的硬预算（远超即触发写停顿）。
+   */
+  val RelayFrameBudget: FiniteDuration = 12.seconds
+
+  /** base64 线上膨胀系数 4/3（原文 → 线上字节；relay 块走 JSON base64 面）。 */
+  val RelayBase64Factor: Double = 4.0 / 3.0
+
+  /** relay 腿块大小下限 = 64 KiB（量化粒度同值；比 [[MinChunkSize]] 更小一档以便慢链路反解）。 */
+  val RelayMinChunkSize: Int = 64 * 1024
+
+  /**
+   * relay 腿按速率反解的块大小：`floor(预算 × 速率 ÷ (安全系数 × base64 膨胀))`，
+   * 量化到 [[ChunkSizeQuantum]]，夹取 `[RelayMinChunkSize, MaxChunkSize]`。
+   * 与 [[adaptiveChunkSize]] 的差别：计入 base64 膨胀并采用更紧的
+   * [[RelayFrameBudget]] ⇒ 慢链路块更小（24 KiB/s 时 ≈ 64–110 KiB 量级）。
+   */
+  def relayAdaptiveChunkSize(
+    rateBytesPerSec: Long,
+    frameBudget: FiniteDuration = RelayFrameBudget
+  ): Int =
+    val rate = normalizeRate(rateBytesPerSec)
+    val raw = frameBudget.toMillis.toDouble / 1000.0 * rate.toDouble / (ChunkDeadlineSafety * RelayBase64Factor)
+    val quantized = (raw / ChunkSizeQuantum).toInt * ChunkSizeQuantum
+    math.max(RelayMinChunkSize, math.min(MaxChunkSize, quantized))
+
   /**
    * targetDir 上限 = **1024 字节**（UTF-8 编码后的字节数，**非字符数** —— 一个汉字
    * 占 3 B，量纲写错会静默放宽/收紧可达面）。

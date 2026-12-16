@@ -318,6 +318,16 @@ private[gateway] object NeblinkRoutes:
                   )
                 },
                 "friendPull" -> friendPull,
+                // P1-5（2026-12-16 大数据断链批）：主机 portal 健康面（与 `/api/health`
+                // 的 `lag` 同字段名：uplinkQueueDepth/downlinkQueueDepth/degradedReasons/
+                // writeStalls/lastWriteStallAt/portalProtocol/lastPongAgeMs + 隧道指标）。
+                "portalHealth" -> ms.relayTunnelOpt
+                  .map(_.portalHealthJson)
+                  .getOrElse(
+                    nebflow.shared.LagScorecard.current.healthJson.deepMerge(
+                      Json.obj("lastPongAgeMs" -> (-1L).asJson)
+                    )
+                  ),
                 // 缺陷 A（加法字段，老消费方忽略未知键）：本机凭据面的可判读读数。
                 // `null` = 读干净（有/无凭据都是正常态）；非 null = 出过事，带
                 // `code`/`reason`/`action` 三段（**零路径、零异常类名**，判据 G2/G3）。

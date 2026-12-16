@@ -1347,13 +1347,14 @@ async function fetchSessionList(signal) {
  * params today and returns the full history; pages are sliced client-side.
  * @param {string} sessionId
  * @param {AbortSignal} [signal]
- * @param {{before?:number, after?:number, limit?:number, latest?:boolean}} [cursor]
+ * @param {{before?:number, after?:number, limit?:number, latest?:boolean, offset?:number}} [cursor]
  */
-async function fetchHistory(sessionId, signal, cursor = {}) {
+async function fetchHistoryData(sessionId, signal, cursor = {}) {
   const params = new URLSearchParams();
   if (cursor.before != null) params.set('before', String(cursor.before));
   if (cursor.after != null) params.set('after', String(cursor.after));
   if (cursor.limit != null) params.set('limit', String(cursor.limit));
+  if (cursor.offset != null) params.set('offset', String(cursor.offset));
   if (cursor.latest) params.set('latest', 'true');
   const qs = params.toString();
   const resp = await searchFetch(
@@ -1367,14 +1368,64 @@ async function fetchHistory(sessionId, signal, cursor = {}) {
   //   · 其余非 2xx ⇒ 抛（fetchSessionList 同律）⇒ runSearch/
   //     runStream 既有 catch ⇒ showError 渲染「加载失败: … + 重试」钮；
   //   · 2xx 但体损坏（messages 缺失/非数组 = 截断体）⇒ 同样抛。
-  if (resp.status === 404) return cursor.latest ? { messages: [], total: 0, latestApplied: true } : [];
+  if (resp.status === 404) return { messages: [], total: 0, latestApplied: true, offset: 0, hasMore: false };
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = await resp.json().catch((e) => {
     if (e && e.name === 'AbortError') throw e;
     return null;
   });
   if (!data || !Array.isArray(data.messages)) throw new Error('malformed history payload');
-  return cursor.latest ? { messages: data.messages, total: data.total, latestApplied: data.latestApplied === true } : data.messages;
+  return data;
+}
+
+async function fetchHistory(sessionId, signal, cursor = {}) {
+  const data = await fetchHistoryData(sessionId, signal, cursor);
+  return cursor.latest
+    ? {
+        messages: data.messages,
+        total: data.total,
+        latestApplied: data.latestApplied === true,
+        offset: typeof data.offset === 'number' ? data.offset : null,
+        hasMore: data.hasMore === true,
+        truncated: data.truncated === true,
+      }
+    : data.messages;
+}
+
+/**
+ * P1-2（2026-12-16 大数据断链批）：搜索面取最近历史改走**分页**（不再单次
+ * `{latest:true, limit:4000}`）。首屏取尾页（limit 200，后端字节上限 512 KiB），
+ * 再按 `offset` 向前翻页合并（页序升序），总量封顶 [[SEARCH_HISTORY_MAX_MESSAGES]]。
+ * 旧后端不返回 offset/hasMore 时自动停在第一页（行为同旧，且截断标记仍可判定）。
+ */
+const SEARCH_HISTORY_PAGE_LIMIT = 200;
+const SEARCH_HISTORY_MAX_MESSAGES = 1000;
+
+async function fetchRecentHistoryPaged(sessionId, signal) {
+  const first = await fetchHistoryData(sessionId, signal, { latest: true, limit: SEARCH_HISTORY_PAGE_LIMIT });
+  let messages = Array.isArray(first.messages) ? first.messages : [];
+  let total = typeof first.total === 'number' ? first.total : messages.length;
+  const latestApplied = first.latestApplied === true;
+  let offset = typeof first.offset === 'number' ? first.offset : null;
+  let hasMore = first.hasMore === true;
+  let pages = 1;
+  let truncated = first.truncated === true;
+  while (hasMore && offset != null && offset > 0 && messages.length < SEARCH_HISTORY_MAX_MESSAGES && pages < 10) {
+    const limit = Math.min(SEARCH_HISTORY_PAGE_LIMIT, Math.max(1, SEARCH_HISTORY_MAX_MESSAGES - messages.length));
+    const nextOffset = Math.max(0, offset - limit);
+    const older = await fetchHistoryData(sessionId, signal, { limit, offset: nextOffset });
+    const list = Array.isArray(older.messages) ? older.messages : [];
+    if (!list.length) break;
+    messages = list.concat(messages);
+    if (typeof older.total === 'number') total = older.total;
+    if (older.truncated === true) truncated = true;
+    const newOffset = typeof older.offset === 'number' ? older.offset : nextOffset;
+    if (newOffset >= offset) break;
+    offset = newOffset;
+    hasMore = older.hasMore === true;
+    pages += 1;
+  }
+  return { messages, total, latestApplied, truncated: truncated || total > messages.length };
 }
 
 // ── 会话消息源（3(b) 会话内独立搜索批 2026-11-06）──────────────────────────
@@ -2395,7 +2446,9 @@ async function runSearch() {
     let truncated = false;
     let legacy = false;
     const perSession = await mapLimit(sessions, FETCH_CONCURRENCY, async (s) => {
-      const page = s.convSource ? null : await fetchHistory(s.id, ac.signal, { latest: true, limit: 4000 });
+      // P1-2（2026-12-16）：搜索取最近历史走分页（tail 200 + offset 前翻，封顶 1000 条），
+      // 不再单次 {latest:true, limit:4000} 拉大整包。
+      const page = s.convSource ? null : await fetchRecentHistoryPaged(s.id, ac.signal);
       const raw = s.convSource ? await fetchConvHistory(s.id, ac.signal) : page.messages;
       searched += raw.length;
       if (page && page.total > raw.length) truncated = true;

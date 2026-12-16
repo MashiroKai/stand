@@ -897,7 +897,8 @@ final class DropboxService private (
     // 会话块参（xferb 批 · P0-1）：块大小按**实测速率**反解，缺省回落到保守假设。
     // 会话内冻结（契约 §3.1），随既有 `chunkSize` 会话值/分块头走 —— **零协议改动**。
     peerRateHint(deviceId).flatMap { rateHint =>
-      val chunkSize = AttachContract.adaptiveChunkSize(rateHint)
+      // P1-3（2026-12-16）：relay 单帧预算 + base64 膨胀系数参与反解 ⇒ 慢链路块更小。
+      val chunkSize = AttachContract.relayAdaptiveChunkSize(rateHint)
       val transfer = FileTransfer(
         transferId = transferId,
         direction = "out",

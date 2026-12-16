@@ -9,7 +9,7 @@ import nebflow.neblink.core.*
 import nebflow.neblink.portal.*
 import nebflow.neblink.portal.PortalWireCodec.*
 import nebflow.neblink.relay.*
-import nebflow.shared.PathUtil
+import nebflow.shared.{LagScorecard, PathUtil}
 
 import java.io.BufferedInputStream
 import java.net.{InetAddress, ServerSocket, Socket}
@@ -610,7 +610,18 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
           _ = assert(second, s"毒丸后必须在 ≤60s 内出现第二个 101（got ${fix.attemptCount(101)}）")
           offers = fix.offeredSubprotocols.asScala.toList
           _ = assert(offers.size >= 2, s"两次升级的 offer 读数必须齐：$offers")
-          _ = assertEquals(offers(1), "", s"毒丸后的第二次升级不得 offer 任何子协议（粘性回退）：$offers")
+          // P0-1（2026-12-16）：分片令牌独立于 v2 压缩门——毒丸只锁 v2 令牌，
+          // 第二次升级仍 offer `neblink.relay.frag.v1`（大数据帧仍需应用层分片）。
+          _ = assertEquals(
+            offers(1),
+            RelayFragment.Subprotocol,
+            s"毒丸后的第二次升级只 offer 分片令牌、不再 offer v2：$offers"
+          )
+          _ = assert(
+            !offers(1).toLowerCase(java.util.Locale.ROOT).contains("neblink.portal.v2"),
+            s"毒丸后不得再 offer v2：$offers"
+          )
+          _ = assertEquals(fix.offeredV2Count, 1, s"v2 令牌只应在毒丸前 offer 一次：$offers")
           _ = assert(PortalTunnelBridge.compressionPoisoned.get(), "毒丸粘性位必须在真隧道上置位")
           alive <- waitUntil(10.seconds)(IO(tunnel.isAlive))
           _ = assert(alive, "重连后隧道必须存活（回退≠断链）")
@@ -644,7 +655,17 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
           _ = assert(first, s"基线连接失败：${fix.relayAttempts}")
           _ <- waitUntil(10.seconds)(IO(fix.offeredSubprotocols.size() >= 1))
           offers = fix.offeredSubprotocols.asScala.toList
-          _ = assertEquals(offers.head, "", s"配置关 ⇒ 升级零 offer（v1 整帧面）：$offers")
+          // P0-1（2026-12-16）：v2 压缩门关 ⇒ 只 offer 分片令牌（v1 整帧/不压缩面，
+          // 但应用层分片仍可协商——旧服务端不认该令牌则不 echo ⇒ 不分片）。
+          _ = assertEquals(
+            offers.head,
+            RelayFragment.Subprotocol,
+            s"配置关 ⇒ 只 offer 分片令牌、零 v2 令牌（v1 压缩回退面）：$offers"
+          )
+          _ = assert(
+            !offers.head.toLowerCase(java.util.Locale.ROOT).contains("neblink.portal.v2"),
+            s"配置关 ⇒ 不得 offer v2：$offers"
+          )
           _ = assert(fix.offeredV2Count == 0, "配置关 ⇒ 零 v2 offer")
           hb <- waitUntil(10.seconds)(IO(fix.clientFrames.contains("""{"type":"ping"}""")))
           _ = assert(hb, "配置关下心跳帧原文同样逐字不变（心跳豁免两门态对照）")
@@ -654,6 +675,111 @@ class RelayFrameGzipSpec extends CatsEffectSuite:
       }.guarantee(IO {
         System.clearProperty(FrameGzipProp)
         PortalTunnelBridge.resetCompressionPoison()
+        fix.close()
+        loopback.close()
+      })
+    yield ()
+
+  test(
+    "tunnel handshake (new server contract): both tokens offered, single frag echo ⇒ portal v2 AND fragmentation both on"
+  ):
+    // 跨仓契约（link-server #5075 方案 A）：主机同时 offer `neblink.portal.v2` +
+    // `neblink.relay.frag.v1`（顺序固定 portal.v2 在前）；服务端只 echo 单个
+    // `neblink.relay.frag.v1` 且隧道保持 portal v2 面。主机判定：看到 echo frag
+    // ⇒ portal v2 线与分片都启用。实证：大上行消息在线上是 `relay_fragment` 分片
+    // 信封，重组后 = 一条 gzip 压缩的 `ws_data_frame`（v2 面）。
+    for
+      fix <- IO(new RelayAuthFixtureServer())
+      loopback <- IO(new LoopbackAcceptor)
+      _ <- IO {
+        fix.relayMode = RelayAuthFixtureServer.RelayMode.AcceptIfLive
+        fix.pongReplies = true
+        fix.recordClientFrames = true
+        fix.echoRelayFrag = true // 新服务端：只 echo frag 令牌（单令牌回显）
+        fix.echoPortalV2 = true // 单令牌回显：frag 优先
+      }
+      _ <- withStack(fix, loopback) { (_, tunnel) =>
+        for
+          _ <- tunnel.connect()
+          first <- waitUntil(20.seconds)(IO(fix.attemptCount(101) >= 1))
+          _ = assert(first, s"基线连接失败：${fix.relayAttempts}")
+          _ <- waitUntil(10.seconds)(IO(fix.offeredSubprotocols.size() >= 1))
+          offers = fix.offeredSubprotocols.asScala.toList
+          offer = offers.head
+          _ = assert(offer.contains(PortalWireCodec.PortalV2Subprotocol), s"offer 必须带 portal.v2：$offers")
+          _ = assert(offer.contains(RelayFragment.Subprotocol), s"offer 必须带 frag 令牌：$offers")
+          _ = assert(
+            offer.indexOf(PortalWireCodec.PortalV2Subprotocol) < offer.indexOf(RelayFragment.Subprotocol),
+            s"offer 顺序：portal.v2 在前、relay.frag.v1 在后：$offers"
+          )
+          _ = assertEquals(
+            LagScorecard.current.healthJson.hcursor.get[String]("portalProtocol").toOption,
+            Some("v2"),
+            "echo frag ⇒ portal v2 线同开（portalProtocol=v2）"
+          )
+          _ = assert(
+            !LagScorecard.current.degradedReasons.contains("v2-off"),
+            s"echo frag ⇒ 不得标 v2-off：${LagScorecard.current.degradedReasons}"
+          )
+          // 建 cycle（下行 ws_open 真桥接 loopback acceptor）。
+          _ = assert(fix.sendTextToRelayBig(wsOpenFrame(Rid)) >= 1, "下行 ws_open 必须已上线")
+          opened <- waitUntil(15.seconds)(
+            IO(fix.clientFrames.exists(t => t.contains("ws_open_result") && t.contains("\"accepted\":true")))
+          )
+          _ = assert(opened, "cycle 必须建好（ws_open_result=true）")
+          // 大上行消息（320KiB 文本）⇒ gzip ws_data_frame 超 48KiB ⇒ relay_fragment 分片。
+          bigBytes <- IO.pure(randomLetters(PortalTunnelBridge.WsCompressMinBytes + 64 * 1024))
+          _ = loopback.pushText(new String(bigBytes, UTF_8))
+          fragSeen <- waitUntil(20.seconds)(
+            IO(fix.clientFrames.exists(t => t.contains("\"type\":\"relay_fragment\"") && t.contains("\"last\":true")))
+          )
+          _ = assert(
+            fragSeen,
+            s"大帧必须以 relay_fragment 分片上线且出现末片；frames=${fix.clientFrames.take(5).map(_.take(60)).mkString(" | ")}"
+          )
+          fragTexts = fix.clientFrames.filter(_.contains("\"type\":\"relay_fragment\"")).toList
+          parsed = fragTexts.map { t =>
+            val j = io.circe.parser
+              .parse(t)
+              .left
+              .map(e => fail(s"分片信封必须是完整合法 JSON：$e len=${t.length} head=${t.take(120)} tail=${t.takeRight(60)}"))
+              .toOption
+              .get
+            val c = j.hcursor
+            (
+              c.get[String]("type").toOption,
+              c.get[String]("id").toOption,
+              c.get[Int]("seq").toOption,
+              c.get[Boolean]("last").toOption,
+              c.get[String]("data").toOption
+            )
+          }
+          _ = assert(parsed.forall(_._1.contains("relay_fragment")), "每片 type=relay_fragment")
+          _ = assert(parsed.forall(_._2.exists(_.nonEmpty)), "每片带非空 uuid")
+          // 大消息可能被编码成多条 ws_data_frame，每条独立分片（各自 uuid、seq 从 0）；
+          // 取第一条完整组（含 last=true 且 seq 连续 0..n-1）做逐片断言。
+          completeGroup = parsed
+            .groupBy(_._2.get)
+            .values
+            .map(_.sortBy(_._3.getOrElse(-1)))
+            .find(g =>
+              g.lastOption.exists(_._4.contains(true)) && g.map(_._3).toList == g.indices.map(Option(_)).toList
+            )
+            .getOrElse(fail(s"必须存在一组 seq 从 0 连续且仅末片 last=true 的分片：${parsed.map(p => (p._2, p._3, p._4))}"))
+          _ = assert(completeGroup.size >= 2, s"320KiB 可压消息 gzip 后仍需多片：got ${completeGroup.size}")
+          _ = assert(
+            completeGroup.dropRight(1).forall(_._4.contains(false)),
+            "仅最后一片 last=true"
+          )
+          chunks = completeGroup.map(_._5.get).map(s => Base64.getDecoder.decode(s))
+          _ = assert(chunks.forall(_.length <= RelayFragment.RawSliceBytes), "每片原始 UTF-8 字节 ≤ 48KiB")
+          whole = new String(chunks.foldLeft(Array.emptyByteArray)(_ ++ _), UTF_8)
+          _ = assert(
+            whole.contains("ws_data_frame") && whole.contains("\"enc\":\"gzip\""),
+            "分片重组后 = 一条 gzip 压缩的 ws_data_frame 整帧（portal v2 面）"
+          )
+        yield ()
+      }.guarantee(IO {
         fix.close()
         loopback.close()
       })

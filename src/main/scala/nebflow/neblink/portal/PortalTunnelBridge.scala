@@ -89,6 +89,10 @@ private[neblink] final class PortalTunnelBridge(
 
   private val logger = NebflowLogger.forName("nebflow.neblink.relay")
 
+  // P1-5（2026-12-16 大数据断链批）：健康面协议位与 v2-off 降级旗标随连接建立刷新。
+  LagScorecard.current.setPortalProtocol(if portalV2 then "v2" else "v1")
+  LagScorecard.current.setDegradedFlag("v2-off", !portalV2)
+
   /**
    * portal 请求**配对日志**的限频器（作者 2026-12-14 20:15 令「requestId 与响应的
    * 配对日志，能看出一条请求卡在哪」）。
@@ -733,35 +737,37 @@ private[neblink] final class PortalTunnelBridge(
    * this cycle's pump (design 3.3 per-cycle fiber pair), never the mailbox.
    */
   private def downPumpLoop(cycle: WsCycle): IO[Unit] =
-    IO.interruptible(cycle.toLocal.take()).flatMap {
-      case WsCycle.DownlinkItem.Frame(frame) =>
-        forwardToLocal(cycle, frame).flatMap { ok =>
-          if ok then downPumpLoop(cycle) else IO.unit // forward failure dropped the cycle
-        }
-      case WsCycle.DownlinkItem.LocalClose(code, reason) =>
-        // Server-initiated ws_close: drain-then-close — pending frames went
-        // first, now close the local WS. Validate close code/reason per JDK
-        // WebSocket.sendClose rules (1000 or 3000..4999, reason <= 123 UTF-8 bytes)
-        // so invalid relay close codes don't throw IllegalArgumentException and
-        // leave the local socket open; on any failure (or after sendClose),
-        // abort if needed and signal Stop so upPump never leaks.
-        val validCode = if code == 1000 || (code >= 3000 && code <= 4999) then code else 1000
-        val safeReason = PortalTunnelBridge.truncateUtf8(Option(reason).getOrElse(""), 123)
-        IO.blocking {
-          try
-            cycle.local.sendClose(validCode, safeReason).get(500, TimeUnit.MILLISECONDS)
-            ()
-          catch
-            case _: Exception =>
-              try cycle.local.abort()
-              catch case _: Exception => ()
-        } *> IO {
-          cycle.offerControl(WsCycle.UplinkItem.Stop)
-          cycle.uplinkSignal.release()
-        }
-      case WsCycle.DownlinkItem.LocalGone =>
-        // The local endpoint died (onClose/onError): nothing more to forward.
-        IO.unit
+    IO.interruptible(cycle.toLocal.take()).flatMap { item =>
+      LagScorecard.current.updateDownlinkDepth(cycle.requestId, cycle.toLocal.size(), WsQueueSlots)
+      item match
+        case WsCycle.DownlinkItem.Frame(frame) =>
+          forwardToLocal(cycle, frame).flatMap { ok =>
+            if ok then downPumpLoop(cycle) else IO.unit // forward failure dropped the cycle
+          }
+        case WsCycle.DownlinkItem.LocalClose(code, reason) =>
+          // Server-initiated ws_close: drain-then-close — pending frames went
+          // first, now close the local WS. Validate close code/reason per JDK
+          // WebSocket.sendClose rules (1000 or 3000..4999, reason <= 123 UTF-8 bytes)
+          // so invalid relay close codes don't throw IllegalArgumentException and
+          // leave the local socket open; on any failure (or after sendClose),
+          // abort if needed and signal Stop so upPump never leaks.
+          val validCode = if code == 1000 || (code >= 3000 && code <= 4999) then code else 1000
+          val safeReason = PortalTunnelBridge.truncateUtf8(Option(reason).getOrElse(""), 123)
+          IO.blocking {
+            try
+              cycle.local.sendClose(validCode, safeReason).get(500, TimeUnit.MILLISECONDS)
+              ()
+            catch
+              case _: Exception =>
+                try cycle.local.abort()
+                catch case _: Exception => ()
+          } *> IO {
+            cycle.offerControl(WsCycle.UplinkItem.Stop)
+            cycle.uplinkSignal.release()
+          }
+        case WsCycle.DownlinkItem.LocalGone =>
+          // The local endpoint died (onClose/onError): nothing more to forward.
+          IO.unit
     }
 
   private def forwardToLocal(cycle: WsCycle, frame: PortalWireCodec.WsFrame): IO[Boolean] =
@@ -875,15 +881,39 @@ private[neblink] final class PortalTunnelBridge(
         )
       case None => WsShardBytes
 
-  /** Mailbox action for ws_frame: a non-blocking inbox offer — never blocks the consumer. */
+  /**
+   * P0-2（2026-12-16 大数据断链批）：下行 inbox 满时先做**有界等待/退避**再决定丢环
+   * （对端已改背压时给 `toLocal` 腾位时间，不因瞬态满直接 abort 本地 WS）；超预算
+   * 仍满才丢环，并计入 `queue-saturated`/`overflow` 可观测面。
+   */
+  private def offerDownlinkAwait(
+    cycle: WsCycle,
+    item: WsCycle.DownlinkItem,
+    budgetMs: Long = PortalTunnelBridge.DownlinkOfferBudgetMs
+  ): IO[Boolean] =
+    def loop(remainingMs: Long, backoff: Long): IO[Boolean] =
+      if cycle.toLocal.offer(item) then
+        LagScorecard.current.updateDownlinkDepth(cycle.requestId, cycle.toLocal.size(), PortalTunnelBridge.WsQueueSlots)
+        IO.pure(true)
+      else
+        LagScorecard.current.updateDownlinkDepth(cycle.requestId, cycle.toLocal.size(), PortalTunnelBridge.WsQueueSlots)
+        LagScorecard.current.recordDegradedEvent("queue-saturated")
+        if remainingMs <= 0L then
+          PortalRelayMetrics.recordDownlinkOverflow()
+          IO.pure(false)
+        else IO.sleep(backoff.millis) *> loop(remainingMs - backoff, math.min(backoff * 2, 40L))
+    loop(budgetMs, 5L)
+
+  /** Mailbox action for ws_frame: bounded backpressure-tolerant inbox offer. */
   private def feedWsFrame(frame: PortalWireCodec.WsFrame): IO[Unit] =
     Option(wsCycles.get(frame.requestId)) match
       case None =>
         logger.warn(s"portal ws_frame dropped: no open ws cycle requestId=${frame.requestId}")
       case Some(cycle) =>
-        if !cycle.toLocal.offer(WsCycle.DownlinkItem.Frame(frame)) then
-          dropWsCycle(cycle, "downlink inbox full (local peer stalled)")
-        else IO.unit
+        offerDownlinkAwait(cycle, WsCycle.DownlinkItem.Frame(frame)).flatMap { ok =>
+          if ok then IO.unit
+          else dropWsCycle(cycle, "downlink inbox full (local peer stalled)")
+        }
 
   /**
    * v1.3 下行重组（契约 2.14）：`ws_data_frame` 喂进该 cycle 的重组槽；
@@ -912,11 +942,13 @@ private[neblink] final class PortalTunnelBridge(
             markCompressionPoison(reason) *> dropWsCycle(cycle, s"ws_data_frame reassembly violation: $reason")
           case Right(None) => IO.unit // 已缓冲，等后续分片
           case Right(Some((kind, bytes))) =>
-            if !cycle.toLocal.offer(
-                WsCycle.DownlinkItem.Frame(PortalWireCodec.WsFrame(frame.requestId, kind, bytes, fin = true))
-              )
-            then dropWsCycle(cycle, "downlink inbox full at reassembly completion (local peer stalled)")
-            else IO.unit
+            offerDownlinkAwait(
+              cycle,
+              WsCycle.DownlinkItem.Frame(PortalWireCodec.WsFrame(frame.requestId, kind, bytes, fin = true))
+            ).flatMap { ok =>
+              if ok then IO.unit
+              else dropWsCycle(cycle, "downlink inbox full at reassembly completion (local peer stalled)")
+            }
 
   /**
    * 压缩毒丸判定与置位（压缩降流量方案 B 批）：violation 原因以
@@ -933,6 +965,8 @@ private[neblink] final class PortalTunnelBridge(
     if reason.startsWith(PortalTunnelBridge.GzipDecodeFailureMark)
       && PortalTunnelBridge.compressionPoisoned.compareAndSet(false, true)
     then
+      PortalTunnelBridge.compressionPoisonedAtMs.set(System.currentTimeMillis())
+      LagScorecard.current.setDegradedFlag("compression-poisoned", true)
       logger.warn(
         s"portal compressed frame poison pill: $reason — sticky compression fallback engaged " +
           "(tunnel abort + reconnect without the portal-v2 offer)"
@@ -950,11 +984,9 @@ private[neblink] final class PortalTunnelBridge(
         cycle.relayClosed.set(true)
         logger.info(
           s"portal ws_close from relay: requestId=${frame.requestId} code=${frame.code} reason=${frame.reason}"
-        ) *> (
-          if !cycle.toLocal.offer(WsCycle.DownlinkItem.LocalClose(frame.code, frame.reason)) then
-            dropWsCycle(cycle, "downlink inbox full at ws_close")
-          else IO.unit
-        )
+        ) *> offerDownlinkAwait(cycle, WsCycle.DownlinkItem.LocalClose(frame.code, frame.reason)).flatMap { ok =>
+          if ok then IO.unit else dropWsCycle(cycle, "downlink inbox full at ws_close")
+        }
 
   /**
    * EXTERNAL drop (mailbox consumer / teardown-adjacent paths — NOT on a pump
@@ -963,7 +995,26 @@ private[neblink] final class PortalTunnelBridge(
    */
   private def dropWsCycle(cycle: WsCycle, reason: String): IO[Unit] =
     logger.warn(s"portal ws cycle dropped: requestId=${cycle.requestId} reason=$reason")
-    IO { wsCycles.remove(cycle.requestId, cycle) } *> abortLocal(cycle) *> cancelPumps(cycle)
+    PortalRelayMetrics.recordDownlinkOverflow()
+    notifyRelayCycleDrop(cycle, reason) *>
+      (IO { wsCycles.remove(cycle.requestId, cycle) } *> abortLocal(cycle) *> cancelPumps(cycle))
+
+  /**
+   * P1-5（2026-12-16）：丢周期时尽力向 relay/浏览器透传 `ws_close` 关闭原因
+   * （1011 + 原因文本），让前端可采集「队列满/本地停滞」档错误行；fire-and-forget
+   * 不阻塞丢环路径，失败只 debug。
+   */
+  private def notifyRelayCycleDrop(cycle: WsCycle, reason: String): IO[Unit] =
+    val safeReason = PortalTunnelBridge.truncateUtf8(reason, 100)
+    sender
+      .send(PortalWireCodec.encode(PortalWireCodec.WsClose(cycle.requestId, 1011, safeReason)))
+      .handleErrorWith(e =>
+        logger
+          .debug(s"portal ws_close reason propagation failed: ${NeblinkRelayTunnel.describeErr(e)}")
+          .void
+      )
+      .start
+      .void
 
   /**
    * SELF-SAFE drop, called from a pump fiber's OWN failure path: a pump must
@@ -977,11 +1028,13 @@ private[neblink] final class PortalTunnelBridge(
    */
   private[neblink] def dropFromDownPump(cycle: WsCycle, reason: String): IO[Unit] =
     logger.warn(s"portal ws cycle dropped: requestId=${cycle.requestId} reason=$reason")
-    IO { wsCycles.remove(cycle.requestId, cycle) } *> abortLocal(cycle) *> cancelPump(cycle.upPump)
+    notifyRelayCycleDrop(cycle, reason) *>
+      (IO { wsCycles.remove(cycle.requestId, cycle) } *> abortLocal(cycle) *> cancelPump(cycle.upPump))
 
   private[neblink] def dropFromUpPump(cycle: WsCycle, reason: String): IO[Unit] =
     logger.warn(s"portal ws cycle dropped: requestId=${cycle.requestId} reason=$reason")
-    IO { wsCycles.remove(cycle.requestId, cycle) } *> abortLocal(cycle) *> cancelPump(cycle.downPump)
+    notifyRelayCycleDrop(cycle, reason) *>
+      (IO { wsCycles.remove(cycle.requestId, cycle) } *> abortLocal(cycle) *> cancelPump(cycle.downPump))
 
   private def abortLocal(cycle: WsCycle): IO[Unit] =
     IO.blocking {
@@ -1042,11 +1095,17 @@ private[neblink] final class PortalTunnelBridge(
           failed = true
           messages.reset()
           wsCycles.remove(requestId, cycle)
-          val code = if reason == "message-too-large" then 1009 else 1002
+          val tooLarge = reason.startsWith("message-too-large")
+          val code = if tooLarge then 1009 else 1002
+          // P2（2026-12-16）：4 MiB 硬墙给出明确错误（上限值 + 原因）——日志与
+          // relay_close 原因都带具体字节上限，前端可显示可采集。
+          val closeReason =
+            if tooLarge then s"message-too-large: exceeded ${PortalTunnelBridge.MaxWsMessageBytes} bytes limit"
+            else reason
           logger.warnSync(
-            s"portal local ws rejected frame: requestId=$requestId source=assembler-left code=$code reason=$reason"
+            s"portal local ws rejected frame: requestId=$requestId source=assembler-left code=$code reason=$closeReason"
           )
-          offerUp(WsCycle.UplinkItem.RelayClose(code, reason))
+          offerUp(WsCycle.UplinkItem.RelayClose(code, truncateUtf8(closeReason, 123)))
           cycle.toLocal.offer(WsCycle.DownlinkItem.LocalGone)
           ws.abort()
 
@@ -1395,6 +1454,18 @@ private[neblink] final class PortalTunnelBridge(
               .traverse_(sender.send)
           case _ =>
             sender.send(entry.frameText)
+      else if !portalV2 && entry.kind == "ws_frame" &&
+        entry.frameText.getBytes(UTF_8).length > RelayFragment.RawSliceBytes
+      then
+        // P2（2026-12-16）：v1 整帧面且超大 ws_frame 死信**不重放**——重放会再次用
+        // 一条 4 MiB 级整帧占死单发位（正是断链根因）；旧对端不认分片帧，跳过并留痕
+        // 计数，让当前连接/后续周期优先恢复。
+        PortalRelayMetrics.recordDeadLetterOversizeV1Skipped()
+        logger.warnSync(
+          s"portal uplink dead-letter replay: skipped oversized v1 ws_frame id=${entry.id} " +
+            s"bytes=${entry.bytes} (threshold=${RelayFragment.RawSliceBytes}, portalV2=false)"
+        )
+        IO.unit
       else sender.send(entry.frameText)
 
     PortalUplinkDeadLetter
@@ -1500,7 +1571,13 @@ private[neblink] final class RelayFrameSender(
   /** 阶段 2：控制节拍窗口触发线（距上次控制帧出线 ≥ 此值 ⇒ 控制面「过旧」）。 */
   controlWindowMs: Long = RelayFrameSender.ControlWindowAfterMs,
   /** 阶段 2：控制节拍窗口让位时长（数据帧主动让出发送位的一个窗口）。 */
-  controlWindowParkMs: Long = RelayFrameSender.ControlWindowParkMs
+  controlWindowParkMs: Long = RelayFrameSender.ControlWindowParkMs,
+  /**
+   * P0-1/P1-3（2026-12-16 大数据断链批）：应用层 `relay_fragment` 分片开关。
+   * 仅当 WS 握手回显了 [[RelayFragment.Subprotocol]] 时为 true（跨仓裁定方案 A）。
+   * 缺省 false ⇒ 所有既有 spec 与旧对端逐字不变（整帧一次出线）。
+   */
+  fragmentEnabled: Boolean = false
 ):
 
   /**
@@ -1605,6 +1682,14 @@ private[neblink] final class RelayFrameSender(
    */
   private def sendWithLaneBlocking(text: String, isTunnelControl: Boolean): Unit =
     if isTunnelControl then sendControlWithDeferral(text)
+    else if fragmentEnabled && RelayFragment.shouldFragment(text) then
+      // 应用层分片（P0-1/P1-3）：每个分片是独立完整 JSON 帧（last=true），片间释放
+      // 单发位 ⇒ 控制帧（pong/ping/ack）可在片界让位，单帧写时间稳定在 ≤48KiB 原文
+      // ≈ 64KiB base64 字符的写完内（慢链路 1–2s）。同一逻辑消息共用一个 uuid，seq
+      // 0..n-1、末片 last=true；顺序由本调用单线程逐片 await 保证。
+      val shards = RelayFragment.envelopes(text)
+      PortalRelayMetrics.recordFragmentsSent(shards.size.toLong)
+      shards.foreach(s => sendSingleLane(s, isTunnelControl = false, last = true))
     else sendSingleLane(text, isTunnelControl = false, last = true)
 
   /**
@@ -1979,13 +2064,23 @@ private[neblink] object RelayPongWriter:
   )
 
   private val queue = new java.util.concurrent.ArrayBlockingQueue[Job](8)
+
+  /**
+   * P0-2（2026-12-16 大数据断链批）：pong 独立单槽（**永不丢**）。
+   * 修前所有控制件共用 8 槽，满则丢最旧 ⇒ 高峰期可能把 pong 丢掉。修后 pong 走
+   * 专用槽：槽已被占用时用新 pong 覆盖旧 pong（pong 幂等，最新一拍值钱），
+   * 永不被非 pong 作业挤掉；非 pong 队列满才丢最旧并计入可观测面。写出线程优先
+   * 取 pong 槽。
+   */
+  private val pongSlot = new java.util.concurrent.atomic.AtomicReference[Job](null)
+  private val signal = new java.util.concurrent.Semaphore(0)
   private val dropped = new java.util.concurrent.atomic.AtomicLong(0)
   private val logger = nebflow.shared.NebflowLogger.forName("nebflow.neblink.relay")
 
   @volatile private var started = false
   private val startLock = new Object
 
-  /** 非阻塞提交：满则丢最旧保新帧（新连接的 pong 比断连 socket 的旧 pong 值钱）。 */
+  /** 非阻塞提交：pong 走独立槽永不被挤掉；其余控制件满则丢最旧保新帧并计数。 */
   def submit(
     ws: WebSocket,
     text: String,
@@ -2007,12 +2102,20 @@ private[neblink] object RelayPongWriter:
         ,
         label
       )
-    if !queue.offer(job) then
-      queue.poll()
-      val d = dropped.incrementAndGet()
-      if d % 16L == 1L then
-        logger.warnSync(s"relay control writer queue overflow — dropping oldest job (dropped=$d, label=$label)")
-      queue.offer(job)
+    if label == "pong" then
+      pongSlot.set(job)
+      signal.release()
+      ()
+    else
+      if !queue.offer(job) then
+        queue.poll()
+        val d = dropped.incrementAndGet()
+        PortalRelayMetrics.recordControlDropped()
+        if d % 16L == 1L then
+          logger.warnSync(s"relay control writer queue overflow — dropping oldest job (dropped=$d, label=$label)")
+        queue.offer(job)
+        ()
+      signal.release()
       ()
 
   private def startOnce(): Unit =
@@ -2028,14 +2131,19 @@ private[neblink] object RelayPongWriter:
 
   private def loop(): Unit =
     while true do
-      val job = queue.take()
-      try
-        job.sender.sendControlBlocking(job.text)
-        job.onSent()
-      catch
-        case e: Exception =>
-          try job.onError(e)
-          catch case _: Exception => ()
+      signal.acquire()
+      val pong = pongSlot.getAndSet(null)
+      val job =
+        if pong != null then pong
+        else queue.poll()
+      if job != null then
+        try
+          job.sender.sendControlBlocking(job.text)
+          job.onSent()
+        catch
+          case e: Exception =>
+            try job.onError(e)
+            catch case _: Exception => ()
 end RelayPongWriter
 
 private[neblink] object PortalTunnelBridge:
@@ -2054,6 +2162,9 @@ private[neblink] object PortalTunnelBridge:
    * is the request(n) flow-control delivered by the #949 batch.
    */
   val WsQueueSlots: Int = 64
+
+  /** P0-2（2026-12-16）：下行 inbox 满时有界等待预算（ms），超时仍满才丢环。 */
+  val DownlinkOfferBudgetMs: Long = 300L
 
   /**
    * 请求配对日志的同因限频（作者 2026-12-14 20:15 令）——同 `method path[ status]`
@@ -2129,6 +2240,31 @@ private[neblink] object PortalTunnelBridge:
    */
   private[neblink] val compressionPoisoned = new java.util.concurrent.atomic.AtomicBoolean(false)
 
+  /**
+   * P2（2026-12-16 大数据断链批）：毒丸位**冷却**。修前粘性到进程重启；修后默认
+   * 冷却 10 分钟后自动解除（env `NEBLINK_COMPRESSION_POISON_COOLDOWN_MS` 可覆写；
+   * <=0 ⇒ 保持旧「永久粘性」语义）。冷却到期后的下一次能力判定清除毒丸位并重新
+   * offer v2（仍可再次被毒丸击穿）。
+   */
+  val CompressionPoisonCooldownMs: Long =
+    sys.env.get("NEBLINK_COMPRESSION_POISON_COOLDOWN_MS").map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption) match
+      case Some(v) => v
+      case None => 10L * 60_000L
+
+  private val compressionPoisonedAtMs = new java.util.concurrent.atomic.AtomicLong(0L)
+
+  private[neblink] def isCompressionPoisoned: Boolean =
+    if !compressionPoisoned.get() then false
+    else if CompressionPoisonCooldownMs > 0L then
+      val at = compressionPoisonedAtMs.get()
+      if at > 0L && System.currentTimeMillis() - at >= CompressionPoisonCooldownMs then
+        if compressionPoisoned.compareAndSet(true, false) then
+          compressionPoisonedAtMs.set(0L)
+          LagScorecard.current.setDegradedFlag("compression-poisoned", false)
+        false
+      else true
+    else true
+
   // ────────────────────────── B2：HTTP 响应体 gzip（契约 v1.4 §2.5/§2.15/§4） ──────────────────────────
 
   /**
@@ -2202,7 +2338,10 @@ private[neblink] object PortalTunnelBridge:
       if gz.length < bytes.length then (Some(BodyEncGzip), gz) else (None, bytes) // worth 门：不划算不压
 
   /** 测试复位缝：毒丸粘性位跨用例污染的复位点（仅测试面）。 */
-  private[neblink] def resetCompressionPoison(): Unit = compressionPoisoned.set(false)
+  private[neblink] def resetCompressionPoison(): Unit =
+    compressionPoisoned.set(false)
+    compressionPoisonedAtMs.set(0L)
+    LagScorecard.current.setDegradedFlag("compression-poisoned", false)
 
   /**
    * v1.3 能力协商 offer 总闸（契约 2.15；灰度回退面 = 「关 ⇒ 回整帧」）。三层门
@@ -2218,7 +2357,7 @@ private[neblink] object PortalTunnelBridge:
    * 运维在同一进程内可翻面。
    */
   private[neblink] def portalV2OfferEnabled: Boolean =
-    !compressionPoisoned.get() && {
+    !isCompressionPoisoned && {
       sys.env.get("NEBLINK_PORTAL_V2").map(_.trim).filter(_.nonEmpty) match
         case Some(v) => !(v.equalsIgnoreCase("0") || v.equalsIgnoreCase("false") || v.equalsIgnoreCase("off"))
         case None => nebflow.shared.Defaults.RelayFrameGzipEnabled
@@ -2344,10 +2483,11 @@ private[neblink] object PortalTunnelBridge:
      */
     val uplinkSignal = new java.util.concurrent.Semaphore(0)
 
-    /** 控制件入队（免容量等待；满则丢最旧保新）。 */
+    /** 控制件入队（免容量等待；满则丢最旧保新，丢弃计入可观测面 P1-5）。 */
     def offerControl(item: WsCycle.UplinkItem): Unit =
       if !uplinkControl.offer(item) then
         uplinkControl.poll()
+        PortalRelayMetrics.recordControlDropped()
         uplinkControl.offer(item)
       ()
 
@@ -2514,6 +2654,10 @@ private[neblink] object PortalTunnelBridge:
    * 空消息 = 单条空终结帧。非 v2 ⇒ 单条 v1 `ws_frame`（fin=true），字节级原路
    * （回落面 golden；ws_frame 族零压缩——契约 2.14「enc transform exists ONLY
    * inside this frame family」）。纯函数、spec 直测。
+   *
+   * P1-4（2026-12-16 跨仓裁定）：seq 方言 = **per-message reset**——每条逻辑消息
+   * 从 seq=0 重新编号（本函数 Vector.tabulate(n) 即该方言，与设备侧一致）；接收侧
+   * [[WsReasmBuffer]] 同时兼容旧 cycle-单调 方言。契约 2.14 文本已同步更新。
    */
   private[neblink] def encodeWsUplink(
     portalV2: Boolean,
@@ -2614,15 +2758,37 @@ private[neblink] object PortalTunnelBridge:
    */
   private[neblink] final class WsReasmBuffer(val maxBytes: Int):
     private var expectedSeq: Int = 0
+
+    /**
+     * P1-4（2026-12-16 跨仓裁定）：seq 方言双读兼容。
+     *   - 规范方言 = **per-message reset**：每条消息 seq 从 0 重新编号（与设备侧
+     *     `encodeWsUplink` / `encodeWsUplink` 产物一致）；消息完成（more=false）后
+     *     expectedSeq 归零。
+     *   - 旧方言 = **cycle 单调**：seq 全周期严格 +1、消息边界不重置。
+     * 自动判别：先按 cycle 单调读；在消息边界看到 `seq==0 && expectedSeq>0` ⇒ 切
+     * per-message reset（此后每条消息完成都重置 expectedSeq=0）。旧方言（seq 持续
+     * 递增）逐字兼容；混合流两方言均可按序收下。
+     */
+    private var perMessageReset: Boolean = false
+    private var inMessage: Boolean = false
     private var pinnedEnc: String = null
     private var pinnedKind: String = null
     private val out: java.io.ByteArrayOutputStream = new java.io.ByteArrayOutputStream()
+
+    /** 当前方言读数（仅观测/测试面）："per-message" / "cycle-monotonic" / "undecided"。 */
+    private[neblink] def dialect: String =
+      if perMessageReset then "per-message" else if expectedSeq > 0 then "cycle-monotonic" else "undecided"
 
     /**
      * 喂入一片：None = 已缓冲；Some((kind, bytes)) = 消息完成；Left = violation
      * （调用方丢整个 cycle）。
      */
     def feed(frame: PortalWireCodec.WsDataFrame): Either[String, Option[(String, Array[Byte])]] =
+      val atBoundary = !inMessage
+      val seqResetSwitch = atBoundary && expectedSeq > 0 && frame.seq == 0
+      if seqResetSwitch then
+        perMessageReset = true
+        expectedSeq = 0
       if frame.seq != expectedSeq then Left(s"seq out of order (expected=$expectedSeq got=${frame.seq})")
       else if pinnedEnc != null && frame.enc != pinnedEnc then
         Left(s"enc mismatch within one message (pinned=$pinnedEnc got=${frame.enc})")
@@ -2636,6 +2802,7 @@ private[neblink] object PortalTunnelBridge:
           pinnedKind = frame.kind
         out.write(frame.data)
         expectedSeq += 1
+        inMessage = frame.more
         if frame.more then Right(None)
         else
           val enc = pinnedEnc
@@ -2644,6 +2811,7 @@ private[neblink] object PortalTunnelBridge:
           out.reset()
           pinnedEnc = null
           pinnedKind = null
+          if perMessageReset then expectedSeq = 0 // per-message reset：下一消息从 0 重新编号
           if enc != "gzip" then Right(Some((kind, bytes)))
           else
             // v1.3 压缩批（B2）：只在重组完成处一次解压（契约 2.14），替换 B0
