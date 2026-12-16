@@ -14,8 +14,9 @@ import munit.FunSuite
  *  - **payload face**: files/media produce a `___POP_JSON___{…}` result (NO WS
  *    message, NO Canvas tab) whose items render in the chat (media stack /
  *    file cards); the model face ([[modelFacingResult]]) is a small projection.
- *  - **URL face**: a single HTTP/HTTPS `filePath` still opens a Canvas tab via
- *    the `popFile` WS message and returns plain text.
+ *  - **URL face** (2026-12-16 URL card batch): a single HTTP/HTTPS `filePath`
+ *    produces the same `___POP_JSON___` payload with one `kind=url` card item
+ *    (NO WS push, NO Canvas tab by itself — clicking the card opens the tab).
  *  - **batch face**: `filePath` accepts a string or an array (≤ MaxPopFiles).
  *  - **identity gate** (2026-09-10 作者裁定, unchanged): call 最前的两道同真判据
  *    ——① ctx.agentDef 名为 Nebula；② ctx.depth == 0。agentDef=None fail-closed。
@@ -206,9 +207,14 @@ class PopToolSpec extends FunSuite:
 
     pop(JsonObject("filePath" -> Json.arr("https://example.com".asJson)), buf) match
       case Right(text) =>
-        // A LONE URL in an array behaves like the string form (the Canvas leg) —
+        // A LONE URL in an array behaves like the string form (URL card payload) —
         // only a URL MIXED with file paths is refused (the batch leg's error below).
-        assertEquals(text, "Opened example.com in Canvas.")
+        val p = payloadOf(text)
+        assertEquals(kindsOf(p), List("url"))
+        val it = itemsOf(p).head
+        assertEquals(it.hcursor.get[String]("url").toOption, Some("https://example.com"))
+        assertEquals(it.hcursor.get[String]("itemType").toOption, Some("url"))
+        assertEquals(it.hcursor.get[String]("name").toOption, Some("example.com"))
       case Left(err) => fail(s"a lone URL in an array is the URL leg: ${err.message}")
 
     pop(
@@ -222,7 +228,7 @@ class PopToolSpec extends FunSuite:
     pop(JsonObject("filePath" -> many), buf) match
       case Left(err) => assert(err.message.contains("at most"), err.message)
       case Right(_) => fail("an over-cap batch must be refused")
-    assertEquals(buf.size, 1, "only the lone-URL leg sent a popFile frame; the refusals sent none")
+    assertEquals(buf.size, 0, "no branch pushes a popFile WS frame (URL is a card in the payload)")
 
   // ====================================================================
   // zcode-484 · S1–S10 — filePath 接受域：双形态继续支持 + 形态错误可读
@@ -444,23 +450,42 @@ class PopToolSpec extends FunSuite:
       case Right(ok) => fail(s"the duplicated key drifted from ToolInputJson.RawArgsKey: ${ok.take(80)}")
 
   // ====================================================================
-  // URL face：单条 HTTP(S) 仍开 Canvas 标签（行为不变）
+  // URL face（2026-12-16 URL card batch）：URL 渲染为聊天卡片（点击才开 Canvas）
   // ====================================================================
 
-  test("a single URL still opens the Canvas tab (popFile WS + plain-text result)") {
+  test("a single URL renders as a URL card payload (no WS push, no Canvas tab by itself)") {
     val buf = scala.collection.mutable.ListBuffer.empty[Json]
-    pop(JsonObject("filePath" -> "https://example.com".asJson), buf) match
-      case Right(text) =>
-        assertEquals(text, "Opened example.com in Canvas.")
-        assertEquals(buf.size, 1, "exactly one popFile message for the admitted caller")
-        assertEquals(buf.head.hcursor.downField("type").as[String].toOption, Some("popFile"))
-        assertEquals(buf.head.hcursor.downField("item").get[String]("itemType").toOption, Some("url"))
+    pop(JsonObject("filePath" -> "https://example.com".asJson, "title" -> "Staging".asJson), buf) match
+      case Right(raw) =>
+        assertEquals(buf.size, 0, "no popFile WS push — the card opens Canvas on click")
+        val p = payloadOf(raw)
+        assertEquals(kindsOf(p), List("url"))
+        val item = itemsOf(p).head
+        assertEquals(item.hcursor.get[String]("name").toOption, Some("Staging"))
+        assertEquals(item.hcursor.get[String]("url").toOption, Some("https://example.com"))
+        assertEquals(item.hcursor.get[String]("itemType").toOption, Some("url"))
+        assertEquals(item.hcursor.get[String]("path").toOption, None, "URL cards carry no local path")
+        assertEquals(
+          PopTool.summarizeResult(JsonObject("filePath" -> "https://example.com".asJson), raw),
+          "Pop: 0 media + 0 file card(s) + 1 URL card(s) shown in chat"
+        )
       case Left(err) => fail(s"URL Pop failed: ${err.message}")
   }
 
-  test("modelFacingResult: the model face is the URL text for the URL leg, and a projection for the payload") {
-    val urlResult = "Opened example.com in Canvas."
-    assertEquals(PopTool.modelFacingResult(urlResult), urlResult, "URL leg: identity")
+  test("modelFacingResult: a projection for the payload (including URL cards); legacy plain text stays identity") {
+    val legacy = "Opened example.com in Canvas."
+    assertEquals(PopTool.modelFacingResult(legacy), legacy, "legacy plain-text result: identity")
+
+    val urlBuf = scala.collection.mutable.ListBuffer.empty[Json]
+    val urlRaw = pop(JsonObject("filePath" -> "https://example.com".asJson), urlBuf).toOption
+      .getOrElse(fail("expected URL payload"))
+    val urlModel = io.circe.parser
+      .parse(PopTool.modelFacingResult(urlRaw))
+      .toOption
+      .getOrElse(fail("URL model face must be JSON"))
+    assertEquals(urlModel.hcursor.get[Int]("urls").toOption, Some(1))
+    assertEquals(urlModel.hcursor.get[Int]("files").toOption, Some(0))
+    assertEquals(urlModel.hcursor.get[Int]("media").toOption, Some(0))
 
     val dir = tempDir("modelface")
     os.write.over(dir / "shot.png", Array.fill(8)(0x42.toByte))

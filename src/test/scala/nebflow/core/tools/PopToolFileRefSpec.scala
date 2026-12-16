@@ -21,7 +21,7 @@ import munit.FunSuite
  *  3. a servable item that merely missed the inline policy is `referenced`,
  *     counted but NOT warned (the ticket leg still renders it);
  *  4. the imgref-batch decoded-form disclosure rides the payload `notes`;
- *  5. the URL leg keeps its shipped plain-text face.
+ *  5. the URL leg rides the same payload as a URL card (2026-12-16 URL card batch).
  */
 class PopToolFileRefSpec extends FunSuite:
 
@@ -253,10 +253,21 @@ class PopToolFileRefSpec extends FunSuite:
       PopTool.summarizeResult(input, raw),
       "Pop: 1 media + 0 file card(s) shown in chat — 1 path(s) NOT shown"
     )
-    // the URL leg keeps its shipped face
+    // legacy plain-text URL results (pre-2026-12-16 histories) keep their face
     assertEquals(
       PopTool.summarizeResult(JsonObject("filePath" -> "https://example.com".asJson), "Opened example.com in Canvas."),
       "Opened example.com in Canvas."
+    )
+    // the new URL payload reports a URL card count
+    val urlBuf = scala.collection.mutable.ListBuffer.empty[Json]
+    val urlRaw = PopTool
+      .call(JsonObject("filePath" -> "https://example.com".asJson), captureCtx(urlBuf))
+      .unsafeRunSync()
+      .toOption
+      .getOrElse(fail("expected URL payload"))
+    assertEquals(
+      PopTool.summarizeResult(JsonObject("filePath" -> "https://example.com".asJson), urlRaw),
+      "Pop: 0 media + 0 file card(s) + 1 URL card(s) shown in chat"
     )
 
   test("description promises the warning channel and the counters"):

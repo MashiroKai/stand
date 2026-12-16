@@ -30,6 +30,8 @@ export function fileIconStyle(ext) {
   if (['xls', 'xlsx', 'xlsm', 'csv', 'tsv'].includes(e)) return { label: 'XLS', cls: 'xls' };
   if (['ppt', 'pptx'].includes(e)) return { label: 'PPT', cls: 'ppt' };
   if (e === 'epub') return { label: 'EPUB', cls: 'epub' };
+  // URL card (2026-12-16 URL card batch): Pop URL payload items pass ext 'url'.
+  if (e === 'url') return { label: 'URL', cls: 'url' };
   if (['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz'].includes(e)) return { label: e.toUpperCase().slice(0, 4), cls: 'zip' };
   if (['json', 'yaml', 'yml'].includes(e)) return { label: e.toUpperCase(), cls: 'data' };
   if (e) return { label: e.toUpperCase().slice(0, 4), cls: 'code' };

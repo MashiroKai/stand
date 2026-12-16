@@ -127,8 +127,8 @@ function motionEnabled(view) {
   return typeof v?.motionEnabled === 'function' ? v.motionEnabled() : true;
 }
 
-/** True when a tool result IS a Pop artifact payload (position 0 — the URL
- *  leg returns plain text and never matches). */
+/** True when a tool result IS a Pop artifact payload (position 0 — legacy
+ *  pre-2026-12-16 URL results were plain text and never match). */
 export function isPopPayload(content) {
   return typeof content === 'string' && content.startsWith(POP_SENTINEL);
 }
@@ -156,6 +156,18 @@ export function parsePopPayload(content) {
  *  重验授权与新鲜度（openOptimisticFile 的 device 腿），绝不把 pickup 冒充
  *  原件路径。本地件四参缺省 ⇒ detail 形态与改前逐字节同值。 */
 export function openPopArtifact(filePath, title, device, srcPath, project) {
+  // URL card / legacy URL row (2026-12-16 URL card batch): clicking the card
+  // opens the Canvas iframe tab via the same single workspace-open-item point
+  // (detail shape = the retired WS popFile push: id `url:<url>`, itemType url).
+  // Only a human click reaches here — nothing opens this tab by itself.
+  if (!device && typeof filePath === 'string' && /^https?:\/\//i.test(filePath.trim())) {
+    const url = filePath.trim();
+    const label = title || url;
+    window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
+      detail: { id: 'url:' + url, itemType: 'url', title: label, url, pinned: true },
+    }));
+    return;
+  }
   const sourcePath = srcPath || filePath;
   const fileName = sourcePath.split(/[\\/]/).pop() || sourcePath;
   const remote = !!device && !!srcPath;
@@ -1464,6 +1476,32 @@ function buildFileCard(item, opts) {
 }
 export { buildFileCard };
 
+/** True when a Pop payload item is a URL card (2026-12-16 URL card batch:
+ *  `kind === 'url'` / `itemType === 'url'` or a non-empty `url` field). */
+function isUrlItem(item) {
+  return !!item && (item.kind === 'url' || item.itemType === 'url'
+    || (typeof item.url === 'string' && item.url.trim() !== ''));
+}
+
+/** URL card face: the SAME `.file-card` skeleton and click affordance as a file
+ *  card (icon + title + address line + 「在 Canvas 打开」 button). Clicking the
+ *  card or its button opens the Canvas iframe tab via openPopArtifact — no
+ *  Canvas tab opens by itself (same contract as file cards). */
+function buildUrlCard(item) {
+  const url = String(item.url || '').trim();
+  let host = '';
+  try { host = new URL(url).host; } catch { /* keep raw url as label */ }
+  const label = item.name || item.title || host || url;
+  const address = url.replace(/^https?:\/\//i, '').replace(/\/+$/, '') || url;
+  const card = buildFileCard({
+    kind: 'url', name: label, path: url, ext: 'url',
+    open: () => openPopArtifact(url, label),
+  }, { subNote: address });
+  card.classList.add('url-card');
+  card.dataset.url = url;
+  return card;
+}
+
 /* ── 存量「已存至」兼容渲染（媒体统一适配批 2026-10-20）──────────────────
  * 社交通道入站媒体统一前的存量行是**纯文本**注入：「[图片] 已存至 <path>
  * （原始文件名 n），可用 Read 查看」（WeixinIlinkBridgePlugin.mediaLine 两种
@@ -1553,7 +1591,7 @@ export function popItemFromAttachment(att, resolver) {
  *  描述符统一解析（挂点零身份算术）。 */
 function stackItemQuoteDesc(item, index, total) {
   const isMedia = item.kind === 'image' || item.kind === 'video';
-  const itemPath = item.path || item.remotePath || '';
+  const itemPath = item.path || item.remotePath || (typeof item.url === 'string' ? item.url : '');
   const itemName = item.name || itemPath.split(/[\\/]/).pop() || '';
   return {
     kind: isMedia ? 'image' : 'file',
@@ -1923,10 +1961,11 @@ const MEDIA_KINDS = new Set(['image', 'video', 'audio']);
 
 export function buildPopArtifactRow(payload, opts) {
   const ts = opts && Number(opts.ts) > 0 ? Number(opts.ts) : 0;
-  const items = (payload.items || []).filter(it => it && (typeof it.path === 'string' || typeof it.remotePath === 'string' || typeof it.src === 'string'));
+  const items = (payload.items || []).filter(it => it && (typeof it.path === 'string' || typeof it.remotePath === 'string' || typeof it.src === 'string' || isUrlItem(it)));
   if (!items.length) return null;
   const media = items.filter(it => MEDIA_KINDS.has(it.kind));
   const files = items.filter(it => !MEDIA_KINDS.has(it.kind));
+  const urlOnly = items.length === 1 && isUrlItem(items[0]);
 
   const row = document.createElement('div');
   row.className = 'row pop-artifact';
@@ -1936,7 +1975,7 @@ export function buildPopArtifactRow(payload, opts) {
   row.dataset.msgId = nextChatMsgId();
   {
     const first = items[0] || {};
-    const firstPath = first.path || first.remotePath || '';
+    const firstPath = first.path || first.remotePath || (typeof first.url === 'string' ? first.url : '');
     const firstName = first.name || firstPath.split(/[\\/]/).pop() || '';
     const d = MEDIA_KINDS.has(first.kind)
       ? { kind: 'image', fileName: firstName, path: firstPath }
@@ -1944,7 +1983,7 @@ export function buildPopArtifactRow(payload, opts) {
     attachQuoteMenu(row, {
       ...d,
       attachments: items.map(it => {
-        const itPath = it.path || it.remotePath || '';
+        const itPath = it.path || it.remotePath || (typeof it.url === 'string' ? it.url : '');
         return {
           type: MEDIA_KINDS.has(it.kind) && it.kind !== 'audio' ? it.kind : 'file',
           name: it.name || itPath.split(/[\\/]/).pop() || '',
@@ -2017,7 +2056,10 @@ export function buildPopArtifactRow(payload, opts) {
   // 逐件引用描述符同时挂在卡上（`__nfItemQuoteDesc` = 右键菜单「引用」的对象，
   // 与卡下 footer 的引用钮同一件，绝不串项）。
   files.forEach((f) => {
-    const card = buildFileCard(f, { ctxMenu: true });
+    // URL card (2026-12-16 URL card batch): same card click-to-open contract as
+    // the file card — the Canvas iframe tab opens only when the user clicks.
+    const isUrl = isUrlItem(f);
+    const card = isUrl ? buildUrlCard(f) : buildFileCard(f, { ctxMenu: true });
     if (!multi) {
       group.appendChild(card);
       return;
@@ -2042,9 +2084,11 @@ export function buildPopArtifactRow(payload, opts) {
   // 行信息条：**叠卡在场时不再出**（时间已并入卡区条 = 单行，见上）；单件组 = 该件的
   // 全套（装配单点 buildMediaRowFooterBadge，逐字保留改前形态）；无叠卡的多件组 =
   // 只留时间档（动作逐件归各自 footer，见上方逐件批注）。
+  // URL card (single-item group): timestamp + quote footer only — no download
+  // key / star (a URL has no file bytes to download or favourite).
   const badge = stackArea
     ? null
-    : (multi ? stackGroupFooter({ items: [], ts }) : buildMediaRowFooterBadge(items, ts, items));
+    : (urlOnly || multi ? stackGroupFooter({ items: [], ts }) : buildMediaRowFooterBadge(items, ts, items));
   if (badge && badge.childElementCount > 0) row.appendChild(badge);
   // 合起态块级条的显隐由叠卡的唯一态机驱动（展开 ⇒ 块级条退场，逐卡 footer 承担）。
   // 🔴 监听挂在**块级条本身的存在性**上，不挂在行信息条上（叠卡引用入口对齐批
