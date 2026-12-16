@@ -78,11 +78,10 @@ export function engineShortName(name) {
 }
 
 export function recordMetaParts(summary) {
-  const segments = Array.isArray(summary?.segments) ? summary.segments.length : 0;
   return {
     durationS: nonNeg(summary?.durationS),
     speakerCount: nonNeg(summary?.speakerCount),
-    segmentCount: segments,
+    segmentCount: nonNeg(summary?.segmentCount),
     engineName: String(summary?.engineName || ''),
     usedBackup: Boolean(summary?.usedBackupEngine),
     sizeBytes: nonNeg(summary?.sizeBytes),
@@ -126,13 +125,15 @@ export function speakerDisplayName(detail, label, vpNames) {
 
 /**
  * 文稿分块：把相邻同一说话人的段并成一段（读起来才是「一段发言」），
- * 时间戳取该块第一段的起点。
+ * 时间戳取该块第一段的起点；块内每句仍保留各自起点（`segments`），
+ * 点句跳播才能落到那一句而不是整块开头。
  * @param {any} detail — 详情投影（segments: [{start,end,speaker,text}]）
- * @returns {Array<{speaker: string, name: string, at: string, text: string, startS: number}>}
+ * @returns {Array<{speaker: string, name: string, at: string, text: string, startS: number,
+ *   segments: Array<{startS: number, at: string, text: string}>}>}
  */
 export function transcriptBlocks(detail, vpNames) {
   const segments = Array.isArray(detail?.segments) ? detail.segments : [];
-  /** @type {Array<{speaker: string, name: string, at: string, text: string, startS: number}>} */
+  /** @type {Array<{speaker: string, name: string, at: string, text: string, startS: number, segments: Array<{startS: number, at: string, text: string}>}>} */
   const blocks = [];
   for (const seg of segments) {
     if (!seg || typeof seg !== 'object') continue;
@@ -140,9 +141,11 @@ export function transcriptBlocks(detail, vpNames) {
     if (!text) continue;
     const speaker = String(seg.speaker || '').trim();
     const startS = nonNeg(seg.start);
+    const part = { startS, at: formatClock(startS), text };
     const last = blocks.length ? blocks[blocks.length - 1] : null;
     if (last && last.speaker === speaker) {
       last.text = `${last.text} ${text}`.trim();
+      last.segments.push(part);
       continue;
     }
     blocks.push({
@@ -151,6 +154,7 @@ export function transcriptBlocks(detail, vpNames) {
       at: formatClock(startS),
       text,
       startS,
+      segments: [part],
     });
   }
   return blocks;
@@ -164,17 +168,15 @@ export function transcriptPlainText(detail, vpNames) {
 }
 
 /**
- * 声纹行读数。
+ * 声纹行读数（只出人话读数：名字 / 说过多久 / 来自哪份录音；向量模型与维度等技术
+ * 参数不进界面读数）。
  * @param {any} vp — VoiceprintEntry.asJson
- * @returns {{id: string, name: string, model: string, dims: number,
- *   speechS: number, sourceTitle: string, registeredAtMs: number}}
+ * @returns {{id: string, name: string, speechS: number, sourceTitle: string, registeredAtMs: number}}
  */
 export function voiceprintRowView(vp) {
   return {
     id: String(vp?.id || ''),
     name: String(vp?.name || ''),
-    model: String(vp?.embeddingModel || ''),
-    dims: nonNeg(vp?.dims),
     speechS: nonNeg(vp?.speechS),
     sourceTitle: String(vp?.sourceRecordingTitle || ''),
     registeredAtMs: nonNeg(vp?.registeredAtMs),

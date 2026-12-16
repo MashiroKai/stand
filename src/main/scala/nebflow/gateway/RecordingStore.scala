@@ -79,7 +79,8 @@ final case class RecordingRecord(
       "truncated" -> truncated.asJson,
       "hotwords" -> hotwords.asJson,
       "projectId" -> projectId.asJson,
-      "speakerCount" -> speakerLabels.size.asJson
+      "speakerCount" -> speakerLabels.size.asJson,
+      "segmentCount" -> segments.size.asJson
     )
 
   /** 详情投影（契约 §4）：列表投影 + 分段与改名映射；**向量不出网**。 */
