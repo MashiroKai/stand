@@ -356,6 +356,21 @@ test('Desktop: Bot topbar pill, strict bot isolation, temp session unchanged, an
   await expect(pill.locator('[data-bot-action="more"]')).toHaveCount(0);
   await expect(page.locator('#bot-topbar-more-menu')).toHaveCount(0);
   await expect(pill.locator('[data-bot-action="bg-agents"] .bot-pill-badge')).toHaveText('2');
+  // Regression (2026-12-16): the session-live-watch entry must not be inserted into
+  // the 3-button capsule (it used to push bg-agents to child 4 and hide it).
+  await expect(pill.locator('[data-bot-action="bg-agents"]')).toBeVisible();
+  const watchPlacement = await page.evaluate(() => {
+    const watch = document.getElementById('session-live-watch-btn');
+    const pillEl = document.getElementById('bot-topbar-pill');
+    return {
+      present: Boolean(watch),
+      insidePill: Boolean(watch && pillEl && pillEl.contains(watch)),
+      parentIsHeaderRight: Boolean(watch?.parentElement?.classList.contains('header-right')),
+    };
+  });
+  expect(watchPlacement.present).toBe(true);
+  expect(watchPlacement.insidePill).toBe(false);
+  expect(watchPlacement.parentIsHeaderRight).toBe(true);
 
   const desktopGeom = await page.evaluate(() => {
     const header = document.getElementById('header');
@@ -471,6 +486,10 @@ test('Mobile: Bot topbar pill, isolation, temp session unchanged, and live messa
   await expect(mobilePill.locator('.bot-pill-btn')).toHaveCount(3);
   await expect(mobilePill.locator('[data-bot-action="more"]')).toHaveCount(0);
   await expect(mobilePill.locator('[data-bot-action="bg-agents"] .bot-pill-badge')).toHaveText('2');
+  await expect(mobilePill.locator('[data-bot-action="bg-agents"]')).toBeVisible();
+  // Regression (2026-12-16): the hidden bound-doc chip must stay hidden in a non-bound
+  // mobile session (it used to display an empty ▾ capsule under the avatar).
+  await expect(page.locator('.g2-chat-head .bound-doc-chip')).toBeHidden();
   await expect(page.locator('.mh-chrome-btn[data-chrome="search"]')).toBeHidden();
 
   const mobileGeom = await page.evaluate(() => {
