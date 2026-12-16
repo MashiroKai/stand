@@ -77,6 +77,27 @@ object UpdateCommand extends CliCommand:
         None,
         "With --from: stop after Phase1 staging — no pointer change, no restart",
         isFlag = true
+      ),
+      CliParam(
+        "pre-stop-hook",
+        None,
+        "With --from: script run BEFORE stopping the old instance (service stays up; non-zero refuses the update, zero stop signals)"
+      ),
+      CliParam(
+        "post-start-hook",
+        None,
+        "With --from: script run after the new instance passes its health gate (non-zero fails the start gate; update rolls back)"
+      ),
+      CliParam(
+        "data-precheck",
+        None,
+        "With --from: enable the pre-stop data-copy canary — copies key data-root files (bounded size/count) into an isolated home and boots the candidate; failure leaves the old instance running",
+        isFlag = true
+      ),
+      CliParam(
+        "data-precheck-dir",
+        None,
+        "With --from: data-root copy directory used as the data-copy canary source (default: the live data root)"
       )
     )
 
@@ -130,7 +151,18 @@ object UpdateCommand extends CliCommand:
               case _ =>
                 ctx.args.get("from") match
                   case Some(jar) if jar != "true" && jar.trim.nonEmpty =>
-                    twoPhaseLocal(os.Path(jar.trim), stageOnly = ctx.args.get("stage-only").contains("true"))
+                    val settings = UpdateHooks.resolve(nebflow.shared.PathUtil.dataRoot, cli = ctx.args)
+                    settings.validate match
+                      case Left(err) =>
+                        IO.pure(
+                          CliResult.Error(s"update settings invalid (nothing staged, nothing stopped): $err", 1)
+                        )
+                      case Right(_) =>
+                        twoPhaseLocal(
+                          os.Path(jar.trim),
+                          stageOnly = ctx.args.get("stage-only").contains("true"),
+                          settings = settings
+                        )
                   case Some(_) =>
                     IO.pure(
                       CliResult.Error(
@@ -178,12 +210,18 @@ object UpdateCommand extends CliCommand:
               case Left(_) => None
             }
       },
-      // 升级前置校验（事故修复 P0-3，2026-12-16）：promote / 注册停旧作业之前，先把
-      // 已暂存的新包放进隔离 canary（独立临时 home + 临时回环端口）真启动并验健康+
-      // 版本；校验不过 ⇒ 不 promote、不注册 apply 作业、旧进程持续服务。
-      doPrecheck: (os.Path, Option[String], Int) => IO[Either[String, String]] = (j, exp, lp) =>
-        UpgradePrecheck.runForUpdate(j, exp, nebflow.shared.PathUtil.dataRoot, Some(lp))
+      // 停旧前钩子 / 起新后校验 / 停前数据副本门配置（换包收回产品能力批 · 2026-12-16）。
+      settings: UpdateHooks = UpdateHooks.resolve(nebflow.shared.PathUtil.dataRoot),
+      // 升级前置校验（事故修复 P0-3，2026-12-16；换包收回产品能力批扩展）：promote /
+      // 注册停旧作业之前，先把已暂存的新包放进隔离 canary（独立临时 home + 临时回环
+      // 端口；可选把生产数据根关键内容有界复制进去）真启动并验健康+版本+健康键+日志
+      // 标记；校验不过 ⇒ 不 promote、不注册 apply 作业、旧进程持续服务。
+      doPrecheck: Option[(os.Path, Option[String], Int) => IO[Either[String, String]]] = None
     ): IO[CliResult] =
+      val precheckFn: (os.Path, Option[String], Int) => IO[Either[String, String]] = doPrecheck.getOrElse {
+        (j, exp, lp) =>
+          UpgradePrecheck.runForUpdateFromHooks(j, exp, nebflow.shared.PathUtil.dataRoot, Some(lp), settings)
+      }
       IO.blocking(isWindows).flatMap { isWin =>
         resolveL() match
           case None =>
@@ -215,7 +253,7 @@ object UpdateCommand extends CliCommand:
                     val notStoppedNote =
                       if engineRunning then "the running instance was NOT stopped and keeps serving"
                       else "engine not running (nothing was stopped)"
-                    doPrecheck(os.Path(staged.stagedPath), Some(staged.version), p).flatMap {
+                    precheckFn(os.Path(staged.stagedPath), Some(staged.version), p).flatMap {
                       case Left(err) =>
                         IO.blocking(quarantineWinsortJar(layout, os.Path(staged.stagedPath))).map { q =>
                           CliResult.Error(
@@ -248,26 +286,37 @@ object UpdateCommand extends CliCommand:
                               )
                             else
                               fetchHealthVersion.flatMap { rv =>
-                                IO.blocking(
-                                  DetachedApply.defaultPlan(
-                                    DetachedApply.Kind.Update,
-                                    p,
-                                    Some(staged.version),
-                                    ProcessManager.readPid()
-                                  )
-                                ).flatMap {
-                                  case Left(err) => restoreAndFail(installDir, layout, pointersBefore, err)
-                                  case Right(plan) =>
-                                    doRegister(plan.copy(rollbackVersion = rv)).flatMap {
-                                      case Right(msg) =>
-                                        IO.pure(
-                                          CliResult.text(
-                                            s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $precheckMsg\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
+                                rollbackJarOf(installDir, layout, staged.version, pointersBefore).flatMap { rbJar =>
+                                  IO.blocking(
+                                    DetachedApply.defaultPlan(
+                                      DetachedApply.Kind.Update,
+                                      p,
+                                      Some(staged.version),
+                                      ProcessManager.readPid()
+                                    )
+                                  ).flatMap {
+                                    case Left(err) => restoreAndFail(installDir, layout, pointersBefore, err)
+                                    case Right(plan) =>
+                                      val wired = plan.copy(
+                                        rollbackVersion = rv,
+                                        preStopHook = settings.preStopHook,
+                                        postStartHook = settings.postStartHook,
+                                        postStartHealthKeys = settings.requireHealthKeys,
+                                        postStartLogMarker = settings.requireLogMarker,
+                                        postStartLogDeadlineSec = settings.logMarkerDeadlineSec,
+                                        rollbackJar = rbJar
+                                      )
+                                      doRegister(wired).flatMap {
+                                        case Right(msg) =>
+                                          IO.pure(
+                                            CliResult.text(
+                                              s"phase1 staged ${staged.version} (sha256 ${staged.sha256.take(16)}…) → phase2 promoted + detached apply registered\n  $precheckMsg\n  $msg\n  on health-gate failure the previous version is restored automatically (cause lands in the log)"
+                                            )
                                           )
-                                        )
-                                      case Left(err) =>
-                                        restoreAndFail(installDir, layout, pointersBefore, err)
-                                    }
+                                        case Left(err) =>
+                                          restoreAndFail(installDir, layout, pointersBefore, err)
+                                      }
+                                  }
                                 }
                               }
                         }
@@ -315,6 +364,37 @@ object UpdateCommand extends CliCommand:
         catch
           case e: Exception =>
             s"\n  WARN: could not quarantine staged jar ${jar.last}: ${Option(e.getMessage).getOrElse(e.toString)}"
+
+    /**
+     * 回滚兜底直启的旧包解析（独立回滚腿用）：pointer 布局取晋升前的 current 版本
+     * 对应 jar；winsort 扁平布局取除目标版本外最新可解析 jar。解析不出 ⇒ None
+     * （脚本回滚只走 launcher 重试，仍无监听则写告警）。
+     */
+    private def rollbackJarOf(
+      installDir: os.Path,
+      layout: DetachedApply.Layout,
+      targetVersion: String,
+      pointersBefore: (Option[String], Option[String])
+    ): IO[Option[String]] =
+      layout match
+        case DetachedApply.Layout.Pointer =>
+          pointersBefore._1 match
+            case None => IO.pure(None)
+            case Some(v) =>
+              nebflow.core.hotrestart.InstallPointer
+                .jarIn(installDir, v)
+                .attempt
+                .map(_.toOption.flatMap(_.toOption))
+        case DetachedApply.Layout.WinsortFlat =>
+          IO.blocking {
+            try
+              val names =
+                if os.exists(installDir) then os.list(installDir).map(_.last).filter(_.endsWith(".jar")).toList
+                else Nil
+              val others = names.filterNot(_.contains(targetVersion))
+              nebflow.core.AutoStartAudit.newestJarName(others).map(n => (installDir / n).toString)
+            catch case _: Throwable => None
+          }
 
     private def isWindows: Boolean = System.getProperty("os.name").toLowerCase.contains("win")
 

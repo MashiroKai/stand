@@ -80,7 +80,21 @@ object DetachedApply:
     macLabelBase: String = "space.mystand.stand-apply",
     stopDeadlineSec: Int = 90,
     healthDeadlineSec: Int = 180,
-    generation: Long = System.currentTimeMillis()
+    generation: Long = System.currentTimeMillis(),
+    /**
+     * 停旧前钩子（可选；脚本路径）。旧实例继续服务时先执行（如全树令牌擦除），
+     * 非零 ⇒ 不发停机信号、不停旧直接失败退出（换包收回产品能力批 2026-12-16）。
+     */
+    preStopHook: Option[String] = None,
+    /** 起新后钩子（可选；脚本路径）；非零按起新失败处理（update 自动回滚旧版）。 */
+    postStartHook: Option[String] = None,
+    /** 起新后健康载荷必需键（如 `lag`）；缺键按未就绪轮询到期限。 */
+    postStartHealthKeys: List[String] = Nil,
+    /** 起新后日志标记（如 `lag-scorecard:`，查 dataRoot/logs 的 stand.log/daemon.out）。 */
+    postStartLogMarker: Option[String] = None,
+    postStartLogDeadlineSec: Int = 150,
+    /** 回滚兜底直启的旧包路径（launcher 重试后仍无监听时直接 java -jar 拉起）。 */
+    rollbackJar: Option[String] = None
   )
 
   val ApplyDirName = "apply"
@@ -105,6 +119,9 @@ object DetachedApply:
 
   /** 版本/端口等注入脚本的字面必须过字符闸（防 quote 注入进生成脚本）。 */
   def safeToken(s: String): Boolean = s.nonEmpty && s.matches("[A-Za-z0-9._\\-]+")
+
+  /** 脚本路径/日志标记等自由字面：禁止换行与 NUL（引号由 ps()/sh() 转义）。 */
+  def safeScriptLiteral(s: String): Boolean = s.nonEmpty && !s.exists(c => c == '\r' || c == '\n' || c == '\u0000')
 
   // ── 状态落盘（Scala 侧注册时写 registered；脚本侧逐相推进）─────────────
 
@@ -147,11 +164,19 @@ object DetachedApply:
 
   val FailurePhases: Set[String] = Set("failed", "rolled-back", "interrupted")
 
+  /**
+   * state.json 解析单点：脚本侧（PowerShell 5.1 `Set-Content -Encoding UTF8`）
+   * 写出的文件带 UTF-8 BOM，circe 见到 BOM 直接判不可解析 ⇒ Windows 上 state
+   * 永远读不到（2026-12-16 演练实测）。读前剥 BOM，其它字节不动。
+   */
+  private def parseStateJson(raw: String): Option[io.circe.Json] =
+    io.circe.parser.parse(raw.stripPrefix("\uFEFF")).toOption
+
   def readState(dataRoot: os.Path): IO[Option[ApplyState]] =
     AtomicJson.read(statePath(dataRoot)).map {
       case None => None
       case Some(raw) =>
-        io.circe.parser.parse(raw).toOption.flatMap { json =>
+        parseStateJson(raw).flatMap { json =>
           val c = json.hcursor
           for
             kind <- c.downField("kind").as[String].toOption
@@ -187,8 +212,8 @@ object DetachedApply:
     AtomicJson.read(statePath(dataRoot)).flatMap {
       case None => IO.pure(None)
       case Some(raw) =>
-        io.circe.parser.parse(raw) match
-          case Right(json) =>
+        parseStateJson(raw) match
+          case Some(json) =>
             val phase = json.hcursor.downField("phase").as[String].getOrElse("")
             if InFlightPhases.contains(phase) then
               val kind = json.hcursor.downField("kind").as[String].getOrElse("?")
@@ -210,7 +235,7 @@ object DetachedApply:
                 .as(Some(line))
             else IO.pure(None)
             end if
-          case Left(_) => IO.pure(None) // 坏行不挡 boot；脚本侧下次覆写
+          case None => IO.pure(None) // 坏行不挡 boot；脚本侧下次覆写
     }
 
   // ── launcher / 安装根解析（两平台生产形态的既定布局）───────────────────
@@ -271,7 +296,7 @@ object DetachedApply:
           "[System.Management.Automation.Language.Parser]::ParseFile('" +
           script.toString.replace("'", "''") +
           "', [ref]$null, [ref]$e) | Out-Null; " +
-          "if ($e -and $e.Count -gt 0) { $e | Select-Object -First 3 | ForEach-Object { \"line $($_.Extent.StartLineNumber): $($_.Message)\" }; exit 2 } else { 'PARSE-OK' }"
+          "if ($e -and $e.Count -gt 0) { $e | Select-Object -First 3 | ForEach-Object { ('line ' + $_.Extent.StartLineNumber + ': ' + $_.Message) }; exit 2 } else { 'PARSE-OK' }"
       )
     ).map {
       case Right(out) if out.contains("PARSE-OK") => None
@@ -299,6 +324,18 @@ object DetachedApply:
       IO.pure(Left(s"invalid target version literal: ${plan.targetVersion.getOrElse("")}"))
     else if plan.rollbackVersion.exists(v => !safeToken(v)) then
       IO.pure(Left(s"invalid rollback version literal: ${plan.rollbackVersion.getOrElse("")}"))
+    else if plan.preStopHook.exists(h => !safeScriptLiteral(h)) then IO.pure(Left("invalid preStopHook script literal"))
+    else if plan.postStartHook.exists(h => !safeScriptLiteral(h)) then
+      IO.pure(Left("invalid postStartHook script literal"))
+    else if plan.postStartLogMarker.exists(m => !safeScriptLiteral(m)) then
+      IO.pure(Left("invalid postStartLogMarker literal"))
+    else if plan.rollbackJar.exists(j => !safeScriptLiteral(j)) then IO.pure(Left("invalid rollbackJar literal"))
+    else if plan.postStartHealthKeys.exists(k => !safeToken(k)) then
+      IO.pure(
+        Left(s"invalid postStartHealthKeys literal: ${plan.postStartHealthKeys.filterNot(safeToken).mkString(",")}")
+      )
+    else if plan.postStartLogDeadlineSec <= 0 || plan.postStartLogDeadlineSec > 3600 then
+      IO.pure(Left(s"invalid postStartLogDeadlineSec: ${plan.postStartLogDeadlineSec}"))
     else
       existingApplyInFlight(plan.dataRoot).flatMap {
         case Some(phase) => IO.pure(Left(s"apply already in flight (phase=$phase); preserving existing state and job"))
@@ -320,9 +357,7 @@ object DetachedApply:
   private def existingApplyInFlight(dataRoot: os.Path): IO[Option[String]] =
     AtomicJson.read(statePath(dataRoot)).map { raw =>
       raw.flatMap { text =>
-        io.circe.parser
-          .parse(text)
-          .toOption
+        parseStateJson(text)
           .flatMap(_.hcursor.downField("phase").as[String].toOption)
           .filter(InFlightPhases.contains)
       }
@@ -639,6 +674,15 @@ object DetachedApply:
     val oldPidAssign = plan.oldPid.map(p => s"OLD_PID='$p'").getOrElse("OLD_PID=''")
     val tv = plan.targetVersion.map(v => s"TARGET_VERSION=${sh(v)}").getOrElse("TARGET_VERSION=''")
     val rv = plan.rollbackVersion.map(v => s"ROLLBACK_VERSION=${sh(v)}").getOrElse("ROLLBACK_VERSION=''")
+    val preStop = plan.preStopHook.map(h => s"PRE_STOP_HOOK=${sh(h)}").getOrElse("PRE_STOP_HOOK=''")
+    val postStart = plan.postStartHook.map(h => s"POST_START_HOOK=${sh(h)}").getOrElse("POST_START_HOOK=''")
+    val postKeys =
+      if plan.postStartHealthKeys.isEmpty then "POST_START_HEALTH_KEYS=''"
+      else s"POST_START_HEALTH_KEYS=${sh(plan.postStartHealthKeys.mkString(" "))}"
+    val postMarker =
+      plan.postStartLogMarker.map(m => s"POST_START_LOG_MARKER=${sh(m)}").getOrElse("POST_START_LOG_MARKER=''")
+    val postLogDl = s"POST_START_LOG_DEADLINE=${plan.postStartLogDeadlineSec}"
+    val rbJar = plan.rollbackJar.map(j => s"ROLLBACK_JAR=${sh(j)}").getOrElse("ROLLBACK_JAR=''")
     val plistPath = if plan.layout != null then sh(macPlist(plan).toString) else ""
     s"""#!/bin/bash
 |# stand detached apply — GENERATED by nebflow.cli.DetachedApply (台账 #916); do not edit
@@ -653,6 +697,12 @@ object DetachedApply:
 |$oldPidAssign
 |$tv
 |$rv
+|$preStop
+|$postStart
+|$postKeys
+|$postMarker
+|$postLogDl
+|$rbJar
 |LAYOUT=${sh(plan.layout.wire)}
 |LOWER_NAME=${sh(Branding.lowerName)}
 |INSTALL_DIR=${sh(plan.installDir.toString)}
@@ -666,6 +716,8 @@ object DetachedApply:
 |STOP_DEADLINE=${plan.stopDeadlineSec}
 |HEALTH_DEADLINE=${plan.healthDeadlineSec}
 |HEALTH_URL="http://127.0.0.1:$${PORT}/api/health"
+|PAUSE_FLAG="$${DATA_ROOT}/logs/watchdog-paused"
+|LOCK_FILE="$${DATA_ROOT}/db/INSTANCE.lock"
 |STOP_ERROR=''
 |# OS 托管作业的 env 是全新的——引擎事实必须在这里显式重建，否则 launcher/引擎
 |# 会静默落回默认根/默认口（生产 = 恰好同值而侥幸，沙箱/自定义根 = 直接打错家）。
@@ -704,6 +756,77 @@ object DetachedApply:
 |  done
 |  log "$$2: health deadline ($$1s) exceeded (version gate: $${3:-status-only}) — last payload: $$(health_payload | head -c 300)"
 |  return 1
+|}
+|clear_pause_flag() {
+|  if [ -f "$$PAUSE_FLAG" ]; then
+|    rm -f "$$PAUSE_FLAG" 2>/dev/null && log "watchdog pause flag removed (finally)"
+|  fi
+|}
+|run_hook() { # <phase> <script-path>
+|  __phase="$$1"; __hook="$$2"
+|  [ -n "$$__hook" ] || return 0
+|  if [ ! -f "$$__hook" ]; then log "hook[$$__phase] MISSING: $$__hook"; return 1; fi
+|  export STAND_UPDATE_PHASE="$$__phase"
+|  if [ -n "$$TARGET_VERSION" ]; then export STAND_UPDATE_TARGET_VERSION="$$TARGET_VERSION"; fi
+|  log "hook[$$__phase]: $$__hook"
+|  case "$$__hook" in
+|    *.sh) /bin/bash "$$__hook" >> "$$LOG" 2>&1 ;;
+|    *) "$$__hook" >> "$$LOG" 2>&1 ;;
+|  esac
+|  __rc=$$?
+|  log "hook[$$__phase] exit=$$__rc"
+|  [ "$$__rc" -eq 0 ]
+|}
+|lock_held() {
+|  [ -f "$$LOCK_FILE" ] || return 1
+|  if command -v lsof >/dev/null 2>&1; then
+|    __lh="$$(lsof -t "$$LOCK_FILE" 2>/dev/null || true)"
+|    [ -n "$$__lh" ]
+|  else
+|    __lpid="$$(lock_pid)"
+|    [ -n "$$__lpid" ] && kill -0 "$$__lpid" 2>/dev/null
+|  fi
+|}
+|lock_pid() {
+|  sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$$LOCK_FILE" 2>/dev/null | head -n 1
+|}
+|health_has_keys() {
+|  __hp="$$(health_payload)" || return 1
+|  for __k in $$POST_START_HEALTH_KEYS; do
+|    printf '%s' "$$__hp" | grep -q "\\\"$$__k\\\"" || return 1
+|  done
+|  return 0
+|}
+|wait_post_start_health_keys() {
+|  [ -n "$$POST_START_HEALTH_KEYS" ] || return 0
+|  __dl=$$(($$(date +%s) + HEALTH_DEADLINE))
+|  while [ "$$(date +%s)" -lt "$$__dl" ]; do
+|    if health_has_keys; then log "post-start health keys OK: $$POST_START_HEALTH_KEYS"; return 0; fi
+|    sleep 1
+|  done
+|  log "post-start health keys deadline (required: $$POST_START_HEALTH_KEYS)"
+|  return 1
+|}
+|wait_post_start_log_marker() {
+|  [ -n "$$POST_START_LOG_MARKER" ] || return 0
+|  __dl=$$(($$(date +%s) + POST_START_LOG_DEADLINE))
+|  while [ "$$(date +%s)" -lt "$$__dl" ]; do
+|    for __lf in "$$DATA_ROOT/logs/stand.log" "$$DATA_ROOT/logs/daemon.out"; do
+|      if [ -f "$$__lf" ] && grep -qF -- "$$POST_START_LOG_MARKER" "$$__lf" 2>/dev/null; then
+|        log "post-start log marker FOUND in $$__lf"
+|        return 0
+|      fi
+|    done
+|    sleep 2
+|  done
+|  log "post-start log marker '$$POST_START_LOG_MARKER' NOT found within $${POST_START_LOG_DEADLINE}s"
+|  return 1
+|}
+|post_start_gate() {
+|  wait_post_start_health_keys || return 1
+|  run_hook post-start "$$POST_START_HOOK" || return 1
+|  wait_post_start_log_marker || return 1
+|  return 0
 |}
 |is_verified_same_home_listener() {
 |  __pids="$$(port_pids)"
@@ -758,13 +881,55 @@ object DetachedApply:
 |    fi
 |  fi
 |  rm -f "$$__stop_out"
+|  # bounded stop: port free AND instance lock released (port-free alone is NOT enough:
+|  # incident 11:12 left the old JVM alive holding db/INSTANCE.lock after the port closed)
 |  __dl=$$(($$(date +%s) + STOP_DEADLINE ))
 |  while [ "$$(date +%s)" -lt "$$__dl" ]; do
-|    if port_free; then log "stop leg: port $$PORT free"; return 0; fi
+|    if port_free && ! lock_held; then log "stop leg: port $$PORT free and instance lock released"; return 0; fi
 |    sleep 1
 |  done
+|  __pf=$$(port_free && echo yes || echo no)
+|  __lh=$$(lock_held && echo yes || echo no)
+|  log "stop leg: after $${STOP_DEADLINE}s portFree=$$__pf lockHeld=$$__lh"
+|  # identity-gated force kill: only the plan OLD_PID (listener or lock holder) whose
+|  # command line verifies as this stand data root; identity mismatch => zero signal.
+|  __lp="$$(port_pids | head -n 1)"
+|  __lpid="$$(lock_pid)"
+|  __target=''
+|  if [ -n "$$OLD_PID" ]; then
+|    if [ "$$__lp" = "$$OLD_PID" ] || [ "$$__lpid" = "$$OLD_PID" ]; then __target="$$OLD_PID"; fi
+|  fi
+|  if [ -n "$$__target" ]; then
+|    __cmd="$$(ps -p "$$__target" -o command= 2>/dev/null || true)"
+|    if [ -n "$$__cmd" ]; then
+|      case "$$__cmd" in
+|        *nebflow.Main*|*stand-assembly*|*nebflow-assembly*) ;;
+|        *) log "stop leg fallback: identity gate failed - cmdline is not a stand engine"; __target='' ;;
+|      esac
+|      case "$$__cmd" in
+|        *"$$DATA_ROOT"*) ;;
+|        *) log "stop leg fallback: identity gate failed - cmdline lacks data root"; __target='' ;;
+|      esac
+|    fi
+|    if [ -n "$$__target" ]; then
+|      log "stop leg fallback: pid $$__target == plan OLD_PID (listener/lock identity verified) - kill -KILL"
+|      kill -KILL "$$__target" 2>/dev/null || true
+|      __dl2=$$(($$(date +%s) + 30 ))
+|      while [ "$$(date +%s)" -lt "$$__dl2" ]; do
+|        if port_free && ! lock_held; then log "stop leg fallback: port $$PORT free and instance lock released after kill"; return 0; fi
+|        sleep 1
+|      done
+|      log "stop leg fallback: port $$PORT or instance lock still held after kill"
+|    fi
+|  else
+|    log "stop leg fallback: identity gate NOT met (listener=$$__lp lockPid=$$__lpid OLD_PID=$$OLD_PID) - zero signal"
+|  fi
 |  if [ -z "$$STOP_ERROR" ]; then
-|    STOP_ERROR="stop leg timed out after $${STOP_DEADLINE}s (port $$PORT still held)"
+|    if [ "$$__pf" = "yes" ]; then
+|      STOP_ERROR="stop leg timed out: port $$PORT free but instance lock still held"
+|    else
+|      STOP_ERROR="stop leg timed out after $${STOP_DEADLINE}s (port $$PORT still held)"
+|    fi
 |  fi
 |  log "stop leg: port $$PORT still held after $${STOP_DEADLINE}s (pids: $$(port_pids | tr '\\n' ' ')); cause: $$STOP_ERROR"
 |  return 1
@@ -774,7 +939,28 @@ object DetachedApply:
 |  "$$LAUNCHER" start --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || log "start leg rc=$$? (readiness judged by health gate)"
 |  wait_health "$$HEALTH_DEADLINE" "start leg" "$$TARGET_VERSION"
 |}
-|rollback() { # <cause> — update only
+|rb_port_pids() { lsof -ti tcp:"$$PORT" -sTCP:LISTEN 2>/dev/null || true; }
+|rb_health_check() { # independent process + port + health verification (never shares start-leg fns)
+|  __rlp="$$(rb_port_pids | head -n 1)"
+|  [ -n "$$__rlp" ] || return 1
+|  kill -0 "$$__rlp" 2>/dev/null || return 1
+|  __rhp="$$(curl -fsS -m 3 "$$HEALTH_URL" 2>/dev/null)" || return 1
+|  printf '%s' "$$__rhp" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"' || return 1
+|  if [ -n "$$1" ]; then
+|    printf '%s' "$$__rhp" | grep -q "\\\"version\\\"[[:space:]]*:[[:space:]]*\\\"$$1\\\"" || return 1
+|  fi
+|  return 0
+|}
+|rb_wait_verified() { # <expect-version> <deadline-sec>
+|  __dl=$$(($$(date +%s) + $$2 ))
+|  while [ "$$(date +%s)" -lt "$$__dl" ]; do
+|    if rb_health_check "$$1"; then log "rollback verify: listener pid $$(rb_port_pids | head -n 1) port $$PORT health OK"; return 0; fi
+|    sleep 1
+|  done
+|  log "rollback verify deadline ($$2s) not met (version gate: $${1:-status-only})"
+|  return 1
+|}
+|rollback() { # <cause> — update only; independent from start/health functions on purpose
 |  log "ROLLBACK: $$1"
 |  set_phase rolling-back "$$1"
 |  if [ "$$LAYOUT" = "pointer" ]; then
@@ -790,16 +976,51 @@ object DetachedApply:
 |      mv -f "$$__q" "$$__q.bak-$$(date '+%Y%m%d-%H%M%S')" && log "quarantined staged jar: $$__q"
 |    else log "staged jar not found for quarantine ($$__q)"; fi
 |  fi
+|  # independent stop of whatever holds the port (own bounded wait, no shared leg fn)
 |  "$$LAUNCHER" stop --home "$$DATA_ROOT" --port "$$PORT" >> "$$LOG" 2>&1 || true
-|  sleep 1
-|  "$$LAUNCHER" start --port "$$PORT" >> "$$LOG" 2>&1 || true
-|  if wait_health "$$HEALTH_DEADLINE" "rollback leg" "$$ROLLBACK_VERSION"; then
-|    set_phase rolled-back "$$1"
-|    log "rollback complete — previous version serving"
-|    return 0
+|  __dl=$$(($$(date +%s) + 30 ))
+|  while [ "$$(date +%s)" -lt "$$__dl" ] && [ -n "$$(rb_port_pids)" ]; do sleep 1; done
+|  __rp="$$(rb_port_pids | head -n 1)"
+|  if [ -n "$$__rp" ]; then
+|    __rcmd="$$(ps -p "$$__rp" -o command= 2>/dev/null || true)"
+|    case "$$__rcmd" in
+|      ''|*nebflow.Main*|*stand-assembly*|*nebflow-assembly*)
+|        kill -KILL "$$__rp" 2>/dev/null || true; log "rollback stop: force-killed listener pid $$__rp"; sleep 1 ;;
+|      *) log "rollback stop: listener pid $$__rp cmdline is not a stand engine - zero signal" ;;
+|    esac
 |  fi
+|  __i=1
+|  while [ "$$__i" -le 2 ]; do
+|    log "rollback start attempt $$__i/2 via launcher"
+|    "$$LAUNCHER" start --home "$$DATA_ROOT" --port "$$PORT" --no-browser >> "$$LOG" 2>&1 || true
+|    if rb_wait_verified "$$ROLLBACK_VERSION" "$$HEALTH_DEADLINE"; then
+|      set_phase rolled-back "$$1"
+|      log "rollback version gate: $${ROLLBACK_VERSION:-status-only}"
+|      log "rollback complete - previous version serving (independent verification: process + port + health)"
+|      return 0
+|    fi
+|    __i=$$((__i + 1))
+|  done
+|  if [ -n "$$ROLLBACK_JAR" ] && [ -f "$$ROLLBACK_JAR" ]; then
+|    __java=''
+|    if [ -n "$${JAVA_HOME:-}" ] && [ -x "$$JAVA_HOME/bin/java" ]; then __java="$$JAVA_HOME/bin/java"; fi
+|    if [ -z "$$__java" ] && command -v java >/dev/null 2>&1; then __java="$$(command -v java)"; fi
+|    if [ -n "$$__java" ]; then
+|      log "rollback fallback: direct java -jar $$ROLLBACK_JAR"
+|      "$$__java" -jar "$$ROLLBACK_JAR" start --home "$$DATA_ROOT" --port "$$PORT" --no-browser >> "$$LOG" 2>&1 || true
+|      if rb_wait_verified "$$ROLLBACK_VERSION" 120; then
+|        set_phase rolled-back "$$1"
+|        log "rollback version gate: $${ROLLBACK_VERSION:-status-only}"
+|        log "rollback complete (direct java fallback) - previous version serving"
+|        return 0
+|      fi
+|    else log "rollback fallback: no java executable found"; fi
+|  else log "rollback fallback: no rollback jar available for direct java start"; fi
+|  __alert="$$APPLY_DIR/ROLLBACK-FAILED-alert.txt"
+|  printf 'ROLLBACK FAILED %s\\nport %s could not be brought back (target rollback version: %s)\\ncause: %s\\nsee log: %s\\n' "$$(date '+%Y-%m-%d %H:%M:%S')" "$$PORT" "$$ROLLBACK_VERSION" "$$1" "$$LOG" > "$$__alert" 2>/dev/null || true
+|  log "rollback alert written: $$__alert"
 |  set_phase failed "rollback failed: $$1"
-|  log "FATAL: rollback failed — selection face may name a bad version; inspect $$LOG"
+|  log "FATAL: rollback failed - no verified listener/health on port $$PORT; alert: $$__alert"
 |  return 1
 |}
 |cleanup_registration() {
@@ -811,8 +1032,15 @@ object DetachedApply:
 |  esac
 |}
 |mkdir -p "$$APPLY_DIR" "$$(dirname "$$LOG")"
+|trap clear_pause_flag EXIT
 |log "=== apply begin (kind=$$KIND port=$$PORT target=$${TARGET_VERSION:-none} layout=$$LAYOUT pid=$$$$ ppid=$$PPID) ==="
 |set_phase running
+|if ! run_hook pre-stop "$$PRE_STOP_HOOK"; then
+|  set_phase failed "pre-stop hook failed; old instance NOT stopped"
+|  log "pre-stop hook failed - old instance NOT stopped, no stop signal sent"
+|  cleanup_registration
+|  exit 6
+|fi
 |if ! stop_old; then
 |  __stop_cause="$${STOP_ERROR:-stop leg failed (port $$PORT still held)}"
 |  if [ "$$KIND" = "update" ]; then
@@ -832,6 +1060,16 @@ object DetachedApply:
 |    exit 4
 |  fi
 |  set_phase failed "start leg failed the health gate"
+|  cleanup_registration
+|  exit 4
+|fi
+|if ! post_start_gate; then
+|  if [ "$$KIND" = "update" ]; then
+|    rollback "new version failed the post-start gate" || true
+|    cleanup_registration
+|    exit 4
+|  fi
+|  set_phase failed "post-start gate failed"
 |  cleanup_registration
 |  exit 4
 |fi
@@ -856,6 +1094,18 @@ object DetachedApply:
     // ANSI 读，中文注释即语法错（12-02 01:10 第 71 行事故）。写点另有 BOM 兜底闸，但
     // 渲染面以纯 ASCII 为第一契约，注释一律英文。
     val oldPidVar = plan.oldPid.map(p => s"$$OldPid = $p").getOrElse(s"$$OldPid = $$null")
+    val preStop =
+      plan.preStopHook.map(h => s"$$PreStopHook = '${ps(h)}'").getOrElse(s"$$PreStopHook = $$null")
+    val postStart =
+      plan.postStartHook.map(h => s"$$PostStartHook = '${ps(h)}'").getOrElse(s"$$PostStartHook = $$null")
+    val postKeys =
+      if plan.postStartHealthKeys.isEmpty then "$PostStartHealthKeys = @()"
+      else s"$$PostStartHealthKeys = @(${plan.postStartHealthKeys.map(k => s"'${ps(k)}'").mkString(", ")})"
+    val postMarker =
+      plan.postStartLogMarker.map(m => s"$$PostStartLogMarker = '${ps(m)}'").getOrElse(s"$$PostStartLogMarker = $$null")
+    val postLogDl = s"$$PostStartLogDeadlineSec = ${plan.postStartLogDeadlineSec}"
+    val rbJar =
+      plan.rollbackJar.map(j => s"$$RollbackJar = '${ps(j)}'").getOrElse(s"$$RollbackJar = $$null")
     s"""# stand detached apply (Windows) - GENERATED by nebflow.cli.DetachedApply (ledger #916); do not edit
 |# kind=${plan.kind.wire} port=${plan.port} target=${plan.targetVersion.getOrElse(
         "-"
@@ -865,6 +1115,12 @@ object DetachedApply:
 |$$Port = ${plan.port}
 |$tv
 |$rv
+|$preStop
+|$postStart
+|$postKeys
+|$postMarker
+|$postLogDl
+|$rbJar
 |$$Layout = '${ps(plan.layout.wire)}'
 |$$LowerName = '${ps(Branding.lowerName)}'
 |$$InstallDir = '${ps(plan.installDir.toString)}'
@@ -878,6 +1134,8 @@ object DetachedApply:
 |$$HealthDeadlineSec = ${plan.healthDeadlineSec}
 |$oldPidVar
 |$$HealthUrl = "http://127.0.0.1:$$Port/api/health"
+|$$PauseFlag = Join-Path $$DataRoot 'logs\\watchdog-paused'
+|$$LockFile = Join-Path $$DataRoot 'db\\INSTANCE.lock'
 |# OS-managed jobs start with a fresh env - the engine facts must be rebuilt HERE,
 |# or the launcher/engine silently falls back to the default root/port (production
 |# only survives by coincidence; sandbox/custom roots would target the wrong home).
@@ -897,6 +1155,39 @@ object DetachedApply:
 |  $$o | ConvertTo-Json -Compress | Set-Content -Path $$tmp -Encoding UTF8
 |  Move-Item -Force $$tmp $$State
 |}
+|function ClearPauseFlag([string]$$why) {
+|  try {
+|    if (Test-Path -LiteralPath $$PauseFlag) {
+|      Remove-Item -LiteralPath $$PauseFlag -Force -ErrorAction Stop
+|      Log "watchdog pause flag REMOVED ($$why)"
+|    }
+|  } catch { Log "WARN: watchdog pause flag removal failed ($$why): $$_" }
+|}
+|function Invoke-Hook([string]$$phase, [string]$$hookPath) {
+|  if (-not $$hookPath) { return $$true }
+|  if (-not (Test-Path -LiteralPath $$hookPath)) { Log "hook[$$phase] MISSING: $$hookPath"; return $$false }
+|  $$env:STAND_UPDATE_PHASE = $$phase
+|  if ($$TargetVersion) { $$env:STAND_UPDATE_TARGET_VERSION = $$TargetVersion }
+|  Log "hook[$$phase]: $$hookPath"
+|  $$rc = 1
+|  try {
+|    $$ext = [System.IO.Path]::GetExtension($$hookPath).ToLowerInvariant()
+|    if ($$ext -eq '.ps1') {
+|      $$psExe = Join-Path $$PSHOME 'powershell.exe'
+|      & $$psExe -NoProfile -ExecutionPolicy Bypass -File $$hookPath 2>&1 | ForEach-Object { Log "hook[$$phase]: $$_" }
+|      $$rc = $$LASTEXITCODE
+|    } else {
+|      & $$hookPath 2>&1 | ForEach-Object { Log "hook[$$phase]: $$_" }
+|      $$rc = $$LASTEXITCODE
+|      if ($$null -eq $$rc) { $$rc = 0 }
+|    }
+|  } catch {
+|    Log "hook[$$phase] EXCEPTION: $$_"
+|    return $$false
+|  }
+|  Log "hook[$$phase] exit=$$rc"
+|  return ($$rc -eq 0)
+|}
 |function PortFree {
 |  try {
 |    $$c = New-Object Net.Sockets.TcpClient
@@ -905,11 +1196,47 @@ object DetachedApply:
 |    return -not $$r
 |  } catch { return $$true }
 |}
+|function LockOwnerAlive {
+|  $$lp = GetLockPid
+|  if ($$null -eq $$lp) { return $$null }
+|  try { if (Get-Process -Id $$lp -ErrorAction Stop) { return $$true } } catch {}
+|  return $$false
+|}
+|function LockFileHeld {
+|  if (-not (Test-Path -LiteralPath $$LockFile)) { return $$false }
+|  # The lock record names its owner pid: a dead owner means the instance lock is released
+|  # even if a stale handle/share state still lingers on the file (observed on Windows
+|  # right after a forced kill). Unknown owner => keep probing the exclusive open.
+|  if ((LockOwnerAlive) -eq $$false) { return $$false }
+|  try {
+|    $$fs = [System.IO.File]::Open($$LockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+|    $$fs.Close()
+|    return $$false
+|  } catch { return $$true }
+|}
+|function GetLockPid {
+|  try {
+|    $$raw = Get-Content -LiteralPath $$LockFile -Raw -ErrorAction Stop
+|    $$j = $$raw | ConvertFrom-Json
+|    if ($$null -ne $$j.pid) { return [long]$$j.pid }
+|  } catch {}
+|  return $$null
+|}
+|function GetProcCmdline([long]$$procId) {
+|  try {
+|    $$p = Get-CimInstance Win32_Process -Filter "ProcessId=$$procId" -ErrorAction Stop
+|    if ($$p -and $$p.CommandLine) { return [string]$$p.CommandLine }
+|  } catch {}
+|  return $$null
+|}
+|function IsVerifiedStandProc([long]$$procId) {
+|  $$cmd = GetProcCmdline $$procId
+|  if (-not $$cmd) { return $$true }
+|  if ($$cmd -notmatch 'nebflow\\.Main|stand-assembly|nebflow-assembly') { return $$false }
+|  if ($$cmd -notmatch [regex]::Escape($$DataRoot)) { return $$false }
+|  return $$true
+|}
 |function HealthOk([string]$$ExpectVersion) {
-|  # empty $$ExpectVersion = status-only assertion. The start leg passes TargetVersion
-|  # (a successful swap MUST serve the NEW version); the rollback leg passes
-|  # RollbackVersion (old version serving = success). Two legs, two semantics,
-|  # never shared (incident #3605 defect 3).
 |  try { $$h = Invoke-RestMethod -Uri $$HealthUrl -TimeoutSec 3 } catch { return $$false }
 |  if ("$$($$h.status)" -ne 'ok') { return $$false }
 |  if ($$ExpectVersion -and "$$($$h.version)" -ne $$ExpectVersion) { return $$false }
@@ -923,6 +1250,52 @@ object DetachedApply:
 |  }
 |  Log "$${label}: health deadline ($$sec s) exceeded (version gate: $$(if ($$ExpectVersion) { $$ExpectVersion } else { 'status-only' }))"
 |  return $$false
+|}
+|function WaitPostStartHealthKeys([int]$$sec) {
+|  if ($$PostStartHealthKeys.Count -eq 0) { return $$true }
+|  $$dl = (Get-Date).AddSeconds($$sec)
+|  $$last = 'not polled'
+|  while ((Get-Date) -lt $$dl) {
+|    try { $$h = Invoke-RestMethod -Uri $$HealthUrl -TimeoutSec 4 } catch { $$h = $$null }
+|    if ($$null -ne $$h) {
+|      $$names = @($$h.PSObject.Properties.Name)
+|      $$missing = @($$PostStartHealthKeys | Where-Object { $$names -notcontains $$_ })
+|      if ($$missing.Count -eq 0) { Log "post-start health keys OK: $$($$PostStartHealthKeys -join ',')"; return $$true }
+|      $$last = "missing keys: $$($$missing -join ',')"
+|    } else { $$last = 'no HTTP health payload' }
+|    Start-Sleep -Seconds 1
+|  }
+|  Log "post-start health keys deadline ($$sec s): $$last"
+|  return $$false
+|}
+|function WaitPostStartLogMarker {
+|  if (-not $$PostStartLogMarker) { return $$true }
+|  $$dl = (Get-Date).AddSeconds($$PostStartLogDeadlineSec)
+|  $$cands = @((Join-Path $$DataRoot 'logs\\stand.log'), (Join-Path $$DataRoot 'logs\\daemon.out'))
+|  while ((Get-Date) -lt $$dl) {
+|    foreach ($$lf in $$cands) {
+|      if (Test-Path -LiteralPath $$lf) {
+|        try {
+|          $$m = Select-String -LiteralPath $$lf -SimpleMatch -Pattern $$PostStartLogMarker -ErrorAction SilentlyContinue | Select-Object -Last 1
+|          if ($$m) {
+|            $$line = [string]$$m.Line
+|            if ($$line.Length -gt 300) { $$line = $$line.Substring(0, 300) }
+|            Log "post-start log marker FOUND: $$lf :: $$($$line.Trim())"
+|            return $$true
+|          }
+|        } catch {}
+|      }
+|    }
+|    Start-Sleep -Seconds 2
+|  }
+|  Log "post-start log marker '$$PostStartLogMarker' NOT found within $$PostStartLogDeadlineSec s"
+|  return $$false
+|}
+|function PostStartGate {
+|  if (-not (WaitPostStartHealthKeys $$HealthDeadlineSec)) { return $$false }
+|  if (-not (Invoke-Hook 'post-start' $$PostStartHook)) { return $$false }
+|  if (-not (WaitPostStartLogMarker)) { return $$false }
+|  return $$true
 |}
 |function Remove-TaskIfOurs {
 |  # Delete the task ONLY if it is owned by THIS registration (its Exec points at
@@ -950,6 +1323,45 @@ object DetachedApply:
 |  }
 |  return $$null
 |}
+|function RbListenerPid {
+|  $$rows = (netstat -ano -p tcp 2>$$null | Out-String)
+|  foreach ($$line in ($$rows -split "`r?`n")) {
+|    $$cols = $$line.Trim() -split '\\s+'
+|    if ($$cols.Count -ge 5 -and $$cols[0] -eq 'TCP' -and $$cols[3] -eq 'LISTENING') {
+|      $$addr = $$cols[1]
+|      $$idx = $$addr.LastIndexOf(':')
+|      if ($$idx -gt 0 -and $$addr.Substring($$idx + 1) -eq "$$Port") { return [long]$$cols[$$cols.Count - 1] }
+|    }
+|  }
+|  return $$null
+|}
+|function RbHealth([string]$$ExpectVersion) {
+|  $$lp = RbListenerPid
+|  if ($$null -eq $$lp) { return @{ Ok = $$false; Why = 'no listener on port'; Pid = $$null } }
+|  $$alive = $$false
+|  try { $$alive = ($$null -ne (Get-Process -Id $$lp -ErrorAction Stop)) } catch { $$alive = $$false }
+|  if (-not $$alive) { return @{ Ok = $$false; Why = "listener pid $$lp process not alive"; Pid = $$lp } }
+|  try {
+|    $$r = Invoke-WebRequest -Uri $$HealthUrl -UseBasicParsing -TimeoutSec 3
+|    if ([int]$$r.StatusCode -ne 200) { return @{ Ok = $$false; Why = "HTTP $$($$r.StatusCode)"; Pid = $$lp } }
+|    $$j = $$r.Content | ConvertFrom-Json
+|    if ("$$($$j.status)" -ne 'ok') { return @{ Ok = $$false; Why = "status=$$($$j.status)"; Pid = $$lp } }
+|    if ($$ExpectVersion -and "$$($$j.version)" -ne $$ExpectVersion) { return @{ Ok = $$false; Why = "version=$$($$j.version) != $$ExpectVersion"; Pid = $$lp } }
+|    return @{ Ok = $$true; Why = "listener pid $$lp port $$Port health 200 ok version=$$($$j.version)"; Pid = $$lp }
+|  } catch { return @{ Ok = $$false; Why = "health error: $$_"; Pid = $$lp } }
+|}
+|function RbWaitVerified([string]$$ExpectVersion, [int]$$sec) {
+|  $$dl = (Get-Date).AddSeconds($$sec)
+|  $$last = 'not polled'
+|  while ((Get-Date) -lt $$dl) {
+|    $$v = RbHealth $$ExpectVersion
+|    if ($$v.Ok) { Log "rollback verify: $$($$v.Why)"; return $$true }
+|    $$last = $$v.Why
+|    Start-Sleep -Seconds 1
+|  }
+|  Log "rollback verify deadline ($$sec s): $$last"
+|  return $$false
+|}
 |$$StopError = $$null
 |function StopOld {
 |  Set-Variable -Scope Script -Name StopError -Value $$null
@@ -964,36 +1376,63 @@ object DetachedApply:
 |  }
 |  $$dl = (Get-Date).AddSeconds($$StopDeadlineSec)
 |  while ((Get-Date) -lt $$dl) {
-|    if (PortFree) { Log "stop leg: port $$Port free"; return $$true }
+|    if ((PortFree) -and (-not (LockFileHeld))) {
+|      Log "stop leg: port $$Port free and instance lock released"
+|      return $$true
+|    }
 |    Start-Sleep -Seconds 1
 |  }
-|  # Identity-gated force-stop fallback (stop-leg batch 2026-12-02). The hardened
-|  # launcher stop already walked TERM->KILL and never even saw this process; the
-|  # ONLY correctable shape is "port still held AND the listener pid equals the
-|  # oldPid recorded at registration time". Identity mismatch or missing oldPid
-|  # => zero signal, never force-stop an unverified pid.
-|  Log "stop leg: port $$Port still held after $$StopDeadlineSec s"
+|  $$portFreeNow = PortFree
+|  $$lockHeldNow = LockFileHeld
+|  Log "stop leg: after $$StopDeadlineSec s portFree=$$portFreeNow lockHeld=$$lockHeldNow"
+|  # Identity-gated force-stop fallback. Only the plan oldPid (listener pid or the pid
+|  # recorded in db/INSTANCE.lock) whose command line verifies as this data root may be
+|  # force-stopped; identity mismatch or missing oldPid => zero signal.
+|  $$candidates = @()
 |  $$lp = GetListenerPid
-|  if ($$null -ne $$lp -and $$null -ne $$OldPid -and $$lp -eq $$OldPid) {
-|    Log "stop leg fallback: listener pid $$lp == plan oldPid - identity verified, force Stop-Process"
-|    try {
-|      Stop-Process -Id $$lp -Force -ErrorAction Stop
-|      Log "stop leg fallback: Stop-Process sent to pid $$lp"
-|    } catch {
-|      $$forceErr = "cannot force-stop pid $$lp (access denied?): $$_"
-|      Set-Variable -Scope Script -Name StopError -Value $$forceErr
-|      Log "stop leg fallback: $$forceErr"
-|    }
-|    $$dl2 = (Get-Date).AddSeconds(30)
-|    while ((Get-Date) -lt $$dl2) {
-|      if (PortFree) { Log "stop leg fallback: port $$Port free after force-stop"; return $$true }
-|      Start-Sleep -Seconds 1
-|    }
-|    Log "stop leg fallback: port $$Port still held after force-stop"
-|  } else {
-|    Log "stop leg fallback: identity gate NOT met (listener=$$lp plan oldPid=$$OldPid) - zero signal, no force-stop"
+|  if ($$null -ne $$lp) { $$candidates += [long]$$lp }
+|  $$lockPid = GetLockPid
+|  if ($$null -ne $$lockPid) { $$candidates += [long]$$lockPid }
+|  $$candidates = @($$candidates | Select-Object -Unique)
+|  $$forceTarget = $$null
+|  if ($$null -ne $$OldPid) {
+|    foreach ($$cand in $$candidates) { if ($$cand -eq $$OldPid) { $$forceTarget = $$cand } }
 |  }
-|  if (-not $$StopError) { Set-Variable -Scope Script -Name StopError -Value "stop leg timed out after $$StopDeadlineSec s (port $$Port still held)" }
+|  if ($$null -ne $$forceTarget) {
+|    if (-not (IsVerifiedStandProc $$forceTarget)) {
+|      $$why = "stop leg fallback: identity gate failed - pid $$forceTarget cmdline does not verify as this data root, zero signal"
+|      Set-Variable -Scope Script -Name StopError -Value $$why
+|      Log $$why
+|    } else {
+|      Log "stop leg fallback: pid $$forceTarget == plan oldPid (listener/lock identity verified) - force Stop-Process"
+|      try {
+|        Stop-Process -Id $$forceTarget -Force -ErrorAction Stop
+|        Log "stop leg fallback: Stop-Process sent to pid $$forceTarget"
+|      } catch {
+|        $$forceErr = "cannot force-stop pid $$forceTarget (access denied?): $$_"
+|        Set-Variable -Scope Script -Name StopError -Value $$forceErr
+|        Log "stop leg fallback: $$forceErr"
+|      }
+|      $$dl2 = (Get-Date).AddSeconds(30)
+|      while ((Get-Date) -lt $$dl2) {
+|        if ((PortFree) -and (-not (LockFileHeld))) {
+|          Log "stop leg fallback: port $$Port free and instance lock released after force-stop"
+|          return $$true
+|        }
+|        Start-Sleep -Seconds 1
+|      }
+|      Log "stop leg fallback: port $$Port free=$$(PortFree) lockHeld=$$(LockFileHeld) after force-stop"
+|    }
+|  } else {
+|    Log "stop leg fallback: identity gate NOT met (candidates=$$($$candidates -join ',') plan oldPid=$$OldPid) - zero signal, no force-stop"
+|  }
+|  if (-not $$StopError) {
+|    if ($$portFreeNow -and $$lockHeldNow) {
+|      Set-Variable -Scope Script -Name StopError -Value "stop leg timed out: port $$Port free but instance lock still held"
+|    } else {
+|      Set-Variable -Scope Script -Name StopError -Value "stop leg timed out after $$StopDeadlineSec s (port $$Port still held)"
+|    }
+|  }
 |  return $$false
 |}
 |function StartNew {
@@ -1021,40 +1460,104 @@ object DetachedApply:
 |      Log "quarantined staged jar: $$q"
 |    } else { Log "staged jar not found for quarantine ($$q)" }
 |  }
-|  try { & $$Launcher stop --home $$DataRoot 2>&1 | Out-Null } catch {}
-|  Start-Sleep -Seconds 1
-|  try { & $$Launcher start --home $$DataRoot --port $$Port 2>&1 | Out-Null } catch {}
-|  Log "rollback version gate: $$(if ($$RollbackVersion) { $$RollbackVersion } else { 'status-only' })"
-|  if (WaitHealth $$HealthDeadlineSec 'rollback leg' $$RollbackVersion) {
-|    SetPhase 'rolled-back' $$cause
-|    Log 'rollback complete - previous version serving'
-|    return $$true
+|  # Independent rollback: own stop / own start attempts / own verification
+|  # (process + port + health). Never shares the normal start/stop leg functions.
+|  try { & $$Launcher stop --home $$DataRoot 2>&1 | ForEach-Object { Log "rollback stop: $$_" } } catch { Log "rollback stop: $$_" }
+|  $$dl = (Get-Date).AddSeconds(30)
+|  while ((Get-Date) -lt $$dl) {
+|    if ($$null -eq (RbListenerPid)) { break }
+|    Start-Sleep -Seconds 1
 |  }
+|  $$lp0 = RbListenerPid
+|  if ($$null -ne $$lp0) {
+|    $$cmd0 = GetProcCmdline $$lp0
+|    if ($$cmd0 -and ($$cmd0 -notmatch 'nebflow\\.Main|stand-assembly|nebflow-assembly')) {
+|      Log "rollback stop: listener pid $$lp0 cmdline is not a stand engine - zero signal"
+|    } else {
+|      try { Stop-Process -Id $$lp0 -Force -ErrorAction Stop; Log "rollback stop: force-stopped listener pid $$lp0" } catch { Log "rollback stop: force-stop failed: $$_" }
+|      Start-Sleep -Seconds 2
+|    }
+|  }
+|  for ($$i = 1; $$i -le 2; $$i++) {
+|    Log "rollback start attempt $$i/2 via launcher"
+|    try { & $$Launcher start --home $$DataRoot --port $$Port --no-browser 2>&1 | ForEach-Object { Log "rollback start[$$i]: $$_" } } catch { Log "rollback start[$$i]: $$_" }
+|    if (RbWaitVerified $$RollbackVersion $$HealthDeadlineSec) {
+|      SetPhase 'rolled-back' $$cause
+|      Log "rollback version gate: $$(if ($$RollbackVersion) { $$RollbackVersion } else { 'status-only' })"
+|      Log 'rollback complete - previous version serving (independent verification: process + port + health)'
+|      return $$true
+|    }
+|    Start-Sleep -Seconds 2
+|  }
+|  if ($$RollbackJar -and (Test-Path -LiteralPath $$RollbackJar)) {
+|    $$java = $$null
+|    if ($$env:JAVA_HOME) {
+|      $$jcand = Join-Path $$env:JAVA_HOME 'bin\\java.exe'
+|      if (Test-Path -LiteralPath $$jcand) { $$java = $$jcand }
+|    }
+|    if (-not $$java) {
+|      try {
+|        $$w = & where.exe java 2>$$null | Select-Object -First 1
+|        if ($$w) { $$java = [string]$$w }
+|      } catch {}
+|    }
+|    if (-not $$java) { $$java = 'java' }
+|    Log "rollback fallback: direct java -jar $$RollbackJar"
+|    try { & $$java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 --add-opens java.base/java.lang=ALL-UNNAMED -jar $$RollbackJar start --home $$DataRoot --port $$Port --no-browser 2>&1 | ForEach-Object { Log "rollback direct: $$_" } } catch { Log "rollback direct: $$_" }
+|    if (RbWaitVerified $$RollbackVersion 120) {
+|      SetPhase 'rolled-back' $$cause
+|      Log "rollback version gate: $$(if ($$RollbackVersion) { $$RollbackVersion } else { 'status-only' })"
+|      Log 'rollback complete (direct java fallback) - previous version serving'
+|      return $$true
+|    }
+|  } else { Log 'rollback fallback: no rollback jar available for direct java start' }
+|  $$alert = Join-Path $$ApplyDir 'ROLLBACK-FAILED-alert.txt'
+|  try {
+|    $$txt = "ROLLBACK FAILED $$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')`nport $$Port could not be brought back`ncause: $$cause`nsee log: $$Log`n"
+|    Set-Content -LiteralPath $$alert -Value $$txt -Encoding UTF8
+|    Log "rollback alert written: $$alert"
+|  } catch { Log "rollback alert write failed: $$_" }
 |  SetPhase 'failed' "rollback failed: $$cause"
-|  Log 'FATAL: rollback failed - inspect log'
+|  Log "FATAL: rollback failed - no verified listener/health on port $$Port after launcher attempts and direct java fallback; alert: $$alert"
 |  return $$false
 |}
 |New-Item -ItemType Directory -Force -Path $$ApplyDir, (Split-Path $$Log) | Out-Null
 |Log "=== apply begin (kind=$$Kind port=$$Port target=$$TargetVersion layout=$$Layout pid=$$PID) ==="
-|SetPhase 'running' ''
-|if (-not (StopOld)) {
-|  $$stopCause = if ($$StopError) { $$StopError } else { 'stop leg failed (port still held)' }
-|  if ($$Kind -eq 'update') { [void](Rollback $$stopCause); Remove-TaskIfOurs; exit 3 }
-|  SetPhase 'failed' $$stopCause
-|  Remove-TaskIfOurs
-|  exit 3
-|}
-|SetPhase 'stopped' ''
-|if (-not (StartNew)) {
-|  if ($$Kind -eq 'update') { [void](Rollback 'new version failed the health gate'); Remove-TaskIfOurs; exit 4 }
-|  SetPhase 'failed' 'start leg failed the health gate'
+|try {
+|  SetPhase 'running' ''
+|  if (-not (Invoke-Hook 'pre-stop' $$PreStopHook)) {
+|    SetPhase 'failed' 'pre-stop hook failed; old instance NOT stopped'
+|    Log 'pre-stop hook failed - old instance NOT stopped, no stop signal sent'
+|    Remove-TaskIfOurs
+|    exit 6
+|  }
+|  if (-not (StopOld)) {
+|    $$stopCause = if ($$StopError) { $$StopError } else { 'stop leg failed (port still held)' }
+|    if ($$Kind -eq 'update') { [void](Rollback $$stopCause); Remove-TaskIfOurs; exit 3 }
+|    SetPhase 'failed' $$stopCause
+|    Remove-TaskIfOurs
+|    exit 3
+|  }
+|  SetPhase 'stopped' ''
+|  if (-not (StartNew)) {
+|    if ($$Kind -eq 'update') { [void](Rollback 'new version failed the health gate'); Remove-TaskIfOurs; exit 4 }
+|    SetPhase 'failed' 'start leg failed the health gate'
+|    schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|    exit 4
+|  }
+|  if (-not (PostStartGate)) {
+|    if ($$Kind -eq 'update') { [void](Rollback 'new version failed the post-start gate'); Remove-TaskIfOurs; exit 4 }
+|    SetPhase 'failed' 'post-start gate failed'
+|    schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
+|    exit 4
+|  }
+|  SetPhase 'done' ''
+|  Log '=== apply done ==='
 |  schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
-|  exit 4
+|  exit 0
+|} finally {
+|  ClearPauseFlag 'finally (always clear watchdog pause flag)'
 |}
-|SetPhase 'done' ''
-|Log '=== apply done ==='
-|schtasks /Delete /F /TN $$TaskName 2>&1 | Out-Null
-|exit 0
 |""".stripMargin
 
   end renderPowerShell

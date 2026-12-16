@@ -6,6 +6,8 @@ import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.core.hotrestart.InstallPointer
 
+import scala.concurrent.duration.*
+
 /**
  * 升级前置校验（事故修复 P0-3，2026-12-16）spec：
  *   - 纯函数面：候选端口选择（避开 6138/6140/8080/8097/在役口）、版本比对、
@@ -17,6 +19,11 @@ import nebflow.core.hotrestart.InstallPointer
  *     home 已删。
  */
 class UpgradePrecheckSpec extends FunSuite:
+
+  // host-smoke 真包 canary 要等到首个 `lag-scorecard:` 日志（SweepIntervalSec=60s）才放行，
+  // 默认 30s 的 munit 超时会先把真包 precheck 判死（2026-12-16 实测：canary 本身健康、
+  // 预检在 66s 正常 PASS 并完成清理）。
+  override def munitTimeout: scala.concurrent.duration.FiniteDuration = 360.seconds
 
   private def sandbox(): os.Path = os.temp.dir(prefix = "precheck-spec-")
 
@@ -80,6 +87,77 @@ class UpgradePrecheckSpec extends FunSuite:
       case UpgradePrecheck.HealthVerdict.BadPayload(reason) =>
         assert(reason.contains("2026.12.15-beta.1") && reason.contains("2026.12.16-beta.1"), reason)
       case other => fail(s"expected BadPayload on version mismatch, got $other")
+  }
+
+  test("healthVerdict: required health keys (lag) missing ⇒ retryable NotServing; present ⇒ Ready") {
+    val noLag = Json.obj("status" -> "ok".asJson, "version" -> "2026.12.16-beta.1".asJson)
+    UpgradePrecheck.healthVerdict(Some("2026.12.16-beta.1"), Right(noLag), List("lag")) match
+      case UpgradePrecheck.HealthVerdict.NotServing(reason) => assert(reason.contains("lag"), reason)
+      case other => fail(s"expected NotServing for missing lag key, got $other")
+    val withLag = Json.obj("status" -> "ok".asJson, "version" -> "2026.12.16-beta.1".asJson, "lag" -> Json.obj())
+    assertEquals(
+      UpgradePrecheck.healthVerdict(Some("2026.12.16-beta.1"), Right(withLag), List("lag")),
+      UpgradePrecheck.HealthVerdict.Ready("2026.12.16-beta.1")
+    )
+    // version mismatch still fails fast even when required keys are missing
+    UpgradePrecheck.healthVerdict(Some("2026.12.16-beta.2"), Right(noLag), List("lag")) match
+      case UpgradePrecheck.HealthVerdict.BadPayload(reason) => assert(reason.contains("version"), reason)
+      case other => fail(s"expected BadPayload on version mismatch, got $other")
+  }
+
+  test("selectKeyDataFiles: largest .json under sessions, bounded by maxFiles and maxBytes") {
+    val root = sandbox()
+    val sessions = root / "sessions"
+    os.makeDir.all(sessions)
+    os.write.over(sessions / "small.ui.json", "a" * 100)
+    os.write.over(sessions / "big.ui.json", "b" * 1000)
+    os.write.over(sessions / "mid.json", "c" * 500)
+    os.write.over(sessions / "ignore.txt", "d" * 5000)
+    val all = UpgradePrecheck.selectKeyDataFiles(root, maxBytes = 10_000, maxFiles = 8)
+    assertEquals(all.map(_._1.last), List("big.ui.json", "mid.json", "small.ui.json"))
+    val cappedFiles = UpgradePrecheck.selectKeyDataFiles(root, maxBytes = 10_000, maxFiles = 2)
+    assertEquals(cappedFiles.map(_._1.last), List("big.ui.json", "mid.json"))
+    // cumulative bound: big(1000)+mid(500)=1500 fits, small(100) would exceed 1550
+    val cappedBytes = UpgradePrecheck.selectKeyDataFiles(root, maxBytes = 1550, maxFiles = 8)
+    assertEquals(cappedBytes.map(_._1.last), List("big.ui.json", "mid.json"))
+    // a single file larger than the bound is skipped (never truncated)
+    val tooSmall = UpgradePrecheck.selectKeyDataFiles(root, maxBytes = 200, maxFiles = 8)
+    assertEquals(tooSmall.map(_._1.last), List("small.ui.json"))
+    // source dir pointing straight at the sessions dir works too
+    assertEquals(
+      UpgradePrecheck.selectKeyDataFiles(sessions, maxBytes = 10_000, maxFiles = 1).map(_._1.last),
+      List("big.ui.json")
+    )
+    assert(UpgradePrecheck.selectKeyDataFiles(root / "missing", 10_000, 8).isEmpty)
+  }
+
+  test("copyKeyDataFiles: copies selected files into the isolated home sessions dir (bounded)") {
+    val root = sandbox()
+    val src = root / "data-copy"
+    os.makeDir.all(src / "sessions")
+    os.write.over(src / "sessions" / "big.ui.json", "B" * 1000)
+    os.write.over(src / "sessions" / "mid.json", "M" * 500)
+    os.write.over(src / "sessions" / "small.json", "S" * 100)
+    val home = root / "canary"
+    os.makeDir.all(home)
+    val res = UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(src, maxBytes = 1550, maxFiles = 2))
+    assertEquals(res, Right((2, 1500L)))
+    assert(os.exists(home / "sessions" / "big.ui.json"))
+    assert(os.exists(home / "sessions" / "mid.json"))
+    assert(!os.exists(home / "sessions" / "small.json"))
+    assertEquals(os.size(home / "sessions" / "big.ui.json"), 1000L)
+    val missing = UpgradePrecheck.copyKeyDataFiles(home, UpgradePrecheck.DataCopySpec(root / "nope"))
+    assert(missing.isLeft)
+    assert(missing.left.exists(_.contains("not found")))
+  }
+
+  test("canaryLogsContain finds the marker in canary stand.log/daemon.out only") {
+    val home = sandbox()
+    os.makeDir.all(home / "logs")
+    assert(!UpgradePrecheck.canaryLogsContain(home, "lag-scorecard:"))
+    os.write.over(home / "logs" / "stand.log", "INFO boot\nINFO lag-scorecard: degraded=false\n")
+    assert(UpgradePrecheck.canaryLogsContain(home, "lag-scorecard:"))
+    assert(!UpgradePrecheck.canaryLogsContain(home, "other-marker"))
   }
 
   // ── 候选包解析 ─────────────────────────────────────────────────────────
@@ -219,6 +297,55 @@ class UpgradePrecheckSpec extends FunSuite:
         assert(!os.exists(r.canaryHome), s"canary home ${r.canaryHome} not removed")
         val log = os.read(DetachedApply.logPath(dataRoot))
         assert(log.contains("precheck: PASS"), log)
+  }
+
+  test("host-smoke: real candidate passes data-copy canary with lag key and lag-scorecard log marker") {
+    val smoke = sys.props.get("stand.host.smoke").contains("1")
+    val jar = sys.props
+      .get("apply.e2e.jar")
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map(p => os.Path(p, os.pwd))
+      .filter(os.exists)
+    assume(smoke && jar.isDefined, "set -Dstand.host.smoke=1 -Dapply.e2e.jar=<assembly jar> to run the real canary")
+    val root = sandbox()
+    val dataRoot = root / "data"
+    val dataCopy = root / "data-copy"
+    os.makeDir.all(dataCopy / "sessions")
+    // synthetic large session file: proves the bounded data copy is copied + booted against
+    os.write.over(dataCopy / "sessions" / "big.ui.json", "X" * (2 * 1024 * 1024))
+    os.write.over(dataCopy / "sessions" / "small.json", "Y" * 2048)
+    val j = jar.get
+    val expected = UpdateStage.versionOfJar(j.last)
+    val res = UpgradePrecheck
+      .run(
+        UpgradePrecheck.Request(
+          j,
+          expected,
+          dataRoot,
+          livePort = Some(61878),
+          deadlineMs = 240_000L,
+          pollMs = 500L,
+          killGraceMs = 5000L,
+          requireHealthKeys = List("lag"),
+          requireLogMarker = Some("lag-scorecard:"),
+          logMarkerDeadlineMs = 150_000L,
+          dataCopy = Some(UpgradePrecheck.DataCopySpec(dataCopy, maxBytes = 16L * 1024 * 1024, maxFiles = 4))
+        )
+      )
+      .unsafeRunSync()
+    res match
+      case Left(err) => fail(s"real candidate failed the data-copy canary: $err")
+      case Right(r) =>
+        assertEquals(r.copiedFiles, 2)
+        assertEquals(r.copiedBytes, 2L * 1024 * 1024 + 2048L)
+        assertEquals(r.logMarker, Some("lag-scorecard:"))
+        assert(!java.lang.ProcessHandle.of(r.canaryPid).map(_.isAlive).orElse(false), "canary pid still alive")
+        assert(!SingleInstanceGuard.connectProbeAccepted(r.canaryPort), "canary port still listening")
+        assert(!os.exists(r.canaryHome), "canary home not removed")
+        val log = os.read(DetachedApply.logPath(dataRoot))
+        assert(log.contains("precheck: PASS"), log)
+        assert(log.contains("dataCopyFiles=2"), log)
   }
 
   private def upgradePrecheckForbidden(port: Int): Boolean =
