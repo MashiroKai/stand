@@ -138,11 +138,12 @@ try {
 
     const tag = `A-${theme}`;
 
-    // F1 ②块尾钮：图标-only（零文本 + svg 在场）、≥44×44、透明底、1px 细线框
+    // F1 ②块尾钮：图标-only（零文本 + svg 在场）、紧凑档 28×28、透明底、1px 细线框
+    // （2026-12-16 16:30 作者反馈：按钮太大 → --nf-dv-chunkbtn-size 桌面 28）
     const cb = p.chunkBtns;
-    record(`F1-${tag}`, '②块尾钮：图标-only（零可见文本 + svg 在场）+ ≥44×44 + 透明底 + 1px 细线框',
-      cb.length === 4 && cb.every((b) => !b.text && b.hasSvg && b.box.w >= 43.5 && b.box.h >= 43.5
-        && b.bgTransparent && b.border === '1px solid'),
+    record(`F1-${tag}`, '②块尾钮：图标-only（零可见文本 + svg 在场）+ 紧凑档 28×28 + 透明底 + 1px 细线框',
+      cb.length === 4 && cb.every((b) => !b.text && b.hasSvg && b.box.w >= 27.5 && b.box.w <= 28.5
+        && b.box.h >= 27.5 && b.box.h <= 28.5 && b.bgTransparent && b.border === '1px solid'),
       cb.map((b) => `text="${b.text}" svg=${b.hasSvg} box=${b.box.w}x${b.box.h} bg=${b.bg} border=${b.border}`).join(' | '));
 
     // F2 ②块尾行：static 尾行序（行底 ≥ 末删行底；纯增块无删行 lastDel=null，行序
@@ -319,9 +320,10 @@ try {
         && p.subbar.borderBottom === '1px solid' && p.subbar.bgTransparent,
       JSON.stringify(p.subbar));
 
-    record(`U2-${tag}`, '②真链块尾幽灵行：图标-only 钮 ≥44×44 透明底细线框 + 控件行 static 尾置上边 dashed',
+    record(`U2-${tag}`, '②真链块尾幽灵行：图标-only 钮 手机紧凑档 36×36 透明底细线框 + 控件行 static 尾置上边 dashed',
       p.chunkBtns.length >= 1 && p.chunkBtns.every((b) => !b.text && b.hasSvg
-        && b.box.w >= 43.5 && b.box.h >= 43.5 && b.bgTransparent && b.border === '1px solid'
+        && b.box.w >= 35.5 && b.box.w <= 36.5 && b.box.h >= 35.5 && b.box.h <= 36.5
+        && b.bgTransparent && b.border === '1px solid'
         && b.rowPosition === 'static' && String(b.rowBorderTop).startsWith('dashed')
         && b.rowTop !== null && b.lastDelBottom !== null && b.rowTop >= b.lastDelBottom),
       p.chunkBtns.map((b) => `text="${b.text}" box=${b.box.w}x${b.box.h} row=${b.rowPosition}/${b.rowBorderTop} row@${b.rowTop} lastDel@${b.lastDelBottom}`).join(' | '));

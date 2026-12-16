@@ -2,13 +2,27 @@
 //
 // Backend `diff_edit` never writes the document: it returns diff blocks + a review id
 // (frame `diffEditPending`, pull `diffEditState`). The review UI mounts inline in the
-// Canvas document tab: per-block removed/added lines with 接受 / 拒绝 buttons plus
-// 全部接受 / 全部拒绝. Actions travel by WS (`diffEditAccept` / `diffEditReject` /
-// `diffEditDismiss`); accepted blocks are merged and written by the backend, rejected
-// blocks are dropped. External modification => backend refuses with a regenerate prompt.
+// Canvas document tab: per-block accept / reject plus accept-all / reject-all.
+// Actions travel by WS (`diffEditAccept` / `diffEditReject` / `diffEditDismiss`);
+// accepted blocks are merged and written by the backend, rejected blocks are dropped.
+// External modification => backend refuses with a regenerate prompt.
+//
+// 设计单源（2026-12-16 收口，author: 「diff edit 怎么自己造轮子…不允许第二种设计」）：
+// 差异行 / 增删色 / 标题胶囊 / 逐块与全量动作钮**全部**复用共享差异组件
+// `js/diffView/index.js` 的 mountDiff（与 canvas ask 审阅 askEditReview.js、
+// delegate diff 阅读面 diffCanvas.js 同一组件单源；样式与 `--nf-dv-*` token
+// 单源在 css/diffView.css + css/stand-tokens.css）。本模块只负责：
+//   ① 把 diff_edit 的 blocks（oldText/newText）装成共享组件吃的
+//      (original, current, hunks) 三件套，并把 hunkId 映射回 block.id；
+//   ② 本面独有的容器定位（编辑器形态：铺满文档 pane、顶部沿用 canvas 顶栏）
+//      与错误条（复用共享冲突条 .nf-ar-conflict 的令牌样式）；
+//   ③ WS 帧收发与审阅态生命周期。
+// 禁止在本文件再写任何 diff 行 DOM/class/色值 —— 由 scripts/check-diff-design-
+// single-source.mjs 机械守卫。
 
 import state from './state.js';
 import { onMessage, sendWs } from './ws.js';
+import { mountDiff } from './diffView/index.js';
 
 /** @type {Map<string, any>} */
 const reviews = new Map();
@@ -16,6 +30,10 @@ const reviews = new Map();
 const reviewPaths = new Map();
 /** @type {Map<string, {waiting:boolean, error:string}>} */
 const uiState = new Map();
+/** sid → 当前在列的共享组件 api（重渲/卸载前先 destroy，避免多实例叠层） */
+const liveApi = new Map();
+/** sid → 渲染代号：异步 mountDiff 回来时已被新渲染/卸载取代 ⇒ 立即销毁 */
+const renderSeq = new Map();
 
 function sidOf(msg) {
   return String(msg?.sessionId || '');
@@ -45,6 +63,13 @@ function upsertReview(review) {
   void mountReview(review.sessionId);
 }
 
+function destroyLiveApi(sid) {
+  const api = liveApi.get(sid);
+  if (!api) return;
+  liveApi.delete(sid);
+  try { api.destroy?.(); } catch { /* 已被换代销毁 */ }
+}
+
 function removeReview(sid) {
   reviews.delete(sid);
   uiState.delete(sid);
@@ -66,40 +91,72 @@ function reviewContainerId(sid) {
 }
 
 function unmountReview(sid) {
+  renderSeq.set(sid, (renderSeq.get(sid) || 0) + 1);
+  destroyLiveApi(sid);
   const el = document.getElementById(reviewContainerId(sid));
   if (el) el.remove();
 }
 
-function renderLines(lines, kind) {
-  const wrap = document.createElement('div');
-  wrap.className = `nf-de-lines nf-de-lines-${kind}`;
-  const list = Array.isArray(lines) && lines.length ? lines : [''];
-  for (const line of list) {
-    const row = document.createElement('div');
-    row.className = `nf-de-line nf-de-line-${kind}`;
-    const sign = document.createElement('span');
-    sign.className = 'nf-de-line-sign';
-    sign.textContent = kind === 'del' ? '-' : '+';
-    const text = document.createElement('span');
-    text.className = 'nf-de-line-text';
-    text.textContent = String(line);
-    row.appendChild(sign);
-    row.appendChild(text);
-    wrap.appendChild(row);
+/** diff_edit blocks → 共享差异组件输入（original/current 文档对 + hunks 表）。
+ *
+ *  后端保证每个 block 的 oldText 在 baseText（= 已接受现状）里精确唯一出现且
+ *  互不重叠；这里按文档位置依次替换得到 current，并记录每个 block 在 current
+ *  里的起始行（0-based，供共享组件 resolveHunk 把块内点击映射回 block.id）。
+ *  hunks 顺序 = 文档顺序，id = block.id（接受/拒绝帧原样回传 blockId）。 */
+function buildDiffInput(review) {
+  const base = String(review.baseText || '');
+  const blocks = Array.isArray(review.blocks) ? review.blocks : [];
+  const located = blocks.map((block, order) => {
+    const oldText = String(block?.oldText ?? '');
+    const newText = String(block?.newText ?? '');
+    const at = oldText ? base.indexOf(oldText) : -1;
+    return { block, oldText, newText, at, order };
+  }).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at || a.order - b.order);
+
+  let current = base;
+  let delta = 0;
+  const hunks = [];
+  for (const item of located) {
+    const pos = item.at + delta;
+    const startLine = current.slice(0, pos).split('\n').length; // 1-based in current
+    current = current.slice(0, pos) + item.newText + current.slice(pos + item.oldText.length);
+    delta += item.newText.length - item.oldText.length;
+    const oldStart = Number(item.block?.oldStartLine);
+    hunks.push({
+      id: String(item.block?.id ?? ''),
+      oldStart: Math.max(0, (Number.isFinite(oldStart) && oldStart > 0 ? oldStart : startLine) - 1),
+      oldCount: Number(item.block?.oldLineCount) || item.oldText.split('\n').length,
+      newStart: Math.max(0, startLine - 1),
+      newCount: Number(item.block?.newLineCount) || item.newText.split('\n').length,
+    });
   }
-  return wrap;
+  const added = blocks.reduce((n, b) => n + (Array.isArray(b?.addedLines) ? b.addedLines.length : 0), 0);
+  const removed = blocks.reduce((n, b) => n + (Array.isArray(b?.removedLines) ? b.removedLines.length : 0), 0);
+  return { original: base, current, hunks, added, removed };
 }
 
+/** 动作帧：action = 'accept' | 'reject'；blockId 缺省 = 全量语义（既有协议）。 */
 function sendAction(action, sid, blockId) {
   const u = uiState.get(sid) || { waiting: false, error: '' };
   if (u.waiting) return;
   u.waiting = true;
   u.error = '';
   uiState.set(sid, u);
-  const frame = { type: action, sessionId: sid };
+  const frame = { type: action === 'accept' ? 'diffEditAccept' : 'diffEditReject', sessionId: sid };
   if (blockId) frame.blockId = blockId;
   sendWs(frame);
-  renderReview(sid);
+  // 等待面就地落地（防双发）；组件尚未装载 ⇒ 走整页重渲携带 waiting 态。
+  const api = liveApi.get(sid);
+  if (api && typeof api.setWaiting === 'function') api.setWaiting(true);
+  else renderReview(sid);
+}
+
+function errorBanner(text) {
+  const err = document.createElement('div');
+  err.className = 'nf-de-error nf-ar-conflict';
+  err.setAttribute('role', 'alert');
+  err.textContent = text;
+  return err;
 }
 
 function renderReview(sid) {
@@ -107,94 +164,52 @@ function renderReview(sid) {
   const review = reviews.get(sid);
   if (!host || !review) return;
   const u = uiState.get(sid) || { waiting: false, error: '' };
+  const seq = (renderSeq.get(sid) || 0) + 1;
+  renderSeq.set(sid, seq);
+  destroyLiveApi(sid);
   host.replaceChildren();
 
-  const head = document.createElement('div');
-  head.className = 'nf-de-head';
-  const title = document.createElement('span');
-  title.className = 'nf-de-title';
-  title.textContent = `diff edit 审阅 · ${review.fileName || '文档'}`;
-  const count = document.createElement('span');
-  count.className = 'nf-de-count';
-  count.textContent = `${review.blocks.length} 块待审`;
-  const actions = document.createElement('div');
-  actions.className = 'nf-de-actions';
-  const acceptAll = document.createElement('button');
-  acceptAll.type = 'button';
-  acceptAll.className = 'nf-de-btn nf-de-btn-accept';
-  acceptAll.dataset.action = 'accept-all';
-  acceptAll.textContent = '全部接受';
-  acceptAll.disabled = u.waiting || review.blocks.length === 0;
-  acceptAll.addEventListener('click', () => sendAction('diffEditAccept', sid));
-  const rejectAll = document.createElement('button');
-  rejectAll.type = 'button';
-  rejectAll.className = 'nf-de-btn nf-de-btn-reject';
-  rejectAll.dataset.action = 'reject-all';
-  rejectAll.textContent = '全部拒绝';
-  rejectAll.disabled = u.waiting || review.blocks.length === 0;
-  rejectAll.addEventListener('click', () => sendAction('diffEditReject', sid));
-  actions.appendChild(acceptAll);
-  actions.appendChild(rejectAll);
-  head.appendChild(title);
-  head.appendChild(count);
-  head.appendChild(actions);
-  host.appendChild(head);
+  if (u.error) host.appendChild(errorBanner(u.error));
 
-  if (u.error) {
-    const err = document.createElement('div');
-    err.className = 'nf-de-error';
-    err.setAttribute('role', 'alert');
-    err.textContent = u.error;
-    host.appendChild(err);
-  }
+  const editor = document.createElement('div');
+  editor.className = 'nf-de-editor';
+  host.appendChild(editor);
 
-  const blocksWrap = document.createElement('div');
-  blocksWrap.className = 'nf-de-blocks';
-  for (const block of review.blocks) {
-    const card = document.createElement('div');
-    card.className = 'nf-de-block';
-    card.dataset.blockId = block.id;
-    const bHead = document.createElement('div');
-    bHead.className = 'nf-de-block-head';
-    const bTitle = document.createElement('span');
-    bTitle.className = 'nf-de-block-title';
-    const label = block.label ? `${block.label} · ` : '';
-    const range = block.oldStartLine ? `第 ${block.oldStartLine} 行` : '';
-    bTitle.textContent = `${block.id.toUpperCase()} ${label}${range}`.trim();
-    const bActions = document.createElement('div');
-    bActions.className = 'nf-de-block-actions';
-    const accept = document.createElement('button');
-    accept.type = 'button';
-    accept.className = 'nf-de-btn nf-de-btn-accept';
-    accept.dataset.action = 'accept';
-    accept.dataset.blockId = block.id;
-    accept.textContent = '接受';
-    accept.disabled = u.waiting;
-    accept.addEventListener('click', () => sendAction('diffEditAccept', sid, block.id));
-    const reject = document.createElement('button');
-    reject.type = 'button';
-    reject.className = 'nf-de-btn nf-de-btn-reject';
-    reject.dataset.action = 'reject';
-    reject.dataset.blockId = block.id;
-    reject.textContent = '拒绝';
-    reject.disabled = u.waiting;
-    reject.addEventListener('click', () => sendAction('diffEditReject', sid, block.id));
-    bActions.appendChild(accept);
-    bActions.appendChild(reject);
-    bHead.appendChild(bTitle);
-    bHead.appendChild(bActions);
-    card.appendChild(bHead);
-    card.appendChild(renderLines(block.removedLines, 'del'));
-    card.appendChild(renderLines(block.addedLines, 'add'));
-    blocksWrap.appendChild(card);
-  }
-  host.appendChild(blocksWrap);
+  const model = buildDiffInput(review);
+  const blockCount = review.blocks.length;
+  const status = `${blockCount} 块待审`;
+  mountDiff(editor, {
+    original: model.original,
+    current: model.current,
+    mode: 'review',
+    hunks: model.hunks,
+    waiting: !!u.waiting,
+    title: {
+      file: review.fileName || review.path || '文档',
+      path: review.path,
+      counts: `+${model.added} −${model.removed}`,
+      status,
+    },
+    onChunkAction: (hunkId, action) => sendAction(action, sid, hunkId),
+  }).then((api) => {
+    if (renderSeq.get(sid) !== seq || !editor.isConnected) {
+      try { api.destroy?.(); } catch { /* noop */ }
+      return;
+    }
+    liveApi.set(sid, api);
+    api.setWaiting(!!u.waiting);
+  }).catch((e) => {
+    if (renderSeq.get(sid) !== seq || !editor.isConnected) return;
+    const msg = String((e && e.message) || e || 'unknown');
+    editor.replaceWith(errorBanner(`diff 审阅渲染失败（${msg}）`));
+  });
 }
 
 async function mountReview(sid) {
   const review = reviews.get(sid);
   if (!review) return;
   let pane = await findPane(review.path);
+  if (reviews.get(sid) !== review) return;
   if (!pane) {
     // Document tab is not open yet — open it at the reviewed path.
     window.dispatchEvent(new CustomEvent('workspace-open-item', {
@@ -210,6 +225,7 @@ async function mountReview(sid) {
       },
     }));
     await new Promise((r) => setTimeout(r, 120));
+    if (reviews.get(sid) !== review) return;
     pane = await findPane(review.path);
   }
   if (!pane) return;
@@ -217,10 +233,11 @@ async function mountReview(sid) {
   if (!host) {
     host = document.createElement('div');
     host.id = reviewContainerId(sid);
-    host.className = 'nf-de-review';
+    host.className = 'nf-de-review canvas-viewer-safe-top';
     host.setAttribute('data-review-id', review.reviewId || '');
     host.setAttribute('data-review-session', sid);
-    pane.insertBefore(host, pane.firstChild);
+    host.setAttribute('aria-label', `diff edit 审阅 · ${review.fileName || '文档'}`);
+    pane.appendChild(host);
   }
   renderReview(sid);
 }
@@ -305,4 +322,4 @@ function init() {
 
 init();
 
-export { consumePending, consumeState, consumeResolved };
+export { consumePending, consumeState, consumeResolved, buildDiffInput };
