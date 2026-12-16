@@ -865,15 +865,9 @@ body.mobile-layer .rm-sheet-item--manage {
 /* ── ⑤ 电脑端补齐（批 2c 审计：A2–A7 / B2–B6 / F3–F4）────────────────────
    与 ①–③ 同面（recording），全部消费既有令牌，零字面量。 */
 
-/* 侧栏面板头：动作组 = 直录 + 导入两枚玻璃圆钮（共享圆钮族 .g2-fab + .nf-glass，40×40 档）。 */
-.recording-panel-head-actions { display: flex; align-items: center; gap: var(--ds-space-1); flex: none; }
-.recording-import-btn,
-.recording-record-btn { flex: none; color: var(--ds-text-muted); }
-.recording-import-btn:hover,
-.recording-record-btn:hover { color: var(--ds-text); }
-.recording-import-btn[disabled],
-.recording-record-btn[disabled] { opacity: 0.5; cursor: default; }
-.recording-record-btn[aria-pressed="true"] { color: var(--color-danger); }
+/* 侧栏面板头：动作组 = 直录 + 导入两枚图标钮，收编进并排按钮胶囊 .ds-btn-row--icon
+   （造型/玻璃/态层单源归 button-row-spec；这里只保留定位钩子）。 */
+.recording-panel-head-actions { flex: none; }
 
 /* 导入关联项目（可选）：项目术语表的来源；没有可选项目时整行隐藏。 */
 .recording-project-row {

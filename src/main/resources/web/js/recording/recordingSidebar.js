@@ -748,11 +748,11 @@ export function mountRecordingSidebar() {
       panel,
       `<div class="panel-header">`
       + `<span class="panel-title">${escapeHtml(t('recording.list.title'))}</span>`
-      + `<span class="recording-panel-head-actions">`
-      + `<button type="button" class="recording-record-btn g2-fab nf-glass" id="recording-record-btn"`
+      + `<span class="ds-btn-row ds-btn-row--icon recording-panel-head-actions">`
+      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon recording-record-btn g2-fab" id="recording-record-btn"`
       + ` aria-pressed="false" title="${escapeHtml(t('recording.record.startBtn'))}" aria-label="${escapeHtml(t('recording.record.startBtn'))}">`
       + `${statusIcon('mic', 16)}</button>`
-      + `<button type="button" class="recording-import-btn g2-fab nf-glass" id="recording-import-btn"`
+      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon recording-import-btn g2-fab" id="recording-import-btn"`
       + ` title="${escapeHtml(t('recording.mobile.importBtn'))}" aria-label="${escapeHtml(t('recording.mobile.importBtn'))}">`
       + `${statusIcon('upload', 16)}</button>`
       + `</span>`
