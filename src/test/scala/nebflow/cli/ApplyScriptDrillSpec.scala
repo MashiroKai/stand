@@ -39,6 +39,7 @@ class ApplyScriptDrillSpec extends FunSuite:
   private val baseDir = sys.props.get("apply.drill.base").map(p => os.Path(p.trim, os.pwd))
   private val newJar = sys.props.get("apply.e2e.jar.new").map(p => os.Path(p.trim, os.pwd)).filter(os.exists)
   private val oldJar = sys.props.get("apply.e2e.jar.old").map(p => os.Path(p.trim, os.pwd)).filter(os.exists)
+
   private val launcherSrc = os.Path(
     sys.props.getOrElse("apply.drill.launcher", "C:\\Users\\admin\\AppData\\Local\\stand\\stand.cmd"),
     os.pwd
@@ -152,7 +153,10 @@ class ApplyScriptDrillSpec extends FunSuite:
     val code = p.exitValue()
     assert(code == 0, s"launcher start exited $code (log tail: ${tailOf(log)})")
     val oldV = UpdateStage.versionOfJar((os.list(installDir).map(_.last).filter(_.endsWith(".jar")).head)).get
-    assert(waitHealthy(port, oldV, 90).isDefined, s"old instance did not become healthy on $port (log tail: ${tailOf(log)})")
+    assert(
+      waitHealthy(port, oldV, 90).isDefined,
+      s"old instance did not become healthy on $port (log tail: ${tailOf(log)})"
+    )
 
   private def tailOf(path: os.Path, n: Int = 10): String =
     try
@@ -205,7 +209,7 @@ class ApplyScriptDrillSpec extends FunSuite:
     installDir: os.Path,
     taskName: String,
     tweak: DetachedApply.Plan => DetachedApply.Plan
-  ): DetachedApply.Plan => IO[Either[String, String]] = plan => {
+  ): DetachedApply.Plan => IO[Either[String, String]] = plan =>
     val p = tweak(
       plan.copy(
         dataRoot = root,
@@ -242,12 +246,14 @@ class ApplyScriptDrillSpec extends FunSuite:
                 pb.redirectErrorStream(true)
                 pb.redirectOutput(ProcessBuilder.Redirect.appendTo(out.toIO))
                 val proc = pb.start()
-                Right(s"drill detached apply script started (pid=${proc.pid()}, script=$script, task name '$taskName' never registered)")
-              }.attempt.map(_.getOrElse(Left("drill spawn failed")))
+                Right(
+                  s"drill detached apply script started (pid=${proc.pid()}, script=$script, task name '$taskName' never registered)"
+                )
+              }.attempt
+                .map(_.getOrElse(Left("drill spawn failed")))
           }
       }
     }
-  }
 
   private def cliText(r: CliResult): String =
     r match
@@ -257,7 +263,10 @@ class ApplyScriptDrillSpec extends FunSuite:
 
   private def hookScript(path: os.Path, marker: os.Path): Unit =
     val content =
-      s"""Add-Content -LiteralPath '${marker.toString.replace("'", "''")}' -Value ("phase=" + $$env:STAND_UPDATE_PHASE + " target=" + $$env:STAND_UPDATE_TARGET_VERSION)
+      s"""Add-Content -LiteralPath '${marker.toString.replace(
+          "'",
+          "''"
+        )}' -Value ("phase=" + $$env:STAND_UPDATE_PHASE + " target=" + $$env:STAND_UPDATE_TARGET_VERSION)
          |exit 0
          |""".stripMargin
     os.write.over(path, content, createFolders = true)
@@ -290,8 +299,15 @@ class ApplyScriptDrillSpec extends FunSuite:
     val settings = UpdateHooks.resolve(root)
     assert(settings.preStopHook.exists(_.endsWith("update-pre-stop.ps1")), settings.toString)
     assert(settings.postStartHook.exists(_.endsWith("update-post-start.ps1")), settings.toString)
-    assert(settings.dataPrecheck.enabled && settings.dataPrecheck.sourceDir.contains(copyDir.toString), settings.toString)
-    assertEquals(GatewayConfig.load.unsafeRunSync().port.value, port, "drill GatewayConfig must resolve the isolated port")
+    assert(
+      settings.dataPrecheck.enabled && settings.dataPrecheck.sourceDir.contains(copyDir.toString),
+      settings.toString
+    )
+    assertEquals(
+      GatewayConfig.load.unsafeRunSync().port.value,
+      port,
+      "drill GatewayConfig must resolve the isolated port"
+    )
 
     val installDir = root / "install"
     val launcher = copyLauncher(installDir)
@@ -402,7 +418,10 @@ class ApplyScriptDrillSpec extends FunSuite:
     assert(!installNames.contains("stand-assembly-2026.12.16-beta.99.jar"), installNames.toString)
     assert(installNames.exists(_.startsWith("stand-assembly-2026.12.16-beta.99.jar.bak-")), installNames.toString)
     assert(!os.exists(root / "logs" / "watchdog-paused"), "pause flag must be cleared")
-    assert(!os.exists(DetachedApply.applyDir(root) / "ROLLBACK-FAILED-alert.txt"), "no alert file for a recovered rollback")
+    assert(
+      !os.exists(DetachedApply.applyDir(root) / "ROLLBACK-FAILED-alert.txt"),
+      "no alert file for a recovered rollback"
+    )
     println(s"[drill-rollback-ok] oldPid=$oldPid listener=$listener oldV=$oldV state=${st.phase}")
     println(s"[drill-rollback-ok] ${stopDrillInstance(root, port, "rollback-ok")}")
     os.write.over(
@@ -450,7 +469,8 @@ class ApplyScriptDrillSpec extends FunSuite:
         ),
         fetchHealthVersion = IO.pure(Some(oldV)),
         settings = settings,
-        doPrecheck = Some((_, _, _) => IO.pure(Right("drill: precheck bypassed to exercise the rollback-failure alert")))
+        doPrecheck =
+          Some((_, _, _) => IO.pure(Right("drill: precheck bypassed to exercise the rollback-failure alert")))
       )
       .unsafeRunSync()
     val text = cliText(r)
@@ -459,7 +479,10 @@ class ApplyScriptDrillSpec extends FunSuite:
     val st = waitFinalState(root, 240)
     assertEquals(st.phase, "failed", s"state=$st log=${tailOf(DetachedApply.logPath(root), 20)}")
     val alert = DetachedApply.applyDir(root) / "ROLLBACK-FAILED-alert.txt"
-    assert(os.exists(alert), s"rollback failure must write the alert file; log=${tailOf(DetachedApply.logPath(root), 20)}")
+    assert(
+      os.exists(alert),
+      s"rollback failure must write the alert file; log=${tailOf(DetachedApply.logPath(root), 20)}"
+    )
     val alertText = os.read(alert)
     assert(alertText.contains("ROLLBACK FAILED"), alertText)
     assert(alertText.contains(port.toString), alertText)
@@ -478,4 +501,3 @@ class ApplyScriptDrillSpec extends FunSuite:
       s"state=failed oldPid=$oldPid alert=$alert\n$text\n"
     )
   }
-

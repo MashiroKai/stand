@@ -156,14 +156,14 @@ class UpdateHooksSpec extends FunSuite:
     assert(UpdateHooks(logMarkerDeadlineSec = 0).validate.isLeft)
     assert(UpdateHooks(dataPrecheck = DataPrecheckSettings(enabled = true, maxFiles = 0)).validate.isLeft)
     assert(
-      UpdateHooks(dataPrecheck = DataPrecheckSettings(enabled = true, maxBytes = DataPrecheckSettings.HardMaxBytes + 1))
-        .validate
-        .isLeft
+      UpdateHooks(dataPrecheck =
+        DataPrecheckSettings(enabled = true, maxBytes = DataPrecheckSettings.HardMaxBytes + 1)
+      ).validate.isLeft
     )
     assert(
-      UpdateHooks(dataPrecheck = DataPrecheckSettings(enabled = true, sourceDir = Some((r / "nope").toString)))
-        .validate
-        .isLeft
+      UpdateHooks(dataPrecheck =
+        DataPrecheckSettings(enabled = true, sourceDir = Some((r / "nope").toString))
+      ).validate.isLeft
     )
   }
 
