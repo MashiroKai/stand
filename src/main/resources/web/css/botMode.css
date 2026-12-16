@@ -354,7 +354,7 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   align-items: center;
   gap: 14px;
   padding: 12px;
-  border-radius: var(--ds-radius-card);
+  border-radius: var(--ds-radius-xl);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   box-sizing: border-box;
@@ -1151,7 +1151,7 @@ body.mobile-layer .bot-subpage-scroll {
   box-sizing: border-box;
   margin-top: 6px;
   padding: 10px 12px;
-  border-radius: var(--ds-radius-card);
+  border-radius: var(--ds-radius-xl);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-sunken);
   display: flex;
@@ -1740,7 +1740,7 @@ body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
   max-width: 100%;
   min-width: 0;
   padding: 8px 12px;
-  border-radius: var(--ds-radius-card, 12px);
+  border-radius: var(--ds-radius-xl, 12px);
   background: linear-gradient(180deg, var(--ask-card-top), var(--ask-card-bot));
   border: 1px solid var(--ask-card-bd);
   box-shadow: var(--ask-card-shadow), var(--ask-card-highlight);
@@ -2209,7 +2209,7 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border-radius: var(--ds-radius-card, 10px);
+  border-radius: var(--ds-radius-xl, 10px);
   border: 1px solid var(--ask-card-bd, rgba(128, 128, 128, 0.22));
   background: linear-gradient(180deg, var(--ask-card-top, rgba(59, 130, 246, 0.06)), var(--ask-card-bot, rgba(59, 130, 246, 0.02)));
   padding: 8px 11px;

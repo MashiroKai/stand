@@ -1050,7 +1050,7 @@ body:not(.mobile-layer) #settings-profile-overlay .sp-modal-body {
   line-height: 17px;
   color: var(--ds-text-muted, var(--color-text-muted));
 }
-.sp-note-warn { padding-bottom: 0; color: var(--ds-text-secondary, var(--color-text-secondary)); }
+.sp-note-warn { padding-bottom: 0; color: var(--ds-text-muted, var(--color-text-secondary)); }
 
 
 /* ── Config Cards (Providers) ──────────────────────────────────────────── */
@@ -2664,7 +2664,7 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   border-color: rgb(var(--sapphire) / 0.22);
 }
 .plugins-type-pill.project {
-  color: var(--ds-accent-text, rgb(var(--sapphire)));
+  color: rgb(var(--sapphire));
   background: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 10%, transparent);
   border-color: color-mix(in srgb, var(--ds-accent, rgb(var(--sapphire))) 24%, transparent);
   max-width: 240px;

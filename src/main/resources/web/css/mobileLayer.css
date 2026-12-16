@@ -1038,7 +1038,7 @@ body.mobile-layer .mobile-subpage-seg::-webkit-scrollbar { display: none; }
 body.mobile-layer .mobile-subpage-seg > button {
   flex: 0 0 auto;
   height: 32px;
-  padding: 0 var(--ds-space-3h, 14px);
+  padding: 0 var(--ds-space-3, 14px);
   border: 0;
   border-radius: var(--ds-radius-pill);
   background: transparent;
@@ -1913,7 +1913,7 @@ body.mobile-layer #memory-modal .memory-tabs::-webkit-scrollbar { display: none;
 body.mobile-layer #memory-modal .memory-tab {
   flex: 0 0 auto;
   height: 32px;
-  padding: 0 var(--ds-space-3h, 14px);
+  padding: 0 var(--ds-space-3, 14px);
   border-radius: var(--ds-radius-pill);
   white-space: nowrap;
 }
@@ -4926,7 +4926,6 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-pct {
   color: #fff;
 }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-ring.att-finalizing .att-progress-pct {
-  font-size: 8px;
   letter-spacing: -0.04em;
 }
 /* ⑤ ✕ 删除角标：盒子从「胶囊」缩成 28px 方盒后沿用既有 -4px 悬出位
