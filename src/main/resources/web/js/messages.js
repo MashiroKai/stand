@@ -4191,8 +4191,32 @@ export function previewAttachmentOf(att, card, kind, src) {
       if (kind === 'device' && source.kind === 'blob' && source.file) item.blob = source.file;
       else if (kind === 'device' && source.kind === 'path' && source.path) item.path = source.path;
       else if (att && att.id) {
-        try { item.blob = (await api.downloadAttachment(att.id)).blob; }
-        catch (err) { if (!thumbUrl) throw err; item = { kind: mediaType, name, src: thumbUrl }; }
+        // 媒体压缩批 P1（Q1=C · §2.6）：好友/群图片附件**不再点开即整件下载** ——
+        // 先显已在本地的预览（内联 b64 / 账本或直显的缩略），原件按需由「查看原图
+        // N MB」按钮触发（判据 原件≥100KiB 且 ≥显示图×1.5 自动隐藏无原图场景）。
+        const imageAtt = mediaType === 'image';
+        const previewField = imageAtt ? readPreviewField(att) : null;
+        const inlinePreview = previewField ? previewDataUrlOf(att) : '';
+        const pv = inlinePreview || thumbUrl;
+        if (imageAtt && pv) {
+          item = {
+            kind: 'image',
+            name,
+            src: pv,
+            previewSrc: pv,
+            previewBytes: previewField ? Number(previewField.size) || 0 : 0,
+            originalSize: Number(att.size) || 0,
+            attId: att.id,
+            /** @param {{ onProgress?: (p: any) => void }} [opts] */
+            fetchOriginal: async (opts = {}) => {
+              const { blob } = await api.downloadAttachment(att.id, { onProgress: opts && opts.onProgress });
+              return blob;
+            },
+          };
+        } else {
+          try { item.blob = (await api.downloadAttachment(att.id)).blob; }
+          catch (err) { if (!thumbUrl) throw err; item = { kind: mediaType, name, src: thumbUrl }; }
+        }
       }
       const rowWrap = card && card.closest ? card.closest('[data-message-id]') : null;
       const onQuote = rowWrap && typeof /** @type {any} */ (rowWrap).__nfFmQuote === 'function'

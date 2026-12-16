@@ -89,6 +89,8 @@ export function renderAttachmentFace(att, opts) {
     img.className = 'att-thumb';
     img.alt = nameText;
     img.draggable = false;
+    // 媒体压缩批 P0（修 G3）：28px 附件格按盒子取缩略宽（96px = clamp(28*2,96,1600)）。
+    img.dataset.nfThumbW = '96';
     const thumbRoot = root;
     // A thumbnail that cannot be shown stays in the strip as a failed item; its retry control loads this
     // one thumbnail again and touches nothing else.

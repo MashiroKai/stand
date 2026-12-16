@@ -427,3 +427,86 @@ body.mobile-layer .nf-lightbox-nav { display: none; }
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
+
+/* ── 媒体压缩批 P1（2026-12-16）：「查看原图」胶囊 + 视频大小 chip ───────────────
+   底部居中，安全区上方 56px（与画廊页码 bottom:20px 错开一档，不互相盖）。
+   状态：可用（默认）/ loading（转圈 + 百分比）/ chip（已加载原图，不可点）/ error（可重试）。 */
+.nf-lightbox-origin {
+  position: absolute;
+  left: 50%;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(22 22 26 / 0.78);
+  color: #fff;
+  font-size: var(--ds-fs-meta);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 150ms ease;
+}
+.nf-lightbox-origin:hover { opacity: 0.92; }
+.nf-lightbox-origin:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.nf-lightbox-origin.chip { cursor: default; opacity: 1; }
+.nf-lightbox-origin.chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+.nf-lightbox-origin.loading { cursor: progress; opacity: 0.9; }
+.nf-lightbox-origin.loading::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.35);
+  border-top-color: #fff;
+  animation: nf-lb-origin-spin 0.8s linear infinite;
+}
+@keyframes nf-lb-origin-spin { to { transform: rotate(360deg); } }
+.nf-lightbox-origin.error { color: #ffd98a; }
+@media (prefers-reduced-motion: reduce) {
+  .nf-lightbox-origin { transition: none; }
+  .nf-lightbox-origin.loading::before { animation: none; }
+}
+.nf-lightbox-media-meta {
+  position: absolute;
+  left: 50%;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(22 22 26 / 0.72);
+  color: #fff;
+  font-size: var(--ds-fs-meta);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.nf-lightbox-media-meta .nf-lightbox-video-quality {
+  pointer-events: auto;
+  border: 1px solid rgb(255 255 255 / 0.32);
+  border-radius: var(--ds-radius-pill);
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+  font-size: inherit;
+  line-height: 1.3;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.nf-lightbox-media-meta .nf-lightbox-video-quality:hover {
+  background: rgb(255 255 255 / 0.22);
+}

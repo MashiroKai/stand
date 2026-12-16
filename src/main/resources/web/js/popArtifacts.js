@@ -57,7 +57,9 @@ import { t } from './i18n.js';
 import { EVENTS } from './events.js';
 import state from './state.js';
 import { escapeHtml, smartScroll, localizeToolLabel, localizeToolSummary } from './utils.js';
-import { ticketUrl, reMint, ticketRejects } from './nfTicket.js';
+import { ticketUrl, reMint, ticketRejects, ticketSizeOf, videoPosterUrl } from './nfTicket.js';
+// 媒体压缩批 P0（2026-12-16）：缩略宽度单源（按盒子取 ?w=）与 GIF 规则（叶子模块，零环）。
+import { previewWidth, resolveThumbWidth, thumbWidthForPath, formatBytes } from './mediaThumbWidth.js';
 // 跨机 Pop 批（2026-11-29）：远端引用件的媒体水合腿——每次渲染回来源设备重验
 // 授权/新鲜度后取新鲜 pickup 落点（叶子模块，零环）。
 import { popReadRemote } from './popRemoteRead.js';
@@ -237,11 +239,7 @@ export function popArtifactFromInput(label, inputJson) {
 /* ─────────────── shared bits ─────────────── */
 
 function humanSize(bytes) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n < 0) return '';
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + ' KB';
-  return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+  return formatBytes(bytes);
 }
 
 /** Icon glyph + color family for a file-card icon (by extension). Exported for
@@ -259,19 +257,6 @@ import { fileIconStyle, extOf } from './fileIcon.js';
 
 const FWD_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.2 5.1c0-.86 1.02-1.3 1.65-.73l7.06 6.4c.44.4.44 1.08 0 1.48l-7.06 6.4c-.63.57-1.65.13-1.65-.73v-2.9c-4.3.14-7.02 1.42-9.06 4.06-.5.65-1.55.2-1.4-.6.9-4.7 3.9-8.5 10.46-8.9V5.1z"/></svg>';
 
-/** 媒体**脸**的预览目标宽（媒体加载慢批 2026-11-19 · 作者裁定 D5-A）。
- *
- *  首屏只取预览、点开才取原图：脸按「视口宽 × DPR」取缩略（服务端
- *  `/api/nf-obj/<cid>/<name>?w=<px>`），灯箱 / 查看器**不带** width ⇒ 仍取原件。
- *  封顶 1600（控制台消息列不会更宽），下限 240 防 0 / 异常值。
- *
- *  不改 Pop 语义：脸渲染的仍是同一张图（只是取回的字节按显示尺寸），点开仍是原图。 */
-function previewWidth() {
-  const vw = Number(window.innerWidth) || 0;
-  const dpr = Number(window.devicePixelRatio) || 1;
-  const px = Math.round(vw * dpr);
-  return Math.min(Math.max(px, 240), 1600);
-}
 
 /** Error handlers installed by the last `hydrateMedia` run per element (see the retry note inside). */
 const hydrationHandlers = new WeakMap();
@@ -414,7 +399,7 @@ export function hydrateMedia(el, item, onFail) {
         if (!el.isConnected || el.dataset.nfMediaFailed === '1') return;
         try {
           if (el.src && el.src.startsWith('blob:')) {
-            const w = previewWidth();
+            const w = Number(el.dataset.nfThumbUsed) || previewWidth();
             await Promise.all([
               nfCacheDrop('nf:' + path),
               nfCacheDrop('nf:' + path + '@w' + w),
@@ -443,7 +428,14 @@ export function hydrateMedia(el, item, onFail) {
       return;
     }
 
-    nfViewerUrl({ absPath: path, objectUrl: null, pane: el, width: previewWidth() })
+    // 媒体压缩批 P0（修 G3）：缩略宽按**盒子**取（clamp(ceil(boxW*dpr),96,1600)）——
+    // 28px 附件格不拉 240px、气泡不拉整屏宽；GIF ≤2MiB 直Serve 原图（保持动画）。
+    resolveThumbWidth(el, previewWidth()).then((boxW) => {
+      const sizeHint = Number(item.size) || ticketSizeOf(path) || 0;
+      const width = thumbWidthForPath(path, sizeHint, boxW);
+      el.dataset.nfThumbUsed = String(width || 0);
+      return nfViewerUrl({ absPath: path, objectUrl: null, pane: el, width });
+    })
       .then(url => { if (el.isConnected && !healing && !el.dataset.nfMediaFailed) el.src = url; })
       .catch(() => { if (!healing && !el.dataset.nfMediaFailed) legacyTicketFace(); });
 
@@ -578,7 +570,9 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     const expandedFace = interactive === 'expanded';
     const video = document.createElement('video');
     video.className = 'pop-video';
-    video.preload = 'metadata';
+    // 媒体压缩批 P1（§2.3.1 / AC-5）：首屏**零视频字节** —— preload=none，封面由
+    // 持久 poster（`?poster=1`）承担；点播放/点开才走 `/api/nf-file` 票据 Range 流式。
+    video.preload = 'none';
     video.playsInline = true;
     video.dataset.nfName = item.name || item.path || '';
     // askuser-media 批（2026-11-18）：`item.poster` = 调用方自带的**静帧封面**
@@ -586,7 +580,8 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     // 任何一帧」时显示，故与既有「内容封面」抓帧（videoCover.js，解出帧后覆盖层
     // 淡出让位）天然分工：poster 先行、抓帧随后、两者都缺 ⇒ 现状黑底 + 播放键。
     // 单点在此 ⇒ 叠卡面 / 展开面 / 单件 flat 面三个宿主同时获得该支持。
-    if (typeof item.poster === 'string' && item.poster.trim()) video.poster = item.poster.trim();
+    const ownPoster = typeof item.poster === 'string' && item.poster.trim();
+    if (ownPoster) video.poster = item.poster.trim();
     // Expanded face: native controls from the start. Stack face: the ring is
     // the affordance while paused; controls appear while playing.
     video.controls = expandedFace;
@@ -599,6 +594,14 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     const chip = document.createElement('div');
     chip.className = 'dur-chip';
     chip.textContent = '';
+    // 媒体压缩批 P1（§2.6.7）：气泡面显示视频大小（微信式带字节数）；大小未知则隐藏。
+    const sizeChip = document.createElement('div');
+    sizeChip.className = 'media-size-chip';
+    {
+      const rawSize = Number(item.size) || (item.path ? ticketSizeOf(item.path) : 0) || 0;
+      sizeChip.textContent = rawSize > 0 ? t('media.videoSize', { size: formatBytes(rawSize) }) : '';
+      sizeChip.style.display = rawSize > 0 ? '' : 'none';
+    }
     video.addEventListener('loadedmetadata', () => {
       // The video's own frame ratio drives the box (zcode-484 D1/D3) — and it
       // is the ONLY point where `videoWidth/videoHeight` are known, so the
@@ -628,7 +631,7 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     } else {
       ring.style.display = 'none';
     }
-    wrap.append(video, ring, chip, progress);
+    wrap.append(video, ring, chip, sizeChip, progress);
     // video-cover 批（2026-11-05）：播放面/叠卡面/展开面**同一处**挂内容封面
     // （本函数是视频面的唯一出口 ⇒ 三个宿主零第二套实现）。封面插在 video 之后、
     // ring 之前：DOM 层序即视觉层序（播放键与时长仍在封面上方）。
@@ -636,7 +639,32 @@ function mediaFace(item, interactive, natural, hydrate = true) {
     // UI-G 闸（与本文件 883/896 行的 motionEnabled 同一条口径）：子代理/流程弹窗
     // = 静态窗，零额外工作 —— 抓帧是一次 seek 解码 + 一条 seek 守卫定时器，属装饰性
     // 工作，静态窗一律不挂（代价：静态窗的视频面仍是现状面，已在本批报告申报）。
-    if (motionEnabled()) attachVideoCover(video, { alt: item.name || '' });
+    //
+    // 媒体压缩批 P1（§2.3.1，AC-5）：封面优先级 = 调用方自带 poster → 服务端持久
+    // poster（`?poster=1`，内容寻址 immutable）→ 无 poster 才回退 videoCover 抓帧
+    // （历史视频首见会拉一次 metadata；抓到后回传登记 → 第二台设备 0 字节）。
+    {
+      let coverAttached = false;
+      const attachCover = () => {
+        if (coverAttached || !motionEnabled()) return;
+        coverAttached = true;
+        attachVideoCover(video, { alt: item.name || '', path: item.path || '' });
+      };
+      if (ownPoster) {
+        // 调用方已有封面：不抓帧（避免 preload=none 下无意义的 4s 等待）。
+      } else if (item.path) {
+        videoPosterUrl(item.path).then((url) => {
+          if (!url || !video.isConnected) { if (!url) attachCover(); return; }
+          // 先探一张图确认 poster 存在（404 ⇒ 静默回退抓帧；浏览器按 immutable 缓存）。
+          const probe = new Image();
+          probe.onload = () => { if (video.isConnected) video.poster = url; };
+          probe.onerror = () => attachCover();
+          probe.src = url;
+        }).catch(() => attachCover());
+      } else {
+        attachCover();
+      }
+    }
   } else {
     const img = document.createElement('img');
     img.className = 'pop-img';

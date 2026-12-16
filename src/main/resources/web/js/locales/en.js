@@ -3291,6 +3291,16 @@ export default {
   'lightbox.loading': 'Loading…',
   'lightbox.loadError': 'Failed to load image',
   'lightbox.clickHint': 'Click to view the full-size image',
+  'lightbox.viewOriginal': 'View original',
+  'lightbox.viewOriginalSize': 'View original {size}',
+  'lightbox.originalLoadingUnknown': 'Loading original…',
+  'lightbox.originalLoaded': 'Original',
+  'lightbox.originalRetry': 'View original · Retry',
+  'lightbox.originalProgress': 'Loading original {pct}%',
+  'media.videoSize': 'Video {size}',
+  'media.originalVideo': 'Original video {size}',
+  'media.smoothStream': 'Smooth 720p',
+  'media.originalQuality': 'Original {size}',
   // Mobile image gallery (mobile-image-lightbox batch 2026-11-17): the explicit
   // secondary entry keeping the P16 direct-open capability.
   // Diagram viewer (mermaid-viewer-stability batch 2026-11-06)

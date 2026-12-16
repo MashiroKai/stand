@@ -457,6 +457,12 @@ export function cachedTicket(path) {
   return hit ? hit.t : '';
 }
 
+/** 已铸票路径的字节大小（无票/未知 ⇒ 0）。媒体压缩批 P0：GIF 2MiB 阈值与按钮门槛用。 */
+export function ticketSizeOf(path) {
+  const hit = cache.get(path);
+  return hit && Number.isFinite(hit.size) ? hit.size : 0;
+}
+
 /** Build a URL from an already-known ticket (no await). */
 export function urlWithTicket(path, ticket) {
   const base = '/api/nf-file?path=' + encodeURIComponent(path);
@@ -508,6 +514,27 @@ export function objUrl(path, cid, width) {
   const w = Number(width);
   const q = Number.isFinite(w) && w > 0 ? `?w=${Math.round(w)}` : '';
   return `/api/nf-obj/${encodeURIComponent(cid)}/${encodeURIComponent(objNameOf(path))}${q}`;
+}
+
+/** 视频持久封面 URL（媒体压缩批 P1）：`/api/nf-obj/<cid>/<name>?poster=1`；无 cid ⇒ ''。 */
+export function posterUrl(path, cid) {
+  return cid ? objUrl(path, cid) + '?poster=1' : '';
+}
+
+/** 异步版：先合帧铸票（拿 cid），无 cid（>64MiB/不可读）⇒ ''（调用方回退抓帧）。 */
+export async function videoPosterUrl(path, opts) {
+  await mintTicketsQueued([path], opts);
+  return posterUrl(path, cidOf(path));
+}
+
+/** 视频 720p 预览码流 URL（媒体压缩批 P2）：`/api/nf-obj/<cid>/<name>?vp=1`；无 cid ⇒ ''。 */
+export function videoPreviewUrlOf(path, cid) {
+  return cid ? objUrl(path, cid) + '?vp=1' : '';
+}
+
+export async function videoPreviewUrl(path, opts) {
+  await mintTicketsQueued([path], opts);
+  return videoPreviewUrlOf(path, cidOf(path));
 }
 
 /**

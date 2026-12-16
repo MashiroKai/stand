@@ -42,7 +42,12 @@
 import { t } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { createIconsIn } from './utils.js';
-import { reMint, decodePathParam, contentAddressedUrl, ticketRejects } from './nfTicket.js';
+import {
+  reMint, decodePathParam, contentAddressedUrl, ticketRejects, ticketSizeOf, videoPosterUrl,
+  cidOf, videoPreviewUrlOf, videoPreviewUrl,
+} from './nfTicket.js';
+// 媒体压缩批 P1（2026-12-16）：字节格式化与 L1 缩略宽度单源。
+import { formatBytes, thumbWidthForPath } from './mediaThumbWidth.js';
 import { figureSize } from './fenceKit.js';
 // 媒体点击统一批（P16 · 2026-11-11 作者令「电脑端的媒体统一都是canvas打开，手机端
 // 的媒体统一都是直接打开」）：markdown 气泡图与帧消息图片两类入口的分流单点。
@@ -138,6 +143,21 @@ let favBtnEl = null;
 /** @type {{path: string, title: string}|null} */
 let currentFavTarget = null;
 let quoteBtnEl = null;
+/** 媒体压缩批 P1（§2.6）：「查看原图」胶囊 + 视频大小提示 chip（单例，ensureDom 建）。 */
+let origBtnEl = null;
+let mediaMetaEl = null;
+/** 'hidden' | 'available' | 'loading' | 'loaded' | 'error' */
+let origState = 'hidden';
+let origAction = null;
+let origLoadArgs = null;
+/** 原图加载序号：切图/关闭/重试时作废在飞的旧加载回答。 */
+let origSeq = 0;
+/** 媒体压缩批 P2（§5.3）：画廊视频默认「流畅 720p」预览码流（`?vp=1`），可切「原画质」。 */
+let galVideoMode = 'smooth'; // 'smooth' | 'original'
+let galVideoSmoothUrl = '';
+let galVideoOrigUrl = '';
+let galVideoRawSize = 0;
+let galVideoSwitchSeq = 0;
 /** @type {((item: any, index: number) => any)|null} */
 let currentQuoteHandler = null;
 /** @type {((item: any, index: number) => any)|null} */
@@ -488,7 +508,23 @@ function ensureDom() {
   statusEl = document.createElement('div');
   statusEl.className = 'nf-lightbox-status';
 
-  overlayEl.append(closeBtn, favBtnEl, quoteBtnEl, imgEl, statusEl);
+  // 媒体压缩批 P1（§2.6）：底部居中胶囊「查看原图 N MB」（点击才取原件）——只在
+  // 确实存在更大原件时出现（判据见 shouldOfferOriginal）；加载完变「原图」chip。
+  origBtnEl = document.createElement('button');
+  origBtnEl.type = 'button';
+  origBtnEl.className = 'nf-lightbox-origin';
+  origBtnEl.style.display = 'none';
+  origBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (origState === 'loading' || origState === 'loaded') return;
+    if (typeof origAction === 'function') origAction();
+  });
+  // 视频大小 / Phase 2 画质切换的底部提示 chip（图片态隐藏）。
+  mediaMetaEl = document.createElement('div');
+  mediaMetaEl.className = 'nf-lightbox-media-meta';
+  mediaMetaEl.style.display = 'none';
+
+  overlayEl.append(closeBtn, favBtnEl, quoteBtnEl, imgEl, statusEl, origBtnEl, mediaMetaEl);
   // Backdrop click closes; clicks on the image itself do not.
   // 画廊态多一道「刚拖完」闸：跟手拖动松手会续派一次 click 到遮罩（指针捕获把它
   // 重定向到浮层），那一枚不当作关闭 —— 闸是**一次性旗标**（拖动收尾置位、这一枚
@@ -872,6 +908,239 @@ export function openDiagramLightbox(svg) {
  * @param {string} [alt]
  * @param {string} [path] proxied local path (derived from `src` when omitted)
  */
+/* ── 「查看原图」与视频 meta（媒体压缩批 P1 · 设计稿 §2.6 / AC-3 / AC-4）────────
+   · 按钮门槛（§3）：原件 ≥ 100 KiB **且** 原件 ≥ 显示图字节 × 1.5（小图/无原图场景
+     自动隐藏 —— 主会话破坏性压缩后原件与显示图同一份 ⇒ 1.5× 不成立）；
+   · 快路① 账本命中原件 ⇒ 直显原图、不出现按钮（0 请求复用保留）；
+   · 快路② 预览已解码 ⇒ 立即显示压缩图，**不再后台自动拉原图** —— 等用户点按钮；
+   · 加载中显示 `原图加载中 N%`（Content-Length 可得则百分比）；失败变
+     `查看原图 · 重试` + 状态行 loadError，不阻断压缩图浏览；成功变 `原图` chip。 */
+const ORIG_MIN_BYTES = 100 * 1024;
+const ORIG_SCALE = 1.5;
+
+function shouldOfferOriginal(originalSize, displayedBytes) {
+  const orig = Number(originalSize) || 0;
+  if (orig < ORIG_MIN_BYTES) return false;
+  const disp = Number(displayedBytes) || 0;
+  if (!(disp > 0)) return false;
+  return orig >= disp * ORIG_SCALE;
+}
+
+/** 正在显示的图字节数：data: 算术 / blob: 本地读（零网络）/ 已缓存的 ?w= 内容寻址 URL。 */
+async function displayedBytesOf(src) {
+  if (typeof src !== 'string' || !src) return 0;
+  if (src.startsWith('data:')) {
+    const i = src.indexOf(',');
+    if (i < 0) return 0;
+    return Math.floor((src.length - i - 1) * 3 / 4);
+  }
+  try {
+    if (src.startsWith('blob:')) {
+      const r = await fetch(src);
+      return (await r.blob()).size;
+    }
+    if (/^\/api\/nf-obj\//.test(src)) {
+      // 同一 URL 浏览器 immutable 缓存命中（零网络）；取不到则按未知处理。
+      const r = await fetch(src, { credentials: 'same-origin' });
+      if (!r.ok) return 0;
+      return (await r.blob()).size;
+    }
+  } catch (e) { /* 未知 ⇒ 0 */ }
+  return 0;
+}
+
+function resetOriginUi() {
+  origState = 'hidden';
+  origAction = null;
+  origLoadArgs = null;
+  origSeq += 1;
+  if (origBtnEl) {
+    origBtnEl.style.display = 'none';
+    origBtnEl.className = 'nf-lightbox-origin';
+    origBtnEl.disabled = false;
+    origBtnEl.textContent = '';
+  }
+  if (mediaMetaEl) { mediaMetaEl.style.display = 'none'; mediaMetaEl.style.pointerEvents = ''; mediaMetaEl.textContent = ''; }
+  galVideoMode = 'smooth';
+  galVideoSmoothUrl = '';
+  galVideoOrigUrl = '';
+  galVideoRawSize = 0;
+  galVideoSwitchSeq += 1;
+  if (overlayEl) {
+    overlayEl.removeAttribute('data-nf-lb-orig');
+    overlayEl.removeAttribute('data-nf-lb-orig-shown');
+  }
+}
+
+function setMediaMeta(text) {
+  if (!mediaMetaEl) return;
+  mediaMetaEl.textContent = text || '';
+  mediaMetaEl.style.display = text ? '' : 'none';
+}
+
+/** 画廊视频底部信息条：有预览码流时带「流畅 720p / 原画质 N MB」切换按钮。 */
+function renderVideoMeta() {
+  if (!mediaMetaEl) return;
+  mediaMetaEl.textContent = '';
+  const size = galVideoRawSize;
+  if (!galVideoSmoothUrl || !galVideoOrigUrl) {
+    setMediaMeta(size > 0 ? t('media.originalVideo', { size: formatBytes(size) }) : '');
+    return;
+  }
+  const label = document.createElement('span');
+  label.textContent = galVideoMode === 'smooth'
+    ? t('media.smoothStream')
+    : (size > 0 ? t('media.originalVideo', { size: formatBytes(size) }) : t('media.originalQuality', { size: '' }));
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'nf-lightbox-video-quality';
+  btn.textContent = galVideoMode === 'smooth'
+    ? t('media.originalQuality', { size: size > 0 ? formatBytes(size) : '' })
+    : t('media.smoothStream');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleVideoQuality();
+  });
+  mediaMetaEl.append(label, btn);
+  mediaMetaEl.style.display = '';
+  mediaMetaEl.style.pointerEvents = 'auto';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-video-mode', galVideoMode);
+}
+
+function videoOrigUrlOf(item) {
+  if (typeof item.previewSrc === 'string' && item.previewSrc) return item.previewSrc;
+  if (item.path && typeof item.resolver === 'function') {
+    try { const u = item.resolver(item.path); if (u) return u; } catch (e) { /* fallthrough */ }
+  }
+  return '';
+}
+
+function toggleVideoQuality() {
+  if (!galMediaEl || galMediaEl.tagName !== 'VIDEO') return;
+  const nextMode = galVideoMode === 'smooth' ? 'original' : 'smooth';
+  const target = nextMode === 'smooth' ? galVideoSmoothUrl : galVideoOrigUrl;
+  if (!target) return;
+  galVideoMode = nextMode;
+  galVideoSwitchSeq += 1;
+  const sw = galVideoSwitchSeq;
+  const media = /** @type {HTMLVideoElement} */ (galMediaEl);
+  const keepTime = media.currentTime || 0;
+  const wasPlaying = !media.paused && !media.ended;
+  renderVideoMeta();
+  media.addEventListener('loadedmetadata', () => {
+    if (sw !== galVideoSwitchSeq || !media.isConnected) return;
+    if (keepTime > 0) { try { media.currentTime = keepTime; } catch (e) { /* noop */ } }
+    if (wasPlaying) media.play().catch(() => {});
+  }, { once: true });
+  media.addEventListener('error', () => {
+    if (sw !== galVideoSwitchSeq || !media.isConnected) return;
+    if (galVideoMode === 'smooth' && galVideoOrigUrl) {
+      // 预览码流加载失败 ⇒ 诚实回退原画质（不卡在黑屏）。
+      galVideoMode = 'original';
+      renderVideoMeta();
+      media.src = galVideoOrigUrl;
+      media.play().catch(() => {});
+    }
+  }, { once: true });
+  media.src = target;
+}
+
+function setOriginAvailable(sizeBytes, loaderArgs) {
+  if (!origBtnEl) return;
+  origLoadArgs = loaderArgs;
+  origState = 'available';
+  origAction = () => { void runOriginalLoad(); };
+  origBtnEl.className = 'nf-lightbox-origin';
+  origBtnEl.disabled = false;
+  origBtnEl.textContent = Number(sizeBytes) > 0
+    ? t('lightbox.viewOriginalSize', { size: formatBytes(sizeBytes) })
+    : t('lightbox.viewOriginal');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'available');
+}
+
+function setOriginLoading(pct) {
+  if (!origBtnEl) return;
+  origState = 'loading';
+  origBtnEl.className = 'nf-lightbox-origin loading';
+  origBtnEl.disabled = true;
+  origBtnEl.textContent = pct >= 0
+    ? t('lightbox.originalProgress', { pct })
+    : t('lightbox.originalLoadingUnknown');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'loading');
+}
+
+function setOriginLoaded() {
+  if (!origBtnEl) return;
+  origState = 'loaded';
+  origAction = null;
+  origBtnEl.className = 'nf-lightbox-origin chip';
+  origBtnEl.disabled = true;
+  origBtnEl.textContent = t('lightbox.originalLoaded');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'loaded');
+}
+
+function setOriginError() {
+  if (!origBtnEl) return;
+  origState = 'error';
+  origAction = () => { void runOriginalLoad(); };
+  origBtnEl.className = 'nf-lightbox-origin error';
+  origBtnEl.disabled = false;
+  origBtnEl.textContent = t('lightbox.originalRetry');
+  origBtnEl.style.display = '';
+  if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig', 'error');
+}
+
+/** 点击「查看原图」后的加载腿（localPath ⇒ 账本/内容寻址原件；好友群 ⇒ fetchOriginal）。 */
+async function runOriginalLoad() {
+  const args = origLoadArgs;
+  if (!args || origState === 'loading' || origState === 'loaded') return;
+  const mySeq = ++origSeq;
+  const seqAtStart = openSeq;
+  setOriginLoading(-1);
+  const onProgress = (loaded, total) => {
+    if (mySeq !== origSeq || seqAtStart !== openSeq || origState !== 'loading') return;
+    if (Number.isFinite(total) && total > 0) {
+      const pct = Math.min(100, Math.round((Number(loaded) / total) * 100));
+      setOriginLoading(pct);
+    }
+  };
+  try {
+    let url = '';
+    if (args.localPath) {
+      const r = await nfViewerSource({ absPath: args.localPath, objectUrl: null, pane: overlayEl, onProgress });
+      url = r.url || '';
+    } else if (typeof args.fetchOriginal === 'function') {
+      const got = await args.fetchOriginal({ onProgress });
+      const blob = got && got.blob ? got.blob : got;
+      if (!blob) throw new Error('original-empty');
+      url = URL.createObjectURL(blob);
+    } else {
+      throw new Error('original-unavailable');
+    }
+    if (mySeq !== origSeq || seqAtStart !== openSeq) {
+      if (url && url.startsWith('blob:') && url !== objectUrl) { try { URL.revokeObjectURL(url); } catch (e) { /* noop */ } }
+      return;
+    }
+    if (!url) throw new Error('original-empty');
+    releaseObjectUrl();
+    objectUrl = url;
+    imgEl.classList.remove('loaded');
+    imgEl.src = url;
+    statusEl.style.display = 'none';
+    setOriginLoaded();
+    if (overlayEl) overlayEl.setAttribute('data-nf-lb-orig-shown', '1');
+  } catch (e) {
+    if (mySeq !== origSeq || seqAtStart !== openSeq) return;
+    setOriginError();
+    statusEl.className = 'nf-lightbox-status error';
+    statusEl.textContent = t('lightbox.loadError');
+    statusEl.style.display = '';
+  }
+}
+
 export function openLightbox(src, alt, pathOrOpts) {
   if (!src || typeof src !== 'string') return;
   const path = typeof pathOrOpts === 'string' ? pathOrOpts : pathOrOpts?.path;
@@ -886,7 +1155,7 @@ export function openLightbox(src, alt, pathOrOpts) {
   lastFocus = document.activeElement;
   syncLightboxFav({ path: path || nfPathOf(src), title: alt || '' });
   syncLightboxQuote(onQuote);
-  presentImage(src, alt, path);
+  presentImage(src, alt, path, typeof pathOrOpts === 'object' && pathOrOpts ? pathOrOpts : undefined);
 
   overlayEl.classList.add('on');
   // B4：看图大图 = 第 9 个壳（body 级 overlay）。入层栈 ⇒ Tab 不跑到背后的画布。
@@ -902,16 +1171,19 @@ export function openLightbox(src, alt, pathOrOpts) {
  * @param {string} src @param {string} [alt] @param {string} [path]
  */
 function presentImage(src, alt, path, opts) {
-  if (!src && !path && !(opts && opts.previewSrc)) return;
+  const o = opts || {};
+  if (!src && !path && !o.previewSrc) return;
   // Reset to initial fit state
   galGesture = null;
   galSnapToFit();
   delete imgEl.dataset.nfLbRetried; // 账本自愈旗标按次开清零（每开恰一次自愈机会）
   releaseObjectUrl();
+  resetOriginUi();
 
   const seq = ++openSeq;
   const localPath = path || nfPathOf(src);
-  const previewSrc = (opts && opts.previewSrc) || '';
+  const previewSrc = o.previewSrc || '';
+  const fetchOriginal = typeof o.fetchOriginal === 'function' ? o.fetchOriginal : null;
   const fail = () => {
     if (seq !== openSeq) return;
     statusEl.className = 'nf-lightbox-status error';
@@ -974,44 +1246,54 @@ function presentImage(src, alt, path, opts) {
     }
   };
 
+  /** 按门槛决定是否出「查看原图」按钮（不满足 ⇒ 保持隐藏，绝不假装有原图）。 */
+  const offerIfEligible = async (displaySrc, displayedBytesHint) => {
+    const seqNow = seq;
+    let origSize = Number(o.originalSize) || 0;
+    if (!origSize && localPath) origSize = ticketSizeOf(localPath);
+    if (!origSize) return;
+    if (!localPath && !fetchOriginal) return;
+    let dispBytes = Number(displayedBytesHint) || 0;
+    if (!dispBytes) dispBytes = await displayedBytesOf(displaySrc);
+    if (seqNow !== openSeq || origState !== 'hidden') return;
+    if (!shouldOfferOriginal(origSize, dispBytes)) return;
+    setOriginAvailable(origSize, { localPath, fetchOriginal });
+  };
+
   if (localPath) {
-    // 0ms 快路①：内存账本已有原图字节 ⇒ 同步命中，零网络请求、零转圈。
+    // 0ms 快路①：内存账本已有原图字节 ⇒ 同步命中，零网络请求、零转圈；已显示原图
+    // ⇒ 不出现「查看原图」按钮（AC-4：0 请求复用保留）。
     const syncHit = nfViewerSourceSync({ absPath: localPath, objectUrl: null, pane: overlayEl });
     if (syncHit && syncHit.url) {
       objectUrl = syncHit.url;
       showSyncOrReady(syncHit.url);
       return;
     }
-    // 0ms 快路②：聊天流/卡片预览图已解码（complete && naturalWidth > 0）⇒
-    // 立即 0ms 显示预览图（不弹 loading 转圈），后台静默升级原图。
+    // 0ms 快路②：聊天流/卡片预览图已解码 ⇒ 立即 0ms 显示**压缩图**；媒体压缩批 P1
+    // 起**不再后台自动升级原图** —— 只按门槛显示「查看原图 N MB」胶囊，点击才取
+    // 原件（AC-3：点开大图不自动请求原图）。
     const instantSrc = previewSrc || (src && !nfPathOf(src) ? src : '');
     if (instantSrc) {
       showSyncOrReady(instantSrc);
-      nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
-        .then(({ url }) => {
-          if (seq !== openSeq) {
-            if (url && url !== instantSrc) { try { URL.revokeObjectURL(url); } catch (e) { /* already dead */ } }
-            return;
-          }
-          if (url && url !== instantSrc) {
-            objectUrl = url;
-            imgEl.src = url;
-          }
-        })
-        .catch(() => { /* 预览已显示，静默保留 */ });
+      void offerIfEligible(instantSrc, Number(o.previewBytes) || 0);
       return;
     }
-    // 冷启动未缓存：显示 loading 并异步取数。
+    // 冷启动未缓存：先取 L1 压缩图（?w=1600，历史/兜底懒生成；GIF ≤2MiB 直出原图），
+    // **不**直接拉原图。
     imgEl.classList.remove('loaded');
     imgEl.removeAttribute('src');
     statusEl.className = 'nf-lightbox-status loading';
     statusEl.textContent = t('lightbox.loading');
     statusEl.style.display = '';
-    nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl })
-      .then(({ url }) => {
+    const initialSize = Number(o.originalSize) || ticketSizeOf(localPath) || 0;
+    const l1Width = thumbWidthForPath(localPath, initialSize, 1600);
+    nfViewerSource({ absPath: localPath, objectUrl: null, pane: overlayEl, width: l1Width })
+      .then(({ url, blob }) => {
         if (seq !== openSeq) { try { URL.revokeObjectURL(url); } catch (e) { /* already dead */ } return; }
         objectUrl = url;
         imgEl.src = url;
+        const shownBytes = blob && typeof blob.size === 'number' ? blob.size : 0;
+        if (l1Width > 0) void offerIfEligible(url, shownBytes);
       })
       .catch(() => { if (seq === openSeq) legacyFetch(); });
   } else {
@@ -1025,6 +1307,10 @@ function presentImage(src, alt, path, opts) {
       statusEl.className = 'nf-lightbox-status loading';
       statusEl.textContent = t('lightbox.loading');
       statusEl.style.display = '';
+    }
+    // 好友/群附件（内联预览 b64 + 原件在服务端）等 pathless 件：给 fetchOriginal 才出按钮。
+    if (fetchOriginal || Number(o.originalSize) > 0) {
+      void offerIfEligible(direct, Number(o.previewBytes) || 0);
     }
   }
 }
@@ -1264,6 +1550,7 @@ function clearGalleryState() {
   overlayEl.removeAttribute('data-nf-lb-edge');
   overlayEl.removeAttribute('data-nf-lb-dbl-at');
   overlayEl.removeAttribute('data-nf-lb-dbl-seq');
+  resetOriginUi();
   if (galPagerEl) galPagerEl.style.display = 'none';
   if (galTabBtnEl) galTabBtnEl.style.display = 'none';
   if (galPrevBtnEl) galPrevBtnEl.style.display = 'none';
@@ -1303,6 +1590,7 @@ function galPrefetch(center) {
 /** 视频/音频装载（画廊态）：优先复用卡片已水合的 `item.previewSrc`（同源稳定 URL，
  *  直接命中浏览器已缓冲数据，零重铸、零重拉）；缺省时走 `contentAddressedUrl`
  *  （不强刷 freshMeta），失败带退避自愈重铸。视频在大图内直接可播。 */
+/** @param {any} item @param {HTMLMediaElement} media @param {number} seq */
 function loadGalleryAv(item, media, seq) {
   let attempt = 0;
   const fail = () => {
@@ -1312,6 +1600,9 @@ function loadGalleryAv(item, media, seq) {
     statusEl.style.display = '';
   };
   const resolveUrl = async (forceRemint) => {
+    if (!forceRemint && item.kind === 'video' && galVideoMode === 'smooth' && galVideoSmoothUrl) {
+      return galVideoSmoothUrl;
+    }
     if (!forceRemint && typeof item.previewSrc === 'string' && item.previewSrc) {
       return item.previewSrc;
     }
@@ -1352,6 +1643,14 @@ function loadGalleryAv(item, media, seq) {
   });
   media.addEventListener('error', () => {
     if (seq !== galSlideSeq) return;
+    // 媒体压缩批 P2：预览码流失败 ⇒ 先切回原画质（同一源件），再谈退避重铸。
+    if (item.kind === 'video' && galVideoMode === 'smooth' && galVideoOrigUrl) {
+      galVideoMode = 'original';
+      renderVideoMeta();
+      media.src = galVideoOrigUrl;
+      media.play().catch(() => {});
+      return;
+    }
     const rejectReason = item.path ? ticketRejects().get(item.path) : undefined;
     if (item.path && typeof item.resolver !== 'function' && !rejectReason && attempt < GAL_HEAL_BACKOFF_MS.length) {
       const delay = GAL_HEAL_BACKOFF_MS[attempt++];
@@ -1370,7 +1669,7 @@ function galGo(i) {
   if (!galItems || !galItems.length) return;
   galIndex = Math.min(Math.max(0, i), galItems.length - 1);
   updateGalChrome();
-  const item = galItems[galIndex];
+  const item = /** @type {any} */ (galItems[galIndex]);
   syncLightboxFav({ path: item.path || nfPathOf(item.src), title: item.name || '' });
   syncLightboxQuote(typeof item.onQuote === 'function' ? item.onQuote : galQuoteHandler);
   // 换图 = 回到初始态（作者令「再次打开同一张时回到初始态」，横向切图同理）：
@@ -1389,6 +1688,8 @@ function galGo(i) {
     statusEl.style.display = 'none';
   }
   galPaint();
+  // 媒体压缩批 P1：换图即清「查看原图」按钮 / 视频大小 chip / 在飞的原图加载。
+  resetOriginUi();
   // 上一张收尾：接管的预览元素先原位放回（不摘 src/不 remove）；非接管元素照旧销毁。
   restoreAdoptedMedia();
   if (galMediaEl) { galMediaEl.pause(); galMediaEl.removeAttribute('src'); galMediaEl.remove(); galMediaEl = null; }
@@ -1397,10 +1698,61 @@ function galGo(i) {
   if (item.kind === 'video' || item.kind === 'audio') {
     ++openSeq;
     imgEl.removeAttribute('src'); releaseObjectUrl();
+    // 媒体压缩批 P1+P2：底部显示视频大小，并在有 cid 时默认「流畅 720p」预览码流
+    // （`?vp=1`）供直接播放，可一键切「原画质 N MB」；无 cid / >64MiB 诚实走原票据流。
+    if (item.kind === 'video') {
+      galVideoRawSize = Number(item.size) || Number(item.originalSize) || (item.path ? ticketSizeOf(item.path) : 0) || 0;
+      galVideoOrigUrl = videoOrigUrlOf(item);
+      galVideoSmoothUrl = item.path && typeof item.resolver !== 'function'
+        ? videoPreviewUrlOf(item.path, cidOf(item.path))
+        : '';
+      galVideoMode = galVideoSmoothUrl ? 'smooth' : 'original';
+      renderVideoMeta();
+      if (item.path && typeof item.resolver !== 'function' && !galVideoOrigUrl) {
+        // 原画质 URL 异步补齐（账本/内容寻址单点；流式件回落票据 URL），供画质切换用。
+        const oseq = seq;
+        contentAddressedUrl(item.path).then((u) => {
+          if (u && oseq === galSlideSeq) {
+            galVideoOrigUrl = u;
+            renderVideoMeta();
+          }
+        }).catch(() => {});
+      }
+      if (item.path && typeof item.resolver !== 'function' && !galVideoSmoothUrl) {
+        // cid 尚未在票据缓存（极少见）：异步补齐后仅当元素还没开始加载才切预览流。
+        const prepSeq = seq;
+        videoPreviewUrl(item.path).then((u) => {
+          if (!u || prepSeq !== galSlideSeq || !galMediaEl || galMediaEl.tagName !== 'VIDEO') return;
+          galVideoSmoothUrl = u;
+          if (!galVideoMode || galVideoMode === 'original') {
+            if (galMediaEl.readyState === 0 && !(galMediaEl.currentTime > 0)) {
+              galVideoMode = 'smooth';
+              galMediaEl.src = u;
+            }
+          }
+          renderVideoMeta();
+        }).catch(() => {});
+      }
+    }
     // 同源复用（作者 2026-12-16 10:21）：卡片预览元素已加载/播完同源媒体 ⇒ 直接接管
     // 原元素（缓冲与已下字节随元素走，零重取）；卡片元素自带 hydrateMedia 自愈链。
     if (adoptPreviewMedia(item)) {
       const media = galMediaEl;
+      if (item.kind === 'video') {
+        if (!galVideoOrigUrl) {
+          const s0 = /** @type {HTMLVideoElement} */ (media).currentSrc || media.src || '';
+          if (s0) galVideoOrigUrl = s0;
+        }
+        // 已加载/已播过原字节（同源复用批要求零重取）⇒ 保持原画质；未加载则改挂预览流。
+        if (media.readyState >= 2 || media.currentTime > 0) {
+          if (galVideoMode === 'smooth') {
+            galVideoMode = 'original';
+            renderVideoMeta();
+          }
+        } else if (galVideoMode === 'smooth' && galVideoSmoothUrl) {
+          media.src = galVideoSmoothUrl;
+        }
+      }
       if (media.readyState >= 2) {
         statusEl.style.display = 'none';
       } else {
@@ -1429,7 +1781,14 @@ function galGo(i) {
     if (item.kind === 'video') {
       galMediaEl.setAttribute('playsinline', '');
       galMediaEl.autoplay = true;
-      if (item.poster) galMediaEl.poster = item.poster;
+      const vid = /** @type {HTMLVideoElement} */ (galMediaEl);
+      if (item.poster) vid.poster = item.poster;
+      else if (item.path) {
+        // 媒体压缩批 P1：服务端持久 poster（`?poster=1`）先到；没有就保持现状面。
+        videoPosterUrl(item.path).then((url) => {
+          if (url && galMediaEl && galMediaEl.tagName === 'VIDEO') /** @type {HTMLVideoElement} */ (galMediaEl).poster = url;
+        }).catch(() => {});
+      }
     }
     overlayEl.appendChild(galMediaEl);
     loadGalleryAv(item, galMediaEl, seq);
@@ -1438,7 +1797,12 @@ function galGo(i) {
   }
   const apply = (src, path) => {
     if (seq !== galSlideSeq) return;
-    presentImage(src, item.name || '', path || '', { previewSrc: item.previewSrc || '' });
+    presentImage(src, item.name || '', path || '', {
+      previewSrc: item.previewSrc || '',
+      originalSize: Number(item.originalSize) || Number(item.size) || 0,
+      previewBytes: Number(item.previewBytes) || 0,
+      fetchOriginal: typeof item.fetchOriginal === 'function' ? item.fetchOriginal : null,
+    });
     galPrefetch(galIndex);
   };
   const fail = () => {

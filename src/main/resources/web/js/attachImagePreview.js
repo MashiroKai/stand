@@ -88,6 +88,53 @@ function buildLadder() {
 /** 降级梯全表（冻结；`index 0` = 基线档，索引递增 = 降级加深）。 */
 export const PREVIEW_LADDER = Object.freeze(buildLadder());
 
+// ── 媒体压缩批 P1（2026-12-16 · 作者拍板 Q2 = §3 照表）：聊天大图 L1 档 `chat-preview` ──
+// 长边 1600（手机 1280 由调用方按需传 maxEdge 覆盖）、WebP q0.8 → JPEG q0.8 兜底、
+// 软上限 400 KiB、降级梯 长边 [1600,1280,1024,800] × 质量 [0.8,0.72,0.64,0.56]。
+// 与 `social-preview`（1280 / 0.82 / 180 KiB，好友群 b64 契约不动）共用**同一实现**
+// （本件），只换档位参数 —— 绝不另起第二份压缩器。
+export const CHAT_PREVIEW_MAX_LONG_EDGE = 1600;
+export const CHAT_PREVIEW_BASE_QUALITY = 0.8;
+export const CHAT_PREVIEW_SOFT_CAP_BYTES = 400 * 1024;
+export const CHAT_PREVIEW_EDGE_STEPS = Object.freeze([1600, 1280, 1024, 800]);
+export const CHAT_PREVIEW_QUALITY_STEPS = Object.freeze([0.8, 0.72, 0.64, 0.56]);
+
+/** 构造指定档位的降级梯（通用实现；两个档共用）。 */
+function buildLadderFor(edges, qualities) {
+  const out = [];
+  for (const longEdge of edges) {
+    for (const quality of qualities) {
+      out.push(Object.freeze({ index: out.length, longEdge, quality, label: `q${quality}@${longEdge}px` }));
+    }
+  }
+  return out;
+}
+
+const CHAT_PREVIEW_LADDER = Object.freeze(buildLadderFor(CHAT_PREVIEW_EDGE_STEPS, CHAT_PREVIEW_QUALITY_STEPS));
+
+/** 解析档位参数（`opts.profile === 'chat-preview'` 走聊天 L1；其余 = 既有 social 默认）。 */
+function previewProfileOf(opts) {
+  const o = opts || {};
+  if (o.profile === 'chat-preview') {
+    return {
+      id: 'chat-preview',
+      ladder: CHAT_PREVIEW_LADDER,
+      softCapBytes: CHAT_PREVIEW_SOFT_CAP_BYTES,
+      baseQuality: CHAT_PREVIEW_BASE_QUALITY,
+      preferredMime: PREVIEW_PREFERRED_MIME,
+      fallbackMime: PREVIEW_FALLBACK_MIME,
+    };
+  }
+  return {
+    id: 'social-preview',
+    ladder: PREVIEW_LADDER,
+    softCapBytes: PREVIEW_SOFT_CAP_BYTES,
+    baseQuality: PREVIEW_BASE_QUALITY,
+    preferredMime: PREVIEW_PREFERRED_MIME,
+    fallbackMime: PREVIEW_FALLBACK_MIME,
+  };
+}
+
 /**
  * 按上限等比夹取尺寸 —— **禁放大**。
  *
@@ -292,7 +339,8 @@ function renderToCanvas(decoded, width, height) {
  *   （契约字段可选 ⇒ 现行为不变），`reason` 给出机器可读原因，`ladder` 仍带逐档读数。 */
 export async function makePreviewFrame(source, opts) {
   const options = opts || {};
-  const cap = Number.isFinite(options.softCapBytes) ? Number(options.softCapBytes) : PREVIEW_SOFT_CAP_BYTES;
+  const profile = previewProfileOf(options);
+  const cap = Number.isFinite(options.softCapBytes) ? Number(options.softCapBytes) : profile.softCapBytes;
   const sourceInfo = describePreviewSource(source);
   const base = {
     ok: false,
@@ -305,7 +353,7 @@ export async function makePreviewFrame(source, opts) {
     // S5：线面字节半边（`ok:true` 才有值；任何失败腿恒空串 ⇒ 调用方判「无预览」，禁半截）。
     sha256: '',
     b64: '',
-    quality: PREVIEW_BASE_QUALITY,
+    quality: profile.baseQuality,
     longEdge: 0,
     rung: -1,
     capMet: false,
@@ -330,7 +378,7 @@ export async function makePreviewFrame(source, opts) {
     probe = await probeWebpSupport();
   }
   const useWebp = probe.supported && options.forceFormat !== PREVIEW_FALLBACK_MIME;
-  const format = useWebp ? PREVIEW_PREFERRED_MIME : PREVIEW_FALLBACK_MIME;
+  const format = useWebp ? profile.preferredMime : profile.fallbackMime;
   const formatReason = useWebp ? 'probe-supported' : (probe.reason || 'probe-failed');
   base.probe = probe;
   base.format = format;
@@ -350,7 +398,7 @@ export async function makePreviewFrame(source, opts) {
   try {
     // ── 逐档编码（降级梯）─────────────────────────
     let chosen = null;
-    for (const rung of PREVIEW_LADDER) {
+    for (const rung of profile.ladder) {
       const dims = fitWithinLimits(decoded.width, decoded.height, rung.longEdge);
       let blob = null;
       try {
@@ -425,4 +473,15 @@ export async function makePreviewFrame(source, opts) {
   } finally {
     decoded.release();
   }
+}
+
+/**
+ * 聊天大图 L1 压缩件（媒体压缩批 P1 · `chat-preview` 档）：与 [[makePreviewFrame]] 同一
+ * 实现，只换档位参数（1600 / WebP 0.8 → JPEG 0.8 / 软上限 400 KiB / 4×4 降级梯）。
+ * @param {any} source
+ * @param {object} [opts]
+ * @returns {Promise<object>}
+ */
+export async function makeChatPreviewFrame(source, opts) {
+  return makePreviewFrame(source, { ...(opts || {}), profile: 'chat-preview' });
 }

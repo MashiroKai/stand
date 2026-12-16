@@ -276,4 +276,63 @@ class NfThumbLegSpec extends CatsEffectSuite:
       }
     }
   }
+
+  // ── 媒体压缩批 P0（2026-12-16）新增合同 ──────────────────────────────────
+
+  test("P0-T9: ?w= 仅位图扩展名才进缩略腿 —— 视频/文本即使 ImageIO 可解也回原图（AC-6）") {
+    // 用真 PNG 字节套非位图扩展名：若扩展名闸缺席，ImageIO 会把它缩掉。
+    val png = pngBytes(400, 300)
+    withSeedFile("clip.mp4", png) { f =>
+      withCacheDir { cache =>
+        IO {
+          val cid = mintCid(f.toString)
+          val resp = objGet(cache, cid, "clip.mp4", "?w=100", bearer)
+          assertEquals(resp.status, Status.Ok)
+          assertEquals(header(resp, "ETag"), "\"" + cid + "\"", "视频扩展名不进缩略腿 ⇒ 原图 ETag")
+          assert(java.util.Arrays.equals(bodyBytes(resp), png), "原图字节原样")
+          assert(os.list(cache).isEmpty, "非位图扩展名绝不写缩略缓存")
+        }
+      }
+    }
+  }
+
+  test("P0-T10: w > MaxWidth(1600) ⇒ 原图腿；损坏 JPEG ?w= 仍 200 原图（AC-6）") {
+    withSeedFile("shot.png", pngBytes(2000, 1000)) { f =>
+      withCacheDir { cache =>
+        IO {
+          val cid = mintCid(f.toString)
+          val over = objGet(cache, cid, "shot.png", "?w=1601", bearer)
+          assertEquals(over.status, Status.Ok)
+          assertEquals(header(over, "ETag"), "\"" + cid + "\"", "超 MaxWidth ⇒ 原图腿")
+        }
+      }
+    }
+    val broken = "not-a-jpeg".getBytes(StandardCharsets.UTF_8)
+    withSeedFile("broken.jpg", broken) { f =>
+      withCacheDir { cache =>
+        IO {
+          val cid = mintCid(f.toString)
+          val resp = objGet(cache, cid, "broken.jpg", "?w=120", bearer)
+          assertEquals(resp.status, Status.Ok, "损坏件绝不 500")
+          assertEquals(header(resp, "ETag"), "\"" + cid + "\"")
+          assert(java.util.Arrays.equals(bodyBytes(resp), broken), "损坏件诚实回退原字节")
+        }
+      }
+    }
+  }
+
+  test("P0-T11: AC-2 独立验算 —— ETag == sha256(\"<cid>:<w>\")[0:32]") {
+    withSeedFile("shot.png", pngBytes(800, 600)) { f =>
+      withCacheDir { cache =>
+        IO {
+          val cid = mintCid(f.toString)
+          val resp = objGet(cache, cid, "shot.png", "?w=320", bearer)
+          assertEquals(resp.status, Status.Ok)
+          val md = java.security.MessageDigest.getInstance("SHA-256")
+          val expect = md.digest(s"$cid:320".getBytes("UTF-8")).take(16).map(b => "%02x".format(b & 0xff)).mkString
+          assertEquals(header(resp, "ETag"), "\"" + expect + "\"")
+        }
+      }
+    }
+  }
 end NfThumbLegSpec

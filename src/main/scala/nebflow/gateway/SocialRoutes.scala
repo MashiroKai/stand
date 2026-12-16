@@ -28,6 +28,87 @@ import org.typelevel.ci.CIString
  */
 private[gateway] object SocialRoutes:
 
+  /** Local-mirror download SHA cache: `path|size|mtime` → hex sha256 (bounded to 256 entries). */
+  private val mirrorShaCache = new java.util.concurrent.ConcurrentHashMap[String, String]()
+  private val HttpDateFormat = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+
+  /** Streamed SHA-256 of the local mirror file (bounded memory; result cached by path/size/mtime). */
+  private def mirrorSha256(file: os.Path): String =
+    val key = s"$file|${os.size(file)}|${os.mtime(file)}"
+    val cached = mirrorShaCache.get(key)
+    if cached != null then cached
+    else
+      val md = java.security.MessageDigest.getInstance("SHA-256")
+      val in = java.nio.file.Files.newInputStream(file.toNIO)
+      try
+        val buf = new Array[Byte](64 * 1024)
+        var n = in.read(buf)
+        while n >= 0 do
+          if n > 0 then md.update(buf, 0, n)
+          n = in.read(buf)
+      finally in.close()
+      val hex = md.digest().map(b => f"${b & 0xff}%02x").mkString
+      if mirrorShaCache.size() >= 256 then mirrorShaCache.clear()
+      mirrorShaCache.put(key, hex)
+      hex
+
+  /** Streamed local-mirror attachment download with single-range support (206/416) — never whole-file in memory. */
+  private[gateway] def serveMirrorAttachment(req: Request[IO], localFile: os.Path): IO[Response[IO]] =
+    IO.blocking {
+      val size = os.size(localFile)
+      val mtime = os.mtime(localFile)
+      (size, mtime, mirrorSha256(localFile))
+    }.flatMap { (size, mtime, sha) =>
+      val etag = s""""${size}-${mtime}""""
+      val baseHeaders = Headers(
+        Header.Raw(CIString("Content-Type"), "application/octet-stream"),
+        Header.Raw(CIString("Cache-Control"), "private, max-age=300"),
+        Header.Raw(CIString("X-Attachment-Sha256"), sha),
+        Header.Raw(CIString("Accept-Ranges"), "bytes"),
+        Header.Raw(CIString("ETag"), etag),
+        Header.Raw(
+          CIString("Last-Modified"),
+          HttpDateFormat.format(java.time.Instant.ofEpochMilli(mtime).atZone(java.time.ZoneOffset.UTC))
+        )
+      )
+      val real = fs2.io.file.Path(localFile.toString)
+      NfFileRoutes.requestedRange(req) match
+        case None =>
+          if NfFileRoutes.etagMatches(req, etag) then IO.pure(Response[IO](Status.NotModified).withHeaders(baseHeaders))
+          else
+            IO.pure(
+              Response[IO](Status.Ok)
+                .withHeaders(baseHeaders)
+                .withBodyStream(fs2.io.file.Files[IO].readAll(real, 64 * 1024, fs2.io.file.Flags.Read))
+            )
+        case Some(_) =>
+          IO.pure(
+            NfFileRoutes
+              .parseByteRange(NfFileRoutes.requestedRange(req).getOrElse(""), size)
+              .map { (start, end) =>
+              val len = end - start + 1
+              Response[IO](Status.PartialContent)
+                .withHeaders(baseHeaders)
+                .putHeaders(
+                  org.http4s.headers.`Content-Range`(
+                    org.http4s.RangeUnit.Bytes,
+                    org.http4s.headers.Range.SubRange(start, end),
+                    Some(size)
+                  ),
+                  Header.Raw(CIString("Content-Length"), len.toString)
+                )
+                .withBodyStream(
+                  fs2.io.file.Files[IO].readRange(real, 64 * 1024, start, end + 1)
+                )
+              }
+              .fold(
+                Response[IO](Status.RangeNotSatisfiable)
+                  .withHeaders(baseHeaders)
+                  .putHeaders(Header.Raw(CIString("Content-Range"), s"bytes */$size"))
+              )(identity)
+          )
+    }
+
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     import ctx.*
 
@@ -736,19 +817,7 @@ private[gateway] object SocialRoutes:
                 nebflow.neblink.social.SocialMediaMirror.findMirroredFile(fs.historyStore.currentMediaDir, attachmentId)
               ).flatMap {
                 case Some(localFile) =>
-                  IO.blocking(os.read.bytes(localFile)).flatMap { bytes =>
-                    val sha = nebflow.neblink.social.SocialMediaMirror.sha256Hex(bytes)
-                    val attHeaders = Headers(
-                      Header.Raw(CIString("Content-Type"), "application/octet-stream"),
-                      Header.Raw(CIString("Cache-Control"), "private, max-age=300"),
-                      Header.Raw(CIString("X-Attachment-Sha256"), sha)
-                    )
-                    IO.pure(
-                      Response[IO](Status.Ok)
-                        .withEntity(fs2.Stream.emits(bytes).covary[IO])
-                        .withHeaders(attHeaders)
-                    )
-                  }
+                  serveMirrorAttachment(req, localFile)
                 case None =>
                   fs.downloadAttachment(attachmentId).flatMap {
                     case Left(err) => friendErr(err)

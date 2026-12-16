@@ -54,35 +54,29 @@ class NfThumbSweepSpec extends FunSuite:
     assert(after.contains(thumb(Cid, 1280) + ".jpg"), "本次落盘的条目必须在")
   }
 
-  test("T2 容量腿（SweepCap=200）：保留最新 200 —— 真读数") {
+  test("T2 容量腿（字节型 LRU 上限 256 MiB + 30 天）：真读数") {
+    // 默认常量：256 MiB 字节型上限（Q5），不是旧的 200 条。
+    assertEquals(NfThumb.SweepMaxBytes, 256L * 1024 * 1024, "默认上限必须是 256 MiB")
     val dir = freshDir()
     val now = System.currentTimeMillis()
-    for i <- 0 until 250 do
-      // 越晚写 mtime 越新（i=249 最新）
-      mk(dir, thumb(f"$i%032x", 480) + ".jpg", 10, now - (250 - i) * 1000L)
+    // 5 个 1000 字节条目，mtime 从旧到新；maxBytes=3000 ⇒ 只留最新 3 个。
+    for i <- 0 until 5 do
+      mk(dir, thumb(f"$i%032x", 480) + ".jpg", 1000, now - (5 - i) * 1000L)
     val before = names(dir).size
-    val newest = thumb(f"${249}%032x", 480) + ".jpg"
-    NfThumb.store(dir, thumb(Cid, 1280), Array.fill[Byte](10)(0x43), "jpg")
+    NfThumb.sweepWith(dir, 3000L, 30 * Day)
     val after = names(dir)
-    val n0 = thumb(f"${0}%032x", 480) + ".jpg"
-    val n249 = thumb(f"${249}%032x", 480) + ".jpg"
-    val kept = os.list(dir)
-    println(
-      s"[T2-diag] kept=${after.size} minMtime=${kept.map(os.mtime).min - now}ms maxMtime=${kept.map(os.mtime).max - now}ms "
-        + s"oldest_kept=${if after.contains(n0) then "在" else "无"} newest_kept=${
-            if after.contains(n249) then "在" else "无"
-          } "
-        + s"head=${after.head.take(12)} tail=${after.last.take(12)}"
-    )
-    val oldestKilled = !after.contains(n0)
-    println(
-      s"[T2] 容量腿 before=$before after=${after.size} 最旧被清=$oldestKilled "
-        + s"（上限 200 ⇒ 应留 200：最新 200 条 = 本轮 1 件 + 上一轮最新 199 件）"
-    )
-    assert(after.size <= 200, s"不得超过上限：${after.size}")
-    assertEquals(after.size, 200, s"上限内不得过度淘汰：${after.size}（应恰好 200）")
-    assert(oldestKilled, "最旧的条目必须被清")
-    assert(after.contains(newest), "最新的条目必须保留")
+    println(s"[T2] 字节 LRU before=$before after=${after.size}（上限 3000B / 每条 1000B ⇒ 留最新 3 条）")
+    assertEquals(after.size, 3, s"字节上限内只保留最新 3 条：$after")
+    assert(!after.contains(thumb(f"${0}%032x", 480) + ".jpg"), "最旧条目必须被清")
+    assert(!after.contains(thumb(f"${1}%032x", 480) + ".jpg"), "次旧条目必须被清")
+    assert(after.contains(thumb(f"${4}%032x", 480) + ".jpg"), "最新条目必须保留")
+    // 触达面（LRU）：cached 命中刷新 mtime ⇒ 原先最旧的 2 变成「最近用过」，淘汰换成 3/4。
+    assert(NfThumb.cached(dir, thumb(f"${2}%032x", 480)).isDefined, "命中 2")
+    mk(dir, thumb(f"${5}%032x", 480) + ".jpg", 1000, now - 1000L)
+    NfThumb.sweepWith(dir, 3000L, 30 * Day)
+    val after2 = names(dir)
+    assert(after2.contains(thumb(f"${2}%032x", 480) + ".jpg"), "刚命中的条目不得被清（LRU 触达）")
+    assert(after2.size <= 3, s"总量不得超过字节上限：${after2.size}")
   }
 
   test("T3 内容寻址联动：文件名 = thumbCid(cid,w)，同键幂等、异 w 分立、过期 cid 被清") {
@@ -116,13 +110,22 @@ class NfThumbSweepSpec extends FunSuite:
     assertEquals((p / os.up).last, "cache")
   }
 
-  test("T5 上限面防回归：恰好 200 条时不得被清空（边界真读数）") {
+  test("T5 年龄 + 字节两腿组合：过期件先清，再按字节上限保最新（边界真读数）") {
     val dir = freshDir()
     val now = System.currentTimeMillis()
-    for i <- 0 until 200 do mk(dir, thumb(f"$i%032x", 480) + ".jpg", 10, now - (200 - i) * 1000L)
-    NfThumb.store(dir, thumb(Cid, 480), Array.fill[Byte](10)(0x44), "jpg")
+    // 2 条 31 天前（过期）+ 3 条新件（各 1000B）；maxBytes=2500 ⇒ 过期清掉，再留最新 2 条。
+    mk(dir, thumb("a" * 32, 480) + ".jpg", 1000, now - 31 * Day)
+    mk(dir, thumb("b" * 32, 480) + ".jpg", 1000, now - 31 * Day)
+    for i <- 0 until 3 do mk(dir, thumb(f"$i%032x", 480) + ".jpg", 1000, now - (3 - i) * 1000L)
+    NfThumb.sweepWith(dir, 2500L, 30 * Day)
     val after = names(dir)
-    println(s"[T5] 边界腿 before=200 after=${after.size}（应留 200：最新 200 条）")
-    assertEquals(after.size, 200, s"恰好上限时不得清空（应留最新 200）：${after.size}")
+    println(s"[T5] 组合腿 after=${after.size}（2 过期清掉 + 字节上限留最新 2 条）")
+    assertEquals(after.size, 2, s"过期件清净且字节上限内保留最新 2 条：$after")
+    assert(!after.contains(thumb("a" * 32, 480) + ".jpg"), "过期 a 必须被清")
+    assert(after.contains(thumb(f"${2}%032x", 480) + ".jpg"), "最新条目必须保留")
+    // store 到达路径仍会顺手清扫（真路径）：落盘后目录总字节 ≤ 默认上限且新件在。
+    val stored = NfThumb.store(dir, thumb(Cid, 1280), Array.fill[Byte](64)(0x55), "jpg")
+    assert(os.exists(stored), "store 落盘路径可用")
+    assert(NfThumb.cached(dir, thumb(Cid, 1280)).isDefined, "落盘后可命中")
   }
 end NfThumbSweepSpec

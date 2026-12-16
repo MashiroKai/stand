@@ -6017,6 +6017,13 @@ body.nf-stack-dragging {
   font-size: var(--ds-fs-meta); padding: var(--ds-space-half) var(--ds-space-2); border-radius: var(--ds-radius-badge);
   pointer-events: none; font-variant-numeric: tabular-nums;
 }
+/* 媒体压缩批 P1（2026-12-16）：视频气泡的大小角标（「视频 12.4 MB」，左下；时长仍在右下）。 */
+.media-size-chip {
+  position: absolute; left: 8px; bottom: 8px;
+  background: rgba(0, 0, 0, 0.55); color: #fff;
+  font-size: var(--ds-fs-meta); padding: var(--ds-space-half) var(--ds-space-2); border-radius: var(--ds-radius-badge);
+  pointer-events: none; font-variant-numeric: tabular-nums;
+}
 .vd-progress {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-thin);
