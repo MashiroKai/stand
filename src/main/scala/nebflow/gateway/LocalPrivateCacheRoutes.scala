@@ -57,8 +57,10 @@ final class LocalPrivateCacheRoutes(
   /** B 端本地防重放记账：已核销过的 capability 在有效期内绝不二次接受。 */
   private val consumedCapabilities = new ConcurrentHashMap[String, java.lang.Long]()
 
-  /** 出站闸（统一网络层）：原 `HttpClient.newBuilder().connectTimeout(1500ms).build()`
-    * 逐字承接——JDK 缺省代理/版本（version=None 保留 HTTP/2 偏好）、直连超时 1.5s、无重定向覆盖。 */
+  /**
+   * 出站闸（统一网络层）：原 `HttpClient.newBuilder().connectTimeout(1500ms).build()`
+   * 逐字承接——JDK 缺省代理/版本（version=None 保留 HTTP/2 偏好）、直连超时 1.5s、无重定向覆盖。
+   */
   private lazy val httpClient: java.net.http.HttpClient =
     HttpFaces.httpClient(
       HttpPolicy("local-private-cache", 1500.millis, HttpProxyFace.JdkDefault, version = None)

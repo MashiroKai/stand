@@ -129,7 +129,8 @@ class FfmpegOnDemandSpec extends FunSuite:
       Left("platform-unsupported")
     )
     // 不支持的平台但显式配置 URL + SHA ⇒ 允许（离线和自建镜像）
-    val custom = resolveTarget(None, EndpointConfig(Some("https://x.example/ff.exe.gz"), None, Some("cc")), _ => None, "Plan 9")
+    val custom =
+      resolveTarget(None, EndpointConfig(Some("https://x.example/ff.exe.gz"), None, Some("cc")), _ => None, "Plan 9")
     assertEquals(custom.map(_.sha256), Right("cc"))
     assertEquals(custom.map(_.version), Right("custom"))
   }
@@ -150,7 +151,8 @@ class FfmpegOnDemandSpec extends FunSuite:
       env = _ => None,
       fetch = (url, dest, _, _) =>
         fetchCalls.incrementAndGet()
-        FfmpegOnDemand.defaultFetch(url, dest, 30_000L, 10L * 1024 * 1024),
+        FfmpegOnDemand.defaultFetch(url, dest, 30_000L, 10L * 1024 * 1024)
+      ,
       probe = _ => true,
       nowMs = () => 1234567890L,
       runner = SyncRunner
@@ -201,7 +203,8 @@ class FfmpegOnDemandSpec extends FunSuite:
       fetch = (_, dest, _, _) =>
         fetchCalls.incrementAndGet()
         Files.copy(gz, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        Right(()),
+        Right(())
+      ,
       probe = _ => true,
       nowMs = () => clock,
       cooldownMs = 60_000L,
@@ -248,7 +251,8 @@ class FfmpegOnDemandSpec extends FunSuite:
         fetchStarted.countDown()
         releaseFetch.await(15, TimeUnit.SECONDS)
         Files.copy(gz, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        Right(()),
+        Right(())
+      ,
       probe = _ => true,
       runner = defaultRunner
     )
@@ -257,10 +261,10 @@ class FfmpegOnDemandSpec extends FunSuite:
     val pool = Executors.newFixedThreadPool(n)
     try
       val futures = (1 to n).map { _ =>
-        pool.submit(() => {
+        pool.submit(() =>
           startGate.await(10, TimeUnit.SECONDS)
           d.ensure()
-        })
+        )
       }
       startGate.countDown()
       assert(fetchStarted.await(10, TimeUnit.SECONDS), "下载线程应启动")
@@ -302,7 +306,8 @@ class FfmpegOnDemandSpec extends FunSuite:
         if fail then Left("offline")
         else
           Files.copy(gz, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-          Right(()),
+          Right(())
+      ,
       probe = _ => true,
       nowMs = () => clock,
       cooldownMs = 30_000L,
@@ -346,7 +351,8 @@ class FfmpegOnDemandSpec extends FunSuite:
         if url == primary then Left("http-503")
         else
           Files.copy(gz, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-          Right(()),
+          Right(())
+      ,
       probe = _ => true,
       runner = SyncRunner
     )
@@ -510,21 +516,23 @@ class FfmpegOnDemandSpec extends FunSuite:
     val server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext(
       "/ffmpeg.gz",
-      ex => {
+      ex =>
         ex.sendResponseHeaders(200, gzBytes.length.toLong)
         val out = ex.getResponseBody
         out.write(gzBytes)
         out.close()
-      }
     )
-    server.createContext("/missing", ex => { ex.sendResponseHeaders(404, -1L); ex.close() })
+    server.createContext(
+      "/missing",
+      ex =>
+        ex.sendResponseHeaders(404, -1L); ex.close()
+    )
     server.createContext(
       "/slow",
-      ex => {
+      ex =>
         Thread.sleep(2000)
         ex.sendResponseHeaders(200, -1L)
         ex.close()
-      }
     )
     server.start()
     try
