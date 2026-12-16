@@ -229,6 +229,48 @@ class UpgradePrecheckSpec extends FunSuite:
     assert(UpgradePrecheck.resolveCandidate(bin, DetachedApply.Layout.Pointer, Map.empty).unsafeRunSync().isLeft)
   }
 
+  test(
+    "resolveInstalledCandidate: platform launcher polarity is correct (Windows ⇒ LOCALAPPDATA stand.cmd, POSIX ⇒ ~/.stand/bin/stand)"
+  ) {
+    val root = sandbox()
+    val version = "2026.12.16-beta.1"
+    val jarName = s"stand-assembly-$version.jar"
+
+    // Windows 安装面：%LOCALAPPDATA%\stand\stand.cmd + 同目录扁平候选包
+    val localAppData = root / "LocalAppData"
+    val winInstall = localAppData / "stand"
+    os.makeDir.all(winInstall)
+    os.write.over(winInstall / "stand.cmd", "@echo off\r\n")
+    val winJar = winInstall / jarName
+    os.write.over(winJar, "WIN")
+
+    // POSIX 安装面：~/.stand/bin/stand + 同目录扁平候选包
+    val home = root / "home"
+    val posixInstall = home / nebflow.shared.Branding.homeDirName / "bin"
+    os.makeDir.all(posixInstall)
+    os.write.over(posixInstall / "stand", "#!/bin/sh\n")
+    val posixJar = posixInstall / jarName
+    os.write.over(posixJar, "POSIX")
+
+    val env = Map("LOCALAPPDATA" -> localAppData.toString)
+    // 显式 isWindows 两向都按对应平台解析（取反 bug：Windows 判 false、POSIX 判 true）。
+    assertEquals(
+      UpgradePrecheck.resolveInstalledCandidate(env, home.toString, isWindows = true).unsafeRunSync(),
+      Right((winJar, Some(version)))
+    )
+    assertEquals(
+      UpgradePrecheck.resolveInstalledCandidate(env, home.toString, isWindows = false).unsafeRunSync(),
+      Right((posixJar, Some(version)))
+    )
+    // 默认值必须与宿主平台一致（os.name 含 win ⇒ Windows，不再是 !contains）。
+    val hostIsWindows = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    val expected = if hostIsWindows then winJar else posixJar
+    assertEquals(
+      UpgradePrecheck.resolveInstalledCandidate(env, home.toString).unsafeRunSync(),
+      Right((expected, Some(version)))
+    )
+  }
+
   // ── 失败面（真实 canary 子进程）──────────────────────────────────────────
 
   test("run: missing/empty candidate rejected before any spawn, FAIL recorded in apply-restart.log") {

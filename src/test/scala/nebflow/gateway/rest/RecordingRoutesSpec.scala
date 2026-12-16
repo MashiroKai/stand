@@ -468,6 +468,60 @@ class RecordingRoutesSpec extends CatsEffectSuite:
       RecordingPanel.reset().unsafeRunSync()
   }
 
+  test("本机破玻璃（local）归属的录音：已登录账号可读详情（此前 404 回归面）；Bearer/匿名仍拒绝") {
+    val tmp = os.temp.dir(prefix = "rec-local-owner-")
+    val original = PathUtil.dataRoot
+    PathUtil.setDataRoot(tmp)
+    try
+      (for
+        (api, sessions, _) <- makeApi(tmp)
+        acc <- sessions.create("acc-reader", GatewaySessionStore.OriginRelayMint, "test")
+        localSess <- sessions.create("local", GatewaySessionStore.OriginRelayMint, "test")
+        rec = RecordingRecord.fresh(
+          title = "本机导入的录音",
+          audioPath = None,
+          sourceUrl = None,
+          mimeType = None,
+          sizeBytes = None,
+          hotwords = Nil,
+          projectId = None,
+          nowMs = System.currentTimeMillis()
+        )
+        saved <- RecordingStore.save(rec)
+        owned <- OwnerStore
+          .forDataRoot(tmp.toNIO)
+          .createResource("recording", saved.id, Credential.ViaSession(localSess))
+        _ = assert(owned, "fixture owner row must be written as local")
+        owner <- OwnerStore.forDataRoot(tmp.toNIO).resolveResource("recording", saved.id)
+        _ = assertEquals(owner, Some("local"))
+        // 已登录账号（accountSub != local）可读出详情（此前 404 的回归面）。
+        detail <- api(
+          Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+            .addCookie(GatewaySessionStore.CookieName, acc.sessionId)
+        ).value
+        detailJson <- detail.get.as[Json]
+        _ = assertEquals(detail.map(_.status), Some(Status.Ok))
+        _ = assertEquals(
+          detailJson.hcursor.downField("recording").downField("title").as[String],
+          Right("本机导入的录音")
+        )
+        // 匿名 401；Bearer（无 owner 映射，principal=Unknown）仍 403。
+        anon <- api(
+          Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+        ).value
+        _ = assertEquals(anon.map(_.status), Some(Status.Unauthorized))
+        bearer <- api(
+          Request[IO](Method.GET, Uri.unsafeFromString(s"/recordings/${saved.id}"))
+            .putHeaders(org.http4s.Header.Raw(org.typelevel.ci.CIString("Authorization"), "Bearer fixture-token"))
+        ).value
+        _ = assertEquals(bearer.map(_.status), Some(Status.Forbidden))
+      yield ()).unsafeRunSync()
+    finally
+      PathUtil.setDataRoot(original)
+      os.remove.all(tmp)
+      RecordingPanel.reset().unsafeRunSync()
+  }
+
   test("鉴权与跨账号：匿名 401；他人账号读不到别人的录音；改名登记需要 speaker_profiles") {
     val tmp = os.temp.dir(prefix = "rec-auth-")
     val original = PathUtil.dataRoot

@@ -553,7 +553,7 @@ object UpgradePrecheck:
   def resolveInstalledCandidate(
     env: Map[String, String] = sys.env,
     userHome: String = sys.props.getOrElse("user.home", ""),
-    isWindows: Boolean = !sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
+    isWindows: Boolean = sys.props.getOrElse("os.name", "").toLowerCase.contains("win")
   ): IO[Either[String, (os.Path, Option[String])]] =
     nebflow.core.RestartHelper.resolveLauncher(env, userHome, isWindows) match
       case Some(launcher) =>

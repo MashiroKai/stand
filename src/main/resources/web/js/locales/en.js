@@ -2663,6 +2663,7 @@ export default {
   // forward-generalize batch 1: multi-message payload / mode switch (merge = batch 2)
   'forwardPicker.modeEach': 'One by one',
   'forwardPicker.modeMerge': 'Merge',
+  'forwardPicker.modeLabel': 'Forward mode',
   'forwardPicker.multiCount': 'Forward {n} messages',
   'forwardPicker.sentSuccessMulti': 'Forwarded {n} messages to {name}',
   'forwardPicker.errorEmptyPayload': 'Nothing to forward',

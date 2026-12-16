@@ -1868,9 +1868,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         case Some(sid) => resources.sessionStore.getSessionMeta(sid).handleError(_ => None)
         case None => IO.pure(None: Option[nebflow.shared.SessionMeta])
       boundTargetOpt = boundMetaOpt.flatMap(_.boundTarget).filter(_ => isTempSession)
-      // 会话级模型覆盖（小 LLM 档门批 2026-12-11）：`/model` 面板切换的现读值——
-      // 消费单点 = BrowserSmallLlmGate（浏览器九动词的小 LLM 档门）。
-      sessionModelOverrides <- resources.sessionModelOverrides.get
       // 会话形态身份（单点现读一次，授权面与执行身份发放面共用同一份读数——
       // 禁在两处各判一次，否则同一个 turn 里两份判据可能漂移）。
       delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(state.sessionId)
@@ -2160,9 +2157,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 本机项目/非项目轨 None（现状零变化）。
         sessionDevice = state.session.sessionDevice,
         sessionDeviceWorkspace = state.session.sessionDeviceWorkspace,
-        // 会话级模型覆盖（小 LLM 档门批，2026-12-11 作者裁定 ④ 方案 A）：引用形态与
-        // `/model` 面板一致（`provider/model`），只在本会话有显式覆盖时给值。
-        sessionModelOverride = sessionIdOpt.flatMap(sessionModelOverrides.get).map(c => s"${c.providerId}/${c.model}"),
         // 项目绑定批（2026-11-29）：可信绑定的透传末端——工具面据此满足 fleet 门、
         // 定默认 cwd 并做每次调用的授权再校验（详见 ToolContext.projectBinding）。
         projectBinding = state.session.projectBinding,

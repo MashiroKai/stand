@@ -1344,7 +1344,7 @@ class WebSocketRoutes(
       objects = nfObjStore
     ) <+> NfFileRoutes.nfCacheMetricsRoutes <+> new LocalPrivateCacheRoutes().routes <+> ExternalOpenRoutes
       .externalOpenRoutes(tokenRef, sessions, nfPathPolicy) <+> NfOfficeRoutes
-      .officeRoutes(nfTicketStore, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes
+      .officeRoutes(nfTicketStore, tokenRef, sessions, nfPathPolicy) <+> NfFileRoutes.nfReachRoutes <+> HttpRoutes
       .of[IO] {
         case req @ GET -> Root / "ws" / "browser-takeover" =>
           (
