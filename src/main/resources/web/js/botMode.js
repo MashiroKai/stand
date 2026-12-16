@@ -1,6 +1,6 @@
 import { authHeaders } from './flowHelpers.js';
 import state, { uiBridge } from './state.js';
-import { sendWs, onMessage } from './ws.js';
+import { sendWs, onMessage, onReconnect, onDisconnect } from './ws.js';
 import { resetChatForActiveSession, saveInputDraft, restoreInputDraft } from './sidebar.js';
 import { chatViews } from './chatView.js';
 import { evictSessionHistoryCache } from './chat/sessionHistoryCache.js';
@@ -31,6 +31,7 @@ import { createUiButton, createUiCloseButton, createUiPillGroup, createUiSegment
 import { syncSelectFace } from './dropdown.js';
 import { convItemKey, isConvPinnedLocal, setConvPinnedLocal } from './components/convSwipeActions.js';
 import { createToggle, setToggleState, setToggleBusy } from './toggle.js';
+import { attachPetAvatar, syncPetAvatars } from './petAvatar.js';
 import { setConversationPinned } from './friendsApi.js';
 import { registerOverlayBack } from './gesture/backSwipe.js';
 import { t } from './i18n.js';
@@ -3153,7 +3154,46 @@ function initBotTopbarPill() {
 
 let lastSyncedSessionId = null;
 
+/* ── 头像宠物的实时状态同步（作者 2026-12-16）──────────────────────────────
+   状态源 = composerCapsules.sessionStatusSnapshot 单源；这里只订阅与
+   composerCapsules 同族的既有事件/WS 帧，微任务合并后调 petAvatar.syncPetAvatars()。
+   整页生命周期只装一次（syncMainSessionChrome 在启动与会话切换时必然调到）。 */
+const PET_AVATAR_SYNC_EVENTS = [
+  EVENTS.SESSION_BUSY,
+  'session-compacting',
+  'nf:pending-asks-changed',
+  'nf:session-runtime-updated',
+  'nf:bg-agents-updated',
+  EVENTS.SESSION_CHANGE,
+  EVENTS.BOT_CACHE_UPDATED,
+  EVENTS.BOT_LIST_CHANGED,
+];
+const PET_AVATAR_SYNC_FRAMES = [
+  'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
+  'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission',
+  'frozen', 'resumed', 'error', 'errorEscalated', 'done', 'activeAgents', 'agentStart', 'agentDone',
+];
+let petAvatarLiveBound = false;
+function ensurePetAvatarLive() {
+  if (petAvatarLiveBound) return;
+  petAvatarLiveBound = true;
+  let queued = false;
+  const kick = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      syncPetAvatars();
+    });
+  };
+  for (const ev of PET_AVATAR_SYNC_EVENTS) window.addEventListener(ev, kick);
+  for (const type of PET_AVATAR_SYNC_FRAMES) onMessage(type, kick);
+  onReconnect(kick);
+  onDisconnect(kick);
+}
+
 export function syncMainSessionChrome() {
+  ensurePetAvatarLive();
   initBotTopbarPill();
   const mainEl = document.getElementById('main');
   if (!mainEl) return;
@@ -3216,8 +3256,18 @@ export function syncMainSessionChrome() {
   if (avatarEl) {
     avatarEl.replaceChildren();
     if (isBotSession && botMatch) {
-      avatarEl.appendChild(renderBotAvatarNode(botMatch, 40));
       avatarEl.hidden = false;
+      const fallbackAvatar = renderBotAvatarNode(botMatch, 40);
+      avatarEl.appendChild(fallbackAvatar);
+      // 宠物形象（作者 2026-12-16）：头像面之一 =「对话头像」（本窗头这枚 Bot 头像）。
+      // 尺寸取槽位内径（桌面 38 / 手机 46），让单帧盒贴合圆框内缘。
+      const petSize = Math.max(24, Math.round(avatarEl.clientWidth || 40));
+      attachPetAvatar(fallbackAvatar, botMatch, {
+        size: petSize,
+        // 状态源 = composerCapsules.petStateKeyForSession（经 uiBridge 注入，见该文件）；
+        // 未注入/未到首帧 ⇒ idle。
+        getStateKey: () => /** @type {any} */ (uiBridge).petStateKeyForSession?.(state.activeSessionId || '') || 'idle',
+      });
       avatarEl.title = 'Bot 资料与 Soul';
       avatarEl.classList.add('bot-avatar-clickable', 'chat-avatar-clickable');
       avatarEl.setAttribute('role', 'button');

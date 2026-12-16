@@ -24,11 +24,11 @@
 // 装配：main.js 在 initPendingAskSync 之后调 initComposerCapsules()（chatMount 已填好
 // #input-bar）。chatUi 的 MAIN_COMPOSER_SHELL 保持零字节差，本模块在 #input-bar 内建
 // 固定高度的底部保留带承载三件。
-import state from './state.js';
+import state, { uiBridge } from './state.js';
 import { t } from './i18n.js';
 import { onMessage, sendWs } from './ws.js';
 import { pendingConfirmCountForSession } from './askPending.js';
-import { bgAgentRunningCount } from './micOrb.js';
+import { bgAgentRunningCount, STATES } from './micOrb.js';
 import { placeStandPopover } from './components/standSelect.js';
 
 export const CHIPS_ID = 'composer-chips';
@@ -278,6 +278,39 @@ export function statusWord(s, count) {
 export function bubbleStateClass(s) {
   return BUBBLE_STATE_CLASS[s] || BUBBLE_STATE_CLASS[STATUS_IDLE];
 }
+
+/** `s-*` 状类 → 九态键（单源自 micOrb.STATES，不另抄一张状态表）。 */
+const PET_STATE_KEY_BY_BUBBLE_CLASS = new Map(STATES.map((s) => [s.cls, s.k]));
+
+/**
+ * 会话状态（`sessionStatusSnapshot()` 的 state）→ 宠物九态键（pet 声明的
+ * `stateMap` 键，B1 契约）。复用既有 `bubbleStateClass` → `micOrb.STATES` 的
+ * `s-*` 映射，不另造状态机；未覆盖的状态（如 listening/mic-error 只属语音气泡）
+ * 由 `resolvePetAction` 回落 idle。
+ * @param {string} status
+ * @returns {string}
+ */
+export function petStateKeyForStatus(status) {
+  return PET_STATE_KEY_BY_BUBBLE_CLASS.get(bubbleStateClass(status)) || 'idle';
+}
+
+/**
+ * 指定会话当前状态（同 `sessionStatusSnapshot` 单源）→ 宠物九态键。
+ * 供头像面（js/petAvatar.js 的两个挂载点）实时选动作。
+ * @param {string} sid
+ * @returns {string}
+ */
+export function petStateKeyForSession(sid) {
+  const id = String(sid || '');
+  const snap = sessionStatusSnapshot(id, {
+    activeBarEl: id && id === state.activeSessionId ? document.getElementById('input-bar') : null,
+  });
+  return petStateKeyForStatus(snap.state);
+}
+// 头像面（js/petAvatar.js）的对话窗头挂载点在 botMode.js —— 静态 import 本模块会
+// 闭合 botMode ↔ composerCapsules 的既有依赖环（askPending → chatView → … → botMode），
+// 故按既有桥面（uiBridge）注入读口，不新增静态边（check-circular 零新增 SCC）。
+/** @type {any} */ (uiBridge).petStateKeyForSession = petStateKeyForSession;
 
 
 // ── 模型读面 ────────────────────────────────────────────────────────────
