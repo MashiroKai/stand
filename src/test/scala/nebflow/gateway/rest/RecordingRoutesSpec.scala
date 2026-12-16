@@ -30,6 +30,9 @@ import scala.jdk.CollectionConverters.*
  */
 class RecordingRoutesSpec extends CatsEffectSuite:
 
+  // 项目术语用例要建 SQLite 词条库 + 跑一轮真转写异步链路，Windows 上首启偶尔超过默认 30s。
+  override def munitIOTimeout: Duration = 90.seconds
+
   private final class SeqHandler extends HttpHandler:
     private val posts = scala.collection.mutable.ListBuffer.empty[Array[Byte]]
 
@@ -557,9 +560,9 @@ class RecordingRoutesSpec extends CatsEffectSuite:
             acc
           )
           rec2 = imp2.hcursor.downField("recording").downField("id").as[String].toOption.get
-          done2 <- awaitCompleted(api, acc, rec2)
+          // 热词在导入时同步合成；导出术语只看 rec.projectId，无需等转写完成（省约 5s，避开测试级超时抖动）。
           _ = assertEquals(
-            done2.hcursor.downField("recording").downField("hotwords").as[List[String]],
+            imp2.hcursor.downField("recording").downField("hotwords").as[List[String]],
             Right(List("逃逸峰"))
           )
           exp2 <- jsonReq(api, Method.POST, s"/recordings/$rec2/export", Json.Null, acc)

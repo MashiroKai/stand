@@ -52,7 +52,8 @@ class RecordingTasksSpec extends FunSuite:
       if exchange.getRequestMethod == "POST" then posts.incrementAndGet()
       exchange.getRequestBody.readAllBytes()
       lastPath = exchange.getRequestURI.getPath
-      Option(exchange.getRequestHeaders.getFirst("X-Api-Request-Id")).filter(_.nonEmpty)
+      Option(exchange.getRequestHeaders.getFirst("X-Api-Request-Id"))
+        .filter(_.nonEmpty)
         .foreach(lastRequestId = _)
       if delayMs > 0L then java.util.concurrent.locks.LockSupport.parkNanos(delayMs * 1000000L)
       val payload = body.getBytes(StandardCharsets.UTF_8)
@@ -229,8 +230,7 @@ class RecordingTasksSpec extends FunSuite:
     withTmp { tmp =>
       val volcanoStub = new StubHandler
       volcanoStub.apiStatus = VolcanoRecordingTranscriber.CodeDone
-      volcanoStub.body =
-        """{"result":{"text":"恢复后的结果。","utterances":[
+      volcanoStub.body = """{"result":{"text":"恢复后的结果。","utterances":[
           |{"start_time":0,"end_time":2000,"text":"恢复后的结果。","additions":{"speaker":"0"}}]},
           |"audio_info":{"duration":2000}}""".stripMargin
       withStub(volcanoStub) { (port, _) =>
@@ -328,8 +328,7 @@ class RecordingTasksSpec extends FunSuite:
 
         // truncated=true：引擎撞生成上限 ⇒ TRUNCATED 失败。
         val stubTrunc = new StubHandler
-        stubTrunc.body =
-          """{"text":"残缺文稿","duration":8.0,"truncated":true,
+        stubTrunc.body = """{"text":"残缺文稿","duration":8.0,"truncated":true,
             |"segments":[{"start":0,"end":8,"speaker":"S01","text":"残缺文稿"}]}""".stripMargin
         withStub(stubTrunc) { (portTrunc, _) =>
           val primary = oaiEngine("eng-trunc", "截断引擎", s"http://127.0.0.1:$portTrunc/v1/audio/transcriptions")
@@ -370,7 +369,8 @@ class RecordingTasksSpec extends FunSuite:
               val s = Files.list(transcodeDir)
               try
                 import scala.jdk.CollectionConverters.*
-                s.iterator().asScala
+                s.iterator()
+                  .asScala
                   .filter(p => p.getFileName.toString.startsWith("recordings-transcode-"))
                   .map(_.toString)
                   .toList
