@@ -820,8 +820,20 @@ case class CompactionState(
    * 预算耗尽才机械降级（[[nebflow.core.compact.FullCompact.degradedSummary]]）。
    * 本计数只在**一次压缩作业内**有效：作业开始/成功/终局失败一律归零。
    */
-  textRetries: Int = 0
-)
+  textRetries: Int = 0,
+  /**
+   * P0-2 hard-guard exit (2026-12-17 fix batch): set to the post-clean
+   * estimate when an emergency clean reported that it CANNOT reduce the
+   * history below the hard limit. While the context estimate has not grown
+   * past this value the hard guard stays suppressed, so the same estimate
+   * cannot re-enter the emergency clean loop after the cooldown. Cleared by a
+   * succeeding clean (`belowTarget = true`) and by ResetSession.
+   */
+  hardGuardExhaustedEstimate: Option[Int] = None
+):
+  /** True while the current estimate is at or below the unsatisfiable clean's estimate. */
+  def hardGuardExhaustedAt(estimatedNow: Int): Boolean =
+    hardGuardExhaustedEstimate.exists(estimatedNow <= _)
 
 /**
  * 乒乓压缩（主会话无感上下文压缩一期，2026-10-09 spec §A4/§H1-1）在飞影子作业。
@@ -1463,6 +1475,10 @@ extension (s: AgentState)
 
   def withLastCompactionFailureAt(ts: Long): AgentState =
     s.copy(compaction = s.compaction.copy(lastCompactionFailureAt = ts))
+
+  /** P0-2 hard-guard exit estimate (None clears the suppression). */
+  def withHardGuardExhaustedEstimate(estimate: Option[Int]): AgentState =
+    s.copy(compaction = s.compaction.copy(hardGuardExhaustedEstimate = estimate))
 
   def withEmptyResponseRetries(count: Int): AgentState =
     s.copy(execution = s.execution.copy(emptyResponseRetries = count))
