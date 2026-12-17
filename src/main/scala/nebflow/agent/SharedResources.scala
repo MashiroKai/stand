@@ -376,6 +376,13 @@ case class SharedResources(
   /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
   override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
 
+  /**
+   * #5175 主会话规范唤醒面（端口成员实现——读装配期注入的 [[ensureSessionActorRef]]；
+   * GatewayMain 接入 `WebSocketRoutes.ensureSessionActor`）。未接线 = None。
+   */
+  override def mainSessionEnsurer: IO[Option[String => IO[Option[ActorRef[AgentCommand]]]]] =
+    ensureSessionActorRef.get
+
   override def isProtectedExecution(sessionId: String): Boolean = protectedExecutions.contains(sessionId)
 
   private[agent] def activeProtectedRecovery(sessionId: String): IO[Option[ActiveProtectedRecovery]] =
