@@ -7220,6 +7220,19 @@ body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .mobile-panel-capsule
   left: auto;
   transform: none;
 }
+/* #5167 顶部无截断：会话标题胶囊按内容折行并自然增高（不再固定 48px 单行高度
+   让折行文字溢出胶囊压住下方状态/统计胶囊）。 */
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title {
+  height: auto;
+  min-height: var(--band-d, 48px);
+  line-height: 1.35;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;
   height: 28px;
@@ -7255,6 +7268,21 @@ body.mobile-layer .bgagent-overlay .bgagent-pill-dur {
   color: var(--color-frame-text-muted, var(--ds-text-muted));
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+/* #5167：顶部会话胶囊下方的实时统计小胶囊（diff + token 用量，实时刷新）。
+   与状态胶囊同一套胶囊语言（同底/描边/圆角/字档），只读面（pointer-events none），
+   不写字数截断（读数缺席时整枚 hidden，零空壳）。 */
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-live-capsule {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--cv-bg, var(--glass-bg));
+  border: 1px solid var(--cv-border, var(--glass-border));
+  box-shadow: var(--btn-shadow);
+  font-size: var(--ds-fs-hint);
+  color: var(--color-frame-text-muted, var(--ds-text-muted));
+  pointer-events: none;
+  user-select: none;
 }
 
 /* ── ③ 右上 ⋯ 键：48px g2-fab 圆钮，几何 = 会话页三点键 .mh-sess-more 同一条档
@@ -7407,8 +7435,11 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
    测量缺席前的兜底为 0：该钮本身也由 JS 挂载，两者同生命周期，不存在「JS 未到而
    钮已压住末条」的窗口（常量兜底只会把作者报的死白再带回来）。 */
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
-  padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
-  scroll-padding-top: calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px));
+  /* #5167：顶部给「标题胶囊 + 状态胶囊 + 实时统计小胶囊」实测让位
+     （--bgagent-head-clear 由 bgAgentPopup 按 ResizeObserver 写入；缺省回落
+     原 --mchrome-clear 档，零回归）。 */
+  padding-top: max(calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)), var(--bgagent-head-clear, 0px));
+  scroll-padding-top: max(calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)), var(--bgagent-head-clear, 0px));
   padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
   scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
 }

@@ -20,6 +20,72 @@
 //   s.resume();                       // 可见性恢复：pending 值一次性对齐
 
 /**
+ * 对齐秒针定时器：把 tick 对齐到 anchor 的整秒边界（秒表连续走字、不漂移），
+ * 隐藏/失焦时停排帧，恢复可见时由调用方 resume()（补一拍 → 再对齐回整秒）。
+ * 与 createCounterScheduler 同族：依赖全部可注入，node --test 用假时钟驱动。
+ *
+ * @param {{
+ *   anchor: () => number,
+ *   tick: () => void,
+ *   isPaused?: () => boolean,
+ *   setTimeout?: (cb: () => void, ms: number) => any,
+ *   clearTimeout?: (id: any) => void,
+ * }} deps
+ */
+export function createSecondTicker(deps) {
+  const anchor = deps.anchor;
+  const tick = deps.tick;
+  const isPaused = deps.isPaused || (() => false);
+  const setT = deps.setTimeout || ((cb, ms) => setTimeout(cb, ms));
+  const clearT = deps.clearTimeout || ((id) => clearTimeout(id));
+
+  let timer = null;
+  let disposed = false;
+
+  const schedule = () => {
+    if (disposed || timer !== null) return;
+    if (isPaused()) return;
+    const a = anchor();
+    const now = Date.now();
+    const base = Number.isFinite(a) && a > 0 ? a : now;
+    const mod = ((now - base) % 1000 + 1000) % 1000;
+    // +10ms 越过整秒边界再读，避免定时器提前 1-2ms 触发时读到旧秒。
+    const delay = Math.max(16, 1000 - mod + 10);
+    timer = setT(run, delay);
+  };
+
+  const run = () => {
+    timer = null;
+    if (disposed) return;
+    if (isPaused()) return;
+    tick();
+    schedule();
+  };
+
+  return {
+    /** 启动（已在跑则无操作）。调用方通常先手动 tick 一拍再 start。 */
+    start() {
+      if (disposed) return;
+      schedule();
+    },
+    /** 可见性恢复：重新对齐到下一条整秒边界。 */
+    resume() {
+      if (disposed) return;
+      schedule();
+    },
+    /** 停止并清掉定时器（不可再用；需要新周期请重建）。 */
+    stop() {
+      disposed = true;
+      if (timer !== null) { clearT(timer); timer = null; }
+    },
+    /** 是否已排下一拍（测试探针）。 */
+    active() {
+      return timer !== null;
+    },
+  };
+}
+
+/**
  * @template T
  * @param {{
  *   raf: (cb: () => void) => number,

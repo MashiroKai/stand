@@ -60,9 +60,9 @@ import {
 import { captureHistoryAnchor, restoreHistoryAnchor, mountHistoryPageChunked } from './persistence.js';
 import { fetchDelegateCard } from './chat/delegateRefCard.js';
 import {
-  renderFlipText, formatCompactTokens, normalizeTokenUsage, normalizeDiffStats,
+  renderFlipText, formatCompactTokens, normalizeTokenUsage, normalizeDiffStats, parseToolResultDiff,
 } from './delegateCard.js';
-import { createCounterScheduler } from './chat/liveCounterScheduler.js';
+import { createCounterScheduler, createSecondTicker } from './chat/liveCounterScheduler.js';
 import { settleBottom } from './chat/settleBottom.js';
 import { BGAGENT_BOTTOM_CHROME, watchBottomReserve } from './mobile/bottomChrome.js';
 
@@ -194,31 +194,51 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   overflow-anchor: none;
   overflow-x: hidden;
 }
-/* 状态条实时读数（token 消耗 / diff 统计）：容器与字阶走本弹窗既有胶囊语言，
-   数字本体复用回执卡的翻转字件（.nf-dc-flip-char，css/botMode.css 单源 + 减动效
-   档已在册），语义色复用 --status-success-icon / --status-error-icon。 */
-.bgagent-bottom-pill .bgagent-stats {
+/* 实时统计胶囊（#5167 批）：从底栏迁到顶部会话胶囊下方（底栏位置不够，被截断）。
+   小胶囊 = diff（+add/-del）+ token 用量读数；材质/圆角沿用本弹窗胶囊语言与玻璃
+   单源，数字本体复用回执卡的翻转字件（.nf-dc-flip-char，css/botMode.css 单源 +
+   减动效档已在册），语义色复用 --status-success-icon / --status-error-icon。
+   不写字数截断：读数缺失时整枚胶囊 hidden（零空壳），出现后宽度自然展开。 */
+.bgagent-live-capsule {
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-2);
-  height: 28px;
-  padding: 0 var(--ds-space-1h);
-  flex: 0 0 auto;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--nf-glass-input-bg);
+  box-shadow: var(--btn-shadow);
   font-family: var(--ds-font-mono);
-  font-size: var(--ds-fs-meta);
+  font-size: var(--ds-fs-hint, 11px);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--ds-text-muted);
   white-space: nowrap;
 }
-.bgagent-bottom-pill .bgagent-stats[hidden] { display: none; }
-.bgagent-stats .bgagent-stat-diff {
+.bgagent-live-capsule[hidden] { display: none; }
+.bgagent-live-capsule .bgagent-stat-diff {
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-half);
+  font-weight: 600;
 }
-.bgagent-stats .bgagent-stat-diff .nf-dc-diff-add { color: var(--status-success-icon); }
-.bgagent-stats .bgagent-stat-diff .nf-dc-diff-del { color: var(--status-error-icon); }
-.bgagent-stats .bgagent-stat-tokens { color: var(--ds-text-muted); }
+.bgagent-live-capsule .bgagent-stat-diff:empty { display: none; }
+.bgagent-live-capsule .bgagent-stat-diff .nf-dc-diff-add { color: var(--status-success-icon); }
+.bgagent-live-capsule .bgagent-stat-diff .nf-dc-diff-del { color: var(--status-error-icon); }
+.bgagent-live-capsule .bgagent-stat-tokens { color: var(--ds-text-muted); }
+.bgagent-live-capsule .bgagent-stat-tokens:empty { display: none; }
+/* 顶部居中栈：会话标题胶囊 + 实时统计小胶囊（上下两行，整栈居中）。 */
+.bgagent-head-center {
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(440px, 100%);
+}
 /* 工具卡「展开更多」（主会话工具块那枚 .ds-tool-expand-more，本弹窗沿用）：
    正文折起件 .bgagent-md-expand-btn 已随「消息完整显示」批整件删除，
    本块只剩共享的这一半。 */
@@ -293,12 +313,13 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 .bgagent-floating-header #bgagent-close {
   justify-self: start;
 }
+/* 顶部会话胶囊：走面板无截断设计（#5167）——不再 nowrap/ellipsis 单行裁断，
+   长标题按可用宽度折行、胶囊自然增高（四边可见，不被 overflow 裁切）。 */
 .bgagent-floating-header .bgagent-title-capsule {
   position: relative;
   top: auto; left: auto; transform: none;
-  justify-self: center;
   min-width: 0;
-  max-width: min(440px, 100%);
+  max-width: 100%;
   padding: 7px 18px;
   border-radius: var(--ds-radius-pill);
   border: 1px solid var(--glass-border);
@@ -307,10 +328,11 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   font-size: var(--ds-fs-body);
   font-weight: var(--ds-fw-title);
   box-shadow: var(--btn-shadow);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
   text-align: center;
+  line-height: 1.35;
 }
 .bgagent-header-actions {
   justify-self: end;
@@ -356,8 +378,10 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   display: none;
 }
 .bgagent-overlay .flow-agent-chat {
-  padding-top: 72px;
-  scroll-padding-top: 72px;
+  /* 顶部让位：标题胶囊 + 统计小胶囊两行（JS ResizeObserver 按实测高度写入
+     --bgagent-head-clear；缺省 96px 为两行常态值）——折行长标题也不压首条消息。 */
+  padding-top: var(--bgagent-head-clear, 96px);
+  scroll-padding-top: var(--bgagent-head-clear, 96px);
   padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3, 12px));
   scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3, 12px));
 }
@@ -397,21 +421,20 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   font-weight: 500;
   border-radius: var(--ds-radius-pill);
 }
+/* 底栏三胶囊（状态 / 思考 / 模型）+ 停止键：状态与思考不收缩不截断，剩余宽度
+   不足时只由模型名收边（省略号可读、title 全文），不再把旁边胶囊挤走/裁掉。 */
 .bgagent-bottom-pill .bgagent-status-chip {
   width: auto;
-  max-width: 190px;
-  flex: 0 1 auto;
-  overflow: hidden;
+  flex: 0 0 auto;
   padding: 0 8px 0 4px;
   gap: 6px;
+  font-variant-numeric: tabular-nums;
 }
 .bgagent-bottom-pill .bgagent-status-chip .composer-status-dot {
   width: 7px;
   height: 7px;
 }
 .bgagent-bottom-pill .bgagent-status-chip .composer-status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .bgagent-bottom-pill .bgagent-think-chip,
@@ -423,12 +446,20 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 .bgagent-bottom-pill .bgagent-think-chip {
   margin-left: auto;
   margin-right: 0;
-  max-width: 136px;
+  flex: 0 0 auto;
+  max-width: none;
 }
 .bgagent-bottom-pill .bgagent-model-chip {
   margin-left: 0;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 184px;
+}
+.bgagent-bottom-pill .bgagent-model-chip .bgagent-model-chip-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @media (hover: hover) {
   .bgagent-bottom-pill .bgagent-think-chip:hover,
@@ -473,14 +504,14 @@ body.mobile-layer .bgagent-overlay .bgagent-bottom-bar {
 body.mobile-layer .bgagent-overlay .bgagent-bottom-pill {
   gap: 2px;
   padding: 5px 8px;
-  overflow: hidden;
+  min-width: 0;
 }
 body.mobile-layer .bgagent-overlay .bgagent-status-chip {
-  max-width: 120px;
+  max-width: none;
   padding: 0 6px 0 4px;
 }
 body.mobile-layer .bgagent-overlay .bgagent-think-chip {
-  max-width: 100px;
+  max-width: none;
   padding: 0 8px;
 }
 body.mobile-layer .bgagent-overlay .bgagent-model-chip {
@@ -1079,11 +1110,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
             <span class="composer-status-text" id="bgagent-status-text"></span>
           </div>
           <button type="button" class="mchain-chip composer-model composer-think bgagent-think-chip" id="bgagent-think-chip" aria-haspopup="listbox" aria-expanded="false"></button>
-          <button type="button" class="mchain-chip composer-model bgagent-model-chip" id="bgagent-model-chip" aria-haspopup="listbox" aria-expanded="false"></button>
-          <span class="bgagent-stats" id="bgagent-stats" aria-live="off" hidden>
-            <span class="bgagent-stat-diff" id="bgagent-stat-diff"></span>
-            <span class="bgagent-stat-tokens nf-dc-tokens" id="bgagent-stat-tokens"></span>
-          </span>
+          <button type="button" class="mchain-chip composer-model bgagent-model-chip" id="bgagent-model-chip" aria-haspopup="listbox" aria-expanded="false"><span class="bgagent-model-chip-text"></span></button>
         </div>
         <div class="bgagent-turn-actions" id="bgagent-turn-actions"></div>
       </div>
@@ -1108,6 +1135,9 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   const footer = popupOverlay.querySelector('#bgagent-footer');
   modal.insertBefore(entry.container, bottomBar);
   entry.footerEl = footer;
+  // 实时统计小胶囊（#5167）：从底栏迁到顶部会话胶囊下方。先建节点并交挂载点，
+  // 桌面挂进顶部居中栈（标题胶囊之下），手机端等 mobile chrome 挂载后进 heading。
+  bgStatsDom = createBgStatsCapsule();
   // 状态条实时读数（token / diff）随弹窗挂载；关闭时摘除（unmountBgStats）。
   mountBgStats(entry);
 
@@ -1122,6 +1152,10 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     });
     const titleCapsule = buildPanelTitleCapsule(shortTitle);
     titleCapsule.classList.add('bgagent-title-capsule');
+    const headCenter = h('div', { className: 'bgagent-head-center' }, [
+      titleCapsule,
+      bgStatsDom ? bgStatsDom.wrap : null,
+    ].filter(Boolean));
     const infoBtn = createUiButton({
       variant: 'pill',
       icon: 'info',
@@ -1193,7 +1227,8 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     });
 
     const headerActions = h('div', { className: 'bgagent-header-actions ui-pill-group nf-glass action-pill-group', role: 'group', 'aria-label': t('bgagent.more') }, [infoBtn, expandBtn]);
-    floatingHeader.append(closeBtn, titleCapsule, headerActions);
+    floatingHeader.append(closeBtn, headCenter, headerActions);
+    observeHeadClear(floatingHeader);
   }
 
   setTimeout(() => {
@@ -1273,7 +1308,15 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
         overlay: popupOverlay, modal, bar, nodeSessionId, agentName, taskDescription,
       });
       if (bgMobileChromeApi) {
+        const headingEl = bgMobileChromeApi.headingEl;
+        if (headingEl instanceof HTMLElement && bgStatsDom) {
+          headingEl.appendChild(bgStatsDom.wrap);
+        }
+        observeHeadClear(bgMobileChromeApi.headingEl || popupOverlay.querySelector('.bgagent-mobile-heading'));
         updateFooterStatus(entry);
+      } else if (bgStatsDom && !bgStatsDom.wrap.isConnected) {
+        // 兜底：桌面/手机两条路径都没挂上时至少仍可见（不丢读数）。
+        popupOverlay.appendChild(bgStatsDom.wrap);
       }
       setTimeout(() => {
         if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
@@ -1995,33 +2038,94 @@ function syncBgStatusChip(entry) {
   // 「失败 · 6h 12m 一直计时」即 failed 被误当在飞；真实原因进 tooltip。
   const dur = (started && !TERMINAL_STATUSES.has(status)) ? fmtUptime(Date.now() - started) : '';
   const label = dur ? `${word} · ${dur}` : word;
-  textEl.textContent = label;
+  if (textEl.textContent !== label) textEl.textContent = label;
   const reason = String(entry.meta?.failureReason || '').trim();
-  chip.title = (reason && (status === 'failed' || status === 'pending-recovery')) ? `${label} · ${reason}` : label;
+  const title = (reason && (status === 'failed' || status === 'pending-recovery')) ? `${label} · ${reason}` : label;
+  if (chip.title !== title) chip.title = title;
 }
 
-// ── 状态条实时读数（作者令 2026-12-14 23:00 第四项）─────────────────────────
-// 「会话窗口的那个状态条。计数要流畅，token 消耗和 diff 都要在可见窗口内实时更新。」
-//
-// 数据面 = **既有通道，零新轮询**：
-//   · 初值：`GET /api/delegates/:id/card`（引擎 DelegateCard.load 现算：
-//     usageRecordStore.sessionUsage + worktreeDiffStat，前端零推导）；
-//   · 实时：`delegateStatsUpdate`（引擎 AgentProcessing 每轮 LLM 完成后发 tokenUsage；
-//     AgentSessionExecution 在写工具轮后按 1500ms 节流发 diffStats）与 `usageUpdate`。
-//     两帧都经 DelegateTool.routeWsSend 盖上 `nodeSessionId`（= 本弹窗的会话 id）。
-// 改前：这两个数字在弹窗里根本不存在（状态条只有状态/思考/模型三颗胶囊，且时长只随
-// 事件刷新 = 看着像卡住的计数）。改后：事件到达 → 合并进下一动画帧 → 翻转字过渡；
-// 页签隐藏 / 窗口失焦 / 面板关闭 ⇒ 零帧零动画，恢复可见时一次性对齐最新值。
+// ── 实时统计小胶囊（#5167 批 + #5165 实时流畅度）────────────────────────────
+// 位置：顶部会话胶囊正下方（桌面端在 .bgagent-floating-header 居中栈，手机端在
+// .bgagent-mobile-heading 标题/状态胶囊之后）。底栏只留状态/思考/模型/终止钮。
+// 数据面 = 既有通道，零新轮询：
+//   · 初值：`GET /api/delegates/:id/card`（引擎 DelegateCard.load 现算）；
+//   · 实时：`delegateStatsUpdate`（每轮 LLM 后 tokenUsage 汇总 + 写工具轮后 1500ms
+//     节流的 worktree diffStats）与 `usageUpdate`（逐轮 inputTokens/outputTokens，
+//     按轮累计成卡片同口径）；无 worktree 的 delegate 另从 agentToolEnd/toolEnd 的
+//     DiffUtil 结果本地累计 diff（server diff 优先）。
+// 流畅度：事件 → createCounterScheduler 合并进下一动画帧 → 只写变化字段 + 翻转字；
+// 隐藏/失焦/关窗零帧，恢复可见一次性对齐；耗时读数走对齐整秒的 createSecondTicker。
+let bgStatsDom = null;
+let popupHeadObs = null;
+
+function createBgStatsCapsule() {
+  const wrap = document.createElement('div');
+  wrap.className = 'bgagent-live-capsule';
+  wrap.id = 'bgagent-stats';
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-live', 'off');
+  wrap.hidden = true;
+  const diffEl = document.createElement('span');
+  diffEl.className = 'bgagent-stat-diff';
+  diffEl.id = 'bgagent-stat-diff';
+  const tokEl = document.createElement('span');
+  tokEl.className = 'bgagent-stat-tokens nf-dc-tokens';
+  tokEl.id = 'bgagent-stat-tokens';
+  wrap.append(diffEl, tokEl);
+  return { wrap, diffEl, tokEl };
+}
+
+/** 顶部让位：按顶部栈（标题胶囊 + 统计胶囊）实测底缘写 --bgagent-head-clear（折行
+    长标题自然撑高也不压首条消息；桌面/手机同一条公式）。 */
+function syncHeadClear() {
+  if (!popupOverlay) return;
+  const head = popupOverlay.querySelector('.bgagent-mobile-heading')
+    || popupOverlay.querySelector('.bgagent-floating-header');
+  if (!(head instanceof HTMLElement)) return;
+  const overlayTop = popupOverlay.getBoundingClientRect().top;
+  const bottom = head.getBoundingClientRect().bottom - overlayTop;
+  if (!Number.isFinite(bottom) || bottom <= 0) return;
+  const clear = Math.max(72, Math.ceil(bottom + 12));
+  if (popupOverlay.style.getPropertyValue('--bgagent-head-clear') !== `${clear}px`) {
+    popupOverlay.style.setProperty('--bgagent-head-clear', `${clear}px`);
+  }
+}
+
+let headClearRaf = 0;
+
+function observeHeadClear(head) {
+  if (popupHeadObs) { popupHeadObs.disconnect(); popupHeadObs = null; }
+  if (headClearRaf) { cancelAnimationFrame(headClearRaf); headClearRaf = 0; }
+  syncHeadClear();
+  if (typeof ResizeObserver === 'undefined' || !(head instanceof HTMLElement)) return;
+  // RO 回调里同步写 --bgagent-head-clear 会改聊天区 padding（可能带出滚动条/宽度
+  // 变化）⇒ 同一交付周期内再触 RO，Chromium 报 "ResizeObserver loop completed"。
+  // 推迟到下一帧写入，观察器只负责「变了 ⇒ 下一帧对齐」。
+  popupHeadObs = new ResizeObserver(() => {
+    if (headClearRaf) return;
+    headClearRaf = requestAnimationFrame(() => {
+      headClearRaf = 0;
+      syncHeadClear();
+    });
+  });
+  popupHeadObs.observe(head);
+  headClearRaf = requestAnimationFrame(() => { headClearRaf = 0; syncHeadClear(); });
+}
+
 /**
  * @typedef {{
  *   entry: any,
+ *   dom: { wrap: HTMLElement, diffEl: HTMLElement, tokEl: HTMLElement },
  *   tokenUsage: any,
  *   diffStats: any,
+ *   serverDiffStats: any,
+ *   localDiff: { additions: number, deletions: number, paths: Set<string> }|null,
+ *   liveUsage: any,
  *   prevTokText: string, prevTokNum: number,
  *   prevDiffAdd: string, prevDiffAddNum: number,
  *   prevDiffDel: string, prevDiffDelNum: number,
  *   scheduler: ReturnType<typeof createCounterScheduler>,
- *   ticker: ReturnType<typeof setInterval>|null,
+ *   ticker: ReturnType<typeof createSecondTicker>|null,
  *   cleanup: (() => void)|null,
  * }} BgStatsState
  */
@@ -2037,43 +2141,44 @@ function statsPaused() {
   return !bgStats.entry?.view?.visible;
 }
 
-/** 状态条读数落地（唯一写入点；只写不读布局）。 */
+/** 状态条读数落地（唯一写入点；只写变化字段、只写不读布局）。 */
 function paintStats(snapshot) {
   if (!popupOverlay || !bgStats) return;
   const { tokenUsage, diffStats } = snapshot;
-  const diffEl = popupOverlay.querySelector('#bgagent-stat-diff');
-  const tokEl = popupOverlay.querySelector('#bgagent-stat-tokens');
-  const wrap = popupOverlay.querySelector('#bgagent-stats');
+  const { diffEl, tokEl, wrap } = bgStats.dom;
   if (!diffEl || !tokEl || !wrap) return;
   const st = bgStats;
   const addText = diffStats && diffStats.additions > 0 ? `+${diffStats.additions}` : '';
   const delText = diffStats && diffStats.deletions > 0 ? `-${diffStats.deletions}` : '';
   const tokText = tokenUsage ? `${formatCompactTokens(tokenUsage.displayTokens)} tok` : '';
 
-  // diff：两个数字各自一枚翻转字件（与回执卡同一枚 renderFlipText）。
+  // diff：两个数字各自一枚翻转字件（与回执卡同一枚 renderFlipText）；文本未变不重绘。
   const addDir = st.prevDiffAdd && diffStats && diffStats.additions < st.prevDiffAddNum ? 'down' : 'up';
   const delDir = st.prevDiffDel && diffStats && diffStats.deletions < st.prevDiffDelNum ? 'down' : 'up';
   let addEl = diffEl.querySelector('.nf-dc-diff-add');
   let delEl = diffEl.querySelector('.nf-dc-diff-del');
   if (addText) {
     if (!addEl) { addEl = document.createElement('span'); addEl.className = 'nf-dc-diff-add'; diffEl.appendChild(addEl); }
-    renderFlipText(addEl, addText, st.prevDiffAdd || '', addDir);
+    if (st.prevDiffAdd !== addText) renderFlipText(addEl, addText, st.prevDiffAdd || '', addDir);
   } else if (addEl) addEl.remove();
   if (delText) {
     if (!delEl) { delEl = document.createElement('span'); delEl.className = 'nf-dc-diff-del'; diffEl.appendChild(delEl); }
-    renderFlipText(delEl, delText, st.prevDiffDel || '', delDir);
+    if (st.prevDiffDel !== delText) renderFlipText(delEl, delText, st.prevDiffDel || '', delDir);
   } else if (delEl) delEl.remove();
 
   if (tokText) {
-    renderFlipText(tokEl, tokText, st.prevTokText || '', st.prevTokNum && tokenUsage && tokenUsage.displayTokens < st.prevTokNum ? 'down' : 'up');
-  } else {
+    if (st.prevTokText !== tokText) {
+      renderFlipText(tokEl, tokText, st.prevTokText || '', st.prevTokNum && tokenUsage && tokenUsage.displayTokens < st.prevTokNum ? 'down' : 'up');
+    }
+  } else if (tokEl.textContent) {
     tokEl.textContent = '';
   }
 
-  diffEl.title = diffStats
+  const diffTitle = diffStats
     ? `${diffStats.files > 0 ? `变更 ${diffStats.files} 个文件 · ` : ''}+${diffStats.additions} / -${diffStats.deletions}`
     : '';
-  tokEl.title = tokenUsage
+  if (diffEl.title !== diffTitle) diffEl.title = diffTitle;
+  const tokTitle = tokenUsage
     ? [
       `净消耗 ${tokenUsage.displayTokens.toLocaleString('en-US')}`,
       `输入 ${tokenUsage.inputTokens.toLocaleString('en-US')}`,
@@ -2082,8 +2187,10 @@ function paintStats(snapshot) {
       ...(tokenUsage.cacheReadTokens > 0 ? [`缓存命中 ${tokenUsage.cacheReadTokens.toLocaleString('en-US')}`] : []),
     ].join(' · ')
     : '';
+  if (tokEl.title !== tokTitle) tokEl.title = tokTitle;
 
-  wrap.hidden = !(addText || delText || tokText);
+  const hidden = !(addText || delText || tokText);
+  if (wrap.hidden !== hidden) wrap.hidden = hidden;
   st.prevDiffAdd = addText; st.prevDiffAddNum = diffStats ? diffStats.additions : 0;
   st.prevDiffDel = delText; st.prevDiffDelNum = diffStats ? diffStats.deletions : 0;
   st.prevTokText = tokText; st.prevTokNum = tokenUsage ? tokenUsage.displayTokens : 0;
@@ -2094,14 +2201,59 @@ function pushStats() {
   bgStats.scheduler.push({ tokenUsage: bgStats.tokenUsage, diffStats: bgStats.diffStats });
 }
 
-/** 挂载状态条读数（随 openStepPopup；关闭时 unmountBgStats 摘除）。 */
+function bgUsageAccumulatorFrom(usage) {
+  if (!usage) return null;
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    rounds: usage.rounds || 0,
+  };
+}
+
+/** 服务端 worktree diffStats 优先；无 worktree 时回落到本地累计。 */
+function applyEffectiveBgDiff(st) {
+  if (st.serverDiffStats) { st.diffStats = st.serverDiffStats; return; }
+  if (st.localDiff && (st.localDiff.additions > 0 || st.localDiff.deletions > 0)) {
+    st.diffStats = normalizeDiffStats({
+      additions: st.localDiff.additions,
+      deletions: st.localDiff.deletions,
+      files: st.localDiff.paths.size,
+    });
+  }
+}
+
+function recordBgLocalDiff(st, msg) {
+  if (!msg || msg.isError) return false;
+  const content = typeof msg.content === 'string' && msg.content
+    ? msg.content
+    : (typeof msg.summary === 'string' ? msg.summary : '');
+  const input = msg.input && typeof msg.input === 'object' ? msg.input : null;
+  const rawPath = input ? (input.file_path || input.path || input.notebook_path || input.filePath || '') : '';
+  const parsed = parseToolResultDiff(content, typeof rawPath === 'string' ? rawPath.trim() : '');
+  if (!parsed) return false;
+  if (!st.localDiff) st.localDiff = { additions: 0, deletions: 0, paths: new Set() };
+  st.localDiff.additions += parsed.additions;
+  st.localDiff.deletions += parsed.deletions;
+  if (parsed.path) st.localDiff.paths.add(parsed.path);
+  applyEffectiveBgDiff(st);
+  return true;
+}
+
+/** 挂载实时统计（随 openStepPopup；关闭时 unmountBgStats 摘除）。 */
 function mountBgStats(entry) {
   unmountBgStats();
   if (!popupOverlay) return;
+  const dom = bgStatsDom || createBgStatsCapsule();
   bgStats = {
     entry,
+    dom,
     tokenUsage: null,
     diffStats: null,
+    serverDiffStats: null,
+    localDiff: null,
+    liveUsage: null,
     prevTokText: '', prevTokNum: 0,
     prevDiffAdd: '', prevDiffAddNum: 0, prevDiffDel: '', prevDiffDelNum: 0,
     scheduler: createCounterScheduler({
@@ -2129,40 +2281,60 @@ function mountBgStats(entry) {
   const sid = entry.view.sessionId;
   fetchDelegateCard(sid).then((res) => {
     if (!bgStats || bgStats.entry !== entry || res.status !== 'ok') return;
-    bgStats.tokenUsage = normalizeTokenUsage(res.data.tokenUsage) || bgStats.tokenUsage;
-    bgStats.diffStats = normalizeDiffStats(res.data.diffStats) || bgStats.diffStats;
+    const nextUsage = normalizeTokenUsage(res.data.tokenUsage);
+    if (nextUsage && !bgStats.tokenUsage) {
+      bgStats.tokenUsage = nextUsage;
+      if (!bgStats.liveUsage) bgStats.liveUsage = bgUsageAccumulatorFrom(nextUsage);
+    }
+    const nextDiff = normalizeDiffStats(res.data.diffStats);
+    const curDiffTotal = bgStats.serverDiffStats ? bgStats.serverDiffStats.additions + bgStats.serverDiffStats.deletions : -1;
+    if (nextDiff && (nextDiff.additions + nextDiff.deletions) >= curDiffTotal) {
+      bgStats.serverDiffStats = nextDiff;
+      applyEffectiveBgDiff(bgStats);
+    }
     if (bgStats.tokenUsage || bgStats.diffStats) pushStats();
   }).catch(() => {});
-  // 状态胶囊的时长读数：1s 一拍只改一行文本（不排帧、不读布局），隐藏期停拍。
-  bgStats.ticker = setInterval(() => {
-    if (statsPaused()) return;
-    const st = bgStats;
-    if (!st || !popupOverlay) return;
-    const textEl = popupOverlay.querySelector('#bgagent-status-text');
-    if (!textEl) return;
-    const started = st.entry.meta.startedAt || null;
-    const status = st.entry.meta.status || '';
-    if (!started || TERMINAL_STATUSES.has(status)) return;
-    const label = `${statusWord(st.entry.meta.status)} · ${fmtUptime(Date.now() - started)}`;
-    if (textEl.textContent !== label) textEl.textContent = label;
-  }, 1000);
+  // 状态胶囊的时长读数：对齐整秒边界一拍（秒表连续不跳秒），只改变化文本；隐藏期停拍。
+  bgStats.ticker = createSecondTicker({
+    anchor: () => bgStats?.entry?.meta?.startedAt || Date.now(),
+    isPaused: statsPaused,
+    tick: tickBgElapsed,
+  });
+  bgStats.ticker.start();
+}
+
+function tickBgElapsed() {
+  const st = bgStats;
+  if (!st || !popupOverlay || statsPaused()) return;
+  const started = st.entry?.meta?.startedAt || null;
+  const status = st.entry?.meta?.status || '';
+  if (!started || TERMINAL_STATUSES.has(status)) return;
+  const label = `${statusWord(status)} · ${fmtUptime(Date.now() - started)}`;
+  const textEl = popupOverlay.querySelector('#bgagent-status-text');
+  if (textEl && textEl.textContent !== label) textEl.textContent = label;
+  if (bgMobileChromeApi?.tickDuration) bgMobileChromeApi.tickDuration(st.entry.meta);
 }
 
 function resumeBgStats() {
   if (!bgStats) return;
   bgStats.scheduler.resume();
+  bgStats.ticker?.resume();
   // 时长读数按最新时刻立即对齐一次（不停留在隐藏前的旧值）。
+  tickBgElapsed();
   const textEl = popupOverlay?.querySelector('#bgagent-status-text');
   const started = bgStats.entry?.meta?.startedAt || null;
   const status = bgStats.entry?.meta?.status || '';
   if (textEl && started && !TERMINAL_STATUSES.has(status)) {
-    textEl.textContent = `${statusWord(status)} · ${fmtUptime(Date.now() - started)}`;
+    const label = `${statusWord(status)} · ${fmtUptime(Date.now() - started)}`;
+    if (textEl.textContent !== label) textEl.textContent = label;
   }
 }
 
 function unmountBgStats() {
+  if (popupHeadObs) { popupHeadObs.disconnect(); popupHeadObs = null; }
+  if (headClearRaf) { cancelAnimationFrame(headClearRaf); headClearRaf = 0; }
   if (!bgStats) return;
-  if (bgStats.ticker) clearInterval(bgStats.ticker);
+  bgStats.ticker?.stop();
   if (bgStats.cleanup) bgStats.cleanup();
   bgStats.scheduler.dispose();
   bgStats = null;
@@ -2181,27 +2353,79 @@ function statusWord(status) {
                   : t('subagents.status.idle');
 }
 
+function bgStatsMatches(msg) {
+  if (!bgStats) return false;
+  const sid = bgStats.entry?.view?.sessionId;
+  if (!sid) return false;
+  // DelegateTool.routeWsSend 会盖 nodeSessionId（= 子会话 id）；其余候选键同回执卡口径。
+  const ids = [msg?.nodeSessionId, msg?.agentId, msg?.sessionId].filter(Boolean).map(String);
+  return ids.includes(String(sid));
+}
+
 // 实时帧订阅（模块级单点；只喂当前打开的弹窗，关闭时 bgStats 为 null ⇒ 零工作）。
 onMessage('delegateStatsUpdate', (msg) => applyStatsFrame(msg));
 onMessage('usageUpdate', (msg) => applyStatsFrame(msg));
+onMessage('agentToolEnd', (msg) => applyToolDiffFrame(msg));
+onMessage('toolEnd', (msg) => applyToolDiffFrame(msg));
 
 function applyStatsFrame(msg) {
-  if (!bgStats) return;
-  const sid = bgStats.entry?.view?.sessionId;
-  if (!sid) return;
-  // DelegateTool.routeWsSend 会盖 nodeSessionId（= 子会话 id）；其余候选键同回执卡口径。
-  const ids = [msg?.nodeSessionId, msg?.agentId, msg?.sessionId].filter(Boolean).map(String);
-  if (!ids.includes(String(sid))) return;
+  // ws.js 对 bg-agent 的 usageUpdate 会先派发 convertAgentEvent 产物（无 nodeSessionId），
+  // 再派发原始帧（带 nodeSessionId）——只认原始帧，避免逐轮用量双计。
+  if (msg.type === 'usageUpdate' && !msg.nodeSessionId) return;
+  if (!bgStatsMatches(msg)) return;
   let touched = false;
   if (msg.tokenUsage !== undefined) {
     const next = normalizeTokenUsage(msg.tokenUsage);
-    if (next) { bgStats.tokenUsage = next; touched = true; }
+    if (next) {
+      bgStats.tokenUsage = next;
+      bgStats.liveUsage = bgUsageAccumulatorFrom(next);
+      touched = true;
+    }
+  } else if (msg.inputTokens != null || msg.outputTokens != null) {
+    // 主会话 delegate 的 usageUpdate 帧逐轮给 inputTokens/outputTokens（没有汇总
+    // tokenUsage 对象）：按轮累计成与卡片同口径的 tokenUsage，实时可见。
+    const inTok = Math.max(0, Number(msg.inputTokens) || 0);
+    const outTok = Math.max(0, Number(msg.outputTokens) || 0);
+    if (inTok > 0 || outTok > 0) {
+      const acc = bgStats.liveUsage || {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        rounds: 0,
+      };
+      acc.inputTokens += inTok;
+      acc.outputTokens += outTok;
+      acc.rounds += 1;
+      bgStats.liveUsage = acc;
+      bgStats.tokenUsage = normalizeTokenUsage({
+        inputTokens: acc.inputTokens,
+        outputTokens: acc.outputTokens,
+        cacheReadTokens: acc.cacheReadTokens,
+        cacheWriteTokens: acc.cacheWriteTokens,
+        totalTokens: acc.inputTokens + acc.outputTokens,
+        rounds: acc.rounds,
+      });
+      touched = true;
+    }
   }
   if (msg.diffStats !== undefined) {
     const next = normalizeDiffStats(msg.diffStats);
-    if (next) { bgStats.diffStats = next; touched = true; }
+    if (next) {
+      bgStats.serverDiffStats = next;
+      applyEffectiveBgDiff(bgStats);
+      touched = true;
+    }
   }
   if (touched) pushStats();
+}
+
+function applyToolDiffFrame(msg) {
+  if (!bgStatsMatches(msg)) return;
+  // ws.js 对 bg-agent 帧会先派发 convertAgentEvent 产物（无 nodeSessionId），
+  // 再派发原始帧；只认原始帧，避免 diff 重复累计。
+  if (!msg?.nodeSessionId) return;
+  if (recordBgLocalDiff(bgStats, msg)) pushStats();
 }
 
 function bgThinkSnapshot(sessionId) {
@@ -2285,16 +2509,20 @@ function renderBgThinkChip(sessionId) {
   const chip = popupOverlay?.querySelector('#bgagent-think-chip');
   if (!chip) return;
   const snap = bgThinkSnapshot(sessionId);
-  chip.textContent = t('composer.think.chip', { label: snap.label });
-  chip.title = t('composer.think.title');
+  const text = t('composer.think.chip', { label: snap.label });
+  if (chip.textContent !== text) chip.textContent = text;
+  const title = t('composer.think.title');
+  if (chip.title !== title) chip.title = title;
 }
 
 function renderBgModelChip(sessionId) {
   const chip = popupOverlay?.querySelector('#bgagent-model-chip');
   if (!chip) return;
   const snap = bgModelSnapshot(sessionId);
-  chip.textContent = snap.text;
-  chip.title = snap.effective || t('composer.modelChip.title');
+  const textEl = chip.querySelector('.bgagent-model-chip-text') || chip;
+  if (textEl.textContent !== snap.text) textEl.textContent = snap.text;
+  const title = snap.effective || t('composer.modelChip.title');
+  if (chip.title !== title) chip.title = title;
 }
 
 function renderBgThinkMenu(sessionId) {
