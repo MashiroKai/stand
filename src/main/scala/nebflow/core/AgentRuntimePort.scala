@@ -176,6 +176,18 @@ trait AgentRuntimePort extends AgentRegistryPort:
   def spawnAgentActor(system: ActorSystem, p: NodeRunner.SpawnParams): IO[ActorRef[AgentCommand]]
 
   /**
+   * Role-aware agent definition for an existing/revived session (#5138).
+   *
+   * A stored session's `sessionKind` fixes its role: a temp session (`sessionKind =
+   * "temp"`) must be revived with the temp role definition (temp prompt + `temp`
+   * agent name), never with the root Nebula definition. Default = identity (`fallback`)
+   * so ports/fakes without role knowledge keep their previous behaviour; the production
+   * implementation lives in `agent.SharedResources` (core cannot import the agent layer).
+   */
+  def resolveSessionRoleAgentDef(session: nebflow.shared.SessionMeta, fallback: AgentDef): IO[AgentDef] =
+    IO.pure(fallback)
+
+  /**
    * 共享 BackoffSupervisor adapter spawn(R-C 镜像):delegate/subtask 的崩溃自动重启
    * + AgentEvent.Cancelled 处理。方法体 = core.node.NodeRunner.spawnSupervisedAdapter
    * 原体逐字迁 SharedResources(resources 以 this 代入);NodeRunner 侧改为一行委托。

@@ -11,8 +11,9 @@ import nebflow.shared.PathUtil
  * fail-closed 墓碑。
  *
  * == 形态（增补任务书 §一/§二 定稿句）==
- *   - `ExternalExecutor` trait ＋ 三适配器：claude-code（`-p --output-format
- *     stream-json --verbose`）、codex（`exec --json`）、zcode（headless print）。
+ *   - `ExternalExecutor` trait ＋ 四适配器：claude-code（`-p --output-format
+ *     stream-json --verbose`）、codex（`exec --json`）、zcode（headless print）、
+ *     qoder-cn（`-p --output-format stream-json`，Qoder CLI CN）。
  *     hermes 占位 = [[ExecutorRegistry]].defs 里 `adapterReady=false`（检测＋
  *     图标占位，选择面显式拒绝），**不建**可启动的占位适配器——fail-closed。
  *   - stdout 逐行 → [[parseLine]] → 帧（agentStart / agentTextDelta /
@@ -86,6 +87,7 @@ object ExternalExecutor:
         id match
           case "claude-code" => args :++ List("--model", value)
           case "codex" => args.take(1) :++ List("--model", value) :++ args.drop(1)
+          case "qoder-cn" => args :++ List("--model", value)
           case _ => args
       }
 
@@ -105,6 +107,93 @@ object ExternalExecutor:
 
   private def str(j: Json, field: String): Option[String] =
     j.hcursor.downField(field).as[String].toOption
+
+  // ── 共享权限面（claude-code / qoder-cn 同为 Claude 兼容协议）──────────
+
+  /**
+   * 放行目录集（spec 可驱动）：数据根下非凭据工作子目录（存在才放行）＋
+   * `/tmp` 刮擦面。按子目录点名收窄，绝不整根放行——根级凭据件与备份件
+   * 按路径形态天然排除在名单外。
+   */
+  private[executor] def commonGrantDirs(root: os.Path): List[String] =
+    val candidates = List("projects", "plugin-repos", "plugins", "docs", "general")
+      .map(n => (root / n).toString) :+ "/tmp"
+    candidates.filter(p => os.isDir(os.Path(p, os.root)))
+
+  /**
+   * headless 工程活的命令白名单（逗号分隔——pattern 内含空格，禁空格分隔）。
+   * git 按子命令枚举（本地读写与历史面）：push / remote / config / rebase /
+   * tag 与 `git -C` 形态不入枚举 ⇒ 无 allow 匹配，headless 下自动拒绝。
+   */
+  private val commonAllowedToolsArg: String = List(
+    "Bash(git status:*)",
+    "Bash(git add:*)",
+    "Bash(git commit:*)",
+    "Bash(git diff:*)",
+    "Bash(git log:*)",
+    "Bash(git show:*)",
+    "Bash(git stash:*)",
+    "Bash(git branch:*)",
+    "Bash(git checkout:*)",
+    "Bash(git switch:*)",
+    "Bash(git restore:*)",
+    "Bash(git init:*)",
+    "Bash(git fetch:*)",
+    "Bash(git pull:*)",
+    "Bash(sbt:*)",
+    "Bash(java:*)",
+    "Bash(make:*)",
+    "Bash(node:*)",
+    "Bash(npm:*)",
+    "Bash(npx:*)",
+    "Bash(python3:*)",
+    "Bash(ls:*)",
+    "Bash(cat:*)",
+    "Bash(head:*)",
+    "Bash(tail:*)",
+    "Bash(grep:*)",
+    "Bash(rg:*)",
+    "Bash(find:*)",
+    "Bash(diff:*)",
+    "Bash(sed:*)",
+    "Bash(awk:*)",
+    "Bash(wc:*)",
+    "Bash(sort:*)",
+    "Bash(mkdir:*)",
+    "Bash(cp:*)",
+    "Bash(mv:*)",
+    "Bash(touch:*)",
+    "Bash(kill:*)",
+    "Bash(rm /tmp/:*)"
+  ).mkString(",")
+
+  /** Claude 系 stream-json 协议行解析（claude-code / qoder-cn 共用；绝不抛）。 */
+  private def parseClaudeProtocolLine(line: String): List[Frame] =
+    parseJson(line).toList.flatMap { j =>
+      j.hcursor.downField("type").as[String].toOption match
+        case Some("system") if j.hcursor.downField("subtype").as[String].toOption.contains("init") =>
+          List(Frame.Start(str(j, "session_id").orElse(str(j, "sessionId"))))
+        case Some("assistant") =>
+          val message = j.hcursor.downField("message").focus.getOrElse(Json.Null)
+          val content = message.hcursor.downField("content").as[List[Json]].getOrElse(Nil)
+          val blocks = content.zipWithIndex.flatMap { case (block, index) =>
+            if str(block, "type").contains("text") then
+              str(block, "text").map(text => Frame.ContentBlock(index, text)).toList
+            else Nil
+          }
+          val tools = content.flatMap { block =>
+            if str(block, "type").contains("tool_use") then str(block, "name").map(Frame.Tool.apply).toList
+            else Nil
+          }
+          Frame.MessageComplete(str(message, "id"), blocks) :: tools
+        case Some("result") =>
+          val isErr = j.hcursor.downField("is_error").as[Boolean].toOption.getOrElse(false)
+          val subtypeErr = j.hcursor.downField("subtype").as[String].toOption.exists(_.startsWith("error"))
+          // The result UUID identifies the result event, not the assistant message.
+          val messageId = str(j, "message_id").orElse(str(j, "assistant_message_id"))
+          List(Frame.ExecutionEnd(isErr || subtypeErr, str(j, "result"), messageId, j))
+        case _ => Nil
+    }
 
   // ── claude-code 适配器 ────────────────────────────────────────
 
@@ -145,63 +234,14 @@ object ExternalExecutor:
     val displayName = "Claude Code"
 
     /**
-     * 放行目录集（spec 可驱动）：数据根下非凭据工作子目录（存在才放行）＋
-     * `/tmp` 刮擦面（临时件落位约定面）。放行按**子目录点名**收窄，绝不整根
+     * 放行目录集（spec 可驱动；共享 [[commonGrantDirs]]）：数据根下非凭据工作
+     * 子目录（存在才放行）＋ `/tmp` 刮擦面。按**子目录点名**收窄，绝不整根
      * 放行——根级凭据件与备份件按路径形态天然排除在名单外。
      */
-    private[executor] def grantDirs(root: os.Path): List[String] =
-      val candidates = List("projects", "plugin-repos", "plugins", "docs", "general")
-        .map(n => (root / n).toString) :+ "/tmp"
-      candidates.filter(p => os.isDir(os.Path(p, os.root)))
+    private[executor] def grantDirs(root: os.Path): List[String] = commonGrantDirs(root)
 
-    /**
-     * headless 工程活的命令白名单（逗号分隔——pattern 内含空格，禁空格分隔）。
-     *  git 按**子命令枚举**（本地读写与历史面）：push / remote / config /
-     *  rebase / tag 与 `git -C` 形态不入枚举 ⇒ 无 allow 匹配，headless 下
-     *  自动拒绝（枚举同时关掉 `-C <path> push` 这类绕行；deny 闸只按命令
-     *  前缀匹配，罩不住它）。
-     */
-    private val allowedToolsArg: String = List(
-      "Bash(git status:*)",
-      "Bash(git add:*)",
-      "Bash(git commit:*)",
-      "Bash(git diff:*)",
-      "Bash(git log:*)",
-      "Bash(git show:*)",
-      "Bash(git stash:*)",
-      "Bash(git branch:*)",
-      "Bash(git checkout:*)",
-      "Bash(git switch:*)",
-      "Bash(git restore:*)",
-      "Bash(git init:*)",
-      "Bash(git fetch:*)",
-      "Bash(git pull:*)",
-      "Bash(sbt:*)",
-      "Bash(java:*)",
-      "Bash(make:*)",
-      "Bash(node:*)",
-      "Bash(npm:*)",
-      "Bash(npx:*)",
-      "Bash(python3:*)",
-      "Bash(ls:*)",
-      "Bash(cat:*)",
-      "Bash(head:*)",
-      "Bash(tail:*)",
-      "Bash(grep:*)",
-      "Bash(rg:*)",
-      "Bash(find:*)",
-      "Bash(diff:*)",
-      "Bash(sed:*)",
-      "Bash(awk:*)",
-      "Bash(wc:*)",
-      "Bash(sort:*)",
-      "Bash(mkdir:*)",
-      "Bash(cp:*)",
-      "Bash(mv:*)",
-      "Bash(touch:*)",
-      "Bash(kill:*)",
-      "Bash(rm /tmp/:*)"
-    ).mkString(",")
+    /** headless 工程活的命令白名单（共享 [[commonAllowedToolsArg]]；git 按子命令枚举）。 */
+    private val allowedToolsArg: String = commonAllowedToolsArg
 
     def launchArgs(task: String, resumeSessionId: Option[String]): List[String] =
       val base = List("-p", task, "--output-format", "stream-json", "--verbose") :++
@@ -210,32 +250,7 @@ object ExternalExecutor:
         List("--allowedTools", allowedToolsArg, "--disallowedTools", "Bash(git push:*)")
       resumeSessionId.fold(base)(sid => base :++ List("--resume", sid))
 
-    def parseLine(line: String): List[Frame] =
-      parseJson(line).toList.flatMap { j =>
-        j.hcursor.downField("type").as[String].toOption match
-          case Some("system") if j.hcursor.downField("subtype").as[String].toOption.contains("init") =>
-            List(Frame.Start(str(j, "session_id")))
-          case Some("assistant") =>
-            val message = j.hcursor.downField("message").focus.getOrElse(Json.Null)
-            val content = message.hcursor.downField("content").as[List[Json]].getOrElse(Nil)
-            val blocks = content.zipWithIndex.flatMap { case (block, index) =>
-              if str(block, "type").contains("text") then
-                str(block, "text").map(text => Frame.ContentBlock(index, text)).toList
-              else Nil
-            }
-            val tools = content.flatMap { block =>
-              if str(block, "type").contains("tool_use") then str(block, "name").map(Frame.Tool.apply).toList
-              else Nil
-            }
-            Frame.MessageComplete(str(message, "id"), blocks) :: tools
-          case Some("result") =>
-            val isErr = j.hcursor.downField("is_error").as[Boolean].toOption.getOrElse(false)
-            val subtypeErr = j.hcursor.downField("subtype").as[String].toOption.exists(_.startsWith("error"))
-            // The result UUID identifies the result event, not the assistant message.
-            val messageId = str(j, "message_id").orElse(str(j, "assistant_message_id"))
-            List(Frame.ExecutionEnd(isErr || subtypeErr, str(j, "result"), messageId, j))
-          case _ => Nil
-      }
+    def parseLine(line: String): List[Frame] = parseClaudeProtocolLine(line)
 
     def interactiveResumeCommand(cliSessionId: Option[String]): String =
       cliSessionId.fold("claude")(sid => s"claude --resume $sid")
@@ -304,6 +319,49 @@ object ExternalExecutor:
     def interactiveResumeCommand(cliSessionId: Option[String]): String =
       cliSessionId.fold("codex")(tid => s"codex resume $tid")
   end Codex
+
+  // ── qoder-cn 适配器 ───────────────────────────────────────────
+
+  /**
+   * qoder-cn：Qoder CLI CN（官方安装脚本装原生 `qoderclicn`；默认配置目录
+   * `~/.qoder-cn`）。官方文档：
+   *   - 安装与升级 https://docs.qoder.cn/cli/installation
+   *   - 在脚本中运行 https://docs.qoder.cn/cli/run-in-scripts
+   *   - 登录与认证 https://docs.qoder.cn/cli/authentication
+   *   - 权限 https://docs.qoder.cn/cli/permissions
+   *
+   * headless 调用＝`qoderclicn -p <task> --output-format stream-json`；续聊＝
+   * `--resume <sid>`（文档「会话管理」旗标）。stream-json 是 Claude 兼容协议
+   * （官方 bundle 1.1.114 实证：system/init 带 session_id、assistant 带
+   * message.content text/tool_use 块、result 带 is_error/result/session_id），
+   * 故解析面共用 [[parseClaudeProtocolLine]]。
+   *
+   * 权限形态同 claude-code 口径（文档「权限」：headless 下 ask 自动转 deny；
+   * `accept_edits` 自动批准工作区内安全编辑，Shell 仍需 allow 规则）：
+   * `--permission-mode accept_edits` ＋ 常用工程命令白名单 ＋
+   * `--disallowed-tools Bash(git push:*)` 零 push 闸；数据根工作子目录按
+   * 白名单 `--add-dir` 点名放行（[[commonGrantDirs]]），凭据件形态永不入参。
+   *
+   * 认证（不代填凭据）：首次需作者在交互式终端 `/login`（浏览器登录）或设
+   * `QODERCN_PERSONAL_ACCESS_TOKEN`（https://qoder.cn/account/integrations）。
+   * 未认证时 `-p` 输出 `Not logged in · Please run /login` 且 exit 1。
+   */
+  object QoderCn extends ExternalExecutor:
+    val id = "qoder-cn"
+    val displayName = "Qoder CN"
+
+    def launchArgs(task: String, resumeSessionId: Option[String]): List[String] =
+      val base = List("-p", task, "--output-format", "stream-json") :++
+        List("--permission-mode", "accept_edits") :++
+        commonGrantDirs(PathUtil.dataRoot).flatMap(d => List("--add-dir", d)) :++
+        List("--allowed-tools", commonAllowedToolsArg, "--disallowed-tools", "Bash(git push:*)")
+      resumeSessionId.fold(base)(sid => base :++ List("--resume", sid))
+
+    def parseLine(line: String): List[Frame] = parseClaudeProtocolLine(line)
+
+    def interactiveResumeCommand(cliSessionId: Option[String]): String =
+      cliSessionId.fold("qoderclicn")(sid => s"qoderclicn --resume $sid")
+  end QoderCn
 
   // ── zcode 适配器 ──────────────────────────────────────────────
 
@@ -429,7 +487,7 @@ object ExternalExecutor:
    * 已建适配器（hermes 占位在 [[ExecutorRegistry]].defs，adapterReady=false，
    * 选择面显式拒绝——此处故意无占位对象）。
    */
-  val all: List[ExternalExecutor] = List(ZCode, ClaudeCode, Codex)
+  val all: List[ExternalExecutor] = List(ZCode, ClaudeCode, Codex, QoderCn)
 
   def forId(id: String): Option[ExternalExecutor] = all.find(_.id == id)
 

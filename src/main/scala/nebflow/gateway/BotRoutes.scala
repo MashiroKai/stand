@@ -7,6 +7,7 @@ import io.circe.syntax.*
 import nebflow.actor.{AgentRecord, AgentStatus}
 import nebflow.agent.BotIdentityResolver
 import nebflow.core.plugin.PluginRegistry
+import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.{BotAvatar, BotOnboardingService, BotPetConfig, BotRecord, BotStore, SafetyMode}
 import nebflow.shared.{MemoryStore, MemoryWriteGate, PathUtil, ThinkingConfig}
 import org.http4s.*
@@ -110,6 +111,19 @@ private[gateway] object BotRoutes:
       else if alias.succeeded then alias.as[Option[List[String]]].toOption.flatten
       else None
     raw.map(_.map(_.trim).filter(_.nonEmpty).distinct)
+
+  /**
+   * #5146：Bot 默认执行器字段解析（presence 纪律：字段缺席 = 不动存量；null/空 = 清空，
+   * 跟随全局默认 `executor.default`）。按注册表动态校验——未知/不可用（未安装 / 适配
+   * 未就绪 / 已 disabled）拒绝写入，返回可读原因（路由回 400）。
+   */
+  private[gateway] def parseBotDefaultExecutor(c: io.circe.HCursor): Either[String, Option[Option[String]]] =
+    val field = c.downField("defaultExecutor")
+    if !field.succeeded then Right(None)
+    else
+      field.as[Option[String]] match
+        case Left(_) => Left("defaultExecutor must be a string or null")
+        case Right(raw) => ExecutorRegistry.validateSelectableId(raw).map(v => Some(v))
 
   private[gateway] def validateBotPlugins(plugins: List[String]): IO[Either[String, List[String]]] =
     val clean = plugins.map(_.trim).filter(_.nonEmpty).distinct
@@ -324,15 +338,24 @@ private[gateway] object BotRoutes:
       val projectIds = parseProjectIds(c)
       // 宠物形象 B1：字段在场才写（缺席 = 不动存量）；`null` = 清空形象。
       val parsedPet = parseBotPet(c)
+      // #5146：Bot 默认执行器（缺席 = 不动存量；null = 清空跟随全局）。
+      val parsedDefaultExecutor = parseBotDefaultExecutor(c)
       val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
         case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
         case None => IO.pure(Right(None))
-      (parsedSafetyMode, decodedAvatarBytes, parsedPet, parsedSubagentModelScope) match
-        case (Left(err), _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
-        case (_, Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
-        case (_, _, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
-        case (_, _, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
-        case (Right(safetyMode), Right(avatarBytesOpt), Right(pet), Right(subagentModelScope)) =>
+      (parsedSafetyMode, decodedAvatarBytes, parsedPet, parsedSubagentModelScope, parsedDefaultExecutor) match
+        case (Left(err), _, _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, Left(err), _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, _, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+        case (_, _, _, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+        case (
+              Right(safetyMode),
+              Right(avatarBytesOpt),
+              Right(pet),
+              Right(subagentModelScope),
+              Right(defaultExecutor)
+            ) =>
           validatedPluginsIO.flatMap {
             case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
             case Right(validPlugins) =>
@@ -360,7 +383,8 @@ private[gateway] object BotRoutes:
                     safetyMode = safetyMode,
                     mainThinking = mainThinking,
                     subagentThinking = subagentThinking,
-                    pet = pet
+                    pet = pet,
+                    defaultExecutor = defaultExecutor
                   )
                   .flatMap {
                     case Right(bot) =>
@@ -473,11 +497,15 @@ private[gateway] object BotRoutes:
                 case Left(_) => Left("pet must be a pet config object")
                 case Right(None) => Right(None)
                 case Right(Some(cfg)) => cfg.validate.map(_ => Some(cfg))
-            (parsedSafetyMode, decodedAvatarBytes, parsedPet) match
-              case (Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
-              case (_, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
-              case (_, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
-              case (Right(safetyMode), Right(avatarBytesOpt), Right(pet)) =>
+            // #5146：Bot 默认执行器（可空 = 跟随全局默认）；未知/不可用 400。
+            val parsedDefaultExecutor: Either[String, Option[String]] =
+              parseBotDefaultExecutor(c).map(_.flatten)
+            (parsedSafetyMode, decodedAvatarBytes, parsedPet, parsedDefaultExecutor) match
+              case (Left(err), _, _, _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, _, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+              case (_, _, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+              case (Right(safetyMode), Right(avatarBytesOpt), Right(pet), Right(defaultExecutor)) =>
                 validateBotPlugins(plugins).flatMap {
                   case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                   case Right(validPlugins) =>
@@ -494,7 +522,8 @@ private[gateway] object BotRoutes:
                         safetyMode = safetyMode,
                         mainThinking = mainThinking,
                         subagentThinking = subagentThinking,
-                        pet = pet
+                        pet = pet,
+                        defaultExecutor = defaultExecutor
                       )
                       .flatMap {
                         case Right(bot) =>
@@ -626,13 +655,16 @@ private[gateway] object BotRoutes:
                 val soulOpt = c.downField("soul").as[Option[String]].toOption.flatten
                 // 宠物形象 B1：资料卡浮层也可能改形象 —— 与 PUT /api/bots/:id 同一条纪律。
                 val parsedPet = parseBotPet(c)
+                // #5146：Bot 默认执行器（与 PUT /api/bots/:id 同一条校验/清空纪律）。
+                val parsedDefaultExecutor = parseBotDefaultExecutor(c)
                 val validatedPluginsIO: IO[Either[String, Option[List[String]]]] = pluginsOpt match
                   case Some(ps) => validateBotPlugins(ps).map(_.map(Some(_)))
                   case None => IO.pure(Right(None))
-                (parsedSafetyMode, parsedPet) match
-                  case (Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
-                  case (_, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
-                  case (Right(safetyMode), Right(pet)) =>
+                (parsedSafetyMode, parsedPet, parsedDefaultExecutor) match
+                  case (Left(err), _, _) => BadRequest(Json.obj("error" -> err.asJson))
+                  case (_, Left(err), _) => BadRequest(Json.obj("error" -> err.asJson))
+                  case (_, _, Left(err)) => BadRequest(Json.obj("error" -> err.asJson))
+                  case (Right(safetyMode), Right(pet), Right(defaultExecutor)) =>
                     validatedPluginsIO.flatMap {
                       case Left(err) => BadRequest(Json.obj("error" -> err.asJson))
                       case Right(validPlugins) =>
@@ -650,7 +682,8 @@ private[gateway] object BotRoutes:
                               name.isDefined || avatar.isDefined || intro.isDefined ||
                                 validPlugins.isDefined || modelRef.isDefined ||
                                 subagentModelRef.isDefined || safetyMode.isDefined ||
-                                avatarUrl.isDefined || projectIds.isDefined || pet.isDefined
+                                avatarUrl.isDefined || projectIds.isDefined || pet.isDefined ||
+                                defaultExecutor.isDefined
                             val updateIo =
                               if hasBotUpdate then
                                 store.update(
@@ -664,7 +697,8 @@ private[gateway] object BotRoutes:
                                   avatarUrl = avatarUrl,
                                   projectIds = projectIds,
                                   safetyMode = safetyMode,
-                                  pet = pet
+                                  pet = pet,
+                                  defaultExecutor = defaultExecutor
                                 )
                               else IO.pure(Right(existing))
                             updateIo.flatMap {

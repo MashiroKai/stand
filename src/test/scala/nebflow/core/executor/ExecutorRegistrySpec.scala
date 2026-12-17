@@ -155,8 +155,29 @@ class ExecutorRegistrySpec extends CatsEffectSuite:
         val zcode = rows.find(_.id == "zcode").get
         assertEquals(zcode.detected, false)
         assertEquals(zcode.enabled, true)
+        // Qoder CN：在册、adapterReady、图标 key=id；未安装时 detected=false / enabled=true。
+        val qoder = rows.find(_.id == "qoder-cn").get
+        assertEquals(qoder.displayName, "Qoder CN")
+        assertEquals(qoder.iconKey, "qoder-cn")
+        assertEquals(qoder.adapterReady, true)
+        assertEquals(qoder.detected, false)
+        assertEquals(qoder.enabled, true)
       }
     }
+  }
+
+  test("qoder-cn detection: probe-dir leg finds qoderclicn when PATH misses") {
+    withTempDataRoot { _ =>
+      IO {
+        withFakeBin("qoderclicn") { dir =>
+          ExecutorRegistry.resolveRequested(Some("qoder-cn"), pathEnv = "", probeDirs = List(dir.toString)) match
+            case Right(ExecutorRegistry.ResolvedSelection.External(defn, bin)) =>
+              assertEquals(defn.id, "qoder-cn")
+              assertEquals(bin, (dir / "qoderclicn").toString)
+            case other => fail(s"expected External(qoder-cn), got $other")
+        }
+      }
+    }.unsafeRunSync()
   }
 
   // ── setExecutorSection：白名单与值校验 ────────────────────────────────

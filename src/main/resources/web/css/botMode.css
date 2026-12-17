@@ -119,6 +119,41 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   padding: 36px 16px;
 }
 
+/* #5140: "Recently deleted" section at the bottom of the archive panel */
+.fm-deleted-section {
+  margin-top: var(--ds-space-3, 12px);
+  padding-top: var(--ds-space-2, 8px);
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+.fm-deleted-header {
+  padding: 0 var(--ds-space-2, 8px) var(--ds-space-1, 4px);
+  font-size: var(--ds-fs-meta, 12px);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.fm-deleted-row {
+  cursor: default;
+}
+
+.fm-deleted-row .fm-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fm-deleted-restore {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: var(--ds-fs-meta, 12px);
+}
+
+.fm-deleted-empty {
+  padding: var(--ds-space-3, 12px) var(--ds-space-2, 8px);
+}
+
 .bot-fab-btn {
   pointer-events: auto;
 }

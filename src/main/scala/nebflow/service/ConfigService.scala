@@ -831,7 +831,7 @@ object ConfigService:
 
   /** Update one model under the same lock as all other config writes. */
   def setExecutorModel(id: String, model: String): IO[Either[String, Unit]] =
-    if !Set("claude-code", "codex").contains(id) then
+    if !Set("claude-code", "codex", "qoder-cn").contains(id) then
       IO.pure(Left("Executor does not support headless model selection"))
     else if model.length > 200 || model.exists(_.isControl) || model.trim.startsWith("-") then
       IO.pure(Left("Invalid model ID"))

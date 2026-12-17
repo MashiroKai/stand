@@ -1423,6 +1423,20 @@ object GatewayMain extends IOApp:
                                                     logger.info(s"Delegate TTL sweep: ${r.summary}").void
                                                   case _ => IO.unit
                                                 }
+                                            // ═══ 已删除会话 TTL 清理（#5140）═══
+                                            // 软删除满 7 天（`SessionStore.deletedTtlMs`）的会话在此
+                                            // 物理清理；失败只 WARN 不阻塞启动。
+                                            val sessionTrashTtlSweep: IO[Unit] =
+                                              sessionStore
+                                                .purgeExpiredDeleted()
+                                                .flatMap { ids =>
+                                                  if ids.nonEmpty then
+                                                    logger.info(s"Deleted session TTL sweep purged ${ids.size} session(s)").void
+                                                  else IO.unit
+                                                }
+                                                .handleErrorWith(e =>
+                                                  logger.warn(s"Deleted session TTL sweep failed: ${e.getMessage}")
+                                                )
                                             // ═══ 邮箱 boot 对账（终态通知 actor 邮箱化批 P1/P2）═══
                                             // tmp 残片清理 + 账面合成缺失条目（mailbox-reconcile
                                             // 纪元窗内的「账已终、信没到」delegate 终态行）+ 积压
@@ -2143,7 +2157,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> sessionTrashTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源
@@ -2736,6 +2750,21 @@ object GatewayMain extends IOApp:
                                                   // （登录后由面板 REST / friend_event 兜底）。
                                                   if neblinkClient.isDefined then
                                                     dispatcher.unsafeRunAndForget(friendService.refreshAll())
+                                                  // #5140: hourly sweep purging soft-deleted conversations past TTL.
+                                                  dispatcher.unsafeRunAndForget(
+                                                    (sessionStore
+                                                      .purgeExpiredDeleted()
+                                                      .flatMap(ids =>
+                                                        if ids.nonEmpty then
+                                                          logger.info(
+                                                            s"Deleted session TTL sweep purged ${ids.size} session(s)"
+                                                          ).void
+                                                        else IO.unit
+                                                      )
+                                                      .handleErrorWith(e =>
+                                                        logger.warn(s"Deleted session TTL sweep failed: ${e.getMessage}")
+                                                      ) *> IO.sleep(1.hour)).foreverM.start.void
+                                                  )
                                                   // Scheduled VACUUM INTO backup of social.db (alongside memory-backups)
                                                   dispatcher.unsafeRunAndForget(
                                                     (IO.sleep(10.minutes) *>
@@ -3791,7 +3820,10 @@ object GatewayMain extends IOApp:
                                                                           .run(
                                                                             sharedResourcesWithDaemon,
                                                                             interval = 60.seconds,
-                                                                            stallMs = nebflow.shared.Defaults.RestartingStallWatchdogMs
+                                                                            stallMs = nebflow.shared.Defaults.RestartingStallWatchdogMs,
+                                                                            // #5132：cap 溢出/重启丢失行的自动续跑腿
+                                                                            // 走同一广播面（复活后的状态帧与 panel 同步）。
+                                                                            wsSend = Some(json => wsHub.broadcast(json))
                                                                           )
                                                                           .start
                                                                         // --- Background: HeldDeliveryWatchdog (平台修复批 2026-10-21) ---

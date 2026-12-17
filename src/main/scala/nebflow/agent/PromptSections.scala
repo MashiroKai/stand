@@ -536,7 +536,7 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 Canvas Ask 不注入。
     PromptSection(
       383,
-      condition = ctx => ctx.availableTools.contains("AskUserQuestion") || ctx.isMainBot || ctx.isTempSession,
+      condition = ctx => ctx.availableTools.contains("AskUserQuestion") && !ctx.isFlowNode,
       body = nebflow.shared.Defaults.AskUserHardRule
     ),
 

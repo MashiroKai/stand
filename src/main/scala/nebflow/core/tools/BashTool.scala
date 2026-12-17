@@ -67,7 +67,7 @@ Service-type background jobs (persistent):
 Waiting on background jobs:
 - `background_job_id` starts a bounded wait (card: `bgwait`); without `timeout` it uses the foreground wait budget (default 300s). An explicit timeout below 60000ms is clamped to 60000ms and the response notes the clamp. This minimum may be configured by the host.
 - Timeout is a maximum: if the job completes earlier, the wait returns immediately. At the deadline the job is not killed or cancelled. Never poll for status; end your turn for the completion notification instead.
-  Executor sessions (delegate / Subagent / flow node): do NOT end your turn while a job is still running — wait inside the turn with `background_job_id` + `timeout` (call again on timeout), and end the task with `Finish` once nothing is in flight. Root, bot, temp and ask sessions keep "end the turn, get woken".
+  Session-role waiting discipline: when a job is still running, either wait inside the turn with `background_job_id` + `timeout` (call again on timeout) or end the turn for the completion notification — your role prompt states which applies to you.
 - Pair the ID with `cancel_background_job: true` to cancel (card: `bgcancel`).
 
 Do not use Bash when a dedicated tool exists:

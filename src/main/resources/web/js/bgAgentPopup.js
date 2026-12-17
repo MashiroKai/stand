@@ -14,7 +14,7 @@ import { sendTrackedGetHistory, matchHistoryResponse, MAX_AUTO_RETRIES } from '.
 import { renderGateBegin, renderGateEnd } from './chat/renderGate.js';
 import { sendWs, onMessage, onReconnect, setBgAgentStepInterceptor } from './ws.js';
 import { listScopedTasks, onDurableTasksChanged, refreshScopedTasks } from './delegateChainProvider.js';
-import { taskExecutionPresentation } from './subagentRevision.js';
+import { taskExecutionPresentation, TERMINAL_STATUSES, failureReasonOf, isRestorableRow } from './subagentRevision.js';
 import { restoreFromBackendHistory } from './persistence.js';
 import { isBgAgentId, truncateMiddle, shouldFollowBottom, initScrollFollow, statusIcon } from './utils.js';
 import { nfIconHtml } from './iconButtons.js';
@@ -35,7 +35,7 @@ import { cleanupCardIframes } from './cardRegistry.js';
 // （G3 children）迁任务列表（§B）、flow 节点区迁 L1 委托流程图（§C）、归档动作
 // 全后台化（引擎终态自动归档 + L2 抽屉管理）。收起式摘要条 = 九点⑦承载面平移的
 // 可见性保底（作者裁定：弹窗保留收起式摘要条承载 brief/结果）。
-import { fetchDelegateDetail, isDelegateDomainId } from './delegateApi.js';
+import { fetchDelegateDetail, isDelegateDomainId, restoreDelegate } from './delegateApi.js';
 // 修订批（九点⑦ · 2026-10-09）：判词→状态映射（结果区词面）——stub 读取口单源。
 import { verdictToStatus } from './delegateChainStub.js';
 // #752 面板进展可见化：弹窗内「会话在做什么」条（最近动作 + 本会话后台任务行，
@@ -898,11 +898,19 @@ function durableMetaSig(row) {
 
 function applyDurableTaskMeta(entry, row) {
   const execution = taskExecutionPresentation(row);
-  if (!execution) return;
+  // #5132：真实失败原因 + 可恢复位（pending-recovery / 重启丢失 failed）随 durable 行带入，
+  // 供状态胶囊 tooltip、工作条兜底与恢复按钮判定（后端 /api/subagent-tasks 投影已透出）。
+  entry.meta.failureReason = failureReasonOf(row);
+  entry.meta.restorable = row.restorable === true || isRestorableRow(row);
+  if (!execution) {
+    // 投影缺 executionStatus 的旧行：pending-recovery 原样保留待恢复态（不折成已取消）。
+    if (row.status === 'pending-recovery') entry.meta.status = 'pending-recovery';
+    return;
+  }
   entry.meta.executionStatus = row.executionStatus;
   entry.meta.terminalReason = row.terminalReason;
   entry.meta.incomplete = row.incomplete === true;
-  entry.meta.status = execution.state === 'pending-recovery' ? 'stopped'
+  entry.meta.status = execution.state === 'pending-recovery' ? 'pending-recovery'
     : execution.state === 'error' ? 'failed'
       : execution.state === 'done' ? 'done' : 'running';
 }
@@ -1216,7 +1224,27 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     bindManageActions(bar, () => currentStepId, () => ({
       name: agentName || taskDescription || entry.meta.agentName || entry.meta.task || '',
       status: entry.meta.status || '',
-    }));
+      restorable: entry.meta.restorable === true,
+    }), {
+      // #5132：可恢复行（pending-recovery / 重启丢失 failed）走 REST restore（同 id 续原
+      // 转录）；旧腿 restartAgent soft 对无活体的 delegate 会被网关静默丢弃（死入口）。
+      onRetry: async (sid, meta) => {
+        if (isDelegateDomainId(sid) && meta && meta.restorable === true) {
+          const r = await restoreDelegate(sid);
+          if (r && r.state === 'ok') {
+            showToast(t('manage.retrySent'), 'info');
+            refreshScopedTasks(undefined, { userInitiated: true });
+          } else {
+            showToast(t('delegate.restoreFailed', {
+              error: String((r && r.data && (r.data.error || r.data.reason)) || (r && r.status) || 'network'),
+            }), 'error');
+          }
+          return;
+        }
+        sendWs({ type: 'restartAgent', sessionId: sid, level: 'soft' });
+        showToast(t('manage.retrySent'), 'info');
+      },
+    });
     import('./utils.js').then(({ createIconsIn }) => {
       if (turnActions && turnActions.isConnected) createIconsIn(turnActions);
       if (floatingHeader && floatingHeader.isConnected) createIconsIn(floatingHeader);
@@ -1256,7 +1284,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
           mountDelegateStrip(nodeSessionId, stripHost, stripAnchor, { hideTask: !bgMobileChromeApi });
           if (entry.lastRawMsgs) fillStripTaskBody(nodeSessionId, entry.lastRawMsgs);
           if (bgMobileChromeApi) bgMobileChromeApi.autoExpandStrip(bgMobileChromeApi.sheetBody, nodeSessionId);
-          mountSessionWorkStrip(nodeSessionId, stripHost, stripAnchor);
+          mountSessionWorkStrip(nodeSessionId, stripHost, stripAnchor, entry);
         }
       }, 24);
     }, 16);
@@ -1955,7 +1983,7 @@ function syncBgStatusChip(entry) {
   const stateCls =
     (status === 'running' || status === 'thinking' || status === 'tool' || status === 'responding') ? 's-nebula'
       : (status === 'failed' || status === 'stuck') ? 's-frozenerr'
-      : (status === 'waiting' || status === 'frozen') ? 's-frozen'
+      : (status === 'waiting' || status === 'frozen' || status === 'pending-recovery') ? 's-frozen'
       : 's-idle';
   for (const c of ['s-idle', 's-nebula', 's-frozen', 's-frozenerr', 's-processing', 's-offline', 's-bg']) {
     chip.classList.toggle(c, c === stateCls);
@@ -1963,10 +1991,13 @@ function syncBgStatusChip(entry) {
   // 词面单源 = statusWord（与 1s 时长补拍腿共用同一张表，禁第二份词映射）。
   const word = statusWord(status);
   const started = entry.meta?.startedAt || null;
-  const dur = (started && status !== 'done') ? fmtUptime(Date.now() - started) : '';
+  // #5132：终态/中断档（failed/stopped/pending-recovery）不挂运行时钟——作者报障的
+  // 「失败 · 6h 12m 一直计时」即 failed 被误当在飞；真实原因进 tooltip。
+  const dur = (started && !TERMINAL_STATUSES.has(status)) ? fmtUptime(Date.now() - started) : '';
   const label = dur ? `${word} · ${dur}` : word;
   textEl.textContent = label;
-  chip.title = label;
+  const reason = String(entry.meta?.failureReason || '').trim();
+  chip.title = (reason && (status === 'failed' || status === 'pending-recovery')) ? `${label} · ${reason}` : label;
 }
 
 // ── 状态条实时读数（作者令 2026-12-14 23:00 第四项）─────────────────────────
@@ -2111,7 +2142,7 @@ function mountBgStats(entry) {
     if (!textEl) return;
     const started = st.entry.meta.startedAt || null;
     const status = st.entry.meta.status || '';
-    if (!started || BG_TERMINAL_STATUSES.has(status)) return;
+    if (!started || TERMINAL_STATUSES.has(status)) return;
     const label = `${statusWord(st.entry.meta.status)} · ${fmtUptime(Date.now() - started)}`;
     if (textEl.textContent !== label) textEl.textContent = label;
   }, 1000);
@@ -2124,7 +2155,7 @@ function resumeBgStats() {
   const textEl = popupOverlay?.querySelector('#bgagent-status-text');
   const started = bgStats.entry?.meta?.startedAt || null;
   const status = bgStats.entry?.meta?.status || '';
-  if (textEl && started && !BG_TERMINAL_STATUSES.has(status)) {
+  if (textEl && started && !TERMINAL_STATUSES.has(status)) {
     textEl.textContent = `${statusWord(status)} · ${fmtUptime(Date.now() - started)}`;
   }
 }
@@ -2146,7 +2177,8 @@ function statusWord(status) {
           : status === 'failed' ? t('bg.failed')
             : status === 'done' ? t('bg.completed')
               : status === 'stopped' ? t('bg.cancelled')
-                : t('subagents.status.idle');
+                : status === 'pending-recovery' ? t('delegate.pendingRecovery')
+                  : t('subagents.status.idle');
 }
 
 // 实时帧订阅（模块级单点；只喂当前打开的弹窗，关闭时 bgStats 为 null ⇒ 零工作）。
@@ -2231,14 +2263,12 @@ function makeCapsuleMenuRow({ text, sub = '', current = false, ref = '' }) {
 
 // 运行中改选口径（作者裁定 2026-12-12 23:53「运行中也允许改，下一轮生效」）：
 // 弹窗底栏的思考/模型是**会话级改写**，对已在跑的轮次不回溯，只对下一轮生效。
-// 终态（done/failed/stopped）的会话没有「下一轮」可言，副注不挂——避免把一句
-// 永远兑现不了的承诺印在已结束的对话上。
-const BG_TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped']);
-
+// 终态（done/failed/stopped/pending-recovery）的会话没有「下一轮」可言，副注不挂——
+// 避免把一句永远兑现不了的承诺印在已结束的对话上（词表单源 = subagentRevision.TERMINAL_STATUSES）。
 function bgSessionAwaitsNextTurn(sessionId) {
   const sid = sessionId || currentStepId;
   const entry = sid ? stepViews.get(sid) : null;
-  return !BG_TERMINAL_STATUSES.has(String(entry?.meta?.status || ''));
+  return !TERMINAL_STATUSES.has(String(entry?.meta?.status || ''));
 }
 
 /** 菜单顶部「下一轮生效」副注（非 button ⇒ 既不被选中也不挡选项命中）。 */
@@ -2450,7 +2480,7 @@ function renderModelBadge() {
 }
 
 function mountExternalModelControl(overlay, sessionId) {
-  const executor = ['claude-code', 'codex', 'zcode'].find(id => sessionId.startsWith(`external-${id}-`));
+  const executor = ['claude-code', 'codex', 'zcode', 'qoder-cn'].find(id => sessionId.startsWith(`external-${id}-`));
   if (!executor) return;
   const modelChip = overlay.querySelector('#bgagent-model-chip');
   const thinkChip = overlay.querySelector('#bgagent-think-chip');

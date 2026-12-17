@@ -473,6 +473,16 @@ export default {
   'messages.delete': 'Delete',
   'messages.back': 'Back',
   'messages.openArchive': 'Archived Sessions',
+  // #5140: archive panel's "Recently deleted" section (7-day TTL).
+  'messages.trashTitle': 'Recently Deleted',
+  'messages.trashEmpty': 'No deleted conversations',
+  'messages.trashRemainingDays': '{n} days left',
+  'messages.trashRemainingHours': '{n} hours left',
+  'messages.trashExpiring': 'Deleting soon',
+  'messages.trashDeleteBotTitle': 'Delete chat history for {label}?',
+  'messages.trashDeleteBotDesc': 'Moves to Recently Deleted; restorable for 7 days. The bot itself is unchanged.',
+  'messages.trashDeleteTempTitle': 'Delete conversation {label}?',
+  'messages.trashDeleteTempDesc': 'Moves to Recently Deleted; restorable for 7 days, then permanently deleted.',
   // 🔴 `systemNowFriends` belongs to the **friend-acceptance** context (its only
   // legal consumer = the `friend_accepted` branch of `onFriendEvent` in
   // messages.js) ⇒ the two group keys below are the **key split** product
@@ -1693,6 +1703,18 @@ export default {
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
+  // Bot default executor (#5146): dropdown lists only locally installed executors; empty = follow global executor.default.
+  'bot.defaultExecutor': 'Default executor',
+  'bot.defaultExecutorFollow': 'Follow global default',
+  'bot.defaultExecutorFollowDesc': 'Use the global default executor',
+  'bot.defaultExecutorVersion': 'Version {version}',
+  'bot.defaultExecutorLoading': 'Detecting local executors…',
+  'bot.defaultExecutorUnavailableOption': 'Current value unavailable (not detected on this machine)',
+  'bot.defaultExecutorUnavailableHint': '"{id}" is unavailable: install its CLI and add it to PATH, then reopen this profile.',
+  'bot.defaultExecutorNoneInstalled': 'No installed executors detected on this machine. Install an executor CLI and add it to PATH, then reopen this profile.',
+  'bot.defaultExecutorNoExternalHint': 'No external executor detected. To use one, install its CLI and reopen this profile.',
+  'bot.defaultExecutorProbeFailed': 'Could not read local executors. Reopen this profile to retry.',
+  'bot.profileSaved': 'Saved',
   // Apply-scope readout (author order 2026-12-14 phase 2: changing the model on a Bot
   // profile asks the two-way question first; the answer shows under the row as
   // "Selected: … (applied on save)" and is only written by the page-level ✓ save).
@@ -2274,7 +2296,7 @@ export default {
   'askUser.answeredElsewhere': 'Answered elsewhere (this view did not answer; closed automatically)',
   'askUser.cancelFailed': 'Cancel did not take effect ({state}); the question may already be resolved',
   'askUser.nextPending': 'Next pending ({n})',
-  'askUser.cardGone': 'That question is gone — removed from the pending list',
+  'askUser.cardGone': 'The question was cancelled and removed from the pending list',
   'askUser.pendingSyncFailed': 'Pending-question sync failed — the list may be incomplete',
   'askUser.canvasAmbiguous': 'Several questions are pending — answer on the specific card',
   'askUser.rejectShape': 'Answer shape does not match this question type — the card is still open, please answer again',
@@ -4138,6 +4160,7 @@ export default {
   'deliveryConfig.noBranchMatch': 'No matching branches',
   'deliveryConfig.customValue': 'Custom…',
   'deliveryConfig.currentValueNotListed': 'Current value (not in local branches)',
+  'deliveryConfig.currentBranchTag': 'Current branch',
   'deliveryConfig.customBranchPlaceholder': 'Enter branch name',
   'deliveryConfig.gateCandidates': 'Candidates',
   'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',

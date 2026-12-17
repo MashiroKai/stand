@@ -38,12 +38,21 @@ object FinishPolicy:
     sessionId: Option[String],
     isFlowNode: Boolean,
     tempSession: Boolean = false,
-    askSession: Boolean = false
+    askSession: Boolean = false,
+    botSession: Boolean = false
   ): Boolean =
+    // Role exclusion is enforced on identity facets, not only on the caller's flags:
+    // a temp session revived from the store (MailTool.activateAgent), a resident Bot
+    // session, or an ask session (sessionId prefix `ask-`, including `ask-gv-`) must
+    // never be classed as an executor even when a caller lacks the session-store flag
+    // or the session carries a parentRef / depth > 0.
+    val isTempIdentity = tempSession || agentDef.exists(_.name == BotIdentityResolver.TempSessionAgentName)
+    val isAskIdentity = askSession || nebflow.core.ask.AskSessions.isAskSession(sessionId)
     !MainBotIdentity.isMainBot(agentDef, depth) &&
-      !tempSession &&
-      !askSession &&
-      (parentRef.isDefined || depth > 0 || DelegateSessions.isDelegateSession(sessionId) || isFlowNode)
+    !botSession &&
+    !isTempIdentity &&
+    !isAskIdentity &&
+    (parentRef.isDefined || depth > 0 || DelegateSessions.isDelegateSession(sessionId) || isFlowNode)
 
   /**
    * The four-layer turn-boundary decision for an executor's **plain-text** ending

@@ -477,6 +477,16 @@ export default {
   'messages.delete': '删除',
   'messages.back': '返回',
   'messages.openArchive': '已归档会话',
+  // #5140: archive panel's "Recently deleted" section (7-day TTL).
+  'messages.trashTitle': '已删除',
+  'messages.trashEmpty': '暂无已删除会话',
+  'messages.trashRemainingDays': '剩余 {n} 天',
+  'messages.trashRemainingHours': '剩余 {n} 小时',
+  'messages.trashExpiring': '即将删除',
+  'messages.trashDeleteBotTitle': '删除 {label} 的聊天记录？',
+  'messages.trashDeleteBotDesc': '会话移至归档面板「已删除」，7 天内可恢复；Bot 本身不变。',
+  'messages.trashDeleteTempTitle': '删除会话 {label}？',
+  'messages.trashDeleteTempDesc': '会话移至归档面板「已删除」，7 天内可恢复，到期后永久删除。',
   // 🔴 `systemNowFriends` = **好友接受流程**的语境（唯一合法消费点 =
   // messages.js `onFriendEvent` 的 `friend_accepted` 分支）⇒ 下条群语境键是
   // **拆键**产物（2026-09-16 作者令「入群提示还是：你们已成为好友，这不对」：
@@ -1655,6 +1665,18 @@ export default {
   // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
   // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
+  // Bot 默认执行器（#5146）：下拉只列本机已装执行器，空 = 跟随全局默认 executor.default。
+  'bot.defaultExecutor': '默认执行器',
+  'bot.defaultExecutorFollow': '跟随全局默认',
+  'bot.defaultExecutorFollowDesc': '使用全局默认执行器',
+  'bot.defaultExecutorVersion': '版本 {version}',
+  'bot.defaultExecutorLoading': '读取本机执行器…',
+  'bot.defaultExecutorUnavailableOption': '当前值不可用（本机未检测到）',
+  'bot.defaultExecutorUnavailableHint': '「{id}」当前不可用：请先安装 CLI 并加入 PATH，重开资料卡后可选。',
+  'bot.defaultExecutorNoneInstalled': '本机未检测到已安装的执行器。请先安装执行器 CLI 并加入 PATH，重新打开资料卡后即可选择。',
+  'bot.defaultExecutorNoExternalHint': '本机未检测到外部执行器；如需使用，请先安装对应 CLI 并重新打开资料卡。',
+  'bot.defaultExecutorProbeFailed': '无法读取本机执行器列表，请稍后重新打开资料卡。',
+  'bot.profileSaved': '已保存',
   // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
   // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
   // （简化批独立做了同一个删除，两侧一致：键已不在册。）
@@ -2199,7 +2221,7 @@ export default {
   'askUser.answeredElsewhere': '已作答（本页未参与作答，自动关闭）',
   'askUser.cancelFailed': '取消未生效（{state}），问题可能已被处理',
   'askUser.nextPending': '下一张待办（{n}）',
-  'askUser.cardGone': '该提问已不存在，已从待办条移除',
+  'askUser.cardGone': '该提问已取消，已从待办条移除',
   'askUser.pendingSyncFailed': '待办同步失败，列表可能不完整',
   'askUser.canvasAmbiguous': '多张提问并存：请在具体卡片上作答',
   'askUser.rejectShape': '答复格式不对应这个问题类型，卡片仍保留，请重新作答',
@@ -4040,6 +4062,7 @@ export default {
   'deliveryConfig.noBranchMatch': '没有匹配的分支',
   'deliveryConfig.customValue': '自定义…',
   'deliveryConfig.currentValueNotListed': '当前值，不在本地分支里',
+  'deliveryConfig.currentBranchTag': '当前分支',
   'deliveryConfig.customBranchPlaceholder': '输入分支名',
   'deliveryConfig.gateCandidates': '候选',
   'deliveryConfig.gateCandidatesAria': '选择门禁候选',

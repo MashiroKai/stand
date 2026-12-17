@@ -112,7 +112,10 @@ object SystemReminders:
               // reminder whenever text is non-empty (schedule stays Nebula-only).
               tasksReminder(taskListText),
               languageReminder(language),
-              projectsReminder(mountedProjectsDelta),
+              // Mounted projects are a main-bot prompt section (# Mounted Projects,
+              // order 630 gated on isMainBot); the delta reminder must follow the same
+              // role gate and never reach temp / delegate / subagent sessions (#5138).
+              if isMainBot then projectsReminder(mountedProjectsDelta) else None,
               identityReminder(identityDelta)
             ).flatten
         reminders = contextReminders ++ pluginSurfaceReminder(pluginSurfaceChange)

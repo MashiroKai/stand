@@ -70,6 +70,7 @@ export const RESOURCES = [
       projectIds: { status: 'edit', payloadKey: 'projectIds', payloadFn: 'saveBotProfile', control: '资料卡项目绑定 + 创建表单' },
       subagentModelRef: { status: 'edit', payloadKey: 'subagentModelRef', payloadFn: 'updateBot', control: '资料卡「后台智能体默认模型」选择器（随整页保存走 PUT /api/bots/:id）' },
       subagentThinking: { status: 'edit', payloadKey: 'subagentThinking', payloadFn: 'updateBot', control: '资料卡「后台智能体思考」选择器 + 创建表单' },
+      defaultExecutor: { status: 'edit', payloadKey: 'defaultExecutor', payloadFn: 'updateBot', control: '资料卡「默认执行器」下拉（只列本机已装，随整页保存走 PUT /api/bots/:id）' },
       isDefault: { status: 'readonly', reason: '默认 Bot 标记由引擎判定（不可改）：资料卡 hero 胶囊显示，删除钮对它置灰' },
       avatarUrl: { status: 'readonly', reason: '头像地址由 /api/bots/:id/avatar 上传腿写回；资料页只给「清除/替换」（走 avatarDataUrl），不直接编辑 URL' },
       sessionId: { status: 'readonly', reason: '会话键：打开 Bot 会话与置顶用它，无编辑控件（缺失时引擎按 bot-sess-<id> 兜底）' },

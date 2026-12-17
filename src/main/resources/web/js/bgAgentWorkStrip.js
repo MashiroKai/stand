@@ -19,6 +19,7 @@ import { t } from './i18n.js';
 import state from './state.js';
 import { statusIcon } from './utils.js';
 import { openBgTaskOutput } from './bgTaskOutputPopup.js';
+import { workStripActivity } from './subagentRevision.js';
 
 const STRIP_CSS_ID = 'bgagent-work-strip-css';
 const REFRESH_MS = 15000;
@@ -120,8 +121,10 @@ function taskLines(task) {
   return typeof task.outputLines === 'number' ? task.outputLines : 0;
 }
 
-/** 渲染（就地重画 strip 内容；DOM 全 textContent，无 innerHTML 插值）。 */
-function renderStrip(stripEl, nodeSessionId) {
+/** 渲染（就地重画 strip 内容；DOM 全 textContent，无 innerHTML 插值）。
+ *  fallbackEntry（#5132）：快照桶缺席（failed / pending-recovery 行不进 live 快照）时
+ *  从弹窗 durable meta 渲染真实状态与原因，不再显示「暂无状态数据」。 */
+function renderStrip(stripEl, nodeSessionId, fallbackEntry = null) {
   if (!stripEl || !stripEl.isConnected) return;
   stripEl.textContent = '';
   const info = findAgentInfo(nodeSessionId);
@@ -186,8 +189,15 @@ function renderStrip(stripEl, nodeSessionId) {
   } else if (status) {
     actValue.textContent = status + (activityAgo ? ' · ' + activityAgo : '');
   } else {
-    actValue.className = 'bgws-value bgws-empty';
-    actValue.textContent = t('bgws.noData');
+    const fb = workStripActivity(fallbackEntry && fallbackEntry.meta);
+    if (fb) {
+      actValue.className = 'bgws-value' + (fb.kind === 'failed' ? ' bgws-idle' : '');
+      actValue.textContent = t(fb.labelKey) + (fb.reason ? ' · ' + fb.reason : '');
+      actValue.title = fb.reason || t(fb.labelKey);
+    } else {
+      actValue.className = 'bgws-value bgws-empty';
+      actValue.textContent = t('bgws.noData');
+    }
   }
   actRow.append(actLabel, actValue);
   stripEl.appendChild(actRow);
@@ -248,15 +258,15 @@ let mounted = null;
  * @param {HTMLElement} modal 弹窗 modal 元素（strip 插到聊天体之前）
  * @param {HTMLElement} chatContainer 聊天体容器（插入锚点）
  */
-export function mountSessionWorkStrip(nodeSessionId, modal, chatContainer) {
+export function mountSessionWorkStrip(nodeSessionId, modal, chatContainer, fallbackEntry = null) {
   unmountSessionWorkStrip();
   ensureCss();
   const stripEl = document.createElement('div');
   stripEl.className = 'bgws';
   stripEl.setAttribute('aria-label', t('bgws.aria'));
   modal.insertBefore(stripEl, chatContainer);
-  renderStrip(stripEl, nodeSessionId);
-  const timer = setInterval(() => renderStrip(stripEl, nodeSessionId), REFRESH_MS);
+  renderStrip(stripEl, nodeSessionId, fallbackEntry);
+  const timer = setInterval(() => renderStrip(stripEl, nodeSessionId, fallbackEntry), REFRESH_MS);
   mounted = { stripEl, timer, nodeSessionId };
 }
 

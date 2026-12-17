@@ -107,4 +107,40 @@ class FinishPolicySpec extends FunSuite:
     assertEquals(FinishPolicy.MaxInFlightReminders, 3)
     assertEquals(FinishPolicy.MaxFinishReminders, 1)
   }
+
+  test("#5138 身份面兜底：temp / ask 不带调用方布尔标志时也绝不判为执行面（Mail 冷激活深度>0）") {
+    val tempDef = AgentDef(name = BotIdentityResolver.TempSessionAgentName, description = "temp", tools = Nil)
+    // Temp revived as the root def at depth=1 with a parentRef: the store-resolved
+    // temp flag (passed by AgentFinishTurn) still excludes it from the executor face.
+    assert(
+      !FinishPolicy.isExecutorSession(
+        Some(rootDef),
+        depth = 1,
+        parentRef = Some(parentRef),
+        sessionId = Some("0394ddc4-temp"),
+        isFlowNode = false,
+        tempSession = true
+      ),
+      "temp session at depth>0 with parentRef must never be an executor"
+    )
+    // Defense in depth: the temp agent name excludes it even when the session-store flag is omitted.
+    assert(
+      !FinishPolicy.isExecutorSession(Some(tempDef), 1, Some(parentRef), Some("0394ddc4-temp"), false),
+      "temp agent name must never be an executor"
+    )
+    // Ask sessions are excluded by their id prefix without needing the askSession flag.
+    assert(
+      !FinishPolicy.isExecutorSession(Some(rootDef), 1, Some(parentRef), Some("ask-1234abcd"), false),
+      "ask- session id must never be an executor"
+    )
+    assert(
+      !FinishPolicy.isExecutorSession(Some(rootDef), 1, Some(parentRef), Some("ask-gv-1234abcd"), false),
+      "ask-gv- session id must never be an executor"
+    )
+    // Control: delegate child with the same depth/parentRef shape IS an executor.
+    assert(
+      FinishPolicy.isExecutorSession(Some(delegateDef), 1, Some(parentRef), Some("delegate-abc"), false),
+      "delegate child stays an executor"
+    )
+  }
 end FinishPolicySpec

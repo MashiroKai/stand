@@ -109,7 +109,7 @@ class SystemRemindersSpec extends FunSuite:
 
   // ============================================================
   // Mounted projects reminder (progressive disclosure, 2026-09-07):
-  // fires only when a non-empty delta is supplied; none otherwise.
+  // fires only for the main-bot role and when a non-empty delta is supplied; none otherwise.
   // ============================================================
 
   test("projects reminder fires when mountedProjectsDelta is non-empty"):
@@ -119,6 +119,7 @@ class SystemRemindersSpec extends FunSuite:
         isUserTurn = true,
         taskStore = taskStore,
         sessionId = None,
+        isMainBot = true,
         mountedProjectsDelta = "+ - voice-recognition-test: STT\n- - czt-project"
       )
       .unsafeRunSync()
@@ -134,12 +135,29 @@ class SystemRemindersSpec extends FunSuite:
         isUserTurn = true,
         taskStore = taskStore,
         sessionId = None,
+        isMainBot = true,
         mountedProjectsDelta = ""
       )
       .unsafeRunSync()
     assert(
       !reminders.exists(_.category == "projects"),
       s"must not inject a projects reminder: ${reminders.map(_.category)}"
+    )
+
+  test("projects reminder is main-bot exclusive (#5138 role isolation)"):
+    val taskStore = new EventTaskStore(os.temp.dir() / "scheduled-tasks")
+    val reminders = SystemReminders
+      .collectAllIO(
+        isUserTurn = true,
+        taskStore = taskStore,
+        sessionId = Some("temp-abc"),
+        isMainBot = false,
+        mountedProjectsDelta = "+ - voice-recognition-test: STT"
+      )
+      .unsafeRunSync()
+    assert(
+      !reminders.exists(_.category == "projects"),
+      s"non-main role must not receive the projects reminder: ${reminders.map(_.category)}"
     )
 
   // ============================================================

@@ -1,5 +1,6 @@
 // standSelect.js — 全站唯一选择框组件（无箭头极简胶囊 + 分级选择，以主会话「思考 / 模型」胶囊为唯一设计真源）
 import { pushLayer } from '../focusTrap.js';
+import { setHtmlTree } from '../dom.js';
 
 /**
  * 自适应上下翻转 + 视口钳位定位（桌面与手机端共用，防裁切）。
@@ -154,9 +155,11 @@ export function trackPopoverPosition(menuEl, triggerEl, placeOpts, onClose, hook
 
 /**
  * 构建菜单选项行（与主会话 .composer-model-item 同款）。
- * @param {{value: string, label: string, desc?: string, mark?: string, ariaLabel?: string, selected?: boolean, disabled?: boolean, extraClass?: string}} spec
+ * @param {{value: string, label: string, desc?: string, mark?: string, icon?: string, ariaLabel?: string, selected?: boolean, disabled?: boolean, extraClass?: string}} spec
  *   `ariaLabel` = 该行的**无障碍名**（可见文案被删/被省略时唯一的语义来源；
  *   未给 = 行内文字自成语义，与既有消费面逐字等价）。
+ *   `icon` = 可选的**原生图形 HTML**（可信来源，如 executorIcon(id)；落在
+ *   `.stand-select-item-icon` 槽位，菜单项与触发胶囊同源展示）。
  * @returns {HTMLButtonElement}
  */
 export function createStandMenuRow(spec) {
@@ -167,6 +170,14 @@ export function createStandMenuRow(spec) {
   row.setAttribute('role', 'option');
   row.setAttribute('aria-selected', spec.selected ? 'true' : 'false');
   if (spec.ariaLabel) row.setAttribute('aria-label', spec.ariaLabel);
+
+  if (spec.icon) {
+    const ic = document.createElement('span');
+    ic.className = 'stand-select-item-icon';
+    ic.setAttribute('aria-hidden', 'true');
+    setHtmlTree(ic, spec.icon);
+    row.appendChild(ic);
+  }
 
   const body = document.createElement('span');
   body.className = 'stand-select-item-body';
@@ -217,7 +228,7 @@ export function createStandMenuRow(spec) {
  *   clearLabel?: string,
  *   ariaLabel?: string,
  *   className?: string,
- *   options?: Array<{value: string, label: string, desc?: string, mark?: string, disabled?: boolean, group?: string}>,
+ *   options?: Array<{value: string, label: string, desc?: string, mark?: string, icon?: string, disabled?: boolean, group?: string}>,
  *   value?: string | string[],
  *   disabled?: boolean,
  *   onChange?: (val: any, selected: any[]) => void,
@@ -258,6 +269,12 @@ export function createStandSelect(config = {}) {
     trigger.appendChild(prefixEl);
   }
 
+  // 选中项的原生图形槽（与菜单项 .stand-select-item-icon 同源；无 icon 的调用方零变化）。
+  const triggerIconEl = document.createElement('span');
+  triggerIconEl.className = 'stand-select-icon';
+  triggerIconEl.setAttribute('aria-hidden', 'true');
+  triggerIconEl.hidden = true;
+  trigger.appendChild(triggerIconEl);
   const valEl = document.createElement('span');
   valEl.className = 'stand-select-val';
   trigger.appendChild(valEl);
@@ -274,9 +291,19 @@ export function createStandSelect(config = {}) {
     if (!options.length && config.emptyText) {
       valEl.textContent = config.emptyText;
       trigger.classList.add('is-placeholder');
+      triggerIconEl.hidden = true;
+      triggerIconEl.replaceChildren();
       return;
     }
     const chosen = options.filter((o) => selectedSet.has(String(o.value)));
+    const chosenIcon = chosen.length === 1 && chosen[0].icon ? chosen[0].icon : '';
+    if (chosenIcon) {
+      setHtmlTree(triggerIconEl, chosenIcon);
+      triggerIconEl.hidden = false;
+    } else {
+      triggerIconEl.hidden = true;
+      triggerIconEl.replaceChildren();
+    }
     if (!chosen.length) {
       // Preserve selected values even if options haven't loaded yet
       if (selectedSet.size > 0) {
@@ -370,6 +397,7 @@ export function createStandSelect(config = {}) {
             label: opt.label,
             desc: opt.desc,
             mark: opt.mark,
+            icon: opt.icon,
             selected: selectedSet.has(val),
             disabled: !!opt.disabled,
           });
@@ -390,6 +418,7 @@ export function createStandSelect(config = {}) {
             label: opt.label,
             desc: opt.desc,
             mark: opt.mark,
+            icon: opt.icon,
             selected: selectedSet.has(val),
             disabled: !!opt.disabled,
           });
@@ -439,6 +468,7 @@ export function createStandSelect(config = {}) {
         label: opt.label,
         desc: opt.desc,
         mark: opt.mark,
+        icon: opt.icon,
         selected: selectedSet.has(val),
         disabled: !!opt.disabled,
       });
