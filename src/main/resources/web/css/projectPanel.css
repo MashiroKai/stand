@@ -253,6 +253,7 @@
 
 .project-open-menu-sep {
   height: 1px;
+  border-radius: var(--ds-radius-thin);
   background: var(--menu-border);
   margin: 4px 6px;
 }

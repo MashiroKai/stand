@@ -4785,6 +4785,7 @@ body.mobile-layer #notification-banner .notif-item {
 }
 /* 重启并续跑 → parentRestart（主操作 = 唯一 amber 字 chip） */
 .error-restart-btn {
+  border-radius: var(--ds-radius-button);
   color: rgb(var(--amber));
 }
 @media (hover: hover) {
@@ -4806,6 +4807,7 @@ body.mobile-layer #notification-banner .notif-item {
 
 /* 继续等待 → close card（次级出口 = 中性字） */
 .error-wait-btn {
+  border-radius: var(--ds-radius-button);
   color: var(--color-text-muted);
 }
 @media (hover: hover) {

@@ -215,6 +215,9 @@
   :is(.lt-btn, .viewer-retry-btn):not(:disabled):hover {
   background-color: var(--btn-hover-bg);
   }
+  :is(.lt-btn, .viewer-retry-btn) {
+  border-radius: var(--ds-radius-button);
+  }
 }
 
 /* ── ⑤ 状态过渡（只过渡扁平允许项：底色 / 描边 / 字色 / 缩放 / 透明度）──────

@@ -727,6 +727,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   left: var(--set-row-pad-x);
   right: var(--set-row-pad-x);
   height: 1px;
+  border-radius: var(--ds-radius-thin);
   background: var(--ds-border-hairline);
 }
 #settings-content .about-update-status.is-available { color: var(--accent); font-weight: 500; }
@@ -998,6 +999,7 @@ body.mobile-layer .mr-mobile-ask-shell .ask-dock { top: auto !important; }
   padding-left: var(--ds-space-1);
 }
 .profile-set-card {
+  border-radius: var(--ds-radius-card-md);
   border: 1px solid var(--ds-border-hairline);
   padding: 0;
   overflow: hidden;
@@ -1294,6 +1296,7 @@ body:not(.mobile-layer) .bot-profile-modal.profile-card-ap-shell:not([data-profi
   min-height: var(--set-row-h, 44px);
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
   border: none;
+  border-radius: var(--ds-radius-button);
   background: transparent;
   color: var(--color-danger);
   font-family: inherit;

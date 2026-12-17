@@ -1471,6 +1471,7 @@ button.fm-req-decline:focus-visible {
   gap: var(--ds-space-hair);
   max-width: 148px;
   padding: 1px var(--ds-space-2) 1px 2px;
+  border-radius: var(--ds-radius-pill);
   background: var(--glass-etched-bg);
   border: 1px solid var(--glass-etched-border);
   color: var(--color-frame-text-muted, var(--color-text-muted));

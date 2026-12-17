@@ -23,11 +23,13 @@ for (const [file, patterns] of [
 // .explorer-actions 紧凑胶囊与 .dev-chip 紧凑内距（同批 picker-device-switch 头部
 // 设备 chip 常驻导致侧栏变窄）；同时文件头前置块使 .explorer-header 行号 133 → 424。
 // 声明值逐字核对后登记，基线仍只许减不许升。
+// 行号重钉（2026-12-17，任务 #4980 第13波 round-corners 收口）：在 split.css 前述
+// 位置插入 border-radius 声明（值未变），三处基线分别 +6/+6/+8 行，人工核值后重钉。
 const baseline = [
-  { file: 'split.css', line: 383, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px' },
-  { file: 'split.css', line: 426, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
-  { file: 'split.css', line: 426, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
-  { file: 'split.css', line: 925, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距' },
+  { file: 'split.css', line: 389, selector: '.explorer-header', prop: 'padding', value: 'var(--ds-space-block-y) 10px var(--ds-space-1)', reason: '48d0689ac 侧栏头部窄宽防截断，旧水平间距 14→10px' },
+  { file: 'split.css', line: 432, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'padding', value: '2px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
+  { file: 'split.css', line: 432, selector: '.explorer-header .explorer-actions.ui-pill-group--compact', prop: 'gap', value: '1px', reason: '48d0689ac 头部动作紧凑胶囊（26px 高）' },
+  { file: 'split.css', line: 933, selector: '.explorer-header .dev-chip', prop: 'gap', value: '3px', reason: '48d0689ac 头部常驻设备 chip 紧凑内距' },
 ];
 const seen = new Set();
 const dir = join(web, 'css');

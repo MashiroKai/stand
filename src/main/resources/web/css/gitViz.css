@@ -357,6 +357,7 @@ body:not(.mobile-layer) .canvas-tab-pane[data-type="projects"] .gitviz-view-body
   gap: var(--ds-space-half);
   padding: var(--ds-space-half) 0;
   border-bottom: 1px dashed var(--color-border);
+  border-radius: var(--ds-radius-input);
   cursor: pointer;
 }
 .gitviz-wt-row:last-of-type { border-bottom: none; }

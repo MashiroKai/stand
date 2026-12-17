@@ -333,6 +333,7 @@
 
 .cq-btn:hover:not(:disabled) { border-color: var(--cq-fg); }
 .cq-btn-primary {
+  border-radius: var(--ds-radius-chip);
   background: var(--cq-active-bg);
   border-color: var(--cq-active-bg);
   color: var(--cq-active-fg);

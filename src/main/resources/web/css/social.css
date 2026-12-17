@@ -485,6 +485,7 @@
    them. Vertical: align-items:center pins the 12px svg mid-box
    (12px glyph in 4px/4px padding ⇒ 5px/5px), independent of baseline. */
 .social-card .social-item-line .social-item-unbind {
+  border-radius: var(--ds-radius-button);
   display: inline-flex;
   align-items: center;
   justify-content: center;

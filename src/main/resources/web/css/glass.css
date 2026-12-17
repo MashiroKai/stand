@@ -93,12 +93,8 @@
   box-shadow: var(--cv-shadow);
 }
 
-/* 毛玻璃的 hover 档（只提不透，不改形态/不改模糊——形态只有一种） */
-@media (hover: hover) {
-  .nf-glass:hover {
-  background: var(--nf-glass-input-bg);
-  }
-}
+/* 毛玻璃 hover 档已删除：值与常态 `.nf-glass` 完全相同（no-op），且 hover 规则
+   不得声明圆角（check-no-hover-radius-morph NHR1），留白只会让「画框必圆」闸误判。 */
 
 /* 幕布档（scrim）——把背景压下去的遮罩层，**不是**毛玻璃面：无玻璃底、
    无描边、无内高光。它只借模糊能力，值在 --nf-glass-scrim* 单源
@@ -323,6 +319,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool,
 /* The capsule is flat; only the menu and toolbar are elevated panel surfaces. */
 body.mobile-layer .mobile-page[data-page="tasks"] .ta-menu,
 body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-tool {
+  border-radius: var(--ds-radius-card-lg);
   box-shadow: var(--nf-glass-shadow);
 }
 /* Expanded social search shares the actual composer recipe, not the older overlay recipe. */

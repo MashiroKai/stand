@@ -285,6 +285,7 @@ body.mobile-layer .ui-pill-group > .ui-pill-btn-primary {
 
 /* 次级按钮 */
 .ui-btn-secondary {
+  border-radius: var(--ds-radius-pill);
   background: var(--ds-control-bg, rgba(128, 128, 128, 0.1));
   color: var(--color-text);
   border: 1px solid var(--ds-border);
@@ -311,6 +312,7 @@ body.mobile-layer .ui-pill-group > .ui-pill-btn-primary {
 
 /* 危险按钮 */
 .ui-btn-danger {
+  border-radius: var(--ds-radius-pill);
   background: rgb(220 38 38 / 0.12);
   color: var(--color-danger, #ef4444);
   border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);

@@ -988,6 +988,7 @@ body.mobile-layer .mobile-back-btn svg {
    padding-top 让出首屏初始位置；滚动时内容从悬浮标题胶囊、二级切换胶囊与四角浮钮下方
    穿过并透过毛玻璃折射，零顶部硬切截断。 */
 body.mobile-layer .mobile-subpage {
+  border-radius: var(--ds-radius-none);
   --mobile-scroll-end: calc(var(--ds-space-6, 24px) + env(safe-area-inset-bottom, 0px));
   position: fixed;
   inset: 0;
@@ -4572,6 +4573,7 @@ body.mobile-layer .nf-anchor-menu.nf-anchor-below::after {
 body.mobile-layer .nf-anchor-menu .nf-anchor-cut {
   grid-column: 1 / -1;
   height: 1px;
+  border-radius: var(--ds-radius-thin);
   margin: 2px 8px;
   background: var(--ds-border);
 }
@@ -5810,6 +5812,7 @@ body.mobile-layer #settings-profile-overlay .settings-profile-modal {
   z-index: 10020;
 }
 body.mobile-layer #mobile-device-switch-menu .mf-device-switch-item {
+  border-radius: var(--ds-radius-button);
   min-height: 44px;
 }
 /* 状态点（作者 2026-12-12 裁定②：只渲染本机 + 在线对端 ⇒ 恒为在线实心）；本面是

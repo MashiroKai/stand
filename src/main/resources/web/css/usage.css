@@ -400,6 +400,9 @@
 }
 .ud-table tbody tr:hover {
   background: var(--glass-etched-bg); }
+.ud-table tbody tr {
+  border-radius: var(--ds-radius-badge);
+}
 .ud-table .num { text-align: right; }
 .ud-drill-empty, .ud-drill-error {
   font-size: var(--ds-fs-hint);

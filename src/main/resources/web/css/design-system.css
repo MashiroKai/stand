@@ -1080,7 +1080,7 @@ html[data-theme="dark"] {
 .ds-tool-card--pending { background: var(--ds-control-bg-hover); }
 .nf-bgwait-hidden { display: none !important; }
 .row.tool.nf-bgwait-member-open { margin-left: var(--ds-space-3); max-width: calc(100% - var(--ds-space-3)); }
-.ds-bgwait-group-card--expanded { background: var(--ds-control-bg-hover); }
+.ds-bgwait-group-card--expanded { border-radius: var(--ds-radius-card-sm); background: var(--ds-control-bg-hover); }
 .ds-bgwait-group-card__header {
   display: flex;
   align-items: center;
