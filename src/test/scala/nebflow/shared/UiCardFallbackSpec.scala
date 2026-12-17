@@ -83,6 +83,92 @@ final class UiCardFallbackSpec extends munit.FunSuite:
     assert(out.contains("| Spacing | 8pt grid (s1..s4) |"))
     assert(out.contains("| Radius | 16px / 12px |"))
 
+  test("chart (bar, values shorthand) downgrades to 类别/值 table with unit, title and cap"):
+    val md =
+      """```uicard
+        |{
+        |  "type": "chart",
+        |  "kind": "bar",
+        |  "title": "接口延迟",
+        |  "labels": ["读", "写", "删"],
+        |  "values": [120, 80, 45.5],
+        |  "unit": "ms",
+        |  "cap": "读路径最慢"
+        |}
+        |```""".stripMargin
+    val out = UiCardFallback.downgrade(md)
+    assert(out.contains("**接口延迟**"))
+    assert(out.contains("| 类别 | 值 |"))
+    assert(out.contains("|---|---|"))
+    assert(out.contains("| 读 | 120ms |"))
+    assert(out.contains("| 写 | 80ms |"))
+    assert(out.contains("| 删 | 45.5ms |"))
+    assert(out.contains("> 读路径最慢"))
+    assert(!out.contains("```uicard"))
+
+  test("chart (line, multi-series) downgrades to category x series table with fallback series names"):
+    val md =
+      """```uicard
+        |{
+        |  "type": "chart",
+        |  "kind": "line",
+        |  "labels": ["周一", "周二", "周三"],
+        |  "series": [
+        |    {"label": "主会话", "values": [10, 22.25, -1.8]},
+        |    {"values": [5, 0, 3.25]},
+        |    {"label": "Ask", "values": [1000000, 1500000, -2000000]}
+        |  ]
+        |}
+        |```""".stripMargin
+    val out = UiCardFallback.downgrade(md)
+    assert(out.contains("| 类别 | 主会话 | 系列 2 | Ask |"))
+    assert(out.contains("| 周一 | 10 | 5 | 1M |"))
+    assert(out.contains("| 周二 | 22.25 | 0 | 1.5M |"))
+    assert(out.contains("| 周三 | -1.8 | 3.25 | -2M |"))
+
+  test("chart hard rules: >8 labels, >3 series, bad kind, bad lengths/numbers, both series+values preserve code block"):
+    val overLabels =
+      """```uicard
+        |{"type":"chart","kind":"bar","labels":["1","2","3","4","5","6","7","8","9"],"values":[1,2,3,4,5,6,7,8,9]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(overLabels), overLabels)
+
+    val overSeries =
+      """```uicard
+        |{"type":"chart","kind":"line","labels":["a"],"series":[{"values":[1]},{"values":[2]},{"values":[3]},{"values":[4]}]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(overSeries), overSeries)
+
+    val badKind =
+      """```uicard
+        |{"type":"chart","kind":"pie","labels":["a"],"values":[1]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(badKind), badKind)
+
+    val lengthMismatch =
+      """```uicard
+        |{"type":"chart","kind":"bar","labels":["a","b"],"values":[1]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(lengthMismatch), lengthMismatch)
+
+    val nonNumber =
+      """```uicard
+        |{"type":"chart","kind":"bar","labels":["a","b"],"values":[1,"2"]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(nonNumber), nonNumber)
+
+    val bothForms =
+      """```uicard
+        |{"type":"chart","kind":"bar","labels":["a"],"values":[1],"series":[{"values":[1]}]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(bothForms), bothForms)
+
+    val neitherForm =
+      """```uicard
+        |{"type":"chart","kind":"bar","labels":["a"]}
+        |```""".stripMargin
+    assertEquals(UiCardFallback.downgrade(neitherForm), neitherForm)
+
   test("hard rules: unknown type, >6 steps, >2 tree levels, >4 compare points, invalid JSON preserve code block"):
     val overSteps =
       """```uicard
