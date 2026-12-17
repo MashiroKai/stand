@@ -110,30 +110,44 @@ object MessagesEngine:
     val chanNeedle = opts.channel.map(_.trim.toLowerCase).filter(_.nonEmpty)
     val senderNeedle = opts.sender.map(_.trim.toLowerCase).filter(_.nonEmpty)
     val kwNeedle = opts.keyword.map(_.trim.toLowerCase).filter(_.nonEmpty)
+    val noTimeFilter = opts.since.isEmpty && opts.until.isEmpty
 
-    uiFiles.foreach { file =>
+    final case class Eligible(file: os.Path, windowId: String, meta: IndexMeta, metaSensitive: Boolean)
+    val eligible = uiFiles.flatMap { file =>
       val windowId = file.last.stripSuffix(".ui.json")
       val meta = indexMap.getOrElse(windowId, IndexMeta("", Nil))
-
       val windowMatches = winNeedle.forall { w =>
         windowId.toLowerCase.contains(w) || meta.name.toLowerCase.contains(w)
       }
       val channelMatches = chanNeedle.forall { ch =>
         meta.channels.exists(_.toLowerCase == ch)
       }
-
       if windowMatches && channelMatches then
-        // 2026-12-16 OOM 批：大 .ui.json 逐元素流式解析，不再整份读 + 整棵 AST
-        // （坏档语义不变：解析失败整文件计 skipped，且不保留前缀已收行）。
-        val fileRows = ListBuffer.empty[MessageRow]
-        val ok =
-          try
-            nebflow.shared.JsonArrayStream.foreach(file) { rowJson =>
-              val c = rowJson.hcursor
-              val role = c.downField("role").as[String].getOrElse("")
-              if role == "user" || role == "ai" || role == "agent" then
-                val text = c.downField("text").as[String].getOrElse("")
-                if text.nonEmpty then
+        Some(Eligible(file, windowId, meta, SensitiveRe.findFirstIn(meta.name).isDefined))
+      else None
+    }
+
+    /** 单文件扫描（隔离缓冲：坏档整文件计 skipped，不保留前缀行）。 */
+    def scanFile(e: Eligible): (List[MessageRow], Boolean) =
+      // 2026-12-16 OOM 批：大 .ui.json 逐元素流式解析，不再整份读 + 整棵 AST。
+      // 2026-12-17 提速批：便宜过滤（角色/时间/发送者/关键词）先于敏感词正则，
+      // 敏感词只对候选行跑；meta.name 敏感判定每文件一次。
+      val fileRows = ListBuffer.empty[MessageRow]
+      val ok =
+        try
+          nebflow.shared.JsonArrayStream.foreach(e.file) { rowJson =>
+            val c = rowJson.hcursor
+            val role = c.downField("role").as[String].getOrElse("")
+            if role == "user" || role == "ai" || role == "agent" then
+              val text = c.downField("text").as[String].getOrElse("")
+              if text.nonEmpty && kwNeedle.forall(k => text.toLowerCase.contains(k)) then
+                val ts = c
+                  .downField("timestamp")
+                  .as[Long]
+                  .toOption
+                  .orElse(c.downField("timestamp").as[Double].toOption.filter(_.isFinite).map(_.toLong))
+                val timeOk = noTimeFilter || ts.exists(t => opts.since.forall(t >= _) && opts.until.forall(t <= _))
+                if timeOk then
                   val sender = role match
                     case "user" => c.downField("sender").as[String].toOption.filter(_.nonEmpty).getOrElse("user")
                     case "ai" => c.downField("sender").as[String].toOption.filter(_.nonEmpty).getOrElse("assistant")
@@ -145,35 +159,38 @@ object MessagesEngine:
                         .orElse(c.downField("sender").as[String].toOption.filter(_.nonEmpty))
                         .getOrElse("agent")
                     case _ => role
-                  val ts = c
-                    .downField("timestamp")
-                    .as[Long]
-                    .toOption
-                    .orElse(c.downField("timestamp").as[Double].toOption.filter(_.isFinite).map(_.toLong))
-
-                  val isSensitive =
-                    SensitiveRe.findFirstIn(text).isDefined ||
-                      SensitiveRe.findFirstIn(meta.name).isDefined ||
-                      SensitiveRe.findFirstIn(sender).isDefined
-
-                  val timeOk = (opts.since, opts.until) match
-                    case (None, None) => true
-                    case (sOpt, uOpt) =>
-                      ts.exists { t =>
-                        sOpt.forall(t >= _) && uOpt.forall(t <= _)
-                      }
-
                   val senderOk = senderNeedle.forall(s => sender.toLowerCase.contains(s))
-                  val kwOk = kwNeedle.forall(k => text.toLowerCase.contains(k))
+                  if senderOk then
+                    val isSensitive =
+                      e.metaSensitive ||
+                        SensitiveRe.findFirstIn(sender).isDefined ||
+                        SensitiveRe.findFirstIn(text).isDefined
+                    if !isSensitive then
+                      fileRows += MessageRow(e.windowId, e.meta.name, e.meta.channels, sender, ts, text)
+            end if
+          }
+        catch case _: Exception => false
+      if ok then (fileRows.toList, false) else (Nil, true)
 
-                  if !isSensitive && timeOk && senderOk && kwOk then
-                    fileRows += MessageRow(windowId, meta.name, meta.channels, sender, ts, text)
-                end if
-              end if
-            }
-          catch case _: Exception => false
-        if ok then collected ++= fileRows else skipped += 1
-      end if
+    val results =
+      if eligible.size <= 1 then eligible.map(e => scanFile(e))
+      else
+        // 多文件并行扫描（≤4 线程；结果按文件顺序归并以保持并列时间戳的稳定次序）。
+        val nThreads = math.max(1, math.min(4, Runtime.getRuntime.availableProcessors()))
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(nThreads)
+        try
+          val futures = eligible.map { e =>
+            val task = new java.util.concurrent.Callable[(List[MessageRow], Boolean)]:
+              override def call(): (List[MessageRow], Boolean) = scanFile(e)
+            pool.submit(task)
+          }
+          futures.map(_.get())
+        finally
+          pool.shutdown()
+          pool.awaitTermination(60, java.util.concurrent.TimeUnit.SECONDS)
+          ()
+    results.foreach { case (rows, wasSkipped) =>
+      if wasSkipped then skipped += 1 else collected ++= rows
     }
 
     val sorted = collected.toList

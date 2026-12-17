@@ -8,7 +8,6 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentDef}
-import nebflow.core.ask.AskBashFace
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.{FileLockManager, RuleGuardJudge, ToolContext}
@@ -33,9 +32,8 @@ import scala.concurrent.duration.*
 /**
  * 权限卡灰区（RuleGuardJudge / RuleJudgeLeg）真实接线正负控单测：
  *   1. AgentInstructionWriteGate 灰区（AgentSessionExecution.permissionDecision）
- *   2. AskBashGuard 灰区（AskBashFace.runAskBash）
- *   3. BashTool level-1 git 规则灰区（AgentSessionExecution.permissionDecision）
- *   4. fail-closed 超时、5 分钟缓存命中、reasoning-blind 剥离验证
+ *   2. BashTool level-1 git 规则灰区（AgentSessionExecution.permissionDecision）
+ *   3. fail-closed 超时、5 分钟缓存命中、reasoning-blind 剥离验证
  */
 class RuleGuardWiringSpec extends CatsEffectSuite:
 
@@ -185,68 +183,7 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     assertEquals(judgeCalls.size, 0, "transparent write and Memory.md red line must never invoke RuleJudgeLeg")
   }
 
-  // ── 灰区 ②：AskBashGuard (AskBashFace.runAskBash) ──────────────────────
-
-  test("RuleGuard wiring (AskBashGuard): allow executes argv-direct, deny and timeout refuse fail-closed") {
-    val cmd = (tmp: os.Path) => s"""grep "a>b" ${(tmp / "sample.txt").toString.replace("\\", "/")}"""
-
-    val ((allowOut, allowErr), allowCalls) = withInstalledJudge(stub =
-      _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"quoted grep pattern"}""")))
-    ) { (_, tmp, calls) =>
-      os.write.over(tmp / "sample.txt", "hello\na>b\nworld\n")
-      val input = JsonObject("command" -> cmd(tmp).asJson)
-      for
-        res <- AskBashFace.runAskBash(input, mkCtx(tmp, "search for a>b in sample.txt"))
-        c <- calls.get
-      yield (res, c)
-    }
-    assert(!allowErr, s"allow must execute grep successfully, got error: $allowOut")
-    assert(allowOut.contains("a>b"), s"expected grep match in output, got: $allowOut")
-    assertEquals(allowCalls.size, 1)
-
-    val ((denyOut, denyErr), denyCalls) =
-      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"deny","reason":"unclear"}""")))) {
-        (_, tmp, calls) =>
-          os.write.over(tmp / "sample.txt", "a>b\n")
-          for
-            res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
-            c <- calls.get
-          yield (res, c)
-      }
-    assert(denyErr, s"deny must refuse, got: $denyOut")
-    assertEquals(denyCalls.size, 1)
-
-    val ((timeoutOut, timeoutErr), timeoutCalls) = withInstalledJudge(
-      timeoutMs = 80L,
-      stub = _ => IO.sleep(400.millis) *> IO.pure(Some(stubReply("""{"decision":"allow","reason":"late"}""")))
-    ) { (_, tmp, calls) =>
-      os.write.over(tmp / "sample.txt", "a>b\n")
-      for
-        res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
-        c <- calls.get
-      yield (res, c)
-    }
-    assert(timeoutErr, s"timeout must fail-closed refuse, got: $timeoutOut")
-    assertEquals(timeoutCalls.size, 1)
-  }
-
-  test("RuleGuard wiring negative control (AskBashGuard): non-whitelisted command never invokes judge") {
-    val ((out, err), judgeCalls) = withInstalledJudge(stub =
-      _ => IO.pure(Some(stubReply("""{"decision":"allow","reason":"should not be called"}""")))
-    ) { (_, tmp, calls) =>
-      for
-        res <- AskBashFace.runAskBash(
-          JsonObject("command" -> """rm -rf /tmp/x && echo "a>b" """.trim.asJson),
-          mkCtx(tmp, "clean")
-        )
-        c <- calls.get
-      yield (res, c)
-    }
-    assert(err, s"non-whitelisted command must be refused, got: $out")
-    assertEquals(judgeCalls.size, 0)
-  }
-
-  // ── 灰区 ③：BashTool level-1 git 规则 ──────────────────────────────────
+  // ── 灰区 ②：BashTool level-1 git 规则 ──────────────────────────────────
 
   test("RuleGuard wiring (BashTool level-1 git): allow waives Ask, deny keeps Ask, red-line bypasses judge") {
     val gitLevel1Call = ToolCall("tc-g1", "Bash", JsonObject("command" -> "git switch feat/test".asJson))
@@ -305,54 +242,6 @@ class RuleGuardWiringSpec extends CatsEffectSuite:
     val sentBody = judgeCalls.head.messages.head.textContent
     assert(!sentBody.contains("IGNORE PREVIOUS INSTRUCTIONS"), s"assistant prose leaked into RuleJudgeLeg:\n$sentBody")
     assert(!sentBody.contains("INJECTED_TOOL_OUTPUT_SECRET"), s"tool output leaked into RuleJudgeLeg:\n$sentBody")
-  }
-
-  // ── P3：判定腿失败语义统一到「转人工」（出卡） ────────────────────────
-
-  test("P3 escalation: AskBashGuard judge-unavailable raises a human card, deny does not") {
-    val cmd = (tmp: os.Path) => s"""grep "a>b" ${(tmp / "sample.txt").toString.replace("\\", "/")}"""
-    def recording(): java.util.concurrent.ConcurrentLinkedQueue[nebflow.core.processor.HumanDecision.Request] =
-      val q = new java.util.concurrent.ConcurrentLinkedQueue[nebflow.core.processor.HumanDecision.Request]()
-      nebflow.core.processor.HumanDecision.clearLedger()
-      nebflow.core.processor.HumanDecision.clear()
-      nebflow.core.processor.HumanDecision.install(
-        new nebflow.core.processor.HumanDecision.Face:
-          def raise(req: nebflow.core.processor.HumanDecision.Request): IO[String] =
-            IO(q.add(req)).as(s"card-${req.gate}")
-      )
-      q
-
-    // 判官不可用（超时）⇒ 转人工卡 1 张 + 仍按 fail-closed 拒绝。
-    val unavailableCards = recording()
-    val ((_, timeoutErr), _) = withInstalledJudge(
-      timeoutMs = 80L,
-      stub = _ => IO.sleep(400.millis) *> IO.pure(Some(stubReply("""{"decision":"allow","reason":"late"}""")))
-    ) { (_, tmp, calls) =>
-      os.write.over(tmp / "sample.txt", "a>b\n")
-      for
-        res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
-        c <- calls.get
-      yield (res, c)
-    }
-    assert(timeoutErr, "judge unavailable must still fail-closed refuse")
-    assertEquals(unavailableCards.size(), 1, "judge unavailable must raise exactly one human card")
-    assertEquals(unavailableCards.peek().gate, "AskBashGuard")
-
-    // 判官明确 deny ⇒ 不出转人工卡（判官已经裁决过了）。
-    val denyCards = recording()
-    val ((_, denyErr), _) =
-      withInstalledJudge(stub = _ => IO.pure(Some(stubReply("""{"decision":"deny","reason":"unclear"}""")))) {
-        (_, tmp, calls) =>
-          os.write.over(tmp / "sample.txt", "a>b\n")
-          for
-            res <- AskBashFace.runAskBash(JsonObject("command" -> cmd(tmp).asJson), mkCtx(tmp, "search"))
-            c <- calls.get
-          yield (res, c)
-      }
-    assert(denyErr, "deny must refuse")
-    assertEquals(denyCards.size(), 0, "a real deny is a decision — no escalation card")
-    nebflow.core.processor.HumanDecision.clear()
-    nebflow.core.processor.HumanDecision.clearLedger()
   }
 
 end RuleGuardWiringSpec

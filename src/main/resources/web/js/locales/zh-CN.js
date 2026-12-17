@@ -82,7 +82,6 @@ export default {
   'project.agentFileLabel': 'AGENTS.md',
   'project.agentFileOpen': '查看 / 编辑',
   'project.runningAgents': '运行中 agent',
-  'project.openFlowMap': '打开「{name}」的 Flow Map',
   'project.idle': '空闲',
   'project.empty': '还没有项目',
   'project.emptyHint': '在任意 Bot 对话中直接让它帮你创建项目，或点击右上角「+」新建。',
@@ -95,7 +94,6 @@ export default {
   'project.notMounted': '未挂载',
   'project.backToProjects': '返回项目列表',
   'project.noNodes': '暂无节点',
-  'project.noNodesHint': '「{name}」暂无节点，无法打开 Flow Map',
   'project.archive': '归档',
   'project.archiveTitle': '归档「{name}」',
   'project.archiveConfirm': '归档「{name}」？归档后不在任务面板显示，workspace 文件全部保留（零删除零移动）。',
@@ -464,6 +462,10 @@ export default {
   // 动作由重试键本身承载，不写「请检查网络连接」这类排查教学。
   'messages.listLoadFailed': '会话列表加载失败',
   'messages.retry': '重试',
+  // #5156 切换控制台加载态（清空上一控制台内容后等待目标设备接入）。
+  'console.switching': '正在切换到目标控制台…',
+  'console.switchSlow': '目标控制台暂时没有响应，请确认该设备在线',
+  'console.switchRetry': '重试连接',
   // 会话列表**本地优先**的两条状态文案（本地优先批 2026-12-14）。与上面两条
   // **互不顶替**：`messages.empty` = 服务端明确答复没有会话；`messages.listLoadFailed`
   // = 一行都拿不到；这两条 = **有行可看**但同步不上/久未同步 —— 行的可见性不变，
@@ -2074,10 +2076,10 @@ export default {
   'perm.detail.write.keys': '（{n} 键 · 摘要脱敏）',
   'perm.detail.write.focusLine': '窗口内当前焦点控件',
   'chat.permUpgradeAutoEdits': '允许并切换到编辑放行',
-  'chat.permUpgradeAutoEditsDesc': '全局档位改为编辑放行：所有会话生效，重启后仍生效',
+  'chat.permUpgradeAutoEditsDesc': '本会话档位改为编辑放行：仅当前会话生效，重启后仍生效',
   'chat.permUpgradeAutoAll': '允许并切换到全部放行',
-  'chat.permUpgradeAutoAllDesc': '全局档位改为全部放行：所有会话生效，重启后仍生效',
-  'chat.permUpgradeApplied': '已切换为{mode}（全局档位）：重启后仍生效',
+  'chat.permUpgradeAutoAllDesc': '本会话档位改为全部放行：仅当前会话生效，重启后仍生效',
+  'chat.permUpgradeApplied': '本会话已切换为{mode}：重启后仍生效',
   'chat.other': '其他...',
   'chat.frozenNoTime': '已冻结 · 等待恢复',
   'chat.frozenShort': '已冻结 · {time} 恢复',
@@ -2125,7 +2127,7 @@ export default {
   'composer.safety.autoAll': '全部放行',
   'settings.safetyDefaultLabel': '默认权限模式',
   'settings.safetyDefaultInfoTitle': '默认权限模式说明',
-  'settings.safetyDefaultInfoBody': '全局默认决定新会话和未单独配置 Bot 的初始权限：逐次确认（写文件与危险命令需审批）、自动编辑（写/改文件自动放行，危险命令仍需审批）、全部放行（全部自动允许）。Bot 默认与会话覆写优先于全局默认；Bot 派发的 Delegate 继承来源会话或 Bot 的生效级别。',
+  'settings.safetyDefaultInfoBody': '全局默认决定未单独配置 Bot/会话的初始权限：逐次确认（Write/Edit/Bash 每次调用都要审批）、自动编辑（写/改文件自动放行，Bash 仍需审批）、全部放行（全部自动允许）。Bot 默认与会话覆写优先于全局默认；Bot 派发的 Delegate 继承来源会话或 Bot 的生效级别。',
   'settings.safetyDefaultSaved': '默认权限模式已更新',
 
   'composer.think.level.minimal': '最小',
@@ -2221,7 +2223,7 @@ export default {
   'askUser.answeredElsewhere': '已作答（本页未参与作答，自动关闭）',
   'askUser.cancelFailed': '取消未生效（{state}），问题可能已被处理',
   'askUser.nextPending': '下一张待办（{n}）',
-  'askUser.cardGone': '该提问已不存在，已从待办条移除',
+  'askUser.cardGone': '该提问已取消，已从待办条移除',
   'askUser.pendingSyncFailed': '待办同步失败，列表可能不完整',
   'askUser.canvasAmbiguous': '多张提问并存：请在具体卡片上作答',
   'askUser.rejectShape': '答复格式不对应这个问题类型，卡片仍保留，请重新作答',

@@ -4497,8 +4497,9 @@ body.mobile-layer .fm-context-menu > .mfs-back { flex: none; }
    --ds-border / --color-frame-text / --ds-shadow-pop 令牌，亮主题浅色浮层、
    暗主题深色浮层——不是样张默认的「始终深色」。
    菜单本体 user-select:none + -webkit-touch-callout:none（IMG_2556 双弹病灶：
-   菜单打开期间整层抑制 iOS 原生选词/系统菜单；消息行常态可选性不变——
-   .nf-lp-firing 既有机制原样）。项触击域 ≥44px（--mtap 梯）。
+   菜单打开期间整层抑制 iOS 原生选词/系统菜单）。消息内容上的系统 callout
+   抑制见本文件「iOS 长按消息系统 callout 抑制」（task#5171；手势中途不再翻
+   转消息行的 user-select）。项触击域 ≥44px（--mtap 梯）。
    本块与 B 族无选择器交集，零 !important。 */
 body.mobile-layer .nf-anchor-menu {
   position: fixed;
@@ -4611,6 +4612,18 @@ body.mobile-layer .nf-anchor-menu.nf-anchor-keyless button {
 }
 body.mobile-layer .nf-anchor-menu button.danger {
   color: var(--status-word);
+}
+/* ── iOS 长按消息系统 callout 抑制（task#5171）───────────────────────────────
+   长按消息文本会同时触发 iOS 原生 callout（拷贝/查询/分享）与自绘锚定浮层 ⇒
+   系统弹窗与「复制/转发/引用/多选转发/解释」双弹冲突。只关 callout 不动
+   user-select：蓝色选区高亮与选区手柄照常保留（作者 2026-12-15 裁定「菜单弹出
+   时保留选区高亮」），系统操作由本应用菜单承接。挂在消息流容器（.fm-flow /
+   #chat）上 —— -webkit-touch-callout 可继承，整棵消息子树（气泡/工具卡/引用块）
+   一并生效；只给 .nf-anchor-menu 设 callout:none 覆盖不到长按消息的触发瞬间
+   （task#5171 作者真机上报）。 */
+body.mobile-layer .fm-flow,
+body.mobile-layer #chat {
+  -webkit-touch-callout: none;
 }
 body.mobile-layer .nf-anchor-menu button .nf-anchor-ic {
   display: flex;

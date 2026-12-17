@@ -197,12 +197,12 @@ class AskAnswerLandingSpec extends CatsEffectSuite:
       _ <- bridge ! List("yes")
       re <- poll(reentered.get.map(_.headOption))
       rc <- sink.recorded
-      // answer-retry 审计事件落 FlowMapEventLog（`<ws>/.nebflow/flow-map-events.jsonl`；
+      // answer-retry 审计事件落 FlowMapEventLog（`<ws>/.stand/flow-map-events.jsonl`；
       // 带闭引号的子串匹配，不误吞 answer-retry-failed 行）
       audit <- IO
         .blocking(
           os.read
-            .lines(ws / ".nebflow" / FlowMapEventLog.FileName)
+            .lines(ws / ".stand" / FlowMapEventLog.FileName)
             .filter(_.contains("\"type\":\"answer-retry\""))
         )
         .handleErrorWith(_ => IO.pure(Nil))

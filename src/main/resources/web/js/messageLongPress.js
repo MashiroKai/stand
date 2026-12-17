@@ -30,9 +30,11 @@
  *   4. 系统菜单抑制：`contextmenu` 在行上恒 `preventDefault()`（含手机层）——
  *      手机层的消息菜单由本文件统一提供，原生菜单不再与自建菜单双弹；
  *      触发后 `CLICK_SUPPRESS_MS` 窗口内的合成 click 被吞。
- *   5. 释放态样式抑制：计时已触发时给行加 `nf-lp-firing`（CSS 关掉
- *      `-webkit-touch-callout` 与 `user-select`），放手即摘 —— 抑制只覆盖这一次
- *      长按，不改变页面常态的文本可选性。
+ *   5. 系统 callout 静止抑制（task#5171）：iOS 系统「拷贝/查询/分享」弹窗与自绘
+ *      浮层冲突的杠杆是消息内容上的常态 `-webkit-touch-callout: none`
+ *      （mobileLayer.css），**不在长按中途改行上的 `user-select`/类名** ——
+ *      600ms 触发时原生选区手势往往已在途，手势中途翻转 user-select 会打断
+ *      WebKit 选区状态机（选区蓝块/手柄几何错乱）。
  *
  * 作用域边界（canvas / diffView / dock 三条既有手势腿零交集，见本批报告）：
  *   监听只挂在**消息行节点**上（而不是 document），且不 `stopPropagation`
@@ -98,15 +100,12 @@ export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @t
     timer = 0;
     document.removeEventListener('selectionchange', onSelectionChange, true);
     rowEl.classList.remove('nf-lp-arming');
-    // 抑制这一次长按的系统菜单 / 文本选择（放手时随 touchend 一起摘）。
-    rowEl.classList.add('nf-lp-firing');
     fired = true;
     suppressClickUntil = Date.now() + CLICK_SUPPRESS_MS;
     const opened = onOpen(x, y, touchTarget);
     if (opened === false) {
       // 没有可弹的项：不吞后续 click，反应与未触发一致。
       fired = false;
-      rowEl.classList.remove('nf-lp-firing');
     }
   };
 
@@ -124,7 +123,6 @@ export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @t
   const onTouchStart = (e) => {
     cancel();
     fired = false;
-    rowEl.classList.remove('nf-lp-firing');
     if (!e.touches || e.touches.length !== 1) return;
     if (inBlockedSubtree(e.target)) return;
     // 行内已有的非折叠选区：本次手势归选区，不计时。
@@ -148,7 +146,6 @@ export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @t
 
   const onTouchEnd = (e) => {
     cancel();
-    rowEl.classList.remove('nf-lp-firing');
     if (fired) {
       // 长按已消费这次手势：吞掉合成 click，避免「长按又点开了该条」。
       e.preventDefault();
@@ -200,6 +197,6 @@ export function attachMessageLongPress(rowEl, { onOpen, blockSelector } = /** @t
     rowEl.removeEventListener('touchcancel', cancel);
     rowEl.removeEventListener('contextmenu', onContextMenu);
     rowEl.removeEventListener('click', onClickCapture, true);
-    rowEl.classList.remove('nf-lp-firing', 'nf-lp-arming');
+    rowEl.classList.remove('nf-lp-arming');
   };
 }

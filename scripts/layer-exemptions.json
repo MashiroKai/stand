@@ -155,7 +155,7 @@
     {
       "from": "src/main/scala/nebflow/core/tools/RuleGuardJudge.scala",
       "to": "llm",
-      "reason": "2026-12-04 发版清债登记（新边，夜间代定，作者可推翻；只具名登记，不改判据、不并层）：loop-guard v2 三期批 21b2f06ba 引入——RuleGuardJudge.scala:5 经 nebflow.llm.decision.RuleJudgeLeg 对三处灰区做小模型裁决；使用方为 agent/AgentSessionExecution、agent/SharedResources、core/ask/AskBashGuard。倒置依赖（core 内定义裁决端口、llm 侧实现、agent 装配）排入发版后修稳批。"
+      "reason": "2026-12-04 发版清债登记（新边，夜间代定，作者可推翻；只具名登记，不改判据、不并层）：loop-guard v2 三期批 21b2f06ba 引入——RuleGuardJudge.scala:5 经 nebflow.llm.decision.RuleJudgeLeg 对两处灰区做小模型裁决；使用方为 agent/AgentSessionExecution、agent/SharedResources（core/ask/AskBashGuard 已随 #5159 退役删除）。倒置依赖（core 内定义裁决端口、llm 侧实现、agent 装配）排入发版后修稳批。"
     },
     {
       "from": "src/main/scala/nebflow/core/UsageAggCache.scala",

@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.actor.AgentCommand
-import nebflow.core.{InjectionChannel, SessionStorePort}
+import nebflow.core.{BotRecord, BotStore, BotTaskIsolation, InjectionChannel, SessionStorePort}
 import nebflow.shared.{NebflowLogger, UiMessage}
 
 import java.time.format.DateTimeFormatter
@@ -24,7 +24,9 @@ class EventTaskService(
   bootAtMs: Long = System.currentTimeMillis(),
   timerHook: Option[Long => IO[Unit]] = None,
   taskLedgerDueReminder: Option[TaskLedgerDueReminder] = None,
-  conditionEvaluator: String => TaskConditionEvaluator = TaskConditionEvaluator.dispatch
+  conditionEvaluator: String => TaskConditionEvaluator = TaskConditionEvaluator.dispatch,
+  /** Bot roster source (test-injectable). Failures degrade to Nil => every scope resolves to bot-default. */
+  bots: IO[List[BotRecord]] = BotStore.default.list.handleError(_ => Nil)
 ):
   private val logger = NebflowLogger.forName("stand.event-task.service")
   private val wakeSignal = Ref.unsafe[IO, Boolean](false)
@@ -53,20 +55,23 @@ class EventTaskService(
     store.findById(id).flatMap {
       case None => IO.pure(None)
       case Some(task) =>
-        val summary = "已立即转发至 Bot 会话"
-        for
-          sid <- resolveSession(task.targetSessionId)
-          updatedOpt <- store.updateById(id)(cur =>
-            cur.copy(
-              lastFiredAt = Some(now),
-              lastTriggeredAt = Some(now),
-              lastResultSummary = Some(summary),
-              updatedAt = now,
-              revision = cur.revision + 1
+        resolveTargetSession(task, now).flatMap { sidOpt =>
+          val summary = if sidOpt.isDefined then "已立即转发至 Bot 会话" else "未找到归属 Bot 的会话，未注入"
+          for
+            updatedOpt <- store.updateById(id)(cur =>
+              cur.copy(
+                lastFiredAt = Some(now),
+                lastTriggeredAt = Some(now),
+                lastResultSummary = Some(summary),
+                updatedAt = now,
+                revision = cur.revision + 1
+              )
             )
-          )
-          _ <- updatedOpt.traverse_(t => fireSingle(sid, t, now))
-        yield updatedOpt
+            _ <- (sidOpt, updatedOpt) match
+              case (Some(sid), Some(t)) => fireSingle(sid, t, now)
+              case _ => IO.unit
+          yield updatedOpt
+        }
     }
 
   def start(): IO[Unit] =
@@ -122,9 +127,9 @@ class EventTaskService(
       probeOutputs = fireable.flatMap(r => r.output.map(r.task.id -> _)).toMap
       _ <- deferred.traverse_(r => deferTask(r.task, now, r.probeFailure))
       claimed <- claimForFire(fireable.map(_.task), now)
-      grouped <- claimed.traverse(t => resolveSession(t.targetSessionId).map(sid => (sid, t))).map { pairs =>
-        pairs.groupBy(_._1).view.mapValues(_.map(_._2)).toList
-      }
+      grouped <- claimed
+        .traverse(t => resolveTargetSession(t, now).map(_.map(sid => (sid, t))))
+        .map(_.flatten.groupBy(_._1).view.mapValues(_.map(_._2)).toList)
       _ <- grouped.traverse_ {
         case (sid, single :: Nil) => fireSingle(sid, single, now, probeOutputs.get(single.id))
         case (sid, many) if many.size >= 2 =>
@@ -244,31 +249,33 @@ class EventTaskService(
   end handleFailedProbe
 
   private def notifyProbeFailure(task: EventTask, reason: String, streak: Int, now: Long): IO[Unit] =
-    resolveSession(task.targetSessionId).flatMap { sid =>
-      val payload =
-        s"[事件任务 · 探针运行失败] ${task.title}\n探针已连续失败 $streak 次：$reason"
-      val meta = Json.obj(
-        "taskId" -> task.id.asJson,
-        "kind" -> task.kind.wire.asJson,
-        "title" -> task.title.asJson,
-        "probeFailed" -> true.asJson,
-        "failureStreak" -> streak.asJson,
-        "firedAt" -> now.asJson
-      )
-      val event = AgentCommand.ExternalEvent(
-        source = "event-task",
-        eventType = "probe-failed",
-        payload = payload,
-        metadata = JsonObject(
+    resolveTargetSession(task, now).flatMap {
+      case None => IO.unit
+      case Some(sid) =>
+        val payload =
+          s"[事件任务 · 探针运行失败] ${task.title}\n探针已连续失败 $streak 次：$reason"
+        val meta = Json.obj(
           "taskId" -> task.id.asJson,
           "kind" -> task.kind.wire.asJson,
+          "title" -> task.title.asJson,
           "probeFailed" -> true.asJson,
           "failureStreak" -> streak.asJson,
           "firedAt" -> now.asJson
-        ),
-        correlationId = Some(s"event-task-probe-failed:${task.id}:$streak")
-      )
-      injectAndBroadcast(sid, payload, event, meta, now, eventType = "probe-failed")
+        )
+        val event = AgentCommand.ExternalEvent(
+          source = "event-task",
+          eventType = "probe-failed",
+          payload = payload,
+          metadata = JsonObject(
+            "taskId" -> task.id.asJson,
+            "kind" -> task.kind.wire.asJson,
+            "probeFailed" -> true.asJson,
+            "failureStreak" -> streak.asJson,
+            "firedAt" -> now.asJson
+          ),
+          correlationId = Some(s"event-task-probe-failed:${task.id}:$streak")
+        )
+        injectAndBroadcast(sid, payload, event, meta, now, eventType = "probe-failed")
     }
 
   private def deferTask(task: EventTask, now: Long, probeFailure: Option[String] = None): IO[Unit] =
@@ -489,15 +496,51 @@ class EventTaskService(
             }
             .handleError(_ => (None, false))
 
-  private def resolveSession(sessionId: String): IO[String] =
-    sessionStore.getSessionMeta(sessionId).flatMap {
-      case Some(_) => IO.pure(sessionId)
-      case None =>
-        sessionStore.getActiveId.flatMap { activeId =>
-          if activeId.nonEmpty && activeId != sessionId then
-            logger.info(s"Session $sessionId not found, falling back to $activeId") *> IO.pure(activeId)
-          else IO.pure(sessionId)
-        }
+  /**
+   * Resolve the injection session for a task strictly INSIDE the task's bot scope (#5168).
+   * Never redirects to the global active session of another bot: preferred target =
+   * recorded targetSessionId when its session exists and belongs to the owner bot;
+   * fallback = the owner bot's own session, then the active session only when it also
+   * belongs to the owner bot. None = no safe target (skip injection + warn).
+   */
+  private def resolveTargetSession(task: EventTask, now: Long): IO[Option[String]] =
+    bots.handleError(_ => Nil).flatMap { botList =>
+      val owner = BotTaskIsolation.taskOwnerBotId(task, botList)
+      val target = task.targetSessionId.trim
+      def ownerOfSession(sid: String, metaBotId: Option[String]): String =
+        BotTaskIsolation.sessionOwnerBotId(sid, metaBotId, botList)
+      for
+        targetMeta <-
+          if target.isEmpty then IO.pure(None) else sessionStore.getSessionMeta(target).handleError(_ => None)
+        targetOwner = if target.isEmpty then None else Some(ownerOfSession(target, targetMeta.flatMap(_.botId)))
+        targetOk = target.nonEmpty && targetMeta.isDefined && targetOwner.contains(owner)
+        activeRaw <- sessionStore.getActiveId.handleError(_ => "")
+        active = activeRaw.trim
+        activeMeta <-
+          if active.isEmpty then IO.pure(None) else sessionStore.getSessionMeta(active).handleError(_ => None)
+        activeOwner = if active.isEmpty then None else Some(ownerOfSession(active, activeMeta.flatMap(_.botId)))
+        ownerBotSession = botList.find(_.id == owner).map(BotTaskIsolation.effectiveSessionId).map(_.trim).filter(_.nonEmpty)
+        ownerFallback <- ownerBotSession.filter(_ != target) match
+          case Some(s) =>
+            sessionStore
+              .getSessionMeta(s)
+              .handleError(_ => None)
+              .map(metaOpt => Option.when(metaOpt.exists(m => ownerOfSession(s, m.botId) == owner))(s))
+          case None => IO.pure(None)
+        resolved =
+          if targetOk then Some(target)
+          else
+            ownerFallback.orElse(
+              Option.when(active.nonEmpty && activeMeta.isDefined && activeOwner.contains(owner))(active)
+            )
+        _ <-
+          if resolved.isEmpty then
+            logger.warn(
+              s"Event task ${task.id} (owner=$owner) has no session inside its bot scope " +
+                s"(target='$target'); skipping injection to avoid cross-bot delivery"
+            )
+          else IO.unit
+      yield resolved
     }
 
   private def truncateProbeOutput(raw: String): String =

@@ -124,7 +124,7 @@ object AskPathBoundary:
       val dir = Option(bound.getParent).getOrElse(bound.toAbsolutePath.getParent)
       Option(dir).getOrElse(Path.of("/")).resolve(asGiven).normalize()
 
-  // ── 工具面同判据（写面收窄的第二个消费点：Bash 面不给写，见 AskBashGuard）──
+  // ── 工具面同判据（写面收窄的消费点：ask 写工具 / 内联审阅走同一判决）──
 
   /**
    * 快速判据（无 IO 包装；`Write`/`Edit` 类直写工具若被某条通路误挂到 ask 面，

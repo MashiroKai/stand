@@ -446,7 +446,9 @@ private[gateway] object WsConfigHandlers:
     handleGetModelOptionsOrRaise(ctx, text, wsSend, watchSession).handleErrorWith { e =>
       import ctx.*
       val sessionId = inboundEnvelope(text).sessionId
-      val safety = nebflow.core.SafetyMode.toString(nebflow.core.SafetyMode.ConfirmEdits)
+      // #5151：失败兜底帧不得伪造档位（旧实现硬写 confirm-edits —— 全局实际是
+      // auto-all 时这帧会把前端显示改回「逐次确认」，正是「显示 vs 实际不符」）。
+      // 档位字段回 null ⇒ 前端保持已有镜像/继承链，等下一帧权威值。
       val frame = io.circe.Json.obj(
         "type" -> "modelOptions".asJson,
         "sessionId" -> sessionId.asJson,
@@ -460,11 +462,11 @@ private[gateway] object WsConfigHandlers:
         "thinkingOverride" -> io.circe.Json.Null,
         "defaultThinking" -> io.circe.Json.Null,
         "thinkingSource" -> "follow".asJson,
-        "safetyMode" -> safety.asJson,
+        "safetyMode" -> io.circe.Json.Null,
         "safetyModeOverride" -> io.circe.Json.Null,
         "botSafetyDefault" -> io.circe.Json.Null,
-        "defaultSafetyMode" -> safety.asJson,
-        "safetySource" -> "follow".asJson
+        "defaultSafetyMode" -> io.circe.Json.Null,
+        "safetySource" -> io.circe.Json.Null
       )
       logger.warn(s"getModelOptions failed (session=$sessionId): ${e.getMessage}") *> wsSend(frame)
     }
@@ -826,31 +828,8 @@ private[gateway] object WsConfigHandlers:
     else
       rawOpt match
         case None =>
-          val persistAsk =
-            if nebflow.core.ask.AskSessions.isAskSession(sid) then
-              nebflow.core.ask.AskGatewayServices.instance
-                .map(_.registry.updateSessionSafetyMode(sid, None))
-                .getOrElse(IO.unit)
-            else IO.unit
-          for
-            _ <- sessionStore.updateSessionSafetyMode(sid, None)
-            _ <- persistAsk
-            _ <- sharedResources.sessionSafetyOverrides.update(_ - sid)
-            effective <- sharedResources.effectiveSafetyModeFor(Some(sid))
-            botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sid), sessionStore)
-            botDefault = botOpt.flatMap(_.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire))
-            source = if botDefault.isDefined then "bot" else "follow"
-            _ <- wsSend(
-              io.circe.Json.obj(
-                "type" -> "sessionSafetyModeSet".asJson,
-                "sessionId" -> sid.asJson,
-                "safetyMode" -> nebflow.core.SafetyMode.toString(effective).asJson,
-                "safetyModeOverride" -> io.circe.Json.Null,
-                "source" -> source.asJson
-              )
-            )
-            _ <- sendAgentSessionList(wsSend, sid)
-          yield ()
+          // #5151：清除覆盖同样复用统一写路径（落盘 + 内存 + wsHub 广播），不再只回请求连接。
+          ctx.clearSessionSafetyOverride(sid) *> sendAgentSessionList(wsSend, sid)
         case Some(raw) =>
           nebflow.core.SafetyMode.fromWire(raw) match
             case None =>
@@ -861,28 +840,10 @@ private[gateway] object WsConfigHandlers:
                 )
               )
             case Some(mode) =>
-              val modeStr = nebflow.core.SafetyMode.toString(mode)
-              val persistAsk =
-                if nebflow.core.ask.AskSessions.isAskSession(sid) then
-                  nebflow.core.ask.AskGatewayServices.instance
-                    .map(_.registry.updateSessionSafetyMode(sid, Some(mode)))
-                    .getOrElse(IO.unit)
-                else IO.unit
-              for
-                _ <- sessionStore.updateSessionSafetyMode(sid, Some(mode))
-                _ <- persistAsk
-                _ <- sharedResources.sessionSafetyOverrides.update(_ + (sid -> mode))
-                _ <- wsSend(
-                  io.circe.Json.obj(
-                    "type" -> "sessionSafetyModeSet".asJson,
-                    "sessionId" -> sid.asJson,
-                    "safetyMode" -> modeStr.asJson,
-                    "safetyModeOverride" -> modeStr.asJson,
-                    "source" -> "override".asJson
-                  )
-                )
-                _ <- sendAgentSessionList(wsSend, sid)
-              yield ()
+              // #5151：写入 + 广播复用 `applyPermissionUpgrade`（同一条「会话级覆盖
+              // 持久 + 内存 ref + wsHub 广播 sessionSafetyModeSet」路径）。改前这里只向
+              // 请求连接 wsSend，其余窗口/设备上的显示停在旧档位 —— 多端「显示 vs 实际」。
+              ctx.applyPermissionUpgrade(sid, mode) *> sendAgentSessionList(wsSend, sid)
     end if
   end handleSetSessionSafetyMode
 
@@ -1003,19 +964,19 @@ private[gateway] object WsConfigHandlers:
             )
           case Right(_) =>
             // Hot-reload: update in-memory config and clear adapter cache
-              sharedResources.providerRegistry
-                .reloadConfig(Some(sharedResources.sessionModelOverrides))
-                .attempt
-                .flatMap {
-                  case Right(staleIds) =>
-                    // #33: keep the persisted session meta in sync — dropped
-                    // overrides also clear their modelRef on disk so the UI
-                    // state matches the in-memory session overrides.
-                    staleIds.traverse_(id => sessionStore.updateSessionModel(id, None)) *>
-                      logger.info("Config hot-reloaded successfully")
-                  case Left(e) =>
-                    logger.warn(s"Config hot-reload failed: ${e.getMessage}")
-                } *>
+            sharedResources.providerRegistry
+              .reloadConfig(Some(sharedResources.sessionModelOverrides))
+              .attempt
+              .flatMap {
+                case Right(staleIds) =>
+                  // #33: keep the persisted session meta in sync — dropped
+                  // overrides also clear their modelRef on disk so the UI
+                  // state matches the in-memory session overrides.
+                  staleIds.traverse_(id => sessionStore.updateSessionModel(id, None)) *>
+                    logger.info("Config hot-reloaded successfully")
+                case Left(e) =>
+                  logger.warn(s"Config hot-reload failed: ${e.getMessage}")
+              } *>
               // route-refresh wake 批（2026-12-14）：配置保存+热重载成功 = 作者的显式
               // 路由信号（provider 增删改 / 凭据 / fallback）——立即对候选冻结各尝试
               // 一次唤醒（锚/间隔/上限闸在 kick 内，绝不循环）。

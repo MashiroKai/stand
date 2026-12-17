@@ -8,7 +8,7 @@ import nebflow.shared.NebflowLogger
  * 转人工」+「`escalate_human` 真正出卡」+ 作者裁定 O-1「同批改，直接生效」）。
  *
  * == 它解决什么 ==
- * 判定腿（写闸灰区 / Bash 警告灰区 / `AskBashGuard` / `LoopJudgeLeg`）今天在同一件
+ * 判定腿（写闸灰区 / Bash 警告灰区 / `LoopJudgeLeg`）今天在同一件
  * 事上有四种互相倒置的失败语义：有的 fail-closed 拒绝、有的静默放行、有的只保留
  * 确定性原判。统一口径是**失败不自己下结论**：把「引擎拿不准」变成一张**人裁决卡**
  * （`InteractionKind.Permission` 面，与工具权限卡同一渲染与作答通道），由人决定要不要
@@ -35,7 +35,7 @@ object HumanDecision:
   /**
    * 一次转人工请求。
    *
-   * @param gate       判定腿名（`AgentInstructionWriteGate` / `BashTool` / `AskBashGuard` / `LoopJudgeLeg`）
+   * @param gate       判定腿名（`AgentInstructionWriteGate` / `BashTool` / `LoopJudgeLeg`）
    * @param sessionId  发起判定的会话
    * @param rootSessionId 卡渲染在哪（权限策略桶与 WS 路由键）
    * @param segment    去重段键（换段 = 允许再出一张卡）

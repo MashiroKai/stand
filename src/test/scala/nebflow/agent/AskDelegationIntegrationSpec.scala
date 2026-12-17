@@ -193,7 +193,13 @@ class AskDelegationIntegrationSpec extends FunSuite:
           if approval then
             for
               frame <- card.get.timeout(20.seconds)
-              _ = assertEquals(frame.hcursor.get[String]("toolName").toOption, Some(if edit then "Edit" else "Write"))
+              // #5151：本机绑定文档的编辑走 ask_edit / ask_write 闸门（confirm-edits 下
+              // 同样必须出卡）；非绑定 ask_* 归一化为 Edit / Write。
+              expectedTool =
+                if bound && !remote then (if edit then "ask_edit" else "ask_write")
+                else (if edit then "Edit"
+                      else "Write")
+              _ = assertEquals(frame.hcursor.get[String]("toolName").toOption, Some(expectedTool))
               _ = assertEquals(os.read(target), "alpha")
               requestId <- IO.fromEither(frame.hcursor.get[String]("requestId"))
               _ <- hub ! InteractionHubCommand.Answered(
@@ -257,3 +263,10 @@ class AskDelegationIntegrationSpec extends FunSuite:
   test("本机非绑定写入走普通路径") { runCase(remote = false, bound = false) }
   test("远端未证明绑定走普通路径") { runCase(remote = true, bound = false) }
   test("本机绑定文件保留审阅") { runCase(remote = false, bound = true) }
+  // #5151：confirm-edits 下本机绑定 ask_write / ask_edit 必须先出卡（文件保持未变），
+  // 批准后才落盘 —— 改前 ask_edit/ask_write 不在 ToolReversibility.EditTools 里被静默放行。
+  test("本机绑定 ask_write 在逐次确认档先出卡、批准后执行") { runCase(remote = false, bound = true, approval = true) }
+
+  test("本机绑定 ask_edit 在逐次确认档先出卡、批准后执行") {
+    runCase(remote = false, bound = true, edit = true, approval = true)
+  }

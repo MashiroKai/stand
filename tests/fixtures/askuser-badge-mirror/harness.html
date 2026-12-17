@@ -13,10 +13,15 @@
        window.__count()         → pendingAskCount (mirror size)
        window.__badge()         → { visible, count } of #pending-asks-indicator
        window.__barRows()       → 待办条行数（与徽标同镜像）
+       window.__jump(rid)       → jumpToAsk（点待办条行；死行走权威取消）
+       window.__entry(rid)      → pendingAskEntry (?5149 死行取消回归)
+       window.__clearClosed(rid)→ clearLocallyClosed（取消未生效恢复腿）
+       window.__toasts         → __showToast 捕获（文案/型别）
 
      The spec (tests/askuser-badge-mirror.spec.mjs) serves the repo root over a
      throwaway static server (never the 8080 host) and drives the badge
-     semantics: 隐藏缺省 / 有问显数 / 收口即隐 / 权威对账摘僵尸 / live 帧竞态豁免。
+     semantics: 隐藏缺省 / 有问显数 / 收口即隐 / 权威对账摘僵尸 / live 帧竞态豁免
+     / 死行点击走权威取消（#5149）。
 -->
 <html lang="zh-CN">
 <head>
@@ -43,6 +48,14 @@
     // — nothing reaches a real socket in this harness.
     window.__captured = [];
     askPending.startPendingAskSync((frame) => window.__captured.push(frame));
+    // 卡片锁定单点替身（产品路径 = chat.js closeAskUserCard 动态 import）：裸夹具
+    // 不加载整棵聊天树；与产品语义一致地避免 cancelAsk 动态 import chat.js。
+    window.__closerCalls = [];
+    askPending.__setCardCloser((sessionId, requestId, note) => {
+      window.__closerCalls.push({ sessionId, requestId, note });
+    });
+    window.__toasts = [];
+    window.__showToast = (text, kind) => window.__toasts.push({ text, kind });
 
     askPending.initPendingAsks();
 
@@ -59,6 +72,14 @@
       };
     };
     window.__barRows = () => document.querySelectorAll('#ask-pending-bar .ask-pending-row').length;
+    window.__entry = (rid) => askPending.pendingAskEntry(rid);
+    window.__jump = (rid) => {
+      const entry = askPending.pendingAskEntry(rid);
+      if (!entry) return false;
+      askPending.jumpToAsk(entry);
+      return true;
+    };
+    window.__clearClosed = (rid) => askPending.clearLocallyClosed(rid);
 
     window.__ready = true;
   </script>

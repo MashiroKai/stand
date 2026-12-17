@@ -406,7 +406,10 @@ const state = {
   defaultModelRef: '',
   sessionSafetyOverrides: {},
   botSafetyDefaults: {},
-  defaultSafetyMode: 'confirm-edits',
+  // 服务器权威（configData / modelOptions / sessionList）到达前 = 空串「未知」。
+  // 不得预填 'confirm-edits'：那会在后端实际是 auto-all 时显示「逐次确认」——
+  // 正是 #5151「显示逐条确认但实际全部放行」的显示面伪装。
+  defaultSafetyMode: '',
   updateBypassToggle: null,
   updateSafetyToggle: null,
 
@@ -469,6 +472,18 @@ onDeviceSwitch(() => {
   state.sessions = [];
   state.folders = [];
   state.agentsData = [];
+  // #5156 切控制台残留：除会话清单外，设备作用的运行态缓存同样必须清零——
+  // 旧控制台的流式文本、工具卡、忙态、会话元信息与待恢复缓冲不得带进新作用域。
+  state.initialSessionListReceived = false;
+  state.busySessionIds = new Set();
+  state.sessionAgentMap = {};
+  state.sessionTexts = {};
+  state.sessionThinkingBuffers = {};
+  state.pendingRestore = {};
+  state.sessionToolCards = {};
+  state.sessionModelSelections = {};
+  state.sessionThinkingSelections = {};
+  state.deviceFrameDropped = 0;
   state.rootDisplayName = null;
   state.rootAgentFileName = null;
   state.rootAgentFileNamed = null;

@@ -243,7 +243,8 @@ export function showPopupMenu(x, y, items, opts = {}) {
 // 三角尾方向与 X 随每次落位刷新（afterPlace 钩子）。点外关闭 = 本文件既有的
 // document capture click 全局收口（与 showPopupMenu 同一腿，无需 scrim）；
 // Esc/Tab = 同一份 focusTrap 层栈；iOS 原生选词/系统菜单抑制 = CSS
-// user-select:none + -webkit-touch-callout:none（见 mobileLayer.css .nf-anchor-menu）。
+// user-select:none + -webkit-touch-callout:none（菜单本体见 mobileLayer.css
+// .nf-anchor-menu；消息内容常态 callout 抑制见同文件 task#5171 块）。
 const ANCHOR_PLACE_OPTS = /** @type {Parameters<typeof placeStandPopover>[2]} */ ({
   prefer: 'up',
   align: 'center',
