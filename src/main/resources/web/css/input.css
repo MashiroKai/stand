@@ -519,6 +519,19 @@ body.mobile-layer .input-recovery-btn {
    成 28×28 图标盒并隐藏文件名。display:none 在此 = 桌面零回归的唯一闸门。 */
 .att-file .att-file-icon { display: none; }
 
+/* 可点开的附件面（图片缩略帧 / 视频图标面）：复用图片卡的光标 + 键盘焦点环语言，
+   不改布局尺寸（几何仍由 .att-thumb / .att-file 基座决定）。 */
+.att-thumb-wrap.is-clickable,
+.att-file.is-clickable {
+  cursor: pointer;
+  border-radius: var(--ds-radius-input);
+}
+.att-thumb-wrap.is-clickable:focus-visible,
+.att-file.is-clickable:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+
 /* ── AskUser 卡答复附件区（#5181）：与主会话 composer 附件条同一组件/几何。──
    容器复用 `.att-strip-atts`（同一 --att-face-size / --att-quote-gap）；
    下面只补“可点预览钮包住同一张脸”的包装与键盘焦点环，视觉面仍是

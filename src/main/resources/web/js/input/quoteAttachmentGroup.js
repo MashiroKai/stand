@@ -119,8 +119,10 @@ function attFaceInput(att) {
   const fill = att && typeof att.fill === 'function' ? att.fill : null;
   const media = (type === 'image' || type === 'video') && !!(preview || fill || att.path);
   return {
-    // 图片档：图片 mime 直接放行缩略帧；视频/无字节件走文件类型图标档（见批文档「已知限制」）。
+    // 图片档：图片 mime 直接放行缩略帧；视频档走文件类型图标档，但 mime/path/src 交
+    // 单源默认激活 ⇒ 点击走统一视频播放路径（视觉逐字不变）。
     ...(type === 'image' ? { mime: 'image/jpeg' } : {}),
+    ...(type === 'video' ? { mime: 'video/mp4' } : {}),
     name,
     src: media ? preview : '',
     path: media ? String(att.path || '') : '',

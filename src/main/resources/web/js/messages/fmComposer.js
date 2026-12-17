@@ -126,6 +126,7 @@ export function buildFmComposer(opts) {
         { name: item.file.name, src: pendingUrls.get(item.file) || '', mime: item.file.type || '' },
         // composer-quote-attachment-unify 批（作者令 2026-12-12）：与主会话附件条同一
         // 形态 —— 只有纯缩略图 / 类型图标，文件名只进 title/aria-label。
+        // 视频档的字节源（objectURL）交单源默认激活，点开走统一视频播放路径。
         { rm, iconOnly: true },
       ));
     }
@@ -135,7 +136,9 @@ export function buildFmComposer(opts) {
     for (const f of Array.from(fileList || [])) {
       if (!f) continue;
       pendingFiles.push({ file: f });
-      if (/^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(f.name || '')) {
+      const isImageFile = /^image\//.test(f.type || '') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(f.name || '');
+      const isVideoFile = /^video\//.test(f.type || '') || /\.(mp4|m4v|webm|mov|ogv|mkv|avi)$/i.test(f.name || '');
+      if (isImageFile || isVideoFile) {
         try { pendingUrls.set(f, URL.createObjectURL(f)); } catch { /* 无缩略源 = 文件 chip 档 */ }
       }
     }

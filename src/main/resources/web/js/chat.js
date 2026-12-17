@@ -3631,13 +3631,21 @@ function renderAskAttachments(box, attachments, originLabel, opts = {}) {
     });
   }
 
-  /** 非图片档：类型小图标 + 文件名 chip（截断走可见省略号，不靠渐隐）。 */
+  /** 非图片档：类型小图标 + 文件名 chip（截断走可见省略号，不靠渐隐）。
+   *  视频档仍用同一张脸（视觉不变），但不挂下载 onClick —— 由 attachmentFace 单源
+   *  默认激活走统一视频播放路径（与正常视频消息同一条开法）。 */
   function attachFileFace(item) {
-    const chip = renderAttachmentFace({ name: item.base }, {
-      className: 'ask-att-file',
-      ariaLabel: t('askUser.attachmentDownload', { name: item.base }),
-      onClick: () => { downloadAttachmentFile(item.path, item.base).then(ok => { if (!ok) degradeAskAttachment(item, 'network'); }); },
-    });
+    const isVideo = item.kind === 'video';
+    const chip = renderAttachmentFace(
+      isVideo ? { name: item.base, path: item.path, mime: 'video/mp4' } : { name: item.base },
+      {
+        className: 'ask-att-file',
+        ariaLabel: isVideo ? item.base : t('askUser.attachmentDownload', { name: item.base }),
+        ...(isVideo ? {} : {
+          onClick: () => { downloadAttachmentFile(item.path, item.base).then(ok => { if (!ok) degradeAskAttachment(item, 'network'); }); },
+        }),
+      },
+    );
     chip.dataset.askAttPath = item.path;
     return chip;
   }
@@ -4776,7 +4784,7 @@ function renderAttachmentPreviewInner(target) {
       });
       // 面本体 = 单源组件（图片档 ⇒ .att-thumb 真缩略帧 + ✕；卡区同函数同面）。
       const wrap = renderAttachmentFace(
-        { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg' },
+        { name: String(att.name || ''), src: att.preview, mime: att.mimeType || 'image/jpeg', path: att.path || '' },
         { rm, iconOnly: true },
       );
       decorateUploadState(wrap, att, idx);
@@ -4787,7 +4795,12 @@ function renderAttachmentPreviewInner(target) {
         if (typeof att.abortUpload === 'function') att.abortUpload();
         removeAttachmentFromStrip(attachments, att, idx, target);
       });
-      const wrap = renderAttachmentFace({ name: nameText }, { rm, iconOnly: true });
+      // 视频附件：面仍是类型图标档，但把字节源/路径交给单源默认激活（点开走统一
+      // 视频播放路径）；普通文件仍不传媒体字段 ⇒ 面上行为逐字不变。
+      const wrap = renderAttachmentFace(
+        { name: nameText, mime: att.mimeType || '', path: att.path || '', src: att.preview || '' },
+        { rm, iconOnly: true },
+      );
       decorateUploadState(wrap, att, idx);
       strip.addDirect(wrap);
     }
