@@ -2083,8 +2083,13 @@ function syncNoteNode(kind) {
     ? t('messages.syncOffline')
     : t('messages.syncStale', { when: fmtTime(convSync ? convSync.lastSyncedAt : 0) });
   note.appendChild(el('span', 'fm-sync-note-text', text));
-  const retry = el('button', 'glass-control fm-sync-retry', t('messages.retry'));
-  retry.addEventListener('click', () => { void refreshConversations({ friends: 'force' }); });
+  // 按钮标准单源 = UI Kit 次级按钮（ui-kit-spec §1.2/§2；flat-button-spec §5）
+  const retry = createUiButton({
+    variant: 'secondary',
+    label: t('messages.retry'),
+    className: 'fm-sync-retry',
+    onClick: () => { void refreshConversations({ friends: 'force' }); },
+  });
   note.appendChild(retry);
   return note;
 }

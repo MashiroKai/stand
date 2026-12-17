@@ -241,7 +241,8 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-sync-note {
   display: flex;
   /* 面板最窄时（三栏并排 ≈ 190px）文案先换行，重试键**不许**被压成两字一行
-     ⇒ 允许整行回绕 + 键自身 nowrap（本地优先批实拍读数：改前键被压成「重/试」）。 */
+     ⇒ 允许整行回绕 + 键自身 nowrap（本地优先批实拍读数：改前键被压成「重/试」；
+     键的 nowrap 由 UI Kit 基类 `.ui-btn` 单源供给）。 */
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ds-space-1) var(--ds-space-2);
@@ -260,8 +261,9 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 }
 
 .fm-sync-note .fm-sync-retry {
+  /* 定位钩子：造型/六态/双端尺寸全部由 UI Kit 次级按钮（.ui-btn.ui-btn-secondary）
+     单源供给；本规则只保留行内落位，禁再写 padding/font-size 等造型覆盖。 */
   flex: 0 0 auto;
-  white-space: nowrap;
 }
 
 .fm-login-text {
