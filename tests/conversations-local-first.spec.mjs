@@ -244,11 +244,162 @@ async function shoot(page, name) {
   await page.screenshot({ path: join(SHOTS, name) });
 }
 
+// 同步条「重试」按钮标准（#5189 同一套路）：类名 / 几何 / 同页 canonical 次级按钮探针
+// 逐值比较 / 不溢出 / 文案不被挤成竖排。桌面 1280×800、手机 390×844，明暗各一。
+async function measureSyncRetry(page) {
+  return page.evaluate(() => {
+    const box = document.getElementById('fm-conversations');
+    const note = box?.querySelector('.fm-sync-note');
+    const btn = note?.querySelector('.fm-sync-retry');
+    const textEl = note?.querySelector('.fm-sync-note-text');
+    if (!box || !note || !btn || !textEl) return null;
+    const cs = getComputedStyle(btn);
+    const tcs = getComputedStyle(textEl);
+    const br = btn.getBoundingClientRect();
+    const nr = note.getBoundingClientRect();
+    const tr = textEl.getBoundingClientRect();
+    const boxR = box.getBoundingClientRect();
+    // Reference = canonical UI Kit secondary button in the same a11y tree/theme.
+    const probe = document.createElement('button');
+    probe.type = 'button';
+    probe.className = 'ui-btn ui-btn-secondary';
+    probe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden';
+    document.body.appendChild(probe);
+    const pcs = getComputedStyle(probe);
+    const canonical = {
+      borderRadius: pcs.borderRadius,
+      padding: pcs.padding,
+      fontSize: pcs.fontSize,
+      minHeight: pcs.minHeight,
+      display: pcs.display,
+      boxShadow: pcs.boxShadow,
+    };
+    probe.remove();
+    return {
+      className: btn.className,
+      type: btn.type,
+      hasLabelSpan: !!btn.querySelector('.ui-btn-label'),
+      ariaLabel: btn.getAttribute('aria-label') || '',
+      text: (btn.textContent || '').trim(),
+      rect: { x: +br.x.toFixed(1), y: +br.y.toFixed(1), right: +br.right.toFixed(1), w: +br.width.toFixed(1), h: +br.height.toFixed(1) },
+      note: { x: +nr.x.toFixed(1), right: +nr.right.toFixed(1), scrollW: note.scrollWidth, clientW: note.clientWidth },
+      box: { x: +boxR.x.toFixed(1), right: +boxR.right.toFixed(1), scrollW: box.scrollWidth, clientW: box.clientWidth },
+      textBox: {
+        x: +tr.x.toFixed(1), right: +tr.right.toFixed(1), w: +tr.width.toFixed(1), h: +tr.height.toFixed(1),
+        fontSize: tcs.fontSize, lineHeight: tcs.lineHeight,
+        scrollW: textEl.scrollWidth, clientW: textEl.clientWidth,
+        scrollH: textEl.scrollHeight, clientH: textEl.clientHeight,
+      },
+      borderRadius: cs.borderRadius,
+      padding: cs.padding,
+      fontSize: cs.fontSize,
+      minHeight: cs.minHeight,
+      display: cs.display,
+      boxShadow: cs.boxShadow,
+      whiteSpace: cs.whiteSpace,
+      canonical,
+    };
+  });
+}
+
+async function assertSyncRetryButtonStandard(page, label) {
+  const m = await measureSyncRetry(page);
+  const detail = JSON.stringify(m);
+  const classes = new Set(String(m?.className || '').split(/\s+/).filter(Boolean));
+  ok(`${label}: retry button uses UI Kit secondary button classes`,
+    Boolean(m) && classes.has('ui-btn') && classes.has('ui-btn-secondary') && classes.has('fm-sync-retry') && !classes.has('glass-control'), detail);
+  ok(`${label}: retry button matches canonical secondary geometry/tokens`,
+    Boolean(m)
+      && m.borderRadius === m.canonical.borderRadius
+      && m.padding === m.canonical.padding
+      && m.fontSize === m.canonical.fontSize
+      && m.minHeight === m.canonical.minHeight
+      && m.display === m.canonical.display
+      && m.boxShadow === m.canonical.boxShadow
+      && m.rect.h + 0.5 >= parseFloat(m.minHeight)
+      && parseFloat(m.borderRadius) >= 999 - 0.5
+      && m.whiteSpace === 'nowrap',
+    detail);
+  ok(`${label}: retry button stays inside the banner/list without overflow`,
+    Boolean(m)
+      && m.note.scrollW <= m.note.clientW + 1
+      && m.box.scrollW <= m.box.clientW + 1
+      && m.rect.right <= m.note.right + 0.5
+      && m.rect.x >= m.note.x - 0.5
+      && m.rect.right <= m.box.right + 0.5,
+    detail);
+  ok(`${label}: banner text is not squeezed into a vertical column`,
+    Boolean(m)
+      && m.textBox.w >= parseFloat(m.textBox.fontSize) * 4
+      && m.textBox.h <= parseFloat(m.textBox.fontSize) * 1.5 * 4 + 1
+      && m.textBox.scrollW <= m.textBox.clientW + 1
+      && m.textBox.scrollH <= m.textBox.clientH + 1
+      && m.textBox.right <= m.note.right + 0.5
+      && m.textBox.x >= m.note.x - 0.5,
+    detail);
+  console.log(`METRIC ${label} ${JSON.stringify({
+    className: m?.className, rect: m?.rect, note: m?.note, textBox: m?.textBox,
+    btn: { borderRadius: m?.borderRadius, padding: m?.padding, fontSize: m?.fontSize, minHeight: m?.minHeight, display: m?.display, boxShadow: m?.boxShadow, whiteSpace: m?.whiteSpace },
+    canonical: m?.canonical,
+  })}`);
+  return m;
+}
+
+// 最窄列（三栏并排 ≈ 190px）+ 更长文案压力：不溢出、按钮不换行不压扁、文字不竖排。
+async function assertSyncRetryNarrowColumn(page, label) {
+  const m = await page.evaluate(async () => {
+    const box = document.getElementById('fm-conversations');
+    const note = box?.querySelector('.fm-sync-note');
+    const btn = note?.querySelector('.fm-sync-retry');
+    const textEl = note?.querySelector('.fm-sync-note-text');
+    if (!box || !note || !btn || !textEl) return null;
+    const prevWidth = box.style.width;
+    const prevText = textEl.textContent;
+    box.style.width = '190px';
+    textEl.textContent = "Can't reach the server — showing local history; retrying refreshes the conversation list";
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const br = btn.getBoundingClientRect();
+    const nr = note.getBoundingClientRect();
+    const tr = textEl.getBoundingClientRect();
+    const tcs = getComputedStyle(textEl);
+    const cs = getComputedStyle(btn);
+    const out = {
+      note: { x: +nr.x.toFixed(1), right: +nr.right.toFixed(1), scrollW: note.scrollWidth, clientW: note.clientWidth },
+      box: { scrollW: box.scrollWidth, clientW: box.clientWidth },
+      btn: { x: +br.x.toFixed(1), right: +br.right.toFixed(1), w: +br.width.toFixed(1), h: +br.height.toFixed(1), minHeight: cs.minHeight, whiteSpace: cs.whiteSpace },
+      text: { x: +tr.x.toFixed(1), right: +tr.right.toFixed(1), w: +tr.width.toFixed(1), h: +tr.height.toFixed(1), fontSize: tcs.fontSize, lineHeight: tcs.lineHeight, scrollW: textEl.scrollWidth, clientW: textEl.clientWidth },
+    };
+    box.style.width = prevWidth;
+    textEl.textContent = prevText;
+    return out;
+  });
+  const detail = JSON.stringify(m);
+  ok(`${label}: narrow 190px column — banner/button/text do not overflow`,
+    Boolean(m)
+      && m.note.scrollW <= m.note.clientW + 1
+      && m.box.scrollW <= m.box.clientW + 1
+      && m.btn.right <= m.note.right + 0.5
+      && m.btn.x >= m.note.x - 0.5
+      && m.text.right <= m.note.right + 0.5
+      && m.text.x >= m.note.x - 0.5
+      && m.text.w >= parseFloat(m.text.fontSize) * 4
+      && m.text.scrollW <= m.text.clientW + 1,
+    detail);
+  ok(`${label}: narrow 190px column — retry button stays single-line pill (no wrap)`,
+    Boolean(m)
+      && m.btn.whiteSpace === 'nowrap'
+      && m.btn.h <= parseFloat(m.btn.minHeight) + 2
+      && m.btn.h >= parseFloat(m.btn.minHeight) - 0.5,
+    detail);
+  console.log(`METRIC-NARROW ${label} ${detail}`);
+  return m;
+}
+
 const VIEWS = [
-  { name: 'desktop-light', viewport: { width: 1440, height: 900 }, colorScheme: 'light' },
-  { name: 'desktop-dark', viewport: { width: 1440, height: 900 }, colorScheme: 'dark' },
-  { name: 'mobile-light', viewport: { width: 414, height: 860 }, colorScheme: 'light' },
-  { name: 'mobile-dark', viewport: { width: 414, height: 860 }, colorScheme: 'dark' },
+  { name: 'desktop-light', viewport: { width: 1280, height: 800 }, colorScheme: 'light' },
+  { name: 'desktop-dark', viewport: { width: 1280, height: 800 }, colorScheme: 'dark' },
+  { name: 'mobile-light', viewport: { width: 390, height: 844 }, colorScheme: 'light' },
+  { name: 'mobile-dark', viewport: { width: 390, height: 844 }, colorScheme: 'dark' },
 ];
 
 console.log(`# served tree: ${WEB}`);
@@ -268,7 +419,13 @@ for (const v of VIEWS) {
   ok(`L1-f [${v.name}] **不得**出现错误态（有行可看）`, s.errorBoxes === 0, sig(s));
   ok(`L1-g [${v.name}] 列表腿确实带 envelope 参数取数`, LIST_CALLS.some(q => q.includes('envelope=1')), `calls=${LIST_CALLS.slice(-3).join('|')}`);
   ok(`L1-h [${v.name}] 全程零 page error`, pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+  await assertSyncRetryButtonStandard(page, `L1-btn [${v.name}]`);
+  await assertSyncRetryNarrowColumn(page, `L1-narrow [${v.name}]`);
   await shoot(page, `01-local-offline__${v.name}.png`);
+  if (SHOTS) {
+    const banner = page.locator('.fm-sync-note');
+    if (await banner.count()) await banner.screenshot({ path: join(SHOTS, `01-local-offline-banner__${v.name}.png`) });
+  }
   await ctx.close();
 }
 
