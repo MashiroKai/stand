@@ -181,6 +181,19 @@ try {
   });
   const token = JSON.parse(readFileSync(`${root}/auth.json`, 'utf8'));
   const base = `http://127.0.0.1:${port}`;
+  // Fast-readiness gateway binds the port while warming (phase="warming", other routes 503).
+  for (let i = 0; i < 180; i++) {
+    if (gateway.exitCode !== null) throw Error(`gateway exited ${gateway.exitCode}: ${log.slice(-1600)}`);
+    try {
+      const h = await fetch(`${base}/api/health`);
+      if (h.ok) {
+        const j = await h.json();
+        if (j && j.phase === 'ready') break;
+      }
+    } catch {}
+    if (i === 179) throw Error(`gateway ready timeout: ${log.slice(-1600)}`);
+    await new Promise(r => setTimeout(r, 500));
+  }
   const created = await fetch(`${base}/api/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ name: 'multi fixture' }) });
   if (!created.ok) throw Error(`session create ${created.status}`);
   browser = await chromium.launch({ headless: true });
