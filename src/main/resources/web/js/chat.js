@@ -1240,6 +1240,7 @@ export function finishAgent(agentId) {
 // popArtifacts.js).
 export { openPopArtifact, popArtifactFromInput } from './popArtifacts.js';
 import { isPopPayload, parsePopPayload, buildPopArtifactRow, renderPopToolRow, applyLegacyPopCard, buildUserMediaRow, registerUserMediaRow, patchUserMediaRow, unifyUserMediaFace, fileIconStyle, extOf, buildFileCard, openPopArtifact } from './popArtifacts.js';
+import { isGenerateImageLabel, ensureImagegenPlaceholder, removeImagegenPlaceholder } from './imagegenPlaceholder.js';
 // ui-unification-20261103-askuser-attach（作者令 2026-11-04）：AskUser 卡内附件的
 // 媒体档 = **卡语言标准组件**（叠卡 `.ds-media-stack` 族 / 平面 `.pop-media-flat`）；
 // 预览层 = 灯箱单点。禁在本文件再写第二套媒体卡 / 叠卡 / 预览实现。
@@ -1324,6 +1325,9 @@ export function renderTool(label, summary, content, isError, inputJson, sessionI
       if (c.dataset.toolLabel === label || !c.dataset.toolLabel) { pending = c.closest('.row'); break; }
     }
   }
+  // GenerateImage 占位图片框（#5217）：完成/失败统一先收掉占位行（成功时下方
+  // isPopPayload 腿紧跟工具行直出真图 → 视觉原位替换；失败时走既有错误卡）。
+  if (pending) removeImagegenPlaceholder(pending);
   // Only clear the slot if we're consuming the card it points to
   if (pending === state.sessionToolCards[sid]) delete state.sessionToolCards[sid];
   let row, card;
@@ -1639,6 +1643,7 @@ export function renderToolPending(label, sessionId) {
     if (!existingLabel || existingLabel === label) {
       updateLabel(existing);
       refreshWorklineDetail();
+      if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(existing);
       return;
     }
     // Label mismatch — the slot holds a different tool's card.
@@ -1650,6 +1655,7 @@ export function renderToolPending(label, sessionId) {
         state.sessionToolCards[sid] = matchedRow;
         updateLabel(matchedRow);
         refreshWorklineDetail();
+        if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(matchedRow);
         return;
       }
     }
@@ -1664,6 +1670,7 @@ export function renderToolPending(label, sessionId) {
         state.sessionToolCards[sid] = matchedRow;
         updateLabel(matchedRow);
         refreshWorklineDetail();
+        if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(matchedRow);
         return;
       }
     }
@@ -1697,6 +1704,8 @@ export function renderToolPending(label, sessionId) {
   }
   row.appendChild(card);
   appendChatRow(chat, row);
+  // GenerateImage：调用即渲染占位图片框（D1 涟漪点阵）在 pending 工具行下方。
+  if (isGenerateImageLabel(label)) ensureImagegenPlaceholder(row);
   smartScroll();
   state.sessionToolCards[sid] = row;
   refreshWorklineDetail();

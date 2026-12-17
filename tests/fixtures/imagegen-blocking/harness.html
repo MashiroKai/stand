@@ -88,12 +88,24 @@
       await raf2();
     };
 
+    /** 主题切换（真实 app 由 data-theme 属性驱动明暗令牌）。 */
+    window.__igTheme = (theme) => {
+      document.documentElement.dataset.theme = theme;
+    };
+
+    /** 弹窗裸行模式（bgAgentPopup 同款：工具卡可见，不建 workline）。 */
+    window.__igSetBare = (on) => {
+      view.nfBareProcessRows = !!on;
+    };
+
     /** DOM 契约 census —— 全部断言只读 DOM（classes/dataset/计数），零内部状态。 */
     window.__igCensus = () => {
       const chat = document.getElementById('chat');
       const toolRows = Array.from(chat.querySelectorAll('.row.tool'));
       const pendingCards = chat.querySelectorAll('.tool-card--pending');
-      const artifactRows = Array.from(chat.querySelectorAll('.row.pop-artifact'));
+      const placeholderRows = Array.from(chat.querySelectorAll('[data-ig-placeholder="1"]'));
+      // Pop 交付行 = 真交付（占位行只是 pending 面，不计入交付行）。
+      const artifactRows = Array.from(chat.querySelectorAll('.row.pop-artifact:not([data-ig-placeholder="1"])'));
       const imgs = Array.from(chat.querySelectorAll('img'));
       const popImgs = imgs.filter(i => i.classList.contains('pop-img'));
       // 旧非阻塞占位模块的渲染残留（双渲染病灶面）——任何形态都必须为零。
@@ -101,6 +113,8 @@
       return {
         toolRows: toolRows.length,
         pendingCards: pendingCards.length,
+        placeholderRows: placeholderRows.length,
+        placeholderDots: placeholderRows.reduce((n, r) => n + r.querySelectorAll('.nf-igph-dot').length, 0),
         artifactRows: artifactRows.length,
         imgs: imgs.length,
         popImgs: popImgs.length,
@@ -122,6 +136,37 @@
     window.__igProbePendingRowId = () => {
       const row = document.querySelector('#chat .row.tool');
       return row ? (row.dataset.msgId || null) : null;
+    };
+
+    let igphUid = 0;
+    /** GenerateImage 占位框读数（种子/波源/动效态/点阵/采样样式/几何）。 */
+    window.__igProbePlaceholder = () => {
+      const row = document.querySelector('#chat [data-ig-placeholder="1"]');
+      if (!row) return null;
+      const box = row.querySelector('.nf-igph');
+      if (box && !box.dataset.probeUid) box.dataset.probeUid = String(++igphUid);
+      const dots = Array.from(row.querySelectorAll('.nf-igph-dot'));
+      const sample = dots.slice(0, 8).map(d => {
+        const cs = getComputedStyle(d);
+        return { opacity: cs.opacity, transform: cs.transform };
+      });
+      const rect = box ? box.getBoundingClientRect() : null;
+      const seed = box ? box.dataset.igSeed : null;
+      const waveX = box ? Number(box.dataset.igWaveX) : NaN;
+      const waveY = box ? Number(box.dataset.igWaveY) : NaN;
+      return {
+        seed,
+        waveX,
+        waveY,
+        uid: box ? box.dataset.probeUid : null,
+        motion: box ? box.dataset.igMotion || null : null,
+        dots: dots.length,
+        sample,
+        fill: dots.length ? getComputedStyle(dots[0]).fill : null,
+        rect: rect ? { width: rect.width, height: rect.height, left: rect.left, top: rect.top } : null,
+        inViewport: rect ? rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight
+          && rect.right > 0 && rect.left < innerWidth : false,
+      };
     };
 
     window.__igReset = () => {
