@@ -380,6 +380,9 @@ class FreezeSilenceSpec extends CatsEffectSuite:
         )
       )
       // 冻结腿本身一条都不推（全部交给同波聚合）。
+      // 回执入箱发生在 park 之后（asynchronous tail of the freeze leg）；固定 sleep 在
+      // 满载时会少读一条，按「三条 frozen 回执全部入箱」轮询等齐再读。
+      _ <- waitUntil(10.seconds)(mailboxEvents(parentSid).map(_.count(_.eventType == "frozen") >= children.size))
       beforeAlert <- mailboxEvents(parentSid)
       _ <- FreezeAlertSweep.alertTick(resources)
       afterFirst <- mailboxEvents(parentSid)

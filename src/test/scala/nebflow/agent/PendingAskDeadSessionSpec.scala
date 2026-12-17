@@ -50,6 +50,17 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
       Db.open(DbConfig(dataRoot = root)).map(h => (root, h))
     }
 
+  private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 25.millis)(cond: IO[Boolean]): IO[Unit] =
+    def go(deadline: Long): IO[Unit] =
+      cond.flatMap {
+        case true => IO.unit
+        case false =>
+          if System.currentTimeMillis() >= deadline then
+            IO.raiseError(new AssertionError("waitUntil: condition not met in time"))
+          else IO.sleep(every) >> go(deadline)
+      }
+    go(System.currentTimeMillis() + timeout.toMillis)
+
   /** 重装捕获 sink（PendingDbWiringSpec 同款假 ActorRef）。 */
   private def captureSink(): IO[(nebflow.actor.ActorRef[InteractionHubCommand], IO[List[InteractionRequest]])] =
     Ref.of[IO, Vector[InteractionHubCommand]](Vector.empty).map { seen =>
@@ -306,7 +317,11 @@ class PendingAskDeadSessionSpec extends CatsEffectSuite:
         frames <- Ref.of[IO, List[Json]](Nil)
         _ <- hub ! InteractionHubCommand.RegisterRoot("root-x", j => frames.update(_ :+ j))
         _ <- hub ! InteractionHubCommand.CloseRequest("perm-orphan-hub")
-        _ <- IO.sleep(200.millis) // hub forkTurn 异步收口
+        // hub forkTurn 异步收口：askUserClosed 帧在 withdraw（文件删除 + db 闭单）完成之后
+        // 才广播 ⇒ 等帧出现即确定收口落盘，替代固定 sleep 的时序赌注。
+        _ <- waitUntil(5.seconds)(
+          frames.get.map(_.exists(_.hcursor.downField("type").as[String].toOption.contains("askUserClosed")))
+        )
         left <- ledger.load()
         _ = assertEquals(left, Nil, "持久条目已删除")
         row <- db.foldState(PendingStream.Permission, "perm-orphan-hub")

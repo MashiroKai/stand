@@ -265,7 +265,11 @@ class DelegateToolSpec extends CatsEffectSuite:
       )
       res <- IO.delay(nebflow.core.entity.BuiltinAgents.entry("nebflow").map(_.toAgentDef).get)
     yield
-      assertEquals(res.name, "nebflow")
+      assertEquals(
+        res.name,
+        nebflow.core.entity.BuiltinAgents.ExecutorName,
+        "legacy 'nebflow' lookup canonicalizes to the current executor brand name"
+      )
       assert(
         !res.systemPrompt.contains("MIRROR-PROMPT-MARKER"),
         "the disk mirror is a dead letter — the prompt comes from BuiltinAgents (code)"
@@ -281,7 +285,11 @@ class DelegateToolSpec extends CatsEffectSuite:
       _ <- reset() // empty agents dir: nothing on disk at all — code is enough
       res <- IO.delay(nebflow.core.entity.BuiltinAgents.entry("nebflow").map(_.toAgentDef).get)
     yield
-      assertEquals(res.name, "nebflow")
+      assertEquals(
+        res.name,
+        nebflow.core.entity.BuiltinAgents.ExecutorName,
+        "legacy 'nebflow' lookup canonicalizes to the current executor brand name"
+      )
       assert(
         res.systemPrompt.contains("`<injected-plugins>` is the capability assigned to you"),
         "the plugin-assignment discipline reached the merged prompt (wording aligned 2026-10-08: the pre-split assertion string 'is your capability assignment' no longer matched HEAD's model-visible text — an existing red, realigned here to the standing wording, no assertion weakened: BLOCKED + no-HTML-comment pins stay)"
