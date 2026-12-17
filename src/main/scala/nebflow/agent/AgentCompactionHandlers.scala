@@ -7,6 +7,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import nebflow.actor.*
 import nebflow.core.compact.*
+import nebflow.llm.ImageLimitRetry
 import nebflow.prompts.PromptCatalog
 import nebflow.shared.*
 
@@ -181,7 +182,8 @@ private[agent] object AgentCompactionHandlers:
     state: AgentState,
     err: String,
     replyToFallback: Option[ActorRef[AgentEvent]] = None,
-    mode: String = "full"
+    mode: String = "full",
+    skipImageStrip: Boolean = false
   )(using ctx: ActorContext[AgentCommand]): IO[Option[Behavior[AgentCommand]]] =
     val stage = state.pendingCompaction.map(_.fallbackStage).getOrElse(0)
     val base0 = state.messages.filterNot(CompactService.isCompactReminder)
@@ -206,12 +208,16 @@ private[agent] object AgentCompactionHandlers:
     // Lossy emergency fallback only: when the error names the image-limit class
     // but not the number, use the conservative DefaultMaxImages. Non-image
     // errors leave images untouched. Pairing invariant repaired at resend.
+    // Single-handler rule (task #5251): an error already exhausted by the
+    // request-level generic guard must NOT strip images a second time here.
     val imageCapOpt =
-      ImageRequestLimit
-        .parseLimitFromText(err)
-        .orElse(
-          if ImageRequestLimit.isMessage(err) then Some(ImageRequestLimit.DefaultMaxImages) else None
-        )
+      if skipImageStrip then None
+      else
+        ImageRequestLimit
+          .parseLimitFromText(err)
+          .orElse(
+            if ImageRequestLimit.isMessage(err) then Some(ImageRequestLimit.DefaultMaxImages) else None
+          )
     val imgStrip = imageCapOpt match
       case Some(cap) => CompactUtils.stripImagesToLimit(base0, cap)
       case None => CompactUtils.ImageLimitStripResult(base0, 0, 0, 0)
@@ -292,7 +298,8 @@ private[agent] object AgentCompactionHandlers:
     depth: Int,
     parentRef: Option[ActorRef[AgentCommand]],
     state: AgentState,
-    err: String
+    err: String,
+    skipImageStrip: Boolean = false
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     val ladderStage = state.pendingCompaction.map(_.fallbackStage).getOrElse(0)
     if ladderStage < 3 then
@@ -304,10 +311,11 @@ private[agent] object AgentCompactionHandlers:
         "compaction-ladder-fail",
         s"stage=L$ladderStage err=${err.take(120)}"
       )
-      tryAdvanceCompactionLadder(agentDef, resources, depth, parentRef, state, err).flatMap {
-        case Some(beh) => IO.pure(beh)
-        case None => handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
-      }
+      tryAdvanceCompactionLadder(agentDef, resources, depth, parentRef, state, err, skipImageStrip = skipImageStrip)
+        .flatMap {
+          case Some(beh) => IO.pure(beh)
+          case None => handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
+        }
     else handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
 
   private[agent] def handleCompactTerminalFailure(
@@ -395,7 +403,7 @@ private[agent] object AgentCompactionHandlers:
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     val err = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
     val overflow = ContextOverflow.isError(error)
-    val imageLimit = ImageRequestLimit.isError(error)
+    val imageLimit = ImageRequestLimit.isError(error) && !ImageLimitRetry.isExhausted(error)
     logAgentEvent(
       agentDef,
       depth,
@@ -405,7 +413,16 @@ private[agent] object AgentCompactionHandlers:
       s"overflow=$overflow imageLimit=$imageLimit pending=${state.pendingCompaction.isDefined} " +
         s"stage=${state.pendingCompaction.map(_.fallbackStage).getOrElse(0)} msgs=${state.messages.size} err=${err.take(120)}"
     )
-    if state.pendingCompaction.isDefined then handleCompactFailure(agentDef, resources, depth, parentRef, state, err)
+    if state.pendingCompaction.isDefined then
+      handleCompactFailure(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state,
+        err,
+        skipImageStrip = ImageLimitRetry.isExhausted(error)
+      )
     else if imageLimit then
       // 2026-12-17 image-limit fix: first reaction = strip the OLDEST images to the
       // model cap and compact (ladder L1), instead of firing a full-history L0
@@ -429,7 +446,16 @@ private[agent] object AgentCompactionHandlers:
       // straight to the L1 slim rung.
       val job = ladderJob(state, replyTo, 0, "full")
       val seeded = state.withPendingCompaction(Some(job))
-      tryAdvanceCompactionLadder(agentDef, resources, depth, parentRef, seeded, err, replyTo).flatMap {
+      tryAdvanceCompactionLadder(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        seeded,
+        err,
+        replyTo,
+        skipImageStrip = ImageLimitRetry.isExhausted(error)
+      ).flatMap {
         case Some(beh) => IO.pure(beh)
         case None => handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
       }
