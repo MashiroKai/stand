@@ -10,7 +10,7 @@ import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
 
-import java.io.ByteArrayInputStream
+import java.io.{BufferedInputStream, ByteArrayInputStream}
 import java.nio.file.Files
 import java.util.UUID
 
@@ -32,6 +32,9 @@ private[gateway] object RecordingRoutes:
 
   /** 录音音频固定落在 uploads 的这个 scope（单段安全段，AttachmentScope 校验通过）。 */
   val AudioScope: String = "recordings"
+
+  /** 直录草稿的资源归属 kind（OwnerAccess/ResourceId 粒度 = captureId）。 */
+  private val CaptureOwnerKind: String = "recordingCapture"
 
   /** 交给智能体默认整理要求（示意 v2 画面 18：可改可关）。 */
   val DefaultSummarizePrompt: String =
@@ -71,6 +74,25 @@ private[gateway] object RecordingRoutes:
     "hotwords",
     "engineId"
   )(ImportReq.apply)
+
+  /** 草稿创建/finalize 共用的可选元数据字段。 */
+  private final case class CaptureOverrides(
+    title: Option[String],
+    projectId: Option[String],
+    hotwords: Option[List[String]],
+    engineId: Option[String]
+  )
+
+  private object CaptureOverrides:
+
+    def parse(j: Json): CaptureOverrides =
+      val c = j.hcursor
+      CaptureOverrides(
+        title = c.downField("title").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+        projectId = c.downField("projectId").as[String].toOption.map(_.trim).filter(_.nonEmpty),
+        hotwords = c.downField("hotwords").as[List[String]].toOption,
+        engineId = c.downField("engineId").as[String].toOption.map(_.trim).filter(_.nonEmpty)
+      )
 
   private final case class SpeakersPatchReq(renames: Map[String, String])
   private given Decoder[SpeakersPatchReq] = Decoder.forProduct1("renames")(SpeakersPatchReq.apply)
@@ -117,6 +139,170 @@ private[gateway] object RecordingRoutes:
 
   def routes(ctx: RestApiCtx): HttpRoutes[IO] =
     HttpRoutes.of[IO] {
+
+      // ── 直录草稿域（设计稿 §7 第 2 批：分块落盘 + 中断找回）───────────────
+      // 必须排在 `/recordings/:id` 之前：`GET /recordings/captures` 字面上也能被
+      // `GET /recordings/:id` 命中（id="captures"）。
+      case req @ GET -> Root / "recordings" / "captures" =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            val status = req.params.get("status").map(_.trim.toLowerCase).filter(_.nonEmpty)
+            if status.exists(_ != "unfinished") then
+              errJson(Status.BadRequest, "INVALID_STATUS", "status filter must be 'unfinished'")
+            else
+              RecordingCaptureStore.sweepExpired() *>
+                RecordingCaptureStore.listAll().flatMap { all =>
+                  all
+                    .traverse(summary =>
+                      access
+                        .ownsResource(CaptureOwnerKind, summary.meta.captureId)
+                        .map(ok => if ok then Some(summary) else None)
+                    )
+                    .flatMap(rows =>
+                      Ok(
+                        Json.obj(
+                          "ok" -> true.asJson,
+                          "captures" -> rows.flatten.map(_.asJson).asJson
+                        )
+                      )
+                    )
+                }
+        }
+
+      case req @ POST -> Root / "recordings" / "captures" =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            req.attemptAs[Json].value.map(_.toOption.getOrElse(Json.Null)).flatMap { body =>
+              val c = body.hcursor
+              val sampleRate =
+                c.downField("sampleRate").as[Int].toOption.getOrElse(RecordingCaptureStore.DefaultSampleRate)
+              val channels =
+                c.downField("channels").as[Int].toOption.getOrElse(RecordingCaptureStore.DefaultChannels)
+              val mimeType = c
+                .downField("mimeType")
+                .as[String]
+                .toOption
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .getOrElse("audio/pcm")
+              if sampleRate < RecordingCaptureStore.MinSampleRate ||
+                sampleRate > RecordingCaptureStore.MaxSampleRate || channels != 1
+              then
+                errJson(
+                  Status.BadRequest,
+                  "INVALID_CAPTURE_FORMAT",
+                  s"unsupported capture format: sampleRate=$sampleRate channels=$channels (16-bit mono PCM only)"
+                )
+              else
+                val overrides = CaptureOverrides.parse(body)
+                val now = System.currentTimeMillis()
+                val id = RecordingCaptureStore.newId()
+                val meta = CaptureMeta(
+                  captureId = id,
+                  createdAtMs = now,
+                  lastChunkAtMs = now,
+                  sampleRate = sampleRate,
+                  channels = channels,
+                  mimeType = mimeType,
+                  title = overrides.title,
+                  projectId = overrides.projectId,
+                  hotwords = overrides.hotwords.getOrElse(Nil),
+                  engineId = overrides.engineId
+                )
+                access.createResource(CaptureOwnerKind, id).flatMap {
+                  case false =>
+                    errJson(Status.Forbidden, "AUTH_REQUIRED", "unknown owner; cannot create capture")
+                  case true =>
+                    RecordingCaptureStore.create(meta).flatMap {
+                      case Left(f) => captureFailureResponse(f)
+                      case Right(_) =>
+                        Ok(Json.obj("ok" -> true.asJson, "captureId" -> id.asJson, "createdAtMs" -> now.asJson))
+                    }
+                }
+            }
+        }
+
+      case req @ PUT -> Root / "recordings" / "captures" / id / "chunks" / seqRaw =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            if !RecordingCaptureStore.isSafeId(id) then
+              errJson(Status.BadRequest, "INVALID_CAPTURE_ID", s"invalid capture id: $id")
+            else
+              parseSeq(seqRaw) match
+                case None =>
+                  errJson(Status.BadRequest, "INVALID_SEQ", s"chunk seq must be a non-negative integer: $seqRaw")
+                case Some(seq) =>
+                  access.ownsResource(CaptureOwnerKind, id).flatMap {
+                    case false => captureNotFound(id)
+                    case true =>
+                      val declared = req.contentLength.getOrElse(0L)
+                      if declared > RecordingCaptureStore.MaxChunkBytes.toLong then
+                        errJson(
+                          Status.PayloadTooLarge,
+                          "CHUNK_TOO_LARGE",
+                          s"chunk exceeds ${RecordingCaptureStore.MaxChunkBytes} bytes"
+                        )
+                      else
+                        req.body
+                          .take(RecordingCaptureStore.MaxChunkBytes.toLong + 1)
+                          .compile
+                          .toVector
+                          .map(_.toArray)
+                          .flatMap { bytes =>
+                            if bytes.length > RecordingCaptureStore.MaxChunkBytes then
+                              errJson(
+                                Status.PayloadTooLarge,
+                                "CHUNK_TOO_LARGE",
+                                s"chunk exceeds ${RecordingCaptureStore.MaxChunkBytes} bytes"
+                              )
+                            else
+                              RecordingCaptureStore.putChunk(id, seq, bytes).flatMap {
+                                case Left(f) => captureFailureResponse(f)
+                                case Right(r) => Ok(r.asJson)
+                              }
+                          }
+                  }
+        }
+
+      case req @ POST -> Root / "recordings" / "captures" / id / "finalize" =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            if !RecordingCaptureStore.isSafeId(id) then
+              errJson(Status.BadRequest, "INVALID_CAPTURE_ID", s"invalid capture id: $id")
+            else
+              access.ownsResource(CaptureOwnerKind, id).flatMap {
+                case false => captureNotFound(id)
+                case true =>
+                  req.attemptAs[Json].value.map(_.toOption.getOrElse(Json.Null)).flatMap { body =>
+                    val overrides = CaptureOverrides.parse(body)
+                    RecordingCaptureStore.prepareWav(id).flatMap {
+                      case Left(f) => captureFailureResponse(f)
+                      case Right(prepared) => publishCapture(ctx, access, id, prepared, overrides)
+                    }
+                  }
+              }
+        }
+
+      case req @ DELETE -> Root / "recordings" / "captures" / id =>
+        authenticate(ctx, req).flatMap {
+          case Left(resp) => IO.pure(resp)
+          case Right(access) =>
+            if !RecordingCaptureStore.isSafeId(id) then
+              errJson(Status.BadRequest, "INVALID_CAPTURE_ID", s"invalid capture id: $id")
+            else
+              access.ownsResource(CaptureOwnerKind, id).flatMap {
+                case false => captureNotFound(id)
+                case true =>
+                  RecordingCaptureStore.remove(id).flatMap {
+                    case true => Ok(Json.obj("ok" -> true.asJson, "captureId" -> id.asJson))
+                    case false => captureNotFound(id)
+                  }
+              }
+        }
 
       // ── 录音域 ────────────────────────────────────────────────────────────
       case req @ GET -> Root / "recordings" =>
@@ -695,32 +881,156 @@ private[gateway] object RecordingRoutes:
                         .map(_.trim)
                         .filter(_.nonEmpty)
                         .getOrElse(if stem.isEmpty then "导入录音" else prettify(stem))
-                      collectHotwords(body.hotwords.getOrElse(Nil), body.projectId).flatMap { hotwords =>
-                        val rec = RecordingRecord.fresh(
-                          title = title,
-                          audioPath = if file.isEmpty then None else Some(s"$AudioScope/$file"),
-                          sourceUrl = urlOpt,
-                          mimeType = None,
-                          sizeBytes = sizeBytes,
-                          hotwords = hotwords,
-                          projectId = body.projectId.map(_.trim).filter(_.nonEmpty),
-                          nowMs = System.currentTimeMillis()
-                        )
-                        access.createResource("recording", rec.id).flatMap {
-                          case false =>
-                            errJson(Status.Forbidden, "AUTH_REQUIRED", "unknown owner; cannot register recording")
-                          case true =>
-                            RecordingPanel.tasks(ctx.wsHub).flatMap { tasks =>
-                              tasks.enqueue(rec, body.engineId.map(_.trim).filter(_.nonEmpty)).flatMap { saved =>
-                                Accepted(
-                                  Json.obj("ok" -> true.asJson, "recording" -> saved.asSummary)
-                                )
-                              }
-                            }
-                        }
+                      enqueueRecorded(
+                        ctx = ctx,
+                        access = access,
+                        title = title,
+                        audioPath = if file.isEmpty then None else Some(s"$AudioScope/$file"),
+                        sourceUrl = urlOpt,
+                        mimeType = None,
+                        sizeBytes = sizeBytes,
+                        durationS = None,
+                        hotwords = body.hotwords.getOrElse(Nil),
+                        projectId = body.projectId.map(_.trim).filter(_.nonEmpty),
+                        engineId = body.engineId.map(_.trim).filter(_.nonEmpty)
+                      ).flatMap {
+                        case Left(resp) => IO.pure(resp)
+                        case Right(saved) =>
+                          Accepted(Json.obj("ok" -> true.asJson, "recording" -> saved.asSummary))
                       }
                   }
               }
+    }
+
+  // ── 直录草稿助手 ──────────────────────────────────────────────────────────
+
+  private def parseSeq(raw: String): Option[Int] =
+    raw.toIntOption.filter(_ >= 0)
+
+  private def captureNotFound(id: String): IO[Response[IO]] =
+    errJson(Status.NotFound, "CAPTURE_NOT_FOUND", s"unknown capture $id")
+
+  private def captureFailureResponse(f: CaptureFailure): IO[Response[IO]] =
+    val status = f.kind match
+      case CaptureFailureKind.BadRequest => Status.BadRequest
+      case CaptureFailureKind.NotFound => Status.NotFound
+      case CaptureFailureKind.Conflict => Status.Conflict
+      case CaptureFailureKind.TooLarge => Status.PayloadTooLarge
+      case CaptureFailureKind.Internal => Status.InternalServerError
+    errJson(status, f.code, f.message)
+
+  /** 建记录 + 入队（导入腿与直录 finalize 腿共用，避免两套归属/热词/入队复制）。 */
+  private def enqueueRecorded(
+    ctx: RestApiCtx,
+    access: OwnerAccess,
+    title: String,
+    audioPath: Option[String],
+    sourceUrl: Option[String],
+    mimeType: Option[String],
+    sizeBytes: Option[Long],
+    durationS: Option[Double],
+    hotwords: List[String],
+    projectId: Option[String],
+    engineId: Option[String]
+  ): IO[Either[Response[IO], RecordingRecord]] =
+    collectHotwords(hotwords, projectId).flatMap { merged =>
+      val base = RecordingRecord.fresh(
+        title = title,
+        audioPath = audioPath,
+        sourceUrl = sourceUrl,
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+        hotwords = merged,
+        projectId = projectId,
+        nowMs = System.currentTimeMillis()
+      )
+      val rec = base.copy(durationS = durationS)
+      access.createResource("recording", rec.id).flatMap {
+        case false =>
+          errJson(Status.Forbidden, "AUTH_REQUIRED", "unknown owner; cannot register recording").map(Left(_))
+        case true =>
+          RecordingPanel.tasks(ctx.wsHub).flatMap(_.enqueue(rec, engineId)).map(saved => Right(saved))
+      }
+    }
+
+  /**
+   * finalize 第二步：把临时 WAV 提交进 uploads/recordings（AttachmentCommitService：
+   * 归属 + 原子发布，不覆盖既有目标）→ 建记录入队 → 删草稿目录。
+   */
+  private def publishCapture(
+    ctx: RestApiCtx,
+    access: OwnerAccess,
+    captureId: String,
+    prepared: PreparedCaptureWav,
+    overrides: CaptureOverrides
+  ): IO[Response[IO]] =
+    val meta = prepared.meta
+    val title = overrides.title.orElse(meta.title).getOrElse("直录录音")
+    val projectId = overrides.projectId.orElse(meta.projectId)
+    val hotwords = overrides.hotwords.getOrElse(meta.hotwords)
+    val engineId = overrides.engineId.orElse(meta.engineId)
+    val cleanupTemp = IO.blocking(Files.deleteIfExists(prepared.tempPath)).void.handleError(_ => ())
+    RecordingEngineStore.readConfig().flatMap { cfg =>
+      val engineOpt = engineId.map(_.trim).filter(_.nonEmpty).flatMap(cfg.engine).orElse(cfg.defaultEngine)
+      engineOpt match
+        case None =>
+          cleanupTemp *>
+            errJson(Status.ServiceUnavailable, "ENGINE_NOT_CONFIGURED", "configure a transcription engine first")
+        case Some(engine) if engine.protocol == RecordingEngineProtocol.Volcano =>
+          cleanupTemp *>
+            errJson(
+              Status.BadRequest,
+              "PUBLIC_URL_REQUIRED",
+              "the volcano engine accepts only a publicly reachable audio URL; direct recordings need a local engine"
+            )
+        case Some(_) =>
+          val resourceId = s"$AudioScope/${prepared.fileName}"
+          ResourceKey.from(prepared.fileName) match
+            case Left(_) =>
+              cleanupTemp *> errJson(Status.BadRequest, "INVALID_CAPTURE_ID", "cannot derive a safe audio file name")
+            case Right(key) =>
+              Resource
+                .use(IO.blocking(new BufferedInputStream(Files.newInputStream(prepared.tempPath)))) { in =>
+                  AttachmentCommitService.at(audioRoot).commit(access, key, resourceId, in)
+                }
+                .attempt
+                .flatMap {
+                  case Left(err) =>
+                    cleanupTemp *>
+                      errJson(
+                        Status.InternalServerError,
+                        "CAPTURE_PUBLISH_FAILED",
+                        s"failed to publish recording audio: ${err.getMessage}"
+                      )
+                  case Right(_) =>
+                    enqueueRecorded(
+                      ctx = ctx,
+                      access = access,
+                      title = title,
+                      audioPath = Some(resourceId),
+                      sourceUrl = None,
+                      mimeType = Some("audio/wav"),
+                      sizeBytes = Some(prepared.sizeBytes),
+                      durationS = Some(prepared.durationS),
+                      hotwords = hotwords,
+                      projectId = projectId,
+                      engineId = engineId
+                    ).flatMap {
+                      case Left(resp) =>
+                        IO.blocking(Files.deleteIfExists(audioRoot.resolve(prepared.fileName)))
+                          .void
+                          .handleError(_ => ()) *> cleanupTemp *> IO.pure(resp)
+                      case Right(saved) =>
+                        RecordingCaptureStore.remove(captureId).void.handleError(_ => ()) *>
+                          Accepted(
+                            Json.obj(
+                              "ok" -> true.asJson,
+                              "recordingId" -> saved.id.asJson,
+                              "recording" -> saved.asSummary
+                            )
+                          )
+                    }
+                }
     }
 
   /** 删除记录的磁盘伴生物：音频与已导出的 md（用户显式删除 ⇒ 删干净；保留策略待裁定）。 */

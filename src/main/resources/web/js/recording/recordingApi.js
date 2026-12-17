@@ -15,6 +15,8 @@
 //   录音：listRecordings / getRecording / importRecording / retryRecording /
 //         cancelRecording / renameSpeakers / registerVoiceprint / getTranscript /
 //         exportRecording / deleteRecording / uploadRecordingAudio
+//   直录草稿（批 2）：createCapture / putCaptureChunk / finalizeCapture /
+//         discardCapture / listUnfinishedCaptures
 //   引擎：listRecordingEngines / createRecordingEngine / updateRecordingEngine /
 //         deleteRecordingEngine / setEngineRoles / testRecordingEngine /
 //         updateRecordingSettings
@@ -291,6 +293,114 @@ export async function uploadRecordingAudio(file, opts = {}) {
     size: Number(body?.size) || 0,
     sha256: String(body?.sha256 ?? ''),
   };
+}
+
+// ── 直录草稿域（设计稿 §7 第 2 批）───────────────────────────────────────────
+
+/**
+ * 创建一条直录草稿（目录 `<dataRoot>/recordings/captures/<captureId>/`）。
+ * 麦克风权限被拒时**不应**调用它（界面先拿麦再建草稿）。
+ * @param {{mimeType?: string, sampleRate?: number, channels?: number, title?: string,
+ *   projectId?: string, hotwords?: string[], engineId?: string}} [payload]
+ * @returns {Promise<{captureId: string, createdAtMs: number}>}
+ */
+export async function createCapture(payload = {}) {
+  /** @type {Record<string, unknown>} */
+  const body = {
+    mimeType: String(payload?.mimeType || 'audio/pcm'),
+    sampleRate: Number(payload?.sampleRate) || 16000,
+    channels: Number(payload?.channels) || 1,
+  };
+  for (const key of ['title', 'projectId', 'engineId']) {
+    const text = String(/** @type {any} */ (payload)?.[key] ?? '').trim();
+    if (text) body[key] = text;
+  }
+  const hotwords = Array.isArray(payload?.hotwords) ? payload.hotwords.filter((h) => String(h ?? '').trim()) : [];
+  if (hotwords.length) body.hotwords = hotwords;
+  const resp = await request('/recordings/captures', { method: 'POST', body });
+  return {
+    captureId: String(resp?.captureId ?? ''),
+    createdAtMs: Number(resp?.createdAtMs) || 0,
+  };
+}
+
+/**
+ * 写入第 seq 块（body = 16k 单声道 PCM16 裸字节）。后端要求 seq 连续；同 seq
+ * 同内容幂等成功（网络重试安全）。
+ * @param {string} captureId
+ * @param {number} seq
+ * @param {ArrayBuffer|Uint8Array|Blob} bytes
+ * @returns {Promise<{seq: number, bytes: number, durationMs: number, totalBytes: number, totalDurationMs: number, duplicate: boolean}>}
+ */
+export async function putCaptureChunk(captureId, seq, bytes) {
+  const headers = /** @type {Record<string, string>} */ ({ ...authHeaders() });
+  headers['Content-Type'] = 'application/octet-stream';
+  const url = `${API}/recordings/captures/${encodeURIComponent(String(captureId))}/chunks/${Number(seq)}`;
+  /** @type {Response} */
+  let resp;
+  try {
+    resp = await fetch(url, { method: 'PUT', headers, body: /** @type {BodyInit} */ (bytes), cache: 'no-store' });
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    throw new RecordingApiError(normalizeApiError(0, null, reason));
+  }
+  const body = await readJson(resp);
+  if (!resp.ok || (body && body.ok === false)) {
+    throw new RecordingApiError(normalizeApiError(resp.status, body));
+  }
+  return {
+    seq: Number(body?.seq) || 0,
+    bytes: Number(body?.bytes) || 0,
+    durationMs: Number(body?.durationMs) || 0,
+    totalBytes: Number(body?.totalBytes) || 0,
+    totalDurationMs: Number(body?.totalDurationMs) || 0,
+    duplicate: Boolean(body?.duplicate),
+  };
+}
+
+/**
+ * finalize 草稿：后端校验块连续 → 拼 16k 单声道 WAV 落 uploads/recordings → 建录音并
+ * 入队转写 → 删草稿目录（HTTP 202）。
+ * @param {string} captureId
+ * @param {{title?: string, projectId?: string, hotwords?: string[], engineId?: string}} [payload]
+ * @returns {Promise<{recordingId: string, recording: Record<string, any>}>}
+ */
+export async function finalizeCapture(captureId, payload = {}) {
+  /** @type {Record<string, unknown>} */
+  const body = {};
+  for (const key of ['title', 'projectId', 'engineId']) {
+    const text = String(/** @type {any} */ (payload)?.[key] ?? '').trim();
+    if (text) body[key] = text;
+  }
+  const hotwords = Array.isArray(payload?.hotwords) ? payload.hotwords.filter((h) => String(h ?? '').trim()) : [];
+  if (hotwords.length) body.hotwords = hotwords;
+  const resp = await request(`/recordings/captures/${encodeURIComponent(String(captureId))}/finalize`, {
+    method: 'POST',
+    body,
+  });
+  return {
+    recordingId: String(resp?.recordingId ?? ''),
+    recording: resp?.recording || null,
+  };
+}
+
+/**
+ * 丢弃草稿（删目录；不产生录音记录）。
+ * @param {string} captureId
+ * @returns {Promise<void>}
+ */
+export async function discardCapture(captureId) {
+  await request(`/recordings/captures/${encodeURIComponent(String(captureId))}`, { method: 'DELETE' });
+}
+
+/**
+ * 当前账号未完成的直录草稿（面板挂载时的找回卡数据源）。
+ * @returns {Promise<Array<{captureId: string, createdAtMs: number, lastChunkAtMs: number,
+ *   durationMs: number, bytes: number, chunkCount: number, sampleRate: number}>>}
+ */
+export async function listUnfinishedCaptures() {
+  const body = await request('/recordings/captures?status=unfinished');
+  return Array.isArray(body.captures) ? body.captures : [];
 }
 
 // ── 转写引擎域 ──────────────────────────────────────────────────────────────
