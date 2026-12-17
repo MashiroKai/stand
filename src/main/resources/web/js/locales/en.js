@@ -473,6 +473,16 @@ export default {
   'messages.delete': 'Delete',
   'messages.back': 'Back',
   'messages.openArchive': 'Archived Sessions',
+  // #5140: archive panel's "Recently deleted" section (7-day TTL).
+  'messages.trashTitle': 'Recently Deleted',
+  'messages.trashEmpty': 'No deleted conversations',
+  'messages.trashRemainingDays': '{n} days left',
+  'messages.trashRemainingHours': '{n} hours left',
+  'messages.trashExpiring': 'Deleting soon',
+  'messages.trashDeleteBotTitle': 'Delete chat history for {label}?',
+  'messages.trashDeleteBotDesc': 'Moves to Recently Deleted; restorable for 7 days. The bot itself is unchanged.',
+  'messages.trashDeleteTempTitle': 'Delete conversation {label}?',
+  'messages.trashDeleteTempDesc': 'Moves to Recently Deleted; restorable for 7 days, then permanently deleted.',
   // 🔴 `systemNowFriends` belongs to the **friend-acceptance** context (its only
   // legal consumer = the `friend_accepted` branch of `onFriendEvent` in
   // messages.js) ⇒ the two group keys below are the **key split** product

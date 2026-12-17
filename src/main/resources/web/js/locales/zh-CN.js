@@ -477,6 +477,16 @@ export default {
   'messages.delete': '删除',
   'messages.back': '返回',
   'messages.openArchive': '已归档会话',
+  // #5140: archive panel's "Recently deleted" section (7-day TTL).
+  'messages.trashTitle': '已删除',
+  'messages.trashEmpty': '暂无已删除会话',
+  'messages.trashRemainingDays': '剩余 {n} 天',
+  'messages.trashRemainingHours': '剩余 {n} 小时',
+  'messages.trashExpiring': '即将删除',
+  'messages.trashDeleteBotTitle': '删除 {label} 的聊天记录？',
+  'messages.trashDeleteBotDesc': '会话移至归档面板「已删除」，7 天内可恢复；Bot 本身不变。',
+  'messages.trashDeleteTempTitle': '删除会话 {label}？',
+  'messages.trashDeleteTempDesc': '会话移至归档面板「已删除」，7 天内可恢复，到期后永久删除。',
   // 🔴 `systemNowFriends` = **好友接受流程**的语境（唯一合法消费点 =
   // messages.js `onFriendEvent` 的 `friend_accepted` 分支）⇒ 下条群语境键是
   // **拆键**产物（2026-09-16 作者令「入群提示还是：你们已成为好友，这不对」：

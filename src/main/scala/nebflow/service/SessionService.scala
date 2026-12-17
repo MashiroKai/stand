@@ -52,8 +52,21 @@ class SessionService(
   def deleteSession(id: String): IO[Unit] =
     store.deleteSession(id)
 
+  /** #5140: soft-delete (moves the conversation to the archive panel's trash). */
+  def softDeleteSession(id: String): IO[Option[SessionMeta]] =
+    store.softDeleteSession(id)
+
+  def restoreSession(id: String): IO[Option[SessionMeta]] =
+    store.restoreSession(id)
+
+  def listDeletedSessions: IO[List[SessionMeta]] =
+    store.listDeletedSessions
+
+  def purgeExpiredDeleted: IO[List[String]] =
+    store.purgeExpiredDeleted()
+
   def batchDeleteSessions(ids: List[String]): IO[Unit] =
-    ids.traverse_(deleteSession)
+    ids.traverse_(id => store.softDeleteSession(id).void)
 
   def switchSession(id: String): IO[Unit] =
     store.switchSession(id).void

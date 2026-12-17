@@ -11,7 +11,7 @@ import { attachMessageLongPress, isMobileInteractionLayer } from './messageLongP
 import { nfIconEl } from './iconButtons.js';
 import { quoteEntryIconNode } from './quoteLogo.js';
 import { buildPanelPageHeader } from './mobile/panelHeader.js';
-import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, clearBotSessionHistory, deleteTempSession } from './botMode.js';
+import { getCachedBots, seedBotsFromCache, ensureBotsLoaded, openSessionInMainWindow, openBotProfileModal, renderBotAvatarNode, deleteConversationSession } from './botMode.js';
 import { resolveBotIdentity, createBotIdentityPill } from './components/botIdentityPill.js';
 // 宠物形象（作者 2026-12-16）：头像面之一 =「消息列表头像」（Bot 会话行头像）。
 import { attachPetAvatar } from './petAvatar.js';
@@ -49,7 +49,7 @@ import { createIconsIn, markCopyFailed, escapeHtml, looksLikeMarkdown, appendTex
 import './mdRender.js';
 import { bindMdExtGate } from './mdLinkGate.js';
 import state from './state.js';
-import { onMessage, onReconnect, onDisconnect } from './ws.js';
+import { onMessage, onReconnect, onDisconnect, sendWs } from './ws.js';
 // 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备瞬间发出的 HTTP 请求带的是
 // 旧设备的 `X-Neblink-Device-Id`，响应回来时渲染面已是新作用域 ⇒ 过期响应必须丢弃。
 import { getDeviceScopeEpoch, isDeviceScopeCurrent } from './deviceScope.js';
@@ -874,7 +874,7 @@ function writeBotSessionsSnapshot(sessions) {
   if (!botEnabled()) return;
   const acct = getCacheAccount();
   const compact = (Array.isArray(sessions) ? sessions : [])
-    .filter((s) => s && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview))
+    .filter((s) => s && !s.deletedAt && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview))
     .map(compactBotSession);
   if (isLocalStoreEnabled()) {
     writeRoster('botSessions', compact);
@@ -1232,6 +1232,12 @@ function rosterSignature(list) {
   // 出现「窗关了但入口没回来」（签名闸跳过重建）。开/关窗本身各自会直接调
   // `renderList()`，本行只让签名闸与那条腿口径一致。
   parts.push(`win:${modalEls ? 1 : 0}`);
+  // #5140: archive panel's "Recently deleted" section is a render input too.
+  parts.push(
+    `trash:${deletedSessionsLoaded ? 1 : 0}:${deletedTtlMs}:${deletedSessions
+      .map((s) => `${s.id}@${s.deletedAt || 0}:${s.name || ''}`)
+      .join(',')}`
+  );
   if (botEnabled()) {
     for (const s of getBotAndTempSessions()) {
       const st = sessionStatusSnapshot(s.id, {
@@ -1324,6 +1330,11 @@ function renderList() {
 let botCacheListenerBound = false;
 let archiveViewOpen = false;
 let archiveHeaderEl = null;
+// #5140: soft-deleted conversations listed at the bottom of the archive panel.
+let deletedSessions = [];
+let deletedTtlMs = 7 * 24 * 60 * 60 * 1000;
+let deletedSessionsLoaded = false;
+let deletedSessionsInFlight = null;
 
 function getArchiveHeaderHost() {
   const box = document.getElementById('fm-conversations');
@@ -1365,6 +1376,107 @@ function setArchiveViewOpen(open) {
   archiveViewOpen = next;
   syncArchiveViewHostClasses();
   if (typeof renderList === 'function') renderList();
+  if (next) void refreshDeletedSessions();
+}
+
+function trashRemainingLabel(deletedAt) {
+  const ts = Number(deletedAt) || 0;
+  const remaining = ts + deletedTtlMs - Date.now();
+  if (remaining <= 0) return t('messages.trashExpiring');
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (remaining >= dayMs) return t('messages.trashRemainingDays', { n: Math.ceil(remaining / dayMs) });
+  return t('messages.trashRemainingHours', { n: Math.max(1, Math.ceil(remaining / 3600000)) });
+}
+
+async function refreshDeletedSessions() {
+  if (deletedSessionsInFlight) return deletedSessionsInFlight;
+  const scopeEpoch = getDeviceScopeEpoch();
+  deletedSessionsInFlight = (async () => {
+    try {
+      const resp = await fetch('/api/sessions/deleted', {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+      });
+      if (!resp.ok) return false;
+      const data = await resp.json();
+      if (!isDeviceScopeCurrent(scopeEpoch)) return false;
+      deletedSessions = Array.isArray(data.sessions) ? data.sessions.filter((s) => s && s.id) : [];
+      const nextTtl = Number(data.ttlMs);
+      if (Number.isFinite(nextTtl) && nextTtl > 0) deletedTtlMs = nextTtl;
+      deletedSessionsLoaded = true;
+      renderListIfChanged();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      deletedSessionsInFlight = null;
+    }
+  })();
+  return deletedSessionsInFlight;
+}
+
+function deletedSessionRow(s) {
+  const row = el('div', 'fm-row fm-deleted-row');
+  row.dataset.sessionId = String(s.id);
+  row.dataset.deletedAt = String(s.deletedAt || 0);
+  row.dataset.focusKey = `deleted:${s.id}`;
+  const meta = el('div', 'fm-row-meta');
+  meta.appendChild(el('div', 'fm-row-name', s.name || '新对话'));
+  meta.appendChild(el('div', 'fm-row-sub', trashRemainingLabel(s.deletedAt)));
+  const btn = el('button', 'glass-control fm-deleted-restore', t('messages.restore'));
+  btn.type = 'button';
+  btn.dataset.sessionId = String(s.id);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void restoreDeletedSession(s.id);
+  });
+  row.append(meta, btn);
+  return row;
+}
+
+function buildDeletedSection() {
+  const section = el('div', 'fm-deleted-section');
+  section.dataset.deletedSection = '1';
+  section.appendChild(el('div', 'fm-deleted-header', t('messages.trashTitle')));
+  if (deletedSessions.length === 0) {
+    if (deletedSessionsLoaded) {
+      section.appendChild(el('div', 'fm-empty fm-deleted-empty', t('messages.trashEmpty')));
+    }
+    return section;
+  }
+  for (const s of deletedSessions) section.appendChild(deletedSessionRow(s));
+  return section;
+}
+
+async function restoreDeletedSession(sessionId) {
+  if (!sessionId) return false;
+  try {
+    const resp = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/restore`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json().catch(() => ({}));
+    deletedSessions = deletedSessions.filter((s) => !(s && s.id === sessionId));
+    unarchiveBotSession(sessionId);
+    const restored = data && data.session;
+    if (restored && restored.id && Array.isArray(state.sessions)) {
+      const exists = state.sessions.some((s) => s && s.id === restored.id);
+      state.sessions = exists
+        ? state.sessions.map((s) => (s && s.id === restored.id ? { ...s, ...restored } : s))
+        : [restored, ...state.sessions];
+    }
+    writeBotSessionsSnapshot(state.sessions);
+    renderList();
+    updateBadge();
+    try { sendWs({ type: 'listSessions' }); } catch (_) { /* socket not open */ }
+    void refreshSessionPreviews();
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 function getBotAndTempSessions() {
@@ -1425,6 +1537,7 @@ function getBotAndTempSessions() {
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
       if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')
+        && !s.deletedAt
         && !(s.sessionKind === 'temp' && s.boundTarget)
         && (s.lastMessageAt || s.lastPreview || getBotSessionUnreadCount(s.id) > 0)) {
         map.set(s.id, s);
@@ -1695,19 +1808,14 @@ function botSessionRow(s, opts = {}) {
     },
     onDelete: async () => {
       const cur = row.__session || s;
-      const curBots = getCachedBots();
-      const curBot = curBots.find((b) => (cur.botId && b.id === cur.botId) || (b.sessionId || `bot-sess-${b.id}`) === cur.id);
-      if (cur.sessionKind === 'bot' || curBot) {
-        await clearBotSessionHistory(cur);
-      } else {
-        await deleteTempSession(cur.id);
-      }
+      await deleteConversationSession(cur.id);
       clearManualUnread(sessKey);
       unarchiveBotSession(cur.id);
       clearDraft(draftKeyForSession(cur.id));
       writeBotSessionsSnapshot(state.sessions);
       renderList();
       updateBadge();
+      void refreshDeletedSessions();
     },
   });
   return row;
@@ -2030,11 +2138,10 @@ function renderListInner() {
       .filter((s) => s && isBotSessionArchived(s.id, s))
       .map((s, idx) => ({ kind: 'botTemp', pinned: sessionPinned(s) ? 1 : 0, ts: sessionSortTimestamp(s), idx, item: s }))
       .sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts) || (a.idx - b.idx));
+    const desiredNodes = [];
     if (archivedBotTemp.length === 0) {
-      setHtmlTree(box, '');
-      box.appendChild(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
+      desiredNodes.push(el('div', 'fm-empty fm-archive-empty', t('messages.archivedEmpty')));
     } else {
-      const desiredNodes = [];
       for (const entry of archivedBotTemp) {
         const key = `sess:${entry.item.id}`;
         const existing = existingByKey.get(key);
@@ -2045,8 +2152,10 @@ function renderListInner() {
           desiredNodes.push(botSessionRow(entry.item, { archived: true }));
         }
       }
-      reconcileListChildren(box, desiredNodes);
     }
+    // #5140: "Recently deleted" section sits at the very bottom of the archive panel.
+    desiredNodes.push(buildDeletedSection());
+    reconcileListChildren(box, desiredNodes);
     createIconsIn(box);
     if (prevScrollTop > 0) box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
     renderedListSig = sig;
@@ -8359,6 +8468,7 @@ export function initMessages() {
   onMessage('sessionList', () => {
     syncBotUnreadFromSessions(state.sessions);
     writeBotSessionsSnapshot(state.sessions);
+    if (archiveViewOpen) void refreshDeletedSessions();
     if (!initialListSyncPending) renderListIfChanged();
     updateBadge();
     const needsPreview = Array.isArray(state.sessions) &&
@@ -8390,6 +8500,21 @@ export function initMessages() {
     writeBotSessionsSnapshot(state.sessions);
     renderList();
     updateBadge();
+  });
+  onMessage('sessionDeleted', (msg) => {
+    if (!msg || !msg.sessionId) return;
+    if (Array.isArray(state.sessions)) {
+      state.sessions = state.sessions.filter((s) => !(s && s.id === msg.sessionId));
+    }
+    writeBotSessionsSnapshot(state.sessions);
+    renderList();
+    updateBadge();
+    void refreshDeletedSessions();
+  });
+  onMessage('sessionRestored', () => {
+    void refreshDeletedSessions();
+    void refreshSessionPreviews();
+    renderList();
   });
   onMessage('conversationUnreadChanged', (msg) => {
     if (!msg || !msg.conversationId) return;

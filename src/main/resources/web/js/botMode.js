@@ -600,46 +600,12 @@ export async function deleteBot(id) {
 }
 
 /**
- * Clear a resident Bot's chat history & conversation context without deleting
- * the Bot config, Soul.md, avatar, plugins, or project bindings.
+ * Soft-delete a conversation (bot or temp session) — the backend moves it to
+ * the archive panel's "Recently deleted" section for a 7-day TTL (#5140).
+ * Safely returns to the main session if the deleted session was active.
  */
-export async function clearBotSessionHistory(sessionMeta) {
-  const sid = typeof sessionMeta === 'string' ? sessionMeta : (sessionMeta && sessionMeta.id);
-  if (!sid) throw new Error('Missing bot session id');
-  const bot = getBotBySessionId(sid, typeof sessionMeta === 'object' ? sessionMeta?.botId : null);
-  const url = bot && bot.id
-    ? `/api/bots/${encodeURIComponent(bot.id)}/clear-history`
-    : `/api/sessions/${encodeURIComponent(sid)}/messages`;
-  const method = bot && bot.id ? 'POST' : 'DELETE';
-  const res = await fetch(url, {
-    method,
-    credentials: 'same-origin',
-    headers: apiHeaders(false),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json().catch(() => ({ ok: true }));
-  clearBotUnread(sid);
-  evictSessionHistoryCache(sid);
-  if (Array.isArray(state.sessions)) {
-    state.sessions = state.sessions.map((s) => (
-      s && s.id === sid
-        ? { ...s, lastPreview: '', lastMessageAt: 0, hasUnread: false }
-        : s
-    ));
-  }
-  if (state.activeSessionId === sid) {
-    resetChatForActiveSession();
-    syncMainSessionChrome();
-  }
-  return data;
-}
-
-/**
- * Delete a temporary session and its messages, safely returning to main session
- * if the deleted session was currently active.
- */
-export async function deleteTempSession(sessionId) {
-  if (!sessionId) throw new Error('Missing temp session id');
+export async function deleteConversationSession(sessionId) {
+  if (!sessionId) throw new Error('Missing session id');
   const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
     credentials: 'same-origin',
@@ -648,6 +614,7 @@ export async function deleteTempSession(sessionId) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json().catch(() => ({ deleted: true }));
   clearBotUnread(sessionId);
+  evictSessionHistoryCache(sessionId);
   if (Array.isArray(state.sessions)) {
     state.sessions = state.sessions.filter((s) => !(s && s.id === sessionId));
   }
