@@ -74,6 +74,8 @@ class ExternalOpenNativeSpec extends FunSuite:
     assertEquals(ExternalOpenNative.resumeCommand("claude-code", Some("sess-9")), "claude --resume sess-9")
     assertEquals(ExternalOpenNative.resumeCommand("codex", Some("th-1")), "codex resume th-1")
     assertEquals(ExternalOpenNative.resumeCommand("zcode", Some("zc-1")), "zcode --resume zc-1")
+    assertEquals(ExternalOpenNative.resumeCommand("qoder-cn", Some("qd-1")), "qoderclicn --resume qd-1")
+    assertEquals(ExternalOpenNative.resumeCommand("qoder-cn", None), "qoderclicn")
     assertEquals(ExternalOpenNative.resumeCommand("claude-code", None), "claude")
     // 注入尝试：非法 sid 被剥掉 → 裸启动（不把任意文本拼进内层 shell）。
     assertEquals(ExternalOpenNative.resumeCommand("claude-code", Some("a; rm -rf /")), "claude")

@@ -363,7 +363,7 @@ private[gateway] object ConfigRoutes:
 
       case req @ GET -> Root / "executors" / id / "model" =>
         withAuth(req) {
-          val supported = Set("claude-code", "codex").contains(id)
+          val supported = Set("claude-code", "codex", "qoder-cn").contains(id)
           if !nebflow.core.executor.ExecutorRegistry.defs.exists(d => d.id == id && d.external) then
             NotFound(Json.obj("error" -> "unknown executor".asJson))
           else
@@ -373,6 +373,7 @@ private[gateway] object ConfigRoutes:
                 "supported" -> supported.asJson,
                 "suggestions" -> (if id == "claude-code" then List("sonnet", "opus")
                                   else if id == "codex" then List("o3")
+                                  else if id == "qoder-cn" then List("auto")
                                   else Nil) .asJson
               )
             )

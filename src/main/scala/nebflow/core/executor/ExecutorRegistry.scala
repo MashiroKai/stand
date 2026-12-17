@@ -17,7 +17,7 @@ import java.io.File
  * [[DefaultId]]）。本注册表提供：
  *
  *   - [[DefaultId]] —— 内置执行器（BuiltinAgents 合并后的执行 agent），无需检测；
- *   - 外部 CLI 智能体 —— ZCode / Claude Code / Codex / Hermes：检测面 ＋ 真适配
+ *   - 外部 CLI 智能体 —— ZCode / Claude Code / Codex / Qoder CN / Hermes：检测面 ＋ 真适配
  *     路径（适配器见 [[nebflow.core.executor.ExternalExecutor]]；hermes 只做
  *     检测 + 图标 + 占位，`adapterReady=false`，选择面显式拒绝）。
  *
@@ -69,7 +69,7 @@ object ExecutorRegistry:
 
   def configuredModel(id: String): Option[String] =
     Option
-      .when(Set("claude-code", "codex").contains(id))(id)
+      .when(Set("claude-code", "codex", "qoder-cn").contains(id))(id)
       .flatMap(readSettings.models.get)
       .map(_.trim)
       .filter(_.nonEmpty)
@@ -125,6 +125,14 @@ object ExecutorRegistry:
       adapterReady = true
     ),
     ExecutorDef(
+      id = "qoder-cn",
+      displayName = "Qoder CN",
+      binNames = List("qoderclicn"),
+      description = "Qoder CN CLI agent (qoderclicn -p, stream-json output)",
+      external = true,
+      adapterReady = true
+    ),
+    ExecutorDef(
       id = "hermes",
       displayName = "Hermes",
       binNames = List("hermes"),
@@ -146,10 +154,15 @@ object ExecutorRegistry:
 
   /**
    * 外部 CLI 的常用前缀（launchd/systemd 精简 PATH 同款教训；见
-   * RgHelper.curatedProbeDirs）。Windows 空——npm 全局安装落在 PATH 腿。
+   * RgHelper.curatedProbeDirs）。Windows 侧 Qoder CN 安装脚本把
+   * `~/.qoder-cn/bin/qoderclicn` 写入 User PATH，但已在运行的引擎进程不会重读
+   * 环境——本前缀腿兜底保证安装后无需重启即可检测到（仅存在目录才入表）。
    */
   val curatedProbeDirs: List[String] =
-    if isWindows then Nil
+    if isWindows then
+      val home = sys.props.getOrElse("user.home", "")
+      val qoderBin = if home.isEmpty then Nil else List(new File(home, ".qoder-cn/bin/qoderclicn").getPath)
+      qoderBin.filter(p => new File(p).isDirectory)
     else List("/opt/homebrew/bin", "/usr/local/bin", "/snap/bin")
 
   /** 单可执行名的探测核（纯函数，spec 可驱动；PATH 腿 → 前缀腿）。 */
