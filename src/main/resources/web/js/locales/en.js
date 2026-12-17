@@ -4167,7 +4167,6 @@ export default {
   'liveSessions.inactive': 'Inactive',
   'liveSessions.lastFrameArchive': 'Inactive · last frame archive (not live)',
   'liveSessions.readonlyTag': 'Read-only',
-  'liveSessions.more': 'More',
   'cuWatch.tabTitle': 'CU window read-only view',
 };
 

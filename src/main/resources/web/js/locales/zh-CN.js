@@ -4069,7 +4069,6 @@ export default {
   'liveSessions.inactive': '已失活',
   'liveSessions.lastFrameArchive': '已失活 · 末帧存档（非直播）',
   'liveSessions.readonlyTag': '只读',
-  'liveSessions.more': '更多',
   'cuWatch.tabTitle': 'CU 窗口只读观察',
 };
 
