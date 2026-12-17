@@ -949,6 +949,8 @@ export default {
   'subagents.freezeRecoveringReason': '等待恢复中 · {reason}',
   'subagents.freezeRecoveringTip': '供应商暂时不可用（不是任务失败，也不需要你做什么）：引擎正在退避重试 / 换可用的供应商，恢复后在原会话上接着跑——已完成的不重做。不向上汇报，也不需要唤醒。',
   'subagents.frozenInfraTip': '供应商故障（不是任务失败）：引擎自己探测恢复，恢复后自动续跑同一会话（续在检查点、已完成的不重做，有次数上限与递增间隔）；也可以现在点「唤醒」立即续跑。不向上级汇报——本面板就是它的状态面。',
+  'subagents.frozenFormatRepairTip': '请求形状被拒（tool_call_id 配对失配 / 图片数量超限）——引擎自动修复历史后重试（有次数上限与递增间隔）；也可以现在点「唤醒」或换模型。',
+  'subagents.frozenFormatNoAutoTip': '请求形状被拒且无法自动修复——请查看错误原文；点「唤醒」重试、换模型，或取消任务。',
   'subagents.frozenAutoResumes': '已自动续跑 {n} 次',
   'subagents.frozenAutoResumesSpent': '自动续跑次数已用尽——需要你：充值 / 换模型 / 取消',
   'subagents.providerFailureGroup': '后台 {count} 个任务服务商不可用 · {provider}',

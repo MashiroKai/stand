@@ -212,4 +212,36 @@ class FreezeDisplaySpec extends FunSuite:
     )
   }
 
+  test("#5248 format-rejected freezes split repairable vs unrepairable and replace the misleading InfraHint") {
+    val repairableDetail =
+      "trigger=failed-event; errorType=LlmFailed; family=format-rejected; 400: messages.[16].tool_call_id: " +
+        "'call_5978c5fb216ccfaac595a9dd' not found in the 'tool_calls' of messages.[14]"
+    val noAutoDetail =
+      "trigger=failed-event; errorType=LlmFailed; family=format-rejected; 400: invalid request: something else"
+    val wire = "delegate-frozen:llm-failure[trigger=failed-event; errorType=LlmFailed; family=format-rejected]"
+
+    val rep = FreezeDisplay.ofWire(wire, None, now, detail = repairableDetail)
+    assertEquals(rep.kind, FreezeKind.NeedsHuman)
+    assertEquals(rep.needsHuman, true)
+    assertEquals(rep.autoRecoverable, true)
+    assertEquals(rep.hintZh, FreezeDisplay.FormatRepairHintZh)
+    assertEquals(rep.hintEn, FreezeDisplay.FormatRepairHintEn)
+    assert(rep.hintZh != FreezeDisplay.InfraHintZh, "format 可修不得复用误导性 InfraHint")
+    assert(rep.labelZh.contains("可自动修复并重试"), rep.labelZh)
+
+    val noAuto = FreezeDisplay.ofWire(wire, None, now, detail = noAutoDetail)
+    assertEquals(noAuto.kind, FreezeKind.NeedsHuman)
+    assertEquals(noAuto.needsHuman, true)
+    assertEquals(noAuto.autoRecoverable, false)
+    assertEquals(noAuto.hintZh, FreezeDisplay.FormatNoAutoHintZh)
+    assertEquals(noAuto.hintEn, FreezeDisplay.FormatNoAutoHintEn)
+    assert(noAuto.labelZh.contains("无法自动修复"), noAuto.labelZh)
+    assert(noAuto.labelEn.toLowerCase.contains("cannot auto-repair"), noAuto.labelEn)
+
+    // 无 detail 的旧读数保持既有 infra 行为（check-freeze-silence 兼容）。
+    val legacy = FreezeDisplay.ofWire("delegate-frozen:llm-failure", None, now)
+    assertEquals(legacy.hintZh, FreezeDisplay.InfraHintZh)
+    assertEquals(legacy.autoRecoverable, true)
+  }
+
 end FreezeDisplaySpec

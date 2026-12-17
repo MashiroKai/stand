@@ -965,6 +965,8 @@ export default {
   'subagents.freezeRecoveringReason': 'Recovering · {reason}',
   'subagents.freezeRecoveringTip': 'The provider is temporarily unavailable (not a task failure, and nothing for you to do): the engine keeps retrying with backoff and switches to a usable provider, then resumes in the same session — finished work is not redone. Nothing is reported upward and no wake is needed.',
   'subagents.frozenInfraTip': 'Provider fault (NOT a task failure): the engine probes for recovery and resumes the SAME session by itself once a provider is serving again (from the checkpoint, finished work is not redone, capped attempts with growing gaps); press Wake to resume it right now. Nothing is reported upward — this panel is its status surface.',
+  'subagents.frozenFormatRepairTip': 'The request was rejected on shape (tool_call_id pairing mismatch / too many images) — the engine repairs the history and retries (capped attempts with growing gaps); you can also wake it now or switch models.',
+  'subagents.frozenFormatNoAutoTip': 'The request was rejected on shape and cannot be auto-repaired — see the error text; wake it to retry, switch models, or cancel the task.',
   'subagents.frozenAutoResumes': 'auto-resumed {n} time(s)',
   'subagents.frozenAutoResumesSpent': 'auto-resume budget spent — needs you: top up / switch model / cancel',
   'subagents.providerFailureGroup': '{count} background tasks: provider unavailable · {provider}',

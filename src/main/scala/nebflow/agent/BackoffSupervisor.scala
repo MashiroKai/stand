@@ -1360,7 +1360,8 @@ object BackoffSupervisor:
                 fzReason,
                 trigger = "failed-event",
                 errorType = rawType,
-                familyWire = error.failureFamily
+                familyWire = error.failureFamily,
+                failureExcerpt = error.failureExcerpt
               )
             else
               val retryable = error.errorType match
@@ -1637,7 +1638,9 @@ object BackoffSupervisor:
         trigger: String = "",
         errorType: String = "",
         /** 结构化故障族线值（frozen-wake follow-up 批 2026-12-14；失败事件携带时写前缀）。 */
-        familyWire: Option[String] = None
+        familyWire: Option[String] = None,
+        /** #5248 ③ — 脱敏截断的原始错误摘录（format-rejected 冻结留住 N/M 与 tool_call_id 证据）。 */
+        failureExcerpt: Option[String] = None
       ): IO[Behavior[AgentEvent]] =
         // 诊断前缀只在触发源/错误类别在场时拼（`trigger=<t>; errorType=<e>; family=<f>; <正文>`）
         // ——family 段 = 冻结时刻的结构化故障族（作者裁定②「冻结时记下故障族」），健康
@@ -1654,7 +1657,25 @@ object BackoffSupervisor:
             case (b, Some(f)) => s"$b; $f"
         val d =
           val c = nebflow.core.delegate.DelegateFreeze.compactDetail(detail)
-          if diagnosis.isEmpty then c else s"$diagnosis; $c"
+          val base = if diagnosis.isEmpty then c else s"$diagnosis; $c"
+          // #5248 ③：raw 摘录必须排在正文最前且不被 400 截断吃掉——诊断前缀照旧
+          // 最前（既有断言 startsWith 不变），其后紧跟 `400: <raw>`，再接压缩后的旧正文。
+          // 总长压在 400 内，使 DelegateFreeze.park 的 compactDetail 不再裁尾。
+          // 入口再脱敏一次（调用方可能直接带原始摘录；sanitize 幂等）。
+          val raw = failureExcerpt
+            .map(x => nebflow.shared.ProviderFailureDetail.sanitize(x).trim)
+            .filter(_.nonEmpty)
+          if raw.isEmpty then base
+          else
+            val prefixLen = if diagnosis.isEmpty then 0 else diagnosis.length + 2
+            val tailCap = math.min(c.length, 80)
+            val tail = if c.length <= tailCap then c else c.take(tailCap)
+            val sepLen = if tail.nonEmpty then 3 else 0 // " | "
+            val rawFull = s"400: ${raw.get}"
+            val room = 400 - prefixLen - sepLen - tail.length
+            val rawPart = if rawFull.length <= room then rawFull else rawFull.take(math.max(0, room))
+            val body = if tail.nonEmpty then s"$rawPart | $tail" else rawPart
+            if diagnosis.isEmpty then body else s"$diagnosis; $body"
         val workspace = nebflow.core.delegate.DelegateRegistry
           .find(subagentId)
           .map(r => r.worktree.getOrElse(r.cwd))
