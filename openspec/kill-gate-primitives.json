@@ -31,15 +31,12 @@
     "src/main/scala/nebflow/agent/SessionChildCascade.scala",
     "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala",
     "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
-    "src/main/scala/nebflow/core/project/NodeCanceller.scala",
-    "src/main/scala/nebflow/core/project/NodeStarter.scala",
     "src/main/scala/nebflow/core/project/ProjectActor.scala",
     "src/main/scala/nebflow/core/project/ProjectUnmount.scala",
     "src/main/scala/nebflow/agent/AgentActor.scala",
     "src/main/scala/nebflow/agent/AgentProcessing.scala",
     "src/main/scala/nebflow/core/tools/SubagentPrimitives.scala",
     "src/main/scala/nebflow/agent/AgentFrozen.scala",
-    "src/main/scala/nebflow/core/project/NodeRecovery.scala",
     "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
     "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
     "src/main/scala/nebflow/core/tools/BlockingSubagent.scala"
@@ -115,43 +112,7 @@
       "reason": "结构动作集（bot/temp/ask 禁 freeze/硬恢复/机器 cancel）：只读动作枚举做裁剪，不签票"
     }
   ],
-  "failNodeNoPermitSites": [
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
-      "function": "failOrCancel",
-      "reason": "循环体异常收口：启动/运行失败，不是授权终止"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
-      "function": "loopRound",
-      "reason": "轮次上限 / 循环判死的非杀面（循环判死腿另有持票路径）"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-      "function": "failClaim",
-      "reason": "恢复声明失败（claim guard）：没有拿到恢复资格，不是杀"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-      "function": "settleFailedHardResume",
-      "reason": "硬恢复 CAS 被拒后的收口（R5 旧形态）：恢复未发生，不是杀"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
-      "function": "spawnAndRun",
-      "reason": "启动失败（spawn/插件拒绝/环境异常）三处：节点从未跑起来，不是杀"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
-      "function": "spawnAndRunLoop",
-      "reason": "启动/循环入口失败五处：同上，非授权终止"
-    },
-    {
-      "file": "src/main/scala/nebflow/core/project/NodeStarter.scala",
-      "function": "releaseNow",
-      "reason": "释放占位（dispatch notify 失败）收口：非授权终止"
-    }
-  ],
+  "failNodeNoPermitSites": [],
   "primitives": [
     {
       "symbol": "AgentCommand.Stop",
@@ -172,7 +133,6 @@
         "src/main/scala/nebflow/agent/SubagentCrashRecovery.scala",
         "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
         "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeStarter.scala",
         "src/main/scala/nebflow/core/project/ProjectActor.scala",
         "src/main/scala/nebflow/core/tools/AgentControlTool.scala",
         "src/main/scala/nebflow/core/tools/BlockingSubagent.scala",
@@ -198,9 +158,6 @@
         "src/main/scala/nebflow/core/delegate/ChildOrphanWatch.scala",
         "src/main/scala/nebflow/core/delegate/SessionResumption.scala",
         "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeLoopRunner.scala",
-        "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-        "src/main/scala/nebflow/core/project/NodeStarter.scala",
         "src/main/scala/nebflow/core/project/ProjectActor.scala",
         "src/main/scala/nebflow/core/project/ProjectUnmount.scala",
         "src/main/scala/nebflow/core/tools/AgentControlTool.scala"
@@ -240,8 +197,6 @@
       "allowedCallers": [
         "src/main/scala/nebflow/agent/AgentActor.scala",
         "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeCanceller.scala",
-        "src/main/scala/nebflow/core/project/NodeStarter.scala",
         "src/main/scala/nebflow/core/tools/BgTaskRegistry.scala"
       ]
     },
@@ -250,46 +205,32 @@
       "action": "TerminalizeNode",
       "kind": "call",
       "permitArg": 3,
-      "reason": "环境失效（cwd/进程消失）节点终态化。",
-      "allowedCallers": [
-        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-        "src/main/scala/nebflow/core/tools/AgentControlTool.scala"
-      ]
+      "reason": "环境失效（cwd/进程消失）节点终态化（节点引擎已随 #5195 退役，无活调用点）。",
+      "allowedCallers": []
     },
     {
       "symbol": "failStuckRecovery",
       "action": "TerminalizeNode",
       "kind": "call",
       "permitArg": 3,
-      "reason": "恢复耗尽 ⇒ 节点终态化。",
-      "allowedCallers": [
-        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeRecovery.scala"
-      ]
+      "reason": "恢复耗尽 ⇒ 节点终态化（节点引擎已随 #5195 退役，无活调用点）。",
+      "allowedCallers": []
     },
     {
       "symbol": "suspendNode",
       "action": "SuspendAndResume",
       "kind": "call",
       "permitArg": 3,
-      "reason": "挂起会话（只停 actor，节点留 Running）。",
-      "allowedCallers": [
-        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeRecovery.scala",
-        "src/main/scala/nebflow/core/project/NodeStarter.scala"
-      ]
+      "reason": "挂起会话（只停 actor，节点留 Running；节点引擎已随 #5195 退役，无活调用点）。",
+      "allowedCallers": []
     },
     {
       "symbol": "hardResumeNode",
       "action": "SuspendAndResume",
       "kind": "call",
       "permitArg": "permit",
-      "reason": "硬恢复（CAS + resume）。",
-      "allowedCallers": [
-        "src/main/scala/nebflow/core/processor/TaskStuckWatcher.scala",
-        "src/main/scala/nebflow/core/project/NodeRecovery.scala"
-      ]
+      "reason": "硬恢复（CAS + resume；节点引擎已随 #5195 退役，无活调用点）。",
+      "allowedCallers": []
     },
     {
       "symbol": "enterFrozen",

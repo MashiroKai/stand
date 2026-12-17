@@ -5,25 +5,20 @@ import io.circe.Json
 import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{AgentKind, AgentRecord, AgentStatus}
-import nebflow.core.project.CancelSource
 import nebflow.shared.Defaults
 
 import scala.concurrent.duration.*
 
 /**
- * 取消静默死锁修复批（2026-09-10）**纯函数面**单测：R6（工具相位判据尊重命令声明
- * 时长）+ R7（取消触发源两态）。
+ * 取消静默死锁修复批（2026-09-10）**纯函数面**单测（R6 工具相位判据；CancelSource
+ * 两态腿随节点引擎退役删除，文件名沿用）。
  *
  * 覆盖：
- *  - U1 R7 `CancelSource.code` / `classify`（引擎特征串 vs 用户/Agent 主动取消）
- *  - U2 R7 `CancelSource.reasonFromBridgeMessage`（桥消息反解原因，不再嗅探即丢）
  *  - U3 R6 `Defaults.declaredToolTimeoutMs`（只读 `timeout`；缺失/0/负/非数 → 0；
  *       `run_in_background` **不**被当作授权时长）
  *  - U4 R6 `ToolStuckJudgment.effectiveToolPhaseMs` 有效阈值口径
  *  - U5 R6 `TaskStuckWatcher.assess` 三例（大 timeout 持续推进不判 / 不带 timeout
  *       仍 10min 判死 / 超声明时长仍判死），以及「未声明 → 文案逐字不变」
- *
- * ⚠ 本文件不测 R1–R5（引擎/通知面）——见 CancelDeadlockFixSpec。
  */
 class CancelSourceAndToolDeadlineSpec extends CatsEffectSuite:
 
@@ -54,36 +49,6 @@ class CancelSourceAndToolDeadlineSpec extends CatsEffectSuite:
       currentToolStartedAt = now - toolAgeMs,
       currentToolDeadlineMs = deadlineMs
     )
-
-  // ── U1 R7：触发源分类 ─────────────────────────────────────────────
-
-  test("U1 R7: CancelSource.code / classify — engine marker vs user-initiated (two-state)") {
-    assertEquals(CancelSource.code(CancelSource.Engine), "engine")
-    assertEquals(CancelSource.code(CancelSource.User), "user")
-    // TaskStuckWatcher 两处桥取消的 reason 尾注（L3 / giveUp）
-    assert(CancelSource.classify("stuck 25m+ (L3 hard-recovery: released by TaskStuckWatcher)") == CancelSource.Engine)
-    assert(
-      CancelSource.classify(
-        "stuck (L4 giveUp: released by TaskStuckWatcher; consider re-delegating)"
-      ) == CancelSource.Engine
-    )
-    // 人/Agent/父会话级联取消
-    assertEquals(CancelSource.classify("cancelled by NodeCancel"), CancelSource.User)
-    assertEquals(CancelSource.classify("user cancelled from session panel"), CancelSource.User)
-    // engine 特征串是唯一判据（子串匹配、大小写敏感）
-    assertEquals(CancelSource.StuckWatcherMarker, "released by TaskStuckWatcher")
-  }
-
-  // ── U2 R7：桥消息 → reason 反解 ───────────────────────────────────
-
-  test("U2 R7: reasonFromBridgeMessage — strips 'cancelled:' prefix, keeps other forms verbatim") {
-    assertEquals(CancelSource.reasonFromBridgeMessage("cancelled: stuck 25m"), "stuck 25m")
-    assertEquals(CancelSource.reasonFromBridgeMessage("  cancelled:   spaced reason "), "spaced reason")
-    // 无前缀但含 cancelled（NodeCancel 形态）→ 原样保留
-    assertEquals(CancelSource.reasonFromBridgeMessage("cancelled by NodeCancel"), "cancelled by NodeCancel")
-    // 非 cancelled 文本（防御：不该发生但不得丢信息）
-    assertEquals(CancelSource.reasonFromBridgeMessage("boom"), "boom")
-  }
 
   // ── U3 R6：命令自报授权时长取数口 ─────────────────────────────────
 

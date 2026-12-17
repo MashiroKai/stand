@@ -134,6 +134,15 @@ object KillGate:
 
     private val ledger = new java.util.concurrent.ConcurrentHashMap[String, Entry]()
 
+    /**
+     * 实际**挂出过**的人裁决卡（key → cardId）。追加记录面（augmenting #5247）：
+     * 判官 escalate_human 后的同段第二拍由 [[request]] 去重成 `Deduplicated(key,
+     * "escalate_human")`——本表区分「卡真的挂出来过（含人已作答/仍在等）」与「卡面
+     * 未装配/返回空 ⇒ 从未有人看到过卡」。后者由 TaskStuckWatcher 的自动出口接管
+     * （无裁决卡挂出 ⇒ 自动重启/通知）；前者维持现状（不越过人工裁决）。
+     */
+    private val cards = new java.util.concurrent.ConcurrentHashMap[String, String]()
+
     private def field(suspect: Suspect, name: String): String =
       suspect.evidence(name).flatMap(_.asString).getOrElse("")
 
@@ -154,7 +163,16 @@ object KillGate:
         (k, prev) => Entry(k, decision, action, Option(prev).map(_.hits).getOrElse(0) + 1)
       )
 
-    def clear(): Unit = ledger.clear()
+    /** 记下某个段键确实挂出过一张人裁决卡（cardId 非空才记）。 */
+    def markCard(key: String, cardId: String): Unit =
+      if key.nonEmpty && cardId.nonEmpty then cards.put(key, cardId)
+
+    /** 该段键是否挂出过卡（Some(cardId) = 曾挂出/仍在等；None = 从未挂出）。 */
+    def cardOf(key: String): Option[String] = Option(cards.get(key))
+
+    def clear(): Unit =
+      ledger.clear()
+      cards.clear()
 
   /**
    * **唯一入口**：构造证据包 → 去重 → 问判官 → 校验判词合法性 → 执行**恰好一个**动作 / 转人工 / 放行。
@@ -403,7 +421,11 @@ object KillGate:
                     )
                   )
                   .as(Outcome.Escalated(""))
-              else IO.pure(Outcome.Escalated(cardId))
+              else
+                // #5247：卡真的挂出来了 ⇒ 记下「本段有过人裁决卡」——后续同段去重拍
+                // 据此维持「继续等人」，不自动越过人工裁决。
+                SegmentLedger.markCard(SegmentLedger.keyOf(suspect), cardId)
+                IO.pure(Outcome.Escalated(cardId))
             }
       case None =>
         logger

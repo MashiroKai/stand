@@ -97,8 +97,7 @@ class PluginInjectionSpec extends CatsEffectSuite:
     )
     for
       allocated <- PluginInjection.allocatePreparation("kernel-engine", "browser task")
-      chain <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), true, "chain")
-      project <- PluginInjection.forNode(node.copy(plugins = List("browser-use")), false, "project")
+      project <- PluginInjection.resolvePreparation(List("browser-use"))
       computer <- PluginInjection.resolvePreparation(List("computer-use"))
       mgr <- nebflow.core.plugin.PluginMcpManager.create
       grant <- mgr.acquire("engine-test", allocated.toOption.get._1.mcpPlugins)
@@ -106,7 +105,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
       _ <- mgr.release("engine-test")
       _ <- mgr.release("desktop-test")
     yield
-      assertEquals(chain.toOption.get.mcpPlugins.map(_.name), List("browser-use"))
       assertEquals(project.toOption.get.mcpPlugins.map(_.name), List("browser-use"))
       val ids = grant.toOption.get.serverIds
       assertEquals(ids, List("plugin_browser-use_engine"))
@@ -176,7 +174,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
     installStub(Nil)
     for
       unselected <- PluginInjection.allocatePreparation("none", "task")
-      undeclared <- PluginInjection.forNode(node, false, "project")
       missing <- PluginInjection.resolvePreparation(List("browser-use", "missing-package"))
       _ <- nebflow.core.plugin.PluginBlockPolicy.block("browser-use", "blocked fixture", "spec")
       blocked <- PluginInjection.resolvePreparation(List("browser-use"))
@@ -186,7 +183,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
       disabled <- PluginInjection.resolvePreparation(List("browser-use"))
     yield
       assertEquals(unselected.toOption.get._1.mcpPlugins, Nil)
-      assertEquals(undeclared.toOption.get.mcpPlugins, Nil)
       assert(missing.isLeft)
       assert(blocked.isLeft)
       assertEquals(autoOff.toOption.get._1.mcpPlugins, Nil)
@@ -242,14 +238,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
 
   end installStub
 
-  private val node = NodeDef(
-    id = "n1",
-    name = "step-one",
-    agent = "general",
-    task = Some("ship the visual report"),
-    createdAt = 0L
-  )
-
   test("allocatePreparation: plugins face off → empty preparation, mode=disabled, the allocator is never consulted") {
     setPluginsEnabled(false)
     writeSkillPlugin("p1", "DISABLED")
@@ -289,12 +277,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
       assertEquals(prep.mcpPlugins, Nil, "a skills-only package carries no MCP leg")
   }
 
-  // ── stand-plugins 批（作者令 2026-10-23）：集合语义钉——分配面/声明面一次多挂 ──
-  //
-  // 考古结论（REPORT.md §2）：分配链（JevAllocator 逐包 need_ 问句批 / LlmAllocator
-  // JSON 数组 / NodeEdit plugins string|array / NodeDef.plugins List / resolvePreparation
-  // 逐包 traverse）端到端本就是集合语义，「JeV 只能单选」无结构依据。本组两钉把
-  // 「一次声明两能力都挂上」钉死在 spec 层，防回归为单选形状。
 
   test("set semantics: one allocation carrying TWO packages mounts both (allocated face)") {
     setPluginsEnabled(true)
@@ -312,24 +294,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
         "catalog order preserved across the set"
       )
       assert(prep.injectedBlock.contains("<plugin name=\"p1\">") && prep.injectedBlock.contains("<plugin name=\"p2\">"))
-  }
-
-  test(
-    "set semantics: one DECLARATION of two capabilities mounts both without consulting the allocator (declaration face)"
-  ) {
-    setPluginsEnabled(true)
-    writeSkillPlugin("p1", "DECL-ALPHA")
-    writeSkillPlugin("p2", "DECL-BETA")
-    val calls = installStub(List("p1"))
-    val declared = node.copy(plugins = List("p1", "p2"))
-    for r <- PluginInjection.forNode(declared, delegateScope = true, scopeKey = "delegate-scope-set")
-    yield
-      val prep = r.toOption.get
-      assert(prep.injectedBlock.contains("DECL-ALPHA") && prep.injectedBlock.contains("DECL-BETA"), prep.injectedBlock)
-      assertEquals(calls.size, 0, "the declared set is authoritative — allocation face untouched")
-      // 逐包独立 `<plugin>` 块、声明序保留（注入面形状 = 集合，非单选）。
-      assert(prep.injectedBlock.contains("<plugin name=\"p1\">") && prep.injectedBlock.contains("<plugin name=\"p2\">"))
-      assert(prep.injectedBlock.indexOf("DECL-ALPHA") < prep.injectedBlock.indexOf("DECL-BETA"))
   }
 
   // ── 作者令「plugin.md = 插件必要文件机制」：注入内容 = Plugin.md，缺文件 = Left ──
@@ -394,52 +358,7 @@ class PluginInjectionSpec extends CatsEffectSuite:
       assert(r.left.toOption.get.contains("PLUGIN_BLOCKED"), r.left.toOption.get)
   }
 
-  test("forNode S9: declared plugins win — the allocation face is not consulted (dispatch permit stays one-shot)") {
-    setPluginsEnabled(true)
-    writeSkillPlugin("p1", "DECLARED")
-    writeSkillPlugin("p2", "ALLOC")
-    val calls = installStub(List("p2"))
-    val declared = node.copy(plugins = List("p1"))
-    for r <- PluginInjection.forNode(declared, delegateScope = true, scopeKey = "delegate-scope-1")
-    yield
-      val prep = r.toOption.get
-      assert(prep.injectedBlock.contains("DECLARED"))
-      assert(!prep.injectedBlock.contains("ALLOC"), "the declared set is the whole assignment")
-      assertEquals(calls.size, 0, "declared plugins short-circuit the allocation face")
-  }
-
-  test(
-    "forNode S9: per-project engine (delegateScope=false) + empty declaration → legacy behaviour byte-identical (no allocation call)"
-  ) {
-    setPluginsEnabled(true)
-    writeSkillPlugin("p1", "NEVER")
-    val calls = installStub(List("p1"))
-    for r <- PluginInjection.forNode(node, delegateScope = false, scopeKey = "scope-x")
-    yield
-      assertEquals(r.toOption.get.injectedBlock, "")
-      assertEquals(calls.size, 0, "per-project dispatch is NOT an allocation trigger (S9 触发点全集之外)")
-      assertEquals(os.exists(tempRoot / "chains"), false, "no step-plugins line without an allocation")
-  }
-
-  test(
-    "forNode S9: delegate-scope engine + empty declaration → allocation + step-plugins structure line (ChainStore, zero new storage)"
-  ) {
-    setPluginsEnabled(true)
-    writeSkillPlugin("p1", "STEP-ALLOC")
-    val calls = installStub(List("p1"))
-    for r <- PluginInjection.forNode(node, delegateScope = true, scopeKey = "delegate-scope-9")
-    yield
-      val prep = r.toOption.get
-      assert(prep.injectedBlock.contains("STEP-ALLOC"))
-      assertEquals(calls.size, 1, "the step spawn consulted the allocation face exactly once")
-      assert(calls.head.startsWith("node:n1|"), s"the subject names the node: ${calls.head}")
-      val key = nebflow.core.delegate.ChainStore.keyFor(None, "delegate-scope-9")
-      val rec = nebflow.core.delegate.ChainStore.readSync(key).get
-      val line = rec.entries.find(_.kind == "step-plugins").get
-      assertEquals(line.payload.hcursor.get[String]("nodeId").toOption, Some("n1"))
-      assertEquals(line.payload.hcursor.get[List[String]]("plugins").toOption, Some(List("p1")))
-      assertEquals(line.payload.hcursor.get[String]("allocation").toOption, Some("jev"))
-  }
+  // forNode / 节点声明腿已随节点引擎退役删除（声明面注入测试一并删除）。
 
   // ── #523 补齐批：plugins.autoAllocate 专用闸 ＋ Jev 不可用回退路径（注入层）──
 
@@ -460,20 +379,6 @@ class PluginInjectionSpec extends CatsEffectSuite:
           os.read.lines(tempRoot / "logs" / "jev-allocation.jsonl")
         else Vector.empty
       assert(!logLines.exists(_.contains("delegate-auto-off")), logLines.mkString("\n"))
-  }
-
-  test(
-    "forNode S9: autoAllocate=false + delegate-scope + empty declaration → no step-plugins line, no allocation call"
-  ) {
-    setPluginsEnabled(true)
-    setAutoAllocate(false)
-    writeSkillPlugin("p1", "NEVER-STEP")
-    val calls = installStub(List("p1"))
-    for r <- PluginInjection.forNode(node, delegateScope = true, scopeKey = "delegate-scope-auto-off")
-    yield
-      assertEquals(r.toOption.get.injectedBlock, "")
-      assertEquals(calls.size, 0, "the step spawn is gated by the same auto switch")
-      assertEquals(os.exists(tempRoot / "chains"), false, "inert mode writes no step-plugins line")
   }
 
   test("allocatePreparation: allocation failure → Left (fail-closed), never a silent plugins=[] (缺陷① 2026-11-02)") {

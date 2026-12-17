@@ -168,11 +168,17 @@ object FreezeAlertSweep:
             ProviderFault.Family.RateLimited,
             ProviderFault.Family.QuotaBalance
           )
+          // #5248: format-rejected is NOT a provider-recovery wait — only its two
+          // mechanically repairable subtypes are auto-resumed (bounded by the same
+          // attempts cap and backoff); unrepairable/unknown 400s stay false.
+          def familyAllowed(f: ProviderFault.Family): Boolean =
+            if f == ProviderFault.Family.FormatRejected then nebflow.core.delegate.FormatRepair.isRepairable(detail)
+            else probeFamilies.contains(f)
           DelegateFreeze.structuredFamilyOf(detail) match
-            case Some(f) => probeFamilies.contains(f)
+            case Some(f) => familyAllowed(f)
             case None =>
               ProviderFault.familyOf(DelegateFreeze.stripTriggerDiagnosis(detail)) match
-                case Some(f) => probeFamilies.contains(f)
+                case Some(f) => familyAllowed(f)
                 case None => DelegateFreeze.parse(reasonWire).contains(DelegateFreeze.Reason.LlmFailure)
   end automaticRecoveryAllowed
 
@@ -191,7 +197,11 @@ object FreezeAlertSweep:
             .filter(i => FreezeNotice.autoResumeDue(i.frozenSince, now, i.autoResumes))
             .filter { i =>
               val age = FreezeNotice.episodeAgeMs(i.delegateId, i.frozenSince, now)
-              shouldAttemptResume(serving, age) || {
+              // #5248: a repairable format-rejected freeze means the provider is
+              // alive (it answered 400) — the health table may show other Down
+              // entries, so do not let the serving gate defer the history repair.
+              val formatRepair = nebflow.core.delegate.FormatRepair.isRepairable(i.detail)
+              formatRepair || shouldAttemptResume(serving, age) || {
                 logger.debug(
                   s"[freeze-alert-sweep] auto-resume deferred for ${i.delegateId}: " +
                     s"health table still has a Down entry and the episode is only ${age / 1000}s old"

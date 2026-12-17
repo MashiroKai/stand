@@ -123,7 +123,7 @@ class DelegateProjectBindingRemoteLaneSpec extends CatsEffectSuite:
 
   private def mkRuntime(name: String, workspace: String, origin: Option[ProjectOrigin] = None): ProjectRuntime =
     val defn = ProjectDef(name = name, workspace = workspace, agentFile = "", createdAt = 0L, origin = origin)
-    ProjectRuntime(project = defn, store = null, engine = null, system = null, resources = null)
+    ProjectRuntime(project = defn, system = null, resources = null)
 
   // ── 夹具 ─────────────────────────────────────────────────────────────
 

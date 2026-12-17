@@ -13,7 +13,7 @@ import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.{ToolContext, ToolRegistry}
@@ -951,80 +951,14 @@ private[gateway] object WsSessionChatHandlers:
     // 概率可忽略但**不静默**——报可行动歧义错误）。
     val chJson = parsedJson(text)
     val chChainId = chJson.hcursor.downField("chainId").as[String].toOption.getOrElse("").trim
-    val chReason = chJson.hcursor.downField("reason").as[String].toOption.getOrElse("")
-    def entryJson(e: ChainCancelEntry): Json =
+    wsSend(
       Json.obj(
-        "id" -> e.nodeId.asJson,
-        "name" -> e.name.asJson,
-        "status" -> e.status.asJson,
-        "why" -> e.why.asJson,
-        "signalled" -> e.signalled.asJson
+        "type" -> "chainCancelResult".asJson,
+        "ok" -> false.asJson,
+        "chainId" -> chChainId.asJson,
+        "error" -> "CHAIN_RETIRED: chain-level cancel is retired with the node engine (#5195)".asJson
       )
-    def chainCancelReply(ok: Boolean, report: Option[ChainCancelReport], err: Option[String]): IO[Unit] =
-      val base = Seq(
-        ("type", "chainCancelResult".asJson),
-        ("ok", ok.asJson),
-        ("chainId", chChainId.asJson),
-        ("error", err.map(_.asJson).getOrElse(Json.Null))
-      )
-      val payload = report match
-        case None => base
-        case Some(r) =>
-          base ++ Seq(
-            ("chainTitle", r.chainTitle.asJson),
-            ("cancelled", r.cancelled.map(entryJson).asJson),
-            ("preserved", r.preserved.map(entryJson).asJson),
-            ("skipped", r.skipped.map(entryJson).asJson),
-            ("prunedReferrers", r.prunedReferrers.asJson),
-            ("injected", r.injected.asJson),
-            ("notified", r.notified.asJson)
-          )
-      wsSend(Json.obj(payload*))
-    end chainCancelReply
-    if chChainId.isEmpty then chainCancelReply(ok = false, None, Some("chainCancel requires chainId"))
-    else
-      def resolved(rt: ProjectRuntime): IO[Boolean] = rt.store.chainMembersOf(chChainId).map(_.isDefined)
-      ProjectRuntimeRegistry.all.flatMap(_.traverse(rt => resolved(rt).map(rt -> _))).flatMap { pairs =>
-        val hits = pairs.collect { case (rt, true) => rt }
-        hits match
-          case Nil =>
-            chainCancelReply(
-              ok = false,
-              None,
-              Some(
-                s"CHAIN_NOT_FOUND: no mounted project owns chain '$chChainId' " +
-                  "(chain ids come from the Flow Map chains[] payload)"
-              )
-            )
-          case one :: Nil =>
-            val reason = if chReason.nonEmpty then chReason else "cancelled from Flow Map panel (chain-level)"
-            // 2026-10-01 (chainview r3, review finding R1): this leg used to call the plain
-            // `engine.cancelChain`, so the cascade ran but the chain-control ledger was never
-            // written -> `chainControlOf` / the REST payload kept reporting the chain as
-            // `active` (or `paused`), and `resumeChain` answered the semantics-mismatched
-            // CHAIN_SINGLE_MEMBER instead of the contract's CHAIN_CANCELLED (§5.2).
-            //
-            // `cancelChainAndRecord` is the same cascade plus the single ledger write; it keeps
-            // the ledger (`ChainLedger`) as the one authoritative state projection regardless of
-            // which live entry point issued the cancel. Both live entries (this WS leg and the
-            // REST leg in ProjectsRoutes) therefore funnel into the exact same primitive.
-            logger.info(s"chainCancel (panel) for chain $chChainId in project '${one.project.name}'") *>
-              one.engine.cancelChainAndRecord(chChainId, ChainCancelSource.User, reason).flatMap {
-                case Left(err) => chainCancelReply(ok = false, None, Some(err))
-                case Right((rep, _)) => chainCancelReply(ok = true, Some(rep), None)
-              }
-          case many =>
-            chainCancelReply(
-              ok = false,
-              None,
-              Some(
-                s"AMBIGUOUS_CHAIN_ID: chain '$chChainId' exists in ${many.size} mounted projects " +
-                  s"(${many.map(_.project.name).mkString(", ")}) — refusing to guess which one to cancel"
-              )
-            )
-        end match
-      }
-    end if
+    )
   end handleChainCancel
 
   private def handleParentRestart(
@@ -1201,7 +1135,8 @@ private[gateway] object WsSessionChatHandlers:
             val live = reg.get(wid)
             val slotReason = recordOpt.flatMap(_.frozenReason)
             val slotSince = recordOpt.flatMap(_.frozenSince)
-            val truth = nebflow.actor.FreezeTruth.of(live, slotReason, slotSince)
+            val slotDetail = recordOpt.flatMap(_.frozenDetail)
+            val truth = nebflow.actor.FreezeTruth.of(live, slotReason, slotSince, slotDetail = slotDetail)
             val parentSid = recordOpt.map(_.parentSessionId).getOrElse(live.map(_.rootSessionId).getOrElse(""))
             // 唤醒成功后的状态变更帧（任何腿都必须发；`onWoken` 也发同一款，供 Mail /
             // 自动恢复腿复用）。`freeze` 块 = 唤醒后的真相（非冻结）。
@@ -1735,17 +1670,22 @@ private[gateway] object WsSessionChatHandlers:
                         // （frozenSince / frozenReason / wakeAddress）——快照复原后的
                         // 「已冻结」徽标、原因 tooltip 与详情卡唤醒入口都靠它（缺省
                         // None ⇒ 前端零徽标，与 standby 同契约）。
-                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String])] =
+                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String], Option[String])] =
                           if rec.kind == AgentKind.Delegate then
                             IO
                               .blocking {
                                 nebflow.core.delegate.DelegateRegistry.find(rec.sessionId) match
                                   case Some(r) =>
-                                    (r.standbySince, r.frozenSince, r.frozenReason.filter(_.trim.nonEmpty))
-                                  case None => (None, None, None)
+                                    (
+                                      r.standbySince,
+                                      r.frozenSince,
+                                      r.frozenReason.filter(_.trim.nonEmpty),
+                                      r.frozenDetail.filter(_.trim.nonEmpty)
+                                    )
+                                  case None => (None, None, None, None)
                               }
-                              .handleErrorWith(_ => IO.pure((None, None, None)))
-                          else IO.pure((None, None, None))
+                              .handleErrorWith(_ => IO.pure((None, None, None, None)))
+                          else IO.pure((None, None, None, None))
                         // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态投影
                         // ——挂载读数（delegate 盘面 plugins 含 browser-use；其余 kind 无逐行挂载
                         // 记录 = false）+ 名下浏览器会话的 (在线, 接管中) 读数（归属登记 ∩ 在线
@@ -1794,7 +1734,7 @@ private[gateway] object WsSessionChatHandlers:
                             .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                         delegateTitleIO.flatMap { delegateTitle =>
                           delegateNameIO.flatMap { delegateName =>
-                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
+                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason, frozenDetail) =>
                               watchRowIO.flatMap { watchRow =>
                                 nebflow.agent.BotIdentityResolver
                                   .resolveBotIdForHierarchy(
@@ -1830,6 +1770,7 @@ private[gateway] object WsSessionChatHandlers:
                                         standbySince = standbySince,
                                         frozenSince = frozenSince,
                                         frozenReason = frozenReason,
+                                        frozenDetail = frozenDetail,
                                         wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
                                         // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
                                         // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
@@ -1840,7 +1781,12 @@ private[gateway] object WsSessionChatHandlers:
                                         // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
                                         // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
                                         freezeTruth = Some(
-                                          nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
+                                          nebflow.actor.FreezeTruth.of(
+                                            Some(rec),
+                                            frozenReason,
+                                            frozenSince,
+                                            slotDetail = frozenDetail
+                                          )
                                         ),
                                         // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
                                         // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）

@@ -400,7 +400,13 @@ case class CompactionJob(
    * 2 = L2 emergencyClean + LLM summary; 3 = L3 mechanical degraded summary /
    * terminal. Default 0 keeps every existing construction site compatible.
    */
-  fallbackStage: Int = 0
+  fallbackStage: Int = 0,
+  /**
+   * #5274: true when this compaction job was triggered by a normal-turn
+   * context-overflow (including every rung of the ladder seeded by it). Used to
+   * count one completed overflow compaction round on CompactionComplete(Right).
+   */
+  overflowTriggered: Boolean = false
 )
 
 case class TurnContext(
@@ -543,40 +549,8 @@ case class SessionContext(
   projectBinding: Option[nebflow.shared.project.ProjectBinding] = None,
   /** Last experience extraction timestamp. */
   lastExperienceAt: Option[Long] = None,
-  /**
-   * #406: true when this agent is a one-shot FlowExecute node (spawned by
-   * FlowDagExecutor.executeAgent with isFlowNode=true). Flow nodes are leaf
-   * agents: delegation and team task tools are stripped to prevent recursion.
-   * Mail stays available for team-category node agents.
-   */
-  isFlowNode: Boolean = false,
-  /**
-   * 轨道二 #5：本节点的 userFacing 白名单声明（FlowNode.userFacing 原样透传）。
-   * spawn 时从 DAG 定义读入，与 dedicatedAgents 开关解耦——开关在消费点
-   * （buildAllowedToolSet 剥离 / PromptSections 条款变体）每 turn 热读，改动
-   * nebflow.json 后下个 turn 生效，无需重启或 respawn。
-   */
-  userFacingNode: Boolean = false,
-  /**
-   * Project 任务板身份（TaskBoard 批 2 接线，规格 §1d）：flowNodeId = project 节点
-   * 会话的 NodeDef.id（NodeEngine spawn 点置位）；isDispatcher = 分发器会话标记
-   * （ProjectActor spawn 点置位）。经 AgentCore 透传进 ToolContext——TaskBoard
-   * 工具的引擎侧身份判定来源（不信客户端参数）。两字段皆空 = 非项目会话
-   * （Nebula/team/flow 双轨/REST）→ 工具未挂载 + 工具内拒绝，双保险不可达。
-   */
-  flowNodeId: Option[String] = None,
   isDispatcher: Boolean = false,
   ruleKind: AgentKind = AgentKind.Delegate,
-  /**
-   * 节点角色（nrloop 一期 2026-09-12；设计 §3.2 + B1 透传链）：本节点会话所属
-   * `NodeDef.role`（`task` | `verifier`，见 `NodeRoles`）。NodeEngine 节点 spawn
-   * 点从 `NodeDef.role` 置位 → 经 AgentCore 透传进 `ToolContext.flowNodeRole`
-   * ——终态协议按角色分化的提示词面判据来源（历史上另有
-   * 按角色值域校验错误码）；同时驱动 `ProtocolFootnote` 的角色分支注入。
-   * None = 非项目节点会话（分发器/Nebula/team/flow 双轨/REST）或旧会话——判据侧
-   * 回落 `NodeRoles.Task`（缺省语义，与 `NodeDef` 解码缺省同口径）。
-   */
-  flowNodeRole: Option[String] = None,
   /**
    * **Task attribution fingerprint** (taskunify batch 2026-09-24; ruling e①): the task id
    * this session is attributed to (a dispatcher = the task it was created to serve; a
@@ -591,28 +565,9 @@ case class SessionContext(
   taskId: Option[String] = None,
   /**
    * 所属项目名（TaskBoard 批 2 身份链随路接通）：分发器/节点 spawn 注入 →
-   * AgentCore 透传 ToolContext.projectName——该字段此前存在但生产代码从未赋值
-   * （证据 §6-2），本批接通后 Node 系工具的 project 缺省解析（NodeTools.
-   * resolveProject fallback 链）在节点会话内也生效。None = 非项目会话。
+   * AgentCore 透传 ToolContext.projectName——None = 非项目会话。
    */
   projectName: Option[String] = None,
-  /**
-   * 节点人类可读名（D6 批 F1 G9 路径 a：spawn 置位随路注入，spec §3.3）——
-   * NodeEngine 置 node.name（loop worker/verify 同属该 loop 节点名）；
-   * AskUser payload 的 nodeName 字段来源（badge「project · nodeName」归因）。
-   * None = 非项目节点会话（Nebula/分发器/REPL——分发器由 isDispatcher 标注）。
-   */
-  flowNodeName: Option[String] = None,
-  /**
-   * 链级抽象 P2（20260910 process-doc-chain-attribution spec §9.2 项 2）：本节点
-   * 所属链 id（NodeEngine 节点 spawn 时经 FlowMapStore.chainIdOf 判据单点取
-   * spawn 时刻快照注入；分量成员数 ≥2 才带值）。经 AgentCore 透传
-   * ToolContext.flowChainId——节点在过程文档**文件名尾段**写链归属 `__<chainId>`
-   * 的值来源（正文零元数据头；2026-09-11 作者裁定 R-3）。
-   * 分发器/非项目会话/孤立单节点分量 = None（分发器口径显式化见 ProjectActor
-   * spawn 点）。快照语义见 ToolContext.flowChainId 注释。
-   */
-  flowChainId: Option[String] = None,
   /**
    * D11 交互豁免（freeze-schedule spec v1.1）：用户在场等待的交互会话
    * 不参与冻结——冻结它们省下的 token 远低于浪费的用户等待时间。
@@ -820,8 +775,29 @@ case class CompactionState(
    * 预算耗尽才机械降级（[[nebflow.core.compact.FullCompact.degradedSummary]]）。
    * 本计数只在**一次压缩作业内**有效：作业开始/成功/终局失败一律归零。
    */
-  textRetries: Int = 0
-)
+  textRetries: Int = 0,
+  /**
+   * P0-2 hard-guard exit (2026-12-17 fix batch): set to the post-clean
+   * estimate when an emergency clean reported that it CANNOT reduce the
+   * history below the hard limit. While the context estimate has not grown
+   * past this value the hard guard stays suppressed, so the same estimate
+   * cannot re-enter the emergency clean loop after the cooldown. Cleared by a
+   * succeeding clean (`belowTarget = true`) and by ResetSession.
+   */
+  hardGuardExhaustedEstimate: Option[Int] = None,
+  /**
+   * #5274 overflow compaction loop cap: number of complete overflow-triggered
+   * compaction ladder rounds finished since the last successful normal LLM
+   * reply. Incremented on CompactionComplete(Right) for an overflow-triggered
+   * job; NOT cleared there (only a successful normal LLM reply or
+   * ResetSession / a new session clears it).
+   */
+  overflowCompactionRounds: Int = 0
+):
+
+  /** True while the current estimate is at or below the unsatisfiable clean's estimate. */
+  def hardGuardExhaustedAt(estimatedNow: Int): Boolean =
+    hardGuardExhaustedEstimate.exists(estimatedNow <= _)
 
 /**
  * 乒乓压缩（主会话无感上下文压缩一期，2026-10-09 spec §A4/§H1-1）在飞影子作业。
@@ -1072,13 +1048,8 @@ object AgentState:
     expectsMail: Boolean = false,
     rootSessionId: String = "",
     freezeExempt: Boolean = false,
-    isFlowNode: Boolean = false,
-    userFacingNode: Boolean = false,
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
     ruleKind: AgentKind = AgentKind.Delegate,
-    /** 节点角色（nrloop 一期，详见 SessionContext.flowNodeRole）。 */
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
     /**
      * **Task attribution fingerprint** (taskunify batch 2026-09-24, ruling e①): set on the
@@ -1086,9 +1057,6 @@ object AgentState:
      * nodes / the Nebula root / team / dual-track flow / direct REST calls).
      */
     taskId: Option[String] = None,
-    flowNodeName: Option[String] = None,
-    /** 链级抽象 P2（§9.2 项 2）：节点所属链 id 快照（None = 无链/非项目会话）。 */
-    flowChainId: Option[String] = None,
     sandboxEnabled: Boolean = false,
     sandboxRoot: Option[String] = None,
     /**
@@ -1149,16 +1117,10 @@ object AgentState:
         expectsMail = expectsMail,
         rootSessionId = rootSessionId,
         freezeExempt = freezeExempt,
-        isFlowNode = isFlowNode,
-        userFacingNode = userFacingNode,
-        flowNodeId = flowNodeId,
         isDispatcher = isDispatcher,
         ruleKind = ruleKind,
-        flowNodeRole = flowNodeRole,
         projectName = projectName,
         taskId = taskId,
-        flowNodeName = flowNodeName,
-        flowChainId = flowChainId,
         sandboxEnabled = sandboxEnabled,
         sandboxRoot = sandboxRoot,
         sessionCwd = sessionCwd,
@@ -1287,6 +1249,7 @@ extension (s: AgentState)
   def recentMessageIds: List[String] = s.session.recentMessageIds
   def pendingCompaction: Option[CompactionJob] = s.compaction.pendingJob
   def compactionFailures: Int = s.compaction.compactionFailures
+  def overflowCompactionRounds: Int = s.compaction.overflowCompactionRounds
   def compactionTextRetries: Int = s.compaction.textRetries
   def lastCompactionFailureAt: Long = s.compaction.lastCompactionFailureAt
   def latestUsage: Option[TokenUsage] = s.compaction.latestUsage
@@ -1331,9 +1294,6 @@ extension (s: AgentState)
   def safetyMode: String = s.session.safetyMode
   def rootSessionId: String = s.session.rootSessionId
   def expectsMail: Boolean = s.session.expectsMail
-  def isFlowNode: Boolean = s.session.isFlowNode
-  def userFacingNode: Boolean = s.session.userFacingNode
-  def flowNodeId: Option[String] = s.session.flowNodeId
   def isDispatcher: Boolean = s.session.isDispatcher
   def projectName: Option[String] = s.session.projectName
 
@@ -1344,10 +1304,6 @@ extension (s: AgentState)
    * resolution.
    */
   def taskId: Option[String] = s.session.taskId
-  def flowNodeName: Option[String] = s.session.flowNodeName
-
-  /** 链级抽象 P2（§9.2 项 2）：本节点所属链 id 快照（None = 无链/非项目会话）。 */
-  def flowChainId: Option[String] = s.session.flowChainId
 
   def withSession(session: SessionContext): AgentState = s.copy(session = session)
   def withExecution(execution: ExecutionContext): AgentState = s.copy(execution = execution)
@@ -1457,12 +1413,20 @@ extension (s: AgentState)
   def withCompactionFailures(failures: Int): AgentState =
     s.copy(compaction = s.compaction.copy(compactionFailures = failures))
 
+  /** #5274 overflow compaction round counter (persisted across CompactionComplete(Right)). */
+  def withOverflowCompactionRounds(rounds: Int): AgentState =
+    s.copy(compaction = s.compaction.copy(overflowCompactionRounds = rounds))
+
   /** 摘要相位 thinking-only 重试计数（P0-1；作业内有效，见 [[CompactionState.textRetries]]）。 */
   def withCompactionTextRetries(count: Int): AgentState =
     s.copy(compaction = s.compaction.copy(textRetries = count))
 
   def withLastCompactionFailureAt(ts: Long): AgentState =
     s.copy(compaction = s.compaction.copy(lastCompactionFailureAt = ts))
+
+  /** P0-2 hard-guard exit estimate (None clears the suppression). */
+  def withHardGuardExhaustedEstimate(estimate: Option[Int]): AgentState =
+    s.copy(compaction = s.compaction.copy(hardGuardExhaustedEstimate = estimate))
 
   def withEmptyResponseRetries(count: Int): AgentState =
     s.copy(execution = s.execution.copy(emptyResponseRetries = count))

@@ -398,15 +398,49 @@ object BlockingSubagent:
           (statusShort, diffStat, newCommits)
     }.handleError(_ => ("", "", 0))
 
-  private def runGit(cwd: Path, args: String*): (Int, String) =
-    val cmd = ("git" +: args).asJava
+  private def gitBin: String = sys.props.getOrElse("nebflow.git.executable", "git")
+
+  private def gitTimeoutMs: Long =
+    sys.props.get("nebflow.git.timeoutMs").flatMap(_.trim.toLongOption).filter(_ > 0L).getOrElse(30000L)
+
+  private[tools] def runGit(cwd: Path, args: String*): (Int, String) =
+    val cmd = (gitBin +: args).asJava
     val pb = new ProcessBuilder(cmd)
     pb.directory(cwd.toFile)
     pb.redirectErrorStream(true)
-    val proc = pb.start()
-    val out = new String(proc.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
-    val code = proc.waitFor()
-    (code, out)
+    val timeoutMs = gitTimeoutMs
+    try
+      val proc = pb.start()
+      var reader: Thread = null
+      try
+        // 启动即关 stdin：git 不会去等标准输入。
+        try proc.getOutputStream.close()
+        catch case _: java.io.IOException => ()
+        val out = new java.io.ByteArrayOutputStream()
+        val runnable: Runnable = () =>
+          try
+            val buf = new Array[Byte](8192)
+            val in = proc.getInputStream
+            var n = in.read(buf)
+            while n >= 0 do
+              if n > 0 then out.write(buf, 0, n)
+              n = in.read(buf)
+            in.close()
+          catch case _: Exception => ()
+        reader = new Thread(runnable, "subagent-git-reader")
+        reader.setDaemon(true)
+        reader.start()
+        val exited = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if !exited then
+          nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+          if reader != null then reader.join(2000L)
+          val sub = args.headOption.getOrElse("")
+          (124, s"git $sub timed out after ${timeoutMs}ms")
+        else
+          if reader != null then reader.join(2000L)
+          (proc.exitValue(), out.toString(java.nio.charset.StandardCharsets.UTF_8))
+      finally if proc.isAlive then nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+    catch case e: Exception => (-1, s"git failed: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
 
   private[tools] def formatHandBack(
     mode: SubagentMode,

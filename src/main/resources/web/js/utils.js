@@ -3955,7 +3955,7 @@ export function extractTableClipboardData(table) {
 }
 
 window.copyCode = function(btn) {
-  const wrap = btn.closest('.code-block-wrap');
+  const wrap = /** @type {HTMLElement | null} */ (btn.closest('.code-block-wrap'));
   const pre = wrap && wrap.querySelector('pre');
   // diff 卡片没有 <pre>：精确源码放在 data-code-copy（含原始换行）；普通代码块仍取
   // pre.textContent（行号/行包裹都是 CSS/伪元素，不进 textContent）。

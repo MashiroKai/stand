@@ -19,12 +19,11 @@
 //
 // ── Judgement table（整条闸）───────────────────────────────────────────────
 //   T1  Scan face   = 六个文件必须在场（GatewayMain / SubAgentStartupRecovery /
-//        ProjectCrashRecovery / Defaults / ManualRevival / ManualRevivalHost /
-//        PresenceRoutes）。
+//        Defaults / ManualRevival / ManualRevivalHost / PresenceRoutes）。
 //   T2  Boot wiring = GatewayMain 里 `manual = nebflow.shared.Defaults.RestartRecoveryManual`
-//        恰 4 处（四个 boot 调用点：subagentCrashSweep / projectCrashSweep /
-//        delegateScopeCrashSweep / startupRemoteRecovery），且**代码行**里
-//        零 `manual = true|false` 字面量（写死 = 绕过开关 ⇒ 红）。
+//        恰 1 处（#5195 节点引擎退役后仅剩 subagentCrashSweep 一个 boot 调用点；
+//        projectCrashSweep / delegateScopeCrashSweep / startupRemoteRecovery 已退役为 IO.unit），
+//        且**代码行**里零 `manual = true|false` 字面量（写死 = 绕过开关 ⇒ 红）。
 //   T3  Defaults    = `RestartRecoveryManual` 读 `nebflow.startup.recovery.manual`、
 //        缺省字面量 `"false"`（2026-11-30 22:57 裁定 = 回到 9.19 自动复活缺省）；
 //        `DelegateRevivalEnabled` 缺省 `"true"`（kill-switch 在场）。
@@ -62,7 +61,6 @@ const ROOT = rootIndex >= 0 && ARGV[rootIndex + 1] ? ARGV[rootIndex + 1] : DEFAU
 const FILES = {
   gateway: 'src/main/scala/nebflow/gateway/GatewayMain.scala',
   sweep: 'src/main/scala/nebflow/agent/SubAgentStartupRecovery.scala',
-  crashRecovery: 'src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala',
   defaults: 'src/main/scala/nebflow/shared/Defaults.scala',
   manualRevival: 'src/main/scala/nebflow/agent/ManualRevival.scala',
   manualHost: 'src/main/scala/nebflow/gateway/ManualRevivalHost.scala',
@@ -164,7 +162,7 @@ const expect = (label, condition, message) => {
 
 // ── T2 boot wiring is manual (four legs read the switch) ────────────────────
 const wired = occurrences(src.gateway, RE_LEG_MANUAL);
-expect('T2', wired === 4, `GatewayMain boot legs read Defaults.RestartRecoveryManual (got ${wired}, want 4)`);
+expect('T2', wired === 1, `GatewayMain boot legs read Defaults.RestartRecoveryManual (got ${wired}, want 1)`);
 const literalHits = codeLines(src.gateway)
   .split('\n')
   .map((line, i) => [line, i])

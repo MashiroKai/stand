@@ -23,8 +23,6 @@ class FinishToolFaceSpec extends FunSuite:
     def allowed(
       defn: AgentDef,
       depth: Int = 0,
-      isFlowNode: Boolean = false,
-      flowNodeSession: Boolean = false,
       delegateSession: Boolean = false,
       askSession: Boolean = false,
       tempSession: Boolean = false,
@@ -33,8 +31,6 @@ class FinishToolFaceSpec extends FunSuite:
       buildAllowedToolSet(
         defn,
         depth,
-        isFlowNode = isFlowNode,
-        flowNodeSession = flowNodeSession,
         delegateSession = delegateSession,
         askSession = askSession,
         tempSession = tempSession,
@@ -97,12 +93,6 @@ class FinishToolFaceSpec extends FunSuite:
       CoreProbe.allowed(delegate, depth = 2, sessionId = Some("sid-plain")).contains(FinishTool.name),
       "depth > 0 alone is enough (no parentRef on the tool face)"
     )
-  }
-
-  test("A3 flow node 会话拿到 Finish（isFlowNode / flowNodeSession 两处形参都覆盖）") {
-    val node = defn("standalone-agent", List("Read"))
-    assert(CoreProbe.allowed(node, isFlowNode = true).contains(FinishTool.name), "isFlowNode leg")
-    assert(!CoreProbe.allowed(node).contains(FinishTool.name), "control: an ordinary depth-0 agent does not")
   }
 
   test("A3 Finish 追加在 parentAllowedTools 收窄**之后**：收窄掉的能力不会因为收口通道被塞回来") {

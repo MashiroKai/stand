@@ -904,7 +904,13 @@ function updateFooterStatus(entry) {
           ? t('manage.stuckHardAbort')
           : entry.meta.stuck.action === 'failed'
             ? t('manage.stuckFailed')
-            : t('manage.stuck', { secs: entry.meta.stuck.idleSecs ?? '' });
+            : entry.meta.stuck.action === 'frozen'
+              ? t('manage.stuckFrozen')
+              : entry.meta.stuck.action === 'inconclusive'
+                ? t('manage.stuckInconclusive')
+                : entry.meta.stuck.action === 'cannot-restart'
+                  ? t('manage.stuckCannotRestart')
+                  : t('manage.stuck', { secs: entry.meta.stuck.idleSecs ?? '' });
       setHtmlTree(taskEl, `${statusIcon('timer-off', 11, 'st-err')}<span class="fa-task-text">${esc(stuckTxt)}</span>`);
     } else {
       taskEl.textContent = entry.meta.task || 'Session';

@@ -124,7 +124,8 @@ object FreezeTruth:
     live: Option[AgentRecord],
     slotReason: Option[String] = None,
     slotSince: Option[Long] = None,
-    now: Long = System.currentTimeMillis()
+    now: Long = System.currentTimeMillis(),
+    slotDetail: Option[String] = None
   ): FreezeTruth =
     val agentFrozen = live.exists(_.status == AgentStatus.Frozen)
     val agentWire = live.flatMap(_.frozenReason).map(_.trim).filter(_.nonEmpty)
@@ -137,7 +138,7 @@ object FreezeTruth:
       // 原因取先写者：内存态优先（它承载 `loop`/`schedule`/错误退避与 delegate 线值全族），
       // 落盘槽兜底（无活体时唯一来源）。两者都在场但不同 ⇒ 内存态更接近当前真相。
       val wire = agentWire.orElse(slotWire).getOrElse("")
-      val fd = FreezeDisplay.ofWire(wire, slotSince, now)
+      val fd = FreezeDisplay.ofWire(wire, slotSince, now, detail = slotDetail.getOrElse(""))
       FreezeTruth(
         frozen = true,
         kindWire = fd.kind.wire,

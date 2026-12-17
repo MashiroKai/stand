@@ -1120,25 +1120,12 @@ object AgentActor extends AgentCore with AgentSession:
     rootSessionId: String = "",
     /** D11 交互豁免：freezeExempt 会话不参与冻结。 */
     freezeExempt: Boolean = false,
-    /** #406: one-shot FlowExecute node — leaf tools stripped (see SessionContext.isFlowNode). */
-    isFlowNode: Boolean = false,
-    /** 轨道二 #5: 节点 userFacing 白名单声明（详见 SessionContext.userFacingNode）。 */
-    userFacingNode: Boolean = false,
     /**
-     * Project 任务板身份（TaskBoard 批 2，详见 SessionContext.flowNodeId/isDispatcher/
-     * projectName）：NodeEngine 置 flowNodeId+projectName，ProjectActor 置
-     * isDispatcher+projectName；经 AgentCore 透传 ToolContext。默认空=非项目会话。
+     * Project 任务板身份（isDispatcher = 分发器会话标记，ProjectActor 置位；
+     * 经 AgentCore 透传 ToolContext）。默认空=非项目会话。
      */
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
     ruleKind: nebflow.actor.AgentKind = nebflow.actor.AgentKind.Delegate,
-    /**
-     * 节点角色（nrloop 一期 2026-09-12；设计 §3.2 + B1 透传链）：NodeDef.role 随
-     * spawn 注入（NodeEngine 节点/loop 会话），经 AgentCore 透传
-     * ToolContext.flowNodeRole——终态协议角色分支（ProtocolFootnote）
-     * 的来源。默认 None = 非项目会话/旧路径（判据回落 NodeRoles.Task）。
-     */
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
     /**
      * **Task attribution fingerprint** (taskunify batch 2026-09-24, ruling e①): the task
@@ -1150,16 +1137,6 @@ object AgentActor extends AgentCore with AgentSession:
      * root / team / dual-track flow / direct REST calls).
      */
     taskId: Option[String] = None,
-    /**
-     * D6 批 F1（G9 路径 a）：节点人类可读名随 spawn 注入——AskUser payload
-     * nodeName 字段来源。详见 SessionContext.flowNodeName。
-     */
-    flowNodeName: Option[String] = None,
-    /**
-     * 链级抽象 P2（20260910 spec §9.2 项 2）：节点所属链 id spawn 时刻快照
-     * （NodeEngine 注入，None = 无链/非项目会话）。详见 SessionContext.flowChainId。
-     */
-    flowChainId: Option[String] = None,
     /**
      * 阶段 2a 沙箱（§A.6）：project 节点/分发器 spawn 置 true——AgentCore 据此
      * 从 projectRoot 派生 ToolContext.sandbox。默认 false=旧行为（双轨豁免面）。
@@ -1282,16 +1259,10 @@ object AgentActor extends AgentCore with AgentSession:
                   expectsMail = expectsMail,
                   rootSessionId = effectiveRootSessionId,
                   freezeExempt = freezeExempt,
-                  isFlowNode = isFlowNode,
-                  userFacingNode = userFacingNode,
-                  flowNodeId = flowNodeId,
                   isDispatcher = isDispatcher,
                   ruleKind = ruleKind,
-                  flowNodeRole = flowNodeRole,
                   projectName = projectName,
                   taskId = taskId,
-                  flowNodeName = flowNodeName,
-                  flowChainId = flowChainId,
                   sandboxEnabled = sandboxEnabled,
                   sandboxRoot = sandboxRoot,
                   sessionCwd = sessionCwd,
@@ -2336,7 +2307,9 @@ object AgentActor extends AgentCore with AgentSession:
         .withLatestUsage(None)
         .withPendingCompaction(None)
         .withCompactionFailures(0)
+        .withOverflowCompactionRounds(0)
         .withLastCompactionFailureAt(0L)
+        .withHardGuardExhaustedEstimate(None)
         .withRecentMessageIds(Nil)
         .invalidateSystemStableCache
         .withPingpongCleared

@@ -58,36 +58,14 @@ class AllowedToolSetSpec extends FunSuite:
     def allowed(
       defn: AgentDef,
       depth: Int = 0,
-      isFlowNode: Boolean = false,
       isTeamLead: Boolean = false,
-      userFacingNode: Boolean = false,
       guardrailsOn: Boolean = false
     ): Set[String] =
-      buildAllowedToolSet(defn, depth, isFlowNode, isTeamLead, userFacingNode, guardrailsOn)
+      buildAllowedToolSet(defn, depth, isTeamLead, guardrailsOn)
 
     /** Probe the actual LLM tool face (allowedSet ∩ registered schemas). */
     def face(defn: AgentDef): List[String] =
       buildToolList(defn).getOrElse(Nil).map(_.name)
-
-    /**
-     * Probe the session-identity mount tail (TaskBoard 段)——
-     * flowNodeSession 模拟引擎侧 flowNodeId.isDefined（项目节点会话）。
-     */
-    def allowedWithSession(
-      defn: AgentDef,
-      isFlowNode: Boolean,
-      flowNodeSession: Boolean
-    ): Set[String] =
-      buildAllowedToolSet(
-        defn,
-        0,
-        isFlowNode = isFlowNode,
-        isTeamLead = false,
-        userFacingNode = false,
-        guardrailsOn = false,
-        projectBoardSession = flowNodeSession,
-        flowNodeSession = flowNodeSession
-      )
 
     /** Probe the delegate-session tail（判据 = delegateSession 单独，引擎侧 DelegateSessions.isDelegateSession）。 */
     def allowedWithDelegateSession(defn: AgentDef, delegateSession: Boolean): Set[String] =
@@ -430,7 +408,7 @@ class AllowedToolSetSpec extends FunSuite:
 
   test("isFlowNode leaf rule keeps stripping SubTask/Delegate; retired flow tools absent regardless"):
     val teamNode = mkDef("backend", List("Read", "Grep")).copy(category = "team")
-    val allowed = CoreProbe.allowed(teamNode, isFlowNode = true)
+    val allowed = CoreProbe.allowed(teamNode)
     assert(!allowed.contains("FlowExecute"), "flow node: FlowExecute retired")
     assert(!allowed.contains("FlowTrigger"), "flow node: FlowTrigger retired")
     assert(!allowed.contains("SubTask"), "flow node: SubTask stripped")
@@ -443,12 +421,12 @@ class AllowedToolSetSpec extends FunSuite:
     // ——buildToolList ∩ ALL_TOOLS 保证三工具不出现在 LLM 工具面（上面
     // "retired flow tools are on NO agent's LLM tool face" 锁定交付面）。
     val node = mkDef("worker", List("Read", "Grep", "FlowReport"))
-    val allowed = CoreProbe.allowed(node, isFlowNode = true)
+    val allowed = CoreProbe.allowed(node)
     assert(!allowed.contains("FlowExecute"), "flow node: no nested flow")
 
   test("isFlowNode leaf rule still strips explicitly listed SubTask"):
     val sneaky = mkDef("sneaky", List("Read", "SubTask")).copy(category = "team")
-    val allowed = CoreProbe.allowed(sneaky, isFlowNode = true)
+    val allowed = CoreProbe.allowed(sneaky)
     assert(!CoreProbe.face(sneaky).contains("SubTask"), "explicitly listed SubTask not delivered for flow nodes (face)")
 
   // ===== 团队类型面删除批阶段 B2：TeamTask* 工具面退役（作者裁定 Q11） =====
@@ -512,7 +490,7 @@ class AllowedToolSetSpec extends FunSuite:
 
   test("flow node strips TeamTask* (leaf isolation)"):
     val teamNode = mkDef("backend", List("Read")).copy(category = "team")
-    val allowed = CoreProbe.allowed(teamNode, isFlowNode = true, isTeamLead = true)
+    val allowed = CoreProbe.allowed(teamNode, isTeamLead = true)
     assert(!allowed.contains("TeamTaskCreate"), "flow node: no TeamTaskCreate")
     assert(!allowed.contains("TeamTaskUpdate"), "flow node: no TeamTaskUpdate")
     assert(!allowed.contains("TeamTaskList"), "flow node: no TeamTaskList")
@@ -626,12 +604,12 @@ class AllowedToolSetSpec extends FunSuite:
     assert(nebulaFixed.contains("Task"), "Nebula 机制集含 Task")
     // dispatcher 固定集（DispatcherFixedTools）已随去 root 化批移除；对照改钉非主 Bot 身份零 Task。
     assert(
-      !CoreProbe.allowed(mkDef("project-dispatcher", Nil), isFlowNode = true).contains("Task"),
+      !CoreProbe.allowed(mkDef("project-dispatcher", Nil)).contains("Task"),
       "dispatcher 交付面零 Task"
     )
     // 执行 agent 固定集不含（builtin-merge 批：general ⇒ nebflow）
     assert(!AgentCore.NebflowFixedTools.contains("Task"), "nebflow 固定集零 Task")
-    assert(!CoreProbe.allowed(mkDef("nebflow", Nil), isFlowNode = true).contains("Task"), "nebflow 交付面零 Task")
+    assert(!CoreProbe.allowed(mkDef("nebflow", Nil)).contains("Task"), "nebflow 交付面零 Task")
 
   test("Task/TaskInfo 防声明逃逸：非 Nebula 显式声明与 '*' 通配均剥离（BotExclusiveTools）"):
     assert(AgentCore.BotExclusiveTools.contains("Task"), "Task 进 BotExclusiveTools（剥离语义单点）")
@@ -719,7 +697,7 @@ class AllowedToolSetSpec extends FunSuite:
     "nebflow fixed face includes AskHost but excludes AskUserQuestion; root face retains AskUserQuestion"
   ):
     val bare = mkDef("nebflow", Nil)
-    val allowed = CoreProbe.allowed(bare, isFlowNode = true)
+    val allowed = CoreProbe.allowed(bare)
     val executorFixed = Set("Read", "Glob", "Edit", "Write", "Grep", "Bash", "AskHost", "Subagent")
     executorFixed.foreach(t => assert(allowed.contains(t), s"nebflow fixed tool missing: $t"))
     assert(!allowed.contains("AskUserQuestion"), "background executor face must not include AskUserQuestion")
@@ -804,7 +782,7 @@ class AllowedToolSetSpec extends FunSuite:
 
   test("guardrails ON: flow node loses Pop but keeps AskUserQuestion (G8 豁免, even when explicitly declared)"):
     val defn = mkDef("qa-worker", List("Read", "Grep", "Bash", "Pop", "AskUserQuestion"))
-    val allowed = CoreProbe.allowed(defn, isFlowNode = true, guardrailsOn = true)
+    val allowed = CoreProbe.allowed(defn, guardrailsOn = true)
     assert(!allowed.contains("Pop"), "Pop stripped at engine level (deck-v6 lesson; 无留痕约束仍剥)")
     // G8（2026-09-08 作者 gate，D6 spec §3.2）：AskUserQuestion 豁免——节点
     // 提问有来源标注+node-ask 留痕审计，与「表演性交付」风险面不同；不豁免
@@ -820,7 +798,7 @@ class AllowedToolSetSpec extends FunSuite:
     // 逐字节兼容（声明即持有）」；裁定后 NebulaExclusiveTools 是常开剥离面，
     // 与 guardrails 开关无关——声明 Pop 对任何非 Nebula 身份都不授能。
     val defn = mkDef("qa-worker", List("Read", "Grep", "Bash", "Pop", "AskUserQuestion"))
-    val allowed = CoreProbe.allowed(defn, isFlowNode = true, guardrailsOn = false)
+    val allowed = CoreProbe.allowed(defn, guardrailsOn = false)
     assert(!allowed.contains("Pop"), "Pop stripped regardless of the guardrails flag (Nebula-exclusive)")
     assert(allowed.contains("AskUserQuestion"))
 
@@ -828,12 +806,10 @@ class AllowedToolSetSpec extends FunSuite:
     // userFacing 白名单只豁免 guardrails 的展示类剥离；对它之后的
     // NebulaExclusiveTools 剥离面无效——Pop 对非 Nebula 身份一律不回。
     val defn = mkDef("reviewer", List("Read", "Grep", "Pop"))
-    val allowed = CoreProbe.allowed(defn, isFlowNode = true, userFacingNode = true, guardrailsOn = true)
+    val allowed = CoreProbe.allowed(defn, guardrailsOn = true)
     assert(!allowed.contains("Pop"), "userFacing whitelist does not resurrect a Nebula-exclusive tool")
     val leafStripped = CoreProbe.allowed(
       defn.copy(tools = List("Read", "Grep")),
-      isFlowNode = true,
-      userFacingNode = true,
       guardrailsOn = true
     )
     assert(!leafStripped.contains("Pop"), "whitelist restores nothing extra — declaration remains the source")
@@ -860,13 +836,8 @@ class AllowedToolSetSpec extends FunSuite:
 
   test("flow NODE session tail mounts no retired TaskBoard or terminal-report grant"):
     val node = mkDef("general", Nil)
-    val plain = CoreProbe.allowedWithSession(node, isFlowNode = true, flowNodeSession = false)
-    val withTail = CoreProbe.allowedWithSession(node, isFlowNode = true, flowNodeSession = true)
-    assertEquals(
-      withTail -- plain,
-      Set.empty[String],
-      s"the node-session identity tail must mount no retired TaskBoard grant, got: ${withTail -- plain}"
-    )
+    val allowed = CoreProbe.allowed(node)
+    assert(!allowed.contains("TaskBoard"), "node-session identity tail must mount no retired TaskBoard grant")
     assert(
       !ToolRegistry.TOOL_MAP.contains("report_blocked"),
       "v1 report_blocked must stay unregistered (no dual registration)"
@@ -969,15 +940,14 @@ class AllowedToolSetSpec extends FunSuite:
     assert(CoreProbe.allowed(mkDef("Nebula", Nil)).contains("AskUserQuestion"))
     assert(CoreProbe.allowed(mkDef("project-dispatcher", Nil)).contains("AskUserQuestion"))
 
-    // Background workers, subagents, flow nodes, delegates, and Canvas Ask must NOT gain AskUserQuestion
-    assert(!CoreProbe.allowed(mkDef("nebflow", Nil), isFlowNode = true).contains("AskUserQuestion"))
+    // Background workers, subagents, delegates, and Canvas Ask must NOT gain AskUserQuestion
+    assert(!CoreProbe.allowed(mkDef("nebflow", Nil)).contains("AskUserQuestion"))
     assert(
       !CoreProbe.allowedWithDelegateSession(mkDef("nebflow", Nil), delegateSession = true).contains("AskUserQuestion")
     )
     assert(!CoreProbe.allowed(mkDef("subagent", Nil)).contains("AskUserQuestion"))
     assert(!CoreProbe.allowed(mkDef("subagent-worker", Nil)).contains("AskUserQuestion"))
     assert(!CoreProbe.allowed(minimalCustomBot, depth = 1).contains("AskUserQuestion"))
-    assert(!CoreProbe.allowed(minimalCustomBot, isFlowNode = true).contains("AskUserQuestion"))
     assert(!CoreProbe.allowed(minimalCustomBot.copy(category = "flow")).contains("AskUserQuestion"))
     assert(!CoreProbe.allowed(minimalCustomBot.copy(category = "team")).contains("AskUserQuestion"))
 end AllowedToolSetSpec

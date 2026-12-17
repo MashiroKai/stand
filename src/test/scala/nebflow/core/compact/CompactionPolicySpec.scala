@@ -105,6 +105,11 @@ class CompactionPolicySpec extends CatsEffectSuite:
     assertEquals(cfg.emergencyKeepMessages, 30)
   }
 
+  test("#5274 overflowCompactionMaxRounds defaults to 1 and is configurable") {
+    assertEquals(CompactConfig().overflowCompactionMaxRounds, 1)
+    assertEquals(CompactConfig(overflowCompactionMaxRounds = 3).overflowCompactionMaxRounds, 3)
+  }
+
   test("CompactThreshold provides unified threshold (replaces bufferForWindow)") {
     assertEquals(CompactThreshold.threshold(128000), 115200)
     assertEquals(CompactThreshold.threshold(500000), 256000)

@@ -619,6 +619,7 @@ private[agent] object AgentPingpong:
               .withSReadyPending(None)
               .withForkQueued(false)
               .withLatestUsage(None)
+              .withHardGuardExhaustedEstimate(None)
               .invalidateSystemStableCache
             for
               _ <- PingpongStateFile.clear(sid)
