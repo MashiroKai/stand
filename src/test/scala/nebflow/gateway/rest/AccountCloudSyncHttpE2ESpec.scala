@@ -12,6 +12,7 @@ import nebflow.shared.PathUtil
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import scala.concurrent.duration.*
 
 /**
  * 账号云同步的**真 HTTP 端到端**用例 —— 堵住「客户端只对着内存桩跑」这条集成缝。
@@ -30,7 +31,7 @@ import java.nio.charset.StandardCharsets
  * `favorites`（account 作用域跨设备 + device 作用域隔离 + 删除墓碑）。
  * 另有两条失败面用例：403 原因透传到调用方与诊断档、低频重试（成功即停、不风暴）。
  *
- * 隔离纪律：数据根 / 机器根一律临时目录（绝不用 `~/.stand`），桩端口用 0 由系统分配，
+ * 隔离纪律：数据根 / 机器根一律临时目录（绝不用宿主真实数据目录），桩端口用 0 由系统分配，
  * 用毕即关；零外联、不碰真实实例与生产 `D:\stand-data`。
  */
 class AccountCloudSyncHttpE2ESpec extends CatsEffectSuite:
@@ -195,16 +196,17 @@ class AccountCloudSyncHttpE2ESpec extends CatsEffectSuite:
   private def favoritePaths(root: os.Path): Vector[String] =
     CanvasFavoritesRoutes.readEntries(root).flatMap(_.hcursor.downField("path").as[String].toOption)
 
-  /** 轮询等待（只在测试里用；语义 = 「最多等 timeoutMs，条件成立即返回」）。 */
+  /** 轮询等待（只在测试里用；非阻塞 IO.sleep + deadline，条件成立即返回）。 */
   private def waitUntil(timeoutMs: Long, what: String)(cond: => Boolean): IO[Unit] =
-    IO.blocking {
-      val deadline = System.currentTimeMillis() + timeoutMs
-      var ok = cond
-      while !ok && System.currentTimeMillis() < deadline do
-        Thread.sleep(20L)
-        ok = cond
-      ok
-    }.flatMap(ok => if ok then IO.unit else IO.raiseError(new AssertionError(s"timed out waiting for $what")))
+    val deadline = System.currentTimeMillis() + timeoutMs
+    def loop: IO[Unit] =
+      IO.delay(cond).flatMap { ok =>
+        if ok then IO.unit
+        else if System.currentTimeMillis() >= deadline then
+          IO.raiseError(new AssertionError(s"timed out waiting for $what"))
+        else IO.sleep(20.millis) *> loop
+      }
+    loop
 
   /**
    * 可选的「两份 home」证据落盘：仅当传入 `-Dstand.e2e.evidence=<dir>` 时把指定的档复制出去

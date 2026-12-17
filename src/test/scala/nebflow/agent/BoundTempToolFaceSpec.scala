@@ -41,7 +41,7 @@ class BoundTempToolFaceSpec extends FunSuite:
   private val tempDef = AgentDef(name = "temp", description = "", tools = Nil, systemPrompt = "")
 
   private val rootDef = AgentDef(
-    name = nebflow.actor.RootAgentIdentity.Name,
+    name = nebflow.actor.MainBotIdentity.Name,
     description = "",
     tools = List("*"),
     systemPrompt = ""

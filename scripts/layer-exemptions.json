@@ -113,19 +113,9 @@
       "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 2 nebflow.llm reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/GenerateImageTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 2 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
     },
     {
-      "from": "src/main/scala/nebflow/core/tools/PerceptionMailTool.scala",
-      "to": "perception",
-      "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.perception reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/PerceptionMailTool.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-    },
-    {
       "from": "src/main/scala/nebflow/core/tools/registry.scala",
       "to": "service",
       "reason": "Mainline pre-existing edge (provenance-verified 2026-11-15): present at recorded public baseline 4529e84e0 with 1 nebflow.service reference(s) (git show 4529e84e0:src/main/scala/nebflow/core/tools/registry.scala); current integrated tree (feat/dispatcher-subagent + B1/FE integration, runH-green) has 1 — identical shape, reference count unchanged; not coupling introduced by the integration. RunH full suite 10090/10091 green on this tree."
-    },
-    {
-      "from": "src/main/scala/nebflow/core/tools/types.scala",
-      "to": "agent",
-      "reason": "main-only pre-existing edge: main tip c0c33aec imports nebflow.agent and delegates ToolContext.isNebulaRoot to AgentCore.isNebulaRoot (B1 identity batch); the PR head predates B1, so its copy of types.scala has no agent edge. W1 ported main's delegation back (single FQN reference, no wildcard import) to keep the merged ToolContext compatible with main-side consumers; edge shape identical to main's own."
     },
     {
       "from": "src/main/scala/nebflow/neblink/sync/AgentSessionSync.scala",

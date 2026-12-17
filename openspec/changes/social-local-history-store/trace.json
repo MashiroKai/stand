@@ -102,7 +102,7 @@
       "implementation": [
         "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
         "src/main/scala/nebflow/neblink/social/FriendService.scala",
-        "src/main/scala/nebflow/core/tools/ChatHistorySearchTool.scala"
+        "src/main/scala/nebflow/core/tools/ChatHistorySearchCore.scala"
       ],
       "tests": [
         {
@@ -117,7 +117,7 @@
       "implementation": [
         "src/main/scala/nebflow/neblink/social/SocialHistoryStore.scala",
         "src/main/scala/nebflow/neblink/social/FriendService.scala",
-        "src/main/scala/nebflow/core/tools/ChatHistorySearchTool.scala",
+        "src/main/scala/nebflow/core/tools/ChatHistorySearchCore.scala",
         "src/main/scala/nebflow/gateway/SocialRoutes.scala"
       ],
       "tests": [

@@ -602,10 +602,9 @@ body.mobile-layer .note-dock .ds-resize-handle {
   font-size: var(--ds-fs-hint);
   line-height: 1.6;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .ask-handoff-chip:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
 .ask-handoff-chip:focus-visible { outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring); outline-offset: calc(var(--nf-focus-ring-w) * -1); }
 .ask-handoff-chip:disabled { cursor: default; color: var(--color-text-dim); }

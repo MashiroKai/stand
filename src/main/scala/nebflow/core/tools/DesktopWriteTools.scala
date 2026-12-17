@@ -95,7 +95,7 @@ abstract class DesktopWriteVerbTool extends Tool:
   protected def guarded(ctx: ToolContext)(input: JsonObject)(
     body: => IO[Either[ToolError, String]]
   ): IO[Either[ToolError, String]] =
-    val callerOk = DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId)
+    val callerOk = DesktopPolicy.callerAllowed(ctx.isMainBot, ctx.sessionId)
     DesktopWriteGate.staticCheck(callerOk, verb, input) match
       case DesktopWriteGate.StaticDecision.Deny(code, message) => deny(code, message, input, ctx)
       case DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>
@@ -114,14 +114,16 @@ abstract class DesktopWriteVerbTool extends Tool:
     val started = System.currentTimeMillis()
     // cu-align-1：围观泵提升——执行前后各 poke 一次，观察端立即采帧并持 ACTIVE 窗。
     nebflow.core.desktop.CuWatchSignal.poke()
-    run.flatMap {
+    // #5102：动词开始即登记 / 刷新 CU live target（活跃钟），使「查看」入口进行中可见。
+    val hints = CuSessionTarget.hintsFromInput(input)
+    CuSessionTarget.registerBestEffort(ctx, hints) *> run.flatMap {
       case Right(outcome) =>
         val ms = System.currentTimeMillis() - started
         DesktopWriteLease.touch(sid)
         // bot / temp 现场可视批（2026-12-15 · D3）：写类动词成功后顺手登记 / 刷新本会话的
         // CU live target（操作窗口身份取 app/window 提示匹配，取不到退回前台窗口），再 poke
         // 观测泵；best-effort 不影响动词结果。
-        CuSessionTarget.registerBestEffort(ctx, CuSessionTarget.hintsFromInput(input)) *>
+        CuSessionTarget.registerBestEffort(ctx, hints) *>
           IO(nebflow.core.desktop.CuWatchSignal.poke()) *>
           audit(input, ctx, result = "ok", code = DesktopWriteGate.CodeOk, ms = ms, execLevel = outcome.level)
             .as(

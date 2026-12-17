@@ -479,11 +479,10 @@
 .ud-keyname {
   display: inline-block;
   max-width: 18ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
   vertical-align: middle;
-}
+;overflow-wrap: anywhere;}
 .ud-cat-toggle {
   margin-left: auto;
   font-size: var(--ds-fs-meta);
@@ -550,12 +549,8 @@
   word-break: normal;
 }
 .ud-topagent-name-clamped {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  overflow: visible;
+;display: block;}
 /* 最耗模型：provider 小字在上、模型名在下（模型名完整可见，不截断）。 */
 .ud-topmodel {
   display: flex;

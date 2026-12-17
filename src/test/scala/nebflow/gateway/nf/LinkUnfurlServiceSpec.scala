@@ -7,6 +7,7 @@ import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import nebflow.gateway.{ExternalOpenPolicy, LinkImgProxyService, LinkUnfurlService}
 
 import java.net.{InetAddress, InetSocketAddress, URI}
+import nebflow.testsupport.TestPort
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -49,8 +50,8 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
   test("SSRF guard blocks loopback, private, cloud metadata, and non-http(s) schemes"):
     val svc = new LinkUnfurlService.Instance()
     val blocked = List(
-      "http://127.0.0.1:6138/api/health",
-      "http://localhost:8080/",
+      s"http://127.0.0.1:${TestPort.free()}/api/health",
+      s"http://localhost:${TestPort.free()}/",
       "http://[::1]:8080/",
       "http://10.0.0.1/secret",
       "http://172.16.5.4/internal",
@@ -68,9 +69,12 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
 
   test("unfurl fetches OG metadata, caches hits, and deduplicates concurrent requests"):
     val hits = new AtomicInteger(0)
+    val handlerEntered = new java.util.concurrent.CountDownLatch(1)
+    val releaseHandler = new java.util.concurrent.CountDownLatch(1)
     withLocalServer { ex =>
       val n = hits.incrementAndGet()
-      Thread.sleep(40)
+      handlerEntered.countDown()
+      releaseHandler.await(10, java.util.concurrent.TimeUnit.SECONDS)
       sendHtml(
         ex,
         200,
@@ -84,11 +88,18 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
       // Test-only gate allowing loopback for local HttpServer
       val testGate: nebflow.gateway.ExternalFetch.Gate =
         uri => Right((uri, "example.test", List(InetAddress.getLoopbackAddress)))
-      val svc = new LinkUnfurlService.Instance(gate = testGate)
+      val joinedInFlight = new java.util.concurrent.CountDownLatch(1)
+      val svc = new LinkUnfurlService.Instance(gate = testGate, onCoalesced = () => joinedInFlight.countDown())
       val url = s"http://example.test:$port/post/1"
 
-      // Concurrent single-flight
-      val (r1, r2) = (svc.unfurl(url), svc.unfurl(url)).parTupled.unsafeRunSync()
+      // Concurrent single-flight（真信号：第一请求在 handler 中挂起 → 第二请求并入同一个 Deferred → 再放行）
+      val f1 = svc.unfurl(url).start.unsafeRunSync()
+      assert(handlerEntered.await(10, java.util.concurrent.TimeUnit.SECONDS), "first fetch did not reach server")
+      val f2 = svc.unfurl(url).start.unsafeRunSync()
+      assert(joinedInFlight.await(10, java.util.concurrent.TimeUnit.SECONDS), "second request did not coalesce in flight")
+      releaseHandler.countDown()
+      val r1 = f1.joinWithNever.unsafeRunSync()
+      val r2 = f2.joinWithNever.unsafeRunSync()
       assertEquals(r1.status, LinkUnfurlService.StatusOk)
       assertEquals(r1.title, Some("Test Article #1"))
       assertEquals(r1.description, Some("Concise OG summary"))
@@ -258,7 +269,7 @@ final class LinkUnfurlServiceSpec extends munit.FunSuite:
     } { port =>
       // 1. SSRF guard with default production gate
       val prodProxy = new LinkImgProxyService.Instance()
-      val ssrfRes = prodProxy.fetchImage("http://127.0.0.1:6138/favicon.ico").unsafeRunSync()
+      val ssrfRes = prodProxy.fetchImage(s"http://127.0.0.1:${TestPort.free()}/favicon.ico").unsafeRunSync()
       ssrfRes match
         case LinkImgProxyService.ImageResult.Miss(status, reason, _, _) =>
           assertEquals(status, 403)

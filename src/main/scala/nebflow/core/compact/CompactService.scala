@@ -41,7 +41,7 @@ object CompactService:
     val prompt = profile match
       case CompactionProfile.Worker => WorkerCompactReminder
       case CompactionProfile.Manager => ManagerCompactReminder
-      case _ => RootCompactReminder // Root (also catches Legacy / retired Dispatcher / ProjectNode)
+      case _ => MainBotCompactReminder // Root (also catches Legacy / retired Dispatcher / ProjectNode)
     Message(MessageRole.User, Left(prompt))
 
   /**
@@ -101,7 +101,7 @@ object CompactService:
    * govmemory batch — the hook now only raises the post-compaction hygiene
    * signal), so the summary must NOT duplicate them.
    */
-  private val RootCompactReminder = PromptCatalog.Compact.RootCompactReminder
+  private val MainBotCompactReminder = PromptCatalog.Compact.MainBotCompactReminder
 
   /**
    * Flow Manager — coordinator within a project flow.

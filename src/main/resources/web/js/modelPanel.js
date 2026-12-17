@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // modelPanel.js — the /model face: per-role model-chain configuration.
 //
 // Opened by the /model UI-only slash command (input.js). Data contract is
@@ -341,7 +342,7 @@ const saveChain = (role) => putChain(role, roleState.get(role)?.chain || null);
 function flashInline(container, msg) {
   const el = container?.querySelector('.mp-inline-err');
   if (!el) return;
-  el.innerHTML = statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>';
+  setHtmlTree(el, statusIcon('circle-alert', 12, 'st-err') + '<span>' + escapeHtml(msg) + '</span>');
   el.classList.add('on');
   setTimeout(() => { el.classList.remove('on'); }, 2500);
 }
@@ -417,13 +418,13 @@ function buildChainEditor(container, role, commit) {
   const allRefs = getAllModelRefs();
   const current = st.data?.current || '';
   const restricted = restrictedMapOf(st.data);
-  editor.innerHTML = `
+  setHtmlTree(editor, `
     <div class="mp-rows">${chainRowsHtml(chain, current, restricted)}</div>
     <div class="mp-addrow">
       ${addSelectHtml(allRefs, chain, restricted)}
     </div>
     <div class="mp-inline-err" role="alert"></div>
-    <div class="mp-note">${esc(t('model.singleModelNote'))}</div>`;
+    <div class="mp-note">${esc(t('model.singleModelNote'))}</div>`);
 
   // fallback 废除批（作者令 2026-11-06 20:36「不再支持模型fallback」）：编辑面 =
   // **单模型**——下拉单选即整链替换（preferred = 选中项，fallbacks = 空）。原
@@ -478,12 +479,12 @@ function buildForkButton(body, role, commit) {
 function buildNebulaBlock(container, commit) {
   const block = document.createElement('div');
   block.className = 'mp-roleblock mp-roleblock-nebula';
-  block.innerHTML = `
+  setHtmlTree(block, `
     <div class="mp-role-head">
       <span class="mp-role-name">${esc(roleLabel(BOT_DEFAULT))}</span>
       ${statusChipHtml(BOT_DEFAULT)}
     </div>
-    <div class="mp-role-body"></div>`;
+    <div class="mp-role-body"></div>`);
   const body = /** @type {HTMLElement} */ (block.querySelector('.mp-role-body'));
 
   const noChain = (roleState.get(BOT_DEFAULT)?.chain || null) === null;
@@ -492,9 +493,9 @@ function buildNebulaBlock(container, commit) {
   if (!noChain && panelMode === 'unified') {
     const foot = document.createElement('div');
     foot.className = 'mp-foot';
-    foot.innerHTML = `
+    setHtmlTree(foot, `
       <div class="mp-note">${esc(t('model.orderNote'))}</div>
-      <div class="mp-note"><span class="mp-followers-label">${esc(t('model.followers'))}</span> ${esc(FOLLOWER_ROLES.map(roleLabel).join(' · '))}</div>`;
+      <div class="mp-note"><span class="mp-followers-label">${esc(t('model.followers'))}</span> ${esc(FOLLOWER_ROLES.map(roleLabel).join(' · '))}</div>`);
     body.appendChild(foot);
   }
   buildNebulaChainFace(body, commit);
@@ -520,7 +521,7 @@ function buildNebulaChainFace(body, commit) {
     if (st?.data) {
       const preview = document.createElement('div');
       preview.className = 'mp-preview';
-      preview.innerHTML = resolvedChainChipsHtml(st.data);
+      setHtmlTree(preview, resolvedChainChipsHtml(st.data));
       body.appendChild(preview);
     }
     buildForkButton(body, BOT_DEFAULT, commit);
@@ -536,25 +537,25 @@ function buildFollowerBlock(container, role, commit) {
   const st = roleState.get(role);
   const forked = (st?.chain || null) !== null;
   const previewRefs = st?.chain || nebulaEffectiveRefs();
-  block.innerHTML = `
+  setHtmlTree(block, `
     <div class="mp-role-head mp-role-head-toggle" role="button" tabindex="0" aria-expanded="${st?.expanded ? 'true' : 'false'}">
       <span class="mp-chev${st?.expanded ? ' open' : ''}"><svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5 5 6l2.5-2.5"/></svg></span>
       <span class="mp-role-name">${esc(roleLabel(role))}</span>
       ${statusChipHtml(role)}
       <span class="mp-head-preview">${esc(previewRefs.map(shortModel).join(' → '))}</span>
     </div>
-    <div class="mp-role-body" style="display:${st?.expanded ? '' : 'none'}"></div>`;
+    <div class="mp-role-body" style="display:${st?.expanded ? '' : 'none'}"></div>`);
   const body = /** @type {HTMLElement} */ (block.querySelector('.mp-role-body'));
 
   if (st?.expanded) {
     if (!st.data) {
-      body.innerHTML = `<div class="mp-note">${esc(t('model.loadFailed'))}</div>`;
+      setHtmlTree(body, `<div class="mp-note">${esc(t('model.loadFailed'))}</div>`);
     } else if (!forked) {
       // Follow state: live preview of the Nebula primary chain (re-read after
       // every save) + the explicit fork action. No copy is materialized here.
-      body.innerHTML = `
+      setHtmlTree(body, `
         <div class="mp-note">${esc(t('model.followsBotDefault', rootNameParams()))} — ${esc(t('model.effectivePreview'))}</div>
-        <div class="mp-preview">${resolvedChainChipsHtml(st.data)}</div>`;
+        <div class="mp-preview">${resolvedChainChipsHtml(st.data)}</div>`);
       if (role === 'kernel') {
         const kn = document.createElement('div');
         kn.className = 'mp-note';
@@ -564,7 +565,7 @@ function buildFollowerBlock(container, role, commit) {
       buildForkButton(body, role, commit);
     } else {
       // Fork state: own chain editor + the explicit re-follow control.
-      body.innerHTML = `<div class="mp-note mp-note-fork">${esc(t('model.independent'))}</div>`;
+      setHtmlTree(body, `<div class="mp-note mp-note-fork">${esc(t('model.independent'))}</div>`);
       if (role === 'kernel') {
         const kn = document.createElement('div');
         kn.className = 'mp-note';
@@ -1483,7 +1484,7 @@ function renderBannerContent() {
   const banner = panelEl?.querySelector('.mp-banner');
   if (!banner) return;
   const roles = forkedRoles().map(roleLabel).join(' · ');
-  banner.innerHTML = `<span class="mp-banner-text">${esc(t('model.divergedBar', { roles }))}</span><button type="button" class="cfg-btn cfg-btn-sm mp-banner-view">${esc(t('model.divergedView'))}</button>`;
+  setHtmlTree(banner, `<span class="mp-banner-text">${esc(t('model.divergedBar', { roles }))}</span><button type="button" class="cfg-btn cfg-btn-sm mp-banner-view">${esc(t('model.divergedView'))}</button>`);
   banner.querySelector('.mp-banner-view')?.addEventListener('click', () => setMode('separate'));
 }
 
@@ -1514,7 +1515,7 @@ function renderPanelLoadError() {
     face.setAttribute('role', 'alert');
     const icon = document.createElement('div');
     icon.className = 'mp-load-error-icon';
-    icon.innerHTML = statusIcon('circle-alert', 20, 'st-err');
+    setHtmlTree(icon, statusIcon('circle-alert', 20, 'st-err'));
     const title = document.createElement('div');
     title.className = 'mp-load-error-title';
     title.textContent = t('model.loadFailed');
@@ -1654,7 +1655,7 @@ function buildPanel() {
   const overlay = document.createElement('div');
   overlay.className = 'cfg-modal-overlay';
   overlay.id = 'model-panel-overlay';
-  overlay.innerHTML = `
+  setHtmlTree(overlay, `
     <div class="model-panel ds-layer" tabindex="-1" role="dialog" aria-label="${esc(t('model.title'))}">
       <div class="mp-header">
         <button type="button" class="mp-close ui-close-btn nf-glass" title="${esc(t('modal.close'))}" aria-label="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>
@@ -1670,7 +1671,7 @@ function buildPanel() {
         <div class="mp-followers" style="display:none"></div>
         <div class="mp-groups-slot"></div>
       </div>
-    </div>`;
+    </div>`);
   document.body.appendChild(overlay);
 // 弹窗退场批②③：返回 = 钻入态先回角色列表，列表态再关面板。
   mobileSheetBack(overlay, () => {

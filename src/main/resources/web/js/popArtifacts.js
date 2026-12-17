@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // popArtifacts.js — the Pop tool's chat-stream artifact faces (pop-upgrade
 // batch, 2026-10-03 author ruling 「去掉card工具,然后对Pop工具进行升级」+
 // 「Pop要支持一次工具调用多个Pop文件」).
@@ -755,7 +756,7 @@ function canvasCornerButton(item, opts) {
   btn.className = 'pop-media-canvas';
   btn.setAttribute('aria-label', item.name || 'Media');
   btn.title = item.name || 'Media';
-  btn.innerHTML = FWD_ICON;
+  setHtmlTree(btn, FWD_ICON);
   btn.addEventListener('click', e => {
     e.stopPropagation();
     if (customOpen) { opts.onClick(); return; }
@@ -1481,7 +1482,7 @@ function buildFileCard(item, opts) {
     btn.type = 'button';
     btn.className = 'fwd-btn';
     btn.setAttribute('aria-label', t('chat.popOpenCanvas'));
-    btn.innerHTML = FWD_ICON + '<span class="fwd-tip">' + escapeHtml(t('chat.popOpenCanvas')) + '</span>';
+    setHtmlTree(btn, FWD_ICON + '<span class="fwd-tip">' + escapeHtml(t('chat.popOpenCanvas')) + '</span>');
     // #491 主题三: a card without an absolute path (a live user attachment whose
     // bytes ride inline, path unknown until the backend resolves it) renders but
     // opens nothing — never a bogus workspace-open-item with an empty path.
@@ -1765,7 +1766,7 @@ function createGroupDownloadButton(items) {
   btn.className = 'msg-copy msg-dl msg-group-dl';
   btn.title = t('messages.attachDownload');
   btn.setAttribute('aria-label', btn.title);
-  btn.innerHTML = DOWNLOAD_SVG;
+  setHtmlTree(btn, DOWNLOAD_SVG);
   if (items.some(item => !hasDownloadSource(item))) {
     btn.disabled = true;
     btn.title = t('messages.groupDownloadUnavailable');
@@ -1850,7 +1851,7 @@ function createMediaDownloadButton(item) {
   const label = t('messages.attachDownload');
   btn.title = label;
   btn.setAttribute('aria-label', label);
-  btn.innerHTML = DOWNLOAD_SVG;
+  setHtmlTree(btn, DOWNLOAD_SVG);
   if (!hasDownloadSource(item)) {
     btn.disabled = true;
     btn.title = t('messages.attachUnavailable');
@@ -1863,9 +1864,9 @@ function createMediaDownloadButton(item) {
     if (busy) return;
     busy = true;
     const flash = (cls, svg, ms) => {
-      btn.innerHTML = svg;
+      setHtmlTree(btn, svg);
       btn.classList.add(cls);
-      setTimeout(() => { btn.innerHTML = DOWNLOAD_SVG; btn.classList.remove(cls); }, ms);
+      setTimeout(() => { setHtmlTree(btn, DOWNLOAD_SVG); btn.classList.remove(cls); }, ms);
     };
     let url = '';
     try {
@@ -2193,9 +2194,9 @@ export function renderPopToolRow(card, label, summary, isError) {
     ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M18 6L6 18M6 6l12 12"/></svg>'
     : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4caf50" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>';
   const parts = String(label || '').split('\n', 2);
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
     '<div class="content"><div class="label">' + escapeHtml(parts[0] || 'Pop') + ' &mdash; ' +
-    escapeHtml(summary || '') + '</div></div>';
+    escapeHtml(summary || '') + '</div></div>');
 }
 
 /**
@@ -2226,8 +2227,8 @@ export function applyLegacyPopCard(card, label, summary, inputJson, isError) {
   const labelHtml = escapeHtml(popLabelParts[0]) + ' &mdash; ' + summaryHtml
     + (popLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(popLabelParts[1]) + '</span>' : '');
   card.classList.add('pop-tool-card');
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
   if (popFilePath) {
     card.addEventListener('click', () => openPopArtifact(popFilePath, popTitle));
   }

@@ -58,28 +58,7 @@ class DispatcherTextTruthSpec extends CatsEffectSuite:
   private val promptCatalogPath = "src/main/scala/nebflow/prompts/PromptCatalog.scala"
   private val projectActorPath = "src/main/scala/nebflow/core/project/ProjectActor.scala"
 
-  // ── T1：裁决者 = 静态工具集 ────────────────────────────────────────────
-  test("T1 DispatcherFixedTools is the arbiter: exactly 9 tools and no Mail") {
-    assert(
-      AgentCore.DispatcherFixedTools.size == 9,
-      s"dispatcher fixed tool set must stay 9 (RCA §3.1 + AgentCore 注释「件数 9 → 9」), " +
-        s"got ${AgentCore.DispatcherFixedTools.toList.sorted.mkString(", ")}"
-    )
-    assert(
-      !AgentCore.DispatcherFixedTools.contains("Mail"),
-      "dispatcher has NO Mail tool (agentflow 批 2026-10-02 −Mail +AskUserQuestion) — " +
-        s"any text claiming it must Mail the root is structurally false, got ${AgentCore.DispatcherFixedTools}"
-    )
-    // 正面对齐：文本里点出的两条真实出口必须在集内，否则 P2 的改写就成了「指向不存在的工具」。
-    assert(
-      AgentCore.DispatcherFixedTools.contains("AskUserQuestion"),
-      "AskUserQuestion must be the interactive escalation channel named in the notify text"
-    )
-    assert(
-      AgentCore.DispatcherFixedTools.contains("TaskBoard"),
-      "TaskBoard must be the durable-note channel named in the notify text"
-    )
-  }
+  // ── T1 已随去 root 化批删除：DispatcherFixedTools 常量已移除（分发器概念退役）。
 
   // ── T2：DispatchNotify 的通知文本 ──────────────────────────────────────
   test("T2 DispatchNotify carries no 'auto-delivered to Nebula' promise and names the real channels") {

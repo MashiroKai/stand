@@ -10,12 +10,28 @@
  */
 
 import { EVENTS } from '../events.js';
-import {
-  ensureBotsLoaded,
-  getBotBySessionId,
-  getCachedBots,
-  renderBotAvatarNode,
-} from '../botMode.js';
+import { uiBridge } from '../state.js';
+
+// P2-4 cycle cut：Bot store 读写经 state.js 的 uiBridge accessor（botMode 注册），
+// 本模块不再静态 import botMode.js（避免 botMode ↔ botIdentityPill 循环依赖）。
+function getCachedBots() {
+  return uiBridge.getCachedBots?.() || [];
+}
+
+function getBotBySessionId(sessionId, botId = null) {
+  return uiBridge.getBotBySessionId?.(sessionId, botId) || null;
+}
+
+function ensureBotsLoaded() {
+  return uiBridge.ensureBotsLoaded ? uiBridge.ensureBotsLoaded() : Promise.resolve([]);
+}
+
+function renderBotAvatarNode(botOrAvatar, size = 36) {
+  if (uiBridge.renderBotAvatarNode) return uiBridge.renderBotAvatarNode(botOrAvatar, size);
+  const el = document.createElement('span');
+  el.className = 'bot-avatar-fallback';
+  return el;
+}
 
 const ATTR_PILL = 'data-bot-identity-pill';
 const ATTR_BOT_ID = 'data-bot-id';

@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // askDock.js — Canvas 文件 ask mode（2026-10-28 实施批；同日 22:42 v2.1 简化修订；
 // 2026-10-29 三修批②：FAB 通知点改绿点未读条件显示）。
 //
@@ -871,7 +872,7 @@ function wireElements() {
     const entry = activeCanvasEntry();
     const absPath = entry?.absPath || currentFile;
     if (!absPath || !isAskableFile(absPath)) return;
-    window.dispatchEvent(new CustomEvent('nf:bound-doc-history', {
+    window.dispatchEvent(new CustomEvent(EVENTS.BOUND_DOC_HISTORY, {
       detail: { ref: absPath, device: entry?.device || currentFileDevice || '', x, y },
     }));
   };
@@ -2806,6 +2807,19 @@ export function measureAskPanelChromeHeight(panel) {
     + (addr && !addr.hidden ? addr.offsetHeight : 0)
     + padY + 12;
 }
+/**
+ * 页面级 Ask 入口钮当前是否可见（组件对外查询面；外部做避让量测时用，
+ * 不直查组件内部类名）。
+ * @returns {boolean}
+ */
+export function hasVisibleAskFab() {
+  const fab = document.querySelector('.ask-fab:not(.gate-off):not([hidden])');
+  if (!fab) return false;
+  const cs = getComputedStyle(fab);
+  return cs.display !== 'none' && cs.visibility !== 'hidden';
+}
+
 uiBridge.isInsideAskDock = isInsideAskDock;
+uiBridge.hasVisibleAskFab = hasVisibleAskFab;
 uiBridge.measureAskPanelChromeHeight = measureAskPanelChromeHeight;
 uiBridge.openAskWithSelection = openAskWithSelection;

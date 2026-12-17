@@ -95,10 +95,16 @@ class ConversationSearchToolSpec extends munit.FunSuite:
     assert(text.length <= ConversationSearchTool.MaxOutputChars)
   }
 
-  test("fail-closed for non-root and rejects arbitrary selector, path, database, or mutation arguments") {
+  test(
+    "fail-closed for non-authorized sessions and rejects arbitrary selector, path, database, or mutation arguments"
+  ) {
     val input = Json.obj("query" -> Json.fromString(sentinel)).asObject.get
+    val deniedCtx = rootCtx.copy(
+      agentDef = Some(AgentDef(name = "general", description = "")),
+      sessionId = Some("delegate-12345678")
+    )
     val denied = ConversationSearchTool
-      .call(input, rootCtx.copy(agentDef = Some(AgentDef(name = "general", description = ""))))
+      .call(input, deniedCtx)
       .unsafeRunSync()
       .swap
       .toOption

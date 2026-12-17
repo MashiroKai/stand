@@ -55,7 +55,7 @@ object TaskTool:
    * "a single write right").
    *
    * The criterion is `ctx.isNebulaWriter` (delegating to the single point
-   * `AgentCore.isNebulaRoot`; never re-writing the expression) -- that is, `agentDef.name
+   * `AgentCore.isMainBot`; never re-writing the expression) -- that is, `agentDef.name
    * == "Nebula"` AND `depth == 0`. The dispatcher, project nodes, team, dual-track flow
    * sessions and direct REST calls (`agentDef=None` ⇒ fail-closed false) are all
    * **refused**.
@@ -517,45 +517,6 @@ Ids are NEVER reused: the ledger keeps a monotonic id watermark, so even after a
 end TaskToolDef
 
 /**
- * The `TaskInfo` tool entity -- **zero parameters, read-only** view of the attributed
- * single entry (ruling b① / ruling F).
- *
- * Mount face: the ninth item of the dispatcher's fixed set (**capability inversion**:
- * `TaskBoard` with full rights → `TaskInfo` read-only) + appended by identity for project
- * nodes / dispatcher sessions. The attachment is resolved from the **session identity**
- * (`ctx.taskId`), **zero parameters** -- an explicit id parameter was rejected. No
- * attachment ⇒ an explicit refusal (**no fallback to the whole ledger**).
+ * `TaskInfo` was retired in the tool-dedup batch (2026-12-17): it had no dispatch
+ * mount and no allowed set granted it; task reads go through `Task`.
  */
-object TaskInfoToolDef extends Tool:
-
-  override def name: String = "TaskInfo"
-
-  override def description: String =
-    """TaskInfo — read-only view of the ONE task you are attached to, and of its note timeline. It has NO parameters: your attachment is resolved from your SESSION IDENTITY on the engine side (a dispatcher resolves to the task it was created for; a project node resolves to the task recorded as its origin), never from a client argument. You cannot name another task, and you cannot see any other task.
-
-You cannot write here. Creation, state changes and any field edit belong to Nebula and go through the `Task` tool. The note timeline you read is written by the engine whenever Nebula Mails this task's dispatcher; your own progress reaches the task the same way it always did — through your final text and the engine's report channel, not by editing the task.
-
-What it returns: the task's id, title, state (`open` / `closed` / `completed`), assignee, the linked Flow Map node if any, dependency state, links, and the note timeline (most recent entries first, each carrying its origin and time). Long timelines are windowed — the count of entries that did not fit is stated explicitly, never silently dropped.
-
-If your session carries no task attachment (no origin task recorded), this tool FAILS with an explicit error naming your session and the reason — it never falls back to showing the whole ledger, and it never shows another task's data. That failure is deliberate policy: a session with no accountable task may not read task data. Report the missing attachment through your normal report channel instead."""
-
-  /**
-   * 🔴 **Zero parameters**: `properties` = an empty object, `required` = an empty array.
-   * The attachment is described in the description; addressing keys such as
-   * `id`/`taskId`/`project` **must not** appear -- as soon as one does, the model tries to
-   * fill it and the unauthorized read face is opened up by a client parameter.
-   */
-  override def inputSchema: JsonObject = JsonObject(
-    "type" -> "object".asJson,
-    "properties" -> Json.obj(),
-    "required" -> Json.arr()
-  )
-
-  override def summarize(input: JsonObject): String = "TaskInfo"
-
-  override def summarizeResult(input: JsonObject, result: String): String =
-    if result.length > 200 then result.take(197) + "..." else result
-
-  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    IO.blocking(TaskTool.infoSync(TaskLedgerStore.open(), ctx))
-end TaskInfoToolDef

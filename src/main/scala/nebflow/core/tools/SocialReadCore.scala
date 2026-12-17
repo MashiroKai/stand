@@ -22,104 +22,24 @@ import java.util.Locale
  *
  * Every invocation writes a structured JSONL audit record via `SocialReadAudit`.
  */
-object SocialReadTool extends Tool:
+object SocialReadCore:
+  /**
+   * Internal core for social (friend/group/device) conversation retrieval.
+   * Model-visible entry = the unified `ConversationSearch` tool; this object is
+   * not a Tool and is not registered. Every invocation still writes the JSONL
+   * audit record via `SocialReadAudit`.
+   */
   val Name = "SocialRead"
   val DefaultLimit = 20
   val MaxReadLimit = 100
   val MaxSearchLimit = 50
   val MaxQueryChars = 512
 
-  private val ValidActions = Set("list_conversations", "read_messages", "search_messages")
-  private val ValidKinds = Set("all", "friend", "group", "device")
-
-  override def name: String = Name
-
-  override def description: String =
-    "Read-only social conversation & message retrieval across NebLink friends, groups, and devices. " +
-      "Supports three actions: `list_conversations` (list friend/group/device conversations with remarks and last-message locators), " +
-      "`read_messages` (keyset-paginated messageId window using `around`/`before`/`after` or an `nfmsg://` locator), and " +
-      "`search_messages` (search social messages with remark names and `nfmsg://` locators). " +
-      "Every call is audit-logged."
-
-  override def inputSchema: JsonObject = JsonObject(
-    "type" -> "object".asJson,
-    "properties" -> Json.obj(
-      "action" -> Json.obj(
-        "type" -> "string".asJson,
-        "enum" -> Json.arr("list_conversations".asJson, "read_messages".asJson, "search_messages".asJson),
-        "description" -> "Action to execute: 'list_conversations', 'read_messages', or 'search_messages'.".asJson
-      ),
-      "kind" -> Json.obj(
-        "type" -> "string".asJson,
-        "enum" -> Json.arr("all".asJson, "friend".asJson, "group".asJson, "device".asJson),
-        "description" -> "Conversation kind filter for list_conversations ('all'|'friend'|'group'|'device') or explicit kind hint for read_messages ('friend'|'group'|'device').".asJson
-      ),
-      "conversationId" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Target conversationId (or peer deviceId for device conversations) for read_messages.".asJson
-      ),
-      "locator" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Canonical message locator URI (`nfmsg://<kind>/<conversationId>?m=<messageId>`) for read_messages.".asJson
-      ),
-      "around" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Keyset anchor messageId to fetch a centered +/-N context window.".asJson
-      ),
-      "before" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Keyset cursor messageId to fetch older messages strictly before it.".asJson
-      ),
-      "after" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Keyset cursor messageId to fetch newer messages strictly after it.".asJson
-      ),
-      "query" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Search query string (required for search_messages).".asJson
-      ),
-      "scope" -> Json.obj(
-        "type" -> "string".asJson,
-        "enum" -> Json.arr("all".asJson, "friend".asJson, "group".asJson, "device".asJson),
-        "description" -> "Search scope for search_messages: 'all' (default), 'friend', 'group', or 'device'.".asJson
-      ),
-      "targetId" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional conversationId, friend userId, groupId, or deviceId filter for search_messages.".asJson
-      ),
-      "targetName" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional remark/displayName/group title/device name substring filter for search_messages.".asJson
-      ),
-      "limit" -> Json.obj(
-        "type" -> "integer".asJson,
-        "description" -> "Max items to return (read_messages: 1..100, search_messages: 1..50, default 20).".asJson
-      )
-    ),
-    "required" -> Json.arr("action".asJson),
-    "additionalProperties" -> false.asJson
-  )
-
-  override def summarize(input: JsonObject): String =
-    val action = input("action").flatMap(_.asString).getOrElse("?")
-    action match
-      case "list_conversations" =>
-        val k = input("kind").flatMap(_.asString).getOrElse("all")
-        s"SocialRead(list_conversations, kind=$k)"
-      case "read_messages" =>
-        val target =
-          input("locator").flatMap(_.asString).orElse(input("conversationId").flatMap(_.asString)).getOrElse("?")
-        s"SocialRead(read_messages, $target)"
-      case "search_messages" =>
-        val q = input("query").flatMap(_.asString).getOrElse("").take(40)
-        s"SocialRead(search_messages, $q)"
-      case _ => s"SocialRead($action)"
-
-  override def summarizeResult(input: JsonObject, result: String): String =
-    if result.length > 200 then result.take(197) + "..." else result
+  private[tools] val ValidActions = Set("list_conversations", "read_messages", "search_messages")
+  private[tools] val ValidKinds = Set("all", "friend", "group", "device")
 
   private def isAuthorizedSession(ctx: ToolContext): Boolean =
-    ctx.isNebulaRoot ||
+    ctx.isMainBot ||
       AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(SessionScope.isMainSession)
 
@@ -195,7 +115,7 @@ object SocialReadTool extends Tool:
         )
         Right(json.spaces2)
 
-  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+  def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     executeCall(input, ctx)
 
   private[tools] def executeCall(
@@ -730,4 +650,4 @@ object SocialReadTool extends Tool:
               foldNotes(SocialReadRender.searchMessagesJson(query, effScope, socialTruncated, merged), notes)
             Right((finalJson, merged.size))
         auditAndReturn(ctx, "search_messages", Some(effScope), None, Some(query), dataRootOverride)(result)
-end SocialReadTool
+end SocialReadCore

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // notificationBanner.js — Persistent notification banner (survives session switches)
 // Notifications live outside #chat in #notification-banner, so resetChatForActiveSession
 // (which does state.dom.chat.innerHTML = '') does NOT clear them.
@@ -92,7 +93,7 @@ function renderNotifications() {
   const activeSid = state.activeSessionId || '';
   const visible = state.notifications.filter(n => !n.sessionId || n.sessionId === activeSid);
   if (visible.length === 0) {
-    banner.innerHTML = '';
+    setHtmlTree(banner, '');
     return;
   }
 
@@ -115,7 +116,7 @@ function renderNotifications() {
       </div>`;
   });
 
-  banner.innerHTML = html;
+  setHtmlTree(banner, html);
 
   // Bind close buttons
   banner.querySelectorAll('.notif-close').forEach(btn => {

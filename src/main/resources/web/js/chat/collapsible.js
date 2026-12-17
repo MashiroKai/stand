@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // chat.js 拆分(FE组件化批次三 2026-09-27):折叠助手(bindCollapsibleToggle + chevronSvg) 可复用模块(行为保持)。
 
 /** Shared keyboard-activatable toggle for thinking labels and the #346 turn
@@ -28,6 +29,6 @@ export function chevronSvg() {
   const span = document.createElement('span');
   span.className = 'nf-chevron';
   span.setAttribute('aria-hidden', 'true');
-  span.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+  setHtmlTree(span, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>');
   return span;
 }

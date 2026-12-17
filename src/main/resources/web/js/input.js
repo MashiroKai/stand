@@ -2557,7 +2557,7 @@ function notifyFriendRefsSent(refs) {
     .filter(r => r && r.refType === 'friend-message' && r.source && r.source.messageId)
     .map(r => r.source.messageId);
   if (ids.length === 0) return;
-  window.dispatchEvent(new CustomEvent('fm-refs-sent', { detail: { messageIds: ids } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.FM_REFS_SENT, { detail: { messageIds: ids } }));
 }
 
 // ---------- #303 internal drag: explorer file → attachment pipeline ----------

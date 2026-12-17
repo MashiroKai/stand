@@ -188,9 +188,9 @@ class SubagentWritableSpec extends CatsEffectSuite:
     }
   }
 
-  test("3. Nebula root session keeps Subagent closed (RootOrchestrationTools unchanged)") {
-    assert(!AgentCore.RootOrchestrationTools.contains("Subagent"))
-    assertEquals(AgentCore.RootOrchestrationTools.size, AgentCore.RootOrchestrationToolsExpectedSize)
+  test("3. Nebula root session keeps Subagent closed (BotOrchestrationTools unchanged)") {
+    assert(!AgentCore.BotOrchestrationTools.contains("Subagent"))
+    assertEquals(AgentCore.BotOrchestrationTools.size, AgentCore.BotOrchestrationToolsExpectedSize)
     val nebulaDef = BuiltinAgents.entry("Nebula").get.toAgentDef
     assert(!AgentCore.fixedToolsFor(nebulaDef).contains("Subagent"))
   }

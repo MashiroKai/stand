@@ -43,10 +43,9 @@
  * 会被压成两行、第二行溢出胶囊底色 ⇒ 本节收成单行省略（词面已按格宽定过）。 */
 #recording-proto, #recording-role { margin: var(--ds-space-2) 0 var(--ds-space-1); }
 #recording-proto .ui-seg-tab, #recording-role .ui-seg-tab {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 /* 手机层四格装不下「OpenAI 兼容」的默认内距 ⇒ 只把本节胶囊的横向内距收一档，
  * 词面保持完整（不改文案、不动共享组件的默认值）。 */
 body.mobile-layer #recording-proto .ui-seg-tab,

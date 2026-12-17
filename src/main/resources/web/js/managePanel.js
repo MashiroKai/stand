@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // managePanel.js — Sub-agent management controls (2026-08-22 user ruling).
 //
 // User ruling 2026-08-22: sub-agent windows are MANAGEMENT surfaces, not
@@ -159,14 +160,14 @@ export function buildManageBar() {
   stopBtn.setAttribute('data-nf-ic', 'stop');
   stopBtn.title = t('manage.stop');
   stopBtn.setAttribute('aria-label', t('manage.stop'));
-  stopBtn.innerHTML = nfIconHtml('stop', 16);
+  setHtmlTree(stopBtn, nfIconHtml('stop', 16));
   const retryBtn = document.createElement('button');
   retryBtn.className = 'fa-mgmt-btn fa-mgmt-retry cfg-btn set-btn';
   retryBtn.classList.add('nf-ic-labeled');
   retryBtn.setAttribute('data-nf-ic', 'retry');
   retryBtn.title = t('manage.retry');
   retryBtn.setAttribute('aria-label', t('manage.retry'));
-  retryBtn.innerHTML = nfIconHtml('retry', 16);
+  setHtmlTree(retryBtn, nfIconHtml('retry', 16));
   root.append(retriesEl, uptimeEl, stopBtn, retryBtn);
   return { root, stopBtn, retryBtn, uptimeEl, retriesEl };
 }

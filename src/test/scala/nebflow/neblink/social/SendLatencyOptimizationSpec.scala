@@ -99,7 +99,6 @@ class SendLatencyOptimizationSpec extends munit.FunSuite:
 
       assert(pullStarted.await(2, TimeUnit.SECONDS), "async pullConversation did not start")
       releasePull.countDown()
-      Thread.sleep(50)
       assertEquals(pullCalls.get(), 1)
 
       val finalRows = store.listMessages("conv-fast", 0L, 50).unsafeRunSync().getOrElse(Nil)

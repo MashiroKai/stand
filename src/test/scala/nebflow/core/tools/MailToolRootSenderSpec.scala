@@ -334,8 +334,11 @@ class MailToolRootSenderSpec extends FunSuite:
         .unsafeRunSync()
       assert(rNudge.isRight, s"Source session nudge to botSessionId must succeed, got: $rNudge")
 
-      // Verify messages actually arrived at target actor mailboxes
-      Thread.sleep(100)
+      // Verify messages actually arrived at target actor mailboxes（有界等待邮箱出现预期条数）
+      val arrived = nebflow.testsupport.TestWait.until(10_000L, 10L) {
+        replyInbox.get.unsafeRunSync().size >= 2 && botInbox.get.unsafeRunSync().size >= 1
+      }
+      assert(arrived, "mail 消息未在截止时间内到达目标 actor 邮箱")
       val replyMsgs = replyInbox.get.unsafeRunSync().collect { case m: AgentCommand.ImmediateInput => m.text }
       val botMsgs = botInbox.get.unsafeRunSync().collect { case m: AgentCommand.ImmediateInput => m.text }
       assertEquals(replyMsgs, List("已收到转交任务，第一步开始核查。", "自定义 Bot 里程碑汇报。"))

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // canvas.js — Canvas panel (画板) controller with multi-tab support.
 //
 // The canvas is a generic display container on the right side of the layout.
@@ -32,7 +33,7 @@ import { t } from './i18n.js';
 // 进度占位单源（pop-optimistic-canvas 批）：乐观打开腿在点击瞬间**同步**建签 +
 // 挂占位（不等 attachmentPreview 懒分片网络往返）⇒ 本模块静态 import 同一份实现。
 // 叶子模块（只连 i18n/canvasNotify），不成环。
-import { renderProgressPane } from './progressPane.js';
+import { renderProgressPane, renderProgressFailure } from './progressPane.js';
 import { makeReference } from './reference.js';
 import { initCanvasDrop } from './canvasDrop.js';
 import { openTermSearch, setTermSearchOpenHandler } from './termSearch.js';
@@ -2040,7 +2041,7 @@ export function openTab(id, title, opts = {}) {
   const closeHtml = closable
     ? `<button class="canvas-tab-close ds-close-btn canvas-button" title="${t('canvas.closeTab')}">${nfIconHtml('delete', 12)}</button>`
     : '';
-  tab.innerHTML = `<span class="canvas-tab-label">${title}</span>${closeHtml}`;
+  setHtmlTree(tab, `<span class="canvas-tab-label">${title}</span>${closeHtml}`);
 
   // Drag-to-reorder (per-tab; click/dblclick/close are delegated to #canvas-tab-bar
   // in initCanvas — immune to listener loss on rebuilt/restored tabs).
@@ -2940,7 +2941,7 @@ function renderUrlPane(pane, url) {
     btn.type = 'button';
     btn.className = `ui-pill-btn canvas-url-nav-btn${extraClass ? ` ${extraClass}` : ''}`;
     btn.dataset.nav = action;
-    btn.innerHTML = `<i data-lucide="${iconName}"></i>`;
+    setHtmlTree(btn, `<i data-lucide="${iconName}"></i>`);
     btn.title = title;
     btn.setAttribute('aria-label', title);
     btn.disabled = true;
@@ -2963,7 +2964,7 @@ function renderUrlPane(pane, url) {
   openLink.rel = 'noopener noreferrer';
   openLink.title = '在新窗口打开';
   openLink.setAttribute('aria-label', '在新窗口打开');
-  openLink.innerHTML = '<i data-lucide="external-link"></i>';
+  setHtmlTree(openLink, '<i data-lucide="external-link"></i>');
 
   const navMoreBtn = document.createElement('button');
   navMoreBtn.type = 'button';
@@ -2971,7 +2972,7 @@ function renderUrlPane(pane, url) {
   navMoreBtn.title = '更多导航';
   navMoreBtn.setAttribute('aria-label', '更多导航');
   navMoreBtn.setAttribute('aria-expanded', 'false');
-  navMoreBtn.innerHTML = '<i data-lucide="ellipsis"></i>';
+  setHtmlTree(navMoreBtn, '<i data-lucide="ellipsis"></i>');
 
   const navMoreMenu = document.createElement('div');
   navMoreMenu.className = 'live-viewer-more-menu live-viewer-more-menu--left nf-glass';
@@ -3409,6 +3410,59 @@ const backgroundOpenRequests = new Map();
  *  恒带 fileContentBroadcast=true（explorer 全局处理器默认参数）——不抹除会被
  *  :2773 挡住激活（人点 = 明确的切换意图，必须切）。键命中才动作，认领即删。 */
 const explicitOpenRequests = new Map();
+
+// ── #5102 「查看」乐观打开（CU / BU 只读查看页）──────────────────────────────
+// 作者 08:42 补充需求：点击「查看」后立即开标签页（不等后端 / 实时通道就绪），内容随后填充
+// （加载态 → 实时画面）；失败有明确态（可读原因 + 重试），不是空白页。范式同
+// openOptimisticFile（点击瞬间同步 openTab + renderProgressPane，再异步取票/渲染）。
+/** 点击瞬间同步建签（或聚焦已有签）并挂加载占位；ticket 到达后由查看器 replaceChildren 填充。 */
+export function openOptimisticWatchTab({ id, itemType, title }) {
+  if (!id) return null;
+  if (!isCanvasOpen()) openCanvas();
+  const fallbackTitle = itemType === 'cu-watch'
+    ? (t('cuWatch.tabTitle') || 'CU 窗口只读观察')
+    : (title || t('browserWatch.tabTitle', { name: '' }) || '浏览器只读观察');
+  let entry = tabs.get(id);
+  if (!entry) {
+    entry = openTab(id, title || fallbackTitle, { type: itemType, pinned: true });
+  } else {
+    setActiveTab(id);
+  }
+  if (!entry) return null;
+  entry._watchPending = true;
+  entry._watchState = 'loading';
+  if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'loading';
+  renderProgressPane(entry.paneEl, t('liveSessions.openingWatch') || '正在打开现场…');
+  if (activeTabId === id) renderCanvasHeader();
+  return entry;
+}
+
+/** 已存在签则幂等聚焦（单目标点击不叠第二签）；返回 entry 或 null。 */
+export function focusWatchTab(id) {
+  const entry = tabs.get(id);
+  if (!entry) return null;
+  if (!isCanvasOpen()) openCanvas();
+  setActiveTab(id);
+  return entry;
+}
+
+/** 取票失败 / 超时：在已开占位签内给明确失败态 + 重试（不空白、不静默）。 */
+export function failWatchTab(id, message, onRetry) {
+  const entry = tabs.get(id);
+  if (!entry || !entry.paneEl) return;
+  entry._watchPending = false;
+  entry._watchState = 'failed';
+  entry.paneEl.dataset.liveWatchState = 'failed';
+  const reason = String(message || '').trim() || t('liveSessions.watchFailed') || '无法打开现场';
+  renderProgressFailure(entry.paneEl, new Error(reason), entry.title || '', () => {
+    if (!entry.paneEl?.isConnected || tabs.get(id) !== entry) return;
+    entry._watchPending = true;
+    entry._watchState = 'loading';
+    entry.paneEl.dataset.liveWatchState = 'loading';
+    renderProgressPane(entry.paneEl, t('liveSessions.openingWatch') || '正在打开现场…');
+    if (typeof onRetry === 'function') onRetry();
+  });
+}
 
 /** Open a file or workspace item in a Canvas tab.
  *  Uses the file viewer registry for rendering all file types.
@@ -4339,7 +4393,7 @@ function initDeck() {
   deckFab.setAttribute('aria-pressed', 'false');
   deckFab.setAttribute('title', t('canvas.stackToggle'));
   deckFab.setAttribute('aria-label', '叠卡切换');
-  deckFab.innerHTML = DECK_ICONS.deck;
+  setHtmlTree(deckFab, DECK_ICONS.deck);
 
   trPill.append(deckFab, filterBtn);
 
@@ -4635,7 +4689,7 @@ function syncHeaderActions() {
     closeBtn.id = 'canvas-head-close';
     closeBtn.className = 'g2-fab canvas-button';   // 左移批：材质/尺寸与堆叠钮同款（左右对称判据）
     /** @type {HTMLButtonElement} */ (closeBtn).type = 'button';
-    closeBtn.innerHTML = HEAD_CLOSE_SVG;
+    setHtmlTree(closeBtn, HEAD_CLOSE_SVG);
     closeBtn.setAttribute('title', t('canvas.closeTab'));
     closeBtn.setAttribute('aria-label', t('canvas.closeTab'));
     closeBtn.addEventListener('click', (e) => {
@@ -4914,8 +4968,7 @@ function deckMakeCardEl(entry, r, cls) {
     card.dataset.focusKey = `deck:${entry.id}`;
     card.tabIndex = -1;
   }
-  card.innerHTML =
-    '<div class="card-top">' +
+  setHtmlTree(card, '<div class="card-top">' +
       '<span class="n-icon">' + deckIconOf(family) + '</span>' +
       '<span class="n-dot"></span>' +
       '<span class="n-text">' + escapeDeckText(entry.title || entry.id) + '</span>' +
@@ -4928,7 +4981,7 @@ function deckMakeCardEl(entry, r, cls) {
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' +
       '</button>' +
     '</div>' +
-    '<div class="card-shade"></div>';
+    '<div class="card-shade"></div>');
   /* UI 批⑧：环卡卡头独立/合并 toggle（文件卡；× 左侧同族小钮）。 */
   if (entry.absPath) {
     const pop = document.createElement('button');
@@ -4936,7 +4989,7 @@ function deckMakeCardEl(entry, r, cls) {
     pop.className = 'deck-card-pop canvas-button ui-pill-btn';
     pop.title = '独立窗口打开';
     pop.setAttribute('aria-label', '独立窗口打开');
-    pop.innerHTML = CARD_POP_SVG;
+    setHtmlTree(pop, CARD_POP_SVG);
     pop.addEventListener('pointerdown', (e) => e.stopPropagation());
     pop.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -5287,7 +5340,7 @@ function deckLiveSync() {
     if (!slot) continue;
     slot.dataset.snap = 'pending';                // 重建（保留 mock 兜底可见）
     slot.classList.remove('has-snap');
-    slot.innerHTML = deckThumbMock(deckTypeFamily(tabs.get(id)));
+    setHtmlTree(slot, deckThumbMock(deckTypeFamily(tabs.get(id))));
     deckSnapshots.delete(id);
     deckMountSnapshot(el, id);
   }
@@ -6634,8 +6687,8 @@ function initCapsuleRing() {
       b.setAttribute('role', 'button');
       b.dataset.tabId = id;
       const title = entry.title || entry.id;
-      b.innerHTML = '<span class="cr-icon">' + deckIconOf(deckTypeFamily(entry)) + '</span>' +
-        '<span class="cr-dot"></span><span class="cr-name"></span>';
+      setHtmlTree(b, '<span class="cr-icon">' + deckIconOf(deckTypeFamily(entry)) + '</span>' +
+        '<span class="cr-dot"></span><span class="cr-name"></span>');
       if (entry.buStatus === 'takingOver' || entry.buStatus === 'pending') {
         const badge = document.createElement('span');
         badge.className = 'bu-header-status';
@@ -7846,7 +7899,7 @@ function initCardWindowMode() {
     b.id = 'canvas-merge-btn';
     b.title = '合并回主窗';
     b.setAttribute('aria-label', '合并回主窗');
-    b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><path d="M14 10 21 3"/><path d="M3 21l7-7"/></svg>';
+    setHtmlTree(b, '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><path d="M14 10 21 3"/><path d="M3 21l7-7"/></svg>');
     b.addEventListener('click', () => requestMergeSelf());
     hdr.appendChild(b);
   }

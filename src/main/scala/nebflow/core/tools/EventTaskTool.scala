@@ -8,68 +8,12 @@ import nebflow.core.eventtask.*
 
 import java.time.Instant
 
-object EventTaskTool extends Tool:
-  val name: String = "EventTask"
-
-  val description: String =
-    """Manage unified event-triggered tasks (scheduled, conditional, heartbeat).
-      |Actions:
-      |  - create: create a scheduled, conditional (sh / git-tip / task-terminal), or heartbeat event task.
-      |  - list: list all event tasks with kind, status, trigger spec, and nextTriggerAt.
-      |  - pause: pause a running event task by id.
-      |  - resume: resume a paused event task by id.
-      |  - cancel: cancel an event task by id (marks completed and stops future triggers).
-      |Note: human todos are managed exclusively via the UI; this tool never writes todos.""".stripMargin
-
-  val inputSchema: JsonObject = JsonObject(
-    "type" -> Json.fromString("object"),
-    "properties" -> Json.obj(
-      "action" -> Json.obj(
-        "type" -> Json.fromString("string"),
-        "enum" -> Json.arr(
-          Json.fromString("create"),
-          Json.fromString("list"),
-          Json.fromString("pause"),
-          Json.fromString("resume"),
-          Json.fromString("cancel")
-        )
-      ),
-      "id" -> Json.obj("type" -> Json.fromString("string")),
-      "kind" -> Json.obj(
-        "type" -> Json.fromString("string"),
-        "enum" -> Json.arr(
-          Json.fromString("scheduled"),
-          Json.fromString("conditional"),
-          Json.fromString("heartbeat")
-        )
-      ),
-      "title" -> Json.obj("type" -> Json.fromString("string")),
-      "content" -> Json.obj("type" -> Json.fromString("string")),
-      "detail" -> Json.obj("type" -> Json.fromString("string")),
-      "name" -> Json.obj("type" -> Json.fromString("string")),
-      "triggerAt" -> Json.obj(
-        "type" -> Json.fromString("string"),
-        "description" -> Json.fromString("ISO-8601 timestamp or epoch millis")
-      ),
-      "delaySeconds" -> Json.obj("type" -> Json.fromString("integer")),
-      "repeat" -> Json
-        .obj("type" -> Json.fromString("string"), "description" -> Json.fromString("hourly | daily | weekly")),
-      "cron" -> Json.obj(
-        "type" -> Json.fromString("string"),
-        "description" -> Json.fromString("Standard 5-field cron expression: minute hour dayOfMonth month dayOfWeek")
-      ),
-      "condition" -> Json.obj(
-        "type" -> Json.fromString("string"),
-        "description" -> Json.fromString("sh probe, git-tip:<repo>[#<branch>], or task-terminal:<project>:<nodeId>")
-      ),
-      "intervalSeconds" -> Json.obj(
-        "type" -> Json.fromString("integer"),
-        "description" -> Json.fromString("Interval in seconds for heartbeat or conditional re-check")
-      ),
-      "referencePath" -> Json.obj("type" -> Json.fromString("string"))
-    ),
-    "required" -> Json.arr(Json.fromString("action"))
-  )
+/**
+ * Internal EventTask operations. `EventTask` is no longer a registered / granted
+ * tool: the model-visible entry is `Schedule` (ScheduleTool forwards its
+ * list/cancel/create legs here). Plain helper object, not a Tool implementation.
+ */
+object EventTaskTool:
 
   private def parseTriggerAt(input: JsonObject, now: Long): Either[String, Long] =
     input("delaySeconds").flatMap(_.asNumber).flatMap(_.toLong) match
@@ -100,17 +44,6 @@ object EventTaskTool extends Tool:
             input("triggerAt").flatMap(_.asNumber).flatMap(_.toLong) match
               case Some(ms) => Right(ms)
               case None => Right(now)
-
-  def summarize(input: JsonObject): String =
-    val action = input("action").flatMap(_.asString).getOrElse("list")
-    val idOpt = input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty)
-    idOpt match
-      case Some(id) => s"EventTask($action $id)"
-      case None => s"EventTask($action)"
-
-  def summarizeResult(input: JsonObject, result: String): String =
-    val action = input("action").flatMap(_.asString).getOrElse("list")
-    s"EventTask($action): ${result.linesIterator.nextOption().getOrElse("").take(60)}"
 
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     ctx.sharedResources match

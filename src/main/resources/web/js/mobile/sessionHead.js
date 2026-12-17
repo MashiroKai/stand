@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/sessionHead.js — 会话页头同构批（件二+件三，作者令 2026-11-02）：
 // 悬浮身份头的**唯一组件工厂**（四种会话同形）。
 //
@@ -73,11 +74,11 @@ export function createSessionIdentityHead({ avatar, name, nameEl: givenName, sub
   if (rightKind === 'search') {
     moreBtn.className = 'mh-chrome-btn g2-fab';
     moreBtn.dataset.chrome = 'search';
-    moreBtn.innerHTML = '<i data-lucide="search"></i>';
+    setHtmlTree(moreBtn, '<i data-lucide="search"></i>');
   } else {
     moreBtn.className = 'mh-sess-more g2-fab';
     moreBtn.dataset.sessMore = '1';
-    moreBtn.innerHTML = '<i data-lucide="more-horizontal"></i>';
+    setHtmlTree(moreBtn, '<i data-lucide="more-horizontal"></i>');
   }
   moreBtn.title = moreTitle;
   moreBtn.setAttribute('aria-label', moreTitle);

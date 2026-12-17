@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // delegateChainView.js — S10 per-task 链视图 ＋ S11 结构总视图
 //（#1228 换源接线批 · projects 标签页就地视图新分支 `delegate-chain`）。
 //
@@ -177,7 +178,7 @@ function openPane(mode, taskKey, summary, opts = {}) {
     // (this view layer); .flowmap-summary is engine-owned — the map render writes
     // the classic counts line into it (renderFlowMap single writer). The view
     // filter toggle self-inserts after the back button (flowMapTab seam).
-    pane.innerHTML = `
+    setHtmlTree(pane, `
       <div class="flowmap-nav-bar">
         <button class="flowmap-back-btn" data-back-to-tasks type="button" aria-label="${esc(backLabel)}">
           ${backIcon}<span class="flowmap-back-name">${esc(backLabel)}</span>
@@ -185,7 +186,7 @@ function openPane(mode, taskKey, summary, opts = {}) {
         <span class="delegate-chain-title">${esc(summary || '')}</span>
         <span class="flowmap-summary flowmap-nav-summary" aria-live="polite"></span>
       </div>
-      <div class="${BODY_SEL.slice(1)} delegate-mode-${mode === 'task' ? 'task' : 'structure'}"></div>`;
+      <div class="${BODY_SEL.slice(1)} delegate-mode-${mode === 'task' ? 'task' : 'structure'}"></div>`);
     pane.querySelector('[data-back-to-tasks]').addEventListener('click', (e) => {
       e.stopPropagation();
       if (opts.backTo === 'structure') openDelegateChainStructure(); // 历史态 L1 → 回抽屉所在 L2
@@ -249,7 +250,7 @@ function renderTaskBody(pane, key, opts = {}) {
   // projection is empty (pre-spawn record / star delegate with zero flow steps)
   // still maps: the driver renders the root from the row projection + children.
   if (!chain) {
-    body.innerHTML = '';
+    setHtmlTree(body, '');
     // fail-soft（FSM loaderr 终态）：行保留（面板不受影响）+ 本态可重试。读口
     // catch→null 同纪律；镜像补拉（provider lazy 拉取——含归档历史键）到达即重渲。
     pane.dataset.delegateTaskSoft = '1';
@@ -275,7 +276,7 @@ function renderTaskBody(pane, key, opts = {}) {
   // baseline (unchanged data ⇒ zero DOM writes, zero replayed animations).
   let host = body.querySelector('.delegate-flowmap-host');
   if (!host) {
-    body.innerHTML = '';
+    setHtmlTree(body, '');
     host = document.createElement('div');
     host.className = 'delegate-flowmap-host';
     body.appendChild(host);
@@ -310,7 +311,7 @@ function renderStructureBody(pane) {
   const body = pane.querySelector(BODY_SEL);
   if (!body) return;
   const projectFilter = String(pane.dataset.delegateKey || '');
-  body.innerHTML = '';
+  setHtmlTree(body, '');
   const allRows = listDelegateRows();
   const rows = projectFilter
     ? allRows.filter((r) => String((r && r.project) || '') === projectFilter)
@@ -356,7 +357,7 @@ function renderStructureBody(pane) {
         const icon = document.createElement('span');
         icon.className = 'delegate-seat-executor';
         icon.setAttribute('aria-hidden', 'true');
-        icon.innerHTML = executorIcon(execId, 12);
+        setHtmlTree(icon, executorIcon(execId, 12));
         el.appendChild(icon);
       }
       const val = document.createElement('span');
@@ -412,13 +413,13 @@ function renderStructureBody(pane) {
       });
       const holder = document.createElement('div');
       holder.className = 'delegate-chain-card';
-      holder.innerHTML = nodeHtml(payload, { x: 0, y: 0, h: 0 }, 0, null, {
+      setHtmlTree(holder, nodeHtml(payload, { x: 0, y: 0, h: 0 }, 0, null, {
         plain: true,
         // head 行首 = 执行器徽标（内部执行器去重留空，九点②）＋ 子代理/flow
         // 徽标（§D：与 §B 行内徽标同件同语义）。
         headPrefix: executorHeadHtml(r.executor) + cardBadgesHtml(r),
         subText: String(r.project || ''),
-      });
+      }));
       const card = holder.firstElementChild;
       if (card) {
         const external = r.external === true;
@@ -651,7 +652,7 @@ export function attachStructureArchive(body) {
   fab.setAttribute('aria-expanded', 'false');
   fab.title = t('delegate.archive.drawerTitle');
   fab.setAttribute('aria-label', fab.title);
-  fab.innerHTML = `${STRUCT_ARCHIVE_ICON}<span class="delegate-archive-badge" hidden></span>`;
+  setHtmlTree(fab, `${STRUCT_ARCHIVE_ICON}<span class="delegate-archive-badge" hidden></span>`);
   body.appendChild(fab);
 
   const drawer = document.createElement('div');
@@ -675,9 +676,9 @@ export function attachStructureArchive(body) {
    *  流程图 →（历史态 L1，返回回本抽屉所在 L2）。阶段②：原「恢复」动作（反归档）
    *  随手动归档退役删除——本抽屉为只读历史窗。 */
   const loadRows = async () => {
-    drawer.innerHTML = `<div class="delegate-archive-empty">…</div>`;
+    setHtmlTree(drawer, `<div class="delegate-archive-empty">…</div>`);
     const rows = await fetchArchivedDelegates();
-    drawer.innerHTML = '';
+    setHtmlTree(drawer, '');
     const head = document.createElement('div');
     head.className = 'delegate-archive-drawer-head';
     const close = document.createElement('button');
@@ -685,7 +686,7 @@ export function attachStructureArchive(body) {
     close.className = 'delegate-archive-drawer-close ds-close-btn ui-close-btn nf-glass';
     close.title = t('delegate.archive.drawerTitle');
     close.setAttribute('aria-label', t('delegate.archive.drawerTitle'));
-    close.innerHTML = nfIconHtml('delete', 12);
+    setHtmlTree(close, nfIconHtml('delete', 12));
     close.addEventListener('click', () => {
       drawer.hidden = true;
       fab.classList.remove('active');

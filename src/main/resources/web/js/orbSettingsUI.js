@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // orbSettingsUI.js — settings "外观" section for the micOrb palette preset
 // system (v8.3.0; design 20260902_micorb-presets-design.md §4/§5, author
 // rulings 2026-09-02 20:59).
@@ -174,7 +175,7 @@ export function bindAppearanceEvents(root) {
   };
   const refresh = () => {
     const parent = body.parentElement;
-    parent.innerHTML = renderAppearanceSection();
+    setHtmlTree(parent, renderAppearanceSection());
     bindAppearanceEvents(parent);
   };
 

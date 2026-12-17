@@ -16,21 +16,23 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
 
   private val PascalCasePattern = "^[A-Z][A-Za-z0-9]*$".r
 
-  test("Phase 3 tool naming: ChatHistorySearch, SendMessage, Card are registered; HandoffToBot is compat-only"):
-    Set("ChatHistorySearch", "SendMessage", "Card").foreach { name =>
+  test("tool naming: SendMessage, Card, ConversationSearch are registered; HandoffToBot/ChatHistorySearch are retired"):
+    Set("SendMessage", "Card", "ConversationSearch").foreach { name =>
       assert(PascalCasePattern.matches(name), s"tool name '$name' must be PascalCase")
       assert(ToolRegistry.TOOL_MAP.contains(name), s"tool '$name' must be registered")
     }
-    assert(!ToolRegistry.ALL_TOOLS.exists(_.name == "HandoffToBot"), "HandoffToBot must not be exposed in ALL_TOOLS")
-    assert(!ToolRegistry.builtinToolNames.contains("HandoffToBot"), "HandoffToBot must not be in builtinToolNames")
-    assertEquals(ToolRegistry.lookupTool("HandoffToBot"), Some(HandoffToBotTool))
+    List("HandoffToBot", "ChatHistorySearch", "SocialRead", "message_record_search").foreach { name =>
+      assert(!ToolRegistry.ALL_TOOLS.exists(_.name == name), s"$name must not be exposed in ALL_TOOLS")
+      assert(!ToolRegistry.builtinToolNames.contains(name), s"$name must not be in builtinToolNames")
+      assertEquals(ToolRegistry.lookupTool(name), None)
+    }
 
   test(
-    "Temp and Canvas Ask allowlists carry kernel base + ChatHistorySearch + SendMessage + Card with Pop on Temp only"
+    "Temp and Canvas Ask allowlists carry kernel base + ConversationSearch + SendMessage + Card with Pop on Temp only"
   ):
     val expectedBase = Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
     val expectedShared =
-      expectedBase ++ Set("WebSearch", "WebFetch", "ChatHistorySearch", "SocialRead", "SendMessage", "Card")
+      expectedBase ++ Set("WebSearch", "WebFetch", "ConversationSearch", "SendMessage", "Card")
     assertEquals(AskSessions.TempSessionAllowedTools, expectedShared ++ Set("AskUserQuestion", "Pop"))
     assert(AskSessions.TempSessionAllowedTools.contains("Card"), "Card must be in TempSessionAllowedTools")
     assert(AskSessions.TempSessionAllowedTools.contains("Pop"), "Pop must stay in TempSessionAllowedTools")
@@ -44,15 +46,15 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assert(!AskSessions.AllowedTools.contains(name), s"$name must not be in AskSessions.AllowedTools")
     }
 
-  test("ChatHistorySearchTool refuses unauthorized sessions"):
+  test("ChatHistorySearchCore refuses unauthorized sessions"):
     val ctx = ToolContext(projectRoot = "/tmp", sessionId = Some("delegate-12345678"))
-    val res = ChatHistorySearchTool
+    val res = ChatHistorySearchCore
       .call(JsonObject("query" -> "hello".asJson), ctx)
       .unsafeRunSync()
     assert(res.isLeft)
     assert(res.left.toOption.exists(_.message.contains("CHAT_HISTORY_SEARCH_FORBIDDEN")))
 
-  test("ChatHistorySearchTool searches friend and group scopes via FriendServicePort"):
+  test("ChatHistorySearchCore searches friend and group scopes via FriendServicePort"):
     val fakeFriendService = new FriendServicePort:
       override def searchUser(q: String): IO[Either[String, Json]] = IO.pure(Right(Json.Null))
       override def sendAsAgent(
@@ -119,7 +121,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       sharedResources = Some(runtimeStub)
     )
 
-    val friendRes = ChatHistorySearchTool
+    val friendRes = ChatHistorySearchCore
       .executeSearch("hello", "friend", None, None, None, None, 10, ctx)
       .unsafeRunSync()
     assert(friendRes.isRight, clue(friendRes))
@@ -129,7 +131,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
     assertEquals(friendHits.head.hcursor.downField("scope").as[String].toOption, Some("friend"))
     assertEquals(friendHits.head.hcursor.downField("sourceName").as[String].toOption, Some("Alice"))
 
-    val groupRes = ChatHistorySearchTool
+    val groupRes = ChatHistorySearchCore
       .executeSearch("hello", "group", None, None, None, None, 10, ctx)
       .unsafeRunSync()
     assert(groupRes.isRight, clue(groupRes))
@@ -139,7 +141,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
     assertEquals(groupHits.head.hcursor.downField("scope").as[String].toOption, Some("group"))
     assertEquals(groupHits.head.hcursor.downField("sourceName").as[String].toOption, Some("DevGroup"))
 
-  test("HandoffToBotTool delivers to explicit Bot and emits receipt sentinel, and handles Canvas Ask M:N"):
+  test("BotHandoff delivers to explicit Bot and emits receipt sentinel, and handles Canvas Ask M:N"):
     val tmpDir = os.Path(Files.createTempDirectory("bot-phase3-handoff-"))
     try
       val botStore = new BotStore(tmpDir / "bots.json")
@@ -163,7 +165,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       val askCtx = ToolContext(projectRoot = "/tmp", sessionId = Some("ask-12345678"))
 
       // 1. Explicit targetBotId
-      val res1 = HandoffToBotTool
+      val res1 = BotHandoff
         .executeHandoff(
           targetBotId = Some(b1.id),
           targetBotName = None,
@@ -176,8 +178,8 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         .unsafeRunSync()
       assert(res1.isRight, clue(res1))
       val out1 = res1.toOption.get
-      assert(out1.startsWith(HandoffToBotTool.ReceiptSentinel))
-      val json1 = io.circe.parser.parse(out1.stripPrefix(HandoffToBotTool.ReceiptSentinel)).toOption.get
+      assert(out1.startsWith(BotHandoff.ReceiptSentinel))
+      val json1 = io.circe.parser.parse(out1.stripPrefix(BotHandoff.ReceiptSentinel)).toOption.get
       assertEquals(json1.hcursor.downField("status").as[String].toOption, Some("delivered"))
       assertEquals(
         json1.hcursor.downField("handoffReceipt").downField("botId").as[String].toOption,
@@ -187,7 +189,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(deliveredTo.head.targetSessionId, b1.sessionId)
 
       // 2. Canvas Ask auto-resolves single project-bound Bot when target omitted
-      val resAuto = HandoffToBotTool
+      val resAuto = BotHandoff
         .executeHandoff(
           targetBotId = None,
           targetBotName = None,
@@ -204,7 +206,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(deliveredTo.last.targetBotId, b2.id)
 
       // 3. Multiple bound Bots -> selection_required with candidates
-      val resMulti = HandoffToBotTool
+      val resMulti = BotHandoff
         .executeHandoff(
           targetBotId = None,
           targetBotName = None,
@@ -227,7 +229,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       HandoffToBotPort.clear()
       os.remove.all(tmpDir)
 
-  test("HandoffToBotTool.confirmSelection is one-shot idempotent and persists consumed state"):
+  test("BotHandoff.confirmSelection is one-shot idempotent and persists consumed state"):
     val tmpDir = os.temp.dir(prefix = "handoff-oneshot-spec-")
     val botStore = new BotStore(tmpDir / "bots.json")
     val delivered = scala.collection.mutable.ListBuffer.empty[HandoffToBotPort.Request]
@@ -291,7 +293,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       val deliverFn: HandoffToBotPort.Request => IO[Either[ToolError, String]] =
         req => IO { delivered += req; Right("ok") }
 
-      val first = HandoffToBotTool
+      val first = BotHandoff
         .confirmSelection(
           sessionId = "sess-1",
           handoffId = hid1,
@@ -304,7 +306,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
           deliverOverride = Some(deliverFn)
         )
         .unsafeRunSync()
-      assert(first.isInstanceOf[HandoffToBotTool.SelectionOutcome.Delivered], clue(first))
+      assert(first.isInstanceOf[BotHandoff.SelectionOutcome.Delivered], clue(first))
       assertEquals(delivered.size, 1)
       assertEquals(delivered.head.targetBotId, b1.id)
 
@@ -316,11 +318,11 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(updatedJson.hcursor.downField("consumed").as[Boolean].toOption, Some(true))
       assertEquals(updatedJson.hcursor.downField("selectedBotId").as[String].toOption, Some(b1.id))
       assert(
-        msgsAfter(1).asInstanceOf[nebflow.shared.UiMessage.Tool].content.startsWith(HandoffToBotTool.ReceiptSentinel)
+        msgsAfter(1).asInstanceOf[nebflow.shared.UiMessage.Tool].content.startsWith(BotHandoff.ReceiptSentinel)
       )
 
       // Second call (duplicate click / replay) is rejected without calling deliver again
-      val second = HandoffToBotTool
+      val second = BotHandoff
         .confirmSelection(
           sessionId = "sess-1",
           handoffId = hid1,
@@ -333,7 +335,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
           deliverOverride = Some(deliverFn)
         )
         .unsafeRunSync()
-      assert(second.isInstanceOf[HandoffToBotTool.SelectionOutcome.AlreadyConsumed], clue(second))
+      assert(second.isInstanceOf[BotHandoff.SelectionOutcome.AlreadyConsumed], clue(second))
       assertEquals(delivered.size, 1)
 
       // Persisted consumed state (e.g. after server restart with fresh handoffId) also blocks replay
@@ -347,7 +349,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
           List(nebflow.shared.UiMessage.Tool("HandoffToBot", "select", preConsumed.spaces2))
         )
         .unsafeRunSync()
-      val third = HandoffToBotTool
+      val third = BotHandoff
         .confirmSelection(
           sessionId = "sess-1",
           handoffId = hid2,
@@ -360,11 +362,11 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
           deliverOverride = Some(deliverFn)
         )
         .unsafeRunSync()
-      assert(third.isInstanceOf[HandoffToBotTool.SelectionOutcome.AlreadyConsumed], clue(third))
+      assert(third.isInstanceOf[BotHandoff.SelectionOutcome.AlreadyConsumed], clue(third))
       assertEquals(delivered.size, 1)
     finally os.remove.all(tmpDir)
 
-  test("Temp session is authorized for HandoffToBotTool and delivers to custom Bot and default Bot"):
+  test("Temp session is authorized for BotHandoff and delivers to custom Bot and default Bot"):
     val tmpDir = os.Path(Files.createTempDirectory("temp-handoff-"))
     try
       val botStore = new BotStore(tmpDir / "bots.json")
@@ -393,9 +395,9 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         sessionId = Some("temp-sess-999"),
         agentDef = None
       )
-      assert(!tempCtx.isNebulaRoot, "temp session must not be treated as Nebula root")
+      assert(!tempCtx.isMainBot, "temp session must not be treated as Nebula root")
 
-      val callCheck = HandoffToBotTool
+      val callCheck = BotHandoff
         .call(
           JsonObject(
             "targetBotId" -> "missing-bot".asJson,
@@ -410,7 +412,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         s"temp session must pass HANDOFF_TO_BOT_FORBIDDEN gate: $callCheck"
       )
 
-      val resCustom = HandoffToBotTool
+      val resCustom = BotHandoff
         .executeHandoff(
           targetBotId = Some(psCube.id),
           targetBotName = None,
@@ -422,9 +424,9 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         )
         .unsafeRunSync()
       assert(resCustom.isRight, clue(resCustom))
-      assert(resCustom.toOption.get.startsWith(HandoffToBotTool.ReceiptSentinel))
+      assert(resCustom.toOption.get.startsWith(BotHandoff.ReceiptSentinel))
 
-      val resDefault = HandoffToBotTool
+      val resDefault = BotHandoff
         .executeHandoff(
           targetBotId = None,
           targetBotName = Some("Stand"),
@@ -439,11 +441,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(delivered.map(_.targetSessionId).toList, List(psCube.sessionId, defaultBot.sessionId))
     finally os.remove.all(tmpDir)
 
-  test("HandoffToBot description documents delivered semantics, reply obligation, and Mail nudge"):
-    val desc = HandoffToBotTool.description
-    assert(desc.contains("delivered"), desc)
-    assert(desc.contains("回执义务"), desc)
-    assert(desc.contains("Mail(address=botSessionId)"), desc)
+  // HandoffToBot description 随工具壳退役删除（模型面唯一交办入口 = SendMessage(to="bot:...")）。
 
   test(
     "BOT-HANDOFF-BIDIRECTIONAL-01: HandoffToBot envelope carries replyTo and reply line while preserving legacy format"
@@ -470,7 +468,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
         agentDef = Some(nebflow.actor.AgentDef(name = "Nebula", description = "", tools = Nil))
       )
 
-      val res = HandoffToBotTool
+      val res = BotHandoff
         .executeHandoff(
           targetBotId = Some(spider.id),
           targetBotName = None,
@@ -484,8 +482,8 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
 
       assert(res.isRight, clue(res))
       val raw = res.toOption.get
-      assert(raw.startsWith(HandoffToBotTool.ReceiptSentinel))
-      val receiptJson = io.circe.parser.parse(raw.stripPrefix(HandoffToBotTool.ReceiptSentinel)).toOption.get
+      assert(raw.startsWith(BotHandoff.ReceiptSentinel))
+      val receiptJson = io.circe.parser.parse(raw.stripPrefix(BotHandoff.ReceiptSentinel)).toOption.get
       val receiptCursor = receiptJson.hcursor.downField("handoffReceipt")
       assertEquals(receiptCursor.downField("replyTo").as[String].toOption, Some(sourceSid))
       assertEquals(receiptCursor.downField("botId").as[String].toOption, Some(spider.id))
@@ -495,7 +493,7 @@ final class BotPhase3ToolsSpec extends munit.FunSuite:
       assertEquals(captured.size, 1)
       val req = captured.head
       assertEquals(req.replyTo, sourceSid)
-      val (rendered, metadata) = HandoffToBotTool.renderHandoffEnvelope(req)
+      val (rendered, metadata) = BotHandoff.renderHandoffEnvelope(req)
       assert(rendered.startsWith(s"来自会话转交（$sourceSid）"), rendered)
       assert(rendered.contains("【任务】调研双向交接"), rendered)
       assert(rendered.contains("· 详情：核查回执地址与投递链路"), rendered)

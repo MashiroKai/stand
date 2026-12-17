@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // flowMapArchive.js — Flow Map 归档面板（v4 单源收口：链级抽象 P0，
 //   设计 20260910_flowmap-chain-abstraction-spec.md §4.2/§7-B）。
 //
@@ -595,7 +596,7 @@ export function ensureArchiveLayer(host, container, project, opts = {}) {
   if (!layer || !layer.isConnected || layer.parentElement !== host) {
     if (layer) layer.remove();
     const holder = document.createElement('div');
-    holder.innerHTML = LAYER_HTML;
+    setHtmlTree(holder, LAYER_HTML);
     layer = /** @type {HTMLElement} */ (holder.firstElementChild);
     // aria-controls 指向本层面板（多视图并存 id 唯一）
     const panelId = `fm-archive-panel-${++layerSeq}`;
@@ -749,9 +750,9 @@ function renderArchiveUi(/** @type {LayerCtx} */ ctx, opts = {}) {
   const s = storeOf(ctx.project);
   const entries = panelChains(s);
   const totalNodes = entries.reduce((m, c) => m + c.nodeCount, 0);
-  ctx.panelBody.innerHTML = entries.length
+  setHtmlTree(ctx.panelBody, entries.length
     ? entries.map(entryHtml).join('')
-    : `<div class="fm-panel-empty" data-cv-hint="empty">${esc(t('flowmap.archive.empty'))}</div>`;
+    : `<div class="fm-panel-empty" data-cv-hint="empty">${esc(t('flowmap.archive.empty'))}</div>`);
   if (s.expandedEntry) {
     const el = ctx.panelBody.querySelector(`.fm-entry[data-chain-id="${CSS.escape(s.expandedEntry)}"]`);
     if (el) {
@@ -918,7 +919,7 @@ function renderDetail(/** @type {LayerCtx} */ ctx, /** @type {ChainMember} */ n)
   const stEl = ctx.detail.querySelector('.fm-detail-st');
   if (stEl) {
     stEl.className = 'fm-detail-st ' + statusClass(st);
-    stEl.innerHTML = ST_SVG[/** @type {'completed'} */ (st)] || '';
+    setHtmlTree(stEl, ST_SVG[/** @type {'completed'} */ (st)] || '');
   }
   ctx.detailTitle.textContent = String(n.name || n.id);
   // 描述区块（2026-09-06 显示优化批）：description 已在载荷（flowmap-slim 契约，
@@ -1056,7 +1057,7 @@ function renderDetail(/** @type {LayerCtx} */ ctx, /** @type {ChainMember} */ n)
   } else {
     resultHtml = emptyStateHtml();
   }
-  ctx.detailBody.innerHTML = `
+  setHtmlTree(ctx.detailBody, `
     <div class="fm-detail-meta">${metaRows}</div>
     ${descText ? `<div class="fm-detail-desc">${esc(descText)}</div>` : ''}
     ${blockedPanel}
@@ -1065,7 +1066,7 @@ function renderDetail(/** @type {LayerCtx} */ ctx, /** @type {ChainMember} */ n)
     ${execHtml}
     ${taskText ? `<div class="fm-detail-sec">${esc(t('flowmap.archive.taskLabel'))}</div><div class="fm-detail-task">${esc(taskText)}</div>` : ''}
     <div class="fm-detail-sec">${esc(t('flowmap.archive.resultLabel'))}</div>
-    <div class="fm-detail-result fm-md">${resultHtml}</div>`;
+    <div class="fm-detail-result fm-md">${resultHtml}</div>`);
   // 初始状态落地（2026-09-11 fmresult 批）：有全文待取 → loading（占位，**必须**
   // 被 loaded/empty/error 替换）；无全文 → empty（已是终态，不发请求）。
   markResultState(ctx, fb || hasResult ? RESULT_LOADING : RESULT_EMPTY);
@@ -1215,7 +1216,7 @@ function applyFullResult(/** @type {LayerCtx} */ ctx, /** @type {number} */ seq,
     slot.dataset.fmResultState = RESULT_LOADED;
     return;
   }
-  slot.innerHTML = resultInnerHtml(full);
+  setHtmlTree(slot, resultInnerHtml(full));
   // markdown 渲染为空（全文存在但渲染不出内容）→ empty 而非 loaded：状态诚实。
   slot.dataset.fmResultState = slot.querySelector('.md-empty') ? RESULT_EMPTY : RESULT_LOADED;
 }
@@ -1229,7 +1230,7 @@ function applyNoResult(/** @type {LayerCtx} */ ctx, /** @type {number} */ seq) {
   const slot = resultSlot(ctx);
   if (!slot) return;
   if (slot === blockedRawEl(ctx)) slot.textContent = t('flowmap.archive.noResult'); // 原文区 = textContent 宿主（无 HTML 解析）
-  else slot.innerHTML = emptyStateHtml();
+  else setHtmlTree(slot, emptyStateHtml());
   slot.dataset.fmResultState = RESULT_EMPTY;
 }
 
@@ -1241,7 +1242,7 @@ function applyResultError(/** @type {LayerCtx} */ ctx, /** @type {number} */ seq
   const slot = resultSlot(ctx);
   if (!slot) return;
   if (slot === blockedRawEl(ctx)) slot.textContent = resultErrorText(state, status);
-  else slot.innerHTML = resultErrorHtml(state, status);
+  else setHtmlTree(slot, resultErrorHtml(state, status));
   slot.dataset.fmResultState = RESULT_ERROR;
 }
 

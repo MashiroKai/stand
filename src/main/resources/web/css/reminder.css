@@ -109,7 +109,7 @@
   padding: 0;
   z-index: 20;
   pointer-events: none;
-  background: transparent;
+  background: transparent; overflow-y: auto;
 }
 .reminder-panel-title {
   position: absolute;
@@ -123,15 +123,14 @@
   align-items: center;
   justify-content: center;
   max-width: calc(100% - 128px);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   font-size: var(--ds-fs-body);
   font-weight: 600;
   color: var(--color-text);
   letter-spacing: -0.02em;
   pointer-events: none;
-}
+;overflow-wrap: anywhere;}
 .reminder-panel-header-right {
   display: none;
 }

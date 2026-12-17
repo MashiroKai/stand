@@ -160,7 +160,7 @@ object Defaults:
    * 只发 NebLink 好友/群/设备；给用户走渠道（微信/飞书等社交腿）的消息与文件
    * 一律 Pop 或正常回复，不经 SendMessage。追加令明示「不能只进画像记忆，要改在
    * 提示词源」——常量为段体单点
-   * 单点，PromptSections order-376 条件段（isRootAgent）逐字引用；与
+   * 单点，PromptSections order-376 条件段（isMainBot）逐字引用；与
    * `FriendMessageTool.FullDescription/SealedDescription` 的 Scope 节、
    * `BuiltinAgents.NebulaPromptTemplate` Tool surface 行同口径三处并存
    * （工具面 = 调用边界，提示词面 = 存在性保证）。
@@ -172,7 +172,7 @@ object Defaults:
    * 『密钥的使用与创建』一节」）：跨会话凭证纪律单点。段体 = 本常量；
    * 注入面 = `PromptSections` order-377 **always 段**（所有 agent 会话——root /
    * 分发器 / delegate / 节点 / team 成员一视同仁：凭证经任务文本流进每张面，
-   * 纪律就必须在每张面上，不按 isRootAgent 收窄）。与 order-375/376（root-only）
+   * 纪律就必须在每张面上，不按 isMainBot 收窄）。与 order-375/376（root-only）
    * 同族同体例：`── 标题 ──` 头 + 条款行，引牌不引文——机制细节（secret 问题
    * 字段、指针回执形状）的单一权威 = AskUserQuestion 工具 description，本节
    * 不复述；清单面 = `stand secrets list`（元数据面，零值）。
@@ -200,7 +200,7 @@ object Defaults:
    *
    * 注入面：`PromptSections` order-378 **always 段**（所有 agent 会话——牌经 Mail /
    * delegate brief / node 消息流进每张面，任何面上都可能引用上游消息；同
-   * order-377 SecretsRule 的收窄判据，不按 isRootAgent 收窄）。静态体落
+   * order-377 SecretsRule 的收窄判据，不按 isMainBot 收窄）。静态体落
    * systemStable（生命周期节点重建时携带，前缀缓存友好）；**随下个生命周期生效**
    * （在飞旧上下文不回改）。机制细节（铸造/消解管线）的单一权威 =
    * MsgTokenRegistry 文件头 + msgtoken reminder，本节不复述。

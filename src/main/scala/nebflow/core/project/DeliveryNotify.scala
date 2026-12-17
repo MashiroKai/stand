@@ -3,7 +3,7 @@ package nebflow.core.project
 import cats.effect.IO
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.core.{BotStore, HandoffToBotPort}
 import nebflow.shared.NebflowLogger
 
@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 交付配置保存通知（#4801 批 2026-12-14）：面板保存成功后把配置变更推给项目的
  * **责任 Bot**（`BotStore.botsForProject`，M:N 绑定），由 Bot 经 AskUserQuestion 向作者
- * 呈卡确认；**0 命中升级 Nebula 根会话**（`SessionStore.listSessionsByAgent(RootAgentIdentity.Name)`
+ * 呈卡确认；**0 命中升级 Nebula 根会话**（`SessionStore.listSessionsByAgent(MainBotIdentity.Name)`
  * 最新一例）。投递统一走 `HandoffToBotPort`（引擎全局口，WebSocketRoutes 安装）。
  *
  * 护栏（DispatchNotify 同思想、参数按事件性质裁剪）：进程内在飞单飞（per project）+
@@ -108,7 +108,7 @@ object DeliveryNotify:
             // 0 命中 ⇒ 升级 Nebula 根会话（最新一例）；仍无 ⇒ 显式失败（绝不静默丢）。
             nebulaTarget.flatMap {
               case Some(rootSid) =>
-                deliverFn(request(project, config, rootSid, "nebula-root", RootAgentIdentity.Name)).map {
+                deliverFn(request(project, config, rootSid, "nebula-root", MainBotIdentity.Name)).map {
                   case Right(_) => Outcome.Escalated(rootSid)
                   case Left(err) => Outcome.Failed(s"Nebula 根会话投递失败：${err.message}")
                 }

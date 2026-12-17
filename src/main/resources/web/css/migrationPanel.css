@@ -182,10 +182,9 @@
   color: var(--ds-text);
   font-family: var(--font-mono, monospace);
   font-size: var(--ds-fs-hint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .mig-path-picker-val.is-placeholder {
   font-family: inherit;
   color: var(--ds-text-muted);

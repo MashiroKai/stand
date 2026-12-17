@@ -222,7 +222,7 @@ final class SocialReadGroupBindingSpec extends munit.FunSuite:
     )
 
   private def call(input: JsonObject, ctx: ToolContext, root: os.Path) =
-    SocialReadTool.executeCall(input, ctx, dataRootOverride = Some(root)).unsafeRunSync()
+    SocialReadCore.executeCall(input, ctx, dataRootOverride = Some(root)).unsafeRunSync()
 
   test("群绑定 Bot 会话：read 绑定群可读（conversationId / 显式 kind=group / locator 三态）"):
     withTempDir("social-read-bind-") { root =>

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // touchDiag.js — nf-touchdiag 真机触控取证探针（iOS 输入框内滚批 2026-12-14）。
 //
 // 定位：**诊断工具，不是产品功能**。作者报障「iPhone 上输入框里的字滚不动（键盘
@@ -227,7 +228,7 @@ function main() {
     + 'max-width:78vw;background:var(--color-surface);color:var(--color-text);font:10px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
     + 'border:1px solid rgb(var(--brand-green) / 0.45);border-radius:var(--ds-radius-input) var(--ds-radius-none) var(--ds-radius-none) var(--ds-radius-input);padding:6px 8px;'
     + 'box-shadow:var(--ds-shadow-float);pointer-events:auto;user-select:none;-webkit-user-select:none;';
-  panel.innerHTML = ''
+  setHtmlTree(panel, ''
     + '<div id="nf-touchdiag-head" style="display:flex;gap:6px;align-items:center;white-space:nowrap;">'
     + '<b style="color:var(--color-success);">' + TAG + '</b>'
     + '<span id="nf-touchdiag-live" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;"></span>'
@@ -238,7 +239,7 @@ function main() {
     + '<button data-act="mark" class="nf-td-act nf-td-act--mark">标记</button>'
     + '<button data-act="clear" class="nf-td-act">清空</button>'
     + '<button data-act="fold" class="nf-td-act nf-td-act--fold">收起</button>'
-    + '</div>';
+    + '</div>');
   document.body.appendChild(panel);
 
   const live = panel.querySelector('#nf-touchdiag-live');

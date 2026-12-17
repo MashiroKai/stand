@@ -31,8 +31,8 @@ object MailTool extends Tool:
   // （团队名 / `team/agent` / 裸团队内短名）一并删除。团队名此后落通用
   // 「不认识的地址」错误（`unresolvableError`），无专门错误码、无特判。
 
-  /** Nebula root agent 定义名（分层地址面与 root 解析的判据单点；值单源于 RootAgentIdentity.Name）。 */
-  private val RootAgentName = RootAgentIdentity.Name
+  /** Nebula root agent 定义名（分层地址面与 root 解析的判据单点；值单源于 MainBotIdentity.Name）。 */
+  private val RootAgentName = MainBotIdentity.Name
 
   // ============================================================
   //  target face and retirement word
@@ -2421,7 +2421,7 @@ $message"""
     system: ActorSystem,
     senderSessionId: String
   ): IO[Either[ToolError, String]] =
-    val senderName = ctx.agentDef.map(_.name).getOrElse(RootAgentIdentity.Name)
+    val senderName = ctx.agentDef.map(_.name).getOrElse(MainBotIdentity.Name)
     val item = MailQueueItem(
       id = s"mail-q-${java.util.UUID.randomUUID().toString.take(8)}",
       from = senderName,
@@ -2606,7 +2606,7 @@ $message"""
         // （`[] is not a valid path segment`）——目标不活跃的裸 UUID 投递整腿报废
         // （热更重启清空注册表后大面积显形）。空名/空白按「无定制身份」解析，与
         // root 会话恢复的 canonical 口径一致（WebSocketRoutes.resolveAgentDef /
-        // doSpawnRootAgent 的 `.getOrElse(RootAgentIdentity.Name)`）；运行期身份无虞：
+        // doSpawnRootAgent 的 `.getOrElse(MainBotIdentity.Name)`）；运行期身份无虞：
         // AgentSessionExecution 每轮经 BotIdentityResolver 按 sessionKind 重解析。
         val agentName = session.agentName.map(_.trim).filter(_.nonEmpty).getOrElse(RootAgentName)
         for
@@ -2825,7 +2825,7 @@ $message"""
     ctx: ToolContext,
     system: ActorSystem
   ): IO[Either[ToolError, String]] =
-    val senderName = ctx.agentDef.map(_.name).getOrElse(RootAgentIdentity.Name)
+    val senderName = ctx.agentDef.map(_.name).getOrElse(MainBotIdentity.Name)
     val senderSid = ctx.sessionId.getOrElse("")
     for
       _ <- ref ! AgentCommand.ImmediateInput(

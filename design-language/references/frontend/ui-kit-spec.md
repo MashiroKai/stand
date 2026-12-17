@@ -42,7 +42,7 @@
      - **透明悬浮顶带**：顶栏为透明悬浮层，正文通过 `padding-top` 让位并从顶栏下方通顶滚动穿过（禁止实底横条或 `overflow: hidden` 截断滚动区，见 `mobile-chrome-spec.md` §3–§4）。
      - **左上角唯一圆形毛玻璃出口钮**：电脑端用 `.ui-close-btn.nf-glass`（`40×40` `×`，`order: -1`），手机端用 `.mobile-back-btn.g2-fab` / `.mfs-back.g2-fab`（`48×48` `←`），通过 `!isMobileLayer()` 互斥去重，不同时存在。
      - **居中共享毛玻璃标题胶囊**：统一使用 `.mobile-panel-capsule.nf-glass` / `.ui-panel-header` 标题样式（允许换行，禁 `ellipsis` 截断）；有次级分段切换时，居中悬浮于标题胶囊正下方（`.mobile-subpage-seg.nf-glass`）。
-     - **右上角统一动作胶囊槽**：单颗动作钮走 `.g2-fab` / `.ui-btn-glass`；2–3 颗相邻动作必须合并为同一枚清透毛玻璃长胶囊（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` `.stand-fab-group.is-pill` / `.bot-topbar-pill`），且一律纯图标无文字。
+     - **右上角统一动作胶囊槽**：单颗动作钮走 `.g2-fab` / `.ui-btn-glass`；2–3 颗相邻动作必须合并为同一枚清透毛玻璃长胶囊（`createUiPillGroup` / `.ui-pill-group.nf-glass` 或 `mountCornerFabs` `.stand-fab-group.is-pill` / `.bot-topbar-pill`），且一律纯图标无文字。顶部胶囊数量按端分治（见 [[top-pill-spec]]）：手机端整容器硬上限 3 枚，电脑端允许 >3 枚（空闲 3 / 活跃 4）。
 8. **标准横向分段切换条（Segmented Switch Bar · 见 `segmented-switch-bar-spec.md`）**：
    - 以设置页服务商类型切换条（`#provider-type-tabs`）为唯一原型基准，统一抽象为 `.ui-seg-bar`（`.ui-seg-bar--inline` / `.ui-seg-bar--compact`）+ `.ui-seg-tab`（`css/ui-kit.css`）与 `createUiSegmentedBar` / `bindUiSegmentedBar` / `setUiSegmentedValue`（`js/uiKit.js`）。
    - 支持 `role="tablist"`/`tab`（`aria-selected`）与 `role="radiogroup"`/`radio`（`aria-checked`）双语义、内置 `ArrowLeft`/`ArrowRight`/`Home`/`End` 键盘导航与窄屏自动换行零溢出（`white-space: normal; overflow-wrap: anywhere;`），**严禁在业务模块私造平行分段切换条**。

@@ -5,7 +5,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, parser}
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.core.entity.EntityLoader
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
@@ -170,7 +170,7 @@ private[gateway] object RegistryRoutes:
       // Folders
       case req @ GET -> Root / "folders" =>
         withAuth(req) {
-          val agentName = req.params.get("agent").getOrElse(RootAgentIdentity.Name)
+          val agentName = req.params.get("agent").getOrElse(MainBotIdentity.Name)
           sessionStore.listFolders(agentName).flatMap { folders =>
             Ok(Json.obj("folders" -> folders.asJson))
           }
@@ -199,7 +199,7 @@ private[gateway] object RegistryRoutes:
           val scope = req.params.get("scope").getOrElse("agent")
           val botIdParam = req.params.get("botId").map(_.trim).filter(_.nonEmpty)
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             val resolvedBotIdIo: IO[Option[String]] = botIdParam match
               case some @ Some(_) => IO.pure(some)
               case None =>

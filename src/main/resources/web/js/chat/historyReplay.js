@@ -110,7 +110,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
 
   // Initial load or full refresh — replace
   cleanupCardIframes(activeView.dom.chat);
-  activeView.dom.chat.innerHTML = '';
+  setHtmlTree(activeView.dom.chat, '');
   // Reset sessionToolCards — innerHTML clear above removes all tool pending
   // card DOM nodes, but renderToolPending uses sessionToolCards[sid] as an
   // existence check. A stale DOM reference causes it to skip card creation
@@ -217,7 +217,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
       // busy 判出的「在飞」面正是报障「回复完成后思考块卡在流式态」的重放腿）。
       // 真仍在飞的轮次，后续 live 增量帧经 appendThinkingDelta 的 rAF 照常渲染
       // 进这个 content（rAF 自带游标），静态面与活流衔接语义不变。
-      content.innerHTML = renderMarkdownWithMath(activeView.stream.thinkingText, true, { cache: done });
+      setHtmlTree(content, renderMarkdownWithMath(activeView.stream.thinkingText, true, { cache: done }));
       bubble.appendChild(label);
       bubble.appendChild(content);
       row.appendChild(bubble);
@@ -260,7 +260,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
           // Restore the buffer, not its visible face: finishAi owns the boundary paint.
           activeView.stream.currentAiBubble._nfText = activeView.stream.aiText;
         } else {
-          activeView.stream.currentAiBubble.innerHTML = renderMarkdownWithMath(reportFaceText(activeView.stream.aiText, isStillBusy), true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : '');
+          setHtmlTree(activeView.stream.currentAiBubble, renderMarkdownWithMath(reportFaceText(activeView.stream.aiText, isStillBusy), true, { cache: !isStillBusy }) + (isStillBusy ? '<span class="cursor"></span>' : ''));
         }
         row.appendChild(activeView.stream.currentAiBubble);
         chat.appendChild(row);
@@ -284,7 +284,7 @@ export function replayHistoryPageInitialLoad(msg, view) {
       label.className = 'ask-label';
       label.textContent = t('chat.askLabel');
       const content = document.createElement('div');
-      content.innerHTML = renderMarkdownWithMath(activeView.stream.askAnswerText, true, { cache: false, stream: true }) + '<span class="cursor"></span>';
+      setHtmlTree(content, renderMarkdownWithMath(activeView.stream.askAnswerText, true, { cache: false, stream: true }) + '<span class="cursor"></span>');
       activeView.stream.currentAskBubble.appendChild(label);
       activeView.stream.currentAskBubble.appendChild(content);
       row.appendChild(activeView.stream.currentAskBubble);

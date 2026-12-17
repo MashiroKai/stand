@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // diffPanel.js — 左栏「变更文件」面板（diff 拆面板批 2026-10-22，作者令）。
 //
 // 作者令：「改为在最上面看，而且是一个小的摘要，点击了之后，在左侧面板出现，
@@ -217,7 +218,7 @@ function setMetaTotals() {
   meta.classList.remove('nfp-meta-err');
   const files = Array.isArray(currentPayload?.files) ? currentPayload.files : [];
   const tot = totalsOf(currentPayload);
-  meta.innerHTML = '';
+  setHtmlTree(meta, '');
   const n = document.createElement('span');
   n.textContent = `${files.length} file${files.length === 1 ? '' : 's'} · `;
   const a = document.createElement('span');
@@ -237,7 +238,7 @@ function renderBatch(payload) {
   const list = /** @type {HTMLElement | null} */ (panel.querySelector('.nfp-list'));
   const meta = /** @type {HTMLElement | null} */ (panel.querySelector('.nfp-meta'));
   if (!list || !meta) return;
-  list.innerHTML = '';
+  setHtmlTree(list, '');
   if (!files.length) { syncEmptyState(); return; }
   // 二次加载清剿批 2026-10-24（作者报障「点了没反应」）：行点击链的失败腿曾有
   // `.catch(() => {})` 静默吞掉（动态 import 失败 / canvas 通道不可用 / 面板 DOM
@@ -269,7 +270,7 @@ function renderBatch(payload) {
 /** 关页签收口：本批次已不在 Canvas ⇒ 清面板行与 meta，空态随之回到真实态。 */
 function clearBatch() {
   const list = /** @type {HTMLElement | null} */ (document.querySelector(`#${PANEL_ELEM_ID} .nfp-list`));
-  if (list) list.innerHTML = '';
+  if (list) setHtmlTree(list, '');
   const meta = metaEl();
   if (meta) { meta.classList.remove('nfp-meta-err'); meta.textContent = ''; }
   syncEmptyState();

@@ -14,8 +14,8 @@ import nebflow.core.ask.{AskGatewayServices, AskSessions}
  * 出口（不许两条各写一套）」。
  *
  * 转交通道统一批（作者 2026-12-12 裁定④）：本工具从旧的 ask 专属转交端口（已退役）
- * 迁到 **`HandoffToBotPort.deliver`** ——与 `HandoffToBotTool` 同一条唯一通道：
- *   · 目标判定 = `HandoffToBotTool.executeHandoff`（显式 id/名字 → 项目绑定 1:1 →
+ * 迁到 **`HandoffToBotPort.deliver`** ——与 `BotHandoff` 同一条唯一通道：
+ *   · 目标判定 = `BotHandoff.executeHandoff`（显式 id/名字 → 项目绑定 1:1 →
  *     0 个或多个绑定走 `selection_required` 候选点选，**无绑定时候选 = 全部 Bot**，
  *     绝不回落 default Bot、绝不猜）；
  *   · 回执帧 = 同一条 `handoffReceipt`（工具侧单点发出，前端一处消费）。
@@ -186,11 +186,11 @@ object GitVizHandoffTool extends Tool:
             source = "ask",
             origin = s"分支管理问答会话 $sid（仓库根 ${binding.file}）"
           )
-          // 统一通道：目标判定 + 候选点选 + 回执帧全部由 HandoffToBotTool 单点承担
+          // 统一通道：目标判定 + 候选点选 + 回执帧全部由 BotHandoff 单点承担
           // （显式 id → 项目绑定 1:1 → 0/多绑定走 selection_required，无绑定时候选 = 全部 Bot）。
           val contextRefs: List[Json] =
             (Json.fromString(binding.file) :: branches.map(Json.fromString)) :+ Json.fromString(target)
-          HandoffToBotTool
+          BotHandoff
             .executeHandoff(
               targetBotId = targetBotId,
               targetBotName = None,

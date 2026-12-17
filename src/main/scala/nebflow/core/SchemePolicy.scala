@@ -22,7 +22,7 @@ import nebflow.shared.{AgentModelConfig, PathUtil}
  *
  * 🔴 模型类与根 agent 身份解耦（2026-12-11 拍板）：Bot 默认模型槽 = 独立目录
  * `agents/bot-default/`，**不再**是根 agent 的家 `agents/Nebula/`。根身份名
- * `Nebula` 仍受 [[RootAgentIdentity]] 约束（本 Phase 行为零变化），但它在模型面
+ * `Nebula` 仍受 [[MainBotIdentity]] 约束（本 Phase 行为零变化），但它在模型面
  * 上只剩别名（[[ModelRoles.LegacySlotAliases]]）。
  *
  * The Bot default slot never follows anyone (its chain IS the platform default
@@ -40,7 +40,7 @@ object SchemePolicy:
    * 根 agent 的**身份名**（不是模型槽名）。
    *
    * 模型面上的一切「默认链」寻址都走 [[BotDefaultName]]；本常量只用于根身份相关
-   * 的位置（`RootAgentIdentity`、`BuiltinAgents.Names` 的判据、agent 记录名）。
+   * 的位置（`MainBotIdentity`、`BuiltinAgents.Names` 的判据、agent 记录名）。
    * 历史拼写 `Nebula` / `main` 作为模型槽名时由
    * [[ModelRoles.LegacySlotAliases]] 归一到 [[BotDefaultName]]。
    */

@@ -28,7 +28,7 @@ class AgentDefCategoryBackdoorSpec extends CatsEffectSuite:
 
   /** 收敛名 → 机制固定集（**只引 AgentCore 常量**，零裸清单 / 零裸数字）。 */
   private val MechanismFixed: Map[String, Set[String]] = Map(
-    "Nebula" -> AgentCore.RootOrchestrationTools,
+    "Nebula" -> AgentCore.BotOrchestrationTools,
     nebflow.core.entity.BuiltinAgents.ExecutorName -> AgentCore.NebflowFixedTools,
     nebflow.core.entity.BuiltinAgents.LegacyExecutorName -> AgentCore.NebflowFixedTools,
     "subagent" -> AgentCore.SubagentFixedTools,

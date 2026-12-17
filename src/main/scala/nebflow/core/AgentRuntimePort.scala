@@ -522,7 +522,7 @@ end SendConfirmPort
  * 转交通道统一（作者 2026-12-12 裁定）：本端口是**唯一**的交办投递面。此前的
  * 「文件问答 → 主会话」第二条原语（旧 `AskHandoff*` 端口 + ask 专属自由文本转交
  * 工具 + ask 专属回执帧）已随本裁定整体退役——ask 与 gitviz 的交办一律经本端口
- * 投递，回执帧统一为 `handoffReceipt`（工具侧 HandoffToBotTool 单点发出）。
+ * 投递，回执帧统一为 `handoffReceipt`（工具侧 BotHandoff 单点发出）。
  */
 object HandoffToBotPort:
 

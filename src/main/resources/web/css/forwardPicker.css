@@ -104,10 +104,9 @@
   font-weight: var(--ds-panel-title-fw);
   line-height: var(--ds-panel-title-lh);
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 
 .nf-fwd-header-spacer {
   width: 72px;
@@ -295,10 +294,9 @@
   font-size: var(--ds-fs-subtitle);
   font-weight: var(--ds-fw-btn);
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 
 /* ── 多消息载荷面（forward-generalize 批 1 · 作者 2026-12-12）─────────────── */
 .nf-fwd-confirm-count {
@@ -316,13 +314,9 @@
   font-size: var(--ds-fs-body);
   line-height: 1.45;
   color: var(--color-text-muted, var(--color-text-dim));
-  max-height: 88px;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  overflow: visible;
   word-break: break-word;
-}
+;display: block;}
 
 .nf-fwd-confirm-note {
   width: 100%;

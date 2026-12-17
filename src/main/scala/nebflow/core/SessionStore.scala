@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import io.circe.parser.decode
 import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json, parser}
-import nebflow.actor.{AgentCommand, RootAgentIdentity}
+import nebflow.actor.{AgentCommand, MainBotIdentity}
 import nebflow.core.flow.TurnStateStore
 import nebflow.core.{AtomicJson, SessionStorePort}
 import nebflow.db.format.SessionEnvelope
@@ -1184,7 +1184,7 @@ class SessionStore(
     val id = UUID.randomUUID().toString
     val now = System.currentTimeMillis()
     val meta =
-      SessionMeta(id, RootAgentIdentity.Name, now, now, hasUnread = false, agentName = Some(RootAgentIdentity.Name))
+      SessionMeta(id, MainBotIdentity.Name, now, now, hasUnread = false, agentName = Some(MainBotIdentity.Name))
     indexRef.set((id, List(meta), Nil)) *> activeMessagesRef.set(Nil) *>
       AtomicJson.write(sessionFile(id), "[]") *> saveIndex
 
@@ -1694,7 +1694,7 @@ class SessionStore(
   def listFolders(agentName: String): IO[List[Folder]] =
     indexRef.get.map { case (_, _, folders) =>
       folders.filter { f =>
-        f.agentName == agentName || (f.agentName.isEmpty && agentName == RootAgentIdentity.Name)
+        f.agentName == agentName || (f.agentName.isEmpty && agentName == MainBotIdentity.Name)
       }
     }
 
@@ -1719,7 +1719,7 @@ class SessionStore(
     indexRef.get.map { case (_, sessions, _) =>
       sessions
         .filter { s =>
-          val effective = s.agentName.getOrElse(RootAgentIdentity.Name)
+          val effective = s.agentName.getOrElse(MainBotIdentity.Name)
           effective == agentName
         }
         .sortBy(-_.updatedAt)
@@ -2272,7 +2272,7 @@ class SessionStore(
       def isLegacyMain(s: SessionMeta): Boolean =
         s.sessionKind.isEmpty &&
           nebflow.shared.SessionScope.isMainSession(s.id) &&
-          s.agentName.forall(_ == nebflow.actor.RootAgentIdentity.Name)
+          s.agentName.forall(_ == nebflow.actor.MainBotIdentity.Name)
 
       val byPreferred = preferredId.flatMap(pid => sessions.find(s => s.id == pid && isLegacyMain(s)))
       val byActive = Option(activeId)

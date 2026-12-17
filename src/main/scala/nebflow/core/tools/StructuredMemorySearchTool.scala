@@ -67,7 +67,7 @@ object StructuredMemorySearchTool extends Tool:
     s"StructuredMemorySearch(${result.length} chars)"
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
-    if !ctx.isNebulaRoot then
+    if !ctx.isMainBot then
       IO.pure(
         Left(
           ToolError("StructuredMemorySearch is restricted to the Nebula root agent. STRUCTURED_MEMORY_SEARCH_FORBIDDEN")

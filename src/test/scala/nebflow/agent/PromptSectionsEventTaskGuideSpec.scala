@@ -46,7 +46,7 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
     withIsolatedDataRoot {
       val cases = List(
         "temp" -> PromptContext(isTempSession = true, availableTools = Set("Schedule")),
-        "root" -> PromptContext(isRootAgent = true, availableTools = Set("Schedule")),
+        "root" -> PromptContext(isMainBot = true, availableTools = Set("Schedule")),
         "standalone" -> PromptContext(availableTools = Set("Schedule", "AskUserQuestion"))
       )
       for (label, ctx) <- cases do
@@ -75,7 +75,7 @@ class PromptSectionsEventTaskGuideSpec extends munit.FunSuite:
     withIsolatedDataRoot {
       val cases = List(
         PromptContext(),
-        PromptContext(isRootAgent = true, availableTools = Set("Schedule", "AskUserQuestion")),
+        PromptContext(isMainBot = true, availableTools = Set("Schedule", "AskUserQuestion")),
         PromptContext(isTempSession = true, availableTools = Set("Schedule")),
         PromptContext(isBotSession = true, availableTools = Set("AskUserQuestion", "Card")),
         PromptContext(availableTools = Set("Schedule", "Read", "Bash"))

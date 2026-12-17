@@ -998,7 +998,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   vertical-align: -2px;
   margin-right: 5px;
   overflow: hidden;
-  flex: none;
+  flex: none; overflow-y: auto;
 }
 .nf-link-chip .nf-link-chip-fav {
   vertical-align: 0;
@@ -1025,10 +1025,9 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   display: block;
   flex: 1 1 auto;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 .nf-internal-chip-text {
   display: inline-block;
   max-width: 100%;
@@ -1091,7 +1090,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   color: var(--text);
   text-decoration: none;
   overflow: hidden;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease; overflow-y: auto;
 }
 .nf-link-card:hover {
   border-color: var(--accent);
@@ -1105,7 +1104,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   border-radius: var(--ds-radius-input);
   flex: none;
   overflow: hidden;
-  background: var(--box);
+  background: var(--box); overflow-y: auto;
 }
 .nf-link-card-thumb img,
 .bubble.ai .nf-link-card-thumb img,
@@ -1166,12 +1165,9 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-sub);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow: visible;
   overflow-wrap: anywhere;
-}
+;display: block;}
 .nf-link-card-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1262,18 +1258,16 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   font-size: 11.5px;
   flex: 0 0 auto;
   max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-source-title {
   color: var(--text);
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .nf-source-status {
   font-size: 10.5px;
   color: #b45309;

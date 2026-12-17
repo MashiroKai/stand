@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // deviceScope.js — 跨设备切换控制台全量数据隔离命名空间与切换总线（leaf 模块，零环依赖）。
 //
 // 同源（如 https://link.mystand.space）下切换设备时，浏览器共享同一份
@@ -282,7 +283,7 @@ export function setActiveDeviceId(nextId, opts = {}) {
     }
     try {
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('nf-device-switched', { detail: { deviceId: clean, prevDeviceId: prev } }));
+        window.dispatchEvent(new CustomEvent(EVENTS.NF_DEVICE_SWITCHED, { detail: { deviceId: clean, prevDeviceId: prev } }));
       }
     } catch { /* ignore */ }
     return true;

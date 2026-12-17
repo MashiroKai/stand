@@ -565,7 +565,7 @@ body:not(.mobile-layer) #settings-modal .settings-modal-header {
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   border-bottom: none;
   background: transparent;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 body:not(.mobile-layer) #settings-modal .settings-modal-header > * {
   pointer-events: auto;
@@ -587,11 +587,10 @@ body:not(.mobile-layer) #settings-modal #settings-modal-title {
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   pointer-events: none;
-}
+;overflow-wrap: anywhere;}
 body:not(.mobile-layer) #settings-modal #settings-content {
   padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
   scroll-padding-top: calc(var(--fab-size, 40px) + var(--ds-space-4, 16px) * 2);
@@ -819,7 +818,7 @@ body:not(.mobile-layer) #settings-modal #settings-content {
 .cal-pills { display: flex; gap: var(--ds-space-1h); }
 .cal-pill-listbox {
   max-height: 180px;
-  min-width: 88px;
+  min-width: 88px; overflow-y: auto;
 }
 .cal-weekdays {
   display: grid;
@@ -1216,11 +1215,8 @@ body.canvas-open .nebflow-toast-stack {
 .nebflow-toast-msg {
   min-width: 0;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+  overflow: visible;
+;display: block;}
 
 .nebflow-toast-count {
   flex-shrink: 0;

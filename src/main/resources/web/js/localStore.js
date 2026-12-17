@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // localStore.js — 会话面本地优先的**唯一属主本地层**（IndexedDB）。
 //
 // 规格 = 方案卡 `.nebflow/20260920_184900_sessperf-local-first-card__chain-sessperf.md`
@@ -685,7 +686,7 @@ function warmMirror() {
 function notifyHydrated() {
   try {
     if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
-      document.dispatchEvent(new CustomEvent('nf-local-store-hydrated'));
+      document.dispatchEvent(new CustomEvent(EVENTS.LOCAL_STORE_HYDRATED));
     }
   } catch { /* 通知失败不影响本层 */ }
 }

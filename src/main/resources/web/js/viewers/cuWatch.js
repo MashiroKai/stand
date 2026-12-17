@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // CU M2 只读窗口观察查看器（严格只读：零输入控件、零接管按钮、零重复关闭按钮）。
 // cu-align-1（2026-12-14）：缩放/平移改走共享 pointerZoom 引擎——双指捏合（中点锚）
 // + 放大后单指平移 + 双击 fit⇄2x + ctrl/cmd 滚轮锚点缩放；胶囊钮同状态机。
@@ -5,15 +7,19 @@
 import { viewerControlIcon } from './shared.js';
 import { createIconsIn } from '../utils.js';
 import { bindPointerZoom } from './pointerZoom.js';
+import { t } from '../i18n.js';
 
 const disposers = new WeakMap();
 
-export function cuWatchTabKey(taskSessionId, deviceId, targetKey, generation) {
+/**
+ * CU 查看签键（#5102 · 设计稿拍板点 5）：每目标固定签槽（去掉 `@generation`）。
+ * 代次变化不新开第二签——仅在用户显式点击后把旧末帧签替换为新代次实时画面。
+ */
+export function cuWatchTabKey(taskSessionId, deviceId, targetKey) {
   const s = String(taskSessionId || 'local').trim();
   const d = String(deviceId || 'local').trim();
   const k = String(targetKey || '').trim();
-  const g = String(generation || '0').trim();
-  return `cu-watch:${s}:${d}:${k}@${g}`;
+  return `cu-watch:${s}:${d}:${k}`;
 }
 
 export async function openCuWorkspaceTab(
@@ -22,13 +28,21 @@ export async function openCuWorkspaceTab(
   { tabs, openTab, setActiveTab, renderCanvasHeader, importFileViewers, renderFilePlaceholder, getActiveTabId }
 ) {
   if (!item?.ticket) return;
-  if (tabs.has(id)) {
+  let entry = tabs.get(id);
+  if (entry) {
     if (!item.background) setActiveTab(id);
-    return;
+    // 已挂载同一票据的实时查看页 = 幂等聚焦（不叠第二签、不重启流）。
+    if (entry._watchState === 'live' && entry._watchTicket === item.ticket) return;
+  } else {
+    const tabTitle = item.title || 'CU 窗口只读观察';
+    entry = openTab(id, tabTitle, { type: 'cu-watch', pinned: true, background: !!item.background });
+    if (!entry) return;
   }
-  const tabTitle = item.title || 'CU 窗口只读观察';
-  const entry = openTab(id, tabTitle, { type: 'cu-watch', pinned: true, background: !!item.background });
-  if (!entry) return;
+  entry._watchPending = false;
+  entry._watchState = 'live';
+  entry._watchTicket = item.ticket;
+  entry._watchGeneration = item.generation;
+  if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'live';
   entry.buStatus = '';
   if (entry.tabEl) delete entry.tabEl.dataset.buStatus;
   if (getActiveTabId() === id) renderCanvasHeader();
@@ -89,7 +103,7 @@ function mountCuWatch(pane, ctx) {
 
   const closedBadge = document.createElement('div');
   closedBadge.className = 'cu-closed-badge';
-  closedBadge.textContent = '已失活 · 末帧存档（非直播）';
+  closedBadge.textContent = t('liveSessions.lastFrameArchive') || '已失活 · 末帧存档（非直播）';
 
   const closedText = document.createElement('div');
   closedText.className = 'bu-window-closed-text';
@@ -100,7 +114,7 @@ function mountCuWatch(pane, ctx) {
   reselectBtn.className = 'ui-btn ui-btn-secondary cu-reselect-btn';
   reselectBtn.textContent = '重选窗口';
   reselectBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('stand:open-live-sessions', { detail: { preferCuPicker: true } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
   });
   closedOverlay.append(closedBadge, closedText, reselectBtn);
 
@@ -126,9 +140,9 @@ function mountCuWatch(pane, ctx) {
   switchWindowBtn.className = 'ui-pill-btn cu-switch-window-btn';
   switchWindowBtn.title = '切换窗口';
   switchWindowBtn.setAttribute('aria-label', '切换窗口');
-  switchWindowBtn.innerHTML = '<i data-lucide="monitor"></i>';
+  setHtmlTree(switchWindowBtn, '<i data-lucide="monitor"></i>');
   switchWindowBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('stand:open-live-sessions', { detail: { preferCuPicker: true } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.OPEN_LIVE_SESSIONS, { detail: { preferCuPicker: true } }));
   });
 
   const refreshBtn = document.createElement('button');
@@ -136,7 +150,7 @@ function mountCuWatch(pane, ctx) {
   refreshBtn.className = 'ui-pill-btn cu-refresh-btn';
   refreshBtn.title = '刷新画面';
   refreshBtn.setAttribute('aria-label', '刷新画面');
-  refreshBtn.innerHTML = '<i data-lucide="refresh-cw"></i>';
+  setHtmlTree(refreshBtn, '<i data-lucide="refresh-cw"></i>');
 
   leftPills.append(switchWindowBtn, refreshBtn);
 
@@ -151,21 +165,21 @@ function mountCuWatch(pane, ctx) {
   zoomInBtn.className = 'ui-pill-btn takeover-zoom-in';
   zoomInBtn.title = '放大画面';
   zoomInBtn.setAttribute('aria-label', '放大画面');
-  zoomInBtn.innerHTML = viewerControlIcon('plus');
+  setHtmlTree(zoomInBtn, viewerControlIcon('plus'));
 
   const zoomResetBtn = document.createElement('button');
   zoomResetBtn.type = 'button';
   zoomResetBtn.className = 'ui-pill-btn takeover-zoom';
   zoomResetBtn.title = '适应窗口';
   zoomResetBtn.setAttribute('aria-label', '适应窗口');
-  zoomResetBtn.innerHTML = viewerControlIcon('maximize');
+  setHtmlTree(zoomResetBtn, viewerControlIcon('maximize'));
 
   const fullscreenBtn = document.createElement('button');
   fullscreenBtn.type = 'button';
   fullscreenBtn.className = 'ui-pill-btn cu-fullscreen-btn';
   fullscreenBtn.title = '全屏';
   fullscreenBtn.setAttribute('aria-label', '全屏');
-  fullscreenBtn.innerHTML = '<i data-lucide="expand"></i>';
+  setHtmlTree(fullscreenBtn, '<i data-lucide="expand"></i>');
   fullscreenBtn.addEventListener('click', () => {
     if (document.fullscreenElement === root) {
       document.exitFullscreen?.().catch(() => {});
@@ -242,7 +256,7 @@ function mountCuWatch(pane, ctx) {
     terminalClosed = true;
     banner.className = 'live-banner-strip live-banner-disconnected';
     bannerDot.className = 'live-banner-dot dot-off';
-    bannerText.textContent = '已失活 · 末帧存档（非直播）';
+    bannerText.textContent = t('liveSessions.lastFrameArchive') || '已失活 · 末帧存档（非直播）';
     bannerMeta.textContent = '非直播';
     image.classList.add('cu-last-frame-locked');
     closedText.textContent = `目标窗口已关闭或句柄已失效（${reasonCode}），不自动跟随新窗口`;
@@ -299,7 +313,7 @@ function mountCuWatch(pane, ctx) {
       if (ws !== socket || disposed || terminalClosed) return;
       banner.className = 'live-banner-strip live-banner-disconnected';
       bannerDot.className = 'live-banner-dot dot-off';
-      bannerText.textContent = '观察连接已断开 · 末帧保留（非直播）';
+      bannerText.textContent = t('liveSessions.lastFrameArchive') || '已失活 · 末帧存档（非直播）';
       bannerMeta.textContent = '已断开';
       image.classList.add('cu-last-frame-locked');
     };

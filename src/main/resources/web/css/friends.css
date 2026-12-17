@@ -123,16 +123,12 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-req-row .fm-row-sub,
 .fm-friend-row .fm-row-name,
 .fm-friend-row .fm-row-sub {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
   white-space: normal;
-  text-overflow: clip;
   overflow-wrap: anywhere;
   word-break: normal;
   line-height: 1.45;
-  overflow: hidden;
-}
+  overflow: visible;
+;display: block;}
 
 .fm-req-row .fm-row-meta,
 .fm-friend-row .fm-row-meta {
@@ -148,11 +144,10 @@ body.mobile-layer .fm-req-time { font-size: var(--ds-fs-hint); }
 .fm-result-card .fm-row-name,
 .fm-result-card .fm-row-sub {
   display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
+  white-space: normal;
+  overflow: visible;
   line-height: 1.4;
-}
+;overflow-wrap: anywhere;}
 
 .fm-row-badge {
   flex-shrink: 0;
@@ -1673,7 +1668,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] {
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal-frame {
   width: min(560px, 92vw);
   height: auto;
-  max-height: 88vh;
+  max-height: 88vh; overflow-y: auto;
 }
 body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-modal {
   width: 100%;
@@ -2006,7 +2001,7 @@ body:not(.mobile-layer) #profile-face-overlay[data-pf-kind="friend"] .pf-has-pen
   align-items: center;
   justify-content: center;
   user-select: none;
-  -webkit-user-select: none;
+  -webkit-user-select: none; overflow-y: auto;
 }
 
 /* ── ① 引用块（气泡内，被引消息摘要 + 可辨识样式）──────────────────────────
@@ -2133,7 +2128,7 @@ body.mobile-layer .fm-msg-check::after {
   width: 44px;
   height: 44px;
   transform: translate(-50%, -50%);
-  border-radius: 50%;
+  border-radius: 50%; overflow-y: auto;
 }
 
 /* 长按触发瞬间抑制系统文本选择 / callout（`js/messageLongPress.js` 只在**已触发**的
@@ -2649,7 +2644,7 @@ body.mobile-layer .fm-msg-check::after {
 .ui-panel.fm-pick-modal {
   width: 440px;
   max-width: 92vw;
-  max-height: 82vh;
+  max-height: 82vh; overflow-y: auto;
 }
 body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header {
   position: absolute;
@@ -2661,7 +2656,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header 
   padding: var(--ds-space-3, 12px) var(--ds-space-4, 16px);
   border-bottom: none;
   background: transparent;
-  pointer-events: none;
+  pointer-events: none; overflow-y: auto;
 }
 body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header > * {
   pointer-events: auto;
@@ -2683,11 +2678,10 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-header.fm-pick-header 
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   pointer-events: none;
-}
+;overflow-wrap: anywhere;}
 .fm-pick-back,
 .fm-pick-close {
   flex-shrink: 0;
@@ -2776,8 +2770,7 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
   color: rgb(var(--sapphire) / 0.95);
 }
 .fm-msg-bot-owner {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
   color: var(--color-text-muted, #888);
 }
 
@@ -2811,17 +2804,15 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 .fm-gs-bot-name {
   font-size: var(--ds-fs-hint);
   color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .fm-gs-bot-sub {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted, #888);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 /* 托管设备在线点（仅提示，不可点；在线 = sapphire 实心点，离线 = muted 空心） */
 .fm-gs-bot-host {
   display: inline-flex;
@@ -2869,18 +2860,16 @@ body:not(.mobile-layer) .ui-panel.fm-pick-modal .ui-panel-body.fm-pick-body {
 }
 .fm-group-ask-answer-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .fm-group-ask-answerer { display: inline-flex; align-items: center; gap: var(--ds-space-half); flex-shrink: 0; min-width: 0; }
 .fm-group-ask-answerer-name {
   font-size: var(--ds-fs-meta);
   color: var(--color-text-muted, #888);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .fm-group-ask-actions { display: flex; justify-content: flex-end; }
 .fm-group-ask-submit { font-size: var(--ds-fs-hint); padding: var(--ds-space-1h) var(--ds-space-3); }
 .fm-group-ask-input {

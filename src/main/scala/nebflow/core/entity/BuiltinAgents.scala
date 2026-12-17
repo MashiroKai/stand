@@ -101,7 +101,7 @@ object BuiltinAgents:
    * 用户为根 agent 起的显示名（personal-agent 批 2026-10-04，方案 §2.3）。
    *
    * 读取 `agents/<root>/agent.json` 的 `displayName`；**缺省回落机制名**
-   * （`RootAgentIdentity.Name`）——无名字用户零回归。
+   * （`MainBotIdentity.Name`）——无名字用户零回归。
    *
    * 这是**显示面**的读取单点：UI 渲染与提示词自报家门都走它。
    * 🔴 **身份键恒为 `"Nebula"`**，本对象不参与任何判据（白名单见任务书 §2 C）。
@@ -111,8 +111,8 @@ object BuiltinAgents:
    */
   def displayNameForRoot: String =
     try
-      val p = PathUtil.dataRoot / "agents" / nebflow.actor.RootAgentIdentity.Name / "agent.json"
-      if !os.exists(p) then nebflow.actor.RootAgentIdentity.Name
+      val p = PathUtil.dataRoot / "agents" / nebflow.actor.MainBotIdentity.Name / "agent.json"
+      if !os.exists(p) then nebflow.actor.MainBotIdentity.Name
       else
         io.circe.parser
           .parse(os.read(p))
@@ -120,8 +120,8 @@ object BuiltinAgents:
           .flatMap(_.hcursor.downField("displayName").as[Option[String]].toOption.flatten)
           .map(_.trim)
           .filter(_.nonEmpty)
-          .getOrElse(nebflow.actor.RootAgentIdentity.Name)
-    catch case _: Throwable => nebflow.actor.RootAgentIdentity.Name
+          .getOrElse(nebflow.actor.MainBotIdentity.Name)
+    catch case _: Throwable => nebflow.actor.MainBotIdentity.Name
 
   /**
    * 读 model-chain sidecar 的 `preset` / `model` 引用（缺文件 / 坏 JSON ⇒ 空引用，

@@ -143,7 +143,7 @@ object MemoryDirectWriteGuard:
   def classify(pathStr: String): Option[String] =
     val normalized = MemoryPaths.normalizePath(pathStr)
     val bases = MemoryPaths.globalBases
-    val rootName = nebflow.actor.RootAgentIdentity.Name
+    val rootName = nebflow.actor.MainBotIdentity.Name
     if bases.exists(b => normalized == s"$b/User.md") then Some("user")
     else if bases.exists(b => normalized == s"$b/Soul.md") then Some("agent")
     else if bases.exists(b => normalized.equalsIgnoreCase(s"$b/Memory.md")) ||

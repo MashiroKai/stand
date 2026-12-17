@@ -5,7 +5,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 
 import java.nio.file.{Files, Path, Paths}
 
@@ -238,15 +238,15 @@ Example (URL): {"filePath": "https://example.com"}"""
    *     NodeDef.agent="Nebula" 的节点会话，它们的 depth=1）。
    *
    * `ctx.agentDef == None`（REST 直调 / spec harness）→ **fail-closed**。
-   * 谓词本体 = 全仓唯一单点 [[nebflow.agent.AgentCore.isRootAgent]]（本方法退化为
+   * 谓词本体 = 全仓唯一单点 [[nebflow.agent.AgentCore.isMainBot]]（本方法退化为
    * 纯委托——不得在此重写 `name=="Nebula" && depth==0`，可判红：
    * `AskUserDualModeSpec` 的 grep 级静态断言）。
    */
-  private def isRootAgentSession(ctx: ToolContext): Boolean =
-    RootAgentIdentity.isRootAgent(ctx.agentDef, ctx.depth)
+  private def isMainBotSession(ctx: ToolContext): Boolean =
+    MainBotIdentity.isMainBot(ctx.agentDef, ctx.depth)
 
   private def isAuthorizedPopSession(ctx: ToolContext): Boolean =
-    isRootAgentSession(ctx) ||
+    isMainBotSession(ctx) ||
       ctx.isTrustedTempExecution ||
       ctx.isTrustedBotExecution ||
       (ctx.agentDef.exists(_.name == "temp") && ctx.depth == 0)

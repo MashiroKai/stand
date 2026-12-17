@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.core.{Folder, SessionStore}
 import nebflow.shared.{Message, SessionMeta}
 
@@ -102,7 +102,7 @@ class SessionService(
   def listFolders(agentName: String): IO[List[Folder]] =
     store.listFolders(agentName)
 
-  def sendSessionList(wsSend: Json => IO[Unit], agentName: String = RootAgentIdentity.Name): IO[Unit] =
+  def sendSessionList(wsSend: Json => IO[Unit], agentName: String = MainBotIdentity.Name): IO[Unit] =
     for
       sessions <- store.listSessions
       folders <- store.listFolders(agentName)

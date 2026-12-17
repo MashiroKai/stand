@@ -89,7 +89,7 @@ class DeletedToolGuardSpec extends FunSuite:
     }
     // the taskunify batch's live face must already be mounted (retirement is a rename-merge, not a capability loss)
     assert(ToolRegistry.TOOL_MAP.contains("Task"), "Task must be registered (unified ledger write face)")
-    assert(ToolRegistry.TOOL_MAP.contains("TaskInfo"), "TaskInfo must be registered (read-only attachment view)")
+    assert(!ToolRegistry.TOOL_MAP.contains("TaskInfo"), "TaskInfo deleted in orphan cleanup batch (2026-12-17)")
   }
 
   test("R2 retired tools leave an explicit migration guide (C-1)，禁静默 no-op"):

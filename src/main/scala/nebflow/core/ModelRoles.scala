@@ -20,7 +20,7 @@ import nebflow.shared.AgentModelConfig
  * 面（`agents/Nebula/agent.json` 的 `name`/`displayName`/`identityUpdatedAt`，以及
  * `system.md`/`memory.md`/`avatar`/`projects/`）与模型配置彻底解耦——本槽目录的模型
  * 链搬迁由 [[BotDefaultSlotMigration]] 在启动时一次性完成。`agents/Nebula/` 仍是根
- * agent 的家，`RootAgentIdentity.Name` / `BuiltinAgents.Names` 一字不动。
+ * agent 的家，`MainBotIdentity.Name` / `BuiltinAgents.Names` 一字不动。
  *
  * 原 6 槽中的 `kernel` / `project-dispatcher` / `node` 已从运行时定模型彻底退役：
  * 盘上若遗留旧 `agents/{kernel,node,project-dispatcher}/agent.json`，不报错、不删改，但运行时不再读取，

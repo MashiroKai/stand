@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // executorsPanel.js — the /Agents executor picker, a Canvas tab
 // (executor-registry batch, 2026-10-03).
 //
@@ -85,15 +86,15 @@ function cardHtml(ex) {
 export async function renderExecutors() {
   const el = contentEl();
   if (!el) return;
-  el.innerHTML = `<div class="executor-loading">${esc(t('agentManager.loading'))}</div>`;
+  setHtmlTree(el, `<div class="executor-loading">${esc(t('agentManager.loading'))}</div>`);
   const executors = await fetchExecutors();
   if (!executors.length) {
-    el.innerHTML = `<div class="executor-loading">${esc(t('executors.empty'))}</div>`;
+    setHtmlTree(el, `<div class="executor-loading">${esc(t('executors.empty'))}</div>`);
     return;
   }
-  el.innerHTML = `
+  setHtmlTree(el, `
     <div class="executor-hint">${esc(t('executors.hint'))}</div>
-    <div class="executor-list">${executors.map(cardHtml).join('')}</div>`;
+    <div class="executor-list">${executors.map(cardHtml).join('')}</div>`);
   el.querySelectorAll('.executor-card-set').forEach(btn => {
     btn.addEventListener('click', async () => {
       const setBtn = /** @type {HTMLButtonElement} */ (btn);

@@ -31,8 +31,8 @@ import java.util.UUID
  * ImageGenJobs 台账保留（register/complete/fail）——REST `/api/imagegen` 路由面
  * 与 sidebar 状态投影仍消费它；仅 WS 推送与 agent 唤醒两回填腿退役。
  *
- * 授权面：Nebula 专属——`AgentCore.RootOrchestrationTools` 单点授能 +
- * `RootExclusiveTools` 防声明逃逸 + 本件 `ctx.isRootAgent` 身份闸双保险
+ * 授权面：Nebula 专属——`AgentCore.BotOrchestrationTools` 单点授能 +
+ * `BotExclusiveTools` 防声明逃逸 + 本件 `ctx.isMainBot` 身份闸双保险
  * （PopTool POP_NEBULA_ONLY 同款纪律）。
  */
 object GenerateImageTool extends Tool:
@@ -86,10 +86,10 @@ object GenerateImageTool extends Tool:
     else result.split("\n").headOption.getOrElse(result)
 
   private val DisallowedAgentNames: Set[String] =
-    nebflow.core.entity.BuiltinAgents.Names - nebflow.actor.RootAgentIdentity.Name
+    nebflow.core.entity.BuiltinAgents.Names - nebflow.actor.MainBotIdentity.Name
 
   private[tools] def isAuthorizedCaller(ctx: ToolContext): Boolean =
-    ctx.isRootAgent ||
+    ctx.isMainBot ||
       (ctx.depth == 0 && ctx.executionIdentity.exists(id =>
         id.role == "root" || id.role == "bot" || id.role == "temp"
       )) ||

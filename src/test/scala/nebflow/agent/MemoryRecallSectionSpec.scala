@@ -18,15 +18,16 @@ class MemoryRecallSectionSpec extends FunSuite:
   private val block =
     ContextRefresher.renderMemoryBlock(Some("- 名字：星尘"), Some("- 称呼：Kai"), (false, false))
 
-  test("recall: 检索指引段随记忆块渲染（机制锚点：段标题 / CLI 名 / 调用形态 / 库路径）"):
-    assert(block.contains("## Recall archive"), block)
-    assert(block.contains("stand recall"), "CLI 名在场")
+  test("recall: 检索指引段随记忆块渲染（机制锚点：段标题 / 工具名 / 调用形态 / 库路径）"):
+    assert(block.contains("## Recall archive — `ConversationSearch`"), block)
+    assert(block.contains("`ConversationSearch`"), "统一检索工具名在场")
+    assert(!block.contains("stand recall"), "CLI 教学已移除（提示词不教 CLI）")
     assert(!block.contains("tools/stand-recall"), "不再包含相对路径 tools/stand-recall")
     assert(block.contains("~/.stand/memory-db/"), "检索库路径在场")
 
-  test("recall: 全局可用 + 先检索再行动 + 输出形态锚点在场"):
-    assert(block.contains("Works from any directory"), "全局可执行说明在场")
-    assert(block.contains("search FIRST"), "先检索再行动在场")
+  test("recall: 工具调用形态 + 先检索再行动 + 输出形态锚点在场"):
+    assert(block.contains("call the `ConversationSearch` tool first"), "工具调用在先说明在场")
+    assert(block.contains("query=\"<natural language query>\""), "调用形态在场")
     assert(block.contains("session anchor"), "输出带会话锚在场")
     assert(block.contains("commit hashes"), "穷尽自检索（近义词/英文/提交号）在场")
 

@@ -9,7 +9,7 @@ import nebflow.core.project.TaskLedgerStore
 /**
  * 阶段二小 LLM 专用只读检索工具（设计件 §2.5「先翻记忆」）。
  *
- * 仅在压缩边界提炼轮暴露给小 LLM（不进入主代理 `RootOrchestrationTools`），
+ * 仅在压缩边界提炼轮暴露给小 LLM（不进入主代理 `BotOrchestrationTools`），
  * 多路检索返回现有有效条目（含 `versionId` 与 `stale` 标记）、演化事件与账本快照。
  */
 object MemoryLookupTool:

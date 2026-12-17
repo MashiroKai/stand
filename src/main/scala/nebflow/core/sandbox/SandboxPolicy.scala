@@ -1,7 +1,7 @@
 package nebflow.core.sandbox
 
 import io.circe.{Decoder, Json}
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.shared.PathUtil
 
 import java.nio.file.*
@@ -182,7 +182,7 @@ object SandboxPolicy:
     List(
       PathUtil.dataRoot / "User.md",
       PathUtil.dataRoot / "Soul.md",
-      PathUtil.dataRoot / "agents" / RootAgentIdentity.Name / "memory.md"
+      PathUtil.dataRoot / "agents" / MainBotIdentity.Name / "memory.md"
     )
 
   /** agents 子树根（负向规则锚点）。 */
@@ -237,7 +237,7 @@ object SandboxPolicy:
    * 本函数是 Nebula 沙箱根的唯一裁决点。
    */
   def isSandboxRootSession(sandboxEnabled: Boolean, depth: Int, agentName: String): Boolean =
-    sandboxEnabled && depth == 0 && agentName == RootAgentIdentity.Name
+    sandboxEnabled && depth == 0 && agentName == MainBotIdentity.Name
 
   /**
    * 会话沙箱根推导（AgentCore sandboxPolicy 构造唯一调用点）：Nebula 根会话 →

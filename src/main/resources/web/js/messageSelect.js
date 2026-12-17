@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 /**
  * messageSelect.js — 消息多选骨架（勾选圆 / 计数 / 底部动作条）的**共享单一实现**。
  *
@@ -190,7 +191,7 @@ export function createMessageSelect(cfg) {
     const label = t('messages.selectItem');
     btn.title = label;
     btn.setAttribute('aria-label', label);
-    btn.innerHTML = '<i data-lucide="check"></i>';
+    setHtmlTree(btn, '<i data-lucide="check"></i>');
     row.appendChild(btn);
     row.__nfCheckBtn = btn;
     attachedRows.add(row);

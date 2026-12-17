@@ -186,7 +186,7 @@ class BrowserToolsWireGrantE2ESpec extends CatsEffectSuite:
       childSid = s"delegate-wire-grant-e2e-$name"
       // 根会话形态（browser_* 的身份闸 2026-12-11 起对 temp / bot / subagent 全会话层面
       // 放行；本用例仍取 Nebula 根形态 —— 「用户让 Nebula 开浏览器」的生产场景）。
-      childDef = AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "wire grant e2e root worker")
+      childDef = AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "wire grant e2e root worker")
         .copy(
           pluginMcpServers = List("plugin_browser-use_engine"),
           model = Some(AgentModelConfig(preferred = Some("zhipu/glm-4-flash")))

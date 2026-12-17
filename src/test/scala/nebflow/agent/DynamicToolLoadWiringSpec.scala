@@ -125,14 +125,13 @@ class DynamicToolLoadWiringSpec extends FunSuite:
     val ordinary = base.copy(mcpServers = List("plugin_browser-use_engine"))
     assert(CoreProbe.allowed(ordinary).intersect(browser).isEmpty)
 
-  test("request mount tool appears on ordinary role faces but not the closed Ask faces"):
+  test("removed request mount tool appears on no role face and is unregistered"):
+    assert(!ToolRegistry.TOOL_MAP.contains("request_plugin_mount"))
     for name <- List("Nebula", "general", "project-dispatcher", "custom") do
       val defn = AgentDef(name = name, description = "", tools = Nil, category = "standalone")
-      for role <- List("standard", "flow", "dispatcher", "delegate") do
-        assert(CoreProbe.roleAllowed(defn, role).contains("request_plugin_mount"), s"missing $name/$role")
-      for role <- List("ask", "ask-gitviz") do
+      for role <- List("standard", "flow", "dispatcher", "delegate", "ask", "ask-gitviz") do
         assert(!CoreProbe.roleAllowed(defn, role).contains("request_plugin_mount"), s"over-granted $name/$role")
-      assert(CoreProbe.planFor(defn).wireTools.exists(_.name == "request_plugin_mount"), s"missing wire $name")
+      assert(!CoreProbe.planFor(defn).wireTools.exists(_.name == "request_plugin_mount"), s"stale wire $name")
 
   test("plugin engine grant is dynamic and preserves the cacheable prefix"):
     val before = AgentDef(name = "general", description = "", tools = Nil, category = "standalone")

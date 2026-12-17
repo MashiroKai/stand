@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/yaml.js — YAML viewer (structured view with syntax highlighting).
 // Migrated verbatim from fileViewers.js (viewYaml).
 
@@ -29,10 +30,10 @@ function viewYaml(pane, { content, fileName }) {
     })
     .join('\n');
 
-  pane.innerHTML = `
+  setHtmlTree(pane, `
     <div class="canvas-yaml-viewer">
       <pre><code>${highlighted}</code></pre>
-    </div>`;
+    </div>`);
   pane.classList.add('scrollable', 'canvas-viewer-safe-top');
 }
 

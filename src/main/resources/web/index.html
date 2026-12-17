@@ -844,30 +844,33 @@
         <span id="session-name"></span>
       </div>
       <div class="header-right">
-        <!-- 横排胶囊按钮组最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），高度 40px 与四角悬浮圆钮严格对齐 -->
+        <!-- 顶部胶囊（分端规范见 design-language/references/frontend/top-pill-spec.md）：
+             电脑端允许 >3（空闲 3 / 活跃 4，扩展位 >5 收「更多」）；手机端硬上限 3 枚（#bot-mobile-topbar-pill）。
+             每枚按钮携带 data-pill-item + data-pill-priority；视觉顺序固定：
+             现场(条件 P1 live-view) → 搜索(P3) → 自动任务(P4) → 后台智能体(P2) → 扩展位。 -->
         <div id="bot-topbar-pill" class="bot-topbar-pill" hidden role="toolbar" aria-label="Bot Actions">
-          <button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">
+          <button type="button" class="bot-pill-btn" data-pill-item="search" data-pill-priority="3" data-bot-action="search" title="搜索" aria-label="搜索">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>
           </button>
-          <button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">
+          <button type="button" class="bot-pill-btn" data-pill-item="auto-tasks" data-pill-priority="4" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
-          <button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">
+          <button type="button" class="bot-pill-btn" data-pill-item="bg-agents" data-pill-priority="2" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
         </div>
         <div id="header-actions-pill" class="header-actions-pill" role="toolbar" aria-label="Header Actions">
-          <button id="search-btn" title="搜索"><i data-lucide="search"></i></button>
-          <button type="button" id="temp-bg-tasks-btn" class="bot-pill-btn temp-bg-tasks-btn" hidden title="后台任务" aria-label="后台任务" aria-haspopup="true" aria-expanded="false" aria-controls="bg-dropdown">
+          <button id="search-btn" data-pill-item="search" data-pill-priority="3" data-header-action="search" title="搜索"><i data-lucide="search"></i></button>
+          <button type="button" id="temp-bg-tasks-btn" class="bot-pill-btn temp-bg-tasks-btn" data-pill-item="bg-agents" data-pill-priority="2" hidden title="后台任务" aria-label="后台任务" aria-haspopup="true" aria-expanded="false" aria-controls="bg-dropdown">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>
             <span class="bot-pill-badge" hidden>0</span>
           </button>
           <button class="voice-toggle" id="voice-toggle-btn" title="Voice output">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
           </button>
-          <button id="reminder-btn" title="Scheduled Tasks"><i data-lucide="clock"></i></button>
+          <button id="reminder-btn" data-header-action="reminder" title="Scheduled Tasks"><i data-lucide="clock"></i></button>
         </div>
         <!-- 后台合并面板单入口（2026-12-12 作者令）：原绿色「后台任务」胶囊已整链
              退役 —— 后台任务并入下面的后台智能体键（同一 #bg-dropdown 载体、同一

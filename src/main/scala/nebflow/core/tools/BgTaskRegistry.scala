@@ -4,7 +4,7 @@ import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.shared.{Defaults, NebflowLogger}
 
 /**
@@ -301,7 +301,7 @@ object BgTaskRegistry:
     val name = sessionName.getOrElse("")
     if sessionId.startsWith("node-") then ("node", if name.nonEmpty then name else sessionId)
     else if sessionId.startsWith("dispatcher-") then ("dispatcher", if name.nonEmpty then name else "dispatcher")
-    else ("nebula", RootAgentIdentity.Name)
+    else ("nebula", MainBotIdentity.Name)
 
   /**
    * 设备来源类别（多设备后台任务可见批 · 作者令 2026-10-25「多设备的后台任务

@@ -1,3 +1,5 @@
+import { setHtmlTree } from '../dom.js';
+import { EVENTS } from '../events.js';
 // mobile/chatChrome.js — 聊天根顶缘悬浮双键 + 页标题入流（liquid-glass-v2 批
 // 2026-10-31，作者 08:43 裁定② + 09:03 拍板 v2 + 追加折射令；取代 dock 批的
 // 「顶栏双键」形态 —— 顶栏本体随本批退役，见 mobileLayer.css 顶栏退役块）。
@@ -66,6 +68,8 @@ let fabLayer = null;
 let chatHead = null;
 /** @type {MutationObserver|null} 聊天清空路径守望（见 activateChatChrome 注记）。 */
 let headMo = null;
+/** 现场活跃时手机端 P4 自动任务让位（top-pill-spec §2.1 分端规则；数据源 = liveView 投影）。 */
+let liveViewVisible = false;
 /** @type {Array<() => void>} */
 let unsubs = [];
 
@@ -88,9 +92,8 @@ function paintAgentSlotLogo(slot) {
   }
   const pic = document.createElement('picture');
   pic.className = 'agent-avatar-stand-logo';
-  pic.innerHTML =
-    `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
-    `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`;
+  setHtmlTree(pic, `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
+    `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`);
   slot.replaceChildren(pic);
 }
 
@@ -205,7 +208,7 @@ export function activateChatChrome() {
   searchBtn.dataset.chrome = 'search';
   searchBtn.title = t('search.placeholder') || '搜索聊天记录';
   searchBtn.setAttribute('aria-label', searchBtn.title);
-  searchBtn.innerHTML = '<i data-lucide="search"></i>';
+  setHtmlTree(searchBtn, '<i data-lucide="search"></i>');
   searchBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     touchLayer();
@@ -225,25 +228,27 @@ export function activateChatChrome() {
     popPage();
   });
 
-  // 手机端右侧横排悬浮胶囊：最多 3 枚按钮（① 搜索 ② 自动任务 ③ 后台智能体），高度 48px 与左侧返回圆钮严格对齐
+  // 手机端右侧横排悬浮胶囊：整容器硬上限 3 枚（top-pill-spec 分端规范）：
+  // 空闲 = 搜索(P3) / 自动任务(P4) / 后台智能体(P2)；现场活跃时 live-view(P1) 占最左位，
+  // P4 自动任务让位（淡出），仍 3 枚；高度 48px 与左侧返回圆钮严格对齐。
   const botMobilePill = document.createElement('div');
   botMobilePill.id = 'bot-mobile-topbar-pill';
   botMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
   botMobilePill.setAttribute('role', 'toolbar');
   botMobilePill.setAttribute('aria-label', 'Bot Actions');
-  botMobilePill.innerHTML = [
-    '<button type="button" class="bot-pill-btn" data-bot-action="search" title="搜索" aria-label="搜索">',
+  setHtmlTree(botMobilePill, [
+    '<button type="button" class="bot-pill-btn" data-pill-item="search" data-pill-priority="3" data-bot-action="search" title="搜索" aria-label="搜索">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
     '</button>',
-    '<button type="button" class="bot-pill-btn" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="auto-tasks" data-pill-priority="4" data-bot-action="auto-tasks" title="自动任务" aria-label="自动任务">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"/><path d="M12 9.5h4"/><circle cx="8.5" cy="14.5" r="1.2"/><path d="M12 14.5h1.5"/><circle cx="17.5" cy="17.5" r="4" fill="currentColor" stroke="none"/><path d="M17.5 15.8v3.4M15.8 17.5h3.4" stroke="var(--bot-pill-plus-fg, #fff)" stroke-width="1.8"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>',
-    '<button type="button" class="bot-pill-btn" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="bg-agents" data-pill-priority="2" data-bot-action="bg-agents" title="后台智能体" aria-label="后台智能体">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1.1" fill="currentColor" stroke="none"/><path d="M2 13h2M20 13h2"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>'
-  ].join('');
+  ].join(''));
   botMobilePill.addEventListener('click', (e) => {
     const btn = e.target instanceof Element ? e.target.closest('[data-bot-action]') : null;
     if (!btn) return;
@@ -268,15 +273,15 @@ export function activateChatChrome() {
   tempMobilePill.className = 'bot-topbar-pill bot-mobile-topbar-pill';
   tempMobilePill.setAttribute('role', 'toolbar');
   tempMobilePill.setAttribute('aria-label', 'Temp Session Actions');
-  tempMobilePill.innerHTML = [
-    '<button type="button" class="bot-pill-btn" data-temp-action="search" title="搜索" aria-label="搜索">',
+  setHtmlTree(tempMobilePill, [
+    '<button type="button" class="bot-pill-btn" data-pill-item="search" data-pill-priority="3" data-temp-action="search" title="搜索" aria-label="搜索">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>',
     '</button>',
-    '<button type="button" class="bot-pill-btn" data-temp-action="bg-tasks" title="后台任务" aria-label="后台任务">',
+    '<button type="button" class="bot-pill-btn" data-pill-item="bg-agents" data-pill-priority="2" data-temp-action="bg-tasks" title="后台任务" aria-label="后台任务">',
     '  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>',
     '  <span class="bot-pill-badge" hidden>0</span>',
     '</button>'
-  ].join('');
+  ].join(''));
   tempMobilePill.addEventListener('click', (e) => {
     const btn = e.target instanceof Element ? e.target.closest('[data-temp-action]') : null;
     if (!btn) return;
@@ -292,11 +297,17 @@ export function activateChatChrome() {
     }
   });
 
+  const applyMobileLiveViewYield = () => {
+    const autoBtn = botMobilePill.querySelector('[data-pill-item="auto-tasks"]');
+    if (autoBtn instanceof HTMLElement) autoBtn.hidden = liveViewVisible;
+  };
+
   const syncMobileBotPill = () => {
     const isBot = main.dataset.sessionKind === 'bot';
     const isTemp = main.dataset.sessionKind === 'temp';
     botMobilePill.hidden = !isBot;
     tempMobilePill.hidden = !isTemp;
+    applyMobileLiveViewYield();
     const tempSearchBtn = tempMobilePill.querySelector('[data-temp-action="search"]');
     if (tempSearchBtn) tempSearchBtn.hidden = !canUseChatSearch();
     searchBtn.hidden = (isBot || isTemp) ? true : !canUseChatSearch();
@@ -337,11 +348,17 @@ export function activateChatChrome() {
   window.addEventListener('nf:session-switched', syncMobileBotPill);
   window.addEventListener('nf:bg-agents-updated', syncMobileBotPill);
   window.addEventListener('nf:bg-tasks-updated', syncMobileBotPill);
+  const onLiveViewState = (ev) => {
+    liveViewVisible = !!(ev && ev.detail && ev.detail.visible);
+    applyMobileLiveViewYield();
+  };
+  window.addEventListener(EVENTS.NF_LIVE_VIEW_STATE, onLiveViewState);
   unsubs.push(() => {
     kindMo.disconnect();
     window.removeEventListener('nf:session-switched', syncMobileBotPill);
     window.removeEventListener('nf:bg-agents-updated', syncMobileBotPill);
     window.removeEventListener('nf:bg-tasks-updated', syncMobileBotPill);
+    window.removeEventListener(EVENTS.NF_LIVE_VIEW_STATE, onLiveViewState);
   });
 
   const onTierChanged = () => {

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // explorer.js — VS Code-style file tree in the sidebar.
 //
 // Lazy-loads directories via `listDir` WS message. Clicking a file sends
@@ -194,7 +195,7 @@ function paintExplorerDevChip() {
   const selfName = (explorerRosterSelf && explorerRosterSelf.name) || '';
   const label = deviceId || selfName || t('workspacePicker.thisDevice');
   chip.classList.remove('is-offline');
-  chip.innerHTML = DEVICE_HD_SVG;
+  setHtmlTree(chip, DEVICE_HD_SVG);
   chip.appendChild(devChipLabelEl(label));
   chip.insertAdjacentHTML('beforeend', DEV_CHEV_SVG);
   chip.title = deviceId || selfName;
@@ -206,7 +207,7 @@ function paintExplorerDevChip() {
       const [name, online] = await Promise.all([resolveDeviceName(explorerRootDevice), isDeviceOnline(explorerRootDevice)]);
       if (!explorerRootDevice || !chip.isConnected) return;
       chip.textContent = '';
-      chip.innerHTML = DEVICE_HD_SVG;
+      setHtmlTree(chip, DEVICE_HD_SVG);
       chip.appendChild(devChipLabelEl(name));
       chip.insertAdjacentHTML('beforeend', DEV_CHEV_SVG);
       chip.title = explorerRootDevice;
@@ -224,7 +225,7 @@ function paintExplorerDevChip() {
       if (!roster.self || explorerRootDevice || !chip.isConnected) return;
       explorerRosterSelf = roster.self;
       chip.textContent = '';
-      chip.innerHTML = DEVICE_HD_SVG;
+      setHtmlTree(chip, DEVICE_HD_SVG);
       chip.appendChild(devChipLabelEl(roster.self.name));
       chip.insertAdjacentHTML('beforeend', DEV_CHEV_SVG);
       chip.title = roster.self.name;
@@ -237,7 +238,7 @@ function closeExplorerDevMenu() {
   explorerDevMenuOpen = false;
   explorerDevMenuAnchorRect = null;
   const menu = /** @type {HTMLElement | null} */ (document.querySelector('.dev-menu.explorer-dev-menu'));
-  if (menu) { menu.hidden = true; menu.innerHTML = ''; }
+  if (menu) { menu.hidden = true; setHtmlTree(menu, ''); }
   const chip = document.getElementById('explorer-device-btn');
   if (chip) chip.setAttribute('aria-expanded', 'false');
   document.removeEventListener('scroll', explorerDevViewportChanged, true);
@@ -313,7 +314,7 @@ function openExplorerDevMenu() {
           : { id: 'self', name: t('workspacePicker.thisDevice'), online: true, self: true },
         ...roster.peers.map((p) => ({ id: p.id, name: p.name, online: p.online, self: false })),
       ];
-      menu.innerHTML = '';
+      setHtmlTree(menu, '');
       const currentId = explorerRootDevice || (explorerRosterSelf && explorerRosterSelf.id) || null;
       for (const row of rows) {
         const selected = row.id === currentId;
@@ -321,9 +322,8 @@ function openExplorerDevMenu() {
         item.type = 'button';
         item.className = 'dev-item' + (selected ? ' active' : '') + (row.online ? '' : ' disabled');
         if (!row.online) item.disabled = true;
-        item.innerHTML =
-          '<span class="dot' + (row.online ? '' : ' off') + '"></span>' +
-          '<span class="nm">' + escapeHtml(row.name) + '</span>';
+        setHtmlTree(item, '<span class="dot' + (row.online ? '' : ' off') + '"></span>' +
+          '<span class="nm">' + escapeHtml(row.name) + '</span>');
         if (selected) item.innerHTML += DEV_ICON_CHECK;
         else if (!row.online) item.innerHTML += '<span class="off-tag">' + escapeHtml(t('project.deviceOfflineTag')) + '</span>';
         if (row.online) item.addEventListener('click', (e) => { e.stopPropagation(); selectExplorerDevice(row); });
@@ -338,11 +338,11 @@ function openExplorerDevMenu() {
     .catch(() => {
       // 花名册不可得 = 回落单本机行，不弹错误（可继续本机浏览）。
       if (!explorerDevMenuOpen) return;
-      menu.innerHTML = '';
+      setHtmlTree(menu, '');
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'dev-item active';
-      item.innerHTML = '<span class="dot"></span><span class="nm">' + escapeHtml(t('workspacePicker.thisDevice')) + '</span>' + DEV_ICON_CHECK;
+      setHtmlTree(item, '<span class="dot"></span><span class="nm">' + escapeHtml(t('workspacePicker.thisDevice')) + '</span>' + DEV_ICON_CHECK);
       item.addEventListener('click', (e) => { e.stopPropagation(); selectExplorerDevice({ id: 'self', name: '', online: true, self: true }); });
       menu.appendChild(item);
       placeExplorerDevMenu();
@@ -821,7 +821,7 @@ function refreshImportTarget(targetDir) {
   const chevron = /** @type {HTMLElement|null} */ (wrapper.querySelector('.explorer-chevron'));
   if (chevron) chevron.classList.add('expanded');
   children.style.display = '';
-  children.innerHTML = '';
+  setHtmlTree(children, '');
   loadDir(targetDir, children, targetDir.split('/').length);
 }
 
@@ -1244,7 +1244,7 @@ function renderTree() {
   // 送回**同一路径的新行**；没有这条接线时，刷新一次树焦点就掉回 body。
   withFocusKey(body, () => {
     clearSelection();
-    body.innerHTML = '';
+    setHtmlTree(body, '');
     // Root-level listing — path "" means project root
     body.appendChild(buildDirNode('', true, 0));
   });
@@ -1281,11 +1281,11 @@ function buildDirNode(path, isRoot, depth) {
 
   const chevron = document.createElement('span');
   chevron.className = 'explorer-chevron';
-  chevron.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
+  setHtmlTree(chevron, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>');
 
   const icon = document.createElement('span');
   icon.className = 'explorer-icon';
-  icon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>';
+  setHtmlTree(icon, '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>');
 
   const label = document.createElement('span');
   label.className = 'explorer-label';
@@ -1331,7 +1331,7 @@ function buildFileNode(path, depth) {
   const info = getFileInfo(name);
   const icon = document.createElement('span');
   icon.className = `explorer-icon explorer-file-icon ${info.cls}`;
-  icon.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>`;
+  setHtmlTree(icon, `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>`);
 
   const label = document.createElement('span');
   label.className = 'explorer-label';
@@ -1407,7 +1407,7 @@ function toggleDir(path, chevronEl, childrenEl, depth, rowEl = null) {
     updateAddFileTooltip(); // 落点提示跟随 currentDir（与新建文件同一条规则）
     chevronEl.classList.add('expanded');
     childrenEl.style.display = '';
-    childrenEl.innerHTML = '';
+    setHtmlTree(childrenEl, '');
     if (rowEl) rowEl.setAttribute('aria-expanded', 'true');
     loadDir(path, childrenEl, depth);
   }
@@ -1478,8 +1478,7 @@ function renderListDirTimeout(pending) {
   if (container.querySelector('.explorer-error')) return; // error 帧已先落 —— 不叠加
   const errRow = document.createElement('div');
   errRow.className = 'explorer-error';
-  errRow.innerHTML =
-    '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+  setHtmlTree(errRow, '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
   const txt = document.createElement('span');
   txt.textContent = t('explorer.listTimeout');
   const retry = document.createElement('button');
@@ -1509,7 +1508,7 @@ function loadDir(path, container, depth, attempt = 1) {
   loading.className = 'explorer-loading';
   if (explorerRootDevice) {
     loading.classList.add('is-remote');
-    loading.innerHTML = '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+    setHtmlTree(loading, '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>');
     loading.appendChild(document.createTextNode(t('explorer.loadingRemote', { device: explorerRootDevice })));
     // 显示名补写（R-B1「加载行报设备名」）：先以 deviceId 立行（同步、零依赖），
     // 花名册就绪后就地换文本——行已被应答摘除时零操作（isConnected 守卫）。
@@ -1577,7 +1576,7 @@ function setPickupState(path, state) {
     const icon = row.querySelector('.explorer-icon');
     if (icon) {
       const spin = document.createElement('span');
-      spin.innerHTML = '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+      setHtmlTree(spin, '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>');
       icon.prepend(spin.firstChild);
     }
     const tag = document.createElement('span');
@@ -1587,7 +1586,7 @@ function setPickupState(path, state) {
   } else if (state === 'failed') {
     const fail = document.createElement('span');
     fail.className = 'fail-ic';
-    fail.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+    setHtmlTree(fail, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
     row.appendChild(fail);
   }
 }
@@ -1602,7 +1601,7 @@ function showPickupFailureBar(path, error) {
   bar.className = 'explorer-pickup-bar';
   const icon = document.createElement('span');
   icon.className = 'bar-ic';
-  icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+  setHtmlTree(icon, '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
   const txt = document.createElement('span');
   txt.className = 'bar-msg';
   txt.textContent = error || t('explorer.pickupFailed');
@@ -1669,11 +1668,10 @@ function showPickupProgress(path, device) {
   if (!bar) {
     bar = document.createElement('div');
     bar.className = 'explorer-pickup-bar explorer-pickup-progress';
-    bar.innerHTML =
-      '<svg class="bar-ic spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' +
+    setHtmlTree(bar, '<svg class="bar-ic spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>' +
       `<span class="bar-msg"></span>` +
       '<span class="pickup-pct" data-pickup-pct></span>' +
-      '<span class="pickup-speed" data-pickup-speed></span>';
+      '<span class="pickup-speed" data-pickup-speed></span>');
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'bar-act';
@@ -1890,7 +1888,7 @@ onMessage('dirListing', (msg) => {
     // 面B B3（ui-device-faces 批）：远端目录失败 = **显式错误行 + 重试链**，且已列
     // 元数据行保留（最后已知清单，不假装不存在）。本机腿维持现状（整容器错误行）。
     if (!explorerRootDevice) {
-      pending.container.innerHTML = `<div class="explorer-error">${msg.error}</div>`;
+      setHtmlTree(pending.container, `<div class="explorer-error">${msg.error}</div>`);
       return;
     }
     pending.container.querySelector('.explorer-loading')?.remove();
@@ -1898,8 +1896,7 @@ onMessage('dirListing', (msg) => {
     document.querySelector('.explorer-header .dev-chip')?.classList.add('is-offline');
     const errRow = document.createElement('div');
     errRow.className = 'explorer-error';
-    errRow.innerHTML =
-      '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>';
+    setHtmlTree(errRow, '<svg class="st-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
     const txt = document.createElement('span');
     txt.textContent = msg.error || '';
     const retry = document.createElement('button');
@@ -1930,7 +1927,7 @@ onMessage('dirListing', (msg) => {
     return;
   }
 
-  pending.container.innerHTML = '';
+  setHtmlTree(pending.container, '');
   const entries = msg.entries || [];
   const depth = pending.depth + 1;
 
@@ -1971,7 +1968,7 @@ onMessage('dirListing', (msg) => {
   }
 
   if (!hasVisible) {
-    pending.container.innerHTML = `<div class="explorer-empty">${t('explorer.empty')}</div>`;
+    setHtmlTree(pending.container, `<div class="explorer-empty">${t('explorer.empty')}</div>`);
   }
 
   // Restore expansion state: a directory reload wipes its subtree DOM, which
@@ -1991,7 +1988,7 @@ onMessage('dirListing', (msg) => {
       const fRow = child.querySelector(':scope > .explorer-folder');
       if (fRow instanceof HTMLElement) fRow.setAttribute('aria-expanded', 'true');
       kids.style.display = '';
-      kids.innerHTML = '';
+      setHtmlTree(kids, '');
       loadDir(p, kids, p.split('/').length);
     }
   }
@@ -2071,7 +2068,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     // （readRemoteFile 拉取阶段错误帧带 absPath），错误骨架按 pickup 身份落回
     // 既有页签——绝不按远端路径另开一张串源骨架。本地腿无 device 键 = 逐字节不变。
     const errorTabPath = (msg.device && msg.absPath) ? msg.absPath : filePath;
-    window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: {
+    window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: {
       id: `file:${errorTabPath}`,
       title: filePath ? filePath.split('/').pop() : filePath,
       itemType: 'code',
@@ -2165,7 +2162,7 @@ function handleFileContent(msg, fileContentBroadcast = true) {
     stream: msg.stream || null,
     mtimeMs: msg.mtimeMs || 0,
   };
-  window.dispatchEvent(new CustomEvent('workspace-open-item', { detail: item }));
+  window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, { detail: item }));
 }
 
 // ── Public Init ────────────────────────────────────────────────────────
@@ -2382,7 +2379,7 @@ function startCreateNode(isDir, dirPath) {
           updateAddFileTooltip();
           chevron.classList.add('expanded');
           children.style.display = '';
-          children.innerHTML = '';
+          setHtmlTree(children, '');
           loadDir(dirPath, children, dirPath.split('/').length);
           // Wait for load to complete, then retry
           setTimeout(() => startCreateNode(isDir, dirPath), 500);
@@ -2405,9 +2402,9 @@ function startCreateNode(isDir, dirPath) {
 
   const icon = document.createElement('span');
   icon.className = 'explorer-icon';
-  icon.innerHTML = isDir
+  setHtmlTree(icon, isDir
     ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>'
-    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>');
 
   const input = document.createElement('input');
   input.className = 'explorer-name-input';
@@ -2695,10 +2692,9 @@ function showImportTooLarge(files) {
   const band = document.createElement('div');
   band.className = 'wsp-err';
   band.id = 'explorer-import-error';
-  band.innerHTML =
-    '<svg class="st-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  setHtmlTree(band, '<svg class="st-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
     'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/>' +
-    '<path d="M12 8v4"/><path d="M12 16h.01"/></svg><span></span>';
+    '<path d="M12 8v4"/><path d="M12 16h.01"/></svg><span></span>');
   const span = band.querySelector('span');
   if (span) {
     span.textContent = files
@@ -3056,7 +3052,7 @@ function refreshDirOf(path) {
   if (wrapper) {
     const children = wrapper.querySelector('.explorer-children');
     if (children) {
-      children.innerHTML = '';
+      setHtmlTree(children, '');
       const depth = dirPath ? dirPath.split('/').length : 0;
       expandedDirs.delete(dirPath);
       expandedDirs.add(dirPath);
@@ -3121,7 +3117,7 @@ export function refreshExplorer(sessionId) {
     renderTree();
   } else {
     const body = $('#explorer-tree');
-    if (body) body.innerHTML = '';
+    if (body) setHtmlTree(body, '');
   }
   // Session switch: re-subscribe to the new session's project root (renderTree
   // path) or drop the subscription entirely (no session / panel hidden).
@@ -3357,7 +3353,7 @@ function scheduleFullTreeRefresh() {
 function refreshExpandedDirs() {
   const rootChildren = document.querySelector('.explorer-root > .explorer-children');
   if (rootChildren && !loadingDirs.has('')) {
-    rootChildren.innerHTML = '';
+    setHtmlTree(rootChildren, '');
     loadDir('', rootChildren, 0);
   }
   for (const p of [...expandedDirs]) {
@@ -3365,7 +3361,7 @@ function refreshExpandedDirs() {
     const wrapper = document.querySelector(`.explorer-dir-wrapper[data-path="${CSS.escape(p)}"]`);
     const children = wrapper?.querySelector('.explorer-children');
     if (children) {
-      children.innerHTML = '';
+      setHtmlTree(children, '');
       loadDir(p, children, p.split('/').length);
     }
   }
@@ -3525,13 +3521,13 @@ function reloadVisibleDir(dirPath) {
     // refreshExpandedDirs/getSiblingPaths scope their queries).
     const children = wrapper?.querySelector(':scope > .explorer-children');
     if (children && !loadingDirs.has(dirPath)) {
-      children.innerHTML = '';
+      setHtmlTree(children, '');
       loadDir(dirPath, children, dirPath.split('/').length);
     }
   } else {
     const rootChildren = document.querySelector('.explorer-root > .explorer-children');
     if (rootChildren && !loadingDirs.has('')) {
-      rootChildren.innerHTML = '';
+      setHtmlTree(rootChildren, '');
       loadDir('', rootChildren, 0);
     }
   }

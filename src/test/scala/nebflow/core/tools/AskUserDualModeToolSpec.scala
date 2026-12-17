@@ -72,7 +72,7 @@ class AskUserDualModeToolSpec extends FunSuite:
     shared: Option[nebflow.agent.SharedResources] = None
   ): ToolContext =
     val identity = Option.when(depth == 0 && defn.name == nebulaDef.name)(
-      ToolExecutionIdentity.issue(defn.name, "root")
+      ToolExecutionIdentity.issue(defn.name, "bot")
     )
     ToolContext(
       projectRoot = "",

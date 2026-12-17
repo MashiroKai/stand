@@ -622,7 +622,7 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     })
   }
 
-  // ── 联网工具配置并入账号云同步（stand.json `search` 节，`panel:websearch`）──
+  // ── 联网工具配置并入账号云同步（配置文件 `search` 节，`panel:websearch`）──
 
   test("websearch panel payload codec refuses plaintext keys / malformed refs (fail-closed)") {
     def decode(j: Json) = AccountCloudSyncService.decodeWebsearchPanelPayload(j)
@@ -689,7 +689,7 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
     val namedSecret = "named-search-secret-fixture"
     val engine = "search_std"
 
-    // 设备 A：存量形态的 stand.json `search` 节（三处 key 都还是明文）
+    // 设备 A：存量形态的配置文件 `search` 节（三处 key 都还是明文）
     val searchA = Json.obj(
       "enabled" -> true.asJson,
       "provider" -> "deepseek".asJson,
@@ -840,10 +840,10 @@ class AccountCloudSyncSpec extends CatsEffectSuite:
       _ <- IO {
         assert(stB.isRight, s"syncB failed: $stB")
         assertEquals(cloud.pushCount, 1, "B's pull must not echo-push materialized websearch config back")
-        assert(os.isFile(cfgFileB), "device B did not materialize stand.json")
+        assert(os.isFile(cfgFileB), "device B did not materialize config file")
         val textB = os.read(cfgFileB)
         List(zhipuSecret, fetchSecret, legacySecret, namedSecret).foreach { s =>
-          assert(!textB.contains(s), s"plaintext key leaked into B stand.json: $textB")
+          assert(!textB.contains(s), s"plaintext key leaked into B config file: $textB")
         }
         val secB = readJsonFile(cfgFileB).hcursor.downField("search")
         assertEquals(secB.downField("enabled").as[Boolean].toOption, Some(true))

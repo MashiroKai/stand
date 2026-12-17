@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // input.js 拆分（FE组件化批次四 2026-09-27）：slash 命令族（命令表+封存闸+注册+派发+自动补全） 可复用模块（行为保持）。
 // #76 摘除批随簇迁入本模块（2026-10-10 合并移植）：/clear /compact 退役语义原样落位。
 import { key } from '../branding.js';
@@ -135,7 +136,7 @@ export function updateSlashDropdown() {
     return;
   }
   const slashDropdown = activeView.dom.slashDropdown;
-  slashDropdown.innerHTML = '';
+  setHtmlTree(slashDropdown, '');
   // 分组标题（换装批 2026-10-31）：类别签纯呈现 —— aria-hidden 非 option，
   // 行序/键盘导航（.slash-item 索引）零影响。
   const ddTitle = document.createElement('div');
@@ -151,7 +152,7 @@ export function updateSlashDropdown() {
     const deleteHtml = (item.isSkill && item.source === 'user')
       ? '<span class="slash-delete" title="' + escapeHtml(t('slash.deleteSkill')) + '" data-skill="' + escapeHtml(item.skillName) + '"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></span>'
       : '';
-    div.innerHTML = '<div style="display:flex;align-items:center"><span class="slash-cmd">' + escapeHtml(item.cmd) + '</span>' + badge + '</div><span class="slash-desc">' + escapeHtml(item.desc) + '</span>' + whenToUseHtml + deleteHtml;
+    setHtmlTree(div, '<div style="display:flex;align-items:center"><span class="slash-cmd">' + escapeHtml(item.cmd) + '</span>' + badge + '</div><span class="slash-desc">' + escapeHtml(item.desc) + '</span>' + whenToUseHtml + deleteHtml);
     div.onclick = () => { pickSlashCommand(i); };
     div.onmouseenter = () => { setSlashHighlight(i); };
     if (deleteHtml) {

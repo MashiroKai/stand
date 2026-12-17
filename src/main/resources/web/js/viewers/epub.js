@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/epub.js — EPUB viewer (paginated reader with chapter navigation).
 // Migrated verbatim from fileViewers.js (viewEpub + renderEpubReader).
 // ZIP parsing lives in ./shared.js (parseZipEntries / decompressZipEntry).
@@ -460,7 +461,7 @@ async function viewEpub(pane, { absPath, fileName, size, objectUrl }) {
     try { /** @type {any} */ (pane)._nfReaderTeardown(); } catch { /* 卸载容错 */ }
     /** @type {any} */ (pane)._nfReaderTeardown = null;
   }
-  pane.innerHTML = `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading ebook...</div>`;
+  setHtmlTree(pane, `<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading" style="display:flex;align-items:center;justify-content:center;">Loading ebook...</div>`);
   if (!absPath && !objectUrl) {
     renderCanvasError(pane, {
       kind: 'viewer-error',

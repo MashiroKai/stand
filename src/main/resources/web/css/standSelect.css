@@ -65,10 +65,9 @@
 .stand-select-val {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  overflow: visible;
+  white-space: normal;
+;overflow-wrap: anywhere;}
 .stand-select-wrap.is-full .stand-select-val {
   flex: 1 1 auto;
 }
@@ -241,10 +240,9 @@ body.mobile-layer .stand-select-menu {
 /* 宽度纪律（裁定二·移动端下拉不越界）：长设备名单行省略，行宽由菜单 maxWidth 封顶
    （placeStandPopover 已把 left/maxWidth 钳在视口内）⇒ 名称再长也不撑破下拉。 */
 body.mobile-layer #mobile-device-switch-menu .stand-select-item-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+  white-space: normal;
+  overflow: visible;
+;overflow-wrap: anywhere;}
 
 /* 消费方限宽：用量面板模型筛选（provider → 模型）；只限宽，不另造外观。 */
 .ud-model-picker .stand-select-trigger { max-width: 100%; }

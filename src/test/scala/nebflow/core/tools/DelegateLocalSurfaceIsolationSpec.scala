@@ -56,7 +56,7 @@ class DelegateLocalSurfaceIsolationSpec extends CatsEffectSuite:
     assert(errLinux.isDefined, "expected mismatch for Bash command D:\\ on linux")
     assert(errLinux.get.contains("DEVICE_PATH_MISMATCH"))
 
-    val globParams = JsonObject("path" -> "C:/Users/admin/repo".asJson)
+    val globParams = JsonObject("path" -> "C:/work/repo".asJson)
     val errDarwin = RemoteExecutor.checkDevicePathMismatch("Glob", globParams, "MacMini", "darwin")
     assert(errDarwin.isDefined, "expected mismatch for Glob C:/ on darwin")
     assert(errDarwin.get.contains("DEVICE_PATH_MISMATCH"))
@@ -67,7 +67,7 @@ class DelegateLocalSurfaceIsolationSpec extends CatsEffectSuite:
     assertEquals(RemoteExecutor.checkDevicePathMismatch("Read", winParams, "WinPeer", "windows"), None)
     assertEquals(RemoteExecutor.checkDevicePathMismatch("Read", winParams, "UnknownPeer", ""), None)
 
-    val posixParams = JsonObject("file_path" -> "/Users/kai/repo/a.txt".asJson)
+    val posixParams = JsonObject("file_path" -> "/tmp/repo/a.txt".asJson)
     assertEquals(RemoteExecutor.checkDevicePathMismatch("Read", posixParams, "KAI", "macos"), None)
 
     val urlBash = JsonObject("command" -> "curl -s https://example.com/api".asJson)

@@ -46,11 +46,11 @@ class DesktopObserveSpec extends FunSuite:
   }
 
   test("工具内基本身份校验：Nebula 根或有会话身份放行（挂载即授权），无身份直调 fail-closed") {
-    assert(DesktopPolicy.callerAllowed(isNebulaRoot = true, sessionId = None))
-    assert(DesktopPolicy.callerAllowed(isNebulaRoot = false, sessionId = Some("delegate-abc")))
-    assert(DesktopPolicy.callerAllowed(isNebulaRoot = false, sessionId = Some("node-7")))
-    assert(!DesktopPolicy.callerAllowed(isNebulaRoot = false, sessionId = None))
-    assert(!DesktopPolicy.callerAllowed(isNebulaRoot = false, sessionId = Some("  ")))
+    assert(DesktopPolicy.callerAllowed(isMainBot = true, sessionId = None))
+    assert(DesktopPolicy.callerAllowed(isMainBot = false, sessionId = Some("delegate-abc")))
+    assert(DesktopPolicy.callerAllowed(isMainBot = false, sessionId = Some("node-7")))
+    assert(!DesktopPolicy.callerAllowed(isMainBot = false, sessionId = None))
+    assert(!DesktopPolicy.callerAllowed(isMainBot = false, sessionId = Some("  ")))
   }
 
   test("区域解析：x,y,w,h 整数，w/h 必须为正；负 x/y 合法（副屏左侧）") {
@@ -102,8 +102,8 @@ class DesktopObserveSpec extends FunSuite:
 
   // ══════════ 3. 授权面（插件分发，作者 2026-11-22）══════════
 
-  test("默认面不授能：六动词不在 RootExclusiveTools、不在内建清单（builtinToolNames）") {
-    six.foreach(n => assert(!AgentCore.RootExclusiveTools.contains(n), s"$n leaked into RootExclusiveTools"))
+  test("默认面不授能：六动词不在 BotExclusiveTools、不在内建清单（builtinToolNames）") {
+    six.foreach(n => assert(!AgentCore.BotExclusiveTools.contains(n), s"$n leaked into BotExclusiveTools"))
     six.foreach(n => assert(!ToolRegistry.builtinToolNames.contains(n), s"$n leaked into builtin face"))
   }
 

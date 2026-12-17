@@ -85,7 +85,7 @@ object DesktopRecordStopTool extends Tool:
 
   override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     // 身份基本校验（与观测面 callerAllowed 同款）；安全动词不进写类门。
-    if !DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId) then
+    if !DesktopPolicy.callerAllowed(ctx.isMainBot, ctx.sessionId) then
       IO.pure(Left(ToolError(s"$Name: permission denied — desktop verbs require a session identity.")))
     else
       DesktopRecord.stop().flatMap {

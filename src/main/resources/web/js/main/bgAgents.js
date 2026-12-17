@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // main.js 抽取(FE组件化批次七 2026-09-28):后台代理下拉族 模块(行为保持)。
 // 内网仓合并移植（2026-10-10）：面板体更新为本地 delegate-ui 两级化批（C2/R6 ·
 // 定稿蓝本 §1.2/§2）与「修订批（用户九点②/⑤ · 2026-10-09）」语义——远端拆分时
@@ -22,7 +23,7 @@ import { escapeHtml, isBgAgentId, createIconsIn, statusIcon, bgHealthNorm, resol
 // 全产品同一图形，单源 = js/iconButtons.js 的 NF_ICON。
 import { nfIconHtml } from '../iconButtons.js';
 import { botIdentityPillHtml, hydrateBotIdentityPills } from '../components/botIdentityPill.js';
-import { initLiveSessions, openLiveSessionsPanel } from './liveSessions.js';
+import { initLiveSessions, openLiveSessionsPanel, currentLiveView, setBrowserWatchOpener } from './liveSessions.js';
 import { setBrowserWatchRequester } from './sessionLiveWatch.js';
 // 三行结构批（2026-11-05）：状态位的唯一发射点（图标 + 色调 + 无障碍文案单表）。
 import { bgStatusHtml } from '../bgRowStatus.js';
@@ -168,7 +169,7 @@ export function updateBgAgentIndicator(targetSid, opts) {
   const prev = lastBgAgentsDispatch.get(sid);
   if (!prev || prev.count !== count || prev.total !== model.total) {
     lastBgAgentsDispatch.set(sid, { count, total: model.total });
-    window.dispatchEvent(new CustomEvent('nf:bg-agents-updated', { detail: { sessionId: sid, activeCount: count, total: model.total } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.BG_AGENTS_UPDATED, { detail: { sessionId: sid, activeCount: count, total: model.total } }));
   }
 }
 
@@ -3394,7 +3395,7 @@ function reconcileBgList(listEl, html) {
     return;
   }
   const tpl = document.createElement('template');
-  tpl.innerHTML = html;
+  setHtmlTree(tpl, html);
   const nextChildren = [...tpl.content.children];
   const curChildren = [...listEl.children];
   const curByKey = new Map();
@@ -3699,16 +3700,28 @@ export function renderBgAgentDropdown() {
       line.title = group.reason || '';
       headerEl.appendChild(line);
     }
-    const liveBtn = document.createElement('button');
-    liveBtn.type = 'button';
-    liveBtn.id = 'live-sessions-entry-btn';
-    liveBtn.className = 'nf-ic-btn nf-ic-key bg-watch-btn';
-    liveBtn.setAttribute('data-nf-ic', 'monitor');
-    liveBtn.setAttribute('aria-label', '活动现场（BU / CU 只读）');
-    liveBtn.title = '活动现场（BU / CU 只读）';
-    liveBtn.insertAdjacentHTML('beforeend', nfIconHtml('monitor'));
-    liveBtn.addEventListener('click', () => openLiveSessionsPanel());
-    headerEl.appendChild(liveBtn);
+    // #5102 按需出现：全局面板头入口单一实例，挂在可见合并面板（#bg-dropdown）的
+    // 任务节头部右上角（ghost #bgagent-dropdown 头部恒 display:none，挂那里不可见）；
+    // 无活跃现场时隐藏（不显示灰钮占位），liveView 投影变化时由 nf:live-view-state 同步。
+    let liveBtn = document.getElementById('live-sessions-entry-btn');
+    if (!liveBtn) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'live-sessions-entry-btn';
+      // 独立类名：不复用 .bg-watch-btn（那是行内「观察」带字按钮的族类，复用会撞既有选择器）。
+      btn.className = 'nf-ic-btn nf-ic-key live-sessions-entry-btn';
+      btn.setAttribute('data-nf-ic', 'monitor');
+      btn.setAttribute('aria-label', '活动现场（BU / CU 只读）');
+      btn.title = '活动现场（BU / CU 只读）';
+      btn.insertAdjacentHTML('beforeend', nfIconHtml('monitor'));
+      btn.addEventListener('click', () => openLiveSessionsPanel());
+      liveBtn = btn;
+    }
+    liveBtn.hidden = !currentLiveView().visible;
+    // 宿主 = 合并面板载体本身（#bg-dropdown，绝对定位右上角）：任务节 0 行时整节
+    // 会 [hidden]（bgMergedPanel.js syncBgMergedChrome），挂节内会跟着消失。
+    const liveHost = document.getElementById('bg-dropdown') || headerEl;
+    if (liveBtn.parentNode !== liveHost) liveHost.insertBefore(liveBtn, liveHost.firstChild);
     if (pendingCount > 0) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4125,45 +4138,86 @@ function findAgentWatch(sid) {
 }
 
 /**
- * bot / temp 现场可视批（2026-12-15 · D2）：会话头部「现场」入口的 BU 行索票——
- * 与面板行共用下方 browserWatchTicketResult 单点消费；开签走 background（不抢焦点，
- * 遵守 canvas-tab-no-auto，未读点由 markTabUnread 记账），agentName 由调用方带入
- * （bot 名 / temp locale 标签），避免签题回落到裸 sessionId。
+ * bot / temp 现场可视批（2026-12-15 · D2）+ #5102 乐观打开：BU 围观索票单点。
+ *   - 点击瞬间先同步开占位签（加载态），ticket 到达后填充实时画面；失败在占位签内给
+ *     明确失败态 + 重试（补充需求）并 toast；
+ *   - background 由调用方给（「查看」入口前台聚焦 = false；后台面板批量开签 = true/逐窗）；
+ *   - agentName 由调用方带入（bot 名 / temp locale 标签），避免签题回落到裸 sessionId。
  */
-export function requestBrowserWatchTicketBackground(agentSessionId, session, tabId, agentName) {
+export function requestBrowserWatchTicketBackground(agentSessionId, session, tabId, agentName, opts = {}) {
   const sid = String(agentSessionId || '').trim();
   if (!sid) return;
+  const s = String(session || '').trim();
+  const tId = String(tabId || '').trim();
+  const background = !!opts.background;
+  const title = String(opts.title || '').trim();
+  const tabKey = (s && tId) ? `browser-watch:${sid}:${s}:${tId}` : (s ? `browser-watch:${sid}:${s}` : `browser-watch:${sid}`);
+  const retry = () => requestBrowserWatchTicketBackground(sid, s, tId, agentName, { ...opts, optimistic: true });
+  const optimisticOpened = opts.optimistic === false
+    ? Promise.resolve(null)
+    : import('../canvas.js')
+        .then((c) => (c.openOptimisticWatchTab
+          ? c.openOptimisticWatchTab({
+            id: tabKey,
+            itemType: 'browser-watch',
+            title: title || t('browserWatch.tabTitle', { name: String(agentName || '').trim() }),
+          })
+          : null))
+        .catch(() => null);
   pendingWatchFocus.set(sid, {
     focusKey: '',
     remaining: 1,
-    background: true,
+    background,
     agentName: String(agentName || '').trim(),
+    tabKey,
+    optimisticOpened,
+    retry,
   });
   const msg = { type: 'browserWatchTicket', agentSessionId: sid };
-  if (session) msg.session = String(session);
-  if (tabId) msg.tabId = String(tabId);
+  if (s) msg.session = s;
+  if (tId) msg.tabId = tId;
   sendWs(msg);
 }
 
-// 会话头部「现场」入口（sessionLiveWatch.js）的 BU 索票走本模块的 background 腿。
+// 会话头部「现场」入口（sessionLiveWatch.js）/ 全局面板（liveSessions.js）的 BU 索票走本模块单点。
 setBrowserWatchRequester(requestBrowserWatchTicketBackground);
+setBrowserWatchOpener((meta) => {
+  requestBrowserWatchTicketBackground(meta.agentSessionId, meta.session, meta.tabId, meta.agentName, {
+    background: !!meta.background,
+    title: meta.title,
+    optimistic: meta.optimistic !== false,
+  });
+});
 
 initLiveSessions();
+
+// 全局面板头「活动现场」入口（#live-sessions-entry-btn）按需显隐：无活跃现场隐藏。
+window.addEventListener(EVENTS.NF_LIVE_VIEW_STATE, () => {
+  const liveBtn = document.getElementById('live-sessions-entry-btn');
+  if (liveBtn) liveBtn.hidden = !currentLiveView().visible;
+});
 
 onMessage('browserWatchTicketResult', (msg) => {
   const sid = String((msg && msg.agentSessionId) || '');
   if (!sid) return;
+  const batch = pendingWatchFocus.get(sid);
   if (msg.error) {
-    const batch = pendingWatchFocus.get(sid);
     if (batch) {
       batch.remaining -= 1;
       if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
     }
     import('../modal.js').then((m) => m.showToast(t('subagents.watchTicketError', { error: String(msg.error) }), 'error')).catch(() => {});
+    if (batch && batch.tabKey) {
+      Promise.resolve(batch.optimisticOpened).then(() => {
+        import('../canvas.js')
+          .then((c) => { if (c.failWatchTab) c.failWatchTab(batch.tabKey, String(msg.error), batch.retry); })
+          .catch(() => {});
+      });
+    }
     return;
   }
+  const optimisticOpened = batch && batch.optimisticOpened;
   import('../viewers/browserTakeover.js').then((bt) => {
-    const batch = pendingWatchFocus.get(sid);
     let agentName = String((batch && batch.agentName) || '').trim();
     if (!agentName) {
       for (const bucket of Object.values(state.sessionBgAgents || {})) {
@@ -4188,11 +4242,11 @@ onMessage('browserWatchTicketResult', (msg) => {
       : ((winMeta && winMeta.pendingRequest) ? 'pending' : '');
     let background = !!(batch && batch.background);
     if (batch) {
-      if (!batch.background) background = tabKey !== batch.focusKey;
+      if (batch.focusKey) background = tabKey !== batch.focusKey;
       batch.remaining -= 1;
       if (batch.remaining <= 0) pendingWatchFocus.delete(sid);
     }
-    return import('../canvas.js').then(async (c) => {
+    return Promise.resolve(optimisticOpened).then(() => import('../canvas.js').then(async (c) => {
       await c.openWorkspaceItem({
         id: tabKey,
         itemType: 'browser-watch',
@@ -4206,6 +4260,6 @@ onMessage('browserWatchTicketResult', (msg) => {
         background,
       });
       if (background) c.markTabUnread?.(tabKey);
-    });
+    }));
   }).catch(() => { /* canvas 腿失败 = 签未开，重按面板钮即可（票一次性，重铸无副作用） */ });
 });

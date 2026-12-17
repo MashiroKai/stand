@@ -247,10 +247,10 @@ class DeviceProfileSpec extends FunSuite:
       now,
       DeviceProfile.SchemaVersion,
       true,
-      fields = Map("cwd" -> ProfileField("/c/Users/Kai", now))
+      fields = Map("cwd" -> ProfileField("/c/work/Kai", now))
     )
     val winSummary = DeviceProfile.renderSummary(winPeer, Map("id-sum-win" -> winEntry), now)
-    assert(winSummary.contains("cwd=C:\\Users\\Kai"), s"expected native cwd, got: $winSummary")
+    assert(winSummary.contains("cwd=C:\\work\\Kai"), s"expected native cwd, got: $winSummary")
 
     val macPeer = peer("mac-box", "id-sum-mac").copy(platform = "macos")
     val macEntry = DeviceProfileEntry(

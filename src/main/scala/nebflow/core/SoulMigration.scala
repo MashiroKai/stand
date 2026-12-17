@@ -34,10 +34,10 @@ object SoulMigration:
 
   /**
    * 迁移源 agent 名。**这是旧数据位面**（历史 home 的目录名），不是身份判据键：
-   * 身份键单点 = `RootAgentIdentity.Name`（`actor` 层）；`shared` 不依赖 `actor`
+   * 身份键单点 = `MainBotIdentity.Name`（`actor` 层）；`shared` 不依赖 `actor`
    * 层序，故此处由本腿（`core` 层，可依赖 `actor`）显式引用单点，不写第二份字面。
    */
-  private def rootAgentName: String = nebflow.actor.RootAgentIdentity.Name
+  private def rootAgentName: String = nebflow.actor.MainBotIdentity.Name
 
   /** 迁移结果（供 boot 日志与 spec 断言；`Migrated` 携带字节数便于读数）。 */
   enum Outcome:

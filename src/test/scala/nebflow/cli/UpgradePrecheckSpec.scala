@@ -230,7 +230,7 @@ class UpgradePrecheckSpec extends FunSuite:
   }
 
   test(
-    "resolveInstalledCandidate: platform launcher polarity is correct (Windows ⇒ LOCALAPPDATA stand.cmd, POSIX ⇒ ~/.stand/bin/stand)"
+    "resolveInstalledCandidate: platform launcher polarity is correct (Windows ⇒ LOCALAPPDATA stand.cmd, POSIX ⇒ home/.stand/bin/stand)"
   ) {
     val root = sandbox()
     val version = "2026.12.16-beta.1"
@@ -244,7 +244,7 @@ class UpgradePrecheckSpec extends FunSuite:
     val winJar = winInstall / jarName
     os.write.over(winJar, "WIN")
 
-    // POSIX 安装面：~/.stand/bin/stand + 同目录扁平候选包
+    // POSIX 安装面：home/.stand/bin/stand + 同目录扁平候选包
     val home = root / "home"
     val posixInstall = home / nebflow.shared.Branding.homeDirName / "bin"
     os.makeDir.all(posixInstall)
