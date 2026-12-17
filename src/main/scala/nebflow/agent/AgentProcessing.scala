@@ -659,7 +659,8 @@ private[agent] object AgentProcessing:
                     else
                       nebflow.core.delegate.ProviderFault
                         .familyOfFailover(errCls.reason, errCls.quota)
-                        .map(nebflow.core.delegate.ProviderFault.familyWire),
+                        .map(nebflow.core.delegate.ProviderFault.familyWire)
+                  ,
                   // #5248 ③：format-rejected 冻结必须留住脱敏截断的 400 原文
                   // （现在的中性化 message 里没有它），冻结腿的分类与自愈读此字段。
                   failureExcerpt =

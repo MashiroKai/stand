@@ -99,7 +99,9 @@ class AgentActorCompactionSpec extends FunSuite:
     assert(reset.compactionFailures < CompactConfig().circuitBreakerMax)
   }
 
-  test("#5274 overflow compaction round counter survives CompactionComplete(Right)-style resets and clears explicitly") {
+  test(
+    "#5274 overflow compaction round counter survives CompactionComplete(Right)-style resets and clears explicitly"
+  ) {
     val state = mkState(0).withOverflowCompactionRounds(1)
     assertEquals(state.overflowCompactionRounds, 1)
     // Simulate the CompactionComplete(Right) success branch: pending cleared and

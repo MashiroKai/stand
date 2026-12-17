@@ -464,7 +464,9 @@ class CompactionLadderActorSpec extends FunSuite:
     end try
   }
 
-  test("overflow round counter is cleared by a successful normal model reply — a later overflow starts a fresh ladder") {
+  test(
+    "overflow round counter is cleared by a successful normal model reply — a later overflow starts a fresh ladder"
+  ) {
     val system = ActorSystem("overflow-loop-cap-reset-test")
     val tmp = os.temp.dir()
     val prevRoot = PathUtil.dataRoot
