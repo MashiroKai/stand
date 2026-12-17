@@ -215,6 +215,39 @@ async function paginationSnapshot(page) {
   });
 }
 
+/**
+ * #5250：初载/对账腿已补齐 onRetry/onFailed hooks —— 超时先自动重试（最多 2 次，
+ * 退避 50/100ms，超时按 ×1/×1.5/×2 放宽），重试耗尽才释放 pending 标志并显示
+ * 可见失败面。等「放弃态」落定再断言 #4962 的自愈不变量（不永久闸死滚动门）。
+ */
+async function waitUntilAbandoned(page, timeoutMs = 7000) {
+  const t0 = Date.now();
+  let snap = null;
+  while (Date.now() - t0 < timeoutMs) {
+    snap = await paginationSnapshot(page);
+    if (snap.activeRequestId === null && snap.loading === false &&
+        snap.pendingInitialLoad === false && snap.pendingReconcile === false) {
+      return snap;
+    }
+    await sleep(100);
+  }
+  return snap;
+}
+
+async function failureFaceSnapshot(page) {
+  return page.evaluate(() => {
+    const loader = document.querySelector('#chat > .history-loader');
+    if (!loader) return null;
+    const btn = loader.querySelector('.history-end[role="button"]');
+    return {
+      state: loader.dataset.nfHistoryState || '',
+      visible: getComputedStyle(loader).visibility !== 'hidden',
+      button: !!btn,
+      label: btn ? btn.textContent : '',
+    };
+  });
+}
+
 // ── A：同页重开会话（内存缓存命中 → cached reconcile 帧丢失/超时）────────────
 async function runWarmCacheScenario(browser) {
   const { context, page, state } = await setupHarness(browser);
@@ -238,14 +271,22 @@ async function runWarmCacheScenario(browser) {
     const inFlight = await paginationSnapshot(page);
     ok('A3: reconcile sets pendingReconcile while in flight', inFlight.pendingReconcile === true);
 
-    // 等超时（600ms）后，请求已被放弃；迟到帧会被 requestId 匹配拒绝
-    await sleep(900);
-    const afterTimeout = await paginationSnapshot(page);
-    ok('A4: timeout releases pendingReconcile (no permanent gate lock)',
-      afterTimeout.pendingReconcile === false && afterTimeout.activeRequestId === null,
-      JSON.stringify(afterTimeout));
+    // #5250：初载/对账腿现在与 fetchPrimaryHistory 同款 hooks —— 超时先自动重试，
+    // 重试耗尽（600 + 50 + 900 + 100 + 1200 ≈ 2.9s）才释放 pending 标志并显示可见
+    // 失败面（#4962 的自愈不变量保持：释放后滚动门不再被闸死）。
+    const afterTimeout = await waitUntilAbandoned(page, 7000);
+    const face = await failureFaceSnapshot(page);
+    const attemptsA = state.requests.slice(beforeCount).filter((r) => r.beforeIndex === null && r.knownFingerprint).length;
+    ok('A4: retry exhaustion releases pendingReconcile (no permanent gate lock)',
+      afterTimeout.pendingReconcile === false && afterTimeout.pendingInitialLoad === false &&
+      afterTimeout.activeRequestId === null && afterTimeout.loading === false &&
+      !!face && face.state === 'failed' && face.visible === true && face.button === true,
+      JSON.stringify({ afterTimeout, face, attemptsA }));
+    ok('A4b: abandoned reconcile auto-retried (first + 2 retries = 3 attempts)',
+      attemptsA >= 3, `attempts=${attemptsA}`);
 
-    // 模拟迟到帧：超时后才到达的 unchanged
+    // 模拟迟到帧：超时放弃且已被重试请求取代的旧帧（第一枚 reconcileReq 的 requestId）
+    // → 照旧丢弃、不重新闸死滚动门（#5250：已被更新请求取代的旧帧丢弃）。
     if (reconcileReq) {
       const info = pageFor(null, reconcileReq.limit);
       state.ws.send(JSON.stringify({
@@ -324,12 +365,14 @@ async function runColdReloadScenario(browser) {
       hasRealTail && idbState.pendingReconcile === true,
       JSON.stringify({ hasRealTail, idbState }));
 
-    // 丢帧超时：pendingReconcile 必须释放
-    await sleep(900);
-    const afterTimeout = await paginationSnapshot(page);
-    ok('B3: dropped initial/reconcile timeout releases pending flags',
-      afterTimeout.pendingReconcile === false && afterTimeout.pendingInitialLoad === false,
-      JSON.stringify(afterTimeout));
+    // 丢帧 → 自动重试耗尽（#5250 hooks）后 pending 标志必须释放 + 可见失败面
+    const afterTimeout = await waitUntilAbandoned(page, 7000);
+    const faceB = await failureFaceSnapshot(page);
+    ok('B3: dropped initial/reconcile retries exhausted releases pending flags',
+      afterTimeout.pendingReconcile === false && afterTimeout.pendingInitialLoad === false &&
+      afterTimeout.activeRequestId === null && afterTimeout.loading === false &&
+      !!faceB && faceB.state === 'failed' && faceB.visible === true,
+      JSON.stringify({ afterTimeout, faceB }));
 
     const beforeScroll = state.requests.length;
     await scrollToTop(page);

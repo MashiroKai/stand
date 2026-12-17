@@ -11,7 +11,7 @@ import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview 
 import { setComposerText } from './input/autosize.js';
 import { unarchiveBotSession, syncBotArchivedFromSessions, persistBotSessionArchive } from './components/convSwipeActions.js';
 import { EVENTS } from './events.js';
-import { sendTrackedGetHistory } from './chat/historyPagination.js';
+import { fetchPrimaryHistory } from './chat/primaryHistoryFetch.js';
 import {
   cleanVersion,
   autoCheckOnSettingsOpen,
@@ -50,7 +50,7 @@ import { sendWs, onMessage, forceReconnect } from './ws.js';
 function showBatchDeleteModalLazy() {
   import('./modal.js').then(({ showBatchDeleteModal }) => showBatchDeleteModal());
 }
-import { renderMarkdownWithMath, reportFaceText, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow } from './utils.js';
+import { renderMarkdownWithMath, reportFaceText, smartScroll, stopSpinner, createIconsIn, statusIcon, syncScrollPill, resumeScrollFollow, pinChatToBottom } from './utils.js';
 import { syncNotificationsForSession } from './notificationBanner.js';
 import { syncAskPlacement } from './askPending.js';
 import { finishAgent, setStatus, renderToolPending, cancelThinkingRAF, bindCollapsibleToggle } from './chat.js';
@@ -66,7 +66,7 @@ import { cleanupCardIframes, resetCardAccumulator } from './cardRegistry.js';
 import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { getCachedSessionHistory, getCachedSessionHistoryAsync, evictSessionHistoryCache, getLocalBotHistoryPage } from './chat/sessionHistoryCache.js';
 import { settleBottom, cancelSettleBottom } from './chat/settleBottom.js';
-import { hideHistoryLoader } from './main/historyIndicators.js';
+import { hideHistoryLoader, showInitialHistoryLoadingIn } from './main/historyIndicators.js';
 import { pauseSessionPrefetch } from './chat/sessionPrefetch.js';
 import { t, getLocale, setLocale, getAvailableLocales } from './i18n.js';
 // neblink 设置页取数/绑定面（`fetchNeblinkStatus` / `neblinkSettingsHTML` /
@@ -2285,7 +2285,11 @@ export function resetChatForActiveSession() {
   syncAskPlacement();
 
   if (cached && Array.isArray(cached.messages)) {
-    // Cache HIT: render immediately (0ms), keep spinner hidden, and reconcile silently in background.
+    // Cache HIT: render the snapshot immediately, then reconcile in the background.
+    // #5250（reload-vanish 批 2026-12-17）：旧实现「keep spinner hidden, reconcile
+    // silently」在回包迟到/丢失时让旧快照静默滞留（用户零提示、无重试、无失败态）
+    // ⇒ 对账窗必须显示同一条 `.history-loader`（挂流尾，贴底时也在视口内），并走
+    // fetchPrimaryHistory 的同等 hooks（onRetry/onFailed/onTimeout）。
     replayHistoryPageInitialLoad({
       type: 'historyPage',
       sessionId: sid,
@@ -2297,7 +2301,9 @@ export function resetChatForActiveSession() {
       _fromCache: true,
     }, pv);
     pv.pagination.pendingReconcile = true;
-    sendTrackedGetHistory(pv, sid, {
+    showInitialHistoryLoadingIn(pv.dom.chat);
+    pinChatToBottom(pv, pv.dom.chat);
+    fetchPrimaryHistory(pv, sid, {
       limit: 20,
       maxBytes: 512 * 1024,
       ...(cached.pageFingerprint ? { knownFingerprint: cached.pageFingerprint } : {}),
@@ -2323,7 +2329,6 @@ export function resetChatForActiveSession() {
         const paginationAtStart = pv.pagination;
         void getLocalBotHistoryPage(sid, 'tail').then((bHit) => {
           if (bHit && Array.isArray(bHit.messages) && pv.sessionId === sid && pv.pagination === paginationAtStart && pv.pagination.pendingInitialLoad) {
-            hideHistoryLoader();
             pv.pagination.pendingInitialLoad = false;
             pv.pagination.pendingReconcile = true;
             replayHistoryPageInitialLoad({
@@ -2336,30 +2341,25 @@ export function resetChatForActiveSession() {
               pageFingerprint: bHit.pageFingerprint,
               _fromCache: true,
             }, pv);
-            sendTrackedGetHistory(pv, sid, {
+            showInitialHistoryLoadingIn(pv.dom.chat);
+            pinChatToBottom(pv, pv.dom.chat);
+            fetchPrimaryHistory(pv, sid, {
               limit: 20,
               maxBytes: 512 * 1024,
               ...(bHit.pageFingerprint ? { knownFingerprint: bHit.pageFingerprint } : {}),
-            }, { onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} } });
-          } else {
-            sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-              onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
             });
+          } else {
+            fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
           }
         }).catch(() => {
-          sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-            onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
-          });
+          fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
         });
       } else {
-        sendTrackedGetHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 }, {
-          onTimeout: () => { try { hideHistoryLoader(); } catch (_) {} },
-        });
+        fetchPrimaryHistory(pv, sid, { limit: 20, maxBytes: 512 * 1024 });
         const paginationAtStart = pv.pagination;
         getCachedSessionHistoryAsync(sid).then((idbHit) => {
           if (!idbHit || !Array.isArray(idbHit.messages)) return;
           if (pv.sessionId !== sid || pv.pagination !== paginationAtStart || !pv.pagination.pendingInitialLoad) return;
-          hideHistoryLoader();
           pv.pagination.pendingInitialLoad = false;
           pv.pagination.pendingReconcile = true;
           replayHistoryPageInitialLoad({
@@ -2372,6 +2372,8 @@ export function resetChatForActiveSession() {
             pageFingerprint: idbHit.pageFingerprint,
             _fromCache: true,
           }, pv);
+          showInitialHistoryLoadingIn(pv.dom.chat);
+          pinChatToBottom(pv, pv.dom.chat);
         });
       }
     }
