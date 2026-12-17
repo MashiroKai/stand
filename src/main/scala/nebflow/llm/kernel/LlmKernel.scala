@@ -251,13 +251,13 @@ object LlmKernel:
         }
         .attempt
         .map {
-        // 空回文（HTTP 200 但 body 空）= provider 侧故障，与传输错同侧处理：试下一
-        // 候选，不落 parse-fail（parse-fail 只收「有回文但不可用」的模型行为面）。
-        case Right(resp) if resp.reply.trim.isEmpty =>
-          Left(new RuntimeException("empty reply (HTTP 200, empty body)"))
-        case Right(resp) => Right(KernelReply(resp.reply, resp.usage, cand.providerId, cand.model))
-        case Left(e) => Left(e)
-      }
+          // 空回文（HTTP 200 但 body 空）= provider 侧故障，与传输错同侧处理：试下一
+          // 候选，不落 parse-fail（parse-fail 只收「有回文但不可用」的模型行为面）。
+          case Right(resp) if resp.reply.trim.isEmpty =>
+            Left(new RuntimeException("empty reply (HTTP 200, empty body)"))
+          case Right(resp) => Right(KernelReply(resp.reply, resp.usage, cand.providerId, cand.model))
+          case Left(e) => Left(e)
+        }
     call.timeout.fold(send)(d => send.timeout(d))
 
   end oneShot

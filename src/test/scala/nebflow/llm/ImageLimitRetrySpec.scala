@@ -141,13 +141,22 @@ class ImageLimitRetrySpec extends FunSuite:
     assertEquals(fake.seen.size, 2, s"initial 400 + one retry expected, got ${fake.seen.size}")
     assert(imageData(fake.seen.head) == List("IMG1", "IMG2", "IMG3", "IMG4", "IMG5"))
     // N=5, M=2 ⇒ strip N-M=3 oldest images in ONE retry
-    assertEquals(imageData(fake.seen(1)), List("IMG4", "IMG5"), s"oldest images must be stripped first: ${imageData(fake.seen(1))}")
+    assertEquals(
+      imageData(fake.seen(1)),
+      List("IMG4", "IMG5"),
+      s"oldest images must be stripped first: ${imageData(fake.seen(1))}"
+    )
     assert(fake.seen(1).exists(_.textContent.contains("keep-this-text")), "text must be unchanged")
     assertEquals(CompactUtils.toolPairViolations(fake.seen(1)), Nil, "tool_use/tool_result pairing must stay legal")
-    assert(fake.seen(1).exists(_.content.toOption.exists(_.exists {
-      case ContentBlock.ToolResult(_, c, _) => c == "RESULT-1"
-      case _ => false
-    })), "tool_result content must be unchanged")
+    assert(
+      fake
+        .seen(1)
+        .exists(_.content.toOption.exists(_.exists {
+          case ContentBlock.ToolResult(_, c, _) => c == "RESULT-1"
+          case _ => false
+        })),
+      "tool_result content must be unchanged"
+    )
     // the caller's original message list is untouched (request-side only)
     assertEquals(imageData(original), List("IMG1", "IMG2", "IMG3", "IMG4", "IMG5"))
     // learned M is remembered for this provider/model
@@ -180,10 +189,15 @@ class ImageLimitRetrySpec extends FunSuite:
       fake.seen(1).exists(_.content.fold(_.contains("summarize the conversation"), _ => false)),
       "compact reminder unchanged"
     )
-    assert(fake.seen(1).exists(_.content.toOption.exists(_.exists {
-      case ContentBlock.ToolResult(_, c, _) => c == "slimmed output"
-      case _ => false
-    })), "tool_result unchanged")
+    assert(
+      fake
+        .seen(1)
+        .exists(_.content.toOption.exists(_.exists {
+          case ContentBlock.ToolResult(_, c, _) => c == "slimmed output"
+          case _ => false
+        })),
+      "tool_result unchanged"
+    )
     assertEquals(CompactUtils.toolPairViolations(fake.seen(1)), Nil)
   }
 
@@ -195,7 +209,7 @@ class ImageLimitRetrySpec extends FunSuite:
     val chunks = handle.sendStream(request(msgs)).compile.toList.unsafeRunSync()
     assertEquals(chunks.collect { case StreamChunk.TextDelta(t) => t }.mkString, "STREAM-OK")
     assertEquals(fake.seen.size, 3, "3 images, cap 1: strip 1 per retry until 1 image remains")
-    assertEquals(fake.seen.map(m => imageData(m)), List(List("A", "B", "C"), List("B", "C"), List("C")))
+    assertEquals(fake.seen.toList.map(m => imageData(m)), List(List("A", "B", "C"), List("B", "C"), List("C")))
     // no M learned from an unparseable error → pre-send leaves messages unchanged
     assertEquals(ImageLimitRetry.preSendMessages(msgs, Provider, Model), msgs)
 
@@ -218,10 +232,22 @@ class ImageLimitRetrySpec extends FunSuite:
     val msgs = List(userText("plain"), imageMsg("X1"), imageMsg("X2"))
     val result = scala.util.Try(handle.sendStream(request(msgs)).compile.toList.unsafeRunSync())
     assert(result.isFailure, "must surface the normal failure when nothing is left to strip")
-    assert(result.failed.get.isInstanceOf[FallbackExhaustedError], s"normal error path expected: ${result.failed.get}")
+    val failed = result.failed.get
+    assert(failed.isInstanceOf[FallbackExhaustedError], s"normal error path expected: ${failed}")
+    assert(
+      failed.isInstanceOf[ImageLimitRetry.ImageLimitExhaustedError],
+      s"exhausted image-limit error must be marked as generic-guard-handled (single handler rule): $failed"
+    )
+    val exhausted = failed.asInstanceOf[ImageLimitRetry.ImageLimitExhaustedError]
+    assert(exhausted.originalError.isInstanceOf[FallbackExhaustedError], "original error preserved for diagnostics")
+    assert(exhausted.attempts.nonEmpty, "attempts preserved for freeze/format classification")
     // initial (2 images) + retry with 1 + retry with 0 = 3 inner calls; the 0-image rejection propagates
-    assertEquals(fake.seen.size, 3, s"retries must be bounded by the remaining images: ${fake.seen.map(m => imageData(m))}")
-    assertEquals(fake.seen.map(m => ImageLimitRetry.countImages(m)), List(2, 1, 0))
+    assertEquals(
+      fake.seen.size,
+      3,
+      s"retries must be bounded by the remaining images: ${fake.seen.map(m => imageData(m))}"
+    )
+    assertEquals(fake.seen.toList.map(m => ImageLimitRetry.countImages(m)), List(2, 1, 0))
     // text and pair legality preserved through every attempt
     assert(fake.seen.forall(m => m.exists(_.textContent.contains("plain"))))
     assert(fake.seen.forall(m => CompactUtils.toolPairViolations(m) == Nil))
@@ -279,6 +305,48 @@ class ImageLimitRetrySpec extends FunSuite:
       nextSeen.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.Image(d, _) => d },
       List("N4")
     )
+  }
+
+  test("R8: kernel stream path (recoverSendParamsStream) strips oldest, retries and pre-strips learned M-1") {
+    ImageLimitRetry.clearLearned()
+    var seen = List.empty[List[Message]]
+    val p0 = SendMessageParams(
+      messages = List(userText("kernel-stream"), userTextWithImages("kstext", "S1", "S2", "S3", "S4")),
+      model = Model
+    )
+    val chunks = ImageLimitRetry
+      .recoverSendParamsStream(p0, Provider, Model) { p =>
+        Stream.eval(IO { seen = seen :+ p.messages }).flatMap { _ =>
+          if ImageLimitRetry.countImages(p.messages) > 2 then
+            Stream.raiseError[IO](imageError("Invalid multimodal request: 4 image items, above limit of 2"))
+          else Stream(StreamChunk.TextDelta("KSTREAM-OK"), StreamChunk.Done(None, None))
+        }
+      }
+      .compile
+      .toList
+      .unsafeRunSync()
+    assertEquals(chunks.collect { case StreamChunk.TextDelta(t) => t }.mkString, "KSTREAM-OK")
+    assertEquals(seen.size, 2)
+    assertEquals(imageData(seen.head), List("S1", "S2", "S3", "S4"))
+    assertEquals(imageData(seen(1)), List("S3", "S4"), "N=4, M=2 strips the 2 oldest in one retry")
+    assert(seen(1).exists(_.textContent.contains("kstext")))
+    assertEquals(ImageLimitRetry.learnedLimit(Provider, Model), Some(2))
+    // next call pre-strips to M-1=1 before reaching the adapter
+    var nextSeen = List.empty[Message]
+    ImageLimitRetry
+      .recoverSendParamsStream(
+        SendMessageParams(messages = List(userTextWithImages("next", "T1", "T2", "T3")), model = Model),
+        Provider,
+        Model
+      ) { p =>
+        Stream.eval(IO { nextSeen = p.messages }).flatMap { _ =>
+          Stream(StreamChunk.TextDelta("OK2"), StreamChunk.Done(None, None))
+        }
+      }
+      .compile
+      .toList
+      .unsafeRunSync()
+    assertEquals(imageData(nextSeen), List("T3"))
   }
 
 end ImageLimitRetrySpec

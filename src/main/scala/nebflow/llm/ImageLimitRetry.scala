@@ -32,6 +32,31 @@ import nebflow.shared.*
  */
 object ImageLimitRetry:
 
+  /**
+   * Marks an image-limit failure that the request-level guard could not
+   * recover (all images stripped and the provider still rejected it, or no
+   * image left to strip). Extends [[FallbackExhaustedError]] so every existing
+   * error-classification / freeze path keeps the exact same attempts and
+   * message, while the agent layer can tell this error was ALREADY handled by
+   * the generic guard and must NOT enter the compaction ladder's image-limit
+   * branch (single handler per error; no double stripping).
+   */
+  final class ImageLimitExhaustedError(
+    val originalError: Throwable,
+    attempts: List[FallbackAttempt],
+    hadImage: Boolean,
+    disposition: Option[CandidateDisposition]
+  ) extends FallbackExhaustedError(attempts, hadImage, disposition)
+
+  def isExhausted(err: Throwable): Boolean = err.isInstanceOf[ImageLimitExhaustedError]
+
+  private def wrapExhausted(err: Throwable): Throwable =
+    err match
+      case e: ImageLimitExhaustedError => e
+      case e: FallbackExhaustedError =>
+        new ImageLimitExhaustedError(e, e.attempts, e.hadImage, e.disposition)
+      case e => new ImageLimitExhaustedError(e, Nil, false, None)
+
   final case class Counts(n: Int, m: Int)
 
   /** Request-side strip decision: new messages, how many images were stripped, how many remain. */
@@ -150,16 +175,18 @@ object ImageLimitRetry:
         if !ImageRequestLimit.isError(err) then IO.raiseError(err)
         else
           val learned = learnFromError(err)
-          planRetry(current.messages, err) match
-            case Some(plan) if plan.stripped > 0 && remaining > 0 =>
-              logger.info(
-                s"image-limit 400 (kernel oneShot): stripped ${plan.stripped} oldest image(s), " +
-                  s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
-                  s"provider=$providerId model=$model — retrying"
-              ) *> loop(current.copy(messages = plan.messages), remaining - plan.stripped)
-            case _ => IO.raiseError(err)
+          if remaining > 0 then
+            planRetry(current.messages, err) match
+              case Some(plan) if plan.stripped > 0 =>
+                logger.info(
+                  s"image-limit 400 (kernel oneShot): stripped ${plan.stripped} oldest image(s), " +
+                    s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
+                    s"provider=$providerId model=$model — retrying"
+                ) *> loop(current.copy(messages = plan.messages), remaining - plan.stripped)
+              case _ => IO.raiseError(wrapExhausted(err))
+          else IO.raiseError(wrapExhausted(err))
       }
-    if maxRetries <= 0 then call(initial) else loop(initial, maxRetries)
+    loop(initial, maxRetries)
 
   /** Direct-adapter stream recovery (kernel probes / auxiliary streams): same rules as [[wrapHandle]]. */
   def recoverSendParamsStream(params: SendMessageParams, providerId: String, model: String)(
@@ -172,18 +199,22 @@ object ImageLimitRetry:
         if !ImageRequestLimit.isError(err) then Stream.raiseError[IO](err)
         else
           val learned = learnFromError(err)
-          planRetry(current.messages, err) match
-            case Some(plan) if plan.stripped > 0 && remaining > 0 =>
-              Stream.eval(
-                logger.info(
-                  s"image-limit 400 (kernel stream): stripped ${plan.stripped} oldest image(s), " +
-                    s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
-                    s"provider=$providerId model=$model — retrying"
-                )
-              ) ++ loop(current.copy(messages = plan.messages), remaining - plan.stripped)
-            case _ => Stream.raiseError[IO](err)
+          if remaining > 0 then
+            planRetry(current.messages, err) match
+              case Some(plan) if plan.stripped > 0 =>
+                Stream
+                  .eval(
+                    logger.info(
+                      s"image-limit 400 (kernel stream): stripped ${plan.stripped} oldest image(s), " +
+                        s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
+                        s"provider=$providerId model=$model — retrying"
+                    )
+                  )
+                  .drain ++ loop(current.copy(messages = plan.messages), remaining - plan.stripped)
+              case _ => Stream.raiseError[IO](wrapExhausted(err))
+          else Stream.raiseError[IO](wrapExhausted(err))
       }
-    if maxRetries <= 0 then call(initial) else loop(initial, maxRetries)
+    loop(initial, maxRetries)
 
   /** Wrap the production handle so every stream/non-stream call recovers from image-limit 400s. */
   def wrapHandle(inner: LlmHandle[IO]): LlmHandle[IO] =
@@ -195,16 +226,18 @@ object ImageLimitRetry:
             if !ImageRequestLimit.isError(err) then IO.raiseError(err)
             else
               val learned = learnFromError(err)
-              planRetry(current.messages, err) match
-                case Some(plan) if plan.stripped > 0 && remaining > 0 =>
-                  logger.info(
-                    s"image-limit 400 (send): stripped ${plan.stripped} oldest image(s), " +
-                      s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
-                      s"session=${current.sessionId} — retrying"
-                  ) *> loop(current.copy(messages = plan.messages), remaining - plan.stripped)
-                case _ => IO.raiseError(err)
+              if remaining > 0 then
+                planRetry(current.messages, err) match
+                  case Some(plan) if plan.stripped > 0 =>
+                    logger.info(
+                      s"image-limit 400 (send): stripped ${plan.stripped} oldest image(s), " +
+                        s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
+                        s"session=${current.sessionId} — retrying"
+                    ) *> loop(current.copy(messages = plan.messages), remaining - plan.stripped)
+                  case _ => IO.raiseError(wrapExhausted(err))
+              else IO.raiseError(wrapExhausted(err))
           }
-        if maxRetries <= 0 then inner.send(req) else loop(req, maxRetries)
+        loop(req, maxRetries)
 
       def sendStream(
         req: LlmRequest,
@@ -216,17 +249,21 @@ object ImageLimitRetry:
             if !ImageRequestLimit.isError(err) then Stream.raiseError[IO](err)
             else
               val learned = learnFromError(err)
-              planRetry(current.messages, err) match
-                case Some(plan) if plan.stripped > 0 && remaining > 0 =>
-                  Stream.eval(
-                    logger.info(
-                      s"image-limit 400 (stream): stripped ${plan.stripped} oldest image(s), " +
-                        s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
-                        s"session=${current.sessionId} — retrying"
-                    )
-                  ) ++ loop(current.copy(messages = plan.messages), remaining - plan.stripped)
-                case _ => Stream.raiseError[IO](err)
+              if remaining > 0 then
+                planRetry(current.messages, err) match
+                  case Some(plan) if plan.stripped > 0 =>
+                    Stream
+                      .eval(
+                        logger.info(
+                          s"image-limit 400 (stream): stripped ${plan.stripped} oldest image(s), " +
+                            s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
+                            s"session=${current.sessionId} — retrying"
+                        )
+                      )
+                      .drain ++ loop(current.copy(messages = plan.messages), remaining - plan.stripped)
+                  case _ => Stream.raiseError[IO](wrapExhausted(err))
+              else Stream.raiseError[IO](wrapExhausted(err))
           }
-        if maxRetries <= 0 then inner.sendStream(req, onAttempt) else loop(req, maxRetries)
+        loop(req, maxRetries)
 
 end ImageLimitRetry

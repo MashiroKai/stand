@@ -1347,7 +1347,11 @@ object LlmInterface extends LlmRuntime:
                                         // this provider/model (in-process only) —
                                         // pre-strip the oldest images to M−1.
                                         val attemptMessages =
-                                          ImageLimitRetry.preSendMessages(req.messages, candidate.providerId, candidate.model)
+                                          ImageLimitRetry.preSendMessages(
+                                            req.messages,
+                                            candidate.providerId,
+                                            candidate.model
+                                          )
                                         // irical-stability 批（2026-12-01）：本 attempt 的计时锚 +
                                         // 请求体近似字节数——失败日志三面（sessionId/attemptMs/reqBytes）
                                         // 的事实源。锚在流被 pull 时写入（force 内首个 IO 步）；

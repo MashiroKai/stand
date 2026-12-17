@@ -292,7 +292,13 @@ private[agent] object AgentProcessing:
           // context-overflow 400 (e.g. litellm.ContextWindowExceededError) or a
           // LLM failure while a compact turn is in flight must NOT fail the turn
           // — compact / advance the ladder (L1 slim → L2 emergencyClean → L3).
-          if ContextOverflow.isError(error) || ImageRequestLimit.isError(error) || state.pendingCompaction.isDefined
+          // task #5251 single-handler rule: an image-limit error already
+          // exhausted by the request-level generic guard (all images stripped,
+          // still rejected) takes the normal failure path instead of entering
+          // the compaction ladder's image-limit branch again.
+          if ContextOverflow.isError(error) ||
+            (ImageRequestLimit.isError(error) && !ImageLimitRetry.isExhausted(error)) ||
+            state.pendingCompaction.isDefined
           then
             AgentCompactionHandlers.handleCompactionLlmFailure(
               agentDef,
