@@ -3,6 +3,7 @@
 // never clobber existing rows/cache, never advance the cursor, and never show a false end.
 
 import { sendWs } from '../ws.js';
+import { matchHistoryResponseState } from './historyMatch.js';
 
 let _historyReqSeq = 0;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
@@ -42,6 +43,11 @@ export function sendTrackedGetHistory(view, sessionId, opts = {}, hooks = {}) {
     if (view.pagination !== pag || pag.viewGen !== expectedGen || pag.activeRequestId !== requestId) return;
     pag.activeRequestTimer = null;
     pag.activeRequestId = null;
+    // 超时放弃 ≠ 丢弃（#5250 reload-vanish 批 2026-12-17）：记下这枚「最新一次请求」
+    // 的 requestId / 游标 —— 它若之后迟到，matchHistoryResponse 仍放行恢复（见
+    // chat/historyMatch.js）；被更新请求取代的旧帧照旧丢弃。
+    pag.lastTimedOutRequestId = requestId;
+    pag.lastTimedOutCursor = pag.activeRequestCursor;
     const willRetry = !!(hooks.onRetry && (pag.retryCount || 0) < MAX_AUTO_RETRIES);
     // 不要静默隐藏 loading：仍有自动重试时保持 loading 指示可见（重试定时器到点续跑）；
     // 重试耗尽才交还 onFailed 显示可见失败态（含手动重试）。
@@ -124,20 +130,8 @@ export function scheduleHistoryRetry(view, sessionId, opts = {}, hooks = {}) {
 export function matchHistoryResponse(view, msg) {
   const pag = view?.pagination;
   if (!pag) return false;
-  if (msg?.sessionId && view.sessionId && msg.sessionId !== view.sessionId) return false;
-  if (pag.activeRequestId) {
-    if (!msg?.requestId || pag.activeRequestId !== msg.requestId) return false;
-  } else if (msg?.requestId) {
-    return false;
-  }
+  if (!matchHistoryResponseState(pag, msg, view?.sessionId)) return false;
   clearPaginationTimers(pag);
-  pag.activeRequestId = null;
-  if (msg?.type === 'historyPage' && msg?.status !== 'error' && msg?.ok !== false) {
-    pag.retryCount = 0;
-    pag.activeRequestCursor = null;
-  }
-  if (typeof msg?.windowVersion === 'number') pag.windowVersion = msg.windowVersion;
-  if (typeof msg?.trimVersion === 'number') pag.trimVersion = msg.trimVersion;
   return true;
 }
 
@@ -148,6 +142,8 @@ export function releaseInFlightPagination(view, onRelease) {
   clearPaginationTimers(pag);
   pag.activeRequestId = null;
   pag.loading = false;
+  pag.lastTimedOutRequestId = null;
+  pag.lastTimedOutCursor = null;
   if (hadInFlight) {
     try { onRelease?.(); } catch (_) {}
   }
