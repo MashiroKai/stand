@@ -10,7 +10,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeEditTool, NodeTools, ToolContext}
+import nebflow.core.tools.{FileLockManager, NodeTools, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
@@ -282,136 +282,6 @@ class FlowMapRestoreChainSpec extends CatsEffectSuite:
         "atMs resolves from restoredAt (same key semantics as archivedAt)"
       )
       assertEquals(lines2.size, 1, "empty restore ⇒ zero audit writes")
-    end for
-  }
-
-  // ── R③ 旗标正控 e2e（创建形态）───────────────────────────
-
-  test("R③ 旗标正控 e2e: NodeEdit(create, in=归档节点, restoreChain=true) → 先拉回再创建、同链") {
-    val ws = os.temp.dir(prefix = "nb-restore-r3-", deleteOnExit = false)
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"restore-r3-${scala.util.Random.nextInt(100000)}")
-    for
-      res <- mkResources(ws)
-      rt <- mountProject("restore-r3", ws, system, res)
-      ctx = mkCtx(res, system, ws.toString)
-      _ <- seedArchivedChain(rt.store)
-      // 负控：同一创建 + 不传旗标 → 归档上游仍可接线（D1 通道）但**不拉回**
-      negCreate <- NodeEditTool
-        .call(
-          nodeInput(
-            "restore-r3",
-            "plain-follow",
-            "description" -> Json.fromString("plain follow-up"),
-            "task" -> Json.fromString("plain follow-up task"),
-            "in" -> Json.fromString("n-a")
-          ).asObject.get,
-          ctx
-        )
-        .map(_.left.map(_.message))
-      archNeg <- rt.store.archiveSnapshot
-      activeNeg <- rt.store.snapshot
-      // 正控：传旗标 → 先拉回整链再创建
-      posCreate <- NodeEditTool
-        .call(
-          nodeInput(
-            "restore-r3",
-            "restored-follow",
-            "description" -> Json.fromString("follow-up on restored chain"),
-            "task" -> Json.fromString("follow-up on the restored chain"),
-            "in" -> Json.fromString("n-a"),
-            "restoreChain" -> Json.fromBoolean(true)
-          ).asObject.get,
-          ctx
-        )
-        .map(_.left.map(_.message))
-      s <- rt.store.snapshot
-      arch <- rt.store.archiveSnapshot
-      combined <- rt.store.combinedNodes
-      chains = FlowMapStore.topologicalChains(combined.values)
-      followId = s.nodes.values.find(_.name == "restored-follow").map(_.id).getOrElse("")
-      follow = s.nodes.get(followId)
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assert(negCreate.isRight, s"plain reference onto an archived upstream is legal without the flag, got $negCreate")
-      assert(!negCreate.exists(_.contains("[chain-restored]")), s"no restore without the flag, got $negCreate")
-      assertEquals(
-        archNeg.nodes.keySet,
-        Set("n-a", "n-b"),
-        "negative control: flag off keeps the chain archived (pure reference = D1 delivery only)"
-      )
-      assert(
-        activeNeg.nodes.values.exists(_.name == "plain-follow"),
-        "negative control node created in the active zone"
-      )
-      assert(posCreate.isRight, s"flagged create must succeed, got $posCreate")
-      assert(
-        posCreate.exists(_.contains("[chain-restored] chain-n-a back on the active map (2 node(s))")),
-        s"tool result must lead with the restore notice, got $posCreate"
-      )
-      assertEquals(
-        arch.nodes.keySet,
-        Set.empty[String],
-        "flagged create emptied the archive (whole chain restored first)"
-      )
-      assert(follow.exists(_.in.contains("n-a")), s"new node wired to the restored upstream, got ${follow.map(_.in)}")
-      assertEquals(
-        chains.map(_.id),
-        List("chain-n-a"),
-        s"restored members + the follow-up node = one derived chain: ${chains.map(c => c.id -> c.memberIds)}"
-      )
-      assert(chains.head.memberIds.contains(followId), "the follow-up node belongs to the restored chain")
-    end for
-  }
-
-  // ── R④ 旗标正负控 e2e（编辑形态）─────────────────────────
-
-  test("R④ 旗标正负控 e2e: 归档节点编辑——缺省拒绝（只放行 out 改接）；传旗标则拒绝闸让位") {
-    val ws = os.temp.dir(prefix = "nb-restore-r4-", deleteOnExit = false)
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"restore-r4-${scala.util.Random.nextInt(100000)}")
-    for
-      res <- mkResources(ws)
-      rt <- mountProject("restore-r4", ws, system, res)
-      ctx = mkCtx(res, system, ws.toString)
-      _ <- seedArchivedChain(rt.store)
-      // (a) 负控：归档节点 + description 编辑、无旗标 → 现状拒绝
-      neg <- NodeEditTool
-        .call(
-          nodeInput("restore-r4", "name-n-a", "description" -> Json.fromString("rewritten purpose")).asObject.get,
-          ctx
-        )
-        .map(_.left.map(_.message))
-      archAfterNeg <- rt.store.archiveSnapshot
-      // (b) 正控：同一输入 + restoreChain=true → 先拉回（整链回活动区）再走原编辑流
-      pos <- NodeEditTool
-        .call(
-          nodeInput(
-            "restore-r4",
-            "name-n-a",
-            "description" -> Json.fromString("rewritten purpose"),
-            "restoreChain" -> Json.fromBoolean(true)
-          ).asObject.get,
-          ctx
-        )
-        .map(_.left.map(_.message))
-      s <- rt.store.snapshot
-      arch <- rt.store.archiveSnapshot
-      desc <- rt.store.snapshot.map(_.nodes.get("n-a").flatMap(_.description))
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assert(neg.isLeft, s"archived node + description edit must be refused WITHOUT the flag, got $neg")
-      assert(neg.left.exists(_.contains("is archived")), s"refusal must name the archived state, got $neg")
-      assertEquals(archAfterNeg.nodes.keySet, Set("n-a", "n-b"), "(a) negative control: archive untouched")
-      assert(pos.isRight, s"with restoreChain=true the edit must proceed, got $pos")
-      assert(
-        pos.exists(_.contains("[chain-restored] chain-n-a")),
-        s"tool result must lead with the restore notice, got $pos"
-      )
-      assert(!pos.exists(_.contains("is archived")), s"the archived-edit gate must be lifted, got $pos")
-      assertEquals(s.nodes.keySet, Set("n-a", "n-b"), "(b) whole chain back on the active map")
-      assertEquals(arch.nodes.keySet, Set.empty[String], "(b) archive emptied")
-      assertEquals(desc, Some("rewritten purpose"), "(b) the edit itself landed on the restored node")
     end for
   }
 

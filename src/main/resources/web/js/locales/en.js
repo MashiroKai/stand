@@ -60,14 +60,6 @@ export default {
   'project.branchMergeAction': 'Merge',
   'project.branchMergeConfirm': 'Merge {branch} into {target}?',
   'project.branchMergeApprovalSent': 'Approval card sent for {target}',
-  'project.branchMergeStatus.active': 'In progress',
-  'project.branchMergeStatus.awaiting_acceptance': 'Awaiting acceptance',
-  'project.branchMergeStatus.ready_to_merge': 'Ready / gating',
-  'project.branchMergeStatus.merged': 'Merged',
-  'project.branchMergeStatus.conflict_pending': 'Conflict pending',
-  'project.branchMergeStatus.new_red_blocked': 'Blocked by new test failure',
-  'project.branchMergeStatus.needs_approval': 'Author approval required',
-  'project.branchMergeStatus.withdrawn': 'Withdrawn',
   'project.branchMergeNeedsApproval': 'Protected target: author approval requested',
   'project.branchMergeEmpty': 'No registered branches',
   'project.workspacesLoading': 'Loading workspaces…',
@@ -1620,9 +1612,6 @@ export default {
   // its hint row, and settings.modelRulesTitle / settings.modelRulesHint died when the rules
   // editor moved to the /model panel — all three had zero consumers and are deleted at the root
   // (anti-resurrection pin = RETIRED_KEYS in tests/model-chain-slim.spec.mjs).
-  'modelRules.mode.follow': 'Follow all',
-  'modelRules.mode.slots': 'Per-slot',
-  'modelRules.mode.rules': 'Rules (takeover)',
   'modelRules.source': 'Source',
   'modelRules.diagramEmpty': 'No rules yet.',
   'modelRules.draftLabel': 'Rule draft',
@@ -2326,9 +2315,7 @@ export default {
   // author corrections ①②; ≤9 files / 100MB each).
   'askUser.replyAttachTitle': 'Reply attachments (optional)',
   'askUser.attachEmpty': 'Drop files or images, paste with Ctrl/⌘+V, or click to choose',
-  'askUser.attachUploading': 'Uploading {n}%',
   'askUser.attachUploadingLabel': 'Uploading…',
-  'askUser.attachAttached': 'Attached',
   'askUser.attachRetry': 'Retry',
   'askUser.attachUploadFailed': 'Failed',
   'askUser.attachCardClosed': 'Question closed',
@@ -2781,6 +2768,7 @@ export default {
   'canvas.revealInExplorer': 'Show in Explorer',
   'canvas.revealInFileManager': 'Open in File Manager',
   'canvas.revealMissing': 'The file no longer exists',
+  'canvas.revealNotAbsolute': 'The path is not absolute — cannot reveal it in the file manager',
   'canvas.revealRefused': 'This location cannot be revealed in the file manager',
   'canvas.revealFailed': 'Could not open the file manager',
   // pop-file-card-ctx batch (2026-12-01): Pop file-card context menu — copy path
@@ -3579,7 +3567,6 @@ export default {
   'flowViewers.loading': 'Loading…',
   'flowViewers.saved': '✓ Saved',
   'flowViewers.saveFailed': 'Save failed: {msg}',
-  'flowList.createHint': 'Create ~/{dir}/flows/&lt;name&gt;/flow.json to define a DAG pipeline',
   // i18n sweep batch (2026-08-30): entity types / flow terminology / panel strings
   'agentManager.systemPrompt': 'System Prompt',
   'agentManager.viewSource': 'View source',
@@ -3704,22 +3691,8 @@ export default {
   // js/contentI18n.js. zh values are the server values VERBATIM (no semantic
   // rewrite); en values are translations. Keep en/zh key sets symmetric —
   // scripts/verify-i18n-sweep.cjs asserts Object.keys(zh).length === Object.keys(en).length.
-  // P1-2 batch registration (2026-10-03): the two pairs below name the retired
-  // general/kernel agents. This file is a DISPLAY-ONLY dictionary (contentI18n.js
-  // states so: the server keeps sending its original signal values and the client
-  // picks a string per locale), it never enters the LLM context; and after the
-  // builtin-merge batch the server produces neither agent id, so the keys have
-  // zero consumers. Kept under the "display/comment face — register and defer"
-  // rule; deletion belongs to the comment/text cleanup batch (the kernel line
-  // also cites the deleted `AgentCore.KernelFixedTools` constant).
-  'content.agent.general.name': 'general',
-  'content.agent.general.desc': 'General-purpose execution agent — its capabilities are determined by the plugins assigned to it',
-  'content.agent.kernel.name': 'kernel',
-  'content.agent.kernel.desc': 'Minimal kernel (Delegate kernel): the one-shot task executor that the Bot dispatches via Delegate — six base tools (Read/Write/Edit/Glob/Grep/Bash, all supporting device= for remote) plus AskUserQuestion, seven in total; no project context, no memory, and it does not dispatch sub-agents. Used for tasks that belong to no project ∧ require real execution ∧ are one-shot. Its tool surface is fixed by mechanism (AgentCore.KernelFixedTools = BaseTools + AskUserQuestion; the tools/skills declarations in this file are wholly inert because ConvergedAgentNames includes kernel).',
   'content.plugin.visual-report.name': 'visual-report',
   'content.plugin.visual-report.desc': 'Visual reporting and human-readable report pack — nodes gain the ability to produce charts with professional tools (matplotlib/graphviz/plotly), turn a human-readable report into a one-screen conclusion a person can read, and deliver artifacts to disk with an absolute path (display and opening belong to the Bot; Pop is not invoked). Use for drawing charts, architecture diagrams and flow diagrams, data visualization, producing figures for a document, visual briefings, writing reports meant for people, delivery documents, acceptance reports, research reports, retrospective reports, summaries written for the project owner, compressing an over-long report, and keeping process artifacts separate from deliverables. Bundles skill: visual-report (chart / architecture-diagram / flow-diagram generation rules: palette, typography, annotation, layout aesthetics, a budget of at most 3 figures per document; human-readable delivery conventions: four-part skeleton, length budget; md rules: inline images, jumpable tables of contents, LaTeX formulas). Not for packaging plugins (use nebflow-plugin-creator); for HTML card styling use design-cards. Component surface: no mcp.json, no tool extensions.',
-  'content.plugin.nebflow-plugin-creator.name': 'nebflow-plugin-creator',
-  'content.plugin.nebflow-plugin-creator.desc': 'Plugin packager — nodes gain the full-pipeline ability to package a capability requirement into a compliant plugin pack (three-input analysis → pack generation → mechanical self-check → delivery self-check that takes effect once written to disk). Use for packaging an existing skill or capability into a plugin, building a new plugin that does Y, writing plugin.json and SKILL.md, running a quality review of a plugin description, or running the pack validation script. Bundles skills: plugin-packaging (the three-input → generate → self-check → deliver packaging pipeline, including the handling of six forks such as name collisions and digest drift, the pre-delivery self-check, and the origin/digest reporting convention) and description-quality (the five-part manifest description spec: templates, good and bad examples, the M1-M15 criteria, and how to bound the core vocabulary). Verification and quality-review tasks use the qa plugin instead. No mcp.json, no tool extensions.',
   'content.project.general.name': 'general',
   'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; the Bot dispatches, nodes execute.',
 
@@ -3921,7 +3894,6 @@ export default {
   // two panel row labels, and the two distinct empty-state facts.
   // Top floating "⋯" two-level menu (todo-mobile-topmenu batch 2026-11-06)
   // item box (impl-row-reply batch 2026-11-06)
-  'todoface.replyPh': 'Reply to this todo…',
   // ── Perception domain (mail-perception-impl batch) ──
   'perception.title': 'Perception',
   'perception.close': 'Close',
@@ -4208,7 +4180,6 @@ export default {
   'liveSessions.inactive': 'Inactive',
   'liveSessions.lastFrameArchive': 'Inactive · last frame archive (not live)',
   'liveSessions.readonlyTag': 'Read-only',
-  'liveSessions.more': 'More',
   'cuWatch.tabTitle': 'CU window read-only view',
 };
 

@@ -3,8 +3,6 @@ package nebflow.core.tools
 import cats.effect.{IO, Ref}
 import cats.syntax.all.*
 import fs2.Stream
-import io.circe.JsonObject
-import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.SharedResources
@@ -18,20 +16,12 @@ import nebflow.shared.{Defaults, LlmHandle, LlmRequest, LlmResponse, PathUtil, S
 import scala.concurrent.duration.*
 
 /**
- * 双模式批（2026-10-28 · 设计 §5.2/§5.3/§5.7）分发器作用域闸 spec（ChainWrite
- * ToolSpec 骨架同款——stub LLM、真 host 挂载；总闸 sys prop 热读置 on）：
+ * 双模式批（2026-10-28 · 设计 §5.2/§5.3/§5.7）分发器作用域闸 spec（stub LLM、真
+ * host 挂载；总闸 sys prop 热读置 on）：
  *
- *  - D1 分发器链闸（all-or-nothing）：批内任一节点带 plugins 键 ⇒ 整链拒收
- *    （NODE_PLUGINS_DISPATCHER_ALLOCATED），零落盘零 spawn。
- *  - D2 同族封口：worktree/merge 键 ⇒ NODE_WORKTREE_UNSUPPORTED /
- *    NODE_MERGE_UNSUPPORTED（模式二同窗拒绝面）。
- *  - D3 无键分发器链：整链登记成功，ACK 携分发器串行化提醒；NodeDef.plugins =
- *    逐 node 分配物化（空目录短路口 = Nil，零模型调用）；入口放行。
- *  - D4 writeScope 软闸：无 deps 序 ∧ 写域相交的批内节点对 ⇒ write-scope-collision
- *    WARN 审计事件（只 WARN 不拒绝——链照常落库）。
- *  - D5 NodeEdit 分发器作用域：plugins 键在场 = 拒（NODE_PLUGINS_DISPATCHER_ALLOCATED）；
- *    缺键 = 引擎代行分配（allocatePreparation，node:create 阶段）建位成功。
- *  - D6 闸关对照组：同形 plugins 键链照常登记（行为分叉只在闸 on 的分发器链）。
+ *  - D1-D5 已随 Batch 1 退役（d3171c067）——现只钉退役事实；D6/D7 随 ChainWriteTool
+ *    退役删除（A 类第一批清理，2026-12-17）。
+ *  - D8+：flowmap 退役批收口（摘要行 / 台账 / unmount / 宽限窗 / 归档迁移）。
  */
 class DualModeDispatcherScopeSpec extends CatsEffectSuite:
 
@@ -62,7 +52,7 @@ class DualModeDispatcherScopeSpec extends CatsEffectSuite:
     System.clearProperty(nebflow.core.delegate.DelegateFlowMapLifecycle.SysPropGraceMs)
     (nebflow.core.project.ProjectRuntimeRegistry.clear *> nebflow.core.project.DelegateFlowHosts.clear).unsafeRunSync()
 
-  // ── 基建（ChainWriteToolSpec 同款骨架）────────────────────────────────────
+  // ── 基建（stub LLM、真 host 挂载）────────────────────────────────────────
 
   private def mkResources(system: ActorSystem, llm: LlmHandle[IO]): IO[SharedResources] =
     for
@@ -129,27 +119,11 @@ class DualModeDispatcherScopeSpec extends CatsEffectSuite:
       destroyWindowMs = Some(0L)
     )
 
-  private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 50.millis)(
-    cond: IO[Boolean]
-  ): IO[Unit] =
-    def go(deadline: Long): IO[Unit] =
-      cond.flatMap {
-        case true => IO.unit
-        case false =>
-          if System.currentTimeMillis() >= deadline then
-            IO.raiseError(new AssertionError("waitUntil: condition not met in time"))
-          else IO.sleep(every) >> go(deadline)
-      }
-    go(System.currentTimeMillis() + timeout.toMillis)
-
   private def readEvents(ws: os.Path): IO[List[String]] =
     IO.blocking {
-      val f = ws / ".nebflow" / "flow-map-events.jsonl"
+      val f = ws / ".stand" / "flow-map-events.jsonl"
       if os.exists(f) then os.read(f).linesIterator.toList else Nil
     }
-
-  private def delegateCtx(delegateId: String, ws: os.Path): ToolContext =
-    ToolContext(projectRoot = ws.toString, sessionId = Some(delegateId))
 
   private def mkModeRecord(delegateId: String, mode: String, archived: Boolean = false, cwd: os.Path = tempRoot): Unit =
     DelegateRegistry.put(
@@ -167,100 +141,12 @@ class DualModeDispatcherScopeSpec extends CatsEffectSuite:
       )
     )
 
-  private def nodesJson(items: JsonObject*) =
-    JsonObject("nodes" -> io.circe.Json.arr(items.map(obj => io.circe.Json.fromJsonObject(obj))*))
-
-  private def nodeJson(
-    id: String,
-    task: String,
-    deps: List[String] = Nil,
-    extra: (String, io.circe.Json)*
-  ): JsonObject =
-    JsonObject.fromIterable(
-      List[(String, io.circe.Json)]("id" -> id.asJson, "task" -> task.asJson) ++
-        (if deps.nonEmpty then List("deps" -> deps.map(_.asJson).asJson) else Nil) ++
-        extra.toList
-    )
-
   // ── D1-D5 retired in Batch 1 (d3171c067) ──────────────────────────────────
 
   test("D1-D5: dispatcher mode and ChainWrite/NodeEdit tools are retired (Batch 1)") {
     assert(!DualModeConfig.isModeWord(DualModeConfig.ModeDispatcher))
     assert(!ToolRegistry.TOOL_MAP.contains("ChainWrite"))
     assert(!ToolRegistry.TOOL_MAP.contains("NodeEdit"))
-  }
-
-  // ── D6 闸关对照组（行为分叉只在闸 on 的分发器链）─────────────────────────
-
-  test("D6: gate off (no mode on record) — the same plugins-key chain registers normally (current behaviour)") {
-    val ws = os.temp.dir(prefix = "nb-dm-d6-", deleteOnExit = false)
-    val system = ActorSystem(s"dm-d6-${scala.util.Random.nextInt(1000000)}")
-    val delegateId = "delegate-general-d6f7a8b9"
-    val llm = ScriptLlm(_ => "D6-NODE-DONE")
-    for
-      res <- mkResources(system, llm.handle)
-      mo <- mount(ws, delegateId, system, res)
-      h = mo.getOrElse(fail("host must mount"))
-      ack <- ChainWriteTool
-        .call(
-          nodesJson(
-            nodeJson("a", "task a", Nil, "plugins" -> io.circe.Json.arr()),
-            nodeJson("b", "task b", List("a"))
-          ),
-          delegateCtx(delegateId, ws)
-        )
-        .map(_.getOrElse(fail("gate-off chains keep the current behaviour")))
-      a <- h.store.getNode("a").map(_.getOrElse(fail("node a must exist")))
-      _ <- nebflow.core.project.DelegateFlowHosts.unmount(delegateId)
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assert(ack.contains("registered with 2 node(s)"), ack)
-      assertEquals(a.plugins, Nil, "explicit empty declaration = no capability face (unchanged)")
-    end for
-  }
-
-  // ── D7 摘要先行（设计 §6 第 4 步 · 宿主存活窗内的链级 sweep + 审计落定）────
-
-  test("D7: flushBeforeUnmount sweeps the terminal chain and lands chain-archived audits while the host is alive") {
-    val ws = os.temp.dir(prefix = "nb-dm-d7-", deleteOnExit = false)
-    val system = ActorSystem(s"dm-d7-${scala.util.Random.nextInt(1000000)}")
-    val delegateId = "delegate-general-d7a8b9c0"
-    val llm = ScriptLlm(_ => "D7-NODE-DONE")
-    mkModeRecord(delegateId, DualModeConfig.ModeDispatcher)
-    for
-      res <- mkResources(system, llm.handle)
-      mo <- mount(ws, delegateId, system, res)
-      h = mo.getOrElse(fail("host must mount"))
-      _ <- ChainWriteTool
-        .call(
-          nodesJson(
-            nodeJson("solo", "a single-node chain", Nil)
-          ),
-          delegateCtx(delegateId, ws)
-        )
-        .map(_.getOrElse(fail("chain must register")))
-      _ <- waitUntil(45.seconds)(
-        h.store.getNode("solo").map(n => n.exists(x => nebflow.core.project.NodeLifecycle.Terminal.contains(x.status)))
-      )
-      before <- h.store.snapshot.map(_.nodes.contains("solo"))
-      // 摘要先行：unmount 之前的出库腿（onTerminalCleanup 序列内同位）。
-      _ <- nebflow.core.delegate.DelegateFlowMapLifecycle.flushBeforeUnmount(delegateId)
-      events <- readEvents(ws)
-      after <- h.store.snapshot.map(_.nodes.contains("solo"))
-      _ <- nebflow.core.project.DelegateFlowHosts.unmount(delegateId)
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assertEquals(
-        before,
-        true,
-        "precondition: the terminal chain is still in the active region (no TtlTick in harness)"
-      )
-      assert(
-        events.exists(_.contains("chain-archived")),
-        s"the chain-archived audit must land: ${events.mkString("\n")}"
-      )
-      assertEquals(after, false, "the sweep removes the chain from the active region before the unmount")
-    end for
   }
 
   // ── R3 flowmap 退役批（2026-10-29 · 审计二 P3/P10 · 设计 §5.6）────────────────
@@ -297,7 +183,7 @@ class DualModeDispatcherScopeSpec extends CatsEffectSuite:
     val delegateId = "delegate-general-d8a8b9c0"
     mkModeRecord(delegateId, DualModeConfig.ModeDispatcher, archived = true, cwd = ws)
     System.setProperty(nebflow.core.delegate.DelegateFlowMapLifecycle.SysPropGraceMs, "150")
-    val scopeDir = ws / ".nebflow" / "flow-maps" / delegateId
+    val scopeDir = ws / ".stand" / "flow-maps" / delegateId
     for
       res <- mkResources(system, new ScriptLlm(_ => "unused").handle)
       mo <- mount(ws, delegateId, system, res)
@@ -611,7 +497,7 @@ class DualModeDispatcherScopeSpec extends CatsEffectSuite:
     val delegateId = "delegate-general-d11a8b9c"
     mkModeRecord(delegateId, DualModeConfig.ModeDispatcher, cwd = ws)
     System.setProperty(nebflow.core.delegate.DelegateFlowMapLifecycle.SysPropGraceMs, "120")
-    val scopeDir = ws / ".nebflow" / "flow-maps" / delegateId
+    val scopeDir = ws / ".stand" / "flow-maps" / delegateId
     for
       res <- mkResources(system, new ScriptLlm(_ => "unused").handle)
       mo <- mount(ws, delegateId, system, res)

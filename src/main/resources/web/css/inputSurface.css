@@ -386,17 +386,9 @@ html[data-nf-modality="pointer"] .nf-tag-input:has(.nf-tag-input-field:focus-vis
    与 -webkit-tap-highlight-color 反馈逐值保留，iOS 原生内滚恢复；桌面鼠标形态零变化。
    回归闸：tests/ios-composer-unfocused-scroll.spec.mjs F（触屏上下文静息圆角 = 按压
    圆角）；桌面静息 0 圆角仍由 tests/input-radius-focus-clip.spec.mjs S1/S5 钉住。 */
-@media (hover: none) and (pointer: coarse) {
-  #input,
-  .ask-input textarea,
-  .note-body textarea,
-  .nf-findbar-input,
-  .ta-reply-input textarea,
-  .ta-qd-answer-input textarea,
-  .tfl-hit-reply {
-    border-radius: var(--nf-field-press-radius);
-  }
-}
+/* 触屏裸件静息圆角预对齐按压圆角（#5128，2026-12-17）的唯一实现移到
+   stand-tokens.css 的变量覆写块（`--nf-field-*` 令牌只许在该文件定义；同层再写
+   一份 border-radius 会撞 message-item-unify M6–M11 基座单定义）。 */
 
 /* ── 状态档（同一种形态的状态，不是第二套形态）────────────────────────────
    disabled：只掉不透明度，不改底/边/影；

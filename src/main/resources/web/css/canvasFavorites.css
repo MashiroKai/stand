@@ -178,6 +178,9 @@ body.mobile-layer #canvas-fav-page .cfp-search-row.is-open + .cfp-tabs {
 }
 body.mobile-layer #canvas-fav-page .cfp-tab {
   flex: 0 0 auto;
+  /* 分类签在横向滚动胶囊条内按内容取宽：基类的 max-width:100% 会把长标签钉在
+     条宽内，nowrap 文本自溢（sw>cw）被裁；放开上限交给父条横向滚动。 */
+  max-width: none;
   height: 32px;
   padding: 0 var(--ds-space-3, 14px);
   border-radius: var(--ds-radius-pill);

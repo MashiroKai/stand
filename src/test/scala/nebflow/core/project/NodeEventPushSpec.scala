@@ -9,7 +9,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.{FileLockManager, TestNodeEdit, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
@@ -79,7 +79,7 @@ class NodeEventPushSpec extends CatsEffectSuite:
     )
 
   private def nodeEdit(input: Json, ctx: ToolContext): IO[Either[String, String]] =
-    NodeEditTool.call(input.asObject.get, ctx).map(_.left.map(_.message))
+    TestNodeEdit.call(input.asObject.get, ctx).map(_.left.map(_.message))
 
   /**
    * 轮询等待（NodeAcceptanceSpec 同款范式）：节点执行在后台 fiber 推进，事件落

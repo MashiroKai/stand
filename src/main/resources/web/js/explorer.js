@@ -2345,11 +2345,20 @@ function getTargetDir(forPath) {
   return parts.join('/');
 }
 
-/** Absolute workspace path for an explorer-relative path (explorerRoot join). */
+/** Absolute workspace path for an explorer-relative path.
+ *
+ *  根基点 = 显式根优先，缺省根（explorerRoot = null）用根列应答记下的服务端规范
+ *  路径 rootResolvedPath（与 revealExplorerPath 的 revealRootBasis 同一口径）。
+ *  缺省根下返回裸相对路径会让后端按引擎进程 cwd 解析 —— 同名文件定位到错位置
+ *  （#5205 右键「在资源管理器中显示」只按文件名匹配）。基点未知时才回落原样。 */
 function absPathFor(relPath) {
-  const root = explorerRoot || '';
+  const root = explorerRoot || rootResolvedPath || '';
   if (!root) return relPath;
-  return root.endsWith('/') ? root + relPath : root + '/' + relPath;
+  const base = String(root).replace(/[\\/]+$/, '');
+  const rel = String(relPath || '').replace(/^[\\/]+/, '');
+  if (!rel) return base || String(root);
+  const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
+  return base + sep + (sep === '\\' ? rel.replace(/\//g, '\\') : rel);
 }
 
 /** Show inline input for creating a new file or folder in the tree.

@@ -120,8 +120,13 @@ function staticAssertions() {
   histLegs >= 2 ? ok('F4', '两条历史重放腿都渲染三要素（且同落卡盒问句之前）', `legs=${histLegs}`)
     : bad('F4', '历史重放腿必须同样渲染三要素', `legs=${histLegs} (expect ≥2)`);
 
-  /"permDetail" ->/.test(exec) ? ok('F5', 'askPermission 帧携带 permDetail')
-    : bad('F5', 'askPermission 帧必须携带 permDetail', 'AgentSessionExecution 未下发三要素载荷');
+  // 2026-12-17 重锚（2026-12-12 插件挂载审批统一批）：askPermission 帧形状的唯一
+  // 组装点已收敛到 PermissionCardDetail.frame（AgentSessionExecution 调 detail.frame）。
+  // F5 改验「调用点传 permDetail + 帧组装点含 permDetail 字段」两段都在。
+  (/detail\.frame\(\s*call,\s*effectiveMode,\s*summary,\s*permDetail\s*\)/.test(exec)
+    && /"permDetail"\s*->\s*permDetail\.asJson/.test(detail))
+    ? ok('F5', 'askPermission 帧携带 permDetail（单点 PermissionCardDetail.frame）')
+    : bad('F5', 'askPermission 帧必须携带 permDetail', 'AgentSessionExecution 未经 detail.frame 下发，或 PermissionCardDetail.frame 缺 permDetail 字段');
 
   const reasonSingleSource = /def askReason\(/.test(perms)
     && /def isReversible[\s\S]{0,220}askReason\(toolName, input, mode\)\.isEmpty/.test(perms);
@@ -375,6 +380,9 @@ async function browserAssertions() {
       const body = frame.toolName === 'Write' && frame.input && typeof frame.input.content === 'string' ? frame.input.content : cmd;
       const tag = frame.name || d.tool || `frame${i}`;
       const rendered = await page.evaluate((idx) => window.__render(idx), i);
+      // 产品 mountCmdFold 的显隐判定在 requestAnimationFrame 落定（等布局余量），
+      // 栅栏需等下一帧再读数（固定 60ms 在负载下可能先于 rAF 回调）。
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await page.waitForTimeout(60);
       const st = await readCard(page);
 

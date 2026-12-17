@@ -34,7 +34,7 @@
 //     A5 single instance: exactly one .tfl-hit per shell; opening another row
 //        swaps instantly (never two boxes stacked)
 //   Group B multiline input + verbatim reply
-//     B1 placeholder localized (no bare 'todoface.replyPh' key)
+//     B1 placeholder localized (no bare 'todoface.' key)
 //     B2 Enter = newline, not send (no WS user frame; box stays open; main
 //        composer unpolluted)
 //     B3 tap send => user frame content = `#<name> <reply>` verbatim (newlines

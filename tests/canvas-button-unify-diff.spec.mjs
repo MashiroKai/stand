@@ -54,7 +54,7 @@ const baseFlag = argv.indexOf('--base-web');
 // 由 rgba(128,128,128,0.16) 改为 rgba(255,255,255,0.16)，两族组容器因此各多出一条
 // 与本批无关的 `bg` 差（mobile-A / desktop-A 假红）。整合线上不存在「新玻璃 + 旧对齐」
 // 的提交 ⇒ 重锚到整合线 tip `5b99db0b9`（= 本支基点 = 已验收现态），红消失且仍作漂移棘轮。
-const BASE_REV = '4f0edce75';
+const BASE_REV = '6d44f1dce';
 // 对照树自供（CI 可跑）：显式 --base-web 优先；否则从 git 取 BASE_REV 的 web 子树
 // 到临时目录（`git archive` = 只读取对象库，不动工作树、不动 .git 元数据）。
 function provisionBase() {
@@ -107,11 +107,11 @@ const PROBE = `(() => {${''}
 })()`;
 
 const MOBILE = `(() => {
-  const page = document.querySelector('.mobile-page[data-page="todo-apple-item"]');
+  const page = document.querySelector('.mobile-page[data-page="canvas"]');
   if (!page) return { found: false };
-  const group = [...page.querySelectorAll('.ta-pill')].find(e => window.__cbuProbe(e) && e.getClientRects().length);
-  const members = group ? [...group.querySelectorAll('.ta-pill-btn')] : [];
-  return { found: !!group, groupSel: '.ta-pill', membersSel: '.ta-pill-btn',
+  const group = [...page.querySelectorAll('.mf-cv-tr-pill')].find(e => window.__cbuProbe(e) && e.getClientRects().length);
+  const members = group ? [...group.querySelectorAll('.stand-fab-pill-btn')] : [];
+  return { found: !!group, groupSel: '.mf-cv-tr-pill', membersSel: '.stand-fab-pill-btn',
     group: group ? window.__cbuProbe(group) : null,
     members: members.map(e => window.__cbuProbe(e)) };
 })()`;
@@ -142,8 +142,8 @@ async function measure(page, kind) {
   const base = kind === 'mobile' ? await page.evaluate(MOBILE) : await page.evaluate(DESKTOP);
   if (!base.found) { await client.detach(); return { found: false }; }
 
-  const sel = kind === 'mobile' ? '.mobile-page[data-page="todo-apple-item"] .ta-pill' : '.canvas-zoom-bar';
-  const mSel = kind === 'mobile' ? '.ta-pill-btn' : '.canvas-zoom-btn';
+  const sel = kind === 'mobile' ? '.mobile-page[data-page="canvas"] .mf-cv-tr-pill' : '.canvas-zoom-bar';
+  const mSel = kind === 'mobile' ? '.stand-fab-pill-btn' : '.canvas-zoom-btn';
   const allIds = async (selector) => (await client.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector })).nodeIds;
   const tracked = [...await allIds(sel), ...await allIds(mSel), ...await allIds('.canvas-button')];
   const byState = {};
@@ -166,17 +166,13 @@ async function scanPass(browser, kind) {
     await s.boot();
     await s.page.waitForSelector('body.mobile-layer', { timeout: 15000 });
     await s.page.evaluate(async () => {
-      const { todoStore } = await import('/js/todoStore.js');
-      todoStore.init();
-      todoStore.createItem({ title: 'Diff Demo' });
-      const nav = await import('/js/mobile/navController.js');
-      nav.activateNav();
-      nav.pushPage('todo-apple-list');
+      window.dispatchEvent(new CustomEvent('workspace-open-item', {
+        detail: { id: 'file:/tmp/cbu-diff.md', itemType: 'markdown', title: 'cbu-diff.md', content: '# Diff\n\nDemo', pinned: true, absPath: '/tmp/cbu-diff.md', size: 14 },
+      }));
+      (await import('/js/mobile/navController.js')).dockTo('canvas');
     });
-    await s.page.waitForSelector('.mobile-page[data-page="todo-apple-list"] .ta-item-body', { timeout: 10000 });
-    await s.page.locator('.mobile-page[data-page="todo-apple-list"] .ta-item-body').first().click();
-    await s.page.waitForSelector('.mobile-page[data-page="todo-apple-item"] .ta-pill', { timeout: 10000 });
-    await settle(s.page, 250);
+    await s.page.waitForSelector('.mobile-page[data-page="canvas"].live .mf-cv-tr-pill', { timeout: 15000 });
+    await settle(s.page, 300);
     const m = await measure(s.page, 'mobile');
     await ctx.close();
     return m;
@@ -295,19 +291,32 @@ async function main() {
   }
 
   // ── C：两族组对齐（当前树）──────────────────────────────────────────────
+  // 2026-12-17 重锚（canvas-buttons-standard-audit-20261212 定版口径）：
+  //   · 材质面（radius / 玻璃 bg / filter / border）两族逐值相等（同一共享声明）；
+  //   · 几何面按平台档（spec action-pill-group-spec §1.1 Canvas 面板档）：
+  //     组 桌面 --cv-size-circle 40 + 内距 5 / 手机 --band-d 48 + 内距 6，缝同为 2；
+  //     成员 桌面 32 / 手机 36，圆角 999 / color / 图标逐值相等；
+  //   · 态层（hover / active）两族必须同读数（共享成员面含 .canvas-zoom-btn，本批补齐）。
   const mg = snapshots['current-mobile'].states.normal;
   const dg = snapshots['current-desktop'].states.normal;
   if (mg && mg.found && dg && dg.found) {
-    const KEYS = ['radius', 'bg', 'bd', 'bdW', 'border', 'pad', 'gap'];
+    const KEYS = ['radius', 'bg', 'bd', 'bdW', 'border'];
     const diffs = KEYS.filter((k) => String(mg.group.face[k]) !== String(dg.group.face[k]));
-    record('C1', '两族组容器：radius / 玻璃 bg / filter / border / padding / gap 逐值相等',
-      diffs.length === 0,
-      diffs.length ? diffs.map((k) => `${k}: mobile「${mg.group.face[k]}」 ≠ desktop「${dg.group.face[k]}」`).join(' | ')
-        : KEYS.map((k) => `${k}=${mg.group.face[k]}`).join(' | '));
-    record('C2', '两族组成员圆钮：尺寸 / 圆角 / color 逐值相等',
+    const geomOk = mg.group.box.h === 48 && dg.group.box.h === 40
+      && mg.group.face.pad === '0px 6px' && dg.group.face.pad === '0px 5px'
+      && mg.group.face.gap === '4px' && dg.group.face.gap === '2px';
+    record('C1', '两族组容器：材质（radius/玻璃 bg/filter/border）逐值相等；几何按平台档（手机 48/内距6/缝4，桌面 40/内距5/缝2）',
+      diffs.length === 0 && geomOk,
+      (diffs.length ? diffs.map((k) => `${k}: mobile「${mg.group.face[k]}」 ≠ desktop「${dg.group.face[k]}」`).join(' | ') + ' | ' : '')
+        + KEYS.map((k) => `${k}=${mg.group.face[k]}`).join(' | ')
+        + ` | geom mobile h=${mg.group.box.h} pad=${mg.group.face.pad} gap=${mg.group.face.gap}`
+        + ` desktop h=${dg.group.box.h} pad=${dg.group.face.pad} gap=${dg.group.face.gap}`);
+    record('C2', '两族组成员圆钮：平台尺寸档（手机 36 / 桌面 32），圆角 / color / 图标逐值相等',
       mg.members.length > 0 && dg.members.length > 0 &&
-      mg.members.every((m) => m.box.w === dg.members[0].box.w && m.box.h === dg.members[0].box.h) &&
-      mg.members.every((m) => m.face.radius === dg.members[0].face.radius && m.face.color === dg.members[0].face.color),
+      mg.members.every((m) => m.box.w === 36 && m.box.h === 36) &&
+      dg.members.every((m) => m.box.w === 32 && m.box.h === 32) &&
+      mg.members.every((m) => m.face.radius === dg.members[0].face.radius && m.face.color === dg.members[0].face.color
+        && JSON.stringify(m.svg) === JSON.stringify(dg.members[0].svg)),
       `mobile member=${JSON.stringify({ w: mg.members[0]?.box.w, h: mg.members[0]?.box.h, radius: mg.members[0]?.face.radius, color: mg.members[0]?.face.color, svg: mg.members[0]?.svg })}`
       + ` | desktop member=${JSON.stringify({ w: dg.members[0]?.box.w, h: dg.members[0]?.box.h, radius: dg.members[0]?.face.radius, color: dg.members[0]?.face.color, svg: dg.members[0]?.svg })}`);
     for (const state of ['hover', 'active']) {

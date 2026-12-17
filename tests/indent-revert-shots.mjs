@@ -156,7 +156,7 @@ async function boot(browser) {
       let m; try { m = JSON.parse(raw); } catch { return; }
       if (m.type === 'getHistory') {
         return ws.send(JSON.stringify({
-          type: 'historyPage', sessionId: m.sessionId, messages: HISTORY,
+          type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId, messages: HISTORY,
           hasMore: false, offset: 0, total: HISTORY.length,
         }));
       }

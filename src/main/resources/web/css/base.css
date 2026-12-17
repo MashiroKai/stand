@@ -988,7 +988,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   position: absolute;
   right: 0;
   transform: translateY(-50%);
-  font-size: 10.5px;
+  font-size: var(--ds-fs-meta);
   line-height: 1.2;
   color: var(--text-sub);
   white-space: nowrap;
@@ -1002,7 +1002,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 .nf-chart-vlabel {
   position: absolute;
   transform: translate(var(--nf-chart-tx, -50%), calc(-100% - 4px));
-  font-size: 10.5px;
+  font-size: var(--ds-fs-meta);
   line-height: 1.2;
   color: var(--text-sub);
   white-space: nowrap;
@@ -1026,6 +1026,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   pointer-events: auto;
 }
 .nf-chart-dot-max {
+  border-radius: inherit;
   box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 4px var(--accent-soft);
 }
 .nf-chart-xaxis {
@@ -1035,7 +1036,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   margin: 6px 6px 0 48px;
 }
 .nf-chart-xlabel {
-  font-size: 10.5px;
+  font-size: var(--ds-fs-meta);
   line-height: 1.35;
   color: var(--text-sub);
   text-align: center;

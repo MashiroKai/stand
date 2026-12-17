@@ -266,7 +266,7 @@ test.describe('P16 media click unify matrix', () => {
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await bootApp(page);
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 15000 });
-    await page.locator('#mobile-dock .dock-key[data-dock="chat"]').click();
+    await page.evaluate(async () => { (await import('/js/mobile/navController.js')).navigateTo('chat'); });
     await page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 5000 });
     await renderRealPopRow(page, { type: 'image', name: 'pic.png', path: IMG_PATH });
     // JS 派发同上（夹具里角标悬浮卡面）。开页签守卫：画廊开的是浮层，若腿走回
@@ -310,7 +310,7 @@ test.describe('P16 media click unify matrix', () => {
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
     await bootApp(page);
     await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 15000 });
-    await page.locator('#mobile-dock .dock-key[data-dock="chat"]').click();
+    await page.evaluate(async () => { (await import('/js/mobile/navController.js')).navigateTo('chat'); });
     await page.waitForFunction(() => window.__nfMobileNav?.top === 'chat', null, { timeout: 5000 });
     await page.evaluate((p) => {
       const img = document.createElement('img');

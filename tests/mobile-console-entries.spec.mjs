@@ -124,7 +124,7 @@ const MOBILE_PROBE = () => {
     topEntries[id] = hitTest(document.querySelector(`#mobile-console-entries [data-console-entry="${id}"]`));
   }
   const hubRows = {};
-  for (const page of ['projects', 'background']) {
+  for (const page of ['projects']) {
     const sel = `.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="${page}"]`;
     const el = document.querySelector(sel);
     const st = state(el);
@@ -292,8 +292,8 @@ async function clickDock(page, id) {
 }
 
 /** 注入一条 activeAgents 帧（走真实 ws.js 分发，产品路径，不直写 DOM）。 */
-async function injectAgents(page, sid) {
-  await page.evaluate(async (agentSid) => {
+async function injectAgents(page, sid, watch = { available: true, session: false, takingOver: false, pendingRequest: null }) {
+  await page.evaluate(async ({ agentSid, bw }) => {
     const st = (await import('/js/state.js')).default;
     st.ws.onmessage({
       data: JSON.stringify({
@@ -301,11 +301,11 @@ async function injectAgents(page, sid) {
         agents: [{
           sessionId: agentSid, agentId: agentSid, rootSessionId: 'visual-root', agentName: 'BU-agent',
           kind: 'Delegate', status: 'Processing', active: true,
-          browserWatch: { available: true, session: false, takingOver: false, pendingRequest: null },
+          browserWatch: bw,
         }],
       }),
     });
-  }, sid);
+  }, { agentSid: sid, bw: watch });
   await settle(page, 200);
 }
 
@@ -360,7 +360,9 @@ async function run() {
     report.runs.push({ view: 'mobile', theme, measured: hub });
     await shootTo(s.page, `${shotBase}-workbench`);
     console.log(`[mobile ${MOBILE.width}x${MOBILE.height} ${theme}] tier=${hub.tier} hubRows=${JSON.stringify(Object.fromEntries(Object.entries(hub.hubRows).map(([k, v]) => [k, { d: v.display, r: v.rect, hit: v.hit.hittable, inView: v.inViewport, label: v.label }])))}`);
-    for (const pageId of ['projects', 'background']) {
+    // 工作台触发行：d6ed5b6c2 刻意撤除 reminder/background 两行（后台入口归聊天根
+    // 右上胶囊 / 自动任务入口归胶囊），现只剩项目等行；背景行缺席本身是现行契约。
+    for (const pageId of ['projects']) {
       const row = hub.hubRows[pageId];
       const ok = !!(hubLive.ok && row.present && row.display !== 'none' && row.visibility !== 'hidden'
         && Number(row.opacity) > 0 && row.rect.w > 0 && row.rect.h > 0 && row.inViewport && row.hit.hittable);
@@ -382,25 +384,25 @@ async function run() {
       await settle(s.page, 300);
     }
 
-    // ⑥ 点「后台智能体」行 → 面板有行（先注入一条活跃 agent，走真实 ws 分发）。
+    // ⑥ 后台页（工作台行已退役；入口 = 聊天根右上胶囊）→ 直达导航仍有面有行。
     await injectAgents(s.page, `bg-data-${theme}`);
-    const bgRowVisible = hub.hubRows.background.display !== 'none' && hub.hubRows.background.rect.w > 0;
-    if (!bgRowVisible) {
-      record(`H-open-background-${theme}`, false, { reason: 'hub row [data-hub-page="background"] not visible/clickable', row: hub.hubRows.background });
-    } else {
-      await waitNoToast(s.page);
-      await s.page.click('.mobile-page[data-page="workbench"] .mf-hub-row[data-hub-page="background"]', { force: true });
-      const live = await waitLive(s.page, 'background');
-      const rows = await waitCount(s.page, '#bg-dropdown .bg-task-row');
-      const face = await s.page.evaluate(() => {
-        const f = document.getElementById('bg-dropdown');
-        if (!f) return null;
-        const b = f.getBoundingClientRect();
-        return { w: +b.width.toFixed(1), h: +b.height.toFixed(1), hidden: f.classList.contains('hidden'), rows: f.querySelectorAll('.bg-task-row').length };
-      });
-      await shootTo(s.page, `${shotBase}-background-open`);
-      record(`H-open-background-${theme}`, !!(live.ok && rows.ok && face && face.hidden === false && face.w > 0 && face.h > 0), { live, rows, face });
-    }
+    await s.page.evaluate(async () => {
+      const nav = await import('/js/mobile/navController.js');
+      nav.navigateTo('background');
+    });
+    const live = await waitLive(s.page, 'background');
+    const rows = await waitCount(s.page, '#bg-dropdown .bg-task-row');
+    const face = await s.page.evaluate(() => {
+      const f = document.getElementById('bg-dropdown');
+      if (!f) return null;
+      const b = f.getBoundingClientRect();
+      return { w: +b.width.toFixed(1), h: +b.height.toFixed(1), hidden: f.classList.contains('hidden'), rows: f.querySelectorAll('.bg-task-row').length };
+    });
+    await shootTo(s.page, `${shotBase}-background-open`);
+    record(`H-open-background-${theme}`, !!(live.ok && rows.ok && face && face.hidden === false && face.w > 0 && face.h > 0), { live, rows, face });
+    await s.page.evaluate(async () => { (await import('/js/mobile/navController.js')).dockTo('workbench'); });
+    await waitLive(s.page, 'workbench');
+    await settle(s.page, 300);
 
     // ⑦ 单一入口：dock 有两键（消息/联系人）且顶带无重复键；工作台有两行。
     const single = await s.page.evaluate(() => ({
@@ -411,7 +413,8 @@ async function run() {
       hubProjects: !!document.querySelector('.mf-hub-row[data-hub-page="projects"]'),
       hubBackground: !!document.querySelector('.mf-hub-row[data-hub-page="background"]'),
     }));
-    record(`S-single-entry-${theme}`, !!(single.dockMessages && single.dockContacts && single.dockWorkbench && single.hubProjects && single.hubBackground && !single.topRow), single);
+    // d6ed5b6c2：工作台不再有后台任务行；背景页改由聊天根胶囊进入。
+    record(`S-single-entry-${theme}`, !!(single.dockMessages && single.dockContacts && single.dockWorkbench && single.hubProjects && !single.hubBackground && !single.topRow), single);
 
     await backHome(s.page);
     await s.close();
@@ -431,7 +434,7 @@ async function run() {
         const r = el.getBoundingClientRect();
         return { present: true, w: +r.width.toFixed(1), h: +r.height.toFixed(1), display: getComputedStyle(el).display };
       };
-      return { projects: ok('projects'), background: ok('background') };
+      return { projects: ok('projects') };
     });
     if (rowState.projects.present && rowState.projects.display !== 'none') {
       await waitNoToast(s.page);
@@ -451,70 +454,55 @@ async function run() {
     } else {
       record('E-empty-projects', false, { reason: 'hub row projects not visible', row: rowState.projects });
     }
-    if (rowState.background.present && rowState.background.display !== 'none') {
-      await waitNoToast(s.page);
-      await s.page.click('.mf-hub-row[data-hub-page="background"]', { force: true });
-      const live = await waitLive(s.page, 'background');
-      const empty = await s.page.evaluate(() => {
-        const f = document.getElementById('bg-dropdown');
-        return { hidden: f ? f.classList.contains('hidden') : null, text: (f?.innerText || '').trim().slice(0, 200) };
-      });
-      await shootTo(s.page, `mobile-console-entries-${TAG}-390x844-light-background-empty`);
-      record('E-empty-background', !!(live.ok && empty.hidden === false && /当前无运行中的后台任务/.test(empty.text)), { live, empty });
-    } else {
-      record('E-empty-background', false, { reason: 'hub row background not visible', row: rowState.background });
-    }
+    // 后台空数据面：工作台行已退役，直达导航仍须给出可读空态。
+    await s.page.evaluate(async () => { (await import('/js/mobile/navController.js')).navigateTo('background'); });
+    const live = await waitLive(s.page, 'background');
+    const empty = await s.page.evaluate(() => {
+      const f = document.getElementById('bg-dropdown');
+      return { hidden: f ? f.classList.contains('hidden') : null, text: (f?.innerText || '').trim().slice(0, 200) };
+    });
+    await shootTo(s.page, `mobile-console-entries-${TAG}-390x844-light-background-empty`);
+    // 后台合并面板（bgMergedPanel）空态唯一行 = 「暂无后台智能体与任务」（bg.emptyMerged）；
+    // 旧单列面板文案「当前无运行中的后台任务」保留兼容判据。
+    record('E-empty-background', !!(live.ok && empty.hidden === false && /暂无后台智能体与任务|当前无运行中的后台任务/.test(empty.text)), { live, empty });
     await s.close();
   }
 
-  // ── 围观钮灰态（上一批的修，本批不许回退）──────────────────────────────
+  // ── 围观钮契约（90b659c47 起：只在 BU 活跃且存在实时现场时显示；无会话 = 零钮，
+  //    不做灰态占位/静默失败）──
   {
-    const WATCH_SID = 'watch-idle-agent';
+    const WATCH_IDLE = 'watch-idle-agent';
+    const WATCH_LIVE = 'watch-live-agent';
     const w = await createSession(browser, { width: MOBILE.width, height: MOBILE.height, colorScheme: 'light', isMobile: true, hasTouch: true, apiStubs: API_STUBS });
     await w.boot({ config: { llm: { providers: {} }, features: {} }, sessionId: 'visual-root' });
     await settle(w.page, 500);
-    await injectAgents(w.page, WATCH_SID);
-    // 入口 = 工作台「后台智能体」行（本批恢复的唯一入口；改前树该行被整行隐藏
-    // ⇒ 腿子退回 navController 直调，灰态判据本身与入口归属无关）。
-    await clickDock(w.page, 'workbench');
-    const bgRowOpen = await w.page.evaluate(() => {
-      const el = document.querySelector('.mf-hub-row[data-hub-page="background"]');
-      if (!el) return false;
-      const r = el.getBoundingClientRect();
-      return getComputedStyle(el).display !== 'none' && r.width > 0 && r.height > 0;
-    });
-    if (bgRowOpen) { await waitNoToast(w.page); await w.page.click('.mf-hub-row[data-hub-page="background"]', { force: true }); }
+    await injectAgents(w.page, WATCH_IDLE, { available: true, session: false, takingOver: false, pendingRequest: null });
+    await w.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.navigateTo('background'); });
+    await waitLive(w.page, 'background');
     await settle(w.page, 400);
-    if (!(await w.page.evaluate(() => !!document.querySelector('.mobile-page[data-page="background"].live')))) {
-      await w.page.evaluate(async () => { const nav = await import('/js/mobile/navController.js'); nav.navigateTo('background'); });
-      await waitLive(w.page, 'background');
-    }
-    await settle(w.page, 500);
-    await w.page.waitForSelector(`[data-bg-watch="${WATCH_SID}"]`, { timeout: 8000 }).catch(() => {});
-    const wm = await w.page.evaluate(WATCH_MEASURE, WATCH_SID);
+    const idle = await w.page.evaluate((sid) => ({
+      planted: !!document.querySelector(`[data-bg-watch="${sid}"]`),
+      anyWatch: document.querySelectorAll('[data-bg-watch]').length,
+    }), WATCH_IDLE);
+    record('W-hidden-no-session', !idle.planted && idle.anyWatch === 0, idle);
+
+    // 有实时现场（available && session）⇒ 观察钮在场、可聚焦、可点即发索票帧。
+    await injectAgents(w.page, WATCH_LIVE, { available: true, session: true, takingOver: false, pendingRequest: null });
+    await w.page.waitForSelector(`[data-bg-watch="${WATCH_LIVE}"]`, { timeout: 8000 }).catch(() => {});
+    const wm = await w.page.evaluate(WATCH_MEASURE, WATCH_LIVE);
     report.runs.push({ view: 'mobile', theme: 'light', watch: wm });
-    record('W-grey-aria', !!(wm.present && wm.ariaDisabled === 'true' && wm.nativeDisabled === false
-      && !wm.hasDisabledAttr && wm.pointerEvents !== 'none'), { present: wm.present, ariaDisabled: wm.ariaDisabled, nativeDisabled: wm.nativeDisabled, hasDisabledAttr: wm.hasDisabledAttr, pointerEvents: wm.pointerEvents, rect: wm.rect, inViewport: wm.inViewport });
-    record('W-grey-visual', !!(wm.present && wm.opacity === '0.5'), { opacity: wm.opacity });
-    record('W-grey-a11y', !!(wm.present && wm.title && wm.ariaLabel && wm.tabIndex >= 0 && wm.focusable === true),
+    record('W-watch-present', !!(wm.present && wm.rect && wm.rect.w > 0 && wm.rect.h > 0 && wm.inViewport
+      && wm.nativeDisabled === false && !wm.hasDisabledAttr && wm.pointerEvents !== 'none'
+      && wm.ariaDisabled !== 'true'), { present: wm.present, rect: wm.rect, inViewport: wm.inViewport, pointerEvents: wm.pointerEvents, ariaDisabled: wm.ariaDisabled });
+    record('W-watch-a11y', !!(wm.present && wm.title && wm.ariaLabel && wm.tabIndex >= 0 && wm.focusable === true),
       { title: wm.title, ariaLabel: wm.ariaLabel, tabIndex: wm.tabIndex, focusable: wm.focusable });
     const sentBefore = await w.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'browserWatchTicket').length);
-    if (wm.present && wm.rect && wm.rect.w > 0) await w.page.click(`[data-bg-watch="${WATCH_SID}"]`, { force: true });
+    if (wm.present && wm.rect && wm.rect.w > 0) await w.page.click(`[data-bg-watch="${WATCH_LIVE}"]`, { force: true });
     await settle(w.page, 450);
-    const toast = await w.page.evaluate(() => {
-      const nodes = [...document.querySelectorAll('.nebflow-toast-msg, .cnx-pill-title, .cnx-pill-text')];
-      const hit = nodes.filter((n) => /暂无活跃浏览器会话/.test(n.textContent || ''));
-      return {
-        count: hit.length,
-        texts: hit.map((n) => (n.textContent || '').trim()),
-        visible: hit.map((n) => n.getClientRects().length > 0),
-      };
-    });
-    const sentAfter = await w.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'browserWatchTicket').length);
-    await shootTo(w.page, `mobile-console-entries-${TAG}-390x844-light-watch-grey-click`);
-    record('W-click-toast', !!(toast.count > 0 && toast.visible.every(Boolean)
-      && toast.texts.some((t) => /围观未开启/.test(t)) && sentAfter === sentBefore),
-    { toast, ticketsBefore: sentBefore, ticketsAfter: sentAfter });
+    const tickets = await w.page.evaluate(() => (window.__wsSent || []).filter((f) => f.type === 'browserWatchTicket'));
+    await shootTo(w.page, `mobile-console-entries-${TAG}-390x844-light-watch-click`);
+    record('W-click-ticket', !!(tickets.length === sentBefore + 1 && tickets[tickets.length - 1].agentSessionId === WATCH_LIVE),
+      { before: sentBefore, tickets });
     await w.close();
   }
 

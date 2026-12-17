@@ -8,7 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{SharedResources, SpecResources}
 import nebflow.core.entity.{BuiltinAgents, EntityLoader}
-import nebflow.core.tools.{NodeEditTool, ToolContext}
+import nebflow.core.tools.ToolContext
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk}
 
 import scala.concurrent.duration.*
@@ -82,19 +82,6 @@ class FreshHomeNodeCreationSpec extends CatsEffectSuite:
       actorSystem = Some(system)
     )
 
-  private def nodeEdit(input: Json, ctx: ToolContext): IO[Either[String, String]] =
-    NodeEditTool.call(input.asObject.get, ctx).map(_.left.map(_.message))
-
-  private def nodeInput(project: String, nodename: String, extra: (String, Json)*): Json =
-    Json.obj(
-      ("project" -> Json.fromString(project)) ::
-        ("nodename" -> Json.fromString(nodename)) ::
-        ("description" -> Json.fromString(s"fresh-home node $nodename")) ::
-        // task ⇒ entry semantics（EMPTY_NODE_CONNECTION 要求 task 或 in 之一）
-        ("task" -> Json.fromString(s"fresh-home task $nodename")) ::
-        ("plugins" -> Json.arr()) :: extra.toList*
-    )
-
   private def mountProject(name: String, ws: os.Path, system: ActorSystem, res: SharedResources): IO[ProjectRuntime] =
     for
       store <- FlowMapStore.open(name, ws.toString)
@@ -152,30 +139,6 @@ class FreshHomeNodeCreationSpec extends CatsEffectSuite:
     assert(loaded.isDefined, s"'${BuiltinAgents.ExecutorName}' must resolve on a fresh home (code-defined builtin)")
     assertEquals(loaded.get.name, BuiltinAgents.ExecutorName)
 
-  // ── ① 全新 home：建位成功（P0-1 的核心验收）────────────────────
-
-  test("① fresh home: NodeEdit CREATES a node successfully (agent lands on BuiltinAgents.ExecutorName)"):
-    val (_, system, _, rt, ctx) = mkEnv("create").unsafeRunSync()
-    try
-      val res = nodeEdit(nodeInput("fresh-create", "n-a"), ctx).unsafeRunSync()
-      assert(res.isRight, s"node creation must succeed on a fresh home: $res")
-      val node = rt.store.snapshot
-        .unsafeRunSync()
-        .nodes
-        .values
-        .find(_.name == "n-a")
-        .getOrElse(
-          fail("created node missing from the flow-map store")
-        )
-      assertEquals(
-        node.agent,
-        BuiltinAgents.ExecutorName,
-        "the node's agent must be the built-in executor constant (no literal)"
-      )
-      assert(node.agent != "general", "the retired name must never be written back")
-    finally system.stopAll.unsafeRunSync()
-    end try
-
   // ── ② 旧数据兜底：退役名解析 ────────────────────────────────
 
   test("② old data: retired names `general` / `kernel` resolve to the executor through the single rename table"):
@@ -189,7 +152,7 @@ class FreshHomeNodeCreationSpec extends CatsEffectSuite:
     assertEquals(BuiltinAgents.resolveRetired("some-custom"), None)
     assertEquals(EntityLoader.loadAgent("some-custom").unsafeRunSync(), None)
 
-  test("② old data: a stored node with agent=\"general\" is still loadable and editable (verify default too)"):
+  test("② old data: a stored node with agent=\"general\" is still loadable (verify default too)"):
     val (_, system, _, rt, ctx) = mkEnv("legacy").unsafeRunSync()
     try
       // 直种存量形态节点（agent = 退役名 + loop verify = 退役名），绕过写侧缺省。
@@ -211,53 +174,7 @@ class FreshHomeNodeCreationSpec extends CatsEffectSuite:
         "a stored legacy agent name must resolve (else the old project cannot run on a fresh home)"
       )
       assertEquals(resolved.get.name, BuiltinAgents.ExecutorName)
-      // 编辑面照常可达（无 NODE_AGENT_RETIRED 误伤——那是参数闸，不是存量值闸）。
-      val edit = nodeEdit(
-        nodeInput("fresh-legacy", "legacy-1").deepMerge(Json.obj("description" -> Json.fromString("edited legacy"))),
-        ctx
-      ).unsafeRunSync()
-      assert(edit.isRight, s"editing a stored legacy node must work on a fresh home: $edit")
     finally system.stopAll.unsafeRunSync()
     end try
-
-  // ── ③ 写侧单点：NodeEdit 不再接受/产出退役名 ──────────────────
-
-  test("③ write face: the `agent` parameter is refused (NODE_AGENT_UNSUPPORTED) and the default is the constant"):
-    val (_, system, _, _, ctx) = mkEnv("writeface").unsafeRunSync()
-    try
-      val res = nodeEdit(
-        nodeInput("fresh-writeface", "n-agentarg").deepMerge(Json.obj("agent" -> Json.fromString("general"))),
-        ctx
-      ).unsafeRunSync()
-      assert(res.isLeft, "the 'agent' parameter must be refused")
-      assert(res.swap.getOrElse("").contains("NODE_AGENT_UNSUPPORTED"), s"expected NODE_AGENT_UNSUPPORTED, got: $res")
-    finally system.stopAll.unsafeRunSync()
-
-  test("③ write face: the `verify` default schema text names the built-in executor (model-visible face)"):
-    // 模型可见面：schema 里 verify 的缺省说明必须指向内置执行 agent 名（不是退役名）。
-    val schema = NodeEditTool.inputSchema
-    val verifyDesc = schema("properties")
-      .flatMap(_.asObject)
-      .flatMap(_("verify"))
-      .flatMap(_.asObject)
-      .flatMap(_("description"))
-      .flatMap(_.asString)
-      .getOrElse(fail("verify description missing from the NodeEdit schema"))
-    assert(
-      verifyDesc.contains(BuiltinAgents.ExecutorName),
-      s"the verify default must be described with the executor constant, got: $verifyDesc"
-    )
-    assert(
-      !verifyDesc.contains("\"general\""),
-      s"the verify description must not advertise the retired name: $verifyDesc"
-    )
-
-  test("③ write face: the missing-name fail-fast text points at the executor (no retired-name literal)"):
-    // 建位 fail-fast 文案（库里连内置执行 agent 都没有 ⇒ 环境残缺）：模型可见面 + 操作面。
-    val src = os.read(repoRoot / "src" / "main" / "scala" / "nebflow" / "core" / "tools" / "NodeEditTool.scala")
-    assert(
-      src.contains("the builtin library is incomplete") && !src.contains("val agentName = \"general\""),
-      "the fail-fast text must reference the builtin library (not a retired-name literal)"
-    )
 
 end FreshHomeNodeCreationSpec

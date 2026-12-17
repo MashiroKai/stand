@@ -2247,7 +2247,6 @@ export function closeTab(id, opts = {}) {
     const remVis = visibleTabKeys();
     syncProjectFilterEmptyPane(remVis.length);
     syncProjectFilterUI();
-    window.dispatchEvent(new CustomEvent(CANVAS_FILTER_CHANGE_EVENT));
     // F2 (2026-08-30 作者裁定 + 方案 §8.4 F2): 关闭最后一个标签不再清空共享存档。
     // localStorage 是全浏览器共享的，多窗口下本窗口关最后一个标签即清空全局存档，
     // 其他仍开着的窗口重载后全部标签丢失（多窗口竞态）。语义改为「本窗口会话级清空」——
@@ -2265,6 +2264,10 @@ export function closeTab(id, opts = {}) {
       }
     }
     syncCanvasPanelButtons();
+    // canvas-filter-change 必须在激活页签交接之后广播：监听方（移动端
+    // navController.syncCanvasPage）读到 activeTabId=null 会自愈切到 docs[0]，
+    // 抢走邻位交接（H3a/H3c）。
+    window.dispatchEvent(new CustomEvent(CANVAS_FILTER_CHANGE_EVENT));
   };
 
   finalize();
@@ -2376,9 +2379,13 @@ function scheduleFileRefresh(entry) {
  *  @returns {any} 命中页签 entry 或 null */
 function findFileTab(absPath) {
   if (!absPath) return null;
-  for (const entry of tabs.values()) if (entry.absPath === absPath) return entry;
+  const isFileTab = (entry) => entry && entry.type !== 'askreview';
+  for (const entry of tabs.values()) {
+    if (isFileTab(entry) && entry.absPath === absPath) return entry;
+  }
   const cands = [];
   for (const entry of tabs.values()) {
+    if (!isFileTab(entry)) continue;   // 审阅签（askreview）的 absPath 是审阅目标身份回填，不是可重读的文件签
     const p = entry.absPath;
     if (p && (absPath.endsWith(p) || p.endsWith(absPath))) cands.push(entry);
   }
