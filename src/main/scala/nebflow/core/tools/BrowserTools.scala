@@ -105,11 +105,13 @@ abstract class BrowserVerbTool extends Tool:
           val touch = sid match
             case Some(cleanSid) => BrowserSessionTarget.touchBestEffort(cleanSid, session, ctx.botId)
             case None => IO.unit
-          touch *> IO.blocking {
-            BrowserSessions.takeoverRegistry.withVerb(session) {
-              BrowserSessions.withCreator(ctx.sessionId)(body(session))
+          touch *> IO
+            .blocking {
+              BrowserSessions.takeoverRegistry.withVerb(session) {
+                BrowserSessions.withCreator(ctx.sessionId)(body(session))
+              }
             }
-          }.attempt
+            .attempt
             .flatMap(res => touch.as(res))
             .map[Either[ToolError, String]] {
               case Right(out) => Right(out)
