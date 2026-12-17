@@ -882,12 +882,13 @@ body.mobile-layer .rm-sheet-item--manage {
 .recording-project-label { flex: none; }
 .recording-project-host { flex: 1 1 auto; min-width: 0; }
 
-/* 直录状态条（录音中 / 保存中 / 出错）：一行计时 + 停止/取消。 */
+/* 直录捕获条（批 2）：两行式——计时/标题 + 音量条 + 保存状态 + 动作；
+   中断找回卡与错误条共用同一容器（preview.html 同构，208px 侧栏内不挤压）。 */
 .recording-capture-host { min-width: 0; }
 .recording-capture-bar {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--ds-space-2);
   min-width: 0;
   padding: var(--ds-space-2);
@@ -895,6 +896,7 @@ body.mobile-layer .rm-sheet-item--manage {
   border-radius: var(--ds-radius-xl);
   background: var(--ds-surface);
 }
+.recording-capture-head { display: flex; align-items: center; gap: var(--ds-space-1h); min-width: 0; }
 .recording-capture-dot {
   flex: none;
   width: var(--ds-space-2);
@@ -902,6 +904,50 @@ body.mobile-layer .rm-sheet-item--manage {
   border-radius: var(--ds-radius-pill);
   background: var(--color-danger);
 }
+.recording-capture-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text);
+  overflow-wrap: anywhere;
+}
+.recording-capture-time {
+  flex: none;
+  font-size: var(--ds-fs-body);
+  font-weight: var(--ds-fw-btn);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text);
+}
+.recording-capture-volume {
+  position: relative;
+  height: var(--ds-space-1);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-control-bg);
+  overflow: hidden;
+}
+.recording-capture-volume-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--ds-radius-pill);
+  background: rgb(var(--sapphire));
+  transition: width var(--dur-1) linear;
+}
+.recording-capture-note {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--ds-fs-hint);
+  color: var(--ds-text-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recording-capture-note.is-err { color: var(--color-danger); }
+.recording-capture-note.is-warn { color: var(--status-warn-icon); }
+.recording-capture-saved-ic { color: var(--status-success-icon); }
+.recording-capture-recover-ic { flex: none; display: inline-flex; color: var(--ds-text-muted); }
+.recording-capture-bar.is-paused .recording-capture-dot { background: var(--ds-text-muted); }
+.recording-capture-bar.is-paused .recording-capture-volume-fill { background: var(--ds-text-muted); }
+.recording-capture-bar.is-error { flex-direction: row; align-items: center; gap: var(--ds-space-2); }
 .recording-capture-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -909,7 +955,7 @@ body.mobile-layer .rm-sheet-item--manage {
   color: var(--ds-text);
   overflow-wrap: anywhere;
 }
-.recording-capture-actions { flex: none; }
+.recording-capture-actions { flex: none; align-self: flex-start; }
 
 /* 拖音频进面板 = 导入（标注 2）：整面板虚线高亮。 */
 #panel-recordings.is-dragover { border-radius: var(--ds-radius-xl); outline: 2px dashed rgb(var(--sapphire)); outline-offset: calc(var(--ds-space-1) * -1); }

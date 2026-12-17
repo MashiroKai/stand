@@ -100,11 +100,17 @@ abstract class BrowserVerbTool extends Tool:
       ).flatMap {
         case Some(driver) => IO.pure(Left(ToolError(BrowserSmallLlmGate.refusalMessage(name, driver))))
         case None =>
-          IO.blocking {
+          // #5102：浏览器动词开始与结束都刷新 BU live target 活跃钟（「查看」按需出现）。
+          val sid = ctx.sessionId.map(_.trim).filter(_.nonEmpty)
+          val touch = sid match
+            case Some(cleanSid) => BrowserSessionTarget.touchBestEffort(cleanSid, session, ctx.botId)
+            case None => IO.unit
+          touch *> IO.blocking {
             BrowserSessions.takeoverRegistry.withVerb(session) {
               BrowserSessions.withCreator(ctx.sessionId)(body(session))
             }
           }.attempt
+            .flatMap(res => touch.as(res))
             .map[Either[ToolError, String]] {
               case Right(out) => Right(out)
               case Left(e) => Left(ToolError(s"$name: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}"))

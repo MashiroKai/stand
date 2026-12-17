@@ -1,12 +1,489 @@
-// recordingCapture.js — 应用内「开始录音（直录）」：浏览器麦克风采集 → 16k 单声道 WAV。
+// recordingCapture.js — 应用内「开始录音（直录）」的浏览器采集核心。
 //
-// 直录产出统一为 WAV（PCM16，16kHz 单声道）——与导入链路的白名单直通格式同源，
-// 不依赖本机 ffmpeg。MediaRecorder 只在浏览器内用作采集容器（webm/mp4 均可被
-// decodeAudioData 解码），随后经 OfflineAudioContext 重采样到 16k 并封装 WAV；
-// 浏览器解码失败时退回上传原始容器（后端按 webm/m4a 转码兜底）。
+// 两代并存（批 2 新增 PCM 分块核心；旧 MediaRecorder 单次链路保留给手机端，批 5 删除）：
+//
+// 1) 批 2 电脑端直录核心（`startPcmCapture`）：
+//    麦克风 → AudioContext(16k 优先) → AudioWorklet（内联 Blob URL 模块；不支持时
+//    ScriptProcessor 兜底）→ 主线程累积 16k 单声道 Float32 样本 → 每 5s（80000 样本 /
+//    160KB）切一块 16k PCM16 裸字节交给 `onChunk({seq, bytes, samples, durationMs})`。
+//    · 计时 = 累计已采样本数 ÷ 16000（单调，不看墙钟；暂停期间不计数）。
+//    · 音量 = 每帧 RMS（满幅正弦归一到 1）经平滑后交给 `onLevel(0..1)`。
+//    · 暂停 = 暂停期间到达的帧直接丢弃（不计时、不出块）；已累积的半块原样保留，
+//      继续后从原偏移续写（块内无样本丢失），nextSeq 连续。
+//    纯函数（pcmFloatToPcm16 / pcm16ToBytes / rmsLevel / smoothLevel / samplesToSeconds /
+//    resampleLinear / buildWavFromPcmChunks / wavHeaderBytes）单独导出可单测。
+//
+// 2) 旧 MediaRecorder 链路（`captureSupported` / `startCapture` / `stopCapture` /
+//    `cancelCapture` / `pickRecorderFormat` / `blobToWav16k`）：手机端 recordingMobile.js
+//    仍在用，批 5 迁移后删除。不要在这条链路上加新功能。
 //
 // 模块不碰 DOM/i18n：错误码由界面翻译（MIC_DENIED / MIC_UNAVAILABLE /
 // CAPTURE_UNSUPPORTED / CAPTURE_FAILED）。
+
+// ── 批 2：PCM 分块采集核心 ─────────────────────────────────────────────────
+
+export const CAPTURE_SAMPLE_RATE = 16000;
+export const CAPTURE_CHANNELS = 1;
+/** 每块目标 5 秒（16000 * 5 样本；PCM16 = 160000 字节，约 160KB）。 */
+export const CHUNK_SAMPLES = CAPTURE_SAMPLE_RATE * 5;
+export const CHUNK_BYTES = CHUNK_SAMPLES * 2;
+const WORKLET_NAME = 'nebflow-pcm-tap';
+const WORKLET_SOURCE = [
+  'class NebflowPcmTap extends AudioWorkletProcessor {',
+  '  process(inputs) {',
+  '    const input = inputs[0];',
+  '    const ch = input && input[0];',
+  '    if (ch && ch.length) {',
+  '      const copy = new Float32Array(ch.length);',
+  '      copy.set(ch);',
+  '      this.port.postMessage(copy, [copy.buffer]);',
+  '    }',
+  '    return true;',
+  '  }',
+  '}',
+  "registerProcessor('nebflow-pcm-tap', NebflowPcmTap);",
+].join('\n');
+
+/** 当前活动的新核心会话（单槽；防重复起麦）。 */
+/** @type {null | any} */
+let activePcm = null;
+
+function clamp01(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return n < 0 ? 0 : (n > 1 ? 1 : n);
+}
+
+/**
+ * Float32 样本（-1..1，越界裁剪、NaN/Infinity 归零）⇒ PCM16（纯函数）。
+ * 负半幅乘 0x8000、正半幅乘 0x7fff，与旧 encodeWavPcm16 逐字节同口径。
+ * @param {Float32Array|number[]} samples
+ * @returns {Int16Array}
+ */
+export function pcmFloatToPcm16(samples) {
+  const n = samples ? samples.length : 0;
+  const out = new Int16Array(n);
+  for (let i = 0; i < n; i += 1) {
+    let s = Number(samples[i]);
+    if (!Number.isFinite(s)) s = 0;
+    if (s > 1) s = 1;
+    else if (s < -1) s = -1;
+    out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+  }
+  return out;
+}
+
+/**
+ * Int16Array ⇒ 小端 PCM16 字节（纯函数）。
+ * @param {Int16Array} int16
+ * @returns {Uint8Array}
+ */
+export function pcm16ToBytes(int16) {
+  const n = int16 ? int16.length : 0;
+  const out = new Uint8Array(n * 2);
+  const dv = new DataView(out.buffer);
+  for (let i = 0; i < n; i += 1) dv.setInt16(i * 2, int16[i], true);
+  return out;
+}
+
+/**
+ * 一帧音频的 RMS 电平（0..1 纯函数）：静音 = 0；满幅正弦（RMS = 1/√2）≈ 1；
+ * 满幅方波/削波夹到 1。空帧/非数 = 0。
+ * @param {Float32Array|number[]} samples
+ * @returns {number}
+ */
+export function rmsLevel(samples) {
+  const n = samples ? samples.length : 0;
+  if (!n) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i += 1) {
+    const s = Number(samples[i]);
+    if (!Number.isFinite(s)) continue;
+    sum += s * s;
+  }
+  const rms = Math.sqrt(sum / n);
+  return clamp01(rms * Math.SQRT2);
+}
+
+/**
+ * 电平平滑（纯函数）：上升快（0.5）、回落慢（0.2），无 NaN/越界。
+ * @param {number} prev
+ * @param {number} raw
+ * @returns {number}
+ */
+export function smoothLevel(prev, raw) {
+  const p = clamp01(prev);
+  const r = clamp01(raw);
+  const k = r > p ? 0.5 : 0.2;
+  return clamp01(p + (r - p) * k);
+}
+
+/**
+ * 样本数 ⇒ 秒（纯函数；可传自定义采样率）。
+ * @param {number} samples
+ * @param {number} [sampleRate]
+ * @returns {number}
+ */
+export function samplesToSeconds(samples, sampleRate = CAPTURE_SAMPLE_RATE) {
+  const n = Number(samples);
+  const rate = Number(sampleRate);
+  if (!Number.isFinite(n) || n <= 0 || !Number.isFinite(rate) || rate <= 0) return 0;
+  return n / rate;
+}
+
+/**
+ * 线性插值重采样（纯函数；同采样率原样返回拷贝）。AudioContext 拿不到 16k 时兜底。
+ * @param {Float32Array} input
+ * @param {number} inRate
+ * @param {number} outRate
+ * @returns {Float32Array}
+ */
+export function resampleLinear(input, inRate, outRate) {
+  const src = input || new Float32Array(0);
+  const srcLen = src.length;
+  if (!srcLen) return new Float32Array(0);
+  if (!Number.isFinite(inRate) || !Number.isFinite(outRate) || inRate <= 0 || outRate <= 0 || inRate === outRate) {
+    return new Float32Array(src);
+  }
+  const outLen = Math.max(1, Math.round(srcLen * outRate / inRate));
+  const out = new Float32Array(outLen);
+  const ratio = inRate / outRate;
+  for (let i = 0; i < outLen; i += 1) {
+    const pos = i * ratio;
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(srcLen - 1, i0 + 1);
+    const frac = pos - i0;
+    const a = Number(src[i0]) || 0;
+    const b = Number(src[i1]) || 0;
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+
+/**
+ * 44 字节 RIFF/WAVE 头（PCM16 单声道/多声道；纯函数）。
+ * @param {number} dataSize 字节数
+ * @param {number} [sampleRate]
+ * @param {number} [channels]
+ * @returns {Uint8Array}
+ */
+export function wavHeaderBytes(dataSize, sampleRate = CAPTURE_SAMPLE_RATE, channels = CAPTURE_CHANNELS) {
+  const size = Math.max(0, Math.floor(Number(dataSize) || 0));
+  const rate = Number(sampleRate) || CAPTURE_SAMPLE_RATE;
+  const ch = Math.max(1, Math.floor(Number(channels) || 1));
+  const out = new Uint8Array(44);
+  const dv = new DataView(out.buffer);
+  const ascii = (offset, text) => {
+    for (let i = 0; i < text.length; i += 1) out[offset + i] = text.charCodeAt(i);
+  };
+  ascii(0, 'RIFF');
+  dv.setUint32(4, 36 + size, true);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true); // PCM
+  dv.setUint16(22, ch, true);
+  dv.setUint32(24, rate, true);
+  dv.setUint32(28, rate * ch * 2, true);
+  dv.setUint16(32, ch * 2, true);
+  dv.setUint16(34, 16, true);
+  ascii(36, 'data');
+  dv.setUint32(40, size, true);
+  return out;
+}
+
+/**
+ * 把若干 PCM16 裸字节块按顺序拼成合法 WAV（纯函数；与后端 finalize 同布局）。
+ * @param {Array<Uint8Array|ArrayBuffer|Int16Array>} chunks
+ * @param {number} [sampleRate]
+ * @param {number} [channels]
+ * @returns {Uint8Array}
+ */
+export function buildWavFromPcmChunks(chunks, sampleRate = CAPTURE_SAMPLE_RATE, channels = CAPTURE_CHANNELS) {
+  const parts = (chunks || []).map((c) => {
+    if (c instanceof Uint8Array) return c;
+    if (c instanceof ArrayBuffer) return new Uint8Array(c);
+    if (c && ArrayBuffer.isView(c)) return new Uint8Array(c.buffer, c.byteOffset, c.byteLength);
+    return new Uint8Array(0);
+  });
+  const dataSize = parts.reduce((sum, p) => sum + p.length, 0);
+  const out = new Uint8Array(44 + dataSize);
+  out.set(wavHeaderBytes(dataSize, sampleRate, channels), 0);
+  let offset = 44;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.length;
+  }
+  return out;
+}
+
+/** 浏览器是否具备批 2 的 PCM 分块采集能力（getUserMedia + AudioContext）。 */
+export function pcmCaptureSupported() {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices
+    || typeof navigator.mediaDevices.getUserMedia !== 'function') return false;
+  return !!resolveAudioContextCtor();
+}
+
+function resolveAudioContextCtor() {
+  if (typeof window !== 'undefined') {
+    const win = /** @type {any} */ (window);
+    const ctor = win.AudioContext || win.webkitAudioContext;
+    if (ctor) return ctor;
+  }
+  if (typeof AudioContext !== 'undefined') return AudioContext;
+  return null;
+}
+
+function resolveWorkletNodeCtor() {
+  if (typeof window !== 'undefined' && typeof window.AudioWorkletNode === 'function') return window.AudioWorkletNode;
+  if (typeof AudioWorkletNode === 'function') return AudioWorkletNode;
+  return null;
+}
+
+function pcmError(code, message) {
+  const err = /** @type {any} */ (new Error(message || code));
+  err.code = code;
+  return err;
+}
+
+/**
+ * 建立采集链路：优先 AudioWorklet（内联模块），失败/不支持时退回 ScriptProcessor。
+ * @param {any} ctx
+ * @param {any} source
+ * @param {(frame: Float32Array) => void} onFrame
+ */
+async function attachAudioTap(ctx, source, onFrame) {
+  const WorkletNodeCtor = resolveWorkletNodeCtor();
+  const canWorklet = !!(
+    WorkletNodeCtor
+    && ctx.audioWorklet
+    && typeof ctx.audioWorklet.addModule === 'function'
+    && typeof Blob !== 'undefined'
+    && typeof URL !== 'undefined'
+    && typeof URL.createObjectURL === 'function'
+  );
+  if (canWorklet) {
+    let url = '';
+    try {
+      url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      const node = new WorkletNodeCtor(ctx, WORKLET_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+        channelCount: 1,
+      });
+      if (!node || !node.port || typeof node.port.postMessage !== 'function') {
+        throw new Error('worklet node port unavailable');
+      }
+      node.port.onmessage = (ev) => {
+        const data = ev && ev.data;
+        if (data && typeof data.length === 'number') onFrame(data);
+      };
+      source.connect(node);
+      if (typeof node.connect === 'function' && ctx.destination) node.connect(ctx.destination);
+      return { kind: 'worklet', node };
+    } catch {
+      // 退回 ScriptProcessor（不让 Worklet 的兼容问题打断录音）。
+    } finally {
+      if (url) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }
+    }
+  }
+  if (typeof ctx.createScriptProcessor === 'function') {
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    node.onaudioprocess = (ev) => {
+      const buf = ev && ev.inputBuffer;
+      if (!buf || typeof buf.getChannelData !== 'function') return;
+      onFrame(buf.getChannelData(0));
+    };
+    source.connect(node);
+    if (ctx.destination) node.connect(ctx.destination);
+    return { kind: 'script', node };
+  }
+  throw pcmError('CAPTURE_UNSUPPORTED', 'neither AudioWorklet nor ScriptProcessor is available');
+}
+
+/**
+ * 开始批 2 的 PCM 分块直录。
+ *
+ * @param {{
+ *   onChunk?: (chunk: {seq: number, bytes: Uint8Array, samples: number, durationMs: number}) => void,
+ *   onLevel?: (level: number) => void,
+ *   onState?: (state: {paused: boolean}) => void,
+ *   onError?: (err: any) => void,
+ *   chunkSamples?: number,
+ * }} [opts]
+ * @returns {Promise<{pause: () => void, resume: () => void, stop: () => Promise<{samples: number, durationS: number, chunks: number}>, cancel: () => void, isPaused: () => boolean, elapsedS: () => number, totalSamples: () => number}>}
+ */
+export async function startPcmCapture(opts = {}) {
+  if (activePcm) return activePcm;
+  const onChunk = typeof opts.onChunk === 'function' ? opts.onChunk : () => {};
+  const onLevel = typeof opts.onLevel === 'function' ? opts.onLevel : () => {};
+  const onState = typeof opts.onState === 'function' ? opts.onState : () => {};
+  const onError = typeof opts.onError === 'function' ? opts.onError : () => {};
+  const chunkSamples = Math.max(160, Math.floor(Number(opts.chunkSamples) || CHUNK_SAMPLES));
+  const AudioCtxCtor = resolveAudioContextCtor();
+  if (!pcmCaptureSupported() || !AudioCtxCtor) {
+    throw pcmError('CAPTURE_UNSUPPORTED', 'microphone capture is not supported in this browser');
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
+  } catch (err) {
+    const name = String(err && /** @type {any} */ (err).name || '');
+    const code = name === 'NotAllowedError' || name === 'SecurityError' ? 'MIC_DENIED' : 'MIC_UNAVAILABLE';
+    throw pcmError(code, String(err && /** @type {any} */ (err).message || 'microphone unavailable'));
+  }
+  let ctx;
+  try {
+    try {
+      ctx = new AudioCtxCtor({ sampleRate: CAPTURE_SAMPLE_RATE });
+    } catch {
+      ctx = new AudioCtxCtor();
+    }
+  } catch (err) {
+    try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    throw pcmError('CAPTURE_FAILED', String(err && /** @type {any} */ (err).message || 'AudioContext init failed'));
+  }
+  const inputRate = Number(ctx.sampleRate) > 0 ? Number(ctx.sampleRate) : CAPTURE_SAMPLE_RATE;
+  let source;
+  try {
+    source = ctx.createMediaStreamSource(stream);
+  } catch (err) {
+    try { await ctx.close(); } catch { /* ignore */ }
+    try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    throw pcmError('CAPTURE_FAILED', String(err && /** @type {any} */ (err).message || 'media source init failed'));
+  }
+
+  let samples = 0;
+  let nextSeq = 0;
+  let block = new Float32Array(chunkSamples);
+  let blockFill = 0;
+  let level = 0;
+  let paused = false;
+  let stopped = false;
+  /** @type {any} */
+  let tap = null;
+
+  const emitBlock = () => {
+    if (blockFill <= 0) return;
+    const slice = block.subarray(0, blockFill);
+    const bytes = pcm16ToBytes(pcmFloatToPcm16(slice));
+    const len = blockFill;
+    blockFill = 0;
+    if (block.length !== chunkSamples) block = new Float32Array(chunkSamples);
+    const chunk = {
+      seq: nextSeq,
+      bytes,
+      samples: len,
+      durationMs: Math.round(samplesToSeconds(len) * 1000),
+    };
+    nextSeq += 1;
+    try { onChunk(chunk); } catch (err) { try { onError(err); } catch { /* ignore */ } }
+  };
+
+  const handleFrame = (incoming) => {
+    if (stopped || paused) return;
+    const raw = incoming && typeof incoming.length === 'number' ? incoming : null;
+    if (!raw || !raw.length) return;
+    let at16k;
+    if (inputRate === CAPTURE_SAMPLE_RATE) {
+      at16k = raw instanceof Float32Array ? raw : Float32Array.from(raw);
+    } else {
+      at16k = resampleLinear(raw, inputRate, CAPTURE_SAMPLE_RATE);
+    }
+    level = smoothLevel(level, rmsLevel(at16k));
+    try { onLevel(level); } catch { /* ignore */ }
+    let offset = 0;
+    while (offset < at16k.length) {
+      const room = chunkSamples - blockFill;
+      const take = Math.min(room, at16k.length - offset);
+      for (let i = 0; i < take; i += 1) block[blockFill + i] = at16k[offset + i];
+      blockFill += take;
+      samples += take;
+      offset += take;
+      if (blockFill >= chunkSamples) emitBlock();
+    }
+  };
+
+  try {
+    tap = await attachAudioTap(ctx, source, handleFrame);
+  } catch (err) {
+    try { await ctx.close(); } catch { /* ignore */ }
+    try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    throw err && /** @type {any} */ (err).code ? err : pcmError('CAPTURE_FAILED', String(err && /** @type {any} */ (err).message || 'audio tap init failed'));
+  }
+
+  const teardown = async () => {
+    try { if (tap && tap.node) { if (tap.node.port) tap.node.port.onmessage = null; if (tap.node.onaudioprocess !== undefined) tap.node.onaudioprocess = null; } } catch { /* ignore */ }
+    try { if (tap && tap.node && typeof tap.node.disconnect === 'function') tap.node.disconnect(); } catch { /* ignore */ }
+    try { if (source && typeof source.disconnect === 'function') source.disconnect(); } catch { /* ignore */ }
+    try { stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } }); } catch { /* ignore */ }
+    try { if (ctx && typeof ctx.close === 'function') await ctx.close(); } catch { /* ignore */ }
+  };
+
+  /** @type {Promise<{samples: number, durationS: number, chunks: number}> | null} */
+  let stopPromise = null;
+  const session = {
+    kind: 'pcm',
+    inputRate,
+    sampleRate: CAPTURE_SAMPLE_RATE,
+    pause() {
+      if (stopped || paused) return;
+      paused = true;
+      level = 0;
+      try { onLevel(0); } catch { /* ignore */ }
+      try { onState({ paused: true }); } catch { /* ignore */ }
+    },
+    resume() {
+      if (stopped || !paused) return;
+      paused = false;
+      try { onState({ paused: false }); } catch { /* ignore */ }
+    },
+    isPaused() { return paused; },
+    elapsedS() { return samplesToSeconds(samples); },
+    totalSamples() { return samples; },
+    async stop() {
+      if (stopPromise) return stopPromise;
+      stopPromise = (async () => {
+        if (!stopped) {
+          stopped = true;
+          emitBlock();
+          await teardown();
+          if (activePcm === session) activePcm = null;
+        }
+        return { samples, durationS: samplesToSeconds(samples), chunks: nextSeq };
+      })();
+      return stopPromise;
+    },
+    cancel() {
+      if (stopped) return;
+      stopped = true;
+      blockFill = 0;
+      if (activePcm === session) activePcm = null;
+      void teardown();
+    },
+  };
+  activePcm = session;
+  return session;
+}
+
+/** 是否有一个批 2 PCM 采集会话在跑（不含已停止）。 */
+export function isPcmCapturing() {
+  return !!activePcm;
+}
+
+/** 取消当前批 2 PCM 会话（测试/异常收尾用）。 */
+export function cancelPcmCapture() {
+  const s = activePcm;
+  if (!s) return;
+  try { s.cancel(); } catch { /* ignore */ }
+  activePcm = null;
+}
+
+// ── 批 2 兼容：旧 MediaRecorder 链路（手机端 recordingMobile.js 仍在用；批 5 删除）──
 
 /** @type {null | {stream: MediaStream, recorder: any, chunks: Blob[], mimeType: string, ext: string, startedAtMs: number, stopPromise: Promise<any>|null}} */
 let active = null;
@@ -17,7 +494,7 @@ function captureError(code, message) {
   return err;
 }
 
-/** 浏览器是否具备直录能力（getUserMedia + MediaRecorder）。 */
+/** 浏览器是否具备旧直录能力（getUserMedia + MediaRecorder；手机端旧链路）。 */
 export function captureSupported() {
   return typeof navigator !== 'undefined'
     && !!navigator.mediaDevices
@@ -42,18 +519,18 @@ export function pickRecorderFormat() {
   return { mimeType: '', ext: 'webm' };
 }
 
-/** 是否正在录音。 */
+/** 是否正在录音（旧链路）。 */
 export function isCapturing() {
   return !!active;
 }
 
-/** 已录秒数（未在录 = 0）。 */
+/** 已录秒数（旧链路；未在录 = 0）。新核心请用会话的 elapsedS()。 */
 export function captureElapsedS() {
   return active ? Math.max(0, (Date.now() - active.startedAtMs) / 1000) : 0;
 }
 
 /**
- * 开始直录（申请麦克风权限 + 起 MediaRecorder）。
+ * 开始直录（旧 MediaRecorder 链路，手机端仍在用）。
  * @returns {Promise<{startedAtMs: number}>}
  */
 export async function startCapture() {
@@ -103,7 +580,7 @@ export async function startCapture() {
 }
 
 /**
- * 停止直录并返回可上传的音频文件。
+ * 停止旧链路直录并返回可上传的音频文件。
  * @returns {Promise<null | {blob: Blob, filename: string, mimeType: string, durationS: number}>}
  */
 export async function stopCapture() {
@@ -153,7 +630,7 @@ export async function stopCapture() {
   return cap.stopPromise;
 }
 
-/** 取消直录（丢弃已采数据，释放麦克风）。 */
+/** 取消旧链路直录（丢弃已采数据，释放麦克风）。 */
 export function cancelCapture() {
   const cap = active;
   if (!cap) return;
@@ -169,38 +646,18 @@ export function cancelCapture() {
  * @returns {Uint8Array}
  */
 export function encodeWavPcm16(samples, sampleRate) {
-  const n = samples ? samples.length : 0;
-  const dataSize = n * 2;
+  const pcm = pcmFloatToPcm16(samples);
+  const dataSize = pcm.length * 2;
   const out = new Uint8Array(44 + dataSize);
+  out.set(wavHeaderBytes(dataSize, sampleRate, 1), 0);
   const dv = new DataView(out.buffer);
-  const writeAscii = (offset, text) => {
-    for (let i = 0; i < text.length; i += 1) out[offset + i] = text.charCodeAt(i);
-  };
-  writeAscii(0, 'RIFF');
-  dv.setUint32(4, 36 + dataSize, true);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  dv.setUint32(16, 16, true);
-  dv.setUint16(20, 1, true); // PCM
-  dv.setUint16(22, 1, true); // mono
-  dv.setUint32(24, sampleRate, true);
-  dv.setUint32(28, sampleRate * 2, true); // byteRate
-  dv.setUint16(32, 2, true); // blockAlign
-  dv.setUint16(34, 16, true); // bits
-  writeAscii(36, 'data');
-  dv.setUint32(40, dataSize, true);
   let offset = 44;
-  for (let i = 0; i < n; i += 1, offset += 2) {
-    let s = Number(samples[i]) || 0;
-    if (s > 1) s = 1;
-    else if (s < -1) s = -1;
-    dv.setInt16(offset, s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), true);
-  }
+  for (let i = 0; i < pcm.length; i += 1, offset += 2) dv.setInt16(offset, pcm[i], true);
   return out;
 }
 
 /**
- * 任意浏览器可解码的容器（webm/mp4/ogg）→ 16kHz 单声道 PCM16 WAV Blob。
+ * 任意浏览器可解码的容器（webm/mp4/ogg）→ 16kHz 单声道 PCM16 WAV Blob（旧链路）。
  * @param {Blob} blob
  * @returns {Promise<Blob>}
  */
@@ -217,7 +674,7 @@ export async function blobToWav16k(blob) {
   }
   const OFF = /** @type {any} */ (window).OfflineAudioContext || /** @type {any} */ (window).webkitOfflineAudioContext;
   if (!OFF) throw new Error('OfflineAudioContext unavailable');
-  const rate = 16000;
+  const rate = CAPTURE_SAMPLE_RATE;
   const frames = Math.max(1, Math.ceil(Number(decoded.duration || 0) * rate));
   const off = new OFF(1, frames, rate);
   const src = off.createBufferSource();

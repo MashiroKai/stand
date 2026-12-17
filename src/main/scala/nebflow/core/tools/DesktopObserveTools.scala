@@ -51,11 +51,13 @@ abstract class DesktopVerbTool extends Tool:
         )
       )
     else
-      // bot / temp 现场可视批（2026-12-15 · D3）：动词完成后按操作窗口登记 live target
-      // （best-effort，失败不影响动词结果；只对 bot / temp 身份层面生效）。
-      body.attempt
+      // bot / temp 现场可视批（2026-12-15 · D3）：动词开始与完成都按操作窗口登记 / 刷新
+      // live target（best-effort，失败不影响动词结果；只对 bot / temp 身份层面生效）。
+      // #5102：开始即登记使「查看」入口在动词进行中 ≤1s 出现（不再只在完成后才可见）。
+      val hints = CuSessionTarget.hintsFromInput(input)
+      CuSessionTarget.registerBestEffort(ctx, hints) *> body.attempt
         .flatMap { res =>
-          CuSessionTarget.registerBestEffort(ctx, CuSessionTarget.hintsFromInput(input)).as(res)
+          CuSessionTarget.registerBestEffort(ctx, hints).as(res)
         }
         .map[Either[ToolError, String]] {
           case Right(Right(out)) => Right(out)
