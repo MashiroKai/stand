@@ -143,6 +143,43 @@ function flushConfigToServer() {
   sendWs({type: 'updateConfig', config: json});
 }
 
+/**
+ * 带回执的全量配置写入（#5213）：与 `saveProviderWithAck` 同一条 requestId 对账
+ * 语义（不回执不算成功；15s 超时；断线/拒绝带原因），供删除 provider 等全量
+ * 写路使用——不再 fire-and-forget 把「已删除」当真。成功才清 configDirty。
+ * @param {number} [timeoutMs]
+ * @returns {Promise<{ok: boolean, reason?: string}>}
+ */
+export function flushConfigToServerWithAck(timeoutMs = 15_000) {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+    return Promise.resolve({ ok: false, reason: 'disconnected' });
+  }
+  const json = JSON.stringify(state.parsedConfig, null, 2);
+  state.configText = json;
+  const requestId = `config-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise((resolve) => {
+    let timer;
+    let settled = false;
+    const finish = (ok, reason) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      offSuccess();
+      offError();
+      if (ok) state.configDirty = false;
+      resolve({ ok, reason });
+    };
+    const offSuccess = onMessage('configUpdated', (msg) => {
+      if (msg.requestId === requestId) finish(msg.success !== false);
+    });
+    const offError = onMessage('error', (msg) => {
+      if (msg.requestId === requestId) finish(false, typeof msg.message === 'string' ? msg.message : 'rejected');
+    });
+    timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+    sendWs({ type: 'updateConfig', config: json, requestId });
+  });
+}
+
 // --- Provider model-list auto-fetch (B1) ---
 // Model choices fetched for the currently open provider modal. Set on a
 // successful POST /api/provider/models; renderModelRowContent reads it so
