@@ -90,6 +90,7 @@ Timeout, no verdict (rate limiting or the provider being unavailable — the jud
 
 - **WHEN** the read-only whitelisted command is refused only by the raw metacharacter scan and the judge is unavailable
 - **THEN** a permission card is raised instead of the silent refusal (behaviour change), and an unreachable human keeps the deterministic refusal
+- **Note**: `AskBashGuard` was retired by the 2026-12-13 author ruling (`c5960f08d`) and deleted in `766ffd4e2`; ask Bash now runs the generic path (`AgentSessionExecution.executeTool` → `BashTool`), so this gate no longer exists. The remaining failure-escalation legs are `AgentInstructionWriteGate`, `BashTool` warning grey zone and `LoopJudgeLeg`.
 
 ### Requirement: [KG-REQ-005] All session depths share one judgement chain
 

@@ -28,6 +28,12 @@ Config keys added: `supervision.loopGuard.rootFreezeExempt` (bool, default true)
    - `AgentInstructionWriteGate`: when a Bash command's heuristic target extraction is ambiguous (mixed redirect/heredoc/variable forms) and the structural decision is RequireCard, ask the judge; allow ⇒ proceed without card, deny ⇒ keep card.
    - `AskBashGuard`: when a command is rejected solely by the raw forbidden-characters scan (a read-only-looking command containing `>`/`$` inside quotes), ask the judge; allow ⇒ run through the existing argv validator with the offending form quoted-safe, deny ⇒ refuse (existing audit line kept).
    - `BashTool` danger grey zone: when `dangerVerdict` hits a Warning-level rule that is a known noise source (alias-based network rules), ask the judge; allow ⇒ downgrade to level 0 with an audit note, deny ⇒ keep level.
+
+> **Update (2026-12-17)**: `AskBashGuard` was retired by the 2026-12-13 author ruling
+> (`c5960f08d`, ask Bash 退回通用路径) and deleted in `766ffd4e2`. The covered gates are now
+> two — `AgentInstructionWriteGate` and the `BashTool` warning grey zone — as recorded in
+> `src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala:15-17` and
+> `src/main/scala/nebflow/core/tools/RuleGuardJudge.scala:10-14`.
 3. **Fail-closed**: judge timeout (default 5s) or unavailability ⇒ keep the deterministic decision (deny/card as before). Red lines (secrets, data-root wipe, git reset --hard, rm -rf /) never reach the judge: they are checked before the grey-zone branch.
 4. **Fingerprint cache**: `(gate, intentHash, toolFp)` verdict cache, TTL 5 min, per-process.
 5. **Config**: `supervision.ruleGuard.llmAssistEnabled` (default true), `supervision.ruleGuard.timeoutMs` (default 5000).

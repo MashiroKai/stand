@@ -160,7 +160,6 @@
       "implementation": [
         "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
         "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
       "tests": [],
@@ -176,7 +175,6 @@
       "implementation": [
         "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
         "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
       "tests": [],
@@ -192,7 +190,6 @@
       "implementation": [
         "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
         "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
       "tests": [],
@@ -208,7 +205,6 @@
       "implementation": [
         "src/main/scala/nebflow/llm/decision/LoopJudgeLeg.scala",
         "src/main/scala/nebflow/llm/decision/RuleJudgeLeg.scala",
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala",
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala"
       ],
       "tests": [],
