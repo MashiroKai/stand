@@ -220,10 +220,14 @@ export async function persistBotSessionArchive(sessionId, archived) {
     if (!resp.ok) return null;
     const data = await resp.json().catch(() => null);
     if (data && typeof data === 'object') {
-      const serverArchived = data.archived === true;
-      const serverArchivedAt = typeof data.archivedAt === 'number' ? data.archivedAt : null;
-      if (serverArchived) archiveBotSession(sid, serverArchivedAt);
-      else unarchiveBotSession(sid);
+      // #5260: only an explicit boolean server verdict overrides the local
+      // state — an older/minimal reply without `archived` must not flip the
+      // freshly archived row back to unarchived.
+      if (typeof data.archived === 'boolean') {
+        const serverArchivedAt = typeof data.archivedAt === 'number' ? data.archivedAt : null;
+        if (data.archived) archiveBotSession(sid, serverArchivedAt);
+        else unarchiveBotSession(sid);
+      }
       return data;
     }
     return null;
@@ -485,6 +489,9 @@ export function enhanceConvRowSwipe(row, opts) {
   } = opts || {};
   const isContact = mode === 'contact';
   const isArchive = mode === 'archive';
+  // #5260: deleted category reuses the archive row action surface, with restore
+  // as the only action (no delete/permanent-delete — author ruling 2026-12-17 23:57).
+  const isDeleted = mode === 'deleted';
 
   ensureDocDismissBound();
 
@@ -539,7 +546,11 @@ export function enhanceConvRowSwipe(row, opts) {
   confirmDelBtn.textContent = deleteKind === 'bot' ? '确认清空' : '确认删除';
   confirmDelBtn.hidden = true;
 
-  if (isContact) {
+  if (isDeleted) {
+    // Single button: the sliding panel width is exactly the restore button
+    // (no hidden slots / blank tail).
+    actions.append(restoreBtn);
+  } else if (isContact) {
     actions.append(delBtn);
   } else if (isArchive) {
     actions.append(restoreBtn, delBtn, cancelDelBtn, confirmDelBtn);
@@ -554,10 +565,12 @@ export function enhanceConvRowSwipe(row, opts) {
   function measureActionsWidth() {
     const w = actions.getBoundingClientRect().width;
     if (w > 0) return Math.floor(w);
+    if (isDeleted) return 72;
     return isContact ? 68 : (isArchive ? 140 : 222);
   }
 
   function setConfirmMode(on) {
+    if (isDeleted) return;
     readBtn.hidden = on;
     hideBtn.hidden = on;
     restoreBtn.hidden = on;
@@ -809,6 +822,28 @@ export function enhanceConvRowSwipe(row, opts) {
   row.addEventListener('pointerup', finishPointer);
   row.addEventListener('pointercancel', finishPointer);
 
+  // #5260: keyboard reachability for the deleted category (no inline button).
+  // Deleted rows are not openable, so Enter/Space opens the action panel and
+  // moves focus to the only action (restore); Escape closes and returns focus.
+  if (isDeleted) {
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (e.target !== row) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!row.classList.contains('is-open')) openSwipe();
+        restoreBtn.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key === 'Escape' && row.classList.contains('is-open')) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSwipe(true);
+        row.focus({ preventScroll: true });
+      }
+    });
+  }
+
   if (bindContextMenu) {
     // Desktop right-click context menu
     row.addEventListener('contextmenu', (e) => {
@@ -816,6 +851,15 @@ export function enhanceConvRowSwipe(row, opts) {
       e.stopPropagation();
       closeActiveSwipe();
       const items = [];
+      if (isDeleted) {
+        // #5260: deleted category action set = restore only (no divider/delete).
+        items.push({
+          label: restoreLabel,
+          onClick: () => onRestore?.(),
+        });
+        showPopupMenu(e.clientX, e.clientY, items);
+        return;
+      }
       if (isArchive) {
         items.push({
           label: restoreLabel,
