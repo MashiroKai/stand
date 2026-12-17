@@ -5,7 +5,7 @@
 // #panel-recordings，侧栏的显隐/激活态全归 activityBar 的注册表。
 //
 // 结构（示意 v2 画面 a）：
-//   · 头：panel-title「录音」+ 右上玻璃圆钮导入（点开选文件 / 也可把音频直接拖进面板）
+//   · 头：panel-title「录音」+ 右上 32px 毛玻璃胶囊（[录音 toggle][导入]；点导入选文件 / 也可把音频直接拖进面板）
 //   · 体：当前引擎胶囊（名字 + 在线状态点；点开列引擎 + 末项「管理转写引擎…」；
 //     一条都没配 = 「配置转写引擎」引导钮）→ 搜索框 → 录音卡片列表
 //   · 活动栏图标右上绿色数字丸 = 已完成还没打开看过的条数（localStorage 记 seen）
@@ -560,13 +560,13 @@ function captureBarHtml() {
     const pct = Math.round(clamp01(capture.level) * 100);
     const paused = capture.paused;
     const title = paused ? t('recording.record.pausedTitle') : t('recording.record.recordingTitle');
-    const actions = paused
-      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rec-capture="resume">${escapeHtml(t('recording.record.resumeBtn'))}</button>`
-        + `<button type="button" class="ds-btn-row__item" data-rec-capture="stop">${escapeHtml(t('recording.record.stopBtn'))}</button>`
-        + `<button type="button" class="ds-btn-row__item" data-rec-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`
-      : `<button type="button" class="ds-btn-row__item" data-rec-capture="pause">${escapeHtml(t('recording.record.pauseBtn'))}</button>`
-        + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rec-capture="stop">${escapeHtml(t('recording.record.stopBtn'))}</button>`
-        + `<button type="button" class="ds-btn-row__item" data-rec-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`;
+    // 采集传输主控（capture-transport-spec §2）：动作行只有两枚 —— 停止（主操作
+    // 40×40 墨色实底圆钮 + 实心方块 18px）与取消（文字钮，最右）；paused 时位置不变。
+    // 暂停/继续只归顶栏 toggle，录制条不再出现 pause/resume 文字钮。
+    const stopLabel = escapeHtml(t('recording.record.stopBtn'));
+    const actions = `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon ds-btn-row__item--primary" data-rec-capture="stop"`
+      + ` title="${stopLabel}" aria-label="${stopLabel}">${statusIcon('square', 18)}</button>`
+      + `<button type="button" class="ds-btn-row__item" data-rec-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`;
     const errCls = capture.saveState === 'failed' || capture.saveState === 'retrying' ? ' is-err' : '';
     const note = escapeHtml(saveNoteText());
     const warn = capture.limitWarned
@@ -630,14 +630,20 @@ function paintCapture() {
 function paintRecordBtn() {
   const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('recording-record-btn'));
   if (!btn) return;
+  // 唯一 toggle 三态（capture-transport-spec §1）：idle=mic 开始 / live=pause 暂停 /
+  // paused=play 继续；aria-pressed 语义 = 处于采集中（live/paused 皆 true）。
+  const sess = !capture.active ? 'idle' : (capture.paused ? 'paused' : 'live');
+  const icon = sess === 'idle' ? 'mic' : (sess === 'paused' ? 'play' : 'pause');
+  const labelKey = sess === 'idle' ? 'recording.record.startBtn'
+    : (sess === 'paused' ? 'recording.record.resumeBtn' : 'recording.record.pauseBtn');
   btn.setAttribute('aria-pressed', capture.active ? 'true' : 'false');
   btn.disabled = capture.busy || state.importing;
-  const label = capture.active ? t('recording.record.stopBtn') : t('recording.record.startBtn');
+  const label = t(labelKey);
   btn.title = label;
   btn.setAttribute('aria-label', label);
-  if (btn.dataset.iconState !== (capture.active ? 'stop' : 'mic')) {
-    btn.dataset.iconState = capture.active ? 'stop' : 'mic';
-    setHtmlTree(btn, statusIcon(capture.active ? 'square' : 'mic', 16));
+  if (btn.dataset.iconState !== icon) {
+    btn.dataset.iconState = icon;
+    setHtmlTree(btn, statusIcon(icon, 16));
   }
 }
 
@@ -921,9 +927,10 @@ async function discardDirectRecording() {
   await reloadRecoverDrafts();
 }
 
+/** 顶栏 toggle 点击分派（capture-transport-spec §1）：idle → 开始；live/paused → 暂停/继续。 */
 function toggleDirectRecording() {
-  if (capture.active) { void finishDirectRecording(); return; }
-  void beginDirectRecording();
+  if (!capture.active) { void beginDirectRecording(); return; }
+  togglePauseCapture();
 }
 
 // ── 中断找回卡 ──────────────────────────────────────────────────────────────
@@ -1099,7 +1106,6 @@ function onPanelClick(ev) {
     const kind = capAct.getAttribute('data-rec-capture');
     if (kind === 'stop') void finishDirectRecording();
     else if (kind === 'cancel') void discardDirectRecording();
-    else if (kind === 'pause' || kind === 'resume') togglePauseCapture();
     return;
   }
   const recAct = target.closest('[data-rec-recover-act]');
@@ -1148,14 +1154,14 @@ export function mountRecordingSidebar() {
       panel,
       `<div class="panel-header">`
       + `<span class="panel-title">${escapeHtml(t('recording.list.title'))}</span>`
-      + `<span class="ds-btn-row ds-btn-row--icon recording-panel-head-actions">`
-      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon recording-record-btn g2-fab" id="recording-record-btn"`
+      + `<div class="header-actions-pill recording-panel-head-actions" role="toolbar" aria-label="${escapeHtml(t('recording.list.title'))}">`
+      + `<button type="button" class="recording-panel-head-btn recording-record-btn" id="recording-record-btn"`
       + ` aria-pressed="false" title="${escapeHtml(t('recording.record.startBtn'))}" aria-label="${escapeHtml(t('recording.record.startBtn'))}">`
       + `${statusIcon('mic', 16)}</button>`
-      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--icon recording-import-btn g2-fab" id="recording-import-btn"`
+      + `<button type="button" class="recording-panel-head-btn recording-import-btn" id="recording-import-btn"`
       + ` title="${escapeHtml(t('recording.mobile.importBtn'))}" aria-label="${escapeHtml(t('recording.mobile.importBtn'))}">`
       + `${statusIcon('upload', 16)}</button>`
-      + `</span>`
+      + `</div>`
       + `</div>`
       + `<div class="recording-panel-body" id="recording-panel-body">`
       + `<div class="recording-engine-host" id="${ENGINE_HOST_ID}"></div>`

@@ -114,3 +114,63 @@ test('runActionPillGroupAudit rejects ungrouped multi-button toolbars and missin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('runActionPillGroupAudit rejects ungrouped .panel-header actions and pill members carrying single-button fab classes', () => {
+  const dir = makeTempFixture({
+    'src/main/resources/web/js/sidePanelA.js': `
+      const html = \`<div class="panel-header">
+        <span class="panel-title">A</span>
+        <button class="rec-toggle g2-fab"></button>
+        <button class="rec-import g2-fab"></button>
+      </div>\`;
+    `,
+    'src/main/resources/web/js/sidePanelB.js': `
+      const html = \`<div class="header-actions-pill">
+        <button class="panel-btn g2-fab"></button>
+        <button class="panel-btn stand-fab"></button>
+      </div>\`;
+    `,
+  });
+  try {
+    const res = runActionPillGroupAudit(dir);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('sidePanelA.js') && e.includes('.panel-header') && e.includes('registered pill-group')));
+    assert.ok(res.errors.some((e) => e.includes('sidePanelA.js') && e.includes('single-button family')));
+    assert.ok(res.errors.some((e) => e.includes('sidePanelB.js') && e.includes('single-button family')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runActionPillGroupAudit enforces capture-transport static criteria (C2–C5)', () => {
+  const dir = makeTempFixture({
+    'src/main/resources/web/js/recording/recordingSidebar.js': `
+      function captureBarHtml() {
+        return \`<div class="ds-btn-row recording-capture-actions">
+          <button type="button" class="ds-btn-row__item" data-rec-capture="pause"></button>
+          <button type="button" class="ds-btn-row__item" data-rec-capture="stop"></button>
+          <button type="button" class="ds-btn-row__item" data-rec-capture="cancel"></button>
+        </div>\`;
+      }
+      function paintRecordBtn() {
+        btn.setAttribute('aria-pressed', 'false');
+        const label = t('recording.record.startBtn');
+        setHtmlTree(btn, statusIcon('mic', 16));
+      }
+    `,
+    'src/main/resources/web/css/recordingPanel.css': `
+      .recording-panel-head-btn { color: #ff0000; background: rgba(0, 0, 0, 0.2); }
+    `,
+  });
+  try {
+    const res = runActionPillGroupAudit(dir);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('data-rec-capture="pause"')));
+    assert.ok(res.errors.some((e) => e.includes('stop button must carry ds-btn-row__item--icon')));
+    assert.ok(res.errors.some((e) => e.includes('paintRecordBtn must wire three-state toggle token')));
+    assert.ok(res.errors.some((e) => e.includes('literal color #ff0000')));
+    assert.ok(res.errors.some((e) => e.includes('literal rgb()/rgba() color')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

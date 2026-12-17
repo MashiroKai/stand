@@ -865,9 +865,60 @@ body.mobile-layer .rm-sheet-item--manage {
 /* ── ⑤ 电脑端补齐（批 2c 审计：A2–A7 / B2–B6 / F3–F4）────────────────────
    与 ①–③ 同面（recording），全部消费既有令牌，零字面量。 */
 
-/* 侧栏面板头：动作组 = 直录 + 导入两枚图标钮，收编进并排按钮胶囊 .ds-btn-row--icon
-   （造型/玻璃/态层单源归 button-row-spec；这里只保留定位钩子）。 */
+/* 侧栏面板头动作槽（capture-transport-spec §3 / ui-kit-spec §1.7 / action-pill-group-spec §1）：
+   [录音 toggle][导入] 两枚纯图标钮合并为单枚 32px 毛玻璃胶囊，取主会话
+   #header-actions-pill 同档几何（容器 .header-actions-pill：高 32 / 内距 0 3 /
+   缝 2 / 全圆角，材质走 css/glass.css 单源）；成员透明零描边、26×26、图标 16，
+   禁兼挂 .g2-fab 单钮族。 */
 .recording-panel-head-actions { flex: none; }
+.recording-panel-head-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-frame-text-muted);
+  cursor: pointer;
+  transition: background-color var(--btn-dur-state) var(--ds-ease-std),
+              color var(--btn-dur-state) var(--ds-ease-std),
+              transform var(--btn-dur-press) var(--ds-ease-std);
+}
+.recording-panel-head-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .recording-panel-head-btn:not(:disabled):hover {
+    background: var(--ds-control-bg-hover, color-mix(in srgb, var(--color-text) 8%, transparent));
+    color: var(--color-frame-text-bright);
+  }
+  .recording-panel-head-btn[aria-pressed="true"]:not(:disabled):hover {
+    background: rgb(var(--sapphire) / 0.2);
+  }
+}
+.recording-panel-head-btn:active { transform: scale(0.94); }
+.recording-panel-head-btn[aria-pressed="true"] {
+  background: rgb(var(--sapphire) / 0.14);
+  color: rgb(var(--sapphire));
+  box-shadow: var(--btn-shadow);
+}
+.recording-panel-head-btn:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
+}
+.recording-panel-head-btn:disabled {
+  opacity: var(--btn-disabled-opacity);
+  cursor: not-allowed;
+}
+.recording-panel-head-btn:disabled:active { transform: none; }
 
 /* 导入关联项目（可选）：项目术语表的来源；没有可选项目时整行隐藏。 */
 .recording-project-row {
@@ -956,6 +1007,9 @@ body.mobile-layer .rm-sheet-item--manage {
   overflow-wrap: anywhere;
 }
 .recording-capture-actions { flex: none; align-self: flex-start; }
+/* 停止钮（主操作 40×40 墨色实底圆钮）里的方块画实心：图标仍走 statusIcon('square', 18)，
+   填充取 currentColor（主操作图标色 --btn-primary-ink）。 */
+.recording-capture-actions .ds-btn-row__item--icon svg { fill: currentColor; }
 
 /* 拖音频进面板 = 导入（标注 2）：整面板虚线高亮。 */
 #panel-recordings.is-dragover { border-radius: var(--ds-radius-xl); outline: 2px dashed rgb(var(--sapphire)); outline-offset: calc(var(--ds-space-1) * -1); }
