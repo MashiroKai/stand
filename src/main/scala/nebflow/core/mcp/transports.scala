@@ -35,7 +35,7 @@ class StdioTransport private (
   stdout: BufferedReader
 ) extends McpTransport:
 
-  private val logger = NebflowLogger.forName("nebflow.mcp.stdio")
+  private val logger = NebflowLogger.forName("stand.mcp.stdio")
   private val stderrTail = new java.util.concurrent.ConcurrentLinkedDeque[String]()
   private val stderrTailLimit = 20
   @volatile private var exitCode: Option[Int] = None
@@ -262,7 +262,7 @@ class HttpTransport(url: String, headers: Map[String, String]) extends McpTransp
 
   import sttp.client4.*
 
-  private val logger = NebflowLogger.forName("nebflow.mcp.http")
+  private val logger = NebflowLogger.forName("stand.mcp.http")
   // backend 构造经统一出站网络层（阶段 3 第一批收编）：每实例新建（无参
   // HttpClientSyncBackend 形态逐字承接），close() 释放纪律在本类保留。
   private val backend = HttpFaces.sttpSyncBare()

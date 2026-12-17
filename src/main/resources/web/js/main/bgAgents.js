@@ -1898,7 +1898,7 @@ function bgPanelModel(bucketSid) {
  * 行 id 本身。泛名行主名让位任务摘要（摘要缺席时回落 id，绝不渲染纯「subagent」
  * 空洞行——作者报障 2026-10-29 ②）。
  */
-const BG_GENERIC_NAMES = new Set(['subagent', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
+const BG_GENERIC_NAMES = new Set(['subagent', 'stand', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
 function bgGenericName(name, sid) {
   const n = String(name || '').trim();
   if (!n) return true;

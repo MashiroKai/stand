@@ -267,7 +267,7 @@ class DeviceFaceHardeningRoutesSpec extends FunSuite:
   )
 
   test("dispatch grant does not create session mount grants") {
-    val module = Class.forName("nebflow.core.plugin.SessionPluginGrants$").getField("MODULE$").get(null)
+    val module = Class.forName("stand.core.plugin.SessionPluginGrants$").getField("MODULE$").get(null)
     val liveMethod = module.getClass.getDeclaredMethods.find(m => m.getName == "live" && m.getParameterCount == 0).get
     liveMethod.setAccessible(true)
     val live = liveMethod.invoke(module)

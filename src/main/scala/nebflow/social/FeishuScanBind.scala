@@ -94,7 +94,7 @@ final class FeishuScanBind(
   persistFn: Option[Json => IO[Either[SocialChannels.Failure, Unit]]] = None
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.social.feishu-scan-bind")
+  private val logger = NebflowLogger.forName("stand.social.feishu-scan-bind")
 
   import FeishuScanBind.*
 
@@ -329,7 +329,7 @@ object FeishuScanBind:
   def sdkRegister: RegisterFn = opts => RegisterApp.register(opts)
 
   /** Identifies this integration to the platform (free-text, plan card §5.2). */
-  val SourceTag = "nebflow"
+  val SourceTag = nebflow.shared.Branding.lowerName
 
   /** ③ preset copy shown on the phone confirmation page (§16 outpiece). */
   val AppPresetName = s"${nebflow.shared.Branding.productName} 机器人"

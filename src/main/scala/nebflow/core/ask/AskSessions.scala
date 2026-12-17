@@ -421,7 +421,7 @@ end AskCooldown
  *     （`sessions/<id>.json`）不迁移、继续按原 id 落盘。
  */
 final class AskSessionRegistry(dataRoot: os.Path):
-  private val logger = NebflowLogger.forName("nebflow.ask")
+  private val logger = NebflowLogger.forName("stand.ask")
 
   private val file: os.Path = dataRoot / "ask" / "index.json"
 

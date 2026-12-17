@@ -18,11 +18,8 @@ class SchemePolicySpec extends FunSuite:
   /** 执行 agent 名（builtin-merge 批收敛单点）。 */
   private val executorName: String = nebflow.core.entity.BuiltinAgents.ExecutorName
 
-  private val lowCost = AgentModelConfig(
-    preferred = Some("zhipu/GLM-5.3-Flash"),
-    fallbacks = List("cmdcode/deepseek/deepseek-v4.1-flash", "kimi/kimi-k3")
-  )
-  private val other = AgentModelConfig(preferred = Some("kimi/kimi-k3"), fallbacks = List("deepseek/deepseek-flash"))
+  private val lowCost = AgentModelConfig(preferred = Some("zhipu/GLM-5.3-Flash"))
+  private val other = AgentModelConfig(preferred = Some("kimi/kimi-k3"))
 
   private def withRoot(name: String)(body: os.Path => Unit): Unit =
     val tmp = os.pwd / "target" / s"scheme-policy-v2-$name-${System.nanoTime().toHexString}"
@@ -43,7 +40,7 @@ class SchemePolicySpec extends FunSuite:
       .map(m =>
         s"""{"preferred":${m.preferred
             .map(p => s"\"$p\"")
-            .getOrElse("null")},"fallbacks":${m.fallbacks.map(s => s"\"$s\"").mkString("[", ",", "]")}}"""
+            .getOrElse("null")}}"""
       )
       .getOrElse("null")
     writeAgent(root, ModelRoles.BotDefaultSlot, s"""{"name":"${ModelRoles.BotDefaultSlot}","model":$modelJson}""")
@@ -151,7 +148,7 @@ class SchemePolicySpec extends FunSuite:
       writeAgent(root, "coder", """{"name":"coder","model":{"preferred":"x/y","fallbacks":[]}}""")
       // resolution input is the caller's duty: passing the stored chain of a
       // non-role agent must still land on Nebula (stored refs stay audit-only)
-      val (chain, from) = SchemePolicy.resolveModel("coder", Some(AgentModelConfig(Some("x/y"), Nil)))
+      val (chain, from) = SchemePolicy.resolveModel("coder", Some(AgentModelConfig(Some("x/y"))))
       assertEquals(chain, lowCost)
       assertEquals(from, SchemePolicy.NebulaChainSource)
     }

@@ -15,11 +15,18 @@ import java.io.File
  * so the old instance shuts down cleanly before the new one starts.
  */
 object RestartHelper:
-  private val logger = NebflowLogger.forName("nebflow.restart")
+  private val logger = NebflowLogger.forName("stand.restart")
 
-  /** Label / task name used by auto-start configuration. */
-  val LaunchAgentLabel = "com.nebflow.gateway"
-  val WinTaskName = "NebflowAutoStart"
+  private def brandCap: String =
+    Branding.lowerName.headOption.map(_.toUpper).getOrElse('S').toString + Branding.lowerName.drop(1)
+
+  /** Label / task name used by auto-start configuration（品牌名派生）。 */
+  val LaunchAgentLabel = s"com.${Branding.lowerName}.gateway"
+  val WinTaskName = s"${brandCap}AutoStart"
+
+  /** 品牌统一前的历史登记名：读侧识别 + 重登记/卸载时清理（防双任务）。 */
+  val LegacyLaunchAgentLabel = "com.nebflow.gateway"
+  val LegacyWinTaskName = "NebflowAutoStart"
 
   /**
    * 构造重启命令（纯函数，供单测直接断言）：

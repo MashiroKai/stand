@@ -216,7 +216,7 @@ final class FriendService(
    */
   onGroupMessagesPulled: Option[(String, List[MessageSummary]) => IO[Unit]] = None
 ) extends FriendServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R11):原地混入 core 窄口(searchUser/sendAsAgent/refreshFriends/listGroups/sendGroupAsAgent/listFriends,签名镜像,行为保持)
-  private val logger = NebflowLogger.forName("nebflow.neblink.friends")
+  private val logger = NebflowLogger.forName("stand.neblink.friends")
   private val conversationMetaRef = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
 
   /**

@@ -390,7 +390,7 @@ class NodeSchemaSlimSpec extends CatsEffectSuite:
         Some("L" * 300),
         "stored descriptionLong must be truncated to 300 chars"
       )
-      val longdSpill = ws / ".nebflow" / "results" / s"descriptionLong-$longdId.md"
+      val longdSpill = ws / ".stand" / "results" / s"descriptionLong-$longdId.md"
       assert(os.exists(longdSpill), s"spill file must exist at $longdSpill")
       val longdSpillText = os.read(longdSpill)
       assertEquals(longdSpillText, "L" * 301, "spill file must hold the full untruncated text")
@@ -415,8 +415,8 @@ class NodeSchemaSlimSpec extends CatsEffectSuite:
       val id299 = snap.nodes.values.find(_.name == "n-len299").map(_.id).getOrElse("")
       val id300 = snap.nodes.values.find(_.name == "n-len300").map(_.id).getOrElse("")
       val idOkLong = snap.nodes.values.find(_.name == "n-oklong").map(_.id).getOrElse("")
-      assert(!os.exists(ws / ".nebflow" / "results" / s"descriptionLong-$id299.md"), "299 must not spill")
-      assert(!os.exists(ws / ".nebflow" / "results" / s"descriptionLong-$id300.md"), "300 must not spill")
+      assert(!os.exists(ws / ".stand" / "results" / s"descriptionLong-$id299.md"), "299 must not spill")
+      assert(!os.exists(ws / ".stand" / "results" / s"descriptionLong-$id300.md"), "300 must not spill")
       // Blank-after-trim keeps its original semantics (unchanged error code).
       assert(
         blankLong.isLeft && blankLong.left.exists(_.contains("NODE_DESCRIPTION_LONG_REQUIRED")),
@@ -424,7 +424,7 @@ class NodeSchemaSlimSpec extends CatsEffectSuite:
       )
       assert(okLong.isRight, s"valid descriptionLong must pass, got: $okLong")
       assert(
-        !os.exists(ws / ".nebflow" / "results" / s"descriptionLong-$idOkLong.md"),
+        !os.exists(ws / ".stand" / "results" / s"descriptionLong-$idOkLong.md"),
         "a non-truncated value must not leave a spill file behind"
       )
       // 双层落库：短文进 NodeDef.description，长文进 descriptionLong（均 trim 归一）
@@ -637,7 +637,9 @@ class NodeSchemaSlimSpec extends CatsEffectSuite:
         ctx
       )
       snap <- rt.store.snapshot
-      noDir <- IO.blocking(!os.exists(ws / ".nebflow" / "worktrees"))
+      noDir <- IO.blocking(
+        !os.exists(ws / ".stand" / "worktrees") || os.list(ws / ".stand" / "worktrees").isEmpty
+      )
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
       assert(
@@ -776,8 +778,8 @@ class NodeSchemaSlimSpec extends CatsEffectSuite:
         ctx
       )
       nodeId = snap.nodes.values.find(_.name == "E2E-主节点").map(_.id).getOrElse("")
-      diskJson <- IO.blocking(os.read(ws / ".nebflow" / "flow-map.json"))
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "results" / s"$nodeId.md"))
+      diskJson <- IO.blocking(os.read(ws / ".stand" / "flow-map.json"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "results" / s"$nodeId.md"))
       memResult = snap.nodes.values.find(_.name == "E2E-主节点").flatMap(_.result)
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield

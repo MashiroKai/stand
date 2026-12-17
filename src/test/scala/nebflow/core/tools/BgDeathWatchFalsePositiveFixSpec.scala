@@ -215,7 +215,7 @@ class BgDeathWatchFalsePositiveFixSpec extends CatsEffectSuite:
     withDataRoot {
       val sid = newSid("graphlog")
       val lcLogger = org.slf4j.LoggerFactory
-        .getLogger("nebflow.shell")
+        .getLogger("stand.shell")
         .asInstanceOf[
           ch.qos.logback.classic.Logger
         ]

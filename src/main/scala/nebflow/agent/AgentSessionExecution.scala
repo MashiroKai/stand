@@ -743,21 +743,18 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 思考解析链的角色面（thinking-mode-gap 阶段 2 批，2026-12-14）：
             // Bot 面 = Bot 主会话的 mainThinking；子智能体（depth>0）= owner bot 的
             // subagentThinking（与模型面 resolveEffectiveAgentModel 的 botRecord/
-            // ownerBot 分工同形）。槽位面 = temp / subagent / bot-default 槽 sidecar
-            // 热读（ModelRoles.thinkingSlotOfSessionId 同一路由：temp 独立思考面，
-            // 其余按前缀归槽）。None = 跟随下层 ⇒ 链尾全局（既有行为）。
+            // ownerBot 分工同形）。槽位面 = subagent / bot-default 槽 sidecar
+            // 热读（temp 与其他智能体共用 bot-default 智能体槽）。None = 跟随下层。
             thinkingFaces <- IO {
               val botFace = botRecordOpt
                 .filter(_ => depth == 0)
                 .flatMap(_.mainThinking)
                 .orElse(ownerBotRecordOpt.flatMap(_.subagentThinking))
-              val slotFace =
-                if isTempSession then nebflow.core.SchemePolicy.tempThinking()
-                else
-                  val slot =
-                    if depth > 0 then nebflow.core.ModelRoles.SubagentWire
-                    else nebflow.core.ModelRoles.BotDefaultWire
-                  nebflow.core.SchemePolicy.ownThinkingOf(slot)
+              // temp 会话与其他智能体共用智能体槽 bot-default（2026-12-17 裁定 6）
+              val slot =
+                if depth > 0 then nebflow.core.ModelRoles.SubagentWire
+                else nebflow.core.ModelRoles.BotDefaultWire
+              val slotFace = nebflow.core.SchemePolicy.ownThinkingOf(slot)
               (botFace, slotFace)
             }
             (botFaceThinking, slotFaceThinking) = thinkingFaces
@@ -862,7 +859,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             _ = if mcpInjected.nonEmpty then
               val servers = mcpInjected.map(_.split("__").apply(1)).toList.sorted
               NebflowLogger
-                .forName("nebflow.agent.mcp")
+                .forName("stand.agent.mcp")
                 .info(
                   s"injecting ${mcpInjected.size} MCP tools from servers: ${servers.mkString(", ")} " +
                     s"(agent=${freshDef.name}, session=${stateForLlm.sessionId.getOrElse("-")})"
@@ -908,7 +905,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     val warnDanglingIO =
                       if danglingRefs.nonEmpty then
                         NebflowLogger
-                          .forName("nebflow.agent.bot")
+                          .forName("stand.agent.bot")
                           .warn(
                             s"bot_project_binding_dangling botId=${botRecordOpt.map(_.id).getOrElse("-")} " +
                               s"botName=${botRecordOpt.map(_.name).getOrElse("-")} " +
@@ -1127,7 +1124,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   resources.sessionStore
                     .updateGitBranch(sid, turnCtx.currentBranch)
                     .handleErrorWith(e =>
-                      NebflowLogger.forName("nebflow.agent").warn(s"Failed to persist gitBranch: ${e.getMessage}")
+                      NebflowLogger.forName("stand.agent").warn(s"Failed to persist gitBranch: ${e.getMessage}")
                     )
                 )
               case None => IO.unit
@@ -1652,13 +1649,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                               case (Some(handle), Some(runner)) =>
                                 ProtectedAgentExecution.suspendModel(handle, runner) *>
                                   NebflowLogger
-                                    .forName("nebflow.agent")
+                                    .forName("stand.agent")
                                     .warn(
                                       s"Protected model boundary requires review: ${e.getMessage}"
                                     )
                               case (Some(_), None) =>
                                 NebflowLogger
-                                  .forName("nebflow.agent")
+                                  .forName("stand.agent")
                                   .warn("Protected model runner unavailable; review required")
                               case _ =>
                                 IO(piBridge.llmFailedTurnEnd(turnId)) *> (ctx.self ! LlmFailed(
@@ -1671,7 +1668,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                         }
                         .handleErrorWith { e =>
                           NebflowLogger
-                            .forName("nebflow.agent")
+                            .forName("stand.agent")
                             .warn(s"pipeLlmCall failed: ${e.getMessage}")
                             // pi-logic 接线期四件 ④（崩溃兜底）：synthesizeTruncatedEvents
                             // 合成终态对经桥 audit 面——「循环崩溃对下游仍呈现为一次正常收尾」。
@@ -2036,7 +2033,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // warn would be discarded silently (it was, before 2026-08-15).
         if dropped.nonEmpty then
           NebflowLogger
-            .forName("nebflow.agent")
+            .forName("stand.agent")
             .warnSync(s"Tool calls filtered (not in allowed set): ${dropped.map(_.name).distinct.mkString(", ")}")
         (kept, dropped)
       freshProjectRoot <- ContextRefresher.resolveProjectRootForTool(state, resources, effectiveDef)
@@ -2081,7 +2078,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // projectRoot 形态异常（空串/跨盘符等）——fail-open 到旧行为并留痕，
               // 不让策略构造失败打断会话。
               NebflowLogger
-                .forName("nebflow.agent")
+                .forName("stand.agent")
                 .warnSync(
                   s"sandbox policy build failed (${e.getMessage}); falling back to unsandboxed for this session"
                 )
@@ -2246,7 +2243,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               else if call.name == nebflow.llm.SearchProviderResolver.KimiWebSearchToolName then
                 IO.delay(
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .infoSync(
                       s"[${agentDef.name}] kimi native web search round-trip (echo ${call.rawArguments
                           .map(_.length)
@@ -2465,7 +2462,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               case None =>
                 // judge 开但 registry 缺席（测试降级装配）⇒ fail-open 放行。
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn("[loop-judge] enabled but no registry — fail-open release") *>
                   IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
           case t: nebflow.core.processor.LoopGuard.Verdict.Terminate if judgeEnabled =>
@@ -2493,7 +2490,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 judge.judge(evidence).map(Some(_))
               case None =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .warn("[loop-judge] enabled but no registry — fail-open release") *>
                   IO.pure(Some(nebflow.llm.decision.LoopJudgeLeg.Unavailable))
           case _ => IO.pure(None)
@@ -2506,7 +2503,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               // 判非循环 / 回滚 / 不可用 → 全部放行（回滚经 loopJudgeOutcome 交给 handler）
               case _ =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .info(
                     s"[loop-judge] freeze suppressed by judge verdict: ${nebflow.llm.decision.LoopJudgeLeg.wire(judgeV)}"
                   )
@@ -2518,7 +2515,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               case _: nebflow.llm.decision.LoopJudgeLeg.EscalateVerdict => t
               case _ =>
                 NebflowLogger
-                  .forName("nebflow.agent")
+                  .forName("stand.agent")
                   .info(
                     s"[loop-judge] terminate suppressed by judge verdict: ${nebflow.llm.decision.LoopJudgeLeg.wire(judgeV)}"
                   )
@@ -2583,7 +2580,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 且 rootFreezeExempt=true 时在此兜底降级并可见留痕。
         if effectiveVerdict != verdictAfterJudge then
           NebflowLogger
-            .forName("nebflow.agent")
+            .forName("stand.agent")
             .warn(s"[loop-guard] root session (depth=0) verdict downgraded to warning: $verdictAfterJudge")
         else IO.unit
       _ <- effectiveVerdict match
@@ -2744,13 +2741,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                   )
                   .flatMap(result =>
                     NebflowLogger
-                      .forName("nebflow.agent")
+                      .forName("stand.agent")
                       .warn(s"Protected tool pipeline suspended: $msg; commit=$result")
                   )
-              case _ => NebflowLogger.forName("nebflow.agent").warn(s"Protected tool pipeline requires review: $msg")
+              case _ => NebflowLogger.forName("stand.agent").warn(s"Protected tool pipeline requires review: $msg")
             }
           case None =>
-            NebflowLogger.forName("nebflow.agent").warn(s"pipeToolExecutions failed (this should be rare): $msg") *>
+            NebflowLogger.forName("stand.agent").warn(s"pipeToolExecutions failed (this should be rare): $msg") *>
               PiLoopWiring.crashTailIO(piBridge, state.execution.currentTurnId) *>
               (ctx.self ! LlmFailed(
                 ToolPipelineError(s"Tool execution pipeline failed: $msg"),
@@ -3019,7 +3016,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             s"unavailable($reason)"
           case None => "none"
         nebflow.shared.NebflowLogger
-          .forName("nebflow.audit")
+          .forName("stand.audit")
           .info(
             s"[authoritative-root-write] session=$sessionId tool=${call.name} target=$targetPath protected=${matched.label} $diffSummary"
           )
@@ -3071,7 +3068,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                     .flatMap {
                       case Some(true) =>
                         NebflowLogger
-                          .forName("nebflow.audit")
+                          .forName("stand.audit")
                           .info(s"[rule-judge] AgentInstructionWriteGate allow: ${command.take(120)} — card waived")
                           .as(PermissionDecision.Allow)
                       case Some(false) => IO.pure(PermissionDecision.Ask)
@@ -3174,7 +3171,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 case (_, None) => IO.pure(verdict)
                 case (clamped, Some(note)) =>
                   NebflowLogger
-                    .forName("nebflow.agent")
+                    .forName("stand.agent")
                     .warn(s"[structure-clamp] $sid — $note (verdict stays deterministic, no freeze)")
                     .as(clamped)
           }
@@ -3209,7 +3206,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           .flatMap {
             case Some(true) =>
               nebflow.shared.NebflowLogger
-                .forName("nebflow.audit")
+                .forName("stand.audit")
                 .info(
                   s"[rule-judge] BashTool downgrade: ${command.take(120)} — warning ${verdict.ruleId} waived to Allow"
                 )
@@ -3247,7 +3244,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     sessionId: String
   ): IO[Unit] =
     nebflow.shared.NebflowLogger
-      .forName("nebflow.audit")
+      .forName("stand.audit")
       .info(nebflow.core.McpToolGate.auditLine(outcome, mode, sessionId))
       .handleErrorWith(_ => IO.unit)
 
@@ -3280,7 +3277,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     )
     nebflow.core.desktop.DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
-        .forName("nebflow.audit")
+        .forName("stand.audit")
         .info(nebflow.core.desktop.DesktopWriteGate.auditLine(verb, sessionId, result, code, 0L))
         .handleErrorWith(_ => IO.unit)
 
@@ -3722,7 +3719,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           (IO
             .delay(
               NebflowLogger
-                .forName("nebflow.audit")
+                .forName("stand.audit")
                 .infoSync(
                   s"event=mcpGate permission-card-unavailable session=$sourceSession " +
                     s"agent=$sourceAgent tool=${cardJson.hcursor.downField("toolName").as[String].toOption.getOrElse("-")}" +
@@ -3808,7 +3805,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         )
       case Some(tool) =>
         val summary = tool.summarize(call.input)
-        val logger = NebflowLogger.forName("nebflow.handlers")
+        val logger = NebflowLogger.forName("stand.handlers")
         val agentName = ctx.agentDef.map(_.name).getOrElse("-")
         val sessionName = ctx.sessionName.getOrElse("-")
         val logCtx = logger.ctxPrefix(agentName, sessionName)
@@ -4586,7 +4583,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       !askGitViz &&
       agentDef.category != "flow" &&
       agentDef.category != "team" &&
-      agentDef.name != nebflow.core.entity.BuiltinAgents.ExecutorName &&
+      !nebflow.core.entity.BuiltinAgents.isExecutorName(agentDef.name) &&
       agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentName &&
       agentDef.name != nebflow.core.entity.BuiltinAgents.SubagentWorkerName
 
@@ -4750,7 +4747,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // 腿能力闸抑制登记（ExecutionGate 档 + 闸开 ⇒ 通告面关 ⇒ 装载不可用，如实记）。
       if mode == nebflow.llm.ToolLoadMode.ExecutionGate && plan.advertisedTools.isEmpty then
         NebflowLogger
-          .forName("nebflow.agent.toolload")
+          .forName("stand.agent.toolload")
           .warnSync(
             s"dynamic tool load suppressed by leg capability gate agent=${agentDef.name} " +
               s"mode=$mode tools=[${plan.event.addedTools.mkString(",")}] — this leg cannot call " +
@@ -4759,7 +4756,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           )
       // 装载点可观测事件（前缀呼吸可见）：档位 / 新装载工具 / wire 工具数前后 / 前缀指纹。
       NebflowLogger
-        .forName("nebflow.agent.toolload")
+        .forName("stand.agent.toolload")
         .infoSync(
           s"dynamic tool load (${plan.event.mode}) agent=${agentDef.name} " +
             s"added=[${plan.event.addedTools.mkString(",")}] " +
@@ -4785,7 +4782,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     sessionId: Option[String]
   )(io: IO[A])(using ctx: ActorContext[AgentCommand]): IO[A] =
     val emit = emitStreamIO(wsSend, AgentStreamEvent.ToolHeartbeat(label), isSubagent, sessionId)
-      .handleErrorWith(e => NebflowLogger.forName("nebflow.agent").warn(s"toolHeartbeat emit failed: ${e.getMessage}"))
+      .handleErrorWith(e => NebflowLogger.forName("stand.agent").warn(s"toolHeartbeat emit failed: ${e.getMessage}"))
     ToolHeartbeat.span(emit, Defaults.ToolHeartbeatSec.seconds)(io)
 
   protected def buildSystemPrompt(
@@ -4871,7 +4868,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         }
     read.map { case (localName, peerNames) =>
       NebflowLogger
-        .forName("nebflow.agent.tools")
+        .forName("stand.agent.tools")
         .info(s"fleet enforcement: refused $toolName without explicit device (peers=${peerNames.size})")
       ToolExecResult(
         nebflow.core.device.FleetConfig.explicitDeviceRefusal(toolName, localName, peerNames, sessionDefault),

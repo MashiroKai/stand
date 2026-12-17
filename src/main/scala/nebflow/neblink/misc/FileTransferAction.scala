@@ -46,7 +46,7 @@ import nebflow.shared.{AttachContract, PathUtil}
  */
 object FileTransferAction:
 
-  private val log = nebflow.shared.NebflowLogger.forName("nebflow.neblink.xfer")
+  private val log = nebflow.shared.NebflowLogger.forName("stand.neblink.xfer")
 
   /** 浏览面 scope 键（新面专用；缺省无键 = legacy 语义零变化）。 */
   val ScopeBrowse = "browse"

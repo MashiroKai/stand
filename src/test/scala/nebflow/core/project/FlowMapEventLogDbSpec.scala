@@ -54,7 +54,7 @@ class FlowMapEventLogDbSpec extends FunSuite:
           chainId = Some("chain-x")
         )
         // 主档零改动：两行旧形 {ts,type,project,nodeId,summary(,chainId)}。
-        legacy = os.read.lines(ws / ".nebflow" / "flow-map-events.jsonl").toList
+        legacy = os.read.lines(ws / ".stand" / "flow-map-events.jsonl").toList
         _ = assertEquals(legacy.size, 2, "主档照常逐行")
         l1 = io.circe.parser.parse(legacy(0)).toOption.get.hcursor
         _ = assertEquals(l1.downField("type").as[String].toOption, Some("node-failed"))
@@ -111,7 +111,7 @@ class FlowMapEventLogDbSpec extends FunSuite:
       os.makeDir.all(ws)
       val io = for
         _ <- FlowMapEventLog.append(ws.toString, "quiet", "n-1", "escalated", "no db here")
-        legacy = os.read.lines(ws / ".nebflow" / "flow-map-events.jsonl").toList
+        legacy = os.read.lines(ws / ".stand" / "flow-map-events.jsonl").toList
         _ = assertEquals(legacy.size, 1, "主档照常（影子缺席零影响）")
         _ = assert(!java.nio.file.Files.exists(root.toNIO.resolve("db")), "未注册句柄 ⇒ 影子腿完全不落任何东西（peek 不开根——测试安全边界）")
       yield ()

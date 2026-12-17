@@ -1194,7 +1194,7 @@ private[gateway] object ProjectsRoutes:
                 val f = os.Path(
                   ProjectStore.brainWorkspace(rt.project),
                   PathUtil.dataRoot
-                ) / ".nebflow" / FileChangeReport.FileChangesDirName / s"$nodeId.json"
+                ) / ".stand" / FileChangeReport.FileChangesDirName / s"$nodeId.json"
                 if os.exists(f) then Right(os.read(f))
                 else Left(())
               }.flatMap {
@@ -1251,7 +1251,7 @@ private[gateway] object ProjectsRoutes:
                           case None =>
                             IO(
                               nebflow.shared.NebflowLogger
-                                .forName("nebflow.projects.routes")
+                                .forName("stand.projects.routes")
                                 .warnSync(s"[device] agent.md push skipped: device '${o.device}' not online")
                             )
                           case Some(peer) =>
@@ -1267,7 +1267,7 @@ private[gateway] object ProjectsRoutes:
                                 case Left(err) =>
                                   IO(
                                     nebflow.shared.NebflowLogger
-                                      .forName("nebflow.projects.routes")
+                                      .forName("stand.projects.routes")
                                       .warnSync(
                                         s"[device] agent.md push to '${o.device}' failed: $err (local mirror is authoritative until next mount)"
                                       )

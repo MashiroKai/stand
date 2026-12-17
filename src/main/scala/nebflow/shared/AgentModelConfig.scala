@@ -1,43 +1,30 @@
 package nebflow.shared
 
-import io.circe.generic.semiauto.*
 import io.circe.syntax.*
 import io.circe.{Decoder, Encoder, Json}
 
 /**
- * Per-agent model configuration.
+ * Per-agent model configuration — a single explicit model ref.
  *
- * The agent simply declares which models to use — a `preferred` primary and an
- * ordered `fallbacks` list. When the preferred (or any earlier candidate) is
- * unavailable, the system falls through the list in order. No capability
- * matching is performed: the user picks the models, and fallback stays within
- * that user-chosen set.
+ * 模型 fallback 已于 2026-11-06 20:36 作者令「不再支持模型fallback」退役：链深恒 1。
+ * 2026-12-17 数据根清理批删除残留的死字段 `fallbacks`：decoder 仍容忍存量文件里的
+ * `fallbacks` 键（circe 默认忽略未知键），encoder 只写 `preferred`。
  *
- * If both fields are empty, the agent follows the Nebula primary chain (its
- * agent.json `model` key, resolved by SchemePolicy; an unconfigured Nebula
- * degrades to the seed chain — the first configured provider's first model).
- * The old nebflow.json `llm.model` global chain is retired (#339): it is
- * tolerated-but-ignored by the decoder and only survives as a seed source.
+ * If empty, the agent follows the Bot default chain (its `agent.json` `model` key,
+ * resolved by SchemePolicy; an unconfigured Bot default degrades to the seed chain).
  */
 case class AgentModelConfig(
-  preferred: Option[String] = None,
-  fallbacks: List[String] = Nil
+  preferred: Option[String] = None
 )
 
 object AgentModelConfig:
 
   given Decoder[AgentModelConfig] = Decoder.instance { c =>
-    for
-      preferred <- c.downField("preferred").as[Option[String]]
-      fallbacks <- c.downField("fallbacks").as[Option[List[String]]]
-    yield AgentModelConfig(preferred, fallbacks.getOrElse(Nil))
+    c.downField("preferred").as[Option[String]].map(p => AgentModelConfig(p))
   }
 
   given Encoder[AgentModelConfig] = Encoder.instance { m =>
-    Json.obj(
-      "preferred" -> m.preferred.asJson,
-      "fallbacks" -> m.fallbacks.asJson
-    )
+    Json.obj("preferred" -> m.preferred.asJson)
   }
 
   val empty: AgentModelConfig = AgentModelConfig()

@@ -3,13 +3,17 @@
 import json
 from pathlib import Path
 
-POLICY = '.nebflow/branch-policy.json'
+POLICY = '.stand/branch-policy.json'
+LEGACY_POLICY = '.nebflow/branch-policy.json'
 
 
 def resolve_policy(project, creation_base=None):
     """Read an explicit policy or apply safe defaults; invalid declarations fail closed."""
     project = Path(project)
     path = project / POLICY
+    legacy = project / LEGACY_POLICY
+    if not path.is_file() and legacy.is_file():
+        path = legacy
     if not path.is_file():
         integration = creation_base or 'main'
         return {

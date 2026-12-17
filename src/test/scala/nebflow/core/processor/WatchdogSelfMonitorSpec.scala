@@ -231,7 +231,7 @@ class WatchdogSelfMonitorSpec extends CatsEffectSuite:
   /** logback ERROR 捕获器（`logger.error` 告警面的断言；列表内容由调用方消费）。 */
   private def withStuckAppender[A](body: => A): (A, List[String]) =
     val lbLogger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.core.processor.stuck")
+      .getLogger("stand.core.processor.stuck")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()

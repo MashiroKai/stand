@@ -682,7 +682,7 @@ object ChainWriteTool extends Tool:
       .getOrElse(s"flow-${System.currentTimeMillis().toString.takeRight(12)}")
 
   /** 本件日志面（双模式批 step-plugins 行落盘失败告警用）。 */
-  private val ChainWriteLog = nebflow.shared.NebflowLogger.forName("nebflow.core.tools.chain-write")
+  private val ChainWriteLog = nebflow.shared.NebflowLogger.forName("stand.core.tools.chain-write")
 end ChainWriteTool
 
 /**

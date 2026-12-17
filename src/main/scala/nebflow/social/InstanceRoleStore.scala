@@ -39,7 +39,7 @@ import java.security.MessageDigest
  */
 object InstanceRoleStore:
 
-  private val logger = NebflowLogger.forName("nebflow.social.role")
+  private val logger = NebflowLogger.forName("stand.social.role")
 
   val FileName = "instance-role.json"
   val CurrentVersion = 1

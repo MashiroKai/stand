@@ -32,7 +32,7 @@ import nebflow.shared.NebflowLogger
  */
 object BgTaskCancel:
 
-  private val logger = NebflowLogger.forName("nebflow.bg-cancel")
+  private val logger = NebflowLogger.forName("stand.bg-cancel")
 
   /**
    * 取消单条在册后台任务。

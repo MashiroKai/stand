@@ -93,7 +93,7 @@ class TaskBoardHistory private (workspace: String):
    * `def` 非 `val`：路径由 open 时传入的 workspace 派生（同族惯例）。与
    * `task-board.json` 同目录同层 ⇒ 同隔离（临时 workspace 一份，生产一项目一份）。
    */
-  private def dir: os.Path = os.Path(workspace, PathUtil.dataRoot) / ".nebflow"
+  private def dir: os.Path = os.Path(workspace, PathUtil.dataRoot) / ".stand"
 
   def file: os.Path = dir / FileName
 
@@ -254,7 +254,7 @@ object TaskBoardHistory:
     val Quarantine = "quarantine"
     val Rotate = "rotate"
 
-  private[project] val logger = NebflowLogger.forName("nebflow.taskboard.history")
+  private[project] val logger = NebflowLogger.forName("stand.taskboard.history")
 
   /**
    * note 类事件判定（作者口径 2026-09-11 17:27：历史的主体是 **note 内容变更**）：

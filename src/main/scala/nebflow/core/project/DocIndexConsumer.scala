@@ -78,7 +78,7 @@ object DocIndexConsumer:
   val StateActive = "active"
   val StateArchived = "archived"
 
-  private val logger = NebflowLogger.forName("nebflow.docindex")
+  private val logger = NebflowLogger.forName("stand.docindex")
 
   // ── 事件侧（只解析，不派生） ─────────────────────────────────
 
@@ -553,13 +553,13 @@ object DocIndexConsumer:
     def isClean: Boolean = missingInIndex.isEmpty && staleInIndex.isEmpty
 
   private def eventsPath(workspace: String): os.Path =
-    os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FlowMapEventLog.FileName
+    os.Path(workspace, PathUtil.dataRoot) / ".stand" / FlowMapEventLog.FileName
 
   private def archiveDir(workspace: String): os.Path =
-    os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FlowMapStore.ArchiveDirName
+    os.Path(workspace, PathUtil.dataRoot) / ".stand" / FlowMapStore.ArchiveDirName
 
   private def reportPath(workspace: String): os.Path =
-    os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / "tmp" / ReportFileName
+    os.Path(workspace, PathUtil.dataRoot) / ".stand" / "tmp" / ReportFileName
 
   private def readEvents(workspace: String): IO[(List[ChainEvent], Int)] =
     val p = eventsPath(workspace)
@@ -721,7 +721,7 @@ object DocIndexConsumer:
   def indexRootsFor(workspace: String): List[String] =
     List(
       (PathUtil.dataRoot / "docs").toString,
-      (os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / "Spec").toString
+      (os.Path(workspace, PathUtil.dataRoot) / ".stand" / "Spec").toString
     )
 
   /**

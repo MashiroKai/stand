@@ -150,7 +150,7 @@ object MemoryDirectWriteGuard:
       normalized.toLowerCase(java.util.Locale.ROOT).endsWith("/.stand/memory.md")
     then Some("index")
     else if bases.exists(b => normalized == s"$b/agents/$rootName/memory.md") then Some("agent")
-    else if normalized.endsWith("/.nebflow/memory.md")
+    else if normalized.endsWith("/.stand/memory.md")
       && !MemoryPaths.isUnderGlobalBase(normalized, bases)
     then Some("project")
     else None

@@ -99,7 +99,7 @@ class WebSocketRoutes(
   browserTakeoverQueryFixture: Option[BrowserTakeoverQueryFixture.Dependencies] = None,
   cuWindowSource: nebflow.core.desktop.CuWindowSource = nebflow.core.desktop.LiveCuWindowSource
 ):
-  private val logger = NebflowLogger.forName("nebflow.ws")
+  private val logger = NebflowLogger.forName("stand.ws")
   private val attachmentOwnerStore = OwnerStore.forDataRoot(PathUtil.dataRoot.toNIO)
 
   val browserTakeoverTickets =
@@ -443,7 +443,7 @@ class WebSocketRoutes(
         .onSessionStart(hookCtx)
         .handleErrorWith { e =>
           nebflow.shared.NebflowLogger
-            .forName("nebflow.hooks")
+            .forName("stand.hooks")
             .warn(s"SessionStart hook failed: ${e.getMessage}")
             .as(nebflow.core.hooks.HookResult.allow)
         }
@@ -4601,7 +4601,7 @@ class WebSocketRoutes(
     ".gradle",
     ".idea",
     ".vscode",
-    ".nebflow",
+    ".stand",
     // L3 rebrand compat: the brand data dir name must be ignored too
     // (identical to ".nebflow" today; duplicate entries are harmless here)
     Branding.homeDirName,

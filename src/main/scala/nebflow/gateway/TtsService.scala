@@ -13,7 +13,7 @@ import java.util.Base64
 import scala.concurrent.duration.*
 
 object TtsService:
-  private val logger = NebflowLogger.forName("nebflow.tts")
+  private val logger = NebflowLogger.forName("stand.tts")
 
   /** 配置文件名单源（账号云同步按数据根参数读写同一文件名，禁第二套拼写）。 */
   val ConfigFileName: String = "tts-config.json"
@@ -74,7 +74,7 @@ class TtsService private[gateway] (
   zhVoice: String,
   enVoice: String
 ):
-  private val logger = NebflowLogger.forName("nebflow.tts")
+  private val logger = NebflowLogger.forName("stand.tts")
 
   /**
    * 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每实例一只（类字段），

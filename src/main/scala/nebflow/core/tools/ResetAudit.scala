@@ -45,7 +45,7 @@ import nebflow.shared.NebflowLogger
 object ResetAudit:
 
   /** 审计 logger 名（`nebflow.audit` —— AgentControlTool 审计同族）。 */
-  val LoggerName: String = "nebflow.audit"
+  val LoggerName: String = "stand.audit"
 
   private val logger = NebflowLogger.forName(LoggerName)
 

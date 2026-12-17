@@ -17,7 +17,7 @@ class BotModelIsolationSpec extends CatsEffectSuite:
     withTempDataRoot { root =>
       val botStore = new BotStore(root / "bots.json")
       val sessionStore = new SessionStore(root / "sessions", root / "tasks")
-      val globalDefault = Some(AgentModelConfig(preferred = Some("Global/default"), fallbacks = List("Global/fb")))
+      val globalDefault = Some(AgentModelConfig(preferred = Some("Global/default")))
       for
         botARes <- botStore.create(name = "Bot A", modelRef = Some("provA/model-x"))
         botBRes <- botStore.create(name = "Bot B", modelRef = Some("provB/model-y"))

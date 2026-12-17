@@ -25,7 +25,7 @@ import scala.concurrent.duration.*
  */
 object RetentionSweeper:
 
-  private val log = LoggerFactory.getLogger("nebflow.db")
+  private val log = LoggerFactory.getLogger("stand.db")
 
   /** 生产默认：年龄刀 365d（设计 §4 提案·事件流域）+ 采样刀恒留（默认只年龄刀生效）。 */
   val ProductionConfig: Retention.Config = Retention.Config(

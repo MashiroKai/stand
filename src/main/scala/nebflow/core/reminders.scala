@@ -19,7 +19,7 @@ case class PluginSurfaceChange(previous: String, current: String)
 
 object SystemReminders:
 
-  private val logger = NebflowLogger.forName("nebflow.reminders")
+  private val logger = NebflowLogger.forName("stand.reminders")
 
   /** Clock injection is retired here: only real input → Message conversion attaches it. */
   def collectAll(isUserTurn: Boolean = true): List[SystemReminder] = Nil

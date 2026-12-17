@@ -110,7 +110,7 @@ class TaskBoardStore private (val project: String, workspace: String):
 
   /** `def` 非 `val`：路径由 open 时传入的 workspace 派生（同族惯例）。 */
   private def file: os.Path =
-    os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / "task-board.json"
+    os.Path(workspace, PathUtil.dataRoot) / ".stand" / "task-board.json"
 
   /** 变更史（per-workspace 独立文件；无状态、无锁——append 全在 fileLock 段内）。 */
   private val history = TaskBoardHistory.open(workspace)
@@ -600,7 +600,7 @@ end TaskBoardStore
 
 object TaskBoardStore:
 
-  private[project] val logger = NebflowLogger.forName("nebflow.taskboard")
+  private[project] val logger = NebflowLogger.forName("stand.taskboard")
 
   // ---- 状态常量（wire 格式唯一来源，§2a 四态）----
   object Status:

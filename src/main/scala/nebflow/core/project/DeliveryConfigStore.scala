@@ -90,7 +90,12 @@ object DeliveryConfigStore:
     }.getOrElse(ws)
 
   private def policyFile(workspace: Path): Path =
-    primaryRoot(workspace).resolve(".nebflow/branch-policy.json")
+    val root = primaryRoot(workspace)
+    val canonical = root.resolve(".stand/branch-policy.json")
+    val legacy = root.resolve(".nebflow/branch-policy.json")
+    if Files.isRegularFile(canonical) then canonical
+    else if Files.isRegularFile(legacy) then legacy
+    else canonical
 
   private def normalizeMode(raw: Option[String]): String =
     DeliveryMergeCoordinator.BranchPolicy.normalizeMode(raw)

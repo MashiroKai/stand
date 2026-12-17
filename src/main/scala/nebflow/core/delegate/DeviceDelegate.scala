@@ -41,7 +41,7 @@ import nebflow.shared.{NebflowLogger, PeerInfo}
  */
 object DeviceDelegate:
 
-  private val logger = NebflowLogger.forName("nebflow.device-delegate")
+  private val logger = NebflowLogger.forName("stand.device-delegate")
 
   /**
    * 进程级广播面（process-recorder 批 2026-11-01 F2，设计稿 §2.7 窄端口）：

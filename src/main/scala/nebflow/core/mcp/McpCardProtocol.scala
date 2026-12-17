@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets
  * pass through as `McpCallOutcome.Normal` untouched.
  */
 object McpCardProtocol:
-  private val logger = NebflowLogger.forName("nebflow.mcp.cards")
+  private val logger = NebflowLogger.forName("stand.mcp.cards")
 
   val ProtocolVersion = "1.0"
   val DefaultTimeoutSec = 86400L // 24 hours

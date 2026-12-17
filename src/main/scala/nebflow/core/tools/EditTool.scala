@@ -10,7 +10,7 @@ import nebflow.shared.NebflowLogger
 
 import java.nio.file.{Files, Path, Paths}
 
-private val logger = NebflowLogger.forName("nebflow.edit")
+private val logger = NebflowLogger.forName("stand.edit")
 
 /**
  * Structured failure of a single old→new edit applied to a buffer.

@@ -32,7 +32,8 @@ object AgentDefCategoryBackdoorProbe:
   private val ExpectedFixed: Map[String, Set[String]] = Map(
     "Nebula" -> AgentCore.RootOrchestrationTools,
     "project-dispatcher" -> AgentCore.DispatcherFixedTools,
-    "nebflow" -> AgentCore.NebflowFixedTools,
+    nebflow.core.entity.BuiltinAgents.ExecutorName -> AgentCore.NebflowFixedTools,
+    nebflow.core.entity.BuiltinAgents.LegacyExecutorName -> AgentCore.NebflowFixedTools,
     "subagent" -> AgentCore.SubagentFixedTools,
     "subagent-worker" -> AgentCore.SubagentWorkerFixedTools
   )

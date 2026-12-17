@@ -28,7 +28,7 @@ import java.util.UUID
  */
 private[gateway] object RecordingRoutes:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.routes")
+  private val logger = NebflowLogger.forName("stand.recording.routes")
 
   /** 录音音频固定落在 uploads 的这个 scope（单段安全段，AttachmentScope 校验通过）。 */
   val AudioScope: String = "recordings"

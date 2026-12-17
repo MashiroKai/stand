@@ -135,7 +135,7 @@ object DelegateTool extends Tool:
             "verbatim). Images are visible to the delegate through Read (vision-ready); an image above the 10 MiB Read cap is " +
             "refused explicitly and the manifest says so. A project that executes on another device is DELIVERED, not refused: " +
             "the files are pushed to that device in verified chunks (the device re-computes each chunk digest and the " +
-            "whole-file sha256 — both must match the original) into <device workspace>/.nebflow/attachments/<taskId>/, and the " +
+            "whole-file sha256 — both must match the original) into <device workspace>/.stand/attachments/<taskId>/, and the " +
             "manifest lists those DEVICE absolute paths (the local path stays as provenance only). Device offline / refused / " +
             "disk full / digest mismatch / engine too old = the WHOLE dispatch fails and names the file and the reason — never " +
             "a silent 'path in the brief'.").asJson
@@ -1225,7 +1225,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
   ): String =
     val policyRef = seat.policyFile match
       case Some(p) => p.toString.replace('\\', '/')
-      case None => seat.mainRoot.toString.replace('\\', '/') + "/.nebflow/branch-policy.json (absent)"
+      case None => seat.mainRoot.toString.replace('\\', '/') + "/.stand/branch-policy.json (absent)"
     val seatNote = if seat.ensured.isDefined then "" else " — dispatch workspace is the seat; no managed worktree"
     s"\nSeat policy: mode=${seat.mode} via $policyRef$seatNote"
 

@@ -154,7 +154,7 @@ const AGENT_SITE_KEYS = {
 };
 const SUBAGENT_LEGACY_RE = /^(delegate-|subagent-|dispatcher-|dag-|node-|kernel-)/i;
 const SUBAGENT_LEGACY_EXACT = new Set([
-  'subagent', 'nebflow', 'kernel', 'node', 'project-dispatcher', 'dispatcher', 'general', 'executor',
+  'subagent', 'stand', 'nebflow', 'kernel', 'node', 'project-dispatcher', 'dispatcher', 'general', 'executor',
 ]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

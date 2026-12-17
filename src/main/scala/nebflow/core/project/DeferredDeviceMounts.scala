@@ -55,7 +55,7 @@ import scala.concurrent.duration.*
  */
 object DeferredDeviceMounts:
 
-  private val logger = NebflowLogger.forName("nebflow.project.deferred-mount")
+  private val logger = NebflowLogger.forName("stand.project.deferred-mount")
 
   /** 审计事件类型（flow-map-events.jsonl）：延迟补挂动作本体的一行留痕。 */
   val AuditTypeDeferredMounted: String = "project-mounted"

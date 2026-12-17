@@ -239,7 +239,7 @@ object ChainsReadFace:
       case Right(defs) => Some((PathUtil.dataRoot.toString +: defs.map(_.workspace)).toSet)
       case Left(e) =>
         nebflow.shared.NebflowLogger
-          .forName("nebflow.core.project.chains-read-face")
+          .forName("stand.core.project.chains-read-face")
           .warnSync(s"chains rows: active-world resolution failed — showing unscoped rows: ${e.getMessage}")
         None
     }
@@ -325,7 +325,7 @@ object ChainsReadFace:
       end match
     }.handleErrorWith(e =>
       nebflow.shared.NebflowLogger
-        .forName("nebflow.core.project.chains-read-face")
+        .forName("stand.core.project.chains-read-face")
         .warn(s"chains rows: row projection failed for '${rec.id}': ${e.getMessage}")
         .as(rec.asJson)
     )
@@ -405,7 +405,7 @@ object ChainsReadFace:
         .map(children => Json.obj("children" -> children.map(topologyChildJson).asJson))
         .handleErrorWith(e =>
           nebflow.shared.NebflowLogger
-            .forName("nebflow.core.project.chains-read-face")
+            .forName("stand.core.project.chains-read-face")
             .warn(s"delegates topology: children read failed for '$id': ${e.getMessage}")
             .as(Json.obj("children" -> List.empty[Json].asJson))
         )
@@ -436,7 +436,7 @@ object ChainsReadFace:
                 }
                 .handleErrorWith(e =>
                   nebflow.shared.NebflowLogger
-                    .forName("nebflow.core.project.chains-read-face")
+                    .forName("stand.core.project.chains-read-face")
                     .warn(s"delegates topology: steps read failed for '$id': ${e.getMessage}")
                     .as(Json.obj("steps" -> List.empty[Json].asJson))
                 )
@@ -592,7 +592,7 @@ object ChainsReadFace:
         val baseWs = rec.projectWorkspace.getOrElse(rec.cwd)
         IO.blocking {
           val dir =
-            os.Path(baseWs, nebflow.shared.PathUtil.dataRoot) / ".nebflow" / FlowMapStore.FlowMapsDirName / rec.id
+            os.Path(baseWs, nebflow.shared.PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName / rec.id
           if os.exists(dir) && os.isDir(dir) then Some(dir) else None
         }.flatMap {
           case None => IO.pure(None)
@@ -615,7 +615,7 @@ object ChainsReadFace:
               }
               .handleErrorWith { e =>
                 nebflow.shared.NebflowLogger
-                  .forName("nebflow.core.project.chains-read-face")
+                  .forName("stand.core.project.chains-read-face")
                   .warn(s"chains/:key probe open failed for scope '${rec.id}': ${e.getMessage}")
                   .as(None)
               }

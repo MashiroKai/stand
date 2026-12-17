@@ -28,7 +28,7 @@ object DeliveryNotify:
     final case class Suppressed(reason: String) extends Outcome
     final case class Failed(reason: String) extends Outcome
 
-  private val logger = NebflowLogger.forName("nebflow.delivery.notify")
+  private val logger = NebflowLogger.forName("stand.delivery.notify")
   private val inFlight = new ConcurrentHashMap[String, Unit]()
   private val lastDigest = new ConcurrentHashMap[String, String]()
 

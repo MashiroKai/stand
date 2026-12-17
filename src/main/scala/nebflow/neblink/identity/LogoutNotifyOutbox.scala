@@ -58,7 +58,7 @@ import java.util.UUID
  */
 object LogoutNotifyOutbox:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.logout-uplink")
+  private val logger = NebflowLogger.forName("stand.neblink.logout-uplink")
 
   /** 排队目录名（机器层下）。单源 = 本常量（route 级 spec 按契约字面读盘 + 本件交叉钉）。 */
   val PendingDirName: String = "logout-notify-pending"

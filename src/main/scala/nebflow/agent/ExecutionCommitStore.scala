@@ -33,7 +33,7 @@ final class ExecutionCommitStore private (
   override val supportsProtectedExecution: Boolean = true
 
   private val monitor = new Object
-  private val log = NebflowLogger.forName("nebflow.agent.commit")
+  private val log = NebflowLogger.forName("stand.agent.commit")
   private var closed = false
   private var uncertain = Map.empty[(String, String), ExecutionAdmission]
   private var uncertainTransitions = Map.empty[(String, String), ExecutionTransition]

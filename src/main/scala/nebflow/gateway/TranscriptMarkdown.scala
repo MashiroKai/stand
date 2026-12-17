@@ -11,7 +11,7 @@ import nebflow.shared.NebflowLogger
  */
 object TranscriptMarkdown:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.markdown")
+  private val logger = NebflowLogger.forName("stand.recording.markdown")
 
   def UnknownSpeakerLabel: String = "未知说话人"
 

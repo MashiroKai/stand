@@ -401,7 +401,7 @@ object AgentCore:
       // buildAllowedToolSet 尾段）。tool-face-agentflow-retire 批（2026-11-05）：
       // AgentFlow 名随工具退役从本集消失 ⇒ 豁免面收窄为 {Subagent}（N1 复名批
       // Workflow→AgentFlow 的随名面随之终结）。
-      case "nebflow" => RootExclusiveTools -- Set("Subagent")
+      case n if nebflow.core.entity.BuiltinAgents.isExecutorName(n) => RootExclusiveTools -- Set("Subagent")
       case _ => RootExclusiveTools
 
   /**
@@ -675,7 +675,8 @@ object AgentCore:
    * ——本集改为引用该单点（agent → core 的既有依赖方向，零新环）。四个内置定义
    * 的 def 面同批上收进 BuiltinAgents（磁盘 agent.json/system.md 对这四名是死信）。
    */
-  val ConvergedAgentNames = nebflow.core.entity.BuiltinAgents.Names
+  val ConvergedAgentNames =
+    nebflow.core.entity.BuiltinAgents.Names + nebflow.core.entity.BuiltinAgents.LegacyExecutorName
 
   /**
    * Nebula 工具面**在飞实测件数**（单点来源：所有件数断言只许引用本常量，
@@ -993,7 +994,7 @@ object AgentCore:
           // + Subagent（只读侦察）。tool-face-agentflow-retire 批（2026-11-05）：
           // AgentFlow 件随工具退役摘除（九件）。
           // 机制固定单点，不经 legacyFixedTools 的 catch-all。
-          case "nebflow" => AgentCore.NebflowFixedTools
+          case n if nebflow.core.entity.BuiltinAgents.isExecutorName(n) => AgentCore.NebflowFixedTools
           // SubagentTool target: fixed six-tool reconnaissance face, including Bash.
           case "subagent" => AgentCore.SubagentFixedTools
           // SubagentTool mode="worker" target: fixed eight-tool writable face (BaseTools + WebSearch + WebFetch).

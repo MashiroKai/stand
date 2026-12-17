@@ -22,7 +22,7 @@ import nebflow.shared.NebflowLogger
  */
 object FirstLoginCutover:
 
-  private val logger = NebflowLogger.forName("nebflow.core.root.cutover")
+  private val logger = NebflowLogger.forName("stand.core.root.cutover")
 
   enum Stage(val wire: String):
     case Prepared extends Stage("prepared")

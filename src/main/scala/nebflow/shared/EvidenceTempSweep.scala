@@ -13,7 +13,7 @@ import scala.concurrent.duration.FiniteDuration
  * `ProcessRecorder.launchOrphanSweep`).
  */
 object EvidenceTempSweep:
-  private val logger = NebflowLogger.forName("nebflow.shared.evidence-temp")
+  private val logger = NebflowLogger.forName("stand.shared.evidence-temp")
 
   /** First sweep fires after one full `interval`; the returned IO is meant to be `.start`ed by the caller. */
   def launch(interval: FiniteDuration): IO[Unit] =

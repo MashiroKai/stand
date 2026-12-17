@@ -96,7 +96,7 @@ class WeixinOutboundRetrySpec extends CatsEffectSuite:
     body: ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent] => A
   ): A =
     val lb = org.slf4j.LoggerFactory
-      .getLogger("nebflow.social.weixin-outbound")
+      .getLogger("stand.social.weixin-outbound")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()

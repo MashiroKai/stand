@@ -18,7 +18,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  * Storage: ~/.nebflow/sessions/<sessionId>/turn-state.json
  */
 object TurnStateStore:
-  private val logger = NebflowLogger.forName("nebflow.flow.turnstate")
+  private val logger = NebflowLogger.forName("stand.flow.turnstate")
 
   /** Delete the turn-state file (session deleted). No-op for empty sessionId. */
   def clear(sessionId: String): IO[Unit] =

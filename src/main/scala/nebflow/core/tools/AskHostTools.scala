@@ -1005,7 +1005,7 @@ object AskHostReplyTool extends Tool:
           )
         case None =>
           IO.blocking(nebflow.core.delegate.DelegateRegistry.find(worker)).flatMap {
-            case Some(record) if record.executor == nebflow.core.executor.ExecutorRegistry.DefaultId =>
+            case Some(record) if nebflow.core.executor.ExecutorRegistry.isBuiltinId(record.executor) =>
               resources.subAgentTaskStore.findByTaskId(worker).flatMap { task =>
                 if nebflow.core.delegate.SessionResumption.requiresManual(Some(record), task, None) then
                   persist(

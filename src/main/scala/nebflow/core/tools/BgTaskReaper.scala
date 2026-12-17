@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object BgTaskReaper:
 
-  private val logger = NebflowLogger.forName("nebflow.bg-reaper")
+  private val logger = NebflowLogger.forName("stand.bg-reaper")
 
   // ── 修法③：引擎 shutdown/restart 抑制旗 ─────────────────────────────────
   // 根因 docs/20261031_owner-lost.md §2-②（实证 639c9d15）：重启关机窗内 reaper

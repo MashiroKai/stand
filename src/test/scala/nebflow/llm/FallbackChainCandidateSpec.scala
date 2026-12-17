@@ -69,7 +69,7 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
   private def refs(cs: List[ModelCandidate]): List[String] = cs.map(c => s"${c.providerId}/${c.model}")
 
   test("B/C-1(重写): llm.fallback 的 preferred 就是运行期唯一候选（链深恒 1）") {
-    val chain = Some(AgentModelConfig(Some("c/m3"), List("a/m1")))
+    val chain = Some(AgentModelConfig(Some("c/m3")))
     for
       reg <- mkRegistry(cfg(chain, "a" -> provider("m1"), "b" -> provider("m2"), "c" -> provider("m3")))
       cs <- reg.getCandidatesForAgentUnfiltered(None)
@@ -79,8 +79,8 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
   }
 
   test("C-2(重写): 改 llm.fallback.preferred ⇒ 运行期候选随之改变（同配置其余不动）") {
-    val forward = Some(AgentModelConfig(Some("c/m3"), List("a/m1")))
-    val reversed = Some(AgentModelConfig(Some("a/m1"), List("c/m3")))
+    val forward = Some(AgentModelConfig(Some("c/m3")))
+    val reversed = Some(AgentModelConfig(Some("a/m1")))
     for
       reg1 <- mkRegistry(cfg(forward, "a" -> provider("m1"), "b" -> provider("m2"), "c" -> provider("m3")))
       before <- reg1.getCandidatesForAgentUnfiltered(None)
@@ -92,9 +92,9 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
   }
 
   test("C-3: 删掉 provider ⇒ 候选集不含它；加回 ⇒ 立刻含它（断言正反两面）") {
-    val chainWithC = Some(AgentModelConfig(Some("c/m3"), List("a/m1")))
+    val chainWithC = Some(AgentModelConfig(Some("c/m3")))
     val withC = cfg(chainWithC, "a" -> provider("m1"), "b" -> provider("m2"), "c" -> provider("m3"))
-    val withoutC = cfg(Some(AgentModelConfig(Some("a/m1"), Nil)), "a" -> provider("m1"), "b" -> provider("m2"))
+    val withoutC = cfg(Some(AgentModelConfig(Some("a/m1"))), "a" -> provider("m1"), "b" -> provider("m2"))
     for
       before <- mkRegistry(withC).flatMap(_.getCandidatesForAgentUnfiltered(None))
       gone <- mkRegistry(withoutC).flatMap(_.getCandidatesForAgentUnfiltered(None))
@@ -111,8 +111,8 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
     // （死数据）⇒ 该判床结构性不可达。改为两条腿：①残 ref 作 preferred ⇒ 跳过且
     // 不留空位（链空，fail-closed，绝不抛异常）；②可解析 preferred + 尾部死数据 ⇒
     // 照常出链，死数据不得干扰。
-    val staleChain = Some(AgentModelConfig(Some("ghost/m1"), Nil))
-    val liveWithDeadTail = Some(AgentModelConfig(Some("a/m1"), List("ghost/m1")))
+    val staleChain = Some(AgentModelConfig(Some("ghost/m1")))
+    val liveWithDeadTail = Some(AgentModelConfig(Some("a/m1")))
     for
       stale <- mkRegistry(cfg(staleChain, "a" -> provider("m1"))).flatMap(_.getCandidatesForAgentUnfiltered(None))
       live <- mkRegistry(cfg(liveWithDeadTail, "a" -> provider("m1"))).flatMap(_.getCandidatesForAgentUnfiltered(None))
@@ -122,7 +122,7 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
   }
 
   test("C-5: agent 显式链是资格边界；配置但未列入的模型不进候选（储备层退役，链深恒 1）") {
-    val agent = Some(AgentModelConfig(Some("a/m1"), Nil))
+    val agent = Some(AgentModelConfig(Some("a/m1")))
     for cs <- mkRegistry(cfg(None, "a" -> provider("m1"), "b" -> provider("m2")))
         .flatMap(_.getCandidatesForAgentUnfiltered(agent))
     yield assertEquals(refs(cs), List("a/m1"), "配置实存但未列入者不得进候选（无储备层可扩张）")
@@ -132,30 +132,30 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
     // 原断言：`AgentModelConfig(Some("a/m1"), List("b/m2"))` ⇒ 候选 List("a/m1","b/m2")。
     // fallback 废除批后 `fallbacks` 不再进请求链 ⇒ 候选恒 = preferred 单根。
     // （字段保留为兼容读取的旧配置死数据；原断言逐字见 git 历史。）
-    val agent = Some(AgentModelConfig(Some("a/m1"), List("b/m2")))
+    val agent = Some(AgentModelConfig(Some("a/m1")))
     for cs <- mkRegistry(cfg(None, "a" -> provider("m1"), "b" -> provider("m2")))
         .flatMap(_.getCandidatesForAgentUnfiltered(agent))
     yield assertEquals(refs(cs), List("a/m1"), "fallbacks 退役：链深恒 1")
   }
 
   test("C-5b: agent 链空时走全局默认链，不将其它已配置模型作为储备候选") {
-    val agent = Some(AgentModelConfig(None, Nil))
-    val global = Some(AgentModelConfig(Some("a/m1"), Nil))
+    val agent = Some(AgentModelConfig(None))
+    val global = Some(AgentModelConfig(Some("a/m1")))
     for cs <- mkRegistry(cfg(global, "a" -> provider("m1"), "b" -> provider("m2")))
         .flatMap(_.getCandidatesForAgentUnfiltered(agent))
     yield assertEquals(refs(cs), List("a/m1"))
   }
 
   test("C-5c: 显式链无法解析时 fail-closed，不回退全局/储备模型") {
-    val agent = Some(AgentModelConfig(Some("ghost/missing"), Nil))
-    val global = Some(AgentModelConfig(Some("a/m1"), Nil))
+    val agent = Some(AgentModelConfig(Some("ghost/missing")))
+    val global = Some(AgentModelConfig(Some("a/m1")))
     for cs <- mkRegistry(cfg(global, "a" -> provider("m1"), "b" -> provider("m2")))
         .flatMap(_.getCandidatesForAgentUnfiltered(agent))
     yield assertEquals(refs(cs), Nil)
   }
 
   test("C-5d(新): 全局默认链同样取 preferred 单根——链深恒 1 不只在 agent 链上成立") {
-    val global = Some(AgentModelConfig(Some("a/m1"), List("b/m2")))
+    val global = Some(AgentModelConfig(Some("a/m1")))
     for cs <- mkRegistry(cfg(global, "a" -> provider("m1"), "b" -> provider("m2")))
         .flatMap(_.getCandidatesForAgentUnfiltered(None))
     yield assertEquals(refs(cs), List("a/m1"), "全局链的 fallbacks 同为死数据，链深恒 1")
@@ -166,13 +166,13 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
     // 来自死数据）。改为两条腿：①preferred 不可解析 ⇒ candidates 空 + skipped/
     // 告警如实；②preferred 可解析 + 尾部死数据 ⇒ candidates = preferred 单根、
     // chain 只列 preferred（死数据不得进 chain 面）。
-    val staleChain = Some(AgentModelConfig(Some("ghost/m1"), Nil))
-    val liveWithDeadTail = Some(AgentModelConfig(Some("a/m1"), List("b/m2")))
+    val staleChain = Some(AgentModelConfig(Some("ghost/m1")))
+    val liveWithDeadTail = Some(AgentModelConfig(Some("a/m1")))
     for
       stale <- mkRegistry(cfg(staleChain, "a" -> provider("m1"), "b" -> provider("m2"))).flatMap(_.candidatePlan())
       live <- mkRegistry(cfg(liveWithDeadTail, "a" -> provider("m1"), "b" -> provider("m2"))).flatMap(_.candidatePlan())
     yield
-      assertEquals(stale.hcursor.downField("source").as[String].toOption, Some("llm.fallback"))
+      assertEquals(stale.hcursor.downField("source").as[String].toOption, Some("llm.default"))
       assertEquals(stale.hcursor.downField("chain").as[List[String]].toOption, Some(List("ghost/m1")))
       assertEquals(stale.hcursor.downField("skipped").as[List[String]].toOption, Some(List("ghost/m1")))
       assertEquals(
@@ -205,7 +205,7 @@ class FallbackChainCandidateSpec extends CatsEffectSuite:
 
   test("C-8: disabled:true 的 provider 一律不进候选集（fail-closed 不回退）") {
     val disabled = provider("m3").copy(disabled = Some(true))
-    val chain = Some(AgentModelConfig(Some("a/m1"), Nil))
+    val chain = Some(AgentModelConfig(Some("a/m1")))
     for cs <- mkRegistry(cfg(chain, "a" -> provider("m1"), "c" -> disabled))
         .flatMap(_.getCandidatesForAgentUnfiltered(None))
     yield assert(!refs(cs).exists(_.startsWith("c/")), s"disabled provider 不得被选，实际 = ${refs(cs)}")

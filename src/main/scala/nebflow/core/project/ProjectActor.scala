@@ -53,7 +53,7 @@ case class ProjectRuntime(
 
 /** 全局注册表：project name → runtime。 */
 object ProjectRuntimeRegistry:
-  private val logger = NebflowLogger.forName("nebflow.project.registry")
+  private val logger = NebflowLogger.forName("stand.project.registry")
   private val runtimes = Ref.unsafe[IO, Map[String, ProjectRuntime]](Map.empty)
 
   def register(rt: ProjectRuntime): IO[Unit] = runtimes.update(_ + (rt.project.name -> rt))
@@ -349,7 +349,7 @@ object ProjectRuntimeRegistry:
 end ProjectRuntimeRegistry
 
 object ProjectActor:
-  private val logger = NebflowLogger.forName("nebflow.project.actor")
+  private val logger = NebflowLogger.forName("stand.project.actor")
 
   /**
    * 引擎本机存储座位（跨设备批 2026-10-25）：ProjectActor 内一切「把 workspace

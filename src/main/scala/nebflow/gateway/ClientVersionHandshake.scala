@@ -40,7 +40,7 @@ object ClientVersionHandshake:
   /** 服务端声明的最低可接受客户端版本 = 本引擎包版本（唯一真源，见文件头）。 */
   def minClientVersion: String = EngineVersion.string
 
-  private val log = nebflow.shared.NebflowLogger.forName("nebflow.gateway.ClientVersionHandshake")
+  private val log = nebflow.shared.NebflowLogger.forName("stand.gateway.ClientVersionHandshake")
 
   /** 请求头读数（缺头 / 空白 / 超长 ⇒ None = 老客户端腿，按基线逐字应答）。 */
   def reported(req: Request[IO]): Option[String] =

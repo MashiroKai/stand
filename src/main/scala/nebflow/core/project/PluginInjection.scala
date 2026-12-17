@@ -54,7 +54,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PluginInjection:
 
-  private val logger = NebflowLogger.forName("nebflow.core.plugin.injection")
+  private val logger = NebflowLogger.forName("stand.core.plugin.injection")
 
   /** 分配「失败」模式词（缺陷①：三者都代表「能力集未知」，不再等价于「无需插件」）。 */
   private val FailureModes: Set[String] = Set("llm-error", "parse-fail", "fail-open")

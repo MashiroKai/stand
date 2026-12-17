@@ -37,7 +37,7 @@ import nebflow.shared.{Defaults, NebflowLogger}
  * 完全回到本批前现状（设计 R1）。
  */
 object ProjectCrashRecovery:
-  private val logger = NebflowLogger.forName("nebflow.project.crash-recovery")
+  private val logger = NebflowLogger.forName("stand.project.crash-recovery")
 
   /**
    * GatewayMain boot 链挂接入口：对全部已挂载项目跑快段 + fork 慢段。
@@ -569,7 +569,7 @@ object ProjectCrashRecovery:
                             s"[boot-recovery] delegate scope '$scope': $replayed node-message(s) replayed into their node tasks"
                           )
                       _ = logger.info(
-                        s"[boot-recovery] delegate scope '$scope': ${resumed.size} node(s) claimed for rehydrate, $failed failed (events in ${h.baseWorkspace}/.nebflow/flow-map-events.jsonl; no dispatcher notify — creator-delegate routing lands with N1 cut 3)"
+                        s"[boot-recovery] delegate scope '$scope': ${resumed.size} node(s) claimed for rehydrate, $failed failed (events in ${h.baseWorkspace}/.stand/flow-map-events.jsonl; no dispatcher notify — creator-delegate routing lands with N1 cut 3)"
                       )
                       // 慢段：fork rehydrate（信号量并发上限；节点会话终态才释放槽位）。
                       // 认领/续跑事件已由 bootRecoveryClaim 逐节点落审计（①零汇总通知）。

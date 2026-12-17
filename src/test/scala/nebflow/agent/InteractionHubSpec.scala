@@ -44,7 +44,7 @@ class InteractionHubSpec extends CatsEffectSuite:
 
   test("hub permission audit omits sensitive source, input and exception messages") {
     val secret = "SENTINEL_HUB_PRIVATE_8562"
-    val names = List("nebflow.agent.interaction", "nebflow.audit")
+    val names = List("stand.agent.interaction", "stand.audit")
     val appenders = names.map { name =>
       val logger = org.slf4j.LoggerFactory.getLogger(name).asInstanceOf[ch.qos.logback.classic.Logger]
       val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]

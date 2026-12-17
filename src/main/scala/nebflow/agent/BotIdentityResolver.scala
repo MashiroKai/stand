@@ -19,7 +19,7 @@ import nebflow.shared.{AgentModelConfig, Message, NebflowLogger, SessionMeta}
  */
 object BotIdentityResolver:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.bot")
+  private val logger = NebflowLogger.forName("stand.agent.bot")
 
   def isBotSession(meta: Option[SessionMeta]): Boolean =
     meta.flatMap(_.sessionKind).exists(_.trim.equalsIgnoreCase("bot"))

@@ -43,7 +43,7 @@ import scala.concurrent.duration.*
  */
 object DelegateFlowMapLifecycle:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.flowmap-lifecycle")
+  private val logger = NebflowLogger.forName("stand.core.delegate.flowmap-lifecycle")
 
   /** 宽限窗 sys prop（测试/运维旋钮）：`nebflow.delegate.flowmap.graceMs`。 */
   val SysPropGraceMs: String = "nebflow.delegate.flowmap.graceMs"
@@ -64,7 +64,7 @@ object DelegateFlowMapLifecycle:
 
   /** 作用域目录读数（与 DelegateFlowRuntime.scopeDir 同式——单一算式两处消费）。 */
   def scopeDirOf(baseWorkspace: String, delegateId: String): os.Path =
-    os.Path(baseWorkspace, PathUtil.dataRoot) / ".nebflow" / FlowMapStore.FlowMapsDirName / delegateId
+    os.Path(baseWorkspace, PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName / delegateId
 
   /** 存储锚（mount 时 baseWorkspace = workspace 参数）：worktree 腿 = 项目工作区；就地腿 = cwd。 */
   def baseWorkspaceOf(record: Option[DelegateRegistry.Record]): Option[String] =

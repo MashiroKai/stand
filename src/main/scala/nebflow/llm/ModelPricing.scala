@@ -168,7 +168,7 @@ end ModelPricing
 
 object ModelPricing:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.model-pricing")
+  private val logger = NebflowLogger.forName("stand.llm.model-pricing")
 
   given Encoder[ModelPricing] = new Encoder[ModelPricing]:
     def apply(p: ModelPricing): Json = Json.obj(
@@ -260,7 +260,7 @@ final case class ModelPricingTable(entries: List[ModelPricing], referenceFallbac
 
 object ModelPricingTable:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.model-pricing")
+  private val logger = NebflowLogger.forName("stand.llm.model-pricing")
 
   val empty: ModelPricingTable = ModelPricingTable(Nil)
 

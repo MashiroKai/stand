@@ -92,7 +92,7 @@ class MermaidStreamFallbackSpec extends CatsEffectSuite:
               messages = List(Message(MessageRole.User, Left("Synthetic diagram"))),
               sessionId = "synthetic-mermaid-fallback",
               agentId = "synthetic-mermaid-fallback",
-              agentModel = Some(AgentModelConfig(preferred = Some("first/m"), fallbacks = List("second/m")))
+              agentModel = Some(AgentModelConfig(preferred = Some("first/m")))
             )
           )
           .compile

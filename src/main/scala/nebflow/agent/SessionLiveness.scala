@@ -36,7 +36,7 @@ import nebflow.shared.NebflowLogger
  */
 private[agent] object SessionLiveness:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.session-liveness")
+  private val logger = NebflowLogger.forName("stand.agent.session-liveness")
 
   /**
    * 判据本体（数据面两源显式传入——spec 可直接装配，不必造整个 SharedResources）。

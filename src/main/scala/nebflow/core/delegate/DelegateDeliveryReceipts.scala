@@ -42,7 +42,7 @@ import nebflow.shared.{Defaults, NebflowLogger, PathUtil}
  */
 object DelegateDeliveryReceipts:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.delivery-receipts")
+  private val logger = NebflowLogger.forName("stand.core.delegate.delivery-receipts")
 
   /** 终态事件词表（与 BackoffSupervisor.notifyParentAndStop 的 eventType 同串）。 */
   val TerminalEventTypes: Set[String] = Set("completed", "failed", "cancelled")

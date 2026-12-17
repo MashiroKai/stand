@@ -75,9 +75,9 @@ export function getAllModelRefs() {
   return state.allModelRefs || [];
 }
 
-/** Chain refs from a {preferred, fallbacks} chain object. */
+/** Chain refs from a {preferred} model config object (fallbacks retired 2026-11-06). */
 export function chainRefs(chain) {
-  return [chain?.preferred, ...(chain?.fallbacks || [])].filter(Boolean);
+  return [chain?.preferred].filter(Boolean);
 }
 
 // ── 模型不可用时段（model-schedule-unavailable 批 2026-10-29）──────────────
@@ -267,9 +267,9 @@ async function fetchAllRoles(onUpdate = () => {}) {
   // GET /api/agents/:role/model），是本节唯一的串行瀑布 —— 本机实测每次 1.8–6.2ms，
   // 但公网隧道腿每趟要多付一整趟 RTT（实测 link.mystand.space 单请求 0.11–0.28s），
   // 六趟串起来就是三次「点了没反应」。并行后首屏只等一趟。
-  await Promise.all([...ROLES, SMALL_LLM, 'temp'].map((role) => fetchModelOf(role, onUpdate)));
-  // Temp 槽（作者令 2026-12-14 10:15「temp 的模型跟 bot 一样可配」）：模型+思考
-  // 同一面读回（GET /agents/temp/model 响应含 thinking 字段，思考格单源此读）。
+  // temp 会话统一到智能体槽 bot-default（2026-12-17 数据根清理批裁定 6）；
+  // 独立 temp 槽退役，面板只读三类槽（bot-default / subagent / small-llm）。
+  await Promise.all([...ROLES, SMALL_LLM].map((role) => fetchModelOf(role, onUpdate)));
 }
 
 /** 台账 #937：全部角色读数失败 = 面板不可用态（未登录 / 引擎不可达）。
@@ -300,7 +300,7 @@ export function saveSlotPreferredModel(role, modelRef) {
 
 async function putChain(role, chain, opts = {}) {
   const body = chain
-    ? { model: { preferred: chain[0] || null, fallbacks: chain.slice(1) } }
+    ? { model: { preferred: chain[0] || null } }
     : { model: null };
   try {
     const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, {

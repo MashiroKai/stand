@@ -47,7 +47,7 @@ import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
  */
 object DelegateRevival:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.delegate-revival")
+  private val logger = NebflowLogger.forName("stand.agent.delegate-revival")
 
   /** 复活依赖（GatewayMain boot 装配点传入；None = 复活腿整体旁路——测试/无载体场）。 */
   final case class Deps(
@@ -238,7 +238,7 @@ object DelegateRevival:
             // 改前只读会话索引 ⇒ 父会话是 delegate 等后台会话时恒判「已不存在」，
             // 孤儿 delegate 被错误地拒绝复活（OWNER-GONE 误判修复批 2026-11-06 同因）。
             SessionLiveness.recordAlive(sessionStore, task.parentSessionId).map { parentExists =>
-              if rec.executor != ExecutorRegistry.DefaultId then
+              if !ExecutorRegistry.isBuiltinId(rec.executor) then
                 Some(
                   s"external executor '${rec.executor}' (boot revival is internal-executor only; use the Mail continuation leg)"
                 )
@@ -335,7 +335,7 @@ object DelegateRevival:
               "flag used to express this) — dispatch a fresh delegate instead"
           )
         )
-      case Some(rec) if rec.executor != ExecutorRegistry.DefaultId =>
+      case Some(rec) if !ExecutorRegistry.isBuiltinId(rec.executor) =>
         IO.pure(Left(s"external executor '${rec.executor}' — use the Mail continuation leg"))
       case Some(rec) =>
         deps.resources.subAgentTaskStore.findByTaskId(delegateId).flatMap {

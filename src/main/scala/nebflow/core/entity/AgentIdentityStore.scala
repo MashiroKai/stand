@@ -34,7 +34,7 @@ import java.nio.charset.StandardCharsets
  */
 object AgentIdentityStore:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.identity")
+  private val logger = NebflowLogger.forName("stand.agent.identity")
 
   /** agent.json 内的 LWW 时间戳键（加性键；既有读点全部忽略未知键）。 */
   val UpdatedAtKey: String = "identityUpdatedAt"

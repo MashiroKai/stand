@@ -89,7 +89,7 @@ class DelegateFlowMapLifecycleSpec extends FunSuite:
   test("L3 退役=迁移而非删除：archivedAt 在 ∧ 未重挂 ∧ 盘面静默 ⇒ grace 后目录保留、迟到完成链入档") {
     val id = "delegate-nebflow-l3"
     val base = tmp / "ws"
-    val scopeDir = base / ".nebflow" / "flow-maps" / id
+    val scopeDir = base / ".stand" / "flow-maps" / id
     mkRecord(id, Some(DualModeConfig.ModeDispatcher), base, None, archived = true)
     // 预置一条已完成链（挂载同式开 store 直种），退役迁移应把它扫进 flow-map-archive/。
     nebflow.core.project.FlowMapStore
@@ -129,7 +129,7 @@ class DelegateFlowMapLifecycleSpec extends FunSuite:
   test("L4 双闸：未归档（archivedAt 缺）⇒ 永不退役，目录留存") {
     val id = "delegate-nebflow-l4"
     val base = tmp / "ws"
-    val scopeDir = base / ".nebflow" / "flow-maps" / id
+    val scopeDir = base / ".stand" / "flow-maps" / id
     os.makeDir.all(scopeDir)
     os.write.over(scopeDir / "flow-map.json", "{}")
     mkRecord(id, Some(DualModeConfig.ModeDispatcher), base, None, archived = false)
@@ -143,7 +143,7 @@ class DelegateFlowMapLifecycleSpec extends FunSuite:
   test("L6 终态腿静默复核：archivedAt 在但盘面仍有非终态节点 ⇒ 跳过迁移，目录与节点原样保留") {
     val id = "delegate-nebflow-l6"
     val base = tmp / "ws"
-    val scopeDir = base / ".nebflow" / "flow-maps" / id
+    val scopeDir = base / ".stand" / "flow-maps" / id
     mkRecord(id, Some(DualModeConfig.ModeDispatcher), base, None, archived = true)
     // 盘面复活形态：重开 store 直种一个 RUNNING 节点——终态证据（archivedAt）在，
     // 但盘面不静默 ⇒ 双保险拦截（复活窗/在飞优先于整洁）。
@@ -194,8 +194,8 @@ class DelegateFlowMapLifecycleSpec extends FunSuite:
     )
     assertEquals(
       DelegateFlowMapLifecycle.scopeDirOf(base.toString, id),
-      base / ".nebflow" / "flow-maps" / id,
-      "the scope-dir readout matches the mount-time layout (<base>/.nebflow/flow-maps/<id>/)"
+      base / ".stand" / "flow-maps" / id,
+      "the scope-dir readout matches the mount-time layout (<base>/.stand/flow-maps/<id>/)"
     )
     mkRecord("delegate-nebflow-l5b", Some(DualModeConfig.ModeDispatcher), seat, None, archived = true)
     assertEquals(

@@ -87,7 +87,7 @@ abstract class DesktopWriteVerbTool extends Tool:
     )
     DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
-        .forName("nebflow.audit")
+        .forName("stand.audit")
         .info(DesktopWriteGate.auditLine(verb, sid, result, code, ms))
         .handleErrorWith(_ => IO.unit)
 

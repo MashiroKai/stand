@@ -957,7 +957,7 @@ end ChainLedgerStore
 
 object ChainLedgerStore:
 
-  private val logger: NebflowLogger = NebflowLogger.forName("nebflow.chain-ledger")
+  private val logger: NebflowLogger = NebflowLogger.forName("stand.chain-ledger")
 
   /**
    * Process-wide gate for the detached open-time self-checks ([[selfCheck]]).

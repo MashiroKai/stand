@@ -69,7 +69,7 @@ import java.nio.charset.StandardCharsets
  */
 object MemoryWriteGate:
 
-  private val logger = NebflowLogger.forName("nebflow.memory.writegate")
+  private val logger = NebflowLogger.forName("stand.memory.writegate")
 
   /** 稳定码（结构化拒绝的机器可判标识）。 */
   object Code:

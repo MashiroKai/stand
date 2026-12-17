@@ -100,7 +100,7 @@ final class ProbeEndpoint private (server: com.sun.net.httpserver.HttpServer, va
 
 object ProbeEndpoint:
 
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
 
   /** 探针端点的路径与既有健康端点一致（挂载前缀 `/api`）——探针函数只有一套。 */
   val Path: String = "/api/health"
@@ -253,7 +253,7 @@ end HealthReport
  */
 object HealthCheck:
 
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
 
   /**
    * 期望版本（第四档的**真值来源**，纯函数、可单测）。取序：

@@ -51,7 +51,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object DeliveredReceiptLedger:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.delivered-receipts")
+  private val logger = NebflowLogger.forName("stand.core.processor.delivered-receipts")
 
   /** 标记集容量（drop-oldest）——只服务重启不重放窗，老条目出窗回退 at-least-once。 */
   val MaxEntries: Int = 256

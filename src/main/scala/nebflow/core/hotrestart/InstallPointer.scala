@@ -28,7 +28,7 @@ import nebflow.shared.{Branding, NebflowLogger}
  */
 object InstallPointer:
 
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
 
   val CurrentFileName = "current-version"
   val PreviousFileName = "previous-version"

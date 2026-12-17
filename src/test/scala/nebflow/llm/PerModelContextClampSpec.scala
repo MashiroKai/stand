@@ -51,7 +51,7 @@ class PerModelContextClampSpec extends CatsEffectSuite:
         // 「provider inventory 推导种子链」已废（见 `getCandidatesUnfiltered`），
         // 无 `llm.fallback` 且侧车为空 ⇒ 全局链 fail-closed 为空，本 spec 的
         // 「两腿读数必须一致」断言会退化成空腿比较（无效断言而非真通过）。
-        fallback = Some(AgentModelConfig(preferred = Some("p/m"), fallbacks = Nil)),
+        fallback = Some(AgentModelConfig(preferred = Some("p/m"))),
         providers = Map(
           "p" -> ProviderConfig(
             baseUrl = "http://127.0.0.1:1",
@@ -146,7 +146,7 @@ class PerModelContextClampSpec extends CatsEffectSuite:
       triple <- LlmInterface.createLlm(sessionOverrides, None, Some(configRef))
       registry = triple._2
       chain <- registry.getCandidatesForAgent(
-        Some(AgentModelConfig(preferred = Some("p/m1"), fallbacks = Nil))
+        Some(AgentModelConfig(preferred = Some("p/m1")))
       )
       _ <- triple._4
     yield

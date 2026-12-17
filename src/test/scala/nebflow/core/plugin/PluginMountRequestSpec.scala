@@ -216,7 +216,7 @@ class PluginMountRequestSpec extends FunSuite:
 
   test("injected request state capacity changes the running FIFO"):
     // Test-only access keeps the production sink constructor and write path private.
-    val cls = Class.forName("nebflow.core.plugin.SessionPluginGrants$RequestState")
+    val cls = Class.forName("stand.core.plugin.SessionPluginGrants$RequestState")
     val ctor = cls.getDeclaredConstructors.head
     ctor.setAccessible(true)
     for limit <- List(3, 5) do
@@ -234,7 +234,7 @@ class PluginMountRequestSpec extends FunSuite:
       assertEquals(reasons("id-1").size, 1)
 
   test("closed audit capacity evicts oldest without determining request liveness"):
-    val cls = Class.forName("nebflow.core.plugin.SessionPluginGrants$RequestState")
+    val cls = Class.forName("stand.core.plugin.SessionPluginGrants$RequestState")
     val ctor = cls.getDeclaredConstructors.head
     ctor.setAccessible(true)
     for limit <- List(3, 5) do

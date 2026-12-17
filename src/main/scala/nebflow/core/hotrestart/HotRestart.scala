@@ -80,7 +80,7 @@ class HotRestart(
    */
   installDir: Option[os.Path] = None
 ):
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
   private def intentFile: os.Path = SuccessorGate.intentPath(PathUtil.dataRoot)
 
   /**
@@ -902,7 +902,7 @@ final case class ParkOutcome(parked: List[String], unparked: List[String], windo
   def allParked: Boolean = unparked.isEmpty
 
 object HotRestart:
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
 
   // ===== 进程内全局编排状态（伴随单例，BgTaskRegistry 先例）=====
 

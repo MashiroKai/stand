@@ -105,8 +105,8 @@ object SchemePolicy:
   final val NebulaChainSource = "nebula-chain"
   final val SeedSource = "seed"
 
-  /** A chain is usable when at least one slot carries a ref. */
-  def hasChain(c: AgentModelConfig): Boolean = c.preferred.isDefined || c.fallbacks.nonEmpty
+  /** A config is usable when it carries an explicit preferred ref. */
+  def hasChain(c: AgentModelConfig): Boolean = c.preferred.exists(_.trim.nonEmpty)
 
   /**
    * Read the raw `model` chain from an agent's agent.json, fresh per call.
@@ -129,7 +129,7 @@ object SchemePolicy:
   def smallLlmModel(): AgentModelConfig =
     ownChainOf(ModelRoles.SmallLlmWire).filter(hasChain).getOrElse {
       org.slf4j.LoggerFactory
-        .getLogger("nebflow.model.small-llm")
+        .getLogger("stand.model.small-llm")
         .warn("Small LLM is not configured; falling back to the Bot default model")
       resolveModel(BotDefaultName, botDefaultChain())._1
     }
@@ -153,9 +153,6 @@ object SchemePolicy:
         json.hcursor.downField("thinking").as[nebflow.shared.ThinkingConfig].toOption
       }
 
-  /** Temp 临时会话思考独立面（口径 B：默认缺席 = 跟随全局默认）。 */
-  def tempThinking(): Option[nebflow.shared.ThinkingConfig] = ownThinkingOf(ModelRoles.TempThinkingSlot)
-
   /**
    * 小 LLM 腿思考（**默认关**）：small-llm 槽显式配置且 enabled 才生效；缺席/关态
    * ⇒ None = 内核腿不发任何思考键（行为与既往逐字节一致）。
@@ -167,13 +164,13 @@ object SchemePolicy:
   def thinkingSlotFor(sessionId: Option[String]): String =
     ModelRoles.thinkingSlotOfSessionId(sessionId).getOrElse(ModelRoles.BotDefaultWire)
 
-  /** 思考槽写闸（`PUT /api/agents/:name/thinking`）：三类模型槽 + temp 思考槽。 */
+  /** 思考槽写闸（`PUT /api/agents/:name/thinking`）：Slots 全集（temp 已并入智能体槽）。 */
   def isThinkingSlot(name: String): Boolean =
     val canonical = ModelRoles.canonicalSlotName(name)
-    (ModelRoles.Slots.map(_._1).toSet + ModelRoles.TempThinkingSlot).contains(canonical) ||
+    ModelRoles.Slots.map(_._1).toSet.contains(canonical) ||
     nebflow.core.entity.BuiltinAgents
       .resolveRetired(name)
-      .exists(r => (ModelRoles.Slots.map(_._1).toSet + ModelRoles.TempThinkingSlot).contains(r))
+      .exists(r => ModelRoles.Slots.map(_._1).toSet.contains(r))
 
   /** Bot 默认模型链路（`agents/bot-default/agent.json` 的 `model`）——全局默认链，每个跟随者继承。 */
   def botDefaultChain(): Option[AgentModelConfig] = ownChainOf(BotDefaultName)
@@ -204,7 +201,10 @@ object SchemePolicy:
    */
   private def readFallbackSection(): List[String] =
     readConfigJson()
-      .flatMap(_.hcursor.downField("llm").downField("fallback").focus)
+      .flatMap { json =>
+        val llm = json.hcursor.downField("llm")
+        llm.downField("default").focus.orElse(llm.downField("fallback").focus)
+      }
       .map { node =>
         val preferred = node.hcursor.downField("preferred").as[Option[String]].toOption.flatten.getOrElse("")
         List(preferred.trim).filter(_.nonEmpty)
@@ -227,7 +227,7 @@ object SchemePolicy:
       name,
       ownModel,
       botDefaultChain(),
-      readFallbackSection().headOption.map(r => AgentModelConfig(Some(r), Nil))
+      readFallbackSection().headOption.map(r => AgentModelConfig(Some(r)))
     )
 
   /** Shared selection policy: only an explicit preferred ref authorizes a request. */
@@ -250,20 +250,18 @@ object SchemePolicy:
   def legacySeedCandidate(): Option[String] =
     readGlobalChainDefault().headOption.orElse(readFromProviders().headOption)
 
-  /** Global model chain from nebflow.json (`llm.model.default` + `fallbacks`). */
+  /** Legacy global model ref from config `llm.model.default` (llm.model retired; diagnostics only). */
   private def readGlobalChainDefault(): List[String] =
-    val nebflowJson = PathUtil.configJsonReadPath(PathUtil.dataRoot)
-    if !os.exists(nebflowJson) then Nil
+    val cfg = PathUtil.configJsonReadPath(PathUtil.dataRoot)
+    if !os.exists(cfg) then Nil
     else
       io.circe.parser
-        .parse(os.read(nebflowJson))
+        .parse(os.read(cfg))
         .toOption
         .flatMap(_.hcursor.downField("llm").downField("model").focus)
         .map { modelJson =>
           val default = modelJson.hcursor.downField("default").as[Option[String]].toOption.flatten.getOrElse("")
-          val fallbacks =
-            modelJson.hcursor.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-          (default :: fallbacks).filter(_.nonEmpty)
+          List(default.trim).filter(_.nonEmpty)
         }
         .getOrElse(Nil)
 

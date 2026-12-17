@@ -31,7 +31,7 @@ import scala.jdk.CollectionConverters.*
  */
 object CacheGovernanceMetrics:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.cache-governance-metrics")
+  private val logger = NebflowLogger.forName("stand.llm.cache-governance-metrics")
 
   /** 聚合发射闸（同 CacheStats 的双闸形态：单数或时间窗，先到先发）。 */
   private[llm] val EmitEveryRequests = 200L

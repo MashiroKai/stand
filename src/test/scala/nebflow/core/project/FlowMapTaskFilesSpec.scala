@@ -14,7 +14,7 @@ import scala.concurrent.duration.*
  * 脚本 scripts/migrate-flowmap-task-slim.mjs 严格一致）：
  * - 新写入 flow-map.json 节点记录**不含 task 全文**：task 收敛为 ≤500 字符摘要 +
  *   `taskFile` 指针；description 等其余字段逐项保留（勿丢字段）
- * - task 全文持久化到 per-node 文件 `.nebflow/tasks/<nodeId>.md`（仅活动区写）
+ * - task 全文持久化到 per-node 文件 `.stand/tasks/<nodeId>.md`（仅活动区写）
  * - 加载水合：内存 task 回读文件全文（buildInput/重入/NodeList detail 同源零改动）
  * - 存量污染自动迁移：无文件的 task 落文件 + JSON 收敛 + 首次迁移 .bak 备份（幂等不覆盖）
  * - 归档区 task 直接剥（新归档写入无 task/taskFile 键；无重入价值，不落 task 文件）
@@ -70,13 +70,13 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
           )
         )
       )
-      raw <- IO.blocking(os.read(ws / ".nebflow" / "flow-map.json"))
-      j = readJson(ws / ".nebflow" / "flow-map.json")
+      raw <- IO.blocking(os.read(ws / ".stand" / "flow-map.json"))
+      j = readJson(ws / ".stand" / "flow-map.json")
       nBig = nodeObj(j, "n-big")
       jsonTask <- IO.fromEither(nBig.hcursor.downField("task").as[String])
       pointer <- IO.fromEither(nBig.hcursor.downField("taskFile").as[String])
       desc <- IO.fromEither(nBig.hcursor.downField("description").as[String])
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "tasks" / "n-big.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "tasks" / "n-big.md"))
       snap <- store.snapshot
     yield
       assertEquals(
@@ -91,7 +91,7 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
       assertEquals(fileFull, full, "per-node file must carry the FULL text (tail marker intact)")
       // 内存仍是全文（buildInput/重入同源）
       assertEquals(snap.nodes("n-big").task, Some(full))
-      assert(os.exists(ws / ".nebflow" / "tasks"), "tasks dir must exist after split")
+      assert(os.exists(ws / ".stand" / "tasks"), "tasks dir must exist after split")
     end for
   }
 
@@ -102,11 +102,11 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
       _ <- store.mutate(s =>
         s.copy(nodes = s.nodes ++ Map("n-small" -> node("n-small", "small").copy(task = Some("短任务原文"))))
       )
-      j = readJson(ws / ".nebflow" / "flow-map.json")
+      j = readJson(ws / ".stand" / "flow-map.json")
       nSmall = nodeObj(j, "n-small")
       jsonTask <- IO.fromEither(nSmall.hcursor.downField("task").as[String])
       pointer <- IO.fromEither(nSmall.hcursor.downField("taskFile").as[String])
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "tasks" / "n-small.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "tasks" / "n-small.md"))
     yield
       assertEquals(jsonTask, "短任务原文")
       assertEquals(pointer, "tasks/n-small.md")
@@ -148,21 +148,21 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
     ).asJson.noSpaces
     for
       _ <- IO.blocking {
-        os.makeDir.all(ws / ".nebflow")
-        os.write.over(ws / ".nebflow" / "flow-map.json", legacyJson)
+        os.makeDir.all(ws / ".stand")
+        os.write.over(ws / ".stand" / "flow-map.json", legacyJson)
       }
       store <- FlowMapStore.open("legacy", ws.toString)
       snap <- store.snapshot
       // 触发一次新的 mutate 落盘 → JSON 收敛
       _ <- store.mutate(identity)
-      j = readJson(ws / ".nebflow" / "flow-map.json")
+      j = readJson(ws / ".stand" / "flow-map.json")
       nOld = nodeObj(j, "n-old")
       jsonTask <- IO.fromEither(nOld.hcursor.downField("task").as[String])
-      hasFile <- IO.blocking(os.exists(ws / ".nebflow" / "tasks" / "n-old.md"))
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "tasks" / "n-old.md"))
-      bakExists <- IO.blocking(os.exists(ws / ".nebflow" / "flow-map.json.bak"))
+      hasFile <- IO.blocking(os.exists(ws / ".stand" / "tasks" / "n-old.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "tasks" / "n-old.md"))
+      bakExists <- IO.blocking(os.exists(ws / ".stand" / "flow-map.json.bak"))
       bakHasFull <- IO.blocking {
-        val bak = os.read(ws / ".nebflow" / "flow-map.json.bak"); bak.contains(full.take(100))
+        val bak = os.read(ws / ".stand" / "flow-map.json.bak"); bak.contains(full.take(100))
       }
     yield
       assertEquals(snap.nodes("n-old").task, Some(full), "migrated memory must hold full task (旧格式按现状行为供 task)")
@@ -186,15 +186,15 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
     ).asJson.noSpaces
     for
       _ <- IO.blocking {
-        os.makeDir.all(ws / ".nebflow")
-        os.write.over(ws / ".nebflow" / "flow-map.json", legacyJson)
+        os.makeDir.all(ws / ".stand")
+        os.write.over(ws / ".stand" / "flow-map.json", legacyJson)
       }
       _ <- FlowMapStore.open("legacy2", ws.toString)
-      bakMtime1 <- IO.blocking(os.mtime(ws / ".nebflow" / "flow-map.json.bak"))
-      fileMtime1 <- IO.blocking(os.mtime(ws / ".nebflow" / "tasks" / "n-old2.md"))
+      bakMtime1 <- IO.blocking(os.mtime(ws / ".stand" / "flow-map.json.bak"))
+      fileMtime1 <- IO.blocking(os.mtime(ws / ".stand" / "tasks" / "n-old2.md"))
       _ <- FlowMapStore.open("legacy2", ws.toString)
-      bakMtime2 <- IO.blocking(os.mtime(ws / ".nebflow" / "flow-map.json.bak"))
-      fileMtime2 <- IO.blocking(os.mtime(ws / ".nebflow" / "tasks" / "n-old2.md"))
+      bakMtime2 <- IO.blocking(os.mtime(ws / ".stand" / "flow-map.json.bak"))
+      fileMtime2 <- IO.blocking(os.mtime(ws / ".stand" / "tasks" / "n-old2.md"))
     yield
       assertEquals(bakMtime1, bakMtime2, ".bak must never be overwritten by later opens")
       assertEquals(fileMtime1, fileMtime2, "task file must not be rewritten when content identical (idempotent)")
@@ -214,12 +214,12 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
       .replace("\"nodes\":{", "\"legacyMarker\":1,\"nodes\":{")
     for
       _ <- IO.blocking {
-        os.makeDir.all(ws / ".nebflow")
-        os.write.over(ws / ".nebflow" / "flow-map.json", legacyJson)
+        os.makeDir.all(ws / ".stand")
+        os.write.over(ws / ".stand" / "flow-map.json", legacyJson)
       }
       store <- FlowMapStore.open("legacy3", ws.toString)
       snap <- store.snapshot
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "tasks" / "n-old3.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "tasks" / "n-old3.md"))
     yield
       assertEquals(snap.nodes("n-old3").task, Some("存量短任务"), "old-format task must be served (materialized + hydrated)")
       assertEquals(fileFull, "存量短任务")
@@ -242,8 +242,8 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
       )
       removed <- store.sweepCompletedChains(now)
       fromArchive <- store.findNode("n-done") // 同进程内存：task 未丢（读旧格式行为同源）
-      archRaw <- IO.blocking(os.read(ws / ".nebflow" / "flow-map-archive" / "chain-n-done.json"))
-      archJson = readJson(ws / ".nebflow" / "flow-map-archive" / "chain-n-done.json")
+      archRaw <- IO.blocking(os.read(ws / ".stand" / "flow-map-archive" / "chain-n-done.json"))
+      archJson = readJson(ws / ".stand" / "flow-map-archive" / "chain-n-done.json")
       nDone = nodeObj(archJson, "n-done")
       reopened <- FlowMapStore.open("demo-arch", ws.toString)
       archReopened <- reopened.archiveSnapshot
@@ -275,7 +275,7 @@ class FlowMapTaskFilesSpec extends CatsEffectSuite:
         s.copy(nodes = s.nodes ++ Map("n-notask" -> node("n-notask", "notask").copy(description = Some("只有描述"))))
       )
       snap <- store.snapshot
-      files <- IO.blocking(os.list(ws / ".nebflow").map(_.last).toList)
+      files <- IO.blocking(os.list(ws / ".stand").map(_.last).toList)
     yield
       assertEquals(snap.nodes("n-notask").task, None)
       assertEquals(files.contains("tasks"), false, "no task → tasks dir must not be created")

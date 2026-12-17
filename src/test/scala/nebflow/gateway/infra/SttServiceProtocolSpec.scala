@@ -131,7 +131,7 @@ class SttServiceProtocolSpec extends FunSuite:
   test("chat 协议：非 200 → Left + WARN 实发（IO.blocking 语句位 warnSync 钉子）") {
     withServer(500, """{"error":"boom"}""") { (server, handler) =>
       val lbLogger =
-        org.slf4j.LoggerFactory.getLogger("nebflow.stt").asInstanceOf[ch.qos.logback.classic.Logger]
+        org.slf4j.LoggerFactory.getLogger("stand.stt").asInstanceOf[ch.qos.logback.classic.Logger]
       val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
       try
         appender.start()

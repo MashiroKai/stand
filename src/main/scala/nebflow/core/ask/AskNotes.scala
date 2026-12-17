@@ -83,7 +83,7 @@ end AskNoteWrite
 final class AskNoteStore(dataRoot: os.Path):
   import AskNoteStore.*
 
-  private val logger = NebflowLogger.forName("nebflow.ask.notes")
+  private val logger = NebflowLogger.forName("stand.ask.notes")
 
   /** Size limit in UTF-8 bytes of the text. */
   val MaxBytes: Int = 256 * 1024

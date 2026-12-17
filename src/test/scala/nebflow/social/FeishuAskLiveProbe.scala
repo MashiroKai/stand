@@ -43,7 +43,7 @@ import scala.util.Try
  */
 object FeishuAskLiveProbe:
 
-  private val log = NebflowLogger.forName("nebflow.social.feishu-ask-liveprobe")
+  private val log = NebflowLogger.forName("stand.social.feishu-ask-liveprobe")
 
   def main(args: Array[String]): Unit =
     banner("feishu ask legs LIVE rig probe — real card out + machine leg + 候作者一键")

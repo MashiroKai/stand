@@ -61,7 +61,7 @@ import nebflow.shared.{Defaults, NebflowLogger}
  */
 object DelegateFreeze:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.freeze")
+  private val logger = NebflowLogger.forName("stand.core.delegate.freeze")
 
   // ── 原因枚举（写进状态、面板可见、唤醒文案可读）──────────────────────────
 

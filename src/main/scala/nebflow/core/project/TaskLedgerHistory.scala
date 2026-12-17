@@ -330,7 +330,7 @@ object TaskLedgerHistory:
   def isNoteEvent(ev: TaskLedgerEvent): Boolean =
     ev.kind == Kinds.Note || (ev.kind == Kinds.Update && ev.next.isDefined)
 
-  private[project] val logger = NebflowLogger.forName("nebflow.taskledger.history")
+  private[project] val logger = NebflowLogger.forName("stand.taskledger.history")
 
   /** Singleton (a global file, not per-workspace). */
   val instance: TaskLedgerHistory = new TaskLedgerHistory()

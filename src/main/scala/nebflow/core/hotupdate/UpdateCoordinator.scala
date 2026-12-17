@@ -66,7 +66,7 @@ class UpdateCoordinator(
   now: () => Long = () => System.currentTimeMillis()
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   // ===== 读面（三端同一个快照）=====
 

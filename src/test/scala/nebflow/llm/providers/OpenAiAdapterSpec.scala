@@ -354,7 +354,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     // cannot tell whether the log line was built-but-discarded. Attach a
     // list-appender and require the WARN to actually fire.
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
 
     IO
@@ -457,7 +457,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     val finish = """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"""
 
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
 
     IO
@@ -507,7 +507,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     val finish = """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"""
 
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
 
     IO
@@ -571,7 +571,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
 
   private def withAppender[A](f: => IO[A]): IO[(A, List[String])] =
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     IO
       .delay {
@@ -625,7 +625,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
     val adapter = new OpenAiAdapter("https://api.example.com/v1", "k", backend)
     val params = SendMessageParams(Nil, "qwen3.8-max", sessionId = Some("sess-e2e-err"), agentId = Some("vr"))
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.openai").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     IO
       .delay {

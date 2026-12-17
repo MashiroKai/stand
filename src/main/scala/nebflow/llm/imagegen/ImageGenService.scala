@@ -24,7 +24,7 @@ import scala.jdk.CollectionConverters.*
  */
 object ImageGenService:
 
-  private val logger = NebflowLogger.forName("nebflow.imagegen")
+  private val logger = NebflowLogger.forName("stand.imagegen")
 
   val DefaultTimeoutMs: Long = 120_000
 

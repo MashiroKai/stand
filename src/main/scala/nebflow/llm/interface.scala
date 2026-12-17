@@ -53,7 +53,7 @@ object LlmInterface extends LlmRuntime:
   // 零回归兜底(见 core/LlmRuntimePort.scala)。
   LlmRuntimePort.set(this)
 
-  private val logger = NebflowLogger.forName("nebflow.llm")
+  private val logger = NebflowLogger.forName("stand.llm")
 
   /**
    * Test hook (issue #31 Fix B spec): overrides the whole-stream no-progress
@@ -724,7 +724,7 @@ object LlmInterface extends LlmRuntime:
                 val clampKey = s"${candidate.providerId}|${candidate.model}|${resolved.budgetTokens}|$capped"
                 if thinkingClampLogSeen.putIfAbsent(clampKey, java.lang.Boolean.TRUE) == null then
                   NebflowLogger
-                    .forName("nebflow.llm.thinking")
+                    .forName("stand.llm.thinking")
                     .warnSync(
                       s"thinking budget clamped: provider=${candidate.providerId} model=${candidate.model} requested=${resolved.budgetTokens} effective=$capped"
                     )

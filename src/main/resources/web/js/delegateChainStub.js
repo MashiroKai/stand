@@ -230,7 +230,7 @@ export function rowFromRegistry(record, live) {
     name: String(r.name || ''),
     executor,
     status,
-    external: executor !== '' && executor !== 'nebflow',
+    external: executor !== '' && executor !== 'stand' && executor !== 'nebflow' && executor !== 'builtin',
     project: String(r.project || ''),
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
     orchestrationMode: String(r.orchestrationMode || ''),

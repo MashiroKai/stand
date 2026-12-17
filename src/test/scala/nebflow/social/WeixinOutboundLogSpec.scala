@@ -46,7 +46,7 @@ class WeixinOutboundLogSpec extends CatsEffectSuite:
 
   private def withAppender[A](
     body: ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent] => A,
-    loggerNames: List[String] = List("nebflow.social.weixin-outbound")
+    loggerNames: List[String] = List("stand.social.weixin-outbound")
   ): A =
     val lbs = loggerNames.map(n => org.slf4j.LoggerFactory.getLogger(n).asInstanceOf[ch.qos.logback.classic.Logger])
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
@@ -328,7 +328,7 @@ class WeixinOutboundLogSpec extends CatsEffectSuite:
             s"the bridge's own context WARN still fires: $fired"
           )
         },
-        loggerNames = List("nebflow.social.weixin-outbound", "nebflow.social.weixin-ilink-bridge")
+        loggerNames = List("stand.social.weixin-outbound", "stand.social.weixin-ilink-bridge")
       )
     }
   }

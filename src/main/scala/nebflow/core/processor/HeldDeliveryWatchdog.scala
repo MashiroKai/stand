@@ -37,7 +37,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 object HeldDeliveryWatchdog:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.held-delivery")
+  private val logger = NebflowLogger.forName("stand.core.processor.held-delivery")
 
   /** 徽标帧类型（前端 heldReceipts 处理器注册名）。 */
   val FrameType: String = "heldReceipts"

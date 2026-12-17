@@ -405,7 +405,7 @@ object AskBashFace:
                           "[rule-judge] AskBashGuard allow — raw metachar scan waived (argv-direct execution, no shell)"
                       )
                       nebflow.shared.NebflowLogger
-                        .forName("nebflow.audit")
+                        .forName("stand.audit")
                         .info(
                           s"[rule-judge] AskBashGuard allow: ${command.take(120)} — lexical refusal waived (argv-direct, no shell)"
                         ) *>

@@ -42,7 +42,7 @@ final class LocalPrivateCacheRoutes(
   deviceIdProvider: () => Option[String] = () => DeviceIdentity.readDeviceIdOnly,
   capabilityVerifier: Option[(String, String, String, String) => IO[Either[String, Unit]]] = None
 ):
-  private val logger = NebflowLogger.forName("nebflow.gateway.local-private-cache-routes")
+  private val logger = NebflowLogger.forName("stand.gateway.local-private-cache-routes")
 
   /** 每进程启动生成的 256-bit HMAC 密钥，绝不落盘、绝不暴露给网页。 */
   private val hmacKeyBytes: Array[Byte] =

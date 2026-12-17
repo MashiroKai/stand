@@ -533,7 +533,7 @@ class HealthRoutesSpec extends FunSuite:
 
   test("no version header: zero new log lines on the handshake logger (no WARN/ERROR either)"):
     val lbLogger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.gateway.ClientVersionHandshake")
+      .getLogger("stand.gateway.ClientVersionHandshake")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
@@ -546,7 +546,7 @@ class HealthRoutesSpec extends FunSuite:
   test("current client version: recorded in ONE INFO line and judged compatible (验收①)"):
     val own = nebflow.Version.string
     val lbLogger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.gateway.ClientVersionHandshake")
+      .getLogger("stand.gateway.ClientVersionHandshake")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
@@ -559,7 +559,7 @@ class HealthRoutesSpec extends FunSuite:
       assertEquals(compat.downField("min").as[String].toOption, Some(own), "最低版本 = 本引擎包版本（单一真源）")
       assertEquals(compat.downField("upgrade").as[Boolean].toOption, Some(false), "同版本客户端不得被提示升级")
       val lines = appender.list.asScala.toList
-      val hits = lines.filter(_.getLoggerName == "nebflow.gateway.ClientVersionHandshake")
+      val hits = lines.filter(_.getLoggerName == "stand.gateway.ClientVersionHandshake")
       assertEquals(hits.size, 1, s"恰好一行记录，got=${hits.map(_.getFormattedMessage)}")
       val msg = hits.head.getFormattedMessage
       assert(msg.contains(s"reported=$own"), s"记录必须含上报版本: $msg")

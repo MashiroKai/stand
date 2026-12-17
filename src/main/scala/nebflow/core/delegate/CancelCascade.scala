@@ -30,7 +30,7 @@ import nebflow.shared.NebflowLogger
  */
 object CancelCascade:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.cancel-cascade")
+  private val logger = NebflowLogger.forName("stand.core.delegate.cancel-cascade")
 
   /** 级联深度上限（父子链的环路/病态自嵌套保险）。 */
   val MaxDepth: Int = 8

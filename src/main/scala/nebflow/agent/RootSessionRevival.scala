@@ -57,7 +57,7 @@ import nebflow.shared.{Defaults, Message, NebflowLogger}
  */
 object RootSessionRevival:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.root-resume")
+  private val logger = NebflowLogger.forName("stand.agent.root-resume")
 
   /**
    * 本 boot 的续跑读数（**纯内存**观测口，不落盘——通报/验收的同源计数）。

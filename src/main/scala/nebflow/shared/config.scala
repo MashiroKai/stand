@@ -230,8 +230,7 @@ object ProviderConfig:
   given Decoder[ProviderConfig] = deriveDecoder[ProviderConfig]
 
 case class ModelChainConfig(
-  default: String,
-  fallbacks: List[String] = Nil
+  default: String
 )
 
 object ModelChainConfig:
@@ -246,10 +245,7 @@ object ModelChainConfig:
         Left(io.circe.DecodingFailure("Missing field 'default' (alias 'primary' also accepted)", c.history))
       case (Left(err), _) => Left(err)
       case (_, Left(err)) => Left(err)
-    for
-      d <- default
-      fallbacks <- c.downField("fallbacks").as[Option[List[String]]].map(_.getOrElse(Nil))
-    yield ModelChainConfig(d, fallbacks)
+    default.map(d => ModelChainConfig(d))
   }
 
 end ModelChainConfig
@@ -583,16 +579,17 @@ case class ServiceLlmConfig(
    */
   model: Option[ModelChainConfig] = None,
   /**
-   * **fallback 链单一源**（config-single-source 批，作者裁定①③ 2026-11-05）：
-   * `llm.fallback = {"preferred": "<provider>/<model>", "fallbacks": [...]}` ——
-   * 与 agent.json 的 `model` 键同一词汇，写进本文件后即**唯一真相**：
-   *   · 有至少一个 ref ⇒ 全局候选链就是它（顺序 = 文件顺序），不再由代码常量
-   *     或侧车文件决定（见 [[nebflow.llm.ProviderRegistry.getCandidatesUnfiltered]]）；
-   *   · 缺省（None）⇒ 零行为变化：仍走 Nebula 侧车 / provider 推导种子链；
-   *   · 引用不存在的 provider/model ⇒ 启动时 WARN（[[FallbackChain.validate]]），
-   *     不静默跳过。
+   * **全局默认模型单一源**（config-single-source 批 2026-11-05；2026-12-17 清理批
+   * 把键名 `llm.fallback` 改为 `llm.default` 并去掉死字段 `fallbacks`）：
+   * `llm.default = {"preferred": "<provider>/<model>"}` —— 写进本文件后即**唯一真相**：
+   *   · 有 ref ⇒ 全局候选就是它，不再由代码常量或侧车文件决定
+   *     （见 [[nebflow.llm.ProviderRegistry.getCandidatesUnfiltered]]）；
+   *   · 缺省（None）⇒ 仍走 Bot 默认槽 / provider 推导种子链；
+   *   · 引用不存在的 provider/model ⇒ 启动时 WARN（[[FallbackChain.validate]]）。
+   * 存量兼容：旧键 `llm.fallback` 仍被读取（读面 `effectiveDefault`）一版。
    * 形状纪律：Option 形（deriveDecoder 不认 case class 默认值）。
    */
+  default: Option[AgentModelConfig] = None,
   fallback: Option[AgentModelConfig] = None,
   streamTimeouts: Option[StreamTimeoutsConfig] = None,
   /**
@@ -613,6 +610,10 @@ case class ServiceLlmConfig(
 
 object ServiceLlmConfig:
   given Decoder[ServiceLlmConfig] = deriveDecoder[ServiceLlmConfig]
+
+  /** Global default model section: `llm.default` preferred, legacy `llm.fallback` tolerated. */
+  def effectiveDefault(llm: ServiceLlmConfig): Option[AgentModelConfig] =
+    llm.default.orElse(llm.fallback)
 
 /**
  * 全局思考配置（`nebflow.json` 顶层 `thinkingConfig` 节）。
@@ -957,7 +958,7 @@ object Config:
         else parse(raw).toOption
     catch case _: Throwable => None
 
-  private val envVarLogger = nebflow.shared.NebflowLogger.forName("nebflow.config")
+  private val envVarLogger = nebflow.shared.NebflowLogger.forName("stand.config")
 
   def resolveEnvVars(str: String): String =
     """\$\{([^}]+)\}""".r.replaceAllIn(

@@ -44,7 +44,7 @@ class ProcessSealSpec extends FunSuite:
   /** 两条 15s 等待窗实测（关态 + 正控）⇒ 默认 30s 不够。 */
   override def munitTimeout: Duration = 120.seconds
 
-  private val AcksLog = "nebflow.neblink.devicemail.ack"
+  private val AcksLog = "stand.neblink.devicemail.ack"
 
   override def beforeEach(context: BeforeEach): Unit =
     DeviceMailAck.resetForTest().unsafeRunSync()
@@ -210,7 +210,7 @@ class ProcessSealSpec extends FunSuite:
   // ── 读数设施 ──────────────────────────────────────────────────────
 
   private def withSealLog(f: => Unit): List[String] =
-    val lb = LoggerFactory.getLogger("nebflow.seal").asInstanceOf[ch.qos.logback.classic.Logger]
+    val lb = LoggerFactory.getLogger("stand.seal").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ListAppender[ILoggingEvent]
     appender.start()
     lb.addAppender(appender)

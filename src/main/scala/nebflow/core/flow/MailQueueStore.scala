@@ -32,7 +32,7 @@ import nebflow.shared.{MailQueueItem, NebflowLogger, PathUtil}
  * Write: atomic (tmp + move), same pattern as TurnStateStore / FlowMailStore.
  */
 object MailQueueStore:
-  private val logger = NebflowLogger.forName("nebflow.flow.mailqueue")
+  private val logger = NebflowLogger.forName("stand.flow.mailqueue")
 
   // 严格DAG第⑥步终批裁定(2026-09-27):MailQueueItem 剪出下沉 shared(nebflow.shared.MailQueueItem),
   // 其 Encoder/Decoder 两 given 随迁新建伴生 object MailQueueItem(隐式作用域跟随伴生——本文件

@@ -44,7 +44,7 @@ object BgInboxBackstop:
             }
             .handleErrorWith(e =>
               nebflow.shared.NebflowLogger
-                .forName("nebflow.bg-notify")
+                .forName("stand.bg-notify")
                 .warn(s"[bg-notify-inbox] append failed for session '$sid': ${e.getMessage}")
             )
         end if

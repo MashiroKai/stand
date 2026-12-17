@@ -19,7 +19,7 @@ import nebflow.shared.{MemoryStore, NebflowLogger, PathUtil}
  */
 object BotMainUnifyMigration:
 
-  private val log = NebflowLogger.forName("nebflow.core.BotMainUnifyMigration")
+  private val log = NebflowLogger.forName("stand.core.BotMainUnifyMigration")
   val DefaultBotId = "bot-default"
   val MarkerFileName = ".unify-migrated-v1.json"
 

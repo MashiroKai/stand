@@ -134,7 +134,7 @@ object ConfigService:
   // first-touched dataRoot (test isolation) and skip the legacy fallback.
   private def configPath = PathUtil.configJsonReadPath(PathUtil.dataRoot)
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.config")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.config")
 
   def isConfigured: IO[Boolean] = IO.blocking {
     if !os.exists(configPath) then false
@@ -499,9 +499,7 @@ object ConfigService:
                       // Reference cleanup across agent.json (all three layers) and
                       // model presets: pure deletes scrub, renames rewrite old→new.
                       scrubAgentModelRefs(pureDeletes) *>
-                        rewriteAgentModelRefs(renames) *>
-                        scrubPresetRefs(pureDeletes) *>
-                        rewritePresetRefs(renames).as(Right(()))
+                        rewriteAgentModelRefs(renames).as(Right(()))
                     end if
                   }
               }
@@ -514,7 +512,7 @@ object ConfigService:
   // fallback 链单一源维护（config-single-source 批，作者裁定①③ 2026-11-05）
   // ============================================================
 
-  private val fallbackLog = nebflow.shared.NebflowLogger.forName("nebflow.config.fallback")
+  private val fallbackLog = nebflow.shared.NebflowLogger.forName("stand.config.fallback")
 
   /** @deprecated 语义已并入 [[ensureConfigConvergence]]；保留别名以免调用点漂移。 */
   def ensureFallbackSection(): IO[Unit] = ensureConfigConvergence()
@@ -552,13 +550,13 @@ object ConfigService:
                 "[config-convergence] model-level unavailable windows merged into the provider level " +
                   "(single source: llm.providers.<id>.unavailableWindows)"
               )
+            val llmHc = converged.hcursor.downField("llm")
             val currentRefs =
-              converged.hcursor
-                .downField("llm")
-                .downField("fallback")
-                .as[Option[nebflow.shared.AgentModelConfig]]
-                .toOption
-                .flatten
+              llmHc
+                .downField("default")
+                .focus
+                .orElse(llmHc.downField("fallback").focus)
+                .flatMap(_.as[nebflow.shared.AgentModelConfig].toOption)
                 .map(c => nebflow.shared.FallbackChain.refs(Some(c)))
                 .getOrElse(Nil)
             val withFallback =
@@ -569,16 +567,13 @@ object ConfigService:
                 val refs = nebflow.shared.FallbackChain.refs(Some(chain))
                 if refs.isEmpty then (converged, false)
                 else
-                  val section = Json.obj(
-                    "preferred" -> Json.fromString(refs.head),
-                    "fallbacks" -> Json.arr(refs.tail.map(Json.fromString)*)
-                  )
+                  val section = Json.obj("preferred" -> Json.fromString(refs.head))
                   val updated = converged.mapObject { root =>
                     val llm = root("llm").flatMap(_.asObject).getOrElse(JsonObject.empty)
-                    root.add("llm", Json.fromJsonObject(llm.add("fallback", section)))
+                    root.add("llm", Json.fromJsonObject(llm.add("default", section).remove("fallback")))
                   }
                   fallbackLog.infoSync(
-                    s"[fallback-chain] seeded llm.fallback from ${source}: ${refs.mkString(" → ")} " +
+                    s"[fallback-chain] seeded llm.default from ${source}: ${refs.mkString(" → ")} " +
                       "(the config file is now the single source of the chain)"
                   )
                   (updated, true)
@@ -607,21 +602,15 @@ object ConfigService:
         val updated = json.mapObject { root =>
           val llm = root("llm").flatMap(_.asObject).getOrElse(JsonObject.empty)
           val nextLlm =
-            if refs.isEmpty then llm.remove("fallback")
+            if refs.isEmpty then llm.remove("default").remove("fallback")
             else
-              llm.add(
-                "fallback",
-                Json.obj(
-                  "preferred" -> Json.fromString(refs.head),
-                  "fallbacks" -> Json.arr(refs.tail.map(Json.fromString)*)
-                )
-              )
+              llm.add("default", Json.obj("preferred" -> Json.fromString(refs.head))).remove("fallback")
           root.add("llm", Json.fromJsonObject(nextLlm))
         }
         AtomicJson.writeSyncRestricted(PathUtil.configJsonWritePath(PathUtil.dataRoot), updated.spaces2)
         fallbackLog.infoSync(
-          if refs.isEmpty then "[fallback-chain] llm.fallback removed (chain follows the sidecar/seed legs again)"
-          else s"[fallback-chain] llm.fallback written: ${refs.mkString(" → ")}"
+          if refs.isEmpty then "[fallback-chain] llm.default removed (chain follows the sidecar/seed legs again)"
+          else s"[fallback-chain] llm.default written: ${refs.mkString(" → ")}"
         )
       }
     }
@@ -639,7 +628,7 @@ object ConfigService:
       (for
         root <- json.asObject
         llm <- root("llm").flatMap(_.asObject)
-        section <- llm("fallback").flatMap(_.asObject)
+        section <- llm("default").flatMap(_.asObject).orElse(llm("fallback").flatMap(_.asObject))
       yield
         val refs = nebflow.shared.FallbackChain.refs(
           Json.fromJsonObject(section).as[nebflow.shared.AgentModelConfig].toOption
@@ -655,15 +644,8 @@ object ConfigService:
                 })"
           )
           val nextLlm =
-            if kept.isEmpty then llm.remove("fallback")
-            else
-              llm.add(
-                "fallback",
-                Json.obj(
-                  "preferred" -> Json.fromString(kept.head),
-                  "fallbacks" -> Json.arr(kept.tail.map(Json.fromString)*)
-                )
-              )
+            if kept.isEmpty then llm.remove("default").remove("fallback")
+            else llm.add("default", Json.obj("preferred" -> Json.fromString(kept.head))).remove("fallback")
           Json.fromJsonObject(root.add("llm", Json.fromJsonObject(nextLlm)))
         end if
       ).getOrElse(json)
@@ -815,15 +797,15 @@ object ConfigService:
     else if values.isEmpty then IO.pure(Left("executor section write refused — no keys given"))
     else
       val badDefault = values.get("default").flatMap(_.asString).filterNot { id =>
-        nebflow.core.executor.ExecutorRegistry.defs.exists(_.id == id)
+        nebflow.core.executor.ExecutorRegistry.defs.exists(_.id == nebflow.core.executor.ExecutorRegistry.canonicalId(id))
       }
       val disablesBuiltin = values.get("disabled").flatMap(_.asArray).exists { arr =>
-        arr.exists(_.asString == Some("nebflow"))
+        arr.exists(_.asString.exists(nebflow.core.executor.ExecutorRegistry.isBuiltinId))
       }
       if badDefault.isDefined then
         IO.pure(Left(s"executor section write refused — unknown default '${badDefault.get}'"))
       else if disablesBuiltin then
-        IO.pure(Left("executor section write refused — the built-in executor 'nebflow' cannot be disabled"))
+        IO.pure(Left(s"executor section write refused — the built-in executor '${nebflow.core.executor.ExecutorRegistry.DefaultId}' cannot be disabled"))
       else
         writeLocked {
           IO.blocking {
@@ -1386,20 +1368,14 @@ object ConfigService:
       case Some(modelJson) =>
         val modelHc = modelJson.hcursor
         val preferred = modelHc.downField("preferred").as[Option[String]].toOption.flatten
-        val fallbacks = modelHc.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-        val prefTouched = preferred.exists(_.startsWith(prefix))
-        val fbTouched = fallbacks.exists(_.startsWith(prefix))
-        if !prefTouched && !fbTouched then json
+        if !preferred.exists(_.startsWith(prefix)) then json
         else
-          val fields = scala.collection.mutable.LinkedHashMap.empty[String, Json]
-          preferred.filterNot(_.startsWith(prefix)).foreach(p => fields += "preferred" -> p.asJson)
-          val fbs = fallbacks.filterNot(_.startsWith(prefix))
-          if fbs.nonEmpty then fields += "fallbacks" -> fbs.asJson
           json.asObject match
             case Some(obj) =>
-              val base = obj.toMap
-              if fields.isEmpty then Json.fromFields(base - "model")
-              else Json.fromFields(base.updated("model", Json.fromFields(fields.toMap)))
+              preferred.filterNot(_.startsWith(prefix)) match
+                case None => Json.fromFields(obj.toMap - "model")
+                case Some(kept) =>
+                  Json.fromFields(obj.toMap.updated("model", Json.obj("preferred" -> kept.asJson)))
             case None => json
 
     end match
@@ -1525,17 +1501,14 @@ object ConfigService:
       case Some(modelJson) =>
         val modelHc = modelJson.hcursor
         val preferred = modelHc.downField("preferred").as[Option[String]].toOption.flatten
-        val fallbacks = modelHc.downField("fallbacks").as[Option[List[String]]].toOption.flatten.getOrElse(Nil)
-        if !preferred.exists(_.startsWith(oldPrefix)) && !fallbacks.exists(_.startsWith(oldPrefix)) then json
+        if !preferred.exists(_.startsWith(oldPrefix)) then json
         else
-          val fields = scala.collection.mutable.LinkedHashMap.empty[String, Json]
-          preferred.foreach(p => fields += "preferred" -> rw(p).asJson)
-          val newFallbacks = fallbacks.map(rw)
-          if newFallbacks.nonEmpty then fields += "fallbacks" -> newFallbacks.asJson
           json.asObject match
             case Some(obj) =>
-              if fields.isEmpty then Json.fromFields(obj.toMap - "model")
-              else Json.fromFields(obj.toMap.updated("model", Json.fromFields(fields.toMap)))
+              preferred.map(rw) match
+                case None => Json.fromFields(obj.toMap - "model")
+                case Some(kept) =>
+                  Json.fromFields(obj.toMap.updated("model", Json.obj("preferred" -> kept.asJson)))
             case None => json
     end match
   end rewriteAgentJson
@@ -1553,117 +1526,4 @@ object ConfigService:
       }
     }
 
-  // ============================================================
-  // Provider delete/rename → model-presets.json cleanup (B2)
-  // ============================================================
-
-  // def (not val) — 同 `configPath` 的既有理由（`:31-33`）：val 会把**首个触碰
-  // ConfigService 对象时**的 dataRoot 冻进路径（object 初始化逐 val 求值），
-  // 后续 setDataRoot 重定向失效 ⇒ 跨 suite 顺序相关的假红（实测：新 spec 在自己
-  // 的隔离 home 下触碰本对象 ⇒ 本路径被冻到该临时目录，ConfigServiceSpec 的
-  // preset 改写断言随即失败）。生产端 dataRoot 启动即定，行为零变。
-  private def presetsPath: os.Path = PathUtil.dataRoot / "model-presets.json"
-
-  /** Atomically write a JSON file (temp + rename), mirroring PresetStore.save. */
-  private def atomicWriteJson(path: os.Path, json: Json): Unit =
-    os.makeDir.all(path / os.up)
-    val tmp = path / os.up / s".${path.last}.${System.nanoTime()}.tmp"
-    os.write(tmp, json.noSpaces)
-    os.move.over(tmp, path)
-
-  /**
-   * Apply a JSON transform to the preset catalog face(s). Skips absent files —
-   * provider cleanup must NOT initialize the presets store (PresetStore.load
-   * owns the create/re-init semantics). Never clobbers an unparseable file.
-   * Writes back only when something actually changed.
-   *
-   * preset→chain 迁移批（2026-10-30）：变换**同时**落在 legacy 目录与迁移后的
-   * 链注册表（`model-chains.json`，chains 槽位）——provider 删除/改名的链清洗
-   * 在两个面上等价，不随迁移产生清洗死角。transform 按各面的槽位名
-   * （"presets" / "chains"）参数化。
-   */
-  private def editPresets(transform: String => Json => Json): IO[Unit] = IO.blocking {
-    List(presetsPath -> "presets", nebflow.core.presets.ModelChainRegistry.chainsPath() -> "chains")
-      .foreach { (path, field) =>
-        if os.exists(path) then
-          parse(os.read(path)) match
-            case Right(json) =>
-              val updated = transform(field)(json)
-              if updated != json then atomicWriteJson(path, updated)
-            case Left(_) => ()
-      }
-  }
-
-  /**
-   * Transform every preset's {preferred, fallbacks} chain. Presets whose
-   * chain is unchanged are left byte-identical; the file object is rebuilt
-   * only when at least one preset actually changed. `field` names the catalog
-   * slot ("presets" on the legacy file, "chains" on the migrated registry).
-   */
-  private def mapPresetChains(
-    json: Json,
-    field: String,
-    f: (Option[String], List[String]) => (Option[String], List[String])
-  ): Json =
-    json.hcursor.downField(field).focus.flatMap(_.asObject) match
-      case None => json
-      case Some(presetsObj) =>
-        var touched = false
-        val newPresets: List[(String, Json)] = presetsObj.toList.map { case (key, preset) =>
-          val updated = preset.asObject match
-            case Some(pObj) =>
-              val preferred = pObj.toMap.get("preferred").flatMap(_.asString)
-              val fallbacks = pObj.toMap
-                .get("fallbacks")
-                .flatMap(_.asArray.map(_.toList.flatMap(_.asString)))
-                .getOrElse(Nil)
-              val (newPref, newFbs) = f(preferred, fallbacks)
-              if newPref != preferred || newFbs != fallbacks then
-                touched = true
-                Json.fromFields(
-                  pObj.toMap.updated("preferred", newPref.asJson).updated("fallbacks", newFbs.asJson)
-                )
-              else preset
-            case None => preset
-          key -> updated
-        }
-        if !touched then json
-        else
-          json.asObject
-            .map(o => Json.fromFields(o.toMap.updated(field, Json.fromFields(newPresets))))
-            .getOrElse(json)
-
-  /**
-   * Scrub deleted-provider refs from every preset chain. A scrubbed
-   * preferred promotes from the fallbacks head (mirrors the global-chain
-   * scrub); a fully emptied chain resolves to the default preset / global
-   * chain at agent-load time.
-   */
-  private def scrubPresetRefs(deleted: List[String]): IO[Unit] =
-    editPresets(field =>
-      json =>
-        deleted.foldLeft(json) { (acc, provider) =>
-          val prefix = s"$provider/"
-          mapPresetChains(
-            acc,
-            field,
-            (preferred, fallbacks) =>
-              val prefTouched = preferred.exists(_.startsWith(prefix))
-              val fbs = fallbacks.filterNot(_.startsWith(prefix))
-              if prefTouched then (fbs.headOption, fbs.drop(1)) else (preferred, fbs)
-          )
-        }
-    )
-
-  /** Rewrite renamed-provider refs old→new in every preset chain. */
-  private def rewritePresetRefs(renames: List[(String, String)]): IO[Unit] =
-    editPresets(field =>
-      json =>
-        renames.foldLeft(json) { (acc, rename) =>
-          val (oldName, newName) = rename
-          val oldPrefix = s"$oldName/"; val newPrefix = s"$newName/"
-          def rw(ref: String) = if ref.startsWith(oldPrefix) then newPrefix + ref.stripPrefix(oldPrefix) else ref
-          mapPresetChains(acc, field, (preferred, fallbacks) => (preferred.map(rw), fallbacks.map(rw)))
-        }
-    )
 end ConfigService

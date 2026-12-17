@@ -18,7 +18,7 @@ object GlobTool extends Tool:
 
 - Supports glob patterns like "**/*.js" or "src/**/*.ts"
 - `*` matches a single path level only (e.g. "*.js" = files directly in path, NOT recursive); use "**" to recurse (e.g. "**/*.js")
-- Dot-files/dot-directories are excluded by default; a pattern segment starting with "." (e.g. ".git", "*/.git", ".nebflow/*") matches them explicitly
+- Dot-files/dot-directories are excluded by default; a pattern segment starting with "." (e.g. ".git", "*/.git", ".stand/*") matches them explicitly
 - Returns matching file paths sorted by modification time (newest first)
 - Oversized result sets are truncated with a note (never a hard error); narrow the pattern or raise head_limit to page through
 - Use this tool when you need to quickly find files by name patterns

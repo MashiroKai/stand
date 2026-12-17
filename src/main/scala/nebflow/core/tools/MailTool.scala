@@ -1610,7 +1610,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
       case nebflow.core.delegate.DelegateRoundLedger.MailRoundDecision.OpenNewRound =>
         IO.blocking(nebflow.core.delegate.DelegateRoundLedger.openNewRound(record)).void.handleErrorWith { e =>
           NebflowLogger
-            .forName("nebflow.core.tools.mail")
+            .forName("stand.core.tools.mail")
             .warn(s"new-round opening failed for '${record.id}' (${e.getMessage}) — continuing in the current round")
         }
       case _ => IO.unit
@@ -1902,7 +1902,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
                       // 消息、工作实际已完成）。父不 live 时传 None 也可，监督者的
                       // terminal-result-undelivered 兜底会发出可见告警，绝不静默。
                       resolveContinuationParentRef(res, record).flatMap { parentRef =>
-                        if record.executor != nebflow.core.executor.ExecutorRegistry.DefaultId then
+                        if !nebflow.core.executor.ExecutorRegistry.isBuiltinId(record.executor) then
                           nebflow.core.executor.ExternalSessionRunner
                             .continueExternal(
                               record,

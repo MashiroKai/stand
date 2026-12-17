@@ -45,8 +45,8 @@ class StandaloneSearchSpec extends CatsEffectSuite:
   private def meta(providerId: String) =
     LlmMeta(sessionId = "s", agentId = "a", providerId = providerId, model = "m", durationMs = 1)
 
-  private val zhipuModel = Some(AgentModelConfig(Some("zhipu/glm-5.3"), Nil))
-  private val deepseekModel = Some(AgentModelConfig(Some("deepseek/v4"), Nil))
+  private val zhipuModel = Some(AgentModelConfig(Some("zhipu/glm-5.3")))
+  private val deepseekModel = Some(AgentModelConfig(Some("deepseek/v4")))
 
   private val zhipuInfo = Json.arr(
     Json.obj("title" -> "t".asJson, "url" -> "https://example.com/z".asJson, "content" -> "s".asJson)
@@ -226,7 +226,7 @@ class StandaloneSearchSpec extends CatsEffectSuite:
     // fire — a bare `logger.warn(...)` in the flatMap body is built-not-run
     // (dead-logging), silently swallowing the 429 diagnostic.
     val lbLogger =
-      org.slf4j.LoggerFactory.getLogger("nebflow.llm.search").asInstanceOf[ch.qos.logback.classic.Logger]
+      org.slf4j.LoggerFactory.getLogger("stand.llm.search").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()
     lbLogger.addAppender(appender)

@@ -274,7 +274,7 @@ class SessionStore(
           then throw new IllegalStateException("protected-or-unknown-execution")
         } *> effect
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.session")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.session")
 
   // ── db 接线第一阶（C4 九静默面收编 / D-5；C8 UI 面影子双读 / D-11）───────────
   //

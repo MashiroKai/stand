@@ -12,7 +12,7 @@ import scala.concurrent.duration.*
  *
  * 契约（内存/投递仍用全文，落盘拆两半）：
  * - flow-map.json / flow-map-archive/<batchId>.json（裁定④分批落盘）内 result 收敛为 ≤500 字符摘要 + resultFile 指针
- * - 全文持久化到 per-node 文件 `.nebflow/results/<nodeId>.md`
+ * - 全文持久化到 per-node 文件 `.stand/results/<nodeId>.md`
  * - 加载时水合：内存 result 回读文件全文（投递链/重投扫描/详情端点同源，NodeEngine 零改动）
  * - 存量污染自动迁移：无文件的 result 落文件 + JSON 收敛 + 首次迁移 .bak 备份（幂等不覆盖）
  * - NodePayload 默认载荷无 result 键（REST/WS/工具三层同源收敛）
@@ -52,12 +52,12 @@ class FlowMapResultFilesSpec extends CatsEffectSuite:
           )
         )
       )
-      raw <- IO.blocking(os.read(ws / ".nebflow" / "flow-map.json"))
-      j = readJson(ws / ".nebflow" / "flow-map.json")
+      raw <- IO.blocking(os.read(ws / ".stand" / "flow-map.json"))
+      j = readJson(ws / ".stand" / "flow-map.json")
       nBig = j.hcursor.downField("nodes").downField("n-big")
       summary <- IO.fromEither(nBig.downField("result").as[String])
       pointer <- IO.fromEither(nBig.downField("resultFile").as[String])
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "results" / "n-big.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "results" / "n-big.md"))
       snap <- store.snapshot
     yield
       assertEquals(summary.length, 501, "JSON result must be take(500)+… (≤501 chars)")
@@ -67,7 +67,7 @@ class FlowMapResultFilesSpec extends CatsEffectSuite:
       // 内存仍是全文（投递链同源）
       assertEquals(snap.nodes("n-big").result, Some(full))
       // 文件在 results/ 目录
-      assert(os.exists(ws / ".nebflow" / "results"), "results dir must exist after split")
+      assert(os.exists(ws / ".stand" / "results"), "results dir must exist after split")
     end for
   }
 
@@ -82,10 +82,10 @@ class FlowMapResultFilesSpec extends CatsEffectSuite:
           )
         )
       )
-      j = readJson(ws / ".nebflow" / "flow-map.json")
+      j = readJson(ws / ".stand" / "flow-map.json")
       nSmall = j.hcursor.downField("nodes").downField("n-small")
       summary <- IO.fromEither(nSmall.downField("result").as[String])
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "results" / "n-small.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "results" / "n-small.md"))
     yield
       assertEquals(summary, "short ok")
       assertEquals(fileFull, "short ok")
@@ -129,21 +129,21 @@ class FlowMapResultFilesSpec extends CatsEffectSuite:
     ).asJson.noSpaces
     for
       _ <- IO.blocking {
-        os.makeDir.all(ws / ".nebflow")
-        os.write.over(ws / ".nebflow" / "flow-map.json", legacyJson)
+        os.makeDir.all(ws / ".stand")
+        os.write.over(ws / ".stand" / "flow-map.json", legacyJson)
       }
       store <- FlowMapStore.open("legacy", ws.toString)
       snap <- store.snapshot
       // 触发一次新的 mutate 落盘 → JSON 收敛
       _ <- store.mutate(identity)
-      j = readJson(ws / ".nebflow" / "flow-map.json")
+      j = readJson(ws / ".stand" / "flow-map.json")
       nOld = j.hcursor.downField("nodes").downField("n-old")
       jsonSummary <- IO.fromEither(nOld.downField("result").as[String])
-      hasFile <- IO.blocking(os.exists(ws / ".nebflow" / "results" / "n-old.md"))
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "results" / "n-old.md"))
-      bakExists <- IO.blocking(os.exists(ws / ".nebflow" / "flow-map.json.bak"))
+      hasFile <- IO.blocking(os.exists(ws / ".stand" / "results" / "n-old.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "results" / "n-old.md"))
+      bakExists <- IO.blocking(os.exists(ws / ".stand" / "flow-map.json.bak"))
       bakHasFull <- IO.blocking {
-        val bak = os.read(ws / ".nebflow" / "flow-map.json.bak"); bak.contains(full.take(100))
+        val bak = os.read(ws / ".stand" / "flow-map.json.bak"); bak.contains(full.take(100))
       }
     yield
       assertEquals(snap.nodes("n-old").result, Some(full), "migrated memory must hold full text")
@@ -167,15 +167,15 @@ class FlowMapResultFilesSpec extends CatsEffectSuite:
     ).asJson.noSpaces
     for
       _ <- IO.blocking {
-        os.makeDir.all(ws / ".nebflow")
-        os.write.over(ws / ".nebflow" / "flow-map.json", legacyJson)
+        os.makeDir.all(ws / ".stand")
+        os.write.over(ws / ".stand" / "flow-map.json", legacyJson)
       }
       _ <- FlowMapStore.open("legacy2", ws.toString)
-      bakMtime1 <- IO.blocking(os.mtime(ws / ".nebflow" / "flow-map.json.bak"))
-      fileMtime1 <- IO.blocking(os.mtime(ws / ".nebflow" / "results" / "n-old2.md"))
+      bakMtime1 <- IO.blocking(os.mtime(ws / ".stand" / "flow-map.json.bak"))
+      fileMtime1 <- IO.blocking(os.mtime(ws / ".stand" / "results" / "n-old2.md"))
       _ <- FlowMapStore.open("legacy2", ws.toString)
-      bakMtime2 <- IO.blocking(os.mtime(ws / ".nebflow" / "flow-map.json.bak"))
-      fileMtime2 <- IO.blocking(os.mtime(ws / ".nebflow" / "results" / "n-old2.md"))
+      bakMtime2 <- IO.blocking(os.mtime(ws / ".stand" / "flow-map.json.bak"))
+      fileMtime2 <- IO.blocking(os.mtime(ws / ".stand" / "results" / "n-old2.md"))
     yield
       assertEquals(bakMtime1, bakMtime2, ".bak must never be overwritten by later opens")
       assertEquals(fileMtime1, fileMtime2, "result file must not be rewritten when content identical (idempotent)")
@@ -198,11 +198,11 @@ class FlowMapResultFilesSpec extends CatsEffectSuite:
       )
       removed <- store.sweepCompletedChains(now)
       fromArchive <- store.findNode("n-done")
-      archJson = readJson(ws / ".nebflow" / "flow-map-archive" / "chain-n-done.json")
+      archJson = readJson(ws / ".stand" / "flow-map-archive" / "chain-n-done.json")
       nDone = archJson.hcursor.downField("nodes").downField("n-done")
       jsonSummary <- IO.fromEither(nDone.downField("result").as[String])
       pointer <- IO.fromEither(nDone.downField("resultFile").as[String])
-      fileFull <- IO.blocking(os.read(ws / ".nebflow" / "results" / "n-done.md"))
+      fileFull <- IO.blocking(os.read(ws / ".stand" / "results" / "n-done.md"))
     yield
       assertEquals(removed, List("n-done"))
       assertEquals(fromArchive.flatMap(_.result), Some(full), "archived node memory/archive readback = full text")

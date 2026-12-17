@@ -1098,7 +1098,7 @@ end DeviceXferService
 
 object DeviceXferService:
 
-  private val logger = NebflowLogger.forName("nebflow.core.tools.DeviceXferService")
+  private val logger = NebflowLogger.forName("stand.core.tools.DeviceXferService")
 
   /** 批量上限（作者给定数：单次 ≤9 件；SendMessage/附件腿同源）。 */
   val MaxBatch: Int = 9

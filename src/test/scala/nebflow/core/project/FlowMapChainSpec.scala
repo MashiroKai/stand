@@ -288,7 +288,7 @@ class FlowMapChainSpec extends CatsEffectSuite:
 
   test("T⑩ 跨区续做分量: 归档上游 + 活跃下游完成 → 归档进同链批（id 合并，旧批成员不孤儿化）") {
     val ws = os.temp.dir(prefix = "nb-chain-t10-", deleteOnExit = false)
-    val archDir = ws / ".nebflow" / "flow-map-archive"
+    val archDir = ws / ".stand" / "flow-map-archive"
     for
       store <- FlowMapStore.open("chain-t10", ws.toString)
       // 第 1 步：孤立上游 A 完成 → 单成员链归档（batch chain-t10a）

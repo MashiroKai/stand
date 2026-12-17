@@ -73,7 +73,7 @@ object PopTool extends Tool:
    */
   import FileRefs.*
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.tools.pop")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.tools.pop")
 
   /**
    * Upper bound for ONE call's file list (pop-upgrade batch). A batch larger

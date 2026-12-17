@@ -180,7 +180,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
   // =====================================================================
   test("A1(重写): 唯一候选必败 ⇒ all-providers-failed 处置表如实；其余配置 provider 零请求（不暗中回补）") {
     val spec = List("p1" -> "fail404", "p2" -> "fail404", "p3" -> "ok", "p4" -> "ok")
-    val chain = AgentModelConfig(preferred = Some("p1/m1"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("p1/m1"))
     withFarm(spec) { (ports, hits) =>
       runOnce(mkConfig(ports), req("eligible-a1", Some(chain))).map { case (res, chainRefs) =>
         assertEquals(
@@ -219,7 +219,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
 
   test("configured but unlisted provider receives no request") {
     val spec = List("allowed" -> "ok", "configured-only" -> "ok")
-    val chain = AgentModelConfig(preferred = Some("allowed/m1"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("allowed/m1"))
     withFarm(spec) { (ports, hits) =>
       runOnce(mkConfig(ports), req("eligibility-no-request", Some(chain))).map { case (res, refs) =>
         assertEquals(refs, List("allowed/m1"))
@@ -236,7 +236,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
   // =====================================================================
   test("A2(重写): 唯一候选 auth 403 ⇒ all-providers-failed（Auth 族如实进表）；其余配置 provider 零请求") {
     val spec = List("k1" -> "auth403", "k2" -> "ok", "k3" -> "ok", "k4" -> "ok")
-    val chain = AgentModelConfig(preferred = Some("k1/m1"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("k1/m1"))
     withFarm(spec) { (ports, hits) =>
       runOnce(mkConfig(ports), req("eligible-a2", Some(chain))).map { case (res, _) =>
         val err = res.left.getOrElse(fail("A2 必须失败（唯一候选 auth 死，无下一根可换）"))
@@ -281,7 +281,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
   // =====================================================================
   test("A4(重写): 唯一根被真实试过且 404 全败 ⇒ all-providers-failed，处置表如实（chain 1: tried 1, skipped 0）") {
     val spec = List("f1" -> "fail404", "f2" -> "fail404", "f3" -> "fail404")
-    val chain = AgentModelConfig(preferred = Some("f1/m1"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("f1/m1"))
     withFarm(spec) { (ports, hits) =>
       runOnce(mkConfig(ports), req("eligible-a4", Some(chain))).map { case (res, chainRefs) =>
         assertEquals(chainRefs, List("f1/m1"), "链深恒 1 = preferred 单根")
@@ -316,7 +316,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
   // =====================================================================
   test("A5(重写): 唯一候选被健康面跳过 ⇒ all-skipped + 跳过原因进表，禁说全败；未引用 provider 零请求零误报") {
     val spec = List("m1p" -> "ok", "mx" -> "ok")
-    val chain = AgentModelConfig(preferred = Some("m1p/m1"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("m1p/m1"))
     withFarm(spec) { (ports, hits) =>
       runOnce(
         mkConfig(ports),
@@ -404,7 +404,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
   // =====================================================================
   test("A9: preferred 可用 + 旧 fallback 尾 ⇒ 调用成功且 meta=preferred；尾链逐条带原因、零 SILENT-EXCLUSION、尾链零请求") {
     val spec = List("live" -> "ok", "f2" -> "ok", "f3" -> "ok")
-    val chain = AgentModelConfig(preferred = Some("live/m1"), fallbacks = List("f2/m1", "f3/m1"))
+    val chain = AgentModelConfig(preferred = Some("live/m1"))
     withFarm(spec) { (ports, hits) =>
       for
         cfgRef <- Ref.of[IO, NebflowServiceConfig](mkConfig(ports))
@@ -460,7 +460,7 @@ class FallbackEligibleProvidersSpec extends CatsEffectSuite:
   // =====================================================================
   test("A9(流面 parity): 流式请求的处置表不得把未入选链的配置 provider 误报为 SILENTLY EXCLUDED") {
     val spec = List("t1" -> "fail404", "t2" -> "ok", "t3" -> "ok")
-    val chain = AgentModelConfig(preferred = Some("t1/m1"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("t1/m1"))
     withFarm(spec) { (ports, hits) =>
       runStreamOnce(mkConfig(ports), req("eligible-a9", Some(chain))).map { case (res, chainRefs) =>
         assertEquals(chainRefs, List("t1/m1"), "流面链同样恒 = preferred 单根")

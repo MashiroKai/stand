@@ -1,4 +1,4 @@
-﻿# nebflow-watchdog.win.ps1 — Windows Tier-2 守护巡检（宿主保护第一期 · 方案稿 4.2 / P1-4）
+﻿# stand-watchdog.win.ps1 — Windows Tier-2 守护巡检（宿主保护第一期 · 方案稿 4.2 / P1-4）
 # =====================================================================
 # 职责链（语义照抄 ops/bin/nebflow-watchdog.sh v3，进程原语换 Windows）：
 #   HTTP 健康连续 N 次失败 → 【五态鉴别：DEAF / NOJUDGE / DEAD / FOREIGN / UNKNOWN】

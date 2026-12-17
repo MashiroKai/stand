@@ -144,7 +144,7 @@ class FallbackSeamSpec extends CatsEffectSuite:
             sessionId = sid,
             agentId = "seam-spec-agent",
             // fallback 废除批（作者令 2026-11-06 20:36）：链深恒 1（b/m1 不再被链引用）
-            agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil))
+            agentModel = Some(AgentModelConfig(preferred = Some("a/m1")))
           )
           // fallback 废除批申报：单候选链穷尽后 = 静默等待恢复面（全灭闸，预算
           // ProbeIntervalSec=120s）——给 8s 有界上界取终局；哨兵以 Left 捕获（不使

@@ -75,7 +75,7 @@ end JevFallbackKind
  */
 object JevFallback:
 
-  private val logger = NebflowLogger.forName("nebflow.jev")
+  private val logger = NebflowLogger.forName("stand.jev")
 
   /**
    * Append-only event log (same directory convention as the plugin-dispatch

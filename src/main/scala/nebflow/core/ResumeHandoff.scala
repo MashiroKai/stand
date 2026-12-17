@@ -62,7 +62,7 @@ import nebflow.shared.{ContentBlock, Message, MessageRole, NebflowLogger, PathUt
  */
 object ResumeHandoff:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.resume-handoff")
+  private val logger = NebflowLogger.forName("stand.agent.resume-handoff")
 
   /** 未完成工具调用的结果正文 token（机器可查；spec 判红锚）。 */
   val InterruptedToken: String = "[tool-call interrupted]"

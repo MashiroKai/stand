@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  *   - 合计 55s，留 5s 余量覆盖调度/日志开销；超时即 [[Runtime.halt]] 兜底。
  */
 object ShutdownWatchdog:
-  private val log = NebflowLogger.forName("nebflow.shutdown")
+  private val log = NebflowLogger.forName("stand.shutdown")
   private val armed = new AtomicBoolean(false)
 
   /** 关机总时限：到点仍未自然退出则强制 halt。 */

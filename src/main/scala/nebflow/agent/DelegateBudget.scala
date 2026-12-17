@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  */
 object DelegateBudget:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.delegate-budget")
+  private val logger = NebflowLogger.forName("stand.agent.delegate-budget")
 
   /** 惰性摆设（原预算值；仅保留调用点兼容语义，无任何行为）。 */
   val DefaultBudget: FiniteDuration = 3600.seconds

@@ -13,7 +13,7 @@ import nebflow.shared.NebflowLogger
  * 识别 `missing` / `unmounted` / `archived` / `not_mounted` 悬空引用并输出明细。
  */
 object BotProjectBindingAudit:
-  private val logger = NebflowLogger.forName("nebflow.bot.binding.audit")
+  private val logger = NebflowLogger.forName("stand.bot.binding.audit")
 
   final case class DanglingBinding(
     botId: String,

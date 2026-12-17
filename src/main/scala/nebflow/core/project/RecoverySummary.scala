@@ -94,7 +94,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object RecoverySummary:
 
-  private val logger = NebflowLogger.forName("nebflow.project.recovery-summary")
+  private val logger = NebflowLogger.forName("stand.project.recovery-summary")
 
   /** 摘要文件名（作用域目录内，与 flow-map.json 同目录）。 */
   val SummaryFileName: String = "recovery-summary.json"
@@ -315,7 +315,7 @@ object RecoverySummary:
   // ── 路径（与 FlowMapStore.openScope / DelegateFlowHosts.scopeDirs 同源派生）────
 
   def scopeDirOf(baseWorkspace: String, scope: String): os.Path =
-    os.Path(baseWorkspace, PathUtil.dataRoot) / ".nebflow" / FlowMapStore.FlowMapsDirName / scope
+    os.Path(baseWorkspace, PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName / scope
 
   def summaryPath(baseWorkspace: String, scope: String): os.Path =
     scopeDirOf(baseWorkspace, scope) / SummaryFileName

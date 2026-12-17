@@ -466,7 +466,7 @@ private[gateway] object WsSessionChatHandlers:
     detail: String
   ): IO[Unit] =
     nebflow.shared.NebflowLogger
-      .forName("nebflow.ws")
+      .forName("stand.ws")
       .warn(
         s"askUserAnswer with attachments REJECTED requestId=$requestId root=$askSessionId code=$code detail=$detail"
       ) *>
@@ -653,7 +653,7 @@ private[gateway] object WsSessionChatHandlers:
             .map(_.getOrElse(Nil))
             .handleErrorWith { e =>
               nebflow.shared.NebflowLogger
-                .forName("nebflow.ws")
+                .forName("stand.ws")
                 .warn(
                   s"secret-slot lookup failed for requestId=$requestId — proceeding on the legacy path: ${e.getMessage}"
                 )

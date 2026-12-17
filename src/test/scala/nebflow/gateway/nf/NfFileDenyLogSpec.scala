@@ -48,7 +48,7 @@ class NfFileDenyLogSpec extends CatsEffectSuite:
   private val routes = NfFileRoutes.nfFileRoutes(store, policy)
 
   private def capturedLogs[A](body: => A): (A, List[String]) =
-    val lg = LoggerFactory.getLogger("nebflow.nf-file").asInstanceOf[LogbackLogger]
+    val lg = LoggerFactory.getLogger("stand.nf-file").asInstanceOf[LogbackLogger]
     val app = new ListAppender[ILoggingEvent]()
     app.start()
     lg.addAppender(app)

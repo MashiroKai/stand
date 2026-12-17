@@ -9,7 +9,7 @@ import scala.concurrent.duration.*
 
 /**
  * ProjectStore 单测（#28 阶段 0，§1.1）——项目定义 + 工作区脚手架：
- * - create：projects/<name>/project.json + 工作区根 AGENTS.md（agent 指令模板）+ .nebflow/（.gitignore）
+ * - create：projects/<name>/project.json + 工作区根 AGENTS.md（agent 指令模板）+ .stand/（.gitignore）
  * - 重复 create 拒绝（防覆盖）
  * - load 往返
  */
@@ -30,7 +30,7 @@ class ProjectStoreSpec extends CatsEffectSuite:
 项目级 agent 指令。
 """
 
-  test("create writes project.json + workspace .nebflow scaffolding") {
+  test("create writes project.json + workspace .stand scaffolding") {
     for
       created <- ProjectStore.create("demo", ws.toString, Some("demo project"), template)
       pd <- ProjectStore.load("demo")
@@ -41,9 +41,9 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assertEquals(right.workspace, ws.toString)
       assert(os.exists(ProjectStore.projectJsonPath("demo")))
       assert(os.exists(ws / "AGENTS.md"), "AGENTS.md template must be at workspace root")
-      assert(!os.exists(ws / ".nebflow" / ".gitignore"), ".gitignore must NOT be inside .nebflow/ (R6 position fix)")
+      assert(!os.exists(ws / ".stand" / ".gitignore"), ".gitignore must NOT be inside .stand/ (R6 position fix)")
       assert(os.exists(ws / ".gitignore"), ".gitignore must be at workspace root (R6)")
-      assertEquals(os.read(ws / ".gitignore"), ".nebflow/\n.stand/worktrees/\n.stand/tmp/\n")
+      assertEquals(os.read(ws / ".gitignore"), ".stand/\n.stand/worktrees/\n.stand/tmp/\n")
       assert(os.isDir(ws / ".stand" / "worktrees"))
       assert(os.isDir(ws / ".stand" / "tmp"))
       assertEquals(pd.map(_.name), Some("demo"))
@@ -51,11 +51,11 @@ class ProjectStoreSpec extends CatsEffectSuite:
       // （单一源 = classpath；详见 NebflowToolsProvisionSpec 的幂等四态用例）。
       NebflowToolsProvision.ScriptNames.foreach { name =>
         assert(
-          os.exists(ws / ".nebflow" / "tools" / name),
-          s"create must provision .nebflow/tools/$name (engine auto-provision ruling 2026-12-14)"
+          os.exists(ws / ".stand" / "tools" / name),
+          s"create must provision .stand/tools/$name (engine auto-provision ruling 2026-12-14)"
         )
       }
-      assert(os.exists(ws / ".nebflow" / "tools" / NebflowToolsProvision.ManifestName), "manifest must record installed version + hashes")
+      assert(os.exists(ws / ".stand" / "tools" / NebflowToolsProvision.ManifestName), "manifest must record installed version + hashes")
   }
 
   test("duplicate create rejected (no overwrite)") {
@@ -82,7 +82,7 @@ class ProjectStoreSpec extends CatsEffectSuite:
     yield assert(all.exists(_.name == "listme"))
   }
 
-  test("R6: existing workspace .gitignore keeps user content and appends .nebflow/") {
+  test("R6: existing workspace .gitignore keeps user content and appends .stand/") {
     val ws2 = tempRoot / "ws-existing-gi"
     os.makeDir.all(ws2)
     os.write.over(ws2 / ".gitignore", "# user rules\nnode_modules/\n") // 无尾换行
@@ -91,26 +91,26 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assert(created.isRight)
       val content = os.read(ws2 / ".gitignore")
       assert(content.startsWith("# user rules\nnode_modules/\n"), "user content must be preserved")
-      assert(content.contains(".nebflow/"), "must append .nebflow/")
+      assert(content.contains(".stand/"), "must append .stand/")
       assertEquals(os.read(ws2 / "AGENTS.md"), template)
   }
 
-  test("R6: existing workspace .gitignore already containing .nebflow/ is not duplicated") {
+  test("R6: existing workspace .gitignore already containing .stand/ is not duplicated") {
     val ws3 = tempRoot / "ws-has-gi"
     os.makeDir.all(ws3)
-    os.write.over(ws3 / ".gitignore", "node_modules/\n.nebflow/\n")
+    os.write.over(ws3 / ".gitignore", "node_modules/\n.stand/\n")
     for created <- ProjectStore.create("gi-existing", ws3.toString, None, template)
     yield
       assert(created.isRight)
       val content = os.read(ws3 / ".gitignore")
       assertEquals(
         content,
-        "node_modules/\n.nebflow/\n.stand/worktrees/\n.stand/tmp/\n",
-        "must append only missing workspace entries"
+        "node_modules/\n.stand/\n",
+        "an existing .stand/ entry satisfies the .stand/* workspace rules — nothing appended"
       )
   }
 
-  test("R6: fresh workspace gets root .gitignore with .nebflow/ entry") {
+  test("R6: fresh workspace gets root .gitignore with .stand/ entry") {
     val ws4 = tempRoot / "ws-ignore-check"
     os.makeDir.all(ws4)
     for created <- ProjectStore.create("gi-ignore-check", ws4.toString, None, template)
@@ -118,7 +118,7 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assert(created.isRight)
       val gi = ws4 / ".gitignore"
       assert(os.exists(gi))
-      assertEquals(os.read(gi), ".nebflow/\n.stand/worktrees/\n.stand/tmp/\n")
+      assertEquals(os.read(gi), ".stand/\n.stand/worktrees/\n.stand/tmp/\n")
   }
 
   // S2 2026-09-17 12:09 裁定单 ③-8：「缺件即补、既有永不覆盖」——既有件是**不可覆写**的
@@ -134,15 +134,15 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assertEquals(os.read(ws5 / "AGENTS.md"), userMd, "既有 AGENTS.md 必须逐字节不变")
   }
 
-  test("③-8: pre-existing .nebflow/ directory content is never touched by create") {
+  test("③-8: pre-existing .stand/ directory content is never touched by create") {
     val ws6 = tempRoot / "ws-existing-nebflow"
-    os.makeDir.all(ws6 / ".nebflow")
-    os.write.over(ws6 / ".nebflow" / "user-note.md", "keep\n")
+    os.makeDir.all(ws6 / ".stand")
+    os.write.over(ws6 / ".stand" / "user-note.md", "keep\n")
     for created <- ProjectStore.create("nebflow-keep", ws6.toString, None, template)
     yield
       assert(created.isRight)
-      assertEquals(os.read(ws6 / ".nebflow" / "user-note.md"), "keep\n", "既有 .nebflow/ 内容必须不动")
-      assert(!os.exists(ws6 / ".nebflow" / "flow-map.json"), "创建面禁预写 flow-map.json（由挂载首写）")
+      assertEquals(os.read(ws6 / ".stand" / "user-note.md"), "keep\n", "既有 .stand/ 内容必须不动")
+      assert(!os.exists(ws6 / ".stand" / "flow-map.json"), "创建面禁预写 flow-map.json（由挂载首写）")
   }
 
   // S2 2026-09-17 12:09 裁定单 ③-8/③-9：脚手架单点 + 逐件报告 + 占用扫描的全量读源。
@@ -158,19 +158,19 @@ class ProjectStoreSpec extends CatsEffectSuite:
       val toolNames = NebflowToolsProvision.ScriptNames
       assertEquals(
         first.items.map(i => i.item -> i.created),
-        List(".nebflow/" -> true, "AGENTS.md" -> true, ".gitignore" -> true) ++ toolNames.map(_ -> true),
+        List(".stand/" -> true, "AGENTS.md" -> true, ".gitignore" -> true) ++ toolNames.map(_ -> true),
         "首次补缺：脚手架三件 + 卫生脚本三件全 created"
       )
       assert(first.render.contains("6 created, 0 skipped"), first.render)
       assertEquals(
         second.items.map(i => i.item -> i.created),
-        List(".nebflow/" -> false, "AGENTS.md" -> true, ".gitignore" -> false) ++ toolNames.map(_ -> false),
+        List(".stand/" -> false, "AGENTS.md" -> true, ".gitignore" -> false) ++ toolNames.map(_ -> false),
         "二次：只补缺的 AGENTS.md（脚本哈希相同 ⇒ skipped），其余 skipped"
       )
       assertEquals(os.read(ws7 / "AGENTS.md"), template)
       assertEquals(second.render.contains("AGENTS.md created"), true, second.render)
       assert(second.render.contains("1 created, 5 skipped"), second.render)
-      assert(!os.exists(ws7 / ".nebflow" / "flow-map.json"), "创建面禁预写 flow-map.json（由挂载首写）")
+      assert(!os.exists(ws7 / ".stand" / "flow-map.json"), "创建面禁预写 flow-map.json（由挂载首写）")
     end for
   }
 
@@ -189,11 +189,11 @@ class ProjectStoreSpec extends CatsEffectSuite:
       assert(giFirst.detail.contains("appended"), giFirst.detail)
       assertEquals(
         afterFirst,
-        "node_modules/\n.nebflow/\n.stand/worktrees/\n.stand/tmp/\n",
+        "node_modules/\n.stand/\n.stand/worktrees/\n.stand/tmp/\n",
         "preserve user content and append workspace entries"
       )
       val giSecond = again.items.find(_.item == ".gitignore").getOrElse(fail("item missing"))
-      assert(!giSecond.created, "已含 .nebflow/ 行 ⇒ skipped")
+      assert(!giSecond.created, "已含 .stand/ 行 ⇒ skipped")
       assert(giSecond.detail.contains("already lists"), giSecond.detail)
       assertEquals(afterSecond, afterFirst, "字节不变、不重复追加")
   }

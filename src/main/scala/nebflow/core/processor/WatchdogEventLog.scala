@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object WatchdogEventLog:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.stuck.watchdog")
+  private val logger = NebflowLogger.forName("stand.core.processor.stuck.watchdog")
 
   /** 事件类型（本文件专用词；设计 §2.3 的 `type` 取值域）。 */
   val StuckFireType: String = "stuck-fire"

@@ -42,7 +42,7 @@ final class NeblinkUpdateConvergence(
   selfChannel: () => String = () => nebflow.Version.channel
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.update")
+  private val logger = NebflowLogger.forName("stand.neblink.update")
 
   /** 最近一次见账（含见账时刻；staleness 可见性的取数点）。 */
   final case class SeenTarget(target: NeblinkUpdateTarget, seenAtMs: Long)

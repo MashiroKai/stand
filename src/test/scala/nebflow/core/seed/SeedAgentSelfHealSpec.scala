@@ -133,7 +133,7 @@ class SeedAgentSelfHealSpec extends FunSuite:
   private def attachSeedLogger()
     : (ch.qos.logback.classic.Logger, ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]) =
     val lb = org.slf4j.LoggerFactory
-      .getLogger("nebflow.core.seed")
+      .getLogger("stand.core.seed")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     appender.start()

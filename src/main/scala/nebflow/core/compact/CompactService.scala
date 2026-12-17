@@ -21,7 +21,7 @@ import nebflow.shared.{NebflowLogger, *}
  */
 object CompactService:
 
-  private val logger = NebflowLogger.forName("nebflow.compact")
+  private val logger = NebflowLogger.forName("stand.compact")
 
   // ------------------------------------------------------------------
   // Compact reminder — injected as the last User message

@@ -119,7 +119,7 @@ object DesktopRecordStopTool extends Tool:
     )
     DesktopWrite.Audit.write(row) *>
       nebflow.shared.NebflowLogger
-        .forName("nebflow.audit")
+        .forName("stand.audit")
         .info(s"event=desktopWrite verb=$Name session=$sid result=$result code=$code ms=0")
         .handleErrorWith(_ => IO.unit)
 

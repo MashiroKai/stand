@@ -29,7 +29,7 @@ import nebflow.shared.killgate.{JudgeVerdictLedger, KillCardLedger, KillPermit}
  * 「票怎么被用掉（`execute` 的校验）」。
  */
 object KillGate:
-  private val logger = NebflowLogger.forName("nebflow.killgate")
+  private val logger = NebflowLogger.forName("stand.killgate")
 
   /**
    * 嫌疑分类（design §3.1「嫌疑」行的封闭枚举）。

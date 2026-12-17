@@ -26,7 +26,7 @@ final class LocalMessageCacheStore(
 ):
   import LocalMessageCacheStore.*
 
-  private val logger = NebflowLogger.forName("nebflow.gateway.local-msg-cache")
+  private val logger = NebflowLogger.forName("stand.gateway.local-msg-cache")
   private val lock = new Object
   private val index = mutable.LinkedHashMap[String, MsgPageMeta]()
   private var totalBytes: Long = 0L

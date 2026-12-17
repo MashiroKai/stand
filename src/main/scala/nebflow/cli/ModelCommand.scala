@@ -85,16 +85,14 @@ object ModelCommand extends CliCommand:
             IO.pure(CliResult.Error("Model reference required (e.g. anthropic/claude-sonnet-4-6)"))
           else if sessionId.isEmpty then
             // Default-model write: reads the Bot 默认模型槽的链, swaps its
-            // preferred model and writes the chain back (fallbacks survive).
+            // preferred model and writes the config back.
             // 槽名 = `bot-default`（正式面；`Nebula` / `main` 是兼容别名）。
             client
               .get(nebflow.cli.ModelCommand.DefaultSlotPath)
               .flatMap { resp =>
                 val chain = resp.hcursor.downField("chain").focus
                 val effChain = resp.hcursor.downField("effectiveChain").focus
-                val base = chain.orElse(effChain).flatMap(_.as[nebflow.shared.AgentModelConfig].toOption)
-                val fallbacks = base.map(_.fallbacks).getOrElse(Nil)
-                val updated = nebflow.shared.AgentModelConfig(Some(modelRef), fallbacks)
+                val updated = nebflow.shared.AgentModelConfig(Some(modelRef))
                 client
                   .put(
                     nebflow.cli.ModelCommand.DefaultSlotPath,

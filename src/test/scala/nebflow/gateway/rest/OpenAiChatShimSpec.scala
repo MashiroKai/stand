@@ -161,7 +161,7 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
       case Right(wire) =>
         assertEquals(
           wire.agentModel,
-          Some(AgentModelConfig(preferred = Some("paid/paid-model"), fallbacks = Nil))
+          Some(AgentModelConfig(preferred = Some("paid/paid-model")))
         )
 
     // Two DIFFERENT model refs must produce two DIFFERENT carriers — this is the
@@ -603,8 +603,8 @@ class OpenAiChatShimSpec extends CatsEffectSuite:
     yield assertEquals(
       seen.reverse.map(_.agentModel),
       List(
-        Some(AgentModelConfig(preferred = Some("paid/paid-model"), fallbacks = Nil)),
-        Some(AgentModelConfig(preferred = Some("other/other-model"), fallbacks = Nil))
+        Some(AgentModelConfig(preferred = Some("paid/paid-model"))),
+        Some(AgentModelConfig(preferred = Some("other/other-model")))
       ),
       "the two distinct wire models must reach the handle as two distinct carrier values"
     )

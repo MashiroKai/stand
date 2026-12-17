@@ -21,7 +21,7 @@ package nebflow.net
  */
 object LarkFaces:
 
-  private val log = nebflow.shared.NebflowLogger.forName("nebflow.net.lark")
+  private val log = nebflow.shared.NebflowLogger.forName("stand.net.lark")
 
   /**
    * `com.lark.oapi.ws.Client` 的层内类型别名——腿侧字段/局部量声明用它，

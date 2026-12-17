@@ -30,7 +30,7 @@ import java.util.Base64
  * ═══════════════════════════════════════════════════════════════════════════ */
 private[gateway] object AskAttachmentIntake:
 
-  private val logger = NebflowLogger.forName("nebflow.ask.attach")
+  private val logger = NebflowLogger.forName("stand.ask.attach")
 
   /** 件数上限（全仓单一数值权威面：AttachContract.MaxAttachmentsPerMessage）。 */
   val MaxFiles: Int = AttachContract.MaxAttachmentsPerMessage

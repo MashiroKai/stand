@@ -734,7 +734,7 @@ case class SharedResources(
   ): IO[nebflow.llm.ModelDecision.Decision] =
     val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
     if p.ruleKind == AgentKind.Flow && level.isEmpty then
-      org.slf4j.LoggerFactory.getLogger("nebflow.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
+      org.slf4j.LoggerFactory.getLogger("stand.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
     val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
     val context = nebflow.llm.ModelDecision
       .ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)

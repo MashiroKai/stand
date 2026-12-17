@@ -43,7 +43,7 @@ const CHILD_SESSION_RE = /^(subagent|subtask|workflow|ephemeral|dag)-/;
 const DELEGATE_SID_RE = /^(delegate|external)-/;
 
 /** 泛名判读（bgAgents.js bgGenericName 同族最小副本）：id 形/内置 def 名不算名字。 */
-const GENERIC_NAMES = new Set(['subagent', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
+const GENERIC_NAMES = new Set(['subagent', 'stand', 'nebflow', 'nebula', 'kernel', 'general', 'worker', 'step']);
 function isGenericName(name, sid) {
   const n = String(name || '').trim();
   if (!n) return true;

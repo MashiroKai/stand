@@ -207,7 +207,7 @@ object AgentActor extends AgentCore with AgentSession:
   /** Overload-class reasons: provider saturated, backoff can heal it. */
   private def isOverloadClass(r: FailoverReason): Boolean = AgentActor.isOverloadReason(r)
 
-  private[agent] val logger = NebflowLogger.forName("nebflow.agent")
+  private[agent] val logger = NebflowLogger.forName("stand.agent")
 
   /**
    * ② (2026-09-11, queue-direct-pass diagnosis §2 根因): a REAL human input must
@@ -469,7 +469,7 @@ object AgentActor extends AgentCore with AgentSession:
           )
         )
         .handleErrorWith(e =>
-          NebflowLogger.forName("nebflow.agent").warn(s"heldReceipts badge frame failed: ${e.getMessage}")
+          NebflowLogger.forName("stand.agent").warn(s"heldReceipts badge frame failed: ${e.getMessage}")
         )
     }
 
@@ -625,7 +625,7 @@ object AgentActor extends AgentCore with AgentSession:
             .consume(sid, consumed)
             .handleErrorWith(e =>
               NebflowLogger
-                .forName("nebflow.agent")
+                .forName("stand.agent")
                 .warn(s"bg-ledger consume failed for $sid: ${e.getMessage}")
             )
             .as(LedgerFlushPlan(messages, consumed, toInject))

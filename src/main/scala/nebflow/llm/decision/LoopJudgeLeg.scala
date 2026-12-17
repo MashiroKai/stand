@@ -42,7 +42,7 @@ final class LoopJudgeLeg private[decision] (
 
   import LoopJudgeLeg.*
 
-  private val logger = NebflowLogger.forName("nebflow.llm.loop-judge")
+  private val logger = NebflowLogger.forName("stand.llm.loop-judge")
 
   /** 证据包 → 模型可见 user 正文（紧凑；错误原文截 400 字符）。 */
   private[decision] def evidenceBody(e: Evidence): String =

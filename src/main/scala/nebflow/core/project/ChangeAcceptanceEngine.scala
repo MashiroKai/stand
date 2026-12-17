@@ -17,7 +17,7 @@ import java.util.UUID
 import scala.util.Try
 
 object ChangeAcceptanceEngine:
-  private val logger = NebflowLogger.forName("nebflow.change.acceptance")
+  private val logger = NebflowLogger.forName("stand.change.acceptance")
 
   final case class SubmitInput(
     repoId: String,
@@ -269,7 +269,12 @@ object ChangeAcceptanceEngine:
     val delegateAddr = if delegateId.startsWith("delegate:") then delegateId else s"delegate:$delegateId"
     val rawDelegateId = delegateId.stripPrefix("delegate:")
 
-    val policyFile = mainRoot.resolve(".nebflow/branch-policy.json")
+    val canonicalPolicy = mainRoot.resolve(".stand/branch-policy.json")
+    val legacyPolicy = mainRoot.resolve(".nebflow/branch-policy.json")
+    val policyFile =
+      if Files.isRegularFile(canonicalPolicy) then canonicalPolicy
+      else if Files.isRegularFile(legacyPolicy) then legacyPolicy
+      else canonicalPolicy
     val policyRes = loadSeatPolicy(policyFile)
     val seat = DispatchSeat(
       mode = policyRes.fold(_ => "A", opt => if opt.isDefined then "B" else "A"),

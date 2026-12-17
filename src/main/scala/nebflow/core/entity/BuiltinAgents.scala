@@ -37,7 +37,19 @@ object BuiltinAgents:
    * 兜底到 `nebflow`）；`project-dispatcher` 已彻底退役移除（见
    * [[RetiredRemovedNames]]，读侧直接拦截为 None，禁止磁盘回落）。
    */
-  val Names: Set[String] = Set("Nebula", "nebflow", "subagent", "subagent-worker")
+  /** 合并后的执行 agent 定义名（Delegate 的 spawn 目标；builtin-merge 批起取代 kernel）。 */
+  val ExecutorName: String = nebflow.shared.Branding.lowerName
+
+  /**
+   * 历史内置执行器名（品牌统一前为 `nebflow`）：存量节点 JSON / 会话元数据 /
+   * 任务行仍带旧名，读侧按退役名表解析到 [[ExecutorName]]（`stand`）。
+   */
+  val LegacyExecutorName: String = "nebflow"
+
+  /** 名字是否指向执行 agent（现行品牌名 + legacy `nebflow` 别名）。 */
+  def isExecutorName(name: String): Boolean = name == ExecutorName || name == LegacyExecutorName
+
+  val Names: Set[String] = Set("Nebula", ExecutorName, "subagent", "subagent-worker")
 
   /**
    * 已彻底退役且不再允许磁盘回落加载的 agent 名单（Batch 2 清理）：
@@ -56,9 +68,6 @@ object BuiltinAgents:
    * Mail 等生命面一律不走本判据。
    */
   def panelVisible(name: String): Boolean = !PanelHiddenNames.contains(name)
-
-  /** 合并后的执行 agent 定义名（Delegate 的 spawn 目标；builtin-merge 批起取代 kernel）。 */
-  val ExecutorName: String = "nebflow"
 
   /** 只读侦察子 agent 名（SubagentTool 的 spawn 目标）。 */
   val SubagentName: String = "subagent"
@@ -79,13 +88,14 @@ object BuiltinAgents:
    */
   val RetiredNames: Map[String, String] = Map(
     "general" -> ExecutorName,
-    "kernel" -> ExecutorName
+    "kernel" -> ExecutorName,
+    LegacyExecutorName -> ExecutorName
   )
 
   /** 退役名 ⇒ 现行内置名；非退役名 ⇒ None（自定义名不受影响，仍走磁盘解析）。 */
   def resolveRetired(name: String): Option[String] = RetiredNames.get(name)
 
-  def isBuiltin(name: String): Boolean = Names.contains(name)
+  def isBuiltin(name: String): Boolean = Names.contains(name) || name == LegacyExecutorName
 
   /**
    * 用户为根 agent 起的显示名（personal-agent 批 2026-10-04，方案 §2.3）。
@@ -132,21 +142,23 @@ object BuiltinAgents:
 
   /** 单个内置条目（**每次调用现读 sidecar**——per-turn 模型链跟随的依据）。 */
   def entry(name: String): Option[AgentEntry] =
-    if !Names.contains(name) then None
+    val canonical = if name == LegacyExecutorName then ExecutorName else name
+    if !Names.contains(canonical) then None
     else
-      val (preset, model) = sidecarRefs(name)
-      val (description, prompt, displayName, skills) = name match
+      val (preset, model) = sidecarRefs(canonical)
+      val (description, prompt, displayName, skills) = canonical match
         // 🔴 root entry's displayName = the user's chosen name (falling back to
         // the mechanism name). Display face only — `name` (the judgement key)
         // stays "Nebula" and the whole backend addresses the agent by it.
         case "Nebula" => (NebulaDescription, NebulaPrompt, Some(displayNameForRoot), List("*"))
-        case "nebflow" => (NebflowDescription, NebflowDelegatePrompt, Some(nebflow.shared.Branding.productName), Nil)
+        case name if name == ExecutorName =>
+          (NebflowDescription, NebflowDelegatePrompt, Some(nebflow.shared.Branding.productName), Nil)
         case "subagent" => (SubagentDescription, SubagentPrompt, Some("Subagent"), Nil)
         case "subagent-worker" => (SubagentWorkerDescription, SubagentWorkerPrompt, Some("Subagent (Worker)"), Nil)
         case _ => ("", "", None, Nil)
       Some(
         AgentEntry(
-          name = name,
+          name = canonical,
           description = description,
           useWhen = "",
           tools = Nil, // 非权威面——fixedToolsFor 按名派发静态集
@@ -173,7 +185,7 @@ object BuiltinAgents:
    * 经本函数**——节点面恒走 [[entry]]，两来源机械可分。
    */
   def delegateEntry(name: String): Option[AgentEntry] =
-    entry(name).map(e => if name == ExecutorName then e.copy(systemPrompt = NebflowDelegatePrompt) else e)
+    entry(name).map(e => if isExecutorName(e.name) then e.copy(systemPrompt = NebflowDelegatePrompt) else e)
 
   /**
    * 面板提示词双面投影（prompt-panel 面板批 2026-10-09）：builtin 名在**面板展示
@@ -186,7 +198,7 @@ object BuiltinAgents:
    * 配 Delegate 目标标注」（2026-10-09 用户报告的面板错配即此）。
    */
   def panelPromptFaces(name: String): List[(String, String)] =
-    if name != ExecutorName then Nil
+    if !isExecutorName(name) then Nil
     else
       // 引擎加固批 2026-10-09 顺手收口（上批被重启打断的半成品：yield List 产出
       // List[List[(String,String)]] 与返回类型不合，编译红）——按原意 flatten：

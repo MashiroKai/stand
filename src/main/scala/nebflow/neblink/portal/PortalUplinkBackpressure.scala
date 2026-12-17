@@ -211,7 +211,7 @@ end UplinkBackoff
  */
 object PortalUplinkDeadLetter:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   /** 件来源（审计读数）：capacity-wait 中周期死亡 / 连接收尾时仍有积压 / 等待超预算。 */
   val SourceWaitCycleDeath: String = "uplink-wait-cycle-death"

@@ -59,7 +59,7 @@ import java.util.concurrent.locks.ReentrantLock
  */
 private[gateway] object AccountSyncStore:
 
-  private val logger = NebflowLogger.forName("nebflow.account-sync")
+  private val logger = NebflowLogger.forName("stand.account-sync")
 
   /** 挡案 schema（写死；解码只认本值，异值按空档起步）。 */
   val SchemaVersion: Int = 1

@@ -12,7 +12,7 @@ import scala.util.Using
 /** Spawns a hook process, sends JSON via stdin, reads JSON from stdout. */
 object HookRunner:
 
-  private val logger = NebflowLogger.forName("nebflow.hooks")
+  private val logger = NebflowLogger.forName("stand.hooks")
 
   /**
    * Execute a single hook command.

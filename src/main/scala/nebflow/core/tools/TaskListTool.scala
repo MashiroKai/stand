@@ -123,7 +123,7 @@ object TaskListData:
 
 object TaskListStore:
 
-  private val logger = NebflowLogger.forName("nebflow.tasklist")
+  private val logger = NebflowLogger.forName("stand.tasklist")
 
   // ---- 状态常量（wire 格式唯一来源）----
   object Status:

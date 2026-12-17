@@ -46,7 +46,7 @@ final class ModelCatalog(private val entries: Map[String, CatalogEntry]):
 
 object ModelCatalog:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.model-catalog")
+  private val logger = NebflowLogger.forName("stand.llm.model-catalog")
 
   /** 打包种子资源名（`src/main/resources/model-catalog.json` → classpath 根）。 */
   val ResourceName = "model-catalog.json"

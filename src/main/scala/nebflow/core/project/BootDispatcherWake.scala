@@ -80,7 +80,7 @@ import nebflow.shared.{Defaults, NebflowLogger, PathUtil}
  *   自身也不写事件/标记、不触发（零残留、零半恢复态；回滚 = 置 false + 重启宿主）。
  */
 object BootDispatcherWake:
-  private val logger = NebflowLogger.forName("nebflow.project.boot-wake")
+  private val logger = NebflowLogger.forName("stand.project.boot-wake")
 
   /** 落盘标记 + 清单快照文件名（`<workspace>/.nebflow/boot-wake.json`）。 */
   val MarkerFileName: String = "boot-wake.json"
@@ -233,7 +233,7 @@ object BootDispatcherWake:
    * 本机 brain 根（设备路径不是本机盘路径，与挂载面存储锚同源）。
    */
   def nebflowDir(pd: ProjectDef): os.Path =
-    os.Path(ProjectStore.brainWorkspace(pd), PathUtil.dataRoot) / ".nebflow"
+    os.Path(ProjectStore.brainWorkspace(pd), PathUtil.dataRoot) / ".stand"
 
   def markerPath(pd: ProjectDef): os.Path = nebflowDir(pd) / MarkerFileName
 

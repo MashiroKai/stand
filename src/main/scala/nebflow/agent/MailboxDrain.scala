@@ -48,7 +48,7 @@ import nebflow.shared.{Message, MessageRole, NebflowLogger}
 private[agent] object MailboxDrain:
   import nebflow.agent.AgentActor.*
 
-  private val logger = NebflowLogger.forName("nebflow.agent.mailbox-drain")
+  private val logger = NebflowLogger.forName("stand.agent.mailbox-drain")
 
   /** 条目事件是否占用子代理批屏障槽（与 pendingEvents 同判据）。 */
   def isSubagentEvent(e: AgentCommand.ExternalEvent): Boolean = TurnBoundaryDrains.isSubagentResult(e)

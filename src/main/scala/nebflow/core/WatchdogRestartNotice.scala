@@ -15,7 +15,7 @@ import nebflow.shared.NebflowLogger
  */
 object WatchdogRestartNotice:
 
-  private val logger = NebflowLogger.forName("nebflow.core.WatchdogRestartNotice")
+  private val logger = NebflowLogger.forName("stand.core.WatchdogRestartNotice")
 
   val NoticeFileName: String = "watchdog-restart-notice.json"
   val ArchiveFileName: String = "watchdog-restart-notice.last.json"
