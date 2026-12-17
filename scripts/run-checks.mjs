@@ -158,9 +158,10 @@ export const CHECKS = [
   // 判据口径单源 = tests/card-mobile-fit-probe.mjs（与交付 sweep 同尺）。
   { name: 'card-mobile-fit', profiles: ['frontend'], timeoutMs: 300_000,
     argv: [process.execPath, 'tests/card-mobile-fit.spec.mjs'] },
-  // 光标色 + 文字选区高亮色防复活闸（2026-12-15 作者令回滚绿色）：身份绿
-  // --color-primary(#07c160) 必须同时钉住全局 caret（含表单控件高特异性兜底）
-  // 与 ::selection 底色，回滚落点文件输入面 caret 只许身份绿。
+  // 光标色 + 文字选区高亮色防复活闸（2026-12-15 作者令回滚绿色；2026-12-17 作者裁定
+  // 选区底色「C · 历史浅绿 42%」）：身份绿 --color-primary(#07c160) 钉住全局 caret
+  // （含表单控件高特异性兜底），::selection 底色钉死历史浅绿 --st-bubble-user 42% 浅染
+  // （可带同族身份绿 30% 回退），回滚落点文件输入面 caret 只许身份绿。
   nodeCheck('caret-selection-green', 'check-caret-selection-green'),
   nodeCheck('design-tokens', 'check-design-tokens'),
   // 全面板圆角令牌覆盖（2026-11-23 作者第三次点名「按钮是方的」）：全局扫描，任何未接令牌的
