@@ -338,10 +338,8 @@ const GLOBAL_MSG_TYPES = new Set([
   'remoteAgents',
   'dropbox-message', 'dropbox-file-response', 'dropbox-file-complete', 'dropbox-file-progress', 'dropbox-file-probe', 'dropbox-history', 'dropboxError',
   'friend_event',
-  // Project 域节点广播（#28 0b 契约 §2）：{type,project,nodeId,node}，无 sessionId，
-  // 是全应用级广播。入 GLOBAL 使 onmessage 路由不把他们当会话内事件（不 setActiveView
-  // 为 primary），保持当前视图；多个 onMessage 订阅者（projectTab / flowMapTab）都收。
-  'nodeCreated', 'nodeUpdated', 'nodeCompleted', 'nodeRemoved',
+  // Project 域节点广播（nodeCreated/nodeUpdated/nodeCompleted/nodeRemoved）已随
+  // #5195 节点引擎退役摘除（Step4）；同族项目级事件保留如下。
   // Project 域**项目级**事件（tabrealtime 批 2026-09-17，作者裁定 (b)/(e)）：
   //   projectCreated  {type,project,row{name,workspace,agentFile,description,createdAt},mounted}
   //   projectArchived {type,project,archivedAt}

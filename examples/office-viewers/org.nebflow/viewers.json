@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "viewers": [
+    {
+      "id": "pptx",
+      "name": "pptx",
+      "label": { "en": "Presentation (plugin)", "zh": "演示文稿（插件）" },
+      "extensions": [".pptx"],
+      "mimeTypes": ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+      "binary": true,
+      "priority": 100,
+      "entry": "viewers/pptx.html",
+      "permissions": ["file.read"],
+      "minEngine": "2026.12.0"
+    },
+    {
+      "id": "docx",
+      "name": "docx",
+      "label": { "en": "Word document (plugin)", "zh": "Word 文档（插件）" },
+      "extensions": [".docx"],
+      "mimeTypes": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+      "binary": true,
+      "priority": 100,
+      "entry": "viewers/docx.html",
+      "permissions": ["file.read"],
+      "minEngine": "2026.12.0"
+    },
+    {
+      "id": "xlsx",
+      "name": "xlsx",
+      "label": { "en": "Spreadsheet (plugin)", "zh": "电子表格（插件）" },
+      "extensions": [".xlsx"],
+      "mimeTypes": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+      "binary": true,
+      "priority": 100,
+      "entry": "viewers/xlsx.html",
+      "permissions": ["file.read"],
+      "minEngine": "2026.12.0"
+    }
+  ]
+}

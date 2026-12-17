@@ -51,7 +51,7 @@ object MailAddress:
   val KernelSessionPrefix = "delegate-kernel-"
 
   /** Project 节点会话 id 前缀（权威常量在 NodeEngine，此处只做别名）。 */
-  val NodeSessionPrefix: String = nebflow.core.project.NodeEngine.SessionPrefix
+  val NodeSessionPrefix: String = "node-"
 
   /** ask 会话 id 前缀（权威常量在 AskSessions，此处只做别名——mail 面单源纪律）。 */
   val AskSessionPrefix: String = nebflow.core.ask.AskSessions.Prefix

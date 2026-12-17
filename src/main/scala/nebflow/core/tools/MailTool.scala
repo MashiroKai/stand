@@ -979,19 +979,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
       val nodeRef = address.stripPrefix(NodePrefix).trim
       Some(
         if nodeRef.isEmpty then IO.pure(Left(ToolError(s"Malformed address '$address' — expected \"node:<节点id或名>\".")))
-        else if role == SenderRole.Delegate then
-          countMailUsage(
-            deliverToScopeNode(nodeRef, withChainAnnotation(message, chainId), imagePaths, ctx),
-            chainId,
-            ctx
-          )
-        else if role == SenderRole.Dispatcher then
-          countMailUsage(
-            deliverToNode(nodeRef, withChainAnnotation(message, chainId), imagePaths, ctx),
-            chainId,
-            ctx
-          )
-        else if role == SenderRole.Root then
+        else
           IO.pure(
             Left(
               ToolError(
@@ -1000,7 +988,6 @@ Delivery follows recipient state (there is no delivery parameter to set):
               )
             )
           )
-        else IO.pure(Left(outOfFaceError(address, role)))
       )
     else if address.startsWith(ProjectPrefix) then
       // Project-trigger 拆除：project 地址对**一切角色**都是显式拒绝（Mail 不再
@@ -1263,14 +1250,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
    * 吞错——真出偏差时 `NodeEngine` 侧 WARN 仍可观察）。
    */
   private def noteChainReferences(ctx: ToolContext, ids: List[String], faceId: String): IO[Unit] =
-    ctx.projectName.map(_.trim).filter(_.nonEmpty) match
-      case None => IO.unit
-      case Some(name) =>
-        ProjectRuntimeRegistry.get(name).flatMap {
-          case Some(rt) =>
-            ids.distinct.foldLeft(IO.unit)((acc, id) => acc *> rt.engine.noteChainReference(id, faceId))
-          case None => IO.unit
-        }
+    // 节点链台账已随节点引擎退役（#5195）：引用面计数不再有落点，保留钩子签名。
+    IO.unit
 
   /**
    * B2-x / R-17 + **chainmodel 批三 ①（chainmail）**：`chainId` **只校验、不落库**
@@ -1285,32 +1266,8 @@ Delivery follows recipient state (there is no delivery parameter to set):
    * 「未知也放行」。改造前口径 = 纯派生链集比对（零台账），旧号在链号重归后必然失效。
    */
   private[tools] def validateChainId(chainId: Option[String], ctx: ToolContext): IO[Either[ToolError, Option[String]]] =
-    chainId match
-      case None => IO.pure(Right(None: Option[String]))
-      case Some(id) =>
-        ctx.projectName match
-          case None => IO.pure(Right(Some(id): Option[String]))
-          case Some(projectName) =>
-            ProjectRuntimeRegistry.get(projectName).flatMap {
-              case None => IO.pure(Right(Some(id): Option[String])) // 项目未挂载：无链集可对，交投递侧报错
-              case Some(rt) =>
-                rt.engine.resolveMailChainId(id).flatMap {
-                  case Some(_) => IO.pure(Right(Some(id): Option[String]))
-                  case None =>
-                    // 错误路径才取「已知链」清单（避免每次成功校验都多一次全量派生）
-                    rt.engine.mailChainIds.map { ids =>
-                      Left(
-                        ToolError(
-                          s"Unknown chainId '$id' in project '$projectName' (MAIL_CHAIN_NOT_FOUND). " +
-                            s"Known chains: ${
-                                if ids.isEmpty then "(none registered)" else ids.toList.sorted.mkString(", ")
-                              }. " +
-                            "chainId is validated only — it is never persisted; omit it if the Mail does not belong to a batch."
-                        )
-                      )
-                    }
-                }
-            }
+    // 节点链台账已随节点引擎退役（#5195）：无链集可对，形态通过即放行（Step5 复核）。
+    IO.pure(Right(chainId))
 
   /**
    * 本会话作为发信方的**来源标注**（单点构造）：
@@ -1362,88 +1319,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
 
   end mailAttribution
 
-  /**
-   * 腿②（分发器 → 节点）：**复用引擎侧单点** `NodeEngine.sendNodeMessage`——三态判据
-   * 与三个错误码**不复制**（复制必然漂移）。注入 source 保持 `"system"`（D-3：
-   * 节点侧既有呈现零 UI 行为变化）；来源标注经 attribution 参数传（sender/
-   * senderTeam/eventType），节点会话蓝气泡顶栏因此可辨「来自谁」。
-   *
-   * S6=C（N1 刀3 · A5 双寻址）：地址 payload 升格为 `<id|name>`——解析单点 =
-   * [[NodeTools.resolveNodeRefIO]]（id 精确命中即止 → name 唯一 → 歧义显式列候选
-   * `CHAIN_ADDR_AMBIGUOUS` / 零命中 `CHAIN_NODE_NOT_FOUND`；活动区未命中兜归档区，
-   * 与 NodeEdit/NodeList/NodeCancel 三调用点同一判据源）。解析域 = 调用会话的
-   * per-project face（ctx.projectName，既有判定零改动）。
-   */
-  private def deliverToNode(
-    nodeRef: String,
-    message: String,
-    imagePaths: List[String],
-    ctx: ToolContext
-  ): IO[Either[ToolError, String]] =
-    // B6（静默丢修）：本腿结构上只能收字符串 ⇒ `images` 无承载面。
-    // 旧行为 = 静默丢（零报错、零投递）；现行为 = 显式拒绝（判据与文案见
-    // [[sameMachineVisionUnsupportedError]]）。
-    if imagePaths.nonEmpty then IO.pure(Left(sameMachineVisionUnsupportedError(s"node:$nodeRef", imagePaths.size)))
-    else
-      ctx.projectName match
-        case None | Some("") =>
-          IO.pure(
-            Left(
-              ToolError(
-                s"Cannot route to node '$nodeRef' — this session has no project context (the 'node:' leg resolves the project from the calling session)."
-              )
-            )
-          )
-        case Some(projectName) =>
-          ProjectRuntimeRegistry.get(projectName).flatMap {
-            case Some(rt) =>
-              NodeTools.resolveNodeRefIO(rt, nodeRef).flatMap {
-                case Left(err) => IO.pure(Left(ToolError(err)))
-                case Right(node) =>
-                  mailAttribution("info", ctx).flatMap { attribution =>
-                    rt.engine.sendNodeMessage(node.id, message, Some(attribution)).map(_.left.map(ToolError(_)))
-                  }
-              }
-            case None =>
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"Project '$projectName' is not mounted — cannot route to node '$nodeRef'. Re-mount / restart (projects mount at startup)."
-                  )
-                )
-              )
-          }
-
-  /**
-   * 腿②′（S6=C · N1 刀3 · v3 §7.2 ①授权面扩）：**delegate 会话 → 自己作用域链图**
-   * 的 `node:<id|name>` 腿。解析域 = [[NodeTools.resolveRuntime]]（delegate 会话只
-   * 解析自己作用域图——查无宿主 `DELEGATE_SCOPE_UNAVAILABLE` fail-closed、显式他项目
-   * `DELEGATE_SCOPE_FOREIGN`，与 NodeEdit/NodeList/NodeCancel 同一单点）；双寻址 =
-   * [[NodeTools.resolveNodeRefIO]]（A5 序，同上）。投递 = 同一引擎单点
-   * `sendNodeMessage`（三态判据 + `node-message` EventLog 审计皆现成，零第二实现）。
-   * 挂载面授权在 buildAllowedToolSet 尾段（本腿为工具内第二保险）。
-   */
-  private def deliverToScopeNode(
-    nodeRef: String,
-    message: String,
-    imagePaths: List[String],
-    ctx: ToolContext
-  ): IO[Either[ToolError, String]] =
-    if imagePaths.nonEmpty then IO.pure(Left(sameMachineVisionUnsupportedError(s"node:$nodeRef", imagePaths.size)))
-    else
-      NodeTools.resolveRuntime(None, ctx).flatMap {
-        case Left(err) => IO.pure(Left(ToolError(err)))
-        case Right(rt) =>
-          NodeTools.resolveNodeRefIO(rt, nodeRef).flatMap {
-            case Left(err) => IO.pure(Left(ToolError(err)))
-            case Right(node) =>
-              mailAttribution("info", ctx).flatMap { attribution =>
-                rt.engine.sendNodeMessage(node.id, message, Some(attribution)).map(_.left.map(ToolError(_)))
-              }
-          }
-      }
-
-  // 腿②″（root → 已登记 delegate 链节点）已随节点引擎退役删除。
+  // 腿②（分发器/delegate → 节点）已随节点引擎退役删除（#5195）。
 
   // ============================================================
   // kernel leg ("Delegate triggers kernels; Mail is demoted to communication"): the ONLY kernel address leg left is

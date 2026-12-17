@@ -427,8 +427,10 @@ async function runViewport(browser, { name, width, height, scheme }) {
   await page.waitForTimeout(300);
   const lvl1 = await page.evaluate(READ);
   const providers = [...new Set((engine.lastOptions?.models || []).map(m => String(m.ref).split('/')[0]))];
-  rec(`[${tag}] A2 一级=服务商列表（${providers.length} 家，无「默认模型」项）`,
-    lvl1.menu?.level === 'providers' && (lvl1.menu?.rows?.length || 0) === providers.length
+  // #4701 起，一级菜单首行恒为「跟随类别（默认）」（ref=''），其后才是服务商列表
+  rec(`[${tag}] A2 一级=跟随类别行+服务商列表（${providers.length} 家）`,
+    lvl1.menu?.level === 'providers' && (lvl1.menu?.rows?.length || 0) === providers.length + 1
+      && lvl1.menu?.rows?.[0]?.ref === ''
       && providers.every(p => (lvl1.menu?.rows || []).some(r => r.ref === p)),
     { menu: lvl1.menu, providers });
   await page.screenshot({ path: join(SHOTS, `${tag}-menu-l1.png`), animations: 'disabled' });

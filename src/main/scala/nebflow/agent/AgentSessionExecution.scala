@@ -11,7 +11,7 @@ import nebflow.agent.PromptSections.*
 import nebflow.core.*
 import nebflow.core.compact.*
 import nebflow.core.hooks.*
-import nebflow.core.project.{NodeRoles, ProjectRuntimeRegistry, ProjectStore}
+import nebflow.core.project.{ProjectRuntimeRegistry, ProjectStore}
 import nebflow.core.tools.*
 import nebflow.llm.kernel.KernelCallSites
 import nebflow.llm.{Fallback, TurnBudgetExceeded}
@@ -748,7 +748,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           new IllegalStateException("protected-runner-unavailable")
         ) *> IO.raiseWhen(
           state.pendingCompaction.nonEmpty || state.askMode.nonEmpty ||
-            state.session.sessionDevice.nonEmpty || state.isDispatcher || state.isFlowNode
+            state.session.sessionDevice.nonEmpty || state.isDispatcher
         )(
           new IllegalStateException("unsupported-execution-boundary")
         )
@@ -848,10 +848,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 buildToolList(
                   agentDef,
                   depth,
-                  runState.isFlowNode,
-                  projectBoardSession = runState.isDispatcher || runState.flowNodeId.isDefined,
-                  flowNodeSession = runState.flowNodeId.isDefined,
-                  flowNodeRole = runState.session.flowNodeRole,
                   isDispatcher = runState.isDispatcher,
                   delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(runState.sessionId),
                   askSession = nebflow.core.ask.AskSessions.isAskSession(runState.sessionId),
@@ -954,12 +950,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             baseAllowedTools = buildAllowedToolSet(
               freshDef,
               depth,
-              isFlowNode = stateForLlm.isFlowNode,
               isTeamLead = isTeamLead,
-              userFacingNode = stateForLlm.userFacingNode,
               guardrailsOn = guardrailsOn,
-              projectBoardSession = stateForLlm.isDispatcher || stateForLlm.flowNodeId.isDefined,
-              flowNodeSession = stateForLlm.flowNodeId.isDefined,
               isDispatcher = stateForLlm.isDispatcher,
               delegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
               askSession = nebflow.core.ask.AskSessions.isAskSession(stateForLlm.sessionId),
@@ -1012,7 +1004,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // Message-card reminder audience: user-facing chat sessions only (main/bot,
             // temp, ask, standalone root). Delegates / subagents / flow nodes / other
             // background sessions never receive the card mapping reminder (#5138).
-            isUserFacingChat = depth == 0 && !stateForLlm.isFlowNode &&
+            isUserFacingChat = depth == 0 &&
               !nebflow.shared.SessionScope.isBackgroundAgentSession(stateForLlm.sessionId.getOrElse(""))
             isMainBot = !isTempSession && (botRecordOpt.isDefined || freshDef.name == MainBotIdentity.Name)
             // Mounted-project list (progressive disclosure 2026-09-07): Nebula / Bot
@@ -1164,8 +1156,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               rulesMd = turnCtx.rulesMd,
               agentsMd = turnCtx.agentsMd,
               guardrailsOn = guardrailsOn,
-              isFlowNode = stateForLlm.isFlowNode,
-              userFacingNode = stateForLlm.userFacingNode,
               isTeamLead = isTeamLead,
               isMainBot = isMainBot,
               isTempSession = isTempSession,
@@ -1418,13 +1408,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                       buildToolPlan(
                         freshDef,
                         depth,
-                        stateForLlm.isFlowNode,
                         isTeamLead,
-                        userFacingNode = stateForLlm.userFacingNode,
                         guardrailsOn = guardrailsOn,
-                        projectBoardSession = stateForLlm.isDispatcher || stateForLlm.flowNodeId.isDefined,
-                        flowNodeSession = stateForLlm.flowNodeId.isDefined,
-                        flowNodeRole = stateForLlm.session.flowNodeRole,
                         isDispatcher = stateForLlm.isDispatcher,
                         delegateSession =
                           nebflow.core.delegate.DelegateSessions.isDelegateSession(stateForLlm.sessionId),
@@ -1611,7 +1596,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               requestId = Some(llmRequestId),
               ruleContext = nebflow.llm.ModelDecision.ruleContext(
                 stateForLlm.session.ruleKind,
-                stateForLlm.isFlowNode,
                 stateForLlm.isDispatcher,
                 stateForLlm.sessionId,
                 nebflow.core.delegate.DelegateRegistry.rawModeOf(stateForLlm.sessionId)
@@ -2007,12 +1991,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           val baseAllowedTools = buildAllowedToolSet(
             effectiveDef,
             depth,
-            state.isFlowNode,
             isTeamLead,
-            userFacingNode = state.userFacingNode,
             guardrailsOn = guardrailsOn,
-            projectBoardSession = state.isDispatcher || state.flowNodeId.isDefined,
-            flowNodeSession = state.flowNodeId.isDefined,
             isDispatcher = state.isDispatcher,
             delegateSession = delegateSession,
             askSession = askSession,
@@ -2264,19 +2244,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         // 进 ToolContext——TaskBoardTool 权限矩阵的引擎侧判定来源（不信客户端参数）；
         // projectName 同批接通既有空置字段（分发器/节点 spawn 注入 → 节点会话内
         // Node 系工具 project 缺省解析生效，证据 §6-2 空置历史就此终结）。
-        flowNodeId = state.session.flowNodeId,
         isDispatcher = state.session.isDispatcher,
-        // 节点角色（nrloop 一期 2026-09-12，B1 透传链第三段）：SessionContext.flowNodeRole
-        // → ToolContext.flowNodeRole——终态协议角色分支与 ProtocolFootnote
-        // 角色分支的引擎侧判据来源（不信客户端参数，与 flowNodeId 同款纪律）。
-        flowNodeRole = state.session.flowNodeRole,
         projectName = state.session.projectName,
-        // 链级抽象 P2（20260910 process-doc-chain-attribution spec §9.2 项 3）：
-        // 链身份随身份三元组同路透传——节点会话内的产出据此在过程文档**文件名
-        // 尾段**写链归属 `__<chainId>`（值 = spawn 时刻快照；正文零元数据头，
-        // 2026-09-11 作者裁定 R-3）。
-        // 分发器/非项目会话/孤立单节点分量 = None（与 payload chainId 同判据）。
-        flowChainId = state.session.flowChainId,
         // B5 缺口②（作者 2026-09-17 M-1 裁定，选项①）：会话初始 cwd 信号透传——
         // NodeEngine spawn 点置座椅路径（worktree 节点），其余会话 None。消费单点
         // = BashTool.initialDir（壳层 fail-closed 见 ShellSession.resolveCwdOrFail）。
@@ -2305,7 +2274,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           isUserFacingStandaloneBot(
             effectiveDef,
             depth,
-            state.isFlowNode,
             delegateSession,
             askSession,
             askGitViz
@@ -4429,12 +4397,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   protected def buildAllowedToolSet(
     agentDef: AgentDef,
     depth: Int = 0,
-    isFlowNode: Boolean = false,
     isTeamLead: Boolean = false,
-    userFacingNode: Boolean = false,
     guardrailsOn: Boolean = false,
-    projectBoardSession: Boolean = false,
-    flowNodeSession: Boolean = false,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
@@ -4540,32 +4504,14 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           !t.startsWith("mcp__") || t.startsWith(agentOwnPrefix) || prefixes.exists(t.startsWith) ||
             pluginPrefixes.exists(t.startsWith)
         )
-    // Flow nodes are isolated leaves: no delegation tools and no team task-board
-    // tools left (TeamTask* retired in the B2 batch; the SubTask tool name is inert
-    // after B3 — the blocking subagent entry point is `Subagent`, so only
-    // `Delegate` remains to strip). Mail stays available to team-category nodes.
+    // Flow agents have no Mail — flow nodes report their result as plain
+    // text output consumed by the executor (the structured FlowReport
+    // verdict channel retired 2026-09-06).
+    // Structurally defends against the 08-14 P0 root cause: a flow agent
+    // whose agent.json lists Mail (or uses "*") could block forever on a
+    // Mail ask (flow callers cannot receive background notifications).
     val categoryFiltered =
-      if isFlowNode then
-        val leafStripped = mcpFiltered - "Delegate"
-        // 轨道二 #5（专用化护栏，设计 §C1）：T1 flow worker 默认剥离面向用户
-        // 的展示类工具——引擎级剥离而非提示词恳求（deck-v6 实证：提示词约束在
-        // 错位人设下会被推翻）。即使 agent.json 显式声明也扣掉；userFacing:true
-        // 节点（白名单）豁免。策略=「写文件给下游」≠「Pop 给用户」。
-        // G8（2026-09-08 作者 gate，D6 spec §3.2）：AskUserQuestion 对本剥离链
-        // （isFlowNode 会话，项目节点同走此分支）豁免——节点提问有来源标注
-        // 「项目 · 节点」+ node-ask 留痕事件对分发器审计可见（F1F2 批同窗落地），
-        // 与「错位人设下表演性交付」风险面不同；Pop 仍剥（展示交付无留痕约束）。
-        // 不豁免的暗坑：guardrails 一开即静默收回提问工具，「开着开着不能问了」。
-        if guardrailsOn && !userFacingNode then
-          leafStripped -- (nebflow.core.Guardrails.FlowWorkerStrippedTools - "AskUserQuestion")
-        else leafStripped
-      // Flow agents have no Mail — flow nodes report their result as plain
-      // text output consumed by the executor (the structured FlowReport
-      // verdict channel retired 2026-09-06).
-      // Structurally defends against the 08-14 P0 root cause: a flow agent
-      // whose agent.json lists Mail (or uses "*") could block forever on a
-      // Mail ask (flow callers cannot receive background notifications).
-      else if agentDef.category == "flow" then mcpFiltered - "Mail"
+      if agentDef.category == "flow" then mcpFiltered - "Mail"
       else mcpFiltered
     // 阶段 2b Plugins（§B.6 内建工具授予）：org.nebflow/tools 申请的 builtin 工具
     // 追加在全部角色过滤之后——信任门审批是授权权威（§B.3 审批清单必审区块），
@@ -4587,7 +4533,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // team/Nebula 会话 flag=false 恒不挂（工具面 + 工具内身份拒绝双保险 §1d-4）。
     // Batch 1 (dispatcher + FlowMap removal): TaskBoard, isDispatcher AskUserQuestion, and
     // the retired node tool face (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
-    val _ = (projectBoardSession, delegateMode)
+    val _ = delegateMode
     val withDelegateFace = pluginGranted
     // S6=C（N1 刀3 · v3 §7.2 ①授权面扩＝创建者 delegate＋root）：delegate 会话挂
     // Mail——地址面经 MailTool.layeredRoute 分层判据收窄为自己作用域的
@@ -4647,7 +4593,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         boundDocTools ++ ledgerMcpTools ++ ledgerEngineTools ++ ledgerBuiltinTools
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
       then ordinary
-      else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
+      else if isUserFacingStandaloneBot(agentDef, depth, delegateSession, askSession, askGitViz) then
         ordinary + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + "ConversationSearch" ++ imagegenTools
       else ordinary
     // ── Finish（retire-report-block PR A）：执行面唯一收口工具 ──────────────────
@@ -4660,9 +4606,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val executorFace = FinishPolicy.isExecutorSession(
       Some(agentDef),
       depth,
-      None, // 工具面没有 parentRef；depth > 0 / delegateSession / flowNode 已覆盖全部受监督子会话
+      None, // 工具面没有 parentRef；depth > 0 / delegateSession 已覆盖全部受监督子会话
       sessionId,
-      isFlowNode || flowNodeSession,
       tempSession = tempSession,
       askSession = askSession,
       botSession = botSession
@@ -4708,13 +4653,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   private[agent] def isUserFacingStandaloneBot(
     agentDef: AgentDef,
     depth: Int,
-    isFlowNode: Boolean,
     delegateSession: Boolean,
     askSession: Boolean,
     askGitViz: Boolean
   ): Boolean =
     depth == 0 &&
-      !isFlowNode &&
       !delegateSession &&
       !askSession &&
       !askGitViz &&
@@ -4727,13 +4670,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   protected def buildToolList(
     agentDef: AgentDef,
     depth: Int = 0,
-    isFlowNode: Boolean = false,
     isTeamLead: Boolean = false,
-    userFacingNode: Boolean = false,
     guardrailsOn: Boolean = false,
-    projectBoardSession: Boolean = false,
-    flowNodeSession: Boolean = false,
-    flowNodeRole: Option[String] = None,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
@@ -4758,13 +4696,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       buildToolPlan(
         agentDef,
         depth,
-        isFlowNode,
         isTeamLead,
-        userFacingNode,
         guardrailsOn,
-        projectBoardSession,
-        flowNodeSession,
-        flowNodeRole,
         isDispatcher,
         delegateSession,
         askSession,
@@ -4796,13 +4729,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   protected def buildToolPlan(
     agentDef: AgentDef,
     depth: Int = 0,
-    isFlowNode: Boolean = false,
     isTeamLead: Boolean = false,
-    userFacingNode: Boolean = false,
     guardrailsOn: Boolean = false,
-    projectBoardSession: Boolean = false,
-    flowNodeSession: Boolean = false,
-    flowNodeRole: Option[String] = None,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
@@ -4825,12 +4753,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val allowedSet = buildAllowedToolSet(
       agentDef,
       depth,
-      isFlowNode,
       isTeamLead,
-      userFacingNode,
       guardrailsOn,
-      projectBoardSession,
-      flowNodeSession,
       isDispatcher,
       delegateSession,
       askSession,
@@ -4849,7 +4773,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 机制**。判据 = 身份装配单点 [[toolFaceIdentity]]（内部委托 [[isMainBot]] /
     // `NodeRoles`；禁在此内联第二份表达式），默认分支恒基础变体（fail-closed）。
     // 成员资格逐位不变，只有目标工具那一段 `description` 因身份不同。
-    val identity = AgentCore.toolFaceIdentity(agentDef, depth, flowNodeRole, isDispatcher)
+    val identity = AgentCore.toolFaceIdentity(agentDef, depth, isDispatcher)
     val allDefs = ToolRegistry.ALL_TOOLS.flatMap { td =>
       if !allowedSet.contains(td.name) then None
       else Some(AgentCore.schemaVariantFor(td, identity))

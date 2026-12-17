@@ -36,6 +36,9 @@ import {
 import { noteAuthRejected } from '../sessionGate.js';
 import { t } from '../i18n.js';
 import { isMdHtmlFile } from '../mdHtmlGate.js';
+// #5213：全量图谱是后台重数据（~10MB 冷建耗时长），走全局后台闸限并发+超时，
+// 不得把同源连接池占满导致用户点击请求排队。
+import { bgFetch } from '../bgFetch.js';
 // mermaid-md batch (2026-10-23): explicit hydration at the primary document
 // face (this viewer + wiki doc opens). The global observer in main.js covers
 // every other markdown face; this call is idempotent (state-attribute guard).
@@ -262,7 +265,7 @@ function wikiGraph() {
 
 async function fetchWikiGraph() {
   const { authHeaders } = await import('../flowHelpers.js');
-  const res = await fetch('/api/wiki/graph', { headers: { ...authHeaders() } });
+  const res = await bgFetch('/api/wiki/graph', { headers: { ...authHeaders() } }, { timeoutMs: 45_000 });
   if (!res.ok) {
     // #762 图谱 403 族：本函数有两条腿，纪律按 authgate 批（2026-10-22）分流——
     //   · 渲染腿（renderWikilinks，文档打开即跑）= 背景面：静默降级（链接留待

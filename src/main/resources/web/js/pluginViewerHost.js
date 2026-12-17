@@ -745,16 +745,21 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
 
   // Handshake: the injected bootstrap announces itself (__standViewerHello);
   // the host answers with the port transfer (__standViewerInit) and host.init.
-  const initPayload = {
-    protocolVersion: PROTOCOL_VERSION,
-    hostVersion: (/** @type {any} */ (window).__NF_CLIENT_VERSION__) || '',
-    locale: getLocale(),
-    theme: { tokens },
-    safeArea: { tokens: safeAreaTokens },
-    file: fileInfo,
-    viewer: { id: viewer.id, fullId: viewer.fullId, plugin, label: viewerLabel(viewer) },
-    permissions,
-  };
+  // Build the payload at handshake time (not when the frame is created): pane
+  // safe-area/theme observers may already have published updated tokens before
+  // the iframe announces itself, and a stale snapshot would overwrite them.
+  function buildInitPayload() {
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      hostVersion: (/** @type {any} */ (window).__NF_CLIENT_VERSION__) || '',
+      locale: getLocale(),
+      theme: { tokens },
+      safeArea: { tokens: safeAreaTokens },
+      file: fileInfo,
+      viewer: { id: viewer.id, fullId: viewer.fullId, plugin, label: viewerLabel(viewer) },
+      permissions,
+    };
+  }
   let initSent = false;
   function onFrameHello(ev) {
     if (!frameAlive || initSent) return;
@@ -764,8 +769,15 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
     initSent = true;
     try {
       if (iframe.contentWindow) {
+        // Re-read the pane right before announcing (bottom clearance may land
+        // between renderPluginViewer start and the iframe's first hello).
+        const fresh = collectSafeAreaTokens(pane);
+        if (JSON.stringify(fresh) !== JSON.stringify(safeAreaTokens)) {
+          safeAreaTokens = fresh;
+          safeAreaKey = JSON.stringify(fresh);
+        }
         iframe.contentWindow.postMessage({ __standViewerInit: true }, '*', [channel.port2]);
-        hostPort.postMessage({ v: PROTOCOL_VERSION, kind: 'host.init', payload: initPayload });
+        hostPort.postMessage({ v: PROTOCOL_VERSION, kind: 'host.init', payload: buildInitPayload() });
       }
     } catch (err) {
       showError(err);

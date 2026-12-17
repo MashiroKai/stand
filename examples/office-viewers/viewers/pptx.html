@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>演示文稿（插件查看器）</title>
+<style>
+  html, body { box-sizing: border-box; height: 100%; }
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--text, #1f2328);
+    background: var(--box, #f5f6f8);
+  }
+  .op-top {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 0 2px 8px;
+  }
+  .op-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .op-badge {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 6px;
+    color: var(--text-sub, #57606a);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .op-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .op-loading, .op-error { padding: 24px 16px; color: var(--text-sub, #57606a); text-align: center; width: 100%; }
+  .op-error { color: #c0392b; white-space: pre-wrap; }
+  .ppt-workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: 12px;
+    overflow: hidden;
+  }
+  .ppt-thumbs-drawer {
+    flex: 0 0 208px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 10px;
+    background: var(--surface, #ffffff);
+    overflow: hidden;
+  }
+  .ppt-thumbs-header {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line, #e1e4e8);
+    font-size: 12px;
+    color: var(--text-sub, #57606a);
+  }
+  .ppt-count-badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--box, #f5f6f8);
+    border: 1px solid var(--line, #d0d7de);
+    font-variant-numeric: tabular-nums;
+  }
+  .ppt-thumb-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ppt-thumb-item {
+    display: block;
+    width: 100%;
+    padding: 6px;
+    border: 1px solid var(--line, #e1e4e8);
+    border-radius: 8px;
+    background: var(--box, #f5f6f8);
+    color: var(--text, #1f2328);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ppt-thumb-item.is-active { border-color: var(--accent, #6b7cff); box-shadow: 0 0 0 1px var(--accent, #6b7cff); }
+  .ppt-thumb-item:focus-visible { outline: 2px solid var(--accent, #6b7cff); outline-offset: 1px; }
+  .ppt-thumb-mini {
+    aspect-ratio: 16 / 9;
+    border-radius: 5px;
+    padding: 7px;
+    background: var(--surface, #ffffff);
+    border: 1px solid var(--line, #e1e4e8);
+    overflow: hidden;
+  }
+  .ppt-thumb-mini-title { font-size: 10px; font-weight: 600; line-height: 1.25; max-height: 26px; overflow: hidden; }
+  .ppt-thumb-mini-lines { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .ppt-thumb-mini-bar { height: 3px; border-radius: 2px; background: var(--line, #d0d7de); }
+  .ppt-thumb-label { margin-top: 4px; font-size: 11px; color: var(--text-sub, #57606a); text-align: center; }
+  .ppt-stage-col {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .ppt-slide-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 20px 12px;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 10px;
+    background: var(--surface, #ffffff);
+    overflow: auto;
+  }
+  .ppt-slide-kicker { font-size: 10px; letter-spacing: .08em; color: var(--text-sub, #57606a); font-weight: 600; }
+  .ppt-slide-title { margin: 4px 0 12px; font-size: 21px; line-height: 1.3; }
+  .ppt-slide-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  .ppt-bullets { margin: 0; padding-left: 22px; }
+  .ppt-bullets li { margin: 6px 0; }
+  .ppt-media-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .ppt-media-row img { max-width: 100%; max-height: 320px; border-radius: 6px; border: 1px solid var(--line, #e1e4e8); }
+  .ppt-empty-hint { color: var(--text-sub, #57606a); }
+  .ppt-slide-footer {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line, #e1e4e8);
+    color: var(--text-sub, #57606a);
+    font-size: 12px;
+  }
+  .ppt-slide-docname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ppt-slide-pager { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+  .ppt-pager-btn {
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 7px;
+    background: var(--box, #f5f6f8);
+    color: var(--text, #1f2328);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .ppt-pager-btn:disabled { opacity: .45; cursor: default; }
+  .ppt-pager-btn:focus-visible { outline: 2px solid var(--accent, #6b7cff); outline-offset: 1px; }
+  .ppt-notes-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line, #d0d7de);
+    border-radius: 10px;
+    background: var(--box, #f5f6f8);
+    font-size: 12px;
+  }
+  .ppt-notes-bar[hidden] { display: none; }
+  .ppt-notes-label { flex: 0 0 auto; color: var(--text-sub, #57606a); padding-top: 2px; }
+  .ppt-notes-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    resize: none;
+    border: 0;
+    background: transparent;
+    color: var(--text, #1f2328);
+    font: inherit;
+    line-height: 1.5;
+    outline: none;
+  }
+  @media (max-width: 720px) {
+    .ppt-thumbs-drawer { display: none; }
+    .ppt-slide-frame { padding: 12px 14px 10px; }
+    .ppt-slide-title { font-size: 18px; }
+  }
+</style>
+</head>
+<body>
+  <header class="op-top">
+    <span class="op-badge">PPTX</span>
+    <span class="op-title" id="title">演示文稿</span>
+  </header>
+  <main class="op-main" id="main" aria-label="演示文稿内容">
+    <div class="op-loading" data-cv-hint="loading">加载 PPT 幻灯片中…</div>
+  </main>
+<script>
+(function () {
+  'use strict';
+  var api = window.__standViewer;
+  var titleEl = document.getElementById('title');
+  var mainEl = document.getElementById('main');
+  if (!api) { mainEl.textContent = 'Host bridge unavailable'; return; }
+
+  api.ready();
+  var fileName = 'presentation.pptx';
+  var objectUrls = [];
+
+  function fail(err) {
+    var msg = String((err && err.message) || err || 'render failed');
+    mainEl.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'op-error';
+    box.setAttribute('data-nf-error', '1');
+    box.textContent = msg;
+    mainEl.appendChild(box);
+    api.error({ message: msg });
+  }
+
+  function cleanup() {
+    objectUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+    objectUrls = [];
+  }
+
+  function readAllBytes(info) {
+    var CHUNK = 1024 * 1024;
+    function chunked() {
+      var parts = [];
+      var off = 0;
+      function next() {
+        return api.readFileChunk(off, CHUNK).then(function (res) {
+          var ab = res && res.data ? res.data : new ArrayBuffer(0);
+          if (ab.byteLength) { parts.push(new Uint8Array(ab)); off += ab.byteLength; }
+          if (ab.byteLength < CHUNK) {
+            var total = 0;
+            parts.forEach(function (p) { total += p.byteLength; });
+            var out = new Uint8Array(total);
+            var at = 0;
+            parts.forEach(function (p) { out.set(p, at); at += p.byteLength; });
+            return out.buffer;
+          }
+          return next();
+        });
+      }
+      return next();
+    }
+    if (info && info.size > 16 * 1024 * 1024) return chunked();
+    return api.readFullFile().then(function (res) {
+      if (res && res.data) return res.data;
+      if (res && typeof res.text === 'string') return new TextEncoder().encode(res.text).buffer;
+      throw new Error('empty presentation');
+    }).catch(function (err) {
+      if (/16MB|too large|readFileChunk/i.test(String((err && err.message) || err))) return chunked();
+      throw err;
+    });
+  }
+
+  /* ── minimal OOXML (zip + XML) parser, mirrors viewers/pptx.js ── */
+  function readUint16LE(u8, off) { return u8[off] | (u8[off + 1] << 8); }
+  function readUint32LE(u8, off) { return (u8[off] | (u8[off + 1] << 8) | (u8[off + 2] << 16) | (u8[off + 3] << 24)) >>> 0; }
+
+  async function inflateRaw(bytes) {
+    var ds = new DecompressionStream('deflate-raw');
+    var writer = ds.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    var ab = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(ab);
+  }
+
+  function parseZipDirectory(u8) {
+    var eocd = -1;
+    var minOff = Math.max(0, u8.length - 65557);
+    for (var i = u8.length - 22; i >= minOff; i--) {
+      if (u8[i] === 0x50 && u8[i + 1] === 0x4b && u8[i + 2] === 0x05 && u8[i + 3] === 0x06) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('无效的 PPTX 压缩包');
+    var totalEntries = readUint16LE(u8, eocd + 10);
+    var cdOffset = readUint32LE(u8, eocd + 16);
+    var decoder = new TextDecoder('utf-8');
+    var entries = new Map();
+    var off = cdOffset;
+    for (var n = 0; n < totalEntries && off + 46 <= u8.length; n++) {
+      if (readUint32LE(u8, off) !== 0x02014b50) break;
+      var method = readUint16LE(u8, off + 10);
+      var compSize = readUint32LE(u8, off + 20);
+      var nameLen = readUint16LE(u8, off + 28);
+      var extraLen = readUint16LE(u8, off + 30);
+      var commentLen = readUint16LE(u8, off + 32);
+      var localOff = readUint32LE(u8, off + 42);
+      var name = decoder.decode(u8.subarray(off + 46, off + 46 + nameLen));
+      entries.set(name, { method: method, compSize: compSize, localOff: localOff });
+      off += 46 + nameLen + extraLen + commentLen;
+    }
+    return entries;
+  }
+
+  async function readZipEntryBytes(u8, entries, name) {
+    var meta = entries.get(name);
+    if (!meta) return null;
+    var method = meta.method, compSize = meta.compSize, localOff = meta.localOff;
+    if (readUint32LE(u8, localOff) !== 0x04034b50) return null;
+    var nameLen = readUint16LE(u8, localOff + 26);
+    var extraLen = readUint16LE(u8, localOff + 28);
+    var dataStart = localOff + 30 + nameLen + extraLen;
+    var slice = u8.subarray(dataStart, dataStart + compSize);
+    if (method === 0) return slice;
+    if (method === 8) return inflateRaw(slice);
+    throw new Error('不支持的压缩方式: ' + method);
+  }
+
+  async function readZipEntryText(u8, entries, name) {
+    var bytes = await readZipEntryBytes(u8, entries, name);
+    if (!bytes) return null;
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function resolveRelTarget(basePath, target) {
+    if (!target) return '';
+    if (target.charAt(0) === '/') return target.slice(1);
+    var baseParts = basePath.split('/').slice(0, -1);
+    var relParts = target.split('/');
+    var out = baseParts.slice();
+    relParts.forEach(function (seg) {
+      if (!seg || seg === '.') return;
+      if (seg === '..') out.pop(); else out.push(seg);
+    });
+    return out.join('/');
+  }
+
+  function parseRelsXml(xmlText) {
+    var map = new Map();
+    if (!xmlText) return map;
+    var doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    var rels = doc.getElementsByTagName('Relationship');
+    for (var i = 0; i < rels.length; i++) {
+      var el = rels[i];
+      var id = el.getAttribute('Id') || '';
+      var type = el.getAttribute('Type') || '';
+      var target = el.getAttribute('Target') || '';
+      if (id && target) map.set(id, { type: type, target: target });
+    }
+    return map;
+  }
+
+  function extractParagraphTexts(containerEl) {
+    var paras = [];
+    var pNodes = containerEl.getElementsByTagNameNS('*', 'p');
+    for (var i = 0; i < pNodes.length; i++) {
+      var tNodes = pNodes[i].getElementsByTagNameNS('*', 't');
+      var line = '';
+      for (var j = 0; j < tNodes.length; j++) line += tNodes[j].textContent || '';
+      var trimmed = line.trim();
+      if (trimmed) paras.push(trimmed);
+    }
+    return paras;
+  }
+
+  async function parsePptxDeck(arrayBuffer) {
+    var u8 = new Uint8Array(arrayBuffer);
+    var entries = parseZipDirectory(u8);
+    var presXml = await readZipEntryText(u8, entries, 'ppt/presentation.xml');
+    var presRelsXml = await readZipEntryText(u8, entries, 'ppt/_rels/presentation.xml.rels');
+    var presRels = parseRelsXml(presRelsXml);
+
+    var slidePaths = [];
+    if (presXml) {
+      var doc = new DOMParser().parseFromString(presXml, 'application/xml');
+      var sldIds = doc.getElementsByTagNameNS('*', 'sldId');
+      for (var i = 0; i < sldIds.length; i++) {
+        var rid = sldIds[i].getAttribute('r:id') || sldIds[i].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+        var rel = rid ? presRels.get(rid) : null;
+        if (rel) slidePaths.push(resolveRelTarget('ppt/presentation.xml', rel.target));
+      }
+    }
+    if (!slidePaths.length) {
+      slidePaths = Array.from(entries.keys())
+        .filter(function (k) { return /^ppt\/slides\/slide\d+\.xml$/i.test(k); })
+        .sort(function (a, b) {
+          var na = Number((a.match(/(\d+)/) || [0, 0])[1] || 0);
+          var nb = Number((b.match(/(\d+)/) || [0, 0])[1] || 0);
+          return na - nb;
+        });
+    }
+
+    var slides = [];
+    for (var idx = 0; idx < slidePaths.length; idx++) {
+      var slidePath = slidePaths[idx];
+      var slideXml = await readZipEntryText(u8, entries, slidePath);
+      var slideFile = slidePath.split('/').pop();
+      var relsPath = 'ppt/slides/_rels/' + slideFile + '.rels';
+      var slideRels = parseRelsXml(await readZipEntryText(u8, entries, relsPath));
+      var title = '';
+      var bullets = [];
+      var images = [];
+      if (slideXml) {
+        var sdoc = new DOMParser().parseFromString(slideXml, 'application/xml');
+        var spNodes = sdoc.getElementsByTagNameNS('*', 'sp');
+        for (var si = 0; si < spNodes.length; si++) {
+          var sp = spNodes[si];
+          var ph = sp.getElementsByTagNameNS('*', 'ph')[0];
+          var phType = ph ? (ph.getAttribute('type') || '') : '';
+          var paras = extractParagraphTexts(sp);
+          if (!paras.length) continue;
+          if (!title && (phType === 'title' || phType === 'ctrTitle')) title = paras.join(' ');
+          else bullets.push.apply(bullets, paras);
+        }
+        if (!title && bullets.length) title = bullets.shift();
+        var blips = sdoc.getElementsByTagNameNS('*', 'blip');
+        for (var bi = 0; bi < blips.length; bi++) {
+          var embed = blips[bi].getAttribute('r:embed') || blips[bi].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+          var irel = embed ? slideRels.get(embed) : null;
+          if (!irel) continue;
+          var mediaPath = resolveRelTarget(slidePath, irel.target);
+          var imgBytes = await readZipEntryBytes(u8, entries, mediaPath);
+          if (!imgBytes) continue;
+          var ext = (mediaPath.split('.').pop() || 'png').toLowerCase();
+          var mime = (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : ext === 'svg' ? 'image/svg+xml' : 'image/' + ext;
+          var url = URL.createObjectURL(new Blob([imgBytes], { type: mime }));
+          objectUrls.push(url);
+          images.push(url);
+        }
+      }
+      var notes = '';
+      var relsArr = Array.from(slideRels.values());
+      for (var ri = 0; ri < relsArr.length; ri++) {
+        if (!relsArr[ri].type.endsWith('/notesSlide')) continue;
+        var notesPath = resolveRelTarget(slidePath, relsArr[ri].target);
+        var notesXml = await readZipEntryText(u8, entries, notesPath);
+        if (notesXml) {
+          var ndoc = new DOMParser().parseFromString(notesXml, 'application/xml');
+          var nsp = ndoc.getElementsByTagNameNS('*', 'sp');
+          for (var ni = 0; ni < nsp.length; ni++) {
+            var nph = nsp[ni].getElementsByTagNameNS('*', 'ph')[0];
+            if (nph && nph.getAttribute('type') === 'body') { notes = extractParagraphTexts(nsp[ni]).join('\n'); break; }
+          }
+          if (!notes && nsp.length > 1) notes = extractParagraphTexts(nsp[1]).join('\n');
+        }
+        break;
+      }
+      slides.push({ index: idx + 1, title: title || ('第 ' + (idx + 1) + ' 页'), bullets: bullets, images: images, notes: notes });
+    }
+    return slides;
+  }
+
+  function buildUi(slides) {
+    mainEl.innerHTML = '';
+    var workspace = document.createElement('div');
+    workspace.className = 'ppt-workspace';
+
+    var drawer = document.createElement('aside');
+    drawer.className = 'ppt-thumbs-drawer';
+    drawer.setAttribute('aria-label', '幻灯片缩略图目录');
+    var header = document.createElement('div');
+    header.className = 'ppt-thumbs-header';
+    var hLabel = document.createElement('span');
+    hLabel.textContent = '幻灯片目录';
+    var countBadge = document.createElement('span');
+    countBadge.className = 'ppt-count-badge';
+    header.appendChild(hLabel);
+    header.appendChild(countBadge);
+    var thumbList = document.createElement('div');
+    thumbList.className = 'ppt-thumb-list';
+    drawer.appendChild(header);
+    drawer.appendChild(thumbList);
+
+    var stageCol = document.createElement('div');
+    stageCol.className = 'ppt-stage-col';
+    var slideFrame = document.createElement('div');
+    slideFrame.className = 'ppt-slide-frame';
+    var kicker = document.createElement('div');
+    kicker.className = 'ppt-slide-kicker';
+    var titleEl = document.createElement('h2');
+    titleEl.className = 'ppt-slide-title';
+    var body = document.createElement('div');
+    body.className = 'ppt-slide-body';
+    var footer = document.createElement('div');
+    footer.className = 'ppt-slide-footer';
+    var docName = document.createElement('span');
+    docName.className = 'ppt-slide-docname';
+    var pager = document.createElement('div');
+    pager.className = 'ppt-slide-pager';
+    var prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'ppt-pager-btn';
+    prevBtn.setAttribute('data-ppt-nav', 'prev');
+    prevBtn.setAttribute('aria-label', '上一页');
+    prevBtn.textContent = '‹';
+    var pageEl = document.createElement('span');
+    pageEl.className = 'ppt-slide-page';
+    var nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'ppt-pager-btn';
+    nextBtn.setAttribute('data-ppt-nav', 'next');
+    nextBtn.setAttribute('aria-label', '下一页');
+    nextBtn.textContent = '›';
+    pager.appendChild(prevBtn);
+    pager.appendChild(pageEl);
+    pager.appendChild(nextBtn);
+    footer.appendChild(docName);
+    footer.appendChild(pager);
+    slideFrame.appendChild(kicker);
+    slideFrame.appendChild(titleEl);
+    slideFrame.appendChild(body);
+    slideFrame.appendChild(footer);
+
+    var notesBar = document.createElement('div');
+    notesBar.className = 'ppt-notes-bar';
+    var notesLabel = document.createElement('span');
+    notesLabel.className = 'ppt-notes-label';
+    notesLabel.textContent = '演讲备注';
+    var notesInput = document.createElement('textarea');
+    notesInput.className = 'ppt-notes-input';
+    notesInput.rows = 2;
+    notesInput.readOnly = true;
+    notesInput.placeholder = '本页无演讲备注';
+    notesBar.appendChild(notesLabel);
+    notesBar.appendChild(notesInput);
+
+    stageCol.appendChild(slideFrame);
+    stageCol.appendChild(notesBar);
+    workspace.appendChild(drawer);
+    workspace.appendChild(stageCol);
+    mainEl.appendChild(workspace);
+
+    var currentIdx = 0;
+
+    function renderSlide() {
+      var s = slides[currentIdx];
+      countBadge.textContent = (currentIdx + 1) + ' / ' + slides.length;
+      kicker.textContent = 'SLIDE ' + String(currentIdx + 1).padStart(2, '0');
+      titleEl.textContent = s.title;
+      docName.textContent = fileName;
+      pageEl.textContent = '第 ' + (currentIdx + 1) + ' 页 / 共 ' + slides.length + ' 页';
+      prevBtn.disabled = currentIdx <= 0;
+      nextBtn.disabled = currentIdx >= slides.length - 1;
+      notesInput.value = s.notes || '';
+      notesInput.placeholder = s.notes ? '' : '本页无演讲备注';
+      notesBar.hidden = !s.notes;
+
+      body.innerHTML = '';
+      if (s.bullets.length) {
+        var ul = document.createElement('ul');
+        ul.className = 'ppt-bullets';
+        s.bullets.forEach(function (b) {
+          var li = document.createElement('li');
+          li.textContent = b;
+          ul.appendChild(li);
+        });
+        body.appendChild(ul);
+      }
+      if (s.images.length) {
+        var row = document.createElement('div');
+        row.className = 'ppt-media-row';
+        s.images.forEach(function (u) {
+          var img = document.createElement('img');
+          img.src = u;
+          img.alt = '';
+          row.appendChild(img);
+        });
+        body.appendChild(row);
+      }
+      if (!body.childNodes.length) {
+        var hint = document.createElement('p');
+        hint.className = 'ppt-empty-hint';
+        hint.textContent = '（当前页无正文文本）';
+        body.appendChild(hint);
+      }
+
+      thumbList.innerHTML = '';
+      slides.forEach(function (slide, idx) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ppt-thumb-item' + (idx === currentIdx ? ' is-active' : '');
+        var mini = document.createElement('div');
+        mini.className = 'ppt-thumb-mini';
+        var miniTitle = document.createElement('div');
+        miniTitle.className = 'ppt-thumb-mini-title';
+        miniTitle.textContent = slide.title;
+        var lines = document.createElement('div');
+        lines.className = 'ppt-thumb-mini-lines';
+        var b1 = document.createElement('div');
+        b1.className = 'ppt-thumb-mini-bar';
+        b1.style.width = '82%';
+        var b2 = document.createElement('div');
+        b2.className = 'ppt-thumb-mini-bar';
+        b2.style.width = '58%';
+        lines.appendChild(b1);
+        lines.appendChild(b2);
+        mini.appendChild(miniTitle);
+        mini.appendChild(lines);
+        var label = document.createElement('div');
+        label.className = 'ppt-thumb-label';
+        var labSpan = document.createElement('span');
+        labSpan.textContent = '第 ' + (idx + 1) + ' 页';
+        label.appendChild(labSpan);
+        btn.appendChild(mini);
+        btn.appendChild(label);
+        btn.addEventListener('click', function () { currentIdx = idx; renderSlide(); });
+        thumbList.appendChild(btn);
+      });
+    }
+
+    prevBtn.addEventListener('click', function () { if (currentIdx > 0) { currentIdx--; renderSlide(); } });
+    nextBtn.addEventListener('click', function () { if (currentIdx < slides.length - 1) { currentIdx++; renderSlide(); } });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') { if (currentIdx > 0) { currentIdx--; renderSlide(); } }
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') { if (currentIdx < slides.length - 1) { currentIdx++; renderSlide(); } }
+    });
+    renderSlide();
+  }
+
+  function renderLegacy() {
+    mainEl.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'ppt-workspace';
+    var frame = document.createElement('div');
+    frame.className = 'ppt-slide-frame';
+    var title = document.createElement('h2');
+    title.className = 'ppt-slide-title';
+    title.textContent = fileName;
+    var body = document.createElement('div');
+    body.className = 'ppt-slide-body';
+    var hint = document.createElement('p');
+    hint.className = 'ppt-empty-hint';
+    hint.textContent = '旧版 .ppt 二进制格式暂不支持内嵌预览，请使用 Canvas 右上角「打开方式」在本地 PowerPoint / WPS 中打开查看。';
+    body.appendChild(hint);
+    frame.appendChild(title);
+    frame.appendChild(body);
+    box.appendChild(frame);
+    mainEl.appendChild(box);
+  }
+
+  function loadAndRender() {
+    var info = {};
+    api.getFileInfo().then(function (i) {
+      info = i || {};
+      fileName = info.name || fileName;
+      titleEl.textContent = fileName;
+      return readAllBytes(info);
+    }).then(function (buf) {
+      var magic = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+      var isZip = magic[0] === 0x50 && magic[1] === 0x4b;
+      if (!isZip) {
+        renderLegacy();
+        api.rendered({ title: fileName, format: 'ppt', legacy: true });
+        return;
+      }
+      return parsePptxDeck(buf).then(function (slides) {
+        if (!slides.length) slides.push({ index: 1, title: fileName, bullets: ['此演示文稿暂无幻灯片内容'], images: [], notes: '' });
+        buildUi(slides);
+        api.rendered({ title: fileName, format: 'pptx', slides: slides.length });
+      });
+    }).catch(fail);
+  }
+
+  if (typeof api.onInit === 'function') api.onInit(loadAndRender);
+  else fail('Host init channel missing');
+  if (typeof api.onDispose === 'function') {
+    api.onDispose(function () { cleanup(); mainEl.innerHTML = ''; });
+  }
+})();
+</script>
+</body>
+</html>

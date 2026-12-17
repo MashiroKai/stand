@@ -411,10 +411,12 @@ test('⑦ 判定式单点（bgOrphanRowKeys 一个函数）且组头文案 = loc
   expect(defs).toBe(1);
   expect(calls).toBe(2); // 定义处 1 + 唯一调用点（bgRowPlan）1
   // 归置锚只有一个写点（构造器单点，渲染分支不许各写一份）——判面 = 代码行
-  // （注释里叙旧提到锚名不算写点，与 terms spec H5 的 codeOnly 同口径）。
+  // （注释里叙旧提到锚名不算写点，与 terms spec H5 的 codeOnly 同口径；
+  // hasAttribute('data-bg-orphan-group') 这类读点不是写点，剔除后再计数）。
   const codeOnly = src
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+    .split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n')
+    .replace(/hasAttribute\('data-bg-orphan-group'\)/g, '');
   console.log('[⑦ anchor writes] ' + (codeOnly.split('data-bg-orphan="1"').length - 1));
   expect(codeOnly.split('data-bg-orphan="1"').length - 1).toBe(1);
   expect(codeOnly.split('data-bg-orphan-group').length - 1).toBe(1);

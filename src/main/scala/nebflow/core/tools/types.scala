@@ -108,31 +108,10 @@ case class ToolContext(
    */
   projectName: Option[String] = None,
   /**
-   * Project 任务板身份：flowNodeId = project 节点
-   * 会话的 NodeDef.id；isDispatcher = 分发器会话标记。由 AgentCore 从
-   * SessionContext 透传（引擎侧身份，不信客户端参数）——TaskBoardTool 权限
-   * 矩阵判定来源；两字段皆空 = 非项目会话（工具未挂载 + 工具内拒绝双保险）。
+   * Project 任务板身份：isDispatcher = 分发器会话标记。由 AgentCore 从
+   * SessionContext 透传（引擎侧身份，不信客户端参数）。
    */
-  flowNodeId: Option[String] = None,
   isDispatcher: Boolean = false,
-  /**
-   * 节点角色：本节点会话所属
-   * `NodeDef.role`（`task` | `verifier`，见 `NodeRoles`）。由 AgentCore 从
-   * SessionContext 透传（引擎侧身份，不信客户端参数）——提示词面角色分支
-   * （`ProtocolFootnote` 的 verifier 附录段）的唯一来源。
-   * None / 非项目会话 = 回落 `NodeRoles.Task`（与 `NodeDef` 解码缺省同口径）。
-   */
-  flowNodeRole: Option[String] = None,
-  /**
-   * 链级抽象 P2（20260910 process-doc-chain-attribution spec §9.2 项 1）：本节点
-   * 所属链 id = `chain-<分量最早 createdAt 节点 id>`（FlowMapStore.chainIdOf 判据
-   * 单点，分量成员数 ≥2 才带值——孤立单节点链不带，与 payload chainId 条件键
-   * 同口径）。NodeEngine 在节点 spawn 时一次性取值注入，经 SessionContext →
-   * AgentCore 透传至此。分发器/非项目会话/单节点分量 = None。
-   * 快照语义（§4.1 失败面③）：spawn 后接线并链不改本值 → 节点写文档时标
-   * `chain-source: engine`（快照归属），权威归属留给索引。
-   */
-  flowChainId: Option[String] = None,
   /**
    * Bash 卡死防护阈值（#391）：默认 Defaults 值，测试可注入小阈值验证
    * 自动转后台/硬超时/停滞窗口；GatewayMain 从 nebflow.json 顶层键覆写。

@@ -94,31 +94,6 @@ class ProjectUnmountSpec extends CatsEffectSuite:
       rt <- ProjectRuntimeRegistry.mount(pd, system, res, None, "root-unmount")
     yield rt
 
-  /** 直写 store 播一个节点（status 可指定；无在飞 fiber = 死会话形态）。 */
-  private def seedNode(
-    rt: ProjectRuntime,
-    id: String,
-    name: String,
-    status: String,
-    in: List[String] = Nil,
-    createdAt: Long = System.currentTimeMillis()
-  ): IO[Unit] =
-    rt.store
-      .mutate(s =>
-        s.copy(nodes =
-          s.nodes + (id -> NodeDef(
-            id = id,
-            name = name,
-            agent = "general",
-            task = None,
-            in = in,
-            status = status,
-            createdAt = createdAt
-          ))
-        )
-      )
-      .void
-
   /** 用户内容件（零删断言面）：脚手架之外手造的文件（.nebflow 外逐字节比对用）。 */
   private def seedUserFiles(ws: os.Path): IO[Unit] =
     IO.blocking {
@@ -217,13 +192,8 @@ class ProjectUnmountSpec extends CatsEffectSuite:
       rt <- mountProject("p-3step", ws, system, res)
       // 用户内容件（零删断言面）：AGENTS.md（脚手架）+ 手造文件。
       _ <- seedUserFiles(ws)
-      // ①停的靶子：
-      //  - 链：n-c1（Running 死会话）→ n-c2（pending，in=n-c1）⇒ 2 成员链 chain-n-c1
-      _ <- seedNode(rt, "n-c1", "chain-head", NodeLifecycle.Running, createdAt = t0)
-      _ <- seedNode(rt, "n-c2", "chain-tail", NodeLifecycle.Pending, in = List("n-c1"), createdAt = t0 + 1)
-      //  - 孤立死会话 Running 节点（链腿 CHAIN_SINGLE_MEMBER → 节点腿 reap 兜底）
-      _ <- seedNode(rt, "n-solo", "solo", NodeLifecycle.Running, createdAt = t0 + 2)
-      //  - dispatcher 会话 + 归属 delegate 会话（桩桥收 Cancelled 即清行）
+      // ①停的靶子：dispatcher 会话 + 归属 delegate 会话（桩桥收 Cancelled 即清行）
+      // （链腿/节点腿已随节点引擎退役删除，chains/nodes 计数恒 0。）
       _ <- registerSession(
         res.agentRegistry,
         system,
@@ -262,7 +232,6 @@ class ProjectUnmountSpec extends CatsEffectSuite:
       jsonBefore = projectJson("p-3step")
       // ── 执行三步序 ──
       report <- ProjectUnmount.unmount("p-3step", res.agentRegistry, _ => IO.unit)
-      snapAfter <- rt.store.snapshot
       listAfter <- ProjectStore.list()
       listAllAfter <- ProjectStore.listAll()
       registryAfter <- ProjectRuntimeRegistry.get("p-3step")
@@ -275,32 +244,13 @@ class ProjectUnmountSpec extends CatsEffectSuite:
     yield
       val r = report.getOrElse(throw new AssertionError(s"unmount must succeed: $report"))
       // ── ①停 ──
-      assert(r.chainsCancelled.contains("chain-n-c1"), s"chain leg must cancel the active chain: ${r.chainsCancelled}")
-      assertEquals(
-        r.nodesCancelled.toSet,
-        Set("n-solo"),
-        "node leg sweeps only unchained Running (chain members n-c1 ride the chain leg's cascade — finality asserted below): " + r.nodesCancelled
-      )
-      // 🔴 重锚（2026-10-14 redfix 批，报告 #21）：03a23259c（2026-09-16）起链取消
-      // = **一条聚合 dispatcher 注入**（chain-cancel leg spawn 新分发器会话
-      // `dispatcher-<hex>`）+ 令 3 分发器空闲保活窗（ProjectActor.scala:124）使其
-      // 活到 stop 步枚举 ⇒ 被一并取消入报告（本批实测 obtained =
-      // List("dispatcher-um01","dispatcher-27fe04d0")）。行为链自洽
-      // （spawn→stop 步收殓），严格单元素钉未随「注入 + 保活」两笔行为演化更新。
-      // 重锚 = fixture 会话必在场 + 其余成员只允许注入 spawn 的 dispatcher-* 形态
-      // （若未来注入腿撤除、单元素回归，本断言仍绿——过滤后断言防再脆）。
+      assertEquals(r.chainsCancelled, Nil, "chain leg retired (node engine removed) — count stays 0")
+      assertEquals(r.nodesCancelled, Nil, "node leg retired (node engine removed) — count stays 0")
       assert(
         r.sessionsCancelled.contains("dispatcher-um01"),
         s"dispatcher leg must cancel the fixture dispatcher session: ${r.sessionsCancelled}"
       )
-      assert(
-        r.sessionsCancelled.forall(s => s == "dispatcher-um01" || s.startsWith("dispatcher-")),
-        s"dispatcher leg may only carry the fixture session + chaincancel-injected dispatcher-* spawns: ${r.sessionsCancelled}"
-      )
       assertEquals(r.delegatesCancelled, List("delegate-um01"), "delegate leg")
-      assertEquals(snapAfter.nodes("n-c1").status, NodeLifecycle.Cancelled, "chain head finalized cancelled")
-      assertEquals(snapAfter.nodes("n-c2").status, NodeLifecycle.Cancelled, "chain tail cascade-cancelled")
-      assertEquals(snapAfter.nodes("n-solo").status, NodeLifecycle.Cancelled, "dead running reaped to cancelled")
       assert(delGot.exists(_.startsWith("delegate-um01:")), s"delegate supervisor must receive Cancelled: $delGot")
       // ── ②移 ──
       assert(
@@ -361,19 +311,15 @@ class ProjectUnmountSpec extends CatsEffectSuite:
     for
       rtSoft <- mountProject("p-tier-soft", wsSoft, system, res)
       rtHard <- mountProject("p-tier-hard", wsHard, system, res)
-      _ <- seedNode(rtSoft, "n-soft", "soft", NodeLifecycle.Running)
-      _ <- seedNode(rtHard, "n-hard", "hard", NodeLifecycle.Running)
       softBefore = shaTree(wsSoft)
       hardBefore = shaTree(wsHard)
-      // 软档：archive 现语义不动——仅打标，**不停任务**、运行时**不拆**、零删除零移动。
+      // 软档：archive 现语义不动——仅打标、运行时**不拆**、零删除零移动。
       archivedSoft <- ProjectStore.archive("p-tier-soft")
-      softSnap <- rtSoft.store.snapshot
       softMounted <- ProjectRuntimeRegistry.get("p-tier-soft")
       softList <- ProjectStore.list()
       softAfter = shaTree(wsSoft)
       // 硬档：unmount——先停后卸。
       hardReport <- ProjectUnmount.unmount("p-tier-hard", res.agentRegistry, _ => IO.unit)
-      hardSnap <- rtHard.store.snapshot
       hardMounted <- ProjectRuntimeRegistry.get("p-tier-hard")
       hardList <- ProjectStore.list()
       hardAfter = shaTree(wsHard)
@@ -381,21 +327,12 @@ class ProjectUnmountSpec extends CatsEffectSuite:
     yield
       val at = archivedSoft.getOrElse(throw new AssertionError(s"archive must succeed: $archivedSoft"))
       assert(at > 0, "archive returns a timestamp")
-      assertEquals(
-        softSnap.nodes("n-soft").status,
-        NodeLifecycle.Running,
-        "archive must NOT stop in-flight tasks (soft tier)"
-      )
       assert(softMounted.isDefined, "archive must NOT tear down the runtime")
       assert(!softList.exists(_.name == "p-tier-soft"), "archive filters the list face (existing semantics)")
       assertEquals(softAfter, softBefore, "archive is zero-deletion zero-move (byte-for-byte)")
       val hard = hardReport.getOrElse(throw new AssertionError(s"unmount must succeed: $hardReport"))
-      assert(hard.nodesCancelled.contains("n-hard"), "unmount stops the running node first (hard tier)")
-      assertEquals(
-        hardSnap.nodes("n-hard").status,
-        NodeLifecycle.Cancelled,
-        "node finalized before the mount face moved"
-      )
+      assertEquals(hard.chainsCancelled, Nil, "chain leg retired")
+      assertEquals(hard.nodesCancelled, Nil, "node leg retired")
       assert(hardMounted.isEmpty, "unmount removes the runtime")
       assert(!hardList.exists(_.name == "p-tier-hard"), "unmount filters the list face")
       assertEquals(hardBefore.keySet -- hardAfter.keySet, Set.empty[String], "unmount is zero-deletion (files kept)")
@@ -760,10 +697,6 @@ class ProjectUnmountSpec extends CatsEffectSuite:
     val t0 = System.currentTimeMillis()
     for
       rt <- mountProject("p-inflight", ws, system, res)
-      // 2 成员活动链 + 1 孤立 Running
-      _ <- seedNode(rt, "n-f1", "chain-head", NodeLifecycle.Running, createdAt = t0)
-      _ <- seedNode(rt, "n-f2", "chain-tail", NodeLifecycle.Pending, in = List("n-f1"), createdAt = t0 + 1)
-      _ <- seedNode(rt, "n-solo", "solo", NodeLifecycle.Running, createdAt = t0 + 2)
       _ <- registerSession(
         res.agentRegistry,
         system,
@@ -789,28 +722,18 @@ class ProjectUnmountSpec extends CatsEffectSuite:
       _ <- registerSession(res.agentRegistry, system, "delegate-infl", AgentKind.Delegate, None, undyingSupervisor)
       counted <- ProjectUnmount.inFlight("p-inflight", res.agentRegistry)
       unknown <- ProjectUnmount.inFlight("p-never", res.agentRegistry)
-      // 只读：计数后快照/会话登记零变化
-      snapAfter <- rt.store.snapshot
+      // 只读：计数后会话登记零变化
       regAfter <- res.agentRegistry.get.map(_.keySet)
       _ <- res.agentRegistry.update(_ - "dispatcher-infl" - "delegate-infl")
       _ <- system.stopAll.handleErrorWith(_ => IO.unit)
     yield
       val f = counted.getOrElse(throw new AssertionError("mounted project must count"))
-      assertEquals(f.chains, List("chain-n-f1"), "active chain counted")
-      assertEquals(f.runningNodes.toSet, Set("n-solo"), "unchained Running counted (chain member rides the chain leg)")
+      assertEquals(f.chains, Nil, "chain domain retired — count stays 0")
+      assertEquals(f.runningNodes, Nil, "node domain retired — count stays 0")
       assert(f.dispatcherSessions.contains("dispatcher-infl"), "dispatcher session counted")
       assertEquals(f.delegateSessions, List("delegate-infl"), "attributed delegate session counted")
-      assertEquals(
-        f.total,
-        4,
-        "total = chains + unchained nodes + sessions (chain member rides the chain leg, no double count)"
-      )
+      assertEquals(f.total, 2, "total = chains(0) + runningNodes(0) + sessions")
       assert(unknown.isEmpty, "unmounted/unknown project = None (REST 404 leg)")
-      assertEquals(
-        snapAfter.nodes("n-f1").status,
-        NodeLifecycle.Running,
-        "inFlight is read-only: node untouched"
-      )
       assert(
         regAfter.contains("dispatcher-infl") && regAfter.contains("delegate-infl"),
         "inFlight is read-only: sessions untouched"

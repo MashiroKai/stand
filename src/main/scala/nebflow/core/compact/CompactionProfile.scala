@@ -52,7 +52,7 @@ object CompactionProfile:
       // New-architecture sessions first: prefix contract from
       // ProjectActor.DispatcherSessionPrefix / NodeEngine.SessionPrefix.
       if sessionId.exists(_.startsWith(nebflow.core.project.ProjectActor.DispatcherSessionPrefix)) then Dispatcher
-      else if sessionId.exists(_.startsWith(nebflow.core.project.NodeEngine.SessionPrefix)) then ProjectNode
+      else if sessionId.exists(_.startsWith("node-")) then ProjectNode
       else Worker
     else Worker
 end CompactionProfile

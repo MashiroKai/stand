@@ -240,6 +240,8 @@ export class ChatView {
       viewGen: this._paginationGen,
       activeRequestId: null,
       activeRequestCursor: null,
+      lastTimedOutRequestId: null,
+      lastTimedOutCursor: null,
       activeRequestTimer: null,
       retryTimer: null,
       retryCount: 0,
