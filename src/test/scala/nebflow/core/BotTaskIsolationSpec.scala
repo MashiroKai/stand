@@ -63,6 +63,41 @@ class BotTaskIsolationSpec extends FunSuite:
     assert(!BotTaskIsolation.matchesScope(None, "bot-sess-bot-b", Some("bot-default"), Some("main-legacy-sess"), bots))
   }
 
+  test("sessionOwnerBotId attributes every session to exactly one bot (meta > roster > prefix > default)") {
+    // Explicit SessionMeta.botId wins (temp sessions bound to a bot included)
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("temp-x", Some(" bot-b "), bots), "bot-b")
+    // Roster session id match
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("bot-sess-bot-a", None, bots), "bot-a")
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("main-legacy-sess", None, bots), "bot-default")
+    // Prefix fallback for a bot missing from the roster
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("bot-sess-ghost", None, bots), "ghost")
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("bot:bot-z", None, bots), "bot-z")
+    // Root / legacy / unknown sessions belong to the platform default bot
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("some-root", None, bots), "bot-default")
+    assertEquals(BotTaskIsolation.sessionOwnerBotId("", None, bots), "bot-default")
+  }
+
+  test("taskOwnerBotId + isOwnedBy isolate tasks strictly by ownership") {
+    val taskA = EventTask.create(
+      title = "A",
+      content = "A",
+      targetSessionId = "unused",
+      kind = EventTaskKind.Scheduled,
+      triggerSpec = EventTriggerSpec.Scheduled(1700000000000L, None),
+      botId = Some("bot-a")
+    )
+    val legacyOnBotB = taskA.copy(id = "legacy-b", botId = None, targetSessionId = "bot-sess-bot-b")
+    val legacyRoot = taskA.copy(id = "legacy-root", botId = None, targetSessionId = "legacy-root")
+    assertEquals(BotTaskIsolation.taskOwnerBotId(taskA, bots), "bot-a")
+    assertEquals(BotTaskIsolation.taskOwnerBotId(legacyOnBotB, bots), "bot-b")
+    assertEquals(BotTaskIsolation.taskOwnerBotId(legacyRoot, bots), "bot-default")
+    assert(BotTaskIsolation.isOwnedBy(taskA, "bot-a", bots))
+    assert(!BotTaskIsolation.isOwnedBy(taskA, "bot-b", bots))
+    assert(!BotTaskIsolation.isOwnedBy(taskA, "bot-default", bots))
+    assert(BotTaskIsolation.isOwnedBy(legacyRoot, "bot-default", bots))
+    assert(!BotTaskIsolation.isOwnedBy(legacyRoot, "bot-a", bots))
+  }
+
   test("EventTask codecs remain backward-compatible without botId") {
     val et = EventTask.create(
       title = "Check CI",

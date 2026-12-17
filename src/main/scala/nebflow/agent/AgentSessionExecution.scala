@@ -1183,7 +1183,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // pending（基线不动），下个真用户轮照常提示。
                 suppressContextReminders = isCompactTurn || isAskTurn,
                 // F-2 M1/M3：计数键 = 设备**成员集合**（与 `devInfo` 同帧的读数）。
-                deviceMemberKey = deviceMemberKey
+                deviceMemberKey = deviceMemberKey,
+                // #5168 自动任务按 Bot 隔离：待执行提醒只纳入归属本会话 Bot 的任务。
+                sessionBotId = Some(botRecordOpt.map(_.id).getOrElse(BotTaskIsolation.DefaultBotId))
               )
             // 消息身份牌宣告（msgtokens 批 2026-11-02）：真用户轮把本条消息的牌经
             // 请求级 reminder 下发（context 族——非持久化，compact/ask 轮被下方注入闸

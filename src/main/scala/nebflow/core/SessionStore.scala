@@ -216,8 +216,18 @@ object SessionStore:
   val PreviewLoadConcurrency: Int =
     concurrencyProp("nebflow.session.previewConcurrency", 4)
 
-  /** Bounded last-preview cache entries (id → (revision key, preview)). */
-  val PreviewCacheMaxEntries: Int = 512
+  /**
+   * Bounded last-preview cache entries (id → (revision key, preview)).
+   * #5161: each entry is a tiny snippet + key (hundreds of bytes), while real
+   * session lists carry ~900 bot/temp sessions. A 512 cap thrashed on every
+   * session-list refresh (first entries evicted before the scan wrapped →
+   * constant recompute + preview count drift). 4096 fits a full list with
+   * headroom and stays under ~2MB heap.
+   */
+  val PreviewCacheMaxEntries: Int = 4096
+
+  /** UI messages fetched per backward page while locating the session preview. */
+  private val PreviewPageSize: Int = 50
 
 end SessionStore
 
@@ -2801,18 +2811,74 @@ class SessionStore(
         uiCacheState.get.map(st => Some((mtime, size, st.revisionOf(sessionId))))
     }
 
-  private def computeLastUiPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
-    getHistoryPage(sessionId, 10, None).map { case (msgs, _, _, _) =>
-      msgs.reverseIterator
-        .collectFirst {
-          case ai: UiMessage.Ai if ai.text.trim.nonEmpty =>
-            (ai.text, if ai.timestamp > 0L then ai.timestamp else fallbackTimestamp)
-          case u: UiMessage.User if u.text.trim.nonEmpty =>
-            (u.text, if u.timestamp > 0L then u.timestamp else fallbackTimestamp)
-          case u: UiMessage.User if u.attachments.nonEmpty =>
-            ("[附件]", if u.timestamp > 0L then u.timestamp else fallbackTimestamp)
+  /**
+   * One preview candidate from a single UI message (newest-first scan helper).
+   * System/tool/ask frames are skipped; sanitized-empty snippets are skipped too
+   * so an earlier message with real text still wins.
+   */
+  private def previewOfUiMessage(m: UiMessage, fallbackTimestamp: Long): Option[(String, Long)] =
+    val rawAndTs: Option[(String, Long)] = m match
+      case ai: UiMessage.Ai if ai.text.trim.nonEmpty =>
+        Some((ai.text, if ai.timestamp > 0L then ai.timestamp else fallbackTimestamp))
+      case u: UiMessage.User if u.text.trim.nonEmpty =>
+        Some((u.text, if u.timestamp > 0L then u.timestamp else fallbackTimestamp))
+      case u: UiMessage.User if u.attachments.nonEmpty =>
+        Some(("[附件]", if u.timestamp > 0L then u.timestamp else fallbackTimestamp))
+      case _ => None
+    rawAndTs.flatMap { case (raw, ts) =>
+      val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
+      if snippet.nonEmpty then Some((snippet, ts)) else None
+    }
+
+  private def previewFromUiMessages(msgs: List[UiMessage], fallbackTimestamp: Long): Option[(String, Long)] =
+    msgs.reverseIterator.map(previewOfUiMessage(_, fallbackTimestamp)).collectFirst { case Some(hit) => hit }
+
+  private val SystemReminderBlock = "(?is)<system-reminder\\b[^>]*>[\\s\\S]*?</system-reminder>".r
+
+  /**
+   * Last-resort preview source when the rendering history (`<id>.ui.json`) has
+   * frames but no user/assistant text frame (e.g. compaction-status-only tails):
+   * the session transcript (`<id>.json`) still holds the real conversation.
+   * Streams element-by-element via [[JsonArrayStream]] so memory stays bounded.
+   */
+  private def lastTranscriptPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    IO.blocking {
+      val f = sessionFile(sessionId)
+      if !os.exists(f) then None
+      else
+        var found: Option[(String, Long)] = None
+        JsonArrayStream.foreach(f) { j =>
+          j.as[Message] match
+            case Right(msg) if msg.role == MessageRole.User || msg.role == MessageRole.Assistant =>
+              val raw = SystemReminderBlock.replaceAllIn(msg.textContent, " ")
+              if raw.trim.nonEmpty then
+                val snippet = nebflow.shared.PreviewPlainText.toSnippet(raw, 80)
+                if snippet.nonEmpty then
+                  found = Some((snippet, if msg.timestamp > 0L then msg.timestamp else fallbackTimestamp))
+            case _ => ()
         }
-        .map { case (raw, ts) => (nebflow.shared.PreviewPlainText.toSnippet(raw, 80), ts) }
+        found
+    }.handleErrorWith(_ => IO.pure(None))
+
+  /**
+   * Preview computation for one session (#5161): walk the rendering history
+   * BACKWARD page by page until a user/ai text frame is found — never just the
+   * last 10 frames (compaction adds long runs of system frames at the tail, so
+   * a fixed window returned None for healthy sessions whose history is
+   * readable). Pages only until the first hit (usually the first page); when
+   * the whole UI history has no chat text, fall back to the transcript.
+   */
+  private def computeLastUiPreview(sessionId: String, fallbackTimestamp: Long): IO[Option[(String, Long)]] =
+    def searchPage(before: Option[Int]): IO[Option[(String, Long)]] =
+      getHistoryPage(sessionId, SessionStore.PreviewPageSize, before).flatMap { case (msgs, _, offset, hasMore) =>
+        previewFromUiMessages(msgs, fallbackTimestamp) match
+          case hit @ Some(_) => IO.pure(hit)
+          case None if hasMore && offset > 0 => searchPage(Some(offset))
+          case None => IO.pure(None)
+      }
+    searchPage(None).flatMap {
+      case hit @ Some(_) => IO.pure(hit)
+      case None => lastTranscriptPreview(sessionId, fallbackTimestamp)
     }
 
   private def loadUiMessages(id: String): IO[List[UiMessage]] =

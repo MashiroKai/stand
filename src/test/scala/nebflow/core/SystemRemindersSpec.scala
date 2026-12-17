@@ -2,7 +2,7 @@ package nebflow.core
 
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.core.eventtask.EventTaskStore
+import nebflow.core.eventtask.{EventTask, EventTaskKind, EventTaskStore, EventTriggerSpec}
 import nebflow.shared.{Message, MessageRole}
 
 /**
@@ -193,6 +193,48 @@ class SystemRemindersSpec extends FunSuite:
 
   private def freshTaskStore(): EventTaskStore =
     new EventTaskStore(os.temp.dir() / "scheduled-tasks")
+
+  test("schedule reminder is bot-scoped: foreign-bot pending tasks never enter this bot's reminder (#5168)"):
+    val taskStore = freshTaskStore()
+    val now = System.currentTimeMillis()
+    def task(id: String, botId: Option[String]): EventTask =
+      EventTask(
+        id = id,
+        title = id,
+        content = s"reminder-$id",
+        targetSessionId = "sess-root",
+        kind = EventTaskKind.Scheduled,
+        triggerSpec = EventTriggerSpec.Scheduled(now + 600000L),
+        nextTriggerAt = Some(now + 600000L),
+        createdAt = now,
+        updatedAt = now,
+        botId = botId
+      )
+    (
+      taskStore.create(task("t-default", Some("bot-default"))) *>
+        taskStore.create(task("t-b", Some("bot-b"))) *>
+        taskStore.create(task("t-legacy", None))
+    ).unsafeRunSync()
+    val scoped = SystemReminders
+      .collectAllIO(
+        isUserTurn = true,
+        taskStore = taskStore,
+        sessionId = Some("sess-root"),
+        isMainBot = true,
+        sessionBotId = Some("bot-default")
+      )
+      .unsafeRunSync()
+    val content = scoped.find(_.category == "schedule").map(_.content).getOrElse(fail(s"expected schedule reminder: $scoped"))
+    assert(content.contains("t-default"), content)
+    assert(content.contains("t-legacy"), content)
+    assert(!content.contains("t-b"), s"foreign bot task leaked into reminder: $content")
+    val unscoped = SystemReminders
+      .collectAllIO(isUserTurn = true, taskStore = taskStore, sessionId = Some("sess-root"), isMainBot = true)
+      .unsafeRunSync()
+    assert(
+      unscoped.find(_.category == "schedule").exists(_.content.contains("t-b")),
+      "legacy callers without sessionBotId keep unscoped behavior"
+    )
 
   test("devices reminder is neither logged nor emitted on compact/ask turns"):
     SystemReminders.DeviceChangeCount.reset()
