@@ -458,3 +458,108 @@ final class LiveSessionRegistrySpec extends FunSuite:
       Left(TakeoverRejectReason.GenerationMismatch)
     )
   }
+
+  test("#5102 liveView: 轮询登记不刷活跃钟；touchActive 出现、TTL 到期消失、invalidate 立即清空") {
+    var clock = 1_000_000L
+    val reg = new LiveSessionRegistry(now = () => clock)
+    reg.registerTarget(
+      owner = "owner-a",
+      taskSessionId = "sess-1",
+      kind = LiveKind.Cu,
+      deviceId = "local",
+      targetKey = "hwnd:1:pid:2:start:3",
+      agentName = Some("Bot"),
+      title = "Notepad",
+      canObserve = true,
+      canTakeover = false,
+      touchActive = false
+    )
+    val idle = reg.liveViewForOwner("owner-a", Some(Set("sess-1")))
+    assert(!idle.visible)
+    assertEquals(idle.count, 0)
+    assertEquals(idle.targets.map(t => (t.active, t.viewable)), List((false, true)))
+
+    assert(reg.touchActive(LiveKind.Cu, "sess-1", "local", "hwnd:1:pid:2:start:3"))
+    val active = reg.liveViewForOwner("owner-a", Some(Set("sess-1")))
+    assert(active.visible)
+    assertEquals(active.count, 1)
+    assertEquals(active.kinds, List("cu"))
+    assertEquals(active.targets.head.label, "Notepad")
+
+    // CU TTL 90s：到期后降 active=false，按钮自然回落 S0。
+    clock += 90_000L
+    assert(reg.liveViewForOwner("owner-a").visible)
+    clock += 1L
+    assert(!reg.liveViewForOwner("owner-a").visible)
+
+    // 再次 touch ⇒ 恢复；invalidateTarget ⇒ 投影不再返回该目标（无残留）。
+    assert(reg.touchActive(LiveKind.Cu, "sess-1", "local", "hwnd:1:pid:2:start:3"))
+    assert(reg.liveViewForOwner("owner-a").visible)
+    reg.invalidateTarget(LiveKind.Cu, "sess-1", "local", "hwnd:1:pid:2:start:3", "TARGET_GONE")
+    val gone = reg.liveViewForOwner("owner-a")
+    assert(!gone.visible)
+    assertEquals(gone.targets, Nil)
+  }
+
+  test("#5102 BU: 浏览器页签聚合去重 + 在途接管请求算活跃 + 关闭路径按 targetKey/前缀失效") {
+    val reg = new LiveSessionRegistry(now = () => 2_000_000L)
+    val pageA = "b1:tab-a"
+    val pageB = "b1:tab-b"
+    for (k <- List(pageA, pageB)) {
+      reg.registerTarget(
+        "owner-a",
+        "sess-1",
+        LiveKind.Bu,
+        "local",
+        k,
+        Some("Agent"),
+        s"Page $k",
+        canObserve = true,
+        canTakeover = false,
+        touchActive = false
+      )
+    }
+    // 浏览器动词开始：按前缀刷新该浏览器会话的所有页签（一次调用命中 2 槽，不新增条目）
+    assertEquals(reg.touchByPrefix(LiveKind.Bu, "sess-1", "local", "b1:"), 2)
+    val view = reg.liveViewForOwner("owner-a", Some(Set("sess-1")))
+    assertEquals(view.count, 2)
+    assertEquals(view.kinds, List("bu"))
+    assertEquals(view.targets.map(_.session).distinct, List(Some("b1")))
+    assertEquals(view.targets.map(_.tabId).toSet, Set[Option[String]](Some("tab-a"), Some("tab-b")))
+
+    // 同一目标再次刷新：原地命中同槽，条目数不变（聚合不新增入口）
+    assertEquals(reg.touchByPrefix(LiveKind.Bu, "sess-1", "local", "b1:"), 2)
+    assertEquals(reg.liveViewForOwner("owner-a").count, 2)
+
+    // 按页签失效（browser_tabs_close / closeCanvasTab）：只少一条，另一条保留
+    reg.invalidateByTargetKey(LiveKind.Bu, pageA, "TAB_CLOSED")
+    val afterOne = reg.liveViewForOwner("owner-a")
+    assertEquals(afterOne.count, 1)
+    assertEquals(afterOne.targets.map(_.targetKey), List(pageB))
+
+    // 浏览器关闭按前缀失效：全部清空（A11 无残留）
+    reg.invalidateByTargetPrefix(LiveKind.Bu, "b1:", "BROWSER_CLOSED")
+    val empty = reg.liveViewForOwner("owner-a")
+    assert(!empty.visible)
+    assertEquals(empty.targets, Nil)
+
+    // 在途接管请求在场 ⇒ 即使未 touch 也判 active
+    reg.registerTarget(
+      "owner-a",
+      "sess-1",
+      LiveKind.Bu,
+      "local",
+      pageB,
+      Some("Agent"),
+      "Page B",
+      pendingAskHostId = Some("ask-1"),
+      canObserve = true,
+      canTakeover = true,
+      touchActive = false
+    )
+    assert(reg.liveViewForOwner("owner-a", Some(Set("sess-1"))).visible)
+
+    // 会话终态批量失效
+    assertEquals(reg.invalidateForTaskSession("sess-1", "SESSION_ENDED"), 1)
+    assert(!reg.liveViewForOwner("owner-a").visible)
+  }

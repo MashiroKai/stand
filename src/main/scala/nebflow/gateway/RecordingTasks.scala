@@ -119,6 +119,7 @@ class RecordingTasks(
   def resumeOnBoot(): IO[Unit] =
     for
       _ <- AudioTranscode.sweepOrphanTmp()
+      _ <- RecordingCaptureStore.sweepExpired()
       cfg <- engineConfig()
       recs <- RecordingStore.list()
       active = recs.filterNot(_.status.isTerminal)

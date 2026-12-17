@@ -22,6 +22,20 @@ object LiveSessions:
    */
   @volatile var localAnchorSub: () => IO[Option[String]] = () => IO.pure(None)
 
+  /**
+   * BU 关闭路径的 live target 即时清理（#5102 · 设计稿 §2.2 / A11）：页签关闭失效单条
+   * （targetKey = `<bSession>:<tabId>`），浏览器会话关闭失效该会话全部页签（前缀 `<bSession>:`）。
+   * 不依赖 owner/taskSessionId，调用面（BrowserSessions）只需知道浏览器会话名与页签 id。
+   */
+  def invalidateBrowserTab(bSession: String, tabId: String, reasonCode: String = "TAB_CLOSED"): Unit =
+    val b = bSession.trim
+    val t = tabId.trim
+    if b.nonEmpty && t.nonEmpty then registry.invalidateByTargetKey(LiveKind.Bu, s"$b:$t", reasonCode)
+
+  def invalidateBrowserSession(bSession: String, reasonCode: String = "BROWSER_CLOSED"): Unit =
+    val b = bSession.trim
+    if b.nonEmpty then registry.invalidateByTargetPrefix(LiveKind.Bu, s"$b:", reasonCode)
+
   /** 引擎侧（无 WS 请求上下文）的 live target owner key：与 WS 门同一条 [[ownerKey]]。 */
   def engineOwnerKey: IO[String] = localAnchorSub().map(sub => ownerKey(sub, None))
 
