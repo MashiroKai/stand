@@ -254,5 +254,13 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
 
     val nebulaTpl = nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate
     assert(!nebulaTpl.contains("Card tool is retired"), "PromptCatalog must not claim Card tool is retired")
+    assert(!nebulaTpl.contains("main sessions only"), "PromptCatalog must not carry stale 'main sessions only' Card wording")
+    assert(nebulaTpl.contains("Bot and Temp sessions only"), "PromptCatalog Card audience must match Bot+Temp")
+    val cardDesc = cardTool.description
+    assert(
+      !cardDesc.contains("Mail(address=\"kernel\""),
+      "Card workflow must not route material through the retired kernel Mail leg"
+    )
+    assert(cardDesc.contains("Delegate(task="), "Card workflow must point at the current Delegate dispatch entry")
 
 end CardToolReviveFaceSpec

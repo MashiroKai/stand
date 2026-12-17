@@ -28,8 +28,9 @@ import nebflow.shared.PathUtil
  *   100-199  — fixed foundational sections (env info)
  *   350      — 文档溯源规范（唯一权威面，always）
  *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isMainBot）
- *   376      — SendMessage/Pop 边界（Nebula 根会话 only，条件 isMainBot；同源
- *              单点文本 = [[nebflow.shared.Defaults.SendMessageScopeRule]]）
+ *   376      — SendMessage/Pop 边界（同时持有 SendMessage + Pop 两件工具的会话，
+ *              条件 [[sendMessagePopBoundaryAudience]]；同源单点文本 =
+ *              [[nebflow.shared.Defaults.SendMessageScopeRule]]）
  *   377      — 密钥教义（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.SecretsRule]]）
  *   378      — 引牌教义（所有 agent 会话，always；同源单点文本 =
@@ -392,6 +393,18 @@ object PromptSections:
   def presentationSectionAudience(ctx: PromptContext): Boolean =
     presentationSessionKind(ctx).exists(presentationAudienceKinds.contains)
 
+  /**
+   * order-376 SendMessage/Pop 边界段的受众判据（#5222 对齐实际持工具面）。
+   *
+   * 同时持有 SendMessage 与 Pop 两件工具的会话才注入：Bot（主 Bot / 驻留 Bot，
+   * 工具面 = BotOrchestrationTools）与 Temp（普通 / 宠物 / 绑定文档，
+   * `AskSessions.TempSessionAllowedTools`）都含两件；Canvas 文档会话
+   * （`ask-*` / `ask-gv-*`，`AskSessions.AllowedTools` 去 Pop）只有 SendMessage
+   * 无 Pop ⇒ 不注入；delegate / subagent 等后台会话两件皆无 ⇒ 不注入。
+   */
+  def sendMessagePopBoundaryAudience(ctx: PromptContext): Boolean =
+    ctx.availableTools.contains("SendMessage") && ctx.availableTools.contains("Pop")
+
   // 交接口径收紧（作者 2026-12-12 19:46 令「约束一下 temp 的提示词 只在用户明确要求交接
   // 的时候才交接」）：本段此前把「需要改代码 / 实现测试 / 部署 / 长跑编排」列为**并列**
   // 的主动转交理由，等于把执行类问题默认交出去。现改为**用户明确要求是唯一触发条件**，
@@ -491,21 +504,23 @@ object PromptSections:
     ),
 
     // --- SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10
-    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：条件 isMainBot ⇒
-    // 唯一注入面 = 根 Nebula 会话（SendMessage 的机制固定携带者 = Root 静态集，
-    // 正是会误用 SendMessage 给用户发渠道消息/文件的那张面）。段体逐字引用
-    // [[nebflow.shared.Defaults.SendMessageScopeRule]]；与 FriendMessageTool
-    // description 的 Scope 节、NebulaPromptTemplate Tool surface 行同口径并存
-    // （工具面 = 调用边界，本段 = 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
+    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：#5222 对齐注入面 ——
+    // 条件 = 同时持有 SendMessage 与 Pop 两件工具的会话（单点判据
+    // [[sendMessagePopBoundaryAudience]]：Bot 主/驻留 + Temp 普通/宠物/绑定文档；
+    // Canvas 文档会话 ask-*/ask-gv-* 只有 SendMessage 无 Pop、delegate/subagent
+    // 两件皆无 ⇒ 不注入）。段体逐字引用 [[nebflow.shared.Defaults.SendMessageScopeRule]]
+    // （2026-10-31 作者裁定一字不改）；与 FriendMessageTool description 的 Scope 节、
+    // NebulaPromptTemplate Tool surface 行同口径并存（工具面 = 调用边界，本段 =
+    // 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
     PromptSection(
       376,
-      condition = ctx => ctx.isMainBot,
+      condition = ctx => sendMessagePopBoundaryAudience(ctx),
       body = nebflow.shared.Defaults.SendMessageScopeRule
     ),
 
     // --- 密钥教义（密钥能力三件套批 B 件，作者令 2026-11-01「agent/分发器提示词
-    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-376 的
-    // root-only 刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
+    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-376（仅持
+    // SendMessage+Pop 两件工具的会话）刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
     // 写进 brief、节点在 Bash 里消费它），纪律只护根会话等于没护。段体逐字引用
     // [[nebflow.shared.Defaults.SecretsRule]]（同源单点，勿复制改写）；机制细节
     // 的单一权威 = AskUserQuestion 工具 description（引牌不引文）。段序 377 =

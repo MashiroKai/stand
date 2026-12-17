@@ -602,11 +602,13 @@ class PopToolSpec extends FunSuite:
         assertEquals(buf.size, 0)
       case Right(ok) => fail(s"must be denied before input validation, got Right($ok)")
 
-  test("description states the Nebula-only contract, the node delivery protocol and the pop-upgrade faces"):
+  test("description states the real Bot+Temp authorization, canvas-doc exclusion and the pop-upgrade faces"):
     val d = PopTool.description
-    assert(d.contains("Nebula-exclusive"), "exclusivity must be stated")
-    assert(d.contains("POP_NEBULA_ONLY"), "error code surfaced in the description")
-    assert(d.contains("out edge"), "node delivery protocol (hand over along the out edge)")
+    assert(d.contains("Bot and Temp sessions"), "authorization must match the actual gate (bot + temp)")
+    assert(d.contains("Canvas document sessions"), "canvas document (ask-*) exclusion must be stated")
+    assert(!d.contains("Nebula-exclusive") && !d.contains("Nebula-only"), "stale Nebula-only wording must be gone")
+    assert(!d.contains("POP_NEBULA_ONLY"), "the stale Nebula-only error-code claim must leave the description")
+    assert(!d.contains("out edge"), "retired node out-edge delivery protocol must be gone")
     assert(
       !d.contains("never hand-draw"),
       "node-facing 'Pop right after generating' guidance must be gone"

@@ -215,15 +215,19 @@ class PromptRoleIsolationSpec extends FunSuite:
       assert(!blocks(mainRootCtx).contains(eventTaskGuide), "Nebula root is not a Bot session")
     }
 
-  test("#5138 temp role (normal / pet / canvas doc) never receives main-bot or executor sections"):
+  test("#5138/#5222 temp role (normal / pet / bound-doc) holds SendMessage+Pop and receives the SendMessage scope boundary; other main-bot sections stay off"):
     withIsolatedDataRoot {
       List("temp" -> tempCtx, "temp-pet" -> tempPetCtx, "temp-doc" -> tempDocCtx).foreach { case (role, ctx) =>
         val b = blocks(ctx)
         assert(b.contains(tempSection), s"$role must receive the temp section")
         assert(b.contains(askHardRule), s"$role has AskUserQuestion and belongs to the user-facing AskUser rule")
+        assert(
+          ctx.availableTools.contains("SendMessage") && ctx.availableTools.contains("Pop"),
+          s"$role fixture must hold both SendMessage and Pop"
+        )
+        assert(b.contains(sendMessageScope), s"$role holds SendMessage+Pop and must receive '$sendMessageScope':\n$b")
         List(
           rootRouting,
-          sendMessageScope,
           memoryIndex,
           mountedProjects,
           executors,
@@ -235,7 +239,19 @@ class PromptRoleIsolationSpec extends FunSuite:
       }
     }
 
-  test("#5138 executor and worker roles never receive user-facing / main-bot sections"):
+  test("#5222 canvas document temp session (ask-*) holds SendMessage but not Pop — SendMessage scope boundary stays off"):
+    withIsolatedDataRoot {
+      assert(
+        tempCanvasDocCtx.availableTools.contains("SendMessage") && !tempCanvasDocCtx.availableTools.contains("Pop"),
+        "canvas doc tool face must have SendMessage and lack Pop"
+      )
+      assert(
+        !blocks(tempCanvasDocCtx).contains(sendMessageScope),
+        "a SendMessage-only canvas doc session must not receive the SendMessage/Pop boundary section"
+      )
+    }
+
+  test("#5138/#5222 executor, worker and canvas-doc roles never receive SendMessage scope / user-facing / main-bot sections"):
     withIsolatedDataRoot {
       List(
         "delegate" -> delegateCtx,
