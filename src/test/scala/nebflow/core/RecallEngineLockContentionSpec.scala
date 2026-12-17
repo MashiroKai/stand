@@ -30,6 +30,9 @@ import scala.jdk.CollectionConverters.*
  */
 class RecallEngineLockContentionSpec extends FunSuite:
 
+  override def munitTimeout: scala.concurrent.duration.FiniteDuration =
+    scala.concurrent.duration.Duration(180, "s")
+
   private val T0: Long = 1764568800000L
   private val BigId = "nbtest-lock-big-0001"
   private val TinyCount = 24
@@ -77,12 +80,28 @@ class RecallEngineLockContentionSpec extends FunSuite:
     val trimmed = os.read(p).trim.stripSuffix("]")
     os.write.over(p, s"$trimmed,${msgJson("user", text, ts)}]")
 
+  /**
+   * 给大会话制造新的待抽取工作量（2026-12-17 检索提速批：增量水位后，未变的
+   * 旧主文件/旧压缩快照不再重读，所以用例必须先落一份新主消息 + 新压缩快照，
+   * 「慢抽取」场景才真实存在——语义仍是「大文件解析在跑时别人不等锁」）。
+   */
+  private def touchBigWork(root: os.Path, tag: String): Unit =
+    val unit = "聚变堆第一壁材料检索样本"
+    val pad = unit * 400
+    appendMessage(root, BigId, s"大会话慢读触发 $tag", T0 + 4000L)
+    val comp = root / "sessions" / BigId / "compaction"
+    os.makeDir.all(comp)
+    os.write(
+      comp / s"2025121700000$tag-before.json",
+      "[" + (0 until 5000).map(k => msgJson("user", s"慢读快照 $tag-$k $pad", T0 + 500L + k)).mkString(",") + "]"
+    )
+
   private def elapsedMs(f: => Unit): Long =
     val t = System.nanoTime()
     f
     (System.nanoTime() - t) / 1000000L
 
-  private def withBigRoot(n: Int = 3000, textLen: Int = 4000, snapshots: Int = 1500)(f: os.Path => Unit): Unit =
+  private def withBigRoot(n: Int = 3000, textLen: Int = 4000, snapshots: Int = 100)(f: os.Path => Unit): Unit =
     val root = os.temp.dir(prefix = "nb-recall-lock-")
     try
       seed(root)
@@ -96,9 +115,11 @@ class RecallEngineLockContentionSpec extends FunSuite:
   test("锁内无磁盘读：大会话慢抽取在跑时，另一会话的单条通知不等它") {
     withBigRoot() { root =>
       appendMessage(root, tinyId(1), "慢读期间的新消息", T0 + 5000L)
+      touchBigWork(root, "1")
       val bigMs = elapsedMs(RecallEngine.upsertSession(root, BigId))
       val tinyAloneMs = elapsedMs(RecallEngine.upsertSession(root, tinyId(1)))
       appendMessage(root, tinyId(1), "慢读期间的第二条新消息", T0 + 6000L)
+      touchBigWork(root, "2")
 
       val workers = new java.util.concurrent.CopyOnWriteArrayList[Thread]()
       val factory = new ThreadFactory:
