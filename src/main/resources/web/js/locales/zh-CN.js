@@ -60,14 +60,6 @@ export default {
   'project.branchMergeAction': '合入',
   'project.branchMergeConfirm': '确认将 {branch} 合入 {target}？',
   'project.branchMergeApprovalSent': '已向作者发送确认卡（目标 {target}）',
-  'project.branchMergeStatus.active': '在做',
-  'project.branchMergeStatus.awaiting_acceptance': '待接受',
-  'project.branchMergeStatus.ready_to_merge': '待合 · 门禁中',
-  'project.branchMergeStatus.merged': '已合入',
-  'project.branchMergeStatus.conflict_pending': '冲突待处理',
-  'project.branchMergeStatus.new_red_blocked': '新红阻断',
-  'project.branchMergeStatus.needs_approval': '需作者批准',
-  'project.branchMergeStatus.withdrawn': '已撤回',
   'project.branchMergeNeedsApproval': '受保护目标：已请求作者批准',
   'project.branchMergeEmpty': '暂无登记分支',
   'project.workspacesLoading': '读取工作区…',
@@ -1571,9 +1563,6 @@ export default {
   // 作者报告 2026-12-14（清残留批）：说明一行的 settings.modelChainSectionHint 随该行退役、
   // settings.modelRulesTitle / settings.modelRulesHint 随规则编辑器搬去 /model 面板后**零消费**
   // ——三键连根拔除（防复活钉 = tests/model-chain-slim.spec.mjs 的 RETIRED_KEYS）。
-  'modelRules.mode.follow': '全部跟随',
-  'modelRules.mode.slots': '分开配置（槽）',
-  'modelRules.mode.rules': '规则（接管）',
   'modelRules.source': '源码',
   'modelRules.diagramEmpty': '暂无规则。',
   'modelRules.draftLabel': '规则草稿',
@@ -3484,7 +3473,6 @@ export default {
   'flowViewers.loading': '加载中…',
   'flowViewers.saved': '✓ 已保存',
   'flowViewers.saveFailed': '保存失败: {msg}',
-  'flowList.createHint': '创建 ~/{dir}/flows/&lt;name&gt;/flow.json 以定义 DAG 工作流',
   // 中文化补漏批（2026-08-30）：实体类型/工作流术语/面板硬编码收口
   'agentManager.systemPrompt': '系统提示词',
   'agentManager.viewSource': '查看源码',
@@ -3608,20 +3596,8 @@ export default {
   // js/contentI18n.js. zh values are the server values VERBATIM (no semantic
   // rewrite); en values are translations. Keep en/zh key sets symmetric —
   // scripts/verify-i18n-sweep.cjs asserts Object.keys(zh).length === Object.keys(en).length.
-  // P1-2 批登记项（2026-10-03）：下面两对键对应已退役的 general/kernel 名。
-  // 本文件是**显示面字典**（contentI18n.js 自陈 DISPLAY-ONLY：服务端信号值原样
-  // 保留，仅在客户端渲染点按 locale 取串），零进 LLM 上下文；且 builtin-merge 批
-  // 后服务端不再产出这两个 agent id ⇒ 键零消费点。按「显示面/注释面登记并延后」
-  // 口径保留，删除归注释/文本清理批（`content.agent.kernel.desc` 另引已删除的
-  // `AgentCore.KernelFixedTools` 常量，同属该批）。
-  'content.agent.general.name': 'general',
-  'content.agent.general.desc': '通用执行 agent——能力由分配的 plugins 决定',
-  'content.agent.kernel.name': 'kernel',
-  'content.agent.kernel.desc': '极简内核（Delegate 内核）：Bot 经 Delegate 派发的一次性任务执行者——六件基础工具（Read/Write/Edit/Glob/Grep/Bash，均支持 device= 远端）+ AskUserQuestion，共七件；无项目上下文、无记忆、不派发子代理。用于「不属任何项目 ∧ 需实际执行动作 ∧ 单次」的任务。工具面为机制固定（AgentCore.KernelFixedTools = BaseTools + AskUserQuestion；本文件 tools/skills 声明因 ConvergedAgentNames 含 kernel 而整体失效）。',
   'content.plugin.visual-report.name': 'visual-report',
   'content.plugin.visual-report.desc': '可视化汇报与人读化报告包——节点获得用专业工具（matplotlib/graphviz/plotly）出图、把人读化报告写成给人读的一屏结论、落盘交付并给绝对路径的能力（展示与打开归Bot，不调用 Pop）。适用于画图表、画架构图、画流程图、数据可视化、出图配图、做可视化汇报、写给人看的汇报、交付文档、验收报告、调研报告、复盘报告、写给项目负责人的总结、报告太长要压缩、过程件与交付件分开等任务。内含 skill：visual-report（图表/架构图/流程图生成规范：配色、排版、标注、布局审美、单文档 ≤3 图预算；人读交付体例：四段骨架、体量预算；md 规则：图片嵌入、可跳转目录、LaTeX 公式）。不适用于插件封装（另配 nebflow-plugin-creator）；HTML 卡片样式另配 design-cards。组件面：无 mcp.json、无工具扩展。',
-  'content.plugin.nebflow-plugin-creator.name': 'nebflow-plugin-creator',
-  'content.plugin.nebflow-plugin-creator.desc': '插件封装器包——节点获得把能力需求封装为合规插件包的全流程执行能力（三输入分析→包生成→机械自检→落盘即生效的交付自检）。适用于把已有 skill 或能力封装成插件、做一个能 Y 的新插件、写 plugin.json 与 SKILL.md、插件描述质量体检、跑包校验脚本等任务。内含 skills：plugin-packaging（三输入→生成→自检→交付的封装主流程，含同名冲突与 digest 漂移等六分叉处置、交付前自检与来源/digest 报告口径）、description-quality（manifest 五段式描述规范：模板、好坏范例、M1-M15 判定口径与核心词表圈定法）。验证与质量审查任务另配 qa 插件。无 mcp.json、无工具扩展。',
   'content.project.general.name': 'general',
   'content.project.general.desc': 'General-purpose project for executing general tasks: any domain, one-off or recurring; Bot 派发，节点执行。',
 
@@ -3817,7 +3793,6 @@ export default {
   // 空态事实行（牌堆为空 / 过滤后为空 —— 只在事实不同的时候分开说）。
   // 顶部悬浮「⋯」两级菜单（todo-mobile-topmenu 批 2026-11-06）
   // 互动框（impl-row-reply 批 2026-11-06）
-  'todoface.replyPh': '回复这个待办…',
   // ── 感知域（mail-perception-impl 批）──
   'perception.title': '感知',
   'perception.close': '关闭',
@@ -4110,7 +4085,6 @@ export default {
   'liveSessions.inactive': '已失活',
   'liveSessions.lastFrameArchive': '已失活 · 末帧存档（非直播）',
   'liveSessions.readonlyTag': '只读',
-  'liveSessions.more': '更多',
   'cuWatch.tabTitle': 'CU 窗口只读观察',
 };
 

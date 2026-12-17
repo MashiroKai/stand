@@ -10,7 +10,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.{FileLockManager, TestNodeEdit, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
@@ -99,7 +99,7 @@ class TriggerChainSpec extends CatsEffectSuite:
     )
 
   private def nodeEdit(input: Json, ctx: ToolContext): IO[Either[String, String]] =
-    NodeEditTool.call(input.asObject.get, ctx).map(_.left.map(_.message))
+    TestNodeEdit.call(input.asObject.get, ctx).map(_.left.map(_.message))
 
   private def waitUntil(timeout: FiniteDuration, every: FiniteDuration = 50.millis)(
     cond: IO[Boolean]
@@ -169,7 +169,7 @@ class TriggerChainSpec extends CatsEffectSuite:
     }
 
   private def readAuditTypes(ws: os.Path): IO[List[(String, String)]] =
-    IO.blocking(os.read(ws / ".nebflow" / FlowMapEventLog.FileName))
+    IO.blocking(os.read(ws / ".stand" / FlowMapEventLog.FileName))
       .map(_.linesIterator.toList.filter(_.trim.nonEmpty))
       .map(lines =>
         lines.flatMap(l =>
@@ -426,7 +426,7 @@ class TriggerChainSpec extends CatsEffectSuite:
     "T-D mount zombie reconciliation: persisted running node with no live fiber is reaped (cancelled, no TTL + reaped audit — 2026-09-07 ruling) at mount"
   ) {
     val ws = tempRoot / "ws-td"
-    os.makeDir.all((ws / ".nebflow"))
+    os.makeDir.all((ws / ".stand"))
     val system = ActorSystem(s"tc-td-${scala.util.Random.nextInt(100000)}")
     val llm = DispatchLlm()
     val now = System.currentTimeMillis()
@@ -446,7 +446,7 @@ class TriggerChainSpec extends CatsEffectSuite:
       "updatedAt" -> now.asJson,
       "nodes" -> Json.obj("n-zombie" -> zombie.asJson)
     )
-    os.write.over(ws / ".nebflow" / "flow-map.json", stateJson.noSpaces)
+    os.write.over(ws / ".stand" / "flow-map.json", stateJson.noSpaces)
     for
       res <- SpecResources.mkResources(system, tempRoot, llm.handle)
       pd = ProjectDef(name = "tc-td", workspace = ws.toString, agentFile = (ws / "AGENTS.md").toString, createdAt = now)

@@ -258,16 +258,6 @@
       "text": "该包名已迁移：「{name}」现以「{newName}」安装。删除旧目录（~/.stand/plugins/{name}/）后用新名重装即可恢复。"
     },
     {
-      "key": "src/main/resources/web/js/locales/zh-CN.js::flowList.createHint::zh",
-      "file": "src/main/resources/web/js/locales/zh-CN.js",
-      "localeKey": "flowList.createHint",
-      "lang": "zh",
-      "tier": "L1 就地 hint",
-      "measured": 51,
-      "cap": 40,
-      "text": "创建 ~/{dir}/flows/&lt;name&gt;/flow.json 以定义 DAG 工作流"
-    },
-    {
       "key": "src/main/resources/web/js/locales/zh-CN.js::secrets.overwriteHint::zh",
       "file": "src/main/resources/web/js/locales/zh-CN.js",
       "localeKey": "secrets.overwriteHint",

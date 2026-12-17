@@ -132,7 +132,7 @@ private[agent] object AgentCompactionHandlers:
     messages: List[Message],
     replyTo: Option[ActorRef[AgentEvent]]
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
-    val reminder = CompactService.buildCompactReminder(depth, false, state.sessionId)
+    val reminder = CompactService.buildCompactReminder(depth, state.sessionId)
     val next = state
       .withPendingCompaction(Some(job))
       .withCompactionTextRetries(0)

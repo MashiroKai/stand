@@ -283,7 +283,6 @@ class AgentConvergenceSpec extends FunSuite:
         "Pop",
         "ListFriends",
         "Subagent",
-        "ChainWrite",
         "TaskSearch",
         "ConversationSearch",
         // imagegen 双层批（2026-10-24）resume 合入适配：Nebula 专属防声明逃逸
@@ -294,7 +293,7 @@ class AgentConvergenceSpec extends FunSuite:
         "DeviceFileTransfer",
         "StructuredMemorySearch"
       ),
-      "dream 豁免面 = 仅 MemoryNote（builtin-merge 批 +Subagent＋新增 ChainWrite；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow〔工具退役〕；task-rag 批 #1227 +TaskSearch；taskunify 合一 2026-09-24 TaskList/TaskBoard → Task/TaskInfo——防声明逃逸条目同样剥离；TaskInfo/Pop/ListFriends 对 dream 同样剥离，真实授能在 project 会话身份末段追加 / Pop 仅 Nebula / ListFriends 仅 Nebula / TaskSearch 仅 Nebula / GenerateImage 仅 Nebula〔imagegen 双层批 resume 合入〕/ WorkspaceSummary 仅 Nebula〔Priority E〕/ WorkspaceReconcile 仅 Nebula）"
+      "dream 豁免面 = 仅 MemoryNote（builtin-merge 批 +Subagent；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow〔工具退役〕；task-rag 批 #1227 +TaskSearch；taskunify 合一 2026-09-24 TaskList/TaskBoard → Task/TaskInfo——防声明逃逸条目同样剥离；A 类第一批清理 2026-12-17 −ChainWrite——工具退役、名字离开防逃逸集；TaskInfo/Pop/ListFriends 对 dream 同样剥离，真实授能在 project 会话身份末段追加 / Pop 仅 Nebula / ListFriends 仅 Nebula / TaskSearch 仅 Nebula / GenerateImage 仅 Nebula〔imagegen 双层批 resume 合入〕/ WorkspaceSummary 仅 Nebula〔Priority E〕/ WorkspaceReconcile 仅 Nebula）"
     )
     val sneakyDream =
       CoreProbe.allowed(mkDef("dream", List("Schedule", "Delegate", "AgentControl", "Task")))
@@ -317,14 +316,13 @@ class AgentConvergenceSpec extends FunSuite:
         "Pop",
         "ListFriends",
         "Subagent",
-        "ChainWrite",
         "TaskSearch",
         "ConversationSearch",
         "GenerateImage", // imagegen 双层批 2026-10-24 resume 合入适配（仅 Nebula）
         "DeviceFileTransfer",
         "StructuredMemorySearch"
       ),
-      "dream 剥全集−豁免（原八件 + builtin-merge 批 Subagent + ChainWrite 新增 + task-rag 批 #1227 TaskSearch + taskunify 合一 Task/TaskInfo 随名 + worktree-merger 交付批 MergerRequest + imagegen 双层批 2026-10-24 GenerateImage + Priority E WorkspaceSummary + WorkspaceReconcile；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow——工具退役、名字离开防逃逸集；终态申报工具退役批同型 −申报工具名——防声明逃逸，执行 agent/delegate 单点授能，dream 不在授权面）"
+      "dream 剥全集−豁免（原八件 + builtin-merge 批 Subagent + task-rag 批 #1227 TaskSearch + taskunify 合一 Task/TaskInfo 随名 + worktree-merger 交付批 MergerRequest + imagegen 双层批 2026-10-24 GenerateImage + Priority E WorkspaceSummary + WorkspaceReconcile；tool-face-agentflow-retire 批 2026-11-05 −AgentFlow——工具退役、名字离开防逃逸集；A 类第一批清理 2026-12-17 −ChainWrite——工具退役、名字离开防逃逸集；终态申报工具退役批同型 −申报工具名——防声明逃逸，执行 agent/delegate 单点授能，dream 不在授权面）"
     )
     // 2026-09-10 作者裁定：Pop 收归 Nebula 专属——dream（及一切非 Nebula 身份）
     // 拿不到 Pop：不在 DreamAdmittedTools 豁免面内

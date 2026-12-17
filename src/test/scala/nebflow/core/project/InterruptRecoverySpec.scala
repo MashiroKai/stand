@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.FileLockManager
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.given
@@ -208,7 +208,7 @@ class InterruptRecoverySpec extends CatsEffectSuite:
 
   private def readEvents(ws: os.Path): IO[List[String]] =
     IO.blocking {
-      val f = ws / ".nebflow" / "flow-map-events.jsonl"
+      val f = ws / ".stand" / "flow-map-events.jsonl"
       if os.exists(f) then os.read(f).linesIterator.toList else Nil
     }
 
@@ -805,71 +805,6 @@ class InterruptRecoverySpec extends CatsEffectSuite:
       assert(imms.exists(_.text.contains("活会话注入指示")), "ImmediateInput must carry the message")
       assert(imms.forall(_.text.contains("[NODE-MESSAGE]")), "injection carries the standard header")
       assert(events.exists(e => e.contains("node-message") && e.contains("injected")), "injection audit trail expected")
-    end for
-  }
-
-  // ══ R2 reactivate（降级模式下的人工处置出口）════════════════════════
-
-  test(
-    "R2-reactivate: NodeEdit on an interrupted node reactivates it (fresh rerun, NEW session) and it runs to completion"
-  ) {
-    val ws = tempRoot / "ws-r2r"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"ir-r2r-${scala.util.Random.nextInt(1000000)}")
-    val llm = ScriptLlm(_ => "RERUN-AFTER-REACTIVATE")
-    for
-      res <- mkResources(system, llm.handle)
-      _ <- registerRecorder(res, system, "nebula-root")
-      rt <- mountProject("ir-r2r", ws, system, res)
-      _ <- seedNode(
-        rt,
-        "n-r2r",
-        "manual-a",
-        "manual task",
-        status = NodeLifecycle.Interrupted,
-        sessionRef = Some("node-r2rold")
-      )
-      _ <-
-        val ctx = ToolContext(
-          projectRoot = ws.toString,
-          sessionId = Some("spec-sid"),
-          rootSessionId = Some("nebula-root"),
-          sharedResources = Some(res),
-          actorSystem = Some(system)
-        )
-        NodeEditTool
-          .call(
-            io.circe.Json
-              .obj(
-                "project" -> io.circe.Json.fromString("ir-r2r"),
-                "nodename" -> io.circe.Json.fromString("manual-a"),
-                "task" -> io.circe.Json.fromString("manual task v2"),
-                "out" -> io.circe.Json.fromString("Nebula")
-              )
-              .asObject
-              .get,
-            ctx
-          )
-          .void
-      _ <- waitUntil(25.seconds)(byName(rt, "manual-a").map(n => NodeLifecycle.Terminal.contains(n.status)))
-      n <- byName(rt, "manual-a")
-      events <- readEvents(ws)
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assertEquals(n.status, NodeLifecycle.Completed, "reactivated interrupted node must run to completion")
-      assertEquals(n.result, Some("RERUN-AFTER-REACTIVATE"))
-      assert(
-        n.sessionRef.exists(_ != "node-r2rold"),
-        s"fresh rerun = a NEW session (not a resume of the interrupted checkpoint), got ${n.sessionRef}"
-      )
-      assert(
-        events.exists(e => e.contains("reactivated") && e.contains("interrupted node edited")),
-        s"reactivation audit event must label the interrupted source, got: ${events.filter(_.contains("reactivated")).mkString("|").take(400)}"
-      )
-      assert(
-        events.exists(e => e.contains("preStatus=interrupted")),
-        s"structured preStatus=interrupted tail expected, got: ${events.filter(_.contains("reactivated")).mkString("|").take(400)}"
-      )
     end for
   }
 

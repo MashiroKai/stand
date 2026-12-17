@@ -306,7 +306,7 @@ private[agent] object AgentPingpong:
     // §B1-3：一期暂借 MainBotCompactReminder 文案（buildCompactReminder(0) → Root 模板，
     // 含 CompactPreamble 的 LANGUAGE RULE / TAIL FIDELITY RULE）；二期固化
     // PingpongSummaryReminder（§H2-1），段落兼容。
-    val reminder = CompactService.buildCompactReminder(depth = 0, isLead = false, sessionId = Some(sid))
+    val reminder = CompactService.buildCompactReminder(depth = 0, sessionId = Some(sid))
     // 刀一①：shadowModel 点名 ⇒ AgentModelConfig(preferred=点名, fallbacks=Nil) 钉死
     // 单模型链；缺省 None ⇒ agentDef.model 链逐字（一期 §B3）。
     PingpongConfig.shadowModel.flatMap { shadowModel =>

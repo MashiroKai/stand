@@ -132,13 +132,6 @@ const RULES = [
     why: 'Bot（主会话）profile 压缩正文单源。',
   },
   {
-    id: 'C3 Manager 压缩正文',
-    literal: 'You are a FLOW MANAGER.',
-    expectIn: { [CATALOG]: 1 },
-    allowOther: [],
-    why: 'Manager profile 压缩正文单源。',
-  },
-  {
     id: 'C4 子会话（delegate/subagent）压缩正文',
     literal: 'You are a task sub-session spawned by a delegating agent',
     expectIn: { [CATALOG]: 1 },
