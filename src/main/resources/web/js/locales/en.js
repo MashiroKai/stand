@@ -1693,6 +1693,18 @@ export default {
   'model.infoLabel': '{label} info',
   'bot.subagentModel': 'Subagent default model',
   'bot.subagentModelFollow': 'Follow global subagent default',
+  // Bot default executor (#5146): dropdown lists only locally installed executors; empty = follow global executor.default.
+  'bot.defaultExecutor': 'Default executor',
+  'bot.defaultExecutorFollow': 'Follow global default',
+  'bot.defaultExecutorFollowDesc': 'Use the global default executor',
+  'bot.defaultExecutorVersion': 'Version {version}',
+  'bot.defaultExecutorLoading': 'Detecting local executors…',
+  'bot.defaultExecutorUnavailableOption': 'Current value unavailable (not detected on this machine)',
+  'bot.defaultExecutorUnavailableHint': '"{id}" is unavailable: install its CLI and add it to PATH, then reopen this profile.',
+  'bot.defaultExecutorNoneInstalled': 'No installed executors detected on this machine. Install an executor CLI and add it to PATH, then reopen this profile.',
+  'bot.defaultExecutorNoExternalHint': 'No external executor detected. To use one, install its CLI and reopen this profile.',
+  'bot.defaultExecutorProbeFailed': 'Could not read local executors. Reopen this profile to retry.',
+  'bot.profileSaved': 'Saved',
   // Apply-scope readout (author order 2026-12-14 phase 2: changing the model on a Bot
   // profile asks the two-way question first; the answer shows under the row as
   // "Selected: … (applied on save)" and is only written by the page-level ✓ save).

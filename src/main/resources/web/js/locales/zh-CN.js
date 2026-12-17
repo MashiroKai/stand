@@ -1655,6 +1655,18 @@ export default {
   // 只调整子智能体的模型」：主会话思考行与其键 bot.mainThinking 已退役——主会话思考
   // 入口 = 设置 → 模型配置 →「Bot 默认模型」行的思考强度格。
   'bot.subagentThinking': '子智能体思考',
+  // Bot 默认执行器（#5146）：下拉只列本机已装执行器，空 = 跟随全局默认 executor.default。
+  'bot.defaultExecutor': '默认执行器',
+  'bot.defaultExecutorFollow': '跟随全局默认',
+  'bot.defaultExecutorFollowDesc': '使用全局默认执行器',
+  'bot.defaultExecutorVersion': '版本 {version}',
+  'bot.defaultExecutorLoading': '读取本机执行器…',
+  'bot.defaultExecutorUnavailableOption': '当前值不可用（本机未检测到）',
+  'bot.defaultExecutorUnavailableHint': '「{id}」当前不可用：请先安装 CLI 并加入 PATH，重开资料卡后可选。',
+  'bot.defaultExecutorNoneInstalled': '本机未检测到已安装的执行器。请先安装执行器 CLI 并加入 PATH，重新打开资料卡后即可选择。',
+  'bot.defaultExecutorNoExternalHint': '本机未检测到外部执行器；如需使用，请先安装对应 CLI 并重新打开资料卡。',
+  'bot.defaultExecutorProbeFailed': '无法读取本机执行器列表，请稍后重新打开资料卡。',
+  'bot.profileSaved': '已保存',
   // 删干净批（2026-12-14）：settings.modelDefaultsSectionHint 在两棵树里都零消费（grep 命中只剩
   // locales 自身），随死键整排退役；feat/base 27a8f20fd 只改过它的文案，该文案改动随键一并作废。
   // （简化批独立做了同一个删除，两侧一致：键已不在册。）
