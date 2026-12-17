@@ -186,7 +186,7 @@ class DelegateProjectBindingDeviceLegSpec extends CatsEffectSuite:
   private def mkRuntime(name: String, workspace: String, origin: Option[ProjectOrigin] = None): ProjectRuntime =
     val defn = ProjectDef(name = name, workspace = workspace, agentFile = "", createdAt = 0L, origin = origin)
     // revalidate 的判据源只有 rt.project；engine/store/system 与本批判据无关。
-    ProjectRuntime(project = defn, store = null, engine = null, system = null, resources = null)
+    ProjectRuntime(project = defn, system = null, resources = null)
 
   // ─────────────── D① 宿主下发 → 真实接收 → 真实 shell ───────────────
 

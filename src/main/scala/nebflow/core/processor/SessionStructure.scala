@@ -60,7 +60,7 @@ object SessionStructure:
     if nebflow.core.ask.AskSessions.isAskSession(sid) then Kind.Temp
     else if sid.startsWith("temp-") then Kind.Temp
     else if rec.ownerBotId.exists(_.trim.nonEmpty) then Kind.Bot
-    else if sid.startsWith(nebflow.core.project.NodeEngine.SessionPrefix) then Kind.Node
+    else if sid.startsWith("node-") then Kind.Node
     else
       rec.kind match
         case AgentKind.Flow => Kind.Flow

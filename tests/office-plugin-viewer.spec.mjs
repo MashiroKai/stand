@@ -4,7 +4,8 @@
 // 验证 `examples/office-viewers` 插件包（pptx/docx/xlsx 三个二进制插件查看器）在真实
 // Canvas + pluginViewerHost 中：
 //   O1 插件包静态契约：manifest 声明 kind=canvas + viewers.json 三项 binary/file.read，
-//      入口 HTML 均 ≤2MB，渲染库位于 viewers/vendor/ 且只经 readAsset 取用（无外链）。
+//      入口 HTML 均 ≤2MB，渲染库位于 viewers/vendor/ 且只经 readAsset 取用（无外链），
+//      随包许可证文件 LICENSE-mammoth.txt / LICENSE-xlsx.txt 存在且非空。
 //   O2 打开 .pptx/.docx/.xlsx（itemType=plugin:office-viewers/<id>）→ iframe 渲染成功：
 //      真实内容（幻灯片标题/翻页、Word 正文、Excel 单元格/多表切换）、
 //      `pluginViewerState=rendered`、CSP 违规 = 0、零 pageerror、零外部网络请求。
@@ -170,6 +171,14 @@ for (const id of ['pptx', 'docx', 'xlsx']) {
 for (const asset of ['mammoth.min.js', 'xlsx.full.min.js']) {
   ok(`O1 渲染库随包 viewers/vendor/${asset} 存在`, statSync(join(PLUGIN_DIR, 'viewers/vendor', asset)).size > 10000);
 }
+const licenseChecks = ['LICENSE-mammoth.txt', 'LICENSE-xlsx.txt'].map((name) => {
+  const file = join(PLUGIN_DIR, 'viewers/vendor', name);
+  const st = statSync(file, { throwIfNoEntry: false });
+  const nonEmpty = !!st?.isFile() && readFileSync(file, 'utf8').trim().length > 0;
+  return { name, nonEmpty, size: st?.size ?? 0 };
+});
+ok('O1 随包许可证文件 LICENSE-mammoth.txt / LICENSE-xlsx.txt 存在且非空',
+  licenseChecks.every((f) => f.nonEmpty), JSON.stringify(licenseChecks));
 
 const BOX = `(el) => {
   if (!el) return null;

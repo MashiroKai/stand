@@ -62,7 +62,7 @@ class CompactServiceSpec extends FunSuite:
   }
 
   test("ProjectNode reminder falls back to Root reminder after retirement (preamble level)") {
-    val p = promptOf(depth = 1, sessionId = Some(s"${nebflow.core.project.NodeEngine.SessionPrefix}abc12345"))
+    val p = promptOf(depth = 1, sessionId = Some(s"node-abc12345"))
     assertTailFidelityRule(p, "ProjectNode")
     assertEquals(p, promptOf(depth = 0))
   }
@@ -73,7 +73,7 @@ class CompactServiceSpec extends FunSuite:
       CompactService.buildCompactReminder(depth = 1),
       CompactService.buildCompactReminder(
         depth = 1,
-        sessionId = Some(s"${nebflow.core.project.NodeEngine.SessionPrefix}abc12345")
+        sessionId = Some("node-abc12345")
       )
     )
     reminderMsgs.zipWithIndex.foreach { (m, i) =>

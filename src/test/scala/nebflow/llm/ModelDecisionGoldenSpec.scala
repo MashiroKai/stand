@@ -235,14 +235,13 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
     )
   }
 
-  test("rule level follows registered kind and Flow spawn declarations") {
+  test("rule level follows registered kind and dispatcher declaration") {
     import nebflow.actor.AgentKind
-    assertEquals(ModelDecision.ruleLevel(AgentKind.Root, false, false), Some("root"))
-    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true, false), Some("node"))
-    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true, true), Some("subtask"))
-    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, false, false), None)
-    assertEquals(ModelDecision.ruleLevel(AgentKind.Delegate, false, false), Some("subtask"))
-    assertEquals(ModelDecision.ruleLevel(AgentKind.External, false, false), None)
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Root, false), Some("root"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, true), Some("subtask"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Flow, false), None)
+    assertEquals(ModelDecision.ruleLevel(AgentKind.Delegate, false), Some("subtask"))
+    assertEquals(ModelDecision.ruleLevel(AgentKind.External, false), None)
   }
 
 end ModelDecisionGoldenSpec

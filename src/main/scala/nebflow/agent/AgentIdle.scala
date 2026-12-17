@@ -62,16 +62,11 @@ private[agent] object AgentIdle:
    *     ——subtask 轨无等待屏障，Completed 语义零变化）恒 false。
    */
   private[agent] def wakeContinuationApplies(
-    isFlowNode: Boolean,
     sessionId: Option[String],
     eventSource: String,
     isDelegateSession: Boolean
   ): Boolean =
-    val nodeLeg =
-      sessionId.exists(sid => isFlowNode && sid.startsWith(nebflow.core.project.NodeEngine.SessionPrefix))
-    val delegateLeg =
-      isDelegateSession && (eventSource == "background-task" || eventSource == "supervision-check")
-    nodeLeg || delegateLeg
+    isDelegateSession && (eventSource == "background-task" || eventSource == "supervision-check")
 
   /**
    * 诊断修复批 2026-10-24：delegate 终态事件注入父会话回合 ⇒ 交付回执确认
@@ -594,6 +589,7 @@ private[agent] object AgentIdle:
             .withPendingCompaction(None)
             .withCompactionFailures(0)
             .withLastCompactionFailureAt(0L)
+            .withHardGuardExhaustedEstimate(None)
             .withRecentMessageIds(Nil)
             .invalidateSystemStableCache
             .withPingpongCleared
@@ -868,7 +864,6 @@ private[agent] object AgentIdle:
               state.sessionId
                 .filter(sid =>
                   wakeContinuationApplies(
-                    isFlowNode = state.isFlowNode,
                     sessionId = Some(sid),
                     eventSource = source,
                     isDelegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(sid))
@@ -1466,6 +1461,18 @@ private[agent] object AgentIdle:
                 case _ => IO.pure(idle(agentDef, resources, depth, parentRef, state))
         yield result
         end for
+
+      // #5248 — frozen-delegate wake handed the repaired transcript to a live idle actor.
+      case AgentCommand.ReplaceMessages(messages) =>
+        logAgentEvent(
+          agentDef,
+          depth,
+          state.sessionId,
+          state.sessionName,
+          "messages-replaced",
+          s"msgs=${messages.size}"
+        )
+        IO.pure(idle(agentDef, resources, depth, parentRef, state.withMessages(messages)))
 
       // Supervisor restart in idle state
       case AgentCommand.RestartAgent(level) =>

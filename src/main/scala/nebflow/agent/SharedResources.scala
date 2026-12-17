@@ -759,12 +759,12 @@ case class SharedResources(
     agentDef: AgentDef,
     p: NodeRunner.SpawnParams
   ): IO[nebflow.llm.ModelDecision.Decision] =
-    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
+    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isDispatcher)
     if p.ruleKind == AgentKind.Flow && level.isEmpty then
       org.slf4j.LoggerFactory.getLogger("stand.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
     val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
     val context = nebflow.llm.ModelDecision
-      .ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
+      .ruleContext(p.ruleKind, p.isDispatcher, Some(actorId), mode)
       .map { case (l, slot, call) =>
         nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now())
       }
@@ -1147,17 +1147,11 @@ case class SharedResources(
               projectRoot = p.projectRoot,
               safetyMode = p.safetyMode,
               rootSessionId = p.rootSessionId,
-              isFlowNode = p.isFlowNode,
               expectsMail = p.expectsMail,
-              userFacingNode = p.userFacingNode,
-              flowNodeId = p.flowNodeId,
               isDispatcher = p.isDispatcher,
               ruleKind = p.ruleKind,
-              flowNodeRole = p.flowNodeRole,
               projectName = p.projectName,
               taskId = p.taskId,
-              flowNodeName = p.flowNodeName,
-              flowChainId = p.flowChainId,
               sandboxEnabled = p.sandboxEnabled,
               sandboxRoot = p.sandboxRoot,
               sessionCwd = p.sessionCwd,
@@ -1260,14 +1254,8 @@ case class SharedResources(
     expectsMail: Boolean = false,
     rootSessionId: String = "",
     freezeExempt: Boolean = false,
-    isFlowNode: Boolean = false,
-    userFacingNode: Boolean = false,
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
-    flowNodeName: Option[String] = None,
-    flowChainId: Option[String] = None,
     sandboxEnabled: Boolean = false,
     sandboxRoot: Option[String] = None,
     sessionCwd: Option[String] = None,
@@ -1298,14 +1286,8 @@ case class SharedResources(
       expectsMail = expectsMail,
       rootSessionId = rootSessionId,
       freezeExempt = freezeExempt,
-      isFlowNode = isFlowNode,
-      userFacingNode = userFacingNode,
-      flowNodeId = flowNodeId,
       isDispatcher = isDispatcher,
-      flowNodeRole = flowNodeRole,
       projectName = projectName,
-      flowNodeName = flowNodeName,
-      flowChainId = flowChainId,
       sandboxEnabled = sandboxEnabled,
       sandboxRoot = sandboxRoot,
       sessionCwd = sessionCwd,

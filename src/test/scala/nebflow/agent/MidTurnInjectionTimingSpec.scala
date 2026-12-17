@@ -8,7 +8,6 @@ import io.circe.{Json, JsonObject}
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentKind, AgentRecord}
 import nebflow.core.delegate.DelegateNotify
-import nebflow.core.project.{FlowMapStore, NodeDef, NodeEngine, NodeLifecycle}
 import nebflow.shared.{
   ContentBlock,
   FallbackAttempt,
@@ -44,10 +43,9 @@ import scala.concurrent.duration.*
  *   - L2b Mail 补充件腿（同族第二承载形，作者口中的「发给 delegate 的 mail」）：
  *     `UserInput(source="mail")` —— MailTool 续聊腿 :1265 / 邮件腿 :2385 的形，
  *     边界消费点 = TurnBoundaryDrains.drainMailPackage。
- *   - L3 node 腿：`NodeEngine.sendNodeMessage` 对 running 节点（sessionRef 指向本
- *     在飞会话）。
  *   - L4 幂等：同一条消息跨两个工具边界只注入一次。
  *   - L5 回落：回合已结束（idle）时消息仍送达且只送达一次。
+ *   （L3 node 腿随节点引擎退役删除。）
  *
  * 夹具纪律（BusyConsoleInputInjectionSpec / MailBoundaryInjectionSpec 同款）：真
  * `AgentActor` + 脚本化 LLM + 门文件 Bash，零 spawn 零端口零 :8080 接触；工具的
@@ -356,56 +354,6 @@ class MidTurnInjectionTimingSpec extends CatsEffectSuite:
         second.contains(body),
         s"L2b VIOLATED — mail 补充件必须在工具边界并入本回合续轮请求（mail-injected-at-tools-complete 面）。second=$second"
       )
-      end for
-    }
-
-  // ══════════════ L3 node 腿（NodeEngine.sendNodeMessage → running 会话）═════════════
-  test("L3 node 腿: sendNodeMessage 对 running 节点的注入必在本回合的下一次 LLM 请求里"):
-    withGatedTurn("l3") { fx =>
-      val body = "L3-NODE 立刻停下并报告"
-      val nodeId = "n-l3"
-      for
-        store <- FlowMapStore.open("midturn-l3", fx.ws.toString)
-        _ <- store.mutate(s =>
-          s.copy(nodes =
-            s.nodes + (nodeId -> NodeDef(
-              id = nodeId,
-              name = "n-l3",
-              agent = "general",
-              status = NodeLifecycle.Running,
-              sessionRef = Some(fx.sid),
-              task = Some("l3 probe"),
-              createdAt = System.currentTimeMillis() - 1000L
-            ))
-          )
-        )
-        engine = new NodeEngine(
-          store,
-          fx.system,
-          fx.resources,
-          wsSendFn = (_: Json) => IO.unit,
-          workspace = fx.ws.toString,
-          rootSessionId = "midturn-root",
-          projectName = "midturn-l3",
-          emitEvent = (_: String, _: String, _: Json) => IO.unit
-        )
-        res <- engine.sendNodeMessage(nodeId, body)
-        _ <- IO.blocking(assert(!os.exists(fx.gate1), "precondition: batch still in flight"))
-        _ <- releaseAndAwaitBoundary1(fx)
-        reqs <- fx.llm.requests.get
-        second = reqs.lift(1).map(requestText).getOrElse("")
-        _ <- IO(
-          println(
-            s"[MTIT L3] sendNodeMessage=${res.map(_.take(50))} calls=${reqs.size} " +
-              s"inSecond=${second.contains(body)}"
-          )
-        )
-      yield
-        assert(res.isRight, s"L3 前置：running 节点的投递必须成立，得到 $res")
-        assert(
-          second.contains(body),
-          s"L3 VIOLATED — node 消息必须在工具边界并入本回合续轮请求。second=$second"
-        )
       end for
     }
 

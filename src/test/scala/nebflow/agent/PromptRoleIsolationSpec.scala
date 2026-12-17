@@ -14,7 +14,7 @@ import nebflow.shared.{Defaults, PathUtil}
  * #5138 gate: prompt sections and system reminders are strictly isolated per role.
  *
  * Roles covered: main root / bot (main-bot role) · temp (normal, pet, bound-doc all
- * share the temp prompt face) · delegate · subagent · subagent-worker · flow node ·
+ * share the temp prompt face) · delegate · subagent · subagent-worker ·
  * standalone root · canvas ask. Only explicitly shared sections may appear on every
  * role; role-exclusive sections must never bleed across roles.
  */
@@ -131,12 +131,6 @@ class PromptRoleIsolationSpec extends FunSuite:
     availableTools = Set("Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Finish")
   )
 
-  private val flowNodeCtx = PromptContext(
-    isFlowNode = true,
-    agentName = "stand",
-    availableTools = Set("Read", "Write", "Bash", "AskUserQuestion", "Finish")
-  )
-
   private val standaloneCtx = PromptContext(
     agentName = "reviewer",
     availableTools = Set("Read", "AskUserQuestion", "Bash")
@@ -163,7 +157,6 @@ class PromptRoleIsolationSpec extends FunSuite:
         "delegate" -> delegateCtx,
         "subagent" -> subagentCtx,
         "subagent-worker" -> subagentWorkerCtx,
-        "flow-node" -> flowNodeCtx,
         "standalone" -> standaloneCtx,
         "temp-canvas-doc" -> tempCanvasDocCtx
       )
@@ -257,7 +250,6 @@ class PromptRoleIsolationSpec extends FunSuite:
         "delegate" -> delegateCtx,
         "subagent" -> subagentCtx,
         "subagent-worker" -> subagentWorkerCtx,
-        "flow-node" -> flowNodeCtx,
         "temp-canvas-doc" -> tempCanvasDocCtx
       ).foreach { case (role, ctx) =>
         val b = blocks(ctx)
@@ -342,15 +334,14 @@ class PromptRoleIsolationSpec extends FunSuite:
     val roles = List(
       "main-root" -> FinishPolicy.isExecutorSession(Some(rootDef), 0, None, Some("root-1"), false),
       "bot" -> FinishPolicy.isExecutorSession(Some(rootDef), 1, None, Some("bot-1"), false, botSession = true),
-      "temp" -> FinishPolicy.isExecutorSession(Some(rootDef), 1, None, Some("temp-1"), false, tempSession = true),
+      "temp" -> FinishPolicy.isExecutorSession(Some(rootDef), 1, None, Some("temp-1"), tempSession = true),
       "ask" -> FinishPolicy.isExecutorSession(Some(execDef), 1, None, Some("ask-1234abcd"), false),
       "delegate" -> FinishPolicy.isExecutorSession(Some(execDef), 1, None, Some("delegate-a"), false),
-      "subagent" -> FinishPolicy.isExecutorSession(Some(execDef), 1, None, Some("subagent-b"), false),
-      "flow-node" -> FinishPolicy.isExecutorSession(Some(execDef), 0, None, Some("node-c"), true)
+      "subagent" -> FinishPolicy.isExecutorSession(Some(execDef), 1, None, Some("subagent-b"), false)
     )
     assertEquals(
       roles.filter(_._2).map(_._1).sorted,
-      List("delegate", "flow-node", "subagent"),
+      List("delegate", "subagent"),
       s"only executor roles may receive Finish: $roles"
     )
 end PromptRoleIsolationSpec

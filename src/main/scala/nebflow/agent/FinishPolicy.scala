@@ -36,7 +36,6 @@ object FinishPolicy:
     depth: Int,
     parentRef: Option[ActorRef[AgentCommand]],
     sessionId: Option[String],
-    isFlowNode: Boolean,
     tempSession: Boolean = false,
     askSession: Boolean = false,
     botSession: Boolean = false
@@ -52,7 +51,7 @@ object FinishPolicy:
     !botSession &&
     !isTempIdentity &&
     !isAskIdentity &&
-    (parentRef.isDefined || depth > 0 || DelegateSessions.isDelegateSession(sessionId) || isFlowNode)
+    (parentRef.isDefined || depth > 0 || DelegateSessions.isDelegateSession(sessionId))
 
   /**
    * The four-layer turn-boundary decision for an executor's **plain-text** ending

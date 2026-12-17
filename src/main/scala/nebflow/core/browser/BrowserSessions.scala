@@ -210,7 +210,9 @@ object BrowserSessions:
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
     val proc = pb.start()
+    closeStdin(proc)
     if !waitUntil(30000L)(CdpConnection.cdpAlive(port)) then
+      nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
       throw new IllegalStateException(s"Chrome 已启动但 CDP 端口 $port 30 秒内未就绪（pid=${proc.pid()}）。")
     logger.infoSync("browser session launched", "session" -> name, "port" -> port.toString)
     BrowserRecord(name, port, Some(proc.pid()), chrome, profile.toString, Instant.now.toString)
@@ -1115,17 +1117,35 @@ object BrowserSessions:
 
   private def recordingsRoot(home: Path): Path = home.resolve("recordings")
 
-  /** 录制用 ffmpeg 解析入口（与视频预览共用「已下载缓存」最末候补）。 */
-  private def recordingFfmpegExecutable(): Option[Path] =
-    val osName = System.getProperty("os.name", "")
-    BrowserRecording.ffmpegExecutable(
-      k => sys.env.get(k),
-      osName,
-      nebflow.core.media.FfmpegOnDemand.installedBinary(nebflow.core.media.FfmpegOnDemand.defaultCacheDir, osName)
-    )
+  /** 启动即关 stdin（子进程兜底：不指望任何子进程从父进程标准输入读数据）。 */
+  private def closeStdin(proc: Process): Unit =
+    try proc.getOutputStream.close()
+    catch case _: java.io.IOException => ()
 
-  /** ffmpeg 探测（fail-fast）：`-version` 跑通才算可用；缺席/起不来显式报错（不空跑）。 */
-  private def requireFfmpeg(): Path =
+  /** 录制用 ffmpeg 解析入口（与视频预览共用「已下载缓存」最末候补）；测试缝 nebflow.ffmpeg.executable。 */
+  private def recordingFfmpegExecutable(): Option[Path] =
+    sys.props
+      .get("nebflow.ffmpeg.executable")
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map(Paths.get(_))
+      .orElse {
+        val osName = System.getProperty("os.name", "")
+        BrowserRecording.ffmpegExecutable(
+          k => sys.env.get(k),
+          osName,
+          nebflow.core.media.FfmpegOnDemand.installedBinary(nebflow.core.media.FfmpegOnDemand.defaultCacheDir, osName)
+        )
+      }
+
+  private def ffmpegProbeTimeoutMs: Long =
+    sys.props.get("nebflow.ffmpeg.probeTimeoutMs").flatMap(_.toLongOption).filter(_ > 0L).getOrElse(10000L)
+
+  private def ffmpegEncodeTimeoutMs: Long =
+    sys.props.get("nebflow.ffmpeg.timeoutMs").flatMap(_.toLongOption).filter(_ > 0L).getOrElse(120000L)
+
+  /** ffmpeg 探测（fail-fast）：`-version` 跑通才算可用；缺席/起不来/超时显式报错（不空跑，超时杀进程树）。 */
+  private[browser] def requireFfmpeg(): Path =
     val exe = recordingFfmpegExecutable().getOrElse(Paths.get("ffmpeg"))
     val pb = new ProcessBuilder(List(exe.toString, "-version").asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
@@ -1133,28 +1153,54 @@ object BrowserSessions:
     val proc =
       try pb.start()
       catch case scala.util.control.NonFatal(_) => throw new IllegalStateException(BrowserRecording.NoEncoderMsg)
-    if !proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) then
-      proc.destroyForcibly()
+    closeStdin(proc)
+    val limitMs = ffmpegProbeTimeoutMs
+    val finished =
+      try proc.waitFor(limitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+      catch
+        case _: InterruptedException =>
+          Thread.currentThread().interrupt()
+          false
+    if !finished then
+      nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
       throw new IllegalStateException(BrowserRecording.NoEncoderMsg)
     if proc.exitValue() != 0 then throw new IllegalStateException(BrowserRecording.NoEncoderMsg)
     exe
 
-  /** ffmpeg 编码：JPEG 帧序经 stdin image2pipe → libvpx WebM。进程 120s 预算。 */
-  private def ffmpegEncode(frames: List[Path], out: Path): Unit =
+  /**
+   * ffmpeg 编码：JPEG 帧序经 stdin image2pipe → libvpx WebM。进程总预算 120s（可注入）。
+   * 启动即并发写 stdin（写端在 ffmpeg 不读时可能阻塞，不能挡总时限）；到点统一杀进程树。
+   */
+  private[browser] def ffmpegEncode(frames: List[Path], out: Path): Unit =
     val exe = recordingFfmpegExecutable().getOrElse(Paths.get("ffmpeg"))
     val pb = new ProcessBuilder((List(exe.toString) ++ BrowserRecording.ffmpegArgs(out)).asJava)
       .redirectOutput(ProcessBuilder.Redirect.DISCARD)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
     val proc = pb.start()
+    val writerRunnable: Runnable = () =>
+      try
+        val in = proc.getOutputStream
+        try frames.foreach(f => Files.copy(f, in))
+        finally in.close()
+      catch case _: java.io.IOException => ()
+    val writer = new Thread(writerRunnable, "browser-ffmpeg-stdin-writer")
+    writer.setDaemon(true)
+    writer.start()
+    val limitMs = ffmpegEncodeTimeoutMs
     try
-      val in = proc.getOutputStream
-      frames.foreach(f => Files.copy(f, in))
-      in.close()
-      if !proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS) then
-        proc.destroyForcibly()
-        throw new IllegalStateException("WebM 编码超时（ffmpeg 120s 预算）。")
+      val finished =
+        try proc.waitFor(limitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        catch
+          case _: InterruptedException =>
+            Thread.currentThread().interrupt()
+            false
+      if !finished then
+        nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+        writer.join(1000L)
+        throw new IllegalStateException(s"WebM 编码超时（ffmpeg ${limitMs}ms 预算）。")
+      writer.join(1000L)
       if proc.exitValue() != 0 then throw new IllegalStateException(s"WebM 编码失败（ffmpeg exit=${proc.exitValue()}）。")
-    finally if proc.isAlive then proc.destroyForcibly()
+    finally if proc.isAlive then nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
 
   /**
    * browser_record_start：起录会话活动页签（CDP screencast jpeg，损伤驱动出帧）。单会话单

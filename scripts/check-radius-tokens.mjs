@@ -42,6 +42,7 @@ const ALLOW = [
   { sel: 'overflow-guard', why: 'Monaco 内部几何' },
   { sel: 'canvas-pdf-viewer', why: 'PDF iframe 贴边' },
   { sel: 'card-window', why: '卡片窗口形态全屏 canvas（#canvas-panel 贴窗）' },
+  { sel: '.code-block-toolbar + pre', why: '代码块常显工具条与 pre 拼合：pre 顶角取方贴合工具条下缘（#5182）' },
   { sel: '#todo-page', why: '待办页全屏整面（非卡片）' },
   { sel: 'ds-resize-handle', why: '分隔条细件' },
   // 手机整屏弹层：全宽全高 + !important 贴边，圆角无可见意义（作者待确认）。

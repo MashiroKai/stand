@@ -121,7 +121,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
       assert(two.diffText.exists(_.contains("+nb")))
   }
 
-  test("persist: writes the per-node JSON under <workspace>/.nebflow/file-changes/") {
+  test("persist: writes the per-node JSON under <workspace>/.stand/file-changes/") {
     val report = FileChangeReport.Report(
       "node-p",
       123L,
@@ -139,7 +139,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
       )
     )
     FileChangeReport.persist(ws.toString, report).map { _ =>
-      val f = ws / ".nebflow" / "file-changes" / "node-p.json"
+      val f = ws / ".stand" / "file-changes" / "node-p.json"
       assert(os.exists(f))
       val json = io.circe.parser.parse(os.read(f)).toOption.get
       assertEquals(json.hcursor.downField("nodeId").as[String].toOption, Some("node-p"))
@@ -187,7 +187,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
       // and the .git file set byte-identical.
       val before = gitState(repo)
 
-      val reportIO = FileChangeReport.build(repo.toString, None, "node-g", Nil, CompletionGate.defaultRunner)
+      val reportIO = FileChangeReport.build(repo.toString, None, "node-g", Nil, FileChangeReport.defaultRunner)
       reportIO.map { report =>
         val byPath = report.files.map(f => f.path -> f).toMap
 
@@ -233,7 +233,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
         "Edit",
         1L
       )
-      FileChangeReport.build(repo.toString, None, "node-h", List(ledgerEvent), CompletionGate.defaultRunner).map {
+      FileChangeReport.build(repo.toString, None, "node-h", List(ledgerEvent), FileChangeReport.defaultRunner).map {
         report =>
           val mod = report.files.find(_.path == "tracked.txt").get
           assertEquals(mod.source, FileChangeReport.SourceGit)
@@ -270,7 +270,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
           createdResult(nested / "deeper.txt", "d1\nd2\n")
         )
         events <- ledger.drain("node-nested")
-        report <- FileChangeReport.build(nested.toString, None, "node-nested", events, CompletionGate.defaultRunner)
+        report <- FileChangeReport.build(nested.toString, None, "node-nested", events, FileChangeReport.defaultRunner)
       yield
         // Exactly the node's own ledger slice — zero outer-repo entries, zero
         // git-sourced entries (the whole git face is off for this root).
@@ -304,7 +304,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
       "Write",
       1L
     )
-    FileChangeReport.build(repo.toString, None, "node-big", List(entryEvent), CompletionGate.defaultRunner).map {
+    FileChangeReport.build(repo.toString, None, "node-big", List(entryEvent), FileChangeReport.defaultRunner).map {
       report =>
         val e = report.files.find(_.path == "big.txt").get
         assertEquals(e.source, FileChangeReport.SourceGit) // the git face owned the entry
@@ -442,7 +442,7 @@ class FileChangeReportSpec extends CatsEffectSuite:
     runGit(repo, "init")
     val content = (1 to 5100).map(i => s"line-$i-${"y" * 30}").mkString("\n") // ≈214k chars
     write(repo / "wide.txt", content + "\n") // untracked → all-additions diff
-    FileChangeReport.build(repo.toString, None, "node-wide", Nil, CompletionGate.defaultRunner).map { report =>
+    FileChangeReport.build(repo.toString, None, "node-wide", Nil, FileChangeReport.defaultRunner).map { report =>
       val e = report.files.find(_.path == "wide.txt").get
       assertEquals(e.changeType, FileChangeType.Added)
       val diff = e.diffText.getOrElse(fail("expected a full diff body"))

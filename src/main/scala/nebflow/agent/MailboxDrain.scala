@@ -453,7 +453,6 @@ private[agent] object MailboxDrain:
       sid
         .filter(s =>
           AgentIdle.wakeContinuationApplies(
-            isFlowNode = baseState.isFlowNode,
             sessionId = Some(s),
             eventSource = events.head.source,
             isDelegateSession = nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(s))

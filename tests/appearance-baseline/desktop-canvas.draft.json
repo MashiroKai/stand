@@ -1,8 +1,8 @@
 {
   "approved": true,
   "approvedBy": "作者",
-  "approvedAt": "2026-11-26T07:47:57+08:00",
-  "sourceCommit": "3cf3dac5c962eaaf3a584e9ba4d62ab6db0db3d7",
+  "approvedAt": "2026-12-17T21:52:47+08:00",
+  "sourceCommit": "f38c6e90d6c9be84d8030134d3dcb79edcc342b4",
   "panel": "desktop-canvas",
   "viewportNA": {
     "width": 390,
@@ -28,9 +28,9 @@
             "border": "1px solid rgba(255, 255, 255, 0.35)"
           },
           "box": {
-            "x": 798,
+            "x": 784,
             "y": 16,
-            "width": 472,
+            "width": 486,
             "height": 774
           }
         },
@@ -44,9 +44,9 @@
             "border": "0px none rgb(27, 30, 38)"
           },
           "box": {
-            "x": 799,
+            "x": 785,
             "y": 17,
-            "width": 470,
+            "width": 484,
             "height": 772
           }
         },
@@ -61,10 +61,10 @@
             "border": ""
           },
           "box": {
-            "x": 944,
+            "x": 937,
             "y": 27,
             "width": 180,
-            "height": 36
+            "height": 40
           }
         },
         "title": {
@@ -89,9 +89,9 @@
             "border": "0px none rgb(27, 30, 38)"
           },
           "box": {
-            "x": 799,
+            "x": 785,
             "y": 17,
-            "width": 470,
+            "width": 484,
             "height": 772
           }
         },
@@ -179,9 +179,9 @@
             "border": "1px solid rgba(255, 255, 255, 0.06)"
           },
           "box": {
-            "x": 798,
+            "x": 784,
             "y": 16,
-            "width": 472,
+            "width": 486,
             "height": 774
           }
         },
@@ -195,9 +195,9 @@
             "border": "0px none rgb(232, 234, 237)"
           },
           "box": {
-            "x": 799,
+            "x": 785,
             "y": 17,
-            "width": 470,
+            "width": 484,
             "height": 772
           }
         },
@@ -212,10 +212,10 @@
             "border": ""
           },
           "box": {
-            "x": 944,
+            "x": 937,
             "y": 27,
             "width": 180,
-            "height": 36
+            "height": 40
           }
         },
         "title": {
@@ -240,9 +240,9 @@
             "border": "0px none rgb(232, 234, 237)"
           },
           "box": {
-            "x": 799,
+            "x": 785,
             "y": 17,
-            "width": 470,
+            "width": 484,
             "height": 772
           }
         },

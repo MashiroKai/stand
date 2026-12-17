@@ -44,7 +44,7 @@ import { t } from './i18n.js';
 import { pushLayer, popLayer } from './focusTrap.js';
 import { createIconsIn } from './utils.js';
 import {
-  reMint, decodePathParam, contentAddressedUrl, objUrlPath, ticketRejects, ticketSizeOf, videoPosterUrl,
+  reMint, decodePathParam, contentAddressedUrl, objUrlPath, ticketRejects, ticketSizeOf, videoPosterUrl, ticketUrl,
   cidOf, videoPreviewUrlOf, videoPreviewUrl,
 } from './nfTicket.js';
 // 媒体压缩批 P1（2026-12-16）：字节格式化与 L1 缩略宽度单源。
@@ -1820,13 +1820,21 @@ function galGo(i) {
       galMediaEl.setAttribute('playsinline', '');
       galMediaEl.autoplay = true;
       const vid = /** @type {HTMLVideoElement} */ (galMediaEl);
-      if (item.poster) vid.poster = item.poster;
-      else if (item.path) {
+      const applyPathPoster = () => {
+        if (!item.path) return;
         // 媒体压缩批 P1：服务端持久 poster（`?poster=1`）先到；没有就保持现状面。
         videoPosterUrl(item.path).then((url) => {
           if (url && galMediaEl && galMediaEl.tagName === 'VIDEO') /** @type {HTMLVideoElement} */ (galMediaEl).poster = url;
         }).catch(() => {});
-      }
+      };
+      if (item.poster) vid.poster = item.poster;
+      else if (item.posterPath) {
+        // 本地 poster 走与媒体同一票腿（盘符路径不得直接当 URL）；无票 ⇒ 回退内容封面腿。
+        ticketUrl(item.posterPath).then((url) => {
+          if (/[?&]ticket=/.test(url) && galMediaEl && galMediaEl.tagName === 'VIDEO') /** @type {HTMLVideoElement} */ (galMediaEl).poster = url;
+          else applyPathPoster();
+        }).catch(applyPathPoster);
+      } else applyPathPoster();
     }
     overlayEl.appendChild(galMediaEl);
     loadGalleryAv(item, galMediaEl, seq);

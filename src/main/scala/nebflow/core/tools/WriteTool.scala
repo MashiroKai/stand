@@ -166,7 +166,7 @@ Usage:
           // file-diff feature: append one ledger event per successful write
           // (reads the raw result string before any reminder text is appended)
           ctx.fileChangeLedger.traverse_(
-            _.recordToolResult(ctx.sessionId, ctx.flowNodeId, ctx.taskId, "Write", filePath.toString, result)
+            _.recordToolResult(ctx.sessionId, None, ctx.taskId, "Write", filePath.toString, result)
           ) *>
           // M2 缓存一致性（v1 §6.1）：本机文件被引擎改写 ⇒ 广播失效（浏览器账本
           // 按 path 淘汰——「命中零取数」的陈旧窗从 TTL 级收敛为一次事件）。
