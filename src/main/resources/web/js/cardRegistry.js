@@ -4,7 +4,7 @@
 
 import state from './state.js';
 import { t } from './i18n.js';
-import { smartScroll, isNearBottom } from './utils.js';
+import { smartScroll, shouldFollowBottom, isNearBottom } from './utils.js';
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { mintTickets, reMintAll, stripCredentialParams, nfFilePathsIn, injectTickets } from './nfTicket.js';
 import {
@@ -673,11 +673,16 @@ window.addEventListener('message', (e) => {
       if (!chat.contains(iframe)) return;
       // A-branch: shared NEAR_BOTTOM_PX unit (was a local 100) — a card that
       // grows while the user is reading history must not move their viewport.
-      const nearBottom = isNearBottom(chat);
-      if (nearBottom) {
+      // #5104: follow intent uses the app's single judgement shouldFollowBottom
+      // (honours userPausedFollow); a paused reader must never be yanked to the
+      // bottom. Re-checked inside rAF because a scroll/gesture may land before
+      // the frame runs (the card's growth itself does not change scrollTop).
+      const following = () => (view && view.stream ? shouldFollowBottom(view, chat) : isNearBottom(chat));
+      if (following()) {
         requestAnimationFrame(() => {
-          chat.scrollTop = chat.scrollHeight;
           const v = state.getActiveView ? state.getActiveView() : null;
+          if (v && v.stream ? !shouldFollowBottom(v, chat) : !isNearBottom(chat)) return;
+          chat.scrollTop = chat.scrollHeight;
           if (v) v.stream.scrollSnapped = true;
         });
       } else {
