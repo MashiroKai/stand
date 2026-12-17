@@ -249,6 +249,40 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
       assertEquals(done.usage.get.inputTokens, 100)
   }
 
+  test("processOpenAiData: #5192 usage chunk with non-empty choices + empty delta (UTSC/LiteLLM)") {
+    // UTSC/deepseek-flash streams: finish_reason frame first, then the final usage
+    // frame carries `choices:[{"index":0,"delta":{}}]` (NOT `choices: []`).
+    val state = Ref.unsafe[IO, Map[Int, ToolCallEntry]](Map.empty)
+    val finishFrame = """{"choices":[{"finish_reason":"length","index":0,"delta":{}}]}"""
+    val usageFrame =
+      """{"choices":[{"index":0,"delta":{}}],"usage":{"completion_tokens":5,"prompt_tokens":31,"total_tokens":36,"prompt_tokens_details":{"cached_tokens":12}}}"""
+    val params = SendMessageParams(Nil, "deepseek-flash")
+    for
+      finishChunks <- adapter.processOpenAiData(finishFrame, state, params)
+      usageChunks <- adapter.processOpenAiData(usageFrame, state, params)
+    yield
+      val all = finishChunks ++ usageChunks
+      val usage = all.collectFirst { case StreamChunk.Done(_, Some(u), _, _) if u.inputTokens > 0 => u }
+      assert(usage.isDefined, s"usage dropped for non-empty-choices usage frame: $all")
+      assertEquals(usage.get.inputTokens, 31)
+      assertEquals(usage.get.outputTokens, 5)
+      assertEquals(usage.get.cacheReadTokens, Some(12))
+      // finish_reason from the first frame is still visible as the stop reason
+      assertEquals(all.collectFirst { case StreamChunk.Done(sr, _, _, _) => sr }.flatten, Some("length"))
+  }
+
+  test("processOpenAiData: #5192 usage frame with missing/non-list choices keeps usage") {
+    val state = Ref.unsafe[IO, Map[Int, ToolCallEntry]](Map.empty)
+    val data = """{"usage":{"prompt_tokens":44,"completion_tokens":7}}"""
+    val params = SendMessageParams(Nil, "deepseek-flash")
+    for chunks <- adapter.processOpenAiData(data, state, params)
+    yield
+      val usage = chunks.collectFirst { case StreamChunk.Done(_, Some(u), _, _) => u }
+      assert(usage.isDefined, s"usage dropped when choices is absent: $chunks")
+      assertEquals(usage.get.inputTokens, 44)
+      assertEquals(usage.get.outputTokens, 7)
+  }
+
   test("processOpenAiData: text delta") {
     val state = Ref.unsafe[IO, Map[Int, ToolCallEntry]](Map.empty)
     val data = """{"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}"""

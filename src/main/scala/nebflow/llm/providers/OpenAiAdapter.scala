@@ -938,9 +938,16 @@ class OpenAiAdapter(
         else
           val delta = json.hcursor.downField("choices").downN(0).downField("delta").as[Json].toOption
           val finishReason = json.hcursor.downField("choices").downN(0).downField("finish_reason").as[String].toOption
+          // Usage-only frames do not always carry `choices: []`: gateways such as
+          // UTSC/LiteLLM send `choices:[{"index":0,"delta":{}}]` together with the
+          // trailing `usage` (after the separate finish_reason frame). Emit a
+          // standalone Done for any usage carried by a frame that has no
+          // finish_reason/content — the content branches below used to drop it.
+          val standaloneUsage: List[StreamChunk] =
+            usageOpt.map(u => StreamChunk.Done(None, Some(u), Some(makeMeta), None)).toList
 
           delta match
-            case None => IO.pure(Nil)
+            case None => IO.pure(standaloneUsage)
             case Some(d) =>
               // 正文归一化（protocol-compat 批）：`content` 规范上是字符串，但
               // 兼容端点会发数组（[{type:text,text:..}]）或 null。旧实现只认
@@ -1102,7 +1109,7 @@ class OpenAiAdapter(
                         }
                       else if finishReason.isDefined then
                         IO.pure(allTextDeltas ++ acc :+ StreamChunk.Done(finishReason, usageOpt, Some(makeMeta), None))
-                      else IO.pure(allTextDeltas ++ acc)
+                      else IO.pure(allTextDeltas ++ acc ++ standaloneUsage)
                     }
                 case None =>
                   // finish_reason may arrive in a chunk with empty delta (no tool_calls field).
@@ -1121,7 +1128,7 @@ class OpenAiAdapter(
                     }
                   else if finishReason.isDefined then
                     IO.pure(allTextDeltas :+ StreamChunk.Done(finishReason, usageOpt, Some(makeMeta), None))
-                  else IO.pure(allTextDeltas)
+                  else IO.pure(allTextDeltas ++ standaloneUsage)
               end match
           end match
         end if
