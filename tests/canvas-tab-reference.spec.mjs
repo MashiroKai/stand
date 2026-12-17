@@ -406,9 +406,15 @@ await mobileLeg(SELFTEST ? 'selftest-m375' : 'm375', SELFTEST);
   await sleep(900);
   await page.tap('.mf-strip-chip.on').catch(() => {});
   await sleep(450);
-  // 制造「没有可用 composer」：把活动视图置空（appendRefToActiveView 的 view 空臂）。
+  // 制造「没有可用 composer」：2026-12-12 手势口径起 viewForUserAction 不再先读
+  // 派发期 activeView（而是 state.activeSessionId / chatViews.primary 优先）⇒ 只
+  // setActiveView(null) 已不再等于「无 composer」。本档真清空视图登记与会话身份
+  // （页内隔离，d档结束即弃），让 appendRefToActiveView 真落 view 空臂。
   const cleared = await page.evaluate(async () => {
     const cv = await import('/js/chatView.js');
+    const st = (await import('/js/state.js')).default;
+    for (const k of Object.keys(cv.chatViews)) delete cv.chatViews[k];
+    try { st.activeSessionId = null; } catch { /* ignore */ }
     cv.setActiveView(null);
     return true;
   });

@@ -137,13 +137,22 @@ function inspectFab({ selector, surfaceSelector = null }) {
   };
 }
 
-function assertFab(tag, res, { requireSurface = false } = {}) {
+function assertFab(tag, res, { requireSurface = false, flat = false } = {}) {
   check(`${tag} 存在且可见`, !res.missing && res.w >= 36 && res.h >= 36, res.missing ? `missing ${res.selector}` : `${res.w}x${res.h}`);
   if (res.missing) return;
-  check(`${tag} 毛玻璃生效`, /blur\(/i.test(res.bf) && res.bf !== 'none', `backdropFilter=${res.bf}`);
-  check(`${tag} 统一阴影存在`, res.shadow !== 'none', `boxShadow=${res.shadow === 'none' ? 'none' : 'set'}`);
-  check(`${tag} 底色非全透明`, res.alpha > 0, `bg=${res.bg} alpha=${res.alpha}`);
-  check(`${tag} 边框存在`, res.bw >= 1, `borderTopWidth=${res.bw}px`);
+  if (flat) {
+    // 2026-12-11 34290f172 起 `.ui-close-btn` 关闭叉号统一扁平档（glass.css
+    // `.ui-close-btn.ui-close-btn`：无背景/无边框/无阴影，hover 仅提亮 + 轻放大）：
+    // 该类浮钮不再按毛玻璃 FAB 材质断言，改验扁平契约（与设计注释逐条对应）。
+    check(`${tag} 关闭叉号扁平档（无毛玻璃/无阴影/透明底/零边框）`,
+      res.bf === 'none' && res.shadow === 'none' && res.alpha === 0 && res.bw === 0,
+      `backdropFilter=${res.bf} boxShadow=${res.shadow === 'none' ? 'none' : 'set'} bg=${res.bg} alpha=${res.alpha} borderTopWidth=${res.bw}px`);
+  } else {
+    check(`${tag} 毛玻璃生效`, /blur\(/i.test(res.bf) && res.bf !== 'none', `backdropFilter=${res.bf}`);
+    check(`${tag} 统一阴影存在`, res.shadow !== 'none', `boxShadow=${res.shadow === 'none' ? 'none' : 'set'}`);
+    check(`${tag} 底色非全透明`, res.alpha > 0, `bg=${res.bg} alpha=${res.alpha}`);
+    check(`${tag} 边框存在`, res.bw >= 1, `borderTopWidth=${res.bw}px`);
+  }
   check(`${tag} 命中面归自身（不被下层文字穿透压盖）`, res.hitSelf, `elementFromPoint=${res.hitDesc}`);
   if (requireSurface) {
     check(`${tag} 落位在面内安全边距(>=10px)`, res.inside, `insets=${JSON.stringify(res.insets)}`);
@@ -176,7 +185,7 @@ async function runDesktop(browser, colorScheme) {
     assertFab(`desktop/${colorScheme}/autotask-add`, addFab, { requireSurface: true });
 
     const closeFab = await session.page.evaluate(inspectFab, { selector: '#reminder-panel .auto-task-close', surfaceSelector: '#reminder-panel' });
-    assertFab(`desktop/${colorScheme}/autotask-close`, closeFab, { requireSurface: true });
+    assertFab(`desktop/${colorScheme}/autotask-close`, closeFab, { requireSurface: true, flat: true });
 
     if (!noShots) {
       await session.page.screenshot({ path: join(shotsDir, `desktop-autotask-fab-${colorScheme}.png`), animations: 'disabled' });

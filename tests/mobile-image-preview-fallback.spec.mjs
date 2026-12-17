@@ -8,7 +8,7 @@
 //
 // 判据：
 //   P1 原图腿 410（已过期）+ 卡面缩略在场 ⇒ 无 toast；灯箱打开；灯箱图 naturalWidth>0（卡面字节兜底）。
-//   P2 原图腿 200 ⇒ 无 toast；灯箱打开；灯箱图 naturalWidth>0；原图腿恰被请求 1 次（原图真取到）。
+//   P2 原图腿 200 + 卡面缩略 ⇒ 无 toast；灯箱打开；灯箱图 naturalWidth>0；本地预览优先，打开时原图腿零请求（2026-12-12 媒体压缩 P1）。
 //   N1 负对照：原图腿 410 + 无卡面缩略 ⇒ 必须 toast（证明 toast 路径活着、闸非空转）。
 //
 // 用法：node tests/mobile-image-preview-fallback.spec.mjs    （WEB_ROOT=<dir> 可指向旧树做红验）
@@ -112,8 +112,10 @@ async function main() {
     p1.toasts.length === 0 && p1.lbOn && p1.imgNatural > 0, p1);
 
   const p2 = await runCase(browser, { attStatus: 200, withThumb: true });
-  check('P2 original-200 ⇒ no toast, lightbox on, original fetched once',
-    p2.toasts.length === 0 && p2.lbOn && p2.imgNatural > 0 && p2.attHits === 1, p2);
+  // 媒体压缩批 P1（2026-12-12）：好友/群图片附件点开先显本地预览（缩略/内联），
+  // 原图改由「查看原图」按需拉取 ⇒ 打开时原图腿零请求（不再整件下载）。
+  check('P2 original-200 + thumb ⇒ no toast, lightbox on, opens from local preview without full original fetch',
+    p2.toasts.length === 0 && p2.lbOn && p2.imgNatural > 0 && p2.attHits === 0, p2);
 
   const n1 = await runCase(browser, { attStatus: 410, withThumb: false });
   check('N1 negative: original-410 + no thumb ⇒ toast must fire (path live)',

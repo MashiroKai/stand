@@ -1330,7 +1330,7 @@ body.mobile-layer .bot-subpage-scroll {
 }
 
 body.mobile-layer .mobile-page[data-page="me"] .mobile-page-body {
-  padding-bottom: calc(var(--fab-corner-bottom, 90px) + 96px);
+  padding-bottom: var(--mobile-scroll-end);
 }
 
 .me-memory-source-fab,
@@ -2730,7 +2730,7 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   font-size: 0;
   line-height: 0;
   border-radius: 50%;
-  background: var(--color-primary, #07c160);
+  background: var(--color-primary);
   box-shadow: none;
 }
 .bot-pill-btn.session-live-watch-btn .live-watch-count {
@@ -2741,15 +2741,15 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   height: auto;
   padding: 0 4px;
   border-radius: var(--ds-radius-pill);
-  background: var(--color-primary-soft, color-mix(in srgb, var(--color-primary, #07c160) 18%, transparent));
-  color: var(--color-primary, #07c160);
-  font-size: 10px;
+  background: var(--color-primary-soft, color-mix(in srgb, var(--color-primary) 18%, transparent));
+  color: var(--color-primary);
+  font-size: var(--ds-fs-meta);
   font-weight: 600;
   line-height: 1;
 }
 .bot-pill-btn:focus-visible {
-  outline: 2px solid var(--color-primary, #07c160);
-  outline-offset: 2px;
+  outline: 2px solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 @keyframes liveWatchBtnIn {
   from { opacity: 0; }
@@ -2800,6 +2800,7 @@ body.mobile-layer .session-live-watch-sheet {
   align-items: stretch;
   justify-content: flex-end;
   padding: 0;
+  border-radius: var(--ds-radius-none);
   background: rgba(0, 0, 0, 0.32);
 }
 body.mobile-layer .session-live-watch-sheet-panel {
@@ -2809,7 +2810,7 @@ body.mobile-layer .session-live-watch-sheet-panel {
   max-height: 72vh;
   overflow-y: auto;
   padding: 72px 12px calc(16px + env(safe-area-inset-bottom, 0px));
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--ds-radius-shell) var(--ds-radius-shell) 0 0;
   /* 不透明实体底（--glass-bg 是 0.16 玻璃底，底下面板/输入区会透出来） */
   background: var(--ds-surface, var(--color-bg, #fff));
   border-top: 1px solid var(--ds-border, var(--glass-border, var(--color-border)));
@@ -2823,6 +2824,7 @@ body.mobile-layer.live-watch-sheet-open .bot-mobile-topbar-pill {
 .session-live-watch-sheet .live-session-row,
 .session-live-watch-row {
   min-height: 44px;
+  border-radius: var(--ds-radius-chip);
 }
 .session-live-watch-sheet .live-session-row {
   min-height: 48px;
@@ -2838,8 +2840,8 @@ body.mobile-layer.live-watch-sheet-open .bot-mobile-topbar-pill {
 }
 .session-live-watch-row:focus-visible,
 .session-live-watch-sheet .live-session-row:focus-visible {
-  outline: 2px solid var(--color-primary, #07c160);
-  outline-offset: 1px;
+  outline: 2px solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .session-live-watch-row.is-inactive {
   opacity: 0.5;

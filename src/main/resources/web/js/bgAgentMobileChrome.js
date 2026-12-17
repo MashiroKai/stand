@@ -119,7 +119,7 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     cardTitle.textContent = name;
     cardTitle.hidden = !name;
   };
-  heading.append(title);
+  heading.append(title, pill);
   overlay.appendChild(heading);
 
   // ③ 右上 ⋯ 键（g2-fab；几何 = 会话页 .mh-sess-more 同一条 CSS 档）。

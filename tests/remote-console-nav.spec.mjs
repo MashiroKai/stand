@@ -95,10 +95,12 @@ function wireWs(page) {
   });
 }
 
+// 2026-12-08 cd49f6b1a 起桌面全局「手机接入」入口 (#social-btn) 按产品决定隐藏
+// （tests/per-bot-feishu-binding.spec.mjs D1 正面钉住）；本闸的可见可点清单随之收为
+// 三枚仍挂载的入口，另以显式断言记录 social-btn 保持 hidden（不是被误删）。
 const ENTRIES = [
   { id: 'messages-btn', view: 'panel-messages', label: '消息' },
   { id: 'contacts-btn', view: 'panel-contacts', label: '联系人' },
-  { id: 'social-btn', view: 'social-overlay', label: '手机接入' },
   { id: 'favorites-btn', view: 'panel-favorites', label: '收藏' },
 ];
 
@@ -212,6 +214,7 @@ if (shots) {
 }
 
 check('A0 remote origin lands on remote-lite', remoteDump.tier === 'remote-lite', String(remoteDump.tier));
+check('A0 social-btn retired-hidden (cd49f6b1a)', await remote.page.evaluate(() => { const b = document.getElementById('social-btn'); return !!b && b.hidden === true && getComputedStyle(b).display === 'none'; }));
 for (const e of remoteDump.entries) {
   if (!e.present) { check(`A1 ${e.id} present`, false, 'absent from DOM'); continue; }
   check(`A1 ${e.id} no disabled`, e.disabledProp === false && e.disabledAttr === null && e.insideInert === false);
@@ -246,6 +249,7 @@ const local = await boot(browser, 'http://127.0.0.1:9002');
 const localDump = await dumpBar(local.page);
 console.log('LOCAL DUMP ' + JSON.stringify(localDump, null, 2));
 check('B0 local origin lands on local tier', localDump.tier === 'local', String(localDump.tier));
+check('B0 social-btn retired-hidden (cd49f6b1a)', await local.page.evaluate(() => { const b = document.getElementById('social-btn'); return !!b && b.hidden === true && getComputedStyle(b).display === 'none'; }));
 check('B0 local boots with the Side Bar expanded (baseline unchanged)', localDump.collapsed === false && localDump.sidebar?.width > 0, JSON.stringify(localDump.sidebar));
 for (const e of localDump.entries) {
   if (!e.present) { check(`B1 ${e.id} present`, false, 'absent from DOM'); continue; }

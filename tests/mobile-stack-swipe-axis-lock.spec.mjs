@@ -206,6 +206,9 @@ async function touchPath(client, page, path, { holdMs = 16, onStep = null } = {}
   for (let i = 0; i < rest.length; i++) {
     await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: rest[i][0], y: rest[i][1], id: 10 }] });
     await sleep(holdMs);
+    // 等渲染帧落定再读数：CDP dispatchTouchEvent 应答先于渲染进程 pointermove 派发，
+    // 固定 holdMs 在负载下可能先于最后一帧事件处理（实测末帧恒读到上一帧位姿）。
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
     if (onStep) await onStep(i, rest.length);
   }
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

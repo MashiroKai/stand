@@ -596,7 +596,7 @@
   gap: var(--ds-space-1);
   font-size: var(--ds-fs-meta);
   padding: var(--ds-space-half) var(--ds-space-2);
-  border-radius: var(--ds-radius-badge);
+  border-radius: var(--ds-radius-chip);
   border: 1px solid transparent;
   color: var(--ds-status-word);
   flex-shrink: 0;

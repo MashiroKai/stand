@@ -204,6 +204,7 @@ make mobile-dock-float                               # 单闸入口（= FRONTEND
 | 50 | 工作台·录音 (`recordings`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingListFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊「录音」；右上 `.mobile-panel-actions` 内挂一枚玻璃胶囊 `.rm-act.nf-glass`（搜索 / 导入两颗 `.rm-act-btn`，槽宽随内容）；页体 = 引擎胶囊 → 搜索行（展开占第二行）→ 按日分组录音行 |
 | 51 | 录音文稿 (`recording-detail`) | `panelHeader` 共享族 | `js/recording/recordingMobile.js`（`buildRecordingDetailFace`） | 录音面板批 2c：共享零高悬浮带 + 居中标题胶囊（`${title} · ${时长}`，窄档 max-width 150px）；右上 `.rm-act.nf-glass` 胶囊（说话人与声纹 / 导出）；页内右下 `.rm-fab`（搜索圆钮 + 蓝宝石主钮「交给智能体」），挂 `--mobile-fab-layer` 让位 |
 | 52 | 声纹管理窗 (`recording-voiceprints`) | `popSheet` + 共享胶囊族 | `js/recording/recordingVoiceprints.js` | 经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊，隐藏 `.recording-vp-head`（桌面层关闭钮 = 左上 `.ui-close-btn.nf-glass`） |
+| 53 | 会话现场选择层 (`session-live-watch-sheet`) | `popSheet` + 共享胶囊族 | `js/main/sessionLiveWatch.js` | 手机端多目标时经 `mobileSheetBack` 注入 `.mfs-back.g2-fab` + 共享标题胶囊「本会话现场（N）」（`liveSessions.sheetTitle`）；`#session-live-watch-sheet` 为底部面板（`.session-live-watch-sheet-panel` 不透明底 + 顶角 `--ds-radius-shell`，`.live-watch-sheet-open` 时顶栏胶囊让位）；单目标直跳、不显层 |
 
 ### 3.3 顶部统一机检
 
