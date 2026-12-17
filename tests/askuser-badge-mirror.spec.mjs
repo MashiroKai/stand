@@ -18,6 +18,9 @@
 //   A4 权威对账摘僵尸（重启恢复形态：旧 live 条目不在快照 ⇒ 摘除）
 //   B5 重放帧不再豁免对账（本批缺陷的核心形态钉——改前此形常驻）
 //   B6 live 帧竞态豁免保留（#250 ③ 原保护不回归）
+//   C1 #5149 死行点击走权威取消（发 askUserCancel；在途旧快照不得复活；取消未生效
+//      清墓碑后权威快照可恢复）
+//   C2 #5149 活卡在场时不误取消（不回归）
 //
 // Drives the REAL mirror module (askPending.js) through
 // tests/fixtures/askuser-badge-mirror/harness.html over a throwaway static
@@ -202,6 +205,84 @@ test.describe('待答徽章镜像语义（修复批 2026-10-25）', () => {
     await new Promise(r => setTimeout(r, 15));
     await page.evaluate(() => window.__snapshot([], Date.now()));
     expect(await page.evaluate(() => window.__badge())).toEqual({ visible: false, count: '0' });
+    expect(pageErrors).toEqual([]);
+    await context.close();
+  });
+
+  // #5149 回归钉：点待办条死行（卡片已不存在）改走权威取消入口 cancelAsk，
+  // 而不是只做本地 pending.delete（旧形态：hub 槽位 + PendingAskLedger 仍在，
+  // 下一拍权威快照把这一行原样带回来 ⇒「取消后过一会又出现」）。
+  test('C1 死行点击走权威取消：发 askUserCancel、旧快照不复活、失败清墓碑可恢复', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    const rid = 'asknb-dead-5149';
+    await page.evaluate((m) => window.__note(m), ask(rid, { sessionId: '' }));
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+    await page.evaluate(() => { window.__captured.length = 0; window.__toasts.length = 0; });
+
+    // 点条行：页面无该卡 ⇒ 500ms 一次重试后判定死行 → 权威取消。
+    await page.evaluate((r) => window.__jump(r), rid);
+    await page.waitForFunction(() => window.__toasts.length > 0, null, { timeout: 4000 });
+
+    const frames = await page.evaluate(() => window.__captured);
+    const cancel = frames.find(f => f && f.type === 'askUserCancel');
+    expect(cancel).toBeTruthy();
+    expect(cancel).toMatchObject({ type: 'askUserCancel', requestId: rid, by: 'web' });
+
+    // 本地镜像同拍摘除，toast 与真实状态一致（已取消 / 已移除）。
+    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: false, count: '0' });
+    expect(await page.evaluate(() => window.__barRows())).toBe(0);
+    const toasts = await page.evaluate(() => window.__toasts);
+    expect(toasts.length).toBe(1);
+    expect(toasts[0].kind).toBe('info');
+    expect(toasts[0].text).toContain('已从待办条移除');
+    expect(toasts[0].text).toContain('取消');
+
+    // 在途旧快照（取消前构建、仍含该 rid）不得把刚取消的行复活。
+    await page.evaluate((m) => window.__snapshot([m], Date.now()), ask(rid, { sessionId: '' }));
+    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: false, count: '0' });
+    expect(await page.evaluate(() => window.__count())).toBe(0);
+
+    // 取消未生效（askUserCancelResult !ok）→ main.js 清墓碑并补对账：权威快照里
+    // 仍在的待答行恢复显示，界面不停在假「已移除」。
+    await page.evaluate((r) => window.__clearClosed(r), rid);
+    await page.evaluate((m) => window.__snapshot([m], Date.now()), ask(rid, { sessionId: '' }));
+    expect(await page.evaluate(() => window.__badge())).toEqual({ visible: true, count: '1' });
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+
+    // 权威确认缺席 ⇒ 墓碑清位（下一次同 rid 真待答不被误挡）。
+    await new Promise(r => setTimeout(r, 15));
+    await page.evaluate(() => window.__snapshot([], Date.now()));
+    expect(await page.evaluate(() => window.__count())).toBe(0);
+    await page.evaluate((m) => window.__note(m), ask(rid, { sessionId: '' }));
+    expect(await page.evaluate(() => window.__count())).toBe(1);
+
+    expect(pageErrors).toEqual([]);
+    await context.close();
+  });
+
+  test('C2 活卡在场时点条行只定位不取消（不回归）', async ({ browser }) => {
+    const { context, page, pageErrors } = await newPage(browser);
+    const rid = 'asknb-live-card-5149';
+    await page.evaluate((m) => window.__note(m), ask(rid, { sessionId: '' }));
+    await page.evaluate((r) => {
+      const row = document.createElement('div');
+      row.className = 'row ai';
+      const box = document.createElement('div');
+      box.className = 'option-box';
+      box.dataset.requestId = r;
+      row.appendChild(box);
+      document.body.appendChild(row);
+    }, rid);
+    await page.evaluate(() => { window.__captured.length = 0; window.__toasts.length = 0; });
+
+    await page.evaluate((r) => window.__jump(r), rid);
+    await new Promise(r => setTimeout(r, 750)); // 越过一次重试窗口
+
+    expect(await page.evaluate(() => window.__captured)).toEqual([]);
+    expect(await page.evaluate(() => window.__toasts)).toEqual([]);
+    expect(await page.evaluate(() => window.__count())).toBe(1);
+    expect(await page.evaluate(() => window.__barRows())).toBe(1);
+
     expect(pageErrors).toEqual([]);
     await context.close();
   });
