@@ -2480,7 +2480,7 @@ function renderModelBadge() {
 }
 
 function mountExternalModelControl(overlay, sessionId) {
-  const executor = ['claude-code', 'codex', 'zcode'].find(id => sessionId.startsWith(`external-${id}-`));
+  const executor = ['claude-code', 'codex', 'zcode', 'qoder-cn'].find(id => sessionId.startsWith(`external-${id}-`));
   if (!executor) return;
   const modelChip = overlay.querySelector('#bgagent-model-chip');
   const thinkChip = overlay.querySelector('#bgagent-think-chip');
