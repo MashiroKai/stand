@@ -15,9 +15,12 @@ import scala.util.control.NonFatal
  * Canvas 文档临时会话（temp 第三类）· 会话身份与文件绑定（机制稿 §2/§4，实施批 2026-10-28）
  *
  * 概念归位（2026-12-17 D1 作者裁定）：本模块的 `ask-*` / `ask-gv-*` 会话即
- * **temp 会话第三类 = canvas 文档会话**（temp 现有三支：普通 temp、绑定 temp
- * `boundTarget`、canvas 文档会话）。内部前缀 `ask-`、模块名与 `<dataRoot>/ask/`
- * 磁盘布局保留兼容，**不做数据迁移/重命名**。
+ * **temp 会话第三类 = canvas 文档会话**。以代码为准，temp 现有四形态：
+ * 普通 temp（`sessionKind = temp`）、宠物 temp（`sessionKind = temp` +
+ * `SessionMeta.botId`）、绑定文档 temp（`sessionKind = temp` + `boundTarget`，
+ * 工具面去 Edit/Write、保留 Pop）、canvas 文档会话（`ask-*` / `ask-gv-*`，
+ * 工具面无 Pop）。内部前缀 `ask-`、模块名与 `<dataRoot>/ask/` 磁盘布局保留兼容，
+ * **不做数据迁移/重命名**。
  *
  * 设计稿 docs/design/20261028_canvas-ask-mode-design.zh-CN.md：
  *   - 每文件独立 session，会话键 = `ask:<hash(文件路径)>`（作者令⑦：切卡即切、

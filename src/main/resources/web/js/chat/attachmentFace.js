@@ -15,7 +15,7 @@
 import { t } from '../i18n.js';
 import { escapeHtml } from '../utils.js';
 import { itemTypeForFileName } from '../fileViewers.js';
-import { fileIconStyle, extOf, hydrateMedia, clearMediaFailure } from '../popArtifacts.js';
+import { fileIconStyle, extOf, hydrateMedia, clearMediaFailure, openMediaItemClick } from '../popArtifacts.js';
 import { CLOSE_X_SVG } from '../reference.js';
 import { setHtmlTree } from '../dom.js';
 
@@ -71,6 +71,14 @@ export function attachmentRemoveButton(onRemove, label) {
  *  @returns {HTMLElement}
  */
 export const ATT_RING_CIRCUMFERENCE = 2 * Math.PI * 13;
+
+/** 视频扩展名兜底（itemTypeForFileName 注册表未就绪/未认领时的判据；不新增扩展名真源：
+ *  注册表声明优先，本表只接常见视频档）。 */
+const ATT_VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|ogv|mkv|avi)$/i;
+/** 拖拽/横滑判定阈值（与 lightbox 框图打开的防误触闸同档口径）：起手到落点位移
+ *  超过该值即视为拖动/滑动，不触发打开。 */
+const ATT_DRAG_SLOP_PX = 10;
+const ATT_FACE_CONTROL_SEL = '.att-remove, .att-thumb-retry, .att-retry-btn, .att-progress-ring';
 
 /**
  * 带进度的上传环（单源：主会话附件条与 AskUser 卡片附件共用同一 DOM/类名）。
@@ -147,11 +155,16 @@ export function renderAttachmentFace(att, opts) {
   const nameText = String(att.name || '');
   const src = String(att.src || '');
   const pathText = String(att.path || '');
+  const mimeText = String(att.mime || '');
   const dryFill = typeof att.fill === 'function' ? att.fill : null;
-  const isMedia = /^image\//.test(String(att.mime || '')) || itemTypeForFileName(nameText) === 'image';
+  const isImage = /^image\//.test(mimeText) || itemTypeForFileName(nameText) === 'image';
+  const isVideo = !isImage && (
+    /^video\//.test(mimeText) || itemTypeForFileName(nameText) === 'video' || ATT_VIDEO_EXT_RE.test(nameText)
+  );
+  const mediaKind = isImage ? 'image' : (isVideo ? 'video' : '');
   const withClass = (cls) => cls + (o.className ? ' ' + o.className : '');
   let root;
-  if (isMedia && (src || pathText || dryFill)) {
+  if (isImage && (src || pathText || dryFill)) {
     root = document.createElement('div');
     root.className = withClass('att-thumb-wrap');
     // 纯缩略图档（输入框族）：面上没有文件名，名字退到 title（hover）——
@@ -231,7 +244,7 @@ export function renderAttachmentFace(att, opts) {
       root.title = nameText;
       setHtmlTree(root, iconHtml);
       root.setAttribute('aria-label', nameText);
-      return finishFace(root);
+      return finishFace(root, mediaKind);
     }
     root.className = withClass('att-file');
     root.title = nameText;
@@ -239,19 +252,82 @@ export function renderAttachmentFace(att, opts) {
       + iconHtml
       + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>');
   }
-  return finishFace(root);
+  return finishFace(root, mediaKind);
+
+  /** 单源默认打开：一个图片/视频附件面被点击（或键盘 Enter/Space）时，走与正常图片、
+   *  视频消息消息卡**同一条**打开链路（popArtifacts.openMediaItemClick →
+   *  mediaOpenRoute.routeMediaClick → lightbox.openImageGallery 统一画廊；图片
+   *  可视/视频播放共用一个查看器，不新造第二套）。调用方显式 `opts.onClick` 优先；
+   *  `opts.activate === false` 关闭默认激活（外层已有交互控件的宿主，如答复附件
+   *  的预览钮）。 */
+  function defaultActivate(el, kind) {
+    if (!kind || el.classList.contains('is-failed')) return;
+    // 面被嵌在既有交互控件（button / role=button / 链接）里 ⇒ 动作归外层控件，
+    // 避免嵌套交互语义与双开（如 AskUser 答复芯片的预览钮）。
+    const hostControl = el.parentElement && el.parentElement.closest('button, [role="button"], a[href]');
+    if (hostControl) return;
+    const liveImg = el.querySelector('img.att-thumb');
+    const liveSrc = liveImg && !el.classList.contains('is-failed') ? (liveImg.currentSrc || liveImg.src || '') : '';
+    const blob = att.blob && typeof att.blob.size === 'number' && att.blob.size > 0 ? att.blob : null;
+    const itemSrc = src || liveSrc || '';
+    if (!itemSrc && !pathText && !blob) return;
+    const item = {
+      kind,
+      name: nameText,
+      src: itemSrc,
+      path: pathText,
+      ...(mimeText ? { mime: mimeText } : {}),
+      ...(blob ? { blob } : {}),
+    };
+    openMediaItemClick(item, undefined, el);
+  }
 
   /** 可点面（role/tabIndex/Enter·Space）与 ✕ 角标：两档同法挂根元素。 */
-  function finishFace(el) {
-    if (o.onClick) {
+  function finishFace(el, kind) {
+    const explicitClick = o.onClick;
+    const wantDefault = !explicitClick && o.activate !== false && !!kind && !!(
+      src || pathText || att.blob || (kind === 'image' && dryFill)
+    );
+    if (explicitClick || wantDefault) {
       el.classList.add('is-clickable');
       el.setAttribute('role', 'button');
       el.tabIndex = 0;
       if (o.ariaLabel) el.setAttribute('aria-label', o.ariaLabel);
-      el.addEventListener('click', /** @type {EventListener} */ (/** @type {any} */ (o.onClick)));
-      el.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o.onClick(e); }
-      });
+      else if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', nameText);
+      if (explicitClick) {
+        const clickHandler = /** @type {EventListener} */ (/** @type {any} */ (explicitClick));
+        el.addEventListener('click', clickHandler);
+        el.addEventListener('keydown', (e) => {
+          if (e.target !== el) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); explicitClick(e); }
+        });
+      } else {
+        // 拖拽 / 横滑 / 滑动返回防误触：起手到落点位移超阈值不打开；✕/重试/进度控件
+        // 的点击不触发打开（删除按钮自身亦 stopPropagation，双闸）。
+        let down = null;
+        const isControl = (target) => target instanceof Element && !!target.closest(ATT_FACE_CONTROL_SEL);
+        el.addEventListener('pointerdown', (e) => {
+          down = isControl(e.target) ? null : { x: e.clientX, y: e.clientY };
+        });
+        el.addEventListener('pointercancel', () => { down = null; });
+        el.addEventListener('click', (e) => {
+          if (isControl(e.target)) return;
+          let moved = 0;
+          if (down) {
+            moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+            down = null;
+          }
+          if (moved > ATT_DRAG_SLOP_PX) return;
+          defaultActivate(el, kind);
+        });
+        el.addEventListener('keydown', (e) => {
+          if (e.target !== el) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            defaultActivate(el, kind);
+          }
+        });
+      }
     }
     if (o.rm) el.appendChild(o.rm);
     return el;

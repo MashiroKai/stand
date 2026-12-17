@@ -439,3 +439,63 @@ test('⑦ en 组头文案：同一个 locale 键（en 一键，非硬编码）',
   expect(dump.rows.filter((r) => r.orphan === '1')).toHaveLength(3);
   expect(errors).toEqual([]);
 });
+
+// ── ⑧ #5195 链投影退役：存活 delegate 行渲染与在册可解析判定不退化 ────────────
+// 退役后 /api/chains/:key 的 chain 恒 null，provider 的链视图 = 三行族投影（nodes
+// 仅含 record-derived 的 delegate 节点，不再有 flow-step）。本测试断言：
+//   ① 现存活（非存量/非归档）delegate 行照常渲染；
+//   ② bgRegistryResolvable（经 bgOrphanRowKeys 判定）在「在册 + 链可解析」时
+//      仍把跨帧竞态子行判为 registered-absent（非野）——与退役前一致。
+test('⑧ #5195 链投影退役：存活 delegate 行渲染与在册可解析判定不退化', async ({ page }) => {
+  const errors = trackErrors(page);
+  await bootApp(page, 'zh-CN');
+  const LIVE_SID = 'delegate-orphan-live-aa112233';
+  const ABSENT_SID = 'delegate-orphan-absent-bb445566';
+  const ABSENT_CHILD = 'subagent-orphan-parentchild-cc778899';
+  const delegateChain = (taskNo, id) => ({
+    taskId: taskNo,
+    delegateId: id,
+    nodes: [{ id, kind: 'delegate', label: taskNo, description: '', status: 'running', deps: [], executor: '' }],
+    worktree: null,
+    plugins: [],
+    allocation: '',
+    verdict: null,
+    frames: [],
+  });
+  await setFixture(page, {
+    rows: [
+      mirrorRow({ taskNo: '197', delegateId: LIVE_SID, title: '存活 delegate 行', name: '存活批' }),
+      mirrorRow({ taskNo: '198', delegateId: ABSENT_SID, title: '在册未到场父', name: '离场批' }),
+    ],
+    chains: [delegateChain('197', LIVE_SID), delegateChain('198', ABSENT_SID)],
+  });
+  // 现存活 delegate 行：走真实 WS 帧通路进面板。
+  await inject(page, rootStart(LIVE_SID, {
+    status: 'Processing', name: '存活批', taskDescription: '存活 delegate 行',
+  }));
+  // 父会话在册且链可解析，但本轮行集未到场：子行应获 registered-absent（非野）。
+  await inject(page, rootStart(ABSENT_CHILD, {
+    status: 'Completed', name: '跨帧竞态子行', taskDescription: '父在册', parentSessionId: ABSENT_SID,
+  }));
+  await openPanel(page);
+
+  const dump = await dumpRows(page);
+  console.log('[⑧ rows] ' + JSON.stringify(dump.rows.map((r) => ({ sid: r.sid, name: r.name, level: r.level, orphan: r.orphan }))));
+  const live = dump.rows.find((r) => r.sid === LIVE_SID);
+  expect(live).toBeTruthy();
+  expect(live.name.trim().length).toBeGreaterThan(0);
+  expect(live.level).not.toBe('top'); // 存活 delegate 仍有组头行，不是 leftover
+
+  const child = dump.rows.find((r) => r.sid === ABSENT_CHILD);
+  expect(child).toBeTruthy();
+  expect(child.orphan).toBe(null); // 在册可解析 ⇒ 非野
+
+  const judged = await page.evaluate(async ({ sid, parent }) => {
+    const bg = await import('/js/main/bgAgents.js');
+    const rows = [{ id: 'top-1', level: 'top', info: { sessionId: sid, parentSessionId: parent } }];
+    return Array.from(bg.bgOrphanRowKeys(rows, 'orphan-root-session'));
+  }, { sid: ABSENT_CHILD, parent: ABSENT_SID });
+  console.log('[⑧ wild] ' + JSON.stringify(judged));
+  expect(judged).toEqual([]);
+  expect(errors).toEqual([]);
+});

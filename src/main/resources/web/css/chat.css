@@ -2330,7 +2330,6 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 }
 .bubble.ai .code-block-wrap pre, .bubble.injected .code-block-wrap pre, .fm-msg-bubble .code-block-wrap pre, .ask-bub.ai .code-block-wrap pre {
   margin: 0;
-  padding-top: var(--ds-space-3);
 }
 .code-copy-btn {
   position: absolute;
@@ -2383,6 +2382,119 @@ html[data-theme="dark"] .bot-mention-tag[data-mention-kind="device"] {
 }
 .code-copy-btn svg {
   flex-shrink: 0;
+}
+
+/* ── 代码块常显工具条（对话可视化 P1-A，2026-12-17）────────────────────────
+   语言标签 + 换行/行号开关 + 复制钮：所有 markdown 面共用同一套壳
+   `.code-block-wrap > .code-block-toolbar + pre`（diff 卡片为 toolbar + .nf-diff）。
+   复制钮进工具条后不再靠悬停显隐（常显），行号/换行开关只切类名、不重建 DOM。 */
+.code-block-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1) var(--ds-space-2);
+  min-width: 0;
+  padding: var(--ds-space-1) var(--ds-space-2);
+  background: var(--color-code-block-bg);
+  border: var(--ds-border-width) solid var(--color-border);
+  border-bottom: 0;
+  border-radius: var(--ds-radius-input) var(--ds-radius-input) 0 0;
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+  line-height: 1.2;
+  color: var(--color-text-muted);
+}
+.code-block-lang {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  letter-spacing: var(--ds-ls-caps);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.code-block-file {
+  min-width: 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+.code-block-note {
+  color: var(--color-text-muted);
+  font-size: var(--ds-fs-meta);
+}
+.code-block-stats {
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-meta);
+  white-space: nowrap;
+}
+.code-block-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+  margin-left: auto;
+  min-width: 0;
+}
+.code-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: var(--ds-border-width) solid transparent;
+  border-radius: var(--ds-radius-chip);
+  background: var(--ctl-neutral-bg);
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: var(--ds-fs-meta);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--btn-shadow);
+  transition: background-color 0.15s ease, color 0.15s, border-color 0.15s;
+}
+@media (hover: hover) {
+  .code-tool-btn:hover { background: var(--ctl-neutral-bg-hover); color: var(--color-text); }
+}
+.code-tool-btn:active { background: var(--ctl-neutral-bg-active); }
+.code-tool-btn[aria-pressed="true"] {
+  background: var(--ctl-neutral-bg-active);
+  color: var(--color-text);
+}
+.code-block-toolbar .code-copy-btn {
+  position: relative;
+  top: auto;
+  right: auto;
+  opacity: 1;
+  z-index: auto;
+  border-color: transparent;
+  background: var(--ctl-neutral-bg);
+  color: var(--color-text-muted);
+  transition: background-color 0.15s ease, color 0.15s, border-color 0.15s;
+}
+.code-block-wrap > .code-block-toolbar + pre {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+/* 换行开关：整块代码折行（不截断，长 token 任意断行）。 */
+.code-block-wrap.nf-code-wrap pre,
+.code-block-wrap.nf-code-wrap pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* 行号开关：每行 .nf-code-line 之前挂计数器（伪元素不进 textContent，复制不混行号）。 */
+.code-block-wrap.nf-code-linenos code { counter-reset: nf-code-line; }
+.code-block-wrap.nf-code-linenos .nf-code-line::before {
+  counter-increment: nf-code-line;
+  content: counter(nf-code-line);
+  display: inline-block;
+  width: 2.5em;
+  margin-right: var(--ds-space-2);
+  text-align: right;
+  color: var(--color-text-muted);
+  -webkit-user-select: none;
+  user-select: none;
 }
 .bubble.ai code, .bubble.injected code, .fm-msg-bubble code, .ask-bub.ai code {
   background: rgba(0,0,0,0.05);

@@ -171,6 +171,7 @@ The three covered gates (AgentInstructionWriteGate, AskBashGuard, BashTool warni
 
 - **WHEN** the judge returns deny or times out for the same shape
 - **THEN** the command is refused with the existing audit record (fail-closed)
+- **Note**: `AskBashGuard` was retired by the 2026-12-13 author ruling (`c5960f08d`) and deleted in `766ffd4e2`; LGV-SCN-024/025 are kept as historical acceptance records, while the live covered gates are `AgentInstructionWriteGate` and the `BashTool` warning grey zone (`RuleJudgeLeg.scala:15-17`, `RuleGuardJudge.scala:10-14`).
 
 #### Scenario: [LGV-SCN-026] BashTool warning grey zone downgraded only on judge allow
 

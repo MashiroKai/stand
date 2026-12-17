@@ -93,16 +93,8 @@ object NodeTools:
       "(DELEGATE_SCOPE_FOREIGN)"
 
   private def resolveDelegateScope(project: Option[String], ctx: ToolContext): IO[Either[String, ProjectRuntime]] =
-    val scopeId = ctx.sessionId.getOrElse("")
-    nebflow.core.project.DelegateFlowHosts.get(scopeId).flatMap {
-      case None => IO.pure(Left(scopeUnavailableError(scopeId)))
-      case Some(h) =>
-        val scopeName = h.engine.projectName
-        project match
-          case Some(p) if !p.equalsIgnoreCase(scopeName) && p != scopeId =>
-            IO.pure(Left(scopeForeignError(scopeId, p, scopeName)))
-          case _ => IO.pure(Right(h.projectRuntime))
-    }
+    // 委托作用域图宿主已随节点引擎退役：delegate 会话的节点工具面恒 fail-closed。
+    IO.pure(Left(scopeUnavailableError(ctx.sessionId.getOrElse(""))))
 
   // ── N1 刀2（v3 §10.1 A5 双寻址）──────────────────────────────────────────
 

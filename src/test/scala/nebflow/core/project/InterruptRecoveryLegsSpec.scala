@@ -136,7 +136,7 @@ class InterruptRecoveryLegsSpec extends CatsEffectSuite:
       PathUtil.setDataRoot(originalRoot)
       // Windows：DelegateIndex/DbHost 句柄未放 ⇒ delegates.db 删除报共享冲突（见 SpecCleanup）。
       nebflow.testsupport.SpecCleanup.removeTree(tmp)
-      os.remove.all(seat)
+      nebflow.testsupport.SpecCleanup.removeTree(seat)
 
   end withFx
 
@@ -247,67 +247,66 @@ class InterruptRecoveryLegsSpec extends CatsEffectSuite:
       yield ()
     }
 
-    // 被测形态（BB1）：跑到一半 + 等自家链节点（standby 停靠 + 作用域图有非终态节点）。
+    // 被测形态（BB1 改写）：跑到一半 + standby 停靠且座位有未提交工作（节点引擎退役后
+    // 在飞旁证由作用域图非终态节点改为脏 worktree，见 [[DelegateRevival.standbyTriage]]）。
     withFx("v1-bb1") { fx =>
       val child = "delegate-nebflow-v1-bb1"
       for
         parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
         _ <- fx.store.recordTask(mkTask(child, parent.id))
-        // BB1 现场：待命停靠（回合收尾采纳 standby）+ 座位 + 作用域图仍有在飞节点。
+        // BB1 现场：待命停靠（回合收尾采纳 standby）+ 座位 + 未提交工作。
         _ <- IO(
           DelegateRegistry.put(
             mkRecord(child, parent.id, fx.seat.toString).copy(standbySince = Some(System.currentTimeMillis()))
           )
         )
-        scopeDir = ScopeHandover.scopeDir(fx.seat.toString, child)
-        _ <- IO(os.makeDir.all(scopeDir))
-        _ <- IO(
-          os.write(
-            scopeDir / "flow-map.json",
-            """{"nodes":{"n-inflight":{"id":"n-inflight","name":"n-inflight","agent":"general","status":"running"}}}"""
-          )
-        )
+        _ <- IO {
+          def git(args: String*): String =
+            os.proc(Seq("git", "-C", fx.seat.toString) ++ args).call(cwd = fx.seat, check = true).out.trim()
+          git("init", "-q")
+          git("config", "user.email", "spec@nebflow.local")
+          git("config", "user.name", "spec")
+          os.write(fx.seat / "seed.txt", "seed")
+          git("add", "-A")
+          git("commit", "-q", "-m", "seed")
+          os.write(fx.seat / "work-in-progress.txt", "uncommitted deliverable")
+        }
         _ <- fx.sessionStore.saveMessagesForSession(
           child,
           List(
-            Message(MessageRole.User, Left("V1_BB1_BRIEF: 8-node batch, orchestrate")),
-            Message(MessageRole.Assistant, Left("V1_BB1_PRECRASH_WORK spawned n-inflight, waiting on chain"))
+            Message(MessageRole.User, Left("V1_BB1_BRIEF: unfinished work in the seat")),
+            Message(MessageRole.Assistant, Left("V1_BB1_PRECRASH_WORK wrote work-in-progress"))
           )
         )
-        openNodes = nebflow.core.delegate.SessionResumption.openNodeCount(scopeDir)
         report <- sweepWith(fx)
         row <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == child).get)
         live <- fx.resources.agentRegistry.get.map(_.contains(child))
         mailbox <- mailboxEvents(fx, parent.id)
         turns <- fx.llm.requests.get
         _ <- evidence("V1/bb1")(
-          s"scope open non-terminal nodes = $openNodes (BB1 形态: 链上还有活)",
           s"report: ${report.summary}",
           s"revivalSkipped: ${report.revivalSkipped}",
-          s"task row status after restart = ${row.status} (作者要的是 running/Processing)",
+          s"task row status after restart = ${row.status}",
           s"live actor registered = $live",
           s"next turn started (LLM requests) = ${turns.size}",
-          s"parent mailbox events for child = ${mailbox.count(_.correlationId.contains(child))}",
-          "today: standby 闸判死 → 收殓 failed（recoverOne 写 [task lost: crash]），无活体、零 turn"
+          s"parent mailbox events for child = ${mailbox.count(_.correlationId.contains(child))}"
         )
-        // ── 目标语义断言（无修复必红） ──
+        // ── 目标语义断言 ──
         _ = assert(
           report.revived.contains(child),
-          s"RED(V1): interrupted-mid-work delegate (standby-while-chain-in-flight) must be auto-revived by the " +
+          s"interrupted-mid-work delegate (standby with unfinished seat work) must be auto-revived by the " +
             s"restart sweep — no manual Mail may be required. Observed: report=${report.summary}; " +
-            s"skip=${report.revivalSkipped}; row=${row.status}; live=$live; turns=${turns.size}. " +
-            s"Root cause: DelegateRevival.scala:107-116 (standby gate) + SubAgentStartupRecovery.scala:266-296 " +
-            s"(ineligible ⇒ salvage chain ⇒ failed)."
+            s"skip=${report.revivalSkipped}; row=${row.status}; live=$live; turns=${turns.size}."
         )
         _ = assertEquals(
           row.status,
           "running",
-          s"RED(V1): after an automatic revival the task row must still be running (Processing), not terminalized. " +
+          s"after an automatic revival the task row must still be running (Processing), not terminalized. " +
             s"row=${row.status}, lastError=${row.lastError}"
         )
         _ = assert(
           live,
-          "RED(V1): the revived session must be registered live (actor registered) — today the sweep never spawns it"
+          "the revived session must be registered live (actor registered)"
         )
         _ <- waitUntil(20.seconds, "V1: next turn started after auto-revival") {
           fx.llm.requests.get.map(_.nonEmpty)
@@ -315,7 +314,7 @@ class InterruptRecoveryLegsSpec extends CatsEffectSuite:
         seen <- fx.llm.requests.get
         _ = assert(
           seen.exists(_.contains("V1_BB1_PRECRASH_WORK")),
-          s"RED(V1): the revived session must continue from its own transcript (context replayed); saw:\n" +
+          s"the revived session must continue from its own transcript (context replayed); saw:\n" +
             seen.mkString("\n====")
         )
       yield ()

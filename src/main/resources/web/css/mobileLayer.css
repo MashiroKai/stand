@@ -3109,14 +3109,13 @@ body.mobile-layer #usage-overlay.closing {
    返回/双关闭——页面壳 .mobile-page-header 唯一「<」统管出页；桌面关闭路径
    本身保留（Escape/外部关闭 ⇒ 对账弹栈，见 navController）。
    清查面：设置 X / 用量 X（沿袭）＋ 搜索 X / 心跳 X / 会话窗 ✕ /
-   任务面板 X / 项目页链视图返回条（返回条其余件——标题/摘要/视图筛选——保留）。 */
+   任务面板 X。 */
 body.mobile-layer #settings-modal-close,
 body.mobile-layer #usage-close,
 body.mobile-layer #search-modal-close,
 body.mobile-layer #daemon-close-btn,
 body.mobile-layer #mobile-pages .fm-modal-close,
-body.mobile-layer #mobile-pages .mh-tpanel .tp-x,
-body.mobile-layer #mobile-pages .flowmap-nav-bar .flowmap-back-btn {
+body.mobile-layer #mobile-pages .mh-tpanel .tp-x {
   display: none !important;
 }
 
@@ -5525,19 +5524,13 @@ body.mobile-layer #mobile-pages .project-link-btn:not([hidden]) {
   padding: 0 var(--ds-space-1);
 }
 /* 浮动圆钮 40 → 48（与站内全部悬浮圆钮 --mtap-lg 同档）。 */
-body.mobile-layer .proj-create-fab,
-body.mobile-layer .proj-flowmap-fab {
+body.mobile-layer .proj-create-fab {
   width: var(--fab-size, var(--mtap-lg));
   height: var(--fab-size, var(--mtap-lg));
   min-width: var(--fab-size, var(--mtap-lg));
   min-height: var(--fab-size, var(--mtap-lg));
   right: var(--fab-corner-right, 16px);
-}
-body.mobile-layer .proj-create-fab {
   bottom: var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px));
-}
-body.mobile-layer .proj-flowmap-fab {
-  bottom: calc(var(--fab-corner-bottom, calc(var(--mobile-dock-top) + 16px)) + var(--fab-size, 48px) + var(--fab-corner-gap, 8px));
 }
 
 /* ── 搜索面：类型行 tabs（44×31）与「重试」小键（50×27）───────────────── */

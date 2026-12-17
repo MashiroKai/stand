@@ -131,9 +131,9 @@ object PopTool extends Tool:
   def description: String =
     s"""Shows finished artifacts to the user. One call accepts ONE path or a LIST of paths — batch the files of one deliverable into one call so they render as one group.
 
-## Nebula-only
+## Authorization (Bot and Temp sessions)
 
-Pop is Nebula-exclusive: only the Nebula root session may call it. Every other agent, node session, or sub-agent call is rejected with POP_NEBULA_ONLY. Nodes do not Pop — they hand the deliverable to the chain end / Nebula along the out edge, and Nebula decides whether it is shown. Pop cannot be granted back to any other identity (it left the builtin tool whitelist).
+Pop is available to Bot and Temp sessions (the main bot, resident bots, and temp sessions). Canvas document sessions (`ask-*` / `ask-gv-*`) do not hold Pop, and delegate, subagent, worker and other background sessions do not hold Pop either. Any other caller is rejected. Pop cannot be granted through tool declarations or plugins (it is outside the builtin tool whitelist).
 
 ## What happens to each item
 
@@ -149,7 +149,7 @@ A `filePath` array element may also be a JSON object `{"device": "<name-or-id>",
 
 - You decide a finished result should be shown to the user.
 - The user asks to "open" or "show" files/photos/videos.
-- A node handed over a deliverable along the out edge and showing it is warranted.
+- A delegated task or bot workflow produced a deliverable and showing it is warranted.
 
 **Pop the file itself — a path alone is not delivery.** Every file deliverable for the user (report, document, screenshot, figure, data file) must be Popped in the final reply; telling the user where the file sits is not delivering it. Writing the path is fine, but only as information accompanying the Pop call, never instead of it.
 

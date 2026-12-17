@@ -18,9 +18,6 @@
 //    **引用**而非快照（state 是模块级可变对象，下游必须写回同一个对象）。
 //  · 字段名 = 下游实际使用名。**改这里的字段名等于破坏下游契约**：消费方在
 //    triple-star 仓（跨仓 grep 不到），改名前必须先给下游留降级期。
-//  · 懒加载族（flowMapTab / delegateChainView）保持 import() 边界——它们本就
-//    不在入口 chunk 的静态图上（只有 delegateChainView 家族动态引），静态收进
-//    来会把整个 flow map 家族拽进入口包。
 
 import { sendWs, onMessage } from './ws.js';
 import state from './state.js';
@@ -90,10 +87,6 @@ const nfAdaptApi = {
   get providersUi() {
     return providersUi;
   },
-  /** 懒加载：Flow Map 标签页（保持懒 chunk 边界，见文件头纪律） */
-  loadFlowMapTab: () => import('./flowMapTab.js'),
-  /** 懒加载：delegate 链视图 */
-  loadDelegateChainView: () => import('./delegateChainView.js'),
 };
 
 window.__nfAdaptApi = nfAdaptApi;

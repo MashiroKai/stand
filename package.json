@@ -110,6 +110,16 @@
         "sha256": "1c2fed97fc52a594d8266ad445178bbe9363996b0b0a3196bb03559633a5bf66",
         "bytes": 57548,
         "loadedBy": "js/vendorQr.js（同资源重复拉取专项 2026-12-16 收口：飞书绑定 QR 与渠道扫码绑定 QR 共用这一个单飞装载点；首次真实要画码才注入 script）"
+      },
+      "vendor/highlight.min.js": {
+        "package": "highlight.js",
+        "version": "11.10.0",
+        "source": "https://registry.npmjs.org/highlight.js/-/highlight.js-11.10.0.tgz",
+        "license": "BSD-3-Clause",
+        "sha256": "2a58554d7cbdc049e0b23591c5f51ece063d738a9400321e65e7e0c63793400c",
+        "bytes": 165880,
+        "loadedBy": "index.html:1292（全局 defer 脚本，Markdown 代码围栏与工具高亮共用；core + 42 语言子集，非整包）",
+        "build": "scripts/build-vendor-highlight.mjs"
       }
     },
     "noNewBareDependencies": "```svg 围栏（js/svgFence.js）零第三方依赖：解析与白名单重建用浏览器原生 DOMParser + createElementNS。"

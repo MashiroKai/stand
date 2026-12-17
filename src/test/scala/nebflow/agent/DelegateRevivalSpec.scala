@@ -9,7 +9,6 @@ import munit.CatsEffectSuite
 import nebflow.actor.{AgentCommand, AgentKind}
 import nebflow.core.compact.HistoryArchiver
 import nebflow.core.mail.SessionMailbox
-import nebflow.core.project.ScopeHandover
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
@@ -545,48 +544,7 @@ class DelegateRevivalSpec extends CatsEffectSuite:
     }
   }
 
-  test(
-    "V11: standby WHILE its own chain is still in flight (non-terminal scope node) → auto-revived (BB1 form, author ruling 2026-11-04 11:27)"
-  ) {
-    withFx("v11") { fx =>
-      val child = "delegate-nebflow-v11"
-      for
-        parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
-        _ <- fx.store.recordTask(mkTask(child, parent.id))
-        _ <- IO(
-          nebflow.core.delegate.DelegateRegistry.put(
-            mkRecord(child, parent.id, fx.seat.toString)
-              .copy(standbySince = Some(System.currentTimeMillis()), reportStatus = Some("standby"))
-          )
-        )
-        // 作用域图：一个仍在跑的节点（= 等自家链，不是在等作者）。
-        scopeDir = ScopeHandover.scopeDir(fx.seat.toString, child)
-        _ <- IO(os.makeDir.all(scopeDir))
-        _ <- IO(
-          os.write(
-            scopeDir / "flow-map.json",
-            """{"nodes":{"n-inflight":{"id":"n-inflight","name":"n-inflight","agent":"general","status":"running"}}}"""
-          )
-        )
-        _ <- fx.sessionStore.saveMessagesForSession(
-          child,
-          List(Message(MessageRole.User, Left("brief")), Message(MessageRole.Assistant, Left("spawned n-inflight")))
-        )
-        report <- sweepWith(fx)
-        row <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == child).get)
-        live <- fx.resources.agentRegistry.get.map(_.contains(child))
-        _ = assertEquals(
-          report.revived,
-          List(child),
-          s"chain-wait standby must be auto-revived (report=${report.summary}, skip=${report.revivalSkipped})"
-        )
-        _ = assertEquals(row.status, "running", "revived row keeps running (Processing)")
-        _ = assertEquals(row.revivalCount, Some(1))
-        _ = assert(live, "revived chain-wait standby must be registered live")
-      yield ()
-      end for
-    }
-  }
+  // V11（standby + 作用域图非终态节点）已随节点引擎退役删除。
 
   test("V12: standby + DIRTY worktree (uncommitted work in the seat) → auto-revived") {
     withFx("v12") { fx =>
@@ -686,15 +644,9 @@ class DelegateRevivalSpec extends CatsEffectSuite:
           )
         )
         _ <- IO(nebflow.core.delegate.DelegateRegistry.markCancelRequested(child, "the user panel"))
-        // 在飞旁证齐备（作用域图有非终态节点）——墓碑仍须压过旁证。
-        scopeDir = ScopeHandover.scopeDir(fx.seat.toString, child)
-        _ <- IO(os.makeDir.all(scopeDir))
-        _ <- IO(
-          os.write(
-            scopeDir / "flow-map.json",
-            """{"nodes":{"n1":{"id":"n1","name":"n1","agent":"general","status":"running"}}}"""
-          )
-        )
+        // 在飞旁证齐备（座位有未提交工作）——墓碑仍须压过旁证。
+        _ <- IO(gitFixture(fx.seat))
+        _ <- IO(os.write(fx.seat / "work-in-progress.txt", "uncommitted deliverable"))
         _ <- fx.sessionStore.saveMessagesForSession(child, List(Message(MessageRole.User, Left("brief"))))
         report <- sweepWith(fx)
         row <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == child).get)

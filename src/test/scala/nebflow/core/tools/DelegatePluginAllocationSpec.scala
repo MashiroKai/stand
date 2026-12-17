@@ -67,11 +67,9 @@ class DelegatePluginAllocationSpec extends CatsEffectSuite:
     os.remove.all(tempRoot / "workspaces")
     os.write.over(tempRoot / nebflow.shared.Branding.configFileName, "{}", createFolders = true)
     PluginAllocator.clear()
-    nebflow.core.project.DelegateFlowHosts.clear
 
   override def afterEach(context: munit.AfterEach): Unit =
     PluginAllocator.clear()
-    nebflow.core.project.DelegateFlowHosts.clear
 
   // ── 插件夹具（skills-only 单包；$schema canonical 必填） ──────────────
 

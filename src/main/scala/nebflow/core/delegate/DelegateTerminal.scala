@@ -203,21 +203,8 @@ object DelegateTerminal:
             )
           )
         ).handleErrorWith(e => logger.warn(s"terminal-verdict chain line (engine) failed: ${e.getMessage}"))
-    // N1 刀1（v3 §6/A3 宿主生命周期）：delegate 终态 ⇒ 作用域宿主实例灭（盘面状态存，
-    // write-through 已持久——「会话终→引擎实例灭＋落盘状态存」）。幂等：外部执行器腿
-    // / 未挂载 id = 零动作。
-    // dispatcher 腿追加速度摘要先行（sweep 出库 + chain-archived 审计落定；在飞链
-    // 台账 cancelled 处置只在明确取消墓碑时进行），随后才 unmount；unmount 之后
-    // scope 退役走迁移通道（flow-map-archive，不删除）。
-    val dispatcherLifecycle = DelegateFlowMapLifecycle.applies(record)
-    val cancelAuthorized = record.flatMap(_.cancelRequestedAt).isDefined
-    val summaryFlush =
-      if dispatcherLifecycle then DelegateFlowMapLifecycle.flushBeforeUnmount(delegateId, cancelAuthorized)
-      else IO.unit
-    val hostUnmount =
-      (summaryFlush *> nebflow.core.project.DelegateFlowHosts
-        .unmount(delegateId))
-        .handleErrorWith(e => logger.warn(s"delegate flow-host unmount failed: ${e.getMessage}"))
+    // 作用域图宿主生命周期（DelegateFlowMapLifecycle / DelegateFlowHosts）已随节点引擎
+    // 退役删除。
     // jev-plugins 批 #1226：分配插件的 MCP 引用回收（pluginMcp.acquire/release 随
     // delegate 生命周期——release 是全终态汇合点；幂等 no-op：未分配/外部执行器腿
     // 恒零持有）。
@@ -231,16 +218,6 @@ object DelegateTerminal:
     // `delegateCleanup *> … *> notify`）。现在由监督者在 `notify` 之后调用
     // [[DelegateLedgerReconcile.ledgerSettlementNote]]，并把真实投递结果作为
     // `delivered` 传入：未投递 ⇒ 注记写「结果未回投派发会话（…）」，不再谎称回投。
-    val graceRemoval: IO[Unit] =
-      if dispatcherLifecycle then
-        DelegateFlowMapLifecycle
-          .scheduleScopeRemoval(delegateId)
-          .start
-          .as(())
-          .handleErrorWith(e =>
-            logger.warn(s"[flowmap-lifecycle] grace removal fiber failed to start: ${e.getMessage}")
-          )
-      else IO.unit
     // 案A 批 2026-10-31（状态矩阵批收编）：终态 ⇒ 待命槽清算（standbySince +
     // 申报槽——终态会话不再待命；caretaker 读不到 Waiting 活体亦自取消，双保险）。
     // 幂等：非待命记录 = 零写。fail-soft 只 WARN，绝不拖垮终态清理序列。
@@ -270,7 +247,7 @@ object DelegateTerminal:
           record.foreach(nebflow.core.project.ChangeAcceptanceEngine.submitOnDelegateCompleted)
         }.handleErrorWith(e => logger.warn(s"delegate auto change-submit failed for $delegateId: ${e.getMessage}"))
       else IO.unit
-    verdictLine *> autoChangeSubmit *> hostUnmount *> pluginRelease *> standbyClear *> frozenClear *> graceRemoval
+    verdictLine *> autoChangeSubmit *> pluginRelease *> standbyClear *> frozenClear
   end onTerminalCleanup
 
 end DelegateTerminal

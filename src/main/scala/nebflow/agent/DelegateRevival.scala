@@ -10,7 +10,6 @@ import nebflow.core.delegate.{ChainStore, DelegateRegistry}
 import nebflow.core.executor.ExecutorRegistry
 import nebflow.core.node.NodeRunner
 import nebflow.core.plugin.PluginRegistry
-import nebflow.core.project.DelegateFlowHosts
 import nebflow.core.{ResumeHandoff, SessionStore}
 import nebflow.shared.{Defaults, NebflowLogger, SubAgentTask}
 
@@ -144,13 +143,8 @@ object DelegateRevival:
         catch case _: Throwable => 0
       case None => 0
 
-  /** 作用域图非终态节点数（读盘，纯同步；缺图 = 0）。 */
-  private def openNodesOf(rec: DelegateRegistry.Record): Int =
-    try
-      nebflow.core.delegate.SessionResumption.openNodeCount(
-        nebflow.core.project.ScopeHandover.scopeDir(scopeBaseOf(rec), rec.id)
-      )
-    catch case _: Throwable => 0
+  /** 作用域图非终态节点数：节点引擎已退役，恒 0。 */
+  private def openNodesOf(rec: DelegateRegistry.Record): Int = 0
 
   /** worktree 脏路径数（非 repo = 0）。 */
   private def dirtyPathsOf(rec: DelegateRegistry.Record): Int =
@@ -542,24 +536,7 @@ object DelegateRevival:
               supervisorRef = Some(adapterRef),
               parentSessionId = parentSid
             )
-            // ⑥ 作用域图宿主重挂（spawn 腿同点；fail-soft——delegate 本体不等宿主）。
-            _ <- DelegateFlowHosts
-              .mount(
-                delegateId = task.taskId,
-                project = record.project,
-                baseWorkspace = record.projectWorkspace.getOrElse(record.cwd),
-                engineCwd = record.cwd,
-                system = deps.system,
-                resources = deps.resources,
-                wsSend = Some(childWsSend)
-              )
-              .handleErrorWith(e =>
-                logger
-                  .warn(
-                    s"[delegate-revival] flow-host mount failed for ${task.taskId} (delegate continues without a scope map): ${e.getMessage}"
-                  )
-                  .as(None)
-              )
+            // ⑥ 作用域图宿主重挂已随节点引擎退役删除。
             // ⑦ 预算重挂（P3 签票清零）：`DelegateBudget.register` 墓碑壳已删——它只落一行
             //    debug 而不执行传入的 `onTimeout`，包在里面的 `AgentEvent.Cancelled("timeout")`
             //    与那张检测器票都不会发生/不会被消费。

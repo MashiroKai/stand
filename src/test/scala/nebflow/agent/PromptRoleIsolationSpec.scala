@@ -43,9 +43,10 @@ class PromptRoleIsolationSpec extends FunSuite:
     "## Document provenance",
     "── Secrets (credentials) ──",
     "── Quote with message cards",
-    "── Time discipline (iron rule) ──",
-    "## Presentation & uicard Catalog v0"
+    "── Time discipline (iron rule) ──"
   )
+
+  private val presentationSection = "## Presentation & uicard Catalog v0"
 
   private val mainTools =
     Set("Delegate", "SendMessage", "AskUserQuestion", "Bash", "Read", "Write", "Edit", "Schedule", "Pop", "Card")
@@ -76,6 +77,7 @@ class PromptRoleIsolationSpec extends FunSuite:
     mountedProjectsText = "- demo (workspace): /tmp/demo",
     executorsText = "internal"
   )
+
   private val botCtx = PromptContext(
     isMainBot = true,
     isBotSession = true,
@@ -83,6 +85,7 @@ class PromptRoleIsolationSpec extends FunSuite:
     mountedProjectsText = "- demo (workspace): /tmp/demo",
     executorsText = "internal"
   )
+
   private val tempCtx = PromptContext(
     isTempSession = true,
     availableTools = tempTools,
@@ -90,34 +93,60 @@ class PromptRoleIsolationSpec extends FunSuite:
     mountedProjectsText = "- demo (workspace): /tmp/demo",
     executorsText = "internal"
   )
-  private val tempPetCtx = tempCtx
-  private val tempDocCtx = tempCtx
+
+  // Temp branch 2 (pet): sessionKind=temp + SessionMeta.botId; same prompt flags
+  // and TempSessionAllowedTools face as ordinary temp (BotIdentityResolver.resolveForSession
+  // only matches sessionKind="bot").
+  private val tempPetCtx = PromptContext(
+    isTempSession = true,
+    availableTools = tempTools,
+    mountedProjectsText = "- demo (workspace): /tmp/demo",
+    executorsText = "internal"
+  )
+
+  // Temp branch 3a (bound document temp): sessionKind=temp + boundTarget doc;
+  // tool face = TempSessionAllowedTools - Edit/Write + DiffEdit.
+  private val tempDocCtx = PromptContext(
+    isTempSession = true,
+    availableTools = (tempTools - "Edit" - "Write") + "DiffEdit",
+    mountedProjectsText = "- demo (workspace): /tmp/demo",
+    executorsText = "internal"
+  )
+
   private val delegateCtx = PromptContext(
     depth = 1,
     agentName = "stand",
     availableTools = executorTools
   )
+
   private val subagentCtx = PromptContext(
     depth = 1,
     agentName = "subagent",
     availableTools = Set("Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash", "Finish")
   )
+
   private val subagentWorkerCtx = PromptContext(
     depth = 1,
     agentName = "subagent-worker",
     availableTools = Set("Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch", "Finish")
   )
+
   private val flowNodeCtx = PromptContext(
     isFlowNode = true,
     agentName = "stand",
     availableTools = Set("Read", "Write", "Bash", "AskUserQuestion", "Finish")
   )
+
   private val standaloneCtx = PromptContext(
     agentName = "reviewer",
     availableTools = Set("Read", "AskUserQuestion", "Bash")
   )
-  private val askCtx = PromptContext(
+
+  // Temp branch 3b (canvas document session, Canvas Ask `ask-*`; D1 2026-12-17):
+  // no `sessionKind = temp` meta, so it is flagged via isCanvasDocSession.
+  private val tempCanvasDocCtx = PromptContext(
     agentName = "ask",
+    isCanvasDocSession = true,
     availableTools = AskSessions.AllowedTools
   )
 
@@ -136,13 +165,38 @@ class PromptRoleIsolationSpec extends FunSuite:
         "subagent-worker" -> subagentWorkerCtx,
         "flow-node" -> flowNodeCtx,
         "standalone" -> standaloneCtx,
-        "ask" -> askCtx
+        "temp-canvas-doc" -> tempCanvasDocCtx
       )
       all.foreach { case (role, ctx) =>
         val b = blocks(ctx)
         sharedMarkers.foreach { marker =>
           assert(b.contains(marker), s"$role must receive the shared section '$marker':\n$b")
         }
+      }
+    }
+
+  test("#5210 presentation section audience: bot + temp (all three branches), never delegate/subagent"):
+    withIsolatedDataRoot {
+      assertEquals(presentationAudienceKinds, Set("bot", "temp"))
+      val audience = List(
+        "main-bot" -> mainRootCtx,
+        "bot" -> botCtx,
+        "temp" -> tempCtx,
+        "temp-pet" -> tempPetCtx,
+        "temp-doc" -> tempDocCtx,
+        "temp-canvas-doc" -> tempCanvasDocCtx
+      )
+      audience.foreach { case (role, ctx) =>
+        assert(blocks(ctx).contains(presentationSection), s"$role must receive the presentation section")
+        assert(presentationSessionKind(ctx).exists(presentationAudienceKinds.contains), s"$role audience")
+      }
+      List(
+        "delegate" -> delegateCtx,
+        "subagent" -> subagentCtx,
+        "subagent-worker" -> subagentWorkerCtx
+      ).foreach { case (role, ctx) =>
+        assert(!blocks(ctx).contains(presentationSection), s"$role must NOT receive the presentation section")
+        assert(!presentationSectionAudience(ctx), s"$role must not be in the presentation audience")
       }
     }
 
@@ -161,15 +215,19 @@ class PromptRoleIsolationSpec extends FunSuite:
       assert(!blocks(mainRootCtx).contains(eventTaskGuide), "Nebula root is not a Bot session")
     }
 
-  test("#5138 temp role (normal / pet / canvas doc) never receives main-bot or executor sections"):
+  test("#5138/#5222 temp role (normal / pet / bound-doc) holds SendMessage+Pop and receives the SendMessage scope boundary; other main-bot sections stay off"):
     withIsolatedDataRoot {
       List("temp" -> tempCtx, "temp-pet" -> tempPetCtx, "temp-doc" -> tempDocCtx).foreach { case (role, ctx) =>
         val b = blocks(ctx)
         assert(b.contains(tempSection), s"$role must receive the temp section")
         assert(b.contains(askHardRule), s"$role has AskUserQuestion and belongs to the user-facing AskUser rule")
+        assert(
+          ctx.availableTools.contains("SendMessage") && ctx.availableTools.contains("Pop"),
+          s"$role fixture must hold both SendMessage and Pop"
+        )
+        assert(b.contains(sendMessageScope), s"$role holds SendMessage+Pop and must receive '$sendMessageScope':\n$b")
         List(
           rootRouting,
-          sendMessageScope,
           memoryIndex,
           mountedProjects,
           executors,
@@ -181,14 +239,26 @@ class PromptRoleIsolationSpec extends FunSuite:
       }
     }
 
-  test("#5138 executor and worker roles never receive user-facing / main-bot sections"):
+  test("#5222 canvas document temp session (ask-*) holds SendMessage but not Pop — SendMessage scope boundary stays off"):
+    withIsolatedDataRoot {
+      assert(
+        tempCanvasDocCtx.availableTools.contains("SendMessage") && !tempCanvasDocCtx.availableTools.contains("Pop"),
+        "canvas doc tool face must have SendMessage and lack Pop"
+      )
+      assert(
+        !blocks(tempCanvasDocCtx).contains(sendMessageScope),
+        "a SendMessage-only canvas doc session must not receive the SendMessage/Pop boundary section"
+      )
+    }
+
+  test("#5138/#5222 executor, worker and canvas-doc roles never receive SendMessage scope / user-facing / main-bot sections"):
     withIsolatedDataRoot {
       List(
         "delegate" -> delegateCtx,
         "subagent" -> subagentCtx,
         "subagent-worker" -> subagentWorkerCtx,
         "flow-node" -> flowNodeCtx,
-        "ask" -> askCtx
+        "temp-canvas-doc" -> tempCanvasDocCtx
       ).foreach { case (role, ctx) =>
         val b = blocks(ctx)
         List(
@@ -221,7 +291,11 @@ class PromptRoleIsolationSpec extends FunSuite:
     val tempPrompt = BotIdentityResolver.buildTempSessionSystemPrompt
     assert(nebulaPrompt.nonEmpty && !nebulaPrompt.contains("`Finish`"), "main prompt must not mention Finish")
     assert(!tempPrompt.contains("Finish"), s"temp prompt must not mention Finish:\n$tempPrompt")
-    List(PromptCatalog.Roles.NebflowDelegatePrompt, PromptCatalog.Roles.SubagentPrompt, PromptCatalog.Roles.SubagentWorkerPrompt)
+    List(
+      PromptCatalog.Roles.NebflowDelegatePrompt,
+      PromptCatalog.Roles.SubagentPrompt,
+      PromptCatalog.Roles.SubagentWorkerPrompt
+    )
       .foreach { p =>
         assert(p.contains("`Finish`"), s"executor prompt must carry the Finish contract: $p")
       }

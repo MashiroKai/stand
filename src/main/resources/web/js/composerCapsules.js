@@ -165,8 +165,12 @@ let renderedStatus = '';
 let renderedModel = '';
 let renderedThink = '';
 let renderedSafety = '';
+/** 菜单上次渲染的内容签名：同签名不重建 DOM（#5213：防止刷新风暴打断点击/抖动）。 */
+let renderedMenuKey = '';
 /** @type {number|null} */
 let pollTimer = null;
+/** WS 事件驱动的刷新合并：同一帧内多个事件只跑一次 refreshAll（#5213）。 */
+let refreshQueued = false;
 
 // ── 通用小工具 ──────────────────────────────────────────────────────────
 /**
@@ -555,8 +559,27 @@ function menuRow(/** @type {{ref: string, text: string, sub?: string, mark?: str
   return row;
 }
 
+/** 菜单内容签名（层级/当前选中/清单/空态任何一项变了才需要重建 DOM）。 */
+function menuInputKey() {
+  const sid = state.activeSessionId || '';
+  const snap = modelSnapshot(sid);
+  const explicit = snap.explicit || '';
+  const list = effectiveCatalog();
+  let key = `${menuLevel}\x1f${menuProvider}\x1f${sid}\x1f${explicit}\x1f${inheritedModelRef(sid)}\x1f${catalogEmptyState()}`;
+  for (const opt of list) {
+    if (!opt || !opt.ref) continue;
+    key += `\x1e${opt.ref}\x1f${opt.description || ''}\x1f${disabledMarker(opt)}`;
+  }
+  return key;
+}
+
 function renderMenu() {
-  if (!modelMenuEl) return;
+  if (!modelMenuEl) return false;
+  const key = menuInputKey();
+  // #5213：刷新风暴下内容没变 ⇒ 一个节点都不动。重建整棵菜单会把用户正按着的
+  // 行换掉（pointerdown→mouseup 跨行/旧节点 ⇒ click 丢失 =「点不动」），也会
+  // 反复 placeMenu 强制布局。
+  if (key === renderedMenuKey && modelMenuEl.childElementCount > 0) return false;
   const sid = state.activeSessionId || '';
   const snap = modelSnapshot(sid);
   const explicit = snap.explicit || '';
@@ -581,7 +604,8 @@ function renderMenu() {
         current: !!(explicit && opt.ref === explicit),
       }));
     }
-    return;
+    renderedMenuKey = key;
+    return true;
   }
   // 一级：先给「跟随类别（默认）」选项（附带当前实际生效模型），再列服务商
   const followRef = inheritedModelRef(sid);
@@ -600,6 +624,8 @@ function renderMenu() {
     modelMenuEl.appendChild(menuRow({ ref: pid, text: pid, current: !!(explicit && pid === explicitProvider), sub: '' }));
   }
   if (!seen.size) appendCatalogEmptyRow(modelMenuEl);
+  renderedMenuKey = key;
+  return true;
 }
 
 /**
@@ -963,8 +989,7 @@ function buildChips(bar) {
     if (row.dataset.action === 'back') {
       menuLevel = 'providers';
       menuProvider = '';
-      renderMenu();
-      placeMenu();
+      if (renderMenu()) placeMenu();
       return;
     }
     if (row.disabled) return;
@@ -972,8 +997,7 @@ function buildChips(bar) {
     if (menuLevel === 'providers' && ref !== '') {
       menuProvider = ref;
       menuLevel = 'models';
-      renderMenu();
-      placeMenu();
+      if (renderMenu()) placeMenu();
       return;
     }
     chooseModel(ref);
@@ -1015,11 +1039,20 @@ function refreshAll() {
   renderSafety();
   renderModel();
   renderThink();
-  // 菜单开着时随镜像同步重画（会话切换后即时反映当前会话的选中态）。
-  if (modelMenuEl && !modelMenuEl.hidden) {
-    renderMenu();
+  // 菜单开着时随镜像同步重画（会话切换后即时反映当前会话的选中态）；
+  // 内容签名未变不重建、不重排（#5213）。
+  if (modelMenuEl && !modelMenuEl.hidden && renderMenu()) {
     placeMenu();
   }
+}
+
+/** WS 事件刷新合并到下一动画帧（同帧多事件只刷一次；菜单重建另有签名门）。 */
+function scheduleRefresh() {
+  if (refreshQueued) return;
+  refreshQueued = true;
+  const run = () => { refreshQueued = false; refreshAll(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else setTimeout(run, 0);
 }
 
 /**
@@ -1045,18 +1078,15 @@ export function initComposerCapsules() {
     catalog = Array.isArray(msg.models) ? msg.models.filter(m => m && m.ref) : [];
     renderModel();
     renderSafety();
-    if (modelMenuEl && !modelMenuEl.hidden) {
-      renderMenu();
-      placeMenu();
-    }
+    if (modelMenuEl && !modelMenuEl.hidden && renderMenu()) placeMenu();
   });
   for (const type of ['configData', 'configUpdated', 'sessionList', 'sessionModelSet', 'sessionThinkingSet', 'sessionSafetyModeSet', 'modelChanged', 'usageUpdate', 'done',
     'sessionBusy', 'sessionBusyStates', 'compactStart', 'compactEnd', 'compactComplete', 'compactFailed',
     'askUser', 'askUserClosed', 'askUserAnsweredRemote', 'pendingAsksSnapshot', 'askPermission', 'serverConfig',
     'frozen', 'resumed', 'error', 'errorEscalated',
     'agentStart', 'agentDone', 'activeAgents']) {
-    // 微任务延后到同一 WS 帧的 main.js 状态写入之后再读镜像，避免注册顺序导致的 1s 轮询延迟。
-    onMessage(type, () => queueMicrotask(() => refreshAll()));
+    // 延后到同一 WS 帧的 main.js 状态写入之后再读镜像；同帧多事件合并到下一帧（#5213）。
+    onMessage(type, () => queueMicrotask(() => scheduleRefresh()));
   }
   window.addEventListener('session-compacting', () => renderStatus());
   window.addEventListener('nf:session-switched', () => refreshAll());

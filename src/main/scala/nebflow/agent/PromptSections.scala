@@ -28,8 +28,9 @@ import nebflow.shared.PathUtil
  *   100-199  — fixed foundational sections (env info)
  *   350      — 文档溯源规范（唯一权威面，always）
  *   370      — 根代理路由纪律（Nebula 根会话 only，条件 isMainBot）
- *   376      — SendMessage/Pop 边界（Nebula 根会话 only，条件 isMainBot；同源
- *              单点文本 = [[nebflow.shared.Defaults.SendMessageScopeRule]]）
+ *   376      — SendMessage/Pop 边界（同时持有 SendMessage + Pop 两件工具的会话，
+ *              条件 [[sendMessagePopBoundaryAudience]]；同源单点文本 =
+ *              [[nebflow.shared.Defaults.SendMessageScopeRule]]）
  *   377      — 密钥教义（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.SecretsRule]]）
  *   378      — 引牌教义（所有 agent 会话，always；同源单点文本 =
@@ -37,6 +38,8 @@ import nebflow.shared.PathUtil
  *   379      — 时间纪律（所有 agent 会话，always；同源单点文本 =
  *              [[nebflow.shared.Defaults.TimeDisciplineRule]]）——**纪律**在 stable，
  *              **锚**（「现在」的值）走真用户轮持久化时钟行，永不进 stable
+ *   382      — 展示规范（Bot + Temp 三支；生效集合 = 单一允许清单
+ *              [[presentationAudienceKinds]]，delegate/subagent 不注入）
  *   400-499  — tool-dependent sections（阶段 2d §D.2：条件工具指南段已全部
  *              下迁进工具 description——AskUserQuestion/Read/Pop/TeamTask 三件，
  *              提示词层不再按「是否有该工具」注入用法段落）
@@ -103,6 +106,13 @@ object PromptSections:
     isMainBot: Boolean = false,
     /** Whether this session is a lightweight temporary session (`sessionKind = "temp"`). */
     isTempSession: Boolean = false,
+    /**
+     * Whether this session is a canvas document session (temp third branch;
+     * `ask-*` / `ask-gv-*`, judged by `AskSessions.isAskSession`). These
+     * sessions carry no `sessionKind = temp` SessionMeta, so they are not
+     * covered by `isTempSession` (D1 2026-12-17: they are temp third class).
+     */
+    isCanvasDocSession: Boolean = false,
     /** Whether this session belongs to a resident Bot (`BotIdentityResolver` matched and not temp). */
     isBotSession: Boolean = false,
     /**
@@ -332,26 +342,68 @@ object PromptSections:
       |5. **Workspace paths are never guessed.** If a path is genuinely required, omit `workspace` and let auto-creation or the user's picker resolve it — never invent one.
       |6. **Missing information goes to the project, not to your own shell.** Put it in the dispatch text as an open item for the project to perceive (the project can see its own filesystem), or ask the user through `AskUserQuestion`.""".stripMargin
 
+  // #5210 presentation channel rewrite (author correction 2026-12-17 18:27):
+  // nine scenarios + actual renderer/grant constraints. The audience gate lives
+  // in [[presentationAudienceKinds]] / [[presentationSectionAudience]] (single
+  // allowlist: bot + temp, all three temp branches); delegate/subagent sessions
+  // never receive this section.
   val uiCardSelectionSection: String =
     """## Presentation & uicard Catalog v0
       |
-      |Choose the presentation channel by content type:
-      |- **流程/层级/对比/指标/数据图表** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
-      |- **一次性演示/画稿（可含交互）** → `Card`（全会话主会话可用；delegate/subagent 等次级 agent 除外）— one-off visual or interactive demo rendered inline and persisted to `cards/` (for a quick interactive demo shown once to the user, call `Card` directly).
-      |- **交付物/要留存的文件（不限 HTML）** → `Pop` → opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`).
-      |- **握手图/文件树** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); avoid mixing CJK full-width characters inside aligned columns/borders so alignment stays intact.
-      |- **少量多维数据** → Markdown table.
-      |- **其余** → plain prose.
-      |
-      |### uicard Schema (Catalog v0)
-      |- Envelope: `{"type":"...","title":"...","cap":"..."}` (`title` and `cap` optional; `cap` is the bottom conclusion/footnote).
-      |- `flow-h` | `flow-v`: `steps: [{"t","s"?,"icon"?}]` (max 6 steps).
-      |- `tree`: `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels).
-      |- `compare`: `left`/`right: {"t","s"?,"icon"?,"points":[...]}` (max 4 points per column).
-      |- `kv`: `items: [{"k","v","s"?}]`.
-      |- `chart` (bar / line, pure SVG): `kind: "bar"|"line"`, `labels: ["..."]` (max 8 categories), `series: [{"label"?,"values":[numbers]}]` (max 3 series; each `values` length = `labels`) — or omit `series` and use single-series shorthand `values: [numbers]`. Optional `unit` (e.g. "ms"); negative/zero values allowed; single series shows value labels at bars/points, multi-series shows a legend + tooltips.
-      |- Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right`.
-      |- Unknown type, nested >2 levels, or >limit (chart >8 labels / >3 series, flow >6 steps, compare >4 points, tree >2 levels) degrades the whole block to a code block; overflow complex visuals (large datasets, curved/financial charts, large topologies, sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
+      |Applies to Bot and Temp sessions (temp branches: ordinary, pet, canvas document). Choose the presentation channel by content type:
+      |1. **流程/层级/对比/指标/数据图表** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS; a valid block auto-downgrades to readable Markdown on text-only channels: flow → numbered list, tree → indented list, compare/kv/chart → Markdown tables). Envelope: `{"type":"...","title":"...","cap":"..."}` (`title` and `cap` optional; `cap` is the bottom conclusion/footnote). Types: `flow-h`/`flow-v` = `steps: [{"t","s"?,"icon"?}]` (max 6 steps); `tree` = `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels); `compare` = `left`/`right`: `{"t","s"?,"icon"?,"points":[...]}` (max 4 points per column; a point is a string or `{"t","s"?}`); `kv` = `items: [{"k","v","s"?}]` (non-empty); `chart` = `{"kind":"bar"|"line","labels":[...],"series":[{"label"?,"values":[numbers]}]}` or single-series shorthand `values: [numbers]` (labels 1–8 categories, series 1–3, every `values` length = `labels`, finite numbers only; optional `unit`; negative/zero allowed; single series shows value labels, multi-series shows a legend + tooltips; pure SVG renderer). Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right` (an unknown icon falls back to `box`). Invalid JSON, unknown type, nested >2 levels, or >limit (flow >6 steps / compare >4 points / chart >8 labels / >3 series / values length mismatch) is NOT rendered — the whole block stays as a code block (never a table); move overflow complex visuals (large datasets, curves/financial charts, large topologies, sequences) to `Card` (demo) or `Pop` (delivery).
+      |2. **复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）** → `Card` — one-off visual or interactive demo rendered inline in the chat and persisted to `cards/` (self-contained HTML with inline CSS/JS/data). Use only when `uicard` cannot express it. Do NOT use `Card` for prose-only content (status updates, results, lists, plans, answers) and do NOT restate in a Card something already written in the chat text. Charts/diagrams for a Card: generate SVG with professional tools (matplotlib / graphviz / mermaid-cli etc.) — do not hand-draw SVG and do not embed PNG/JPG (raster colors break dark mode). Granted to Bot and Temp sessions (including canvas document sessions); not granted to delegate/subagent sessions.
+      |3. **要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）** → `Pop` — opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`). Call `Pop` AFTER the final reply text; put one deliverable group's files in ONE call as an array (up to 20); use absolute paths (or `{"device","path"}` for a file on another device); a path written in text alone is NOT delivery. Images/videos/audio render directly in chat; other files render as a file card that opens in Canvas on click; an HTTP/HTTPS URL takes its own call and must not be mixed with file paths in an array. Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`: put inline visual/interactive HTML in `Card`; for implementation/modification/delivery work hand the task to the project's Bot via `SendMessage(to="bot:<Bot id or name>")` (the Bot has `Pop`); or state the file's absolute path in the reply text — a path alone is not delivery.
+      |4. **文件树/握手图** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); do not mix CJK full-width characters inside aligned columns/borders (alignment stays fixed).
+      |5. **少量多维数据** → Markdown table.
+      |6. **真实截图/生成示意图** → Markdown image. An image must carry information; place it right after the paragraph that explains it; give every image a number and caption in the text (e.g. `*Figure 1: ...*`, then refer to it as "as shown in Figure 1"), and describe what the image shows in `alt`. Path rules: in a chat reply use a local ABSOLUTE path (relative paths cannot resolve in the chat bubble); in a Markdown file use a relative path and keep images in `assets/` next to the document (the Markdown viewer resolves the document's own directory first, then vault `attachments/` / `assets/`). Control display size with `<img width="...">` where supported: the Markdown file viewer honours it (capped at content width); in chat a standalone image fills the bubble width, while an inline image (inside a paragraph or table cell) is capped at ~220px. Click-to-enlarge is automatic on every Markdown image (`.nf-zoom-img` → lightbox/Canvas), so use plain `![alt](path)` — do not wrap the image in a link. For before/after comparisons put the images side by side in a Markdown table, one image per cell.
+      |7. **结构图/流程图/时序图** → `mermaid` code block (prefer over an image; reserve `Card` for large/interactive topologies).
+      |8. **重点提醒** → blockquote (`> **注意**：…`); never bold large paragraphs.
+      |9. **其余** → plain prose.""".stripMargin
+
+  // ============================================================
+  // Presentation section audience (#5210 correction, author 2026-12-17 18:27)
+  //
+  // 目标架构只有 bot / temp / delegate / subagent 四种会话场景（worker 归
+  // subagent；主会话 = BOT，没有 Root；Canvas ask 已并入 temp 文档支）。
+  // 生效集合 = 单一允许清单 bot + temp（temp 三支：普通 / 宠物 / canvas 文档
+  // 会话都算）。之后要加种类只改 [[presentationAudienceKinds]] 这一处，正文不动。
+  //
+  // 会话种类判据全部复用 feat/base 既有身份单点（禁另造 Root / ask 分支）：
+  //   - temp：`sessionKind = "temp"`（普通 / 宠物 / 绑定文档 temp，isTempSession）
+  //     或 canvas 文档会话 `ask-*` / `ask-gv-*`（D1 归位 temp 第三类，
+  //     AskSessions.isAskSession，经 isCanvasDocSession 透传）；
+  //   - bot：驻留 Bot（sessionKind = "bot"，isBotSession）或主 Bot（isMainBot）。
+  // delegate / subagent（含 worker）不属于任何一类 ⇒ 不注入。
+  // ============================================================
+
+  /** 单一允许清单：本节只注入 bot 与 temp（temp 三支全算）。 */
+  val presentationAudienceKinds: Set[String] = Set("bot", "temp")
+
+  /**
+   * 本节会话种类判据（单一函数；内部委托既有身份单点，禁写第二份 Root / ask 判据）。
+   * temp 先判——`isTempSession` 与 `isMainBot` 在生产互斥，先判 temp 可防异常 ctx 串面。
+   */
+  def presentationSessionKind(ctx: PromptContext): Option[String] =
+    if ctx.isTempSession || ctx.isCanvasDocSession then Some("temp")
+    else if ctx.isBotSession || ctx.isMainBot then Some("bot")
+    else None
+
+  /** order-382 注入闸：单一允许清单的成员判定。 */
+  def presentationSectionAudience(ctx: PromptContext): Boolean =
+    presentationSessionKind(ctx).exists(presentationAudienceKinds.contains)
+
+  /**
+   * order-376 SendMessage/Pop 边界段的受众判据（#5222 对齐实际持工具面）。
+   *
+   * 同时持有 SendMessage 与 Pop 两件工具的会话才注入：Bot（主 Bot / 驻留 Bot，
+   * 工具面 = BotOrchestrationTools）与 Temp（普通 / 宠物 / 绑定文档，
+   * `AskSessions.TempSessionAllowedTools`）都含两件；Canvas 文档会话
+   * （`ask-*` / `ask-gv-*`，`AskSessions.AllowedTools` 去 Pop）只有 SendMessage
+   * 无 Pop ⇒ 不注入；delegate / subagent 等后台会话两件皆无 ⇒ 不注入。
+   */
+  def sendMessagePopBoundaryAudience(ctx: PromptContext): Boolean =
+    ctx.availableTools.contains("SendMessage") && ctx.availableTools.contains("Pop")
 
   // 交接口径收紧（作者 2026-12-12 19:46 令「约束一下 temp 的提示词 只在用户明确要求交接
   // 的时候才交接」）：本段此前把「需要改代码 / 实现测试 / 部署 / 长跑编排」列为**并列**
@@ -452,21 +504,23 @@ object PromptSections:
     ),
 
     // --- SendMessage/Pop 边界（渠道文件出站+工具说明批 2026-10-31，作者 22:10
-    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：条件 isMainBot ⇒
-    // 唯一注入面 = 根 Nebula 会话（SendMessage 的机制固定携带者 = Root 静态集，
-    // 正是会误用 SendMessage 给用户发渠道消息/文件的那张面）。段体逐字引用
-    // [[nebflow.shared.Defaults.SendMessageScopeRule]]；与 FriendMessageTool
-    // description 的 Scope 节、NebulaPromptTemplate Tool surface 行同口径并存
-    // （工具面 = 调用边界，本段 = 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
+    // 令 + 22:30 追加令「不能只进画像记忆，要改在提示词源」）：#5222 对齐注入面 ——
+    // 条件 = 同时持有 SendMessage 与 Pop 两件工具的会话（单点判据
+    // [[sendMessagePopBoundaryAudience]]：Bot 主/驻留 + Temp 普通/宠物/绑定文档；
+    // Canvas 文档会话 ask-*/ask-gv-* 只有 SendMessage 无 Pop、delegate/subagent
+    // 两件皆无 ⇒ 不注入）。段体逐字引用 [[nebflow.shared.Defaults.SendMessageScopeRule]]
+    // （2026-10-31 作者裁定一字不改）；与 FriendMessageTool description 的 Scope 节、
+    // NebulaPromptTemplate Tool surface 行同口径并存（工具面 = 调用边界，本段 =
+    // 存在性保证）。段序 376；stable 段，生命周期节点重建时携带。
     PromptSection(
       376,
-      condition = ctx => ctx.isMainBot,
+      condition = ctx => sendMessagePopBoundaryAudience(ctx),
       body = nebflow.shared.Defaults.SendMessageScopeRule
     ),
 
     // --- 密钥教义（密钥能力三件套批 B 件，作者令 2026-11-01「agent/分发器提示词
-    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-376 的
-    // root-only 刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
+    // 加一节『密钥的使用与创建』」）：条件 **always** —— 与 order-376（仅持
+    // SendMessage+Pop 两件工具的会话）刻意不同：凭证经任务文本与指针回执流进**每张面**（分发器把它
     // 写进 brief、节点在 Bash 里消费它），纪律只护根会话等于没护。段体逐字引用
     // [[nebflow.shared.Defaults.SecretsRule]]（同源单点，勿复制改写）；机制细节
     // 的单一权威 = AskUserQuestion 工具 description（引牌不引文）。段序 377 =
@@ -527,9 +581,12 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
       condition = _ => nebflow.core.DynamicToolLoadConfig.snapshot().agentLoad,
       body = nebflow.shared.Defaults.DynamicPluginLoadRule
     ),
+    // 展示规范（#5210 场景重写）：注入面 = presentationAudienceKinds 单一允许
+    // 清单（bot + temp 三支；delegate / subagent 不注入），判据单点 =
+    // presentationSectionAudience。
     PromptSection(
       382,
-      condition = _ => true,
+      condition = ctx => presentationSectionAudience(ctx),
       body = uiCardSelectionSection
     ),
     // --- 全用户对话型 Bot 共享硬约束（AskUserQuestion 强制规范）：
