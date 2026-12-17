@@ -7261,6 +7261,14 @@ body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title
   overflow: hidden;
   text-overflow: clip;
 }
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+}
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;
   height: 28px;

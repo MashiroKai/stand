@@ -113,9 +113,14 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   heading.className = 'bgagent-mobile-heading';
   const title = buildPanelTitleCapsule('');
   title.classList.add('bgagent-mobile-title');
+  // 单行收边放在内层文本盒：胶囊本体 scrollWidth 不溢出（mobile-top-chrome 闸），
+  // 文本在盒内 nowrap+clip（R3/noclip 闸禁 ellipsis）。
+  const titleText = document.createElement('span');
+  titleText.className = 'bgagent-mobile-title-text';
+  title.append(titleText);
   const setTitle = (value) => {
     const name = String(value || '').trim();
-    title.textContent = name;
+    titleText.textContent = name;
     title.title = name;
     title.hidden = !name;
     cardTitle.textContent = name;
