@@ -3709,9 +3709,10 @@ mark.nf-anno[data-anno-stale] {
    只是元素盒 = 可用区、画面在其中居中，读数上「画面」按 object-fit 反算）。
 
    ── 可用区（与「底部浮钮让位」机制同一把尺，不另立一把）──────────────
-   顶部 = 卡头胶囊带 --cv-head-clear（手机 --mchrome-clear）；
-   底部 = 既有 `--canvas-bottom-clearance`（viewers/shared.js syncBottomClearance
-   实测发布 = 浮钮带顶到面板底缘 + 12 呼吸）+ 控件条（**流内盒**，不在画面像素上）。
+   四边 = Canvas 安全区单源 --cv-safe-*（桌面顶 58 / 手机顶 72，左右 16）；
+   底部 = max(--cv-safe-bottom, 浮钮带 --canvas-bottom-clearance + 12)，其中
+   --canvas-bottom-clearance 由 viewers/shared.js syncBottomClearance 实测发布
+   （= 浮钮带顶到面板底缘 + 12 呼吸）；另有控件条（**流内盒**，不在画面像素上）。
    控件条是流内兄弟而非 absolute 浮层 ⇒ 画面与控件条在结构上不可能重叠；浮钮带
    让位照旧只压 padding，两者不重叠也不双计（改前实测 pane 底部留白含浮钮带，
    改后同一变量继续承担，只是多减一行控件条）。 */
@@ -3726,19 +3727,19 @@ mark.nf-anno[data-anno-stale] {
   min-height: 0;
   height: 100%;
   width: 100%;
-  padding: var(--cv-head-clear, 56px) var(--ds-space-4)
-           calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-3));
+  padding: var(--cv-safe-top, 56px) var(--cv-safe-right, var(--ds-space-4))
+           max(var(--cv-safe-bottom, var(--ds-space-4)), calc(var(--canvas-bottom-clearance, 0px) + var(--ds-space-3)))
+           var(--cv-safe-left, var(--ds-space-4));
   gap: var(--ds-space-2);
 }
-/* 手机层：顶让位单源换 --mchrome-clear（簇顶 16 + 钮 48 + 呼吸 8 = 72，
-   mobileLayer.css 簇几何块；与页头/页体同一把尺）。 */
+/* 手机层：四边安全区同源 --cv-safe-*（顶 = --mchrome-clear 72、左右 = 16），
+   浮钮带仍由 --canvas-bottom-clearance / --mobile-scroll-end 实测抬高。 */
 body.mobile-layer .canvas-video-viewer {
   --cvv-btn: var(--ds-hit-tap-lg);
   --cvv-icon: 20px;
-  padding-top: var(--mchrome-clear, 72px);
-  padding-bottom: max(var(--canvas-bottom-clearance, 0px), var(--mobile-scroll-end, 0px));
-  padding-left: var(--ds-space-3);
-  padding-right: var(--ds-space-3);
+  padding: var(--cv-safe-top, var(--mchrome-clear, 72px)) var(--cv-safe-right, var(--ds-space-3))
+           max(var(--cv-safe-bottom, var(--mobile-scroll-end, 0px)), var(--canvas-bottom-clearance, 0px))
+           var(--cv-safe-left, var(--ds-space-3));
 }
 /* 舞台（可用区）：尺寸containment 的容器 —— 视频用 cqw/cqh 算 contain 尺寸，
    容器自身尺寸只由 flex 分配决定（内容不回灌尺寸，无自激环）。 */
@@ -7091,9 +7092,12 @@ body.mobile-layer .office-open-wrap .project-open-split {
   display: block;
   background: transparent;
 }
+/* 十六进制回落面：外壳挂 .cv-safe-pad（canvasHint.css 单源），内容四边让出
+   Canvas 安全区（顶栏胶囊/角钮/底浮钮带），本处不再写 padding 数值。 */
 .canvas-hex-wrap {
   flex: 1 1 auto;
   min-height: 0;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   border-radius: var(--ds-radius-chip);
@@ -7112,9 +7116,14 @@ body.mobile-layer .office-open-wrap .project-open-split {
 .canvas-hex-download {
   color: var(--color-primary);
   text-decoration: none;
+  border-radius: var(--ds-radius-chip);
 }
 .canvas-hex-download:hover {
   text-decoration: underline;
+}
+.canvas-hex-download:focus-visible {
+  outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
+  outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
 .canvas-hex-dump {
   margin: 0;
