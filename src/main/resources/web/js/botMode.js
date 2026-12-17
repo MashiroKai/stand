@@ -40,7 +40,9 @@ import { ensureVendorQr } from './vendorQr.js';
 // 作者令 2026-12-14 19:02「调整的时候也要问，是只是调整未来派发，还是全部一起换」：
 // 复用设置页模型面板的同一张确认卡（modal.js 的 showConfirm，词面 = model.switch*），
 // 不新造组件、不新造术语。
-import { showConfirm, canShowConfirm } from './modal.js';
+import { showConfirm, canShowConfirm, showToast } from './modal.js';
+// #5146：Bot 资料卡默认执行器下拉的原生 logo 单点（按 id 取；#5145 qoder 由同一映射落盘）。
+import { executorIcon } from './executorIcons.js';
 // 合并面板单一化批（2026-12-12）：后台任务计数单点（面板徽章/空态/行集同源）。
 import { countLiveBgTasks } from './bgMergedPanel.js';
 import {
@@ -354,7 +356,7 @@ export async function createBot({ name, avatar, avatarDataUrl = undefined, intro
  * 行为，显式传只为让后端记一次审计口径）。省略 = 后端只有「同时切换」行为。
  */
 export async function updateBot(id, opts = {}) {
-  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef, subagentModelScope, mainThinking, subagentThinking } = opts;
+  const { name, avatar, avatarUrl, avatarDataUrl, intro, plugins, projectIds, modelRef, subagentModelRef, subagentModelScope, mainThinking, subagentThinking, defaultExecutor } = opts;
   /** @type {Record<string, any>} */
   const payload = {};
   if (name !== undefined) payload.name = name;
@@ -370,6 +372,8 @@ export async function updateBot(id, opts = {}) {
   // Bot 级思考成对字段（阶段 2 批）：undefined = 不动存量；null = 清空（跟随默认）。
   if (mainThinking !== undefined) payload.mainThinking = mainThinking;
   if (subagentThinking !== undefined) payload.subagentThinking = subagentThinking;
+  // #5146：默认执行器（undefined = 不动存量；null = 清空跟随全局默认）。
+  if (defaultExecutor !== undefined) payload.defaultExecutor = defaultExecutor || null;
   const res = await fetch(`/api/bots/${encodeURIComponent(id)}`, {
     method: 'PUT',
     credentials: 'same-origin',
@@ -511,6 +515,28 @@ export async function fetchBotProfile(id) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
+}
+
+/**
+ * #5146：本机已装执行器探测（GET /api/executors?installed=1）。
+ * 只列本机实际检测到的可选执行器（每项 id / name / installed / version / logo /
+ * unavailableReason）；探测失败返回 null（调用方展示提示态，不伪造选项）。
+ */
+export async function fetchInstalledExecutors() {
+  try {
+    const res = await fetch('/api/executors?installed=1', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data.executors)
+      ? data.executors.filter((ex) => ex && typeof ex.id === 'string' && ex.id.trim() && ex.installed !== false)
+      : [];
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1837,6 +1863,84 @@ export function openBotProfileModal(bot) {
   // →「Bot 默认模型」行的思考强度格（槽位 bot-default）。
   const subagentThinkingSelect = buildBotThinkingSelect(currentBot.subagentThinking);
 
+  // ── #5146 默认执行器：下拉（只列本机已装执行器；空 = 跟随全局默认 executor.default）──
+  // 数据源 GET /api/executors?installed=1（后端按注册表动态探测；qoder 等新执行器
+  // 自动出现，前端零硬编码）。每项带原生 logo，按 id 走 executorIcon 单点映射。
+  // 当前值不可用 ⇒ 保留并标灰 + 行下给出「需要安装」指引（不伪造安装动作）。
+  let loadedExecutors = [];
+  let executorLoadFailed = false;
+  let selectedExecutor = currentBot.defaultExecutor ? String(currentBot.defaultExecutor).trim() : '';
+  let originalExecutor = selectedExecutor;
+  const executorHint = document.createElement('div');
+  executorHint.className = 'set-row-hint bot-profile-executor-hint';
+  executorHint.hidden = true;
+
+  const executorPicker = createStandSelect({
+    multiple: false,
+    searchable: false,
+    clearable: false,
+    fullWidth: false,
+    prefix: '',
+    className: 'bot-profile-executor-picker',
+    placeholder: t('bot.defaultExecutorFollow'),
+    emptyText: t('bot.defaultExecutorLoading'),
+    ariaLabel: t('bot.defaultExecutor'),
+    options: [{ value: '', label: t('bot.defaultExecutorFollow'), desc: t('bot.defaultExecutorFollowDesc') }],
+    value: selectedExecutor,
+    onChange: (val) => {
+      selectedExecutor = typeof val === 'string' ? val.trim() : '';
+      renderExecutorOptions();
+    },
+  });
+
+  const renderExecutorOptions = () => {
+    const options = [{ value: '', label: t('bot.defaultExecutorFollow'), desc: t('bot.defaultExecutorFollowDesc') }];
+    const installedIds = new Set();
+    for (const ex of loadedExecutors) {
+      const id = ex && typeof ex.id === 'string' ? ex.id.trim() : '';
+      if (!id || installedIds.has(id)) continue;
+      installedIds.add(id);
+      options.push({
+        value: id,
+        label: ex.name || ex.displayName || id,
+        desc: ex.version
+          ? t('bot.defaultExecutorVersion', { version: String(ex.version) })
+          : (ex.description || ''),
+        icon: executorIcon(ex.logo || id, 16),
+      });
+    }
+    const unavailable = !!selectedExecutor && !installedIds.has(selectedExecutor);
+    if (unavailable) {
+      options.push({
+        value: selectedExecutor,
+        label: selectedExecutor,
+        desc: t('bot.defaultExecutorUnavailableOption'),
+        icon: executorIcon(selectedExecutor, 16),
+        disabled: true,
+      });
+    }
+    executorPicker.setOptions(options);
+    executorPicker.setValue(selectedExecutor);
+    const hasExternal = loadedExecutors.some((ex) => ex && ex.external === true);
+    if (unavailable) {
+      executorHint.textContent = t('bot.defaultExecutorUnavailableHint', { id: selectedExecutor });
+      executorHint.hidden = false;
+    } else if (executorLoadFailed) {
+      executorHint.textContent = t('bot.defaultExecutorProbeFailed');
+      executorHint.hidden = false;
+    } else if (!loadedExecutors.length) {
+      executorHint.textContent = t('bot.defaultExecutorNoneInstalled');
+      executorHint.hidden = false;
+    } else if (!hasExternal) {
+      executorHint.textContent = t('bot.defaultExecutorNoExternalHint');
+      executorHint.hidden = false;
+    } else {
+      executorHint.textContent = '';
+      executorHint.hidden = true;
+    }
+  };
+  renderExecutorOptions();
+
   const selectedProjects = new Set(Array.isArray(currentBot.projectIds) ? currentBot.projectIds : []);
   const projectsPicker = createStandSelect({
     multiple: true,
@@ -1966,6 +2070,14 @@ export function openBotProfileModal(bot) {
     title: t('bot.subagentThinking'),
     ctrlEl: subagentThinkingSelect,
   });
+  const executorRow = createBotSettingRow({
+    icon: 'terminal',
+    title: t('bot.defaultExecutor'),
+    ctrlEl: executorPicker.el,
+    extraClass: 'bot-profile-executor-row',
+  });
+  // 不可用 / 未安装提示态（行下灰字安装指引，无伪造动作钮）。
+  executorRow.frag.appendChild(executorHint);
   const projectsRow = createBotSettingRow({
     icon: 'folder',
     title: '归属项目',
@@ -1982,6 +2094,7 @@ export function openBotProfileModal(bot) {
     soulNavRow.btn,
     subagentRow.frag,
     subagentThinkingRow.frag,
+    executorRow.frag,
     projectsRow.frag,
     pluginsRow.frag
   );
@@ -2462,6 +2575,11 @@ export function openBotProfileModal(bot) {
     loadedPlugins = plugins;
     syncPluginOptions(loadedPlugins);
   });
+  void fetchInstalledExecutors().then((executors) => {
+    executorLoadFailed = executors === null;
+    loadedExecutors = Array.isArray(executors) ? executors : [];
+    renderExecutorOptions();
+  });
 
   /** @type {HTMLButtonElement|null} */
   let sourceFabBtn = null;
@@ -2540,6 +2658,10 @@ export function openBotProfileModal(bot) {
         paintScope();
         // 子智能体思考随 profile 重读重播（主会话思考不在本面）。
         subagentThinkingSelect.value = botThinkingWireToValue(currentBot.subagentThinking);
+        // #5146：默认执行器以重读回来的值为新基线（未保存的未落盘选择作废）。
+        selectedExecutor = currentBot.defaultExecutor ? String(currentBot.defaultExecutor).trim() : '';
+        originalExecutor = selectedExecutor;
+        renderExecutorOptions();
         selectedProjects.clear();
         if (Array.isArray(currentBot.projectIds)) {
           for (const pid of currentBot.projectIds) selectedProjects.add(pid);
@@ -2591,6 +2713,7 @@ export function openBotProfileModal(bot) {
     cornerFabs?.destroy();
     cornerFabs = null;
     subagentModelPicker.destroy();
+    executorPicker.destroy();
     projectsPicker.destroy();
     pluginsPicker.destroy();
     hostEl.remove();
@@ -2643,6 +2766,9 @@ export function openBotProfileModal(bot) {
       // 范围没有意义，上送只会让后端白跑一遍在跑任务枚举。
       const subagentRefChanged = (nextSubagentModelRef || '') !== (originalSubagentModelRef || '');
       const nextSubagentScope = subagentRefChanged && subagentModelScope ? subagentModelScope : undefined;
+      // #5146：默认执行器只在真的改了时上送（未改且当前值不可用 ⇒ 不发该键，
+      // 后端保留存量值；选「跟随全局默认」⇒ null）。
+      const defaultExecutorChanged = (selectedExecutor || '') !== (originalExecutor || '');
       const shouldExportPixelPng = pixelDirty && (!currentBot.avatarUrl || clearUploadedAvatar);
       const updatedBot = await updateBot(currentBot.id, {
         name: nextName,
@@ -2654,6 +2780,7 @@ export function openBotProfileModal(bot) {
         plugins: nextPlugins,
         subagentModelRef: nextSubagentModelRef,
         subagentModelScope: nextSubagentScope,
+        ...(defaultExecutorChanged ? { defaultExecutor: selectedExecutor || null } : {}),
         // 子智能体思考：'' → null（跟随默认）。主会话思考不在本面提供入口——**不带
         // mainThinking 键**，updateBot 的 `if (mainThinking !== undefined)` 守卫保证
         // 存量 BotRecord 的既有值原样保留（作者令：已有配置值不能丢）。
@@ -2673,6 +2800,7 @@ export function openBotProfileModal(bot) {
         window.__composerCapsules?.refresh?.();
       }
       close();
+      showToast(t('bot.profileSaved'), 'success');
     } catch (e) {
       errEl.textContent = e?.message || '保存失败，请重试';
       saveBtn.disabled = false;

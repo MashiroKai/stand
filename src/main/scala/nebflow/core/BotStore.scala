@@ -272,7 +272,12 @@ case class BotRecord(
    * 宠物形象系统 B1：Bot 的形象声明（加性可选 —— 缺席 = 没有形象 ⇒ 既有
    * `bots.json` 读入写出逐字节等价，与 `group` / `mainThinking` 同一条稀疏键纪律）。
    */
-  pet: Option[BotPetConfig] = None
+  pet: Option[BotPetConfig] = None,
+  /**
+   * #5146：Bot 默认执行器（加性可选；None = 跟随全局默认 `executor.default`）。
+   * 与 `group` / `pet` 同一条稀疏键纪律：None ⇒ 落盘省键（旧 bots.json 字节等价）。
+   */
+  defaultExecutor: Option[String] = None
 )
 
 object BotRecord:
@@ -303,6 +308,8 @@ object BotRecord:
       .deepMerge(b.subagentThinking.map(t => Json.obj("subagentThinking" -> t.asJson)).getOrElse(Json.obj()))
       // 宠物形象 B1：`pet` 为 Some ⇒ 加性出键；None ⇒ **省键**（老 bots.json 字节等价）。
       .deepMerge(b.pet.map(p => Json.obj("pet" -> p.asJson)).getOrElse(Json.obj()))
+      // #5146：Bot 默认执行器 None = 跟随全局默认 ⇒ **省键**（与 pet/group 同纪律）。
+      .deepMerge(b.defaultExecutor.map(v => Json.obj("defaultExecutor" -> v.asJson)).getOrElse(Json.obj()))
   }
 
   given Decoder[BotRecord] = Decoder.instance { c =>
@@ -342,6 +349,8 @@ object BotRecord:
       // 宠物形象 B1：加性可选（缺键/null ⇒ None）；形状坏掉也只丢 `pet`，不丢整条 Bot
       // （与 `group` 同一宽容纪律）。
       pet = c.downField("pet").as[Option[BotPetConfig]].toOption.flatten
+      // #5146：加性可选（缺键/null ⇒ None，跟随全局默认）。
+      defaultExecutor <- c.downField("defaultExecutor").as[Option[String]].map(_.map(_.trim).filter(_.nonEmpty))
     yield BotRecord(
       id,
       name,
@@ -360,7 +369,8 @@ object BotRecord:
       group,
       mainThinking,
       subagentThinking,
-      pet
+      pet,
+      defaultExecutor
     )
   }
 
@@ -468,7 +478,8 @@ final class BotStore(storeFile: => os.Path):
     safetyMode: Option[String] = None,
     mainThinking: Option[ThinkingConfig] = None,
     subagentThinking: Option[ThinkingConfig] = None,
-    pet: Option[BotPetConfig] = None
+    pet: Option[BotPetConfig] = None,
+    defaultExecutor: Option[String] = None
   ): IO[Either[String, BotRecord]] =
     val cleanName = name.trim
     if cleanName.isEmpty then IO.pure(Left("Bot name must not be empty"))
@@ -486,6 +497,7 @@ final class BotStore(storeFile: => os.Path):
           val cleanProjectIds = projectIds.map(_.trim).filter(_.nonEmpty).distinct
           val cleanSafetyMode =
             safetyMode.map(_.trim).filter(_.nonEmpty).flatMap(SafetyMode.fromWire).map(SafetyMode.toString)
+          val cleanDefaultExecutor = defaultExecutor.map(_.trim).filter(_.nonEmpty)
           val record = BotRecord(
             id = id,
             name = cleanName,
@@ -503,7 +515,8 @@ final class BotStore(storeFile: => os.Path):
             safetyMode = cleanSafetyMode,
             mainThinking = mainThinking,
             subagentThinking = subagentThinking,
-            pet = pet
+            pet = pet,
+            defaultExecutor = cleanDefaultExecutor
           )
           val existing = readAllSync()
           writeAllSync(record :: existing)
@@ -542,7 +555,8 @@ final class BotStore(storeFile: => os.Path):
     safetyMode: Option[Option[String]] = None,
     mainThinking: Option[Option[ThinkingConfig]] = None,
     subagentThinking: Option[Option[ThinkingConfig]] = None,
-    pet: Option[Option[BotPetConfig]] = None
+    pet: Option[Option[BotPetConfig]] = None,
+    defaultExecutor: Option[Option[String]] = None
   ): IO[Either[String, BotRecord]] =
     IO.blocking {
       ioLock.lock()
@@ -567,6 +581,8 @@ final class BotStore(storeFile: => os.Path):
             val nextMainThinking = mainThinking.getOrElse(cur.mainThinking)
             val nextSubagentThinking = subagentThinking.getOrElse(cur.subagentThinking)
             val nextPet = pet.getOrElse(cur.pet)
+            val nextDefaultExecutor =
+              defaultExecutor.map(_.map(_.trim).filter(_.nonEmpty)).getOrElse(cur.defaultExecutor)
             val updated = cur.copy(
               name = nextName,
               avatar = nextAvatar,
@@ -580,6 +596,7 @@ final class BotStore(storeFile: => os.Path):
               mainThinking = nextMainThinking,
               subagentThinking = nextSubagentThinking,
               pet = nextPet,
+              defaultExecutor = nextDefaultExecutor,
               updatedAt = System.currentTimeMillis()
             )
             writeAllSync(existing.map(b => if b.id == id then updated else b))

@@ -236,3 +236,35 @@ class BotStoreSpec extends FunSuite:
       assertEquals(store.list.unsafeRunSync(), Nil)
     finally os.remove.all(dir)
   }
+
+  test("BotStore defaultExecutor roundtrip: create/update/null clear, None omits key, legacy decode") {
+    val dir = os.temp.dir()
+    try
+      val storeFile = dir / "bots" / "bots.json"
+      val store = new BotStore(storeFile)
+      val created =
+        store.create(name = "ExecBot", defaultExecutor = Some("  claude-code ")).unsafeRunSync().toOption.get
+      assertEquals(created.defaultExecutor, Some("claude-code"))
+      assert(os.read(storeFile).contains("\"defaultExecutor\""), "Some value must persist the key")
+
+      val setTo = store.update(created.id, defaultExecutor = Some(Some("codex"))).unsafeRunSync().toOption.get
+      assertEquals(setTo.defaultExecutor, Some("codex"))
+
+      // 字段缺席（None）= 不动存量
+      val untouched = store.update(created.id, name = Some("ExecBot2")).unsafeRunSync().toOption.get
+      assertEquals(untouched.defaultExecutor, Some("codex"))
+
+      // null / 空 = 清空（跟随全局默认）；落盘省键
+      val cleared = store.update(created.id, defaultExecutor = Some(None)).unsafeRunSync().toOption.get
+      assertEquals(cleared.defaultExecutor, None)
+      assert(!os.read(storeFile).contains("\"defaultExecutor\""), "None must omit the sparse key")
+
+      // 编码纪律：None 省键；旧记录缺键解码 = None
+      val plain = created.copy(defaultExecutor = None)
+      assertEquals(plain.asJson.hcursor.downField("defaultExecutor").succeeded, false)
+      val legacy = io.circe.Json
+        .obj("id" -> "bot-legacy".asJson, "name" -> "Legacy".asJson, "createdAt" -> 1L.asJson, "updatedAt" -> 2L.asJson)
+        .as[BotRecord]
+      assertEquals(legacy.map(_.defaultExecutor), Right(None))
+    finally os.remove.all(dir)
+  }

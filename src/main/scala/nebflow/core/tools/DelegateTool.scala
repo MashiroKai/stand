@@ -672,42 +672,68 @@ Advance: the chain's nodes run in THIS session's workspace by default (that is s
     attachmentPaths: List[String],
     ctx: ToolContext
   ): IO[Either[ToolError, String]] =
-    // 执行器选择：显式 `executor` 参数是唯一选择输入，参数缺省 ⇒ 配置默认
-    // （executor.default；未配置/不可用 ⇒ 内置执行器）。
+    // 执行器选择：显式 `executor` 参数优先；参数缺省 ⇒ 本 Bot 默认执行器（#5146，
+    // Bot.defaultExecutor）⇒ 全局配置默认 executor.default（未配置/不可用 ⇒ 内置）。
     // fail-closed：不可用的选择 = 显式错误，零静默回落。
-    ExecutorRegistry.resolveRequested(input("executor").flatMap(_.asString)) match
-      case Left(err) => IO.pure(Left(ToolError(err)))
-      case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
-        // 模式参数（Batch 1 封口）：词表解析单点 = 纯函数 [[nebflow.core.delegate.ModeParam.resolve]]——
-        // 不填 ⇒ 确定性 kernel；`dispatcher` / `auto` / `merger` / 其它词 ⇒ 显式报错。
-        val modeParam = input("mode").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
-        nebflow.core.delegate.ModeParam.resolve(modeParam) match
-          case Right(modeDecision) =>
-            internalSpawn(
-              project,
-              task,
-              description,
-              ctx,
-              input("executor").flatMap(_.asString),
-              modeDecision,
-              shortName,
-              attachmentPaths
-            )
-          case Left(err) => IO.pure(Left(ToolError(err)))
-        end match
-      case Right(ExecutorRegistry.ResolvedSelection.External(defn, binPath)) =>
-        // 外部执行器腿不参与双模式（Q5 裁定：恒单会话执行形态 = kernel 语义）；
-        // mode 参数在场 = 显式拒（语义不存在的参数不静默吞）。
-        if input("mode").exists(_.asString.exists(_.trim.nonEmpty)) then
-          IO.pure(
-            Left(
-              ToolError(
-                "Delegate: the mode parameter applies to the built-in executor only — external executors are always single-session (kernel semantics). Drop the parameter or omit executor."
+    val explicitExecutor = input("executor").flatMap(_.asString)
+    val executorParamIO: IO[Option[String]] =
+      if explicitExecutor.exists(_.trim.nonEmpty) then IO.pure(explicitExecutor)
+      else resolveBotDefaultExecutor(ctx).map(_.orElse(explicitExecutor))
+    executorParamIO.flatMap { executorParam =>
+      ExecutorRegistry.resolveRequested(executorParam) match
+        case Left(err) => IO.pure(Left(ToolError(err)))
+        case Right(ExecutorRegistry.ResolvedSelection.Internal) =>
+          // 模式参数（Batch 1 封口）：词表解析单点 = 纯函数 [[nebflow.core.delegate.ModeParam.resolve]]——
+          // 不填 ⇒ 确定性 kernel；`dispatcher` / `auto` / `merger` / 其它词 ⇒ 显式报错。
+          val modeParam = input("mode").flatMap(_.asString).map(_.trim.toLowerCase).filter(_.nonEmpty)
+          nebflow.core.delegate.ModeParam.resolve(modeParam) match
+            case Right(modeDecision) =>
+              internalSpawn(
+                project,
+                task,
+                description,
+                ctx,
+                input("executor").flatMap(_.asString),
+                modeDecision,
+                shortName,
+                attachmentPaths
+              )
+            case Left(err) => IO.pure(Left(ToolError(err)))
+          end match
+        case Right(ExecutorRegistry.ResolvedSelection.External(defn, binPath)) =>
+          // 外部执行器腿不参与双模式（Q5 裁定：恒单会话执行形态 = kernel 语义）；
+          // mode 参数在场 = 显式拒（语义不存在的参数不静默吞）。
+          if input("mode").exists(_.asString.exists(_.trim.nonEmpty)) then
+            IO.pure(
+              Left(
+                ToolError(
+                  "Delegate: the mode parameter applies to the built-in executor only — external executors are always single-session (kernel semantics). Drop the parameter or omit executor."
+                )
               )
             )
-          )
-        else externalSpawn(project, task, description, defn, binPath, ctx, shortName, attachmentPaths)
+          else externalSpawn(project, task, description, defn, binPath, ctx, shortName, attachmentPaths)
+    }
   end dispatchLeg
+
+  /**
+   * #5146：本会话所属 Bot 的 `defaultExecutor`（None = 未设/无此 Bot ⇒ 跟随全局默认）。
+   * 会话查不到（子智能体会话）时回落到 rootSessionId 所属 Bot。
+   */
+  private[nebflow] def resolveBotDefaultExecutor(ctx: ToolContext): IO[Option[String]] =
+    val candidates = List(ctx.sessionId, ctx.rootSessionId).flatten.map(_.trim).filter(_.nonEmpty).distinct
+    def lookup(ids: List[String]): IO[Option[String]] =
+      ids match
+        case Nil => IO.pure(None)
+        case id :: rest =>
+          nebflow.core.BotStore.default
+            .findBySessionId(id)
+            .map(_.flatMap(_.defaultExecutor))
+            .handleError(_ => None)
+            .flatMap {
+              case Some(v) => IO.pure(Some(v))
+              case None => lookup(rest)
+            }
+    lookup(candidates)
 
   /** 派发台账一条（fail-soft：失败不阻断派发，回执无号码）。 */
   private def createLedgerEntry(

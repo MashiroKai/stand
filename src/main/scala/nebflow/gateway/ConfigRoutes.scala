@@ -356,9 +356,12 @@ private[gateway] object ConfigRoutes:
       // GET /api/executors —— 统一 delegate 的执行器快照：全部在册执行器 +
       // 文件系统检测（外部 CLI：PATH + 常用前缀）+ 配置态（default/disabled）。
       // 每次调用现检测（外部 CLI 安装/卸载即时反映），配置块热读。
+      // ?installed=1（#5146）只列本机实际检测到的已装执行器（Bot 资料卡下拉数据源）。
       case req @ GET -> Root / "executors" =>
         withAuth(req) {
-          Ok(nebflow.core.executor.ExecutorRegistry.snapshotJson)
+          if req.uri.query.params.get("installed").exists(v => v == "1" || v == "true") then
+            Ok(nebflow.core.executor.ExecutorRegistry.installedSnapshotJson)
+          else Ok(nebflow.core.executor.ExecutorRegistry.snapshotJson)
         }
 
       case req @ GET -> Root / "executors" / id / "model" =>
