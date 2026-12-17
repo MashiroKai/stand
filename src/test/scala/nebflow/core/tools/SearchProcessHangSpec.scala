@@ -7,6 +7,7 @@ import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.FunSuite
 import nebflow.core.util.ProcessTree
+import nebflow.testsupport.TestWait
 
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -104,20 +105,17 @@ class SearchProcessHangSpec extends FunSuite:
     workDir: String
   ): Either[ToolError, (String, String, Int, Boolean)] =
     val argv = if isWindows then List("/d", "/c", wrapper.toString) ++ args else args
-    val executable = if isWindows then Option(System.getenv("ComSpec")) else Some(wrapper.toString)
+    val executable = if isWindows then Some("cmd.exe") else Some(wrapper.toString)
     RgHelper.runRgWithPath(argv, workDir, None, truncateOnOverflow = false, executable)
 
   private def readPid(path: java.nio.file.Path): Long =
     Files.readString(path).trim.toLong
 
   private def waitGone(pid: Long, timeoutMs: Long): Boolean =
-    val deadline = System.currentTimeMillis + timeoutMs
-    var alive = true
-    while alive && System.currentTimeMillis < deadline do
+    def alive: Boolean =
       val h = ProcessHandle.of(pid)
-      alive = h.isPresent && h.get().isAlive
-      if alive then Thread.sleep(50)
-    !alive
+      h.isPresent && h.get().isAlive
+    TestWait.until(timeoutMs, 50L)(!alive)
 
   private def killOwn(pid: Long): Unit =
     val h = ProcessHandle.of(pid)
@@ -142,7 +140,7 @@ class SearchProcessHangSpec extends FunSuite:
       if kids.nonEmpty then Some(kids.head)
       else if System.currentTimeMillis >= deadline then None
       else
-        Thread.sleep(10)
+        TestWait.pause(10)
         find
     find
 
@@ -323,7 +321,7 @@ class SearchProcessHangSpec extends FunSuite:
   // ---- 6. 取消 / 会话重启回收 rg 子进程 ----
 
   private def bigSearchPath: String =
-    if isWindows then sys.env.getOrElse("SystemRoot", "C:\\Windows")
+    if isWindows then "C:\\Windows"
     else List("/usr", "/var", "/opt").find(p => new File(p).isDirectory).getOrElse("/")
 
   private def slowGrepInput(path: String): JsonObject =
@@ -357,7 +355,7 @@ class SearchProcessHangSpec extends FunSuite:
 
   test("killSessionProcesses (restart/Stop path) reclaims an in-flight Grep rg child") {
     val sid = "rg-restart-spec-" + System.nanoTime()
-    ShellSession.forSession(sid).unsafeRunSync()
+    val session = ShellSession.forSession(sid).unsafeRunSync()
     val target = bigSearchPath
     val ctx = ToolContext(
       projectRoot = target,
@@ -371,7 +369,10 @@ class SearchProcessHangSpec extends FunSuite:
       assert(childOpt.isDefined, s"expected a running rg child while scanning $target")
       val pid = childOpt.get.pid()
       childPid = Some(pid)
-      Thread.sleep(200) // let registration land right after process start
+      val registered = TestWait.until(5000L, 10L) {
+        session.activeProcessIds.unsafeRunSync().contains(pid)
+      }
+      assert(registered, s"rg pid=$pid must be registered in the session active processes before killSessionProcesses")
       ShellSession.killSessionProcesses(Some(sid)).unsafeRunSync()
       val gone = waitGone(pid, 8000)
       assert(gone, s"killSessionProcesses left rg pid=$pid alive beyond 8s")

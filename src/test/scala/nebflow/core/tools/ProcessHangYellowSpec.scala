@@ -12,6 +12,7 @@ import nebflow.core.project.GitGraph
 import nebflow.core.util.ProcessTree
 import nebflow.core.{DeviceIdentityView, NeblinkClientPort, NeblinkServicePort, PresenceServicePort, RelayTunnelPort}
 import nebflow.shared.PeerInfo
+import nebflow.testsupport.TestWait
 
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
@@ -88,23 +89,20 @@ class ProcessHangYellowSpec extends FunSuite:
     Try(Files.readString(path).trim.toLong).toOption
 
   private def waitPidFile(path: Path, timeoutMs: Long): Option[Long] =
-    val deadline = System.currentTimeMillis + timeoutMs
     var out: Option[Long] = None
-    while out.isEmpty && System.currentTimeMillis < deadline do
+    TestWait.until(timeoutMs, 30L) {
       out = readPidOpt(path)
-      if out.isEmpty then Thread.sleep(30)
+      out.isDefined
+    }
     out
 
   private def waitGone(pid: Long, timeoutMs: Long): Boolean =
     if pid <= 0 then true
     else
-      val deadline = System.currentTimeMillis + timeoutMs
-      var alive = true
-      while alive && System.currentTimeMillis < deadline do
+      def alive: Boolean =
         val h = ProcessHandle.of(pid)
-        alive = h.isPresent && h.get().isAlive
-        if alive then Thread.sleep(50)
-      !alive
+        h.isPresent && h.get().isAlive
+      TestWait.until(timeoutMs, 50L)(!alive)
 
   private def killOwn(pid: Long): Unit =
     if pid > 0 then
@@ -118,14 +116,14 @@ class ProcessHangYellowSpec extends FunSuite:
       try
         var waited = 0L
         while !done.get && waited < delayMs do
-          Thread.sleep(50)
+          TestWait.pause(50)
           waited += 50
         if !done.get then
           val deadline = System.currentTimeMillis + 500
           var pid: Option[Long] = None
           while pid.isEmpty && System.currentTimeMillis < deadline do
             pid = readPidOpt(pidFile)
-            if pid.isEmpty then Thread.sleep(20)
+            if pid.isEmpty then TestWait.pause(20)
           pid.foreach(killOwn)
       catch case _: InterruptedException => ()
     val t = new Thread(runnable, "yellow-spec-watchdog")
@@ -299,7 +297,7 @@ class ProcessHangYellowSpec extends FunSuite:
           var content = ""
           while !content.contains("stdin-") && System.currentTimeMillis < deadline do
             content = if Files.exists(log) then Try(Files.readString(log)).getOrElse("") else ""
-            if !content.contains("stdin-") then Thread.sleep(80)
+            if !content.contains("stdin-") then TestWait.pause(80)
           assert(
             content.contains("stdin-closed") && !content.contains("stdin-open"),
             s"record child saw open stdin (loop.log='$content'); launch must close stdin right after start"
@@ -362,7 +360,7 @@ class ProcessHangYellowSpec extends FunSuite:
     server.createContext(
       "/api/neblink/remote-exec",
       exchange =>
-        try Thread.sleep(10000L)
+        try TestWait.pause(10000L)
         catch case _: InterruptedException => ()
         try
           exchange.sendResponseHeaders(200, -1)

@@ -45,7 +45,7 @@ class ProjectCreatePanelSpec extends CatsEffectSuite:
   private val tempRoot: os.Path = os.pwd / "target" / "test-project-create-panel"
   private val originalRoot = PathUtil.dataRoot
 
-  // 类级：隔离 dataRoot（projects/ agents/ 落 tempRoot，禁碰真实 ~/.stand）
+  // 类级：隔离 dataRoot（projects/ agents/ 落 tempRoot，禁碰真实用户数据根）
   // + 预置分发器定义（test ④ 走 EntityLoader）。
   // 2026-09-09 作者裁定：面板不再下发候选（删除 candidates-dir 属性注入）。
   PathUtil.setDataRoot(tempRoot)

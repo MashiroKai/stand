@@ -25,7 +25,7 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
 
   override val munitIOTimeout = 60.seconds
 
-  private val Port = 18591
+  private var activePort: Int = 0
   private val MaxImages = 2
 
   private var logTmp: java.nio.file.Path = null
@@ -89,7 +89,7 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
 
   private def startMock(hits: java.util.concurrent.ConcurrentLinkedQueue[Hit]): IO[HttpServer] =
     IO.blocking {
-      val server = HttpServer.create(new InetSocketAddress("127.0.0.1", Port), 0)
+      val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
       server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool())
       server.createContext(
         "/v1/messages",
@@ -118,6 +118,7 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
             exchange.close()
       )
       server.start()
+      activePort = server.getAddress.getPort
       server
     }
 
@@ -126,7 +127,7 @@ class ImageLimitRetryE2ESpec extends CatsEffectSuite:
       llm = ServiceLlmConfig(
         providers = Map(
           "a" -> ProviderConfig(
-            baseUrl = s"http://127.0.0.1:$Port",
+            baseUrl = s"http://127.0.0.1:$activePort",
             apiKey = "<redacted>",
             protocol = LlmProtocol.Anthropic,
             models = List(ModelConfig("m1"))

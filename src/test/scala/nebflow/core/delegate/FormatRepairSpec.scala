@@ -14,7 +14,7 @@ import munit.FunSuite
  *   - repair(IMAGE) keeps the NEWEST M images, replaces older ones with a text
  *     placeholder, N<=M / missing M / already-within-limit is a no-op;
  *   - optional replay of the incident snapshot (snapshots/32.json) when
- *     FORMAT_REPAIR_REPLAY_FILE or -Dformat.repair.replay.file points at it.
+ *     -Dformat.repair.replay.file points at it.
  */
 class FormatRepairSpec extends FunSuite:
 
@@ -138,11 +138,8 @@ class FormatRepairSpec extends FunSuite:
     )
   }
 
-  test("replay snapshots/32.json (opt-in via FORMAT_REPAIR_REPLAY_FILE / -Dformat.repair.replay.file)") {
-    val path = sys.env
-      .get("FORMAT_REPAIR_REPLAY_FILE")
-      .orElse(Option(System.getProperty("format.repair.replay.file")))
-      .filter(_.trim.nonEmpty)
+  test("replay snapshots/32.json (opt-in via -Dformat.repair.replay.file)") {
+    val path = Option(System.getProperty("format.repair.replay.file")).filter(_.trim.nonEmpty)
     path match
       case None => ()
       case Some(p) =>
