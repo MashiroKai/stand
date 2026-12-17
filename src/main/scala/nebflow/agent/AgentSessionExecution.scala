@@ -888,13 +888,13 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               )
             }
             isRealUserTurn = isUserTurn && lastMsgOpt.exists(_.source.isEmpty)
-            isRootAgent = !isTempSession && (botRecordOpt.isDefined || freshDef.name == RootAgentIdentity.Name)
+            isMainBot = !isTempSession && (botRecordOpt.isDefined || freshDef.name == MainBotIdentity.Name)
             // Mounted-project list (progressive disclosure 2026-09-07): Nebula / Bot
             // unified — only projects bound to this Bot (M:N `bot.projectIds`) are
             // injected into `# Mounted Projects`.
             devInfoMap <- rosterDeviceInfo
             mountedProjectsText <-
-              if isRootAgent || isTempSession then
+              if isMainBot || isTempSession then
                 (ProjectRuntimeRegistry.all, nebflow.core.BotStore.default.list.handleError(_ => Nil)).parTupled
                   .flatMap { case (rts, bots) =>
                     val (taggedRts, danglingRefs) = botRecordOpt match
@@ -952,7 +952,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             // 即时反映；注入时机 = systemStable 生命周期重建——「会话装配时快照
             // 一次」口径，回报已注明）。非根会话恒空 = 段不注入。
             executorsText <-
-              if isRootAgent then
+              if isMainBot then
                 IO.blocking(
                   nebflow.core.executor.ExecutorRegistry.availableLine(
                     sys.env.getOrElse("PATH", ""),
@@ -1034,8 +1034,6 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               agentCategory = freshDef.category,
               agentName = freshDef.name,
               skillCatalog = turnCtx.skillCatalog,
-              flowCatalog = turnCtx.flowCatalog,
-              teamCatalog = turnCtx.teamCatalog,
               memoryBlock = turnCtx.memoryBlock,
               rulesMd = turnCtx.rulesMd,
               agentsMd = turnCtx.agentsMd,
@@ -1043,7 +1041,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
               isFlowNode = stateForLlm.isFlowNode,
               userFacingNode = stateForLlm.userFacingNode,
               isTeamLead = isTeamLead,
-              isRootAgent = isRootAgent,
+              isMainBot = isMainBot,
               isTempSession = isTempSession,
               isBotSession = !isTempSession && botRecordOpt.isDefined,
               mountedProjectsText = mountedProjectsText,
@@ -1097,7 +1095,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 deviceDelta = changeDevices,
                 taskListText = taskListText,
                 language = changeLanguage,
-                isRootAgent = isRootAgent,
+                isMainBot = isMainBot,
                 mountedProjectsDelta = changeProjects,
                 pluginSurfaceChange = pluginSurfaceChange,
                 identityDelta = identityDeltaText,
@@ -1137,7 +1135,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             passiveTaskReminder <- IO.blocking {
               TaskLedgerPassiveReminder.forTurn(
                 isRealUserTurn = isRealUserTurn,
-                isRootAgent = isRootAgent,
+                isMainBot = isMainBot,
                 isCompactTurn = isCompactTurn,
                 isAskTurn = isAskTurn,
                 sessionId = stateForLlm.sessionId,
@@ -3303,7 +3301,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     def writeRow(result: String, code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, result, code)
     def denyAudit(code: String): IO[Unit] = writeDenyRow(call, toolContext, sessionId, "denied", code)
 
-    val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isNebulaRoot, toolContext.sessionId)
+    val callerOk = nebflow.core.desktop.DesktopPolicy.callerAllowed(toolContext.isMainBot, toolContext.sessionId)
     nebflow.core.desktop.DesktopWriteGate.preCardDecision(callerOk, verb, input, sessionId, safetyAutoAll).flatMap {
       case nebflow.core.desktop.DesktopWriteGate.PreCardOutcome.Allow(code) =>
         writeRow("allow-all", code) *> IO.pure(PermissionDecision.Allow)
@@ -4310,7 +4308,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askSession: Boolean = false,
     /** GitViz retains scoped extra tools in addition to ordinary grants. */
     askGitViz: Boolean = false,
-    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch + ChatHistorySearch + SendMessage. */
+    /** Phase 3: temp session (sessionKind = "temp") gets unified kernel base + Card + WebSearch/WebFetch + ConversationSearch + SendMessage. */
     tempSession: Boolean = false,
     /** 双模式批：delegate 会话生效执行形态（None = 总闸关/未判定——本参数全部分叉即失效）。 */
     delegateMode: Option[String] = None,
@@ -4334,7 +4332,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           case List("*") => ToolRegistry.ALL_TOOLS.map(_.name).toSet
           case names => names.toSet
     // 阶段 2d（D.1-11）：SendMessage 声明式注入通道删除——机制固定唯一
-    // 授权（RootOrchestrationTools，2c 起）。任何 agent.json 声明（含 "*"）
+    // 授权（BotOrchestrationTools，2c 起）。任何 agent.json 声明（含 "*"）
     // 不再授能（TeamTaskTools 防逃逸先例：the tool name IS the permission
     // boundary）。Root 的静态集照常携带该工具，行为零变化。
     // 同款机制（retire-report-block PR A）：`Finish` 也不得随声明或 "*" 进入任何
@@ -4350,7 +4348,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 阶段 2d 子集）：agent.json flows 声明解析保留（决策 A①——legacy 授能中
     // 声明字段活到阶段 3），但不再驱动任何工具注入；FlowTrigger 工具本身已从
     // ToolRegistry 摘除。Nebula 的旧体系退役口径（2026-09-05 08:40 裁定）不变。
-    val isRoot = agentDef.name == RootAgentIdentity.Name
+    val isRoot = agentDef.name == MainBotIdentity.Name
     // Nebula 专属剥离（单点语义 AgentCore.exclusiveToolsFor）：Nebula 全保留
     // （空集）；dream 豁免 MemoryNote（2026-09-05 作者签准——动作面原受记账工具
     // 的 DREAM_APPEND_DENIED 约束、append 不可用，该约束随工具与队列族退役
@@ -4480,8 +4478,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
         agentDef.pluginMcpServers ++ nebflow.core.plugin.SessionPluginMounts.serverIdsFor(sessionId)
       )
     val stripSet =
-      if isRoot then nebflow.core.ask.AskSessions.AskExclusiveTools
-      else nebflow.core.ask.AskSessions.AskExclusiveTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
+      if isRoot then nebflow.core.ask.AskSessions.AskStripTools
+      else nebflow.core.ask.AskSessions.AskStripTools ++ nebflow.core.ask.AskSessions.UserFacingOnlyTools
     val ordinary = (withDelegateMail ++ pluginEngineGrant) -- stripSet
     val imagegenTools = if imagegenEnabled then Set("GenerateImage") else Set.empty[String]
     val baseResult =
@@ -4516,8 +4514,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       else if agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentWorkerName || agentDef.name == nebflow.core.entity.BuiltinAgents.SubagentName
       then ordinary
       else if isUserFacingStandaloneBot(agentDef, depth, isFlowNode, delegateSession, askSession, askGitViz) then
-        ordinary + "request_plugin_mount" + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + nebflow.core.tools.SocialReadTool.Name ++ imagegenTools
-      else ordinary + "request_plugin_mount"
+        ordinary + nebflow.core.tools.AskUserQuestionTool.Name + "SendMessage" + "ConversationSearch" ++ imagegenTools
+      else ordinary
     // ── Finish（retire-report-block PR A）：执行面唯一收口工具 ──────────────────
     // 授权面 = 单点判据 [[nebflow.agent.FinishPolicy.isExecutorSession]]（与回合边界
     // 规则同一份谓词，禁在此内联第二份）。追加点刻意在 `parentAllowedTools` 收窄
@@ -4542,10 +4540,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   /**
    * **执行身份角色抉择单点**（2026-12-11 作者令 ①②；纯函数，发放点与单测共用）。
    *
-   * 会话层面 → 身份角色（[[nebflow.core.tools.ToolExecutionIdentity.issue]] 的合法域）：
-   *   - `root`：Nebula 主会话（depth 0）；
+   * 会话层面 → 身份角色（[[nebflow.core.tools.ToolExecutionIdentity.issue]] 的合法域；
+   * 去 root 化批后主会话 = Bot，原 `root` 角色并入 `bot`）：
    *   - `temp`：临时会话（depth 0，sessionKind = temp / 名字 = temp）；
-   *   - `bot`：用户可见会话层面（depth 0：bot 账号 / 分发器 / 用户可见 bot / Canvas Ask / GitViz / depth-0 delegate 会话）；
+   *   - `bot`：用户可见会话层面（depth 0：主 Bot（Nebula 身份）/ bot 账号 / 分发器 / 用户可见 bot /
+   *     Canvas Ask / GitViz / depth-0 delegate 会话）；
    *   - `subagent`：depth > 0 的一切子会话（delegate / subagent / blocking subagent / 邮件唤醒 agent ——
    *     delegate 的 `childDepth = parentDepth + 1 ≥ 1`，故 delegate 恒走本腿）。
    *
@@ -4564,9 +4563,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     askGitViz: Boolean,
     delegateSession: Boolean
   ): Option[String] =
-    if depth == 0 && agentName == nebflow.actor.RootAgentIdentity.Name then Some("root")
-    else if depth == 0 && (tempSession || agentName == BotIdentityResolver.TempSessionAgentName) then Some("temp")
-    else if depth == 0 && (botRecordPresent || dispatcher || userFacingBot || askSession || askGitViz || delegateSession)
+    if depth == 0 && (tempSession || agentName == BotIdentityResolver.TempSessionAgentName) then Some("temp")
+    else if depth == 0 && (agentName == nebflow.actor.MainBotIdentity.Name || botRecordPresent || dispatcher ||
+        userFacingBot || askSession || askGitViz || delegateSession)
     then Some("bot")
     else if depth > 0 then Some("subagent")
     else None
@@ -4706,7 +4705,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 随工具退役一并移除（contract 数据本体仍在 AgentDef.flowContract，引擎
     // spawn 注入路径零触碰）。
     // 工具面按角色分化批 B2（2026-09-13）+ Q4/Q5 批（同日）：定义期分组——**第一性
-    // 机制**。判据 = 身份装配单点 [[toolFaceIdentity]]（内部委托 [[isRootAgent]] /
+    // 机制**。判据 = 身份装配单点 [[toolFaceIdentity]]（内部委托 [[isMainBot]] /
     // `NodeRoles`；禁在此内联第二份表达式），默认分支恒基础变体（fail-closed）。
     // 成员资格逐位不变，只有目标工具那一段 `description` 因身份不同。
     val identity = AgentCore.toolFaceIdentity(agentDef, depth, flowNodeRole, isDispatcher)

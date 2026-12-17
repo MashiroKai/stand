@@ -15,64 +15,18 @@ import java.time.{Instant, LocalDate, LocalDateTime, ZoneId}
  * Unified public chat history search across Bot, Friend, and Group conversations.
  * Exposed to Bot sessions, Temp sessions, and Canvas Ask sessions.
  */
-object ChatHistorySearchTool extends Tool:
+object ChatHistorySearchCore:
+  /**
+   * Internal core for public chat history search (Bot / Friend / Group).
+   * Model-visible entry = the unified `ConversationSearch` tool; this object is
+   * not a Tool and is not registered.
+   */
   val Name = "ChatHistorySearch"
   val DefaultLimit = 20
   val MaxLimit = 50
   val MaxQueryChars = 512
 
-  private val ValidScopes = Set("all", "bot", "friend", "group")
-
-  override def name: String = Name
-
-  override def description: String =
-    "Search chat history across Bot conversations, Friend DMs, and Group chats (read-only). " +
-      "Supports scope ('all' | 'bot' | 'friend' | 'group'), optional targetId/targetName, since/until time bounds, and limit."
-
-  override def inputSchema: JsonObject = JsonObject(
-    "type" -> "object".asJson,
-    "properties" -> Json.obj(
-      "query" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Search keywords or natural-language query. Required.".asJson
-      ),
-      "scope" -> Json.obj(
-        "type" -> "string".asJson,
-        "enum" -> Json.arr("all".asJson, "bot".asJson, "friend".asJson, "group".asJson),
-        "description" -> "Conversation scope to search: 'all' (default), 'bot', 'friend', or 'group'.".asJson
-      ),
-      "targetId" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional target botId, sessionId, friend userId, conversationId, or groupId.".asJson
-      ),
-      "targetName" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional target Bot name, Friend name, or Group title (case-insensitive substring match).".asJson
-      ),
-      "since" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional start time (ISO-8601, 'YYYY-MM-DD', or 'YYYY-MM-DD HH:MM').".asJson
-      ),
-      "until" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional end time (ISO-8601, 'YYYY-MM-DD', or 'YYYY-MM-DD HH:MM').".asJson
-      ),
-      "limit" -> Json.obj(
-        "type" -> "integer".asJson,
-        "description" -> s"Max results to return (1..$MaxLimit, default $DefaultLimit).".asJson
-      )
-    ),
-    "required" -> Json.arr("query".asJson),
-    "additionalProperties" -> false.asJson
-  )
-
-  override def summarize(input: JsonObject): String =
-    val scope = input("scope").flatMap(_.asString).getOrElse("all")
-    val q = input("query").flatMap(_.asString).getOrElse("").take(60)
-    s"ChatHistorySearch(scope=$scope, $q)"
-
-  override def summarizeResult(input: JsonObject, result: String): String =
-    if result.length > 200 then result.take(197) + "..." else result
+  private[tools] val ValidScopes = Set("all", "bot", "friend", "group")
 
   final case class UnifiedHit(
     scope: String,
@@ -109,11 +63,11 @@ object ChatHistorySearchTool extends Tool:
         .map(_ => s"invalid time format '$raw' (use ISO-8601, 'YYYY-MM-DD', or 'YYYY-MM-DD HH:MM')")
 
   private def isAuthorizedSession(ctx: ToolContext): Boolean =
-    ctx.isNebulaRoot ||
+    ctx.isMainBot ||
       AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(SessionScope.isMainSession)
 
-  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+  def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     if !isAuthorizedSession(ctx) then
       IO.pure(
         Left(
@@ -289,4 +243,4 @@ object ChatHistorySearchTool extends Tool:
           ).flatten.foldLeft(baseObj) { case (acc, (k, v)) => acc.add(k, v) }
           IO.pure(Right(Json.fromJsonObject(withNotes).spaces2))
     yield res
-end ChatHistorySearchTool
+end ChatHistorySearchCore

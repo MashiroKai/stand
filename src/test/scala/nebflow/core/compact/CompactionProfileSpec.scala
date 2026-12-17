@@ -73,12 +73,16 @@ class CompactionProfileSpec extends FunSuite:
     assertEquals(CompactionProfile.fromDepth(3, isLead = false, None), CompactionProfile.Worker)
 
   test("buildCompactReminder routes by sessionId"):
-    assert(text(CompactService.buildCompactReminder(0, sessionId = Some("s1"))).contains("NEBULA"))
-    // Batch 1 retired Dispatcher/ProjectNode compaction prompts — they route to RootCompactReminder
+    assert(text(CompactService.buildCompactReminder(0, sessionId = Some("s1"))).contains("You are the main Stand bot."))
+    // Batch 1 retired Dispatcher/ProjectNode compaction prompts — they route to MainBotCompactReminder
     assert(
-      text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x"))).contains("NEBULA")
+      text(CompactService.buildCompactReminder(1, sessionId = Some("dispatcher-x")))
+        .contains("You are the main Stand bot.")
     )
-    assert(text(CompactService.buildCompactReminder(1, sessionId = Some("node-x"))).contains("NEBULA"))
+    assert(
+      text(CompactService.buildCompactReminder(1, sessionId = Some("node-x")))
+        .contains("You are the main Stand bot.")
+    )
     assert(text(CompactService.buildCompactReminder(1, isLead = true)).contains("FLOW MANAGER")) // 回归：旧 marker 保留
     assert(text(CompactService.buildCompactReminder(1)).contains("FLOW WORKER"))
 

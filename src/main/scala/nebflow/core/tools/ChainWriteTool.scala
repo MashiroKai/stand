@@ -39,7 +39,7 @@ import nebflow.core.project.*
  *
  * == 授权面（A4，双保险）==
  * 挂载面＝`buildAllowedToolSet` 尾段 `delegateSession` 腿（仅 delegate 会话见本件；
- * 插件声明不授能——`RootExclusiveTools` 防逃逸）；工具内第二保险＝ctx 会话身份
+ * 插件声明不授能——`BotExclusiveTools` 防逃逸）；工具内第二保险＝ctx 会话身份
  * 必须 `delegate-` 前缀且宿主在册（fail-closed），作用域只认会话身份，**零**
  * `project` 参数（传即拒——作用域归属不可由客户端参数伪造）。
  *

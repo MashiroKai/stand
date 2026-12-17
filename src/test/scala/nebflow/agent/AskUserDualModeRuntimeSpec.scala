@@ -899,7 +899,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
   test("Nebula root 的真实执行身份允许 AskUser dispatch") {
     val f = setup(
       "root-dispatch",
-      AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "", tools = Nil),
+      AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "", tools = Nil),
       depth = 0,
       sid = "dualmode-root-dispatch",
       askInput = askInputBlocking

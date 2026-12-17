@@ -139,10 +139,10 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
   // ── ④ Pop 语义零触碰（红线回归锚）───────────────────────────────────────
 
   test("④ Pop keeps its Nebula-exclusive face — the Card revival does not widen it"):
-    // Pop 的「不可授予他人」红线单点 = `AgentCore.RootExclusiveTools`（注释里称
+    // Pop 的「不可授予他人」红线单点 = `AgentCore.BotExclusiveTools`（注释里称
     // NebulaExclusiveTools 的那一集；非 Nebula 身份一律剥）。本批零触碰。
-    assert(AgentCore.RootExclusiveTools.contains("Pop"), "Pop stays Nebula-exclusive")
-    assert(!AgentCore.RootExclusiveTools.contains("Card"), "Card must not ride the Nebula-exclusive set")
+    assert(AgentCore.BotExclusiveTools.contains("Pop"), "Pop stays Nebula-exclusive")
+    assert(!AgentCore.BotExclusiveTools.contains("Card"), "Card must not ride the Nebula-exclusive set")
     assert(ToolRegistry.TOOL_MAP.contains("Pop"), "Pop stays registered")
     // Pop 不在 ask 面（ask 面是封闭集，Card 的复活不得顺带把 Pop 带进去）。
     assert(!AskSessions.AllowedTools.contains("Pop"), "Pop must NOT enter the ask face")
@@ -236,7 +236,7 @@ class CardToolReviveFaceSpec extends munit.FunSuite:
     val botBlocks = PromptSections.buildConditionalBlocks(
       PromptSections.PromptContext(
         availableTools = BotIdentityResolver.BotMandatoryTools + "Pop",
-        isRootAgent = true
+        isMainBot = true
       )
     )
     assert(botBlocks.contains("一次性演示/画稿（可含交互）"), "Bot prompt must inject new uiCardSelectionSection")

@@ -576,7 +576,7 @@
       "scenario": "KG-SCN-035",
       "implementation": [
         "src/main/scala/nebflow/agent/AgentSessionExecution.scala",
-        "src/main/scala/nebflow/actor/RootAgentIdentity.scala",
+        "src/main/scala/nebflow/actor/MainBotIdentity.scala",
         "src/main/scala/nebflow/agent/BotIdentityResolver.scala"
       ],
       "tests": [],

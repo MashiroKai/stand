@@ -50,14 +50,14 @@ private[agent] object TaskLedgerPassiveReminder:
   /** Production reminder entry: gates the due check itself, so excluded turns cannot spend quota. */
   private[agent] def forTurn(
     isRealUserTurn: Boolean,
-    isRootAgent: Boolean,
+    isMainBot: Boolean,
     isCompactTurn: Boolean,
     isAskTurn: Boolean,
     sessionId: Option[String],
     nowMs: Long,
     summary: => String
   ): Option[nebflow.shared.SystemReminder] =
-    if isRealUserTurn && isRootAgent && !isCompactTurn && !isAskTurn then
+    if isRealUserTurn && isMainBot && !isCompactTurn && !isAskTurn then
       sessionId
         .flatMap(sid => due(sid, nowMs, summary))
         .map(text => nebflow.shared.SystemReminder("task-ledger", text))

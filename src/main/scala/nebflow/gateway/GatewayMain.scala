@@ -5,7 +5,7 @@ import cats.effect.unsafe.implicits.global
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.{AgentCommand, RootAgentIdentity, contextWindow}
+import nebflow.actor.{AgentCommand, MainBotIdentity, contextWindow}
 import nebflow.agent.*
 import nebflow.bridge.*
 import nebflow.core.*
@@ -881,7 +881,7 @@ object GatewayMain extends IOApp:
                         // freshinstall-rootsessionid 批 M1：返回值**不再丢弃**——它就是
                         // 「开机补建」的产物，是启动挂载根的唯一真源（此前 startupMount
                         // 另起一次 listSessionsByAgent 现查 + `getOrElse("")`）。
-                        sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name)
+                        sessionStore.ensureActiveAgentSession(MainBotIdentity.Name)
                       }
                       .flatMap { bootRoot =>
                         ProjectStore.list().attempt.flatMap { mountedRes =>

@@ -419,7 +419,7 @@ class DelegateToolSpec extends CatsEffectSuite:
     // 过时测试修复（2026-11-15）：随基线 c6329920e「Restrict AskUserQuestion to
     // root tool face」补齐漏改断言——执行面提问件 = AskHost（correlated request
     // 问 root），AskUserQuestion（问用户卡）收归 Nebula root 面
-    // （AgentCore.RootOrchestrationTools；AllowedToolSetSpec 同款钉法）。
+    // （AgentCore.BotOrchestrationTools；AllowedToolSetSpec 同款钉法）。
     assertEquals(face, nebflow.agent.AgentCore.BaseTools + "AskHost" + "Subagent")
     // tool-face-agentflow-retire 批（2026-11-05，作者裁定二）：`AgentFlow` 工具整体退役
     // ⇒ 本面九 → **十件回落为九件**（本批确实改了机制面，非为过测放宽）：带 `device` 者

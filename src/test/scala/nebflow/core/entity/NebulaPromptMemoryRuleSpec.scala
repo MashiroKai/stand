@@ -33,7 +33,7 @@ class NebulaPromptMemoryRuleSpec extends FunSuite:
     )
     assert(
       text.contains(
-        "Memory of past work comes ONLY from retrieving conversation history (ConversationSearch, stand recall, TaskSearch) — search first, then act."
+        "Memory of past work comes ONLY from retrieving conversation history (ConversationSearch, TaskSearch) — search first, then act."
       ),
       "要义③：过去工作的记忆只靠检索对话历史"
     )

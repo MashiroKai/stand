@@ -57,21 +57,19 @@ class DualModeToolFaceSpec extends FunSuite:
     val gitvizFace = CoreProbe.gitvizAndAskFace(gitviz)
     assertEquals(
       askFace -- nebflow.core.ask.AskSessions.AskExclusiveTools -- Set(
-        "ChatHistorySearch",
         "Card",
         "WebSearch",
         "WebFetch"
       ),
-      ordinary -- Set("AskUserQuestion", "request_plugin_mount")
+      ordinary -- Set("AskUserQuestion")
     )
     assertEquals(
-      gitvizFace -- nebflow.core.ask.AskSessions.AskExclusiveTools -- Set(
-        "ChatHistorySearch",
+      gitvizFace -- nebflow.core.ask.AskSessions.AskStripTools -- Set(
         "Card",
         "WebSearch",
         "WebFetch"
       ),
-      ordinary -- Set("AskUserQuestion", "request_plugin_mount")
+      ordinary -- Set("AskUserQuestion")
     )
     assert(AgentCore.BaseTools.subsetOf(ordinary))
     val privileged = Set("Project", "AskHost", "AskHostReply", "AskHostClarify")
@@ -89,12 +87,12 @@ class DualModeToolFaceSpec extends FunSuite:
       AgentDef(name = "custom-bash", description = "", tools = List("Bash")),
       AgentDef(name = "custom-read", description = "", tools = List("Read")),
       probeDef,
-      AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "")
+      AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "")
     )
     // 转交通道统一批（2026-12-12）：旧 ask 专属转交工具（message_record_search 等）
     // 不存在于任何授权面；统一交办通道 = SendMessage。
     // SendMessage 的**授权面**按阶段 2d 裁定收口（buildAllowedToolSet 单点，逐腿对应）：
-    //   · Root 面（RootOrchestrationTools，isRoot 剥离集不含 UserFacingOnlyTools）——
+    //   · Root 面（BotOrchestrationTools，isRoot 剥离集不含 UserFacingOnlyTools）——
     //     delegateMode 在 buildAllowedToolSet 已弃用（val _ = ...），Root 全 mode 在场；
     //   · user-facing standalone bot（isUserFacingStandaloneBot：depth 0、非 flow/team、
     //     非 ConvergedAgentNames、名字不在 Executor/Subagent/SubagentWorker 排除表）——
@@ -103,7 +101,7 @@ class DualModeToolFaceSpec extends FunSuite:
     //   · ask / temp 面（UserFacingOnlyTools 原集）。
     // 收敛名短路面（ConvergedAgentNames：nebflow / subagent / subagent-worker）与
     // delegate-mode 面经 stripSet 剥除 ⇒ 不授能；`*` 声明也不再授能（D.1-11）。
-    val rootName = nebflow.actor.RootAgentIdentity.Name
+    val rootName = nebflow.actor.MainBotIdentity.Name
     for definition <- definitions; mode <- List(None, Some("kernel"), Some("dispatcher")) do
       val face = CoreProbe.allowedWithDelegateMode(definition, delegateSession = mode.isDefined, delegateMode = mode)
       assert(face.contains("Bash"), clue(definition.name))
@@ -156,7 +154,7 @@ class DualModeToolFaceSpec extends FunSuite:
    * （55d99fb3e）把挂载请求件注入全部角色面（AgentSessionExecution buildAllowedToolSet 单点）。
    */
   private val ExpectedKernelFace =
-    nebflow.agent.AgentCore.NebflowFixedTools + "Mail" + "request_plugin_mount"
+    nebflow.agent.AgentCore.NebflowFixedTools + "Mail"
 
   /** Dispatcher delegates retain reconnaissance alongside the node orchestration face. */
   private val ExpectedDispatcherFace: Set[String] = ExpectedKernelFace ++ NodeFace
@@ -451,7 +449,7 @@ class DualModeToolFaceSpec extends FunSuite:
     val dispatcher = CoreProbe.allowedWithDelegateMode(definition, true, Some("dispatcher"))
     val executor = CoreProbe.allowedWithDelegateMode(definition, false, None)
     val root = CoreProbe.allowedWithDelegateMode(
-      AgentDef(name = nebflow.actor.RootAgentIdentity.Name, description = "root face"),
+      AgentDef(name = nebflow.actor.MainBotIdentity.Name, description = "root face"),
       delegateSession = false,
       delegateMode = None
     )

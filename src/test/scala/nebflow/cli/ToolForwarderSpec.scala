@@ -181,7 +181,9 @@ class ToolForwarderSpec extends FunSuite:
     val content = new String(stream.readAllBytes(), StandardCharsets.UTF_8)
     stream.close()
     assert(!content.contains("tools/stand-"), "prompt-prefix.md must not contain tools/stand-")
-    for cmd <- List("stand messages", "stand plugin", "stand terms", "stand profile") do
+    for cmd <- List("stand plugin", "stand terms", "stand profile") do
       assert(content.contains(cmd), s"prompt-prefix.md should contain '$cmd'")
+    assert(!content.contains("stand messages"), "prompt-prefix.md must not teach stand messages CLI")
+    assert(!content.contains("stand recall"), "prompt-prefix.md must not teach stand recall CLI")
 
 end ToolForwarderSpec

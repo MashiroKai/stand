@@ -1,6 +1,6 @@
 package nebflow.core.tools
 
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 
 class ToolExecutionIdentitySpec extends munit.FunSuite:
 
@@ -13,13 +13,13 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
       DesktopWriteVerbNames.All.contains(name) ||
       DesktopRecordVerbNames.All.contains(name)
 
-  test("identity is absent by default and a minted root identity is recognized") {
+  test("identity is absent by default and a minted main-bot identity is recognized") {
     val plain = ToolContext(projectRoot = "/tmp")
-    val rootDef = nebflow.actor.AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)
+    val rootDef = nebflow.actor.AgentDef(name = MainBotIdentity.Name, description = "", tools = Nil)
     assert(!plain.hasTrustedExecutionIdentity)
     assert(!plain.isTrustedRootExecution)
 
-    val identity = ToolExecutionIdentity.issue("Nebula", "root")
+    val identity = ToolExecutionIdentity.issue("Nebula", "bot")
     val trusted = plain.copy(executionIdentity = Some(identity), agentDef = Some(rootDef))
     assert(trusted.hasTrustedExecutionIdentity)
     assert(trusted.isTrustedRootExecution)
@@ -30,11 +30,11 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.requiresTrustedExecutionIdentity)
   }
 
-  test("only the root issuer can mint a root identity; depth remains part of runtime validation") {
+  test("issuer mints only legal session-layer identities; depth remains part of runtime validation") {
     val base = ToolContext(projectRoot = "/tmp")
-    val rootDef = nebflow.actor.AgentDef(name = RootAgentIdentity.Name, description = "", tools = Nil)
+    val rootDef = nebflow.actor.AgentDef(name = MainBotIdentity.Name, description = "", tools = Nil)
     val root = base.copy(
-      executionIdentity = Some(ToolExecutionIdentity.issue(RootAgentIdentity.Name, "root")),
+      executionIdentity = Some(ToolExecutionIdentity.issue(MainBotIdentity.Name, "bot")),
       agentDef = Some(rootDef)
     )
 
@@ -43,6 +43,7 @@ class ToolExecutionIdentitySpec extends munit.FunSuite:
     assert(AskUserQuestionTool.trustedIdentityError(base).nonEmpty)
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "agent"))
     intercept[IllegalArgumentException](ToolExecutionIdentity.issue("worker", "root"))
+    intercept[IllegalArgumentException](ToolExecutionIdentity.issue("Nebula", "root"))
   }
 
   test("temp session identity allows AskUserQuestion at depth 0 while staying isolated from root-only tools") {

@@ -108,8 +108,8 @@ class FriendsSealSpec extends CatsEffectSuite:
       "flag-aware size via the single derivation point (never a bare number)"
     )
     assertEquals(
-      AgentCore.RootOrchestrationTools.size,
-      AgentCore.RootOrchestrationToolsExpectedSize,
+      AgentCore.BotOrchestrationTools.size,
+      AgentCore.BotOrchestrationToolsExpectedSize,
       "the STATIC set is untouched (registry-full-set semantics)"
     )
 
@@ -208,8 +208,8 @@ class FriendsSealSpec extends CatsEffectSuite:
         "flag-aware size via the single derivation point (never a bare number)"
       )
       assertEquals(
-        AgentCore.RootOrchestrationTools.size,
-        AgentCore.RootOrchestrationToolsExpectedSize,
+        AgentCore.BotOrchestrationTools.size,
+        AgentCore.BotOrchestrationToolsExpectedSize,
         "the STATIC set is untouched (registry-full-set semantics)"
       )
     }

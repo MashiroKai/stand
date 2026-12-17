@@ -62,7 +62,7 @@ class FinishToolFaceSpec extends FunSuite:
   }
 
   test("A3 根面（Nebula）没有 Finish：root 结束回合等唤醒，不靠结构化收口") {
-    val root = defn(nebflow.actor.RootAgentIdentity.Name, List("*"))
+    val root = defn(nebflow.actor.MainBotIdentity.Name, List("*"))
     assert(!CoreProbe.allowed(root).contains(FinishTool.name), "the root face never sees Finish")
   }
 

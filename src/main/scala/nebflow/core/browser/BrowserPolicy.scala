@@ -35,7 +35,7 @@ object BrowserPolicy:
    * sessionId）；匿名 REST 直调 fail-closed。
    *
    * 判据域收口（2026-12-11 作者令 ③「清理本判据域的 Nebula 主会话特权概念」）：本判据
-   * **不再**含 `isNebulaRoot` 特权腿——「是不是 Nebula 根」不是九动词的准入条件，会话
+   * **不再**含 `isMainBot` 特权腿——「是不是 Nebula 根」不是九动词的准入条件，会话
    * 层面（root / temp / bot / subagent）一视同仁；执行身份门是另一道独立闸
    * （`Tool.requiresTrustedExecutionIdentity` + 逐角色 opt-in），不在本函数里重复。
    * 凭据红线不在此处——见 fillRefusal。

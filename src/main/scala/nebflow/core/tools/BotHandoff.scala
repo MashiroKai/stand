@@ -12,26 +12,16 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Phase 3: Unified Bot handoff tool for Temp, Canvas Ask, and Bot sessions.
+ * Phase 3: Unified Bot handoff implementation for Temp, Canvas Ask, and Bot sessions.
+ * Model-visible entry = `SendMessage(to="bot:<id|name>")`; the old `HandoffToBot`
+ * tool shell is retired and this object is internal (not a Tool, not registered).
  * Resolves a target Bot (explicit ID/name, or Canvas Ask 1-to-1 project binding),
  * delivers the task to the target Bot's session via HandoffToBotPort, and emits
  * a structured receipt payload (`___HANDOFF_RECEIPT_JSON___...`) for frontend rendering.
  */
-object HandoffToBotTool extends Tool:
+object BotHandoff:
   val Name = "HandoffToBot"
   val ReceiptSentinel = "___HANDOFF_RECEIPT_JSON___"
-
-  override def name: String = Name
-
-  override def description: String =
-    "Hand off an implementation, code/file-modification, deployment, or Bot-owned task to a resident Bot session. " +
-      "In Temp sessions, hand off ONLY when the user explicitly asks for it (the user requests a handoff/transfer, or " +
-      "names a Bot with @<Bot> to take over) — never on your own initiative: discussions, read-only inventory, " +
-      "architecture analysis, status research, Q&A, and even code/file modifications stay in the current session " +
-      "unless the user asked; #<project> alone is never a handoff trigger. " +
-      "Supports targetBotId or targetBotName; in Canvas Ask sessions, automatically resolves a single project-bound Bot " +
-      "when omitted, or returns candidate Bots for user selection when 0 or multiple Bots match. " +
-      "`delivered` 仅表示送达；接收方有回执义务；超时未回执可用 `Mail(address=botSessionId)` 催办。"
 
   private[nebflow] def renderHandoffEnvelope(req: HandoffToBotPort.Request): (String, JsonObject) =
     val replyTo = req.replyTo.trim
@@ -54,51 +44,8 @@ object HandoffToBotTool extends Tool:
     )
     (rendered, metadata)
 
-  override def inputSchema: JsonObject = JsonObject(
-    "type" -> "object".asJson,
-    "properties" -> Json.obj(
-      "targetBotId" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional target Bot ID (e.g. 'bot-xxxx') or Bot sessionId.".asJson
-      ),
-      "targetBotName" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Optional target Bot display name (case-insensitive match).".asJson
-      ),
-      "taskTitle" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Short title/summary of the task to hand off. Required.".asJson
-      ),
-      "taskDetail" -> Json.obj(
-        "type" -> "string".asJson,
-        "description" -> "Detailed task instructions, context, and expected output. Required.".asJson
-      ),
-      "contextRefs" -> Json.obj(
-        "type" -> "array".asJson,
-        "description" -> "Optional file paths or reference objects supporting the handoff.".asJson,
-        "items" -> Json.obj("type" -> Json.arr("string".asJson, "object".asJson))
-      )
-    ),
-    "required" -> Json.arr("taskTitle".asJson, "taskDetail".asJson),
-    "additionalProperties" -> false.asJson
-  )
-
-  override def summarize(input: JsonObject): String =
-    val target = input("targetBotName")
-      .flatMap(_.asString)
-      .orElse(input("targetBotId").flatMap(_.asString))
-      .getOrElse("auto")
-    val title = input("taskTitle").flatMap(_.asString).getOrElse("").take(50)
-    s"HandoffToBot($target: $title)"
-
-  override def summarizeResult(input: JsonObject, result: String): String =
-    val clean =
-      if result.startsWith(ReceiptSentinel) then result.stripPrefix(ReceiptSentinel)
-      else result
-    if clean.length > 200 then clean.take(197) + "..." else clean
-
   private[tools] def isAuthorizedSession(ctx: ToolContext): Boolean =
-    ctx.isNebulaRoot ||
+    ctx.isMainBot ||
       AskSessions.isAskSession(ctx.sessionId) ||
       ctx.sessionId.exists(SessionScope.isMainSession)
 
@@ -114,7 +61,7 @@ object HandoffToBotTool extends Tool:
       "projectIds" -> b.projectIds.asJson
     )
 
-  override def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
+  def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     if !isAuthorizedSession(ctx) then
       IO.pure(
         Left(
@@ -496,4 +443,4 @@ object HandoffToBotTool extends Tool:
             releaseInFlight()
             IO.pure(SelectionOutcome.Failed(Option(err.getMessage).getOrElse("Handoff selection failed")))
           }
-end HandoffToBotTool
+end BotHandoff

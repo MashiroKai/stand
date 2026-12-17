@@ -35,16 +35,18 @@ final class AskToolFaceSpec extends munit.FunSuite:
    */
   private val exclusiveAskTools =
     Set(
-      "message_record_search",
       "ask_edit",
       "ask_write",
-      "PdfPage",
-      "gitviz_graph",
-      "gitviz_handoff"
+      "PdfPage"
     )
+
+  private val gitVizAskTools = Set("gitviz_graph", "gitviz_handoff")
 
   test("F1 Ask-specific extras remain available") {
     assertEquals(AskSessions.AskExclusiveTools, exclusiveAskTools)
+    assertEquals(AskSessions.GitVizTools, gitVizAskTools)
+    assert(AskSessions.GitVizAllowedTools.contains("gitviz_graph"))
+    assert(AskSessions.GitVizAllowedTools.contains("gitviz_handoff"))
   }
 
   test("F2 retired file and git tools are absent from the allowlist and registry") {
@@ -63,6 +65,8 @@ final class AskToolFaceSpec extends munit.FunSuite:
     )
     assert(AskSessions.AskExclusiveTools.subsetOf(AskSessions.AllowedTools))
     assert(AskSessions.AskExclusiveTools.intersect(sharedAskTools).isEmpty)
+    assert(AskSessions.GitVizTools.intersect(AskSessions.AllowedTools).isEmpty)
+    assert(gitVizAskTools.subsetOf(AskSessions.GitVizAllowedTools))
     // 直接 Edit/Write 由普通授权链授予；真实装配对照在 DualModeToolFaceSpec。
   }
 

@@ -2,7 +2,7 @@ package nebflow.core
 
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 import nebflow.shared.{MemoryStore, Message, MessageRole, PathUtil}
 
 class BotMainUnifyMigrationSpec extends FunSuite:
@@ -17,7 +17,7 @@ class BotMainUnifyMigrationSpec extends FunSuite:
 
       // Seed legacy Nebula main session with real history
       val (legacyMeta, _) = sessionStore
-        .getOrCreateSession("legacy-main-1", "Nebula", agentName = Some(RootAgentIdentity.Name), sessionKind = None)
+        .getOrCreateSession("legacy-main-1", "Nebula", agentName = Some(MainBotIdentity.Name), sessionKind = None)
         .unsafeRunSync()
       val msg = Message(role = MessageRole.User, content = Left("hello legacy stand"))
       sessionStore.saveMessagesForSession(legacyMeta.id, List(msg)).unsafeRunSync()
@@ -25,12 +25,12 @@ class BotMainUnifyMigrationSpec extends FunSuite:
       // Seed legacy Soul.md, displayName, and avatar
       os.write.over(tempDir / "Soul.md", "# Legacy Soul\nAlways concise.", createFolders = true)
       os.write.over(
-        tempDir / "agents" / RootAgentIdentity.Name / "agent.json",
+        tempDir / "agents" / MainBotIdentity.Name / "agent.json",
         """{"displayName":"MyStand"}""",
         createFolders = true
       )
       val avatarBytes = Array[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 1, 2, 3)
-      os.write.over(tempDir / "agents" / RootAgentIdentity.Name / "avatar", avatarBytes, createFolders = true)
+      os.write.over(tempDir / "agents" / MainBotIdentity.Name / "avatar", avatarBytes, createFolders = true)
 
       val mountedProjects = List("proj-one", "proj-two", "proj-one")
 

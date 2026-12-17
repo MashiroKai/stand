@@ -203,8 +203,8 @@ object ToolFaceReadings:
       s"READING|pluginWhitelist|${nebflow.core.plugin.PluginRegistry.BuiltinToolWhitelist.toList.sorted.mkString(" ")}"
     )
     println(s"READING|remoteable|${nebflow.core.tools.RemoteExecutor.remoteableTools.toList.sorted.mkString(" ")}")
-    println(s"READING|rootExclusive|${AgentCore.RootExclusiveTools.toList.sorted.mkString(" ")}")
-    println(s"READING|rootOrchestration|${AgentCore.RootOrchestrationTools.toList.sorted.mkString(" ")}")
+    println(s"READING|rootExclusive|${AgentCore.BotExclusiveTools.toList.sorted.mkString(" ")}")
+    println(s"READING|rootOrchestration|${AgentCore.BotOrchestrationTools.toList.sorted.mkString(" ")}")
     println(s"READING|retiredGuides|${AgentCore.RetiredToolGuides.keys.toList.sorted.mkString(" ")}")
   end printReadings
 

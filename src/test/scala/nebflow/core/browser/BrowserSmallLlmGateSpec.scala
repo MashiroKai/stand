@@ -72,7 +72,7 @@ class BrowserSmallLlmGateSpec extends CatsEffectSuite:
 
   test("正式角色会话不因模型名命中本门：root / temp / bot / subagent 一律放行（今日误伤回归）") {
     val formal = List(
-      ctxFor(nebflow.actor.RootAgentIdentity.Name, "nebula-1", "root"),
+      ctxFor(nebflow.actor.MainBotIdentity.Name, "nebula-1", "root"),
       ctxFor("temp", "temp-abc", "temp"),
       ctxFor("custom-bot", "bot-1", "bot"),
       ctxFor("worker", "delegate-y", "subagent", depth = 1)

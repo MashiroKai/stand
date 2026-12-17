@@ -41,7 +41,7 @@ object SocialReadAudit:
     }
 
   private def callerLabel(ctx: ToolContext): String =
-    if ctx.isNebulaRoot then "nebula-root"
+    if ctx.isMainBot then "nebula-root"
     else if AskSessions.isAskSession(ctx.sessionId) then "ask"
     else
       ctx.agentDef

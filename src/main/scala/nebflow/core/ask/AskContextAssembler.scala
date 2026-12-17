@@ -262,7 +262,7 @@ object AskContextAssembler:
 
 [Tools] 使用当前会话实际提供的工具及普通授权规则。修改当前绑定文件《$fileName》（$absPath）时，
 优先使用 ask_edit / ask_write（在画布呈现在线差异审阅，方便用户对照前后变化）。需要协作时用
-HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应的 Bot 会话；转交是可选的。
+SendMessage(to="bot:<id>") 把任务交给对应的 Bot 会话；转交是可选的。
 主会话/Bot 的回问以用户消息形态出现（前缀「主会话回问：」），照常作答。
 
 【透明】只以消息气泡说话：不描述工具调用过程、不展示检索流水；检索引用以来源
@@ -304,8 +304,8 @@ HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应�
   /**
    * 【项目身份】段（作者 2026-12-12 裁定②③）：所属项目 + 绑定 Bot 名单 + 转交指引。
    *
-   * 转交口径 = **唯一通道 HandoffToBot / SendMessage(to="bot:...")**（腿①
-   * 的 ask 专属转交工具已退役）：未指定目标且项目恰绑 1 个 Bot ⇒ 自动送达；
+   * 转交口径 = **唯一通道 SendMessage(to="bot:...")**（旧 ask 专属转交工具已退役，
+   * HandoffToBot 也只剩内部实现、不再作为工具暴露）：未指定目标且项目恰绑 1 个 Bot ⇒ 自动送达；
    * 0 个或多个 ⇒ 引擎弹候选由用户点选（0 绑定时候选 = 全部 Bot）。**绝不猜、
    * 绝不回落 default Bot**——所以本段明确禁止模型自己挑「看起来最像」的那个。
    */
@@ -331,8 +331,8 @@ HandoffToBot（或等价的 SendMessage(to="bot:<id>")）把任务交给对应�
         s"""【项目身份】本文档归属项目「${id.projectName}」。
 绑定 Bot（交办候选）：
 $roster
-【转交指引】实施 / 修改 / 部署类任务（要动文件、要跑命令、要改分支）用 HandoffToBot，
-或等价的 SendMessage(to="bot:<Bot id 或名字>") 交给对应 Bot 会话；问答、讲解、只读调研
+【转交指引】实施 / 修改 / 部署类任务（要动文件、要跑命令、要改分支）用
+SendMessage(to="bot:<Bot id 或名字>") 交给对应 Bot 会话；问答、讲解、只读调研
 自己做，不必转交。$route 首次转交后用户可在面板上点选，别替用户选。""".trim
 
   /**

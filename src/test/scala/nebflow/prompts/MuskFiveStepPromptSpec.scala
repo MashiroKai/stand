@@ -28,7 +28,8 @@ class MuskFiveStepPromptSpec extends FunSuite:
     assert(text.contains("Question every requirement"))
     assert(text.contains("don't optimize what should not exist"))
     assert(text.contains("stand profile"))
-    assert(text.contains("stand recall --readonly"))
+    assert(text.contains("ConversationSearch"))
+    assert(!text.contains("stand recall"), "prompt no longer teaches stand recall CLI")
     assert(text.contains("Paraphrase & align boundaries"))
     assert(text.contains("AskUserQuestion"))
 
@@ -44,7 +45,7 @@ class MuskFiveStepPromptSpec extends FunSuite:
       assert(text.contains("Step 2 — Delete first (primary rule)"), s"$face missing Step 2 primary rule")
       assert(text.contains("Don't optimize things that should not exist."), s"$face missing Musk delete motto")
       assert(text.contains("git is your safety net"), s"$face missing git safety net")
-      assert(text.contains("tmp/`.nebflow/`"), s"$face missing tmp cleanup rule")
+      assert(text.contains(".stand/tmp/"), s"$face missing tmp cleanup rule")
       assert(text.contains("Step 3 — Simplify & optimize"), s"$face missing Step 3")
       assert(text.contains("Step 4 — Accelerate cycle time"), s"$face missing Step 4")
       assert(text.contains("Step 5 — Automate (only after Steps 2–4)"), s"$face missing Step 5")

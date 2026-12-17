@@ -115,7 +115,7 @@ class BotIdentityResolverSpec extends FunSuite:
     assert(registeredNames.contains("WebSearch"), "ToolRegistry.ALL_TOOLS must contain WebSearch")
     assert(registeredNames.contains("WebFetch"), "ToolRegistry.ALL_TOOLS must contain WebFetch")
 
-    assert(BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("AskUserQuestion"))
+    assert(nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate.contains("AskUserQuestion"))
     val tempPrompt = BotIdentityResolver.buildTempSessionSystemPrompt
     assert(tempPrompt.contains("AskUserQuestion"))
     assert(tempPrompt.contains("SendMessage"))
@@ -139,7 +139,7 @@ class BotIdentityResolverSpec extends FunSuite:
       "the modification-based auto-handoff clause must be gone from the temp prompt"
     )
     assert(
-      !BotIdentityResolver.buildBotSystemPrompt(sampleBot).contains("Explicit-Request-Only"),
+      !nebflow.prompts.PromptCatalog.Roles.NebulaPromptTemplate.contains("Explicit-Request-Only"),
       "the temp-only handoff hard rule must not leak into resident Bot prompts"
     )
     assert(tempPrompt.contains("#<project>"))
