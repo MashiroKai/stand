@@ -279,6 +279,12 @@ export const CHECKS = [
   // 不登记 = 这条防线在 run-checks 里等于不存在。
   { name: 'bot-release-hide', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/bot-release-hide.spec.mjs'] },
+  // #5161 消息列表会话隐身闸：`/api/sessions` 不返回 lastPreview/lastMessageAt 的
+  // bot/temp 会话必须照常出列表行（名字 + 回落摘要 + 按 updatedAt 排序）并进入持久化
+  // 快照——绝不能再让「后端没带预览」演变成「会话隐身」。负控见 spec 头注；
+  // 不登记 = 这条防线在 run-checks 里等于不存在。
+  { name: 'conv-list-missing-preview', profiles: ['frontend'], timeoutMs: 180_000,
+    argv: [process.execPath, 'tests/conv-list-missing-preview.spec.mjs'] },
   // 远程档导航条入口可点闸（作者报障 2026-12-05 13:29 逐字：「怎么我从其他电脑设备上
   // 访问控制台，这几个按钮都点不开了」）：远程轻量档（非本机来源、LNA 未授权）下消息/
   // 联系人/手机接入/收藏四枚入口必须可点 **且点开看得见**（侧栏按需展开 + 目标面板
