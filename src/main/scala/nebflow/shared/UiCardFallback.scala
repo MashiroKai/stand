@@ -11,12 +11,15 @@ import io.circe.{Json, JsonObject, parser}
  *   - `tree` (2 levels)                 -> indented list
  *   - `compare` (<= 4 points/col)       -> two-column table
  *   - `kv`                              -> two-column table
+ *   - `chart` (bar/line, <=8 labels, <=3 series) -> category x series table
  *   - Unknown type / over-limit / parse failure -> original fenced code block preserved verbatim.
  */
 object UiCardFallback:
 
   private val MaxFlowSteps = 6
   private val MaxComparePoints = 4
+  private val MaxChartPoints = 8
+  private val MaxChartSeries = 3
 
   def downgrade(text: String): String =
     if text == null then text
@@ -92,6 +95,7 @@ object UiCardFallback:
       case "tree" => renderTree(obj)
       case "compare" => renderCompare(obj)
       case "kv" => renderKv(obj)
+      case "chart" => renderChart(obj)
       case _ => None
     }
     bodyOpt.map { body =>
@@ -196,6 +200,78 @@ object UiCardFallback:
         s"| ${escapeCell(k)} | ${escapeCell(valCell)} |"
       }
       (header :: sep :: rows).mkString("\n")
+
+  private final case class ChartSeries(label: Option[String], values: List[Double])
+
+  private def chartLabels(obj: JsonObject): Option[List[String]] =
+    obj("labels").flatMap(_.asArray).flatMap { arr =>
+      if arr.isEmpty || arr.size > MaxChartPoints then None
+      else traverseOpt(arr.toList)(scalarStr)
+    }
+
+  private def parseNumberArray(json: Json, expectedLen: Int): Option[List[Double]] =
+    json.asArray.flatMap { arr =>
+      if arr.size != expectedLen then None
+      else
+        traverseOpt(arr.toList) { v =>
+          v.asNumber.map(_.toDouble).filter(d => !d.isNaN && !d.isInfinite)
+        }
+    }
+
+  private def formatChartValue(d: Double, unit: String): String =
+    val abs = math.abs(d)
+    val num =
+      if abs >= 1e6 then
+        val scaled = BigDecimal.valueOf(d / 1e6).setScale(1, BigDecimal.RoundingMode.HALF_UP)
+        val stripped = scaled.underlying.stripTrailingZeros
+        val plain = if stripped.compareTo(java.math.BigDecimal.ZERO) == 0 then "0" else stripped.toPlainString
+        plain + "M"
+      else
+        val scaled = BigDecimal.valueOf(d).setScale(2, BigDecimal.RoundingMode.HALF_UP)
+        val stripped = scaled.underlying.stripTrailingZeros
+        if stripped.compareTo(java.math.BigDecimal.ZERO) == 0 then "0" else stripped.toPlainString
+    if unit.nonEmpty then num + unit else num
+
+  private def renderChart(obj: JsonObject): Option[String] =
+    val kindOpt = nonEmptyStr(obj, "kind").filter(k => k == "bar" || k == "line")
+    val hasSeries = obj("series").isDefined
+    val hasValues = obj("values").isDefined
+    val seriesOpt: Option[List[ChartSeries]] =
+      if hasSeries == hasValues then None
+      else if hasValues then
+        for
+          labels <- chartLabels(obj)
+          values <- obj("values").flatMap(parseNumberArray(_, labels.size))
+        yield List(ChartSeries(None, values))
+      else
+        for
+          labels <- chartLabels(obj)
+          arr <- obj("series").flatMap(_.asArray)
+          if arr.nonEmpty && arr.size <= MaxChartSeries
+          series <- traverseOpt(arr.toList) { sr =>
+            for
+              sObj <- sr.asObject
+              values <- sObj("values").flatMap(parseNumberArray(_, labels.size))
+            yield ChartSeries(nonEmptyStr(sObj, "label"), values)
+          }
+        yield series
+    for
+      _ <- kindOpt
+      labels <- chartLabels(obj)
+      series <- seriesOpt
+      if series.nonEmpty && series.size <= MaxChartSeries
+    yield
+      val unit = nonEmptyStr(obj, "unit").getOrElse("")
+      val single = series.size == 1
+      val head = "类别" :: series.zipWithIndex.map { case (sr, i) =>
+        sr.label.getOrElse(if single then "值" else s"系列 ${i + 1}")
+      }
+      val sep = "|" + head.map(_ => "---").mkString("|") + "|"
+      val rows = labels.zipWithIndex.map { case (lab, i) =>
+        val cells = lab :: series.map(sr => formatChartValue(sr.values(i), unit))
+        "| " + cells.map(escapeCell).mkString(" | ") + " |"
+      }
+      (("| " + head.map(escapeCell).mkString(" | ") + " |") :: sep :: rows).mkString("\n")
 
   private def traverseOpt[A, B](xs: List[A])(f: A => Option[B]): Option[List[B]] =
     val buf = scala.collection.mutable.ListBuffer.empty[B]
