@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "change": "session-delete-trash-ttl",
+  "mappings": [
+    {
+      "requirement": "SDT-REQ-001",
+      "scenario": "SDT-SCN-001",
+      "implementation": [
+        "src/main/scala/nebflow/shared/SessionMeta.scala",
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/SessionDeleteTrashSpec.scala",
+          "name": "softDelete hides the session, keeps files on disk, clears archive state and persists across restart"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-001",
+      "scenario": "SDT-SCN-002",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/scala/nebflow/gateway/SessionRoutes.scala",
+        "src/main/scala/nebflow/service/SessionService.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/SessionDeleteTrashSpec.scala",
+          "name": "restore returns the session to the normal list, persists, and rejects non-deleted/unknown ids"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-001",
+      "scenario": "SDT-SCN-003",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/SessionDeleteTrashSpec.scala",
+          "name": "listSessionsIncludeUnindexed does not resurrect soft-deleted sessions from their .ui.json"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-002",
+      "scenario": "SDT-SCN-004",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala",
+        "src/main/scala/nebflow/gateway/GatewayMain.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/SessionDeleteTrashSpec.scala",
+          "name": "purgeExpiredDeleted enforces the TTL boundary and physically removes expired sessions without orphans"
+        },
+        {
+          "path": "src/test/scala/nebflow/gateway/session/SessionDeleteTrashSpec.scala",
+          "name": "default TTL is 7 days and is configurable via the system property"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-002",
+      "scenario": "SDT-SCN-005",
+      "implementation": [
+        "src/main/scala/nebflow/core/SessionStore.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/session/SessionDeleteTrashSpec.scala",
+          "name": "purgeExpiredDeleted clears a resident bot session's history but keeps its SessionMeta"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-003",
+      "scenario": "SDT-SCN-006",
+      "implementation": [
+        "src/main/scala/nebflow/gateway/SessionRoutes.scala",
+        "src/main/scala/nebflow/service/SessionService.scala",
+        "src/main/scala/nebflow/gateway/WsSessionChatHandlers.scala"
+      ],
+      "tests": [
+        {
+          "path": "src/test/scala/nebflow/gateway/SessionDeleteTrashRoutesSpec.scala",
+          "name": "DELETE soft-deletes, GET /sessions/deleted lists it, POST restore returns it, ?permanent=1 purges"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-004",
+      "scenario": "SDT-SCN-007",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "src/main/resources/web/js/ws.js",
+        "src/main/resources/web/css/botMode.css"
+      ],
+      "tests": [
+        {
+          "path": "tests/session-delete-trash-archive.spec.mjs",
+          "name": "deleted section sits at the bottom below archived rows"
+        },
+        {
+          "path": "tests/session-delete-trash-archive.spec.mjs",
+          "name": "restored session is back in the normal list"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-004",
+      "scenario": "SDT-SCN-008",
+      "implementation": [
+        "src/main/resources/web/js/messages.js",
+        "src/main/resources/web/js/botMode.js",
+        "src/main/resources/web/js/components/convSwipeActions.js",
+        "src/main/resources/web/js/locales/zh-CN.js",
+        "src/main/resources/web/js/locales/en.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/session-delete-trash-archive.spec.mjs",
+          "name": "soft-delete used DELETE /api/sessions/:id"
+        },
+        {
+          "path": "tests/session-delete-trash-archive.spec.mjs",
+          "name": "bot delete used DELETE /api/sessions/:id (not clear-history)"
+        }
+      ]
+    },
+    {
+      "requirement": "SDT-REQ-004",
+      "scenario": "SDT-SCN-009",
+      "implementation": [
+        "src/main/resources/web/js/locales/en.js",
+        "src/main/resources/web/js/messages.js"
+      ],
+      "tests": [
+        {
+          "path": "tests/session-delete-trash-archive.spec.mjs",
+          "name": "English locale renders Recently Deleted section"
+        }
+      ]
+    }
+  ]
+}

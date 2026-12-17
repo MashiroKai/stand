@@ -1572,7 +1572,8 @@ private[gateway] object WsSessionChatHandlers:
             removeRootAgent(
               sessionId
             ) *> sessionService
-              .deleteSession(sessionId)
+              .softDeleteSession(sessionId)
+              .void
               .flatMap { _ =>
                 sendAgentSessionListByName(wsSend, agentName)
               }
@@ -1609,7 +1610,7 @@ private[gateway] object WsSessionChatHandlers:
                 sessionThinkingBuffers.update(_ - sid) *>
                 sessionTurnStarts.update(_ - sid) *>
                 removeRootAgent(sid) *>
-                sessionService.deleteSession(sid)
+                sessionService.softDeleteSession(sid).void
             }
             .flatMap { _ =>
               sendAgentSessionListByName(wsSend, agentName)
