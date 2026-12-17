@@ -208,7 +208,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
   test("P1 supervision-check wakes the held delegate session back to the supervisor (Completed回流)") {
     assert(
       AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "supervision-check",
         isDelegateSession = true
@@ -217,7 +216,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
     )
     assert(
       AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "background-task",
         isDelegateSession = true
@@ -225,7 +223,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
     )
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "supervision-check",
         isDelegateSession = false
@@ -233,7 +230,6 @@ class BackoffSupervisorSupervisionCheckSpec extends CatsEffectSuite:
     )
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-x"),
         eventSource = "mail",
         isDelegateSession = true

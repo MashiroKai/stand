@@ -28,22 +28,15 @@ class Phase2dToolRefactorSpec extends FunSuite:
     def allowed(
       defn: AgentDef,
       depth: Int = 0,
-      isFlowNode: Boolean = false,
       isTeamLead: Boolean = false,
-      userFacingNode: Boolean = false,
       guardrailsOn: Boolean = false,
-      projectBoardSession: Boolean = false,
       isDispatcher: Boolean = false
     ): Set[String] =
       buildAllowedToolSet(
         defn,
         depth,
-        isFlowNode,
-        isTeamLead,
-        userFacingNode,
-        guardrailsOn,
-        projectBoardSession,
-        flowNodeSession = false,
+        isTeamLead = isTeamLead,
+        guardrailsOn = guardrailsOn,
         isDispatcher = isDispatcher
       )
 
@@ -181,15 +174,13 @@ class Phase2dToolRefactorSpec extends FunSuite:
     val mountToolFace =
       if nebflow.core.tools.ToolRegistry.TOOL_MAP.contains("request_plugin_mount") then Set("request_plugin_mount")
       else Set.empty[String]
-    val generalDelivered = CoreProbe.allowed(mkDef("nebflow"), isFlowNode = true)
-    // Finish（retire-report-block PR A）：flow node 是执行面 ⇒ 尾段追加收口件。
-    val terminalFace = Set(nebflow.core.tools.FinishTool.name)
+    val generalDelivered = CoreProbe.allowed(mkDef("nebflow"))
     assertEquals(
       generalDelivered,
       AgentCore.NebflowFixedTools.filter(
         nebflow.core.tools.ToolRegistry.TOOL_MAP.contains
-      ) ++ mountToolFace ++ terminalFace,
-      "nebflow 节点形态交付面 == 注册表过滤后的静态固定工具集（+ 挂载请求件 + 收口件 Finish）"
+      ) ++ mountToolFace,
+      "nebflow 交付面 == 注册表过滤后的静态固定工具集（+ 挂载请求件）"
     )
     assert(!generalDelivered.contains("Mail"), "Mail 不进执行 agent 面（R2 细则承继：无消息工具）")
     // 边界（R2）：Nebula 面不加 NodeMessage（工具已删净退役）
@@ -201,8 +192,8 @@ class Phase2dToolRefactorSpec extends FunSuite:
     // 挂载表 §1c：projectBoardSession = isDispatcher || flowNodeId.isDefined。
     // 追加点在全部角色过滤与 BotExclusiveTools 剥离【之后】（末段重挂）。
     assert(
-      !CoreProbe.allowed(mkDef("general"), isFlowNode = true, projectBoardSession = true).contains("TaskBoard"),
-      "TaskBoard 已退役（未注册，flow 节点 project 会话亦不挂载）"
+      !CoreProbe.allowed(mkDef("general")).contains("TaskBoard"),
+      "TaskBoard 已退役（未注册）"
     )
     // 双保险（§1d-4）：非 project 会话 flag=false 恒不挂——声明（含 "*"）不授能
     // （nebulaFiltered 先剥、末段不挂），工具面 + 工具内身份判定两层独立。
@@ -216,8 +207,8 @@ class Phase2dToolRefactorSpec extends FunSuite:
     )
     assert(!CoreProbe.allowed(mkDef("omni", List("*"))).contains("TaskInfo"), "wildcard 声明同样不授能")
     assert(
-      !CoreProbe.allowed(mkDef("general"), isFlowNode = true).contains("TaskBoard"),
-      "双轨 flow 会话 flag=false 恒不挂（任务板批 2 前行为零变化）"
+      !CoreProbe.allowed(mkDef("general")).contains("TaskBoard"),
+      "普通会话恒不挂 TaskBoard"
     )
 
   // ===== D.1-11：SendMessage 声明通道删除 =====
@@ -304,9 +295,9 @@ class Phase2dToolRefactorSpec extends FunSuite:
     )
     try
       val nodeAgent = mkDef("general").copy(pluginMcpServers = List("plugin_p2d_probe"))
-      val allowed = CoreProbe.allowed(nodeAgent, isFlowNode = true)
+      val allowed = CoreProbe.allowed(nodeAgent)
       assert(allowed.contains(probe), "pluginMcpServers 前缀是 converged 角色唯一的 MCP 授能通道")
-      val unallocated = CoreProbe.allowed(mkDef("general"), isFlowNode = true)
+      val unallocated = CoreProbe.allowed(mkDef("general"))
       assert(!unallocated.contains(probe), "未分配 plugin 的 general 会话不得见 plugin 工具")
     finally ToolRegistry.unregisterTool(probe)
 

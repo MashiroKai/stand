@@ -479,8 +479,6 @@ class TaskLedgerStoreSpec extends FunSuite:
     val dispatcherCtx = ToolContext(projectRoot = "/x", isDispatcher = true)
     assert(!TaskTool.writableBy(dispatcherCtx), "a dispatcher session must not write")
 
-    val nodeCtx = ToolContext(projectRoot = "/x", flowNodeId = Some("n-abc"))
-    assert(!TaskTool.writableBy(nodeCtx), "a project node session must not write")
 
     // dispatcher calling create ⇒ Left(TASK_FORBIDDEN)
     reset()
@@ -508,7 +506,7 @@ class TaskLedgerStoreSpec extends FunSuite:
     s.createSync("not-mine")
     assertEquals(s.entriesSync().size, 2)
 
-    val ctx = ToolContext(projectRoot = "/x", taskId = Some(mine), flowNodeId = Some("n-1"))
+    val ctx = ToolContext(projectRoot = "/x", taskId = Some(mine))
     val r = TaskTool.infoSync(s, ctx)
     assert(r.isRight, r)
     val out = r.toOption.get

@@ -1681,7 +1681,7 @@ Git safety:
    * spawn 的单发 Flow 会话）。前缀常量单一来源 = NodeEngine.SessionPrefix。
    */
   private def isNodeSession(ctx: ToolContext): Boolean =
-    ctx.sessionId.exists(_.startsWith(nebflow.core.project.NodeEngine.SessionPrefix))
+    ctx.sessionId.exists(_.startsWith("node-"))
 
   /**
    * Build the terminal-completion callback: agent + frontend + ledger + output retention.
@@ -1832,7 +1832,7 @@ Git safety:
               system = ctx.actorSystem,
               registry = ctx.sharedResources.map(_.agentRegistry),
               projectName = ctx.projectName,
-              flowNodeId = ctx.flowNodeId,
+              flowNodeId = None,
               jobId = jobId,
               source = "background-task",
               eventType = eventType,
@@ -1919,7 +1919,7 @@ Git safety:
    * 解析不到 ⇒ 静默 no-op，只留 `logger.warn`；猜错 = 把事件写进别人的日志更糟）。
    */
   private def auditBgSlow(ctx: ToolContext, jobId: String, summary: String): IO[Unit] =
-    val nodeId = ctx.flowNodeId.map(_.trim).filter(_.nonEmpty)
+    val nodeId: Option[String] = None
     ctx.projectName.map(_.trim).filter(_.nonEmpty) match
       case None => IO.unit
       case Some(name) =>

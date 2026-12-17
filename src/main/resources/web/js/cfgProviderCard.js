@@ -37,7 +37,7 @@ import { renderVisionBadge } from './modelCapabilities.js';
  *   models?: Array<string>,
  *   metaExtra?: string,
  *   active?: boolean,
- *   face: 'llm'|'imagegen'|'provider'
+ *   face: 'llm'|'imagegen'|'provider'|'websearch'
  * }} spec
  * @returns {string}
  */

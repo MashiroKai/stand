@@ -8,8 +8,6 @@ import munit.FunSuite
 import nebflow.actor.{ActorRef, ActorSystem, AgentDef, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SubAgentTaskStore}
 import nebflow.core.project.{
-  FlowMapStore,
-  NodeEngine,
   ProjectActor,
   ProjectDef,
   ProjectRuntime,
@@ -166,26 +164,13 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
   ): IO[ActorRef[ProjectActor.ProjectCommand]] =
     for
       ref <- system.spawn(mkRecordingActor(record), s"$name-recorder")
-      store <- FlowMapStore.open(name, ws.toString)
-      engine = new NodeEngine(
-        store,
-        system,
-        res,
-        wsSendFn = (_: Json) => IO.unit,
-        workspace = ws.toString,
-        rootSessionId = "nebula-root",
-        projectName = name,
-        emitEvent = (_: String, _: String, _: Json) => IO.unit,
-        notifyTriggerOverride = Some((_: String) => IO.unit),
-        reportGateHold = Some(false)
-      )
       pd = ProjectDef(
         name = name,
         workspace = ws.toString,
         agentFile = (ws / "AGENTS.md").toString,
         createdAt = System.currentTimeMillis()
       )
-      rt = ProjectRuntime(pd, store, engine, system, res, Some(ref))
+      rt = ProjectRuntime(pd, system, res, Some(ref))
       _ <- ProjectRuntimeRegistry.register(rt)
     yield ref
 

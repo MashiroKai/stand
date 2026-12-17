@@ -293,14 +293,61 @@ export function delegateFreezeWire(info) {
   return '';
 }
 
+function _isOrphanFormat(detail) {
+  return (
+    /tool_call_id[^\n]{0,200}?not\s+found/i.test(detail) ||
+    /unexpected\s+[`'"]?tool_use_id[`'"]?[^\n]{0,80}?tool_result/i.test(detail) ||
+    /tool_result[^\n]{0,160}?without\s+(?:a\s+)?(?:corresponding\s+)?tool_use/i.test(detail) ||
+    /tool_use_id[^\n]{0,120}?(?:not\s+found|without\s+(?:a\s+)?(?:corresponding\s+)?tool_use)/i.test(detail)
+  );
+}
+
+function _isImageLimitFormat(detail) {
+  if (!/(?:image|图片|multimodal)/i.test(detail)) return false;
+  const m = detail.match(/limit\s+of\s+(\d+)/i);
+  if (!m) return false;
+  const limit = parseInt(m[1], 10);
+  if (!(limit > 0)) return false;
+  const nm = detail.match(/(\d+)\s+image\s+items?/i) || detail.match(/(\d+)\s+images?\b/i);
+  if (nm) {
+    const n = parseInt(nm[1], 10);
+    if (n > 0 && n <= limit) return false;
+  }
+  return true;
+}
+
+/**
+ * #5248 — format-rejected 的二档呈现（与后端 `FormatRepairText` 同一判据的退化副本）：
+ *   - 'repairable'：可机械修复子型（tool_call_id 配对失配 / 图片数量超限 N>M）——
+ *     引擎唤醒时会先修历史再重试（有次数上限与递增间隔），也可现在唤醒/换模型；
+ *   - 'no-auto'：format-rejected 但无法自动修复（未知 400 / 解析不出 M）——
+ *     必须人看原文再决定（唤醒重试、换模型或取消）；
+ *   - ''：非 llm-failure 或 detail 未表明 format 族（旧后端无 detail 保持原 infra 行为）。
+ * @param {any} info
+ * @returns {string}
+ */
+export function delegateFreezeFormatKind(info) {
+  const w = delegateFreezeWire(info || {});
+  if (!w) return '';
+  if (w.replace(/^delegate-frozen:?/, '').replace(/\[.*$/, '') !== 'llm-failure') return '';
+  const detail = String((info && info.frozenDetail) || '');
+  if (!detail) return '';
+  if (_isOrphanFormat(detail) || _isImageLimitFormat(detail)) return 'repairable';
+  if (/format-rejected/i.test(detail)) return 'no-auto';
+  return '';
+}
+
 /**
  * 该行是否属 provider 故障族（基础设施故障：不汇报、引擎自愈续跑、面板待你处理）。
  * 族判定读 `[` 之前的裸原因码——诊断后缀（`…[trigger=…; errorType=…]`）不参与判等。
+ * #5248：format-rejected（含可修与不可修）不是「等供应商恢复」，改走专属提示，
+ * 所以不归入 infra 呈现族（无 detail 的旧读数仍按原判据返回 true）。
  * @param {any} info
  */
 export function delegateFreezeIsInfra(info) {
   const w = delegateFreezeWire(info);
   if (!w) return false;
+  if (delegateFreezeFormatKind(info)) return false;
   return INFRA_CODES.includes(w.replace(/^delegate-frozen:?/, '').replace(/\[.*$/, ''));
 }
 

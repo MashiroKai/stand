@@ -125,6 +125,12 @@ case class SharedResources(
   pendingAskClearRef: Ref[IO, Option[String => IO[Option[String]]]] =
     Ref.unsafe[IO, Option[String => IO[Option[String]]]](None),
   /**
+   * #5247：挂起裁决卡/pending ask 查询面（缺省 None = 未接线 ⇒ false，既有测试
+   * 构造零改动）：见 [[AgentRuntimePort.hasPendingAdjudicationCard]]。GatewayMain
+   * 装配期 set（读 pendingAskLedger）。
+   */
+  pendingAdjudicationRef: Ref[IO, Option[String => IO[Boolean]]] = Ref.unsafe[IO, Option[String => IO[Boolean]]](None),
+  /**
    * 跨重启 AskUser 迟到答复投递用：按 sessionId 唤醒或查找既有持久化会话（Nebula root /
    * 自定义 Bot / temp / ask 会话）的 AgentActor，绝不创建幽灵会话。GatewayMain 在
    * WebSocketRoutes 构造后装配。带默认值 → 既有测试零改动。
@@ -375,6 +381,13 @@ case class SharedResources(
 
   /** fix3618 清除面（端口成员实现——读装配期注入的 [[pendingAskClearRef]]）。 */
   override def pendingAskClear: IO[Option[String => IO[Option[String]]]] = pendingAskClearRef.get
+
+  /** #5247：挂起裁决卡查询（端口实现——读装配期注入的 [[pendingAdjudicationRef]]）。 */
+  override def hasPendingAdjudicationCard(sessionId: String): IO[Boolean] =
+    pendingAdjudicationRef.get.flatMap {
+      case None => IO.pure(false)
+      case Some(f) => f(sessionId).handleError(_ => false)
+    }
 
   /**
    * #5175 主会话规范唤醒面（端口成员实现——读装配期注入的 [[ensureSessionActorRef]]；
@@ -745,12 +758,12 @@ case class SharedResources(
     agentDef: AgentDef,
     p: NodeRunner.SpawnParams
   ): IO[nebflow.llm.ModelDecision.Decision] =
-    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isFlowNode, p.isDispatcher)
+    val level = nebflow.llm.ModelDecision.ruleLevel(p.ruleKind, p.isDispatcher)
     if p.ruleKind == AgentKind.Flow && level.isEmpty then
       org.slf4j.LoggerFactory.getLogger("stand.model.rules").warn(s"unclassified Flow spawn: agent=${agentDef.name}")
     val mode = nebflow.core.delegate.DelegateRegistry.rawModeOf(Some(actorId))
     val context = nebflow.llm.ModelDecision
-      .ruleContext(p.ruleKind, p.isFlowNode, p.isDispatcher, Some(actorId), mode)
+      .ruleContext(p.ruleKind, p.isDispatcher, Some(actorId), mode)
       .map { case (l, slot, call) =>
         nebflow.llm.rules.ModelRuleDsl.Session(Some(l), slot, call, java.time.LocalDateTime.now())
       }
@@ -1133,17 +1146,11 @@ case class SharedResources(
               projectRoot = p.projectRoot,
               safetyMode = p.safetyMode,
               rootSessionId = p.rootSessionId,
-              isFlowNode = p.isFlowNode,
               expectsMail = p.expectsMail,
-              userFacingNode = p.userFacingNode,
-              flowNodeId = p.flowNodeId,
               isDispatcher = p.isDispatcher,
               ruleKind = p.ruleKind,
-              flowNodeRole = p.flowNodeRole,
               projectName = p.projectName,
               taskId = p.taskId,
-              flowNodeName = p.flowNodeName,
-              flowChainId = p.flowChainId,
               sandboxEnabled = p.sandboxEnabled,
               sandboxRoot = p.sandboxRoot,
               sessionCwd = p.sessionCwd,
@@ -1246,14 +1253,8 @@ case class SharedResources(
     expectsMail: Boolean = false,
     rootSessionId: String = "",
     freezeExempt: Boolean = false,
-    isFlowNode: Boolean = false,
-    userFacingNode: Boolean = false,
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
-    flowNodeName: Option[String] = None,
-    flowChainId: Option[String] = None,
     sandboxEnabled: Boolean = false,
     sandboxRoot: Option[String] = None,
     sessionCwd: Option[String] = None,
@@ -1284,14 +1285,8 @@ case class SharedResources(
       expectsMail = expectsMail,
       rootSessionId = rootSessionId,
       freezeExempt = freezeExempt,
-      isFlowNode = isFlowNode,
-      userFacingNode = userFacingNode,
-      flowNodeId = flowNodeId,
       isDispatcher = isDispatcher,
-      flowNodeRole = flowNodeRole,
       projectName = projectName,
-      flowNodeName = flowNodeName,
-      flowChainId = flowChainId,
       sandboxEnabled = sandboxEnabled,
       sandboxRoot = sandboxRoot,
       sessionCwd = sessionCwd,

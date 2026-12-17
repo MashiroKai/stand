@@ -168,6 +168,18 @@ trait AgentRuntimePort extends AgentRegistryPort:
   def pendingAskClear: IO[Option[String => IO[Option[String]]]] = IO.pure(None)
 
   /**
+   * #5247：该会话是否**已有挂起的待裁决卡 / pending ask**（人裁决卡 / 权限卡 /
+   * AskUser 等由 InteractionHub + pending-asks 台账登记的未闭条目）。
+   *
+   * 消费点 = TaskStuckWatcher 的「无卡自动出口」：判官回 escalate_human 但本次
+   * 卡面未返回卡号时，先问本方法——有卡在场 ⇒ 维持现状（继续等人，不越过人工
+   * 裁决）；无卡 ⇒ 才允许自动重启/通知。缺省 `false`（测试/未接线实现零改动）。
+   * 生产装配 = GatewayMain（读 PendingAskLedger.load：sourceSession 或 rootSessionId
+   * 命中即视为该会话有挂起裁决）。
+   */
+  def hasPendingAdjudicationCard(sessionId: String): IO[Boolean] = IO.pure(false)
+
+  /**
    * #5175 持久化主会话（Nebula root / 自定义 Bot / temp / ask）的**规范唤醒面**：
    * 生产装配 = `SharedResources.ensureSessionActorRef`（GatewayMain 接
    * `WebSocketRoutes.ensureSessionActor` ⇒ 单一 depth-0 root spawn 点
@@ -248,14 +260,8 @@ trait AgentRuntimePort extends AgentRegistryPort:
     expectsMail: Boolean = false,
     rootSessionId: String = "",
     freezeExempt: Boolean = false,
-    isFlowNode: Boolean = false,
-    userFacingNode: Boolean = false,
-    flowNodeId: Option[String] = None,
     isDispatcher: Boolean = false,
-    flowNodeRole: Option[String] = None,
     projectName: Option[String] = None,
-    flowNodeName: Option[String] = None,
-    flowChainId: Option[String] = None,
     sandboxEnabled: Boolean = false,
     sandboxRoot: Option[String] = None,
     sessionCwd: Option[String] = None,

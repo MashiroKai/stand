@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.hotrestart.{HotRestart, HotRestartIntent, RestartMode, SuccessorGate}
-import nebflow.core.project.{FlowMapStore, NodeDef, NodeLifecycle, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.core.project.{ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{LlmInterface, ModelCandidate}
 import nebflow.shared.{LlmHandle, PathUtil, ThinkingConfig}
@@ -511,38 +511,18 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
 
   // ── ⑤ 排空 = 中止（无强制档）────────────────────────────────────────
 
-  test("⑤ drain never forces: RejectIfBusy on in-flight work → Left, and no node status is flipped (no forced tier)") {
-    val ws = tempRoot / "ws-force"
+  test("⑤ drain never forces: RejectIfBusy on in-flight subtask → Left, and the running entry stays untouched (no forced tier)") {
+    val tasksDir = tempRoot / "subagent-tasks"
+    val taskJson =
+      """[{"taskId":"task-1","parentSessionId":"parent-1","agentName":"a","prompt":"p","description":"d",
+         "status":"running","retryCount":0,"spawnedAt":1,"completedAt":null,"lastError":null,"source":"delegate"}]"""
     for
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
-      _ <- IO(os.makeDir.all(ws))
-      store <- FlowMapStore.open("hot-update-force", ws.toString)
-      _ <- store.mutate { s =>
-        s.copy(nodes =
-          s.nodes.updated(
-            "n-run",
-            NodeDef(id = "n-run", name = "runner", agent = "x", createdAt = System.currentTimeMillis())
-              .copy(status = NodeLifecycle.Running)
-          )
-        )
-      }
-      rt = ProjectRuntime(
-        ProjectDef(
-          name = "hot-update-force",
-          workspace = ws.toString,
-          agentFile = (ws / "AGENTS.md").toString,
-          createdAt = System.currentTimeMillis()
-        ),
-        store,
-        null,
-        null,
-        null,
-        None
-      )
-      _ <- ProjectRuntimeRegistry.register(rt)
+      _ <- IO(os.makeDir.all(tasksDir))
+      _ <- IO(os.write.over(tasksDir / "parent-1.json", taskJson.replaceAll("\\n\\s*", "")))
       hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", noopBroadcast, tinyTiming)
-      // 忙（F1：一个 Running 节点）⇒ 排队模式也拒绝，且**绝无**强制档可走
+      // 忙（F2：一个 running subtask 文件）⇒ 排队模式也拒绝，且**绝无**强制档可走
       drainResult <- hr.drainForUpdate(RestartMode.RejectIfBusy)
       _ = assert(drainResult.isLeft, s"busy must never be forced: $drainResult")
       _ = assert(
@@ -551,13 +531,8 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
           case _ => false,
         s"busy must surface as the typed Busy failure (no force tier): $drainResult"
       )
-      after <- store.snapshot
-      _ = assertEquals(
-        after.nodes("n-run").status,
-        NodeLifecycle.Running,
-        "a refused drain must not flip any node status (no forced tier, no failure write)"
-      )
-      _ = assertEquals(after.nodes("n-run").bgWait, None, "no side effects on the node")
+      after <- IO(os.read(tasksDir / "parent-1.json"))
+      _ = assert(after.contains("\"status\":\"running\""), "a refused drain must not touch running work")
       draining <- HotRestart.isDraining
       _ = assertEquals(draining, false, "a refused drain must not close admission either")
       // 忙 ⇒ 中止语义：编排器侧同样走 Aborted（而非强制）
@@ -568,12 +543,8 @@ class UpdateOrchestratorSpec extends CatsEffectSuite:
       _ <- awaitAbortFrame(frames)
       phases <- frames.progressPhases.get
       _ = assertEquals(phases, List("checking", "preparing", "freezing", "aborted"), phases.toString)
-      stillRunning <- store.snapshot
-      _ = assertEquals(
-        stillRunning.nodes("n-run").status,
-        NodeLifecycle.Running,
-        "the aborted update path must leave running work untouched (graceful-interrupt hook owns flips, not this path)"
-      )
+      stillRunning <- IO(os.read(tasksDir / "parent-1.json"))
+      _ = assert(stillRunning.contains("\"status\":\"running\""), "aborted update path must leave running work untouched")
     yield ()
     end for
   }

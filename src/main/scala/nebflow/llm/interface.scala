@@ -775,7 +775,7 @@ object LlmInterface extends LlmRuntime:
             alarm *> skipsLine
           end logCandidateLedger
 
-          val handle = new LlmHandle[IO]:
+          val innerHandle = new LlmHandle[IO]:
 
             /**
              * 请求入口候选账本的 **seeded 层单点**（模型路由记账批 2026-11-18）——
@@ -877,9 +877,15 @@ object LlmInterface extends LlmRuntime:
                       candidate =>
                         val (cappedThinking, resolvedThinking) =
                           prepareThinkingFor(req, candidate, sessionThinkingOverride)
-                        // visionfix (甲): no pre-send rewriting. Images are sent
-                        // verbatim on every candidate — whether the endpoint accepts
-                        // them is decided by the provider, not by a local heuristic.
+                        // task #5251: a provider/model that already answered an
+                        // image-limit 400 in this process gets the oldest images
+                        // pre-stripped to M−1 before the request leaves; no
+                        // declarative config, in-process memory only.
+                        val attemptMessages =
+                          ImageLimitRetry.preSendMessages(req.messages, candidate.providerId, candidate.model)
+                        // visionfix (甲): images are sent verbatim unless the
+                        // learned image-limit cap applies — whether the endpoint
+                        // accepts them is decided by the provider.
                         //
                         // kernel-spec 批（2026-11-19）：wire 参数不再就地构造——
                         // 统一内核的 `LlmKernel.assemble` 是**全仓唯一**的
@@ -889,7 +895,7 @@ object LlmInterface extends LlmRuntime:
                         val kernelCall = LlmKernel.KernelCall(
                           site = KernelCallSites.MainAgent,
                           systemPrefix = LlmKernel.declaredPrefix(req.systemStable),
-                          messages = req.messages,
+                          messages = attemptMessages,
                           source = LlmKernel.CandidateSource.Slot(req.agentModel),
                           requestOnlyContext = req.requestOnlyContext,
                           systemDynamic = req.systemDynamic,
@@ -1337,6 +1343,15 @@ object LlmInterface extends LlmRuntime:
                                         // exceeds their limit).
                                         val (cappedThinking, resolvedThinking) =
                                           prepareThinkingFor(req, candidate, sessionThinkingOverride)
+                                        // task #5251: learned image-limit cap for
+                                        // this provider/model (in-process only) —
+                                        // pre-strip the oldest images to M−1.
+                                        val attemptMessages =
+                                          ImageLimitRetry.preSendMessages(
+                                            req.messages,
+                                            candidate.providerId,
+                                            candidate.model
+                                          )
                                         // irical-stability 批（2026-12-01）：本 attempt 的计时锚 +
                                         // 请求体近似字节数——失败日志三面（sessionId/attemptMs/reqBytes）
                                         // 的事实源。锚在流被 pull 时写入（force 内首个 IO 步）；
@@ -1378,7 +1393,7 @@ object LlmInterface extends LlmRuntime:
                                                   agentId = req.agentId,
                                                   providerId = candidate.providerId,
                                                   model = candidate.model,
-                                                  hadImage = hadImageIn(req.messages)
+                                                  hadImage = hadImageIn(attemptMessages)
                                                 )
                                                 _ <- IO(attemptStartRef.set(System.currentTimeMillis()))
                                                 adapter <- registry.getAdapter(candidate.providerId)
@@ -1390,7 +1405,7 @@ object LlmInterface extends LlmRuntime:
                                                 val kernelCall = LlmKernel.KernelCall(
                                                   site = KernelCallSites.MainAgent,
                                                   systemPrefix = LlmKernel.declaredPrefix(req.systemStable),
-                                                  messages = req.messages,
+                                                  messages = attemptMessages,
                                                   source = LlmKernel.CandidateSource.Slot(req.agentModel),
                                                   requestOnlyContext = req.requestOnlyContext,
                                                   systemDynamic = req.systemDynamic,
@@ -1905,6 +1920,10 @@ object LlmInterface extends LlmRuntime:
                 }
             end sendStream
 
+          // task #5251: request-level image-limit 400 recovery for EVERY outbound
+          // LLM call (both stream and non-stream) — strip the oldest image(s) and
+          // auto-retry the original request; only the request body changes.
+          val handle: LlmHandle[IO] = ImageLimitRetry.wrapHandle(innerHandle)
           (handle, registry, healthMonitor, release)
         end result
         IO(result).onError(_ => release)

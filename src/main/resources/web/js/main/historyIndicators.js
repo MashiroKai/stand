@@ -47,9 +47,30 @@ export function hideHistoryLoaderIn(chat) {
   if (!chat) return;
   const loader = chat.querySelector(':scope > .history-loader');
   if (!(loader instanceof HTMLElement)) return;
-  if (loader.querySelector('.history-end')) return;
+  // 只保留「没有更多」终态面（state=end）；失败态面（state=failed，同样带
+  // `.history-end` 文本）应能被收起 —— 迟到帧放行后由主处理器收面并落新行。
+  if (loader.dataset.nfHistoryState === 'end') return;
   loader.dataset.nfHistoryState = 'idle';
   loader.style.visibility = 'hidden';
+  // #5250：初载/对账窗把同一条 loader 暂挂到流尾（见 showInitialHistoryLoadingIn）；
+  // 收起时归位到规范位（首个子节点），否则后续 append 的行会排在隐藏的 36px loader
+  // 之后留一条空档。
+  if (chat.firstElementChild !== loader) chat.prepend(loader);
+}
+
+/**
+ * 初载/对账等待指示（#5250 reload-vanish 批 2026-12-17）：复用同一条 `.history-loader`
+ * （同一 DOM / 同一 `t('chat.loading')` 令牌 / 同一 CSS，无第二套设计），但挂到聊天流
+ * 末尾 —— 缓存快照已铺满视口且贴底时，顶部那枚在视口外，用户看不到任何「载入中」。
+ * 只用于「已有内容」的初载/对账窗；空线程仍走顶部 showHistoryLoader()。
+ */
+export function showInitialHistoryLoadingIn(chat) {
+  if (!chat) return;
+  const loader = ensureHistoryLoader(chat);
+  if (chat.lastElementChild !== loader) chat.append(loader);
+  setLoaderContent(loader);
+  loader.dataset.nfHistoryState = 'loading';
+  loader.style.visibility = 'visible';
 }
 
 /**
@@ -88,6 +109,22 @@ export function showHistoryEndIn(chat) {
 
 export function showHistoryLoader() {
   showHistoryLoaderIn(targetPrimaryChat());
+}
+
+/**
+ * 顶部位（规范位）的加载指示：把同一条 `.history-loader` 归位到首个子节点并显示。
+ * 用于「加载更早消息」（上滑补页）——补页挂载腿按 `loader.after(container)` 把旧页
+ * 插在 loader 之后，依赖 loader 在首位的规范位；初载对账窗可能把它暂挂到了流尾
+ * （showInitialHistoryLoadingIn），补页入口必须先归位，不能把旧页接到流尾。
+ */
+export function showHistoryLoaderAtTop() {
+  const chat = targetPrimaryChat();
+  if (!chat) return;
+  const loader = ensureHistoryLoader(chat);
+  if (chat.firstElementChild !== loader) chat.prepend(loader);
+  setLoaderContent(loader);
+  loader.dataset.nfHistoryState = 'loading';
+  loader.style.visibility = 'visible';
 }
 
 /** 主会话容器可见失败态（P1-1：超时/重试耗尽后显示「加载失败 · 点击重试」）。 */

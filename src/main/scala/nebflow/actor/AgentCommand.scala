@@ -665,6 +665,15 @@ object AgentCommand:
   case object ClearReadTracker extends AgentCommand
   case object ResetSession extends AgentCommand
 
+  /**
+   * #5248 — replace the in-memory transcript of a live, idle actor before a
+   * frozen-delegate wake injects its resume input. The wake leg already
+   * durable-swapped the mechanically repaired history (orphan tool_result /
+   * excess images) on disk; without this command the live actor would rebuild
+   * the next request from its stale pre-freeze transcript and hit the same 400.
+   */
+  case class ReplaceMessages(messages: List[Message]) extends AgentCommand
+
   case class UpdateGitBranch(branch: Option[String]) extends AgentCommand
 
   /**

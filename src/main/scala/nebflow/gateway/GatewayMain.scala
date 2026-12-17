@@ -1265,6 +1265,19 @@ object GatewayMain extends IOApp:
                                                 .flatMap { hubRef =>
                                                   sharedResources.interactionHubRef.set(Some(hubRef)) *>
                                                     sharedResources.pendingAskClearRef.set(Some(pendingAskClearFn)) *>
+                                                    // #5247：挂起裁决卡/pending ask 查询面（stuck 自动出口先问
+                                                    // 这里：有卡在场 ⇒ 继续等人，不自动越过人工裁决）。
+                                                    sharedResources.pendingAdjudicationRef.set(
+                                                      Some((sid: String) =>
+                                                        pendingAskLedger
+                                                          .load()
+                                                          .map(
+                                                            _.exists(e =>
+                                                              e.sourceSession == sid || e.rootSessionId == sid
+                                                            )
+                                                          )
+                                                      )
+                                                    ) *>
                                                     // kill-gate P2：转人工卡的装配（复用 InteractionHub；
                                                     // 卡号 = requestId，hub 落 Answered 时记进已答卡台账）。
                                                     IO(
@@ -1726,23 +1739,8 @@ object GatewayMain extends IOApp:
                                             // = 本步空转 + 上面 mountAll 已走既有僵尸收殓——完全回到
                                             // 本批前现状。sweep 内部逐项目/逐节点 handleError，异常不
                                             // 阻塞 boot（残余 Running 由 watchdog +30s 兜底收敛 failed）。
-                                            val projectCrashSweep: IO[Unit] =
-                                              if nebflow.shared.Defaults.CrashRecoveryEnabled then
-                                                nebflow.core.project.ProjectCrashRecovery
-                                                  .recoverAll(manual = nebflow.shared.Defaults.RestartRecoveryManual)
-                                                  .flatMap { projects =>
-                                                    if projects > 0 then
-                                                      logger.info(
-                                                        s"Boot crash-recovery sweep: $projects project(s) had crashed nodes claimed (rehydrate/failed)"
-                                                      )
-                                                    else IO.unit
-                                                  }
-                                                  .handleErrorWith(e =>
-                                                    logger.warn(
-                                                      s"Boot crash-recovery sweep failed: ${Option(e.getMessage).getOrElse(e.toString)}"
-                                                    )
-                                                  )
-                                              else IO.unit
+                                            // 项目节点崩溃断点恢复已随 #5195 节点引擎退役删除（零动作）。
+                                            val projectCrashSweep: IO[Unit] = IO.unit
                                             // 后台任务崩溃对账（生存边界批 · 作者令 2026-11-29）：boot 时
                                             // 扫描 bg-task-logs 残留 running 账面——上一引擎死亡时在跑的后台
                                             // 任务孤儿（判活 + WARN + 所属会话 BgTaskLedger 孤儿条目 +
@@ -1841,32 +1839,7 @@ object GatewayMain extends IOApp:
                                             // The early sweep has already handled local runtimes. Recover only
                                             // newly mounted device runtimes, preserving the same exclusion and
                                             // fail-soft boundaries as recoverAll before their first boot wake.
-                                            val startupRemoteRecovery: IO[Unit] =
-                                              if nebflow.shared.Defaults.CrashRecoveryEnabled then
-                                                ProjectRuntimeRegistry.all.flatMap { runtimes =>
-                                                  val excluded = nebflow.shared.Defaults.SweepExcludeProjects
-                                                  runtimes
-                                                    .filter(rt => ProjectStore.deviceOrigin(rt.project).isDefined)
-                                                    .traverse_ { rt =>
-                                                      if excluded.contains(rt.project.name) then
-                                                        logger.info(
-                                                          s"[boot-recovery] project '${rt.project.name}' skipped: excluded-by-config"
-                                                        )
-                                                      else
-                                                        nebflow.core.project.ProjectCrashRecovery
-                                                          .recoverProject(
-                                                            rt,
-                                                            manual = nebflow.shared.Defaults.RestartRecoveryManual
-                                                          )
-                                                          .void
-                                                          .handleErrorWith(e =>
-                                                            logger.error(
-                                                              s"[boot-recovery] project '${rt.project.name}' sweep failed: ${Option(e.getMessage).getOrElse(e.toString)} — residual running nodes left to the dead-session watchdog"
-                                                            )
-                                                          )
-                                                    }
-                                                }
-                                              else IO.unit
+                                            val startupRemoteRecovery: IO[Unit] = IO.unit
                                             // 台账 #896（交通引导员制 2026-10-26）：合并队列
                                             // 重启对账 boot sweep——账本落盘持久，重启不清零；
                                             // 开放成员逐条对账（已并 → 关账 merged + 现场回收 +
@@ -1898,8 +1871,8 @@ object GatewayMain extends IOApp:
                                             // 无 TTL 不过期——2026-09-07 裁定，死亡现场保留待上层裁决；
                                             // Node 运行本身不设超时）。周期给所有已挂载 ProjectActor
                                             // 发 TtlTick；无项目时空转。
-                                            val projectTtlScanner: IO[Unit] =
-                                              nebflow.core.project.ProjectActor.ttlScanner(30.seconds).start.void
+                                            // TTL 扫描（TtlTick）已随 #5195 节点引擎退役删除（零动作）。
+                                            val projectTtlScanner: IO[Unit] = IO.unit
                                             // delegate 作用域宿主扫描器已随节点引擎退役删除。
                                             // 宿主睡眠/唤醒感知（hostresume 批 2026-09-22，设计卡 §4 #3；
                                             // D-2 默认 true + kill-switch：`nebflow.wake.sense.enabled=false`

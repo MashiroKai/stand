@@ -329,6 +329,30 @@ object FreezeDisplay:
       "refresh) also retries it immediately once — or wake it now"
 
   /**
+   * #5248 format-rejected 呈现分流（author ruling 2026-12-17 23:03）：
+   *   - 可机械修复子型（tool_call_id 配对失配 / 图片数量超限）：引擎会先修历史再重试，
+   *     有次数上限与递增间隔；也可以现在点「唤醒」或换模型。
+   *   - 不可修子型：请求形状被拒是确定性的（等待 / 原样唤醒不会好），必须给人可照做的
+   *     最小三步——看错误原文、点「唤醒」重试或换模型 / 取消任务。
+   * 这两组文案替换旧 [[InfraHintZh]]/[[InfraHintEn]] 对 format-rejected 的误导承诺
+   * （「供应商恢复后自动续跑」对 400 请求形状错误不成立）。
+   */
+  val FormatRepairHintZh: String =
+    "请求形状被拒（tool_call_id 配对失配 / 图片数量超限）——引擎自动修复历史后重试（有次数上限与递增间隔）；" +
+      "也可以现在点「唤醒」或换模型"
+
+  val FormatRepairHintEn: String =
+    "the request was rejected on shape (tool_call_id pairing mismatch / too many images) — the engine repairs " +
+      "the history and retries (capped attempts with growing gaps); you can also wake it now or switch models"
+
+  val FormatNoAutoHintZh: String =
+    "请求形状被拒且无法自动修复——请查看错误原文；点「唤醒」重试、换模型，或取消任务"
+
+  val FormatNoAutoHintEn: String =
+    "the request was rejected on shape and cannot be auto-repaired — see the error text; wake it to retry, " +
+      "switch models, or cancel the task"
+
+  /**
    * **配额耗尽取消**的动作说明（frozen-wake follow-up 批 2026-12-14 · 作者裁定③
    * 「因额度耗尽被取消的任务，换 provider 后自动续跑」改判词）：额度不会自己长回来，
    * 但作者的**路由变更**（切 provider / 保存配置 / 会话模型胶囊）就是「换到有额度的
@@ -499,8 +523,19 @@ object FreezeDisplay:
    * 判定。快照/工具面只有线值、没有 `FreezeReason` 对象，是这条腿的唯一入口。
    * 未知/空线值**不承诺自动恢复**（冻结着却记不下原因 ⇒ 只能人去确认）。
    */
-  def ofWire(wire: String, resumeAt: Option[Long] = None, now: Long = System.currentTimeMillis()): FreezeDisplay =
+  def ofWire(
+    wire: String,
+    resumeAt: Option[Long] = None,
+    now: Long = System.currentTimeMillis(),
+    detail: String = ""
+  ): FreezeDisplay =
     val w = Option(wire).getOrElse("").trim
+    val diagnosticText =
+      val d = Option(detail).getOrElse("").trim
+      if d.nonEmpty then d
+      else
+        val idx = w.indexOf('[')
+        if idx >= 0 then w.substring(idx + 1).stripSuffix("]") else ""
     if w.startsWith("delegate-frozen") then
       // 诊断后缀（`engine-fault[trigger=…; errorType=…; …]`，补详批写入）只归审计面：
       // 码词与族判定一律读 `[` 之前的**裸原因码**，短名标签不得被诊断正文污染；
@@ -548,6 +583,29 @@ object FreezeDisplay:
           QuotaHintZh,
           QuotaHintEn
         )
+      else if code == "llm-failure" && nebflow.shared.FormatRepairText.isFormatRejected(diagnosticText) then
+        if nebflow.shared.FormatRepairText.isRepairable(diagnosticText) then
+          FreezeDisplay(
+            FreezeKind.NeedsHuman,
+            w,
+            needsHuman = true,
+            autoRecoverable = true,
+            s"已冻结 · $label（待你处理 · 可自动修复并重试）",
+            s"Frozen — $labelEn (waiting for you · auto-repairs the history and retries)",
+            FormatRepairHintZh,
+            FormatRepairHintEn
+          )
+        else
+          FreezeDisplay(
+            FreezeKind.NeedsHuman,
+            w,
+            needsHuman = true,
+            autoRecoverable = false,
+            s"已冻结 · $label（需处理 · 请求形状被拒，无法自动修复）",
+            s"Frozen — $labelEn (needs you · request shape rejected, cannot auto-repair)",
+            FormatNoAutoHintZh,
+            FormatNoAutoHintEn
+          )
       else if isInfraReasonCode(code) then
         FreezeDisplay(
           FreezeKind.NeedsHuman,
@@ -701,6 +759,7 @@ enum AgentStreamEvent:
     model: Option[String] = None
   )
   case CompactStart(mode: String, inputTokens: Option[Int], threshold: Option[Int])
+
   // 2026-09-15 作者令：压缩不再落 report ⇒ `reportPath` 字段随生成链删除
   // （此前由 AgentActor 从 archive.reportPath 填入，UI 据此显示「report: xxx.md」）。
   // 刀二（2026-10-28 无感压缩批·彻底零痕迹）：完成卡停渲染，唯一可见例外 =
@@ -1032,5 +1091,14 @@ case class AgentError(
    * 从中性化包装的详情猜族（中性化之后正文里没有原始错误，猜必 None）。缺省 None =
    * 未分类/非 LLM 类（旧形态，行为零变化）。
    */
-  failureFamily: Option[String] = None
+  failureFamily: Option[String] = None,
+  /**
+   * #5248 — sanitized, single-line raw provider error excerpt for format-rejected
+   * failures (requirement ③: the frozen detail must keep the de-identified 400
+   * text so `FormatRepair` can read `tool_call_id` / `limit of M`). Written at the
+   * AgentProcessing fatal path (`FormatRepair.rawExcerptOf`), carried through
+   * `upstreamError` copies into `BackoffSupervisor.freezeAndHold`. None = leave
+   * the legacy detail untouched.
+   */
+  failureExcerpt: Option[String] = None
 )
