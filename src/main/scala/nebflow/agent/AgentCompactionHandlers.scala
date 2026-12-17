@@ -123,7 +123,8 @@ private[agent] object AgentCompactionHandlers:
     state: AgentState,
     replyTo: Option[ActorRef[AgentEvent]],
     stage: Int,
-    mode: String
+    mode: String,
+    overflowTriggered: Boolean = false
   ): CompactionJob =
     state.pendingCompaction match
       case Some(j) => j.copy(fallbackStage = stage)
@@ -136,7 +137,8 @@ private[agent] object AgentCompactionHandlers:
           true,
           None,
           CompactionPhase.Compact,
-          stage
+          stage,
+          overflowTriggered
         )
 
   private def resendCompactTurn(
@@ -444,7 +446,7 @@ private[agent] object AgentCompactionHandlers:
     else if state.compactionFailures >= CompactConfig().circuitBreakerMax then
       // Breaker open: skip the full-history L0 request (would 400 again) and go
       // straight to the L1 slim rung.
-      val job = ladderJob(state, replyTo, 0, "full")
+      val job = ladderJob(state, replyTo, 0, "full", overflowTriggered = overflow)
       val seeded = state.withPendingCompaction(Some(job))
       tryAdvanceCompactionLadder(
         agentDef,
@@ -459,7 +461,18 @@ private[agent] object AgentCompactionHandlers:
         case Some(beh) => IO.pure(beh)
         case None => handleCompactTerminalFailure(agentDef, resources, depth, parentRef, state, err)
       }
-    else startDirectCompaction(agentDef, resources, depth, parentRef, state, replyTo, processingFn, "full")
+    else
+      startDirectCompaction(
+        agentDef,
+        resources,
+        depth,
+        parentRef,
+        state,
+        replyTo,
+        processingFn,
+        "full",
+        overflowTriggered = true
+      )
 
   // ============================================================
   // Empty summary text (thinking-only) — P0-1, 2026-12-12
@@ -733,7 +746,18 @@ private[agent] object AgentCompactionHandlers:
       stopReason.equalsIgnoreCase("length")
     if isContextError then
       logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "context-exceeded", s"stopReason=$stopReason")
-      if state.pendingCompaction.isDefined || state.compactionFailures >= CompactConfig().circuitBreakerMax then
+      val overflowCapExhausted =
+        state.pendingCompaction.isEmpty &&
+          state.overflowCompactionRounds >= CompactConfig().overflowCompactionMaxRounds
+      if state.pendingCompaction.isDefined || state.compactionFailures >= CompactConfig().circuitBreakerMax ||
+        overflowCapExhausted
+      then
+        val contextErrorMessage =
+          if overflowCapExhausted then ContextOverflow.compactionCapExhaustedMessage(state.overflowCompactionRounds)
+          else
+            "Context window exceeded and compaction is unavailable — the history is likely too large " +
+              "or contains undecodable images. The session can continue after trimming attachments " +
+              "or sending a shorter message (it remains resumable from its checkpoint)."
         finishTurn(
           agentDef,
           resources,
@@ -743,9 +767,8 @@ private[agent] object AgentCompactionHandlers:
           replyTo,
           // 作者令 2026-12-16 00:40：不得再把用户推向「新建会话」死路——给出可操作
           // 指引；本会话历史仍可从 checkpoint 继续（发送下一条消息或移除大附件即可）。
-          "Context window exceeded and compaction is unavailable — the history is likely too large " +
-            "or contains undecodable images. The session can continue after trimming attachments " +
-            "or sending a shorter message (it remains resumable from its checkpoint).",
+          // #5274：达到溢出压缩轮次上限时改给中英可行动文案（不出现 HTTP 码/类名）。
+          contextErrorMessage,
           None,
           None,
           textAlreadyStreamed = false,
@@ -760,7 +783,8 @@ private[agent] object AgentCompactionHandlers:
           state,
           replyTo,
           (ad, r, d, p, s) => processing(ad, r, d, p, s),
-          "full"
+          "full",
+          overflowTriggered = true
         )
       end if
     else if isMaxTokens then

@@ -400,7 +400,13 @@ case class CompactionJob(
    * 2 = L2 emergencyClean + LLM summary; 3 = L3 mechanical degraded summary /
    * terminal. Default 0 keeps every existing construction site compatible.
    */
-  fallbackStage: Int = 0
+  fallbackStage: Int = 0,
+  /**
+   * #5274: true when this compaction job was triggered by a normal-turn
+   * context-overflow (including every rung of the ladder seeded by it). Used to
+   * count one completed overflow compaction round on CompactionComplete(Right).
+   */
+  overflowTriggered: Boolean = false
 )
 
 case class TurnContext(
@@ -778,7 +784,15 @@ case class CompactionState(
    * cannot re-enter the emergency clean loop after the cooldown. Cleared by a
    * succeeding clean (`belowTarget = true`) and by ResetSession.
    */
-  hardGuardExhaustedEstimate: Option[Int] = None
+  hardGuardExhaustedEstimate: Option[Int] = None,
+  /**
+   * #5274 overflow compaction loop cap: number of complete overflow-triggered
+   * compaction ladder rounds finished since the last successful normal LLM
+   * reply. Incremented on CompactionComplete(Right) for an overflow-triggered
+   * job; NOT cleared there (only a successful normal LLM reply or
+   * ResetSession / a new session clears it).
+   */
+  overflowCompactionRounds: Int = 0
 ):
 
   /** True while the current estimate is at or below the unsatisfiable clean's estimate. */
@@ -1235,6 +1249,7 @@ extension (s: AgentState)
   def recentMessageIds: List[String] = s.session.recentMessageIds
   def pendingCompaction: Option[CompactionJob] = s.compaction.pendingJob
   def compactionFailures: Int = s.compaction.compactionFailures
+  def overflowCompactionRounds: Int = s.compaction.overflowCompactionRounds
   def compactionTextRetries: Int = s.compaction.textRetries
   def lastCompactionFailureAt: Long = s.compaction.lastCompactionFailureAt
   def latestUsage: Option[TokenUsage] = s.compaction.latestUsage
@@ -1397,6 +1412,10 @@ extension (s: AgentState)
 
   def withCompactionFailures(failures: Int): AgentState =
     s.copy(compaction = s.compaction.copy(compactionFailures = failures))
+
+  /** #5274 overflow compaction round counter (persisted across CompactionComplete(Right)). */
+  def withOverflowCompactionRounds(rounds: Int): AgentState =
+    s.copy(compaction = s.compaction.copy(overflowCompactionRounds = rounds))
 
   /** 摘要相位 thinking-only 重试计数（P0-1；作业内有效，见 [[CompactionState.textRetries]]）。 */
   def withCompactionTextRetries(count: Int): AgentState =
