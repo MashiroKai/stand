@@ -373,6 +373,43 @@ class MailProjectTriggerDemolitionSpec extends FunSuite:
       ProjectRuntimeRegistry.clear
     end try
 
+  // ── 5b. chainId 非法 + project:（地址种类先于 chainId 校验）──
+
+  test("invalid chainId + project:<mounted> => the project-address refusal wins (address kind before chainId)"):
+    val ws = tempRoot / "ws-demo-chain"
+    os.makeDir.all(ws)
+    val system = ActorSystem(s"mail-demo-chain-${java.util.UUID.randomUUID().toString.take(6)}")
+    try
+      val program =
+        for
+          record <- Ref.of[IO, List[ProjectActor.ProjectCommand]](Nil)
+          resources <- mkResources(system)
+          _ <- mountWithRecordingActor("demo-chain", ws, system, resources, record)
+          entriesBefore <- IO.delay(ledgerEntryCount())
+          res <- MailTool.call(
+            JsonObject(
+              "address" -> Json.fromString("project:demo-chain"),
+              "message" -> Json.fromString("with an unknown chain"),
+              "chainId" -> Json.fromString("chain-does-not-exist")
+            ),
+            ctx(system)
+          )
+          _ <- IO.sleep(100.millis)
+          _ <- system.stopAll.handleErrorWith(_ => IO.unit)
+        yield (res, record, entriesBefore)
+
+      val (res, record, entriesBefore) = program.unsafeRunSync()
+      assertDemolished(res, record, entriesBefore)
+      assert(
+        res.left.exists(_.message.contains(MailTool.ErrProjectTriggerUnsupported)) &&
+          !res.left.exists(_.message.contains("chain-does-not-exist")),
+        s"address-kind refusal must precede chainId validation, got: $res"
+      )
+    finally
+      system.stopAll.handleErrorWith(_ => IO.unit).unsafeRunSync()
+      ProjectRuntimeRegistry.clear
+    end try
+
   // ── 6. 台账原语面守卫（承接原 MailAutoCreateTaskChainSpec 的两个 guard）──
 
   test(
