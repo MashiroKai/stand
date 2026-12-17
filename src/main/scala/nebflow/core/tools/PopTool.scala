@@ -729,7 +729,7 @@ Example (URL): {"filePath": "https://example.com"}"""
             describe(path),
             size = Some(size),
             ext = Some(ext),
-            itemType = Some(nebflow.core.workspace.FileTypeRegistry.detect(ext).itemType)
+            itemType = Some(nebflow.core.plugin.PluginRegistry.detectItemCached(ext).itemType)
           )
         )
     catch

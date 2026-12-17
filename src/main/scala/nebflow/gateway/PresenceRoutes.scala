@@ -2648,20 +2648,83 @@ private[gateway] object PresenceRoutes:
             .get("scope")
             .map(_.trim.toLowerCase)
             .filter(_.nonEmpty)
+          // M1（配置 §2.1 Q1 裁定）：`face=agent|canvas` 按能力面筛选；旧 `type/kind`
+          // 查询参数保持旧义（manifest `type` ∈ project|bot），不改语义。
+          val faceFilter = req.params
+            .get("face")
+            .map(_.trim.toLowerCase)
+            .filter(_.nonEmpty)
           for
             (plugins, rejected) <- nebflow.core.plugin.PluginRegistry.listWithRejected()
             byType = typeFilter match
               case Some(t) => plugins.filter(_.pluginType.wireName.equalsIgnoreCase(t))
               case None => plugins
-            filtered = scopeFilter match
-              case Some(s) => byType.filter(p => nebflow.core.plugin.PluginRegistry.scopeOf(p).equalsIgnoreCase(s))
+            byFace = faceFilter match
+              case Some(f) => byType.filter(_.kind.contains(f))
               case None => byType
+            filtered = scopeFilter match
+              case Some(s) => byFace.filter(p => nebflow.core.plugin.PluginRegistry.scopeOf(p).equalsIgnoreCase(s))
+              case None => byFace
             entries = filtered.sortBy(_.name).map(nebflow.core.plugin.PluginRegistry.approvalManifest)
             rejectedEntries = rejected.sortBy(_._1).map { case (n, r) =>
               Json.obj("name" -> n.asJson, "reason" -> r.asJson)
             }
-            result <- Ok(Json.obj("plugins" -> entries.asJson, "rejected" -> rejectedEntries.asJson))
+            result <- Ok(
+              Json.obj(
+                "plugins" -> entries.asJson,
+                "rejected" -> rejectedEntries.asJson,
+                "viewerPrefs" -> Json.obj(
+                  "openWith" -> nebflow.core.plugin.PluginViewerPrefs.openWithTable.asJson
+                )
+              )
+            )
           yield result
+        }
+
+      // POST /plugins/:name/viewers/:viewerId/toggle — M1 Canvas 查看器开关
+      // （`nebflow.json → plugins.viewerPrefs.enabled.<plugin>.<viewer>`；关 = 不参与
+      // 匹配，回落下一优先级 / 内置查看器）。body `{enabled?: bool}` 缺省 = 取反。
+      case req @ POST -> Root / "plugins" / pluginName / "viewers" / viewerId / "toggle" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { body =>
+            val enabledOpt = body.toOption.flatMap(_.hcursor.get[Boolean]("enabled").toOption)
+            nebflow.core.plugin.PluginViewerPrefs.setViewerEnabled(pluginName, viewerId, enabledOpt).flatMap {
+              case Left(err) => BadRequest(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
+              case Right(on) =>
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "plugin" -> pluginName.asJson,
+                    "viewer" -> viewerId.asJson,
+                    "enabled" -> on.asJson
+                  )
+                )
+            }
+          }
+        }
+
+      // POST /plugins/viewer-prefs/open-with — 「用其他方式打开」记忆（按扩展名）。
+      // body `{ext: ".gds", viewer: "builtin" | "<plugin>/<viewerId>"}`；`viewer` 空 /
+      // `clear:true` = 清除记忆（回到默认优先级链）。
+      case req @ POST -> Root / "plugins" / "viewer-prefs" / "open-with" =>
+        withAuth(req) {
+          req.as[Json].attempt.flatMap { body =>
+            val jsonOpt = body.toOption
+            val ext = jsonOpt.flatMap(_.hcursor.get[String]("ext").toOption).map(_.trim).filter(_.nonEmpty)
+            val viewerOpt = jsonOpt.flatMap(_.hcursor.get[Option[String]]("viewer").toOption.flatten).map(_.trim).filter(_.nonEmpty)
+            val clear = jsonOpt.exists(_.hcursor.get[Boolean]("clear").toOption.contains(true))
+            nebflow.core.plugin.PluginViewerPrefs.setOpenWith(ext.getOrElse(""), if clear then None else viewerOpt).flatMap {
+              case Left(err) => BadRequest(Json.obj("ok" -> false.asJson, "error" -> err.asJson))
+              case Right(choice) =>
+                Ok(
+                  Json.obj(
+                    "ok" -> true.asJson,
+                    "ext" -> ext.getOrElse("").asJson,
+                    "openWith" -> choice.asJson
+                  )
+                )
+            }
+          }
         }
 
       // ── dynload-layer2 第二层：agent 自选插件挂载（作者令三连 02:22 两层 / 08:12

@@ -7080,3 +7080,50 @@ body.mobile-layer .office-open-wrap .project-open-split {
   border-radius: var(--ds-radius-badge);
   padding: 3px 0;
 }
+
+/* ── 插件查看器宿主 + 十六进制回落（插件系统 SPEC M1）────────────────────
+   插件 viewer 的 srcdoc 沙箱 iframe 占满 pane；十六进制预览为二进制未知类型的
+   只读回落面（文本阅读 → 十六进制 → 下载三档中的第三档载体）。 */
+.plugin-viewer-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+}
+.canvas-hex-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ds-radius-chip);
+  background: var(--color-surface);
+}
+.canvas-hex-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-1h) var(--ds-space-3);
+  border-bottom: 1px solid var(--color-border);
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-text-muted);
+}
+.canvas-hex-download {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.canvas-hex-download:hover {
+  text-decoration: underline;
+}
+.canvas-hex-dump {
+  margin: 0;
+  padding: var(--ds-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  font: 400 var(--ds-fs-meta) ui-monospace, SFMono-Regular, Consolas, monospace;
+  line-height: 1.5;
+  color: var(--color-text);
+  white-space: pre;
+}
