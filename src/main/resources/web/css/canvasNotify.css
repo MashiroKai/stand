@@ -245,16 +245,19 @@
 .live-banner-dot.dot-human { background: rgb(var(--sapphire)); }
 .live-banner-dot.dot-off { background: var(--ds-danger-icon); }
 .live-banner-watch {
+  border-radius: var(--ds-radius-pill);
   background: var(--color-surface);
   color: var(--color-text-dim);
   border: 1px solid var(--color-border);
 }
 .live-banner-human {
+  border-radius: var(--ds-radius-pill);
   background: rgb(var(--sapphire) / 0.14);
   color: rgb(var(--sapphire));
   border: 1px solid rgb(var(--sapphire) / 0.25);
 }
 .live-banner-disconnected {
+  border-radius: var(--ds-radius-pill);
   background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
   color: var(--color-danger);
   border: 1px solid color-mix(in srgb, var(--color-danger) 32%, transparent);

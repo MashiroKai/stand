@@ -98,6 +98,7 @@
 .nf-de-review {
   position: absolute;
   inset: 0;
+  border-radius: var(--ds-radius-none);
   z-index: 6;
   box-sizing: border-box;
   display: flex;

@@ -922,6 +922,7 @@ body.mobile-layer .input-recovery-btn {
   letter-spacing: -0.04em;
 }
 .att-upload-error {
+  border-radius: var(--ds-radius-chip);
   border-color: var(--status-error-icon, var(--color-error));
 }
 .att-retry-btn {
@@ -2222,6 +2223,7 @@ body.mobile-layer #input-bar.composer-has-chips {
   margin-left: auto; /* 吃掉剩余空间 ⇒ 恒贴保留带右缘（= 发送键右缘） */
   height: var(--nf-conc-h);
   padding: 0 var(--ds-space-2);
+  border-radius: var(--nf-conc-r-pill, var(--ds-radius-pill));
   max-width: 168px;
   white-space: nowrap;
   overflow: hidden; /* 超长标签静默收边（全文见 title 属性）；不写 text-overflow

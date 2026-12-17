@@ -1240,6 +1240,7 @@ body.mobile-layer .bot-subpage-scroll {
   min-height: var(--set-row-h, 44px);
   padding: var(--set-row-pad-y) var(--set-row-pad-x);
   border: none;
+  border-radius: var(--ds-radius-button);
   background: transparent;
   color: var(--color-danger, #ef4444);
   font-family: inherit;

@@ -21,6 +21,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
+  border-radius: var(--ds-radius-input) var(--ds-radius-input) var(--ds-radius-none) var(--ds-radius-none);
   border-bottom: 1px solid var(--color-border-subtle, var(--color-border));
   background: var(--color-surface);
   flex-shrink: 0;

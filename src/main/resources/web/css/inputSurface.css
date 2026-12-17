@@ -217,6 +217,7 @@ body.mobile-layer .mobile-page[data-page="todo-apple-item"] .ta-notes,
   background-repeat: no-repeat;
 }
 :where(select) option {
+  border-radius: var(--ds-radius-badge);
   background-color: var(--color-modal-bg, var(--surface));
   color: var(--color-text, var(--text));
 }

@@ -43,6 +43,7 @@ body.mobile-layer .fm-conv-row.conv-swipe-item > .conv-swipe-content {
 
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-swiping .conv-swipe-content,
 :is(.fm-conv-row, .fm-row).conv-swipe-item.is-open .conv-swipe-content {
+  border-radius: inherit;
   background: var(--color-bg);
   border-top-right-radius: var(--ds-radius-none);
   border-bottom-right-radius: var(--ds-radius-none);
@@ -100,31 +101,37 @@ body.mobile-layer .fm-conv-row.conv-swipe-item > .conv-swipe-content {
 }
 
 .conv-swipe-btn-read {
+  border-radius: var(--ds-radius-none);
   background: rgb(var(--accent-agent-light));
   min-width: 82px;
 }
 
 .conv-swipe-btn-hide {
+  border-radius: var(--ds-radius-none);
   background: var(--color-text-dim);
   min-width: 72px;
 }
 
 .conv-swipe-btn-restore {
+  border-radius: var(--ds-radius-none);
   background: rgb(var(--accent-agent-light));
   min-width: 72px;
 }
 
 .conv-swipe-btn-delete {
+  border-radius: var(--ds-radius-none);
   background: var(--color-danger);
   min-width: 68px;
 }
 
 .conv-swipe-btn-cancel {
+  border-radius: var(--ds-radius-none);
   background: var(--color-text-dim);
   min-width: 72px;
 }
 
 .conv-swipe-btn-confirm-del {
+  border-radius: var(--ds-radius-none);
   background: var(--color-danger);
   min-width: 112px;
   font-weight: 600;
@@ -184,6 +191,7 @@ html[data-theme="dark"] .conv-swipe-btn-confirm-del {
 .conv-delete-confirm-overlay {
   position: fixed;
   inset: 0;
+  border-radius: var(--ds-radius-none);
   z-index: 12000;
   display: flex;
   align-items: center;
@@ -237,12 +245,14 @@ html[data-theme="dark"] .conv-swipe-btn-confirm-del {
 }
 
 .conv-delete-confirm-btn-cancel {
+  border-radius: var(--ds-radius-button);
   background: var(--glass-control-bg, rgba(128, 128, 128, 0.12));
   border-color: var(--glass-control-border, rgba(128, 128, 128, 0.22));
   color: var(--color-text);
 }
 
 .conv-delete-confirm-btn-danger {
+  border-radius: var(--ds-radius-button);
   background: var(--color-danger);
   color: #ffffff;
 }

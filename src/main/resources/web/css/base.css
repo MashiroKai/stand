@@ -897,6 +897,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   flex: 0 0 auto;
 }
 .nf-uicard-col-right .nf-uicard-points li::before {
+  border-radius: 50%;
   background: var(--text-sub);
 }
 
@@ -1043,6 +1044,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   color: var(--text-sub);
 }
 .nf-link-chip-pending {
+  border-radius: var(--ds-radius-pill);
   border-style: dashed;
 }
 .nf-link-chip-pending .nf-link-chip-title {
@@ -1187,6 +1189,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   word-break: break-all;
 }
 .nf-link-card-pending {
+  border-radius: var(--radius-inner);
   border-style: dashed;
   background: var(--box);
 }
@@ -1237,6 +1240,7 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   text-decoration: none;
 }
 .nf-source-item-highlight {
+  border-radius: var(--ds-radius-input);
   background: var(--accent-soft);
 }
 .nf-source-num {

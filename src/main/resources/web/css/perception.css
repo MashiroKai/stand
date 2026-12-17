@@ -48,7 +48,7 @@ html[data-theme="dark"] #perception-panel {
   background: var(--st-etched-bg); margin-bottom: var(--ds-space-1h); overflow: hidden;
 }
 .pp-entry-head {
-  display: flex; align-items: center; gap: var(--st-row-gap); width: 100%; padding: var(--st-row-pad);
+  border-radius: var(--st-radius-card, var(--ds-radius-card-md)); display: flex; align-items: center; gap: var(--st-row-gap); width: 100%; padding: var(--st-row-pad);
   border: none; background: transparent; font: inherit; color: inherit; cursor: pointer;
   text-align: left; transition: background .15s;
 }
