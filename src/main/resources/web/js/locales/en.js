@@ -901,6 +901,14 @@ export default {
   // Hard-recovery P7 (2026-09-07): labels mirror the action the backend actually performed
   'manage.stuckHardAbort': 'Stuck · force-aborting',
   'manage.stuckFailed': 'Stuck · needs manual attention (progress saved)',
+  // #5247 (stuck auto-exit): auto-restart / freeze / notice-only when no adjudication card was raised
+  'manage.stuckFrozen': 'Stuck · frozen — needs manual attention',
+  'manage.stuckInconclusive': 'Stuck · progress unclear — notified only',
+  'manage.stuckCannotRestart': 'Stuck · cannot auto-restart — notified only',
+  // #5247 notice-card copy (WS stuckAutoNotice frame): placeholders {task} {tool} {secs} {restarts} {wake} {reason}
+  'stuckNotice.frozenText': 'Task {task} is stuck in tool call {tool} for {secs}s; {restarts} auto-restart(s) produced no progress, so it is now frozen (not failed; state kept). Action needed: inspect why {tool} never returns, then wake {wake} or use the panel Wake button, or cancel and re-delegate.',
+  'stuckNotice.inconclusiveText': 'Task {task} is stuck in tool call {tool} for {secs}s, but this tool has no progress signal, so progress cannot be judged — not auto-restarted. Action needed: inspect the task and decide whether to restart it manually.',
+  'stuckNotice.cannotRestartText': 'Task {task} is stuck in tool call {tool} for {secs}s, but it cannot be auto-restarted: {reason}. Action needed: inspect the task and handle it manually.',
   // Sub-Agents panel (2026-08-25 subagents-panel spec) — state labels + empty state
   'subagents.header': 'Sub-agents · {count}',
   // Row-level delete / restore round buttons (author ruling 2026-11-26 17:09: no history

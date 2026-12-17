@@ -881,6 +881,14 @@ export default {
   // Hard-recovery P7（2026-09-07）：标签与后端真实执行的动作一一对应
   'manage.stuckHardAbort': '卡死 · 正在强制中断',
   'manage.stuckFailed': '卡死 · 需人工处理（进度已保存）',
+  // #5247（stuck 自动出口）：无裁决卡挂出时的自动重启 / 冻结 / 仅通知
+  'manage.stuckFrozen': '卡死 · 已冻结待人工处理',
+  'manage.stuckInconclusive': '卡死 · 无法判定进度，仅通知',
+  'manage.stuckCannotRestart': '卡死 · 无法自动重启，仅通知',
+  // #5247 通知卡文案（WS stuckAutoNotice 帧）：占位符 {task} {tool} {secs} {restarts} {wake} {reason}
+  'stuckNotice.frozenText': '任务 {task} 卡在工具调用 {tool}（已持续 {secs}s），已自动重启 {restarts} 次仍无进展，现冻结（非失败，状态保留）。需要你：排查 {tool} 为何不返回，然后唤醒 {wake} 或面板唤醒，必要时取消并重新委派。',
+  'stuckNotice.inconclusiveText': '任务 {task} 卡在工具调用 {tool}（已持续 {secs}s），该工具没有进度信号，无法判断是否仍在运行，未自动重启。需要你：检查该任务并决定是否手动重启。',
+  'stuckNotice.cannotRestartText': '任务 {task} 卡在工具调用 {tool}（已持续 {secs}s），但无法自动重启：{reason}。需要你：检查该任务并手动处理。',
   // Sub-Agents 面板（2026-08-25 subagents-panel spec）——状态标签与空态
   'subagents.header': '子智能体 · {count}',
   // 行级删除／恢复圆钮（作者令 2026-11-26 17:09：面板不再有历史折叠态；每条右边

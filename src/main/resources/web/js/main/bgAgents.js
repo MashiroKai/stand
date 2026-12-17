@@ -2645,7 +2645,13 @@ export function bgTaskRowHtml(id, info, opts = {}) {
           ? t('manage.stuckHardAbort')
           : info.stuck.action === 'failed'
             ? t('manage.stuckFailed')
-            : t('manage.stuck', { secs: info.stuck.idleSecs ?? '' });
+            : info.stuck.action === 'frozen'
+              ? t('manage.stuckFrozen')
+              : info.stuck.action === 'inconclusive'
+                ? t('manage.stuckInconclusive')
+                : info.stuck.action === 'cannot-restart'
+                  ? t('manage.stuckCannotRestart')
+                  : t('manage.stuck', { secs: info.stuck.idleSecs ?? '' });
       const stuckDetail = String(info.frozenDetail || info.stuck.reason || '');
       return '<span class="bg-task-stuck" role="alert"' + (stuckDetail ? ' title="' + escapeHtml(stuckDetail) + '"' : '') + '>'
         + statusIcon('timer-off', 11, 'st-err')

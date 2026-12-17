@@ -1265,6 +1265,19 @@ object GatewayMain extends IOApp:
                                                 .flatMap { hubRef =>
                                                   sharedResources.interactionHubRef.set(Some(hubRef)) *>
                                                     sharedResources.pendingAskClearRef.set(Some(pendingAskClearFn)) *>
+                                                    // #5247：挂起裁决卡/pending ask 查询面（stuck 自动出口先问
+                                                    // 这里：有卡在场 ⇒ 继续等人，不自动越过人工裁决）。
+                                                    sharedResources.pendingAdjudicationRef.set(
+                                                      Some((sid: String) =>
+                                                        pendingAskLedger
+                                                          .load()
+                                                          .map(
+                                                            _.exists(e =>
+                                                              e.sourceSession == sid || e.rootSessionId == sid
+                                                            )
+                                                          )
+                                                      )
+                                                    ) *>
                                                     // kill-gate P2：转人工卡的装配（复用 InteractionHub；
                                                     // 卡号 = requestId，hub 落 Answered 时记进已答卡台账）。
                                                     IO(

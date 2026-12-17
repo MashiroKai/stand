@@ -453,6 +453,10 @@ const TERMINAL_MSG_TYPES = new Set([
   'frozen', 'resumed', 'agentFrozen', 'agentResumed',
   'errorEscalated', // error-recovery escalation → parent/user decision card
   'taskStuck', // sub-agent management panel (2026-08-22): stuck visibility for any session
+  // #5247：stuck 自动出口通知帧（frozen 超预算冻结 / inconclusive 拿不准仅通知 /
+  // cannot-restart 自动重启被拒）——sessionId = 被处理的 delegate 自身，往往不是用户
+  // 正在看的会话；不入门面过滤集会被入口过滤器静默丢弃（taskStuck 同律先例）。
+  'stuckAutoNotice',
   // 子代理/父会话生命周期状态帧（sessionId = 委派子会话自身 / 持有积压的父会话，
   // 往往不是用户正在看的会话）——不入门面过滤集就会被入口过滤器静默丢弃，
   // 处理器饥饿。taskStuck 同律先例。
