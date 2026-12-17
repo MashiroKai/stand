@@ -807,6 +807,7 @@ private[gateway] object ProjectsRoutes:
       //             gateTier,acceptCheck,mergeOnComplete},
       //             numbers:{branches,worktrees,readAt}（数字 = git 实读快照）,
       //             branches:[本地分支名]（GitWorktrees.branchTips；非本机项目为空）,
+      //             currentBranch:当前 git 分支名或 null（GitWorktrees.currentBranch；未知/非 git 为 null）,
       //             gateCandidates:[{source,label,command}]（门禁候选，按来源；非本机项目为空）}
       // PUT /projects/<name>/delivery-config  body {expectedVersion, mode?, developmentLine?,
       //   integrationLine?, acceptCheck?, protectedTargets?} → 200 {saved:true, config} /
@@ -831,11 +832,12 @@ private[gateway] object ProjectsRoutes:
                   "readAt" -> java.time.Instant.now().toString.asJson
                 )
                 val branches = DeliveryConfigHints.branchNamesFor(project, ws)
+                val currentBranch = nebflow.core.GitWorktrees.currentBranch(wsock)
                 val gateCandidates = DeliveryConfigHints.gateCandidatesFor(project, ws)
-                (config, numbers, branches, gateCandidates)
+                (config, numbers, branches, currentBranch, gateCandidates)
               }.flatMap {
-                case (Left(err), _, _, _) => Conflict(Json.obj("error" -> err.asJson))
-                case (Right(config), numbers, branches, gateCandidates) =>
+                case (Left(err), _, _, _, _) => Conflict(Json.obj("error" -> err.asJson))
+                case (Right(config), numbers, branches, currentBranch, gateCandidates) =>
                   Ok(
                     Json.obj(
                       "config" -> Json.obj(
@@ -850,6 +852,7 @@ private[gateway] object ProjectsRoutes:
                       ),
                       "numbers" -> numbers,
                       "branches" -> branches.asJson,
+                      "currentBranch" -> currentBranch.asJson,
                       "gateCandidates" -> gateCandidates.map { c =>
                         Json.obj(
                           "source" -> c.source.asJson,

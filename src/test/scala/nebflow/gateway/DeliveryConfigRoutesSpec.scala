@@ -149,6 +149,8 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
         val branches = body.hcursor.downField("branches").as[List[String]].getOrElse(Nil)
         assert(branches.contains("feat/base"), body.toString)
         assert(branches.contains("release-1"), body.toString)
+        val headBranch = os.proc("git", "rev-parse", "--abbrev-ref", "HEAD").call(cwd = repo).out.text().trim
+        assertEquals(body.hcursor.get[String]("currentBranch").toOption, Some(headBranch), body.toString)
         val numBranches = body.hcursor.downField("numbers").get[Int]("branches").toOption.getOrElse(-1)
         assertEquals(branches.size, numBranches, body.toString)
         val cands = body.hcursor.downField("gateCandidates").as[List[Json]].getOrElse(Nil)

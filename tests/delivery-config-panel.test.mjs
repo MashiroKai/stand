@@ -40,9 +40,10 @@ const REAL_GATE_CANDIDATES = [
 ];
 
 /** 动态打桩：GET/PUT delivery-config 走有状态路由（后注册的路由先命中）。
- *  @param {{branches?: string[], gateCandidates?: Array<{source:string,label:string,command:string}>, putLog?: any[]}} [extra] */
+ *  @param {{branches?: string[], currentBranch?: string|null, gateCandidates?: Array<{source:string,label:string,command:string}>, putLog?: any[]}} [extra] */
 async function stubDeliveryConfig(page, policy, extra = {}) {
   const branches = extra.branches ?? REAL_BRANCHES;
+  const currentBranch = extra.currentBranch ?? null;
   const gateCandidates = extra.gateCandidates ?? REAL_GATE_CANDIDATES;
   const putLog = extra.putLog ?? [];
   await page.route('**/api/projects/stand/delivery-config', async (route) => {
@@ -55,6 +56,7 @@ async function stubDeliveryConfig(page, policy, extra = {}) {
           config: { ...policy, acceptCheck: policy.acceptCheck || null },
           numbers: REAL_NUMBERS,
           branches,
+          currentBranch,
           gateCandidates,
         }),
       });
@@ -299,6 +301,88 @@ test.after(async () => browser.close());
     assert.equal(putLog[0].developmentLine, 'release-1');
     assert.equal(putLog[0].integrationLine, 'feat/base');
     assert.equal(putLog[0].mode, 'A');
+    await s.close();
+  });
+
+  test('当前分支默认选中：配置未设基线/目标时默认选当前分支并标注，切换后保存生效', async () => {
+    const policy = makePolicy();
+    policy.developmentLine = '';
+    policy.integrationLine = '';
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: ['main', 'feat/base', 'release-1'], currentBranch: 'feat/base', gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    assert.equal(await page.locator('.dcp-branch-picker .stand-select-trigger').count(), 2);
+    assert.equal((await page.locator('#dcp-dev-line-trigger .stand-select-val').textContent()).trim(), 'feat/base');
+    assert.equal((await page.locator('#dcp-int-line-trigger .stand-select-val').textContent()).trim(), 'feat/base');
+
+    // 展开：当前分支项带「当前分支」标注且默认选中
+    await page.locator('#dcp-dev-line-trigger').click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    const currentOpt = page.locator('.stand-select-menu .stand-select-item[data-value="feat/base"]');
+    assert.equal(await currentOpt.count(), 1);
+    assert.equal(await currentOpt.getAttribute('aria-selected'), 'true');
+    assert.equal((await currentOpt.locator('.stand-select-item-desc').textContent()).trim(), '当前分支');
+
+    // 切到 release-1 → 触发胶囊显示新值；保存后 PUT 落盘（未改的目标字段保留默认当前分支）
+    await page.locator('.stand-select-menu .stand-select-item[data-value="release-1"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-dev-line-trigger .stand-select-val')?.textContent === 'release-1',
+      null, { timeout: 8000 }
+    );
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.equal(putLog[0].developmentLine, 'release-1');
+    assert.equal(putLog[0].integrationLine, 'feat/base');
+    assert.equal(policy.developmentLine, 'release-1');
+    assert.equal((await page.locator('#dcp-int-line-trigger .stand-select-val').textContent()).trim(), 'feat/base');
+    await s.close();
+  });
+
+  test('无本地分支时基线/目标仍是下拉选框（不退回文本输入），选「自定义…」才带输入框', async () => {
+    const policy = makePolicy();
+    policy.developmentLine = '';
+    policy.integrationLine = '';
+    const s = await createSession(browser, {
+      width: 1440, height: 900, colorScheme: 'light', baseURL: 'https://stand.test/',
+      apiStubs: { '/api/projects': { body: { projects: PROJECTS } } },
+    });
+    const { putLog } = await stubDeliveryConfig(s.page, policy, {
+      branches: [], currentBranch: null, gateCandidates: [],
+    });
+    await s.boot();
+    const { page } = s;
+    await openPanel(page);
+
+    assert.equal(await page.locator('.dcp-branch-picker .stand-select-trigger').count(), 2, 'still dropdowns without local branches');
+    assert.equal(await page.locator('#dcp-dev-line').count(), 0, 'no plain text branch input');
+    assert.equal(await page.locator('#dcp-int-line').count(), 0, 'no plain text branch input');
+    assert.equal((await page.locator('#dcp-dev-line-trigger .stand-select-val').textContent()).trim(), '选择分支');
+
+    await page.locator('#dcp-dev-line-trigger').click();
+    await page.waitForSelector('.stand-select-menu[role="listbox"]', { state: 'visible', timeout: 4000 });
+    assert.equal(await page.locator('.stand-select-menu .stand-select-item').count(), 1, 'only custom option');
+    await page.locator('.stand-select-menu .stand-select-item', { hasText: '自定义…' }).click();
+    await page.waitForSelector('#dcp-dev-line-custom', { state: 'visible', timeout: 4000 });
+    await page.locator('#dcp-dev-line-custom').fill('feat/manual');
+    await page.locator('#dcp-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#dcp-save')?.textContent === '保存' && !document.querySelector('#dcp-reject'),
+      null, { timeout: 8000 }
+    );
+    assert.equal(putLog.length, 1);
+    assert.equal(putLog[0].developmentLine, 'feat/manual');
     await s.close();
   });
 

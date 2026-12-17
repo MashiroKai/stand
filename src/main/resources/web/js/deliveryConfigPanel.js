@@ -71,12 +71,15 @@ function el(tag, attrs, ...children) {
   return node;
 }
 
-/** 服务端配置 → 面板草稿（输入框的当前值）。 */
+/** 服务端配置 → 面板草稿（选择器显示值）。配置里未设的基线/目标默认选中当前分支。 */
 function syncDraft(store) {
   const c = store.config;
+  const currentBranch = store.currentBranch || '';
+  const dev = (c && c.developmentLine) || '';
+  const integ = (c && c.integrationLine) || '';
   store.draftMode = c && (c.mode === 'B') ? 'B' : 'A';
-  store.draftDev = (c && c.developmentLine) || '';
-  store.draftInt = (c && c.integrationLine) || '';
+  store.draftDev = dev.trim() ? dev : currentBranch;
+  store.draftInt = integ.trim() ? integ : currentBranch;
   store.draftGate = (c && c.acceptCheck) || '';
   store.draftProtected = Array.isArray(c && c.protectedTargets)
     ? c.protectedTargets.filter((v) => typeof v === 'string')
@@ -101,6 +104,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       config: null,
       numbers: null,
       branches: [],
+      currentBranch: '',
       gateCandidates: [],
       customDev: false,
       customInt: false,
@@ -140,6 +144,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
       store.branches = Array.isArray(data && data.branches)
         ? Array.from(new Set(data.branches.filter((b) => typeof b === 'string' && b.trim())))
         : [];
+      store.currentBranch = data && typeof data.currentBranch === 'string' ? data.currentBranch.trim() : '';
       store.gateCandidates = Array.isArray(data && data.gateCandidates)
         ? data.gateCandidates.filter((c) => c && typeof c.command === 'string' && c.command.trim())
         : [];
@@ -167,6 +172,7 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
     store.config = null;
     store.numbers = null;
     store.branches = [];
+    store.currentBranch = '';
     store.gateCandidates = [];
     store.customDev = false;
     store.customInt = false;
@@ -244,33 +250,10 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
   }
 
   /**
-   * 单行输入块（mono；oninput 只写草稿不重渲——保持输入焦点与光标）。
-   * @param {string} label
-   * @param {string} value
-   * @param {string} testId
-   * @param {string} placeholder
-   * @param {(v: string) => void} onInput
-   */
-  function dcpField(label, value, testId, placeholder, onInput) {
-    const input = el('input', {
-      type: 'text',
-      className: 'dcp-field-input cq-mono',
-      id: testId,
-      value,
-      placeholder,
-      spellcheck: 'false',
-      onInput: (e) => onInput(/** @type {HTMLInputElement} */ (e.target).value),
-    });
-    return el('div', { className: 'dcp-field' },
-      el('label', { className: 'dcp-field-label', for: testId, textContent: label }),
-      input);
-  }
-
-  /**
    * 分支字段（基线 developmentLine / 目标 integrationLine）：
-   * 单选标准选择器（选项 = 本地分支名单，数据源 GET branches）＋末尾「自定义…」
-   * 带出既有单行输入（填列表外分支名，不新造控件）。
-   * 当前值不在分支名单里时不丢：作为保留项留在菜单里并标注「当前值，不在本地分支里」。
+   * 单选标准选择器（选项 = 本地分支名单，数据源 GET branches/currentBranch）＋末尾「自定义…」
+   * 始终是下拉选框，无本地分支时也不退回自由文本输入；选「自定义…」才带出单行输入（填列表外分支名）。
+   * 当前分支默认选中并标注「当前分支」；当前值不在分支名单里时不丢：作为保留项留在菜单里并标注「当前值，不在本地分支里」。
    * @param {string} label
    * @param {string} testId
    * @param {'draftDev'|'draftInt'} draftKey
@@ -278,15 +261,19 @@ export function mountDeliveryConfigPanel(pane, opts = {}) {
    */
   function branchField(label, testId, draftKey, customKey) {
     const branches = Array.isArray(store.branches) ? store.branches : [];
+    const currentBranch = store.currentBranch || '';
     const current = store[draftKey] || '';
     const customOpen = !!store[customKey];
     const cur = current.trim();
-    // 无任何本地分支且当前值为空：退回单行输入（旧行为）
-    if (!branches.length && !cur && !customOpen) {
-      return dcpField(label, current, testId, t('deliveryConfig.customBranchPlaceholder'), (v) => { store[draftKey] = v; });
+    const options = branches.map((b) => ({
+      value: b,
+      label: b,
+      ...(b === currentBranch ? { desc: t('deliveryConfig.currentBranchTag') } : {}),
+    }));
+    if (currentBranch && !branches.includes(currentBranch)) {
+      options.unshift({ value: currentBranch, label: currentBranch, desc: t('deliveryConfig.currentBranchTag') });
     }
-    const options = branches.map((b) => ({ value: b, label: b }));
-    if (!customOpen && cur && !branches.includes(cur)) {
+    if (!customOpen && cur && cur !== currentBranch && !branches.includes(cur)) {
       options.unshift({ value: cur, label: cur, desc: t('deliveryConfig.currentValueNotListed') });
     }
     options.push({ value: CUSTOM_BRANCH, label: t('deliveryConfig.customValue') });
@@ -630,6 +617,7 @@ export function setDeliveryConfigProjects(pane, names) {
     store.config = null;
     store.numbers = null;
     store.branches = [];
+    store.currentBranch = '';
     store.gateCandidates = [];
     store.customDev = false;
     store.customInt = false;
