@@ -820,7 +820,6 @@ export default {
   'input.ph.attachments': 'Files attached — type a message to send together',
   'input.ph.listening': 'Listening…',
   'input.ph.drag': 'Press the voice orb and swipe right for full-duplex voice',
-  'input.askPlaceholder': 'Ask a question...',
   'input.skillPlaceholder': 'Provide input for skill...',
   'input.compactPlaceholder': 'Optional compaction instruction — press Enter to compact...',
   'input.voiceListening': 'Listening...',
@@ -1697,7 +1696,7 @@ export default {
   // 12:43 batch retired duplicated grey lines on the other cards; this sentence was asked for
   // by name, so it comes back in this batch.
   'model.defaultBotStatus': 'Used by Bot sessions by default',
-  'model.defaultBotInfo': 'Covers all Bot sessions by default. Used whenever a Bot profile or individual session (including Ask sessions) has no explicit override.',
+  'model.defaultBotInfo': 'Covers all Bot sessions by default. Used whenever a Bot profile or individual session (including document temp sessions) has no explicit override.',
   'model.fieldModel': 'Model',
   'model.fieldThinking': 'Thinking',
   'model.subagentMovedHint': 'Subagent models are set on each Bot profile page.',
@@ -2348,7 +2347,6 @@ export default {
   'askUser.attachCountBadge': 'Answered · {n} file(s)',
   'askUser.removeAttachment': 'Remove attachment {name}',
   'chat.waitingQuestion': 'Waiting for question...',
-  'chat.askFailed': 'Ask failed',
   'chat.askLabel': 'Ask',
   'chat.skillLabel': 'skill: {skill}',
   'human.details': 'Details',
@@ -2419,7 +2417,6 @@ export default {
   // still translate them, as may pre-removal engine UI history)
   'slash.clearDone': 'Context cleared. LLM memory reset.',
   'slash.compactDone': 'Compaction triggered...',
-  'slash.ask': 'Ask a question about the latest response (does not affect context)',
   'slash.skillDefault': 'Run a skill',
   'slash.skillActivated': 'Using skill: {skill}',
   'slash.skillBadge': 'skill',

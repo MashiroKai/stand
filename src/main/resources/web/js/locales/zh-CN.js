@@ -788,7 +788,6 @@ export default {
   'input.ph.attachments': '已附加文件——输入一句话一起发送',
   'input.ph.listening': '聆听中…',
   'input.ph.drag': '按住语音球右滑，进入全双工语音',
-  'input.askPlaceholder': '输入你的问题...',
   'input.skillPlaceholder': '输入指令补充...',
   'input.compactPlaceholder': '输入压缩指令（可选），直接回车开始压缩...',
   'input.voiceListening': '正在聆听...',
@@ -1648,7 +1647,7 @@ export default {
   // 说明行（作者令 2026-12-14 第二阶段逐字）：「Bot 会话默认走此模型。」——12:43 批退役
   // 的是其它卡上重复的灰字状态句，本行是作者点名要留的那一句，随本批回册。
   'model.defaultBotStatus': 'Bot 会话默认走此模型',
-  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含 Ask 会话未单独指定时），统一使用此默认模型。',
+  'model.defaultBotInfo': '覆盖所有 Bot 会话的默认模型。当 Bot 资料卡或当前会话未单独指定模型（含文档临时会话未单独指定时），统一使用此默认模型。',
   // 控件小字标签（作者令 2026-12-14 20:55：说清哪个下拉调模型、哪个调思考强度）。
   'model.fieldModel': '模型',
   'model.fieldThinking': '思考强度',
@@ -2270,7 +2269,6 @@ export default {
   'askUser.attachCountBadge': '已回答 · 附 {n} 个文件',
   'askUser.removeAttachment': '移除附件 {name}',
   'chat.waitingQuestion': '等待问题...',
-  'chat.askFailed': '询问失败',
   'chat.askLabel': '询问',
   'chat.skillLabel': 'skill: {skill}',
   'chat.allowTool': '允许 {tool}？',
@@ -2351,7 +2349,6 @@ export default {
   // compact 态发送路径与持久化队列回放仍会翻译它们，摘除前的引擎 UI 历史亦然）
   'slash.clearDone': '上下文已清除，LLM 记忆已重置。',
   'slash.compactDone': '压缩已触发...',
-  'slash.ask': '对最新回复提问（不影响上下文）',
   'slash.skillDefault': '运行技能',
   'slash.skillActivated': '使用技能: {skill}',
   'slash.skillBadge': '技能',

@@ -441,7 +441,7 @@ function mountHost() {
 function buildFab() {
   return createAskFab({
     className: 'ask-fab',
-    title: tt('问这份文件（ask mode）', 'Ask this file (ask mode)'),
+    title: tt('问这份文件（文档临时会话）', 'Ask this file (doc temp session)'),
     label: tt('问这份文件', 'Ask this file'),
   });
 }

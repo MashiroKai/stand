@@ -2650,8 +2650,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
             .void
         case _ => IO.unit
-      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp / ask 三类
-      // 会话**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
+      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp 两类
+      // 会话（含 canvas 文档临时会话）**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
       // 降级留痕走 `structure-clamp` 日志行（越级降级必须可回答「为什么没冻」）。
       effectiveVerdict <- IO
         .pure(
@@ -3232,7 +3232,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * 不同命令各占一段。取 12 位十六进制——段键要进审计行与去重表，不必可逆。
    */
   /**
-   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp/ask 的
+   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp（含文档临时会话）的
    * `Freeze` 一律降级为 `Warn` 并留痕。fail-soft：读不到注册表行（测试/直调）⇒ 原样返回。
    */
   private def clampStructureVerdict(

@@ -6,8 +6,9 @@ import munit.FunSuite
 import nebflow.shared.killgate.KillPermit
 
 /**
- * **门禁入口的结构动作集裁剪**（P3 第 5 项，批一裁定：`bot`/`temp`/`ask` 禁
- * `freeze` / `restart`（看门狗触发）/ 机器 `cancel`，越级降级留痕）。
+ * **门禁入口的结构动作集裁剪**（P3 第 5 项，批一裁定；D1 2026-12-17：canvas 文档
+ * 会话 `ask-*` 归入 temp，受保护形态 = `bot` / `temp`）：受保护会话禁
+ * `freeze` / `restart`（看门狗触发）/ 机器 `cancel`，越级降级留痕。
  *
  * 钉死：门禁是唯一的裁剪点（检测器只提嫌疑与候选阶梯），越级动作在这里被摘掉；
  * 阶梯被摘空 ⇒ **零动作**（连判官都不问）。
@@ -99,7 +100,7 @@ class KillGateStructureClampSpec extends FunSuite:
           IO(asked.incrementAndGet()).as("""{"decision":"act","action":"FreezeSession","reason":"x"}""")
     )
     val ladder = List(KillPermit.Action.FreezeSession, KillPermit.Action.CancelSession)
-    val out = KillGate.request(suspect("ask", ladder), ladder, None).unsafeRunSync()
+    val out = KillGate.request(suspect("temp", ladder), ladder, None).unsafeRunSync()
     assertEquals(out, KillGate.Outcome.Allowed)
     assertEquals(asked.get(), 0, "no judge call when no action is left to request")
     reset()

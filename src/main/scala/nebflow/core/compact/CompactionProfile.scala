@@ -19,12 +19,14 @@ package nebflow.core.compact
  *
  *  - Root:        RootMemoryHook (fact extraction → User.md)
  *  - Manager:     NoOpHook
- *  - Worker:      NoOpHook
+ *  - Worker:      NoOpHook (task sub-session: delegate / subagent, depth ≥ 1)
  *  - Dispatcher:  NoOpHook (project dispatcher session, dispatcher-*)
  *  - ProjectNode: NoOpHook (project flow node session, node-*)
  *  - Legacy:      NoOpHook
  */
 enum CompactionProfile:
+  // Worker = 委派子会话（delegate / subagent）压缩档（2026-12-17 D5：旧 FLOW WORKER
+  // 文案退役，解析路由不变；#5160 将删 Manager 档）。
   case Root, Manager, Worker, Dispatcher, ProjectNode, Legacy
 
 object CompactionProfile:

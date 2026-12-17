@@ -121,7 +121,7 @@ export { formatDuration, formatLiveDuration, pickThinkingPhrase, createMsgFooter
 // 不缩水，取到的即 A 侧新语义）；本行只留 B 侧独有的 `applyPopCard` 兼容名——
 // 同时保持 ./chat/popArtifact.js 在 bundle 图内（禁孤儿化）。
 export { applyPopCard } from './chat/popArtifact.js';
-export { renderAskBubble, renderSkillBubble } from './chat/askBubbles.js';
+export { renderSkillBubble } from './chat/askBubbles.js';
 export { bindCollapsibleToggle, chevronSvg } from './chat/collapsible.js';
 export { injectedSourceLabel, buildInjectedRow, renderInjectedBubble } from './chat/injectedRows.js';
 
@@ -4946,80 +4946,6 @@ export function updateAttachmentProgressUI(target) {
     if (finalizing && att.name) chip.title = `${att.name}: ${t('messages.attachFinalizing')}`;
   });
   renderUploadSummaryEl(attPreview, attachments);
-}
-
-// ---------- /ask bubble rendering ----------
-
-export function appendAskAnswer(delta) {
-  const view = activeView;
-  const chat = view.dom.chat;
-  view.stream.askAnswerText += delta;
-  if (!view.stream.currentAskBubble) {
-    const row = document.createElement('div');
-    row.className = 'row ai';
-    view.stream.currentAskBubble = document.createElement('div');
-    view.stream.currentAskBubble.className = mainBubbleClass('ai');
-    const label = document.createElement('div');
-    label.className = 'ask-label';
-    label.textContent = t('chat.askLabel');
-    const content = document.createElement('div');
-    view.stream.currentAskBubble.appendChild(label);
-    view.stream.currentAskBubble.appendChild(content);
-    row.appendChild(view.stream.currentAskBubble);
-    appendChatRow(chat, row);
-  }
-  // rAF-throttled render (same scheduler as appendAiText)
-  const bubble = view.stream.currentAskBubble;
-  bubble._nfText = view.stream.askAnswerText || '';
-  scheduleStreamRender(view, 'ask',
-    { view, bubble, chat },
-    (target) => {
-      if (!target.bubble.isConnected) return;
-      const contentEl = target.bubble.querySelector('div:not(.ask-label)');
-      if (contentEl) {
-        // P0 块级冻结 (#5183)：ask 流式帧同样走增量渲染器（已闭合块缓存复用）。
-        const visible = reportFaceText(target.bubble._nfText || '', true);
-        renderStreamMarkdown(contentEl, visible, true, imgKeepFor(contentEl), false, null);
-        contentEl.insertAdjacentHTML('beforeend', '<span class="cursor"></span>');
-      }
-      rafScrollChat(target);
-    });
-}
-
-export function finishAskAnswer(durationMs, model) {
-  cancelStreamRender(activeView, 'ask');
-  if (activeView.stream.currentAskBubble) {
-    const contentEl = activeView.stream.currentAskBubble.querySelector('div:not(.ask-label)');
-    if (contentEl) {
-      _streamMdState.delete(contentEl);
-      setHtmlTree(contentEl, renderMarkdownWithMath(reportFaceText(activeView.stream.askAnswerText || '')));
-      void enhanceChatMarkdownImages(contentEl);
-    }
-    if (durationMs != null && durationMs > 0) {
-      const seed = activeView.dom.chat.querySelectorAll('.duration-badge').length;
-      // v1.2 footer ruling: time + copy only (metadata lives in the summary row)
-      renderDurationBadge(activeView.stream.currentAskBubble, durationMs, model, seed, Date.now(), activeView.stream.askAnswerText);
-    } else {
-      // v1.2 unified footer (2026-09-06 补齐批): no-duration ask answers
-      // still get time + copy (mirrors finishAi's no-duration fallback).
-      const askRow = activeView.stream.currentAskBubble.closest('.row');
-      if (askRow) askRow.appendChild(createMsgFooterBadge(Date.now(), activeView.stream.askAnswerText));
-    }
-    activeView.stream.currentAskBubble = null;
-    activeView.stream.askAnswerText = '';
-  }
-}
-
-export function renderAskError(msg) {
-  cancelStreamRender(activeView, 'ask');
-  // Clean up any in-progress ask bubble
-  if (activeView.stream.currentAskBubble) {
-    const row = activeView.stream.currentAskBubble.closest('.row');
-    if (row) row.remove();
-    activeView.stream.currentAskBubble = null;
-    activeView.stream.askAnswerText = '';
-  }
-  renderError(msg || t('chat.askFailed'));
 }
 
 // ---------- Thinking bubble rendering ----------

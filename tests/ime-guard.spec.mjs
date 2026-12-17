@@ -285,7 +285,12 @@ try {
       a5b.prevented === true && a5b.value === '历史消息X', JSON.stringify(a5b));
 
     // ── A6 斜杠下拉 + 组字 Enter 不选命令；组字后 Enter 选中 ──
-    await page.fill('#input', '/');
+    // D2：/ask 已退役；注册一个测试用 UI 命令，避免选中 /model 打开模型面板干扰后续断言。
+    await page.evaluate(async () => {
+      const m = await import('/js/input.js');
+      m.registerCommand({ name: '/ime-test', desc: () => 'ime test', uiOnly: true, run: () => {} });
+    });
+    await page.fill('#input', '/ime-test');
     await sleep(120);
     const ddOn = await page.evaluate(() => document.getElementById('slash-dropdown').classList.contains('on'));
     const a6a = await composingEnter(page, '#input');
@@ -295,7 +300,7 @@ try {
     }));
     await sleep(150);
     ok('A6a 斜杠下拉 on + 组字 Enter ⇒ 不选命令（下拉仍在、文本未清）',
-      ddOn === true && a6a.prevented === false && a6a.value === '/' && ddAfterComposing.on === true && ddAfterComposing.items > 0,
+      ddOn === true && a6a.prevented === false && a6a.value === '/ime-test' && ddAfterComposing.on === true && ddAfterComposing.items > 0,
       JSON.stringify({ ddOn, prevented: a6a.prevented, value: a6a.value, ddAfterComposing }));
     const a6b = await endThenEnter(page, '#input');
     const ddAfterEnd = await page.evaluate(() => ({
@@ -322,8 +327,8 @@ try {
     await ctx.close();
   }
 
-  // ══ A7b/A7c · 非组字全路径（独立页：A6b 选中的是 /ask ⇒ askMode 已开，
-  //    它会让 Esc 先走「取消 ask 模式」（既有有序行为），故本例独立成页）══
+  // ══ A7b/A7c · 非组字全路径（独立页：A6b 选中斜杠命令后下拉已关，
+  //    Esc/Enter 走普通输入路径；/ask 命令已于 D2 退役）══
   {
     const { ctx, page, pageErrors, frames } = await boot();
     const sentWith = (text) => frames.filter(m => m.content === text).length;
