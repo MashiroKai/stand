@@ -21,8 +21,6 @@ function makeFixture(overrides = {}) {
     "import { mountDiff } from './diffView/index.js';\nmountDiff(document.body, {});\n");
   write('src/main/resources/web/js/diffCanvas.js',
     "import { mountDiff } from './diffView/index.js';\nmountDiff(document.body, {});\n");
-  write('src/main/resources/web/js/diffView.js',
-    "import { renderFileChangesHtml } from './diffRender.js';\nrenderFileChangesHtml({});\n");
   write('src/main/resources/web/js/diffEditReview.js',
     "import { mountDiff } from './diffView/index.js';\nmountDiff(document.body, { mode: 'review' });\n");
   write('src/main/resources/web/css/diffView.css', [

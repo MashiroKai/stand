@@ -9,7 +9,7 @@
 //   B. hover 描边口径：OFF 悬停描边递进，ON 悬停保持绿描边（sapphire.css :not(.on)
 //      限定——钉死「同特异性后者把 ON 绿描边洗回玻璃描边」的回归）；
 //   C. 真实开关点击翻转（#toggle-llm-log → 真处理器乐观翻转，配色随态）；
-//   D. 真实面落点：设置页 / 插件页（真实开关点击）/ 流图视图过滤（fail-soft）；
+//   D. 真实面落点：设置页 / 插件页（真实开关点击）；
 //   E. 双主题（prefers-color-scheme light/dark — 控制台唯一真实主题轴）×
 //      双引擎（chromium + webkit）实拍；
 //   F. WCAG 对比度读数（sRGB 合成数学，readings.json 落盘）；
@@ -223,25 +223,6 @@ async function runEngine(engine, schemeList) {
         check(`D1 ${eng}/${scheme} 插件面开关`, false, 'unreachable: ' + e.message.split('\n')[0]);
       }
       await page.click('#settings-btn').catch(() => {});
-
-      // 流图视图过滤（落点③，fail-soft）：先开项目画布取真实项目名再开流图
-      try {
-        await page.keyboard.press('Escape');
-        await page.waitForTimeout(400);
-        await page.click('#projects-btn');
-        await page.waitForTimeout(600);
-        await page.evaluate(async () => {
-          const { openFlowMapTab } = await import('/js/flowMapTab.js');
-          const proj = document.querySelector('[data-project-name]')?.getAttribute('data-project-name')
-            || document.querySelector('.project-card')?.textContent?.trim() || null;
-          await openFlowMapTab(proj);
-        });
-        await page.waitForSelector('[data-testid="fm-view-filter-toggle"]', { timeout: 8000 });
-        await page.locator('.flowmap-view-filter')
-          .screenshot({ path: `${EV}/shots/${eng}-${scheme}-flowmap-filter.png` });
-        const fm = await probeSel(page, '[data-testid="fm-view-filter-toggle"]');
-        console.log(`  [soft] flowmap filter: track=${fm && fm.trackRaw}`);
-      } catch (e) { console.log(`  [soft] flowmap filter unreachable (${eng}/${scheme}): ${e.message.split('\n')[0]}`); }
 
       // ── G. console 卫生 ────────────────────────────────────────────────
       // virgin home 固有数据缺失 404（无 Nebula agent.json/avatar、无 portal 注册

@@ -31,7 +31,6 @@ const FORM_OR_BACK_SEL = [
   '.mobile-back-btn',
   '.mfs-back',
   '.fm-pick-back',
-  '.flowmap-back-btn',
   '#bot-mobile-return-btn',
 ].join(',');
 
@@ -42,7 +41,6 @@ const STANDALONE_BACK_SEL = [
   '#fm-group-create-overlay .fm-pick-back',
   '.ds-overlay.on .mobile-back-btn',
   '.mfs-overlay .mfs-back',
-  '.flowmap-back-btn',
 ].join(',');
 
 let installed = false;

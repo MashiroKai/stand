@@ -17,9 +17,8 @@
 //
 // 面板矩阵（逐面板 × 双主题；桌面 1440，手机 375 腿在 mobile 侧已由页面壳自证）：
 //   P1 projects-list     项目列表面板（.team-scroll 卡片列表）
-//   P2 projects-panorama 项目全景视图（.flowmap-nav-bar 返回条 + .delegate-chain-view-body）
-//   P3 projects-chain-task 委托链 per-task 视图（返回条 + 地图面，滚动腿 N/A → 见注）
 //   REF canvas-md        canvas markdown 查看面（参照实现，只读钉机制活变量）
+//   （P2/P3 链视图面随 #5195 退役删除。）
 //
 // 断言面：
 //   A1 初始（scrollTop=0）：首内容块 rect.top ≥ 胶囊 rect.bottom（有返回键时另加
@@ -335,38 +334,6 @@ for (const theme of ['dark', 'light']) {
     scroller: '.canvas-tab-pane[data-tab-id="projects"] .team-scroll',
     first: '.canvas-tab-pane[data-tab-id="projects"] .project-card',
   }, `${theme}-p1-projects-list`);
-
-  // ── P2 项目全景视图（项目卡标题点按 → 同一 pane 就地换视图）──
-  await page.click('.project-card[data-project="proj-0"] .team-card-title');
-  await page.waitForSelector('.canvas-tab-pane[data-tab-id="projects"] .delegate-chain-view-body', { timeout: 20000 });
-  await sleep(1100);
-  await runPanel(page, {
-    name: T('P2 projects-panorama'),
-    panel: '.canvas-tab-pane[data-tab-id="projects"]',
-    tabPill: '#canvas-panel .canvas-header',
-    pill: '.canvas-tab-pane[data-tab-id="projects"] .flowmap-nav-bar',
-    back: '.canvas-tab-pane[data-tab-id="projects"] .flowmap-back-btn',
-    scroller: '.canvas-tab-pane[data-tab-id="projects"] .delegate-chain-view-body',
-    first: '.canvas-tab-pane[data-tab-id="projects"] .delegate-chain-view-body > *:first-child',
-  }, `${theme}-p2-panorama`);
-
-  // ── P3 委托链 per-task 视图（地图面：滚动腿 N/A，A1/A2/B2 为准）──
-  await page.evaluate(async () => {
-    const m = await import('/js/delegateChainView.js');
-    await m.openDelegateChainTask('100', { taskNo: '100', title: '委托任务 1', status: 'running' });
-  });
-  await page.waitForSelector('.canvas-tab-pane[data-tab-id="projects"] .delegate-chain-view-body.delegate-mode-task', { timeout: 20000 });
-  await sleep(1200);
-  await runPanel(page, {
-    name: T('P3 projects-chain-task'),
-    panel: '.canvas-tab-pane[data-tab-id="projects"]',
-    tabPill: '#canvas-panel .canvas-header',
-    pill: '.canvas-tab-pane[data-tab-id="projects"] .flowmap-nav-bar',
-    back: '.canvas-tab-pane[data-tab-id="projects"] .flowmap-back-btn',
-    scroller: '.canvas-tab-pane[data-tab-id="projects"] .delegate-chain-view-body',
-    first: '.canvas-tab-pane[data-tab-id="projects"] .delegate-chain-view-body > *:first-child',
-    noScroll: '委托链 per-task 面 = pan/zoom 地图，无纵向滚动轴',
-  }, `${theme}-p3-chain-task`);
 
   ok(`${T('R0')} 主文档零 JS 错误`, errors.length === 0, JSON.stringify(errors.slice(0, 3)));
   await page.context().close();

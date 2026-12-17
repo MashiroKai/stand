@@ -3018,7 +3018,8 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
 /** agentflow flow 结构行（chain.nodes 的 flow-step 投影）。徽标 = 成员词
  *  （bgMemberKindWord：flow-step 是这次编排里的**节点**——术语分层批 2026-11-05 退役了
  *  此处硬编码的整体词 AgentFlow，那个词此后只作整体行身份词）。
- *  点击 = S10 per-task 链视图（flow 节点详情 = 卡面即详情，「零新增弹层」纪律）。
+ *  点击 = flow 步骤弹窗（openFlowStepPopup，与面板内其他 flow 成员行同一点击行为；
+ *  S10 per-task 链视图已随 #5195 退役）。
  *  层级缩进批（2026-11-05 腿②）：opts.depth/childCount/collapsed——flow 结构投影行也走
  *  同一套深度锚与折叠锚（投影归属 = 整体行，见 bgRowTree 源④）。
  *  @param {any} node @param {string} [delegateKey] @param {string} [agentflowKey]
@@ -3046,7 +3047,7 @@ function bgFlowChildHtml(node, delegateKey, agentflowKey, opts = {}) {
   const caretPart = childCount > 0 ? bgCaretHtml(String(n.id || ''), collapsedNow) : '';
   // 层级连接符批（2026-11-07）：flow 结构行同款导轨（产点仍唯一 = bgTreeRailHtml）。
   const railPart = String(opts.railHtml || '');
-  return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-flow-delegate-key="' + escapeHtml(String(delegateKey || '')) + '" title="' + escapeHtml(label) + '">' +
+  return '<div class="bg-task-row bg-task-row-child" data-bg-row-level="child" data-bg-agentflow="' + escapeHtml(String(agentflowKey || '')) + '"' + bgDepthAttrs(opts.depth) + bgCollapseAttrs(childCount, collapsedNow) + ' role="listitem" tabindex="0" data-flow-delegate-key="' + escapeHtml(String(delegateKey || '')) + '" data-flow-step-id="' + escapeHtml(String(n.id || '')) + '" title="' + escapeHtml(label) + '">' +
     bgDepthText(opts.depth) +
     railPart +
     caretPart +
@@ -3619,12 +3620,12 @@ function ensureBgListDelegation(listEl) {
     const flowRow = target.closest('[data-flow-delegate-key]');
     if (flowRow && listEl.contains(flowRow)) {
       e.stopPropagation();
-      const key = flowRow.getAttribute('data-flow-delegate-key');
-      if (!key) return;
+      const stepId = flowRow.getAttribute('data-flow-step-id');
+      if (!stepId) return;
       const dropdown = activeView && activeView.dom && activeView.dom.bgDropdownEl;
-      import('../delegateChainView.js').then(({ openDelegateChainTask }) => {
-        openDelegateChainTask(key, {});
-      }).catch(() => {});
+      const rowNameEl = flowRow.querySelector('.bg-task-name');
+      const rowName = rowNameEl ? rowNameEl.textContent : stepId;
+      openFlowStepPopup(stepId, rowName, rowName, '', stepId);
       if (dropdown) dropdown.classList.add('hidden');
       return;
     }
