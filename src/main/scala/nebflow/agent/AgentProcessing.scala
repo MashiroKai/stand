@@ -292,7 +292,8 @@ private[agent] object AgentProcessing:
           // context-overflow 400 (e.g. litellm.ContextWindowExceededError) or a
           // LLM failure while a compact turn is in flight must NOT fail the turn
           // — compact / advance the ladder (L1 slim → L2 emergencyClean → L3).
-          if ContextOverflow.isError(error) || state.pendingCompaction.isDefined then
+          if ContextOverflow.isError(error) || ImageRequestLimit.isError(error) || state.pendingCompaction.isDefined
+          then
             AgentCompactionHandlers.handleCompactionLlmFailure(
               agentDef,
               resources,
@@ -1715,6 +1716,7 @@ private[agent] object AgentProcessing:
                 .withCompactionFailures(0)
                 .withEmptyResponseRetries(0)
                 .withLatestUsage(None)
+                .withHardGuardExhaustedEstimate(None)
                 // Cache v2: compaction shrinks history; the cached systemStable
                 // is rebuilt on the next turn (lifecycle node).
                 .invalidateSystemStableCache

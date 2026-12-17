@@ -589,6 +589,7 @@ private[agent] object AgentIdle:
             .withPendingCompaction(None)
             .withCompactionFailures(0)
             .withLastCompactionFailureAt(0L)
+            .withHardGuardExhaustedEstimate(None)
             .withRecentMessageIds(Nil)
             .invalidateSystemStableCache
             .withPingpongCleared
