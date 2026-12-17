@@ -207,9 +207,11 @@ private[agent] object AgentCompactionHandlers:
     // but not the number, use the conservative DefaultMaxImages. Non-image
     // errors leave images untouched. Pairing invariant repaired at resend.
     val imageCapOpt =
-      ImageRequestLimit.parseLimitFromText(err).orElse(
-        if ImageRequestLimit.isMessage(err) then Some(ImageRequestLimit.DefaultMaxImages) else None
-      )
+      ImageRequestLimit
+        .parseLimitFromText(err)
+        .orElse(
+          if ImageRequestLimit.isMessage(err) then Some(ImageRequestLimit.DefaultMaxImages) else None
+        )
     val imgStrip = imageCapOpt match
       case Some(cap) => CompactUtils.stripImagesToLimit(base0, cap)
       case None => CompactUtils.ImageLimitStripResult(base0, 0, 0, 0)

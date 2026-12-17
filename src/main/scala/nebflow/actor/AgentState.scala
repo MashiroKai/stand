@@ -780,6 +780,7 @@ case class CompactionState(
    */
   hardGuardExhaustedEstimate: Option[Int] = None
 ):
+
   /** True while the current estimate is at or below the unsatisfiable clean's estimate. */
   def hardGuardExhaustedAt(estimatedNow: Int): Boolean =
     hardGuardExhaustedEstimate.exists(estimatedNow <= _)
