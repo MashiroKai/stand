@@ -572,31 +572,35 @@ case class SharedResources(
             }
       }
 
+  /**
+   * 会话列表出口的**批量有效档位解析**（#5151 单一权威修复）。
+   *
+   * 每一行的 wire `safetyMode` 必须与工具闸门（[[effectiveSafetyModeFor]] ⇒
+   * [[resolveSafetyModeChain]]）的读数逐字相同 —— 否则「界面显示一档、闸门执行
+   * 另一档」。改前两处出口各自实现了一版不等价的解析：
+   *   · `SessionService.sendSessionList` 只报全局档（override / bot 默认 / Ask
+   *     覆盖 / Delegate 继承全部被抹平）；
+   *   · 本类 `overlaySessionList` 的旧内联解析缺 Ask registry 覆盖与 Delegate
+   *     父链，且只看 meta.safetyModeOverride 不看内存 overrides。
+   * 现在统一调用同一个 [[resolveSafetyModeChain]]（有界并发 16），从构造上保证
+   * 列表出口 = 闸门读数。
+   */
+  def effectiveSafetyModesFor(sessions: List[nebflow.shared.SessionMeta]): IO[Map[String, String]] =
+    import cats.effect.syntax.all.*
+    sessions
+      .parTraverseN(16)(m =>
+        resolveSafetyModeChain(m.id, Set.empty).map(mode => m.id -> nebflow.core.SafetyMode.toString(mode))
+      )
+      .map(_.toMap)
+
   def overlaySessionList(sessions: List[nebflow.shared.SessionMeta]): IO[io.circe.Json] =
     for
       global <- effectiveSafetyMode
-      overrides <- sessionSafetyOverrides.get
-      bots <- botStore.list.handleErrorWith(_ => IO.pure(Nil))
-      botsById = bots.map(b => b.id -> b).toMap
-      botsBySessionId = bots.map(b => b.sessionId -> b).toMap
+      resolvedModes <- effectiveSafetyModesFor(sessions)
+      globalStr = nebflow.core.SafetyMode.toString(global)
       base = nebflow.shared.SessionMeta.withEffectiveSafetyModesFor(
         sessions,
-        m =>
-          val resolved =
-            overrides
-              .get(m.id)
-              .orElse(m.safetyModeOverride.flatMap(nebflow.core.SafetyMode.fromWire))
-              .orElse {
-                if m.sessionKind.exists(_.trim.equalsIgnoreCase("bot")) then
-                  m.botId
-                    .flatMap(botsById.get)
-                    .orElse(botsBySessionId.get(m.id))
-                    .flatMap(_.safetyMode)
-                    .flatMap(nebflow.core.SafetyMode.fromWire)
-                else None
-              }
-              .getOrElse(global)
-          nebflow.core.SafetyMode.toString(resolved)
+        m => resolvedModes.getOrElse(m.id, globalStr)
       )
       res <- agentRegistry.get.flatMap { reg =>
         val attribution =

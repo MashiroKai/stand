@@ -1776,7 +1776,7 @@ export function mountSafetyDefaultSection(container) {
     ? state.defaultSafetyMode
     : (['confirm-edits', 'auto-edits', 'auto-all'].includes(state.parsedConfig?.safety?.defaultMode)
         ? state.parsedConfig.safety.defaultMode
-        : 'confirm-edits');
+        : ''); // 服务器 GET /api/safety 回帧前不预设任何档位（#5151）
 
   const pickerHost = document.createElement('div');
   pickerHost.className = 'set-row-ctrl settings-safety-default-host';

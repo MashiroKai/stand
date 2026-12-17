@@ -9,20 +9,23 @@ import nebflow.shared.PathUtil
 // Safety modes — three trust levels controlled by the user
 // ============================================================
 //
-// Mode 1: confirm-edits  (safest; 2026-09-12 起不再是启动默认)
-//   Write, Edit, Bash  → need confirmation
-//   Everything else    → auto-approved
+// Mode 1: confirm-edits  (安全默认；启动无配置时取本档)
+//   Write, Edit, Bash  → need confirmation (EVERY Bash call with a command —
+//                        2026-12-17 #5151: "显示逐次确认实际全部放行" 的根因之一
+//                        是 Bash 只拦危险命令、普通 Bash 静默放行)
+//   Everything else    → auto-approved (作者令：新工具先默认白名单)
 //
 // Mode 2: auto-edits
-//   Bash               → needs confirmation
+//   Bash               → needs confirmation (所有带 command 的 Bash)
 //   Write, Edit        → auto-approved
 //   Everything else    → auto-approved
 //
-// Mode 3: auto-all  (启动默认 since 2026-09-12 — 作者令：启动即顶档)
+// Mode 3: auto-all
 //   Everything         → auto-approved (no confirmation ever)
 //
 // New/unknown tools (ScriptTool, MCP, etc.) default to auto-approved
-// in all modes — they are trusted because the user chose to install them.
+// here — MCP / ScriptTool additionally pass McpToolGate (default confirm
+// in non-auto-all modes) before this判定点.
 
 enum SafetyMode:
   case ConfirmEdits, AutoEdits, AutoAll
@@ -164,8 +167,11 @@ end GlobalSafety
 object ToolReversibility:
 
   // Tools that always need confirmation regardless of mode
-  // (except auto-all which overrides everything)
-  private val EditTools = Set("Write", "Edit")
+  // (except auto-all which overrides everything). ask_edit / ask_write are the
+  // Ask-session bound-document edit tools (AgentSessionExecution normalizes
+  // Edit/Write → ask_edit/ask_write for bound docs BEFORE this gate) — they are
+  // write tools and must be confirmed in confirm-edits like Write/Edit.
+  private val EditTools = Set("Write", "Edit", "ask_edit", "ask_write")
 
   // Bash is special — same tool can be safe or dangerous depending on command
   private val SafeHttpMethods = Set("GET", "HEAD", "OPTIONS")
@@ -208,7 +214,7 @@ object ToolReversibility:
         // Write/Edit auto-approved, Bash still checked; 伪工具（插件挂载）照档位判
         if AlwaysConfirmTools.contains(toolName) then Some(alwaysConfirmReason(toolName))
         else if EditTools.contains(toolName) then None
-        else if toolName == "Bash" then bashReason(input)
+        else if toolName == "Bash" then bashReason(input, mode)
         else if toolName == "Curl" then curlReason(input)
         else None // all other tools (Read, Grep, MCP, ScriptTool, etc.) auto-approved
 
@@ -217,7 +223,7 @@ object ToolReversibility:
         if AlwaysConfirmTools.contains(toolName) then Some(alwaysConfirmReason(toolName))
         else if EditTools.contains(toolName) then
           Some(AskReason("ToolReversibility.edit-tools", "tool.write-needs-confirm", "写类工具：逐次确认档下需人工放行"))
-        else if toolName == "Bash" then bashReason(input)
+        else if toolName == "Bash" then bashReason(input, mode)
         else if toolName == "Curl" then curlReason(input)
         else None // all other tools auto-approved
 
@@ -232,16 +238,29 @@ object ToolReversibility:
   def isReversible(toolName: String, input: JsonObject, mode: SafetyMode): Boolean =
     askReason(toolName, input, mode).isEmpty
 
-  private def bashReason(input: JsonObject): Option[AskReason] =
-    input("command").flatMap(_.asString) match
-      case None => None // 无 command（后台任务轮询等）⇒ 与改前 forall 语义一致：可逆
+  /**
+   * Bash 判定（#5151 修复）：confirm-edits / auto-edits 两档下 **任何带 command 的
+   * Bash 调用都要人工放行**（作者口径：「1.Write Edit Bash 都需要确认；2.自动放行
+   * 编辑工具 Write Edit；3.全部放行」——Bash 是第二档仍保留的闸）。改前只对
+   * danger/injection 规则命中的命令出卡，普通 Bash（ls/git/echo/...）静默放行 ⇒
+   * 「显示逐次确认，实际全部放行」。危险/注入规则命中时仍优先给出具体规则标签；
+   * 未命中规则时给通用「Bash 需确认」理由（不细分风险也照样出卡）。
+   * 无 command（后台任务轮询等非真实调用）维持 None（与既有 A1-8 判据一致）。
+   */
+  private def bashReason(input: JsonObject, mode: SafetyMode): Option[AskReason] =
+    input("command").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
+      case None => None
       case Some(cmd) =>
+        val fallbackLabel =
+          if mode == SafetyMode.ConfirmEdits then "Bash 命令：逐次确认档下需人工放行"
+          else "Bash 命令：编辑放行档下仍需人工放行"
         BashTool
           .dangerGateRule(cmd)
           .map(r => AskReason("ToolReversibility.checkBash", r.id, r.label))
           .orElse(
             BashTool.injectionGateRule(cmd).map(r => AskReason("ToolReversibility.checkBash", r.id, r.label))
           )
+          .orElse(Some(AskReason("ToolReversibility.checkBash", "bash.requires-confirm", fallbackLabel)))
 
   private def curlReason(input: JsonObject): Option[AskReason] =
     input("method").flatMap(_.asString).flatMap { m =>
@@ -249,13 +268,5 @@ object ToolReversibility:
       if SafeHttpMethods.contains(verb) then None
       else Some(AskReason("ToolReversibility.checkCurl", "curl.non-safe-method", s"网络写操作（$verb 非只读方法）"))
     }
-
-  private def checkBash(input: JsonObject): Boolean =
-    input("command").flatMap(_.asString).forall { cmd =>
-      !BashTool.isDangerous(cmd) && BashTool.checkInjection(cmd).isEmpty
-    }
-
-  private def checkCurl(input: JsonObject): Boolean =
-    input("method").flatMap(_.asString).forall(m => SafeHttpMethods.contains(m.toUpperCase))
 
 end ToolReversibility

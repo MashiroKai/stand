@@ -3407,10 +3407,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // （confirm-edits + Write/Edit → 升 auto-edits；auto-edits + Bash/Curl →
     // 升 auto-all）。递进链**保留**（作者 09-13 边界一）。
     //
-    // permshield S1（2026-09-13）：卡帧档位与判定（permissionDecision）**同源**，
-    // 都取应用级全局持久值（`SharedResources.effectiveSafetyMode`，唯一入口）。
-    // 升级后的落点也变了：不再是本会话内存覆盖，而是写同一个全局键（见
-    // `WebSocketRoutes.applyPermissionUpgrade` ⇒ 重启后仍生效）。
+    // #5151：卡帧档位与判定（permissionDecision）**同源**，都取本会话的有效档位
+    // （`SharedResources.effectiveSafetyModeFor` ⇒ 3 层继承：会话覆盖 → Bot 默认 →
+    // 父链/全局）。升级落点 = 该会话的持久覆盖（`WebSocketRoutes.applyPermissionUpgrade`
+    // ⇒ SessionMeta.safetyModeOverride / Ask registry + 广播 `sessionSafetyModeSet`），
+    // 不改全局默认；重启后仍生效。
     resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
       permissionDeferredRef.modify {
         case existing @ Some(_) =>
