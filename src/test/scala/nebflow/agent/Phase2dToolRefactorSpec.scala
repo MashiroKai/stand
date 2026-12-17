@@ -327,14 +327,15 @@ class Phase2dToolRefactorSpec extends FunSuite:
     assert(d.contains("git diff"), "历史对比手法")
     assert(d.contains("exact-match"), "Edit 安全联动")
 
-  test("D.2: Pop description 含 Nebula 专属 + 节点交付协议关键句（2026-09-10 作者裁定重写）"):
-    // 旧的「生成后立即 Pop / professional tool + never hand-draw」面向节点的
-    // 汇报工作流指导句已按裁定删除（工具面收口取代提示词恳求）；改为明示
-    // Nebula 专属 + 节点交付协议（沿 out 边交链末端/Nebula）。
+  test("D.2: Pop description states the real Bot+Temp authorization and delivery faces (#5222)"):
+    // 闸门实际放行 bot + temp（AgentSessionExecution/PopTool/AskSessions），旧说明的
+    // Nebula-exclusive / out-edge 节点交付协议与闸门矛盾，已按实际授权改写。
     val d = ToolRegistry.TOOL_MAP("Pop").description
-    assert(d.contains("Nebula-exclusive"), "专属声明句")
-    assert(d.contains("POP_NEBULA_ONLY"), "拒答错误码（非 Nebula 身份被拒的可行动文案）")
-    assert(d.contains("out edge"), "节点交付协议：沿 out 边交链末端/Nebula")
+    assert(d.contains("Bot and Temp sessions"), "授权声明与闸门一致（bot + temp）")
+    assert(d.contains("Canvas document sessions"), "canvas 文档会话无 Pop 的边界必须写明")
+    assert(!d.contains("Nebula-exclusive") && !d.contains("Nebula-only"), "旧 Nebula-only 措辞必须清掉")
+    assert(!d.contains("POP_NEBULA_ONLY"), "说明不再复述旧 Nebula-only 错误码文案")
+    assert(!d.contains("out edge"), "旧节点 out 边交付协议必须清掉")
     assert(d.contains("Canvas"), "呈现面")
     assert(!d.contains("never hand-draw"), "面向节点的「生成后立即 Pop」指导句必须已删（不得写成「节点也能 Pop」）")
 
