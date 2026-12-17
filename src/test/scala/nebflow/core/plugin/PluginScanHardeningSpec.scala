@@ -98,11 +98,11 @@ class PluginScanHardeningSpec extends FunSuite:
 
   // ── 打包规范正字（§9 A 行「确认打包规范」）───────────────────────
 
-  test("打包规范正字：包根已知五件常量与装载器同源，未知条目仍宽容告警"):
+  test("打包规范正字：包根已知常量（五件 + M1 viewers）与装载器同源，未知条目仍宽容告警"):
     assertEquals(
       PluginPackagingSpec.KnownRootEntries,
-      Set("plugin.json", "mcp.json", "skills", "org.nebflow", "Plugin.md"),
-      "§10「包根五件约束」的正字清单（装载器 known-set 的公共单源形态）"
+      Set("plugin.json", "mcp.json", "skills", "org.nebflow", "Plugin.md", "viewers"),
+      "§10「包根五件约束」+ 插件系统 SPEC M1 §2.3 viewers 目录的正字清单（装载器 known-set 的公共单源形态）"
     )
 
     val dir = mkPlugin(home / "plugins" / "spec-pin", "spec-pin")
