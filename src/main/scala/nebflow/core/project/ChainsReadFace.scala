@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.core.delegate.{ChainStore, DelegateRegistry}
+import nebflow.core.delegate.{ChainStore, DelegateLedgerReconcile, DelegateRegistry}
 import nebflow.shared.PathUtil
 
 /**
@@ -72,8 +72,20 @@ object ChainsReadFace:
    * `stale`（面板残行清理批 2026-12-05）：**已失效（重启前会话）**位——判据单点
    * [[nebflow.core.delegate.DelegateStaleness]]，由调用方持 agentRegistry 快照给结论
    * （本面零推导）；缺省 `false` = 键缺席（旧行/旧引擎，前端零行为变化）。
+   *
+   * `restorable` / `failureReason`（#5132 重启复活可视批）：行级**可恢复入口**位与
+   * **真实失败原因**。`restorable` = `pending-recovery` 或 `failed` ∧ 重启丢失指纹
+   * （与 [[nebflow.agent.ManualRevival.isRestorableRow]] 同一判据子集——frozen 行有
+   * 自己的唤醒入口，不在此重复给钮；core 不引 agent，故面值直写；指纹单点
+   * [[DelegateLedgerReconcile.RestartLossFingerprint]]）。两键只在为真/非空时出现：
+   * 旧行（旧引擎投影）键缺席，前端零行为变化。
    */
   def taskVisibilityJson(task: nebflow.shared.SubAgentTask, stale: Boolean = false): Json =
+    val failureReason = task.terminalReason.orElse(task.lastError).map(_.trim).filter(_.nonEmpty)
+    val restorable =
+      task.status == "pending-recovery" ||
+        (task.status == "failed" &&
+          task.lastError.exists(_.startsWith(DelegateLedgerReconcile.RestartLossFingerprint)))
     task.asJson.mapObject(_.filter { case (key, _) =>
       Set(
         "taskId",
@@ -101,7 +113,9 @@ object ChainsReadFace:
       ).contains(key)
     }).mapObject(obj =>
       val filtered = obj.filter { case (k, v) => k != "chainLoss" || !v.isNull }
-      if stale then filtered.add("stale", Json.True) else filtered
+      val withStale = if stale then filtered.add("stale", Json.True) else filtered
+      val withReason = failureReason.fold(withStale)(r => withStale.add("failureReason", r.asJson))
+      if restorable then withReason.add("restorable", Json.True) else withReason
     )
 
   /**

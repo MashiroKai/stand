@@ -43,6 +43,9 @@ class DelegateRevivalSpec extends CatsEffectSuite:
 
   private def resetGlobals(): Unit =
     sys.props.remove("nebflow.delegate.revival.enabled")
+    sys.props.remove("nebflow.delegate.revival.bootCap")
+    sys.props.remove("nebflow.delegate.revival.maxPerTask")
+    sys.props.remove("nebflow.startup.recovery.manual")
 
   override def beforeEach(context: munit.BeforeEach): Unit = resetGlobals()
   override def afterEach(context: munit.AfterEach): Unit = resetGlobals()
@@ -280,6 +283,9 @@ class DelegateRevivalSpec extends CatsEffectSuite:
         _ <- waitUntil(10.seconds)(
           fx.store.loadTasks(parent.id).map(_.find(_.taskId == child).exists(_.status == "completed"))
         )
+        // #5132 回归补强：行落 completed 与 actor 从注册表摘除是两条异步链，
+        // 立即断言存在竞态（本机基线亦可复现）——等摘除落定再判。
+        _ <- waitUntil(10.seconds)(fx.resources.agentRegistry.get.map(reg => !reg.contains(child)))
         stillLive <- fx.resources.agentRegistry.get.map(_.contains(child))
         _ = assert(!stillLive, "the completion releases the revived actor")
       yield ()
@@ -836,6 +842,137 @@ class DelegateRevivalSpec extends CatsEffectSuite:
       yield ()
       end for
     }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // #5132 重启复活 cap 溢出批（作者报障：任务 #5088 被 boot cap 溢出收殓判死）：
+  //  V18 正向：cap=1 时 2 条合格在飞孤儿 → 1 复活，另 1 落 pending-recovery（不终态化、
+  //       不丢结果、report.pended 记账），随后周期腿 drainDeferredRevivals 自动续跑。
+  //  V19 正向：cap 溢出的既有重启丢失 failed 行原样保留（不重复收殓），drain 自动复活。
+  // ══════════════════════════════════════════════════════════════════════════
+
+  test(
+    "V18: boot revival cap overflow keeps the extra eligible orphan as pending-recovery (never terminalized / result kept); the periodic drain revives it automatically"
+  ) {
+    sys.props.put("nebflow.delegate.revival.bootCap", "1")
+    try
+      withFx("v18", hangLlm) { fx =>
+        val newer = "delegate-nebflow-v18-newer"
+        val older = "delegate-nebflow-v18-older"
+        for
+          parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
+          _ <- fx.store.recordTask(mkTask(newer, parent.id))
+          _ <- fx.store.recordTask(
+            mkTask(older, parent.id).copy(spawnedAt = System.currentTimeMillis() - 120_000L)
+          )
+          _ <- IO(nebflow.core.delegate.DelegateRegistry.put(mkRecord(newer, parent.id, fx.seat.toString)))
+          _ <- IO(nebflow.core.delegate.DelegateRegistry.put(mkRecord(older, parent.id, fx.seat.toString)))
+          _ <- fx.sessionStore.saveMessagesForSession(
+            newer,
+            List(Message(MessageRole.User, Left("brief newer")), Message(MessageRole.Assistant, Left("wip")))
+          )
+          _ <- fx.sessionStore.saveMessagesForSession(
+            older,
+            List(Message(MessageRole.User, Left("brief older")), Message(MessageRole.Assistant, Left("wip")))
+          )
+          report <- sweepWith(fx)
+          olderRow <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == older).get)
+          // cap 溢出 = 保留可恢复现场：不判死（failed）、不丢结果；记 pending-recovery。
+          _ = assertEquals(report.terminalized, Nil, s"cap overflow must NOT terminalize: ${report.summary}")
+          _ = assert(
+            report.pended.contains(older),
+            s"cap overflow must be pended: pended=${report.pended} skipped=${report.revivalSkipped}"
+          )
+          _ = assert(
+            report.revivalSkipped.exists((id, r) => id == older && r.contains("boot revival cap deferred")),
+            s"skip reason = cap deferred: ${report.revivalSkipped}"
+          )
+          _ = assertEquals(olderRow.status, "pending-recovery")
+          _ = assert(
+            olderRow.lastError.exists(_.contains("Boot revival deferred")),
+            s"honest deferred reason recorded: ${olderRow.lastError}"
+          )
+          _ = assert(
+            !olderRow.lastError.exists(_.startsWith(SubAgentStartupRecovery.RestartLossFingerprint)),
+            "the deferred row must not carry the restart-loss death fingerprint"
+          )
+          // 周期腿：容量空闲（本拍无在飞复活批）⇒ 自动续跑被 defer 的行。
+          drained <- SubAgentStartupRecovery.drainDeferredRevivals(fx.store, fx.sessionStore, fx.resources)
+          olderAfter <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == older).get)
+          live <- fx.resources.agentRegistry.get.map(_.contains(older))
+          again <- SubAgentStartupRecovery.drainDeferredRevivals(fx.store, fx.sessionStore, fx.resources)
+          _ = assertEquals(drained, List(older), s"drain must revive the deferred row: $drained")
+          _ = assertEquals(olderAfter.status, "running", "drain flips the deferred row back to running")
+          _ = assertEquals(olderAfter.revivalCount, Some(1), "budget accounted exactly once")
+          _ = assert(live, "the deferred row is spawned live by the drain")
+          _ = assertEquals(again, Nil, "drain is idempotent once the row is running")
+        yield ()
+      }
+    finally sys.props.remove("nebflow.delegate.revival.bootCap")
+  }
+
+  test(
+    "V19: a restart-lost failed row deferred by the boot cap is kept as-is (not re-terminalized) and auto-revived by the periodic drain"
+  ) {
+    sys.props.put("nebflow.delegate.revival.bootCap", "1")
+    try
+      withFx("v19", hangLlm) { fx =>
+        val newer = "delegate-nebflow-v19-newer"
+        val lostId = "delegate-nebflow-v19-lost"
+        val lost =
+          s"${SubAgentStartupRecovery.RestartLossFingerprint} — result lost; parent NOT notified (zero-notify by author order)"
+        for
+          parent <- fx.sessionStore.createSession("Nebula", agentName = Some("Nebula"))
+          _ <- fx.store.recordTask(mkTask(newer, parent.id))
+          _ <- fx.store.recordTask(
+            mkTask(lostId, parent.id, status = "failed")
+              .copy(
+                spawnedAt = System.currentTimeMillis() - 120_000L,
+                lastError = Some(lost),
+                terminalReason = Some(lost),
+                completedAt = Some(System.currentTimeMillis() - 5_000L)
+              )
+          )
+          _ <- IO(nebflow.core.delegate.DelegateRegistry.put(mkRecord(newer, parent.id, fx.seat.toString)))
+          _ <- IO(nebflow.core.delegate.DelegateRegistry.put(mkRecord(lostId, parent.id, fx.seat.toString)))
+          _ <- fx.sessionStore.saveMessagesForSession(
+            newer,
+            List(Message(MessageRole.User, Left("brief newer")), Message(MessageRole.Assistant, Left("wip")))
+          )
+          _ <- fx.sessionStore.saveMessagesForSession(
+            lostId,
+            List(Message(MessageRole.User, Left("brief lost")), Message(MessageRole.Assistant, Left("wip")))
+          )
+          report <- sweepWith(fx)
+          lostRow <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == lostId).get)
+          // 既有 failed 指纹行被 cap 让位：原样保留（可恢复），不重走收殓。
+          _ = assertEquals(
+            report.terminalized,
+            Nil,
+            s"already-failed restart-loss row must not be re-terminalized: ${report.summary}"
+          )
+          _ = assert(report.pended.contains(lostId), s"report.pended=${report.pended}")
+          _ = assertEquals(lostRow.status, "failed")
+          _ = assertEquals(
+            lostRow.lastError,
+            Some(lost),
+            "the restart-loss fingerprint is preserved for restorable detection"
+          )
+          _ = assert(
+            !lostRow.lastError.exists(_.contains("Boot revival deferred")),
+            "an already restart-lost row is left as-is (idempotent), not re-transitioned"
+          )
+          drained <- SubAgentStartupRecovery.drainDeferredRevivals(fx.store, fx.sessionStore, fx.resources)
+          after <- fx.store.loadTasks(parent.id).map(_.find(_.taskId == lostId).get)
+          live <- fx.resources.agentRegistry.get.map(_.contains(lostId))
+          _ = assertEquals(drained, List(lostId), s"drain must revive the restart-lost row: $drained")
+          _ = assertEquals(after.status, "running")
+          _ = assertEquals(after.revivalCount, Some(1))
+          _ = assertEquals(after.lastError, None, "the stale restart-loss error is cleared by the new execution window")
+          _ = assert(live, "the restart-lost row is spawned live")
+        yield ()
+      }
+    finally sys.props.remove("nebflow.delegate.revival.bootCap")
   }
 
   // ── git 夹具（V12/V13）：临时座位建成真 git 仓（只写仓库本地 config，绝不碰全局）。 ──

@@ -33,6 +33,8 @@ import { wakeableOf, delegateFreezeIsInfra } from './freezeState.js';
 // 统一图标钮族（2026-11-26 18:40 作者令「为什么重置按钮有些不统一」）：管理面的
 // 停止/恢复腿不再各自写 lucide 名，只给语义键，图形单源 = js/iconButtons.js。
 import { nfIconHtml } from './iconButtons.js';
+// #5132：终态/中断档的统一判词（时长不入表、失败/待恢复行不给「仍在运行」假时钟）。
+import { TERMINAL_STATUSES } from './subagentRevision.js';
 
 /** Kinds the user may stop/restart (AgentControl §4 operable bucket). */
 // 'SubTask' 自阶段 B3 换标后不再由引擎产出（子代理会话 = Delegate），保留该成员是
@@ -84,7 +86,9 @@ export function isRetryableStatus(status, meta) {
     if (delegateFreezeIsInfra(m)) return false;
     return true;
   }
-  return status === 'failed' || status === 'stuck' || status === 'stopped';
+  // #5132：pending-recovery（重启中断·待恢复）同样是可恢复档——恢复入口由弹窗
+  // onRetry 走 POST /api/delegates/restore（同 id 续原转录）。
+  return status === 'failed' || status === 'stuck' || status === 'stopped' || status === 'pending-recovery';
 }
 
 /** Snapshot status parse: AgentStatus.toString yields "Error(msg)" for the
@@ -298,12 +302,16 @@ export function confirmStopSession(opts = {}) {
 
 /** Wire stop/retry actions for a session.
  *  stop = cancelAgent (terminal) with interrupt fallback for pre-upgrade
- *  backends (see CANCEL_FALLBACK_MS); retry = restartAgent soft only.
+ *  backends (see CANCEL_FALLBACK_MS); retry = restartAgent soft only, unless the
+ *  caller supplies `opts.onRetry` (e.g. bgAgentPopup routes restorable delegate rows
+ *  to POST /api/delegates/restore — #5132: restartAgent soft is dropped by the
+ *  gateway for a non-live delegate, so it was a dead button).
  *  @param {{root: HTMLElement, stopBtn: HTMLButtonElement, retryBtn: HTMLButtonElement}} bar
  *  @param {() => string} getSessionId
- *  @param {() => ({name?: string, status?: string})} [getTargetMeta] 目标名称/状态解析
- *    （人工取消确认弹窗的「目标名称 + 是否已终结」读数面；缺省则只显示会话 id）。 */
-export function bindManageActions(bar, getSessionId, getTargetMeta) {
+ *  @param {() => ({name?: string, status?: string, restorable?: boolean})} [getTargetMeta] 目标名称/状态解析
+ *    （人工取消确认弹窗的「目标名称 + 是否已终结」读数面；缺省则只显示会话 id）。
+ *  @param {{onRetry?: (sid: string, meta: any) => void}} [opts] 重试动作替身（缺省 = 旧 WS 腿） */
+export function bindManageActions(bar, getSessionId, getTargetMeta, opts = {}) {
   const readMeta = typeof getTargetMeta === 'function' ? getTargetMeta : null;
   bar.stopBtn.addEventListener('click', () => {
     const sid = getSessionId();
@@ -322,6 +330,11 @@ export function bindManageActions(bar, getSessionId, getTargetMeta) {
   bar.retryBtn.addEventListener('click', () => {
     const sid = getSessionId();
     if (!sid) return;
+    const meta = (readMeta && readMeta()) || {};
+    if (opts && typeof opts.onRetry === 'function') {
+      opts.onRetry(sid, meta);
+      return;
+    }
     sendWs({ type: 'restartAgent', sessionId: sid, level: 'soft' });
     showToast(t('manage.retrySent'), 'info');
   });
@@ -366,9 +379,10 @@ export function syncManageControls(bar, meta, sessionId) {
     bar.retriesEl.title = t('manage.retry') + ' ×' + n;
   }
   // Uptime — from agentStart arrival (frontend) or snapshot startedAt.
+  // #5132：终态/中断档（done/failed/stopped/pending-recovery）不再挂假运行时钟。
   if (bar.uptimeEl) {
     const started = meta.startedAt || null;
-    if (started && status !== 'done') {
+    if (started && !TERMINAL_STATUSES.has(status)) {
       bar.uptimeEl.style.display = '';
       bar.uptimeEl.textContent = t('manage.uptime', { time: fmtUptime(Date.now() - started) });
     } else {

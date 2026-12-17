@@ -51,7 +51,7 @@ import { ensureChildren, listScopedTasks, refreshScopedTasks, ensureMirrorLoaded
 // （与任务列/链视图/执行器选择器同一族图标），零新图形表。
 import { executorIcon } from '../executorIcons.js';
 import { EVENTS } from '../events.js';
-import { taskExecutionPresentation } from '../subagentRevision.js';
+import { taskExecutionPresentation, isRestorableRow, failureReasonOf } from '../subagentRevision.js';
 // 来源链批（作者令 2026-11-01 19:23）：孤儿行来源角标升级为名字链——父不可见行的
 // 「挂在谁下面」标注读上层 delegate 名字（bgSourceChain 单点解析；解析不到回退
 // 既有类型词）。
@@ -934,6 +934,11 @@ function bgScopeStoreInfo(child, parentSid) {
       : c.executionStatus ? { frozen: false, freeze: null, waiting: null, stuck: null } : {}),
     executionStatus: String(c.executionStatus || ''),
     terminalReason: String(c.terminalReason || ''),
+    // #5132：真实失败原因（terminalReason ∨ lastError）与可恢复位（pending-recovery ∨
+    // 重启丢失 failed；后端 /api/subagent-tasks 投影透出，镜像行缺键时按指纹回推）。
+    // 恢复按钮与状态 title 读这两键——失败行不再只写「失败」也不给死路。
+    failureReason: failureReasonOf(c),
+    restorable: isRestorableRow(c),
     // 面板残行清理批（2026-12-05）：**已失效**位（引擎判据单点，本面零推导）。行状态机
     // 与行钮语义（× = 清理而不是「停止并删除」）都读这一位；且不再把执行相位当「当前
     // 动作」上屏（`↳ frozen` / `↳ running` 是相位词漏到动作位的原始形态——失效行的
@@ -970,6 +975,16 @@ function bgTaskDiagHtml(raw) {
   return '<span class="bg-task-diag' + (emptyRun ? ' bg-task-diag-warn' : '')
     + '" role="' + (emptyRun ? 'alert' : 'note')
     + '" title="' + escapeHtml(diag) + '">' + escapeHtml(diag) + '</span>';
+}
+
+/** #5132：失败/中断原因行内短注（首行、截断；全文进 title）。空 = 零渲染。 */
+function bgFailureReasonHtml(reason, visible) {
+  if (!visible) return '';
+  const text = String(reason || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const short = text.length > 160 ? text.slice(0, 159) + '…' : text;
+  return '<span class="bg-task-sub bg-task-fail-reason" title="' + escapeHtml(text) + '">'
+    + escapeHtml(short) + '</span>';
 }
 
 function bgChainLossTip(chainLoss) {
@@ -2828,14 +2843,16 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   //     （行不因空行膨胀）。
   // 旧形态的三处叠字（左侧圆点 + 中文状态词 + 词前图标）在此收成**一个状态位**。
   const actionPart = stuckPart + frozenPart + waitingPart + idlePart + toolPart;
+  // #5132：失败 / 待恢复行的真实原因上到 L3（daemon 重启丢失、取消等不再只以一个词出现）。
+  const failPart = bgFailureReasonHtml(info.failureReason, rowState === 'error' || rowState === 'pending-recovery');
   const summaryPart = taskSummary
     ? '<span class="bg-task-sub" title="' + escapeHtml(String(info.task || '')) + '">' + escapeHtml(taskSummary) + '</span>'
     : '';
   // Silent-completion diagnostic: store-backed rows only (live rows never carry
   // one — info.diagnostic is '' there, so this is a zero-diff no-op for them).
   const diagPart = bgTaskDiagHtml(info.diagnostic);
-  const line3 = (actionPart || summaryPart || diagPart)
-    ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">' + actionPart + summaryPart + diagPart + '</div>'
+  const line3 = (actionPart || failPart || summaryPart || diagPart)
+    ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">' + actionPart + failPart + summaryPart + diagPart + '</div>'
     : (!terminal ? '<div class="bg-task-line bg-task-row-line3 bg-task-line3-placeholder" aria-hidden="true"></div>' : '');
   // 行右槽（作者令 2026-11-26 17:09）：删除钮恒在；恢复钮只给真可恢复的
   // pending-recovery 行。键 = 行会话定位键（bgRowLocatorKey 同一条缝：点击删除写进
@@ -2843,7 +2860,8 @@ export function bgTaskRowHtml(id, info, opts = {}) {
   const actionsPart = bgRowActionsHtml({
     rowKey: String((info && info.sessionId) || id || '').replace(/^team-/, ''),
     state: rowState,
-    restorable: rowState === 'pending-recovery',
+    // #5132：待恢复行 + 重启丢失 failed 行都给恢复钮（ManualRevival 同一判据）。
+    restorable: rowState === 'pending-recovery' || !!(info && info.restorable),
     // BU 支2：围观钮三态随快照行 browserWatch 投影（引擎单点、前端零推导）。
     watch: (info && info.browserWatch) || null,
     agentName: (info && info.name) || '',
@@ -2868,7 +2886,7 @@ export function bgTaskRowHtml(id, info, opts = {}) {
     '<div class="bg-task-info">' +
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(statusState, { label: statusLabel, title: rowState === 'stale' ? t('subagents.staleSince') : (execution?.reason || chainTip), tone: statusTone }) +
+        bgStatusHtml(statusState, { label: statusLabel, title: rowState === 'stale' ? t('subagents.staleSince') : (info.failureReason || execution?.reason || chainTip), tone: statusTone }) +
         bgCuIconHtml(info) +
         endedPart +
         uptimePart +
@@ -2903,6 +2921,10 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
   // **逐个恢复**按钮（REST POST /api/delegates/restore，body {taskId}）——作者令
   // 「粒度可以是逐个点击」；点击不冒泡（行体点击仍是开详情）。
   const pendingRecovery = state === 'pending-recovery';
+  // #5132：重启丢失 failed 行同样可恢复（ManualRevival.isRestorableRow 同一判据）——
+  // 恢复钮 + 真实原因（daemon 重启丢失不再只显示一个「失败」死行）。
+  const failureReason = failureReasonOf(c);
+  const restorable = pendingRecovery || isRestorableRow(c);
   // frozen-auto-wake 批（2026-12-01）：冻结行 = 原因短名词 + 人话提示 + 唤醒钮
   // （数据源 = storeFreezeInfoOf；词与 live 冻结行同一张表，不新增第三套提示体系；
   // 唤醒钮走既有 listEl 的 [data-bg-wake] 绑定 → WS delegateWake，零新接线）。
@@ -2953,11 +2975,13 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       + '<button class="bg-task-wake" type="button" data-bg-wake="' + escapeHtml(sid)
       + '" title="' + escapeHtml(t('subagents.wakeTip')) + '">' + escapeHtml(t('subagents.wake')) + '</button>'
     : '';
-  const line3Part = (taskSummary || diagPart || freezeHintPart)
+  const failPart = bgFailureReasonHtml(failureReason, state === 'error' || state === 'pending-recovery');
+  const line3Part = (taskSummary || failPart || diagPart || freezeHintPart)
     ? '<div class="bg-task-line bg-task-row-line3 bg-task-subline">'
       + (taskSummary
         ? '<span class="bg-task-sub" title="' + escapeHtml(desc) + '">' + escapeHtml(taskSummary) + '</span>'
         : '')
+      + failPart
       + diagPart
       + freezeHintPart
       + '</div>'
@@ -2981,13 +3005,13 @@ function bgStoreChildHtml(child, agentflowKey, opts = {}) {
       // 三行结构批：members 行同款（L1 名·状态图标·空 time 槽 / L2 kind+重试 / L3 摘要）。
       '<div class="bg-task-line bg-task-main bg-task-row-line1">' +
         namePart +
-        bgStatusHtml(visualState, { label: statusLabel, title: lossTip }) +
+        bgStatusHtml(visualState, { label: statusLabel, title: lossTip || failureReason }) +
         outcomePart +
       '</div>' +
       '<div class="bg-task-line bg-task-row-line2 bg-task-badges">' + kindPart + retriesPart + '</div>' +
       line3Part +
     '</div>' +
-    bgRowActionsHtml({ rowKey: sid, state, restorable: pendingRecovery }) +
+    bgRowActionsHtml({ rowKey: sid, state, restorable }) +
   '</div>';
 }
 

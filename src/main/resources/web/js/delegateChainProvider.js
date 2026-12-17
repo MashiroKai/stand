@@ -548,6 +548,12 @@ function projectChild(c) {
     // （无终态事件 ∧ 会话不在活会话注册表）透出的只读事实。本层只做透传（原样布尔），
     // 前端零推导；缺席 = 不失效（旧引擎，零行为变化）。
     stale: src.stale === true,
+    // #5132：重启中断/失败原因与可恢复位原样透传（/children 腿是 SubAgentTask.asJson
+    // 原文，不带走 taskVisibilityJson 的投影键——两键在此按同一判据补齐）。
+    failureReason: String(src.failureReason || src.terminalReason || src.lastError || '').trim(),
+    restorable: src.restorable === true || String(src.status || '') === 'pending-recovery'
+      || (String(src.status || '') === 'failed'
+        && String(src.lastError || src.failureReason || '').startsWith('process restart during in-flight task')),
     // Parked child reports surface through the existing row diagnostic line.
     diagnostic: String(src.diagnostic || ''),
     chainLoss: (src.chainLoss && typeof src.chainLoss === 'object') ? src.chainLoss : null,
