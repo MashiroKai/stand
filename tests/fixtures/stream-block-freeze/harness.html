@@ -53,12 +53,6 @@
       const row = rows[rows.length - 1];
       return row ? row.querySelector('.bubble.ai') : null;
     }
-    function askContent() {
-      const rows = Array.from(document.querySelectorAll('#chat .row.ai'))
-        .filter((r) => !r.classList.contains('thinking-row') && !r.classList.contains('agent-row'));
-      const row = rows[rows.length - 1];
-      return row ? row.querySelector('.bubble.ai > div:not(.ask-label)') : null;
-    }
 
     window.__reset = async () => {
       chatEl.innerHTML = '';
@@ -120,29 +114,6 @@
       const d = document.createElement('div');
       d.innerHTML = utilsMod.renderMarkdownWithMath(text, true, { cache: false, stream: true });
       return d.innerHTML;
-    };
-
-    /** Same block stats via the ask streaming leg (appendAskAnswer). */
-    window.__streamAsk = async (parts) => {
-      chatMod.enableStreamBlockStats();
-      const records = [];
-      for (const p of parts) {
-        chatMod.appendAskAnswer(p);
-        await raf2();
-        const el = askContent();
-        records.push({ textLen: el ? (el.textContent || '').length : 0, htmlLen: el ? el.innerHTML.length : 0 });
-      }
-      const stats = chatMod.disableStreamBlockStats();
-      return { records, stats };
-    };
-    window.__finishAsk = async () => {
-      chatMod.finishAskAnswer(4200, 'test-model');
-      await raf2();
-      await raf2();
-    };
-    window.__readAsk = () => {
-      const el = askContent();
-      return el ? el.innerHTML : null;
     };
 
     /** Same block stats via the agent streaming leg (appendAgentText). */

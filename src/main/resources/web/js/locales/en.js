@@ -2402,10 +2402,10 @@ export default {
   // === Task list ===
   // Task panel = pure Flow Map node view (2026-09-05 10:54 ruling): the old
   // task area is retired; sectionProgress/pendingShort/globalSource keys
-  // removed with their retired paths. Node-view keys kept.
+  // removed with their retired paths. Node-view keys kept (justNow had no
+  // references left — removed with the dead-key sweep, 2026-12-17).
   // progressEmpty: empty-state fallback key (builder kept, not wired into
   // the main path — the panel collapses when there are no nodes)
-  'task.justNow': 'Just now',
   'task.statsProgress': '{progress} tasks',
   'task.inProgressShort': 'In progress',
   'task.nodePending': 'Pending',

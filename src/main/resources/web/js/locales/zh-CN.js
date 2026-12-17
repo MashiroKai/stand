@@ -2347,9 +2347,8 @@ export default {
   // 任务面板 = 纯 Flow Map 节点视图（2026-09-05 10:54 裁定）：旧任务区退役，
   // sectionProgress/pendingShort/globalSource 键随退役路径一并清除；节点视图
   // 键（nodePending/nodeBlocked/inProgressShort/statsProgress/expand/
-  // collapse/justNow/progressEmpty）保留。
+  // collapse/progressEmpty）保留（justNow 已无引用，2026-12-17 随死键清除）。
   // progressEmpty：空态兜底键（builder 保留未接主路径，无节点时面板收起）
-  'task.justNow': '刚刚',
   'task.statsProgress': '{progress} 任务',
   'task.inProgressShort': '进行中',
   'task.nodePending': '待处理',
