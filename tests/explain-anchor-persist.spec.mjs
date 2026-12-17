@@ -106,7 +106,7 @@ async function openPage(browser, opts = {}) {
       if (m.type === 'ping') send({ type: 'pong' });
       else if (m.type === 'getHistory') {
         const messages = historyMessages(state.mode);
-        send({ type: 'historyPage', sessionId: m.sessionId || 's1', messages, hasMore: false, offset: 0, total: messages.length });
+        send({ type: 'historyPage', sessionId: m.sessionId || 's1', requestId: m.requestId, messages, hasMore: false, offset: 0, total: messages.length });
       } else if (m.type === 'selectionExplain') {
         const text = state.answers[Math.min(state.answerAt, state.answers.length - 1)];
         state.answerAt++;

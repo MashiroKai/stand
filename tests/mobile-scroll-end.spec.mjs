@@ -59,18 +59,11 @@ const TARGETS = [
   { id: 'projects', face: '.mobile-page[data-page="projects"] .team-scroll', owner: 'face' },
   { id: 'plugins', face: '.mobile-page[data-page="plugins"] #plugins-content', owner: 'face' },
   { id: 'usage', face: '.mobile-page[data-page="usage"] #usage-dashboard', owner: 'face' },
-  { id: 'tasks', face: '.mobile-page[data-page="tasks"] .mobile-page-body', owner: '.ta-root' },
-  { id: 'todo-apple-list', face: '.mobile-page[data-page="todo-apple-list"] .mobile-page-body', owner: '.ta-root' },
-  // todo-apple-item 的底带是**第二件浮件**：底部键盘工具胶囊 .ta-tool（贴键盘 /
-  // 贴 dock）。它的让位 = max(28px, max(--ta-kb 键盘实测, --mobile-dock-top) + 8 +
-  // --bottom-band-d + 8)（mobile-todo-apple.css，零 dock 字面量）⇒ 本页净空必须
-  // **不小于** dock 带 token（下界断言），不苛求等于。
-  { id: 'todo-apple-item', face: '.mobile-page[data-page="todo-apple-item"] .mobile-page-body', owner: '.ta-root', geOnly: true },
+  // legacy 待办 Apple 三页（tasks / todo-apple-list / todo-apple-item）已于
+  // c21ec9316 整族退役（todoAppleFace.js 删除、navController 不再挂载）⇒ 移出本闸。
   { id: 'search', face: '.mobile-page[data-page="search"] #search-results', owner: 'face' },
   { id: 'reminder', face: '.mobile-page[data-page="reminder"] .reminder-panel-body', owner: 'face' },
-  // daemon 例外（理由见文件头）：底件是面板脚注条（真实 chrome）⇒ 页体底垫保留
-  // （面板整体止于 dock 上缘之上），不走「过底」腿。
-  { id: 'daemon', face: '.mobile-page[data-page="daemon"] .daemon-panel-body', owner: 'face', passUnder: false, keepBodyReserve: true },
+  // 心跳 daemon 页已并入自动任务面板（navController.PAGES 无 daemon）⇒ 移出本闸。
   { id: 'background', face: '.mobile-page[data-page="background"] #bg-dropdown', owner: 'face' },
   { id: 'profile', face: '.mobile-page[data-page="profile"] .ap-pane', owner: 'face' },
   { id: 'conversation', face: '.mobile-page[data-page="conversation"] .fm-flow', owner: 'face' },

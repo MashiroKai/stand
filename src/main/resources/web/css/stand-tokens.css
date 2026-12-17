@@ -1007,3 +1007,18 @@ html[data-theme="light"] {
   --nf-dv-gutter-fg: #5b616b;
   --nf-dv-fold-fg: #5b616b;
 }
+/* 触屏设备（#5128 iOS Safari 输入框原生上下滑）：裸件静息圆角预对齐按压圆角。
+   只覆写变量值（--nf-field-* 令牌定义唯一落点 = 本文件）；裸件基座块仍只有一条
+   border-radius 声明（inputSurface.css，var(--nf-field-bare-radius)），不产生第二份
+   同层基座声明（message-item-unify M6–M11）。 */
+@media (hover: none) and (pointer: coarse) {
+  #input,
+  .ask-input textarea,
+  .note-body textarea,
+  .nf-findbar-input,
+  .ta-reply-input textarea,
+  .ta-qd-answer-input textarea,
+  .tfl-hit-reply {
+    --nf-field-bare-radius: var(--nf-field-press-radius);
+  }
+}

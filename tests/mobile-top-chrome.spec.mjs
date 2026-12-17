@@ -179,24 +179,8 @@ const SCENARIOS = [
   pageCaps('plugins'),
   pageCaps('usage'),
   pageCaps('reminder'),
-  // 自动任务批 5f861d9de（daemon 卡片并入自动任务面板）：心跳页**不再有标题胶囊**，
-  // 页头只剩共享带（.mobile-page-header.ds-chrome-band）+ 返回键。所以本场景不再套
-  // pageCaps：「无胶囊」在这里是**显式豁免**（forbidden 断言），页头带与左钮照旧按
-  // 几何钉死——不是把判据悄悄放宽成「等到什么都算过」。
-  {
-    id: 'daemon',
-    left: '.mobile-page[data-page="daemon"].live .mobile-back-btn',
-    band: '.mobile-page[data-page="daemon"].live .mobile-page-header',
-    forbidden: '.mobile-page[data-page="daemon"].live .mobile-panel-capsule',
-    open: async (page) => {
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.dockTo('workbench');
-        nav.pushPage('daemon');
-      });
-      await page.waitForSelector('.mobile-page[data-page="daemon"].live', { timeout: 10000 });
-    },
-  },
+  // 自动任务批 5f861d9de（daemon 卡片并入自动任务面板）：心跳页已整页退役
+  // （navController.PAGES 不再含 daemon，无 push 入口）⇒ 本场景移除。
   pageCaps('background'),
   pageCaps('settings'),
   {
@@ -359,15 +343,15 @@ const SCENARIOS = [
 
   // ── 2. 社交与设备各面（聊天根 / Dock 根 / 好友会话 / 群聊会话 / 设备会话 / 建群 / 资料 / Dropbox）──
   {
+    // 待办前端剔除批（chatChrome.js Phase 3）：聊天根左上任务圆钮退役，只剩右上搜索键。
     id: 'chat',
-    left: '#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]',
     right: '#mobile-fab-layer .mh-chrome-btn[data-chrome="search"]',
     open: async (page) => {
       await page.evaluate(async () => {
         const nav = await import('/js/mobile/navController.js');
         nav.dockTo('chat');
       });
-      await page.waitForSelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="tasks"]', { timeout: 10000 });
+      await page.waitForSelector('#mobile-fab-layer .mh-chrome-btn[data-chrome="search"]', { timeout: 10000 });
     },
   },
   dockRootNoHead('messages'),
@@ -447,29 +431,31 @@ const SCENARIOS = [
     },
   },
   {
+    // 统一面板批（profileFace.js 手机档）：资料页走 buildPanelPageHeader 共享页头
+    // （.mobile-back-btn + .mobile-panel-capsule），不再注入 .mfs-back / .cfg-modal-*。
     id: 'profile-modal',
-    left: '.pf-modal-overlay .mfs-back, .cfg-modal-overlay .mfs-back',
-    capsule: '.cfg-modal-overlay .mobile-panel-capsule',
-    forbidden: '.cfg-modal-overlay .cfg-modal-title',
+    left: '#profile-face-overlay .mobile-back-btn',
+    capsule: '#profile-face-overlay .mobile-panel-capsule',
+    forbidden: '#profile-face-overlay .pf-close, #profile-face-overlay .profile-modal-title',
     open: async (page) => {
       await page.evaluate(async () => {
         const { openFriendProfile } = await import('/js/profileFace.js');
         await openFriendProfile({ userId: 'f1', name: 'Alice', remark: '备注', bio: '简介' });
       });
-      await page.waitForSelector('.pf-modal', { timeout: 10000 });
+      await page.waitForSelector('#profile-face-overlay .pf-modal', { timeout: 10000 });
     },
   },
   {
     id: 'group-profile-modal',
-    left: '.pf-modal-overlay .mfs-back, .cfg-modal-overlay .mfs-back',
-    capsule: '.cfg-modal-overlay .mobile-panel-capsule',
-    forbidden: '.cfg-modal-overlay .cfg-modal-title',
+    left: '#profile-face-overlay .mobile-back-btn',
+    capsule: '#profile-face-overlay .mobile-panel-capsule',
+    forbidden: '#profile-face-overlay .pf-close, #profile-face-overlay .profile-modal-title',
     open: async (page) => {
       await page.evaluate(async () => {
         const { openGroupProfile } = await import('/js/profileFace.js');
         await openGroupProfile({ groupId: 'g1', name: '测试群聊LongGroupNameWrappingCheck', members: [{ userId: 'f1', name: 'Alice' }] });
       });
-      await page.waitForSelector('.pf-modal', { timeout: 10000 });
+      await page.waitForSelector('#profile-face-overlay .pf-modal', { timeout: 10000 });
     },
   },
   {
@@ -486,64 +472,12 @@ const SCENARIOS = [
     },
   },
 
-  // ── 3. 待办 / Canvas / 大图 ──
-  {
-    id: 'tasks',
-    left: '.mobile-page[data-page="tasks"].live .mobile-back-btn',
-    open: async (page) => {
-      // 自动任务批 5f861d9de：待办面内容锚点 = Apple 待办面 `.ta-cluster`，
-      // `.v2-shell` 只剩自动任务面板用（todoV2Panel.js:421），不再出现在本页。
-      // 另外先 dock 再推：dockTo(workbench) 未落定就 pushPage 会让本页推不上去
-      // （实测 800ms 后仍无 .live），这里把它变成显式的「先等根页 live」。
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.dockTo('workbench');
-      });
-      await page.waitForSelector('.mobile-page[data-page="workbench"].live', { timeout: 10000 });
-      await pushPages(page, 'tasks');
-      // state:'attached' 而不是默认的 visible：`.ta-cluster` 是浮在页头上的零尺寸
-      // 容器（实测 rect 0×0、top=16，可见性落在子件上），等它「可见」等于等一个
-      // 永远不满足的条件；这里要的是面已挂载（随后由左钮/几何断言接管）。
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-cluster', { state: 'attached', timeout: 10000 });
-    },
-  },
-  {
-    id: 'todo-apple-list',
-    left: '.mobile-page[data-page="todo-apple-list"].live .mobile-back-btn',
-    open: async (page) => {
-      await pushPages(page, 'tasks', 'todo-apple-list');
-    },
-  },
-  {
-    id: 'todo-apple-item',
-    left: '.mobile-page[data-page="todo-apple-item"].live .mobile-back-btn',
-    right: '.mobile-page[data-page="todo-apple-item"].live .ta-save',
-    open: async (page) => {
-      await pushPages(page, 'tasks', 'todo-apple-item');
-      await page.waitForSelector('.mobile-page[data-page="todo-apple-item"].live .ta-save', { timeout: 10000 });
-    },
-  },
-  {
-    id: 'todo-quick-decision',
-    left: '.mobile-page[data-page="todo-quick-decision"].live .mobile-back-btn',
-    open: async (page) => {
-      // 自动任务批 5f861d9de 同源：先让根页 workbench 真的 live，再逐级推；
-      // pushPages 自带「上一级 .live 才推下一级」，末级内容锚点 = 快速决策面
-      // `.ta-qd`（`.v2-shell` 已只属自动任务面板）。
-      await page.evaluate(async () => {
-        const nav = await import('/js/mobile/navController.js');
-        nav.dockTo('workbench');
-      });
-      await page.waitForSelector('.mobile-page[data-page="workbench"].live', { timeout: 10000 });
-      await pushPages(page, 'tasks', 'todo-quick-decision');
-      await page.waitForSelector('.mobile-page[data-page="todo-quick-decision"].live .ta-qd', { timeout: 10000 });
-    },
-  },
+  // ── 3. Canvas / 大图（legacy 待办 Apple 页面已于 c21ec9316 整族退役）──
   {
     id: 'canvas-doc',
     left: '.mf-cv-toolbar .mf-cv-close',
     capsule: '.mf-strip-chip.on',
-    right: '.mf-cv-toolbar .mf-cv-stack',
+    right: '.mf-cv-toolbar .mf-cv-tr-pill',
     open: async (page) => {
       await page.evaluate(async () => {
         window.dispatchEvent(new CustomEvent('workspace-open-item', {

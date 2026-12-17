@@ -369,28 +369,34 @@ for (const [width, height] of VIEWPORTS) {
       }
       if (!html.chip) failures.push('O5 标题胶囊没量到（.mf-strip-chip.on 缺失）——闸盲跑');
       else {
+        // 契约更新（927c9bee7 canvas-project-tab-filter）：手机活动标题签为**单行**，
+        // nowrap + ellipsis 允许横向省略，但全名三处保留（DOM 文本 / chip.title /
+        // dataset.fullLabel），且不得换行/纵向溢出/带内联收束 max-width。
         const c = html.chip;
         if (c.text !== 'wireframe-desktop.html') failures.push(`O5 胶囊文本不是完整文件名: "${c.text}"`);
-        if (c.sw > c.cw + 1) failures.push(`O5 胶囊文本横向截断 sw=${c.sw} cw=${c.cw}`);
+        if (c.title !== 'wireframe-desktop.html') failures.push(`O5 胶囊 title 不是完整文件名: "${c.title}"`);
         if (c.sh > c.ch + 1) failures.push(`O5 胶囊文本纵向截断 sh=${c.sh} ch=${c.ch}`);
         if (c.inlineMaxWidth) failures.push(`O5 中签 label 仍带整字收束内联 max-width: ${c.inlineMaxWidth}`);
-        if (c.whiteSpace === 'nowrap') failures.push(`O5 中签 label 仍 nowrap（换行档未生效）`);
-        if (c.textOverflow === 'ellipsis') failures.push(`O5 胶囊出现省略号`);
+        if (c.whiteSpace !== 'nowrap') failures.push(`O5 中签 label 应保持单行 nowrap（927c9bee7）: ${c.whiteSpace}`);
+        if (c.sw > c.cw + 1 && c.textOverflow !== 'ellipsis') failures.push(`O5 胶囊横向裁切但无省略号 sw=${c.sw} cw=${c.cw} textOverflow=${c.textOverflow}`);
       }
-      // 负控：iframe body 安全区让位垫清零 ⇒ 末段必落入工具条带（证明闸对安全区机制敏感），随后复原。
+      // 负控：pane 容器安全区让位垫（15b9271ef 起由 iframe body 迁到 pane 的
+      // .canvas-viewer-safe-bottom padding-bottom）清零 ⇒ 末段必落入工具条带
+      // （证明闸对安全区机制敏感），随后复原。
       const neg = await page.evaluate((bandSnippet) => {
         const iframe = document.querySelector('iframe[data-nf-canvas-html]');
+        const pane = document.querySelector('.mf-cv-host .canvas-tab-pane');
         const fd = iframe.contentDocument;
-        const before = fd.body.style.paddingBottom;
-        fd.body.style.setProperty('padding-bottom', '0px', 'important');
+        const before = pane.style.paddingBottom;
+        pane.style.setProperty('padding-bottom', '0px', 'important');
         const sc = fd.scrollingElement || fd.documentElement;
         sc.scrollTop = sc.scrollHeight;
         const band = eval(bandSnippet);
         const ir = iframe.getBoundingClientRect();
         const mr = fd.getElementById('end-marker').getBoundingClientRect();
         const markerBottom = ir.top + mr.bottom;
-        if (before) fd.body.style.paddingBottom = before;
-        else fd.body.style.removeProperty('padding-bottom');
+        if (before) pane.style.paddingBottom = before;
+        else pane.style.removeProperty('padding-bottom');
         return { bandTop: band, iframeBottom: ir.bottom, markerBottom };
       }, BAND_SNIPPET);
       readings.faces.htmlNegative = neg;

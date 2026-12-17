@@ -25,6 +25,7 @@ function setupWsEnv({ onLine = false } = {}) {
       contains: (c) => classSet.has(c),
     },
     querySelector: (s) => (s === '.conn-banner-text' ? span : null),
+    replaceChildren: () => {},
   };
 
   globalThis.localStorage = {
@@ -56,6 +57,12 @@ function setupWsEnv({ onLine = false } = {}) {
     body: { appendChild: () => {}, classList: { add() {}, remove() {}, contains: () => false } },
     addEventListener: () => {},
     dispatchEvent: () => {},
+    importNode: (n) => n,
+  };
+  // dom.js setHtmlTree（8e8233a7b 起）改用浏览器 DOMParser + replaceChildren 解析 HTML；
+  // 本夹具只关心 conn-banner 的类名/文案，给一个空解析结果的 DOMParser 桩即可。
+  globalThis.DOMParser = globalThis.DOMParser || class {
+    parseFromString() { return { body: { childNodes: [], querySelector: () => null, firstElementChild: null } }; }
   };
   globalThis.HTMLElement = globalThis.HTMLElement || class HTMLElement {};
   globalThis.customElements = globalThis.customElements || { define: () => {}, get: () => undefined };

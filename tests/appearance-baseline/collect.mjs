@@ -34,12 +34,6 @@ try {
             (await import('/js/mobile/navController.js')).pushPage(p);
           }, step.page);
           else if (step.action === 'canvasFixture') await page.evaluate(async () => { (await import('/js/canvas.js')).openTab('doc-1', '测试文档', { type: 'generic' }); });
-          else if (step.action === 'todoFixture') await page.evaluate(async () => {
-            const { todoStore } = await import('/js/todoStore.js');
-            todoStore.__seed({ tagList: [{ id: 'tag-work', name: '工作', color: 'rgb(59,130,246)' }], itemList: [{ id: 'f-1', tagId: 'tag-work', title: '修登录态过期', due: Date.now() + 3600000, priority: 3, createdAt: Date.now() - 3600000 }] });
-            const { renderTodoTaskList } = await import('/js/todoFace.js');
-            renderTodoTaskList('visual-root');
-          });
           else throw new Error(`未知操作 ${step.action}`);
         } catch (error) { throw new Error(`${panel.panel} ${theme} openStep ${JSON.stringify(step)}: ${error.message}`); }
       }

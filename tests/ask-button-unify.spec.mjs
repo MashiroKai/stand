@@ -213,10 +213,25 @@ async function runLeg(engine, browserType, mobile) {
         rules.disabled = false;
         const props = ['width', 'height', 'borderRadius', 'backgroundColor', 'borderTopWidth', 'color'];
         const style = e => Object.fromEntries(props.map(p => [p, getComputedStyle(e)[p]]));
-        const result = { base: [canvas.classList.contains('ask-fab-base'), rules.classList.contains('ask-fab-base')], distinct: !rules.classList.contains('ask-fab'), canvas: style(canvas), rules: style(rules), rulesRect: rules.getBoundingClientRect().toJSON(), canvasRect: canvas.getBoundingClientRect().toJSON() };
+        const result = { base: [canvas.classList.contains('ask-fab-base'), rules.classList.contains('ask-fab-base')], distinct: !rules.classList.contains('ask-fab'), canvasMember: canvas.classList.contains('stand-fab-pill-btn'), canvasClass: canvas.className, rulesClass: rules.className, canvas: style(canvas), rules: style(rules), rulesRect: rules.getBoundingClientRect().toJSON(), canvasRect: canvas.getBoundingClientRect().toJSON() };
         dispose(); host.remove(); footer.remove(); return result;
       });
-      ok(engine, 'C3 mobile rules and Canvas entries share base and style', parity.base.every(Boolean) && parity.distinct && JSON.stringify(parity.canvas) === JSON.stringify(parity.rules), JSON.stringify(parity));
+      // 2026-12-17 重锚（action-pill-group-spec §1.1 Canvas 面板档 2026-12-12 定版 +
+      // canvas-buttons-standard-audit）：Canvas 档 ask-fab 与 note-fab 同角并组（count≥2）
+      // ⇒ askDock 给它挂 `.stand-fab-pill-btn`，按**胶囊组成员**档渲染（手机 36×36 /
+      // 透明底 / 零边 / 999 圆角）；页脚规则入口是**单钮**档（手机 48×48 / 玻璃底 /
+      // 1px 边）。两处仍共享身份基类 `ask-fab-base`、999 圆角与字色（同一套 token），
+      // 不再要求跨档尺寸/底材相等（旧「单钮 = 单钮」前提已随并组规则失效）。
+      const isTransparent = /rgba\(0, 0, 0, 0\)|transparent/.test(parity.canvas.backgroundColor);
+      const isGlass = !/rgba\(0, 0, 0, 0\)|transparent/.test(parity.rules.backgroundColor);
+      const c3Ok = parity.base.every(Boolean) && parity.distinct && parity.canvasMember
+        && parity.canvas.borderRadius === parity.rules.borderRadius
+        && parity.canvas.color === parity.rules.color
+        && parity.canvas.width === '36px' && parity.canvas.height === '36px'
+        && isTransparent && parseFloat(parity.canvas.borderTopWidth) === 0
+        && parity.rules.width === '48px' && parity.rules.height === '48px'
+        && isGlass && parseFloat(parity.rules.borderTopWidth) >= 1;
+      ok(engine, 'C3 mobile rules(单钮 48 玻璃) / Canvas entry(胶囊成员 36 透明) 共享 ask-fab-base + 圆角/字色，几何按各自档', c3Ok, JSON.stringify(parity));
     }
     const askRest = await page.evaluate(READ, { sel: '.ask-dock .ask-send' });
     const mainRest2 = mainRest; // 主会话读数在开 dock 前后同值（页内无依赖）
