@@ -208,7 +208,10 @@ function addChip(c, file) {
   }
   const face = renderAttachmentFace(
     { name: file.name, mime: item.mime, ...(item.localUrl ? { src: item.localUrl } : {}) },
-    { iconOnly: true },
+    // 外层 previewBtn（button.ask-answer-attach-open）就是这枚芯片的预览控件：
+    // 关闭单源默认激活，避免嵌套交互控件与双开（打开动作仍走 openReplyAttachment
+    // 的同一灯箱/预览路径）。
+    { iconOnly: true, activate: false },
   );
   previewBtn.appendChild(face);
 
