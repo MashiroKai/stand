@@ -329,7 +329,9 @@ function restoreCompactCardRow(m, next) {
   const p = (m.params && typeof m.params === 'object') ? m.params : {};
   if (m.i18nKey === 'chat.compacted') {
     // zero-trace 批：仅 0.95 硬守卫 emergency 卡（安全阀）保留重放渲染
-    if (p.emergency) {
+    // #5110：pingpong 模式条目（params.mode === 'pingpong'）重放腿一律静默，
+    // 即使带 emergency 也不重建卡（无感压缩零可见痕迹）；普通路径不变。
+    if (p.emergency && p.mode !== 'pingpong') {
       return buildCompactCardRow('done', t('chat.compacted', { before: p.before ?? 0, after: p.after ?? 0, detail: p.detail || '' }));
     }
     return null;

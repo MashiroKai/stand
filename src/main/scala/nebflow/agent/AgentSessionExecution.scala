@@ -334,6 +334,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     val config = CompactConfig()
     logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "emergency-compact-trigger", reason)
     val (cleaned, desc) = CompactUtils.emergencyClean(state.messages, config.emergencyKeepMessages)
+    // #5110：hard guard 是破坏性清历史；挂在场的乒乓 S/影子基于旧历史与旧
+    // forkMsgCount，换入会在清后列表上错位/必败 ⇒ 同拍作废全部乒乓位并清旁车，
+    // 后续判定点按新上下文自然重 fork（非乒乓会话此二字段本就空 = 零改动）。
+    val hadPingpong =
+      state.pingpong.sReadyPending.isDefined || state.pingpong.shadowPending.isDefined || state.pingpong.forkQueued
+    // #5110：清理若无任何实效（cleaned == messages，比如只剩不可裁剪的大段正文），
+    // 绝不发「N → N 条消息」的假完成卡（作者 11:37：22→22/23→23/30→30/40→40），
+    // 只留一条 noop 观测行并照常续跑（不再循环宣告压缩）。
+    val changed = cleaned != state.messages
     val emergencyState = state
       .withMessages(cleaned)
       .withCompactionFailures(0)
@@ -341,33 +350,56 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // Timestamp doubles as the P0-2 hard-guard cooldown anchor (compaction
       // failures are reset to 0 above, so the backoff reader is unaffected).
       .withLastCompactionFailureAt(System.currentTimeMillis())
+      .withPingpongCleared
     Some(for
-      _ <- ctx.forkTurn(
-        emitStreamIO(
-          state.wsSend,
-          // 刀二（2026-10-28 彻底零痕迹批）：emergency=true —— 0.95 硬守卫真清
-          // 上下文（数据有损）是唯一保留的可见例外（安全阀），前端据 flag 渲卡。
-          AgentStreamEvent.CompactComplete(state.messages.size, cleaned.size, emergency = true),
-          isSubagent = depth > 0,
-          state.sessionId
-        ).handleErrorWith(_ => IO.unit)
-      )
-      _ <- state.sessionId.fold(IO.unit)(sid =>
-        ctx.forkTurn(
-          resources.historyArchiver
-            .archiveCompaction(
-              sessionId = sid,
-              sessionName = state.sessionName,
-              agentName = agentDef.name,
-              before = state.messages,
-              after = cleaned,
-              mode = "emergency",
-              extra = Map("description" -> desc, "reason" -> reason)
-            )
-            .void
-            .handleErrorWith(_ => IO.unit)
+      _ <- if hadPingpong then state.sessionId.fold(IO.unit)(sid => PingpongStateFile.clear(sid)) else IO.unit
+      // #5110：pingpong 模式会话的完成帧带 mode=pingpong —— 前端 live 腿与 ui.json
+      // 重放腿据此抑制「上下文已压缩」卡（无感压缩零痕迹）；普通会话 mode=None
+      // 载荷逐字不变，0.95 安全阀 emergency 卡照旧。
+      ppMode <- AgentPingpong.compactCompleteMode(agentDef, depth)
+      _ <- IO(
+        logAgentEvent(
+          agentDef,
+          depth,
+          state.sessionId,
+          state.sessionName,
+          if changed then "emergency-compact-effective" else "emergency-compact-noop",
+          s"before=${state.messages.size} after=${cleaned.size} estBefore=${TokenEstimator.estimate(state.messages)} " +
+            s"estAfter=${TokenEstimator.estimate(cleaned)}"
         )
       )
+      _ <-
+        if changed then
+          ctx.forkTurn(
+            emitStreamIO(
+              state.wsSend,
+              // 刀二（2026-10-28 彻底零痕迹批）：emergency=true —— 0.95 硬守卫真清
+              // 上下文（数据有损）是唯一保留的可见例外（安全阀），前端据 flag 渲卡。
+              AgentStreamEvent.CompactComplete(state.messages.size, cleaned.size, emergency = true, mode = ppMode),
+              isSubagent = depth > 0,
+              state.sessionId
+            ).handleErrorWith(_ => IO.unit)
+          )
+        else IO.unit
+      _ <-
+        if changed then
+          state.sessionId.fold(IO.unit)(sid =>
+            ctx.forkTurn(
+              resources.historyArchiver
+                .archiveCompaction(
+                  sessionId = sid,
+                  sessionName = state.sessionName,
+                  agentName = agentDef.name,
+                  before = state.messages,
+                  after = cleaned,
+                  mode = "emergency",
+                  extra = Map("description" -> desc, "reason" -> reason)
+                )
+                .void
+                .handleErrorWith(_ => IO.unit)
+            )
+          )
+        else IO.unit
       result <- pipeLlmCall(agentDef, resources, depth, parentRef, emergencyState, replyTo, processing)
     yield result)
 
@@ -590,7 +622,49 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     if added.isEmpty && removed.isEmpty then newInfo
     else (added.map("+" + _) ++ removed.map("-" + _)).mkString("\n")
 
+  /**
+   * 派发前乒乓换入（#5110 修复）：S 就绪（sReadyPending）时优先换入，再进
+   * maybeAutoCompact。原因（事故 bot-sess-bot-06ab32b5 10:20:55 s-ready →
+   * 10:24:12 P0-2 硬守卫抢先）：长工具循环里没有 finishTurn/idle 边界，既有实现
+   * 只能在轮边界换入 → S 一直滞留，历史继续膨胀并越过 0.95 硬守卫，硬守卫先
+   * 触发 emergencyClean（有损）并发出 emergency 完成卡。现在每个 LLM 派发入口
+   * 在压缩判定之前先执行三步原子换入（S+Δ 缩回小上下文），硬守卫不再抢先；
+   * 非乒乓会话 sReadyPending 恒 None ⇒ 零行为漂移。
+   */
   protected def pipeLlmCall(
+    agentDef: AgentDef,
+    resources: SharedResources,
+    depth: Int,
+    parentRef: Option[ActorRef[AgentCommand]],
+    state: AgentState,
+    replyTo: Option[ActorRef[AgentEvent]],
+    processing: ProcessingFn
+  )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val preSwap =
+      val protectedSession = state.sessionId.exists(resources.protectedExecutions.contains)
+      if !protectedSession && state.pendingCompaction.isEmpty && state.askMode.isEmpty then
+        state.pingpong.sReadyPending.flatMap(ready => state.sessionId.map(sid => (ready, sid)))
+      else None
+    preSwap match
+      case Some((ready, sid)) =>
+        IO(
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "pp-pre-dispatch-swap",
+            s"shadow=${ready.shadowId} forkSeq=${ready.forkMsgCount} size=${state.messages.size} — swap-in before dispatch"
+          )
+        ) *>
+          AgentPingpong.executeSwap(agentDef, resources, depth, state, sid, ready).flatMap { outcome =>
+            // executeSwap 所有分支（成功/§E-6 非法/持久化失败）都清 sReadyPending ⇒ 递归必终止。
+            pipeLlmCall(agentDef, resources, depth, parentRef, outcome.state, replyTo, processing)
+          }
+      case None =>
+        pipeLlmCallDirect(agentDef, resources, depth, parentRef, state, replyTo, processing)
+
+  private def pipeLlmCallDirect(
     agentDef: AgentDef,
     resources: SharedResources,
     depth: Int,
@@ -1748,7 +1822,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       }
     }
 
-  end pipeLlmCall
+  end pipeLlmCallDirect
 
   protected def pipeToolExecutions(
     agentDef: AgentDef,

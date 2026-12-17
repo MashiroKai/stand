@@ -1676,27 +1676,26 @@ private[agent] object AgentProcessing:
                     extra = Map("preservedRounds" -> FullCompact.preservedRoundsOf(compactedMessages).toString)
                   )
                 case None => IO.pure(Left("no sessionId"))
+              // #5110：pingpong 模式会话的完成帧带 mode=pingpong（前端 live 腿与
+              // ui.json 重放腿据此抑制「上下文已压缩」卡）；普通会话 mode=None ⇒
+              // 载荷逐字节不变。
+              val emitCompactComplete = AgentPingpong.compactCompleteMode(agentDef, depth).flatMap { ppMode =>
+                emitStreamIO(
+                  state.wsSend,
+                  AgentStreamEvent.CompactComplete(state.messages.size, compactedMessages.size, mode = ppMode),
+                  isSubagent = depth > 0,
+                  state.sessionId
+                )
+              }
               val compactEmitIO = archiveIO
                 .flatMap {
                   // 2026-09-15 作者令：压缩不再落 report ⇒ 不再有 reportPath 可播报，
                   // 与失败分支一致播报 None（该字段承载的「report: xxx.md」详情已随
                   // 生成链删除，见 HistoryArchiver 头注）。
-                  case Right(_) =>
-                    emitStreamIO(
-                      state.wsSend,
-                      AgentStreamEvent
-                        .CompactComplete(state.messages.size, compactedMessages.size),
-                      isSubagent = depth > 0,
-                      state.sessionId
-                    )
+                  case Right(_) => emitCompactComplete
                   case Left(err) =>
                     NebflowLogger.forName("stand.agent").warn(s"Compaction archive failed: $err")
-                    emitStreamIO(
-                      state.wsSend,
-                      AgentStreamEvent.CompactComplete(state.messages.size, compactedMessages.size),
-                      isSubagent = depth > 0,
-                      state.sessionId
-                    )
+                    emitCompactComplete
                 }
                 .handleErrorWith(_ => IO.unit)
               // 收殓回执重感知腿（中断恢复批 2026-11-04 · 审计 D1）：压缩正是「一次

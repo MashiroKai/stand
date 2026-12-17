@@ -57,6 +57,15 @@ private[agent] object AgentPingpong:
     switchOn && MainBotIdentity.isMainBot(Some(agentDef), depth)
 
   /**
+   * #5110 压缩完成帧的 pingpong 模式标记（单一判定点）：乒乓门开 ⇒ Some("pingpong")
+   * ——该会话的压缩完成帧在结构上不渲染「上下文已压缩」卡（无感压缩零痕迹；前端
+   * live 腿与 ui.json 重放腿均据 mode 抑制）；门关 ⇒ None（普通会话载荷逐字不变，
+   * 0.95 硬守卫 emergency 安全阀卡照旧）。
+   */
+  def compactCompleteMode(agentDef: AgentDef, depth: Int): IO[Option[String]] =
+    PingpongConfig.enabled.map(on => if gateOpen(agentDef, depth, on) then Some("pingpong") else None)
+
+  /**
    * maybeAutoCompact 触发分支的乒乓入口（§A3 判定点之一）：门开 → fork 影子后
    * 主腿照常续跑本派发；门关 → 老同步路径**逐字**（startDirectCompaction）。
    *
