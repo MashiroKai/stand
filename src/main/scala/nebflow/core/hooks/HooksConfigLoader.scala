@@ -7,7 +7,7 @@ import nebflow.shared.NebflowLogger
 /** Loads and parses hooks config from nebflow.json. */
 object HooksConfigLoader:
 
-  private val logger = NebflowLogger.forName("nebflow.hooks")
+  private val logger = NebflowLogger.forName("stand.hooks")
 
   /**
    * Load hooks config from the project's nebflow.json.

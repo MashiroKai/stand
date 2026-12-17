@@ -351,7 +351,7 @@ object NodeEditTool extends Tool:
         ),
         "verify" -> Json.obj(
           "type" -> "string".asJson,
-          "description" -> "Verify-agent name (default the built-in executor agent, 'nebflow'): the session that checks each worker output (executor agent + plugins — shares the node's plugins). Leave unset for the default; a custom name can be any agent in the Agent Catalog. Only with loop=true".asJson
+          "description" -> s"Verify-agent name (default the built-in executor agent, '${nebflow.core.entity.BuiltinAgents.ExecutorName}'): the session that checks each worker output (executor agent + plugins — shares the node's plugins). Leave unset for the default; a custom name can be any agent in the Agent Catalog. Only with loop=true".asJson
         ),
         "verifyTask" -> Json.obj(
           "type" -> "string".asJson,
@@ -869,7 +869,7 @@ object NodeEditTool extends Tool:
                                             case Left(e) =>
                                               IO(
                                                 nebflow.shared.NebflowLogger
-                                                  .forName("nebflow.core.tools.node-edit")
+                                                  .forName("stand.core.tools.node-edit")
                                                   .warnSync(
                                                     s"step-plugins chain line failed ($nodename): ${e.getMessage}"
                                                   )

@@ -25,7 +25,7 @@ import scala.concurrent.duration.*
  */
 class RecordingTasksSpec extends FunSuite:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.spec")
+  private val logger = NebflowLogger.forName("stand.recording.spec")
 
   /** 一次转写成功的引擎返回体（2 段 / 2 个说话人 / 含声纹向量）。 */
   private val doneBody: String =

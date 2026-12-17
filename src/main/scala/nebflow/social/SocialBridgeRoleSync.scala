@@ -11,7 +11,7 @@ import nebflow.shared.NebflowLogger
  */
 object SocialBridgeRoleSync:
 
-  private val logger = NebflowLogger.forName("nebflow.social.role")
+  private val logger = NebflowLogger.forName("stand.social.role")
 
   /**
    * (demotion-boundary batch) Result of a role sync. On the close arm

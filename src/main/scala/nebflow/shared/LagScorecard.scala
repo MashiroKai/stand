@@ -426,7 +426,7 @@ end LagScorecard
 
 object LagScorecard:
 
-  val LoggerName: String = "nebflow.lag.scorecard"
+  val LoggerName: String = "stand.lag.scorecard"
   val SummaryPrefix: String = "lag-scorecard"
   val AlertPrefix: String = "lag-alert"
   private val AlertKey: String = "lag-alert"

@@ -30,7 +30,7 @@ import scala.concurrent.duration.*
  */
 object BackoffSupervisor:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.supervisor")
+  private val logger = NebflowLogger.forName("stand.agent.supervisor")
 
   /**
    * Completion-gate ②b child-row statuses: a spawned descendant counts as in flight

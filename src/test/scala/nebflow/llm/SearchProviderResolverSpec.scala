@@ -80,11 +80,11 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
 
   test("chainHeadProviderId: preferred, else first fallback") {
     assertEquals(
-      SearchProviderResolver.chainHeadProviderId(Some(AgentModelConfig(Some("zhipu/glm-5.3"), List("kimi/k3")))),
+      SearchProviderResolver.chainHeadProviderId(Some(AgentModelConfig(Some("zhipu/glm-5.3")))),
       Some("zhipu")
     )
     assertEquals(
-      SearchProviderResolver.chainHeadProviderId(Some(AgentModelConfig(None, List("deepseek/v4", "kimi/k3")))),
+      SearchProviderResolver.chainHeadProviderId(Some(AgentModelConfig(None))),
       Some("deepseek")
     )
   }
@@ -97,16 +97,16 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
     // deepseek sinks to the tail.
     assertEquals(
       SearchProviderResolver.searchOrderedModel(
-        Some(AgentModelConfig(Some("deepseek/v4"), List("qwen/qwen3.8-max", "kimi/k3")))
+        Some(AgentModelConfig(Some("deepseek/v4")))
       ),
-      Some(AgentModelConfig(Some("qwen/qwen3.8-max"), List("kimi/k3", "deepseek/v4")))
+      Some(AgentModelConfig(Some("qwen/qwen3.8-max")))
     )
     // capable members keep their relative order among themselves.
     assertEquals(
       SearchProviderResolver.searchOrderedModel(
-        Some(AgentModelConfig(Some("deepseek/v4"), List("kimi/k3", "qwen/qwen3.8-max")))
+        Some(AgentModelConfig(Some("deepseek/v4")))
       ),
-      Some(AgentModelConfig(Some("kimi/k3"), List("qwen/qwen3.8-max", "deepseek/v4")))
+      Some(AgentModelConfig(Some("kimi/k3")))
     )
   }
 
@@ -114,23 +114,23 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
     // Stable partition: the incumbent zhipu-headed path must not move.
     assertEquals(
       SearchProviderResolver.searchOrderedModel(
-        Some(AgentModelConfig(Some("zhipu/glm-5.3"), List("deepseek/v4", "kimi/k3")))
+        Some(AgentModelConfig(Some("zhipu/glm-5.3")))
       ),
-      Some(AgentModelConfig(Some("zhipu/glm-5.3"), List("kimi/k3", "deepseek/v4")))
+      Some(AgentModelConfig(Some("zhipu/glm-5.3")))
     )
     // Single capable member, no fallbacks → identical config.
     assertEquals(
-      SearchProviderResolver.searchOrderedModel(Some(AgentModelConfig(Some("kimi/k3"), Nil))),
-      Some(AgentModelConfig(Some("kimi/k3"), Nil))
+      SearchProviderResolver.searchOrderedModel(Some(AgentModelConfig(Some("kimi/k3")))),
+      Some(AgentModelConfig(Some("kimi/k3")))
     )
   }
 
   test("searchOrderedModel: no search-capable member → chain unchanged (still Tier 3 via head)") {
     assertEquals(
       SearchProviderResolver.searchOrderedModel(
-        Some(AgentModelConfig(Some("deepseek/v4"), List("107/glm-5.2-107")))
+        Some(AgentModelConfig(Some("deepseek/v4")))
       ),
-      Some(AgentModelConfig(Some("deepseek/v4"), List("107/glm-5.2-107")))
+      Some(AgentModelConfig(Some("deepseek/v4")))
     )
   }
 
@@ -218,9 +218,9 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
   private def meta(providerId: String) =
     LlmMeta(sessionId = "s", agentId = "a", providerId = providerId, model = "m", durationMs = 1)
 
-  private val zhipuModel = Some(AgentModelConfig(Some("zhipu/glm-5.3"), Nil))
-  private val kimiModel = Some(AgentModelConfig(Some("kimi/kimi-k3"), Nil))
-  private val deepseekModel = Some(AgentModelConfig(Some("deepseek/v4"), Nil))
+  private val zhipuModel = Some(AgentModelConfig(Some("zhipu/glm-5.3")))
+  private val kimiModel = Some(AgentModelConfig(Some("kimi/kimi-k3")))
+  private val deepseekModel = Some(AgentModelConfig(Some("deepseek/v4")))
 
   private val zhipuSearchInfo = Json.arr(
     Json.obj(
@@ -264,7 +264,7 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
     )
     val llm = new ScriptedLlm(List(LlmResponse("ans", Nil, None, meta("qwen"), Some(qwenInfo))))
     SearchProviderResolver
-      .executeProviderSearchFor("q", Some(llm), "s", "a", Some(AgentModelConfig(Some("qwen/qwen3.8-max"), Nil)))
+      .executeProviderSearchFor("q", Some(llm), "s", "a", Some(AgentModelConfig(Some("qwen/qwen3.8-max"))))
       .map { result =>
         assert(result.isDefined)
         assert(result.get.contains("provider:qwen"))
@@ -366,7 +366,7 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
       )
     )
     val llm = new ScriptedLlm(List(LlmResponse("ans", Nil, None, meta("kimi"), Some(kimiInfo))))
-    val model = Some(AgentModelConfig(Some("deepseek/v4"), List("kimi/k3")))
+    val model = Some(AgentModelConfig(Some("deepseek/v4")))
     SearchProviderResolver
       .executeProviderSearchFor("CZT pixel detector sub-pixel readout", Some(llm), "s", "a", model)
       .flatMap { result =>
@@ -377,7 +377,7 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
           assertEquals(reqs.size, 1, "one provider sub-request, on the reordered chain")
           // The sub-request carries the REORDERED model config — LlmHandle's
           // candidate pipeline (health/gate/fallback) then lands on kimi.
-          assertEquals(reqs.head.agentModel, Some(AgentModelConfig(Some("kimi/k3"), List("deepseek/v4"))))
+          assertEquals(reqs.head.agentModel, Some(AgentModelConfig(Some("kimi/k3"))))
         }
       }
   }
@@ -386,7 +386,7 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
     // All chain members lack builtin search (deepseek + 107 gateway) — the
     // reordered chain is identical and its head still has no capability.
     val llm = new ScriptedLlm(List(LlmResponse("x", Nil, None, meta("deepseek"))))
-    val model = Some(AgentModelConfig(Some("deepseek/v4"), List("107/glm-5.2-107")))
+    val model = Some(AgentModelConfig(Some("deepseek/v4")))
     SearchProviderResolver
       .executeProviderSearchFor("q", Some(llm), "s", "a", model)
       .flatMap { result =>
@@ -402,7 +402,7 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
       Json.obj("title" -> "t".asJson, "url" -> "https://example.com/z".asJson, "content" -> "s".asJson)
     )
     val llm = new ScriptedLlm(List(LlmResponse("ans", Nil, None, meta("zhipu"), Some(zhipuInfo))))
-    val model = Some(AgentModelConfig(Some("zhipu/glm-5.3"), List("deepseek/v4", "kimi/k3")))
+    val model = Some(AgentModelConfig(Some("zhipu/glm-5.3")))
     SearchProviderResolver
       .executeProviderSearchFor("q", Some(llm), "s", "a", model)
       .flatMap { result =>
@@ -411,7 +411,7 @@ class SearchProviderResolverSpec extends CatsEffectSuite:
         llm.requests.get.map(reqs =>
           assertEquals(
             reqs.head.agentModel,
-            Some(AgentModelConfig(Some("zhipu/glm-5.3"), List("kimi/k3", "deepseek/v4")))
+            Some(AgentModelConfig(Some("zhipu/glm-5.3")))
           )
         )
       }

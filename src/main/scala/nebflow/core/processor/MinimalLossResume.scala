@@ -24,7 +24,7 @@ import nebflow.shared.{ContentBlock, Defaults, Message}
  */
 object MinimalLossResume:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.killgate.resume")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.killgate.resume")
 
   /** 上一个正常完成点 + 给模型的续跑触发语。 */
   final case class Plan(

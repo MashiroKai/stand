@@ -64,7 +64,7 @@ final case class ServerCapability(origin: String, e1IdempotencyAt: Long):
 
 class UploadOpKeyStore(private val path: os.Path):
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.attachment.UploadOpKeyStore")
+  private val logger = NebflowLogger.forName("stand.neblink.attachment.UploadOpKeyStore")
 
   /**
    * 解析一个逻辑上传操作的操作键：账本里有**活着的 pending** 条目且绑定五元组

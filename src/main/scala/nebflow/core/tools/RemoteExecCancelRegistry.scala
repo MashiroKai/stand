@@ -67,7 +67,7 @@ object RemoteExecCancelRegistry:
           case Right(_) => IO.pure(true)
           case Left(e) =>
             nebflow.shared.NebflowLogger
-              .forName("nebflow.remote-exec-cancel")
+              .forName("stand.remote-exec-cancel")
               .warn(s"killProcessTree for remote-exec key '$key' failed: ${e.getMessage}")
               .as(true)
         }

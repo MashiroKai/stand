@@ -26,7 +26,7 @@ import scala.util.Try
  */
 object RemotePickupFetch:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.core.tools.remote-pickup-fetch")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.core.tools.remote-pickup-fetch")
 
   /** 一次成功取件的读数：pickup 落点 + 字节 + 指纹面读数（`cached` = 近端命中免拉取）。 */
   final case class Fetched(

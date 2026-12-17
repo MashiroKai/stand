@@ -435,7 +435,7 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
         agentId = "thinking-wire-spec",
         thinking = thinking,
         subagentThinkingBudgetCap = subagentCap,
-        agentModel = Some(AgentModelConfig(preferred = Some(s"$providerId/$modelId"), fallbacks = Nil))
+        agentModel = Some(AgentModelConfig(preferred = Some(s"$providerId/$modelId")))
       )
       chunks <- handle.sendStream(req).compile.toList.attempt
       _ <- release
@@ -477,7 +477,7 @@ class AnthropicThinkingWireSpec extends CatsEffectSuite:
   }
 
   test("65536 budget clamp logs requested and effective values") {
-    val log = org.slf4j.LoggerFactory.getLogger("nebflow.llm.thinking").asInstanceOf[ch.qos.logback.classic.Logger]
+    val log = org.slf4j.LoggerFactory.getLogger("stand.llm.thinking").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]()
     appender.start(); log.addAppender(appender)
     val captured = ConcurrentLinkedQueue[String]()

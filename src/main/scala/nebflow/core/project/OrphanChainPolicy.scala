@@ -28,7 +28,7 @@ import nebflow.shared.NebflowLogger
  */
 object OrphanChainPolicy:
 
-  private val logger = NebflowLogger.forName("nebflow.project.orphan-chain")
+  private val logger = NebflowLogger.forName("stand.project.orphan-chain")
 
   /** 审计事件类型（FlowMapEventLog 行）。 */
   val EventType: String = "chain-orphaned"

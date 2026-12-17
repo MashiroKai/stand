@@ -77,7 +77,7 @@ object PluginAllocatorMachine:
               case JevAllocation.Allocated(names) if catalog.isEmpty =>
                 IO(
                   NebflowLogger
-                    .forName("nebflow.llm.plugin-alloc")
+                    .forName("stand.llm.plugin-alloc")
                     .infoSync(
                       s"allocation decision subject=${subject.replaceAll("[\\r\\n]+", " ")} plugins=${names.mkString(",")} reason=empty catalog"
                     )
@@ -85,7 +85,7 @@ object PluginAllocatorMachine:
               case JevAllocation.FellBack(_, reason) =>
                 IO(
                   NebflowLogger
-                    .forName("nebflow.llm.plugin-alloc")
+                    .forName("stand.llm.plugin-alloc")
                     .warnSync(
                       s"allocation decision subject=${subject.replaceAll("[\\r\\n]+", " ")} plugins= reason=${reason.replaceAll("[\\r\\n]+", " ")}"
                     )

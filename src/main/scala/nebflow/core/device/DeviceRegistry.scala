@@ -38,7 +38,7 @@ final case class DeviceEntry(
 
 object DeviceRegistry:
 
-  private val log = NebflowLogger.forName("nebflow.core.device.registry")
+  private val log = NebflowLogger.forName("stand.core.device.registry")
 
   // def, not val: PathUtil.dataRoot is redirectable (setDataRoot); a val would
   // freeze the path at object-init and break per-test data roots (f1cd3709 rule).

@@ -11,7 +11,7 @@ import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 object WebFetchTool extends Tool:
-  private val logger = NebflowLogger.forName("nebflow.tool.webfetch")
+  private val logger = NebflowLogger.forName("stand.tool.webfetch")
   val FETCH_TIMEOUT = 30_000 // per-request timeout
   val DEFAULT_MAX_CHARS = 20_000
   val DEFAULT_MAX_BYTES = 750_000

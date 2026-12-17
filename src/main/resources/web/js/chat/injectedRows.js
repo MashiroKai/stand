@@ -151,7 +151,7 @@ function nodeStatusLabel(eventType) {
  *  （判词从串尾段移入单色徽标，摘要独立成行）。 */
 /** 已知执行器 id 集合：sender 命中其一 ⇒ 执行器段重排为 INTERNAL / 各自 id；
  *  自定义 agent 委托与 sender 缺席行 ⇒ 逐字保留。 */
-const DELEGATE_EXECUTOR_IDS = new Set(['nebflow', 'zcode', 'claude-code', 'codex', 'hermes']);
+const DELEGATE_EXECUTOR_IDS = new Set(['stand', 'nebflow', 'zcode', 'claude-code', 'codex', 'hermes']);
 
 /** 合并轮工作结果附页的 merge status 行标（[[DelegateWorkReport]] 面文案——
  *  合并轮 completed 终态的 payload 恒携该行（model/用户可见文案，§16 待过目）；
@@ -174,7 +174,8 @@ function delegateReceiptName(headerText, sender, eventType) {
   const segs = String(headerText || '').split(' · ');
   const kind = (segs[0] || 'DELEGATE').trim();
   if (exec && DELEGATE_EXECUTOR_IDS.has(exec.toLowerCase())) {
-    return [kind, exec.toLowerCase() === 'nebflow' ? 'INTERNAL' : exec.toUpperCase()].join(' · ');
+    const ex = exec.toLowerCase();
+    return [kind, (ex === 'stand' || ex === 'nebflow' || ex === 'builtin') ? 'INTERNAL' : exec.toUpperCase()].join(' · ');
   }
   const rest = eventType && segs.length >= 2 ? segs.slice(0, -1) : segs;
   return rest.join(' · ');

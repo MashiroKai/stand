@@ -40,7 +40,7 @@ import java.security.MessageDigest
 
 private[gateway] object AskUserAttachmentRoutes:
 
-  private val logger = NebflowLogger.forName("nebflow.ws")
+  private val logger = NebflowLogger.forName("stand.ws")
 
   /** 单件上限（与工具出向面同值常量——设计稿 §3.6「上限尺共享」）。 */
   val MaxBytes: Long = nebflow.core.tools.AskUserQuestionTool.MaxAttachmentBytes

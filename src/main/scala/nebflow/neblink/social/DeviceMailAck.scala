@@ -55,7 +55,7 @@ object DeviceMailAck:
   // LlmRuntimePort.set;另有 NeblinkWiring 统一 boot 段落幂等再注册,见 R12 接线)。
   DeviceMailAckPort.set(await)
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.devicemail.ack")
+  private val logger = NebflowLogger.forName("stand.neblink.devicemail.ack")
 
   /** ack 等待窗（超时腿长度）。 */
   val AckTimeout: FiniteDuration = 15.seconds

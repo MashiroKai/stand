@@ -1384,7 +1384,7 @@ object ConsoleTakeover:
 
   /** 路由侧缺省实例（`connGuard.disabled` 同款缝）：既有构造点零改动、行为零漂移。 */
   lazy val disabled: ConsoleTakeover =
-    new ConsoleTakeover((_, _) => IO.unit, NebflowLogger.forName("nebflow.console-takeover"), enabled = false)
+    new ConsoleTakeover((_, _) => IO.unit, NebflowLogger.forName("stand.console-takeover"), enabled = false)
 
   /**
    * holder 键（实例身份）：有 `clientId` ⇒ `"c:<clientId>"`（同一浏览器的刷新/多标签/

@@ -162,7 +162,7 @@ final class WeixinIlinkBridgePlugin(
 
   import WeixinIlinkBridgePlugin.*
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")
+  private val logger = NebflowLogger.forName("stand.social.weixin-ilink-bridge")
 
   /**
    * The armed supervisor, if any. Armed in [[start]] strictly after
@@ -2068,7 +2068,7 @@ object WeixinIlinkBridgePlugin:
   val ChannelDisplay = "微信（iLink）"
 
   /** Companion-side logger (the sync leg lives here, outside any instance). */
-  private val log = NebflowLogger.forName("nebflow.social.weixin-ilink-bridge")
+  private val log = NebflowLogger.forName("stand.social.weixin-ilink-bridge")
 
   /**
    * One inbound message handed over by the side-car. The four `media*`

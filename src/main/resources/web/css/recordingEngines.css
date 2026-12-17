@@ -33,6 +33,18 @@
 .recording-form-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ds-space-2); }
 .recording-form-title { font-size: var(--ds-fs-body); font-weight: 600; color: var(--ds-text); }
 
+/* 本地 MOSS 部署提示词块：紧邻协议说明，只在 OpenAI 兼容协议下显示。
+ * 单钮走 .cfg-btn.set-btn 标准族，这里只给纵向排布（不写任何按钮几何）。 */
+.recording-moss-help {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  margin: var(--ds-space-1) 0 var(--ds-space-2);
+}
+.recording-moss-help[hidden] { display: none; }
+.recording-moss-help > .set-row-hint { padding-left: 0; }
+
 /* 成组动作钮（.ds-btn-row 玻璃胶囊组）：本节把它从左对齐、与表单同宽。 */
 .recording-form-actions { align-self: flex-start; margin-top: var(--ds-space-3); }
 /* 删除 = 破坏性语义：只换墨色，几何仍归 .ds-btn-row__item（零描边、零自写尺寸）。 */

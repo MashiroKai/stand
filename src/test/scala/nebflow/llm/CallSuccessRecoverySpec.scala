@@ -125,7 +125,7 @@ class CallSuccessRecoverySpec extends CatsEffectSuite:
             messages = List(Message(MessageRole.User, Left("hi"))),
             sessionId = "callwin-stream-spec",
             agentId = "callwin-stream-spec",
-            agentModel = Some(AgentModelConfig(preferred = Some("b/m1"), fallbacks = Nil))
+            agentModel = Some(AgentModelConfig(preferred = Some("b/m1")))
           )
           fib <- (handle.sendStream(req).compile.toList: IO[List[StreamChunk]]).start
           // In flight (the provider parks 400ms before its first byte); the
@@ -182,7 +182,7 @@ class CallSuccessRecoverySpec extends CatsEffectSuite:
             messages = List(Message(MessageRole.User, Left("hi"))),
             sessionId = "callwin-send-spec",
             agentId = "callwin-send-spec",
-            agentModel = Some(AgentModelConfig(preferred = Some("b/m1"), fallbacks = Nil))
+            agentModel = Some(AgentModelConfig(preferred = Some("b/m1")))
           )
           fib <- handle.send(req).start
           _ <- IO.sleep(50.millis)

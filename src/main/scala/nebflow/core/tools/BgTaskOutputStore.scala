@@ -110,7 +110,7 @@ object BgTaskOutputStore:
   private val entries: Ref[IO, Map[String, Entry]] = Ref.unsafe(Map.empty)
 
   /** 崩溃对账（生存边界批）的对账日志面（boot WARN 逐行）。 */
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.bg-crash-accounting")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.bg-crash-accounting")
 
   // ── 落盘面（输出查看补全批）：sink 线程直连的 writer 表 + 惰性开启的目录 ──
   @volatile private var persistDir: Option[os.Path] = None

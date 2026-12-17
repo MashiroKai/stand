@@ -69,7 +69,7 @@ class UpdateOrchestrator(
   latestVersionForChannel: Option[UpdateChannel => IO[Option[String]]] = None
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   /**
    * 进程内占位 + 幂等键锚点（复用 #2 的占位语义）。
@@ -533,7 +533,7 @@ end ActiveUpdate
 
 object UpdateOrchestrator:
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate")
+  private val logger = NebflowLogger.forName("stand.hotupdate")
 
   /**
    * **安装动作（复用点 #26）**的默认实现 = 既有 `RemoteUpdateAction.runInstallScript`

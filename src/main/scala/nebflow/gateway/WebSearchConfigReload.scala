@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object WebSearchConfigReload:
 
-  private val logger = NebflowLogger.forName("nebflow.websearch-reload")
+  private val logger = NebflowLogger.forName("stand.websearch-reload")
   private val callbacks = new ConcurrentHashMap[String, () => Unit]()
 
   def register(root: os.Path, reload: () => Unit): Unit =

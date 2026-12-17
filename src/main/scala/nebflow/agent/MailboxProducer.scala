@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  */
 private[agent] object MailboxProducer:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.mailbox-producer")
+  private val logger = NebflowLogger.forName("stand.agent.mailbox-producer")
 
   /** 就地重试上限（含首投）。 */
   val MaxAttempts: Int = 3

@@ -53,7 +53,7 @@ object CardTool extends Tool:
    */
   override val maxResultSizeChars: Int = Int.MaxValue
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.tools.card")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.tools.card")
 
   /**
    * The shared local-reference policy (failure enum, file probe, app-route
@@ -982,7 +982,7 @@ Example (render a card from a file on disk — including one you saved earlier a
    *  deliberately wider than the endpoint's served subset).
    */
   private def cardSourceRoots: List[Path] =
-    List(nebflow.shared.PathUtil.dataRoot.toNIO, java.nio.file.Paths.get(os.pwd.toString).resolve(".nebflow"))
+    List(nebflow.shared.PathUtil.dataRoot.toNIO, java.nio.file.Paths.get(os.pwd.toString).resolve(".stand"))
       .map(p =>
         try p.toRealPath()
         catch case _: Throwable => p.toAbsolutePath.normalize

@@ -52,7 +52,7 @@ import scala.jdk.CollectionConverters.*
  */
 object ExternalOpenRoutes:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.nf-external")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.nf-external")
 
   /** 可 grep 的判据拒日志（形状与 `nf-file denied:` 同族）。凭据面脱敏。 */
   private[gateway] def denyLogLine(status: Int, reason: String, target: String, remote: String): String =

@@ -16,7 +16,7 @@ import java.util.Base64
 import scala.concurrent.duration.*
 
 object SttService:
-  private val logger = NebflowLogger.forName("nebflow.stt")
+  private val logger = NebflowLogger.forName("stand.stt")
 
   /** 配置文件名单源（账号云同步按数据根参数读写同一文件名，禁第二套拼写）。 */
   val ConfigFileName: String = "stt-config.json"
@@ -217,7 +217,7 @@ class SttService private[gateway] (
    */
   val enabled: Boolean = true
 ):
-  private val logger = NebflowLogger.forName("nebflow.stt")
+  private val logger = NebflowLogger.forName("stand.stt")
 
   /**
    * 构造经统一出站网络层（阶段 3 第三批收编）：freshClient 每实例一只（类字段），

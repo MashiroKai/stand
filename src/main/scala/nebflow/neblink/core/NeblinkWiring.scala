@@ -33,7 +33,7 @@ object NeblinkWiring:
   nebflow.core.DeviceMailAckPort.set(DeviceMailAck.await)
   nebflow.core.FriendRosterPort.install(FriendRoster)
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.wiring")
+  private val logger = NebflowLogger.forName("stand.neblink.wiring")
 
   /**
    * Build the boot-singleton `FriendService`.

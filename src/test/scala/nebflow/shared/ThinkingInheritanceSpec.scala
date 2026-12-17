@@ -276,9 +276,9 @@ class ThinkingInheritanceSpec extends FunSuite:
 
   // ── 阶段 2 批（2026-12-14）：角色级解析链 —— 会话手选 > Bot > 槽位 > 全局 ─────
 
-  test("R1: session→thinking-slot routing mirrors the model router with the temp split") {
+  test("R1: session→thinking-slot routing mirrors the model router (temp shares bot-default)") {
     import nebflow.core.ModelRoles
-    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("temp-abc123")), Some(ModelRoles.TempThinkingSlot))
+    assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("temp-abc123")), Some(ModelRoles.BotDefaultWire))
     assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("delegate-9e5e2394")), Some(ModelRoles.SubagentWire))
     assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("kernel-12345678")), Some(ModelRoles.SubagentWire))
     assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("node-1")), Some(ModelRoles.SubagentWire))
@@ -307,20 +307,12 @@ class ThinkingInheritanceSpec extends FunSuite:
         """{"name":"subagent","thinking":{"enabled":true,"effort":"low","budgetTokens":2048}}"""
       )
       assertEquals(SchemePolicy.ownThinkingOf("subagent").map(_.effort), Some(Some(ThinkingEffort.Low)))
-      // temp 思考独立面（口径 B）：agents/temp/agent.json；canonical 归一不受别名影响
-      val tempDir = dir / "agents" / "temp"
-      os.makeDir.all(tempDir)
-      os.write.over(tempDir / "agent.json", """{"name":"temp","thinking":{"enabled":false}}""")
-      assertEquals(SchemePolicy.tempThinking().map(_.enabled), Some(false))
-      assertEquals(
-        SchemePolicy.ownThinkingOf(ModelRoles.TempThinkingSlot).map(_.enabled),
-        Some(false)
-      )
       assertEquals(SchemePolicy.smallLlmThinking(), None, "small-llm slot unconfigured = default-off")
       // 坏 JSON fail-safe（与 ownChainOf 同款：None，不抛）
-      os.write.over(tempDir / "agent.json", "{not-json")
-      assertEquals(SchemePolicy.tempThinking(), None)
-      // 槽名归一：main/Nebula 历史写面落 bot-default
+      val subagentDir2 = dir / "agents" / "subagent"
+      os.write.over(subagentDir2 / "agent.json", "{not-json")
+      assertEquals(SchemePolicy.ownThinkingOf("subagent"), None)
+      // 槽名归一：main/Nebula 历史写面落 bot-default；temp 已并入 bot-default
       val botDir = dir / "agents" / "bot-default"
       os.makeDir.all(botDir)
       os.write.over(
@@ -328,6 +320,7 @@ class ThinkingInheritanceSpec extends FunSuite:
         """{"name":"bot-default","thinking":{"enabled":true,"effort":"max","budgetTokens":65536}}"""
       )
       assertEquals(SchemePolicy.ownThinkingOf("main").map(_.effort), Some(Some(ThinkingEffort.Max)))
+      assertEquals(ModelRoles.thinkingSlotOfSessionId(Some("temp-abc123")), Some(ModelRoles.BotDefaultWire))
     finally
       PathUtil.setDataRoot(prev)
       os.remove.all(dir)

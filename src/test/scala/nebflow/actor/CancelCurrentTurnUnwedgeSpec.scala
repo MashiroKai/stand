@@ -31,7 +31,7 @@ class CancelCurrentTurnUnwedgeSpec extends CatsEffectSuite:
       ctx = LocalActorContext(
         self = ref,
         system = system,
-        log = nebflow.shared.NebflowLogger.forName("nebflow.actor"),
+        log = nebflow.shared.NebflowLogger.forName("stand.actor"),
         activeTurnFibers = fibers,
         childrenRef = children
       )

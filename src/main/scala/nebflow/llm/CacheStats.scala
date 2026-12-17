@@ -30,7 +30,7 @@ import scala.jdk.CollectionConverters.*
  */
 object CacheStats:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.cache-stats")
+  private val logger = NebflowLogger.forName("stand.llm.cache-stats")
 
   /** 每 N 个请求至少落一条聚合行（与时间窗双闸，先到先触发）。 */
   private[llm] val EmitEveryRequests = 200L

@@ -41,7 +41,7 @@ import nebflow.shared.{NebflowLogger, PathUtil, SubAgentTask}
  */
 object MailboxBootSweep:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.mailbox-boot-sweep")
+  private val logger = NebflowLogger.forName("stand.agent.mailbox-boot-sweep")
 
   final case class Report(tmpSwept: Int = 0, synthesized: List[String] = Nil, boxesNonEmpty: Int = 0):
 

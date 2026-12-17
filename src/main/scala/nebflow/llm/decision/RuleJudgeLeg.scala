@@ -44,7 +44,7 @@ final class RuleJudgeLeg private[decision] (
 
   import RuleJudgeLeg.*
 
-  private val logger = NebflowLogger.forName("nebflow.llm.rule-judge")
+  private val logger = NebflowLogger.forName("stand.llm.rule-judge")
 
   /** 缓存键（gate + userIntent + toolFp 三段）。 */
   private def cacheKey(r: Review): String =

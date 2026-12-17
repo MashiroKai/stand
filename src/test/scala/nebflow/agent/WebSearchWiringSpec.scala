@@ -259,7 +259,7 @@ class WebSearchWiringSpec extends CatsEffectSuite:
         wsEvents <- IO.ref(List.empty[Json])
         agent <- system.spawn(
           AgentActor(
-            agentDef = probeDef(Some(AgentModelConfig(Some("zhipu/glm-5.3"), Nil))),
+            agentDef = probeDef(Some(AgentModelConfig(Some("zhipu/glm-5.3")))),
             resources = resources,
             wsSend = j => wsEvents.update(_ :+ j),
             depth = 0,
@@ -325,7 +325,7 @@ class WebSearchWiringSpec extends CatsEffectSuite:
       )
       // The MAIN chain head is deepseek — no builtin search. The #356
       // reordering must route the Tier 2 sub-request to kimi (fallback).
-      val mainModel = Some(AgentModelConfig(Some("deepseek/v4"), List("kimi/k3")))
+      val mainModel = Some(AgentModelConfig(Some("deepseek/v4")))
       val program = for
         resources <- mkResources(system, tmp, llm)
         wsEvents <- IO.ref(List.empty[Json])
@@ -355,7 +355,7 @@ class WebSearchWiringSpec extends CatsEffectSuite:
       // LlmHandle's candidate pipeline lands on the search-capable provider.
       assertEquals(
         sendReqs.head.agentModel,
-        Some(AgentModelConfig(Some("kimi/k3"), List("deepseek/v4")))
+        Some(AgentModelConfig(Some("kimi/k3")))
       )
       assert(sendReqs.head.messages.exists(_.textContent.contains("CZT pixel detector")))
       // Turn-2 messages carry the kimi-sourced result with provenance + URL —
@@ -443,7 +443,7 @@ class WebSearchWiringSpec extends CatsEffectSuite:
           wsEvents <- IO.ref(List.empty[Json])
           agent <- system.spawn(
             AgentActor(
-              agentDef = minimalBotDef.copy(model = Some(AgentModelConfig(Some("zhipu/glm-5.3"), Nil))),
+              agentDef = minimalBotDef.copy(model = Some(AgentModelConfig(Some("zhipu/glm-5.3")))),
               resources = resources,
               wsSend = j => wsEvents.update(_ :+ j),
               depth = 0,

@@ -59,7 +59,7 @@ object PiLoopWiring:
         catch
           case err: Throwable =>
             NebflowLogger
-              .forName("nebflow.agent.pilogic")
+              .forName("stand.agent.pilogic")
               .warnSync(s"db event shadow append failed (session=$sessionId type=${e.eventType}): ${err.getMessage}")
       }
 

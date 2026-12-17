@@ -40,7 +40,7 @@ import scala.concurrent.duration.*
  */
 object ColdPreCompact:
 
-  private val logger = NebflowLogger.forName("nebflow.compact.cold-pre-compact")
+  private val logger = NebflowLogger.forName("stand.compact.cold-pre-compact")
 
   /** 摘要请求的固定系统开销估算（tokens，设计 §3.2 的 T_sys≈1000）。 */
   val SummarySystemTokens: Long = 1_000L

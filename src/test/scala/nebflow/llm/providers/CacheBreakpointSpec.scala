@@ -313,7 +313,7 @@ class CacheStatsSpec extends FunSuite:
 
   /** 在 cache-stats logger 上抓 logback INFO 行（临时调级，抓完复原；同 TransportLogSpec 手法）。 */
   private def captureStats(body: => Unit): List[String] =
-    val jb = LoggerFactory.getLogger("nebflow.llm.cache-stats").asInstanceOf[JbLogger]
+    val jb = LoggerFactory.getLogger("stand.llm.cache-stats").asInstanceOf[JbLogger]
     val appender = new ListAppender[ILoggingEvent]()
     appender.start()
     val prevLevel = jb.getLevel

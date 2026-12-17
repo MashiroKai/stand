@@ -20,7 +20,7 @@ class AgentLibrary(
   agentsDir: os.Path,
   serviceConfig: Option[NebflowServiceConfig] = None
 ) extends AgentLibraryView:
-  private val logger = NebflowLogger.forName("nebflow.agent.library")
+  private val logger = NebflowLogger.forName("stand.agent.library")
 
   // globalMaxTokens was REMOVED here (maxcfg batch 2026-09-16): it read
   // `models[].maxTokens` from the model config, which is no longer a

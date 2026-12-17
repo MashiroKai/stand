@@ -63,7 +63,7 @@ class WindowsProcsDeadlockAndReadinessSpec extends FunSuite:
     val phaseRef = Ref.unsafe[IO, String](GatewayReadiness.Phase.Warming.wire)
     val tokenRef = Ref.unsafe[IO, String]("test-token")
     val gatewayShutdown = Deferred.unsafe[IO, Unit]
-    val logger = NebflowLogger.forName("nebflow.test.readiness")
+    val logger = NebflowLogger.forName("stand.test.readiness")
 
     val app = GatewayReadiness.httpApp(
       liveAppRef = liveAppRef,

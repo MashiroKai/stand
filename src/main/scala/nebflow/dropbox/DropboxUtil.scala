@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 
 /** Pure utility functions for Dropbox file handling. Extracted for testability. */
 object DropboxUtil:
-  private val logger = NebflowLogger.forName("nebflow.dropbox")
+  private val logger = NebflowLogger.forName("stand.dropbox")
 
   /** Stream bytes to a file while computing SHA-256. Returns the hex hash. */
   def streamToFileWithHash(stream: Stream[IO, Byte], path: os.Path): IO[String] =

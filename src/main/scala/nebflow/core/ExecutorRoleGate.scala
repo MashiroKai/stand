@@ -108,7 +108,7 @@ object ExecutorRoleGate:
 
   private val state = new AtomicReference[State](Uninstalled)
 
-  private val logger = NebflowLogger.forName("nebflow.core.role-gate")
+  private val logger = NebflowLogger.forName("stand.core.role-gate")
 
   // ── audit ────────────────────────────────────────────────────────────────
   private var auditRootOpt: Option[os.Path] = None

@@ -9,7 +9,7 @@ import scala.concurrent.duration.*
 
 /**
  * FlowMapStore 单测（#28 阶段 0）——store 层契约：
- * - open 首写：`.nebflow/flow-map.json` 由 store 创建（验收①「只有 flow-map.json 被 store 写」）
+ * - open 首写：`.stand/flow-map.json` 由 store 创建（验收①「只有 flow-map.json 被 store 写」）
  * - 读写往返：mutate → snapshot；重新 open 从磁盘恢复
  * - 环检测：A→B→A 拒（DFS 沿 out 边）；Nebula 终止链不误报
  * - 链级即时归档 sweep（裁定④「TTL 分开」批 2026-09-07；20:38「送达即移」；
@@ -42,19 +42,19 @@ class FlowMapStoreSpec extends CatsEffectSuite:
 
   // ── open 首写 ───────────────────────────────────────────
 
-  test("open creates .nebflow/flow-map.json (store-owned first write)") {
+  test("open creates .stand/flow-map.json (store-owned first write)") {
     val ws = freshWorkspace()
     for
       store <- FlowMapStore.open("demo", ws)
       s <- store.snapshot
-      raw <- IO.blocking(os.read(os.Path(ws) / ".nebflow" / "flow-map.json"))
+      raw <- IO.blocking(os.read(os.Path(ws) / ".stand" / "flow-map.json"))
       parsed <- IO.fromEither(jsonParse(raw).flatMap(_.as[FlowMapState]))
     yield
       assertEquals(s.project, "demo")
       assertEquals(parsed.project, "demo")
-      assert(os.exists(os.Path(ws) / ".nebflow" / "flow-map.json"))
+      assert(os.exists(os.Path(ws) / ".stand" / "flow-map.json"))
       // 无手写文件：open 只落 flow-map.json（归档为空不写——分文件目录与单文件都不出现）
-      val files = os.list(os.Path(ws) / ".nebflow").map(_.last).toList
+      val files = os.list(os.Path(ws) / ".stand").map(_.last).toList
       assertEquals(files.filterNot(_.startsWith("flow-map-archive")), List("flow-map.json"))
   }
 
@@ -142,7 +142,7 @@ class FlowMapStoreSpec extends CatsEffectSuite:
 
   test("sweepCompletedChains: 整链全终态 → 立即移归档（无 24h 滞留）+ 分文件落盘 + findNode 兜底") {
     val ws = freshWorkspace()
-    val batchFile = os.Path(ws) / ".nebflow" / "flow-map-archive" / "chain-n-a1.json"
+    val batchFile = os.Path(ws) / ".stand" / "flow-map-archive" / "chain-n-a1.json"
     for
       store <- FlowMapStore.open("demo", ws)
       _ <- store.mutate(s =>
@@ -173,7 +173,7 @@ class FlowMapStoreSpec extends CatsEffectSuite:
       bt <- store.archiveBatches
       fromArchive <- store.findNode("n-a1")
       fileExists <- IO.blocking(os.exists(batchFile))
-      monolithExists <- IO.blocking(os.exists(os.Path(ws) / ".nebflow" / "flow-map-archive.json"))
+      monolithExists <- IO.blocking(os.exists(os.Path(ws) / ".stand" / "flow-map-archive.json"))
       batchJson = jsonParse(os.read(batchFile)).toOption.get
       batchNodes <- IO.fromEither(batchJson.hcursor.downField("nodes").keys.toRight(new Exception("no nodes")))
     yield
@@ -496,7 +496,7 @@ class FlowMapStoreSpec extends CatsEffectSuite:
 
   test("mutateArchive: 单点更新只重写所属批文件（diff 落盘）") {
     val ws = freshWorkspace()
-    val dir = os.Path(ws) / ".nebflow" / "flow-map-archive"
+    val dir = os.Path(ws) / ".stand" / "flow-map-archive"
     for
       store <- FlowMapStore.open("demo", ws)
       _ <- store.mutate(s =>
@@ -544,21 +544,21 @@ class FlowMapStoreSpec extends CatsEffectSuite:
     )
     for
       _ <- IO.blocking {
-        os.makeDir.all(wsPath / ".nebflow")
-        os.write.over(wsPath / ".nebflow" / "flow-map-archive.json", legacy.asJson.noSpaces)
+        os.makeDir.all(wsPath / ".stand")
+        os.write.over(wsPath / ".stand" / "flow-map-archive.json", legacy.asJson.noSpaces)
       }
       store <- FlowMapStore.open("demo", ws)
       arch <- store.archiveSnapshot
       bt <- store.archiveBatches
       fa1 <- store.findNode("m-a1")
       fb1 <- store.findNode("m-b1")
-      monolithGone <- IO.blocking(!os.exists(wsPath / ".nebflow" / "flow-map-archive.json"))
-      splitBak <- IO.blocking(os.exists(wsPath / ".nebflow" / "flow-map-archive.json.split-bak"))
-      batchFiles <- IO.blocking(os.list(wsPath / ".nebflow" / "flow-map-archive").map(_.last).toList.sorted)
+      monolithGone <- IO.blocking(!os.exists(wsPath / ".stand" / "flow-map-archive.json"))
+      splitBak <- IO.blocking(os.exists(wsPath / ".stand" / "flow-map-archive.json.split-bak"))
+      batchFiles <- IO.blocking(os.list(wsPath / ".stand" / "flow-map-archive").map(_.last).toList.sorted)
       // 幂等：二次 open 不重复迁移、文件稳定
-      mtimes1 <- IO.blocking(batchFiles.map(f => os.mtime(wsPath / ".nebflow" / "flow-map-archive" / f)))
+      mtimes1 <- IO.blocking(batchFiles.map(f => os.mtime(wsPath / ".stand" / "flow-map-archive" / f)))
       _ <- FlowMapStore.open("demo", ws)
-      mtimes2 <- IO.blocking(batchFiles.map(f => os.mtime(wsPath / ".nebflow" / "flow-map-archive" / f)))
+      mtimes2 <- IO.blocking(batchFiles.map(f => os.mtime(wsPath / ".stand" / "flow-map-archive" / f)))
     yield
       assertEquals(arch.nodes.keySet, Set("m-a1", "m-a2", "m-b1"), "存量节点零丢失")
       assertEquals(bt.keySet, Set("chain-m-a1", "chain-m-b1"))

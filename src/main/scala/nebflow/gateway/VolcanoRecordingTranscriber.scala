@@ -34,7 +34,7 @@ import java.util.UUID
  */
 object VolcanoRecordingTranscriber:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.volcano")
+  private val logger = NebflowLogger.forName("stand.recording.volcano")
 
   val DefaultBase: String = "https://openspeech.bytedance.com/api/v3/auc/bigmodel"
   val ResourceId: String = "volc.seedasr.auc"

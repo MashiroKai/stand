@@ -90,10 +90,7 @@ class GeneralChainFallbackSpec extends CatsEffectSuite:
 
   /** 生产同形 general 链（zhipu 头 + kimi 双后备）。 */
   private val generalChain: AgentModelConfig =
-    AgentModelConfig(
-      preferred = Some("zhipu/glm-5.3-flash"),
-      fallbacks = List("kimi/kimi-for-coding", "kimi/kimi-for-coding-highspeed")
-    )
+    AgentModelConfig(preferred = Some("zhipu/glm-5.3-flash"))
 
   private def mkConfig: NebflowServiceConfig =
     NebflowServiceConfig(llm =

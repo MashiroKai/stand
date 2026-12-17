@@ -186,7 +186,7 @@ object DiskWatermark:
 
   // ── 60 秒周期拍（方案稿 4.4 A 行「启动与周期（60 秒）读数据根可用空间」）────────
 
-  private val logger = NebflowLogger.forName("nebflow.shared.disk-watermark")
+  private val logger = NebflowLogger.forName("stand.shared.disk-watermark")
 
   /**
    * 一拍探测 + 迁移日志：进入低态 WARN（点名写闸后果 + 关闸回滚键）、恢复 INFO、

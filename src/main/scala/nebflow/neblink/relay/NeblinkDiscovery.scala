@@ -35,7 +35,7 @@ final class NeblinkDiscovery(
    */
   onUpdateTarget: Option[NeblinkUpdateTarget => IO[Unit]] = None
 ):
-  private val logger = NebflowLogger.forName("nebflow.neblink.discovery")
+  private val logger = NebflowLogger.forName("stand.neblink.discovery")
 
   /** Consecutive heartbeat/discovery failures — drives exponential backoff. */
   private val failCount: Ref[IO, Int] = Ref.unsafe[IO, Int](0)

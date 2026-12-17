@@ -58,7 +58,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object PdfNotes:
 
-  private val logger = NebflowLogger.forName("nebflow.pdf.notes")
+  private val logger = NebflowLogger.forName("stand.pdf.notes")
 
   /** Maximum note text size in UTF-8 bytes (a note is an annotation, not a document). */
   val MaxTextBytes: Int = 16 * 1024

@@ -61,7 +61,7 @@ final case class BrowserRecord(
  * 同名会话的生命周期操作（open/close/句柄获取）串行；动作本身在句柄上并发安全。
  */
 object BrowserSessions:
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.browser.session")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.browser.session")
   val takeoverRegistry = new BrowserTakeoverRegistry
   private val creator = new ThreadLocal[String]()
 
@@ -117,7 +117,7 @@ object BrowserSessions:
       .get("NEBFLOW_BROWSER_USE_HOME")
       .filter(_.nonEmpty)
       .map(p => Paths.get(p))
-      .getOrElse(Paths.get(System.getProperty("user.home"), ".nebflow", "browser-use"))
+      .getOrElse(Paths.get(System.getProperty("user.home"), ".stand", "browser-use"))
 
   private def sessionFile(home: Path, name: String): Path =
     home.resolve("sessions").resolve(name + ".json")

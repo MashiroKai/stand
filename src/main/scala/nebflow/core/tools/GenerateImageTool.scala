@@ -36,7 +36,7 @@ import java.util.UUID
  * （PopTool POP_NEBULA_ONLY 同款纪律）。
  */
 object GenerateImageTool extends Tool:
-  private val logger = NebflowLogger.forName("nebflow.imagegen.tool")
+  private val logger = NebflowLogger.forName("stand.imagegen.tool")
 
   val name = "GenerateImage"
 

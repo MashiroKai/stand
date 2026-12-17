@@ -52,7 +52,7 @@ import java.util.Base64
  */
 object WeixinIngressToken:
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-ingress-token")
+  private val logger = NebflowLogger.forName("stand.social.weixin-ingress-token")
 
   /**
    * File name under `<dataRoot>/secrets/`. The shim learns the path out of

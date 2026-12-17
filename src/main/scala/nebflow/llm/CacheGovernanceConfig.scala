@@ -129,7 +129,7 @@ final case class CacheGovernanceConfig(
 
 object CacheGovernanceConfig:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.cache-governance")
+  private val logger = NebflowLogger.forName("stand.llm.cache-governance")
 
   val default: CacheGovernanceConfig = CacheGovernanceConfig()
 

@@ -269,14 +269,16 @@ class AgentsMdInjectionSpec extends CatsEffectSuite:
 
   test("load migration ①a: legacy real file only -> content moved to root, legacy removed") {
     val ws = tempRoot / "ws-mig-real"
-    os.makeDir.all(ws / ".nebflow")
+    os.makeDir.all(ws)
     mkProject("am-mig-real", ws) *> IO(os.remove(ws / "AGENTS.md")) *> IO {
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / ".nebflow" / "Agent.md", "# legacy chinese instructions\n")
     } *> ProjectStore.load("am-mig-real").flatMap { pdOpt =>
       assert(pdOpt.isDefined)
       IO {
         assertEquals(os.read(ws / "AGENTS.md"), "# legacy chinese instructions\n")
         assertEquals(os.exists(ws / ".nebflow" / "Agent.md"), false)
+        assertEquals(os.exists(ws / ".nebflow"), false, "legacy state dir is removed after migration")
       }
     }
   }
@@ -286,8 +288,9 @@ class AgentsMdInjectionSpec extends CatsEffectSuite:
   ) {
     nebflow.SymlinkProbe.assumeSymlinks() // Windows symlink 特权门（能力缺失 ⇒ ignore）
     val ws = tempRoot / "ws-mig-link"
-    os.makeDir.all(ws / ".nebflow" / "docs")
+    os.makeDir.all(ws)
     mkProject("am-mig-link", ws) *> IO(os.remove(ws / "AGENTS.md")) *> IO {
+      os.makeDir.all(ws / ".nebflow" / "docs")
       os.write.over(ws / ".nebflow" / "docs" / "real.md", "# real target content\n")
       java.nio.file.Files.createSymbolicLink(
         (ws / ".nebflow" / "Agent.md").toNIO,
@@ -298,26 +301,29 @@ class AgentsMdInjectionSpec extends CatsEffectSuite:
       IO {
         assertEquals(os.read(ws / "AGENTS.md"), "# real target content\n")
         assertEquals(os.exists(ws / ".nebflow" / "Agent.md"), false, "symlink itself removed")
+        assertEquals(os.exists(ws / ".nebflow"), false, "legacy state dir is removed after migration")
         assertEquals(
-          os.read(ws / ".nebflow" / "docs" / "real.md"),
+          os.read(ws / ".stand" / "docs" / "real.md"),
           "# real target content\n",
-          "symlink target must be untouched"
+          "symlink target must be untouched (state dir migration moved it to .stand)"
         )
       }
     }
   }
 
-  test("load migration ②: both exist -> AGENTS.md wins, legacy left untouched") {
+  test("load migration ②: both exist -> AGENTS.md wins, legacy preserved (moved into .stand by state-dir migration)") {
     val ws = tempRoot / "ws-mig-both"
-    os.makeDir.all(ws / ".nebflow")
+    os.makeDir.all(ws)
     mkProject("am-mig-both", ws) *> IO {
       os.write.over(ws / "AGENTS.md", "# canonical root\n")
+      os.makeDir.all(ws / ".nebflow")
       os.write.over(ws / ".nebflow" / "Agent.md", "# legacy loser\n")
     } *> ProjectStore.load("am-mig-both").flatMap { pdOpt =>
       assert(pdOpt.isDefined)
       IO {
         assertEquals(os.read(ws / "AGENTS.md"), "# canonical root\n")
-        assertEquals(os.read(ws / ".nebflow" / "Agent.md"), "# legacy loser\n")
+        assertEquals(os.read(ws / ".stand" / "Agent.md"), "# legacy loser\n")
+        assertEquals(os.exists(ws / ".nebflow"), false, "legacy state dir is removed after migration")
       }
     }
   }
@@ -325,9 +331,10 @@ class AgentsMdInjectionSpec extends CatsEffectSuite:
   test("load migration ② steady state: legacy symlink -> ../AGENTS.md is a no-op (no link removal, no warning path)") {
     nebflow.SymlinkProbe.assumeSymlinks() // Windows symlink 特权门（能力缺失 ⇒ ignore）
     val ws = tempRoot / "ws-mig-steady"
-    os.makeDir.all(ws / ".nebflow")
+    os.makeDir.all(ws)
     mkProject("am-mig-steady", ws) *> IO {
       os.write.over(ws / "AGENTS.md", "# migrated root\n")
+      os.makeDir.all(ws / ".nebflow")
       java.nio.file.Files.createSymbolicLink(
         (ws / ".nebflow" / "Agent.md").toNIO,
         java.nio.file.Paths.get("../AGENTS.md")
@@ -335,7 +342,7 @@ class AgentsMdInjectionSpec extends CatsEffectSuite:
     } *> ProjectStore.load("am-mig-steady").flatMap { pdOpt =>
       assert(pdOpt.isDefined)
       IO {
-        assertEquals(os.isLink(ws / ".nebflow" / "Agent.md"), true, "steady-state link preserved")
+        assertEquals(os.isLink(ws / ".stand" / "Agent.md"), true, "steady-state link preserved after state-dir migration")
         assertEquals(os.read(ws / "AGENTS.md"), "# migrated root\n")
       }
     }

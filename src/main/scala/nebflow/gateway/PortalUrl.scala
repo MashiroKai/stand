@@ -84,7 +84,7 @@ object PortalUrl:
         case None => IO.pure(localUrl)
       }
 
-  private val logger = NebflowLogger.forName("nebflow.gateway.PortalUrl")
+  private val logger = NebflowLogger.forName("stand.gateway.PortalUrl")
 
   /** Focus uses only the persisted identity; never mint an identity on relaunch. */
   def focusUrl(localUrl: String, authenticateLocal: Boolean = true): IO[String] =

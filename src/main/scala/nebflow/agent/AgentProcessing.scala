@@ -148,7 +148,7 @@ private[agent] object AgentProcessing:
                   .handleErrorWith(e =>
                     // 2026-09-10 死日志修复：warn 已返回 IO[Unit]，再包 IO(...) 得 IO[IO[Unit]]（静默）。
                     NebflowLogger
-                      .forName("nebflow.agent")
+                      .forName("stand.agent")
                       .warn(s"usage record failed: ${e.getMessage}")
                   )
               case _ => IO.unit
@@ -469,7 +469,7 @@ private[agent] object AgentProcessing:
                   state
                     .wsSend(Json.obj("type" -> "roundComplete".asJson, "sessionId" -> sid.asJson))
                     .handleErrorWith(e =>
-                      NebflowLogger.forName("nebflow.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
+                      NebflowLogger.forName("stand.agent").warn(s"roundComplete delivery failed: ${e.getMessage}")
                     )
                 )
               )
@@ -861,7 +861,7 @@ private[agent] object AgentProcessing:
           )
           _ <- persistIfSession(resources, stoppedState)
             .handleErrorWith(e =>
-              NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
+              NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}")
             )
           _ <- persistQueues(state.sessionId, stoppedState.execution)
           // ask-death-exit 批（2026-10-28）：deferred stop 在批边界兑现 = 同一死亡
@@ -1329,7 +1329,7 @@ private[agent] object AgentProcessing:
               )
               _ <- persistIfSession(resources, finalState)
                 .handleErrorWith(e =>
-                  NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
+                  NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}")
                 )
               // F2@freeze：冻结分支同样在 drain 后落队列快照（崩溃重放禁重复注入已消费队首）
               _ <- persistQueues(state.sessionId, finalState.execution)
@@ -1395,7 +1395,7 @@ private[agent] object AgentProcessing:
               _ <- ctx.forkTurn(
                 persistIfSession(resources, finalState)
                   .handleErrorWith(e =>
-                    NebflowLogger.forName("nebflow.agent").warn(s"Persist session failed: ${e.getMessage}")
+                    NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}")
                   )
               )
               _ <- persistQueues(
@@ -1694,7 +1694,7 @@ private[agent] object AgentProcessing:
                   // 生成链删除，见 HistoryArchiver 头注）。
                   case Right(_) => emitCompactComplete
                   case Left(err) =>
-                    NebflowLogger.forName("nebflow.agent").warn(s"Compaction archive failed: $err")
+                    NebflowLogger.forName("stand.agent").warn(s"Compaction archive failed: $err")
                     emitCompactComplete
                 }
                 .handleErrorWith(_ => IO.unit)
@@ -1765,7 +1765,7 @@ private[agent] object AgentProcessing:
                     persistIfSession(resources, compactedState)
                       .handleErrorWith(e =>
                         // 2026-09-10 死日志修复：去掉外层 IO(...)（内层 IO 永不执行）。
-                        NebflowLogger.forName("nebflow.agent").warn(s"Persist after compact failed: ${e.getMessage}")
+                        NebflowLogger.forName("stand.agent").warn(s"Persist after compact failed: ${e.getMessage}")
                       )
                   )
                   _ <- persistDrainIO
@@ -1881,7 +1881,7 @@ private[agent] object AgentProcessing:
                   nebflow.core.mail.CompletionDebtStore.checkAcceptance(owner, recipient, completionEvent).flatMap {
                     case nebflow.core.mail.CompletionDebtStore.Acceptance.Conflict =>
                       NebflowLogger
-                        .forName("nebflow.agent")
+                        .forName("stand.agent")
                         .error(s"conflicting duplicate terminal '$owner' withheld from parent processing")
                     case nebflow.core.mail.CompletionDebtStore.Acceptance.Duplicate =>
                       // Acceptance survived a crash before ACK; retain the atomic identity guard.
@@ -1897,7 +1897,7 @@ private[agent] object AgentProcessing:
                             .flatMap(settled =>
                               IO.whenA(!settled)(
                                 NebflowLogger
-                                  .forName("nebflow.agent")
+                                  .forName("stand.agent")
                                   .info(
                                     s"duplicate terminal '$owner' replayed against non-matching debt; debt retained"
                                   )
@@ -1921,7 +1921,7 @@ private[agent] object AgentProcessing:
                           case Right(None) => IO.unit
                           case _ =>
                             NebflowLogger
-                              .forName("nebflow.agent")
+                              .forName("stand.agent")
                               .error(s"completion debt ack withheld for '$owner': recipient mismatch/unreadable")
                         }
                       end if
@@ -2358,7 +2358,7 @@ private[agent] object AgentProcessing:
           case Some(sid) =>
             persistIfSession(resources, finalState)
               .handleErrorWith(e =>
-                NebflowLogger.forName("nebflow.agent").warn(s"park persist failed for $sid: ${e.getMessage}")
+                NebflowLogger.forName("stand.agent").warn(s"park persist failed for $sid: ${e.getMessage}")
               ) *>
               nebflow.core.hotrestart.HotRestart.noteParked(sid) *>
               IO(

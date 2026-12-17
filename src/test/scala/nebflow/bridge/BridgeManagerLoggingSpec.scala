@@ -52,7 +52,7 @@ class BridgeManagerLoggingSpec extends CatsEffectSuite:
    * back both the result and every event that logger emitted.
    */
   private def capture[A](io: IO[A]): IO[(A, List[ILoggingEvent])] =
-    val lb = LoggerFactory.getLogger("nebflow.bridge").asInstanceOf[LogbackLogger]
+    val lb = LoggerFactory.getLogger("stand.bridge").asInstanceOf[LogbackLogger]
     val appender = new ListAppender[ILoggingEvent]
     IO.delay { appender.start(); lb.addAppender(appender) }
       .bracket { _ => io.map(a => (a, appender.list.asScala.toList)) }(_ =>

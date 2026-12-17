@@ -122,7 +122,7 @@ object PluginCommand extends CliCommand:
               }
               val all = (if pluginLines.nonEmpty then "Plugins:" :: pluginLines else Nil) ++
                 (if rejectedLines.nonEmpty then "Rejected at load:" :: rejectedLines else Nil)
-              if all.isEmpty then CliResult.text("No plugins installed (~/.nebflow/plugins/ is empty)")
+              if all.isEmpty then CliResult.text("No plugins installed (~/.stand/plugins/ is empty)")
               else CliResult.Text(all)
           }
 
@@ -370,7 +370,7 @@ object PluginCommand extends CliCommand:
                 val name = u.hcursor.downField("name").as[String].getOrElse("?")
                 s"  $name  (unknown-source: provenance not recorded or unreadable)"
               }
-              if lines.isEmpty then CliResult.text("No plugins installed (~/.nebflow/plugins/ is empty)")
+              if lines.isEmpty then CliResult.text("No plugins installed (~/.stand/plugins/ is empty)")
               else CliResult.Text("Plugin sources:" :: lines)
           }
 

@@ -56,7 +56,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object ProfileSync:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.profile-sync")
+  private val logger = NebflowLogger.forName("stand.neblink.profile-sync")
 
   /** 数据通道名（presence sendData / relay Notify 的 channel 维度）。 */
   val ChannelName: String = "profile-descriptions"
@@ -578,7 +578,7 @@ end ProfileSync
  */
 object ProfileSyncMetaStore:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.profile-sync.meta")
+  private val logger = NebflowLogger.forName("stand.neblink.profile-sync.meta")
   private def path = PathUtil.dataRoot / "profile-sync-meta.json"
   private val lock = new Object
 

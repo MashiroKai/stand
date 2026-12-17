@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object DbHost:
 
-  private val log = LoggerFactory.getLogger("nebflow.db")
+  private val log = LoggerFactory.getLogger("stand.db")
 
   private val handles = new ConcurrentHashMap[Path, DbHandle]()
 

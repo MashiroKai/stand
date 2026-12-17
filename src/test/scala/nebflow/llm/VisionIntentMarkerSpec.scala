@@ -102,7 +102,7 @@ class VisionIntentMarkerSpec extends CatsEffectSuite:
       ),
       sessionId = sid,
       agentId = "vision-marker-spec-agent",
-      agentModel = Some(AgentModelConfig(preferred = Some("v/m1"), fallbacks = Nil))
+      agentModel = Some(AgentModelConfig(preferred = Some("v/m1")))
     )
 
   private def countImageBlocks(body: String): Int =
@@ -203,7 +203,7 @@ class VisionIntentMarkerSpec extends CatsEffectSuite:
           messages = List(Message(MessageRole.User, Left("plain text only"))),
           sessionId = "vision-marker-spec",
           agentId = "vision-marker-spec-agent",
-          agentModel = Some(AgentModelConfig(preferred = Some("v/m1"), fallbacks = Nil))
+          agentModel = Some(AgentModelConfig(preferred = Some("v/m1")))
         )
         res <- LlmInterface
           .createLlm(overrides, None, Some(configRef))

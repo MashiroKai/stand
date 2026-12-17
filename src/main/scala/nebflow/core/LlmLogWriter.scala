@@ -32,7 +32,7 @@ import scala.jdk.CollectionConverters.*
  */
 object LlmLogWriter:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.logger")
+  private val logger = NebflowLogger.forName("stand.llm.logger")
 
   /**
    * **默认态 = 关**（无落盘值时的兜底；2026-09-13 只改默认值批）。

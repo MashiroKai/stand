@@ -63,7 +63,7 @@ final case class DelegateFlowRuntime(
 
   /** 作用域目录读数（挂载/隔离证据锚点）：`<baseWorkspace>/.nebflow/flow-maps/<scope>/`。 */
   def scopeDir: os.Path =
-    os.Path(baseWorkspace, PathUtil.dataRoot) / ".nebflow" / FlowMapStore.FlowMapsDirName / delegateId
+    os.Path(baseWorkspace, PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName / delegateId
 
   /**
    * N1 刀2（v3 §10.1 A4 授能）：delegate 作用域 → **Node 工具面 ProjectRuntime 视图**。
@@ -99,7 +99,7 @@ final case class DelegateFlowRuntime(
 end DelegateFlowRuntime
 
 object DelegateFlowHosts:
-  private val logger = NebflowLogger.forName("nebflow.delegate.flow-hosts")
+  private val logger = NebflowLogger.forName("stand.delegate.flow-hosts")
 
   /** 进程内在册宿主（delegateId → runtime）。挂载/卸载都在本 Ref 单点。 */
   private val hosts = Ref.unsafe[IO, Map[String, DelegateFlowRuntime]](Map.empty)
@@ -248,7 +248,7 @@ object DelegateFlowHosts:
   /** 某工作区下的作用域目录清单（`<ws>/.nebflow/flow-maps/` 直下各作用域目录，按名稳定序）。 */
   def scopeDirs(baseWorkspace: String): IO[List[os.Path]] =
     IO.blocking {
-      val root = os.Path(baseWorkspace, PathUtil.dataRoot) / ".nebflow" / FlowMapStore.FlowMapsDirName
+      val root = os.Path(baseWorkspace, PathUtil.dataRoot) / ".stand" / FlowMapStore.FlowMapsDirName
       if os.exists(root) then os.list(root).filter(os.isDir).toList.sortBy(_.last) else Nil
     }.handleErrorWith(e =>
       logger.warn(s"[delegate-flow-host] scope dir listing failed for '$baseWorkspace': ${e.getMessage}").as(Nil)

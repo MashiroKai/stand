@@ -45,7 +45,7 @@ import scala.util.control.NonFatal
  */
 object PluginSourceInstall:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.sources")
+  private val logger = NebflowLogger.forName("stand.plugin.sources")
 
   // ── 稳定错误码（🔴 禁改名——CLI/REST/测试逐字断言）────────────────
 

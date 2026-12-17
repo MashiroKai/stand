@@ -160,7 +160,7 @@ class UpstreamUnavailableSpec extends CatsEffectSuite:
         sessionId = "upstream-5xx",
         agentId = "upstream-5xx-agent",
         // fallback 废除批（作者令 2026-11-06 20:36）：链深恒 1（b/m1 不再被链引用）
-        agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil))
+        agentModel = Some(AgentModelConfig(preferred = Some("a/m1")))
       )
       // fallback 废除批申报：单候选失败 ⇒ 静默等待恢复面（全灭闸，预算
       // ProbeIntervalSec=120s）——给有界上界取终局，不无限等。哨兵以 **Left

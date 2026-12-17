@@ -1,11 +1,11 @@
 package nebflow.core
 
 import io.circe.Json
-import nebflow.shared.{ChildProcOutput, WindowlessTaskAction}
+import nebflow.shared.{Branding, ChildProcOutput, WindowlessTaskAction}
 
 /**
  * 守护计划任务面（宿主保护第一期 · 方案稿 4.2/P1-4；分支 feat/hostprotect-guard）：
- * 系统计划任务承载的**非提权**巡检 —— 每 120 秒跑一次 `nebflow-watchdog.win.ps1`
+ * 系统计划任务承载的**非提权**巡检 —— 每 120 秒跑一次 `stand-watchdog.win.ps1`
  * （五态鉴别 + 限速 + 冷却 + 暂停旗标，语义照抄 ops/bin/nebflow-watchdog.sh v3；
  * 脚本本体作为 jar 资源随包分发，登记面把脚本写到 launcher 所在安装目录）。
  *
@@ -27,11 +27,15 @@ import nebflow.shared.{ChildProcOutput, WindowlessTaskAction}
 object GuardPlan:
 
   /** 守护计划任务名（产品名单成员，AutoStartAudit.ProductLogonTaskNames 同步占名）。 */
-  val WinGuardTaskName = "NebflowGuard"
+  val WinGuardTaskName =
+    Branding.lowerName.headOption.map(_.toUpper).getOrElse('S').toString + Branding.lowerName.drop(1) + "Guard"
+
+  /** 品牌统一前的历史守护任务名：识别 + 安装/卸载时清理（防双任务）。 */
+  val LegacyWinGuardTaskName = "NebflowGuard"
 
   /** 巡检脚本资源路径（jar 内）与安装目录里的落位名。 */
-  val GuardScriptResource = "/nebflow-watchdog.win.ps1"
-  val GuardScriptName = "nebflow-watchdog.win.ps1"
+  val GuardScriptResource = s"/${Branding.lowerName}-watchdog.win.ps1"
+  val GuardScriptName = s"${Branding.lowerName}-watchdog.win.ps1"
 
   // ── v3 常量（ops/bin/nebflow-watchdog.sh:85-92 同值；语义照抄不另造曲线）────
   /** 调度节拍（schtasks Repetition Interval）。 */
@@ -182,16 +186,19 @@ object GuardPlan:
 
   // ── 效应面（Windows）──────────────────────────────────────────────────
 
-  /** 守护任务是否已登记（schtasks /query 只读）。 */
-  def isRegistered(): Boolean =
+  private def queryTask(name: String): Boolean =
     try
-      val pb = new java.lang.ProcessBuilder("schtasks", "/query", "/tn", WinGuardTaskName)
+      val pb = new java.lang.ProcessBuilder("schtasks", "/query", "/tn", name)
       pb.redirectErrorStream(true)
       val p = pb.start()
       p.getInputStream.readAllBytes()
       p.waitFor()
       p.exitValue() == 0
     catch case _: Throwable => false
+
+  /** 守护任务是否已登记（schtasks /query 只读；含 legacy 任务名）。 */
+  def isRegistered(): Boolean =
+    queryTask(WinGuardTaskName) || queryTask(LegacyWinGuardTaskName)
 
   /**
    * 安装：脚本落位安装目录 → XML 落数据根 → `schtasks /create /f`。
@@ -215,6 +222,9 @@ object GuardPlan:
       val create = List("schtasks", "/create", "/f", "/tn", WinGuardTaskName, "/xml", xmlPath.toString)
       val (rc, out) = ChildProcOutput.runAndDecode(create)
       if rc == 0 then
+        // 品牌统一迁移：新任务登记成功后清掉历史任务（防两条守护任务双跑）。
+        try ChildProcOutput.runAndDecode(List("schtasks", "/delete", "/f", "/tn", LegacyWinGuardTaskName))
+        catch case _: Throwable => ()
         Right(
           s"guard task registered ($WinGuardTaskName, non-elevated, every ${ScheduleIntervalSec}s; script: $scriptPath)"
         )
@@ -224,11 +234,14 @@ object GuardPlan:
         Left(s"schtasks create failed for $WinGuardTaskName (exit code: $rc)$suffix")
     catch case e: Throwable => Left(Option(e.getMessage).getOrElse(e.toString))
 
-  /** 卸载（幂等：任务不存在也算成功）。 */
+  /** 卸载（幂等：当前任务名与 legacy 任务名一并删，任一删除成功即 true）。 */
   def uninstall(): Boolean =
     try
       val (rc, _) = ChildProcOutput.runAndDecode(List("schtasks", "/delete", "/f", "/tn", WinGuardTaskName))
-      rc == 0
+      val (legacyRc, _) =
+        try ChildProcOutput.runAndDecode(List("schtasks", "/delete", "/f", "/tn", LegacyWinGuardTaskName))
+        catch case _: Throwable => (1, "")
+      rc == 0 || legacyRc == 0
     catch case _: Throwable => false
 
   /** `guard.enabled` 配置读（缺 true；与 JvmHeapPlan 同一套容错读纪律）。 */

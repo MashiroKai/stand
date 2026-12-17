@@ -558,7 +558,7 @@ private final case class TaskFailed(val err: TranscribeError)
 /** 面板服务单例（路由与 GatewayMain 共用；测试可 reset 换数据根）。 */
 object RecordingPanel:
 
-  private val logger = NebflowLogger.forName("nebflow.recording")
+  private val logger = NebflowLogger.forName("stand.recording")
 
   private val instanceRef: Ref[IO, Option[RecordingTasks]] = Ref.unsafe(None)
 

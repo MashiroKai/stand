@@ -110,7 +110,7 @@ end ProviderHealthMonitor
  * createLlm:555 ⇒ peek 稳定命中）。
  */
 final class ProviderHealthMonitor(registry: ProviderRegistry, db: Option[DbHandle] = None) extends ProviderHealthPort:
-  private val logger = NebflowLogger.forName("nebflow.llm.health")
+  private val logger = NebflowLogger.forName("stand.llm.health")
 
   /**
    * guard 档句柄（lazy：首用一次求值）。None = 未接线（全部落盘腿 no-op，现状行为）。

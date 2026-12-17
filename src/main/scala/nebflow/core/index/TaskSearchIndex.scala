@@ -44,7 +44,7 @@ import java.time.Instant
  */
 object TaskSearchIndex:
 
-  private val logger = NebflowLogger.forName("nebflow.index.search")
+  private val logger = NebflowLogger.forName("stand.index.search")
 
   /** 检索过滤条件（§1.2.2 结构化过滤）。 */
   final case class SearchFilter(

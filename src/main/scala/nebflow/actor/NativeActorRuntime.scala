@@ -166,7 +166,7 @@ object NativeActorRuntime:
           case Deliver(delivery) =>
             dispatcher.unsafeRunAndForget(
               delivery.handleErrorWith(error =>
-                NebflowLogger.forName("nebflow.actor.timers").warn(s"Timer delivery failed: ${error.getMessage}").void
+                NebflowLogger.forName("stand.actor.timers").warn(s"Timer delivery failed: ${error.getMessage}").void
               )
             )
             TypedBehaviors.same

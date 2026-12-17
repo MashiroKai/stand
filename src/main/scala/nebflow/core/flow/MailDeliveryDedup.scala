@@ -32,7 +32,7 @@ import nebflow.shared.{Defaults, NebflowLogger, PathUtil}
  * (availability over dedup — worst case degrades to the pre-fix behavior).
  */
 object MailDeliveryDedup:
-  private val logger = NebflowLogger.forName("nebflow.flow.maildedup")
+  private val logger = NebflowLogger.forName("stand.flow.maildedup")
 
   /** SHA-256 hex of sender + recipient + content. Same triple → same fp. */
   def fingerprint(from: String, recipientSessionId: String, message: String): String =

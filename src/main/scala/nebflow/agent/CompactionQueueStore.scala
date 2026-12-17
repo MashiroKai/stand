@@ -29,7 +29,7 @@ import nebflow.shared.{ContentBlock, NebflowLogger, PathUtil}
  * degrades to the pre-existing frontend-visible state.
  */
 object CompactionQueueStore:
-  private val logger = NebflowLogger.forName("nebflow.agent.queuepersist")
+  private val logger = NebflowLogger.forName("stand.agent.queuepersist")
 
   /** Disk snapshot of the two persisted queues. */
   case class PersistedQueues(

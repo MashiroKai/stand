@@ -55,7 +55,7 @@ class NeblinkService private (
   private val relayTunnelEnsureGate: Semaphore[IO],
   private val peerRemovalGracePeriod: FiniteDuration = 15.seconds
 ) extends NeblinkServicePort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄口(identity/peers/scanNow/addDataHandler/sendData/relayClientOpt/httpBackend/relayTunnelOpt/presenceServiceOpt,签名镜像,行为保持)
-  private val logger = NebflowLogger.forName("nebflow.neblink")
+  private val logger = NebflowLogger.forName("stand.neblink")
 
   /** IPs of peers discovered via NebLink Server. Trusted for incoming connections. */
   @volatile private var trustedPeerIps: Set[String] = Set.empty
@@ -898,7 +898,7 @@ class NeblinkService private (
 end NeblinkService
 
 object NeblinkService:
-  private val logger = NebflowLogger.forName("nebflow.neblink")
+  private val logger = NebflowLogger.forName("stand.neblink")
 
   /**
    * Peer "online" freshness window (millis). A peer counts as online only if

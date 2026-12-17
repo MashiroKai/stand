@@ -72,7 +72,7 @@ import nebflow.shared.{ContentBlock, NebflowLogger, PathUtil}
  */
 object SessionMailbox:
 
-  private val logger = NebflowLogger.forName("nebflow.core.mail.session-mailbox")
+  private val logger = NebflowLogger.forName("stand.core.mail.session-mailbox")
 
   /**
    * pending 深度上限默认值（**刀三·爆炸保护，不是流量控制**）。

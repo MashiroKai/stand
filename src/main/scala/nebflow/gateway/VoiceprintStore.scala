@@ -70,7 +70,7 @@ object VoiceprintEntry:
 
 object VoiceprintStore:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.voiceprint")
+  private val logger = NebflowLogger.forName("stand.recording.voiceprint")
 
   def storePath: os.Path = PathUtil.dataRoot / "voiceprints.json"
 

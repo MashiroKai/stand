@@ -40,7 +40,7 @@ import scala.concurrent.duration.*
  */
 object AgentControlTool extends Tool:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.tools.agent-control")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.tools.agent-control")
 
   val name = "AgentControl"
 
@@ -534,7 +534,7 @@ When to use:
       // orphanRows 面覆盖：外部任务同在 runningTasks，无 registry 行即 orphan）。
       externalRows <- nebflow.core.delegate.DelegateRegistry
         .list()
-        .filter(_.executor != nebflow.core.executor.ExecutorRegistry.DefaultId)
+        .filter(rec => !nebflow.core.executor.ExecutorRegistry.isBuiltinId(rec.executor))
         .traverse(rec => nebflow.core.executor.ExternalOutputStore.read(rec.id, 0).map(_.map(o => (rec, o))))
         .map(_.flatten)
       taskMap = runningTasks.map(t => t.taskId -> t).toMap

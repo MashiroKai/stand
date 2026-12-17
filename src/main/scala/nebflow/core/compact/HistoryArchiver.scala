@@ -51,7 +51,7 @@ end HistoryArchiver
 
 object HistoryArchiver:
 
-  private val logger = NebflowLogger.forName("nebflow.compaction.archiver")
+  private val logger = NebflowLogger.forName("stand.compaction.archiver")
 
   /**
    * 生产默认落盘根（GatewayMain:673 装配点同值；默认根判别自开的基准）。

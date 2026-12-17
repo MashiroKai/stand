@@ -75,7 +75,7 @@ import scala.util.Try
  */
 object WeixinSidecarSupervisor:
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-sidecar-supervisor")
+  private val logger = NebflowLogger.forName("stand.social.weixin-sidecar-supervisor")
 
   /** Monitor cadence: one probe-decision cycle every 5s. */
   val CadenceMillis: Long = 5000L

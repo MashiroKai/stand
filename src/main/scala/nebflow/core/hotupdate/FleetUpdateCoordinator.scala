@@ -83,7 +83,7 @@ final class FleetUpdateCoordinator(
 
   import FleetUpdateCoordinator.*
 
-  private val logger = NebflowLogger.forName("nebflow.hotupdate.fleet")
+  private val logger = NebflowLogger.forName("stand.hotupdate.fleet")
 
   /** 当前态（`None` = 从没跑过；`job` 为 `None` 时只有计划相）。 */
   private val stateRef: Ref[IO, Option[FleetJob]] = Ref.unsafe(None)

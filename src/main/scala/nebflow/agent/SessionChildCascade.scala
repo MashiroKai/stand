@@ -25,7 +25,7 @@ import nebflow.shared.NebflowLogger
  * 两条 WS 路径与单测共用同一实现。
  */
 object SessionChildCascade:
-  private val logger = NebflowLogger.forName("nebflow.agent.session-cascade")
+  private val logger = NebflowLogger.forName("stand.agent.session-cascade")
 
   /**
    * Stop every Delegate/SubTask/Ephemeral child of `sessionId` (registry

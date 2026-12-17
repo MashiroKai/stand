@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
  */
 object ToolsLogWriter:
 
-  private val logger = NebflowLogger.forName("nebflow.tools.logger")
+  private val logger = NebflowLogger.forName("stand.tools.logger")
 
   /** Runtime toggle (mirrors LlmLogWriter). When false, log() is a no-op. */
   private val enabled = AtomicBoolean(true)

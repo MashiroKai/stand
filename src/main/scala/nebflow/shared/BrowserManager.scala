@@ -32,7 +32,7 @@ trait BrowserFetcher:
  * Class.forName on PlaywrightFetcher fails and we silently degrade to Obscura-only.
  */
 object BrowserManager:
-  private val logger = NebflowLogger.forName("nebflow.browser")
+  private val logger = NebflowLogger.forName("stand.browser")
 
   /**
    * Dynamically detect whether Playwright is available.
@@ -41,7 +41,7 @@ object BrowserManager:
    */
   private lazy val playwrightFetcher: Option[BrowserFetcher] =
     try
-      val clazz = Class.forName("nebflow.shared.PlaywrightFetcher")
+      val clazz = Class.forName("stand.shared.PlaywrightFetcher")
       val module = clazz.getField("MODULE$").get(null).asInstanceOf[BrowserFetcher]
       logger.infoSync("Playwright detected on classpath, available as browser fallback")
       Some(module)

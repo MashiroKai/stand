@@ -40,7 +40,7 @@ import java.sql.{Connection, DriverManager, PreparedStatement}
  */
 object SearchIndexService:
 
-  private val logger = NebflowLogger.forName("nebflow.search.index")
+  private val logger = NebflowLogger.forName("stand.search.index")
 
   // ── 数据面 ──────────────────────────────────────────────────────────────
 

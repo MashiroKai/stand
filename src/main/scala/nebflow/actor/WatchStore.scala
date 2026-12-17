@@ -84,7 +84,7 @@ object WatchStore:
    * 让 boot 挂掉**，失败只 WARN）。这是落盘面而非真源——真源仍是内存 `watchers`。
    */
   def file(path: os.Path): WatchStore = new WatchStore:
-    private val log = NebflowLogger.forName("nebflow.actor.watch-store")
+    private val log = NebflowLogger.forName("stand.actor.watch-store")
 
     def load: IO[List[WatchEdge]] =
       IO.blocking {

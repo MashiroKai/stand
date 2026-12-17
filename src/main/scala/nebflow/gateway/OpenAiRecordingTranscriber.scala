@@ -25,7 +25,7 @@ import scala.concurrent.duration.*
  */
 object OpenAiRecordingTranscriber:
 
-  private val logger = NebflowLogger.forName("nebflow.recording.openai")
+  private val logger = NebflowLogger.forName("stand.recording.openai")
 
   val DefaultBoundary: String = "----nebflow-recording-"
 

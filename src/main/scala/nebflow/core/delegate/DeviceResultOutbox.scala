@@ -53,7 +53,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object DeviceResultOutbox:
 
-  private val logger = NebflowLogger.forName("nebflow.device-delegate.outbox")
+  private val logger = NebflowLogger.forName("stand.device-delegate.outbox")
 
   /** 一件待发件。`id` = 幂等键（device-delegate 腿恒 = spawnId）。 */
   final case class Entry(

@@ -95,7 +95,7 @@ class DeepseekDirectLiveE2ESpec extends CatsEffectSuite:
         s"half-open ledger BEFORE call: ${trialsBefore.map { case (k, t) => s"$k(at=${t.at}, trials=${t.trials})" }.mkString(" | ")}"
       )
       chain <- registry.getCandidatesForAgentUnfiltered(
-        Some(AgentModelConfig(preferred = Some("deadprov/m1"), fallbacks = List("Deepseek/deepseek-flash")))
+        Some(AgentModelConfig(preferred = Some("deadprov/m1")))
       )
       _ <- line(s"candidate chain: ${chain.map(c => s"${c.providerId}/${c.model}").mkString(" -> ")}")
       t0 <- IO(System.currentTimeMillis())
@@ -104,7 +104,7 @@ class DeepseekDirectLiveE2ESpec extends CatsEffectSuite:
         sessionId = "live-e2e-fake-down",
         agentId = "live-e2e-fake-down",
         agentModel =
-          Some(AgentModelConfig(preferred = Some("deadprov/m1"), fallbacks = List("Deepseek/deepseek-flash")))
+          Some(AgentModelConfig(preferred = Some("deadprov/m1")))
       )
       resp <- handle.send(req)
       totalMs <- IO(System.currentTimeMillis() - t0)

@@ -1132,7 +1132,7 @@ end TaskLedgerStore
 
 object TaskLedgerStore:
 
-  private[project] val logger = NebflowLogger.forName("nebflow.taskledger")
+  private[project] val logger = NebflowLogger.forName("stand.taskledger")
 
   /**
    * The unified ledger's physical path (the value fixed by ruling L; 🔴 **never

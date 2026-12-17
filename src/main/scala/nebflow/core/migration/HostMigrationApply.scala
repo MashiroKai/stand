@@ -31,7 +31,7 @@ import scala.collection.mutable.ListBuffer
  */
 object HostMigrationApply:
 
-  private val logger = NebflowLogger.forName("nebflow.migration.apply")
+  private val logger = NebflowLogger.forName("stand.migration.apply")
 
   enum ConflictMode:
     case Prompt

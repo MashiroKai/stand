@@ -40,7 +40,7 @@ import java.security.MessageDigest
  */
 object PdfParser:
 
-  private val logger = NebflowLogger.forName("nebflow.pdf")
+  private val logger = NebflowLogger.forName("stand.pdf")
 
   /** Classpath resource holding the parser script (the single source of truth). */
   val ScriptResource: String = "pdf/pdf_parse.py"

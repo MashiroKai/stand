@@ -23,7 +23,7 @@ import scala.util.control.NonFatal
  * ═══════════════════════════════════════════════════════════════════════════ */
 object AskWriteAudit:
 
-  private val logger = NebflowLogger.forName("nebflow.ask.audit")
+  private val logger = NebflowLogger.forName("stand.ask.audit")
 
   /** 审计文件相对 dataRoot 的位置（ask 绑定表 index.json 同目录）。 */
   val RelativeFile: String = "ask/audit.jsonl"

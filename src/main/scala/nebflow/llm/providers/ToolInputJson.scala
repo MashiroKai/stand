@@ -28,7 +28,7 @@ import nebflow.shared.NebflowLogger
  */
 object ToolInputJson:
 
-  private val logger = NebflowLogger.forName("nebflow.llm.toolargs")
+  private val logger = NebflowLogger.forName("stand.llm.toolargs")
 
   /** Marker key injected when arguments cannot be parsed. Reserved — never a real tool parameter. */
   val RawArgsKey = "__nebflow_raw_args__"

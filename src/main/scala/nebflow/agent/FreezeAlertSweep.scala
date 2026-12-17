@@ -40,7 +40,7 @@ import nebflow.shared.{Defaults, HealthState, NebflowLogger}
  */
 object FreezeAlertSweep:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.freeze-alert-sweep")
+  private val logger = NebflowLogger.forName("stand.agent.freeze-alert-sweep")
 
   /** 上一次广播的统计签名（不变则不重发，避免 30s 拍刷屏）。 */
   @volatile private var lastDigestSig: String = ""

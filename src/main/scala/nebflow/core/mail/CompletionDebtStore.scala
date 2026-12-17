@@ -69,7 +69,7 @@ object CompletionDebtStore:
     }
   end Debt
 
-  private val logger = NebflowLogger.forName("nebflow.core.mail.completion-debt")
+  private val logger = NebflowLogger.forName("stand.core.mail.completion-debt")
 
   enum Acceptance:
     case New, Duplicate, Conflict

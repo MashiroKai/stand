@@ -181,7 +181,7 @@ final class GroupBotReconciler(
   localDeviceId: Option[String],
   selfUserIdRef: Ref[IO, Option[String]]
 ):
-  private val logger = NebflowLogger.forName("nebflow.group-bot")
+  private val logger = NebflowLogger.forName("stand.group-bot")
 
   /** 对账结论（交回/测试/排障读数）。 */
   final case class Report(rows: Int, bound: Int, cleared: Int, failed: List[String] = Nil)
@@ -301,7 +301,7 @@ final class GroupBotTriggerEngine(
   inject: (String, String, Option[String]) => IO[Unit],
   nowMs: () => Long = () => System.currentTimeMillis()
 ):
-  private val logger = NebflowLogger.forName("nebflow.group-bot")
+  private val logger = NebflowLogger.forName("stand.group-bot")
 
   /** 补拉落库后的判定入口（两路共用：实时补拉 + 后台 harvest）。 */
   def onPulledMessages(conversationId: String, msgs: List[MessageSummary]): IO[Unit] =

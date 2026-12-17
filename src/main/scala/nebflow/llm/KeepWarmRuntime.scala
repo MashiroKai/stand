@@ -33,7 +33,7 @@ import scala.concurrent.duration.*
  */
 object KeepWarmRuntime:
 
-  private[llm] val logger = NebflowLogger.forName("nebflow.llm.keep-warm")
+  private[llm] val logger = NebflowLogger.forName("stand.llm.keep-warm")
 
   /** 探针正文（置于断点之后；越短越好，只用于「发起一次免工具请求」）。 */
   val ProbeText: String = "keepalive"

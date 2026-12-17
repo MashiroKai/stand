@@ -207,7 +207,7 @@ end PkceLoginSession
 
 object PkceLoginSession:
 
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.neblink.pkce")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.neblink.pkce")
 
   final case class InFlight(
     verifier: String,

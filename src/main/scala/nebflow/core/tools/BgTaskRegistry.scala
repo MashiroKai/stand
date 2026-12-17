@@ -26,7 +26,7 @@ import nebflow.shared.{Defaults, NebflowLogger}
  *   命中 → 节点 failed+注明，禁止静默 completed。
  */
 object BgTaskRegistry:
-  private val logger = NebflowLogger.forName("nebflow.bg-registry")
+  private val logger = NebflowLogger.forName("stand.bg-registry")
 
   case class ActiveTask(
     jobId: String,

@@ -28,7 +28,7 @@ import scala.concurrent.duration.*
  */
 object CancelReceipt:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.cancel-receipt")
+  private val logger = NebflowLogger.forName("stand.core.delegate.cancel-receipt")
 
   /**
    * 默认确认窗（毫秒）：notifyParentAndStop 正常结算 <1s；5s = 慢盘/繁忙 mailbox

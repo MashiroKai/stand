@@ -12,7 +12,7 @@ document-production 是文档制作包：节点获得 Word/PDF/PPT/Excel 四类�
 - `skills/xlsx/`——电子表格制作与分析：Pre-Flight 意图门（先确认真的需要表格）、Scene Router（创建/编辑/分析/转换/财务/VBA）、设计原则与质量门、能力矩阵；附 scenes/engines/templates/env_setup 配套件与 `xlsx.py` 工具。
 - `skills/visual-acceptance/`——成稿页级视觉验收：交付件先渲染成逐页 PNG，逐页判三项（视觉资产/版式构图/内容一致性），每页一行 JSON 判据；判据是用户验收线——程序化自检跑绿不能替代这一遍。
 
-**包纪律一句话**：四产线各走各的 skill，交付前一律过 `visual-acceptance` 页级过目；做 Slidev 演示另配 `slideblocks`、单图与可视化汇报另配 `visual-report`、插件封装另配 `stand-dev 引擎章 plugin-creator`——本包不管这三样。
+**包纪律一句话**：四产线各走各的 skill，交付前一律过 `visual-acceptance` 页级过目；单图与可视化汇报另配 `visual-report`、插件封装另配 `stand-dev 引擎章 plugin-creator`——本包不管这两样。
 
 ## 2. 安装与启用
 
@@ -77,7 +77,7 @@ document-production/                （包根）
 
 1. 目标是 **.docx/Word**（新建、改写、修订批注、保格式提取）→ `docx`（有附件走 edit/comment/read 路线，无附件走 create）。
 2. 目标是 **PDF**（产出报告/海报/论文/简历，或加工既有 PDF）→ `pdf`（先 Triage 分档，再按场景路由矩阵进 brief）。
-3. 目标是 **.pptx 幻灯片** → `pptx`；做 **Slidev 演示** → 不在本包：另配 `slideblocks`。
+3. 目标是 **.pptx 幻灯片** → `pptx`。
 4. 目标是 **.xlsx/.csv 表格**（新建、编辑、分析出表、格式互转）→ `xlsx`（先过意图门确认形态）。
 5. 交付件已成型、要**逐页过目验收** → `visual-acceptance`（只判不改稿、不重渲染、不修代码）。
 6. 要**单图/图表可视化汇报** → 不在本包：另配 `visual-report`；要**插件封装** → 另配 `stand-dev 引擎章 plugin-creator`。
@@ -113,5 +113,5 @@ document-production/                （包根）
 - **外来源 skill 上游同步**：docx/pdf/pptx/xlsx 为带 LICENSE 的外来源 skill——上游同步时许可件随包保留，**包内增补节不得被冲掉**（docx 与 xlsx 的「交付与引用（Stand 口径）」节为 Stand 增补，同步后核对在位）。
 - **路由与配套件同步**：SKILL 路由表新增/改名配套件时，同步本文件 §3/§5/§7 的件数与清单；配套件增删以各 SKILL 路由表为权威。
 - **验收口径**：visual-acceptance 的判据分类（`Spec/Content/Visual/Design/Unverified`）与 JSON 输出格式变更时，本文件 §4/§6 同步。
-- **跨包口径**：与 `slideblocks`（Slidev）、`visual-report`（单图可视化）的分工边界若调整，两侧同步。
+- **跨包口径**：与 `visual-report`（单图可视化）的分工边界若调整，两侧同步。
 - **本文件定位**：Plugin.md 是按需 Read 面——装载器不注入；SKILL.md 是注入面权威，两者不一致时以 SKILL.md 为准并回改本文。

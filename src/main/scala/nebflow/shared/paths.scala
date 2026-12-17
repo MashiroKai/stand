@@ -12,6 +12,12 @@ import os.Path
  */
 object PathUtil:
 
+  /** 项目工作区状态目录名（2026-12-17 清理批：`.nebflow/` 收敛为 `.stand/`）。 */
+  val ProjectStateDirName: String = ".stand"
+
+  /** 旧项目工作区状态目录名（只读迁移兼容；新写入一律用 [[ProjectStateDirName]]）。 */
+  val LegacyProjectStateDirName: String = ".nebflow"
+
   /**
    * Cross-platform absolute path check.
    * Unlike `java.nio.file.Paths.get(s).isAbsolute`, this works regardless of
@@ -204,10 +210,10 @@ object PathUtil:
    * 错误码（EMPTY_NODE_CONNECTION 同风格，LLM 可自纠）。
    */
   val WorktreeFormatError: String =
-    "Worktree must be a bare directory name under the project's .nebflow/worktrees/ — " +
+    "Worktree must be a bare directory name under the project's .stand/worktrees/ — " +
       "e.g. \"micorb-config-hide\". Do NOT include the \"worktrees/\" prefix, path separators, " +
       "absolute paths, or \"..\". Create it first via: " +
-      "git worktree add <workspace>/.nebflow/worktrees/<name> -b <branch>, " +
+      "git worktree add <workspace>/.stand/worktrees/<name> -b <branch>, " +
       "then pass worktree: \"<name>\". (WORKTREE_FORMAT)"
 
   /**
@@ -225,8 +231,10 @@ object PathUtil:
     if isAbsolute(stripped) then Left(WorktreeFormatError)
     else
       val bare =
-        if stripped.startsWith(".nebflow/worktrees/") then stripped.stripPrefix(".nebflow/worktrees/")
+        if stripped.startsWith(".stand/worktrees/") then stripped.stripPrefix(".stand/worktrees/")
+        else if stripped.startsWith(".nebflow/worktrees/") then stripped.stripPrefix(".nebflow/worktrees/")
         else if stripped.startsWith("worktrees/") then stripped.stripPrefix("worktrees/")
+        else if stripped.startsWith(".stand/") then stripped.stripPrefix(".stand/")
         else if stripped.startsWith(".nebflow/") then stripped.stripPrefix(".nebflow/")
         else stripped
       // ".." 按段级检查（QC P3 统一，与 GlobTool 同语义）：拒绝 "../x" 段，放行
@@ -253,12 +261,16 @@ object PathUtil:
    * （follow-links）语义与现状一致。
    */
   def resolveWorktreeDir(workspace: os.Path, bareName: String): Option[os.Path] =
-    val authoritative = workspace / ".nebflow" / "worktrees" / bareName
+    val authoritative = workspace / ".stand" / "worktrees" / bareName
     if os.exists(authoritative) then Some(authoritative)
-    else if ReservedTopLevelNames.contains(bareName) then None
     else
-      val legacy = workspace / ".nebflow" / bareName
-      if os.exists(legacy) then Some(legacy) else None
+      val topLevel = workspace / ".stand" / bareName
+      val legacyAuthoritative = workspace / ".nebflow" / "worktrees" / bareName
+      val legacyTop = workspace / ".nebflow" / bareName
+      if !ReservedTopLevelNames.contains(bareName) && os.exists(topLevel) then Some(topLevel)
+      else if os.exists(legacyAuthoritative) then Some(legacyAuthoritative)
+      else if !ReservedTopLevelNames.contains(bareName) && os.exists(legacyTop) then Some(legacyTop)
+      else None
 
   /**
    * 节点运行时 projectRoot（cwd/沙箱根来源）解析——NodeEngine 单一调用点。
@@ -276,7 +288,7 @@ object PathUtil:
         normalizeWorktree(wt) match
           case Right(bare) =>
             resolveWorktreeDir(os.Path(workspace), bare)
-              .getOrElse(os.Path(workspace) / ".nebflow" / bare)
+              .getOrElse(os.Path(workspace) / ".stand" / bare)
               .toString
           case Left(_) => workspace
 
@@ -543,7 +555,7 @@ object PathUtil:
   /** Suffix the doctor command uses when it backs up a corrupt config before reset. */
   val configMigrationBackupSuffix: String = ".bak"
 
-  private val configCompatLog = NebflowLogger.forName("nebflow.config.migrate")
+  private val configCompatLog = NebflowLogger.forName("stand.config.migrate")
 
   /** Gates the legacy-name notice to once per process (the read face runs on hot paths). */
   private val legacyNoticeLogged = new java.util.concurrent.atomic.AtomicBoolean(false)

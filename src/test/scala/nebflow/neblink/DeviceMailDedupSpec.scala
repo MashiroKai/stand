@@ -42,7 +42,7 @@ import scala.jdk.CollectionConverters.*
  */
 class DeviceMailDedupSpec extends FunSuite:
 
-  private val LogName = "nebflow.neblink.devicemail"
+  private val LogName = "stand.neblink.devicemail"
 
   private val tempRoot: os.Path = os.pwd / "target" / "test-device-mail-dedup"
   PathUtil.setDataRoot(tempRoot)

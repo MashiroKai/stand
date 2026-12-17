@@ -33,10 +33,10 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object RetiredSidecarModelMigration:
 
-  private val logger = NebflowLogger.forName("nebflow.core.RetiredSidecarModelMigration")
+  private val logger = NebflowLogger.forName("stand.core.RetiredSidecarModelMigration")
 
   /** 已从运行时定模型退役的 sidecar 槽（盘上可能仍有遗留 `agent.json`）。 */
-  val RetiredRoles: List[String] = List("kernel", "node", "project-dispatcher", "nebflow")
+  val RetiredRoles: List[String] = List("kernel", "node", "project-dispatcher", "nebflow", "stand")
 
   /** 退役槽 `agent.json` 里的模型字段（都要剥离；其余字段一律保留）。 */
   val ModelFields: Set[String] = Set("model", "modelChain", "preferredModel", "fallbackModels")

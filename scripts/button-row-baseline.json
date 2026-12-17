@@ -47,16 +47,6 @@
       "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
     },
     {
-      "key": "src/main/resources/web/index.html::.header-actions-pill",
-      "file": "src/main/resources/web/index.html",
-      "line": 862,
-      "selector": ".header-actions-pill",
-      "directBtns": 2,
-      "compliant": false,
-      "migrationPriority": "P2（面板与卡片行内操作）",
-      "note": "存量未收编（既有私有胶囊/按钮组，2026-12-17 清基线红时补登台账，待迁 .ds-btn-row）"
-    },
-    {
       "key": "src/main/resources/web/index.html::.memory-tabs",
       "file": "src/main/resources/web/index.html",
       "line": 1116,

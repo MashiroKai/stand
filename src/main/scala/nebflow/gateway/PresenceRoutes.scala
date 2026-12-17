@@ -714,7 +714,7 @@ private[gateway] object PresenceRoutes:
         val policy = nebflow.gateway.NfFilePolicy.NfPathPolicy.current()
         val roots = List(
           java.nio.file.Paths.get(PathUtil.dataRoot.toString),
-          java.nio.file.Paths.get(os.pwd.toString).resolve(".nebflow")
+          java.nio.file.Paths.get(os.pwd.toString).resolve(".stand")
         )
         def extOf(p: java.nio.file.Path): String =
           val name = p.getFileName.toString
@@ -1537,7 +1537,7 @@ private[gateway] object PresenceRoutes:
                                 case Right(_) => true
                                 case Left(err) =>
                                   nebflow.shared.NebflowLogger
-                                    .forName("nebflow.gateway.presence")
+                                    .forName("stand.gateway.presence")
                                     .warnSync(s"remove-task: retire '$taskId' failed: $err")
                                   false
                         }
@@ -1637,7 +1637,7 @@ private[gateway] object PresenceRoutes:
                         case Right(_) => true
                         case Left(err) =>
                           nebflow.shared.NebflowLogger
-                            .forName("nebflow.gateway.presence")
+                            .forName("stand.gateway.presence")
                             .warnSync(s"clear-stale: retire '$id' failed: $err")
                           false
                     }
@@ -2030,7 +2030,7 @@ private[gateway] object PresenceRoutes:
           else
             IO.blocking(nebflow.core.delegate.DelegateRegistry.find(id)).flatMap {
               case None => NotFound(Json.obj("error" -> s"No delegate '$id' on record".asJson))
-              case Some(rec) if rec.executor == nebflow.core.executor.ExecutorRegistry.DefaultId =>
+              case Some(rec) if nebflow.core.executor.ExecutorRegistry.isBuiltinId(rec.executor) =>
                 NotFound(Json.obj("error" -> s"Delegate '$id' is the built-in executor — no native app to open".asJson))
               case Some(rec) =>
                 val (bin, args) = nebflow.core.executor.ExternalOpenNative.templateFor(
@@ -2122,16 +2122,9 @@ private[gateway] object PresenceRoutes:
       // chain-face (modelcfg batch): this is the ONE shape the /model panel and
       // the CLI read (`web/js/modelPanel.js` keys on `effectiveChain` and
       // `resolvedFrom`; `cli/ModelCommand.scala` builds its write body from
-      // `chain | effectiveChain`). The older flat shape it replaces (model /
-      // preferred / fallbacks / default / preset) has no consumer left in the
-      // tree, and its `resolvedFrom` vocabulary was a different one
-      // ("preset"|"legacy-model"|…) — the chain face reports
-      // own-chain|nebula-chain|seed, so merging the two would make the field
-      // mean two things at once.
       // GET /agents/:name/thinking — 思考解析链的槽位面读点（thinking-mode-gap
-      // 阶段 2 批，2026-12-14）。合法面 = 四类槽（bot-default/subagent/small-llm/
-      // temp——temp 自作者 2026-12-14 10:15 令起为模型+思考成对槽，不再是
-      // 「思考独立面 + 模型格跟随 Bot 默认不可选」的口径 B）。`thinking` null =
+      // 阶段 2 批，2026-12-14）。合法面 = 三类槽（bot-default/subagent/small-llm；
+      // temp 已于 2026-12-17 并入智能体槽 bot-default）。`thinking` null =
       // 未配置（跟随下层，不是「关」）。
       case req @ GET -> Root / "agents" / agentName / "thinking" =>
         withAuth(req) {
@@ -2384,21 +2377,18 @@ private[gateway] object PresenceRoutes:
                               val configLeg =
                                 if slotName != nebflow.core.SchemePolicy.BotDefaultName then IO.unit
                                 else
-                                  // fallback 废除批：镜像进 llm.fallback 的链只带 preferred
-                                  // （该段已退役为「全局默认模型」面，fallbacks 不再被读——
-                                  // 不再往盘上写死数据）。
+                                  // fallback 废除批（2026-11-06）：全局默认模型面只带 preferred；
+                                  // 2026-12-17 清理批键名 llm.default。
                                   nebflow.service.ConfigService
-                                    .setFallbackChain(own.map(c => c.copy(fallbacks = Nil)))
+                                    .setFallbackChain(own)
                                     .attempt
                                     .flatMap {
                                       case Right(_) =>
-                                        sharedResources.providerRegistry.setGlobalModel(
-                                          own.map(_.copy(fallbacks = Nil))
-                                        )
+                                        sharedResources.providerRegistry.setGlobalModel(own)
                                       case Left(e) =>
                                         IO.delay(
                                           nebflow.shared.NebflowLogger
-                                            .forName("nebflow.config.fallback")
+                                            .forName("stand.config.fallback")
                                             .warnSync(
                                               s"[fallback-chain] mirroring the Nebula chain into llm.fallback failed: ${e.getMessage}"
                                             )
@@ -2421,7 +2411,7 @@ private[gateway] object PresenceRoutes:
                                   .handleErrorWith(e =>
                                     IO.delay(
                                       nebflow.shared.NebflowLogger
-                                        .forName("nebflow.gateway.model-slot")
+                                        .forName("stand.gateway.model-slot")
                                         .warnSync(
                                           s"[route-refresh-wake] kick after slot model switch failed: ${e.getMessage}"
                                         )

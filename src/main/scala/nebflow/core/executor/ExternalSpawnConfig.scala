@@ -30,7 +30,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object ExternalSpawnConfig:
 
-  private val logger = NebflowLogger.forName("nebflow.executor.external.spawn-config")
+  private val logger = NebflowLogger.forName("stand.executor.external.spawn-config")
   private val Section = "externalExecutors"
   private val ProxyEnvKey = "proxyEnv"
 

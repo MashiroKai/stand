@@ -37,7 +37,7 @@ import nebflow.shared.{ContentBlock, Message, NebflowLogger, PathUtil}
  */
 object InterruptedTurn:
 
-  private val logger = NebflowLogger.forName("nebflow.core.interrupted-turn")
+  private val logger = NebflowLogger.forName("stand.core.interrupted-turn")
 
   /** 台账文件名（`<dataRoot>/sessions/<sid>/interrupted-turn.json`，与复兴台账平级不冲突）。 */
   val FileName: String = "interrupted-turn.json"

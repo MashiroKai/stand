@@ -48,7 +48,7 @@ import scala.util.matching.Regex
  */
 object RelayExecAudit:
 
-  private val logger = NebflowLogger.forName("nebflow.relay.audit")
+  private val logger = NebflowLogger.forName("stand.relay.audit")
 
   /** 单行上限：redact 后的命令摘要最多保留的字符数（超出 → 前缀 + 长度 + 哈希）。 */
   private val MaxCommandChars = 300
