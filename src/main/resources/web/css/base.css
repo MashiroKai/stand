@@ -513,11 +513,14 @@ body:not(.mobile-layer) #canvas-toggle-btn {
 /* Fixed 6px width everywhere. Previous auto-slim toggled between 6px/10px,
    which changed content area width and caused bubbles to re-flow (jump). */
 
-/* Unified green caret & text selection for all inputs (2026-12-15 restore):
-   both consume the frozen identity green --color-primary (#07c160).
+/* Unified green caret & text selection (2026-12-15 restore; 2026-12-17 author ruling
+   "C · 历史浅绿 42%" on the selection tint):
+   caret consumes the frozen identity green --color-primary (#07c160).
    The form-control rule keeps the green above the specific form-contrast
-   rules (inputSurface / botMode / settingsRows) that sit later in the sheet;
-   ::selection pins the highlight to the same green instead of the UA default. */
+   rules (inputSurface / botMode / settingsRows) that sit later in the sheet.
+   ::selection uses the historic WeChat light green --st-bubble-user (#95ec69)
+   at 42% (color-mix in srgb); engines without color-mix() keep the preceding
+   same-family fallback — identity green #07c160 at 30%. Foreground stays inherit. */
 * {
   caret-color: var(--color-primary);
 }
@@ -525,7 +528,8 @@ body:not(.mobile-layer) #canvas-toggle-btn {
   caret-color: var(--color-primary);
 }
 ::selection {
-  background: var(--color-primary);
+  background: rgb(var(--st-brand-green) / 0.30); /* fallback: no color-mix() */
+  background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent);
 }
 
 ::-webkit-scrollbar {
