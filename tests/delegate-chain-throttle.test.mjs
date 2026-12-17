@@ -29,6 +29,8 @@ const stubs = {
   './delegateChainStub.js': { setSource() {}, setChildrenSource() {}, rowFromRegistry: r => r, chainFromStoreRecord: () => ({}) },
   './delegateApi.js': { DELEGATE_API: { children: id => `/api/delegates/${id}/children` } },
   './subscriptionRead.js': { open: () => ({ generation: 1, scope: '', invalidate() {}, close() {}, isClosed: () => false }) },
+  // #5213：本件只测节流/退避，后台闸直通假 fetch（并发闸由 bgFetch.js 单测锁）。
+  './bgFetch.js': { bgFetch: (url, init) => context.fetch(url, init), fetchWithTimeout: (url, init) => context.fetch(url, init) },
 };
 const module = new vm.SourceTextModule(source, { context });
 await module.link(specifier => new vm.SyntheticModule(Object.keys(stubs[specifier]), function () { for (const [key, value] of Object.entries(stubs[specifier])) this.setExport(key, value); }, { context }));
