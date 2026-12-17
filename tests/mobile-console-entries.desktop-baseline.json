@@ -1,5 +1,5 @@
 {
- "source": "改前树 b212cce30（feat/base）1440×900 实测指纹，由 tests/mobile-console-entries.spec.mjs --tag before 采集；D-zero-change 的 CI 对照源。",
+ "source": "改后已批态（feat/base f38c6e90d，2026-12-17 外观重批）1440×900 实测指纹，由 tests/mobile-console-entries.spec.mjs --tag rebless 采集；D-zero-change 的 CI 对照源。",
  "desktop": {
   "mobileLayer": false,
   "viewport": {
@@ -70,10 +70,10 @@
    "header": {
     "present": true,
     "rect": {
-     "x": 310,
+     "x": 282,
      "y": 16,
-     "w": 548,
-     "h": 50
+     "w": 1126,
+     "h": 54
     },
     "display": "flex",
     "visibility": "visible",
@@ -84,7 +84,7 @@
     "rect": {
      "x": 60,
      "y": 16,
-     "w": 236,
+     "w": 208,
      "h": 874
     },
     "display": "flex",
@@ -94,10 +94,10 @@
    "band": {
     "present": true,
     "rect": {
-     "x": 310,
-     "y": 68,
-     "w": 548,
-     "h": 46
+     "x": 282,
+     "y": 78,
+     "w": 1126,
+     "h": 8
     },
     "display": "flex",
     "visibility": "visible",
@@ -106,9 +106,9 @@
    "chat": {
     "present": true,
     "rect": {
-     "x": 310,
+     "x": 282,
      "y": 0,
-     "w": 548,
+     "w": 1126,
      "h": 890
     },
     "display": "flex",
@@ -118,10 +118,10 @@
    "inputArea": {
     "present": true,
     "rect": {
-     "x": 310,
-     "y": 812,
-     "w": 548,
-     "h": 78
+     "x": 282,
+     "y": 784,
+     "w": 1126,
+     "h": 106
     },
     "display": "block",
     "visibility": "visible",
@@ -133,13 +133,7 @@
   },
   "extra": {
    "topEntryRow": {
-    "present": true,
-    "rect": {
-     "x": 0,
-     "y": 0,
-     "w": 0,
-     "h": 0
-    }
+    "present": false
    }
   }
  }
