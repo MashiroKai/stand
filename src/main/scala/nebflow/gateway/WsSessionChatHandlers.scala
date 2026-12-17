@@ -1135,7 +1135,8 @@ private[gateway] object WsSessionChatHandlers:
             val live = reg.get(wid)
             val slotReason = recordOpt.flatMap(_.frozenReason)
             val slotSince = recordOpt.flatMap(_.frozenSince)
-            val truth = nebflow.actor.FreezeTruth.of(live, slotReason, slotSince)
+            val slotDetail = recordOpt.flatMap(_.frozenDetail)
+            val truth = nebflow.actor.FreezeTruth.of(live, slotReason, slotSince, slotDetail = slotDetail)
             val parentSid = recordOpt.map(_.parentSessionId).getOrElse(live.map(_.rootSessionId).getOrElse(""))
             // 唤醒成功后的状态变更帧（任何腿都必须发；`onWoken` 也发同一款，供 Mail /
             // 自动恢复腿复用）。`freeze` 块 = 唤醒后的真相（非冻结）。
@@ -1669,17 +1670,22 @@ private[gateway] object WsSessionChatHandlers:
                         // （frozenSince / frozenReason / wakeAddress）——快照复原后的
                         // 「已冻结」徽标、原因 tooltip 与详情卡唤醒入口都靠它（缺省
                         // None ⇒ 前端零徽标，与 standby 同契约）。
-                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String])] =
+                        val freezeSlotsIO: IO[(Option[Long], Option[Long], Option[String], Option[String])] =
                           if rec.kind == AgentKind.Delegate then
                             IO
                               .blocking {
                                 nebflow.core.delegate.DelegateRegistry.find(rec.sessionId) match
                                   case Some(r) =>
-                                    (r.standbySince, r.frozenSince, r.frozenReason.filter(_.trim.nonEmpty))
-                                  case None => (None, None, None)
+                                    (
+                                      r.standbySince,
+                                      r.frozenSince,
+                                      r.frozenReason.filter(_.trim.nonEmpty),
+                                      r.frozenDetail.filter(_.trim.nonEmpty)
+                                    )
+                                  case None => (None, None, None, None)
                               }
-                              .handleErrorWith(_ => IO.pure((None, None, None)))
-                          else IO.pure((None, None, None))
+                              .handleErrorWith(_ => IO.pure((None, None, None, None)))
+                          else IO.pure((None, None, None, None))
                         // BU 按需围观入口批 · 支1（2026-12-02）：快照行 `browserWatch` 三态投影
                         // ——挂载读数（delegate 盘面 plugins 含 browser-use；其余 kind 无逐行挂载
                         // 记录 = false）+ 名下浏览器会话的 (在线, 接管中) 读数（归属登记 ∩ 在线
@@ -1728,7 +1734,7 @@ private[gateway] object WsSessionChatHandlers:
                             .handleErrorWith(_ => IO.pure(WebSocketRoutes.BrowserWatchRow.None))
                         delegateTitleIO.flatMap { delegateTitle =>
                           delegateNameIO.flatMap { delegateName =>
-                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason) =>
+                            freezeSlotsIO.flatMap { case (standbySince, frozenSince, frozenReason, frozenDetail) =>
                               watchRowIO.flatMap { watchRow =>
                                 nebflow.agent.BotIdentityResolver
                                   .resolveBotIdForHierarchy(
@@ -1764,6 +1770,7 @@ private[gateway] object WsSessionChatHandlers:
                                         standbySince = standbySince,
                                         frozenSince = frozenSince,
                                         frozenReason = frozenReason,
+                                        frozenDetail = frozenDetail,
                                         wakeAddress = frozenSince.map(_ => s"delegate:${rec.sessionId}"),
                                         // name/address 批（2026-11-05）：Mail 续传地址随快照出帧
                                         // ——推导单点 = MailAddress（与 AgentControl list/status 同源，
@@ -1774,7 +1781,12 @@ private[gateway] object WsSessionChatHandlers:
                                         // 出帧——内存态（rec.status/frozenReason）与落盘槽（frozenSince/
                                         // frozenReason）在这一处合流，面板与唤醒闸此后读同一份读数。
                                         freezeTruth = Some(
-                                          nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince)
+                                          nebflow.actor.FreezeTruth.of(
+                                            Some(rec),
+                                            frozenReason,
+                                            frozenSince,
+                                            slotDetail = frozenDetail
+                                          )
                                         ),
                                         // 面板行活性位批（2026-11-18 · 方案 A）：重启中断标记随行入活性位
                                         // ——SubAgentTask.status（`pending-recovery` = 执行已停、等人工恢复）

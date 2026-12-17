@@ -211,7 +211,7 @@ async function removeProvider(name) {
   const statusEl = document.getElementById('web-search-action-status');
   const list = document.getElementById('web-search-provider-list');
   const card = list
-    ? Array.from(list.querySelectorAll('.cfg-card[data-provider]')).find((el) => el.dataset.provider === name) || null
+    ? Array.from(list.querySelectorAll('.cfg-card[data-provider]')).find((el) => el.getAttribute('data-provider') === name) || null
     : null;
   if (card instanceof HTMLElement) {
     card.dataset.removing = '1';

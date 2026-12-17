@@ -589,6 +589,7 @@ private[agent] object AgentIdle:
             .withPendingCompaction(None)
             .withCompactionFailures(0)
             .withLastCompactionFailureAt(0L)
+            .withHardGuardExhaustedEstimate(None)
             .withRecentMessageIds(Nil)
             .invalidateSystemStableCache
             .withPingpongCleared
@@ -1460,6 +1461,18 @@ private[agent] object AgentIdle:
                 case _ => IO.pure(idle(agentDef, resources, depth, parentRef, state))
         yield result
         end for
+
+      // #5248 — frozen-delegate wake handed the repaired transcript to a live idle actor.
+      case AgentCommand.ReplaceMessages(messages) =>
+        logAgentEvent(
+          agentDef,
+          depth,
+          state.sessionId,
+          state.sessionName,
+          "messages-replaced",
+          s"msgs=${messages.size}"
+        )
+        IO.pure(idle(agentDef, resources, depth, parentRef, state.withMessages(messages)))
 
       // Supervisor restart in idle state
       case AgentCommand.RestartAgent(level) =>

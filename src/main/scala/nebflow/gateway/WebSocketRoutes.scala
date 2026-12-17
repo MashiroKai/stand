@@ -5869,7 +5869,8 @@ object WebSocketRoutes:
     // 缺省 [[BrowserWatchRow.None]] = 未投影（旧调用方逐字节兼容，前端不渲染钮）。
     browserWatch: BrowserWatchRow = BrowserWatchRow.None,
     ownerBotId: Option[String] = None,
-    ownerBotName: Option[String] = None
+    ownerBotName: Option[String] = None,
+    frozenDetail: Option[String] = None
   ): Json =
     // 冻结态诚实呈现批（2026-11-05）：快照行的**呈现分类**随快照出帧——与线包
     // （AgentStreamEvent.Frozen）/ 工具面（AgentControl status）同判定单点
@@ -5885,11 +5886,24 @@ object WebSocketRoutes:
     // （保留键名只为旧前端兼容，值不再能自相矛盾）。
     val truth: nebflow.actor.FreezeTruth =
       freezeTruth.getOrElse(
-        nebflow.actor.FreezeTruth.of(Some(rec), frozenReason, frozenSince, System.currentTimeMillis())
+        nebflow.actor.FreezeTruth.of(
+          Some(rec),
+          frozenReason,
+          frozenSince,
+          System.currentTimeMillis(),
+          slotDetail = frozenDetail
+        )
       )
     val freezeOf =
       if truth.frozen then
-        Some(nebflow.actor.FreezeDisplay.ofWire(truth.reasonWire, truth.since, System.currentTimeMillis()))
+        Some(
+          nebflow.actor.FreezeDisplay.ofWire(
+            truth.reasonWire,
+            truth.since,
+            System.currentTimeMillis(),
+            detail = frozenDetail.getOrElse("")
+          )
+        )
       else None
     // 面板行活性位批（2026-11-18 · 方案 A · 作者令「行集一字不动，只加一个权威活性位」）：
     // 本行的「此刻是否真在跑」由 [[panelRowActivity]] 单点给（与 sessionBusyStates 同一条
@@ -5985,6 +5999,7 @@ object WebSocketRoutes:
       // 于是「面板给按钮、后端拒绝」的同屏矛盾有了土壤）。
       "frozenSince" -> (if truth.frozen then truth.since else None).asJson,
       "frozenReason" -> (if truth.frozen then Option(truth.reasonWire).filter(_.nonEmpty) else None).asJson,
+      "frozenDetail" -> (if truth.frozen then frozenDetail.getOrElse("") else "").asJson,
       // 唤醒地址 = 可操作性本身：只有「冻结且需人」才给地址（自动恢复族给地址 =
       // 教用户去做一件引擎正在自己做的事）。
       "wakeAddress" -> (if truth.wakeable then Some(s"delegate:${rec.sessionId}") else None).asJson,

@@ -292,7 +292,14 @@ private[agent] object AgentProcessing:
           // context-overflow 400 (e.g. litellm.ContextWindowExceededError) or a
           // LLM failure while a compact turn is in flight must NOT fail the turn
           // — compact / advance the ladder (L1 slim → L2 emergencyClean → L3).
-          if ContextOverflow.isError(error) || state.pendingCompaction.isDefined then
+          // task #5251 single-handler rule: an image-limit error already
+          // exhausted by the request-level generic guard (all images stripped,
+          // still rejected) takes the normal failure path instead of entering
+          // the compaction ladder's image-limit branch again.
+          if ContextOverflow.isError(error) ||
+            (ImageRequestLimit.isError(error) && !ImageLimitRetry.isExhausted(error)) ||
+            state.pendingCompaction.isDefined
+          then
             AgentCompactionHandlers.handleCompactionLlmFailure(
               agentDef,
               resources,
@@ -524,7 +531,8 @@ private[agent] object AgentProcessing:
               // （600s 整流停摆/Format/401/403/404/400/额度）自本批起同样入冻结等待；
               // Fatal（上下文溢出/StuckAbort/RecoverableAbort 等会话本地终态条件——等不来
               // 也不该等）照旧走 fatal，flow 节点豁免（Restart 链处置）不变。
-              case _ => errCls.permanence != ErrorPermanence.Fatal)
+              case _ => errCls.permanence != ErrorPermanence.Fatal
+            )
             if shouldErrorFreeze then
               val errReason = effectiveError match
                 case _: AllProvidersDownTimeout => FreezeReason.ProviderDown
@@ -593,6 +601,9 @@ private[agent] object AgentProcessing:
               val errorText = effectiveError match
                 case e: LoopDetectedError => e.fullMessage
                 case _ => effectiveError.getMessage
+              val formatFamily = nebflow.core.delegate.ProviderFault
+                .familyOfFailover(errCls.reason, errCls.quota)
+                .contains(nebflow.core.delegate.ProviderFault.Family.FormatRejected)
               val agentError =
                 AgentError(
                   ctx.self.path.name,
@@ -610,7 +621,12 @@ private[agent] object AgentProcessing:
                   // 续跑的族闸读结构化族，不再事后从中性化包装详情猜族。None = 未分类。
                   failureFamily = nebflow.core.delegate.ProviderFault
                     .familyOfFailover(errCls.reason, errCls.quota)
-                    .map(nebflow.core.delegate.ProviderFault.familyWire)
+                    .map(nebflow.core.delegate.ProviderFault.familyWire),
+                  // #5248 ③：format-rejected 冻结必须留住脱敏截断的 400 原文
+                  // （现在的中性化 message 里没有它），冻结腿的分类与自愈读此字段。
+                  failureExcerpt =
+                    if formatFamily then nebflow.core.delegate.FormatRepair.rawExcerptOf(effectiveError)
+                    else None
                 )
               val errMsg = effectiveError match
                 case e: FallbackExhaustedError =>
@@ -864,9 +880,7 @@ private[agent] object AgentProcessing:
             )
           )
           _ <- persistIfSession(resources, stoppedState)
-            .handleErrorWith(e =>
-              NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}")
-            )
+            .handleErrorWith(e => NebflowLogger.forName("stand.agent").warn(s"Persist session failed: ${e.getMessage}"))
           _ <- persistQueues(state.sessionId, stoppedState.execution)
           // ask-death-exit 批（2026-10-28）：deferred stop 在批边界兑现 = 同一死亡
           // 出口 —— 待答槽随死收口（与即时 Stop 同 reason）。幂等。
@@ -1549,6 +1563,10 @@ private[agent] object AgentProcessing:
       case AgentCommand.Retry(reason) =>
         retryFromCheckpoint(agentDef, resources, depth, parentRef, state, reason)
 
+      // #5248 — frozen-delegate wake handed the repaired transcript to a live actor.
+      case AgentCommand.ReplaceMessages(messages) =>
+        IO.pure(processing(agentDef, resources, depth, parentRef, state.withMessages(messages), pending))
+
       // --- Supervisor restart ---
       case AgentCommand.RestartAgent(level) =>
         logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "restart", s"level=${level.toString}")
@@ -1715,6 +1733,7 @@ private[agent] object AgentProcessing:
                 .withCompactionFailures(0)
                 .withEmptyResponseRetries(0)
                 .withLatestUsage(None)
+                .withHardGuardExhaustedEstimate(None)
                 // Cache v2: compaction shrinks history; the cached systemStable
                 // is rebuilt on the next turn (lifecycle node).
                 .invalidateSystemStableCache

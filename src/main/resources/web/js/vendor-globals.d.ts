@@ -258,18 +258,12 @@ interface NfAdaptApi {
       onSave: (name: string, data: any) => void
     ) => void;
   };
-  readonly loadFlowMapTab: () => Promise<{ openFlowMapTab(projectName: string): void }>;
-  readonly loadDelegateChainView: () => Promise<{
-    openDelegateChainTask(
-      taskKey: string,
-      meta?: Record<string, any>,
-      opts?: Record<string, any>
-    ): void;
-  }>;
 }
 
 interface Window {
   __nfAdaptApi?: NfAdaptApi;
+  /** composerCapsules.js 只读快照钩子（可调用 + .refresh 立即刷新；#5151）。 */
+  __composerCapsules?: (() => Record<string, any>) & { refresh?: () => void };
 }
 
 /** 遗留的跨模块 API 面（main.js 末尾一次性装配 window.Nebflow = {...}：卡片渲染
