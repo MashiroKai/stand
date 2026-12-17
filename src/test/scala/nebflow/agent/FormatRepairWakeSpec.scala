@@ -116,6 +116,20 @@ class FormatRepairWakeSpec extends CatsEffectSuite:
       Behaviors.receiveMessage(cmd => cmds.update(_ :+ cmd).as(loop))
     loop
 
+  /** 有界等待 stub actor 收到满足条件的命令（避免固定 sleep 的竞态）。 */
+  private def awaitCommands(
+    cmds: Ref[IO, List[AgentCommand]],
+    timeoutMs: Long = 5000L
+  )(pred: List[AgentCommand] => Boolean): IO[List[AgentCommand]] =
+    def go(deadline: Long): IO[List[AgentCommand]] =
+      cmds.get.flatMap { c =>
+        if pred(c) then IO.pure(c)
+        else if System.currentTimeMillis() >= deadline then
+          IO.raiseError(new AssertionError(s"awaitCommands: condition not met within ${timeoutMs}ms: $c"))
+        else IO.sleep(10.millis) *> go(deadline)
+      }
+    go(System.currentTimeMillis() + timeoutMs)
+
   private def mkTask(id: String, parent: String): SubAgentTask =
     SubAgentTask(
       taskId = id,
@@ -210,8 +224,7 @@ class FormatRepairWakeSpec extends CatsEffectSuite:
         )
         res <- DelegateWakeLeg.wake(fx.resources, None, id, "", "format-repair-spec")
         _ = assert(res.isRight, s"live wake must succeed: $res")
-        _ <- IO.sleep(300.millis) // actor processes the enqueued ReplaceMessages + UserInput
-        got <- cmds.get
+        got <- awaitCommands(cmds)(_.exists(_.isInstanceOf[AgentCommand.UserInput]))
       yield
         val idxReplace = got.indexWhere {
           case _: AgentCommand.ReplaceMessages => true
@@ -267,6 +280,7 @@ class FormatRepairWakeSpec extends CatsEffectSuite:
   test("unrepairable format-rejected wake leaves history untouched (normal path)") {
     withFx("no-auto") { fx =>
       val id = "delegate-format-noauto"
+      val parentId = s"format-repair-parent-$id"
       val transcript = List(
         Message(MessageRole.User, Left("brief"), timestamp = 1L),
         Message(MessageRole.Assistant, Left("halfway"), timestamp = 2L)
@@ -276,12 +290,27 @@ class FormatRepairWakeSpec extends CatsEffectSuite:
           "HTTP 400 invalid request: unknown parameter 'foo'"
       for
         _ <- seedFrozen(fx, id, transcript, detail)
+        cmds <- Ref.of[IO, List[AgentCommand]](Nil)
+        liveRef <- fx.system.spawn(mkCmdLoop(cmds), s"fmt-noauto-child-$id")
+        _ <- fx.resources.agentRegistry.update(
+          _ + (id -> AgentRecord(id, liveRef, AgentKind.Delegate, parentId, None))
+        )
         res <- DelegateWakeLeg.wake(fx.resources, None, id, "", "format-repair-spec")
         _ = assert(res.isRight, s"wake still admitted on the normal path: $res")
+        got <- awaitCommands(cmds)(_.exists(_.isInstanceOf[AgentCommand.UserInput]))
         saved <- fx.sessionStore.loadMessagesForSession(id)
       yield
-        assertEquals(saved.size, 2, s"unrepairable history must not be rewritten: $saved")
+        assert(
+          !got.exists(_.isInstanceOf[AgentCommand.ReplaceMessages]),
+          s"unrepairable history must not be rewritten in memory: $got"
+        )
+        assert(
+          got.exists(_.isInstanceOf[AgentCommand.UserInput]),
+          s"normal wake must still enqueue the resume input: $got"
+        )
+        assertEquals(saved.size, 2, s"unrepairable history must not be rewritten on disk: $saved")
         assertEquals(saved.head.content, Left("brief"))
+        assertEquals(saved(1).content, Left("halfway"))
     }
   }
 end FormatRepairWakeSpec
