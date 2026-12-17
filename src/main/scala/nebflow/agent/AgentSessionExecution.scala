@@ -110,19 +110,38 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // found by the former SaveTurnGuardSpec P0-2). Re-checking is fine a minute later.
       val cooldownOk =
         System.currentTimeMillis() - state.lastCompactionFailureAt > EmergencyHardGuardCooldownMs
+      // Explicit hard-guard exit (2026-12-17 fix batch): an emergency clean that
+      // reported it CANNOT reduce the history below the hard limit stores its
+      // post-clean estimate; while the estimate has not grown past that value the
+      // guard stays suppressed instead of re-entering the same clean loop.
+      val hardGuardSuppressed =
+        estimatedNow > hardLimit && state.compaction.hardGuardExhaustedAt(estimatedNow)
       if (reported.exists(_ > hardLimit) || estimatedNow > hardLimit) && cooldownOk then
-        IO.pure(
-          runEmergencyCompact(
+        if hardGuardSuppressed then
+          logAgentEvent(
             agentDef,
-            resources,
             depth,
-            parentRef,
-            state,
-            replyTo,
-            processing,
-            s"P0-2 hard-guard: estimated=$estimatedNow reported=${reported.getOrElse(0)} hardLimit=$hardLimit messages=${state.messages.size}"
+            state.sessionId,
+            state.sessionName,
+            "emergency-compact-guard-suppressed",
+            s"P0-2 hard-guard suppressed: estimated=$estimatedNow reported=${reported.getOrElse(0)} " +
+              s"hardLimit=$hardLimit exhaustedEstimate=${state.compaction.hardGuardExhaustedEstimate.getOrElse(-1)} " +
+              s"messages=${state.messages.size} — an emergency clean already reported it cannot reduce below the hard limit"
           )
-        )
+          IO.pure(None)
+        else
+          IO.pure(
+            runEmergencyCompact(
+              agentDef,
+              resources,
+              depth,
+              parentRef,
+              state,
+              replyTo,
+              processing,
+              s"P0-2 hard-guard: estimated=$estimatedNow reported=${reported.getOrElse(0)} hardLimit=$hardLimit messages=${state.messages.size}"
+            )
+          )
       else
         val backoffOk =
           if state.compactionFailures == 0 then true
@@ -333,16 +352,26 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   )(using ctx: ActorContext[AgentCommand]): Option[IO[Behavior[AgentCommand]]] =
     val config = CompactConfig()
     logAgentEvent(agentDef, depth, state.sessionId, state.sessionName, "emergency-compact-trigger", reason)
-    val (cleaned, desc) = CompactUtils.emergencyClean(state.messages, config.emergencyKeepMessages)
+    val hardLimit = (state.contextWindow.toDouble * 0.95).toInt
+    val report = CompactUtils.emergencyCleanToBudget(
+      state.messages,
+      targetTokens = hardLimit,
+      keepAtEnd = config.emergencyKeepMessages
+    )
+    val cleaned = report.messages
+    val desc = report.desc
     // #5110：hard guard 是破坏性清历史；挂在场的乒乓 S/影子基于旧历史与旧
     // forkMsgCount，换入会在清后列表上错位/必败 ⇒ 同拍作废全部乒乓位并清旁车，
     // 后续判定点按新上下文自然重 fork（非乒乓会话此二字段本就空 = 零改动）。
     val hadPingpong =
       state.pingpong.sReadyPending.isDefined || state.pingpong.shadowPending.isDefined || state.pingpong.forkQueued
-    // #5110：清理若无任何实效（cleaned == messages，比如只剩不可裁剪的大段正文），
-    // 绝不发「N → N 条消息」的假完成卡（作者 11:37：22→22/23→23/30→30/40→40），
-    // 只留一条 noop 观测行并照常续跑（不再循环宣告压缩）。
+    // #5110 + 2026-12-17 fix batch: a zero-reduction clean (message count
+    // unchanged, e.g. 26→26 — only content rewritten) must NEVER emit a
+    // 「上下文已压缩」 completion card; that false card is what the author saw as
+    // repeated Pop / re-asked questions. The card requires an actual message
+    // count reduction.
     val changed = cleaned != state.messages
+    val countReduced = cleaned.size < state.messages.size
     val emergencyState = state
       .withMessages(cleaned)
       .withCompactionFailures(0)
@@ -350,6 +379,10 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // Timestamp doubles as the P0-2 hard-guard cooldown anchor (compaction
       // failures are reset to 0 above, so the backoff reader is unaffected).
       .withLastCompactionFailureAt(System.currentTimeMillis())
+      // Hard-guard exit: unsatisfiable clean stores its post-clean estimate so
+      // the next dispatch on the same estimate is suppressed; a successful clean
+      // clears the suppression.
+      .withHardGuardExhaustedEstimate(if report.belowTarget then None else Some(report.estimateAfter))
       .withPingpongCleared
     Some(for
       _ <- if hadPingpong then state.sessionId.fold(IO.unit)(sid => PingpongStateFile.clear(sid)) else IO.unit
@@ -363,13 +396,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
           depth,
           state.sessionId,
           state.sessionName,
-          if changed then "emergency-compact-effective" else "emergency-compact-noop",
-          s"before=${state.messages.size} after=${cleaned.size} estBefore=${TokenEstimator.estimate(state.messages)} " +
-            s"estAfter=${TokenEstimator.estimate(cleaned)}"
+          if countReduced then "emergency-compact-effective" else "emergency-compact-noop",
+          s"before=${state.messages.size} after=${cleaned.size} estBefore=${report.estimateBefore} " +
+            s"estAfter=${report.estimateAfter} hardLimit=$hardLimit target=${report.targetTokens} " +
+            s"belowTarget=${report.belowTarget} desc=$desc"
         )
       )
+      _ <- IO(
+        if !report.belowTarget then
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "emergency-compact-unsatisfiable",
+            s"estAfter=${report.estimateAfter} > hardLimit=$hardLimit after ${state.messages.size}->${cleaned.size} messages — " +
+              s"cannot reduce below the hard limit; hard-guard re-fire suppressed while estimate <= ${report.estimateAfter}"
+          )
+        else ()
+      )
       _ <-
-        if changed then
+        if countReduced then
           ctx.forkTurn(
             emitStreamIO(
               state.wsSend,
@@ -469,10 +516,27 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
       // 本层只改喂给压缩轮的输入；产物形态原为「summary 替换历史」，2026-09-07
       // 尾部保真批起改为「summary + 尾部 N 轮原样保留」（见 FullCompact.preservedTail
       // 与 CompactConfig.preservedRounds）。
-      compactionInput <- CompactUtils.prepareCompactionInput(
+      compactionInput0 <- CompactUtils.prepareCompactionInput(
         state.messages,
         state.sessionId.getOrElse("default")
       )
+      // 2026-12-17 fix batch: full-scan pairing invariant on the L0 compact-turn
+      // input too (pre-existing orphans in a revived/frozen history would 400 a
+      // strict provider on `tool_call_id not found`).
+      compactionPair = CompactUtils.repairToolPairsWithReport(compactionInput0)
+      _ <- IO(
+        if compactionPair.repairs.nonEmpty then
+          logAgentEvent(
+            agentDef,
+            depth,
+            state.sessionId,
+            state.sessionName,
+            "compaction-tool-pair-repair",
+            s"stage=L0 repairs=${compactionPair.repairs.size}: ${compactionPair.repairs.take(8).mkString("; ")}"
+          )
+        else ()
+      )
+      compactionInput = compactionPair.messages
       firstState = state
         .withPendingCompaction(Some(pending))
         // P0-1：摘要相位 thinking-only 的重试计数按**作业**归零（每次压缩从 0 计）。

@@ -33,6 +33,24 @@ object CompactUtils:
   final case class SlimResult(messages: List[Message], replaced: Int, freedChars: Int)
 
   /**
+   * Budget-driven emergency clean outcome (P0-2 hard guard). `belowTarget`
+   * is true iff `estimateAfter <= targetTokens`; when false the clean has
+   * already reduced the history as far as it can (at least one message stays)
+   * and `desc` says so explicitly — the caller reports the unsatisfiable
+   * state and must not re-enter the hard guard on the same estimate.
+   */
+  final case class EmergencyCleanReport(
+    messages: List[Message],
+    desc: String,
+    beforeMessages: Int,
+    afterMessages: Int,
+    estimateBefore: Int,
+    estimateAfter: Int,
+    targetTokens: Int,
+    belowTarget: Boolean
+  )
+
+  /**
    * L1 compaction ladder leg (author ruling 2026-12-16 00:32): slim the OLDEST
    * re-runnable tool results ([[CompactableTools]] scope, keeping the newest
    * `keepRecent` results untouched) to a short placeholder. Request-side only —
@@ -82,6 +100,28 @@ object CompactUtils:
   // Placeholder for stripped tool results
   private val ToolResultPlaceholder = "[Output removed to free context space]"
 
+  /**
+   * Stateful-receipt tools (2026-12-17 fix batch): their ToolResult carries
+   * pending request identity (requestId / correlationId) or an answer whose
+   * loss makes the model re-ask / re-Pop the same question. `stripToolResults`
+   * leaves their result content VERBATIM while every other tool result is
+   * replaced by [[ToolResultPlaceholder]].
+   */
+  private val StatefulReceiptToolNameFragments: List[String] =
+    List("askuser", "askhost", "permission")
+
+  /**
+   * Content-level receipt markers — fallback when the declaring ToolUse is not
+   * in the list (or the tool name is not one of the known ask tools). A
+   * non-blocking AskUser ack starts with `requestId=`; AskHost requests carry
+   * `[AskHost request` / late replies `[ASKHOST-LATE-REPLY]`.
+   */
+  private val StatefulReceiptContentMarkers: List[String] = List(
+    "non-blocking: the answer will arrive later",
+    "[AskHost request",
+    "[ASKHOST-LATE-REPLY]"
+  )
+
   /** Log/desc label for the image-strip pass (no placeholder block is emitted). */
   private val ImageStripLabel = "image payloads"
 
@@ -115,8 +155,9 @@ object CompactUtils:
     keepAtEnd: Int = 20
   ): (List[Message], String) =
 
-    // Phase 1: Replace ToolResult content with placeholder + drop Image payloads
-    val (stripped, imagesRemoved, imageMessagesDropped) = stripImages(stripToolResults(messages))
+    // Phase 1: Replace ToolResult content with placeholder (stateful receipts kept) + drop Image payloads
+    val (strippedTools, _) = stripToolResults(messages)
+    val (stripped, imagesRemoved, imageMessagesDropped) = stripImages(strippedTools)
     val phase1 = stripped
     val p1Freed = estimateChars(messages) - estimateChars(phase1)
     if p1Freed > 0 || imagesRemoved > 0 then
@@ -139,7 +180,7 @@ object CompactUtils:
         if p1Freed > 0 || imagesRemoved > 0
         then s"Stripped ${countToolResults(phase1)} tool results$imageNote, kept all ${phase1.size} messages"
         else s"No tool results or images to strip, ${phase1.size} messages kept"
-      (ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(phase1)), messages.size), desc)
+      (seal(phase1, messages.size), desc)
     else
       // Phase 2: Remove oldest tool-result message pairs (user messages containing ToolResult blocks)
       val phase2 = removeOldToolResultMessages(phase1, keepAtEnd)
@@ -152,7 +193,7 @@ object CompactUtils:
 
       if phase2.size <= keepAtEnd * 2 then
         val desc = s"Stripped tool results + removed $p2Removed oldest tool-result messages, ${phase2.size} remaining"
-        (ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(phase2)), messages.size), desc)
+        (seal(phase2, messages.size), desc)
       else
         // Phase 3: Keep only last N messages
         val phase3 = phase2.takeRight(keepAtEnd)
@@ -165,23 +206,217 @@ object CompactUtils:
         // corresponding tool_use block"). ensureHeadUser alone misses this
         // because tool_result messages ARE User role. Drop orphaned head
         // results (their tool_use was truncated away, the result is dangling).
-        (ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(phase3)), messages.size), desc)
+        (seal(phase3, messages.size), desc)
       end if
     end if
   end emergencyClean
 
-  /** Replace all ToolResult block content with a short placeholder. */
-  private def stripToolResults(messages: List[Message]): List[Message] =
-    messages.map {
+  /**
+   * Budget-driven emergency clean for the P0-2 hard guard (2026-12-17 fix
+   * batch). Same progressive steps as [[emergencyClean]] but every phase is
+   * checked against the token budget (`TokenEstimator.estimate <= targetTokens`)
+   * instead of the old message-count shortcut (`size <= keepAtEnd * 2`), and
+   * when phases 1–3 still exceed the budget it progressively shrinks the tail
+   * (phase 4) until the estimate fits or only ONE message remains.
+   *
+   * Guarantee: the returned report either has `belowTarget = true` (estimate
+   * at or below target) or `belowTarget = false` with an explicit
+   * "CANNOT reduce below target" description — never a silent no-op that lets
+   * the hard guard re-fire on the same estimate.
+   */
+  def emergencyCleanToBudget(
+    messages: List[Message],
+    targetTokens: Int,
+    keepAtEnd: Int = 20
+  ): EmergencyCleanReport =
+    val estBefore = TokenEstimator.estimate(messages)
+    def finish(cleaned: List[Message], desc: String, below: Boolean): EmergencyCleanReport =
+      EmergencyCleanReport(
+        messages = cleaned,
+        desc = desc,
+        beforeMessages = messages.size,
+        afterMessages = cleaned.size,
+        estimateBefore = estBefore,
+        estimateAfter = TokenEstimator.estimate(cleaned),
+        targetTokens = targetTokens,
+        belowTarget = below
+      )
+    def fits(msgs: List[Message]): Boolean = TokenEstimator.estimate(msgs) <= targetTokens
+
+    // Phase 1: strip non-stateful tool results (stateful receipts verbatim) + drop images
+    val (strippedTools, keptReceipts) = stripToolResults(messages)
+    val (stripped, imagesRemoved, imageMessagesDropped) = stripImages(strippedTools)
+    val p1 = seal(stripped, messages.size)
+    val imageNote =
+      if imagesRemoved > 0 then
+        s", removed $imagesRemoved $ImageStripLabel ($imageMessagesDropped image-only messages dropped)"
+      else ""
+    if fits(p1) then
+      finish(
+        p1,
+        s"budget phase1: stripped tool results (kept $keptReceipts stateful receipts)$imageNote, " +
+          s"kept all ${p1.size} messages, est=${TokenEstimator.estimate(p1)} <= target=$targetTokens",
+        below = true
+      )
+    else
+      // Phase 2: remove oldest tool-result messages
+      val p2 = seal(removeOldToolResultMessages(p1, keepAtEnd), messages.size)
+      if fits(p2) then
+        finish(
+          p2,
+          s"budget phase2: stripped tool results$imageNote + removed ${p1.size - p2.size} oldest tool-result messages, " +
+            s"${p2.size} remaining, est=${TokenEstimator.estimate(p2)} <= target=$targetTokens",
+          below = true
+        )
+      else
+        // Phase 3: keep only the last keepAtEnd messages
+        val p3 = seal(p2.takeRight(keepAtEnd), messages.size)
+        if fits(p3) then
+          finish(
+            p3,
+            s"budget phase3: stripped tool results$imageNote + kept last $keepAtEnd messages (${p3.size}), " +
+              s"est=${TokenEstimator.estimate(p3)} <= target=$targetTokens",
+            below = true
+          )
+        else
+          // Phase 4: progressively shrink the tail until the estimate fits or only 1 message remains.
+          var cur = p3
+          var curEst = TokenEstimator.estimate(cur)
+          var k = math.max(1, p3.size - 1)
+          while k >= 1 && curEst > targetTokens do
+            cur = seal(p3.takeRight(k), messages.size)
+            curEst = TokenEstimator.estimate(cur)
+            k -= 1
+          if curEst <= targetTokens then
+            finish(
+              cur,
+              s"budget phase4: stripped tool results$imageNote + progressively truncated to ${cur.size} messages, " +
+                s"est=$curEst <= target=$targetTokens",
+              below = true
+            )
+          else
+            finish(
+              cur,
+              s"budget exhausted: CANNOT reduce below target — est=$curEst > target=$targetTokens after " +
+                s"reducing ${messages.size} -> ${cur.size} messages; cannot reduce further",
+              below = false
+            )
+    end if
+  end emergencyCleanToBudget
+
+  /** Drop orphan head tool_results, repair unpaired tool blocks, then ensure a user head. */
+  private def seal(messages: List[Message], originalSize: Int): List[Message] =
+    ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(messages)), originalSize)
+
+  /** Map tool_use id → declared tool name across the list (for stateful-receipt detection). */
+  private def collectToolNames(messages: List[Message]): Map[String, String] =
+    val names = scala.collection.mutable.HashMap.empty[String, String]
+    messages.foreach {
+      case Message(_, Right(blocks), _, _, _, _) =>
+        blocks.foreach {
+          case ContentBlock.ToolUse(id, name, _, _) if id.nonEmpty => names.update(id, name)
+          case _ => ()
+        }
+      case _ => ()
+    }
+    names.toMap
+
+  /**
+   * A stateful receipt is kept verbatim by [[stripToolResults]]: its declaring
+   * tool is an ask/permission tool, or its content carries receipt markers
+   * (`requestId=` prefix / `requestId=asknb-` / `requestId=perm-` / the
+   * non-blocking ack / AskHost markers).
+   */
+  private def isStatefulReceipt(toolUseId: String, content: String, toolNames: Map[String, String]): Boolean =
+    val byName = toolNames.get(toolUseId).exists { name =>
+      val lower = name.toLowerCase
+      StatefulReceiptToolNameFragments.exists(lower.contains)
+    }
+    val c = if content == null then "" else content.trim
+    byName ||
+      c.startsWith("requestId=") ||
+      c.contains("requestId=asknb-") ||
+      c.contains("requestId=perm-") ||
+      StatefulReceiptContentMarkers.exists(c.contains)
+
+  /**
+   * Replace ToolResult block content with a short placeholder, EXCEPT stateful
+   * receipts (AskUser / AskHost / permission class), which are preserved
+   * verbatim so pending requestIds and answers survive an emergency clean.
+   * Returns (cleaned, keptStatefulReceipts).
+   */
+  private def stripToolResults(messages: List[Message]): (List[Message], Int) =
+    val toolNames = collectToolNames(messages)
+    var kept = 0
+    val out = messages.map {
       case msg @ Message(_, Right(blocks), _, _, _, _) =>
         val stripped = blocks.map {
           case tr: ContentBlock.ToolResult =>
-            tr.copy(content = ToolResultPlaceholder)
+            if isStatefulReceipt(tr.toolUseId, tr.content, toolNames) then
+              kept += 1
+              tr
+            else tr.copy(content = ToolResultPlaceholder)
           case other => other
         }
         msg.copy(content = Right(stripped))
       case other => other
     }
+    (out, kept)
+
+  /** Outcome of the image-cap strip: messages + counts for logs/tests. */
+  final case class ImageLimitStripResult(
+    messages: List[Message],
+    removedImages: Int,
+    remainingImages: Int,
+    placeholderMessages: Int
+  )
+
+  /** Placeholder text kept when a message's only blocks were stripped images (author ruling 2026-12-17 23:25: never silently drop a user's image message). */
+  private def imageRemovedPlaceholder(count: Int): String =
+    s"[Image removed to fit the model's image limit — $count image payload(s) removed from this message]"
+
+  /**
+   * Strip the OLDEST Image blocks until at most `maxImages` remain (image-limit
+   * fix, 2026-12-17). Images are dropped in message order (oldest first; the
+   * newest images are the most relevant context). A message that also carries
+   * ToolResult / Text blocks keeps them (the image side of a tool result is the
+   * first thing stripped, the tool_result block stays paired). A message whose
+   * blocks were ALL stripped images is NOT dropped silently — it is replaced by
+   * a one-line placeholder Text block (author ruling: a user-sent image message
+   * must leave a visible placeholder row instead of vanishing).
+   * Legal input with ≤ cap images is returned unchanged (zero drift).
+   */
+  def stripImagesToLimit(messages: List[Message], maxImages: Int): ImageLimitStripResult =
+    val cap = math.max(0, maxImages)
+    val total = messages.flatMap(_.content.toOption.toList.flatten).count(_.isInstanceOf[ContentBlock.Image])
+    if total <= cap then ImageLimitStripResult(messages, 0, total, 0)
+    else
+      var toRemove = total - cap
+      var removed = 0
+      var placeholderMessages = 0
+      val out = messages.flatMap { msg =>
+        msg.content match
+          case Right(blocks) if toRemove > 0 && blocks.exists(_.isInstanceOf[ContentBlock.Image]) =>
+            val kept = scala.collection.mutable.ListBuffer.empty[ContentBlock]
+            var removedHere = 0
+            blocks.foreach { b =>
+              b match
+                case _: ContentBlock.Image if toRemove > 0 =>
+                  toRemove -= 1
+                  removed += 1
+                  removedHere += 1
+                case other => kept += other
+            }
+            if kept.isEmpty then
+              placeholderMessages += 1
+              List(
+                msg.copy(content = Right(List(ContentBlock.Text(imageRemovedPlaceholder(removedHere)))))
+              )
+            else List(msg.copy(content = Right(kept.toList)))
+          case _ => List(msg)
+      }
+      ImageLimitStripResult(out, removed, total - removed, placeholderMessages)
+  end stripImagesToLimit
 
   /**
    * Drop Image blocks from every message (#5110 hard-guard effectiveness):
@@ -278,51 +513,97 @@ object CompactUtils:
       if headIsOrphanResult(msgs) then go(msgs.tail) else msgs
     go(messages)
 
+  /** Output of the reusable tool-pair repair: repaired messages + repair list. */
+  final case class ToolPairRepairResult(messages: List[Message], repairs: List[String])
+
   /**
-   * #5110 tool-pair repair: drop unpaired tool blocks so the message list is
-   * wire-legal at ANY position (not just the head). A ToolResult is kept only
-   * when an assistant message EARLIER in the list declared a ToolUse with the
-   * same id; a ToolUse is kept only when a ToolResult for it appears LATER. A
-   * message whose blocks all disappear is dropped; Text / Image / Thinking
-   * blocks and Left(text) messages are never touched. Idempotent.
+   * Reusable pure full-scan tool-pair repair (2026-12-17 fix batch, incident
+   * delegate-nebflow-1d3a0008): input message list → repaired message list +
+   * repair ledger. Every ToolResult must have a corresponding ToolUse in an
+   * EARLIER assistant message; every ToolUse must have a corresponding
+   * ToolResult LATER. Unpaired blocks are dropped (a message left with no
+   * blocks is dropped); Text / Image / Thinking and Left(text) are untouched.
    *
-   * Guards the 2026-12-17 incident (session bot-sess-bot-06ab32b5): emergency
-   * clean left a user(tool_result) message at index 9 whose assistant
-   * tool_use had been dropped → UTSC/deepseek-flash 400
-   * `messages.[10].tool_call_id ... invalid`. Applied at every emergencyClean
-   * exit AND on the OpenAI wire (requestMessages) as the last-line defense.
+   * Two consumers: (1) compaction self-check (every ladder rung / final
+   * compacted history), (2) the freeze-recovery batch calling it on existing
+   * history before resume. Idempotent; legal input returns (input, Nil).
    */
-  def repairToolPairs(messages: List[Message]): List[Message] =
-    val declared = scala.collection.mutable.HashSet.empty[String]
-    val paired = scala.collection.mutable.HashSet.empty[String]
-    messages.foreach { msg =>
+  def repairToolPairsWithReport(messages: List[Message]): ToolPairRepairResult =
+    // Gather ToolUse / ToolResult occurrences by id, then pair result→latest
+    // unmatched preceding use. Anything unmatched is orphan/dangling.
+    val usesById = scala.collection.mutable.HashMap.empty[String, scala.collection.mutable.ArrayBuffer[(Int, Int)]]
+    val results = scala.collection.mutable.ArrayBuffer.empty[(Int, Int, String)]
+    messages.zipWithIndex.foreach { case (msg, idx) =>
       msg.content.toOption.foreach { blocks =>
         msg.role match
           case MessageRole.Assistant =>
-            blocks.foreach {
-              case ContentBlock.ToolUse(id, _, _, _) if id.nonEmpty => declared += id
+            blocks.zipWithIndex.foreach {
+              case (ContentBlock.ToolUse(id, _, _, _), bIdx) if id.nonEmpty =>
+                usesById.getOrElseUpdate(id, scala.collection.mutable.ArrayBuffer.empty) += ((idx, bIdx))
               case _ => ()
             }
           case MessageRole.User =>
-            blocks.foreach {
-              case ContentBlock.ToolResult(id, _, _) if declared.contains(id) => paired += id
+            blocks.zipWithIndex.foreach {
+              case (ContentBlock.ToolResult(id, _, _), bIdx) =>
+                results += ((idx, bIdx, id))
               case _ => ()
             }
           case _ => ()
       }
     }
-    messages.flatMap { msg =>
+    val matchedUses = scala.collection.mutable.HashSet.empty[(Int, Int)]
+    val matchedResults = scala.collection.mutable.HashSet.empty[(Int, Int)]
+    results.foreach { case (resMsgIdx, resBlockIdx, id) =>
+      val candidates = usesById.getOrElse(id, scala.collection.mutable.ArrayBuffer.empty)
+      var found = -1
+      var i = candidates.length - 1
+      while i >= 0 && found < 0 do
+        val key = candidates(i)
+        if key._1 < resMsgIdx && !matchedUses.contains(key) then found = i
+        i -= 1
+      if found >= 0 then
+        matchedUses += candidates(found)
+        matchedResults += ((resMsgIdx, resBlockIdx))
+    }
+    val repairs = scala.collection.mutable.ListBuffer.empty[String]
+    val out = scala.collection.mutable.ListBuffer.empty[Message]
+    messages.zipWithIndex.foreach { case (msg, idx) =>
       msg.content match
         case Right(blocks) =>
-          val filtered = blocks.filter {
-            case ContentBlock.ToolUse(id, _, _, _) => paired.contains(id)
-            case ContentBlock.ToolResult(id, _, _) => paired.contains(id)
-            case _ => true
+          val filtered = blocks.zipWithIndex.flatMap { case (b, bIdx) =>
+            b match
+              case ContentBlock.ToolUse(id, _, _, _) =>
+                if matchedUses.contains((idx, bIdx)) then List(b)
+                else
+                  repairs += s"m$idx: dropped dangling tool_use id=$id (no later tool_result)"
+                  Nil
+              case ContentBlock.ToolResult(id, _, _) =>
+                if matchedResults.contains((idx, bIdx)) then List(b)
+                else
+                  repairs += s"m$idx: dropped orphan tool_result id=$id (no preceding tool_use)"
+                  Nil
+              case other => List(other)
           }
-          if filtered.isEmpty && blocks.nonEmpty then Nil
-          else List(msg.copy(content = Right(filtered)))
-        case Left(_) => List(msg)
+          if filtered.isEmpty && blocks.nonEmpty then
+            repairs += s"m$idx: dropped message (all blocks were unpaired tool blocks)"
+          else out += msg.copy(content = Right(filtered))
+        case Left(_) => out += msg
     }
+    ToolPairRepairResult(out.toList, repairs.toList)
+  end repairToolPairsWithReport
+
+  /**
+   * #5110 tool-pair repair (list-only compatibility wrapper). Applied at every
+   * emergencyClean exit AND on the OpenAI wire (requestMessages) as last-line
+   * defense; new callers that need the repair ledger use
+   * [[repairToolPairsWithReport]].
+   */
+  def repairToolPairs(messages: List[Message]): List[Message] =
+    repairToolPairsWithReport(messages).messages
+
+  /** Pure invariant check: violations of the tool_use/tool_result pairing invariant (empty = legal). */
+  def toolPairViolations(messages: List[Message]): List[String] =
+    repairToolPairsWithReport(messages).repairs
 
   private def hasToolResults(msg: Message): Boolean =
     msg.content match
