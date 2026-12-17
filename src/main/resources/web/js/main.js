@@ -6582,7 +6582,7 @@ onMessage('activeAgents', (msg) => {
             'engine-fault': t('subagents.frozenReasonEngine'),
             'cancelled-by-quota': t('subagents.frozenReasonQuota'),
           }[code] || code),
-          frozenDetail: (prev && prev.frozenDetail) || '',
+          frozenDetail: a.frozenDetail || (prev && prev.frozenDetail) || '',
           wakeAddress: a.wakeAddress || ((prev && prev.wakeAddress) || ('delegate:' + String(a.sessionId || ''))),
           dormantHours: (prev && prev.dormantHours) || 0,
         };
