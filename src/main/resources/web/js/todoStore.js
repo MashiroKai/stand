@@ -101,6 +101,7 @@ function subscribePreview(fn) {
   return () => previewListeners.delete(fn);
 }
 
+/** @param {{ originalInput?: string, cron?: string, timeZone?: string }} [task] */
 function previewEventTask({ originalInput, cron, timeZone } = {}) {
   const frame = {
     type: FRAME.previewEvent,
@@ -149,8 +150,12 @@ function createEventTask({ title, content, kind = 'scheduled', triggerAt, repeat
   return true;
 }
 
+/** @param {string} id
+ * @param {{ title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, cron?: string|null, probeParam?: string|null, intervalMs?: number|null }} [patch]
+ */
 function updateEventTask(id, patch = {}) {
   if (!id) return;
+  /** @type {{ type: string, id: string, sessionId?: string, botId?: string, title?: string, content?: string, kind?: string, triggerAt?: number|null, repeat?: string|null, cron?: string|null, probeParam?: string, intervalMs?: number|null }} 事件任务更新帧（与 createEventTask 帧族同字段） */
   const frame = { type: FRAME.updateEvent, id, ...scopeFields() };
   if (typeof patch.title === 'string' && patch.title.trim()) frame.title = patch.title.trim();
   if (typeof patch.content === 'string' && patch.content.trim()) frame.content = patch.content.trim();

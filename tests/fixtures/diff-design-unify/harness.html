@@ -62,7 +62,7 @@
   <div id="probes"></div>
   <script type="module">
     import { mountDiff } from '/js/diffView/index.js';
-    import { renderFileChangesHtml } from '/js/diffRender.js';
+    import { renderDiffHtml } from '/js/diffRender.js';
 
     // ── 令牌解色探针清单：{key, prop, expr}。expr 一律走 var()/color-mix 组合，
     //    与产品消费面写法同源；解出的计算值即「该设计体系里这个角色的真值」。
@@ -145,17 +145,12 @@
       });
     }
 
-    // ② Flow Map 节点详情「变更文件」面（HTML 差异行）
+    // ② 委托变更文件 HTML 差异面：#5195 Step1（854fdff8a）退役 Flow Map 节点详情面
+    //    （renderFileChangesHtml 出口随删）后，HTML 差异行单点 = renderDiffHtml
+    //    （diffPanel 摘要 chip 展开的生产行渲染器，类名 nf-diff-* 与生产一致）。
     function mountFlow() {
       const host = document.getElementById('face-flow');
-      host.innerHTML = renderFileChangesHtml({
-        nodeId: 'n1',
-        files: [
-          { path: 'src/app/main.ts', changeType: 'modified', added: 2, removed: 1, source: 'git', diffText: DIFF_TEXT },
-          { path: 'src/app/large.bin', changeType: 'modified', added: 0, removed: 0, source: 'git', degradedReason: 'binary-file' },
-        ],
-      });
-      host.querySelectorAll('details.nf-fc').forEach((d) => { d.open = true; });
+      host.innerHTML = renderDiffHtml(DIFF_TEXT);
       // 装载态行（产品由 diffCanvas 在首帧挂、渲染完成即移除；此处常驻取证）。
       const loading = document.createElement('div');
       loading.className = 'nf-diff-loading';

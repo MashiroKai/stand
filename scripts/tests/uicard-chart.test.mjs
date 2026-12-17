@@ -217,9 +217,10 @@ test('chart accepts boundary limits: 8 labels and 3 series', () => {
 
 test('prompt schema sync: chart rules and limits appear in the prompt sources', () => {
   const ps = read('src/main/scala/nebflow/agent/PromptSections.scala');
-  assert.ok(ps.includes('- `chart` (bar / line, pure SVG): `kind: "bar"|"line"`'));
-  assert.ok(ps.includes('max 8 categories'));
-  assert.ok(ps.includes('max 3 series'));
+  // #5210 把 uicard 图表段按九场景重写：schema 头与档位措辞随迁（限值 8 类 / 3 系不变）。
+  assert.ok(ps.includes('`chart` = `{"kind":"bar"|"line","labels":[...]'));
+  assert.ok(ps.includes('labels 1–8 categories'));
+  assert.ok(ps.includes('series 1–3'));
   assert.ok(ps.includes('values: [numbers]`'));
   assert.ok(ps.includes('chart >8 labels / >3 series'));
   assert.ok(ps.includes('流程/层级/对比/指标/数据图表'));
