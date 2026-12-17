@@ -129,8 +129,7 @@ case class SharedResources(
    * 构造零改动）：见 [[AgentRuntimePort.hasPendingAdjudicationCard]]。GatewayMain
    * 装配期 set（读 pendingAskLedger）。
    */
-  pendingAdjudicationRef: Ref[IO, Option[String => IO[Boolean]]] =
-    Ref.unsafe[IO, Option[String => IO[Boolean]]](None),
+  pendingAdjudicationRef: Ref[IO, Option[String => IO[Boolean]]] = Ref.unsafe[IO, Option[String => IO[Boolean]]](None),
   /**
    * 跨重启 AskUser 迟到答复投递用：按 sessionId 唤醒或查找既有持久化会话（Nebula root /
    * 自定义 Bot / temp / ask 会话）的 AgentActor，绝不创建幽灵会话。GatewayMain 在

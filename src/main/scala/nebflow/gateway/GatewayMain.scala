@@ -1269,9 +1269,13 @@ object GatewayMain extends IOApp:
                                                     // 这里：有卡在场 ⇒ 继续等人，不自动越过人工裁决）。
                                                     sharedResources.pendingAdjudicationRef.set(
                                                       Some((sid: String) =>
-                                                        pendingAskLedger.load().map(_.exists(e =>
-                                                          e.sourceSession == sid || e.rootSessionId == sid
-                                                        ))
+                                                        pendingAskLedger
+                                                          .load()
+                                                          .map(
+                                                            _.exists(e =>
+                                                              e.sourceSession == sid || e.rootSessionId == sid
+                                                            )
+                                                          )
                                                       )
                                                     ) *>
                                                     // kill-gate P2：转人工卡的装配（复用 InteractionHub；

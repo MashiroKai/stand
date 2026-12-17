@@ -222,7 +222,9 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
 
   // ── A) 自动重启：进程树回收 + 检查点续跑 + 通知单发 ──────────────────────────
 
-  test("stuck tool subprocess is reclaimed within the limit, the turn resumes from the persisted checkpoint, and the restart notice is sent once") {
+  test(
+    "stuck tool subprocess is reclaimed within the limit, the turn resumes from the persisted checkpoint, and the restart notice is sent once"
+  ) {
     val system = ActorSystem(s"stuck-auto-e2e-a-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-stuck-auto-e2e-a-")
     val sid = s"delegate-auto-e2e-a-${System.nanoTime() % 100000000L}"
@@ -348,15 +350,24 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
               List(Some("restart")),
               "exactly one restart notification"
             )
-            assertEquals(framesOfType(ws, "stuckAutoNotice", sid).size, 0, "restart is not a freeze/inconclusive notice")
+            assertEquals(
+              framesOfType(ws, "stuckAutoNotice", sid).size,
+              0,
+              "restart is not a freeze/inconclusive notice"
+            )
             assertEquals(evs.size, 1, "exactly one structured stuck-auto-restart event")
             assertEquals(evs.head.hcursor.get[String]("outcome").toOption, Some("restart"))
             assertEquals(evs.head.hcursor.get[String]("toolName").toOption, Some("Bash"))
-            assert(tasks.find(_.taskId == sid).exists(t => t.status != "failed"), s"restart must not fail the task row: $tasks")
-          ).attempt.flatMap {
-            case Right(_) => IO.unit
-            case Left(e) => IO.raiseError(e)
-          }.guarantee(ShellSession.killSessionProcesses(Some(sid)).attempt.void)
+            assert(
+              tasks.find(_.taskId == sid).exists(t => t.status != "failed"),
+              s"restart must not fail the task row: $tasks"
+            )
+          ).attempt
+            .flatMap {
+              case Right(_) => IO.unit
+              case Left(e) => IO.raiseError(e)
+            }
+            .guarantee(ShellSession.killSessionProcesses(Some(sid)).attempt.void)
         }
       }
     finally
@@ -367,7 +378,9 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
 
   // ── B) 超预算冻结：进程树回收 + 非 failed 冻结 + 单次通知 ────────────────────
 
-  test("budget exhaustion freezes (not fails) the stuck delegate, reclaims the hung subprocess, and notifies exactly once") {
+  test(
+    "budget exhaustion freezes (not fails) the stuck delegate, reclaims the hung subprocess, and notifies exactly once"
+  ) {
     val system = ActorSystem(s"stuck-auto-e2e-b-${scala.util.Random.nextInt(100000)}")
     val tmp = os.temp.dir(prefix = "nb-stuck-auto-e2e-b-")
     val sid = s"delegate-auto-e2e-b-${System.nanoTime() % 100000000L}"
@@ -431,7 +444,11 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
             cmds <- childCmds.get
           yield
             val row = tasks1.find(_.taskId == sid)
-            assertEquals(row.map(_.status), Some(DelegateFreeze.TaskStatus), s"row must be frozen (not failed), got $row")
+            assertEquals(
+              row.map(_.status),
+              Some(DelegateFreeze.TaskStatus),
+              s"row must be frozen (not failed), got $row"
+            )
             assertEquals(reg1.get(sid).map(_.status), Some(AgentStatus.Frozen))
             assertEquals(
               reg1.get(sid).flatMap(_.frozenReason),
@@ -456,10 +473,12 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
             assertEquals(framesOfType(ws2, "stuckAutoNotice", sid).size, 1, "no duplicate notice on re-scan")
             assertEquals(frozenEvs2.size, 1, "no duplicate frozen event on re-scan")
             assert(cmds.isEmpty, s"freeze must not send a Stop (no third restart attempt): $cmds")
-          ).attempt.flatMap {
-            case Right(_) => IO.unit
-            case Left(e) => IO.raiseError(e)
-          }.guarantee(ShellSession.killSessionProcesses(Some(sid)).attempt.void)
+          ).attempt
+            .flatMap {
+              case Right(_) => IO.unit
+              case Left(e) => IO.raiseError(e)
+            }
+            .guarantee(ShellSession.killSessionProcesses(Some(sid)).attempt.void)
         }
       }
     finally

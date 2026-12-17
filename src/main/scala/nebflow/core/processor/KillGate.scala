@@ -133,6 +133,7 @@ object KillGate:
     final case class Entry(key: String, decision: String, action: Option[KillPermit.Action], hits: Int)
 
     private val ledger = new java.util.concurrent.ConcurrentHashMap[String, Entry]()
+
     /**
      * 实际**挂出过**的人裁决卡（key → cardId）。追加记录面（augmenting #5247）：
      * 判官 escalate_human 后的同段第二拍由 [[request]] 去重成 `Deduplicated(key,

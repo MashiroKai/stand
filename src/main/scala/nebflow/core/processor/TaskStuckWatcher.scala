@@ -1605,7 +1605,9 @@ object TaskStuckWatcher:
           "applies to supervised delegates only — zero action this round"
       )
     else
-      resources.hasPendingAdjudicationCard(rec.sessionId).handleError(_ => false)
+      resources
+        .hasPendingAdjudicationCard(rec.sessionId)
+        .handleError(_ => false)
         .map(_ || KillGatePauses.isPaused(rec.sessionId))
         .flatMap {
           case true =>
@@ -1636,9 +1638,8 @@ object TaskStuckWatcher:
                   dedupKey = s"inconclusive:$segmentKey",
                   evidenceLabel = label,
                   evidenceNote = summary,
-                  detail =
-                    s"stuck for ${assessment.secs}s in tool call '${rec.currentToolName.getOrElse("?")}' " +
-                      s"($summary); progress cannot be judged — not auto-restarted; human review required"
+                  detail = s"stuck for ${assessment.secs}s in tool call '${rec.currentToolName.getOrElse("?")}' " +
+                    s"($summary); progress cannot be judged — not auto-restarted; human review required"
                 )
               case StuckAutoRestart.Evidence.NoProgress =>
                 actOnNoProgress(
@@ -1935,9 +1936,8 @@ object TaskStuckWatcher:
                       dedupKey = s"cannot-restart:$segmentKey",
                       evidenceLabel = evidenceLabel,
                       evidenceNote = summary,
-                      detail =
-                        s"cannot auto-restart stuck task '$task' (${rec.sessionId}) in tool call " +
-                          s"'${rec.currentToolName.getOrElse("?")}': ${err.message}"
+                      detail = s"cannot auto-restart stuck task '$task' (${rec.sessionId}) in tool call " +
+                        s"'${rec.currentToolName.getOrElse("?")}': ${err.message}"
                     )
                 }
           }

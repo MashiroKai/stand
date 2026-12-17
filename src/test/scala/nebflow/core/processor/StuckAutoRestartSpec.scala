@@ -229,7 +229,9 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
 
   // ── 纯判据（误杀判据三态 / 预算判词）─────────────────────────────────────
 
-  test("pure judge: fresh progress signal = Progressing (never killed); stale Bash = NoProgress; stale Grep = Inconclusive") {
+  test(
+    "pure judge: fresh progress signal = Progressing (never killed); stale Bash = NoProgress; stale Grep = Inconclusive"
+  ) {
     val now = 1_000_000_000L
     def rec(tool: Option[String], started: Long, progress: Long): AgentRecord =
       AgentRecord(
@@ -385,7 +387,10 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           autoEvs2 <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoFrozenType)
           det <- watchdogEvents(sid, TaskStuckWatcher.StuckDetectedType)
         yield
-          assert(cmds.collect { case _: AgentCommand.Stop => true }.isEmpty, s"no Stop while a card is pending, got $cmds")
+          assert(
+            cmds.collect { case _: AgentCommand.Stop => true }.isEmpty,
+            s"no Stop while a card is pending, got $cmds"
+          )
           assertEquals(tasks.find(_.taskId == sid).map(_.status), Some("running"))
           assert(framesOfType(ws, "taskStuck", sid).isEmpty, s"no action broadcast expected, got ${ws.map(_.noSpaces)}")
           assert(autoEvs1.isEmpty && autoEvs2.isEmpty, "no auto restart / freeze event when a card is pending")
@@ -437,7 +442,10 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           autoEvs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoRestartType)
           frozenEvs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoFrozenType)
         yield
-          assert(cmds.collect { case _: AgentCommand.Stop => true }.isEmpty, s"a raised card must keep waiting, got $cmds")
+          assert(
+            cmds.collect { case _: AgentCommand.Stop => true }.isEmpty,
+            s"a raised card must keep waiting, got $cmds"
+          )
           assertEquals(tasks.find(_.taskId == sid).map(_.status), Some("running"))
           assert(framesOfType(ws, "taskStuck", sid).isEmpty, s"no action broadcast expected, got ${ws.map(_.noSpaces)}")
           assert(autoEvs.isEmpty && frozenEvs.isEmpty, "no auto restart / freeze while the human card stands")
@@ -487,7 +495,10 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           autoEvs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoRestartType)
           frozenEvs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoFrozenType)
         yield
-          assert(cmds.collect { case _: AgentCommand.Stop => true }.isEmpty, s"a progressing task must not be stopped, got $cmds")
+          assert(
+            cmds.collect { case _: AgentCommand.Stop => true }.isEmpty,
+            s"a progressing task must not be stopped, got $cmds"
+          )
           assertEquals(tasks.find(_.taskId == sid).map(_.status), Some("running"))
           assertEquals(reg.get(sid).map(_.status), Some(AgentStatus.Processing), "not frozen")
           assert(framesOfType(ws, "stuckAutoNotice", sid).isEmpty, "no freeze notice for a progressing task")
@@ -498,7 +509,9 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
 
   // ── 3b) 持续有输出的合法长任务（sbt 构建 / 下载）→ 多拍都不动；输出停滞后才动 ──
 
-  test("a continuously outputting Bash command (sbt build / download) is never restarted across ticks; once output stalls it is") {
+  test(
+    "a continuously outputting Bash command (sbt build / download) is never restarted across ticks; once output stalls it is"
+  ) {
     runCase(Some(escalateFace), None) {
       withRig { (_, res, tmp) =>
         for
@@ -528,10 +541,14 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           // 三拍：活动桥采样持续刷新正信号（= 命令持续有输出 / CPU 活跃）。
           _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
           _ <- IO.sleep(120.millis)
-          _ <- res.agentRegistry.update(m => m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis())))
+          _ <- res.agentRegistry.update(m =>
+            m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis()))
+          )
           _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
           _ <- IO.sleep(120.millis)
-          _ <- res.agentRegistry.update(m => m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis())))
+          _ <- res.agentRegistry.update(m =>
+            m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis()))
+          )
           _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
           _ <- IO.sleep(150.millis)
           cmdsWhile <- childCmds.get
@@ -650,7 +667,9 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
               io.circe.Json.fromJsonObject(e.metadata).hcursor.get[String]("frozenDelegateId").toOption.contains(sid)
           )
           assertEquals(receptive.size, 1, s"exactly one parent receipt expected, got ${mail1.map(_.eventType)}")
-          assert(receptive.head.payload.contains(DelegateFreeze.TaskStatus) || receptive.head.payload.contains("FROZEN"))
+          assert(
+            receptive.head.payload.contains(DelegateFreeze.TaskStatus) || receptive.head.payload.contains("FROZEN")
+          )
           assert(receptive.head.payload.contains("Bash"), "notification states which tool call is stuck")
           assert(receptive.head.payload.contains("wake delegate:"), "notification states what the human should do")
           val notices = framesOfType(ws, "stuckAutoNotice", sid)
@@ -660,7 +679,10 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           assertEquals(notice.hcursor.get[String]("toolName").toOption, Some("Bash"))
           assertEquals(notice.hcursor.get[String]("task").toOption, Some("build the widget"))
           assertEquals(notice.hcursor.get[Int]("autoRestarts").toOption, Some(2))
-          assert(notice.hcursor.get[String]("detail").toOption.exists(_.contains("Action:")), "notification carries the human action")
+          assert(
+            notice.hcursor.get[String]("detail").toOption.exists(_.contains("Action:")),
+            "notification carries the human action"
+          )
           assertEquals(framesOfType(ws, "delegateFrozen", sid).size, 1)
           assertEquals(
             framesOfType(ws, "taskStuck", sid).map(_.hcursor.get[String]("action").toOption),
@@ -724,7 +746,10 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           frozenEvs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoFrozenType)
           autoEvs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoRestartType)
         yield
-          assert(cmds.collect { case _: AgentCommand.Stop => true }.isEmpty, s"inconclusive must not restart, got $cmds")
+          assert(
+            cmds.collect { case _: AgentCommand.Stop => true }.isEmpty,
+            s"inconclusive must not restart, got $cmds"
+          )
           assertEquals(tasks.find(_.taskId == sid).map(_.status), Some("running"), "not frozen / not failed")
           assertEquals(reg.get(sid).map(_.status), Some(AgentStatus.Processing))
           val notices1 = framesOfType(ws1, "stuckAutoNotice", sid)
