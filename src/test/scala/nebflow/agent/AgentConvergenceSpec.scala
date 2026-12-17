@@ -29,11 +29,11 @@ class AgentConvergenceSpec extends FunSuite:
 
   private object CoreProbe extends AgentCore:
 
-    def toolList(defn: AgentDef, isFlowNode: Boolean = false): List[String] =
-      buildToolList(defn, isFlowNode = isFlowNode).get.map(_.name).toSet.toList.sorted
+    def toolList(defn: AgentDef): List[String] =
+      buildToolList(defn).get.map(_.name).toSet.toList.sorted
 
-    def allowed(defn: AgentDef, isFlowNode: Boolean = false): Set[String] =
-      buildAllowedToolSet(defn, isFlowNode = isFlowNode)
+    def allowed(defn: AgentDef): Set[String] =
+      buildAllowedToolSet(defn)
 
   private def mkDef(name: String, tools: List[String] = Nil): AgentDef =
     AgentDef(name = name, description = "", tools = tools)
@@ -193,33 +193,30 @@ class AgentConvergenceSpec extends FunSuite:
   test("NodeMessage 仅分发器（20260905 机制批裁定⑥）：Nebula/节点执行面均不含"):
     assert(!CoreProbe.toolList(mkDef("Nebula")).toSet.contains("NodeMessage"), "NodeMessage 已删净退役（Nebula 面不加）")
     assert(
-      !CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet.contains("NodeMessage"),
+      !CoreProbe.toolList(mkDef(executorName)).toSet.contains("NodeMessage"),
       "NodeMessage 已删净退役（节点面不加）"
     )
     // R2 细则：节点会话**零 Mail 入口**（工具面结构性摘除）
-    assert(!CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet.contains("Mail"), "节点面零 Mail（R2 细则）")
+    assert(!CoreProbe.toolList(mkDef(executorName)).toSet.contains("Mail"), "节点面零 Mail（R2 细则）")
 
   // ===== 执行 agent 固定工具面 =====
 
   test(
-    "执行 agent LLM tool list == NebflowFixedTools（isFlowNode 节点形态）"
+    "执行 agent LLM tool list == NebflowFixedTools"
   ):
     // P1-3 归因修正（2026-10-03）：原断言用手搓 "general" 名造节点身份——该名已
     // 非内置名（builtin-merge 批收敛名集 = {Nebula, project-dispatcher, nebflow,
     // subagent}），落 legacyFixedTools catch-all ⇒ 实测 6 件 BaseTools 全族假红。
     // 生产路径按 BuiltinAgents.ExecutorName 落名（NodeEditTool createNode），判据
     // 交付集合由注册表过滤后的固定工具集直接定义。
-    val delivered = CoreProbe.toolList(mkDef(executorName), isFlowNode = true).toSet
+    val delivered = CoreProbe.toolList(mkDef(executorName)).toSet
     // 去 root 化批（2026-12-17）：request_plugin_mount 工具已删除，交付面 = 静态集 ∩ 注册表。
-    // Finish（retire-report-block PR A，2026-12-14 作者裁定 ②）：执行面（delegate /
-    // 阻塞 subagent / flow node）的收口通道由 [[FinishPolicy.isExecutorSession]] 单点
-    // 追加，因此交付面 = 静态集 ∩ 注册表 + 该件。root / bot / temp / ask 面不带它
-    // （`FinishToolFaceSpec` 钉反向）。
-    val terminalFace = Set(nebflow.core.tools.FinishTool.name)
+    // 节点执行面已随 #5195 退役：flow-node 腿曾单点追加的 Finish 收口件不再属于
+    // 通用执行 agent 固定面（`FinishToolFaceSpec` 钉 delegate/subagent 收口反向）。
     assertEquals(
       delivered,
-      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains) ++ terminalFace,
-      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致（+ 收口件 Finish）"
+      AgentCore.NebflowFixedTools.filter(ToolRegistry.TOOL_MAP.contains),
+      "执行 agent 交付面与注册表过滤后的 NebflowFixedTools 一致"
     )
 
   // ===== ToolRegistry 面变化 =====

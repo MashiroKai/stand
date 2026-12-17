@@ -40,8 +40,8 @@ class RootSixBaseToolsSpec extends FunSuite:
 
   private object CoreProbe extends AgentCore:
 
-    def allowed(defn: AgentDef, isFlowNode: Boolean = false): Set[String] =
-      buildAllowedToolSet(defn, isFlowNode = isFlowNode)
+    def allowed(defn: AgentDef): Set[String] =
+      buildAllowedToolSet(defn)
 
   private def mkDef(name: String, tools: List[String] = Nil): AgentDef =
     AgentDef(name = name, description = "", tools = tools)
@@ -118,7 +118,7 @@ class RootSixBaseToolsSpec extends FunSuite:
     assert(!AgentCore.NebflowFixedTools.contains("AskUserQuestion"), "AskUserQuestion is root-only")
     assert(AgentCore.NebflowFixedTools.contains("AskHost"), "general fixed face includes AskHost")
     assert(!AgentCore.NebflowFixedTools.contains("Pop"), "nebflow 固定集零 Pop（2026-09-10 作者裁定承继——变异验红锚：加回即红）")
-    val delivered = CoreProbe.allowed(mkDef("general"), isFlowNode = true)
+    val delivered = CoreProbe.allowed(mkDef("general"))
     six.foreach(t => assert(delivered.contains(t), s"general 交付面缺基础六件之一: $t"))
 
 end RootSixBaseToolsSpec

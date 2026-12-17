@@ -1,7 +1,6 @@
 package nebflow.core.tools
 
 import munit.FunSuite
-import nebflow.core.project.NodeEngine
 import nebflow.shared.{Defaults, PathUtil}
 
 /**
@@ -114,28 +113,6 @@ class SleepPollStartupRuleSpec extends FunSuite:
     assert(line.contains("artifacts"), line)
     assert(line.contains("issues"), line)
     assert(!line.contains("<report>"), "no report block wording may survive on the brief face")
-  }
-
-  // ── A11 / A15：节点脚注 ─────────────────────────────────────────────
-
-  test("A11 节点脚注（protocolFootnoteFor）：两条执行面规则 + 查询行；report 块纪律行零出现") {
-    val plain = NodeEngine.protocolFootnoteFor(None)
-    assert(plain.contains(finishRule), "node footnote must carry the Finish rule")
-    assert(plain.contains(waitRule), "node footnote must carry the executor waiting rule")
-    assert(!plain.contains("<report>"), "the report discipline line is retired on the node face")
-    assert(!plain.contains("END YOUR TURN"), "no end-your-turn wording on an executor face")
-    assert(plain.indexOf(Defaults.PluginDiscoveryLine) > plain.indexOf(waitRule), "discovery line after the rules")
-    assert(plain.endsWith(NodeEngine.ProtocolFootnote), "identity pin intact (NodeChainAttributionSpec anchor)")
-    val verifier = NodeEngine.protocolFootnoteFor(Some("verifier"))
-    assert(verifier.contains(finishRule) && verifier.contains(waitRule), "verifier footnote carries them too")
-    assert(
-      verifier.endsWith(NodeEngine.ProtocolFootnote + "\n" + NodeEngine.VerifierVerdictFootnote),
-      "verifier appendix unchanged"
-    )
-    assertEquals(
-      NodeEngine.ProtocolFootnote.linesIterator.toList.last,
-      "TaskBoard work order ⇒ close = done, blocked = stuck."
-    )
   }
 
   // ── A11：subagent 包装 ──────────────────────────────────────────────

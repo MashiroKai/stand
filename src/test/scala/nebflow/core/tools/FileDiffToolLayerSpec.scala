@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import io.circe.JsonObject
 import io.circe.syntax.*
 import munit.CatsEffectSuite
-import nebflow.core.project.{CompletionGate, FileChangeReport}
+import nebflow.core.project.FileChangeReport
 import nebflow.core.{FileChangeLedger, FileChangeType}
 
 import java.nio.charset.StandardCharsets
@@ -14,9 +14,9 @@ import java.nio.charset.StandardCharsets
  * File-diff feature — capture leg driven through the REAL tool layer (AC2):
  * Write / Edit executed against a temp NON-git directory with
  * `fileChangeLedger` wired into the ToolContext must land one ledger event per
- * successful write, drain per node id, and build per-file unified diffs that
+ * successful write, drain per session bucket, and build per-file unified diffs that
  * keep hunk headers and context lines. Also verifies attribution isolation:
- * the node drain must not consume the sibling session/task buckets.
+ * the session drain must not consume the sibling task bucket.
  */
 class FileDiffToolLayerSpec extends CatsEffectSuite:
 
@@ -41,7 +41,6 @@ class FileDiffToolLayerSpec extends CatsEffectSuite:
       ctx = ToolContext(
         projectRoot = root.toString,
         sessionId = Some("sess-toolleg"),
-        flowNodeId = Some("node-toolleg"),
         taskId = Some("task-toolleg"),
         fileChangeLedger = Some(ledger)
       )
@@ -55,7 +54,7 @@ class FileDiffToolLayerSpec extends CatsEffectSuite:
         case Right(out) => assert(out.startsWith(DiffUtil.OkUpdatedPrefix), out)
         case Left(e) => fail(s"Edit a.txt failed: ${e.message}")
       }
-      events <- ledger.drain("node-toolleg")
+      events <- ledger.drain("sess-toolleg")
     yield (ledger, events)
 
     leg.flatMap { case (ledger, events) =>
@@ -65,12 +64,11 @@ class FileDiffToolLayerSpec extends CatsEffectSuite:
       assertEquals(byPath(aTxt.toString).head.changeType, FileChangeType.Added)
       assert(byPath(aTxt.toString).last.diffText.exists(_.contains("+L2")), "edit diff must record the replacement")
 
-      // Attribution isolation: session and task buckets keep their copies.
-      ledger.snapshot("sess-toolleg").map(s => assert(s.nonEmpty, "session bucket must survive the node drain")) *>
-        ledger.snapshot("task-toolleg").map(t => assertEquals(t.length, 2)) *>
+      // Attribution isolation: the sibling task bucket keeps its copies.
+      ledger.snapshot("task-toolleg").map(t => assertEquals(t.length, 2)) *>
         // Report build in a NON-git dir: git face fails open (no repo), so every
         // entry comes from the tool ledger with root-relative paths.
-        FileChangeReport.build(root.toString, None, "node-toolleg", events, CompletionGate.defaultRunner).map {
+        FileChangeReport.build(root.toString, None, "node-toolleg", events, FileChangeReport.defaultRunner).map {
           report =>
             val paths = report.files.map(_.path)
             assertEquals(paths, List("a.txt")) // sorted, root-relative

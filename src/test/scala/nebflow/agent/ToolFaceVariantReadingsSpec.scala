@@ -22,36 +22,19 @@ class ToolFaceVariantReadingsSpec extends FunSuite:
 
     def allowed(
       defn: AgentDef,
-      depth: Int,
-      flowNodeSession: Boolean,
-      projectBoardSession: Boolean
+      depth: Int = 0
     ): Set[String] =
-      buildAllowedToolSet(
-        defn,
-        depth,
-        isFlowNode = false,
-        isTeamLead = false,
-        userFacingNode = false,
-        guardrailsOn = false,
-        projectBoardSession = projectBoardSession,
-        flowNodeSession = flowNodeSession
-      )
+      buildAllowedToolSet(defn, depth)
 
     def face(
       defn: AgentDef,
       depth: Int = 0,
-      flowNodeSession: Boolean = false,
-      flowNodeRole: Option[String] = None,
-      isDispatcher: Boolean = false,
-      projectBoardSession: Boolean = false
+      isDispatcher: Boolean = false
     ): List[ToolDefinition] =
       buildToolList(
         defn,
         depth,
-        flowNodeSession = flowNodeSession,
-        flowNodeRole = flowNodeRole,
-        isDispatcher = isDispatcher,
-        projectBoardSession = projectBoardSession
+        isDispatcher = isDispatcher
       ).getOrElse(Nil)
 
   end CoreProbe
@@ -82,32 +65,24 @@ class ToolFaceVariantReadingsSpec extends FunSuite:
   private def beforeFace(
     defn: AgentDef,
     depth: Int,
-    flowNodeSession: Boolean,
-    projectBoardSession: Boolean,
     root: Boolean
   ): List[ToolDefinition] =
-    val allowed = CoreProbe.allowed(defn, depth, flowNodeSession, projectBoardSession)
+    val allowed = CoreProbe.allowed(defn, depth)
     ToolRegistry.ALL_TOOLS.filter(td => allowed.contains(td.name))
 
   private final case class Cross(
     label: String,
     defn: AgentDef,
     depth: Int,
-    flowNodeSession: Boolean,
-    projectBoardSession: Boolean,
     isDispatcher: Boolean,
-    role: Option[String],
     root: Boolean
   )
 
   private val crosses: List[Cross] = List(
-    Cross("Nebula-root", defNamed("Nebula"), 0, false, false, false, None, root = true),
-    Cross("project-dispatcher", defNamed("project-dispatcher"), 0, false, true, true, None, root = false),
-    Cross("node(role=task)", defNamed("general"), 1, true, true, false, Some("task"), root = false),
-    Cross("node(role=verifier)", defNamed("general"), 1, true, true, false, Some("verifier"), root = false),
-    Cross("node(role=<none>)", defNamed("general"), 1, true, true, false, None, root = false),
-    Cross("kernel(depth=1)", defNamed("kernel"), 1, false, false, false, None, root = false),
-    Cross("team-member(Coder)", defNamed("Coder", category = "team"), 0, false, false, false, None, root = false)
+    Cross("Nebula-root", defNamed("Nebula"), 0, false, root = true),
+    Cross("project-dispatcher", defNamed("project-dispatcher"), 0, true, root = false),
+    Cross("kernel(depth=1)", defNamed("kernel"), 1, false, root = false),
+    Cross("team-member(Coder)", defNamed("Coder", category = "team"), 0, false, root = false)
   )
 
   test("③④⑦a 读数矩阵: 逐身份 tools 载荷 / 目标工具 description / schema 全量（改前 vs 改后）") {
@@ -115,8 +90,8 @@ class ToolFaceVariantReadingsSpec extends FunSuite:
 
     p("== 逐身份横断面 ==")
     for c <- crosses do
-      val after = CoreProbe.face(c.defn, c.depth, c.flowNodeSession, c.role, c.isDispatcher, c.projectBoardSession)
-      val before = beforeFace(c.defn, c.depth, c.flowNodeSession, c.projectBoardSession, c.root)
+      val after = CoreProbe.face(c.defn, c.depth, c.isDispatcher)
+      val before = beforeFace(c.defn, c.depth, c.root)
       val bBytes = payload(before).getBytes("UTF-8").length
       val aBytes = payload(after).getBytes("UTF-8").length
       val bSchema = sha(before.map(t => s"${t.name}:${t.inputSchema}").mkString("|"))

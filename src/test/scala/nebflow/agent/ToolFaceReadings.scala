@@ -36,8 +36,6 @@ object ToolFaceReadings:
   final case class Identity(
     label: String,
     defn: AgentDef,
-    isFlowNode: Boolean = false,
-    projectBoardSession: Boolean = false,
     isDispatcher: Boolean = false,
     delegateSession: Boolean = false,
     askSession: Boolean = false,
@@ -54,8 +52,6 @@ object ToolFaceReadings:
 
     def allowed(
       defn: AgentDef,
-      isFlowNode: Boolean = false,
-      projectBoardSession: Boolean = false,
       isDispatcher: Boolean = false,
       delegateSession: Boolean = false,
       askSession: Boolean = false,
@@ -64,12 +60,6 @@ object ToolFaceReadings:
       buildAllowedToolSet(
         defn,
         depth = 0,
-        isFlowNode = isFlowNode,
-        isTeamLead = false,
-        userFacingNode = false,
-        guardrailsOn = false,
-        projectBoardSession = projectBoardSession,
-        flowNodeSession = false,
         isDispatcher = isDispatcher,
         delegateSession = delegateSession,
         askSession = askSession,
@@ -78,8 +68,6 @@ object ToolFaceReadings:
 
     def face(
       defn: AgentDef,
-      isFlowNode: Boolean = false,
-      projectBoardSession: Boolean = false,
       isDispatcher: Boolean = false,
       delegateSession: Boolean = false,
       askSession: Boolean = false,
@@ -88,8 +76,6 @@ object ToolFaceReadings:
       buildToolList(
         defn,
         depth = 0,
-        isFlowNode = isFlowNode,
-        projectBoardSession = projectBoardSession,
         isDispatcher = isDispatcher,
         delegateSession = delegateSession,
         askSession = askSession,
@@ -119,12 +105,6 @@ object ToolFaceReadings:
     Identity("standalone (escape: decl=[Card])", mk("myagent", List("Card"))),
     Identity("team (tools=[*])", mk("backend", List("*"), category = "team")),
     Identity("flow (tools=[*])", mk("scanner", List("*"), category = "flow")),
-    Identity(
-      "project node (isFlowNode + projectBoardSession)",
-      mk("nebflow", List("*")),
-      isFlowNode = true,
-      projectBoardSession = true
-    ),
     Identity("dispatcher session", mk("nebflow", List("*")), isDispatcher = true),
     Identity("subagent", mk("subagent")),
     Identity(
@@ -142,8 +122,6 @@ object ToolFaceReadings:
       id.label,
       CoreProbe.allowed(
         id.defn,
-        id.isFlowNode,
-        id.projectBoardSession,
         id.isDispatcher,
         id.delegateSession,
         id.askSession,
@@ -152,8 +130,6 @@ object ToolFaceReadings:
       CoreProbe
         .face(
           id.defn,
-          id.isFlowNode,
-          id.projectBoardSession,
           id.isDispatcher,
           id.delegateSession,
           id.askSession,

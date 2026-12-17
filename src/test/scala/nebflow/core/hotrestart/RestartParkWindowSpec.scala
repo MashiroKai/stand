@@ -410,10 +410,6 @@ class RestartParkWindowSpec extends CatsEffectSuite:
         src("src/main/scala/nebflow/core/capabilities.scala").contains("r.kind != AgentKind.Flow"),
         "the flow-node negative control lives in the candidate read (single point)"
       )
-      _ = assert(
-        src("src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala").contains("interrupted"),
-        "flow nodes stay with the boot crash-recovery sweep (node-level interrupted), unchanged by B2"
-      )
       // 本用例起的切换链由本用例自己走到终态（不留链尾给下一条用例）
       _ <- waitUntil("intent written") { SuccessorGate.readIntent(intentFile).map(_.isDefined) }
       _ <- SuccessorGate.markPhase(intentFile, "readyToBind")

@@ -287,7 +287,7 @@ private[agent] object AgentProcessing:
           // reason=llm-failure（作者 2026-11-05 10:19 现场）。单点判据见
           // Fallback.isWaitingRetryableExhaustion（网络不可达 + 5xx 两面的并集）。
           val isStreamDrop = Fallback.isStreamReadDrop(error)
-          val networkWaitable = !isStreamDrop && !state.isFlowNode && Fallback.isWaitingRetryableExhaustion(error)
+          val networkWaitable = !isStreamDrop && Fallback.isWaitingRetryableExhaustion(error)
           // Compaction ladder entry (author ruling 2026-12-16 00:32/00:40):
           // context-overflow 400 (e.g. litellm.ContextWindowExceededError) or a
           // LLM failure while a compact turn is in flight must NOT fail the turn
@@ -508,7 +508,7 @@ private[agent] object AgentProcessing:
             // the turn (AgentError.retryable=true) so the flow executor's
             // Restart path checkpoint-resumes the node. Root/team agents keep
             // the v2 freeze-then-resume semantics for the same error class.
-            val shouldErrorFreeze = !state.isFlowNode && (effectiveError match
+            val shouldErrorFreeze = (effectiveError match
               // retryable 预算耗尽（attempts 全 overload/inactivity）：饱和或上游
               // 抖动可能恢复 → 冻结等待（与 llmFailureRetryable 同判定，单点来源）
               case _: FallbackExhaustedError => AgentActor.llmFailureRetryable(effectiveError)
@@ -2001,7 +2001,7 @@ private[agent] object AgentProcessing:
             // 自问/REPL）无此两字段，前端 badge 回落 agentName（不回归）。
             val askProject = state.projectName
             val askNodeName =
-              if state.isDispatcher then Some("dispatcher") else state.flowNodeName
+              if state.isDispatcher then Some("dispatcher") else None
             // 归属命名批（2026-11-05 作者令「问题卡片要显示 delegate / node 的名字」）：
             // 卡片归属首段 = 发起实体**自身名**，解析单点 = AgentActor.askOwnerNameOf
             // （内部走 DelegateRegistry.ownerNameOf，与后台任务归属批同源同判据）：
@@ -2034,23 +2034,7 @@ private[agent] object AgentProcessing:
             // 事件——分发器监督从实时把关变审计可见（FlowMapEventLog 既有基座，
             // NodeEngine start-aborted 等写入点先例）。仅项目节点会话留痕（分发器
             // 提问本就在监督链内）；best-effort——留痕失败绝不阻断提问链。
-            val nodeAskEventIO = (state.flowNodeId, askProject) match
-              case (Some(nodeId), Some(proj)) =>
-                val q0 = items.headOption.map(_.question).getOrElse("")
-                val short = if q0.length > 40 then q0.take(37) + "..." else q0
-                val multi = if items.length > 1 then s" (+${items.length - 1} more)" else ""
-                val summary =
-                  s"node=${askNodeName.getOrElse(nodeId)} requestId=$requestId ask: $short$multi"
-                state.sandboxRoot.orElse(state.projectRoot) match
-                  case Some(workspace) =>
-                    nebflow.core.project.FlowMapEventLog
-                      .append(workspace, proj, nodeId, "node-ask", summary)
-                      .handleErrorWith(e =>
-                        logger.warn(s"node-ask event append failed (node=$nodeId): ${e.getMessage}")
-                      )
-                  case None =>
-                    logger.warn(s"node-ask event skipped: no workspace path (node=$nodeId)")
-              case _ => IO.unit
+            val nodeAskEventIO: IO[Unit] = IO.unit
             // 🔴 本批「非阻塞-only」后**无等待态标记**：提问一律非阻塞（发起即返回），
             // 本命令的 `replyTo` 只指向答案桥（`AgentCommand.AskUser` 的答复在后续 turn
             // 边界经 `ImmediateInput` 投达）⇒ 无 `WaitingForUser` 标注、无

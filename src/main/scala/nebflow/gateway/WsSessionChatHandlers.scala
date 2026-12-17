@@ -13,7 +13,7 @@ import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
 import nebflow.core.mcp.McpManager
-import nebflow.core.project.{CancelSource as ChainCancelSource, *}
+import nebflow.core.project.*
 import nebflow.core.schedule.FreezeSchedule.given
 import nebflow.core.skill.SkillService
 import nebflow.core.tools.{ToolContext, ToolRegistry}
@@ -951,80 +951,14 @@ private[gateway] object WsSessionChatHandlers:
     // 概率可忽略但**不静默**——报可行动歧义错误）。
     val chJson = parsedJson(text)
     val chChainId = chJson.hcursor.downField("chainId").as[String].toOption.getOrElse("").trim
-    val chReason = chJson.hcursor.downField("reason").as[String].toOption.getOrElse("")
-    def entryJson(e: ChainCancelEntry): Json =
+    wsSend(
       Json.obj(
-        "id" -> e.nodeId.asJson,
-        "name" -> e.name.asJson,
-        "status" -> e.status.asJson,
-        "why" -> e.why.asJson,
-        "signalled" -> e.signalled.asJson
+        "type" -> "chainCancelResult".asJson,
+        "ok" -> false.asJson,
+        "chainId" -> chChainId.asJson,
+        "error" -> "CHAIN_RETIRED: chain-level cancel is retired with the node engine (#5195)".asJson
       )
-    def chainCancelReply(ok: Boolean, report: Option[ChainCancelReport], err: Option[String]): IO[Unit] =
-      val base = Seq(
-        ("type", "chainCancelResult".asJson),
-        ("ok", ok.asJson),
-        ("chainId", chChainId.asJson),
-        ("error", err.map(_.asJson).getOrElse(Json.Null))
-      )
-      val payload = report match
-        case None => base
-        case Some(r) =>
-          base ++ Seq(
-            ("chainTitle", r.chainTitle.asJson),
-            ("cancelled", r.cancelled.map(entryJson).asJson),
-            ("preserved", r.preserved.map(entryJson).asJson),
-            ("skipped", r.skipped.map(entryJson).asJson),
-            ("prunedReferrers", r.prunedReferrers.asJson),
-            ("injected", r.injected.asJson),
-            ("notified", r.notified.asJson)
-          )
-      wsSend(Json.obj(payload*))
-    end chainCancelReply
-    if chChainId.isEmpty then chainCancelReply(ok = false, None, Some("chainCancel requires chainId"))
-    else
-      def resolved(rt: ProjectRuntime): IO[Boolean] = rt.store.chainMembersOf(chChainId).map(_.isDefined)
-      ProjectRuntimeRegistry.all.flatMap(_.traverse(rt => resolved(rt).map(rt -> _))).flatMap { pairs =>
-        val hits = pairs.collect { case (rt, true) => rt }
-        hits match
-          case Nil =>
-            chainCancelReply(
-              ok = false,
-              None,
-              Some(
-                s"CHAIN_NOT_FOUND: no mounted project owns chain '$chChainId' " +
-                  "(chain ids come from the Flow Map chains[] payload)"
-              )
-            )
-          case one :: Nil =>
-            val reason = if chReason.nonEmpty then chReason else "cancelled from Flow Map panel (chain-level)"
-            // 2026-10-01 (chainview r3, review finding R1): this leg used to call the plain
-            // `engine.cancelChain`, so the cascade ran but the chain-control ledger was never
-            // written -> `chainControlOf` / the REST payload kept reporting the chain as
-            // `active` (or `paused`), and `resumeChain` answered the semantics-mismatched
-            // CHAIN_SINGLE_MEMBER instead of the contract's CHAIN_CANCELLED (§5.2).
-            //
-            // `cancelChainAndRecord` is the same cascade plus the single ledger write; it keeps
-            // the ledger (`ChainLedger`) as the one authoritative state projection regardless of
-            // which live entry point issued the cancel. Both live entries (this WS leg and the
-            // REST leg in ProjectsRoutes) therefore funnel into the exact same primitive.
-            logger.info(s"chainCancel (panel) for chain $chChainId in project '${one.project.name}'") *>
-              one.engine.cancelChainAndRecord(chChainId, ChainCancelSource.User, reason).flatMap {
-                case Left(err) => chainCancelReply(ok = false, None, Some(err))
-                case Right((rep, _)) => chainCancelReply(ok = true, Some(rep), None)
-              }
-          case many =>
-            chainCancelReply(
-              ok = false,
-              None,
-              Some(
-                s"AMBIGUOUS_CHAIN_ID: chain '$chChainId' exists in ${many.size} mounted projects " +
-                  s"(${many.map(_.project.name).mkString(", ")}) — refusing to guess which one to cancel"
-              )
-            )
-        end match
-      }
-    end if
+    )
   end handleChainCancel
 
   private def handleParentRestart(

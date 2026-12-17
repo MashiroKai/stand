@@ -29,7 +29,6 @@ object ModelDecision:
 
   def ruleContext(
     kind: nebflow.actor.AgentKind,
-    flow: Boolean,
     dispatcher: Boolean,
     sessionId: Option[String],
     mode: Option[String]
@@ -41,18 +40,17 @@ object ModelDecision:
     val call =
       if kind == nebflow.actor.AgentKind.Delegate then if slot.contains("subagent") then "subagent" else "delegate"
       else "main-chat"
-    ruleLevel(kind, flow, dispatcher).map(level => (level, slot, call))
+    ruleLevel(kind, dispatcher).map(level => (level, slot, call))
 
   final case class RuleDispatchRejected(rules: List[String], slots: String)
       extends RuntimeException(s"model rule dispatch rejected: rules=${rules.mkString(",")} slots=$slots")
 
-  /** Flow dispatcher also sets the leaf flag; its explicit dispatcher declaration wins. */
-  def ruleLevel(kind: nebflow.actor.AgentKind, isFlowNode: Boolean, isDispatcher: Boolean): Option[String] =
+  /** Flow dispatcher declares the dispatcher slot; node leaves are retired (#5195). */
+  def ruleLevel(kind: nebflow.actor.AgentKind, isDispatcher: Boolean): Option[String] =
     kind match
       case nebflow.actor.AgentKind.Root => Some("root")
       case nebflow.actor.AgentKind.Delegate => Some("subtask")
       case nebflow.actor.AgentKind.Flow if isDispatcher => Some("subtask")
-      case nebflow.actor.AgentKind.Flow if isFlowNode => Some("node")
       case _ => None
 
   /**
