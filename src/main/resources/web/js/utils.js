@@ -2973,9 +2973,17 @@ export function scrollBottomDistance(el) {
   return el.scrollHeight - el.scrollTop - el.clientHeight;
 }
 
-/** The single near-bottom judgement (within NEAR_BOTTOM_PX of the bottom). */
-export function isNearBottom(el) {
-  return scrollBottomDistance(el) < NEAR_BOTTOM_PX;
+/**
+ * The single near-bottom judgement (within NEAR_BOTTOM_PX of the bottom).
+ * `bottomInset`（可选，默认 0）＝ 内容区底垫与悬浮底栏实测预留之差（呼吸缝）：
+ * 悬浮底栏盖住视口下沿时，判据的「底边」是让位后的底边（底栏上缘），内容末端
+ * 超出该边界的距离 = `scrollBottomDistance − bottomInset`（#5167 复核：新消息
+ * 到达时的贴底判定按让位后的底边算，而不是按视口底边）。
+ */
+export function isNearBottom(el, bottomInset = 0) {
+  if (!el) return false;
+  const inset = Number.isFinite(bottomInset) ? Math.max(0, bottomInset) : 0;
+  return scrollBottomDistance(el) - inset < NEAR_BOTTOM_PX;
 }
 
 /**
@@ -3008,9 +3016,9 @@ export function resumeScrollFollow(view) {
   view.stream.scrollSnapped = true;
 }
 
-export function updateScrollSnapped(view, el) {
+export function updateScrollSnapped(view, el, bottomInset = 0) {
   if (!view || !view.stream || !el) return;
-  const atBottom = isNearBottom(el);
+  const atBottom = isNearBottom(el, bottomInset);
   view.stream.scrollSnapped = view.stream.userPausedFollow ? false : atBottom;
   syncScrollPill(view, el === view.dom?.chat ? atBottom : undefined);
 }
@@ -3020,11 +3028,14 @@ export function updateScrollSnapped(view, el) {
  * follow intent (the latch, captured before the DOM grew) OR live geometry.
  * Yields immediately to explicit user scroll-up (`userPausedFollow`) even while
  * still inside NEAR_BOTTOM_PX.
+ * `opts.bottomInset`（可选）＝ 让位后的底边净空（见 isNearBottom）——悬浮底栏
+ * 场景下几何腿按底栏上缘判，不按视口底边判。
  */
-export function shouldFollowBottom(view, el) {
+export function shouldFollowBottom(view, el, opts) {
   if (!view || !view.stream || !el) return false;
   if (view.stream.userPausedFollow === true) return false;
-  return view.stream.scrollSnapped === true || isNearBottom(el);
+  const inset = opts && Number.isFinite(opts.bottomInset) ? Math.max(0, opts.bottomInset) : 0;
+  return view.stream.scrollSnapped === true || isNearBottom(el, inset);
 }
 
 /**
@@ -3466,6 +3477,11 @@ export function initScrollFollow(view, opts = {}) {
   const rec = pillRecord(view);
   if (rec.obs) return;
   _viewChats.set(view, chat);
+  // 让位后的底边净空（可选；函数型每次现读 ⇒ 底栏高度变化后自动跟上）。
+  const followInset = () => {
+    const v = typeof opts.bottomInset === 'function' ? opts.bottomInset() : opts.bottomInset;
+    return Number.isFinite(v) ? Math.max(0, v) : 0;
+  };
   rec.atBottom = isNearBottom(chat);
   if (!rec.recentRows) rec.recentRows = new Set();
   const recentRows = rec.recentRows;
@@ -3670,7 +3686,7 @@ export function initScrollFollow(view, opts = {}) {
       resumeScrollFollow(view);
     }
     lastScrollTop = curTop;
-    updateScrollSnapped(view, chat);
+    updateScrollSnapped(view, chat, followInset());
     if (rec.suppressReturn && dist <= 4) rec.suppressReturn = false;
     // 消费腿（读几何在 pruneMainUnread 内是一整批纯读；按滚动增量节流）。
     if (rec.userScrolled && !isNearBottom(chat)

@@ -7225,7 +7225,10 @@ body.mobile-layer .bgagent-overlay .bgagent-floating-header { display: none; }
 /* ── ④ 底部控制栏统一由 .bgagent-bottom-bar 承担（状态/思考/模型/终止同款主会话）；
    旧 .flow-agent-footer 隐藏。 */
 body.mobile-layer .bgagent-overlay .flow-agent-footer { display: none; }
-body.mobile-layer .bgagent-overlay .flow-agent-modal { padding-top: 0; }
+/* 悬浮顶带：弹窗本身必须零顶垫——滚动体自模态顶缘起（= 透明顶带之下），向上滚动时
+   内容才能从标题/状态胶囊下方穿过；共享手机模态规则带 .flow-agent-overlay.fullscreen
+   的 (0,4,1) 顶垫优先级更高，这里按同一复合选择器显式压回 0。 */
+body.mobile-layer .bgagent-overlay.flow-agent-overlay.fullscreen .flow-agent-modal { padding-top: 0; }
 
 /* ── ① 状态胶囊（顶带中）：只显示当前状态（词面 + 时长），不带任务标题全文。
    几何 = 聊天 chrome 带（top 16+safe；48px 钮带内垂直居中 = +10）；材质 =
@@ -7249,18 +7252,22 @@ body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .mobile-panel-capsule
   left: auto;
   transform: none;
 }
-/* #5167 顶部无截断：会话标题胶囊按内容折行并自然增高（不再固定 48px 单行高度
-   让折行文字溢出胶囊压住下方状态/统计胶囊）。 */
+/* #5167 复核回滚：顶部标题胶囊恢复单行原高度（48px 带内单行收边，不折行、不撑高
+   头部）；悬浮层与内容层分离，内容向上滚动时可从胶囊下方穿过。
+   收边用 clip 而非 ellipsis——mobile-chrome-spec §3 R3 与 noclip-floating 闸均
+   禁止在 .bgagent-mobile-title 上声明 ellipsis（不新增台账豁免）。 */
 body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title {
-  height: auto;
-  min-height: var(--band-d, 48px);
-  line-height: 1.35;
-  padding-top: 10px;
-  padding-bottom: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-mobile-title-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
 }
 body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   max-width: 100%;
@@ -7274,9 +7281,10 @@ body.mobile-layer .bgagent-overlay .bgagent-status-pill {
   border: 1px solid var(--cv-border, var(--glass-border));
   font-size: var(--ds-fs-hint);
   font-weight: var(--ds-fw-btn);
+  font-variant-numeric: tabular-nums;
   color: var(--color-frame-text, var(--color-text));
   white-space: nowrap;
-  overflow: hidden;
+  overflow: visible;
   pointer-events: none;
   user-select: none;
   transition: width 200ms ease, background-color 200ms ease, border-color 200ms ease;
@@ -7290,30 +7298,15 @@ body.mobile-layer .bgagent-overlay .bgagent-pill-status {
 }
 body.mobile-layer .bgagent-overlay .bgagent-pill-status .st-ic { width: 12px; height: 12px; }
 body.mobile-layer .bgagent-overlay .bgagent-pill-word {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
+  flex-shrink: 0;
 }
 body.mobile-layer .bgagent-overlay .bgagent-pill-dur {
   color: var(--color-frame-text-muted, var(--ds-text-muted));
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-/* #5167：顶部会话胶囊下方的实时统计小胶囊（diff + token 用量，实时刷新）。
-   与状态胶囊同一套胶囊语言（同底/描边/圆角/字档），只读面（pointer-events none），
-   不写字数截断（读数缺席时整枚 hidden，零空壳）。 */
-body.mobile-layer .bgagent-overlay .bgagent-mobile-heading .bgagent-live-capsule {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--ds-radius-pill);
-  background: var(--cv-bg, var(--glass-bg));
-  border: 1px solid var(--cv-border, var(--glass-border));
-  box-shadow: var(--btn-shadow);
-  font-size: var(--ds-fs-hint);
-  color: var(--color-frame-text-muted, var(--ds-text-muted));
-  pointer-events: none;
-  user-select: none;
-}
-
 /* ── ③ 右上 ⋯ 键：48px g2-fab 圆钮，几何 = 会话页三点键 .mh-sess-more 同一条档
    （top 16+safe / right 16；材质与四态全在 .g2-fab 基类，本块只声明落位与图标）。 */
 body.mobile-layer .bgagent-overlay .bgagent-more {
@@ -7464,11 +7457,10 @@ body.mobile-layer .bgagent-overlay .bgagent-stop-fab svg {
    测量缺席前的兜底为 0：该钮本身也由 JS 挂载，两者同生命周期，不存在「JS 未到而
    钮已压住末条」的窗口（常量兜底只会把作者报的死白再带回来）。 */
 body.mobile-layer .bgagent-overlay .flow-agent-chat {
-  /* #5167：顶部给「标题胶囊 + 状态胶囊 + 实时统计小胶囊」实测让位
-     （--bgagent-head-clear 由 bgAgentPopup 按 ResizeObserver 写入；缺省回落
-     原 --mchrome-clear 档，零回归）。 */
-  padding-top: max(calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)), var(--bgagent-head-clear, 0px));
-  scroll-padding-top: max(calc(var(--mchrome-clear, 76px) + env(safe-area-inset-top, 0px)), var(--bgagent-head-clear, 0px));
+  /* 静止态首条消息让开顶部悬浮栈：标题胶囊原高度 48 + 状态胶囊 28 + 间距 4
+     （= --mchrome-clear 之上再 +32）；向上滚动时内容从透明顶带/胶囊下方穿过。 */
+  padding-top: calc(var(--mchrome-clear, 76px) + 32px + env(safe-area-inset-top, 0px));
+  scroll-padding-top: calc(var(--mchrome-clear, 76px) + 32px + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
   scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3));
 }

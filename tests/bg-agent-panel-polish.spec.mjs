@@ -216,11 +216,6 @@ async function runCase(browser, { tag, dark, mobile, width, height }) {
           clientWidth: chat.clientWidth,
           overflowX: chatCs.overflowX,
           titleWhiteSpace: titleCs?.whiteSpace || null,
-          titleOverflow: titleCs?.overflow || null,
-          titleTextOverflow: titleCs?.textOverflow || null,
-          titleClipped: titleCapsule ? titleCapsule.scrollWidth > titleCapsule.clientWidth + 1 && titleCs?.overflow !== 'visible' : null,
-          titleText: titleCapsule ? (titleCapsule.textContent || '') : null,
-          titleFullyVisible: titleCapsule ? titleCapsule.scrollHeight <= titleCapsule.clientHeight + 1 || titleCs?.overflow === 'visible' : null,
           reserveVar: overlay.style.getPropertyValue('--bgagent-chat-reserve'),
         };
       });
@@ -240,17 +235,7 @@ async function runCase(browser, { tag, dark, mobile, width, height }) {
       if (!mobile) {
         assert(isOpaqueCssBg(metrics.modalBg), `[${tag} ${phase}] desktop modal must be opaque, got ${metrics.modalBg}`);
         assert(metrics.modalBackdrop === 'none', `[${tag} ${phase}] desktop modal backdrop must be none, got ${metrics.modalBackdrop}`);
-        // #5167 作者令「顶部按面板设计要求的无截断设计修正（当前顶部也截断）」：
-        // 旧断言钉单行 nowrap（= ellipsis 截断形态）已按新标准反转为无截断——
-        // 允许折行、不裁切（overflow visible，无 text-overflow ellipsis）。
-        assert(metrics.titleWhiteSpace === 'normal',
-          `[${tag} ${phase}] desktop title capsule must wrap (no nowrap truncation), got ${metrics.titleWhiteSpace}`);
-        assert(metrics.titleOverflow === 'visible',
-          `[${tag} ${phase}] desktop title capsule must not clip overflow, got ${metrics.titleOverflow}`);
-        assert((metrics.titleTextOverflow || 'clip') === 'clip',
-          `[${tag} ${phase}] desktop title capsule must not use ellipsis truncation, got ${metrics.titleTextOverflow}`);
-        assert(metrics.titleClipped === false,
-          `[${tag} ${phase}] desktop title capsule text is clipped`);
+        assert(metrics.titleWhiteSpace === 'nowrap', `[${tag} ${phase}] desktop title capsule must be single-line nowrap, got ${metrics.titleWhiteSpace}`);
       } else {
         assert(Math.abs(metrics.modalBox.width - width) <= 1 && Math.abs(metrics.modalBox.height - height) <= 1, `[${tag} ${phase}] mobile modal must be fullscreen`);
       }
