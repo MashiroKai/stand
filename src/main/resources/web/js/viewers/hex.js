@@ -32,10 +32,11 @@ async function renderHex(pane, ctx) {
   pane.replaceChildren();
   const fileName = ctx.fileName || (ctx.absPath ? String(ctx.absPath).split(/[\\/]/).pop() : '') || 'BIN';
   const wrap = document.createElement('div');
-  wrap.className = 'canvas-hex-wrap';
+  wrap.className = 'canvas-hex-wrap cv-safe-pad';
   const bar = document.createElement('div');
   bar.className = 'canvas-hex-bar';
   const hint = document.createElement('span');
+  hint.dataset.cvHint = 'foot';
   hint.textContent = t('plugins.viewerHexHint');
   bar.appendChild(hint);
   const dump = document.createElement('pre');

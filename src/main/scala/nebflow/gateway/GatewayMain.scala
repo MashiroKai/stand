@@ -1818,62 +1818,7 @@ object GatewayMain extends IOApp:
                                               yield ()).handleErrorWith(e =>
                                                 logger.warn(s"bg restart disposition failed: ${e.getMessage}")
                                               )
-                                            // N1 刀1（v3 §6/A2）：delegate 作用域 boot sweep——flow-maps/
-                                            // 目录族扫描（已挂载项目 workspace ∪ general），有
-                                            // Running/Interrupted 残留的作用域重挂宿主→同判据认领→慢段
-                                            // rehydrate。与项目 sweep 同受 CrashRecoveryEnabled 闸（回滚 =
-                                            // 两腿同关回现状）；零汇总通知（⑷不旁路，事件面留痕）。存量
-                                            // per-project flow-map 归档不迁移（v3-⑧：本 sweep 只读
-                                            // flow-maps/ 作用域族，旧路径族零触碰）。
-                                            //
-                                            // wsSend 桥接批（2026-11-01，续聊面板空白批的同类点②）：
-                                            // 本腿要**重挂** delegate 作用域宿主，而宿主 wsSend 决定两件事
-                                            // ——engine.wsSendFn（node-* 会话流帧）与 emitScopeEvent（作用域
-                                            // flow-map 事件）。改前此处零传参 ⇒ 两者都是 no-op ⇒ 恢复窗口
-                                            // 里重挂作用域的节点会话帧在发射处被吞（无 live 广播、也到不了
-                                            // 录制层）、Flow Map 面板零事件。传 `wsHub.broadcast` 与
-                                            // startupMount（上方 mountAll 的 #28 接线）**同源同契约**：boot
-                                            // 期无控制台连接可桥（无 ctx.wsSend），进程级广播就是这条腿
-                                            // 的正确出口。录制面（process-recorder 批 2026-11-01 F1 收口，
-                                            // P4 注记）：wsHub 上挂进程级 ProcessRecorder（`recorderSetup`，
-                                            // boot 链先于 startupMount）——本腿重挂会话的 node-* 帧经广播
-                                            // 到 hub 即按 nodeSessionId 落 `.ui.json`，自恢复第一帧起就有
-                                            // 录制；「广播≠录制」缺口关闭，广播（live）与录制（落盘）自此
-                                            // 同源，不再依赖任何腿自带录制 send。
-                                            val delegateScopeCrashSweep: IO[Unit] =
-                                              if nebflow.shared.Defaults.CrashRecoveryEnabled then
-                                                nebflow.core.project.ProjectCrashRecovery
-                                                  .recoverDelegateScopes(
-                                                    wsSend = Some((json: io.circe.Json) => wsHub.broadcast(json)),
-                                                    manual = nebflow.shared.Defaults.RestartRecoveryManual
-                                                  )
-                                                  .flatMap(report => logger.info(report.summary))
-                                              else IO.unit
-                                            // Boot-latency: the delegate-scope sweep re-mounts EVERY
-                                            // scope host on disk (886 scopes on a busy home) purely as
-                                            // crash bookkeeping for delegates that died with the
-                                            // previous process — none of it gates serviceability. It
-                                            // now starts as a background fiber at its original chain
-                                            // position instead of blocking the listen path. The sweep
-                                            // must run EXACTLY ONCE per boot: the sweep program has a
-                                            // single execution site (the start below) and publishes
-                                            // its completion on the shared gate the scanner waits on.
-                                            // Never route the sweep through an IO[Fiber] alias that a
-                                            // second site runs too — every run of such an alias spawns
-                                            // a fresh fiber and executes the whole sweep again
-                                            // (duplicated orphan-chain events and root notifies; a
-                                            // lagging second pass also unmounts freshly claimed scope
-                                            // hosts whose rehydrate is still in flight). The gate is
-                                            // completed by guarantee on success AND failure, so the
-                                            // scanner still launches if the sweep errors. Revival
-                                            // traffic reaching a still-sweeping scope is serialized
-                                            // against the sweep by DelegateFlowHosts.mount's own gate.
-                                            val delegateScopeSweepDone: Deferred[IO, Unit] = Deferred.unsafe[IO, Unit]
-                                            val delegateScopeBootSweep: IO[Unit] =
-                                              delegateScopeCrashSweep
-                                                .guarantee(delegateScopeSweepDone.complete(()).void)
-                                                .start
-                                                .void
+                                            // delegate 作用域 boot sweep 已随节点引擎退役删除。
                                             // 宿主启动自动重入（boot-wake 批 2026-09-13，方案件 A 档 A1；
                                             // 作者 09-13 裁定「重启后唤醒源 = 直接上 A」）：**独立于
                                             // crash-recovery** 的第二条 boot 扫描腿——crash-recovery 只认
@@ -1955,27 +1900,7 @@ object GatewayMain extends IOApp:
                                             // 发 TtlTick；无项目时空转。
                                             val projectTtlScanner: IO[Unit] =
                                               nebflow.core.project.ProjectActor.ttlScanner(30.seconds).start.void
-                                            // N1 刀1：delegate 作用域宿主扫描器（projectTtlScanner 邻位同款
-                                            // sleep 循环）——在册宿主的引擎腿周期驱动（TtlTick 引擎侧子集）
-                                            // ＋孤儿收割（delegate 会话不在 ∧ 图内无非终态 ⇒ 宿主实例灭，
-                                            // 盘面状态存）。无宿主 = 空转零成本。
-                                            // Boot-latency order: the scanner waits on the sweep
-                                            // completion gate above before its first tick, so its
-                                            // settle/reap legs can never race an in-flight boot sweep
-                                            // (not a "the sweep should beat the first 30s tick" timing
-                                            // assumption). The gate fires on sweep success AND
-                                            // failure, so the scanner launches unconditionally, exactly
-                                            // as before the sweep was deferred; the scanner must never
-                                            // start or join a sweep program of its own. The whole
-                                            // wait-then-launch expression runs INSIDE the spawned
-                                            // fiber — running the gate wait on the boot chain itself
-                                            // would block listen behind the sweep and undo the
-                                            // boot-latency cut.
-                                            val delegateScopeScanner: IO[Unit] =
-                                              (delegateScopeSweepDone.get *>
-                                                nebflow.core.project.DelegateFlowHosts.launchScanner(
-                                                  30.seconds
-                                                )).start.void
+                                            // delegate 作用域宿主扫描器已随节点引擎退役删除。
                                             // 宿主睡眠/唤醒感知（hostresume 批 2026-09-22，设计卡 §4 #3；
                                             // D-2 默认 true + kill-switch：`nebflow.wake.sense.enabled=false`
                                             // ⇒ launch 即 IO.unit，不挂载 = 逐字节现状）。15s 双钟断流纤维
@@ -2157,7 +2082,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   logger.warn(s"Bot project binding audit failed: ${e.getMessage}")
                                                 )
-                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> sessionTrashTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> delegateScopeBootSweep *> projectBootWake *> msgTokensBootReconcile *> delegateScopeScanner *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
+                                            actorSystem.replayWatches *> hubSetup *> recorderSetup *> nfCacheInvalidatorSetup *> autostartBootReconcile *> pendingAskBootSweep *> taskTtlSweep *> delegateTtlSweep *> sessionTrashTtlSweep *> staleFrozenSlotSweep *> subagentCrashSweep *> mailboxBootSweep *> providerSlotReconcile *> taskIndexBackfill *> seedMinimalSet *> sourcePluginHeal *> startupMount *> nebflowToolsBackfill *> botBindingAudit *> delegateBindingBootSweep *> projectCrashSweep *> bgCrashAccounting *> projectBootWake *> msgTokensBootReconcile *> hostWakeSensor *> memoryRecallDaemon *> legacyLedgerReport *> {
                                               val sharedResourcesLive = sharedResourcesWithRestart
                                               // 2026-09-13（permshield S1）：`SessionService` 不再需要
                                               // "档位覆盖快照"入参——档位只有应用级全局持久一源
