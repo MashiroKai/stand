@@ -173,9 +173,29 @@ class MailIdleRootSessionDeliverySpec extends FunSuite:
         assert(clue(ok).contains("Message sent"), s"expected delivery acknowledgement: $ok")
         ()
     // 完整投递证明：冷激活后的 actor 处理了这封 Mail（LLM 首轮请求含正文）
-    val texts = llm.requests.get.unsafeRunSync().flatMap(_.messages.map(_.content.fold(identity, _.mkString)))
+    val requestsAfter = llm.requests.get.unsafeRunSync()
+    val texts = requestsAfter.flatMap(_.messages.map(_.content.fold(identity, _.mkString)))
     assert(clue(texts).exists(_.contains(report)), s"report never reached the activated session: $texts")
-    assertEquals(llm.requests.get.unsafeRunSync().isEmpty, false)
+    assertEquals(requestsAfter.isEmpty, false)
+    // #5138 regression: a Mail-revived temp session keeps its temp role — temp prompt,
+    // NOT the root Nebula prompt, and never the executor-only Finish reminder.
+    val stableText = requestsAfter.flatMap(_.systemStable).mkString("\n")
+    assert(
+      stableText.contains("lightweight temporary chat session"),
+      s"revived temp session must carry the temp role prompt:\n${stableText.take(2000)}"
+    )
+    assert(
+      !stableText.contains("read the user's intent, dispatch project work"),
+      "revived temp session must never receive the Nebula root prompt"
+    )
+    assert(
+      !texts.exists(_.contains("Call `Finish` now")),
+      s"temp session must never receive the Finish reminder: $texts"
+    )
+    assert(
+      !texts.exists(_.contains("You must use the Mail tool")),
+      s"temp session must never receive the executor/legacy Mail-report reminder: $texts"
+    )
 
   test("#2 activation failure retains the report in the target's disk mailbox (回投)"):
     val system = ActorSystem(s"mail-keep-${java.util.UUID.randomUUID().toString.take(6)}")
