@@ -2293,16 +2293,6 @@
       "owner": "noclip-unified-fix (作者排期)"
     },
     {
-      "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-pill-word",
-      "file": "src/main/resources/web/css/mobileLayer.css",
-      "line": 5929,
-      "rule": "text-truncation",
-      "selector": "body.mobile-layer .bgagent-overlay .bgagent-pill-word",
-      "severity": "P2",
-      "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
-      "owner": "noclip-unified-fix (作者排期)"
-    },
-    {
       "key": "src/main/resources/web/css/mobileLayer.css::text-truncation::body.mobile-layer .bgagent-overlay .bgagent-sheet-title",
       "file": "src/main/resources/web/css/mobileLayer.css",
       "line": 5980,

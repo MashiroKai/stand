@@ -299,7 +299,7 @@ const setScroll = (page, where) => page.evaluate((w) => {
   // ── W4 状态条实时计数 ─────────────────────────────────────────────
   const statsRead = await page.evaluate(async () => {
     const s = (await import('/js/state.js')).default;
-    const wrap = document.querySelector('#bgagent-stats');
+    const host = document.querySelector('#bgagent-status-chip');
     const tokEl = document.querySelector('#bgagent-stat-tokens');
     const diffEl = document.querySelector('#bgagent-stat-diff');
     /** @type {Array<{sentAt:number, paintedAt:number}>} */
@@ -332,8 +332,8 @@ const setScroll = (page, where) => page.evaluate((w) => {
       samples,
       tokensText: tokEl.textContent,
       diffText: diffEl.textContent,
-      hidden: wrap.hidden,
-      flipChars: document.querySelectorAll('#bgagent-stats .nf-dc-flip-char').length,
+      inStatusChip: !!(host && host.contains(tokEl) && host.contains(diffEl)),
+      flipChars: document.querySelectorAll('#bgagent-status-chip .nf-dc-flip-char').length,
     };
   });
   readings.stats = statsRead;
@@ -349,7 +349,7 @@ const setScroll = (page, where) => page.evaluate((w) => {
     const r = document.querySelector('#bgagent-bottom-bar').getBoundingClientRect();
     return { x: r.x, y: r.y, width: Math.min(r.width, 900), height: r.height };
   }) });
-  ok('W4 状态条出现 token 数字', statsRead.tokensText.includes('tok'), `text=${statsRead.tokensText}`);
+  ok('W4 状态条出现 token 数字', statsRead.tokensText.includes('tok') && statsRead.inStatusChip, `text=${statsRead.tokensText}`);
   ok('W4 状态条出现 diff 数字', /[+-]\d/.test(statsRead.diffText), `text=${statsRead.diffText}`);
   ok('W4 数字走翻转字过渡（.nf-dc-flip-char 在场）', statsRead.flipChars > 0, `chars=${statsRead.flipChars}`);
   // 口径：headless 一帧 33ms；中位必须在一帧半内，最大值留出两次 GC 抖动的余量
@@ -610,8 +610,9 @@ const setScroll = (page, where) => page.evaluate((w) => {
     }, [SID, AGENT]);
     await mp.waitForTimeout(2000);
     await mp.waitForFunction(() => {
-      const s = document.querySelector('#bgagent-stats');
-      return !!s && !s.hidden && (s.textContent || '').trim().length > 0;
+      const pill = document.querySelector('.bgagent-status-pill');
+      const tok = document.querySelector('#bgagent-stat-tokens');
+      return !!(pill && tok && pill.contains(tok) && (tok.textContent || '').trim().length > 0);
     }, null, { timeout: 4000 }).catch(() => {});
     const mOpen = await mp.evaluate(GEO);
     await mp.screenshot({ path: join(SHOTS, 'w5-mobile-bottom.png') });
@@ -619,11 +620,17 @@ const setScroll = (page, where) => page.evaluate((w) => {
     await mp.waitForTimeout(500);
     const mTop = await mp.evaluate(GEO);
     await mp.screenshot({ path: join(SHOTS, 'w5-mobile-top.png') });
-    const mStats = await mp.evaluate(() => ({
-      tokens: (document.querySelector('#bgagent-stat-tokens')?.textContent || '').trim(),
-      diff: (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim(),
-      hidden: document.querySelector('#bgagent-stats')?.hidden ?? null,
-    }));
+    const mStats = await mp.evaluate(() => {
+      const pill = document.querySelector('.bgagent-status-pill');
+      const tok = document.querySelector('#bgagent-stat-tokens');
+      const diff = document.querySelector('#bgagent-stat-diff');
+      return {
+        tokens: (tok?.textContent || '').trim(),
+        diff: (diff?.textContent || '').trim(),
+        inStatusPill: !!(pill && tok && diff && pill.contains(tok) && pill.contains(diff)),
+        statsShipping: !!(tok && getComputedStyle(tok).display !== 'none'),
+      };
+    });
     readings.mobile = { open: mOpen, top: mTop, stats: mStats };
     ok('W5 手机档（390×844）初载贴底（残差 ≤1px）',
       !!mOpen && Math.abs(mOpen.atEndResidue) <= 1, JSON.stringify(mOpen));
@@ -632,8 +639,8 @@ const setScroll = (page, where) => page.evaluate((w) => {
       JSON.stringify(mOpen));
     ok('W5 手机档顶部无死白（末条不在视口内即可，行数不变）',
       !!mTop && !!mOpen && mTop.rows === mOpen.rows, `top=${mTop?.rows} open=${mOpen?.rows}`);
-    ok('W5 手机档状态条读数在场（token + diff，来自卡片初值）',
-      !!mStats && mStats.hidden === false && /tok/.test(mStats.tokens) && /[+-]\d/.test(mStats.diff),
+    ok('W5 手机档状态条读数在场（token + diff 并入顶部运行胶囊，来自卡片初值）',
+      !!mStats && mStats.inStatusPill && mStats.statsShipping && /tok/.test(mStats.tokens) && /[+-]\d/.test(mStats.diff),
       JSON.stringify(mStats));
     await mctx.close();
   }

@@ -194,22 +194,31 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   overflow-anchor: none;
   overflow-x: hidden;
 }
-/* 实时统计胶囊（#5167 批）：从底栏迁到顶部会话胶囊下方（底栏位置不够，被截断）。
-   小胶囊 = diff（+add/-del）+ token 用量读数；材质/圆角沿用本弹窗胶囊语言与玻璃
-   单源，数字本体复用回执卡的翻转字件（.nf-dc-flip-char，css/botMode.css 单源 +
-   减动效档已在册），语义色复用 --status-success-icon / --status-error-icon。
-   不写字数截断：读数缺失时整枚胶囊 hidden（零空壳），出现后宽度自然展开。 */
-.bgagent-live-capsule {
+/* 实时读数（diff + token）与「运行中」状态胶囊同体（#5167 复核）：桌面端注入
+   底栏 #bgagent-status-chip，手机端注入顶部 .bgagent-status-pill——不再另起一枚
+   独立小胶囊。数字本体复用回执卡的翻转字件（.nf-dc-flip-char，css/botMode.css
+   单源 + 减动效档已在册），语义色复用 --status-success-icon / --status-error-icon；
+   读数缺席时对应段 :empty 隐藏（零空壳），出现后随胶囊自然展开、不截断。 */
+.bgagent-status-chip .bgagent-stat-diff,
+.bgagent-status-pill .bgagent-stat-diff {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-2);
-  height: 24px;
-  max-width: 100%;
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--glass-border);
-  background: var(--nf-glass-input-bg);
-  box-shadow: var(--btn-shadow);
+  gap: var(--ds-space-half);
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-fs-hint, 11px);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bgagent-status-chip .bgagent-stat-diff:empty,
+.bgagent-status-pill .bgagent-stat-diff:empty { display: none; }
+.bgagent-status-chip .bgagent-stat-diff .nf-dc-diff-add,
+.bgagent-status-pill .bgagent-stat-diff .nf-dc-diff-add { color: var(--status-success-icon); }
+.bgagent-status-chip .bgagent-stat-diff .nf-dc-diff-del,
+.bgagent-status-pill .bgagent-stat-diff .nf-dc-diff-del { color: var(--status-error-icon); }
+.bgagent-status-chip .bgagent-stat-tokens,
+.bgagent-status-pill .bgagent-stat-tokens {
   font-family: var(--ds-font-mono);
   font-size: var(--ds-fs-hint, 11px);
   line-height: 1;
@@ -217,28 +226,8 @@ if (typeof document !== 'undefined' && !document.getElementById('bgagent-delegat
   color: var(--ds-text-muted);
   white-space: nowrap;
 }
-.bgagent-live-capsule[hidden] { display: none; }
-.bgagent-live-capsule .bgagent-stat-diff {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-half);
-  font-weight: 600;
-}
-.bgagent-live-capsule .bgagent-stat-diff:empty { display: none; }
-.bgagent-live-capsule .bgagent-stat-diff .nf-dc-diff-add { color: var(--status-success-icon); }
-.bgagent-live-capsule .bgagent-stat-diff .nf-dc-diff-del { color: var(--status-error-icon); }
-.bgagent-live-capsule .bgagent-stat-tokens { color: var(--ds-text-muted); }
-.bgagent-live-capsule .bgagent-stat-tokens:empty { display: none; }
-/* 顶部居中栈：会话标题胶囊 + 实时统计小胶囊（上下两行，整栈居中）。 */
-.bgagent-head-center {
-  justify-self: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: min(440px, 100%);
-}
+.bgagent-status-chip .bgagent-stat-tokens:empty,
+.bgagent-status-pill .bgagent-stat-tokens:empty { display: none; }
 /* 工具卡「展开更多」（主会话工具块那枚 .ds-tool-expand-more，本弹窗沿用）：
    正文折起件 .bgagent-md-expand-btn 已随「消息完整显示」批整件删除，
    本块只剩共享的这一半。 */
@@ -313,13 +302,14 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
 .bgagent-floating-header #bgagent-close {
   justify-self: start;
 }
-/* 顶部会话胶囊：走面板无截断设计（#5167）——不再 nowrap/ellipsis 单行裁断，
-   长标题按可用宽度折行、胶囊自然增高（四边可见，不被 overflow 裁切）。 */
+/* 顶部会话胶囊：恢复原单行原高度（#5167 复核回滚折行/撑高改动）；悬浮层与内容层
+   分离，内容向上滚动时可从胶囊下方穿过。 */
 .bgagent-floating-header .bgagent-title-capsule {
   position: relative;
   top: auto; left: auto; transform: none;
+  justify-self: center;
   min-width: 0;
-  max-width: 100%;
+  max-width: min(440px, 100%);
   padding: 7px 18px;
   border-radius: var(--ds-radius-pill);
   border: 1px solid var(--glass-border);
@@ -328,11 +318,10 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   font-size: var(--ds-fs-body);
   font-weight: var(--ds-fw-title);
   box-shadow: var(--btn-shadow);
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
-  line-height: 1.35;
 }
 .bgagent-header-actions {
   justify-self: end;
@@ -378,10 +367,9 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   display: none;
 }
 .bgagent-overlay .flow-agent-chat {
-  /* 顶部让位：标题胶囊 + 统计小胶囊两行（JS ResizeObserver 按实测高度写入
-     --bgagent-head-clear；缺省 96px 为两行常态值）——折行长标题也不压首条消息。 */
-  padding-top: var(--bgagent-head-clear, 96px);
-  scroll-padding-top: var(--bgagent-head-clear, 96px);
+  /* 静止态首条消息让开悬浮顶带（原值 72px）；向上滚动时内容从透明顶带/胶囊下方穿过。 */
+  padding-top: 72px;
+  scroll-padding-top: 72px;
   padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3, 12px));
   scroll-padding-bottom: calc(var(--bgagent-chat-reserve, 0px) + var(--ds-space-3, 12px));
 }
@@ -421,14 +409,16 @@ body.mobile-layer .bgagent-overlay .flow-agent-modal {
   font-weight: 500;
   border-radius: var(--ds-radius-pill);
 }
-/* 底栏三胶囊（状态 / 思考 / 模型）+ 停止键：状态与思考不收缩不截断，剩余宽度
-   不足时只由模型名收边（省略号可读、title 全文），不再把旁边胶囊挤走/裁掉。 */
+/* 底栏三胶囊（状态+实时读数 / 思考 / 模型）+ 停止键：状态与思考不收缩不截断，
+   剩余宽度不足时只由模型名收边（省略号可读、title 全文），不再把旁边胶囊挤走/裁掉。 */
 .bgagent-bottom-pill .bgagent-status-chip {
   width: auto;
+  max-width: none;
   flex: 0 0 auto;
   padding: 0 8px 0 4px;
   gap: 6px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .bgagent-bottom-pill .bgagent-status-chip .composer-status-dot {
   width: 7px;
@@ -1135,9 +1125,13 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   const footer = popupOverlay.querySelector('#bgagent-footer');
   modal.insertBefore(entry.container, bottomBar);
   entry.footerEl = footer;
-  // 实时统计小胶囊（#5167）：从底栏迁到顶部会话胶囊下方。先建节点并交挂载点，
-  // 桌面挂进顶部居中栈（标题胶囊之下），手机端等 mobile chrome 挂载后进 heading。
-  bgStatsDom = createBgStatsCapsule();
+  // 实时读数（token / diff）与「运行中」胶囊同体（#5167 复核）：桌面端直接并入
+  // 底栏状态胶囊；手机端等 mobile chrome 挂载后并入顶部状态胶囊（.bgagent-status-pill）。
+  bgStatsDom = createBgStatsParts();
+  if (!isMobileLayer()) {
+    const statusChip = popupOverlay.querySelector('#bgagent-status-chip');
+    if (statusChip && bgStatsDom) statusChip.append(bgStatsDom.diffEl, bgStatsDom.tokEl);
+  }
   // 状态条实时读数（token / diff）随弹窗挂载；关闭时摘除（unmountBgStats）。
   mountBgStats(entry);
 
@@ -1152,10 +1146,6 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     });
     const titleCapsule = buildPanelTitleCapsule(shortTitle);
     titleCapsule.classList.add('bgagent-title-capsule');
-    const headCenter = h('div', { className: 'bgagent-head-center' }, [
-      titleCapsule,
-      bgStatsDom ? bgStatsDom.wrap : null,
-    ].filter(Boolean));
     const infoBtn = createUiButton({
       variant: 'pill',
       icon: 'info',
@@ -1227,8 +1217,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     });
 
     const headerActions = h('div', { className: 'bgagent-header-actions ui-pill-group nf-glass action-pill-group', role: 'group', 'aria-label': t('bgagent.more') }, [infoBtn, expandBtn]);
-    floatingHeader.append(closeBtn, headCenter, headerActions);
-    observeHeadClear(floatingHeader);
+    floatingHeader.append(closeBtn, titleCapsule, headerActions);
   }
 
   setTimeout(() => {
@@ -1308,15 +1297,11 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
         overlay: popupOverlay, modal, bar, nodeSessionId, agentName, taskDescription,
       });
       if (bgMobileChromeApi) {
-        const headingEl = bgMobileChromeApi.headingEl;
-        if (headingEl instanceof HTMLElement && bgStatsDom) {
-          headingEl.appendChild(bgStatsDom.wrap);
+        const statusPill = bgMobileChromeApi.statusPillEl;
+        if (statusPill instanceof HTMLElement && bgStatsDom) {
+          statusPill.append(bgStatsDom.diffEl, bgStatsDom.tokEl);
         }
-        observeHeadClear(bgMobileChromeApi.headingEl || popupOverlay.querySelector('.bgagent-mobile-heading'));
         updateFooterStatus(entry);
-      } else if (bgStatsDom && !bgStatsDom.wrap.isConnected) {
-        // 兜底：桌面/手机两条路径都没挂上时至少仍可见（不丢读数）。
-        popupOverlay.appendChild(bgStatsDom.wrap);
       }
       setTimeout(() => {
         if (currentStepId !== nodeSessionId || !popupOverlay || !entry.view.visible) return;
@@ -2044,9 +2029,9 @@ function syncBgStatusChip(entry) {
   if (chip.title !== title) chip.title = title;
 }
 
-// ── 实时统计小胶囊（#5167 批 + #5165 实时流畅度）────────────────────────────
-// 位置：顶部会话胶囊正下方（桌面端在 .bgagent-floating-header 居中栈，手机端在
-// .bgagent-mobile-heading 标题/状态胶囊之后）。底栏只留状态/思考/模型/终止钮。
+// ── 实时读数（diff + token）────────——《 #5167 复核：并入「运行中」胶囊 ──
+// 位置：桌面端在底栏 #bgagent-status-chip 内，手机端在顶部 .bgagent-status-pill 内；
+// 与状态词/时长同一颗胶囊、同一行，不再另起独立小胶囊。
 // 数据面 = 既有通道，零新轮询：
 //   · 初值：`GET /api/delegates/:id/card`（引擎 DelegateCard.load 现算）；
 //   · 实时：`delegateStatsUpdate`（每轮 LLM 后 tokenUsage 汇总 + 写工具轮后 1500ms
@@ -2056,66 +2041,21 @@ function syncBgStatusChip(entry) {
 // 流畅度：事件 → createCounterScheduler 合并进下一动画帧 → 只写变化字段 + 翻转字；
 // 隐藏/失焦/关窗零帧，恢复可见一次性对齐；耗时读数走对齐整秒的 createSecondTicker。
 let bgStatsDom = null;
-let popupHeadObs = null;
 
-function createBgStatsCapsule() {
-  const wrap = document.createElement('div');
-  wrap.className = 'bgagent-live-capsule';
-  wrap.id = 'bgagent-stats';
-  wrap.setAttribute('role', 'status');
-  wrap.setAttribute('aria-live', 'off');
-  wrap.hidden = true;
+function createBgStatsParts() {
   const diffEl = document.createElement('span');
   diffEl.className = 'bgagent-stat-diff';
   diffEl.id = 'bgagent-stat-diff';
   const tokEl = document.createElement('span');
   tokEl.className = 'bgagent-stat-tokens nf-dc-tokens';
   tokEl.id = 'bgagent-stat-tokens';
-  wrap.append(diffEl, tokEl);
-  return { wrap, diffEl, tokEl };
-}
-
-/** 顶部让位：按顶部栈（标题胶囊 + 统计胶囊）实测底缘写 --bgagent-head-clear（折行
-    长标题自然撑高也不压首条消息；桌面/手机同一条公式）。 */
-function syncHeadClear() {
-  if (!popupOverlay) return;
-  const head = popupOverlay.querySelector('.bgagent-mobile-heading')
-    || popupOverlay.querySelector('.bgagent-floating-header');
-  if (!(head instanceof HTMLElement)) return;
-  const overlayTop = popupOverlay.getBoundingClientRect().top;
-  const bottom = head.getBoundingClientRect().bottom - overlayTop;
-  if (!Number.isFinite(bottom) || bottom <= 0) return;
-  const clear = Math.max(72, Math.ceil(bottom + 12));
-  if (popupOverlay.style.getPropertyValue('--bgagent-head-clear') !== `${clear}px`) {
-    popupOverlay.style.setProperty('--bgagent-head-clear', `${clear}px`);
-  }
-}
-
-let headClearRaf = 0;
-
-function observeHeadClear(head) {
-  if (popupHeadObs) { popupHeadObs.disconnect(); popupHeadObs = null; }
-  if (headClearRaf) { cancelAnimationFrame(headClearRaf); headClearRaf = 0; }
-  syncHeadClear();
-  if (typeof ResizeObserver === 'undefined' || !(head instanceof HTMLElement)) return;
-  // RO 回调里同步写 --bgagent-head-clear 会改聊天区 padding（可能带出滚动条/宽度
-  // 变化）⇒ 同一交付周期内再触 RO，Chromium 报 "ResizeObserver loop completed"。
-  // 推迟到下一帧写入，观察器只负责「变了 ⇒ 下一帧对齐」。
-  popupHeadObs = new ResizeObserver(() => {
-    if (headClearRaf) return;
-    headClearRaf = requestAnimationFrame(() => {
-      headClearRaf = 0;
-      syncHeadClear();
-    });
-  });
-  popupHeadObs.observe(head);
-  headClearRaf = requestAnimationFrame(() => { headClearRaf = 0; syncHeadClear(); });
+  return { diffEl, tokEl };
 }
 
 /**
  * @typedef {{
  *   entry: any,
- *   dom: { wrap: HTMLElement, diffEl: HTMLElement, tokEl: HTMLElement },
+ *   dom: { diffEl: HTMLElement, tokEl: HTMLElement },
  *   tokenUsage: any,
  *   diffStats: any,
  *   serverDiffStats: any,
@@ -2145,8 +2085,8 @@ function statsPaused() {
 function paintStats(snapshot) {
   if (!popupOverlay || !bgStats) return;
   const { tokenUsage, diffStats } = snapshot;
-  const { diffEl, tokEl, wrap } = bgStats.dom;
-  if (!diffEl || !tokEl || !wrap) return;
+  const { diffEl, tokEl } = bgStats.dom;
+  if (!diffEl || !tokEl) return;
   const st = bgStats;
   const addText = diffStats && diffStats.additions > 0 ? `+${diffStats.additions}` : '';
   const delText = diffStats && diffStats.deletions > 0 ? `-${diffStats.deletions}` : '';
@@ -2189,8 +2129,6 @@ function paintStats(snapshot) {
     : '';
   if (tokEl.title !== tokTitle) tokEl.title = tokTitle;
 
-  const hidden = !(addText || delText || tokText);
-  if (wrap.hidden !== hidden) wrap.hidden = hidden;
   st.prevDiffAdd = addText; st.prevDiffAddNum = diffStats ? diffStats.additions : 0;
   st.prevDiffDel = delText; st.prevDiffDelNum = diffStats ? diffStats.deletions : 0;
   st.prevTokText = tokText; st.prevTokNum = tokenUsage ? tokenUsage.displayTokens : 0;
@@ -2245,7 +2183,7 @@ function recordBgLocalDiff(st, msg) {
 function mountBgStats(entry) {
   unmountBgStats();
   if (!popupOverlay) return;
-  const dom = bgStatsDom || createBgStatsCapsule();
+  const dom = bgStatsDom || createBgStatsParts();
   bgStats = {
     entry,
     dom,
@@ -2331,8 +2269,6 @@ function resumeBgStats() {
 }
 
 function unmountBgStats() {
-  if (popupHeadObs) { popupHeadObs.disconnect(); popupHeadObs = null; }
-  if (headClearRaf) { cancelAnimationFrame(headClearRaf); headClearRaf = 0; }
   if (!bgStats) return;
   bgStats.ticker?.stop();
   if (bgStats.cleanup) bgStats.cleanup();

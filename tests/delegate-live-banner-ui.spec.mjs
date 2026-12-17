@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// delegate-live-banner-ui.spec.mjs — #5165/#5167 验收：delegate 横幅流畅实时显示 +
-// Delegate 会话 UI 调整（底栏去 token、顶部会话胶囊下实时统计小胶囊、顶部无截断、
-// 主输入框模型名限宽不影响权限/思考胶囊）。
+// delegate-live-banner-ui.spec.mjs — #5165/#5167 复核验收：delegate 横幅流畅实时显示 +
+// Delegate 会话 UI（顶部标题回滚为单行原高度、实时 diff/token 并入「运行中」胶囊、
+// 悬浮顶带内容可从胶囊下方穿过、主输入框模型名限宽不影响权限/思考胶囊）。
 //
 // 用法：
 //   node tests/delegate-live-banner-ui.spec.mjs [--web-root <dir>] [--tag after] [--out <dir>]
@@ -108,13 +108,19 @@ async function boot(page) {
       else if (m.type === 'getModelOptions') {
         send({ type: 'modelOptions', models: [{ ref: LONG_MODEL, label: '长模型' }], current: '', options: [] });
       } else if (m.type === 'getHistory') {
+        const ts = Date.now() - 120000;
+        const messages = [
+          { type: 'user', content: '开始任务', timestamp: ts },
+          { type: 'ai', text: '收到，开始执行。', timestamp: ts + 1000 },
+        ];
+        // 足够长的历史（手机 390×844 也能真滚动）：用于验证悬浮顶带下内容穿过/不被裁切。
+        for (let i = 1; i <= 8; i++) {
+          messages.push({ type: 'user', content: `历史消息 ${i}：核对第 ${i} 段面板悬浮样式与内容滚动。`, timestamp: ts + i * 2000 });
+          messages.push({ type: 'ai', text: `第 ${i} 轮处理完成：标题保持单行原高度，实时读数并入运行中胶囊。`, timestamp: ts + i * 2000 + 800 });
+        }
         send({
           type: 'historyPage', sessionId: m.sessionId, requestId: m.requestId,
-          messages: [
-            { type: 'user', content: '开始任务', timestamp: Date.now() - 60000 },
-            { type: 'ai', text: '收到，开始执行。', timestamp: Date.now() - 50000 },
-          ],
-          total: 2, offset: 0, hasMore: false,
+          messages, total: messages.length, offset: 0, hasMore: false,
         });
       }
     });
@@ -146,53 +152,69 @@ const POPUP_READ = () => {
       scrollW: el.scrollWidth, clientW: el.clientWidth,
       scrollH: el.scrollHeight, clientH: el.clientHeight,
       whiteSpace: cs.whiteSpace, overflow: cs.overflow, textOverflow: cs.textOverflow,
+      background: cs.backgroundColor, pointerEvents: cs.pointerEvents, position: cs.position,
       fontVariantNumeric: cs.fontVariantNumeric, hidden: el.hidden === true,
     };
   };
   const q = (sel) => overlay.querySelector(sel);
   const bar = q('#bgagent-bottom-bar');
+  const modal = q('.flow-agent-modal');
   const chat = q('.flow-agent-chat');
   const head = q('.bgagent-mobile-heading') || q('.bgagent-floating-header');
   const title = q('.bgagent-title-capsule') || q('.bgagent-mobile-title');
   const pill = q('.bgagent-bottom-pill');
   const statusPill = q('.bgagent-status-pill');
+  const statusChipEl = q('#bgagent-status-chip');
   const heading = q('.bgagent-mobile-heading');
   const headCenter = q('.bgagent-head-center');
+  const tokEl = q('#bgagent-stat-tokens');
+  const diffEl = q('#bgagent-stat-diff');
+  const statsHost = tokEl && statusChipEl && statusChipEl.contains(tokEl)
+    ? statusChipEl
+    : (tokEl && statusPill && statusPill.contains(tokEl) ? statusPill : null);
   const overlayTop = overlay.getBoundingClientRect().top;
   return {
     mobileLayer: document.body.classList.contains('mobile-layer'),
     docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
     overlayTop,
+    modal: rect(modal),
     title: rect(title),
-    stats: rect(q('#bgagent-stats')),
-    statsHidden: document.querySelector('#bgagent-stats')?.hidden ?? null,
-    statsInBottom: !!q('#bgagent-bottom-bar #bgagent-stats'),
+    head: rect(head),
+    heading: rect(heading),
+    headCenterPresent: !!headCenter,
+    headCenterChildren: headCenter ? [...headCenter.children].map((c) => c.id || c.className) : [],
+    statsHostClass: statsHost ? String(statsHost.className) : null,
+    statsInStatusChip: !!(statusChipEl && tokEl && diffEl && statusChipEl.contains(tokEl) && statusChipEl.contains(diffEl)),
+    statsInStatusPill: !!(statusPill && tokEl && diffEl && statusPill.contains(tokEl) && statusPill.contains(diffEl)),
+    separateStatsCapsules: overlay.querySelectorAll('#bgagent-stats, .bgagent-live-capsule').length,
     bottomText: (bar?.textContent || '').trim(),
     bottomBar: rect(bar),
     bottomPill: rect(pill),
     pillOverflow: pill ? getComputedStyle(pill).overflow : null,
-    statusChip: rect(q('#bgagent-status-chip')),
+    statusChip: rect(statusChipEl),
+    statusChipChildren: statusChipEl ? [...statusChipEl.children].map((c) => c.id || c.className) : [],
     statusText: rect(q('#bgagent-status-text')),
     thinkChip: rect(q('#bgagent-think-chip')),
     modelChip: rect(q('#bgagent-model-chip')),
     modelChipText: rect(q('#bgagent-model-chip .bgagent-model-chip-text')),
     modelChipTitle: q('#bgagent-model-chip')?.title || '',
     turnActions: rect(q('#bgagent-turn-actions')),
-    statusPill: statusPill ? (() => {
-      const b = statusPill.getBoundingClientRect();
-      return {
-        x: +b.left.toFixed(2), y: +b.top.toFixed(2), w: +b.width.toFixed(2), h: +b.height.toFixed(2),
-        bottom: +b.bottom.toFixed(2), text: (statusPill.textContent || '').trim(),
-        parentClass: statusPill.parentElement?.className || '',
-      };
-    })() : null,
+    statusPill: statusPill ? rect(statusPill) : null,
+    statusPillChildren: statusPill ? [...statusPill.children].map((c) => c.id || c.className) : [],
+    statusPillParent: statusPill?.parentElement?.className || '',
     headingChildren: heading ? [...heading.children].map((c) => c.id || c.className) : [],
-    headCenterChildren: headCenter ? [...headCenter.children].map((c) => c.id || c.className) : [],
+    chat: rect(chat),
     chatPaddingTop: chat ? parseFloat(getComputedStyle(chat).paddingTop) : 0,
+    chatScrollTop: chat ? chat.scrollTop : 0,
     headBottom: head ? head.getBoundingClientRect().bottom - overlayTop : null,
-    flipChars: overlay.querySelectorAll('#bgagent-stats .nf-dc-flip-char').length,
-    statDiffText: (q('#bgagent-stat-diff')?.textContent || '').trim(),
-    statTokText: (q('#bgagent-stat-tokens')?.textContent || '').trim(),
+    titleBottom: title ? title.getBoundingClientRect().bottom - overlayTop : null,
+    flipChars: statsHost ? statsHost.querySelectorAll('.nf-dc-flip-char').length : 0,
+    statDiffText: (diffEl?.textContent || '').trim(),
+    statTokText: (tokEl?.textContent || '').trim(),
+    statDiff: rect(diffEl),
+    statTok: rect(tokEl),
+    statDiffDisplay: diffEl ? getComputedStyle(diffEl).display : null,
+    statTokDisplay: tokEl ? getComputedStyle(tokEl).display : null,
   };
 };
 
@@ -342,7 +364,7 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
     ok(`${cTag} 主输入框胶囊存在`, false, 'composer-model-chip missing');
   }
 
-  // ── B. Delegate 会话弹窗（底栏去 token + 顶部统计小胶囊 + 顶部无截断）──
+  // ── B. Delegate 会话弹窗（顶部回滚单行原高度 + 悬浮设计 + diff/token 并入运行中胶囊）──
   await page.evaluate(async ([longRef, sid]) => {
     const s = (await import('/js/state.js')).default;
     if (!s.sessionModelSelections) s.sessionModelSelections = {};
@@ -350,40 +372,95 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
   }, [LONG_MODEL, SID]);
   await openPopup(page);
   // 进入运行态（真实 agentStart 帧）：状态胶囊走表 + 终止钮在场（底部条最挤的形态）。
-  await inject(page, { type: 'agentStart', sessionId: ROOT_SID, nodeSessionId: SID, name: AGENT, taskDescription: '验证 delegate 实时统计与顶部无截断' });
+  await inject(page, { type: 'agentStart', sessionId: ROOT_SID, nodeSessionId: SID, name: AGENT, taskDescription: '验证 delegate 实时统计与顶部悬浮设计' });
   await page.waitForFunction(() => {
-    const s = document.querySelector('#bgagent-stats');
-    return !!s && s.hidden === false;
-  }, null, { timeout: 8000 }).catch(() => {});
+    const tok = document.querySelector('#bgagent-stat-tokens');
+    const host = tok && (tok.closest('#bgagent-status-chip') || tok.closest('.bgagent-status-pill'));
+    return !!(host && host.contains(tok) && (tok.textContent || '').trim().length > 0);
+  }, null, { timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(150);
   const pop = await page.evaluate(POPUP_READ);
 
-  ok(`${cTag} 弹窗底栏移除 token 读数（#bgagent-stats 不在底栏）`,
-    pop && pop.statsInBottom === false && !/tok/i.test(pop.bottomText),
-    JSON.stringify({ inBottom: pop?.statsInBottom, bottomText: pop?.bottomText?.slice(0, 120) }));
-  ok(`${cTag} 弹窗统计读数在顶部会话胶囊下方（diff + token）`,
-    pop && pop.stats && pop.title
-      && pop.stats.y >= pop.title.bottom - 0.5
-      && Math.abs((pop.stats.x + pop.stats.w / 2) - (pop.title.x + pop.title.w / 2)) <= 2
-      && /[+-]\d/.test(pop.statTokText + pop.statDiffText) === false
-      && /tok/.test(pop.statTokText),
-    JSON.stringify({ title: pop?.title && { y: pop.title.y, bottom: pop.title.bottom, cx: +((pop.title.x + pop.title.w / 2).toFixed(1)) }, stats: pop?.stats && { y: pop.stats.y, bottom: pop.stats.bottom, cx: +((pop.stats.x + pop.stats.w / 2).toFixed(1)) }, tok: pop?.statTokText, diff: pop?.statDiffText }));
-  ok(`${cTag} 弹窗顶部会话胶囊无截断（折行/不裁切/全文可见）`,
-    pop && pop.title
-      && pop.title.whiteSpace === 'normal'
-      && pop.title.overflow === 'visible'
-      && pop.title.textOverflow !== 'ellipsis'
-      && pop.title.scrollW <= pop.title.clientW + 1
-      && pop.title.text.includes('0123456789')
-      && pop.title.h >= 34,
-    JSON.stringify({ ws: pop?.title?.whiteSpace, ov: pop?.title?.overflow, to: pop?.title?.textOverflow, sw: pop?.title?.scrollW, cw: pop?.title?.clientW, h: pop?.title?.h, okLen: pop?.title?.text?.includes('0123456789') }));
-  ok(`${cTag} 弹窗顶部让位覆盖折行标题（首条消息不被压）`,
-    pop && pop.chatPaddingTop >= pop.headBottom + 4,
-    JSON.stringify({ paddingTop: pop?.chatPaddingTop, headBottom: pop?.headBottom }));
-  ok(`${cTag} 弹窗统计胶囊 tabular-nums 且未溢出`,
-    pop && pop.stats && /tabular-nums/.test(pop.stats.fontVariantNumeric || '')
-      && pop.stats.scrollW <= pop.stats.clientW + 1,
-    JSON.stringify({ fvn: pop?.stats?.fontVariantNumeric, sw: pop?.stats?.scrollW, cw: pop?.stats?.clientW }));
+  ok(`${cTag} 无独立统计小胶囊（#5167 复核：不再另起一枚胶囊）`,
+    pop && pop.separateStatsCapsules === 0 && !pop.headCenterPresent,
+    JSON.stringify({ separate: pop?.separateStatsCapsules, headCenter: pop?.headCenterPresent, children: pop?.headCenterChildren }));
+
+  ok(`${cTag} 实时 diff+token 并入「运行中」胶囊（同一颗胶囊内）`,
+    pop && (pop.mobileLayer
+      ? (pop.statsInStatusPill && /tok/.test(pop.statusPill?.text || '') && /·\s*\d+s/.test(pop.statusPill?.text || '')
+        && pop.statusPillChildren.includes('bgagent-stat-diff') && pop.statusPillChildren.includes('bgagent-stat-tokens'))
+      : (pop.statsInStatusChip && /tok/.test(pop.statusChip?.text || '') && /·\s*\d+s/.test(pop.statusChip?.text || '')
+        && pop.statusChipChildren.includes('bgagent-stat-diff') && pop.statusChipChildren.includes('bgagent-stat-tokens'))),
+    JSON.stringify({ mobile: pop?.mobileLayer, chip: pop?.statusChip && { text: pop.statusChip.text, kids: pop.statusChipChildren }, pill: pop?.statusPill && { text: pop.statusPill.text, kids: pop.statusPillChildren } }));
+
+  // 顶部标题恢复原样式：单行、原高度（桌面 nowrap/ellipsis；手机固定 48px 单行，
+  // 收边用 clip：mobile-chrome-spec R3 与 noclip 闸禁止手机标题声明 ellipsis）。
+  const titleSingleLine = pop && pop.title && pop.title.whiteSpace === 'nowrap'
+    && pop.title.textOverflow === (pop.mobileLayer ? 'clip' : 'ellipsis') && pop.title.overflow === 'hidden';
+  ok(`${cTag} 顶部标题回滚为单行原高度（不折行、不撑高头部）`,
+    titleSingleLine && pop.title.text.includes('0123456789')
+      && (pop.mobileLayer ? Math.abs(pop.title.h - 48) <= 1.5 : pop.title.h <= 44)
+      && (pop.mobileLayer ? pop.headingChildren.length === 2 && pop.headingChildren.some((c) => c === 'bgagent-status-pill') : true),
+    JSON.stringify({ ws: pop?.title?.whiteSpace, ov: pop?.title?.overflow, to: pop?.title?.textOverflow, h: pop?.title?.h, mobile: pop?.mobileLayer, headKids: pop?.headingChildren }));
+
+  // 悬浮设计：顶带是透明 absolute 浮层、pointer-events none；聊天滚动体通顶，静止首条让位，
+  // 向上滚动时内容可从胶囊下方穿过（不被裁切/不被推高）。
+  ok(`${cTag} 悬浮顶带：透明 absolute 浮层（内容层可穿过）`,
+    pop && pop.head
+      && pop.head.position === 'absolute'
+      && pop.head.pointerEvents === 'none'
+      && /rgba\(0,\s*0,\s*0,\s*0\)|transparent/.test(pop.head.background || '')
+      && pop.head.overflow === 'visible'
+      && pop.chat && pop.modal && Math.abs(pop.chat.y - pop.modal.y) <= 1.5
+      && (pop.chat.y + pop.chatPaddingTop) >= pop.headBottom + 2,
+    JSON.stringify({ pos: pop?.head?.position, pe: pop?.head?.pointerEvents, bg: pop?.head?.background, ov: pop?.head?.overflow, chatY: pop?.chat?.y, modalY: pop?.modal?.y, pad: pop?.chatPaddingTop, headBottom: pop?.headBottom }));
+
+  // 滚动内容穿过胶囊下方（真实滚动后测量+截图；floating shots 在下方截图段产出）。
+  const floating = await page.evaluate(() => {
+    const overlay = document.querySelector('.bgagent-overlay');
+    const chat = overlay.querySelector('.flow-agent-chat');
+    const head = overlay.querySelector('.bgagent-mobile-heading') || overlay.querySelector('.bgagent-floating-header');
+    const title = overlay.querySelector('.bgagent-title-capsule') || overlay.querySelector('.bgagent-mobile-title');
+    const pill = overlay.querySelector('.bgagent-status-pill');
+    const capBottom = pill ? pill.getBoundingClientRect().bottom : title.getBoundingClientRect().bottom;
+    const bubbles = [...chat.querySelectorAll('.bubble')].filter((b) => b.getBoundingClientRect().height > 20);
+    const target = bubbles[Math.min(3, bubbles.length - 1)];
+    if (!target) return { ok: false, reason: 'no bubble' };
+    const chatRect = chat.getBoundingClientRect();
+    const targetTopContent = target.getBoundingClientRect().top - chatRect.top + chat.scrollTop;
+    chat.scrollTop = Math.max(0, targetTopContent - (capBottom - chatRect.top - 26));
+    const b = target.getBoundingClientRect();
+    const hb = head.getBoundingClientRect();
+    return {
+      scrollTop: chat.scrollTop,
+      capBottom: +capBottom.toFixed(2),
+      bubble: { top: +b.top.toFixed(2), bottom: +b.bottom.toFixed(2), text: (target.textContent || '').slice(0, 40) },
+      headBottom: +hb.bottom.toFixed(2),
+      headBg: getComputedStyle(head).backgroundColor,
+      headOverflow: getComputedStyle(head).overflow,
+      scrollable: chat.scrollHeight > chat.clientHeight + 10,
+      passesUnderCapsule: b.top < capBottom - 1 && b.bottom > capBottom + 1,
+    };
+  });
+  await page.waitForTimeout(160);
+  ok(`${cTag} 悬浮效果：向上滚动时内容从胶囊底部穿过（不被裁切）`,
+    floating && floating.scrollable && floating.passesUnderCapsule && floating.headBg === 'rgba(0, 0, 0, 0)' && floating.headOverflow === 'visible',
+    JSON.stringify(floating));
+  await page.evaluate(() => { const c = document.querySelector('.bgagent-overlay .flow-agent-chat'); if (c) c.scrollTop = 0; });
+
+  ok(`${cTag} 胶囊读数 tabular-nums 且未溢出`,
+    pop && (pop.mobileLayer ? pop.statusPill : pop.statusChip)
+      && /tabular-nums/.test((pop.mobileLayer ? pop.statusPill : pop.statusChip).fontVariantNumeric || '')
+      && (pop.mobileLayer
+        ? (pop.statusPill.scrollW <= pop.statusPill.clientW + 1
+          && pop.statusPill.overflow !== 'hidden'
+          && pop.statTok && pop.statTok.right <= pop.statusPill.right + 0.5
+          && (!pop.statDiffText || (pop.statDiff && pop.statDiff.right <= pop.statusPill.right + 0.5 && pop.statDiff.x >= pop.statusPill.x - 0.5)))
+        : (pop.statusChip.scrollW <= pop.statusChip.clientW + 1
+          && pop.statTok && pop.statTok.right <= pop.statusChip.right + 0.5
+          && (!pop.statDiffText || (pop.statDiff && pop.statDiff.right <= pop.statusChip.right + 0.5)))),
+    JSON.stringify({ host: pop?.mobileLayer ? pop?.statusPill && { w: pop.statusPill.w, sw: pop.statusPill.scrollW, cw: pop.statusPill.clientW, ov: pop.statusPill.overflow, fvn: pop.statusPill.fontVariantNumeric } : pop?.statusChip && { w: pop.statusChip.w, sw: pop.statusChip.scrollW, cw: pop.statusChip.clientW, fvn: pop.statusChip.fontVariantNumeric }, diff: pop?.statDiff && { x: pop.statDiff.x, r: pop.statDiff.right }, tok: pop?.statTok && { x: pop.statTok.x, r: pop.statTok.right } }));
+
   ok(`${cTag} 弹窗底栏状态/思考/模型胶囊完整可点不挤压（长模型名只收模型）`,
     pop && pop.statusChip && pop.thinkChip && pop.modelChip
       && pop.statusChip.scrollW <= pop.statusChip.clientW + 1
@@ -398,30 +475,32 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
       && pop.turnActions && pop.turnActions.w > 0,
     JSON.stringify({ status: pop?.statusChip && { w: pop.statusChip.w, sw: pop.statusChip.scrollW, cw: pop.statusChip.clientW, x: pop.statusChip.x, r: pop.statusChip.right }, think: pop?.thinkChip && { w: pop.thinkChip.w, sw: pop.thinkChip.scrollW, cw: pop.thinkChip.clientW, x: pop.thinkChip.x, r: pop.thinkChip.right }, model: pop?.modelChip && { w: pop.modelChip.w, x: pop.modelChip.x, r: pop.modelChip.right }, modelText: pop?.modelChipText && { sw: pop.modelChipText.scrollW, cw: pop.modelChipText.clientW, to: pop.modelChipText.textOverflow }, pill: pop?.bottomPill && { sw: pop.bottomPill.scrollW, cw: pop.bottomPill.clientW, ov: pop.pillOverflow }, turn: pop?.turnActions && pop.turnActions.w }));
   if (pop.mobileLayer) {
-    ok(`${cTag} 手机弹窗：标题→状态→统计小胶囊同列（状态胶囊在 heading 内）`,
+    ok(`${cTag} 手机弹窗：标题（单行）→ 状态+读数胶囊同列（状态胶囊在 heading 内）`,
       pop.headingChildren.some((c) => c.includes('bgagent-mobile-title'))
         && pop.headingChildren.some((c) => c === 'bgagent-status-pill')
-        && pop.headingChildren.includes('bgagent-stats')
-        && pop.statusPill && pop.statusPill.parentClass.includes('bgagent-mobile-heading')
-        && pop.statusPill.bottom <= pop.stats.y + 0.5,
-      JSON.stringify({ children: pop.headingChildren, pill: pop.statusPill && { bottom: pop.statusPill.bottom, parent: pop.statusPill.parentClass }, statsY: pop.stats?.y }));
-  } else {
-    ok(`${cTag} 桌面弹窗：顶部居中栈 = 标题胶囊 + 统计小胶囊`,
-      pop.headCenterChildren.some((c) => c.includes('bgagent-title-capsule')) && pop.headCenterChildren.includes('bgagent-stats')
-        && pop.headCenterChildren[0].includes('bgagent-title-capsule'),
-      JSON.stringify({ children: pop.headCenterChildren }));
+        && pop.headingChildren.length === 2
+        && pop.statusPill && pop.statusPillParent.includes('bgagent-mobile-heading')
+        && pop.statusPill.y >= pop.title.bottom - 0.5,
+      JSON.stringify({ children: pop.headingChildren, pill: pop.statusPill && { y: pop.statusPill.y, bottom: pop.statusPill.bottom, parent: pop.statusPillParent }, titleBottom: pop.title?.bottom }));
   }
   ok(`${cTag} 弹窗无横向溢出`, pop && pop.docOverflow === false);
 
   // 实时统计：初始值来自卡片（7500 tok），usageUpdate 逐轮累计、toolEnd 本地 diff、
   // server diff 优先、帧合并（60 连发只落少量 DOM 变更）。
-  const initial = await page.evaluate(() => ({
-    tok: (document.querySelector('#bgagent-stat-tokens')?.textContent || '').trim(),
-    diff: (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim(),
-    hidden: document.querySelector('#bgagent-stats')?.hidden ?? null,
-  }));
-  ok(`${cTag} 实时统计初值来自卡片（7500 -> 7.5k tok，diff 缺失时占位稳定）`,
-    initial.tok === '7.5k tok' && initial.diff === '' && initial.hidden === false,
+  const initial = await page.evaluate(() => {
+    const tok = document.querySelector('#bgagent-stat-tokens');
+    const diff = document.querySelector('#bgagent-stat-diff');
+    const host = tok && (tok.closest('#bgagent-status-chip') || tok.closest('.bgagent-status-pill'));
+    return {
+      tok: (tok?.textContent || '').trim(),
+      diff: (diff?.textContent || '').trim(),
+      inHost: !!(host && tok && diff && host.contains(tok) && host.contains(diff)),
+      diffDisplay: diff ? getComputedStyle(diff).display : null,
+      tokDisplay: tok ? getComputedStyle(tok).display : null,
+    };
+  });
+  ok(`${cTag} 实时统计初值来自卡片（7500 -> 7.5k tok，diff 缺失时 :empty 隐藏）`,
+    initial.tok === '7.5k tok' && initial.diff === '' && initial.inHost && initial.tokDisplay !== 'none' && initial.diffDisplay === 'none',
     JSON.stringify(initial));
 
   await inject(page, { type: 'usageUpdate', sessionId: ROOT_SID, nodeSessionId: SID, inputTokens: 1200, outputTokens: 300, model: LONG_MODEL });
@@ -429,11 +508,15 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
   await inject(page, { type: 'agentToolEnd', sessionId: ROOT_SID, nodeSessionId: SID, label: 'Edit', summary: 'Updated foo.js', content: 'OK:UPDATED foo.js, 12 added, 3 removed\n@@ -1,3 +1,12 @@\n+line', isError: false, input: { file_path: 'src/foo.js' } });
   await inject(page, { type: 'agentToolEnd', sessionId: ROOT_SID, nodeSessionId: SID, label: 'Write', summary: 'Created bar.js', content: 'OK:CREATED bar.js, 5 lines\n@@ -0,0 +1,5 @@\n+a', isError: false, input: { file_path: 'src/bar.js' } });
   await page.waitForFunction(() => (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim().includes('+17'), null, { timeout: 3000 }).catch(() => {});
-  const afterLive = await page.evaluate(() => ({
-    tok: (document.querySelector('#bgagent-stat-tokens')?.textContent || '').trim(),
-    diff: (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim(),
-    flip: document.querySelectorAll('#bgagent-stats .nf-dc-flip-char').length,
-  }));
+  const afterLive = await page.evaluate(() => {
+    const tok = document.querySelector('#bgagent-stat-tokens');
+    const host = tok && (tok.closest('#bgagent-status-chip') || tok.closest('.bgagent-status-pill'));
+    return {
+      tok: (tok?.textContent || '').trim(),
+      diff: (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim(),
+      flip: host ? host.querySelectorAll('.nf-dc-flip-char').length : 0,
+    };
+  });
   ok(`${cTag} 实时累计：usageUpdate 逐轮累计 + toolEnd 本地 diff 实时可见`,
     afterLive.tok === '9k tok' && /\+17/.test(afterLive.diff) && /-3/.test(afterLive.diff) && afterLive.flip > 0,
     JSON.stringify(afterLive));
@@ -451,11 +534,15 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
 
   const burst = await page.evaluate(async (sid) => {
     const s = (await import('/js/state.js')).default;
-    const wrap = document.querySelector('#bgagent-stats');
+    const host = document.querySelector('#bgagent-status-chip')?.querySelector('#bgagent-stat-tokens')
+      ? document.querySelector('#bgagent-status-chip')
+      : document.querySelector('.bgagent-status-pill');
     const tokEl = document.querySelector('#bgagent-stat-tokens');
+    const diffEl = document.querySelector('#bgagent-stat-diff');
     let records = 0;
     const obs = new MutationObserver((rs) => { records += rs.length; });
-    obs.observe(wrap, { childList: true, characterData: true, subtree: true, attributes: true });
+    obs.observe(tokEl, { childList: true, characterData: true, subtree: true, attributes: true });
+    obs.observe(diffEl, { childList: true, characterData: true, subtree: true, attributes: true });
     for (let i = 0; i < 60; i++) {
       s.ws.onmessage({
         data: JSON.stringify({
@@ -468,10 +555,15 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     await new Promise((r) => setTimeout(r, 60));
     obs.disconnect();
-    return { records, tok: (tokEl.textContent || '').trim(), diff: (document.querySelector('#bgagent-stat-diff')?.textContent || '').trim() };
+    return {
+      records,
+      inHost: !!(host && host.contains(tokEl) && host.contains(diffEl)),
+      tok: (tokEl.textContent || '').trim(),
+      diff: (diffEl.textContent || '').trim(),
+    };
   }, SID);
   ok(`${cTag} 帧合并：60 连发事件只落少量 DOM 变更且最终值正确`,
-    burst.records > 0 && burst.records <= 45 && burst.tok === '80.8k tok' && /\+159/.test(burst.diff) && /-69/.test(burst.diff),
+    burst.records > 0 && burst.records <= 45 && burst.inHost && burst.tok === '80.8k tok' && /\+159/.test(burst.diff) && /-69/.test(burst.diff),
     JSON.stringify(burst));
 
   const latency = await page.evaluate(async (sid) => {
@@ -562,12 +654,17 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
     chipStable(rectBefore.statusChip, rectAfter.statusChip)
       && chipStable(rectBefore.thinkChip, rectAfter.thinkChip)
       && chipStable(rectBefore.modelChip, rectAfter.modelChip)
-      && chipStable(rectBefore.stats, rectAfter.stats),
-    JSON.stringify({ status: [rectBefore.statusChip?.w, rectAfter.statusChip?.w], think: [rectBefore.thinkChip?.x, rectAfter.thinkChip?.x], model: [rectBefore.modelChip?.x, rectAfter.modelChip?.x], stats: [rectBefore.stats?.y, rectAfter.stats?.y] }));
+      && (pop.mobileLayer ? chipStable(rectBefore.statusPill, rectAfter.statusPill) : true),
+    JSON.stringify({ statusChip: [rectBefore.statusChip?.w, rectAfter.statusChip?.w, rectBefore.statusChip?.x, rectAfter.statusChip?.x], statusPill: [rectBefore.statusPill?.w, rectAfter.statusPill?.w, rectBefore.statusPill?.x, rectAfter.statusPill?.x], think: [rectBefore.thinkChip?.x, rectAfter.thinkChip?.x], model: [rectBefore.modelChip?.x, rectAfter.modelChip?.x] }));
 
-  // 明暗前后截图（整页）
+  // 明暗前后截图（整页）：popup = 静止态（顶部单行标题 + 运行中胶囊），
+  // floating = 向上滚动后内容从胶囊底部穿过的悬浮效果。
   for (const theme of ['light', 'dark']) {
-    await page.evaluate((th) => document.documentElement.setAttribute('data-theme', th), theme);
+    await page.evaluate((th) => {
+      document.documentElement.setAttribute('data-theme', th);
+      const c = document.querySelector('.bgagent-overlay .flow-agent-chat');
+      if (c) c.scrollTop = 0;
+    }, theme);
     await page.waitForTimeout(180);
     const shot = join(SHOTS, `${TAG}-${tag}-${theme}-popup.png`);
     await page.screenshot({ path: shot });
@@ -575,6 +672,21 @@ async function runViewport(browser, { name, width, height, colorScheme }) {
       const shotC = join(SHOTS, `${TAG}-${tag}-${theme}-composer.png`);
       await page.screenshot({ path: shotC });
     }
+    await page.evaluate(() => {
+      const overlay = document.querySelector('.bgagent-overlay');
+      const chat = overlay.querySelector('.flow-agent-chat');
+      const title = overlay.querySelector('.bgagent-title-capsule') || overlay.querySelector('.bgagent-mobile-title');
+      const pill = overlay.querySelector('.bgagent-status-pill');
+      const capBottom = pill ? pill.getBoundingClientRect().bottom : title.getBoundingClientRect().bottom;
+      const bubbles = [...chat.querySelectorAll('.bubble')].filter((b) => b.getBoundingClientRect().height > 20);
+      const target = bubbles[Math.min(3, bubbles.length - 1)];
+      if (!target) return;
+      const chatRect = chat.getBoundingClientRect();
+      const targetTopContent = target.getBoundingClientRect().top - chatRect.top + chat.scrollTop;
+      chat.scrollTop = Math.max(0, targetTopContent - (capBottom - chatRect.top - 26));
+    });
+    await page.waitForTimeout(160);
+    await page.screenshot({ path: join(SHOTS, `${TAG}-${tag}-${theme}-floating.png`) });
   }
 
   await ctx.close();

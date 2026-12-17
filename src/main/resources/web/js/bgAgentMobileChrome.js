@@ -121,8 +121,8 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     cardTitle.textContent = name;
     cardTitle.hidden = !name;
   };
-  // 标题胶囊 → 状态胶囊（水平居中列）；实时统计小胶囊由 bgAgentPopup 追在
-  // 状态胶囊之后（headingEl 出口，见 api.headingEl）。
+  // 标题胶囊（单行原高度）→ 状态胶囊（水平居中列）；实时读数（diff + token）
+  // 由 bgAgentPopup 注入状态胶囊内部（statusPillEl 出口），同胶囊同一行。
   heading.append(title, pill);
   overlay.appendChild(heading);
 
@@ -275,7 +275,8 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   const api = {
     sheetBody: card, // 摘要条 / bgws 条的挂载锚容器（bgAgentPopup 用）
     sheetAnchor: actions, // 条的插入点（恒在动作区之前；insertBefore 语义）
-    headingEl: heading, // 顶部居中栈（标题 → 状态 → 实时统计小胶囊）
+    headingEl: heading, // 顶部居中栈（标题 → 状态+实时读数胶囊）
+    statusPillEl: pill, // 顶部状态胶囊（bgAgentPopup 把 diff/token 注入同一颗胶囊）
     refresh: (meta) => { if (active && active.overlay === overlay) refresh(meta); },
     tickDuration,
     autoExpandStrip,
