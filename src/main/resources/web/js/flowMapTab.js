@@ -47,9 +47,8 @@ import { toggleHTML, bindToggle, setToggleState } from './toggle.js';
 // 簇落位（FE组件化批次六 2026-09-28）：折叠态 localStorage 持久化助手 →
 // ./flowMap/collapse.js（裁定注释与文件级态 collapsedCache 整态随迁，主体只经
 // 函数面读写）。以下转发保持本文件公共导出面字节稳定，外部 import 方零改动。
-// 🔴 徽章/文案小函数族（nodeFlagKeys/flagBadgesHtml）
-// 原落 ./flowMap/badges.js；合流取 A 侧 #1228 卡面单源钉（本文件已改引 fmNodeCard.js，
-// 见上 :37-:41）——重复的 import/转发两行按「同名单源」删除（两处实现逐字相同）。
+// 🔴 徽章/文案小函数族（nodeFlagKeys/flagBadgesHtml）单源 = fmNodeCard.js
+// （#1228 卡面单源钉，见上 :37-:41；原 ./flowMap/badges.js 已随 #5159 删除）。
 import { collapsedChainIdsOf, persistCollapsed } from './flowMap/collapse.js';
 export { collapsedChainIdsOf };
 

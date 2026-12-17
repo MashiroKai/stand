@@ -12,8 +12,9 @@ import scala.collection.concurrent.TrieMap
 import scala.concurrent.duration.*
 
 /**
- * LoopGuard v2 三期 · 规则守卫灰区裁决腿（作者裁定 ⑤：只覆盖误判最多的三处
- * ——`AgentInstructionWriteGate` / `AskBashGuard` / `BashTool` 警告级灰区）。
+ * LoopGuard v2 三期 · 规则守卫灰区裁决腿（作者裁定 ⑤：只覆盖误判最多的灰区
+ * ——`AgentInstructionWriteGate` / `BashTool` 警告级灰区；`AskBashGuard` 灰区
+ * 已随 2026-12-13 作者裁定退役，2026-12-17 #5159 删）。
  *
  * == Reasoning-blind（方案 §5.2，免疫提示词注入）==
  * 注入面**只有**：当前用户原始指令 + 待检工具名 + 裸入参。剥离主助手解释文本
