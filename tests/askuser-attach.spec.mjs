@@ -193,7 +193,7 @@ test('live AskUser accepts a Unicode screenshot and returns a durable attachment
   expect(body.name).toBe('截屏 11.24.jpg');
   expect(body.path).toContain('/ask-');
   expect(body.sha256).toMatch(/^[a-f0-9]{64}$/);
-  await expect(card.locator('.ask-answer-attach-chip')).toContainText('Attached');
+  await expect(card.locator('.ask-answer-attach-chip')).toHaveAttribute('data-upload-state', 'done');
 });
 
 // ============================================================
@@ -266,9 +266,9 @@ test.describe('Multi-file + send gate', () => {
     await expect(confirm).toBeDisabled(); // 上传中 ⇒ 置灰 + 文案「上传中…」
     await expect(confirm).toContainText('Uploading');
 
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'b.txt' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'b.txt' })).toHaveAttribute('data-upload-state', 'done');
     await expect(confirm).toBeEnabled(); // ≥1 done 件满足零选项卡发送闸
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'a.png' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'a.png' })).toHaveAttribute('data-upload-state', 'done');
 
     // 图片 chip 有 object-url 缩略（img 元素），文件 chip 是 SVG 图标。
     await expect(box.locator('.ask-answer-attach-chip').first().locator('img')).toHaveCount(1);
@@ -325,8 +325,8 @@ test.describe('Multi-file + send gate', () => {
     await expect(box.locator('.ask-answer-attach-chip')).toHaveCount(2);
     await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-1.txt' })).toBeVisible();
     // done 断言钉全链：paste → enqueueFiles（模块级）→ addChip → upload → 完成。
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-2.txt' }).locator('text=Attached')).toBeVisible();
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-1.txt' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-2.txt' })).toHaveAttribute('data-upload-state', 'done');
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'paste-1.txt' })).toHaveAttribute('data-upload-state', 'done');
   });
 
   for (const [code, label] of [
@@ -343,8 +343,8 @@ test.describe('Multi-file + send gate', () => {
       const box = lastCard(page);
       await box.locator('input[type=file]').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
       const chip = box.locator('.ask-answer-attach-chip').first();
-      await expect(chip).toContainText(label);
-      await expect(chip.locator('button', { hasText: 'Retry' })).toBeVisible();
+      await expect(box.locator('.ask-answer-attach-summary')).toContainText(label);
+      await expect(chip.locator('button.att-retry-btn')).toBeVisible();
     });
   }
 
@@ -357,8 +357,8 @@ test.describe('Multi-file + send gate', () => {
       { name: 'bad.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('x') },
     ]);
     const chip = box.locator('.ask-answer-attach-chip').first();
-    await expect(chip.locator('text=Attachments not allowed')).toBeVisible();
-    await expect(chip.locator('button', { hasText: 'Retry' })).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-summary')).toContainText('Attachments not allowed');
+    await expect(chip.locator('button.att-retry-btn')).toBeVisible();
 
     // 失败 chip（无 done 件）⇒ 发送闸不开：钮禁用 + 零作答帧（禁点禁用钮——
     // Playwright 点击禁用件会等满超时，闸语义用 disabled 断言读）。
@@ -368,8 +368,8 @@ test.describe('Multi-file + send gate', () => {
 
     // 重试腿：路由改回成功 → Retry 点击 → chip 转 done ⇒ 闸开。
     await stubUploadOk(page);
-    await chip.locator('button', { hasText: 'Retry' }).click();
-    await expect(chip.locator('text=Attached')).toBeVisible();
+    await chip.locator('button.att-retry-btn').click();
+    await expect(chip).toHaveAttribute('data-upload-state', 'done');
     await expect(lastCard(page).locator('.option-confirm')).toBeEnabled();
   });
 
@@ -386,7 +386,7 @@ test.describe('Multi-file + send gate', () => {
     await box.locator('input[type=file]').setInputFiles([
       { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('n') },
     ]);
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'note.txt' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'note.txt' })).toHaveAttribute('data-upload-state', 'done');
     await expect(confirm).toBeDisabled(); // 选项未答（附件不满足含选项卡的闸）
     await box.locator('.option-btn', { hasText: 'A' }).first().click();
     await expect(confirm).toBeDisabled(); // 选项已答但开放题文本未答
@@ -610,7 +610,7 @@ test.describe('Other free-input attachments — mounts on Other state, rides the
     await box.locator('input[type=file]').setInputFiles([
       { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('n') },
     ]);
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'note.txt' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'note.txt' })).toHaveAttribute('data-upload-state', 'done');
     await expect(confirm).toBeDisabled();
 
     // Other 文本就位 ⇒ 开闸；确认 ⇒ 帧同时带 Other 文本 + 附件引用。
@@ -648,7 +648,7 @@ test.describe('Other free-input attachments — mounts on Other state, rides the
     await box.locator('input[type=file]').setInputFiles([
       { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('png') },
     ]);
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'shot.png' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'shot.png' })).toHaveAttribute('data-upload-state', 'done');
     await box.locator('.option-custom-input').fill('mostly scala');
     await expect(confirm).toBeEnabled();
     await confirm.click();
@@ -674,7 +674,7 @@ test.describe('Other free-input attachments — mounts on Other state, rides the
     await box.locator('input[type=file]').setInputFiles([
       { name: 'evidence.txt', mimeType: 'text/plain', buffer: Buffer.from('e') },
     ]);
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'evidence.txt' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'evidence.txt' })).toHaveAttribute('data-upload-state', 'done');
 
     // 改选预设项（单选腿 Other 自动退选）：区常驻（不藏不销），附件随帧同行。
     await box.locator('.option-btn', { hasText: 'Rust' }).first().click();
@@ -728,7 +728,7 @@ test.describe('375px adaptation + evidence shots', () => {
       { name: 'incident-report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf') },
       { name: 'screenshot.png', mimeType: 'image/png', buffer: Buffer.from('png') },
     ]);
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'screenshot.png' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'screenshot.png' })).toHaveAttribute('data-upload-state', 'done');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     await page.screenshot({ path: join(EVIDENCE, 'ask-attach-desktop-1280.png'), fullPage: false });
@@ -744,7 +744,7 @@ test.describe('375px adaptation + evidence shots', () => {
       { name: 'mobile-log.txt', mimeType: 'text/plain', buffer: Buffer.from('log') },
     ]);
     await expect(box.locator('.ask-answer-attach-chip')).toHaveCount(2);
-    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'mobile-photo.png' }).locator('text=Attached')).toBeVisible();
+    await expect(box.locator('.ask-answer-attach-chip', { hasText: 'mobile-photo.png' })).toHaveAttribute('data-upload-state', 'done');
 
     const m = await page.evaluate(() => {
       const doc = document.documentElement;
