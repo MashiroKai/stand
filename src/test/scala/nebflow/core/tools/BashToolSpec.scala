@@ -186,8 +186,15 @@ class BashToolSpec extends CatsEffectSuite:
         shell.execute("echo t2-ok && (pwd -W 2>/dev/null || pwd)", 10.seconds).map { pr =>
           assertEquals(pr.exitCode, 0, s"合法 cwd 必须照常执行: ${pr.stderr}")
           assert(pr.stdout.contains("t2-ok"), s"命令输出缺失: ${pr.stdout}")
-          assert(normPath(pr.stdout).contains(normPath(realDir)), s"命令必须跑在指定目录: ${pr.stdout}")
-          assertEquals(normPath(pr.cwd), normPath(realDir), s"结果 cwd 必须是指定目录: ${pr.cwd}")
+          // Windows: `pwd -W` may print the 8.3 short alias (D:/STAND-~3/…) while
+          // Java resolves the same dir to its long form (D:/stand-tmp/…) — compare
+          // by file identity instead of path spelling (also covers macOS symlinks).
+          val printedDir = pr.stdout.linesIterator.map(_.trim).find(l => l.nonEmpty && l != "t2-ok").getOrElse("")
+          assert(
+            Files.isSameFile(Paths.get(printedDir), dir),
+            s"命令必须跑在指定目录: ${pr.stdout} (expected $realDir)"
+          )
+          assert(Files.isSameFile(Paths.get(pr.cwd), dir), s"结果 cwd 必须是指定目录: ${pr.cwd} (expected $realDir)")
         }
       }
       .guarantee(ShellSession.destroySession(sid))
