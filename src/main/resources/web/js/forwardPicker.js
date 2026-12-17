@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 /**
  * WeChat-style "Select Chat" ("选择聊天") forward target picker (C-2).
  *
@@ -130,9 +132,9 @@ function renderTargetAvatar(item, size = 40) {
     const wrap = el('div', 'nf-fwd-avatar-fallback');
     wrap.style.width = `${size}px`;
     wrap.style.height = `${size}px`;
-    wrap.innerHTML = item.botSubKind === 'temp'
+    setHtmlTree(wrap, item.botSubKind === 'temp'
       ? '<i data-lucide="message-square"></i>'
-      : '<i data-lucide="bot"></i>';
+      : '<i data-lucide="bot"></i>');
     return wrap;
   }
   if (item.targetKind === 'device') {
@@ -296,7 +298,7 @@ async function executeForward({ sources, target, note, mode = FORWARD_MODE_EACH 
     }
     const ids = payload.refs.map((r) => r && r.source && r.source.messageId).filter(Boolean);
     if (ids.length) {
-      window.dispatchEvent(new CustomEvent('fm-refs-sent', { detail: { messageIds: ids } }));
+      window.dispatchEvent(new CustomEvent(EVENTS.FM_REFS_SENT, { detail: { messageIds: ids } }));
     }
     return;
   }
@@ -716,7 +718,7 @@ export async function openForwardPicker(input) {
     if (item.targetKind === 'bot') {
       const wrap = el('div', 'fm-avatar fm-avatar-40 bot-avatar-wrap');
       if (item.bot) wrap.appendChild(renderBotAvatarNode(item.bot, 40));
-      else wrap.innerHTML = item.botSubKind === 'temp' ? '<i data-lucide="message-square"></i>' : '<i data-lucide="bot"></i>';
+      else setHtmlTree(wrap, item.botSubKind === 'temp' ? '<i data-lucide="message-square"></i>' : '<i data-lucide="bot"></i>');
       col.appendChild(wrap);
       return col;
     }
@@ -725,7 +727,7 @@ export async function openForwardPicker(input) {
   };
 
   const renderList = () => {
-    listWrap.innerHTML = '';
+    setHtmlTree(listWrap, '');
     const q = searchInput.value || '';
     const filtered = filterForwardTargets(allGroups, q);
 

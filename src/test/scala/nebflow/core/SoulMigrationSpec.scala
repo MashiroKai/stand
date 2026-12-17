@@ -47,7 +47,7 @@ class SoulMigrationSpec extends FunSuite:
     MemoryStore.invalidateUserCache()
     MemoryStore.invalidateAgentCache(rootName)
 
-  private def rootName: String = nebflow.actor.RootAgentIdentity.Name
+  private def rootName: String = nebflow.actor.MainBotIdentity.Name
 
   private def seedLegacy(content: String): os.Path =
     val p = home / "agents" / rootName / "memory.md"

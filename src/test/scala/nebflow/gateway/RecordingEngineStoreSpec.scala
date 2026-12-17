@@ -34,7 +34,7 @@ class RecordingEngineStoreSpec extends FunSuite:
       case None => fail(s"bad patch fixture: $json")
 
   private def createOpenAi(
-    endpoint: String = "http://127.0.0.1:8000/v1/audio/transcriptions"
+    endpoint: String = s"http://127.0.0.1:${nebflow.testsupport.TestPort.free()}/v1/audio/transcriptions"
   ): (RecordingEngineConfig, RecordingEngine) =
     val cfg = RecordingEngineConfig.empty
     val (next, eng) = rightOf(
@@ -42,7 +42,7 @@ class RecordingEngineStoreSpec extends FunSuite:
         .createEngine(
           cfg,
           patch(
-            """{"name":"自建转写服务","protocol":"openai","endpoint":"http://127.0.0.1:8000/v1/audio/transcriptions","apiKey":"sk-plain-secret"}"""
+            s"""{"name":"自建转写服务","protocol":"openai","endpoint":"$endpoint","apiKey":"sk-plain-secret"}"""
           ),
           1L
         )

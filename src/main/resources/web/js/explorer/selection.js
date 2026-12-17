@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // explorer.js 拆分(FE组件化批次五 2026-09-28):选择状态族 可复用模块(行为保持)。
 // 原 explorer.js :66-:213 多选自模型段。簇私态 selectedPaths/anchorPath 整态随迁
 // (外部主体仅只读方法调用,不直接赋值);currentDir(:61)/loadingDirs(:64) 属渲染
@@ -132,7 +133,7 @@ function updateSelectionBar() {
     const delBtn = document.createElement('button');
     delBtn.className = 'explorer-selection-delete';
     // ui-status-redesign（S10 / 盘点 #47）：字转常规色，行首 trash-2 红图标承载。
-    delBtn.innerHTML = statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('explorer.delete'));
+    setHtmlTree(delBtn, statusIcon('trash-2', 12, 'st-err') + escapeHtml(t('explorer.delete')));
     delBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       deleteSelected();

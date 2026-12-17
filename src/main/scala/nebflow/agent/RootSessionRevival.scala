@@ -2,7 +2,7 @@ package nebflow.agent
 
 import cats.effect.IO
 import cats.syntax.all.*
-import nebflow.actor.{ActorRef, AgentCommand, RootAgentIdentity}
+import nebflow.actor.{ActorRef, AgentCommand, MainBotIdentity}
 import nebflow.core.{RestartNotice, ResumeHandoff, SessionStore}
 import nebflow.shared.{Defaults, Message, NebflowLogger}
 
@@ -192,7 +192,7 @@ object RootSessionRevival:
    * （bot 会话仍在池内——收尾与「留人工」计数要看它，只是不进自动续跑集）。
    */
   private def pool(deps: Deps, nowMs: Long): IO[List[PoolItem]] =
-    val indexed = deps.sessionStore.listSessionsByAgent(RootAgentIdentity.Name).flatMap { sessions =>
+    val indexed = deps.sessionStore.listSessionsByAgent(MainBotIdentity.Name).flatMap { sessions =>
       val fresh = sessions
         .filter(meta => nowMs - meta.updatedAt <= Defaults.RootResumeMaxAgeMs)
         .filterNot(meta => meta.sessionKind.exists(_.trim.equalsIgnoreCase("temp")))

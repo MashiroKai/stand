@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/image.js — Image viewer (/api/nf-file) with pan & zoom.
 // Zoom: transform scale on the <img> (layout-free), wheel/keys/toolbar via the
 // shared viewers/zoom.js engine; pan via pointer drag.
@@ -310,7 +311,7 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
   };
   img.onload = () => {
     if (!pane.isConnected) return;  // tab closed while the image was loading
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     pane.classList.remove('scrollable'); // zoom/pan viewport manages its own overflow
 
     const wrap = document.createElement('div');
@@ -425,7 +426,7 @@ async function viewImage(pane, { absPath, fileName, size, objectUrl, device, rem
       const hand = document.createElement('button');
       hand.type = 'button';
       hand.className = 'canvas-button canvas-zoom-btn canvas-pan-toggle';
-      hand.innerHTML = '<i data-lucide="hand"></i>';
+      setHtmlTree(hand, '<i data-lucide="hand"></i>');
       hand.title = t('canvas.pan');
       hand.setAttribute('aria-label', t('canvas.pan'));
       hand.classList.toggle('is-on', panEnabled);

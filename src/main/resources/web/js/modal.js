@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // modal.js — Modal dialog management: new session, delete session
 // (The agent editor modal was retired 2026-09-06 with the panel capability
 // sections — per-agent editing lives in the Canvas detail tab, agentManager.js.)
@@ -463,7 +464,7 @@ export function showToast(message, type = 'error', opts = {}) {
   const icon = document.createElement('span');
   icon.className = 'nebflow-toast-icon';
   icon.setAttribute('aria-hidden', 'true');
-  icon.innerHTML = statusIcon(TOAST_ICONS[kind], 15);
+  setHtmlTree(icon, statusIcon(TOAST_ICONS[kind], 15));
   const msg = document.createElement('span');
   msg.className = 'nebflow-toast-msg';
   msg.textContent = msgText;

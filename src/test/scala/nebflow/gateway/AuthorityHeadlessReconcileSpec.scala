@@ -13,7 +13,7 @@ final class AuthorityHeadlessReconcileSpec extends FunSuite:
     val ex = intercept[IllegalStateException] {
       GatewayMain.reconcileSameHomeHeadless(
         pids = List(1001L),
-        dataRoot = "/Users/test/.stand",
+        dataRoot = "/tmp/test/.stand",
         listeningPortsOf = _ => List(6139),
         isAlive = _ => true,
         destroy = pid => destroyed += pid,
@@ -37,7 +37,7 @@ final class AuthorityHeadlessReconcileSpec extends FunSuite:
     val forced = ListBuffer.empty[Long]
     GatewayMain.reconcileSameHomeHeadless(
       pids = List(2002L),
-      dataRoot = "/Users/test/.stand",
+      dataRoot = "/tmp/test/.stand",
       listeningPortsOf = _ => Nil,
       isAlive = _ =>
         checks += 1
@@ -60,7 +60,7 @@ final class AuthorityHeadlessReconcileSpec extends FunSuite:
     val warns = ListBuffer.empty[String]
     GatewayMain.reconcileSameHomeHeadless(
       pids = List(3003L),
-      dataRoot = "/Users/test/.stand",
+      dataRoot = "/tmp/test/.stand",
       listeningPortsOf = _ => Nil,
       isAlive = _ => alive,
       destroy = pid =>
@@ -85,7 +85,7 @@ final class AuthorityHeadlessReconcileSpec extends FunSuite:
     val forced = ListBuffer.empty[Long]
     GatewayMain.reconcileSameHomeHeadless(
       pids = List(4004L),
-      dataRoot = "/Users/test/.stand",
+      dataRoot = "/tmp/test/.stand",
       listeningPortsOf = _ => Nil,
       isAlive = _ => alive,
       destroy = pid => destroyed += pid,
@@ -109,7 +109,7 @@ final class AuthorityHeadlessReconcileSpec extends FunSuite:
     val ex = intercept[IllegalStateException] {
       GatewayMain.reconcileSameHomeHeadless(
         pids = List(5005L),
-        dataRoot = "/Users/test/.stand",
+        dataRoot = "/tmp/test/.stand",
         listeningPortsOf = _ =>
           portChecks += 1
           if portChecks == 1 then Nil else List(6138)

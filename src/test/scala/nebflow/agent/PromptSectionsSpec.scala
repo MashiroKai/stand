@@ -338,7 +338,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Mounted Projects section injected for root agent with a non-empty list"):
     val ctx = PromptContext(
-      isRootAgent = true,
+      isMainBot = true,
       mountedProjectsText = "- nebflow: Scala version\n- voice-recognition-test: STT"
     )
     val blocks = buildConditionalBlocks(ctx)
@@ -348,15 +348,15 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Mounted Projects section still injected for root agent when the list is the empty placeholder"):
     // Empty list must be explicitly presented ("当前无挂载项目"), not silently dropped.
-    val ctx = PromptContext(isRootAgent = true, mountedProjectsText = MountedProjectList.EmptyText)
+    val ctx = PromptContext(isMainBot = true, mountedProjectsText = MountedProjectList.EmptyText)
     val blocks = buildConditionalBlocks(ctx)
     assert(blocks.contains("# Mounted Projects"))
     assert(blocks.contains(MountedProjectList.EmptyText))
 
   test("Mounted Projects section NOT injected for non-root agents (dispatcher/node/temp sessions)"):
     for ctx <- List(
-        PromptContext(isRootAgent = false, mountedProjectsText = "- nebflow: Scala version"),
-        PromptContext(isRootAgent = false, isTempSession = true, mountedProjectsText = "- nebflow: Scala version")
+        PromptContext(isMainBot = false, mountedProjectsText = "- nebflow: Scala version"),
+        PromptContext(isMainBot = false, isTempSession = true, mountedProjectsText = "- nebflow: Scala version")
       )
     do
       val blocks = buildConditionalBlocks(ctx)
@@ -391,7 +391,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Mounted Projects section injects ReadOnlyBoundaryRule iff [只读] is present"):
     val roCtx = PromptContext(
-      isRootAgent = true,
+      isMainBot = true,
       mountedProjectsText = "- zeta-rw (local): /ws/zeta-rw\n- alpha-ro (local): /ws/alpha-ro [只读]"
     )
     val roBlocks = buildConditionalBlocks(roCtx)
@@ -399,7 +399,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     assert(roBlocks.contains("严禁"))
 
     val rwOnlyCtx = PromptContext(
-      isRootAgent = true,
+      isMainBot = true,
       mountedProjectsText = "- zeta-rw (local): /ws/zeta-rw"
     )
     val rwOnlyBlocks = buildConditionalBlocks(rwOnlyCtx)
@@ -413,7 +413,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("root prompt carries no report discipline section (order-375 deleted)"):
     withIsolatedDataRoot {
-      val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
+      val blocks = buildConditionalBlocks(PromptContext(isMainBot = true))
       assert(!blocks.contains("── Report discipline ──"), "the report discipline section is gone from root")
       assert(!blocks.contains("<report>"), "no block teaches the retired paired tag")
     }
@@ -423,13 +423,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       val blocks = buildConditionalBlocks(PromptContext(isTempSession = true))
       assert(!blocks.contains("── Report discipline ──"), "the report discipline section is gone from temp")
       assert(!blocks.contains("<report>"), "no block teaches the retired paired tag")
-      assert(!blocks.contains("## Routing discipline (root agent)"), "root-only routing discipline stays root-only")
+      assert(!blocks.contains("## Routing discipline (bot agent)"), "main-bot routing discipline stays main-bot-only")
     }
 
   test("joined root prompt carries no report discipline and the Voice guidance is the visualization advice"):
     withIsolatedDataRoot {
       val base = nebflow.core.entity.BuiltinAgents.entry("Nebula").map(_.systemPrompt).getOrElse("")
-      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isRootAgent = true)))
+      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isMainBot = true)))
       assert(!joined.contains("── Report discipline ──"), "order-375 section is not in the assembly")
       assert(!joined.contains("<report>...</report>"), "the retired paired tag is not taught")
       assert(!joined.contains("<details><summary>过程</summary>"), "the process-details line is retired")
@@ -451,7 +451,7 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("assembled root prompt teaches no `<voice>` block while voice teaching is parked"):
     withIsolatedDataRoot {
       val base = nebflow.core.entity.BuiltinAgents.entry("Nebula").map(_.systemPrompt).getOrElse("")
-      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isRootAgent = true)))
+      val joined = PromptSections.assembleSystemPrompt(base, buildConditionalBlocks(PromptContext(isMainBot = true)))
       assert(!joined.contains("## Voice Output"), s"order-500 段不得出现在组装结果里：$joined")
       assert(!joined.contains("<voice></voice>"), "组装结果不得教 `<voice></voice>` 标签")
       assert(!joined.contains("played as audio, stripped from the display"), "教段判据句不得出现")
@@ -519,7 +519,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         ),
         MountedProjectList.MountedProjectEntry(
           name = "ios-app",
-          workspace = "/Users/kai/ios-app",
+          workspace = "/tmp/kai/ios-app",
           deviceDisplay = "MacBook",
           platform = Some("macos"),
           description = None
@@ -535,7 +535,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     )
     assertEquals(
       lines,
-      "- ios-app (MacBook · macos): /Users/kai/ios-app\n" +
+      "- ios-app (MacBook · macos): /tmp/kai/ios-app\n" +
         "- legacy (linux-box): /srv/legacy — 遗留服务\n" +
         "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand — 主仓"
     )
@@ -552,7 +552,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("SendMessage scope section injected for root agent (order 376, verbatim SendMessageScopeRule)"):
     withIsolatedDataRoot {
-      val ctx = PromptContext(isRootAgent = true)
+      val ctx = PromptContext(isMainBot = true)
       val blocks = buildConditionalBlocks(ctx)
       assert(
         blocks.contains(nebflow.shared.Defaults.SendMessageScopeRule),
@@ -561,19 +561,19 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(blocks.contains("── SendMessage scope ──"), "section body is the scope-rule text")
       // 段序钉：必须排在 order-370 根路由纪律段之后（PR B 删除了 375 report 段）
       assert(
-        blocks.indexOf("## Routing discipline (root agent)") < blocks.indexOf("── SendMessage scope ──"),
+        blocks.indexOf("## Routing discipline (bot agent)") < blocks.indexOf("── SendMessage scope ──"),
         "SendMessage scope section must follow the root routing discipline section (order 376 > 370)"
       )
     }
 
   test("SendMessage scope section NOT injected for non-root agents (dispatcher/node sessions)"):
     withIsolatedDataRoot {
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       assert(
         !dispatcher.contains(nebflow.shared.Defaults.SendMessageScopeRule),
         "dispatcher/node sessions carry no SendMessage tool at all — the root-only section must not leak"
       )
-      val nodeCtx = PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
+      val nodeCtx = PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
       val node = buildConditionalBlocks(nodeCtx)
       assert(
         !node.contains(nebflow.shared.Defaults.SendMessageScopeRule),
@@ -590,10 +590,10 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Secrets discipline section injected for EVERY agent session (order 377, always, verbatim SecretsRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val root = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       val node = buildConditionalBlocks(
-        PromptContext(isRootAgent = false, availableTools = Set("NodeEdit"))
+        PromptContext(isMainBot = false, availableTools = Set("NodeEdit"))
       )
       for (who, blocks) <- Seq("root" -> root, "dispatcher" -> dispatcher, "node" -> node) do
         assert(
@@ -617,7 +617,7 @@ class PromptSectionsSpec extends munit.FunSuite:
     val sec = s377.head
     assert(sec.shouldInclude(PromptContext()), "always: included on the minimal context")
     assert(
-      sec.shouldInclude(PromptContext(isRootAgent = true, voiceEnabled = false)),
+      sec.shouldInclude(PromptContext(isMainBot = true, voiceEnabled = false)),
       "always: included on any context"
     )
     assertEquals(sec.render(PromptContext()), nebflow.shared.Defaults.SecretsRule, "static body = the constant")
@@ -630,8 +630,8 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Msg quote doctrine section injected for EVERY agent session (order 378, always, verbatim MsgQuoteRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val root = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       for (who, blocks) <- Seq("root" -> root, "dispatcher" -> dispatcher) do
         assert(
           blocks.contains(nebflow.shared.Defaults.MsgQuoteRule),
@@ -689,8 +689,8 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("Time discipline section injected for EVERY agent session (order 379, always, verbatim TimeDisciplineRule)"):
     withIsolatedDataRoot {
-      val root = buildConditionalBlocks(PromptContext(isRootAgent = true))
-      val dispatcher = buildConditionalBlocks(PromptContext(isRootAgent = false))
+      val root = buildConditionalBlocks(PromptContext(isMainBot = true))
+      val dispatcher = buildConditionalBlocks(PromptContext(isMainBot = false))
       val child = buildConditionalBlocks(PromptContext(depth = 1))
       for (who, blocks) <- Seq("root" -> root, "dispatcher" -> dispatcher, "child" -> child) do
         assert(
@@ -777,7 +777,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       assertEquals(sec.render(PromptContext()), PromptSections.traceSection, "render 不依赖 PromptContext")
       assertEquals(
         sec.content,
-        sec.render(PromptContext(agentCategory = "team", isRootAgent = true, voiceEnabled = false)),
+        sec.render(PromptContext(agentCategory = "team", isMainBot = true, voiceEnabled = false)),
         "任意上下文渲染结果相同 ⇒ 无动态字段"
       )
     }
@@ -870,7 +870,7 @@ class PromptSectionsSpec extends munit.FunSuite:
         ),
         MountedProjectList.entryFor(
           name = "ios-app",
-          workspace = "/Users/kai/ios-app",
+          workspace = "/tmp/kai/ios-app",
           rawDevice = "mac-1",
           isLocal = false,
           deviceNameOf = Map("mac-1" -> "M4-MacBook").get,
@@ -883,13 +883,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       val selfName =
         nebflow.core.project.ProjectStore.displayDevice("self", Map("dev-self" -> "DESKTOP-SPE3UDA").get).trim
       // 本机 Windows 项目：设备名 + 平台 + 绝对路径齐备
-      assert(text.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), text)
+      assert(text.contains("- ios-app (M4-MacBook · macos): /tmp/kai/ios-app"), text)
       // 远端 macOS 项目：平台取自名册、路径为设备盘绝对路径
       assert(text.contains(s"- stand ($selfName · windows): D:\\stand\\stand — 引擎主仓"), text)
       // 段装配面（根会话）：`# Mounted Projects` 头 + 上述各行
-      val blocks = buildConditionalBlocks(PromptContext(isRootAgent = true, mountedProjectsText = text))
+      val blocks = buildConditionalBlocks(PromptContext(isMainBot = true, mountedProjectsText = text))
       assert(blocks.contains("# Mounted Projects"), blocks)
-      assert(blocks.contains("- ios-app (M4-MacBook · macos): /Users/kai/ios-app"), blocks)
+      assert(blocks.contains("- ios-app (M4-MacBook · macos): /tmp/kai/ios-app"), blocks)
       // systemStable 字节级稳定：同一输入两次渲染完全相同（前缀缓存红线）
       assertEquals(MountedProjectList.renderLinesWithLocation(entries), text)
     }
@@ -918,13 +918,13 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("4a: macOS delegate target renders macOS facts and POSIX path convention (no host Windows leaks)"):
     withIsolatedDataRoot {
-      val macBinding = bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget)
+      val macBinding = bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget)
       val blocks = buildConditionalBlocks(PromptContext(projectBinding = Some(macBinding)))
       assert(blocks.contains("- Device: M4-MacBook"), blocks)
       assert(blocks.contains("- Platform: macos"), blocks)
       assert(blocks.contains("- OS: Darwin 24.0"), blocks)
       assert(blocks.contains("- Shell: bash 5.2"), blocks)
-      assert(blocks.contains("- Project root: /Users/kai/ios-app"), blocks)
+      assert(blocks.contains("- Project root: /tmp/kai/ios-app"), blocks)
       assert(blocks.contains("`/` 开头的绝对路径，无盘符"), blocks)
       assert(!blocks.contains("D:\\"), s"no Windows drive letter: $blocks")
       assert(!blocks.contains("MINGW"), s"no MINGW: $blocks")
@@ -952,7 +952,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       os.write.over(envDir / "prompt.md", "## Environment\n\nHOST_WINDOWS_LEAK D:\\host")
       val blocks = buildConditionalBlocks(
         PromptContext(projectBinding =
-          Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget))
+          Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget))
         )
       )
       assert(blocks.contains("- Platform: macos"), blocks)
@@ -970,9 +970,9 @@ class PromptSectionsSpec extends munit.FunSuite:
         )
       // 子会话被派到 macOS 设备：继承的是「自己那份」绑定，环境栏必须按它重算
       val childCtx = PromptContext(
-        projectBinding = Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/Users/kai/ios-app", macTarget)),
-        projectRoot = Some("/Users/kai/ios-app"),
-        sessionCwd = Some("/Users/kai/ios-app")
+        projectBinding = Some(bindingFor("ios-app", "mac-1", "M4-MacBook", "/tmp/kai/ios-app", macTarget)),
+        projectRoot = Some("/tmp/kai/ios-app"),
+        sessionCwd = Some("/tmp/kai/ios-app")
       )
       val parentEnv = envInfoSection(parentCtx)
       val childEnv = envInfoSection(childCtx)
@@ -997,7 +997,7 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("red-line: systemStable assembly stays byte-identical across ordinary turns (prefix cache intact)"):
     withIsolatedDataRoot {
       val ctx = PromptContext(
-        isRootAgent = true,
+        isMainBot = true,
         mountedProjectsText = "- stand (DESKTOP-SPE3UDA · windows): D:\\stand\\stand",
         targetEnvironment = Some(winTarget),
         sessionCwd = Some("D:\\stand\\stand")
@@ -1010,7 +1010,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("AskUserHardRule (order 383) is injected for all user-facing bot sessions and excluded for background workers"):
     withIsolatedDataRoot {
-      val rootBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true))
+      val rootBlocks = buildConditionalBlocks(PromptContext(isMainBot = true))
       val botBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("AskUserQuestion", "Pop")))
       val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true))
       val standaloneBlocks = buildConditionalBlocks(PromptContext(availableTools = Set("Read", "AskUserQuestion")))
@@ -1055,7 +1055,7 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!blocks.contains("# Mounted Projects"), blocks)
       assert(!blocks.contains("PsCubeProj"), blocks)
       assert(
-        !buildConditionalBlocks(PromptContext(isTempSession = false, isRootAgent = false)).contains(
+        !buildConditionalBlocks(PromptContext(isTempSession = false, isMainBot = false)).contains(
           "Temporary Session Scope & Bot Handoff"
         )
       )
@@ -1063,7 +1063,7 @@ class PromptSectionsSpec extends munit.FunSuite:
 
   test("bot session receives bidirectional handoff reporting obligations while non-bot sessions do not"):
     withIsolatedDataRoot {
-      val botBlocks = buildConditionalBlocks(PromptContext(isBotSession = true, isRootAgent = true))
+      val botBlocks = buildConditionalBlocks(PromptContext(isBotSession = true, isMainBot = true))
       assert(botBlocks.contains("转交任务回报义务"), botBlocks)
       assert(botBlocks.contains("replyTo"), botBlocks)
       assert(botBlocks.contains("禁止静默执行"), botBlocks)
@@ -1075,13 +1075,13 @@ class PromptSectionsSpec extends munit.FunSuite:
       val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isBotSession = false))
       assert(!tempBlocks.contains("转交任务回报义务"), tempBlocks)
 
-      val rootOnlyBlocks = buildConditionalBlocks(PromptContext(isRootAgent = true, isBotSession = false))
+      val rootOnlyBlocks = buildConditionalBlocks(PromptContext(isMainBot = true, isBotSession = false))
       assert(!rootOnlyBlocks.contains("转交任务回报义务"), rootOnlyBlocks)
     }
 
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {
-      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isRootAgent = false))
+      val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isMainBot = false))
       assert(tempBlocks.contains("Default Plain Visual Output"), tempBlocks)
       assert(tempBlocks.contains("uicard"), tempBlocks)
       assert(tempBlocks.contains("mermaid"), tempBlocks)

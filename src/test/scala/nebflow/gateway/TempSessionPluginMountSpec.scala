@@ -353,7 +353,7 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
       PromptSections.PromptContext(
         availableTools = allowed,
         agentName = BotIdentityResolver.TempSessionAgentName,
-        isRootAgent = false,
+        isMainBot = false,
         isTempSession = true
       )
     )
@@ -471,5 +471,5 @@ class TempSessionPluginMountSpec extends CatsEffectSuite:
     )
     val normalDef = mkDef("project-dispatcher")
     val normalAllowed = TempSessionProbe.allowed(normalDef, tempSession = false, sessionId = None)
-    assert(normalAllowed.contains("request_plugin_mount"))
+    assert(!normalAllowed.contains("request_plugin_mount"), "挂载请求工具已随去 root 化批删除")
     assert(!normalAllowed.contains("Card"))

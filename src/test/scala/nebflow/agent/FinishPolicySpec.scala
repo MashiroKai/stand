@@ -1,7 +1,7 @@
 package nebflow.agent
 
 import munit.FunSuite
-import nebflow.actor.{AgentCommand, ActorRef, AgentDef, RootAgentIdentity}
+import nebflow.actor.{AgentCommand, ActorRef, AgentDef, MainBotIdentity}
 
 /**
  * A1 spec（design §1/§2）：执行面身份判据 —— 只有 delegate 会话、阻塞型 Subagent 子会话、
@@ -17,7 +17,7 @@ class FinishPolicySpec extends FunSuite:
   private val parentRef = null.asInstanceOf[ActorRef[AgentCommand]]
   private val delegateDef = AgentDef(name = "stand", description = "delegate", tools = Nil, systemPrompt = "")
   private val otherDef = AgentDef(name = "reviewer", description = "an agent", tools = Nil, systemPrompt = "")
-  private val rootDef = AgentDef(name = RootAgentIdentity.Name, description = "root", tools = Nil, systemPrompt = "")
+  private val rootDef = AgentDef(name = MainBotIdentity.Name, description = "root", tools = Nil, systemPrompt = "")
 
   /** (label, agentDef, depth, parentRef, sessionId, isFlowNode, temp, ask, expected) */
   private def table: List[

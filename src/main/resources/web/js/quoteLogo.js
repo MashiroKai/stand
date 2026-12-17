@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // quoteLogo.js — 「引用牌类型图标」的唯一来源。
 //
 // 为什么单独一个模块：引用牌落在**两处**（气泡上方 `.msg-quote-block` 的
@@ -132,7 +133,7 @@ export function quoteTypeIcon(spec, hostClass) {
       box.appendChild(img);
       box.classList.add('is-thumb');
     } else {
-      box.innerHTML = QUOTE_LOGO_IMAGE;   // 历史腿无 preview ⇒ 图片字形
+      setHtmlTree(box, QUOTE_LOGO_IMAGE);   // 历史腿无 preview ⇒ 图片字形
       box.classList.add('is-glyph');
     }
     return box;
@@ -146,7 +147,7 @@ export function quoteTypeIcon(spec, hostClass) {
     box.dataset.fcCls = style.cls;
     return box;
   }
-  box.innerHTML = quoteEntryIcon();     // 文字 = 引用入口图标（与 footer 键同源同形）
+  setHtmlTree(box, quoteEntryIcon());     // 文字 = 引用入口图标（与 footer 键同源同形）
   box.classList.add('is-glyph');
   return box;
 }

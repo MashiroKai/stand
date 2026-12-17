@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // flowAgentPopup.js — Mini session viewer for flow agents.
 //
 // Each flow agent session gets a ChatView instance that renders exactly
@@ -504,7 +505,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
   if (entry.view.dirtyWhileHidden) {
     entry.view.dirtyWhileHidden = false;
     entry.view.resetStream();
-    entry.container.innerHTML = '';
+    setHtmlTree(entry.container, '');
     entry.historyLoaded = false;
     const sid = entry.view.sessionId;
     if (state.sessionTexts[sid]) entry.view.stream.aiText = state.sessionTexts[sid];
@@ -521,7 +522,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
   // it with the scroll.
   const mountEl = document.body;
 
-  popupOverlay.innerHTML = `
+  setHtmlTree(popupOverlay, `
     <div class="flow-agent-modal">
       <div class="flow-agent-header">
         ${isMobileLayer() ? '' : `<button type="button" class="flow-agent-close ds-close-btn ui-close-btn nf-glass" id="flow-agent-close" aria-label="${esc(t('modal.close'))}" title="${esc(t('modal.close'))}">${nfIconHtml('delete', 12)}</button>`}
@@ -536,7 +537,7 @@ export function openStepPopup(stepId, nodeLabel, agentName, flowName, nodeSessio
         <span class="fa-manage-slot"></span>
       </div>
     </div>
-  `;
+  `);
   // 3(d) 按钮去重（panel-language 批 2026-11-06）：头部 ✕ 建不建由上一行模板内联
   // 守卫分档 —— 手机层返回键在（下方 mobileSheetBack 注入 .mfs-back）⇒ ✕ 不建
   // （作者令「已经有返回键了，就不要再放叉号键（X）」）；桌面层无返回键 ⇒ ✕ 保留。
@@ -641,7 +642,7 @@ function renderModelBadge() {
   const html = modelBadgeHtml(current, cfg.preferred);
   if (html === lastModelBadgeHtml) return; // unchanged — no DOM write
   lastModelBadgeHtml = html;
-  el.innerHTML = html;
+  setHtmlTree(el, html);
 }
 
 /** Fetch agent model config and render a badge in the popup header. */
@@ -849,7 +850,7 @@ export function handleFlowAgentHistory(msg) {
   const isInitialLoad = view.pagination.pendingInitialLoad;
   if (isInitialLoad) {
     view.pagination.pendingInitialLoad = false;
-    entry.container.innerHTML = '';
+    setHtmlTree(entry.container, '');
     view.pagination.offset = msg.offset;
     view.pagination.total = msg.total;
     view.pagination.hasMore = msg.hasMore;
@@ -883,7 +884,7 @@ function updateFooterStatus(entry) {
         // Error family: reason short text (重试中 / 等恢复 / 等待上级决策).
         const escTxt = errorTileText(entry.meta);
         // Show the title icon + short reason (no HH:mm — it's not a schedule wait).
-        taskEl.innerHTML = `${errorIcon(entry.meta.freezeReason, 'error-icon')}<span class="fa-task-text">${escTxt}</span>`;
+        setHtmlTree(taskEl, `${errorIcon(entry.meta.freezeReason, 'error-icon')}<span class="fa-task-text">${escTxt}</span>`);
       } else {
         // Frozen tile: "已冻结 · HH:mm 恢复" — resumeAt epoch → local HH:mm
         const at = entry.meta.frozenResumeAt;
@@ -904,7 +905,7 @@ function updateFooterStatus(entry) {
           : entry.meta.stuck.action === 'failed'
             ? t('manage.stuckFailed')
             : t('manage.stuck', { secs: entry.meta.stuck.idleSecs ?? '' });
-      taskEl.innerHTML = `${statusIcon('timer-off', 11, 'st-err')}<span class="fa-task-text">${esc(stuckTxt)}</span>`;
+      setHtmlTree(taskEl, `${statusIcon('timer-off', 11, 'st-err')}<span class="fa-task-text">${esc(stuckTxt)}</span>`);
     } else {
       taskEl.textContent = entry.meta.task || 'Session';
     }

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // permDetail.js — 审批卡的**唯一**事实渲染点（危险类型 / 完整调用信息 / 作用域）。
 //
 // 报障（作者 2026-11-19 17:30 实拍）：控制台的 delegate 审批卡只有
@@ -360,7 +361,7 @@ export function renderPermDetail(host, detail, t, opts = {}) {
         // 返回 null（无 `@@` 头：Edit 载荷兜底腿、旧引擎）⇒ 逐字纯文本，契约不破。
         const formatted = formatDiff(diffText);
         const innerHtml = formatted ? formatDiffInner(formatted) : null;
-        if (innerHtml !== null) pre.innerHTML = innerHtml;
+        if (innerHtml !== null) setHtmlTree(pre, innerHtml);
         else pre.textContent = diffText;
         pre.tabIndex = 0;
         pre.setAttribute('aria-label', title.textContent);

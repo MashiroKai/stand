@@ -31,14 +31,19 @@ const migSrc = readFileSync(MIG_SRC, 'utf8');
 const REQUIRED = ['general', 'advanced', 'about'];
 const EXPECTED_MIN = 4;
 
-// ── 取 renderSettings 的模板串（content.innerHTML = ` ... `;）──────────────
-const start = src.indexOf('content.innerHTML = `');
+// ── 取 renderSettings 的模板串（R5 迁移后 = setHtmlTree(content, ` ... `)；旧 innerHTML 形态亦认）──
+const start = Math.max(
+  src.lastIndexOf('setHtmlTree(content, `'),
+  src.lastIndexOf('content.innerHTML = `'),
+);
 const rules = [];
 if (start < 0) {
   rules.push(['template-literal-anchor found', false]);
 } else {
-  const end = src.indexOf('`;', start);
-  const tpl = src.slice(start, end);
+  const endCandidates = [src.indexOf('`);', start), src.indexOf('`;', start)]
+    .filter((i) => i >= 0);
+  const end = endCandidates.length ? Math.min(...endCandidates) : -1;
+  const tpl = end >= 0 ? src.slice(start, end) : '';
 
   // 逐分区切块：<section class="sp-panel-group" data-panel-group="X"> …
   const chunks = tpl.split('<section class="sp-panel-group"').slice(1);

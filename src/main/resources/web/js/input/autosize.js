@@ -1,3 +1,4 @@
+import { EVENTS } from '../events.js';
 // input/autosize.js — 输入框自适应行高 + 程序化写值的**叶子**模块（无 import）。
 //
 // 为什么独立成叶子：`chatView.js`（草稿恢复）需要 setComposerText，而 composer.js
@@ -163,6 +164,6 @@ export function setComposerText(input, text, opts = {}) {
   // 落点定了之后再锚一次：上面那次量高用的是「写值前」的光标位置。
   growComposerInput(input, opts.max ?? COMPOSER_MAX_PX, { measure: false });
   // 通知附着胶囊 / 补全弹层等监听者同步当前值（保持本模块零 import 叶子契约）。
-  input.dispatchEvent(new CustomEvent('composer-text-set'));
+  input.dispatchEvent(new CustomEvent(EVENTS.COMPOSER_TEXT_SET));
   return true;
 }

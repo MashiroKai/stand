@@ -505,7 +505,7 @@ final class LiveSessionRegistrySpec extends FunSuite:
     val reg = new LiveSessionRegistry(now = () => 2_000_000L)
     val pageA = "b1:tab-a"
     val pageB = "b1:tab-b"
-    for (k <- List(pageA, pageB)) {
+    for k <- List(pageA, pageB) do
       reg.registerTarget(
         "owner-a",
         "sess-1",
@@ -518,7 +518,6 @@ final class LiveSessionRegistrySpec extends FunSuite:
         canTakeover = false,
         touchActive = false
       )
-    }
     // 浏览器动词开始：按前缀刷新该浏览器会话的所有页签（一次调用命中 2 槽，不新增条目）
     assertEquals(reg.touchByPrefix(LiveKind.Bu, "sess-1", "local", "b1:"), 2)
     val view = reg.liveViewForOwner("owner-a", Some(Set("sess-1")))

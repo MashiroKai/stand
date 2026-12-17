@@ -12,7 +12,7 @@ import nebflow.shared.PathUtil
  * 生效，无需重启）。
  *
  * 作用域由谓词门共同决定（缺一不可，见 AgentPingpong.gateOpen）：
- *   `RootAgentIdentity.isRootAgent(agentDef, depth) && PingpongConfig.enabled`
+ *   `MainBotIdentity.isMainBot(agentDef, depth) && PingpongConfig.enabled`
  * —— 谓词假的一切会话（dispatcher / node / delegate / kernel / team / social /
  * standalone 非 Nebula 根会话）走原路径逐字节不变（spec §G1）。
  *

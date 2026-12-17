@@ -72,7 +72,7 @@
       "requirement": "CAE-REQ-103",
       "scenario": "CAE-SCN-105",
       "implementation": [
-        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/core/tools/BotHandoff.scala",
         "src/main/scala/nebflow/core/AgentRuntimePort.scala",
         "src/main/scala/nebflow/gateway/WebSocketRoutes.scala",
         "src/main/resources/web/js/askDock.js",
@@ -93,7 +93,7 @@
       "requirement": "CAE-REQ-103",
       "scenario": "CAE-SCN-106",
       "implementation": [
-        "src/main/scala/nebflow/core/tools/HandoffToBotTool.scala",
+        "src/main/scala/nebflow/core/tools/BotHandoff.scala",
         "src/main/scala/nebflow/core/AgentRuntimePort.scala",
         "src/main/scala/nebflow/core/ask/AskSessions.scala"
       ],

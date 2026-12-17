@@ -1,3 +1,4 @@
+import { EVENTS } from './events.js';
 // diffEditReview.js — Canvas document inline diff edit review (canvas-ask-temp-session 2a).
 //
 // Backend `diff_edit` never writes the document: it returns diff blocks + a review id
@@ -212,7 +213,7 @@ async function mountReview(sid) {
   if (reviews.get(sid) !== review) return;
   if (!pane) {
     // Document tab is not open yet — open it at the reviewed path.
-    window.dispatchEvent(new CustomEvent('workspace-open-item', {
+    window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
       detail: {
         id: `file:${review.path}`,
         title: review.fileName || review.path,

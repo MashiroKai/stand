@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // chat.js 拆分(FE组件化批次三 2026-09-27):pop-artifact 三件套 可复用模块(行为保持)。
 import { escapeHtml, localizeToolLabel, localizeToolSummary } from '../utils.js';
 // Pop 族合流（A 侧 pop-upgrade 批单源化，chat.js:98 同口径）：判据与开面**唯一**
@@ -29,8 +30,8 @@ export function applyPopCard(card, label, summary, inputJson, isError) {
   const labelHtml = escapeHtml(popLabelParts[0]) + ' &mdash; ' + summaryHtml
     + (popLabelParts.length > 1 ? '<br><span class="tool-detail">' + escapeHtml(popLabelParts[1]) + '</span>' : '');
   card.classList.add('pop-tool-card');
-  card.innerHTML = '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
-    '<div class="content"><div class="label">' + labelHtml + '</div></div>';
+  setHtmlTree(card, '<span class="icon ' + (isError ? 'err' : 'ok') + '">' + icon + '</span>' +
+    '<div class="content"><div class="label">' + labelHtml + '</div></div>');
   if (popFilePath) {
     // 跨机 Pop 批：远端引用对象（art.device 在场）把来源身份交给唯一开面 ——
     // 此入口没有 pickup 路径，占位页签以来源路径为身份，应答后由

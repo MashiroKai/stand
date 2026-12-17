@@ -17,7 +17,7 @@
   结构图（彩色区块 + 引线 + 虚线分组容器）= `python3 skills/core/scripts/arch-diagram.py`。
 - **词条走 CLI，本包不提供 MCP 工具**：本包只有 skills、无 `mcp.json`（`stand plugin list`
   的 `mcp:` 列为 `-`），挂载后不会多出工具——这是协议事实。词条能力在
-  `stand terms`（`rebuild|list|show|doc|refs|stats`）、`check_wiki_docs.py --dump-terms`
+  `stand terms`（`rebuild|list|show|search|doc|refs|stats`）、`check_wiki_docs.py --dump-terms`
   与引擎侧 `GET /api/wiki/term`。
 
 ## 2. 场景目录（17 场景 + 2 共享模块）

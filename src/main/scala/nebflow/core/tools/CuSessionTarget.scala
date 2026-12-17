@@ -52,12 +52,14 @@ object CuSessionTarget:
       }
 
   /**
-   * 是否应为本调用自动登记（bot / temp 身份层面）。bot 会话引擎侧沿用 Nebula
-   * agentDef（role=root）但 `botId` 在场：按 bot 会话口径同样登记；depth>0 的
-   * subagent 即使带 botId 也不登记（D4：不放开 subagent）。
+   * 是否应为本调用自动登记（bot / temp 身份层面）。主 Bot 会话（Nebula 身份、无 botId）
+   * 与旧 root 身份同口径不登记；bot 账号会话（`botId` 在场，含复用 Nebula agentDef 的
+   * 形态）按 bot 会话口径登记；depth>0 的 subagent 即使带 botId 也不登记（D4）。
+   * 去 root 化批（2026-12-17）后主 Bot 的执行身份角色并入 `bot`，故此处显式排除
+   * `isMainBot` 以保持既有行为零变化。
    */
   def shouldRegister(ctx: ToolContext): Boolean =
-    ctx.isTrustedTempExecution || ctx.isTrustedBotExecution ||
+    ctx.isTrustedTempExecution || (ctx.isTrustedBotExecution && !ctx.isMainBot) ||
       (ctx.depth == 0 && ctx.hasTrustedExecutionIdentity && ctx.botId.exists(_.trim.nonEmpty))
 
   /**

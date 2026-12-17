@@ -80,7 +80,7 @@ object SystemReminders:
     deviceDelta: String = "",
     taskListText: String = "",
     language: Option[String] = None,
-    isRootAgent: Boolean = false,
+    isMainBot: Boolean = false,
     mountedProjectsDelta: String = "",
     pluginSurfaceChange: Option[PluginSurfaceChange] = None,
     /**
@@ -104,7 +104,7 @@ object SystemReminders:
           if suppressContextReminders then Nil
           else
             List(
-              if isRootAgent then pendingScheduleReminder(pending) else None,
+              if isMainBot then pendingScheduleReminder(pending) else None,
               devicesReminder(deviceDelta, deviceMemberKey),
               // Task redesign: task reminder targets team sessions, not
               // Nebula. The caller (AgentCore) only renders taskListText when the

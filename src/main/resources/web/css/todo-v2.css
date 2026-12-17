@@ -350,7 +350,7 @@
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  overflow-x: clip;
+  overflow-x: hidden; overflow-y: auto;
 }
 
 #reminder-panel .v2-auto-shell {
@@ -358,17 +358,17 @@
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  overflow-x: clip;
+  overflow-x: hidden; overflow-y: auto;
 }
 
 #reminder-panel .v2-auto-scroll {
-  /* 尾让位（标准 §4.3「内容结束位置」）：值 = 面根上实测发布的
-     --cc-bottom-clearance；禁止使用 padding 简写覆盖双端 padding-top。 */
+                                      
+                                                              
   padding-inline: 14px;
   padding-bottom: var(--cc-bottom-clearance);
   scroll-padding-bottom: var(--cc-bottom-clearance);
   min-width: 0;
-  overflow-x: clip;
+  overflow-x: hidden; overflow-y: auto;
 }
 
 body:not(.mobile-layer) #reminder-panel .v2-auto-shell {

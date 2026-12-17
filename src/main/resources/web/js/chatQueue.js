@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // chatQueue.js — Queue bar rendering for messages typed while LLM is busy.
 // Renders a compact expandable bar above the input area (NOT in the chat flow).
 
@@ -22,12 +23,12 @@ export function renderQueueBar(sessionId, handlers = {}) {
 
   if (items.length === 0) {
     bar.classList.remove('visible');
-    bar.innerHTML = '';
+    setHtmlTree(bar, '');
     return;
   }
 
   bar.classList.add('visible');
-  bar.innerHTML = '';
+  setHtmlTree(bar, '');
 
   // Header — toggle button first, matching task list style
   const header = document.createElement('div');
@@ -39,13 +40,13 @@ export function renderQueueBar(sessionId, handlers = {}) {
   const chevronDown = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
   const chevronRight = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>';
   const isCollapsed = bar.classList.contains('collapsed');
-  collapseBtn.innerHTML = isCollapsed ? chevronRight : chevronDown;
+  setHtmlTree(collapseBtn, isCollapsed ? chevronRight : chevronDown);
   collapseBtn.title = isCollapsed ? 'Expand' : 'Collapse';
   collapseBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     bar.classList.toggle('collapsed');
     const coll = bar.classList.contains('collapsed');
-    collapseBtn.innerHTML = coll ? chevronRight : chevronDown;
+    setHtmlTree(collapseBtn, coll ? chevronRight : chevronDown);
     collapseBtn.title = coll ? 'Expand' : 'Collapse';
   });
   header.appendChild(collapseBtn);
@@ -77,7 +78,7 @@ export function renderQueueBar(sessionId, handlers = {}) {
     // Drag handle (grip icon)
     const grip = document.createElement('span');
     grip.className = 'queue-item-grip';
-    grip.innerHTML = '\u22EE';
+    setHtmlTree(grip, '\u22EE');
     grip.title = t('chatQueue.dragReorder');
     row.appendChild(grip);
 
@@ -173,11 +174,10 @@ export function renderQueueBar(sessionId, handlers = {}) {
       const ic = document.createElement('span');
       ic.className = 'st-ic';
       ic.setAttribute('aria-hidden', 'true');
-      ic.innerHTML =
-        '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"' +
+      setHtmlTree(ic, '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"' +
         ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>' +
-        '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+        '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>');
       note.append(ic, document.createTextNode(t('input.queueAttachLostShort')));
       row.appendChild(note);
     }
@@ -199,7 +199,7 @@ export function renderQueueBar(sessionId, handlers = {}) {
     const recallBtn = document.createElement('button');
     recallBtn.className = 'queue-item-btn recall';
     recallBtn.title = t('chat.recall') || 'Recall';
-    recallBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>';
+    setHtmlTree(recallBtn, '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>');
     recallBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       handlers.onRecall?.(item);

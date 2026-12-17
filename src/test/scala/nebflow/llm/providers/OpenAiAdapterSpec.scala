@@ -776,7 +776,7 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
   test(
     "wire gate: all Nebula root tools (including Mail, SendMessage, AskUserQuestion, Schedule) fit MaxWireToolsTotalBytes"
   ) {
-    val rootSet = nebflow.agent.AgentCore.RootOrchestrationTools
+    val rootSet = nebflow.agent.AgentCore.BotOrchestrationTools
     val rootTools = nebflow.core.tools.ToolRegistry.ALL_TOOLS.filter(td => rootSet.contains(td.name))
     for required <- Seq("Mail", "SendMessage", "AskUserQuestion", "Schedule", "Delegate", "Project", "Task") do
       assert(rootTools.exists(_.name == required), s"expected $required in Nebula root tools")
@@ -801,8 +801,9 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
         s"Nebula root wire tool '$name' ($wireBytes bytes) exceeds per-tool cap ${OpenAiAdapter.MaxWireToolJsonBytes}"
       )
 
-    // Water-filling must leave smaller tools byte-for-byte intact
-    for smallName <- Seq("AskHostReply", "ConversationSearch", "Write", "Glob", "Edit") do
+    // Water-filling must leave smaller tools byte-for-byte intact (ConversationSearch
+    // is now the large unified search schema and is expected to be trimmed by the cap).
+    for smallName <- Seq("AskHostReply", "Write", "Glob", "Edit") do
       val rawTd = rootTools.find(_.name == smallName).get
       assertEquals(byName(smallName), OpenAiAdapter.serializeToolForWire(rawTd))
   }

@@ -132,7 +132,7 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
     val mail = baseOf("Mail")
     assertEquals(AgentCore.schemaVariantFor(mail, AgentCore.ToolFaceIdentity()), mail, "基础身份未恒等映射")
     assertEquals(
-      AgentCore.schemaVariantFor(mail, AgentCore.ToolFaceIdentity(isRootAgent = true)).description,
+      AgentCore.schemaVariantFor(mail, AgentCore.ToolFaceIdentity(isMainBot = true)).description,
       MailTool.descriptionRoot
     )
     assertEquals(
@@ -141,7 +141,7 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
     )
     // 变体选择**只**动 description（Q5 判据 + 试点口径）
     for (td, id) <- List(
-        (mail, AgentCore.ToolFaceIdentity(isRootAgent = true)),
+        (mail, AgentCore.ToolFaceIdentity(isMainBot = true)),
         (mail, AgentCore.ToolFaceIdentity(isDispatcher = true))
       )
     do assertEquals(AgentCore.schemaVariantFor(td, id).inputSchema, td.inputSchema, s"${td.name}: 变体改了 inputSchema")
@@ -202,21 +202,21 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
 
     // 既有 root 判据仍单点（与 AskUser 批同一纪律；此处复验不回归）。
     // re-pin（2026-09-25 身份谓词单点化批）：判据名分字面量 "Nebula" 收敛为常量
-    // RootAgentIdentity.Name（值不变），正则同步钉常量形态。
+    // MainBotIdentity.Name（值不变），正则同步钉常量形态。
     //
     // 🔴 re-pin #2（本批顺手对齐，**非本批引入**）：期望值由 `AgentCore.scala` 改为
-    // `RootAgentIdentity.scala` —— 「严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-F)」
-    // 已把该谓词自 `AgentCore` 下沉到 `actor.RootAgentIdentity.isRootAgent`
-    // （`AgentCore.scala:40` 仅剩 `isNebulaRoot` 的**另一形态**字面量 `"Nebula"`，
+    // `MainBotIdentity.scala` —— 「严格DAG第⑥步第三批A裁定(dwfq-5c7a31ea-1,R-F)」
+    // 已把该谓词自 `AgentCore` 下沉到 `actor.MainBotIdentity.isMainBot`
+    // （`AgentCore.scala:40` 仅剩 `isMainBot` 的**另一形态**字面量 `"Nebula"`，
     // 不命中本正则），但该批只同步了自带 spec（`AskUserDualModeSchemaSpec` 的
-    // 「禁第二份表达式」已钉 `List("RootAgentIdentity.scala")`），**漏改了本处** ⇒
+    // 「禁第二份表达式」已钉 `List("MainBotIdentity.scala")`），**漏改了本处** ⇒
     // 本断言在 `main` 上即为红（实测：`git archive main` 净副本跑本 spec 同为红）。
     // 判据本体（一处实现）未变：正则仍只有一个命中文件，且全仓唯一命中
-    // `RootAgentIdentity.scala`，与 `git show main:…AgentCore.scala:40` 的
+    // `MainBotIdentity.scala`，与 `git show main:…AgentCore.scala:40` 的
     // `agentDef.exists(_.name == "Nebula") && depth == 0`（另一形态）互不覆盖。
     // ⚠ 尽本批的落点纪律：本文件已列于计划件 §二 落点；此改动仅改**期望常量**，
     // 不动正则/结构。main 侧仍需同一行 re-pin（本批禁 push ⇒ 不在本批生效）。
-    val pred = """(?s)name\s*==\s*RootAgentIdentity\.Name\s*\)?\s*&&\s*[^\n]{0,40}depth\s*==\s*0""".r
+    val pred = """(?s)name\s*==\s*MainBotIdentity\.Name\s*\)?\s*&&\s*[^\n]{0,40}depth\s*==\s*0""".r
     val holders = os
       .walk(mainSrc)
       .filter(p => p.ext == "scala")
@@ -232,7 +232,7 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
       .map(_.last)
       .toList
       .sorted
-    assertEquals(holders, List("RootAgentIdentity.scala"), "root 判据出现第二份实现")
+    assertEquals(holders, List("MainBotIdentity.scala"), "root 判据出现第二份实现")
   }
 
   // ============================================================

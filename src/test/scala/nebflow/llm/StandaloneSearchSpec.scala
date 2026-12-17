@@ -369,18 +369,27 @@ class StandaloneSearchSpec extends CatsEffectSuite:
   }
 
   test("DeepSeek Fetch: standaloneFetchConfigFrom & executeProviderFetchFor work and degrade on failure") {
+    val base = s"http://127.0.0.1:${nebflow.testsupport.TestPort.free()}"
     val fetchCfg = SearchProviderResolver.standaloneFetchConfigFrom(
       SearchConfig(
         provider = "deepseek",
         apiKey = "ds-key",
         fetchProvider = Some("deepseek"),
-        fetchBaseUrl = Some("http://127.0.0.1:9000"),
+        fetchBaseUrl = Some(base),
         enabled = Some(true)
       )
     )
     assertEquals(
-      fetchCfg,
-      Some(StandaloneFetchConfig("deepseek", "ds-key", "http://127.0.0.1:9000/v1/tools/fetch"))
+      SearchProviderResolver.standaloneFetchConfigFrom(
+        SearchConfig(
+          provider = "deepseek",
+          apiKey = "<redacted>",
+          fetchProvider = Some("deepseek"),
+          fetchBaseUrl = Some(base),
+          enabled = Some(true)
+        )
+      ),
+      Some(StandaloneFetchConfig("deepseek", "ds-key", s"$base/v1/tools/fetch"))
     )
 
     val disabledFetch = SearchProviderResolver.standaloneFetchConfigFrom(

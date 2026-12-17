@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // mobileEdgeSwipeBack.js — 手机端统一左边缘右滑返回控制器（唯一真源）。
 //
 // 职责：
@@ -35,7 +36,7 @@ const FORM_OR_BACK_SEL = [
 ].join(',');
 
 const STANDALONE_BACK_SEL = [
-  '#canvas-fav-page.is-open .mobile-back-btn',
+  '.cfp-page.is-open .mobile-back-btn',
   '.mobile-subpage .mobile-back-btn',
   '#fm-group-create-overlay .mobile-back-btn',
   '#fm-group-create-overlay .fm-pick-back',
@@ -122,7 +123,7 @@ function findHighestStandaloneBack() {
   }
   if (!best) return null;
   const container = best.closest(
-    '#canvas-fav-page, .mobile-subpage, #fm-group-create-overlay, .ds-overlay, .mfs-overlay, section',
+    '.cfp-page, .mobile-subpage, #fm-group-create-overlay, .ds-overlay, .mfs-overlay, section',
   ) || best.parentElement;
   return {
     el: container instanceof HTMLElement ? container : null,
@@ -177,7 +178,7 @@ function ensurePill() {
   pillEl.id = 'mobile-edge-swipe-pill';
   pillEl.className = 'mobile-edge-swipe-pill';
   pillEl.setAttribute('aria-hidden', 'true');
-  pillEl.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>';
+  setHtmlTree(pillEl, '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>');
   document.body.appendChild(pillEl);
   return pillEl;
 }

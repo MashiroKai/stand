@@ -484,7 +484,8 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
       withSeedFile("csrf.docx", "PK".getBytes(StandardCharsets.UTF_8)) { (f, _) =>
         val body = io.circe.Json.obj("path" := f.toRealPath().toString, "app" := "system").noSpaces
         val evilOrigin = Header.Raw(org.typelevel.ci.CIString("Origin"), "http://evil.example")
-        val hostHeader = Header.Raw(org.typelevel.ci.CIString("Host"), "127.0.0.1:6138")
+        val loopbackPort = nebflow.testsupport.TestPort.free()
+        val hostHeader = Header.Raw(org.typelevel.ci.CIString("Host"), s"127.0.0.1:$loopbackPort")
         // 环回 socket + 合法令牌 + 跨站 Origin ⇒ 仍被本机控制台门 403 拒绝（不探测/不启动）。
         val csrfGet = rt(
           SpecRequests.withRemote(
@@ -513,7 +514,7 @@ class NfOfficeRoutesSpec extends CatsEffectSuite:
         assertEquals(csrfPostBody.hcursor.get[String]("code").toOption, Some("local-console-only"))
 
         // 同源 Origin（与 Host 归一后相等）⇒ 放行过门。
-        val sameOrigin = Header.Raw(org.typelevel.ci.CIString("Origin"), "http://127.0.0.1:6138")
+        val sameOrigin = Header.Raw(org.typelevel.ci.CIString("Origin"), s"http://127.0.0.1:$loopbackPort")
         val okGet = rt(
           SpecRequests.withRemote(
             Request[IO](Method.GET, Uri.unsafeFromString("/api/office-open-apps?ext=docx"))

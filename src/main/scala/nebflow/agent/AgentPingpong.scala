@@ -7,9 +7,9 @@
  * 「构建 → 持久化(durable) → 指针切换」三步原子换入（spec §D3）。
  *
  * 范围铁律（spec §G1）：全部行为差异收在触发门
- * `RootAgentIdentity.isRootAgent(agentDef, depth) && PingpongConfig.enabled`
+ * `MainBotIdentity.isMainBot(agentDef, depth) && PingpongConfig.enabled`
  * 之后——谓词假的一切会话走原路径逐字节不变；门判定复用全仓唯一单点
- * RootAgentIdentity（禁第二份同表达式）。
+ * MainBotIdentity（禁第二份同表达式）。
  */
 package nebflow.agent
 
@@ -54,7 +54,7 @@ private[agent] object AgentPingpong:
    * 根会话的一切 depth / 名字组合恒 false（行为零漂移）。
    */
   def gateOpen(agentDef: AgentDef, depth: Int, switchOn: Boolean): Boolean =
-    switchOn && RootAgentIdentity.isRootAgent(Some(agentDef), depth)
+    switchOn && MainBotIdentity.isMainBot(Some(agentDef), depth)
 
   /**
    * maybeAutoCompact 触发分支的乒乓入口（§A3 判定点之一）：门开 → fork 影子后
@@ -294,7 +294,7 @@ private[agent] object AgentPingpong:
     readPaths: List[String],
     projectRoot: String
   )(using ctx: ActorContext[AgentCommand]): IO[Unit] =
-    // §B1-3：一期暂借 RootCompactReminder 文案（buildCompactReminder(0) → Root 模板，
+    // §B1-3：一期暂借 MainBotCompactReminder 文案（buildCompactReminder(0) → Root 模板，
     // 含 CompactPreamble 的 LANGUAGE RULE / TAIL FIDELITY RULE）；二期固化
     // PingpongSummaryReminder（§H2-1），段落兼容。
     val reminder = CompactService.buildCompactReminder(depth = 0, isLead = false, sessionId = Some(sid))
@@ -702,7 +702,7 @@ private[agent] object AgentPingpong:
     depth: Int,
     state: AgentState
   )(using ctx: ActorContext[AgentCommand]): IO[AgentState] =
-    if !RootAgentIdentity.isRootAgent(Some(agentDef), depth) then IO.pure(state)
+    if !MainBotIdentity.isMainBot(Some(agentDef), depth) then IO.pure(state)
     else
       state.sessionId.fold(IO.pure(state)) { sid =>
         PingpongStateFile.load(sid).flatMap {

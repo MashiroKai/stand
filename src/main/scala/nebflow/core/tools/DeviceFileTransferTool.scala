@@ -22,8 +22,8 @@ import scala.concurrent.duration.*
  *
  * == 授权面（三层，设计 §4.3；L0 ≠ L1） ==
  *
- *   - 调用方授权（本件）：**根会话专属**——`AgentCore.RootOrchestrationTools` 单点授能 +
- *     `RootExclusiveTools` 防声明逃逸 + 本件 `ctx.isRootAgent` 身份闸双保险
+ *   - 调用方授权（本件）：**根会话专属**——`AgentCore.BotOrchestrationTools` 单点授能 +
+ *     `BotExclusiveTools` 防声明逃逸 + 本件 `ctx.isMainBot` 身份闸双保险
  *     （GenerateImage/Pop 同款纪律）。
  *   - 源端读闸：push 的源路径必须在**本端**共享根白名单内（`EgressWhitelist` 与 browse
  *     同源一张表）；pull 的对端源路径由**对端** scope=xfer 读闸裁定。
@@ -132,7 +132,7 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
     svc: DeviceXferService,
     peerOverride: Option[PeerInfo] = None
   ): IO[Either[ToolError, String]] = IO.defer {
-    if !ctx.isRootAgent then
+    if !ctx.isMainBot then
       IO.pure(
         Left(
           ToolError(

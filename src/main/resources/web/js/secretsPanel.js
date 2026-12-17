@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // secretsPanel.js — Unified secrets management dialog (standalone modal).
 //
 // secrets-frontend batch, 2026-09-27. Author ruling 2026-09-27 19:20:
@@ -433,7 +434,7 @@ function rowEye(row) {
  */
 function eyeFace(eye, masked) {
   if (!eye) return;
-  eye.innerHTML = masked ? eyeSvg : eyeOffSvg;
+  setHtmlTree(eye, masked ? eyeSvg : eyeOffSvg);
   const key = masked ? 'secrets.showValue' : 'secrets.hideValue';
   eye.setAttribute('aria-label', t(key));
   eye.title = t(key);
@@ -836,10 +837,9 @@ function renderList() {
   let empty = '';
   if (!secrets.length) empty = `<div class="cfg-empty">${escapeHtml(t('secrets.empty'))}</div>`;
   else if (!rows.length) empty = `<div class="cfg-empty">${escapeHtml(t('secrets.noMatch'))}</div>`;
-  list.innerHTML =
-    empty +
+  setHtmlTree(list, empty +
     rows.map(rowHTML).join('') +
-    `<div class="secrets-add-row"${draftOpen ? ' data-open' : ''}>${draftOpen ? draftHTML() : addTriggerHTML()}</div>`;
+    `<div class="secrets-add-row"${draftOpen ? ' data-open' : ''}>${draftOpen ? draftHTML() : addTriggerHTML()}</div>`);
   openName = ''; // fresh DOM — nothing is expanded yet
   if (pendingOpen) {
     const row = list.querySelector(`.secrets-row[data-name="${CSS.escape(pendingOpen)}"]`);
@@ -890,7 +890,7 @@ async function loadAll() {
     savedFlashName = '';
     const list = listEl();
     if (list) {
-      list.innerHTML = `<div class="cfg-empty">${escapeHtml(t('secrets.error.io', { code: 'io' }))}</div><div class="secrets-add-row">${addTriggerHTML()}</div>`;
+      setHtmlTree(list, `<div class="cfg-empty">${escapeHtml(t('secrets.error.io', { code: 'io' }))}</div><div class="secrets-add-row">${addTriggerHTML()}</div>`);
     }
   } finally {
     setBusy(false);
@@ -980,11 +980,11 @@ function paintRowSaved(name) {
   const row = listEl()?.querySelector(`.secrets-row[data-name="${CSS.escape(name)}"]`);
   const st = row?.querySelector('.secrets-row-status');
   if (!(row instanceof HTMLElement) || !(st instanceof HTMLElement)) return;
-  st.innerHTML = statusIcon('circle-check', 11, 'st-ok') + escapeHtml(t('secrets.saved'));
+  setHtmlTree(st, statusIcon('circle-check', 11, 'st-ok') + escapeHtml(t('secrets.saved')));
   row.setAttribute('data-flashing', '');
   setTimeout(() => {
     if (!st.isConnected) return;
-    st.innerHTML = '';
+    setHtmlTree(st, '');
     row.removeAttribute('data-flashing');
   }, 1600);
 }
@@ -1000,7 +1000,7 @@ function openDraftInPlace(focus = true) {
   if (open) void collapseRow(open, { commit: true });
   draftOpen = true;
   row.setAttribute('data-open', '');
-  row.innerHTML = draftHTML();
+  setHtmlTree(row, draftHTML());
   mountSecretTagInput(row.querySelector('[data-tags-mount="draft"]'), [], { draftTags: '' });
   const nameInput = row.querySelector('[data-draft-name]');
   if (focus && nameInput instanceof HTMLElement) nameInput.focus();
@@ -1013,7 +1013,7 @@ function discardDraft(refocus = true) {
   if (!row) return;
   getTagInput(row.querySelector('[data-draft-tags]'))?.destroy();
   row.removeAttribute('data-open');
-  row.innerHTML = addTriggerHTML();
+  setHtmlTree(row, addTriggerHTML());
   if (refocus) {
     const trigger = row.querySelector('[data-add]');
     if (trigger instanceof HTMLElement) trigger.focus();
@@ -1023,7 +1023,7 @@ function discardDraft(refocus = true) {
 function showDraftError(msg) {
   const err = addRowEl()?.querySelector('.secrets-draft-error');
   if (err instanceof HTMLElement) {
-    err.innerHTML = statusIcon('circle-alert', 11, 'st-err') + escapeHtml(msg);
+    setHtmlTree(err, statusIcon('circle-alert', 11, 'st-err') + escapeHtml(msg));
     err.hidden = false;
   }
 }

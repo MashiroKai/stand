@@ -12,6 +12,7 @@
 //   · S4 宽限：空轮询连续 2 次或 >5s 才隐藏，宽限内恢复保持显示；
 //   · WS 断线 fail-closed 立即隐藏；ticket 失败在占位签内给明确失败态 + 重试（补充需求）并 toast。
 import { sendWs, sendWsIfOpen, onMessage, onDisconnect, onReconnect } from '../ws.js';
+import { EVENTS } from '../events.js';
 import { nfIconEl } from '../iconButtons.js';
 import { t } from '../i18n.js';
 import { placeStandPopover } from '../components/standSelect.js';
@@ -59,7 +60,7 @@ function activeViewableTargets(view) {
 }
 
 function dispatchLiveViewState(visible, count) {
-  window.dispatchEvent(new CustomEvent('nf:live-view-state', { detail: { visible: !!visible, count: count || 0 } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_LIVE_VIEW_STATE, { detail: { visible: !!visible, count: count || 0 } }));
 }
 
 function ensureInit() {

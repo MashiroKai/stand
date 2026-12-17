@@ -4,7 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import nebflow.actor.RootAgentIdentity
+import nebflow.actor.MainBotIdentity
 
 object SessionCommand extends CliCommand:
   def name = "session"
@@ -36,7 +36,7 @@ object SessionCommand extends CliCommand:
             .command(
               Json.obj(
                 "type" -> "listAgentSessions".asJson,
-                "name" -> ctx.args.getOrElse("agent", RootAgentIdentity.Name).asJson
+                "name" -> ctx.args.getOrElse("agent", MainBotIdentity.Name).asJson
               )
             )
             .map { resp =>

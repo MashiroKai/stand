@@ -283,7 +283,7 @@ class DaemonSpawnSpec extends FunSuite:
   }
 
   test("unresponsiveLedgerRefusal: live pid + no HTTP = readable refusal; dead/absent pid = no refusal") {
-    val msg = MainDispatch.unresponsiveLedgerRefusal(Some(41012L), pidAlive = true, port = 6138, root = "C:/h")
+    val msg = MainDispatch.unresponsiveLedgerRefusal(Some(41012L), pidAlive = true, port = 0, root = "C:/h")
     assert(msg.isDefined)
     val m = msg.get
     assert(m.contains("pid 41012"), m)
@@ -291,10 +291,10 @@ class DaemonSpawnSpec extends FunSuite:
     assert(!m.contains("already running"), m)
     assert(m.contains("stand stop --force"), m)
     assertEquals(
-      MainDispatch.unresponsiveLedgerRefusal(Some(41012L), pidAlive = false, port = 6138, root = "C:/h"),
+      MainDispatch.unresponsiveLedgerRefusal(Some(41012L), pidAlive = false, port = 0, root = "C:/h"),
       None
     )
-    assertEquals(MainDispatch.unresponsiveLedgerRefusal(None, pidAlive = true, port = 6138, root = "C:/h"), None)
+    assertEquals(MainDispatch.unresponsiveLedgerRefusal(None, pidAlive = true, port = 0, root = "C:/h"), None)
   }
 
   test("summarizeFailureLines preserves root exception header when Cats Effect trace exceeds tailLimit") {

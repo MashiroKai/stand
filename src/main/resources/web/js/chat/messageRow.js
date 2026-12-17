@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // chat/messageRow.js — 消息行**唯一装配器**（作者令 2026-12-12：好友窗 / bot 窗消息行
 // 统一为同一组件；五批一次做完）。
 //
@@ -159,7 +160,7 @@ function textNodeOf(text) {
   if (text.node && text.node.nodeType === 1) return text.node;
   if (text.html != null && text.html !== '') {
     const n = el('div', 'fm-msg-text');
-    n.innerHTML = String(text.html);
+    setHtmlTree(n, String(text.html));
     return n;
   }
   return null;

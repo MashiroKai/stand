@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // chat-ui-package 批①②（2026-11-16）：对话 UI 壳（主输入条 / 搜索壳）在
 // chatMount.js 里工厂装配 —— 必须是**首位 import**：#input-bar / #search-overlay
 // 的静态壳要在任何应用模块求值取节点之前填充完成（时序契约见 chatMount.js 头注）。
@@ -16,7 +17,7 @@ import { initBranding, brand } from './brand.js';
 // `scripts/build-web.mjs` 的孤儿守卫要求 web/js/**/*.js 每个文件都出现在 esbuild
 // metafile inputs 里。三个模块在 import 期零副作用（纯导出），不改变启动顺序。
 import './dom.js';
-import './events.js';
+import { EVENTS } from './events.js';
 import './component.js';
 // Bound temp session batch (canvas-ask-temp-session): header document chip + per-doc history,
 // and the Canvas inline diff edit review component (frames diffEditPending/State/Resolved).
@@ -45,7 +46,7 @@ if (document.documentElement.dataset.nfEmbedded === '1') {
   // Tab title follows the same uppercase brand-token rule as initBranding().
   document.title = `${brand.lowerName.toUpperCase()} (embedded)`;
   document.addEventListener('DOMContentLoaded', () => {
-    document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font:var(--ds-fs-body) -apple-system,BlinkMacSystemFont,sans-serif;color:#888;padding:var(--ds-space-6);text-align:center">Stand 预览已停止——该页面试图在应用内嵌套启动（已防止无限递归）。</div>';
+    setHtmlTree(document.body, '<div style="display:flex;align-items:center;justify-content:center;height:100vh;font:var(--ds-fs-body) -apple-system,BlinkMacSystemFont,sans-serif;color:#888;padding:var(--ds-space-6);text-align:center">Stand 预览已停止——该页面试图在应用内嵌套启动（已防止无限递归）。</div>');
   });
   throw new Error('[nf] embedded context — boot refused (anti-recursion guard)');
 }
@@ -362,11 +363,11 @@ state.dom = {
   input: document.getElementById('input'),
   sendBtn: document.getElementById('send-btn'),
   stopBtn: document.getElementById('stop-btn'),
-  voiceBtn: document.getElementById('voice-btn'),
+  voiceBtn: document.querySelector('.micbubble'),
   attachBtn: document.getElementById('attach-btn'),
   attPreview: document.getElementById('attachment-preview'),
-  voiceOverlay: document.getElementById('voice-overlay'),
-  voiceText: document.getElementById('voice-text'),
+  voiceOverlay: document.querySelector('.voice-overlay'),
+  voiceText: document.querySelector('.voice-text'),
   sessionList: document.getElementById('session-list'),
   sessionNameEl: document.getElementById('session-name'),
   slashDropdown: document.getElementById('slash-dropdown'),
@@ -422,9 +423,9 @@ initChatView(
     attPreview: document.getElementById('attachment-preview'),
     slashDropdown: document.getElementById('slash-dropdown'),
     queueBar: document.getElementById('queue-bar'),
-    voiceBtn: document.getElementById('voice-btn'),
-    voiceOverlay: document.getElementById('voice-overlay'),
-    voiceText: document.getElementById('voice-text'),
+    voiceBtn: document.querySelector('.micbubble'),
+    voiceOverlay: document.querySelector('.voice-overlay'),
+    voiceText: document.querySelector('.voice-text'),
     bgDropdownEl: document.getElementById('bg-dropdown'),
     bgDropdownListEl: document.getElementById('bg-dropdown')?.querySelector('.bg-dropdown-list'),
     bgagentIndicatorEl: document.getElementById('bgagent-indicator'),
@@ -530,7 +531,7 @@ function markSessionUnread(sessionId) {
     state.agentUnreadCounts[agentName] = (state.agentUnreadCounts[agentName] || 0) + 1;
     updateAgentNotificationDot(agentName);
   }
-  window.dispatchEvent(new CustomEvent('session-unread', { detail: { sessionId } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_UNREAD, { detail: { sessionId } }));
 }
 
 // ── 「未读 = 只计真消息」判据（2026-09-16 msunread 批）──────────────────────
@@ -1047,7 +1048,7 @@ onMessage('sessionBusyStates', (msg) => {
       }
     }
   }
-  window.dispatchEvent(new CustomEvent('nf:session-runtime-updated'));
+  window.dispatchEvent(new CustomEvent(EVENTS.NF_SESSION_RUNTIME_UPDATED));
 });
 
 // Helper: clear busy for a specific session, then drain any queued messages.
@@ -2459,7 +2460,7 @@ onMessage('nf-cache-invalidate', (msg) => {
     // 靠 scheduleFileRefresh 的冷却窗口碰运气，脏页签则被静默跳过（用户接着
     // 保存就覆盖掉别人的改动）。canvas.js 收到后按「干净 ⇒ 重读 / 脏 ⇒ 冲突条」
     // 分流（该文件同批注释）。
-    window.dispatchEvent(new CustomEvent('nf-file-external-change', { detail: { path: p } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.FILE_EXTERNAL_CHANGE, { detail: { path: p } }));
   }
 });
 
@@ -3063,7 +3064,7 @@ onMessage('historyPage', (msg, view) => {
 
 onMessage('historyAnchorResult', (msg, view) => {
   const dispatchAnchor = (applied) => {
-    window.dispatchEvent(new CustomEvent('nf-history-anchor-result', {
+    window.dispatchEvent(new CustomEvent(EVENTS.NF_HISTORY_ANCHOR_RESULT, {
       detail: { ...(msg || {}), applied }
     }));
   };
@@ -3773,7 +3774,7 @@ function setCompacting(sessionId, active) {
   } else {
     state.compactingSessionIds.delete(sessionId);
   }
-  window.dispatchEvent(new CustomEvent('session-compacting', { detail: { sessionId } }));
+  window.dispatchEvent(new CustomEvent(EVENTS.SESSION_COMPACTING, { detail: { sessionId } }));
 }
 
 onMessage('compactStart', (msg, view) => {
@@ -3902,7 +3903,7 @@ onMessage('agentList', (msg, view) => {
 onMessage('agentIdentityChanged', (msg) => {
   reprobeRootName();
   sendWs({ type: 'listAgents' });
-  try { window.dispatchEvent(new CustomEvent('nebflow-agent-identity-changed', { detail: { agent: msg && msg.agent } })); }
+  try { window.dispatchEvent(new CustomEvent(EVENTS.AGENT_IDENTITY_CHANGED, { detail: { agent: msg && msg.agent } })); }
   catch { /* 早于 window 就绪等：探针/agentsData 两腿已覆盖 */ }
 });
 
@@ -4095,7 +4096,7 @@ onMessage('configData', (msg, view) => {
   if (settingsOverlay && settingsOverlay.classList.contains('on')) {
     renderSettings();
   }
-  window.dispatchEvent(new CustomEvent('nf:config-updated'));
+  window.dispatchEvent(new CustomEvent(EVENTS.CONFIG_UPDATED));
 });
 
 window.addEventListener('nf:open-settings-models', () => {
@@ -4326,7 +4327,7 @@ onMessage('messageRecalled', (msg) => {
       import('./persistence.js').then(({ restoreFromStorage }) => {
         if (activeView?.dom?.chat) {
           cleanupCardIframes(activeView.dom.chat);
-          activeView.dom.chat.innerHTML = '';
+          setHtmlTree(activeView.dom.chat, '');
         }
         restoreFromStorage({ busyTail: state.busySessionIds.has(sid) });
       });
@@ -4718,7 +4719,7 @@ function renderBgDropdown() {
     // 空态归载体级单点（合并面板单一化批 2026-12-12）：任务节不再写自己的空态行
     // ——节 0 行即整节不出镜，两节皆空由 bgMergedPanel 出**唯一**空态文案（临时会话
     // 走任务语）。节内空态与载体空态并存会出两行字，只写一行才是「干净空态」。
-    listEl.innerHTML = '';
+    setHtmlTree(listEl, '');
     stopBgTimer();
     syncBgMergedChrome();
     return 0;
@@ -4947,7 +4948,7 @@ function renderBgDropdown() {
       htmlParts.push(taskRowHtml(task));
     }
   }
-  listEl.innerHTML = htmlParts.join('');
+  setHtmlTree(listEl, htmlParts.join(''));
 
   // ── 事件绑定（data 属性寻址——分组装配后行序 ≠ visible 序）──────────
   // 族头：点击/Enter 切换展开态（模块级账本 + 单键翻转 → 整表重渲）。
@@ -5119,7 +5120,7 @@ function updateBgTasksUI(targetView) {
   // eviction (and the badge falling back) must not wait for the panel to be opened.
   ensureBgTimer();
   if (!targetView || view === activeView) {
-    window.dispatchEvent(new CustomEvent('nf:bg-tasks-updated', { detail: { sessionId: view.sessionId, count: totalCount } }));
+    window.dispatchEvent(new CustomEvent(EVENTS.BG_TASKS_UPDATED, { detail: { sessionId: view.sessionId, count: totalCount } }));
   }
 }
 

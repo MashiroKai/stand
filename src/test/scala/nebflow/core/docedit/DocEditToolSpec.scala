@@ -54,7 +54,7 @@ class DocEditToolSpec extends CatsEffectSuite:
       projectRoot = "/tmp",
       sessionId = Some(sid),
       agentDef = Some(rootDef),
-      executionIdentity = Some(ToolExecutionIdentity.issue("Nebula", "root")),
+      executionIdentity = Some(ToolExecutionIdentity.issue("Nebula", "bot")),
       boundTarget = bt
     )
 

@@ -149,18 +149,19 @@ final class SocialReadToolSpec extends munit.FunSuite:
         IO.pure(histories.getOrElse(deviceId, Nil))
       override def listDeviceIds: IO[List[String]] = IO.pure(histories.keys.toList.sorted)
 
-  test("SocialRead is registered with PascalCase name and wired to Root and UserFacingOnlyTools"):
-    assert(ToolRegistry.TOOL_MAP.contains("SocialRead"))
-    assert(AgentCore.RootOrchestrationTools.contains("SocialRead"))
-    assert(AskSessions.UserFacingOnlyTools.contains("SocialRead"))
-    assert(AskSessions.TempSessionAllowedTools.contains("SocialRead"))
-    assert(AskSessions.AllowedTools.contains("SocialRead"))
+  test("SocialRead is folded into unified ConversationSearch; legacy tool names are unregistered"):
+    assert(!ToolRegistry.TOOL_MAP.contains("SocialRead"))
+    assert(!ToolRegistry.TOOL_MAP.contains("ChatHistorySearch"))
+    assert(AgentCore.BotOrchestrationTools.contains("ConversationSearch"))
+    assert(AskSessions.UserFacingOnlyTools.contains("ConversationSearch"))
+    assert(AskSessions.TempSessionAllowedTools.contains("ConversationSearch"))
+    assert(AskSessions.AllowedTools.contains("ConversationSearch"))
 
   test("SocialRead refuses delegate and subagent sessions"):
     val delegateCtx = ToolContext(projectRoot = "/tmp", sessionId = Some("delegate-12345678"))
     val subagentCtx = ToolContext(projectRoot = "/tmp", sessionId = Some("subagent-abcdef"))
     List(delegateCtx, subagentCtx).foreach { ctx =>
-      val res = SocialReadTool.call(JsonObject("action" -> "list_conversations".asJson), ctx).unsafeRunSync()
+      val res = SocialReadCore.call(JsonObject("action" -> "list_conversations".asJson), ctx).unsafeRunSync()
       assert(res.isLeft)
       assert(res.left.toOption.exists(_.message.contains("SOCIAL_READ_FORBIDDEN")))
     }
@@ -208,7 +209,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
       )
 
       // 1. list_conversations
-      val listRes = SocialReadTool
+      val listRes = SocialReadCore
         .executeCall(JsonObject("action" -> "list_conversations".asJson), ctx, dataRootOverride = Some(root))
         .unsafeRunSync()
       assert(listRes.isRight, clue(listRes))
@@ -220,7 +221,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
       assertEquals(aliceConv.hcursor.get[String]("lastMessageLocator").toOption, Some("nfmsg://friend/conv-alice?m=7"))
 
       // 2. read_messages via nfmsg:// locator (around=4, limit=3 => 3,4,5)
-      val readLocRes = SocialReadTool
+      val readLocRes = SocialReadCore
         .executeCall(
           JsonObject(
             "action" -> "read_messages".asJson,
@@ -243,7 +244,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
       assertEquals(readLocJson.hcursor.get[Boolean]("hasAfter").toOption, Some(true))
 
       // 3. read_messages before=3, limit=2 => 1,2
-      val beforeRes = SocialReadTool
+      val beforeRes = SocialReadCore
         .executeCall(
           JsonObject(
             "action" -> "read_messages".asJson,
@@ -268,7 +269,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
       assertEquals(beforeJson.hcursor.get[Boolean]("hasAfter").toOption, Some(true))
 
       // 4. read_messages after=5, limit=5 => 6,7
-      val afterRes = SocialReadTool
+      val afterRes = SocialReadCore
         .executeCall(
           JsonObject(
             "action" -> "read_messages".asJson,
@@ -290,7 +291,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
       assertEquals(afterIds, List("6", "7"))
 
       // 5. read_messages on device locator
-      val devReadRes = SocialReadTool
+      val devReadRes = SocialReadCore
         .executeCall(
           JsonObject(
             "action" -> "read_messages".asJson,
@@ -307,7 +308,7 @@ final class SocialReadToolSpec extends munit.FunSuite:
       assertEquals(devMsgsRead.map(_.hcursor.get[String]("messageId").toOption.get), List("d-1", "d-2", "d-3"))
 
       // 6. search_messages across all (friend + group + device), verifying remark & locator
-      val searchRes = SocialReadTool
+      val searchRes = SocialReadCore
         .executeCall(
           JsonObject(
             "action" -> "search_messages".asJson,

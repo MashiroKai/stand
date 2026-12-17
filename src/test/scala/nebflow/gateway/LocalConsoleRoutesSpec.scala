@@ -13,6 +13,7 @@ import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.llm.ModelCandidate
 import nebflow.shared.*
+import nebflow.testsupport.TestPort
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.headers.Authorization
@@ -237,9 +238,10 @@ class LocalConsoleRoutesSpec extends CatsEffectSuite:
 
   test("LocalConsole same-origin gate: loopback socket + cross-site Origin is refused (CSRF), same-origin passes") {
     val base = Request[IO](Method.GET, Uri.unsafeFromString("/console-origin"))
-    val host = Header.Raw(CIString("Host"), "127.0.0.1:6138")
+    val loopbackPort = TestPort.free()
+    val host = Header.Raw(CIString("Host"), s"127.0.0.1:$loopbackPort")
     val evilOrigin = Header.Raw(CIString("Origin"), "http://evil.example")
-    val sameOrigin = Header.Raw(CIString("Origin"), "http://127.0.0.1:6138")
+    val sameOrigin = Header.Raw(CIString("Origin"), s"http://127.0.0.1:$loopbackPort")
     val nullOrigin = Header.Raw(CIString("Origin"), "null")
     // 无 Origin ⇒ 仍算本机（非浏览器调用 / 同源 GET 不带 Origin）。
     val local = SpecRequests.withRemote(base, Some(SpecRequests.LoopbackV4))

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // askAttachments.js — AskUser 卡片作用域的**答复附件**面（askuser-dragdrop 实施批
 // 2026-10-19，批 #551；设计稿 = 20261019_askuser-dragdrop-design，作者三修正后实施）。
 //
@@ -207,7 +208,7 @@ function addChip(c, file) {
     item.localUrl = img.src;
     thumb.appendChild(img);
   } else {
-    thumb.innerHTML = SVG_FILE;
+    setHtmlTree(thumb, SVG_FILE);
   }
   const meta = document.createElement('div');
   meta.style.cssText = 'min-width:0;';
@@ -274,7 +275,7 @@ function markDoneSub(c, item) {
   const okSpan = document.createElement('span');
   okSpan.style.cssText =
     'color:var(--color-primary,#07c160);display:inline-flex;align-items:center;gap:var(--ds-space-half);';
-  okSpan.innerHTML = SVG_CHECK;
+  setHtmlTree(okSpan, SVG_CHECK);
   okSpan.appendChild(document.createTextNode(t('askUser.attachAttached')));
   item.sub.append(extLabel(item.name) + ' · ' + fmtSize(item.size) + ' ', okSpan);
 }
@@ -338,11 +339,10 @@ function upload(c, item) {
       const errIc = document.createElement('span');
       errIc.setAttribute('aria-hidden', 'true');
       errIc.style.cssText = 'display:inline-flex;flex-shrink:0;vertical-align:-2px;color:var(--status-error-icon,#f26b6b);';
-      errIc.innerHTML =
-        '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"' +
+      setHtmlTree(errIc, '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"' +
         ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
         '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>' +
-        '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+        '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>');
       const errSpan = document.createElement('span');
       const reasonKeys = {
         ASKUSER_ATTACH_AUTH_REQUIRED: 'askUser.attachAuthRequired',
@@ -408,7 +408,7 @@ export function mountAnswerAttachments(box, opts) {
     'color:var(--color-text-muted,#888);letter-spacing:.3px;margin-bottom:var(--ds-space-1h);';
   const headClip = document.createElement('span');
   headClip.style.cssText = 'display:inline-flex;color:var(--color-text-muted,#888);';
-  headClip.innerHTML = SVG_PAPERCLIP;
+  setHtmlTree(headClip, SVG_PAPERCLIP);
   const headLabel = document.createElement('span');
   headLabel.textContent = t('askUser.replyAttachTitle');
   const headCount = document.createElement('span');
@@ -428,7 +428,7 @@ export function mountAnswerAttachments(box, opts) {
     'color:var(--color-text-muted,#888);font:inherit;font-size:var(--ds-fs-hint);cursor:pointer;text-align:left;';
   const emptyIco = document.createElement('span');
   emptyIco.style.cssText = 'display:inline-flex;flex:none;';
-  emptyIco.innerHTML = SVG_IMAGE;
+  setHtmlTree(emptyIco, SVG_IMAGE);
   const emptyText = document.createElement('span');
   emptyText.textContent = t('askUser.attachEmpty');
   emptyBtn.append(emptyIco, emptyText);

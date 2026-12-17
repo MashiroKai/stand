@@ -47,7 +47,6 @@
 | [`GrepTool.scala`](GrepTool.scala) | Grep results are typically large — lower threshold to persist early. |
 | [`ImageInject.scala`](ImageInject.scala) | Shared image-preparation pipeline for LLM injection. Two consumers: |
 | [`ListFriendsTool.scala`](ListFriendsTool.scala) | ListFriends — Nebula 编排面**只读**好友名册（好友消息改造批 ⑩；方案 `20260912_011320_好友消息改造批方案` §4.5 定稿 + 判词 |
-| [`LoadTool.scala`](LoadTool.scala) | Agent-name set a team's references may resolve against: global agents ∪ the team's own local agents (teams/<na |
 | [`MailTool.scala`](MailTool.scala) | Agent-to-agent communication tool. Delivery — **every Mail is immediate**: one mode, and no parameter to choos |
 | [`MemoryChangeNotifier.scala`](MemoryChangeNotifier.scala) | Detects when agent modifies memory files via Write/Edit and pushes a `memoryChanged` WebSocket event so the fr |
 | [`MemoryDirectWriteGuard.scala`](MemoryDirectWriteGuard.scala) | MemoryDirectWriteGuard — budget pre-check + over-budget system-reminder for the direct-write memory form ( |
@@ -56,7 +55,6 @@
 | [`NodeEditTool.scala`](NodeEditTool.scala) | notifyDispatcher 参数载体：call() 解析的 （flag, provided）经 implicit 从 call() 词法作用域自动填入 createNode/proceed/ |
 | [`NodeListTool.scala`](NodeListTool.scala) | status 过滤参数解析（语义⑤a）：三形态宽容（单值 string / array / 逗号串， 复用 parseIn 语义），逐值对生命周期枚举校验——非法值给可行动错误（列出全部 |
 | [`NodeTools.scala`](NodeTools.scala) | Node 工具集（#28 阶段 0，方案 §2.2 —— Flow Map 节点拓扑与执行编排）。 全部走工具、0 文件写入（验收①）：拓扑变更经 FlowMapStore 单事务原子更新； |
-| [`PerceptionMailTool.scala`](PerceptionMailTool.scala) | `EmailSend` 工具（r2 §7 / §13 agent 工具面，r3+ 增强）：感知邮件发送的 拟稿入口。**工具只负责「落草稿 + 弹快照卡」**——发送动作永远由用户在 |
 | [`PointerPickup.scala`](PointerPickup.scala) | PointerPickup —— 浏览面单件取件的本地落盘（v2.1 阶段 1 §C.2「按需取件」的 落位单点；产物指针登记不迁移语义的本地读数端）。 |
 | [`PopTool.scala`](PopTool.scala) | Pop tool — shows finished artifacts to the user (pop-upgrade batch, 2026-10-03). == 2026-10-03 author ruling ( |
 | [`PresetResolver.scala`](PresetResolver.scala) | Preset resolution helper; the former Delegate/SubTask per-call preset parameters are historical. |

@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // mobile/memoryFace.js — P5「记忆」手机面（mobile-secondary-screens 实施批；
 // 样张 v3.5 P5 + 开放点①②③按设计批推荐，④后端无字段不实施）。
 //
@@ -111,7 +112,7 @@ function setEditing(on) {
     editBtn.title = label;
     editBtn.setAttribute('aria-label', label);
     editBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    editBtn.innerHTML = `<i data-lucide="${on ? 'check' : 'pencil'}" aria-hidden="true"></i>`;
+    setHtmlTree(editBtn, `<i data-lucide="${on ? 'check' : 'pencil'}" aria-hidden="true"></i>`);
     if (typeof window.lucide !== 'undefined') window.lucide.createIcons({ nodes: [editBtn] });
   }
 }

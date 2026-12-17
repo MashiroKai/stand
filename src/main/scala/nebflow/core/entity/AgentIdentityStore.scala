@@ -99,7 +99,7 @@ object AgentIdentityStore:
         if os.exists(jsonPath) then io.circe.parser.parse(os.read(jsonPath)).toOption.getOrElse(io.circe.Json.obj())
         else io.circe.Json.obj()
       val base =
-        if agent == nebflow.actor.RootAgentIdentity.Name && !existing.asObject.exists(_.contains("name"))
+        if agent == nebflow.actor.MainBotIdentity.Name && !existing.asObject.exists(_.contains("name"))
         then existing.deepMerge(Json.obj("name" -> agent.asJson))
         else existing
       AtomicJson.writeSync(
@@ -160,7 +160,7 @@ object AgentIdentityStore:
           else io.circe.Json.obj()
         // 根名 `name` 键补底纪律与本地写面一致。
         val withName =
-          if rec.agent == nebflow.actor.RootAgentIdentity.Name && !existing.asObject.exists(_.contains("name"))
+          if rec.agent == nebflow.actor.MainBotIdentity.Name && !existing.asObject.exists(_.contains("name"))
           then existing.deepMerge(Json.obj("name" -> rec.agent.asJson))
           else existing
         val withDn = rec.displayName match
@@ -240,14 +240,14 @@ object AgentIdentityStore:
   ): IO[Boolean] =
     // Soul.md 是根 agent 的自我认知位（MemoryStore 根层单文件）——非根 agent 无
     // Soul 位面，直接跳过（它们的身份落 agent.json + 提示词面，已覆盖）。
-    if agent != nebflow.actor.RootAgentIdentity.Name then IO.pure(false)
+    if agent != nebflow.actor.MainBotIdentity.Name then IO.pure(false)
     else
       IO.blocking {
         val soul = MemoryStore.soulMemoryPath
         if !os.exists(soul) then None
         else
           val nameLine =
-            s"- 名字：${displayName.map(_.trim).filter(_.nonEmpty).getOrElse(nebflow.actor.RootAgentIdentity.Name)}"
+            s"- 名字：${displayName.map(_.trim).filter(_.nonEmpty).getOrElse(nebflow.actor.MainBotIdentity.Name)}"
           val avatarLine = if avatarSet then "- 头像：已设置（面板会话头展示）" else "- 头像：未设置（面板展示首字母圆牌）"
           val original = os.read(soul)
           val updated = rewriteSoulSection(original, nameLine, avatarLine)

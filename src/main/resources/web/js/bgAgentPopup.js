@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 import { renderProviderFailureStatus, isSessionFrozenExpired } from './providerFailureStatus.js';
 // bgAgentPopup.js — Live message viewer for background sub-agents.
 //
@@ -572,7 +573,7 @@ function mountDelegateStrip(nodeSessionId, modal, chatContainer, opts) {
   resultWord.hidden = true; // 在飞无判词 = 缺席（零空位）
   const chev = document.createElement('span');
   chev.className = 'bgagent-strip-chev';
-  chev.innerHTML = STRIP_CHEV_SVG;
+  setHtmlTree(chev, STRIP_CHEV_SVG);
   chev.setAttribute('aria-hidden', 'true');
   toggle.appendChild(chip);
   if (!hideTask) toggle.appendChild(briefLine);
@@ -1059,7 +1060,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
   // （见上方注入样式块），关闭键因此贴行尾右缘。`id` 不变 ⇒ 既有点击腿、
   // 探针与规格（bg-merged-panel / subagent-panel-open-geometry）零改动。
   const shortTitle = agentName || taskDescription || entry.meta.agentName || 'Sub-agent';
-  popupOverlay.innerHTML = `
+  setHtmlTree(popupOverlay, `
     <div class="flow-agent-modal">
       <div class="bgagent-floating-header"></div>
       <div class="bgagent-detail-popover" id="bgagent-detail-popover" hidden></div>
@@ -1085,7 +1086,7 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
         <span class="fa-manage-slot"></span>
       </div>
     </div>
-  `;
+  `);
 
   // Async-fetch agent model info for header badge
   if (agentName) {
@@ -1142,9 +1143,9 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
       svg.setAttribute('stroke-linecap', 'round');
       svg.setAttribute('stroke-linejoin', 'round');
       svg.setAttribute('aria-hidden', 'true');
-      svg.innerHTML = expanded
+      setHtmlTree(svg, expanded
         ? '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>'
-        : '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>';
+        : '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>');
       return svg;
     };
 
@@ -1198,12 +1199,12 @@ export function openStepPopup(nodeSessionId, agentName, taskDescription) {
     // 终止/重试按钮对齐主会话 .ds-turn-btn--stop / --retry 设计
     if (bar.stopBtn) {
       bar.stopBtn.className = 'ds-turn-btn ds-turn-btn--stop';
-      bar.stopBtn.innerHTML = '';
+      setHtmlTree(bar.stopBtn, '');
       bar.stopBtn.appendChild(h('i', { 'data-lucide': 'square' }));
     }
     if (bar.retryBtn) {
       bar.retryBtn.className = 'ds-turn-btn bgagent-retry-btn';
-      bar.retryBtn.innerHTML = '';
+      setHtmlTree(bar.retryBtn, '');
       bar.retryBtn.appendChild(h('i', { 'data-lucide': 'rotate-ccw' }));
     }
     const turnActions = popupOverlay.querySelector('#bgagent-turn-actions');
@@ -1791,7 +1792,7 @@ function updateFooterStatus(entry) {
         // 需人介入 + 错误族原因（循环检测 L2 / 已升级到人）：amber 原因词自带判词
         // （loop ⇒「循环检测暂停 · 不会自动恢复」），恢复入口在页脚管理条。
         const escTxt = errorTileText(entry.meta);
-        taskEl.innerHTML = `${errorIcon(entry.meta.freezeReason, 'error-icon')}<span class="fa-task-text">${escTxt}</span>`;
+        setHtmlTree(taskEl, `${errorIcon(entry.meta.freezeReason, 'error-icon')}<span class="fa-task-text">${escTxt}</span>`);
       } else {
         // 需人介入但非错误族（delegate 错误冻结 / 原因未记录）：如实说「需处理」。
         taskEl.textContent = t('subagents.freezeBadge');
@@ -1800,7 +1801,7 @@ function updateFooterStatus(entry) {
       // Restrained stuck label (manage-panel, 2026-08-22) — ui-status-redesign
       // （盘点 #13，S2 同构）：词前 timer-off 红图标 + 中性字。
       // Hard-recovery P7 (2026-09-07): label mirrors the REAL backend action.
-      taskEl.innerHTML = statusIcon('timer-off', 11, 'st-err') + '<span class="fa-task-text">' + (
+      setHtmlTree(taskEl, statusIcon('timer-off', 11, 'st-err') + '<span class="fa-task-text">' + (
         entry.meta.stuck.action === 'restart'
           ? esc(t('manage.stuckAutoRestart'))
           : entry.meta.stuck.action === 'hard-abort'
@@ -1808,7 +1809,7 @@ function updateFooterStatus(entry) {
             : entry.meta.stuck.action === 'failed'
               ? esc(t('manage.stuckFailed'))
               : esc(t('manage.stuck', { secs: entry.meta.stuck.idleSecs ?? '' }))
-      ) + '</span>';
+      ) + '</span>');
     } else {
       taskEl.textContent = entry.meta.task || 'Session';
     }

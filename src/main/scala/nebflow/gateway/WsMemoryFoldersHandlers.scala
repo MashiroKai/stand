@@ -8,7 +8,7 @@ import fs2.{Pipe, Stream}
 import io.circe.parser.parse
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
-import nebflow.actor.{ActorSystem as RootActorSystem, RootAgentIdentity}
+import nebflow.actor.{ActorSystem as RootActorSystem, MainBotIdentity}
 import nebflow.agent.*
 import nebflow.core.*
 import nebflow.core.entity.EntityLoader
@@ -67,7 +67,7 @@ private[gateway] object WsMemoryFoldersHandlers:
     if name.nonEmpty then
       val agentNameIO =
         if agentNameFromMsg.nonEmpty then IO.pure(agentNameFromMsg)
-        else sessionStore.getActiveMeta.map(_.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name))
+        else sessionStore.getActiveMeta.map(_.flatMap(_.agentName).getOrElse(MainBotIdentity.Name))
       agentNameIO
         .flatMap { agentName =>
           sessionService.createFolder(name, parentId, agentName).flatMap { _ =>
@@ -95,7 +95,7 @@ private[gateway] object WsMemoryFoldersHandlers:
         .renameFolder(folderId, newName)
         .flatMap { _ =>
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             sendAgentSessionListByName(wsSend, agentName)
           }
         }
@@ -118,7 +118,7 @@ private[gateway] object WsMemoryFoldersHandlers:
         .deleteFolder(folderId)
         .flatMap { _ =>
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             sendAgentSessionListByName(wsSend, agentName)
           }
         }
@@ -165,7 +165,7 @@ private[gateway] object WsMemoryFoldersHandlers:
         .moveFolder(folderId, parentId)
         .flatMap { _ =>
           sessionStore.getActiveMeta.flatMap { metaOpt =>
-            val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+            val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
             sendAgentSessionListByName(wsSend, agentName)
           }
         }
@@ -193,7 +193,7 @@ private[gateway] object WsMemoryFoldersHandlers:
             // Use the folder's own agent name, not the active session's,
             // to ensure the frontend receives the update regardless of which agent tab is active.
             sessionStore.getFolderAgentName(folderId).flatMap { agentOpt =>
-              val agentName = agentOpt.getOrElse(RootAgentIdentity.Name)
+              val agentName = agentOpt.getOrElse(MainBotIdentity.Name)
               sendAgentSessionListByName(wsSend, agentName)
             }
           case Left(err) =>
@@ -296,7 +296,7 @@ private[gateway] object WsMemoryFoldersHandlers:
       case None => sessionStore.getActiveMeta
     (metaIO
       .flatMap { metaOpt =>
-        val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+        val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
         val teamName = metaOpt.flatMap(_.flowName)
         val resolvedBotIdIo: IO[Option[String]] = botIdParam match
           case some @ Some(_) => IO.pure(some)
@@ -409,7 +409,7 @@ private[gateway] object WsMemoryFoldersHandlers:
   ): IO[Unit] =
     import ctx.*
     sessionStore.getActiveMeta.flatMap { metaOpt =>
-      val agentName = metaOpt.flatMap(_.agentName).getOrElse(RootAgentIdentity.Name)
+      val agentName = metaOpt.flatMap(_.agentName).getOrElse(MainBotIdentity.Name)
       val teamName = metaOpt.flatMap(_.flowName)
       val (agentExists, agentPreview) = teamName match
         case Some(tn) =>

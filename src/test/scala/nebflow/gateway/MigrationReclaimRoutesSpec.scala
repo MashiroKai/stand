@@ -71,7 +71,7 @@ class MigrationReclaimRoutesSpec extends CatsEffectSuite:
       headers = Headers(
         Header.Raw(CIString("Authorization"), s"Bearer $AuthToken"),
         Header.Raw(CIString("User-Agent"), "ReclaimSpec/1.0"),
-        Header.Raw(CIString("Origin"), "http://localhost:18790")
+        Header.Raw(CIString("Origin"), "http://localhost")
       )
     ).withEntity(body)
     routes.orNotFound.run(req).flatMap { resp =>

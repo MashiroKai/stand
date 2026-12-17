@@ -1,3 +1,4 @@
+import { setHtmlTree } from '../dom.js';
 // viewers/largeText.js — read-only virtual-scroll view for STREAMED text files
 // (design card §三.3 流式态 / §三.4 / §三.5; author ruling ① = b′+c).
 //
@@ -151,7 +152,7 @@ class LargeTextView {
 
   build() {
     const pane = this.pane;
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     const root = document.createElement('div');
     root.className = 'lt-root canvas-viewer-safe-top';
     root.dataset.streamPath = this.path;

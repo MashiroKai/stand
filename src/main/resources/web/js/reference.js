@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 // reference.js — Global Reference 统一引用模型（规格 20260825_global-reference-spec v1.1）
 //
 // 所有入口（文件浏览器右键 / 拖拽到输入框 / Canvas 选择 / 任务栏打回 / 标签页拖拽）
@@ -311,7 +313,7 @@ function renderInputRef(ref, onRemove, closeStyle, capsuleThumb = true) {
       'att-ref-qicon',
     ));
   } else {
-    icon.innerHTML = chipIcon(ref);
+    setHtmlTree(icon, chipIcon(ref));
   }
   icon.setAttribute('aria-hidden', 'true');
 
@@ -331,7 +333,7 @@ function renderInputRef(ref, onRemove, closeStyle, capsuleThumb = true) {
   rm.type = 'button';
   const disc = closeStyle === 'disc';
   rm.className = disc ? 'att-ref-remove fm-quote-remove' : 'att-ref-remove';
-  if (disc) rm.innerHTML = CLOSE_X_SVG; else rm.textContent = '×';
+  if (disc) setHtmlTree(rm, CLOSE_X_SVG); else rm.textContent = '×';
   rm.title = t('ref.remove');
   rm.setAttribute('aria-label', t('ref.remove'));
   rm.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onRemove?.(ref); });
@@ -403,7 +405,7 @@ export function buildTaskRefLine(p) {
   line.setAttribute('aria-label', ariaLabel);
   const icon = document.createElement('span');
   icon.className = 'att-task-line-icon';
-  icon.innerHTML = ICONS.clipboard;
+  setHtmlTree(icon, ICONS.clipboard);
   icon.setAttribute('aria-hidden', 'true');
   const name = document.createElement('span');
   name.className = 'att-task-line-name';
@@ -527,7 +529,7 @@ function renderMessageRef(ref) {
   head.className = 'att-ref-card-head';
   const icon = document.createElement('span');
   icon.className = 'att-ref-card-icon';
-  icon.innerHTML = refIcon(ref);
+  setHtmlTree(icon, refIcon(ref));
   head.appendChild(icon);
   const title = document.createElement('span');
   title.className = 'att-ref-card-title';
@@ -577,7 +579,7 @@ function jumpRef(ref, resolvedPath = '') {
     // stashes it across the readFile round trip; pdf.js scrolls after render).
     const pg = ref.anchor && ref.anchor.pageStart;
     const anchor = Number.isFinite(pg) ? { pageStart: pg } : undefined;
-    window.dispatchEvent(new CustomEvent('workspace-open-item', {
+    window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
       detail: { id: `file:${path}`, title, itemType: '', content: '', absPath: path, path, pinned: false, anchor },
     }));
     return;
@@ -587,13 +589,13 @@ function jumpRef(ref, resolvedPath = '') {
     // source file path instead; cross-origin URL pages jump by URL (C5).
     if (path) {
       const title = ref.display?.label || src.title || path.split('/').pop();
-      window.dispatchEvent(new CustomEvent('workspace-open-item', {
+      window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
         detail: { id: `file:${path}`, title, itemType: '', content: '', absPath: path, path, pinned: false },
       }));
       return;
     }
     if (src.url) {
-      window.dispatchEvent(new CustomEvent('workspace-open-item', {
+      window.dispatchEvent(new CustomEvent(EVENTS.WORKSPACE_OPEN_ITEM, {
         detail: { id: `url:${src.url}`, itemType: 'url', title: ref.display?.label || src.url, url: src.url, pinned: false },
       }));
     }

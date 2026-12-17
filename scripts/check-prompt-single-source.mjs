@@ -37,11 +37,11 @@ const CATALOG = 'nebflow/prompts/PromptCatalog.scala';
 const RULES = [
   // ── 角色正文（PromptCatalog.Roles）──
   {
-    id: 'R1 Nebula 角色正文',
-    literal: 'You are {{agent_display_name}}, the Stand orchestrator',
+    id: 'R1 Bot 角色正文',
+    literal: 'You are {{agent_display_name}}, a Stand bot',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'root 系统提示词只准有这一份正文；改它 = 改模型可见字节，须在 catalog 内改。',
+    why: 'bot（主会话）系统提示词只准有这一份正文；改它 = 改模型可见字节，须在 catalog 内改。',
   },
   {
     id: 'R4 delegate 角色正文',
@@ -125,11 +125,11 @@ const RULES = [
     why: '压缩提示头单源（ReminderSignature 由它派生，不手抄）。',
   },
   {
-    id: 'C2 Root 压缩正文',
-    literal: 'You are NEBULA — the global orchestrator',
+    id: 'C2 Bot 压缩正文',
+    literal: 'You are the main Stand bot.',
     expectIn: { [CATALOG]: 1 },
     allowOther: [],
-    why: 'Root profile 压缩正文单源。',
+    why: 'Bot（主会话）profile 压缩正文单源。',
   },
   {
     id: 'C3 Manager 压缩正文',

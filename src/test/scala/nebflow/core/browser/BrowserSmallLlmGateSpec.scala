@@ -12,7 +12,7 @@ import nebflow.core.tools.*
  * 钉死：
  *  1. 驱动身份名（`executionIdentity.agentName`）/ `agentDef.name` 任一
  *     == `small-llm` 槽名 ⇒ 九动词全拒（调用面左值 + Code + 角色文案）；
- *  2. 正式角色会话（root / temp / bot / subagent）**不因模型名命中本门**——
+ *  2. 正式角色会话（bot / temp / subagent）**不因模型名命中本门**——
  *     今日误伤回归：temp 会话生效模型与 small-llm 槽首选同名，必须放行；
  *  3. 执行身份名与 agentDef 名任一命中即拒（身份缺席时回落定义名）；
  *  4. 纯判据矩阵：空 / 空白 / 非 small-llm 名 ⇒ 放行；trim 后精确相等、大小写敏感；
@@ -70,9 +70,9 @@ class BrowserSmallLlmGateSpec extends CatsEffectSuite:
     }
   }
 
-  test("正式角色会话不因模型名命中本门：root / temp / bot / subagent 一律放行（今日误伤回归）") {
+  test("正式角色会话不因模型名命中本门：bot / temp / subagent 一律放行（今日误伤回归）") {
     val formal = List(
-      ctxFor(nebflow.actor.RootAgentIdentity.Name, "nebula-1", "root"),
+      ctxFor(nebflow.actor.MainBotIdentity.Name, "nebula-1", "bot"),
       ctxFor("temp", "temp-abc", "temp"),
       ctxFor("custom-bot", "bot-1", "bot"),
       ctxFor("worker", "delegate-y", "subagent", depth = 1)

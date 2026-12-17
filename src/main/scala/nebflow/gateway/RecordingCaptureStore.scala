@@ -63,8 +63,7 @@ object CaptureMeta:
 
   def parse(j: Json): Option[CaptureMeta] =
     val c = j.hcursor
-    for
-      captureId <- c.downField("captureId").as[String].toOption.filter(_.nonEmpty)
+    for captureId <- c.downField("captureId").as[String].toOption.filter(_.nonEmpty)
     yield
       def optStr(name: String): Option[String] =
         c.downField(name).as[String].toOption.map(_.trim).filter(_.nonEmpty)
@@ -112,14 +111,19 @@ enum CaptureFailureKind:
 final case class CaptureFailure(kind: CaptureFailureKind, code: String, message: String)
 
 object CaptureFailure:
+
   def badRequest(code: String, message: String): CaptureFailure =
     CaptureFailure(CaptureFailureKind.BadRequest, code, message)
+
   def notFound(code: String, message: String): CaptureFailure =
     CaptureFailure(CaptureFailureKind.NotFound, code, message)
+
   def conflict(code: String, message: String): CaptureFailure =
     CaptureFailure(CaptureFailureKind.Conflict, code, message)
+
   def tooLarge(code: String, message: String): CaptureFailure =
     CaptureFailure(CaptureFailureKind.TooLarge, code, message)
+
   def internal(code: String, message: String): CaptureFailure =
     CaptureFailure(CaptureFailureKind.Internal, code, message)
 
@@ -132,6 +136,7 @@ final case class PutChunkResult(
   totalDurationMs: Long,
   duplicate: Boolean
 ):
+
   def asJson: Json =
     Json.obj(
       "ok" -> true.asJson,
@@ -162,6 +167,7 @@ object RecordingCaptureStore:
   val MinSampleRate: Int = 8000
   val MaxSampleRate: Int = 48000
   val MaxChunkBytes: Int = 1024 * 1024
+
   /** 草稿 TTL = 7 天（作者 2026-12-17 08:26 裁定；按 lastChunkAtMs 计）。 */
   val TtlMs: Long = 7L * 24L * 3600L * 1000L
 
@@ -310,7 +316,8 @@ object RecordingCaptureStore:
                       duplicate = true
                     )
                   )
-                else Left(CaptureFailure.conflict("CHUNK_CONFLICT", s"chunk $seq already exists with different content"))
+                else
+                  Left(CaptureFailure.conflict("CHUNK_CONFLICT", s"chunk $seq already exists with different content"))
               else if seq > 0 && !Files.isRegularFile(chunkPath(dir, seq - 1)) then
                 Left(
                   CaptureFailure.conflict(
@@ -384,8 +391,7 @@ object RecordingCaptureStore:
             case None => Left(CaptureFailure.notFound("CAPTURE_NOT_FOUND", s"unknown capture $captureId"))
             case Some(meta) =>
               val st = statsOf(dir)
-              if st.chunkCount == 0 then
-                Left(CaptureFailure.conflict("NO_CHUNKS", "capture has no chunks to finalize"))
+              if st.chunkCount == 0 then Left(CaptureFailure.conflict("NO_CHUNKS", "capture has no chunks to finalize"))
               else if !st.continuous then
                 Left(CaptureFailure.conflict("CHUNKS_INCOMPLETE", "capture chunks are not contiguous from 0"))
               else if 36L + st.totalBytes > Int.MaxValue.toLong then
@@ -444,54 +450,58 @@ object RecordingCaptureStore:
   }
 
   /** 全部草稿（含可能已越 TTL 的；调用方决定是否先 sweepExpired）。 */
-  def listAll(): IO[List[CaptureSummary]] = IO.blocking {
-    val base = root
-    if !Files.isDirectory(base) then Nil
-    else
-      val stream = Files.list(base)
-      try
-        stream
-          .iterator()
-          .asScala
-          .filter(p => Files.isDirectory(p) && isSafeId(p.getFileName.toString))
-          .toList
-          .flatMap { dir =>
-            readMetaOf(dir).map(meta => CaptureSummary(meta, statsOf(dir)))
-          }
-          .sortBy(-_.meta.lastChunkAtMs)
-      finally stream.close()
-  }.handleError(_ => Nil)
+  def listAll(): IO[List[CaptureSummary]] = IO
+    .blocking {
+      val base = root
+      if !Files.isDirectory(base) then Nil
+      else
+        val stream = Files.list(base)
+        try
+          stream
+            .iterator()
+            .asScala
+            .filter(p => Files.isDirectory(p) && isSafeId(p.getFileName.toString))
+            .toList
+            .flatMap { dir =>
+              readMetaOf(dir).map(meta => CaptureSummary(meta, statsOf(dir)))
+            }
+            .sortBy(-_.meta.lastChunkAtMs)
+        finally stream.close()
+    }
+    .handleError(_ => Nil)
 
   /** 清理超过 TTL（按 lastChunkAtMs，缺 meta 时按目录 mtime）的草稿目录。 */
   def sweepExpired(
     nowMs: Long = System.currentTimeMillis(),
     ttlMs: Long = TtlMs
-  ): IO[Int] = IO.blocking {
-    val base = root
-    if !Files.isDirectory(base) then 0
-    else
-      val stream = Files.list(base)
-      try
-        var removed = 0
-        stream
-          .iterator()
-          .asScala
-          .filter(p => Files.isDirectory(p) && isSafeId(p.getFileName.toString))
-          .toList
-          .foreach { dir =>
-            val id = dir.getFileName.toString
-            val last = readMetaOf(dir)
-              .map(_.lastChunkAtMs)
-              .getOrElse(Try(Files.getLastModifiedTime(dir).toMillis).getOrElse(nowMs))
-            if nowMs - last > ttlMs then
-              withLock(id) {
-                try
-                  deleteRecursively(dir)
-                  locks.remove(id)
-                  removed += 1
-                catch case NonFatal(e) => logger.warnSync(s"sweep capture $id failed: ${e.getMessage}")
-              }
-          }
-        removed
-      finally stream.close()
-  }.handleError(_ => 0)
+  ): IO[Int] = IO
+    .blocking {
+      val base = root
+      if !Files.isDirectory(base) then 0
+      else
+        val stream = Files.list(base)
+        try
+          var removed = 0
+          stream
+            .iterator()
+            .asScala
+            .filter(p => Files.isDirectory(p) && isSafeId(p.getFileName.toString))
+            .toList
+            .foreach { dir =>
+              val id = dir.getFileName.toString
+              val last = readMetaOf(dir)
+                .map(_.lastChunkAtMs)
+                .getOrElse(Try(Files.getLastModifiedTime(dir).toMillis).getOrElse(nowMs))
+              if nowMs - last > ttlMs then
+                withLock(id) {
+                  try
+                    deleteRecursively(dir)
+                    locks.remove(id)
+                    removed += 1
+                  catch case NonFatal(e) => logger.warnSync(s"sweep capture $id failed: ${e.getMessage}")
+                }
+            }
+          removed
+        finally stream.close()
+    }
+    .handleError(_ => 0)

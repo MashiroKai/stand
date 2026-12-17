@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // contextMenu.js — generic right-click popup menu (#290 A2A, addendum §1/§3).
 // One component, two consumers: message bubbles (转发给 agent) and contacts
 // friend rows (删除好友 / 加入黑名单 / 移出黑名单). Visuals reuse the
@@ -123,7 +124,7 @@ function appendMenuItems(menuEl, items, { grid = false } = {}) {
         const ic = document.createElement('span');
         ic.className = 'nf-anchor-ic';
         ic.setAttribute('aria-hidden', 'true');
-        ic.innerHTML = statusIcon(item.icon, 18);
+        setHtmlTree(ic, statusIcon(item.icon, 18));
         btn.appendChild(ic);
       }
       const labelSpan = document.createElement('span');

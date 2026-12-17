@@ -487,12 +487,25 @@ onDeviceSwitch(() => {
  * 跨面 UI 桥接槽（由各面模块在初始化时注入，避免静态循环依赖）。
  * @type {{
  *   isInsideAskDock?: (target: EventTarget|null, includeFabs?: boolean) => boolean,
+ *   hasVisibleAskFab?: () => boolean,
  *   measureAskPanelChromeHeight?: (panel: HTMLElement) => number,
+ *   openAskWithSelection?: (...args: any[]) => any,
  *   getMobileDockRect?: () => DOMRect|null,
  *   focusMobileChatDock?: () => void,
  *   setMobileChromeTaskHidden?: (hidden: boolean) => void,
+ *   isMobileChatActive?: () => boolean,
+ *   popMobilePage?: () => void,
+ *   openMobileMePage?: () => void,
  *   getBotForSession?: (sid: string) => { id?: string, name?: string, sessionId?: string } | null,
  *   getBotById?: (botId: string) => { id?: string, name?: string, sessionId?: string } | null,
+ *   getBotBySessionId?: (sid: string, botId?: string) => any,
+ *   getBotDisplayNameForSession?: (session: any) => string,
+ *   getActiveSessionBotScope?: () => any,
+ *   getCachedBots?: () => any[],
+ *   ensureBotsLoaded?: () => any,
+ *   syncUpdatedBotCache?: (bot: any) => any,
+ *   renderBotAvatarNode?: (...args: any[]) => any,
+ *   openBotProfileModal?: (...args: any[]) => any,
  * }}
  */
 export const uiBridge = {};

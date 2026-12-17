@@ -384,7 +384,7 @@ class DaemonLifecycleSpec extends FunSuite:
     val deadline = System.currentTimeMillis() + 5000L
     var survivors = children.filter(ph => isAlive(ph.pid))
     while survivors.nonEmpty && System.currentTimeMillis() < deadline do
-      Thread.sleep(100)
+      nebflow.testsupport.TestWait.pause(100)
       survivors = children.filter(ph => isAlive(ph.pid))
 
     assert(!isAlive(rootPid), s"root $rootPid still alive")

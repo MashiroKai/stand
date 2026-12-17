@@ -33,24 +33,23 @@ object AskSessions:
   val Prefix = "ask-"
 
   /**
-   * Only these tools are stripped from non-Ask roles; shared lookup tools and Bash are not exclusive.
+   * Ask-only tools granted to Canvas Ask sessions and stripped from every other role.
    * canvas-inline-diff-review（2026-11-16）：ask_edit/ask_write = 直接落盘的受限编辑
    * （仅绑定文件；落盘即入账，canvas 原文档内联 diff 逐块审阅）。
+   * PDF note/ask 批（2026-11-18）：PdfPage = 绑定 PDF 的按需取页件。
    */
   val AskExclusiveTools: Set[String] =
-    // PDF note/ask 批（2026-11-18）：PdfPage = 绑定 PDF 的按需取页件（只读缓存
-    // 条目，不整篇载入；答案引用页码的取数面）。ask 专属同 ask_edit。
-    // gitviz 分支管理问答批（2026-11-19 第二轮）：gitviz_graph / gitviz_handoff。
-    // 2026-12-09 裁定：Card 恢复至全会话主会话（Ask / Bot / 临时），移入 UserFacingOnlyTools；
-    // delegate / subagent 等次级 agent 仍不装载 Card。
     Set(
-      "message_record_search",
       "ask_edit",
       "ask_write",
-      "PdfPage",
-      "gitviz_graph",
-      "gitviz_handoff"
+      "PdfPage"
     )
+
+  /** GitViz-only scoped tools (ask-gv- sessions only; stripped from every other role). */
+  val GitVizTools: Set[String] = Set("gitviz_graph", "gitviz_handoff")
+
+  /** Strip set for declaration-escape prevention: every Ask/GitViz-only name. */
+  val AskStripTools: Set[String] = AskExclusiveTools ++ GitVizTools
 
   /** Kernel base tools shared across Temp and Canvas Ask sessions (no orchestration tools). */
   val KernelBaseTools: Set[String] =
@@ -58,9 +57,9 @@ object AskSessions:
 
   /** Tools exposed only to user-facing main sessions (Bot/Temp/Ask), stripped from delegate/subagent/background/node/general roles. */
   val UserFacingOnlyTools: Set[String] =
-    Set("ChatHistorySearch", "SocialRead", "SendMessage", "Card")
+    Set("ConversationSearch", "SendMessage", "Card")
 
-  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ChatHistorySearch + SendMessage + Card. */
+  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ConversationSearch + SendMessage + Card. */
   val TempSessionAllowedTools: Set[String] =
     KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion", "Pop") ++ UserFacingOnlyTools
 
@@ -69,12 +68,12 @@ object AskSessions:
     if imagegenEnabled then TempSessionAllowedTools + "GenerateImage"
     else TempSessionAllowedTools
 
-  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ChatHistorySearch + SendMessage + Card (no Pop). */
+  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ConversationSearch + SendMessage + Card (no Pop). */
   val AllowedTools: Set[String] =
     AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion" - "Pop")
 
-  /** GitViz Ask extends the closed Canvas Ask face only with its two scoped handoff tools. */
-  val GitVizAllowedTools: Set[String] = AllowedTools ++ Set("gitviz_graph", "gitviz_handoff")
+  /** GitViz Ask extends the closed Canvas Ask face only with its two scoped gitviz tools. */
+  val GitVizAllowedTools: Set[String] = AllowedTools ++ GitVizTools
 
   /**
    * Resolve only registered bindings; other roles retain their existing cwd selection.
@@ -469,7 +468,7 @@ final class AskSessionRegistry(dataRoot: os.Path):
                       n <- item.hcursor.downField("fileName").as[String].toOption
                       c <- item.hcursor.downField("createdAt").as[Long].toOption
                       // 历史字段 `mainSessionId`（转交目标主会话刷新批）已随转交通道统一
-                      // 退役：读到即忽略，不迁移历史（转交目标现在每次由 HandoffToBotTool
+                      // 退役：读到即忽略，不迁移历史（转交目标现在每次由 BotHandoff
                       // 按项目绑定现算）。
                       k = item.hcursor
                         .downField("kind")

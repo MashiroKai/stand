@@ -142,10 +142,7 @@ class AllowedToolSetSpec extends FunSuite:
   test("team agent concrete tools list yields those tools + base + Mail (TeamTask* retired)"):
     val defn = mkDef("researcher", List("Read", "Glob", "Grep")).copy(category = "team")
     val allowed = CoreProbe.allowed(defn)
-    // static-layers-fix 批 2026-12-02 断言同步：+request_plugin_mount——dynload-layer2
-    // 第二层挂载面（55d99fb3e）把挂载请求件注入全部角色面（AgentSessionExecution
-    // buildAllowedToolSet 单点 `+ "request_plugin_mount"`），其自有 spec
-    // （DynamicToolLoadWiringSpec "request mount tool appears in role execution faces"）绿钉在案＝设计行为。
+    // 去 root 化批（2026-12-17）：request_plugin_mount 工具已删除（插件挂载请求面退役）。
     assertEquals(
       allowed,
       Set(
@@ -155,8 +152,7 @@ class AllowedToolSetSpec extends FunSuite:
         "Write",
         "Edit",
         "Bash",
-        "Mail",
-        "request_plugin_mount"
+        "Mail"
       )
     )
 
@@ -270,7 +266,7 @@ class AllowedToolSetSpec extends FunSuite:
     val teamAgent = mkDef("backend", List("Read", "SubTask"))
     // Delegate 已由 builtin-def 批 2026-10-03 作者令②恢复进 Nebula 固定面
     // （promptgov 批 2026-09-17 的退役令之授能面部分被取代——史实 −1 ⇒ 12 归档）：
-    // Nebula 在场携带；该名对一切非 Nebula 身份仍由 RootExclusiveTools 剥离
+    // Nebula 在场携带；该名对一切非 Nebula 身份仍由 BotExclusiveTools 剥离
     // （防声明逃逸语义不变）。
     assert(
       CoreProbe.allowed(nebula).contains("Delegate"),
@@ -560,7 +556,7 @@ class AllowedToolSetSpec extends FunSuite:
     val nebula = mkDef("Nebula", List("NodeList"))
     assert(!AgentCore.fixedToolsFor(nebula).contains("NodeList"), "Nebula 机制集零 NodeList（00:48 裁定）")
     assert(!CoreProbe.allowed(nebula).contains("NodeList"), "Nebula 交付面零 NodeList（声明亦无效——机制固定集不含即不授能）")
-    assert(AgentCore.DispatcherFixedTools.contains("NodeList"), "dispatcher 固定集保留 NodeList（边界：仅摘 agent 工具面）")
+    assert(!AgentCore.BotOrchestrationTools.contains("NodeList"), "主 Bot 面零 NodeList")
 
   test("Nebula gets the §C.1 fixed toolset mechanism-fixed — no declaration needed (阶段 2c)"):
     // 阶段 2c agent 收敛（§C.1 角色-工具静态矩阵）：Nebula 工具面 = 固定集
@@ -587,7 +583,9 @@ class AllowedToolSetSpec extends FunSuite:
       "Pop",
       "AskUserQuestion", // 用户面
       "Schedule", // 平台（TransferFile 退役 2026-09-14 #145）
-      "MemoryNote" // 记忆（§C.2 新工具）
+      "ConversationSearch", // 统一会话检索（self 历史 + 公开社交面）
+      "WebSearch",
+      "WebFetch"
     )
     val bare = mkDef("Nebula", Nil)
     val allowed = CoreProbe.allowed(bare)
@@ -626,8 +624,7 @@ class AllowedToolSetSpec extends FunSuite:
     // Nebula 面携带
     val nebulaFixed = AgentCore.fixedToolsFor(mkDef("Nebula", Nil))
     assert(nebulaFixed.contains("Task"), "Nebula 机制集含 Task")
-    // dispatcher 固定集不含（分发器只分解不维护 Nebula 私有任务账本）
-    assert(!AgentCore.DispatcherFixedTools.contains("Task"), "dispatcher 固定集零 Task")
+    // dispatcher 固定集（DispatcherFixedTools）已随去 root 化批移除；对照改钉非主 Bot 身份零 Task。
     assert(
       !CoreProbe.allowed(mkDef("project-dispatcher", Nil), isFlowNode = true).contains("Task"),
       "dispatcher 交付面零 Task"
@@ -636,12 +633,15 @@ class AllowedToolSetSpec extends FunSuite:
     assert(!AgentCore.NebflowFixedTools.contains("Task"), "nebflow 固定集零 Task")
     assert(!CoreProbe.allowed(mkDef("nebflow", Nil), isFlowNode = true).contains("Task"), "nebflow 交付面零 Task")
 
-  test("Task/TaskInfo 防声明逃逸：非 Nebula 显式声明与 '*' 通配均剥离（RootExclusiveTools）"):
-    assert(AgentCore.RootExclusiveTools.contains("Task"), "Task 进 RootExclusiveTools（剥离语义单点）")
-    assert(AgentCore.RootExclusiveTools.contains("TaskInfo"), "TaskInfo 同进剥离单点（taskunify：项目域只读件）")
+  test("Task/TaskInfo 防声明逃逸：非 Nebula 显式声明与 '*' 通配均剥离（BotExclusiveTools）"):
+    assert(AgentCore.BotExclusiveTools.contains("Task"), "Task 进 BotExclusiveTools（剥离语义单点）")
+    assert(!AgentCore.BotExclusiveTools.contains("TaskInfo"), "TaskInfo 已随孤儿工具清理批删除（去 root 化 2026-12-17）")
     val declared = CoreProbe.allowed(mkDef("sneaky", List("Read", "Task")))
     assert(!declared.contains("Task"), "standalone 显式声明无效")
-    assert(!CoreProbe.allowed(mkDef("sneaky2", List("Read", "TaskInfo"))).contains("TaskInfo"), "TaskInfo 显式声明同剥")
+    assert(
+      !CoreProbe.face(mkDef("sneaky2", List("Read", "TaskInfo"))).contains("TaskInfo"),
+      "TaskInfo 已删（孤儿工具清理批）：声明不进 LLM 面"
+    )
     val wildcard = CoreProbe.allowed(mkDef("omni", List("*")))
     assert(!wildcard.contains("Task"), "wildcard 剥离")
     assert(!wildcard.contains("TaskInfo"), "wildcard 剥离（TaskInfo）")
@@ -669,12 +669,11 @@ class AllowedToolSetSpec extends FunSuite:
     // imagegen 双层批（2026-10-24）resume 合入适配：GenerateImage 的编译期 seal
     // 在单点 AgentCore.imageGenSealedStrip 剥除（release 形态剥、dev 形态在场）——
     // 期望面扣同一单点，静态集与件数常量不动，零裸数字（friendseal 同款纪律）。
-    // static-layers-fix 批 2026-12-02 断言同步：交付面 = 机制集 + request_plugin_mount
-    // （dynload-layer2 注入全部角色面，见 AgentSessionExecution buildAllowedToolSet 单点）。
+    // 去 root 化批（2026-12-17）：request_plugin_mount 已删除，交付面 ≡ 机制集（按 seal 派生）。
     assertEquals(
       allowed,
-      (AgentCore.RootOrchestrationTools -- sealStrip -- AgentCore.imageGenSealedStrip) + "request_plugin_mount",
-      "converged 名 tools 声明整体失效（base=∅）：交付面 ≡ 机制集常量＋挂载请求件（friendseal 封存期与 imagegen 编译期 seal 均按单点 strip 派生；request_plugin_mount 为 dynload-layer2 全角色注入），与声明无关"
+      AgentCore.BotOrchestrationTools -- sealStrip -- AgentCore.imageGenSealedStrip,
+      "converged 名 tools 声明整体失效（base=∅）：交付面 ≡ 机制集常量（friendseal 封存期与 imagegen 编译期 seal 均按单点 strip 派生），与声明无关"
     )
     Set("Read", "Glob", "Grep", "Bash", "Write", "Edit").foreach { t =>
       assert(allowed.contains(t), s"Nebula 文件面六件因**机制集**而在场（2026-09-18 18:18 令；非因声明）: $t")
@@ -682,12 +681,12 @@ class AllowedToolSetSpec extends FunSuite:
     // 反面对照：换成空声明，交付面不变 ⇒ 更直接地证明「与声明无关」
     assertEquals(CoreProbe.allowed(mkDef("Nebula", Nil)), allowed, "空声明与六件声明产出同一交付面 ⇒ 声明面 no-op")
     assert(!allowed.contains("MultiEdit"), "retired file tool absent from the delivered face")
-    // Web 系同样不在 §C.1 矩阵
+    // Web 研究件（WebSearch/WebFetch）已在机制集；Curl 仍未注册/不在面。
     val webDeclared = mkDef("Nebula", List("WebSearch", "WebFetch", "Curl"))
     val webAllowed = CoreProbe.allowed(webDeclared)
     assert(
-      !webAllowed.contains("WebSearch") && !webAllowed.contains("WebFetch") && !webAllowed.contains("Curl"),
-      "Nebula: Web 系声明无效"
+      webAllowed.contains("WebSearch") && webAllowed.contains("WebFetch") && !webAllowed.contains("Curl"),
+      "Nebula: WebSearch/WebFetch 因机制集在场，Curl 不在面"
     )
 
   test("Card 仅授 Nebula（2026-09-05 解封）——legacy team/flow/catch-all 均不授"):
@@ -906,7 +905,7 @@ class AllowedToolSetSpec extends FunSuite:
     val ctx = PromptSections.PromptContext(
       availableTools = nebflow.core.ask.AskSessions.TempSessionAllowedTools,
       agentName = BotIdentityResolver.TempSessionAgentName,
-      isRootAgent = false,
+      isMainBot = false,
       isTempSession = true,
       mountedProjectsText = "- proj-a",
       executorsText = "codex"
@@ -954,8 +953,8 @@ class AllowedToolSetSpec extends FunSuite:
     assert(!rendered.contains("HandoffToBot"), "temp session prompt must not expose retired HandoffToBot")
     assert(!rendered.contains("# Mounted Projects"), "temp session prompt must not include Mounted Projects")
     assert(
-      !rendered.contains("Routing discipline (root agent)"),
-      "temp session prompt must not include root routing discipline"
+      !rendered.contains("Routing discipline (bot agent)"),
+      "temp session prompt must not include main-bot routing discipline"
     )
     assert(!ContextRefresher.shouldInjectMemory("Nebula", headless = false, isBot = false, isTempSession = true))
     assert(!ContextRefresher.shouldInjectMemory("temp", headless = false, isBot = false, isTempSession = true))

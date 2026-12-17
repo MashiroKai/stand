@@ -6,7 +6,7 @@ import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
 import nebflow.core.{AgentRuntimePort, DropboxServicePort, FriendServicePort, SocialSearchScanOutcome}
-import nebflow.core.tools.SocialReadTool
+import nebflow.core.tools.SocialReadCore
 import nebflow.core.tools.ToolContext
 import nebflow.neblink.core.{MessageSummary, SenderBotIdentity}
 import nebflow.neblink.social.{SocialConversationProjection, SocialHistoryStore}
@@ -160,7 +160,7 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
 
   test("GBP-SCN-023: read --conv --json is byte-shape equal to SocialRead read_messages over the same store"):
     withTempRoot { root =>
-      // `SocialReadTool.call` 的审计根取全局 dataRoot —— 测试缝隔离到临时根
+      // `SocialReadCore.call` 的审计根取全局 dataRoot —— 测试缝隔离到临时根
       // （private[nebflow] seam，SocialReadAudit 自带），不触碰真实数据根。
       nebflow.core.tools.SocialReadAudit.setAuditRootForSpec(root)
       val store = seedStore(root)
@@ -239,7 +239,7 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
       def toolJson(input: io.circe.JsonObject): Json =
         // 公共入口 `call`（executeCall 是 private[tools]）；dataRoot 已隔离 ⇒ 审计
         // 落在临时根，不触碰真实数据根。
-        SocialReadTool.call(input, toolCtx).unsafeRunSync() match
+        SocialReadCore.call(input, toolCtx).unsafeRunSync() match
           case Right(s) => parse(s).toOption.get
           case Left(err) => fail(s"SocialRead failed: ${err.message}")
 
@@ -395,7 +395,7 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
       assertEquals(errLine.hcursor.get[Int]("hitCount").toOption, Some(0))
     }
 
-  test("schema 3 migration: legacy schema-2 db upgrades additively (old data intact) and re-open is idempotent"):
+  test("schema migration: legacy schema-2 db upgrades additively (old data intact) and re-open is idempotent"):
     withTempRoot { root =>
       val db = root / "social-db" / "social.db"
       os.makeDir.all(db / os.up)
@@ -467,12 +467,12 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
         val ver = st.executeQuery("SELECT value FROM meta WHERE key='schema_version'")
         try
           assert(ver.next())
-          assertEquals(ver.getString(1), "3")
+          assertEquals(ver.getString(1), "4")
         finally ver.close()
         st.close()
       finally check.close()
 
-      // 第二次打开（幂等）：无报错、行数不变、版本仍 3
+      // 第二次打开（幂等）：无报错、行数不变、版本仍 4
       assert(store.markGlobalHarvestDone().unsafeRunSync().isRight)
       val check2 = DriverManager.getConnection("jdbc:sqlite:" + db.toString)
       try
@@ -481,7 +481,7 @@ final class MessagesSocialCommandsSpec extends munit.FunSuite:
         try assertEquals(cnt.getLong(1), 1L)
         finally cnt.close()
         val ver = st.executeQuery("SELECT value FROM meta WHERE key='schema_version'")
-        try assertEquals(ver.getString(1), "3")
+        try assertEquals(ver.getString(1), "4")
         finally ver.close()
         st.close()
       finally check2.close()

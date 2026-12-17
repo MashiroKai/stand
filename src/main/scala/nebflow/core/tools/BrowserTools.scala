@@ -20,7 +20,7 @@ import java.nio.file.{Files, Paths}
  * wait / screenshot / download / state / close。定位只认最近一次快照的 ref（快照即真相）。
  *
  * 授权面（裁定变更，作者 2026-11-22「BU 和 CU 的能力都通过插件来分发，不落 agent 直接的
- * 默认工具面」）：九动词**不在** builtins 与 RootExclusiveTools；由 seed 插件 browser-use 的
+ * 默认工具面」）：九动词**不在** builtins 与 BotExclusiveTools；由 seed 插件 browser-use 的
  * `org.nebflow/engine-tools` 声明经 PluginMcpManager 前缀来源（`plugin_browser-use_engine`）
  * 挂载进会话——授权 = 项目派发挂载该插件。工具实现与 BrowserSessions 基座仍在引擎内。
  *
@@ -105,11 +105,13 @@ abstract class BrowserVerbTool extends Tool:
           val touch = sid match
             case Some(cleanSid) => BrowserSessionTarget.touchBestEffort(cleanSid, session, ctx.botId)
             case None => IO.unit
-          touch *> IO.blocking {
-            BrowserSessions.takeoverRegistry.withVerb(session) {
-              BrowserSessions.withCreator(ctx.sessionId)(body(session))
+          touch *> IO
+            .blocking {
+              BrowserSessions.takeoverRegistry.withVerb(session) {
+                BrowserSessions.withCreator(ctx.sessionId)(body(session))
+              }
             }
-          }.attempt
+            .attempt
             .flatMap(res => touch.as(res))
             .map[Either[ToolError, String]] {
               case Right(out) => Right(out)

@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 import state from './state.js';
 import { findViewBySessionId, setActiveView, activeView, chatViews } from './chatView.js';
 import { isBgAgentId } from './utils.js';
@@ -254,7 +255,7 @@ export function updateConnBanner() {
     ? (pending > 0 ? t('ws.connBanner.offlinePending', { n: pending }) : t('ws.connBanner.offline'))
     : (pending > 0 ? t('ws.connBanner.pending', { n: pending }) : t('ws.connBanner.reconnecting'));
   el.dataset.connState = offline ? 'offline' : 'reconnecting';
-  el.innerHTML = CONN_BANNER_GLYPH + '<span class="conn-banner-text"></span>';
+  setHtmlTree(el, CONN_BANNER_GLYPH + '<span class="conn-banner-text"></span>');
   const span = el.querySelector('.conn-banner-text');
   if (span) span.textContent = text;
   el.classList.remove('hidden');

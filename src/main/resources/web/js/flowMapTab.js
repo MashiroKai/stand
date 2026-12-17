@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 // flowMapTab.js — Project Flow Map 渲染（#27 方向调整 + 导航调整：点击 project 不再
 // 新开标签页，由 projectTab 在 projects 标签页内就地渲染，本模块提供 renderFlowMapInto
 // 渲染管线 + WS 增量更新；独立 flow-map-* 标签页降级为 legacy 路径，
@@ -1582,7 +1583,7 @@ function nodeContentKey(n) {
  *  滑行收尾（一次性 animation 改写）+ 淡出。 */
 function transplantNodeContent(el, n, pos, originX, nameOf) {
   const holder = document.createElement('div');
-  holder.innerHTML = nodeHtml(n, pos, originX, nameOf);
+  setHtmlTree(holder, nodeHtml(n, pos, originX, nameOf));
   // firstElementChild is typed Element, but the parsed node here is always
   // the nodeHtml <div> — narrow so fresh.dataset typechecks.
   const fresh = /** @type {HTMLElement|null} */ (holder.firstElementChild);
@@ -1619,7 +1620,7 @@ function applyNodeDiff(canvas, prevFm, fm, positions, width, projectName) {
     }
     if (!el) {
       const holder = document.createElement('div');
-      holder.innerHTML = nodeHtml(n, pos, originX, nameOf);
+      setHtmlTree(holder, nodeHtml(n, pos, originX, nameOf));
       el = holder.firstElementChild;
       if (!el) continue;
       if (!n.chainCard) {
@@ -1724,7 +1725,7 @@ function syncLoopLabels(g, edges) {
     g.appendChild(box);
   }
   const html = loopLabelsHtml(edges);
-  if (box.innerHTML !== html) box.innerHTML = html;
+  if (box.innerHTML !== html) setHtmlTree(box, html);
   if (box.parentNode !== g) g.appendChild(box); // 新建 path 的 appendChild 不会移位它，
   // 但显式兜底一次，保证标签层恒在最后（= 压在边之上，不被后续 path 覆盖）
 }
@@ -1958,7 +1959,7 @@ export function renderFlowMap(container, fm, projectName, opts = {}) {
   // legacy 独立 flow-map 标签页无 nav-bar → 保留摘要条回落（仅摘要、无 title）。
   const paneEl = container.closest('.canvas-tab-pane');
   const navSummary = paneEl ? paneEl.querySelector('.flowmap-nav-bar .flowmap-summary') : null;
-  container.innerHTML = `
+  setHtmlTree(container, `
     ${navSummary ? '' : `<div class="flowmap-card-header">
       ${viewFilterControlHtml()}
       <div class="flowmap-summary">${summarizeHeader(projectName, fm)}</div>
@@ -1974,8 +1975,8 @@ export function renderFlowMap(container, fm, projectName, opts = {}) {
           </div>
           ${legendHtml()}
         </div>`}
-    `;
-  if (navSummary) navSummary.innerHTML = summarizeHeader(projectName, fm);
+    `);
+  if (navSummary) setHtmlTree(navSummary, summarizeHeader(projectName, fm));
   renderedFmByContainer.set(container, fm);
   const vp = container.querySelector('.fm-viewport');
   const canvas = container.querySelector('.solar-canvas');
@@ -2153,7 +2154,7 @@ export function renderFlowMapInto(container, projectName, opts = {}) {
   if (!container.dataset.fmState || container.dataset.fmState === 'loading'
       || container.dataset.fmState === 'error') {
     container.dataset.fmState = 'loading';
-    container.innerHTML = `<div class="flowmap-loading">${esc(t('flowmap.loading'))}</div>`;
+    setHtmlTree(container, `<div class="flowmap-loading">${esc(t('flowmap.loading'))}</div>`);
   }
   // Data seam (delegate-plane re-drive): opts.fetchView overrides the default
   // per-project REST fetch with an arbitrary view producer (same fm shape:
@@ -2176,7 +2177,7 @@ export function renderFlowMapInto(container, projectName, opts = {}) {
   }).catch(() => {
     if (seqByProject.get(projectName) !== seq || !container.isConnected) return;
     container.dataset.fmState = 'error';
-    container.innerHTML = `<div class="dag-empty"><div class="hint">${esc(t('flowmap.loadFail'))}</div></div>`;
+    setHtmlTree(container, `<div class="dag-empty"><div class="hint">${esc(t('flowmap.loadFail'))}</div></div>`);
   });
 }
 
@@ -2240,7 +2241,7 @@ function renderFlowMapTab(projectName) {
 function ensureScroll(pane, id) {
   let scroll = pane.querySelector('.team-scroll');
   if (!scroll) {
-    pane.innerHTML = '';
+    setHtmlTree(pane, '');
     scroll = document.createElement('div');
     scroll.className = 'team-scroll';
     scroll.id = id;

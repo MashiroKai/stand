@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets
  * Contract (MUST stay byte-for-byte consistent with `socialLocator.js`):
  *   - Accepted locator `kind` values: `"friend"`, `"group"`, `"device"`, `"bot"`
  *     (exact lowercase). `ValidKinds` stays the social three; `LocatorKinds` adds `bot`
- *     (see their doc — the split keeps `FriendService`/`SocialReadTool` untouched).
+ *     (see their doc — the split keeps `FriendService`/`SocialReadCore` untouched).
  *   - Structured fields:
  *     `{ kind, conversationId, messageId, createdAt?, senderId?, displayName? }`
  *     where `displayName` prefers local remark > displayName > username/title.
@@ -51,7 +51,7 @@ object SocialMessageLocator:
    * **社交会话**种类（好友/群/设备）——语义边界，非定位符词汇边界。
    *
    * 消费者（`FriendService.listConversationEntries`、
-   * `SocialReadTool`）据此判定「这是不是一个社交会话」，所以**不能**把 `bot`
+   * `SocialReadCore`）据此判定「这是不是一个社交会话」，所以**不能**把 `bot`
    * 并进来（那会让 Bot 会话冒充社交会话）。
    */
   val ValidKinds: Set[String] = Set("friend", "group", "device")
@@ -227,7 +227,7 @@ object SocialMessageLocator:
   }
 end SocialMessageLocator
 
-/** Lightweight message DTO for `SocialReadTool` / `FriendServicePort` (strict DAG: zero neblink dependency). */
+/** Lightweight message DTO for `SocialReadCore` / `FriendServicePort` (strict DAG: zero neblink dependency). */
 final case class SocialMessageEntry(
   id: Long,
   senderId: String,
@@ -243,7 +243,7 @@ final case class SocialMessageWindow(
   hasAfter: Boolean
 )
 
-/** Lightweight conversation DTO for `SocialReadTool` / `FriendServicePort`. */
+/** Lightweight conversation DTO for `SocialReadCore` / `FriendServicePort`. */
 final case class SocialConversationEntry(
   conversationId: String,
   kind: String,

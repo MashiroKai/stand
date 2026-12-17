@@ -916,19 +916,18 @@ body.mobile-layer .mobile-panel-capsule {
   top: calc(var(--mchrome-top, 16px) + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  /* 居中标题胶囊严格单行省略（2026-12-08 作者实拍 IMG_2351）：绝不折行。 */
+                                                    
   height: var(--band-d, 48px);
   line-height: calc(var(--band-d, 48px) - 2px);
   max-width: calc(100% - 160px);
   padding: 0 var(--ds-space-4);
   border-radius: var(--ds-radius-pill);
   display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   text-align: center;
   pointer-events: none;
-}
+;overflow-wrap: anywhere;}
 body.mobile-layer .mobile-panel-capsule::-webkit-scrollbar { display: none; }
 body.mobile-layer .mobile-panel-actions {
   position: absolute;
@@ -997,7 +996,7 @@ body.mobile-layer .mobile-subpage {
   flex-direction: column;
   background: var(--color-bg);
   color: var(--color-text);
-  overflow: hidden;
+  overflow: hidden; overflow-y: auto;
 }
 body.mobile-layer .mobile-subpage-scroll {
   position: relative;
@@ -2493,13 +2492,11 @@ body.mobile-layer .mf-strip-chip.on .mf-strip-label {
 }
 body.mobile-layer .mf-strip-chip.on:has(.bu-header-status) .mf-strip-label {
   display: block;
-  -webkit-line-clamp: unset;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   min-width: 0;
   padding-right: 0;
-}
+;overflow-wrap: anywhere;}
 /* 防复活钉（水平渐隐）：签视觉层 / 展开腿在旧档里各挂过方向 mask，本批一并归零。
    scripts/check-mobile-canvas-strip.mjs S2 同时会红 —— 想再加水平羽化，先改本块
    注释、再改规范，别在实现面偷偷加。 */
@@ -2841,19 +2838,18 @@ body.mobile-layer .mf-deck-card {
   background: var(--card-bg);
   color: var(--color-frame-text);
   box-shadow: var(--ds-shadow-deck-card);
-  /* 位姿：横移（--dtx，卡列）+ 纵坠（--dty，跟手预览）+ 缩径（--dsc）。
-     origin = center：中央卡缩 1 时不位移，邻卡缩径后仍以自身中心为轴。 */
+                                                
+                                                  
   transform: translate(-50%, -50%) translate(var(--dtx, 0px), var(--dty, 0px)) scale(var(--dsc, 1));
   opacity: var(--dop, 1);
-  /* 越靠边越暗越模糊（参考图两侧卡的明显变暗）：brightness 压暗 + blur 化开，
-     与 --dsc/--dop 同一曲线族（JS 六变量同源）。 */
+                                                   
+                                      
   filter: brightness(var(--ddark, 1)) blur(var(--dblur, 0px));
   transition:
     transform var(--dur-2, 320ms) cubic-bezier(0.22, 0.61, 0.36, 1),
     opacity 220ms ease;
   will-change: transform, opacity;
-  contain: layout style paint;
-  cursor: pointer;
+  cursor: pointer; overflow-y: auto;
 }
 body.mobile-layer .mf-deck-card.is-far { pointer-events: none; visibility: hidden; }
 /* 拖 Gesture 中跟手（JS 每次 layoutDeck 改变量）：过渡关掉，直写即跟手。 */
@@ -3931,7 +3927,7 @@ body.mobile-layer #fm-group-create-overlay .ui-panel.fm-pick-modal {
   padding-top: 0;
   width: 100%;
   max-width: 100%;
-  max-height: 100%;
+  max-height: 100%; overflow-y: auto;
 }
 body.mobile-layer .ui-panel-fab-bar .fm-pick-fab {
   width: var(--fab-size-mobile, 48px);
@@ -4561,7 +4557,7 @@ body.mobile-layer .nf-anchor-menu::after {
   border-radius: var(--ds-radius-thin);
   transform: rotate(45deg);
   left: var(--nf-tail-x, 50%);
-  margin-left: -6px;
+  margin-left: -6px; overflow-y: auto;
 }
 body.mobile-layer .nf-anchor-menu:not(.nf-anchor-below)::after {
   top: calc(100% - 6px);
@@ -4632,14 +4628,13 @@ body.mobile-layer .nf-anchor-menu button .nf-anchor-ic svg {
   stroke-linejoin: round;
 }
 body.mobile-layer .nf-anchor-menu button .nf-anchor-label {
-  /* 单行（终审作者令 2026-12-14 09:54：文字限制在单行）——短标签横排一格一项，
-     溢出省略；break-all 退役（曾把「转发给 agent」断成 a/gent，该项现已删）。 */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+                                                   
+                                                        
+  overflow: visible;
+  white-space: normal;
   max-width: 100%;
   line-height: 1.2;
-}
+;overflow-wrap: anywhere;}
 
 /* 词条点击提示保留为视口内小弹层；此处不得将它改回页面化全屏卡。 */
 /* ── D 族：灯箱（本就已全屏）——只补返回钮层级与触击安全。 ────────────── */
@@ -4919,7 +4914,7 @@ body.mobile-layer #attachment-preview .att-uploading .att-progress-ring {
   width: 36px;
   height: 36px;
   border-radius: var(--ds-radius-pill);
-  background: rgba(15, 23, 42, 0.62);
+  background: rgba(15, 23, 42, 0.62); overflow-y: auto;
 }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-track { stroke: rgba(255, 255, 255, 0.28); }
 body.mobile-layer #attachment-preview .att-uploading .att-progress-arc { stroke: #fff; }
@@ -5010,7 +5005,7 @@ body.mobile-layer .fm-quote-strip .att-ref {
 }
 body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"].expanded {
   height: auto;
-  max-height: 96px;
+  max-height: 96px; overflow-y: auto;
 }
 body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] .fm-quote-remove,
 body.mobile-layer .fm-quote-strip .fm-quote-remove {
@@ -5686,7 +5681,7 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(260px, calc(100vw - 144px)); /* 左右各留 72 的双钮足印 */
+  max-width: min(260px, calc(100vw - 144px));                    
   margin: 0;
   padding: var(--ds-space-1) 14px;
   border-radius: var(--ds-radius-pill);
@@ -5696,14 +5691,13 @@ body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name) {
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--color-frame-text-bright, var(--color-frame-text));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
   text-align: center;
   -webkit-user-select: none;
   user-select: none;
-  pointer-events: auto; /* 群窗：胶囊仍是群设置的第二入口（热区随名迁入头） */
-}
+  pointer-events: auto;                               
+;overflow-wrap: anywhere;}
 body.mobile-layer :is(.mh-idhead-name, .mh-idhead > #session-name):empty {
   display: none;
 }
@@ -6016,7 +6010,7 @@ body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbo
   border-radius: var(--ds-radius-xl, 16px) var(--ds-radius-xl, 16px) 0 0;
   padding-bottom: calc(var(--mf-row-bottom, 76px) + var(--mtap-lg, 48px) + 12px);
   transform-origin: bottom center;
-  transform: translateY(100%);
+  transform: translateY(100%); overflow-y: auto;
 }
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-pptx-slides-drawer.is-open,
 body.mobile-layer #mobile-pages .mf-cv-host > .canvas-tab-pane .nf-office-toolbox.is-open {
@@ -6058,7 +6052,7 @@ body.mobile-layer .mobile-page[data-page="canvas"] .takeover-image {
       var(--mobile-scroll-end, 72px),
       calc(var(--mf-row-bottom, 70px) + var(--mtap-lg, 48px) + var(--ds-space-2, 8px))
     ) - var(--ds-space-2)
-  );
+  ); overflow-y: auto;
 }
 /* ── Canvas `url` 页签手机端顶/底悬浮胶囊让位 + 内置浏览器流适配 ─────────── */
 body.mobile-layer .mf-canvas-page .canvas-tab-pane[data-type="url"],
@@ -6428,7 +6422,6 @@ body.mobile-layer.mobile-layer :is(
 ) {
   -webkit-mask-image: none;
   mask-image: none;
-  text-overflow: ellipsis;
 }
 
 /* ── .ds-* 组件类在手机档取值 ─────────────────────────────────────────
@@ -7557,7 +7550,7 @@ body.mobile-layer #mobile-pages .mobile-page-body > #memory-modal {
   pointer-events: none;
   opacity: 0;
   transform: translate3d(-40px, -50%, 0) scale(0.86);
-  transition: opacity 150ms ease, background-color 150ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 150ms ease, background-color 150ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1); overflow-y: auto;
 }
 .mobile-edge-swipe-pill.visible {
   transition: background-color 150ms ease;
@@ -7634,7 +7627,7 @@ body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal {
   border: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: hidden; overflow-y: auto;
 }
 body.mobile-layer .cfg-modal-overlay:not(.plugins-add-overlay) .cfg-modal-title {
   display: none;

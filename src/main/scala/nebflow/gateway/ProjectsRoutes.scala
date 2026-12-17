@@ -301,7 +301,7 @@ private[gateway] object ProjectsRoutes:
       // POST /projects/<name>/remount — 控制台「已卸载」分组「重新加载」按钮的引擎缝
       // （unmount-console 面板批 2026-11-02）：与编排侧 Project 工具 `action="remount"`
       // 同一条引擎通路（同一单点 ProjectRemount.remount：校验盘面定义→摘卸载标记→挂载）。
-      // rootSessionId = 真顶层根——ensureActiveAgentSession(RootAgentIdentity.Name) 与
+      // rootSessionId = 真顶层根——ensureActiveAgentSession(MainBotIdentity.Name) 与
       // GatewayMain.startupMount **同一唯一真源**（幂等：boot 已补建 ⇒ 现查返回同会话），
       // 🔴 不自造占位根（freshinstall-rootsessionid 红线）。契约：
       //   · 需 auth；Left（不存在/已归档/挂载失败）→ 404 {"error"}；
@@ -309,7 +309,7 @@ private[gateway] object ProjectsRoutes:
       //     projectRemounted 帧（前端定点恢复卡片）+ 追加 project-remounted 审计行。
       case req @ POST -> Root / "projects" / name / "remount" =>
         withAuth(req) {
-          ctx.sessionStore.ensureActiveAgentSession(RootAgentIdentity.Name).flatMap { root =>
+          ctx.sessionStore.ensureActiveAgentSession(MainBotIdentity.Name).flatMap { root =>
             ProjectRemount
               .remount(
                 name,
@@ -913,7 +913,7 @@ private[gateway] object ProjectsRoutes:
                             config,
                             // 升级目标 = Nebula 根会话最新一例（listSessionsByAgent 是 SessionStore 实例方法）。
                             nebulaTarget =
-                              sessionStore.listSessionsByAgent(RootAgentIdentity.Name).map(_.headOption.map(_.id))
+                              sessionStore.listSessionsByAgent(MainBotIdentity.Name).map(_.headOption.map(_.id))
                           )
                           .start
                           .flatMap(_ =>

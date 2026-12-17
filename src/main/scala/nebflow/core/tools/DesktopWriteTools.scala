@@ -95,7 +95,7 @@ abstract class DesktopWriteVerbTool extends Tool:
   protected def guarded(ctx: ToolContext)(input: JsonObject)(
     body: => IO[Either[ToolError, String]]
   ): IO[Either[ToolError, String]] =
-    val callerOk = DesktopPolicy.callerAllowed(ctx.isNebulaRoot, ctx.sessionId)
+    val callerOk = DesktopPolicy.callerAllowed(ctx.isMainBot, ctx.sessionId)
     DesktopWriteGate.staticCheck(callerOk, verb, input) match
       case DesktopWriteGate.StaticDecision.Deny(code, message) => deny(code, message, input, ctx)
       case DesktopWriteGate.StaticDecision.NeedRuntimeProbe =>

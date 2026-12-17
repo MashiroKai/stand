@@ -1,3 +1,4 @@
+import { setHtmlTree } from './dom.js';
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
 import { transformLinksAndPaths } from './linkLayer.js';
@@ -2745,11 +2746,11 @@ export function attachToolClick(card, bareProcess = false, bgFoldProcess = false
       // 折叠状态机：全文只在展开瞬间进 DOM，收起即卸（往返无泄漏）。
       const opening = !body.classList.contains('open');
       if (opening) {
-        body.innerHTML = '';
+        setHtmlTree(body, '');
         buildFull(body);          // 装配式（图片引用件带 listener，不能串化）
         body.classList.add('open');
       } else {
-        body.innerHTML = '';
+        setHtmlTree(body, '');
         body.classList.remove('open');
       }
       // aria-expanded 与 title 跟着状态走（摘要行常驻可见，不随展开消失）
@@ -3779,7 +3780,7 @@ window.copyTable = function(btn) {
   const table = /** @type {HTMLTableElement | null} */ (block && block.querySelector('.md-table-wrap > table'));
   const data = extractTableClipboardData(table);
   if (!data || !data.mdTable) return;
-  const inCanvas = Boolean(btn.closest('.canvas-tab-pane, #canvas-panel, .mf-cv-host, .mf-canvas-page'));
+  const inCanvas = Boolean(btn.closest('.canvas-tab-pane, .mf-cv-host, .mf-canvas-page'));
   const writePromise = inCanvas
     ? copyToClipboard(data.mdTable)
     : copyRichToClipboard(data.mdTable, data.htmlTable);
@@ -3859,7 +3860,7 @@ export function markCopyFailed(btn) {
   live.setAttribute('role', 'status');
   live.setAttribute('aria-live', 'polite');
   // ui-status-redesign（盘点 #43 / S6）：词前 circle-x 红图标 + 中性词。
-  live.innerHTML = statusIcon('circle-x', 10, 'st-err') + t('chat.copyFailed');
+  setHtmlTree(live, statusIcon('circle-x', 10, 'st-err') + t('chat.copyFailed'));
   host.appendChild(live);
   setTimeout(() => {
     live.remove();
@@ -3872,12 +3873,12 @@ export function createMsgCopyButton(text) {
   const btn = document.createElement('button');
   btn.className = 'msg-copy';
   btn.title = t('chat.copy');
-  btn.innerHTML = COPY_SVG;
+  setHtmlTree(btn, COPY_SVG);
   btn.onclick = async (e) => {
     e.stopPropagation();
     // Clear any previously active copy button so only one shows checkmark
     if (_activeCopyBtn && _activeCopyBtn !== btn) {
-      _activeCopyBtn.innerHTML = COPY_SVG;
+      setHtmlTree(_activeCopyBtn, COPY_SVG);
       _activeCopyBtn.classList.remove('copied');
     }
     clearTimeout(_activeCopyTimeout);
@@ -3885,11 +3886,11 @@ export function createMsgCopyButton(text) {
       // 显示层兼容（2026-12-16）：旧消息的 `<report>` 块复制块内正文（与显示一致）；
       // 无 report 块的文本原样复制。
       await navigator.clipboard.writeText(reportFaceText(text));
-      btn.innerHTML = CHECK_SVG;
+      setHtmlTree(btn, CHECK_SVG);
       btn.classList.add('copied');
       _activeCopyBtn = btn;
       _activeCopyTimeout = setTimeout(() => {
-        btn.innerHTML = COPY_SVG;
+        setHtmlTree(btn, COPY_SVG);
         btn.classList.remove('copied');
         _activeCopyBtn = null;
         _activeCopyTimeout = null;

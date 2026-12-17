@@ -1,6 +1,7 @@
 package nebflow.core.browser
 
 import munit.FunSuite
+import nebflow.testsupport.TestPort
 
 import java.nio.file.{Files, Path}
 
@@ -32,7 +33,7 @@ class BrowserOwnershipRestoreSpec extends FunSuite:
       home,
       BrowserRecord(
         name = name,
-        port = 9333,
+        port = TestPort.free(),
         pid = Some(4242L),
         chromePath = "/chrome",
         userDataDir = home.resolve("profiles").resolve(name).toString,

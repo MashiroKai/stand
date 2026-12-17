@@ -87,7 +87,7 @@
       "implementation": [
         "src/main/scala/nebflow/agent/AgentCore.scala",
         "src/main/scala/nebflow/core/ask/AskSessions.scala",
-        "src/main/scala/nebflow/core/tools/MessageRecordSearchTool.scala",
+        "src/main/scala/nebflow/core/tools/ConversationSearchTool.scala",
         "src/main/scala/nebflow/core/tools/registry.scala",
         "src/main/scala/nebflow/core/delegate/KernelChildSpawnGate.scala",
         "src/main/scala/nebflow/agent/SharedResources.scala"

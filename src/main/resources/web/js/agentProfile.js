@@ -1,3 +1,5 @@
+import { setHtmlTree } from './dom.js';
+import { EVENTS } from './events.js';
 // agentProfile.js — 会话头头像 + 智能体分区（面板合并批 2026-10-23 重构）。
 //
 // 作者已批形态（v2④ 提案 + v3 现场三条扩展之三 + 面板合并批两令）：
@@ -237,9 +239,8 @@ function buildSlot() {
 function standLogoNode() {
   const pic = document.createElement('picture');
   pic.className = 'agent-avatar-stand-logo';
-  pic.innerHTML =
-    `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
-    `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`;
+  setHtmlTree(pic, `<source media="(prefers-color-scheme: dark)" srcset="${brand.logoDarkUrl}">` +
+    `<img class="agent-avatar-logo-img" src="${brand.logoUrl}" alt="">`);
   return pic;
 }
 
@@ -458,7 +459,7 @@ function saveName() {
       body: JSON.stringify({ displayName: next }),
     }).catch(() => { /* 离线/未落座：内存态照旧 */ });
   }
-  window.dispatchEvent(new CustomEvent('nebflow-root-name-change'));
+  window.dispatchEvent(new CustomEvent(EVENTS.NEBFLOW_ROOT_NAME_CHANGE));
   paintSlot();
   paintPreview();
 }
