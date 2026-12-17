@@ -520,7 +520,8 @@ export function initCanvasDrop(contentEl, resolvePane, tabBarEl) {
   };
   const overCanvas = (e) => overRect(contentEl, e);
   const overTabBar = (e) => overRect(tabBarEl, e);
-  const inAskOverlay = (e) => !!uiBridge.isInsideAskDock?.(e.target, true) || (e.target instanceof Element && !!e.target.closest('.selection-dock'));
+  const inAskOverlay = (e) => !!uiBridge.isInsideAskDock?.(e.target, true)
+    || (e.target instanceof Element && !!e.target.closest('.selection-dock, .option-box'));
   /** Innermost pane under the cursor, falling back to the active tab's pane. */
   const paneAt = (e) => {
     const hit = e.target instanceof Element ? e.target.closest('.canvas-tab-pane') : null;

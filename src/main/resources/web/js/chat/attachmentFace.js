@@ -70,6 +70,78 @@ export function attachmentRemoveButton(onRemove, label) {
  *           iconOnly?:boolean}} [opts]
  *  @returns {HTMLElement}
  */
+export const ATT_RING_CIRCUMFERENCE = 2 * Math.PI * 13;
+
+/**
+ * 带进度的上传环（单源：主会话附件条与 AskUser 卡片附件共用同一 DOM/类名）。
+ * @param {number} pct
+ * @param {{finalizing?: boolean, finalizingLabel?: string}} [opts]
+ * @returns {HTMLElement}
+ */
+export function attachmentProgressRing(pct, opts) {
+  const o = opts || {};
+  const finalizing = !!o.finalizing;
+  const shown = finalizing ? 99 : Math.min(99, Math.max(0, Math.round(pct || 0)));
+  const ring = document.createElement('span');
+  ring.className = 'att-progress-ring';
+  ring.setAttribute('role', 'progressbar');
+  ring.setAttribute('aria-valuemin', '0');
+  ring.setAttribute('aria-valuemax', '100');
+  ring.setAttribute('aria-valuenow', String(shown));
+  ring.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+  if (finalizing) ring.classList.add('att-finalizing');
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('class', 'att-progress-svg');
+  svg.setAttribute('viewBox', '0 0 32 32');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(svgNs, 'circle');
+  track.setAttribute('class', 'att-progress-track');
+  track.setAttribute('cx', '16');
+  track.setAttribute('cy', '16');
+  track.setAttribute('r', '13');
+
+  const arc = document.createElementNS(svgNs, 'circle');
+  arc.setAttribute('class', 'att-progress-arc');
+  arc.setAttribute('cx', '16');
+  arc.setAttribute('cy', '16');
+  arc.setAttribute('r', '13');
+  arc.style.strokeDasharray = `${ATT_RING_CIRCUMFERENCE.toFixed(2)}`;
+  arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - shown / 100)).toFixed(2)}`;
+
+  svg.append(track, arc);
+
+  const pctEl = document.createElement('span');
+  pctEl.className = 'att-progress-pct';
+  pctEl.textContent = finalizing ? (o.finalizingLabel || '') : `${shown}%`;
+
+  ring.append(svg, pctEl);
+  return ring;
+}
+
+/**
+ * 原地更新上传环（不重建 DOM，保留焦点与节点身份）。
+ * @param {Element|null} ring
+ * @param {number} pct
+ * @param {{finalizing?: boolean, finalizingLabel?: string}} [opts]
+ */
+export function updateAttachmentProgressRing(ring, pct, opts) {
+  const el = ring instanceof HTMLElement ? ring : null;
+  if (!el) return;
+  const o = opts || {};
+  const finalizing = !!o.finalizing;
+  const shown = finalizing ? 99 : Math.min(99, Math.max(0, Math.round(pct || 0)));
+  el.setAttribute('aria-valuenow', String(shown));
+  el.dataset.uploadPhase = finalizing ? 'finalizing' : 'uploading';
+  el.classList.toggle('att-finalizing', finalizing);
+  const arc = /** @type {SVGElement|null} */ (el.querySelector('.att-progress-arc'));
+  if (arc) arc.style.strokeDashoffset = `${(ATT_RING_CIRCUMFERENCE * (1 - shown / 100)).toFixed(2)}`;
+  const pctEl = el.querySelector('.att-progress-pct');
+  if (pctEl) pctEl.textContent = finalizing ? (o.finalizingLabel || '') : `${shown}%`;
+}
+
 export function renderAttachmentFace(att, opts) {
   const o = opts || {};
   const nameText = String(att.name || '');
@@ -149,21 +221,22 @@ export function renderAttachmentFace(att, opts) {
   } else {
     root = document.createElement('div');
     const iconSpec = fileIconStyle(extOf(nameText));
+    const iconHtml = '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">'
+      + escapeHtml(iconSpec.label) + '</span>';
     // 纯类型图标档（输入框族：主会话附件条 / 消息窗 composer 附件条 / 引用携带附件组）：
     // 面上只有色族扩展名块（fileIconStyle 单源），**无文件名** —— 名称只进 title 与
     // aria-label（hover/读屏仍可读全名，禁静默丢信息）。
     if (o.iconOnly) {
       root.className = withClass('att-file is-icon');
       root.title = nameText;
-      setHtmlTree(root, '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">'
-        + escapeHtml(iconSpec.label) + '</span>');
+      setHtmlTree(root, iconHtml);
       root.setAttribute('aria-label', nameText);
       return finishFace(root);
     }
     root.className = withClass('att-file');
     root.title = nameText;
     setHtmlTree(root, '<svg class="att-file-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>'
-      + '<span class="att-file-icon fc-icon ' + iconSpec.cls + '" aria-hidden="true">' + escapeHtml(iconSpec.label) + '</span>'
+      + iconHtml
       + '<span class="att-file-name">' + escapeHtml(nameText) + '</span>');
   }
   return finishFace(root);

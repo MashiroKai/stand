@@ -42,7 +42,7 @@ import {
 // Sent-input history with attachments: the store records every sent message (text + attachments)
 // and rebuilds the attachments when the history keys recall an entry.
 import { recordSentInput, entryHasAttachments, restoreEntryAttachments } from './input/historyStore.js';
-import { bindComposerPaste } from './input/pasteDrop.js';
+import { bindComposerPaste, pasteLandingElement, isAskUserAnswerPaste } from './input/pasteDrop.js';
 // device-provenance 批（2026-10-23 作者令）：来源设备声明随用户消息帧上行
 // （`device` 键；网关对照 NebLink 花名册出已登记/未登记标记，只进模型面）。
 import { deviceStamp } from './deviceIdentity.js';
@@ -2176,7 +2176,10 @@ export function initInput(view) {
   if (view.id === 'primary') {
     document.addEventListener('paste', (e) => {
       if (e.defaultPrevented) return;
-      if (uiBridge.isInsideAskDock?.(e.target) || (e.target instanceof Element && e.target.closest('.selection-dock, [data-ask-panel], .ask-answer-attach'))) return;
+      const landing = pasteLandingElement(e);
+      if (uiBridge.isInsideAskDock?.(landing) || uiBridge.isInsideAskDock?.(e.target)
+        || (landing instanceof Element && landing.closest('.selection-dock, [data-ask-panel]'))
+        || isAskUserAnswerPaste(e)) return;
       // A conversation shown in the main area leaves this composer hidden and inert: a paste is not meant for it, and
       // an attachment added to it would ride the next Agent message unseen.
       if (view.dom.inputBar && view.dom.inputBar.closest('[inert]')) return;

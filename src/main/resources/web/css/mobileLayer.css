@@ -4987,9 +4987,21 @@ body.mobile-layer #attachment-preview .att-ref[data-ref-type="chat-message"] {
    改前文件盒被交互标准抬到 --mtap(44) 而缩略帧仍 28 ⇒ 大小不一的实际成因）。
    件间距按小盘档外溢算：18/2 + 4 = 13 → 取 18px 留净空（作者令第 4 条零碰撞）。 */
 body.mobile-layer #attachment-preview .att-strip-atts,
-body.mobile-layer .fm-quote-strip .att-strip-atts {
+body.mobile-layer .fm-quote-strip .att-strip-atts,
+body.mobile-layer .ask-answer-attach-chips {
   --att-face-size: var(--mtap);
   --att-quote-gap: 18px;
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove {
+  --att-remove-size: 18px;
+  font-size: var(--mfs-min);
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove::after {
+  inset: calc((var(--mtap) - var(--att-remove-size)) / -2);
+}
+body.mobile-layer .ask-answer-attach-chips .att-remove svg {
+  width: var(--mfs-min);
+  height: var(--mfs-min);
 }
 /* 上留白（18/2 + 4 = 13px）与基座同一条条件：只在第一行**确有引用胶囊**时存在
    （附件-only 引用批 2026-12-13 —— 胶囊不渲染时不留空高）。 */

@@ -2247,9 +2247,7 @@ export default {
   // 选择题/secret/已终结卡一律静默无入口，作者修正①②；多文件 ≤9/单件 ≤100MB）。
   'askUser.replyAttachTitle': '回复附件（可选）',
   'askUser.attachEmpty': '拖入文件或图片，或 Ctrl/⌘+V 粘贴 —— 也可点击选择',
-  'askUser.attachUploading': '上传中 {n}%',
   'askUser.attachUploadingLabel': '上传中…',
-  'askUser.attachAttached': '已附',
   'askUser.attachRetry': '重试',
   'askUser.attachUploadFailed': '上传失败',
   'askUser.attachCardClosed': '提问已结束',
