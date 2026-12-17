@@ -19,6 +19,7 @@ import {
   listRecordings, uploadRecordingAudio, importRecording, retryRecording,
   subscribeRecordingUpdates, listRecordingEngines, setEngineRoles, testRecordingEngine,
   listProjectNames,
+  createCapture, putCaptureChunk, finalizeCapture, discardCapture, listUnfinishedCaptures,
 } from './recordingApi.js';
 import {
   recordStatusView, recordMetaParts, engineShortName, formatClock, formatBytes, progressView,
@@ -26,9 +27,8 @@ import {
 import { errorView, engineUsable } from './recordingApiCore.js';
 import { openRecordingTab, broadcastRecordingFrame } from './recordingTranscriptTab.js';
 import { createStandSelect } from '../components/standSelect.js';
-import {
-  captureSupported, captureElapsedS, startCapture, stopCapture, cancelCapture, isCapturing, titleStamp,
-} from './recordingCapture.js';
+import { pcmCaptureSupported, startPcmCapture, titleStamp } from './recordingCapture.js';
+import { createDraftUploader, defaultChunkStore, resumePendingCaptures } from './recordingDraftQueue.js';
 
 const PANEL_ID = 'panel-recordings';
 const LIST_ID = 'recording-panel-list';
@@ -66,7 +66,7 @@ const engineState = {
   busy: '',
 };
 
-/** @type {Map<string, {ok: boolean, atMs: number}>} 引擎在线状态（最近一次真实探测）。 */
+/** @type {Map<string, {ok: boolean, atMs: number, maxDurationS?: number}>} 引擎在线状态（最近一次真实探测）。 */
 const probes = new Map();
 
 let mounted = false;
@@ -79,15 +79,45 @@ let projectId = '';
 /** @type {string[]} */
 let projects = [];
 let projectsLoaded = false;
-/** 应用内直录状态（开始/停止/上传中/错误）。 */
+/** 应用内直录状态（批 2：分块落盘 + 音量 + 样本计时 + 暂停 + 找回）。 */
 const capture = {
   active: false,
+  paused: false,
   busy: false,
   startedAtMs: 0,
+  /** @type {any} */
+  session: null,
+  /** @type {any} */
+  uploader: null,
+  captureId: '',
+  /** @type {Promise<any> | null} */
+  draftPromise: null,
+  /** @type {any[]} 草稿建好之前到达的块（按理 5s 内不会，防御） */
+  preDraft: [],
+  savedBytes: 0,
+  savedDurationMs: 0,
+  saveState: '',
+  /** @type {null | {code: string, message: string}} */
+  saveError: null,
+  level: 0,
+  maxDurationS: 14400,
+  limitWarned: false,
+  title: '',
+  /** 批次代号：丢弃后让在途的 createCapture 回调失效并删掉刚建好的草稿。 */
+  gen: 0,
+  /** @type {Promise<any>} */
+  chain: Promise.resolve(),
+  /** @type {any} 草稿创建失败原因 */
+  draftError: null,
   /** @type {null | {code: string, message: string}} */
   error: null,
   /** @type {any} */
   timer: null,
+  /** @type {any[]} 中断找回卡的草稿（服务端未完成草稿） */
+  recoverDrafts: [],
+  recoverBusy: '',
+  /** @type {null | {code: string, message: string}} */
+  recoverError: null,
 };
 
 function listHost() {
@@ -315,7 +345,9 @@ function probeDefaultEngine() {
   if (last && Date.now() - last.atMs < PROBE_TTL_MS) return;
   probes.set(id, { ok: false, atMs: 0 }); // 在途占位（避免并发翻倍）
   void testRecordingEngine(id)
-    .then((res) => { probes.set(id, { ok: !!res, atMs: Date.now() }); })
+    .then((res) => {
+      probes.set(id, { ok: !!res, atMs: Date.now(), maxDurationS: Number(res?.maxDurationS) || 0 });
+    })
     .catch(() => { probes.set(id, { ok: false, atMs: Date.now() }); })
     .finally(() => { paintEngine(); });
 }
@@ -470,31 +502,123 @@ function paintImportBtn() {
   paintRecordBtn();
 }
 
-function captureErrorText(err) {
+function clamp01(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return n < 0 ? 0 : (n > 1 ? 1 : n);
+}
+
+function captureErrorText(err, fallbackKey) {
   const code = String(err?.code || '');
-  const key = code === 'MIC_DENIED' ? 'recording.record.micDenied'
-    : code === 'MIC_UNAVAILABLE' ? 'recording.record.micUnavailable'
-      : code === 'CAPTURE_UNSUPPORTED' ? 'recording.record.unsupported'
-        : 'recording.record.failed';
+  const key = fallbackKey
+    || (code === 'MIC_DENIED' ? 'recording.record.micDenied'
+      : code === 'MIC_UNAVAILABLE' ? 'recording.record.micUnavailable'
+        : code === 'CAPTURE_UNSUPPORTED' ? 'recording.record.unsupported'
+          : code === 'STORAGE_FAILED' || code === 'SAVE_FAILED' ? 'recording.record.saveFailed'
+            : code === 'NO_CHUNKS' ? 'recording.record.noUnsentChunk'
+              : code === 'CAPTURE_FINALIZE_FAILED' || code === 'CHUNKS_INCOMPLETE' ? 'recording.record.finalizeFailed'
+                : 'recording.record.failed');
   return { code: code || 'CAPTURE_FAILED', message: t(key) };
 }
 
-function captureBarHtml() {
-  if (!capture.active && !capture.busy && !capture.error) return '';
-  let body = '';
-  if (capture.busy) {
-    body = `<span class="recording-capture-text">${escapeHtml(t('recording.record.uploading'))}</span>`;
-  } else if (capture.active) {
-    body = `<span class="recording-capture-dot" aria-hidden="true"></span>`
-      + `<span class="recording-capture-text" data-rec-capture-time>${escapeHtml(t('recording.record.recording', { time: formatClock(captureElapsedS()) }))}</span>`
-      + `<div class="ds-btn-row recording-capture-actions">`
-      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rec-capture="stop">${escapeHtml(t('recording.record.stopBtn'))}</button>`
-      + `<button type="button" class="ds-btn-row__item" data-rec-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`
-      + `</div>`;
-  } else if (capture.error) {
-    body = `<span class="recording-capture-text recording-item-error" role="alert">${escapeHtml(capture.error.message)}</span>`;
+/** 找回卡上的短时间戳（`12-17 14:32`，语言无关）。 */
+function formatShortTime(ms) {
+  const d = new Date(Number(ms) || 0);
+  const p = (v) => String(v).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 直录中「已保存 / 保存中 / 重试中 / 保存失败」的状态句。 */
+function saveNoteText() {
+  if (capture.saveState === 'retrying') return t('recording.record.saveRetrying');
+  if (capture.saveState === 'failed') return t('recording.record.saveFailed');
+  if (capture.savedDurationMs > 0) {
+    return t('recording.record.saved', { time: formatClock(capture.savedDurationMs / 1000) });
   }
-  return `<div class="recording-capture-bar${capture.active ? ' is-live' : ''}" role="status">${body}</div>`;
+  return t('recording.record.saving');
+}
+
+/** 引擎时长上限（探测读数 > 引擎配置 > 后端默认 14400s = 4h）。 */
+function resolveMaxDurationS() {
+  const def = engineById(engineState.defaultEngineId);
+  const probe = def ? probes.get(String(def.id)) : null;
+  const fromProbe = Number(probe && probe.maxDurationS);
+  if (Number.isFinite(fromProbe) && fromProbe > 0) return fromProbe;
+  const fromEngine = Number(def && def.maxDurationS);
+  if (Number.isFinite(fromEngine) && fromEngine > 0) return fromEngine;
+  return 14400;
+}
+
+function captureBarHtml() {
+  const out = [];
+  if (capture.active) {
+    if (capture.busy) {
+      return `<div class="recording-capture-bar is-live is-busy" role="status">`
+        + `<span class="recording-capture-text">${escapeHtml(t('recording.record.uploading'))}</span></div>`;
+    }
+    const elapsed = capture.session ? Number(capture.session.elapsedS()) || 0 : 0;
+    const pct = Math.round(clamp01(capture.level) * 100);
+    const paused = capture.paused;
+    const title = paused ? t('recording.record.pausedTitle') : t('recording.record.recordingTitle');
+    const actions = paused
+      ? `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rec-capture="resume">${escapeHtml(t('recording.record.resumeBtn'))}</button>`
+        + `<button type="button" class="ds-btn-row__item" data-rec-capture="stop">${escapeHtml(t('recording.record.stopBtn'))}</button>`
+        + `<button type="button" class="ds-btn-row__item" data-rec-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`
+      : `<button type="button" class="ds-btn-row__item" data-rec-capture="pause">${escapeHtml(t('recording.record.pauseBtn'))}</button>`
+        + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rec-capture="stop">${escapeHtml(t('recording.record.stopBtn'))}</button>`
+        + `<button type="button" class="ds-btn-row__item" data-rec-capture="cancel">${escapeHtml(t('recording.record.cancelBtn'))}</button>`;
+    const errCls = capture.saveState === 'failed' || capture.saveState === 'retrying' ? ' is-err' : '';
+    const note = escapeHtml(saveNoteText());
+    const warn = capture.limitWarned
+      ? `<div class="recording-capture-note is-warn" data-rec-limit-warn>${escapeHtml(t('recording.record.limitSoon'))}</div>`
+      : '';
+    out.push(
+      `<div class="recording-capture-bar is-live${paused ? ' is-paused' : ''}" role="status" aria-label="${escapeHtml(title)}">`
+      + `<div class="recording-capture-head">`
+      + `<span class="recording-capture-dot" aria-hidden="true"></span>`
+      + `<span class="recording-capture-title">${escapeHtml(title)}</span>`
+      + `<span class="recording-capture-time" data-rec-capture-time>${escapeHtml(formatClock(elapsed))}</span>`
+      + `</div>`
+      + `<div class="recording-capture-volume" role="meter" data-rec-volume aria-label="${escapeHtml(t('recording.record.level'))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">`
+      + `<span class="recording-capture-volume-fill" data-rec-volume-fill style="width:${pct}%"></span>`
+      + `</div>`
+      + `<div class="recording-capture-note${errCls}" data-rec-save-note>${note}</div>`
+      + warn
+      + `<div class="ds-btn-row recording-capture-actions">${actions}</div>`
+      + `</div>`
+    );
+    return out.join('');
+  }
+  if (capture.error) {
+    out.push(`<div class="recording-capture-bar is-error" role="status">`
+      + `<span class="recording-capture-text recording-item-error" role="alert">${escapeHtml(capture.error.message)}</span></div>`);
+  }
+  for (const d of (capture.recoverDrafts || [])) {
+    const id = String(d?.captureId || '');
+    if (!id) continue;
+    const busy = capture.recoverBusy === id;
+    const dur = formatClock((Number(d.durationMs) || 0) / 1000);
+    const size = formatBytes(Number(d.bytes) || 0) || '0 KB';
+    const when = formatShortTime(d.lastChunkAtMs);
+    out.push(
+      `<div class="recording-capture-bar is-recover" role="status" data-rec-recover="${escapeHtml(id)}">`
+      + `<div class="recording-capture-head">`
+      + `<span class="recording-capture-recover-ic" aria-hidden="true">${statusIcon('clock', 14)}</span>`
+      + `<span class="recording-capture-title">${escapeHtml(t('recording.record.recoverTitle'))}</span>`
+      + `<span class="recording-capture-time">${escapeHtml(dur)}</span>`
+      + `</div>`
+      + `<div class="recording-capture-note" data-rec-recover-meta>${escapeHtml(t('recording.record.savedAt', { size, when }))}</div>`
+      + `<div class="ds-btn-row recording-capture-actions">`
+      + `<button type="button" class="ds-btn-row__item ds-btn-row__item--primary" data-rec-recover-act="finalize" data-rec-recover-id="${escapeHtml(id)}"${busy ? ' disabled' : ''}>${escapeHtml(busy ? t('recording.record.uploading') : t('recording.record.recoverTranscribe'))}</button>`
+      + `<button type="button" class="ds-btn-row__item" data-rec-recover-act="discard" data-rec-recover-id="${escapeHtml(id)}"${busy ? ' disabled' : ''}>${escapeHtml(t('recording.record.recoverDiscard'))}</button>`
+      + `</div></div>`
+    );
+  }
+  if (capture.recoverError) {
+    out.push(`<div class="recording-capture-bar is-error" role="status">`
+      + `<span class="recording-capture-text recording-item-error" role="alert">${escapeHtml(capture.recoverError.message)}</span></div>`);
+  }
+  return out.join('');
 }
 
 function paintCapture() {
@@ -517,13 +641,46 @@ function paintRecordBtn() {
   }
 }
 
+/** 音量条就地更新（每帧调用，不重画整条 capture bar）。 */
+function updateVolumeDom(level) {
+  const host = document.getElementById(CAPTURE_HOST_ID);
+  if (!host) return;
+  const pct = Math.round(clamp01(level) * 100);
+  const meter = host.querySelector('[data-rec-volume]');
+  if (meter) meter.setAttribute('aria-valuenow', String(pct));
+  const fill = host.querySelector('[data-rec-volume-fill]');
+  if (fill instanceof HTMLElement) fill.style.width = `${pct}%`;
+}
+
+/** 保存状态行就地更新（避免每块都重画按钮）。 */
+function updateSaveNoteDom() {
+  if (!capture.active || capture.busy) return;
+  const host = document.getElementById(CAPTURE_HOST_ID);
+  const noteEl = host ? host.querySelector('[data-rec-save-note]') : null;
+  if (!noteEl) { paintCapture(); return; }
+  const isErr = capture.saveState === 'failed' || capture.saveState === 'retrying';
+  noteEl.classList.toggle('is-err', isErr);
+  noteEl.textContent = saveNoteText();
+}
+
 function startCaptureClock() {
-  if (capture.timer) clearInterval(capture.timer);
+  stopCaptureClock();
   capture.timer = setInterval(() => {
+    const session = capture.session;
+    if (!capture.active || !session) return;
+    const elapsed = Number(session.elapsedS()) || 0;
     const host = document.getElementById(CAPTURE_HOST_ID);
     const timeEl = host ? host.querySelector('[data-rec-capture-time]') : null;
-    if (timeEl) {
-      timeEl.textContent = t('recording.record.recording', { time: formatClock(captureElapsedS()) });
+    if (timeEl) timeEl.textContent = formatClock(elapsed);
+    const limit = Number(capture.maxDurationS) || 0;
+    if (limit > 0 && !capture.busy) {
+      if (elapsed >= limit) {
+        // 到点自动停（后端 maxDurationS 预检同口径，避免白录）。
+        void finishDirectRecording();
+      } else if (elapsed >= limit * 0.95 && !capture.limitWarned) {
+        capture.limitWarned = true;
+        paintCapture();
+      }
     }
   }, 1000);
 }
@@ -532,17 +689,152 @@ function stopCaptureClock() {
   if (capture.timer) { clearInterval(capture.timer); capture.timer = null; }
 }
 
+function onUploaderState(st) {
+  const prevState = capture.saveState;
+  capture.savedBytes = Number(st?.totalBytes) || capture.savedBytes;
+  capture.savedDurationMs = Number(st?.totalDurationMs) || capture.savedDurationMs;
+  capture.saveState = String(st?.state || '');
+  capture.saveError = st?.error || null;
+  if (!capture.active) return;
+  if (prevState !== capture.saveState && (capture.saveState === 'failed' || capture.saveState === 'retrying')) {
+    paintCapture();
+  } else {
+    updateSaveNoteDom();
+  }
+}
+
+/** 一块 PCM 到手：串行写入本地队列（IndexedDB）并触发后台上传。 */
+function handleChunk(chunk) {
+  if (!chunk || !chunk.bytes) return;
+  const seq = Number(chunk.seq);
+  if (!Number.isFinite(seq)) return;
+  const uploader = capture.uploader;
+  if (!uploader) {
+    if (capture.active) capture.preDraft.push({ seq, bytes: chunk.bytes });
+    return;
+  }
+  capture.chain = capture.chain.then(async () => {
+    try {
+      await uploader.enqueueChunk(seq, chunk.bytes);
+    } catch (err) {
+      if (capture.uploader !== uploader) return;
+      capture.saveState = 'failed';
+      capture.saveError = { code: String(err?.code || 'SAVE_FAILED'), message: String(err?.message || '') };
+      if (capture.active) paintCapture();
+    }
+  });
+}
+
+function resetCaptureSession() {
+  capture.active = false;
+  capture.busy = false;
+  capture.paused = false;
+  capture.session = null;
+  capture.uploader = null;
+  capture.captureId = '';
+  capture.draftPromise = null;
+  capture.preDraft = [];
+  capture.startedAtMs = 0;
+  capture.level = 0;
+  capture.saveState = '';
+  capture.saveError = null;
+  capture.draftError = null;
+  capture.limitWarned = false;
+  capture.chain = Promise.resolve();
+}
+
 async function beginDirectRecording() {
   if (capture.active || capture.busy) return;
   capture.error = null;
+  capture.recoverError = null;
   paintCapture();
+  if (!pcmCaptureSupported()) {
+    capture.error = { code: 'CAPTURE_UNSUPPORTED', message: t('recording.record.unsupported') };
+    paintCapture();
+    return;
+  }
+  let session;
   try {
-    const started = await startCapture();
-    capture.active = true;
-    capture.startedAtMs = Number(started?.startedAtMs) || Date.now();
-    startCaptureClock();
+    session = await startPcmCapture({
+      onChunk: (chunk) => { handleChunk(chunk); },
+      onLevel: (lvl) => { capture.level = clamp01(lvl); updateVolumeDom(capture.level); },
+    });
   } catch (err) {
     capture.error = captureErrorText(err);
+    paintCapture();
+    return;
+  }
+  const gen = ++capture.gen;
+  capture.active = true;
+  capture.paused = false;
+  capture.busy = false;
+  capture.session = session;
+  capture.startedAtMs = Date.now();
+  capture.captureId = '';
+  capture.uploader = null;
+  capture.preDraft = [];
+  capture.chain = Promise.resolve();
+  capture.draftError = null;
+  capture.savedBytes = 0;
+  capture.savedDurationMs = 0;
+  capture.saveState = '';
+  capture.saveError = null;
+  capture.level = 0;
+  capture.limitWarned = false;
+  capture.maxDurationS = resolveMaxDurationS();
+  capture.title = t('recording.record.defaultTitle', { stamp: titleStamp(new Date()) });
+  startCaptureClock();
+  paintCapture();
+  // 拿麦成功后才建草稿（权限被拒 ⇒ 不产生任何草稿）。
+  capture.draftPromise = (async () => {
+    try {
+      const created = await createCapture({
+        mimeType: 'audio/pcm',
+        sampleRate: 16000,
+        channels: 1,
+        title: capture.title,
+        projectId: projectId || undefined,
+      });
+      const id = String(created.captureId || '');
+      if (capture.gen !== gen || !capture.active || !id) {
+        if (id) { try { await discardCapture(id); } catch { /* ignore */ } }
+        return null;
+      }
+      const uploader = createDraftUploader({
+        captureId: id,
+        api: { putCaptureChunk },
+        store: defaultChunkStore(),
+        onState: onUploaderState,
+      });
+      capture.captureId = id;
+      capture.uploader = uploader;
+      const queued = capture.preDraft.splice(0);
+      for (const c of queued) handleChunk(c);
+      if (capture.active) paintCapture();
+      return uploader;
+    } catch (err) {
+      capture.draftError = err;
+      if (capture.gen === gen) {
+        capture.saveState = 'failed';
+        capture.saveError = { code: String(err?.code || 'CREATE_FAILED'), message: String(err?.detail || err?.message || '') };
+        if (capture.active) paintCapture();
+      }
+      return null;
+    }
+  })();
+}
+
+function togglePauseCapture() {
+  const session = capture.session;
+  if (!capture.active || !session || capture.busy) return;
+  if (capture.paused) {
+    session.resume();
+    capture.paused = false;
+  } else {
+    session.pause();
+    capture.paused = true;
+    capture.level = 0;
+    updateVolumeDom(0);
   }
   paintCapture();
 }
@@ -552,44 +844,143 @@ async function finishDirectRecording() {
   capture.busy = true;
   stopCaptureClock();
   paintCapture();
+  const session = capture.session;
+  const draftPromise = capture.draftPromise;
+  try { if (session) await session.stop(); } catch { /* ignore */ }
+  try { if (draftPromise) await draftPromise; } catch { /* ignore */ }
+  if (capture.draftError) {
+    const err = capture.draftError;
+    resetCaptureSession();
+    capture.error = captureErrorText(err);
+    paintCapture();
+    return;
+  }
+  const uploader = capture.uploader;
+  const captureId = capture.captureId;
+  const title = capture.title;
+  const noSamples = session ? Number(session.totalSamples()) <= 0 : true;
+  // 先等所有块进本地队列并全部确认上传；失败 ⇒ 保留草稿进找回卡。
+  let flushError = null;
   try {
-    const result = await stopCapture();
-    capture.active = false;
-    if (result && result.blob) {
-      const up = await uploadRecordingAudio(result.blob, {
-        name: result.filename,
-        mimeType: result.mimeType || 'audio/wav',
-      });
-      await importRecording({
-        path: up.resourceKey,
-        title: t('recording.record.defaultTitle', { stamp: titleStamp(new Date()) }),
-        projectId: projectId || undefined,
-      });
-      await reloadRecordingList();
+    await capture.chain;
+    if (noSamples) {
+      if (uploader) await uploader.discard().catch(() => {});
+      if (captureId) await discardCapture(captureId).catch(() => {});
+    } else if (uploader) {
+      await uploader.flush();
     }
   } catch (err) {
-    capture.active = false;
-    capture.error = captureErrorText(err);
-  } finally {
-    capture.busy = false;
-    capture.startedAtMs = 0;
+    flushError = err;
+  }
+  if (flushError || noSamples) {
+    resetCaptureSession();
+    capture.error = {
+      code: noSamples ? 'NO_CHUNKS' : String(flushError?.code || 'SAVE_FAILED'),
+      message: t(noSamples ? 'recording.record.noUnsentChunk' : 'recording.record.saveFailed'),
+    };
     paintCapture();
+    await reloadRecoverDrafts();
+    return;
+  }
+  // finalize：服务端拼 WAV → 建录音入队 → 删草稿目录。
+  try {
+    await finalizeCapture(captureId, { title: title || undefined, projectId: projectId || undefined });
+    resetCaptureSession();
+    capture.error = null;
+    paintCapture();
+    await reloadRecordingList();
+    await reloadRecoverDrafts();
+  } catch (err) {
+    resetCaptureSession();
+    const code = String(err?.code || 'CAPTURE_FINALIZE_FAILED');
+    capture.error = {
+      code,
+      message: t(code === 'NO_CHUNKS' ? 'recording.record.noUnsentChunk' : 'recording.record.finalizeFailed'),
+    };
+    paintCapture();
+    await reloadRecoverDrafts();
   }
 }
 
-function discardDirectRecording() {
+async function discardDirectRecording() {
   if (capture.busy) return;
-  if (isCapturing()) cancelCapture();
-  capture.active = false;
-  capture.startedAtMs = 0;
-  capture.error = null;
+  const session = capture.session;
+  const uploader = capture.uploader;
+  const captureId = capture.captureId;
+  const draftPromise = capture.draftPromise;
+  capture.gen += 1;
+  try { if (session) session.cancel(); } catch { /* ignore */ }
   stopCaptureClock();
+  resetCaptureSession();
+  capture.error = null;
   paintCapture();
+  try { if (draftPromise) await draftPromise; } catch { /* ignore */ }
+  // 若草稿在丢弃瞬间才建好，draftPromise 的 gen 校验会删掉它；已建好的在这里删。
+  try { if (uploader) await uploader.discard(); } catch { /* ignore */ }
+  if (captureId) { try { await discardCapture(captureId); } catch { /* ignore */ } }
+  await reloadRecoverDrafts();
 }
 
 function toggleDirectRecording() {
   if (capture.active) { void finishDirectRecording(); return; }
   void beginDirectRecording();
+}
+
+// ── 中断找回卡 ──────────────────────────────────────────────────────────────
+
+async function reloadRecoverDrafts() {
+  try {
+    const list = await listUnfinishedCaptures();
+    const ownId = capture.active && capture.captureId ? String(capture.captureId) : '';
+    capture.recoverDrafts = (Array.isArray(list) ? list : []).filter((d) => {
+      const id = String(d?.captureId || '');
+      return id && id !== ownId;
+    });
+  } catch { /* 列表接口不可用时不打扰 */ }
+  paintCapture();
+}
+
+function resumePersistedDrafts() {
+  try {
+    void resumePendingCaptures({
+      api: { putCaptureChunk },
+      store: defaultChunkStore(),
+      onState: () => {},
+    }).catch(() => {});
+  } catch { /* ignore */ }
+}
+
+async function recoverFinalizeDraft(id) {
+  if (!id || capture.recoverBusy) return;
+  capture.recoverBusy = id;
+  capture.error = null;
+  capture.recoverError = null;
+  paintCapture();
+  try {
+    await finalizeCapture(id, { projectId: projectId || undefined });
+    capture.recoverBusy = '';
+    await reloadRecordingList();
+    await reloadRecoverDrafts();
+  } catch (err) {
+    capture.recoverBusy = '';
+    const code = String(err?.code || 'CAPTURE_FINALIZE_FAILED');
+    capture.recoverError = {
+      code,
+      message: t(code === 'NO_CHUNKS' ? 'recording.record.noUnsentChunk' : 'recording.record.finalizeFailed'),
+    };
+    await reloadRecoverDrafts();
+  }
+}
+
+async function recoverDiscardDraft(id) {
+  if (!id || capture.recoverBusy) return;
+  capture.recoverBusy = id;
+  capture.error = null;
+  capture.recoverError = null;
+  paintCapture();
+  try { await discardCapture(id); } catch { /* 已被删/过期 ⇒ 刷新即无 */ }
+  capture.recoverBusy = '';
+  await reloadRecoverDrafts();
 }
 
 async function pickAndImport() {
@@ -707,7 +1098,16 @@ function onPanelClick(ev) {
   if (capAct) {
     const kind = capAct.getAttribute('data-rec-capture');
     if (kind === 'stop') void finishDirectRecording();
-    else if (kind === 'cancel') discardDirectRecording();
+    else if (kind === 'cancel') void discardDirectRecording();
+    else if (kind === 'pause' || kind === 'resume') togglePauseCapture();
+    return;
+  }
+  const recAct = target.closest('[data-rec-recover-act]');
+  if (recAct) {
+    const kind = recAct.getAttribute('data-rec-recover-act');
+    const recId = recAct.getAttribute('data-rec-recover-id') || '';
+    if (kind === 'finalize') void recoverFinalizeDraft(recId);
+    else if (kind === 'discard') void recoverDiscardDraft(recId);
     return;
   }
   const pick = target.closest('[data-rec-engine-pick]');
@@ -795,6 +1195,8 @@ export function mountRecordingSidebar() {
     projectId = loadSavedProjectId();
     paintCapture();
     void loadProjects();
+    void reloadRecoverDrafts();
+    resumePersistedDrafts();
   }
   if (!state.loaded) void reloadRecordingList();
   if (!engineState.loaded && !engineState.loading) void reloadEngines();

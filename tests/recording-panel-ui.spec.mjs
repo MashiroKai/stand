@@ -1,8 +1,10 @@
 // recording-panel-ui.spec.mjs — 录音面板前端真渲染覆盖（静态树桩，零端口，不连 6138）。
 //
-// 覆盖：电脑端入口/侧栏（引擎胶囊/搜索/直录/导入/项目选择器）；文稿页点句跳播起点、
-// 说话人卡与声纹窗不露技术参数（阈值输入/模型名/维度）；手机端工作台录音行/列表/
-// 详情/直录/项目选择器/说话人底卡。可选 RECORDING_UI_SHOTS=<dir> 落亮/暗截图。
+// 覆盖：电脑端入口/侧栏（引擎胶囊/搜索/直录/导入/项目选择器）；直录五态
+// （空闲 / 录音中 / 暂停 / 中断找回 / 权限被拒，light+dark 截图）
+// + 丢弃草稿 + 到点自动停；文稿页点句跳播起点、说话人卡与声纹窗不露技术参数
+// （阈值输入/模型名/维度）；手机端工作台录音行/列表/详情/直录/项目选择器/说话人底卡
+// （手机端旧链路本批不动）。可选 RECORDING_UI_SHOTS=<dir> 落亮/暗截图。
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import {
@@ -51,9 +53,27 @@ const ENGINE = {
   hasKey: true, appId: null, maxDurationS: null, timeoutS: 3600, ssdVersion: 200,
   createdAtMs: 1797295761878, role: 'default',
 };
+const CAPTURE_ID = 'cap-00000001';
+const DRAFT_ID = 'cap-deadbeef';
+/** 草稿元数据桩（捕获接口最长期前缀命中；GET 列表与 POST 创建共用一份 body）。 */
+const CAPTURE_STUB = {
+  body: {
+    ok: true,
+    captureId: CAPTURE_ID,
+    createdAtMs: 1797295762521,
+    captures: [],
+  },
+};
 const API = {
   '/api/recordings/rec-8eff4aea': { body: { ok: true, recording: DETAIL } },
   '/api/recordings/import': { body: { ok: true, recording: SUMMARY } },
+  '/api/recordings/captures/cap-00000001/chunks': {
+    body: { ok: true, seq: 0, bytes: 160000, durationMs: 5000, totalBytes: 160000, totalDurationMs: 5000, duplicate: false },
+  },
+  '/api/recordings/captures/cap-00000001/finalize': {
+    body: { ok: true, recordingId: 'rec-8eff4aea', recording: SUMMARY },
+  },
+  '/api/recordings/captures': CAPTURE_STUB,
   '/api/recordings': { body: { ok: true, recordings: [SUMMARY] } },
   '/api/uploads/single': { body: { ok: true, resourceKey: 'recordings/direct.wav', name: 'recording.wav', size: 3, sha256: '' } },
   '/api/recording-engines/reng-07b3ea6a/test': { body: { ok: true, capabilities: { diarization: true, timestamps: true, terms: true, voiceprint: true }, latencyMs: 120, detail: 'health ok', maxDurationS: 14400, capabilitySource: 'health' } },
@@ -68,11 +88,14 @@ function wireCalls(page) {
   const calls = [];
   page.on('request', (req) => {
     const u = new URL(req.url());
-    if (u.pathname.startsWith('/api/recordings/import')) calls.push({ path: u.pathname, body: req.postData() || '' });
+    if (u.pathname.startsWith('/api/recordings/captures') || u.pathname.startsWith('/api/recordings/import')) {
+      calls.push({ method: req.method(), path: u.pathname, body: req.postData() || '' });
+    }
   });
   return calls;
 }
 
+/** 手机端旧链路（MediaRecorder）的假麦克风；手机端本批不动，保留原桩。 */
 async function installFakeMic(page) {
   await page.evaluate(() => {
     const tracks = [{ stop() {} }];
@@ -89,6 +112,52 @@ async function installFakeMic(page) {
   });
 }
 
+/**
+ * 电脑端批 2 采集核心（PCM 分块）的假音频环境：AudioContext + AudioWorkletNode
+ * 以固定节奏喂 16k 合成正弦帧（0.1s/帧，每 5ms 一帧 ⇒ 约 250ms 出一块 5s 块）。
+ */
+async function installFakeMicPcm(page, opts = {}) {
+  await page.evaluate((o) => {
+    if (o.deny) {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const e = new Error('permission denied');
+        e.name = 'NotAllowedError';
+        throw e;
+      };
+    } else {
+      const tracks = [{ stop() {} }];
+      navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => tracks });
+    }
+    const sourceProto = { connect() {}, disconnect() {} };
+    class FakeAC {
+      constructor() {
+        this.sampleRate = 16000;
+        this.destination = {};
+        this.audioWorklet = { addModule: async () => {} };
+      }
+      createMediaStreamSource() { return Object.create(sourceProto); }
+      async close() {}
+    }
+    window.AudioContext = FakeAC;
+    window.webkitAudioContext = FakeAC;
+    window.AudioWorkletNode = class {
+      constructor() {
+        this.port = { postMessage() {}, onmessage: null };
+        this._timer = setInterval(() => {
+          if (!this.port.onmessage) return;
+          const frame = new Float32Array(1600); // 0.1s @ 16k
+          for (let i = 0; i < frame.length; i += 1) {
+            frame[i] = 0.5 * Math.sin((2 * Math.PI * i) / 100);
+          }
+          this.port.onmessage({ data: frame });
+        }, 5);
+      }
+      connect() {}
+      disconnect() { clearInterval(this._timer); }
+    };
+  }, opts);
+}
+
 async function pickStandOption(page, triggerSel, label) {
   await page.locator(triggerSel).click();
   await settle(page, 150);
@@ -100,15 +169,20 @@ async function pickStandOption(page, triggerSel, label) {
   await settle(page, 150);
 }
 
+async function openRecordingsPanel(s, tag) {
+  const btn = s.page.locator('#recording-btn');
+  ok(`${tag} 活动栏录音入口可见`, await btn.count() === 1 && await btn.isVisible());
+  await btn.click();
+  await settle(s.page, 500);
+}
+
 async function desktopPass(browser, colorScheme, tag) {
+  API['/api/recordings/captures'].body.captures = [];
   const s = await createSession(browser, { width: 1440, height: 900, colorScheme, apiStubs: API });
   const calls = wireCalls(s.page);
   await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
   await settle(s.page, 700);
-  const btn = s.page.locator('#recording-btn');
-  ok(`desktop/${tag} 活动栏录音入口可见`, await btn.count() === 1 && await btn.isVisible());
-  await btn.click();
-  await settle(s.page, 500);
+  await openRecordingsPanel(s, `desktop/${tag}`);
   const side = await s.page.evaluate(() => {
     const p = document.getElementById('panel-recordings');
     const rec = document.getElementById('recording-record-btn');
@@ -125,24 +199,96 @@ async function desktopPass(browser, colorScheme, tag) {
   ok(`desktop/${tag} 侧栏壳（标题/引擎胶囊/搜索/导入/直录/项目行）`,
     side.active && side.title === '录音' && side.search && side.importBtn && side.recordBtn && side.projectRow,
     JSON.stringify(side));
+  ok(`desktop/${tag} 空闲态无捕获条/找回卡`,
+    await s.page.locator('#recording-capture-host .recording-capture-bar').count() === 0);
   await pickStandOption(s.page, '#recording-project-host .stand-select-trigger', 'stand');
   const proj = await s.page.evaluate(() => localStorage.getItem('nebflow_recording_project_v1'));
   ok(`desktop/${tag} 项目选择器写入记忆`, proj === 'stand', String(proj));
 
-  await installFakeMic(s.page);
+  // ── 录音中 → 暂停 → 继续 → 停止（分块落盘 → finalize）────────────────────
+  await installFakeMicPcm(s.page);
   await s.page.locator('#recording-record-btn').click();
-  await settle(s.page, 400);
-  const cap = await s.page.evaluate(() => {
+  await settle(s.page, 500);
+  const live = await s.page.evaluate(() => {
     const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
-    return { bar: !!bar, stop: !!bar?.querySelector('[data-rec-capture="stop"]'), cancel: !!bar?.querySelector('[data-rec-capture="cancel"]'), pressed: document.getElementById('recording-record-btn')?.getAttribute('aria-pressed') };
+    const meter = bar?.querySelector('[data-rec-volume]');
+    return {
+      live: !!bar?.classList.contains('is-live'),
+      paused: !!bar?.classList.contains('is-paused'),
+      title: bar?.querySelector('.recording-capture-title')?.textContent?.trim() || '',
+      time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
+      pause: !!bar?.querySelector('[data-rec-capture="pause"]'),
+      stop: !!bar?.querySelector('[data-rec-capture="stop"]'),
+      cancel: !!bar?.querySelector('[data-rec-capture="cancel"]'),
+      meter: !!meter && meter.getAttribute('aria-valuemax') === '100' && Number(meter.getAttribute('aria-valuenow')) > 0,
+      note: bar?.querySelector('[data-rec-save-note]')?.textContent?.trim() || '',
+      pressed: document.getElementById('recording-record-btn')?.getAttribute('aria-pressed'),
+    };
   });
-  ok(`desktop/${tag} 直录中状态条 + 按钮态`, cap.bar && cap.stop && cap.cancel && cap.pressed === 'true', JSON.stringify(cap));
+  ok(`desktop/${tag} 录音中态（两行 bar / 样本计时 / 音量条 / 暂停+停止+取消）`,
+    live.live && !live.paused && live.title === '正在录音' && /^\d{2}:\d{2}$/.test(live.time)
+    && live.pause && live.stop && live.cancel && live.meter && live.note.length > 0 && live.pressed === 'true',
+    JSON.stringify(live));
+
+  // 暂停：标题改「已暂停」、计时冻结、音量归零、出「继续」钮、期间不再出块。
+  await s.page.locator('[data-rec-capture="pause"]').click();
+  await settle(s.page, 150);
+  const paused1 = await s.page.evaluate(() => {
+    const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
+    return {
+      paused: !!bar?.classList.contains('is-paused'),
+      title: bar?.querySelector('.recording-capture-title')?.textContent?.trim() || '',
+      time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
+      resume: !!bar?.querySelector('[data-rec-capture="resume"]'),
+      pause: !!bar?.querySelector('[data-rec-capture="pause"]'),
+      level: Number(bar?.querySelector('[data-rec-volume]')?.getAttribute('aria-valuenow') || -1),
+    };
+  });
+  const chunkCallsAtPause = calls.filter((c) => c.method === 'PUT' && c.path.includes('/chunks/')).length;
+  await settle(s.page, 600);
+  const paused2 = await s.page.evaluate(() => {
+    const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
+    return {
+      time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
+    };
+  });
+  const chunkCallsAfterPause = calls.filter((c) => c.method === 'PUT' && c.path.includes('/chunks/')).length;
+  ok(`desktop/${tag} 暂停态（已暂停 / 计时冻结 / 音量 0 / 继续钮 / 暂停期间不出块）`,
+    paused1.paused && paused1.title === '已暂停' && /^\d{2}:\d{2}$/.test(paused1.time)
+    && paused1.resume && !paused1.pause && paused1.level === 0
+    && paused1.time === paused2.time && chunkCallsAfterPause === chunkCallsAtPause,
+    JSON.stringify({ paused1, paused2, chunkCallsAtPause, chunkCallsAfterPause }));
+  await shot(s.page, `recording-desktop-live-${tag}`);
+  await shot(s.page, `recording-desktop-paused-${tag}`);
+
+  // 继续 → 恢复计时与出块；停止 → 等队列清空 → finalize（带 projectId）。
+  await s.page.locator('[data-rec-capture="resume"]').click();
+  // 计时时钟 1s 一拍（性能红线：轮询 ≥1000ms），等下一拍再读显示。
+  await settle(s.page, 1200);
+  const resumed = await s.page.evaluate(() => {
+    const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
+    return {
+      live: !!bar?.classList.contains('is-live'),
+      paused: !!bar?.classList.contains('is-paused'),
+      time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
+    };
+  });
+  ok(`desktop/${tag} 继续后回到录音中（计时继续走，块续发）`,
+    resumed.live && !resumed.paused && resumed.time !== paused1.time, JSON.stringify(resumed));
   await s.page.locator('[data-rec-capture="stop"]').click();
-  await settle(s.page, 900);
-  const importBody = calls.length ? JSON.parse(calls[calls.length - 1].body || '{}') : {};
-  ok(`desktop/${tag} 直录停止后上传并导入（带 projectId）`,
-    calls.length >= 1 && importBody.projectId === 'stand' && String(importBody.path || '').length > 0,
-    JSON.stringify(importBody));
+  await settle(s.page, 1200);
+  const finalizeCalls = calls.filter((c) => c.method === 'POST' && c.path.endsWith('/finalize'));
+  const fin = finalizeCalls.length ? JSON.parse(finalizeCalls[finalizeCalls.length - 1].body || '{}') : {};
+  const chunkPuts = calls.filter((c) => c.method === 'PUT' && c.path.includes('/chunks/')).length;
+  ok(`desktop/${tag} 停止后分块已落盘并 finalize（带 projectId）`,
+    chunkPuts >= 1 && finalizeCalls.length === 1 && finalizeCalls[0].path === `/api/recordings/captures/${CAPTURE_ID}/finalize`
+    && fin.projectId === 'stand', JSON.stringify({ chunkPuts, finalizeCalls, fin }));
+  const afterStop = await s.page.evaluate(() => ({
+    bar: document.querySelectorAll('#recording-capture-host .recording-capture-bar').length,
+    pressed: document.getElementById('recording-record-btn')?.getAttribute('aria-pressed'),
+  }));
+  ok(`desktop/${tag} 停止后捕获条收起、按钮复原`, afterStop.bar === 0 && afterStop.pressed === 'false',
+    JSON.stringify(afterStop));
   await shot(s.page, `recording-desktop-sidebar-${tag}`);
 
   {
@@ -188,6 +334,161 @@ async function desktopPass(browser, colorScheme, tag) {
   await s.close();
 }
 
+/** 中断找回 + 丢弃 + 权限被拒 + 空闲四态（light/dark 截图对照 preview）。 */
+async function desktopStatesPass(browser, colorScheme, tag) {
+  // ① 空闲基线（无草稿）
+  API['/api/recordings/captures'].body.captures = [];
+  const sIdle = await createSession(browser, { width: 1440, height: 900, colorScheme, apiStubs: API });
+  await sIdle.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(sIdle.page, 700);
+  await openRecordingsPanel(sIdle, `state-idle/${tag}`);
+  ok(`state-idle/${tag} 空闲态无捕获条`, await sIdle.page.locator('#recording-capture-host .recording-capture-bar').count() === 0);
+  await shot(sIdle.page, `recording-state-idle-${tag}`);
+  await sIdle.close();
+
+  // ② 中断找回卡：草稿 01:12 / 1.1 MB / 最后保存时间；点「转写这段」→ finalize。
+  const recoverStub = {
+    body: {
+      ok: true,
+      captureId: CAPTURE_ID,
+      createdAtMs: 1797295762521,
+      captures: [{
+        captureId: DRAFT_ID,
+        createdAtMs: 1797295762521,
+        lastChunkAtMs: 1797295770000,
+        durationMs: 72000,
+        bytes: 1152000,
+        chunkCount: 18,
+        sampleRate: 16000,
+      }],
+    },
+  };
+  const recoverApi = {
+    ...API,
+    '/api/recordings/captures': recoverStub,
+    [`/api/recordings/captures/${DRAFT_ID}/finalize`]: {
+      body: { ok: true, recordingId: 'rec-8eff4aea', recording: SUMMARY },
+    },
+  };
+  const sRec = await createSession(browser, { width: 1440, height: 900, colorScheme, apiStubs: recoverApi });
+  const recCalls = wireCalls(sRec.page);
+  await sRec.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(sRec.page, 700);
+  await openRecordingsPanel(sRec, `state-recover/${tag}`);
+  await settle(sRec.page, 300);
+  const rec = await sRec.page.evaluate((id) => {
+    const card = document.querySelector(`#recording-capture-host [data-rec-recover="${id}"]`);
+    return {
+      present: !!card,
+      recover: !!card?.classList.contains('is-recover'),
+      title: card?.querySelector('.recording-capture-title')?.textContent?.trim() || '',
+      time: card?.querySelector('.recording-capture-time')?.textContent?.trim() || '',
+      meta: card?.querySelector('[data-rec-recover-meta]')?.textContent?.trim() || '',
+      finalizeBtn: card?.querySelector('[data-rec-recover-act="finalize"]')?.textContent?.trim() || '',
+      discardBtn: card?.querySelector('[data-rec-recover-act="discard"]')?.textContent?.trim() || '',
+    };
+  }, DRAFT_ID);
+  ok(`state-recover/${tag} 找回卡（标题/时长/已保存体积与时间/转写这段/丢弃）`,
+    rec.present && rec.recover && rec.title === '发现未完成的录音' && rec.time === '01:12'
+    && rec.meta.includes('已保存') && rec.meta.includes('MB') && /\d{2}-\d{2} \d{2}:\d{2}/.test(rec.meta)
+    && rec.finalizeBtn === '转写这段' && rec.discardBtn === '丢弃',
+    JSON.stringify(rec));
+  await shot(sRec.page, `recording-state-recover-${tag}`);
+  recoverStub.body.captures = [];
+  await sRec.page.locator(`[data-rec-recover="${DRAFT_ID}"] [data-rec-recover-act="finalize"]`).click();
+  await settle(sRec.page, 700);
+  const recFin = recCalls.filter((c) => c.method === 'POST' && c.path === `/api/recordings/captures/${DRAFT_ID}/finalize`);
+  ok(`state-recover/${tag} 点「转写这段」调用 finalize 且卡片消失`,
+    recFin.length === 1
+    && await sRec.page.locator(`#recording-capture-host [data-rec-recover="${DRAFT_ID}"]`).count() === 0,
+    JSON.stringify(recCalls));
+  ok(`state-recover/${tag} 零页面异常`, sRec.errors.length === 0, JSON.stringify(sRec.errors));
+  await sRec.close();
+
+  // ③ 丢弃草稿：DELETE 后卡片消失、不触发 finalize/import。
+  const discardStub = {
+    body: {
+      ok: true,
+      captures: [{
+        captureId: DRAFT_ID, createdAtMs: 1797295762521, lastChunkAtMs: 1797295770000,
+        durationMs: 30000, bytes: 480000, chunkCount: 8, sampleRate: 16000,
+      }],
+    },
+  };
+  const sDis = await createSession(browser, {
+    width: 1440, height: 900, colorScheme,
+    apiStubs: { ...API, '/api/recordings/captures': discardStub },
+  });
+  const disCalls = wireCalls(sDis.page);
+  await sDis.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(sDis.page, 700);
+  await openRecordingsPanel(sDis, `state-discard/${tag}`);
+  await settle(sDis.page, 300);
+  discardStub.body.captures = [];
+  await sDis.page.locator(`[data-rec-recover="${DRAFT_ID}"] [data-rec-recover-act="discard"]`).click();
+  await settle(sDis.page, 600);
+  const delCalls = disCalls.filter((c) => c.method === 'DELETE' && c.path === `/api/recordings/captures/${DRAFT_ID}`);
+  ok(`state-discard/${tag} 点「丢弃」调用 DELETE 且卡片消失、不产生转写`,
+    delCalls.length === 1
+    && disCalls.filter((c) => c.path.endsWith('/finalize') || c.path.includes('/import')).length === 0
+    && await sDis.page.locator(`#recording-capture-host [data-rec-recover="${DRAFT_ID}"]`).count() === 0,
+    JSON.stringify(disCalls));
+  await sDis.close();
+
+  // ④ 权限被拒：显示既有 micDenied 文案；不创建草稿、不产生录音。
+  API['/api/recordings/captures'].body.captures = [];
+  const sDeny = await createSession(browser, { width: 1440, height: 900, colorScheme, apiStubs: API });
+  const denyCalls = wireCalls(sDeny.page);
+  await sDeny.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(sDeny.page, 700);
+  await openRecordingsPanel(sDeny, `state-denied/${tag}`);
+  await installFakeMicPcm(sDeny.page, { deny: true });
+  await sDeny.page.locator('#recording-record-btn').click();
+  await settle(sDeny.page, 400);
+  const denied = await sDeny.page.evaluate(() => {
+    const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
+    return {
+      error: !!bar?.classList.contains('is-error'),
+      text: bar?.textContent?.trim() || '',
+      alert: bar?.querySelector('[role="alert"]')?.textContent?.trim() || '',
+    };
+  });
+  const createdOnDeny = denyCalls.filter((c) => c.method === 'POST' && c.path === '/api/recordings/captures');
+  ok(`state-denied/${tag} 权限被拒提示 micDenied，不创建草稿`,
+    denied.error && denied.text.includes('麦克风权限被拒绝') && createdOnDeny.length === 0,
+    JSON.stringify({ denied, denyCalls }));
+  await shot(sDeny.page, `recording-state-denied-${tag}`);
+  await sDeny.close();
+}
+
+/** 到点自动停：引擎上限 3s，样本计时到点后自动 finalize（不继续无限录）。 */
+async function autoStopPass(browser, tag) {
+  const limitApi = {
+    ...API,
+    '/api/recordings/captures': { body: { ok: true, captureId: CAPTURE_ID, createdAtMs: 1, captures: [] } },
+    '/api/recording-engines/reng-07b3ea6a/test': {
+      body: { ok: true, capabilities: { diarization: true, timestamps: true, terms: true, voiceprint: true }, latencyMs: 10, detail: 'health ok', maxDurationS: 3, capabilitySource: 'health' },
+    },
+  };
+  const s = await createSession(browser, { width: 1440, height: 900, colorScheme: 'dark', apiStubs: limitApi });
+  const calls = wireCalls(s.page);
+  // 面板在 boot 时即挂载并探测引擎连通（60s 节流）；先挂等待再 boot。
+  const probe = s.page.waitForResponse((r) => r.url().includes('/api/recording-engines/reng-07b3ea6a/test'), { timeout: 8000 });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await probe;
+  await settle(s.page, 200);
+  await openRecordingsPanel(s, `autostop/${tag}`);
+  await settle(s.page, 150);
+  await installFakeMicPcm(s.page);
+  await s.page.locator('#recording-record-btn').click();
+  await settle(s.page, 1600);
+  const fins = calls.filter((c) => c.method === 'POST' && c.path.endsWith('/finalize'));
+  const barCount = await s.page.locator('#recording-capture-host .recording-capture-bar.is-live').count();
+  ok(`autostop/${tag} 到时长上限自动停止并 finalize`, fins.length === 1 && barCount === 0,
+    JSON.stringify({ fins, barCount }));
+  await s.close();
+}
+
 async function mobilePass(browser, colorScheme, tag) {
   const s = await createSession(browser, { width: 390, height: 844, isMobile: true, hasTouch: true, colorScheme, apiStubs: API });
   const calls = wireCalls(s.page);
@@ -219,8 +520,9 @@ async function mobilePass(browser, colorScheme, tag) {
   ok(`mobile/${tag} 直录中状态条`, await s.page.locator('.rm-capture-host [data-rm-capture="stop"]').count() === 1);
   await s.page.locator('.rm-capture-host [data-rm-capture="stop"]').click();
   await settle(s.page, 900);
-  const importBody = calls.length ? JSON.parse(calls[calls.length - 1].body || '{}') : {};
-  ok(`mobile/${tag} 直录导入带 projectId`, importBody.projectId === 'stand', JSON.stringify(importBody));
+  const importCalls = calls.filter((c) => c.method === 'POST' && c.path === '/api/recordings/import');
+  const importBody = importCalls.length ? JSON.parse(importCalls[importCalls.length - 1].body || '{}') : {};
+  ok(`mobile/${tag} 直录导入带 projectId（旧链路本批未改）`, importBody.projectId === 'stand', JSON.stringify(importBody));
   await shot(s.page, `recording-mobile-list-${tag}`);
   await s.page.locator('.mobile-page[data-page="recordings"] [data-rm-open="rec-8eff4aea"]').click();
   await settle(s.page, 700);
@@ -257,6 +559,9 @@ const { browser } = await launchBrowser(pw.mod);
 try {
   await desktopPass(browser, 'dark', 'dark');
   await desktopPass(browser, 'light', 'light');
+  await desktopStatesPass(browser, 'dark', 'dark');
+  await desktopStatesPass(browser, 'light', 'light');
+  await autoStopPass(browser, 'dark');
   await mobilePass(browser, 'dark', 'dark');
   await mobilePass(browser, 'light', 'light');
   console.log(`\nrecording-panel-ui: ${checks} PASS`);
