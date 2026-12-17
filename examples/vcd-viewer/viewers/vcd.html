@@ -5,19 +5,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VCD Waveform</title>
 <style>
-  /* Theme tokens are injected by the host bootstrap (--surface/--box/--line/--text/--text-sub/--accent/--accent-soft). */
-  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden;
+  /* Theme tokens are injected by the host bootstrap (--surface/--box/--line/--text/--text-sub/--accent/--accent-soft).
+     Canvas panel safe area is injected as --cv-safe-{top,right,bottom,left}: content lays out inside the
+     Canvas header / corner FABs / bottom FAB band instead of being covered by them. */
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; box-sizing: border-box;
     background: var(--surface, #14161c); color: var(--text, #e6e8ee);
     font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  #bar { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px;
-    background: var(--box, #1b1e26); border-bottom: 1px solid var(--line, #2a2d35); }
+  body { display: flex; flex-direction: column;
+    padding: var(--cv-safe-top, 0px) var(--cv-safe-right, 0px) var(--cv-safe-bottom, 0px) var(--cv-safe-left, 0px); }
+  #bar { flex: 0 0 30px; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; box-sizing: border-box;
+    background: var(--box, #1b1e26); border-bottom: 1px solid var(--line, #2a2d35); border-radius: 6px 6px 0 0; }
   #title { font-weight: 600; color: var(--text, #e6e8ee); }
   #meta, #cursor { color: var(--text-sub, #9aa3b2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #cursor { margin-left: auto; }
   #export { height: 22px; padding: 0 8px; font: inherit; color: var(--text, #e6e8ee);
     background: var(--box, #1b1e26); border: 1px solid var(--line, #2a2d35); border-radius: 6px; cursor: pointer; }
   #export:hover { border-color: var(--accent, #6b7cff); }
-  #wrap { position: relative; height: calc(100% - 30px); }
+  #export:focus-visible { outline: 2px solid var(--accent, #6b7cff); outline-offset: 2px; }
+  #wrap { position: relative; flex: 1 1 auto; min-height: 0; }
   canvas { display: block; width: 100%; height: 100%; }
   #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     color: var(--text-sub, #9aa3b2); }
@@ -369,6 +374,11 @@
 
   function onTheme() { draw(); }
   if (typeof api.onTheme === 'function') api.onTheme(onTheme);
+  function onSafeArea() { draw(); }
+  if (typeof api.onSafeArea === 'function') api.onSafeArea(onSafeArea);
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(function () { draw(); }).observe(canvas); } catch (e) {}
+  }
 
   var loaded = false;
   function loadAndRender() {

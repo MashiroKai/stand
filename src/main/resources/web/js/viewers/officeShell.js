@@ -3,6 +3,40 @@ import { setHtmlTree } from '../dom.js';
 import { openDropdownMenu } from '../dropdownMenu.js';
 import { uiBridge } from '../state.js';
 import { ensureLocalConsole } from '../localConsole.js';
+import { nfViewerSource } from '../nfFileCache.js';
+import { reMint } from '../nfTicket.js';
+
+/**
+ * 读取 Office 查看器（pptx/docx/xlsx）所需的整件字节 —— 单一入口，三 viewer 共用。
+ *
+ * #5202 回归：修前每个 viewer 各写 `const { blob } = await nfViewerSource({ needUrl:false });
+ * const buf = await blob.arrayBuffer();`，而 `nfViewerSource` 的 `objectUrl` 腿（附件
+ * 预览/乐观打开/remotePointer）返回 `blob: null` ⇒ 抛 `Cannot read properties of null
+ * (reading 'arrayBuffer')`。此处统一兜住 `blob` 缺省腿（回落 `src.url` 读取），并保留
+ * 空字节票据重铸一次（原语义）。
+ * @param {Element} pane @param {{absPath?: string, objectUrl?: string}} ctx
+ * @returns {Promise<Blob>}
+ */
+export async function readOfficeBlob(pane, ctx) {
+  const absPath = ctx?.absPath || '';
+  const objectUrl = ctx?.objectUrl || '';
+  async function source() {
+    const src = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
+    if (src.blob) return src.blob;
+    if (src.url) {
+      const resp = await fetch(src.url);
+      if (!resp.ok) throw new Error(`Could not read file (HTTP ${resp.status})`);
+      return resp.blob();
+    }
+    throw new Error('无法读取文件内容');
+  }
+  let blob = await source();
+  if (absPath && !objectUrl && blob.size === 0) {
+    await reMint(absPath);
+    blob = await source();
+  }
+  return blob;
+}
 
 const ICONS = {
   word: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" fill="#2B579A"/><path d="M7.5 8l2 8 2.5-6 2.5 6 2-8" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',

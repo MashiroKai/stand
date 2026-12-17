@@ -1,9 +1,7 @@
 import { setHtmlTree } from '../dom.js';
 // xlsx.js — Excel (.xlsx) Stand 原生表格网格 + 公式/筛选条 + 双击原地编辑 + OOXML 轻量写回
-import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
-import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS, readOfficeBlob } from './officeShell.js';
 
 function ensureXlsxLoaded() {
   if (window.XLSX) return Promise.resolve();
@@ -31,11 +29,7 @@ export async function viewXlsx(pane, ctx) {
   const { absPath, fileName, objectUrl, readOnly } = ctx;
   setHtmlTree(pane, '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 Excel 表格中…</div>');
 
-  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-  if (absPath && !objectUrl && blob.size === 0) {
-    await reMint(absPath);
-    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
-  }
+  const blob = await readOfficeBlob(pane, { absPath, objectUrl });
   const buf = await blob.arrayBuffer();
   await ensureXlsxLoaded();
 
