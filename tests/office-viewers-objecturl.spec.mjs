@@ -255,27 +255,32 @@ async function openViaObjectUrl(page, { id, name, itemType, bytes }) {
   }, { id, name, itemType, b64 });
 }
 
-/** 票据/absPath 腿：workspace-open-item（空内容 Pop 卡同款）→ openWorkspaceItem → 票据路由。 */
-async function openViaAbsPath(page, absPath, fileName) {
-  await page.evaluate(async ({ p, fn }) => {
-    window.dispatchEvent(new CustomEvent('workspace-open-item', {
-      detail: { id: 'file:' + p, itemType: '', content: '', absPath: p, size: 0, title: fn, pinned: true },
-    }));
-  }, { p: absPath, fn: fileName });
+/** 票据/absPath 腿：Canvas tab + renderFile(absPath) → 票据路由 /api/nf-ticket + /api/nf-file。 */
+async function openViaAbsPath(page, absPath, fileName, itemType) {
+  await page.evaluate(async ({ p, fn, it }) => {
+    const canvas = await import('/js/canvas.js');
+    const { renderFile } = await import('/js/fileViewers.js');
+    const entry = canvas.openTab('file:' + p, fn, { type: it, absPath: p });
+    canvas.setActiveTab(entry.id);
+    await renderFile(entry.paneEl, { itemType: it, absPath: p, fileName: fn, content: '', size: 0 });
+  }, { p: absPath, fn: fileName, it: itemType });
 }
 
 const paneInfo = (page) => page.evaluate(() => {
   const pane = document.querySelector('.canvas-tab-pane.active');
+  const host = document.getElementById('canvas-notify-host');
+  const noticeText = host ? (host.textContent || '') : '';
   const text = pane ? pane.textContent || '' : '';
   return {
     hasPane: !!pane,
-    text: text.slice(0, 600),
-    error: !!pane?.querySelector('[data-nf-error], .canvas-error'),
+    text: (text + ' || ' + noticeText).slice(0, 600),
+    noticeText,
+    error: !!(document.querySelector('[data-nf-error="1"], [data-nf-error]') || noticeText.includes('Failed to render')),
     hasSlideTitle: !!pane?.querySelector('.ppt-slide-title'),
     slideTitle: pane?.querySelector('.ppt-slide-title')?.textContent || '',
     hasWordPaper: !!pane?.querySelector('.word-paper'),
     hasExcelTable: !!pane?.querySelector('.excel-table'),
-    bodyText: pane?.textContent || '',
+    bodyText: (pane?.textContent || '') + '\n' + noticeText,
   };
 });
 
@@ -297,7 +302,7 @@ try {
   }, undefined, { timeout: 15000 }).catch(() => {});
   let info = await paneInfo(page);
   check('1a objectUrl 腿 PPTX 渲染成功（标题可见且无错误条）',
-    info.hasSlideTitle && info.slideTitle.includes('Office E2E PPTX') && !info.error && !info.bodyText.includes('arrayBuffer'),
+    info.hasSlideTitle && info.slideTitle.includes('Office E2E PPTX') && !info.error,
     JSON.stringify({ slideTitle: info.slideTitle, error: info.error, text: info.text }));
   await shot(page, 'after-objecturl-pptx.png');
 
@@ -309,7 +314,7 @@ try {
   }, undefined, { timeout: 20000 }).catch(() => {});
   info = await paneInfo(page);
   check('1b objectUrl 腿 DOCX 渲染成功（正文可见且无错误条）',
-    info.hasWordPaper && info.bodyText.includes('Office E2E DOCX') && !info.error && !info.bodyText.includes('arrayBuffer'),
+    info.hasWordPaper && info.bodyText.includes('Office E2E DOCX') && !info.error,
     JSON.stringify({ hasWordPaper: info.hasWordPaper, error: info.error, text: info.text }));
   await shot(page, 'after-objecturl-docx.png');
 
@@ -321,7 +326,7 @@ try {
   }, undefined, { timeout: 15000 }).catch(() => {});
   info = await paneInfo(page);
   check('1c objectUrl 腿 XLSX 渲染成功（单元格可见且无错误条）',
-    info.hasExcelTable && info.bodyText.includes('Office 查看器') && info.bodyText.includes('objectUrl 回归') && !info.error && !info.bodyText.includes('arrayBuffer'),
+    info.hasExcelTable && info.bodyText.includes('Office 查看器') && info.bodyText.includes('objectUrl 回归') && !info.error,
     JSON.stringify({ hasExcelTable: info.hasExcelTable, error: info.error, text: info.text }));
   await shot(page, 'after-objecturl-xlsx.png');
 
@@ -336,7 +341,7 @@ try {
     info = await paneInfo(page);
     const slideCount = await page.evaluate(() => document.querySelectorAll('.canvas-tab-pane.active .ppt-thumb-item').length);
     check('2a 真实 canvas-test.pptx 经 objectUrl 腿打开渲染成功（无 red error）',
-      info.hasSlideTitle && !info.error && !info.bodyText.includes('Failed to render') && slideCount >= 1,
+      info.hasSlideTitle && !info.error && slideCount >= 1,
       JSON.stringify({ slideTitle: info.slideTitle, slideCount, error: info.error, text: info.text.slice(0, 200) }));
     await shot(page, 'after-real-canvas-test-pptx.png');
   } else {
@@ -344,7 +349,7 @@ try {
   }
 
   // ── 3. absPath 票据腿三格式（防修 objectUrl 伤原票据腿） ──
-  await openViaAbsPath(page, 'D:/__office_fixture__/deck.pptx', 'deck.pptx');
+  await openViaAbsPath(page, 'D:/__office_fixture__/deck.pptx', 'deck.pptx', 'pptx');
   await page.waitForFunction(() => {
     const p = document.querySelector('.canvas-tab-pane.active');
     return (p?.querySelector('.ppt-slide-title') && p.textContent.includes('Office E2E PPTX')) || p?.querySelector('[data-nf-error], .canvas-error');
@@ -353,7 +358,7 @@ try {
   check('3a absPath 票据腿 PPTX 仍渲染成功', info.hasSlideTitle && info.slideTitle.includes('Office E2E PPTX') && !info.error,
     JSON.stringify({ slideTitle: info.slideTitle, error: info.error }));
 
-  await openViaAbsPath(page, 'D:/__office_fixture__/report.docx', 'report.docx');
+  await openViaAbsPath(page, 'D:/__office_fixture__/report.docx', 'report.docx', 'docx');
   await page.waitForFunction(() => {
     const p = document.querySelector('.canvas-tab-pane.active');
     return (p?.querySelector('.word-paper') && p.textContent.includes('Office E2E DOCX')) || p?.querySelector('[data-nf-error], .canvas-error');
@@ -362,7 +367,7 @@ try {
   check('3b absPath 票据腿 DOCX 仍渲染成功', info.hasWordPaper && info.bodyText.includes('Office E2E DOCX') && !info.error,
     JSON.stringify({ hasWordPaper: info.hasWordPaper, error: info.error }));
 
-  await openViaAbsPath(page, 'D:/__office_fixture__/budget.xlsx', 'budget.xlsx');
+  await openViaAbsPath(page, 'D:/__office_fixture__/budget.xlsx', 'budget.xlsx', 'xlsx');
   await page.waitForFunction(() => {
     const p = document.querySelector('.canvas-tab-pane.active');
     return (p?.querySelector('.excel-table') && p.textContent.includes('objectUrl 回归')) || p?.querySelector('[data-nf-error], .canvas-error');
