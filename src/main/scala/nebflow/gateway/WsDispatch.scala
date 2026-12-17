@@ -95,7 +95,11 @@ final class WsDispatchCtx(
   val sessionTurnStarts: Ref[IO, Map[String, Long]],
   replayPendingAsksImpl: (String, io.circe.Json => IO[Unit]) => IO[Unit],
   listAllPendingAsksImpl: (io.circe.Json => IO[Unit]) => IO[Unit],
-  applyPermissionUpgradeImpl: (String, nebflow.core.SafetyMode) => IO[Unit],
+  /**
+   * #5151：会话级档位覆盖写入口。`Some(mode)` = 写覆盖并广播 `sessionSafetyModeSet`；
+   * `None` = 清除覆盖（回退 Bot/全局档）并广播同形帧。两条都落盘 + 写内存 + wsHub 广播。
+   */
+  applyPermissionUpgradeImpl: (String, Option[nebflow.core.SafetyMode]) => IO[Unit],
   persistGlobalSafetyModeImpl: String => IO[Unit],
   removeRootAgentImpl: String => IO[Unit],
   stopChildDelegateActorsImpl: String => IO[Unit],
@@ -178,7 +182,10 @@ final class WsDispatchCtx(
     sessionId: String,
     mode: nebflow.core.SafetyMode
   ): IO[Unit] =
-    applyPermissionUpgradeImpl(sessionId, mode)
+    applyPermissionUpgradeImpl(sessionId, Some(mode))
+
+  def clearSessionSafetyOverride(sessionId: String): IO[Unit] =
+    applyPermissionUpgradeImpl(sessionId, None)
   def persistGlobalSafetyMode(mode: String): IO[Unit] = persistGlobalSafetyModeImpl(mode)
   def removeRootAgent(sessionId: String): IO[Unit] = removeRootAgentImpl(sessionId)
   def stopChildDelegateActors(sessionId: String): IO[Unit] = stopChildDelegateActorsImpl(sessionId)

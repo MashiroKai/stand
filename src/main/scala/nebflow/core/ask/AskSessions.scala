@@ -12,7 +12,12 @@ import java.security.MessageDigest
 import scala.util.control.NonFatal
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * Canvas 文件 ask mode · 会话身份与文件绑定（机制稿 §2/§4，实施批 2026-10-28）
+ * Canvas 文档临时会话（temp 第三类）· 会话身份与文件绑定（机制稿 §2/§4，实施批 2026-10-28）
+ *
+ * 概念归位（2026-12-17 D1 作者裁定）：本模块的 `ask-*` / `ask-gv-*` 会话即
+ * **temp 会话第三类 = canvas 文档会话**（temp 现有三支：普通 temp、绑定 temp
+ * `boundTarget`、canvas 文档会话）。内部前缀 `ask-`、模块名与 `<dataRoot>/ask/`
+ * 磁盘布局保留兼容，**不做数据迁移/重命名**。
  *
  * 设计稿 docs/design/20261028_canvas-ask-mode-design.zh-CN.md：
  *   - 每文件独立 session，会话键 = `ask:<hash(文件路径)>`（作者令⑦：切卡即切、
@@ -48,18 +53,25 @@ object AskSessions:
   /** GitViz-only scoped tools (ask-gv- sessions only; stripped from every other role). */
   val GitVizTools: Set[String] = Set("gitviz_graph", "gitviz_handoff")
 
-  /** Strip set for declaration-escape prevention: every Ask/GitViz-only name. */
+  /** Strip set for declaration-escape prevention: every doc-temp / GitViz-only tool name. */
   val AskStripTools: Set[String] = AskExclusiveTools ++ GitVizTools
 
-  /** Kernel base tools shared across Temp and Canvas Ask sessions (no orchestration tools). */
+  /** Kernel base tools shared across temp and canvas doc (temp 第三类) sessions (no orchestration tools). */
   val KernelBaseTools: Set[String] =
     Set("Read", "Glob", "Grep", "Write", "Edit", "Bash")
 
-  /** Tools exposed only to user-facing main sessions (Bot/Temp/Ask), stripped from delegate/subagent/background/node/general roles. */
+  /** Tools exposed only to user-facing main sessions (Bot/Temp，含 canvas 文档临时会话), stripped from delegate/subagent/background/node/general roles. */
   val UserFacingOnlyTools: Set[String] =
     Set("ConversationSearch", "SendMessage", "Card")
 
-  /** Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch + ConversationSearch + SendMessage + Card. */
+  /**
+   * Temp session toolset: Kernel base tools + AskUserQuestion + Pop + WebSearch/WebFetch
+   * + ConversationSearch + SendMessage + Card.
+   *
+   * 注意：`AskHost` **不在** temp 工具面（它是 delegate / subagent 专用提问通道；
+   * AskHost 只注入 `AgentCore.NebflowFixedTools`，Subagent/SubagentWorker 固定工具面
+   * 也剥离它）。temp 会话与用户的交互走 `AskUserQuestion` / `SendMessage`。
+   */
   val TempSessionAllowedTools: Set[String] =
     KernelBaseTools ++ Set("WebSearch", "WebFetch", "AskUserQuestion", "Pop") ++ UserFacingOnlyTools
 
@@ -68,7 +80,7 @@ object AskSessions:
     if imagegenEnabled then TempSessionAllowedTools + "GenerateImage"
     else TempSessionAllowedTools
 
-  /** Canvas Ask toolset: Ask exclusives + Kernel base tools + WebSearch/WebFetch + ConversationSearch + SendMessage + Card (no Pop). */
+  /** Canvas doc temp-session toolset (temp 第三类): doc exclusives + Kernel base tools + WebSearch/WebFetch + ConversationSearch + SendMessage + Card (no Pop). */
   val AllowedTools: Set[String] =
     AskExclusiveTools ++ (TempSessionAllowedTools - "AskUserQuestion" - "Pop")
 

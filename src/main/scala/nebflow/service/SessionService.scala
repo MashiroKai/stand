@@ -11,15 +11,21 @@ import nebflow.shared.{Message, SessionMeta}
 /**
  * 会话服务层。
  *
- * 2026-09-13（permshield S1）：档位相关职责收敛为**出口 overlay** —— 会话列表里
- * 逐会话 `safetyMode` 输出**有效档位** = 应用级全局持久档位
- * （`GlobalSafety.defaultMode`，与 `SharedResources.effectiveSafetyMode` 同源）。
- * 会话级覆盖面已删除 ⇒ 本层**没有任何档位入参**（构造参数里原来那个"覆盖快照
- * 提供者"随之删除：它唯一的存在理由就是漏注入会让出口报全局值，而现在出口**就是**
- * 全局值）。新建会话**不再把档位写进 meta**（meta 是非权威遗留键）。
+ * 档位出口（#5151）：会话列表里逐会话 `safetyMode` 输出该会话的**有效档位**，
+ * 由注入的解析器 `resolveSafetyModes` 计算（生产 = `SharedResources.effectiveSafetyModesFor`
+ * ⇒ 与工具闸门同一个 `resolveSafetyModeChain`：会话覆盖 → Bot 默认 → Delegate
+ * 父链 / 全局默认）。改前这里只写全局档，与闸门读数分裂 ⇒ 界面显示逐次确认、
+ * 实际按会话/机器人默认/父链执行。新建会话**不把档位写进 meta**（meta 的
+ * `safetyMode` 是非权威遗留键）。
  */
 class SessionService(
-  store: SessionStore
+  store: SessionStore,
+  /**
+   * #5151：会话列表出口的逐会话有效档位解析器（生产 = SharedResources
+   * `effectiveSafetyModesFor`，与工具闸门同一个 `resolveSafetyModeChain`）。
+   * 缺省 = 空表 ⇒ 回退全局值（仅供不涉权限的早期测试夹具构造；既有测试零改动）。
+   */
+  resolveSafetyModes: List[SessionMeta] => IO[Map[String, String]] = _ => IO.pure(Map.empty)
 ):
 
   /**
@@ -120,12 +126,17 @@ class SessionService(
       sessions <- store.listSessions
       folders <- store.listFolders(agentName)
       activeId <- store.getActiveId
-      // 出口 overlay：逐会话 `safetyMode` = 有效档位 = 应用级全局持久值
-      // （permshield S1：已无会话覆盖面），与 SharedResources 的列表出口共用同一
-      // helper（键恒存在，不再依赖 Encoder「= confirm-edits 时省略键」的隐式契约）。
+      // 出口 overlay（#5151）：逐会话 `safetyMode` = 该会话的有效档位，与工具闸门
+      // 同一个解析器（3 层继承 + Ask 覆盖 + Delegate 父链）——改前这里只写全局档，
+      // 与闸门读数分裂（界面显示全局、实际按会话/机器人默认/父链执行 ⇒ 「显示逐次
+      // 确认实际全部放行」）。解析器缺省/失败 ⇒ 回落全局档（与旧行为同兜底）。
       global <- nebflow.core.GlobalSafety.defaultMode
       globalMode = nebflow.core.SafetyMode.toString(global)
-      sessionsJson = nebflow.shared.SessionMeta.withEffectiveSafetyModes(sessions, globalMode)
+      resolvedModes <- resolveSafetyModes(sessions).handleErrorWith(_ => IO.pure(Map.empty[String, String]))
+      sessionsJson = nebflow.shared.SessionMeta.withEffectiveSafetyModesFor(
+        sessions,
+        s => resolvedModes.getOrElse(s.id, globalMode)
+      )
       rulesFolderIds = folders.filter(f => nebflow.shared.RulesStore.exists(f.id)).map(_.id)
       _ <- wsSend(
         Json.obj(

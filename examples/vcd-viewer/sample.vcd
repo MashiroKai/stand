@@ -1,0 +1,52 @@
+$date
+  2026-12-17
+$end
+$version
+  Stand vcd-viewer example
+$end
+$timescale
+  1ns
+$end
+$scope module tb $end
+$var wire 1 ! clk $end
+$var wire 1 " rst $end
+$var wire 4 # data [3:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0!
+1"
+b0000 #
+$end
+#5
+1!
+#10
+0!
+#15
+1!
+b0001 #
+#20
+0!
+0"
+#25
+1!
+#30
+0!
+b0010 #
+#35
+1!
+b0110 #
+#40
+0!
+#45
+1!
+b1010 #
+#50
+0!
+#55
+1!
+b1111 #
+#60
+0!
+b0000 #

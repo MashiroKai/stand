@@ -1167,7 +1167,9 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
                 // pending（基线不动），下个真用户轮照常提示。
                 suppressContextReminders = isCompactTurn || isAskTurn,
                 // F-2 M1/M3：计数键 = 设备**成员集合**（与 `devInfo` 同帧的读数）。
-                deviceMemberKey = deviceMemberKey
+                deviceMemberKey = deviceMemberKey,
+                // #5168 自动任务按 Bot 隔离：待执行提醒只纳入归属本会话 Bot 的任务。
+                sessionBotId = Some(botRecordOpt.map(_.id).getOrElse(BotTaskIsolation.DefaultBotId))
               )
             // 消息身份牌宣告（msgtokens 批 2026-11-02）：真用户轮把本条消息的牌经
             // 请求级 reminder 下发（context 族——非持久化，compact/ask 轮被下方注入闸
@@ -2632,8 +2634,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
             )
             .void
         case _ => IO.unit
-      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp / ask 三类
-      // 会话**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
+      // 结构动作集的判定面落地（P3 第 5 项 + 2026-12-03 事故回归）：bot / temp 两类
+      // 会话（含 canvas 文档临时会话）**永不冻结**——冻结要等的唤醒它们给不了（12-03 那次 Root 冻结 6h、飞书消息全排队）。
       // 降级留痕走 `structure-clamp` 日志行（越级降级必须可回答「为什么没冻」）。
       effectiveVerdict <- IO
         .pure(
@@ -3214,7 +3216,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
    * 不同命令各占一段。取 12 位十六进制——段键要进审计行与去重表，不必可逆。
    */
   /**
-   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp/ask 的
+   * 结构动作集在**判定面**的落地（P3）：从注册表读该会话的形态，bot/temp（含文档临时会话）的
    * `Freeze` 一律降级为 `Warn` 并留痕。fail-soft：读不到注册表行（测试/直调）⇒ 原样返回。
    */
   private def clampStructureVerdict(
@@ -3389,10 +3391,11 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // （confirm-edits + Write/Edit → 升 auto-edits；auto-edits + Bash/Curl →
     // 升 auto-all）。递进链**保留**（作者 09-13 边界一）。
     //
-    // permshield S1（2026-09-13）：卡帧档位与判定（permissionDecision）**同源**，
-    // 都取应用级全局持久值（`SharedResources.effectiveSafetyMode`，唯一入口）。
-    // 升级后的落点也变了：不再是本会话内存覆盖，而是写同一个全局键（见
-    // `WebSocketRoutes.applyPermissionUpgrade` ⇒ 重启后仍生效）。
+    // #5151：卡帧档位与判定（permissionDecision）**同源**，都取本会话的有效档位
+    // （`SharedResources.effectiveSafetyModeFor` ⇒ 3 层继承：会话覆盖 → Bot 默认 →
+    // 父链/全局）。升级落点 = 该会话的持久覆盖（`WebSocketRoutes.applyPermissionUpgrade`
+    // ⇒ SessionMeta.safetyModeOverride / Ask registry + 广播 `sessionSafetyModeSet`），
+    // 不改全局默认；重启后仍生效。
     resources.effectiveSafetyModeFor(toolCtx.sessionId).flatMap { effectiveMode =>
       permissionDeferredRef.modify {
         case existing @ Some(_) =>

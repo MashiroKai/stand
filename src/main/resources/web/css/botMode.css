@@ -96,8 +96,12 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   left: 50%;
   transform: translateX(-50%);
   height: var(--fab-size, 40px);
-  max-width: calc(100% - 128px);
-  padding: 0 var(--ds-space-4, 16px);
+  /* #5173: 侧栏面板宽约 206px；左右各让 52px（返回钮 12+40）⇒ 100% - 104px，
+     5 字中文标题 15px/600 + 左右 8px 内垫 + 1px 描边 = 93px，完整单行不折行
+     不截断且与返回钮留 4.5px 呼吸缝。原 100% - 128px 只剩 78px，把标题挤成
+     竖排（8e8233a7b 误改 normal 后暴露）。 */
+  max-width: calc(100% - 104px);
+  padding: 0 var(--ds-space-2, 8px);
   border-radius: var(--ds-radius-pill);
   display: inline-flex;
   align-items: center;
@@ -106,10 +110,13 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   font-weight: var(--ds-panel-title-fw, 600);
   line-height: 1;
   color: var(--color-frame-text-bright, var(--color-text));
-  white-space: normal;
-  overflow: visible;
+  /* 居中标题胶囊严格单行（面板标准；与 mobileLayer.css 的 .mobile-panel-capsule
+     同口径）。不用 text-overflow:ellipsis —— noclip-floating 铁律 9 禁省略号，
+     且全名已在盒内完整显示。 */
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: none;
-;overflow-wrap: anywhere;}
+}
 
 #panel-messages.is-archive-view > .fm-archive-header .mobile-panel-actions {
   display: none;
@@ -144,10 +151,10 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
 }
 
 .fm-deleted-restore {
+  /* 定位钩子：造型/六态/双端尺寸全部由 UI Kit 次级按钮（.ui-btn.ui-btn-secondary）
+     单源供给；本规则只保留行内落位，禁再写 padding/font-size 等造型覆盖。 */
   flex-shrink: 0;
   margin-left: auto;
-  padding: 4px 10px;
-  font-size: var(--ds-fs-meta, 12px);
 }
 
 .fm-deleted-empty {

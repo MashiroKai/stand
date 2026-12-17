@@ -180,7 +180,9 @@ async function runMobileEngine(engineName, browserType, theme, captureShots = fa
   ok(`[${engineName}/${theme}] normal glass active (blurCount=${baseline.blurCount})`, baseline.blurCount > 0);
   ok(`[${engineName}/${theme}] non-body user-select: none`, baseline.pillNone && baseline.timeNone && baseline.actNone && baseline.idNameNone && baseline.idAvatarNone);
 
-  // 2. Touch long-press on bubble does NOT open custom menu; contextmenu not defaultPrevented
+  // 2. Touch long-press on bubble opens the shared anchor menu; contextmenu prevented
+  //    （task#5171：手机端长按 = 打开消息菜单，由 messageLongPress.js 统一入口；
+  //      系统 callout 由消息内容上的 -webkit-touch-callout:none 静态抑制）
   const box = await page.locator('.fm-flow .fm-msg[data-message-id="1118"] .bubble').boundingBox();
   const cx = Math.round(box.x + box.width * 0.45);
   const cy = Math.round(box.y + box.height * 0.45);
@@ -199,14 +201,16 @@ async function runMobileEngine(engineName, browserType, theme, captureShots = fa
   }, { x: cx, y: cy });
   await sleep(680);
   const lpMenu = await page.evaluate(({ x, y }) => {
-    const menuOpen = !!document.querySelector('.fm-context-menu');
+    const menuOpen = !!document.querySelector('.nf-anchor-menu');
     const el = document.elementFromPoint(x, y);
     const notCancelled = el ? el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y })) : true;
     return { menuOpen, defaultPrevented: !notCancelled };
   }, { x: cx, y: cy });
-  ok(`[${engineName}/${theme}] long-press yields to native selection (no custom menu)`, !lpMenu.menuOpen && !lpMenu.defaultPrevented);
+  ok(`[${engineName}/${theme}] long-press opens anchor menu & suppresses native contextmenu`, lpMenu.menuOpen && lpMenu.defaultPrevented);
 
-  // 3. Select PC-20250724ETEA -> nf-selecting activates, blurCount drops to 0, idhead pointer-events: none, no longtask freeze
+  // 3. Select PC-20250724ETEA -> nf-selecting activates, glass stays active (task#5171:
+  //    不再摘 backdrop-filter——摘除会让 α=.16 玻璃半透明穿透并打乱 iOS 选区合成层),
+  //    idhead pointer-events: none, no longtask freeze
   const selDuring = await page.evaluate(async () => {
     const longtasks = [];
     if ('PerformanceObserver' in window) {
@@ -254,7 +258,10 @@ async function runMobileEngine(engineName, browserType, theme, captureShots = fa
   }
 
   ok(`[${engineName}/${theme}] selection activates nf-selecting`, selDuring.selected === 'PC-20250724ETEA' && selDuring.hasSelecting);
-  ok(`[${engineName}/${theme}] backdrop-filter downgraded during selection (blurCount=${selDuring.activeBlurDuring})`, selDuring.activeBlurDuring === 0, JSON.stringify(selDuring.activeBlurEls));
+  // task#5171：nf-selecting 期间不再摘 backdrop-filter（保留玻璃层树 ⇒ 无半透明穿透、
+  // 无选区期合成层重建打乱 iOS 选区几何）；防卡死由「长按菜单不在手势中翻 user-select」
+  // 与「选区期无全量层重建」共同保证。
+  ok(`[${engineName}/${theme}] glass stays active during selection (blurCount=${selDuring.activeBlurDuring})`, selDuring.activeBlurDuring > 0, JSON.stringify(selDuring.activeBlurEls));
   ok(`[${engineName}/${theme}] mh-idhead pointer-events: none during selection`, selDuring.idAvatarPtr === 'none' && selDuring.idNamePtr === 'none');
   ok(`[${engineName}/${theme}] no longtask freeze during selection (max=${selDuring.maxLongtask}ms)`, selDuring.maxLongtask < 200);
 

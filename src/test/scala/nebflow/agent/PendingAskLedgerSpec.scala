@@ -223,6 +223,44 @@ class PendingAskLedgerSpec extends CatsEffectSuite:
     end for
   }
 
+  // #5149：用户取消（hub CancelRequest）必须销账，且重启对账不得把已取消的问题
+  // 重新挂起（旧前端死行退场只做本地 delete，不走这条收口 ⇒ 台账残留、next 快照复活）。
+  test("#5149 hub CancelRequest removes the ledger entry and bootReconcile does not rehang it") {
+    val system = nebflow.actor.ActorSystem("ledger-cancel-test")
+    val ledger = tempLedger()
+    def awaitCond(cond: IO[Boolean], label: String, timeout: FiniteDuration = 5.seconds): IO[Unit] =
+      def go(deadline: Long): IO[Unit] =
+        cond.flatMap {
+          case true => IO.unit
+          case false =>
+            if System.currentTimeMillis() >= deadline then
+              IO.raiseError(new AssertionError(s"awaitCond: $label not met in time"))
+            else IO.sleep(25.millis) >> go(deadline)
+        }
+      go(System.currentTimeMillis() + timeout.toMillis)
+    for
+      hub <- system.spawn(InteractionHub(None, Some(ledger)), "interaction-hub-cancel-ledger")
+      _ <- hub ! InteractionHubCommand.RegisterRoot("root-1", (_: Json) => IO.unit)
+      _ <- hub ! InteractionHubCommand.Request(askRequest("lr-cancel"))
+      _ <- awaitCond(ledger.load().map(_.exists(_.requestId == "lr-cancel")), "ledger recorded on Request")
+      _ <- hub ! InteractionHubCommand.CancelRequest("lr-cancel", "", "web", None)
+      _ <- awaitCond(ledger.load().map(_.isEmpty), "ledger cleared on CancelRequest")
+      frames <- Ref.of[IO, List[Json]](Nil)
+      report <- ledger.bootReconcile(
+        broadcast = j => frames.update(_ :+ j),
+        appendReceipt = (_, _) => IO.unit,
+        requesterGone = _ => IO.pure(Some("session-terminal(status=cancelled)"))
+      )
+      fs <- frames.get
+      loaded <- ledger.load()
+      _ <- system.stopAll
+    yield
+      assertEquals(loaded, Nil, "cancelled entry must stay gone after reconcile")
+      assertEquals(report, PendingAskLedger.Report(inspected = 0, closed = 0))
+      assertEquals(fs, Nil, "boot must not re-broadcast a cancelled question")
+    end for
+  }
+
   test("hub without a ledger (default None) behaves byte-identically — no ledger file touched") {
     val system = nebflow.actor.ActorSystem("ledger-none-test")
     for

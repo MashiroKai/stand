@@ -1088,6 +1088,17 @@ class PromptSectionsSpec extends munit.FunSuite:
       assert(!rootOnlyBlocks.contains("转交任务回报义务"), rootOnlyBlocks)
     }
 
+  test("uicard selection section advertises chart (bar/line) schema and limits"):
+    val sec = PromptSections.uiCardSelectionSection
+    assert(sec.contains("流程/层级/对比/指标/数据图表"), sec)
+    assert(sec.contains("- `chart` (bar / line, pure SVG): `kind: \"bar\"|\"line\"`"), sec)
+    assert(sec.contains("max 8 categories"), sec)
+    assert(sec.contains("max 3 series"), sec)
+    assert(sec.contains("values: [numbers]`"), sec)
+    assert(sec.contains("single series shows value labels"), sec)
+    assert(sec.contains("multi-series shows a legend + tooltips"), sec)
+    assert(sec.contains("chart >8 labels / >3 series"), sec)
+
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {
       val tempBlocks = buildConditionalBlocks(PromptContext(isTempSession = true, isMainBot = false))

@@ -5,6 +5,7 @@ import cats.syntax.foldable.toFoldableOps
 import io.circe.syntax.*
 import io.circe.{Json, JsonObject}
 import nebflow.core.AgentRuntimePort
+import nebflow.core.eventtask.EventTaskScope
 import nebflow.shared.TimeAnchor
 
 import java.time.*
@@ -21,10 +22,10 @@ object ScheduleTool extends Tool:
 - **定时任务 ScheduledTask** (kind="task", default): fires at `triggerAt`; no options.
 
 ## Actions (`action`, default "create")
-- **create**: schedule a task (requires `triggerAt`) or register a todo (`triggerAt` ignored). Setting `name` upserts (same name + kind replaces existing entry across sessions) — always name recurring routines.
-- **list**: show all pending tasks & todos across sessions. Check before re-arming a routine.
-- **get**: read complete untruncated entry by `id`.
-- **cancel**: remove any entry by `id` (both kinds).
+- **create**: schedule a task (requires `triggerAt`) or register a todo (`triggerAt` ignored). Setting `name` upserts (same name + kind replaces the existing entry within the same Bot) — always name recurring routines.
+- **list**: show pending entries of **this Bot only** (entry tasks are isolated per Bot; other Bots' tasks are invisible and cannot be managed).
+- **get**: read complete untruncated entry by `id` (this Bot's entries only).
+- **cancel**: remove any entry by `id` (this Bot's entries only).
 - **done**: write off a completed TODO by `id` (todos only; use `cancel` for timed tasks).
 - **edit**: patch `content` and/or `project` by `id` (`project=""` clears grouping).
 
@@ -66,7 +67,7 @@ object ScheduleTool extends Tool:
           "type" -> "string".asJson,
           "enum" -> Json
             .arr("create".asJson, "list".asJson, "get".asJson, "cancel".asJson, "done".asJson, "edit".asJson),
-          "description" -> "create (default) = schedule a task or register a todo; list = show all pending entries; get = read full entry by id across sessions; cancel = remove an entry by id; done = write off a completed todo by id; edit = modify an existing entry by id (content/project)".asJson
+          "description" -> "create (default) = schedule a task or register a todo; list = show pending entries of this Bot; get = read full entry by id in this Bot; cancel = remove an entry by id in this Bot; done = write off a completed todo by id; edit = modify an existing entry by id in this Bot (content/project)".asJson
         ),
         "kind" -> Json.obj(
           "type" -> "string".asJson,
@@ -191,13 +192,18 @@ object ScheduleTool extends Tool:
               input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                 case None => IO.pure(Left(ToolError("get requires id")))
                 case Some(id) =>
-                  sr.eventTaskStore.findById(id).map {
+                  for
+                    bots <- EventTaskScope.loadBots
+                    requester <- EventTaskScope.requesterBotIdForTool(ctx)
+                    taskOpt <- sr.eventTaskStore
+                      .findById(id)
+                      .map(_.filter(t => EventTaskScope.isOwnedBy(t, requester, bots)))
+                  yield taskOpt match
                     case Some(t) =>
                       Right(
                         s"EventTask ${t.id} · ${t.title} (${t.kind.wire}/${t.status.wire})\n${t.detail.getOrElse(t.content)}"
                       )
                     case None => Left(ToolError(s"Entry not found: $id"))
-                  }
             case "cancel" =>
               input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
                 case None => IO.pure(Left(ToolError("cancel requires id")))
@@ -250,27 +256,41 @@ object ScheduleTool extends Tool:
         )
       case Some(id) =>
         val now = System.currentTimeMillis()
-        sr.eventTaskStore
-          .updateById(id) { cur =>
-            val nextTitle =
-              titleOpt.orElse(contentOpt.map(_.linesIterator.nextOption().getOrElse("").take(48))).getOrElse(cur.title)
-            cur.copy(
-              title = if nextTitle.trim.nonEmpty then nextTitle else cur.title,
-              content = contentOpt.getOrElse(cur.content),
-              detail = detailOpt.getOrElse(cur.detail),
-              updatedAt = now,
-              revision = cur.revision + 1
-            )
-          }
-          .flatMap {
-            case None =>
-              IO.pure(Left(ToolError(s"Event task $id vanished mid-flight; retry after action=list.")))
-            case Some(updated) =>
-              sr.eventTaskService.traverse_(_.notifyTaskChange()) *>
-                ctx.wsSend
-                  .traverse_(send => send(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))) *>
-                IO.pure(Right(s"Updated event task ${updated.id} — ${updated.title}"))
-          }
+        for
+          bots <- EventTaskScope.loadBots
+          requester <- EventTaskScope.requesterBotIdForTool(ctx)
+          ownedOpt <- sr.eventTaskStore
+            .findById(id)
+            .map(_.filter(t => EventTaskScope.isOwnedBy(t, requester, bots)))
+          result <- ownedOpt match
+            case None => IO.pure(Left(ToolError(s"Entry not found: $id")))
+            case Some(_) =>
+              sr.eventTaskStore
+                .updateById(id) { cur =>
+                  val nextTitle =
+                    titleOpt
+                      .orElse(contentOpt.map(_.linesIterator.nextOption().getOrElse("").take(48)))
+                      .getOrElse(cur.title)
+                  cur.copy(
+                    title = if nextTitle.trim.nonEmpty then nextTitle else cur.title,
+                    content = contentOpt.getOrElse(cur.content),
+                    detail = detailOpt.getOrElse(cur.detail),
+                    updatedAt = now,
+                    revision = cur.revision + 1
+                  )
+                }
+                .flatMap {
+                  case None =>
+                    IO.pure(Left(ToolError(s"Event task $id vanished mid-flight; retry after action=list.")))
+                  case Some(updated) =>
+                    sr.eventTaskService.traverse_(_.notifyTaskChange()) *>
+                      ctx.wsSend
+                        .traverse_(send =>
+                          send(Json.obj("type" -> "eventTaskUpdated".asJson, "task" -> updated.asJson))
+                        ) *>
+                      IO.pure(Right(s"Updated event task ${updated.id} — ${updated.title}"))
+                }
+        yield result
 
   // ---------------------------------------------------------------------------
   // triggerAt parsing: epoch-ms integer, ISO 8601, or natural language

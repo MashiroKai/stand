@@ -641,42 +641,73 @@ class WebSocketRoutes(
     }
 
   /**
-   * 递进式放行链 (2026-08-30)：把确认卡上选定的升级档**落为全局持久档位**。
+   * 递进式放行链 (2026-08-30)：把确认卡上选定的升级档落为**该会话的持久覆盖**
+   * （`SessionMeta.safetyModeOverride` / Ask registry，3 层继承的会话层）。
    *
-   * permshield S1（2026-09-13，作者重裁「保留递进链路…落全局持久，跟盾牌走同一条
-   * 路，重启后仍生效」）：递进链**保留**，但写入目标由"本会话内存覆盖"改为
-   * `nebflow.json` 的 `safety.defaultMode` —— 与 WS 盾牌 / REST
-   * `PUT /api/safety/mode` 共用同一个持久函数（`ConfigService.setSafetyDefaultMode`
-   * 内 `writeLocked` 串行），因此升级立即对所有会话生效且**重启后仍生效**。
+   * ba6f1bebb（2026-12-11）起档位恢复 3 层模型（会话覆盖 → Bot 默认 → 全局默认），
+   * 确认卡属于**发起该卡的那个会话**，升级也只应改写该会话的覆盖 —— 不再改写
+   * `safety.defaultMode`（改前注释里的「落全局持久」是 permshield S1 时代的口径，
+   * 且与前端文案/乐观态不一致，正是 #5151「显示与实际不符」的一处来源：卡片选了
+   * 升级后前端误以为全局档位变了）。前端对应改法：只更新本会话 state + 文案写明
+   * 「仅当前会话生效」。
    *
-   * 顺序契约：落盘（权威源）→ 广播 `configUpdated`。判定侧每次热读该键，故下一次
-   * 工具判定即看到新档位；无需（也没有）向 agent 发状态通知。
+   * 顺序契约：先落盘（SessionStore / Ask registry）→ 写内存 overrides → 广播
+   * `sessionSafetyModeSet`（所有连接同步该会话的新档位）。
    */
-  private def applyPermissionUpgrade(sessionId: String, mode: nebflow.core.SafetyMode): IO[Unit] =
-    val modeStr = nebflow.core.SafetyMode.toString(mode)
+  private def applyPermissionUpgrade(
+    sessionId: String,
+    modeOpt: Option[nebflow.core.SafetyMode]
+  ): IO[Unit] =
     val persistAsk =
       if nebflow.core.ask.AskSessions.isAskSession(sessionId) then
         nebflow.core.ask.AskGatewayServices.instance
-          .map(_.registry.updateSessionSafetyMode(sessionId, Some(mode)))
+          .map(_.registry.updateSessionSafetyMode(sessionId, modeOpt))
           .getOrElse(IO.unit)
       else IO.unit
-    for
-      _ <- sessionStore.updateSessionSafetyMode(sessionId, Some(mode))
-      _ <- persistAsk
-      _ <- sharedResources.sessionSafetyOverrides.update(_ + (sessionId -> mode))
-      _ <- wsHub.broadcast(
-        io.circe.Json.obj(
-          "type" -> "sessionSafetyModeSet".asJson,
-          "sessionId" -> sessionId.asJson,
-          "safetyMode" -> modeStr.asJson,
-          "safetyModeOverride" -> modeStr.asJson,
-          "source" -> "override".asJson
-        )
-      )
-      _ <- logger.info(
-        s"Permission upgrade (session $sessionId): session safety mode → $modeStr (persisted per-session)"
-      )
-    yield ()
+    modeOpt match
+      case Some(mode) =>
+        val modeStr = nebflow.core.SafetyMode.toString(mode)
+        for
+          _ <- sessionStore.updateSessionSafetyMode(sessionId, Some(mode))
+          _ <- persistAsk
+          _ <- sharedResources.sessionSafetyOverrides.update(_ + (sessionId -> mode))
+          _ <- wsHub.broadcast(
+            io.circe.Json.obj(
+              "type" -> "sessionSafetyModeSet".asJson,
+              "sessionId" -> sessionId.asJson,
+              "safetyMode" -> modeStr.asJson,
+              "safetyModeOverride" -> modeStr.asJson,
+              "source" -> "override".asJson
+            )
+          )
+          _ <- logger.info(
+            s"Permission upgrade (session $sessionId): session safety mode → $modeStr (persisted per-session)"
+          )
+        yield ()
+      case None =>
+        // #5151：清除会话覆盖（回退 Bot 默认 / 全局）也走同一广播路径 —— 改前清
+        // 除分支只回请求连接，其余窗口/设备仍显示旧覆盖档。
+        for
+          _ <- sessionStore.updateSessionSafetyMode(sessionId, None)
+          _ <- persistAsk
+          _ <- sharedResources.sessionSafetyOverrides.update(_ - sessionId)
+          effective <- sharedResources.effectiveSafetyModeFor(Some(sessionId))
+          botOpt <- nebflow.agent.BotIdentityResolver.resolveForSession(Some(sessionId), sessionStore)
+          botDefault = botOpt.flatMap(_.safetyMode.flatMap(nebflow.core.SafetyMode.fromWire))
+          source = if botDefault.isDefined then "bot" else "follow"
+          _ <- wsHub.broadcast(
+            io.circe.Json.obj(
+              "type" -> "sessionSafetyModeSet".asJson,
+              "sessionId" -> sessionId.asJson,
+              "safetyMode" -> nebflow.core.SafetyMode.toString(effective).asJson,
+              "safetyModeOverride" -> io.circe.Json.Null,
+              "source" -> source.asJson
+            )
+          )
+          _ <- logger.info(
+            s"Session safety override cleared (session $sessionId): effective ${nebflow.core.SafetyMode.toString(effective)} ($source)"
+          )
+        yield ()
 
   /**
    * 全局档位的**单一持久写入口**（permshield S1）：WS 盾牌 `setSafetyMode` /
@@ -5358,7 +5389,9 @@ class WebSocketRoutes(
     )
 
   // ============================================================
-  // /ask — isolated LLM Q&A (does not affect agent context)
+  // ask — isolated ephemeral Q&A (does not affect agent context).
+  // 共用底层：选区 Ask（selectionAsk.js）仍发 {type:'ask'} 帧；主会话 /ask 命令入口
+  // 与 CLI `stand ask` 已于 2026-12-17 D2 退役。
   // ============================================================
 
   private def executeAsk(
@@ -5366,7 +5399,7 @@ class WebSocketRoutes(
     question: String,
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
-    // Route /ask to the agent actor — it handles inline via pipeLlmCall with askMode
+    // Route the shared ask frame to the agent actor — inline via pipeLlmCall with askMode
     ensureAgent(sessionId)(ref => ref ! AgentCommand.AskQuestion(question, sessionId))
 
   private def executeSkill(

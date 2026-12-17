@@ -8,13 +8,14 @@ import nebflow.shared.killgate.KillPermit
 import scala.concurrent.duration.FiniteDuration
 
 /**
- * **结构动作集**（P3，批一裁定：「三类会话结构动作集 —— `bot`/`temp`/`ask` 禁
+ * **结构动作集**（P3，批一裁定；D1 归位 2026-12-17：canvas 文档会话 `ask-*` 并入
+ * temp 第三类，不再是独立 ask 形态）：「受保护会话结构动作集 —— `bot`/`temp` 禁
  * `freeze` / `restart`（看门狗触发）/ 机器 `cancel`，越级降级留痕；判定取
- * `sessionKind`/ask 会话身份，**不取 `AgentKind.Root`**」）。
+ * `sessionKind`/temp 会话身份，**不取 `AgentKind.Root`**」。
  *
  * 本 spec 钉死两件事：
- *  1. 三类会话的**身份判据**只走既有单点（ask 前缀 / temp 前缀 / bot 归属），且
- *     真正的树根 Nebula（无 bot 归属、非 ask/temp）**不在**受保护集合里；
+ *  1. 受保护会话的**身份判据**只走既有单点（temp 前缀 / canvas 文档会话前缀 / bot
+ *     归属），且真正的树根 Nebula（无 bot 归属、非 temp）**不在**受保护集合里；
  *  2. 被禁的三种结构动作（`FreezeSession` / `SuspendAndResume` / `CancelSession`）
  *     在 [[SessionStructure.clamp]] 里被摘掉，其余动作原样保留。
  */
@@ -45,21 +46,24 @@ class SessionStructureSpec extends FunSuite:
       ownerBotId = ownerBotId
     )
 
-  test("bot / temp / ask 三类会话被识别为受保护形态；真正的树根不算") {
-    assertEquals(SessionStructure.kindOf(rec("ask-123")), SessionStructure.Kind.Ask)
+  test("bot / temp 两类会话被识别为受保护形态；canvas 文档会话归 temp；真正的树根不算") {
+    // D1 归位：canvas 文档会话（ask-* / ask-gv-*）= temp 第三类，不再有独立 Ask 形态。
+    assertEquals(SessionStructure.kindOf(rec("ask-123")), SessionStructure.Kind.Temp)
+    assertEquals(SessionStructure.kindOf(rec("ask-gv-abcd1234")), SessionStructure.Kind.Temp)
     assertEquals(SessionStructure.kindOf(rec("temp-abc")), SessionStructure.Kind.Temp)
     assertEquals(
       SessionStructure.kindOf(rec("bot-session-1", ownerBotId = Some("bot-default"))),
       SessionStructure.Kind.Bot
     )
-    // 负控：树根 Nebula（Root kind、无 bot 归属、非 ask/temp）**不**受保护——
+    assertEquals(SessionStructure.ProtectedKinds, Set(SessionStructure.Kind.Bot, SessionStructure.Kind.Temp))
+    // 负控：树根 Nebula（Root kind、无 bot 归属、非 temp）**不**受保护——
     // 这正是「不取 AgentKind.Root」这条裁定的落地形态。
     assertEquals(SessionStructure.kindOf(rec("main-session")), SessionStructure.Kind.Root)
     assert(!SessionStructure.ProtectedKinds.contains(SessionStructure.Kind.Root))
     assertEquals(SessionStructure.kindOf(rec("delegate-9", kind = AgentKind.Delegate)), SessionStructure.Kind.Delegate)
   }
 
-  test("三类会话禁三种结构动作，四种轻动作照常允许") {
+  test("两类受保护会话禁三种结构动作，六种轻动作照常允许") {
     val forbidden = List(
       KillPermit.Action.FreezeSession,
       KillPermit.Action.SuspendAndResume,
@@ -105,7 +109,7 @@ class SessionStructureSpec extends FunSuite:
     assertEquals(SessionStructure.fromWire("nonsense"), SessionStructure.Kind.Root)
   }
 
-  test("12-03 replay pin: bot / temp / ask never freeze (Freeze → Warn with a trace line); root unchanged") {
+  test("12-03 replay pin: bot / temp (incl. canvas doc sessions) never freeze (Freeze → Warn with a trace line); root unchanged") {
     val freeze = LoopGuard.Verdict.Freeze("loop guard suspected a loop (2012-12-03 shape)")
     SessionStructure.ProtectedKinds.foreach { k =>
       val (v, note) = SessionStructure.clampVerdict(k, freeze)
@@ -113,7 +117,7 @@ class SessionStructureSpec extends FunSuite:
       assert(note.exists(_.contains("freeze → warn")), s"$k clamp must leave a trace, got $note")
       assert(v.asInstanceOf[LoopGuard.Verdict.Warn].msg.contains("never frozen"))
     }
-    // 负控：树根与子会话照旧可以冻结（冻结不是罪，对 bot/temp/ask 才是）。
+    // 负控：树根与子会话照旧可以冻结（冻结不是罪，对 bot/temp 才是）。
     val (rootV, rootNote) = SessionStructure.clampVerdict(SessionStructure.Kind.Root, freeze)
     assertEquals(rootV, freeze)
     assertEquals(rootNote, None)

@@ -6,7 +6,7 @@
 import { t } from './i18n.js';
 import { createIconsIn, escapeHtml } from './utils.js';
 import { getNeblinkState, presenceBadgeHTML, onNeblinkStatus, platformDisplay } from './neblink.js';
-import { setActivityBadge, openLoginModal } from './activityBar.js';
+import { setActivityBadge } from './activityBar.js';
 // R2（③ 更正轮）：本模块的验证键也要接**链路态**——判据唯一真源 = `state.js` 的
 // `connected`（主对话框 `ws.js:119` / 会话窗 `messages.js:1160` / dropbox
 // `dropbox.js:299` 三处同源），断连/重连两拍由 ws.js 的回调派发（禁第二份判据）。
@@ -1483,7 +1483,14 @@ export function initContacts() {
   // `deferPopup:true`（作者根因批 2026-10-31）：自动链**零 window.open** ——
   // 微信内置浏览器对非手势 window.open 弹系统拦截窗，401 轮询不停则弹窗循环；
   // 登录卡页面内单飞，卡内「重新打开登录页面」键才是真手势的唯一点开入口。
-  window.addEventListener('fm-auth-required', () => { openLoginModal({ auto: true, deferPopup: true }); });
+  // #5156：自动链只走 officialSite 隔离闸（与 messages.js 同口径；见该处注释）。
+  window.addEventListener('fm-auth-required', () => {
+    import('./officialSite.js')
+      .then((m) => (m && typeof m.jumpOfficialProfile === 'function'
+        ? m.jumpOfficialProfile(getNeblinkState())
+        : false))
+      .catch(() => {});
+  });
   window.addEventListener('fm-network-error', () => { window.__showToast?.(t('messages.networkError'), 'error'); });
   // `fm-friends-changed` 由**他模块**派发（`messages.js` 的 friend_accepted/friend_request
   // 分支、以及本模块自身 accept/unblock 之后）⇒ 同一条关系态判据必须同样生效，否则

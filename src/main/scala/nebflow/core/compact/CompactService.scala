@@ -38,7 +38,7 @@ object CompactService:
   ): Message =
     val profile = CompactionProfile.fromDepth(depth, sessionId)
     val prompt = profile match
-      case CompactionProfile.Worker => WorkerCompactReminder
+      case CompactionProfile.Worker => SubsessionCompactReminder
       case _ => MainBotCompactReminder // Root (also catches Legacy / retired Dispatcher / ProjectNode)
     Message(MessageRole.User, Left(prompt))
 
@@ -102,16 +102,19 @@ object CompactService:
   private val MainBotCompactReminder = PromptCatalog.Compact.MainBotCompactReminder
 
   /**
-   * Flow Worker — implementation agent within a flow.
+   * Task sub-session (delegate / subagent spawned by a delegating agent).
    *  Focus: current task, files changed, outcome. Old completed tasks are irrelevant.
-   *  Be CONCISE — workers don't need deep historical context.
+   *  Be CONCISE — sub-sessions don't need deep historical context.
    *
    * 2026-08-31 (single-stage compaction): this summary is the ONLY recovery
    * carrier for the in-progress task — the save turn and team memory are gone.
    * Unfinished-task state MUST be preserved in full; nothing may be deferred
    * to a memory file that no longer exists.
+   *
+   * 2026-12-17 D5：旧 `WorkerCompactReminder`（FLOW WORKER / manager Mail 措辞）
+   * 已删除，改写为委派/子会话语义。
    */
-  private val WorkerCompactReminder = PromptCatalog.Compact.WorkerCompactReminder
+  private val SubsessionCompactReminder = PromptCatalog.Compact.SubsessionCompactReminder
 
   // ------------------------------------------------------------------
   // Hooks (PreCompact / PostCompact)

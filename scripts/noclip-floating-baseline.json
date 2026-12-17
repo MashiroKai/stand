@@ -4111,6 +4111,16 @@
       "severity": "P2",
       "reason": "文本截断（text-overflow:ellipsis / line-clamp）：应换行增高或容器可滚（铁律 9·②）",
       "owner": "noclip-unified-fix (作者排期)"
+    },
+    {
+      "key": "src/main/resources/web/css/input.css::text-truncation::.composer-chips .composer-model:not(.composer-safety):not(.composer-think) .composer-model-chip-text",
+      "file": "src/main/resources/web/css/input.css",
+      "line": 2241,
+      "rule": "text-truncation",
+      "selector": ".composer-chips .composer-model:not(.composer-safety):not(.composer-think) .composer-model-chip-text",
+      "severity": "exempt",
+      "reason": "#5167 作者令（2026-12-17 15:11 逐字）「当主输入框中模型的名字过于长时，会把旁边权限和思考模式调整的胶囊挤到一边。这里不要这样，要设置一个最大宽度，不能影响到其他的胶囊」「给模型名设最大宽度（超出省略/截断可读）」：仅模型名这一枚可收缩到 max-width 168px，省略号只在超出上限处出现；权限/思考胶囊 flex-shrink:0 不收缩；完整模型 ref 在 title 悬停可读",
+      "owner": "delegate-live-banner-20261217"
     }
   ],
   "runtime": [

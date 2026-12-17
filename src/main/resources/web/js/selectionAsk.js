@@ -20,10 +20,11 @@
 // canvas 档 Ask = 文件绑定（sid = ask-<sha256(absPath)[0:8]>；帧 = askOpen /
 // askQuestion；回包 = 状态回放 askState + textDelta/done/error）。选区不在任何文件
 // 里，绑不了文件会话（后端 askQuestion 硬闸要求 ask- 会话 + 文件绑定），故选区档走
-// **主会话既有的 /ask 腿**（`{type:'ask'}` → askTextDelta/askDone/askError，与
+// **共用 `{type:'ask'}` 帧腿**（`{type:'ask'}` → askTextDelta/askDone/askError，与
 // canvas 档同为「问答内核 + 一张帧名表」）：两者共用 askDialog.js 的内核实现，
 // 差别只有 createAskDialog 的 cfg（会话账 / 发送腿 / 帧名表 / 副作用钩子）。
-// ⚠ 主会话 /ask 帧**没有请求号**（无 requestId 相关键），所以同一会话同时只允许
+// （主会话 `/ask` 命令入口已于 2026-12-17 D2 退役；本模块是该共用帧的存活消费者。）
+// ⚠ `{type:'ask'}` 帧**没有请求号**（无 requestId 相关键），所以同一会话同时只允许
 // 一个提问在飞——这就是 ① 里那条守卫的唯一真实理由（且给了可执行出路）。
 
 import state, { uiBridge } from './state.js';
@@ -84,7 +85,7 @@ function ensureSession(sid) {
   return session;
 }
 
-/** 选区档帧名表（主会话 /ask 腿的回包 + 卡载荷帧）。 */
+/** 选区档帧名表（共用 `{type:'ask'}` 帧回包 + 卡载荷帧）。 */
 function selectionFrameKind(msg) {
   switch (msg.type) {
     case 'askTextDelta': return 'delta';
@@ -174,7 +175,7 @@ export function selectionAskFrame(type, msg) {
  *  · 面板内容 = 两行既有内容（选中消息摘要 + 小模型解释首答，2026-11-18/11-23 两条
  *    已验收的腿原样保留），问句**由用户键入**（改前 `openSelectionAsk` 把整段围栏
  *    预填进输入框再自动 submit，用户没有可编辑的空面板；那条写死形态已退役）；
- *  · 发送 = 主会话既有 /ask 腿（{type:'ask'}），选中消息的上下文围栏随帧附加
+ *  · 发送 = 共用 `{type:'ask'}` 帧腿，选中消息的上下文围栏随帧附加
  *    （见 ensureDialog 的 send 腿）—— 不新开帧、不改后端契约。
  *
  * @param {any} snapshot 选区快照（mergedSelectionSnapshot 的产物）
@@ -214,7 +215,7 @@ export function openSelectionAsk(snapshot, anchor, span) {
   d.render();
   d.setTurnChrome(s);
   // 输入行：同一条内核输入条，空着、聚焦（作者要「让我可以问问题」）。
-  // 只发问的并发闸（无请求号的主会话 /ask 腿）用**占位文案**说事实，不挡开面板。
+  // 只发问的并发闸（无请求号的 `{type:'ask'}` 共用帧腿）用**占位文案**说事实，不挡开面板。
   const blocked = guardMessage(sid, s);
   d.input.value = '';
   d.input.placeholder = blocked || tt(
@@ -233,7 +234,7 @@ export function openSelectionAsk(snapshot, anchor, span) {
   liveExplainRow = explainRow;
   const anch = recordAnchor(cur, sid);
   if (anch) ensureAnchorChips(anch);
-  // 解释首答（既有小模型腿，不并发、不占 /ask 会话）。
+  // 解释首答（既有小模型腿，不并发、不占 ask 会话）。
   const requestId = 'sx' + (++explainSeq) + '-' + Date.now().toString(36);
   explainPending = { requestId, row: explainRow };
   const ok = sendWs({ type: 'selectionExplain', requestId, question: buildQuestion(snapshot) });
@@ -526,10 +527,6 @@ function guardMessage(sid, s) {
   if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
     return tt('连接已断开（正在重连）——重连后选中再点 Ask 即可。',
       'Disconnected (reconnecting) — select again and press Ask once it is back.');
-  }
-  if (sid && state.sessionAskBuffers[sid]) {
-    return tt('输入框里的 /ask 提问还在回答中——等它结束后再选一次。',
-      'An /ask question is still answering — select again after it finishes.');
   }
   if (sid && pending.has(sid)) {
     return tt('上一个选区提问还在回答中——等它结束或点停止后再选一次。',
@@ -845,7 +842,7 @@ function directExplainSelection(snapshot, span) {
 
 // ── 选区解释（r2 批 2026-11-23；作者四点 2–4）────────────────────────────────
 // 2. 解释走**专门小模型**：`{type:'selectionExplain'}` 单次调用（small-llm 候选源），
-//    不发 `/ask`、不建会话、不复用主模型。
+//    不发 `{type:'ask'}` 帧、不建会话、不复用主模型。
 // 3. 对话框 = canvas Ask 同族外壳（createAskPanel → `.ask-dock.selection-dock`，气泡 `.ask-bub`）；
 //    **输入条可见并聚焦**（2026-11-26 批按作者令改回；改前隐藏是为了「本面板无后续提问」，
 //    现在后续提问正是这一批要的东西，见 openSelectionAsk 头注）。

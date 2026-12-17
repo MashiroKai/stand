@@ -420,9 +420,16 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |</summary>
       |""".stripMargin + CompactEpilogue
 
-    val WorkerCompactReminder =
+    /**
+     * 子会话（delegate / subagent）压缩正文（D5，2026-12-17 作者裁定）：
+     * 旧 `WorkerCompactReminder` 写「You are a FLOW WORKER / Mail from manager」，
+     * 是团队/流程 Worker 时代的措辞；现行架构下 depth≥1 的非 Lead 会话 = 委派方
+     * （bot 或 delegate）派出的子会话（delegate / subagent）。按委派语义改写，
+     * 全文不出现 FLOW WORKER / manager Mail。
+     */
+    val SubsessionCompactReminder =
       CompactPreamble +
-        """You are a FLOW WORKER. Your conversation is task-focused: Mail from manager → your work → Mail result back.
+        """You are a task sub-session spawned by a delegating agent (a delegate or subagent). Your conversation is task-focused: the task brief you were given → your work → the result returned to the caller.
       |Your summary must be CONCISE and ACTION-ORIENTED so you can resume the current task.
       |Discard details of completed previous tasks — only keep what's needed for the CURRENT task.
       |
@@ -434,7 +441,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |
       |<summary>
       |1. Current Task:
-      |   [The most recent Mail/instruction from the manager — QUOTE IT VERBATIM
+      |   [The task brief or instruction you were given — QUOTE IT VERBATIM
       |    (TAIL FIDELITY RULE), then state its status: not yet started /
       |    in progress / blocked (by what)]
       |
@@ -448,8 +455,8 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |4. Pending Steps:
       |   [What remains to be done for the current task]
       |
-      |5. Result to Report:
-      |   [If the task is complete, what should you Mail back to the manager?]
+      |5. Result to Return:
+      |   [If the task is complete, what result should you hand back to the caller?]
       |</summary>
       |""".stripMargin + CompactEpilogue
 

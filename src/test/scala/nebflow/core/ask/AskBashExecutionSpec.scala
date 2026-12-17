@@ -317,7 +317,7 @@ final class AskBashExecutionSpec extends CatsEffectSuite:
         }
         shell <- ShellSession.peekSession(sessionId)
         // ask 的 Bash 走**通用执行路径**（2026-12-13 18:47 作者裁定「保持旧规则，ask Bash 退回
-        // 通用路径」⇒ P5 的 `AskBashFace.runAskBash` 接线已撤回）：通用 `BashTool` 用持久 shell
+        // 通用路径」⇒ P5 的 `AskBashFace.runAskBash` 接线已撤回，该组件已随 #5159 删除）：通用 `BashTool` 用持久 shell
         // 会话，故这里恢复「shell 必须在场」的断言——它正是「走的是通用路径」的机器证据。
         _ <- IO(assert(shell.nonEmpty, "ordinary Bash uses the persistent session shell"))
         _ <- actor ! AgentCommand.Stop("ask-bash-test-complete", TestPermit.any())

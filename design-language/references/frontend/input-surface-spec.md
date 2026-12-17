@@ -17,8 +17,11 @@ status: active
 > 可执行面 = `scripts/check-input-surface.mjs`（前端门禁链 `make frontend-gates` +
 > `make input-surface`）。**改判据改本文，改豁免也改本文**，脚本只是执行器。
 
-> **光标与选区（作者专项要求，2026-12-15）**：文本输入件的光标颜色与划词选区底色固定为身份绿
-> `--color-primary`（现 `#07c160`），亮暗两档、桌面与手机一致；表单对比度类整改不得改动；暗色下选中的浅色字压在绿底上保持现状，不改选区前景色。
+> **光标与选区（作者专项要求，2026-12-15；选区底色 2026-12-17 作者裁定「C · 历史浅绿 42%」）**：
+> 文本输入件与全局的光标颜色固定为身份绿 `--color-primary`（现 `#07c160`）；划词选区底色用历史微信浅绿
+> `--st-bubble-user`（现 `#95ec69`）42% 浅染 —— `::selection { background: color-mix(in srgb, var(--st-bubble-user) 42%, transparent); }`，
+> 不支持 `color-mix()` 的引擎回退为同族身份绿 30% 浅染 `rgb(var(--st-brand-green) / 0.30)`；亮暗两档、桌面与手机一致；
+> 表单对比度类整改不得改动；暗色下选中的浅色字压在绿底上保持现状，不改选区前景色。
 > 守护检查 = `caret-selection-green`（`scripts/check-caret-selection-green.mjs`）。
 
 ## 0. 词条（术语表条目）

@@ -23,9 +23,10 @@ class CompactionProfileSpec extends FunSuite:
 
   private def text(m: Message): String = m.content.swap.getOrElse("")
 
-  test("buildCompactReminder depth 1 uses the Worker prompt"):
+  test("buildCompactReminder depth 1 uses the sub-session prompt"):
     val workerMsg = text(CompactService.buildCompactReminder(1))
-    assert(workerMsg.contains("FLOW WORKER"), s"worker prompt expected: ${workerMsg.take(80)}")
+    assert(workerMsg.contains("task sub-session"), s"sub-session prompt expected: ${workerMsg.take(80)}")
+    assert(!workerMsg.contains("FLOW WORKER"), "old FLOW WORKER copy must be gone")
 
   test("single-stage: worker compact reminder demands full unfinished-task state"):
     // 2026-08-31 redesign — the save turn is gone; the compact summary is the
@@ -72,7 +73,8 @@ class CompactionProfileSpec extends FunSuite:
       text(CompactService.buildCompactReminder(1, sessionId = Some("node-x")))
         .contains("You are the main Stand bot.")
     )
-    assert(text(CompactService.buildCompactReminder(1)).contains("FLOW WORKER"))
+    assert(text(CompactService.buildCompactReminder(1)).contains("task sub-session"))
+    assert(!text(CompactService.buildCompactReminder(1)).contains("FLOW WORKER"))
 
   test("Nebula prompt sections"):
     val msg = text(CompactService.buildCompactReminder(0))

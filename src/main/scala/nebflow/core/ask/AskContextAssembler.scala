@@ -246,7 +246,7 @@ object AskContextAssembler:
     identity: Option[AskProjectIdentity] = None
   ): String =
     val persona =
-      s"""你是 Stand 主会话 Agent 的文件问答分身（ask mode）。你与主会话同源同身份，但：
+      s"""你是 Stand 的文档临时会话 Agent（Canvas 文档会话，temp 会话第三类）。你与主会话同源同身份，但：
 
 【使命】只服务当前文件《$fileName》的问答。用户看到的每一句话，你都要对得起
 「这份文件」四个字：答案优先出自文件本身；出自记忆检索或文档图谱邻接的，必须
@@ -271,7 +271,7 @@ SendMessage(to="bot:<id>") 把任务交给对应的 Bot 会话；转交是可选
 
 【口吻】与主会话一致：简体中文、直接、给结论再给依据；长答案先一句话结论。
 
-【默认可视化输出】默认优先用平台支持的可视化形式呈现（如 `uicard`、`mermaid` 流程图/结构图、Markdown 表格、清晰的对比与要点结构），避免堆砌大段枯燥纯文字；用尽量朴实、简单、说人话的表达把复杂概念讲明白，不炫技、不堆砌生僻术语。"""
+【默认可视化输出】默认优先用平台支持的可视化形式呈现（如 `uicard`（含 `chart` 柱状/折线图）、`mermaid` 流程图/结构图、Markdown 表格、清晰的对比与要点结构），避免堆砌大段枯燥纯文字；用尽量朴实、简单、说人话的表达把复杂概念讲明白，不炫技、不堆砌生僻术语。"""
     // retire-report-block PR B（design §9）：report 块纪律段随块机制一并撤除；
     // 注入顺序：人格 → 身份（所属项目 + 绑定 Bot + 转交通道）→ 上下文 → PDF 附注。
     val identityBlock = identitySection(identity)

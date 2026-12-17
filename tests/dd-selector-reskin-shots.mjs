@@ -242,12 +242,17 @@ for (const [engineName, browserType] of ENGINES) {
     const exp = EXPECT[theme];
     const tag = `[${engineName}·${theme === 'light' ? '亮' : '暗'}]`;
 
+    // D2：/ask 已退役；注册一个测试用命令保证浮层有 ≥2 行（/model + /demo）可验 ↓ 导航。
+    await page.evaluate(async () => {
+      const m = await import('/js/input.js');
+      m.registerCommand({ name: '/demo', desc: () => 'demo', uiOnly: true, run: () => {} });
+    });
     await openSlash(page);
     const s = await readSlash(page);
     ok(`${tag} R3a /浮层底色 = --glass-bg 解析值`, s.ddBg === exp.ddBg, s.ddBg);
     ok(`${tag} R3b /浮层圆角 16px / blur(24px) saturate(1.15)`, s.ddRadius === '16px' && s.ddBlur.includes('blur(24px)') && s.ddBlur.includes('saturate(1.15)'), `${s.ddRadius} | ${s.ddBlur}`);
     ok(`${tag} R3c 分组标题「斜杠命令」在场且 aria-hidden`, s.titleText === '斜杠命令' && s.titleAriaHidden === 'true', JSON.stringify({ t: s.titleText, a: s.titleAriaHidden }));
-    ok(`${tag} R3d gate=on 行集 ≥2（/ask /onboarding /model）`, s.rowCount >= 2 && s.cmds.includes('/model'), JSON.stringify(s.cmds));
+    ok(`${tag} R3d gate=on 行集 ≥2（/model + 注册命令；/ask 已退役）`, s.rowCount >= 2 && s.cmds.includes('/model') && !s.cmds.includes('/ask'), JSON.stringify(s.cmds));
     ok(`${tag} R3e / 浮层选中行 = 同一套浅灰 wash（与 @ 共用）`, s.activeBg === exp.activeBg, s.activeBg);
     ok(`${tag} R3f / 浮层选中行主文字不翻转（与 @ 同语言）`, s.activeNameColor === s.restNameColor, `active ${s.activeNameColor} | rest ${s.restNameColor}`);
     await page.locator('#slash-dropdown').screenshot({ path: join(OUT, `slash-${engineName}-${theme}-row1-active.png`) });

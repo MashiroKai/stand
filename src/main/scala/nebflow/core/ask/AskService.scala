@@ -6,8 +6,11 @@ import nebflow.shared.*
  * Inline Ask service — builds the ask-reminder message for injection into
  * the agent's pipeLlmCall path.  No independent LLM loop needed.
  *
- * The /ask turn reuses the agent's cached system prompt + tool definitions,
+ * The ask turn reuses the agent's cached system prompt + tool definitions,
  * avoiding a full-price separate LLM call.
+ *
+ * 2026-12-17 D2：主会话 `/ask` 命令与 CLI `stand ask` 退役；本提示词保留为
+ * `{type:'ask'}` 帧的共用底层（选区 Ask 仍走该帧）。
  */
 object AskService:
 

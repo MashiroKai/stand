@@ -8,8 +8,9 @@ import scala.util.control.NonFatal
 
 /**
  * loop-guard v2 三期 · 规则守卫灰区小模型裁决的**装配面**（作者裁定 ⑤：只覆盖
- * 误判最多的三处——`AgentInstructionWriteGate` / `AskBashGuard` / `BashTool`
- * 警告级灰区）。
+ * 误判最多的灰区——`AgentInstructionWriteGate` / `BashTool` 警告级灰区；
+ * `AskBashGuard` 灰区随 2026-12-13 作者裁定「ask Bash 退回通用路径」退役，
+ * 2026-12-17 #5159 删）。
  *
  * == 分层纪律 ==
  * core 不 import agent（DelegateJudgePort 同款 M2 形态）：本对象就是那张端口——
@@ -106,21 +107,7 @@ object RuleGuardJudge:
     opaque && t.trim.nonEmpty
 
   /**
-   * ② `AskBashGuard` 灰区：拒绝**只**来自 RawForbiddenChars 扫描（含 `>`/`<`/
-   * `$` 的只读形态，如 `grep "a>b"`）且首词在只读白名单内——方案 §2.4 明记的
-   * 过度收紧面。白名单外首词 / find -exec 等真写通道**不进灰区**。
-   */
-  def askBashAmbiguous(command: String, refusalReason: String): Boolean =
-    val firstWord = Option(command).flatMap(_.trim.split("\\s+").headOption).getOrElse("").toLowerCase
-    val inWhitelist =
-      nebflow.core.ask.AskBashGuard.ReadCommands.contains(firstWord) ||
-        nebflow.core.ask.AskBashGuard.UtilityCommands.contains(firstWord) ||
-        firstWord == "git"
-    val rawCharOnly = refusalReason.contains("write/expansion metacharacter refused")
-    inWhitelist && rawCharOnly
-
-  /**
-   * ③ `BashTool` 警告级灰区：`dangerVerdict` 落在 **warning 档（level 1）**且
+   * ② `BashTool` 警告级灰区：`dangerVerdict` 落在 **warning 档（level 1）**且
    * 规则属于**误报噪声源**（git 切换分支 / rebase / merge / stash-drop——这些
    * 规则正则易被参数注释与字符串字面量触发；方案 §2.4）。档位事实：这五条
    * git 规则在 `BashTool.WarningRules`（level 1，id 形 `bash.level1.*`）；

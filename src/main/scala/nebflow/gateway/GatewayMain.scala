@@ -689,12 +689,12 @@ object GatewayMain extends IOApp:
             // preset / model-chains 子系统已于 2026-12-17 数据根清理批退役
             // （model-chains.json 删除、PresetStore/ModelChainRegistry/ModelChainMigration
             // 删除；槽位模型解析由 ModelRoles/SchemePolicy 单点承担）。
-              // 退役 sidecar 模型字段收尾批（会话模型三类收敛，2026-12-11）：
-              // kernel / node / project-dispatcher / nebflow 四类已不再被运行时读模型，
-              // 盘上遗留的 model/modelChain/preferredModel/fallbackModels 是无人再写的
-              // 第二真相 ⇒ 一次性剥离（原始字节 + sha256 备份进 migrations/
-              // retired-sidecar-models/<ts>，manifest.json 可逐字节回滚）。只碰 agent.json；
-              // 二次启动 already-clean ⇒ 零写盘、不建审计目录。失败不阻断启动。
+            // 退役 sidecar 模型字段收尾批（会话模型三类收敛，2026-12-11）：
+            // kernel / node / project-dispatcher / nebflow 四类已不再被运行时读模型，
+            // 盘上遗留的 model/modelChain/preferredModel/fallbackModels 是无人再写的
+            // 第二真相 ⇒ 一次性剥离（原始字节 + sha256 备份进 migrations/
+            // retired-sidecar-models/<ts>，manifest.json 可逐字节回滚）。只碰 agent.json；
+            // 二次启动 already-clean ⇒ 零写盘、不建审计目录。失败不阻断启动。
             try nebflow.core.RetiredSidecarModelMigration.runAtBoot()
             catch case e: Exception => logger.warn(s"retired sidecar model migration failed: ${e.getMessage}")
               // Bot 默认模型槽搬迁批（模型类与根 agent 身份解耦，2026-12-11）：
@@ -2165,7 +2165,12 @@ object GatewayMain extends IOApp:
                                               // （`sessionList` / `agentSessionList`）天然同源，
                                               // 2026-09-12 修复轮 D1 的"漏注入 ⇒ 同连接两个读数"
                                               // 失败类在类型上已不可能（无投入可漏）。
-                                              val sessionService = new SessionService(sessionStore)
+                                              // #5151：列表出口与工具闸门共用同一个逐会话有效档位解析器
+                                              // （`SharedResources.effectiveSafetyModesFor` ⇒ resolveSafetyModeChain）。
+                                              val sessionService = new SessionService(
+                                                sessionStore,
+                                                sessions => sharedResourcesLive.effectiveSafetyModesFor(sessions)
+                                              )
                                               val agentService = new AgentService(agentLibrary)
                                               val configService = ConfigService
 

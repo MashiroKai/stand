@@ -665,8 +665,8 @@ export function openDetailFor(container, project, nodeId) {
   openDetail(ctxFor(container, project), nodeId);
 }
 
-/** 外部开详情（载荷直供形；delegate 链视图 diff 入口，chainDetailEntry.js 消费）：
- *  成员对象由调用方给定（链读取口的 ChainNode 投影），**不做 store 查找**——
+/** 外部开详情（载荷直供形）：成员对象由调用方给定（链读取口的 ChainNode 投影），
+ *  **不做 store 查找**——
  *  归档 store 不持有链视图节点（input 亦不被本路径改写，零 clobber 面）。
  *  渲染/换装/竞态守卫与 openDetail 全同（renderAndOpenDetail 单源）。 */
 export function openDetailForMember(container, project, member) {

@@ -119,6 +119,8 @@ let scopeEpoch = 0;
 let frameTrust = 'unknown';
 /** 首帧来源确认截止时刻（切设备/带手选作用域启动时开窗）。 */
 let sourceConfirmUntil = 0;
+/** 是否处于显式切换后的「等待目标设备自证来源」态（仅切换打开；启动/正常态为 false）。 */
+let awaitingDeviceSource = false;
 /** 已记录过的「来源 ≠ 作用域」诊断键（每组合一次，绝不刷屏）。 */
 const staleSourceNoted = new Set();
 
@@ -200,23 +202,27 @@ export function evaluateConfigFrameSource(sourceId) {
     // 老引擎不带来源：无法守卫 ⇒ 按可信放行，绝不把控制台冻在空态。
     frameTrust = 'trusted';
     sourceConfirmUntil = 0;
+    awaitingDeviceSource = false;
     return { accept: true, action: 'no-source' };
   }
   if (!activeDeviceId) {
     seedActiveDeviceId(src);
     frameTrust = 'trusted';
     sourceConfirmUntil = 0;
+    awaitingDeviceSource = false;
     return { accept: true, action: 'seeded', source: src };
   }
   if (src === activeDeviceId) {
     frameTrust = 'trusted';
     sourceConfirmUntil = 0;
+    awaitingDeviceSource = false;
     return { accept: true, action: 'match', source: src };
   }
   if (!explicitChoice) {
     setActiveDeviceId(src);
     frameTrust = 'trusted';
     sourceConfirmUntil = 0;
+    awaitingDeviceSource = false;
     return { accept: true, action: 'seeded', source: src };
   }
   // 用户手选过：本帧来自旧设备（重连还没走到目标设备）⇒ 丢弃 + 一次明确诊断。
@@ -239,17 +245,42 @@ const FRAME_GATE_ALLOWED = new Set([
 ]);
 
 /**
- * 入站帧设备闸（`ws.js` 单点调用）：**手选切设备**后的来源确认窗口内，来历未明的
- * 设备作用域帧（sessionList / configData / 历史帧 …）一律挂起，防止旧连接的帧渲染进
- * 新作用域（报障「消息串台」的第二条来路）。窗口只由显式切换打开——一次切换必然
- * 伴随 WS 重连（新连接自带完整初始态帧），挂起不丢信息；启动/无切换/来源已确认/
- * 窗口已过 ⇒ 恒放行（旧引擎与正常态零感知）。
+ * 入站帧设备闸（`ws.js` 单点调用）：**手选切设备**后，来历未明或明确来自旧设备
+ * 的连接所发的设备作用域帧（sessionList / configData / 历史帧 …）一律不落地，
+ * 防止旧控制台的内容渲染进新作用域（#5156 作者报障「切换控制台残留上一个控制台
+ * 内容」的帧侧根因）。
+ *
+ * 旧形态的「窗口过后放行」漏洞：来源确认窗口（8s）一过，即便本帧来自 foreign
+ * 旧设备也照样放行 —— 中继未按 `?device=` 路由时旧连接持续送帧，新作用域永久
+ * 残留旧内容。现在：
+ *   · `trusted`（目标设备 serverConfig 已自证来源 / 老引擎无来源字段）⇒ 放行；
+ *   · `foreign`（明确来自旧设备）⇒ **永久拒绝**，直到目标设备的 serverConfig
+ *     自证来源（`evaluateConfigFrameSource` 置 trusted）；
+ *   · `unknown`（显式切换后的确认窗口内）⇒ 拒绝；窗口过后仍无自证 ⇒ 继续拒绝，
+ *     由控制台加载态 + 重试按钮（sidebar.js `resetConsoleForDeviceSwitch`）兜底，
+ *     宁缺不串台。
+ * 免检白名单（心跳/接管协议）恒放行，连接判死与顶出解除不受影响。
  * @param {string} type
  */
 export function admitInboundFrame(type) {
   if (frameTrust === 'trusted') return true;
   if (FRAME_GATE_ALLOWED.has(type)) return true;
-  return Date.now() > sourceConfirmUntil;
+  // 明确来自旧设备（切换后重连仍落在旧连接）⇒ 永久拒绝，等目标设备 serverConfig 自证。
+  if (frameTrust === 'foreign') return false;
+  // 显式切换后的确认窗口内（unknown + awaiting）⇒ 挂起来历未明的设备帧；
+  // 启动/无切换（awaiting=false）⇒ 放行（旧行为零回归，首帧 configData 不被吞）。
+  if (awaitingDeviceSource) return false;
+  return true;
+}
+
+/** 帧来源信任态只读读数（诊断 / 控制台加载态用）。 */
+export function getDeviceFrameTrust() {
+  return { trust: frameTrust, scope: activeDeviceId, confirmUntil: sourceConfirmUntil, awaiting: awaitingDeviceSource };
+}
+
+/** 是否处于「等待目标设备自证来源」态（切换后加载态判据）。 */
+export function isAwaitingDeviceSource() {
+  return awaitingDeviceSource || frameTrust === 'foreign';
 }
 
 /**
@@ -273,8 +304,9 @@ export function setActiveDeviceId(nextId, opts = {}) {
   activeDeviceId = clean;
   persistScope(clean, !explicitChoice);
   if (explicit) {
-    // 显式切换：新连接必须自证来源，窗口内来历未明的帧挂起。
+    // 显式切换：新连接必须自证来源，确认前/窗口内来历未明的帧一律挂起。
     frameTrust = 'unknown';
+    awaitingDeviceSource = true;
     sourceConfirmUntil = Date.now() + SOURCE_CONFIRM_WINDOW_MS;
   }
   if (prev && prev !== clean) {

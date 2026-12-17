@@ -240,9 +240,6 @@ const state = {
   sessionTexts: {},
 
 
-  // Per-session ask streaming buffer: sessionId -> { question, answer, model }
-  sessionAskBuffers: {},
-
   // Per-session turn start time: sessionId -> timestamp (ms)
   turnStartTimes: {},
 
@@ -258,7 +255,7 @@ const state = {
   phaseStartAt: {},
 
   // resend-dedup 批（修复批 #569）：每会话最近一次**真人派发**的 clientMessageId。
-  // 写点 = input.js 的真人派发点（send() 普通/ask/skill 三支 + drainMessageQueue）。
+  // 写点 = input.js 的真人派发点（send() 普通/skill 两支 + drainMessageQueue）。
   // 读点 = chat.js resendLastInput（重试/重发腿）——同一条逻辑消息的任何重发都
   // 复用**同一个** id：服务端按 id 去重（recentMessageIds 命中 ⇒ 丢弃 + 回执），
   // 已送达的重发因此天然无害；真未送达时服务端没见过该 id ⇒ 正常受理。断线重连
@@ -406,7 +403,10 @@ const state = {
   defaultModelRef: '',
   sessionSafetyOverrides: {},
   botSafetyDefaults: {},
-  defaultSafetyMode: 'confirm-edits',
+  // 服务器权威（configData / modelOptions / sessionList）到达前 = 空串「未知」。
+  // 不得预填 'confirm-edits'：那会在后端实际是 auto-all 时显示「逐次确认」——
+  // 正是 #5151「显示逐条确认但实际全部放行」的显示面伪装。
+  defaultSafetyMode: '',
   updateBypassToggle: null,
   updateSafetyToggle: null,
 
@@ -469,6 +469,18 @@ onDeviceSwitch(() => {
   state.sessions = [];
   state.folders = [];
   state.agentsData = [];
+  // #5156 切控制台残留：除会话清单外，设备作用的运行态缓存同样必须清零——
+  // 旧控制台的流式文本、工具卡、忙态、会话元信息与待恢复缓冲不得带进新作用域。
+  state.initialSessionListReceived = false;
+  state.busySessionIds = new Set();
+  state.sessionAgentMap = {};
+  state.sessionTexts = {};
+  state.sessionThinkingBuffers = {};
+  state.pendingRestore = {};
+  state.sessionToolCards = {};
+  state.sessionModelSelections = {};
+  state.sessionThinkingSelections = {};
+  state.deviceFrameDropped = 0;
   state.rootDisplayName = null;
   state.rootAgentFileName = null;
   state.rootAgentFileNamed = null;

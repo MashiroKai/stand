@@ -125,11 +125,15 @@ object UsageAggCacheFile:
 object UsageAggCache:
 
   /**
-   * 缓存 schema。**4**（按 Bot 拆分 + 类别第二维批）：`UsageAggCell` 增加 `category`
-   * 列、归属键口径改为 `bot:<id>`，旧缓存（≤3）在 schema 闸处判为过期 ⇒ 整份重建
+   * 缓存 schema。**5**（D1 归位批 2026-12-17）：canvas 文档会话（`ask-*`）归 temp
+   * 第三类——归属键口径从 `bot:bot-default` 改为 `temp`（category=temp），旧缓存里
+   * 已落的 ask- 桶仍按旧口径，故版本 +1 触发整份重建。
+   *
+   * 4（按 Bot 拆分 + 类别第二维批）：`UsageAggCell` 增加 `category` 列、归属键口径
+   * 改为 `bot:<id>`，旧缓存（≤3）在 schema 闸处判为过期 ⇒ 整份重建
    * （`UsageRecordStore` 的 V-级校验：schemaVersion 不匹配 = 重建，不是错误）。
    */
-  val SchemaVersion: Int = 4
+  val SchemaVersion: Int = 5
 
   /** The dimensions `aggregate` accepts (anything else falls back to totals only). */
   val Dims: Set[String] = Set("provider", "model", "provider_model", "agent", "category", "hour", "day")
@@ -210,8 +214,8 @@ object UsageAggCache:
       else if lower.startsWith("bot-sess-") then Some(s"bot:${s.drop("bot-sess-".length)}")
       else if lower.startsWith("bot:") then Some(s"bot:${s.drop("bot:".length)}")
       else if lower.startsWith("temp-") then Some(TempSessionKey)
-      else if lower.startsWith("ask-") ||
-        lower == "nebula" ||
+      else if lower.startsWith("ask-") then Some(TempSessionKey) // D1：canvas 文档会话 = temp 第三类
+      else if lower == "nebula" ||
         lower == "main" ||
         lower == ModelRoles.BotDefaultSlot ||
         UuidPattern.matches(lower)
@@ -230,8 +234,9 @@ object UsageAggCache:
    * 归属键（`agent` 维）：
    *   - 辅助 kernel 调用点（`delegate-card-digest` / `session-auto-title` / `cold-pre-compact` …）
    *     → 该站点 id（面板就此展开明细）；
-   *   - 子智能体 → `subagent`；临时会话 → `temp`（单独成行，不混进任何 Bot）；
-   *   - 有 `botId` 的行 → `bot:<id>`；根会话（历史记成 `Nebula` / `main` / `ask-` /
+   *   - 子智能体 → `subagent`；临时会话（`temp-*` 与 canvas 文档会话 `ask-*`，temp
+   *     三类：普通 / 绑定 / 文档）→ `temp`（单独成行，不混进任何 Bot）；
+   *   - 有 `botId` 的行 → `bot:<id>`；根会话（历史记成 `Nebula` / `main` /
    *     UUID 会话）→ `bot:bot-default`；`bot-sess-<id>` → `bot:<id>`。
    *
    * 类别（第二维）按 `usageClass` 归一：旧值 `main` / `bot` ⇒ `default`；追不到归属
@@ -287,9 +292,9 @@ object UsageAggCache:
   def canonicalCategory(r: LlmUsageRecord): String = canonicalize(r)._2
 
   /**
-   * 归属键。历史行（无 `botId`）按 agent/session 推断：`Nebula` / `main` / `ask-` /
-   * 主会话 UUID → `bot:bot-default`；`bot-sess-<id>` / `bot:<id>` → `bot:<id>`；
-   * `delegate-*` → `subagent`（未归属子智能体）。
+   * 归属键。历史行（无 `botId`）按 agent/session 推断：`Nebula` / `main` / 主会话
+   * UUID → `bot:bot-default`；`temp-*` 与 canvas 文档会话 `ask-*` → `temp`；
+   * `bot-sess-<id>` / `bot:<id>` → `bot:<id>`；`delegate-*` → `subagent`（未归属子智能体）。
    */
   def canonicalAgent(r: LlmUsageRecord): String = canonicalize(r)._1
 

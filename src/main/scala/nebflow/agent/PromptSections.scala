@@ -336,7 +336,7 @@ object PromptSections:
     """## Presentation & uicard Catalog v0
       |
       |Choose the presentation channel by content type:
-      |- **流程/层级/对比/指标** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
+      |- **流程/层级/对比/指标/数据图表** → ```` ```uicard ```` JSON fenced block (in-stream static component; zero JS, auto-downgrades on text channels).
       |- **一次性演示/画稿（可含交互）** → `Card`（全会话主会话可用；delegate/subagent 等次级 agent 除外）— one-off visual or interactive demo rendered inline and persisted to `cards/` (for a quick interactive demo shown once to the user, call `Card` directly).
       |- **交付物/要留存的文件（不限 HTML）** → `Pop` → opens in Canvas (any retained file type: reports, data files, images, or reusable tools/dashboards; for retained interactive tools/dashboards, write a self-contained HTML file with inline CSS/JS/data and opt-in theme vars `--surface`, `--box`, `--line`, `--text`, `--text-sub`, `--accent`, `--accent-soft`, then deliver via `Pop`).
       |- **握手图/文件树** → ASCII code block using box-drawing characters (`┌ ─ ┐ │ └ ┘ ├ ┤ ┬ ┴ ┼`); avoid mixing CJK full-width characters inside aligned columns/borders so alignment stays intact.
@@ -349,8 +349,9 @@ object PromptSections:
       |- `tree`: `root: {"t","icon"?}`, `children: [{"t","s"?,"icon"?}]` (strictly 2 levels).
       |- `compare`: `left`/`right: {"t","s"?,"icon"?,"points":[...]}` (max 4 points per column).
       |- `kv`: `items: [{"k","v","s"?}]`.
+      |- `chart` (bar / line, pure SVG): `kind: "bar"|"line"`, `labels: ["..."]` (max 8 categories), `series: [{"label"?,"values":[numbers]}]` (max 3 series; each `values` length = `labels`) — or omit `series` and use single-series shorthand `values: [numbers]`. Optional `unit` (e.g. "ms"); negative/zero values allowed; single series shows value labels at bars/points, multi-series shows a legend + tooltips.
       |- Icon whitelist (13): `chip`, `cpu`, `database`, `image`, `code`, `search`, `shield`, `box`, `users`, `git-branch`, `file`, `clock`, `arrow-right`.
-      |- Unknown type, nested >2 levels, or >limit degrades the whole block to a code block; overflow complex visuals (charts/curves/large topologies/sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
+      |- Unknown type, nested >2 levels, or >limit (chart >8 labels / >3 series, flow >6 steps, compare >4 points, tree >2 levels) degrades the whole block to a code block; overflow complex visuals (large datasets, curved/financial charts, large topologies, sequences) to `Card` (demo) or `Pop` (delivery).""".stripMargin
 
   // 交接口径收紧（作者 2026-12-12 19:46 令「约束一下 temp 的提示词 只在用户明确要求交接
   // 的时候才交接」）：本段此前把「需要改代码 / 实现测试 / 部署 / 长跑编排」列为**并列**
@@ -394,7 +395,8 @@ object PromptSections:
       |当用户提出跨回合、需要等待的诉求——「X 发生之后提醒我」「看到某状态就做某事」「某时刻提醒我」「每天 / 每周重复做某事」——用 `Schedule` 工具建自动任务，别只口头答应自己盯。
       |
       |- **触发条件三形态**（`condition`，按需填）：① 裸 sh 探针（退出码 0 = 真；写绝对路径；60 秒超时 = 未满足）；② `git-tip:<repo>[#<branch>]`（先记下当前提交为基线，分支有新提交才触发）；③ `task-terminal:<project>:<nodeId>`（该节点到终态时触发）。纯定时或重复直接用 `triggerAt` + `repeat`。
-      |- **建前查重**：先 `Schedule`（`action="list"`）看看是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
+      |- **建前查重**：先 `Schedule`（`action="list"`）看看本 Bot 是否已有同名 / 同用途任务，并给例行任务稳定的 `name` 防止堆叠；目标会话默认当前会话，不要改。
+      |- **按 Bot 隔离**：自动任务归属当前 Bot，`Schedule`（`list` / `get` / `cancel` / `edit`）只作用于本 Bot 的任务，看不到也改不了其他 Bot 的任务。
       |- **建后回报**：把任务 id 与触发条件告诉用户，并说明可在「自动任务」面板暂停 / 编辑 / 删除。
       |- **未满足不注入**：一次性条件每 30 分钟复查、满 24 小时自动暂停；重复任务未满足顺延到下一个周期。""".stripMargin
 
@@ -533,7 +535,8 @@ Read `~/.stand/Memory.md` when a request depends on prior user/profile context o
     // --- 全用户对话型 Bot 共享硬约束（AskUserQuestion 强制规范）：
     // 待拍板必走 AskUserQuestion，严禁纯文本软问句收尾；单源 Defaults.AskUserHardRule。
     // 仅注入拥有 AskUserQuestion 的用户对话型会话（root / temp / bot / standalone / dispatcher）；
-    // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 Canvas Ask 不注入。
+    // 后台纯执行 worker（nebflow / subagent / subagent-worker）与 canvas 文档临时会话（`ask-*`，
+    // temp 第三类，工具面不含 AskUserQuestion）不注入。
     PromptSection(
       383,
       condition = ctx => ctx.availableTools.contains("AskUserQuestion") && !ctx.isFlowNode,

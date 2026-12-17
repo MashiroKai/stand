@@ -25,9 +25,13 @@ class ToolReversibilitySpec extends CatsEffectSuite:
     assertEquals(ToolReversibility.isReversible("mcp__server__tool", JsonObject.empty, SafetyMode.ConfirmEdits), true)
   }
 
-  test("confirm-edits: auto-approve safe Bash") {
+  test("confirm-edits: require approval for safe Bash too (#5151)") {
     val input = JsonObject("command" -> "ls -la".asJson)
-    assertEquals(ToolReversibility.isReversible("Bash", input, SafetyMode.ConfirmEdits), true)
+    assertEquals(ToolReversibility.isReversible("Bash", input, SafetyMode.ConfirmEdits), false)
+    assertEquals(
+      ToolReversibility.askReason("Bash", input, SafetyMode.ConfirmEdits).map(_.ruleId),
+      Some("bash.requires-confirm")
+    )
   }
 
   test("confirm-edits: require approval for dangerous Bash") {
@@ -42,9 +46,13 @@ class ToolReversibilitySpec extends CatsEffectSuite:
     assertEquals(ToolReversibility.isReversible("Edit", JsonObject.empty, SafetyMode.AutoEdits), true)
   }
 
-  test("auto-edits: still check Bash") {
+  test("auto-edits: still check Bash (every Bash call with a command)") {
     val safe = JsonObject("command" -> "ls -la".asJson)
-    assertEquals(ToolReversibility.isReversible("Bash", safe, SafetyMode.AutoEdits), true)
+    assertEquals(ToolReversibility.isReversible("Bash", safe, SafetyMode.AutoEdits), false)
+    assertEquals(
+      ToolReversibility.askReason("Bash", safe, SafetyMode.AutoEdits).map(_.ruleId),
+      Some("bash.requires-confirm")
+    )
     val dangerous = JsonObject("command" -> "rm -rf /tmp/test".asJson)
     assertEquals(ToolReversibility.isReversible("Bash", dangerous, SafetyMode.AutoEdits), false)
   }

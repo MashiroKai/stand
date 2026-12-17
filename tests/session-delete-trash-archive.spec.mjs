@@ -245,6 +245,170 @@ function buildWsInitScript() {
   };
 }
 
+async function measureArchiveHeader(page) {
+  return page.evaluate(() => {
+    const header = document.querySelector('.fm-archive-header');
+    const capsule = header?.querySelector('.mobile-panel-capsule');
+    const back = header?.querySelector('.mobile-back-btn');
+    if (!header || !capsule || !back) return null;
+    const cs = getComputedStyle(capsule);
+    const capR = capsule.getBoundingClientRect();
+    const backR = back.getBoundingClientRect();
+    const panelR = document.getElementById('panel-messages').getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(capsule);
+    const lineRects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    return {
+      text: (capsule.textContent || '').trim(),
+      panel: { x: +panelR.x.toFixed(1), w: +panelR.width.toFixed(1) },
+      cap: { x: +capR.x.toFixed(1), right: +capR.right.toFixed(1), w: +capR.width.toFixed(1), h: +capR.height.toFixed(1) },
+      back: { x: +backR.x.toFixed(1), right: +backR.right.toFixed(1), w: +backR.width.toFixed(1), h: +backR.height.toFixed(1) },
+      fontSize: cs.fontSize,
+      whiteSpace: cs.whiteSpace,
+      overflow: cs.overflow,
+      textOverflow: cs.textOverflow,
+      scrollW: capsule.scrollWidth,
+      clientW: capsule.clientWidth,
+      scrollH: capsule.scrollHeight,
+      clientH: capsule.clientHeight,
+      lineRects: lineRects.length,
+    };
+  });
+}
+
+async function assertArchiveHeaderStandard(page, label) {
+  const m = await measureArchiveHeader(page);
+  const detail = JSON.stringify(m);
+  ok(`${label}: archive title renders on a single line`,
+    Boolean(m) && m.whiteSpace === 'nowrap' && m.lineRects === 1 && m.scrollH <= m.clientH + 1, detail);
+  ok(`${label}: archive title is fully visible (no truncation)`,
+    Boolean(m) && m.scrollW <= m.clientW + 1, detail);
+  ok(`${label}: capsule clears back button and stays inside panel`,
+    Boolean(m) && m.back.right < m.cap.x && m.cap.x >= m.panel.x && m.cap.right <= m.panel.x + m.panel.w, detail);
+  return m;
+}
+
+async function measureRestoreButton(page) {
+  return page.evaluate(() => {
+    const btn = document.querySelector('.fm-deleted-row .fm-deleted-restore');
+    const row = btn?.closest('.fm-deleted-row');
+    if (!btn || !row) return null;
+    const cs = getComputedStyle(btn);
+    const br = btn.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const meta = row.querySelector('.fm-row-meta')?.getBoundingClientRect() || null;
+    // Reference = canonical UI Kit secondary button in the same a11y tree/theme.
+    const probe = document.createElement('button');
+    probe.type = 'button';
+    probe.className = 'ui-btn ui-btn-secondary';
+    probe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden';
+    document.body.appendChild(probe);
+    const pcs = getComputedStyle(probe);
+    const canonical = {
+      borderRadius: pcs.borderRadius,
+      padding: pcs.padding,
+      fontSize: pcs.fontSize,
+      minHeight: pcs.minHeight,
+      display: pcs.display,
+      boxShadow: pcs.boxShadow,
+    };
+    probe.remove();
+    return {
+      className: btn.className,
+      type: btn.type,
+      text: (btn.textContent || '').trim(),
+      rect: { x: +br.x.toFixed(1), y: +br.y.toFixed(1), right: +br.right.toFixed(1), w: +br.width.toFixed(1), h: +br.height.toFixed(1) },
+      row: { x: +rr.x.toFixed(1), right: +rr.right.toFixed(1), scrollW: row.scrollWidth, clientW: row.clientWidth },
+      metaRight: meta ? +meta.right.toFixed(1) : null,
+      borderRadius: cs.borderRadius,
+      padding: cs.padding,
+      fontSize: cs.fontSize,
+      minHeight: cs.minHeight,
+      display: cs.display,
+      boxShadow: cs.boxShadow,
+      canonical,
+    };
+  });
+}
+
+async function assertRestoreButtonStandard(page, label) {
+  const m = await measureRestoreButton(page);
+  const detail = JSON.stringify(m);
+  const classes = new Set(String(m?.className || '').split(/\s+/).filter(Boolean));
+  ok(`${label}: restore button uses UI Kit secondary button classes`,
+    Boolean(m) && classes.has('ui-btn') && classes.has('ui-btn-secondary') && !classes.has('glass-control'), detail);
+  ok(`${label}: restore button matches standard secondary geometry/tokens`,
+    Boolean(m)
+      && m.borderRadius === m.canonical.borderRadius
+      && m.padding === m.canonical.padding
+      && m.fontSize === m.canonical.fontSize
+      && m.minHeight === m.canonical.minHeight
+      && m.display === m.canonical.display
+      && m.boxShadow === m.canonical.boxShadow
+      && m.rect.h + 0.5 >= parseFloat(m.minHeight)
+      && parseFloat(m.borderRadius) >= 999 - 0.5,
+    detail);
+  ok(`${label}: restore button stays inside the deleted row without overflow`,
+    Boolean(m)
+      && m.row.scrollW <= m.row.clientW + 1
+      && m.rect.right <= m.row.right + 0.5
+      && m.rect.x >= m.row.x - 0.5
+      && m.metaRight !== null && m.metaRight <= m.rect.x + 0.5,
+    detail);
+  return m;
+}
+
+async function assertRestoreButtonSurvivesLongTitle(page, label) {
+  const m = await page.evaluate(() => {
+    const row = document.querySelector('.fm-deleted-row');
+    const name = row?.querySelector('.fm-row-name');
+    const btn = row?.querySelector('.fm-deleted-restore');
+    const meta = row?.querySelector('.fm-row-meta');
+    if (!row || !name || !btn || !meta) return null;
+    const prev = name.textContent;
+    name.textContent = '这是一个很长的已删除会话标题'.repeat(6) + '_https://example.com/a/very/long/path/without/spaces';
+    const rr = row.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    const mr = meta.getBoundingClientRect();
+    const out = {
+      rowScrollW: row.scrollWidth,
+      rowClientW: row.clientWidth,
+      btnRight: +br.right.toFixed(1),
+      rowRight: +rr.right.toFixed(1),
+      btnLeft: +br.left.toFixed(1),
+      metaRight: +mr.right.toFixed(1),
+    };
+    name.textContent = prev;
+    return out;
+  });
+  ok(`${label}: long deleted title does not overflow the row or push the restore button out`,
+    Boolean(m)
+      && m.rowScrollW <= m.rowClientW + 1
+      && m.btnRight <= m.rowRight + 0.5
+      && m.metaRight <= m.btnLeft + 0.5,
+    JSON.stringify(m));
+  return m;
+}
+
+async function openArchiveView(page, { mobile = false } = {}) {
+  if (mobile) {
+    await page.waitForFunction(() => document.body.classList.contains('mobile-layer'), null, { timeout: 10000 });
+    await page.locator('[data-dock="messages"]').first().click();
+    await page.locator('.mobile-page[data-page="messages"]').waitFor({ state: 'visible', timeout: 8000 });
+    await page.locator('.mobile-page[data-page="messages"] .fm-conv-row, .mobile-page[data-page="messages"] .bot-conv-row')
+      .first().waitFor({ state: 'visible', timeout: 8000 });
+    await settle(page, 500);
+    await page.locator('.mobile-page[data-page="messages"] [data-bot-fab="messages-archive"] button').first().click();
+  } else {
+    await page.locator('#messages-btn').click();
+    await page.locator('#fm-conversations .fm-conv-row').first().waitFor({ state: 'visible', timeout: 8000 });
+    await settle(page, 500);
+    await page.locator('[data-bot-fab="messages-archive"] button').click();
+  }
+  await page.locator('.fm-deleted-section').waitFor({ state: 'visible', timeout: 8000 });
+  await settle(page, 600);
+}
+
 async function main() {
   const { server, calls } = createTestServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -276,6 +440,11 @@ async function main() {
     await page.locator('[data-bot-fab="messages-archive"] button').click();
     await page.locator('.fm-deleted-section').waitFor({ state: 'visible', timeout: 5000 });
     await settle(page, 600);
+
+    // #5173: archive panel header must follow the panel standard — single-line
+    // title capsule, no squeezing/wrapping and no clipping, clear of the back button.
+    const archiveHeader = await assertArchiveHeaderStandard(page, 'desktop archive header');
+    ok('archive header shows the full 已归档会话 title', archiveHeader?.text === '已归档会话', JSON.stringify(archiveHeader));
 
     const headerText = (await page.locator('.fm-deleted-header').textContent() || '').trim();
     ok('deleted section header is 已删除', headerText === '已删除', headerText);
@@ -309,6 +478,11 @@ async function main() {
         && (archived.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
     ok('deleted section sits at the bottom below archived rows', orderOk);
+
+    // #5189: restore button must reuse the standard UI Kit secondary button
+    // (class / geometry / tokens), not a bespoke glass-control box button.
+    await assertRestoreButtonStandard(page, 'desktop restore button');
+    await assertRestoreButtonSurvivesLongTitle(page, 'desktop restore button');
     await page.screenshot({ path: resolve(EVIDENCE_DIR, 'after.png') });
 
     // Restore del-temp-1
@@ -372,6 +546,26 @@ async function main() {
     await page.screenshot({ path: resolve(EVIDENCE_DIR, 'after-en.png') });
 
     await ctx.close();
+
+    // #5189: mobile (390px) restore button must match the same standard button
+    // geometry and stay inside the deleted row (mobile layer + light theme).
+    const mctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      colorScheme: 'light',
+      isMobile: true,
+      hasTouch: true,
+    });
+    await mctx.addInitScript(buildWsInitScript());
+    const mpage = await mctx.newPage();
+    mpage.on('pageerror', (e) => console.error('[mobile pageerror]', e.message));
+    await mpage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await openArchiveView(mpage, { mobile: true });
+    await assertRestoreButtonStandard(mpage, 'mobile restore button');
+    await assertRestoreButtonSurvivesLongTitle(mpage, 'mobile restore button');
+    await mpage.screenshot({ path: resolve(EVIDENCE_DIR, 'after-mobile.png') });
+    await mctx.close();
+
     console.log(`ALL CHECKS PASSED (${checks} assertions)`);
   } finally {
     await browser.close();

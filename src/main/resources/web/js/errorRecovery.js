@@ -154,7 +154,7 @@ function newClientMessageId() {
  *  `.bubble.user` selector skips them by construction; attachment-only rows
  *  carry `att-bubble` and are skipped too (their text is a `[file: …]` tag).
  *  Within a bubble the payload is the LAST child (plain sends = the text div;
- *  /ask + skill bubbles = a label div followed by the question/argument div) —
+ *  ask-row (history) + skill bubbles = a label div followed by the question/argument div) —
  *  reading the bubble itself would prepend the label. */
 function lastUserMessageText(sid) {
   const v = findViewBySessionIdSafe(sid);

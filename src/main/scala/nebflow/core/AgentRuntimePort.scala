@@ -168,6 +168,19 @@ trait AgentRuntimePort extends AgentRegistryPort:
   def pendingAskClear: IO[Option[String => IO[Option[String]]]] = IO.pure(None)
 
   /**
+   * #5175 持久化主会话（Nebula root / 自定义 Bot / temp / ask）的**规范唤醒面**：
+   * 生产装配 = `SharedResources.ensureSessionActorRef`（GatewayMain 接
+   * `WebSocketRoutes.ensureSessionActor` ⇒ 单一 depth-0 root spawn 点
+   * `doSpawnRootAgent`）——自根（rootSessionId = sessionId）、录制 wsSend 落本会话
+   * `.ui.json`、并向 InteractionHub `RegisterRoot`。
+   *
+   * 缺省 `None` = 未接线（测试 / 早期 boot）⇒ Mail 冷激活腿回落 MailTool.activateAgent
+   * 的 legacy spawn 腿。接线在位时以本入口为准（不回落 legacy 腿，避免绕过规范
+   * 归属/注册语义）。
+   */
+  def mainSessionEnsurer: IO[Option[String => IO[Option[ActorRef[AgentCommand]]]]] = IO.pure(None)
+
+  /**
    * 共享 spawn(R-C 镜像):readTracker/fileHistory 创建 + AgentActor spawn。
    * 方法体 = core.node.NodeRunner.spawnAgentActor 原体逐字迁 SharedResources
    * (resources 以 this 代入——委托式保证 receiver == p.resources,零行为差);

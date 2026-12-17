@@ -221,6 +221,39 @@ async function run() {
           ? ok(`B ${theme}`, '非聚焦拖动滚动框内文字', `${mid.scrollTop}→${afterDown.scrollTop}/${afterDown.max}`)
           : bad(`B ${theme}`, '非聚焦拖动应滚动且不抢焦点', JSON.stringify({ mid, afterDown }));
 
+        // F 触摸内滚安全（2026-12-17 作者报障批：「手机端的输入框不可上下滑动 /
+        //   多选手柄可以滑、手势触摸不行」）：触屏上下文里裸件静息圆角已预对齐按压
+        //   圆角（--nf-field-press-radius = 12px）⇒ 按下不再改 border-radius。
+        //   平台机理：iOS WebKit 在起手瞬间 0→12px 的圆角跳变会取消原生内滚手势
+        //   （Simulator 实测 touch 事件到达、defaultPrevented=0、scrollTop 恒 0）；
+        //   桌面 Chromium 复现不出该手势取消，故本闸锁「几何不跳变」这一修法形态
+        //   （改前树：静息 0px / 按下 12px ⇒ 红）。
+        await page.evaluate(() => document.getElementById('input').blur());
+        await sleep(120);
+        const radiusRest = await page.evaluate(() => getComputedStyle(document.getElementById('input')).borderRadius);
+        const pressR = await page.evaluate(() => {
+          const el = document.getElementById('input');
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        });
+        // 真 mouse.down 按住（trusted 指针事件、命中 Chromium :active；CDP touchStart
+        // 在触屏模拟上下文不会立刻置 :active，读数 active 恒 false）。
+        await page.mouse.move(pressR.x, pressR.y);
+        await page.mouse.down();
+        await sleep(160);
+        const pressed = await page.evaluate(() => {
+          const ta = document.getElementById('input');
+          const cs = getComputedStyle(ta);
+          return { radius: cs.borderRadius, bg: cs.backgroundColor, active: ta.matches(':active') };
+        });
+        await page.mouse.up();
+        await sleep(120);
+        const coarse = await page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches);
+        R.touchRadius = { coarse, rest: radiusRest, pressed };
+        coarse && parseFloat(radiusRest) === 12 && radiusRest === pressed.radius && pressed.active
+          ? ok(`F ${theme}`, '触屏静息圆角=按压圆角=12px（按下不改 border-radius）', JSON.stringify(R.touchRadius))
+          : bad(`F ${theme}`, '触屏裸件静息圆角应预对齐按压圆角 12px（按下不得改 border-radius）', JSON.stringify(R.touchRadius));
+
         // 拖后回归：仍不聚焦（拖动不抢焦点）
         R.afterDrag = afterDown;
         R.pageErrors = errs.length;
@@ -311,6 +344,19 @@ async function run() {
       R.reblurred.userSelect === 'none'
         ? ok('D webkit', 'blur 后规则重新生效（none）')
         : bad('D webkit', 'blur 后应回 none', JSON.stringify(R.reblurred));
+      // F 触摸内滚安全（2026-12-17）：WPE 无 iOS 原生触摸内滚通道，同 A 条走静态规则
+      //   断言（inputSurface.css 的 coarse-pointer 圆角预对齐块）+ 运行时读数（若该引擎
+      //   也命中 coarse media 则静息圆角必须 12px，不得在按下时跳变）。
+      const surfaceCss = readFileSync(join(WEB, 'css', 'inputSurface.css'), 'utf8');
+      const touchRadiusRule = /@media\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)[\s\S]*?#input[\s\S]*?border-radius:\s*var\(--nf-field-press-radius\)/.test(surfaceCss);
+      R.touchRadius = await page.evaluate(() => ({
+        coarse: matchMedia('(hover: none) and (pointer: coarse)').matches,
+        rest: getComputedStyle(document.getElementById('input')).borderRadius,
+      }));
+      R.touchRadiusRule = touchRadiusRule;
+      touchRadiusRule && (!R.touchRadius.coarse || parseFloat(R.touchRadius.rest) === 12)
+        ? ok('F webkit', '触摸圆角预对齐规则在位（按下不改 border-radius）', JSON.stringify({ rule: touchRadiusRule, ...R.touchRadius }))
+        : bad('F webkit', '缺 coarse-pointer 圆角预对齐规则 / 静息圆角非 12px', JSON.stringify({ rule: touchRadiusRule, ...R.touchRadius }));
       // 既有噪声（上一轮 webkit 审计同页同报）：ResizeObserver loop completed ...
       const realErrs = errs.filter((e) => !/ResizeObserver loop/.test(e));
       R.pageErrors = errs.length;
