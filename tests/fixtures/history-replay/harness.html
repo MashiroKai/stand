@@ -109,9 +109,12 @@
           // handler，仅盖时间戳供完成卡「用时」后缀。
           chatViews.primary.compactStartTs = Date.now();
         } else if (m.type === 'system' && m.i18nKey === 'chat.compacted') {
-          chat.renderCompactDoneCard(chatViews.primary, {
-            before: m.params.before, after: m.params.after, detail: m.params.detail,
-          });
+          // #5110：镜像 main.js compactComplete —— pingpong 模式条目静默不渲染卡。
+          if (m.params.mode !== 'pingpong') {
+            chat.renderCompactDoneCard(chatViews.primary, {
+              before: m.params.before, after: m.params.after, detail: m.params.detail,
+            });
+          }
         } else if (m.type === 'ai') {
           if (m.thinking) { chat.appendThinkingDelta(m.thinking); chat.finishThinking(); }
           if (m.text) { chat.appendAiText(m.text); chat.finishAi(m.durationMs || 1200, m.model || 'test-model'); }

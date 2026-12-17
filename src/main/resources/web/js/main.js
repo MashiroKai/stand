@@ -3826,14 +3826,23 @@ onMessage('compactComplete', (msg, view) => {
     // emergency 卡（安全阀，保留现状口径）。
     const text = t('chat.compacted', { before: msg.before, after: msg.after, detail: '' });
     delete view.compactStartTs; // 防陈旧用时戳串入后续 emergency 卡
-    if (msg.emergency) {
+    // #5110：乒乓（pingpong）模式 = 无感压缩 —— 该模式下**不渲染**任何
+    // 「上下文已压缩」提示卡（哪怕帧带 emergency 安全阀标志：乒乓会话的历史
+    // 压缩由影子换入完成，硬守卫残余帧同样零可见痕迹）；普通路径保持现状。
+    const pingpongSilent = msg.mode === 'pingpong';
+    if (msg.emergency && !pingpongSilent) {
       renderCompactDoneCard(view, { before: msg.before, after: msg.after, detail: '' });
     }
-    // 缓存条目带 i18nKey + params（emergency 随行）——重放腿按 restoreCompactCardRow
-    // 一点静默/放行；WS 帧由后端 recording send 照常落 ui.json（数据面零削减）。
+    // 缓存条目带 i18nKey + params（emergency / mode 随行）——重放腿按
+    // restoreCompactCardRow 一点静默/放行；WS 帧由后端 recording send 照常落
+    // ui.json（数据面零削减）。
     saveMsg({
       type: 'system', content: text, i18nKey: 'chat.compacted',
-      params: { before: msg.before, after: msg.after, ...(msg.emergency ? { emergency: true } : {}) }
+      params: {
+        before: msg.before, after: msg.after,
+        ...(msg.emergency ? { emergency: true } : {}),
+        ...(pingpongSilent ? { mode: 'pingpong' } : {})
+      }
     }, sid);
   }
   // Drain queued messages only if agent is NOT busy. During auto-compaction

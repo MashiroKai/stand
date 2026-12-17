@@ -263,7 +263,17 @@ class OpenAiAdapter(
    * 不变；语义与 Anthropic 面一致，CachePrefixAssemblySpec 判据⑤钉两面）。
    */
   private[providers] def requestMessages(params: SendMessageParams, passback: Boolean): List[Json] =
-    val history = buildSystemMessage(params).toList ++ toOpenAiMessages(params.messages, passback)
+    // #5110：wire 前最后一道 tool 配对修复——历史里任何位置出现孤立 tool_result
+    // （无先导 tool_use）或悬空 tool_use（无后续结果）都会被丢弃；全部工具块成对
+    // 时返回值与入参逐字相同（零漂移）。不合法就绝不把 `role:"tool"` 的孤立
+    // tool_call_id 送上线路（现场 400：`messages.[10].tool_call_id ... invalid`）。
+    val repaired = nebflow.core.compact.CompactUtils.repairToolPairs(params.messages)
+    if repaired != params.messages then
+      logger.warnSync(
+        s"openai wire: dropped unpaired tool blocks before send (provider=$providerId " +
+          s"messages=${params.messages.size}→${repaired.size})"
+      )
+    val history = buildSystemMessage(params).toList ++ toOpenAiMessages(repaired, passback)
     val roTail = params.requestOnlyContext.map(_.textContent).filter(_.nonEmpty).map { text =>
       Json.obj("role" -> "user".asJson, "content" -> text.asJson)
     }

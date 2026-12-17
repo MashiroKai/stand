@@ -707,7 +707,14 @@ enum AgentStreamEvent:
   // 0.95 硬守卫 emergencyClean 真清上下文（安全阀）——`emergency` 区分发射点
   // （runEmergencyCompact = true，常规压缩轮 = false 缺省）；缺省 false ⇒ 既有
   // 调用点/载荷零漂移。
-  case CompactComplete(before: Int, after: Int, emergency: Boolean = false)
+  case CompactComplete(
+    before: Int,
+    after: Int,
+    emergency: Boolean = false,
+    // #5110：mode = Some("pingpong") ⇒ 乒乓模式会话（无感压缩，前端/重放腿不渲染
+    // 完成卡，载荷多一个 mode 键）；缺省 None ⇒ JSON 与旧载荷逐字节一致。
+    mode: Option[String] = None
+  )
   case CompactFailed(reason: String, attempt: Int, maxAttempts: Int)
   case BackgroundTaskUpdate(taskId: String, description: String, status: String)
   case ExternalEventReceived(source: String, eventType: String, correlationId: Option[String])
@@ -874,23 +881,26 @@ enum AgentStreamEvent:
             "inputTokens" -> inputTokens.asJson,
             "threshold" -> threshold.asJson
           )
-      case CompactComplete(before, after, emergency) =>
-        if isSubagent then
-          Json.obj(
-            "type" -> "agentCompactComplete".asJson,
-            "agentId" -> agentId.asJson,
-            "before" -> before.asJson,
-            "after" -> after.asJson,
-            "emergency" -> emergency.asJson
-          )
-        else
-          Json.obj(
-            "type" -> "compactComplete".asJson,
-            "sessionId" -> sessionId.asJson,
-            "before" -> before.asJson,
-            "after" -> after.asJson,
-            "emergency" -> emergency.asJson
-          )
+      case CompactComplete(before, after, emergency, mode) =>
+        val base =
+          if isSubagent then
+            Json.obj(
+              "type" -> "agentCompactComplete".asJson,
+              "agentId" -> agentId.asJson,
+              "before" -> before.asJson,
+              "after" -> after.asJson,
+              "emergency" -> emergency.asJson
+            )
+          else
+            Json.obj(
+              "type" -> "compactComplete".asJson,
+              "sessionId" -> sessionId.asJson,
+              "before" -> before.asJson,
+              "after" -> after.asJson,
+              "emergency" -> emergency.asJson
+            )
+        // mode 仅在定义时追加（None = 旧载荷逐字节不变）。
+        mode.fold(base)(m => base.deepMerge(Json.obj("mode" -> m.asJson)))
       case CompactFailed(reason, attempt, maxAttempts) =>
         if isSubagent then
           Json.obj(

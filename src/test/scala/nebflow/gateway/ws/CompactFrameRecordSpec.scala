@@ -45,6 +45,26 @@ class CompactFrameRecordSpec extends FunSuite:
     assertEquals(params.hcursor.downField("before").as[Int].toOption, Some(359))
   }
 
+  test("pingpong frame (#5110) → params.mode='pingpong' rides along (replay-leg suppression gate)") {
+    val row = WebSocketRoutes.compactCompleteRowFromFrame(
+      Json.obj(
+        "type" -> "compactComplete".asJson,
+        "before" -> 282.asJson,
+        "after" -> 21.asJson,
+        "emergency" -> true.asJson,
+        "mode" -> "pingpong".asJson
+      )
+    )
+    val params = row.params.get
+    assertEquals(params.hcursor.downField("mode").as[String].toOption, Some("pingpong"))
+    assertEquals(params.hcursor.downField("emergency").as[Boolean].toOption, Some(true))
+    // legacy/ordinary frames carry no mode key (byte-stable assertion above)
+    val legacy = WebSocketRoutes.compactCompleteRowFromFrame(
+      Json.obj("type" -> "compactComplete".asJson, "before" -> 10.asJson, "after" -> 5.asJson, "emergency" -> true.asJson)
+    )
+    assert(legacy.params.get.hcursor.downField("mode").as[String].isLeft)
+  }
+
   test("malformed frame → default fallbacks (before/after=0), still recorded (data plane never drops)") {
     val row = WebSocketRoutes.compactCompleteRowFromFrame(Json.obj("type" -> "compactComplete".asJson))
     assertEquals(row.content, "Context compacted: 0 → 0 messages")

@@ -808,6 +808,54 @@ class OpenAiAdapterSpec extends CatsEffectSuite:
       assertEquals(byName(smallName), OpenAiAdapter.serializeToolForWire(rawTd))
   }
 
+  // ====== #5110 wire-side tool-pair repair (requestMessages) ======
+
+  test("requestMessages: drops mid-list orphan tool_result before serialising to role=tool") {
+    val msgs = List(
+      Message(MessageRole.User, Left("hi")),
+      Message(
+        MessageRole.Assistant,
+        Right(List(ContentBlock.ToolUse("call_ok", "Read", JsonObject("file_path" -> "/a".asJson))))
+      ),
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("call_ok", "ok", Some(false))))),
+      Message(MessageRole.Assistant, Left("working")),
+      // incident shape: orphan tool_result with no preceding tool_use (wire messages[10])
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("call_ghost", "stale", Some(false))))),
+      Message(MessageRole.Assistant, Left("done"))
+    )
+    val params = SendMessageParams(messages = msgs, model = "deepseek-flash")
+    val wire = adapter.requestMessages(params, passback = false)
+    val toolIds = wire.flatMap(_.hcursor.downField("tool_call_id").as[String].toOption)
+    assert(toolIds.contains("call_ok"), s"paired tool result must stay on the wire: $toolIds")
+    assert(!toolIds.contains("call_ghost"), s"orphan tool result must never reach the wire: $toolIds")
+    assert(
+      !wire.exists(m => m.hcursor.downField("role").as[String].toOption.contains("tool") &&
+        m.hcursor.downField("tool_call_id").as[String].toOption.contains("call_ghost")),
+      s"no role=tool message for the orphan id: ${wire.map(_.noSpaces)}"
+    )
+    // toOpenAiMessages must keep its raw serialisation contract (existing tests pin it).
+    val raw = adapter.toOpenAiMessages(msgs)
+    assert(raw.exists(_.hcursor.downField("tool_call_id").as[String].toOption.contains("call_ghost")))
+  }
+
+  test("requestMessages: a legal tool-pair history is serialised byte-identically to toOpenAiMessages") {
+    val msgs = List(
+      Message(MessageRole.User, Left("hi")),
+      Message(
+        MessageRole.Assistant,
+        Right(List(ContentBlock.ToolUse("call_1", "Read", JsonObject("file_path" -> "/a".asJson))))
+      ),
+      Message(MessageRole.User, Right(List(ContentBlock.ToolResult("call_1", "ok", Some(false))))),
+      Message(MessageRole.Assistant, Left("done"))
+    )
+    val params = SendMessageParams(messages = msgs, model = "deepseek-flash")
+    assertEquals(
+      adapter.requestMessages(params, passback = false),
+      adapter.buildSystemMessage(params).toList ++ adapter.toOpenAiMessages(msgs, passback = false),
+      "legal history must pass through the wire repair untouched"
+    )
+  }
+
   test("serializeToolsForWire: water-filling leaves small tools untouched and caps oversized tools under budget") {
     val small = ToolDefinition(
       "SmallTool",

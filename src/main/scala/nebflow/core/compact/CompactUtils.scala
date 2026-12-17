@@ -82,6 +82,9 @@ object CompactUtils:
   // Placeholder for stripped tool results
   private val ToolResultPlaceholder = "[Output removed to free context space]"
 
+  /** Log/desc label for the image-strip pass (no placeholder block is emitted). */
+  private val ImageStripLabel = "image payloads"
+
   /**
    * Persisted-output marker — mirrors ToolResultGuard's tag so previews that
    * were already persisted by the write-path guard are recognized as such
@@ -94,7 +97,12 @@ object CompactUtils:
    * Does NOT require LLM. Applied when compaction fails repeatedly.
    *
    * Priority (each step only runs if previous was insufficient):
-   *   1. Strip large ToolResult content (keep tool_use/tool_result structure)
+   *   1. Strip large ToolResult content (keep tool_use/tool_result structure) and
+   *      drop Image payloads (#5110: base64 screenshots are the dominant token
+   *      weight — leaving them made the 0.95 hard guard re-fire every dispatch
+   *      with the same message count, 22→22/23→23/30→30/40→40, never shrinking
+   *      the context). Image-only messages disappear entirely; mixed
+   *      text+image messages keep their text.
    *   2. Remove oldest tool-result message pairs entirely
    *   3. Keep only last N messages
    *
@@ -107,20 +115,31 @@ object CompactUtils:
     keepAtEnd: Int = 20
   ): (List[Message], String) =
 
-    // Phase 1: Replace ToolResult content with placeholder
-    val phase1 = stripToolResults(messages)
+    // Phase 1: Replace ToolResult content with placeholder + drop Image payloads
+    val (stripped, imagesRemoved, imageMessagesDropped) = stripImages(stripToolResults(messages))
+    val phase1 = stripped
     val p1Freed = estimateChars(messages) - estimateChars(phase1)
-    if p1Freed > 0 then
-      logger.info(s"Emergency clean phase 1: stripped tool result content, freed ~${p1Freed / 1024}k chars")
+    if p1Freed > 0 || imagesRemoved > 0 then
+      logger.info(
+        s"Emergency clean phase 1: stripped tool result content${
+            if imagesRemoved > 0 then s", removed $imagesRemoved $ImageStripLabel" +
+              s" ($imageMessagesDropped image-only messages dropped)"
+            else ""
+          }, freed ~${p1Freed / 1024}k chars"
+      )
     end if
 
     // If we removed enough, stop here
     if phase1.size <= keepAtEnd * 2 then
+      val imageNote =
+        if imagesRemoved > 0 then
+          s", removed $imagesRemoved $ImageStripLabel ($imageMessagesDropped image-only messages dropped)"
+        else ""
       val desc =
-        if p1Freed > 0
-        then s"Stripped ${countToolResults(phase1)} tool results, kept all ${phase1.size} messages"
-        else s"No tool results to strip, ${phase1.size} messages kept"
-      (ensureHeadUser(dropOrphanHeadToolResults(phase1), messages.size), desc)
+        if p1Freed > 0 || imagesRemoved > 0
+        then s"Stripped ${countToolResults(phase1)} tool results$imageNote, kept all ${phase1.size} messages"
+        else s"No tool results or images to strip, ${phase1.size} messages kept"
+      (ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(phase1)), messages.size), desc)
     else
       // Phase 2: Remove oldest tool-result message pairs (user messages containing ToolResult blocks)
       val phase2 = removeOldToolResultMessages(phase1, keepAtEnd)
@@ -133,7 +152,7 @@ object CompactUtils:
 
       if phase2.size <= keepAtEnd * 2 then
         val desc = s"Stripped tool results + removed $p2Removed oldest tool-result messages, ${phase2.size} remaining"
-        (ensureHeadUser(dropOrphanHeadToolResults(phase2), messages.size), desc)
+        (ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(phase2)), messages.size), desc)
       else
         // Phase 3: Keep only last N messages
         val phase3 = phase2.takeRight(keepAtEnd)
@@ -146,7 +165,7 @@ object CompactUtils:
         // corresponding tool_use block"). ensureHeadUser alone misses this
         // because tool_result messages ARE User role. Drop orphaned head
         // results (their tool_use was truncated away, the result is dangling).
-        (ensureHeadUser(dropOrphanHeadToolResults(phase3), messages.size), desc)
+        (ensureHeadUser(repairToolPairs(dropOrphanHeadToolResults(phase3)), messages.size), desc)
       end if
     end if
   end emergencyClean
@@ -163,6 +182,31 @@ object CompactUtils:
         msg.copy(content = Right(stripped))
       case other => other
     }
+
+  /**
+   * Drop Image blocks from every message (#5110 hard-guard effectiveness):
+   * base64 image payloads dominate TokenEstimator (transport tokens ≈
+   * rawBytes/3 — a single 1.3 MB screenshot ≈ 326k tokens), so leaving them
+   * meant emergencyClean freed almost nothing and the hard guard re-fired on
+   * every dispatch. Returns (cleaned, imagesRemoved, messagesDropped): a
+   * message whose only blocks were images is dropped entirely; a message with
+   * text keeps its text (and other non-image blocks untouched).
+   */
+  private def stripImages(messages: List[Message]): (List[Message], Int, Int) =
+    var imagesRemoved = 0
+    var messagesDropped = 0
+    val out = messages.flatMap { msg =>
+      msg.content match
+        case Right(blocks) if blocks.exists(_.isInstanceOf[ContentBlock.Image]) =>
+          val remaining = blocks.filterNot(_.isInstanceOf[ContentBlock.Image])
+          imagesRemoved += blocks.count(_.isInstanceOf[ContentBlock.Image])
+          if remaining.isEmpty then
+            messagesDropped += 1
+            Nil
+          else List(msg.copy(content = Right(remaining)))
+        case _ => List(msg)
+    }
+    (out, imagesRemoved, messagesDropped)
 
   /**
    * Remove the oldest user messages that contain ToolResult blocks,
@@ -200,9 +244,12 @@ object CompactUtils:
               case ContentBlock.ToolUse(id, _, _, _) => !removedToolUseIds.contains(id)
               case _ => true
             }
-            // If the assistant message only had ToolUse blocks and all were removed, drop it entirely
+            // Drop the assistant message only when stripping the removed ToolUse blocks left
+            // it with nothing. A SURVIVING ToolUse is content (#5110: treating it as empty
+            // dropped the assistant while its paired ToolResult stayed behind → orphan tool
+            // message in the middle of the list → OpenAI-wire 400 messages.[10].tool_call_id).
             val hasContent = filtered.exists {
-              case ContentBlock.ToolUse(_, _, _, _) => false
+              case ContentBlock.ToolUse(_, _, _, _) => true
               case ContentBlock.Text(t) if t.trim.isEmpty => false
               case ContentBlock.Thinking(t, _) if t.trim.isEmpty => false
               case _ => true
@@ -230,6 +277,52 @@ object CompactUtils:
     def go(msgs: List[Message]): List[Message] =
       if headIsOrphanResult(msgs) then go(msgs.tail) else msgs
     go(messages)
+
+  /**
+   * #5110 tool-pair repair: drop unpaired tool blocks so the message list is
+   * wire-legal at ANY position (not just the head). A ToolResult is kept only
+   * when an assistant message EARLIER in the list declared a ToolUse with the
+   * same id; a ToolUse is kept only when a ToolResult for it appears LATER. A
+   * message whose blocks all disappear is dropped; Text / Image / Thinking
+   * blocks and Left(text) messages are never touched. Idempotent.
+   *
+   * Guards the 2026-12-17 incident (session bot-sess-bot-06ab32b5): emergency
+   * clean left a user(tool_result) message at index 9 whose assistant
+   * tool_use had been dropped → UTSC/deepseek-flash 400
+   * `messages.[10].tool_call_id ... invalid`. Applied at every emergencyClean
+   * exit AND on the OpenAI wire (requestMessages) as the last-line defense.
+   */
+  def repairToolPairs(messages: List[Message]): List[Message] =
+    val declared = scala.collection.mutable.HashSet.empty[String]
+    val paired = scala.collection.mutable.HashSet.empty[String]
+    messages.foreach { msg =>
+      msg.content.toOption.foreach { blocks =>
+        msg.role match
+          case MessageRole.Assistant =>
+            blocks.foreach {
+              case ContentBlock.ToolUse(id, _, _, _) if id.nonEmpty => declared += id
+              case _ => ()
+            }
+          case MessageRole.User =>
+            blocks.foreach {
+              case ContentBlock.ToolResult(id, _, _) if declared.contains(id) => paired += id
+              case _ => ()
+            }
+          case _ => ()
+      }
+    }
+    messages.flatMap { msg =>
+      msg.content match
+        case Right(blocks) =>
+          val filtered = blocks.filter {
+            case ContentBlock.ToolUse(id, _, _, _) => paired.contains(id)
+            case ContentBlock.ToolResult(id, _, _) => paired.contains(id)
+            case _ => true
+          }
+          if filtered.isEmpty && blocks.nonEmpty then Nil
+          else List(msg.copy(content = Right(filtered)))
+        case Left(_) => List(msg)
+    }
 
   private def hasToolResults(msg: Message): Boolean =
     msg.content match

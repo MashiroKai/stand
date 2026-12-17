@@ -6141,9 +6141,13 @@ object WebSocketRoutes:
     val before = hc.downField("before").as[Int].getOrElse(0)
     val after = hc.downField("after").as[Int].getOrElse(0)
     val emergency = hc.downField("emergency").as[Boolean].getOrElse(false)
+    // #5110：mode=pingpong 帧携模式键落盘（重放腿 restoreCompactCardRow 据此
+    // 抑制完成卡）；旧帧/普通帧无该键 ⇒ 落盘载荷逐字节不变。
+    val mode = hc.downField("mode").as[String].toOption.map(_.trim).filter(_.nonEmpty)
     val params = io.circe.Json
       .obj("before" -> before.asJson, "after" -> after.asJson)
       .deepMerge(if emergency then io.circe.Json.obj("emergency" -> io.circe.Json.True) else io.circe.Json.obj())
+      .deepMerge(mode.fold(io.circe.Json.obj())(m => io.circe.Json.obj("mode" -> m.asJson)))
     UiMessage.System(
       s"Context compacted: $before → $after messages",
       Some("chat.compacted"),
