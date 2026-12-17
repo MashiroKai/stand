@@ -2,6 +2,9 @@ import { setHtmlTree } from './dom.js';
 import { sanitizeMarkdownHtml, markTrustedMath } from './mdSanitize.js';
 import { renderUiCard } from './uicard.js';
 import { transformLinksAndPaths } from './linkLayer.js';
+// 对话可视化 P1-A（2026-12-17）：```diff / ```patch 围栏接入既有差异渲染单源
+// （diffRender.js：分类 / 行 HTML / 统计与审阅面同一套，禁第二套 diff 设计）。
+import { diffStats, renderDiffFenceBody } from './diffRender.js';
 // 链接形式图片（md-link-image 批，2026-12-16）：`[说明](https://…/x.png)` / 裸图片
 // URL → 内联图片（ChatGPT 式）；失败回退普通链接（mdImagePass 单一实现）。
 import { classifyImageLink, renderImageLinkMarkup } from './mdLinkImages.js';
@@ -885,7 +888,10 @@ const RE_MATH_INLINE_PAREN = /(^|[^\\])\\\(\s*(\S(?:[^\n]*?\S)?)\s*\\\)/g;
 // The <pre> wrap + close pair used to run as TWO whole-string replace passes.
 // They are disjoint (an opening tag can never be a `</pre>`), so ONE alternation
 // pass emits byte-identical output while scanning the HTML only once.
-const RE_PRE_TAG = /<pre[^>]*>|<\/pre>/g;
+// ` <pre>` 开标签 + 紧随的 `<code …>` 开标签一起匹配（P1-A）：工具条的 data-code-*
+// 元数据挂在 <code> 上，`<pre>` 本体保持裸标签（既有渲染等价断言仍成立）；包裹
+// pass 给已包裹的 code 开标签补 data-code-wrapped 标记，供外层嵌套管线跳过。
+const RE_PRE_TAG = /<pre([^>]*)>(<code([^>]*)>)?|<\/pre>/g;
 const RE_TABLE_TAG = /<table(?:\s[^>]*)?>|<\/table>/gi;
 const RE_VOICE_RESTORE = /VOICEBLOCK(\d+)END/g;
 // 2026-12-16 作者裁定（显示层兼容旧历史数据里的 `<report>` 块，不改写任何历史文件）：
@@ -1351,28 +1357,164 @@ function _decodeHumanEntities(s) {
 // 配对扫描，先包裹会把 `</code></pre>` 挤到新位置。
 const FENCE_HIGHLIGHT_MAX_CHARS = 20000;
 // marked v12 的围栏形状：`<pre><code class="language-<x>">正文</code></pre>`
-// （正文已 HTML 转义；mermaid.md 批的 RE_MERMAID_BLOCK 是同一形状的证据）。
-const RE_FENCE_BLOCK = /<pre><code class="language-([\w+#.-]+)"([^>]*)>([\s\S]*?)<\/code><\/pre>/g;
+// （裸围栏无 class；正文已 HTML 转义；mermaid.md 批的 RE_MERMAID_BLOCK 是同一
+// 形状的证据）。pre 侧属性一并捕获：`data-code-rendered` 标记内层递归渲染已经
+// 处理过的代码块（```human 卡内正文等），外层管线不得二次高亮/包裹。
+const RE_FENCE_BLOCK = /<pre([^>]*)><code([^>]*)>([\s\S]*?)<\/code><\/pre>/g;
+// 对话可视化 P1-A：显式 diff/patch 围栏走统一差异渲染（diffRender.js 单源）。
+const RE_DIFF_FENCE_LANGS = new Set(['diff', 'patch']);
 
-/** 给带语言标签的围栏补 hljs 着色。纯函数：不认识的语言 / 超长 / hljs 缺席 /
- *  无匹配 ⇒ 逐字节原样返回。 */
+/** 围栏语言标签（marked 写在 `<code class="language-x">` 上）；裸围栏 / 无 class
+ *  的 `<code>` 返回 ''。 */
+function _fenceLang(codeAttrs) {
+  const m = /\bclass="language-([^"\s]+)"/.exec(String(codeAttrs || ''));
+  return m ? _decodeHumanEntities(m[1]) : '';
+}
+
+/** 按行包一层 `<span class="nf-code-line">`（行号开关的纯 CSS 底座）。所有标签
+ *  配对与 `\n` 字符都保留 ⇒ textContent 逐字节不变（复制/源保真口径不受影响）；
+ *  hljs 跨行 token span 在行边界闭合、下一行按原开标签重开（属性不丢）。尾部
+ *  换行不额外开空行（末换行后才开新行会多出「幽灵行号」）。 */
+function _wrapCodeLines(html) {
+  const src = String(html ?? '');
+  const parts = [];
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt < 0) { parts.push({ tag: false, raw: src.slice(i) }); break; }
+    if (lt > i) parts.push({ tag: false, raw: src.slice(i, lt) });
+    const gt = src.indexOf('>', lt + 1);
+    if (gt < 0) { parts.push({ tag: false, raw: src.slice(lt) }); break; }
+    const raw = src.slice(lt, gt + 1);
+    const m = /^<(\/?)([a-zA-Z][\w-]*)/.exec(raw);
+    if (m) parts.push({ tag: true, raw, close: m[1] === '/', name: m[2].toLowerCase() });
+    else parts.push({ tag: false, raw });
+    i = gt + 1;
+  }
+  let lastNl = -1;
+  {
+    let pos = 0;
+    for (const p of parts) {
+      if (p.tag) continue;
+      const nl = p.raw.lastIndexOf('\n');
+      if (nl >= 0) lastNl = pos + nl;
+      pos += p.raw.length;
+    }
+  }
+  let out = '<span class="nf-code-line">';
+  const stack = [];
+  let textPos = 0;
+  for (const p of parts) {
+    if (p.tag) {
+      out += p.raw;
+      if (!p.close) {
+        stack.push({ name: p.name, open: p.raw });
+      } else {
+        for (let k = stack.length - 1; k >= 0; k--) {
+          if (stack[k].name === p.name) { stack.splice(k, 1); break; }
+        }
+      }
+      continue;
+    }
+    const chunk = p.raw;
+    let start = 0;
+    let nl;
+    while ((nl = chunk.indexOf('\n', start)) >= 0) {
+      out += chunk.slice(start, nl);
+      textPos += nl - start;
+      if (textPos < lastNl) {
+        for (let k = stack.length - 1; k >= 0; k--) out += '</' + stack[k].name + '>';
+        out += '</span>\n<span class="nf-code-line">';
+        for (const s of stack) out += s.open;
+      } else {
+        out += '\n';
+      }
+      textPos += 1;
+      start = nl + 1;
+    }
+    out += chunk.slice(start);
+    textPos += chunk.length - start;
+  }
+  for (let k = stack.length - 1; k >= 0; k--) out += '</' + stack[k].name + '>';
+  out += '</span>';
+  return out;
+}
+
+/** 代码块工具栏（对话可视化 P1-A）：语言标签常显 + 换行/行号开关 + 复制钮。
+ *  单一实现：普通代码围栏、裸围栏/原始 `<pre>`、diff/patch 卡片共用同一套壳。 */
+function _codeToolButtonHtml(tool, label) {
+  return '<button class="code-tool-btn" type="button" data-code-tool="' + tool
+    + '" aria-pressed="false" title="' + _attrEscape(label) + '">' + escapeHtml(label) + '</button>';
+}
+
+function _codeToolbarHtml(opts = {}) {
+  const kind = opts.kind || 'code';
+  const lang = opts.lang || '';
+  const label = lang || t('chat.codePlaintext');
+  const parts = ['<div class="code-block-toolbar">'];
+  parts.push('<span class="code-block-lang">' + escapeHtml(label) + '</span>');
+  if (opts.file) parts.push('<span class="code-block-file">· ' + escapeHtml(opts.file) + '</span>');
+  if (opts.overlong) parts.push('<span class="code-block-note">' + escapeHtml(t('chat.codeOverlong')) + '</span>');
+  if (opts.stats) {
+    parts.push('<span class="code-block-stats"><span class="nf-fc-added">+' + (Number(opts.stats.added) || 0)
+      + '</span> <span class="nf-fc-removed">−' + (Number(opts.stats.removed) || 0) + '</span></span>');
+  }
+  const actions = [];
+  if (kind !== 'diff') {
+    actions.push(_codeToolButtonHtml('wrap', t('chat.codeWrap')));
+    if (opts.lines !== false) actions.push(_codeToolButtonHtml('linenos', t('chat.codeLineNumbers')));
+  }
+  actions.push(_copyBlockButtonHtml());
+  parts.push('<div class="code-block-actions">' + actions.join('') + '</div>');
+  parts.push('</div>');
+  return parts.join('');
+}
+
+/** 围栏渲染 pass（对话可视化 P1-A 起同时负责三件事）：
+ *  ① ```diff / ```patch 围栏 → 统一差异卡片（diffRender.js 单源行渲染 + 统计）；
+ *  ② 已知语言围栏 → hljs 着色（不认识 / 超长 / hljs 缺席 ⇒ 原文保留，逐字节不丢）；
+ *  ③ 全部围栏补上工具条所需的 data 属性（语言 / 行号底座 / 超长注记），由后面的
+ *     `<pre>` 包裹 pass 统一长成 `.code-block-wrap > .code-block-toolbar + pre`。
+ *  语言标签 / 裸围栏 / 超长块都走同一条包装腿，保证流式冻结 HTML 自带工具条。 */
 function _highlightFencedCode(html) {
-  if (typeof hljs === 'undefined') return html;
+  const hljsOn = typeof hljs !== 'undefined';
   RE_FENCE_BLOCK.lastIndex = 0;
-  const out = html.replace(RE_FENCE_BLOCK, (m, lang, attrs, body) => {
+  const out = html.replace(RE_FENCE_BLOCK, (m, preAttrs, codeAttrs, body) => {
+    // 内层递归渲染（```human 卡正文等）已经处理并包裹过：外层管线原样放行，
+    // 否则会对已经高亮的 markup 二次转义。
+    if (/\bdata-code-rendered=/.test(preAttrs) || /\bdata-code-rendered=/.test(codeAttrs)) return m;
+    const lang = _fenceLang(codeAttrs);
+    const lower = lang.toLowerCase();
     // 实体解码（marked 转义过一次）→ hljs 自己再转义一次，双向可逆；
     // 不解码就高亮会把 `&lt;` 当字面量切词，token 边界全错。
     const src = _decodeHumanEntities(body);
-    if (src.length > FENCE_HIGHLIGHT_MAX_CHARS) return m;
-    let res;
-    try {
-      if (!hljs.getLanguage(lang)) return m;
-      res = hljs.highlight(src, { language: lang, ignoreIllegals: true });
-    } catch (e) {
-      return m; // 任何 hljs 异常都退回原文：渲染器永不抛（冷启动批⑤ 同款纪律）
+    if (RE_DIFF_FENCE_LANGS.has(lower) && src.trim()) {
+      const stats = diffStats(src);
+      const toolbar = _codeToolbarHtml({ kind: 'diff', lang: lower, file: stats.file, stats });
+      return '<div class="code-block-wrap" data-code-kind="diff" data-code-lang="' + _attrEscape(lower)
+        + '" data-code-copy="' + _attrEscape(src) + '">'
+        + toolbar + renderDiffFenceBody(src) + '</div>';
     }
-    if (!res || !res.value) return m;
-    return `<pre><code class="language-${lang} hljs"${attrs}>${res.value}</code></pre>`;
+    const known = hljsOn && !!lang && !!hljs.getLanguage(lang);
+    const overlong = known && src.length > FENCE_HIGHLIGHT_MAX_CHARS;
+    let inner = body;
+    let codeOutAttrs = codeAttrs;
+    if (known && !overlong) {
+      try {
+        const res = hljs.highlight(src, { language: lang, ignoreIllegals: true });
+        if (res && res.value) {
+          inner = res.value;
+          codeOutAttrs = codeAttrs.replace(/\bclass="([^"]*)"/, (cm, cls) => 'class="' + cls + ' hljs"');
+        }
+      } catch (e) {
+        /* 任何 hljs 异常都退回原文：渲染器永不抛（冷启动批⑤ 同款纪律） */
+      }
+    }
+    const wrapped = _wrapCodeLines(inner);
+    const codeOut = '<code' + codeOutAttrs + ' data-code-lang="' + _attrEscape(lang)
+      + '" data-code-kind="code" data-code-lines="1" data-code-rendered="1"'
+      + (overlong ? ' data-code-overlong="1"' : '') + '>';
+    return '<pre>' + codeOut + wrapped + '</code></pre>';
   });
   RE_FENCE_BLOCK.lastIndex = 0;
   return out;
@@ -1634,13 +1776,35 @@ function _renderMarkdownInternal(protected_, voiceBlocks, noHuman, msgTokens, sa
   // 此处剩下的围栏才是真正的代码。跑在复制按钮包裹之前（见 _highlightFencedCode
   // 的位置契约）。
   html = _highlightFencedCode(html);
-  // Wrap <pre> blocks with a copy button and close the wrapper in the SAME pass
-  // (修法 2: one whole-string scan instead of two). The alternation keeps the
-  // original per-tag output byte-for-byte: every `<pre…>` gets the wrap opener +
-  // button + the tag itself ($&), every `</pre>` becomes `</pre></div>`.
-  html = html.replace(RE_PRE_TAG, (tag) => {
-    if (tag === '</pre>') return '</pre></div>';
-    return '<div class="code-block-wrap">' + _copyBlockButtonHtml() + tag;
+  // Wrap <pre> blocks with the always-visible code toolbar (对话可视化 P1-A：
+  // 语言标签 + 换行/行号开关 + 复制钮) and close the wrapper in the SAME pass
+  // (one whole-string scan). `<pre>` 的 data-code-* 元数据挂在紧随的 `<code>`
+  // 开标签上（原始 `<pre>` 无 data ⇒ 纯文本标签）；已由内层递归渲染包裹过的
+  // `<code data-code-wrapped="1">` 原样跳过（连同它的 `</pre>`，否则多一个 `</div>`）。
+  let preSkipDepth = 0;
+  html = html.replace(RE_PRE_TAG, (match, preAttrs, codeOpen, codeAttrs) => {
+    if (match === '</pre>') {
+      if (preSkipDepth > 0) { preSkipDepth -= 1; return match; }
+      return '</pre></div>';
+    }
+    const pa = preAttrs || '';
+    const ca = codeAttrs || '';
+    if (/\bdata-code-wrapped="1"/.test(pa) || /\bdata-code-wrapped="1"/.test(ca)) {
+      preSkipDepth += 1;
+      return match;
+    }
+    const langM = /\bdata-code-lang="([^"]*)"/.exec(ca || pa);
+    const lang = langM ? _decodeHumanEntities(langM[1]) : '';
+    const overlong = /\bdata-code-overlong="1"/.test(ca || pa);
+    const isCode = /\bdata-code-kind="code"/.test(ca || pa);
+    const kind = isCode ? 'code' : 'pre';
+    const toolbar = _codeToolbarHtml({ kind, lang, overlong, lines: isCode });
+    const markedCodeOpen = codeOpen
+      ? codeOpen.slice(0, -1) + ' data-code-wrapped="1">'
+      : '';
+    const langAttr = lang ? ' data-code-lang="' + _attrEscape(lang) + '"' : '';
+    return '<div class="code-block-wrap" data-code-kind="' + kind + '"' + langAttr + '>' + toolbar
+      + '<pre' + pa + '>' + markedCodeOpen;
   });
   // Wrap every rendered <table> in .md-table-block > .md-table-wrap so wide tables
   // scroll horizontally inside their own box while the copy button stays anchored
@@ -3777,13 +3941,15 @@ export function extractTableClipboardData(table) {
 window.copyCode = function(btn) {
   const wrap = btn.closest('.code-block-wrap');
   const pre = wrap && wrap.querySelector('pre');
-  const code = pre ? pre.textContent : '';
+  // diff 卡片没有 <pre>：精确源码放在 data-code-copy（含原始换行）；普通代码块仍取
+  // pre.textContent（行号/行包裹都是 CSS/伪元素，不进 textContent）。
+  const code = (wrap && wrap.dataset && wrap.dataset.codeCopy) || (pre ? pre.textContent : '');
   if (!code) return;
   copyToClipboard(code).then((ok) => {
     if (!ok) {
       console.error('[chat] Code copy failed: clipboard API 与 execCommand 回退均未成功');
       markCopyFailed(btn); // R4：失败可见兜底（与 createMsgCopyButton 同源；🔴 不用 toast）
-      _selectElementContents(pre);
+      _selectElementContents(pre || wrap);
       return;
     }
     _flashBlockCopySuccess(btn);
@@ -3839,7 +4005,21 @@ window.copyTable = function(btn) {
 // 切冒泡拦截；closest 闸仅认 .code-block-wrap 与 .md-table-block 内的 .code-copy-btn，
 // 行为面零扩散。（bgTaskOutputPopup 等自带直连监听的面不受影响，多点一次为幂等重写。）
 document.addEventListener('click', (event) => {
-  const button = event.target instanceof Element && event.target.closest('.code-copy-btn');
+  const target = event.target instanceof Element ? event.target : null;
+  // 对话可视化 P1-A：代码工具条开关（换行 / 行号）——纯类名切换，不重建 DOM
+  // （流式冻结块与逐帧渲染下的节点引用都保持稳定）。捕获相，先于面板冒泡拦截。
+  const tool = target && target.closest('[data-code-tool]');
+  if (tool instanceof HTMLElement) {
+    const wrap = tool.closest('.code-block-wrap');
+    if (!wrap) return;
+    const which = tool.dataset.codeTool;
+    const cls = which === 'wrap' ? 'nf-code-wrap' : which === 'linenos' ? 'nf-code-linenos' : '';
+    if (!cls) return;
+    const on = wrap.classList.toggle(cls);
+    tool.setAttribute('aria-pressed', on ? 'true' : 'false');
+    return;
+  }
+  const button = target && target.closest('.code-copy-btn');
   if (!(button instanceof HTMLElement)) return;
   const host = button.closest('.code-block-wrap, .md-table-block');
   if (!host) return;

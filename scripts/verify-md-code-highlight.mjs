@@ -85,7 +85,9 @@ async function main() {
           text: code ? code.textContent : null,
           tokenSpans: code ? code.querySelectorAll('[class*="hljs-"]').length : 0,
           wrapped: !!wrap,
-          copyBtn: !!(pre.parentElement && pre.parentElement.querySelector(':scope > .code-copy-btn')),
+          // 对话可视化 P1-A：复制钮移入 .code-block-toolbar > .code-block-actions，
+          // 判据改为「包裹层 `.code-block-wrap` 内仍有 .code-copy-btn」（仍在同一 pre 块内）。
+          copyBtn: !!(pre.parentElement && pre.parentElement.querySelector('.code-copy-btn')),
         };
       });
       return {

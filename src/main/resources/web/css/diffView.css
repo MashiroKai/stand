@@ -31,8 +31,9 @@
      `--status-success-icon` / `--color-danger` / `--color-info` 推出）；
    · 形 = `--ds-border-width` / `--ds-radius-*` / `--ds-row-*` / `--ds-font-*` /
      `--ds-fs-*` / `--ds-lh-*` 档；
-   · 增删行表达与共享组件面（js/diffView）同一读法：块底 tint + 左缘 2px 语义条，
+   · 增删行表达与共享组件面（js/diffView）同一读法：块底 tint + 行首 +/− 前缀，
      正文仍用 `--nf-dv-fg`（对比度由令牌保证，不再用语义色当正文色）。
+     （左缘 2px 语义条已按作者 2026-12-17 裁定去掉。）
    零新增样式族：本段只消费既有令牌。 */
 
 /* One file entry (details/summary = click to expand the diff) */
@@ -156,14 +157,12 @@
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   background: var(--nf-dv-add-bg);
-  box-shadow: inset 2px 0 0 var(--nf-dv-accept-fg);
   color: var(--nf-dv-fg);
 }
 .nf-diff-del {
   /* 全面圆角批 2026-11-22（作者令「得全面圆角」· 规范 §2.6）：画框面圆角标准档。 */
   border-radius: var(--ds-radius-chip);
   background: var(--nf-dv-del-bg);
-  box-shadow: inset 2px 0 0 var(--nf-dv-reject-fg);
   color: var(--nf-dv-fg);
 }
 .nf-diff-ctx {
@@ -179,6 +178,27 @@
 .nf-diff-meta {
   color: var(--color-text-muted);
   font-style: italic;
+}
+
+/* ```diff / ```patch 围栏卡片（对话可视化 P1-A，2026-12-17）：外壳复用
+   .code-block-toolbar（chat.css）+ 既有 .nf-diff* 行渲染单源；此处只补卡片边框/
+   圆角/底色，零新色值（--nf-dv-* / 既有语义 token 单源）。 */
+.code-block-wrap[data-code-kind="diff"] {
+  min-width: 0;
+  max-width: 100%;
+  margin: var(--ds-space-1h) 0;
+  border: var(--ds-border-width) solid var(--color-border);
+  border-radius: var(--ds-radius-input);
+  background: var(--nf-dv-bg);
+}
+.code-block-wrap[data-code-kind="diff"] > .code-block-toolbar {
+  border: 0;
+  border-bottom: var(--ds-border-width) solid var(--color-border);
+  border-radius: var(--ds-radius-input) var(--ds-radius-input) 0 0;
+  background: transparent;
+}
+.code-block-wrap[data-code-kind="diff"] .nf-diff-body {
+  border-radius: 0 0 var(--ds-radius-input) var(--ds-radius-input);
 }
 
 /* ── Canvas diff reader (diffCanvas.js tab, type 'filechanges') ────────────
