@@ -696,6 +696,11 @@ Delivery follows recipient state (there is no delivery parameter to set):
     else if deliveryTombstone == "queue" then IO.pure(Left(ToolError(deliveryQueueRetiredMessage(address))))
     // task 墓碑闸：任何非空 `task=` 显式拒绝（先于 chainId 校验与一切路由/投递）。
     else if taskTombstone.isDefined then IO.pure(Left(taskParamUnsupportedError(taskTombstone.get)))
+    // #5271 裁定 A（地址种类检查最先）：`project:` 对一切角色都不是 Mail 目标 —— 地址
+    // 种类拒绝先于 chainId / 图片参数校验（确定性错误优先于附件面报错）；路由层
+    // `layeredRoute` 的同款 project 分支保留作为兜底。参数墓碑闸（device/delivery/task）
+    // 仍保持在更前（旧参数显式拒绝口径不变）。
+    else if address.startsWith(ProjectPrefix) then IO.pure(Left(projectTriggerUnsupportedError(address)))
     else
       // B2-x：chainId 只校验不落库（零链级账本）——校验在一切投递副作用之前。
       validateChainId(chainIdRaw, ctx).flatMap {
