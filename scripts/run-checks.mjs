@@ -596,7 +596,6 @@ export const CHECKS = [
     // dispatcher 重设计 P1「放开原语可见性」外壳闸（2026-11-19）：只断言复用面
     // 五个成员恰好放宽为 `private[core]` + 本节点零新读者（行为件另派）。
     ['subagent-primitive-visibility', 'check-subagent-primitive-visibility'],
-    ['node-stuck-notify', 'check-node-stuck-notify'],
     // boot 复活只留手动腿（作者令 2026-11-19 10:39「boot 还是手动吧」；延续
     // 2026-11-06 20:36「不自动恢复、不通知」令）：四个 boot 调用点必须读
     // Defaults.RestartRecoveryManual（缺省手动），不得写死 manual 字面量；收殓腿

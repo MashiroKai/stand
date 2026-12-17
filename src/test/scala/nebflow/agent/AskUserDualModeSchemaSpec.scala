@@ -35,10 +35,9 @@ class AskUserDualModeSchemaSpec extends FunSuite:
     def face(
       defn: AgentDef,
       depth: Int = 0,
-      flowNodeSession: Boolean = false,
       tempSession: Boolean = false
     ): List[ToolDefinition] =
-      buildToolList(defn, depth, flowNodeSession = flowNodeSession, tempSession = tempSession).getOrElse(Nil)
+      buildToolList(defn, depth, tempSession = tempSession).getOrElse(Nil)
 
   private def defNamed(name: String, tools: List[String] = Nil): AgentDef =
     AgentDef(name = name, description = "", tools = tools)
@@ -76,9 +75,9 @@ class AskUserDualModeSchemaSpec extends FunSuite:
   // 的身份上，强度不降；executor 面新增「AUQ 缺席 + AskHost 在位」限根钉。
   private val executorName = nebflow.core.entity.BuiltinAgents.ExecutorName
   private val rootFace = CoreProbe.face(defNamed("Nebula"), depth = 0)
-  private val executorNodeFace = CoreProbe.face(defNamed(executorName), depth = 1, flowNodeSession = true)
+  private val executorNodeFace = CoreProbe.face(defNamed(executorName), depth = 1)
   private val executorPlainFace = CoreProbe.face(defNamed(executorName), depth = 1)
-  private val nebulaNamedNodeFace = CoreProbe.face(defNamed("Nebula"), depth = 1, flowNodeSession = true)
+  private val nebulaNamedNodeFace = CoreProbe.face(defNamed("Nebula"), depth = 1)
 
   // 仍持 AskUserQuestion 的身份横断面（root 判据 = 名 ∧ depth，按名成员资格）
   private val askHoldingFaces = List(
@@ -210,7 +209,7 @@ class AskUserDualModeSchemaSpec extends FunSuite:
   }
 
   test("变异②钉子: NodeDef.agent=\"Nebula\" 的 depth=1 节点会话拿【基础】变体") {
-    val face = CoreProbe.face(defNamed("Nebula"), depth = 1, flowNodeSession = true)
+    val face = CoreProbe.face(defNamed("Nebula"), depth = 1)
     val td = askOf(face) // 成员资格按名判 ⇒ 该形态照样持卡
     assert(modeOf(td).isEmpty, "depth=1 的 Nebula 节点会话拿到了 root 变体 —— 谓词丢了 depth 分量（静默放行）")
     assertEquals(td, baseline)

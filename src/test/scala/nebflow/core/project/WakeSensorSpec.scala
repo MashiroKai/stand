@@ -191,32 +191,7 @@ class WakeSensorSpec extends CatsEffectSuite:
     assertEquals(await(BootDispatcherWake.bootShutdownCause(pd, "boot-9")), None)
   }
 
-  test("E4 annotateShutdownCause：零残留零条目；有残留无 marker ⇒ unclean；有残留有 marker ⇒ graceful") {
-    val pd = pdOf("pa")
-    val marker = BootDispatcherWake.markerPath(pd)
-    // (a) 零残留 ⇒ 零写
-    await(ProjectCrashRecovery.annotateShutdownCause(pd, 0, 100L))
-    assertEquals(os.exists(marker), false)
-    // (b) 有残留无 marker ⇒ unclean
-    await(ProjectCrashRecovery.annotateShutdownCause(pd, 2, 200L))
-    val rows1 = readEntries(marker)
-    assertEquals(rows1.count(_.kind == BootDispatcherWake.KindUnclean), 1)
-    assertEquals(rows1.count(_.kind == BootDispatcherWake.KindGraceful), 0)
-    assertEquals(rows1.head.nodes, 2)
-    // (c) 有残留有 marker ⇒ graceful（append-only：unclean 行仍在）
-    os.makeDir.all(BootDispatcherWake.shutdownMarkerPath / os.up)
-    os.write.over(
-      BootDispatcherWake.shutdownMarkerPath,
-      BootDispatcherWake
-        .ShutdownMarker(v = 1, kind = "graceful", at = 42L, bootId = "b0", cause = "SIGINT")
-        .asJson
-        .noSpaces
-    )
-    await(ProjectCrashRecovery.annotateShutdownCause(pd, 1, 300L))
-    val rows2 = readEntries(marker)
-    assertEquals(rows2.count(_.kind == BootDispatcherWake.KindUnclean), 1)
-    assertEquals(rows2.count(_.kind == BootDispatcherWake.KindGraceful), 1)
-  }
+  // E4 annotateShutdownCause 用例随节点引擎/ProjectCrashRecovery 退役删除。
 
   // ── kill-switch launch 闸 ───────────────────────────────────────────────────
 

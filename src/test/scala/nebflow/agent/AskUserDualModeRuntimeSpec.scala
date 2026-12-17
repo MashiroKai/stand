@@ -554,7 +554,7 @@ class AskUserDualModeRuntimeSpec extends CatsEffectSuite:
         sharedResources = Some(resources),
         toolCallId = "askhost-call-1"
       )
-      groupedContext = context.copy(projectName = Some("project"), flowChainId = Some("chain"))
+      groupedContext = context.copy(projectName = Some("project"))
       fiber <- AskHostTool
         .call(
           JsonObject("question" -> "Choose a safe option".asJson),

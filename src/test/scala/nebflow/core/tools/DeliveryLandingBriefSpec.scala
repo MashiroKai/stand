@@ -1,7 +1,6 @@
 package nebflow.core.tools
 
 import munit.FunSuite
-import nebflow.core.project.NodeEngine
 import nebflow.prompts.PromptCatalog
 import nebflow.shared.Defaults
 
@@ -56,22 +55,6 @@ class DeliveryLandingBriefSpec extends FunSuite:
       finishLineAt >= 0 && finishRuleAt > finishLineAt && waitingRuleAt > finishRuleAt &&
         landAt > waitingRuleAt && pluginAt > landAt && taskAt > pluginAt,
       s"section order: $brief"
-    )
-  }
-
-  test("节点脚注同源注入：携带落点行，endsWith(ProtocolFootnote) 身份保持") {
-    val plain = NodeEngine.protocolFootnoteFor(None)
-    assert(plain.contains(line), "node footnote must carry the landing line")
-    assert(
-      plain.indexOf(line) > plain.indexOf(Defaults.PluginDiscoveryLine),
-      "landing line sits after the plugin discovery line"
-    )
-    assert(plain.endsWith(NodeEngine.ProtocolFootnote), "identity pin intact")
-    val verifier = NodeEngine.protocolFootnoteFor(Some("verifier"))
-    assert(verifier.contains(line), "verifier footnote carries it too")
-    assert(
-      verifier.endsWith(NodeEngine.ProtocolFootnote + "\n" + NodeEngine.VerifierVerdictFootnote),
-      "verifier appendix unchanged"
     )
   }
 

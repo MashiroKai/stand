@@ -4,7 +4,7 @@ import cats.effect.{Deferred, IO, Ref}
 import cats.syntax.all.*
 import munit.CatsEffectSuite
 import nebflow.agent.{AgentLibrary, SharedResources}
-import nebflow.core.project.{FlowMapStore, NodeDef, NodeLifecycle, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
+import nebflow.core.project.{ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.tools.BgTaskRegistry
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.{LlmInterface, ModelCandidate}
@@ -350,22 +350,12 @@ class HotRestartSpec extends CatsEffectSuite:
     yield ()
   }
 
-  test("quiesceReport F1: registered project with Running node → busy with node name") {
+  test("quiesceReport F1 (retired): registered project has no node domain → idle") {
     val ws = tempRoot / "ws-f1"
     for
       _ <- IO(os.makeDir.all(ws))
       shutdownD <- Deferred[IO, Unit]
       res <- mkResources(shutdownD)
-      store <- FlowMapStore.open("hot-restart-f1", ws.toString)
-      _ <- store.mutate { s =>
-        s.copy(nodes =
-          s.nodes.updated(
-            "n-run",
-            NodeDef(id = "n-run", name = "runner", agent = "x", createdAt = System.currentTimeMillis())
-              .copy(status = NodeLifecycle.Running)
-          )
-        )
-      }
       rt = ProjectRuntime(
         ProjectDef(
           name = "hot-restart-f1",
@@ -373,8 +363,6 @@ class HotRestartSpec extends CatsEffectSuite:
           agentFile = (ws / "AGENTS.md").toString,
           createdAt = System.currentTimeMillis()
         ),
-        store,
-        null,
         null,
         null,
         None
@@ -382,8 +370,8 @@ class HotRestartSpec extends CatsEffectSuite:
       _ <- ProjectRuntimeRegistry.register(rt)
       hr = new HotRestart(res, res, res.sessionStore, res.gatewayShutdown, 8080, "0.0.0.0", _ => IO.unit, tinyTiming)
       q <- hr.quiesceReport
-      _ = assert(!q.isIdle, s"F1 running node must be busy: ${q.detail}")
-      _ = assert(q.runningNodes.exists(_.contains("hot-restart-f1/runner")), q.runningNodes.toString)
+      _ = assert(q.isIdle, s"F1 node domain retired: registered project must not block: ${q.detail}")
+      _ = assert(q.runningNodes.isEmpty, q.runningNodes.toString)
     yield ()
     end for
   }

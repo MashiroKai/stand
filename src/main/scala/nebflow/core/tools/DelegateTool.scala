@@ -1461,10 +1461,10 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     // kernel/未判定：spawn 时对整 brief 一次分配（现状逐字）；
     // dispatcher：本体零插件——跳过 allocatePreparation，审计行记
     // allocation=dispatcher-off（Inert 族新词：模式性豁免，非故障）。
-    val pluginLeg: IO[Either[String, (NodeEngine.PluginPreparation, PluginInjection.AllocatedSet)]] =
+    val pluginLeg: IO[Either[String, (PluginInjection.PluginPreparation, PluginInjection.AllocatedSet)]] =
       if isDispatcher then
         modeAudit.as(
-          Right(NodeEngine.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
+          Right(PluginInjection.PluginPreparation.empty -> PluginInjection.AllocatedSet(Nil, "dispatcher-off"))
         )
       else modeAudit *> PluginInjection.allocatePreparation(subject = subagentId, taskText = task, project = project)
 
@@ -1538,7 +1538,7 @@ No queueing: if the device goes offline mid-run the result will NOT arrive — r
     safetyMode: String,
     resolvedRoot: String,
     subagentId: String,
-    preparation: nebflow.core.project.NodeEngine.PluginPreparation,
+    preparation: nebflow.core.project.PluginInjection.PluginPreparation,
     allocated: nebflow.core.project.PluginInjection.AllocatedSet,
     delegatedBy: Option[String] = None,
     /** 跨设备批（2026-10-25）：会话默认设备上下文（设备项目 delegate）。None = 本机。 */

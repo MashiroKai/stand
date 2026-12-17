@@ -119,7 +119,6 @@ object TaskListHistory:
   /** system 事件不走本函数（由工具内建写入点直接传 `TaskListActor.System`）。 */
   def actorOf(ctx: ToolContext): String =
     if ctx.isDispatcher then TaskListActor.Dispatcher
-    else if ctx.flowNodeId.exists(_.trim.nonEmpty) then TaskListActor.Node
     else
       ctx.agentDef
         .map(_.name.trim.toLowerCase)

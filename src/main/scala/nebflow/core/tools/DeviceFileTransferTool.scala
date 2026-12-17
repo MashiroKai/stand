@@ -564,7 +564,7 @@ status/cancel take `transferId` only. Wait for the tool result — the JSON rece
         system = ctx.actorSystem,
         registry = ctx.sharedResources.map(_.agentRegistry),
         projectName = ctx.projectName,
-        flowNodeId = ctx.flowNodeId,
+        flowNodeId = None,
         jobId = jobId,
         source = "background-task",
         eventType = eventType,

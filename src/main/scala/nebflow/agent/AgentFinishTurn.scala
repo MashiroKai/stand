@@ -67,7 +67,6 @@ private[agent] object AgentFinishTurn:
         depth,
         parentRef,
         state.sessionId,
-        state.isFlowNode,
         tempSession = BotIdentityResolver.isTempSessionMeta(metaOpt),
         askSession = nebflow.core.ask.AskSessions.isAskSession(state.sessionId),
         botSession = BotIdentityResolver.isBotSession(metaOpt)

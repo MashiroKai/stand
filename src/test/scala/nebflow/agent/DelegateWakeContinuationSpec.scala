@@ -16,12 +16,11 @@ import munit.FunSuite
  */
 class DelegateWakeContinuationSpec extends FunSuite:
 
-  private val nodeId = s"${nebflow.core.project.NodeEngine.SessionPrefix}abc123"
+  private val nodeId = "node-abc123"
 
   test("delegate × background-task = true（本例根因修复腿）") {
     assert(
       AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-nebflow-52308ee4"),
         eventSource = "background-task",
         isDelegateSession = true
@@ -29,10 +28,9 @@ class DelegateWakeContinuationSpec extends FunSuite:
     )
   }
 
-  test("node- 项目节点腿（既有行为）保持 true") {
+  test("node- 项目节点腿已随节点引擎退役 = false") {
     assert(
-      AgentIdle.wakeContinuationApplies(
-        isFlowNode = true,
+      !AgentIdle.wakeContinuationApplies(
         sessionId = Some(nodeId),
         eventSource = "background-task",
         isDelegateSession = false
@@ -43,7 +41,6 @@ class DelegateWakeContinuationSpec extends FunSuite:
   test("delegate × 非 bg-task 事件源（mail/schedule）= false") {
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-nebflow-52308ee4"),
         eventSource = "mail",
         isDelegateSession = true
@@ -51,7 +48,6 @@ class DelegateWakeContinuationSpec extends FunSuite:
     )
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("delegate-nebflow-52308ee4"),
         eventSource = "schedule",
         isDelegateSession = true
@@ -62,7 +58,6 @@ class DelegateWakeContinuationSpec extends FunSuite:
   test("非 delegate 会话 / subtask / 无会话 = false") {
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some("subtask-nebflow-abc"),
         eventSource = "background-task",
         isDelegateSession = false
@@ -70,7 +65,6 @@ class DelegateWakeContinuationSpec extends FunSuite:
     )
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = None,
         eventSource = "background-task",
         isDelegateSession = false
@@ -78,10 +72,9 @@ class DelegateWakeContinuationSpec extends FunSuite:
     )
   }
 
-  test("node- 判据缺 isFlowNode = false（身份双判据不松劲）") {
+  test("node- 会话非 delegate = false（身份判据不松劲）") {
     assert(
       !AgentIdle.wakeContinuationApplies(
-        isFlowNode = false,
         sessionId = Some(nodeId),
         eventSource = "background-task",
         isDelegateSession = false
