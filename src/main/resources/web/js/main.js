@@ -137,6 +137,7 @@ import {
   deleteSession, formatSessionTime, setSessionAttention,
   persistUnread, createNewFolder, getCurrentFolderId,
   resetChatForActiveSession,
+  clearDeviceSwitchLoading,
   computeAgentStates,
   openSettingsPanel
 } from './sidebar.js';
@@ -2474,6 +2475,8 @@ onMessage('nf-cache-invalidate', (msg) => {
 let restoredSessionId = null;
 onMessage('sessionList', (msg, view) => {
   state.initialSessionListReceived = true;
+  // #5156：目标设备的会话清单落地 ⇒ 撤掉切换加载态（sidebar.js resetConsoleForDeviceSwitch）。
+  clearDeviceSwitchLoading();
   // Build sessionAgentMap from ALL sessions
   const allSessions = msg.sessions || [];
   const allFolders = msg.folders || [];
@@ -4049,6 +4052,9 @@ onMessage('toolsList', (msg) => {
   if (msg.tools) state.availableTools = msg.tools;
 });
 onMessage('configData', (msg, view) => {
+  // #5156：目标设备的 configData 落地（设备帧闸只放行可信来源帧）⇒ 切换已接入目标源，
+  // 撤掉切换加载态（随后的 sessionList 会画出新设备会话清单）。
+  clearDeviceSwitchLoading();
   // 入场加载卡（接管/入场同族批 2026-11-01 作者令③）：「同步数据」项的真实完成
   // 信号——首帧 configData 落地即数据面就位（揭幕随后同步发生，露出的是已
   // 渲染完的壳）。迟到帧（重连/配置更新）经门脚本 revealed 旗标零副作用。

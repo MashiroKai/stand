@@ -52,7 +52,7 @@ import state from './state.js';
 import { onMessage, onReconnect, onDisconnect, sendWs } from './ws.js';
 // 在途请求设备守卫（2026-12-13 设备切换稳定性批）：切设备瞬间发出的 HTTP 请求带的是
 // 旧设备的 `X-Neblink-Device-Id`，响应回来时渲染面已是新作用域 ⇒ 过期响应必须丢弃。
-import { getDeviceScopeEpoch, isDeviceScopeCurrent } from './deviceScope.js';
+import { getDeviceScopeEpoch, isDeviceScopeCurrent, onDeviceSwitch } from './deviceScope.js';
 import { scheduleSessionPrefetch } from './chat/sessionPrefetch.js';
 // P12 阶段 2：conv ↔ ChatView 一等公民 + chat.js 渲染栈单一实现。
 import { syncFmViews, mountFmChatView, unmountFmChatView } from './messages/fmChatBridge.js';
@@ -65,7 +65,7 @@ import { messageRow, recomposeRow } from './chat/messageRow.js';
 // 由实测供给，不再用 CSS 常量（单源 = js/mobile/bottomChrome.js）。
 import { watchComposerFootprint } from './mobile/bottomChrome.js';
 import { getNeblinkState, onNeblinkStatus, presenceBadgeHTML, platformDisplay } from './neblink.js';
-import { setActivityBadge, openLoginModal, onStatusTick } from './activityBar.js';
+import { setActivityBadge, onStatusTick } from './activityBar.js';
 import { key } from './branding.js';
 // ⑨ 缓存与增量（方案 §2.3 B+E）：L2 持久层 = fmMessageCache.js（唯一属主，
 // 键/上限/账号分区都在那边）；本模块只消费 + 负责 L1（内存会话列表）新鲜度。
@@ -110,7 +110,7 @@ import { createUiCloseButton } from './uiKit.js';
 import { saveFileBlob, notifyLanding } from './downloadSave.js';
 // ⑥ 信任好友封存（作者裁定 2026-09-12）：静态常量，非配置读取、不过 latch。
 // bot/临时会话行的发布隐藏判据（bot-release-hide 批，见 featureFlags.js:botEnabled）。
-import { TRUST_SEALED, botEnabled } from './featureFlags.js';
+import { TRUST_SEALED, botEnabled, friendsEnabled } from './featureFlags.js';
 // 认知二期产品批②角标可行动判据（设计稿 §5 P6）：messages 徽标只报「需要
 // 作者行动」的量（待批准 + 待销账/待处置 + 未读回执），纯未读消息不上徽标
 // （新鲜度 ≠ 可行动量，闭合相关性判据）。
@@ -849,6 +849,8 @@ const BOT_SYNC_TIMEOUT_MS = 1500;
 const SESSION_PREVIEW_FETCH_TIMEOUT_MS = 10000;
 const SESSION_PREVIEW_RETRY_DELAYS_MS = [1500, 3000, 6000];
 let initialListSyncPending = false;
+/** #5156 设备切换后的列表加载态（目标设备会话列表取数在途/待重连）。 */
+let deviceSwitchListPending = false;
 /** @type {Promise<boolean>|null} */
 let previewSyncInFlight = null;
 let sessionPreviewRetryCount = 0;
@@ -1033,7 +1035,13 @@ async function refreshSessionPreviews({ resetRetry = false } = {}) {
  *   · `'force'`（首次装载 / 好友域变更 / reconnect / 未知会话）——会话 + 好友
  *     并行取（2 次往返，与今天一致）。 */
 async function refreshConversations({ friends = 'reuse' } = {}) {
-  if (!loggedIn()) { conversations = []; friendsCache = []; friendsFetchedAt = 0; syncFmViews(conversations); renderList(); return; }
+  if (!loggedIn()) {
+    conversations = []; friendsCache = []; friendsFetchedAt = 0;
+    initialListSyncPending = false; deviceSwitchListPending = false;
+    syncFmViews(conversations); renderList(); return;
+  }
+  // #5156：作用域纪元守卫——切设备后在途的旧设备会话列表响应必须丢弃。
+  const refreshEpoch = getDeviceScopeEpoch();
   // sessperf Phase B（2026-09-20）：面板首帧来源 = 本地层名册快照（**同步、零
   // await、零网络**）；下面的网络腿降为**增量核对**（卡 §4②「签名相同 ⇒ 零网络、
   // 零 DOM 操作」的落点见函数尾）。本地层不可用 / 无快照 ⇒ 与改前逐字同行为。
@@ -1074,6 +1082,8 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       refreshGroups(),
       botSyncPromise,
     ]);
+    // 切设备后落地：整份丢弃（不覆盖新作用域列表，不落错误态，不清新作用域 pending）。
+    if (!isDeviceScopeCurrent(refreshEpoch)) return;
     // 失败态与成功态**互斥落位**：成功一次即清零（错误态不得粘滞到下次成功）。
     convListError = convRes.err ? api.errKind(convRes.err) : null;
     // 同步状态与行同拍落位：取数失败 ⇒ 状态归 null（失败本身已由错误态承载，
@@ -1144,8 +1154,12 @@ async function refreshConversations({ friends = 'reuse' } = {}) {
       if (grp && Array.isArray(grp.groups)) writeRoster('groups', grp.groups);
     }
   } catch { /* keep last known（末级兜底；会话列表腿的失败已在上面的 convListError 落位） */ } finally {
-    initialListSyncPending = false;
+    if (isDeviceScopeCurrent(refreshEpoch)) {
+      initialListSyncPending = false;
+      deviceSwitchListPending = false;
+    }
   }
+  if (!isDeviceScopeCurrent(refreshEpoch)) return;
   // 签名相同 ⇒ **零 DOM 操作**（卡 §4②）：内容没变时不做 innerHTML 全量重建
   // （重建会把每行头像 `<img>` 全部销毁重造，正是「每次进面板都闪一下」的机制）。
   renderListIfChanged();
@@ -1224,6 +1238,8 @@ function rosterSignature(list) {
   parts.push(`open:${openConvId || ''}`);
   parts.push(`activeDraft:${getActiveDraftKey()}`);
   parts.push(`err:${convListError || ''}`);
+  // #5156：加载态是渲染输入（切换/冷启动加载中 ⇄ 列表/空态/错误态翻转必须重建 DOM）。
+  parts.push(`loading:${(initialListSyncPending || deviceSwitchListPending) && !conversations.length ? 1 : 0}`);
   // 同步状态同样是渲染输入（本地优先批 2026-12-14）：离线提示出场/退场而行长一个
   // 没变时，若不进签名就会被零 DOM 闸跳过 ⇒ 提示永远画不出来（与 `err:` 同族）。
   parts.push(`sync:${syncState()}`);
@@ -2126,6 +2142,22 @@ function renderListInner() {
     });
     errBox.appendChild(retry);
     box.appendChild(errBox);
+    renderedListSig = sig;
+    return;
+  }
+  // #5156：冷启动 / 设备切换当口 ⇒ 明确加载态（不再是空白或误报「暂无会话」）。
+  if ((initialListSyncPending || deviceSwitchListPending) && !conversations.length && !botTempSessions.length) {
+    setHtmlTree(box, '');
+    const load = el('div', 'fm-empty fm-list-loading');
+    load.dataset.listLoading = '1';
+    const spin = el('div', 'fm-list-spinner');
+    spin.setAttribute('aria-hidden', 'true');
+    load.appendChild(spin);
+    load.appendChild(el('div', 'fm-list-loading-text', t('messages.loading')));
+    const retry = el('button', 'glass-control fm-list-retry', t('messages.retry'));
+    retry.addEventListener('click', () => { void refreshConversations({ friends: 'force' }); });
+    load.appendChild(retry);
+    box.appendChild(load);
     renderedListSig = sig;
     return;
   }
@@ -8681,7 +8713,16 @@ export function initMessages() {
   // 非手势的 window.open 在微信内置浏览器触发「attempting to open a pop-up」
   // 系统弹窗且每次 401 重试都再弹一遍（弹窗循环根因）。登录卡页面内单飞：
   // 卡内「重新打开登录页面」键才是真手势的唯一点开入口。
-  window.addEventListener('fm-auth-required', () => { openLoginModal({ auto: true, deferPopup: true }); });
+  // #5156：自动链只走 officialSite 隔离闸（enrollIsolated === false 才跳官网）——
+  // 旧形态经 openLoginModal → openOfficialProfile(explicit:true) 绕过隔离闸无条件
+  // 跳官网；isolated / 旧网关 / status 不可达 ⇒ 留在控制台落失效卡（可点重登键）。
+  window.addEventListener('fm-auth-required', () => {
+    import('./officialSite.js')
+      .then((m) => (m && typeof m.jumpOfficialProfile === 'function'
+        ? m.jumpOfficialProfile(getNeblinkState())
+        : false))
+      .catch(() => {});
+  });
   window.addEventListener('fm-network-error', () => { window.__showToast?.(t('messages.networkError'), 'error'); });
   // 群域变更（建群/退群/解散/踢人/邀请响应/可用性翻面）：群列表重取；建群成功
   // 带 openConversationId ⇒ 列表就绪后直接开群窗（新群必在服务端返回里）。
@@ -8746,6 +8787,48 @@ export function initMessages() {
     if (botEnabled()) void ensureBotsLoaded({ emitUpdate: true }).catch(() => {});
   }
 }
+
+/**
+ * #5156 手机端首次进入消息页空白：configData 迟到 / WS 卡住时消息模块从未 init，
+ * `#fm-conversations` 只剩空壳。本函数是**唯一**兜底入口（mobile/socialFaces.js
+ * 在消息页进入后延时调用）：已初始化 ⇒ 就地重绘；未初始化且好友域开放 ⇒ 立即
+ * 初始化（读本地快照 + 触发首屏拉取）。
+ * @returns {boolean} 消息模块是否就绪
+ */
+export function ensureMessagesReady() {
+  if (!friendsEnabled()) return false;
+  const first = !initialized;
+  initMessages();
+  if (first) {
+    if (document.getElementById('fm-conversations')) renderList();
+  } else if (document.getElementById('fm-conversations')) {
+    renderListIfChanged();
+  }
+  return initialized;
+}
+
+// #5156 设备切换：清空上一控制台的会话列表/打开的会话窗/错误态，落加载态并重拉。
+onDeviceSwitch(() => {
+  if (!initialized) return;
+  try {
+    if (modalEls || openConvId) closeChat({ focusRow: false });
+  } catch (_) { /* 关窗失败不阻塞清屏 */ }
+  conversations = [];
+  friendsCache = [];
+  friendsFetchedAt = 0;
+  convListError = null;
+  convSync = null;
+  renderedListSig = null;
+  initialListSyncPending = true;
+  deviceSwitchListPending = true;
+  syncFmViews(conversations);
+  renderList();
+  if (loggedIn()) {
+    setTimeout(() => {
+      if (deviceSwitchListPending) void refreshConversations({ friends: 'force' });
+    }, 0);
+  }
+});
 
 /** 联系人面板好友行入口 (§2.3 ②): open (or create) the chat with a friend. */
 export async function openChatWithFriend(friend) {

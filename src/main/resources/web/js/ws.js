@@ -1043,8 +1043,14 @@ function showTicketEntry() {
   // WS 握手 403 且静默重座失败 ⇒ 浏览器缺少有效会话 cookie（即使宿主守护进程
   // `st.loggedIn === true`，也不应弹出「个人资料」浮层遮挡界面，而应直接走
   // 官网个人主页入口重铸一次性票据；隔离实例由 officialSite 隔离闸拦截）。
-  // 动态 import 保持 ws.js ↔ activityBar.js 无模块环（同 micOrb 模式）。
-  import('./activityBar.js').then((m) => m.openOfficialProfile()).catch(() => {});
+  // 自动腿只走 officialSite 的隔离闸判据（#5156 手机端「会话卡死后退到官网」：
+  // 旧形态调 openOfficialProfile() = explicit:true 绕过隔离闸、无条件 location.assign，
+  // 于是任何瞬态握手失败（中继 portal_cycle_timeout / host 重启窗口）都把用户直跳官网。
+  // 现在只有数据根明确非隔离（enrollIsolated === false）时才跳官网重铸票据；
+  // 隔离实例 / status 不可达 ⇒ 留在控制台（通知横幅 + 既有重连梯子继续）。
+  import('./officialSite.js')
+    .then((m) => (m && typeof m.exitToOfficialProfile === 'function' ? m.exitToOfficialProfile() : false))
+    .catch(() => {});
 }
 
 // Silent host-session re-establishment (same-origin console). The relay's own
@@ -1158,11 +1164,21 @@ async function remintPortalSessionOutcome() {
   // sessionGate 的 HTTP 403 自愈腿共用一枚跨 reload 的单飞名额（`takeReseatSlot`
   // 60s）—— 修前两套闸互不知情，同一段会话死亡会让页面导航两次（作者 20:38
   // 手机：20:38:26 与 20:38:31 两条 relay-mint 兑换）。
-  if (!takeReseatSlot()) return 'auth_failed';
+  if (!takeReseatSlot()) return 'transient';
   try {
     const status = await fetch('/api/portal/status', { credentials: 'same-origin' });
     networkUnreachable = false;
     if (!status.ok) {
+      // #5156 瞬态 vs 鉴权拒绝分态：中继/link-server 对 portal 状态返回 5xx/429
+      // （典型 = 504 portal_cycle_timeout：Host did not answer in time）或网关错误
+      // 时**绝不是会话失效**——旧形态把它当 ingress 拒绝，会把人送去 /api/auth/login
+      // （官网登录腿）甚至票门/官网个人主页 = 作者报障「手机端会话卡死后退到官网」。
+      // 只有 401/403 才是 ingress 会话失效（relay 登录腿）；404 = 本机直连源无 portal
+      // 面（保持 'auth_failed' 以落到本机 file-token 腿）；其余一律 'transient'
+      // （横幅 + 继续重连，不导航、不跳官网）。
+      const st = status.status;
+      if (st === 404) return 'auth_failed';
+      if (st !== 401 && st !== 403) return 'transient';
       // Ingress-plane refusal (relay session dead/expired): hand the page to
       // the relay's own login leg when this origin serves one. return_to is
       // same-origin validated server-side; an already-logged-in caller is
@@ -1188,7 +1204,14 @@ async function remintPortalSessionOutcome() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deviceId }),
     });
-    if (!mint.ok) return 'auth_failed';
+    if (!mint.ok) {
+      // #5156：铸票端点分态——404 host_offline / 409 link_unstable / 429 rate_limited /
+      // 5xx 都是**瞬态**（主机暂时离线/链路抖动/限流），不得归为 auth_failed 触发跳官网；
+      // 只有 401/403（not_bound / 鉴权拒绝）才是真失败面。
+      const ms = mint.status;
+      if (ms === 401 || ms === 403) return 'auth_failed';
+      return 'transient';
+    }
     const consoleUrl = (await mint.json())?.consoleUrl;
     if (typeof consoleUrl !== 'string' || consoleUrl === '') return 'auth_failed';
     // 旧域回跳批 2026-12-03（作者 12:53「掉线重连误入旧域名 /settings」）：中继 mint
@@ -1221,6 +1244,22 @@ async function remintHostSessionAndReload() {
 // 本出口把链暴露成**单飞**的模块 API：同页并发 403 共享同一次重座尝试（页面
 // 随导航卸载，无需复位窗口）；30s 防摆闸仍由 remintHostSessionAndReload 自持。
 let reseatInFlight = null;
+let reseatOutcomeInFlight = null;
+
+/**
+ * 静默重座的分态入口（#5156）：除 `attemptSilentReseat` 的布尔面外，把「瞬态失败」
+ * 与「真鉴权失败」区分给 sessionGate 消费——瞬态（portal 504/5xx、主机离线、链路
+ * 不稳、限流、单飞冷却中）不跳官网，只落可见横幅并继续重连。
+ * @returns {Promise<'navigating'|'transient'|'offline'|'auth_failed'>}
+ */
+export function attemptSilentReseatOutcome() {
+  if (reseatOutcomeInFlight) return reseatOutcomeInFlight;
+  reseatOutcomeInFlight = remintHostSessionOutcome().finally(() => {
+    // 失败后允许后续 403/onclose 再试（remint 自带 60s 单飞闸兜底防环）。
+    setTimeout(() => { reseatOutcomeInFlight = null; }, 0);
+  });
+  return reseatOutcomeInFlight;
+}
 
 /**
  * 尝试一次静默会话重座（不弹任何登录面）。返回：
@@ -1231,8 +1270,8 @@ let reseatInFlight = null;
  */
 export function attemptSilentReseat() {
   if (reseatInFlight) return reseatInFlight;
-  reseatInFlight = remintHostSessionAndReload().finally(() => {
-    // 导航失败（false）时允许后续 403 再试（remint 自带 30s 防摆闸兜底防环）。
+  reseatInFlight = attemptSilentReseatOutcome().then((o) => o === 'navigating').finally(() => {
+    // 导航失败（false）时允许后续 403 再试（remint 自带 60s 防摆闸兜底防环）。
     setTimeout(() => { reseatInFlight = null; }, 0);
   });
   return reseatInFlight;
@@ -1811,8 +1850,11 @@ function hbProbe() {
 }
 
 /** 唤醒/回网探针（原 :706-713 平 2s 单次即 force reconnect 的容错化）：
- *  同一 ping/pong 口径，连续 maxMisses 次未回才判死。 */
-function probeSocketAfterWake(maxMisses) {
+ *  同一 ping/pong 口径，连续 maxMisses 次未回才判死。
+ *  #5156 手机端「会话卡死」：手机回前台常见半开连接（TCP 未断、pong 永不到），
+ *  旧参数 3 misses × ≥5s grace = 至少 15s 完全无反馈；现在调用方传 2 misses +
+ *  ≤3s grace（最慢 ~6s 判死重连），既保留「单次抖动不误杀」又明显缩短假死窗。 */
+function probeSocketAfterWake(maxMisses, graceMs = Math.min(hbGraceMs(), 3000)) {
   let misses = 0;
   const attempt = () => {
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;    // onclose 路径已接管
@@ -1832,7 +1874,7 @@ function probeSocketAfterWake(maxMisses) {
         return;
       }
       attempt();
-    }, hbGraceMs());
+    }, graceMs);
   };
   attempt();
 }
@@ -2039,7 +2081,10 @@ export function connect() {
         // 钩子 —— 无会话开窗在秒级落「登录过期」引导卡，不等 12s 通用超时）。
         try { document.dispatchEvent(new CustomEvent('nebflow-ws-rejected')); } catch (_) { /* 早于 document 就绪等 */ }
         remintHostSessionOutcome().then((outcome) => {
-          if (outcome === 'navigating' || outcome === 'offline' || isBrowserOffline()) {
+          // #5156：瞬态（portal 504/5xx、主机离线、链路不稳、限流）与离线一样只落
+          // 连接横幅并继续重连梯子——不弹票据通知、不跳官网（旧形态把它们全归
+          // auth_failed ⇒ showTicketEntry ⇒ 无条件跳官网个人主页）。
+          if (outcome === 'navigating' || outcome === 'offline' || outcome === 'transient' || isBrowserOffline()) {
             updateConnBanner();
             return;
           }
@@ -2082,7 +2127,7 @@ function checkConnection() {
     // connection in a half-open state where the browser hasn't fired onclose yet.
     // freezetimeout B2: 平 2s 单次 miss 即 force reconnect 改为连续 HB_MAX_MISSES
     // 次未回才判死（承压期单次 2s 太短，误伤健康 socket ⇒ 断连抖动 + 静默累积）。
-    probeSocketAfterWake(HB_MAX_MISSES);
+    probeSocketAfterWake(2, Math.min(hbGraceMs(), 3000));
   }
 }
 

@@ -469,6 +469,18 @@ onDeviceSwitch(() => {
   state.sessions = [];
   state.folders = [];
   state.agentsData = [];
+  // #5156 切控制台残留：除会话清单外，设备作用的运行态缓存同样必须清零——
+  // 旧控制台的流式文本、工具卡、忙态、会话元信息与待恢复缓冲不得带进新作用域。
+  state.initialSessionListReceived = false;
+  state.busySessionIds = new Set();
+  state.sessionAgentMap = {};
+  state.sessionTexts = {};
+  state.sessionThinkingBuffers = {};
+  state.pendingRestore = {};
+  state.sessionToolCards = {};
+  state.sessionModelSelections = {};
+  state.sessionThinkingSelections = {};
+  state.deviceFrameDropped = 0;
   state.rootDisplayName = null;
   state.rootAgentFileName = null;
   state.rootAgentFileNamed = null;

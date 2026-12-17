@@ -459,6 +459,10 @@ export default {
   // fact only — the retry control carries the next step.
   'messages.listLoadFailed': "Couldn't load conversations",
   'messages.retry': 'Retry',
+  // #5156 console-switch loading state (old console cleared, waiting for target device).
+  'console.switching': 'Switching to the target console…',
+  'console.switchSlow': 'The target console is not responding — make sure the device is online',
+  'console.switchRetry': 'Retry connection',
   // Local-first conversation list (batch 2026-12-14), distinct from both keys
   // above: rows ARE shown, only the sync state is reported. No implementation
   // words (snapshot / upstream) in user-facing copy.

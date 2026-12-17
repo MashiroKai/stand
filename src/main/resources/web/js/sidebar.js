@@ -4,7 +4,7 @@ import { setHtmlTree } from './dom.js';
 import state, { getLsSessionsKey, getLsDraftsKey, uiBridge } from './state.js';
 import { brand, getHomeUrl, HOME_URL, standSymbolSvg } from './brand.js';
 import { key } from './branding.js';
-import { deviceScopedKey } from './deviceScope.js';
+import { deviceScopedKey, onDeviceSwitch } from './deviceScope.js';
 import { clearBotUnread, getBotSessionUnreadCount, isBotOrTempSessionId, isBotSessionFocused, persistSessionUnread, markSessionUnread } from './botUnread.js';
 import { captureMainUnreadOnOpen } from './utils.js';
 import { getDraft, setDraft, clearDraft, draftKeyForSession, formatDraftPreview } from './input/draftStore.js';
@@ -44,7 +44,7 @@ function applyMainDisplayPreferences() {
   } catch { /* Local storage may be unavailable. */ }
 }
 applyMainDisplayPreferences();
-import { sendWs, onMessage } from './ws.js';
+import { sendWs, onMessage, forceReconnect } from './ws.js';
 // Lazy wrapper - P2-4 cycle cut (sidebar <-> modal): modal.js statically
 // imports sidebar.js, so this module must not statically import modal.js.
 function showBatchDeleteModalLazy() {
@@ -2117,6 +2117,127 @@ export function restoreInputDraft(sessionId, view) {
     applyInputModes(draft?.skillMode, draft?.askMode);
   });
 }
+
+// ── #5156 设备切换：清空上一控制台内容 + 加载态 ────────────────────────────
+// 作者报障「切换控制台残留上一个控制台的内容」：设备切换只清 state 不清 DOM，
+// 旧控制台的聊天内容/侧栏/草稿留在屏上，直到（且仅当）目标设备的帧到达；中继
+// 未按 `?device=` 路由时旧帧又会被帧闸漏放 —— 旧内容永久残留。
+// 本区在切换瞬间清掉全部可见控制台面，并给出「正在切换到…」加载态；超过
+// SWITCH_LOADING_SLOW_MS 仍无目标设备帧则提示并给「重试」（forceReconnect）。
+// 目标设备帧到达（main.js 在 sessionList/configData 落点）调用
+// `clearDeviceSwitchLoading()` 撤加载态。
+const SWITCH_LOADING_SLOW_MS = 6000;
+let switchLoadingEl = null;
+let switchLoadingTimer = 0;
+
+/** 切换加载态是否在场（spec / 诊断读数）。 */
+export function isDeviceSwitchLoading() {
+  return !!switchLoadingEl && switchLoadingEl.isConnected;
+}
+
+/** 撤掉切换加载态（目标设备帧落地 / 下次切换清理时调用；幂等）。 */
+export function clearDeviceSwitchLoading() {
+  if (switchLoadingTimer) { clearTimeout(switchLoadingTimer); switchLoadingTimer = 0; }
+  if (switchLoadingEl) {
+    try { switchLoadingEl.remove(); } catch (_) { /* 已脱离文档 */ }
+    switchLoadingEl = null;
+  }
+  document.querySelectorAll('.console-switch-loading').forEach((n) => n.remove());
+}
+
+function buildDeviceSwitchLoadingCard() {
+  const card = document.createElement('div');
+  card.className = 'console-switch-loading';
+  card.setAttribute('role', 'status');
+  card.setAttribute('aria-live', 'polite');
+  const spinner = document.createElement('div');
+  spinner.className = 'console-switch-spinner';
+  spinner.setAttribute('aria-hidden', 'true');
+  const title = document.createElement('div');
+  title.className = 'console-switch-title';
+  title.textContent = t('console.switching');
+  const slow = document.createElement('div');
+  slow.className = 'console-switch-slow';
+  slow.textContent = t('console.switchSlow');
+  slow.hidden = true;
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'glass-control console-switch-retry';
+  retry.textContent = t('console.switchRetry');
+  retry.hidden = true;
+  retry.addEventListener('click', () => {
+    retry.disabled = true;
+    try { forceReconnect(); } catch (_) { /* 重连腿不可用：保持加载态等待下一拍 */ }
+    setTimeout(() => { retry.disabled = false; }, 1500);
+  });
+  card.append(spinner, title, slow, retry);
+  return card;
+}
+
+/** 设备切换瞬间的控制台全量清屏 + 加载态（幂等；订阅在 deviceScope 总线）。 */
+function resetConsoleForDeviceSwitch() {
+  clearDeviceSwitchLoading();
+  const pv = chatViews.primary;
+  if (pv) {
+    try { cancelSettleBottom(pv.dom.chat); } catch (_) { /* ignore */ }
+    pv.sessionId = null;
+    pv.stream.userPausedFollow = false;
+    pv.stream.scrollSnapped = true;
+    pv.stream.aiText = '';
+    pv.stream.currentAiBubble = null;
+    pv.stream.currentThinkingBubble = null;
+    pv.stream.thinkingText = '';
+    pv.stream.agentBubbles = {};
+    pv.stream.activeAgentId = null;
+    try { cleanupCardIframes(pv.dom.chat); } catch (_) { /* ignore */ }
+    try { cancelThinkingRAF(); } catch (_) { /* ignore */ }
+    try { hideHistoryLoader(); } catch (_) { /* ignore */ }
+    try { pauseSessionPrefetch(); } catch (_) { /* ignore */ }
+    setHtmlTree(pv.dom.chat, '');
+    pv.dom.chat.scrollTop = 0;
+    try { pv.resetPagination(); } catch (_) { /* ignore */ }
+    if (pv.pagination) {
+      pv.pagination.offset = 0;
+      pv.pagination.total = 0;
+      pv.pagination.hasMore = false;
+      pv.pagination.pendingInitialLoad = false;
+      pv.pagination.pendingReconcile = false;
+    }
+    if (pv.dom.queueBar) {
+      setHtmlTree(pv.dom.queueBar, '');
+      pv.dom.queueBar.classList.remove('visible');
+    }
+    if (pv.dom.input) setComposerText(pv.dom.input, '');
+    pv.pendingAttachments = [];
+    if (pv.dom.attPreview) setHtmlTree(pv.dom.attPreview, '');
+    setActiveView(pv);
+    const card = buildDeviceSwitchLoadingCard();
+    pv.dom.chat.appendChild(card);
+    switchLoadingEl = card;
+    switchLoadingTimer = setTimeout(() => {
+      switchLoadingTimer = 0;
+      if (switchLoadingEl !== card || !card.isConnected) return;
+      card.classList.add('is-slow');
+      const slow = card.querySelector('.console-switch-slow');
+      if (slow) slow.hidden = false;
+      const retry = card.querySelector('.console-switch-retry');
+      if (retry) retry.hidden = false;
+    }, SWITCH_LOADING_SLOW_MS);
+  }
+  Object.keys(state.sessionToolCards || {}).forEach((sid) => {
+    try { state.sessionToolCards[sid]?.remove?.(); } catch (_) { /* ignore */ }
+  });
+  state.sessionToolCards = {};
+  const list = state.dom.sessionList;
+  if (list) {
+    list._lastFingerprint = '';
+    setHtmlTree(list, '');
+  }
+  try { clearMemoryCache(); } catch (_) { /* ignore */ }
+  updateHeaderSessionName();
+}
+
+onDeviceSwitch(() => { resetConsoleForDeviceSwitch(); });
 
 // Reset chat area for the current activeSessionId (used after session list updates)
 export function resetChatForActiveSession() {

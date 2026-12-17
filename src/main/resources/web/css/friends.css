@@ -3289,3 +3289,44 @@ body:not(.mobile-layer) #main.fm-social-main #header .header-actions-pill #searc
   outline: var(--nf-focus-ring-w) solid var(--nf-focus-ring);
   outline-offset: calc(var(--nf-focus-ring-w) * -1);
 }
+
+/* ── #5156 设备切换加载态 / 消息首屏加载态（clear console residue + first-entry）── */
+.console-switch-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 180px;
+  padding: 24px;
+  color: var(--text-sub, var(--ds-color-text-sub));
+  font: var(--ds-fs-body, 14px)/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  text-align: center;
+}
+.console-switch-spinner,
+.fm-list-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: var(--color-primary, currentColor);
+  animation: nf-switch-spin 0.8s linear infinite;
+}
+@keyframes nf-switch-spin { to { transform: rotate(360deg); } }
+.console-switch-title { font-weight: 500; }
+.console-switch-slow { display: block; font-size: 12px; opacity: 0.72; }
+.console-switch-slow[hidden], .console-switch-retry[hidden] { display: none; }
+.fm-list-loading,
+.mf-social-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 16px;
+  color: var(--text-sub, var(--ds-color-text-sub));
+}
+.fm-list-loading-text { font-size: 13px; opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) {
+  .console-switch-spinner, .fm-list-spinner { animation: none; }
+}

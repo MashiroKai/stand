@@ -462,6 +462,10 @@ export default {
   // 动作由重试键本身承载，不写「请检查网络连接」这类排查教学。
   'messages.listLoadFailed': '会话列表加载失败',
   'messages.retry': '重试',
+  // #5156 切换控制台加载态（清空上一控制台内容后等待目标设备接入）。
+  'console.switching': '正在切换到目标控制台…',
+  'console.switchSlow': '目标控制台暂时没有响应，请确认该设备在线',
+  'console.switchRetry': '重试连接',
   // 会话列表**本地优先**的两条状态文案（本地优先批 2026-12-14）。与上面两条
   // **互不顶替**：`messages.empty` = 服务端明确答复没有会话；`messages.listLoadFailed`
   // = 一行都拿不到；这两条 = **有行可看**但同步不上/久未同步 —— 行的可见性不变，
