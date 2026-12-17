@@ -121,7 +121,9 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     cardTitle.textContent = name;
     cardTitle.hidden = !name;
   };
-  heading.append(title);
+  // 标题胶囊 → 状态胶囊（水平居中列）；实时统计小胶囊由 bgAgentPopup 追在
+  // 状态胶囊之后（headingEl 出口，见 api.headingEl）。
+  heading.append(title, pill);
   overlay.appendChild(heading);
 
   // ③ 右上 ⋯ 键（g2-fab；几何 = 会话页 .mh-sess-more 同一条 CSS 档）。
@@ -222,26 +224,48 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
     }).catch(() => { /* fail-soft：meta 区缺席 */ });
   }
 
-  // ① 胶囊刷新（updateFooterStatus 直呼 + 15s 节拍——时长自行走字）。
+  // ① 胶囊刷新（updateFooterStatus 直呼；时长由 bgAgentPopup 的对齐秒针
+  //    tickDuration 每秒只改时长文本，不重跑图标/宽度测量）。
+  let lastFaceKey = '';
+  let lastWord = '';
+  const applyDur = (dur) => {
+    const durText = dur ? `· ${dur}` : '';
+    if (pillDur.textContent !== durText) pillDur.textContent = durText;
+    if (pillDur.hidden !== !dur) pillDur.hidden = !dur;
+    const aria = dur ? `${lastWord} · ${dur}` : lastWord;
+    if (pill.getAttribute('aria-label') !== aria) pill.setAttribute('aria-label', aria);
+  };
   const refresh = (meta) => {
     const face = capsuleFace(meta);
+    lastWord = face.word;
+    const faceKey = `${face.tone}|${face.word}`;
     const dur = (meta && meta.startedAt && face.tone === 'active')
       ? fmtUptime(Date.now() - Number(meta.startedAt)) : '';
-    const oldWidth = pill.getBoundingClientRect().width;
-    pillIcon.className = `bgagent-pill-status bg-status-${face.tone}`;
-    pillIcon.replaceChildren(h('i', { 'data-lucide': capsuleIcon(face.tone), class: 'st-ic', style: `width:12px;height:12px` }));
-    if (typeof lucide !== 'undefined') createIconsIn(pillIcon);
-    pillWord.textContent = face.word;
-    pillDur.textContent = dur ? `· ${dur}` : '';
-    pillDur.hidden = !dur;
-    pill.setAttribute('aria-label', dur ? `${face.word} · ${dur}` : face.word);
-    pill.style.width = 'max-content';
-    const newWidth = pill.getBoundingClientRect().width;
-    if (oldWidth && Math.abs(oldWidth - newWidth) > 0.5 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      pill.animate([{ width: `${oldWidth}px` }, { width: `${newWidth}px` }], { duration: 200, easing: 'ease-out' });
+    if (faceKey !== lastFaceKey) {
+      const oldWidth = pill.getBoundingClientRect().width;
+      pillIcon.className = `bgagent-pill-status bg-status-${face.tone}`;
+      pillIcon.replaceChildren(h('i', { 'data-lucide': capsuleIcon(face.tone), class: 'st-ic', style: `width:12px;height:12px` }));
+      if (typeof lucide !== 'undefined') createIconsIn(pillIcon);
+      if (pillWord.textContent !== face.word) pillWord.textContent = face.word;
+      applyDur(dur);
+      pill.style.width = 'max-content';
+      const newWidth = pill.getBoundingClientRect().width;
+      if (oldWidth && Math.abs(oldWidth - newWidth) > 0.5 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        pill.animate([{ width: `${oldWidth}px` }, { width: `${newWidth}px` }], { duration: 200, easing: 'ease-out' });
+      }
+      lastFaceKey = faceKey;
+    } else {
+      applyDur(dur);
     }
     // ⑥ 动作区随恢复入口可达性开合（syncManageControls 刚在 updateFooterStatus 跑过）。
     if (bar && bar.retryBtn) actions.hidden = bar.retryBtn.style.display === 'none';
+  };
+  const tickDuration = (meta) => {
+    if (!active || active.overlay !== overlay) return;
+    const face = capsuleFace(meta);
+    const dur = (meta && meta.startedAt && face.tone === 'active')
+      ? fmtUptime(Date.now() - Number(meta.startedAt)) : '';
+    applyDur(dur);
   };
   refresh({});
   const timer = setInterval(() => {
@@ -251,7 +275,9 @@ export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, a
   const api = {
     sheetBody: card, // 摘要条 / bgws 条的挂载锚容器（bgAgentPopup 用）
     sheetAnchor: actions, // 条的插入点（恒在动作区之前；insertBefore 语义）
+    headingEl: heading, // 顶部居中栈（标题 → 状态 → 实时统计小胶囊）
     refresh: (meta) => { if (active && active.overlay === overlay) refresh(meta); },
+    tickDuration,
     autoExpandStrip,
   };
   active = { overlay, refresh, timer, onTick: null };

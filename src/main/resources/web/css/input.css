@@ -2186,6 +2186,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-chips .composer-safety {
   margin-left: auto;
   margin-right: 0;
+  flex: 0 0 auto;
   max-width: 118px;
   display: inline-flex;
   align-items: center;
@@ -2209,6 +2210,7 @@ body.mobile-layer #input-bar.composer-has-chips {
 .composer-chips .composer-think {
   margin-left: auto;
   margin-right: 0;
+  flex: 0 0 auto;
   max-width: 132px;
 }
 .composer-chips .composer-think + .composer-model {
@@ -2225,9 +2227,24 @@ body.mobile-layer #input-bar.composer-has-chips {
   border-radius: var(--nf-conc-r-pill, var(--ds-radius-pill));
   max-width: 168px;
   white-space: nowrap;
-  overflow: hidden; /* 超长标签静默收边（全文见 title 属性）；不写 text-overflow
-                       是为了不进 noclip-floating 台账（台账新增需作者裁定） */
+  overflow: hidden;
   cursor: pointer;
+}
+/* 模型名胶囊（#5167 作者令「给模型名设最大宽度，不能影响旁边权限/思考胶囊」）：
+   权限与思考胶囊 flex-shrink:0（见上），只有模型名这一枚可收缩；内部 span 承载
+   文本并省略号可读（全文在 title）。省略号属作者明示裁定，已登记 noclip 台账。 */
+.composer-chips .composer-model:not(.composer-safety):not(.composer-think) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 168px;
+}
+.composer-chips .composer-model:not(.composer-safety):not(.composer-think) .composer-model-chip-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── 输入条四枚胶囊的圆角：统一全圆角胶囊 + 同心和谐（唯一处）──────────────
