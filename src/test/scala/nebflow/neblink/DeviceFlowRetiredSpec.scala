@@ -17,8 +17,6 @@ import scala.jdk.CollectionConverters.*
  * 「不留死面」变成回归闸：退役标识符在本仓各活面文件里必须是**零命中**。
  *
  * 范围 = 本仓写面（统一登录批的拆除清单）。有意排除：
- *   · src/main/resources/seed/plugins/slideblocks 树 —— slideblocks 插件自己的
- *     设备码流（独立产品协议，与登录设备码无关）；
  *   · reports/、evidence/ —— 历史留档（设备码死局报告等），档案不是活面；
  *   · 中继（link-server, Rust）与官网仓 —— 跨仓面，本仓只断言自己的调用词汇。
  * 注释里「retired / 退役」的历史性提及**允许**存在 —— 断言只对准活的调用词汇

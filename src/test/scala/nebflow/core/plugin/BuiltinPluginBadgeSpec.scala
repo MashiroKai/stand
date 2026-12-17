@@ -36,6 +36,8 @@ class BuiltinPluginBadgeSpec extends FunSuite:
     // 1. Seed tree packages (even without plugin-sources ledger)
     assert(PluginRegistry.isBuiltin("visual-report"), "seed package visual-report is builtin")
     assert(PluginRegistry.isBuiltin("design-spec"), "optional seed package design-spec is builtin")
+    // #5125 (2026-12-17): slideblocks retired from the built-in seed tree
+    assert(!PluginRegistry.isBuiltin("slideblocks"), "retired seed package slideblocks is NOT builtin")
 
     // 2. Non-seed package with via=seed / kind=official ledger
     PluginSourceLedger.recordInstall(
