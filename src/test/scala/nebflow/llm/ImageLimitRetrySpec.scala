@@ -242,4 +242,43 @@ class ImageLimitRetrySpec extends FunSuite:
     assertEquals(imageData(msgs), List("IMG1", "IMG2", "IMG3", "IMG4", "IMG5"))
   }
 
+  test("R7: direct-adapter kernel path (recoverSendParams) strips oldest, retries, then pre-strips learned M-1") {
+    ImageLimitRetry.clearLearned()
+    var calls = List.empty[List[Message]]
+    val p0 = SendMessageParams(
+      messages = List(userText("kernel"), userTextWithImages("ktext", "K1", "K2", "K3")),
+      model = Model
+    )
+    val out = ImageLimitRetry
+      .recoverSendParams(p0, Provider, Model) { p =>
+        IO { calls = calls :+ p.messages } *>
+          IO.defer {
+            if ImageLimitRetry.countImages(p.messages) > 2 then
+              IO.raiseError(imageError("Invalid multimodal request: 3 image items, above limit of 2"))
+            else IO.pure(AdapterResponse("KERNEL-OK", Nil))
+          }
+      }
+      .unsafeRunSync()
+    assertEquals(out.reply, "KERNEL-OK")
+    assertEquals(calls.size, 2)
+    assertEquals(
+      calls(1).flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.Image(d, _) => d },
+      List("K2", "K3")
+    )
+    assert(calls(1).exists(_.textContent.contains("ktext")))
+    assertEquals(ImageLimitRetry.learnedLimit(Provider, Model), Some(2))
+    // next request to the same provider/model is pre-stripped to M-1=1 before the call
+    var nextSeen = List.empty[Message]
+    val p1 = SendMessageParams(messages = List(userTextWithImages("next", "N1", "N2", "N3", "N4")), model = Model)
+    ImageLimitRetry
+      .recoverSendParams(p1, Provider, Model) { p =>
+        IO { nextSeen = p.messages } *> IO.pure(AdapterResponse("NEXT-OK", Nil))
+      }
+      .unsafeRunSync()
+    assertEquals(
+      nextSeen.flatMap(_.content.toOption.toList.flatten).collect { case ContentBlock.Image(d, _) => d },
+      List("N4")
+    )
+  }
+
 end ImageLimitRetrySpec

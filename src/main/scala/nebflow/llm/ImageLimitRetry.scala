@@ -135,6 +135,56 @@ object ImageLimitRetry:
         if total <= cap then messages
         else CompactUtils.stripImagesToLimit(messages, cap).messages
 
+  /**
+   * Direct-adapter (kernel / small-LLM / probe) non-stream recovery: pre-strip
+   * to the learned cap, then on image-limit 400 strip the oldest image(s) and
+   * retry the same adapter call with the modified request body only.
+   */
+  def recoverSendParams(params: SendMessageParams, providerId: String, model: String)(
+    call: SendMessageParams => IO[AdapterResponse]
+  ): IO[AdapterResponse] =
+    val initial = params.copy(messages = preSendMessages(params.messages, providerId, model))
+    val maxRetries = math.max(0, countImages(initial.messages))
+    def loop(current: SendMessageParams, remaining: Int): IO[AdapterResponse] =
+      call(current).handleErrorWith { err =>
+        if !ImageRequestLimit.isError(err) then IO.raiseError(err)
+        else
+          val learned = learnFromError(err)
+          planRetry(current.messages, err) match
+            case Some(plan) if plan.stripped > 0 && remaining > 0 =>
+              logger.info(
+                s"image-limit 400 (kernel oneShot): stripped ${plan.stripped} oldest image(s), " +
+                  s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
+                  s"provider=$providerId model=$model — retrying"
+              ) *> loop(current.copy(messages = plan.messages), remaining - plan.stripped)
+            case _ => IO.raiseError(err)
+      }
+    if maxRetries <= 0 then call(initial) else loop(initial, maxRetries)
+
+  /** Direct-adapter stream recovery (kernel probes / auxiliary streams): same rules as [[wrapHandle]]. */
+  def recoverSendParamsStream(params: SendMessageParams, providerId: String, model: String)(
+    call: SendMessageParams => Stream[IO, StreamChunk]
+  ): Stream[IO, StreamChunk] =
+    val initial = params.copy(messages = preSendMessages(params.messages, providerId, model))
+    val maxRetries = math.max(0, countImages(initial.messages))
+    def loop(current: SendMessageParams, remaining: Int): Stream[IO, StreamChunk] =
+      call(current).handleErrorWith { err =>
+        if !ImageRequestLimit.isError(err) then Stream.raiseError[IO](err)
+        else
+          val learned = learnFromError(err)
+          planRetry(current.messages, err) match
+            case Some(plan) if plan.stripped > 0 && remaining > 0 =>
+              Stream.eval(
+                logger.info(
+                  s"image-limit 400 (kernel stream): stripped ${plan.stripped} oldest image(s), " +
+                    s"remaining=${plan.remaining}, learned=${learned.map(l => s"${l._1}/${l._2}=${l._3}").mkString(",")} " +
+                    s"provider=$providerId model=$model — retrying"
+                )
+              ) ++ loop(current.copy(messages = plan.messages), remaining - plan.stripped)
+            case _ => Stream.raiseError[IO](err)
+      }
+    if maxRetries <= 0 then call(initial) else loop(initial, maxRetries)
+
   /** Wrap the production handle so every stream/non-stream call recovers from image-limit 400s. */
   def wrapHandle(inner: LlmHandle[IO]): LlmHandle[IO] =
     new LlmHandle[IO]:
