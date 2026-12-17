@@ -1,8 +1,12 @@
 // open-session-bottom.spec.mjs — 「点击一个会话都应该从底部开始」（作者令 2026-12-16 01:17）
 //
-// Pins: opening ANY session (main/root, temp, bot; friend/group/device conversation)
-// from ANY entry (list row click, returning from another panel/session, refresh restore)
-// lands at the bottom: the newest row is fully visible above the composer.
+// Pins: opening ANY main-chat session (main/root, temp, bot) from ANY entry (list row click,
+// returning from another panel/session, refresh restore) lands at the bottom: the newest row
+// is fully visible above the composer.
+//
+// Message-page conversations (friend/group/device): first visit (no saved position) also lands
+// at the bottom (C1); a conversation that was scrolled up before leaving reopens at the saved
+// reading position instead (C2 — author ruling 2026-12-17 22:10, 「改回记录我们上次查看消息的位置」).
 //
 // Zero-port harness (scripts/lib/visual-harness.mjs): static web tree served from disk,
 // MockWS feeds the real ws.js dispatch path; the mock answers getHistory with the
@@ -471,6 +475,24 @@ async function flowMetrics(page) {
   });
 }
 
+/** First message node whose bottom edge crosses the flow's top edge. */
+async function readingAnchor(page) {
+  return page.evaluate(() => {
+    const flow = document.querySelector('.fm-flow');
+    if (!flow) return { found: false };
+    const fr = flow.getBoundingClientRect();
+    for (const child of flow.children) {
+      const id = child.dataset && child.dataset.messageId;
+      if (!id) continue;
+      const r = child.getBoundingClientRect();
+      if (r.bottom > fr.top + 0.5) {
+        return { found: true, id, top: Math.round((r.top - fr.top) * 100) / 100 };
+      }
+    }
+    return { found: false };
+  });
+}
+
 async function openConvRow(page, mobile, cid, marker) {
   await openMessagesTab(page, mobile);
   const row = page.locator(`#fm-conversations .fm-conv-row[data-conversation-id="${cid}"]`);
@@ -496,13 +518,15 @@ for (const mobile of [true, false]) {
       assert.ok(m.found, 'friend flow rendered');
       assert.ok(m.gap <= 2, `friend open must land at bottom (gap=${m.gap})`);
     });
-    await check(`${tag} C2 friend conversation scrolled up -> close -> reopen -> bottom`, async () => {
+    await check(`${tag} C2 friend conversation scrolled up -> close -> reopen -> restores reading position`, async () => {
       const flow = page.locator('.fm-flow');
       await flow.hover();
       await page.mouse.wheel(0, -900);
       await page.waitForTimeout(250);
       const up = await flowMetrics(page);
       assert.ok(up.gap > 150, `precondition: friend flow scrolled up (gap=${up.gap})`);
+      const before = await readingAnchor(page);
+      assert.ok(before.found, 'precondition: anchor message visible at flow top');
       await page.evaluate(async () => {
         const m = await import('/js/messages.js');
         m.closeChat({ focusRow: false });
@@ -510,8 +534,11 @@ for (const mobile of [true, false]) {
       await page.waitForTimeout(400);
       await openConvRow(page, mobile, 'c-lin', 'lin message 40');
       const m = await flowMetrics(page);
-      record(`${tag}-C2-friend-reopen`, { up, reopened: m });
-      assert.ok(m.found && m.gap <= 2, `friend reopen must land at bottom (gap=${m.gap})`);
+      const after = await readingAnchor(page);
+      record(`${tag}-C2-friend-reopen`, { up, before, reopened: m, after });
+      assert.ok(m.found && m.gap > 150, `friend reopen must not land at bottom (gap=${m.gap})`);
+      assert.equal(after.id, before.id, `reopen must restore the anchor message (${before.id} -> ${after.id})`);
+      assert.ok(Math.abs(after.top - before.top) <= 2, `anchor top must restore within 2px (${before.top} -> ${after.top})`);
     });
   } catch (e) {
     failures += 1;
