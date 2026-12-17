@@ -140,21 +140,17 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
   color: var(--color-text-muted);
 }
 
-.fm-deleted-row {
+/* #5260: deleted rows reuse the .bot-conv-row skeleton — only the clickable
+   affordance is suppressed (category row is not openable; actions live in the
+   shared swipe / context-menu surface). */
+.fm-deleted-row,
+.fm-conv-row.fm-deleted-row,
+#fm-conversations .fm-conv-row.fm-deleted-row {
   cursor: default;
 }
 
-.fm-deleted-row .fm-row-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.fm-deleted-restore {
-  /* 定位钩子：造型/六态/双端尺寸全部由 UI Kit 次级按钮（.ui-btn.ui-btn-secondary）
-     单源供给；本规则只保留行内落位，禁再写 padding/font-size 等造型覆盖。 */
-  flex-shrink: 0;
-  margin-left: auto;
+.fm-conv-row.fm-deleted-row:hover {
+  background: transparent;
 }
 
 .fm-deleted-empty {
