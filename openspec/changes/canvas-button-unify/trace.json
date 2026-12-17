@@ -12,7 +12,7 @@
       "tests": [
         {
           "path": "tests/canvas-button-unify-geom.spec.mjs",
-          "name": "手机待办组实测可见且是真组（≥2 键）"
+          "name": "手机 Canvas 胶囊组实测可见且是真组（≥2 键）"
         }
       ]
     },
@@ -26,7 +26,7 @@
       "tests": [
         {
           "path": "tests/canvas-button-unify-diff.spec.mjs",
-          "name": "两族组成员圆钮：尺寸 / 圆角 / color 逐值相等"
+          "name": "两族组成员圆钮：平台尺寸档（手机 36 / 桌面 32），圆角 / color / 图标逐值相等"
         }
       ]
     }

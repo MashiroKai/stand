@@ -22,6 +22,42 @@ export function extractClipboardFiles(e, filter) {
 }
 
 /**
+ * 解析 paste 事件的落点元素：粘贴没有坐标，部分引擎（Safari / 移动端键盘）即使焦点
+ * 在控件里也会把事件派发到 document.body，因此按「事件目标 → 焦点元素 → 选区锚点」
+ * 依次回落，确保按焦点/选区而不是只看 body 路由。
+ * @param {ClipboardEvent} e
+ * @returns {Element|null}
+ */
+export function pasteLandingElement(e) {
+  const t = e && e.target;
+  const isDocRoot = t === document || t === document.body || t === document.documentElement;
+  if (t instanceof Element && !isDocRoot) return t;
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  if (active instanceof Element && active !== document.body && active !== document.documentElement) return active;
+  const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
+  const anchor = sel && sel.anchorNode;
+  if (anchor) {
+    const el = anchor.nodeType === 1 ? /** @type {Element} */ (anchor) : anchor.parentElement;
+    if (el instanceof Element) return el;
+  }
+  return t instanceof Element ? t : null;
+}
+
+/**
+ * 当前粘贴是否落在 AskUser 卡片的答复面（自由输入/附件区）。
+ * 判据以卡片内已挂载的答复附件区为准；主输入框的 document 级 paste 监听据此让路。
+ * @param {ClipboardEvent} e
+ * @returns {boolean}
+ */
+export function isAskUserAnswerPaste(e) {
+  const el = pasteLandingElement(e);
+  if (!el) return false;
+  const box = el.closest('.option-box');
+  if (!box) return false;
+  return !!box.querySelector('.ask-answer-attach-zone, .ask-answer-attach-chips');
+}
+
+/**
  * 判断 DragEvent 是否携带文件。
  * @param {DragEvent} e
  * @returns {boolean}

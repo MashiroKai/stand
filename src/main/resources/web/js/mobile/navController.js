@@ -2162,7 +2162,7 @@ function buildCanvasPage(body) {
   onFavoritesChange(paintStar);
   toolbar.append(close, count, trPill);
   paintStar();
-  window.addEventListener('nebflow-canvas-filter-change', () => renderCanvas());
+  window.addEventListener('nebflow-canvas-filter-change', () => syncCanvasPage());
 
   const host = document.createElement('div');
   host.className = 'mf-cv-host';

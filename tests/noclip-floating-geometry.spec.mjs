@@ -174,21 +174,16 @@ const SCENARIOS = [
     },
   },
   {
-    // 2026-12-03 对表批重锚：决策卡面随协议退役（HumanTodo 无 decision），本场景
-    // 改测手机任务页的现行承载面 —— Apple 列表首页（.ta-*）：清单卡 .ta-listcard
-    // （裁切候选）+ 左浮钮 .ta-quick-fab（浮层）。旧选择器 .v2-fab/.v2-card-group
-    // 已不存在，留着 = 该面失测（闸盲跑）。
-    id: 'mobile-todo-tasks-page', mobile: true, viewport: { width: 375, height: 812 }, selectors: ['.ta-listcard', '.ta-quick-fab'],
+    // legacy 待办 Apple 面（tasks / .ta-*）随 c21ec9316 整族退役；当前手机任务面 =
+    // 「自动任务」页（reminder，todoV2Panel .v2-auto-shell / 卡面 .v2-empty-card）。
+    // 本场景测当前承载面（清单卡 + 自动任务壳），不留在已退役选择器上盲跑。
+    id: 'mobile-auto-tasks-page', mobile: true, viewport: { width: 375, height: 812 },
+    selectors: ['#reminder-panel .v2-auto-shell', '#reminder-panel .v2-empty-card'],
     setup: async (page) => {
       await page.evaluate(async () => {
-        const m = await import('/js/todoStore.js');
-        m.todoStore.__seed({ tagList: [{ id: 'tw', name: '工作', color: 'rgb(0,122,255)' }], itemList: [
-          { id: 'd1', tagId: 'tw', title: '发布方案需要你定夺', due: null, priority: 2, completed: false },
-          { id: 'i2', tagId: 'tw', title: '普通待办', due: null, priority: 0, completed: false },
-        ] });
-        const nav = await import('/js/mobile/navController.js'); nav.pushPage('tasks');
+        const nav = await import('/js/mobile/navController.js'); nav.pushPage('reminder');
       });
-      await page.waitForSelector('.mobile-page[data-page="tasks"].live .ta-listcard', { timeout: 15000 });
+      await page.waitForSelector('.mobile-page[data-page="reminder"].live .v2-auto-shell', { timeout: 15000 });
       await page.waitForTimeout(250);
     },
   },
@@ -219,7 +214,9 @@ const SCENARIOS = [
   },
   {
     id: 'mobile-bgagent-popup-chrome', mobile: true, viewport: { width: 390, height: 844 },
-    selectors: ['.bgagent-stop-fab', '.flow-agent-chat'],
+    // b2dfcf1f4 统一后台 agent 查看器：终止钮迁入底部控制栏（#bgagent-bottom-bar），
+    // 旧悬浮圆钮 .bgagent-stop-fab 退役 ⇒ 浮件面改为底部控制栏 + 消息流壳。
+    selectors: ['#bgagent-bottom-bar', '.flow-agent-chat'],
     setup: async (page) => {
       await page.route('/api/delegates', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ record: { id: 'noclip-agent', executor: 'claude', title: 'noclip', createdAt: 1793940000000, name: 'noclip' }, live: { status: 'running' }, verdict: null, task: null }) }));
       await page.evaluate(async () => {
@@ -227,6 +224,7 @@ const SCENARIOS = [
         m.openStepPopup('noclip-agent', 'noclip', 'noclip');
       });
       await page.waitForSelector('.bgagent-overlay .flow-agent-chat', { timeout: 15000 });
+      await page.waitForSelector('#bgagent-bottom-bar', { timeout: 15000 });
       await page.waitForTimeout(300);
     },
     wsSeeds: [{ type: 'activeAgents', agents: [{ rootSessionId: SID, sessionId: 'noclip-agent', agentId: 'noclip-agent', name: 'noclip', task: 'noclip', kind: 'Delegate', status: 'Processing', startedAt: 1793940000000 - 7200000, retryCount: 0 }] }],

@@ -361,9 +361,12 @@ async function main() {
     // ── H5 负控：两种中和各自都要复现「不重载 / 仍是被接受前快照」────────────
     for (const [tag, knockout] of [
       ['strict-path', { anchor: '  const entry = findFileTab(absPath);',
-        replacement: '  let entry = null; for (const e of tabs.values()) if (e.absPath === absPath) entry = e;' }],
+        replacement: '  let entry = null; for (const e of tabs.values()) if (e.absPath === absPath && e.type !== \'askreview\') entry = e;' }],
+      // force-off 中和必须是「force 腿直接 return」：旧写法 `if (false)` 会掉进 else 的
+      // scheduleFileRefresh（300ms 防抖重读），findFileTab 修好能认领文件签后它仍会发
+      // readFile，负控反而误红（不是撤掉重读腿，只是换了条腿）。
       ['force-off', { anchor: '  if (opts.force === true) forceRereadFileTab(entry);',
-        replacement: '  if (false) forceRereadFileTab(entry);' }],
+        replacement: '  if (opts.force === true) return;' }],
     ]) {
       const { ctx, page, session } = await boot(browser, { canvasKnockout: [knockout] });
       await page.evaluate(OPEN_RELOAD_SCENE);

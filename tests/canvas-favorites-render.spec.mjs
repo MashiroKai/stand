@@ -84,6 +84,9 @@ async function desktopCase(browser, failures) {
   const s = await createSession(browser, { width: 1280, height: 800, colorScheme: 'light' });
   s.page.on('pageerror', (e) => failures.push(`[desktop] pageerror ${e.message}`));
   await wireFileStubs(s.page);
+  // 收藏镜像按设备作用域落 localStorage（`<brand>_canvas_favorites_v1::<deviceId>`）；
+  // 播种设备作用域，dedupe 注入才落在真实存储键上。
+  await s.page.addInitScript(() => { window.__NF_DEVICE_ID__ = 'fav-test-device'; });
   await s.boot(BOOT);
   await s.page.evaluate(() => window.dispatchEvent(new CustomEvent('workspace-open-item', {
     detail: { id: 'file:/w/a.md', itemType: 'markdown', title: 'a.md', content: '# A\n\nbody', pinned: true, absPath: '/w/a.md' },
@@ -115,11 +118,18 @@ async function desktopCase(browser, failures) {
   check('desktop: optical geometry negative control', !valid(await measureEnds()));
   await s.page.locator('#canvas-fav-btn svg').evaluate(el => { el.style.transform = ''; });
   const navGeometry = await s.page.evaluate(() => {
-    const a = document.querySelector('#social-btn').getBoundingClientRect(), b = document.querySelector('#favorites-btn').getBoundingClientRect();
-    const icon = document.querySelector('#favorites-btn svg').getBoundingClientRect();
-    return { sameColumn: Math.abs(a.left - b.left) < 1 && Math.abs(a.width - b.width) < 1, adjacent: b.top >= a.bottom && b.top - a.bottom <= 12, iconFits: icon.left >= b.left && icon.right <= b.right && icon.top >= b.top && icon.bottom <= b.bottom, label: !!document.querySelector('#favorites-btn').getAttribute('aria-label') };
+    const fav = document.getElementById('favorites-btn');
+    // cd49f6b1a 起 #social-btn 退役隐藏（不再占据行），录音入口 2026-12-15 插在收藏之前；
+    // 判据改为「紧邻其上方的可见 activity 入口」同列相邻且图标不溢出。
+    const visBtns = [...document.querySelectorAll('#activity-bar > .activity-btn')]
+      .filter((el) => el.getClientRects().length > 0);
+    const i = visBtns.indexOf(fav);
+    const prev = i > 0 ? visBtns[i - 1] : null;
+    const a = prev ? prev.getBoundingClientRect() : null, b = fav.getBoundingClientRect();
+    const icon = fav.querySelector('svg').getBoundingClientRect();
+    return { sameColumn: !!a && Math.abs(a.left - b.left) < 1 && Math.abs(a.width - b.width) < 1, adjacent: !!a && b.top >= a.bottom && b.top - a.bottom <= 12, iconFits: icon.left >= b.left && icon.right <= b.right && icon.top >= b.top && icon.bottom <= b.bottom, label: !!fav.getAttribute('aria-label') };
   });
-  check('desktop: favorites below phone access, aligned and unclipped', Object.values(navGeometry).every(Boolean), JSON.stringify(navGeometry));
+  check('desktop: favorites below previous activity entry, aligned and unclipped', Object.values(navGeometry).every(Boolean), JSON.stringify(navGeometry));
   await s.page.click('#favorites-btn');
   await s.page.waitForSelector('#panel-favorites.active #canvas-fav-sidebar-page', { state: 'visible' });
   check('desktop: favorites view within sidebar', await s.page.locator('#sidebar-panel #panel-favorites.active .cfp-sidebar').isVisible());
@@ -143,8 +153,9 @@ async function desktopCase(browser, failures) {
   await shot(s.page, '#panel-favorites', 'sidebar-with-entry.png', 'sidebar with entry');
 
   // 去重（重复收藏置顶、保留 savedAt）：经存储注入重复条目，渲染面须归一化成一条。
-  await s.page.evaluate(() => {
-    const k = Object.keys(localStorage).find((x) => x.endsWith('canvas_favorites_v1'));
+  await s.page.evaluate(async () => {
+    const { deviceKey } = await import('/js/branding.js');
+    const k = deviceKey('canvas_favorites_v1');
     localStorage.setItem(k, JSON.stringify([
       { path: '/w/a.md', title: 'A', savedAt: 111 },
       { path: '/w/b.md', title: 'B', savedAt: 222 },
@@ -166,9 +177,9 @@ async function desktopCase(browser, failures) {
   check('desktop: 取消后存储中移除 a.md', !stillA);
 
   // 空态：移空存储，侧边栏显示空态文案。
-  await s.page.evaluate(() => {
-    const k = Object.keys(localStorage).find((x) => x.endsWith('canvas_favorites_v1'));
-    localStorage.setItem(k, '[]');
+  await s.page.evaluate(async () => {
+    const { deviceKey } = await import('/js/branding.js');
+    localStorage.setItem(deviceKey('canvas_favorites_v1'), '[]');
     window.dispatchEvent(new Event('nebflow-favorites-change'));
   });
   await settle(s.page, 150);

@@ -82,22 +82,26 @@ const HELPERS = `
   const tok = (el, n) => CS(el).getPropertyValue(n).trim();
 `;
 
-// ── 手机腿探针（todo-v2 替换 tasks 首页后，.ta-pill 组由 todo-apple-item 承接）──
+// ── 手机腿探针（legacy 待办 Apple 面 c21ec9316 退役后，改用手机 Canvas 右上胶囊组
+//    `.mf-cv-tr-pill`：与桌面 `.canvas-zoom-bar` 同为 `.stand-fab-group.is-pill /
+//    .action-pill-group` 共享实现消费族）──
 const MOBILE_PROBE = `(() => {${HELPERS}
-  const page = document.querySelector('.mobile-page[data-page="todo-apple-item"]');
-  const group = page ? [...page.querySelectorAll('.ta-pill')].find(vis) : null;
-  const circles = page ? [...page.querySelectorAll('.mobile-back-btn, .ta-save')].filter(vis) : [];
+  const page = document.querySelector('.mobile-page[data-page="canvas"]');
+  const group = page ? [...page.querySelectorAll('.mf-cv-tr-pill')].find(vis) : null;
+  const circles = page ? [...page.querySelectorAll('.mf-cv-toolbar .mf-cv-close')].filter(vis) : [];
+  const probeBg = (v) => { const n = mkProbe(); n.style.background = v; const o = CS(n).backgroundColor; n.remove(); return o; };
+  const gbg = tok(group, '--fab-glass-bg') || tok(group, '--nf-glass-input-bg');
+  const gborder = '1px solid ' + (tok(group, '--fab-glass-border') || tok(group, '--glass-border'));
   return {
     found: !!group,
-    live: !!document.querySelector('.mobile-page[data-page="todo-apple-item"].live'),
+    live: !!document.querySelector('.mobile-page[data-page="canvas"].live'),
     group: group ? { cls: String(group.className), box: box(group), face: face(group) } : null,
-    members: group ? [...group.querySelectorAll('.ta-pill-btn')].filter(vis).map(b => ({ cls: String(b.className), box: box(b), face: face(b) })) : [],
+    members: group ? [...group.querySelectorAll('.stand-fab-pill-btn')].filter(vis).map(b => ({ cls: String(b.className), box: box(b), face: face(b) })) : [],
     circles: circles.map(c => ({ cls: String(c.className), box: box(c) })),
     tokens: group ? {
-      glassBg: tok(group, '--nf-glass-bg'), glassFilter: tok(group, '--nf-glass-input-filter'),
-      glassBorder: nBorder(tok(group, '--nf-glass-border')),
-      mcapH: nLen(tok(group, '--mcap-h')), mcapRadius: nRadius(tok(group, '--mcap-radius')),
-      bandD: tok(group, '--band-d'),
+      glassBg: probeBg(gbg), glassBgRaw: gbg, glassFilter: tok(group, '--nf-glass-input-filter'),
+      glassBorder: nBorder(gborder),
+      bandD: tok(group, '--band-d'), pillRadius: nRadius(tok(group, '--ds-radius-pill')),
     } : null,
   };
 })()`;
@@ -156,17 +160,13 @@ async function main() {
   await sM.boot();
   await sM.page.waitForSelector('body.mobile-layer', { timeout: 15000 });
   await sM.page.evaluate(async () => {
-    const { todoStore } = await import('/js/todoStore.js');
-    todoStore.init();
-    todoStore.createItem({ title: 'Geom Demo' });
-    const nav = await import('/js/mobile/navController.js');
-    nav.activateNav();
-    nav.pushPage('todo-apple-list');
+    window.dispatchEvent(new CustomEvent('workspace-open-item', {
+      detail: { id: 'file:/tmp/cbu-geom.md', itemType: 'markdown', title: 'cbu-geom.md', content: '# Geom\n\nDemo', pinned: true, absPath: '/tmp/cbu-geom.md', size: 14 },
+    }));
+    (await import('/js/mobile/navController.js')).dockTo('canvas');
   });
-  await sM.page.waitForSelector('.mobile-page[data-page="todo-apple-list"] .ta-item-body', { timeout: 10000 });
-  await sM.page.locator('.mobile-page[data-page="todo-apple-list"] .ta-item-body').first().click();
-  await sM.page.waitForSelector('.mobile-page[data-page="todo-apple-item"] .ta-pill', { timeout: 10000 });
-  await settle(sM.page, 250);
+  await sM.page.waitForSelector('.mobile-page[data-page="canvas"].live .mf-cv-tr-pill', { timeout: 15000 });
+  await settle(sM.page, 300);
   const mobile = await sM.page.evaluate(MOBILE_PROBE);
   log.viewports.mobile = { width: 375, height: 812, url: sM.page.url() };
   log.snapshots.mobile = mobile;
@@ -199,24 +199,24 @@ async function main() {
 
   // ══ M1–M5 ═══════════════════════════════════════════════════════════════
   const gM = mobile.group, tM = mobile.tokens;
-  record('M1', '手机待办组实测可见且是真组（≥2 键）',
+  record('M1', '手机 Canvas 胶囊组实测可见且是真组（≥2 键）',
     !!gM && mobile.members.length >= 2,
     `live=${mobile.live} cls=${gM && gM.cls} members=${mobile.members.length} box=${gM ? JSON.stringify(gM.box) : '-'}`);
   if (gM && tM) {
     record('M2', '组材质 = 唯一毛玻璃令牌（bg / backdrop-filter / border 逐值）',
       gM.face.bg === tM.glassBg && gM.face.bd === tM.glassFilter && gM.face.border === tM.glassBorder,
       `bg ${gM.face.bg} vs ${tM.glassBg} | bd ${gM.face.bd} vs ${tM.glassFilter} | border ${gM.face.border} vs ${tM.glassBorder}`);
-    record('M3', '组几何走令牌：height=--mcap-h 解析值、radius=--mcap-radius',
-      gM.box.h === parseFloat(tM.mcapH) && gM.face.radius === tM.mcapRadius,
-      `h ${gM.box.h} vs ${tM.mcapH} | radius ${gM.face.radius} vs ${tM.mcapRadius} | band-d=${tM.bandD}`);
-    const ref = mobile.circles.find(c => /mobile-back-btn/.test(c.cls)) || mobile.circles[0];
+    record('M3', '组几何走令牌：height=--band-d 解析值、radius=胶囊圆角',
+      gM.box.h === parseFloat(tM.bandD) && gM.face.radius === tM.pillRadius,
+      `h ${gM.box.h} vs ${tM.bandD} | radius ${gM.face.radius} vs ${tM.pillRadius}`);
+    const ref = mobile.circles[0];
     const dCy = ref ? R2(gM.box.cy - ref.box.cy) : null;
     record('M4', '行中线同轴：组中线 − 同排圆钮中线 ∈ [−2,2]',
       !!ref && Math.abs(dCy) <= 2,
       `group.cy=${gM.box.cy} ref=${ref ? `${ref.cls} cy=${ref.box.cy}` : 'none'} Δcy=${dCy}`);
     record('M5', '组容器零私有面（background-image:none）+ 成员自身零材质',
-      gM.face.bgImage === 'none' && mobile.members.every(m => m.face.bgImage === 'none'),
-      `group.bgImage=${gM.face.bgImage} member.bgImage=${JSON.stringify(mobile.members.map(m => m.face.bgImage))}`);
+      gM.face.bgImage === 'none' && mobile.members.every(m => m.face.bgImage === 'none' && m.face.bd === 'none'),
+      `group.bgImage=${gM.face.bgImage} member=${JSON.stringify(mobile.members.map(m => ({ bi: m.face.bgImage, bd: m.face.bd })))}`);
   } else record('M2-M5', '手机腿探针取到组与令牌', false, `group=${!!gM} tokens=${!!tM}`);
 
   // ══ D1–D5 ═══════════════════════════════════════════════════════════════
@@ -228,10 +228,10 @@ async function main() {
     record('D2', '两族同一条共享声明：桌面组材质逐字符串 = 手机组材质',
       gD.face.bg === gM.face.bg && gD.face.bd === gM.face.bd && gD.face.border === gM.face.border,
       `bg ${gD.face.bg} == ${gM.face.bg} | bd ${gD.face.bd} == ${gM.face.bd} | border ${gD.face.border} == ${gM.face.border}`);
-    record('D3', '组几何=胶囊档：radius==--cv-radius-pill 解析值且==手机组实测、padding 0px、gap normal',
+    record('D3', '组几何=胶囊档：radius==--cv-radius-pill 解析值且==手机组实测、padding 0 5px、gap 2px（共享规则壳，桌面 40 高）',
       gD.face.radius === tD.cvRadiusPill && gM.face.radius === gD.face.radius
-        && gD.face.pad === '0px' && gD.face.gap === 'normal',
-      `radius ${gD.face.radius} vs pill=${tD.cvRadiusPill} vs mobile=${gM.face.radius} | pad ${gD.face.pad} | gap ${gD.face.gap}`);
+        && gD.face.pad === '0px 5px' && gD.face.gap === '2px' && gD.box.h === 40,
+      `radius ${gD.face.radius} vs pill=${tD.cvRadiusPill} vs mobile=${gM.face.radius} | pad ${gD.face.pad} | gap ${gD.face.gap} | h ${gD.box.h}`);
     const ref = desktop.members[0] || null;
     const dCy = ref ? R2(gD.box.cy - ref.box.cy) : null;
     record('D4', '条中线 = 成员圆钮行中线（同排兄弟圆钮族在本夹具缺席，见 readout）',
@@ -244,29 +244,29 @@ async function main() {
 
   // ══ S1–S5 ═══════════════════════════════════════════════════════════════
   if (desktop && desktop.members.length && tD) {
-    const side = parseFloat(tD.dsHitTapLg);
     const radii = [...new Set(desktop.members.map(m => m.face.radius))];
     const sizes = [...new Set(desktop.members.map(m => `${m.box.w}×${m.box.h}`))];
-    record('S1', '组成员尺寸 = --ds-hit-tap-lg 解析值 ∧ 圆角 = --cv-radius-pill 解析值',
-      sizes.length === 1 && sizes[0] === `${side}×${side}` && radii.length === 1 && radii[0] === tD.cvRadiusPill,
-      `sizes=${JSON.stringify(sizes)} expect=${side}×${side} | radii=${JSON.stringify(radii)} expect=${tD.cvRadiusPill}`);
+    record('S1', '组成员尺寸 = 胶囊成员桌面单档 32×32（canvas-buttons-standard-audit 2026-12-12）∧ 圆角 = --cv-radius-pill 解析值',
+      sizes.length === 1 && sizes[0] === '32×32' && radii.length === 1 && radii[0] === tD.cvRadiusPill,
+      `sizes=${JSON.stringify(sizes)} expect=32×32 | radii=${JSON.stringify(radii)} expect=${tD.cvRadiusPill}`);
     const shadows = [...new Set(desktop.members.map(m => m.face.shadow))];
-    record('S2', '组成员零投影（胶囊成员档 == .ta-pill-btn 实测 none）',
+    record('S2', '组成员零投影（胶囊成员档）',
       shadows.length === 1 && shadows[0] === 'none', `shadows=${JSON.stringify(shadows)}`);
-    const hooks = desktop.members.filter(m => /\bcanvas-button\b/.test(m.cls));
+    const hooks = desktop.members.filter(m => /canvas-button/.test(m.cls));
     record('S3', 'every canvas-button 同时挂已登记族（身份钩子不供几何）',
       hooks.length === desktop.members.length,
       `members=${desktop.members.length} with hook=${hooks.length} classes=${JSON.stringify(desktop.members.map(m => m.cls))}`);
-    // S4 探测读数（.ds-btn 注入）仍留在 JSON 备查；站点侧基准改用跨族同规实测（S5）。
+    // S5 跨端共享实现：材质/圆角/投影/字色逐值同规；尺寸按平台各自成员档（桌面 32 / 手机 36）。
     const mRef = mobile.members[0];
     const dMem = desktop.members[0];
-    record('S5', '组成员 ↔ 手机胶囊成员（跨视口同规）：radius/shadow/pad/尺寸/color 逐值相等',
+    record('S5', '组成员 ↔ 手机胶囊成员（共享成员规则）：radius/shadow/pad/bg/color 逐值相等，尺寸按平台档（桌面 32 / 手机 36）',
       !!mRef && !!dMem &&
       dMem.face.radius === mRef.face.radius && dMem.face.shadow === mRef.face.shadow &&
-      dMem.face.pad === mRef.face.pad && dMem.box.w === mRef.box.w && dMem.box.h === mRef.box.h &&
+      dMem.face.pad === mRef.face.pad && dMem.face.bg === mRef.face.bg &&
+      dMem.box.w === 32 && dMem.box.h === 32 && mRef.box.w === 36 && mRef.box.h === 36 &&
       desktop.members.every(m => m.face.color === mRef.face.color),
-      `desktop=${JSON.stringify({ r: dMem.face.radius, sh: dMem.face.shadow, pad: dMem.face.pad, box: `${dMem.box.w}x${dMem.box.h}`, color: dMem.face.color })}`
-      + ` mobile=${JSON.stringify({ r: mRef.face.radius, sh: mRef.face.shadow, pad: mRef.face.pad, box: `${mRef.box.w}x${mRef.box.h}`, color: mRef.face.color })}`);
+      `desktop=${JSON.stringify({ r: dMem.face.radius, sh: dMem.face.shadow, pad: dMem.face.pad, bg: dMem.face.bg, box: `${dMem.box.w}x${dMem.box.h}`, color: dMem.face.color })}`
+      + ` mobile=${JSON.stringify({ r: mRef.face.radius, sh: mRef.face.shadow, pad: mRef.face.pad, bg: mRef.face.bg, box: `${mRef.box.w}x${mRef.box.h}`, color: mRef.face.color })}`);
   }
 
   const stamp = new Date().toISOString();

@@ -2315,9 +2315,7 @@ export default {
   // author corrections ①②; ≤9 files / 100MB each).
   'askUser.replyAttachTitle': 'Reply attachments (optional)',
   'askUser.attachEmpty': 'Drop files or images, paste with Ctrl/⌘+V, or click to choose',
-  'askUser.attachUploading': 'Uploading {n}%',
   'askUser.attachUploadingLabel': 'Uploading…',
-  'askUser.attachAttached': 'Attached',
   'askUser.attachRetry': 'Retry',
   'askUser.attachUploadFailed': 'Failed',
   'askUser.attachCardClosed': 'Question closed',

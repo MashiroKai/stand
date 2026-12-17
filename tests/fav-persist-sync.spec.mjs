@@ -172,7 +172,7 @@ async function runMobileFlow(browser, colorScheme) {
   await settle(page, 300);
   await page.evaluate(() => {
     const keys = Array.from(document.querySelectorAll('#mobile-dock .dock-key, #mobile-dock button, .mobile-dock button'));
-    const chatBtn = keys.find((el) => el.getAttribute('data-dock') === 'chat' || el.getAttribute('aria-label') === '对话' || el.getAttribute('aria-label') === 'Chats') || keys[2] || keys[0];
+    const chatBtn = keys.find((el) => el.getAttribute('data-dock') === 'messages') || keys[0];
     if (chatBtn) chatBtn.click();
     const row = document.querySelector('#chat > .row.pop-artifact');
     if (row) row.scrollIntoView({ block: 'center' });

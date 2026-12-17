@@ -21,7 +21,8 @@ import { setHtmlTree } from './dom.js';
 import { t } from './i18n.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { openMediaDirect } from './mediaOpenRoute.js';
-import { extractClipboardFiles } from './input/pasteDrop.js';
+import { extractClipboardFiles, pasteLandingElement } from './input/pasteDrop.js';
+import { renderAttachmentFace, attachmentRemoveButton, attachmentProgressRing, updateAttachmentProgressRing } from './chat/attachmentFace.js';
 import { uiBridge } from './state.js';
 
 const MAX_FILES = 9;
@@ -34,9 +35,13 @@ let pasteListenerInstalled = false;
 function installPasteListener() {
   if (pasteListenerInstalled) return;
   pasteListenerInstalled = true;
+  // 捕获相位：先于主输入框的 document 级 paste 监听判定落点，命中活卡即独占这次粘贴，
+  // 避免剪贴板图片被主输入框先收走（#5181）。
   document.addEventListener('paste', (e) => {
     if (e.defaultPrevented) return;
-    if (uiBridge.isInsideAskDock?.(e.target) || (e.target instanceof Element && e.target.closest('.selection-dock'))) return;
+    const landing = pasteLandingElement(e);
+    if (uiBridge.isInsideAskDock?.(landing) || uiBridge.isInsideAskDock?.(e.target)
+      || (landing instanceof Element && landing.closest('.selection-dock'))) return;
     if (!liveCards.size) return;
     // 自清：卡已被替换/移除（reclaimAskUserCards / closeAskUserCard 走 DOM 移除，
     // 不逐个调 destroy）⇒ 断连卡就地出册，注册表不随会话时长泄漏。
@@ -44,13 +49,18 @@ function installPasteListener() {
     if (!liveCards.size) return;
     const files = extractClipboardFiles(e);
     if (!files.length) return; // 文本粘贴走浏览器默认，不拦（设计稿 §2.4）
+    const cardOf = (el) => (el instanceof Element
+      ? [...liveCards].find(c => c.box === el.closest('.option-box'))
+      : null);
     const target =
-      [...liveCards].find(c => c.box.contains(document.activeElement)) ||
+      cardOf(landing) ||
+      cardOf(document.activeElement) ||
       [...liveCards].find(c => c.box.matches(':hover'));
     if (!target) return;
-    e.preventDefault(); // 命中活卡（焦点或悬停）⇒ 文件进附件管线
+    e.preventDefault(); // 命中活卡（焦点/选区或悬停）⇒ 文件进附件管线
+    e.stopPropagation(); // 主输入框的 document 级监听不得二次消费
     enqueueFiles(target, files);
-  });
+  }, true);
 }
 
 /** 卡是否可以有附件入口（修正①②的单一判据；渲染与拖拽 armed 共用）。 */
@@ -63,17 +73,6 @@ export function answerAttachmentsAllowed(questions) {
   return questions.some(q => q && !(q.options && q.options.length > 0));
 }
 
-function fmtSize(b) {
-  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
-  if (b >= 1024) return Math.round(b / 1024) + ' KB';
-  return b + ' B';
-}
-
-function extLabel(name) {
-  const i = String(name).lastIndexOf('.');
-  return i > 0 ? String(name).slice(i + 1).toUpperCase() : 'FILE';
-}
-
 function toast(msg, type) {
   window.__showToast?.(msg, type || 'error');
 }
@@ -82,10 +81,6 @@ const SVG_PAPERCLIP =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
 const SVG_IMAGE =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
-const SVG_FILE =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
-const SVG_CHECK =
-  '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
 /**
  * Open the preview of one reply attachment through the shared attachment routes: the system viewer on the
@@ -156,6 +151,17 @@ function enqueueFiles(c, files) {
   if (changed) c.onChange();
 }
 
+const ATTACH_REASON_KEYS = {
+  ASKUSER_ATTACH_AUTH_REQUIRED: 'askUser.attachAuthRequired',
+  ASKUSER_CARD_NOT_LIVE: 'askUser.attachCardClosed',
+  ASKUSER_ATTACH_SECRET_CARD: 'askUser.attachNotAllowed',
+  ASKUSER_ATTACH_TOO_MANY: 'askUser.attachLimitReached',
+  ASKUSER_ATTACH_TOO_LARGE: 'askUser.attachFileTooLarge',
+  ASKUSER_ATTACH_BUSY: 'askUser.attachBusy',
+  ASKUSER_ATTACH_IO: 'askUser.attachServerError',
+  Unauthorized: 'askUser.attachAuthRequired',
+};
+
 function addChip(c, file) {
   const item = {
     name: file.name,
@@ -169,83 +175,55 @@ function addChip(c, file) {
     sha256: '',
     seq: 0,
     localUrl: null,
+    errorCode: null,
+    face: null,
+    ring: null,
   };
   c.items.push(item);
 
-  // The preview control is the button around the thumbnail; the chip itself is only a group. The remove and retry
+  // The preview control is the button around the face; the chip itself is only a group. The remove and retry
   // controls therefore do not sit inside another interactive element (the children of a button are presentational for
   // assistive technology, so controls nested in one would be lost to it).
-  const thumb = document.createElement('button');
-  thumb.type = 'button';
-  thumb.className = 'ask-answer-attach-open';
-  thumb.setAttribute('aria-label', t('askUser.attachmentPreview', { name: file.name }));
+  const previewBtn = document.createElement('button');
+  previewBtn.type = 'button';
+  previewBtn.className = 'ask-answer-attach-open';
+  previewBtn.setAttribute('aria-label', t('askUser.attachmentPreview', { name: file.name }));
   const chip = document.createElement('div');
   chip.className = 'ask-answer-attach-chip';
   // Not a tab stop of its own: the preview button is the control for the chip's action, and a focusable group that
   // does nothing on Enter would be a dead stop in front of it.
   chip.setAttribute('role', 'group');
   chip.setAttribute('aria-label', file.name);
+  chip.dataset.uploadState = 'uploading';
   // A click anywhere on the chip opens the attachment, except on its own remove and retry controls.
   chip.addEventListener('click', (e) => {
     const control = e.target instanceof Element ? e.target.closest('button') : null;
-    if (control && control !== thumb) return;
+    if (control && control !== previewBtn) return;
     openReplyAttachment(c, item);
   });
-  chip.style.cssText =
-    'position:relative;display:flex;align-items:center;gap:var(--ds-space-2);padding:var(--ds-space-1h) var(--ds-space-inline-x) var(--ds-space-1h) var(--ds-space-1h);border-radius:var(--ds-radius-button);cursor:pointer;' +
-    'overflow:hidden;max-width:260px;border:1px solid var(--color-border,rgba(128,128,128,0.35));' +
-    'background:var(--color-surface-2,rgba(127,127,127,0.08));';
+
   const isImage = (item.mime || '').startsWith('image/');
-  thumb.style.cssText =
-    'flex:none;width:38px;height:38px;padding:0;border-radius:var(--ds-radius-input);display:flex;align-items:center;justify-content:center;' +
-    'background:var(--color-surface,rgba(20,22,28,0.5));border:1px solid var(--color-border,rgba(128,128,128,0.35));' +
-    'color:var(--color-text-dim,#9ba0aa);overflow:hidden;cursor:pointer;';
   if (isImage) {
-    const img = document.createElement('img');
-    img.alt = '';
-    img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
-    img.src = URL.createObjectURL(file);
-    item.localUrl = img.src;
-    thumb.appendChild(img);
-  } else {
-    setHtmlTree(thumb, SVG_FILE);
+    try { item.localUrl = URL.createObjectURL(file); } catch { /* ignore */ }
   }
-  const meta = document.createElement('div');
-  meta.style.cssText = 'min-width:0;';
-  const nameEl = document.createElement('div');
-  nameEl.className = 'ask-answer-attach-name';
-  nameEl.textContent = file.name;
-  nameEl.title = file.name;
-  nameEl.style.cssText =
-    'font-size:var(--ds-fs-hint);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;';
-  const sub = document.createElement('div');
-  sub.style.cssText =
-    'font-size:var(--ds-fs-meta);color:var(--color-text-muted,#888);margin-top:var(--ds-space-hair);display:flex;gap:var(--ds-space-1h);align-items:center;';
-  sub.textContent = t('askUser.attachUploading', { n: '0' });
-  meta.append(nameEl, sub);
-  const rm = document.createElement('button');
-  rm.type = 'button';
-  rm.className = 'ask-answer-attach-rm';
-  rm.textContent = '×';
-  rm.title = t('askUser.removeAttachment', { name: file.name });
-  rm.setAttribute('aria-label', t('askUser.removeAttachment', { name: file.name }));
-  rm.style.cssText =
-    'position:absolute;top:-1px;right:-1px;width:18px;height:18px;border-radius:0 var(--ds-radius-button) 0 var(--ds-radius-input);border:none;' +
-    'background:var(--color-surface-2,rgba(127,127,127,0.08));border-left:1px solid var(--color-border,rgba(128,128,128,0.35));' +
-    'border-bottom:1px solid var(--color-border,rgba(128,128,128,0.35));color:var(--color-text-muted,#888);' +
-    'font-size:var(--ds-fs-meta);line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;';
-  rm.addEventListener('click', () => removeChip(c, item));
-  const bar = document.createElement('div');
-  bar.style.cssText = 'position:absolute;left:0;bottom:0;height:3px;width:100%;';
-  const barFill = document.createElement('i');
-  barFill.style.cssText =
-    'display:block;height:100%;width:0%;background:var(--color-primary,#07c160);transition:width .2s linear;';
-  bar.appendChild(barFill);
-  chip.append(thumb, meta, rm, bar);
+  const face = renderAttachmentFace(
+    { name: file.name, mime: item.mime, ...(item.localUrl ? { src: item.localUrl } : {}) },
+    { iconOnly: true },
+  );
+  previewBtn.appendChild(face);
+
+  const rm = attachmentRemoveButton(() => removeChip(c, item), t('askUser.removeAttachment', { name: file.name }));
+  rm.classList.add('ask-answer-attach-rm');
+
+  // 视觉隐藏的真文件名（供读屏与结构断言；面上与主会话一致只留缩略图/类型图标）。
+  const srName = document.createElement('span');
+  srName.className = 'ask-answer-attach-name bg-row-sr';
+  srName.textContent = file.name;
+
+  chip.append(previewBtn, rm, srName);
   c.els.chips.appendChild(chip);
   item.chip = chip;
-  item.sub = sub;
-  item.barFill = barFill;
+  item.face = face;
 
   upload(c, item);
   refreshHead(c);
@@ -267,17 +245,39 @@ function refreshHead(c) {
   const n = c.items.length;
   c.els.headCount.textContent = n ? n + ' / ' + MAX_FILES : '';
   c.els.emptyBtn.style.display = n ? 'none' : '';
+  refreshSummary(c);
 }
 
-function markDoneSub(c, item) {
-  if (!item.sub) return;
-  item.sub.textContent = '';
-  const okSpan = document.createElement('span');
-  okSpan.style.cssText =
-    'color:var(--color-primary,#07c160);display:inline-flex;align-items:center;gap:var(--ds-space-half);';
-  setHtmlTree(okSpan, SVG_CHECK);
-  okSpan.appendChild(document.createTextNode(t('askUser.attachAttached')));
-  item.sub.append(extLabel(item.name) + ' · ' + fmtSize(item.size) + ' ', okSpan);
+/** 失败汇总行：与主会话附件条同一 `.att-upload-summary` / `.att-retry-all-btn` 视觉与动作。 */
+function refreshSummary(c) {
+  const zone = c.els && c.els.zone;
+  if (!zone) return;
+  let summary = zone.querySelector('.ask-answer-attach-summary');
+  const failed = c.items.filter(i => i.status === 'failed');
+  if (!failed.length) {
+    if (summary) summary.remove();
+    return;
+  }
+  if (!summary) {
+    summary = document.createElement('div');
+    summary.className = 'att-upload-summary is-error ask-answer-attach-summary';
+    c.els.chips.after(summary);
+  }
+  summary.textContent = '';
+  const label = document.createElement('span');
+  label.className = 'att-upload-summary-text';
+  const reason = t(ATTACH_REASON_KEYS[failed[0].errorCode] || 'askUser.attachUploadFailed');
+  label.textContent = reason + (failed.length > 1 ? ' (' + failed.length + ')' : '');
+  const retryAll = document.createElement('button');
+  retryAll.type = 'button';
+  retryAll.className = 'att-retry-all-btn';
+  retryAll.textContent = t('askUser.attachRetry');
+  retryAll.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (c.locked) return;
+    failed.forEach(i => upload(c, i));
+  });
+  summary.append(label, retryAll);
 }
 
 /** 拖入即传（XHR 带上传进度；fetch 无上传进度面）。鉴权与 /api 域同 rail
@@ -286,13 +286,22 @@ function upload(c, item) {
   const xhr = new XMLHttpRequest();
   item.xhr = xhr;
   item.status = 'uploading';
+  item.errorCode = null;
   item.pct = 0;
-  if (item.chip) item.chip.style.borderColor = '';
-  if (item.barFill) {
-    item.barFill.style.width = '0%';
-    item.barFill.style.background = 'var(--color-primary,#07c160)';
+  if (item.chip) item.chip.dataset.uploadState = 'uploading';
+  if (item.face) {
+    item.face.classList.remove('att-upload-error');
+    item.face.classList.add('att-uploading');
+    const staleRetry = item.chip?.querySelector('.att-retry-btn');
+    if (staleRetry) staleRetry.remove();
+    let ring = item.face.querySelector('.att-progress-ring');
+    if (!ring) {
+      ring = attachmentProgressRing(0);
+      item.face.appendChild(ring);
+    }
+    item.ring = ring;
+    updateAttachmentProgressRing(ring, 0);
   }
-  if (item.sub) item.sub.textContent = t('askUser.attachUploading', { n: '0' });
   xhr.open('POST', '/api/askuser/attachments?requestId=' + encodeURIComponent(c.requestId));
   const token = localStorage.getItem('token') || '';
   if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
@@ -300,8 +309,7 @@ function upload(c, item) {
   xhr.upload.onprogress = (e) => {
     if (e.lengthComputable && item.status === 'uploading' && item.xhr === xhr) {
       item.pct = Math.round((e.loaded / e.total) * 100);
-      if (item.barFill) item.barFill.style.width = item.pct + '%';
-      if (item.sub) item.sub.textContent = t('askUser.attachUploading', { n: String(item.pct) });
+      updateAttachmentProgressRing(item.ring, item.pct);
     }
   };
   xhr.onerror = () => fail();
@@ -315,8 +323,11 @@ function upload(c, item) {
       item.sha256 = body.sha256 || '';
       item.seq = body.seq || 0;
       item.mime = body.mime || item.mime;
-      if (item.barFill) item.barFill.style.width = '0%';
-      markDoneSub(c, item);
+      if (item.ring) item.ring.remove();
+      item.ring = null;
+      if (item.face) item.face.classList.remove('att-uploading', 'att-upload-error');
+      if (item.chip) item.chip.dataset.uploadState = 'done';
+      refreshHead(c);
       c.onChange();
     } else {
       fail(body && body.error);
@@ -325,47 +336,32 @@ function upload(c, item) {
   function fail(code) {
     if (item.xhr !== xhr) return;
     item.status = 'failed';
-    // 输入框错误态极简批（2026-10-31 作者令「极简简约朴素」口径，10-29
-    // e12779943 对话框批的输入框面补齐）：红预算收敛 chip 描边 25% tint +
-    // 行首图标两处图案载体（fm-upload-failed/queue-item.failed 同范式）；
-    // 红字/实红进度块/下划线链接退役——错误词中性字，重试 = amber 字 chip。
-    if (item.chip) item.chip.style.borderColor = 'color-mix(in srgb, var(--status-error-icon,#f26b6b) 25%, transparent)';
-    if (item.barFill) {
-      item.barFill.style.width = '100%';
-      item.barFill.style.background = 'var(--glass-etched-border, rgba(128,128,128,0.25))';
+    item.errorCode = code || null;
+    if (item.ring) item.ring.remove();
+    item.ring = null;
+    if (item.face) {
+      item.face.classList.remove('att-uploading');
+      item.face.classList.add('att-upload-error');
     }
-    if (item.sub) {
-      item.sub.textContent = '';
-      const errIc = document.createElement('span');
-      errIc.setAttribute('aria-hidden', 'true');
-      errIc.style.cssText = 'display:inline-flex;flex-shrink:0;vertical-align:-2px;color:var(--status-error-icon,#f26b6b);';
-      setHtmlTree(errIc, '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"' +
-        ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-        '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/>' +
-        '<line x1="12" y1="16" x2="12.01" y2="16"/></svg>');
-      const errSpan = document.createElement('span');
-      const reasonKeys = {
-        ASKUSER_ATTACH_AUTH_REQUIRED: 'askUser.attachAuthRequired',
-        ASKUSER_CARD_NOT_LIVE: 'askUser.attachCardClosed',
-        ASKUSER_ATTACH_SECRET_CARD: 'askUser.attachNotAllowed',
-        ASKUSER_ATTACH_TOO_MANY: 'askUser.attachLimitReached',
-        ASKUSER_ATTACH_TOO_LARGE: 'askUser.attachFileTooLarge',
-        ASKUSER_ATTACH_BUSY: 'askUser.attachBusy',
-        ASKUSER_ATTACH_IO: 'askUser.attachServerError',
-        Unauthorized: 'askUser.attachAuthRequired',
-      };
-      errSpan.textContent = t(reasonKeys[code] || 'askUser.attachUploadFailed');
-      errSpan.style.cssText = 'color:var(--status-word,inherit);';
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.textContent = t('askUser.attachRetry');
-      retry.style.cssText =
-        'border:none;background:none;color:var(--color-warning,#ff9800);font:inherit;font-size:var(--ds-fs-meta);' +
-        'cursor:pointer;padding:0;';
-      retry.addEventListener('click', () => { if (!c.locked) upload(c, item); });
-      item.sub.append(fmtSize(item.size) + ' · ', errIc, errSpan, ' ', retry);
+    if (item.chip) {
+      item.chip.dataset.uploadState = 'failed';
+      // 重试钮挂在 chip 内、预览钮之外（按钮不可嵌套）；复用既有 .att-retry-btn 样式。
+      if (!item.chip.querySelector('.att-retry-btn')) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'att-retry-btn';
+        retry.textContent = '↻';
+        retry.title = t('askUser.attachRetry');
+        retry.setAttribute('aria-label', t('askUser.attachRetry') + ' ' + item.name);
+        retry.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!c.locked) upload(c, item);
+        });
+        item.chip.appendChild(retry);
+      }
     }
     toast(t('askUser.attachUploadFailedToast', { name: item.name }));
+    refreshHead(c);
     c.onChange();
   }
   const fd = new FormData();
@@ -416,8 +412,8 @@ export function mountAnswerAttachments(box, opts) {
   head.append(headClip, headLabel, headCount);
 
   const chips = document.createElement('div');
-  chips.className = 'ask-answer-attach-chips';
-  chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:var(--ds-space-2);';
+  // 与主会话 composer 附件条共用同一几何基座（.att-strip-atts：28px 面档 / 同一件间距）。
+  chips.className = 'att-strip-atts ask-answer-attach-chips';
 
   const emptyBtn = document.createElement('button');
   emptyBtn.type = 'button';
@@ -487,6 +483,7 @@ export function mountAnswerAttachments(box, opts) {
   box.addEventListener('drop', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
+    e.stopPropagation(); // 不让 document 级全局拖放监听（input/attachments.js）二次消费
     dragDepth = 0;
     emptyBtn.classList.remove('drag-over');
     if (ctx.locked) return; // 已发送/已终结：静默零动作（修正②）
@@ -532,16 +529,17 @@ export function mountAnswerAttachments(box, opts) {
       ctx.items.forEach(i => {
         if (i.xhr) { try { i.xhr.abort(); } catch { /* noop */ } }
         if (i.chip) {
-          const r = i.chip.querySelector('.ask-answer-attach-rm');
-          if (r) r.remove();
-          if (i.barFill) i.barFill.style.width = '0%';
-          if (i.status === 'done') markDoneSub(ctx, i);
+          i.chip.querySelectorAll('.ask-answer-attach-rm, .att-progress-ring, .att-retry-btn').forEach(n => n.remove());
+          i.chip.dataset.uploadState = i.status;
         }
+        if (i.face) i.face.classList.remove('att-uploading', 'att-upload-error');
         if (i.localUrl) { URL.revokeObjectURL(i.localUrl); i.localUrl = null; }
       });
       if (ctx.els) {
         ctx.els.emptyBtn.style.display = 'none';
         ctx.els.headCount.textContent = '';
+        const summary = ctx.els.zone.querySelector('.ask-answer-attach-summary');
+        if (summary) summary.remove();
       }
       ctx.els?.emptyBtn.classList.remove('drag-over');
       liveCards.delete(ctx);

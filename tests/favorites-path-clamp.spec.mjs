@@ -162,22 +162,25 @@ try {
         await s.page.keyboard.press('Tab');
         await row.focus();
         assert(await row.evaluate(el=>document.activeElement===el && el.matches(':focus-visible')),'bottom row has keyboard-visible focus');
-        await awaitTooltipSettled(s.page, path);
         // 产品侧两条既有规则会互相踩：①focus 到行 ⇒ 显示气泡（is-keyboard）；
         //②列表 scroll ⇒ 收起气泡（canvasFavoritesPage.js 的 body scroll 监听）。
         // focus 若带出一次 scrollIntoView，「显示→滚动→收起」就把气泡收掉，判定即
         // 命中 BODY。旧树行本就在视野内、不产生滚动，所以没暴露；新基点顶栏改动移动了
         // 行位置，这条必现。这里只补一步：气泡已被这次滚动收掉时，blur→focus 再显示一次
         //（此时行已在视野内，不再滚动）。判据一字未改。
+        // 注意：滚动事件异步派发，必须在 retry 里等两帧确认气泡真在屏上，再交给
+        // awaitTooltipSettled —— 原先把硬等待放在 retry 之前，滚动一收就抛错、retry 永远到不了。
         const tipShown = () => s.page.evaluate(() => {
           const el = document.querySelector('.cfp-path-tooltip');
           return !!el && !el.hidden && el.classList.contains('is-keyboard') && el.getBoundingClientRect().width > 0;
         });
-        for (let attempt = 0; attempt < 3 && !(await tipShown()); attempt++) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await s.page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          if (await tipShown()) break;
           await s.page.evaluate(() => { const el = document.activeElement; if (el && el.blur) el.blur(); });
           await row.focus();
-          await awaitTooltipSettled(s.page, path);
         }
+        await awaitTooltipSettled(s.page, path);
         await check('focus');
       } finally { await s.close(); }
     }
