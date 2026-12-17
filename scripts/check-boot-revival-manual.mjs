@@ -10,7 +10,7 @@
 // 全手动缺省：`RestartRecoveryManual` 缺省 = `"false"`（自动复活腿 = 9.19 缺省手感），
 // system prop `nebflow.startup.recovery.manual=true` 才是手动闸。该裁定已钉在
 // ManualRevivalSpec（MR7 缺省 AUTO / MR8 接线），本闸随之重锚，只保留不变的契约：
-//   - GatewayMain 三个 boot 调用点一律传 `manual = Defaults.RestartRecoveryManual`，
+//   - GatewayMain 四个 boot 调用点一律传 `manual = Defaults.RestartRecoveryManual`，
 //     不得写死 manual 字面量（否则开关失效）；
 //   - 缺省字面量必须是裁定后的 `"false"`（自动），不许改回旧全手动缺省；
 //   - 收殓腿零通知、手动腿（ManualRevival + REST 臂）与自动复活实现都必须在场。
@@ -19,12 +19,10 @@
 //
 // ── Judgement table（整条闸）───────────────────────────────────────────────
 //   T1  Scan face   = 六个文件必须在场（GatewayMain / SubAgentStartupRecovery /
-//        ProjectCrashRecovery / Defaults / ManualRevival / ManualRevivalHost /
-//        PresenceRoutes）。
+//        Defaults / ManualRevival / ManualRevivalHost / PresenceRoutes）。
 //   T2  Boot wiring = GatewayMain 里 `manual = nebflow.shared.Defaults.RestartRecoveryManual`
-//        恰 3 处（三个 boot 调用点：subagentCrashSweep / projectCrashSweep /
-//        startupRemoteRecovery；第四腿 delegateScopeCrashSweep 随 #5195 Step3
-//        「退役 delegate 作用域宿主与崩溃恢复腿」c473725e2 整腿退役，判据随之收缩），
+//        恰 1 处（#5195 节点引擎退役后仅剩 subagentCrashSweep 一个 boot 调用点；
+//        projectCrashSweep / delegateScopeCrashSweep / startupRemoteRecovery 已退役为 IO.unit），
 //        且**代码行**里零 `manual = true|false` 字面量（写死 = 绕过开关 ⇒ 红）。
 //   T3  Defaults    = `RestartRecoveryManual` 读 `nebflow.startup.recovery.manual`、
 //        缺省字面量 `"false"`（2026-11-30 22:57 裁定 = 回到 9.19 自动复活缺省）；
@@ -63,7 +61,6 @@ const ROOT = rootIndex >= 0 && ARGV[rootIndex + 1] ? ARGV[rootIndex + 1] : DEFAU
 const FILES = {
   gateway: 'src/main/scala/nebflow/gateway/GatewayMain.scala',
   sweep: 'src/main/scala/nebflow/agent/SubAgentStartupRecovery.scala',
-  crashRecovery: 'src/main/scala/nebflow/core/project/ProjectCrashRecovery.scala',
   defaults: 'src/main/scala/nebflow/shared/Defaults.scala',
   manualRevival: 'src/main/scala/nebflow/agent/ManualRevival.scala',
   manualHost: 'src/main/scala/nebflow/gateway/ManualRevivalHost.scala',
@@ -165,7 +162,7 @@ const expect = (label, condition, message) => {
 
 // ── T2 boot wiring is manual (four legs read the switch) ────────────────────
 const wired = occurrences(src.gateway, RE_LEG_MANUAL);
-expect('T2', wired === 3, `GatewayMain boot legs read Defaults.RestartRecoveryManual (got ${wired}, want 3; delegateScopeCrashSweep leg retired by #5195 Step3)`);
+expect('T2', wired === 1, `GatewayMain boot legs read Defaults.RestartRecoveryManual (got ${wired}, want 1)`);
 const literalHits = codeLines(src.gateway)
   .split('\n')
   .map((line, i) => [line, i])

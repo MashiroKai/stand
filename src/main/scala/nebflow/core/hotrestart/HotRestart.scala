@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
 import nebflow.core.*
-import nebflow.core.project.{NodeLifecycle, ProjectRuntimeRegistry}
+import nebflow.core.project.ProjectRuntimeRegistry
 import nebflow.core.tools.BgTaskRegistry
 import nebflow.shared.{NebflowLogger, PathUtil}
 
@@ -103,22 +103,8 @@ class HotRestart(
 
   /** 五域空闲判定。域读取失败 = 无法证明空闲 → 按忙处理（fail-safe，错误文本入明细）。 */
   def quiesceReport: IO[QuiesceReport] =
-    val f1: IO[List[String]] = ProjectRuntimeRegistry.all
-      .flatMap { rts =>
-        rts
-          .traverse { rt =>
-            rt.store.snapshot
-              .map(s =>
-                s.nodes.values
-                  .filter(_.status == NodeLifecycle.Running)
-                  .map(n => s"${rt.project.name}/${n.name}")
-                  .toList
-              )
-              .handleErrorWith(e => IO.pure(List(s"${rt.project.name}/<flow-map read error: ${e.getMessage}>")))
-          }
-          .map(_.flatten)
-      }
-      .handleErrorWith(e => IO.pure(List(s"<project registry read error: ${e.getMessage}>")))
+    // 项目节点域（原 f1：rt.store 快照 Running 节点）已随 #5195 节点引擎退役删除。
+    val f1: IO[List[String]] = IO.pure(Nil)
     val f2: IO[List[String]] = subAgentTasks.findRunningTasks
       .map(_.map(t => s"${t.source}:${t.taskId}@${t.parentSessionId}"))
       .handleErrorWith(e => IO.pure(List(s"<subtask store read error: ${e.getMessage}>")))

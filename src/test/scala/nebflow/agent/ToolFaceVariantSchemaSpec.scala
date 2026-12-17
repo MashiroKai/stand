@@ -34,18 +34,12 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
     def face(
       defn: AgentDef,
       depth: Int = 0,
-      flowNodeSession: Boolean = false,
-      flowNodeRole: Option[String] = None,
-      isDispatcher: Boolean = false,
-      projectBoardSession: Boolean = false
+      isDispatcher: Boolean = false
     ): List[ToolDefinition] =
       buildToolList(
         defn,
         depth,
-        flowNodeSession = flowNodeSession,
-        flowNodeRole = flowNodeRole,
-        isDispatcher = isDispatcher,
-        projectBoardSession = projectBoardSession
+        isDispatcher = isDispatcher
       ).getOrElse(Nil)
 
   end CoreProbe
@@ -81,33 +75,14 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
   private val nebulaRootFace = CoreProbe.face(defNamed("Nebula"), depth = 0)
 
   private val dispatcherFace =
-    CoreProbe.face(defNamed("project-dispatcher"), isDispatcher = true, projectBoardSession = true)
+    CoreProbe.face(defNamed("project-dispatcher"), isDispatcher = true)
 
-  private val taskNodeFace =
-    CoreProbe.face(
-      defNamed("general"),
-      depth = 1,
-      flowNodeSession = true,
-      projectBoardSession = true,
-      flowNodeRole = Some("task")
-    )
-
-  private val verifierNodeFace =
-    CoreProbe.face(
-      defNamed("general"),
-      depth = 1,
-      flowNodeSession = true,
-      projectBoardSession = true,
-      flowNodeRole = Some("verifier")
-    )
   private val kernelFace = CoreProbe.face(defNamed("kernel"), depth = 1)
   private val teamFace = CoreProbe.face(defNamed("Coder", category = "team"))
 
   private val crossSections: List[(String, List[ToolDefinition])] = List(
     "Nebula-root" -> nebulaRootFace,
     "project-dispatcher" -> dispatcherFace,
-    "node(role=task)" -> taskNodeFace,
-    "node(role=verifier)" -> verifierNodeFace,
     "kernel(depth=1)" -> kernelFace,
     "team-member(legacy)" -> teamFace
   )
@@ -242,7 +217,7 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
   test("② 负控: 基础身份 / 无目标工具的身份面 == 注册表定义（逐字节，含 sha256）") {
     for (name, face) <- List(
         "kernel(depth=1, 无 Mail)" -> kernelFace,
-        "Nebula 名 depth=1 节点会话" -> CoreProbe.face(defNamed("Nebula"), depth = 1, flowNodeSession = true)
+        "Nebula 名 depth=1 子会话" -> CoreProbe.face(defNamed("Nebula"), depth = 1)
       )
     do
       val baselineNames = ToolRegistry.ALL_TOOLS.map(_.name)
@@ -293,7 +268,8 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
 
   test("④ Q5: Mail 地址面逐角色 + schema 逐字节不变（agentflow 批后：分发器面不再持 Mail）") {
     val rootMail = find(nebulaRootFace, "Mail").getOrElse(fail("Nebula 面丢了 Mail"))
-    val taskMail = find(taskNodeFace, "Mail")
+    val genericDepth1Face = CoreProbe.face(defNamed("general"), depth = 1)
+    val taskMail = find(genericDepth1Face, "Mail")
     assertEquals(rootMail.description, MailTool.descriptionRoot, "root 未拿到地址面变体")
     assertEquals(rootMail.inputSchema, baseOf("Mail").inputSchema, "root 变体改了 inputSchema（Q5 判据）")
     // agentflow 批（2026-10-02）：−Mail ⇒ 分发器面不再有 Mail（成员资格变更，非地址面
@@ -335,24 +311,17 @@ class ToolFaceVariantSchemaSpec extends FunSuite:
     // 未登记 agent 名 depth=0（形如未来新增的根会话）
     val unknownRoot = CoreProbe.face(defNamed("some-future-agent"), depth = 0)
     for td <- unknownRoot do assertEquals(td, baseOf(td.name), s"未登记根会话 ${td.name} 拿到分化面")
-    // 身份装配面：None/非法 nodeRole ⇒ None（不猜缺省即 task）
-    assertEquals(AgentCore.toolFaceIdentity(defNamed("general"), 1, None, false).nodeRole, None)
-    assertEquals(AgentCore.toolFaceIdentity(defNamed("general"), 1, Some(""), false).nodeRole, None)
-    assertEquals(AgentCore.toolFaceIdentity(defNamed("general"), 1, Some("nope"), false).nodeRole, None)
-    // 归一（大小写宽容）走 NodeRoles 单点 ⇒ 合法值归一后仍是白名单值
-    assertEquals(AgentCore.toolFaceIdentity(defNamed("general"), 1, Some("VERIFIER"), false).nodeRole, Some("verifier"))
-    assertEquals(
-      AgentCore.toolFaceIdentity(defNamed("general"), 1, Some(" Verifier "), false).nodeRole,
-      Some("verifier")
-    )
+    // 身份装配面：非 dispatcher / 非 root 的基础身份不取分化面
+    assertEquals(AgentCore.toolFaceIdentity(defNamed("general"), 1, false), AgentCore.ToolFaceIdentity.Base)
+    // （nodeRole 腿已随节点引擎退役删除。）
   }
 
   test("⑤③ 身份维度完整: depth 分量缺失即误取变体（判红面）") {
-    // depth 分量：Nebula 名 + depth=1（节点会话）绝不拿 root 变体
+    // depth 分量：Nebula 名 + depth=1（子会话）绝不拿 root 变体
     val nebulaNamedNode =
-      CoreProbe.face(defNamed("Nebula"), depth = 1, flowNodeSession = true, flowNodeRole = Some("task"))
+      CoreProbe.face(defNamed("Nebula"), depth = 1)
     val mail = find(nebulaNamedNode, "Mail")
-    assert(mail.forall(_.description == MailTool.descriptionBase), "depth=1 的 Nebula 节点会话拿到了 root 地址面（谓词丢 depth）")
+    assert(mail.forall(_.description == MailTool.descriptionBase), "depth=1 的 Nebula 子会话拿到了 root 地址面（谓词丢 depth）")
 
     // dispatcher 维度：只有 isDispatcher 才拿 dispatcher 面
     assert(
