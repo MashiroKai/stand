@@ -186,6 +186,12 @@ async function desktopPass(browser, colorScheme, tag) {
   const side = await s.page.evaluate(() => {
     const p = document.getElementById('panel-recordings');
     const rec = document.getElementById('recording-record-btn');
+    const head = p?.querySelector('.recording-panel-head-actions');
+    const btns = head ? [...head.querySelectorAll('button')] : [];
+    const headCs = head ? getComputedStyle(head) : null;
+    const recCs = rec ? getComputedStyle(rec) : null;
+    const icon = rec?.querySelector('svg');
+    const iconCs = icon ? getComputedStyle(icon) : null;
     return {
       active: !!p?.classList.contains('active'),
       title: p?.querySelector('.panel-title')?.textContent?.trim() || '',
@@ -194,11 +200,34 @@ async function desktopPass(browser, colorScheme, tag) {
       importBtn: !!document.getElementById('recording-import-btn'),
       recordBtn: !!rec && !!rec.querySelector('svg'),
       projectRow: !!document.getElementById('recording-project-row') && !document.getElementById('recording-project-row').hidden,
+      pill: !!head && head.classList.contains('header-actions-pill'),
+      pillHeight: headCs?.height || '',
+      pillPad: headCs ? `${headCs.paddingLeft} ${headCs.paddingRight}` : '',
+      pillGap: headCs?.gap || '',
+      memberSizes: btns.map((b) => { const c = getComputedStyle(b); return `${parseFloat(c.width)}x${parseFloat(c.height)}`; }),
+      memberIcon: iconCs ? `${parseFloat(iconCs.width)}x${parseFloat(iconCs.height)}` : '',
+      memberBorder: recCs?.borderTopWidth || '',
+      memberBg: recCs?.backgroundColor || '',
+      noFab: btns.every((b) => !b.classList.contains('g2-fab') && !b.classList.contains('stand-fab') && !b.classList.contains('ui-fab') && !b.classList.contains('ds-btn-row__item--icon')),
+      memberLabels: btns.map((b) => b.getAttribute('aria-label') || ''),
+      togglePressed: rec?.getAttribute('aria-pressed') || '',
+      toggleLabel: rec?.getAttribute('aria-label') || '',
+      toggleIcon: rec?.dataset.iconState || '',
     };
   });
   ok(`desktop/${tag} 侧栏壳（标题/引擎胶囊/搜索/导入/直录/项目行）`,
     side.active && side.title === '录音' && side.search && side.importBtn && side.recordBtn && side.projectRow,
     JSON.stringify(side));
+  ok(`desktop/${tag} 顶栏 = 单枚 32px 毛玻璃胶囊（主会话 #header-actions-pill 同档，成员 26×26/图标 16/透明零描边/禁挂单钮族）`,
+    side.pill && side.pillHeight === '32px' && side.pillPad === '3px 3px' && side.pillGap === '2px'
+    && JSON.stringify(side.memberSizes) === JSON.stringify(['26x26', '26x26'])
+    && side.memberIcon === '16x16' && side.memberBorder === '0px'
+    && side.memberBg === 'rgba(0, 0, 0, 0)' && side.noFab
+    && side.memberLabels.length === 2 && side.memberLabels[0] === '开始录音',
+    JSON.stringify(side));
+  ok(`desktop/${tag} toggle idle 态（mic / aria-pressed=false / 开始录音）`,
+    side.togglePressed === 'false' && side.toggleLabel === '开始录音' && side.toggleIcon === 'mic',
+    JSON.stringify({ pressed: side.togglePressed, label: side.toggleLabel, icon: side.toggleIcon }));
   ok(`desktop/${tag} 空闲态无捕获条/找回卡`,
     await s.page.locator('#recording-capture-host .recording-capture-bar').count() === 0);
   await pickStandOption(s.page, '#recording-project-host .stand-select-trigger', 'stand');
@@ -212,35 +241,74 @@ async function desktopPass(browser, colorScheme, tag) {
   const live = await s.page.evaluate(() => {
     const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
     const meter = bar?.querySelector('[data-rec-volume]');
+    const row = bar?.querySelector('.recording-capture-actions');
+    const btns = row ? [...row.querySelectorAll('button')] : [];
+    const stop = row?.querySelector('[data-rec-capture="stop"]');
+    const cancel = row?.querySelector('[data-rec-capture="cancel"]');
+    const stopCs = stop ? getComputedStyle(stop) : null;
+    const cancelCs = cancel ? getComputedStyle(cancel) : null;
+    const icon = stop?.querySelector('svg');
+    const iconCs = icon ? getComputedStyle(icon) : null;
+    const toggle = document.getElementById('recording-record-btn');
     return {
       live: !!bar?.classList.contains('is-live'),
       paused: !!bar?.classList.contains('is-paused'),
       title: bar?.querySelector('.recording-capture-title')?.textContent?.trim() || '',
       time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
-      pause: !!bar?.querySelector('[data-rec-capture="pause"]'),
-      stop: !!bar?.querySelector('[data-rec-capture="stop"]'),
-      cancel: !!bar?.querySelector('[data-rec-capture="cancel"]'),
+      actionOrder: btns.map((b) => b.getAttribute('data-rec-capture')),
+      stop: !!stop,
+      cancel: !!cancel,
+      pauseOrResume: !!bar?.querySelector('[data-rec-capture="pause"], [data-rec-capture="resume"]'),
+      textBtns: btns.map((b) => b.textContent.trim()),
+      stopPrimary: !!stop?.classList.contains('ds-btn-row__item--icon') && !!stop?.classList.contains('ds-btn-row__item--primary'),
+      stopSize: stopCs ? `${parseFloat(stopCs.width)}x${parseFloat(stopCs.height)}` : '',
+      stopBg: stopCs?.backgroundColor || '',
+      stopColor: stopCs?.color || '',
+      stopIconSize: iconCs ? `${parseFloat(iconCs.width)}x${parseFloat(iconCs.height)}` : '',
+      stopIconFill: iconCs?.fill || '',
+      stopLabel: stop?.getAttribute('aria-label') || '',
+      cancelH: cancelCs?.height || '',
+      cancelBg: cancelCs?.backgroundColor || '',
+      cancelLabel: cancel?.textContent?.trim() || '',
       meter: !!meter && meter.getAttribute('aria-valuemax') === '100' && Number(meter.getAttribute('aria-valuenow')) > 0,
       note: bar?.querySelector('[data-rec-save-note]')?.textContent?.trim() || '',
-      pressed: document.getElementById('recording-record-btn')?.getAttribute('aria-pressed'),
+      pressed: toggle?.getAttribute('aria-pressed'),
+      toggleLabel: toggle?.getAttribute('aria-label') || '',
+      toggleIcon: toggle?.dataset.iconState || '',
     };
   });
-  ok(`desktop/${tag} 录音中态（两行 bar / 样本计时 / 音量条 / 暂停+停止+取消）`,
+  ok(`desktop/${tag} 录音中态（两行 bar / 样本计时 / 音量条 / toggle pause / 停止+取消两枚）`,
     live.live && !live.paused && live.title === '正在录音' && /^\d{2}:\d{2}$/.test(live.time)
-    && live.pause && live.stop && live.cancel && live.meter && live.note.length > 0 && live.pressed === 'true',
+    && !live.pauseOrResume && live.stop && live.cancel && live.meter && live.note.length > 0
+    && live.pressed === 'true' && live.toggleLabel === '暂停' && live.toggleIcon === 'pause',
+    JSON.stringify(live));
+  ok(`desktop/${tag} 录制条动作行几何（停止=40×40 墨色实底圆钮+实心方块18px / 取消=32 高文字钮最右 / 无 pause-resume 文字钮）`,
+    JSON.stringify(live.actionOrder) === JSON.stringify(['stop', 'cancel'])
+    && live.stopPrimary && live.stopSize === '40x40'
+    && live.stopIconSize === '18x18' && live.stopIconFill === live.stopColor
+    && live.stopLabel === '停止录音' && live.textBtns[0] === ''
+    && live.cancelH === '32px' && live.cancelBg === 'rgba(0, 0, 0, 0)'
+    && live.cancelLabel === '取消录音' && live.stopBg !== live.cancelBg,
     JSON.stringify(live));
 
-  // 暂停：标题改「已暂停」、计时冻结、音量归零、出「继续」钮、期间不再出块。
-  await s.page.locator('[data-rec-capture="pause"]').click();
+  // 暂停：点顶栏 toggle（唯一三态主钮）；标题改「已暂停」、计时冻结、音量归零、期间不再出块；
+  // 录制条动作行仍只有停止+取消且位置不变。
+  await s.page.locator('#recording-record-btn').click();
   await settle(s.page, 150);
   const paused1 = await s.page.evaluate(() => {
     const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
+    const row = bar?.querySelector('.recording-capture-actions');
+    const toggle = document.getElementById('recording-record-btn');
     return {
       paused: !!bar?.classList.contains('is-paused'),
       title: bar?.querySelector('.recording-capture-title')?.textContent?.trim() || '',
       time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
       resume: !!bar?.querySelector('[data-rec-capture="resume"]'),
       pause: !!bar?.querySelector('[data-rec-capture="pause"]'),
+      actionOrder: row ? [...row.querySelectorAll('button')].map((b) => b.getAttribute('data-rec-capture')) : [],
+      togglePressed: toggle?.getAttribute('aria-pressed') || '',
+      toggleLabel: toggle?.getAttribute('aria-label') || '',
+      toggleIcon: toggle?.dataset.iconState || '',
       level: Number(bar?.querySelector('[data-rec-volume]')?.getAttribute('aria-valuenow') || -1),
     };
   });
@@ -253,28 +321,36 @@ async function desktopPass(browser, colorScheme, tag) {
     };
   });
   const chunkCallsAfterPause = calls.filter((c) => c.method === 'PUT' && c.path.includes('/chunks/')).length;
-  ok(`desktop/${tag} 暂停态（已暂停 / 计时冻结 / 音量 0 / 继续钮 / 暂停期间不出块）`,
+  ok(`desktop/${tag} 暂停态（已暂停 / toggle 变 play+继续 / aria-pressed=true / 计时冻结 / 音量 0 / 停止+取消不位移 / 暂停期间不出块）`,
     paused1.paused && paused1.title === '已暂停' && /^\d{2}:\d{2}$/.test(paused1.time)
-    && paused1.resume && !paused1.pause && paused1.level === 0
-    && paused1.time === paused2.time && chunkCallsAfterPause === chunkCallsAtPause,
+    && !paused1.resume && !paused1.pause
+    && JSON.stringify(paused1.actionOrder) === JSON.stringify(['stop', 'cancel'])
+    && paused1.togglePressed === 'true' && paused1.toggleLabel === '继续' && paused1.toggleIcon === 'play'
+    && paused1.level === 0 && paused1.time === paused2.time && chunkCallsAfterPause === chunkCallsAtPause,
     JSON.stringify({ paused1, paused2, chunkCallsAtPause, chunkCallsAfterPause }));
   await shot(s.page, `recording-desktop-live-${tag}`);
   await shot(s.page, `recording-desktop-paused-${tag}`);
 
-  // 继续 → 恢复计时与出块；停止 → 等队列清空 → finalize（带 projectId）。
-  await s.page.locator('[data-rec-capture="resume"]').click();
+  // 继续 → 点顶栏 toggle 恢复计时与出块；停止 → 等队列清空 → finalize（带 projectId）。
+  await s.page.locator('#recording-record-btn').click();
   // 计时时钟 1s 一拍（性能红线：轮询 ≥1000ms），等下一拍再读显示。
   await settle(s.page, 1200);
   const resumed = await s.page.evaluate(() => {
     const bar = document.querySelector('#recording-capture-host .recording-capture-bar');
+    const toggle = document.getElementById('recording-record-btn');
     return {
       live: !!bar?.classList.contains('is-live'),
       paused: !!bar?.classList.contains('is-paused'),
       time: bar?.querySelector('[data-rec-capture-time]')?.textContent?.trim() || '',
+      togglePressed: toggle?.getAttribute('aria-pressed') || '',
+      toggleLabel: toggle?.getAttribute('aria-label') || '',
+      toggleIcon: toggle?.dataset.iconState || '',
     };
   });
-  ok(`desktop/${tag} 继续后回到录音中（计时继续走，块续发）`,
-    resumed.live && !resumed.paused && resumed.time !== paused1.time, JSON.stringify(resumed));
+  ok(`desktop/${tag} 继续后回到录音中（toggle 回 pause / 计时继续走，块续发）`,
+    resumed.live && !resumed.paused && resumed.time !== paused1.time
+    && resumed.togglePressed === 'true' && resumed.toggleLabel === '暂停' && resumed.toggleIcon === 'pause',
+    JSON.stringify(resumed));
   await s.page.locator('[data-rec-capture="stop"]').click();
   await settle(s.page, 1200);
   const finalizeCalls = calls.filter((c) => c.method === 'POST' && c.path.endsWith('/finalize'));
@@ -286,8 +362,11 @@ async function desktopPass(browser, colorScheme, tag) {
   const afterStop = await s.page.evaluate(() => ({
     bar: document.querySelectorAll('#recording-capture-host .recording-capture-bar').length,
     pressed: document.getElementById('recording-record-btn')?.getAttribute('aria-pressed'),
+    icon: document.getElementById('recording-record-btn')?.dataset.iconState,
+    label: document.getElementById('recording-record-btn')?.getAttribute('aria-label'),
   }));
-  ok(`desktop/${tag} 停止后捕获条收起、按钮复原`, afterStop.bar === 0 && afterStop.pressed === 'false',
+  ok(`desktop/${tag} 停止后捕获条收起、toggle 复原 idle（mic / false / 开始录音）`,
+    afterStop.bar === 0 && afterStop.pressed === 'false' && afterStop.icon === 'mic' && afterStop.label === '开始录音',
     JSON.stringify(afterStop));
   await shot(s.page, `recording-desktop-sidebar-${tag}`);
 

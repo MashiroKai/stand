@@ -76,6 +76,23 @@ test('BR4 catches new unbaselined side-by-side button group in JS copy', () => {
   }
 });
 
+test('BR4 accepts the registered .header-actions-pill capsule tier', () => {
+  const dir = makeTempCopy();
+  try {
+    const jsPath = join(dir, 'src', 'main', 'resources', 'web', 'js', 'newPanelProbe.js');
+    writeFileSync(jsPath, 'export const html = `<div class="header-actions-pill panel-head-actions"><button>A</button><button>B</button></div>`;\n');
+    const out = execFileSync(process.execPath, [SCRIPT, '--json'], {
+      env: { ...process.env, BUTTON_ROW_ROOT: dir },
+      encoding: 'utf8',
+    });
+    const json = JSON.parse(out);
+    assert.equal(json.ok, true);
+    assert.equal(json.failures.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('BR5 catches inline border style inside .ds-btn-row', () => {
   const dir = makeTempCopy();
   try {
