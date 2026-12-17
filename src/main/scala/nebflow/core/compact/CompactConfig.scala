@@ -35,7 +35,13 @@ case class CompactConfig(
   // 「摘要必须写在正文文本里」的提醒（`PromptCatalog.Compact.TextRetryReminder`）；
   // 预算耗尽 ⇒ 机械降级摘要（`FullCompact.degradedSummary`，截断保底），
   // **绝不让整轮直接失败**。0 = 关闭重试（直接降级）。
-  summaryTextRetries: Int = 2
+  summaryTextRetries: Int = 2,
+  // ---- 上下文溢出压缩轮次上限（#5274，2026-12-18）----
+  // 一整轮压缩阶梯（L0 起，经 L1/L2 失败降级到 L3）完成之后，正常轮再次
+  // context overflow 的次数上限。默认 1：第一轮阶梯必须完整走完（保留既有
+  // L3 降级能力）；若之后的正常轮仍溢出，则达到上限、不再开启新的一轮阶梯，
+  // 该次溢出按既有 fatal 路径收口并给出可行动提示。可配（>1 允许更多轮）。
+  overflowCompactionMaxRounds: Int = 1
 ):
 
   /**

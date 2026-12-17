@@ -43,7 +43,13 @@ class BlockingSubagentEndToEndSpec extends CatsEffectSuite:
   override def beforeAll(): Unit =
     scala.util.Try(os.remove.all(tempRoot))
     os.makeDir.all(tempRoot / "agents")
-    os.write.over(tempRoot / nebflow.shared.Branding.configFileName, "{}")
+    // Fixture permission mode: the foreground Bash test needs auto-all; the old
+    // "{}" config defaulted to ConfirmEdits ⇒ the Bash permission card waited
+    // 600s, exceeding the 120s munit timeout and hanging on base.
+    os.write.over(
+      tempRoot / nebflow.shared.Branding.configFileName,
+      """{"safety":{"defaultMode":"auto-all"}}"""
+    )
     PathUtil.setDataRoot(tempRoot)
 
   override def afterAll(): Unit =

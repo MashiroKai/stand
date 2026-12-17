@@ -477,7 +477,8 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     processing: ProcessingFn,
     mode: String,
     resumeAfterCompact: Boolean = true,
-    postCompactInstruction: Option[String] = None
+    postCompactInstruction: Option[String] = None,
+    overflowTriggered: Boolean = false
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
     val profile = CompactionProfile.fromDepth(depth)
     val memoryExtractor =
@@ -507,7 +508,15 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     //    to the Compact turn (tools disabled, text-only summary).
     val jobId = s"compact-${java.util.UUID.randomUUID().toString.take(8)}"
     val reminder = CompactService.buildCompactReminder(depth, state.sessionId)
-    val pending = CompactionJob(jobId, mode, None, replyTo, resumeAfterCompact, postCompactInstruction)
+    val pending = CompactionJob(
+      jobId,
+      mode,
+      None,
+      replyTo,
+      resumeAfterCompact,
+      postCompactInstruction,
+      overflowTriggered = overflowTriggered
+    )
     for
       // #38 Layer B (2026-09-01): compact 轮输入先剔除超大 ToolResult（落盘
       // 已有或在此补盘）——压缩轮只需全文概貌 + 路径引用，不需要大结果本体。
