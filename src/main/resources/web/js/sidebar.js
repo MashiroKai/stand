@@ -2217,9 +2217,9 @@ function resetConsoleForDeviceSwitch() {
       if (switchLoadingEl !== card || !card.isConnected) return;
       card.classList.add('is-slow');
       const slow = card.querySelector('.console-switch-slow');
-      if (slow) slow.hidden = false;
+      if (slow instanceof HTMLElement) slow.hidden = false;
       const retry = card.querySelector('.console-switch-retry');
-      if (retry) retry.hidden = false;
+      if (retry instanceof HTMLElement) retry.hidden = false;
     }, SWITCH_LOADING_SLOW_MS);
   }
   Object.keys(state.sessionToolCards || {}).forEach((sid) => {

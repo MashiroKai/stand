@@ -613,7 +613,7 @@ async function confirmRemove(name) {
   const run = async () => {
     const list = document.getElementById('provider-list');
     const card = list
-      ? Array.from(list.querySelectorAll('.cfg-card[data-provider]')).find((el) => el.dataset.provider === name) || null
+      ? Array.from(list.querySelectorAll('.cfg-card[data-provider]')).find((el) => el.getAttribute('data-provider') === name) || null
       : null;
     if (card instanceof HTMLElement) {
       card.dataset.removing = '1';

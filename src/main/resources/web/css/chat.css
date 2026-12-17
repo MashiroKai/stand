@@ -7700,8 +7700,10 @@ body:not(.mobile-layer) #agent-avatar-btn .agent-avatar-logo-img {
    点阵着色只走 --accent 主题令牌（明暗自动翻转）；动效由
    js/imagegenPlaceholder.js 的 rAF 逐帧驱动（离屏暂停、reduced-motion 静态）。 */
 .row.nf-igph-row .pop-media-flat.nf-igph { width: 220px; max-width: 100%; aspect-ratio: 1024 / 1024; cursor: default; }
-.nf-igph-fx { position: absolute; inset: 0; overflow: hidden; }
-.nf-igph-fx svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.nf-igph-fx { position: absolute; inset: 0; }
+/* svg 自带 UA 级 overflow 裁剪（viewBox 外不渲染），容器无须再 overflow:hidden；
+   静态块级子元素吃 .nf-igph-fx 的 inset 拉伸，不进浮层裁剪台账。 */
+.nf-igph-fx svg { display: block; width: 100%; height: 100%; }
 .nf-igph-dot { fill: var(--accent); transform-box: fill-box; transform-origin: center; }
 @media (prefers-reduced-motion: reduce) {
   .nf-igph-dot { transform: scale(0.92); opacity: calc(var(--o, 0.6) * 0.55); }
