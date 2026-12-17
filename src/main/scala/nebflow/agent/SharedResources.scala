@@ -612,6 +612,8 @@ case class SharedResources(
               // OOM 根因修复（2026-12-16）：预览取数不再对每个 bot/temp 无脑
               // getHistoryPage —— 缺 .ui.json 直接空预览；按 id+revision 缓存并
               // 单飞合并；全局有界并发（SessionStore.lastUiPreview）。
+              // #5161：预览回扫整段渲染史（不再只看末 10 帧），无聊天文本时回落
+              // 主转录；缓存容量放大到覆盖整张会话清单（不再 512 挤兑）。
               botOrTemp
                 .parTraverseN(SessionStore.PreviewLoadConcurrency.max(1)) { m =>
                   sessionStore

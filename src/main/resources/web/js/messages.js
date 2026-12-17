@@ -874,7 +874,7 @@ function writeBotSessionsSnapshot(sessions) {
   if (!botEnabled()) return;
   const acct = getCacheAccount();
   const compact = (Array.isArray(sessions) ? sessions : [])
-    .filter((s) => s && !s.deletedAt && (s.sessionKind === 'bot' || s.sessionKind === 'temp') && (s.lastMessageAt || s.lastPreview))
+    .filter((s) => s && !s.deletedAt && (s.sessionKind === 'bot' || s.sessionKind === 'temp'))
     .map(compactBotSession);
   if (isLocalStoreEnabled()) {
     writeRoster('botSessions', compact);
@@ -1536,10 +1536,12 @@ function getBotAndTempSessions() {
   const map = new Map();
   if (Array.isArray(state.sessions)) {
     for (const s of state.sessions) {
+      // #5161: 预览缺席（后端没补出来/无 .ui.json）绝不能把会话整条藏掉——
+      // 会话在索引里健在就必须出列表行（摘要回落 botSessionFallbackSummary，
+      // 排序回落 updatedAt/createdAt；会话是否可见与预览有无脱钩）。
       if (s && (s.sessionKind === 'bot' || s.sessionKind === 'temp')
         && !s.deletedAt
-        && !(s.sessionKind === 'temp' && s.boundTarget)
-        && (s.lastMessageAt || s.lastPreview || getBotSessionUnreadCount(s.id) > 0)) {
+        && !(s.sessionKind === 'temp' && s.boundTarget)) {
         map.set(s.id, s);
       }
     }
