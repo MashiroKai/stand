@@ -4138,6 +4138,7 @@ export default {
   'deliveryConfig.noBranchMatch': 'No matching branches',
   'deliveryConfig.customValue': 'Custom…',
   'deliveryConfig.currentValueNotListed': 'Current value (not in local branches)',
+  'deliveryConfig.currentBranchTag': 'Current branch',
   'deliveryConfig.customBranchPlaceholder': 'Enter branch name',
   'deliveryConfig.gateCandidates': 'Candidates',
   'deliveryConfig.gateCandidatesAria': 'Choose gate candidate',
