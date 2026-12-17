@@ -10,7 +10,7 @@ import nebflow.core.RateLimiter
 import nebflow.core.entity.EntityLoader
 import nebflow.core.project.{FlowMapStore, NodeLifecycle, ProjectDef, ProjectRuntime, ProjectRuntimeRegistry}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.{FileLockManager, TestNodeEdit, ToolContext}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
 
@@ -171,7 +171,7 @@ class Phase2dSkillCatalogSpec extends CatsEffectSuite:
     )
 
   private def nodeEdit(input: io.circe.Json, ctx: ToolContext): IO[Either[String, String]] =
-    NodeEditTool.call(input.asObject.get, ctx).map(_.left.map(_.message))
+    TestNodeEdit.call(input.asObject.get, ctx).map(_.left.map(_.message))
 
   private def nodeInput(project: String, nodename: String, extra: (String, io.circe.Json)*): io.circe.Json =
     io.circe.Json.obj(

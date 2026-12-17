@@ -8,7 +8,7 @@
 
 **入口建议**：先读 [`Defaults.scala`](Defaults.scala)（本模块最大文件）。
 
-## 文件（40）
+## 文件（39）
 
 | 文件 | 说明 |
 |---|---|
@@ -42,7 +42,6 @@
 | [`TunnelOriginMark.scala`](TunnelOriginMark.scala) | Process-self-signed tunnel-origin mark (introduced in stage C of the token retirement route): lets the gateway |
 | [`askUser.scala`](askUser.scala) | 条件依赖：仅当 ref 问题的答案等于 equals 时才显示此问题 |
 | [`availability.scala`](availability.scala) | 模型不可用时段判定（model-schedule-unavailable 批，2026-10-29 作者令 17:44 「下午2点到6点，我不想用zhipu和kimi的模型，因为会加倍收费。应该设置一个， |
-| [`cjk.scala`](cjk.scala) | CJK 宽字符检测（供 TUI 和 Markdown 渲染复用） |
 | [`config.scala`](config.scala) | 模型不可用时段规则（model-schedule-unavailable 批，2026-10-29 作者令 17:44）： `unavailableWindows` 数组的一项。时段内该 provider / 模型视为* |
 | [`contracts.scala`](contracts.scala) | F-2 计数面（presdial 批 2026-09-19）：本条提醒所宣告的变化**身份** —— device 通道 = 设备**成员集合**键（deviceId 面，见 [[SystemReminders.devi |
 | [`fallback.scala`](fallback.scala) | Stream-inactivity timeout (phase-2 watchdog: chunks received, then stalled). Dedicated type so classifyError c |

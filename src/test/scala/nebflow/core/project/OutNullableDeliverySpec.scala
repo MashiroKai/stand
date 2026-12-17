@@ -9,7 +9,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behavior, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.{FileLockManager, TestNodeEdit, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
@@ -73,7 +73,7 @@ class OutNullableDeliverySpec extends CatsEffectSuite:
     )
 
   private def nodeEdit(input: Json, ctx: ToolContext): IO[Either[String, String]] =
-    NodeEditTool.call(input.asObject.get, ctx).map(_.left.map(_.message))
+    TestNodeEdit.call(input.asObject.get, ctx).map(_.left.map(_.message))
 
   private def nodeInput(project: String, nodename: String, extra: (String, Json)*): Json =
     Json.obj(

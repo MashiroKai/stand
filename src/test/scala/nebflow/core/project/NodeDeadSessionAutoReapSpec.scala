@@ -10,7 +10,7 @@ import nebflow.actor.{ActorSystem, AgentCommand, AgentEvent, AgentKind, AgentRec
 import nebflow.agent.{AgentLibrary, SharedResources, SpecResources}
 import nebflow.core.processor.TaskStuckWatcher
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{BgTaskRegistry, FileLockManager, NodeEditTool, ShellSession, ToolContext}
+import nebflow.core.tools.{BgTaskRegistry, FileLockManager, TestNodeEdit, ShellSession, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.gateway.WsHub
 import nebflow.llm.ModelCandidate
@@ -223,7 +223,7 @@ class NodeDeadSessionAutoReapSpec extends CatsEffectSuite:
 
   private def readEvents(ws: os.Path): IO[List[String]] =
     IO.blocking {
-      val f = ws / ".nebflow" / "flow-map-events.jsonl"
+      val f = ws / ".stand" / "flow-map-events.jsonl"
       if os.exists(f) then os.read(f).linesIterator.toList else Nil
     }
 
@@ -253,7 +253,7 @@ class NodeDeadSessionAutoReapSpec extends CatsEffectSuite:
       "task" -> Json.fromString(task),
       "out" -> Json.fromString("Nebula")
     )
-    NodeEditTool
+    TestNodeEdit
       .call(nodeInput(project, name, extras*).asObject.get, ctx)
       .map(_.left.map(_.message))
       .flatMap {

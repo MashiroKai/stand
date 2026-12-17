@@ -147,7 +147,7 @@ class CompactionTerminalSpec extends FunSuite:
     Message(MessageRole.Assistant, Left("created D:/XHSDemoProject")),
     Message(MessageRole.User, Left("按 v4 脚本拍摄 7 个镜头")),
     Message(MessageRole.Assistant, Left("shot v02-projects.png saved")),
-    CompactService.buildCompactReminder(depth = 0, isLead = false, sessionId = Some("s1"))
+    CompactService.buildCompactReminder(depth = 0, sessionId = Some("s1"))
   )
 
   test("degradedSummary keeps the LAST user instruction verbatim (tail fidelity) and is parseable") {

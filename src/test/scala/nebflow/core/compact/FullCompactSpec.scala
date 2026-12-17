@@ -183,7 +183,7 @@ class FullCompactSpec extends CatsEffectSuite:
       ),
       Message(MessageRole.User, Right(List(ContentBlock.ToolResult("t2", bigResult)))),
       textMsg(MessageRole.Assistant, "继续处理"),
-      CompactService.buildCompactReminder(depth = 1, isLead = false) // trailing reminder
+      CompactService.buildCompactReminder(depth = 1) // trailing reminder
     )
     val llmOut = "<summary>1. Current Task: 任务B（摘要转述）.</summary>"
 

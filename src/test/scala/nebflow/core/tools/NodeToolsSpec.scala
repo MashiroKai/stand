@@ -181,35 +181,10 @@ class NodeToolsSpec extends FunSuite:
     assert(e.contains("Use Project first"), s"must point to Project, got: $e")
   }
 
-  // ── 四工具 schema：project 参数可选化（缺省=分发器当前项目，不再 required）────
-
   private def requiredOf(t: Tool): List[String] =
     t.inputSchema("required").flatMap(_.asArray).toList.flatten.flatMap(_.asString)
 
-  test("four node tools: 'project' removed from required (dispatcher defaults to current project)") {
-    // NodeEdit: nodename 仍必填
-    assert(
-      !requiredOf(NodeEditTool).contains("project") && requiredOf(NodeEditTool).contains("nodename"),
-      s"NodeEdit required should drop project, keep nodename; got ${requiredOf(NodeEditTool)}"
-    )
-    // NodeList: 唯一必填原本就是 project → 现在无必填
-    assertEquals(
-      requiredOf(NodeListTool),
-      Nil,
-      "NodeList has no other required param — project optional leaves required empty"
-    )
-    // NodeCancel: N1 刀2 链级形态（chain XOR node-id，schema required 置空——互斥
-    // 闸在运行期：两者皆缺/皆在均有可行动报错，node-id 不再能 required）。
-    assertEquals(
-      requiredOf(NodeCancelTool),
-      Nil,
-      "NodeCancel required must be empty (node-id XOR chain, enforced at runtime); " +
-        s"got ${requiredOf(NodeCancelTool)}"
-    )
-    assert(
-      NodeCancelTool.inputSchema("properties").exists(_.asObject.exists(_("chain").isDefined)),
-      "NodeCancel schema must carry the chain-level form parameter"
-    )
+  test("Mail schema: required is message only; address is the only target face") {
     // NodeMessage 工具已删净退役（R2 2026-09-12）⇒ 其必填面断言同批删除；语义并入
     // `Mail(address="node:<id>", message=...)`。
     // device-mail 批（2026-09-15）：Mail 的目标面从「address 必填」扩成

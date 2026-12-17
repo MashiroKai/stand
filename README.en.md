@@ -91,7 +91,7 @@ Knobs: `LT_PORT` (default 8199; **6138 is refused outright** — the script neve
 
 ![Architecture](docs/assets/readme/architecture-en.png)
 
-Stand is written in **Scala 3** on a self-developed actor runtime (message passing and state management), with **Apache Pekko Typed** providing managed one-shot timers and native Flow result-bridge lifecycles, and **http4s / cats-effect** (HTTP, WebSocket and side-effect orchestration) behind a deliberate layer boundary. Work is organized as **projects → nodes**: the root session dispatches a goal into a node graph (`Delegate`), each node executes in an isolated git worktree, and results are collected along the out-edges and merged. The historical task dispatcher is retired; the root session and `Delegate` (`mode=kernel`) carry that role now. Everything ships as a single self-contained JAR you host yourself — the web UI is served from embedded resources, with no separate frontend build step.
+Stand is written in **Scala 3** on a self-developed actor runtime (message passing and state management), with **Apache Pekko Typed** providing managed one-shot timers, and **http4s / cats-effect** (HTTP, WebSocket and side-effect orchestration) behind a deliberate layer boundary. Work is organized as **projects → nodes**: the root session dispatches a goal into a node graph (`Delegate`), each node executes in an isolated git worktree, and results are collected along the out-edges and merged. The historical task dispatcher is retired; the root session and `Delegate` (`mode=kernel`) carry that role now. Everything ships as a single self-contained JAR you host yourself — the web UI is served from embedded resources, with no separate frontend build step.
 
 ## Channels
 

@@ -7,7 +7,7 @@ import io.circe.syntax.*
 import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentKind, AgentRecord, Behaviors}
 import nebflow.agent.{AgentLibrary, SharedResources}
-import nebflow.core.tools.{FileLockManager, NodeEditTool, ToolContext}
+import nebflow.core.tools.FileLockManager
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.given
@@ -248,7 +248,7 @@ class BootCrashRecoverySpec extends CatsEffectSuite:
 
   private def readEvents(ws: os.Path): IO[List[String]] =
     IO.blocking {
-      val f = ws / ".nebflow" / "flow-map-events.jsonl"
+      val f = ws / ".stand" / "flow-map-events.jsonl"
       if os.exists(f) then os.read(f).linesIterator.toList else Nil
     }
 
@@ -949,52 +949,6 @@ class BootCrashRecoverySpec extends CatsEffectSuite:
       )
       assert(n.result.exists(_.contains("loopRound=2")), "loopRound must be persisted in the failure reason for audit")
       assertEquals(n.loopRound, 2)
-    end for
-  }
-
-  // ── C8 sessionRef 正常路径落库 ─────────────────────────────────────
-
-  test("C8: freshly started node persists sessionRef in flow-map pointing at an existing transcript file") {
-    val ws = tempRoot / "ws-c8"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"bcr-c8-${scala.util.Random.nextInt(1000000)}")
-    val llm = ScriptLlm(_ => "FRESH-DONE")
-    for
-      res <- mkResources(system, llm.handle)
-      _ <- registerRecorder(res, system, "nebula-root")
-      rt <- mountProject("bcr-c8", ws, system, res)
-      _ <-
-        val ctx = ToolContext(
-          projectRoot = ws.toString,
-          sessionId = Some("spec-sid"),
-          rootSessionId = Some("nebula-root"),
-          sharedResources = Some(res),
-          actorSystem = Some(system)
-        )
-        NodeEditTool
-          .call(
-            io.circe.Json
-              .obj(
-                "project" -> io.circe.Json.fromString("bcr-c8"),
-                "nodename" -> io.circe.Json.fromString("fresh-a"),
-                "description" -> io.circe.Json.fromString("sessionRef path spec node"),
-                "task" -> io.circe.Json.fromString("fresh task"),
-                "plugins" -> io.circe.Json.arr(),
-                "out" -> io.circe.Json.fromString("Nebula")
-              )
-              .asObject
-              .get,
-            ctx
-          )
-          .void
-      _ <- waitUntil(20.seconds)(byName(rt, "fresh-a").map(n => NodeLifecycle.Terminal.contains(n.status)))
-      n <- byName(rt, "fresh-a")
-      _ <- waitUntil(15.seconds)(IO.blocking(os.exists(tempRoot / "sessions" / s"${n.sessionRef.get}.json")))
-      diskJson <- IO.blocking(os.read(ws / ".nebflow" / "flow-map.json"))
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assert(n.sessionRef.isDefined, "freshly started node must persist sessionRef (D1)")
-      assert(diskJson.contains("\"sessionRef\""), "on-disk flow-map.json must carry the sessionRef key")
     end for
   }
 

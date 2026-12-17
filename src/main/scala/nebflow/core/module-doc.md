@@ -8,7 +8,7 @@
 
 **入口建议**：先读 [`SessionStore.scala`](SessionStore.scala)（本模块最大文件）。
 
-## 文件（44）
+## 文件（43）
 
 | 文件 | 说明 |
 |---|---|
@@ -40,7 +40,6 @@
 | [`UsageAggCache.scala`](UsageAggCache.scala) | Additive token counters — the merge unit of the incremental aggregate cache. Every field is a plain sum over r |
 | [`UsageRecordStore.scala`](UsageRecordStore.scala) | Structured LLM usage record — the input row of the token-consumption dashboard. Captured at every successful L |
 | [`UsageTracker.scala`](UsageTracker.scala) | Load the last persisted pattern from disk without recomputing from the log. |
-| [`Whitelist.scala`](Whitelist.scala) | Shared whitelist filtering logic for agent catalog visibility. |
 | [`WindowsDepProbe.scala`](WindowsDepProbe.scala) | Boot-time dependency probe (Team #11 item ④): say out loud, at startup, which Windows toolchain pieces (Git Ba |
 | [`WsTimeoutFilter.scala`](WsTimeoutFilter.scala) | Suppresses scary-but-harmless WebSocket disconnection stack traces caused by OS sleep / wake. When the compute |
 | [`capabilities.scala`](capabilities.scala) | 统一注册表(`SharedResources.agentRegistry`)的窄能力投影(D 步)。core 当前只 消费一个行为面:hot-restart 五域判定 F3 的「活跃 turn 会话」读数(HotRest |

@@ -406,25 +406,12 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
   end runEmergencyCompact
 
   /**
-   * B5: whether this depth-1 agent is a team lead — a registered Manager
-   * session, or name-based lead of any defined team (covers fork/temporary
-   * sessions, same fallback as the retired MailTool root-access gate).
-   * Non-lead depth-1 agents compact with the Worker profile instead of Manager.
-   *
-   * 团队功能删除批（team-feature-deletion-20261104）阶段 3：两条判据（团队会话
-   * 登记表的 managerMap / `EntityLoader.listTeams` 的 lead 名匹配）随团队面一并
-   * 退役 ⇒ **恒 false**（团队 Manager 概念不存在，depth-1 一律走 Worker 档）。
-   */
-  protected def isTeamLeadForCompaction(agentDef: AgentDef, sessionId: Option[String]): IO[Boolean] =
-    IO.pure(false)
-
-  /**
    * Team Manager task tool gating (2026-08-25): is this session the lead
    * (Manager) of its team? Strict registry lookup only — the team session
    * registry's managerMap was populated at mount by the tree actor
-   * (agentName == teamDef.lead). NO nameIsLead fallback (unlike
-   * isTeamLeadForCompaction): a team MEMBER whose agent name happens to match
-   * some other team's lead must not receive the owner toolset (U2).
+   * (agentName == teamDef.lead). NO nameIsLead fallback: a team MEMBER whose
+   * agent name happens to match some other team's lead must not receive the
+   * owner toolset (U2).
    *
    * 团队功能删除批阶段 3：团队 Manager 概念随团队面退役 ⇒ **恒 false**
    * （owner 工具集不再有团队维度；U2 的「成员不得拿 owner 工具集」由「无人拿到」
@@ -445,39 +432,36 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     resumeAfterCompact: Boolean = true,
     postCompactInstruction: Option[String] = None
   )(using ctx: ActorContext[AgentCommand]): IO[Behavior[AgentCommand]] =
+    val profile = CompactionProfile.fromDepth(depth)
+    val memoryExtractor =
+      if profile == CompactionProfile.Root then
+        Some { (msgs: List[Message], sid: Option[String]) =>
+          val turn = nebflow.llm.memory.SmallLlmMemoryExtractor.fromRegistry(
+            resources.providerRegistry,
+            sid,
+            Some(agentDef.name)
+          )
+          nebflow.llm.memory.SmallLlmMemoryExtractor.extract(PathUtil.dataRoot, msgs, sid, turn)
+        }
+      else None
+    val hook = PreCompactionHooks.forProfile(profile, memoryExtractor)
+
+    // ── 1. Role-based pre-compaction extraction (fire-and-forget, non-blocking) ──
+    val preHookIO = hook
+      .run(state.messages, agentDef.name, state.sessionId, None)
+      .handleErrorWith(e =>
+        // 2026-09-10 死日志修复：去掉外层 IO(...)（内层 IO 永不执行）。
+        lifecycleLog.warn(s"Pre-compaction hook failed for ${agentDef.name}: ${e.getMessage}").void
+      )
+
+    // ── 2. Single-stage compaction ──
+    //    Memory maintenance is OUT of the compaction round (2026-08-31
+    //    redesign): compaction only compresses. Every agent goes straight
+    //    to the Compact turn (tools disabled, text-only summary).
+    val jobId = s"compact-${java.util.UUID.randomUUID().toString.take(8)}"
+    val reminder = CompactService.buildCompactReminder(depth, state.sessionId)
+    val pending = CompactionJob(jobId, mode, None, replyTo, resumeAfterCompact, postCompactInstruction)
     for
-      // B5: depth 1 must distinguish lead (Manager profile) from members
-      // (Worker profile). Depths 0 / 2+ don't need the lookup.
-      isLead <- if depth == 1 then isTeamLeadForCompaction(agentDef, state.sessionId) else IO.pure(false)
-      profile = CompactionProfile.fromDepth(depth, isLead)
-      memoryExtractor =
-        if profile == CompactionProfile.Root then
-          Some { (msgs: List[Message], sid: Option[String]) =>
-            val turn = nebflow.llm.memory.SmallLlmMemoryExtractor.fromRegistry(
-              resources.providerRegistry,
-              sid,
-              Some(agentDef.name)
-            )
-            nebflow.llm.memory.SmallLlmMemoryExtractor.extract(PathUtil.dataRoot, msgs, sid, turn)
-          }
-        else None
-      hook = PreCompactionHooks.forProfile(profile, memoryExtractor)
-
-      // ── 1. Role-based pre-compaction extraction (fire-and-forget, non-blocking) ──
-      preHookIO = hook
-        .run(state.messages, agentDef.name, state.sessionId, None)
-        .handleErrorWith(e =>
-          // 2026-09-10 死日志修复：去掉外层 IO(...)（内层 IO 永不执行）。
-          lifecycleLog.warn(s"Pre-compaction hook failed for ${agentDef.name}: ${e.getMessage}").void
-        )
-
-      // ── 2. Single-stage compaction ──
-      //    Memory maintenance is OUT of the compaction round (2026-08-31
-      //    redesign): compaction only compresses. Every agent goes straight
-      //    to the Compact turn (tools disabled, text-only summary).
-      jobId = s"compact-${java.util.UUID.randomUUID().toString.take(8)}"
-      reminder = CompactService.buildCompactReminder(depth, isLead, state.sessionId)
-      pending = CompactionJob(jobId, mode, None, replyTo, resumeAfterCompact, postCompactInstruction)
       // #38 Layer B (2026-09-01): compact 轮输入先剔除超大 ToolResult（落盘
       // 已有或在此补盘）——压缩轮只需全文概貌 + 路径引用，不需要大结果本体。
       // 此前 compact turn 跳过 FastMicroCompact/TTL 携带全量历史，历史超
@@ -4534,7 +4518,7 @@ private[agent] trait AgentSessionExecution extends AgentRegistryEmit with AgentS
     // 九件先被 nebulaFiltered 剥、此处按会话身份重挂，两段不冲突；双轨 flow/
     // team/Nebula 会话 flag=false 恒不挂（工具面 + 工具内身份拒绝双保险 §1d-4）。
     // Batch 1 (dispatcher + FlowMap removal): TaskBoard, isDispatcher AskUserQuestion, and
-    // DelegateNodeToolsFace (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
+    // the retired node tool face (ChainWrite/NodeEdit/NodeList/NodeCancel) are no longer granted.
     val _ = (projectBoardSession, delegateMode)
     val withDelegateFace = pluginGranted
     // S6=C（N1 刀3 · v3 §7.2 ①授权面扩＝创建者 delegate＋root）：delegate 会话挂

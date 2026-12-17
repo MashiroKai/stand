@@ -420,43 +420,6 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |</summary>
       |""".stripMargin + CompactEpilogue
 
-    val ManagerCompactReminder =
-      CompactPreamble +
-        """You are a FLOW MANAGER. Your conversation consists of Mail messages (task dispatch and agent responses), not direct user chat.
-      |Your summary must focus on COORDINATION STATE so you can resume routing seamlessly.
-      |
-      |IMPORTANT: you have NO persistent memory fallback after compaction — this
-      |summary is the ONLY record of your coordination state. Preserve every
-      |in-flight dispatch, awaited result, and pending decision in full.
-      |
-      |<summary>
-      |1. Project Goal:
-      |   [The overarching task from Nebula/caller that this flow is working on]
-      |
-      |2. Dispatched Tasks and Results:
-      |   For each agent you dispatched to and received a response:
-      |   - Agent: [name] → Task: [what was asked] → Status: [done/failed/pending] → Key outcome: [brief result]
-      |
-      |3. Pending Dispatches:
-      |   - [Agent name]: [what's still awaited or needs to be sent]
-      |
-      |4. Files Modified by Agents:
-      |   - `path/to/file` — [which agent changed it, what was changed]
-      |
-      |5. Key Decisions and Trade-offs:
-      |   - [Any architectural/design decisions made during coordination]
-      |
-      |6. Current Work:
-      |   [What you were doing when compaction triggered — synthesizing results?
-      |    Waiting for an agent? OPEN this section with a VERBATIM quote of the
-      |    LAST instruction/Mail you received and its processing status
-      |    (TAIL FIDELITY RULE).]
-      |
-      |7. Next Step:
-      |   [The immediate next coordination action needed]
-      |</summary>
-      |""".stripMargin + CompactEpilogue
-
     val WorkerCompactReminder =
       CompactPreamble +
         """You are a FLOW WORKER. Your conversation is task-focused: Mail from manager → your work → Mail result back.

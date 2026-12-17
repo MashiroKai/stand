@@ -34,13 +34,11 @@ object CompactService:
    */
   def buildCompactReminder(
     depth: Int = 0,
-    isLead: Boolean = false,
     sessionId: Option[String] = None
   ): Message =
-    val profile = CompactionProfile.fromDepth(depth, isLead, sessionId)
+    val profile = CompactionProfile.fromDepth(depth, sessionId)
     val prompt = profile match
       case CompactionProfile.Worker => WorkerCompactReminder
-      case CompactionProfile.Manager => ManagerCompactReminder
       case _ => MainBotCompactReminder // Root (also catches Legacy / retired Dispatcher / ProjectNode)
     Message(MessageRole.User, Left(prompt))
 
@@ -102,18 +100,6 @@ object CompactService:
    * signal), so the summary must NOT duplicate them.
    */
   private val MainBotCompactReminder = PromptCatalog.Compact.MainBotCompactReminder
-
-  /**
-   * Flow Manager — coordinator within a project flow.
-   *  Focus: dispatch state, agent responses, progress tracking.
-   *  The "user" messages are Mail from Nebula or agent responses, not direct user input.
-   *
-   * 2026-08-31 (single-stage compaction): this summary is the ONLY recovery
-   * carrier for coordination state — the save turn and team memory are gone.
-   * Dispatch state MUST be complete enough to resume routing from a fresh
-   * context (no memory fallback).
-   */
-  private val ManagerCompactReminder = PromptCatalog.Compact.ManagerCompactReminder
 
   /**
    * Flow Worker — implementation agent within a flow.

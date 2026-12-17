@@ -8,7 +8,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.ActorSystem
 import nebflow.agent.{AgentLibrary, SharedResources}
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{FileLockManager, MailTool, TaskBoardToolDef, ToolContext}
+import nebflow.core.tools.{FileLockManager, MailTool, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, PathUtil, StreamChunk, ThinkingConfig}
@@ -25,9 +25,10 @@ import scala.concurrent.duration.*
  *
  * 判据映射（任务书 §③ 验收）：
  *  - **c)** 真实写点 + 计数正确性：R1 = `mail-usage` **端到端**（真投递一封带链号的 Mail ⇒
- *    台账 `externalRefs` 落痕 + 覆盖式复算后该链 `refCount` 由 0 变 1）；R2 = `board-usage`
- *    （板卡写动作正文命中 ⇒ 增）；R3 = `report-usage`（正文计账判据——申报工具写点已随
- *    终态申报工具通道退役，face 保留作历史审计口径占位 ⇒ 本面改钉 store 级 API 判据本体）。
+ *    台账 `externalRefs` 落痕 + 覆盖式复算后该链 `refCount` 由 0 变 1）；R3 = `report-usage`
+ *    （正文计账判据——申报工具写点已随终态申报工具通道退役；`board-usage` 写点随
+ *    TaskBoardTool 在 A 类第一批清理（2026-12-17）退役，原 R2 一并删除；两面均保留作历史
+ *    审计口径占位 ⇒ 本面改钉 store 级 API 判据本体）。
  *  - **d)** 退役判据不回归：R4（`refCount == 0` 才可退役的读数 + 本批计数**不得复活**
  *    已退役/已归档链 —— 离场下沉后再引用只落零命中）。
  *  - **e)** 零回填：R5（悬空号 / 未登记号出现在正文里 ⇒ 不建条目、不建别名、不建计数键；
@@ -36,8 +37,8 @@ import scala.concurrent.duration.*
  *
  * 变异验红（复核位复跑点；本 spec 的承重断言与变异体的对应关系）：
  *  - **M1** 摘掉 `MailTool.layeredRoute` 的 `countMailUsage` 包裹 ⇒ **R1 红**
- *    （`externalRefs` 恒空）；同理摘 `TaskBoardTool` 的钩子 ⇒ **R2 红**。
- *  - **M2** 只把三面 `wired` 置 true 而不接线 ⇒ 本 spec R1/R2/R3 全红（`ChainLedgerSpec`
+ *    （`externalRefs` 恒空）。
+ *  - **M2** 只把三面 `wired` 置 true 而不接线 ⇒ 本 spec R1/R3 全红（`ChainLedgerSpec`
  *    T7 反而绿 —— T7 守的是面集合，本 spec 守的是接线本体；两条互为补集）。
  *  - **M3** 放宽退役判据（`planRetire` 条目谓词改 `refCount < 0` 之类的永不退役式）⇒
  *    **R4** 的「零引用 ⇒ 退役 1 行」读数红。
@@ -121,8 +122,7 @@ class ReferenceFacesWiringSpec extends CatsEffectSuite:
     name: String,
     ws: os.Path,
     system: ActorSystem,
-    res: SharedResources,
-    withBoard: Boolean = false
+    res: SharedResources
   ): IO[ProjectRuntime] =
     for
       store <- FlowMapStore.open(name, ws.toString)
@@ -148,8 +148,7 @@ class ReferenceFacesWiringSpec extends CatsEffectSuite:
         engine,
         system,
         res,
-        None,
-        board = if withBoard then Some(TaskBoardStore.open(name, ws.toString)) else None
+        None
       )
       _ <- ProjectRuntimeRegistry.register(rt)
     yield rt
@@ -160,7 +159,7 @@ class ReferenceFacesWiringSpec extends CatsEffectSuite:
    * `makeDir.all(base)`）⇒ 不建目录则 `os.write.over` 抛 NoSuchFileException。
    */
   private def ledgerFilePath(ws: os.Path): os.Path =
-    os.Path(ws.toString, PathUtil.dataRoot) / ".nebflow" / ChainLedger.FileName
+    os.Path(ws.toString, PathUtil.dataRoot) / ".stand" / ChainLedger.FileName
 
   /**
    * 落一份台账 fixture（早于 mountProject ⇒ open 期载入）；`project` 名与所落项目一致
@@ -286,58 +285,6 @@ class ReferenceFacesWiringSpec extends CatsEffectSuite:
       assertEquals(st4, st3, "校验失败 ⇒ 台账逐字不变（零副作用）")
       assertEquals(counted.entries(Canon).refCount, 1, "🔴 读数：覆盖式复算按账并入 ⇒ 该链 refCount 由 0 变 1（Mail 引用真实挡住退役）")
       assert(onDisk.contains(Canon) && onDisk.contains("externalRefs"), "落痕持久：台账文件明档可读该引用键（非内存态）")
-    end for
-  }
-
-  // ── R2 [c) board-usage] ────────────────────────────────────────────────
-
-  test("R2 [c) board-usage] 板卡写动作正文命中已登记链号 ⇒ 计 1；只读动作 / 写失败 / 未登记号 ⇒ 零计数") {
-    val ws = tempRoot / "ws-rf-r2"
-    os.makeDir.all(ws)
-    val system = ActorSystem(s"rf-r2-${scala.util.Random.nextInt(100000)}")
-    for
-      _ <- writeLedgerFixture(ws, "rf-r2", canonFixture("rf-r2"))
-      res <- mkResources(system, tempRoot)
-      rt <- mountProject("rf-r2", ws, system, res, withBoard = true)
-      ctx = mkCtx(res, system, ws.toString).copy(isDispatcher = true, projectName = Some("rf-r2"))
-      st0 <- ledgerOf(rt)
-      // ① 写动作成功 + 正文命中 ⇒ 计 1（note 里带链号）
-      ok <- TaskBoardToolDef
-        .call(
-          Json
-            .obj("action" -> "create".asJson, "title" -> "任务书".asJson, "note" -> s"本条任务引用链 $Canon（板卡正文面）".asJson)
-            .asObject
-            .get,
-          ctx
-        )
-        .map(failMsg)
-      st1 <- ledgerOf(rt)
-      // ② 只读动作（list）⇒ 零计数
-      _ <- TaskBoardToolDef.call(Json.obj("action" -> "list".asJson).asObject.get, ctx).map(failMsg)
-      st2 <- ledgerOf(rt)
-      // ③ 写失败（缺 title）⇒ 零计数
-      bad <- TaskBoardToolDef
-        .call(Json.obj("action" -> "create".asJson, "note" -> s"写失败的正文 $Canon".asJson).asObject.get, ctx)
-        .map(failMsg)
-      st3 <- ledgerOf(rt)
-      // ④ log 正文命中 ⇒ 再计 1（每次引用各计一次）；条目 id 从板面现读（不猜编号）
-      boardId <- IO.blocking(rt.board.toList.flatMap(_.entriesSync()).headOption.map(_.id).getOrElse(""))
-      _ <- TaskBoardToolDef
-        .call(
-          Json.obj("action" -> "log".asJson, "id" -> boardId.asJson, "text" -> s"补记：$Canon 的落地读数".asJson).asObject.get,
-          ctx
-        )
-        .map(failMsg)
-      st4 <- ledgerOf(rt)
-      _ <- system.stopAll.handleErrorWith(_ => IO.unit)
-    yield
-      assertEquals(st0.externalRefs, Map.empty[String, Int], "起跑：零外部引用")
-      assert(ok.startsWith("Right("), s"板卡 create 必须成功，got: $ok")
-      assertEquals(st1.externalRefs.get(Canon), Some(1), "🔴 board-usage 计数钩子：写成功后正文命中 ⇒ 计 1")
-      assertEquals(st2.externalRefs, st1.externalRefs, "list（只读）⇒ 零计数")
-      assert(bad.contains("TBOARD_PARAM"), s"缺 title 的 create 必须失败，got: $bad")
-      assertEquals(st3.externalRefs, st1.externalRefs, "写失败 ⇒ 零计数（引用未发生）")
-      assertEquals(st4.externalRefs.get(Canon), Some(2), s"log 正文再次引用 ⇒ 再计 1（只计不减、每次引用各计；entry id=$boardId）")
     end for
   }
 
