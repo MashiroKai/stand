@@ -74,6 +74,38 @@ import { EVENTS } from './events.js';
 /** requestId → { requestId, sessionId, agentName, project, nodeName, summary, ts } */
 const pending = new Map();
 
+// ── 本地已收口墓碑（#5149）────────────────────────────────────────────────
+// 用户取消/作答后本地镜像同拍摘除，但取消帧与一次在途的权威快照（5min 节拍 /
+// 可见性补账 / 重连）可能在同一连接上并发处理——快照若先于取消构建，会把刚摘掉
+// 的行再次带回来（「取消后过一会又出现」的次生形态）。墓碑 = 刚在本地收口的
+// requestId：在权威快照首次确认它缺席前，重放帧/快照不得把它复活；快照确认缺席
+// 或 TTL 到期即清位，取消未生效（main.js askUserCancelResult !ok）也立即清位。
+const locallyClosed = new Map(); // requestId → ts
+const LOCALLY_CLOSED_TTL_MS = 60 * 1000;
+
+function markLocallyClosed(requestId) {
+  if (!requestId) return;
+  const now = Date.now();
+  locallyClosed.set(requestId, now);
+  const cutoff = now - LOCALLY_CLOSED_TTL_MS;
+  for (const [rid, ts] of locallyClosed) if (ts < cutoff) locallyClosed.delete(rid);
+}
+
+/** 清掉本地收口墓碑（取消未生效时由 main.js 调用，恢复权威快照的显示）。 */
+export function clearLocallyClosed(requestId) {
+  if (requestId) locallyClosed.delete(requestId);
+}
+
+function isLocallyClosed(requestId) {
+  const ts = locallyClosed.get(requestId);
+  if (ts === undefined) return false;
+  if (Date.now() - ts > LOCALLY_CLOSED_TTL_MS) {
+    locallyClosed.delete(requestId);
+    return false;
+  }
+  return true;
+}
+
 // ── permcard 批（2026-12-01，#3619）：卡片终态的权威读点 ─────────────────────
 // `authorityRids` = 引擎 hub 当前**全 kinds** pending 的 rid 集（AskUser +
 // McpPermission + Permission；kinds 集由引擎 snapshotFrames 决定）。bar 待办镜像
@@ -319,6 +351,7 @@ function toEntry(msg) {
  *  both carry the same payload; replay is idempotent by requestId). */
 export function notePendingAsk(msg) {
   if (!msg || !msg.requestId) return;
+  if (isLocallyClosed(msg.requestId)) return;
   if (isCardAnsweredInDom(msg.requestId)) return;
   // permcard 批：权威衍生帧（重放 / 快照）= hub 槽位在场的直接证据 ⇒ 登记进
   // 权威集；首发活帧 = 快照后到达 ⇒ 挂 race 闸（见 isAskCertainlyClosed）。
@@ -412,6 +445,11 @@ export function applyPendingAskSnapshot(asks, since, covers) {
   }
   authoritySynced = true;
   lastSnapshotAppliedAt = Date.now();
+  // 权威确认缺席的本地墓碑可以清位（取消已落定，不再需要闸门）；仍在快照里的
+  // 本地墓碑保留（在途快照早于取消构建——不得把刚取消的行带回来）。
+  for (const rid of [...locallyClosed.keys()]) {
+    if (!incoming.has(rid)) locallyClosed.delete(rid);
+  }
   const raced = typeof since === 'number' ? since : lastSnapshotSince;
   for (const [rid, entry] of [...pending]) {
     if (incoming.has(rid)) continue;
@@ -420,7 +458,7 @@ export function applyPendingAskSnapshot(asks, since, covers) {
     if (lastFocusedRequestId === rid) lastFocusedRequestId = null;
   }
   for (const [rid, msg] of incoming) {
-    if (barEligible(msg) && !isCardAnsweredInDom(rid)) pending.set(rid, toEntry(msg));
+    if (barEligible(msg) && !isCardAnsweredInDom(rid) && !isLocallyClosed(rid)) pending.set(rid, toEntry(msg));
   }
   if (permissionCovered) {
     for (const [rid] of [...pendingPermissions]) {
@@ -719,6 +757,7 @@ export function submitAskAnswer({ requestId, sessionId, answers, answerText }) {
   // 本地收口（先到者胜的可见面）：摘镜像 + 锁卡——与 hub 广播腿
   // （main.js askUserClosed → closeAskUserCard + removePendingAsk）同一个单点。
   const note = answerText || t('askUser.answeredElsewhere');
+  markLocallyClosed(requestId);
   removePendingAsk(requestId);
   closeCard(entry.sessionId || sessionId, requestId, note);
   window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, {
@@ -764,6 +803,7 @@ export function cancelAsk({ requestId, sessionId }) {
     return { ok: false, reason: 'send-failed' };
   }
   const note = t('askUser.cancelledElsewhere');
+  markLocallyClosed(requestId);
   removePendingAsk(requestId);
   closeCard(entry.sessionId || sessionId, requestId, note);
   window.dispatchEvent(new CustomEvent(EVENTS.SESSION_ATTENTION, {
@@ -963,11 +1003,19 @@ export function jumpToAsk(entry) {
     // asynchronously, so a first miss is not yet proof the card is gone —
     // retiring on it would drop a live todo entry.
     if (attempt === 0) { setTimeout(() => settle(1), 500); return; }
-    if (pendingAskCount() === 0) return; // mirror already empty (frame landed late) — nothing to retire
-    pending.delete(entry.requestId);
-    if (lastFocusedRequestId === entry.requestId) lastFocusedRequestId = null;
-    renderBar();
-    window.__showToast?.(t('askUser.cardGone'), 'info');
+    if (!pending.has(entry.requestId)) return; // mirror already empty (frame landed late) — nothing to retire
+    // #5149：本地 pending.delete 只改投影——hub 槽位与 PendingAskLedger 仍在，
+    // 下一拍权威快照（5min 节拍 / 可见性补账 / 重连）会把这一行原样重建回来。
+    // 死行退场必须走权威取消入口 cancelAsk（askUserCancel → hub CancelRequest：
+    // 销槽 + 台账/DB 销账 + `__cancelled__` 落盘行 + askUserClosed 广播），本地
+    // 镜像由同一收口单点摘除并打墓碑（防在途快照复活）。
+    const res = cancelAsk({ requestId: entry.requestId, sessionId: entry.sessionId });
+    if (res && res.ok) {
+      window.__showToast?.(t('askUser.cardGone'), 'info');
+    } else if (res && (res.reason === 'no-transport' || res.reason === 'send-failed')) {
+      // 取消帧没发出去 ⇒ 权威槽仍在：保持待答行，不谎报「已移除」。
+      window.__showToast?.(t('askUser.cancelFailed', { state: res.reason }), 'error');
+    }
   };
   const view = entry.sessionId ? findViewBySessionId(entry.sessionId) : null;
   const isActive = view && activeView && view === activeView;
