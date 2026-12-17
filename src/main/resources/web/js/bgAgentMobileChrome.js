@@ -86,8 +86,9 @@ function capsuleIcon(tone) {
  * @param {{overlay: HTMLElement, modal: HTMLElement, bar: {stopBtn: HTMLButtonElement,
  *   retryBtn: HTMLButtonElement, retriesEl: HTMLElement, uptimeEl: HTMLElement},
  *   nodeSessionId: string, agentName: string, taskDescription?: string}} spec
- * @returns {{sheetBody: HTMLElement, sheetAnchor: HTMLElement, headingEl: HTMLElement,
- *   refresh: (meta: any) => void, autoExpandStrip: (host: HTMLElement, sid: string) => void}|null}
+ * @returns {{sheetBody: HTMLDivElement, sheetAnchor: HTMLDivElement, headingEl: HTMLDivElement,
+ *   statusPillEl: HTMLDivElement, refresh: (meta: any) => void, tickDuration: (meta: any) => void,
+ *   autoExpandStrip: (host: HTMLElement, sid: string) => void}|null}
  */
 export function mountBgAgentMobileChrome({ overlay, modal, bar, nodeSessionId, agentName, taskDescription }) {
   if (!overlay || !(overlay instanceof HTMLElement)) return null;
