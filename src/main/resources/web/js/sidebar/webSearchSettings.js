@@ -6,6 +6,7 @@ import { setRow } from '../settingsRows.js';
 import { providerCardHTML, addProviderButtonHTML, bindCardRemove, bindCardSelect } from '../cfgProviderCard.js';
 import { showProviderForm } from './providersUi.js';
 import { testResultsBlockHTML, paintTestingLine, paintTestResultLine } from './modelTestButton.js';
+import { fetchWithTimeout } from '../bgFetch.js';
 
 function esc(s) {
   return String(s ?? '')
@@ -186,7 +187,7 @@ export async function loadWebSearchSettings() {
   const root = document.getElementById('web-search-settings');
   if (!root) return;
   try {
-    const res = await fetch('/api/config/search', { headers: authHeaders(), cache: 'no-store' });
+    const res = await fetchWithTimeout('/api/config/search', { headers: authHeaders(), cache: 'no-store' }, 8_000);
     if (!res.ok) return;
     const data = await res.json().catch(() => null);
     if (data) applySearchData(data);
@@ -196,11 +197,11 @@ export async function loadWebSearchSettings() {
 }
 
 async function putSearch(payload) {
-  const res = await fetch('/api/config/search', {
+  const res = await fetchWithTimeout('/api/config/search', {
     method: 'PUT',
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
-  });
+  }, 15_000);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
   await loadWebSearchSettings();
@@ -208,6 +209,16 @@ async function putSearch(payload) {
 
 async function removeProvider(name) {
   const statusEl = document.getElementById('web-search-action-status');
+  const list = document.getElementById('web-search-provider-list');
+  const card = list
+    ? Array.from(list.querySelectorAll('.cfg-card[data-provider]')).find((el) => el.dataset.provider === name) || null
+    : null;
+  if (card instanceof HTMLElement) {
+    card.dataset.removing = '1';
+    card.setAttribute('aria-busy', 'true');
+    const btn = card.querySelector('.cfg-card-remove');
+    if (btn instanceof HTMLButtonElement) btn.disabled = true;
+  }
   try {
     const payload = {
       providers: { [name]: null },
@@ -220,6 +231,13 @@ async function removeProvider(name) {
     const msg = err instanceof Error ? err.message : String(err);
     if (statusEl) statusEl.textContent = `${t('settings.webSearchSaveFailed')}: ${msg}`;
     window.__showToast?.(msg, 'error');
+    // 失败回滚 pending 哨兵（卡片仍在时恢复可操作）。
+    if (card instanceof HTMLElement && card.isConnected) {
+      delete card.dataset.removing;
+      card.removeAttribute('aria-busy');
+      const btn = card.querySelector('.cfg-card-remove');
+      if (btn instanceof HTMLButtonElement) btn.disabled = false;
+    }
   }
 }
 
@@ -374,6 +392,8 @@ function openWebSearchProviderModal(existingName = null) {
 
 async function handleActiveChange(value) {
   const statusEl = document.getElementById('web-search-action-status');
+  const sel = /** @type {HTMLSelectElement|null} */ (document.getElementById('web-search-active'));
+  if (sel) sel.disabled = true;
   try {
     await putSearch({ activeProvider: value || 'builtin' });
     if (statusEl) statusEl.textContent = t('settings.webSearchSaved');
@@ -382,6 +402,10 @@ async function handleActiveChange(value) {
     const msg = err instanceof Error ? err.message : String(err);
     if (statusEl) statusEl.textContent = `${t('settings.webSearchSaveFailed')}: ${msg}`;
     window.__showToast?.(msg, 'error');
+    // 失败回读服务端真值（下拉不能停在用户选了但没保存的项上）。
+    void loadWebSearchSettings();
+  } finally {
+    if (sel) sel.disabled = false;
   }
 }
 
@@ -406,11 +430,11 @@ async function handleModalTest(overlay, btn, resultsEl, fixedName) {
       ...(plan ? { plan } : {}),
       ...(apiKey ? { apiKey } : {}),
     };
-    const res = await fetch('/api/config/search/test', {
+    const res = await fetchWithTimeout('/api/config/search/test', {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-    });
+    }, 30_000);
     const body = await res.json().catch(() => ({}));
     const latencyMs = Date.now() - started;
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);

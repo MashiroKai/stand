@@ -686,6 +686,11 @@ export const CHECKS = [
   // 与上面同因：顶层用 vm.SourceTextModule ⇒ 必须带 --experimental-vm-modules。
   { name: 'delegate-chain-bulk-load', profiles: ['static'], timeoutMs: 120_000,
     argv: [process.execPath, '--experimental-vm-modules', 'tests/delegate-chain-bulk-load.test.mjs'] },
+  // bg-fetch-gate（#5213 删除 provider / 换模型卡顿，2026-12-17）：锁后台并发闸 ≤2、
+  // 超时释放槽位、用户请求不进后台队列、关键后台调用点走 bgFetch（防同源 6 连接再被
+  // 链接预览/额度探测/链镜像/图谱吃光，把设置操作挤在浏览器队尾）。
+  { name: 'bg-fetch-gate', profiles: ['static'], timeoutMs: 120_000,
+    argv: [process.execPath, '--test', 'tests/bg-fetch-gate.test.mjs'] },
   // 未读计数单源（fix/unread-count-unify 独立审查 2026-11-20）：该支的实现在内核抽取批
   // （2026-11-18）之后已被 base 完整吸收（unreadCount.js 同字节、utils.rec.unreadRows、
   // askDialog.settleCol 同式），唯独验收件仍锚在已搬空的 askDock.js ⇒ 长期红着没人跑、
@@ -698,6 +703,11 @@ export const CHECKS = [
   // 模型/维度）；手机端工作台行/列表/详情/直录/项目选择器/说话人底卡。静态树桩零端口。
   { name: 'recording-panel-ui', profiles: ['frontend'], timeoutMs: 240_000,
     argv: [process.execPath, 'tests/recording-panel-ui.spec.mjs'] },
+  // provider-delete-feedback（#5213，2026-12-17）：真浏览器 + 路由拦截（投影 GET 拖慢 4s、
+  // WS 回执晚到 1.2s）断言删除 provider 立刻可见消失 + 成功/失败均有反馈、拒绝时回滚，
+  // 且 WS updateConfig 带 requestId；同时锁住「不得回到先等投影刷新才反馈」的老路。
+  { name: 'provider-delete-feedback', profiles: ['frontend'], timeoutMs: 240_000,
+    argv: [process.execPath, 'tests/provider-delete-feedback.spec.mjs'] },
   nodeCheck('sdd', 'check-sdd', ['static']),
   nodeCheck('sdd-changed', 'check-sdd', ['sdd-changed']),
 ];

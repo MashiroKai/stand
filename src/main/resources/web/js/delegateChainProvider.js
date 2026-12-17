@@ -27,6 +27,9 @@ import { EVENTS } from './events.js';
 import { canPrefetchHeavyData, whenHeavyDataAllowed } from './deviceTier.js';
 import { open as openSubscription } from './subscriptionRead.js';
 import { authHeaders } from './flowHelpers.js';
+// #5213：delegate 链镜像属后台取数——走全局后台闸（与链接预览/额度探测等共享
+// ≤2 连接上限，超时 abort），不再把浏览器的同源 6 连接吃光。
+import { bgFetch } from './bgFetch.js';
 import {
   setSource,
   setChildrenSource,
@@ -253,7 +256,8 @@ let lazyTimer = null;
 //   ③ 429 ⇒ 按**端点类**（不是逐 URL：逐 URL 的表会随键数涨）指数退避 + **抖动**，
 //      尊重 Retry-After，窗口内零重试（禁紧循环）；
 //   ④ 一轮内一旦撞 429，本轮后续详情请求直接放弃（让位给下一轮退避窗）。
-const MAX_INFLIGHT = 4;
+// #5213：4 → 2（叠加整体后台闸 ≤2 连接；给用户操作恒定留出 ≥4 条同源 HTTP 连接）。
+const MAX_INFLIGHT = 2;
 /** 一轮刷新最多发多少条详情/子代理请求（余量交给下一轮 + 按需补拉队列）。 */
 const DETAIL_BUDGET = 24;
 const CHILD_BUDGET = 16;
@@ -310,9 +314,9 @@ async function fetchJson(url) {
   if (stormOpen && (cls === 'chain' || cls === 'children')) return RATE_LIMITED;
   let r;
   try {
-    r = await fetch(url, { headers: authHeaders() });
+    r = await bgFetch(url, { headers: authHeaders() }, { timeoutMs: 45_000 });
   } catch (_) {
-    return null; // 网络抖动不是崩面——调用方保旧值
+    return null; // 网络抖动/超时不是崩面——调用方保旧值
   }
   if (r.status === 429) {
     noteRateLimited(cls, r.headers && typeof r.headers.get === 'function' ? r.headers.get('Retry-After') : null);

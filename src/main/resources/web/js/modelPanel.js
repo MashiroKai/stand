@@ -35,6 +35,8 @@ import { createDepVisibility } from './depVisibility.js';
 import { rootNameParams } from './rootName.js';
 import { createStandSelect } from './components/standSelect.js';
 import { showConfirm, canShowConfirm, disarmConfirm } from './modal.js';
+// #5213：设置/模型面板的用户发起请求带超时，不再无限期挂起（失败给可见原因）。
+import { fetchWithTimeout } from './bgFetch.js';
 
 // ── Shared helpers (model refs + chain display) ────────────
 
@@ -304,11 +306,11 @@ async function putChain(role, chain, opts = {}) {
     ? { model: { preferred: chain[0] || null } }
     : { model: null };
   try {
-    const resp = await fetch(`/api/agents/${encodeURIComponent(role)}/model`, {
+    const resp = await fetchWithTimeout(`/api/agents/${encodeURIComponent(role)}/model`, {
       method: 'PUT',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, applyToRunning: opts.repinRunning === true }),
-    });
+    }, 15_000);
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.error || `HTTP ${resp.status}`);
@@ -1460,11 +1462,11 @@ function imagegenSwitchPayload(name) {
 async function applyFaceSwitch(face, name) {
   const body = imagegenSwitchPayload(name);
   try {
-    const resp = await fetch(face.endpoint, {
+    const resp = await fetchWithTimeout(face.endpoint, {
       method: 'PUT',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, 15_000);
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(/** @type {any} */ (err).error || `HTTP ${resp.status}`);
@@ -1794,11 +1796,11 @@ export function mountSafetyDefaultSection(container) {
       const mode = String(next || '');
       if (!mode) return;
       try {
-        const res = await fetch('/api/safety/mode', {
+        const res = await fetchWithTimeout('/api/safety/mode', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ mode }),
-        });
+        }, 15_000);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         state.defaultSafetyMode = mode;
         state.applyGlobalSafetyMode?.(mode);

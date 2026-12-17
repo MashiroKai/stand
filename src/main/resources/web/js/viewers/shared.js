@@ -1221,28 +1221,76 @@ export function readCanvasSafeAreaInsets(pane) {
 }
 
 /**
- * 监听 pane 顶部/底部安全区变化（底部浮钮实测、两行返回钮、桌面/手机切换、窗口缩放），
- * 在首帧与每次变更时以 `{ top, bottom }` 回调消费方（供 Monaco / HTML iframe 使用）。
+ * 读取当前 pane 的四边安全区尺寸（px）—— canvas 面板设计标准 `--cv-safe-*` 四边单源：
+ *   top    = 查看器面顶垫（`.canvas-viewer-safe-top`：--cv-safe-top / 手机 --mf-strip-h）
+ *   right / left / bottom = `.cv-safe-pad` 四边（bottom 走 `--cv-safe-bottom` =
+ *            max(--ds-space-4, --canvas-bottom-clearance)）。
+ * 不硬编码像素，由隐藏测量探针直接让浏览器计算最终 CSS 值。
  * @param {HTMLElement} pane
- * @param {(insets: { top: number, bottom: number }) => void} onChange
+ * @returns {{ top: number, right: number, bottom: number, left: number }}
+ */
+export function readCanvasSafeAreaEdges(pane) {
+  if (!pane || !pane.isConnected || isDiffSafeAreaExempt(pane)) {
+    return { top: 0, right: 0, bottom: 0, left: 0 };
+  }
+  const slot = /** @type {any} */ (pane);
+  let probe = slot._nfSafeAreaEdgesProbe;
+  if (!probe || probe.parentElement !== pane) {
+    probe = document.createElement('div');
+    probe.className = 'canvas-viewer-safe-top cv-safe-pad';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;overflow:hidden;margin:0;border:0;';
+    // 手机档 dock 是悬浮浮层（不占位），mobileLayer 给自持滚动面留
+    // --mobile-scroll-end（dock + 浮钮 + 输入条）。插件 iframe 是整面宿主，
+    // 底部同样要抬到 dock 之上：与 mobileLayer `.canvas-viewer-safe-bottom`
+    // 同一 max() 形态（桌面 --mobile-scroll-end 未定义 ⇒ 0，无变化）。
+    probe.style.paddingBottom = 'max(var(--cv-safe-bottom), var(--mobile-scroll-end, 0px))';
+    pane.appendChild(probe);
+    slot._nfSafeAreaEdgesProbe = probe;
+  }
+  const cs = getComputedStyle(probe);
+  const px = (v) => Math.max(0, Math.round(parseFloat(v) || 0));
+  return {
+    top: px(cs.paddingTop),
+    right: px(cs.paddingRight),
+    bottom: px(cs.paddingBottom),
+    left: px(cs.paddingLeft),
+  };
+}
+
+/**
+ * 共享观测器：pane 样式/类、body 类（桌面↔手机）、面板类（头带档）与尺寸变化统一
+ * 合并到一帧，按读数去重后回调。
+ * @template T
+ * @param {HTMLElement} pane
+ * @param {(pane: HTMLElement) => T} reader
+ * @param {(value: T) => void} onChange
  * @returns {() => void}
  */
-export function observeCanvasSafeArea(pane, onChange) {
+function observePaneSafeArea(pane, reader, onChange) {
   let raf = 0;
-  let lastTop = -1;
-  let lastBottom = -1;
+  let lastKey = '';
   let disposed = false;
+  const disconnect = () => {
+    if (disposed) return;
+    disposed = true;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    moPane.disconnect();
+    moBody.disconnect();
+    if (moPanel) moPanel.disconnect();
+    ro.disconnect();
+  };
   const emit = () => {
     raf = 0;
     if (disposed || !pane.isConnected) {
       disconnect();
       return;
     }
-    const { top, bottom } = readCanvasSafeAreaInsets(pane);
-    if (top !== lastTop || bottom !== lastBottom) {
-      lastTop = top;
-      lastBottom = bottom;
-      onChange({ top, bottom });
+    const value = reader(pane);
+    const key = JSON.stringify(value);
+    if (key !== lastKey) {
+      lastKey = key;
+      onChange(value);
     }
   };
   const schedule = () => {
@@ -1260,17 +1308,29 @@ export function observeCanvasSafeArea(pane, onChange) {
   }
   const ro = new ResizeObserver(schedule);
   ro.observe(pane, { box: 'border-box' });
-  const disconnect = () => {
-    if (disposed) return;
-    disposed = true;
-    if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    moPane.disconnect();
-    moBody.disconnect();
-    if (moPanel) moPanel.disconnect();
-    ro.disconnect();
-  };
   emit();
   return disconnect;
+}
+
+/**
+ * 监听 pane 顶部/底部安全区变化（底部浮钮实测、两行返回钮、桌面/手机切换、窗口缩放），
+ * 在首帧与每次变更时以 `{ top, bottom }` 回调消费方（供 Monaco / HTML iframe 使用）。
+ * @param {HTMLElement} pane
+ * @param {(insets: { top: number, bottom: number }) => void} onChange
+ * @returns {() => void}
+ */
+export function observeCanvasSafeArea(pane, onChange) {
+  return observePaneSafeArea(pane, readCanvasSafeAreaInsets, onChange);
+}
+
+/**
+ * 四边安全区观测（插件查看器宿主用：把 `--cv-safe-*` 同步进 srcdoc iframe）。
+ * @param {HTMLElement} pane
+ * @param {(edges: { top: number, right: number, bottom: number, left: number }) => void} onChange
+ * @returns {() => void}
+ */
+export function observeCanvasSafeAreaEdges(pane, onChange) {
+  return observePaneSafeArea(pane, readCanvasSafeAreaEdges, onChange);
 }
 
 // ── ZIP utilities (EPUB viewer) ────────────────────────────────────────

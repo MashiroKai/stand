@@ -98,6 +98,8 @@ function harness(server) {
     },
     './delegateApi.js': { DELEGATE_API: { children: (id) => `/api/delegates/${encodeURIComponent(id)}/children` } },
     './subscriptionRead.js': { open: () => ({ generation: 1, scope: '', invalidate() {}, close() {}, isClosed: () => false }) },
+    // #5213：本件测批量加载形状；后台闸直通假 fetch（并发闸由 bgFetch.js 单测锁）。
+    './bgFetch.js': { bgFetch: (url, init) => context.fetch(url, init), fetchWithTimeout: (url, init) => context.fetch(url, init) },
   };
 
   const module = new vm.SourceTextModule(SOURCE, { context });
