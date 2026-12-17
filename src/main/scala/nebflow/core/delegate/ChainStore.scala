@@ -57,6 +57,16 @@ object ChainStore:
   // DelegateRegistry 同一口径：单实例进程内写面）。
   private val writeLock = new Object
 
+  // #5213：文件摘要按 (mtime, size) 记忆——digestsSync 不再每拍重读重哈希全部
+  // chain 文件（生产盘 5006 个文件 ≈ 10MB，重压磁盘时单拍 30–43s）。写入面
+  // appendSync 成功即失效对应键；目录消失的键在下次扫盘时剪除。
+  private final case class DigestStamp(mtime: Long, size: Long, digest: String)
+  private val digestCache = new java.util.concurrent.ConcurrentHashMap[String, DigestStamp]()
+
+  // 写入代数：每笔 appendSync 自增，供读面短 TTL 快照判断「期间有无写入」。
+  @volatile private var writeVersion: Long = 0L
+  def version: Long = writeVersion
+
   /**
    * 追加一行（同步原子落盘）。键非法 / 落盘失败 = 静默容错（WARN 已在调用侧）：
    * 账本是审计/下游数据源，绝不阻断 delegate 主链路。
@@ -70,6 +80,8 @@ object ChainStore:
           val current = readSync(key).getOrElse(Record(key, Nil))
           val updated = current.copy(entries = current.entries :+ Entry(kind, System.currentTimeMillis(), payload))
           AtomicJson.writeSync(fileOf(key), updated.asJson.noSpaces)
+          digestCache.remove(fileOf(key).toString)
+          writeVersion += 1
         catch case _: Throwable => ()
       }
 
@@ -144,17 +156,34 @@ object ChainStore:
     try
       if !os.exists(dir) then Nil
       else
-        os.list(dir)
+        val present = new java.util.HashSet[String]()
+        val entries = os.list(dir)
           .filter(_.ext == "json")
           .toList
           .flatMap { p =>
             try
               val key = p.baseName
-              if !validKey(key) || os.size(p) > maxBytes then None
-              else Some(key -> sha256Hex(os.read.bytes(p)))
+              val size = os.size(p)
+              if !validKey(key) || size > maxBytes then None
+              else
+                val pathKey = p.toString
+                val mtime = os.mtime(p)
+                val cached = Option(digestCache.get(pathKey))
+                val digest = cached match
+                  case Some(c) if c.mtime == mtime && c.size == size => c.digest
+                  case _ =>
+                    val d = sha256Hex(os.read.bytes(p))
+                    digestCache.put(pathKey, DigestStamp(mtime, size, d))
+                    d
+                present.add(pathKey)
+                Some(key -> digest)
             catch case _: Throwable => None
           }
-          .sortBy(_._1)
+        // 剪除已消失文件的缓存键（目录被清理/记录删除后不积存）。
+        val it = digestCache.keySet().iterator()
+        while it.hasNext() do
+          if !present.contains(it.next()) then it.remove()
+        entries.sortBy(_._1)
     catch case _: Throwable => Nil
 
   /** sha256 十六进制（摘要面单点；无副作用）。 */
