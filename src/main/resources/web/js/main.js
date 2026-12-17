@@ -4167,7 +4167,11 @@ onMessage('modelOptions', (msg, view) => {
     }
     if (msg.safetyMode !== undefined) {
       state.safetyModes ||= {};
-      state.safetyModes[msg.sessionId] = msg.safetyMode || state.defaultSafetyMode || 'confirm-edits';
+      // 未知（空/null）不落值：不得用 confirm-edits 兜底伪装（#5151）。会话显示
+      // 回落到继承链（safetySnapshot / currentMode 自行计算 bot 默认 → 全局）。
+      const sm = typeof msg.safetyMode === 'string' ? msg.safetyMode : '';
+      if (sm) state.safetyModes[msg.sessionId] = sm;
+      else delete state.safetyModes[msg.sessionId];
     }
     if (msg.safetyModeOverride !== undefined) {
       state.sessionSafetyOverrides ||= {};
@@ -4226,6 +4230,8 @@ onMessage('sessionSafetyModeSet', (msg) => {
   if (msg.safetyMode) {
     state.safetyModes[msg.sessionId] = msg.safetyMode;
   }
+  // #5151：广播帧（含其他窗口/设备触发的改动）到达后同步头牌 + 输入条胶囊。
+  state.updateSafetyToggle?.();
 });
 
 // --- Runtime model change (fallback kicked in) ---
@@ -6129,15 +6135,18 @@ onMessage('sessionRenamed', (msg) => {
   // current session only and reverted after a restart — no longer true).
   const titleFor = (mode) => t('bypass.title.' + (SAFETY_MODES.includes(mode) ? mode : 'confirm-edits'));
 
-  /** Effective mode: local per-session mirror first, then the config snapshot.
-   *  Fallback `'auto-all'` MUST equal the backend's missing-key branch
-   *  (`GlobalSafety.defaultMode` → `fold(SafetyMode.AutoAll)`,
-   *  permissions.scala:146) or the shield would show a mode the backend is not
-   *  actually enforcing. */
+  /** Effective mode (3-tier display, same order as composerCapsules.safetySnapshot):
+   *  per-session override → server effective mirror → bot default → global default.
+   *  Unknown (no server frame yet) ⇒ '' — never猜测 confirm-edits (#5151). */
   function currentMode(view) {
     const v = view || activeView;
-    const m = (v && v.sessionId && state.safetyModes[v.sessionId]) || state.defaultSafetyMode || state.parsedConfig?.safety?.defaultMode;
-    return SAFETY_MODES.includes(m) ? m : 'confirm-edits';
+    const sid = v && v.sessionId;
+    const m = (sid && state.sessionSafetyOverrides?.[sid]) ||
+      (sid && state.safetyModes?.[sid]) ||
+      (sid && state.botSafetyDefaults?.[sid]) ||
+      state.defaultSafetyMode ||
+      state.parsedConfig?.safety?.defaultMode;
+    return SAFETY_MODES.includes(m) ? m : '';
   }
 
   state.updateSafetyToggle = function(view) {

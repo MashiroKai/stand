@@ -4388,16 +4388,21 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     { label: allowLabel, desc: hasFacts ? '' : (summary || '') },
     { label: denyLabel, desc: '' }
   ];
-  /* Permission escalation chain (Backend contract a56f7437; target changed by
-     permshield S1, 2026-09-13): when the card's mode is one step below the
-     tool's class, offer an upgrade option that approves this call AND changes
-     the mode — now the **application-level persisted** mode (global), not a
-     session override, so it applies to every session and survives a restart
-     (`WebSocketRoutes.applyPermissionUpgrade` → `setSafetyDefaultMode`):
-       confirm-edits + Write/Edit -> auto-edits; auto-edits + Bash/Curl -> auto-all.
+  /* Permission escalation chain (Backend contract a56f7437; #5151 口径对齐):
+     when the card's mode is one step below the tool's class, offer an upgrade
+     option that approves this call AND changes the mode — the mode is the
+     **session-level persisted override** (3-tier model, ba6f1bebb; backend
+     `WebSocketRoutes.applyPermissionUpgrade` writes SessionMeta.safetyModeOverride
+     + Ask registry + broadcasts `sessionSafetyModeSet`). It applies to THIS
+     session only and survives a restart; it does NOT change the global default
+     (Settings / `safety.defaultMode`). The old copy promised "全局档位·所有
+     会话生效" while the backend wrote a session override — that lie was one of
+     the #5151 display-vs-actual mismatches.
+       confirm-edits + Write/Edit/ask_edit/ask_write -> auto-edits;
+       auto-edits + Bash/Curl -> auto-all.
      Missing/unknown safetyMode (older backend) -> no upgrade option.
-     The card frame's mode is the same global value the shield renders
-     (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyMode`). */
+     The card frame's mode is the session's effective mode
+     (`AgentCore.askUserPermission` → `SharedResources.effectiveSafetyModeFor`). */
   let upgradeLabel = null;
   let upgradeMode = null;
   if (toolName === 'stand plugin mount') {
@@ -4405,12 +4410,12 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
        之后，就应该不弹卡」）：`stand plugin mount` 是宿主合成的会话级动作卡，引擎侧
        判定（`ToolReversibility.askReason`）在全部放行档**根本不出卡** ⇒ 这张卡只可能
        出现在 confirm-edits / auto-edits 两档，故唯一的升级落点就是 auto-all（点了即
-       经 applyPermissionUpgrade 落全局档位，后续挂载走「不弹卡」腿）。其余工具类
-       （Write/Edit、Bash/Curl）仍走下面那张既有的逐级梯子。 */
+       经 applyPermissionUpgrade 落**本会话**覆盖档位，后续挂载走「不弹卡」腿）。其余工具类
+       （Write/Edit/ask_edit/ask_write、Bash/Curl）仍走下面那张既有的逐级梯子。 */
     upgradeMode = 'auto-all';
     upgradeLabel = t('chat.permUpgradeAutoAll');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoAllDesc'), cls: 'perm-upgrade-option' });
-  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit')) {
+  } else if (safetyMode === 'confirm-edits' && (toolName === 'Write' || toolName === 'Edit' || toolName === 'ask_edit' || toolName === 'ask_write')) {
     upgradeMode = 'auto-edits';
     upgradeLabel = t('chat.permUpgradeAutoEdits');
     permOptions.splice(1, 0, { label: upgradeLabel, desc: t('chat.permUpgradeAutoEditsDesc'), cls: 'perm-upgrade-option' });
@@ -4451,16 +4456,20 @@ export function renderPermissionPrompt(toolName, summary, inputJson, permSession
     });
     if (requestId) removePendingAsk(requestId);
     if (doUpgrade) {
-      // The escalation lands on the SAME application-level persisted mode as the
-      // shield (permshield S1: `applyPermissionUpgrade` → ConfigService
-      // `.setSafetyDefaultMode` + `configUpdated` broadcast) — it is NOT a
-      // session-scoped override and it survives a restart. Mirror it globally
-      // (optimistic; the configData broadcast is authoritative) and refresh the
-      // shield so the header agrees with the card the user just answered.
-      if (state.applyGlobalSafetyMode) state.applyGlobalSafetyMode(doUpgrade);
-      // 🔴 No silent persistence: the option label no longer promises "this time
-      // only", so the click has to say what actually happened — the app-wide
-      // mode changed and it stays changed after a restart.
+      // #5151: escalation writes a **session-level** persisted override on the
+      // backend (SessionMeta.safetyModeOverride / Ask registry). Mirror it on
+      // THIS session only (optimistic; the server's `sessionSafetyModeSet`
+      // broadcast is authoritative) — never applyGlobalSafetyMode(), which used
+      // to paint every session with the new mode while the global default was
+      // untouched.
+      state.sessionSafetyOverrides ||= {};
+      state.safetyModes ||= {};
+      state.sessionSafetyOverrides[targetSid] = doUpgrade;
+      state.safetyModes[targetSid] = doUpgrade;
+      state.updateSafetyToggle?.();
+      window.__composerCapsules?.refresh?.();
+      // 🔴 No silent persistence: say exactly what changed — this session's
+      // mode, and that it survives a restart.
       window.__showToast?.(t('chat.permUpgradeApplied', { mode: t(UPGRADE_MODE_LABEL[doUpgrade] || 'bypass.autoEdits') }), 'success');
     }
     // Track answered permission: prevents re-creating interactive prompt on

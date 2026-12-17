@@ -406,7 +406,10 @@ const state = {
   defaultModelRef: '',
   sessionSafetyOverrides: {},
   botSafetyDefaults: {},
-  defaultSafetyMode: 'confirm-edits',
+  // 服务器权威（configData / modelOptions / sessionList）到达前 = 空串「未知」。
+  // 不得预填 'confirm-edits'：那会在后端实际是 auto-all 时显示「逐次确认」——
+  // 正是 #5151「显示逐条确认但实际全部放行」的显示面伪装。
+  defaultSafetyMode: '',
   updateBypassToggle: null,
   updateSafetyToggle: null,
 
