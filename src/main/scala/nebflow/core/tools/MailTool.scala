@@ -2629,7 +2629,16 @@ $message"""
               )
           }
           _ <- entryOpt.traverse_ { entry =>
-            val agentDef = entry.toAgentDef
+            // #5138: a Mail-revived user-facing session (temp / bot / main / standalone
+            // root) is NOT a supervised child of the sender. It keeps depth = 0 and no
+            // parentRef so its role flags (MainBotIdentity / FinishPolicy / prompt
+            // sections / reminder gates) match a normally-spawned session of that role.
+            // Only background child sessions (delegate / subagent / flow node) keep the
+            // depth = 1 + parentRef shape.
+            val isUserFacingMain =
+              nebflow.shared.SessionScope.isMainSession(session.id) &&
+                !nebflow.core.ask.AskSessions.isAskSession(session.id) &&
+                !nebflow.core.delegate.DelegateSessions.isDelegateSession(Some(session.id))
             // Route team agent events with a "team-" prefixed nodeSessionId so
             // the frontend can distinguish Mail-activated team agents from flow
             // agents (whose nodeSessionId is "dag-..."). Without this prefix,
@@ -2676,6 +2685,7 @@ $message"""
               }
             for
               history <- historyIo
+              roleAgentDef <- resources.resolveSessionRoleAgentDef(session, entry.toAgentDef)
               // Actor name = session.id pins the event contract
               // "agentId == sessionId" (documented at the getActiveAgents
               // reply: restored bg-agent entries key by sessionId so they
@@ -2695,18 +2705,20 @@ $message"""
               ref <- resources.spawnAgentActor(
                 actorSystem,
                 nebflow.core.node.NodeRunner.SpawnParams(
-                  agentDef = agentDef,
+                  agentDef = roleAgentDef,
                   resources = resources,
                   sessionId = session.id,
                   sessionName = session.name,
-                  depth = 1,
-                  parentRef = ctx.agentActorRef,
+                  depth = if isUserFacingMain then 0 else 1,
+                  parentRef = if isUserFacingMain then None else ctx.agentActorRef,
                   wsSend = teamWsSend,
                   projectRoot = Some(ctx.projectRoot),
                   safetyMode = safetyMode,
                   rootSessionId = rootSid,
                   initialMessages = history,
-                  expectsMail = entry.name != "Manager",
+                  // Finish is the terminal channel; the legacy team Mail-report
+                  // reminder must not fire on revived user-facing sessions.
+                  expectsMail = false,
                   withTracking = false,
                   contextWindowOverride = Some(Defaults.ContextWindow),
                   ruleKind = nebflow.actor.AgentKind.Root,
