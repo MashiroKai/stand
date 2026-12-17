@@ -992,10 +992,13 @@ Delivery follows recipient state (there is no delivery parameter to set):
             ctx
           )
         else if role == SenderRole.Root then
-          countMailUsage(
-            deliverToRootNodeRef(nodeRef, withChainAnnotation(message, chainId), imagePaths, ctx),
-            chainId,
-            ctx
+          IO.pure(
+            Left(
+              ToolError(
+                s"Cannot route to node '$nodeRef' — chain nodes are retired with the node engine; " +
+                  "address a live delegate as delegate:<id>, or Nebula."
+              )
+            )
           )
         else IO.pure(Left(outOfFaceError(address, role)))
       )
@@ -1440,68 +1443,7 @@ Delivery follows recipient state (there is no delivery parameter to set):
           }
       }
 
-  /**
-   * 腿②″（S6=C · N1 刀3 · v3 §7.2 ①授权面扩）：**root → 已登记 delegate 链节点**。
-   * root 无单一项目语境 ⇒ 解析域 = **全部已挂载 delegate 作用域宿主**
-   * （[[nebflow.core.project.DelegateFlowHosts.all]]）；每域内 A5 序双寻址（同一
-   * [[NodeTools.resolveNodeRefIO]] 单点），跨域 >1 命中 = 显式歧义列 **scope 限定**
-   * 候选（不猜不取首）；恰 1 命中 = 投该域引擎（同一 `sendNodeMessage` 单点）；零
-   * 命中 = 显式未找到（提示到属主 delegate 会话 NodeList 核对）。per-project 分发
-   * 器腿不经此腿（逐字节不变）。
-   */
-  private def deliverToRootNodeRef(
-    nodeRef: String,
-    message: String,
-    imagePaths: List[String],
-    ctx: ToolContext
-  ): IO[Either[ToolError, String]] =
-    if imagePaths.nonEmpty then IO.pure(Left(sameMachineVisionUnsupportedError(s"node:$nodeRef", imagePaths.size)))
-    else
-      nebflow.core.project.DelegateFlowHosts.all.flatMap { hosts =>
-        hosts
-          .traverse { h =>
-            NodeTools.resolveNodeRefIO(h.projectRuntime, nodeRef).map(_.map(n => (h, n)))
-          }
-          .flatMap { hits =>
-            val resolved = hits.collect { case Right(pair) => pair }
-            val failures = hits.collect { case Left(err) => err }
-            if resolved.size > 1 then
-              val candidates =
-                resolved
-                  .map((h, n) => s"scope ${h.delegateId} → ${n.id}(${n.task.getOrElse("").take(30)})")
-                  .mkString(", ")
-              IO.pure(
-                Left(
-                  ToolError(
-                    s"'$nodeRef' matches ${resolved.size} nodes across delegate scopes — $candidates — " +
-                      "address by node id, or rename. (CHAIN_ADDR_AMBIGUOUS)"
-                  )
-                )
-              )
-            else
-              resolved.headOption match
-                case Some((h, node)) =>
-                  mailAttribution("info", ctx).flatMap { attribution =>
-                    h.engine.sendNodeMessage(node.id, message, Some(attribution)).map(_.left.map(ToolError(_)))
-                  }
-                case None =>
-                  IO.pure(
-                    Left(
-                      ToolError(
-                        s"no node '$nodeRef' (id or name) in any mounted delegate chain scope" +
-                          (if hosts.isEmpty then " (no delegate scopes are mounted right now)"
-                           else
-                             s" (${hosts.size} scope(s) checked${
-                                 if failures.isEmpty then ""
-                                 else "; per-scope lookup notes: " + failures.mkString(" | ")
-                               })") +
-                          " — check NodeList on the owning delegate session. (CHAIN_NODE_NOT_FOUND)"
-                      )
-                    )
-                  )
-            end if
-          }
-      }
+  // 腿②″（root → 已登记 delegate 链节点）已随节点引擎退役删除。
 
   // ============================================================
   // kernel leg ("Delegate triggers kernels; Mail is demoted to communication"): the ONLY kernel address leg left is

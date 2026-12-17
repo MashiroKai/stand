@@ -33,7 +33,7 @@ import scala.concurrent.duration.*
  * completion and delivers the last assistant text as a PROGRESS message instead of
  * impersonating a completion).
  *
- *  - G-a scope-map in-flight nodes hold the completion (②a, DelegateInflightGate).
+ *  - G-a scope-map in-flight nodes (②a) retired with the node engine.
  *  - G-b child task rows in flight (running / restarting) hold it (②b) — queued /
  *    starting / spawn-race windows are covered by the row.
  *  - G-c the session start lease held by a revival/continuation defers it (②c).
@@ -246,95 +246,7 @@ class DelegateCompletionGateDescendantsSpec extends CatsEffectSuite:
       assertEquals(on, (1, 1), "negative control: explicit on delivers progress and terminal")
   }
 
-  // ── G-a scope-map in-flight nodes ─────────────────────────────────────────
-
-  test("G-a an in-flight scope-map node holds the completion; progress rides the parent mailbox; quiet map releases") {
-    val system = ActorSystem("gate-desc-a")
-    val tmp = os.temp.dir()
-    val childSid = "delegate-gate-a1"
-    for
-      resources <- mkResources(system, tmp)
-      parent <- resources.sessionStore.createSession("Nebula-root", agentName = Some("Nebula"))
-      parentSid = parent.id
-      _ = mkDelegateRecord(childSid, parentSid)
-      _ <- resources.subAgentTaskStore.recordTask(
-        mkChildRow(childSid, childSid, "running").copy(parentSessionId = parentSid)
-      )
-      parentEvents <- Ref.of[IO, List[AgentCommand]](Nil)
-      parentRef <- system.spawn(mkRecordingCmd(parentEvents), "parent-rec-ga")
-      // mount the delegate's scope host with ONE non-terminal node (②a signal)
-      mounted <- nebflow.core.project.DelegateFlowHosts.mount(
-        delegateId = childSid,
-        project = None,
-        baseWorkspace = tmp.toString,
-        engineCwd = tmp.toString,
-        system = system,
-        resources = resources,
-        wsSend = None
-      )
-      h = mounted.getOrElse(fail("scope host must mount"))
-      _ <- h.store.mutate(st =>
-        st.copy(nodes =
-          st.nodes + ("impl" -> nebflow.core.project.NodeDef(
-            id = "impl",
-            name = "implement",
-            agent = "nebflow",
-            description = Some("still implementing"),
-            in = Nil,
-            status = nebflow.core.project.NodeLifecycle.Running,
-            createdAt = System.currentTimeMillis() - 60_000L
-          ))
-        )
-      )
-      supervisor <- spawnSupervisor(system, resources, parentRef, childSid, parentSid)
-      _ <- supervisor ! AgentEvent.Completed(
-        childSid,
-        List(assistantMsg("dispatched 8 nodes; implement is still running"))
-      )
-      _ <- IO.sleep(600.millis)
-      heldTerminal <- mails(parentSid, "delegate-terminal")
-      heldProgress <- mails(parentSid, "delegate-progress")
-      heldTasks <- resources.subAgentTaskStore.loadTasks(parentSid)
-      // the node finishes; the wake-turn Completed now finds ② empty and settles
-      _ <- h.store.mutate(st =>
-        st.copy(nodes =
-          st.nodes + ("impl" -> st.nodes("impl").copy(status = nebflow.core.project.NodeLifecycle.Completed))
-        )
-      )
-      _ <- supervisor ! AgentEvent.Completed(
-        childSid,
-        List(
-          assistantMsg("dispatched 8 nodes; implement is still running"),
-          assistantMsg("all nodes done — final report")
-        )
-      )
-      _ <- waitUntil(10.seconds)(mails(parentSid, "delegate-terminal").map(_.nonEmpty))
-      terminal <- mails(parentSid, "delegate-terminal")
-      _ <- nebflow.core.project.DelegateFlowHosts.unmount(childSid)
-      _ <- system.stopAll
-    yield
-      assertEquals(heldTerminal, Nil, "②a must hold: NO terminal while a scope node is in flight")
-      assertEquals(heldProgress.size, 1, "the held turn's last text lands as exactly one progress mail")
-      val p = heldProgress.head
-      assert(p.identity.contains("gen-gate-1"), s"progress identity carries the roundId: ${p.identity}")
-      assert(p.event.eventType == "progress")
-      assert(
-        p.event.payload.contains("implement is still running"),
-        s"payload carries the mid-run text: ${p.event.payload}"
-      )
-      assertEquals(p.event.metadata("progress"), Some(true.asJson), "progress flag rides the metadata")
-      assertEquals(
-        heldTasks.find(_.taskId == childSid).map(_.status),
-        Some("running"),
-        "the held phase keeps the task row running (no fake completion)"
-      )
-      assertEquals(terminal.size, 1, "quiet map releases: exactly one terminal")
-      assert(
-        terminal.head.event.payload.contains("all nodes done"),
-        s"the final text is the deliverable: ${terminal.head.event.payload}"
-      )
-    end for
-  }
+  // ── G-a scope-map in-flight nodes（已随节点引擎退役删除）──────────────────
 
   // ── G-b child task rows in flight ─────────────────────────────────────────
 
