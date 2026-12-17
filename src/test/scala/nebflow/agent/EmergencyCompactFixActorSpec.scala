@@ -7,7 +7,7 @@ import fs2.Stream
 import io.circe.{Json, JsonObject}
 import munit.FunSuite
 import nebflow.actor.*
-import nebflow.core.compact.{CompactUtils, HistoryArchiver}
+import nebflow.core.compact.{CompactUtils, HistoryArchiver, TokenEstimator}
 import nebflow.core.task.FileTaskStore
 import nebflow.core.tools.FileLockManager
 import nebflow.core.{FileChangeTracker, RateLimiter, SessionStore}
