@@ -104,6 +104,13 @@
     },
     {
       "file": "js/lightbox.js",
+      "fn": "galGo",
+      "callee": "ticketUrl",
+      "category": "stream",
+      "reason": "画廊本地 poster 静帧（item.posterPath）：<video poster> 原生加载的独立图片路径，无 cid 可内容寻址 ⇒ 走与 src 同族票腿；失败回落既有封面腿（#5235）"
+    },
+    {
+      "file": "js/lightbox.js",
       "fn": "loadGalleryAv>resolveUrl",
       "callee": "reMint",
       "category": "self-heal",
@@ -185,6 +192,13 @@
       "callee": "ticketUrl",
       "category": "legacy-fallback",
       "reason": "Pop 媒体账本腿失败回落：既有票据 URL 挂 src（失败面已可见；绕过 cid 不可变缓存）"
+    },
+    {
+      "file": "js/popArtifacts.js",
+      "fn": "mediaFace",
+      "callee": "ticketUrl",
+      "category": "stream",
+      "reason": "Pop 视频本地 poster 静帧（item.posterPath）：<video poster> 原生加载的独立图片路径，无 cid 可内容寻址 ⇒ 走与 src 同族票腿；失败回落既有封面腿（#5235）"
     },
     {
       "file": "js/viewers/docx.js",
