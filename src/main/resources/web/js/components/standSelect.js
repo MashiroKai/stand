@@ -6,7 +6,7 @@ import { setHtmlTree } from '../dom.js';
  * 自适应上下翻转 + 视口钳位定位（桌面与手机端共用，防裁切）。
  * @param {HTMLElement} menuEl
  * @param {HTMLElement} anchorEl
- * @param {{maxWidth?: number, minWidth?: number, align?: 'left'|'right'|'center', prefer?: 'down'|'up'}} [opts]
+ * @param {{maxWidth?: number, minWidth?: number, align?: 'left'|'right'|'center', prefer?: 'down'|'up', fitWidth?: boolean}} [opts]
  */
 export function placeStandPopover(menuEl, anchorEl, opts = {}) {
   const r = anchorEl.getBoundingClientRect();
@@ -222,6 +222,8 @@ export function createStandMenuRow(spec) {
  *   searchable?: boolean,
  *   clearable?: boolean,
  *   fullWidth?: boolean,
+ *   cascaded?: boolean,
+ *   prefix?: string,
  *   placeholder?: string,
  *   emptyText?: string,
  *   searchPlaceholder?: string,

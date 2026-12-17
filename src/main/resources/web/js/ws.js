@@ -1131,7 +1131,7 @@ async function remintLocalTicketSessionOutcome() {
 
 /**
  * 尝试静默会话重座。
- * @returns {Promise<'navigating'|'offline'|'auth_failed'>}
+ * @returns {Promise<'navigating'|'offline'|'auth_failed'|'transient'>}
  */
 async function remintHostSessionOutcome() {
   const outcome = await remintPortalSessionOutcome();
@@ -1142,7 +1142,7 @@ async function remintHostSessionOutcome() {
 
 /**
  * portal（relay 腿）的静默重座链：portal status → console-ticket → consoleUrl 导航。
- * @returns {Promise<'navigating'|'offline'|'auth_failed'>}
+ * @returns {Promise<'navigating'|'offline'|'auth_failed'|'transient'>}
  */
 async function remintPortalSessionOutcome() {
   if (isBrowserOffline()) return 'offline';

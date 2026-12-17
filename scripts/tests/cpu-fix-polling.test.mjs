@@ -155,14 +155,18 @@ function extractWikiGraph(src) {
 
 function wikiFixture({ fail = false } = {}) {
   let fetches = 0;
+  // bgFetch（bgFetch.js）进 wikiGraph 取数腿后，切片里多出这个自由标识 —— 沙箱里
+  // 委托给同一枚计数 stub，单飞/失败共享语义与 fetch 直连完全一致。
+  const fetchStub = async () => {
+    fetches++;
+    await new Promise(r => setTimeout(r, 5));
+    if (fail) return { ok: false, status: 503, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ nodes: [], edges: [] }) };
+  };
   const context = vm.createContext({
     console, Promise, Date,
-    fetch: async () => {
-      fetches++;
-      await new Promise(r => setTimeout(r, 5));
-      if (fail) return { ok: false, status: 503, json: async () => ({}) };
-      return { ok: true, status: 200, json: async () => ({ nodes: [], edges: [] }) };
-    },
+    fetch: fetchStub,
+    bgFetch: (url, init, opts) => fetchStub(url, init, opts),
     __authHeaders: () => ({}),
   });
   const block = extractWikiGraph(markdownSrc)
