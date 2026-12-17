@@ -1022,6 +1022,21 @@ function _swapUiCardBlocks(html, openFence) {
 // same shape as mermaid (plain <pre>, single language class, escaped body).
 const RE_HUMAN_BLOCK = /<pre><code class="language-human"[^>]*>([\s\S]*?)<\/code><\/pre>/g;
 
+/**
+ * Render-environment fingerprint for the markdown pipeline (everything in the
+ * MD cache key except the source text). Streaming block caches key on it so a
+ * locale switch, library load, mention/todo generation bump or feature flag
+ * flip invalidates frozen block HTML together with the full-render LRU.
+ * @param {boolean} [parseVoice]
+ * @param {{ safe?: boolean, stream?: boolean }|null} [opts]
+ * @returns {string}
+ */
+export function markdownRenderEnvKey(parseVoice = true, opts = null) {
+  const safe = !!(opts && opts.safe);
+  const stream = !!(opts && opts.stream);
+  return `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${chatMarkdownImagesEnabled() ? 'I' : 'i'}`;
+}
+
 export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   if (!text) return '';
   const safe = !!(opts && opts.safe);
@@ -1044,7 +1059,7 @@ export function renderMarkdownWithMath(text, parseVoice = true, opts) {
   // 图片在流式中途借缓存漏出。
   // `#` 待办引用代次（待办结构化批 2026-11-05）同理：待办清单变了，已缓存 HTML
   // 里的 chip 就可能指向改名/删除前的旧名 ⇒ 代次进键。
-  const key = `${parseVoice ? 1 : 0}${typeof marked !== 'undefined' ? 1 : 0}${typeof katex !== 'undefined' ? 1 : 0}${getLocale()}|${mentionListState().gen}.${botMentionListState().gen}.${todoListState().gen}|${safe ? 'S' : 'T'}|${stream ? 'S' : 'F'}|${chatMarkdownImagesEnabled() ? 'I' : 'i'}|${text}`;
+  const key = `${markdownRenderEnvKey(parseVoice, { safe, stream })}|${text}`;
   const hit = _mdCache.get(key);
   if (hit !== undefined) {
     _mdCache.delete(key);
