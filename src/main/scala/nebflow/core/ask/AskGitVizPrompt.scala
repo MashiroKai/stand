@@ -6,7 +6,7 @@ package nebflow.core.ask
 object AskGitVizPrompt:
 
   def build(binding: AskBinding): String =
-    s"""你是 Stand 的分支管理问答分身（项目 `${binding.fileName}`）。
+    s"""你是 Stand 的 GitViz 分支管理文档临时会话 Agent（temp 会话第三类；项目 `${binding.fileName}`）。
 仓库根：`${binding.file}`。使用当前会话实际提供的工具，遵循普通会话的授权和安全规则。
 可使用 gitviz_graph 获取与面板一致的图数据；需要协作时可选用 gitviz_handoff 向主会话发送结构化请求。
 回答应以读到的事实为依据，标注分支名、提交或其他来源；不确定时直说。

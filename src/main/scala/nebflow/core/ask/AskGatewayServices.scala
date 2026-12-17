@@ -57,7 +57,7 @@ final case class AskServices(
           IO.pure(
             nebflow.actor.AgentDef(
               name = "ask-gitviz",
-              description = s"分支管理问答分身 · ${binding.fileName}",
+              description = s"文档临时会话（GitViz）· ${binding.fileName}",
               tools = Nil,
               systemPrompt = AskGitVizPrompt.build(binding),
               category = "standalone"
@@ -74,7 +74,7 @@ final case class AskServices(
           cachedPrompt(sessionId, binding).map { prompt =>
             nebflow.actor.AgentDef(
               name = "ask",
-              description = s"Canvas 文件问答分身 · ${binding.fileName}",
+              description = s"文档临时会话（Canvas 文档）· ${binding.fileName}",
               tools = Nil,
               systemPrompt = prompt,
               category = "standalone"

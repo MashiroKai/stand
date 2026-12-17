@@ -298,21 +298,31 @@ const frameOf = (frames, pred) => frames.find(pred);
 }
 
 // ════════════════════════════════════════════════════════════════════════
-// S5 · 总闸语义（回退路径完好）且全表**不含**已摘除命令
+// S5 · 总闸语义（回退路径完好）且全表**不含**已摘除命令（/clear /compact /ask）
 // ════════════════════════════════════════════════════════════════════════
 {
   const { ctx, page, pageErrors } = await boot({ gate: true });
+  const reg = await page.evaluate(async () => {
+    const m = await import('/js/input.js');
+    m.registerCommand({ name: '/demo', desc: () => 'demo', uiOnly: true, run: () => {} });
+    return {
+      demo: m.handleSlash('/demo'),
+      ask: m.handleSlash('/ask'),
+      clear: m.handleSlash('/clear'),
+      compact: m.handleSlash('/compact'),
+    };
+  });
   await page.click('#input');
   await page.fill('#input', '/');
   await sleep(250);
   const dd = await dropItems(page);
-  const res = await page.evaluate(async () => (await import('/js/input.js')).handleSlash('/ask'));
-  ok('S5a gate=1 ⇒ 整张内置表照旧放行（列表含 /ask、/onboarding，条目 > 2）',
-    dd.on === true && dd.names.length > 2 && dd.names.includes('/ask') && dd.names.includes('/onboarding'),
+  ok('S5a gate=1 ⇒ 已注册命令照旧放行（列表含 /model、/demo；/ask 已于 D2 退役不再列出）',
+    dd.on === true && dd.names.includes('/model') && dd.names.includes('/demo') && !dd.names.includes('/ask'),
     JSON.stringify(dd));
-  ok('S5b gate=1 ⇒ 已摘除命令不再回到表里（/clear /compact 均不列出）',
-    !dd.names.includes('/clear') && !dd.names.includes('/compact'), JSON.stringify(dd));
-  ok('S5c gate=1 ⇒ 白名单外命令可派发（/ask 返回 true）', res === true, String(res));
+  ok('S5b gate=1 ⇒ 已摘除命令不再回到表里（/clear /compact /ask 均不列出）',
+    !dd.names.includes('/clear') && !dd.names.includes('/compact') && !dd.names.includes('/ask'), JSON.stringify(dd));
+  ok('S5c gate=1 ⇒ 白名单外已注册命令可派发（/demo true）；已退役 /ask /clear /compact 均 false',
+    reg.demo === true && reg.ask === false && reg.clear === false && reg.compact === false, JSON.stringify(reg));
   ok('S5d 零 page error', pageErrors.length === 0, pageErrors.join('; '));
   await ctx.close();
 }

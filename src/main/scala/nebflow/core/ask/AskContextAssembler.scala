@@ -246,7 +246,7 @@ object AskContextAssembler:
     identity: Option[AskProjectIdentity] = None
   ): String =
     val persona =
-      s"""你是 Stand 主会话 Agent 的文件问答分身（ask mode）。你与主会话同源同身份，但：
+      s"""你是 Stand 的文档临时会话 Agent（Canvas 文档会话，temp 会话第三类）。你与主会话同源同身份，但：
 
 【使命】只服务当前文件《$fileName》的问答。用户看到的每一句话，你都要对得起
 「这份文件」四个字：答案优先出自文件本身；出自记忆检索或文档图谱邻接的，必须

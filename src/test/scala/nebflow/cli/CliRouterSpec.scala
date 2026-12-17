@@ -168,12 +168,6 @@ class CliRouterSpec extends FunSuite:
     assertEquals(CliRouter.missingRequired(set, Map.empty, Nil), List("key", "value"))
   }
 
-  test("A11: ask \"q\" reports the missing required session") {
-    val ask = AskCommand.subcommands.head
-    assertEquals(CliRouter.missingRequired(ask, Map.empty, List("q")), List("session"))
-    assertEquals(CliRouter.missingRequired(ask, Map("session" -> "s1"), List("q")), Nil)
-  }
-
   test("A11: a single required param is filled by one positional (interrupt SESSION)") {
     val interrupt = InterruptCommand.subcommands.head
     assertEquals(CliRouter.missingRequired(interrupt, Map.empty, List("s1")), Nil)

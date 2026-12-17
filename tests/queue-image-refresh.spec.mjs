@@ -150,7 +150,7 @@ try {
     const view = cv.findViewBySessionId(sid);
     if (!view) throw new Error('no view for ' + sid);
     view.isSending = false;
-    view.skillMode = null; view.compactMode = false; view.stream.askMode = false;
+    view.skillMode = null; view.compactMode = false;
     view.pendingAttachments = atts.map(a => ({ ...a }));
     view.dom.input.value = text;
     input.send();

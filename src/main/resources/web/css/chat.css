@@ -4153,7 +4153,7 @@ body.mobile-layer #notification-banner .notif-item {
   50% { opacity: 1; }
 }
 
-/* ===== /ask command label ===== */
+/* ===== ask / injected row label ===== */
 .ask-label {
   font-size: var(--ds-fs-meta);
   font-weight: 600;
@@ -4161,41 +4161,6 @@ body.mobile-layer #notification-banner .notif-item {
   letter-spacing: 0.4px;
   opacity: 0.55;
   margin-bottom: var(--ds-space-half);
-}
-
-/* ===== Ask mode input indicator ===== */
-#ask-indicator {
-  display: none;
-  align-items: center;
-  gap: var(--ds-space-half);
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 5;
-  pointer-events: none;
-  font-size: var(--ds-fs-meta);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  opacity: 0.5;
-  color: var(--color-text, #666);
-  white-space: nowrap;
-  user-select: none;
-}
-#ask-indicator.show {
-  display: flex;
-}
-#ask-indicator-cancel {
-  cursor: pointer;
-  pointer-events: auto;
-  font-size: var(--ds-fs-subtitle);
-  line-height: 1;
-  opacity: 0.6;
-  padding: 0 var(--ds-space-half);
-}
-#ask-indicator-cancel:hover {
-  opacity: 1;
 }
 
 /* ===== Skill mode input indicator ===== */

@@ -124,7 +124,7 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
 
   /**
    * 卡面九块（design §7.2）：① 哪个会话 ② 什么类别 ③ 检出了什么（读数）④ 候选动作（按损失升序）
-   * ⑤ 建议动作 ⑥ 没人答会怎样（不自动放行、不自动换 provider）⑦ 已经等多久 ⑧ 受保护三类说明
+   * ⑤ 建议动作 ⑥ 没人答会怎样（不自动放行、不自动换 provider）⑦ 已经等多久 ⑧ 受保护会话说明
    * ⑨ 按钮语义。payload 同时带 `killGate: true` 供前端区分。
    */
   private def payloadOf(
@@ -153,8 +153,8 @@ final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[Interactio
         ),
         Json.obj("k" -> "判官说".asJson, "v" -> reason.take(200).asJson),
         Json.obj(
-          "k" -> "受保护三类".asJson,
-          "v" -> "bot / temp / ask 在等卡期间照常跑（不冻结、不重启）；子会话卡期间挂住不杀".asJson
+          "k" -> "受保护会话".asJson,
+          "v" -> "bot / temp（含文档临时会话）在等卡期间照常跑（不冻结、不重启）；子会话卡期间挂住不杀".asJson
         ),
         Json.obj(
           "k" -> "按钮".asJson,

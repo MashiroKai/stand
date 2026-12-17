@@ -5389,7 +5389,9 @@ class WebSocketRoutes(
     )
 
   // ============================================================
-  // /ask — isolated LLM Q&A (does not affect agent context)
+  // ask — isolated ephemeral Q&A (does not affect agent context).
+  // 共用底层：选区 Ask（selectionAsk.js）仍发 {type:'ask'} 帧；主会话 /ask 命令入口
+  // 与 CLI `stand ask` 已于 2026-12-17 D2 退役。
   // ============================================================
 
   private def executeAsk(
@@ -5397,7 +5399,7 @@ class WebSocketRoutes(
     question: String,
     wsSend: io.circe.Json => IO[Unit]
   ): IO[Unit] =
-    // Route /ask to the agent actor — it handles inline via pipeLlmCall with askMode
+    // Route the shared ask frame to the agent actor — inline via pipeLlmCall with askMode
     ensureAgent(sessionId)(ref => ref ! AgentCommand.AskQuestion(question, sessionId))
 
   private def executeSkill(

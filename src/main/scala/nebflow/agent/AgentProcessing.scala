@@ -100,7 +100,8 @@ private[agent] object AgentProcessing:
           // 用量按 Bot 拆分批（2026-12-11 拍板）：行上带**归属 Bot**
           // （`botId`）+ **类别**（第二维：default / subagent / temp）。归属解析
           // 走 `BotIdentityResolver.resolveBotIdForUsageRecord`——主腿 = 本会话
-          // 自身的 Bot（根会话 / ask 归 `bot-default`）、子智能体腿沿
+          // 自身的 Bot（根会话归 `bot-default`；temp 三类 = 普通 / 绑定 / canvas
+          // 文档会话 `ask-*` 归临时会话）、子智能体腿沿
           // `AgentRecord.ownerBotId` 父链继承；解析失败只降级为 None（面板显示
           // 「未归属」），绝不丢行、绝不阻断轮次。
           val usageRecordIO: IO[Unit] =
@@ -109,7 +110,10 @@ private[agent] object AgentProcessing:
                 val idx = modelRef.indexOf('/')
                 val (provider, model) =
                   if idx > 0 then (modelRef.take(idx), modelRef.drop(idx + 1)) else ("unknown", modelRef)
-                val isTempSession = state.sessionId.exists(_.trim.startsWith("temp-"))
+                val isTempSession = state.sessionId.exists(sid =>
+                  val trimmed = sid.trim
+                  trimmed.startsWith("temp-") || nebflow.core.ask.AskSessions.isAskSession(trimmed)
+                )
                 val usageClass =
                   if isSubagent then Some(nebflow.core.ModelRoles.SubagentWire)
                   else if isTempSession then Some(nebflow.core.UsageAggCache.CategoryTemp)

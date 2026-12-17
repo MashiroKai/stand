@@ -30,9 +30,10 @@ class CompactionProfileSpec extends FunSuite:
 
   private def text(m: Message): String = m.content.swap.getOrElse("")
 
-  test("buildCompactReminder depth 1 member uses the Worker prompt"):
+  test("buildCompactReminder depth 1 member uses the sub-session prompt"):
     val workerMsg = text(CompactService.buildCompactReminder(1, isLead = false))
-    assert(workerMsg.contains("FLOW WORKER"), s"worker prompt expected: ${workerMsg.take(80)}")
+    assert(workerMsg.contains("task sub-session"), s"sub-session prompt expected: ${workerMsg.take(80)}")
+    assert(!workerMsg.contains("FLOW WORKER"), "old FLOW WORKER copy must be gone")
     val managerMsg = text(CompactService.buildCompactReminder(1, isLead = true))
     assert(managerMsg.contains("FLOW MANAGER"), s"manager prompt expected: ${managerMsg.take(80)}")
 
@@ -84,7 +85,8 @@ class CompactionProfileSpec extends FunSuite:
         .contains("You are the main Stand bot.")
     )
     assert(text(CompactService.buildCompactReminder(1, isLead = true)).contains("FLOW MANAGER")) // 回归：旧 marker 保留
-    assert(text(CompactService.buildCompactReminder(1)).contains("FLOW WORKER"))
+    assert(text(CompactService.buildCompactReminder(1)).contains("task sub-session"))
+    assert(!text(CompactService.buildCompactReminder(1)).contains("FLOW WORKER"))
 
   test("Nebula prompt sections"):
     val msg = text(CompactService.buildCompactReminder(0))
