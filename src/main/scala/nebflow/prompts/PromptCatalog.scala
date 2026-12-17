@@ -421,46 +421,16 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |</summary>
       |""".stripMargin + CompactEpilogue
 
-    val ManagerCompactReminder =
+    /**
+     * 子会话（delegate / subagent）压缩正文（D5，2026-12-17 作者裁定）：
+     * 旧 `WorkerCompactReminder` 写「You are a FLOW WORKER / Mail from manager」，
+     * 是团队/流程 Worker 时代的措辞；现行架构下 depth≥1 的非 Lead 会话 = 委派方
+     * （bot 或 delegate）派出的子会话（delegate / subagent）。按委派语义改写，
+     * 全文不出现 FLOW WORKER / manager Mail。
+     */
+    val SubsessionCompactReminder =
       CompactPreamble +
-        """You are a FLOW MANAGER. Your conversation consists of Mail messages (task dispatch and agent responses), not direct user chat.
-      |Your summary must focus on COORDINATION STATE so you can resume routing seamlessly.
-      |
-      |IMPORTANT: you have NO persistent memory fallback after compaction — this
-      |summary is the ONLY record of your coordination state. Preserve every
-      |in-flight dispatch, awaited result, and pending decision in full.
-      |
-      |<summary>
-      |1. Project Goal:
-      |   [The overarching task from Nebula/caller that this flow is working on]
-      |
-      |2. Dispatched Tasks and Results:
-      |   For each agent you dispatched to and received a response:
-      |   - Agent: [name] → Task: [what was asked] → Status: [done/failed/pending] → Key outcome: [brief result]
-      |
-      |3. Pending Dispatches:
-      |   - [Agent name]: [what's still awaited or needs to be sent]
-      |
-      |4. Files Modified by Agents:
-      |   - `path/to/file` — [which agent changed it, what was changed]
-      |
-      |5. Key Decisions and Trade-offs:
-      |   - [Any architectural/design decisions made during coordination]
-      |
-      |6. Current Work:
-      |   [What you were doing when compaction triggered — synthesizing results?
-      |    Waiting for an agent? OPEN this section with a VERBATIM quote of the
-      |    LAST instruction/Mail you received and its processing status
-      |    (TAIL FIDELITY RULE).]
-      |
-      |7. Next Step:
-      |   [The immediate next coordination action needed]
-      |</summary>
-      |""".stripMargin + CompactEpilogue
-
-    val WorkerCompactReminder =
-      CompactPreamble +
-        """You are a FLOW WORKER. Your conversation is task-focused: Mail from manager → your work → Mail result back.
+        """You are a task sub-session spawned by a delegating agent (a delegate or subagent). Your conversation is task-focused: the task brief you were given → your work → the result returned to the caller.
       |Your summary must be CONCISE and ACTION-ORIENTED so you can resume the current task.
       |Discard details of completed previous tasks — only keep what's needed for the CURRENT task.
       |
@@ -472,7 +442,7 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |
       |<summary>
       |1. Current Task:
-      |   [The most recent Mail/instruction from the manager — QUOTE IT VERBATIM
+      |   [The task brief or instruction you were given — QUOTE IT VERBATIM
       |    (TAIL FIDELITY RULE), then state its status: not yet started /
       |    in progress / blocked (by what)]
       |
@@ -486,8 +456,8 @@ Read / Write / Edit / Glob / Grep / Bash / WebSearch / WebFetch / Finish. You ha
       |4. Pending Steps:
       |   [What remains to be done for the current task]
       |
-      |5. Result to Report:
-      |   [If the task is complete, what should you Mail back to the manager?]
+      |5. Result to Return:
+      |   [If the task is complete, what result should you hand back to the caller?]
       |</summary>
       |""".stripMargin + CompactEpilogue
 

@@ -157,6 +157,7 @@ import { createStandSelect } from './components/standSelect.js';
 import { nfIconHtml } from './iconButtons.js';
 import { isMobileLayer } from './mobile/popSheet.js';
 import { renderCanvasError } from './canvasNotify.js';
+import { viewerLabel, invalidatePluginViewerCache } from './pluginViewerHost.js';
 
 // ── Helpers ────────────────────────────────────────────────
 function esc(s) { return escapeHtml(s); }
@@ -527,6 +528,77 @@ function compositionViewers(manifest) {
   return `<span class="plugins-comp" title="${esc(names.join(', '))}">${esc(`org.nebflow: ${names.join('、')}`)}</span>`;
 }
 
+/** M1（SPEC §3.10）：能力面 kind 药丸（`kind[]` 数组，缺省推断）。旧 mock /
+ *  旧服务端无 `kind` 字段 ⇒ 返回 ''（条目行逐字节不变）。 */
+const KIND_LABEL_KEYS = { agent: 'plugins.kindAgent', canvas: 'plugins.kindCanvas' };
+function kindPillsHtml(manifest) {
+  const kinds = Array.isArray(manifest.kind) ? manifest.kind.filter(k => typeof k === 'string' && k) : [];
+  if (!kinds.length) return '';
+  return kinds.map(k => `<span class="plugins-kind-pill" data-plugin-kind="${esc(k)}">${esc(KIND_LABEL_KEYS[k] ? t(KIND_LABEL_KEYS[k]) : k)}</span>`).join('');
+}
+
+/** M1：viewer permission 枚举 → locale 键（服务端 UnknownPermissions 已剔除）。 */
+const VIEWER_PERM_LABEL_KEYS = {
+  'file.read': 'plugins.viewerPermFileRead',
+  'export': 'plugins.viewerPermExport',
+  'openExternal': 'plugins.viewerPermOpenExternal',
+  'network': 'plugins.viewerPermNetwork',
+  'largeFile': 'plugins.viewerPermLargeFile',
+};
+
+/** M1：插件包的 Canvas 查看器区（`manifest.viewers` = 规范化 ViewerContribution[]）。
+ *  每行 = 名称 + 扩展名 chips + 状态标签 + 权限 chips + 共享开关
+ *  （`[data-viewer-toggle]`；写 `viewerPrefs.enabled.<plugin>.<viewer>`）。
+ *  旧服务端 / 旧 mock 没有 `viewers` 字段 ⇒ 返回 ''（卡片逐字节不变）。 */
+function viewersHtml(manifest, status) {
+  const name = manifest.name;
+  const list = Array.isArray(manifest.viewers) ? manifest.viewers : [];
+  const rows = list.map(v => {
+    if (!v || typeof v !== 'object') return '';
+    const id = String(v.id || '');
+    const fullId = String(v.fullId || `${name}/${id}`);
+    const label = viewerLabel({ ...v, plugin: v.plugin || name });
+    const exts = (Array.isArray(v.extensions) ? v.extensions : [])
+      .filter(x => typeof x === 'string' && x)
+      .map(x => `<code class="plugins-viewer-ext">${esc(x)}</code>`)
+      .join('');
+    const perms = (Array.isArray(v.permissions) ? v.permissions : [])
+      .filter(p => typeof p === 'string' && VIEWER_PERM_LABEL_KEYS[p])
+      .map(p => `<span class="plugins-viewer-perm" data-viewer-perm="${esc(p)}">${esc(t(VIEWER_PERM_LABEL_KEYS[p]))}</span>`)
+      .join('');
+    const disabled = v.enabled === false;
+    const notExec = v.executable === false;
+    const reason = typeof v.unavailableReason === 'string' && v.unavailableReason ? v.unavailableReason : '';
+    const tags = [
+      v.binary === true ? `<span class="plugins-viewer-tag">${esc(t('plugins.viewerBinaryTag'))}</span>` : '',
+      `<span class="plugins-viewer-tag warn" data-viewer-disabled-tag${disabled ? '' : ' hidden'}>${esc(t('plugins.viewerDisabledTag'))}</span>`,
+      notExec ? `<span class="plugins-viewer-tag warn" data-viewer-not-executable-tag${reason ? ` title="${esc(reason)}"` : ''}>${esc(t('plugins.viewerNotExecutableTag'))}</span>` : '',
+    ].join('');
+    return `<div class="plugins-viewer-row" data-viewer-row="${esc(fullId)}" data-viewer-enabled="${disabled ? 'false' : 'true'}">
+      <div class="plugins-viewer-head">
+        <span class="plugins-viewer-name">${esc(label)}</span>
+        <span class="plugins-viewer-exts">${exts}</span>
+        ${tags}
+        <span class="plugins-card-dispatch">${toggleHTML({
+          on: !disabled,
+          disabled: notExec || !!status.blocked,
+          label: t('plugins.viewerToggleLabel', { viewer: label }),
+          attrs: `data-viewer-toggle="${esc(fullId)}" data-viewer-plugin="${esc(name)}" data-viewer-id="${esc(id)}"`,
+        })}</span>
+      </div>
+      ${perms ? `<div class="plugins-viewer-perms"><span class="plugins-viewer-perms-label">${esc(t('plugins.viewerPermissionsLabel'))}</span>${perms}</div>` : ''}
+    </div>`;
+  }).join('');
+  if (!rows) return '';
+  return `<div class="plugins-viewers" data-plugin-viewers="${esc(name)}">
+    <div class="plugins-viewers-head">
+      <span class="plugins-viewers-label">${esc(t('plugins.viewersLabel'))}</span>
+      <span class="plugins-viewers-hint">${esc(t('plugins.viewerFacadeHint'))}</span>
+    </div>
+    ${rows}
+  </div>`;
+}
+
 /** 条目行下行 chevron（2026-10-07 补充令改形：与社交面板 .social-item-chevron
  *  同语言——chevron-down 展开翻转 180°；纯图标零文案）。 */
 const ITEM_CHEVRON_SVG = '<svg class="plugins-item-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
@@ -700,6 +772,7 @@ function renderPluginCard(manifest, updates, mountedProjects = mountedProjectsCa
         <span class="plugins-card-name">${esc(contentText('plugin', name, 'name', name))}</span>
         ${builtinPillHtml(manifest)}
         ${scopePillHtml(manifest)}
+        ${kindPillsHtml(manifest)}
         ${metaBits.length ? `<span class="plugins-card-meta">${esc(metaBits.join(' · '))}</span>` : ''}
       </div>
       <div class="plugins-card-state">
@@ -715,6 +788,7 @@ function renderPluginCard(manifest, updates, mountedProjects = mountedProjectsCa
       ${status.blocked ? `<div class="plugins-card-hint blocked">${esc(t('plugins.blockedHint'))}</div>` : ''}
       ${composition ? `<div class="plugins-card-composition">${composition}</div>` : ''}
       ${capabilities}
+      ${viewersHtml(manifest, status)}
       ${projectScopeHtml(manifest, mountedProjects)}
       ${sourceRowHtml(name, updates)}
       <div data-review-timeline hidden></div>
@@ -995,6 +1069,38 @@ async function setPluginDispatch(name, enable, card) {
   } catch (e) {
     flipDispatchState(card, !enable); // roll back the optimistic flip
     releaseCardActions(card);
+    window.__showToast?.(String(e?.message || e), 'error');
+  }
+}
+
+/** M1（SPEC §3.10）：viewer 开关 — POST /api/plugins/:name/viewers/:viewerId/toggle
+ *  `{enabled}`；乐观翻转（调用方先翻）→ 成功原地收敛（行 data-viewer-enabled +
+ *  停用标签）+ 清 viewer 索引缓存；失败回滚乐观态 + toast 原始错误（同派发开关
+ *  零新串纪律）。 */
+async function setPluginViewerEnabled(plugin, viewerId, enable, el) {
+  const row = el?.closest?.('.plugins-viewer-row') || null;
+  try {
+    const resp = await api(
+      `/api/plugins/${encodeURIComponent(plugin)}/viewers/${encodeURIComponent(viewerId)}/toggle`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: enable }),
+      }
+    );
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok || body.error) throw new Error(body.error || `HTTP ${resp.status}`);
+    const on = body.enabled !== false;
+    setToggleState(el, on);
+    if (row) {
+      row.setAttribute('data-viewer-enabled', on ? 'true' : 'false');
+      const tag = row.querySelector('[data-viewer-disabled-tag]');
+      if (tag) tag.hidden = on;
+    }
+    invalidatePluginViewerCache();
+    invalidatePluginsCache();
+  } catch (e) {
+    setToggleState(el, !enable); // roll back the optimistic flip
     window.__showToast?.(String(e?.message || e), 'error');
   }
 }
@@ -1533,6 +1639,8 @@ const boundDispatchSwitches = new WeakSet();
 const boundItemRows = new WeakSet();
 /** 源化插件「更新」钮的绑定台账（2026-11-01 源化批；与上面两个 WeakSet 同款纪律）。 */
 const boundUpdateButtons = new WeakSet();
+/** M1 viewer 开关的绑定台账（与上面三个 WeakSet 同款纪律）。 */
+const boundViewerToggles = new WeakSet();
 
 function bindCardEvents(card) {
   // 条目行 accordion（2026-10-07 条目式批）：点击/Enter/Space 展开⇄收回详情区，
@@ -1570,6 +1678,25 @@ function bindCardEvents(card) {
       setPluginDispatch(name, enable, cardEl);
     });
     dsw.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+    });
+  }
+  // M1 viewer 开关（详情区 viewer 区）：乐观翻转 → POST toggle → 失败回滚。
+  // 只出现在 `manifest.viewers` 非空的卡片上（旧 mock 零在场）。
+  for (const vsw of card.querySelectorAll('[data-viewer-toggle]')) {
+    if (boundViewerToggles.has(vsw)) continue;
+    boundViewerToggles.add(vsw);
+    vsw.addEventListener('click', (e) => {
+      e.stopPropagation(); // 详情区控件：冒泡不得翻整行 accordion
+      if (vsw.disabled) return;
+      const plugin = vsw.getAttribute('data-viewer-plugin') || '';
+      const viewerId = vsw.getAttribute('data-viewer-id') || '';
+      if (!plugin || !viewerId) return;
+      const enable = !vsw.classList.contains('on');
+      setToggleState(vsw, enable); // optimistic — rolled back on failure
+      setPluginViewerEnabled(plugin, viewerId, enable, vsw);
+    });
+    vsw.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
     });
   }

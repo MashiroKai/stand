@@ -6,7 +6,7 @@ import { activeView } from '../chatView.js';
 import { sendWs } from '../ws.js';
 import { escapeHtml } from '../utils.js';
 import { t } from '../i18n.js';
-import { enterAskMode, enterSkillMode } from './inputModes.js';
+import { enterSkillMode } from './inputModes.js';
 import { setComposerText } from './composer.js';
 
 // ---------- Slash Commands ----------
@@ -17,9 +17,9 @@ import { setComposerText } from './composer.js';
    WHITELIST SPLIT (author ruling 2026-09-17, D1-B): the master gate above stays
    OFF and keeps its old all-or-nothing meaning; on top of it, only the
    commands in SLASH_ALLOWED are reachable while it is off. Everything else
-   (/ask, /onboarding, the dynamically registered skill/flow commands) stays
-   exactly as sealed as before - the '/' dropdown lists the whitelist only and
-   handleSlash returns false for every other name. */
+   (the dynamically registered skill/flow commands; /ask was retired in D2
+   2026-12-17) stays exactly as sealed as before - the '/' dropdown lists the
+   whitelist only and handleSlash returns false for every other name. */
 const SLASH_ENABLED = () => { try { return localStorage.getItem(key('slash.enabled')) === '1'; } catch (e) { return false; } };
 // Per-command whitelist (D1-B). Deliberately a standalone literal set, NOT a
 // flag carried by the table entries: `registerSkillCommands` adds/deletes
@@ -28,22 +28,15 @@ const SLASH_ENABLED = () => { try { return localStorage.getItem(key('slash.enabl
 // names exactly as typed (and exactly as used as table keys).
 // 摘除（用户指令 2026-10-09 23:12）：/clear 与 /compact 已从命令面退役
 // （白名单成员 + 内置表条目 + 引擎侧 case 一并摘除）；二者按封存面语义降级为
-// 纯文本直发。表内保留的内置命令只剩 /model。
+// 纯文本直发。内置表内只剩 /model（D2 2026-12-17 再退役 /ask）。
 const SLASH_ALLOWED = new Set(['/model']);
 /** May `cmd` be listed/dispatched? Whichever is in the whitelist · always;
  *  everything else only while the master gate is open. */
 const slashAllowed = (cmd) => SLASH_ALLOWED.has(cmd) || SLASH_ENABLED();
 const slashCommands = {
-  '/ask': {
-    desc: () => t('slash.ask'),
-    run: () => {
-      enterAskMode();
-    }
-  },
-  // 回挂面已摘除（用户指令 2026-10-09 23:12）：/clear 与 /compact 的内置表条目
-  // （含下拉补全项与 desc 帮助文案）整体退役 —— 前身逐字形态见 git 历史
-  // `71afa4a9b^:src/main/resources/web/js/input.js:33-50`；引擎侧
-  // WsSessionChatHandlers.handleCommand 的 clear/compact case 同批摘除。
+  // 内置表已清空：/clear /compact 于 2026-10-09 退役；/ask 于 2026-12-17 D2 退役
+  // （主会话一次性问答入口退役；选区 Ask 走 selectionAsk.js 的共用帧，不再经斜杠命令）。
+  // 前身逐字形态见 git 历史 `71afa4a9b^:src/main/resources/web/js/input.js:33-50`。
 };
 
 /**

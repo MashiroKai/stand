@@ -39,7 +39,7 @@ for (const m of chatUiSrc.matchAll(/`([^`]*)`/g))
 const FAMILY_STEMS = {
   bubble: ['bubble', 'ask-bub', 'fm-msg-bubble'],
   composer: [
-    'input-bar', 'input-wrap', 'attachment-preview', 'ask-indicator', 'skill-indicator',
+    'input-bar', 'input-wrap', 'attachment-preview', 'skill-indicator',
     'compact-indicator', 'skip-freeze-btn', 'skip-freeze-label', 'attach-btn', 'attach-input',
     'send-btn', 'stop-btn', 'ds-turn-btn', 'mic-btn', 'fm-input', 'ask-input',
     'mic-orb-wrap', 'micbubble',
@@ -186,7 +186,7 @@ const requirements = [
   ['js/askDialog.js', /chatComposerClass\('ask'\)/, /askBubbleClass\(m\.role\)/],
   ['js/main.js', /from '\.\/chatSearch\.js'/, /^import '\.\/chatMount\.js';$/m],
   ['js/chatMount.js', /composer\(\{ variant: 'main', mount: composerMount \}\)/, /searchShell\(\{ mount: searchMount \}\)/, /data-chatui-mount/],
-  ['js/chat.js', /mainBubbleClass\('user'/, /mainBubbleClass\('ai'\)/],
+  ['js/chat.js', /mainBubbleClass\('user'/, /mainBubbleClass\('ai'/],
   // canvas-ask-glass 批 2026-12-01（一令「背景毛玻璃，消息不透明，输入框毛玻璃」 +
   // 二令 19:3x「修改一下 让 ask 输入框也不透明」）：气泡与 ask 输入条都出玻璃册
   // （不透明 surface 面，工厂不再挂 .nf-glass），messages 输入条仍挂 —— 锚随工厂改。

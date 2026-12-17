@@ -177,7 +177,7 @@ object KillGate:
     escalateWhenJudgeAbsent: Boolean = false,
     nowMs: Long = System.currentTimeMillis()
   ): IO[Outcome] =
-    // ── 结构动作集（批一裁定，P3）：bot / temp / ask 三类会话禁 freeze / 硬恢复 / 机器整会话取消。
+    // ── 结构动作集（批一裁定，P3；D1 归位：canvas 文档会话并入 temp）：bot / temp 两类会话禁 freeze / 硬恢复 / 机器整会话取消。
     //   裁在**门禁入口**（而不是各检测器各写一遍）：检测器只提出嫌疑与候选阶梯，越级动作在这里
     //   被摘掉并留 `kill-gate-clamp` 行（「为什么没冻结」必须在事件面答得出来）。
     val structureKind = SessionStructure.fromWire(
@@ -196,7 +196,7 @@ object KillGate:
           s"kill-gate-clamp suspect=${suspect.suspectId} kind=${SessionStructure.wire(structureKind)} " +
             s"dropped=${ladderDropped.map(_.toString).mkString("[", ",", "]")} " +
             s"kept=${normalized.map(_.toString).mkString("[", ",", "]")} " +
-            "(bot/temp/ask: no freeze, no hard restart, no machine cancel)"
+            "(bot/temp: no freeze, no hard restart, no machine cancel)"
         )
     val key = SegmentLedger.keyOf(suspect)
     def dedupHit(entry: SegmentLedger.Entry): IO[Outcome] =

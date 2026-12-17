@@ -439,8 +439,6 @@ async function navigateResponse(event) {
   const cacheKey = indexCacheKey(reqDevice);
   const hashKey = indexHashKey(reqDevice);
   const cached = await idxCache.match(cacheKey);
-  const hasTicket = url.searchParams.has('ticket');
-  const mustNetworkFirst = hasTicket;
 
   const reval = fetch(req, { cache: 'no-cache', credentials: 'same-origin' })
     .then(async (fresh) => {
@@ -453,8 +451,7 @@ async function navigateResponse(event) {
       await idxCache.put(hashKey, new Response(hash));
       if (prevHash && prevHash !== hash) {
         await clearUnhashedAssetCaches().catch(() => {});
-        // 若本次导航是 network-first（新票据），客户端拿到的是最新 HTML，不发 INDEX_UPDATED
-        if (!mustNetworkFirst && self.clients && self.clients.matchAll) {
+        if (self.clients && self.clients.matchAll) {
           const clients = await self.clients.matchAll({ type: 'window' }).catch(() => []);
           for (const c of clients) {
             c.postMessage({ type: 'INDEX_UPDATED', hash });
@@ -464,12 +461,6 @@ async function navigateResponse(event) {
       return fresh;
     })
     .catch(() => null);
-
-  if (mustNetworkFirst) {
-    const netRes = await reval;
-    if (netRes) return netRes;
-    return cached || Response.error();
-  }
 
   event.waitUntil(reval.then(() => undefined));
   if (cached) return cached;
@@ -493,6 +484,13 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/agents/')) return;
   if (req.mode === 'navigate') {
     if (url.searchParams.has('nfsw')) return;
+    // #5177（Mac Safari 本机票「刚生成就被判已用」根因）：`?ticket=` 导航是一次性
+    // 兑换入口（引擎 303 + Set-Cookie，票在第一次请求即销毁）。一旦交给 SW 的
+    // `fetch(event.request)`，导航请求自带 redirect:"manual" ⇒ fetch 只拿回一个
+    // opaqueredirect；Safari 随后把原始 URL 重拨一次 ⇒ 第一拨已烧票，第二拨撞
+    // 403「Ticket rejected」。SW 对这条导航零收益（本来就是 network-first），
+    // 直接不接管，让浏览器自己的导航栈完成 303 跳转与 cookie 落库。
+    if (url.searchParams.has('ticket')) return;
     event.respondWith(navigateResponse(event));
     return;
   }

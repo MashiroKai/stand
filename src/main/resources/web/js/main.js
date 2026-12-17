@@ -111,7 +111,6 @@ import {
   renderModelUnavailable,
   reclaimAskUserCards, hasLiveOrAnsweredAskCard, isAskCardAnsweredInDom,
   renderAttachmentPreview,
-  appendAskAnswer, finishAskAnswer, renderAskError,
   appendThinkingDelta, finishThinking,
   appendToolStreamDelta, cancelToolStreamRAF,
   finalizeStreamingFaces,
@@ -152,7 +151,7 @@ import {
   showDeleteFolderModal,
   initModals
 } from './modal.js';
-import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, enterAskMode, cancelAskMode, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
+import { send, handleSlash, addFileAttachment, initInput, initGlobalFileDrop, injectUserMessage, registerSkillCommands, drainMessageQueue, restoreQueue, takeRealUserTurn } from './input.js';import { saveMsg, loadMsgs, restoreFromStorage, mountHistoryPageChunked, captureHistoryAnchor, restoreHistoryAnchor, migrateLegacyIfNeeded, emergencyCacheCleanup, findLastRealMessage, saveAskMsgDedup, historyRowKey } from './persistence.js';
 import { initMicOrb } from './micOrb.js';
 // delegate 链真 provider（N1 刀3 · #1228 setSource 换源）：模块副作用 = setSource
 // 挂 liveSource + boot 首刷 + WS 触发防刷/重连对账。渲染面（taskList/delegateChainView
@@ -354,6 +353,10 @@ let friendsGateDecided = false;
 // 一次性判定（不热切换，flag 改动刷新页面生效）。latch 前两面维持 index.html
 // 的静态封存姿态（`hidden`，预绘制零闪现）。
 let voiceGateDecided = false;
+
+// Bot 预热/壳同步 latch（2026-12-17）：botEnabled() 在 configData 前保持 false
+// （防空拉 /api/bots）；配置落地后补一次预热并按真实开关刷新会话壳。
+let botConfigDecided = false;
 
 // Expose for cross-module cleanup (input.js)
 window.__stopThinkingTimer = stopThinkingTimer;
@@ -1452,8 +1455,6 @@ onMessage('toolCallDetected', (msg, view) => {
       prevData.thinking = tThinking || undefined;
       saveMsg(prevData, msg.sessionId);
     }
-    // In ask mode, finalize the current ask bubble so the tool card renders below it
-    if (activeView.stream.currentAskBubble) finishAskAnswer();
     // If the existing pending card was claimed by a previous tool (toolStart fired),
     // close its streaming display and clear the slot so a new card is created.
     const existingCard = state.sessionToolCards[sid];
@@ -1516,8 +1517,6 @@ onMessage('toolStart', (msg, view) => {
       prevData.thinking = tThinking || undefined;
       saveMsg(prevData, msg.sessionId);
     }
-    // In ask mode, finalize the current ask bubble so the tool card renders below it
-    if (activeView.stream.currentAskBubble) finishAskAnswer();
     // 残片清理批晚到帧闸（同 toolCallDetected）：终态后到达的 toolStart 不开新
     // 待命卡 + 不落工作线 spinner 项。
     if (state.turnExpecting[toolStartSid] || state.busySessionIds.has(toolStartSid)) {
@@ -4109,6 +4108,12 @@ onMessage('configData', (msg, view) => {
     applyVoiceSeal(voiceEnabled(), voiceOrbEnabled());
     if (voiceOrbEnabled()) initMicOrb();
   }
+  // Bot 预热/壳同步推迟到配置真值落地之后（见顶部 botConfigDecided 注释）。
+  if (!botConfigDecided) {
+    botConfigDecided = true;
+    preheatBots();
+    syncMainSessionChrome();
+  }
   // Wiki-graph 边栏入口封存 latch（graphseal 批，作者手写想法① 2026-10-29）：
   const editor = document.getElementById('config-editor');
   if (editor) (/** @type {HTMLTextAreaElement} */ (editor)).value = state.configText;
@@ -5308,56 +5313,23 @@ onMessage('authoritativeFileReverted', (msg) => {
   import('./modal.js').then((m) => m.showToast(text, 'error')).catch(() => {});
 });
 
-// --- /ask command ---
+// --- 选区 Ask（共用 `{type:'ask'}` 帧；主会话 /ask 命令已随 D2 退役） ---
 import { selectionAskFrame, selectionExplainFrame, initSelectionAsk } from './selectionAsk.js';
 import { canvasSelectionExplainFrame, initCanvasSelectionAsk } from './canvasSelectionAsk.js';
 import { initCanvasNotes } from './canvasNotes.js';
-// 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（非 /ask 会话帧）。
+// 选区解释（r2 批 2026-11-23）：小模型一次解释的回包（独立帧，非 ask 会话帧）。
 onMessage('selectionExplain', (msg) => { selectionExplainFrame('selectionExplain', msg); canvasSelectionExplainFrame('selectionExplain', msg); });
 onMessage('selectionExplainError', (msg) => { selectionExplainFrame('selectionExplainError', msg); canvasSelectionExplainFrame('selectionExplainError', msg); });
-onMessage('askTextDelta', (msg, view) => {
-  if (selectionAskFrame('askTextDelta', msg)) return;
+// askTextDelta/askDone/askError 只服务选区 Ask 对话框（selectionAsk.js 的 pending 台账消费）；
+// 主会话 `/ask` 一次性问答入口已退役（D2 2026-12-17），无 pending 时忽略。
+onMessage('askTextDelta', (msg) => { selectionAskFrame('askTextDelta', msg); });
+onMessage('askDone', (msg) => {
   const sid = msg.sessionId || state.activeSessionId;
-  if (sid && !state.turnStartTimes[sid]) state.turnStartTimes[sid] = Date.now();
-  // Accumulate ask text for ALL sessions
-  if (sid) {
-    if (!state.sessionAskBuffers[sid]) state.sessionAskBuffers[sid] = { question: '', answer: '' };
-    state.sessionAskBuffers[sid].answer = (state.sessionAskBuffers[sid].answer || '') + msg.delta;
-  }
-  if (view) appendAskAnswer(msg.delta);
-});
-onMessage('askDone', (msg, view) => {
-  if (selectionAskFrame('askDone', msg)) return;
-  const sid = msg.sessionId || state.activeSessionId;
-  const durationMs = consumeTurnDuration(sid) || msg.durationMs;
-  const buf = sid ? state.sessionAskBuffers[sid] : null;
-  if (view) {
-    // Prefer buf.answer (complete accumulated text across tool boundaries)
-    // over askAnswerText (only the last bubble segment)
-    const answer = (buf ? buf.answer : '') || activeView.stream.askAnswerText || '';
-    const question = buf ? buf.question : '';
-    finishAskAnswer(durationMs, msg.model);
-    if (question || answer) {
-      // R1（footer 统一 · 带时间，2026-09-14）：本地缓存行也落真实时刻 —— 缓存路径
-      // 原先无 timestamp ⇒ 刷新后 ask 行 footer 只能 copy-only（与后端 .ui.json 同批修）。
-      saveMsg({ type: 'ask', question, answer, durationMs, model: msg.model, timestamp: Date.now() }, msg.sessionId);
-    }
-  } else if (buf && (buf.question || buf.answer)) {
-    // Non-active session: save buffered ask to localStorage
-    saveMsg({ type: 'ask', question: buf.question, answer: buf.answer, durationMs, model: msg.model, timestamp: Date.now() }, sid);
-  }
-  if (sid) delete state.sessionAskBuffers[sid];
-  // Clean up thinking buffer so the subsequent 'done' event doesn't save
-  // ask-mode thinking as a separate AI message (stray thinking fragment).
+  if (!selectionAskFrame('askDone', msg)) return;
   if (sid && state.sessionThinkingBuffers[sid]) delete state.sessionThinkingBuffers[sid];
-  if (view && activeView?.stream?.currentThinkingBubble) finishThinking();
+  if (activeView?.stream?.currentThinkingBubble) finishThinking();
 });
-onMessage('askError', (msg, view) => {
-  if (selectionAskFrame('askError', msg)) return;
-  const sid = msg.sessionId || state.activeSessionId;
-  if (sid) delete state.sessionAskBuffers[sid];
-  if (view) renderAskError(msg.message);
-});
+onMessage('askError', (msg) => { selectionAskFrame('askError', msg); });
 
 // --- Skills ---
 onMessage('skillList', (msg, view) => {
@@ -6283,11 +6255,11 @@ window.addEventListener('locale-changed', () => {
   if (state.agentsData.length > 0) {
     renderAgentList();
   }
-  // Update input placeholders (may have been overwritten by skill/ask mode)
+  // Update input placeholders (may have been overwritten by skill/compact mode)
   if (chatViews.primary?.dom?.input) {
     const v = chatViews.primary;
     setActiveView(v);
-    if (!v.skillMode && !v.stream.askMode) {
+    if (!v.skillMode) {
       v.dom.input.placeholder = t('input.placeholder');
     }
   }

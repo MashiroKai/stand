@@ -12,8 +12,9 @@ package nebflow.core.processor
  *    零动作（逐字回到「检测器自己动手」的旧世界）。
  *  - `nebflow.killgate.shadow`（缺省 `false`）：影子模式。开 ⇒ 照样问判官、照样落判词与
  *    台账，但**不执行**动作（把 `Acted` 降级成 `Authorized`）：先看判得准不准再放它动手。
- *  - `nebflow.killgate.noAutoRestartForBotTempAsk`（缺省 `true`）：三类会话（bot/temp/ask）
- *    的结构动作集。关 ⇒ 不裁剪阶梯（逐字回到「看门狗可对任何会话冻结/硬恢复/取消」）。
+ *  - `nebflow.killgate.noAutoRestartForBotTempAsk`（缺省 `true`）：受保护会话（bot / temp，
+ *    含 canvas 文档会话 `ask-*`）的结构动作集。关 ⇒ 不裁剪阶梯（逐字回到「看门狗可对任何
+ *    会话冻结/硬恢复/取消」）。键名保持历史拼写不改（配置兼容）。
  *
  * 读法沿用仓内既有约定（`sys.props` 优先、`sys.env` 兜底），不做运行期缓存：开关是排障手段，
  * 热更即刻生效比性能重要（每拍读一次 props 的成本可忽略）。
@@ -39,7 +40,7 @@ object KillGateSwitches:
   def shadow: Boolean =
     readBool("nebflow.killgate.shadow", "NEBFLOW_KILLGATE_SHADOW").getOrElse(false)
 
-  /** 三类会话（bot/temp/ask）的结构动作集：关 ⇒ 不裁剪阶梯（旧路径）。 */
+  /** 受保护会话（bot / temp，含 canvas 文档会话）的结构动作集：关 ⇒ 不裁剪阶梯（旧路径）。 */
   def noAutoRestartForBotTempAsk: Boolean =
     readBool(
       "nebflow.killgate.noAutoRestartForBotTempAsk",

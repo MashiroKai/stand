@@ -135,9 +135,6 @@ export class ChatView {
       currentAiBubble: null,
       thinkingText: '',
       currentThinkingBubble: null,
-      currentAskBubble: null,
-      askAnswerText: '',
-      askMode: false,
       agentBubbles: {},
       activeAgentId: null,
       // activeSubAgents moved to state.sessionBgAgents (global, keyed by sessionId)
@@ -215,9 +212,6 @@ export class ChatView {
       currentAiBubble: null,
       thinkingText: '',
       currentThinkingBubble: null,
-      currentAskBubble: null,
-      askAnswerText: '',
-      askMode: false,
       agentBubbles: {},
       activeAgentId: null,
       scrollSnapped: true,
@@ -254,23 +248,20 @@ export class ChatView {
     };
   }
 
-  /** Reset input mode state (skill mode, ask mode, compact mode). */
+  /** Reset input mode state (skill mode, compact mode). */
   resetInputModes() {
     this.skillMode = false;
     this.skillModeName = '';
     this.skillModeDesc = '';
     this.skillModeArgHint = '';
     this.compactMode = false;
-    this.stream.askMode = false;
     // Reset DOM state — paddingLeft and indicator visibility from a previous
-    // session's ask/skill/compact mode must not persist into the new session.
+    // session's skill/compact mode must not persist into the new session.
     if (this.dom.input) {
       this.dom.input.style.paddingLeft = '';
     }
-    const askEl = document.getElementById('ask-indicator');
     const skillEl = document.getElementById('skill-indicator');
     const compactEl = document.getElementById('compact-indicator');
-    if (askEl) askEl.classList.remove('show');
     if (skillEl) skillEl.classList.remove('show');
     if (compactEl) compactEl.classList.remove('show');
   }

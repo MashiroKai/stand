@@ -457,6 +457,7 @@ class UsageRecordStoreSpec extends FunSuite:
     val mainUuid = "d7c3cb54-dd90-4f3f-bbf6-e7898c425cff"
     // 根会话（历史记成 Nebula）-> bot:bot-default
     s.record(record(1000L, agent = "Nebula", sessionId = Some(mainUuid), input = 100)).unsafeRunSync()
+    // canvas 文档会话（ask-*）= temp 第三类 -> temp 桶（D1 归位 2026-12-17）
     s.record(record(2000L, agent = "Nebula", sessionId = Some("ask-1234"), input = 200)).unsafeRunSync()
     s.record(record(3000L, agent = mainUuid, sessionId = Some(mainUuid), input = 300)).unsafeRunSync()
     // Bot session -> bot:<id>
@@ -477,7 +478,8 @@ class UsageRecordStoreSpec extends FunSuite:
     assertEquals(
       byAgent.buckets.map(b => b.key -> b.inputTokens).toMap,
       Map(
-        "bot:bot-default" -> 600L,
+        "bot:bot-default" -> 400L,
+        "temp" -> 200L,
         "bot:bot-alpha" -> 400L,
         "subagent" -> 4500L,
         "session-auto-title" -> 50L
@@ -503,8 +505,9 @@ class UsageRecordStoreSpec extends FunSuite:
   ) {
     // The cache schema version is part of the contract: a canonical-agent change
     // invalidates every persisted cell table, so rows written under v2 would keep
-    // the old (subagent-folded) keys. v4 adds the category dimension + bot keys.
-    assertEquals(UsageAggCache.SchemaVersion, 4)
+    // the old (subagent-folded) keys. v4 adds the category dimension + bot keys;
+    // v5 moves canvas doc sessions (ask-*) into the temp bucket (D1 2026-12-17).
+    assertEquals(UsageAggCache.SchemaVersion, 5)
 
     val dir = os.temp.dir()
     val s = store(dir)

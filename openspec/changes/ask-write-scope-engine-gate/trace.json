@@ -58,15 +58,14 @@
       "requirement": "CAE-REQ-102",
       "scenario": "CAE-SCN-104",
       "implementation": [
-        "src/main/scala/nebflow/core/ask/AskBashGuard.scala",
         "src/main/scala/nebflow/core/ask/AskWriteAudit.scala"
       ],
-      "tests": [
-        {
-          "path": "src/test/scala/nebflow/core/ask/AskWriteScopeSpec.scala",
-          "name": "E: a shell write attempt is refused and audited (Bash is not a second write channel)"
-        }
-      ]
+      "tests": [],
+      "manual": {
+        "reason": "AskBashGuard/AskBashFace were retired by the 2026-12-13 author ruling (c5960f08d, ask Bash returns to the generic path) and deleted in 766ffd4e2; the old named test E was removed with them, so the query-only shell write channel no longer exists to test.",
+        "steps": "No shell-leg test exists; run the generic Bash path owner tests and AskWriteScopeSpec M-allow/M-deny/C to confirm the write face remains AskPathBoundary + AskWriteAudit.",
+        "expected": "The shell is no longer a separate refused write face; AskPathBoundary refusals are still audited through AskWriteAudit and the legacy ask edit tests stay green."
+      }
     },
     {
       "requirement": "CAE-REQ-103",

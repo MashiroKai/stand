@@ -11,7 +11,7 @@ import munit.CatsEffectSuite
 import nebflow.actor.{ActorSystem, AgentCommand, AgentDef, AgentEvent, AgentKind, AgentRecord, Behaviors, messages, sessionId, status}
 import nebflow.agent.*
 import nebflow.core.task.FileTaskStore
-import nebflow.core.tools.{BgTaskRegistry, FileLockManager, NodeEditTool, ShellSession, ToolContext}
+import nebflow.core.tools.{BgTaskRegistry, FileLockManager, TestNodeEdit, ShellSession, ToolContext}
 import nebflow.core.{RateLimiter, SessionStore}
 import nebflow.llm.ModelCandidate
 import nebflow.shared.{LlmHandle, LlmRequest, LlmResponse, PathUtil, StreamChunk, ThinkingConfig}
@@ -222,7 +222,7 @@ class NodeBgReclaimSpec extends CatsEffectSuite:
       sharedResources = Some(res),
       actorSystem = Some(system)
     )
-    NodeEditTool
+    TestNodeEdit
       .call(
         nodeInput(
           project,
@@ -267,7 +267,7 @@ class NodeBgReclaimSpec extends CatsEffectSuite:
 
   private def readEvents(ws: os.Path): IO[List[String]] =
     IO.blocking {
-      val f = ws / ".nebflow" / "flow-map-events.jsonl"
+      val f = ws / ".stand" / "flow-map-events.jsonl"
       if os.exists(f) then os.read(f).linesIterator.toList else Nil
     }
 
@@ -595,7 +595,7 @@ class NodeBgReclaimSpec extends CatsEffectSuite:
       _ <- IO.sleep(300.millis)
       execStart <- IO(System.currentTimeMillis())
       _ <- built
-      raw <- IO.blocking(os.read(ws / ".nebflow" / FlowMapEventLog.FileName))
+      raw <- IO.blocking(os.read(ws / ".stand" / FlowMapEventLog.FileName))
     yield
       val ts = io.circe.parser
         .parse(raw.linesIterator.toList.last)

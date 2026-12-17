@@ -91,7 +91,7 @@ DRY_RUN=1 ./scripts/coldstart-lt.sh  # 只预览，不动任何东西
 
 ![架构](docs/assets/readme/architecture.png)
 
-Stand 用 **Scala 3** 写，跑在自有 actor 运行时上（消息传递与状态管理），**Apache Pekko Typed** 提供受管的一次性定时器与原生 Flow 结果桥生命周期，**http4s / cats-effect** 承载 HTTP、WebSocket 与副作用编排，两层之间是显式的边界。工作组织成 **项目 → 节点**：根会话把目标派发成节点图（`Delegate`），每个节点在隔离的 git worktree 里执行，结果沿出边收集后合并。历史上的任务分发器（dispatcher）已退役，现由根会话与 `Delegate`（`mode=kernel`）承担。整套东西打成单个自包含 JAR 由你自己托管——前端从内嵌资源提供，没有独立的前端构建步骤。
+Stand 用 **Scala 3** 写，跑在自有 actor 运行时上（消息传递与状态管理），**Apache Pekko Typed** 提供受管的一次性定时器，**http4s / cats-effect** 承载 HTTP、WebSocket 与副作用编排，两层之间是显式的边界。工作组织成 **项目 → 节点**：根会话把目标派发成节点图（`Delegate`），每个节点在隔离的 git worktree 里执行，结果沿出边收集后合并。历史上的任务分发器（dispatcher）已退役，现由根会话与 `Delegate`（`mode=kernel`）承担。整套东西打成单个自包含 JAR 由你自己托管——前端从内嵌资源提供，没有独立的前端构建步骤。
 
 ## 渠道
 

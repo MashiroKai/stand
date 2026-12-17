@@ -63,12 +63,6 @@ object NodeTools:
   // ── N1 刀2（v3 §10.1 A4 授能/作用域闸）────────────────────────────────────
 
   /**
-   * delegate 会话的四件工具面（挂载点 = `buildAllowedToolSet` 尾段 `delegateSession`
-   * 腿；本集是报错文案与 spec 断言的名字单点，禁字面量散落）。
-   */
-  val DelegateNodeToolsFace: Set[String] = Set("NodeEdit", "NodeList", "NodeCancel", "ChainWrite")
-
-  /**
    * **运行时解析单点（A4 作用域闸）**：delegate 会话 → **只解析自己的作用域图**
    * （`DelegateFlowHosts.get(ctx.sessionId)`；查无宿主 = fail-closed 显式报错，
    * 禁静默回落 per-project 面）；其余身份（分发器白名单过渡期照旧 / Nebula /

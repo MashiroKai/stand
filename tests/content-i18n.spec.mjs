@@ -424,20 +424,20 @@ try {
         out.missingEmpty = mod.contentText('plugin', '__no_such_entry__', 'desc', '');
 
         i18n.setLocale('zh-CN');
-        const KEY = 'content.agent.general.desc';
+        const KEY = 'content.project.general.desc';
         const savedZh = zhMod[KEY];
         const savedEn = enMod[KEY];
         delete zhMod[KEY];
-        out.enFallback = mod.contentText('agent', 'general', 'desc', '源字段原值');
+        out.enFallback = mod.contentText('project', 'general', 'desc', '源字段原值');
         out.enFallbackWant = savedEn;
         zhMod[KEY] = savedZh;
 
         delete zhMod[KEY]; delete enMod[KEY];
-        out.bothMissing = mod.contentText('agent', 'general', 'desc', '源字段原值');
+        out.bothMissing = mod.contentText('project', 'general', 'desc', '源字段原值');
         zhMod[KEY] = savedZh; enMod[KEY] = savedEn;
         out.restoredOk = zhMod[KEY] === savedZh && enMod[KEY] === savedEn;
 
-        out.zhHit = mod.contentText('agent', 'general', 'desc', '源字段原值');
+        out.zhHit = mod.contentText('project', 'general', 'desc', '源字段原值');
         out.zhHitWant = savedZh;
         return out;
       });

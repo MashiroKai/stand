@@ -596,7 +596,7 @@
   gap: var(--ds-space-1);
   font-size: var(--ds-fs-meta);
   padding: var(--ds-space-half) var(--ds-space-2);
-  border-radius: var(--ds-radius-badge);
+  border-radius: var(--ds-radius-chip);
   border: 1px solid transparent;
   color: var(--ds-status-word);
   flex-shrink: 0;
@@ -2641,7 +2641,8 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
 .plugins-state-pill.blocked .st-ic { width: 10px; height: 10px; margin-right: var(--ds-space-1); }
 .plugins-state-pill.bot,
 .plugins-type-pill,
-.plugins-builtin-pill {
+.plugins-builtin-pill,
+.plugins-kind-pill {
   display: inline-flex;
   align-items: center;
   font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
@@ -2655,6 +2656,11 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   color: rgb(var(--sapphire));
   background: rgb(var(--sapphire) / 0.08);
   border-color: rgb(var(--sapphire) / 0.22);
+}
+.plugins-kind-pill {
+  color: var(--color-frame-text-muted);
+  background: var(--glass-control-bg);
+  border-color: var(--glass-control-border);
 }
 .plugins-state-pill.bot,
 .plugins-type-pill.bot {
@@ -2843,6 +2849,100 @@ body.mobile-layer .plugins-add-fab { right: var(--fab-corner-right, 16px); botto
   word-break: break-word;
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+/* M1（SPEC §3.10）：Canvas 查看器区（viewers[] —— 名称 / 扩展名 / 标签 /
+   权限 / 每 viewer 一个共享开关）。只在 manifest.viewers 非空时渲染。 */
+.plugins-viewers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewers-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ds-space-1) var(--ds-space-2);
+}
+.plugins-viewers-label {
+  font: 600 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text);
+}
+.plugins-viewers-hint {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-muted);
+}
+.plugins-viewer-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1h) var(--ds-space-2);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  background: var(--glass-control-bg);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1h);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewer-name {
+  font: 600 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.plugins-viewer-exts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+}
+.plugins-viewer-ext {
+  font: 500 var(--ds-fs-meta) ui-monospace, SFMono-Regular, monospace;
+  padding: var(--ds-space-hair) var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
+}
+.plugins-viewer-tag {
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
+}
+.plugins-viewer-tag.warn {
+  color: var(--status-word);
+  border-color: color-mix(in srgb, var(--status-error-icon) 30%, transparent);
+}
+.plugins-viewer-tag[hidden] { display: none; }
+.plugins-viewer-head .plugins-card-dispatch {
+  margin-left: auto;
+}
+.plugins-viewer-perms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.plugins-viewer-perms-label {
+  font: 400 var(--ds-fs-meta) -apple-system, sans-serif;
+  color: var(--color-frame-text-dim);
+}
+.plugins-viewer-perm {
+  font: 500 var(--ds-fs-meta) -apple-system, sans-serif;
+  padding: 0 var(--ds-space-1h);
+  border-radius: var(--ds-radius-input);
+  border: 1px solid var(--glass-control-border);
+  color: var(--color-frame-text-muted);
 }
 /* 卡片级提示条（2026-10-21 作者令④后唯一消费方 = blocked）：布局归 base、
    颜色归 .blocked（error 族）——amber 底色随「变更」提示退役整段删除。 */

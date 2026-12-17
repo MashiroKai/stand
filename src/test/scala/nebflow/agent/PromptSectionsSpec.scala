@@ -1091,13 +1091,35 @@ class PromptSectionsSpec extends munit.FunSuite:
   test("uicard selection section advertises chart (bar/line) schema and limits"):
     val sec = PromptSections.uiCardSelectionSection
     assert(sec.contains("流程/层级/对比/指标/数据图表"), sec)
-    assert(sec.contains("- `chart` (bar / line, pure SVG): `kind: \"bar\"|\"line\"`"), sec)
-    assert(sec.contains("max 8 categories"), sec)
-    assert(sec.contains("max 3 series"), sec)
+    assert(sec.contains("`chart` = `{\"kind\":\"bar\"|\"line\""), sec)
+    assert(sec.contains("labels 1–8 categories"), sec)
+    assert(sec.contains("series 1–3"), sec)
     assert(sec.contains("values: [numbers]`"), sec)
     assert(sec.contains("single series shows value labels"), sec)
     assert(sec.contains("multi-series shows a legend + tooltips"), sec)
     assert(sec.contains("chart >8 labels / >3 series"), sec)
+    assert(sec.contains("the whole block stays as a code block"), sec)
+
+  test("#5210 presentation section covers all nine scenarios"):
+    val sec = PromptSections.uiCardSelectionSection
+    List(
+      "流程/层级/对比/指标/数据图表",
+      "复杂图表/曲线/大拓扑/可交互演示（uicard 装不下时）",
+      "要留存的交付物（报告/文档/数据/图片/可复用 HTML 工具）",
+      "文件树/握手图",
+      "少量多维数据",
+      "真实截图/生成示意图",
+      "结构图/流程图/时序图",
+      "重点提醒",
+      "其余"
+    ).foreach(label => assert(sec.contains(label), s"missing scenario '$label' in:\n$sec"))
+    assert(sec.contains("Applies to Bot and Temp sessions"), sec)
+    assert(sec.contains("use plain `![alt](path)`"), sec)
+    assert(sec.contains("do not wrap the image in a link"), sec)
+    assert(
+      sec.contains("Canvas document sessions (`ask-*`, the temp canvas-document branch) are NOT granted `Pop`"),
+      sec
+    )
 
   test("temp session conditional block carries Default Plain Visual Output requirement"):
     withIsolatedDataRoot {

@@ -31,7 +31,7 @@ class CompactionAbandonFaceSpec extends FunSuite:
       compactionFailures = failures
     )
 
-  private val realReminder: Message = CompactService.buildCompactReminder(0, false, Some("compactui-spec"))
+  private val realReminder: Message = CompactService.buildCompactReminder(0, Some("compactui-spec"))
 
   // ---------- 1/2/3：终局帧决策 ----------
 
@@ -84,10 +84,9 @@ class CompactionAbandonFaceSpec extends FunSuite:
   test("strip predicate covers every compaction profile's reminder") {
     val profiles =
       List(
-        CompactService.buildCompactReminder(0, false, Some("s")), // Root/Nebula
-        CompactService.buildCompactReminder(1, true, Some("s")), // Manager (lead)
-        CompactService.buildCompactReminder(1, false, Some("s")), // Worker
-        CompactService.buildCompactReminder(3, false, Some("s")) // Sub-project profile
+        CompactService.buildCompactReminder(0, Some("s")), // Root/Nebula
+        CompactService.buildCompactReminder(1, Some("s")), // Worker
+        CompactService.buildCompactReminder(3, Some("s")) // Sub-project profile
       )
     profiles.foreach(m => assert(CompactService.isCompactReminder(m), s"not recognized: ${m.content}"))
     val out = CompactionAbandon.dropScratch(stateWith(userMsg("keep") :: profiles, pending = true))

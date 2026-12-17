@@ -710,7 +710,7 @@ object ChainLedger:
       wired = true,
       owner = "batch3+",
       writePoint =
-        "src/main/scala/nebflow/core/tools/TaskBoardTool.scala:368（call 写成功臂 → :229 countBoardUsage；正文 = title/note/text/links）",
+        "(TaskBoardTool 已随 A 类第一批清理 2026-12-17 退役——本计数器当前无生产写点，保留作历史审计口径占位)",
       incWhen = "板卡写动作（create/update/close/log）成功后，提交正文引用该链号（批三+ 接线）",
       decWhen = "（正文为历史事实，只计不减；容量退役交轴 c 硬上限）"
     ),

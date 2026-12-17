@@ -367,11 +367,12 @@ object BotIdentityResolver:
    * 一条用量行的归属 Bot ID（`botId` 列；None = 不归属任何 Bot）。
    *
    * 归属规则（作者令 2026-12-11「用量按 Bot 拆分」）：
-   *   - 临时会话（`sessionKind = "temp"` / `temp-` 前缀）⇒ None（面板单独归「临时会话」）；
+   *   - 临时会话（`sessionKind = "temp"` / `temp-` 前缀 / canvas 文档会话 `ask-*`，
+   *     temp 三类：普通 / 绑定 / 文档）⇒ None（面板单独归「临时会话」）；
    *   - Bot 自身会话（`bot-sess-<id>` / `bot:<id>` / meta.botId）⇒ 该 Bot；
    *   - 子智能体 / Delegate 腿 ⇒ 沿 `AgentRecord.ownerBotId` 父链继承
    *     （[[resolveBotIdForHierarchy]]），追不到 ⇒ None（未归属子智能体）；
-   *   - 其余（根会话 / ask 面板 / 主会话 UUID）⇒ 平台默认 Bot `bot-default`
+   *   - 其余（根会话 / 主会话 UUID）⇒ 平台默认 Bot `bot-default`
    *     （历史行里这一类记成 `Nebula`）。
    *
    * 任何异常都降级为 None（计量面绝不因归属失败而丢行）。
@@ -386,7 +387,7 @@ object BotIdentityResolver:
       case None => IO.pure(None)
       case Some(sid) =>
         val lower = sid.toLowerCase
-        if lower.startsWith("temp-") then IO.pure(None)
+        if lower.startsWith("temp-") || nebflow.core.ask.AskSessions.isAskSession(sid) then IO.pure(None)
         else
           sessionStore
             .getSessionMeta(sid)
@@ -417,6 +418,6 @@ object BotIdentityResolver:
                       botStore = botStore
                     )
                   case None =>
-                    // 根会话 / ask 面板 / 主会话 UUID：归平台默认 Bot（历史记成 Nebula）
+                    // 根会话 / 主会话 UUID：归平台默认 Bot（历史记成 Nebula）
                     IO.pure(Some(DefaultBotId))
             }
