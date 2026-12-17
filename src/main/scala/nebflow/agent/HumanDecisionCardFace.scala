@@ -13,7 +13,7 @@ import scala.concurrent.duration.*
  * HumanDecisionCardFace —— **判定腿的转人工卡**（kill-gate 变更 P3；`HumanDecision.Face` 的
  * 生产实现，装配点 = `GatewayMain`）。
  *
- * 任务：判定腿（写闸灰区 / Bash 灰区 / `AskBashGuard` / `LoopJudgeLeg`）拿不准或判官不可用
+ * 任务：判定腿（写闸灰区 / Bash 灰区 / `LoopJudgeLeg`）拿不准或判官不可用
  * 时，把「引擎的判断」摊到人面前：一张带**具体事实**的卡（哪条命令、哪次循环、判官为什么
  * 没答、引擎本拍做了什么）。人点「继续」= 认可本拍不打断；点「终止本轮」= 交回既有打断链。
  *

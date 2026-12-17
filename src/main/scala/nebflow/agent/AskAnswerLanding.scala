@@ -321,8 +321,8 @@ private[agent] object AskAnswerLanding:
        |
        |$answerText
        |
-       |Read the current state (NodeList), then fold this answer into that node's task with NodeEdit
-       |(reactivation re-reads the task from the top) so the node resumes with the answer in hand.""".stripMargin
+       |Fold this answer into the task's context and continue the work with the answer in hand
+       |(the task's graph state lives in the project flow map).""".stripMargin
 
   /** 臂3：失败出口——WARN + 审计（有锚点时）+ 桌面 toast + 渠道回执。绝不静默。 */
   private def fail(

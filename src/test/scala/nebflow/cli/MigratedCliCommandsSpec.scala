@@ -2,7 +2,6 @@ package nebflow.cli
 
 import cats.effect.unsafe.implicits.global
 import munit.FunSuite
-import nebflow.core.ask.AskBashGuard
 import nebflow.core.wiki.{TermDb, TermsEngine}
 import nebflow.shared.PathUtil
 
@@ -474,10 +473,5 @@ class MigratedCliCommandsSpec extends FunSuite:
         case CliResult.Text(lines) => assert(lines.exists(_.contains("0 个问题")))
         case other => fail(s"check failed: $other")
     }
-
-  test("AskBashGuard allows native stand recall and stand messages, refuses arbitrary stand subcommands"):
-    assert(AskBashGuard.validate("stand recall --readonly planning").isRight)
-    assert(AskBashGuard.validate("stand messages --window Nebula").isRight)
-    assert(AskBashGuard.validate("stand secrets list").isLeft)
 
 end MigratedCliCommandsSpec
