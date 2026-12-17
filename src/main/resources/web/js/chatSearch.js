@@ -1280,6 +1280,11 @@ function trapFocus(e) {
  *  去抖调度（与 scope/tool select 的 change 监听同一条路径）；桌面调用面零变化。 */
 export function scheduleSearch() {
   clearTimeout(debounceTimer);
+  // 立即作废并中止在途旧查询：输入后不等 300ms 防抖到点，旧慢请求不再占用
+  // 连接、也不再有机会在防抖窗口内回写结果（seq 失效 + AbortController 双闸）。
+  ++searchSeq;
+  searchAbort?.abort();
+  searchAbort = null;
   debounceTimer = setTimeout(triggerSearch, DEBOUNCE_MS);
 }
 
