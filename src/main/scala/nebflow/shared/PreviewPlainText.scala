@@ -83,6 +83,7 @@ object PreviewPlainText:
     val l = Option(lang).getOrElse("").trim.toLowerCase
     if l == "mermaid" || l == "svg" then " [图表] "
     else if l == "uicard" then " [卡片] "
+    else if l == "diff" || l == "patch" then " [差异] "
     else
       val firstLine = Option(body)
         .getOrElse("")
