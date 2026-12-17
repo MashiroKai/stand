@@ -25,11 +25,13 @@
 //   initRecordingEngineSection(root) —— 重渲后重绑 + 读一次服务端配置
 //   recordingEngineSnapshot()       —— 只读读数（引擎列表 + 默认/备用槽位）
 
-import { t } from '../i18n.js';
+import { t, getLocale } from '../i18n.js';
 import { escapeHtml, statusIcon } from '../utils.js';
 import { setHtmlTree } from '../dom.js';
 import { setNavRow } from '../settingsRows.js';
 import { createUiSegmentedBar } from '../uiKit.js';
+import { copyToClipboard } from '../clipboard.js';
+import { localMossDeployPrompt } from './recordingMossPrompt.js';
 import {
   RECORDING_PROTOCOLS,
   buildEnginePatch,
@@ -171,6 +173,10 @@ function onBodyClick(ev) {
   }
   if (target.closest('#recording-test')) {
     void runTest();
+    return;
+  }
+  if (target.closest('#recording-moss-copy')) {
+    void copyMossPrompt();
     return;
   }
   if (target.closest('#recording-save')) {
@@ -444,6 +450,10 @@ function editorHtml(draft) {
   <div class="cfg-label">${escapeHtml(t('recording.engine.protocolLabel'))}</div>
   <div id="recording-proto"></div>
   <div class="set-row-hint" id="recording-proto-note"></div>
+  <div class="recording-moss-help" id="recording-moss-help" hidden>
+    <div class="set-row-hint">${escapeHtml(t('recording.moss.hint'))}</div>
+    <button class="cfg-btn set-btn" id="recording-moss-copy" type="button">${escapeHtml(t('recording.moss.copyBtn'))}</button>
+  </div>
   <label class="cfg-label" for="recording-endpoint">${escapeHtml(t('recording.engine.endpointLabel'))}</label>
   <input class="cfg-input" id="recording-endpoint" type="text" value="${escapeHtml(draft.endpoint || '')}" placeholder="${escapeHtml(t('recording.engine.endpointPlaceholder'))}" autocomplete="off" spellcheck="false">
   <label class="cfg-label" for="recording-model">${escapeHtml(t('recording.engine.modelLabel'))}</label>
@@ -510,6 +520,9 @@ function paintProtocolNotes() {
     vendor: t(`recording.vendor.${meta.value}`),
   });
   else el.textContent = t('recording.engine.openaiNotice');
+  // 本地 MOSS 部署提示词只在 OpenAI 兼容协议（自建服务）下出现，紧邻协议说明。
+  const mossHelp = document.getElementById('recording-moss-help');
+  if (mossHelp) mossHelp.hidden = meta.value !== 'openai';
 }
 
 /** 用途行的提示：该引擎不可选时说明怎么配（设计稿 §6「凭据缺失」）。 */
@@ -608,6 +621,15 @@ function paintDeleteButton() {
 }
 
 // ── 动作 ────────────────────────────────────────────────────────────────────
+
+/** 复制本地 MOSS 部署提示词（按当前界面语言取中/英文本；成功失败都走 toast）。 */
+async function copyMossPrompt() {
+  const ok = await copyToClipboard(localMossDeployPrompt(getLocale()));
+  window.__showToast?.(
+    t(ok ? 'recording.moss.copiedToast' : 'recording.moss.copyFailedToast'),
+    ok ? 'success' : 'error',
+  );
+}
 
 /** 测试连通：一次真实探测，结果覆盖能力胶囊；失败按错误码分态显示。 */
 async function runTest() {

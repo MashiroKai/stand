@@ -80,6 +80,8 @@ const API = {
   '/api/recording-engines': { body: { ok: true, engines: [ENGINE], defaultEngineId: 'reng-07b3ea6a', backupEngineId: null, voiceprintThreshold: 0.6, voiceprintMinSpeechS: 30 } },
   '/api/voiceprints': { body: { ok: true, voiceprints: [{ id: 'vp-d8a1913b', name: '张三', embeddingModel: 'campplus-54158b13', dims: 192, speechS: 744, sourceRecordingTitle: '组会 · 项目进展', registeredAtMs: 1797295770671 }], threshold: 0.6, minSpeechS: 30 } },
   '/api/projects': { body: { ok: true, projects: [{ name: 'stand', description: '主工程' }, { name: 'kai', description: '' }] } },
+  '/api/stt/status': { body: { ok: true, configured: false } },
+  '/api/plugins': { body: { ok: true, plugins: [] } },
 };
 
 const TECH_RE = /campplus|阈值|dims|192|embedding/i;
@@ -568,6 +570,80 @@ async function autoStopPass(browser, tag) {
   await s.close();
 }
 
+async function settingsCopyPass(browser, colorScheme, tag) {
+  const s = await createSession(browser, { width: 1440, height: 900, colorScheme, apiStubs: API });
+  await s.boot({ config: { llm: { providers: {} }, features: { friends: false } } });
+  await settle(s.page, 600);
+  await s.page.evaluate(async () => { (await import('/js/sidebar.js')).openSettingsPanel?.(); });
+  await settle(s.page, 700);
+  const toggle = s.page.locator('#recording-advance-toggle');
+  await toggle.scrollIntoViewIfNeeded();
+  if (await toggle.getAttribute('aria-expanded') !== 'true') {
+    await toggle.click();
+    await settle(s.page, 300);
+  }
+  await s.page.locator('#recording-add-row').click();
+  await settle(s.page, 400);
+  const moss = await s.page.evaluate(() => {
+    const box = document.getElementById('recording-moss-help');
+    const btn = document.getElementById('recording-moss-copy');
+    const hint = box?.querySelector('.set-row-hint');
+    return {
+      present: !!box,
+      hidden: !!box?.hidden,
+      btnText: btn?.textContent?.trim() || '',
+      hintText: hint?.textContent?.trim() || '',
+      btnClass: btn?.className || '',
+    };
+  });
+  ok(`settings/${tag} MOSS 部署提示词块紧邻协议说明且默认可见`,
+    moss.present && !moss.hidden && moss.btnText.includes('复制本地 MOSS 部署提示词')
+      && moss.hintText.includes('MOSS') && /\bset-btn\b/.test(moss.btnClass),
+    JSON.stringify(moss));
+  // 切到火山协议应隐藏（MOSS 只在 OpenAI 兼容协议下出现）
+  await s.page.locator('#recording-proto .ui-seg-tab[data-value="volcano"]').click();
+  await settle(s.page, 150);
+  ok(`settings/${tag} 切到火山协议隐藏提示词块`,
+    await s.page.evaluate(() => document.getElementById('recording-moss-help')?.hidden === true));
+  await s.page.locator('#recording-proto .ui-seg-tab[data-value="openai"]').click();
+  await settle(s.page, 150);
+  ok(`settings/${tag} 切回 OpenAI 兼容协议显示提示词块`,
+    await s.page.evaluate(() => document.getElementById('recording-moss-help')?.hidden === false));
+
+  await s.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await s.page.evaluate(() => {
+    window.__mossToasts = [];
+    const orig = window.__showToast;
+    window.__showToast = (...args) => {
+      window.__mossToasts.push(args);
+      return typeof orig === 'function' ? orig.apply(window, args) : undefined;
+    };
+  });
+  await s.page.locator('#recording-moss-copy').click();
+  await settle(s.page, 250);
+  const clip = await s.page.evaluate(async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { text = ''; }
+    return { text, toasts: window.__mossToasts || [] };
+  });
+  ok(`settings/${tag} 点复制后剪贴板含部署提示词关键配置项`,
+    clip.text.length > 400
+      && clip.text.includes('http://127.0.0.1:8000/v1/audio/transcriptions')
+      && clip.text.includes('verbose_json')
+      && clip.text.includes('MOSS-Transcribe-Diarize')
+      && clip.text.includes('/health')
+      && clip.text.includes('speaker_profiles'),
+    `len=${clip.text.length}`);
+  ok(`settings/${tag} 复制成功 toast 反馈`,
+    Array.isArray(clip.toasts) && clip.toasts.some((t) => t[0] === '已复制部署提示词' && t[1] === 'success'),
+    JSON.stringify(clip.toasts));
+  await s.page.evaluate(() => document.getElementById('recording-section')?.scrollIntoView({ block: 'start' }));
+  await settle(s.page, 200);
+  await shot(s.page, `recording-settings-moss-${tag}`);
+  ok(`settings/${tag} 零页面异常`, s.errors.length === 0, JSON.stringify(s.errors));
+  await s.close();
+}
+
 async function mobilePass(browser, colorScheme, tag) {
   const s = await createSession(browser, { width: 390, height: 844, isMobile: true, hasTouch: true, colorScheme, apiStubs: API });
   const calls = wireCalls(s.page);
@@ -638,6 +714,8 @@ const { browser } = await launchBrowser(pw.mod);
 try {
   await desktopPass(browser, 'dark', 'dark');
   await desktopPass(browser, 'light', 'light');
+  await settingsCopyPass(browser, 'dark', 'dark');
+  await settingsCopyPass(browser, 'light', 'light');
   await desktopStatesPass(browser, 'dark', 'dark');
   await desktopStatesPass(browser, 'light', 'light');
   await autoStopPass(browser, 'dark');
