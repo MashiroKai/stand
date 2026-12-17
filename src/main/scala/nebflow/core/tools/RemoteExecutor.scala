@@ -2785,7 +2785,7 @@ class RemoteExecutor(
    *
    * One P2P HTTP dispatch against one concrete endpoint.
    */
-  private def p2pExecuteAt(
+  private[tools] def p2pExecuteAt(
     peer: PeerInfo,
     endpoint: String,
     selfDeviceId: String,
@@ -2834,6 +2834,9 @@ class RemoteExecutor(
         .header(nebflow.shared.DeviceHeader, selfDeviceId)
         .headers(hmacHeaders*)
         .body(bodyStr)
+        // sttp HttpClient backend 把 readTimeout 映射为 JDK HttpRequest.timeout（请求总时限，
+        // 覆盖连接+等待响应+读 body）——挂死对端在 timeout 到点必然返回。2026-12-17 对等
+        // 项测试 ProcessHangYellowSpec 用挂死本地 HTTP server 钉死这一读数。
         .readTimeout(timeout)
         .response(asStringAlways)
         .send(backendFor(budget))

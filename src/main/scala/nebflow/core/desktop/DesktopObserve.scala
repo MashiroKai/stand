@@ -41,22 +41,53 @@ object DesktopObserve:
   /** 运行命令，返回 stdout；非零退出 / 超时 / 启动失败 → Left（不重试）。stderr 落临时文件后读取。 */
   def exec(cmd: List[String], timeoutSec: Long = CommandTimeoutSec): Either[String, String] =
     val errFile = File.createTempFile("desktop-observe-", ".err")
+    var proc: Process = null
     try
       val pb = new ProcessBuilder(cmd*)
       pb.redirectError(ProcessBuilder.Redirect.to(errFile))
-      val proc = pb.start()
-      val out = new String(proc.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
-      if !proc.waitFor(timeoutSec, TimeUnit.SECONDS) then
-        proc.destroyForcibly()
+      proc = pb.start()
+      // 启动即关 stdin：系统命令不会去等标准输入。
+      try proc.getOutputStream.close()
+      catch case _: java.io.IOException => ()
+      // 2026-12-17 修复：stdout 从启动起并发读（旧实现先 readAllBytes 再 waitFor，
+      // 15s 超时被阻塞读架空）；超时到点统一杀进程树。
+      val p = proc
+      val outBuf = new java.io.ByteArrayOutputStream()
+      val runnable: Runnable = () =>
+        try
+          val buf = new Array[Byte](8192)
+          val in = p.getInputStream
+          var n = in.read(buf)
+          while n >= 0 do
+            if n > 0 then outBuf.write(buf, 0, n)
+            n = in.read(buf)
+          in.close()
+        catch case _: Exception => ()
+      val reader = new Thread(runnable, "desktop-observe-stdout-reader")
+      reader.setDaemon(true)
+      reader.start()
+      val finished =
+        try p.waitFor(timeoutSec, TimeUnit.SECONDS)
+        catch case _: InterruptedException =>
+          Thread.currentThread().interrupt()
+          false
+      if !finished then
+        nebflow.core.util.ProcessTree.killProcessTreeNow(p)
+        reader.join(2000L)
         Left(s"${cmd.head}: timed out after ${timeoutSec}s")
       else
-        val code = proc.exitValue()
+        reader.join(2000L)
+        val code = p.exitValue()
+        val out = new String(outBuf.toByteArray, StandardCharsets.UTF_8)
         if code == 0 then Right(out)
         else
           val err = scala.util.Try(java.nio.file.Files.readString(errFile.toPath)).getOrElse("").trim
-          Left(s"${cmd.head} exit $code${if err.isEmpty then "" else s": ${err.take(300)}"}")
+          val suffix = if err.isEmpty then "" else s": ${err.take(300)}"
+          Left(s"${cmd.head} exit $code$suffix")
     catch case e: Exception => Left(s"${cmd.head}: ${Option(e.getMessage).getOrElse(e.getClass.getSimpleName)}")
-    finally errFile.delete()
+    finally
+      if proc != null && proc.isAlive then nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+      errFile.delete()
 
   // System Events 只读脚本：不激活任何应用、不改任何属性。
   private val ListAppsScript: String =

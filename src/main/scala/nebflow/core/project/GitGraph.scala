@@ -59,24 +59,50 @@ private[nebflow] object GitGraph:
   private def isoDay(epochMs: Long): String =
     Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate.toString
 
+  /** 测试缝（仓库 sys.props 先例）：覆盖 git 可执行文件；生产缺省 PATH 上的 git。 */
+  private def gitBin: String = sys.props.getOrElse("nebflow.git.executable", "git")
+
   /** 跑一条**只读** git 命令：`git -C <root> <args...>`，返回 stdout（失败即 Left）。 */
-  private def git(root: String, args: List[String], timeoutMs: Long = 30000L): Either[String, String] =
+  private[nebflow] def git(root: String, args: List[String], timeoutMs: Long = 30000L): Either[String, String] =
     val head = args.headOption.getOrElse("")
     if !ReadOnlySubcommands.contains(head) then Left(s"refused non-read-only git subcommand: $head")
     else
       try
-        val pb = new java.lang.ProcessBuilder(("git" :: "-C" :: root :: args)*)
+        val pb = new java.lang.ProcessBuilder((gitBin :: "-C" :: root :: args)*)
         pb.redirectErrorStream(false)
+        // stderr 从未被读取：DISCARD 防止它在管道里写满反压进程。
+        pb.redirectError(java.lang.ProcessBuilder.Redirect.DISCARD)
         val proc = pb.start()
+        var reader: Thread = null
         try
-          val outBytes = proc.getInputStream.readAllBytes()
+          // 启动即关 stdin：git 不会去等标准输入。
+          try proc.getOutputStream.close()
+          catch case _: java.io.IOException => ()
+          val out = new java.io.ByteArrayOutputStream()
+          val runnable: Runnable = () =>
+            try
+              val buf = new Array[Byte](8192)
+              val in = proc.getInputStream
+              var n = in.read(buf)
+              while n >= 0 do
+                if n > 0 then out.write(buf, 0, n)
+                n = in.read(buf)
+              in.close()
+            catch case _: Exception => ()
+          reader = new Thread(runnable, "gitgraph-stdout-reader")
+          reader.setDaemon(true)
+          reader.start()
           val exited = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
           if !exited then
-            proc.destroyForcibly()
+            // 超时真正生效：杀进程树（不是只杀根），并给读线程一个短窗口收尾。
+            nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
+            if reader != null then reader.join(2000L)
             Left(s"git $head timed out after ${timeoutMs}ms")
-          else if proc.exitValue() != 0 then Left(s"git $head exited ${proc.exitValue()}")
-          else Right(new String(outBytes, java.nio.charset.StandardCharsets.UTF_8))
-        finally proc.destroy()
+          else
+            if reader != null then reader.join(2000L)
+            if proc.exitValue() != 0 then Left(s"git $head exited ${proc.exitValue()}")
+            else Right(out.toString(java.nio.charset.StandardCharsets.UTF_8))
+        finally if proc.isAlive then nebflow.core.util.ProcessTree.killProcessTreeNow(proc)
       catch case e: Exception => Left(s"git $head failed: ${e.getMessage}")
     end if
   end git
