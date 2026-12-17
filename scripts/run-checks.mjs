@@ -621,7 +621,9 @@ export const CHECKS = [
       // dock 悬浮批（2026-11-21，第 9 道设计闸）
       'scripts/check-mobile-dock-float.mjs',
       'scripts/lib/', 'scripts/tests/'] },
-  { name: 'script-tests', profiles: ['static'], timeoutMs: 120_000,
+  // 2026-12-17 实测：84 个 *test.mjs（577 用例）本机整跑 ~117s，距 120s 上限仅余数秒 ⇒
+  // 负载稍高即被 run-checks 误判 timeout。按实测值放宽到 240s（同 mobile-top-chrome-runtime 先例）。
+  { name: 'script-tests', profiles: ['static'], timeoutMs: 240_000,
     argv: [process.execPath, '--test', ...scriptTests] },
   { name: 'worktree-manifest', profiles: ['static'], timeoutMs: 120_000,
     argv: [PYTHON, '-B', 'scripts/check-delivery.py', '--manifest-only'] },
