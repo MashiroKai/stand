@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import io.circe.syntax.*
 import nebflow.actor.*
 import nebflow.core.{AgentRuntimePort, EventSink, LlmRuntimePort}
+import nebflow.core.tools.{AgentControlTool, BgTaskRegistry}
 import nebflow.shared.NebflowLogger
 
 import scala.concurrent.duration.{FiniteDuration, *}
@@ -625,18 +626,29 @@ object TaskStuckWatcher:
         pendingL3 <- cats.effect.Ref.of[IO, List[PendingL3]](Nil)
         // P3（§3.3/§3.4）：恢复账本（跨轮累积；内存态，同族纪律）。
         ledger <- cats.effect.Ref.of[IO, Map[String, RecoveryLedger]](Map.empty)
-        _ <- scanLoop(stopCounts, pendingL3, ledger)
+        // #5247：stuck 自动出口账本（重启预算 / 冻结去重 / 仅通知去重；跨轮累积）。
+        autoBudget <- cats.effect.Ref.of[IO, Map[String, StuckAutoRestart.State]](Map.empty)
+        _ <- scanLoop(stopCounts, pendingL3, ledger, autoBudget)
       yield ()
 
     def scanLoop(
       stopCounts: cats.effect.Ref[IO, Map[String, Int]],
       pendingL3: cats.effect.Ref[IO, List[PendingL3]],
-      ledger: cats.effect.Ref[IO, Map[String, RecoveryLedger]]
+      ledger: cats.effect.Ref[IO, Map[String, RecoveryLedger]],
+      autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]]
     ): IO[Unit] =
-      scan(resources, wsHub, thresholdMs, stopCounts, pendingL3, ledger = ledger)
+      scan(
+        resources,
+        wsHub,
+        thresholdMs,
+        stopCounts,
+        pendingL3,
+        ledger = ledger,
+        autoBudget = autoBudget
+      )
         .handleErrorWith(e =>
           logger.warn(s"TaskStuckWatcher scan failed (will retry next cycle): ${e.getMessage}")
-        ) *> IO.sleep(interval) >> scanLoop(stopCounts, pendingL3, ledger)
+        ) *> IO.sleep(interval) >> scanLoop(stopCounts, pendingL3, ledger, autoBudget)
     loop
 
   end run
@@ -802,7 +814,13 @@ object TaskStuckWatcher:
      * `StopAttempts+2` 轮后经桥 Cancelled 终态收殓）——该形态仍是现行产品代码
      * （回滚开关可达，非历史遗留），由 `ProjectDispatcherLifecycleSpec` 以本缝承重。
      */
-    hardRecovery: Option[Boolean] = None
+    hardRecovery: Option[Boolean] = None,
+    /**
+     * #5247：stuck 自动出口账本（重启预算 / 冻结通知去重 / 仅通知去重）。默认空 Ref =
+     * 单测一次驱动不留状态（生产由 [[run]] 的扫描循环持有同一个 Ref 跨轮累积）。
+     */
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]] =
+      cats.effect.Ref.unsafe(Map.empty[String, StuckAutoRestart.State])
   ): IO[Unit] =
     val now = System.currentTimeMillis()
     // R8 ②：复查搭**本**扫描轮（零新增定时器，设计 §3.4）——先复查上轮到期的 L3，
@@ -915,7 +933,8 @@ object TaskStuckWatcher:
                           pendingL3,
                           l3VerifyDelayMs,
                           ledger,
-                          hardRecovery
+                          hardRecovery,
+                          autoBudget
                         )
                       }
                     } *>
@@ -951,7 +970,8 @@ object TaskStuckWatcher:
                             pendingL3,
                             l3VerifyDelayMs,
                             ledger,
-                            hardRecovery
+                            hardRecovery,
+                            autoBudget
                           )
                         }
                       }
@@ -1257,7 +1277,10 @@ object TaskStuckWatcher:
     l3VerifyDelayMs: Long,
     ledger: cats.effect.Ref[IO, Map[String, RecoveryLedger]],
     /** 分级链口径注入缝（见 [[scan]] 同名参数）：`None` = 生产默认。 */
-    hardRecovery: Option[Boolean] = None
+    hardRecovery: Option[Boolean] = None,
+    /** #5247：stuck 自动出口账本（见 [[scan]] 同名参数）。 */
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]] =
+      cats.effect.Ref.unsafe(Map.empty[String, StuckAutoRestart.State])
   ): IO[Unit] =
     resources.executionProtection(rec.sessionId).flatMap {
       case nebflow.shared.ExecutionProtection.Unprotected =>
@@ -1271,7 +1294,8 @@ object TaskStuckWatcher:
           pendingL3,
           l3VerifyDelayMs,
           ledger,
-          hardRecovery
+          hardRecovery,
+          autoBudget
         )
       case _ =>
         logger.warn(s"TaskStuckWatcher: protected or unknown execution ${rec.sessionId}; automatic recovery deferred")
@@ -1287,12 +1311,35 @@ object TaskStuckWatcher:
    * 段键取 `toolName + turnStartedAt`（`AgentRecord` 没有 `currentToolStartedAt`，用轮次起始
    * 时刻 + 工具名作为同一段的判据，偏差在此写明）。
    */
+  /**
+   * #5247：门禁结果的看门狗侧细分（与 [[KillGate.Outcome]] 一一映射，但把「无卡可看
+   * 的转人工」单列，供自动出口接管）：
+   *   - [[Skip]]：判官 pass / 卡真的挂出过（含同段去重且曾挂出卡）/ 其余去重 ⇒ 零动作；
+   *   - [[Proceed]]：Triggered / Authorized / Acted（判官 act 或判官腿未装配 ⇒ 既有腿）；
+   *   - [[NoCard]]：判官 escalate_human 但**从未挂出过卡**（`Escalated("")` 卡面未装配/
+   *     返回空，或 `Deduplicated(key,"escalate_human")` 且本段无挂卡记录）⇒ 交
+   *     [[handleNoCardEscalation]]：有挂起裁决卡 ⇒ 继续等人；否则按进展证据决定
+   *     自动重启 / 仅通知 / 冻结。
+   */
+  private[processor] enum SuspectGateResult:
+    case Skip
+    case Proceed
+    case NoCard(segmentKey: String)
+
   private[processor] def suspectGate(
     rec: AgentRecord,
     assessment: StuckAssessment,
     cls: StuckClassification,
     resources: Option[AgentRuntimePort] = None
   ): cats.effect.IO[Boolean] =
+    suspectGateResult(rec, assessment, cls, resources).map(_ != SuspectGateResult.Proceed)
+
+  private[processor] def suspectGateResult(
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification,
+    resources: Option[AgentRuntimePort] = None
+  ): cats.effect.IO[SuspectGateResult] =
     import io.circe.Json
     val childrenIo: cats.effect.IO[List[String]] = resources match
       case Some(r) =>
@@ -1341,19 +1388,29 @@ object TaskStuckWatcher:
         requestedLadder = ladder,
         evidence = evidence
       )
+      val segmentKey = KillGate.SegmentLedger.keyOf(suspect)
       KillGate.request(suspect, ladder, Some(approvalPort(rec, resources))).flatMap { outcome =>
-        val skip = outcome match
-          case KillGate.Outcome.Allowed => true
-          case KillGate.Outcome.Escalated(_) => true
-          case KillGate.Outcome.Deduplicated(_, _) => true
-          case KillGate.Outcome.Triggered => false
-          case KillGate.Outcome.Authorized(_, _) => false
-          case KillGate.Outcome.Acted(_, _) => false
+        // #5247：判官 escalate_human 但**从未挂出过卡**（Escalated("") 卡面未挂出，或同段
+        // 去重且本段无挂卡记录）⇒ NoCard（交自动出口）。卡真的挂出过（Escalated(cardId
+        // 非空) 或 SegmentLedger.cardOf 命中）⇒ Skip（维持现状，继续等人）。
+        val result = outcome match
+          case KillGate.Outcome.Allowed => SuspectGateResult.Skip
+          case KillGate.Outcome.Escalated(cardId) =>
+            if cardId.nonEmpty then SuspectGateResult.Skip else SuspectGateResult.NoCard(segmentKey)
+          case KillGate.Outcome.Deduplicated(key, prior) =>
+            if prior == "escalate_human" && KillGate.SegmentLedger.cardOf(key).isEmpty then
+              SuspectGateResult.NoCard(key)
+            else SuspectGateResult.Skip
+          case KillGate.Outcome.Triggered => SuspectGateResult.Proceed
+          case KillGate.Outcome.Authorized(_, _) => SuspectGateResult.Proceed
+          case KillGate.Outcome.Acted(_, _) => SuspectGateResult.Proceed
         // AS-SCN-001「检测器只产嫌疑、且嫌疑可审计」：**门禁拦下本拍**（pass / 转人工 / 去重）
         // 时，既有判据序留痕（`stuck-detected`）不会再走到 `recoverUngated`，因此在这里补一行——
         // 否则「判官说 pass」的那一拍在事件面完全消失（审计缺口）。Triggered/Acted 仍由
         // `recover*` 的黑匣子路径写同一行，避免重复计数（既有断言逐字不变）。
-        (if skip then recordClassification(rec, assessment, cls) else IO.unit).as(skip)
+        // NoCard 同样补一行（本拍检出仍要可审计；自动出口动作面另落 stuck-auto-* 事件）。
+        (if result != SuspectGateResult.Proceed then recordClassification(rec, assessment, cls) else IO.unit)
+          .as(result)
       }
     }
 
@@ -1440,7 +1497,9 @@ object TaskStuckWatcher:
     pendingL3: cats.effect.Ref[IO, List[PendingL3]],
     l3VerifyDelayMs: Long,
     ledger: cats.effect.Ref[IO, Map[String, RecoveryLedger]],
-    hardRecovery: Option[Boolean]
+    hardRecovery: Option[Boolean],
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]] =
+      cats.effect.Ref.unsafe(Map.empty[String, StuckAutoRestart.State])
   ): IO[Unit] =
     val now = System.currentTimeMillis()
     ledger.modify(m => (m, m.getOrElse(rec.sessionId, RecoveryLedger()))).flatMap { led0 =>
@@ -1465,13 +1524,26 @@ object TaskStuckWatcher:
           // ⇒ **本拍零动作**（判官腿接管）；判官说 act 或判官腿未装配 ⇒ 走既有全部分支
           // （P1 行为逐字：`Triggered` 是 fail-safe 的零动作态，看门狗仍按原阶梯动手，
           // 但那时的票是检测器过渡票——P3/P4 继续归零）。
-          suspectGate(rec, assessment, cls, Some(resources)).flatMap { skipThisRound =>
-            if skipThisRound then
+          suspectGateResult(rec, assessment, cls, Some(resources)).flatMap {
+            case SuspectGateResult.Skip =>
               logger.info(
                 s"TaskStuckWatcher: ${rec.sessionId} suspect judged by the kill gate — zero action this round " +
-                  "(pass / escalate / dedup; see kill-gate-* audit lines)"
+                  "(pass / human card raised or pending / dedup; see kill-gate-* audit lines)"
               )
-            else
+            case SuspectGateResult.NoCard(segmentKey) =>
+              // #5247：判官回 escalate_human 但卡面未挂出（从未有过卡可看）——旧实现
+              // 在这里零动作空转 8h+。现在：有挂起裁决卡 ⇒ 继续等人；否则按进展证据
+              // 走自动出口（自动重启 / 仅通知 / 超预算冻结）。
+              handleNoCardEscalation(
+                resources,
+                wsHub,
+                rec,
+                assessment,
+                cls,
+                segmentKey,
+                autoBudget
+              )
+            case SuspectGateResult.Proceed =>
               recoverUngated(
                 resources,
                 wsHub,
@@ -1490,6 +1562,571 @@ object TaskStuckWatcher:
     }
 
   end recoverLegacy
+
+  // ── #5247：无卡转人工的自动出口（自动重启 / 仅通知 / 超预算冻结）───────────────
+
+  /** 结构化事件类型（与 `stuck-fire`/`stuck-detected` 同面可 join）。 */
+  val StuckAutoRestartType: String = "stuck-auto-restart"
+  val StuckAutoFrozenType: String = "stuck-auto-frozen"
+  val StuckAutoInconclusiveType: String = "stuck-auto-inconclusive"
+  val StuckAutoRefusedType: String = "stuck-auto-restart-refused"
+
+  /**
+   * 判官回 `escalate_human` 但**从未有卡挂出**（`Escalated("")` / 同段去重且本段无挂卡
+   * 记录）时的出口（#5247）。顺序（严格）：
+   *
+   *   1. 非类①（类② 有正信号 / 类③ / 类④）或非受监督 Delegate ⇒ 维持零动作（不扩大面）；
+   *   2. 该会话已有**挂起的裁决卡 / pending ask**（端口查询 + KillGatePauses 双保险）
+   *      ⇒ 维持现状（继续等人，不越过人工裁决）；
+   *   3. 进展证据三态（[[StuckAutoRestart.judgeEvidence]]）：
+   *      - Progressing（长任务仍在推进）⇒ 零动作（误杀防护）；
+   *      - Inconclusive（工具无进度传感器，拿不准）⇒ **只通知一次、不重启**；
+   *      - NoProgress ⇒ 预算内自动重启（复用 AgentControlTool 同一重启入口），超限
+   *        ⇒ 转冻结（不是 failed）+ 通知一次。
+   */
+  private def handleNoCardEscalation(
+    resources: AgentRuntimePort,
+    wsHub: EventSink,
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification,
+    segmentKey: String,
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]]
+  ): IO[Unit] =
+    val now = System.currentTimeMillis()
+    if cls.cls != ClassTrueStuck then
+      logger.info(
+        s"TaskStuckWatcher: ${rec.sessionId} escalated_human with no card, but class=${cls.cls} " +
+          "(non-true-stuck) — zero action this round"
+      )
+    else if !StuckAutoRestart.isAutoRestartEligible(rec) then
+      logger.info(
+        s"TaskStuckWatcher: ${rec.sessionId} (kind=${rec.kind}) escalated_human with no card; stuck auto-restart " +
+          "applies to supervised delegates only — zero action this round"
+      )
+    else
+      resources
+        .hasPendingAdjudicationCard(rec.sessionId)
+        .handleError(_ => false)
+        .map(_ || KillGatePauses.isPaused(rec.sessionId))
+        .flatMap {
+          case true =>
+            logger.info(
+              s"TaskStuckWatcher: ${rec.sessionId} escalated_human with no new card, but a pending adjudication " +
+                "card / pending ask is already open — waiting for the human (zero action)"
+            )
+          case false =>
+            val evidence = StuckAutoRestart.judgeEvidence(rec, now)
+            val summary = StuckAutoRestart.evidenceSummary(rec, now, evidence)
+            val label = StuckAutoRestart.evidenceWire(evidence)
+            evidence match
+              case StuckAutoRestart.Evidence.Progressing =>
+                logger.info(
+                  s"TaskStuckWatcher: ${rec.sessionId} escalated_human without a card but progress evidence is " +
+                    s"fresh ($label: $summary) — long-running task, no restart (zero action)"
+                )
+              case StuckAutoRestart.Evidence.Inconclusive =>
+                notifyStuckOnlyOnce(
+                  resources,
+                  wsHub,
+                  rec,
+                  assessment,
+                  cls,
+                  autoBudget,
+                  now,
+                  noticeKind = "inconclusive",
+                  dedupKey = s"inconclusive:$segmentKey",
+                  evidenceLabel = label,
+                  evidenceNote = summary,
+                  detail = s"stuck for ${assessment.secs}s in tool call '${rec.currentToolName.getOrElse("?")}' " +
+                    s"($summary); progress cannot be judged — not auto-restarted; human review required"
+                )
+              case StuckAutoRestart.Evidence.NoProgress =>
+                actOnNoProgress(
+                  resources,
+                  wsHub,
+                  rec,
+                  assessment,
+                  cls,
+                  segmentKey,
+                  autoBudget,
+                  now,
+                  label,
+                  summary
+                )
+        }
+
+  /** 冻结后被唤醒/复活（同 sessionId 再次以 Processing 进候选集）⇒ 新一轮 episode，账本清零。 */
+  private def activeAutoState(state: StuckAutoRestart.State): StuckAutoRestart.State =
+    if state.isFrozen then StuckAutoRestart.State() else state
+
+  private def taskDescription(resources: AgentRuntimePort, rec: AgentRecord): IO[String] =
+    resources.subAgentTaskStore
+      .findByTaskId(rec.sessionId)
+      .map(_.map(_.description).map(_.trim).filter(_.nonEmpty).getOrElse(rec.sessionId))
+      .handleErrorWith(_ => IO.pure(rec.sessionId))
+
+  private def parentSessionFor(rec: AgentRecord, taskOpt: Option[nebflow.shared.SubAgentTask]): String =
+    val p = rec.parentSessionId.trim
+    if p.nonEmpty then p
+    else
+      taskOpt
+        .map(_.parentSessionId.trim)
+        .filter(_.nonEmpty)
+        .getOrElse(rec.rootSessionId)
+
+  private def logAutoOutcome(
+    outcome: String,
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    evidenceLabel: String,
+    evidenceNote: String,
+    attempt: Int,
+    restartsInWindow: Int,
+    extra: String = ""
+  ): IO[Unit] =
+    val line =
+      s"stuck-auto-restart session=${rec.sessionId} delegate=${rec.sessionId} kind=${rec.kind} " +
+        s"tool=${rec.currentToolName.getOrElse("-")} stuckSecs=${assessment.secs} " +
+        s"restarts=$restartsInWindow/${StuckAutoRestart.MaxRestarts} windowSec=${StuckAutoRestart.WindowMs / 1000L} " +
+        s"attempt=$attempt evidence=$evidenceLabel outcome=$outcome evidenceSummary=\"$evidenceNote\"$extra"
+    if outcome == "frozen" || outcome == "restart-refused" then logger.warn(line) else logger.info(line)
+
+  private def recordAutoEvent(
+    eventType: String,
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification,
+    evidenceLabel: String,
+    evidenceNote: String,
+    outcome: String,
+    attempt: Int,
+    restartsInWindow: Int,
+    extra: List[(String, io.circe.Json)] = Nil
+  ): IO[Unit] =
+    val base = List(
+      "ts" -> io.circe.Json.fromLong(System.currentTimeMillis()),
+      "type" -> io.circe.Json.fromString(eventType),
+      "sessionId" -> io.circe.Json.fromString(rec.sessionId),
+      "delegateId" -> io.circe.Json.fromString(rec.sessionId),
+      "kind" -> io.circe.Json.fromString(rec.kind.toString),
+      "branch" -> io.circe.Json.fromString(assessment.branch),
+      "class" -> io.circe.Json.fromString(cls.cls),
+      "toolName" -> rec.currentToolName.fold(io.circe.Json.Null)(io.circe.Json.fromString),
+      "toolPhaseMs" -> io.circe.Json.fromLong(assessment.toolPhaseMs),
+      "agentIdleMs" -> io.circe.Json.fromLong(assessment.agentIdleMs),
+      "stuckSecs" -> io.circe.Json.fromLong(assessment.secs),
+      "evidence" -> io.circe.Json.fromString(evidenceLabel),
+      "evidenceSummary" -> io.circe.Json.fromString(evidenceNote),
+      "outcome" -> io.circe.Json.fromString(outcome),
+      "attempt" -> io.circe.Json.fromInt(attempt),
+      "restartsInWindow" -> io.circe.Json.fromInt(restartsInWindow),
+      "budgetWindowSec" -> io.circe.Json.fromLong(StuckAutoRestart.WindowMs / 1000L),
+      "budgetMax" -> io.circe.Json.fromInt(StuckAutoRestart.MaxRestarts)
+    )
+    WatchdogEventLog.append(io.circe.Json.obj((base ++ extra)*))
+
+  private def broadcastStuckAutoNotice(
+    wsHub: EventSink,
+    rec: AgentRecord,
+    kind: String,
+    task: String,
+    toolName: String,
+    stuckSecs: Long,
+    autoRestarts: Int,
+    detail: String,
+    frozenAt: Option[Long],
+    wakeAddress: Option[String]
+  ): IO[Unit] =
+    val rootSid = if rec.rootSessionId.trim.nonEmpty then rec.rootSessionId else rec.parentSessionId
+    wsHub
+      .broadcast(
+        io.circe.Json.obj(
+          "type" -> "stuckAutoNotice".asJson,
+          "sessionId" -> rec.sessionId.asJson,
+          "rootSessionId" -> rootSid.asJson,
+          "kind" -> kind.asJson,
+          "task" -> task.asJson,
+          "toolName" -> toolName.asJson,
+          "stuckSecs" -> stuckSecs.asJson,
+          "autoRestarts" -> autoRestarts.asJson,
+          "detail" -> detail.asJson,
+          "frozenAt" -> frozenAt.fold(io.circe.Json.Null)(io.circe.Json.fromLong),
+          "wakeAddress" -> wakeAddress.fold(io.circe.Json.Null)(io.circe.Json.fromString)
+        )
+      )
+      .handleErrorWith(e => logger.warn(s"TaskStuckWatcher: stuckAutoNotice WS broadcast failed: ${e.getMessage}"))
+
+  /** 拿不准 / 无法自动重启：只通知一次（按段键去重，元数据含重启次数与工具名）。 */
+  private def notifyStuckOnlyOnce(
+    resources: AgentRuntimePort,
+    wsHub: EventSink,
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification,
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]],
+    now: Long,
+    noticeKind: String,
+    dedupKey: String,
+    evidenceLabel: String,
+    evidenceNote: String,
+    detail: String
+  ): IO[Unit] =
+    taskDescription(resources, rec).flatMap { task =>
+      autoBudget
+        .modify { m =>
+          val cur = activeAutoState(m.getOrElse(rec.sessionId, StuckAutoRestart.State()))
+          if cur.notifiedKeys.contains(dedupKey) then (m.updated(rec.sessionId, cur), (cur, false))
+          else
+            val next = cur.copy(notifiedKeys = cur.notifiedKeys + dedupKey)
+            (m.updated(rec.sessionId, next), (next, true))
+        }
+        .flatMap { case (st, fresh) =>
+          if !fresh then
+            logger.info(
+              s"TaskStuckWatcher: ${rec.sessionId} stuck handler note ($noticeKind) already sent for this segment " +
+                "— dedup (zero action)"
+            )
+          else
+            val restarts = st.recent(now).size
+            val eventType =
+              if noticeKind == "inconclusive" then StuckAutoInconclusiveType else StuckAutoRefusedType
+            logAutoOutcome(noticeKind, rec, assessment, evidenceLabel, evidenceNote, restarts, restarts) *>
+              recordAutoEvent(
+                eventType,
+                rec,
+                assessment,
+                cls,
+                evidenceLabel,
+                evidenceNote,
+                noticeKind,
+                restarts,
+                restarts,
+                List(
+                  "task" -> task.asJson,
+                  "detail" -> detail.asJson,
+                  "parentSessionId" -> rec.parentSessionId.asJson
+                )
+              ) *>
+              broadcastStuck(
+                wsHub,
+                rec,
+                assessment.secs,
+                if noticeKind == "inconclusive" then "inconclusive" else "cannot-restart",
+                detail
+              ) *>
+              broadcastStuckAutoNotice(
+                wsHub,
+                rec,
+                noticeKind,
+                task,
+                rec.currentToolName.getOrElse("(none)"),
+                assessment.secs,
+                restarts,
+                detail,
+                None,
+                None
+              )
+        }
+    }
+
+  /** 无进展证据成立 ⇒ 预算内自动重启；超限 ⇒ 冻结 + 单次通知。 */
+  private def actOnNoProgress(
+    resources: AgentRuntimePort,
+    wsHub: EventSink,
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification,
+    segmentKey: String,
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]],
+    now: Long,
+    evidenceLabel: String,
+    summary: String
+  ): IO[Unit] =
+    autoBudget
+      .modify { m =>
+        val cur = activeAutoState(m.getOrElse(rec.sessionId, StuckAutoRestart.State()))
+        val decision = StuckAutoRestart.decide(cur, now)
+        (m.updated(rec.sessionId, cur), (cur, decision))
+      }
+      .flatMap {
+        case (_, StuckAutoRestart.BudgetDecision.AlreadyFrozen) =>
+          logger.info(
+            s"TaskStuckWatcher: ${rec.sessionId} stuck auto-restart budget already frozen — notification sent " +
+              "once; zero action this round"
+          )
+        case (st, StuckAutoRestart.BudgetDecision.Freeze(restartsInWindow)) =>
+          freezeAfterBudget(
+            resources,
+            wsHub,
+            rec,
+            assessment,
+            cls,
+            autoBudget,
+            now,
+            evidenceLabel,
+            summary,
+            restartsInWindow,
+            st
+          )
+        case (st, StuckAutoRestart.BudgetDecision.Restart(attempt)) =>
+          taskDescription(resources, rec).flatMap { task =>
+            val reason =
+              s"stuck for ${assessment.secs}s in tool call '${rec.currentToolName.getOrElse("(none)")}' with no " +
+                s"progress ($summary); stuck auto-restart $attempt/${StuckAutoRestart.MaxRestarts}"
+            val toolMs = if rec.currentToolStartedAt > 0 then math.max(0L, now - rec.currentToolStartedAt) else 0L
+            val recordInterrupted =
+              nebflow.core.InterruptedTurn
+                .recordStop(
+                  rec.sessionId,
+                  nebflow.core.InterruptedTurn.Cause.WatchdogStop,
+                  now,
+                  attempt,
+                  rec.currentToolName,
+                  toolMs
+                )
+                .void
+                .handleErrorWith(e =>
+                  logger.warn(s"TaskStuckWatcher: interrupted-turn record failed for ${rec.sessionId}: ${e.getMessage}")
+                )
+            recordInterrupted *>
+              AgentControlTool
+                .restartByWatchdog(resources, rec, reason, Some(json => wsHub.broadcast(json)))
+                .flatMap {
+                  case Right(_) =>
+                    val next = StuckAutoRestart.recordRestart(st, now)
+                    val recent = next.recent(now).size
+                    autoBudget.update(m => m.updated(rec.sessionId, next)) *>
+                      logAutoOutcome(
+                        "restart",
+                        rec,
+                        assessment,
+                        evidenceLabel,
+                        summary,
+                        attempt,
+                        recent,
+                        s" task=\"$task\""
+                      ) *>
+                      recordAutoEvent(
+                        StuckAutoRestartType,
+                        rec,
+                        assessment,
+                        cls,
+                        evidenceLabel,
+                        summary,
+                        "restart",
+                        attempt,
+                        recent,
+                        List(
+                          "task" -> task.asJson,
+                          "parentSessionId" -> rec.parentSessionId.asJson
+                        )
+                      ) *>
+                      broadcastStuck(wsHub, rec, assessment.secs, "restart", reason)
+                  case Left(err) =>
+                    notifyStuckOnlyOnce(
+                      resources,
+                      wsHub,
+                      rec,
+                      assessment,
+                      cls,
+                      autoBudget,
+                      now,
+                      noticeKind = "cannot-restart",
+                      dedupKey = s"cannot-restart:$segmentKey",
+                      evidenceLabel = evidenceLabel,
+                      evidenceNote = summary,
+                      detail = s"cannot auto-restart stuck task '$task' (${rec.sessionId}) in tool call " +
+                        s"'${rec.currentToolName.getOrElse("?")}': ${err.message}"
+                    )
+                }
+          }
+      }
+
+  /** 超预算冻结：销毁卡住的工具子进程树 → DelegateFreeze（非 failed）→ 收据 + 帧 + 结构化日志（只通知一次）。 */
+  private def freezeAfterBudget(
+    resources: AgentRuntimePort,
+    wsHub: EventSink,
+    rec: AgentRecord,
+    assessment: StuckAssessment,
+    cls: StuckClassification,
+    autoBudget: cats.effect.Ref[IO, Map[String, StuckAutoRestart.State]],
+    now: Long,
+    evidenceLabel: String,
+    summary: String,
+    restartsInWindow: Int,
+    prior: StuckAutoRestart.State
+  ): IO[Unit] =
+    val toolName = rec.currentToolName.getOrElse("(none)")
+    val reason =
+      if rec.currentToolStartedAt > 0 then nebflow.core.delegate.DelegateFreeze.Reason.ToolFailure
+      else nebflow.core.delegate.DelegateFreeze.Reason.EngineFault
+    taskDescription(resources, rec).flatMap { task =>
+      autoBudget
+        .modify { m =>
+          val cur = m.getOrElse(rec.sessionId, prior)
+          if cur.isFrozen then (m, false)
+          else (m.updated(rec.sessionId, StuckAutoRestart.recordFrozen(cur, now)), true)
+        }
+        .flatMap { claimed =>
+          if !claimed then
+            logger.info(
+              s"TaskStuckWatcher: ${rec.sessionId} frozen notification already sent — zero action this round"
+            )
+          else
+            // 注意：DelegateFreeze 回执正文会对 detail 做 compactDetail(400) 截断 ⇒ 详情保持简短，
+            // 保证「任务 / 工具调用 / 重启次数 / 人工要做什么」都在前 400 字内（完整证据摘要进结构化日志与 WS 帧）。
+            val detail =
+              s"stuck auto-restart budget exhausted ($restartsInWindow/${StuckAutoRestart.MaxRestarts} in " +
+                s"${StuckAutoRestart.WindowMs / 60000L}min): task '$task' stuck ${assessment.secs}s in tool " +
+                s"'$toolName' (no progress); processes reclaimed; FROZEN (not failed). " +
+                s"Action: inspect '$toolName', then wake delegate:${rec.sessionId} or cancel."
+            for
+              _ <- BgTaskRegistry
+                .reclaimSession(
+                  Some(rec.sessionId),
+                  wsHub.broadcast,
+                  rec.rootSessionId,
+                  ladderTicket(
+                    rec.sessionId,
+                    nebflow.shared.killgate.KillPermit.Action.ReclaimProcesses,
+                    "stuck auto-restart budget exhausted — reclaim stuck tool process tree"
+                  )
+                )
+                .handleErrorWith(e =>
+                  logger.warn(
+                    s"TaskStuckWatcher: stuck-freeze reclaim for ${rec.sessionId} failed: ${e.getMessage}"
+                  )
+                )
+              taskOpt <- resources.subAgentTaskStore.findByTaskId(rec.sessionId).attempt.map(_.toOption.flatten)
+              parentSid = parentSessionFor(rec, taskOpt)
+              frozenAtOpt <- nebflow.core.delegate.DelegateFreeze
+                .park(
+                  resources,
+                  rec.sessionId,
+                  parentSid,
+                  reason,
+                  detail,
+                  trigger = StuckAutoRestart.Trigger
+                )
+                .handleErrorWith(e =>
+                  logger
+                    .warn(s"TaskStuckWatcher: stuck-freeze park for ${rec.sessionId} failed: ${e.getMessage}")
+                    .as(Option.empty[Long])
+                )
+              _ <- nebflow.core.delegate.DelegateFreeze.markRegistryState(resources, rec.sessionId, reason)
+              at = frozenAtOpt.getOrElse(now)
+              workspace <- IO
+                .blocking(
+                  nebflow.core.delegate.DelegateRegistry
+                    .find(rec.sessionId)
+                    .map(r => r.worktree.getOrElse(r.cwd))
+                    .getOrElse("")
+                )
+                .attempt
+                .map(_.toOption.getOrElse(""))
+              tier = nebflow.core.delegate.FreezeNotice.tierOfReason(reason, detail)
+              receiptEv = nebflow.core.delegate.DelegateFreeze.receiptEvent(
+                delegateId = rec.sessionId,
+                description = task,
+                reason = Some(reason),
+                detail = detail,
+                workspace = workspace,
+                frozenAt = at,
+                parentSessionId = parentSid,
+                tense = "frozen",
+                extraMetadata = io.circe.JsonObject(
+                  "stuckAutoRestart" -> true.asJson,
+                  "autoRestarts" -> restartsInWindow.asJson,
+                  "toolName" -> toolName.asJson,
+                  "stuckSecs" -> assessment.secs.asJson,
+                  "task" -> task.asJson
+                )
+              )
+              _ <- nebflow.core.delegate.DelegateFreeze
+                .deliverSupervisionReceipt(
+                  parentSid,
+                  receiptEv,
+                  nebflow.core.delegate.DelegateFreeze.receiptIdentity(rec.sessionId, at)
+                )
+                .flatMap(r =>
+                  logger.info(
+                    s"[delegate-freeze] stuck supervision receipt for ${rec.sessionId} -> parent $parentSid " +
+                      s"result=$r (frozenAt=$at)"
+                  )
+                )
+                .handleErrorWith(e =>
+                  logger.warn(
+                    s"TaskStuckWatcher: stuck-freeze receipt for ${rec.sessionId} failed: ${e.getMessage}"
+                  )
+                )
+              childAlive <- nebflow.core.delegate.DelegateLiveness
+                .isRefLive(resources.actorSystem, rec.ref)
+                .handleError(_ => false)
+              _ <- wsHub
+                .broadcast(
+                  io.circe.Json.obj(
+                    "type" -> "delegateFrozen".asJson,
+                    "sessionId" -> rec.sessionId.asJson,
+                    "rootSessionId" -> parentSid.asJson,
+                    "agentId" -> rec.sessionId.asJson,
+                    "frozenSince" -> at.asJson,
+                    "frozenReason" -> nebflow.core.delegate.DelegateFreeze.wire(reason).asJson,
+                    "frozenReasonLabel" -> nebflow.core.delegate.DelegateFreeze.reasonLabelZh(reason).asJson,
+                    "noticeTier" -> nebflow.core.delegate.FreezeNotice.tierWire(tier).asJson,
+                    "tierLabel" -> nebflow.core.delegate.FreezeNotice.tierLabelZh(tier).asJson,
+                    "notified" -> true.asJson,
+                    "frozenDetail" -> detail.asJson,
+                    "wakeAddress" -> s"delegate:${rec.sessionId}".asJson,
+                    "childAlive" -> childAlive.asJson
+                  )
+                )
+                .handleErrorWith(e =>
+                  logger.warn(s"TaskStuckWatcher: delegateFrozen frame failed for ${rec.sessionId}: ${e.getMessage}")
+                )
+              _ <- logAutoOutcome(
+                "frozen",
+                rec,
+                assessment,
+                evidenceLabel,
+                summary,
+                restartsInWindow,
+                restartsInWindow,
+                s" frozenReason=${nebflow.core.delegate.DelegateFreeze.wire(reason)} parent=$parentSid"
+              )
+              _ <- recordAutoEvent(
+                StuckAutoFrozenType,
+                rec,
+                assessment,
+                cls,
+                evidenceLabel,
+                summary,
+                "frozen",
+                restartsInWindow,
+                restartsInWindow,
+                List(
+                  "frozenReason" -> nebflow.core.delegate.DelegateFreeze.wire(reason).asJson,
+                  "frozenAt" -> at.asJson,
+                  "parentSessionId" -> parentSid.asJson,
+                  "task" -> task.asJson
+                )
+              )
+              _ <- broadcastStuck(wsHub, rec, assessment.secs, "frozen", detail)
+              _ <- broadcastStuckAutoNotice(
+                wsHub,
+                rec,
+                "frozen",
+                task,
+                toolName,
+                assessment.secs,
+                restartsInWindow,
+                detail,
+                Some(at),
+                Some(s"delegate:${rec.sessionId}")
+              )
+            yield ()
+        }
+    }
 
   /**
    * §3.4 判定序命中时的**零动作**出口（唯一例外 = `gate.report` 时的「一次上报」）。

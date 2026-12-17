@@ -3338,12 +3338,50 @@ onMessage('taskStuck', (msg) => {
     for (const info of Object.values(agents)) {
       const entrySid = (info.sessionId || '').replace(/^team-/, '');
       if (entrySid !== bare) continue;
-      info.stuck = { idleSecs: msg.idleSecs, action: msg.action };
+      info.stuck = { idleSecs: msg.idleSecs, action: msg.action, reason: msg.reason || '' };
       if (msg.kind) info.kind = msg.kind;
       if (msg.action === 'restart') info.retryCount = (info.retryCount || 0) + 1;
       updateBgAgentIndicator(rootSid);
     }
   }
+});
+
+// #5247（stuck 自动出口）：taskStuck 之外的可读通知——帧带事实（哪个任务 / 卡在哪条
+// 工具调用 / 已自动重启几次 / 现在需要人做什么）。在归属会话的聊天流里落一张中性
+// notice 卡（同一会话同一 kind 只留一张）并弹一次 toast。kind 取值：
+//   frozen         超预算冻结（不是 failed，状态保留）
+//   inconclusive   工具无进度传感器，拿不准 ⇒ 只通知、不自动重启
+//   cannot-restart 自动重启入口拒绝（如受保护执行）
+onMessage('stuckAutoNotice', (msg) => {
+  const kind = msg.kind || 'inconclusive';
+  const params = {
+    task: msg.task || msg.sessionId || '',
+    tool: msg.toolName || '?',
+    secs: msg.stuckSecs ?? '?',
+    restarts: msg.autoRestarts ?? 0,
+    wake: msg.wakeAddress || `delegate:${msg.sessionId || ''}`,
+    reason: msg.detail || '',
+  };
+  const text = kind === 'frozen'
+    ? t('stuckNotice.frozenText', params)
+    : kind === 'cannot-restart'
+      ? t('stuckNotice.cannotRestartText', params)
+      : t('stuckNotice.inconclusiveText', params);
+  import('./modal.js').then((m) => m.showToast(text, 'info')).catch(() => {});
+  const view = findViewBySessionId(msg.rootSessionId || msg.sessionId || '') || findViewBySessionId(msg.sessionId || '');
+  if (!view || !view.dom || !view.dom.chat) return;
+  const chat = view.dom.chat;
+  const mark = `${msg.sessionId || ''}:${kind}`;
+  if (chat.querySelector(`[data-stuck-auto-notice="${CSS.escape(mark)}"]`)) return;
+  const row = document.createElement('div');
+  row.className = 'row notice';
+  row.dataset.stuckAutoNotice = mark;
+  const card = document.createElement('div');
+  card.className = 'notice-card notice-info';
+  card.textContent = text;
+  row.appendChild(card);
+  chat.appendChild(row);
+  smartScroll();
 });
 
 // ── Held-receipt 投递可靠性批（2026-10-21 · fix 3 可见化；2026-10-29 过程态摘除）──
