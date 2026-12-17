@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<!-- stream-block-freeze/harness.html — P0 streaming block-freeze (#5183) fixture.
+     Imports the real frontend modules and real vendored marked; no stubs for
+     rendering. The view id is non-primary so the ai body streaming leg
+     (appendAiText → renderStreamMarkdown) runs incrementally.
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>stream-block-freeze harness</title>
+  <link rel="stylesheet" href="/src/main/resources/web/css/base.css">
+  <link rel="stylesheet" href="/src/main/resources/web/css/chat.css">
+  <style>
+    html, body { margin: 0; height: 100%; background: var(--color-bg, #101418); }
+    #chat {
+      position: absolute; top: 0; bottom: 0; left: 50%; transform: translateX(-50%);
+      width: 680px; max-width: 96vw; margin: 0; padding: 16px 0 36px;
+      overflow-y: auto;
+    }
+  </style>
+  <script defer src="/src/main/resources/web/vendor/marked.min.js"></script>
+</head>
+<body>
+  <div id="chat"></div>
+  <script type="module">
+    const WEB = '/src/main/resources/web/js';
+    const { chatViews, ChatView, setActiveView } = await import(`${WEB}/chatView.js`);
+    const state = (await import(`${WEB}/state.js`)).default;
+
+    const chatEl = document.getElementById('chat');
+    chatViews.test = new ChatView('test-popup', { chat: chatEl });
+    setActiveView(chatViews.test);
+    state.activeSessionId = 'stream-block-freeze-session';
+    state.ws = { readyState: 1, send: () => {} };
+
+    const chatMod = await import(`${WEB}/chat.js`);
+    const utilsMod = await import(`${WEB}/utils.js`);
+    const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    function aiBubble() {
+      const rows = Array.from(document.querySelectorAll('#chat .row.ai'))
+        .filter((r) => !r.classList.contains('thinking-row') && !r.classList.contains('agent-row'));
+      const row = rows[rows.length - 1];
+      return row ? row.querySelector('.bubble.ai') : null;
+    }
+    function agentBubble() {
+      const rows = Array.from(document.querySelectorAll('#chat .row.ai.agent-row'));
+      const row = rows[rows.length - 1];
+      return row ? row.querySelector('.bubble.ai') : null;
+    }
+    function askContent() {
+      const rows = Array.from(document.querySelectorAll('#chat .row.ai'))
+        .filter((r) => !r.classList.contains('thinking-row') && !r.classList.contains('agent-row'));
+      const row = rows[rows.length - 1];
+      return row ? row.querySelector('.bubble.ai > div:not(.ask-label)') : null;
+    }
+
+    window.__reset = async () => {
+      chatEl.innerHTML = '';
+      await raf2();
+    };
+
+    /** Stream `parts` through appendAiText with frame sampling.
+     *  Each part is a string or { text, expect:[markers] }. Returns per-frame
+     *  readings + block-freeze stats. */
+    window.__streamParts = async (parts, markers) => {
+      chatMod.enableStreamBlockStats();
+      chatMod.renderUserBubble('把结论写给我', [], Date.now());
+      const records = [];
+      let firstEl = null;
+      let firstStable = 0;
+      let firstChanges = 0;
+      let block = 1;
+      for (const item of parts) {
+        const delta = typeof item === 'string' ? item : item.text;
+        chatMod.appendAiText(delta, { round: 1, block: block++ });
+        await raf2();
+        const b = aiBubble();
+        const text = b ? (b.textContent || '') : '';
+        const counts = (markers || []).map((m) => text.split(m).length - 1);
+        const expect = typeof item === 'string' ? [] : (item.expect || []);
+        const missing = expect.filter((m) => text.indexOf(m) === -1);
+        const duplicates = (markers || []).filter((_, i) => counts[i] > 1);
+        if (b && b.firstElementChild) {
+          if (!firstEl) firstEl = b.firstElementChild;
+          else if (b.firstElementChild === firstEl) firstStable += 1;
+          else { firstChanges += 1; firstEl = b.firstElementChild; }
+        }
+        records.push({
+          textLen: text.length,
+          htmlLen: b ? b.innerHTML.length : 0,
+          childCount: b ? b.children.length : 0,
+          counts, missing, duplicates, firstStable,
+        });
+      }
+      const stats = chatMod.disableStreamBlockStats();
+      return { records, stats };
+    };
+
+    window.__finishAi = async () => {
+      chatMod.finishAi(4200, 'test-model');
+      await raf2();
+      await raf2();
+    };
+    window.__readBubble = () => {
+      const b = aiBubble();
+      return b ? { innerHTML: b.innerHTML, text: b.textContent || '' } : null;
+    };
+    window.__fullRender = (text) => {
+      const d = document.createElement('div');
+      d.innerHTML = utilsMod.renderMarkdownWithMath(text, true);
+      return d.innerHTML;
+    };
+    window.__renderStreamRef = (text) => {
+      const d = document.createElement('div');
+      d.innerHTML = utilsMod.renderMarkdownWithMath(text, true, { cache: false, stream: true });
+      return d.innerHTML;
+    };
+
+    /** Same block stats via the ask streaming leg (appendAskAnswer). */
+    window.__streamAsk = async (parts) => {
+      chatMod.enableStreamBlockStats();
+      const records = [];
+      for (const p of parts) {
+        chatMod.appendAskAnswer(p);
+        await raf2();
+        const el = askContent();
+        records.push({ textLen: el ? (el.textContent || '').length : 0, htmlLen: el ? el.innerHTML.length : 0 });
+      }
+      const stats = chatMod.disableStreamBlockStats();
+      return { records, stats };
+    };
+    window.__finishAsk = async () => {
+      chatMod.finishAskAnswer(4200, 'test-model');
+      await raf2();
+      await raf2();
+    };
+    window.__readAsk = () => {
+      const el = askContent();
+      return el ? el.innerHTML : null;
+    };
+
+    /** Same block stats via the agent streaming leg (appendAgentText). */
+    window.__streamAgent = async (parts) => {
+      chatMod.enableStreamBlockStats();
+      const records = [];
+      for (const p of parts) {
+        chatMod.appendAgentText('worker', p);
+        await raf2();
+        const b = agentBubble();
+        records.push({ textLen: b ? (b.textContent || '').length : 0, htmlLen: b ? b.innerHTML.length : 0 });
+      }
+      const stats = chatMod.disableStreamBlockStats();
+      return { records, stats };
+    };
+    window.__finishAgent = async () => {
+      chatMod.finishAgent('worker');
+      await raf2();
+      await raf2();
+    };
+    window.__readAgent = () => {
+      const b = agentBubble();
+      return b ? b.innerHTML : null;
+    };
+
+    /** Stream raw deltas with explicit frame marks (cache-reset tests). */
+    window.__streamMarked = async (items) => {
+      chatMod.enableStreamBlockStats();
+      chatMod.renderUserBubble('把结论写给我', [], Date.now());
+      const records = [];
+      for (const it of items) {
+        chatMod.appendAiText(it.text, it.mark || null);
+        await raf2();
+        const b = aiBubble();
+        records.push({ textLen: b ? (b.textContent || '').length : 0, htmlLen: b ? b.innerHTML.length : 0 });
+      }
+      const stats = chatMod.disableStreamBlockStats();
+      return { records, stats };
+    };
+    window.__setLocale = async (code) => {
+      const i18n = await import(`${WEB}/i18n.js`);
+      i18n.setLocale(code);
+    };
+
+    /** Thinking stream (appendThinkingDelta → renderStreamMarkdown parseVoice=false). */
+    window.__streamThinking = async (parts) => {
+      chatMod.enableStreamBlockStats();
+      chatMod.renderUserBubble('看看你怎么想', [], Date.now());
+      let block = 1;
+      for (const p of parts) {
+        chatMod.appendThinkingDelta(p, { round: 1, block: block++ });
+        await raf2();
+      }
+      return chatMod.disableStreamBlockStats();
+    };
+    window.__finishThinking = async () => {
+      chatMod.finishThinking();
+      await raf2();
+      await raf2();
+    };
+    window.__readThinking = () => {
+      const el = document.querySelector('#chat .thinking-content');
+      return el ? el.innerHTML : null;
+    };
+    window.__fullRenderThinking = (text) => {
+      const d = document.createElement('div');
+      d.innerHTML = utilsMod.renderMarkdownWithMath(text, false);
+      return d.innerHTML;
+    };
+
+    window.__enableStats = () => chatMod.enableStreamBlockStats();
+    window.__readStats = () => chatMod.disableStreamBlockStats();
+
+    window.__markedLoaded = typeof window.marked !== 'undefined';
+    window.__ready = true;
+  </script>
+</body>
+</html>

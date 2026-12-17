@@ -145,6 +145,7 @@ let menuProvider = '';
 let chipsEl = null;
 /** @type {HTMLButtonElement|null} */
 let modelChipEl = null;
+let modelChipTextEl = null;
 /** @type {HTMLElement|null} */
 let statusChipEl = null;
 /** @type {HTMLElement|null} */
@@ -496,10 +497,17 @@ function renderModel() {
   const snap = modelSnapshot();
   if (snap.text !== renderedModel) {
     renderedModel = snap.text;
-    modelChipEl.textContent = snap.text;
-    modelChipEl.title = t('composer.modelChip.title');
+    if (!modelChipTextEl) {
+      modelChipTextEl = document.createElement('span');
+      modelChipTextEl.className = 'composer-model-chip-text';
+      modelChipEl.replaceChildren(modelChipTextEl);
+    }
+    modelChipTextEl.textContent = snap.text;
     modelChipEl.dataset.modelSource = snap.source;
   }
+  // 超长模型名截断后仍可读全文（完整 ref 进 title；无 ref 时回落提示词）。
+  const modelTitle = snap.ref || t('composer.modelChip.title');
+  if (modelChipEl.title !== modelTitle) modelChipEl.title = modelTitle;
 }
 
 function renderThink() {
@@ -885,7 +893,10 @@ function buildChips(bar) {
   modelChipEl.setAttribute('aria-haspopup', 'listbox');
   modelChipEl.setAttribute('aria-expanded', 'false');
   modelChipEl.setAttribute('aria-controls', MODEL_MENU_ID);
-  modelChipEl.textContent = modelSnapshot().text;
+  modelChipTextEl = document.createElement('span');
+  modelChipTextEl.className = 'composer-model-chip-text';
+  modelChipTextEl.textContent = modelSnapshot().text;
+  modelChipEl.appendChild(modelChipTextEl);
 
   chipsEl.appendChild(statusChipEl);
   chipsEl.appendChild(safetyChipEl);
@@ -1140,6 +1151,9 @@ export function mountAskComposerChips(bar, getSessionId) {
   modelChip.className = 'mchain-chip composer-model';
   modelChip.setAttribute('aria-haspopup', 'listbox');
   modelChip.setAttribute('aria-expanded', 'false');
+  const askModelChipText = document.createElement('span');
+  askModelChipText.className = 'composer-model-chip-text';
+  modelChip.appendChild(askModelChipText);
 
   chips.append(safetyChip, thinkChip, modelChip);
   bar.appendChild(chips);
@@ -1202,7 +1216,7 @@ export function mountAskComposerChips(bar, getSessionId) {
   const renderAskModel = () => {
     const sid = getSessionId() || '';
     const snap = modelSnapshot(sid);
-    modelChip.textContent = snap.text;
+    askModelChipText.textContent = snap.text;
     modelChip.title = snap.ref || snap.text;
     modelChip.setAttribute('aria-label', t('composer.modelChip.label', { model: snap.text }));
   };

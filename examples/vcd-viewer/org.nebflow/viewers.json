@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "viewers": [
+    {
+      "id": "vcd",
+      "name": "vcd",
+      "label": { "en": "VCD Waveform", "zh": "VCD 波形" },
+      "extensions": [".vcd"],
+      "mimeTypes": ["text/x-vcd"],
+      "binary": false,
+      "priority": 100,
+      "entry": "viewers/vcd.html",
+      "permissions": ["file.read", "export"],
+      "minEngine": "2026.12.0"
+    }
+  ]
+}

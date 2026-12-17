@@ -151,9 +151,10 @@ test('P3: index HTML, /api/static-manifest, and unlisted JS are cached and serve
   assert.equal(await rIdxV2.text(), '<html>v2</html>');
 });
 
-test('P3 negative controls: ?nfsw=0, /sw.js, and other /api/* bypass SW cache', async () => {
+test('P3 negative controls: ?nfsw=0, ?ticket=, /sw.js, and other /api/* bypass the SW', async () => {
   const h = createSwHarness(async () => new Response('ok', { status: 200 }));
   assert.equal(await h.dispatchFetch({ url: 'https://remote.stand.test/?nfsw=0', mode: 'navigate' }), null);
+  assert.equal(await h.dispatchFetch({ url: 'https://remote.stand.test/?ticket=t123', mode: 'navigate' }), null);
   assert.equal(await h.dispatchFetch({ url: 'https://remote.stand.test/sw.js' }), null);
   assert.equal(await h.dispatchFetch({ url: 'https://remote.stand.test/api/chat/search?q=1' }), null);
 });
@@ -202,10 +203,12 @@ test('P3 version consistency: index hash change purges unhashed JS caches so nex
   assert.ok(networkHits.includes('/extra-root.js'), 'root JS must be fetched from network after index change');
 });
 
-test('portal boot fix: ?ticket= and cross-device ?device= bypass stale SWR and never emit INDEX_UPDATED', async () => {
+test('portal boot fix: ?ticket= navigations are never intercepted by the SW; cross-device ?device= bypasses stale SWR', async () => {
   let currentHtml = '<html>device-a</html>';
+  const fetched = [];
   const h = createSwHarness(async (reqOrUrl) => {
     const u = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+    fetched.push(u);
     const parsed = new URL(u, 'https://remote.stand.test');
     if (parsed.pathname === '/') {
       return new Response(currentHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
@@ -217,11 +220,16 @@ test('portal boot fix: ?ticket= and cross-device ?device= bypass stale SWR and n
   const rA = await h.dispatchFetch({ url: 'https://remote.stand.test/?device=devA', mode: 'navigate' });
   assert.equal(await rA.text(), '<html>device-a</html>');
 
-  // 2. Navigate with ?ticket=... to devB -> must go network-first and return fresh HTML immediately
-  currentHtml = '<html>device-b-ticket</html>';
+  // 2. #5177: a ?ticket= navigation is the one-shot server redemption (303 + Set-Cookie).
+  //    The SW must leave it entirely to the browser's own navigation stack: responding via
+  //    the SW's fetch(event.request) hands Safari an opaqueredirect (redirect:"manual")
+  //    which Safari retries against the original URL — the retry lands on 403 "Ticket
+  //    rejected" because the first hit already burned the ticket. So: no respondWith at all.
+  fetched.length = 0;
   h.postedToClients.length = 0;
   const rTicket = await h.dispatchFetch({ url: 'https://remote.stand.test/?ticket=t123&device=devB', mode: 'navigate' });
-  assert.equal(await rTicket.text(), '<html>device-b-ticket</html>');
+  assert.equal(rTicket, null, 'ticket navigation must bypass the SW (respondWith never called)');
+  assert.equal(fetched.length, 0, 'the SW must not issue any fetch for a ticket navigation');
   assert.equal(h.postedToClients.some((m) => m.type === 'INDEX_UPDATED'), false, 'ticket nav must not post INDEX_UPDATED');
 
   // 3. Navigate to devC without ?ticket= when cached device is devB -> must go network-first

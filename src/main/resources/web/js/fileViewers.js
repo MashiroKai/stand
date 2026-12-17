@@ -44,6 +44,10 @@ import epubViewer from './viewers/epub.js';
 import mobiViewer from './viewers/mobi.js';
 import videoViewer from './viewers/video.js';
 import largeTextViewer from './viewers/largeText.js';
+import hexViewer from './viewers/hex.js';
+// M1（插件系统 SPEC §3）：Canvas 插件查看器宿主（srcdoc 沙箱 iframe + Host RPC）。
+// 静态边单向（本文件 → pluginViewerHost；宿主的回落腿用动态 import 回本文件，静态图无环）。
+import { renderPluginViewer } from './pluginViewerHost.js';
 
 const registry = new Map();  // itemType → viewer protocol object
 
@@ -56,6 +60,7 @@ function ensureBuiltIns() {
     markdownViewer, yamlViewer, htmlViewer, browserTakeoverViewer, browserWatchViewer, cuWatchViewer,
     imageViewer, pdfViewer, docxViewer, xlsxViewer, pptxViewer, epubViewer, mobiViewer,
     videoViewer,
+    hexViewer,
   ]) {
     // The built-in viewer modules predate the ViewerProtocol typedef and
     // destructure ctx fields with locally-required shapes — cast at this
@@ -253,6 +258,31 @@ export async function renderFile(pane, ctx) {
       return;
     }
   }
+  // ── M1 plugin viewer path (SPEC §3.2) ──────────────────────────────────
+  // Explicit `plugin:<plugin>/<id>` itemType (server-side detection), or a
+  // trusted enabled plugin viewer claiming the extension (priority over the
+  // built-in viewer unless "open with builtin" is remembered). Text-stream
+  // descriptors keep the built-in largeText reader; remote pointer files keep
+  // the built-in path in M1.
+  if (!(stream && stream.kind === 'text')) {
+    let pluginHandled = false;
+    try {
+      pluginHandled = await renderPluginViewer(pane, ctx, {
+        itemType: resolvedType,
+        fileName: ctx.fileName || ctx.remotePath || ctx.absPath || '',
+      });
+    } catch (err) {
+      console.warn('Plugin viewer path error:', err);
+      pluginHandled = false;
+      disposeViewer(pane);
+    }
+    if (pluginHandled) {
+      try { dismissProgressPane(pane); } catch { /* no-op */ }
+      try { observeBottomClearance(pane); } catch { /* no-op */ }
+      return;
+    }
+  }
+
   const isMonacoTiered = viewer === codeViewer || viewer === jsonViewer || viewer === csvViewer;
   if (isMonacoTiered) {
     ctx = /** @type {import('./utils.js').ViewerContext} */ ({
@@ -291,4 +321,43 @@ export async function renderFile(pane, ctx) {
   } catch (err) {
     console.warn('Bottom clearance unavailable:', err);
   }
+}
+
+/**
+ * Built-in fallback renderer (plugin system SPEC §3.8 / Q10), used when a
+ * plugin viewer fails or is disabled: built-in viewer by extension → text
+ * reader (text content present) → hex preview (binary) → download card (via
+ * the hex viewer's own failure path). Single entry owned by this module's
+ * registry; pluginViewerHost calls it through a dynamic import.
+ * @param {HTMLElement} pane
+ * @param {import('./utils.js').ViewerContext} ctx
+ */
+export async function renderBuiltinFallback(pane, ctx) {
+  ensureBuiltIns();
+  disposeViewer(pane);
+  dismissCanvasNoticeKind('viewer-error', pane);
+  dismissCanvasNoticeKind('viewer-fallback', pane);
+  pane.classList.remove('canvas-viewer-safe-top', 'canvas-viewer-safe-bottom', 'scrollable', 'takeover-viewer');
+  pane.style.backgroundColor = '';
+  const fileName = ctx.fileName || ctx.remotePath || ctx.absPath || '';
+  const hasText = typeof ctx.content === 'string' && ctx.content.length > 0;
+  let type = itemTypeForFileName(fileName);
+  if (!type) type = hasText ? 'text' : 'hex';
+  const viewer = registry.get(type) || (hasText ? textReaderViewer : hexViewer);
+  try {
+    const withDispose = /** @type {any} */ (viewer);
+    if (typeof withDispose.dispose === 'function') {
+      /** @type {any} */ (pane)[DISPOSE_SLOT] = () => withDispose.dispose(pane);
+    }
+    await viewer.render(pane, ctx);
+  } catch (err) {
+    console.warn('Fallback viewer error:', err);
+    renderViewerError(pane, ctx, err);
+  }
+  try {
+    dismissProgressPane(pane);
+  } catch { /* no-op */ }
+  try {
+    observeBottomClearance(pane);
+  } catch { /* no-op */ }
 }

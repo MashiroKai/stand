@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "vcd-viewer",
+  "version": "0.1.0",
+  "kind": ["canvas"],
+  "engines": { "stand": ">=2026.12.0" },
+  "description": "Example Canvas viewer plugin: renders Value Change Dump (.vcd) digital waveforms from the current file in a sandboxed plugin viewer (no network, read-only).",
+  "author": { "name": "Stand" },
+  "license": "MIT",
+  "extensions": { "org.nebflow/viewers": "viewers.json" }
+}

@@ -151,10 +151,10 @@ body.mobile-layer .mobile-page[data-page="messages"].is-archive-view .mobile-pag
 }
 
 .fm-deleted-restore {
+  /* 定位钩子：造型/六态/双端尺寸全部由 UI Kit 次级按钮（.ui-btn.ui-btn-secondary）
+     单源供给；本规则只保留行内落位，禁再写 padding/font-size 等造型覆盖。 */
   flex-shrink: 0;
   margin-left: auto;
-  padding: 4px 10px;
-  font-size: var(--ds-fs-meta, 12px);
 }
 
 .fm-deleted-empty {

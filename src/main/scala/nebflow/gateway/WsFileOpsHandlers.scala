@@ -360,7 +360,11 @@ private[gateway] object WsFileOpsHandlers:
         )
         fileSize <- IO.blocking(os.size(basePath))
         readExt = filePath.split('.').lastOption.getOrElse("").toLowerCase
-        readIsBinary = nebflow.core.workspace.FileTypeRegistry.detect(readExt).binary
+        // M1（插件系统 SPEC §3.2/§3.10）：受信插件 viewer 优先（未知扩展如 .vcd/.gds
+        // 由插件声明决定 itemType = plugin:<plugin>/<id> 与 binary 字节路径），未命中
+        // 回落冻结的 FileTypeRegistry 内置表。
+        readEntry <- nebflow.core.plugin.PluginRegistry.detectItem(readExt)
+        readIsBinary = readEntry.binary
         // 流式态（卡 §三.3，`readFile` 腿同判）：文本件 > 阈值即不读字节。
         // 改前这里对所有件无条件读（二进制读到的 content 在帧里被丢弃），
         // 现在二进制与流式态都跳过读取。
@@ -382,10 +386,8 @@ private[gateway] object WsFileOpsHandlers:
                 .readWholeThrough(basePath, nebflow.core.tools.FileOpenCache.Fingerprint(fileSize, readMtimeMs))
               r.content
             }
-      yield (content, basePath.toString, fileSize, readMtimeMs, readIsStream))
-        .flatMap { case (content, absPath, fileSize, mtimeMs, isStream) =>
-          val ext = filePath.split('.').lastOption.getOrElse("").toLowerCase
-          val entry = nebflow.core.workspace.FileTypeRegistry.detect(ext)
+      yield (content, basePath.toString, fileSize, readMtimeMs, readIsStream, readEntry))
+        .flatMap { case (content, absPath, fileSize, mtimeMs, isStream, entry) =>
           val itemType = entry.itemType
           val isBinary = entry.binary
           if isBinary then
@@ -498,7 +500,8 @@ private[gateway] object WsFileOpsHandlers:
       cached: Boolean
     ): io.circe.Json =
       val ext = remotePath.split('.').lastOption.getOrElse("").toLowerCase
-      val entry = nebflow.core.workspace.FileTypeRegistry.detect(ext)
+      // 远端帧为同步投影：用注册表缓存快照的 M1 判定（不触发扫描；冷缓存回落内置表）。
+      val entry = nebflow.core.plugin.PluginRegistry.detectItemCached(ext)
       val fileName = remotePath.replaceAll("""[/\\]""", "/").split("/").lastOption.getOrElse(remotePath)
       val base = JsonObject(
         "type" -> "fileContent".asJson,
@@ -775,7 +778,8 @@ private[gateway] object WsFileOpsHandlers:
         // 文本腿维持 100MB（[[TextStreamSearch.MaxPopReadFileBytes]]）——文本 content
         // 会进 WS 帧/整件缓存，闸不可上移；二进制腿不读字节，解除无资源代价。
         popExt = popFilePath.split('.').lastOption.getOrElse("").toLowerCase
-        popIsBinary = nebflow.core.workspace.FileTypeRegistry.detect(popExt).binary
+        popEntry <- nebflow.core.plugin.PluginRegistry.detectItem(popExt)
+        popIsBinary = popEntry.binary
         popGateBytes = TextStreamSearch.popReadGateLimit(popIsBinary)
         _ <- IO.raiseWhen(fileSize > popGateBytes)(
           new RuntimeException(
@@ -802,10 +806,8 @@ private[gateway] object WsFileOpsHandlers:
                 .readWholeThrough(basePath, nebflow.core.tools.FileOpenCache.Fingerprint(fileSize, popMtimeMs))
                 .content
             }
-      yield (content, basePath.toString, fileSize, popFilePath, popMtimeMs, popIsStream))
-        .flatMap { case (content, absPath, fileSize, origPath, mtimeMs, isStream) =>
-          val ext = popFilePath.split('.').lastOption.getOrElse("").toLowerCase
-          val entry = nebflow.core.workspace.FileTypeRegistry.detect(ext)
+      yield (content, basePath.toString, fileSize, popFilePath, popMtimeMs, popIsStream, popEntry))
+        .flatMap { case (content, absPath, fileSize, origPath, mtimeMs, isStream, entry) =>
           val itemType = entry.itemType
           val isBinary = entry.binary
           if isBinary then

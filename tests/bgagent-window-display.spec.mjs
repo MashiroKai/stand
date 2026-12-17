@@ -358,12 +358,14 @@ const setScroll = (page, where) => page.evaluate((w) => {
     `max=${latency.max} median=${latency.median}`);
   ok('W4 10 条样本齐', deltas.length === 10, `n=${deltas.length}`);
 
-  // 帧间隔与 DOM 工作量：本实现（合并调度）vs 对照（同一枚 renderFlipText，逐事件直写、
-  // 不合并 —— 即「有这两个读数但不做帧合并」的形态）。
+  // 帧间隔与 DOM 工作量：本实现（合并调度 + 增量翻转字）vs 对照（旧版整块重建
+  // renderFlipText，逐事件直写、不合并 —— 即「有这两个读数但不做帧合并」的形态）。
   // 口径说明：改前状态条**根本没有** token/diff 两个读数（readings.before.json 里
   // 只有「空闲/思考/未配置模型」三颗胶囊），所以「改前帧间隔」不存在可测对象；对照臂
-  // 因此取「同样的 DOM 工作、但每个事件落地一次」，两条臂的 paint 工作完全同源，
-  // 只差合并与否 —— 变异记录数（mutation records）是合并比的直接证据。
+  // 因此取「同样的 DOM 工作、但每个事件落地一次」。2026-12-17 起 renderFlipText 本身
+  // 改为增量就地更新（未变早退 + 只改变化字符），若对照臂仍调用现版 renderFlipText，
+  // 测到的是就地优化的收益而非帧合并的收益；因此对照臂固定使用改前的整块重建算法
+  // （naiveFlip），两条臂保持同源数据流，只差合并与否 —— 变异记录数是合并比的直接证据。
   const frames = await page.evaluate(async () => {
     const s = (await import('/js/state.js')).default;
     const dc = await import('/js/delegateCard.js');
@@ -407,12 +409,38 @@ const setScroll = (page, where) => page.evaluate((w) => {
       }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
-    // B) 对照：逐事件直写（同一枚翻转字渲染，事件到就打一次 ⇒ 不合并）
+    // B) 对照：逐事件直写 + 整块重建翻转字（改前算法，事件到就打一次 ⇒ 不合并）
+    const naiveFlip = (targetEl, nextText, prevText, dir) => {
+      targetEl.textContent = '';
+      const shouldFlip = Boolean(prevText && prevText !== nextText);
+      if (!shouldFlip) {
+        targetEl.textContent = nextText;
+        return;
+      }
+      const offset = nextText.length - prevText.length;
+      for (let i = 0; i < nextText.length; i++) {
+        const ch = nextText[i];
+        if (ch === ' ') {
+          targetEl.appendChild(document.createTextNode(' '));
+          continue;
+        }
+        const span = document.createElement('span');
+        span.className = 'nf-dc-flip-char';
+        span.textContent = ch;
+        const prevIdx = i - offset;
+        const prevCh = prevIdx >= 0 && prevIdx < prevText.length ? prevText[prevIdx] : '';
+        if (prevCh !== ch && /[0-9.]/.test(ch)) {
+          span.dataset.prev = prevCh || ' ';
+          span.classList.add(dir === 'down' ? 'is-flipping-down' : 'is-flipping-up');
+        }
+        targetEl.appendChild(span);
+      }
+    };
     let prev = tokEl.textContent;
     const direct = await measure(async () => {
       for (let i = 0; i < 200; i++) {
         const text = `${dc.formatCompactTokens(59000 + i * 49)} tok`;
-        dc.renderFlipText(tokEl, text, prev, 'up');
+        naiveFlip(tokEl, text, prev, 'up');
         prev = text;
         if (i % 4 === 3) await new Promise((r) => requestAnimationFrame(r));
       }
