@@ -902,15 +902,14 @@ test('FCC-SCN-010 the Agent and each conversation keep their own draft, attachme
     expect(await flowOf(page).innerText()).not.toContain('lin message');
     await fieldOf(page).fill('draft for B');
 
-    // Back to A: its draft, and only its own messages; every opening lands at the bottom
-    // (author ruling 2026-12-16 01:17 — a reopened conversation starts at the newest message).
+    // Back to A: its draft, only its own messages, and its saved reading position
+    // (author ruling 2026-12-17 22:10 — a reopened message-page conversation returns to where
+    // it was last left; only conversations without a saved position land at the bottom).
     await page.locator('#fm-conversations .fm-conv-row[data-conversation-id="c-lin"]').click();
     await expect(flowOf(page)).toContainText('lin message');
     await expect(fieldOf(page)).toHaveValue('draft for A');
-    await expect.poll(() => page.evaluate(() => {
-      const f = document.querySelector('#fm-chat-overlay .fm-flow');
-      return f.scrollHeight - f.clientHeight - f.scrollTop;
-    })).toBeLessThanOrEqual(2);
+    await expect.poll(() => flowTop(page)).toBeGreaterThan(aBefore - 3);
+    await expect.poll(() => flowTop(page)).toBeLessThan(aBefore + 3);
     expect(await flowOf(page).innerText()).not.toContain('wang message');
 
     // B kept its own draft too.

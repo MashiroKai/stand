@@ -96,6 +96,16 @@ const HOST_PROBE = `(() => {
     bottom: Math.round(parseFloat(pcs.paddingBottom) || 0),
     left: Math.round(parseFloat(pcs.paddingLeft) || 0),
   };
+  // Plugin iframe bottom also reserves mobile dock band (same max() as
+  // mobileLayer scroll surfaces); keep the raw .cv-safe-pad bottom for hex.
+  const safeBaseBottom = safe.bottom;
+  const p2 = document.createElement('div');
+  p2.className = 'canvas-viewer-safe-top cv-safe-pad';
+  p2.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;overflow:hidden;margin:0;border:0;';
+  p2.style.paddingBottom = 'max(var(--cv-safe-bottom), var(--mobile-scroll-end, 0px))';
+  pane.appendChild(p2);
+  safe.bottom = Math.round(parseFloat(getComputedStyle(p2).paddingBottom) || 0);
+  p2.remove();
   probe.remove();
   const floats = [];
   const selTop = ['#canvas-title', '#canvas-head-close', '#deck-fab', '.canvas-ref-back', '.mf-cv-close', '.mf-cv-stack', '.mf-cv-star', '.mf-strip', '.mf-strip-chip'];
@@ -119,6 +129,7 @@ const HOST_PROBE = `(() => {
     mobile: document.body.classList.contains('mobile-layer'),
     pane: paneBox,
     safe,
+    safeBaseBottom,
     floats,
     floatsBottom,
     paneClass: pane.className,
@@ -292,8 +303,8 @@ for (const combo of COMBOS) {
     JSON.stringify({ hexBar: h.hexBar, hexDump: h.hexDump, pane: h.pane, safe: h.safe }));
   ok(`[${combo.tag}] V2 hex 外壳 .cv-safe-pad 四边 = --cv-safe-*`,
     !!h.hexPad && Math.abs(h.hexPad.t - h.safe.top) <= 1 && Math.abs(h.hexPad.r - h.safe.right) <= 1
-    && Math.abs(h.hexPad.b - h.safe.bottom) <= 1 && Math.abs(h.hexPad.l - h.safe.left) <= 1,
-    JSON.stringify({ hexPad: h.hexPad, safe: h.safe }));
+    && Math.abs(h.hexPad.b - h.safeBaseBottom) <= 1 && Math.abs(h.hexPad.l - h.safe.left) <= 1,
+    JSON.stringify({ hexPad: h.hexPad, safeBaseBottom: h.safeBaseBottom, safe: h.safe }));
   ok(`[${combo.tag}] V2 hex 与顶栏浮层零交叠`, hexHitsTop.length === 0, JSON.stringify({ hits: hexHitsTop, floats: h.floats }));
   ok(`[${combo.tag}] V2 hex 与底部浮钮带零交叠`, hexHitsBottom.length === 0, JSON.stringify({ hits: hexHitsBottom, floatsBottom: h.floatsBottom }));
   await page.screenshot({ path: join(SHOTS, `hex-${combo.tag}.png`), animations: 'disabled' });
