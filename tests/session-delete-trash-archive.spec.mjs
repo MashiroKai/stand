@@ -96,6 +96,13 @@ function createTestServer() {
       updatedAt: now - 20 * 24 * 60 * 60 * 1000,
     },
   ];
+  // #5260: knobs for the deleted-list loading / failure states.
+  let deletedFail = false;
+  let deletedDelayMs = 0;
+  const controls = {
+    setDeletedFail(v) { deletedFail = Boolean(v); },
+    setDeletedDelay(v) { deletedDelayMs = Number(v) || 0; },
+  };
 
   const jsonRes = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -126,6 +133,8 @@ function createTestServer() {
       return jsonRes(res, 200, { sessions: activeSessions, activeId: 'main-1' });
     }
     if (path === '/api/sessions/deleted' && req.method === 'GET') {
+      if (deletedDelayMs > 0) await new Promise((r) => setTimeout(r, deletedDelayMs));
+      if (deletedFail) return jsonRes(res, 500, { error: 'deleted list failed' });
       return jsonRes(res, 200, { sessions: deletedSessions, ttlMs: TTL_MS, ttlDays: 7 });
     }
     const restoreMatch = path.match(/^\/api\/sessions\/([^/]+)\/restore$/);
@@ -187,7 +196,7 @@ function createTestServer() {
     res.end(readFileSync(filePath));
   });
 
-  return { server, calls };
+  return { server, calls, controls };
 }
 
 function buildWsInitScript() {
@@ -217,12 +226,19 @@ function buildWsInitScript() {
         setTimeout(() => {
           this.readyState = 1;
           this.onopen?.({ type: 'open' });
-          this._emit({ type: 'serverConfig', version: '2026.12.17-e2e', deviceId: 'dev-e2e' });
+          // Same device id as /api/neblink/status below: a mismatched self id
+          // makes deviceScope's epoch guard drop the in-flight status reply
+          // (race: loggedIn stays false -> login empty state).
+          this._emit({ type: 'serverConfig', version: '2026.12.17-e2e', deviceId: 'self-1' });
           this._emit({
             type: 'configData',
-            config: { llm: { providers: {} }, features: { friends: true, bot: true } },
+            // configText is a JSON string on the wire (main.js JSON.parse(msg.config)).
+            config: JSON.stringify({ llm: { providers: {} }, features: { friends: true, bot: true } }),
+            configured: true,
           });
           this._emit({ type: 'sessionList', sessions: SESSIONS, activeId: 'main-1', folders: [] });
+          // Boot handshake for the spec: handlers (configData -> initMessages) have run.
+          window.__e2eWsReady = true;
         }, 15);
       }
       _emit(msg) { this.onmessage?.({ data: JSON.stringify(msg) }); }
@@ -288,106 +304,115 @@ async function assertArchiveHeaderStandard(page, label) {
   return m;
 }
 
-async function measureRestoreButton(page) {
-  return page.evaluate(() => {
-    const btn = document.querySelector('.fm-deleted-row .fm-deleted-restore');
-    const row = btn?.closest('.fm-deleted-row');
-    if (!btn || !row) return null;
-    const cs = getComputedStyle(btn);
-    const br = btn.getBoundingClientRect();
-    const rr = row.getBoundingClientRect();
-    const meta = row.querySelector('.fm-row-meta')?.getBoundingClientRect() || null;
-    // Reference = canonical UI Kit secondary button in the same a11y tree/theme.
-    const probe = document.createElement('button');
-    probe.type = 'button';
-    probe.className = 'ui-btn ui-btn-secondary';
-    probe.style.cssText = 'position:absolute;left:-9999px;top:-9999px;visibility:hidden';
-    document.body.appendChild(probe);
-    const pcs = getComputedStyle(probe);
-    const canonical = {
-      borderRadius: pcs.borderRadius,
-      padding: pcs.padding,
-      fontSize: pcs.fontSize,
-      minHeight: pcs.minHeight,
-      display: pcs.display,
-      boxShadow: pcs.boxShadow,
-    };
-    probe.remove();
+// #5260: deleted rows reuse the archived-row skeleton; restore lives only in the
+// shared action surface (swipe panel / context menu), never as an inline key.
+async function measureDeletedRow(page, sessionId) {
+  return page.evaluate((sid) => {
+    const row = document.querySelector(`#fm-conversations .fm-deleted-row[data-session-id="${sid}"]`);
+    if (!row) return null;
+    const content = row.querySelector('.conv-swipe-content');
+    const actions = row.querySelector('.conv-swipe-actions');
+    const name = row.querySelector('.bot-conv-name, .fm-row-name');
+    const sub = row.querySelector('.bot-conv-sub, .fm-row-sub');
+    const avatar = row.querySelector('.fm-avatar-40');
+    const archived = document.querySelector('#fm-conversations .fm-conv-row[data-archived="1"]');
+    const cs = getComputedStyle(row);
+    const actionBtns = [...(actions?.querySelectorAll('button') || [])];
     return {
-      className: btn.className,
-      type: btn.type,
-      text: (btn.textContent || '').trim(),
-      rect: { x: +br.x.toFixed(1), y: +br.y.toFixed(1), right: +br.right.toFixed(1), w: +br.width.toFixed(1), h: +br.height.toFixed(1) },
-      row: { x: +rr.x.toFixed(1), right: +rr.right.toFixed(1), scrollW: row.scrollWidth, clientW: row.clientWidth },
-      metaRight: meta ? +meta.right.toFixed(1) : null,
-      borderRadius: cs.borderRadius,
-      padding: cs.padding,
-      fontSize: cs.fontSize,
-      minHeight: cs.minHeight,
-      display: cs.display,
-      boxShadow: cs.boxShadow,
-      canonical,
+      className: row.className,
+      category: row.dataset.category,
+      archivedFlag: row.dataset.archived,
+      tabindex: row.getAttribute('tabindex'),
+      role: row.getAttribute('role'),
+      name: (name?.textContent || '').trim(),
+      nameClass: name?.className || '',
+      sub: (sub?.textContent || '').trim(),
+      subClass: sub?.className || '',
+      hasAvatar: Boolean(avatar),
+      contentButtons: content ? content.querySelectorAll('button').length : -1,
+      inlineKeys: row.querySelectorAll('.fm-deleted-restore, .conv-swipe-content .ui-btn, .conv-swipe-content button').length,
+      actionBtns: actionBtns.map((b) => ({
+        action: b.dataset.swipeAction || '',
+        text: (b.textContent || '').trim(),
+        hidden: b.hidden,
+      })),
+      cursor: cs.cursor,
+      contentText: (content?.textContent || ''),
+      actionsText: (actions?.textContent || ''),
+      rowScrollW: row.scrollWidth,
+      rowClientW: row.clientWidth,
+      inContent: Boolean(content && content.contains(name) && content.contains(sub) && content.contains(avatar)),
+      archivedClasses: archived ? archived.className : '',
+      archivedHasAvatar: Boolean(archived?.querySelector('.fm-avatar-40')),
+      archivedHasName: Boolean(archived?.querySelector('.bot-conv-name')),
+      archivedHasSub: Boolean(archived?.querySelector('.bot-conv-sub')),
     };
-  });
+  }, sessionId);
 }
 
-async function assertRestoreButtonStandard(page, label) {
-  const m = await measureRestoreButton(page);
+async function assertDeletedRowUnified(page, sessionId, label) {
+  const m = await measureDeletedRow(page, sessionId);
   const detail = JSON.stringify(m);
   const classes = new Set(String(m?.className || '').split(/\s+/).filter(Boolean));
-  ok(`${label}: restore button uses UI Kit secondary button classes`,
-    Boolean(m) && classes.has('ui-btn') && classes.has('ui-btn-secondary') && !classes.has('glass-control'), detail);
-  ok(`${label}: restore button matches standard secondary geometry/tokens`,
+  const archivedComparable = !m?.archivedClasses
+    || ((m.archivedClasses || '').includes('bot-conv-row')
+      && m.archivedHasAvatar && m.archivedHasName && m.archivedHasSub);
+  ok(`${label}: deleted row reuses the archived row skeleton`,
     Boolean(m)
-      && m.borderRadius === m.canonical.borderRadius
-      && m.padding === m.canonical.padding
-      && m.fontSize === m.canonical.fontSize
-      && m.minHeight === m.canonical.minHeight
-      && m.display === m.canonical.display
-      && m.boxShadow === m.canonical.boxShadow
-      && m.rect.h + 0.5 >= parseFloat(m.minHeight)
-      && parseFloat(m.borderRadius) >= 999 - 0.5,
+      && ['fm-row', 'fm-conv-row', 'bot-conv-row', 'conv-swipe-item', 'fm-deleted-row'].every((c) => classes.has(c))
+      && m.category === 'deleted' && m.archivedFlag === '0'
+      && m.role === 'option' && m.tabindex === '0'
+      && m.hasAvatar && m.inContent
+      && (m.nameClass || '').includes('bot-conv-name')
+      && (m.subClass || '').includes('bot-conv-sub')
+      && archivedComparable,
     detail);
-  ok(`${label}: restore button stays inside the deleted row without overflow`,
+  ok(`${label}: deleted row has no inline restore key`,
+    Boolean(m) && m.contentButtons === 0 && m.inlineKeys === 0, detail);
+  ok(`${label}: deleted row action set is restore only (no delete / permanent-delete / clear / hide)`,
     Boolean(m)
-      && m.row.scrollW <= m.row.clientW + 1
-      && m.rect.right <= m.row.right + 0.5
-      && m.rect.x >= m.row.x - 0.5
-      && m.metaRight !== null && m.metaRight <= m.rect.x + 0.5,
+      && m.actionBtns.length === 1
+      && m.actionBtns[0].action === 'restore'
+      && m.actionBtns[0].text === '恢复'
+      && !/彻底删除|永久删除|清空/.test(m.actionsText)
+      && !/彻底删除|永久删除|清空/.test(m.contentText),
     detail);
+  ok(`${label}: deleted row is not clickable (default cursor)`,
+    Boolean(m) && m.cursor === 'default', detail);
   return m;
 }
 
-async function assertRestoreButtonSurvivesLongTitle(page, label) {
+async function assertDeletedRowLongTitle(page, label) {
   const m = await page.evaluate(() => {
-    const row = document.querySelector('.fm-deleted-row');
-    const name = row?.querySelector('.fm-row-name');
-    const btn = row?.querySelector('.fm-deleted-restore');
-    const meta = row?.querySelector('.fm-row-meta');
-    if (!row || !name || !btn || !meta) return null;
+    const row = document.querySelector('#fm-conversations .fm-deleted-row');
+    const name = row?.querySelector('.bot-conv-name, .fm-row-name');
+    if (!row || !name) return null;
     const prev = name.textContent;
     name.textContent = '这是一个很长的已删除会话标题'.repeat(6) + '_https://example.com/a/very/long/path/without/spaces';
-    const rr = row.getBoundingClientRect();
-    const br = btn.getBoundingClientRect();
-    const mr = meta.getBoundingClientRect();
     const out = {
       rowScrollW: row.scrollWidth,
       rowClientW: row.clientWidth,
-      btnRight: +br.right.toFixed(1),
-      rowRight: +rr.right.toFixed(1),
-      btnLeft: +br.left.toFixed(1),
-      metaRight: +mr.right.toFixed(1),
+      contentScrollW: row.querySelector('.conv-swipe-content')?.scrollWidth ?? 0,
     };
     name.textContent = prev;
     return out;
   });
-  ok(`${label}: long deleted title does not overflow the row or push the restore button out`,
-    Boolean(m)
-      && m.rowScrollW <= m.rowClientW + 1
-      && m.btnRight <= m.rowRight + 0.5
-      && m.metaRight <= m.btnLeft + 0.5,
-    JSON.stringify(m));
+  ok(`${label}: long deleted title does not overflow the row or push actions out`,
+    Boolean(m) && m.rowScrollW <= m.rowClientW + 1, JSON.stringify(m));
   return m;
+}
+
+async function swipeRowLeft(page, locator) {
+  const box = await locator.boundingBox();
+  ok('swipe target has a bounding box', Boolean(box));
+  const startX = box.x + box.width - 24;
+  const endX = box.x + 80;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(startX, y);
+  await page.mouse.down();
+  await page.mouse.move((startX + endX) / 2, y, { steps: 6 });
+  await page.mouse.move(endX, y, { steps: 6 });
+  await page.mouse.up();
 }
 
 async function openArchiveView(page, { mobile = false } = {}) {
@@ -410,7 +435,7 @@ async function openArchiveView(page, { mobile = false } = {}) {
 }
 
 async function main() {
-  const { server, calls } = createTestServer();
+  const { server, calls, controls } = createTestServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}/`;
@@ -429,6 +454,7 @@ async function main() {
     page.on('pageerror', (e) => console.error('[pageerror]', e.message));
     page.on('console', (m) => { if (m.type() === 'error') console.error('[console.error]', m.text()); });
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__e2eWsReady === true, null, { timeout: 8000 });
     await page.locator('#messages-btn').click();
     await page.locator('#fm-conversations .fm-conv-row').first().waitFor({ state: 'visible', timeout: 8000 });
     await settle(page, 500);
@@ -455,19 +481,31 @@ async function main() {
     const deletedRows = await page.locator('#fm-conversations .fm-deleted-row').evaluateAll((els) =>
       els.map((el) => ({
         id: el.dataset.sessionId,
-        name: el.querySelector('.fm-row-name')?.textContent?.trim() || '',
-        sub: el.querySelector('.fm-row-sub')?.textContent?.trim() || '',
-        btn: el.querySelector('.fm-deleted-restore')?.textContent?.trim() || '',
+        category: el.dataset.category,
+        name: el.querySelector('.bot-conv-name')?.textContent?.trim() || '',
+        sub: el.querySelector('.bot-conv-sub')?.textContent?.trim() || '',
+        inlineButtons: el.querySelectorAll('.conv-swipe-content button').length,
+        actions: [...el.querySelectorAll('.conv-swipe-actions button')].map((b) => ({
+          action: b.dataset.swipeAction || '',
+          text: (b.textContent || '').trim(),
+        })),
       }))
     );
     ok('deleted section lists both deleted sessions', deletedRows.length === 2
+      && deletedRows.every((r) => r.category === 'deleted')
       && deletedRows.some((r) => r.id === 'del-temp-1' && r.name === '旧临时会话')
       && deletedRows.some((r) => r.id === 'del-bot-1' && r.name === '旧 Bot 会话'), JSON.stringify(deletedRows));
+    ok('deleted rows stay ordered by deletion time (newest first)',
+      deletedRows[0]?.id === 'del-temp-1' && deletedRows[1]?.id === 'del-bot-1',
+      JSON.stringify(deletedRows.map((r) => r.id)));
     const tempRow = deletedRows.find((r) => r.id === 'del-temp-1');
     const botRow = deletedRows.find((r) => r.id === 'del-bot-1');
     ok('deleted row shows days remaining', /^剩余 \d+ 天$/.test(tempRow.sub), tempRow.sub);
     ok('deleted row shows hours remaining near expiry', /^剩余 \d+ 小时$/.test(botRow.sub), botRow.sub);
-    ok('deleted row has restore button 恢复', deletedRows.every((r) => r.btn === '恢复'), JSON.stringify(deletedRows.map((r) => r.btn)));
+    ok('deleted rows expose restore only through the action surface (no inline key)',
+      deletedRows.every((r) => r.inlineButtons === 0
+        && r.actions.length === 1 && r.actions[0].action === 'restore' && r.actions[0].text === '恢复'),
+      JSON.stringify(deletedRows));
 
     const orderOk = await page.evaluate(() => {
       const box = document.getElementById('fm-conversations');
@@ -479,14 +517,91 @@ async function main() {
     });
     ok('deleted section sits at the bottom below archived rows', orderOk);
 
-    // #5189: restore button must reuse the standard UI Kit secondary button
-    // (class / geometry / tokens), not a bespoke glass-control box button.
-    await assertRestoreButtonStandard(page, 'desktop restore button');
-    await assertRestoreButtonSurvivesLongTitle(page, 'desktop restore button');
+    // #5260 acceptance guards: no permanent-delete / clear entry anywhere in the
+    // deleted section; no inline restore key on any deleted row.
+    const sectionGuard = await page.evaluate(() => {
+      const sec = document.querySelector('.fm-deleted-section');
+      const txt = sec?.textContent || '';
+      return {
+        hasPermanentOrClear: /彻底删除|永久删除|清空/.test(txt),
+        inlineKeys: sec?.querySelectorAll('.conv-swipe-content button, .fm-deleted-restore, .conv-swipe-content .ui-btn').length ?? -1,
+        actionBtns: [...(sec?.querySelectorAll('.conv-swipe-actions button') || [])].length,
+      };
+    });
+    ok('deleted section offers no permanent-delete or clear entry, and no inline restore key',
+      !sectionGuard.hasPermanentOrClear && sectionGuard.inlineKeys === 0
+      && sectionGuard.actionBtns === deletedRows.length,
+      JSON.stringify(sectionGuard));
+
+    await assertDeletedRowUnified(page, 'del-temp-1', 'desktop deleted row');
+    await assertDeletedRowUnified(page, 'del-bot-1', 'desktop deleted row');
+    await assertDeletedRowLongTitle(page, 'desktop deleted row');
     await page.screenshot({ path: resolve(EVIDENCE_DIR, 'after.png') });
 
-    // Restore del-temp-1
-    await page.locator('.fm-deleted-row[data-session-id="del-temp-1"] .fm-deleted-restore').click();
+    // #5260: deleted row click must not open the session (it stays in archive view).
+    await page.locator('#fm-conversations .fm-deleted-row[data-session-id="del-temp-1"] .bot-conv-name').click();
+    await settle(page, 250);
+    ok('clicking a deleted row does not open the session',
+      await page.evaluate(() => document.querySelector('#panel-messages')?.classList.contains('is-archive-view') === true));
+
+    // #5260: keyboard reachability — Enter/Space on the focused deleted row
+    // opens the action panel and focuses the only action (restore); Escape closes
+    // the panel and returns focus to the row.
+    const kbRow = page.locator('#fm-conversations .fm-deleted-row[data-session-id="del-bot-1"]');
+    await kbRow.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('.fm-deleted-row[data-session-id="del-bot-1"]');
+      const a = document.activeElement;
+      return Boolean(row?.classList.contains('is-open') && a?.matches('[data-swipe-action="restore"]') && row.contains(a));
+    }, null, { timeout: 3000 });
+    const kbOpen = await page.evaluate(() => {
+      const row = document.querySelector('.fm-deleted-row[data-session-id="del-bot-1"]');
+      const btn = row?.querySelector('[data-swipe-action="restore"]');
+      return {
+        open: row?.classList.contains('is-open'),
+        activeAction: document.activeElement?.dataset?.swipeAction || '',
+        activeText: (document.activeElement?.textContent || '').trim(),
+        btnVisible: btn ? getComputedStyle(btn).visibility !== 'hidden' : false,
+        actionCount: row?.querySelectorAll('.conv-swipe-actions button').length ?? -1,
+      };
+    });
+    ok('keyboard Enter opens deleted row action panel and focuses the only action (restore)',
+      kbOpen.open && kbOpen.activeAction === 'restore' && kbOpen.activeText === '恢复'
+      && kbOpen.btnVisible && kbOpen.actionCount === 1, JSON.stringify(kbOpen));
+    await page.keyboard.press('Escape');
+    const kbClosed = await page.evaluate(() => {
+      const row = document.querySelector('.fm-deleted-row[data-session-id="del-bot-1"]');
+      return { open: row?.classList.contains('is-open'), focusOnRow: document.activeElement === row };
+    });
+    ok('keyboard Escape closes the action panel and returns focus to the row',
+      kbClosed.open === false && kbClosed.focusOnRow === true, JSON.stringify(kbClosed));
+    await page.keyboard.press(' ');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('.fm-deleted-row[data-session-id="del-bot-1"]');
+      const a = document.activeElement;
+      return Boolean(row?.classList.contains('is-open') && a?.matches('[data-swipe-action="restore"]') && row.contains(a));
+    }, null, { timeout: 3000 });
+    ok('keyboard Space also opens deleted row action panel', true);
+    await page.keyboard.press('Escape');
+
+    // Desktop right-click menu on a deleted row: restore only.
+    await page.locator('#fm-conversations .fm-deleted-row[data-session-id="del-temp-1"]').click({ button: 'right' });
+    const ctxMenu = page.locator('.fm-context-menu').last();
+    await ctxMenu.waitFor({ state: 'visible', timeout: 3000 });
+    const menuInfo = await ctxMenu.evaluate((el) => ({
+      items: [...el.querySelectorAll('button')].map((b) => (b.textContent || '').trim()),
+      separators: el.querySelectorAll('.fm-context-menu-sep').length,
+      danger: el.querySelectorAll('button.danger').length,
+    }));
+    ok('desktop right-click menu on deleted row contains only restore',
+      menuInfo.items.length === 1 && menuInfo.items[0] === '恢复'
+      && menuInfo.separators === 0 && menuInfo.danger === 0,
+      JSON.stringify(menuInfo));
+    await page.screenshot({ path: resolve(EVIDENCE_DIR, 'after-desktop-context-menu.png') });
+
+    // Restore del-temp-1 via the context-menu action
+    await ctxMenu.locator('button', { hasText: '恢复' }).click();
     await page.waitForFunction(() => !document.querySelector('.fm-deleted-row[data-session-id="del-temp-1"]'), null, { timeout: 5000 });
     await settle(page, 400);
     ok('restore POST hit the API', calls.restore.includes('del-temp-1'), JSON.stringify(calls.restore));
@@ -527,28 +642,65 @@ async function main() {
     ok('bot delete used DELETE /api/sessions/:id (not clear-history)',
       calls.delete.some((c) => c.sid === 'bot-sess-b1') && calls.clearHistory.length === 0,
       JSON.stringify({ delete: calls.delete, clearHistory: calls.clearHistory }));
+    await assertDeletedRowUnified(page, 'bot-sess-b1', 'newly soft-deleted bot row');
+    ok('newly soft-deleted bot row is grouped in the deleted section at the bottom',
+      await page.evaluate(() => {
+        const box = document.getElementById('fm-conversations');
+        const section = box.querySelector('.fm-deleted-section');
+        const row = section?.querySelector('.fm-deleted-row[data-session-id="bot-sess-b1"]');
+        return Boolean(row && box.lastElementChild === section);
+      }));
+
+    // #5260: keyboard path all the way — focus row, Enter opens panel, Enter on
+    // the focused restore button triggers the same restore as archived rows.
+    const kbId = 'del-bot-1';
+    const restoreCallsBeforeKb = calls.restore.length;
+    await page.locator(`#fm-conversations .fm-deleted-row[data-session-id="${kbId}"]`).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((sid) => {
+      const row = document.querySelector(`.fm-deleted-row[data-session-id="${sid}"]`);
+      const a = document.activeElement;
+      return Boolean(row?.classList.contains('is-open') && a?.matches('[data-swipe-action="restore"]') && row.contains(a));
+    }, kbId, { timeout: 3000 });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((sid) => !document.querySelector(`.fm-deleted-row[data-session-id="${sid}"]`), kbId, { timeout: 5000 });
+    await settle(page, 400);
+    ok('keyboard Enter on the focused restore action restores the deleted session',
+      calls.restore.length === restoreCallsBeforeKb + 1 && calls.restore[calls.restore.length - 1] === kbId,
+      JSON.stringify(calls.restore));
+    await page.locator('.fm-archive-back-btn').click();
+    await settle(page, 500);
+    ok('keyboard-restored session is back in the normal list',
+      await page.locator(`#fm-conversations .fm-conv-row[data-session-id="${kbId}"]`).count() === 1);
 
     // English locale
     await page.evaluate(async () => {
       const m = await import('/js/i18n.js');
       m.setLocale('en');
     });
-    await page.locator('.fm-archive-back-btn').click();
     await settle(page, 300);
     await page.locator('[data-bot-fab="messages-archive"] button').click();
     await page.locator('.fm-deleted-section').waitFor({ state: 'visible', timeout: 5000 });
     await settle(page, 600);
     const enHeader = (await page.locator('.fm-deleted-header').textContent() || '').trim();
-    const enSub = (await page.locator('.fm-deleted-row .fm-row-sub').first().textContent() || '').trim();
-    const enBtn = (await page.locator('.fm-deleted-restore').first().textContent() || '').trim();
+    const enSub = (await page.locator('.fm-deleted-row .bot-conv-sub').first().textContent() || '').trim();
+    const enBtn = (await page.locator('.fm-deleted-row .conv-swipe-actions [data-swipe-action="restore"]').first().textContent() || '').trim();
     ok('English locale renders Recently Deleted section', enHeader === 'Recently Deleted' && /^\d+ (days|hours) left$/.test(enSub) && enBtn === 'Restore',
       JSON.stringify({ enHeader, enSub, enBtn }));
+    await page.locator('#fm-conversations .fm-deleted-row').first().click({ button: 'right' });
+    const enMenu = page.locator('.fm-context-menu').last();
+    await enMenu.waitFor({ state: 'visible', timeout: 3000 });
+    const enMenuItems = (await enMenu.locator('button').allTextContents()).map((s) => s.trim());
+    ok('English locale deleted row menu contains only Restore', enMenuItems.length === 1 && enMenuItems[0] === 'Restore',
+      JSON.stringify(enMenuItems));
     await page.screenshot({ path: resolve(EVIDENCE_DIR, 'after-en.png') });
+    await page.keyboard.press('Escape');
+    await settle(page, 200);
 
     await ctx.close();
 
-    // #5189: mobile (390px) restore button must match the same standard button
-    // geometry and stay inside the deleted row (mobile layer + light theme).
+    // #5260: mobile (390px) — deleted rows reuse the same skeleton, swipe left
+    // reveals a single restore button with no blank slot, and restore works.
     const mctx = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 1,
@@ -560,11 +712,128 @@ async function main() {
     const mpage = await mctx.newPage();
     mpage.on('pageerror', (e) => console.error('[mobile pageerror]', e.message));
     await mpage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await mpage.waitForFunction(() => window.__e2eWsReady === true, null, { timeout: 8000 });
     await openArchiveView(mpage, { mobile: true });
-    await assertRestoreButtonStandard(mpage, 'mobile restore button');
-    await assertRestoreButtonSurvivesLongTitle(mpage, 'mobile restore button');
+    const mobileRows = await mpage.locator('.fm-deleted-row').count();
+    ok('mobile archive lists deleted rows', mobileRows >= 2, `count=${mobileRows}`);
+    await assertDeletedRowUnified(mpage, 'del-temp-1', 'mobile deleted row');
+    await assertDeletedRowLongTitle(mpage, 'mobile deleted row');
     await mpage.screenshot({ path: resolve(EVIDENCE_DIR, 'after-mobile.png') });
+
+    const mobRow = mpage.locator('#fm-conversations .fm-deleted-row[data-session-id="del-temp-1"]');
+    await swipeRowLeft(mpage, mobRow);
+    await mpage.waitForFunction(() => {
+      const row = document.querySelector('.fm-deleted-row[data-session-id="del-temp-1"]');
+      return Boolean(row?.classList.contains('is-open'));
+    }, null, { timeout: 3000 });
+    const swipeState = await mpage.evaluate(() => {
+      const row = document.querySelector('.fm-deleted-row[data-session-id="del-temp-1"]');
+      const actions = row.querySelector('.conv-swipe-actions');
+      const btns = [...actions.querySelectorAll('button')];
+      const ar = actions.getBoundingClientRect();
+      const br = btns[0]?.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      return {
+        open: row.classList.contains('is-open'),
+        btnCount: btns.length,
+        action: btns[0]?.dataset.swipeAction || '',
+        text: (btns[0]?.textContent || '').trim(),
+        actionsW: +ar.width.toFixed(1),
+        btnW: br ? +br.width.toFixed(1) : 0,
+        btnVisible: btns[0] ? getComputedStyle(btns[0]).visibility !== 'hidden' : false,
+        btnRight: br ? +br.right.toFixed(1) : 0,
+        rowRight: +rr.right.toFixed(1),
+      };
+    });
+    ok('mobile swipe reveals a single restore button with no blank slot',
+      swipeState.open && swipeState.btnCount === 1 && swipeState.action === 'restore' && swipeState.text === '恢复'
+      && swipeState.btnVisible && swipeState.btnW > 0
+      && Math.abs(swipeState.actionsW - swipeState.btnW) <= 1
+      && swipeState.btnRight <= swipeState.rowRight + 0.5,
+      JSON.stringify(swipeState));
+    await mpage.screenshot({ path: resolve(EVIDENCE_DIR, 'after-mobile-swipe.png') });
+
+    const restoreCallsBeforeMobile = calls.restore.length;
+    await mobRow.locator('[data-swipe-action="restore"]').click();
+    await mpage.waitForFunction(() => !document.querySelector('.fm-deleted-row[data-session-id="del-temp-1"]'), null, { timeout: 5000 });
+    await settle(mpage, 400);
+    ok('mobile swipe restore POST hit the API',
+      calls.restore.length === restoreCallsBeforeMobile + 1
+      && calls.restore[calls.restore.length - 1] === 'del-temp-1',
+      JSON.stringify(calls.restore));
+    await mpage.locator('.fm-archive-header .fm-archive-back-btn').click();
+    await settle(mpage, 500);
+    ok('mobile restored session is back in the normal list',
+      await mpage.locator('#fm-conversations .fm-conv-row[data-session-id="del-temp-1"]').count() === 1);
+    await mpage.screenshot({ path: resolve(EVIDENCE_DIR, 'after-mobile-restored.png') });
     await mctx.close();
+
+    // #5260: deleted section loading / failure states (no silent failure, retry works).
+    const ectx = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1,
+      colorScheme: 'dark',
+    });
+    await ectx.addInitScript(buildWsInitScript());
+    const epage = await ectx.newPage();
+    epage.on('pageerror', (e) => console.error('[error-state pageerror]', e.message));
+    await epage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await epage.waitForFunction(() => window.__e2eWsReady === true, null, { timeout: 8000 });
+    await epage.locator('#messages-btn').click();
+    await epage.locator('#fm-conversations .fm-conv-row').first().waitFor({ state: 'visible', timeout: 8000 });
+    await settle(epage, 400);
+    controls.setDeletedDelay(600);
+    controls.setDeletedFail(true);
+    await epage.locator('[data-bot-fab="messages-archive"] button').click();
+    await epage.locator('.fm-deleted-loading').waitFor({ state: 'visible', timeout: 1500 });
+    const loadingState = await epage.evaluate(() => {
+      const sec = document.querySelector('.fm-deleted-section');
+      return {
+        hasLoading: Boolean(sec?.querySelector('.fm-deleted-loading[data-deleted-loading="1"]')),
+        hasSpinner: Boolean(sec?.querySelector('.fm-list-spinner')),
+        text: (sec?.querySelector('.fm-list-loading-text')?.textContent || '').trim(),
+        rows: sec?.querySelectorAll('.fm-deleted-row').length ?? -1,
+      };
+    });
+    ok('deleted section shows the archive panel loading state while fetching',
+      loadingState.hasLoading && loadingState.hasSpinner && loadingState.text === '加载中…' && loadingState.rows === 0,
+      JSON.stringify(loadingState));
+    await epage.locator('.fm-deleted-error').waitFor({ state: 'visible', timeout: 4000 });
+    const errorState = await epage.evaluate(() => {
+      const sec = document.querySelector('.fm-deleted-section');
+      const retry = sec?.querySelector('.fm-deleted-retry');
+      return {
+        hasError: Boolean(sec?.querySelector('.fm-deleted-error[data-deleted-error="1"]')),
+        text: (sec?.querySelector('.fm-list-error-text')?.textContent || '').trim(),
+        retryClass: retry?.className || '',
+        retryText: (retry?.textContent || '').trim(),
+        loadingGone: !sec?.querySelector('.fm-list-loading'),
+        rows: sec?.querySelectorAll('.fm-deleted-row').length ?? -1,
+      };
+    });
+    const errClasses = new Set(String(errorState.retryClass || '').split(/\s+/).filter(Boolean));
+    ok('deleted section shows a failure state with a standard retry button instead of failing silently',
+      errorState.hasError && errorState.text === '会话列表加载失败' && errorState.loadingGone
+      && errorState.rows === 0 && errorState.retryText === '重试'
+      && errClasses.has('ui-btn') && errClasses.has('ui-btn-secondary'),
+      JSON.stringify(errorState));
+    await epage.screenshot({ path: resolve(EVIDENCE_DIR, 'after-deleted-error.png') });
+    controls.setDeletedFail(false);
+    controls.setDeletedDelay(0);
+    await epage.locator('.fm-deleted-retry').click();
+    await epage.waitForFunction(() => document.querySelectorAll('.fm-deleted-section .fm-deleted-row').length >= 1, null, { timeout: 5000 });
+    await settle(epage, 300);
+    const recovered = await epage.evaluate(() => ({
+      errorGone: !document.querySelector('.fm-deleted-error'),
+      loadingGone: !document.querySelector('.fm-deleted-loading'),
+      rows: document.querySelectorAll('.fm-deleted-row').length,
+      inlineKeys: document.querySelectorAll('.fm-deleted-section .conv-swipe-content button').length,
+    }));
+    ok('retrying recovers the deleted section back to unified rows',
+      recovered.errorGone && recovered.loadingGone && recovered.rows >= 1 && recovered.inlineKeys === 0,
+      JSON.stringify(recovered));
+    await epage.screenshot({ path: resolve(EVIDENCE_DIR, 'after-deleted-recovered.png') });
+    await ectx.close();
 
     console.log(`ALL CHECKS PASSED (${checks} assertions)`);
   } finally {
