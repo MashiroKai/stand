@@ -20,8 +20,8 @@ import scala.jdk.CollectionConverters.*
  */
 class TransportLogSpec extends FunSuite:
 
-  private val presenceLog = NebflowLogger.forName("nebflow.neblink.presence")
-  private val syncLog = NebflowLogger.forName("nebflow.neblink.session-sync")
+  private val presenceLog = NebflowLogger.forName("stand.neblink.presence")
+  private val syncLog = NebflowLogger.forName("stand.neblink.session-sync")
 
   override def beforeEach(context: BeforeEach): Unit =
     TransportLog.resetForTest()
@@ -50,7 +50,7 @@ class TransportLogSpec extends FunSuite:
   test("aggregate（缺省）：1000 次调用 → 恰好一条 ×1000 摘要，逐条行零条"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Aggregate))
     var pendingBeforeFlush = -1L
-    val events = capture("nebflow.neblink.presence") {
+    val events = capture("stand.neblink.presence") {
       (1 to 1000).foreach(_ => TransportLog.presenceSendData(presenceLog, "6a64d249-iso", "agent-session", true))
       pendingBeforeFlush = TransportLog.pendingCounts("presence")
       TransportLog.flushNow()
@@ -70,7 +70,7 @@ class TransportLogSpec extends FunSuite:
 
   test("aggregate：session-sync 摘要带会话数/状态分布/目标均值/载荷均值"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Aggregate))
-    val events = capture("nebflow.neblink.session-sync") {
+    val events = capture("stand.neblink.session-sync") {
       (1 to 30).foreach(i => TransportLog.sessionSyncPush(syncLog, "delegate-alpha", "running", 1000L + i, 800, 2))
       (1 to 20).foreach(i => TransportLog.sessionSyncPush(syncLog, "subagent-beta", "completed", 1000L + i, 400, 0))
       TransportLog.flushNow()
@@ -88,7 +88,7 @@ class TransportLogSpec extends FunSuite:
 
   test("aggregate：空窗不产行（零流量 ⇒ 零日志）"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Aggregate))
-    val events = capture("nebflow.neblink.presence") {
+    val events = capture("stand.neblink.presence") {
       TransportLog.flushNow()
     }
     assertEquals(events.size, 0, s"空窗必须零行，实际: ${events.map(_.getMessage)}")
@@ -97,7 +97,7 @@ class TransportLogSpec extends FunSuite:
 
   test("per-line（回切开关）：逐条 INFO，行文与降噪前逐字节相同"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.PerLine))
-    val events = capture("nebflow.neblink.presence") {
+    val events = capture("stand.neblink.presence") {
       TransportLog.presenceSendData(presenceLog, "40742cd4-kai", "agent-session", false)
       TransportLog.presenceSendData(presenceLog, "40742cd4-kai", "agent-session", false)
       TransportLog.presenceSendData(presenceLog, "40742cd4-kai", "agent-identity", true)
@@ -109,24 +109,24 @@ class TransportLogSpec extends FunSuite:
     // 降噪前生产日志的原行文（stand.log 逐字对齐）——只差 ANSI 前缀，FILE 编码器已剥色
     assertEquals(
       info.head,
-      "\u001B[36mINFO \u001B[0m nebflow.neblink.presence - " +
+      "\u001B[36mINFO \u001B[0m stand.neblink.presence - " +
         "presence sendData: device=40742cd4-kai channel=agent-session connectionsHasKey=false"
     )
     assertEquals(
       info(2),
-      "\u001B[36mINFO \u001B[0m nebflow.neblink.presence - " +
+      "\u001B[36mINFO \u001B[0m stand.neblink.presence - " +
         "presence sendData: device=40742cd4-kai channel=agent-identity connectionsHasKey=true"
     )
 
   test("per-line：session-sync 行文与降噪前逐字节相同"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.PerLine))
-    val events = capture("nebflow.neblink.session-sync") {
+    val events = capture("stand.neblink.session-sync") {
       TransportLog.sessionSyncPush(syncLog, "delegate-nebflow-cb580112", "running", 1762228800123L, 812, 1)
     }
     assertEquals(
       messages(events, Level.INFO),
       List(
-        "\u001B[36mINFO \u001B[0m nebflow.neblink.session-sync - " +
+        "\u001B[36mINFO \u001B[0m stand.neblink.session-sync - " +
           "session-sync push: session=delegate-nebflow-cb580112 status=running " +
           "updatedAt=1762228800123 bytes=812 targets=1"
       )
@@ -136,7 +136,7 @@ class TransportLogSpec extends FunSuite:
 
   test("debug（保留形态）：逐条 DEBUG，INFO 面零行"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Debug))
-    val events = capture("nebflow.neblink.presence") {
+    val events = capture("stand.neblink.presence") {
       (1 to 5).foreach(_ => TransportLog.presenceSendData(presenceLog, "dev-x", "agent-session", true))
     }
     assertEquals(messages(events, Level.INFO).size, 0)
@@ -150,7 +150,7 @@ class TransportLogSpec extends FunSuite:
 
   test("aggregate：多设备多通道混合连接态 —— 分布读数不丢"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Aggregate))
-    val events = capture("nebflow.neblink.presence") {
+    val events = capture("stand.neblink.presence") {
       (1 to 10).foreach(_ => TransportLog.presenceSendData(presenceLog, "dev-a", "agent-session", true))
       (1 to 5).foreach(_ => TransportLog.presenceSendData(presenceLog, "dev-b", "agent-session", false))
       (1 to 2).foreach(_ => TransportLog.presenceSendData(presenceLog, "dev-b", "agent-identity", false))
@@ -164,7 +164,7 @@ class TransportLogSpec extends FunSuite:
 
   test("aggregate：基数帽生效（故障期键数爆炸不撑爆内存，超出并入 (+other)）"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Aggregate))
-    val events = capture("nebflow.neblink.presence") {
+    val events = capture("stand.neblink.presence") {
       (1 to (TransportLog.MaxDistinctKeys + 100)).foreach(i =>
         TransportLog.presenceSendData(presenceLog, s"dev-$i", "agent-session", true)
       )
@@ -176,7 +176,7 @@ class TransportLogSpec extends FunSuite:
 
   test("gate 只产 INFO 摘要，绝不把失败面降级/提升（WARN/ERROR 零行）"):
     TransportLog.setModeForTest(Some(TransportLog.Mode.Aggregate))
-    val events = capture("nebflow.neblink.session-sync") {
+    val events = capture("stand.neblink.session-sync") {
       (1 to 50).foreach(_ => TransportLog.sessionSyncPush(syncLog, "s-1", "failed", 1L, 100, 0))
       TransportLog.flushNow()
     }

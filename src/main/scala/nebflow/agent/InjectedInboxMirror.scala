@@ -56,7 +56,7 @@ import nebflow.shared.{NebflowLogger, UiMessage}
  */
 object InjectedInboxMirror:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.mirror")
+  private val logger = NebflowLogger.forName("stand.agent.mirror")
 
   /** 镜像开关的 system property 名（变异/演练面；见 [[enabled]]）。 */
   val SwitchProp: String = "nebflow.subinbox.mirror"

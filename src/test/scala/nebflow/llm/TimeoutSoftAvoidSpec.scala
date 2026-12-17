@@ -206,7 +206,7 @@ class TimeoutSoftAvoidSpec extends CatsEffectSuite:
             messages = List(Message(MessageRole.User, Left("hi"))),
             sessionId = "softavoid-e2e",
             agentId = "softavoid-spec-agent",
-            agentModel = Some(AgentModelConfig(preferred = Some("a/m1"), fallbacks = Nil)) // 链深恒 1（fallback 废除）
+            agentModel = Some(AgentModelConfig(preferred = Some("a/m1"))) // 链深恒 1（fallback 废除）
           )
           // fallback 废除批申报：唯一候选超时软回避 ⇒ 静默等待恢复面（全灭闸，预算
           // ProbeIntervalSec=120s）——8s 有界上界取终局；哨兵以 Left 捕获（不使 IO 失败）。

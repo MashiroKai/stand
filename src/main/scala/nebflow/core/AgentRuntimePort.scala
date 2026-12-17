@@ -377,7 +377,7 @@ trait SubAgentTaskStorePort:
           case None => java.util.UUID.randomUUID().toString
       }
       .flatMap { runId =>
-        beginRun(task, runId, task.rootSessionId.getOrElse(task.parentSessionId), task.executor.getOrElse("nebflow"))
+        beginRun(task, runId, task.rootSessionId.getOrElse(task.parentSessionId), task.executor.getOrElse(nebflow.core.executor.ExecutorRegistry.DefaultId))
           .flatMap(_.fold(reason => IO.raiseError(new IllegalStateException(reason)), _ => IO.unit))
       }
 

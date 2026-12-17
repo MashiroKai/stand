@@ -24,7 +24,7 @@ import java.nio.file.Files
  * ═══════════════════════════════════════════════════════════════════════════ */
 final class AskNoteStoreSpec extends munit.FunSuite:
 
-  private val logger = NebflowLogger.forName("nebflow.ask.notes.spec")
+  private val logger = NebflowLogger.forName("stand.ask.notes.spec")
   private val Sid = "ask-1a2b3c4d"
   private val OtherSid = "ask-ffff0000"
 

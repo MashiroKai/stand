@@ -54,7 +54,7 @@ object ConfigSnapshot:
    * 该形态现可被 Config.loadServiceConfig 正常解码（llm 缺省），恢复仅兜底真
    * 损坏文件。
    */
-  private val logger = nebflow.shared.NebflowLogger.forName("nebflow.config")
+  private val logger = nebflow.shared.NebflowLogger.forName("stand.config")
 
   private[service] final case class SnapshotRestoreResult(
     restored: Boolean,

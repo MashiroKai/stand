@@ -81,7 +81,7 @@ class ScheduleRestrictionChainSpec extends CatsEffectSuite:
       )
     )
     // 链深恒 1：fallbacks 数组退役 ⇒ 链 = preferred 单根
-    val chain = AgentModelConfig(preferred = Some("zhipu/glm"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("zhipu/glm"))
     mkRegistry(cfg, ThuInsideWindow).flatMap(_.getCandidatesForAgent(Some(chain))).map { cs =>
       val r = refs(cs)
       assertEquals(r, Nil, s"窗内唯一候选必须被剔除（空链；终局报错单点在 LlmInterface）；实际链 = $r")
@@ -99,7 +99,7 @@ class ScheduleRestrictionChainSpec extends CatsEffectSuite:
       "kimi" -> providerWith(List(ModelConfig("kimi-for-coding")), windows = List(Window14to18)),
       "cmdcode" -> providerWith(List(ModelConfig("deepseek-flash")))
     )
-    val chain = AgentModelConfig(preferred = Some("zhipu/glm"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("zhipu/glm"))
     for
       plain <- mkRegistry(NebflowServiceConfig(llm = ServiceLlmConfig(providers = baseModels)), ThuOutsideWindow)
         .flatMap(_.getCandidatesForAgent(Some(chain)))
@@ -121,7 +121,7 @@ class ScheduleRestrictionChainSpec extends CatsEffectSuite:
         )
       )
     )
-    val chain = AgentModelConfig(preferred = Some("kimi/a"), fallbacks = Nil)
+    val chain = AgentModelConfig(preferred = Some("kimi/a"))
     mkRegistry(cfg, ThuInsideWindow).flatMap(_.getCandidatesForAgent(Some(chain))).map { cs =>
       assertEquals(refs(cs), Nil, "provider 级窗口下 kimi/a（唯一候选）必须被剔除")
     }
@@ -142,9 +142,9 @@ class ScheduleRestrictionChainSpec extends CatsEffectSuite:
     )
     for
       hit <- mkRegistry(cfg, ThuInsideWindow)
-        .flatMap(_.getCandidatesForAgent(Some(AgentModelConfig(preferred = Some("kimi/hit"), fallbacks = Nil))))
+        .flatMap(_.getCandidatesForAgent(Some(AgentModelConfig(preferred = Some("kimi/hit")))))
       free <- mkRegistry(cfg, ThuInsideWindow)
-        .flatMap(_.getCandidatesForAgent(Some(AgentModelConfig(preferred = Some("kimi/free"), fallbacks = Nil))))
+        .flatMap(_.getCandidatesForAgent(Some(AgentModelConfig(preferred = Some("kimi/free")))))
     yield
       assertEquals(refs(hit), Nil, "模型级窗口剔掉受限的 kimi/hit（唯一候选）")
       assertEquals(refs(free), List("kimi/free"), "同 provider 未受限模型照常在链（模型级粒度判据保留）")
@@ -166,7 +166,7 @@ class ScheduleRestrictionChainSpec extends CatsEffectSuite:
         )
       )
     )
-    val chain = AgentModelConfig(preferred = Some("zhipu/glm"), fallbacks = List("kimi/kimi"))
+    val chain = AgentModelConfig(preferred = Some("zhipu/glm"))
     mkRegistry(cfg, ThuInsideWindow).flatMap(_.getCandidatesForAgent(Some(chain))).map { cs =>
       assertEquals(refs(cs), Nil, s"全受限必须给空链（不得静默回退到受限模型）；实际 = ${refs(cs)}")
     }

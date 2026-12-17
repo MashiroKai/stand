@@ -174,6 +174,7 @@ object UsageAggCache:
       .toSet
 
   private val SubagentLegacyAgents: Set[String] = Set(
+    "stand",
     "nebflow",
     "kernel",
     "node",

@@ -138,7 +138,7 @@ class VisionWireCaptureSpec extends CatsEffectSuite:
       ),
       sessionId = "vision-wire-spec",
       agentId = "vision-wire-spec-agent",
-      agentModel = Some(AgentModelConfig(preferred = Some("v/m1"), fallbacks = Nil))
+      agentModel = Some(AgentModelConfig(preferred = Some("v/m1")))
     )
 
   /**
@@ -202,7 +202,7 @@ class VisionWireCaptureSpec extends CatsEffectSuite:
       root / Branding.configFileName,
       """{"llm":{"providers":{"p":{"baseUrl":"http://127.0.0.1:1","apiKey":"fixture","protocol":"openai","models":[{"id":"legacy","contextWindow":8192}]}}}}"""
     )
-    val log = org.slf4j.LoggerFactory.getLogger("nebflow.llm").asInstanceOf[ch.qos.logback.classic.Logger]
+    val log = org.slf4j.LoggerFactory.getLogger("stand.llm").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]()
     appender.start(); log.addAppender(appender)
     val cfg = NebflowServiceConfig(llm =
@@ -254,7 +254,7 @@ class VisionWireCaptureSpec extends CatsEffectSuite:
 
   test("delegate session model overrides category on the actual request") {
     import scala.jdk.CollectionConverters.*
-    val log = org.slf4j.LoggerFactory.getLogger("nebflow.llm").asInstanceOf[ch.qos.logback.classic.Logger]
+    val log = org.slf4j.LoggerFactory.getLogger("stand.llm").asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]()
     appender.start()
     log.addAppender(appender)
@@ -378,7 +378,7 @@ class VisionWireCaptureSpec extends CatsEffectSuite:
               val req = imageRequest.copy(
                 messages = List(Message(MessageRole.User, Left("hi"))),
                 thinking = Some(ThinkingConfig.toLlmJson(ThinkingConfig(effort = Some(ThinkingEffort.High)))),
-                agentModel = Some(AgentModelConfig(preferred = Some(s"v/$model"), fallbacks = Nil))
+                agentModel = Some(AgentModelConfig(preferred = Some(s"v/$model")))
               )
               (handle.sendStream(req).compile.drain *> handle.send(req).void).guarantee(release)
             }

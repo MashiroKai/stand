@@ -68,7 +68,7 @@ class HealthMonitorGuardPersistenceSpec extends CatsEffectSuite:
             models = List(ModelConfig(id = "model-b"))
           )
         ),
-        fallback = Some(AgentModelConfig(preferred = Some("prov-a/model-a"), fallbacks = Nil))
+        fallback = Some(AgentModelConfig(preferred = Some("prov-a/model-a")))
       )
     )
     new ProviderRegistry(Ref.unsafe[IO, NebflowServiceConfig](cfg), null)

@@ -765,7 +765,7 @@ Git safety:
       val missing = nebflow.core.secrets.SecretInjection.unresolved(entries, env)
       if missing.nonEmpty then
         NebflowLogger
-          .forName("nebflow.secrets")
+          .forName("stand.secrets")
           .warn(s"allowlisted secrets did not resolve (absent / unreadable / oversized): ${missing.mkString(", ")}")
       env
     } ++ sessionEnv
@@ -1182,7 +1182,7 @@ Git safety:
     // artifacts while an un-killable timeout ran). Log the start too (same
     // "nebflow.handlers" logger as the completion line so the pair greps
     // together), and keep a once-a-minute running log from the bridge below.
-    val handlersLogger = NebflowLogger.forName("nebflow.handlers")
+    val handlersLogger = NebflowLogger.forName("stand.handlers")
     val agentName = ctx.agentDef.map(_.name).getOrElse("-")
     val sessionLabel = ctx.sessionName.getOrElse("-")
     val logCtx = handlersLogger.ctxPrefix(agentName, sessionLabel)
@@ -1442,7 +1442,7 @@ Git safety:
     ctx: ToolContext,
     checkInterval: FiniteDuration = 30.seconds
   ): IO[Fiber[IO, Throwable, Unit]] =
-    val handlersLogger = NebflowLogger.forName("nebflow.handlers")
+    val handlersLogger = NebflowLogger.forName("stand.handlers")
     val agentName = ctx.agentDef.map(_.name).getOrElse("-")
     val sessionLabel = ctx.sessionName.getOrElse("-")
     val logCtx = handlersLogger.ctxPrefix(agentName, sessionLabel)

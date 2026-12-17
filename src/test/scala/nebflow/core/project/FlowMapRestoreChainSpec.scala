@@ -90,7 +90,7 @@ class FlowMapRestoreChainSpec extends CatsEffectSuite:
     }.void
 
   private def batchFileOf(ws: os.Path, batchId: String): os.Path =
-    ws / ".nebflow" / FlowMapStore.ArchiveDirName / s"$batchId.json"
+    ws / ".stand" / FlowMapStore.ArchiveDirName / s"$batchId.json"
 
   private def batchFileNodeIds(ws: os.Path, batchId: String): Either[String, Set[String]] =
     val f = batchFileOf(ws, batchId)
@@ -248,7 +248,7 @@ class FlowMapRestoreChainSpec extends CatsEffectSuite:
 
   test("R⑥ 审计: chain-restored 事件（顶层 chainId + k=v summary），DocIndexConsumer 可解析") {
     val ws = os.temp.dir(prefix = "nb-restore-r6-", deleteOnExit = false)
-    val eventsFile = ws / ".nebflow" / FlowMapEventLog.FileName
+    val eventsFile = ws / ".stand" / FlowMapEventLog.FileName
     for
       store <- FlowMapStore.open("restore-r6", ws.toString)
       _ <- seedArchivedChain(store)

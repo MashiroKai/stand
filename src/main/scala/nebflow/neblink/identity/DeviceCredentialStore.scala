@@ -203,7 +203,7 @@ object DeviceCredential:
     yield DeviceCredential(serverUrl, networkId, deviceId, deviceToken, logto.filter(_.hasContent))
   }
 
-  private val log = NebflowLogger.forName("nebflow.neblink.devicecred")
+  private val log = NebflowLogger.forName("stand.neblink.devicecred")
 
   /**
    * 「旧文件仍带被停写字段」的**一次**告警闩（作者口径「必要时一次 WARN」：

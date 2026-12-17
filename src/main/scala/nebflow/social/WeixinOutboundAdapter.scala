@@ -72,7 +72,7 @@ import scala.concurrent.duration.*
  */
 object WeixinOutboundAdapter:
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-outbound")
+  private val logger = NebflowLogger.forName("stand.social.weixin-outbound")
 
   /**
    * The reply-flush HTTP read timeout. Arithmetic (design §0.4): the

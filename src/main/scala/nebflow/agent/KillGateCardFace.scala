@@ -28,7 +28,7 @@ import nebflow.shared.killgate.KillPermit
 final class KillGateCardFace(hub: () => Option[nebflow.actor.ActorRef[InteractionHubCommand]])
     extends KillGate.CardFace:
 
-  private val logger = NebflowLogger.forName("nebflow.killgate.card")
+  private val logger = NebflowLogger.forName("stand.killgate.card")
 
   def escalate(
     suspect: KillGate.Suspect,

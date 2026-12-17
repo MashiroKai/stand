@@ -48,7 +48,7 @@ object ProjectMemory:
    * PathUtil.dataRoot) 同规）。
    */
   def path(workspace: String): os.Path =
-    os.Path(workspace, PathUtil.dataRoot) / ".nebflow" / FileName
+    os.Path(workspace, PathUtil.dataRoot) / ".stand" / FileName
 
   /**
    * 读（read-fresh，无缓存——注入点频度为每次分发器 spawn/每节点启动一次，

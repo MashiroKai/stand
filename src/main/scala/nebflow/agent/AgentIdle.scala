@@ -96,7 +96,7 @@ private[agent] object AgentIdle:
         nebflow.core.mail.CompletionDebtStore.checkAcceptance(owner, recipient, event).flatMap {
           case nebflow.core.mail.CompletionDebtStore.Acceptance.Conflict =>
             NebflowLogger
-              .forName("nebflow.agent.idle")
+              .forName("stand.agent.idle")
               .error(s"conflicting/untrusted terminal '$owner' withheld; completion debt retained")
           case nebflow.core.mail.CompletionDebtStore.Acceptance.Duplicate =>
             // 跨代结算验收批（#2178）：验收账已有同 (owner, generation) 同内容行 =
@@ -112,7 +112,7 @@ private[agent] object AgentIdle:
                   .flatMap { settled =>
                     IO.whenA(!settled)(
                       NebflowLogger
-                        .forName("nebflow.agent.idle")
+                        .forName("stand.agent.idle")
                         .info(s"duplicate terminal '$owner' replayed against non-matching debt; debt retained")
                     )
                   }
@@ -139,7 +139,7 @@ private[agent] object AgentIdle:
                           .flatMap { accepted =>
                             IO.whenA(!accepted)(
                               NebflowLogger
-                                .forName("nebflow.agent.idle")
+                                .forName("stand.agent.idle")
                                 .error(s"completion debt ack mismatch for '$owner'; debt retained")
                             )
                           }
@@ -147,7 +147,7 @@ private[agent] object AgentIdle:
                   case Right(None) => IO.unit
                   case _ =>
                     NebflowLogger
-                      .forName("nebflow.agent.idle")
+                      .forName("stand.agent.idle")
                       .error(s"completion debt for '$owner' is missing, corrupt, or conflicts; receipt remains unacked")
                 }
               case None => IO.unit
@@ -157,7 +157,7 @@ private[agent] object AgentIdle:
     debtAck *> nebflow.core.delegate.DelegateDeliveryReceipts
       .ackEvent(event)
       .handleErrorWith(e =>
-        NebflowLogger.forName("nebflow.agent.idle").warn(s"delegate delivery ack failed: ${e.getMessage}")
+        NebflowLogger.forName("stand.agent.idle").warn(s"delegate delivery ack failed: ${e.getMessage}")
       )
   end ackDelegateDelivery
 
@@ -297,7 +297,7 @@ private[agent] object AgentIdle:
             if depth == 0 && parentRef.isEmpty && dedupedState.messages.isEmpty then
               LanguageDetector.detect(text) match
                 case Some(lang) =>
-                  NebflowLogger.forName("nebflow.agent").info(s"Auto-detected language: $lang")
+                  NebflowLogger.forName("stand.agent").info(s"Auto-detected language: $lang")
                   dedupedState.withLanguage(Some(lang))
                 case None => dedupedState
             else dedupedState
@@ -451,7 +451,7 @@ private[agent] object AgentIdle:
                       reason
                     )
                     NebflowLogger
-                      .forName("nebflow.agent.idle")
+                      .forName("stand.agent.idle")
                       .warn(
                         s"${InputLanding.DuplicateEvent} session=${stateWithFlush.sessionId.getOrElse("-")} $reason"
                       )
@@ -1313,7 +1313,7 @@ private[agent] object AgentIdle:
                         reason
                       )
                       NebflowLogger
-                        .forName("nebflow.agent.idle")
+                        .forName("stand.agent.idle")
                         .warn(
                           s"${InputLanding.DuplicateEvent} session=${state.sessionId.getOrElse("-")} $reason"
                         )

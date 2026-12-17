@@ -181,7 +181,7 @@ class MaxTokensRequestFaceSpec extends CatsEffectSuite:
         sessionId = "maxcfg-face-spec",
         agentId = "maxcfg-face-spec",
         thinking = thinking,
-        agentModel = Some(AgentModelConfig(preferred = Some("p/m1"), fallbacks = Nil))
+        agentModel = Some(AgentModelConfig(preferred = Some("p/m1")))
       )
       out <-
         if stream then handle.sendStream(req).compile.toList.attempt.map(_.map(_.size))

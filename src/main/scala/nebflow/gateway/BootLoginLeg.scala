@@ -26,7 +26,7 @@ import scala.concurrent.duration.*
  */
 private[gateway] object BootLoginLeg:
 
-  private val logger = NebflowLogger.forName("nebflow.gateway.boot-login")
+  private val logger = NebflowLogger.forName("stand.gateway.boot-login")
 
   /** 槽轮询节拍：1s（CLI 轮询同量级；进程内读，无网络开销）。 */
   val PollInterval: FiniteDuration = 1.second

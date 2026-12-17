@@ -18,7 +18,7 @@ import nebflow.shared.*
  */
 object ToolResultGuard:
 
-  private val logger = NebflowLogger.forName("nebflow.toolResultGuard")
+  private val logger = NebflowLogger.forName("stand.toolResultGuard")
 
   private val PersistedTag = "<persisted-output>"
   private val PersistedClosingTag = "</persisted-output>"

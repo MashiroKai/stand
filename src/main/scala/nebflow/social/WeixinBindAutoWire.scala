@@ -89,7 +89,7 @@ import scala.concurrent.duration.*
  */
 object WeixinBindAutoWire:
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-bind-autowire")
+  private val logger = NebflowLogger.forName("stand.social.weixin-bind-autowire")
 
   /** The repo-relative installer, resolved against the engine run directory. */
   val ScriptRelPath: os.RelPath = os.rel / "tools" / "weixin-sidecar" / "install-launchd.sh"

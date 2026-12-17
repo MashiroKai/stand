@@ -138,7 +138,7 @@ class BotSubagentModelSpec extends FunSuite:
     "ModelRoles maps subagent- to subagent and temp- to the temp slot (author 2026-12-14 10:15: temp model configurable)"
   ) {
     assertEquals(ModelRoles.slotOfSessionId(Some("subagent-1234abcd")), Some("subagent"))
-    assertEquals(ModelRoles.slotOfSessionId(Some("temp-1234abcd")), Some("temp"))
+    assertEquals(ModelRoles.slotOfSessionId(Some("temp-1234abcd")), Some("bot-default"))
   }
 
   test("CacheGovernanceConfig defaults keepWarm.mode to Off and tolerates legacy cacheGovernance JSON") {

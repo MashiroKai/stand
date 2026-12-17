@@ -41,7 +41,7 @@ import nebflow.shared.{Message, MessageRole, NebflowLogger, PathUtil}
  */
 object RestartLossLedger:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.restart-loss-ledger")
+  private val logger = NebflowLogger.forName("stand.agent.restart-loss-ledger")
 
   /** 台账文件名（`<dataRoot>/sessions/<parentSid>/` 下）。 */
   val FileName: String = "restart-loss-ledger.json"

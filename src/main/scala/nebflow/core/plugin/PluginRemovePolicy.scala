@@ -41,7 +41,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PluginRemovePolicy:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.remove")
+  private val logger = NebflowLogger.forName("stand.plugin.remove")
 
   /** 单包卸载记录（`plugins.removed.<name>`）。 */
   final case class Entry(at: Long, by: String, reason: String, deleteDir: Boolean)

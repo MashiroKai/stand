@@ -43,7 +43,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object DoneBoardWatch:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.done-board-watch")
+  private val logger = NebflowLogger.forName("stand.core.delegate.done-board-watch")
 
   /** A leftover must age past this before it is reported. */
   val AgeMs: Long = 24L * 60L * 60L * 1000L

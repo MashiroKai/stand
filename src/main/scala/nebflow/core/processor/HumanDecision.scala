@@ -27,7 +27,7 @@ import nebflow.shared.NebflowLogger
  */
 object HumanDecision:
 
-  private val logger = NebflowLogger.forName("nebflow.killgate.decision")
+  private val logger = NebflowLogger.forName("stand.killgate.decision")
 
   /** 审计事件名（可按此 grep；与 `kill-gate-*` 同族但不同语义）。 */
   val AuditType: String = "decision-escalation"

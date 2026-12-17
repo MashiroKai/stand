@@ -36,7 +36,7 @@ import scala.concurrent.duration.*
  *  (dynamic indegree — a revise back-edge re-arms the barriers per round).
  */
 object FlowDagExecutor:
-  private val logger = NebflowLogger.forName("nebflow.entity.executor")
+  private val logger = NebflowLogger.forName("stand.entity.executor")
 
   /** Error text marking a failure that is merely a SYMPTOM of fail-fast (not a root cause). */
   private val AbortSentinel = "Flow aborted: sibling parallel branch failed"

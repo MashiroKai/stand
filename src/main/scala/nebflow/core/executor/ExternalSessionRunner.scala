@@ -21,7 +21,7 @@ import scala.util.Try
  */
 object ExternalSessionRunner:
 
-  private val logger = NebflowLogger.forName("nebflow.executor.external")
+  private val logger = NebflowLogger.forName("stand.executor.external")
 
   /**
    * 外部会话 id 前缀（nodeSessionId=`external-<exec>-<id>`；前端 isBgAgentId /
@@ -268,7 +268,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
     messageId: String,
     resolve: String => Either[String, ExecutorRegistry.ResolvedSelection]
   ): IO[Either[String, String]] =
-    if record.executor == ExecutorRegistry.DefaultId then
+    if ExecutorRegistry.isBuiltinId(record.executor) then
       // 前置违例（内部记录误入外部腿）：显式拒绝，不猜路由。
       IO.pure(
         Left(
@@ -989,7 +989,7 @@ You will be notified when it completes via a system message. Do NOT duplicate th
       .findAllTasks()
       .flatMap(
         _.filter(t =>
-          t.executor.exists(_ != ExecutorRegistry.DefaultId) &&
+          t.executor.exists(id => !ExecutorRegistry.isBuiltinId(id)) &&
             t.notificationPending.contains(true) && t.runId.nonEmpty && t.notificationId.nonEmpty
         ).traverse_ { task =>
           val runId = task.runId.get

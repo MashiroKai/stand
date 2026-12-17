@@ -53,7 +53,7 @@ object DelegateIndex:
    */
   type Record = DelegateRegistry.Record
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.index")
+  private val logger = NebflowLogger.forName("stand.core.delegate.index")
 
   /** 索引 schema 版本（`meta` 表；与检索索引同款纪律）。 */
   val SchemaVersion: Int = 1

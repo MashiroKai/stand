@@ -87,7 +87,7 @@ object TaskListEventKind:
 
 object TaskListHistory:
 
-  private val logger = NebflowLogger.forName("nebflow.tasklist")
+  private val logger = NebflowLogger.forName("stand.tasklist")
 
   /**
    * 活动史文件 / 上一代归档（同目录、覆盖式轮转）。`def` 非 `val`：

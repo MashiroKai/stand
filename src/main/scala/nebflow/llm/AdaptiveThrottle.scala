@@ -61,7 +61,7 @@ import scala.annotation.tailrec
  */
 final class AdaptiveThrottle private[llm] (configRef: Ref[IO, NebflowServiceConfig]):
 
-  private val logger = NebflowLogger.forName("nebflow.llm.throttle")
+  private val logger = NebflowLogger.forName("stand.llm.throttle")
 
   /** 一把闸的运行态。`era` = None ⇒ 旁路段（rung 0 / 不限），请求零接触信号量。 */
   private final case class GateState(

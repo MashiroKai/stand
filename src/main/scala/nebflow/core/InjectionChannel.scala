@@ -46,7 +46,7 @@ import scala.collection.mutable
  */
 object InjectionChannel:
 
-  private val logger = NebflowLogger.forName("nebflow.core.injection-channel")
+  private val logger = NebflowLogger.forName("stand.core.injection-channel")
 
   /** Read-only diagnostic; never records event payloads. Disable with -Dnebflow.injection.decisionLog=false. */
   def logSuppressed(

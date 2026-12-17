@@ -21,7 +21,7 @@ final class FeedbackRouter(
   /** failed-state escalation channel (text, nodeName) => IO[Unit]. */
   escalateFailed: (String, String) => IO[Unit]
 ):
-  private val logger = NebflowLogger.forName("nebflow.feedback.router")
+  private val logger = NebflowLogger.forName("stand.feedback.router")
 
   /**
    * P2 retry cap exhausted (spec §2.3, gate G12): a failed node that bounced back

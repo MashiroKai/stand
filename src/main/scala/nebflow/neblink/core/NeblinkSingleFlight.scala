@@ -31,7 +31,7 @@ import java.util.concurrent.{CancellationException, ConcurrentHashMap}
  */
 private[neblink] object NeblinkSingleFlight:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.singleflight")
+  private val logger = NebflowLogger.forName("stand.neblink.singleflight")
 
   /** key → 正在跑的赢家（完成后移除）。`Deferred` 在 create/complete 两侧都幂等。 */
   private val registry = new ConcurrentHashMap[String, Deferred[IO, Either[Throwable, Any]]]()

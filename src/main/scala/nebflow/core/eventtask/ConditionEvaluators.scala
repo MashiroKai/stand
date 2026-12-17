@@ -63,7 +63,7 @@ end TaskConditionEvaluator
 
 object ShellProbeEvaluator extends TaskConditionEvaluator:
 
-  private val logger = NebflowLogger.forName("nebflow.eventtask.condition.shell")
+  private val logger = NebflowLogger.forName("stand.eventtask.condition.shell")
 
   /** 硬超时（=未满足）：探针必须快；挂死的条件不能挂死调度循环。 */
   val ProbeTimeoutSecs: Long = 60
@@ -144,7 +144,7 @@ end ShellProbeEvaluator
 
 object GitTipChangeEvaluator extends TaskConditionEvaluator:
 
-  private val logger = NebflowLogger.forName("nebflow.eventtask.condition.git-tip")
+  private val logger = NebflowLogger.forName("stand.eventtask.condition.git-tip")
 
   val Prefix = "git-tip:"
 
@@ -203,7 +203,7 @@ end GitTipChangeEvaluator
 
 object TaskTerminalEvaluator extends TaskConditionEvaluator:
 
-  private val logger = NebflowLogger.forName("nebflow.eventtask.condition.task-terminal")
+  private val logger = NebflowLogger.forName("stand.eventtask.condition.task-terminal")
 
   val Prefix = "task-terminal:"
 
@@ -232,7 +232,7 @@ object TaskTerminalEvaluator extends TaskConditionEvaluator:
 
   private def nodeStatus(project: String, nodeId: String): IO[Either[String, String]] = IO
     .blocking {
-      val f = PathUtil.dataRoot / "projects" / project / ".nebflow" / "flow-map.json"
+      val f = PathUtil.dataRoot / "projects" / project / ".stand" / "flow-map.json"
       if !os.exists(f) then Left(s"flow map not found: $f")
       else
         parse(os.read(f)) match

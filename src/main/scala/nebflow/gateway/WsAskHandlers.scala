@@ -33,7 +33,7 @@ import scala.concurrent.duration.*
  * ═══════════════════════════════════════════════════════════════════════════ */
 private[nebflow] object WsAskHandlers:
 
-  private val pdfLogger = nebflow.shared.NebflowLogger.forName("nebflow.pdf.asktrigger")
+  private val pdfLogger = nebflow.shared.NebflowLogger.forName("stand.pdf.asktrigger")
 
   val handlers: Map[String, WsDispatch.WsHandler] = Map(
     "askOpen" -> handleAskOpen,

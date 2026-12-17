@@ -41,14 +41,14 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
     NebflowServiceConfig(
       llm = ServiceLlmConfig(
         providers = Map("a" -> provider(Some(1), "m1"), "b" -> provider(None, "m1")),
-        fallback = Some(AgentModelConfig(Some("a/m1"), Nil))
+        fallback = Some(AgentModelConfig(Some("a/m1")))
       )
     )
 
   private def reg: IO[ProviderRegistry] =
     Ref.of[IO, NebflowServiceConfig](cfg).map(r => new ProviderRegistry(r, NullBackend))
 
-  private val base: Option[AgentModelConfig] = Some(AgentModelConfig(Some("b/m1"), Nil))
+  private val base: Option[AgentModelConfig] = Some(AgentModelConfig(Some("b/m1")))
   private val pinned: PinnedChain = ProviderConcurrency.pinAt(List("a" -> "m1", "b" -> "m1"), 0)
 
   test("rule spawn returns a token and consumes queue timeout") {
@@ -163,15 +163,15 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
   }
 
   test("运行 pin 保持仅新派发语义：已开始运行的会话继续使用冻结模型") {
-    val runPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("b/m1"), Nil)), "run-1", 123L)
+    val runPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("b/m1"))), "run-1", 123L)
     val (composed, hits) =
-      ModelDecision.composeAgentModel(None, None, Some(AgentModelConfig(Some("a/m1"), Nil)), None, Some(runPin))
+      ModelDecision.composeAgentModel(None, None, Some(AgentModelConfig(Some("a/m1"))), None, Some(runPin))
     assertEquals(composed, runPin.model)
     assert(hits.exists(_.detail.contains("slot run pin")))
   }
 
   test("无 pin 补录前的兼容路径仍按当前槽配置解析") {
-    val legacyPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("a/m1"), Nil)), "legacy-run", 123L)
+    val legacyPin = nebflow.core.SlotModelPin("Nebula", Some(AgentModelConfig(Some("a/m1"))), "legacy-run", 123L)
     val ended = legacyPin.copy(running = false)
     val (composed, hits) = ModelDecision.composeAgentModel(None, None, base, None, Some(ended))
     assertEquals(composed, base)
@@ -189,8 +189,8 @@ class ModelDecisionGoldenSpec extends CatsEffectSuite:
       r <- reg
       counts <- ProviderConcurrency.create()
       // 占满 a（cap=1）后，链 = [a/m1] ⇒ 全满 ⇒ None
-      _ <- ModelDecision.spawnPin(r, counts, "actor-1", "agent", Some(AgentModelConfig(Some("a/m1"), Nil)))
-      d <- ModelDecision.spawnPin(r, counts, "actor-2", "agent", Some(AgentModelConfig(Some("a/m1"), Nil)))
+      _ <- ModelDecision.spawnPin(r, counts, "actor-1", "agent", Some(AgentModelConfig(Some("a/m1"))))
+      d <- ModelDecision.spawnPin(r, counts, "actor-2", "agent", Some(AgentModelConfig(Some("a/m1"))))
       c <- counts.get
     yield
       assertEquals(d.pin, None)

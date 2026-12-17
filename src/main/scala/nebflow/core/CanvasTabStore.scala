@@ -382,7 +382,7 @@ class CanvasTabStore(path: os.Path, ledgerLimit: Int = 100000):
         case Right(json) if validate(json).isRight => Some(json)
         case _ =>
           NebflowLogger
-            .forName("nebflow.canvas-tabs")
+            .forName("stand.canvas-tabs")
             .warnSync(s"canvas_tabs.json corrupt or invalid — treating as no archive ($path)")
           None
 
@@ -468,7 +468,7 @@ class CanvasTabStore(path: os.Path, ledgerLimit: Int = 100000):
               val entries = (ledger :+ record).sortBy(_.hcursor.get[Long]("appliedAt").getOrElse(0L))
               if entries.size > ledgerLimit then
                 NebflowLogger
-                  .forName("nebflow.canvas-tabs")
+                  .forName("stand.canvas-tabs")
                   .warnSync("operation ledger cap reached; evicting oldest records")
               AtomicJson.writeSync(
                 path,
@@ -509,7 +509,7 @@ class CanvasTabStore(path: os.Path, ledgerLimit: Int = 100000):
           .map(b => f"${b & 0xff}%02x")
           .mkString
         NebflowLogger
-          .forName("nebflow.canvas-tabs")
+          .forName("stand.canvas-tabs")
           .warnSync(s"legacy PUT deprecated source=$source sha256=$fingerprint ignoredMissing=${missing.mkString(",")}")
         val mergedInput = put.deepMerge(
           Json.obj(

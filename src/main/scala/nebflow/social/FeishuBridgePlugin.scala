@@ -167,7 +167,7 @@ final class FeishuBridgePlugin(
   private[social] val isDefaultBot: Boolean = false
 ) extends BridgePlugin:
 
-  private val logger = NebflowLogger.forName("nebflow.social.feishu-bridge")
+  private val logger = NebflowLogger.forName("stand.social.feishu-bridge")
 
   import FeishuBridgePlugin.*
 
@@ -2136,7 +2136,7 @@ object FeishuBridgePlugin:
   def defaultDocumentExtensions: Set[String] = FeishuOutboundAdapter.defaultTable
 
   /** Companion-side logger (the sync/guard legs live here, outside any instance). */
-  private val log = NebflowLogger.forName("nebflow.social.feishu-bridge")
+  private val log = NebflowLogger.forName("stand.social.feishu-bridge")
 
   /**
    * Outbound send seam. appId/appSecret are handed to the SDK only — they must

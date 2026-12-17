@@ -173,7 +173,7 @@ class RichOutboundSpec extends CatsEffectSuite:
   test("failed image and file uploads do not log private paths") {
     val marker = "SENTINEL_PRIVATE_PATH_9741"
     val logger = org.slf4j.LoggerFactory
-      .getLogger("nebflow.social.outbound.feishu")
+      .getLogger("stand.social.outbound.feishu")
       .asInstanceOf[ch.qos.logback.classic.Logger]
     val appender = new ch.qos.logback.core.read.ListAppender[ch.qos.logback.classic.spi.ILoggingEvent]
     val dir = tmpDir()

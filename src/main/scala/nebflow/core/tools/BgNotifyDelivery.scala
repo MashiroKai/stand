@@ -54,7 +54,7 @@ object BgInboxPort:
       case None =>
         // 未装配（无 SharedResources 的测试 harness）：诚实出声，不静默。
         NebflowLogger
-          .forName("nebflow.bg-notify")
+          .forName("stand.bg-notify")
           .warn(
             s"BgInboxPort not installed — pending-redelivery event for session '$sessionId' could not be persisted " +
               "(production boot installs this at SharedResources construction)"
@@ -96,7 +96,7 @@ end BgSessionActivator
 
 object BgNotifyDelivery:
 
-  private val logger = NebflowLogger.forName("nebflow.bg-notify")
+  private val logger = NebflowLogger.forName("stand.bg-notify")
 
   /** 交付路由裁决（纯函数，spec 判红锚）。 */
   sealed trait Route extends Product with Serializable

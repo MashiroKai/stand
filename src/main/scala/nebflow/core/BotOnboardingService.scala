@@ -22,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock
  */
 object BotOnboardingService:
 
-  private val log = NebflowLogger.forName("nebflow.core.BotOnboardingService")
+  private val log = NebflowLogger.forName("stand.core.BotOnboardingService")
   val StateFileName = ".onboarding-v2.json"
   val ProfileCardPrefix = "___BOT_ONBOARDING_PROFILE___"
   val ModelCardPrefix = "___BOT_ONBOARDING_MODEL___"

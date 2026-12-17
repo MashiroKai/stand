@@ -30,7 +30,7 @@ import scala.concurrent.duration.*
 
 private[gateway] object PdfRoutes:
 
-  private val logger = NebflowLogger.forName("nebflow.pdf.routes")
+  private val logger = NebflowLogger.forName("stand.pdf.routes")
 
   /**
    * How long an ask response waits for a first-parse to finish before answering

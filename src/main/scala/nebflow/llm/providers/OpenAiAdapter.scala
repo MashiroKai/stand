@@ -91,7 +91,7 @@ class OpenAiAdapter(
   compressRequest: Option[Boolean] = None
 ) extends ProviderAdapter[IO]:
   private val base = baseUrl.replaceAll("/+$", "")
-  private val logger = NebflowLogger.forName("nebflow.llm.openai")
+  private val logger = NebflowLogger.forName("stand.llm.openai")
 
   // ── 请求体 gzip（irical-stability 批 2026-12-01）─────────────────────────
   // 状态：端点一旦拒绝（415 / 400 明说 encoding 不支持）⇒ 本实例永久回退无压缩
@@ -736,7 +736,7 @@ class OpenAiAdapter(
             Option(e.body).map(_.toString).getOrElse("")
           ) =>
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.openai")
+          .forName("stand.llm.openai")
           .warn(
             s"thinking-passback rejection — degraded retry with reasoning_content replay: " +
               WireShape.routeLine(providerId, params.model)
@@ -860,7 +860,7 @@ class OpenAiAdapter(
         Stream
           .eval(
             nebflow.shared.NebflowLogger
-              .forName("nebflow.llm.openai")
+              .forName("stand.llm.openai")
               .warn(
                 s"thinking-passback rejection — degraded retry with reasoning_content replay: " +
                   WireShape.routeLine(providerId, params.model)
@@ -907,7 +907,7 @@ class OpenAiAdapter(
         // Observability (issue #18 follow-up): dropped SSE data used to be
         // invisible; log so malformed provider frames are diagnosable.
         NebflowLogger
-          .forName("nebflow.llm.openai")
+          .forName("stand.llm.openai")
           .warn(s"dropped unparseable SSE data (${err.message}): ${data.take(120)}")
           .as(Nil)
       case Right(json) =>
@@ -1226,7 +1226,7 @@ object OpenAiAdapter:
   private val MinPerToolWireBytes: Int = 400
 
   private val TruncationSuffix: String = "\n… [truncated for wire limit]"
-  private val capLogger = NebflowLogger.forName("nebflow.llm.openai")
+  private val capLogger = NebflowLogger.forName("stand.llm.openai")
   private val warnedToolCaps = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
 
   private def utf8ByteLength(json: Json): Int =

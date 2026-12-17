@@ -108,7 +108,7 @@ import scala.jdk.CollectionConverters.*
  * 可被种子刷新（见 reconcile）；全程 best-effort，never crash gateway。
  */
 object SeedService:
-  private val logger = NebflowLogger.forName("nebflow.core.seed")
+  private val logger = NebflowLogger.forName("stand.core.seed")
 
   private val PluginsPrefix = "plugins:"
   private val ProjectPrefix = "project:"

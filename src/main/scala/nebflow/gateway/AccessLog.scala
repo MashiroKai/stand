@@ -35,7 +35,7 @@ import org.http4s.{HttpApp, Request, Response}
 object AccessLog:
 
   /** 日志器名（`grep nebflow.gateway.access` 即全部访问日志）。 */
-  val LoggerName: String = "nebflow.gateway.access"
+  val LoggerName: String = "stand.gateway.access"
 
   /** 同 key 单窗放行上限（窗口 1s）——同一失败请求的洪峰只留首条 + 计数。 */
   val LinesPerKeyPerWindow: Int = 20

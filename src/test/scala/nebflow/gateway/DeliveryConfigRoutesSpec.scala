@@ -257,7 +257,7 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
           )
         )
         body1 <- put1.as[Json]
-        disk1 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        disk1 <- IO.blocking(os.read(repo / ".stand" / "branch-policy.json"))
         // 2. 不带 protectedTargets（老调用方）→ 保护目标保持原值
         put2 <- call(
           routes,
@@ -266,7 +266,7 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
           Some(Json.obj("expectedVersion" -> 2.asJson, "acceptCheck" -> "make check".asJson))
         )
         body2 <- put2.as[Json]
-        disk2 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        disk2 <- IO.blocking(os.read(repo / ".stand" / "branch-policy.json"))
         // 3. 非法项（空白）→ 整笔拒绝（409 人话），版本与文件不动
         put3 <- call(
           routes,
@@ -275,7 +275,7 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
           Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> List("main", " ").asJson))
         )
         body3 <- put3.as[Json]
-        disk3 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        disk3 <- IO.blocking(os.read(repo / ".stand" / "branch-policy.json"))
         // 4. 形状非法（非数组 / 含非字符串）→ 400 人话
         put4 <- call(
           routes,
@@ -299,7 +299,7 @@ class DeliveryConfigRoutesSpec extends CatsEffectSuite:
           Some(Json.obj("expectedVersion" -> 3.asJson, "protectedTargets" -> List("main", "hotfix/*").asJson))
         )
         body6 <- put6.as[Json]
-        disk4 <- IO.blocking(os.read(repo / ".nebflow" / "branch-policy.json"))
+        disk4 <- IO.blocking(os.read(repo / ".stand" / "branch-policy.json"))
         // 5. GET 读回最终态
         get1 <- call(routes, Method.GET, "/projects/cfgprotected/delivery-config")
         body7 <- get1.as[Json]

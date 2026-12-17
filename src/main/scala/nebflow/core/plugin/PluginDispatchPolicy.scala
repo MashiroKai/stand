@@ -39,7 +39,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PluginDispatchPolicy:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.dispatch")
+  private val logger = NebflowLogger.forName("stand.plugin.dispatch")
 
   /** 过渡授权记录（设计 §3.1：`transition` 层——带出处、可失效、**只放宽**）。 */
   final case class Transition(

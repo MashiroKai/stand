@@ -175,7 +175,7 @@ private[nebflow] enum SeqCounterStatus:
   case Corrupt(counterFile: Path, reason: String)
 
 private[db] object DbCore:
-  val log = LoggerFactory.getLogger("nebflow.db")
+  val log = LoggerFactory.getLogger("stand.db")
 
 /**
  * 配置（参数面；缺省 = 设计工作默认：分片 64 MiB〔提案〕、seq 区间 64〔D-6〕、

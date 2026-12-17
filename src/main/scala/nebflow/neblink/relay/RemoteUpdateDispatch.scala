@@ -27,7 +27,7 @@ import scala.concurrent.duration.*
  */
 object RemoteUpdateDispatch:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.update-dispatch")
+  private val logger = NebflowLogger.forName("stand.neblink.update-dispatch")
 
   /**
    * 按设备名派发（既有入口的语义：name 等值优先，其次包含匹配——逐字保留）。

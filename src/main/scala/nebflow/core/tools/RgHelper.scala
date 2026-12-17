@@ -45,7 +45,7 @@ object RgHelper:
       sys.props(
         "user.home"
       ) + File.separator + nebflow.shared.Branding.homeDirName + File.separator + "bin" + File.separator + rgBinName,
-      sys.props("user.home") + File.separator + ".nebflow" + File.separator + "bin" + File.separator + rgBinName
+      sys.props("user.home") + File.separator + ".stand" + File.separator + "bin" + File.separator + rgBinName
     ).distinct
 
   /**

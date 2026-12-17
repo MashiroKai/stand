@@ -19,7 +19,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PluginProjectScopePolicy:
 
-  private val logger = NebflowLogger.forName("nebflow.plugin.projects")
+  private val logger = NebflowLogger.forName("stand.plugin.projects")
 
   /** 规范化项目名列表：去空白、去空串、大小写不敏感去重并保序。 */
   def normalize(projects: Seq[String]): List[String] =

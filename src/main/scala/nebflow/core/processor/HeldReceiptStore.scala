@@ -38,7 +38,7 @@ import java.security.MessageDigest
  */
 object HeldReceiptStore:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.held-receipts")
+  private val logger = NebflowLogger.forName("stand.core.processor.held-receipts")
 
   /** 一条 held 回执的簿记行（纯元数据；载荷在 pendingEvents / injection-queues.json）。 */
   final case class HeldReceipt(

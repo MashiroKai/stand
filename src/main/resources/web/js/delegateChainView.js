@@ -100,7 +100,7 @@ function rowWord(st) {
  *  （nebflow/空）= '' ——卡面轨道视觉已表意，去重（九点②）。 */
 function executorHeadHtml(executor) {
   const id = String(executor || '');
-  if (!id || id === 'nebflow') return '';
+  if (!id || id === 'stand' || id === 'nebflow' || id === 'builtin') return '';
   return `<span class="delegate-card-executor" title="${esc(id)}">${executorIcon(id, 12)}</span>`;
 }
 
@@ -353,7 +353,7 @@ function renderStructureBody(pane) {
       el.className = 'delegate-structure-seat';
       // 九点② logo 去重：内部执行器（nebflow）徽标留空（与卡面同口径）。
       const execId = String(p.row.executor || '');
-      if (execId && execId !== 'nebflow') {
+      if (execId && execId !== 'stand' && execId !== 'nebflow' && execId !== 'builtin') {
         const icon = document.createElement('span');
         icon.className = 'delegate-seat-executor';
         icon.setAttribute('aria-hidden', 'true');

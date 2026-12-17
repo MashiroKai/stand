@@ -128,7 +128,7 @@ object DelegateCardDigest:
     catch
       case e: Exception =>
         nebflow.shared.NebflowLogger
-          .forName("nebflow.llm.delegate-card-digest")
+          .forName("stand.llm.delegate-card-digest")
           .warnSync(s"delegate card digest cache write failed for '$id': ${e.getMessage}")
 
   /** 开关（热读；缺席/出错 = 开——与 `msgTokens.enabled` 同向）。 */

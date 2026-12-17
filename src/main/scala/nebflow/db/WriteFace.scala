@@ -37,7 +37,7 @@ import scala.jdk.CollectionConverters.*
  */
 object WriteFace:
 
-  private val log = LoggerFactory.getLogger("nebflow.db")
+  private val log = LoggerFactory.getLogger("stand.db")
 
   /** D-4 fsync 档位（参数化；工作默认 = 事实面每条 fsync，渲染/ui 面可批量）。 */
   enum FsyncTier:

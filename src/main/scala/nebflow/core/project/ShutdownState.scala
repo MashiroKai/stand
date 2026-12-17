@@ -64,7 +64,7 @@ object ShutdownState:
  */
 object GracefulInterruptHook:
 
-  private val logger = NebflowLogger.forName("nebflow.project.shutdown")
+  private val logger = NebflowLogger.forName("stand.project.shutdown")
 
   /** 翻态报告（可断言形态：测试经 [[interruptRunningNodes]] 取用）。 */
   final case class Report(

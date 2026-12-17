@@ -24,12 +24,12 @@ import scala.jdk.CollectionConverters.*
  * Design reference: https://github.com/h4ckf0r0day/obscura
  */
 object PlaywrightFetcher extends BrowserFetcher:
-  private val logger = NebflowLogger.forName("nebflow.playwright")
+  private val logger = NebflowLogger.forName("stand.playwright")
 
   private val dataDir =
     Option(System.getProperty("nebflow.browser.dataDir"))
       .map(Paths.get(_))
-      .getOrElse(Paths.get(System.getProperty("user.home"), ".nebflow", "browser-data"))
+      .getOrElse(Paths.get(System.getProperty("user.home"), ".stand", "browser-data"))
 
   /** Single-thread EC: all Playwright operations must run on this thread. */
   private val playwrightEC = ExecutionContext.fromExecutorService(

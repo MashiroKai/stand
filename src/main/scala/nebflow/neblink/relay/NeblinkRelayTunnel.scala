@@ -136,7 +136,7 @@ final class NeblinkRelayTunnel(
     extends RelayTunnelPort: // 严格DAG第⑥步第二批裁定(2026-09-27,R3):原地混入 core 窄视图(isAlive,RemoteExecutor 选路读数)
   import NeblinkRelayTunnel.{AckOutcome, TunnelAuthStatus, shouldHealAuthFailure}
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   @volatile private var wsRef: Option[WebSocket] = None
   @volatile private var senderRef: Option[(WebSocket, RelayFrameSender)] = None
@@ -2238,7 +2238,7 @@ object NeblinkRelayTunnel:
       "ttlSec" -> ttlSec.asJson
     )
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   /**
    * 异常的可读原因（`getMessage` 可为 null：如 `WebSocketHandshakeException`——
@@ -2541,7 +2541,7 @@ private final class RelayWsListener(
   dispatcher: Dispatcher[IO],
   portalConn: PortalConnection
 ) extends WebSocket.Listener:
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   /**
    * 帧内会话 id 取值（W9/W10 的 `conversationId=` 字段用）。

@@ -34,7 +34,7 @@ import nebflow.shared.NebflowLogger
  */
 object ChildOrphanWatch:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.child-orphan-watch")
+  private val logger = NebflowLogger.forName("stand.core.delegate.child-orphan-watch")
 
   /** ChainStore 行种类（审计面）。 */
   val EntryKind: String = "session-orphan"

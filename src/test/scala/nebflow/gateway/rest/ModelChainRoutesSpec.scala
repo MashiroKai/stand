@@ -70,7 +70,13 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       test().unsafeRunSync()
     finally
       PathUtil.setDataRoot(originalRoot)
-      os.remove.all(tmp)
+      // The PUT handler kicks route-refresh wake, which may lazily open the
+      // delegate-index DB under the temp data root. Close it before deleting
+      // the fixture tree (Windows cannot delete an open file).
+      try nebflow.core.delegate.DelegateIndex.close()
+      catch case _: Throwable => ()
+      try os.remove.all(tmp)
+      catch case _: Throwable => ()
     end try
   end withFixture
 
@@ -155,7 +161,11 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
           assertEquals(hc.downField("name").as[String], Right("bot-default"))
           assertEquals(hc.downField("mode").as[String], Right("explicit"))
           assertEquals(hc.downField("chain").downField("preferred").as[String], Right("zhipu/GLM-5.3-Flash"))
-          assertEquals(hc.downField("chain").downField("fallbacks").as[List[String]], Right(List("kimi/kimi-k3")))
+          assertEquals(
+            hc.downField("chain").downField("fallbacks").focus,
+            None,
+            "fallbacks field is retired; the encoded chain is preferred-only"
+          )
           assertEquals(hc.downField("effectiveChain").downField("preferred").as[String], Right("zhipu/GLM-5.3-Flash"))
           assertEquals(hc.downField("resolvedFrom").as[String], Right("own-chain"))
           assertEquals(hc.downField("settable").as[Boolean], Right(true))
@@ -282,7 +292,8 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
         memory <- ref.get
         candidates <- registry.getCandidates()
       yield
-        assertEquals(memory.llm.fallback.flatMap(_.preferred), Some("p/new"))
+        assertEquals(memory.llm.default.flatMap(_.preferred), Some("p/new"))
+        assertEquals(memory.llm.fallback.flatMap(_.preferred), None, "legacy llm.fallback is cleared by the write")
         assertEquals(displayed.hcursor.downField("effectiveChain").get[String]("preferred").toOption, Some("p/new"))
         assertEquals(candidates.map(c => s"${c.providerId}/${c.model}"), List("p/new"))
     }
@@ -647,7 +658,7 @@ class ModelChainRoutesSpec extends CatsEffectSuite:
       val nul = null.asInstanceOf[ProviderConfig]
       val target = ModelCandidate("private", nul, "one-session-only")
       val siblingBefore = ModelCandidate("private", nul, "sibling-default")
-      val slotChain = nebflow.shared.AgentModelConfig(Some("class/model"), Nil)
+      val slotChain = nebflow.shared.AgentModelConfig(Some("class/model"))
       for
         _ <- overrides.update(_ + ("delegate-session-a" -> target))
         after <- overrides.get

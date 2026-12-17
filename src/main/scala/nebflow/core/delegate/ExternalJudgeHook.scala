@@ -94,7 +94,7 @@ object ExternalJudgeHook:
     classify(input).handleErrorWith { e =>
       // judge 自身抛错 = 弃判（不楔死终态路径）——blocked 语义由进程结果兜住。
       nebflow.shared.NebflowLogger
-        .forName("nebflow.delegate.judge-hook")
+        .forName("stand.delegate.judge-hook")
         .warn(s"ExternalJudgeHook.classify failed (fallback to process outcome): ${e.getMessage}")
         .as(None)
     }

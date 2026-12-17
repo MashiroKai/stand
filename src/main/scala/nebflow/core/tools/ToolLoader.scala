@@ -7,7 +7,7 @@ import io.circe.parser.decode
 import nebflow.shared.{NebflowLogger, PathUtil}
 
 object ToolLoader:
-  private val logger = NebflowLogger.forName("nebflow.tools")
+  private val logger = NebflowLogger.forName("stand.tools")
 
   private def toolsDir: os.Path = PathUtil.dataRoot / "tools"
   private def teamToolsDir(team: String): os.Path = PathUtil.dataRoot / "teams" / team / "tools"

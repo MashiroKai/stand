@@ -173,7 +173,7 @@ object HttpFaces:
       2.seconds,
       HttpProxyFace.Explicit(endpoint.host, endpoint.port)
     )
-  private val httpFacesLogger = nebflow.shared.NebflowLogger.forName("nebflow.net")
+  private val httpFacesLogger = nebflow.shared.NebflowLogger.forName("stand.net")
   private def statsFor(name: String): HttpLegStats = httpLegStats.computeIfAbsent(name, _ => new HttpLegStats)
 
   private def connectionFailure(e: Throwable): Boolean = e match

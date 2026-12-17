@@ -76,7 +76,7 @@ object SuccessorRecord:
  * 与 HotRestart 编排器都依赖它；注入式探测使 [s4] 等待逻辑可无进程单测。
  */
 object SuccessorGate:
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
 
   val RestartDirName = "restart"
   val IntentFileName = "intent.json"

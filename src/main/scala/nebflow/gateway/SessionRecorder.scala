@@ -138,7 +138,7 @@ class SessionRecorder private (
 end SessionRecorder
 
 object SessionRecorder:
-  private val logger = NebflowLogger.forName("nebflow.session-recorder")
+  private val logger = NebflowLogger.forName("stand.session-recorder")
 
   def apply(
     sessionId: String,

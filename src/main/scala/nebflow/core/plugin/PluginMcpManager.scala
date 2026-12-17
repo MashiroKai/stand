@@ -31,7 +31,7 @@ class PluginMcpManager private (
   serverRefs: Ref[IO, Map[String, PluginMcpManager.ServerEntry]],
   sessionRefs: Ref[IO, Map[String, Set[String]]]
 ):
-  private val logger = NebflowLogger.forName("nebflow.plugin.mcp")
+  private val logger = NebflowLogger.forName("stand.plugin.mcp")
   private var recentStartupFailures = Map.empty[String, (String, Int)]
 
   private def startupAdvice(plugin: String, error: Throwable): IO[Option[String]] = IO {

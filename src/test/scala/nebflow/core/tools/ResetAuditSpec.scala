@@ -31,9 +31,9 @@ class ResetAuditSpec extends CatsEffectSuite:
 
   override def afterAll(): Unit = PathUtil.setDataRoot(originalRoot)
 
-  /** 既有审计面（AgentControlTool 同族）：`nebflow.audit` logger 名钉。 */
-  test("logger face: the audit lands on the existing nebflow.audit logger (AgentControlTool family)") {
-    assertEquals(ResetAudit.LoggerName, "nebflow.audit")
+  /** 既有审计面（AgentControlTool 同族）：`stand.audit` logger 名钉。 */
+  test("logger face: the audit lands on the existing stand.audit logger (AgentControlTool family)") {
+    assertEquals(ResetAudit.LoggerName, "stand.audit")
   }
 
   // ── reset 系命令判别 ─────────────────────────────────────────

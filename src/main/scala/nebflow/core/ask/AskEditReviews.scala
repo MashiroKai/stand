@@ -92,7 +92,7 @@ object AskEditReviews:
   /** 相邻 delta 间未变行 ≤ 此值并入同一可审块（与 unified diff context=2 直觉一致）。 */
   val HunkMergeGap: Int = 2
 
-  private val logger = NebflowLogger.forName("nebflow.ask.edits")
+  private val logger = NebflowLogger.forName("stand.ask.edits")
 
   /** Device-aware remote Ask read/write delegate; installed by gateway with browse authorization. */
   trait RemoteBindingIo:

@@ -27,7 +27,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object NeblinkEnrollment:
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.enroll")
+  private val logger = NebflowLogger.forName("stand.neblink.enroll")
 
   /**
    * 账号归属闸（logout-login-recovery 批 2026-11-08 重定形；前形 = 2bc597e62 的

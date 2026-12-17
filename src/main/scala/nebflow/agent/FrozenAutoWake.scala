@@ -97,7 +97,7 @@ import scala.jdk.CollectionConverters.*
  */
 object FrozenAutoWake:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.frozen-auto-wake")
+  private val logger = NebflowLogger.forName("stand.agent.frozen-auto-wake")
 
   /** 面板批量钮 / 自动唤醒的 via 标记（审计行与唤醒横幅来源）。 */
   val ViaAuto: String = "auto-config-wake"
@@ -263,7 +263,7 @@ object FrozenAutoWake:
         val p = PathUtil.dataRoot / "agents" / slot / "agent.json"
         slot -> (if os.exists(p) then Some(os.read.bytes(p)) else None)
       }
-      val cfg = PathUtil.dataRoot / "nebflow.json"
+      val cfg = PathUtil.configJsonReadPath(PathUtil.dataRoot)
       val llmSection = if os.exists(cfg) then llmSectionOf(os.read(cfg)) else None
       computeFingerprint(entries, llmSection)
     }

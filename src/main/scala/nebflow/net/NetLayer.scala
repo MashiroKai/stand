@@ -95,7 +95,7 @@ final case class DefaultNetLayer(
 
   override def events: ConnectionEventLog = eventsLog
 
-  private val logger = NebflowLogger.forName("nebflow.net")
+  private val logger = NebflowLogger.forName("stand.net")
 
   /** 每策略一个回退状态机（复用 [[DirectProxyFallback]]——同一语义零新实现）。 */
   private val fallbacks = new ConcurrentHashMap[String, DirectProxyFallback]()

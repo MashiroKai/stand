@@ -9,7 +9,7 @@ import scala.jdk.StreamConverters.*
 
 object ProcessTree:
 
-  private val log: NebflowLogger = NebflowLogger.forName("nebflow.core.util.ProcessTree")
+  private val log: NebflowLogger = NebflowLogger.forName("stand.core.util.ProcessTree")
 
   /** Host OS name, read once — the single input of [[platformPlan]]. */
   private val hostOsName: String = System.getProperty("os.name", "")

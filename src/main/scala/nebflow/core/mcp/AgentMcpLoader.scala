@@ -23,7 +23,7 @@ import nebflow.shared.{McpServerConfig, NebflowLogger, PathUtil}
  * Loaded statically at Stand startup — not hot-reloaded.
  */
 object AgentMcpLoader:
-  private val logger = NebflowLogger.forName("nebflow.mcp.agent")
+  private val logger = NebflowLogger.forName("stand.mcp.agent")
 
   /** Runtime server id for an agent-scoped MCP server: `agent-<agentName>-<serverName>`. */
   def serverIdFor(agentName: String, serverName: String): String =

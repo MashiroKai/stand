@@ -32,7 +32,7 @@ import scala.concurrent.duration.*
  */
 object PerceptionService:
 
-  private val logger = NebflowLogger.forName("nebflow.perception")
+  private val logger = NebflowLogger.forName("stand.perception")
 
   /** 固定裁决值（r3 假设 5：三项零 UI 锁定值）。 */
   val OtpWindowSec: Int = 600
@@ -266,7 +266,7 @@ class PerceptionCore(
 ):
   import PerceptionService.*
 
-  private val logger = NebflowLogger.forName("nebflow.perception")
+  private val logger = NebflowLogger.forName("stand.perception")
 
   val accounts: Ref[IO, List[MailAccount]] = Ref.unsafe(Nil)
   val accountRuntime: Ref[IO, Map[String, AccountRuntime]] = Ref.unsafe(Map.empty)

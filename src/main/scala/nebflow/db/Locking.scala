@@ -49,7 +49,7 @@ end InstanceLock
 
 object InstanceLock:
 
-  private val log = LoggerFactory.getLogger("nebflow.db")
+  private val log = LoggerFactory.getLogger("stand.db")
 
   val FileName: String = "INSTANCE.lock"
 

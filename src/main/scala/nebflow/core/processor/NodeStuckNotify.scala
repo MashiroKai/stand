@@ -55,7 +55,7 @@ import nebflow.shared.{Defaults, NebflowLogger}
  */
 object NodeStuckNotify:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.node-stuck-notify")
+  private val logger = NebflowLogger.forName("stand.core.processor.node-stuck-notify")
 
   /** 注入源标记（`ImmediateInput.source` / `ProducerInput` 归因锚）。 */
   val Source: String = "node-stuck-notify"

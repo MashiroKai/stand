@@ -64,7 +64,7 @@ class PortalProtoFrontCheckSpec extends CatsEffectSuite:
 
   private def captureRelayLog[A](body: ConcurrentLinkedQueue[String] => IO[A]): IO[A] =
     IO {
-      org.slf4j.LoggerFactory.getLogger("nebflow.neblink.relay") match
+      org.slf4j.LoggerFactory.getLogger("stand.neblink.relay") match
         case lb: ch.qos.logback.classic.Logger =>
           val appender = new RelayLogAppender
           appender.setContext(lb.getLoggerContext)

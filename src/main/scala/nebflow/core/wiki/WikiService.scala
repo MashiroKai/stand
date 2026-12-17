@@ -54,7 +54,7 @@ import scala.collection.mutable.ListBuffer
  */
 class WikiService(neblinkService: Option[NeblinkServicePort] = None):
 
-  private val logger = NebflowLogger.forName("nebflow.wiki")
+  private val logger = NebflowLogger.forName("stand.wiki")
 
   private val CacheTtlMs = 30_000L
 

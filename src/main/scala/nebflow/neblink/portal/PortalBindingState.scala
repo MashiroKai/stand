@@ -29,7 +29,7 @@ object PortalBindingState:
   case object Bound extends Status
   case object Unbound extends Status
 
-  private val logger = NebflowLogger.forName("nebflow.neblink.relay")
+  private val logger = NebflowLogger.forName("stand.neblink.relay")
 
   private def stateFile: os.Path = PathUtil.dataRoot / "neblink" / "binding-state.json"
 

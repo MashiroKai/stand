@@ -57,7 +57,7 @@ class CanvasSeatTakeoverSpec extends CatsEffectSuite:
   private def mkTakeover(sent: Ref[IO, Vector[(String, Json)]]): ConsoleTakeover =
     new ConsoleTakeover(
       (id, frame) => sent.update(_ :+ (id -> frame)),
-      NebflowLogger.forName("nebflow.canvas-seat-takeover-spec")
+      NebflowLogger.forName("stand.canvas-seat-takeover-spec")
     )
 
   private def identity(client: String, tab: String): Json =

@@ -221,7 +221,7 @@ object ConnectionEventLog:
   val SummaryIntervalSec: Int = sys.props.getOrElse("nebflow.conn.summaryIntervalSec", "300").toInt.max(30)
 
   private val defaultSink: String => Unit =
-    val logger = nebflow.shared.NebflowLogger.forName("nebflow.conn")
+    val logger = nebflow.shared.NebflowLogger.forName("stand.conn")
     s => logger.infoSync(s)
 
   /** 进程级单例（各层接线共用；spec 可 new 独立实例直测）。 */

@@ -68,8 +68,8 @@ object LogNoiseHarness:
         case "--label" if i + 1 < args.length =>
           label = args(i + 1); i += 2
         case _ => i += 1
-    val log = NebflowLogger.forName("nebflow.neblink.session-sync")
-    val presenceLog = NebflowLogger.forName("nebflow.neblink.presence")
+    val log = NebflowLogger.forName("stand.neblink.session-sync")
+    val presenceLog = NebflowLogger.forName("stand.neblink.presence")
 
     // 会话池：每分钟翻一批（现网每分钟 ~16 个新会话 ⇒ 池里同时活跃约 16 个）
     def sessionPoolAt(minute: Long): Vector[String] =

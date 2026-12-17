@@ -41,7 +41,7 @@ import scala.jdk.CollectionConverters.*
  */
 class DeviceMailAckRaceProbeSpec extends FunSuite:
 
-  private val LogName = "nebflow.neblink.devicemail.ack"
+  private val LogName = "stand.neblink.devicemail.ack"
 
   /** munit 默认 30 s；本件判据须覆盖整个 15 s 等待窗（实测 ~16 s）⇒ 抬到 75 s。 */
   override def munitTimeout: Duration = 75.seconds

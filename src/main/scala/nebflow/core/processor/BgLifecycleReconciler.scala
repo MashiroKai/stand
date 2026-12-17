@@ -44,7 +44,7 @@ import scala.concurrent.duration.FiniteDuration
  */
 object BgLifecycleReconciler:
 
-  private val logger = NebflowLogger.forName("nebflow.core.processor.bg-lifecycle")
+  private val logger = NebflowLogger.forName("stand.core.processor.bg-lifecycle")
 
   // ── ScanAction（封闭类型：编译层守零超时红线——**无 Kill case**，spec 经
   //    Mirror.SumOf 断言 case 集）──────────────────────────────────────────

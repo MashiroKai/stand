@@ -44,9 +44,9 @@ class FlowMapScopeStoreSpec extends CatsEffectSuite:
       legacy <- FlowMapStore.open("proj", ws)
       legacySnap <- legacy.snapshot
       scopeSnap <- scoped.snapshot
-      nebflowFiles <- IO.blocking(os.list(os.Path(ws) / ".nebflow").map(_.last).toList)
+      nebflowFiles <- IO.blocking(os.list(os.Path(ws) / ".stand").map(_.last).toList)
       scopeFiles <- IO.blocking(
-        os.list(os.Path(ws) / ".nebflow" / "flow-maps" / "delegate-test-agent-aa11").map(_.last).toList
+        os.list(os.Path(ws) / ".stand" / "flow-maps" / "delegate-test-agent-aa11").map(_.last).toList
       )
     yield
       assertEquals(scopeSnap.nodes.size, 1, "scoped store sees its own node")
@@ -85,7 +85,7 @@ class FlowMapScopeStoreSpec extends CatsEffectSuite:
       _ <- s1.reconcileChainLedger(System.currentTimeMillis())
       s2 <- FlowMapStore.openScope(scope, "proj", ws)
       snap <- s2.snapshot
-      scopeDir = os.Path(ws) / ".nebflow" / "flow-maps" / scope
+      scopeDir = os.Path(ws) / ".stand" / "flow-maps" / scope
       ledgerThere <- IO.blocking(os.exists(scopeDir / "chain-ledger.json"))
       raw <- IO.blocking(os.read(scopeDir / "flow-map.json"))
       parsed <- IO.fromEither(jsonParse(raw).flatMap(_.as[FlowMapState]))
@@ -107,9 +107,9 @@ class FlowMapScopeStoreSpec extends CatsEffectSuite:
       _ <- a.mutate(s => s.copy(nodes = s.nodes ++ Map("only-a" -> node("only-a", "a-node"))))
       snapA <- a.snapshot
       snapB <- b.snapshot
-      dirA <- IO.blocking(os.list(os.Path(ws) / ".nebflow" / "flow-maps").map(_.last).toList)
+      dirA <- IO.blocking(os.list(os.Path(ws) / ".stand" / "flow-maps").map(_.last).toList)
       rawB <- IO.blocking(
-        os.read(os.Path(ws) / ".nebflow" / "flow-maps" / "delegate-test-agent-dd44" / "flow-map.json")
+        os.read(os.Path(ws) / ".stand" / "flow-maps" / "delegate-test-agent-dd44" / "flow-map.json")
       )
       parsedB <- IO.fromEither(jsonParse(rawB).flatMap(_.as[FlowMapState]))
     yield
@@ -134,9 +134,9 @@ class FlowMapScopeStoreSpec extends CatsEffectSuite:
     for
       legacy <- FlowMapStore.open("oldproj", ws)
       _ <- legacy.mutate(s => s.copy(nodes = s.nodes ++ Map("old-1" -> node("old-1", "legacy-node"))))
-      before <- IO.blocking(os.read(os.Path(ws) / ".nebflow" / "flow-map.json"))
+      before <- IO.blocking(os.read(os.Path(ws) / ".stand" / "flow-map.json"))
       beforeArchive <- IO.blocking {
-        val p = os.Path(ws) / ".nebflow" / "flow-map-archive.json"
+        val p = os.Path(ws) / ".stand" / "flow-map-archive.json"
         if os.exists(p) then Some(os.read(p)) else None
       }
       // delegate 作用域面全套动作：挂载 + 目录枚举 + sweep 根集（本 test 只到 store/枚举层；
@@ -144,19 +144,19 @@ class FlowMapScopeStoreSpec extends CatsEffectSuite:
       _ <- FlowMapStore.openScope("delegate-test-agent-ee55", "newproj", ws)
       _ <- DelegateFlowHosts.scopeDirs(ws)
       _ <- DelegateFlowHosts.sweepRoots
-      after <- IO.blocking(os.read(os.Path(ws) / ".nebflow" / "flow-map.json"))
+      after <- IO.blocking(os.read(os.Path(ws) / ".stand" / "flow-map.json"))
       afterArchive <- IO.blocking {
-        val p = os.Path(ws) / ".nebflow" / "flow-map-archive.json"
+        val p = os.Path(ws) / ".stand" / "flow-map-archive.json"
         if os.exists(p) then Some(os.read(p)) else None
       }
-      nebflowFiles <- IO.blocking(os.list(os.Path(ws) / ".nebflow").map(_.last).toList)
+      nebflowFiles <- IO.blocking(os.list(os.Path(ws) / ".stand").map(_.last).toList)
     yield
       assertEquals(after, before, "legacy active-zone file byte-identical (零读取零改写)")
       assertEquals(afterArchive, beforeArchive, "legacy archive file untouched (零迁移)")
       assert(nebflowFiles.contains("flow-map.json"), "legacy file still at its old path (只读留档)")
       assert(
         !nebflowFiles.exists(f => f.contains("migrat")),
-        "no migration artifact at the .nebflow root"
+        "no migration artifact at the .stand root"
       )
     end for
   }
@@ -169,10 +169,10 @@ class FlowMapScopeStoreSpec extends CatsEffectSuite:
     for
       _ <- bad.traverse_(id => FlowMapStore.openScope(id, "proj", ws).attempt.void)
       leftovers <- IO.blocking {
-        val root = os.Path(ws) / ".nebflow" / "flow-maps"
+        val root = os.Path(ws) / ".stand" / "flow-maps"
         if os.exists(root) then os.list(root).toList else Nil
       }
-      escaped <- IO.blocking(os.exists(os.Path(ws) / ".nebflow" / "escape"))
+      escaped <- IO.blocking(os.exists(os.Path(ws) / ".stand" / "escape"))
     yield
       assertEquals(leftovers, Nil, s"no directories created for invalid ids, got: $leftovers")
       assert(!escaped, "path traversal must not escape the flow-maps root")

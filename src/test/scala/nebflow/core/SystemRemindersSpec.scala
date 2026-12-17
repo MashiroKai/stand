@@ -160,7 +160,7 @@ class SystemRemindersSpec extends FunSuite:
 
   /** Capture the `nebflow.reminders` channel while `body` runs. */
   private def captureRemindersLog[A](body: java.util.concurrent.ConcurrentLinkedQueue[String] => A): A =
-    org.slf4j.LoggerFactory.getLogger("nebflow.reminders") match
+    org.slf4j.LoggerFactory.getLogger("stand.reminders") match
       case lb: ch.qos.logback.classic.Logger =>
         val appender = new RemindersAppender
         appender.setContext(lb.getLoggerContext)

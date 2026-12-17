@@ -102,7 +102,7 @@ final case class RestartReceipt(
  */
 object GracefulRestart:
 
-  private val logger = NebflowLogger.forName("nebflow.hotrestart")
+  private val logger = NebflowLogger.forName("stand.hotrestart")
 
   /** park 窗口缺省 3 秒（设计 §13-1 已自决）。 */
   val DefaultParkWindowMs: Long = 3000L

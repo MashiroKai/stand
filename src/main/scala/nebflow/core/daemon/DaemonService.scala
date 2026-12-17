@@ -32,7 +32,7 @@ final class DaemonService(
   markerFile: os.Path = PathUtil.dataRoot / "daemon-pids.json"
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.daemon")
+  private val logger = NebflowLogger.forName("stand.daemon")
 
   /** In-memory state for each daemon process. */
   private case class DaemonEntry(

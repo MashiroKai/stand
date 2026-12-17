@@ -26,7 +26,7 @@ final class RuleDispatchQueue private (
   ): IO[Unit] =
     IO(
       org.slf4j.LoggerFactory
-        .getLogger("nebflow.llm.rule-queue")
+        .getLogger("stand.llm.rule-queue")
         .info(
           s"event=$event waiter=$id rule=$rule elapsed_ms=${(now - start).toMillis} depth=$depth"
         )

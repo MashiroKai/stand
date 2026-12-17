@@ -37,7 +37,7 @@ import java.security.Security
 import scala.concurrent.duration.*
 
 object GatewayMain extends IOApp:
-  private val logger = NebflowLogger.forName("nebflow.gateway")
+  private val logger = NebflowLogger.forName("stand.gateway")
 
   /**
    * 保温调度 ticker（cache-keepwarm 批 2026-11-28）：**只有 `mode = active` 才启动**
@@ -686,27 +686,9 @@ object GatewayMain extends IOApp:
                     defaultConfig
           }
           configRef.get.flatMap { config =>
-            // #311 (2026-08-19): enforce the preset invariant at boot — a usable
-            // default preset must always exist once any model is configured.
-            // Creates/seeds model-presets.json when absent (from llm.model, i.e.
-            // the user's first provider model) and repairs a dangling/chain-less
-            // default. Idempotent; healthy files are untouched.
-            try nebflow.core.presets.PresetStore().ensureDefaultPreset()
-            catch case e: Exception => logger.warn(s"Default preset seeding failed: ${e.getMessage}")
-              // #339 D-b：llm.model 一次性迁移（先播种验证后剥离，原子写；失败
-              // 幂等重试）。种子源此时仍优先读 llm.model（迁移优先），剥离后新
-              // 安装的种子源走 providers 推导。
-            try nebflow.core.presets.PresetStore.migrateGlobalModelChain()
-            catch case e: Exception => logger.warn(s"llm.model migration failed: ${e.getMessage}")
-              // preset→chain 迁移批（2026-10-30，作者令 08:29「做」）：接上启动腿。
-              // 前置 seed/llm.model 迁移已跑（:422/:427）；本腿把 model-presets.json
-              // 的 preset 定义 write-ahead 迁进 ModelChainRegistry（model-chains.json，
-              // 既有条目恒胜 ⇒ 幂等），原目录文件随后加戳封存（迁移完成戳）。
-              // PresetStore 默认路径读面已切注册表、旧 preset 名逐字兼容 ⇒ 封存不再
-              // 拆 preset 面（SubTask preset 参数/工具文档/错误面单源）。二次启动
-              // 目录文件缺席 ⇒ 全腿 no-op。失败不阻断启动（与上两行迁移同款纪律）。
-            try nebflow.core.ModelChainMigration.migrateLegacyPresetRefs()
-            catch case e: Exception => logger.warn(s"preset→chain migration failed: ${e.getMessage}")
+            // preset / model-chains 子系统已于 2026-12-17 数据根清理批退役
+            // （model-chains.json 删除、PresetStore/ModelChainRegistry/ModelChainMigration
+            // 删除；槽位模型解析由 ModelRoles/SchemePolicy 单点承担）。
               // 退役 sidecar 模型字段收尾批（会话模型三类收敛，2026-12-11）：
               // kernel / node / project-dispatcher / nebflow 四类已不再被运行时读模型，
               // 盘上遗留的 model/modelChain/preferredModel/fallbackModels 是无人再写的
@@ -727,7 +709,7 @@ object GatewayMain extends IOApp:
               //  · legacy-name compat: PathUtil.configJsonPath prefers `stand.json`
               //    and falls back to reading a legacy `nebflow.json` in place (one
               //    info line, once per process; the legacy file is never touched);
-              //  · `llm.fallback` is seeded from the CURRENT effective chain the first
+              //  · `llm.default` is seeded from the CURRENT effective chain the first
               //    time, so the chain is visible/editable in the file (one truth);
               //  · unresolvable refs in that section are reported as WARNINGS (never a
               //    silent skip) and the effective candidate plan is logged once — the
@@ -735,16 +717,17 @@ object GatewayMain extends IOApp:
             try nebflow.service.ConfigService.ensureConfigConvergence().unsafeRunSync()
             catch
               case e: Exception =>
-                logger.warn(s"config convergence (llm.fallback / unavailable windows) failed: ${e.getMessage}")
+                logger.warn(s"config convergence (llm.default / unavailable windows) failed: ${e.getMessage}")
             try
               val checked = Config.loadServiceConfig()
               nebflow.shared.FallbackChain.logValidation(checked)
-              val refs = nebflow.shared.FallbackChain.refs(checked.llm.fallback)
+              val refs =
+                nebflow.shared.FallbackChain.refs(nebflow.shared.ServiceLlmConfig.effectiveDefault(checked.llm))
               logger.info(
-                s"[fallback-chain] llm.fallback = ${if refs.isEmpty then "<absent>" else refs.mkString(" → ")} " +
+                s"[fallback-chain] llm.default = ${if refs.isEmpty then "<absent>" else refs.mkString(" → ")} " +
                   s"(source: ${if refs.nonEmpty then nebflow.shared.FallbackChain.SectionKey else "nebula-chain/seed"})"
               )
-            catch case e: Exception => logger.warn(s"llm.fallback boot validation failed: ${e.getMessage}")
+            catch case e: Exception => logger.warn(s"llm.default boot validation failed: ${e.getMessage}")
               // personal-agent 批（2026-10-04）：Soul.md 启动一次性迁移腿
               // （agents/Nebula/memory.md → ~/.nebflow/Soul.md）。幂等：
               // Soul.md 已存在即跳过、再跑零副作用；写前经 MemorySnapshot 快照，
@@ -843,7 +826,7 @@ object GatewayMain extends IOApp:
                   val tsDiscoveryRef = Ref.unsafe[IO, Option[nebflow.neblink.relay.NeblinkDiscovery]](None)
                   val mcpManagerRef = Ref.unsafe[IO, Option[McpManager]](None)
                   val bridgeManagerRef = Ref.unsafe[IO, Option[BridgeManager]](None)
-                  val connGuardLogger = NebflowLogger.forName("nebflow.conn-guard")
+                  val connGuardLogger = NebflowLogger.forName("stand.conn-guard")
                   val earlyBaseUrl = s"http://localhost:${cfg.port}"
 
                   def buildZoneB: IO[Unit] =
@@ -942,7 +925,7 @@ object GatewayMain extends IOApp:
                                     val policy = nebflow.core.SchemePolicy
                                     val (primary, source) =
                                       policy.resolveModel(policy.BotDefaultName, policy.botDefaultChain())
-                                    val chain = primary.preferred.toList ++ primary.fallbacks
+                                    val chain = primary.preferred.toList
                                     val resolved = chain.flatMap { ref =>
                                       try
                                         val (providerId, modelId) = Config.parseModelRef(ref)
@@ -2040,7 +2023,7 @@ object GatewayMain extends IOApp:
                                                 .handleErrorWith(e =>
                                                   IO(
                                                     nebflow.shared.NebflowLogger
-                                                      .forName("nebflow.plugin.sync")
+                                                      .forName("stand.plugin.sync")
                                                       .warnSync(s"source plugin self-heal skipped: ${e.getMessage}")
                                                   )
                                                 )
@@ -3211,14 +3194,14 @@ object GatewayMain extends IOApp:
                                                               // 20260917_gateway-connection-hardening.md）。引用点：下方
                                                               // builder 钩子 / WS·REST 构造 / 快照循环 / requestTap。
                                                               val connGuardLogger =
-                                                                NebflowLogger.forName("nebflow.conn-guard")
+                                                                NebflowLogger.forName("stand.conn-guard")
                                                               // 控制台单实例批（2026-10-27）：接管注册表——
                                                               // 推送面 = wsHub.sendTo（同一条 WS 出站面），总闸
                                                               // env CONSOLE_SINGLE_INSTANCE（off ⇒ 全 no-op 零漂移，
                                                               // 缺省启用）。不重启引擎不生效，随下一波上线。
                                                               val consoleTakeover = ConsoleTakeover(
                                                                 wsHub.sendTo,
-                                                                NebflowLogger.forName("nebflow.console-takeover"),
+                                                                NebflowLogger.forName("stand.console-takeover"),
                                                                 pendingStorePath = Some(
                                                                   PathUtil.dataRoot.toNIO
                                                                     .resolve("console-takeover-pending.json")
@@ -3443,7 +3426,7 @@ object GatewayMain extends IOApp:
                                                                           StaticRoutes.staticSourceDescription
                                                                         )
                                                                         _ <- logger.info(
-                                                                          s"access URL: $baseUrl (token in ~/.nebflow/auth.json)"
+                                                                          s"access URL: $baseUrl (token in ~/.stand/auth.json)"
                                                                         )
                                                                         // R-1b conn-guard：60s 连接面快照 + warnPct 预警
                                                                         // （§C④-1/5）。不经 HTTP 面——连接层被灌死时这条
@@ -4055,7 +4038,7 @@ object GatewayMain extends IOApp:
                       for
                         _ <- logger.info(s"gateway listening on ${cfg.host}:${cfg.port}")
                         _ <- logger.info(StaticRoutes.staticSourceDescription)
-                        _ <- logger.info(s"access URL: $earlyBaseUrl (token in ~/.nebflow/auth.json)")
+                        _ <- logger.info(s"access URL: $earlyBaseUrl (token in ~/.stand/auth.json)")
                         zoneBFiber <- buildZoneB.handleErrorWith { e =>
                           logger.error(s"Zone B warmup failed: ${e.getMessage}", e) *>
                             gatewayShutdown.complete(()).attempt.void

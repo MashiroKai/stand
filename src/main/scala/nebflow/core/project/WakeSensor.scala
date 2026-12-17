@@ -34,7 +34,7 @@ import scala.concurrent.duration.*
  */
 object WakeSensor:
 
-  private val logger = NebflowLogger.forName("nebflow.project.wake-sense")
+  private val logger = NebflowLogger.forName("stand.project.wake-sense")
 
   /** 单拍样本（墙钟 + 单调钟，同刻成对采集）。 */
   final case class Sample(wallMs: Long, nanoMs: Long)

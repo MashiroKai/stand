@@ -79,7 +79,7 @@ object UsagePattern:
 end UsagePattern
 
 object UsageTracker:
-  private val logger = NebflowLogger.forName("nebflow.usage")
+  private val logger = NebflowLogger.forName("stand.usage")
   // defs (not vals): PathUtil.dataRoot is mutated by tests between suites; a
   // val here froze the first-seen root for the whole JVM and made
   // loadPattern read a stale path after any earlier spec (e.g. one running

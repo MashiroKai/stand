@@ -51,7 +51,7 @@ object MermaidRender:
   /** 小于这个字节数的"PNG"当失败（空图 / 占位图）。 */
   private val MinPngBytes: Int = 100
 
-  private val logger = NebflowLogger.forName("nebflow.social.outbound.mermaid")
+  private val logger = NebflowLogger.forName("stand.social.outbound.mermaid")
 
   /** 渲染器缺席（宿主/配置不允许联网时的显式载具；绝不假装画出来）。 */
   val unavailable: Render = _ => IO.pure(Left("mermaid renderer unavailable"))

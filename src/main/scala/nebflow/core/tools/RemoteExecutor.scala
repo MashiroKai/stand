@@ -282,7 +282,7 @@ class RemoteExecutor(
   relayClient: Option[NeblinkClientPort] = None
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.remote-executor")
+  private val logger = NebflowLogger.forName("stand.remote-executor")
 
   /**
    * 在飞远端后台任务的 **等待 fiber 句柄图**（P2 单任务取消 + death-watch）：
@@ -3205,7 +3205,7 @@ object RemoteExecutor:
   /** 单次 xfer 派发事实：实际承载腿（"p2p" | "relay"）+ 对端 JSON 回执。 */
   final case class XferDispatch(leg: String, reply: Json)
 
-  private val logger = NebflowLogger.forName("nebflow.remote-executor")
+  private val logger = NebflowLogger.forName("stand.remote-executor")
 
   @volatile private var instance: Option[RemoteExecutor] = None
 

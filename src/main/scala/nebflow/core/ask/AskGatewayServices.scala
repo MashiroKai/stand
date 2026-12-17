@@ -93,7 +93,7 @@ final case class AskServices(
       .map(res => AskContextAssembler.identityFrom(Some(res)))
       .handleErrorWith(e =>
         IO {
-          NebflowLogger.forName("nebflow.ask").warn(s"ask project identity resolve failed (non-fatal): ${e.getMessage}")
+          NebflowLogger.forName("stand.ask").warn(s"ask project identity resolve failed (non-fatal): ${e.getMessage}")
           None
         }
       )
@@ -191,7 +191,7 @@ end AskGatewayServices
  * ═══════════════════════════════════════════════════════════════════════════ */
 object AskLiveSources:
 
-  private val logger = NebflowLogger.forName("nebflow.ask")
+  private val logger = NebflowLogger.forName("stand.ask")
 
   def make(neblink: Option[NeblinkServicePort], dataRoot: os.Path): AskContextSources =
     new AskContextSources:

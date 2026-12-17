@@ -31,7 +31,8 @@ object AgentDefCategoryBackdoorProbe:
   /** 收敛名 → 机制固定集（**只引 AgentCore 常量**，零裸清单/零裸数字）。 */
   private val ExpectedFixed: Map[String, Set[String]] = Map(
     "Nebula" -> AgentCore.BotOrchestrationTools,
-    "nebflow" -> AgentCore.NebflowFixedTools,
+    nebflow.core.entity.BuiltinAgents.ExecutorName -> AgentCore.NebflowFixedTools,
+    nebflow.core.entity.BuiltinAgents.LegacyExecutorName -> AgentCore.NebflowFixedTools,
     "subagent" -> AgentCore.SubagentFixedTools,
     "subagent-worker" -> AgentCore.SubagentWorkerFixedTools
   )

@@ -32,7 +32,7 @@ class BotIdentityResolverSpec extends FunSuite:
   }
 
   test("Bot model selection uses modelRef when configured and falls back to global default when absent") {
-    val globalDefault = Some(AgentModelConfig(preferred = Some("Global/default-model"), fallbacks = List("Global/fb")))
+    val globalDefault = Some(AgentModelConfig(preferred = Some("Global/default-model")))
 
     val configured = BotIdentityResolver.resolveBotModel(sampleBot, globalDefault)
     assertEquals(configured, Some(AgentModelConfig(preferred = Some("Irical/bot-model"))))

@@ -98,7 +98,7 @@ final class MsgTokenRegistry(
   val enabledHot: () => Boolean = () => MsgTokenRegistry.enabledFromConfig()
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.msgtokens")
+  private val logger = NebflowLogger.forName("stand.msgtokens")
 
   /** 每会话内存态（惰性从 JSONL 全量装载；装载后置 loaded）。 */
   private final class SessionState:

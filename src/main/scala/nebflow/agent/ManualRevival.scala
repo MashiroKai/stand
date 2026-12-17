@@ -27,7 +27,7 @@ import nebflow.shared.{NebflowLogger, SubAgentTask}
  */
 object ManualRevival:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.manual-revival")
+  private val logger = NebflowLogger.forName("stand.agent.manual-revival")
 
   /** 可恢复状态集（`restoreAll` 的扫描窗）。 */
   val RestorableStatuses: Set[String] =

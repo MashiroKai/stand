@@ -45,7 +45,7 @@ private[cli] object ProjectsUsage extends CliSubcommand:
           Json.obj(
             "usage" -> Json.arr(
               "stand projects list [--json]  — list mounted and unmounted projects with responsible bots".asJson,
-              "stand projects tools-refresh [--project <name>] [--force]  — re-provision .nebflow/tools/ hygiene scripts (idempotent)".asJson
+              "stand projects tools-refresh [--project <name>] [--force]  — re-provision .stand/tools/ hygiene scripts (idempotent)".asJson
             )
           )
         )
@@ -59,7 +59,7 @@ private[cli] object ProjectsUsage extends CliSubcommand:
             "Usage:",
             "  stand projects list [--json]  List mounted (and unmounted) projects with responsible bots",
             "  stand projects tools-refresh [--project <name>] [--force]",
-            "      Re-provision .nebflow/tools/ hygiene scripts into local project workspaces.",
+            "      Re-provision .stand/tools/ hygiene scripts into local project workspaces.",
             "      Idempotent; user-modified files are KEPT unless --force."
           )
         )
@@ -148,7 +148,7 @@ private[cli] object ProjectsToolsRefresh extends CliSubcommand:
   def name = "tools-refresh"
 
   def description =
-    "Re-provision .nebflow/tools/ hygiene scripts into local project workspaces (idempotent; user-modified files kept unless --force)"
+    "Re-provision .stand/tools/ hygiene scripts into local project workspaces (idempotent; user-modified files kept unless --force)"
 
   def params = List(
     CliParam("project", None, "Restrict to one project by name (default: all local projects)"),

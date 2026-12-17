@@ -30,7 +30,7 @@ import nebflow.shared.{MemorySnapshot, MemoryStore, NebflowLogger, PathUtil}
  */
 object SoulMigration:
 
-  private val logger = NebflowLogger.forName("nebflow.soul.migration")
+  private val logger = NebflowLogger.forName("stand.soul.migration")
 
   /**
    * 迁移源 agent 名。**这是旧数据位面**（历史 home 的目录名），不是身份判据键：

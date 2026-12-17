@@ -37,7 +37,7 @@ import scala.jdk.CollectionConverters.*
  */
 private[gateway] object MigrationRoutes:
 
-  private val logger = NebflowLogger.forName("nebflow.migration.routes")
+  private val logger = NebflowLogger.forName("stand.migration.routes")
   private val ReclaimTokenTtlMs = 10L * 60L * 1000L
   private val DryRunCacheTtlMs = 30L * 1000L
 

@@ -62,7 +62,7 @@ final class RichFeishuAdapter(
   renderOutputDir: () => os.Path = RichFeishuAdapter.defaultRenderOutputDir
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.social.outbound.feishu")
+  private val logger = NebflowLogger.forName("stand.social.outbound.feishu")
 
   import RichFeishuAdapter.*
 

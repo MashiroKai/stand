@@ -26,7 +26,7 @@ import nebflow.shared.NebflowLogger
  */
 object DelegateNotify:
 
-  private val logger = NebflowLogger.forName("nebflow.core.delegate.notify")
+  private val logger = NebflowLogger.forName("stand.core.delegate.notify")
 
   /** 注入源标记（ImmediateInput.source）——归因 + 审计 grep 锚。 */
   val Source: String = "delegate-notify"

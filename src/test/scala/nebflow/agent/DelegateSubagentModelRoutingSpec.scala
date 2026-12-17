@@ -34,7 +34,7 @@ class DelegateSubagentModelRoutingSpec extends CatsEffectSuite:
           "p3" -> provider("sub-m2"),
           "p4" -> provider("bot-sub")
         ),
-        fallback = Some(AgentModelConfig(Some("p1/main-m"), Nil))
+        fallback = Some(AgentModelConfig(Some("p1/main-m")))
       )
     )
 

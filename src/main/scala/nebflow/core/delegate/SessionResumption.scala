@@ -20,7 +20,7 @@ import nebflow.shared.{ContentBlock, NebflowLogger, SubAgentTask}
  */
 object SessionResumption:
 
-  private val logger = NebflowLogger.forName("nebflow.session-resumption")
+  private val logger = NebflowLogger.forName("stand.session-resumption")
 
   // ══════════════════════════════════════════════════════════════════════════
   // A. 显示名（单点剥离 + 单点取名）

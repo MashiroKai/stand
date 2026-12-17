@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import scala.concurrent.duration.*
 
 class EventTaskStore(baseDir: os.Path = PathUtil.dataRoot / "event-tasks"):
-  private val logger = NebflowLogger.forName("nebflow.event-task.store")
+  private val logger = NebflowLogger.forName("stand.event-task.store")
   private val filePath: os.Path = baseDir / "event-tasks.json"
 
   def storeFilePath: os.Path = filePath

@@ -82,7 +82,7 @@ final class WeixinIlinkScanBind(
   ensureSidecar: IO[Either[String, Unit]] = IO.pure(Right(()))
 ):
 
-  private val logger = NebflowLogger.forName("nebflow.social.weixin-scan-bind")
+  private val logger = NebflowLogger.forName("stand.social.weixin-scan-bind")
 
   import WeixinIlinkScanBind.*
 

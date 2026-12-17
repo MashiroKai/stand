@@ -29,7 +29,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object PointerPickup:
 
-  private val logger = NebflowLogger.forName("nebflow.core.tools.pointer-pickup")
+  private val logger = NebflowLogger.forName("stand.core.tools.pointer-pickup")
 
   /** TTL：7 天（与 CapturePull.CaptureTtlMs 同值同族；单点对齐禁两处漂移——引用它）。 */
   val PickupTtlMs: Long = CapturePull.CaptureTtlMs

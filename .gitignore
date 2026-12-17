@@ -23,7 +23,9 @@ project/project/
 .DS_Store
 Thumbs.db
 
-# .nebflow/ 运行时层整体不入 repo（2026-09-08 裁定）
+# .stand/ 运行时层整体不入 repo（2026-12-17：项目隐藏目录收敛 .nebflow/ → .stand/）
+/.stand/
+# 旧 .nebflow/ 名字保留忽略，防存量残留被误入库（2026-09-08 裁定）
 /.nebflow/
 .nebflow-qc.log
 

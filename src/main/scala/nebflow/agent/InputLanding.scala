@@ -44,7 +44,7 @@ import nebflow.shared.{
  */
 private[agent] object InputLanding:
 
-  private val logger = NebflowLogger.forName("nebflow.agent.input-landing")
+  private val logger = NebflowLogger.forName("stand.agent.input-landing")
 
   /** Protected intake is durable and never falls through to the legacy mailbox. */
   def acceptProtected(

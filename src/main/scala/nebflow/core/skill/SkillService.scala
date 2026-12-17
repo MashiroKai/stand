@@ -60,7 +60,7 @@ final case class SkillContent(content: String, baseDir: String)
 // --- Skill loading service ---
 
 object SkillService:
-  private val logger = NebflowLogger.forName("nebflow.skill")
+  private val logger = NebflowLogger.forName("stand.skill")
 
   private def userSkillsDir: os.Path =
     PathUtil.dataRoot / "skills"
@@ -331,7 +331,7 @@ object SkillService:
     val cwd = os.pwd
     List(
       cwd / nebflow.shared.Branding.homeDirName / "skills",
-      cwd / ".nebflow" / "skills",
+      cwd / ".stand" / "skills",
       cwd / ".claude" / "skills"
     ).distinct
 
@@ -340,7 +340,7 @@ object SkillService:
     val cwd = os.pwd
     List(
       cwd / nebflow.shared.Branding.homeDirName / "commands",
-      cwd / ".nebflow" / "commands",
+      cwd / ".stand" / "commands",
       cwd / ".claude" / "commands"
     ).distinct
 

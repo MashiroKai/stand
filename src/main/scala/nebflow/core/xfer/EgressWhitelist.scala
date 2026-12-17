@@ -29,7 +29,7 @@ import scala.util.Try
  */
 object EgressWhitelist:
 
-  private val log = NebflowLogger.forName("nebflow.neblink.egress")
+  private val log = NebflowLogger.forName("stand.neblink.egress")
 
   // #3491 M2：selfId 读缝（本文件迁 core.xfer 后不可直引 neblink DeviceIdentity）。
   // 组合根（GatewayMain.runGateway）boot 一次性接线；None = 未接线 ⇒ origin.device

@@ -38,7 +38,7 @@ import nebflow.shared.NebflowLogger
  */
 object PdfAsk:
 
-  private val logger = NebflowLogger.forName("nebflow.pdf.ask")
+  private val logger = NebflowLogger.forName("stand.pdf.ask")
 
   /** Hard cap: how many pages one ask may read. */
   val MaxPagesPerAsk: Int = 4

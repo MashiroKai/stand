@@ -50,7 +50,7 @@ import nebflow.shared.{NebflowLogger, PathUtil}
  */
 object InputMailbox:
 
-  private val logger = NebflowLogger.forName("nebflow.core.mail.input-mailbox")
+  private val logger = NebflowLogger.forName("stand.core.mail.input-mailbox")
 
   /** 输入邮箱条目（信封 + 载荷）。`identity` = 入队幂等键（防写重，非判重键）。 */
   final case class InputEntry(
