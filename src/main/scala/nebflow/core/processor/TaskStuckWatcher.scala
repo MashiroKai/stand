@@ -1978,9 +1978,9 @@ object TaskStuckWatcher:
             // 保证「任务 / 工具调用 / 重启次数 / 人工要做什么」都在前 400 字内（完整证据摘要进结构化日志与 WS 帧）。
             val detail =
               s"stuck auto-restart budget exhausted ($restartsInWindow/${StuckAutoRestart.MaxRestarts} in " +
-                s"${StuckAutoRestart.WindowMs / 60000L}min): task '$task' (${rec.sessionId}) stuck ${assessment.secs}s in " +
-                s"tool call '$toolName' (no progress); processes reclaimed; delegate FROZEN (not failed, state kept). " +
-                s"Action: inspect tool '$toolName', then wake delegate:${rec.sessionId} or panel Wake, or cancel."
+                s"${StuckAutoRestart.WindowMs / 60000L}min): task '$task' stuck ${assessment.secs}s in tool " +
+                s"'$toolName' (no progress); processes reclaimed; FROZEN (not failed). " +
+                s"Action: inspect '$toolName', then wake delegate:${rec.sessionId} or cancel."
             for
               _ <- BgTaskRegistry
                 .reclaimSession(

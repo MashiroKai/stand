@@ -133,7 +133,9 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
    */
   private def startHungProcess(sid: String, tmp: os.Path): IO[Long] =
     val pidFile = tmp / "hung-child.pid"
-    val cmd = s"echo \$\$ > '${bashPath(pidFile)}'; sleep 300"
+    // Windows：MSYS bash 的 `$$` 是 MSYS pid，Java `ProcessHandle.of` 需要 WinPID（`/proc/$$/winpid`）。
+    val cmd =
+      "p=$(cat /proc/$$/winpid 2>/dev/null || echo $$); echo \"$p\" > '" + bashPath(pidFile) + "'; sleep 300"
     for
       shell <- ShellSession.forSession(sid, Some(tmp.toString))
       _ <- shell.execute(cmd, 300.seconds, isBackground = false).start.void
@@ -248,12 +250,16 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
             // 子会话 actor 桩：Stop → 生产同款收殓原语（reclaimSession = killSessionProcesses）
             // → actor 停止 → BackoffSupervisor 收 Terminated。
             child1 <- system.spawn(
-              Behaviors.receiveMessage[AgentCommand] {
-                case stop: AgentCommand.Stop =>
-                  childCmds.update(_ :+ stop) *>
-                    BgTaskRegistry.reclaimSession(Some(sid), _ => IO.unit, parentSid, stop.permit) *>
-                    IO.pure(Behaviors.stopped[AgentCommand])
-                case other => childCmds.update(_ :+ other).as(Behaviors.same[AgentCommand])
+              {
+                def child1Loop: Behavior[AgentCommand] =
+                  Behaviors.receiveMessage[AgentCommand] {
+                    case stop: AgentCommand.Stop =>
+                      childCmds.update(_ :+ stop) *>
+                        BgTaskRegistry.reclaimSession(Some(sid), _ => IO.unit, parentSid, stop.permit) *>
+                        IO.pure(Behaviors.stopped[AgentCommand])
+                    case other => childCmds.update(_ :+ other).as(child1Loop)
+                  }
+                child1Loop
               },
               s"$sid-child1"
             )
@@ -351,12 +357,13 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
             case Right(_) => IO.unit
             case Left(e) => IO.raiseError(e)
           }.guarantee(ShellSession.killSessionProcesses(Some(sid)).attempt.void)
-        }.unsafeRunSync()
+        }
       }
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       try os.remove.all(tmp)
       catch case _: Throwable => ()
+  }
 
   // ── B) 超预算冻结：进程树回收 + 非 failed 冻结 + 单次通知 ────────────────────
 
@@ -440,7 +447,7 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
             assertEquals(framesOfType(ws1, "delegateFrozen", sid).size, 1)
             val receipts = mail1.filter(e =>
               e.eventType == "frozen" &&
-                e.metadata.hcursor.get[String]("frozenDelegateId").toOption.contains(sid)
+                io.circe.Json.fromJsonObject(e.metadata).hcursor.get[String]("frozenDelegateId").toOption.contains(sid)
             )
             assertEquals(receipts.size, 1, s"one parent receipt expected, got ${mail1.map(_.eventType)}")
             assertEquals(frozenEvs1.size, 1, "one structured stuck-auto-frozen event")
@@ -453,11 +460,12 @@ class StuckAutoRestartE2ESpec extends CatsEffectSuite:
             case Right(_) => IO.unit
             case Left(e) => IO.raiseError(e)
           }.guarantee(ShellSession.killSessionProcesses(Some(sid)).attempt.void)
-        }.unsafeRunSync()
+        }
       }
     finally
       system.stopAll.attempt.void.unsafeRunSync()
       try os.remove.all(tmp)
       catch case _: Throwable => ()
+  }
 
 end StuckAutoRestartE2ESpec

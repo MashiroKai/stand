@@ -111,7 +111,7 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
   private def runCase[A](
     judge: Option[KillGateJudge.Face],
     card: Option[KillGate.CardFace]
-  )(program: => IO[A]): A =
+  )(program: => A): A =
     KillGate.clearJudge()
     KillGate.clearCard()
     KillGate.SegmentLedger.clear()
@@ -119,7 +119,7 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
     nebflow.shared.killgate.JudgeVerdictLedger.clear()
     judge.foreach(KillGate.setJudge)
     card.foreach(KillGate.setCard)
-    try program.unsafeRunSync()
+    try program
     finally
       KillGate.clearJudge()
       KillGate.clearCard()
@@ -177,7 +177,7 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
     toolName: Option[String],
     toolStartedAt: Long,
     lastProgressSignalAt: Long,
-    lastActivityMs: Long = now - threshold - 1000L
+    lastActivityMs: Long = -1L
   ): AgentRecord =
     AgentRecord(
       sessionId = sid,
@@ -189,7 +189,7 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
       supervisorRef = Some(supRef),
       startedAt = now - 30 * 60 * 1000L,
       status = AgentStatus.Processing,
-      lastActivityMs = lastActivityMs,
+      lastActivityMs = if lastActivityMs >= 0L then lastActivityMs else now - threshold - 1000L,
       turnStartedAt = now - threshold - 1000L,
       currentToolName = toolName,
       currentToolStartedAt = toolStartedAt,
@@ -496,6 +496,76 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
     }
   }
 
+  // ── 3b) 持续有输出的合法长任务（sbt 构建 / 下载）→ 多拍都不动；输出停滞后才动 ──
+
+  test("a continuously outputting Bash command (sbt build / download) is never restarted across ticks; once output stalls it is") {
+    runCase(Some(escalateFace), None) {
+      withRig { (_, res, tmp) =>
+        for
+          now <- IO(System.currentTimeMillis())
+          sid = uid("output")
+          parentSid = s"parent-$sid"
+          _ <- res.sessionStore.getOrCreateSession(parentSid, "parent", agentName = Some("Nebula"))
+          _ <- res.subAgentTaskStore.recordTask(mkTask(parentSid, sid, "sbt test build", now))
+          childCmds <- Ref.of[IO, List[AgentCommand]](Nil)
+          childRef <- res.actorSystem.spawn(mkRecordingActor(childCmds), s"$sid-child")
+          supRef <- res.actorSystem.spawn(mkRecordingEvt(Ref.unsafe(List.empty[AgentEvent])), s"$sid-sup")
+          parentRef <- res.actorSystem.spawn(mkRecordingActor(Ref.unsafe(List.empty[AgentCommand])), s"$sid-parent")
+          baseRec = delegateRec(
+            sid,
+            parentSid,
+            childRef,
+            supRef,
+            parentRef,
+            now,
+            toolName = Some("Bash"),
+            toolStartedAt = now - threshold - 1000L,
+            lastProgressSignalAt = now
+          )
+          _ <- res.agentRegistry.set(Map(sid -> baseRec))
+          (hub, frames) <- newHub
+          budget <- Ref.of[IO, Map[String, StuckAutoRestart.State]](Map.empty)
+          // 三拍：活动桥采样持续刷新正信号（= 命令持续有输出 / CPU 活跃）。
+          _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
+          _ <- IO.sleep(120.millis)
+          _ <- res.agentRegistry.update(m => m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis())))
+          _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
+          _ <- IO.sleep(120.millis)
+          _ <- res.agentRegistry.update(m => m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis())))
+          _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
+          _ <- IO.sleep(150.millis)
+          cmdsWhile <- childCmds.get
+          regWhile <- res.agentRegistry.get
+          wsWhile <- frames.get
+          autoWhile <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoRestartType)
+          frozenWhile <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoFrozenType)
+          // 输出停滞：桥不再刷新正信号（旧信号已出有效窗）⇒ 才允许自动重启。
+          _ <- res.agentRegistry.update(m =>
+            m.updated(sid, baseRec.copy(lastProgressSignalAt = System.currentTimeMillis() - 5 * 60 * 1000L))
+          )
+          _ <- TaskStuckWatcher.scan(res, hub, threshold, autoBudget = budget)
+          _ <- IO.sleep(150.millis)
+          cmdsStalled <- childCmds.get
+          autoStalled <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoRestartType)
+        yield
+          assert(
+            cmdsWhile.collect { case _: AgentCommand.Stop => true }.isEmpty,
+            s"a continuously outputting long task must never be stopped, got $cmdsWhile"
+          )
+          assertEquals(regWhile.get(sid).map(_.status), Some(AgentStatus.Processing), "not frozen while progressing")
+          assert(framesOfType(wsWhile, "stuckAutoNotice", sid).isEmpty, "no auto notice while progressing")
+          assert(autoWhile.isEmpty && frozenWhile.isEmpty, "no auto restart / freeze event while progressing")
+          assertEquals(
+            cmdsStalled.collect { case _: AgentCommand.Stop => true }.size,
+            1,
+            s"once output stalls the stuck task is auto-restarted, got $cmdsStalled"
+          )
+          assertEquals(autoStalled.size, 1)
+          assertEquals(autoStalled.head.hcursor.get[String]("evidence").toOption, Some("no-progress"))
+      }
+    }
+  }
+
   // ── 4) 预算内第 2 次 → 重启；超预算 → 冻结 + 单次通知 ──────────────────────
 
   test("second restart within budget is allowed; the third tick freezes (not failed) and notifies exactly once") {
@@ -577,7 +647,7 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           // 单次通知：邮箱回执 1 条 + stuckAutoNotice 帧 1 条 + taskStuck(frozen) 1 条。
           val receptive = mail1.filter(e =>
             e.eventType == "frozen" &&
-              e.metadata.hcursor.get[String]("frozenDelegateId").toOption.contains(sid)
+              io.circe.Json.fromJsonObject(e.metadata).hcursor.get[String]("frozenDelegateId").toOption.contains(sid)
           )
           assertEquals(receptive.size, 1, s"exactly one parent receipt expected, got ${mail1.map(_.eventType)}")
           assert(receptive.head.payload.contains(DelegateFreeze.TaskStatus) || receptive.head.payload.contains("FROZEN"))
@@ -714,7 +784,7 @@ class StuckAutoRestartSpec extends CatsEffectSuite:
           tasks <- res.subAgentTaskStore.loadTasks(parentSid)
           evs <- watchdogEvents(sid, TaskStuckWatcher.StuckAutoRestartType)
         yield
-          assertEquals(cmds.collect { case _: AgentCommand.Stop => s }.size, 1, s"one Stop expected, got $cmds")
+          assertEquals(cmds.collect { case _: AgentCommand.Stop => true }.size, 1, s"one Stop expected, got $cmds")
           assertEquals(tasks.find(_.taskId == sid).map(_.status), Some("restarting"))
           assertEquals(evs.size, 1)
           assertEquals(evs.head.hcursor.get[String]("evidence").toOption, Some("no-progress"))
