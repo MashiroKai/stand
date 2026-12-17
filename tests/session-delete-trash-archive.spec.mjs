@@ -245,6 +245,49 @@ function buildWsInitScript() {
   };
 }
 
+async function measureArchiveHeader(page) {
+  return page.evaluate(() => {
+    const header = document.querySelector('.fm-archive-header');
+    const capsule = header?.querySelector('.mobile-panel-capsule');
+    const back = header?.querySelector('.mobile-back-btn');
+    if (!header || !capsule || !back) return null;
+    const cs = getComputedStyle(capsule);
+    const capR = capsule.getBoundingClientRect();
+    const backR = back.getBoundingClientRect();
+    const panelR = document.getElementById('panel-messages').getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(capsule);
+    const lineRects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    return {
+      text: (capsule.textContent || '').trim(),
+      panel: { x: +panelR.x.toFixed(1), w: +panelR.width.toFixed(1) },
+      cap: { x: +capR.x.toFixed(1), right: +capR.right.toFixed(1), w: +capR.width.toFixed(1), h: +capR.height.toFixed(1) },
+      back: { x: +backR.x.toFixed(1), right: +backR.right.toFixed(1), w: +backR.width.toFixed(1), h: +backR.height.toFixed(1) },
+      fontSize: cs.fontSize,
+      whiteSpace: cs.whiteSpace,
+      overflow: cs.overflow,
+      textOverflow: cs.textOverflow,
+      scrollW: capsule.scrollWidth,
+      clientW: capsule.clientWidth,
+      scrollH: capsule.scrollHeight,
+      clientH: capsule.clientHeight,
+      lineRects: lineRects.length,
+    };
+  });
+}
+
+async function assertArchiveHeaderStandard(page, label) {
+  const m = await measureArchiveHeader(page);
+  const detail = JSON.stringify(m);
+  ok(`${label}: archive title renders on a single line`,
+    Boolean(m) && m.whiteSpace === 'nowrap' && m.lineRects === 1 && m.scrollH <= m.clientH + 1, detail);
+  ok(`${label}: archive title is fully visible (no truncation)`,
+    Boolean(m) && m.scrollW <= m.clientW + 1, detail);
+  ok(`${label}: capsule clears back button and stays inside panel`,
+    Boolean(m) && m.back.right < m.cap.x && m.cap.x >= m.panel.x && m.cap.right <= m.panel.x + m.panel.w, detail);
+  return m;
+}
+
 async function main() {
   const { server, calls } = createTestServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -276,6 +319,11 @@ async function main() {
     await page.locator('[data-bot-fab="messages-archive"] button').click();
     await page.locator('.fm-deleted-section').waitFor({ state: 'visible', timeout: 5000 });
     await settle(page, 600);
+
+    // #5173: archive panel header must follow the panel standard — single-line
+    // title capsule, no squeezing/wrapping and no clipping, clear of the back button.
+    const archiveHeader = await assertArchiveHeaderStandard(page, 'desktop archive header');
+    ok('archive header shows the full 已归档会话 title', archiveHeader?.text === '已归档会话', JSON.stringify(archiveHeader));
 
     const headerText = (await page.locator('.fm-deleted-header').textContent() || '').trim();
     ok('deleted section header is 已删除', headerText === '已删除', headerText);

@@ -127,7 +127,7 @@ import { replayHistoryPageInitialLoad } from './chat/historyReplay.js';
 import { cancelSettleBottom } from './chat/settleBottom.js';
 import { installMsgTokenChip } from './chat/msgTokenChip.js'; // msgchip 批：带短名引用小牌交互/取数腿
 import { installDelegateRefCard } from './chat/delegateRefCard.js'; // delegate-ref-card 批：delegate 引用卡交互/取数腿
-import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed } from './askPending.js';
+import { notePendingAsk, removePendingAsk, applyPendingAskSnapshot, pendingSnapshotFailed, initPendingAsks, requestPendingAskSync, startPendingAskSync, notePermissionAskSeen, closeStaleAskCards, activatePendingHistoryCards, isAskCertainlyClosed, clearLocallyClosed } from './askPending.js';
 import { isBotOrTempSessionId, isBotSessionFocused, incrementBotUnread, initBotUnread, setBotSessionUnreadCount } from './botUnread.js';
 import { initScrollUnderGlass } from './scrollUnderGlass.js'; // uifix ⑤
 import { initComposerCapsules } from './composerCapsules.js'; // 输入条胶囊批（作者令 2026-12-06 09:22）
@@ -2330,6 +2330,12 @@ onMessage('askPermissionTimedOut', (msg) => {
 // 无 hub / 请求形状错时卡不转「已取消」，静默 = 点了没反应（#250 ⑥ 同款教训）。
 onMessage('askUserCancelResult', (msg) => {
   if (msg && msg.ok) return;
+  // #5149：取消未生效 ⇒ 清掉本地收口墓碑并立刻向权威对账，让仍挂着的待答行
+  // 恢复显示（界面不得停在「已从待办条移除」的假状态）。
+  if (msg && msg.requestId) {
+    clearLocallyClosed(msg.requestId);
+    requestPendingAskSync();
+  }
   const st = (msg && msg.state) || 'unknown';
   window.__showToast?.(t('askUser.cancelFailed', { state: st }), 'error');
 });

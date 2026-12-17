@@ -45,6 +45,20 @@ object EventTaskTool:
               case Some(ms) => Right(ms)
               case None => Right(now)
 
+  private def resolveScope(ctx: ToolContext): IO[(String, List[nebflow.core.BotRecord])] =
+    EventTaskScope.loadBots.flatMap(bots =>
+      EventTaskScope.requesterBotIdForTool(ctx).map(requester => (requester, bots))
+    )
+
+  /** Find a task only when it belongs to the requester bot; foreign tasks look nonexistent. */
+  private def ownedTask(
+    store: EventTaskStore,
+    id: String,
+    requester: String,
+    bots: List[nebflow.core.BotRecord]
+  ): IO[Option[EventTask]] =
+    store.findById(id).map(_.filter(t => EventTaskScope.isOwnedBy(t, requester, bots)))
+
   def call(input: JsonObject, ctx: ToolContext): IO[Either[ToolError, String]] =
     ctx.sharedResources match
       case None => IO.pure(Left(ToolError("SharedResources unavailable")))
@@ -54,47 +68,68 @@ object EventTaskTool:
         val action = input("action").flatMap(_.asString).map(_.trim.toLowerCase).getOrElse("")
         action match
           case "list" =>
-            store.listAll().map { tasks =>
-              if tasks.isEmpty then Right("No event tasks.")
-              else
-                val lines = tasks.map { t =>
-                  val nextStr = t.nextTriggerAt.map(ms => Instant.ofEpochMilli(ms).toString).getOrElse("-")
-                  s"- [${t.id}] (${t.kind.wire} / ${t.status.wire}) ${t.title} · next=$nextStr · target=${t.targetSessionId}"
-                }
-                Right(lines.mkString("\n"))
+            resolveScope(ctx).flatMap { case (requester, bots) =>
+              store.listAll().map { all =>
+                val tasks = all.filter(t => EventTaskScope.isOwnedBy(t, requester, bots))
+                if tasks.isEmpty then Right("No event tasks.")
+                else
+                  val lines = tasks.map { t =>
+                    val nextStr = t.nextTriggerAt.map(ms => Instant.ofEpochMilli(ms).toString).getOrElse("-")
+                    s"- [${t.id}] (${t.kind.wire} / ${t.status.wire}) ${t.title} · next=$nextStr · target=${t.targetSessionId}"
+                  }
+                  Right(lines.mkString("\n"))
+              }
             }
 
           case "pause" =>
             input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
               case None => IO.pure(Left(ToolError("pause requires id")))
               case Some(id) =>
-                store.pause(id).flatMap {
-                  case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
-                  case Some(t) =>
-                    service.traverse_(_.notifyTaskChange()) *>
-                      IO.pure(Right(s"Paused event task ${t.id} (${t.title})"))
+                resolveScope(ctx).flatMap { case (requester, bots) =>
+                  ownedTask(store, id, requester, bots).flatMap {
+                    case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
+                    case Some(owned) =>
+                      store.pause(id).flatMap {
+                        case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
+                        case Some(t) =>
+                          service.traverse_(_.notifyTaskChange()) *>
+                            IO.pure(Right(s"Paused event task ${t.id} (${t.title})"))
+                      }
+                  }
                 }
 
           case "resume" =>
             input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
               case None => IO.pure(Left(ToolError("resume requires id")))
               case Some(id) =>
-                store.resume(id).flatMap {
-                  case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
-                  case Some(t) =>
-                    service.traverse_(_.notifyTaskChange()) *>
-                      IO.pure(Right(s"Resumed event task ${t.id} (${t.title})"))
+                resolveScope(ctx).flatMap { case (requester, bots) =>
+                  ownedTask(store, id, requester, bots).flatMap {
+                    case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
+                    case Some(_) =>
+                      store.resume(id).flatMap {
+                        case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
+                        case Some(t) =>
+                          service.traverse_(_.notifyTaskChange()) *>
+                            IO.pure(Right(s"Resumed event task ${t.id} (${t.title})"))
+                      }
+                  }
                 }
 
           case "cancel" =>
             input("id").flatMap(_.asString).map(_.trim).filter(_.nonEmpty) match
               case None => IO.pure(Left(ToolError("cancel requires id")))
               case Some(id) =>
-                store.cancel(id).flatMap {
-                  case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
-                  case Some(t) =>
-                    service.traverse_(_.notifyTaskChange()) *>
-                      IO.pure(Right(s"Cancelled event task ${t.id} (${t.title})"))
+                resolveScope(ctx).flatMap { case (requester, bots) =>
+                  ownedTask(store, id, requester, bots).flatMap {
+                    case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
+                    case Some(_) =>
+                      store.cancel(id).flatMap {
+                        case None => IO.pure(Left(ToolError(s"EventTask not found: $id")))
+                        case Some(t) =>
+                          service.traverse_(_.notifyTaskChange()) *>
+                            IO.pure(Right(s"Cancelled event task ${t.id} (${t.title})"))
+                      }
+                  }
                 }
 
           case "create" =>
@@ -160,25 +195,28 @@ object EventTaskTool:
                       ctx.sessionId match
                         case None => IO.pure(Left(ToolError("No session ID available")))
                         case Some(sid) =>
-                          val task = EventTask.create(
-                            title = if title.nonEmpty then title else "事件任务",
-                            content = content.get,
-                            targetSessionId = sid,
-                            kind = kind,
-                            triggerSpec = spec,
-                            source = EventTaskSource.AgentTool,
-                            detail = detail,
-                            name = nameOpt,
-                            now = now
-                          )
-                          store.upsertByName(task).flatMap { case (saved, replaced) =>
-                            service.traverse_(_.notifyTaskChange()) *>
-                              IO.pure(
-                                Right(
-                                  s"Created event task ${saved.id} (${saved.kind.wire}): ${saved.title}" +
-                                    replaced.map(r => s" (replaced ${r.id})").getOrElse("")
+                          resolveScope(ctx).flatMap { case (requester, bots) =>
+                            val task = EventTask.create(
+                              title = if title.nonEmpty then title else "事件任务",
+                              content = content.get,
+                              targetSessionId = sid,
+                              kind = kind,
+                              triggerSpec = spec,
+                              source = EventTaskSource.AgentTool,
+                              detail = detail,
+                              name = nameOpt,
+                              now = now,
+                              botId = Some(requester)
+                            )
+                            store.upsertByName(task, bots).flatMap { case (saved, replaced) =>
+                              service.traverse_(_.notifyTaskChange()) *>
+                                IO.pure(
+                                  Right(
+                                    s"Created event task ${saved.id} (${saved.kind.wire}): ${saved.title}" +
+                                      replaced.map(r => s" (replaced ${r.id})").getOrElse("")
+                                  )
                                 )
-                              )
+                            }
                           }
 
           case other =>

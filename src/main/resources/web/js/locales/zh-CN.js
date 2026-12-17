@@ -2219,7 +2219,7 @@ export default {
   'askUser.answeredElsewhere': '已作答（本页未参与作答，自动关闭）',
   'askUser.cancelFailed': '取消未生效（{state}），问题可能已被处理',
   'askUser.nextPending': '下一张待办（{n}）',
-  'askUser.cardGone': '该提问已不存在，已从待办条移除',
+  'askUser.cardGone': '该提问已取消，已从待办条移除',
   'askUser.pendingSyncFailed': '待办同步失败，列表可能不完整',
   'askUser.canvasAmbiguous': '多张提问并存：请在具体卡片上作答',
   'askUser.rejectShape': '答复格式不对应这个问题类型，卡片仍保留，请重新作答',
