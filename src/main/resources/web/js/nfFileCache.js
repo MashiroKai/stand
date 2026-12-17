@@ -668,7 +668,21 @@ export function nfViewerSourceSync(p) {
  */
 export async function nfViewerSource(p) {
   const { absPath, objectUrl, onProgress, pane, width, needUrl = true } = p || {};
-  if (objectUrl) return { url: objectUrl, cached: false, blob: null };
+  if (objectUrl) {
+    // #5202：`needUrl:false` 的调用方（pdf/epub/mobi/docx/xlsx/pptx）要的是字节
+    // （Blob）而不是 URL。修前此腿恒回 `blob:null` —— Office 三 viewer 直接
+    // `blob.arrayBuffer()` 即抛 `Cannot read properties of null (reading 'arrayBuffer')`
+    // （附件预览/乐观打开/remotePointer 腿 = 唯一来源）。本源 CSP 的 connect-src
+    // 已含 `blob:` ⇒ 把 blob: URL 读成 Blob 后按与票据腿同形返回；非 blob: / 读取
+    // 失败仍回落 URL 腿，调用方按其既有失败面处理。
+    if (!needUrl && String(objectUrl).startsWith('blob:')) {
+      try {
+        const resp = await fetch(objectUrl);
+        if (resp.ok) return { url: '', cached: false, blob: await resp.blob() };
+      } catch { /* 落回下方 URL 腿 */ }
+    }
+    return { url: objectUrl, cached: false, blob: null };
+  }
   if (!absPath) return { url: '', cached: false, blob: null };
   const finish = (blob, cached) => {
     const typed = ensureBlobType(blob, absPath);

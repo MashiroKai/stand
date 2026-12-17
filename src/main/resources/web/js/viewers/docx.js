@@ -1,9 +1,7 @@
 import { setHtmlTree } from '../dom.js';
 // docx.js — Word (.docx) 轻量纸面阅读 + 原位排版条 + OOXML 轻量写回
-import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
-import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS, readOfficeBlob } from './officeShell.js';
 
 let mammothFramePromise = null;
 function loadMammothInSandbox() {
@@ -117,11 +115,7 @@ export async function viewDocx(pane, ctx) {
     return;
   }
 
-  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-  if (absPath && !objectUrl && blob.size === 0) {
-    await reMint(absPath);
-    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
-  }
+  const blob = await readOfficeBlob(pane, { absPath, objectUrl });
   const buf = await blob.arrayBuffer();
 
   const sandboxWin = await loadMammothInSandbox();

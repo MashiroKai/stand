@@ -1,9 +1,7 @@
 import { setHtmlTree } from '../dom.js';
 // pptx.js — PowerPoint (.pptx) Stand 原生 16:9 幻灯片 + 缩略图目录 + 演讲备注实时编辑写回
-import { reMint } from '../nfTicket.js';
 import { escapeHtml } from '../utils.js';
-import { nfViewerSource } from '../nfFileCache.js';
-import { createOfficeShell, OFFICE_FAB_ICONS } from './officeShell.js';
+import { createOfficeShell, OFFICE_FAB_ICONS, readOfficeBlob } from './officeShell.js';
 
 function readUint16LE(u8, off) {
   return u8[off] | (u8[off + 1] << 8);
@@ -236,11 +234,7 @@ export async function viewPptx(pane, ctx) {
 
   setHtmlTree(pane, '<div class="canvas-md-viewer cv-safe-pad" data-cv-hint="loading">加载 PPT 幻灯片中…</div>');
 
-  let { blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false });
-  if (absPath && !objectUrl && blob.size === 0) {
-    await reMint(absPath);
-    ({ blob } = await nfViewerSource({ absPath, objectUrl, pane, needUrl: false }));
-  }
+  const blob = await readOfficeBlob(pane, { absPath, objectUrl });
   const buf = await blob.arrayBuffer();
   const magic = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   const isZip = magic[0] === 0x50 && magic[1] === 0x4b;

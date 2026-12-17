@@ -25,6 +25,7 @@
 import { t, getLocale } from './i18n.js';
 import { renderCanvasError, dismissKind as dismissCanvasNoticeKind } from './canvasNotify.js';
 import { nfViewerUrl } from './nfFileCache.js';
+import { readCanvasSafeAreaEdges, observeCanvasSafeAreaEdges } from './viewers/shared.js';
 
 const PROTOCOL_VERSION = 1;
 /** First frame (plugin.rendered / plugin.error) deadline — SPEC §3.4: 10s. */
@@ -197,6 +198,34 @@ function themeTokensCss(tokens) {
   return parts.length ? `:root{${parts.join(';')}}` : '';
 }
 
+/** Canvas panel safe-area tokens (design-language `--cv-safe-*` 四边单源). */
+const SAFE_AREA_TOKENS = ['--cv-safe-top', '--cv-safe-right', '--cv-safe-bottom', '--cv-safe-left'];
+
+/**
+ * Safe-area insets → CSS variable map for the plugin frame. Measured from the
+ * pane through the same single-source probe the built-in viewers use
+ * (`.canvas-viewer-safe-top` + `.cv-safe-pad`), so the plugin content clears the
+ * Canvas top header, the corner FABs, the side edges and the bottom FAB band.
+ * @param {HTMLElement} pane
+ * @returns {Record<string, string>}
+ */
+function collectSafeAreaTokens(pane) {
+  const edges = readCanvasSafeAreaEdges(pane);
+  /** @type {Record<string, string>} */
+  const tokens = {};
+  tokens[SAFE_AREA_TOKENS[0]] = edges.top + 'px';
+  tokens[SAFE_AREA_TOKENS[1]] = edges.right + 'px';
+  tokens[SAFE_AREA_TOKENS[2]] = edges.bottom + 'px';
+  tokens[SAFE_AREA_TOKENS[3]] = edges.left + 'px';
+  return tokens;
+}
+
+function safeAreaTokensCss(tokens) {
+  const parts = [];
+  for (const [k, v] of Object.entries(tokens || {})) parts.push(`${k}:${v}`);
+  return parts.length ? `:root{${parts.join(';')}}` : '';
+}
+
 /** Bootstrap injected into the plugin frame before any plugin script runs. */
 function bootstrapScript() {
   return `<script>
@@ -211,8 +240,11 @@ function bootstrapScript() {
   var initInfo = null;
   var initCbs = [];
   var themeCbs = [];
+  var safeAreaCbs = [];
   var disposeCbs = [];
   var themeStyle = null;
+  var safeAreaStyle = null;
+  var safeAreaInfo = null;
   function genId(){ seq += 1; return 'p' + seq; }
   function postRaw(msg, transfer){ if (!port) { queue.push([msg, transfer || []]); return; } try { port.postMessage(msg, transfer || []); } catch (e) {} }
   function request(kind, payload) {
@@ -230,6 +262,14 @@ function bootstrapScript() {
     for (var k in tokens) { if (Object.prototype.hasOwnProperty.call(tokens, k)) parts.push(k + ':' + tokens[k]); }
     themeStyle.textContent = ':root{' + parts.join(';') + '}';
   }
+  function applySafeArea(tokens) {
+    if (!tokens) return;
+    safeAreaInfo = tokens;
+    if (!safeAreaStyle) { safeAreaStyle = document.createElement('style'); safeAreaStyle.id = 'nf-stand-safe-area'; (document.head || document.documentElement).appendChild(safeAreaStyle); }
+    var parts = [];
+    for (var k in tokens) { if (Object.prototype.hasOwnProperty.call(tokens, k)) parts.push(k + ':' + tokens[k]); }
+    safeAreaStyle.textContent = ':root{' + parts.join(';') + '}';
+  }
   function handleMessage(data) {
     if (!data || typeof data !== 'object' || data.v !== V || typeof data.kind !== 'string') return;
     if (data.kind === 'reply') {
@@ -242,6 +282,7 @@ function bootstrapScript() {
     if (data.kind === 'host.init') {
       initInfo = data.payload || {};
       if (initInfo.theme) applyTheme(initInfo.theme.tokens);
+      if (initInfo.safeArea) applySafeArea(initInfo.safeArea.tokens);
       var cbs = initCbs.slice(); initCbs.length = 0;
       cbs.forEach(function(cb){ try { cb(initInfo); } catch (e) {} });
       return;
@@ -249,6 +290,11 @@ function bootstrapScript() {
     if (data.kind === 'host.theme') {
       if (data.payload) applyTheme(data.payload.tokens);
       themeCbs.forEach(function(cb){ try { cb(data.payload || {}); } catch (e) {} });
+      return;
+    }
+    if (data.kind === 'host.safeArea') {
+      if (data.payload && data.payload.tokens) applySafeArea(data.payload.tokens);
+      safeAreaCbs.forEach(function(cb){ try { cb(data.payload || {}); } catch (e) {} });
       return;
     }
     if (data.kind === 'host.dispose') {
@@ -275,6 +321,7 @@ function bootstrapScript() {
     error: function(err){ postRaw({ v: V, kind: 'plugin.error', payload: { message: String((err && err.message) || err || 'error'), code: (err && err.code) || '' } }); },
     onInit: function(cb){ if (typeof cb !== 'function') return; if (initInfo) { try { cb(initInfo); } catch (e) {} } else initCbs.push(cb); },
     onTheme: function(cb){ if (typeof cb === 'function') themeCbs.push(cb); },
+    onSafeArea: function(cb){ if (typeof cb !== 'function') return; if (safeAreaInfo) { try { cb({ tokens: safeAreaInfo }); } catch (e) {} } else safeAreaCbs.push(cb); },
     onDispose: function(cb){ if (typeof cb === 'function') disposeCbs.push(cb); },
     getFileInfo: function(){ return request('host.getFileInfo', {}); },
     readFullFile: function(){ return request('host.readFullFile', {}); },
@@ -294,11 +341,17 @@ function bootstrapScript() {
 <\/script>`;
 }
 
-/** Inject CSP meta + theme style + bootstrap right after the entry's <head ...>. */
-function buildSrcdoc(entryHtml, themeCss) {
+/** Inject CSP meta + theme/safe-area styles + bootstrap right after the entry's <head ...>. */
+function buildSrcdoc(entryHtml, themeCss, safeAreaCss) {
   const headAdd =
     `<meta http-equiv="Content-Security-Policy" content="${PLUGIN_CSP}">`
     + `<style id="nf-stand-theme-init">${themeCss}</style>`
+    + `<style id="nf-stand-safe-area-init">${safeAreaCss}</style>`
+    // Default Canvas panel safe-area base: body content starts below the Canvas
+    // header / corner FABs and above the bottom FAB band. Entry CSS loaded later
+    // in <head> wins on equal specificity; entries that own their layout consume
+    // the `--cv-safe-*` variables directly (examples/vcd-viewer).
+    + `<style id="nf-stand-safe-area-base">html{box-sizing:border-box}body{box-sizing:border-box;padding:var(--cv-safe-top,0px) var(--cv-safe-right,0px) var(--cv-safe-bottom,0px) var(--cv-safe-left,0px)}</style>`
     + bootstrapScript();
   const html = String(entryHtml || '');
   const headMatch = /<head[^>]*>/i.exec(html);
@@ -431,7 +484,11 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
   // Snapshot the current page CSS variables into design tokens for the frame.
   let tokens = collectThemeTokens();
   const themeCss = themeTokensCss(tokens);
-  const srcdoc = buildSrcdoc(entryHtml, themeCss);
+  // Canvas panel safe-area insets (--cv-safe-* 四边单源) measured from the pane;
+  // pushed into the frame so plugin content lays out inside the content area.
+  let safeAreaTokens = collectSafeAreaTokens(pane);
+  const safeAreaCss = safeAreaTokensCss(safeAreaTokens);
+  const srcdoc = buildSrcdoc(entryHtml, themeCss, safeAreaCss);
 
   // Build the sandboxed frame (opaque origin: allow-scripts only).
   const iframe = document.createElement('iframe');
@@ -478,6 +535,22 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
     themeObserver.disconnect();
     if (mq && typeof mq.removeEventListener === 'function') mq.removeEventListener('change', pushTheme);
   });
+
+  let safeAreaKey = JSON.stringify(safeAreaTokens);
+  function pushSafeArea() {
+    if (!frameAlive) return;
+    const next = collectSafeAreaTokens(pane);
+    const key = JSON.stringify(next);
+    if (key === safeAreaKey) return;
+    safeAreaKey = key;
+    safeAreaTokens = next;
+    hostPort.postMessage({ v: PROTOCOL_VERSION, kind: 'host.safeArea', payload: { tokens: next } });
+  }
+  // Pane inline style carries --canvas-bottom-clearance (published asynchronously
+  // by observeBottomClearance), body class flips desktop↔mobile, panel class
+  // changes the header band — the shared observer folds all of them into one rAF.
+  const stopSafeAreaObserver = observeCanvasSafeAreaEdges(pane, () => pushSafeArea());
+  teardownFns.push(stopSafeAreaObserver);
 
   let deadlineTimer = null;
   function clearDeadline() {
@@ -677,6 +750,7 @@ export async function renderPluginViewer(pane, ctx, opts = {}) {
     hostVersion: (/** @type {any} */ (window).__NF_CLIENT_VERSION__) || '',
     locale: getLocale(),
     theme: { tokens },
+    safeArea: { tokens: safeAreaTokens },
     file: fileInfo,
     viewer: { id: viewer.id, fullId: viewer.fullId, plugin, label: viewerLabel(viewer) },
     permissions,
