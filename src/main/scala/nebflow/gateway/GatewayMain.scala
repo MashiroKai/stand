@@ -3791,7 +3791,10 @@ object GatewayMain extends IOApp:
                                                                           .run(
                                                                             sharedResourcesWithDaemon,
                                                                             interval = 60.seconds,
-                                                                            stallMs = nebflow.shared.Defaults.RestartingStallWatchdogMs
+                                                                            stallMs = nebflow.shared.Defaults.RestartingStallWatchdogMs,
+                                                                            // #5132：cap 溢出/重启丢失行的自动续跑腿
+                                                                            // 走同一广播面（复活后的状态帧与 panel 同步）。
+                                                                            wsSend = Some(json => wsHub.broadcast(json))
                                                                           )
                                                                           .start
                                                                         // --- Background: HeldDeliveryWatchdog (平台修复批 2026-10-21) ---

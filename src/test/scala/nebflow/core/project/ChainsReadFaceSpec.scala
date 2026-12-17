@@ -401,6 +401,51 @@ class ChainsReadFaceSpec extends CatsEffectSuite:
     )
   }
 
+  test("C7f: task-row projection exposes restorable + failureReason for restart-interrupted rows (#5132)") {
+    import nebflow.shared.SubAgentTask
+    def row(
+      status: String,
+      lastError: Option[String] = None,
+      terminalReason: Option[String] = None
+    ): SubAgentTask =
+      SubAgentTask(
+        taskId = "delegate-general-c7f-task",
+        parentSessionId = "nebula-root",
+        agentName = "nebflow",
+        prompt = "fixture",
+        description = "fixture",
+        status = status,
+        retryCount = 0,
+        spawnedAt = 1L,
+        completedAt = None,
+        lastError = lastError,
+        source = "delegate",
+        terminalReason = terminalReason
+      )
+    def check(task: SubAgentTask): io.circe.Json = ChainsReadFace.taskVisibilityJson(task)
+
+    // 1) 重启丢失 failed 行：restorable + 真实原因透出（#5088 形态）。
+    val fingerprint = "process restart during in-flight task — result lost; parent NOT notified"
+    val failed = check(row("failed", Some(fingerprint), Some(fingerprint)))
+    assertEquals(failed.hcursor.get[Boolean]("restorable").toOption, Some(true))
+    assertEquals(failed.hcursor.get[String]("failureReason").toOption, Some(fingerprint))
+
+    // 2) pending-recovery 行：restorable，无原因则 failureReason 键缺席。
+    val pending = check(row("pending-recovery"))
+    assertEquals(pending.hcursor.get[Boolean]("restorable").toOption, Some(true))
+    assert(pending.hcursor.get[String]("failureReason").toOption.isEmpty, "empty reason ⇒ key absent")
+
+    // 3) 自然失败（非重启指纹）：诚实终态，不给恢复入口，但原因仍可读。
+    val natural = check(row("failed", Some("LLM stream error")))
+    assert(natural.hcursor.get[Boolean]("restorable").toOption.isEmpty, "natural failure is not restorable")
+    assertEquals(natural.hcursor.get[String]("failureReason").toOption, Some("LLM stream error"))
+
+    // 4) 正常在跑行：两键缺席（旧行为零变化）。
+    val running = check(row("running"))
+    assert(running.hcursor.get[Boolean]("restorable").toOption.isEmpty)
+    assert(running.hcursor.get[String]("failureReason").toOption.isEmpty)
+  }
+
   // ── C6 delegates 列表投影（视图重设计实施批 · UI 最小集）──────────────────────
 
   test(

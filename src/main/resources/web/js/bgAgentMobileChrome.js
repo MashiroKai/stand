@@ -71,6 +71,8 @@ function capsuleFace(meta) {
   if (status === 'failed') return { tone: 'error', word: t('bg.failed') };
   if (status === 'done') return { tone: 'done', word: t('bg.completed') };
   if (status === 'stopped') return { tone: 'cancelling', word: t('bg.cancelled') };
+  // #5132：重启中断 · 待恢复（非在飞，手机胶囊时长只在 tone==='active' 走表）。
+  if (status === 'pending-recovery') return { tone: 'waiting', word: t('delegate.pendingRecovery') };
   return { tone: 'idle', word: t('subagents.status.idle') };
 }
 
