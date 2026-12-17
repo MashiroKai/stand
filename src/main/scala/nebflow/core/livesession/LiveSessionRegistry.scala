@@ -10,7 +10,9 @@ import scala.jdk.CollectionConverters.*
 /** Authoritative process-local state machine for unified BU / CU live sessions (R1–R8). */
 final class LiveSessionRegistry(
   now: () => Long = () => System.currentTimeMillis(),
-  maxAuditEntries: Int = 512
+  maxAuditEntries: Int = 512,
+  cuActiveTtlMs: Long = 90_000L,
+  buActiveTtlMs: Long = 120_000L
 ):
 
   private final case class ScopeKey(
@@ -41,6 +43,7 @@ final class LiveSessionRegistry(
     var canTakeover: Boolean = false
     var unsupportedReason: Option[String] = None
     var inFlightWrites: Int = 0
+    var lastActiveAtMs: Long = 0L
     var activeLease: Option[ActiveLease] = None
     val settledLeaseIds: ArrayBuffer[String] = ArrayBuffer.empty
 
@@ -93,7 +96,8 @@ final class LiveSessionRegistry(
     canObserve: Boolean = true,
     canTakeover: Boolean = true,
     unsupportedReason: Option[String] = None,
-    agentActive: Boolean = true
+    agentActive: Boolean = true,
+    touchActive: Boolean = true
   ): TargetIdentity =
     val key = ScopeKey(kind, taskSessionId, deviceId, targetKey)
     val slot = slotFor(key)
@@ -103,6 +107,7 @@ final class LiveSessionRegistry(
         slot.generation = nextGen.getAndIncrement()
         slot.owner = owner
         slot.activeLease = None
+        slot.lastActiveAtMs = 0L
         val prev = slot.controller
         slot.controller = if agentActive then ControllerState.Agent else ControllerState.Idle
         slot.connection = ConnectionState.Live
@@ -116,8 +121,102 @@ final class LiveSessionRegistry(
       slot.canObserve = canObserve
       slot.canTakeover = canTakeover && pendingAskHostId.isDefined
       slot.unsupportedReason = unsupportedReason
+      // 「查看」按需出现（#5102）：只有真正有动词在跑/刷新时写活跃钟；轮询登记（touchActive=false）
+      // 不得把常开页签永久标成活跃，否则按钮永不消失。
+      if touchActive then slot.lastActiveAtMs = now()
       TargetIdentity(owner, taskSessionId, kind, deviceId, targetKey, slot.generation)
     }
+
+  private def activeTtlMs(kind: LiveKind): Long = kind match
+    case LiveKind.Cu => cuActiveTtlMs
+    case LiveKind.Bu => buActiveTtlMs
+
+  private def isSlotActive(slot: TargetSlot, atMs: Long): Boolean =
+    slot.connection != ConnectionState.Closed &&
+      (slot.inFlightWrites > 0 ||
+        slot.pendingAskHostId.isDefined ||
+        (slot.lastActiveAtMs > 0L && atMs - slot.lastActiveAtMs <= activeTtlMs(slot.key.kind)))
+
+  /** 刷新单个目标的活跃钟（动词开始/结束调用）。返回目标是否存在且未关闭。 */
+  def touchActive(
+    kind: LiveKind,
+    taskSessionId: String,
+    deviceId: String,
+    targetKey: String
+  ): Boolean =
+    val key = ScopeKey(kind, taskSessionId, deviceId, targetKey)
+    Option(slots.get(key)) match
+      case None => false
+      case Some(slot) =>
+        slot.synchronized {
+          if slot.connection == ConnectionState.Closed || slot.generation == 0L then false
+          else
+            slot.lastActiveAtMs = now()
+            true
+        }
+
+  /** 按 targetKey 前缀刷新某会话下所有未关闭目标的活跃钟（BU 浏览器动词）。返回命中数。 */
+  def touchByPrefix(
+    kind: LiveKind,
+    taskSessionId: String,
+    deviceId: String,
+    targetKeyPrefix: String
+  ): Int =
+    var n = 0
+    slots.values().asScala.foreach { slot =>
+      slot.synchronized {
+        if slot.key.kind == kind &&
+          slot.key.taskSessionId == taskSessionId &&
+          (deviceId.isEmpty || slot.key.deviceId == deviceId) &&
+          slot.key.targetKey.startsWith(targetKeyPrefix) &&
+          slot.connection != ConnectionState.Closed &&
+          slot.generation > 0L
+        then
+          slot.lastActiveAtMs = now()
+          n += 1
+      }
+    }
+    n
+
+  private def invalidateSlot(slot: TargetSlot, reasonCode: String): Boolean =
+    slot.synchronized {
+      if slot.generation == 0L || slot.connection == ConnectionState.Closed then false
+      else
+        val prev = slot.controller
+        slot.activeLease = slot.activeLease.map(_.copy(inputEnabled = false))
+        slot.connection = ConnectionState.Closed
+        slot.controller = ControllerState.Idle
+        slot.pendingAskHostId = None
+        slot.lastActiveAtMs = 0L
+        recordAudit(slot, "invalidate", prev, slot.controller, Some(reasonCode))
+        true
+    }
+
+  /** 按 (kind, targetKey) 精确失效（不依赖 owner/taskSessionId；BU 页签关闭路径使用）。 */
+  def invalidateByTargetKey(kind: LiveKind, targetKey: String, reasonCode: String = "TARGET_CLOSED"): Int =
+    var n = 0
+    slots.values().asScala.foreach { slot =>
+      if slot.key.kind == kind && slot.key.targetKey == targetKey then
+        if invalidateSlot(slot, reasonCode) then n += 1
+    }
+    n
+
+  /** 按 targetKey 前缀失效（BU 浏览器会话关闭：`<bSession>:` 覆盖其全部页签）。 */
+  def invalidateByTargetPrefix(kind: LiveKind, targetKeyPrefix: String, reasonCode: String = "TARGET_CLOSED"): Int =
+    var n = 0
+    slots.values().asScala.foreach { slot =>
+      if slot.key.kind == kind && slot.key.targetKey.startsWith(targetKeyPrefix) then
+        if invalidateSlot(slot, reasonCode) then n += 1
+    }
+    n
+
+  /** 会话终态批量失效（该 taskSessionId 下全部目标）。 */
+  def invalidateForTaskSession(taskSessionId: String, reasonCode: String = "SESSION_ENDED"): Int =
+    var n = 0
+    slots.values().asScala.foreach { slot =>
+      if slot.key.taskSessionId == taskSessionId then if invalidateSlot(slot, reasonCode) then n += 1
+    }
+    n
 
   /** Mark target gone/closed; revokes input immediately and prevents stale follow (R2/R7). */
   def invalidateTarget(
@@ -130,12 +229,7 @@ final class LiveSessionRegistry(
     val key = ScopeKey(kind, taskSessionId, deviceId, targetKey)
     Option(slots.get(key)).foreach { slot =>
       slot.synchronized {
-        val prev = slot.controller
-        slot.activeLease = slot.activeLease.map(_.copy(inputEnabled = false))
-        slot.connection = ConnectionState.Closed
-        slot.controller = ControllerState.Idle
-        slot.pendingAskHostId = None
-        recordAudit(slot, "invalidate", prev, slot.controller, Some(reasonCode))
+        invalidateSlot(slot, reasonCode)
       }
     }
 
@@ -192,6 +286,75 @@ final class LiveSessionRegistry(
       }
       .toList
       .sortBy(s => (s.identity.taskSessionId, s.identity.kind.wire, s.identity.targetKey))
+
+  /**
+   * 「查看」按需出现投影（#5102 · 设计稿 §2.2）：与 [[listForOwner]] 同 owner / 会话范围，
+   * 额外给出 active（活跃钟/在途写/待接管请求）与 viewable（canObserve && live）两个谓词。
+   */
+  def liveViewForOwner(owner: String, taskSessionFilter: Option[Set[String]] = None): LiveViewProjection =
+    val atMs = now()
+    val targets = slots
+      .values()
+      .asScala
+      .iterator
+      .flatMap { slot =>
+        slot.synchronized {
+          val ownerMatches = slot.owner.nonEmpty && slot.owner == owner
+          val sessionMatches = taskSessionFilter.forall(_.contains(slot.key.taskSessionId))
+          val visible = slot.generation > 0L && slot.connection != ConnectionState.Closed
+          if ownerMatches && sessionMatches && visible then
+            val viewable = slot.canObserve && slot.connection == ConnectionState.Live
+            val active = isSlotActive(slot, atMs)
+            val (session, tabId) = slot.key.kind match
+              case LiveKind.Bu =>
+                val idx = slot.key.targetKey.indexOf(':')
+                if idx > 0 then
+                  (
+                    Some(slot.key.targetKey.substring(0, idx)),
+                    Some(slot.key.targetKey.substring(idx + 1)).filter(_.nonEmpty)
+                  )
+                else (Some(slot.key.targetKey), None)
+              case LiveKind.Cu => (None, None)
+            Some(
+              LiveViewTarget(
+                kind = slot.key.kind,
+                taskSessionId = slot.key.taskSessionId,
+                deviceId = slot.key.deviceId,
+                targetKey = slot.key.targetKey,
+                generation = slot.generation,
+                stableId = TargetIdentity(
+                  slot.owner,
+                  slot.key.taskSessionId,
+                  slot.key.kind,
+                  slot.key.deviceId,
+                  slot.key.targetKey,
+                  slot.generation
+                ).stableId,
+                label = if slot.title.nonEmpty then slot.title else slot.key.targetKey,
+                title = slot.title,
+                agentName = slot.agentName,
+                url = slot.redactedUrl,
+                session = session,
+                tabId = tabId,
+                active = active,
+                viewable = viewable,
+                canObserve = slot.canObserve,
+                connection = slot.connection,
+                controller = slot.controller
+              )
+            )
+          else None
+        }
+      }
+      .toList
+      .sortBy(t => (t.kind.wire, t.taskSessionId, t.targetKey))
+    val activeViewable = targets.filter(t => t.active && t.viewable)
+    LiveViewProjection(
+      visible = activeViewable.nonEmpty,
+      count = activeViewable.size,
+      kinds = activeViewable.map(_.kind.wire).distinct.sorted,
+      targets = targets
+    )
 
   /** Read-only observation check: never acquires a write lease and never pauses the agent (R3). */
   def authorizeObserver(

@@ -87,10 +87,20 @@ export async function openBrowserWorkspaceTab(id, item, { tabs, openTab, setActi
   }
   if (itemType === 'browser-watch') {
     if (!item.agentSessionId || !item.ticket) return;
-    if (tabs.has(id)) { if (!item.background) setActiveTab(id); return; }
-    const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
-    const entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true, background: !!item.background });
-    if (!entry) return;
+    let entry = tabs.get(id);
+    if (entry) {
+      if (!item.background) setActiveTab(id);
+      // 已挂载同一票据的实时查看页 = 幂等聚焦（不叠第二签）。
+      if (entry._watchState === 'live' && entry._watchTicket === item.ticket) return;
+    } else {
+      const tabTitle = item.title || t('browserWatch.tabTitle', { name: String(item.agentName || '').trim() });
+      entry = openTab(id, tabTitle, { type: 'browser-watch', pinned: true, background: !!item.background });
+      if (!entry) return;
+    }
+    entry._watchPending = false;
+    entry._watchState = 'live';
+    entry._watchTicket = item.ticket;
+    if (entry.paneEl) entry.paneEl.dataset.liveWatchState = 'live';
     entry.buStatus = item.buStatus || '';
     if (entry.tabEl) { if (entry.buStatus) entry.tabEl.dataset.buStatus = entry.buStatus; else delete entry.tabEl.dataset.buStatus; }
     if (getActiveTabId() === id) renderCanvasHeader();
@@ -342,7 +352,9 @@ function mountBrowserViewer(pane, { mode, ticket, correlationId, agentSessionId,
     if (disconnected) {
       banner.className = 'live-banner-strip live-banner-disconnected';
       bannerDot.className = 'live-banner-dot dot-off';
-      bannerText.textContent = t(watch ? 'browserWatch.bannerDisconnected' : 'takeover.bannerDisconnected');
+      bannerText.textContent = watch
+        ? (t('liveSessions.lastFrameArchive') || t('browserWatch.bannerDisconnected'))
+        : t('takeover.bannerDisconnected');
       if (watch) {
         bannerMeta.textContent = t('browserWatch.statusWatching');
       } else {

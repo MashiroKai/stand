@@ -3107,8 +3107,10 @@ export function syncBotPillBadges(sid = state.activeSessionId) {
 let botTopbarPillBound = false;
 
 /**
- * 顶栏右侧横排胶囊（最多 3 枚按钮：搜索 / 自动任务 / 后台智能体）。
- * 已移除第 4 枚「更多（...）」按钮及弹出菜单，保持与四角悬浮圆钮高度严格一致。
+ * 顶栏右侧横排胶囊：分端规范（top-pill-spec §2.1）——
+ * 电脑端允许 >3（空闲 3：搜索 / 自动任务 / 后台智能体；活跃 4：+ 最左「现场查看」）；
+ * 手机端整容器硬上限 3（活跃时 P4 自动任务让位）。按钮显式携带
+ * data-pill-item / data-pill-priority；当前 4 项以内，不出现「更多」浮层。
  */
 function initBotTopbarPill() {
   if (botTopbarPillBound) return;

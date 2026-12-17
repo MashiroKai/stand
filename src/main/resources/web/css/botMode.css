@@ -2658,8 +2658,11 @@ html[data-theme="dark"] .nf-hr-badge[data-target-kind="device"] {
   overflow: visible;
 }
 
-/* 硬性布局约束：横排胶囊按钮组最多支持 3 枚按钮 */
-.bot-topbar-pill .bot-pill-btn:nth-child(n+4) {
+/* 分端胶囊数量规则（top-pill-spec §2.1，作者 2026-12-17 裁定）：
+   - 手机端（body.mobile-layer）整容器硬上限 3 枚，由显式让位实现（现场活跃时 P4 自动任务
+     加 [hidden]）——不用子序号计数；
+   - 电脑端允许 >3（空闲 3 / 活跃 4）；第 4 枚不再被设备无关的 nth-child(n+4) 吃掉。 */
+.bot-topbar-pill .bot-pill-btn[hidden] {
   display: none !important;
 }
 
@@ -2707,8 +2710,70 @@ body.mobile-layer .mh-chrome-btn[hidden] {
   pointer-events: none;
 }
 
-.bot-pill-badge[hidden] {
+.bot-pill-badge[hidden],
+.nf-ic-btn[hidden] {
   display: none !important;
+}
+
+/* #5102 「查看」按需出现按钮（live-view · P1 · 胶囊内最左位；无活跃现场时不渲染） */
+.bot-pill-btn.session-live-watch-btn {
+  width: 32px;
+  height: 32px;
+  margin-inline: 0;
+  color: var(--color-text);
+  transition: background-color 0.16s ease, transform 0.12s ease, opacity 0.16s ease-out;
+  animation: liveWatchBtnIn 0.16s ease-out;
+}
+.bot-pill-btn.session-live-watch-btn .live-watch-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 圆点与计数角标都复用设计系统 .bot-pill-badge 基座（绝对定位在单一基座里，
+   本组只覆写几何/配色，不再各自声明 position）。 */
+.bot-pill-btn.session-live-watch-btn .live-watch-dot {
+  top: auto;
+  right: 4px;
+  bottom: 4px;
+  min-width: 0;
+  height: 6px;
+  width: 6px;
+  padding: 0;
+  font-size: 0;
+  line-height: 0;
+  border-radius: 50%;
+  background: var(--color-primary, #07c160);
+  box-shadow: none;
+}
+.bot-pill-btn.session-live-watch-btn .live-watch-count {
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  min-height: 16px;
+  height: auto;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--color-primary-soft, color-mix(in srgb, var(--color-primary, #07c160) 18%, transparent));
+  color: var(--color-primary, #07c160);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+.bot-pill-btn:focus-visible {
+  outline: 2px solid var(--color-primary, #07c160);
+  outline-offset: 2px;
+}
+@keyframes liveWatchBtnIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-pill-btn.session-live-watch-btn,
+  .bot-pill-btn,
+  .bot-mobile-topbar-pill .bot-pill-btn {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* 手机端右侧 3 钮悬浮胶囊：高度 48px（--band-d）与左侧返回圆钮严格对齐 */
@@ -2732,6 +2797,74 @@ body.mobile-layer .mh-chrome-btn[hidden] {
 .bot-mobile-topbar-pill .bot-pill-btn svg {
   width: var(--band-icon, 20px);
   height: var(--band-icon, 20px);
+}
+
+.bot-mobile-topbar-pill .bot-pill-btn.session-live-watch-btn {
+  width: 36px;
+  height: 36px;
+}
+
+/* 多目标选择层（手机底部面板）：mobileSheetBack 共享返回钮 + 标题胶囊（mobileSheetBack 注入）。
+   定位/满屏遮罩复用 .live-sessions-backdrop（既有 fixed inset:0 基座），本组只改手机底部抽屉布局。 */
+body.mobile-layer .session-live-watch-sheet {
+  z-index: 320;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.32);
+}
+body.mobile-layer .session-live-watch-sheet-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 72vh;
+  overflow-y: auto;
+  padding: 72px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: 20px 20px 0 0;
+  /* 不透明实体底（--glass-bg 是 0.16 玻璃底，底下面板/输入区会透出来） */
+  background: var(--ds-surface, var(--color-bg, #fff));
+  border-top: 1px solid var(--ds-border, var(--glass-border, var(--color-border)));
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.12);
+  animation: liveWatchSheetIn 0.16s ease-out;
+}
+/* 面板打开时页面壳胶囊让位：标题胶囊（居中）与右侧 3 钮胶囊同顶带，会互相压住。 */
+body.mobile-layer.live-watch-sheet-open .bot-mobile-topbar-pill {
+  visibility: hidden;
+}
+.session-live-watch-sheet .live-session-row,
+.session-live-watch-row {
+  min-height: 44px;
+}
+.session-live-watch-sheet .live-session-row {
+  min-height: 48px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.session-live-watch-sheet .live-session-row.is-inactive {
+  opacity: 0.5;
+  cursor: default;
+}
+.session-live-watch-row:focus-visible,
+.session-live-watch-sheet .live-session-row:focus-visible {
+  outline: 2px solid var(--color-primary, #07c160);
+  outline-offset: 1px;
+}
+.session-live-watch-row.is-inactive {
+  opacity: 0.5;
+  cursor: default;
+}
+@keyframes liveWatchSheetIn {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.mobile-layer .session-live-watch-sheet-panel {
+    animation: none;
+  }
 }
 
 .bot-conv-sub-row {

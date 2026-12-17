@@ -499,6 +499,9 @@ export const CHECKS = [
   nodeCheck('selector-standard', 'check-selector-standard', ['static', 'frontend']),
   nodeCheck('ui-kit', 'check-ui-kit', ['static', 'frontend']),
   nodeCheck('action-pill-group', 'check-action-pill-group', ['static', 'frontend']),
+  // #5102 顶部胶囊分端规范（手机 ≤3 / 电脑 >3、显式 data-pill-item 登记表）+ CU/BU「查看」
+  // 按需出现（无 disabled 占位）静态门禁（top-pill-spec §4 S1/S2/S3/S5）。
+  nodeCheck('top-pill-device', 'check-top-pill-device', ['static', 'frontend']),
   nodeCheck('mobile-canvas-strip', 'check-mobile-canvas-strip'),
   // dock 悬浮批（作者裁定 2026-11-21 10:41「手机端 dock 在其他页面都是悬浮效果，但主会话
   // 却是截断的——落成标准和规范，进行自动化检查，都得是悬浮的」）：这是**第 9 道设计闸**
